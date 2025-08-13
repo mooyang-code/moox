@@ -99,6 +99,14 @@ client:
       timeout: 3000 #请求最长处理时间
       disable_servicerouter: true
 
+    # 网关层转发的底层服务：trpc.storage.access.accesshttp
+    - name: collector
+      network: tcp
+      protocol: http
+      target: ip://127.0.0.1:20101
+      timeout: 3000 #请求最长处理时间
+      disable_servicerouter: true
+
 plugins:
   auth:
     cors:

@@ -35,6 +35,9 @@ gateway:
     admin:
       path: "trpc.moox.server.AdminAPI"
 
+    collector:
+      path: "trpc.moox.api.stdhttp"
+
 # 限流配置
 rate_limit:
   # 默认限流配置
