@@ -96,6 +96,20 @@ type InvokeFunctionResponse struct {
 	ReturnResult   string
 }
 
+// UploadCOSRequest COS文件上传请求
+type UploadCOSRequest struct {
+	Bucket       string // COS桶名
+	Key          string // 文件在COS中的路径
+	Content      []byte // 文件内容
+	ContentType  string // 文件类型，可选
+}
+
+// UploadCOSResponse COS文件上传响应
+type UploadCOSResponse struct {
+	Location string // 上传后的文件访问URL
+	ETag     string // 文件的ETag
+}
+
 // 函数状态常量
 const (
 	FunctionStatusCreating     = "Creating"

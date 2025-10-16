@@ -3,10 +3,13 @@ package tencent
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/url"
 
 	"github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common"
 	"github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/profile"
 	scf "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/scf/v20180416"
+	cos "github.com/tencentyun/cos-go-sdk-v5"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -15,6 +18,7 @@ type Provider struct {
 	secretID    string
 	secretKey   string
 	scfClient   *scf.Client
+	cosClient   *cos.Client
 	region      string
 	extraConfig map[string]interface{}
 }
@@ -24,6 +28,8 @@ type Config struct {
 	SecretID    string
 	SecretKey   string
 	Region      string
+	COSBucket   string // COS桶名
+	COSAppID    string // COS AppID
 	ExtraConfig map[string]interface{}
 }
 
@@ -53,10 +59,24 @@ func NewProvider(config *Config) (*Provider, error) {
 		return nil, fmt.Errorf("failed to create scf client: %w", err)
 	}
 
+	// 创建COS客户端（如果提供了COS配置）
+	var cosClient *cos.Client
+	if config.COSBucket != "" && config.COSAppID != "" {
+		bucketURL, _ := url.Parse(fmt.Sprintf("https://%s-%s.cos.%s.myqcloud.com", config.COSBucket, config.COSAppID, region))
+		baseURL := &cos.BaseURL{BucketURL: bucketURL}
+		cosClient = cos.NewClient(baseURL, &http.Client{
+			Transport: &cos.AuthorizationTransport{
+				SecretID:  config.SecretID,
+				SecretKey: config.SecretKey,
+			},
+		})
+	}
+
 	return &Provider{
 		secretID:    config.SecretID,
 		secretKey:   config.SecretKey,
 		scfClient:   client,
+		cosClient:   cosClient,
 		region:      region,
 		extraConfig: config.ExtraConfig,
 	}, nil

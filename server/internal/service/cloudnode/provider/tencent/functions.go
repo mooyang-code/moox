@@ -2,11 +2,10 @@ package tencent
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
-
-	"encoding/json"
 
 	"github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common"
 	scf "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/scf/v20180416"
@@ -24,11 +23,16 @@ func (p *Provider) CreateFunction(ctx context.Context, req *CreateFunctionReques
 	request.Description = common.StringPtr(req.Description)
 
 	// 设置代码
-	request.Code = &scf.Code{
-		//ZipFile: common.StringPtr(req.ZipFile),
-		CosBucketName:   common.StringPtr("moox-scf-1255382561"),
-		CosObjectName:   common.StringPtr("/collector-scf.zip"),
-		CosBucketRegion: common.StringPtr("ap-guangzhou"),
+	request.Code = &scf.Code{}
+	
+	// 优先使用ZipFile，如果没有则使用COS
+	if req.ZipFile != "" {
+		request.Code.ZipFile = common.StringPtr(req.ZipFile)
+	} else {
+		// 使用COS存储的默认云函数代码
+		request.Code.CosBucketName = common.StringPtr("moox-scf-1255382561")
+		request.Code.CosObjectName = common.StringPtr("/collector-scf.zip")
+		request.Code.CosBucketRegion = common.StringPtr("ap-guangzhou")
 	}
 
 	// 设置内存和超时

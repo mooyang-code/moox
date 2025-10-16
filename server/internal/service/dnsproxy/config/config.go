@@ -186,3 +186,36 @@ func (c *Config) GetRetryCount() int {
 	}
 	return 1 // 默认重试1次
 }
+
+// GetScheduledDomains 获取需要定时解析的域名列表
+func (c *Config) GetScheduledDomains() []string {
+	return c.DNSProxy.Domains
+}
+
+// GetDefaultConfig 获取默认配置
+func GetDefaultConfig() *Config {
+	return &Config{
+		DNSProxy: DNSProxyConfig{
+			Domains: []string{"www.google.com", "www.baidu.com"},
+			Cache: CacheConfig{
+				TTLMinutes:      60,
+				CleanupInterval: 30,
+			},
+			DNSServers: []DNSServerConfig{
+				{Address: "8.8.8.8", Enabled: true},
+				{Address: "1.1.1.1", Enabled: true},
+			},
+			Timeouts: TimeoutConfig{
+				DNSQuerySeconds:     5,
+				LatencyTestSeconds:  3,
+				ConcurrentLimit:     5,
+			},
+			Latency: LatencyConfig{
+				TestPort:   "80",
+				TestPorts:  []string{"80", "443"},
+				RetryCount: 2,
+				RetryDelay: 100,
+			},
+		},
+	}
+}
