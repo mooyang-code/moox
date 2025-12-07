@@ -2,13 +2,13 @@ package gateway
 
 import (
 	"github.com/mooyang-code/moox/server/internal/gateway"
-	"github.com/mooyang-code/moox/server/internal/service/collector"
+	"github.com/mooyang-code/moox/server/internal/service/collectmgr"
 
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
 // RegisterCollectorGateway 注册采集器网关
-func RegisterCollectorGateway(taskRuleService collector.TaskRuleService, taskInstanceService collector.TaskInstanceService, dataTypeConfigService collector.DataTypeConfigService) {
+func RegisterCollectorGateway(taskRuleService collectmgr.TaskRuleService, taskInstanceService collectmgr.TaskInstanceService, dataTypeConfigService collectmgr.DataTypeConfigService) {
 	log.Info("[Collector Gateway] 正在注册采集器网关...")
 	
 	// 创建网关处理器

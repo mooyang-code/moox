@@ -3,18 +3,19 @@ package api
 import (
 	"strings"
 	apperrors "github.com/mooyang-code/moox/server/internal/errors"
-	"github.com/mooyang-code/moox/server/internal/service/collector"
+	"github.com/mooyang-code/moox/server/internal/service/collectmgr/dto"
+	"github.com/mooyang-code/moox/server/internal/service/collectmgr"
 
 	"github.com/gin-gonic/gin"
 )
 
 // CollectorTaskRuleHandler 采集任务规则处理器
 type CollectorTaskRuleHandler struct {
-	service collector.TaskRuleService
+	service collectmgr.TaskRuleService
 }
 
 // NewCollectorTaskRuleHandler 创建采集任务规则处理器
-func NewCollectorTaskRuleHandler(service collector.TaskRuleService) *CollectorTaskRuleHandler {
+func NewCollectorTaskRuleHandler(service collectmgr.TaskRuleService) *CollectorTaskRuleHandler {
 	return &CollectorTaskRuleHandler{
 		service: service,
 	}
@@ -61,7 +62,7 @@ func (h *CollectorTaskRuleHandler) GetTaskRuleDetail(c *gin.Context) {
 
 // CreateTaskRule 创建任务规则
 func (h *CollectorTaskRuleHandler) CreateTaskRule(c *gin.Context) {
-	var config collector.TaskRuleDTO
+	var config dto.TaskRuleDTO
 	if err := c.ShouldBindJSON(&config); err != nil {
 		HandleAppError(c, apperrors.InvalidParam("request", "参数绑定失败"))
 		return
@@ -93,7 +94,7 @@ func (h *CollectorTaskRuleHandler) UpdateTaskRule(c *gin.Context) {
 		return
 	}
 
-	var config collector.TaskRuleDTO
+	var config dto.TaskRuleDTO
 	if err := c.ShouldBindJSON(&config); err != nil {
 		HandleAppError(c, apperrors.InvalidParam("request", "参数绑定失败"))
 		return

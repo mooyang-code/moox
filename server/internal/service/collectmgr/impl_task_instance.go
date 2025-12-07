@@ -1,12 +1,12 @@
-package collector
+package collectmgr
 
 import (
 	"context"
 	"fmt"
 
 	cloudnodedao "github.com/mooyang-code/moox/server/internal/service/cloudnode/dao"
-	collectordao "github.com/mooyang-code/moox/server/internal/service/collector/dao"
-	"github.com/mooyang-code/moox/server/internal/service/collector/model"
+	collectordao "github.com/mooyang-code/moox/server/internal/service/collectmgr/dao"
+	"github.com/mooyang-code/moox/server/internal/service/collectmgr/model"
 )
 
 type TaskInstanceServiceImpl struct {

@@ -1,8 +1,10 @@
-package collector
+package collectmgr
 
 import (
 	"context"
 	"time"
+
+	"github.com/mooyang-code/moox/server/internal/service/collectmgr/dto"
 )
 
 // Service 采集器服务总接口
@@ -59,16 +61,16 @@ type FieldConfigDTO struct {
 // TaskRuleService 任务规则服务接口
 type TaskRuleService interface {
 	// GetTaskRuleList 获取任务规则列表
-	GetTaskRuleList(ctx context.Context, dataType, dataSource, enabled string) ([]*TaskRuleDTO, error)
+	GetTaskRuleList(ctx context.Context, dataType, dataSource, enabled string) ([]*dto.TaskRuleDTO, error)
 
 	// GetTaskRule 获取单个任务规则
-	GetTaskRule(ctx context.Context, ruleID string) (*TaskRuleDTO, error)
+	GetTaskRule(ctx context.Context, ruleID string) (*dto.TaskRuleDTO, error)
 
 	// CreateTaskRule 创建任务规则，返回生成的RuleID
-	CreateTaskRule(ctx context.Context, rule *TaskRuleDTO) (string, error)
+	CreateTaskRule(ctx context.Context, rule *dto.TaskRuleDTO) (string, error)
 
 	// UpdateTaskRule 更新任务规则
-	UpdateTaskRule(ctx context.Context, rule *TaskRuleDTO) error
+	UpdateTaskRule(ctx context.Context, rule *dto.TaskRuleDTO) error
 
 	// DisableTaskRule 关闭任务规则（设置为禁用）
 	DisableTaskRule(ctx context.Context, ruleID string) error
@@ -98,34 +100,34 @@ type TaskInstanceService interface {
 	CompleteInstance(ctx context.Context, instanceID string, success bool, result string) error
 }
 
-// TaskRuleDTO 任务规则数据传输对象
-type TaskRuleDTO struct {
-	ID             int    `json:"id"`
-	RuleID         string `json:"rule_id"`
-	DataType       string `json:"data_type"`
-	DataSource     string `json:"data_source"`
-	CollectParams  string `json:"collect_params"`
-	AssignmentType string `json:"assignment_type"`
-	AssignedNodes  string `json:"assigned_nodes"`
-	NodePattern    string `json:"node_pattern"`
-	Enabled        string `json:"enabled"`
-	Creator        string `json:"creator"`
-	CreateTime     time.Time `json:"create_time"`
-	ModifyTime     time.Time `json:"modify_time"`
-}
-
 // TaskInstanceDTO 任务实例数据传输对象
 type TaskInstanceDTO struct {
 	ID         int
 	TaskID     string
 	RuleID     string
 	NodeID     string
+	Symbol     string // 新增：标的
 	TaskParams string
 	Status     int
 	StartTime  *time.Time
 	EndTime    *time.Time
 	Result     string
+	Invalid    int // 新增：删除标记
 	CreateTime time.Time
 	ModifyTime time.Time
+}
+
+// TaskPlannerService 任务规划器服务接口
+type TaskPlannerService interface {
+	// SyncRuleInstances 同步指定规则的任务实例（幂等操作）
+	// 用于：用户创建/修改/启用规则时立即调用
+	SyncRuleInstances(ctx context.Context, ruleID string) (*SyncResult, error)
+
+	// InvalidateRuleInstances 使规则的所有实例失效（软删除）
+	// 用于：用户禁用规则时调用
+	InvalidateRuleInstances(ctx context.Context, ruleID string) error
+
+	// SyncAllEnabledRules 同步所有启用的规则（定时任务调用）
+	SyncAllEnabledRules(ctx context.Context) (*BatchSyncResult, error)
 }
 

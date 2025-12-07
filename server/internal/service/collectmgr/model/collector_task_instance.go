@@ -14,6 +14,8 @@ type CollectorTaskInstance struct {
 	RuleID string `gorm:"column:c_rule_id;index:idx_rule_id;not null" json:"rule_id"`
 	// NodeID 执行节点ID
 	NodeID string `gorm:"column:c_node_id;index:idx_task_node,idx_node_status;not null" json:"node_id"`
+	// Symbol 标的（用于唯一约束和快速查询，如 BTC-USDT）
+	Symbol string `gorm:"column:c_symbol;not null;default:''" json:"symbol"`
 	// TaskParams 任务执行参数
 	TaskParams string `gorm:"column:c_task_params;type:text;not null;default:'{}'" json:"task_params"`
 
@@ -25,6 +27,8 @@ type CollectorTaskInstance struct {
 	EndTime *time.Time `gorm:"column:c_end_time;type:datetime" json:"end_time"`
 	// Result 执行结果（JSON格式）
 	Result string `gorm:"column:c_result;type:text;not null;default:'{}'" json:"result"`
+	// Invalid 删除标记（0=有效，1=无效）
+	Invalid int `gorm:"column:c_invalid;not null;default:0" json:"invalid"`
 	// CreateTime 创建时间
 	CreateTime time.Time `gorm:"column:c_ctime;type:datetime;default:CURRENT_TIMESTAMP;index:idx_create_time" json:"create_time"`
 	// ModifyTime 修改时间

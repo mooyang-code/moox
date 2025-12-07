@@ -2,18 +2,18 @@ package api
 
 import (
 	apperrors "github.com/mooyang-code/moox/server/internal/errors"
-	"github.com/mooyang-code/moox/server/internal/service/collector"
+	"github.com/mooyang-code/moox/server/internal/service/collectmgr"
 
 	"github.com/gin-gonic/gin"
 )
 
 // CollectorDataTypeConfigHandler 采集器数据类型配置处理器
 type CollectorDataTypeConfigHandler struct {
-	service collector.DataTypeConfigService
+	service collectmgr.DataTypeConfigService
 }
 
 // NewCollectorDataTypeConfigHandler 创建采集器数据类型配置处理器
-func NewCollectorDataTypeConfigHandler(service collector.DataTypeConfigService) *CollectorDataTypeConfigHandler {
+func NewCollectorDataTypeConfigHandler(service collectmgr.DataTypeConfigService) *CollectorDataTypeConfigHandler {
 	return &CollectorDataTypeConfigHandler{
 		service: service,
 	}

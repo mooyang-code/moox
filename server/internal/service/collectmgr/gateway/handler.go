@@ -9,8 +9,8 @@ import (
 	"net/http/httptest"
 	"strings"
 
-	"github.com/mooyang-code/moox/server/internal/service/collector"
-	collectorapi "github.com/mooyang-code/moox/server/internal/service/collector/api"
+	"github.com/mooyang-code/moox/server/internal/service/collectmgr"
+	collectorapi "github.com/mooyang-code/moox/server/internal/service/collectmgr/api"
 
 	"github.com/gin-gonic/gin"
 	"trpc.group/trpc-go/trpc-go/log"
@@ -23,7 +23,7 @@ type CollectorGatewayHandler struct {
 }
 
 // NewGatewayHandler 创建采集器网关处理器
-func NewGatewayHandler(taskRuleService collector.TaskRuleService, taskInstanceService collector.TaskInstanceService, dataTypeConfigService collector.DataTypeConfigService) *CollectorGatewayHandler {
+func NewGatewayHandler(taskRuleService collectmgr.TaskRuleService, taskInstanceService collectmgr.TaskInstanceService, dataTypeConfigService collectmgr.DataTypeConfigService) *CollectorGatewayHandler {
 	gin.SetMode(gin.ReleaseMode)
 	engine := gin.New()
 

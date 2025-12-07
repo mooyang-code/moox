@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/mooyang-code/moox/server/internal/service/collector/model"
+	"github.com/mooyang-code/moox/server/internal/service/collectmgr/model"
 
 	"gorm.io/gorm"
 )

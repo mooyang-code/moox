@@ -1,4 +1,4 @@
-package collector
+package collectmgr
 
 import (
 	"time"
@@ -206,4 +206,26 @@ func PaginatedResponse(message string, data interface{}, total int64) *APIRespon
 		Total:   total,
 		Time:    time.Now(),
 	}
+}
+
+// ========== 任务规划器相关类型 ==========
+
+// SyncResult 单规则同步结果
+type SyncResult struct {
+	RuleID    string `json:"rule_id"`
+	Created   int    `json:"created"`   // 新建实例数
+	Updated   int    `json:"updated"`   // 更新实例数
+	Deleted   int    `json:"deleted"`   // 删除实例数
+	Unchanged int    `json:"unchanged"` // 未变化数
+}
+
+// BatchSyncResult 批量同步结果
+type BatchSyncResult struct {
+	TotalRules   int     `json:"total_rules"`
+	SyncedRules  int     `json:"synced_rules"`
+	FailedRules  int     `json:"failed_rules"`
+	TotalCreated int     `json:"total_created"`
+	TotalUpdated int     `json:"total_updated"`
+	TotalDeleted int     `json:"total_deleted"`
+	Errors       []error `json:"-"`
 }

@@ -2,18 +2,18 @@ package api
 
 import (
 	apperrors "github.com/mooyang-code/moox/server/internal/errors"
-	"github.com/mooyang-code/moox/server/internal/service/collector"
+	"github.com/mooyang-code/moox/server/internal/service/collectmgr"
 
 	"github.com/gin-gonic/gin"
 )
 
 // CollectorTaskInstanceHandler 采集任务实例处理器
 type CollectorTaskInstanceHandler struct {
-	service collector.TaskInstanceService
+	service collectmgr.TaskInstanceService
 }
 
 // NewCollectorTaskInstanceHandler 创建采集任务实例处理器
-func NewCollectorTaskInstanceHandler(service collector.TaskInstanceService) *CollectorTaskInstanceHandler {
+func NewCollectorTaskInstanceHandler(service collectmgr.TaskInstanceService) *CollectorTaskInstanceHandler {
 	return &CollectorTaskInstanceHandler{
 		service: service,
 	}
@@ -62,7 +62,7 @@ func (h *CollectorTaskInstanceHandler) GetTaskInstanceDetail(c *gin.Context) {
 
 // CreateTaskInstance 创建任务实例
 func (h *CollectorTaskInstanceHandler) CreateTaskInstance(c *gin.Context) {
-	var instance collector.TaskInstanceDTO
+	var instance collectmgr.TaskInstanceDTO
 	if err := c.ShouldBindJSON(&instance); err != nil {
 		HandleAppError(c, apperrors.InvalidParam("request", "参数绑定失败"))
 		return
@@ -86,7 +86,7 @@ func (h *CollectorTaskInstanceHandler) UpdateTaskInstance(c *gin.Context) {
 		return
 	}
 
-	var instance collector.TaskInstanceDTO
+	var instance collectmgr.TaskInstanceDTO
 	if err := c.ShouldBindJSON(&instance); err != nil {
 		HandleAppError(c, apperrors.InvalidParam("request", "参数绑定失败"))
 		return

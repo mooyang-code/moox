@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/mooyang-code/moox/server/internal/service/collector/model"
+	"github.com/mooyang-code/moox/server/internal/service/collectmgr/model"
 
 	"gorm.io/gorm"
 )
@@ -62,18 +62,40 @@ type CollectorTaskInstanceDAO interface {
 	CompleteInstance(ctx context.Context, instanceID string, success bool, result string) error
 	
 	// ========== 批量操作 ==========
-	
+
 	// BatchCreateInstances 批量创建实例
 	BatchCreateInstances(ctx context.Context, instances []*model.CollectorTaskInstance) error
-	
+
 	// BatchUpdateStatus 批量更新实例状态
 	BatchUpdateStatus(ctx context.Context, instanceIDs []string, status int, result string) error
-	
+
 	// CleanupOldInstances 清理旧的实例记录
 	CleanupOldInstances(ctx context.Context, days int) error
-	
+
 	// GetInstanceStatistics 获取实例统计信息
 	GetInstanceStatistics(ctx context.Context, ruleID string) (map[string]interface{}, error)
+
+	// ========== 任务规划器相关 ==========
+
+	// GetActiveInstancesByRule 获取规则的有效实例（用于增量更新）
+	// 只返回 c_invalid = 0 的实例
+	GetActiveInstancesByRule(ctx context.Context, ruleID string) ([]*model.CollectorTaskInstance, error)
+
+	// InvalidateInstancesByRule 批量标记规则实例为无效
+	// 将 c_invalid 设置为 1
+	InvalidateInstancesByRule(ctx context.Context, ruleID string) error
+
+	// BatchUpdateParams 批量更新实例参数
+	BatchUpdateParams(ctx context.Context, updates []*InstanceParamUpdate) error
+
+	// BatchInvalidate 批量使实例失效
+	BatchInvalidate(ctx context.Context, taskIDs []string) error
+}
+
+// InstanceParamUpdate 实例参数更新结构
+type InstanceParamUpdate struct {
+	TaskID     string // 任务ID
+	TaskParams string // 新的任务参数
 }
 
 type collectorTaskInstanceDaoImpl struct {
@@ -411,14 +433,14 @@ func (d *collectorTaskInstanceDaoImpl) CleanupOldInstances(ctx context.Context, 
 // GetInstanceStatistics 获取实例统计信息
 func (d *collectorTaskInstanceDaoImpl) GetInstanceStatistics(ctx context.Context, ruleID string) (map[string]interface{}, error) {
 	query := d.db.WithContext(ctx)
-	
+
 	if ruleID != "" {
 		query = query.Where("c_rule_id = ?", ruleID)
 	}
 
 	// 统计各状态数量
 	var totalCount, pendingCount, runningCount, successCount, failedCount int64
-	
+
 	query.Model(&model.CollectorTaskInstance{}).Count(&totalCount)
 	query.Where("c_status = ?", 0).Count(&pendingCount)  // 待执行
 	query.Where("c_status = ?", 1).Count(&runningCount)  // 执行中
@@ -440,4 +462,78 @@ func (d *collectorTaskInstanceDaoImpl) GetInstanceStatistics(ctx context.Context
 	}
 
 	return statistics, nil
+}
+
+// GetActiveInstancesByRule 获取规则的有效实例（用于增量更新）
+func (d *collectorTaskInstanceDaoImpl) GetActiveInstancesByRule(ctx context.Context, ruleID string) ([]*model.CollectorTaskInstance, error) {
+	var instances []*model.CollectorTaskInstance
+	result := d.db.WithContext(ctx).
+		Where("c_rule_id = ? AND c_invalid = ?", ruleID, 0).
+		Order("c_ctime DESC").
+		Find(&instances)
+
+	if result.Error != nil {
+		return nil, fmt.Errorf("failed to get active instances by rule: %w", result.Error)
+	}
+	return instances, nil
+}
+
+// InvalidateInstancesByRule 批量标记规则实例为无效
+func (d *collectorTaskInstanceDaoImpl) InvalidateInstancesByRule(ctx context.Context, ruleID string) error {
+	result := d.db.WithContext(ctx).
+		Model(&model.CollectorTaskInstance{}).
+		Where("c_rule_id = ? AND c_invalid = ?", ruleID, 0).
+		Updates(map[string]interface{}{
+			"c_invalid": 1,
+			"c_mtime":   time.Now(),
+		})
+
+	if result.Error != nil {
+		return fmt.Errorf("failed to invalidate instances by rule: %w", result.Error)
+	}
+	return nil
+}
+
+// BatchUpdateParams 批量更新实例参数
+func (d *collectorTaskInstanceDaoImpl) BatchUpdateParams(ctx context.Context, updates []*InstanceParamUpdate) error {
+	if len(updates) == 0 {
+		return nil
+	}
+
+	now := time.Now()
+	// 使用事务批量更新
+	return d.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		for _, update := range updates {
+			result := tx.Model(&model.CollectorTaskInstance{}).
+				Where("c_task_id = ?", update.TaskID).
+				Updates(map[string]interface{}{
+					"c_task_params": update.TaskParams,
+					"c_mtime":       now,
+				})
+			if result.Error != nil {
+				return fmt.Errorf("failed to update instance params for %s: %w", update.TaskID, result.Error)
+			}
+		}
+		return nil
+	})
+}
+
+// BatchInvalidate 批量使实例失效
+func (d *collectorTaskInstanceDaoImpl) BatchInvalidate(ctx context.Context, taskIDs []string) error {
+	if len(taskIDs) == 0 {
+		return nil
+	}
+
+	result := d.db.WithContext(ctx).
+		Model(&model.CollectorTaskInstance{}).
+		Where("c_task_id IN ?", taskIDs).
+		Updates(map[string]interface{}{
+			"c_invalid": 1,
+			"c_mtime":   time.Now(),
+		})
+
+	if result.Error != nil {
+		return fmt.Errorf("failed to batch invalidate instances: %w", result.Error)
+	}
+	return nil
 }

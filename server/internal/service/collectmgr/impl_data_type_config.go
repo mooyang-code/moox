@@ -1,10 +1,10 @@
-package collector
+package collectmgr
 
 import (
 	"context"
 	"fmt"
 
-	"github.com/mooyang-code/moox/server/internal/service/collector/dao"
+	"github.com/mooyang-code/moox/server/internal/service/collectmgr/dao"
 
 	"gorm.io/gorm"
 )

@@ -1,14 +1,14 @@
 package api
 
 import (
-	"github.com/mooyang-code/moox/server/internal/service/collector"
+	"github.com/mooyang-code/moox/server/internal/service/collectmgr"
 
 	"github.com/gin-gonic/gin"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
 // RegisterCollectorRoutes 注册采集器相关路由
-func RegisterCollectorRoutes(router *gin.RouterGroup, taskRuleService collector.TaskRuleService, taskInstanceService collector.TaskInstanceService, dataTypeConfigService collector.DataTypeConfigService) {
+func RegisterCollectorRoutes(router *gin.RouterGroup, taskRuleService collectmgr.TaskRuleService, taskInstanceService collectmgr.TaskInstanceService, dataTypeConfigService collectmgr.DataTypeConfigService) {
 	// 采集任务规则路由
 	taskRuleHandler := NewCollectorTaskRuleHandler(taskRuleService)
 	taskRuleGroup := router.Group("/task-rule")
