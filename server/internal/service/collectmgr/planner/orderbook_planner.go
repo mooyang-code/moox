@@ -1,4 +1,4 @@
-package distributor
+package planner
 
 import (
 	"context"
@@ -9,18 +9,18 @@ import (
 	"github.com/mooyang-code/moox/server/internal/service/collectmgr/model"
 )
 
-// OrderbookDistributor OrderBook分配器
-type OrderbookDistributor struct {
-	base *BaseDistributor
+// OrderbookPlanner OrderBook规划器
+type OrderbookPlanner struct {
+	base *BasePlanner
 }
 
-// NewOrderbookDistributor 创建OrderBook分配器
-func NewOrderbookDistributor(base *BaseDistributor) *OrderbookDistributor {
-	return &OrderbookDistributor{base: base}
+// NewOrderbookPlanner 创建OrderBook规划器
+func NewOrderbookPlanner(base *BasePlanner) *OrderbookPlanner {
+	return &OrderbookPlanner{base: base}
 }
 
 // GetDataType 返回支持的数据类型
-func (d *OrderbookDistributor) GetDataType() string {
+func (d *OrderbookPlanner) GetDataType() string {
 	return model.DataTypeOrderbook
 }
 
@@ -29,7 +29,7 @@ func (d *OrderbookDistributor) GetDataType() string {
 //   - "*" 表示全部对象
 //   - "BTC-*" 匹配所有以 BTC- 开头的交易对
 //   - "*-USDT" 匹配所有以 -USDT 结尾的交易对
-func (d *OrderbookDistributor) GetTargetObjects(ctx context.Context, rule *dto.TaskRuleDTO) ([]string, error) {
+func (d *OrderbookPlanner) GetTargetObjects(ctx context.Context, rule *dto.TaskRuleDTO) ([]string, error) {
 	// 1. 从规则参数解析 objects（可能包含通配符）
 	params, err := d.base.ParseCollectParams(rule.CollectParams)
 	if err != nil {
@@ -52,7 +52,7 @@ func (d *OrderbookDistributor) GetTargetObjects(ctx context.Context, rule *dto.T
 }
 
 // BuildTaskParams 为指定对象构建任务参数
-func (d *OrderbookDistributor) BuildTaskParams(ctx context.Context, rule *dto.TaskRuleDTO, object string) (string, error) {
+func (d *OrderbookPlanner) BuildTaskParams(ctx context.Context, rule *dto.TaskRuleDTO, object string) (string, error) {
 	params, err := d.base.ParseCollectParams(rule.CollectParams)
 	if err != nil {
 		return "{}", err
@@ -80,6 +80,6 @@ func (d *OrderbookDistributor) BuildTaskParams(ctx context.Context, rule *dto.Ta
 }
 
 // GetMatchingNodes 获取匹配的节点列表
-func (d *OrderbookDistributor) GetMatchingNodes(ctx context.Context, rule *dto.TaskRuleDTO) ([]*cloudnodemodel.CloudNode, error) {
+func (d *OrderbookPlanner) GetMatchingNodes(ctx context.Context, rule *dto.TaskRuleDTO) ([]*cloudnodemodel.CloudNode, error) {
 	return d.base.GetMatchingNodes(ctx, rule, d.GetDataType())
 }

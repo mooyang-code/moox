@@ -1,4 +1,4 @@
-package distributor
+package planner
 
 import (
 	"context"
@@ -9,18 +9,18 @@ import (
 	"github.com/mooyang-code/moox/server/internal/service/collectmgr/model"
 )
 
-// TradeDistributor Trade分配器
-type TradeDistributor struct {
-	base *BaseDistributor
+// TradePlanner Trade规划器
+type TradePlanner struct {
+	base *BasePlanner
 }
 
-// NewTradeDistributor 创建Trade分配器
-func NewTradeDistributor(base *BaseDistributor) *TradeDistributor {
-	return &TradeDistributor{base: base}
+// NewTradePlanner 创建Trade规划器
+func NewTradePlanner(base *BasePlanner) *TradePlanner {
+	return &TradePlanner{base: base}
 }
 
 // GetDataType 返回支持的数据类型
-func (d *TradeDistributor) GetDataType() string {
+func (d *TradePlanner) GetDataType() string {
 	return model.DataTypeTrade
 }
 
@@ -29,7 +29,7 @@ func (d *TradeDistributor) GetDataType() string {
 //   - "*" 表示全部对象
 //   - "BTC-*" 匹配所有以 BTC- 开头的交易对
 //   - "*-USDT" 匹配所有以 -USDT 结尾的交易对
-func (d *TradeDistributor) GetTargetObjects(ctx context.Context, rule *dto.TaskRuleDTO) ([]string, error) {
+func (d *TradePlanner) GetTargetObjects(ctx context.Context, rule *dto.TaskRuleDTO) ([]string, error) {
 	// 1. 从规则参数解析 objects（可能包含通配符）
 	params, err := d.base.ParseCollectParams(rule.CollectParams)
 	if err != nil {
@@ -52,7 +52,7 @@ func (d *TradeDistributor) GetTargetObjects(ctx context.Context, rule *dto.TaskR
 }
 
 // BuildTaskParams 为指定对象构建任务参数
-func (d *TradeDistributor) BuildTaskParams(ctx context.Context, rule *dto.TaskRuleDTO, object string) (string, error) {
+func (d *TradePlanner) BuildTaskParams(ctx context.Context, rule *dto.TaskRuleDTO, object string) (string, error) {
 	params, err := d.base.ParseCollectParams(rule.CollectParams)
 	if err != nil {
 		return "{}", err
@@ -79,6 +79,6 @@ func (d *TradeDistributor) BuildTaskParams(ctx context.Context, rule *dto.TaskRu
 }
 
 // GetMatchingNodes 获取匹配的节点列表
-func (d *TradeDistributor) GetMatchingNodes(ctx context.Context, rule *dto.TaskRuleDTO) ([]*cloudnodemodel.CloudNode, error) {
+func (d *TradePlanner) GetMatchingNodes(ctx context.Context, rule *dto.TaskRuleDTO) ([]*cloudnodemodel.CloudNode, error) {
 	return d.base.GetMatchingNodes(ctx, rule, d.GetDataType())
 }

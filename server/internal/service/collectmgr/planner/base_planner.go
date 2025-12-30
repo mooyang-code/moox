@@ -1,4 +1,4 @@
-package distributor
+package planner
 
 import (
 	"context"
@@ -15,6 +15,7 @@ import (
 // CollectParams 采集参数（从 JSON 解析）
 type CollectParams struct {
 	InstType  string   `json:"inst_type"`  // 产品类型: SPOT-现货, SWAP-永续合约, FUTURES-交割合约
+	InstTypes []string `json:"inst_types"` // 产品类型列表（用于 Symbol 任务）["SPOT", "SWAP", "FUTURES"]
 	Objects   []string `json:"objects"`    // 标的列表 ["BTC-USDT", "ETH-USDT"]
 	Intervals []string `json:"intervals"`  // K线周期 ["1m", "5m", "1h"]
 	Depth     int      `json:"depth"`      // 订单簿深度
@@ -34,24 +35,24 @@ type TaskParams struct {
 	Keywords   []string `json:"keywords,omitempty"`    // 关键词
 }
 
-// BaseDistributor 基础分配器
-// 提供通用能力，被具体分配器组合使用
-type BaseDistributor struct {
+// BasePlanner 基础规划器
+// 提供通用能力，被具体规划器组合使用
+type BasePlanner struct {
 	nodeDAO        cloudnodedao.CloudNodeDAO
 	symbolProvider SymbolProvider
 }
 
-// NewBaseDistributor 创建基础分配器
-func NewBaseDistributor(nodeDAO cloudnodedao.CloudNodeDAO, symbolProvider SymbolProvider) *BaseDistributor {
-	return &BaseDistributor{
+// NewBasePlanner 创建基础规划器
+func NewBasePlanner(nodeDAO cloudnodedao.CloudNodeDAO, symbolProvider SymbolProvider) *BasePlanner {
+	return &BasePlanner{
 		nodeDAO:        nodeDAO,
 		symbolProvider: symbolProvider,
 	}
 }
 
-// GetMatchingNodes 通用的节点匹配逻辑（三种分配策略）
-// 任务分配时，只选择在线节点
-func (b *BaseDistributor) GetMatchingNodes(ctx context.Context, rule *dto.TaskRuleDTO, dataType string) ([]*cloudnodemodel.CloudNode, error) {
+// GetMatchingNodes 通用的节点匹配逻辑（三种规划策略）
+// 任务规划时，只选择在线节点
+func (b *BasePlanner) GetMatchingNodes(ctx context.Context, rule *dto.TaskRuleDTO, dataType string) ([]*cloudnodemodel.CloudNode, error) {
 	// 构建状态过滤：仅选择在线节点
 	onlineStatus := cloudnodemodel.NodeStatusOnline
 	filter := &cloudnodedao.NodeStatusFilter{Status: &onlineStatus}
@@ -87,7 +88,7 @@ func (b *BaseDistributor) GetMatchingNodes(ctx context.Context, rule *dto.TaskRu
 }
 
 // ParseCollectParams 解析采集参数 JSON
-func (b *BaseDistributor) ParseCollectParams(params string) (*CollectParams, error) {
+func (b *BasePlanner) ParseCollectParams(params string) (*CollectParams, error) {
 	var cp CollectParams
 	if params == "" || params == "{}" {
 		return &cp, nil
@@ -99,7 +100,7 @@ func (b *BaseDistributor) ParseCollectParams(params string) (*CollectParams, err
 }
 
 // GetSymbolProvider 获取标的提供者
-func (b *BaseDistributor) GetSymbolProvider() SymbolProvider {
+func (b *BasePlanner) GetSymbolProvider() SymbolProvider {
 	if b.symbolProvider == nil {
 		// 返回默认实现，包含硬编码的标的列表
 		return &DefaultSymbolProvider{}
@@ -110,7 +111,7 @@ func (b *BaseDistributor) GetSymbolProvider() SymbolProvider {
 // MergeUnique 合并两个字符串切片并去重
 func MergeUnique(a, b []string) []string {
 	seen := make(map[string]bool)
-	result := make([]string, 0, len(a)+len(b))
+	var result []string
 
 	for _, s := range a {
 		if s != "" && !seen[s] {
@@ -144,7 +145,7 @@ func ResolveObjectPatterns(patterns []string, allObjects []string) []string {
 	}
 
 	seen := make(map[string]bool)
-	result := make([]string, 0)
+	var result []string
 
 	for _, pattern := range patterns {
 		if pattern == "" {
@@ -187,7 +188,7 @@ func matchWildcard(pattern string, candidates []string) []string {
 		return []string{}
 	}
 
-	result := make([]string, 0)
+	var result []string
 	for _, s := range candidates {
 		if re.MatchString(s) {
 			result = append(result, s)
