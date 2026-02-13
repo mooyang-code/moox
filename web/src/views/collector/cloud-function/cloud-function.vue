@@ -17,8 +17,9 @@
               </a-tag>
             </a-option>
           </a-select>
-          <a-select placeholder="节点类型" v-model="form.nodeType" style="width: 120px" allow-clear>
-            <a-option value="scf">云函数</a-option>
+          <a-select placeholder="节点类型" v-model="form.nodeType" style="width: 180px" allow-clear>
+            <a-option value="scf-event">云函数（事件型）</a-option>
+            <a-option value="scf-web">云函数（Web型）</a-option>
             <a-option value="server">服务器</a-option>
           </a-select>
           <a-select placeholder="节点状态" v-model="form.status" style="width: 120px" allow-clear>
@@ -149,13 +150,6 @@
               </template>
             </a-table-column>
             <a-table-column title="命名空间" data-index="namespace" :width="120"></a-table-column>
-            <a-table-column title="节点类型" data-index="node_type" :width="100">
-              <template #cell="{ record }">
-                <a-tag bordered size="small" :color="record.node_type === 'scf' ? 'blue' : 'orange'">
-                  {{ record.node_type === 'scf' ? '云函数' : '服务器' }}
-                </a-tag>
-              </template>
-            </a-table-column>
             <a-table-column title="地区" data-index="region" :width="150">
               <template #cell="{ record }">
                 {{ getRegionName(record.region) }}
@@ -174,7 +168,7 @@
                 <span v-else>-</span>
               </template>
             </a-table-column>
-            <a-table-column title="支持的采集器" data-index="supported_collectors" :width="200">
+            <a-table-column title="支持的采集器" data-index="supported_collectors" :width="150">
               <template #cell="{ record }">
                 <div v-if="getSupportedCollectors(record.supported_collectors).length > 0" style="display: flex; flex-wrap: wrap; gap: 4px;">
                   <a-tag
@@ -201,9 +195,9 @@
                 <span v-else>-</span>
               </template>
             </a-table-column>
-            <a-table-column title="状态" :width="100" align="center">
+            <a-table-column title="状态" :width="80" align="center">
               <template #cell="{ record }">
-                <a-tag bordered size="small" 
+                <a-tag bordered size="small"
                   :color="getStatusColor(record.status)">
                   {{ getStatusText(record.status) }}
                 </a-tag>
@@ -216,7 +210,7 @@
                     <template #icon><icon-edit /></template>
                     <span>编辑</span>
                   </a-button>
-                  <a-button v-if="record.node_type === 'scf'" type="primary" size="mini" @click="onDeploy(record)" :disabled="taskPolling">
+                  <a-button v-if="['scf-event', 'scf-web'].includes(record.node_type)" type="primary" size="mini" @click="onDeploy(record)" :disabled="taskPolling">
                     <template #icon><icon-upload /></template>
                     <span>部署</span>
                   </a-button>
@@ -262,7 +256,15 @@
             </a-option>
           </a-select>
         </a-form-item>
-        
+
+        <a-form-item field="nodeType" label="节点类型" required>
+          <a-select v-model="batchAddForm.nodeType" placeholder="请选择节点类型" style="width: 100%">
+            <a-option value="scf-event">云函数（事件型）</a-option>
+            <a-option value="scf-web">云函数（Web型）</a-option>
+            <a-option value="server">服务器</a-option>
+          </a-select>
+        </a-form-item>
+
         <a-form-item field="region" label="地区" required>
           <a-select v-model="batchAddForm.region" placeholder="请选择地区" style="width: 100%">
             <a-option :value="REGION_UNLIMITED">不限</a-option>
@@ -519,8 +521,9 @@
     />
 
     <!-- 代码包版本管理弹窗 -->
-    <FunctionPackageManage 
-      v-model="functionPackageManageVisible" 
+    <FunctionPackageManage
+      v-model="functionPackageManageVisible"
+      :package-type="currentPackageType"
       @refresh="loadData"
     />
 
@@ -548,8 +551,8 @@
             {{ selectedNodeDetail.namespace || '-' }}
           </a-descriptions-item>
           <a-descriptions-item label="节点类型">
-            <a-tag bordered size="small" :color="selectedNodeDetail.node_type === 'scf' ? 'blue' : 'orange'">
-              {{ selectedNodeDetail.node_type === 'scf' ? '云函数' : '服务器' }}
+            <a-tag bordered size="small" :color="getNodeTypeColor(selectedNodeDetail.node_type)">
+              {{ getNodeTypeLabel(selectedNodeDetail.node_type) }}
             </a-tag>
           </a-descriptions-item>
           <a-descriptions-item label="地区">
@@ -743,12 +746,16 @@
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted, onBeforeUnmount, h, watch } from 'vue';
 import { Message, Modal } from '@arco-design/web-vue';
+import { useRoute } from 'vue-router';
 import { api } from '@/api/config';
 import { getFunctionPackageList, getFunctionPackageDetail, downloadPackageByURL, type FunctionPackage } from '@/api/function-package';
 import { AsyncTaskManager, asyncTaskManager, TaskStatus } from '@/utils/async-task';
 import type { TaskStatusResponse, TaskDetailItem } from '@/utils/async-task';
 import CloudAccountManage from '../cloud-account/cloud-account-manage.vue';
 import FunctionPackageManage from './function-package-manage.vue';
+
+// 获取当前路由
+const route = useRoute();
 
 // 接口定义
 interface CloudFunction {
@@ -838,6 +845,7 @@ const tagOptions = ['国内', '海外'];
 const batchAddVisible = ref(false);
 const batchAddForm = reactive({
   cloudAccountId: '',
+  nodeType: 'scf-event', // 节点类型，默认为事件型云函数
   region: 'ap-guangzhou',
   tag: '',
   packageId: '', // 代码包版本ID
@@ -924,12 +932,48 @@ const batchPlanPlannedTotal = computed(() => batchPlanItems.value.reduce((sum, i
 const batchPlanTotalAvailable = computed(() => batchPlanItems.value.reduce((sum, item) => sum + (Number(item.availableNodes) || 0), 0));
 const batchPlanTarget = computed(() => Math.min(batchPlanRequested.value, batchPlanTotalAvailable.value));
 
+// 根据路由路径判断当前的 package_type
+const currentPackageType = computed(() => {
+  const path = route.path;
+  if (path.includes('/collector/cloud-function')) {
+    return 'data_collector';
+  } else if (path.includes('/factor/cloud-function')) {
+    return 'factor_calculator';
+  }
+  return undefined;
+});
+
+// 根据路由路径判断默认的节点类型
+const defaultNodeType = computed(() => {
+  const path = route.path;
+  if (path.includes('/collector/cloud-function')) {
+    return 'scf-event'; // 数据采集默认为事件型
+  } else if (path.includes('/factor/cloud-function')) {
+    return 'scf-web'; // 因子计算默认为 Web 型
+  }
+  return 'scf-event'; // 兜底默认值
+});
+
+// 根据路由路径判断当前的业务类型
+const currentBizType = computed(() => {
+  const path = route.path;
+  if (path.includes('/collector/cloud-function')) {
+    return 'data_collector'; // 数据采集
+  } else if (path.includes('/factor/cloud-function')) {
+    return 'factor_calculator'; // 因子计算
+  }
+  return 'data_collector'; // 兜底默认值
+});
+
 // 生命周期钩子
 onMounted(async () => {
+  // 根据路由设置默认的节点类型筛选条件
+  form.nodeType = defaultNodeType.value;
+
   await loadData();
   await loadCloudAccounts();
   await loadRegions(); // 加载地区列表
-  
+
   // 检查并恢复任务状态
   await asyncTaskManager.checkAndRestoreTask(handleTaskRestore);
 });
@@ -1084,6 +1128,7 @@ const onBatchAdd = async () => {
   
   // 重置表单
   batchAddForm.cloudAccountId = cloudAccountOptions.value[0]?.account_id || '';
+  batchAddForm.nodeType = defaultNodeType.value; // 根据路由设置默认节点类型
   batchAddForm.region = 'ap-hongkong';
   batchAddForm.tag = getRegionTag(batchAddForm.region) || '海外';
   batchAddForm.packageId = '';
@@ -1112,6 +1157,10 @@ const handleBatchAddOk = async () => {
     Message.warning('请选择云账户');
     return;
   }
+  if (!batchAddForm.nodeType) {
+    Message.warning('请选择节点类型');
+    return;
+  }
   if (!batchAddForm.region) {
     Message.warning('请选择地区');
     return;
@@ -1128,7 +1177,7 @@ const handleBatchAddOk = async () => {
     Message.warning('请输入有效的节点数量');
     return;
   }
-  
+
   // 关闭弹窗
   batchAddVisible.value = false;
 
@@ -1146,7 +1195,8 @@ const buildCreateNodeTask = (region: string, index: number) => ({
   requestParams: {
     cloud_account_id: batchAddForm.cloudAccountId,
     namespace: batchAddForm.namespace || undefined,
-    node_type: 'scf',
+    node_type: batchAddForm.nodeType, // 使用表单中选择的节点类型
+    biz_type: currentBizType.value, // 根据路由设置业务类型
     region,
     tag: getRegionTag(region) || batchAddForm.tag,
     package_id: batchAddForm.packageId,
@@ -1252,7 +1302,7 @@ const fetchRegionUsage = async (regionCode: string, tag: string) => {
   const response = await api.post('/cloudnode/GetNodeList', {
     region: regionCode,
     tag,
-    node_type: 'scf',
+    node_type: batchAddForm.nodeType, // 使用当前选择的节点类型
     page: 1,
     page_size: 1
   });
@@ -1404,15 +1454,16 @@ const loadAvailablePackages = async (page: number = 1) => {
     const response = await getFunctionPackageList({
       page: page,
       page_size: packagesPagination.value.pageSize,
-      status: 1 // 只获取可用状态的代码包
+      status: 1, // 只获取可用状态的代码包
+      package_type: currentPackageType.value // 根据当前路由过滤代码包类型
     });
-    
+
     if (response?.code === 200 && response?.data) {
       // 按时间倒序排列
       availablePackages.value = (response.data || []).sort((a: any, b: any) => {
         return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
       });
-      
+
       // 更新分页信息
       packagesPagination.value.current = page;
       packagesPagination.value.total = response.total || response.data.length;
@@ -1436,9 +1487,10 @@ const loadAvailablePackagesForCreation = async () => {
     const response = await getFunctionPackageList({
       page: 1,
       page_size: 100, // 获取较多数据
-      status: 1 // 只获取可用状态的代码包
+      status: 1, // 只获取可用状态的代码包
+      package_type: currentPackageType.value // 根据当前路由过滤代码包类型
     });
-    
+
     if (response?.code === 200 && response?.data) {
       // 按时间倒序排列
       availablePackagesForCreation.value = (response.data || []).sort((a: any, b: any) => {
@@ -1540,6 +1592,7 @@ const loadData = async (showEmptyTip = false) => {
       cloud_account_id: form.cloudAccountId,
       region: form.region,
       node_type: form.nodeType,
+      biz_type: currentBizType.value, // 根据路由添加业务类型过滤
       status: form.status,
       page: pagination.value.current,
       page_size: pagination.value.pageSize
@@ -1655,6 +1708,24 @@ const getProviderName = (provider: string) => {
     'aws': 'AWS'
   };
   return providerMap[provider] || provider;
+};
+
+const getNodeTypeLabel = (nodeType: string) => {
+  const labelMap: Record<string, string> = {
+    'scf-event': '云函数（事件型）',
+    'scf-web': '云函数（Web型）',
+    'server': '服务器'
+  };
+  return labelMap[nodeType] || nodeType;
+};
+
+const getNodeTypeColor = (nodeType: string) => {
+  const colorMap: Record<string, string> = {
+    'scf-event': 'blue',
+    'scf-web': 'cyan',
+    'server': 'orange'
+  };
+  return colorMap[nodeType] || 'gray';
 };
 
 const getRegionName = (region: string) => {
@@ -2031,7 +2102,7 @@ const reset = () => {
   form.cloudAccountId = '';
   form.nodeId = '';
   form.region = '';
-  form.nodeType = '';
+  form.nodeType = defaultNodeType.value; // 重置为路由对应的默认节点类型
   form.status = '';
   search();
 };
@@ -2310,13 +2381,14 @@ const executeBatchDeploy = async () => {
 const loadSingleDeployPackages = async () => {
   try {
     singleDeployPackagesLoading.value = true;
-    
+
     const response = await getFunctionPackageList({
       page: singleDeployPackagesPagination.value.current,
       page_size: singleDeployPackagesPagination.value.pageSize,
-      status: 1 // 只获取可用状态的包
+      status: 1, // 只获取可用状态的包
+      package_type: currentPackageType.value // 根据当前路由过滤代码包类型
     });
-    
+
     if (response?.code === 200 && response?.data) {
       singleDeployPackages.value = response.data || [];
       singleDeployPackagesPagination.value.total = response.total || 0;
