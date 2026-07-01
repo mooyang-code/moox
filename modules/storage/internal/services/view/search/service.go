@@ -10,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/storage/internal/core/metadata"
 	devicebleve "github.com/mooyang-code/moox/modules/storage/internal/infra/device/bleve"
 	pb "github.com/mooyang-code/moox/modules/storage/proto/gen"
 )
@@ -19,14 +18,14 @@ import (
 type Options struct {
 	Root      string
 	BlevePath string
-	Metadata  metadata.Reader
+	Metadata  any
 }
 
 // Service 实现 Record 视图的索引写入和检索能力。
 type Service struct {
 	root      string
 	blevePath string
-	metadata  metadata.Reader
+	metadata  any
 	openMu    sync.Mutex
 	indexes   sync.Map
 }

@@ -1,10 +1,11 @@
-package deriver
+package builder
 
 import (
 	"context"
 	"errors"
 	"strings"
 
+	viewsvc "github.com/mooyang-code/moox/modules/storage/internal/services/view"
 	pb "github.com/mooyang-code/moox/modules/storage/proto/gen"
 	"google.golang.org/protobuf/proto"
 )
@@ -13,8 +14,8 @@ func (s *Service) processTimeSeriesBatch(ctx context.Context, keys []*pb.TimeSer
 	if len(keys) == 0 {
 		return nil
 	}
-	if s == nil || s.reader == nil || s.metadataReader == nil || s.views == nil {
-		return errors.New("deriver time-series processor requires reader, metadata reader and view writer")
+	if s == nil || s.reader == nil || s.metadata == nil || s.views == nil {
+		return errors.New("view builder time-series processor requires reader, metadata client and view writer")
 	}
 	rows, err := s.currentTimeSeriesRows(ctx, keys)
 	if err != nil {
@@ -33,7 +34,7 @@ func (s *Service) processTimeSeriesBatch(ctx context.Context, keys []*pb.TimeSer
 		grouped[groupKey] = append(grouped[groupKey], row)
 	}
 	for key, datasetRows := range grouped {
-		views, err := s.metadataReader.ListViewsByDataset(ctx, key.spaceID, key.datasetID)
+		views, err := s.metadata.ListViewsByDataset(ctx, key.spaceID, key.datasetID)
 		if err != nil {
 			return err
 		}
@@ -41,11 +42,11 @@ func (s *Service) processTimeSeriesBatch(ctx context.Context, keys []*pb.TimeSer
 			if !strings.EqualFold(item.GetEngine(), "duckdb") {
 				continue
 			}
-			columns, _, err := s.metadataReader.ListViewColumns(ctx, item.GetSpaceId(), item.GetViewId(), &pb.Page{Size: 10000})
+			columns, _, err := s.metadata.ListViewColumns(ctx, item.GetSpaceId(), item.GetViewId(), &pb.Page{Size: 10000})
 			if err != nil {
 				return err
 			}
-			mapped, ok, err := TimeSeriesRowsForView(ctx, item, columns, datasetRows, s.readTimeSeriesProjectionRow)
+			mapped, ok, err := viewsvc.TimeSeriesRowsForView(ctx, item, columns, datasetRows, s.readTimeSeriesProjectionRow)
 			if err != nil {
 				return err
 			}

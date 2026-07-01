@@ -1,4 +1,4 @@
-package deriver
+package builder
 
 import (
 	"context"
@@ -6,7 +6,7 @@ import (
 	"sync"
 
 	"github.com/mooyang-code/moox/modules/storage/internal/core/eventbus"
-	"github.com/mooyang-code/moox/modules/storage/internal/core/metadata"
+	viewsvc "github.com/mooyang-code/moox/modules/storage/internal/services/view"
 	pb "github.com/mooyang-code/moox/modules/storage/proto/gen"
 	"google.golang.org/protobuf/proto"
 	trpc "trpc.group/trpc-go/trpc-go"
@@ -16,14 +16,13 @@ const defaultMaxWorkers = 1
 
 // Service consumes storage row-change events and updates derived view stores.
 type Service struct {
-	events         eventbus.Bus
-	reader         FactReader
-	metadata       metadata.Store
-	metadataReader metadata.Reader
-	views          TimeSeriesViewWriter
-	search         RecordViewIndexer
-	batchOpts      BatchOptions
-	maxWorkers     int
+	events     eventbus.Bus
+	reader     FactReader
+	metadata   viewsvc.Metadata
+	views      TimeSeriesViewWriter
+	search     RecordViewIndexer
+	batchOpts  BatchOptions
+	maxWorkers int
 
 	mu                sync.Mutex
 	runCtx            context.Context
@@ -45,7 +44,7 @@ type recordDeriveItem struct {
 	done chan error
 }
 
-// NewService creates a standalone deriver service.
+// NewService creates a standalone view builder service.
 func NewService(opts Options) *Service {
 	batchOpts := normalizeBatchOptions(BatchOptions{
 		BatchSize: opts.BatchSize,
@@ -55,51 +54,46 @@ func NewService(opts Options) *Service {
 	if maxWorkers <= 0 {
 		maxWorkers = defaultMaxWorkers
 	}
-	reader := opts.MetadataReader
-	if reader == nil {
-		reader = opts.Metadata
-	}
 	return &Service{
-		events:         opts.Events,
-		reader:         opts.Reader,
-		metadata:       opts.Metadata,
-		metadataReader: reader,
-		views:          opts.Views,
-		search:         opts.Search,
-		batchOpts:      batchOpts,
-		maxWorkers:     maxWorkers,
+		events:     opts.Events,
+		reader:     opts.Reader,
+		metadata:   opts.Metadata,
+		views:      opts.Views,
+		search:     opts.Search,
+		batchOpts:  batchOpts,
+		maxWorkers: maxWorkers,
 	}
 }
 
-// Start subscribes the deriver service to row-change events.
+// Start subscribes the view builder service to row-change events.
 func (s *Service) Start(ctx context.Context) error {
 	if s == nil {
-		return errors.New("deriver service is nil")
+		return errors.New("view builder service is nil")
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	subscriber, ok := s.events.(eventbus.Subscriber)
 	if !ok {
-		return errors.New("deriver service requires subscribable event bus")
+		return errors.New("view builder service requires subscribable event bus")
 	}
 	if s.reader == nil {
-		return errors.New("deriver service requires fact reader")
+		return errors.New("view builder service requires fact reader")
 	}
-	if s.metadataReader == nil {
-		return errors.New("deriver service requires metadata reader")
+	if s.metadata == nil {
+		return errors.New("view builder service requires metadata client")
 	}
 	if s.views == nil {
-		return errors.New("deriver service requires time-series view writer")
+		return errors.New("view builder service requires time-series view writer")
 	}
 	if s.search == nil {
-		return errors.New("deriver service requires record view indexer")
+		return errors.New("view builder service requires record view indexer")
 	}
 
 	s.mu.Lock()
 	if s.cancel != nil {
 		s.mu.Unlock()
-		return errors.New("deriver service is already started")
+		return errors.New("view builder service is already started")
 	}
 	runCtx, cancel := context.WithCancel(ctx)
 	timeSeriesBatcher := newBatcher[timeSeriesDeriveItem](s.batchOpts)
@@ -206,7 +200,7 @@ func (s *Service) enqueueTimeSeries(ctx context.Context, event *pb.TimeSeriesRow
 	addCtx := s.runCtx
 	s.mu.Unlock()
 	if batcher == nil {
-		return errors.New("deriver time-series batcher is not started")
+		return errors.New("view builder time-series batcher is not started")
 	}
 	if addCtx == nil {
 		addCtx = ctx
@@ -240,7 +234,7 @@ func (s *Service) enqueueRecord(ctx context.Context, event *pb.RecordRowsChanged
 	addCtx := s.runCtx
 	s.mu.Unlock()
 	if batcher == nil {
-		return errors.New("deriver record batcher is not started")
+		return errors.New("view builder record batcher is not started")
 	}
 	if addCtx == nil {
 		addCtx = ctx
@@ -335,7 +329,7 @@ func retInfoError(ret *pb.RetInfo) error {
 	return errors.New(ret.GetMsg())
 }
 
-func markPending(ctx context.Context, store metadata.Store, item *pb.View) error {
+func markPending(ctx context.Context, store viewsvc.Metadata, item *pb.View) error {
 	if store == nil || item == nil {
 		return nil
 	}

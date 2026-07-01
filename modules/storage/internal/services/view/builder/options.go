@@ -1,11 +1,11 @@
-package deriver
+package builder
 
 import (
 	"context"
 	"time"
 
 	"github.com/mooyang-code/moox/modules/storage/internal/core/eventbus"
-	"github.com/mooyang-code/moox/modules/storage/internal/core/metadata"
+	viewsvc "github.com/mooyang-code/moox/modules/storage/internal/services/view"
 	pb "github.com/mooyang-code/moox/modules/storage/proto/gen"
 )
 
@@ -19,17 +19,16 @@ type RecordViewIndexer interface {
 	IndexRecordViewRows(ctx context.Context, resultName string, columns []*pb.ViewColumn, rows []*pb.RecordRow) error
 }
 
-// Options controls the storage deriver service.
+// Options controls the storage view builder service.
 type Options struct {
-	Events         eventbus.Bus
-	Reader         FactReader
-	Metadata       metadata.Store
-	MetadataReader metadata.Reader
-	Views          TimeSeriesViewWriter
-	Search         RecordViewIndexer
-	BatchSize      int
-	BatchWait      time.Duration
-	MaxWorkers     int
+	Events     eventbus.Bus
+	Reader     FactReader
+	Metadata   viewsvc.Metadata
+	Views      TimeSeriesViewWriter
+	Search     RecordViewIndexer
+	BatchSize  int
+	BatchWait  time.Duration
+	MaxWorkers int
 }
 
 // BatchOptions controls batch aggregation.

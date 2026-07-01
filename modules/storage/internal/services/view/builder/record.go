@@ -1,10 +1,11 @@
-package deriver
+package builder
 
 import (
 	"context"
 	"errors"
 	"strings"
 
+	viewsvc "github.com/mooyang-code/moox/modules/storage/internal/services/view"
 	pb "github.com/mooyang-code/moox/modules/storage/proto/gen"
 	"google.golang.org/protobuf/proto"
 )
@@ -13,8 +14,8 @@ func (s *Service) processRecordBatch(ctx context.Context, keys []*pb.RecordKey) 
 	if len(keys) == 0 {
 		return nil
 	}
-	if s == nil || s.reader == nil || s.metadataReader == nil || s.search == nil {
-		return errors.New("deriver record processor requires reader, metadata reader and record indexer")
+	if s == nil || s.reader == nil || s.metadata == nil || s.search == nil {
+		return errors.New("view builder record processor requires reader, metadata client and record indexer")
 	}
 	rows, err := s.currentRecordRows(ctx, keys)
 	if err != nil {
@@ -33,7 +34,7 @@ func (s *Service) processRecordBatch(ctx context.Context, keys []*pb.RecordKey) 
 		grouped[groupKey] = append(grouped[groupKey], row)
 	}
 	for key, datasetRows := range grouped {
-		views, err := s.metadataReader.ListViewsByDataset(ctx, key.spaceID, key.datasetID)
+		views, err := s.metadata.ListViewsByDataset(ctx, key.spaceID, key.datasetID)
 		if err != nil {
 			return err
 		}
@@ -41,11 +42,11 @@ func (s *Service) processRecordBatch(ctx context.Context, keys []*pb.RecordKey) 
 			if !strings.EqualFold(item.GetEngine(), "bleve") {
 				continue
 			}
-			columns, _, err := s.metadataReader.ListViewColumns(ctx, item.GetSpaceId(), item.GetViewId(), &pb.Page{Size: 10000})
+			columns, _, err := s.metadata.ListViewColumns(ctx, item.GetSpaceId(), item.GetViewId(), &pb.Page{Size: 10000})
 			if err != nil {
 				return err
 			}
-			projected, ok, err := RecordRowsForView(ctx, item, columns, datasetRows, s.readRecordProjectionRow)
+			projected, ok, err := viewsvc.RecordRowsForView(ctx, item, columns, datasetRows, s.readRecordProjectionRow)
 			if err != nil {
 				return err
 			}

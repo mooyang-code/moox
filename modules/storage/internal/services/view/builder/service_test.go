@@ -1,4 +1,4 @@
-package deriver
+package builder
 
 import (
 	"context"
@@ -16,7 +16,7 @@ import (
 func TestServiceConsumesTimeSeriesRowsChangedAndWritesView(t *testing.T) {
 	ctx := context.Background()
 	bus := eventbus.NewMemoryBus()
-	reader := &fakeDeriverReader{
+	reader := &fakeViewBuilderReader{
 		timeSeriesRows: []*pb.TimeSeriesRow{
 			{
 				Key:     &pb.TimeSeriesKey{SpaceId: "crypto", DatasetId: "kline", SubjectId: "APT-USDT", Freq: "1m", DataTime: "2026-06-15T00:00:00Z"},
@@ -24,7 +24,7 @@ func TestServiceConsumesTimeSeriesRowsChangedAndWritesView(t *testing.T) {
 			},
 		},
 	}
-	meta := &fakeDeriverMetadata{
+	meta := &fakeViewBuilderMetadata{
 		viewsByDataset: map[string][]*pb.View{
 			"crypto/kline": {
 				{
@@ -50,14 +50,14 @@ func TestServiceConsumesTimeSeriesRowsChangedAndWritesView(t *testing.T) {
 	}
 	writer := &capturingTimeSeriesWriter{}
 	service := NewService(Options{
-		Events:         bus,
-		Reader:         reader,
-		MetadataReader: meta,
-		Views:          writer,
-		Search:         &capturingRecordIndexer{},
-		BatchSize:      1,
-		BatchWait:      time.Millisecond,
-		MaxWorkers:     1,
+		Events:     bus,
+		Reader:     reader,
+		Metadata:   meta,
+		Views:      writer,
+		Search:     &capturingRecordIndexer{},
+		BatchSize:  1,
+		BatchWait:  time.Millisecond,
+		MaxWorkers: 1,
 	})
 	if err := service.Start(ctx); err != nil {
 		t.Fatalf("Start error = %v", err)
@@ -96,7 +96,7 @@ func TestServiceConsumesTimeSeriesRowsChangedAndWritesView(t *testing.T) {
 func TestServiceTimeSeriesHandlerReturnsWriterError(t *testing.T) {
 	ctx := context.Background()
 	writerErr := errors.New("insert failed")
-	service := newStartedDeriverTestService(t, ctx, deriverTestOptions{
+	service := newStartedViewBuilderTestService(t, ctx, viewBuilderTestOptions{
 		timeSeriesRows: []*pb.TimeSeriesRow{
 			{
 				Key:     &pb.TimeSeriesKey{SpaceId: "crypto", DatasetId: "kline", SubjectId: "APT-USDT", Freq: "1m", DataTime: "2026-06-15T00:00:00Z"},
@@ -137,7 +137,7 @@ func TestServiceTimeSeriesHandlerReturnsWriterError(t *testing.T) {
 
 func TestServiceCloseFlushesPendingTimeSeriesHandler(t *testing.T) {
 	ctx := context.Background()
-	reader := &fakeDeriverReader{
+	reader := &fakeViewBuilderReader{
 		timeSeriesRows: []*pb.TimeSeriesRow{
 			{
 				Key:     &pb.TimeSeriesKey{SpaceId: "crypto", DatasetId: "kline", SubjectId: "APT-USDT", Freq: "1m", DataTime: "2026-06-15T00:00:00Z"},
@@ -145,7 +145,7 @@ func TestServiceCloseFlushesPendingTimeSeriesHandler(t *testing.T) {
 			},
 		},
 	}
-	meta := &fakeDeriverMetadata{
+	meta := &fakeViewBuilderMetadata{
 		viewsByDataset: map[string][]*pb.View{
 			"crypto/kline": {
 				{
@@ -170,14 +170,14 @@ func TestServiceCloseFlushesPendingTimeSeriesHandler(t *testing.T) {
 	}
 	writer := &capturingTimeSeriesWriter{requireLiveContext: true}
 	service := NewService(Options{
-		Events:         eventbus.NewMemoryBus(),
-		Reader:         reader,
-		MetadataReader: meta,
-		Views:          writer,
-		Search:         &capturingRecordIndexer{},
-		BatchSize:      10,
-		BatchWait:      time.Hour,
-		MaxWorkers:     1,
+		Events:     eventbus.NewMemoryBus(),
+		Reader:     reader,
+		Metadata:   meta,
+		Views:      writer,
+		Search:     &capturingRecordIndexer{},
+		BatchSize:  10,
+		BatchWait:  time.Hour,
+		MaxWorkers: 1,
 	})
 	if err := service.Start(ctx); err != nil {
 		t.Fatalf("Start error = %v", err)
@@ -215,7 +215,7 @@ func TestServiceCloseFlushesPendingTimeSeriesHandler(t *testing.T) {
 func TestServiceConsumesRecordRowsChangedAndIndexesView(t *testing.T) {
 	ctx := context.Background()
 	bus := eventbus.NewMemoryBus()
-	reader := &fakeDeriverReader{
+	reader := &fakeViewBuilderReader{
 		recordRows: []*pb.RecordRow{
 			{
 				Key:     &pb.RecordKey{SpaceId: "crypto", DatasetId: "news", RecordId: "n1", Version: "v1"},
@@ -223,7 +223,7 @@ func TestServiceConsumesRecordRowsChangedAndIndexesView(t *testing.T) {
 			},
 		},
 	}
-	meta := &fakeDeriverMetadata{
+	meta := &fakeViewBuilderMetadata{
 		viewsByDataset: map[string][]*pb.View{
 			"crypto/news": {
 				{
@@ -248,14 +248,14 @@ func TestServiceConsumesRecordRowsChangedAndIndexesView(t *testing.T) {
 	}
 	indexer := &capturingRecordIndexer{}
 	service := NewService(Options{
-		Events:         bus,
-		Reader:         reader,
-		MetadataReader: meta,
-		Views:          &capturingTimeSeriesWriter{},
-		Search:         indexer,
-		BatchSize:      1,
-		BatchWait:      time.Millisecond,
-		MaxWorkers:     1,
+		Events:     bus,
+		Reader:     reader,
+		Metadata:   meta,
+		Views:      &capturingTimeSeriesWriter{},
+		Search:     indexer,
+		BatchSize:  1,
+		BatchWait:  time.Millisecond,
+		MaxWorkers: 1,
 	})
 	if err := service.Start(ctx); err != nil {
 		t.Fatalf("Start error = %v", err)
@@ -288,7 +288,7 @@ func TestServiceConsumesRecordRowsChangedAndIndexesView(t *testing.T) {
 func TestServiceRecordHandlerReturnsIndexerError(t *testing.T) {
 	ctx := context.Background()
 	indexErr := errors.New("index failed")
-	service := newStartedDeriverTestService(t, ctx, deriverTestOptions{
+	service := newStartedViewBuilderTestService(t, ctx, viewBuilderTestOptions{
 		recordRows: []*pb.RecordRow{
 			{
 				Key:     &pb.RecordKey{SpaceId: "crypto", DatasetId: "news", RecordId: "n1", Version: "v1"},
@@ -337,11 +337,11 @@ func TestServiceStartRequiresSubscribableEventBus(t *testing.T) {
 func TestServiceStartValidatesRequiredDependencies(t *testing.T) {
 	base := func() Options {
 		return Options{
-			Events:         eventbus.NewMemoryBus(),
-			Reader:         &fakeDeriverReader{},
-			MetadataReader: &fakeDeriverMetadata{},
-			Views:          &capturingTimeSeriesWriter{},
-			Search:         &capturingRecordIndexer{},
+			Events:   eventbus.NewMemoryBus(),
+			Reader:   &fakeViewBuilderReader{},
+			Metadata: &fakeViewBuilderMetadata{},
+			Views:    &capturingTimeSeriesWriter{},
+			Search:   &capturingRecordIndexer{},
 		}
 	}
 	tests := []struct {
@@ -349,7 +349,7 @@ func TestServiceStartValidatesRequiredDependencies(t *testing.T) {
 		mut  func(*Options)
 	}{
 		{name: "reader", mut: func(opts *Options) { opts.Reader = nil }},
-		{name: "metadata reader", mut: func(opts *Options) { opts.MetadataReader = nil }},
+		{name: "metadata client", mut: func(opts *Options) { opts.Metadata = nil }},
 		{name: "views", mut: func(opts *Options) { opts.Views = nil }},
 		{name: "search", mut: func(opts *Options) { opts.Search = nil }},
 	}
@@ -365,7 +365,7 @@ func TestServiceStartValidatesRequiredDependencies(t *testing.T) {
 	}
 }
 
-type deriverTestOptions struct {
+type viewBuilderTestOptions struct {
 	timeSeriesRows []*pb.TimeSeriesRow
 	recordRows     []*pb.RecordRow
 	viewsByDataset map[string][]*pb.View
@@ -374,15 +374,15 @@ type deriverTestOptions struct {
 	indexErr       error
 }
 
-func newStartedDeriverTestService(t *testing.T, ctx context.Context, opts deriverTestOptions) *Service {
+func newStartedViewBuilderTestService(t *testing.T, ctx context.Context, opts viewBuilderTestOptions) *Service {
 	t.Helper()
 	service := NewService(Options{
 		Events: eventbus.NewMemoryBus(),
-		Reader: &fakeDeriverReader{
+		Reader: &fakeViewBuilderReader{
 			timeSeriesRows: opts.timeSeriesRows,
 			recordRows:     opts.recordRows,
 		},
-		MetadataReader: &fakeDeriverMetadata{
+		Metadata: &fakeViewBuilderMetadata{
 			viewsByDataset: opts.viewsByDataset,
 			columnsByView:  opts.columnsByView,
 		},
@@ -403,12 +403,12 @@ func newStartedDeriverTestService(t *testing.T, ctx context.Context, opts derive
 	return service
 }
 
-type fakeDeriverReader struct {
+type fakeViewBuilderReader struct {
 	timeSeriesRows []*pb.TimeSeriesRow
 	recordRows     []*pb.RecordRow
 }
 
-func (r *fakeDeriverReader) ReadTimeSeriesRows(context.Context, *pb.ReadTimeSeriesRowsReq) (*pb.ReadTimeSeriesRowsRsp, error) {
+func (r *fakeViewBuilderReader) ReadTimeSeriesRows(context.Context, *pb.ReadTimeSeriesRowsReq) (*pb.ReadTimeSeriesRowsRsp, error) {
 	rows := make([]*pb.TimeSeriesRow, 0, len(r.timeSeriesRows))
 	for _, row := range r.timeSeriesRows {
 		rows = append(rows, proto.Clone(row).(*pb.TimeSeriesRow))
@@ -416,7 +416,7 @@ func (r *fakeDeriverReader) ReadTimeSeriesRows(context.Context, *pb.ReadTimeSeri
 	return &pb.ReadTimeSeriesRowsRsp{RetInfo: successRetInfo(), Rows: rows}, nil
 }
 
-func (r *fakeDeriverReader) ReadRecordRows(context.Context, *pb.ReadRecordRowsReq) (*pb.ReadRecordRowsRsp, error) {
+func (r *fakeViewBuilderReader) ReadRecordRows(context.Context, *pb.ReadRecordRowsReq) (*pb.ReadRecordRowsRsp, error) {
 	rows := make([]*pb.RecordRow, 0, len(r.recordRows))
 	for _, row := range r.recordRows {
 		rows = append(rows, proto.Clone(row).(*pb.RecordRow))
@@ -424,13 +424,13 @@ func (r *fakeDeriverReader) ReadRecordRows(context.Context, *pb.ReadRecordRowsRe
 	return &pb.ReadRecordRowsRsp{RetInfo: successRetInfo(), Rows: rows}, nil
 }
 
-type fakeDeriverMetadata struct {
+type fakeViewBuilderMetadata struct {
 	metadata.Store
 	viewsByDataset map[string][]*pb.View
 	columnsByView  map[string][]*pb.ViewColumn
 }
 
-func (m *fakeDeriverMetadata) ListViewsByDataset(_ context.Context, spaceID string, datasetID string) ([]*pb.View, error) {
+func (m *fakeViewBuilderMetadata) ListViewsByDataset(_ context.Context, spaceID string, datasetID string) ([]*pb.View, error) {
 	views := m.viewsByDataset[spaceID+"/"+datasetID]
 	out := make([]*pb.View, 0, len(views))
 	for _, item := range views {
@@ -439,7 +439,7 @@ func (m *fakeDeriverMetadata) ListViewsByDataset(_ context.Context, spaceID stri
 	return out, nil
 }
 
-func (m *fakeDeriverMetadata) ListViewColumns(_ context.Context, spaceID string, viewID string, _ *pb.Page) ([]*pb.ViewColumn, *pb.PageResult, error) {
+func (m *fakeViewBuilderMetadata) ListViewColumns(_ context.Context, spaceID string, viewID string, _ *pb.Page) ([]*pb.ViewColumn, *pb.PageResult, error) {
 	columns := m.columnsByView[spaceID+"/"+viewID]
 	out := make([]*pb.ViewColumn, 0, len(columns))
 	for _, column := range columns {
@@ -448,8 +448,28 @@ func (m *fakeDeriverMetadata) ListViewColumns(_ context.Context, spaceID string,
 	return out, nil, nil
 }
 
-func (m *fakeDeriverMetadata) UpsertView(_ context.Context, item *pb.View) (*pb.View, error) {
+func (m *fakeViewBuilderMetadata) UpsertView(_ context.Context, item *pb.View) (*pb.View, error) {
 	return proto.Clone(item).(*pb.View), nil
+}
+
+func stringColumn(name string, value string) *pb.ColumnValue {
+	return &pb.ColumnValue{
+		ColumnName: name,
+		ValueType:  pb.FieldValueType_FIELD_VALUE_TYPE_STRING,
+		Value: &pb.TypedValue{
+			Value: &pb.TypedValue_StringValue{StringValue: value},
+		},
+	}
+}
+
+func doubleColumn(name string, value float64) *pb.ColumnValue {
+	return &pb.ColumnValue{
+		ColumnName: name,
+		ValueType:  pb.FieldValueType_FIELD_VALUE_TYPE_DOUBLE,
+		Value: &pb.TypedValue{
+			Value: &pb.TypedValue_DoubleValue{DoubleValue: value},
+		},
+	}
 }
 
 type timeSeriesWriteCall struct {

@@ -1,4 +1,4 @@
-package deriver
+package builder
 
 import (
 	"context"
@@ -105,4 +105,4 @@ func (missingAccessReader) ScanRecordRows(context.Context, string, string, *pb.V
 	return nil, nil, errMissingAccessReader
 }
 
-var errMissingAccessReader = errors.New("deriver access reader requires local reader or access service name")
+var errMissingAccessReader = errors.New("view builder access reader requires local reader or access service name")
