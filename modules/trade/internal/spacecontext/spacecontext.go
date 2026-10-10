@@ -1,19 +1,31 @@
-// Package spacecontext 取得 Trade 请求所属的 space：调用方（控制台、Strategy）把它写在 tRPC 元数据
-// x-space-id 中，主机网关原样透传；进程内调用（测试、后台任务）可以直接放进 context。
-// 业务层不接受请求体里的 space_id，防止越权。
+// Package spacecontext reads the space identity forwarded by the native gateway.
 package spacecontext
 
 import (
 	"context"
 	"strings"
 
-	"github.com/mooyang-code/moox/packages/gatewayroute"
-	trpc "trpc.group/trpc-go/trpc-go"
+	"trpc.group/trpc-go/trpc-go/codec"
+	"trpc.group/trpc-go/trpc-go/filter"
 )
+
+// SpaceIDHeader is the metadata key used by gateway forwarding.
+const SpaceIDHeader = "X-Space-Id"
+
+const SpaceFilterName = "spacectx"
 
 type ctxKey struct{}
 
-// WithSpaceID 把 space_id 放进 context，优先于 tRPC 元数据。
+func init() { filter.Register(SpaceFilterName, spaceServerFilter, nil) }
+
+func spaceServerFilter(ctx context.Context, req interface{}, next filter.ServerHandleFunc) (interface{}, error) {
+	if spaceID, ok := FromContext(ctx); ok {
+		ctx = WithSpaceID(ctx, spaceID)
+	}
+	return next(ctx, req)
+}
+
+// WithSpaceID stores space_id in context.
 func WithSpaceID(ctx context.Context, spaceID string) context.Context {
 	if spaceID == "" {
 		return ctx
@@ -21,12 +33,24 @@ func WithSpaceID(ctx context.Context, spaceID string) context.Context {
 	return context.WithValue(ctx, ctxKey{}, spaceID)
 }
 
-// FromContext 读取 space_id：先看 context，再看 tRPC 元数据；未设置时返回 ("", false)。
+// FromContext reads space_id from context.
 func FromContext(ctx context.Context) (string, bool) {
-	if v, ok := ctx.Value(ctxKey{}).(string); ok {
+	v, ok := ctx.Value(ctxKey{}).(string)
+	if ok {
 		spaceID := strings.TrimSpace(v)
 		return spaceID, spaceID != ""
 	}
-	spaceID := strings.TrimSpace(string(trpc.GetMetaData(ctx, gatewayroute.MetadataSpaceID)))
+	var spaceID string
+	var found bool
+	for key, value := range codec.Message(ctx).ServerMetaData() {
+		if !strings.EqualFold(key, SpaceIDHeader) {
+			continue
+		}
+		candidate := strings.TrimSpace(string(value))
+		if found && candidate != spaceID {
+			return "", false
+		}
+		spaceID, found = candidate, true
+	}
 	return spaceID, spaceID != ""
 }
