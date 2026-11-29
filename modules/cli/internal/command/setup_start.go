@@ -66,17 +66,17 @@ const (
 	setupStartSubjectWait = 5 * time.Minute
 	setupStartPollDefault = 3 * time.Second
 	// setupStartDatasetWait 是导入因子任务前等源数据集在 Storage 登记的时限：合成任务的目标数据集由 Collector 每分钟的
-	// 准备定时器建，全新安装时要等标签同步出标的后的下一轮，实测建任务后约 1 分钟。
+	// 准备定时器建（源数据集登记好即可），实测建任务后约 1 分钟。
 	setupStartDatasetWait = 5 * time.Minute
 )
 
 // setupStartSummary 是 setup start 的结果，跳过的内容写在 Notes 里交给用户。
 type setupStartSummary struct {
-	Status       string   `json:"status"`
-	SpaceID      string   `json:"space_id"`
-	TasksEnabled int      `json:"tasks_enabled"`
-	Plan         string   `json:"plan"`
-	Strategy     string   `json:"strategy"`
+	Status       string `json:"status"`
+	SpaceID      string `json:"space_id"`
+	TasksEnabled int    `json:"tasks_enabled"`
+	Plan         string `json:"plan"`
+	Strategy     string `json:"strategy"`
 	// Paper 是挂模拟组合的示例的结果：created、enabled、unchanged 或 skipped。
 	Paper string   `json:"paper,omitempty"`
 	Notes []string `json:"notes,omitempty"`
@@ -85,6 +85,8 @@ type setupStartSummary struct {
 // setupStartClient 是 setup start 要用的线上操作。
 type setupStartClient interface {
 	Tasks(ctx context.Context, spaceID string) ([]rpcclient.CollectionTaskSummary, error)
+	// ResampleTasks 列出空间里的 K 线合成任务。
+	ResampleTasks(ctx context.Context, spaceID string) ([]rpcclient.CollectionTaskSummary, error)
 	EnableTask(ctx context.Context, spaceID, taskID string) error
 	// SyncSubjects 立即同步一个自动标签，返回同步后的成员数；Collector 正在跑别的同步时返回 errSubjectSyncBusy。
 	SyncSubjects(ctx context.Context, spaceID, tagID string) (int, error)
@@ -246,6 +248,17 @@ func runSetupStartSteps(ctx context.Context, deps setupDeps, client setupStartCl
 		}
 		summary.TasksEnabled++
 	}
+	enabledSources := map[string]bool{}
+	for _, task := range tasks {
+		if task.Enabled || !manual[task.TaskID] {
+			enabledSources[task.TaskID] = true
+		}
+	}
+	resampled, err := setupStartEnableResample(ctx, client, spaceID, enabledSources)
+	if err != nil {
+		return summary, err
+	}
+	summary.TasksEnabled += resampled
 	// 全部启用后才触发一次：逐个触发会把任务拆成两份计划，第二份还要等第一份生效。
 	if err := client.Trigger(ctx, spaceID); err != nil {
 		return summary, err
@@ -277,7 +290,21 @@ func runSetupStartSteps(ctx context.Context, deps setupDeps, client setupStartCl
 		summary.Notes = append(summary.Notes, "没有部署 Trade，跳过默认模拟组合示例 "+paper.InstanceID)
 		return summary, nil
 	}
-	logicalID, err := setupStartPaperPortfolio(ctx, client, spaceID, paper)
+	// 实例已经在了就只管启用，不再碰 Trade：用户可能已把账户挪走、改了组合。
+	instances, err := client.Instances(ctx, spaceID)
+	if err != nil {
+		return summary, err
+	}
+	if slices.ContainsFunc(instances, func(instance setupStartInstance) bool { return instance.InstanceID == paper.InstanceID }) {
+		summary.Paper, err = setupStartStrategy(ctx, client, repository, spaceID, paper.spaceExample, "")
+		return summary, err
+	}
+	logicalID, err := setupStartPaperPortfolio(ctx, client, spaceID, paper, poll)
+	if errors.Is(err, errPaperAccountNameTaken) {
+		summary.Paper = "skipped"
+		summary.Notes = append(summary.Notes, fmt.Sprintf("交易账户名“%s”已被一个不是启用中模拟账户的账户占用（账户名在空间内唯一，关闭的账户也占名），跳过默认模拟组合示例 %s", paper.AccountName, paper.InstanceID))
+		return summary, nil
+	}
 	if err != nil {
 		return summary, err
 	}
@@ -291,19 +318,29 @@ func runSetupStartSteps(ctx context.Context, deps setupDeps, client setupStartCl
 	return summary, nil
 }
 
-// setupStartPaperPortfolio 准备示例用的模拟账户与组合，返回组合 ID：按名称复用已有的（模拟账户只认启用中的），
+// errPaperAccountNameTaken 表示示例账户名已被一个不能复用的账户占用（已关闭的模拟账户或实盘账户）。
+var errPaperAccountNameTaken = errors.New("示例模拟账户名已被占用")
+
+// setupStartMemberWait 是新建模拟账户后等它的交易会话启动的时限：Trade 每 5 秒检查一次，会话起来前加成员会被拒绝。
+const setupStartMemberWait = 30 * time.Second
+
+// setupStartPaperPortfolio 准备示例用的模拟账户与组合，返回组合 ID：按名称复用已有的启用中的模拟账户与组合，
 // 缺什么建什么；资金预留只在新建组合时设，不覆盖用户后来的修改。
-func setupStartPaperPortfolio(ctx context.Context, client setupStartClient, spaceID string, paper paperExample) (string, error) {
+func setupStartPaperPortfolio(ctx context.Context, client setupStartClient, spaceID string, paper paperExample, poll time.Duration) (string, error) {
 	accounts, err := client.TradingAccounts(ctx, spaceID)
 	if err != nil {
 		return "", err
 	}
 	accountID := ""
 	for _, account := range accounts {
-		if account.Name == paper.AccountName && len(account.Paper) > 0 && account.Status == "ENABLED" {
-			accountID = account.ID
-			break
+		if account.Name != paper.AccountName {
+			continue
 		}
+		if len(account.Paper) == 0 || account.Status != "ENABLED" {
+			return "", errPaperAccountNameTaken
+		}
+		accountID = account.ID
+		break
 	}
 	if accountID == "" {
 		if accountID, err = client.CreatePaperAccount(ctx, spaceID, paper); err != nil {
@@ -332,11 +369,57 @@ func setupStartPaperPortfolio(ctx context.Context, client setupStartClient, spac
 		logical = &setupStartLogical{ID: id}
 	}
 	if !slices.ContainsFunc(logical.Members, func(member setupStartMember) bool { return member.AccountID == accountID }) {
-		if err := client.AddLogicalMember(ctx, spaceID, logical.ID, accountID); err != nil {
+		if err := setupStartAddMember(ctx, client, spaceID, logical.ID, accountID, poll, setupStartMemberWait); err != nil {
 			return "", err
 		}
 	}
 	return logical.ID, nil
+}
+
+// setupStartAddMember 把账户加进组合；新账户的交易会话还没启动（TRADE_SESSION_NOT_READY）时稍后重试，其他错误原样返回。
+func setupStartAddMember(ctx context.Context, client setupStartClient, spaceID, logicalID, accountID string, poll, wait time.Duration) error {
+	deadline := time.Now().Add(wait)
+	for {
+		err := client.AddLogicalMember(ctx, spaceID, logicalID, accountID)
+		var business *rpcBusinessError
+		if err == nil || !errors.As(err, &business) || (business.Code != "19" && business.Code != "TRADE_SESSION_NOT_READY") || !time.Now().Before(deadline) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(poll):
+		}
+	}
+}
+
+// setupStartEnableResample 启用源任务已启用的、停用中的合成任务（可以逐级合成，按源先后多轮启用）。
+func setupStartEnableResample(ctx context.Context, client setupStartClient, spaceID string, enabled map[string]bool) (int, error) {
+	tasks, err := client.ResampleTasks(ctx, spaceID)
+	if err != nil {
+		return 0, err
+	}
+	for _, task := range tasks {
+		if task.Enabled {
+			enabled[task.TaskID] = true
+		}
+	}
+	count := 0
+	for progressed := true; progressed; {
+		progressed = false
+		for _, task := range tasks {
+			if enabled[task.TaskID] || !enabled[task.CollectParams.SourceTaskID] {
+				continue
+			}
+			if err := client.EnableTask(ctx, spaceID, task.TaskID); err != nil {
+				return count, fmt.Errorf("启用合成任务 %s：%w", task.TaskID, err)
+			}
+			enabled[task.TaskID] = true
+			count++
+			progressed = true
+		}
+	}
+	return count, nil
 }
 
 // errSubjectSyncBusy 表示 Collector 正在跑别的标的同步，稍后重试即可。
@@ -546,6 +629,10 @@ func (c gatewayStartClient) admin(spaceID string) *rpcclient.Client {
 
 func (c gatewayStartClient) Tasks(ctx context.Context, spaceID string) ([]rpcclient.CollectionTaskSummary, error) {
 	return c.admin(spaceID).ListTasks(ctx, spaceID, "kline", nil)
+}
+
+func (c gatewayStartClient) ResampleTasks(ctx context.Context, spaceID string) ([]rpcclient.CollectionTaskSummary, error) {
+	return c.admin(spaceID).ListTasks(ctx, spaceID, "kline_resample", nil)
 }
 
 func (c gatewayStartClient) EnableTask(ctx context.Context, spaceID, taskID string) error {

@@ -3,6 +3,7 @@ package command
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -41,10 +42,16 @@ type fakeStartClient struct {
 	accountsCreated int
 	membersAdded    int
 	reserve         []string
+	resample        []rpcclient.CollectionTaskSummary
+	// sessionMisses 是加成员时还要返回“会话还没有启动”的次数。
+	sessionMisses int
 }
 
 func (f *fakeStartClient) Tasks(context.Context, string) ([]rpcclient.CollectionTaskSummary, error) {
 	return f.tasks, nil
+}
+func (f *fakeStartClient) ResampleTasks(context.Context, string) ([]rpcclient.CollectionTaskSummary, error) {
+	return f.resample, nil
 }
 func (f *fakeStartClient) EnableTask(_ context.Context, _, taskID string) error {
 	require.Zero(nil2T{}, f.triggers)
@@ -118,6 +125,10 @@ func (f *fakeStartClient) CreatePaperLogical(_ context.Context, _, name string) 
 	return id, nil
 }
 func (f *fakeStartClient) AddLogicalMember(_ context.Context, _, logicalID, accountID string) error {
+	if f.sessionMisses > 0 {
+		f.sessionMisses--
+		return fmt.Errorf("AddLogicalAccountMember: %w", &rpcBusinessError{Code: "19", Msg: "交易账户会话还没有启动"})
+	}
 	for i := range f.logicals {
 		if f.logicals[i].ID == logicalID {
 			f.logicals[i].Members = append(f.logicals[i].Members, setupStartMember{AccountID: accountID})
@@ -367,6 +378,7 @@ func TestSetupStartCreatesPaperExampleOnce(t *testing.T) {
 	deps, snapshot, repository := paperStartFixture(t, true)
 	client := startClient()
 	client.datasetMisses = 2
+	client.sessionMisses = 2
 	summary, err := runSetupStart(context.Background(), deps, client, snapshot, repository, "crypto", time.Millisecond)
 	require.NoError(t, err)
 	require.Equal(t, "created", summary.Strategy)
@@ -393,19 +405,55 @@ func TestSetupStartCreatesPaperExampleOnce(t *testing.T) {
 	require.Equal(t, 2, client.created)
 }
 
-// 同名账户已停用或不是模拟账户时不复用；同名组合已有时复用、只补成员。
-func TestSetupStartPaperPortfolioReusesOnlyEnabledPaperAccount(t *testing.T) {
+// 同名账户是已关闭的模拟账户或实盘账户：账户名空间内唯一，没法新建，跳过示例并说明；同名组合已有时复用、只补成员。
+func TestSetupStartPaperExampleSkipsWhenAccountNameTaken(t *testing.T) {
 	paper := spacePaperExamples["crypto"]
-	client := &fakeStartClient{
-		accounts: []setupStartAccount{{ID: "closed", Name: paper.AccountName, Status: "DISABLED", Paper: []byte(`{}`)}, {ID: "live", Name: paper.AccountName, Status: "ENABLED"}},
-		logicals: []setupStartLogical{{ID: "mine", Name: paper.LogicalName}},
+	for _, taken := range []setupStartAccount{{ID: "closed", Name: paper.AccountName, Status: "DISABLED", Paper: []byte(`{}`)}, {ID: "live", Name: paper.AccountName, Status: "ENABLED"}} {
+		deps, snapshot, repository := paperStartFixture(t, true)
+		client := startClient()
+		client.accounts = []setupStartAccount{taken}
+		summary, err := runSetupStart(context.Background(), deps, client, snapshot, repository, "crypto", time.Millisecond)
+		require.NoError(t, err)
+		require.Equal(t, "skipped", summary.Paper)
+		require.Zero(t, client.accountsCreated)
+		require.Contains(t, strings.Join(summary.Notes, "\n"), "已被一个不是启用中模拟账户的账户占用")
 	}
-	logicalID, err := setupStartPaperPortfolio(context.Background(), client, "crypto", paper)
+
+	client := &fakeStartClient{logicals: []setupStartLogical{{ID: "mine", Name: paper.LogicalName}}}
+	logicalID, err := setupStartPaperPortfolio(context.Background(), client, "crypto", paper, time.Millisecond)
 	require.NoError(t, err)
 	require.Equal(t, "mine", logicalID)
 	require.Equal(t, 1, client.accountsCreated)
-	require.Empty(t, client.reserve)
-	require.Equal(t, []setupStartMember{{AccountID: client.accounts[2].ID}}, client.logicals[0].Members)
+	require.Empty(t, client.reserve, "已有组合不改资金设置")
+	require.Equal(t, []setupStartMember{{AccountID: client.accounts[0].ID}}, client.logicals[0].Members)
+}
+
+// 实例已在：只启用，不碰 Trade（账户可能已被挪到别的组合）。
+func TestSetupStartPaperExampleExistingInstanceSkipsTrade(t *testing.T) {
+	deps, snapshot, repository := paperStartFixture(t, true)
+	client := startClient()
+	paper := spacePaperExamples["crypto"]
+	client.instances = []setupStartInstance{{InstanceID: paper.InstanceID, Enabled: true}}
+	summary, err := runSetupStart(context.Background(), deps, client, snapshot, repository, "crypto", time.Millisecond)
+	require.NoError(t, err)
+	require.Equal(t, "unchanged", summary.Paper)
+	require.Zero(t, client.accountsCreated)
+	require.Empty(t, client.logicals)
+}
+
+// 合成任务在源任务启用后才启用（可逐级）；源任务是手动启用的、没启用时不动。
+func TestSetupStartEnablesResampleAfterItsSource(t *testing.T) {
+	client := startClient()
+	client.resample = []rpcclient.CollectionTaskSummary{{TaskID: "r2"}, {TaskID: "r1"}, {TaskID: "rm"}}
+	client.resample[0].CollectParams.SourceTaskID = "r1"
+	client.resample[1].CollectParams.SourceTaskID = "a"
+	client.resample[2].CollectParams.SourceTaskID = "m"
+	client.tasks = append(client.tasks, rpcclient.CollectionTaskSummary{TaskID: "m"})
+	summary, err := runSetupStart(context.Background(), setupDeps{}, client, testSetupSnapshot(t), startRepository(t), "crypto", time.Millisecond)
+	require.NoError(t, err)
+	require.Equal(t, []string{"a", "b", "r1", "r2"}, client.enabled)
+	require.Equal(t, 4, summary.TasksEnabled)
+	require.Equal(t, 1, client.triggers)
 }
 
 // 没有部署 Trade：观察实例照建，模拟组合示例跳过并说明。
