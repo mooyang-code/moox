@@ -124,13 +124,19 @@ sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keyc
 ## 5. 默认初始化的范围
 
 “系统默认配置”取字面意思：仓库 `config/setup/*.yaml` 的种子（Space、元数据、默认采集任务、数据集健康策略、默认因子任务 `factor-tasks.yaml`）。Collector 首次启动会把随部署放到 `<部署根>/config/collector/collection-tasks.yaml` 的种子写成默认采集任务
-（只在任务表为空时写，任务 ID 固定，因子任务的源数据集依赖这些 ID；不足时 `moox-collector-cli init --seed-file` 补种）。默认有币安现货 1m、币安合约 1m（crypto 空间）、A 股 5m 和两条 A 股日线（stockcn，沪深 300 成分股；一条纯日线，一条带复权、申万行业、财务、换手率、股本的附加字段，见 [`ashare-daily.md`](ashare-daily.md)）、港股 5m（stockhk，恒指成分 `hk_hsi`）和美股 5m（stockus，标普 500 成分 `us_spx`），都是停用状态，`setup start --space-id <空间>` 才启用（会启用这个空间里停用的 K 线任务；两条日线任务标了 `start: manual`，`setup start` 跳过并在输出里提示，要用 `collector task update --enabled=true` 显式启用），安装开始时问用户选哪个空间；不再默认采集 1h，要 1h 数据时用 `moox-cli collector task create` 自己建。内置任务只在 Collector 启动时检查，运行中删空任务不会重新写入。crypto 的内置任务采集方式是 `stream`（由 collector-stream 推送采集并补采，市场默认值），A 股与港美股是 `scf`，不需要手工切换；crypto 不依赖云函数，首份计划要等 collector-stream 在线，用 `moox-cli collector status` 和 `setup verify` 确认。`ingest-mode get` 建好任务就能查到。
+（只在任务表为空时写，任务 ID 固定，因子任务的源数据集依赖这些 ID；不足时 `moox-collector-cli init --seed-file` 补种）。默认有币安现货 1m、币安合约 1m、合约 1m 合成 5m（crypto 空间；合成任务没有标签，种子里直接启用，源任务启用后跟着合成）、A 股 5m 和两条 A 股日线（stockcn，沪深 300 成分股；一条纯日线，一条带复权、申万行业、财务、换手率、股本的附加字段，见 [`ashare-daily.md`](ashare-daily.md)）、港股 5m（stockhk，恒指成分 `hk_hsi`）和美股 5m（stockus，标普 500 成分 `us_spx`），都是停用状态，`setup start --space-id <空间>` 才启用（会启用这个空间里停用的 K 线任务；两条日线任务标了 `start: manual`，`setup start` 跳过并在输出里提示，要用 `collector task update --enabled=true` 显式启用），安装开始时问用户选哪个空间；不再默认采集 1h，要 1h 数据时用 `moox-cli collector task create` 自己建。内置任务只在 Collector 启动时检查，运行中删空任务不会重新写入。crypto 的内置任务采集方式是 `stream`（由 collector-stream 推送采集并补采，市场默认值），A 股与港美股是 `scf`，不需要手工切换；crypto 不依赖云函数，首份计划要等 collector-stream 在线，用 `moox-cli collector status` 和 `setup verify` 确认。`ingest-mode get` 建好任务就能查到。
 
 ### 默认展示策略（合约双均线）
 
 `setup start --space-id crypto` 自动创建：[`examples/strategies/dual_ma_swap_1m.yaml`](../../../examples/strategies/dual_ma_swap_1m.yaml)，绑定合约 1m 因子任务 `ftask_swap_1m`，固定 ID `default_dual_ma_swap_1m`，观察实例，不挂账户、只计算不投递。重复运行不会重复创建。
 
 快线 `ma__5` 在慢线 `ma__10` 之上的合约都持有，等权，单个最多 5%。前几根 `ma__10` 为空时记 `too_many_missing`，第一个 ok 之前按积累处理，上限是 30 分钟与 20 个周期中较长的那个；`ma__10` 攒够 10 根 1m K 线就有值，所以十几分钟内看到第一个结果。示例不写 `factor_params`，不独占关联因子任务：用户自己的实例也引用 `ftask_swap_1m` 时照常创建，两个实例共用这个任务。
+
+### 默认模拟组合示例（合约 5m 双均线）
+
+部署了 Trade 时，`setup start --space-id crypto` 还会：导入合约 5m 因子任务 `ftask_swap_5m`（源是内置合成任务 `dasftksvjhj2jom4vhm0` 的结果 `dataset_dasftksvjhj2jom4vhm0`，导入前等它在 Storage 登记，最多 5 分钟）；建币安永续模拟账户“默认合约模拟账户”（全仓、初始 100000 USDT、费率与 `trade paper create` 默认值相同）和组合“默认合约模拟组合”（新建时资金预留 5%），把账户加进组合；再建策略 `default_dual_ma_swap_5m`（[`examples/strategies/dual_ma_swap_5m.yaml`](../../../examples/strategies/dual_ma_swap_5m.yaml)，规则同 1m 示例）和挂这个组合的实例 `default_dual_ma_swap_5m_paper` 并启用。账户与组合按名称复用（停用的同名模拟账户不复用），组合已存在时不改它的资金设置。
+
+实例启用后先试运行，只出影子目标、不下单：`ma__10` 要攒够 10 根 5m（约 50 分钟），之后 `trade shadow list --instance-id default_dual_ma_swap_5m_paper` 能看到会话号，`strategy instance confirm --space-id crypto --instance-id default_dual_ma_swap_5m_paper --session-id <会话> --yes` 后才在模拟账户里下单。没部署 Trade 时跳过这一套并在输出里说明。
 
 ### A 股空间（stockcn）
 

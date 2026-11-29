@@ -5,7 +5,7 @@
 | 文件 | 消费方 | 内容 |
 | --- | --- | --- |
 | `metadata.yaml` | `moox-cli setup init` | 业务 Space、数据源、标签、数据集与列（Storage 元数据） |
-| `collection-tasks.yaml` | Collector | 默认采集任务 |
+| `collection-tasks.yaml` | Collector | 默认采集任务（含合约 1m 合成 5m 的合成任务） |
 | `factor-tasks.yaml` | `moox-cli setup start` | 默认因子定义与因子任务 |
 
 `metadata.yaml` 的 Space 包含 `stockcn`、`stockhk`、`stockus` 和 `crypto`，都是业务空间；主机快照存在 Monitor 自己的库里，Storage 没有系统空间。
