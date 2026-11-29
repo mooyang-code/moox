@@ -9,6 +9,7 @@ import (
 	"github.com/mooyang-code/moox/modules/factor/internal/domain"
 	"github.com/mooyang-code/moox/modules/factor/internal/periodclock"
 	"github.com/mooyang-code/moox/modules/factor/internal/pipeline"
+	"github.com/mooyang-code/moox/modules/factor/internal/seriesstore"
 	"github.com/mooyang-code/moox/modules/factor/internal/storageio"
 	"github.com/stretchr/testify/require"
 )
@@ -404,3 +405,22 @@ func TestGapFillerCachesMarkerNotFoundWithinSweep(t *testing.T) {
 	}
 	require.Equal(t, 2, failing.reads, "读失败不缓存")
 }
+
+// 没有水位的任务（从没跑过实时周期）不按“往前补进历史”登记的待办重算，其他原因的待办照常重算。
+func TestSeriesFollowerSkipsEarliestMovedWithoutWatermark(t *testing.T) {
+	factor := gapFactor("ma", domain.FactorTypeTimeSeries, false)
+	f := newGapFixture(t, fakeUniverse{}, factor)
+	follower := &seriesFollower{sets: f.sets, source: fakeColumns{}, exec: f.chunks, chunk: 60, periods: noCommitted{}}
+	moved := []seriesstore.PendingSpan{{Subject: "BTC", From: gapT0, To: gapT0, Reason: seriesstore.PendingEarliestMoved}}
+	require.NoError(t, follower.recomputeTask(context.Background(), "fset", moved))
+	require.Empty(t, f.chunks.calls)
+
+	changed := []seriesstore.PendingSpan{{Subject: "BTC", From: gapT0, To: gapT0.Add(time.Minute), Reason: "storage_change"}}
+	require.NoError(t, follower.recomputeTask(context.Background(), "fset", changed))
+	require.NotEmpty(t, f.chunks.calls)
+}
+
+// noCommitted 是没有水位记录的任务（从没跑过实时周期）。
+type noCommitted struct{}
+
+func (noCommitted) CommittedThrough(string) (time.Time, bool) { return time.Time{}, false }
