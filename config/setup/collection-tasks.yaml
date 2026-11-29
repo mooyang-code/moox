@@ -20,6 +20,22 @@ tasks:
   collect_params:
     output_fields: [open, high, low, close, volume, quote_volume, trade_num]
     frequency: 1m
+# 合约 1m 合成 5m，给因子任务 ftask_swap_5m 和挂默认模拟组合的示例策略用。和直采任务一样默认停用：
+# setup start 启用完 K 线任务后，再启用源任务已启用的合成任务（没启动 crypto 时不会有一个永远没数据的数据集在告警）。
+# 参数与 collector resample preview 推导的一致。
+- space_id: crypto
+  task_id: dasftksvjhj2jom4vhm0
+  task_name: Binance 合约 K 线 5m（1m 合成）
+  description: 默认模拟组合示例用，从合约 1m 合成
+  data_type: kline_resample
+  enabled: false
+  creator: moox-setup
+  collect_params:
+    source_task_id: dasftksvjhj2jom4vhdg
+    source_dataset_id: dataset_dasftksvjhj2jom4vhdg
+    source_frequency: 1m
+    source_series_tag: venue:binance|market:swap|source:swap_http
+    target_frequency: 5m
 - space_id: stockcn
   task_id: dasftksvjhj2jom4vhh0
   task_name: A 股 K 线 5m

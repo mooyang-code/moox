@@ -67,6 +67,17 @@ tasks:
       - {factor: return_std}
       - {factor: vwap}
 
+  # 合约 5m 任务：读 collection-tasks.yaml 里“Binance 合约 K 线 5m（1m 合成）”的结果，
+  # 给挂默认模拟组合的示例（examples/strategies/dual_ma_swap_5m.yaml）用，只放它用到的两个成员。
+  - id: ftask_swap_5m
+    name: 合约五分钟
+    space_id: crypto
+    source_dataset_id: dataset_dasftksvjhj2jom4vhm0
+    frequency: 5m
+    members:
+      - {factor: ma, params: {window: 5}}
+      - {factor: ma, params: {window: 10}}
+
   # A 股 5m 任务：读 collection-tasks.yaml 里“A 股 K 线 5m”任务的结果（沪深 300 成分股）。
   # 只放双均线示例（examples/strategies/dual_ma_cn_5m.yaml）用到的两个成员，最长只回看 10 根，上线当天就能出结果；
   # EMA 等长回看因子在 A 股 5m 上要几年的历史（默认 EMA 最大回看 49995 根，每个交易日只有 48 根），需要时再加，并同步调大保留期。

@@ -1,0 +1,21 @@
+# 默认模拟盘示例：合约双均线（5/10），5m，读 ftask_swap_5m（由合约 1m 合成的 5m K 线）的全部合约。
+#
+# setup start --space-id crypto 自动建这个策略和实例 default_dual_ma_swap_5m_paper，实例挂默认模拟组合
+# “默认合约模拟组合”（币安永续模拟账户，初始 100000 USDT，预留 5% 资金）。启用后先试运行、只出影子目标，
+# 确认后才在模拟账户里下单：moox-cli strategy instance confirm --space-id crypto --instance-id default_dual_ma_swap_5m_paper --session-id <会话> --yes。
+#
+# 规则与 dual_ma_swap_1m 相同，只把周期换成 5m：调仓次数是 1m 的五分之一，手续费低得多。
+name: dual_ma_swap_5m
+bar: 5m
+
+rules:
+  - id: ma_above
+    name: 5 周期均线在 10 周期均线之上
+    type: rank
+    filter: "ma__5 > ma__10"
+    score: "rank(ma__5 / ma__10 - 1)"
+    select: {top: 10000}
+    weight: {total: 1, method: equal, cap: 0.05}
+
+portfolio:
+  leverage: 1
