@@ -741,8 +741,8 @@ func chunkRequest(spaceID, functionName string, plan *marketfetch.Plan, chunk st
 	}, nil
 }
 
-// runChunk 调用补采函数执行一个分块，随后复查该块的缺口。force 表示分块属于强制重拉作业：函数报失败时退回重试
-// （见下文），而不是直接记失败。seed 表示分块属于历史补齐作业：按地域轮流派发、按根数限速，在补采函数上少占一个并发。
+// runChunk 调用补采函数执行一个分块，随后复查该块的缺口。force 表示分块属于强制重拉作业，seed 表示分块属于历史补齐作业：
+// 这两种分块在函数报失败时退回重试（见下文），而不是直接记失败；补齐分块还按地域轮流派发、按根数限速，在补采函数上少占一个并发。
 func (b *Backfiller) runChunk(ctx context.Context, spaceID string, chunk store.BackfillChunk, force, seed bool) (finished bool) {
 	fail := func(err error) {
 		finished = true
@@ -895,18 +895,22 @@ func (b *Backfiller) runChunk(ctx context.Context, spaceID string, chunk store.B
 	if success, _ := result.Result["success"].(bool); !success && !sourceReportedEmpty(result) {
 		// 函数只因“行情源没有已收盘 K 线”失败时不算执行失败，继续走下面的复查与缺失判定。
 		failure := fmt.Errorf("function reported failure: code=%d message=%q result=%v", result.Code, result.Message, result.Result)
-		if !force {
+		// 补缺口的分块失败一次就记失败：缺口还在，下一轮自动检查会重新发现、重新补采。
+		if !force && !seed {
 			fail(failure)
 			return
 		}
-		// 强制重拉的行已经在库里，失败后没有缺口可让自动补采重新发现：退回待执行，由后面的认领重试，
-		// 尝试次数照常累计，超过 maxChunkAttempts 后下一次认领时记失败。这里不触发补位（返回 false），
-		// 重试等到同一空间别的分块执行完、或下一轮对账（每分钟一次）才被认领，不在原地连续重试。
-		log.WarnContextf(ctx, "collector forced backfill chunk failed and is requeued space=%s chunk=%s attempt=%d: %v", spaceID, chunk.ChunkID, chunk.Attempts, failure)
+		// 强制重拉的行已经在库里、补齐的区间早于巡检起点，失败后都没有缺口可让自动补采重新发现：退回待执行，由后面的认领重试，
+		// 尝试次数照常累计，超过 maxChunkAttempts 后下一次认领时记失败（补齐另有全部结束后的一轮整体重试）。
+		// 行情源偶发断连、超时时靠这里补回（2026-11-29 港股补齐时东方财富对南京补采函数时好时坏，59 块各只试一次就失败，
+		// 手工重试一次补回 21 块）。强制重拉不触发补位（返回 false），重试等到同一空间别的分块执行完、或下一轮对账（每分钟一次）
+		// 才被认领；补齐要触发补位：行情源一直不可用时全部分块都在失败，只靠每分钟的对账认领会让补齐拖上几天、下游一直不放行，
+		// 补位后很快试满次数记失败（调用次数最多是分块数的 5 倍，仍受补齐限速约束）。
+		log.WarnContextf(ctx, "collector backfill chunk failed and is requeued space=%s chunk=%s attempt=%d: %v", spaceID, chunk.ChunkID, chunk.Attempts, failure)
 		if err := b.Store.RequeueChunk(ctx, chunk.ID, chunk.Attempts, chunk.Missing, failure.Error()); err != nil {
 			log.WarnContextf(ctx, "collector backfill chunk requeue failed chunk=%s: %v", chunk.ChunkID, err)
 		}
-		return false
+		return seed
 	}
 	// 复查与检查同一口径：早于时间线起点的分块同样读回确认。
 	// 补齐分块与拼作业同一口径（FullHistory）：分块并发执行、先后不定，更早的分块还没写入时，
