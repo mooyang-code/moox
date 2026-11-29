@@ -267,7 +267,8 @@ func Initialize(ctx context.Context, s *server.Server, cfg *Config, version stri
 	}
 	follower := &seriesFollower{
 		data: r.data, sets: r.catalog, source: r.storage, exec: executor, periods: committedThrough{r.continuity},
-		active: r.active, interval: cfg.Sync.FollowInterval, chunk: cfg.Recalc.ChunkPeriods, now: time.Now,
+		active: r.active, seedHeld: func(set domain.EngineTask) bool { return set.SourceSeeding || r.preload.seedReleased(set) },
+		interval: cfg.Sync.FollowInterval, chunk: cfg.Recalc.ChunkPeriods, now: time.Now,
 		onGapped: func(seriesstore.Source) { r.metrics.SeriesChangeGaps.Inc() }, blocked: map[seriesstore.Source]bool{},
 	}
 
