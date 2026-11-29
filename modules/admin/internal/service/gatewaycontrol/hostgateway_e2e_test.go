@@ -307,12 +307,13 @@ func TestHostGatewayRealAdminE2E(t *testing.T) {
 	f.specs[1] = &pb.SyncTopologyHost{HostId: "storage", Enabled: true, Address: "127.0.0.2", ComponentIds: []string{"storage-view", "monitor"}}
 	require.NoError(t, f.declare())
 	// PrimaryStore 换到 control：control 的客户端改成直连本机服务端口，storage 的客户端改成跨主机经 control 网关的 11003。
+	// storage 的客户端是 monitor 身份，跨主机要过调用名单，所以这里和之后经网关的调用都用 monitor 真实使用的 ReadRows（collector 也在名单上）。
 	waitForE2E(t, 15*time.Second, "existing clients automatically switch deployment target", func() bool {
 		for _, c := range clients {
 			if !slices.Equal(c.Directory().Services[primaryPath], []string{"control"}) {
 				return false
 			}
-			result, err := c.Forward(ctx, primaryPath, "ReadTimeSeriesRows", codec.SerializationTypePB, body)
+			result, err := c.Forward(ctx, primaryPath, "ReadRows", codec.SerializationTypePB, body)
 			if err != nil || !slices.Equal(result, body) {
 				return false
 			}
@@ -345,14 +346,14 @@ func TestHostGatewayRealAdminE2E(t *testing.T) {
 	opened.closeAccepted()
 	require.Equal(t, http.StatusOK, e2eHealth(t, configs["control"].Server.HealthAddr))
 	before := backendCalls.Load()
-	result, err := clients["storage"].Forward(ctx, primaryPath, "ReadTimeSeriesRows", codec.SerializationTypePB, body)
+	result, err := clients["storage"].Forward(ctx, primaryPath, "ReadRows", codec.SerializationTypePB, body)
 	require.NoError(t, err)
 	require.Equal(t, body, result)
 	require.Greater(t, backendCalls.Load(), before)
 	waitForE2E(t, 94*time.Second, "90-second stale control readiness", func() bool {
 		return e2eHealth(t, configs["control"].Server.HealthAddr) == http.StatusServiceUnavailable
 	})
-	result, err = clients["storage"].Forward(ctx, primaryPath, "ReadTimeSeriesRows", codec.SerializationTypePB, body)
+	result, err = clients["storage"].Forward(ctx, primaryPath, "ReadRows", codec.SerializationTypePB, body)
 	require.NoError(t, err)
 	require.Equal(t, body, result)
 	controlProcess.stop(t)
@@ -371,7 +372,7 @@ func TestHostGatewayRealAdminE2E(t *testing.T) {
 	// 不在名单里的调用方照样被拒。
 	before = backendCalls.Load()
 	waitForE2E(t, 10*time.Second, "existing client reconnects to the restarted control gateway", func() bool {
-		result, err := clients["storage"].Forward(ctx, primaryPath, "ReadTimeSeriesRows", codec.SerializationTypePB, body)
+		result, err := clients["storage"].Forward(ctx, primaryPath, "ReadRows", codec.SerializationTypePB, body)
 		return err == nil && slices.Equal(result, body)
 	})
 	controlTLS := e2eTrust(t, configs["control"].TLS.CAFile, "control")
