@@ -16,6 +16,8 @@ type CollectionTaskSummary struct {
 	TagIDs   []string                    `json:"tag_ids"`
 	Enabled  bool                        `json:"enabled"`
 	Result   CollectionTaskResultSummary `json:"result"`
+	// PrepareState 是合成任务目标数据集的准备状态（pending、waiting_view、ready、error）。
+	PrepareState string `json:"prepare_state"`
 	// CollectParams 只取合成任务的源任务 ID。
 	CollectParams struct {
 		SourceTaskID string `json:"source_task_id"`
