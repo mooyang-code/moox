@@ -132,3 +132,6 @@ docs/.vitepress/cache/
 sdk/rust/target/
 /modules/importer/
 /tools/zstddict/zstddict
+
+# 本机 skill 配置（含主机地址与密钥路径），不进仓库
+skills/moox/config/

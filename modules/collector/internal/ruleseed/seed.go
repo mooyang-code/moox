@@ -141,7 +141,13 @@ func validateTaskSeedItem(item taskSeedItem) (domain.CollectionTask, error) {
 	if err != nil {
 		return domain.CollectionTask{}, fmt.Errorf("marshal canonical collect_params: %w", err)
 	}
+	// 合成任务和经 RPC 新建时一样从“等待准备”开始，由准备定时器建目标数据集；留空会被补成 ready，目标数据集永远不建。
+	prepareState := domain.CollectionTaskPrepareState("")
+	if dataType == "kline_resample" {
+		prepareState = domain.PrepareStateWaitingView
+	}
 	return domain.CollectionTask{
+		PrepareState:    prepareState,
 		SpaceID:         spaceID,
 		TaskID:          taskID,
 		TaskName:        taskName,

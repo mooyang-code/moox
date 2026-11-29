@@ -16,6 +16,10 @@ type CollectionTaskSummary struct {
 	TagIDs   []string                    `json:"tag_ids"`
 	Enabled  bool                        `json:"enabled"`
 	Result   CollectionTaskResultSummary `json:"result"`
+	// CollectParams 只取合成任务的源任务 ID。
+	CollectParams struct {
+		SourceTaskID string `json:"source_task_id"`
+	} `json:"collect_params"`
 }
 
 // CollectionTaskResultSummary is the user-visible result state returned with
