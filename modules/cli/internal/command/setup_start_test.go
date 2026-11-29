@@ -46,6 +46,26 @@ type fakeStartClient struct {
 	// sessionMisses 是加成员时还要返回“会话还没有启动”的次数。
 	sessionMisses int
 	resumed       []string
+	// seeds 是 HistorySeeds 的返回；seedRuns 是补齐记录还要显示 running 的查询次数。
+	seeds    []setupStartSeed
+	seedRuns int
+	// recalcs 记下提交的补算：任务 ID|作业 ID|起点|终点。
+	recalcs []string
+}
+
+func (f *fakeStartClient) HistorySeeds(context.Context, string) ([]setupStartSeed, error) {
+	seeds := slices.Clone(f.seeds)
+	if f.seedRuns > 0 {
+		f.seedRuns--
+		for i := range seeds {
+			seeds[i].Status = "running"
+		}
+	}
+	return seeds, nil
+}
+func (f *fakeStartClient) SubmitRecalc(_ context.Context, _, taskID, jobID string, from, to time.Time) error {
+	f.recalcs = append(f.recalcs, taskID+"|"+jobID+"|"+from.Format(time.RFC3339)+"|"+to.Format(time.RFC3339))
+	return nil
 }
 
 func (f *fakeStartClient) Tasks(context.Context, string) ([]rpcclient.CollectionTaskSummary, error) {
@@ -498,4 +518,44 @@ func TestPaperExampleMatchesRepositorySeeds(t *testing.T) {
 	seed, err := os.ReadFile(filepath.Join(root, "config", "setup", "collection-tasks.yaml"))
 	require.NoError(t, err)
 	require.Contains(t, string(seed), "task_id: "+strings.TrimPrefix(plan.Tasks[idx].SourceDatasetID, "dataset_"), "5m 因子任务读内置合成任务的结果")
+}
+
+// 股票空间：源数据集补完历史后，给每个因子任务提交一次补算，覆盖 [补齐起点, 现在)，作业 ID 按任务固定。
+func TestSetupStartRecalcSubmitsAfterSeedDone(t *testing.T) {
+	now := time.Date(2026, 11, 29, 2, 30, 45, 0, time.UTC)
+	clock := func() time.Time { return now }
+	client := &fakeStartClient{seeds: []setupStartSeed{{DatasetID: "ds_cn", Frequency: "5m", Status: "done", TargetFrom: "2026-02-03T01:35:00Z"}}, seedRuns: 2}
+	tasks := []setupFactorTask{{TaskID: "ftask_cn_5m", SourceDatasetID: "ds_cn", Freq: "5m"}}
+	recalc, notes, err := setupStartRecalc(context.Background(), client, "stockcn", tasks, time.Millisecond, time.Hour, clock)
+	require.NoError(t, err)
+	require.Equal(t, "submitted", recalc)
+	require.Len(t, notes, 1)
+	require.Equal(t, []string{"ftask_cn_5m|setup-start-ftask_cn_5m|2026-02-03T01:35:00Z|2026-11-29T02:30:00Z"}, client.recalcs, "补历史中先等，补完才提交一次")
+}
+
+// 时限内没补完：不提交，提示里给出补算命令。
+func TestSetupStartRecalcTimesOutWithCommand(t *testing.T) {
+	now := time.Date(2026, 11, 29, 2, 30, 0, 0, time.UTC)
+	clock := func() time.Time { now = now.Add(time.Minute); return now }
+	client := &fakeStartClient{seeds: []setupStartSeed{{DatasetID: "ds_hk", Frequency: "5m", Status: "done", TargetFrom: "2026-11-02T01:35:00Z"}}, seedRuns: 1000}
+	tasks := []setupFactorTask{{TaskID: "ftask_hk_5m", SourceDatasetID: "ds_hk", Freq: "5m"}}
+	recalc, notes, err := setupStartRecalc(context.Background(), client, "stockhk", tasks, time.Millisecond, 10*time.Minute, clock)
+	require.NoError(t, err)
+	require.Equal(t, "waiting", recalc)
+	require.Empty(t, client.recalcs)
+	require.Len(t, notes, 1)
+	require.Contains(t, notes[0], "factor recalc submit --space-id stockhk --task-id ftask_hk_5m --job-id setup-start-ftask_hk_5m")
+}
+
+// 源数据集没有补齐记录（不补历史）：等记录出现的时限过后跳过，不提交。
+func TestSetupStartRecalcSkipsWithoutSeed(t *testing.T) {
+	now := time.Date(2026, 11, 29, 2, 30, 0, 0, time.UTC)
+	clock := func() time.Time { now = now.Add(time.Minute); return now }
+	client := &fakeStartClient{}
+	tasks := []setupFactorTask{{TaskID: "ftask_us_5m", SourceDatasetID: "ds_us", Freq: "5m"}}
+	recalc, notes, err := setupStartRecalc(context.Background(), client, "stockus", tasks, time.Millisecond, time.Hour, clock)
+	require.NoError(t, err)
+	require.Empty(t, recalc)
+	require.Empty(t, notes)
+	require.Empty(t, client.recalcs)
 }
