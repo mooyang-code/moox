@@ -78,8 +78,12 @@ type setupStartSummary struct {
 	Plan         string `json:"plan"`
 	Strategy     string `json:"strategy"`
 	// Paper 是挂模拟组合的示例的结果：created、enabled、unchanged 或 skipped。
-	Paper string   `json:"paper,omitempty"`
-	Notes []string `json:"notes,omitempty"`
+	Paper string `json:"paper,omitempty"`
+	// Recalc 是给因子任务补算历史的结果：submitted（已提交补算作业）、waiting（补历史没在时限内结束，提示里给了命令）。
+	Recalc string   `json:"recalc,omitempty"`
+	Notes  []string `json:"notes,omitempty"`
+	// factorTasks 是这次导入的因子任务，补算历史时用。
+	factorTasks []setupFactorTask
 }
 
 // setupStartClient 是 setup start 要用的线上操作。
@@ -107,6 +111,18 @@ type setupStartClient interface {
 	SetReserveRatio(ctx context.Context, spaceID, logicalID, ratio string) error
 	// ResumeLogical 恢复组合的自动执行：Trade 新建的组合默认暂停。
 	ResumeLogical(ctx context.Context, spaceID, logicalID string) error
+	// HistorySeeds 列出空间里各数据集的首次历史补齐记录。
+	HistorySeeds(ctx context.Context, spaceID string) ([]setupStartSeed, error)
+	// SubmitRecalc 提交因子任务的历史补算（[from, to)，jobID 幂等：同一个 ID 重复提交返回已有的作业）。
+	SubmitRecalc(ctx context.Context, spaceID, taskID, jobID string, from, to time.Time) error
+}
+
+// setupStartSeed 是首次历史补齐记录里 setup start 关心的字段。
+type setupStartSeed struct {
+	DatasetID  string `json:"dataset_id"`
+	Frequency  string `json:"frequency"`
+	Status     string `json:"status"`
+	TargetFrom string `json:"target_from"`
 }
 
 // setupStartInstance 是策略实例里 setup start 关心的字段。
@@ -209,6 +225,15 @@ func runSetupStart(ctx context.Context, deps setupDeps, client setupStartClient,
 	if err != nil {
 		return summary, err
 	}
+	if setupStartRecalcSpaces[spaceID] && len(summary.factorTasks) > 0 {
+		recalc, notes, err := setupStartRecalc(ctx, client, spaceID, summary.factorTasks, poll, setupStartSeedWait, time.Now)
+		if err != nil {
+			return summary, err
+		}
+		summary.Recalc = recalc
+		summary.Notes = append(summary.Notes, notes...)
+		return summary, nil
+	}
 	if counter, ok := client.(historySeedingCounter); ok {
 		if running, countErr := counter.HistorySeeding(ctx, spaceID); countErr == nil && running > 0 {
 			summary.Notes = append(summary.Notes, fmt.Sprintf(setupStartHistoryNote, spaceID))
@@ -270,9 +295,14 @@ func runSetupStartSteps(ctx context.Context, deps setupDeps, client setupStartCl
 		summary.Notes = append(summary.Notes, "没有部署因子引擎，跳过因子和默认策略")
 		return summary, nil
 	}
-	factorTasks, err := setupStartFactors(ctx, deps, client, snapshot, repository, spaceID, poll)
+	imported, err := setupStartFactors(ctx, deps, client, snapshot, repository, spaceID, poll)
 	if err != nil {
 		return summary, err
+	}
+	summary.factorTasks = imported
+	factorTasks := make([]string, 0, len(imported))
+	for _, task := range imported {
+		factorTasks = append(factorTasks, task.TaskID)
 	}
 	if len(factorTasks) == 0 {
 		summary.Notes = append(summary.Notes, defaultFactorSeed+" 里没有这个空间的因子任务，跳过因子和默认策略")
@@ -538,8 +568,8 @@ func setupStartWaitPlan(ctx context.Context, client setupStartClient, spaceID st
 	}
 }
 
-// setupStartFactors 导入种子文件里这个空间的因子任务（定义是全局的，一起导入），返回导入的任务 ID。
-func setupStartFactors(ctx context.Context, deps setupDeps, client setupStartClient, snapshot *setupSnapshot, repository, spaceID string, poll time.Duration) ([]string, error) {
+// setupStartFactors 导入种子文件里这个空间的因子任务（定义是全局的，一起导入），返回导入的任务。
+func setupStartFactors(ctx context.Context, deps setupDeps, client setupStartClient, snapshot *setupSnapshot, repository, spaceID string, poll time.Duration) ([]setupFactorTask, error) {
 	plan, err := loadFactorPlan(filepath.Join(repository, filepath.FromSlash(defaultFactorSeed)), snapshot.Manifest.StoragePolicy(), spaceID)
 	if err != nil {
 		return nil, err
@@ -563,11 +593,92 @@ func setupStartFactors(ctx context.Context, deps setupDeps, client setupStartCli
 	if err := errors.Join(applyErr, service.Close()); err != nil {
 		return nil, err
 	}
-	tasks := make([]string, 0, len(plan.Tasks))
-	for _, task := range plan.Tasks {
-		tasks = append(tasks, task.TaskID)
+	return plan.Tasks, nil
+}
+
+// setupStartRecalcSpaces 是 setup start 在首次历史补齐结束后给因子任务补算历史的空间。
+// 因子任务只从就绪后的第一根实时 K 线起连续计算，补进来的历史要用补算作业算：股票市场按交易时段开收盘，
+// 休市日装好的任务一期都不会算，结果视图也接不上补算之外的历史。crypto 不补：7×24 实时从装好起就连续，
+// 结果视图从第一行起算；一年的 1m 历史补算量也太大。
+var setupStartRecalcSpaces = map[string]bool{"stockcn": true, "stockhk": true, "stockus": true}
+
+// setupStartSeedWait 是等源数据集首次历史补齐结束的时限：股票 5m 实测十几到三十分钟。
+const setupStartSeedWait = time.Hour
+
+// setupStartSeedAppear 是等补齐记录出现的时限：Collector 在采集计划生效后的巡检里建记录，超过它仍没有就是这个数据集不补历史。
+const setupStartSeedAppear = 3 * time.Minute
+
+// setupStartRecalc 等因子任务的源数据集补完历史后，给每个任务提交一次补算，覆盖 [补齐起点, 现在)；
+// 服务端把区间吸附到交易时段的 K 线上，没收盘的那根不算。作业 ID 按任务固定，重跑 setup start 不会重复提交。
+// 源数据集没有补齐记录的任务没有补进来的历史，跳过（记录由 Collector 在计划生效后建，先等 setupStartSeedAppear）；
+// 时限内没补完的给出补算命令。
+func setupStartRecalc(ctx context.Context, client setupStartClient, spaceID string, tasks []setupFactorTask, poll, wait time.Duration, now func() time.Time) (string, []string, error) {
+	started := now()
+	deadline := started.Add(wait)
+	pending := slices.Clone(tasks)
+	submitted := 0
+	for {
+		seeds, err := client.HistorySeeds(ctx, spaceID)
+		if err != nil {
+			return "", nil, err
+		}
+		var still []setupFactorTask
+		for _, task := range pending {
+			seed, ok := setupStartSeedOf(seeds, task)
+			if !ok && now().Sub(started) < setupStartSeedAppear {
+				still = append(still, task)
+				continue
+			}
+			if !ok || seed.TargetFrom == "" {
+				continue
+			}
+			if seed.Status == "running" {
+				still = append(still, task)
+				continue
+			}
+			from, err := time.Parse(time.RFC3339, seed.TargetFrom)
+			if err != nil {
+				return "", nil, fmt.Errorf("因子任务 %s：补齐起点 %q 不是 RFC3339 时刻：%w", task.TaskID, seed.TargetFrom, err)
+			}
+			to := now().UTC().Truncate(time.Minute)
+			if !to.After(from) {
+				continue
+			}
+			if err := client.SubmitRecalc(ctx, spaceID, task.TaskID, "setup-start-"+task.TaskID, from, to); err != nil {
+				return "", nil, fmt.Errorf("因子任务 %s 提交历史补算：%w", task.TaskID, err)
+			}
+			submitted++
+		}
+		pending = still
+		if len(pending) == 0 {
+			if submitted == 0 {
+				return "", nil, nil
+			}
+			return "submitted", []string{fmt.Sprintf("已给 %d 个因子任务提交历史补算，进度看 moox-cli factor recalc list --space-id %s --task-id <任务>", submitted, spaceID)}, nil
+		}
+		if !now().Before(deadline) {
+			var notes []string
+			for _, task := range pending {
+				notes = append(notes, fmt.Sprintf("因子任务 %s 的源数据集 %s 等了 %s 还在补历史，补完后执行 moox-cli factor recalc submit --space-id %s --task-id %s --job-id setup-start-%s --from <补齐起点> --to <现在>（补齐起点看 moox-cli collector history-seed list --space-id %s）；或者补完后重跑 setup start",
+					task.TaskID, task.SourceDatasetID, waitText(wait), spaceID, task.TaskID, task.TaskID, spaceID))
+			}
+			return "waiting", notes, nil
+		}
+		select {
+		case <-ctx.Done():
+			return "", nil, ctx.Err()
+		case <-time.After(poll):
+		}
 	}
-	return tasks, nil
+}
+
+func setupStartSeedOf(seeds []setupStartSeed, task setupFactorTask) (setupStartSeed, bool) {
+	for _, seed := range seeds {
+		if seed.DatasetID == task.SourceDatasetID && seed.Frequency == task.Freq {
+			return seed, true
+		}
+	}
+	return setupStartSeed{}, false
 }
 
 // setupStartWaitDataset 等源数据集可用；合成任务的目标数据集要等 Collector 的准备定时器建好。
@@ -678,6 +789,28 @@ func (c gatewayStartClient) status(ctx context.Context, spaceID string) (*collec
 		return nil, fmt.Errorf("read collector status: %w", err)
 	}
 	return status, collectorRetError("read collector status", status.GetRetInfo())
+}
+
+// HistorySeeds 列出空间里各数据集的首次历史补齐记录。
+func (c gatewayStartClient) HistorySeeds(ctx context.Context, spaceID string) ([]setupStartSeed, error) {
+	rsp := &collectorpb.ListHistorySeedsRsp{}
+	if err := c.gateway.Invoke(ctx, collectMgr, "ListHistorySeeds", &collectorpb.ListHistorySeedsReq{SpaceId: spaceID}, rsp); err != nil {
+		return nil, fmt.Errorf("list history seeds: %w", err)
+	}
+	if err := collectorRetError("list history seeds", rsp.GetRetInfo()); err != nil {
+		return nil, err
+	}
+	seeds := make([]setupStartSeed, 0, len(rsp.GetSeeds()))
+	for _, seed := range rsp.GetSeeds() {
+		seeds = append(seeds, setupStartSeed{DatasetID: seed.GetDatasetId(), Frequency: seed.GetFrequency(), Status: seed.GetStatus(), TargetFrom: seed.GetTargetFrom()})
+	}
+	return seeds, nil
+}
+
+// SubmitRecalc 提交因子任务的历史补算。
+func (c gatewayStartClient) SubmitRecalc(ctx context.Context, spaceID, taskID, jobID string, from, to time.Time) error {
+	request := map[string]any{"task_id": taskID, "job_id": jobID, "start_time": from.UTC().Format(time.RFC3339), "end_time": to.UTC().Format(time.RFC3339)}
+	return c.call(ctx, spaceID, factorMgr, "RecalcFactors", request, nil)
 }
 
 // HistorySeeding 返回空间里补齐中的数据集个数。
