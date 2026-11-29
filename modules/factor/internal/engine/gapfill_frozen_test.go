@@ -9,6 +9,8 @@ import (
 	"github.com/mooyang-code/moox/modules/factor/internal/domain"
 	"github.com/mooyang-code/moox/modules/factor/internal/periodclock"
 	"github.com/mooyang-code/moox/modules/factor/internal/pipeline"
+	"github.com/mooyang-code/moox/modules/factor/internal/recalcexec"
+	"github.com/mooyang-code/moox/modules/factor/internal/seriesstore"
 	"github.com/mooyang-code/moox/modules/factor/internal/storageio"
 	"github.com/stretchr/testify/require"
 )
@@ -404,3 +406,25 @@ func TestGapFillerCachesMarkerNotFoundWithinSweep(t *testing.T) {
 	}
 	require.Equal(t, 2, failing.reads, "读失败不缓存")
 }
+
+// 源数据集在补历史、或刚放行而重新预载还没成功时，失效重算不运行、待办留着（返回 ErrGated），放开后照常重算。
+func TestSeriesFollowerRecomputeWaitsForSeedRelease(t *testing.T) {
+	factor := gapFactor("ma", domain.FactorTypeTimeSeries, false)
+	f := newGapFixture(t, fakeUniverse{}, factor)
+	held := true
+	follower := &seriesFollower{sets: f.sets, source: fakeColumns{}, exec: f.chunks, chunk: 60, periods: noCommitted{},
+		seedHeld: func(domain.EngineTask) bool { return held }}
+	pending := []seriesstore.PendingSpan{{Subject: "BTC", From: gapT0, To: gapT0.Add(time.Minute)}}
+	err := follower.recomputeTask(context.Background(), "fset", pending)
+	require.ErrorIs(t, err, recalcexec.ErrGated)
+	require.Empty(t, f.chunks.calls)
+
+	held = false
+	require.NoError(t, follower.recomputeTask(context.Background(), "fset", pending))
+	require.NotEmpty(t, f.chunks.calls)
+}
+
+// noCommitted 是没有水位记录的任务（从没跑过实时周期）。
+type noCommitted struct{}
+
+func (noCommitted) CommittedThrough(string) (time.Time, bool) { return time.Time{}, false }
