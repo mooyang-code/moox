@@ -849,7 +849,7 @@ func TestMaintainMarksSourceDatasetMissingAndRecoversWhenDatasetReappears(t *tes
 	if follow, _ := h.worker.ListFollowTasks(ctx, &archivepb.ListFollowTasksReq{}); len(follow.GetTasks()) != 0 {
 		t.Fatalf("源数据集不存在时不应出现在跟随清单: %+v", follow.GetTasks())
 	}
-	// 任务启停状态不变，健康等级为 error（“源数据集不存在”），人工停用的任务保持 disabled；接口 blocked_reason 为空。
+	// 任务启停状态不变，健康等级为 disabled（源数据集已删除、不告警），人工停用的任务保持 disabled；接口 blocked_reason 为空。
 	task1m, _ := h.store.GetTask(ctx, "crypto", "ds_1m")
 	task1h, _ := h.store.GetTask(ctx, "crypto", "ds_1h")
 	if task1m.Status != store.StatusEnabled || !task1m.SourceMissing || task1m.BlockedReason != "" {
@@ -864,15 +864,15 @@ func TestMaintainMarksSourceDatasetMissingAndRecoversWhenDatasetReappears(t *tes
 	for _, item := range list.GetTasks() {
 		byID[item.GetDatasetId()] = item
 	}
-	if got := byID["ds_1m"]; got.GetStatus() != store.StatusEnabled || got.GetHealth() != HealthError ||
-		got.GetHealthReason() != "源数据集不存在" || got.GetBlockedReason() != "" {
+	if got := byID["ds_1m"]; got.GetStatus() != store.StatusEnabled || got.GetHealth() != HealthDisabled ||
+		got.GetHealthReason() != sourceMissingReason || got.GetBlockedReason() != "" {
 		t.Fatalf("ds_1m 视图 = %v", got)
 	}
 	if got := byID["ds_1h"]; got.GetStatus() != store.StatusDisabled || got.GetHealth() != HealthDisabled {
 		t.Fatalf("ds_1h 视图 = %v", got)
 	}
 	overview, _ := h.mgr.GetArchiveOverview(ctx, &archivepb.GetArchiveOverviewReq{})
-	if len(overview.GetAlerts()) != 1 || overview.GetAlerts()[0] != "ds_1m：源数据集不存在" {
+	if len(overview.GetAlerts()) != 0 {
 		t.Fatalf("overview alerts = %v", overview.GetAlerts())
 	}
 
@@ -1047,19 +1047,13 @@ func TestHealthLevelsFollowTheDesignTable(t *testing.T) {
 	if level, _ := eval(func(in *healthInput) { in.Task.Status = store.StatusDisabled }); level != HealthDisabled {
 		t.Fatalf("disabled = %s", level)
 	}
-	// 源数据集不存在：直接报异常“源数据集不存在”，不叠加因停跟随产生的保留期与跟随超时噪音，不带“分区登记被拒”前缀。
+	// 源数据集已删除：视同停用、不告警，也不叠加分区登记被拒、保留期等原因。
 	if level, reason := eval(func(in *healthInput) {
 		in.Task.SourceMissing = true
 		in.Task.LastSuccessAt = now.Add(-200 * time.Hour)
-	}); level != HealthError || reason != "源数据集不存在" {
-		t.Fatalf("source missing = %s %q", level, reason)
-	}
-	// 同时存在源数据集不存在与分区登记被拒时，两条独立异常原因都应呈现。
-	if level, reason := eval(func(in *healthInput) {
-		in.Task.SourceMissing = true
 		in.Task.BlockedReason = "行数倒退"
-	}); level != HealthError || !strings.Contains(reason, "源数据集不存在") || !strings.Contains(reason, "分区登记被拒：行数倒退") {
-		t.Fatalf("source missing + blocked = %s %q", level, reason)
+	}); level != HealthDisabled || reason != sourceMissingReason {
+		t.Fatalf("source missing = %s %q", level, reason)
 	}
 	// 168h 保留期：最近成功超过 120h（保留期 − 2 天）→ 异常。
 	if level, reason := eval(func(in *healthInput) { in.Task.LastSuccessAt = now.Add(-121 * time.Hour) }); level != HealthError || !strings.Contains(reason, "保留期") {
