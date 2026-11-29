@@ -45,6 +45,7 @@ type fakeStartClient struct {
 	resample        []rpcclient.CollectionTaskSummary
 	// sessionMisses 是加成员时还要返回“会话还没有启动”的次数。
 	sessionMisses int
+	resumed       []string
 }
 
 func (f *fakeStartClient) Tasks(context.Context, string) ([]rpcclient.CollectionTaskSummary, error) {
@@ -135,6 +136,10 @@ func (f *fakeStartClient) AddLogicalMember(_ context.Context, _, logicalID, acco
 		}
 	}
 	f.membersAdded++
+	return nil
+}
+func (f *fakeStartClient) ResumeLogical(_ context.Context, _, logicalID string) error {
+	f.resumed = append(f.resumed, logicalID)
 	return nil
 }
 func (f *fakeStartClient) SetReserveRatio(_ context.Context, _, logicalID, ratio string) error {
@@ -389,6 +394,7 @@ func TestSetupStartCreatesPaperExampleOnce(t *testing.T) {
 	require.Len(t, client.logicals, 1)
 	logicalID := client.logicals[0].ID
 	require.Equal(t, []string{logicalID + "=0.05"}, client.reserve)
+	require.Equal(t, []string{logicalID}, client.resumed, "新建的组合默认暂停，要恢复自动执行")
 	require.Equal(t, []setupStartMember{{AccountID: client.accounts[0].ID}}, client.logicals[0].Members)
 	require.Contains(t, client.instances, setupStartInstance{InstanceID: paper.InstanceID, StrategyID: paper.StrategyID, SpaceID: "crypto",
 		FactorTasks: map[string]string{"swap": "ftask_swap_5m"}, LogicalAccountID: logicalID, Enabled: true})
@@ -402,6 +408,7 @@ func TestSetupStartCreatesPaperExampleOnce(t *testing.T) {
 	require.Len(t, client.logicals, 1)
 	require.Equal(t, 1, client.membersAdded)
 	require.Len(t, client.reserve, 1, "已有组合不改资金设置")
+	require.Len(t, client.resumed, 1, "已有组合的暂停状态不动")
 	require.Equal(t, 2, client.created)
 }
 
@@ -425,6 +432,7 @@ func TestSetupStartPaperExampleSkipsWhenAccountNameTaken(t *testing.T) {
 	require.Equal(t, "mine", logicalID)
 	require.Equal(t, 1, client.accountsCreated)
 	require.Empty(t, client.reserve, "已有组合不改资金设置")
+	require.Empty(t, client.resumed, "已有组合的暂停状态不动")
 	require.Equal(t, []setupStartMember{{AccountID: client.accounts[0].ID}}, client.logicals[0].Members)
 }
 

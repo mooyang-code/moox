@@ -134,7 +134,7 @@ sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keyc
 
 ### 默认模拟组合示例（合约 5m 双均线）
 
-部署了 Trade 时，`setup start --space-id crypto` 还会：导入合约 5m 因子任务 `ftask_swap_5m`（源是内置合成任务 `dasftksvjhj2jom4vhm0` 的结果 `dataset_dasftksvjhj2jom4vhm0`，导入前等它在 Storage 登记，最多 5 分钟）；建币安永续模拟账户“默认合约模拟账户”（全仓、初始 100000 USDT、费率与 `trade paper create` 默认值相同）和组合“默认合约模拟组合”（新建时资金预留 5%），把账户加进组合；再建策略 `default_dual_ma_swap_5m`（[`examples/strategies/dual_ma_swap_5m.yaml`](../../../examples/strategies/dual_ma_swap_5m.yaml)，规则同 1m 示例）和挂这个组合的实例 `default_dual_ma_swap_5m_paper` 并启用。账户与组合按名称复用，组合已存在时不改它的资金设置；实例已存在时只启用、不再动账户和组合。账户名在空间内唯一（关闭的账户也占名），同名账户不是启用中的模拟账户时跳过这一套并在输出里说明。
+部署了 Trade 时，`setup start --space-id crypto` 还会：导入合约 5m 因子任务 `ftask_swap_5m`（源是内置合成任务 `dasftksvjhj2jom4vhm0` 的结果 `dataset_dasftksvjhj2jom4vhm0`，导入前等它在 Storage 登记，最多 5 分钟）；建币安永续模拟账户“默认合约模拟账户”（全仓、初始 100000 USDT、费率与 `trade paper create` 默认值相同）和组合“默认合约模拟组合”（新建时资金预留 5%，并恢复自动执行：Trade 新建的组合默认暂停），把账户加进组合；再建策略 `default_dual_ma_swap_5m`（[`examples/strategies/dual_ma_swap_5m.yaml`](../../../examples/strategies/dual_ma_swap_5m.yaml)，规则同 1m 示例）和挂这个组合的实例 `default_dual_ma_swap_5m_paper` 并启用。账户与组合按名称复用，组合已存在时不改它的资金设置；实例已存在时只启用、不再动账户和组合。账户名在空间内唯一（关闭的账户也占名），同名账户不是启用中的模拟账户时跳过这一套并在输出里说明。
 
 实例启用后先试运行，只出影子目标、不下单：`ma__10` 要攒够 10 根 5m（约 50 分钟），之后 `trade shadow list --instance-id default_dual_ma_swap_5m_paper` 能看到会话号，`strategy instance confirm --space-id crypto --instance-id default_dual_ma_swap_5m_paper --session-id <会话> --yes` 后才在模拟账户里下单。没部署 Trade 时跳过这一套并在输出里说明。
 
