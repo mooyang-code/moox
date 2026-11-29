@@ -174,3 +174,23 @@ func TestSeedIfEmptyOnlySeedsAFreshDatabase(t *testing.T) {
 	_, err = db.Tasks().GetByTaskID(ctx, "crypto", "test-task-1")
 	assert.Error(t, err)
 }
+
+// 内置合成任务写库后处于“等待准备”，启用后准备定时器才会去建目标数据集；直采任务照常是 ready。
+func TestSeededResampleTaskWaitsForPreparation(t *testing.T) {
+	ctx := context.Background()
+	db, err := store.Open(&store.Options{Path: filepath.Join(t.TempDir(), "collector.db"), DefaultIngest: markets.DefaultIngest})
+	require.NoError(t, err)
+	defer db.Close()
+	require.NoError(t, db.ApplySchema(schema.AllSQL()))
+	tasks, err := LoadFile(filepath.Join("..", "..", "..", "..", "config", "setup", "collection-tasks.yaml"))
+	require.NoError(t, err)
+	_, err = SeedIfEmpty(ctx, db.Tasks(), tasks)
+	require.NoError(t, err)
+	resample, err := db.Tasks().GetByTaskID(ctx, "crypto", "dasftksvjhj2jom4vhm0")
+	require.NoError(t, err)
+	assert.False(t, resample.Enabled, "默认停用，setup start 在源任务启用后再启用")
+	assert.Equal(t, domain.PrepareStateWaitingView, resample.PrepareState)
+	direct, err := db.Tasks().GetByTaskID(ctx, "crypto", "dasftksvjhj2jom4vhdg")
+	require.NoError(t, err)
+	assert.Equal(t, domain.PrepareStateReady, direct.PrepareState)
+}
