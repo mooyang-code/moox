@@ -370,10 +370,10 @@ func TestRepositoryFactorSeedLoads(t *testing.T) {
 	for _, task := range plan.Tasks {
 		ids = append(ids, task.TaskID)
 	}
-	require.Equal(t, []string{"ftask_cn_5m", "ftask_hk_5m", "ftask_spot_1m", "ftask_swap_1m"}, ids)
+	require.Equal(t, []string{"ftask_cn_5m", "ftask_hk_5m", "ftask_spot_1m", "ftask_swap_1m", "ftask_swap_5m"}, ids)
 	crypto, err := loadFactorPlan(path, storagepolicy.Default(), "crypto")
 	require.NoError(t, err)
-	require.Len(t, crypto.Tasks, 2)
+	require.Len(t, crypto.Tasks, 3)
 	for space, example := range spaceExamples {
 		scoped, err := loadFactorPlan(path, storagepolicy.Default(), space)
 		require.NoError(t, err)

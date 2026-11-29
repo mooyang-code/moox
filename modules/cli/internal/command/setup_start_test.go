@@ -5,12 +5,14 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/mooyang-code/moox/modules/cli/internal/rpcclient"
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/topology"
+	"github.com/mooyang-code/moox/packages/storagepolicy"
 	"github.com/stretchr/testify/require"
 )
 
@@ -31,6 +33,14 @@ type fakeStartClient struct {
 	syncSubjects  int
 	// syncHook 在一次成功同步之后调用（默认同步成功就清掉 subjectMisses）。
 	syncHook func(*fakeStartClient)
+	// datasetMisses 是数据集还没登记的查询次数。
+	datasetMisses   int
+	datasetChecks   int
+	accounts        []setupStartAccount
+	logicals        []setupStartLogical
+	accountsCreated int
+	membersAdded    int
+	reserve         []string
 }
 
 func (f *fakeStartClient) Tasks(context.Context, string) ([]rpcclient.CollectionTaskSummary, error) {
@@ -82,6 +92,44 @@ func (f *fakeStartClient) CreateInstance(_ context.Context, instance setupStartI
 	return nil
 }
 func (f *fakeStartClient) EnableInstance(context.Context, string, string) error { return nil }
+func (f *fakeStartClient) DatasetReady(_ context.Context, _, datasetID string) (bool, error) {
+	f.datasetChecks++
+	if f.datasetMisses > 0 {
+		f.datasetMisses--
+		return false, nil
+	}
+	return true, nil
+}
+func (f *fakeStartClient) TradingAccounts(context.Context, string) ([]setupStartAccount, error) {
+	return f.accounts, nil
+}
+func (f *fakeStartClient) CreatePaperAccount(_ context.Context, _ string, paper paperExample) (string, error) {
+	id := "acct-" + strings.Repeat("x", len(f.accounts)+1)
+	f.accounts = append(f.accounts, setupStartAccount{ID: id, Name: paper.AccountName, Status: "ENABLED", Paper: []byte(`{}`)})
+	f.accountsCreated++
+	return id, nil
+}
+func (f *fakeStartClient) LogicalAccounts(context.Context, string) ([]setupStartLogical, error) {
+	return f.logicals, nil
+}
+func (f *fakeStartClient) CreatePaperLogical(_ context.Context, _, name string) (string, error) {
+	id := "logical-" + strings.Repeat("x", len(f.logicals)+1)
+	f.logicals = append(f.logicals, setupStartLogical{ID: id, Name: name})
+	return id, nil
+}
+func (f *fakeStartClient) AddLogicalMember(_ context.Context, _, logicalID, accountID string) error {
+	for i := range f.logicals {
+		if f.logicals[i].ID == logicalID {
+			f.logicals[i].Members = append(f.logicals[i].Members, setupStartMember{AccountID: accountID})
+		}
+	}
+	f.membersAdded++
+	return nil
+}
+func (f *fakeStartClient) SetReserveRatio(_ context.Context, _, logicalID, ratio string) error {
+	f.reserve = append(f.reserve, logicalID+"="+ratio)
+	return nil
+}
 
 // nil2T 让 fake 里的断言失败时直接 panic，测试照样失败。
 type nil2T struct{}
@@ -92,7 +140,14 @@ func (nil2T) FailNow()                          { panic("failed") }
 func startRepository(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
+	examples := []spaceExample{}
 	for _, example := range spaceExamples {
+		examples = append(examples, example)
+	}
+	for _, paper := range spacePaperExamples {
+		examples = append(examples, paper.spaceExample)
+	}
+	for _, example := range examples {
 		name := filepath.Join(root, filepath.FromSlash(example.DSL))
 		require.NoError(t, os.MkdirAll(filepath.Dir(name), 0o755))
 		require.NoError(t, os.WriteFile(name, []byte("name: "+example.StrategyID+"\n"), 0o644))
@@ -141,10 +196,10 @@ func TestSetupStartStrategyIsRepeatableAndSharesTask(t *testing.T) {
 	repository := startRepository(t)
 	client := startClient()
 	example := spaceExamples["crypto"]
-	status, err := setupStartStrategy(context.Background(), client, repository, "crypto", example)
+	status, err := setupStartStrategy(context.Background(), client, repository, "crypto", example, "")
 	require.NoError(t, err)
 	require.Equal(t, "created", status)
-	status, err = setupStartStrategy(context.Background(), client, repository, "crypto", example)
+	status, err = setupStartStrategy(context.Background(), client, repository, "crypto", example, "")
 	require.NoError(t, err)
 	require.Equal(t, "unchanged", status, "重复运行不重复创建")
 	require.Equal(t, 1, client.created)
@@ -152,7 +207,7 @@ func TestSetupStartStrategyIsRepeatableAndSharesTask(t *testing.T) {
 	// 默认示例不写 factor_params，不独占关联任务：用户自己的实例也引用这个任务时照常创建。
 	shared := startClient()
 	shared.instances = []setupStartInstance{{InstanceID: "mine", FactorTasks: map[string]string{example.Market: example.FactorTask}}}
-	status, err = setupStartStrategy(context.Background(), shared, repository, "crypto", example)
+	status, err = setupStartStrategy(context.Background(), shared, repository, "crypto", example, "")
 	require.NoError(t, err)
 	require.Equal(t, "created", status)
 	require.Equal(t, 1, shared.created)
@@ -217,7 +272,7 @@ func TestSetupStartStockCNExampleUsesItsOwnTask(t *testing.T) {
 	repository := startRepository(t)
 	client := startClient()
 	example := spaceExamples["stockcn"]
-	status, err := setupStartStrategy(context.Background(), client, repository, "stockcn", example)
+	status, err := setupStartStrategy(context.Background(), client, repository, "stockcn", example, "")
 	require.NoError(t, err)
 	require.Equal(t, "created", status)
 	require.Equal(t, []setupStartInstance{{InstanceID: "default_dual_ma_cn_5m", StrategyID: "default_dual_ma_cn_5m", SpaceID: "stockcn", FactorTasks: map[string]string{"equity": "ftask_cn_5m"}, Enabled: true}}, client.instances)
@@ -237,7 +292,7 @@ func TestSetupStartStockHKExampleUsesItsOwnTask(t *testing.T) {
 	repository := startRepository(t)
 	require.NoError(t, os.WriteFile(filepath.Join(repository, filepath.FromSlash(example.DSL)), raw, 0o600))
 	client := startClient()
-	status, err := setupStartStrategy(context.Background(), client, repository, "stockhk", example)
+	status, err := setupStartStrategy(context.Background(), client, repository, "stockhk", example, "")
 	require.NoError(t, err)
 	require.Equal(t, "created", status)
 	require.Equal(t, []setupStartInstance{{InstanceID: "default_dual_ma_hk_5m", StrategyID: "default_dual_ma_hk_5m", SpaceID: "stockhk", FactorTasks: map[string]string{"equity": "ftask_hk_5m"}, Enabled: true}}, client.instances)
@@ -269,4 +324,122 @@ func TestSetupStartImportsOnlyThisSpaceFromTheFactorSeed(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, empty.plan.Tasks, "种子里没有这个空间的任务时不导入")
 	require.Contains(t, strings.Join(summary.Notes, "\n"), "factor-tasks.yaml 里没有这个空间的因子任务")
+}
+
+// 两个 crypto 示例都用的种子：合约 1m 给观察实例，合约 5m（合成结果）给挂模拟组合的实例。
+const testPaperSeed = `source_dir: factors
+tasks:
+  - id: ftask_swap_1m
+    name: 合约一分钟
+    space_id: crypto
+    source_dataset_id: dataset_swap_1m
+    frequency: 1m
+    members:
+      - {factor: bias}
+  - id: ftask_swap_5m
+    name: 合约五分钟
+    space_id: crypto
+    source_dataset_id: dataset_swap_5m
+    frequency: 5m
+    members:
+      - {factor: bias}
+definitions:
+  - {factor_id: bias, file: lib.yaml}
+`
+
+func paperStartFixture(t *testing.T, trade bool) (setupDeps, *setupSnapshot, string) {
+	t.Helper()
+	repository := startRepository(t)
+	seedDir := filepath.Join(repository, "config", "setup")
+	writeLibrary(t, filepath.Join(seedDir, "factors"), "lib.yaml")
+	require.NoError(t, os.WriteFile(filepath.Join(seedDir, "factor-tasks.yaml"), []byte(testPaperSeed), 0o600))
+	snapshot := testSetupSnapshot(t)
+	snapshot.Manifest.Deployments["compute"] = []string{"factor-engine"}
+	if trade {
+		snapshot.Manifest.Deployments["compute"] = append(snapshot.Manifest.Deployments["compute"], "trade")
+	}
+	deps := setupDeps{openInitFactor: func(context.Context, *setupSnapshot) (setupInitFactor, error) { return &fakeSetupInitFactor{}, nil }}
+	return deps, snapshot, repository
+}
+
+// 部署了 Trade：建模拟账户、组合（设资金预留）、成员，挂组合的实例；再跑一遍全部复用，不重复创建。
+func TestSetupStartCreatesPaperExampleOnce(t *testing.T) {
+	deps, snapshot, repository := paperStartFixture(t, true)
+	client := startClient()
+	client.datasetMisses = 2
+	summary, err := runSetupStart(context.Background(), deps, client, snapshot, repository, "crypto", time.Millisecond)
+	require.NoError(t, err)
+	require.Equal(t, "created", summary.Strategy)
+	require.Equal(t, "created", summary.Paper)
+	require.GreaterOrEqual(t, client.datasetChecks, 4, "合成数据集还没登记时等它登记再导入因子")
+	paper := spacePaperExamples["crypto"]
+	require.Len(t, client.accounts, 1)
+	require.Len(t, client.logicals, 1)
+	logicalID := client.logicals[0].ID
+	require.Equal(t, []string{logicalID + "=0.05"}, client.reserve)
+	require.Equal(t, []setupStartMember{{AccountID: client.accounts[0].ID}}, client.logicals[0].Members)
+	require.Contains(t, client.instances, setupStartInstance{InstanceID: paper.InstanceID, StrategyID: paper.StrategyID, SpaceID: "crypto",
+		FactorTasks: map[string]string{"swap": "ftask_swap_5m"}, LogicalAccountID: logicalID, Enabled: true})
+	require.Contains(t, strings.Join(summary.Notes, "\n"), "strategy instance confirm --space-id crypto --instance-id "+paper.InstanceID)
+
+	client.triggers = 0 // fake 不记任务已启用，重跑时会再启用一遍
+	summary, err = runSetupStart(context.Background(), deps, client, snapshot, repository, "crypto", time.Millisecond)
+	require.NoError(t, err)
+	require.Equal(t, "unchanged", summary.Paper)
+	require.Equal(t, 1, client.accountsCreated)
+	require.Len(t, client.logicals, 1)
+	require.Equal(t, 1, client.membersAdded)
+	require.Len(t, client.reserve, 1, "已有组合不改资金设置")
+	require.Equal(t, 2, client.created)
+}
+
+// 同名账户已停用或不是模拟账户时不复用；同名组合已有时复用、只补成员。
+func TestSetupStartPaperPortfolioReusesOnlyEnabledPaperAccount(t *testing.T) {
+	paper := spacePaperExamples["crypto"]
+	client := &fakeStartClient{
+		accounts: []setupStartAccount{{ID: "closed", Name: paper.AccountName, Status: "DISABLED", Paper: []byte(`{}`)}, {ID: "live", Name: paper.AccountName, Status: "ENABLED"}},
+		logicals: []setupStartLogical{{ID: "mine", Name: paper.LogicalName}},
+	}
+	logicalID, err := setupStartPaperPortfolio(context.Background(), client, "crypto", paper)
+	require.NoError(t, err)
+	require.Equal(t, "mine", logicalID)
+	require.Equal(t, 1, client.accountsCreated)
+	require.Empty(t, client.reserve)
+	require.Equal(t, []setupStartMember{{AccountID: client.accounts[2].ID}}, client.logicals[0].Members)
+}
+
+// 没有部署 Trade：观察实例照建，模拟组合示例跳过并说明。
+func TestSetupStartSkipsPaperExampleWithoutTrade(t *testing.T) {
+	deps, snapshot, repository := paperStartFixture(t, false)
+	client := startClient()
+	summary, err := runSetupStart(context.Background(), deps, client, snapshot, repository, "crypto", time.Millisecond)
+	require.NoError(t, err)
+	require.Equal(t, "created", summary.Strategy)
+	require.Equal(t, "skipped", summary.Paper)
+	require.Empty(t, client.accounts)
+	require.Contains(t, strings.Join(summary.Notes, "\n"), "没有部署 Trade")
+}
+
+// 数据集一直没登记：报清楚是哪个数据集、去哪里看。
+func TestSetupStartWaitDatasetTimesOut(t *testing.T) {
+	client := &fakeStartClient{datasetMisses: 1 << 30}
+	err := setupStartWaitDataset(context.Background(), client, "crypto", "dataset_x", time.Millisecond, 10*time.Millisecond)
+	require.ErrorContains(t, err, "源数据集 dataset_x")
+	require.ErrorContains(t, err, "collector task list --space-id crypto")
+}
+
+// 仓库里的种子：合成任务、合约 5m 因子任务与示例策略文件互相对得上。
+func TestPaperExampleMatchesRepositorySeeds(t *testing.T) {
+	paper := spacePaperExamples["crypto"]
+	root := repoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(paper.DSL)))
+	require.NoError(t, err)
+	require.Contains(t, string(raw), "bar: 5m")
+	plan, err := loadFactorPlan(filepath.Join(root, filepath.FromSlash(defaultFactorSeed)), storagepolicy.Default(), "crypto")
+	require.NoError(t, err)
+	idx := slices.IndexFunc(plan.Tasks, func(task setupFactorTask) bool { return task.TaskID == paper.FactorTask })
+	require.GreaterOrEqual(t, idx, 0)
+	seed, err := os.ReadFile(filepath.Join(root, "config", "setup", "collection-tasks.yaml"))
+	require.NoError(t, err)
+	require.Contains(t, string(seed), "task_id: "+strings.TrimPrefix(plan.Tasks[idx].SourceDatasetID, "dataset_"), "5m 因子任务读内置合成任务的结果")
 }
