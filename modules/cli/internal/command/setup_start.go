@@ -105,6 +105,8 @@ type setupStartClient interface {
 	CreatePaperLogical(ctx context.Context, spaceID, name string) (string, error)
 	AddLogicalMember(ctx context.Context, spaceID, logicalID, accountID string) error
 	SetReserveRatio(ctx context.Context, spaceID, logicalID, ratio string) error
+	// ResumeLogical 恢复组合的自动执行：Trade 新建的组合默认暂停。
+	ResumeLogical(ctx context.Context, spaceID, logicalID string) error
 }
 
 // setupStartInstance 是策略实例里 setup start 关心的字段。
@@ -352,6 +354,7 @@ func setupStartPaperPortfolio(ctx context.Context, client setupStartClient, spac
 		return "", err
 	}
 	var logical *setupStartLogical
+	created := false
 	for i := range logicals {
 		if logicals[i].Name == paper.LogicalName {
 			logical = &logicals[i]
@@ -367,9 +370,16 @@ func setupStartPaperPortfolio(ctx context.Context, client setupStartClient, spac
 			return "", err
 		}
 		logical = &setupStartLogical{ID: id}
+		created = true
 	}
 	if !slices.ContainsFunc(logical.Members, func(member setupStartMember) bool { return member.AccountID == accountID }) {
 		if err := setupStartAddMember(ctx, client, spaceID, logical.ID, accountID, poll, setupStartMemberWait); err != nil {
+			return "", err
+		}
+	}
+	// Trade 新建的组合是暂停的（“等待恢复自动执行”），不恢复的话 confirm 之后也不下单；已有组合的暂停状态是用户的，不动。
+	if created {
+		if err := client.ResumeLogical(ctx, spaceID, logical.ID); err != nil {
 			return "", err
 		}
 	}
@@ -815,6 +825,10 @@ func (c gatewayStartClient) CreatePaperLogical(ctx context.Context, spaceID, nam
 
 func (c gatewayStartClient) AddLogicalMember(ctx context.Context, spaceID, logicalID, accountID string) error {
 	return c.tradeCall(ctx, spaceID, "AddLogicalAccountMember", map[string]any{"logical_account_id": logicalID, "trading_account_id": accountID, "enabled": true, "priority": 1}, nil)
+}
+
+func (c gatewayStartClient) ResumeLogical(ctx context.Context, spaceID, logicalID string) error {
+	return c.tradeCall(ctx, spaceID, "ResumeLogicalAccount", map[string]any{"logical_account_id": logicalID}, nil)
 }
 
 // SetReserveRatio 只改资金预留比例：接口整体替换资金设置，先取回已有设置再合并。
