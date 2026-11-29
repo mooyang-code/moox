@@ -559,3 +559,32 @@ func TestSetupStartRecalcSkipsWithoutSeed(t *testing.T) {
 	require.Empty(t, notes)
 	require.Empty(t, client.recalcs)
 }
+
+// 查询补齐记录偶发失败时继续等，不让 setup start 失败；记录为 failed（历史没补）时不提交。
+type flakySeedClient struct {
+	*fakeStartClient
+	fails int
+}
+
+func (f *flakySeedClient) HistorySeeds(ctx context.Context, spaceID string) ([]setupStartSeed, error) {
+	if f.fails > 0 {
+		f.fails--
+		return nil, errors.New("gateway timeout")
+	}
+	return f.fakeStartClient.HistorySeeds(ctx, spaceID)
+}
+
+func TestSetupStartRecalcToleratesSeedQueryErrorsAndSkipsFailedSeed(t *testing.T) {
+	now := time.Date(2026, 11, 29, 2, 30, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+	client := &flakySeedClient{fakeStartClient: &fakeStartClient{seeds: []setupStartSeed{
+		{DatasetID: "ds_cn", Frequency: "5m", Status: "done", TargetFrom: "2026-02-03T01:35:00Z"},
+		{DatasetID: "ds_hk", Frequency: "5m", Status: "failed", TargetFrom: "2026-11-02T01:35:00Z"},
+	}}, fails: 2}
+	tasks := []setupFactorTask{{TaskID: "ftask_cn_5m", SourceDatasetID: "ds_cn", Freq: "5m"}, {TaskID: "ftask_hk_5m", SourceDatasetID: "ds_hk", Freq: "5m"}}
+	recalc, _, err := setupStartRecalc(context.Background(), client, "stockcn", tasks, time.Millisecond, time.Hour, clock)
+	require.NoError(t, err)
+	require.Equal(t, "submitted", recalc)
+	require.Len(t, client.recalcs, 1)
+	require.True(t, strings.HasPrefix(client.recalcs[0], "ftask_cn_5m|"))
+}

@@ -609,7 +609,7 @@ const setupStartSeedWait = time.Hour
 const setupStartSeedAppear = 3 * time.Minute
 
 // setupStartRecalc 等因子任务的源数据集补完历史后，给每个任务提交一次补算，覆盖 [补齐起点, 现在)；
-// 服务端把区间吸附到交易时段的 K 线上，没收盘的那根不算。作业 ID 按任务固定，重跑 setup start 不会重复提交。
+// 服务端把区间吸附到交易时段的 K 线上，没收盘的那根不算。作业 ID 按任务固定，30 天内（已完结的补算作业保留 30 天）重跑 setup start 不会重复提交。
 // 源数据集没有补齐记录的任务没有补进来的历史，跳过（记录由 Collector 在计划生效后建，先等 setupStartSeedAppear）；
 // 时限内没补完的给出补算命令。
 func setupStartRecalc(ctx context.Context, client setupStartClient, spaceID string, tasks []setupFactorTask, poll, wait time.Duration, now func() time.Time) (string, []string, error) {
@@ -617,19 +617,23 @@ func setupStartRecalc(ctx context.Context, client setupStartClient, spaceID stri
 	deadline := started.Add(wait)
 	pending := slices.Clone(tasks)
 	submitted := 0
+	var notes []string
 	for {
-		seeds, err := client.HistorySeeds(ctx, spaceID)
-		if err != nil {
-			return "", nil, err
-		}
+		// 查询偶发失败（网关、隧道抖动）不中断 setup start：这一轮当作都还在等，下一轮再查。
+		seeds, seedErr := client.HistorySeeds(ctx, spaceID)
 		var still []setupFactorTask
 		for _, task := range pending {
+			if seedErr != nil {
+				still = append(still, task)
+				continue
+			}
 			seed, ok := setupStartSeedOf(seeds, task)
 			if !ok && now().Sub(started) < setupStartSeedAppear {
 				still = append(still, task)
 				continue
 			}
-			if !ok || seed.TargetFrom == "" {
+			// failed 是拼作业连续失败、历史没补：没有可算的历史。
+			if !ok || seed.TargetFrom == "" || seed.Status == "failed" {
 				continue
 			}
 			if seed.Status == "running" {
@@ -637,27 +641,28 @@ func setupStartRecalc(ctx context.Context, client setupStartClient, spaceID stri
 				continue
 			}
 			from, err := time.Parse(time.RFC3339, seed.TargetFrom)
-			if err != nil {
-				return "", nil, fmt.Errorf("因子任务 %s：补齐起点 %q 不是 RFC3339 时刻：%w", task.TaskID, seed.TargetFrom, err)
-			}
 			to := now().UTC().Truncate(time.Minute)
-			if !to.After(from) {
+			if err == nil && !to.After(from) {
 				continue
 			}
-			if err := client.SubmitRecalc(ctx, spaceID, task.TaskID, "setup-start-"+task.TaskID, from, to); err != nil {
-				return "", nil, fmt.Errorf("因子任务 %s 提交历史补算：%w", task.TaskID, err)
+			if err == nil {
+				err = client.SubmitRecalc(ctx, spaceID, task.TaskID, "setup-start-"+task.TaskID, from, to)
+			}
+			if err != nil {
+				// 补算提交不上（例如补齐区间里没有交易 K 线）不让 setup start 失败：前面的启用与示例都已做完，提示手工补算。
+				notes = append(notes, fmt.Sprintf("因子任务 %s 没能自动提交历史补算（%v），需要时手工执行 moox-cli factor recalc submit --space-id %s --task-id %s --from <补齐起点> --to <现在>", task.TaskID, err, spaceID, task.TaskID))
+				continue
 			}
 			submitted++
 		}
 		pending = still
 		if len(pending) == 0 {
 			if submitted == 0 {
-				return "", nil, nil
+				return "", notes, nil
 			}
-			return "submitted", []string{fmt.Sprintf("已给 %d 个因子任务提交历史补算，进度看 moox-cli factor recalc list --space-id %s --task-id <任务>", submitted, spaceID)}, nil
+			return "submitted", append([]string{fmt.Sprintf("已给 %d 个因子任务提交历史补算，进度看 moox-cli factor recalc list --space-id %s --task-id <任务>", submitted, spaceID)}, notes...), nil
 		}
 		if !now().Before(deadline) {
-			var notes []string
 			for _, task := range pending {
 				notes = append(notes, fmt.Sprintf("因子任务 %s 的源数据集 %s 等了 %s 还在补历史，补完后执行 moox-cli factor recalc submit --space-id %s --task-id %s --job-id setup-start-%s --from <补齐起点> --to <现在>（补齐起点看 moox-cli collector history-seed list --space-id %s）；或者补完后重跑 setup start",
 					task.TaskID, task.SourceDatasetID, waitText(wait), spaceID, task.TaskID, task.TaskID, spaceID))
