@@ -65,8 +65,8 @@ const (
 	// 期间立即同步只拿到“正忙”，所以按首轮巡检的耗时留足 5 分钟。
 	setupStartSubjectWait = 5 * time.Minute
 	setupStartPollDefault = 3 * time.Second
-	// setupStartDatasetWait 是导入因子任务前等源数据集在 Storage 登记的时限：合成任务的目标数据集由 Collector 每分钟的
-	// 准备定时器建（源数据集登记好即可），实测建任务后约 1 分钟。
+	// setupStartDatasetWait 是导入因子任务前等合成任务准备好的时限：目标数据集由 Collector 每分钟的准备定时器建，
+	// 实测启用后约 1 分钟；准备出错时下一分钟重试。
 	setupStartDatasetWait = 5 * time.Minute
 )
 
@@ -97,7 +97,7 @@ type setupStartClient interface {
 	EnsureStrategy(ctx context.Context, spaceID, strategyID, dsl string) error
 	CreateInstance(ctx context.Context, instance setupStartInstance) error
 	EnableInstance(ctx context.Context, spaceID, instanceID string) error
-	// DatasetReady 返回数据集是否已在 Storage 登记。
+	// DatasetReady 返回数据集能否给因子任务当源（合成结果要等合成任务准备好）。
 	DatasetReady(ctx context.Context, spaceID, datasetID string) (bool, error)
 	TradingAccounts(ctx context.Context, spaceID string) ([]setupStartAccount, error)
 	CreatePaperAccount(ctx context.Context, spaceID string, paper paperExample) (string, error)
@@ -560,7 +560,7 @@ func setupStartFactors(ctx context.Context, deps setupDeps, client setupStartCli
 	return tasks, nil
 }
 
-// setupStartWaitDataset 等数据集在 Storage 登记；合成任务的目标数据集要等 Collector 的准备定时器建出来。
+// setupStartWaitDataset 等源数据集可用；合成任务的目标数据集要等 Collector 的准备定时器建好。
 func setupStartWaitDataset(ctx context.Context, client setupStartClient, spaceID, datasetID string, poll, wait time.Duration) error {
 	deadline := time.Now().Add(wait)
 	for {
@@ -569,7 +569,7 @@ func setupStartWaitDataset(ctx context.Context, client setupStartClient, spaceID
 			return nil
 		}
 		if !time.Now().Before(deadline) {
-			reason := "还没有登记"
+			reason := "合成任务还没准备好"
 			if err != nil {
 				reason = err.Error()
 			}
@@ -753,16 +753,20 @@ func (c gatewayStartClient) EnableInstance(ctx context.Context, spaceID, instanc
 	return c.strategyCall(ctx, spaceID, "SetStrategyInstanceEnabled", map[string]any{"instance_id": instanceID, "enabled": true}, nil)
 }
 
-// DatasetReady 查数据集是否已登记：Storage 报“不存在”时返回 false，其他错误原样返回。
+// DatasetReady 查数据集能否给因子任务当源：是合成任务的结果时，要等这个合成任务启用且准备状态为 ready。
+// 只看数据集是否已登记不够：Collector 准备时先建数据集再查 View，查询出错会把刚建的数据集删掉、下一分钟重建。
+// 不是合成结果的数据集（直采 K 线）由 setup init 建好，直接放行。
 func (c gatewayStartClient) DatasetReady(ctx context.Context, spaceID, datasetID string) (bool, error) {
-	dataset, err := (gatewayStorageImportMetadataClient{Gateway: c.gateway}).GetDataset(ctx, spaceID, datasetID)
+	tasks, err := c.ResampleTasks(ctx, spaceID)
 	if err != nil {
-		if strings.Contains(err.Error(), "not found") {
-			return false, nil
-		}
 		return false, err
 	}
-	return dataset != nil, nil
+	for _, task := range tasks {
+		if task.Result.DatasetID == datasetID {
+			return task.Enabled && task.PrepareState == "ready", nil
+		}
+	}
+	return true, nil
 }
 
 func (c gatewayStartClient) TradingAccounts(ctx context.Context, spaceID string) ([]setupStartAccount, error) {
