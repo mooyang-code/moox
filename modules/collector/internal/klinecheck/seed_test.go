@@ -259,16 +259,14 @@ func TestSeedRetriesFailedChunksOnceThenFinishes(t *testing.T) {
 	require.NoError(t, b.SeedTick(ctx, "crypto"))
 	b.Wait()
 
-	require.NoError(t, b.Tick(ctx, "crypto"))
-	b.Wait()
+	step(t, b, maxChunkAttempts+1) // 补齐分块失败后退回重试，第 maxChunkAttempts+1 次认领才记失败
 	require.NoError(t, b.Tick(ctx, "crypto"))
 	require.NoError(t, b.SeedTick(ctx, "crypto"))
 	seed := seedOf(t, b)
 	require.Equal(t, store.SeedRunning, seed.Status, "失败分块重试期间仍在补齐")
 	require.True(t, seed.Retried)
 
-	require.NoError(t, b.Tick(ctx, "crypto"))
-	b.Wait()
+	step(t, b, maxChunkAttempts+1) // 补齐分块失败后退回重试，第 maxChunkAttempts+1 次认领才记失败
 	require.NoError(t, b.Tick(ctx, "crypto"))
 	require.NoError(t, b.SeedTick(ctx, "crypto"))
 	seed = seedOf(t, b)
@@ -676,8 +674,7 @@ func TestSeedMultiJobRetryWaitsUntilAllFailedJobsFinishAtomically(t *testing.T) 
 	require.Len(t, seed.JobIDs, 2, "2 个标的应拆成 2 个补齐作业")
 
 	// 让两个作业的分块全部跑完并失败；只给第 1 个作业写回 failed、第 2 个保持 running，模拟 Tick 尚未收尾第 2 个作业的竞态窗口。
-	require.NoError(t, b.Tick(ctx, "crypto"))
-	b.Wait()
+	step(t, b, maxChunkAttempts+1) // 补齐分块失败后退回重试，第 maxChunkAttempts+1 次认领才记失败
 	require.NoError(t, b.Store.SetJobStatus(ctx, seed.JobIDs[0], store.BackfillFailed, "1 chunks failed"))
 	require.NoError(t, b.Store.SetJobStatus(ctx, seed.JobIDs[1], store.BackfillRunning, ""))
 	status1, err := b.Status(ctx, seed.JobIDs[1])
@@ -715,8 +712,7 @@ func TestSeedMultiJobRetryWaitsUntilAllFailedJobsFinishAtomically(t *testing.T) 
 	}
 
 	// 重试这一次后再次失败：不再二次重试，直接收尾为 SeedDone。
-	require.NoError(t, b.Tick(ctx, "crypto"))
-	b.Wait()
+	step(t, b, maxChunkAttempts+1) // 补齐分块失败后退回重试，第 maxChunkAttempts+1 次认领才记失败
 	require.NoError(t, b.Tick(ctx, "crypto"))
 	require.NoError(t, b.SeedTick(ctx, "crypto"))
 	seed = seedOf(t, b)
@@ -868,4 +864,28 @@ type funcInvoker struct {
 
 func (f *funcInvoker) Invoke(ctx context.Context, spaceID, functionName string, event map[string]any) (marketfetch.InvocationResult, error) {
 	return f.fn(ctx, spaceID, functionName, event)
+}
+
+// 补齐分块遇到行情源偶发失败（断连、超时）时退回重试，不等全部结束后的整体重试，也不把分块记失败。
+func TestSeedChunkRequeuedOnTransientFunctionFailure(t *testing.T) {
+	b, invoker, _, _ := seedFixture(t, 2*time.Hour, 5)
+	invoker.fail = true
+	ctx := context.Background()
+	require.NoError(t, b.SeedTick(ctx, "crypto"))
+	b.Wait()
+	step(t, b, 2)
+	seed := seedOf(t, b)
+	status, err := b.Status(ctx, seed.JobIDs[0])
+	require.NoError(t, err)
+	require.Zero(t, status.Counts[store.BackfillFailed], "偶发失败不记失败")
+
+	invoker.mu.Lock()
+	invoker.fail = false
+	invoker.mu.Unlock()
+	step(t, b, 2)
+	require.NoError(t, b.SeedTick(ctx, "crypto"))
+	seed = seedOf(t, b)
+	require.Equal(t, store.SeedDone, seed.Status)
+	require.False(t, seed.Retried, "分块自己重试成功，不需要整体重试")
+	require.Empty(t, seed.Note)
 }
