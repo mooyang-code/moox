@@ -21,6 +21,8 @@ const (
 	followStaleAfter = 30 * time.Minute
 	// exportOverdueAfter 是分区到时间（收盘 + 允许迟到）之后多久仍未导出算需关注。
 	exportOverdueAfter = time.Hour
+
+	sourceMissingReason = "源数据集已删除，停止跟随，已归档的分区保留"
 )
 
 // healthInput 是计算任务健康等级需要的全部上下文。
@@ -56,28 +58,28 @@ func evaluateHealth(in healthInput) (string, string) {
 	if in.Task.Status == store.StatusDisabled {
 		return HealthDisabled, "任务已停用"
 	}
-	sourceMissing := in.Task.SourceMissing
+	// 数据集只会因显式删除（采集任务、因子任务、策略实例删除）而消失：停止跟随、不告警，已归档的分区保留；
+	// 同名数据集重新出现时由维护刷新自动恢复跟随。
+	if in.Task.SourceMissing {
+		return HealthDisabled, sourceMissingReason
+	}
 	var errs, warns []string
-	if sourceMissing {
-		errs = append(errs, "源数据集不存在")
-	} else {
-		// 异常：最近一次成功跟随距今超过「线上保留期 − 2 天」。
-		limit, forever, retentionErr := parseRetention(in.Retention)
-		if retentionErr != nil {
-			errs = append(errs, "没有读到数据集的线上保留期，无法判断是否会漏数据")
-		} else if !forever {
-			threshold := limit - 48*time.Hour
-			if threshold < limit/2 {
-				threshold = limit / 2
-			}
-			reference := in.Task.LastSuccessAt
-			label := "最近一次成功运行"
-			if reference.IsZero() {
-				reference, label = in.Task.CreatedAt, "任务创建后一直没有成功运行；创建"
-			}
-			if !reference.IsZero() && in.Now.Sub(reference) > threshold {
-				errs = append(errs, fmt.Sprintf("%s距今 %s，已接近线上保留期 %s", label, in.Now.Sub(reference).Truncate(time.Minute), limit))
-			}
+	// 异常：最近一次成功跟随距今超过「线上保留期 − 2 天」。
+	limit, forever, retentionErr := parseRetention(in.Retention)
+	if retentionErr != nil {
+		errs = append(errs, "没有读到数据集的线上保留期，无法判断是否会漏数据")
+	} else if !forever {
+		threshold := limit - 48*time.Hour
+		if threshold < limit/2 {
+			threshold = limit / 2
+		}
+		reference := in.Task.LastSuccessAt
+		label := "最近一次成功运行"
+		if reference.IsZero() {
+			reference, label = in.Task.CreatedAt, "任务创建后一直没有成功运行；创建"
+		}
+		if !reference.IsZero() && in.Now.Sub(reference) > threshold {
+			errs = append(errs, fmt.Sprintf("%s距今 %s，已接近线上保留期 %s", label, in.Now.Sub(reference).Truncate(time.Minute), limit))
 		}
 	}
 	if in.Task.BlockedReason != "" {
@@ -86,7 +88,7 @@ func evaluateHealth(in healthInput) (string, string) {
 	if len(in.Task.Unrecoverable) > 0 {
 		errs = append(errs, fmt.Sprintf("有 %d 段数据已超出线上保留期、无法补齐", len(in.Task.Unrecoverable)))
 	}
-	if reason := workerOfflineReason(in, sourceMissing); reason != "" {
+	if reason := workerOfflineReason(in); reason != "" {
 		errs = append(errs, reason)
 	}
 	remoteErr, remoteWarn := remoteReason(in)
@@ -108,14 +110,8 @@ func evaluateHealth(in healthInput) (string, string) {
 		}
 		warns = append(warns, reason)
 	}
-	if !sourceMissing {
-		reference := in.Task.LastSuccessAt
-		if reference.IsZero() {
-			reference = in.Task.CreatedAt
-		}
-		if !reference.IsZero() && in.Now.Sub(reference) > followStaleAfter {
-			warns = append(warns, fmt.Sprintf("最近一次成功的跟随距今超过 %s", followStaleAfter))
-		}
+	if reference := followReference(in.Task); !reference.IsZero() && in.Now.Sub(reference) > followStaleAfter {
+		warns = append(warns, fmt.Sprintf("最近一次成功的跟随距今超过 %s", followStaleAfter))
 	}
 	if overdue := overduePartitions(in); overdue > 0 {
 		warns = append(warns, fmt.Sprintf("有 %d 个分区到时间超过 1 小时仍未导出", overdue))
@@ -131,8 +127,8 @@ func evaluateHealth(in healthInput) (string, string) {
 }
 
 // workerOfflineReason 检查 worker 是否离线超过 workerOfflineLimit：
-// 有排队中运行时按排队时刻与最近心跳较晚者算；启用且源数据集未缺失的任务每分钟都需要跟随，按任务创建时间与最近心跳较晚者算。
-func workerOfflineReason(in healthInput, sourceMissing bool) string {
+// 有排队中运行时按排队时刻与最近心跳较晚者算；启用的任务每分钟都需要跟随，按任务创建时间与最近心跳较晚者算。
+func workerOfflineReason(in healthInput) string {
 	if !in.OldestQueued.IsZero() {
 		offlineSince := in.WorkerLastSeen
 		if offlineSince.IsZero() || in.OldestQueued.After(offlineSince) {
@@ -141,9 +137,6 @@ func workerOfflineReason(in healthInput, sourceMissing bool) string {
 		if in.Now.Sub(offlineSince) > workerOfflineLimit {
 			return fmt.Sprintf("有到期的运行等待，worker 已离线超过 %s", workerOfflineLimit)
 		}
-		return ""
-	}
-	if sourceMissing {
 		return ""
 	}
 	offlineSince := in.WorkerLastSeen
@@ -205,4 +198,12 @@ func overduePartitions(in healthInput) int {
 		}
 	}
 	return count
+}
+
+// followReference 是判断跟随是否停滞的参照时刻：最近一次成功，从未成功时用任务创建时间。
+func followReference(t store.Task) time.Time {
+	if t.LastSuccessAt.IsZero() {
+		return t.CreatedAt
+	}
+	return t.LastSuccessAt
 }
