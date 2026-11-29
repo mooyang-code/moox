@@ -148,6 +148,11 @@ func (f *seriesFollower) recomputeTask(ctx context.Context, taskID string, pendi
 	}
 	var jobs []*job
 	for _, span := range pending {
+		if !hasCommitted && span.Reason == seriesstore.PendingEarliestMoved {
+			// 往前补进更早的历史（源数据历史补齐、导入）：从没跑过实时周期的任务没有要修的旧值，这段历史要用补算作业算。
+			// 按它重算只会写出零散的旧期（2026-11-29 A 股全新安装：放行后、清待办之前写了 7 块，结果视图一直等最晚一块之后的那根）。
+			continue
+		}
 		to := span.To.Add(time.Duration(lookback-1) * step)
 		if hasCommitted && to.After(committed.Add(step)) {
 			to = committed.Add(step)
