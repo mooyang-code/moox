@@ -175,8 +175,8 @@ func TestHostGatewayRealAdminE2E(t *testing.T) {
 	require.NoError(t, direct.Close())
 	_, err = e2eRawCall(configs["storage"].Server.LocalAddr, nil, primaryPath, "ReadTimeSeriesRows", codec.SerializationTypePB, body, signedE2E(t, agent, "storage", primaryPath, "ReadTimeSeriesRows", body))
 	require.EqualValues(t, gatewayauth.RetRejected, errs.Code(err), "本机网关仍按调用名单拒绝")
-	// 本机网关的回环端口仍然验签转发：monitor 用 storage 的主机密钥签名。
-	echoed, err = e2eRawCall(configs["storage"].Server.LocalAddr, nil, primaryPath, "ReadTimeSeriesRows", codec.SerializationTypePB, body, signedE2E(t, local["storage"], "storage", primaryPath, "ReadTimeSeriesRows", body))
+	// 本机网关的回环端口仍然验签转发：monitor 用 storage 的主机密钥签名，调它真实使用的 ReadRows。
+	echoed, err = e2eRawCall(configs["storage"].Server.LocalAddr, nil, primaryPath, "ReadRows", codec.SerializationTypePB, body, signedE2E(t, local["storage"], "storage", primaryPath, "ReadRows", body))
 	require.NoError(t, err)
 	require.Equal(t, body, echoed)
 	require.Equal(t, reached+2, backendCalls.Load())
@@ -375,7 +375,7 @@ func TestHostGatewayRealAdminE2E(t *testing.T) {
 		return err == nil && slices.Equal(result, body)
 	})
 	controlTLS := e2eTrust(t, configs["control"].TLS.CAFile, "control")
-	result, err = e2eRawCall(configs["control"].Server.RemoteAddr, controlTLS, primaryPath, "ReadTimeSeriesRows", codec.SerializationTypePB, body, signedE2E(t, local["storage"], "control", primaryPath, "ReadTimeSeriesRows", body))
+	result, err = e2eRawCall(configs["control"].Server.RemoteAddr, controlTLS, primaryPath, "ReadRows", codec.SerializationTypePB, body, signedE2E(t, local["storage"], "control", primaryPath, "ReadRows", body))
 	require.NoError(t, err)
 	require.Equal(t, body, result)
 	require.GreaterOrEqual(t, backendCalls.Load(), before+2)
