@@ -102,7 +102,7 @@ tasks:
       - {factor: ma, params: {window: 5}}
       - {factor: ma, params: {window: 10}}
 
-  # 美股 5m 任务：读 collection-tasks.yaml 里“美股 K 线 5m”任务的结果（标普 500 与纳指 100 成分股）。
+  # 美股 5m 任务：读 collection-tasks.yaml 里“美股 K 线 5m”任务的结果（标普 500 成分股）。
   # 与港股一样只放双均线示例（examples/strategies/dual_ma_us_5m.yaml）用到的两个成员，最长只回看 10 根，上线当天就能出结果；
   # 美股每个交易日 78 根 5m（半日市 42 根），长回看因子同样要先补历史并调大保留期。
   - id: ftask_us_5m
