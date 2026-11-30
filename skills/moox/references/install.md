@@ -219,6 +219,7 @@ cd moox-${VER}
 | --- | --- | --- |
 | 安装目录：`moox-cli`、产物包快照、`moox.toml`、`moox.secrets.toml`、`moox.backup` | 第 1 节解压出的 `moox-${VER}` 目录，以及同级下载的 `*.tar.gz`、`SHA256SUMS` | 删掉整个目录和下载的压缩包。`moox.secrets.toml` 与 `moox.backup` 里是加密的云账号、交易所等密钥，删掉后无法再恢复 |
 | 解密上面两个文件的密钥 | macOS 钥匙串里服务名 `MooX`、条目名 `moox.toml 加密密钥`；没有钥匙串时是 `~/.config/moox/config.key` | macOS：`security delete-generic-password -s MooX -a "moox.toml 加密密钥"`；文件形式直接删 `~/.config/moox/config.key`，`~/.config/moox` 空了就一起删 |
+| `moox-cli` 的下载缓存（云函数程序，以及目标机下载不了时由这台电脑代下的组件包，可能有几百 MB） | macOS `~/Library/Caches/moox`；Linux `~/.cache/moox`（或 `$XDG_CACHE_HOME/moox`） | 直接删掉整个目录 |
 | 管理台根证书缓存目录 | `~/.moox`（卸载已删掉当前控制机的证书文件，目录还在；装过多套时可能还有别的控制机的证书） | 删掉 `~/.moox` |
 | 系统信任的管理台根证书（证书名 `MooX Private CA`；每次重装控制机都会生成新的，可能有好几张） | macOS 系统钥匙串；Debian/Ubuntu `/usr/local/share/ca-certificates/moox-*.crt`；RHEL 系 `/etc/pki/ca-trust/source/anchors/moox-*.crt`；Windows 当前用户的“受信任的根证书” | macOS：`security find-certificate -a -c "MooX Private CA" -Z /Library/Keychains/System.keychain` 列出每张的 `SHA-1 hash`，逐张 `sudo security delete-certificate -Z <SHA-1> /Library/Keychains/System.keychain`；Debian/Ubuntu：`sudo rm /usr/local/share/ca-certificates/moox-*.crt && sudo update-ca-certificates --fresh`；RHEL 系：`sudo rm /etc/pki/ca-trust/source/anchors/moox-*.crt && sudo update-ca-trust`；Windows：在“管理用户证书”的“受信任的根证书颁发机构”里删掉名为 `MooX Private CA` 的证书 |
 | SSH 密钥 | 本机 `~/.ssh/moox_ed25519`（含 `.pub`），各主机 `~/.ssh/authorized_keys` 里它的公钥 | **先**在各主机上删掉 `authorized_keys` 里的这一行（本机密钥删了就登不上去了），再删本机的两个文件 |
