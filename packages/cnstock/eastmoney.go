@@ -54,7 +54,6 @@ type ClistQuery struct {
 	Filter     string
 	PageSize   int
 	HTTPClient *http.Client
-	UserAgent  string
 	// 下面几项都是可选的节奏与上限控制，零值保持原有行为（不等待、不重试、页数上限 maxClistPages）。
 	//
 	// PageInterval 是相邻两页请求之间的最小间隔（第一页之前不等）。
@@ -296,11 +295,7 @@ func fetchClistPage(ctx context.Context, query ClistQuery, base string, values u
 	if err != nil {
 		return nil, err
 	}
-	agent := query.UserAgent
-	if agent == "" {
-		agent = BrowserUserAgent
-	}
-	request.Header.Set("User-Agent", agent)
+	request.Header.Set("User-Agent", BrowserUserAgent)
 	request.Header.Set("Referer", eastMoneyReferer)
 	client := query.HTTPClient
 	if client == nil {

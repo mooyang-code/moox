@@ -122,11 +122,11 @@ func (b *Backfiller) seedPausedNote(key string) string {
 var noteZone = time.FixedZone("CST", 8*3600)
 
 // resultDisconnected 判断补采函数的结果是不是行情源断连：分块只有一个条目，条目结果是 network_error 或 http_429。
-// 结果里没有条目（函数在取数前就失败等）时为假。
-func resultDisconnected(result marketfetch.InvocationResult) bool {
+// known 为假表示结果里没有条目（函数在取数前就失败等），说明不了行情源通不通，调用方不改冷却状态。
+func resultDisconnected(result marketfetch.InvocationResult) (disconnected, known bool) {
 	raw, err := json.Marshal(result.Result["data"])
 	if err != nil {
-		return false
+		return false, false
 	}
 	var data struct {
 		Items []struct {
@@ -134,12 +134,35 @@ func resultDisconnected(result marketfetch.InvocationResult) bool {
 		} `json:"items"`
 	}
 	if json.Unmarshal(raw, &data) != nil || len(data.Items) == 0 {
-		return false
+		return false, false
 	}
 	for _, item := range data.Items {
 		if item.Outcome != domain.ItemOutcomeNetworkError && item.Outcome != domain.ItemOutcomeHTTP429 {
-			return false
+			return false, true
 		}
 	}
-	return true
+	return true, true
+}
+
+// seedPreferredRegion 返回补齐优先用的地域（配置的 backfill_region），没有时为空。
+func (b *Backfiller) seedPreferredRegion(spaceID, marketType string) string {
+	if b.Seed.PreferredRegion == nil {
+		return ""
+	}
+	return b.Seed.PreferredRegion(spaceID, marketType)
+}
+
+// preferRegion 把 preferred 挪到最前，其余保持原顺序；preferred 为空或不在其中时原样返回。
+// 配了 backfill_region 的市场补齐先用它（不占定时函数那批出口），它冷却或名额满了才换到市场的其他地域。
+func preferRegion(regions []string, preferred string) []string {
+	if preferred == "" {
+		return regions
+	}
+	for i, region := range regions {
+		if region == preferred {
+			ordered := append([]string{preferred}, regions[:i]...)
+			return append(ordered, regions[i+1:]...)
+		}
+	}
+	return regions
 }

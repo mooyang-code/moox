@@ -2,6 +2,7 @@ package klinecheck
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -87,7 +88,7 @@ func TestFunctionCooldownStateMachine(t *testing.T) {
 	require.Empty(t, b.functionCooldowns)
 }
 
-// 条目结果是 network_error 或 http_429 才算断连；没有条目、其他结果都不算。
+// 条目结果是 network_error 或 http_429 才算断连；没有条目时说明不了行情源通不通（known 为假）。
 func TestResultDisconnected(t *testing.T) {
 	withOutcome := func(outcomes ...string) marketfetch.InvocationResult {
 		items := make([]any, 0, len(outcomes))
@@ -96,13 +97,31 @@ func TestResultDisconnected(t *testing.T) {
 		}
 		return marketfetch.InvocationResult{Result: map[string]any{"success": false, "data": map[string]any{"items": items}}}
 	}
-	require.True(t, resultDisconnected(withOutcome("network_error")))
-	require.True(t, resultDisconnected(withOutcome("http_429")))
-	require.False(t, resultDisconnected(withOutcome("storage_error")))
-	require.False(t, resultDisconnected(withOutcome("provider_error")))
-	require.False(t, resultDisconnected(withOutcome("network_error", "success")))
-	require.False(t, resultDisconnected(withOutcome()))
-	require.False(t, resultDisconnected(marketfetch.InvocationResult{Result: map[string]any{"success": false, "message": "provider error"}}))
+	check := func(result marketfetch.InvocationResult, disconnected, known bool) {
+		t.Helper()
+		gotDisconnected, gotKnown := resultDisconnected(result)
+		require.Equal(t, disconnected, gotDisconnected)
+		require.Equal(t, known, gotKnown)
+	}
+	check(withOutcome("network_error"), true, true)
+	check(withOutcome("http_429"), true, true)
+	check(withOutcome("storage_error"), false, true)
+	check(withOutcome("provider_error"), false, true)
+	check(withOutcome("network_error", "success"), false, true)
+	check(withOutcome(), false, false)
+	check(marketfetch.InvocationResult{Result: map[string]any{"success": false, "message": "provider error"}}, false, false)
+}
+
+// totalAttempts 是作业全部分块的尝试次数之和。
+func totalAttempts(t *testing.T, b *Backfiller, jobID string) int {
+	t.Helper()
+	_, chunks, err := b.Store.GetJob(context.Background(), jobID)
+	require.NoError(t, err)
+	total := 0
+	for _, chunk := range chunks {
+		total += chunk.Attempts
+	}
+	return total
 }
 
 // 补齐遇到行情源成片断连：3 块断连后补采函数冷却，其余分块退回、不耗尝试次数、不记失败，补齐说明写明暂停；
@@ -129,6 +148,7 @@ func TestSeedPausesWhileFunctionIsCooling(t *testing.T) {
 	status, err := b.Status(ctx, seed.JobIDs[0])
 	require.NoError(t, err)
 	require.Zero(t, status.Counts[store.BackfillFailed], "冷却中退回的分块不记失败")
+	require.Equal(t, functionCooldownTrigger, totalAttempts(t, b, seed.JobIDs[0]), "冷却中退回的分块不耗尝试次数")
 	views, err := b.SeedViews(ctx, "crypto", true)
 	require.NoError(t, err)
 	require.Len(t, views, 1)
@@ -171,4 +191,43 @@ func TestGapChunksIgnoreFunctionCooldown(t *testing.T) {
 	require.Equal(t, chunks, calls, "补缺口照常执行")
 	_, _, until := b.functionGate(key, 4)
 	require.False(t, until.IsZero(), "补缺口的成功不解除冷却")
+}
+
+// 配了首选地域（backfill_region）：补齐先用它；它连续断连冷却后，分块转到其他地域补完，补齐不显示暂停。
+func TestSeedFailsOverToAnotherRegionWhilePreferredIsCooling(t *testing.T) {
+	b, healing, rows, _ := seedFixture(t, 2*time.Hour, 3, 7, 11, 15, 19, 23)
+	b.MaxInFlight = 1
+	provider := &regionFunctions{regions: []string{"ap-nanjing", "ap-shanghai"}}
+	b.Functions = func(string) FunctionProvider { return provider }
+	b.Seed.PreferredRegion = func(string, string) string { return "ap-nanjing" }
+	var mu sync.Mutex
+	used := map[string]int{}
+	b.Invoker = &funcInvoker{fn: func(ctx context.Context, spaceID, functionName string, event map[string]any) (marketfetch.InvocationResult, error) {
+		mu.Lock()
+		used[functionName]++
+		mu.Unlock()
+		if strings.HasSuffix(functionName, "ap-nanjing") {
+			return marketfetch.InvocationResult{Result: map[string]any{"success": false, "data": map[string]any{"items": []any{map[string]any{"outcome": "network_error"}}}}}, nil
+		}
+		return healing.Invoke(ctx, spaceID, functionName, event)
+	}}
+	ctx := context.Background()
+	require.NoError(t, b.SeedTick(ctx, "crypto"))
+	b.Wait()
+	step(t, b, 15)
+	require.NoError(t, b.Tick(ctx, "crypto"))
+	require.NoError(t, b.SeedTick(ctx, "crypto"))
+	require.Equal(t, store.SeedDone, seedOf(t, b).Status)
+	require.Empty(t, rows.missing["BTC-USDT"], "缺口已补上")
+	mu.Lock()
+	defer mu.Unlock()
+	require.Equal(t, functionCooldownTrigger, used["moox-fetch-plan-backfill-crypto-spot-ap-nanjing"], "首选地域撞 3 块后冷却，不再调用")
+	require.Positive(t, used["moox-fetch-plan-backfill-crypto-spot-ap-shanghai"], "其余分块转到其他地域")
+}
+
+// 首选地域挪到最前，其余保持原顺序。
+func TestPreferRegion(t *testing.T) {
+	require.Equal(t, []string{"b", "c", "a"}, preferRegion([]string{"c", "a", "b"}, "b"))
+	require.Equal(t, []string{"c", "a"}, preferRegion([]string{"c", "a"}, ""))
+	require.Equal(t, []string{"c", "a"}, preferRegion([]string{"c", "a"}, "x"))
 }
