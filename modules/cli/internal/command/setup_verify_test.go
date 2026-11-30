@@ -299,3 +299,20 @@ func TestSetupVerifyReaderNeedsStreamOnlyForEnabledTasks(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, input.NeedsStream)
 }
+
+// 验收的 K 线窗口按数据集自己的周期回看 4 根：固定回看 3 分钟时，5m、日线的窗口里几乎没有已收盘的 K 线，
+// 股票空间（只有 5m 和日线）任何时候都按休市跳过（2026-11-30 v0.0.5 验收时 A 股、港股下午开盘后仍是 skip）。
+func TestKlineVerifyWindowFollowsDatasetFrequency(t *testing.T) {
+	now := time.Date(2026, 11, 30, 5, 26, 30, 0, time.UTC)
+	cases := []struct{ frequency, from string }{
+		{"1m", "2026-11-30T05:22:00Z"},
+		{"5m", "2026-11-30T05:06:00Z"},
+		{"1d", "2026-11-26T05:26:00Z"},
+		{"bogus", "2026-11-30T05:22:00Z"},
+	}
+	for _, c := range cases {
+		from, to := klineVerifyWindow(now, c.frequency)
+		require.Equal(t, c.from, from, c.frequency)
+		require.Equal(t, "2026-11-30T05:26:30Z", to, c.frequency)
+	}
+}

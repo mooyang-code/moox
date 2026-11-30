@@ -155,7 +155,7 @@ func klines(in Input) Check {
 				check.Status, check.Detail = Wait, "数据集 "+dataset.ID+" 的第一根 K 线还没收盘"
 				return check
 			}
-			continue // 休市或频率大于 1m：最近几期本来就没有 K 线。
+			continue // 休市：最近几根本来就没有应有的 K 线。
 		}
 		// 逐个数据集判断，小数据集全缺不能被大数据集稀释。
 		if float64(dataset.Missing) > float64(dataset.Expected)*maxMissingRatio {
