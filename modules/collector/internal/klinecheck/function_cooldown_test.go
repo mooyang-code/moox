@@ -61,11 +61,15 @@ func TestFunctionCooldownStateMachine(t *testing.T) {
 	_, _, until := b.functionGate(key, 4)
 	require.Equal(t, clock.Now().Add(functionCooldownInitial), until)
 
-	// 冷却中迟到的断连不翻倍。
+	// 冷却未到期时返回的结果来自进入冷却前已在途的分块：断连不翻倍，成功也不解除。
 	clock.Advance(time.Minute)
 	b.noteFunctionOutcome(ctx, key, true)
 	_, _, again := b.functionGate(key, 4)
 	require.Equal(t, until, again)
+	b.noteFunctionOutcome(ctx, key, false)
+	limit, cooling = gate()
+	require.Zero(t, limit, "在途分块的成功不解除冷却")
+	require.True(t, cooling)
 
 	// 到期后只放一块探测；探测断连则翻倍，直到上限。
 	periods := []time.Duration{20 * time.Minute, 40 * time.Minute, 80 * time.Minute, 2 * time.Hour, 2 * time.Hour}
