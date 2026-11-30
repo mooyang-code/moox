@@ -850,7 +850,10 @@ func TestStoreErrorsAreNormalized(t *testing.T) {
 	h := newHarness(t)
 	h.createStrategy("dup", demoDSL)
 	rsp, _ := h.service.CreateStrategy(h.ctx, &strategypb.CreateStrategyReq{Strategy: &strategypb.Strategy{StrategyId: "dup", DslYaml: demoDSL}})
-	requireFail(t, int32(rsp.GetRetInfo().GetCode()), rsp.GetRetInfo().GetMsg(), "记录已存在")
+	requireFail(t, int32(rsp.GetRetInfo().GetCode()), rsp.GetRetInfo().GetMsg(), "策略定义 dup 已存在")
+	if rsp.GetRetInfo().GetCode() != commonpb.ErrorCode_CONFLICT {
+		t.Fatalf("重复新建应返回 CONFLICT：%v", rsp.GetRetInfo().GetCode())
+	}
 	if message := rsp.GetRetInfo().GetMsg(); strings.Contains(message, "t_strategy") || strings.Contains(message, "UNIQUE") {
 		t.Fatalf("不应暴露存储细节：%s", message)
 	}
