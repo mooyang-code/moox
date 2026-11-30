@@ -74,7 +74,7 @@ func (d *Data) followSource(ctx context.Context, st *source) (int, bool, error) 
 	}
 	if res.Gap {
 		st.ready.Store(false)
-		st.blocked = ErrChangeGap
+		st.setBlocked(ErrChangeGap)
 		return 0, true, nil
 	}
 	return len(res.Applied), false, nil
@@ -103,7 +103,7 @@ func (d *Data) Reconcile(ctx context.Context, src seriesstore.Source, subjects [
 			return res, err
 		}
 		st.ready.Store(true)
-		st.blocked = nil
+		st.setBlocked(nil)
 	}
 	return res, nil
 }
