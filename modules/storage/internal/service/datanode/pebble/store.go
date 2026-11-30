@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -71,7 +72,12 @@ func Open(opts Options) (*Store, error) {
 	cache := cpebble.NewCache(cacheBytes)
 	// Open 会自己持有一份引用；这里放掉创建时的那份，DB 关闭时缓存随之释放。
 	defer cache.Unref()
-	db, err := cpebble.Open(opts.Path, &cpebble.Options{Cache: cache})
+	// Pebble 默认同时只跑 1 个压缩，且 L0 读放大到 10 才起第二个（停写阈值是 12）：持续大量写入（补历史、因子追赶）时
+	// L0 压缩跟不上会停写。按核数放宽到 2～4 个，L0 每多 2 层就多起一个。
+	compactions := min(max(runtime.NumCPU()/2, 2), 4)
+	pebbleOpts := &cpebble.Options{Cache: cache, MaxConcurrentCompactions: func() int { return compactions }}
+	pebbleOpts.Experimental.L0CompactionConcurrency = 2
+	db, err := cpebble.Open(opts.Path, pebbleOpts)
 	if err != nil {
 		return nil, err
 	}
