@@ -18,7 +18,8 @@ import (
 //
 // 做法：补齐与强制重拉的分块在同一个补采函数（空间|市场|地域）上连续 functionCooldownTrigger 次断连（条目结果是
 // network_error 或 http_429）后，这个函数进入冷却：冷却未到期不再给补齐、强制重拉的分块名额（分块退回、不耗尝试次数）；
-// 到期后名额临时按 1 计，只放一块探测。探测仍断连则冷却翻倍（最长 functionCooldownMax），其他任何结果都说明行情源通了，解除冷却。
+// 到期后名额临时按 1 计，只放一块探测。探测仍断连则冷却翻倍（最长 functionCooldownMax），其他任何结果都说明行情源通了，解除冷却；
+// 冷却未到期时返回的结果（进入冷却前已在途的分块）不论成败都不改状态。
 // 补缺口的分块不受影响：它能回落到备源（港股腾讯），失败一次就记失败、下一轮重新发现，量很小。
 // 状态只在内存里，进程重启后清空，最多再撞 functionCooldownTrigger 块就重新进入冷却。
 
@@ -59,6 +60,11 @@ func (b *Backfiller) noteFunctionOutcome(ctx context.Context, key string, discon
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	state := b.functionCooldowns[key]
+	if state != nil && !state.until.IsZero() && now.Before(state.until) {
+		// 冷却未到期时返回的结果都来自进入冷却前已在途的分块，成败都不改状态：只有到期后放进去的探测块说了算。
+		// 2026-11-30 南京对东方财富时好时坏，在途分块的成功几毫秒后就把刚进入的冷却解除了。
+		return
+	}
 	if !disconnected {
 		if state != nil && !state.until.IsZero() {
 			log.InfoContextf(ctx, "collector backfill function cooldown lifted key=%s: 行情源已恢复", key)
@@ -80,9 +86,6 @@ func (b *Backfiller) noteFunctionOutcome(ctx context.Context, key string, discon
 			return
 		}
 		state.period = functionCooldownInitial
-	case now.Before(state.until):
-		// 进入冷却前已在途的分块迟到返回：不重复翻倍。
-		return
 	default:
 		// 探测仍断连。
 		state.period = min(state.period*2, functionCooldownMax)
