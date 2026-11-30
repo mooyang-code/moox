@@ -168,8 +168,8 @@ type Backfiller struct {
 	// functionCooldowns 是各补采函数遇行情源断连后的冷却状态，seedPausedUntil 是因冷却暂停的补齐（键为 空间|数据集|频率）下次再试的时刻（见 function_cooldown.go）。
 	functionCooldowns map[string]*functionCooldown
 	seedPausedUntil   map[string]time.Time
-	seedSamples  map[string][]seedSample
-	seedFailures map[string]int
+	seedSamples       map[string][]seedSample
+	seedFailures      map[string]int
 	// seedLimiter、seedLocalLimiter 是补齐写 Storage 的速率限制（按根数计令牌），首次用到时按 Seed 参数创建。
 	seedLimiter      *rate.Limiter
 	seedLocalLimiter *rate.Limiter
@@ -806,6 +806,7 @@ func (b *Backfiller) runChunk(ctx context.Context, spaceID string, chunk store.B
 				executor = marketfetch.PlanExecutorSCF
 				start := int(chunk.ID % int64(len(regions)))
 				seedRegions = append(append([]string(nil), regions[start:]...), regions[:start]...)
+				seedRegions = preferRegion(seedRegions, b.seedPreferredRegion(spaceID, plan.Market.MarketType))
 			}
 		}
 	}
@@ -857,14 +858,18 @@ func (b *Backfiller) runChunk(ctx context.Context, spaceID string, chunk store.B
 		// 补齐、强制重拉的分块受补采函数冷却约束（见 function_cooldown.go）；所有地域都因冷却拿不到名额时记下最早的到期时刻。
 		guarded := seed || force
 		var coolingUntil time.Time
+		cooledOut := 0
 		for _, region := range regions {
 			key := functionKey(spaceID, plan.Market.MarketType, region)
 			regionLimit := limit
 			if guarded {
 				var cooling bool
 				var until time.Time
-				if regionLimit, cooling, until = b.functionGate(key, limit); cooling && (coolingUntil.IsZero() || until.Before(coolingUntil)) {
-					coolingUntil = until
+				if regionLimit, cooling, until = b.functionGate(key, limit); cooling && regionLimit == 0 {
+					cooledOut++
+					if coolingUntil.IsZero() || until.Before(coolingUntil) {
+						coolingUntil = until
+					}
 				}
 			}
 			if !b.acquireFunction(key, regionLimit) {
@@ -877,8 +882,8 @@ func (b *Backfiller) runChunk(ctx context.Context, spaceID string, chunk store.B
 			b.releaseFunction(key)
 		}
 		if picked == "" {
-			if ensureErr == nil && !coolingUntil.IsZero() {
-				// 冷却中退回：不耗尝试次数、不触发补位；每分钟一轮，记 INFO 不刷 WARN。
+			if ensureErr == nil && cooledOut == len(regions) {
+				// 可选的地域全部在冷却：退回，不耗尝试次数、不触发补位；每分钟一轮，记 INFO 不刷 WARN。
 				if seed {
 					b.notePausedSeed(seedKey(spaceID, chunk.DatasetID, chunk.Frequency), coolingUntil)
 				}
@@ -943,7 +948,9 @@ func (b *Backfiller) runChunk(ctx context.Context, spaceID string, chunk store.B
 		// 手工重试一次补回 21 块）。强制重拉不触发补位（返回 false），重试等到同一空间别的分块执行完、或下一轮对账（每分钟一次）
 		// 才被认领；补齐要触发补位：行情源一直不可用时全部分块都在失败，只靠每分钟的对账认领会让补齐拖上几天、下游一直不放行，
 		// 补位后很快试满次数记失败（调用次数最多是分块数的 5 倍，仍受补齐限速约束）。
-		noteOutcome(resultDisconnected(result))
+		if disconnected, known := resultDisconnected(result); known {
+			noteOutcome(disconnected)
+		}
 		log.WarnContextf(ctx, "collector backfill chunk failed and is requeued space=%s chunk=%s attempt=%d: %v", spaceID, chunk.ChunkID, chunk.Attempts, failure)
 		if err := b.Store.RequeueChunk(ctx, chunk.ID, chunk.Attempts, chunk.Missing, failure.Error()); err != nil {
 			log.WarnContextf(ctx, "collector backfill chunk requeue failed chunk=%s: %v", chunk.ChunkID, err)
