@@ -17,6 +17,7 @@ import (
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/verify"
 	collectorpb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
 	factorpb "github.com/mooyang-code/moox/modules/factor/proto/factorgen"
+	"github.com/mooyang-code/moox/packages/frequency"
 	"github.com/mooyang-code/moox/packages/gatewayclient"
 )
 
@@ -205,7 +206,6 @@ func (r setupVerifyReader) read(ctx context.Context, baseline map[string]int64) 
 		}
 	}
 	sources := map[string]bool{}
-	from, to := now.Truncate(time.Minute).Add(-3*time.Minute).Format(time.RFC3339), now.Format(time.RFC3339)
 	for _, task := range tasks.GetTasks() {
 		id := task.GetResult().GetDatasetId()
 		sources[id] = true
@@ -213,14 +213,17 @@ func (r setupVerifyReader) read(ctx context.Context, baseline map[string]int64) 
 		if entry := registered[id]; entry != nil {
 			dataset.Registered, dataset.Frequency = true, entry.GetFrequency()
 			dataset.EffectiveFrom, _ = time.Parse(time.RFC3339, entry.GetEffectiveFrom())
-			check := &collectorpb.CheckKlineRsp{}
-			if err := r.gateway.Invoke(ctx, collectMgr, "CheckKline", &collectorpb.CheckKlineReq{SpaceId: r.spaceID, DatasetId: id, From: from, To: to}, check); err != nil {
-				return input, fmt.Errorf("check kline: %w", err)
+			if from, ok := klineVerifyFrom(now, dataset.Frequency, dataset.EffectiveFrom); ok {
+				check := &collectorpb.CheckKlineRsp{}
+				req := &collectorpb.CheckKlineReq{SpaceId: r.spaceID, DatasetId: id, From: from.Format(time.RFC3339), To: now.Format(time.RFC3339)}
+				if err := r.gateway.Invoke(ctx, collectMgr, "CheckKline", req, check); err != nil {
+					return input, fmt.Errorf("check kline: %w", err)
+				}
+				if err := collectorRetError("check kline", check.GetRetInfo()); err != nil {
+					return input, err
+				}
+				dataset.Expected, dataset.Missing = int(check.GetExpected()), int(check.GetMissing())
 			}
-			if err := collectorRetError("check kline", check.GetRetInfo()); err != nil {
-				return input, err
-			}
-			dataset.Expected, dataset.Missing = int(check.GetExpected()), int(check.GetMissing())
 		}
 		input.Datasets = append(input.Datasets, dataset)
 	}
@@ -253,6 +256,26 @@ func (r setupVerifyReader) read(ctx context.Context, baseline map[string]int64) 
 		input.MonitorError = err.Error()
 	}
 	return input, nil
+}
+
+// klineVerifyBars 是验收回看的 K 线根数，按数据集自己的周期计：固定回看几分钟时，5m、日线这类周期的窗口里
+// 几乎没有已收盘的 K 线，股票空间永远按休市跳过。4 根让周一早上的日线窗口也能盖到上周五那根。
+// 还没收盘、没过迟到宽限的 K 线由 CheckKline 自己排除，这里不用扣。
+const klineVerifyBars = 4
+
+// klineVerifyFrom 返回检查区间 [from, now) 的起点：now − 4 根周期，周期解析不了时按 1m 处理。
+// 起点截到采集计划生效时刻：CheckKline 会把最早一段计划向前延伸到请求起点，生效之前本来没采的 K 线会被算成缺失，
+// 刚 setup start 时验收就会一直等。生效时刻还没到（区间为空）时 ok 为 false，不用查。
+func klineVerifyFrom(now time.Time, raw string, effectiveFrom time.Time) (time.Time, bool) {
+	step := time.Minute
+	if parsed, err := frequency.Parse(raw); err == nil && parsed.NominalDuration() > 0 {
+		step = parsed.NominalDuration()
+	}
+	from := now.Truncate(time.Minute).Add(-klineVerifyBars * step)
+	if effectiveFrom.After(from) {
+		from = effectiveFrom
+	}
+	return from, from.Before(now)
 }
 
 // readCriticalAlerts 只看这个空间：其他没启动的空间有告警是正常的，不能拦住这次验收。组件和主机不分空间，都在结果里。
