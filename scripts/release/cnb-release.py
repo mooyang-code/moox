@@ -5,7 +5,9 @@
   python3 cnb-release.py <新版本> <产物目录> <发布说明文件> <仓库目录>
     推送 main 与新 tag → 创建发布（不标记最新）→ 逐个上传附件 → 按 SHA256 核对。
   python3 cnb-release.py promote <新版本> <要删除的旧版本或 none>
-    真机验收通过后运行：标记最新，删除旧版本的发布（保留旧 tag）。
+    真机验收通过后运行：标记最新，删除旧版本的发布（保留旧 tag）。发布页保留最新与上一个版本，
+    第三个参数只填上上个版本，不确定就填 none。
+命名规范见 docs/部署与运维.md“发布新版本”：发布标题与 tag 相同，都是 vX.Y.Z。
 """
 import getpass
 import hashlib
@@ -54,7 +56,16 @@ def find_release(tag):
     return payload.get("data")
 
 
+def check_version(version):
+    """版本号与 tag 只用 vX.Y.Z（命名规范见 docs/部署与运维.md“发布新版本”）。"""
+    if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", version):
+        sys.exit(f"版本号要写成 vX.Y.Z：{version}")
+
+
 def promote(version, old):
+    check_version(version)
+    if old != "none":
+        check_version(old)
     release = find_release(version)
     if release is None:
         sys.exit(f"CNB 上没有 {version} 的发布")
@@ -76,6 +87,7 @@ def main():
     if len(sys.argv) != 5:
         sys.exit(__doc__)
     version, dist, notes, repo_dir = sys.argv[1:]
+    check_version(version)
     if not os.environ.get("CNB_TOKEN"):
         if not sys.stdin.isatty():
             sys.exit("先设置 CNB_TOKEN（需要 repo-release:rw 权限），或在交互终端里运行以便输入")
@@ -95,7 +107,7 @@ def main():
     release = find_release(version)
     if release is None:
         print(f"==> 创建发布 {version}")
-        release = cnb("post-release", "--tag-name", version, "--name", f"MooX {version}", "--body-file", notes, "--make-latest", "false")
+        release = cnb("post-release", "--tag-name", version, "--name", version, "--body-file", notes, "--make-latest", "false")
         release = release if release and release.get("id") else find_release(version)
     rid = str(release["id"])
     print(f"    发布 id {rid}")
