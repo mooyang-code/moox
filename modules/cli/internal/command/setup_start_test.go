@@ -49,8 +49,9 @@ type fakeStartClient struct {
 	// seeds 是 HistorySeeds 的返回；seedRuns 是补齐记录还要显示 running 的查询次数。
 	seeds    []setupStartSeed
 	seedRuns int
-	// recalcs 记下提交的补算：任务 ID|作业 ID|起点|终点。
-	recalcs []string
+	// recalcs 记下提交的补算：任务 ID|作业 ID|起点|终点；recalcStatus 是已有作业 ID 的状态（重复提交时原样返回）。
+	recalcs      []string
+	recalcStatus map[string]string
 	// confirmed 记下确认下单的实例；confirmErr 非空时确认返回它。
 	confirmed  []string
 	confirmErr error
@@ -77,9 +78,12 @@ func (f *fakeStartClient) HistorySeeds(context.Context, string) ([]setupStartSee
 	}
 	return seeds, nil
 }
-func (f *fakeStartClient) SubmitRecalc(_ context.Context, _, taskID, jobID string, from, to time.Time) error {
+func (f *fakeStartClient) SubmitRecalc(_ context.Context, _, taskID, jobID string, from, to time.Time) (string, error) {
 	f.recalcs = append(f.recalcs, taskID+"|"+jobID+"|"+from.Format(time.RFC3339)+"|"+to.Format(time.RFC3339))
-	return nil
+	if status, ok := f.recalcStatus[jobID]; ok {
+		return status, nil
+	}
+	return "queued", nil
 }
 
 func (f *fakeStartClient) Tasks(context.Context, string) ([]rpcclient.CollectionTaskSummary, error) {
@@ -679,4 +683,17 @@ func TestSetupStartRecalcToleratesSeedQueryErrorsAndSkipsFailedSeed(t *testing.T
 	require.Equal(t, "submitted", recalc)
 	require.Len(t, client.recalcs, 1)
 	require.True(t, strings.HasPrefix(client.recalcs[0], "ftask_cn_5m|"))
+}
+
+// 同 ID 的补算作业已经失败（例如写 Storage 超时）：换带时间的新 ID 再交一次；还在跑或成功的不重交。
+func TestSetupStartRecalcResubmitsFailedJob(t *testing.T) {
+	from, to := time.Date(2026, 2, 5, 1, 30, 0, 0, time.UTC), time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC)
+	client := &fakeStartClient{recalcStatus: map[string]string{"setup-start-ftask_cn_5m": "failed", "setup-start-ftask_hk_5m": "running"}}
+	require.NoError(t, setupStartSubmitRecalc(context.Background(), client, "stockcn", "ftask_cn_5m", from, to, to))
+	require.NoError(t, setupStartSubmitRecalc(context.Background(), client, "stockhk", "ftask_hk_5m", from, to, to))
+	require.Equal(t, []string{
+		"ftask_cn_5m|setup-start-ftask_cn_5m|2026-02-05T01:30:00Z|2026-11-30T09:00:00Z",
+		"ftask_cn_5m|setup-start-ftask_cn_5m-20261130T090000|2026-02-05T01:30:00Z|2026-11-30T09:00:00Z",
+		"ftask_hk_5m|setup-start-ftask_hk_5m|2026-02-05T01:30:00Z|2026-11-30T09:00:00Z",
+	}, client.recalcs)
 }
