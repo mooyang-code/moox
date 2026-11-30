@@ -47,6 +47,10 @@ func (r definitionRow) definition() Definition {
 const (
 	// sqlInsertDefinitionVersion 登记一个 DSL 版本，已存在则忽略。
 	sqlInsertDefinitionVersion = `INSERT OR IGNORE INTO t_strategy_def_versions (c_dsl_hash, c_dsl_yaml, c_ctime) VALUES (?, ?, ?)`
+	// sqlReviveDefinition 用同一 ID 重建已软删除的定义：版本历史在 t_strategy_def_versions 里，不受影响。
+	sqlReviveDefinition = `
+		UPDATE t_strategy_defs SET c_name = ?, c_dsl_yaml = ?, c_dsl_hash = ?, c_deleted_at = NULL, c_ctime = ?, c_mtime = ?
+		WHERE c_strategy_id = ? AND c_deleted_at IS NOT NULL`
 	// sqlInsertDefinition 新建未删除的定义。
 	sqlInsertDefinition = `
 		INSERT INTO t_strategy_defs (c_strategy_id, c_name, c_dsl_yaml, c_dsl_hash, c_deleted_at, c_ctime, c_mtime)
@@ -78,7 +82,8 @@ func ensureDefinitionVersion(tx *gorm.DB, hash, yaml string, at time.Time) error
 	return tx.Exec(sqlInsertDefinitionVersion, hash, yaml, at.UTC()).Error
 }
 
-// CreateDefinition 新建定义并登记其 DSL 版本。
+// CreateDefinition 新建定义并登记其 DSL 版本。ID 已被未删除的定义占用时返回 ErrDefinitionExists；
+// ID 属于已软删除的定义时就地重建（删除默认示例后重跑 setup start、或删掉重建同名策略都靠它）。
 func (s *Store) CreateDefinition(ctx context.Context, def Definition) error {
 	if err := validateDefinition(def); err != nil {
 		return err
@@ -91,7 +96,18 @@ func (s *Store) CreateDefinition(ctx context.Context, def Definition) error {
 		if err := ensureDefinitionVersion(tx, def.DSLHash, def.DSLYaml, now); err != nil {
 			return err
 		}
-		return tx.Exec(sqlInsertDefinition, def.StrategyID, def.Name, def.DSLYaml, def.DSLHash, now, now).Error
+		var current definitionRow
+		if err := tx.Raw(sqlSelectDefinitionByID, def.StrategyID).Scan(&current).Error; err != nil {
+			return err
+		}
+		switch {
+		case current.StrategyID == "":
+			return tx.Exec(sqlInsertDefinition, def.StrategyID, def.Name, def.DSLYaml, def.DSLHash, now, now).Error
+		case current.DeletedAt.Valid:
+			return tx.Exec(sqlReviveDefinition, def.Name, def.DSLYaml, def.DSLHash, now, now, def.StrategyID).Error
+		default:
+			return ErrDefinitionExists
+		}
 	})
 }
 

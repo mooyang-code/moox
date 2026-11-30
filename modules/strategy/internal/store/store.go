@@ -21,6 +21,9 @@ import (
 // ErrNotFound 表示记录不存在。
 var ErrNotFound = gorm.ErrRecordNotFound
 
+// ErrDefinitionExists 表示要新建的策略定义 ID 已被一个未删除的定义占用。
+var ErrDefinitionExists = errors.New("策略定义已存在")
+
 // sqliteConstraint 是 SQLite 约束错误的主错误码。
 const sqliteConstraint = 19
 
