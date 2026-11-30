@@ -211,6 +211,21 @@ cd moox-${VER}
   - 云上的采集计划函数默认不删：同一云账号可能有其他环境。要清理时加 `--clean-functions` 预览，用户确认后再带 `--clean-functions --expect-functions <functions_digest>`。
 - 只拆掉一台机器（其余保留）不用卸载，按 [`host-registry.md`](host-registry.md) 移除主机。
 
+#### 连本机文件一起清掉（不再重装时）
+
+`setup wipe` 只清主机上的部署和 `~/.config/moox` 下的操作员身份，这台电脑上还留着下表的东西。用户说“彻底卸载”“不再用了”时，卸载完成后把下表给用户看，问清要删哪些。删本机文件、钥匙串条目和系统信任证书由用户在自己的终端执行（有的要 sudo），Agent 只列出命令，不代为执行。**要重装就一项都别删**：重装要靠 `moox.backup` 和解密密钥恢复密钥与告警渠道。
+
+| 留下的东西 | 位置 | 怎么清 |
+| --- | --- | --- |
+| 安装目录：`moox-cli`、产物包快照、`moox.toml`、`moox.secrets.toml`、`moox.backup` | 第 1 节解压出的 `moox-${VER}` 目录，以及同级下载的 `*.tar.gz`、`SHA256SUMS` | 删掉整个目录和下载的压缩包。`moox.secrets.toml` 与 `moox.backup` 里是加密的云账号、交易所等密钥，删掉后无法再恢复 |
+| 解密上面两个文件的密钥 | macOS 钥匙串里服务名 `MooX`、条目名 `moox.toml 加密密钥`；没有钥匙串时是 `~/.config/moox/config.key` | macOS：`security delete-generic-password -s MooX -a "moox.toml 加密密钥"`；文件形式直接删 `~/.config/moox/config.key`，`~/.config/moox` 空了就一起删 |
+| 管理台根证书缓存目录 | `~/.moox`（卸载已删掉当前控制机的证书文件，目录还在；装过多套时可能还有别的控制机的证书） | 删掉 `~/.moox` |
+| 系统信任的管理台根证书（证书名 `MooX Private CA`；每次重装控制机都会生成新的，可能有好几张） | macOS 系统钥匙串；Debian/Ubuntu `/usr/local/share/ca-certificates/moox-*.crt`；RHEL 系 `/etc/pki/ca-trust/source/anchors/moox-*.crt`；Windows 当前用户的“受信任的根证书” | macOS：`security find-certificate -a -c "MooX Private CA" -Z /Library/Keychains/System.keychain` 列出每张的 `SHA-1 hash`，逐张 `sudo security delete-certificate -Z <SHA-1> /Library/Keychains/System.keychain`；Debian/Ubuntu：`sudo rm /usr/local/share/ca-certificates/moox-*.crt && sudo update-ca-certificates --fresh`；RHEL 系：`sudo rm /etc/pki/ca-trust/source/anchors/moox-*.crt && sudo update-ca-trust`；Windows：在“管理用户证书”的“受信任的根证书颁发机构”里删掉名为 `MooX Private CA` 的证书 |
+| SSH 密钥 | 本机 `~/.ssh/moox_ed25519`（含 `.pub`），各主机 `~/.ssh/authorized_keys` 里它的公钥 | **先**在各主机上删掉 `authorized_keys` 里的这一行（本机密钥删了就登不上去了），再删本机的两个文件 |
+| 云上资源 | 腾讯云控制台 | 防火墙放行规则（轻量应用服务器的防火墙、CVM 的安全组）、CLS 日志集与日志主题、COS 桶里的云函数代码包；没带 `--clean-functions` 时还有 `moox-fetch-plan-` 开头的云函数。配了 `[archive_object_store]` 的，外部对象存储里的归档也要用户自己决定删不删 |
+
+主机上留下的空部署根目录和部署用户的 linger 设置不影响机器，不再用这台机器时由用户自己处理。
+
 ## 4. 部署（统一入口 `setup install`）
 
 **所有整套部署（新安装、没装完续装、已装好保留数据更新、清空全部覆盖）统一用 `setup install`，用户确认后后台运行：**
