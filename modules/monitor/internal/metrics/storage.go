@@ -174,7 +174,8 @@ func (a *StorageAdapter) datasetInfo(ctx context.Context, spaceID, datasetID str
 	return info
 }
 
-// DatasetGone 报告数据集在 Storage 里已经不存在（被删除）。只有 Storage 明确回答“数据集不存在”才为真：
+// DatasetGone 报告数据集在 Storage 里已经不存在（被删除）或已停用：停用的数据集 Storage 不再导出它的视图水位，
+// 冻结的水位不能拿去判迟到。只有 Storage 明确回答“数据集不存在”或返回的状态是 disabled 才为真：
 // 读取失败、超时、没有配置元数据时都按“还在”处理，不会因为 Storage 暂时不可达就把数据集从监控里藏起来。结果缓存 datasetGoneTTL。
 func (a *StorageAdapter) DatasetGone(ctx context.Context, spaceID, datasetID string) bool {
 	if a == nil || a.metadata == nil || strings.TrimSpace(datasetID) == "" {
@@ -193,7 +194,8 @@ func (a *StorageAdapter) DatasetGone(ctx context.Context, spaceID, datasetID str
 		return cached.gone && ok
 	}
 	code := rsp.GetRetInfo().GetCode()
-	gone := code == commonpb.ErrorCode_NOT_FOUND || code == commonpb.ErrorCode_DATASET_NOT_FOUND
+	gone := code == commonpb.ErrorCode_NOT_FOUND || code == commonpb.ErrorCode_DATASET_NOT_FOUND ||
+		code == commonpb.ErrorCode_SUCCESS && rsp.GetDataset() != nil && rsp.GetDataset().GetStatus() == "disabled"
 	if !gone && code != commonpb.ErrorCode_SUCCESS {
 		return false // 其他错误：不能确定，按还在处理
 	}

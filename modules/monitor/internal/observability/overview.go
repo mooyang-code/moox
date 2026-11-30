@@ -523,7 +523,7 @@ func (b Builder) buildDatasets(ctx context.Context, spaceID string, now time.Tim
 			if _, exists := storageValues[key]; !exists {
 				storageValues[key] = datasetValues{
 					interval:      interval,
-					reporterStale: series.IsStale,
+					reporterStale: factReporterStale(series, currentBoots),
 				}
 			}
 		}
@@ -569,7 +569,7 @@ func (b Builder) buildDatasets(ctx context.Context, spaceID string, now time.Tim
 			if interval <= 0 {
 				continue
 			}
-			// View 指向的数据集已在 Storage 里被删除（例如删除策略实例连同私有因子结果）：它留下的指标序列不再代表任何在运行的东西，
+			// View 指向的数据集已在 Storage 里被删除（例如删除策略实例连同私有因子结果）或停用：它留下的指标序列不再代表任何在运行的东西，
 			// 不进入概览，也就不会一直显示“数据生产端长时间未更新”。
 			if b.Metrics.DatasetGone(ctx, viewSpaceID, viewDatasetID) {
 				continue
@@ -591,7 +591,7 @@ func (b Builder) buildDatasets(ctx context.Context, spaceID string, now time.Tim
 				return nil, err
 			}
 			key := datasetKey{service: series.ServiceName, producer: "storage_view", instance: series.InstanceID, spaceID: viewSpaceID, datasetID: viewDatasetID, primaryDatasetID: viewDatasetID, freq: freq, labels: series.LabelsJSON}
-			values[key] = datasetValues{interval: interval.Seconds(), lastRun: float64(observed), lastSuccess: float64(observed), output: latest.Value, arrival: arrival, reporterStale: viewReporterStale(series, interval, now), reportedAt: latest.ObservedAt.UTC()}
+			values[key] = datasetValues{interval: interval.Seconds(), lastRun: float64(observed), lastSuccess: float64(observed), output: latest.Value, arrival: arrival, reporterStale: factReporterStale(series, currentBoots), reportedAt: latest.ObservedAt.UTC()}
 		}
 	}
 	type aggregatedDataset struct {
@@ -881,24 +881,16 @@ func datasetLimitError() error {
 	return fmt.Errorf("dataset frequency statuses exceed limit %d", MaxDatasetFrequencyStatuses)
 }
 
-const (
-	// lowFrequencyViewInterval 是视图被当作低频的最短周期；lowFrequencyViewGrace 是低频视图在一个周期之外多容忍的静默时间。
-	lowFrequencyViewInterval = 5 * time.Minute
-	lowFrequencyViewGrace    = 5 * time.Minute
-)
-
-// viewReporterStale 判断视图的输出水位序列是否算“生产端停止上报”。视图只在输出提交（每个周期一次）时刷新水位指标，
-// Storage 重启后指标也要等到下一次提交才重新出现；周期为 1 小时的视图正常情况下就会静默接近一个小时，
-// 不能按通用的 2 分钟无数据判定。低频视图（周期不短于 lowFrequencyViewInterval）容忍一个完整周期再加 lowFrequencyViewGrace，
-// 真正停止的视图仍会被这里或后面的运行过期判断发现；分钟级视图沿用通用判定。
-func viewReporterStale(series monmetrics.MetricSeries, interval time.Duration, now time.Time) bool {
+// factReporterStale 判断 Storage、Storage View 这类事实上报方的数据集序列是否算“生产端停止上报”：上报方进程整体停了才算。
+// 它们只在某个数据集有提交时才刷新这个数据集的指标，重启后要等下一次提交才重新出现：休市的数据集（A 股日线要等收盘、
+// 美股要等开盘）一停就是几小时，按序列静默判定会在每次重启后误报（2026-11-30 v0.0.5 升级后报了 3 条）。
+// 进程还在上报时沿用 Monitor 保存的最近一次取值（序列静默 24 小时后清理），由后面按交易日历算的 K 线到达判断：开盘后真没提交照样判出来。
+func factReporterStale(series monmetrics.MetricSeries, currentBoots map[string]string) bool {
 	if !series.IsStale {
 		return false
 	}
-	if interval < lowFrequencyViewInterval {
-		return true
-	}
-	return now.Sub(series.LastSeenAt) > interval+lowFrequencyViewGrace
+	_, alive := currentBoots[monmetrics.ReporterInstanceKey(series.ServiceName, series.InstanceID)]
+	return !alive
 }
 
 // datasetStatus 判定一个数据集的状态。新鲜度看“最新一根 K 线是否按时到达”：按市场交易日历算出此刻应已收线的最新一根（预期 K 线），
