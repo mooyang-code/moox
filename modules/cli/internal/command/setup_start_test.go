@@ -49,8 +49,9 @@ type fakeStartClient struct {
 	// seeds 是 HistorySeeds 的返回；seedRuns 是补齐记录还要显示 running 的查询次数。
 	seeds    []setupStartSeed
 	seedRuns int
-	// recalcs 记下提交的补算：任务 ID|作业 ID|起点|终点。
-	recalcs []string
+	// recalcs 记下提交的补算：任务 ID|作业 ID|起点|终点；recalcStatus 是已有作业 ID 的状态（重复提交时原样返回）。
+	recalcs      []string
+	recalcStatus map[string]string
 	// confirmed 记下确认下单的实例；confirmErr 非空时确认返回它。
 	confirmed  []string
 	confirmErr error
@@ -77,9 +78,12 @@ func (f *fakeStartClient) HistorySeeds(context.Context, string) ([]setupStartSee
 	}
 	return seeds, nil
 }
-func (f *fakeStartClient) SubmitRecalc(_ context.Context, _, taskID, jobID string, from, to time.Time) error {
+func (f *fakeStartClient) SubmitRecalc(_ context.Context, _, taskID, jobID string, from, to time.Time) (string, error) {
 	f.recalcs = append(f.recalcs, taskID+"|"+jobID+"|"+from.Format(time.RFC3339)+"|"+to.Format(time.RFC3339))
-	return nil
+	if status, ok := f.recalcStatus[jobID]; ok {
+		return status, nil
+	}
+	return "queued", nil
 }
 
 func (f *fakeStartClient) Tasks(context.Context, string) ([]rpcclient.CollectionTaskSummary, error) {
@@ -679,4 +683,36 @@ func TestSetupStartRecalcToleratesSeedQueryErrorsAndSkipsFailedSeed(t *testing.T
 	require.Equal(t, "submitted", recalc)
 	require.Len(t, client.recalcs, 1)
 	require.True(t, strings.HasPrefix(client.recalcs[0], "ftask_cn_5m|"))
+}
+
+// 同 ID 的补算作业已经失败或取消（例如写 Storage 超时）：依次换 -r1、-r2 再交；停在第一个没失败的作业上，
+// 重跑不会再交一份全量补算；还在跑或成功的不重交。
+func TestSetupStartRecalcResubmitsFailedJob(t *testing.T) {
+	from, to := time.Date(2026, 2, 5, 1, 30, 0, 0, time.UTC), time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC)
+	client := &fakeStartClient{recalcStatus: map[string]string{
+		"setup-start-ftask_cn_5m": "failed", "setup-start-ftask_cn_5m-r1": "cancelled", "setup-start-ftask_hk_5m": "running",
+	}}
+	require.NoError(t, setupStartSubmitRecalc(context.Background(), client, "stockcn", "ftask_cn_5m", from, to))
+	require.NoError(t, setupStartSubmitRecalc(context.Background(), client, "stockhk", "ftask_hk_5m", from, to))
+	ids := func() []string {
+		var out []string
+		for _, item := range client.recalcs {
+			out = append(out, strings.Split(item, "|")[1])
+		}
+		return out
+	}
+	require.Equal(t, []string{"setup-start-ftask_cn_5m", "setup-start-ftask_cn_5m-r1", "setup-start-ftask_cn_5m-r2", "setup-start-ftask_hk_5m"}, ids())
+
+	// 重跑：-r2 已在跑，停在它上面。
+	client.recalcs = nil
+	client.recalcStatus["setup-start-ftask_cn_5m-r2"] = "running"
+	require.NoError(t, setupStartSubmitRecalc(context.Background(), client, "stockcn", "ftask_cn_5m", from, to))
+	require.Equal(t, []string{"setup-start-ftask_cn_5m", "setup-start-ftask_cn_5m-r1", "setup-start-ftask_cn_5m-r2"}, ids())
+
+	// 全部失败：有上限，报错交给调用方写提示。
+	client.recalcs = nil
+	for i := 1; i <= setupStartRecalcRetries; i++ {
+		client.recalcStatus[fmt.Sprintf("setup-start-ftask_cn_5m-r%d", i)] = "failed"
+	}
+	require.ErrorContains(t, setupStartSubmitRecalc(context.Background(), client, "stockcn", "ftask_cn_5m", from, to), "失败了 6 次")
 }
