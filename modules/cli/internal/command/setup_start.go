@@ -129,8 +129,8 @@ type setupStartClient interface {
 	ConfirmInstance(ctx context.Context, spaceID, instanceID string) error
 	// HistorySeeds 列出空间里各数据集的首次历史补齐记录。
 	HistorySeeds(ctx context.Context, spaceID string) ([]setupStartSeed, error)
-	// SubmitRecalc 提交因子任务的历史补算（[from, to)，jobID 幂等：同一个 ID 重复提交返回已有的作业）。
-	SubmitRecalc(ctx context.Context, spaceID, taskID, jobID string, from, to time.Time) error
+	// SubmitRecalc 提交因子任务的历史补算（[from, to)，jobID 幂等：同一个 ID 重复提交返回已有的作业），返回作业状态。
+	SubmitRecalc(ctx context.Context, spaceID, taskID, jobID string, from, to time.Time) (string, error)
 }
 
 // setupStartSeed 是首次历史补齐记录里 setup start 关心的字段。
@@ -706,7 +706,7 @@ func setupStartRecalc(ctx context.Context, client setupStartClient, spaceID stri
 				continue
 			}
 			if err == nil {
-				err = client.SubmitRecalc(ctx, spaceID, task.TaskID, "setup-start-"+task.TaskID, from, to)
+				err = setupStartSubmitRecalc(ctx, client, spaceID, task.TaskID, from, to)
 			}
 			if err != nil {
 				// 补算提交不上（例如补齐区间里没有交易 K 线）不让 setup start 失败：前面的启用与示例都已做完，提示手工补算。
@@ -873,9 +873,35 @@ func (c gatewayStartClient) HistorySeeds(ctx context.Context, spaceID string) ([
 }
 
 // SubmitRecalc 提交因子任务的历史补算。
-func (c gatewayStartClient) SubmitRecalc(ctx context.Context, spaceID, taskID, jobID string, from, to time.Time) error {
+func (c gatewayStartClient) SubmitRecalc(ctx context.Context, spaceID, taskID, jobID string, from, to time.Time) (string, error) {
 	request := map[string]any{"task_id": taskID, "job_id": jobID, "start_time": from.UTC().Format(time.RFC3339), "end_time": to.UTC().Format(time.RFC3339)}
-	return c.call(ctx, spaceID, factorMgr, "RecalcFactors", request, nil)
+	var parsed struct {
+		Job struct {
+			Status string `json:"status"`
+		} `json:"job"`
+	}
+	err := c.call(ctx, spaceID, factorMgr, "RecalcFactors", request, &parsed)
+	return parsed.Job.Status, err
+}
+
+// setupStartRecalcRetries 是固定作业 ID 失败后最多再换几个 ID：setup-start-<任务>-r1 … -r5。
+const setupStartRecalcRetries = 5
+
+// setupStartSubmitRecalc 用固定作业 ID setup-start-<任务> 提交补算，重跑不重复提交。同 ID 的作业已经失败或取消时
+// （例如写 Storage 超时），固定 ID 会原样返回那个失败的作业、历史一直没算，所以依次试 -r1、-r2……：前一个失败才试下一个，
+// 每个 ID 都是幂等的，重跑 setup start 停在第一个没失败的作业上，不会再交一份全量补算。
+func setupStartSubmitRecalc(ctx context.Context, client setupStartClient, spaceID, taskID string, from, to time.Time) error {
+	jobID := "setup-start-" + taskID
+	for attempt := 0; ; attempt++ {
+		status, err := client.SubmitRecalc(ctx, spaceID, taskID, jobID, from, to)
+		if err != nil || (status != "failed" && status != "cancelled") {
+			return err
+		}
+		if attempt == setupStartRecalcRetries {
+			return fmt.Errorf("补算作业 %s 失败了 %d 次", jobID, setupStartRecalcRetries+1)
+		}
+		jobID = fmt.Sprintf("setup-start-%s-r%d", taskID, attempt+1)
+	}
 }
 
 // HistorySeeding 返回空间里补齐中的数据集个数。
