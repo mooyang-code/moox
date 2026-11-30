@@ -602,7 +602,11 @@ func (b *Backfiller) SeedViews(ctx context.Context, spaceID string, onlyActive b
 				view.TotalChunks += n
 			}
 			if seed.Status == store.SeedRunning {
-				view.ETA = b.seedETA(seedKey(seed.SpaceID, seed.DatasetID, seed.Frequency), view.TotalChunks-view.DoneChunks-view.FailedChunks)
+				key := seedKey(seed.SpaceID, seed.DatasetID, seed.Frequency)
+				view.ETA = b.seedETA(key, view.TotalChunks-view.DoneChunks-view.FailedChunks)
+				if note := b.seedPausedNote(key); note != "" {
+					view.Note = note
+				}
 			}
 		}
 		views = append(views, view)
