@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
+	"github.com/mooyang-code/moox/packages/cnstock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -51,7 +52,7 @@ func TestFetchFieldsWritesOnlyTheLabeledTradeDate(t *testing.T) {
 		assert.Equal(t, "/dataapi/xuangu/list", r.URL.Path)
 		assert.Equal(t, `(SECURITY_CODE="300750")`, r.URL.Query().Get("filter"))
 		assert.Equal(t, "SELECT_SECURITIES", r.URL.Query().Get("source"))
-		assert.Equal(t, "Mozilla/5.0", r.Header.Get("User-Agent"))
+		assert.Equal(t, cnstock.BrowserUserAgent, r.Header.Get("User-Agent"))
 	})
 	// 实时采集：区间正好是标注的那一天。
 	values, err := provider.FetchFields(context.Background(), request("300750.XSHE", "2026-11-11", "2026-11-12"))

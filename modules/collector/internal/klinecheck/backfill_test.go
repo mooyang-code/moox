@@ -39,6 +39,8 @@ type healingInvoker struct {
 	sourceEmpty bool
 	// healOne 让函数每次只补上请求范围里最早缺的一根，模拟每次缺的都不一样的暂时缺失。
 	healOne bool
+	// disconnect 让函数按真实结构报失败：唯一条目的结果是 network_error（行情源断连）。
+	disconnect bool
 }
 
 func (h *healingInvoker) Invoke(_ context.Context, _, _ string, event map[string]any) (marketfetch.InvocationResult, error) {
@@ -47,6 +49,9 @@ func (h *healingInvoker) Invoke(_ context.Context, _, _ string, event map[string
 	h.events = append(h.events, event)
 	if h.err != nil {
 		return marketfetch.InvocationResult{}, h.err
+	}
+	if h.disconnect {
+		return marketfetch.InvocationResult{Result: map[string]any{"success": false, "data": map[string]any{"items": []any{map[string]any{"outcome": "network_error", "error_type": "network_error"}}}}}, nil
 	}
 	if h.fail {
 		return marketfetch.InvocationResult{Result: map[string]any{"success": false, "message": "provider error"}}, nil

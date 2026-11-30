@@ -2,6 +2,7 @@ package bootstrap
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -70,6 +71,14 @@ func historySeedOptions(cfg *Config, datasets datasetReader, reconcilers *fetchp
 		}
 		return direct
 	}
+	// 配了 backfill_region（且是直达地域）的空间补齐先用它，不占定时函数那批出口；它冷却或名额满了才换到市场的其他直达地域。
+	options.PreferredRegion = func(spaceID, marketType string) string {
+		preferred := cfg.SCFPlan.Spaces[strings.ToLower(spaceID)].BackfillRegion
+		if preferred != "" && slices.Contains(options.Regions(spaceID, marketType), preferred) {
+			return preferred
+		}
+		return ""
+	}
 	options.Slots = func(ctx context.Context, spaceID string) int {
 		reconciler := reconcilers.Get(spaceID)
 		if reconciler == nil {
@@ -80,7 +89,12 @@ func historySeedOptions(cfg *Config, datasets datasetReader, reconcilers *fetchp
 		perFunction := klinecheck.SeedFunctionLimit(reconciler.BackfillReservedConcurrency())
 		slots := 0
 		for market := range cfg.SCFMarkets[strings.ToLower(spaceID)] {
-			slots = max(slots, len(options.Regions(spaceID, market))*perFunction)
+			regions := len(options.Regions(spaceID, market))
+			if options.PreferredRegion(spaceID, market) != "" {
+				// 有首选地域时按一个地域认领：平时只用它，冷却时这几块转到其他地域，不放大对行情源的并发。
+				regions = min(regions, 1)
+			}
+			slots = max(slots, regions*perFunction)
 		}
 		return slots
 	}

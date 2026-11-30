@@ -579,8 +579,8 @@ func TestDeleteByNamespaceKeepsTheFunctionInUse(t *testing.T) {
 	require.True(t, h.timerEnabled(name))
 }
 
-// 配置了 backfill_region 时补采函数放在那个地域：计划内的函数、清点的地域都包含它；
-// 原来放在市场第一个地域的补采函数仍认得出是本空间的（列为计划外，可以删）。
+// 配置了 backfill_region 时平时的补采函数放在那个地域：计划内的函数、清点的地域都包含它；
+// 市场地域的补采函数是历史补齐轮流派发用的，同样在计划内。
 func TestBackfillRegionOverride(t *testing.T) {
 	h := newPlanHarness(t, 60)
 	r := h.reconciler()
@@ -603,7 +603,7 @@ func TestBackfillRegionOverride(t *testing.T) {
 	planned, err := r.plannedNames(context.Background())
 	require.NoError(t, err)
 	require.Contains(t, planned, refKey(r.backfillRef(market, "ap-guangzhou")))
-	require.NotContains(t, planned, refKey(r.backfillRef(market, first)))
+	require.Contains(t, planned, refKey(r.backfillRef(market, first)), "历史补齐也派到市场地域")
 	require.True(t, r.ownsBackfillName(BackfillFunctionName(r.SpaceID, market, "ap-guangzhou")))
 	require.True(t, r.ownsBackfillName(BackfillFunctionName(r.SpaceID, market, first)))
 }

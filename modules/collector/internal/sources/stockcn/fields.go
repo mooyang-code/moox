@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
+	"github.com/mooyang-code/moox/packages/cnstock"
 	"golang.org/x/time/rate"
 )
 
@@ -120,5 +121,5 @@ func (h *FieldHTTP) Get(ctx context.Context, url string) (body []byte, found boo
 
 // EastMoneyHeaders 是东方财富接口要的请求头：它只对浏览器的 User-Agent 和来自行情页的 Referer 稳定返回数据。
 func EastMoneyHeaders() map[string]string {
-	return map[string]string{"User-Agent": "Mozilla/5.0", "Referer": "https://quote.eastmoney.com/", "Accept": "*/*"}
+	return map[string]string{"User-Agent": cnstock.BrowserUserAgent, "Referer": "https://quote.eastmoney.com/", "Accept": "*/*"}
 }

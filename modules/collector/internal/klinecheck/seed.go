@@ -53,6 +53,9 @@ type SeedOptions struct {
 	// Regions 返回市场补齐分块可用的云函数地域：必须是函数写入直达存储机的地域（入口主机就是存储机），
 	// 经海外机转发的地域（带宽很小，会挤掉实时采集）不能算。为空时用补采函数提供方的全部地域。
 	Regions func(spaceID, marketType string) []string
+	// PreferredRegion 返回市场补齐优先用的地域（配置的 backfill_region，且在 Regions 之内），没有时返回空串：
+	// 补齐先用它，它冷却或名额满了才换到其他地域；为空时各地域按分块号轮流。
+	PreferredRegion func(spaceID, marketType string) string
 	// Slots 返回空间补齐分块的认领上限（地域数 × SeedFunctionLimit(补采函数的预留并发)）；为空或返回值不大于 0 时用空间的补采并发上限。
 	Slots func(ctx context.Context, spaceID string) int
 	// RowsPerSecond、LocalRowsPerSecond 是补齐写 Storage 的全局速率上限与本地执行端的速率上限，不大于 0 表示不限。
@@ -602,7 +605,11 @@ func (b *Backfiller) SeedViews(ctx context.Context, spaceID string, onlyActive b
 				view.TotalChunks += n
 			}
 			if seed.Status == store.SeedRunning {
-				view.ETA = b.seedETA(seedKey(seed.SpaceID, seed.DatasetID, seed.Frequency), view.TotalChunks-view.DoneChunks-view.FailedChunks)
+				key := seedKey(seed.SpaceID, seed.DatasetID, seed.Frequency)
+				view.ETA = b.seedETA(key, view.TotalChunks-view.DoneChunks-view.FailedChunks)
+				if note := b.seedPausedNote(key); note != "" {
+					view.Note = note
+				}
 			}
 		}
 		views = append(views, view)
