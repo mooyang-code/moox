@@ -51,6 +51,20 @@ type fakeStartClient struct {
 	seedRuns int
 	// recalcs 记下提交的补算：任务 ID|作业 ID|起点|终点。
 	recalcs []string
+	// confirmed 记下确认下单的实例；confirmErr 非空时确认返回它。
+	confirmed  []string
+	confirmErr error
+	// paperAccounts 记下新建模拟账户的参数：名称|交易所|市场|结算币种|初始资金|taker 费率；logicalAssets 记下新建组合的结算币种。
+	paperAccounts []string
+	logicalAssets []string
+}
+
+func (f *fakeStartClient) ConfirmInstance(_ context.Context, _, instanceID string) error {
+	if f.confirmErr != nil {
+		return f.confirmErr
+	}
+	f.confirmed = append(f.confirmed, instanceID)
+	return nil
 }
 
 func (f *fakeStartClient) HistorySeeds(context.Context, string) ([]setupStartSeed, error) {
@@ -134,14 +148,16 @@ func (f *fakeStartClient) TradingAccounts(context.Context, string) ([]setupStart
 func (f *fakeStartClient) CreatePaperAccount(_ context.Context, _ string, paper paperExample) (string, error) {
 	id := "acct-" + strings.Repeat("x", len(f.accounts)+1)
 	f.accounts = append(f.accounts, setupStartAccount{ID: id, Name: paper.AccountName, Status: "ENABLED", Paper: []byte(`{}`)})
+	f.paperAccounts = append(f.paperAccounts, strings.Join([]string{paper.AccountName, paper.Exchange, paper.Market, paper.SettlementAsset, paper.InitialBalance, paper.TakerFeeRate}, "|"))
 	f.accountsCreated++
 	return id, nil
 }
 func (f *fakeStartClient) LogicalAccounts(context.Context, string) ([]setupStartLogical, error) {
 	return f.logicals, nil
 }
-func (f *fakeStartClient) CreatePaperLogical(_ context.Context, _, name string) (string, error) {
+func (f *fakeStartClient) CreatePaperLogical(_ context.Context, _, name, settlementAsset string) (string, error) {
 	id := "logical-" + strings.Repeat("x", len(f.logicals)+1)
+	f.logicalAssets = append(f.logicalAssets, settlementAsset)
 	f.logicals = append(f.logicals, setupStartLogical{ID: id, Name: name})
 	return id, nil
 }
@@ -307,16 +323,33 @@ func TestSetupStartEnableTaskDoesNotRetryOtherErrors(t *testing.T) {
 func TestSetupStartStockCNExampleUsesItsOwnTask(t *testing.T) {
 	repository := startRepository(t)
 	client := startClient()
-	example := spaceExamples["stockcn"]
+	example := spacePaperExamples["stockcn"].spaceExample
 	status, err := setupStartStrategy(context.Background(), client, repository, "stockcn", example, "")
 	require.NoError(t, err)
 	require.Equal(t, "created", status)
 	require.Equal(t, []setupStartInstance{{InstanceID: "default_dual_ma_cn_5m", StrategyID: "default_dual_ma_cn_5m", SpaceID: "stockcn", FactorTasks: map[string]string{"equity": "ftask_cn_5m"}, Enabled: true}}, client.instances)
 }
 
+// 默认示例策略都是分批换仓的低换手写法：挂模拟账户（或以后挂上）也不会每根全体调仓。
+func TestDefaultExampleStrategiesHoldInBatches(t *testing.T) {
+	want := map[string]string{
+		"examples/strategies/dual_ma_swap_1m.yaml": "holding: {bars: 60, offsets: [0, 30]}",
+		"examples/strategies/dual_ma_swap_5m.yaml": "holding: {bars: 288, offsets: [0, 144]}",
+		"examples/strategies/dual_ma_cn_5m.yaml":   "holding: {bars: 48, offsets: [0, 24]}",
+		"examples/strategies/dual_ma_hk_5m.yaml":   "holding: {bars: 66, offsets: [0, 33]}",
+	}
+	for file, holding := range want {
+		raw, err := os.ReadFile(filepath.Join(repoRoot(t), filepath.FromSlash(file)))
+		require.NoError(t, err)
+		require.Contains(t, string(raw), holding, file)
+		require.Contains(t, string(raw), "select: {top: 20}", file)
+		require.NotContains(t, string(raw), "top: 10000", file)
+	}
+}
+
 // 港股的默认示例读港股自己的因子任务，策略文件是分批换仓、留 2% 现金的低换手写法（可以直接挂港股模拟盘）。
 func TestSetupStartStockHKExampleUsesItsOwnTask(t *testing.T) {
-	example := spaceExamples["stockhk"]
+	example := spacePaperExamples["stockhk"].spaceExample
 	require.Equal(t, "ftask_hk_5m", example.FactorTask)
 	raw, err := os.ReadFile(filepath.Join(repoRoot(t), filepath.FromSlash(example.DSL)))
 	require.NoError(t, err)
@@ -418,7 +451,10 @@ func TestSetupStartCreatesPaperExampleOnce(t *testing.T) {
 	require.Equal(t, []setupStartMember{{AccountID: client.accounts[0].ID}}, client.logicals[0].Members)
 	require.Contains(t, client.instances, setupStartInstance{InstanceID: paper.InstanceID, StrategyID: paper.StrategyID, SpaceID: "crypto",
 		FactorTasks: map[string]string{"swap": "ftask_swap_5m"}, LogicalAccountID: logicalID, Enabled: true})
-	require.Contains(t, strings.Join(summary.Notes, "\n"), "strategy instance confirm --space-id crypto --instance-id "+paper.InstanceID)
+	require.Equal(t, []string{paper.InstanceID}, client.confirmed, "组合里只有模拟账户，新建后直接确认下单")
+	require.Contains(t, strings.Join(summary.Notes, "\n"), "已确认按目标在模拟账户里下单")
+	require.Equal(t, []string{"默认合约模拟账户|binance|swap|USDT|100000|0.0005"}, client.paperAccounts)
+	require.Equal(t, []string{"USDT"}, client.logicalAssets)
 
 	client.triggers = 0 // fake 不记任务已启用，重跑时会再启用一遍
 	summary, err = runSetupStart(context.Background(), deps, client, snapshot, repository, "crypto", time.Millisecond)
@@ -430,6 +466,7 @@ func TestSetupStartCreatesPaperExampleOnce(t *testing.T) {
 	require.Len(t, client.reserve, 1, "已有组合不改资金设置")
 	require.Len(t, client.resumed, 1, "已有组合的暂停状态不动")
 	require.Equal(t, 2, client.created)
+	require.Len(t, client.confirmed, 1, "重跑不再确认：实例已在，是用户的")
 }
 
 // 同名账户是已关闭的模拟账户或实盘账户：账户名空间内唯一，没法新建，跳过示例并说明；同名组合已有时复用、只补成员。
@@ -441,15 +478,20 @@ func TestSetupStartPaperExampleSkipsWhenAccountNameTaken(t *testing.T) {
 		client.accounts = []setupStartAccount{taken}
 		summary, err := runSetupStart(context.Background(), deps, client, snapshot, repository, "crypto", time.Millisecond)
 		require.NoError(t, err)
-		require.Equal(t, "skipped", summary.Paper)
+		require.Equal(t, "observation", summary.Paper)
 		require.Zero(t, client.accountsCreated)
+		require.Empty(t, client.confirmed)
+		require.Contains(t, client.instances, setupStartInstance{InstanceID: paper.InstanceID, StrategyID: paper.StrategyID, SpaceID: "crypto",
+			FactorTasks: map[string]string{"swap": "ftask_swap_5m"}, Enabled: true}, "按观察实例建，不挂账户")
 		require.Contains(t, strings.Join(summary.Notes, "\n"), "已被一个不是启用中模拟账户的账户占用")
 	}
 
 	client := &fakeStartClient{logicals: []setupStartLogical{{ID: "mine", Name: paper.LogicalName}}}
-	logicalID, err := setupStartPaperPortfolio(context.Background(), client, "crypto", paper, time.Millisecond)
+	portfolio, err := setupStartPaperPortfolio(context.Background(), client, "crypto", paper, time.Millisecond)
 	require.NoError(t, err)
-	require.Equal(t, "mine", logicalID)
+	require.Equal(t, "mine", portfolio.ID)
+	require.True(t, portfolio.AllPaper)
+	require.True(t, portfolio.Paused, "复用的组合没有 ACTIVE 状态就是暂停的")
 	require.Equal(t, 1, client.accountsCreated)
 	require.Empty(t, client.reserve, "已有组合不改资金设置")
 	require.Empty(t, client.resumed, "已有组合的暂停状态不动")
@@ -491,9 +533,59 @@ func TestSetupStartSkipsPaperExampleWithoutTrade(t *testing.T) {
 	summary, err := runSetupStart(context.Background(), deps, client, snapshot, repository, "crypto", time.Millisecond)
 	require.NoError(t, err)
 	require.Equal(t, "created", summary.Strategy)
-	require.Equal(t, "skipped", summary.Paper)
+	require.Equal(t, "observation", summary.Paper)
 	require.Empty(t, client.accounts)
+	require.Empty(t, client.confirmed)
 	require.Contains(t, strings.Join(summary.Notes, "\n"), "没有部署 Trade")
+}
+
+// 用户往默认组合里加了不是模拟账户的成员：照常挂组合，但不自动确认下单（实盘下单要用户同意）；确认失败只写提示。
+func TestSetupStartPaperExampleConfirmsOnlyAllPaperPortfolio(t *testing.T) {
+	paper := spacePaperExamples["crypto"]
+	deps, snapshot, repository := paperStartFixture(t, true)
+	client := startClient()
+	client.accounts = []setupStartAccount{{ID: "live", Name: "实盘", Status: "ENABLED"}}
+	client.logicals = []setupStartLogical{{ID: "mine", Name: paper.LogicalName, Members: []setupStartMember{{AccountID: "live"}}}}
+	summary, err := runSetupStart(context.Background(), deps, client, snapshot, repository, "crypto", time.Millisecond)
+	require.NoError(t, err)
+	require.Equal(t, "created", summary.Paper)
+	require.Empty(t, client.confirmed)
+	require.Contains(t, strings.Join(summary.Notes, "\n"), "没有自动确认")
+
+	// 复用了上次运行留下的暂停组合：照常确认，但提示要先恢复自动执行。
+	deps, snapshot, repository = paperStartFixture(t, true)
+	client = startClient()
+	client.logicals = []setupStartLogical{{ID: "paused", Name: paper.LogicalName, AutomationState: "PAUSED"}}
+	summary, err = runSetupStart(context.Background(), deps, client, snapshot, repository, "crypto", time.Millisecond)
+	require.NoError(t, err)
+	require.Equal(t, []string{paper.InstanceID}, client.confirmed)
+	require.Contains(t, strings.Join(summary.Notes, "\n"), "trade logical resume --space-id crypto --logical-account-id paused")
+
+	deps, snapshot, repository = paperStartFixture(t, true)
+	client = startClient()
+	client.confirmErr = errors.New("boom")
+	summary, err = runSetupStart(context.Background(), deps, client, snapshot, repository, "crypto", time.Millisecond)
+	require.NoError(t, err, "确认失败不让 setup start 失败")
+	require.Contains(t, strings.Join(summary.Notes, "\n"), "自动确认下单失败")
+}
+
+// 股票空间的示例挂各自币种的模拟账户与组合：A 股 CNY、港股 HKD，佣金取 taker 费率，股票不传保证金模式。
+func TestSetupStartStockPaperExamplesUseTheirOwnMarket(t *testing.T) {
+	cn, hk := spacePaperExamples["stockcn"], spacePaperExamples["stockhk"]
+	require.Equal(t, []string{"ashare", "equity", "CNY", "10000000", "0.00025"}, []string{cn.Exchange, cn.Market, cn.SettlementAsset, cn.InitialBalance, cn.TakerFeeRate})
+	require.Equal(t, []string{"hkex", "equity", "HKD", "10000000", "0.0003"}, []string{hk.Exchange, hk.Market, hk.SettlementAsset, hk.InitialBalance, hk.TakerFeeRate})
+	_, us := spacePaperExamples["stockus"]
+	require.False(t, us, "Trade 没有美股场所")
+
+	client := &fakeStartClient{}
+	portfolio, err := setupStartPaperPortfolio(context.Background(), client, "stockcn", cn, time.Millisecond)
+	require.NoError(t, err)
+	require.True(t, portfolio.AllPaper)
+	require.False(t, portfolio.Paused, "新建的组合已恢复自动执行")
+	logicalID := portfolio.ID
+	require.Equal(t, []string{"默认A股模拟账户|ashare|equity|CNY|10000000|0.00025"}, client.paperAccounts)
+	require.Equal(t, []string{"CNY"}, client.logicalAssets)
+	require.Equal(t, []string{logicalID + "=0.02"}, client.reserve)
 }
 
 // 数据集一直没登记：报清楚是哪个数据集、去哪里看。

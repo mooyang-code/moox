@@ -1,8 +1,7 @@
 # 默认模拟盘示例：合约双均线（5/10），5m，读 ftask_swap_5m（由合约 1m 合成的 5m K 线）的全部合约。
 #
 # setup start --space-id crypto 自动建这个策略和实例 default_dual_ma_swap_5m_paper，实例挂默认模拟组合
-# “默认合约模拟组合”（币安永续模拟账户，初始 100000 USDT，预留 5% 资金）。启用后先试运行、只出影子目标，
-# 确认后才在模拟账户里下单：moox-cli strategy instance confirm --space-id crypto --instance-id default_dual_ma_swap_5m_paper --session-id <会话> --yes。
+# “默认合约模拟组合”（币安永续模拟账户，初始 100000 USDT，预留 5% 资金），新建后直接确认按目标在模拟账户里下单（不碰实盘）。
 #
 # 规则：快线在慢线之上的合约按“快线高出慢线的幅度”排名，取前 20 名。挂着模拟账户，所以按低换手来写：
 #   - 分两批、每批每 288 根（24 小时）重选一次，两批错开 144 根：每 12 小时只有一批换仓，换下来的才平、换上去的才开，
