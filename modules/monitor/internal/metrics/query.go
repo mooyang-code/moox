@@ -106,7 +106,7 @@ func (q *QueryService) ListFactorResultDatasets(ctx context.Context, spaceID, so
 	return q.storage.ListFactorResultDatasets(ctx, spaceID, sourceDatasetID, freq)
 }
 
-// DatasetGone 报告数据集已在 Storage 里被删除（见 StorageAdapter.DatasetGone）；没有配置元数据时恒为假。
+// DatasetGone 报告数据集已在 Storage 里被删除或停用（见 StorageAdapter.DatasetGone）；没有配置元数据时恒为假。
 func (q *QueryService) DatasetGone(ctx context.Context, spaceID, datasetID string) bool {
 	if q == nil || q.storage == nil {
 		return false

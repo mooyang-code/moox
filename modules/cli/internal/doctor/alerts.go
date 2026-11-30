@@ -55,7 +55,7 @@ type AlertsReport struct {
 
 // 按顺序取第一个命中原因文字的提示。
 var alertHints = []struct{ keyword, hint string }{
-	{"producer stale", "生产端停止上报：先确认对应视图或数据集还在（已删除的会被 Monitor 自动隐藏并清理）；仍在的看 Storage 是否刚重启（周期不短于 5 分钟的视图要等下一次提交才重新出现指标，Monitor 已容忍一个周期加 5 分钟）。"},
+	{"producer stale", "生产端停止上报：先确认对应视图或数据集还在（已删除的会被 Monitor 自动隐藏并清理）；仍在的确认上报它的组件进程是否在运行（Storage、视图只有进程整体停止才报这一项，数据集只是没有新提交不会报）。"},
 	{"run stale", "生产者超过容忍时间没有运行记录：看它的进程和日志。"},
 	{"success stale", "生产者在运行但一直没有成功：看它日志里的错误。"},
 	{"late_confirmed", "应收的最新一根 K 线晚于允许迟到仍没到：按 view-catchup.md 分别量 Primary、View、Factor 三段。"},
