@@ -131,13 +131,13 @@ sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keyc
 
 `setup start --space-id crypto` 自动创建：[`examples/strategies/dual_ma_swap_1m.yaml`](../../../examples/strategies/dual_ma_swap_1m.yaml)，绑定合约 1m 因子任务 `ftask_swap_1m`，固定 ID `default_dual_ma_swap_1m`，观察实例，不挂账户、只计算不投递。重复运行不会重复创建。
 
-快线 `ma__5` 在慢线 `ma__10` 之上的合约都持有，等权，单个最多 5%。前几根 `ma__10` 为空时记 `too_many_missing`，第一个 ok 之前按积累处理，上限是 30 分钟与 20 个周期中较长的那个；`ma__10` 攒够 10 根 1m K 线就有值，所以十几分钟内看到第一个结果。示例不写 `factor_params`，不独占关联因子任务：用户自己的实例也引用 `ftask_swap_1m` 时照常创建，两个实例共用这个任务。
+快线 `ma__5` 在慢线 `ma__10` 之上的合约按高出幅度排名取前 20，分两批、每批每 60 根（1 小时）重选一次、错开 30 根，每只 2.5%。前几根 `ma__10` 为空时记 `too_many_missing`，第一个 ok 之前按积累处理，上限是 30 分钟与 20 个周期中较长的那个；`ma__10` 攒够 10 根 1m K 线就有值，所以十几分钟内看到第一个结果。示例不写 `factor_params`，不独占关联因子任务：用户自己的实例也引用 `ftask_swap_1m` 时照常创建，两个实例共用这个任务。
 
 ### 默认模拟组合示例（合约 5m 双均线）
 
-部署了 Trade 时，`setup start --space-id crypto` 还会：导入合约 5m 因子任务 `ftask_swap_5m`（源是内置合成任务 `dasftksvjhj2jom4vhm0` 的结果 `dataset_dasftksvjhj2jom4vhm0`，导入前等它在 Storage 登记，最多 5 分钟）；建币安永续模拟账户“默认合约模拟账户”（全仓、初始 100000 USDT、费率与 `trade paper create` 默认值相同）和组合“默认合约模拟组合”（新建时资金预留 5%，并恢复自动执行：Trade 新建的组合默认暂停），把账户加进组合；再建策略 `default_dual_ma_swap_5m`（[`examples/strategies/dual_ma_swap_5m.yaml`](../../../examples/strategies/dual_ma_swap_5m.yaml)，双均线选前 20 名、分两批每 24 小时各换一次，挂模拟盘不会高频调仓）和挂这个组合的实例 `default_dual_ma_swap_5m_paper` 并启用。账户与组合按名称复用，组合已存在时不改它的资金设置；实例已存在时只启用、不再动账户和组合。账户名在空间内唯一（关闭的账户也占名），同名账户不是启用中的模拟账户时跳过这一套并在输出里说明。
+部署了 Trade 时，`setup start --space-id crypto` 还会：导入合约 5m 因子任务 `ftask_swap_5m`（源是内置合成任务 `dasftksvjhj2jom4vhm0` 的结果 `dataset_dasftksvjhj2jom4vhm0`，导入前等它在 Storage 登记，最多 5 分钟）；建币安永续模拟账户“默认合约模拟账户”（全仓、初始 100000 USDT、费率与 `trade paper create` 默认值相同）和组合“默认合约模拟组合”（新建时资金预留 5%，并恢复自动执行：Trade 新建的组合默认暂停），把账户加进组合；再建策略 `default_dual_ma_swap_5m`（[`examples/strategies/dual_ma_swap_5m.yaml`](../../../examples/strategies/dual_ma_swap_5m.yaml)，双均线选前 20 名、分两批每 24 小时各换一次，挂模拟盘不会高频调仓）和挂这个组合的实例 `default_dual_ma_swap_5m_paper` 并启用。账户与组合按名称复用，组合已存在时不改它的资金设置；实例已存在时只启用、不再动账户和组合。账户名在空间内唯一（关闭的账户也占名），同名账户不是启用中的模拟账户时示例按观察实例建（不挂账户）并在输出里说明。
 
-实例启用后先试运行，只出影子目标、不下单：`ma__10` 要攒够 10 根 5m（约 50 分钟），之后 `trade shadow list --instance-id default_dual_ma_swap_5m_paper` 能看到会话号，`strategy instance confirm --space-id crypto --instance-id default_dual_ma_swap_5m_paper --session-id <会话> --yes` 后才在模拟账户里下单。没部署 Trade 时跳过这一套并在输出里说明。
+新建的实例直接确认按目标下单，不停在试运行：只有模拟账户，不碰实盘；组合里有用户自己加的不是模拟账户的成员时不自动确认，输出里给出 `strategy instance confirm` 命令。补历史放行、`ma__10` 攒够 10 根 5m 后开始下单。实例已存在时不再确认（用户可能自己选了试运行）。没部署 Trade 时示例按观察实例建并在输出里说明。A 股、港股的示例同样挂各自的默认模拟组合（见下面两节）；美股没有 Trade 场所，不建示例。
 
 ### A 股空间（stockcn）
 
@@ -147,7 +147,7 @@ sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keyc
 
 1. 启用任务时，任务绑定的标签还没有成员（全新部署时自动标签要等 Collector 下一轮标签巡检才首次同步）就先立即同步再启用；Collector 首轮巡检正在依次同步所有空间的标签时排队等，最多 5 分钟（标准错误里会打一行在等什么），到时限报错并提示看 `collector subjects status`：沪深 300 成分标签 `cn_hs300`（属性 `sync.index = "000300"`，东方财富成分接口，之后每天 08:40 自动同步，接口失败时保留旧成员）；
 2. 启用“A 股 K 线 5m”任务并触发对账，Collector 建出 SCF 计划（300 只；函数个数由每个函数带多少标的决定：空间写了 `symbols_per_function` 就按它切分，否则按 `auto_size` 用各源权重、限速和标的数估算；每 5 分钟触发一次、收盘后 1 秒同时取数，午休、收盘后、非交易日函数直接返回 `no_work`）；
-3. 导入因子任务 `ftask_cn_5m`（只有 `ma__5`、`ma__10`），创建观察实例 `default_dual_ma_cn_5m`（[`examples/strategies/dual_ma_cn_5m.yaml`](../../../examples/strategies/dual_ma_cn_5m.yaml)，不挂账户）。
+3. 导入因子任务 `ftask_cn_5m`（只有 `ma__5`、`ma__10`）；部署了 Trade 时建 A 股模拟账户“默认A股模拟账户”（CNY 1000 万，佣金 0.025%、最低 5 元）和组合“默认A股模拟组合”（资金预留 2%），创建挂这个组合的实例 `default_dual_ma_cn_5m`（[`examples/strategies/dual_ma_cn_5m.yaml`](../../../examples/strategies/dual_ma_cn_5m.yaml)，前 20 名分两批、每批每个交易日重选一次，预算 0.98）并直接确认下单，规则同上一节的 crypto 模拟组合示例；没部署 Trade 时按观察实例建。
 
 A 股按交易时段推进：每个交易日 48 期（09:30～11:25、13:00～14:55），11:25 那根之后是 13:00 那根；午休、隔夜、周末 Monitor 不报停滞。
 数据是不复权 5m（通达信、东方财富按权重 4:2 对股票固定分配，每家最多试 3 次，失败时依次换下一家，新浪、腾讯只做备源——它们收盘后头几秒给未定稿值，理由见 `docs/模块/采集.md`；腾讯成交额由收盘价 × 成交量估算），除权日前后跨越除权的均线会有一次跳变。A 股实例可以挂 A 股模拟账户（交易模块新建账户时选“A 股”）；A 股实盘的 QMT 执行端还没接入。
@@ -157,8 +157,8 @@ A 股按交易时段推进：每个交易日 48 期（09:30～11:25、13:00～14
 全新部署时标签 `hk_hsi` 与任务“港股 K 线 5m”已由种子建好（默认停用）；其余采集上线步骤（`[scf_plan]` 加 stockhk、上传代码包）见 `docs/模块/采集.md` 第 4c 节。`setup start --space-id stockhk` 在启用采集之后：
 
 1. 导入因子任务 `ftask_hk_5m`（只有 `ma__5`、`ma__10`）；
-2. 创建观察实例 `default_dual_ma_hk_5m`（[`examples/strategies/dual_ma_hk_5m.yaml`](../../../examples/strategies/dual_ma_hk_5m.yaml)，不挂账户）。这个策略分两批、每批每个交易日重选一次（两批错开半天），预算 0.98（留 2% 现金），
-   可以直接挂港股模拟账户；crypto 的默认 1m 双均线每根全体重选，挂上账户后一天会下十几万单，只适合当观察实例。
+2. 部署了 Trade 时建港股模拟账户“默认港股模拟账户”（HKD 1000 万，佣金 0.03%、最低 3 港元）和组合“默认港股模拟组合”（资金预留 2%），创建挂这个组合的实例 `default_dual_ma_hk_5m`（[`examples/strategies/dual_ma_hk_5m.yaml`](../../../examples/strategies/dual_ma_hk_5m.yaml)）并直接确认下单；没部署 Trade 时按观察实例建。
+   这个策略分两批、每批每个交易日重选一次（两批错开半天），预算 0.98（留 2% 现金）。
 
 港股按交易时段推进：完整交易日 66 期（09:30～11:55、13:00～15:55），半日市（圣诞前夕、新年前夕、农历新年前夕）只有上午 30 期。港股实例可以挂港股模拟账户（交易模块新建账户时选“港股”，按港元结算）：
 整手（每手股数逐只不同，取自腾讯实时快照）、当日买入可卖、没有涨跌停、港股费用；只有模拟盘，没有实盘通道。规则与已知差别见 `docs/模块/交易.md` 的“港股模拟盘”一节。

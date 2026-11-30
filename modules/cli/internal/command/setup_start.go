@@ -28,30 +28,44 @@ type spaceExample struct {
 	DSL        string
 }
 
-// spaceExamples 按空间登记默认示例，没有登记的空间不建示例策略。
+// spaceExamples 按空间登记不挂账户的观察示例，没有登记的空间不建观察示例。
 var spaceExamples = map[string]spaceExample{
-	"crypto":  {StrategyID: "default_dual_ma_swap_1m", InstanceID: "default_dual_ma_swap_1m", Market: "swap", FactorTask: "ftask_swap_1m", DSL: "examples/strategies/dual_ma_swap_1m.yaml"},
-	"stockcn": {StrategyID: "default_dual_ma_cn_5m", InstanceID: "default_dual_ma_cn_5m", Market: "equity", FactorTask: "ftask_cn_5m", DSL: "examples/strategies/dual_ma_cn_5m.yaml"},
-	"stockhk": {StrategyID: "default_dual_ma_hk_5m", InstanceID: "default_dual_ma_hk_5m", Market: "equity", FactorTask: "ftask_hk_5m", DSL: "examples/strategies/dual_ma_hk_5m.yaml"},
+	"crypto": {StrategyID: "default_dual_ma_swap_1m", InstanceID: "default_dual_ma_swap_1m", Market: "swap", FactorTask: "ftask_swap_1m", DSL: "examples/strategies/dual_ma_swap_1m.yaml"},
 }
 
 // paperExample 是 setup start 给一个空间创建的挂模拟组合的示例：模拟账户、组合、策略与实例。
 // Trade 的账户与组合 ID 由服务端生成，按名称识别，重复运行复用已有的；实例用固定 ID。
 type paperExample struct {
 	spaceExample
-	AccountName    string
-	LogicalName    string
-	Exchange       string
-	InitialBalance string
+	AccountName     string
+	LogicalName     string
+	Exchange        string
+	SettlementAsset string
+	InitialBalance  string
+	// MakerFeeRate、TakerFeeRate 是模拟账户的费率；股票场所的佣金取 taker 费率（A 股最低 5 元、港股最低 3 港元由场所规则加）。
+	MakerFeeRate string
+	TakerFeeRate string
 	// ReserveRatio 是新建组合时设的资金预留比例；组合已存在时不改用户后来调过的设置。
 	ReserveRatio string
 }
 
-// spacePaperExamples 按空间登记挂模拟组合的示例；没有部署 Trade 时跳过。
+// spacePaperExamples 按空间登记挂模拟组合的示例：部署了 Trade 时建模拟账户与组合并直接确认下单（只有模拟账户，不碰实盘）；
+// 没部署 Trade 时按观察实例建。股票资金按整手算：每只 2.45%～2.5% 时，资金太少会有一手都买不起的标的（茅台一手约 15 万）。
 var spacePaperExamples = map[string]paperExample{
 	"crypto": {
 		spaceExample: spaceExample{StrategyID: "default_dual_ma_swap_5m", InstanceID: "default_dual_ma_swap_5m_paper", Market: "swap", FactorTask: "ftask_swap_5m", DSL: "examples/strategies/dual_ma_swap_5m.yaml"},
-		AccountName:  "默认合约模拟账户", LogicalName: "默认合约模拟组合", Exchange: "binance", InitialBalance: "100000", ReserveRatio: "0.05",
+		AccountName:  "默认合约模拟账户", LogicalName: "默认合约模拟组合", Exchange: "binance", SettlementAsset: "USDT", InitialBalance: "100000",
+		MakerFeeRate: "0.0002", TakerFeeRate: "0.0005", ReserveRatio: "0.05",
+	},
+	"stockcn": {
+		spaceExample: spaceExample{StrategyID: "default_dual_ma_cn_5m", InstanceID: "default_dual_ma_cn_5m", Market: "equity", FactorTask: "ftask_cn_5m", DSL: "examples/strategies/dual_ma_cn_5m.yaml"},
+		AccountName:  "默认A股模拟账户", LogicalName: "默认A股模拟组合", Exchange: "ashare", SettlementAsset: "CNY", InitialBalance: "10000000",
+		MakerFeeRate: "0.00025", TakerFeeRate: "0.00025", ReserveRatio: "0.02",
+	},
+	"stockhk": {
+		spaceExample: spaceExample{StrategyID: "default_dual_ma_hk_5m", InstanceID: "default_dual_ma_hk_5m", Market: "equity", FactorTask: "ftask_hk_5m", DSL: "examples/strategies/dual_ma_hk_5m.yaml"},
+		AccountName:  "默认港股模拟账户", LogicalName: "默认港股模拟组合", Exchange: "hkex", SettlementAsset: "HKD", InitialBalance: "10000000",
+		MakerFeeRate: "0.0003", TakerFeeRate: "0.0003", ReserveRatio: "0.02",
 	},
 }
 
@@ -77,7 +91,7 @@ type setupStartSummary struct {
 	TasksEnabled int    `json:"tasks_enabled"`
 	Plan         string `json:"plan"`
 	Strategy     string `json:"strategy"`
-	// Paper 是挂模拟组合的示例的结果：created、enabled、unchanged 或 skipped。
+	// Paper 是挂模拟组合的示例的结果：created、enabled、unchanged、observation（没部署 Trade 或账户名被占，按观察实例建）。
 	Paper string `json:"paper,omitempty"`
 	// Recalc 是给因子任务补算历史的结果：submitted（已提交补算作业）、waiting（补历史没在时限内结束，提示里给了命令）。
 	Recalc string   `json:"recalc,omitempty"`
@@ -106,11 +120,13 @@ type setupStartClient interface {
 	TradingAccounts(ctx context.Context, spaceID string) ([]setupStartAccount, error)
 	CreatePaperAccount(ctx context.Context, spaceID string, paper paperExample) (string, error)
 	LogicalAccounts(ctx context.Context, spaceID string) ([]setupStartLogical, error)
-	CreatePaperLogical(ctx context.Context, spaceID, name string) (string, error)
+	CreatePaperLogical(ctx context.Context, spaceID, name, settlementAsset string) (string, error)
 	AddLogicalMember(ctx context.Context, spaceID, logicalID, accountID string) error
 	SetReserveRatio(ctx context.Context, spaceID, logicalID, ratio string) error
 	// ResumeLogical 恢复组合的自动执行：Trade 新建的组合默认暂停。
 	ResumeLogical(ctx context.Context, spaceID, logicalID string) error
+	// ConfirmInstance 把挂了组合、正在试运行的实例确认为按目标下单。
+	ConfirmInstance(ctx context.Context, spaceID, instanceID string) error
 	// HistorySeeds 列出空间里各数据集的首次历史补齐记录。
 	HistorySeeds(ctx context.Context, spaceID string) ([]setupStartSeed, error)
 	// SubmitRecalc 提交因子任务的历史补算（[from, to)，jobID 幂等：同一个 ID 重复提交返回已有的作业）。
@@ -160,9 +176,10 @@ func newSetupStartCommand(deps setupDeps) *cobra.Command {
 	var source setupSource
 	cmd := &cobra.Command{
 		Use:   "start",
-		Short: "启动一个空间：启用采集任务，导入默认因子任务，创建默认示例策略（crypto 部署了 Trade 时还建默认模拟组合与挂它的示例实例）",
+		Short: "启动一个空间：启用采集任务，导入默认因子任务，创建默认示例策略；部署了 Trade 时 crypto、A 股、港股的示例挂默认模拟组合并直接按目标下单",
 		Long: "crypto 走 collector-stream 和出口代理，其他空间要配 [scf_plan]。任务绑定的标签还没有标的时先立即同步再启用，Collector 正在同步别的标签时排队，最多等 5 分钟。默认因子任务取自 config/setup/factor-tasks.yaml 里这个空间的任务，" +
-			"只建不改：线上已有且内容不同时逐项列出差异、不写入（自己的任务用 moox-cli factor task apply --file 导入）。重复运行不会重复创建。没有因子机时跳过因子和默认策略。",
+			"只建不改：线上已有且内容不同时逐项列出差异、不写入（自己的任务用 moox-cli factor task apply --file 导入）。重复运行不会重复创建。没有因子机时跳过因子和默认策略。" +
+			"部署了 Trade 时，crypto（合约 5m）、A 股、港股的示例挂各自的默认模拟组合（模拟账户，不碰实盘），新建后直接确认按目标下单；没部署 Trade 时按观察实例建。",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if strings.TrimSpace(spaceID) == "" {
@@ -318,11 +335,9 @@ func runSetupStartSteps(ctx context.Context, deps setupDeps, client setupStartCl
 		return summary, nil
 	}
 	if manifest.ComponentHost("trade") == "" {
-		summary.Paper = "skipped"
-		summary.Notes = append(summary.Notes, "没有部署 Trade，跳过默认模拟组合示例 "+paper.InstanceID)
-		return summary, nil
+		return setupStartObservation(ctx, client, repository, spaceID, paper, summary, "没有部署 Trade")
 	}
-	// 实例已经在了就只管启用，不再碰 Trade：用户可能已把账户挪走、改了组合。
+	// 实例已经在了就只管启用，不再碰 Trade：用户可能已把账户挪走、改了组合，也可能自己选了先试运行。
 	instances, err := client.Instances(ctx, spaceID)
 	if err != nil {
 		return summary, err
@@ -331,11 +346,10 @@ func runSetupStartSteps(ctx context.Context, deps setupDeps, client setupStartCl
 		summary.Paper, err = setupStartStrategy(ctx, client, repository, spaceID, paper.spaceExample, "")
 		return summary, err
 	}
-	logicalID, err := setupStartPaperPortfolio(ctx, client, spaceID, paper, poll)
+	logicalID, allPaper, err := setupStartPaperPortfolio(ctx, client, spaceID, paper, poll)
 	if errors.Is(err, errPaperAccountNameTaken) {
-		summary.Paper = "skipped"
-		summary.Notes = append(summary.Notes, fmt.Sprintf("交易账户名“%s”已被一个不是启用中模拟账户的账户占用（账户名在空间内唯一，关闭的账户也占名），跳过默认模拟组合示例 %s", paper.AccountName, paper.InstanceID))
-		return summary, nil
+		return setupStartObservation(ctx, client, repository, spaceID, paper, summary,
+			fmt.Sprintf("交易账户名“%s”已被一个不是启用中模拟账户的账户占用（账户名在空间内唯一，关闭的账户也占名）", paper.AccountName))
 	}
 	if err != nil {
 		return summary, err
@@ -343,9 +357,32 @@ func runSetupStartSteps(ctx context.Context, deps setupDeps, client setupStartCl
 	if summary.Paper, err = setupStartStrategy(ctx, client, repository, spaceID, paper.spaceExample, logicalID); err != nil {
 		return summary, err
 	}
-	if summary.Paper != "unchanged" {
-		summary.Notes = append(summary.Notes, fmt.Sprintf("示例实例 %s 挂在“%s”上，先试运行、只出影子目标；要在模拟账户里下单，等 moox-cli trade shadow list --space-id %s --instance-id %s 出现影子目标后执行 moox-cli strategy instance confirm --space-id %s --instance-id %s --session-id <会话> --yes",
-			paper.InstanceID, paper.LogicalName, spaceID, paper.InstanceID, spaceID, paper.InstanceID))
+	if summary.Paper != "created" {
+		return summary, nil
+	}
+	// 默认直接在模拟账户里下单，不停在试运行；组合里混进了不是模拟账户的成员（用户自己加的）就不确认：实盘下单要用户同意。
+	confirmCmd := fmt.Sprintf("moox-cli strategy instance confirm --space-id %s --instance-id %s --session-id <会话> --yes", spaceID, paper.InstanceID)
+	if !allPaper {
+		summary.Notes = append(summary.Notes, fmt.Sprintf("示例实例 %s 挂在“%s”上，组合里有不是模拟账户的成员，没有自动确认，先试运行、只出影子目标；确认下单用 %s", paper.InstanceID, paper.LogicalName, confirmCmd))
+		return summary, nil
+	}
+	if err := client.ConfirmInstance(ctx, spaceID, paper.InstanceID); err != nil {
+		summary.Notes = append(summary.Notes, fmt.Sprintf("示例实例 %s 自动确认下单失败（%v），先试运行、只出影子目标；确认下单用 %s", paper.InstanceID, err, confirmCmd))
+		return summary, nil
+	}
+	summary.Notes = append(summary.Notes, fmt.Sprintf("示例实例 %s 挂在“%s”上，已确认按目标在模拟账户里下单（补历史放行、因子算出第一期后开始）", paper.InstanceID, paper.LogicalName))
+	return summary, nil
+}
+
+// setupStartObservation 在建不了模拟组合时（没部署 Trade、账户名被占）把示例按不挂账户的观察实例建，只计算不下单。
+func setupStartObservation(ctx context.Context, client setupStartClient, repository, spaceID string, paper paperExample, summary setupStartSummary, reason string) (setupStartSummary, error) {
+	status, err := setupStartStrategy(ctx, client, repository, spaceID, paper.spaceExample, "")
+	if err != nil {
+		return summary, err
+	}
+	summary.Paper = "observation"
+	if status == "created" {
+		summary.Notes = append(summary.Notes, fmt.Sprintf("%s，示例 %s 按观察实例建，只计算不下单", reason, paper.InstanceID))
 	}
 	return summary, nil
 }
@@ -356,12 +393,12 @@ var errPaperAccountNameTaken = errors.New("示例模拟账户名已被占用")
 // setupStartMemberWait 是新建模拟账户后等它的交易会话启动的时限：Trade 每 5 秒检查一次，会话起来前加成员会被拒绝。
 const setupStartMemberWait = 30 * time.Second
 
-// setupStartPaperPortfolio 准备示例用的模拟账户与组合，返回组合 ID：按名称复用已有的启用中的模拟账户与组合，
-// 缺什么建什么；资金预留只在新建组合时设，不覆盖用户后来的修改。
-func setupStartPaperPortfolio(ctx context.Context, client setupStartClient, spaceID string, paper paperExample, poll time.Duration) (string, error) {
+// setupStartPaperPortfolio 准备示例用的模拟账户与组合，返回组合 ID，以及组合的成员是否全是启用中的模拟账户：
+// 按名称复用已有的启用中的模拟账户与组合，缺什么建什么；资金预留只在新建组合时设，不覆盖用户后来的修改。
+func setupStartPaperPortfolio(ctx context.Context, client setupStartClient, spaceID string, paper paperExample, poll time.Duration) (string, bool, error) {
 	accounts, err := client.TradingAccounts(ctx, spaceID)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	accountID := ""
 	for _, account := range accounts {
@@ -369,19 +406,19 @@ func setupStartPaperPortfolio(ctx context.Context, client setupStartClient, spac
 			continue
 		}
 		if len(account.Paper) == 0 || account.Status != "ENABLED" {
-			return "", errPaperAccountNameTaken
+			return "", false, errPaperAccountNameTaken
 		}
 		accountID = account.ID
 		break
 	}
 	if accountID == "" {
 		if accountID, err = client.CreatePaperAccount(ctx, spaceID, paper); err != nil {
-			return "", err
+			return "", false, err
 		}
 	}
 	logicals, err := client.LogicalAccounts(ctx, spaceID)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	var logical *setupStartLogical
 	created := false
@@ -392,28 +429,36 @@ func setupStartPaperPortfolio(ctx context.Context, client setupStartClient, spac
 		}
 	}
 	if logical == nil {
-		id, err := client.CreatePaperLogical(ctx, spaceID, paper.LogicalName)
+		id, err := client.CreatePaperLogical(ctx, spaceID, paper.LogicalName, paper.SettlementAsset)
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
 		if err := client.SetReserveRatio(ctx, spaceID, id, paper.ReserveRatio); err != nil {
-			return "", err
+			return "", false, err
 		}
 		logical = &setupStartLogical{ID: id}
 		created = true
 	}
 	if !slices.ContainsFunc(logical.Members, func(member setupStartMember) bool { return member.AccountID == accountID }) {
 		if err := setupStartAddMember(ctx, client, spaceID, logical.ID, accountID, poll, setupStartMemberWait); err != nil {
-			return "", err
+			return "", false, err
 		}
 	}
 	// Trade 新建的组合是暂停的（“等待恢复自动执行”），不恢复的话 confirm 之后也不下单；已有组合的暂停状态是用户的，不动。
 	if created {
 		if err := client.ResumeLogical(ctx, spaceID, logical.ID); err != nil {
-			return "", err
+			return "", false, err
 		}
 	}
-	return logical.ID, nil
+	paperAccounts := map[string]bool{accountID: true}
+	for _, account := range accounts {
+		paperAccounts[account.ID] = len(account.Paper) > 0 && account.Status == "ENABLED"
+	}
+	allPaper := true
+	for _, member := range logical.Members {
+		allPaper = allPaper && paperAccounts[member.AccountID]
+	}
+	return logical.ID, allPaper, nil
 }
 
 // setupStartAddMember 把账户加进组合；新账户的交易会话还没启动（TRADE_SESSION_NOT_READY）时稍后重试，其他错误原样返回。
@@ -929,11 +974,14 @@ func (c gatewayStartClient) CreatePaperAccount(ctx context.Context, spaceID stri
 	var parsed struct {
 		Account setupStartAccount `json:"account"`
 	}
-	err := c.tradeCall(ctx, spaceID, "CreateTradingAccount", map[string]any{
-		"name": paper.AccountName, "exchange": paper.Exchange, "markets": []string{paper.Market}, "settlement_asset": "USDT", "margin_mode": "CROSS",
-		// 费率与滑点同 trade paper create 的默认值。
-		"paper": map[string]any{"initial_balance": paper.InitialBalance, "maker_fee_rate": "0.0002", "taker_fee_rate": "0.0005", "slippage_bps": "1"},
-	}, &parsed)
+	request := map[string]any{
+		"name": paper.AccountName, "exchange": paper.Exchange, "markets": []string{paper.Market}, "settlement_asset": paper.SettlementAsset,
+		"paper": map[string]any{"initial_balance": paper.InitialBalance, "maker_fee_rate": paper.MakerFeeRate, "taker_fee_rate": paper.TakerFeeRate, "slippage_bps": "1"},
+	}
+	if paper.Market == "swap" {
+		request["margin_mode"] = "CROSS" // 只有永续要保证金模式
+	}
+	err := c.tradeCall(ctx, spaceID, "CreateTradingAccount", request, &parsed)
 	if err == nil && parsed.Account.ID == "" {
 		err = errors.New("CreateTradingAccount 没有返回账户 ID")
 	}
@@ -948,12 +996,12 @@ func (c gatewayStartClient) LogicalAccounts(ctx context.Context, spaceID string)
 	return parsed.Logicals, err
 }
 
-func (c gatewayStartClient) CreatePaperLogical(ctx context.Context, spaceID, name string) (string, error) {
+func (c gatewayStartClient) CreatePaperLogical(ctx context.Context, spaceID, name, settlementAsset string) (string, error) {
 	var parsed struct {
 		Logical setupStartLogical `json:"logical_account"`
 	}
 	err := c.tradeCall(ctx, spaceID, "CreateLogicalAccount", map[string]any{
-		"name": name, "environment": "ACCOUNT_ENVIRONMENT_PAPER", "settlement_asset": "USDT", "control_mode": "CONTROL_MODE_STRATEGY",
+		"name": name, "environment": "ACCOUNT_ENVIRONMENT_PAPER", "settlement_asset": settlementAsset, "control_mode": "CONTROL_MODE_STRATEGY",
 	}, &parsed)
 	if err == nil && parsed.Logical.ID == "" {
 		err = errors.New("CreateLogicalAccount 没有返回组合 ID")
@@ -963,6 +1011,10 @@ func (c gatewayStartClient) CreatePaperLogical(ctx context.Context, spaceID, nam
 
 func (c gatewayStartClient) AddLogicalMember(ctx context.Context, spaceID, logicalID, accountID string) error {
 	return c.tradeCall(ctx, spaceID, "AddLogicalAccountMember", map[string]any{"logical_account_id": logicalID, "trading_account_id": accountID, "enabled": true, "priority": 1}, nil)
+}
+
+func (c gatewayStartClient) ConfirmInstance(ctx context.Context, spaceID, instanceID string) error {
+	return c.strategyCall(ctx, spaceID, "ConfirmStrategyInstance", map[string]any{"instance_id": instanceID}, nil)
 }
 
 func (c gatewayStartClient) ResumeLogical(ctx context.Context, spaceID, logicalID string) error {
