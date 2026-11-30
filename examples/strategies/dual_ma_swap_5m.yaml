@@ -4,7 +4,12 @@
 # “默认合约模拟组合”（币安永续模拟账户，初始 100000 USDT，预留 5% 资金）。启用后先试运行、只出影子目标，
 # 确认后才在模拟账户里下单：moox-cli strategy instance confirm --space-id crypto --instance-id default_dual_ma_swap_5m_paper --session-id <会话> --yes。
 #
-# 规则与 dual_ma_swap_1m 相同，只把周期换成 5m：调仓次数是 1m 的五分之一，手续费低得多。
+# 规则：快线在慢线之上的合约按“快线高出慢线的幅度”排名，取前 20 名。挂着模拟账户，所以按低换手来写：
+#   - 分两批、每批每 288 根（24 小时）重选一次，两批错开 144 根：每 12 小时只有一批换仓，换下来的才平、换上去的才开，
+#     其余持仓不动。每根都重选、全体等权的写法（dual_ma_swap_1m 那样）在入选个数变化时会让所有持仓一起调仓，
+#     2026-11-29 实测挂模拟盘一天成交 5 万多单、手续费约占净值 5%；
+#   - 每批 20 只、每只占 2.5%，两批都选中的占 5%，单只不超过 5%；权重不随选中个数变化。
+# 想看更频繁的成交可以把 bars 调小，手续费随换仓次数成比例上升。
 name: dual_ma_swap_5m
 bar: 5m
 
@@ -14,7 +19,8 @@ rules:
     type: rank
     filter: "ma__5 > ma__10"
     score: "rank(ma__5 / ma__10 - 1)"
-    select: {top: 10000}
+    select: {top: 20}
+    holding: {bars: 288, offsets: [0, 144]}
     weight: {total: 1, method: equal, cap: 0.05}
 
 portfolio:
