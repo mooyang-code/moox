@@ -8,7 +8,7 @@ import (
 
 // setup start 给各空间建的默认示例策略（modules/cli 的 spaceExamples 引用这些文件）都要能通过解析与校验。
 func TestDefaultExampleStrategiesParse(t *testing.T) {
-	for _, name := range []string{"dual_ma_swap_1m.yaml", "dual_ma_cn_5m.yaml", "dual_ma_hk_5m.yaml"} {
+	for _, name := range []string{"dual_ma_swap_1m.yaml", "dual_ma_cn_5m.yaml", "dual_ma_hk_5m.yaml", "dual_ma_us_5m.yaml"} {
 		raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "examples", "strategies", name))
 		if err != nil {
 			t.Fatal(err)

@@ -31,6 +31,8 @@ type spaceExample struct {
 // spaceExamples 按空间登记不挂账户的观察示例，没有登记的空间不建观察示例。
 var spaceExamples = map[string]spaceExample{
 	"crypto": {StrategyID: "default_dual_ma_swap_1m", InstanceID: "default_dual_ma_swap_1m", Market: "swap", FactorTask: "ftask_swap_1m", DSL: "examples/strategies/dual_ma_swap_1m.yaml"},
+	// 美股 Trade 还没有模拟场所，只建观察实例。
+	"stockus": {StrategyID: "default_dual_ma_us_5m", InstanceID: "default_dual_ma_us_5m", Market: "equity", FactorTask: "ftask_us_5m", DSL: "examples/strategies/dual_ma_us_5m.yaml"},
 }
 
 // paperExample 是 setup start 给一个空间创建的挂模拟组合的示例：模拟账户、组合、策略与实例。
