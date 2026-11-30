@@ -17,6 +17,6 @@ moox-cli setup init \
 
 默认展示策略在 [`strategies/dual_ma_swap_1m.yaml`](./strategies/dual_ma_swap_1m.yaml)：基于币安合约 1m 因子任务的 5/10 双均线（全部合约里快线在慢线之上的都持有、之下的剔除），
 不挂账户的观察实例，由 `moox-cli setup start --space-id crypto` 自动创建，说明见 [`skills/moox/references/fresh-deploy.md`](../skills/moox/references/fresh-deploy.md) 的“默认展示策略”。
-A 股、港股空间的默认展示策略是同目录的 `dual_ma_cn_5m.yaml`、`dual_ma_hk_5m.yaml`。
+A 股、港股、美股空间的默认展示策略是同目录的 `dual_ma_cn_5m.yaml`、`dual_ma_hk_5m.yaml`、`dual_ma_us_5m.yaml`（美股 Trade 还没有模拟场所，只建观察实例）。
 
 可执行端到端流程在 [`e2e/`](./e2e/)。业务运行数据、交易所标的和凭据不进入默认配置。

@@ -341,6 +341,7 @@ func TestDefaultExampleStrategiesHoldInBatches(t *testing.T) {
 		"examples/strategies/dual_ma_swap_5m.yaml": "holding: {bars: 288, offsets: [0, 144]}",
 		"examples/strategies/dual_ma_cn_5m.yaml":   "holding: {bars: 48, offsets: [0, 24]}",
 		"examples/strategies/dual_ma_hk_5m.yaml":   "holding: {bars: 66, offsets: [0, 33]}",
+		"examples/strategies/dual_ma_us_5m.yaml":   "holding: {bars: 78, offsets: [0, 39]}",
 	}
 	for file, holding := range want {
 		raw, err := os.ReadFile(filepath.Join(repoRoot(t), filepath.FromSlash(file)))
