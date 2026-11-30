@@ -946,11 +946,15 @@ func (c gatewayStartClient) Instances(ctx context.Context, spaceID string) ([]se
 	return parsed.Instances, err
 }
 
+// EnsureStrategy 只建不改：直接新建，Strategy 回答已存在（CONFLICT）就算有了。不先查再建：已软删除的定义
+// 也查得到（供历史页面还原），先查会跳过新建，之后建实例被拒“策略定义不存在”；新建会就地重建软删除的定义。
 func (c gatewayStartClient) EnsureStrategy(ctx context.Context, spaceID, strategyID, dsl string) error {
-	if c.strategyCall(ctx, spaceID, "GetStrategy", map[string]any{"strategy_id": strategyID}, nil) == nil {
+	err := c.strategyCall(ctx, spaceID, "CreateStrategy", map[string]any{"strategy": map[string]any{"strategy_id": strategyID, "dsl_yaml": dsl}}, nil)
+	var business *rpcBusinessError
+	if errors.As(err, &business) && (business.Code == "CONFLICT" || business.Code == "14") {
 		return nil
 	}
-	return c.strategyCall(ctx, spaceID, "CreateStrategy", map[string]any{"strategy": map[string]any{"strategy_id": strategyID, "dsl_yaml": dsl}}, nil)
+	return err
 }
 
 func (c gatewayStartClient) CreateInstance(ctx context.Context, instance setupStartInstance) error {
