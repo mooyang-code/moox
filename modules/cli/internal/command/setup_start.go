@@ -165,6 +165,8 @@ type setupStartLogical struct {
 	ID      string             `json:"logical_account_id"`
 	Name    string             `json:"name"`
 	Members []setupStartMember `json:"members"`
+	// AutomationState 是组合的自动执行状态：ACTIVE 才按目标下单。
+	AutomationState string `json:"automation_state"`
 }
 
 type setupStartMember struct {
@@ -346,7 +348,7 @@ func runSetupStartSteps(ctx context.Context, deps setupDeps, client setupStartCl
 		summary.Paper, err = setupStartStrategy(ctx, client, repository, spaceID, paper.spaceExample, "")
 		return summary, err
 	}
-	logicalID, allPaper, err := setupStartPaperPortfolio(ctx, client, spaceID, paper, poll)
+	portfolio, err := setupStartPaperPortfolio(ctx, client, spaceID, paper, poll)
 	if errors.Is(err, errPaperAccountNameTaken) {
 		return setupStartObservation(ctx, client, repository, spaceID, paper, summary,
 			fmt.Sprintf("交易账户名“%s”已被一个不是启用中模拟账户的账户占用（账户名在空间内唯一，关闭的账户也占名）", paper.AccountName))
@@ -354,7 +356,7 @@ func runSetupStartSteps(ctx context.Context, deps setupDeps, client setupStartCl
 	if err != nil {
 		return summary, err
 	}
-	if summary.Paper, err = setupStartStrategy(ctx, client, repository, spaceID, paper.spaceExample, logicalID); err != nil {
+	if summary.Paper, err = setupStartStrategy(ctx, client, repository, spaceID, paper.spaceExample, portfolio.ID); err != nil {
 		return summary, err
 	}
 	if summary.Paper != "created" {
@@ -362,12 +364,18 @@ func runSetupStartSteps(ctx context.Context, deps setupDeps, client setupStartCl
 	}
 	// 默认直接在模拟账户里下单，不停在试运行；组合里混进了不是模拟账户的成员（用户自己加的）就不确认：实盘下单要用户同意。
 	confirmCmd := fmt.Sprintf("moox-cli strategy instance confirm --space-id %s --instance-id %s --session-id <会话> --yes", spaceID, paper.InstanceID)
-	if !allPaper {
+	if !portfolio.AllPaper {
 		summary.Notes = append(summary.Notes, fmt.Sprintf("示例实例 %s 挂在“%s”上，组合里有不是模拟账户的成员，没有自动确认，先试运行、只出影子目标；确认下单用 %s", paper.InstanceID, paper.LogicalName, confirmCmd))
 		return summary, nil
 	}
 	if err := client.ConfirmInstance(ctx, spaceID, paper.InstanceID); err != nil {
 		summary.Notes = append(summary.Notes, fmt.Sprintf("示例实例 %s 自动确认下单失败（%v），先试运行、只出影子目标；确认下单用 %s", paper.InstanceID, err, confirmCmd))
+		return summary, nil
+	}
+	if portfolio.Paused {
+		// 复用的组合是暂停的（例如上次运行建好组合后中途失败，没来得及恢复）：暂停是用户能自己决定的状态，这里不动，只说清楚。
+		summary.Notes = append(summary.Notes, fmt.Sprintf("示例实例 %s 已确认下单，但组合“%s”处于暂停，恢复自动执行后才下单：moox-cli trade logical resume --space-id %s --logical-account-id %s --yes",
+			paper.InstanceID, paper.LogicalName, spaceID, portfolio.ID))
 		return summary, nil
 	}
 	summary.Notes = append(summary.Notes, fmt.Sprintf("示例实例 %s 挂在“%s”上，已确认按目标在模拟账户里下单（补历史放行、因子算出第一期后开始）", paper.InstanceID, paper.LogicalName))
@@ -393,12 +401,19 @@ var errPaperAccountNameTaken = errors.New("示例模拟账户名已被占用")
 // setupStartMemberWait 是新建模拟账户后等它的交易会话启动的时限：Trade 每 5 秒检查一次，会话起来前加成员会被拒绝。
 const setupStartMemberWait = 30 * time.Second
 
-// setupStartPaperPortfolio 准备示例用的模拟账户与组合，返回组合 ID，以及组合的成员是否全是启用中的模拟账户：
-// 按名称复用已有的启用中的模拟账户与组合，缺什么建什么；资金预留只在新建组合时设，不覆盖用户后来的修改。
-func setupStartPaperPortfolio(ctx context.Context, client setupStartClient, spaceID string, paper paperExample, poll time.Duration) (string, bool, error) {
+// setupStartPortfolio 是示例用的组合：ID、成员是否全是启用中的模拟账户、复用的组合是否处于暂停。
+type setupStartPortfolio struct {
+	ID       string
+	AllPaper bool
+	Paused   bool
+}
+
+// setupStartPaperPortfolio 准备示例用的模拟账户与组合：按名称复用已有的启用中的模拟账户与组合，缺什么建什么；
+// 资金预留与恢复自动执行只在新建组合时做，不覆盖用户后来的修改。
+func setupStartPaperPortfolio(ctx context.Context, client setupStartClient, spaceID string, paper paperExample, poll time.Duration) (setupStartPortfolio, error) {
 	accounts, err := client.TradingAccounts(ctx, spaceID)
 	if err != nil {
-		return "", false, err
+		return setupStartPortfolio{}, err
 	}
 	accountID := ""
 	for _, account := range accounts {
@@ -406,19 +421,19 @@ func setupStartPaperPortfolio(ctx context.Context, client setupStartClient, spac
 			continue
 		}
 		if len(account.Paper) == 0 || account.Status != "ENABLED" {
-			return "", false, errPaperAccountNameTaken
+			return setupStartPortfolio{}, errPaperAccountNameTaken
 		}
 		accountID = account.ID
 		break
 	}
 	if accountID == "" {
 		if accountID, err = client.CreatePaperAccount(ctx, spaceID, paper); err != nil {
-			return "", false, err
+			return setupStartPortfolio{}, err
 		}
 	}
 	logicals, err := client.LogicalAccounts(ctx, spaceID)
 	if err != nil {
-		return "", false, err
+		return setupStartPortfolio{}, err
 	}
 	var logical *setupStartLogical
 	created := false
@@ -431,23 +446,23 @@ func setupStartPaperPortfolio(ctx context.Context, client setupStartClient, spac
 	if logical == nil {
 		id, err := client.CreatePaperLogical(ctx, spaceID, paper.LogicalName, paper.SettlementAsset)
 		if err != nil {
-			return "", false, err
+			return setupStartPortfolio{}, err
 		}
 		if err := client.SetReserveRatio(ctx, spaceID, id, paper.ReserveRatio); err != nil {
-			return "", false, err
+			return setupStartPortfolio{}, err
 		}
 		logical = &setupStartLogical{ID: id}
 		created = true
 	}
 	if !slices.ContainsFunc(logical.Members, func(member setupStartMember) bool { return member.AccountID == accountID }) {
 		if err := setupStartAddMember(ctx, client, spaceID, logical.ID, accountID, poll, setupStartMemberWait); err != nil {
-			return "", false, err
+			return setupStartPortfolio{}, err
 		}
 	}
 	// Trade 新建的组合是暂停的（“等待恢复自动执行”），不恢复的话 confirm 之后也不下单；已有组合的暂停状态是用户的，不动。
 	if created {
 		if err := client.ResumeLogical(ctx, spaceID, logical.ID); err != nil {
-			return "", false, err
+			return setupStartPortfolio{}, err
 		}
 	}
 	paperAccounts := map[string]bool{accountID: true}
@@ -458,7 +473,7 @@ func setupStartPaperPortfolio(ctx context.Context, client setupStartClient, spac
 	for _, member := range logical.Members {
 		allPaper = allPaper && paperAccounts[member.AccountID]
 	}
-	return logical.ID, allPaper, nil
+	return setupStartPortfolio{ID: logical.ID, AllPaper: allPaper, Paused: !created && logical.AutomationState != "ACTIVE"}, nil
 }
 
 // setupStartAddMember 把账户加进组合；新账户的交易会话还没启动（TRADE_SESSION_NOT_READY）时稍后重试，其他错误原样返回。

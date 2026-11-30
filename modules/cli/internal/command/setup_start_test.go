@@ -487,10 +487,11 @@ func TestSetupStartPaperExampleSkipsWhenAccountNameTaken(t *testing.T) {
 	}
 
 	client := &fakeStartClient{logicals: []setupStartLogical{{ID: "mine", Name: paper.LogicalName}}}
-	logicalID, allPaper, err := setupStartPaperPortfolio(context.Background(), client, "crypto", paper, time.Millisecond)
+	portfolio, err := setupStartPaperPortfolio(context.Background(), client, "crypto", paper, time.Millisecond)
 	require.NoError(t, err)
-	require.Equal(t, "mine", logicalID)
-	require.True(t, allPaper)
+	require.Equal(t, "mine", portfolio.ID)
+	require.True(t, portfolio.AllPaper)
+	require.True(t, portfolio.Paused, "复用的组合没有 ACTIVE 状态就是暂停的")
 	require.Equal(t, 1, client.accountsCreated)
 	require.Empty(t, client.reserve, "已有组合不改资金设置")
 	require.Empty(t, client.resumed, "已有组合的暂停状态不动")
@@ -551,6 +552,15 @@ func TestSetupStartPaperExampleConfirmsOnlyAllPaperPortfolio(t *testing.T) {
 	require.Empty(t, client.confirmed)
 	require.Contains(t, strings.Join(summary.Notes, "\n"), "没有自动确认")
 
+	// 复用了上次运行留下的暂停组合：照常确认，但提示要先恢复自动执行。
+	deps, snapshot, repository = paperStartFixture(t, true)
+	client = startClient()
+	client.logicals = []setupStartLogical{{ID: "paused", Name: paper.LogicalName, AutomationState: "PAUSED"}}
+	summary, err = runSetupStart(context.Background(), deps, client, snapshot, repository, "crypto", time.Millisecond)
+	require.NoError(t, err)
+	require.Equal(t, []string{paper.InstanceID}, client.confirmed)
+	require.Contains(t, strings.Join(summary.Notes, "\n"), "trade logical resume --space-id crypto --logical-account-id paused")
+
 	deps, snapshot, repository = paperStartFixture(t, true)
 	client = startClient()
 	client.confirmErr = errors.New("boom")
@@ -568,9 +578,11 @@ func TestSetupStartStockPaperExamplesUseTheirOwnMarket(t *testing.T) {
 	require.False(t, us, "Trade 没有美股场所")
 
 	client := &fakeStartClient{}
-	logicalID, allPaper, err := setupStartPaperPortfolio(context.Background(), client, "stockcn", cn, time.Millisecond)
+	portfolio, err := setupStartPaperPortfolio(context.Background(), client, "stockcn", cn, time.Millisecond)
 	require.NoError(t, err)
-	require.True(t, allPaper)
+	require.True(t, portfolio.AllPaper)
+	require.False(t, portfolio.Paused, "新建的组合已恢复自动执行")
+	logicalID := portfolio.ID
 	require.Equal(t, []string{"默认A股模拟账户|ashare|equity|CNY|10000000|0.00025"}, client.paperAccounts)
 	require.Equal(t, []string{"CNY"}, client.logicalAssets)
 	require.Equal(t, []string{logicalID + "=0.02"}, client.reserve)
