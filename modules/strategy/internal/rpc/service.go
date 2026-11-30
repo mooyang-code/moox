@@ -282,6 +282,9 @@ func (s *Service) CreateStrategy(ctx context.Context, req *strategypb.CreateStra
 	now := s.nowTime()
 	def := store.Definition{StrategyID: id, Name: strategy.Name, DSLYaml: req.GetStrategy().GetDslYaml(), DSLHash: hash, CreatedAt: now, UpdatedAt: now}
 	if err := s.Store.CreateDefinition(ctx, def); err != nil {
+		if errors.Is(err, store.ErrDefinitionExists) {
+			return &strategypb.CreateStrategyRsp{RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_CONFLICT, Msg: "策略定义 " + id + " 已存在"}}, nil
+		}
 		return &strategypb.CreateStrategyRsp{RetInfo: invalid(fmt.Errorf("创建策略定义失败：%w", err))}, nil
 	}
 	return &strategypb.CreateStrategyRsp{RetInfo: success(), Strategy: definitionProto(def)}, nil
