@@ -686,3 +686,27 @@ func TestCatchUpPullsNothingWhenFirstPrepareFailedBeforeBaseline(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, hasCursor)
 }
+
+// 数据源锁被长操作（准备窗口、补本地历史）占着时，Blocked 不等锁：心跳与任务检查调用它，等锁会让引擎被判离线
+// （2026-11-30 预载经公网补 5 万根历史，心跳等这把锁 20 多分钟）。
+func TestBlockedDoesNotWaitForTheSourceLock(t *testing.T) {
+	fx := newFixture(t, mean3())
+	subjects := []string{"BTC"}
+	fx.st.put("BTC", 100, 5, 6, 7, 8, 9)
+	require.NoError(t, fx.data.Prepare(context.Background(), fx.set, subjects))
+	src := seriesstore.Source{SpaceID: "crypto", DatasetID: "spot", Freq: "1m"}
+	require.NoError(t, fx.data.Store().SetSyncCursor(src, []byte("other-store\x005")))
+	require.ErrorIs(t, fx.data.Prepare(context.Background(), fx.set, subjects), ErrChangeGap)
+
+	st := fx.data.st(src)
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	done := make(chan error, 1)
+	go func() { done <- fx.data.Blocked(src) }()
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, ErrChangeGap)
+	case <-time.After(2 * time.Second):
+		t.Fatal("Blocked 在等数据源锁")
+	}
+}

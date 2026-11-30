@@ -121,13 +121,13 @@ func (d *Data) Prepare(ctx context.Context, set domain.EngineTask, subjects []st
 	if d.cfg.WindowMax > 0 {
 		if total := d.windowBytesExcept(src) + need; total > d.cfg.WindowMax {
 			st.ready.Store(false)
-			st.blocked = fmt.Errorf("窗口内存估算 %d 字节，加上其他数据源共 %d 字节，超过 window.max_memory（%d 字节）", need, total, d.cfg.WindowMax)
+			st.setBlocked(fmt.Errorf("窗口内存估算 %d 字节，加上其他数据源共 %d 字节，超过 window.max_memory（%d 字节）", need, total, d.cfg.WindowMax))
 			return st.blocked
 		}
 	}
 	if d.cfg.Admit != nil && !d.cfg.Admit.CanResident("window:"+src.String(), need) {
 		st.ready.Store(false)
-		st.blocked = fmt.Errorf("窗口内存估算 %d 字节，加上其他常驻内存超过进程内存预算 memory.total_budget", need)
+		st.setBlocked(fmt.Errorf("窗口内存估算 %d 字节，加上其他常驻内存超过进程内存预算 memory.total_budget", need))
 		return st.blocked
 	}
 
@@ -147,11 +147,11 @@ func (d *Data) Prepare(ctx context.Context, set domain.EngineTask, subjects []st
 		}
 		if follow.Gap {
 			st.ready.Store(false)
-			st.blocked = ErrChangeGap
+			st.setBlocked(ErrChangeGap)
 			return ErrChangeGap
 		}
 	}
-	st.blocked = nil
+	st.setBlocked(nil)
 
 	// 本地补到最新已收盘的一根：停机缺口、新标的的回看窗口一次性拉齐。
 	end, err := d.axisNow(src)
@@ -211,7 +211,7 @@ func (d *Data) Prepare(ctx context.Context, set domain.EngineTask, subjects []st
 	if noData := noDataSubjects(subjects, local, pull.Failed); len(noData) > 0 {
 		if len(noData) == len(subjects) {
 			st.ready.Store(false)
-			st.blocked = &NoDataError{Subjects: noData}
+			st.setBlocked(&NoDataError{Subjects: noData})
 			return st.blocked
 		}
 		log.Warnf("factor_subjects_without_data source=%s %v；这些标的本期不可用，其余照常计算", src, &NoDataError{Subjects: noData})
