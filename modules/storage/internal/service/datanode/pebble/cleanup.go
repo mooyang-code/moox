@@ -62,7 +62,6 @@ func (s *Store) CleanupExpiredBuckets(ctx context.Context, spaceID, datasetID st
 	seriesDatasetPrefix := []byte{seriesHistoryNamespace, timeSeriesKind}
 	seriesDatasetPrefix = appendRawPart(seriesDatasetPrefix, []byte(spaceID))
 	seriesDatasetPrefix = appendRawPart(seriesDatasetPrefix, []byte(datasetID))
-	expiredSeries := 0
 	iter, err := s.db.NewIter(&cpebble.IterOptions{LowerBound: seriesDatasetPrefix, UpperBound: nextPrefix(seriesDatasetPrefix)})
 	if err != nil {
 		return 0, err
@@ -95,7 +94,6 @@ func (s *Store) CleanupExpiredBuckets(ctx context.Context, spaceID, datasetID st
 				return 0, err
 			}
 			ranges = append(ranges, [2][]byte{tagPrefix, upper})
-			expiredSeries++
 		}
 		if nextTagPrefix == nil {
 			break
@@ -121,20 +119,9 @@ func (s *Store) CleanupExpiredBuckets(ctx context.Context, spaceID, datasetID st
 	if err := batch.Commit(s.writeOptions); err != nil {
 		return 0, err
 	}
-	for _, bounds := range ranges {
-		// The subject-first index can have hundreds of tag ranges. Compact it
-		// once per dataset instead of starting one goroutine per series.
-		if len(bounds[0]) >= 2 && bounds[0][0] == seriesHistoryNamespace {
-			continue
-		}
-		s.compactAsync(bounds[0], bounds[1])
-	}
-	if expiredSeries > 0 {
-		seriesCompactPrefix := []byte{seriesHistoryNamespace, timeSeriesKind}
-		seriesCompactPrefix = appendRawPart(seriesCompactPrefix, []byte(spaceID))
-		seriesCompactPrefix = appendRawPart(seriesCompactPrefix, []byte(datasetID))
-		s.compactAsync(seriesCompactPrefix, nextPrefix(seriesCompactPrefix))
-	}
+	// 不在这里手动压缩，删掉的范围由引擎的自动压缩回收（整文件被覆盖时只删文件）。
+	// 2026-11-30 每小时清理后对约 50 段范围各起一个手动压缩，手动压缩优先占满压缩并发，自动压缩被挤住，
+	// 大量写入（因子追赶）期间 L0 堆到上限停写约 1 分钟：采集那一分钟的 K 线过截止被拒，因子补算写超时从头重来。
 	return uint64(len(ranges)), nil
 }
 
