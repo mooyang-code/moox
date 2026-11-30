@@ -161,7 +161,7 @@ func (p *Provider) FetchIndexConstituents(ctx context.Context, indexCode string)
 func (p *Provider) fetchClistSnapshot(ctx context.Context, fs string, pageSize int, fetchedAt time.Time) (marketdata.InstrumentSnapshot, int, error) {
 	builder := commonsrc.NewInstrumentSnapshotBuilder(p.Descriptor().ID, "stockcn", fetchedAt)
 	result, err := cnstock.FetchClist(ctx, cnstock.ClistQuery{
-		BaseURL: p.baseURL, Filter: fs, PageSize: pageSize, HTTPClient: p.client, UserAgent: "moox-collector/1.0",
+		BaseURL: p.baseURL, Filter: fs, PageSize: pageSize, HTTPClient: p.client,
 	}, func(item cnstock.ClistItem) error {
 		instrument, err := commonsrc.InstrumentFromFields(item.Code, item.Symbol, clistExchange(item), item.Name, item.Status)
 		if err != nil {

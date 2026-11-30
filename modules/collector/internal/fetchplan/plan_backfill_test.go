@@ -181,7 +181,7 @@ func TestBackfillFunctionIsCreatedWhileTheSpaceIsPausing(t *testing.T) {
 	require.Equal(t, 1, h.cloud.client.Count("CreateFunction"))
 }
 
-// 历史补齐按地域轮流派发：没配 backfill_region 时用市场白名单里的全部地域，配了就只用它；没配地域的市场没有。
+// 历史补齐按地域轮流派发：市场白名单里的全部地域，配了 backfill_region 再加上它；没配地域的市场没有。
 func TestBackfillRegionsFollowTheMarketWhitelist(t *testing.T) {
 	_, r, _ := backfillHarness(t)
 	r.Options.Markets = map[string][]string{"spot": {"ap-tokyo", "ap-singapore", "ap-tokyo"}}
@@ -189,12 +189,12 @@ func TestBackfillRegionsFollowTheMarketWhitelist(t *testing.T) {
 	require.Nil(t, r.BackfillRegions("swap"), "没配地域的市场没有")
 
 	r.Options.BackfillRegion = "ap-nanjing"
-	require.Equal(t, []string{"ap-nanjing"}, r.BackfillRegions("spot"), "配了 backfill_region 只用它，补采不占定时函数的出口地址")
+	require.Equal(t, []string{"ap-nanjing", "ap-singapore", "ap-tokyo"}, r.BackfillRegions("spot"), "配了 backfill_region 也用市场的地域：历史补齐分摊出口，某个地域被拒时转到其他地域")
 
 	planned, err := r.plannedNames(context.Background())
 	require.NoError(t, err)
 	require.Contains(t, planned, refKey(r.backfillRef("spot", "ap-nanjing")))
-	require.NotContains(t, planned, refKey(r.backfillRef("spot", "ap-tokyo")))
+	require.Contains(t, planned, refKey(r.backfillRef("spot", "ap-tokyo")))
 }
 
 // 指定地域建补采函数：函数名带地域，地域必须是补采地域之一；预留并发可配。
