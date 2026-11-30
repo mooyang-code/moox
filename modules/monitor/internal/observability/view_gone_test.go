@@ -18,8 +18,9 @@ import (
 
 // goneMetadata 按数据集 ID 模拟 Storage 元数据：gone 里的数据集回答“不存在”，其余存在；fail 为真时读取失败。
 type goneMetadata struct {
-	gone map[string]bool
-	fail bool
+	gone     map[string]bool
+	disabled map[string]bool
+	fail     bool
 }
 
 func (g *goneMetadata) GetDataset(_ context.Context, req *storagepb.GetDatasetReq, _ ...client.Option) (*storagepb.GetDatasetRsp, error) {
@@ -29,7 +30,11 @@ func (g *goneMetadata) GetDataset(_ context.Context, req *storagepb.GetDatasetRe
 	if g.gone[req.GetDatasetId()] {
 		return &storagepb.GetDatasetRsp{RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_DATASET_NOT_FOUND, Msg: "dataset not found"}}, nil
 	}
-	return &storagepb.GetDatasetRsp{RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS}, Dataset: &storagepb.Dataset{DatasetId: req.GetDatasetId()}}, nil
+	status := "active"
+	if g.disabled[req.GetDatasetId()] {
+		status = "disabled"
+	}
+	return &storagepb.GetDatasetRsp{RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS}, Dataset: &storagepb.Dataset{DatasetId: req.GetDatasetId(), Status: status}}, nil
 }
 func (g *goneMetadata) ListDatasets(context.Context, *storagepb.ListDatasetsReq, ...client.Option) (*storagepb.ListDatasetsRsp, error) {
 	return &storagepb.ListDatasetsRsp{RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS}}, nil
@@ -55,7 +60,7 @@ func openOverviewWithStorage(t *testing.T, metadata monmetrics.MetadataClient, s
 	return query
 }
 
-// 指向已被删除的数据集的 View 留下的指标序列不再进入概览（否则一直显示“数据生产端长时间未更新”）；
+// 指向已被删除或停用的数据集的 View 留下的指标序列不再进入概览（否则一直显示“数据生产端长时间未更新”）；
 // 仍存在的数据集的 View 照常显示；Storage 读取失败时按“还在”处理，不会因为 Storage 暂时不可达把 View 藏起来。
 func TestOverviewHidesViewsOfDeletedDatasets(t *testing.T) {
 	now := time.Date(2026, 10, 24, 2, 0, 0, 0, time.UTC)
@@ -80,6 +85,10 @@ func TestOverviewHidesViewsOfDeletedDatasets(t *testing.T) {
 
 	query := openOverviewWithStorage(t, &goneMetadata{gone: map[string]bool{"dataset_factor_gone": true}}, seed)
 	require.Equal(t, []string{"dataset_factor_alive"}, datasets(query))
+
+	// 停用的数据集 Storage 不再导出视图水位，冻结的水位不能拿去判迟到，同样不进入概览。
+	disabled := openOverviewWithStorage(t, &goneMetadata{disabled: map[string]bool{"dataset_factor_gone": true}}, seed)
+	require.Equal(t, []string{"dataset_factor_alive"}, datasets(disabled))
 
 	unreachable := openOverviewWithStorage(t, &goneMetadata{fail: true}, seed)
 	require.ElementsMatch(t, []string{"dataset_factor_alive", "dataset_factor_gone"}, datasets(unreachable))
