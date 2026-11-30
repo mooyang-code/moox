@@ -43,20 +43,21 @@ func (r *PlanReconciler) BackfillRegion(marketType string) (string, bool) {
 	return regions[0], true
 }
 
-// BackfillRegions 返回某市场补采函数可用的全部地域；市场没有配云函数地域时为空。
-// 配了 backfill_region 就只用它（补采与定时函数分开地域，补采的重发不占定时函数那批出口地址）；没配就是市场白名单里的全部地域。
-// 平时的补采只用 BackfillRegion 一个地域；历史补齐把分块按这些地域轮流派发，出口地址分散，按出口 IP 限频的行情源能分摊开。
+// BackfillRegions 返回某市场补采函数可用的全部地域（升序去重）；市场没有配云函数地域时为空。
+// 平时的补采（补缺口、强制重拉）只用 BackfillRegion 一个地域；历史补齐把分块按这些地域轮流派发，出口地址分散，
+// 按出口 IP 限频的行情源能分摊开，某个地域的出口被行情源拒绝（补采函数冷却）时分块转到其他地域接着补。
+// 配了 backfill_region 时它也在其中：2026-11-30 港股补历史只在南京，东方财富拒绝南京出口后整段补不下去。
 func (r *PlanReconciler) BackfillRegions(marketType string) []string {
 	listed := r.Options.Markets[strings.ToLower(marketType)]
 	if len(listed) == 0 {
 		return nil
 	}
-	if r.Options.BackfillRegion != "" {
-		return []string{r.Options.BackfillRegion}
-	}
 	seen := map[string]struct{}{}
 	var regions []string
-	for _, region := range listed {
+	for _, region := range append([]string{r.Options.BackfillRegion}, listed...) {
+		if region == "" {
+			continue
+		}
 		if _, ok := seen[region]; !ok {
 			seen[region] = struct{}{}
 			regions = append(regions, region)

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
+	"github.com/mooyang-code/moox/packages/cnstock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -54,7 +55,7 @@ func TestFetchFieldsReturnsTurnoverOfEachTradeDate(t *testing.T) {
 		assert.Equal(t, "0", query.Get("fqt"), "不复权")
 		assert.Equal(t, "20261104", query.Get("beg"))
 		assert.Equal(t, "20261111", query.Get("end"), "End 是开区间，最后一天是前一天")
-		assert.Equal(t, "Mozilla/5.0", r.Header.Get("User-Agent"))
+		assert.Equal(t, cnstock.BrowserUserAgent, r.Header.Get("User-Agent"))
 		assert.Equal(t, "https://quote.eastmoney.com/", r.Header.Get("Referer"))
 	})
 	values, err := provider.FetchFields(context.Background(), marketdata.FieldRequest{SubjectID: "300750.XSHE", Frequency: "1d", Start: day("2026-11-04"), End: day("2026-11-12")})

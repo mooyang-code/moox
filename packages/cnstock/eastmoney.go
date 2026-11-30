@@ -16,6 +16,13 @@ import (
 )
 
 // 东方财富 clist 列表接口（/api/qt/clist/get）。
+// BrowserUserAgent 是发往东方财富等网页接口的 User-Agent：用完整的浏览器标识，不带脚本特征（只写 Mozilla/5.0、
+// 或写程序名，容易被风控当成脚本）。Referer 另按子域名对齐行情页。
+const BrowserUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+// eastMoneyReferer 是东方财富行情接口的 Referer（行情页）。
+const eastMoneyReferer = "https://quote.eastmoney.com/"
+
 const (
 	// EastMoneyPushBase 是 clist 的主地址；EastMoneyPushFallbackBase 是主地址不可用（超时、5xx）时的备用地址。
 	EastMoneyPushBase         = "https://push2.eastmoney.com"
@@ -47,7 +54,6 @@ type ClistQuery struct {
 	Filter     string
 	PageSize   int
 	HTTPClient *http.Client
-	UserAgent  string
 	// 下面几项都是可选的节奏与上限控制，零值保持原有行为（不等待、不重试、页数上限 maxClistPages）。
 	//
 	// PageInterval 是相邻两页请求之间的最小间隔（第一页之前不等）。
@@ -289,11 +295,8 @@ func fetchClistPage(ctx context.Context, query ClistQuery, base string, values u
 	if err != nil {
 		return nil, err
 	}
-	agent := query.UserAgent
-	if agent == "" {
-		agent = "Mozilla/5.0"
-	}
-	request.Header.Set("User-Agent", agent)
+	request.Header.Set("User-Agent", BrowserUserAgent)
+	request.Header.Set("Referer", eastMoneyReferer)
 	client := query.HTTPClient
 	if client == nil {
 		client = &http.Client{Timeout: 15 * time.Second}
