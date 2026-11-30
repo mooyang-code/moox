@@ -129,7 +129,11 @@ type source struct {
 	types   map[string]string
 	numeric []string
 	window  *serieswindow.Window
-	blocked error
+	// blocked 是数据源不能计算的原因，只经 setBlocked 在持有 mu 时写；blockedView 是它的副本，
+	// 让心跳、任务检查不持有 mu 也能读（准备窗口、补本地历史会持有 mu 很久，2026-11-30 预载经公网补 5 万根历史时
+	// 心跳等这把锁 20 多分钟，引擎被判离线、补算作业拉不下来）。
+	blocked     error
+	blockedView atomic.Pointer[blockedReason]
 	// subjects 是 Prepare 时任务的标的全集；covered 缓存「回看根数够了或属于新标的」的结论，键是 标的、本地最早时间、回看根数。
 	subjects []string
 	covered  map[coverageKey]struct{}
@@ -371,15 +375,25 @@ func (d *Data) Sources() []SourceInfo {
 	return out
 }
 
-// Blocked 返回数据源当前不能计算的原因（没有时为 nil）。
+// blockedReason 包一层 error，好放进 atomic.Pointer。
+type blockedReason struct{ err error }
+
+// setBlocked 记下数据源不能计算的原因（nil 表示能计算），调用方持有 st.mu。
+func (st *source) setBlocked(err error) {
+	st.blocked = err
+	st.blockedView.Store(&blockedReason{err: err})
+}
+
+// Blocked 返回数据源当前不能计算的原因（没有时为 nil）。不取数据源锁：心跳与任务检查会调用它，不能被准备窗口这类长操作挡住。
 func (d *Data) Blocked(src seriesstore.Source) error {
 	st := d.lookup(src)
 	if st == nil {
 		return nil
 	}
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	return st.blocked
+	if reason := st.blockedView.Load(); reason != nil {
+		return reason.err
+	}
+	return nil
 }
 
 // st 返回数据源状态（测试用）。
