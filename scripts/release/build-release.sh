@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # 构建一个对外发布版本的全部产物（维护者执行；用户直接下载这些产物，不需要编译）。
+# 版本号、tag、附件命名规范见 docs/部署与运维.md“发布新版本”，结束前按规范逐个核对附件名。
 #
 #   moox-cli_<版本>_<系统>_<架构>.tar.gz（Windows 为 .zip）  五个平台的命令行
 #   moox-bundle_<版本>_linux_amd64.tar.gz                    部署产物包：该提交的仓库文件快照 + 附件清单，不含服务器程序
@@ -75,6 +76,14 @@ git -C "${ROOT}" ls-files -z | python3 -I "${ROOT}/scripts/release/write-bundle-
   "${STAGE}/components.json" "${OUT}" "${OUT}/moox-collector-scf_${VERSION}_linux_amd64" "${STAGE}/${BUNDLE}/moox-bundle.json"
 mkdir -p "${STAGE}/${BUNDLE}/bin"
 tar -C "${STAGE}" -czf "${OUT}/moox-bundle_${VERSION}_linux_amd64.tar.gz" "${BUNDLE}"
+
+# 5. 附件名必须符合命名规范：moox-<产物>_<版本>_<系统>_<架构>.<tar.gz|zip>，云函数程序是唯一的裸可执行文件。
+for path in "${OUT}"/*; do
+  name="$(basename "${path}")"
+  [[ "${name}" =~ ^moox-[a-z0-9]+(-[a-z0-9]+)*_${VERSION//./\\.}_(linux|darwin|windows)_(amd64|arm64)\.(tar\.gz|zip)$ ]] ||
+    [[ "${name}" == "moox-collector-scf_${VERSION}_linux_amd64" ]] ||
+    die "附件名不符合命名规范：${name}"
+done
 
 (cd "${OUT}" && shasum -a 256 ./* | sed 's#  \./#  #' > SHA256SUMS)
 echo "产物在 ${OUT}："
