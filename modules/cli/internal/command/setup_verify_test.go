@@ -299,3 +299,29 @@ func TestSetupVerifyReaderNeedsStreamOnlyForEnabledTasks(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, input.NeedsStream)
 }
+
+// 验收的 K 线窗口按数据集自己的周期回看 4 根：固定回看 3 分钟时，5m、日线的窗口里几乎没有已收盘的 K 线，
+// 股票空间（只有 5m 和日线）任何时候都按休市跳过（2026-11-30 v0.0.5 验收时 A 股、港股下午开盘后仍是 skip）。
+// 起点截到采集计划生效时刻，生效之前本来没采的 K 线不能算缺失。
+func TestKlineVerifyFromFollowsFrequencyAndEffectiveFrom(t *testing.T) {
+	now := time.Date(2026, 11, 30, 5, 26, 30, 0, time.UTC)
+	at := func(s string) time.Time { v, err := time.Parse(time.RFC3339, s); require.NoError(t, err); return v }
+	cases := []struct {
+		frequency string
+		effective time.Time
+		from      string
+		ok        bool
+	}{
+		{"1m", time.Time{}, "2026-11-30T05:22:00Z", true},
+		{"5m", time.Time{}, "2026-11-30T05:06:00Z", true},
+		{"1d", time.Time{}, "2026-11-26T05:26:00Z", true},
+		{"bogus", time.Time{}, "2026-11-30T05:22:00Z", true},
+		{"5m", at("2026-11-30T05:15:00Z"), "2026-11-30T05:15:00Z", true},
+		{"1d", at("2026-12-01T00:00:00Z"), "2026-12-01T00:00:00Z", false},
+	}
+	for _, c := range cases {
+		from, ok := klineVerifyFrom(now, c.frequency, c.effective)
+		require.Equal(t, c.from, from.Format(time.RFC3339), c.frequency)
+		require.Equal(t, c.ok, ok, c.frequency)
+	}
+}
