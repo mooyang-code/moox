@@ -1099,3 +1099,97 @@ func TestUpdateTaskResampleOutputFieldsReductionSkipsResultManagerEnsure(t *test
 		})
 	}
 }
+
+// DeleteTask 拒绝删除仍被活跃（enabled）下游 kline_resample 任务引用的源任务；停用下游后允许删除。
+func TestDeleteTaskRejectsActiveDownstreamResampleTasks(t *testing.T) {
+	ctx := context.Background()
+	db := openCollectorTestStore(t)
+	srcIDs := taskresult.ResultIDs("src-1m")
+	require.NoError(t, db.Tasks().Create(ctx, domain.CollectionTask{
+		SpaceID: "crypto", TaskID: "src-1m", TaskName: "现货 1m", DataType: "kline", Ingest: domain.IngestSCF,
+		TagIDs: []string{"binance_spot"}, CollectParams: `{"frequency":"1m"}`, Enabled: true, ResultDatasetID: srcIDs.DatasetID,
+	}))
+	// 下游合成任务 1：通过 source_task_id 引用。
+	require.NoError(t, db.Tasks().Create(ctx, domain.CollectionTask{
+		SpaceID: "crypto", TaskID: "rs-by-task", TaskName: "合成 5m", DataType: "kline_resample",
+		CollectParams: fmt.Sprintf(`{"source_task_id":"src-1m","source_dataset_id":%q,"source_frequency":"1m","source_series_tag":"venue:binance","target_frequency":"5m"}`, srcIDs.DatasetID),
+		Enabled:       true, ResultDatasetID: taskresult.ResultIDs("rs-by-task").DatasetID,
+	}))
+	// 下游合成任务 2：仅通过 source_dataset_id 引用（无 source_task_id）。
+	require.NoError(t, db.Tasks().Create(ctx, domain.CollectionTask{
+		SpaceID: "crypto", TaskID: "rs-by-dataset", TaskName: "合成 15m", DataType: "kline_resample",
+		CollectParams: fmt.Sprintf(`{"source_dataset_id":%q,"source_frequency":"1m","source_series_tag":"venue:binance","target_frequency":"15m"}`, srcIDs.DatasetID),
+		Enabled:       true, ResultDatasetID: taskresult.ResultIDs("rs-by-dataset").DatasetID,
+	}))
+	service := &Service{persistence: db, taskRepo: db.Tasks()}
+
+	// 1. 有活跃下游合成任务时被拒绝（CONFLICT），源任务保持原样。
+	rsp, err := service.DeleteTask(ctx, &pb.DeleteTaskReq{SpaceId: "crypto", TaskId: "src-1m"})
+	require.NoError(t, err)
+	require.Equal(t, pb.ErrorCode_CONFLICT, rsp.GetRetInfo().GetCode())
+	require.Contains(t, rsp.GetRetInfo().GetMsg(), "rs-by-task")
+	require.Contains(t, rsp.GetRetInfo().GetMsg(), "rs-by-dataset")
+	still, err := db.Tasks().GetByTaskID(ctx, "crypto", "src-1m")
+	require.NoError(t, err)
+	require.NotNil(t, still)
+
+	// 2. 停用第一个，仍剩第二个按 source_dataset_id 引用的活跃下游，继续拒绝。
+	require.NoError(t, db.Tasks().SetEnabled(ctx, "crypto", "rs-by-task", false))
+	rsp, err = service.DeleteTask(ctx, &pb.DeleteTaskReq{SpaceId: "crypto", TaskId: "src-1m"})
+	require.NoError(t, err)
+	require.Equal(t, pb.ErrorCode_CONFLICT, rsp.GetRetInfo().GetCode())
+	require.Contains(t, rsp.GetRetInfo().GetMsg(), "rs-by-dataset")
+
+	// 3. 停用全部下游合成任务后，允许删除源任务。
+	require.NoError(t, db.Tasks().SetEnabled(ctx, "crypto", "rs-by-dataset", false))
+	rsp, err = service.DeleteTask(ctx, &pb.DeleteTaskReq{SpaceId: "crypto", TaskId: "src-1m"})
+	require.NoError(t, err)
+	require.Equal(t, pb.ErrorCode_SUCCESS, rsp.GetRetInfo().GetCode(), rsp.GetRetInfo().GetMsg())
+	_, err = db.Tasks().GetByTaskID(ctx, "crypto", "src-1m")
+	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
+}
+
+// 统一错误码映射：DB 故障必须返回 INNER_ERR（不能被折叠成 NOT_FOUND 或 INVALID_PARAM）；
+// seriesTagFromTimeline 读库失败必须向上透传错误而非静默吞错。
+func TestRPCUnifiedErrorCodeMapping(t *testing.T) {
+	ctx := context.Background()
+	db := openCollectorTestStore(t)
+	service := &Service{persistence: db, taskRepo: db.Tasks()}
+
+	// 正常记录不存在返回 NOT_FOUND。
+	delMissing, err := service.DeleteTask(ctx, &pb.DeleteTaskReq{SpaceId: "crypto", TaskId: "absent"})
+	require.NoError(t, err)
+	require.Equal(t, pb.ErrorCode_NOT_FOUND, delMissing.GetRetInfo().GetCode())
+
+	prevMissing, err := service.PreviewKlineResampleSource(ctx, &pb.PreviewKlineResampleSourceReq{SpaceId: "crypto", SourceTaskId: "absent"})
+	require.NoError(t, err)
+	require.Equal(t, pb.ErrorCode_NOT_FOUND, prevMissing.GetRetInfo().GetCode())
+
+	// 关闭底层 SQLite 触发真实 DB 故障：所有读写入口都应返回 INNER_ERR。
+	require.NoError(t, db.Close())
+
+	updRsp, err := service.UpdateTask(ctx, &pb.UpdateTaskReq{
+		SpaceId: "crypto", TaskId: "t1",
+		Task: &pb.CollectionTask{SpaceId: "crypto", TaskId: "t1", TaskName: "n", DataType: "kline"},
+	})
+	require.NoError(t, err)
+	require.Equal(t, pb.ErrorCode_INNER_ERR, updRsp.GetRetInfo().GetCode())
+
+	delRsp, err := service.DeleteTask(ctx, &pb.DeleteTaskReq{SpaceId: "crypto", TaskId: "t1"})
+	require.NoError(t, err)
+	require.Equal(t, pb.ErrorCode_INNER_ERR, delRsp.GetRetInfo().GetCode())
+
+	prevRsp, err := service.PreviewKlineResampleSource(ctx, &pb.PreviewKlineResampleSourceReq{SpaceId: "crypto", SourceTaskId: "t1"})
+	require.NoError(t, err)
+	require.Equal(t, pb.ErrorCode_INNER_ERR, prevRsp.GetRetInfo().GetCode())
+
+	subRsp, err := service.SubmitKlineResampleJob(ctx, &pb.SubmitKlineResampleJobReq{
+		SpaceId: "crypto", TaskId: "t1", RequestId: "r1",
+		Start: "2026-10-21T10:00:00Z", End: "2026-10-21T11:00:00Z",
+	})
+	require.NoError(t, err)
+	require.Equal(t, pb.ErrorCode_INNER_ERR, subRsp.GetRetInfo().GetCode())
+
+	_, timelineErr := service.seriesTagFromTimeline(ctx, "crypto", "ds1", "1m")
+	require.Error(t, timelineErr, "seriesTagFromTimeline 读库失败不得返回 (\"\", nil)")
+}
