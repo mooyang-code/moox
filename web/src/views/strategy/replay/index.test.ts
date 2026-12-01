@@ -171,8 +171,6 @@ const stubs = {
 
 // 其余 Arco 组件只透传默认插槽，避免未注册组件的警告淹没测试输出。
 const passthrough = [
-  "a-grid",
-  "a-grid-item",
   "a-tag",
   "a-empty",
   "a-collapse",
