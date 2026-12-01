@@ -9,7 +9,6 @@ import (
 
 	monitorpb "github.com/mooyang-code/moox/modules/monitor/proto/monitorgen"
 	"github.com/mooyang-code/moox/packages/commonpb"
-	"github.com/mooyang-code/moox/packages/hostpolicy"
 	"github.com/stretchr/testify/require"
 )
 
@@ -26,8 +25,8 @@ func response(url string) *monitorpb.SyncHostAgentRsp {
 func TestSyncOverridesCacheAndKeepsItOnFailure(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "host-agent", "host-policy.json")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-	seed := hostpolicy.Policy{Version: 3, NotificationChannels: []hostpolicy.Channel{{Type: "wecom", WebhookURL: "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=seed"}}}
-	require.NoError(t, hostpolicy.Write(path, seed))
+	seed := Policy{Version: 3, NotificationChannels: []Channel{{Type: "wecom", WebhookURL: "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=seed"}}}
+	require.NoError(t, WritePolicy(path, seed))
 
 	current := response(wecom)
 	var fetchErr error
@@ -39,7 +38,7 @@ func TestSyncOverridesCacheAndKeepsItOnFailure(t *testing.T) {
 	result, err := syncer.SyncOnce(t.Context(), nil)
 	require.NoError(t, err)
 	require.Equal(t, Written, result)
-	saved, err := hostpolicy.Read(path)
+	saved, err := ReadPolicy(path)
 	require.NoError(t, err)
 	require.Equal(t, int64(4), saved.Version)
 	require.Equal(t, wecom, saved.NotificationChannels[0].WebhookURL)
@@ -52,7 +51,7 @@ func TestSyncOverridesCacheAndKeepsItOnFailure(t *testing.T) {
 	result, err = syncer.SyncOnce(t.Context(), nil)
 	require.NoError(t, err)
 	require.Equal(t, Written, result)
-	saved, err = hostpolicy.Read(path)
+	saved, err = ReadPolicy(path)
 	require.NoError(t, err)
 	require.Equal(t, int64(5), saved.Version)
 
@@ -66,7 +65,7 @@ func TestSyncOverridesCacheAndKeepsItOnFailure(t *testing.T) {
 	current = &monitorpb.SyncHostAgentRsp{RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS}, Channels: []*monitorpb.HostNotificationChannel{{ChannelType: "sms", WebhookUrl: "x"}}}
 	_, err = syncer.SyncOnce(t.Context(), nil)
 	require.ErrorContains(t, err, "invalid host policy")
-	kept, err := hostpolicy.Read(path)
+	kept, err := ReadPolicy(path)
 	require.NoError(t, err)
 	require.Equal(t, saved, kept, "失败时旧文件不变")
 }
@@ -81,7 +80,7 @@ func TestSyncWritesEmptyChannels(t *testing.T) {
 	result, err := syncer.SyncOnce(t.Context(), nil)
 	require.NoError(t, err)
 	require.Equal(t, Written, result)
-	saved, err := hostpolicy.Read(path)
+	saved, err := ReadPolicy(path)
 	require.NoError(t, err)
 	require.Equal(t, int64(1), saved.Version)
 	require.Empty(t, saved.NotificationChannels)

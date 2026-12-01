@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/monitor/internal/config"
 	storagepb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
-	"github.com/mooyang-code/moox/packages/report"
 	"github.com/stretchr/testify/require"
 )
 
@@ -344,7 +344,7 @@ func TestKlineFreshnessPrunesDeletedDatasetsOnFreshInventoryChange(t *testing.T)
 	cache, err := NewTaskResultInventoryCache(source, time.Minute, 100)
 	require.NoError(t, err)
 	query := newViewSummaryQuery(t, nil, &fakeMetadata{subjects: activeSubjects("BTC-USDT")})
-	evaluator := NewKlineFreshnessEvaluatorWithInventory(query, cache, report.RealtimeTimeSeriesPolicy{Defaults: report.RealtimeTimeSeriesDefaults{MinuteLateness: time.Minute}}, 20)
+	evaluator := NewKlineFreshnessEvaluatorWithInventory(query, cache, config.RealtimeTimeSeriesPolicy{Defaults: config.RealtimeTimeSeriesDefaults{MinuteLateness: time.Minute}}, 20)
 	pruner := &fakePruningFirstSeenStore{}
 	evaluator.SetSubjectFirstSeenStore(pruner)
 

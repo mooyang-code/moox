@@ -13,12 +13,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/monitor/internal/config"
 	"github.com/mooyang-code/moox/modules/monitor/internal/marketclock"
 	monmetrics "github.com/mooyang-code/moox/modules/monitor/internal/metrics"
 	"github.com/mooyang-code/moox/packages/barclock"
 	"github.com/mooyang-code/moox/packages/events"
 	frequencypkg "github.com/mooyang-code/moox/packages/frequency"
-	"github.com/mooyang-code/moox/packages/report"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -84,7 +84,7 @@ type KlineFreshnessEvaluator struct {
 	rules       []KlineFreshnessRule
 	maxSubjects int
 	inventory   *TaskResultInventoryCache
-	policy      report.RealtimeTimeSeriesPolicy
+	policy      config.RealtimeTimeSeriesPolicy
 	firstSeen   SubjectFirstSeenStore
 	// seeding 非空时报告空间是否在首次接入的历史补齐中或刚补齐（见 SetSeeding）。
 	seeding func(spaceID string, now time.Time) bool
@@ -142,7 +142,7 @@ func NewKlineFreshnessEvaluator(query *monmetrics.QueryService, rules []KlineFre
 }
 
 // NewKlineFreshnessEvaluatorWithInventory 按采集任务清单生成规则；允许迟到按健康策略的周期规则给出。
-func NewKlineFreshnessEvaluatorWithInventory(query *monmetrics.QueryService, inventory *TaskResultInventoryCache, policy report.RealtimeTimeSeriesPolicy, maxSubjects int) *KlineFreshnessEvaluator {
+func NewKlineFreshnessEvaluatorWithInventory(query *monmetrics.QueryService, inventory *TaskResultInventoryCache, policy config.RealtimeTimeSeriesPolicy, maxSubjects int) *KlineFreshnessEvaluator {
 	evaluator := NewKlineFreshnessEvaluator(query, nil, maxSubjects)
 	evaluator.inventory = inventory
 	evaluator.policy = policy
@@ -459,7 +459,7 @@ func KlineFreshnessCheckID(rule KlineFreshnessRule) string {
 	return fmt.Sprintf("kline_freshness:%s:%s:%s", strings.TrimSpace(rule.SpaceID), strings.TrimSpace(rule.DatasetID), strings.TrimSpace(rule.Frequency))
 }
 
-func klineFreshnessRulesFromInventory(snapshot TaskResultInventorySnapshot, policy report.RealtimeTimeSeriesPolicy) []KlineFreshnessRule {
+func klineFreshnessRulesFromInventory(snapshot TaskResultInventorySnapshot, policy config.RealtimeTimeSeriesPolicy) []KlineFreshnessRule {
 	rules := make([]KlineFreshnessRule, 0, len(snapshot.Entries))
 	for _, entry := range snapshot.Entries {
 		if !entry.Enabled {
@@ -485,7 +485,7 @@ func klineFreshnessRulesFromInventory(snapshot TaskResultInventorySnapshot, poli
 	return rules
 }
 
-func inventoryRule(entry TaskResultInventoryEntry, enabled bool, policy report.RealtimeTimeSeriesPolicy) KlineFreshnessRule {
+func inventoryRule(entry TaskResultInventoryEntry, enabled bool, policy config.RealtimeTimeSeriesPolicy) KlineFreshnessRule {
 	lateness := max(policy.Lateness(entry.SpaceID, entry.DatasetID, entry.Frequency), time.Duration(entry.AllowedLatenessSeconds)*time.Second)
 	return KlineFreshnessRule{
 		Enabled: enabled, SpaceID: entry.SpaceID, DatasetID: entry.DatasetID,

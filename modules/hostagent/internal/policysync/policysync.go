@@ -14,7 +14,6 @@ import (
 
 	monitorpb "github.com/mooyang-code/moox/modules/monitor/proto/monitorgen"
 	"github.com/mooyang-code/moox/packages/commonpb"
-	"github.com/mooyang-code/moox/packages/hostpolicy"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -106,7 +105,7 @@ func (s *Syncer) write(rsp *monitorpb.SyncHostAgentRsp) (Result, error) {
 	if err := policy.Validate(); err != nil {
 		return "", fmt.Errorf("monitor returned an invalid host policy: %w", err)
 	}
-	existing, readErr := hostpolicy.Read(s.path)
+	existing, readErr := ReadPolicy(s.path)
 	if readErr == nil && existing.ContentHash == policy.Hash() {
 		policyVersion.Set(float64(existing.Version))
 		return Unchanged, nil
@@ -120,17 +119,17 @@ func (s *Syncer) write(rsp *monitorpb.SyncHostAgentRsp) (Result, error) {
 	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
 		return "", err
 	}
-	if err := hostpolicy.Write(s.path, policy); err != nil {
+	if err := WritePolicy(s.path, policy); err != nil {
 		return "", err
 	}
 	policyVersion.Set(float64(policy.Version))
 	return Written, nil
 }
 
-func fromResponse(rsp *monitorpb.SyncHostAgentRsp, now time.Time) hostpolicy.Policy {
-	policy := hostpolicy.Policy{FetchedAt: now, NotificationChannels: []hostpolicy.Channel{}}
+func fromResponse(rsp *monitorpb.SyncHostAgentRsp, now time.Time) Policy {
+	policy := Policy{FetchedAt: now, NotificationChannels: []Channel{}}
 	for _, channel := range rsp.GetChannels() {
-		policy.NotificationChannels = append(policy.NotificationChannels, hostpolicy.Channel{Type: channel.GetChannelType(), WebhookURL: channel.GetWebhookUrl(), Secret: channel.GetSecret()})
+		policy.NotificationChannels = append(policy.NotificationChannels, Channel{Type: channel.GetChannelType(), WebhookURL: channel.GetWebhookUrl(), Secret: channel.GetSecret()})
 	}
 	return policy
 }

@@ -83,12 +83,12 @@ func TestArchiveObjectStoreState(t *testing.T) {
 	if got := overview.GetWorker().GetObjectStore(); got.GetProbeError() != down.GetProbeError() || got.GetUnavailableSince() != since {
 		t.Fatalf("总览里的对象存储 = %v", got)
 	}
-	if workerID, s, probeError, ok := state(); !ok || workerID != "w1" || s != report.ObjectStoreUnavailable || probeError != down.GetProbeError() {
+	if workerID, s, probeError, ok := state(); !ok || workerID != "w1" || s != ObjectStoreUnavailable || probeError != down.GetProbeError() {
 		t.Fatalf("不可用未满 5 分钟 = %s %d %s %v", workerID, s, probeError, ok)
 	}
 	h.now = h.now.Add(3 * time.Minute)
 	beat(down)
-	if _, s, _, _ := state(); s != report.ObjectStoreDown {
+	if _, s, _, _ := state(); s != ObjectStoreDown {
 		t.Fatalf("不可用满 5 分钟 state = %d", s)
 	}
 	h.now = h.now.Add(3 * time.Minute)
@@ -96,7 +96,7 @@ func TestArchiveObjectStoreState(t *testing.T) {
 		t.Fatal("心跳不新鲜时不应上报")
 	}
 	beat(&archivepb.ObjectStoreInfo{Endpoint: "cos.ap-nanjing.myqcloud.com", Bucket: "moox-archive", Prefix: "moox-archive/", UrlStyle: "virtual_host"})
-	if _, s, probeError, ok := state(); !ok || s != report.ObjectStoreAvailable || probeError != "" {
+	if _, s, probeError, ok := state(); !ok || s != ObjectStoreAvailable || probeError != "" {
 		t.Fatalf("恢复后 = %d %q %v", s, probeError, ok)
 	}
 }

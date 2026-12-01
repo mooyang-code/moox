@@ -5,7 +5,6 @@ import (
 	"errors"
 	"testing"
 
-	core "github.com/mooyang-code/moox/packages/doctor"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -41,16 +40,16 @@ func TestSystemdCheckerRequiresEnabledActiveAndLinger(t *testing.T) {
 
 func TestSupervisorResultMapsStates(t *testing.T) {
 	pass := supervisorResult("bootstrap.service_autostart:x@y", "moox-factor-engine", SystemdState{true, true, true}, nil)
-	assert.Equal(t, core.StatusPass, pass.Status)
+	assert.Equal(t, StatusPass, pass.Status)
 	fail := supervisorResult("bootstrap.service_autostart:x@y", "moox-factor-engine", SystemdState{false, true, true}, nil)
-	assert.Equal(t, core.StatusFail, fail.Status, "active 但没有开机自启不通过")
+	assert.Equal(t, StatusFail, fail.Status, "active 但没有开机自启不通过")
 	assert.Contains(t, fail.Summary, "enabled=false active=true linger=true")
 	unknown := supervisorResult("bootstrap.service_autostart:x@y", "moox-factor-engine", SystemdState{}, errors.New("ssh down"))
-	assert.Equal(t, core.StatusUnknown, unknown.Status)
+	assert.Equal(t, StatusUnknown, unknown.Status)
 }
 
 func TestBootstrapChecksTheSystemdSupervisorOfEveryComponent(t *testing.T) {
-	manifest, err := core.LoadEmbeddedManifest()
+	manifest, err := LoadEmbeddedManifest()
 	require.NoError(t, err)
 	root := t.TempDir()
 	writeVersion(t, root, manifest.Checksum)
@@ -74,11 +73,11 @@ func TestBootstrapChecksTheSystemdSupervisorOfEveryComponent(t *testing.T) {
 	require.NoError(t, err)
 	check := result.CheckByID("bootstrap.service_autostart:factor-engine@factor")
 	require.NotNil(t, check)
-	assert.Equal(t, core.StatusFail, check.Status, "active 但 disabled 不通过")
+	assert.Equal(t, StatusFail, check.Status, "active 但 disabled 不通过")
 	assert.Equal(t, []string{"factor/moox-factor-engine.service"}, asked)
 
 	options.Systemd = nil
 	result, err = RunBootstrap(t.Context(), options)
 	require.NoError(t, err)
-	assert.Equal(t, core.StatusUnknown, result.CheckByID("bootstrap.service_autostart:factor-engine@factor").Status)
+	assert.Equal(t, StatusUnknown, result.CheckByID("bootstrap.service_autostart:factor-engine@factor").Status)
 }

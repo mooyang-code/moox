@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/monitor/internal/config"
 	"github.com/mooyang-code/moox/modules/monitor/internal/domain"
 	"github.com/mooyang-code/moox/modules/monitor/internal/marketclock"
 	monmetrics "github.com/mooyang-code/moox/modules/monitor/internal/metrics"
 	"github.com/mooyang-code/moox/modules/monitor/internal/store"
 	"github.com/mooyang-code/moox/modules/monitor/schema"
-	"github.com/mooyang-code/moox/packages/report"
 	"github.com/mooyang-code/moox/packages/servicecatalog"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -78,7 +78,7 @@ func TestDatasetLatenessDoesNotScaleWithExpectedInterval(t *testing.T) {
 
 func TestDatasetTolerancesMatchFrequencyAliasesInOverrides(t *testing.T) {
 	policy := testRealtimePolicy()
-	policy.Overrides = []report.RealtimeTimeSeriesOverride{{
+	policy.Overrides = []config.RealtimeTimeSeriesOverride{{
 		SpaceID: "crypto", DatasetID: "market_kline", Frequency: "1h", Lateness: 90 * time.Minute,
 	}}
 
@@ -106,8 +106,8 @@ func TestDatasetStatusRejectsStaleInventory(t *testing.T) {
 
 var cryptoClock = spaceClock{clock: marketclock.ContinuousClock()}
 
-func testRealtimePolicy() report.RealtimeTimeSeriesPolicy {
-	return report.RealtimeTimeSeriesPolicy{Defaults: report.RealtimeTimeSeriesDefaults{
+func testRealtimePolicy() config.RealtimeTimeSeriesPolicy {
+	return config.RealtimeTimeSeriesPolicy{Defaults: config.RealtimeTimeSeriesDefaults{
 		RunMissedIntervals: 2, SuccessMissedIntervals: 3, MinuteLateness: 10 * time.Minute, HourLateness: time.Hour,
 	}}
 }

@@ -119,9 +119,6 @@ func (c Component) validate() error {
 	if strings.TrimSpace(c.ComponentID) == "" || strings.TrimSpace(c.ServiceName) == "" {
 		return errors.New("component_id and service_name are required")
 	}
-	if forbiddenServiceName(c.ServiceName) {
-		return fmt.Errorf("service_name %q is not an independently deployed process", c.ServiceName)
-	}
 	switch c.Transport {
 	case TransportReporter, TransportHostSnapshot, TransportDelegated:
 	default:
@@ -136,14 +133,4 @@ func (c Component) validate() error {
 		return fmt.Errorf("invalid health_port %d", c.HealthPort)
 	}
 	return nil
-}
-
-func forbiddenServiceName(serviceName string) bool {
-	if serviceName == "trade_account" || serviceName == "trade_order" {
-		return true
-	}
-	if strings.HasSuffix(serviceName, "_timer") || strings.HasSuffix(serviceName, "-timer") {
-		return true
-	}
-	return strings.HasPrefix(serviceName, "storage-") && strings.HasSuffix(serviceName, "-rpc")
 }

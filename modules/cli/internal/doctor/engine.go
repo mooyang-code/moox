@@ -21,15 +21,11 @@ func (f RunnerFunc) Run(ctx context.Context, spec CheckSpec, dependencies []Depe
 }
 
 type Engine struct {
-	Mode         Mode
 	TotalTimeout time.Duration
 	Now          func() time.Time
 }
 
 func (e Engine) Run(parent context.Context, specs []CheckSpec, runner Runner) (Report, error) {
-	if err := e.Mode.Validate(); err != nil {
-		return Report{}, err
-	}
 	if runner == nil {
 		return Report{}, errors.New("doctor runner is required")
 	}
@@ -50,7 +46,6 @@ func (e Engine) Run(parent context.Context, specs []CheckSpec, runner Runner) (R
 
 	report := Report{
 		SchemaVersion: ReportSchemaVersion,
-		Mode:          e.Mode,
 		StartedAt:     now().UTC(),
 	}
 	results := make(map[string]CheckResult, len(ordered))

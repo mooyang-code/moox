@@ -7,7 +7,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mooyang-code/moox/packages/hostpolicy"
 	"github.com/mooyang-code/moox/packages/notification"
 )
 
@@ -139,7 +138,7 @@ func (w *Watch) message(kind string, severity notification.Severity, title, body
 
 // sendToPolicyChannels 发给主机策略缓存里的全部渠道；遍历全部渠道发送，至少一个渠道送达就算送达。
 func sendToPolicyChannels(ctx context.Context, path string, message notification.Message, newSender func(notification.ChannelConfig) (notification.Sender, error), logf func(string, ...any)) error {
-	policy, err := hostpolicy.Read(path)
+	policy, err := ReadPolicy(path)
 	if err != nil {
 		return fmt.Errorf("读取主机策略缓存失败：%w", err)
 	}

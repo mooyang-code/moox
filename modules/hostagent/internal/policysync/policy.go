@@ -1,6 +1,4 @@
-// Package hostpolicy 定义每台主机上的策略缓存文件 <部署根>/data/host-agent/host-policy.json：全部告警渠道。
-// HostAgent 定期从 Monitor 拉取最新值写入；非控制机在控制机或 Monitor 不可达、Monitor 反复重启时直推告警只读这个文件，不联网。
-package hostpolicy
+package policysync
 
 import (
 	"crypto/sha256"
@@ -9,14 +7,15 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"time"
 
+	"github.com/mooyang-code/moox/packages/notification"
 	"github.com/mooyang-code/moox/packages/security"
 )
 
-// Policy 是策略缓存的内容。
+// Policy 是每台主机上的策略缓存文件 <部署根>/data/host-agent/host-policy.json 的内容：全部告警渠道。
+// HostAgent 定期从 Monitor 拉取最新值写入；非控制机在控制机或 Monitor 不可达、Monitor 反复重启时直推告警只读这个文件，不联网。
 type Policy struct {
 	// Version 由写入方单调递增；ContentHash 是渠道的摘要，内容不变时不重写文件。
 	Version     int64     `json:"version"`
@@ -34,13 +33,10 @@ type Channel struct {
 	Secret     string `json:"secret,omitempty"`
 }
 
-// channelTypes 与 packages/notification 支持的渠道类型一致。
-var channelTypes = []string{"wecom", "feishu", "dingtalk", "webhook"}
-
 // Validate 检查渠道是否可用。
 func (p Policy) Validate() error {
 	for i, channel := range p.NotificationChannels {
-		if !slices.Contains(channelTypes, channel.Type) {
+		if !notification.ValidChannelType(channel.Type) {
 			return fmt.Errorf("channel %d: unknown type %q", i, channel.Type)
 		}
 		if channel.WebhookURL == "" {
@@ -66,8 +62,8 @@ func (p Policy) Hash() string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
-// Read 读取策略缓存。文件必须是当前用户的普通私密文件（Unix 上 0600），里面有推送凭据。
-func Read(path string) (Policy, error) {
+// ReadPolicy 读取策略缓存。文件必须是当前用户的普通私密文件（Unix 上 0600），里面有推送凭据。
+func ReadPolicy(path string) (Policy, error) {
 	if err := security.CheckPrivateFile(path); err != nil {
 		return Policy{}, fmt.Errorf("host policy: %w", err)
 	}
@@ -85,8 +81,8 @@ func Read(path string) (Policy, error) {
 	return policy, nil
 }
 
-// Write 原子写入策略缓存（临时文件 + fsync + rename），文件权限 0600。会重新计算 ContentHash。
-func Write(path string, policy Policy) error {
+// WritePolicy 原子写入策略缓存（临时文件 + fsync + rename），文件权限 0600。会重新计算 ContentHash。
+func WritePolicy(path string, policy Policy) error {
 	policy.ContentHash = policy.Hash()
 	if err := policy.Validate(); err != nil {
 		return err

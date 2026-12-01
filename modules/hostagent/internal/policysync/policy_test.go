@@ -1,4 +1,4 @@
-package hostpolicy
+package policysync
 
 import (
 	"os"
@@ -17,9 +17,9 @@ func samplePolicy() Policy {
 	}
 }
 
-func TestWriteReadRoundTrip(t *testing.T) {
+func TestWriteReadPolicyRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "host-policy.json")
-	if err := Write(path, samplePolicy()); err != nil {
+	if err := WritePolicy(path, samplePolicy()); err != nil {
 		t.Fatal(err)
 	}
 	info, err := os.Stat(path)
@@ -29,7 +29,7 @@ func TestWriteReadRoundTrip(t *testing.T) {
 	if info.Mode().Perm() != 0o600 {
 		t.Fatalf("mode = %v", info.Mode().Perm())
 	}
-	got, err := Read(path)
+	got, err := ReadPolicy(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +38,7 @@ func TestWriteReadRoundTrip(t *testing.T) {
 	}
 }
 
-func TestHashIgnoresChannelOrderAndMetadata(t *testing.T) {
+func TestPolicyHashIgnoresChannelOrderAndMetadata(t *testing.T) {
 	a := samplePolicy()
 	b := samplePolicy()
 	b.NotificationChannels[0], b.NotificationChannels[1] = b.NotificationChannels[1], b.NotificationChannels[0]
@@ -66,16 +66,16 @@ func TestHashIgnoresChannelOrderAndMetadata(t *testing.T) {
 	}
 }
 
-func TestReadRejectsUnsafeOrInvalidFiles(t *testing.T) {
+func TestReadPolicyRejectsUnsafeOrInvalidFiles(t *testing.T) {
 	dir := t.TempDir()
 	loose := filepath.Join(dir, "loose.json")
-	if err := Write(loose, samplePolicy()); err != nil {
+	if err := WritePolicy(loose, samplePolicy()); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Chmod(loose, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Read(loose); err == nil {
+	if _, err := ReadPolicy(loose); err == nil {
 		t.Fatal("组或其他人可读的策略文件应被拒绝")
 	}
 	unknown := samplePolicy()

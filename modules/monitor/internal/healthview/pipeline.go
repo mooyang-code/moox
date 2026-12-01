@@ -6,7 +6,7 @@ import (
 	"github.com/mooyang-code/moox/modules/monitor/internal/domain"
 	"github.com/mooyang-code/moox/modules/monitor/internal/observability"
 	pb "github.com/mooyang-code/moox/modules/monitor/proto/monitorgen"
-	"github.com/mooyang-code/moox/packages/doctor"
+	"github.com/mooyang-code/moox/packages/report"
 )
 
 func projectPipeline(facts observability.Overview) []*pb.HealthPipelineStage {
@@ -42,7 +42,7 @@ func projectPipeline(facts observability.Overview) []*pb.HealthPipelineStage {
 			for _, service := range facts.Services {
 				if service.ServiceName == id && service.Enabled {
 					status := domain.HealthStatus(service.Status)
-					if !expected || doctor.HealthStatusRank(status) > doctor.HealthStatusRank(stage.Status) {
+					if !expected || report.HealthStatusRank(status) > report.HealthStatusRank(stage.Status) {
 						stage.Status = status
 					}
 					expected = true
@@ -62,7 +62,7 @@ func projectPipeline(facts observability.Overview) []*pb.HealthPipelineStage {
 			}
 			dataset := projectDataset(item)
 			stage.Datasets = append(stage.Datasets, dataset)
-			if doctor.HealthStatusRank(dataset.Status) > doctor.HealthStatusRank(stage.Status) {
+			if report.HealthStatusRank(dataset.Status) > report.HealthStatusRank(stage.Status) {
 				stage.Status = dataset.Status
 			}
 		}

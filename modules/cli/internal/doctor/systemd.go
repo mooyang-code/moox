@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-
-	core "github.com/mooyang-code/moox/packages/doctor"
 )
 
 // SystemdState 是 systemd 用户服务的实际状态：组件要同时满足开机自启、正在运行和 linger 才算托管正常
@@ -53,13 +51,13 @@ func NewSystemdChecker(run CommandRunner) SystemdChecker {
 }
 
 // supervisorResult 把 systemd 状态转成检查结果：三项都满足才通过，否则失败并给出每一项的实际情况。
-func supervisorResult(id, unit string, state SystemdState, err error) core.CheckResult {
+func supervisorResult(id, unit string, state SystemdState, err error) CheckResult {
 	if err != nil {
-		return checkResult(id, core.StatusUnknown, "systemd user service state could not be read", err, "restart_service_manually")
+		return checkResult(id, StatusUnknown, "systemd user service state could not be read", err, "restart_service_manually")
 	}
 	if state.OK() {
-		return checkResult(id, core.StatusPass, "systemd user service is enabled, active and lingering", nil)
+		return checkResult(id, StatusPass, "systemd user service is enabled, active and lingering", nil)
 	}
 	summary := fmt.Sprintf("systemd user service %s is not healthy: enabled=%t active=%t linger=%t", unit, state.Enabled, state.Active, state.Linger)
-	return checkResult(id, core.StatusFail, summary, nil, "restart_service_manually")
+	return checkResult(id, StatusFail, summary, nil, "restart_service_manually")
 }

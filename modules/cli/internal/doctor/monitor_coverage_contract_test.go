@@ -15,7 +15,7 @@ import (
 
 func repoRoot(t *testing.T) string {
 	t.Helper()
-	root, err := filepath.Abs(filepath.Join("..", ".."))
+	root, err := filepath.Abs(filepath.Join("..", "..", "..", ".."))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func TestMonitorCoverageComponentCatalog(t *testing.T) {
 	if err := yaml.Unmarshal(readFile(t, filepath.Join(root, "packages/servicecatalog/catalog.yaml")), &catalog); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(root, "packages/doctor/components.yaml")); err == nil {
+	if _, err := os.Stat(filepath.Join(root, "modules/cli/internal/doctor/components.yaml")); err == nil {
 		t.Fatal("Doctor must use the shared component catalog")
 	}
 

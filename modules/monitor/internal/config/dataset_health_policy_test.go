@@ -1,4 +1,4 @@
-package report
+package config
 
 import (
 	"testing"
