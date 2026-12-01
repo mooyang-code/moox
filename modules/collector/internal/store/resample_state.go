@@ -69,8 +69,10 @@ type ResampleJob struct {
 	Skipped        int64
 	SkippedSamples []string
 	LastError      string
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
+	// NoMerge 为 true 时禁止与已有排队的 source_backfill 作业合并（仅内存控制，不落库），确保本次 RequestID 独立落库。
+	NoMerge   bool
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // Finished 报告作业是否已经结束。
@@ -314,7 +316,7 @@ func (r *ResampleStateRepository) SubmitJob(ctx context.Context, job ResampleJob
 		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
-		if job.Origin == ResampleOriginSourceBackfill {
+		if job.Origin == ResampleOriginSourceBackfill && !job.NoMerge {
 			var rows []resampleJobRow
 			if err := tx.Where("c_space_id = ? AND c_task_id = ? AND c_origin = ? AND c_status = ? AND c_start <= ? AND c_end >= ?",
 				job.SpaceID, job.TaskID, ResampleOriginSourceBackfill, ResampleJobQueued, toUnixMilli(job.End), toUnixMilli(job.Start)).Order("c_id").Find(&rows).Error; err != nil {
@@ -325,9 +327,9 @@ func (r *ResampleStateRepository) SubmitJob(ctx context.Context, job ResampleJob
 				if row.NextBucket != row.Start {
 					continue
 				}
-				// 合并后可能超过单作业上限（MaxResampleBackfillBuckets）时不再合并，否则拆分的大区间作业会被重新拼回超限单作业并在启动时失败。
-				if row.TotalBuckets >= domain.MaxResampleBackfillBuckets || job.TotalBuckets >= domain.MaxResampleBackfillBuckets ||
-					(row.TotalBuckets > 0 && job.TotalBuckets > 0 && row.TotalBuckets+job.TotalBuckets > domain.MaxResampleBackfillBuckets) {
+				// 任一方桶数未知（含重叠合并已置 0 的行）或相加超过单作业上限（MaxResampleBackfillBuckets）时不再合并，
+				// 避免绕过上限拼出超限大作业导致启动时永久失败。
+				if row.TotalBuckets <= 0 || job.TotalBuckets <= 0 || row.TotalBuckets+job.TotalBuckets > domain.MaxResampleBackfillBuckets {
 					continue
 				}
 				merged := row.job()
@@ -337,9 +339,9 @@ func (r *ResampleStateRepository) SubmitJob(ctx context.Context, job ResampleJob
 				merged.Subjects = unionSubjects(merged.Subjects, job.Subjects)
 				subjects, _ := json.Marshal(merged.Subjects)
 				overlaps := row.Start < toUnixMilli(job.End) && row.End > toUnixMilli(job.Start)
-				mergedBuckets := 0
-				if !overlaps && row.TotalBuckets > 0 && job.TotalBuckets > 0 {
-					mergedBuckets = row.TotalBuckets + job.TotalBuckets
+				mergedBuckets := row.TotalBuckets + job.TotalBuckets
+				if overlaps {
+					mergedBuckets = 0
 				}
 				merged.TotalBuckets = mergedBuckets
 				if err := tx.Model(&resampleJobRow{}).Where("c_id = ?", row.ID).Updates(map[string]any{
