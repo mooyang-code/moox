@@ -184,7 +184,8 @@ func TestBackfillForceSplitsLongRangesAndRespectsInFlightLimit(t *testing.T) {
 
 // 推送采集上报缺失的一期：只补这个数据集这一期，作业记为自动补采；这一期没有缺口时不建作业。
 func TestSubmitPeriodGapCoversOnlyThatPeriod(t *testing.T) {
-	backfiller, _, _, base := newBackfillFixture(t)
+	// 计划生效点在“现在”之前 5 分钟：缺口所在的期都在最近 10 分钟内。
+	backfiller, _, _, base := newBackfillFixtureAged(t, "", 5*time.Minute)
 	ctx := context.Background()
 	period := base.Add(4 * time.Minute)
 	jobID, chunks, err := backfiller.SubmitPeriodGap(ctx, "crypto", "ds", "1m", period)
@@ -198,9 +199,26 @@ func TestSubmitPeriodGapCoversOnlyThatPeriod(t *testing.T) {
 	require.True(t, status.Job.From.Equal(period))
 	require.True(t, status.Job.To.Equal(period.Add(time.Minute)))
 
-	none, count, err := backfiller.SubmitPeriodGap(ctx, "crypto", "ds", "1m", base.Add(20*time.Minute))
+	// 这个数据集已有未结束的自动作业：不再建（与自动扫描同一互斥）。
+	again, count, err := backfiller.SubmitPeriodGap(ctx, "crypto", "ds", "1m", base.Add(3*time.Minute))
 	require.NoError(t, err)
-	require.Empty(t, none)
+	require.Empty(t, again)
+	require.Zero(t, count)
+}
+
+// 没有缺口、或期结束已超过 10 分钟（积压的补报）时不建作业，后者留给自动扫描。
+func TestSubmitPeriodGapSkipsNoGapAndStalePeriods(t *testing.T) {
+	backfiller, _, _, base := newBackfillFixtureAged(t, "", 5*time.Minute)
+	ctx := context.Background()
+	none, count, err := backfiller.SubmitPeriodGap(ctx, "crypto", "ds", "1m", base.Add(6*time.Minute))
+	require.NoError(t, err)
+	require.Empty(t, none, "这一期两个标的都在")
+	require.Zero(t, count)
+
+	old, _, _, oldBase := newBackfillFixture(t)
+	stale, count, err := old.SubmitPeriodGap(ctx, "crypto", "ds", "1m", oldBase.Add(4*time.Minute))
+	require.NoError(t, err)
+	require.Empty(t, stale, "期结束已远超 10 分钟")
 	require.Zero(t, count)
 }
 
