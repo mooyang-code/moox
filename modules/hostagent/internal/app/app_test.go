@@ -128,6 +128,8 @@ func TestAgent_GetStatus_ShouldExposeCountersAndLatest(t *testing.T) {
 func TestTruncate_ShouldCapLongStrings(t *testing.T) {
 	assert.Equal(t, "abc", truncate("abc", 5))
 	assert.Equal(t, "hello", truncate("hello-world", 5))
+	assert.Equal(t, "采集失败：", truncate("采集失败：连接被拒绝", 5))
+	assert.Equal(t, "", truncate("采集失败", 0))
 }
 
 func TestAgent_RecordError_ShouldPersistTruncatedMessage(t *testing.T) {

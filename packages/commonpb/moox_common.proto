@@ -184,9 +184,11 @@ message ControlLifecycleReq {
 }
 
 // ControlLifecycleRsp 是命令执行后的状态。命令在当前状态不允许时 ret_info 是 CONFLICT；暂停已生效、
-// 但在途操作没有在时限内结束时 ret_info 是 INNER_ERR，说明以“已暂停，但在途操作没有结束”开头。
+// 但在途操作没有在时限内结束时 ret_info 是 INNER_ERR，并置 in_flight_pending 为真。
 // 两种情况下 lifecycle 都是模块当前的状态。
 message ControlLifecycleRsp {
   RetInfo ret_info = 1;
   LifecycleSnapshot lifecycle = 2;
+  // in_flight_pending 仅在暂停已生效但在途操作尚未排空时为真。
+  bool in_flight_pending = 3;
 }
