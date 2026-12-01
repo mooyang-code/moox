@@ -21,7 +21,8 @@ import (
 // 60 只与 CNBC 报价同时刻比，价格差中位数约 1 个基点。用到的字段（2026-11-30 纽约 11:22～11:30 盘中核对）：
 //   - 第 2 个：代码加交易所后缀，AAPL.OQ（纳斯达克）、BRK.B.N（纽交所）、CBOE.AM（其他，含 Cboe 上市的 CBOE 和 ETF）；
 //   - 第 3、4 个：现价、昨收；
-//   - 第 9、19 个：买一、卖一，盘中都是 0——没有盘口；
+//   - 第 9、19 个：买一、卖一，盘中抽查 60 只都是 0，盘后有的标的（BRK.B）又有值、偏离现价约 0.1%——不可靠，不读，
+//     Quote 里买一卖一留空，由 Trade 按现价补；
 //   - 第 30 个：行情时间，纽约时间 2006-01-02 15:04:05，比请求时刻落后约 8～13 秒，20 秒后再取全部刷新；
 //   - 第 40 个：交易状态，空为正常。2026-11-24 纳斯达克上市的暂停股（IPFX、TJGC、HCHL）为 S，AMEX 上市的暂停股（DDC、TOVX）
 //     为空、没有标出；2026-11-30 IPFX 变成 C（当天量 0、时间停在 09:30:00）。D 按 A 股的约定当退市处理，没有样例核对。
@@ -30,8 +31,6 @@ const (
 	usFieldCode      = 2
 	usFieldLast      = 3
 	usFieldPrevClose = 4
-	usFieldBid       = 9
-	usFieldAsk       = 19
 	usFieldTime      = 30
 	usFieldStatus    = 40
 	usMinFields      = 41
@@ -159,7 +158,7 @@ func ParseTencentUSStatus(body []byte, bySymbol map[string]string) map[string]Qu
 	return out
 }
 
-// SnapshotUS 取一批美股的完整报价（现价、昨收、买一卖一、行情时间、停牌），超过 TencentBatchLimit 只时分批请求；
+// SnapshotUS 取一批美股的报价（现价、昨收、行情时间、停牌；买一卖一不读，见字段说明），超过 TencentBatchLimit 只时分批请求；
 // 结果按请求时的标的 ID 索引，上游不认识的代码、价格字段读不出来的行不在结果里。
 //
 // 交易状态非空一律按停牌（不能交易）处理，不只认 S：实测出现过 C，含义不明。行情时间读不出来时留空，不丢这一行
@@ -198,7 +197,6 @@ func parseTencentUSQuote(instrumentID string, fields []string) (Quote, bool) {
 		index  int
 	}{
 		{&quote.Last, usFieldLast}, {&quote.PrevClose, usFieldPrevClose},
-		{&quote.Bid, usFieldBid}, {&quote.Ask, usFieldAsk},
 	} {
 		text, err := positiveDecimal(fields[item.index])
 		if err != nil {
@@ -263,6 +261,8 @@ func SP500Constituents(ctx context.Context, client *http.Client, baseURL string)
 	if err != nil {
 		return nil, err
 	}
+	// 与 Collector 取同一份名单时一样带 UA。
+	request.Header.Set("User-Agent", "Mozilla/5.0")
 	response, err := client.Do(request)
 	if err != nil {
 		if errors.Is(err, context.Canceled) {

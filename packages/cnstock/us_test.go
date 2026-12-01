@@ -62,7 +62,7 @@ func usSampleServer(t *testing.T, body []byte, requested *[]string) *httptest.Se
 }
 
 // 完整报价：用 2026-11-30 收盘后的真实样例。结果按请求时的标的 ID 回填（MIC 不在腾讯代码里）；交易状态非空（IPFX 是 C）一律停牌；
-// 买一卖一为 0 时留空；行情时间按纽约时间解析；不认识的代码不在结果里。
+// 买一卖一不读（留空）；行情时间按纽约时间解析；不认识的代码不在结果里。
 func TestSnapshotUSFromSample(t *testing.T) {
 	body, err := os.ReadFile("testdata/tencent_us_20261130.txt")
 	if err != nil {
@@ -88,8 +88,8 @@ func TestSnapshotUSFromSample(t *testing.T) {
 	if want := time.Date(2026, 11, 30, 21, 0, 1, 0, time.UTC); !aapl.Time.Equal(want) {
 		t.Fatalf("AAPL 时间 %v，应为 %v（纽约 16:00:01）", aapl.Time, want)
 	}
-	if brk := got["BRK.B.XNYS"]; brk.Bid != "574.77" || brk.Ask != "575.30" {
-		t.Fatalf("BRK.B %+v", brk)
+	if brk := got["BRK.B.XNYS"]; brk.Bid != "" || brk.Ask != "" || brk.Last != "574.12" {
+		t.Fatalf("BRK.B 盘后有买一卖一也不读：%+v", brk)
 	}
 	if ipfx := got["IPFX.XNAS"]; !ipfx.Halted || ipfx.Delisted {
 		t.Fatalf("IPFX 状态 C 应按停牌：%+v", ipfx)

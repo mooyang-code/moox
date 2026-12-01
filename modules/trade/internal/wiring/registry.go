@@ -9,9 +9,9 @@ import (
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange/ashare"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange/binance"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange/hkex"
-	"github.com/mooyang-code/moox/modules/trade/internal/exchange/usstock"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange/okx"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange/stockfeed"
+	"github.com/mooyang-code/moox/modules/trade/internal/exchange/usstock"
 	"github.com/mooyang-code/moox/modules/trade/internal/execution"
 )
 
