@@ -3,9 +3,9 @@ package marketfetch
 import (
 	"os"
 
-	"github.com/mooyang-code/moox/packages/cloudprovider/tencent"
 	"github.com/mooyang-code/moox/packages/gatewayauth"
 	"github.com/mooyang-code/moox/packages/gatewayclient"
+	"github.com/mooyang-code/moox/packages/tencentenv"
 )
 
 // 函数的签名身份由 Collector 发布函数时写进环境：scf-collector 的 ed25519 私钥。函数只经外部入口访问系统，
@@ -15,7 +15,7 @@ func newSCFEntryClient() (*gatewayclient.Client, error) {
 	for _, key := range []string{"MOOX_ENTRY_ADDRESS", "MOOX_ENTRY_HOST", "MOOX_CALLER", "MOOX_CALLER_KEY_ID", "MOOX_CALLER_KEY"} {
 		values[key] = os.Getenv(key)
 	}
-	if err := tencent.ValidateCollectorEntryEnvironment(values); err != nil {
+	if err := tencentenv.ValidateCollectorEntryEnvironment(values); err != nil {
 		return nil, err
 	}
 	key, err := gatewayauth.ParseSigningKey(values["MOOX_CALLER_KEY"])

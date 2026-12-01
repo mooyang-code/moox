@@ -14,7 +14,7 @@ import (
 
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
 	commonsrc "github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn"
-	"github.com/mooyang-code/moox/packages/cnstock"
+	"github.com/mooyang-code/moox/packages/stockquote"
 )
 
 type Config struct {
@@ -286,16 +286,16 @@ func (p *Provider) FetchInstrumentSnapshot(ctx context.Context, req marketdata.I
 			if err := json.Unmarshal(trimmedBody, &payload); err != nil {
 				return marketdata.InstrumentSnapshot{}, fmt.Errorf("%w: %v", marketdata.ErrProtocol, err)
 			}
-			data := cnstock.ObjectAt(payload, "data")
+			data := stockquote.ObjectAt(payload, "data")
 			if data == nil {
 				data = payload
 			}
 			if _, ok := firstPresent(data, "list", "items", "diff"); !ok {
 				return marketdata.InstrumentSnapshot{}, fmt.Errorf("%w: sina instrument page %d has no recognized item list", marketdata.ErrProtocol, page)
 			}
-			items = cnstock.ItemSlice(data, "list", "items", "diff")
-			totalPages = cnstock.PageLimit(data, spec.PageSize)
-			if total, ok := cnstock.IntField(data, "total", "count", "total_count", "totalnum", "total_nums"); ok && total > 0 {
+			items = stockquote.ItemSlice(data, "list", "items", "diff")
+			totalPages = stockquote.PageLimit(data, spec.PageSize)
+			if total, ok := stockquote.IntField(data, "total", "count", "total_count", "totalnum", "total_nums"); ok && total > 0 {
 				if declaredTotal == 0 {
 					declaredTotal = total
 				} else if declaredTotal != total {
@@ -336,11 +336,11 @@ func (p *Provider) FetchInstrumentSnapshot(ctx context.Context, req marketdata.I
 		}
 		for _, item := range items {
 			instrument, err := commonsrc.InstrumentFromFields(
-				cnstock.StringField(item, "code", "f12", "symbol"),
-				cnstock.StringField(item, "symbol", "provider_symbol"),
-				cnstock.StringField(item, "market", "f13", "exchange"),
-				cnstock.StringField(item, "name", "f14", "sname"),
-				cnstock.StringField(item, "status", "state", "trade_status"),
+				stockquote.StringField(item, "code", "f12", "symbol"),
+				stockquote.StringField(item, "symbol", "provider_symbol"),
+				stockquote.StringField(item, "market", "f13", "exchange"),
+				stockquote.StringField(item, "name", "f14", "sname"),
+				stockquote.StringField(item, "status", "state", "trade_status"),
 			)
 			if err != nil {
 				return marketdata.InstrumentSnapshot{}, err

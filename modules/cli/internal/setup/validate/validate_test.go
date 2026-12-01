@@ -8,7 +8,7 @@ import (
 
 	setupssh "github.com/mooyang-code/moox/modules/cli/internal/setup/ssh"
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/topology"
-	cloudprovider "github.com/mooyang-code/moox/packages/cloudprovider"
+	"github.com/mooyang-code/moox/modules/cli/internal/tencentcloud"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -29,9 +29,9 @@ func TestRunReportsUnknownHostFingerprint(t *testing.T) {
 	assert.Equal(t, "SHA256:verified-out-of-band", result.Checks[2].Fingerprint)
 }
 
-func (f *fakeIdentity) GetCallerIdentity(context.Context) (cloudprovider.CallerIdentity, error) {
+func (f *fakeIdentity) GetCallerIdentity(context.Context) (tencentcloud.CallerIdentity, error) {
 	f.calls++
-	return cloudprovider.CallerIdentity{Provider: "tencent", AccountID: "10001"}, f.err
+	return tencentcloud.CallerIdentity{Provider: "tencent", AccountID: "10001"}, f.err
 }
 
 type fakeSSHChecker struct {

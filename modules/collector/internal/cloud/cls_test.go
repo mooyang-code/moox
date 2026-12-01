@@ -9,14 +9,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mooyang-code/moox/packages/cloudprovider/tencent"
+	"github.com/mooyang-code/moox/packages/tencentcls"
+	"github.com/mooyang-code/moox/packages/tencentenv"
 	"github.com/stretchr/testify/require"
 )
 
 type fakeCLSAPI struct {
 	opened, logsetFound, topicFound bool
 	calls                           []string
-	fields                          []tencent.CLSIndexField
+	fields                          []tencentenv.CLSIndexField
 	failOpen                        error
 }
 
@@ -29,29 +30,29 @@ func (f *fakeCLSAPI) OpenService(context.Context) (string, error) {
 	f.opened = true
 	return "", nil
 }
-func (f *fakeCLSAPI) FindLogset(context.Context, string) (tencent.CLSLogset, bool, error) {
-	return tencent.CLSLogset{ID: "logset-1"}, f.logsetFound, nil
+func (f *fakeCLSAPI) FindLogset(context.Context, string) (tencentcls.Logset, bool, error) {
+	return tencentcls.Logset{ID: "logset-1"}, f.logsetFound, nil
 }
-func (f *fakeCLSAPI) CreateLogset(context.Context, string) (tencent.CLSLogset, string, error) {
+func (f *fakeCLSAPI) CreateLogset(context.Context, string) (tencentcls.Logset, string, error) {
 	f.calls = append(f.calls, "create-logset")
-	return tencent.CLSLogset{ID: "logset-1"}, "", nil
+	return tencentcls.Logset{ID: "logset-1"}, "", nil
 }
-func (f *fakeCLSAPI) FindTopic(context.Context, string, string) (tencent.CLSTopic, bool, error) {
-	return tencent.CLSTopic{ID: "topic-1", LogsetID: "logset-1", IndexEnabled: true}, f.topicFound, nil
+func (f *fakeCLSAPI) FindTopic(context.Context, string, string) (tencentcls.Topic, bool, error) {
+	return tencentcls.Topic{ID: "topic-1", LogsetID: "logset-1", IndexEnabled: true}, f.topicFound, nil
 }
-func (f *fakeCLSAPI) CreateTopic(context.Context, tencent.CLSCreateTopicOptions) (tencent.CLSTopic, string, error) {
+func (f *fakeCLSAPI) CreateTopic(context.Context, tencentcls.CreateTopicOptions) (tencentcls.Topic, string, error) {
 	f.calls = append(f.calls, "create-topic")
-	return tencent.CLSTopic{ID: "topic-1", LogsetID: "logset-1", IndexEnabled: true}, "", nil
+	return tencentcls.Topic{ID: "topic-1", LogsetID: "logset-1", IndexEnabled: true}, "", nil
 }
 func (f *fakeCLSAPI) CreateIndex(context.Context, string) (string, error) { return "", nil }
-func (f *fakeCLSAPI) EnsureIndexFields(_ context.Context, _ string, fields []tencent.CLSIndexField) (bool, string, error) {
+func (f *fakeCLSAPI) EnsureIndexFields(_ context.Context, _ string, fields []tencentenv.CLSIndexField) (bool, string, error) {
 	f.calls = append(f.calls, "index-fields")
 	f.fields = fields
 	return true, "", nil
 }
 
 func newTestCLSProvisioner(api *fakeCLSAPI, builds *int) *CLSProvisioner {
-	return NewCLSProvisioner(DefaultCLSConfig(), func(Credential, string, string) (tencent.CLSAPI, error) {
+	return NewCLSProvisioner(DefaultCLSConfig(), func(Credential, string, string) (tencentcls.API, error) {
 		*builds++
 		return api, nil
 	})
@@ -67,7 +68,7 @@ func TestCLSApplyProvisionsOnceAndFillsTheFunctionEnvironment(t *testing.T) {
 	require.Equal(t, "logset-1", env["MOOX_CLS_LOGSET_ID"])
 	require.Equal(t, "ap-guangzhou.cls.tencentcs.com", env["MOOX_CLS_ENDPOINT"])
 	require.Equal(t, "3000", env["MOOX_CLS_TIMEOUT_MS"])
-	require.Equal(t, tencent.MarketFetchLogIndexFields, api.fields)
+	require.Equal(t, tencentenv.MarketFetchLogIndexFields, api.fields)
 	require.Contains(t, api.calls, "open")
 	require.Contains(t, api.calls, "create-logset")
 
@@ -124,7 +125,7 @@ func TestCLSApplyUsesTheDedicatedWriterCredentialWhenConfigured(t *testing.T) {
 	cfg.WriterSecretID, cfg.WriterSecretKeyFile = "writer-id", keyFile
 	require.NoError(t, cfg.Validate())
 	api, builds := &fakeCLSAPI{}, 0
-	p := NewCLSProvisioner(cfg, func(credential Credential, _, _ string) (tencent.CLSAPI, error) {
+	p := NewCLSProvisioner(cfg, func(credential Credential, _, _ string) (tencentcls.API, error) {
 		builds++
 		require.Equal(t, "management-id", credential.SecretID, "开通仍用管理凭证")
 		return api, nil
@@ -171,7 +172,7 @@ func TestCLSApplyWaitersHonourCancellationAndAccountsDoNotBlockEachOther(t *test
 	release := make(chan struct{})
 	started := make(chan string, 4)
 	api := &fakeCLSAPI{}
-	p := NewCLSProvisioner(DefaultCLSConfig(), func(credential Credential, _, _ string) (tencent.CLSAPI, error) {
+	p := NewCLSProvisioner(DefaultCLSConfig(), func(credential Credential, _, _ string) (tencentcls.API, error) {
 		started <- credential.SecretID
 		if credential.SecretID == "slow" {
 			<-release

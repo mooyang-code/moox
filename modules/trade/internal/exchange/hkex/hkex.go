@@ -12,7 +12,7 @@ import (
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange/stockfeed"
-	"github.com/mooyang-code/moox/packages/cnstock"
+	"github.com/mooyang-code/moox/packages/stockquote"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -36,8 +36,8 @@ type ConstituentSource func(context.Context) ([]string, error)
 
 // NewMarket 用腾讯港股实时快照（r_hk 前缀）和恒生指数成分列表构造港股公共行情；client 为空时用各自的默认超时。
 func NewMarket(client *http.Client, seed stockfeed.Seed) *stockfeed.Market {
-	tencent := cnstock.TencentClient{HTTPClient: client}
-	return NewMarketFrom(tencent.SnapshotHK, func(ctx context.Context) ([]string, error) { return cnstock.HSIConstituents(ctx, client, "") }, seed)
+	tencent := stockquote.TencentClient{HTTPClient: client}
+	return NewMarketFrom(tencent.SnapshotHK, func(ctx context.Context) ([]string, error) { return stockquote.HSIConstituents(ctx, client, "") }, seed)
 }
 
 // NewMarketFrom 用给定的快照来源和标的范围来源构造港股公共行情（NewMarket 用腾讯的两个接口；测试换成替身）。
@@ -58,7 +58,7 @@ func NewMarketFrom(quotes stockfeed.QuoteSource, constituents ConstituentSource,
 // 范围：恒生指数成分（与 Collector 默认采集的港股范围同一个腾讯接口），加上库里已有的港股标的——被调出指数的旧成分
 // 可能还有持仓，不能从表里消失。
 //
-// 每手股数：港股逐只不同，取自腾讯实时快照的每手股数字段（见 cnstock.ParseTencentHK；东方财富的行情与 K 线接口、
+// 每手股数：港股逐只不同，取自腾讯实时快照的每手股数字段（见 stockquote.ParseTencentHK；东方财富的行情与 K 线接口、
 // 腾讯的成分列表接口都不带这一项）。快照里取不到每手股数的标的：库里已有就沿用库里的规则，库里也没有就不收录——
 // 不猜每手股数；之后目标里出现它时整份目标被拒（“没有启用的成员支持标的 …”），原因里带 InstrumentScope。
 func listInstruments(ctx context.Context, quotes stockfeed.QuoteSource, constituents ConstituentSource, seed stockfeed.Seed, at time.Time) ([]exchange.Instrument, error) {

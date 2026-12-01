@@ -13,7 +13,7 @@ import (
 
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
 	"github.com/mooyang-code/moox/modules/collector/internal/markets"
-	"github.com/mooyang-code/moox/packages/cnstock"
+	"github.com/mooyang-code/moox/packages/stockquote"
 	"github.com/stretchr/testify/require"
 )
 
@@ -76,7 +76,7 @@ func TestFetchKlinesParsesRecordedDay(t *testing.T) {
 		require.Equal(t, "20261111", r.URL.Query().Get("beg"))
 		require.Equal(t, "20261111", r.URL.Query().Get("end"))
 		require.Equal(t, "1205", r.URL.Query().Get("lmt"))
-		require.Equal(t, cnstock.BrowserUserAgent, r.Header.Get("User-Agent"))
+		require.Equal(t, stockquote.BrowserUserAgent, r.Header.Get("User-Agent"))
 		require.Equal(t, "https://quote.eastmoney.com/", r.Header.Get("Referer"))
 		_, _ = w.Write(body)
 	})

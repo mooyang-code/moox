@@ -8,7 +8,7 @@ import (
 
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
-	"github.com/mooyang-code/moox/packages/cnstock"
+	"github.com/mooyang-code/moox/packages/stockquote"
 	"github.com/stretchr/testify/require"
 )
 
@@ -24,16 +24,16 @@ func cst(value string) time.Time {
 func TestMarketQuoteFromSnapshot(t *testing.T) {
 	now := cst("2026-11-07 10:00:00")
 	calls := 0
-	market := &Market{Label: "A 股", Now: func() time.Time { return now }, Quotes: func(_ context.Context, ids []string) (map[string]cnstock.Quote, error) {
+	market := &Market{Label: "A 股", Now: func() time.Time { return now }, Quotes: func(_ context.Context, ids []string) (map[string]stockquote.Quote, error) {
 		calls++
-		result := map[string]cnstock.Quote{}
+		result := map[string]stockquote.Quote{}
 		for _, id := range ids {
 			switch id {
 			case "600519.XSHG":
-				result[id] = cnstock.Quote{InstrumentID: id, Last: "1453.00", PrevClose: "1452.00", Bid: "1452.00", Ask: "1453.00",
+				result[id] = stockquote.Quote{InstrumentID: id, Last: "1453.00", PrevClose: "1452.00", Bid: "1452.00", Ask: "1453.00",
 					LimitUp: "1597.20", LimitDown: "1306.80", Time: cst("2026-11-06 16:14:58")}
 			case "002129.XSHE":
-				result[id] = cnstock.Quote{InstrumentID: id, Last: "9.38", PrevClose: "9.38", LimitUp: "10.32", LimitDown: "8.44",
+				result[id] = stockquote.Quote{InstrumentID: id, Last: "9.38", PrevClose: "9.38", LimitUp: "10.32", LimitDown: "8.44",
 					Time: cst("2026-11-06 16:14:54"), Halted: true}
 			}
 		}
@@ -66,15 +66,15 @@ func TestMarketQuoteFromSnapshot(t *testing.T) {
 func TestMarketQuoteUnavailableIsCachedBriefly(t *testing.T) {
 	now := cst("2026-11-06 10:00:00")
 	calls := 0
-	market := &Market{Label: "A 股", Now: func() time.Time { return now }, Quotes: func(context.Context, []string) (map[string]cnstock.Quote, error) {
+	market := &Market{Label: "A 股", Now: func() time.Time { return now }, Quotes: func(context.Context, []string) (map[string]stockquote.Quote, error) {
 		calls++
-		return nil, cnstock.ErrTimeout
+		return nil, stockquote.ErrTimeout
 	}}
 	keys := []exchange.SymbolKey{exchange.NewSymbolKey(exchange.MarketTypeEquity, "600519.XSHG"), exchange.NewSymbolKey(exchange.MarketTypeEquity, "000001.XSHE")}
-	require.ErrorIs(t, market.PrefetchQuotes(context.Background(), keys), cnstock.ErrTimeout)
+	require.ErrorIs(t, market.PrefetchQuotes(context.Background(), keys), stockquote.ErrTimeout)
 	for _, key := range keys {
 		_, err := market.GetQuote(context.Background(), key)
-		require.ErrorIs(t, err, cnstock.ErrTimeout)
+		require.ErrorIs(t, err, stockquote.ErrTimeout)
 		require.ErrorContains(t, err, "A 股行情不可用")
 	}
 	require.Equal(t, 1, calls)
@@ -104,19 +104,19 @@ func TestMarketCacheStampsAfterRequestReturns(t *testing.T) {
 	now := cst("2026-11-06 10:00:00")
 	calls := 0
 	fail := true
-	market := &Market{Label: "A 股", Now: func() time.Time { return now }, Quotes: func(_ context.Context, ids []string) (map[string]cnstock.Quote, error) {
+	market := &Market{Label: "A 股", Now: func() time.Time { return now }, Quotes: func(_ context.Context, ids []string) (map[string]stockquote.Quote, error) {
 		calls++
 		now = now.Add(5 * time.Second) // 请求期间时钟前进超过 2 秒
 		if fail {
-			return nil, cnstock.ErrTimeout
+			return nil, stockquote.ErrTimeout
 		}
-		return map[string]cnstock.Quote{ids[0]: {InstrumentID: ids[0], Last: "10", Time: now}}, nil
+		return map[string]stockquote.Quote{ids[0]: {InstrumentID: ids[0], Last: "10", Time: now}}, nil
 	}}
 	key := exchange.NewSymbolKey(exchange.MarketTypeEquity, "600519.XSHG")
 	_, err := market.GetQuote(context.Background(), key)
-	require.ErrorIs(t, err, cnstock.ErrTimeout)
+	require.ErrorIs(t, err, stockquote.ErrTimeout)
 	_, err = market.GetQuote(context.Background(), key)
-	require.ErrorIs(t, err, cnstock.ErrTimeout)
+	require.ErrorIs(t, err, stockquote.ErrTimeout)
 	require.Equal(t, 1, calls, "失败缓存仍然生效")
 
 	now = now.Add(3 * time.Second)
@@ -131,19 +131,19 @@ func TestMarketCacheStampsAfterRequestReturns(t *testing.T) {
 // 格式错误不是网络故障：不记失败缓存，下次照常重试；缺了的那只按“取不到报价”处理。
 func TestMarketProtocolErrorIsNotCached(t *testing.T) {
 	calls := 0
-	market := &Market{Label: "A 股", Quotes: func(context.Context, []string) (map[string]cnstock.Quote, error) {
+	market := &Market{Label: "A 股", Quotes: func(context.Context, []string) (map[string]stockquote.Quote, error) {
 		calls++
-		return nil, cnstock.ErrProtocol
+		return nil, stockquote.ErrProtocol
 	}}
 	key := exchange.NewSymbolKey(exchange.MarketTypeEquity, "600519.XSHG")
 	for range 2 {
 		_, err := market.GetQuote(context.Background(), key)
-		require.ErrorIs(t, err, cnstock.ErrProtocol)
+		require.ErrorIs(t, err, stockquote.ErrProtocol)
 	}
 	require.Equal(t, 2, calls)
 
-	missing := &Market{Label: "A 股", Quotes: func(context.Context, []string) (map[string]cnstock.Quote, error) {
-		return map[string]cnstock.Quote{}, nil
+	missing := &Market{Label: "A 股", Quotes: func(context.Context, []string) (map[string]stockquote.Quote, error) {
+		return map[string]stockquote.Quote{}, nil
 	}}
 	_, err := missing.GetQuote(context.Background(), key)
 	require.ErrorContains(t, err, "没有标的")
@@ -153,9 +153,9 @@ func TestMarketProtocolErrorIsNotCached(t *testing.T) {
 func TestMarketQuoteCachedOnlyNeverFetches(t *testing.T) {
 	now := cst("2026-11-07 10:00:00")
 	calls := 0
-	market := &Market{Label: "A 股", Now: func() time.Time { return now }, Quotes: func(_ context.Context, ids []string) (map[string]cnstock.Quote, error) {
+	market := &Market{Label: "A 股", Now: func() time.Time { return now }, Quotes: func(_ context.Context, ids []string) (map[string]stockquote.Quote, error) {
 		calls++
-		return map[string]cnstock.Quote{ids[0]: {InstrumentID: ids[0], Last: "10.00", PrevClose: "10.00", Time: now}}, nil
+		return map[string]stockquote.Quote{ids[0]: {InstrumentID: ids[0], Last: "10.00", PrevClose: "10.00", Time: now}}, nil
 	}}
 	key := exchange.SymbolKey{Market: exchange.MarketTypeEquity, Symbol: "600519.XSHG"}
 	cached := exchange.WithCachedQuotes(context.Background(), time.Minute)
@@ -180,10 +180,10 @@ func TestMarketQuoteCachedOnlyNeverFetches(t *testing.T) {
 // 没开的场所（A 股）没有卖一就是涨停，保持为空。
 func TestMarketFillsEmptyBookWithLast(t *testing.T) {
 	now := cst("2026-11-17 10:00:00")
-	quotes := func(_ context.Context, ids []string) (map[string]cnstock.Quote, error) {
-		result := map[string]cnstock.Quote{}
+	quotes := func(_ context.Context, ids []string) (map[string]stockquote.Quote, error) {
+		result := map[string]stockquote.Quote{}
 		for _, id := range ids {
-			result[id] = cnstock.Quote{InstrumentID: id, Last: "376.000", PrevClose: "390.400", Time: now, Halted: id == "00204.XHKG", LotSize: 100}
+			result[id] = stockquote.Quote{InstrumentID: id, Last: "376.000", PrevClose: "390.400", Time: now, Halted: id == "00204.XHKG", LotSize: 100}
 		}
 		return result, nil
 	}
