@@ -196,6 +196,60 @@ func TestBackfillTriggerSplitsOverMaxBucketsAndIsIdempotentOnRedelivery(t *testi
 	require.Len(t, allJobs, 4, "两次相邻小事件（2+2 桶 <= 10080）应合并为 1 个作业")
 }
 
+// 队列中已有与大事件尾片相邻的小作业时，拆分出的尾片不得合并进该小作业（必须独立落库 eventID#idx），
+// 待小作业运行/完成后重投同一大事件依然严格幂等、不重复建作业。
+func TestBackfillTriggerSplitTailStaysIdempotentWithAdjacentQueuedSmallJob(t *testing.T) {
+	ctx := context.Background()
+	mgr := openState(t)
+	seedTask(t, mgr, newFakeStorage(), []string{"BTC"}, utc("2026-01-01T00:00:00Z"), utc("2026-01-01T01:00:00Z"))
+	confirmed := utc("2026-10-21T11:00:00Z")
+	trigger := &BackfillTrigger{
+		Index:       &TaskIndex{Tasks: mgr.Tasks(), Source: fakeSource{subjects: []string{"BTC"}}},
+		State:       mgr.Resample(),
+		SettleAfter: time.Minute,
+		Now:         func() time.Time { return utc("2026-10-21T12:00:00Z") },
+	}
+	start := utc("2026-01-01T00:00:00Z")
+	end := start.Add(25000 * 15 * time.Minute)
+
+	// 先往队列里放一条与大事件尾片相邻的 2 桶小作业 kbf-tail（[end, end+30m)）。
+	require.NoError(t, trigger.OnBackfilled(ctx, "crypto", "kbf-tail", &eventpb.CollectorKlineBackfilled{
+		DatasetId: "dataset_src", Frequency: "5m", SubjectIds: []string{"BTC"},
+		Start: end.Unix(), End: end.Add(30 * time.Minute).Unix(), Origin: "auto", ConfirmedAt: confirmed.UnixMilli(),
+	}))
+
+	// 投递 25000 桶大事件：拆出的 3 个分片均带 NoMerge=true，尾片 kbf-big#2（4840 桶）不会并入 kbf-tail。
+	bigPayload := &eventpb.CollectorKlineBackfilled{
+		DatasetId: "dataset_src", Frequency: "5m", SubjectIds: []string{"BTC"},
+		Start: start.Unix(), End: end.Unix(), Origin: "manual", ConfirmedAt: confirmed.UnixMilli(),
+	}
+	require.NoError(t, trigger.OnBackfilled(ctx, "crypto", "kbf-big", bigPayload))
+
+	jobs, err := mgr.Resample().ListJobs(ctx, "crypto", "task", "", 20)
+	require.NoError(t, err)
+	require.Len(t, jobs, 4, "kbf-tail + kbf-big#0/#1/#2 应为 4 条独立作业")
+	byReq := map[string]store.ResampleJob{}
+	for _, job := range jobs {
+		byReq[job.RequestID] = job
+	}
+	require.Contains(t, byReq, "kbf-tail")
+	require.Equal(t, 2, byReq["kbf-tail"].TotalBuckets)
+	require.Contains(t, byReq, "kbf-big#0")
+	require.Contains(t, byReq, "kbf-big#1")
+	require.Contains(t, byReq, "kbf-big#2")
+	require.Equal(t, 25000-2*MaxJobBuckets, byReq["kbf-big#2"].TotalBuckets)
+
+	// 将 kbf-tail 推进至 running / succeeded 后再次重投 kbf-big，不得重复建作业。
+	require.NoError(t, mgr.Resample().SetJobStatus(ctx, byReq["kbf-tail"].JobID, store.ResampleJobRunning, ""))
+	require.NoError(t, trigger.OnBackfilled(ctx, "crypto", "kbf-big", bigPayload))
+	require.NoError(t, mgr.Resample().SetJobStatus(ctx, byReq["kbf-tail"].JobID, store.ResampleJobSucceeded, ""))
+	require.NoError(t, trigger.OnBackfilled(ctx, "crypto", "kbf-big", bigPayload))
+
+	after, err := mgr.Resample().ListJobs(ctx, "crypto", "task", "", 20)
+	require.NoError(t, err)
+	require.Len(t, after, 4, "kbf-tail 运行/完成后重投同一大事件依然严格幂等")
+}
+
 // brokenSource 对指定源数据集返回读取失败，其余走 fakeSource。
 type brokenSource struct {
 	fakeSource

@@ -233,7 +233,7 @@ func (t *BackfillTrigger) submitTask(ctx context.Context, task *Task, eventID st
 		chunkStart, chunkEnd := chunk[0].Start, chunk[len(chunk)-1].End
 		if _, _, err := t.State.SubmitJob(ctx, store.ResampleJob{
 			JobID: newID(), SpaceID: task.Spec.SpaceID, TaskID: task.Spec.TaskID, RequestID: fmt.Sprintf("%s#%d", eventID, idx), Origin: store.ResampleOriginSourceBackfill,
-			Subjects: subjects, Start: chunkStart, End: chunkEnd, NotBefore: notBefore.UTC(), TotalBuckets: len(chunk),
+			Subjects: subjects, Start: chunkStart, End: chunkEnd, NotBefore: notBefore.UTC(), TotalBuckets: len(chunk), NoMerge: true,
 		}); err != nil {
 			return err
 		}
