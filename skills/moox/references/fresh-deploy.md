@@ -137,7 +137,7 @@ sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keyc
 
 部署了 Trade 时，`setup start --space-id crypto` 还会：导入合约 5m 因子任务 `ftask_swap_5m`（源是内置合成任务 `dasftksvjhj2jom4vhm0` 的结果 `dataset_dasftksvjhj2jom4vhm0`，导入前等它在 Storage 登记，最多 5 分钟）；建币安永续模拟账户“默认合约模拟账户”（全仓、初始 100000 USDT、费率与 `trade paper create` 默认值相同）和组合“默认合约模拟组合”（新建时资金预留 5%，并恢复自动执行：Trade 新建的组合默认暂停），把账户加进组合；再建策略 `default_dual_ma_swap_5m`（[`examples/strategies/dual_ma_swap_5m.yaml`](../../../examples/strategies/dual_ma_swap_5m.yaml)，双均线选前 20 名、分两批每 24 小时各换一次，挂模拟盘不会高频调仓）和挂这个组合的实例 `default_dual_ma_swap_5m_paper` 并启用。账户与组合按名称复用，组合已存在时不改它的资金设置；实例已存在时只启用、不再动账户和组合。账户名在空间内唯一（关闭的账户也占名），同名账户不是启用中的模拟账户时示例按观察实例建（不挂账户）并在输出里说明。
 
-新建的实例直接确认按目标下单，不停在试运行：只有模拟账户，不碰实盘；组合里有用户自己加的不是模拟账户的成员时不自动确认，输出里给出 `strategy instance confirm` 命令。补历史放行、`ma__10` 攒够 10 根 5m 后开始下单。实例已存在时不再确认（用户可能自己选了试运行）。没部署 Trade 时示例按观察实例建并在输出里说明。A 股、港股的示例同样挂各自的默认模拟组合（见下面两节）；美股 Trade 还没有模拟场所，示例只建观察实例（见“美股空间”一节）。
+新建的实例直接确认按目标下单，不停在试运行：只有模拟账户，不碰实盘；组合里有用户自己加的不是模拟账户的成员时不自动确认，输出里给出 `strategy instance confirm` 命令。补历史放行、`ma__10` 攒够 10 根 5m 后开始下单。实例已存在时不再确认（用户可能自己选了试运行）。没部署 Trade 时示例按观察实例建并在输出里说明。A 股、港股、美股的示例同样挂各自的默认模拟组合（见下面三节）。
 
 ### A 股空间（stockcn）
 
@@ -167,7 +167,12 @@ A 股按交易时段推进：每个交易日 48 期（09:30～11:25、13:00～14
 
 ### 美股空间（stockus）
 
-`setup start --space-id stockus` 在启用采集之后导入因子任务 `ftask_us_5m`（只有 `ma__5`、`ma__10`），创建不挂账户的观察实例 `default_dual_ma_us_5m`（[`examples/strategies/dual_ma_us_5m.yaml`](../../../examples/strategies/dual_ma_us_5m.yaml)，前 20 名分两批、每批每个交易日重选一次，预算 0.98），只计算目标权重、不下单：Trade 还没有美股模拟场所。补完历史后同样提交一次因子补算。
+`setup start --space-id stockus` 在启用采集之后：
+
+1. 导入因子任务 `ftask_us_5m`（只有 `ma__5`、`ma__10`）；补完历史后同样提交一次因子补算。
+2. 部署了 Trade 时建美股模拟账户“默认美股模拟账户”（USD 10 万，佣金 0.01%、最低 1 美元，卖出另收 SEC 费）和组合“默认美股模拟组合”（资金预留 2%），创建挂这个组合的实例 `default_dual_ma_us_5m`（[`examples/strategies/dual_ma_us_5m.yaml`](../../../examples/strategies/dual_ma_us_5m.yaml)）并直接确认下单；没部署 Trade 时按观察实例建。
+   这个策略前 20 名分两批、每批每个交易日重选一次，每只约 2.45%（约 2450 美元），买不起一股的高价股不买，预算 0.98。
+   实例已存在时 `setup start` 只启用、不改挂账户：以前按观察实例建过的（Trade 有美股场所之前），要先删掉实例再运行，或手工建账户、组合后改实例挂上。
 
 美股按交易时段推进：完整交易日 78 期（纽约时间 09:30～15:55，北京时间夏令时 21:30 起、冬令时 22:30 起），半日市 42 期。
 

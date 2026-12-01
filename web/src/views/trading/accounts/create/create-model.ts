@@ -45,10 +45,11 @@ export interface CreateForm {
 
 export const ASHARE: Exchange = "ashare";
 export const HKEX: Exchange = "hkex";
+export const USSTOCK: Exchange = "usstock";
 export const STOCK: MarketType = "equity";
 
 /**
- * 股票场所（A 股 ashare、港股 hkex）：只开股票、按本币结算、只有模拟盘；模拟盘只有一个佣金比例，
+ * 股票场所（A 股 ashare、港股 hkex、美股 usstock）：只开股票、按本币结算、只有模拟盘；模拟盘只有一个佣金比例，
  * 最低佣金、印花税等其余费用由后端按常量计算。新增股票场所在这里加一项。
  */
 export interface StockExchange {
@@ -90,6 +91,18 @@ export const stockExchanges: readonly StockExchange[] = [
     feeHint:
       "佣金按成交额的比例收取，每笔最低 3 港元；买卖都另收 0.1% 印花税（向上取整到元）、0.00565% 交易费、0.0027% 和 0.00015% 两项交易征费、0.0042% 股份交收费。按 2026 年公开费率，模拟盘口径。",
     liveError: "港股只支持模拟盘，没有实盘下单通道"
+  },
+  {
+    exchange: USSTOCK,
+    label: "美股",
+    settlement: "USD",
+    currencyName: "美元",
+    defaultBalance: "100000",
+    defaultCommission: "0.0001",
+    marketsExtra: "美股只开股票，按美元结算（不换算汇率），最少 1 股、当日买入可卖，没有涨跌停；只做常规时段，不含盘前盘后",
+    feeHint:
+      "佣金按成交额的比例收取，每笔最低 1 美元；卖出另收 SEC 费（成交额的百万分之 20.6，向上取整到分），不收 FINRA 交易活动费。模拟盘口径。",
+    liveError: "美股只支持模拟盘，没有实盘下单通道"
   }
 ];
 
@@ -110,7 +123,7 @@ export function defaultFees(markets: readonly MarketType[], exchange: Exchange =
 
 /**
  * 切换场所后重设和场所绑定的参数：股票场所市场固定为股票、按本币结算，用场所的默认初始资金和佣金
- * （A 股 5000 万元、0.025%；港股 1000 万港元、0.03%）；换回加密货币时恢复默认的永续、USDT 和费率。
+ * （A 股 5000 万元、0.025%；港股 1000 万港元、0.03%；美股 10 万美元、0.01%）；换回加密货币时恢复默认的永续、USDT 和费率。
  */
 export function applyExchangeDefaults(form: CreateForm): void {
   const defaults = createDefaultForm(form.kind);
@@ -204,7 +217,7 @@ export function validateStep(form: CreateForm, step: number): string {
         return `${stock.label}按${stock.currencyName}（${stock.settlement}）结算`;
       }
     } else if (form.markets.includes(STOCK)) {
-      return "股票市场只能在 A 股、港股场所开通";
+      return `股票市场只能在${stockExchanges.map(stock => stock.label).join("、")}场所开通`;
     }
     if (!form.markets.length) return "至少开通一个市场";
     if (form.kind === "testnet" && form.exchange === "binance" && form.markets.length > 1)

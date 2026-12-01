@@ -29,6 +29,7 @@ import (
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange/ashare"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange/hkex"
+	"github.com/mooyang-code/moox/modules/trade/internal/exchange/usstock"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange/httpclient"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange/stockfeed"
 	"github.com/mooyang-code/moox/modules/trade/internal/execution"
@@ -94,7 +95,7 @@ func initialize(
 	}()
 	secrets := secretclient.New(gateway)
 	registry := execution.NewRegistry()
-	// 股票场所（A 股、港股）的公共行情整个进程各一份：快照缓存、标的列表都共用；列表加载完之前用库里已有的标的。
+	// 股票场所（A 股、港股、美股）的公共行情整个进程各一份：快照缓存、标的列表都共用；列表加载完之前用库里已有的标的。
 	stockSeed := func(name exchange.Exchange) stockfeed.Seed {
 		return func(seedCtx context.Context) ([]exchange.Instrument, error) {
 			records, listErr := tradeStore.ListInstruments(seedCtx, string(name), string(exchange.MarketTypeEquity))
@@ -108,9 +109,16 @@ func initialize(
 			return instruments, nil
 		}
 	}
-	ashareMarket := ashare.NewMarket(nil, stockSeed(exchange.ExchangeAShare))
-	hkexMarket := hkex.NewMarket(nil, stockSeed(exchange.ExchangeHKEX))
-	if err := wiring.RegisterBuiltins(registry, ashareMarket, hkexMarket); err != nil {
+	usMarket, err := usstock.NewMarket(nil, stockSeed(exchange.ExchangeUSStock))
+	if err != nil {
+		return nil, fmt.Errorf("美股行情：%w", err)
+	}
+	stockMarkets := wiring.StockMarkets{
+		AShare:  ashare.NewMarket(nil, stockSeed(exchange.ExchangeAShare)),
+		HKEX:    hkex.NewMarket(nil, stockSeed(exchange.ExchangeHKEX)),
+		USStock: usMarket,
+	}
+	if err := wiring.RegisterBuiltins(registry, stockMarkets); err != nil {
 		return nil, err
 	}
 	moduleMetrics, reporter := registerMetricsReporter(serverInstance)
@@ -432,7 +440,7 @@ func initialize(
 		}()
 	}
 	runWorker(manager.Run)
-	for _, market := range []*stockfeed.Market{ashareMarket, hkexMarket} {
+	for _, market := range stockMarkets.All() {
 		runWorker(func(workerCtx context.Context) error {
 			market.RunListRefresh(workerCtx)
 			return workerCtx.Err()

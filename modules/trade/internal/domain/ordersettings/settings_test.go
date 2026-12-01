@@ -125,11 +125,11 @@ func TestStockUsesSpotItems(t *testing.T) {
 	require.Equal(t, "9000", limit.String())
 }
 
-// 现货那一组的每小时上限键：-SPOT 结尾、股票代码（XSHG、XSHE、XBSE）和 * 都接受；合约那一组和乱写的键仍被拒。
+// 现货那一组的每小时上限键：-SPOT 结尾、股票代码（XSHG、XSHE、XBSE，美股代码可以带点）和 * 都接受；合约那一组和乱写的键仍被拒。
 func TestHourlyCapSpotKeysAcceptStockCodes(t *testing.T) {
-	settings, err := Parse(`{"hourly_cap_spot":{"600519.xshg":"100","000001.XSHE":"200","430047.XBSE":"300","BTC-USDT-SPOT":"400","*":"50"}}`)
+	settings, err := Parse(`{"hourly_cap_spot":{"600519.xshg":"100","000001.XSHE":"200","430047.XBSE":"300","BRK.B.XNYS":"10","BTC-USDT-SPOT":"400","*":"50"}}`)
 	require.NoError(t, err)
-	for key, want := range map[string]string{"600519.XSHG": "100", "000001.XSHE": "200", "430047.XBSE": "300", "BTC-USDT-SPOT": "400", "ETH-USDT-SPOT": "50"} {
+	for key, want := range map[string]string{"600519.XSHG": "100", "000001.XSHE": "200", "430047.XBSE": "300", "BRK.B.XNYS": "10", "BTC-USDT-SPOT": "400", "ETH-USDT-SPOT": "50"} {
 		limit, ok := settings.HourlyCap("equity", key)
 		require.True(t, ok, key)
 		require.Equal(t, want, limit.String(), key)

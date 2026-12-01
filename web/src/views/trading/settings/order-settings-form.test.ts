@@ -58,6 +58,8 @@ describe("order settings form", () => {
     const stock = (patch: Partial<typeof base>) => validateOrderSettingsModel({ ...base, ...patch }, true);
     expect(stock({ hourly_cap_spot: [{ key: "600519.xshg", value: "100000" }] })).toBe("");
     expect(stock({ hourly_cap_spot: [{ key: "*", value: "1" }] })).toBe("");
+    expect(stock({ hourly_cap_spot: [{ key: "BRK.B.XNYS", value: "1000" }] })).toBe("");
+    expect(stock({ hourly_cap_spot: [{ key: "600519.XSHG.X", value: "1" }] })).toBe("每小时上限的标的写 * 或形如 600519.XSHG");
     expect(stock({ hourly_cap_spot: [{ key: "BTC-USDT-SPOT", value: "1" }] })).toBe("每小时上限的标的写 * 或形如 600519.XSHG");
     expect(stock({ hourly_cap_swap: [{ key: "abc", value: "1" }] })).toBe("");
     // 加密组合仍按后缀校验

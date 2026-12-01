@@ -574,13 +574,14 @@ func TestSetupStartPaperExampleConfirmsOnlyAllPaperPortfolio(t *testing.T) {
 	require.Contains(t, strings.Join(summary.Notes, "\n"), "自动确认下单失败")
 }
 
-// 股票空间的示例挂各自币种的模拟账户与组合：A 股 CNY、港股 HKD，佣金取 taker 费率，股票不传保证金模式。
+// 股票空间的示例挂各自币种的模拟账户与组合：A 股 CNY、港股 HKD、美股 USD，佣金取 taker 费率，股票不传保证金模式。
 func TestSetupStartStockPaperExamplesUseTheirOwnMarket(t *testing.T) {
-	cn, hk := spacePaperExamples["stockcn"], spacePaperExamples["stockhk"]
+	cn, hk, us := spacePaperExamples["stockcn"], spacePaperExamples["stockhk"], spacePaperExamples["stockus"]
 	require.Equal(t, []string{"ashare", "equity", "CNY", "10000000", "0.00025"}, []string{cn.Exchange, cn.Market, cn.SettlementAsset, cn.InitialBalance, cn.TakerFeeRate})
 	require.Equal(t, []string{"hkex", "equity", "HKD", "10000000", "0.0003"}, []string{hk.Exchange, hk.Market, hk.SettlementAsset, hk.InitialBalance, hk.TakerFeeRate})
-	_, us := spacePaperExamples["stockus"]
-	require.False(t, us, "Trade 没有美股场所")
+	require.Equal(t, []string{"usstock", "equity", "USD", "100000", "0.0001", "default_dual_ma_us_5m"}, []string{us.Exchange, us.Market, us.SettlementAsset, us.InitialBalance, us.TakerFeeRate, us.InstanceID})
+	_, observed := spaceExamples["stockus"]
+	require.False(t, observed, "美股不再只建观察示例")
 
 	client := &fakeStartClient{}
 	portfolio, err := setupStartPaperPortfolio(context.Background(), client, "stockcn", cn, time.Millisecond)

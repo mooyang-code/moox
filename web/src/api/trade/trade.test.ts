@@ -208,6 +208,7 @@ describe("交易所中文名", () => {
     expect(trade.exchangeLabel("okx")).toBe("OKX");
     expect(trade.exchangeLabel("ashare")).toBe("A 股");
     expect(trade.exchangeLabel("hkex")).toBe("港股");
+    expect(trade.exchangeLabel("usstock")).toBe("美股");
     expect(trade.exchangeLabel("BINANCE")).toBe("-");
     expect(trade.exchangeLabel("1")).toBe("-");
     expect(trade.exchangeLabel(undefined)).toBe("-");

@@ -506,10 +506,10 @@ const (
 	marketEquity = "equity"
 )
 
-// validExchange 只收 binance、okx、ashare、hkex 四个小写值。
+// validExchange 只收 binance、okx、ashare、hkex、usstock 五个小写值。
 func validExchange(value string) bool {
 	switch value {
-	case "binance", "okx", "ashare", "hkex":
+	case "binance", "okx", "ashare", "hkex", "usstock":
 		return true
 	default:
 		return false

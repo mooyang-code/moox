@@ -26,7 +26,7 @@ type ExchangeDescriptor struct {
 	Exchange     exchange.Exchange
 	OrderTypes   []exchange.OrderType
 	FillPolicies []exchange.FillPolicy
-	// Markets 是场所支持开通的市场，建账户时校验；BINANCE、OKX 是现货和永续，ASHARE、HKEX 只有股票。
+	// Markets 是场所支持开通的市场，建账户时校验；BINANCE、OKX 是现货和永续，ASHARE、HKEX、USSTOCK 只有股票。
 	Markets []exchange.MarketType
 	// SettlementAssets 是场所允许的结算资产；为空表示不限制（由市场规则自己校验）。
 	SettlementAssets []string

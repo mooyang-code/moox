@@ -284,7 +284,13 @@ export function listOperatorActions(req: ListOperatorActionsReq) {
 }
 
 /** 交易所的中文名，按接口里的小写取值取。 */
-export const exchangeLabels: Record<string, string> = { binance: "币安", okx: "OKX", ashare: "A 股", hkex: "港股" };
+export const exchangeLabels: Record<string, string> = {
+  binance: "币安",
+  okx: "OKX",
+  ashare: "A 股",
+  hkex: "港股",
+  usstock: "美股"
+};
 
 /** 交易所的中文名；未知值得到“-”。 */
 export function exchangeLabel(exchange: string | undefined): string {
