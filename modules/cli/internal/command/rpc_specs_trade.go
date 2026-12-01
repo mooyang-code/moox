@@ -16,7 +16,7 @@ func init() {
 
 	registerRPCSpecs(
 		rpcSpec{Path: []string{"trade", "account", "list"}, Short: "列出交易账户", Service: tradeConsole, Method: "ListTradingAccounts", Page: rpcPageSize,
-			Flags: []rpcFlag{strFlag("exchange", "exchange", "按交易所过滤（binance、okx、ashare 或 hkex）"), strFlag("market-type", "market_type", "按已开通的市场过滤（spot、swap 或 equity）"), strFlag("execution-mode", "execution_mode", "按执行模式过滤"), strFlag("status", "status", "按状态过滤")}},
+			Flags: []rpcFlag{strFlag("exchange", "exchange", "按交易所过滤（binance、okx、ashare、hkex 或 usstock）"), strFlag("market-type", "market_type", "按已开通的市场过滤（spot、swap 或 equity）"), strFlag("execution-mode", "execution_mode", "按执行模式过滤"), strFlag("status", "status", "按状态过滤")}},
 		rpcSpec{Path: []string{"trade", "account", "show"}, Short: "查看交易账户", Service: tradeConsole, Method: "GetTradingAccount",
 			Flags: []rpcFlag{reqFlag("account-id", "trading_account_id", "交易账户 ID")}},
 		rpcSpec{Path: []string{"trade", "inspect-credential"}, Short: "检测一把交易所密钥的账户类型和权限（只读，不落库，不下单）", Service: tradeConsole, Method: "InspectExchangeCredential", NoSpace: true,

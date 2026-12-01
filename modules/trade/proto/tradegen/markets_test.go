@@ -108,7 +108,7 @@ func TestCreatePaperAccountSlippageAndOptionalFeesValidation(t *testing.T) {
 
 // 交易所与市场只收小写：大写或旧枚举名都被拒；列表过滤的空串表示不过滤。
 func TestExchangeAndMarketAreLowercaseWhitelists(t *testing.T) {
-	for _, value := range []string{"binance", "okx", "ashare", "hkex"} {
+	for _, value := range []string{"binance", "okx", "ashare", "hkex", "usstock"} {
 		if !validExchange(value) {
 			t.Errorf("交易所 %q 应被接受", value)
 		}

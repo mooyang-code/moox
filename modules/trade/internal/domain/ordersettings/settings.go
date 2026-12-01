@@ -311,8 +311,8 @@ func nonNegative(raw, fallback, name string) (shared.Decimal, error) {
 	return value, nil
 }
 
-// stockCode 是股票内部标的 ID 的格式：代码加交易所后缀，如 600519.XSHG、000001.XSHE、430047.XBSE。
-var stockCode = regexp.MustCompile(`^[0-9A-Z]+\.[A-Z]+$`)
+// stockCode 是股票内部标的 ID 的格式：代码加四个字母的交易所 MIC，如 600519.XSHG、00700.XHKG、AAPL.XNAS；美股代码可以带点（BRK.B.XNYS）。
+var stockCode = regexp.MustCompile(`^[0-9A-Z][0-9A-Z.]*\.[A-Z]{4}$`)
 
 // hourlyCaps 校验每小时上限：键必须是 "*" 或以 -suffix（标的 ID 后缀 SPOT、SWAP）结尾的内部标的 ID（大小写不限，统一转大写后不能重复），值大于 0。
 // allowStock 为真时（现货那一组，股票也用它）还接受股票代码格式的键。

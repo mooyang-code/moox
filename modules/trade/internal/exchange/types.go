@@ -96,6 +96,8 @@ const (
 	ExchangeAShare Exchange = "ashare"
 	// ExchangeHKEX 是港股（香港交易所主板与创业板），同样按市场命名：只有模拟盘，走 Trade 内的撮合，没有实盘通道。
 	ExchangeHKEX Exchange = "hkex"
+	// ExchangeUSStock 是美股（纽交所、纳斯达克等），按市场命名、不按某一家交易所：只有模拟盘，走 Trade 内的撮合，没有实盘通道。
+	ExchangeUSStock Exchange = "usstock"
 )
 
 // Valid 只检查非空。是否支持由 execution.Registry 判断，新增场所不用改这里。

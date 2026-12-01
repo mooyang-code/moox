@@ -88,8 +88,8 @@ function isDecimal(value: string): boolean {
   return decimalPattern.test(value.trim());
 }
 
-// 股票代码形如 600519.XSHG
-const stockCodePattern = /^[0-9A-Z]+\.[A-Z]+$/;
+// 股票代码形如 600519.XSHG、AAPL.XNAS；美股代码可以带点（BRK.B.XNYS），交易所 MIC 是四个字母
+const stockCodePattern = /^[0-9A-Z][0-9A-Z.]*\.[A-Z]{4}$/;
 
 /**
  * label 为空（A 股组合只有一组上限）时提示里不带市场名。标的写法：suffix 是加密货币标的 ID 的后缀（SPOT、SWAP 原文），

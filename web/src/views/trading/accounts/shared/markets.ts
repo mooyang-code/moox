@@ -19,9 +19,12 @@ export function marketsText(markets: readonly string[] | undefined): string {
   return markets?.length ? markets.map(marketLabel).join("、") : "-";
 }
 
-/** 股票组合（A 股、港股）：按结算币判断（人民币结算只有 A 股，港元结算只有港股），不看成员开通的市场——成员全停用时市场并集是空的。 */
+/**
+ * 股票组合（A 股、港股、美股）：按结算币判断（人民币结算只有 A 股，港元只有港股，美元只有美股——加密货币按 USDT、USDC 结算），
+ * 不看成员开通的市场——成员全停用时市场并集是空的。
+ */
 export function isStockLogical(logical: { settlement_asset?: string }): boolean {
-  return logical.settlement_asset === "CNY" || logical.settlement_asset === "HKD";
+  return ["CNY", "HKD", "USD"].includes(logical.settlement_asset ?? "");
 }
 
 /** 持仓数的合计说明，按实际开通的市场写：现货合计、股票合计、现货和永续合计；没有市场时为空串。 */

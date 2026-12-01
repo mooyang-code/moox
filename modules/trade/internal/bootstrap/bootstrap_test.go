@@ -14,6 +14,7 @@ import (
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange/ashare"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange/binance"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange/hkex"
+	"github.com/mooyang-code/moox/modules/trade/internal/exchange/usstock"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange/stockfeed"
 	"github.com/mooyang-code/moox/modules/trade/internal/execution"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
@@ -79,9 +80,17 @@ func TestExchangeCredentialPropagatesSingleSecretReadError(t *testing.T) {
 	}
 }
 
+// builtinMarkets 是三个股票场所的公共行情（不联网，只用来注册）。
+func builtinMarkets(t *testing.T) wiring.StockMarkets {
+	t.Helper()
+	us, err := usstock.NewMarket(nil, nil)
+	require.NoError(t, err)
+	return wiring.StockMarkets{AShare: ashare.NewMarket(nil, nil), HKEX: hkex.NewMarket(nil, nil), USStock: us}
+}
+
 func TestRegisterBuiltinsBindsSupportedExchanges(t *testing.T) {
 	registry := execution.NewRegistry()
-	require.NoError(t, wiring.RegisterBuiltins(registry, ashare.NewMarket(nil, nil), hkex.NewMarket(nil, nil)))
+	require.NoError(t, wiring.RegisterBuiltins(registry, builtinMarkets(t)))
 	for _, name := range []exchange.Exchange{
 		exchange.ExchangeBinance,
 		exchange.ExchangeOKX,
@@ -117,7 +126,7 @@ func TestRegisterBuiltinsBindsSupportedExchanges(t *testing.T) {
 // A 股：模拟盘绑定公共行情适配器；实盘在 QMT 执行端接入前直接报错；建账户时校验场所与市场、结算资产。
 func TestRegisterBuiltinsAShare(t *testing.T) {
 	registry := execution.NewRegistry()
-	require.NoError(t, wiring.RegisterBuiltins(registry, ashare.NewMarket(nil, nil), hkex.NewMarket(nil, nil)))
+	require.NoError(t, wiring.RegisterBuiltins(registry, builtinMarkets(t)))
 	config := exchange.AccountConfig{
 		TradingAccountID: "account-1", Exchange: exchange.ExchangeAShare,
 		Markets:       []exchange.MarketType{exchange.MarketTypeEquity},
@@ -145,7 +154,7 @@ func TestRegisterBuiltinsAShare(t *testing.T) {
 // 港股：只有模拟盘，绑定公共行情适配器；建实盘账户和绑定实盘都直接报错；只开股票、按 HKD 结算；登记了交易时段和标的范围说明。
 func TestRegisterBuiltinsHKEX(t *testing.T) {
 	registry := execution.NewRegistry()
-	require.NoError(t, wiring.RegisterBuiltins(registry, ashare.NewMarket(nil, nil), hkex.NewMarket(nil, nil)))
+	require.NoError(t, wiring.RegisterBuiltins(registry, builtinMarkets(t)))
 	config := exchange.AccountConfig{
 		TradingAccountID: "account-hk", Exchange: exchange.ExchangeHKEX,
 		Markets:       []exchange.MarketType{exchange.MarketTypeEquity},
@@ -175,9 +184,40 @@ func TestRegisterBuiltinsHKEX(t *testing.T) {
 	require.Empty(t, execution.InstrumentScope(registry, "ashare"))
 }
 
+// 美股：只有模拟盘，绑定公共行情适配器；建实盘账户和绑定实盘都直接报错；只开股票、按 USD 结算；登记了交易时段和标的范围说明。
+func TestRegisterBuiltinsUSStock(t *testing.T) {
+	registry := execution.NewRegistry()
+	require.NoError(t, wiring.RegisterBuiltins(registry, builtinMarkets(t)))
+	config := exchange.AccountConfig{
+		TradingAccountID: "account-us", Exchange: exchange.ExchangeUSStock,
+		Markets:       []exchange.MarketType{exchange.MarketTypeEquity},
+		ExecutionMode: exchange.ExecutionModePaper, Environment: exchange.AccountEnvironmentProduction, SettlementAsset: "USD",
+	}
+	marketData, err := registry.BindMarketData(config)
+	require.NoError(t, err)
+	public, isPublic := marketData.(*stockfeed.Adapter)
+	require.True(t, isPublic)
+	require.Equal(t, exchange.ExchangeUSStock, public.Exchange())
+
+	config.ExecutionMode = exchange.ExecutionModeLive
+	_, err = registry.Bind(config, exchange.Credential{})
+	require.ErrorContains(t, err, "美股只支持模拟盘")
+
+	stock := []exchange.MarketType{exchange.MarketTypeEquity}
+	require.NoError(t, execution.ValidateAccount(registry, exchange.ExchangeUSStock, stock, "USD", exchange.ExecutionModePaper))
+	require.ErrorContains(t, execution.ValidateAccount(registry, exchange.ExchangeUSStock, stock, "USDT", exchange.ExecutionModePaper), "结算资产只能是 USD")
+	require.ErrorContains(t, execution.ValidateAccount(registry, exchange.ExchangeUSStock, stock, "USD", exchange.ExecutionModeLive), "美股只支持模拟盘")
+
+	descriptor, ok := registry.Descriptor(exchange.ExchangeUSStock)
+	require.True(t, ok)
+	require.NotNil(t, descriptor.Session)
+	require.Contains(t, descriptor.SessionHours, "09:30-16:00")
+	require.Contains(t, execution.InstrumentScope(registry, "usstock"), "标普 500 成分")
+}
+
 func TestBinanceLiveProductionRequiresInspectedAccountMode(t *testing.T) {
 	registry := execution.NewRegistry()
-	require.NoError(t, wiring.RegisterBuiltins(registry, ashare.NewMarket(nil, nil), hkex.NewMarket(nil, nil)))
+	require.NoError(t, wiring.RegisterBuiltins(registry, builtinMarkets(t)))
 	config := exchange.AccountConfig{
 		TradingAccountID: "account-1", Exchange: exchange.ExchangeBinance,
 		Markets:       []exchange.MarketType{exchange.MarketTypeSpot},
@@ -201,7 +241,7 @@ func TestBinanceLiveProductionRequiresInspectedAccountMode(t *testing.T) {
 // 统一账户整个账户一个适配器；普通账户按市场拆开再合成。
 func TestBindChoosesAdapterByInspectedAccountMode(t *testing.T) {
 	registry := execution.NewRegistry()
-	require.NoError(t, wiring.RegisterBuiltins(registry, ashare.NewMarket(nil, nil), hkex.NewMarket(nil, nil)))
+	require.NoError(t, wiring.RegisterBuiltins(registry, builtinMarkets(t)))
 	both := []exchange.MarketType{exchange.MarketTypeSpot, exchange.MarketTypeSwap}
 	config := exchange.AccountConfig{
 		TradingAccountID: "account-1", Exchange: exchange.ExchangeBinance, Markets: both, MarginMode: exchange.MarginModeCross,

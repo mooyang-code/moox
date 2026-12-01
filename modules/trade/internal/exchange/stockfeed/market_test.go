@@ -90,8 +90,13 @@ func TestAdapterExposesPublicMarketData(t *testing.T) {
 }
 
 func TestUntilNextRefresh(t *testing.T) {
-	require.Equal(t, 30*time.Minute, untilNextRefresh(cst("2026-11-09 08:00:00")))
-	require.Equal(t, 23*time.Hour+30*time.Minute, untilNextRefresh(cst("2026-11-09 09:00:00")))
+	require.Equal(t, 30*time.Minute, untilNextRefresh(cst("2026-11-09 08:00:00"), nil))
+	require.Equal(t, 23*time.Hour+30*time.Minute, untilNextRefresh(cst("2026-11-09 09:00:00"), nil))
+	// 美股按纽约 08:30：北京 2026-11-30 21:00 是纽约 08:00（冬令时），半小时后刷新；跨夏令时结束（11-01）仍是当地 08:30。
+	newYork, err := time.LoadLocation("America/New_York")
+	require.NoError(t, err)
+	require.Equal(t, 30*time.Minute, untilNextRefresh(cst("2026-11-30 21:00:00"), newYork))
+	require.Equal(t, 25*time.Hour, untilNextRefresh(time.Date(2026, 10, 31, 8, 30, 0, 0, newYork), newYork))
 }
 
 // 腾讯超时要等几秒才返回：缓存时间按请求返回之后算，失败缓存和成功结果都不会写进去就过期。

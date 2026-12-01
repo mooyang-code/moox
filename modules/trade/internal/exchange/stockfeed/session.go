@@ -1,11 +1,11 @@
-// Package stockfeed 是股票场所（A 股 ASHARE、港股 HKEX）共用的实现：按交易日历的交易时段、公共行情的快照缓存、
-// 标的列表的后台刷新，以及只提供行情、不下单的适配器。各场所自己的包（ashare、hkex）只给出行情来源、标的规则和时段参数。
+// Package stockfeed 是股票场所（A 股 ASHARE、港股 HKEX、美股 USSTOCK）共用的实现：按交易日历的交易时段、公共行情的快照缓存、
+// 标的列表的后台刷新，以及只提供行情、不下单的适配器。各场所自己的包（ashare、hkex、usstock）只给出行情来源、标的规则和时段参数。
 package stockfeed
 
 import (
 	"errors"
 	"time"
-	// 内嵌时区数据：主机缺少 tzdata 时各市场的时区（上海、香港）仍然可用，交易时段不会因此构造失败。
+	// 内嵌时区数据：主机缺少 tzdata 时各市场的时区（上海、香港、纽约）仍然可用，交易时段不会因此构造失败。
 	_ "time/tzdata"
 
 	"github.com/mooyang-code/moox/modules/trade/internal/execution"
