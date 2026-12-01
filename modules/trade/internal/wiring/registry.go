@@ -11,6 +11,7 @@ import (
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange/hkex"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange/okx"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange/stockfeed"
+	"github.com/mooyang-code/moox/modules/trade/internal/exchange/usstock"
 	"github.com/mooyang-code/moox/modules/trade/internal/execution"
 )
 
@@ -19,6 +20,21 @@ var errASharePending = errors.New("A 股实盘要通过 QMT 执行端下单，QM
 
 // errHKEXPaperOnly 是港股不能建实盘账户的原因：只做了模拟盘，没有接任何券商。
 var errHKEXPaperOnly = errors.New("港股只支持模拟盘，没有实盘下单通道")
+
+// errUSStockPaperOnly 是美股不能建实盘账户的原因：只做了模拟盘，没有接任何券商。
+var errUSStockPaperOnly = errors.New("美股只支持模拟盘，没有实盘下单通道")
+
+// StockMarkets 是各股票场所整个进程共用的公共行情（快照缓存、标的列表各一份）。
+type StockMarkets struct {
+	AShare  *stockfeed.Market
+	HKEX    *stockfeed.Market
+	USStock *stockfeed.Market
+}
+
+// All 按固定顺序返回全部股票场所的行情，后台刷新标的列表时用。
+func (m StockMarkets) All() []*stockfeed.Market {
+	return []*stockfeed.Market{m.AShare, m.HKEX, m.USStock}
+}
 
 // RegisterCryptoExchanges 注册加密货币交易所（币安、OKX）的描述与绑定工厂。
 func RegisterCryptoExchanges(registry *execution.Registry) {
@@ -76,7 +92,7 @@ func RegisterCryptoExchanges(registry *execution.Registry) {
 }
 
 // RegisterBuiltins 是唯一的内置场所注册列表，新增场所时在这里加一行。
-func RegisterBuiltins(registry *execution.Registry, ashareMarket, hkexMarket *stockfeed.Market) error {
+func RegisterBuiltins(registry *execution.Registry, markets StockMarkets) error {
 	RegisterCryptoExchanges(registry)
 	// A 股：模拟盘用腾讯快照做行情、由 Trade 撮合；实盘（仿真 TESTNET、实盘 PRODUCTION）走 QMT 执行端，尚未接入。
 	session, err := ashare.NewSession()
@@ -93,7 +109,7 @@ func RegisterBuiltins(registry *execution.Registry, ashareMarket, hkexMarket *st
 		Session:          session,
 		SessionHours:     "A 股 09:30-11:30、13:00-14:57",
 	}, func(exchange.AccountConfig) (execution.PublicMarketData, error) {
-		return stockfeed.NewAdapter(ashareMarket), nil
+		return stockfeed.NewAdapter(markets.AShare), nil
 	}, nil)
 	// 港股：只有模拟盘，用腾讯实时快照做行情、由 Trade 撮合；没有实盘通道，建实盘账户和绑定都直接报错。
 	hkSession, err := hkex.NewSession()
@@ -111,7 +127,25 @@ func RegisterBuiltins(registry *execution.Registry, ashareMarket, hkexMarket *st
 		SessionHours:     hkex.SessionHours,
 		InstrumentScope:  hkex.InstrumentScope,
 	}, func(exchange.AccountConfig) (execution.PublicMarketData, error) {
-		return stockfeed.NewAdapter(hkexMarket), nil
+		return stockfeed.NewAdapter(markets.HKEX), nil
+	}, nil)
+	// 美股：只有模拟盘，用腾讯实时快照做行情、由 Trade 撮合；没有实盘通道，建实盘账户和绑定都直接报错。
+	usSession, err := usstock.NewSession()
+	if err != nil {
+		return fmt.Errorf("美股交易时段：%w", err)
+	}
+	registry.Register(execution.ExchangeDescriptor{
+		Exchange:         exchange.ExchangeUSStock,
+		OrderTypes:       []exchange.OrderType{exchange.OrderTypeLimit},
+		FillPolicies:     []exchange.FillPolicy{exchange.FillPolicyGTC, exchange.FillPolicyIOC},
+		Markets:          []exchange.MarketType{exchange.MarketTypeEquity},
+		SettlementAssets: []string{usstock.SettlementAsset},
+		LiveUnavailable:  errUSStockPaperOnly.Error(),
+		Session:          usSession,
+		SessionHours:     usstock.SessionHours,
+		InstrumentScope:  usstock.InstrumentScope,
+	}, func(exchange.AccountConfig) (execution.PublicMarketData, error) {
+		return stockfeed.NewAdapter(markets.USStock), nil
 	}, nil)
 	return nil
 }

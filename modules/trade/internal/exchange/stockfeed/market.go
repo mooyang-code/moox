@@ -17,7 +17,7 @@ import (
 const (
 	// quoteReuse 是同一标的快照的复用时间：海外机带宽小，不轮询全市场，2 秒内重复取价用缓存。
 	quoteReuse = 2 * time.Second
-	// listRefreshAt 是每天刷新标的列表的北京时间（A 股、港股开盘前；香港时间与北京时间相同）；listRetry 是刷新失败后的重试间隔。
+	// listRefreshAt 是每天刷新标的列表的当地时刻（开盘前，时区见 Market.RefreshLocation）；listRetry 是刷新失败后的重试间隔。
 	listRefreshAt = 8*time.Hour + 30*time.Minute
 	listRetry     = 5 * time.Minute
 )
@@ -41,6 +41,9 @@ type Market struct {
 	// Exchange 是场所；Label 是写进报错和日志的市场名（“A 股”“港股”）。
 	Exchange exchange.Exchange
 	Label    string
+	// RefreshLocation 是每天 08:30 刷新标的列表按哪个时区算；为空按北京时间（A 股、港股）。美股按纽约时间：
+	// 采集在纽约 08:00 同步标普 500 成分，Trade 要在同一天开盘前跟上，不能等到北京 08:30（纽约前一晚）。
+	RefreshLocation *time.Location
 	// FillEmptyBook 为真时，快照里没有买一或卖一就用现价补上，不当作没有对手价。港股用：腾讯 r_hk 没有真实盘口，
 	// 盘中买一、卖一字段都等于现价（2026-11-18 实测），为空时同样按现价撮合。有涨跌停的市场（A 股）不能开：没有卖一就是涨停。
 	FillEmptyBook bool
@@ -79,7 +82,7 @@ func (m *Market) now() time.Time {
 	return time.Now()
 }
 
-// RunListRefresh 在后台刷新标的列表：启动时取一次，之后每天开盘前（08:30）取一次；失败沿用已有的列表，5 分钟后重试。
+// RunListRefresh 在后台刷新标的列表：启动时取一次，之后每天开盘前（当地 08:30）取一次；失败沿用已有的列表，5 分钟后重试。
 func (m *Market) RunListRefresh(ctx context.Context) {
 	for {
 		wait := listRetry
@@ -89,7 +92,7 @@ func (m *Market) RunListRefresh(ctx context.Context) {
 			}
 			log.WarnContextf(ctx, "%s标的列表刷新失败，沿用已有列表：%v", m.Label, err)
 		} else {
-			wait = untilNextRefresh(m.now())
+			wait = untilNextRefresh(m.now(), m.RefreshLocation)
 		}
 		timer := time.NewTimer(wait)
 		select {
@@ -101,12 +104,19 @@ func (m *Market) RunListRefresh(ctx context.Context) {
 	}
 }
 
-// untilNextRefresh 返回到下一个北京时间 08:30 的时长。
-func untilNextRefresh(now time.Time) time.Duration {
-	local := now.In(time.FixedZone("CST", 8*60*60))
-	next := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, local.Location()).Add(listRefreshAt)
+// untilNextRefresh 返回到下一个当地 08:30 的时长；location 为空按北京时间。按日历日推进，跨夏令时切换也是当地 08:30。
+func untilNextRefresh(now time.Time, location *time.Location) time.Duration {
+	if location == nil {
+		location = time.FixedZone("CST", 8*60*60)
+	}
+	local := now.In(location)
+	at := func(day int) time.Time {
+		// 时分直接写进 time.Date：零点加时长在夏令时切换当天会差一小时。
+		return time.Date(local.Year(), local.Month(), day, int(listRefreshAt/time.Hour), int(listRefreshAt%time.Hour/time.Minute), 0, 0, location)
+	}
+	next := at(local.Day())
 	if !next.After(local) {
-		next = next.Add(24 * time.Hour)
+		next = at(local.Day() + 1)
 	}
 	return next.Sub(local)
 }

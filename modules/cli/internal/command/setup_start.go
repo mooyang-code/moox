@@ -31,8 +31,6 @@ type spaceExample struct {
 // spaceExamples 按空间登记不挂账户的观察示例，没有登记的空间不建观察示例。
 var spaceExamples = map[string]spaceExample{
 	"crypto": {StrategyID: "default_dual_ma_swap_1m", InstanceID: "default_dual_ma_swap_1m", Market: "swap", FactorTask: "ftask_swap_1m", DSL: "examples/strategies/dual_ma_swap_1m.yaml"},
-	// 美股 Trade 还没有模拟场所，只建观察实例。
-	"stockus": {StrategyID: "default_dual_ma_us_5m", InstanceID: "default_dual_ma_us_5m", Market: "equity", FactorTask: "ftask_us_5m", DSL: "examples/strategies/dual_ma_us_5m.yaml"},
 }
 
 // paperExample 是 setup start 给一个空间创建的挂模拟组合的示例：模拟账户、组合、策略与实例。
@@ -44,7 +42,7 @@ type paperExample struct {
 	Exchange        string
 	SettlementAsset string
 	InitialBalance  string
-	// MakerFeeRate、TakerFeeRate 是模拟账户的费率；股票场所的佣金取 taker 费率（A 股最低 5 元、港股最低 3 港元由场所规则加）。
+	// MakerFeeRate、TakerFeeRate 是模拟账户的费率；股票场所的佣金取 taker 费率（A 股最低 5 元、港股最低 3 港元、美股最低 1 美元由场所规则加）。
 	MakerFeeRate string
 	TakerFeeRate string
 	// ReserveRatio 是新建组合时设的资金预留比例；组合已存在时不改用户后来调过的设置。
@@ -53,6 +51,7 @@ type paperExample struct {
 
 // spacePaperExamples 按空间登记挂模拟组合的示例：部署了 Trade 时建模拟账户与组合并直接确认下单（只有模拟账户，不碰实盘）；
 // 没部署 Trade 时按观察实例建。股票资金按整手算：每只 2.45%～2.5% 时，资金太少会有一手都买不起的标的（茅台一手约 15 万）。
+// 美股 10 万美元是用户定的：每只约 2450 美元，买不起一股的高价股（NVR、BKNG、AZO 等）不买。
 var spacePaperExamples = map[string]paperExample{
 	"crypto": {
 		spaceExample: spaceExample{StrategyID: "default_dual_ma_swap_5m", InstanceID: "default_dual_ma_swap_5m_paper", Market: "swap", FactorTask: "ftask_swap_5m", DSL: "examples/strategies/dual_ma_swap_5m.yaml"},
@@ -68,6 +67,11 @@ var spacePaperExamples = map[string]paperExample{
 		spaceExample: spaceExample{StrategyID: "default_dual_ma_hk_5m", InstanceID: "default_dual_ma_hk_5m", Market: "equity", FactorTask: "ftask_hk_5m", DSL: "examples/strategies/dual_ma_hk_5m.yaml"},
 		AccountName:  "默认港股模拟账户", LogicalName: "默认港股模拟组合", Exchange: "hkex", SettlementAsset: "HKD", InitialBalance: "10000000",
 		MakerFeeRate: "0.0003", TakerFeeRate: "0.0003", ReserveRatio: "0.02",
+	},
+	"stockus": {
+		spaceExample: spaceExample{StrategyID: "default_dual_ma_us_5m", InstanceID: "default_dual_ma_us_5m", Market: "equity", FactorTask: "ftask_us_5m", DSL: "examples/strategies/dual_ma_us_5m.yaml"},
+		AccountName:  "默认美股模拟账户", LogicalName: "默认美股模拟组合", Exchange: "usstock", SettlementAsset: "USD", InitialBalance: "100000",
+		MakerFeeRate: "0.0001", TakerFeeRate: "0.0001", ReserveRatio: "0.02",
 	},
 }
 
@@ -180,10 +184,10 @@ func newSetupStartCommand(deps setupDeps) *cobra.Command {
 	var source setupSource
 	cmd := &cobra.Command{
 		Use:   "start",
-		Short: "启动一个空间：启用采集任务，导入默认因子任务，创建默认示例策略；部署了 Trade 时 crypto、A 股、港股的示例挂默认模拟组合并直接按目标下单，美股只建观察示例",
+		Short: "启动一个空间：启用采集任务，导入默认因子任务，创建默认示例策略；部署了 Trade 时 crypto、A 股、港股、美股的示例挂默认模拟组合并直接按目标下单",
 		Long: "crypto 走 collector-stream 和出口代理，其他空间要配 [scf_plan]。任务绑定的标签还没有标的时先立即同步再启用，Collector 正在同步别的标签时排队，最多等 5 分钟。默认因子任务取自 config/setup/factor-tasks.yaml 里这个空间的任务，" +
 			"只建不改：线上已有且内容不同时逐项列出差异、不写入（自己的任务用 moox-cli factor task apply --file 导入）。重复运行不会重复创建。没有因子机时跳过因子和默认策略。" +
-			"部署了 Trade 时，crypto（合约 5m）、A 股、港股的示例挂各自的默认模拟组合（模拟账户，不碰实盘），新建后直接确认按目标下单；没部署 Trade 时按观察实例建。",
+			"部署了 Trade 时，crypto（合约 5m）、A 股、港股、美股的示例挂各自的默认模拟组合（模拟账户，不碰实盘），新建后直接确认按目标下单；没部署 Trade 时按观察实例建。",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if strings.TrimSpace(spaceID) == "" {
