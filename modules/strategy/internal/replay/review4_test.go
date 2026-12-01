@@ -21,7 +21,7 @@ import (
 // submitReplay 按 StartReplay 的做法登记并认领一个回放：记录 DSL 哈希与提交时校验区间所用的活动索引。
 func submitReplay(t *testing.T, repo *store.Store, dslYaml, indexID string, start time.Time, hours int) store.Replay {
 	t.Helper()
-	job := store.Replay{ReplayID: "p1", DSLYaml: dslYaml, DSLHash: dsl.Hash([]byte(dslYaml)), Calendar: "crypto_24x7", SpaceID: "crypto", Tasks: map[string]store.ReplayTask{"spot": {FactorTaskID: "ftask_a", DatasetID: "dataset_factor_a", ViewGeneration: indexID}}, StartTime: start, EndTime: start.Add(time.Duration(hours) * time.Hour), Factors: pinnedFactors(t, dslYaml), CreatedAt: origin}
+	job := store.Replay{ReplayID: "p1", DSLYaml: dslYaml, DSLHash: dsl.Hash([]byte(dslYaml)), Calendar: "crypto_24x7", Bar: "1h", SpaceID: "crypto", Tasks: map[string]store.ReplayTask{"spot": {FactorTaskID: "ftask_a", DatasetID: "dataset_factor_a", ViewGeneration: indexID}}, StartTime: start, EndTime: start.Add(time.Duration(hours) * time.Hour), Factors: pinnedFactors(t, dslYaml), CreatedAt: origin}
 	if err := repo.CreateReplay(context.Background(), job); err != nil {
 		t.Fatal(err)
 	}
@@ -199,21 +199,24 @@ func TestAnnualizedThresholdByCalendar(t *testing.T) {
 	}
 }
 
-// 先写入周期再累计指标：写入失败时，保留的部分指标与已写入的周期一致。第 4 根的记录已存在（主键冲突）让写入失败。
+// 按段事务写入成功后再累计指标：第 2 段写入遇到主键冲突整体回滚，保留的部分指标与已成功落盘的第 1 段（3 根）一致。
 func TestReplayPartialMetricsMatchWrittenBars(t *testing.T) {
 	repo := openStore(t)
 	job := submitReplay(t, repo, replayDSL, "idx", origin.Add(2*time.Hour), 6)
-	if err := repo.AppendReplayBar(context.Background(), store.ReplayBar{ReplayID: "p1", BarEndTime: origin.Add(6 * time.Hour), Status: "ok", TargetsJSON: []byte(`[]`), PositionsJSON: []byte(`{}`), SummaryJSON: []byte(`{}`)}); err != nil {
+	if err := repo.AppendReplayChunk(context.Background(), "p1", []store.ReplayBar{{
+		ReplayID: "p1", BarEndTime: origin.Add(6 * time.Hour), Status: "ok",
+		TargetsJSON: []byte(`[]`), PositionsJSON: []byte(`{}`), SummaryJSON: []byte(`{}`),
+	}}, nil, origin); err != nil {
 		t.Fatal(err)
 	}
-	(&Runner{Store: repo, Client: &fakeClient{marketType: "spot"}, ChunkBars: 10}).Execute(context.Background(), job)
+	(&Runner{Store: repo, Client: &fakeClient{marketType: "spot"}, ChunkBars: 3}).Execute(context.Background(), job)
 	failed, _ := repo.GetReplay(context.Background(), "p1")
 	var metrics Metrics
 	if err := json.Unmarshal(failed.MetricsJSON, &metrics); err != nil {
 		t.Fatal(err)
 	}
 	if failed.Status != store.ReplayFailed || metrics.Bars != 3 {
-		t.Fatalf("部分指标应只含已写入的 3 根：status=%s bars=%d error=%s", failed.Status, metrics.Bars, failed.Error)
+		t.Fatalf("部分指标应只含已写入的第 1 段 3 根：status=%s bars=%d error=%s", failed.Status, metrics.Bars, failed.Error)
 	}
 	if strings.Contains(failed.Error, "UNIQUE") || strings.Contains(failed.Error, "constraint") {
 		t.Fatalf("失败原因不应带数据库驱动的英文原文：%s", failed.Error)

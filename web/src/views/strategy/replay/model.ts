@@ -645,11 +645,17 @@ export function replayPoolPeriods(bars: ReplayBar[], replayId: string): PoolPeri
 export function equitySummary(bars: ReplayBar[], zone: string): string {
   const points = equitySeries(bars);
   if (!points.length) return "暂无权益曲线";
-  const values = points.map(point => point.value);
   const first = points[0];
   const last = points[points.length - 1];
+  let high = first.value;
+  let low = first.value;
+  for (let i = 1; i < points.length; i += 1) {
+    const value = points[i].value;
+    if (value > high) high = value;
+    if (value < low) low = value;
+  }
   const label = (time: number) => formatInstant(time, zone);
-  return `权益曲线：共 ${points.length} 根，${label(first.time)} 权益 ${first.value.toFixed(4)}，${label(last.time)} 权益 ${last.value.toFixed(4)}，最高 ${Math.max(...values).toFixed(4)}，最低 ${Math.min(...values).toFixed(4)}`;
+  return `权益曲线：共 ${points.length} 根，${label(first.time)} 权益 ${first.value.toFixed(4)}，${label(last.time)} 权益 ${last.value.toFixed(4)}，最高 ${high.toFixed(4)}，最低 ${low.toFixed(4)}`;
 }
 
 /** 回放列表里的一行指标：累计收益和最大回撤；还没有指标时为空串。 */
@@ -669,6 +675,7 @@ export function replayFormFromReplay(replay: Replay) {
     strategy_id: replay.strategy_id,
     dsl_yaml: replay.dsl_yaml,
     instance_id: "",
+    instance_strategy_id: "",
     tasks,
     range: start !== null && end !== null ? ([start, end] as [number, number]) : null,
     spot_fee_bps: replay.spot_fee_bps,

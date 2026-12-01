@@ -213,7 +213,7 @@ func TestDeleteStrategyInstanceRejectsBeforeDeletingAnything(t *testing.T) {
 
 	instanceID, sessionID := "i1", "sess-old"
 	if err := h.service.Store.CreateReplay(h.ctx, store.Replay{
-		ReplayID: "rep-1", InstanceID: &instanceID, SessionID: &sessionID, DSLYaml: demoDSL, DSLHash: "sha256:x", Calendar: "crypto_24x7", SpaceID: "crypto",
+		ReplayID: "rep-1", InstanceID: &instanceID, SessionID: &sessionID, DSLYaml: demoDSL, DSLHash: "sha256:x", Calendar: "crypto_24x7", Bar: "1h", SpaceID: "crypto",
 		Tasks:     map[string]store.ReplayTask{"spot": {FactorTaskID: "ftask_i1", DatasetID: "dataset_factor_i1", ViewGeneration: "idx@1"}},
 		StartTime: h.now.Add(-48 * time.Hour), EndTime: h.now, CreatedAt: h.now,
 	}); err != nil {
@@ -446,7 +446,7 @@ func TestDeleteRejectsResearchReplayReadingDeletedTask(t *testing.T) {
 	create := func(id, space, taskID string) {
 		t.Helper()
 		if err := h.service.Store.CreateReplay(h.ctx, store.Replay{
-			ReplayID: id, StrategyID: &strategyID, DSLYaml: demoDSL, DSLHash: "sha256:x", Calendar: "crypto_24x7", SpaceID: space,
+			ReplayID: id, StrategyID: &strategyID, DSLYaml: demoDSL, DSLHash: "sha256:x", Calendar: "crypto_24x7", Bar: "1h", SpaceID: space,
 			Tasks:     map[string]store.ReplayTask{"spot": {FactorTaskID: taskID, DatasetID: "dataset_factor_x", ViewGeneration: "idx@1"}},
 			StartTime: h.now.Add(-48 * time.Hour), EndTime: h.now, CreatedAt: h.now,
 		}); err != nil {
