@@ -8,12 +8,12 @@ import (
 	"github.com/mooyang-code/moox/modules/trade/internal/application/accountsync"
 	"github.com/mooyang-code/moox/modules/trade/internal/application/fillreduce"
 	orderapp "github.com/mooyang-code/moox/modules/trade/internal/application/order"
-	operatordomain "github.com/mooyang-code/moox/modules/trade/internal/domain/operator"
 	orderdomain "github.com/mooyang-code/moox/modules/trade/internal/domain/order"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/execution"
 	"github.com/mooyang-code/moox/modules/trade/internal/execution/adaptertest"
+	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
 	"github.com/stretchr/testify/require"
 )
 
@@ -108,21 +108,27 @@ func TestLaterFlattenWithRealSyncClosesDelistedLeftover(t *testing.T) {
 					}},
 				},
 			}}
-			finished, err := service.FlattenLogicalAccount(context.Background(), command)
+			finished, err := service.DelistFlattenLogicalAccount(context.Background(), command)
 			require.NoError(t, err)
-			require.Equal(t, string(operatordomain.StatusPartial), finished.Action.Status)
+			require.Equal(t, store.ActionStatusPartial, finished.Action.Status)
 			require.Equal(t, []string{"child-gone"}, finished.ManualCheckOrderIDs)
 			require.Equal(t, string(orderdomain.SubmitUnknown), childState(t, fixture, "child-gone"), "清仓要在遗留单还没结束时发起")
 
 			fixture.orders.nextID = ""
-			later := flattenCommand("later-" + tc.name)
+			var accountErr string
 			if tc.ratio != "" {
-				later.ReduceRatio = shared.MustDecimal(tc.ratio)
+				later := reduceCommand("later-"+tc.name, tc.ratio)
+				result, reduceErr := service.ReduceLogicalAccount(context.Background(), later)
+				require.NoError(t, reduceErr)
+				accountErr = result.Accounts[0].Error
+			} else {
+				later := flattenCommand("later-" + tc.name)
+				result, flattenErr := service.FlattenLogicalAccount(context.Background(), later)
+				require.NoError(t, flattenErr)
+				accountErr = result.Accounts[0].Error
 			}
-			result, err := service.FlattenLogicalAccount(context.Background(), later)
-			require.NoError(t, err)
 			require.Equal(t, tc.placed, placed(fixture), "遗留单不能挡住撤单确认，清仓、减仓要照常下单")
-			require.NotContains(t, result.Accounts[0].Error, ErrCancelUnconfirmed.Error())
+			require.NotContains(t, accountErr, ErrCancelUnconfirmed.Error())
 
 			child, err := fixture.store.GetOrder(context.Background(), "space-1", "child-gone")
 			require.NoError(t, err)

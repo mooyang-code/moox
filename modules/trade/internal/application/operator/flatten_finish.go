@@ -8,7 +8,6 @@ import (
 	"time"
 
 	orderapp "github.com/mooyang-code/moox/modules/trade/internal/application/order"
-	operatordomain "github.com/mooyang-code/moox/modules/trade/internal/domain/operator"
 	orderdomain "github.com/mooyang-code/moox/modules/trade/internal/domain/order"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
@@ -31,48 +30,46 @@ const flattenFinishingTimeout = 30 * time.Minute
 // 其他工作线程也会报出来，故障照样看得见。
 func (s *Service) finishFlatten(
 	ctx context.Context,
-	command FlattenCommand,
+	plan *flattenPlan,
 	members []store.LogicalAccountMemberRecord,
-	result *FlattenResult,
+	state *flattenRunState,
 	status string,
 ) (string, error) {
 	note := ""
-	if status != string(operatordomain.StatusRunning) {
-		outcome := s.settleFlattenChildren(ctx, command, members)
-		if (outcome.incomplete || len(outcome.unsettled) > 0) && result.FinishingSince == 0 {
-			result.FinishingSince = s.clock().UnixMilli()
+	if status != store.ActionStatusRunning {
+		outcome := s.settleFlattenChildren(ctx, plan, members)
+		if (outcome.incomplete || len(outcome.unsettled) > 0) && state.progress.FinishingSince == 0 {
+			state.progress.FinishingSince = s.clock().UnixMilli()
 		}
-		timedOut := result.FinishingSince != 0 && s.clock().Sub(time.UnixMilli(result.FinishingSince)) >= flattenFinishingTimeout
+		timedOut := state.progress.FinishingSince != 0 && s.clock().Sub(time.UnixMilli(state.progress.FinishingSince)) >= flattenFinishingTimeout
 		if (outcome.incomplete || len(outcome.unsettled) > 0) && !timedOut {
-			result.ManualCheckOrderIDs = outcome.manualCheck
-			result.FinishingStatus = status
-			running := string(operatordomain.StatusRunning)
-			return running, s.persistFlattenProgressNote(ctx, result, running, outcome.errorText())
+			state.progress.ManualCheckOrderIDs = outcome.manualCheck
+			state.progress.FinishingStatus = status
+			running := store.ActionStatusRunning
+			return running, s.persistFlattenProgressNote(ctx, state, running, outcome.errorText())
 		}
 		if outcome.incomplete {
 			// 收尾到上限仍没能列全子单：没列出来的尽量另列一次（其中待提交的顺手丢弃，释放资金预留），一起交给人工。
-			outcome.unsettled = append(outcome.unsettled, s.flattenChildrenLeft(ctx, command, members, outcome)...)
+			outcome.unsettled = append(outcome.unsettled, s.flattenChildrenLeft(ctx, plan, members, outcome)...)
 		}
-		result.ManualCheckOrderIDs = append(outcome.manualCheck, outcome.unsettled...)
-		if len(result.ManualCheckOrderIDs) > 0 || outcome.incomplete {
-			detail := fmt.Sprintf("组合 %s 的动作 %s：%d 笔子单没收拾掉，需人工核对", command.LogicalAccountID, command.ActionID, len(result.ManualCheckOrderIDs))
+		state.progress.ManualCheckOrderIDs = append(outcome.manualCheck, outcome.unsettled...)
+		if len(state.progress.ManualCheckOrderIDs) > 0 || outcome.incomplete {
+			detail := fmt.Sprintf("组合 %s 的动作 %s：%d 笔子单没收拾掉，需人工核对", plan.logicalAccountID, plan.actionID, len(state.progress.ManualCheckOrderIDs))
 			if outcome.incomplete {
 				detail = fmt.Sprintf("组合 %s 的动作 %s：收尾满 30 分钟仍没能列全执行账户 %s 的子单，%d 笔子单没收拾掉，需人工核对",
-					command.LogicalAccountID, command.ActionID, strings.Join(outcome.unlisted, ","), len(result.ManualCheckOrderIDs))
+					plan.logicalAccountID, plan.actionID, strings.Join(outcome.unlisted, ","), len(state.progress.ManualCheckOrderIDs))
 			}
 			telemetry.Note(telemetry.AttentionFlattenOrdersUnsettled, detail, s.clock())
-			log.WarnContextf(ctx, "交易关注项：%s（%s）：%s", detail, strings.Join(result.ManualCheckOrderIDs, ","), outcome.errorText())
+			log.WarnContextf(ctx, "交易关注项：%s（%s）：%s", detail, strings.Join(state.progress.ManualCheckOrderIDs, ","), outcome.errorText())
 		}
-		result.FinishingStatus, result.FinishingSince = "", 0
+		state.progress.FinishingStatus, state.progress.FinishingSince = "", 0
 		note = outcome.errorText()
 	}
-	if err := s.persistFlattenProgressNote(ctx, result, status, note); err != nil {
+	if err := s.persistFlattenProgressNote(ctx, state, status, note); err != nil {
 		return status, err
 	}
-	// 下架清仓结束（完成、部分完成、失败）后唤醒目标：已收敛、已阻塞的目标不被定时器扫描，
-	// 不唤醒的话周期长的策略要等下一份目标才恢复（解除禁止提前结束时尤其如此）。
-	if status != string(operatordomain.StatusRunning) && command.actionType() == operatordomain.ActionDelistFlatten && s.Wake != nil {
-		s.Wake()
+	if status != store.ActionStatusRunning && plan.onTerminal != nil {
+		plan.onTerminal()
 	}
 	return status, nil
 }
@@ -94,11 +91,11 @@ const settleMinResolveTime = 2 * time.Second
 //     挂单中、撤单中的不动，它们自己会结束。
 //
 // unsettled 是这次没收拾掉、下次恢复还能再试的；manualCheck 是收拾不了的（交易所确认标的不存在），不阻塞收尾，要人工核对。
-func (s *Service) settleFlattenChildren(ctx context.Context, command FlattenCommand, members []store.LogicalAccountMemberRecord) settleOutcome {
+func (s *Service) settleFlattenChildren(ctx context.Context, plan *flattenPlan, members []store.LogicalAccountMemberRecord) settleOutcome {
 	var outcome settleOutcome
 	var pending, unknown []store.OrderRecord
 	for _, member := range members {
-		records, err := s.listFlattenChildren(ctx, command, member.TradingAccountID)
+		records, err := s.listFlattenChildren(ctx, plan, member.TradingAccountID)
 		if err != nil {
 			outcome.incomplete = true
 			outcome.unlisted = append(outcome.unlisted, member.TradingAccountID)
@@ -121,7 +118,7 @@ func (s *Service) settleFlattenChildren(ctx context.Context, command FlattenComm
 			outcome.unsettled = append(outcome.unsettled, child.OrderID)
 			continue
 		}
-		if errors.Is(s.discardChild(ctx, command, child, &outcome), errDiscardLockBusy) {
+		if errors.Is(s.discardChild(ctx, plan, child, &outcome), errDiscardLockBusy) {
 			lockBusy[child.TradingAccountID] = struct{}{}
 		}
 	}
@@ -148,7 +145,7 @@ func (s *Service) settleFlattenChildren(ctx context.Context, command FlattenComm
 			}
 			itemCtx, cancelItem = context.WithTimeout(ctx, share)
 		}
-		resolved, resolveErr := s.Orders.ResolveUnknown(itemCtx, command.SpaceID, child.OrderID)
+		resolved, resolveErr := s.Orders.ResolveUnknown(itemCtx, plan.spaceID, child.OrderID)
 		cancelItem()
 		if resolveErr != nil {
 			if childUnsettleable(resolveErr) {
@@ -162,7 +159,7 @@ func (s *Service) settleFlattenChildren(ctx context.Context, command FlattenComm
 		}
 		switch resolved.State {
 		case orderdomain.Pending:
-			_ = s.discardChild(ctx, command, child, &outcome)
+			_ = s.discardChild(ctx, plan, child, &outcome)
 		case orderdomain.Submitting, orderdomain.SubmitUnknown:
 			outcome.unsettled = append(outcome.unsettled, child.OrderID)
 		}
@@ -182,16 +179,16 @@ func remainingTries(children []store.OrderRecord, failedAccounts map[string]stru
 }
 
 // listFlattenChildren 只读库，列出一个账户上本动作还没结束的子单，另起短时限的上下文（不受调用方预算影响）。
-func (s *Service) listFlattenChildren(ctx context.Context, command FlattenCommand, tradingAccountID string) ([]store.OrderRecord, error) {
+func (s *Service) listFlattenChildren(ctx context.Context, plan *flattenPlan, tradingAccountID string) ([]store.OrderRecord, error) {
 	listCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleLocalTimeout)
 	defer cancel()
-	records, err := s.Store.ListActiveOrdersForAccount(listCtx, command.SpaceID, tradingAccountID)
+	records, err := s.Store.ListActiveOrdersForAccount(listCtx, plan.spaceID, tradingAccountID)
 	if err != nil {
 		return nil, fmt.Errorf("列执行账户 %s 的子单：%w", tradingAccountID, err)
 	}
 	var children []store.OrderRecord
 	for _, child := range records {
-		if child.OwnerType == string(orderdomain.OwnerOperator) && child.OwnerID == command.ActionID {
+		if child.OwnerType == string(orderdomain.OwnerOperator) && child.OwnerID == plan.actionID {
 			children = append(children, child)
 		}
 	}
@@ -203,10 +200,10 @@ var errDiscardLockBusy = errors.New("等交易账户锁超时")
 
 // discardChild 丢弃一笔待提交的子单，另起短时限（要等交易账户锁）。子单已经不是待提交算已收拾；
 // 其余失败记进 unsettled 和错误说明，下次再试，并返回错误（等账户锁没等到时返回 errDiscardLockBusy）。
-func (s *Service) discardChild(ctx context.Context, command FlattenCommand, child store.OrderRecord, outcome *settleOutcome) error {
+func (s *Service) discardChild(ctx context.Context, plan *flattenPlan, child store.OrderRecord, outcome *settleOutcome) error {
 	discardCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleLocalTimeout)
 	defer cancel()
-	_, discardErr := s.Orders.DiscardPending(discardCtx, command.SpaceID, child.OrderID)
+	_, discardErr := s.Orders.DiscardPending(discardCtx, plan.spaceID, child.OrderID)
 	if discardErr == nil || errors.Is(discardErr, orderdomain.ErrInvalidTransition) {
 		return nil
 	}
@@ -230,16 +227,16 @@ func orderIDs(records []store.OrderRecord) []string {
 
 // flattenChildrenLeft 在收尾到上限、子单没能列全时，尽量另列一次本动作还没结束、又不在 outcome 里的子单，交给人工核对。
 // 待提交的顺手丢弃（从没发到交易所，释放资金预留），丢弃成功的不再交给人工；列不出来的账户跳过，只写日志。
-func (s *Service) flattenChildrenLeft(ctx context.Context, command FlattenCommand, members []store.LogicalAccountMemberRecord, outcome settleOutcome) []string {
+func (s *Service) flattenChildrenLeft(ctx context.Context, plan *flattenPlan, members []store.LogicalAccountMemberRecord, outcome settleOutcome) []string {
 	seen := make(map[string]struct{}, len(outcome.unsettled)+len(outcome.manualCheck))
 	for _, id := range append(append([]string(nil), outcome.unsettled...), outcome.manualCheck...) {
 		seen[id] = struct{}{}
 	}
 	var left []string
 	for _, member := range members {
-		records, err := s.listFlattenChildren(ctx, command, member.TradingAccountID)
+		records, err := s.listFlattenChildren(ctx, plan, member.TradingAccountID)
 		if err != nil {
-			log.WarnContextf(ctx, "动作 %s 收尾到上限，%v", command.ActionID, err)
+			log.WarnContextf(ctx, "动作 %s 收尾到上限，%v", plan.actionID, err)
 			continue
 		}
 		for _, child := range records {
@@ -254,10 +251,10 @@ func (s *Service) flattenChildrenLeft(ctx context.Context, command FlattenComman
 			seen[child.OrderID] = struct{}{}
 			if state == orderdomain.Pending {
 				var discarded settleOutcome
-				if s.discardChild(ctx, command, child, &discarded) == nil {
+				if s.discardChild(ctx, plan, child, &discarded) == nil {
 					continue
 				}
-				log.WarnContextf(ctx, "动作 %s 收尾到上限，%s", command.ActionID, discarded.errorText())
+				log.WarnContextf(ctx, "动作 %s 收尾到上限，%s", plan.actionID, discarded.errorText())
 			}
 			left = append(left, child.OrderID)
 		}

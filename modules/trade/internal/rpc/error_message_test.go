@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	accountapp "github.com/mooyang-code/moox/modules/trade/internal/application/account"
 	operatorapp "github.com/mooyang-code/moox/modules/trade/internal/application/operator"
 	orderapp "github.com/mooyang-code/moox/modules/trade/internal/application/order"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/tradingaccount"
@@ -70,19 +71,30 @@ func TestErrorInfoSummarizesExchangeError(t *testing.T) {
 	}
 }
 
-// 文案本来给用户看的错误（含从库里还原的撤单失败）照原样回，不走兜底。
+// 参数/前置错映射为 INVALID_PARAM / CONFLICT，真正内部或落库原因保留 INNER_ERR，文案均照原样回、不写错误日志。
 func TestErrorInfoKeepsUserFacingMessages(t *testing.T) {
 	capture := captureErrorLogs(t)
-	cases := []error{
-		fmt.Errorf("%w：交易账户被停用", tradingaccount.ErrAccountNotExecutable),
-		fmt.Errorf("%w：BTC-USDT", orderapp.ErrInstrumentHalted),
-		fmt.Errorf("%w：委托价 1", orderapp.ErrPriceLimit),
-		operatorapp.ErrCancelUnconfirmed,
-		operatorapp.RecordedFailure("撤单还没有得到交易所确认：订单 o1"),
+	cases := []struct {
+		err  error
+		code tradepb.ErrorCode
+	}{
+		{fmt.Errorf("%w：交易账户被停用", tradingaccount.ErrAccountNotExecutable), tradepb.ErrorCode_CONFLICT},
+		{fmt.Errorf("%w：BTC-USDT", orderapp.ErrInstrumentHalted), tradepb.ErrorCode_CONFLICT},
+		{accountapp.ErrLiveTradingDisabled, tradepb.ErrorCode_CONFLICT},
+		{orderapp.ErrExternalConflict, tradepb.ErrorCode_CONFLICT},
+		{orderapp.ErrAutomationPaused, tradepb.ErrorCode_CONFLICT},
+		{orderapp.ErrAccountNotReady, tradepb.ErrorCode_CONFLICT},
+		{operatorapp.ErrCancelUnconfirmed, tradepb.ErrorCode_CONFLICT},
+		{fmt.Errorf("%w：委托价 1", orderapp.ErrPriceLimit), tradepb.ErrorCode_INVALID_PARAM},
+		{accountapp.ErrPaperAccountImmutable, tradepb.ErrorCode_INVALID_PARAM},
+		{accountapp.ErrOrderRetentionPaperOnly, tradepb.ErrorCode_INVALID_PARAM},
+		{accountapp.ErrInvalidOrderRetention, tradepb.ErrorCode_INVALID_PARAM},
+		{operatorapp.RecordedFailure("撤单还没有得到交易所确认：订单 o1"), tradepb.ErrorCode_INNER_ERR},
+		{accountapp.ErrInspectionUnavailable, tradepb.ErrorCode_INNER_ERR},
 	}
-	for _, err := range cases {
-		if info := errorInfo(err); info.GetCode() != tradepb.ErrorCode_INNER_ERR || info.GetMsg() != err.Error() {
-			t.Fatalf("%v：info = %+v", err, info)
+	for _, tc := range cases {
+		if info := errorInfo(tc.err); info.GetCode() != tc.code || info.GetMsg() != tc.err.Error() {
+			t.Fatalf("%v：got info = %+v, want code = %v", tc.err, info, tc.code)
 		}
 	}
 	if len(capture.errors) != 0 {

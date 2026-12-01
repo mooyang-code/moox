@@ -18,7 +18,6 @@ import (
 	orderapp "github.com/mooyang-code/moox/modules/trade/internal/application/order"
 	targetapp "github.com/mooyang-code/moox/modules/trade/internal/application/target"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/fundsettings"
-	operatordomain "github.com/mooyang-code/moox/modules/trade/internal/domain/operator"
 	orderdomain "github.com/mooyang-code/moox/modules/trade/internal/domain/order"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
@@ -321,7 +320,7 @@ func (h *liveHarness) placeOrderReady(
 		}
 		if result.Action.ActionID != "" {
 			action, getErr := h.store.GetOperatorAction(ctx, smokeSpaceID, result.Action.ActionID)
-			if getErr == nil && action.Status == string(operatordomain.StatusRunning) {
+			if getErr == nil && action.Status == store.ActionStatusRunning {
 				if attempt+1 < smokeSubmitMaxAttempts {
 					if err := waitSmokeRetry(ctx, smokeReadyPollInterval); err != nil {
 						return result, err

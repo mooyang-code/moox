@@ -25,16 +25,7 @@ export function operatorActionTone(status: string): ActionTone {
   }
 }
 
-/** result_json 不原样展示，只认顶层 unblocked：下架清仓因标的被解除禁止而提前结束。解析不了就当没有提示。 */
+/** 操作结果只提示结构化字段 unblocked：下架清仓因标的被解除禁止而提前结束。 */
 export function operatorActionHint(action: OperatorAction): string {
-  if (!action.result_json) return "";
-  try {
-    const result: unknown = JSON.parse(action.result_json);
-    if (result && typeof result === "object" && (result as { unblocked?: unknown }).unblocked === true) {
-      return "标的已解除禁止，清仓提前结束";
-    }
-  } catch {
-    // 结果不是合法 JSON：不影响列表，只是没有提示
-  }
-  return "";
+  return action.result?.unblocked === true ? "标的已解除禁止，清仓提前结束" : "";
 }

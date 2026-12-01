@@ -1,6 +1,7 @@
 package rpc
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -13,7 +14,6 @@ import (
 	operatorapp "github.com/mooyang-code/moox/modules/trade/internal/application/operator"
 	orderapp "github.com/mooyang-code/moox/modules/trade/internal/application/order"
 	positionapp "github.com/mooyang-code/moox/modules/trade/internal/application/position"
-	"github.com/mooyang-code/moox/modules/trade/internal/domain/logicalaccount"
 	orderdomain "github.com/mooyang-code/moox/modules/trade/internal/domain/order"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/tradingaccount"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
@@ -62,19 +62,7 @@ func errorInfo(err error) *tradepb.RetInfo {
 	code := tradepb.ErrorCode_INNER_ERR
 	switch {
 	case errors.Is(err, operatorapp.ErrInvalidActionResult),
-		// 下面这些错误的文案本来就是写给用户看的中文（不含交易所原文、SQL、路径），照原样回，不走兜底。
 		errors.Is(err, accountapp.ErrInspectionUnavailable),
-		errors.Is(err, accountapp.ErrLiveTradingDisabled),
-		errors.Is(err, accountapp.ErrPaperAccountImmutable),
-		errors.Is(err, accountapp.ErrOrderRetentionPaperOnly),
-		errors.Is(err, accountapp.ErrInvalidOrderRetention),
-		errors.Is(err, operatorapp.ErrCancelUnconfirmed),
-		errors.Is(err, orderapp.ErrExternalConflict),
-		errors.Is(err, orderapp.ErrAutomationPaused),
-		errors.Is(err, orderapp.ErrAccountNotReady),
-		errors.Is(err, tradingaccount.ErrAccountNotExecutable),
-		errors.Is(err, orderapp.ErrInstrumentHalted),
-		errors.Is(err, orderapp.ErrPriceLimit),
 		// 从库里还原的操作失败（撤单、人工单重放）：文案是当时落库的原因。
 		errors.Is(err, operatorapp.ErrRecordedFailure):
 		code = tradepb.ErrorCode_INNER_ERR
@@ -92,7 +80,14 @@ func errorInfo(err error) *tradepb.RetInfo {
 	case errors.Is(err, store.ErrConflict),
 		errors.Is(err, accountapp.ErrAccountConflict),
 		errors.Is(err, operatorapp.ErrLogicalAccountBusy),
-		errors.Is(err, orderapp.ErrIdempotencyConflict):
+		errors.Is(err, orderapp.ErrIdempotencyConflict),
+		errors.Is(err, accountapp.ErrLiveTradingDisabled),
+		errors.Is(err, operatorapp.ErrCancelUnconfirmed),
+		errors.Is(err, orderapp.ErrExternalConflict),
+		errors.Is(err, orderapp.ErrAutomationPaused),
+		errors.Is(err, orderapp.ErrAccountNotReady),
+		errors.Is(err, tradingaccount.ErrAccountNotExecutable),
+		errors.Is(err, orderapp.ErrInstrumentHalted):
 		code = tradepb.ErrorCode_CONFLICT
 		if strings.Contains(err.Error(), sqliteConstraintText) {
 			// 撞上唯一约束：原文是 SQLite 的约束说明（表名、列名），只写日志，对外回固定文案。
@@ -106,9 +101,13 @@ func errorInfo(err error) *tradepb.RetInfo {
 		errors.Is(err, operatorapp.ErrInvalidCommand),
 		errors.Is(err, orderapp.ErrCrossZero),
 		errors.Is(err, tradingaccount.ErrInvalidAccount),
+		errors.Is(err, accountapp.ErrPaperAccountImmutable),
+		errors.Is(err, accountapp.ErrOrderRetentionPaperOnly),
+		errors.Is(err, accountapp.ErrInvalidOrderRetention),
+		errors.Is(err, orderapp.ErrPriceLimit),
 		errors.Is(err, logicalapp.ErrMemberHasExposure),
 		errors.Is(err, logicalapp.ErrRemovalHasExposure),
-		errors.Is(err, logicalaccount.ErrMemberElsewhere),
+		errors.Is(err, store.ErrMemberElsewhere),
 		errors.Is(err, accountapp.ErrAccountInLogicalAccount),
 		errors.Is(err, operatorapp.ErrNotInLogicalAccount),
 		errors.Is(err, delistapp.ErrInvalidRequest),
@@ -380,18 +379,16 @@ func sideToPB(value string) tradepb.OrderSide {
 	}
 }
 
-func positionSideFromPB(value tradepb.PositionSide) exchange.PositionSide {
-	if value == tradepb.PositionSide_POSITION_SIDE_NET {
-		return exchange.PositionSideNet
+func storedInspectionToPB(raw string) *tradepb.ExchangeInspection {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || trimmed == "{}" {
+		return nil
 	}
-	return exchange.PositionSideUnspecified
-}
-
-func positionSideToPB(value string) tradepb.PositionSide {
-	if exchange.PositionSide(value) == exchange.PositionSideNet {
-		return tradepb.PositionSide_POSITION_SIDE_NET
+	parsed, err := exchange.ParseInspection(trimmed)
+	if err != nil {
+		return nil
 	}
-	return tradepb.PositionSide_POSITION_SIDE_UNSPECIFIED
+	return inspectionToPB(parsed)
 }
 
 func accountToPB(value store.TradingAccountRecord) *tradepb.TradingAccount {
@@ -409,8 +406,9 @@ func accountToPB(value store.TradingAccountRecord) *tradepb.TradingAccount {
 	account := &tradepb.TradingAccount{
 		TradingAccountId: value.TradingAccountID, SpaceId: value.SpaceID,
 		Name: value.Name, Exchange: value.Exchange,
-		Markets:     marketStrings(value.Markets),
-		AccountMode: value.AccountMode, InspectionJson: value.InspectionJSON,
+		Markets:         marketStrings(value.Markets),
+		AccountMode:     value.AccountMode,
+		Inspection:      storedInspectionToPB(value.InspectionJSON),
 		ExecutionMode:   executionModeToPB(value.ExecutionMode),
 		SettlementAsset: value.SettlementAsset, MarginMode: value.MarginMode,
 		Status: value.Status, Ready: value.Ready,
@@ -497,7 +495,7 @@ func orderToPB(value store.OrderRecord) *tradepb.Order {
 		InstrumentId: value.InstrumentID, ExchangeSymbol: value.ExchangeSymbol,
 		OrderType:  orderTypeToPB(value.OrderType),
 		FillPolicy: fillPolicyToPB(value.TimeInForce), Side: sideToPB(value.Side),
-		PositionSide: positionSideToPB(value.PositionSide), Quantity: value.Quantity,
+		Quantity:   value.Quantity,
 		LimitPrice: value.LimitPrice, ReferencePrice: value.ReferencePrice,
 		ReferencePriceAt:   value.ReferencePriceAt,
 		ReducePositionOnly: value.ReduceOnly,
@@ -521,8 +519,7 @@ func fillToPB(value store.FillRecord) *tradepb.Fill {
 		TradingAccountId: value.TradingAccountID,
 		Exchange:         value.Exchange, MarketType: value.MarketType,
 		InstrumentId: value.InstrumentID, ExchangeSymbol: value.ExchangeSymbol, Side: sideToPB(value.Side),
-		PositionSide: positionSideToPB(value.PositionSide),
-		Price:        value.Price, Quantity: value.Quantity, Fee: value.Fee,
+		Price: value.Price, Quantity: value.Quantity, Fee: value.Fee,
 		FeeAsset: value.FeeAsset, SettlementAsset: value.SettlementAsset,
 		RealizedPnl: value.RealizedPnL, Role: value.Role,
 		TradedAt: value.TradedAt, CreatedAt: unixMilli(value.CreatedAt),
@@ -536,7 +533,6 @@ func positionToPB(value positionapp.Position) *tradepb.Position {
 		InstrumentId:      value.InstrumentID,
 		ExchangeSymbol:    value.ExchangeSymbol,
 		Asset:             value.Asset,
-		PositionSide:      positionSideToPB(value.PositionSide),
 		SignedQuantity:    value.SignedQuantity,
 		EntryPrice:        value.EntryPrice,
 		MarkPrice:         value.MarkPrice,
@@ -591,18 +587,75 @@ func logicalAccountTargetToPB(
 	}
 }
 
+type storedOperatorActionResult struct {
+	OrderID             string                             `json:"order_id"`
+	Unblocked           bool                               `json:"unblocked"`
+	Accounts            []operatorapp.FlattenAccountResult `json:"accounts"`
+	ManualCheckOrderIDs []string                           `json:"manual_check_child_order_ids"`
+}
+
+func remainingPositionsToPB(items []operatorapp.RemainingPosition) []*tradepb.OperatorRemainingPosition {
+	if len(items) == 0 {
+		return nil
+	}
+	out := make([]*tradepb.OperatorRemainingPosition, 0, len(items))
+	for _, item := range items {
+		out = append(out, &tradepb.OperatorRemainingPosition{
+			InstrumentId: item.InstrumentID,
+			Asset:        item.Asset,
+			Quantity:     item.Quantity,
+			Reason:       item.Reason,
+		})
+	}
+	return out
+}
+
+func operatorActionResultToPB(value store.OperatorActionRecord) *tradepb.OperatorActionResult {
+	if value.ResultJSON == nil {
+		return nil
+	}
+	raw := strings.TrimSpace(*value.ResultJSON)
+	if raw == "" || raw == "{}" {
+		return nil
+	}
+	var stored storedOperatorActionResult
+	if err := json.Unmarshal([]byte(raw), &stored); err != nil {
+		return nil
+	}
+	if stored.OrderID == "" && !stored.Unblocked && len(stored.Accounts) == 0 && len(stored.ManualCheckOrderIDs) == 0 {
+		return nil
+	}
+	result := &tradepb.OperatorActionResult{
+		OrderId:             stored.OrderID,
+		Unblocked:           stored.Unblocked,
+		ManualCheckOrderIds: append([]string(nil), stored.ManualCheckOrderIDs...),
+	}
+	if len(stored.Accounts) > 0 {
+		result.AccountStatuses = make([]*tradepb.OperatorActionAccountStatus, 0, len(stored.Accounts))
+		for _, account := range stored.Accounts {
+			remaining := remainingPositionsToPB(account.Remaining)
+			result.AccountStatuses = append(result.AccountStatuses, &tradepb.OperatorActionAccountStatus{
+				TradingAccountId:   account.TradingAccountID,
+				Status:             account.Status,
+				ChildOrderIds:      append([]string(nil), account.ChildOrderIDs...),
+				RemainingPositions: remaining,
+				DustPositions:      remainingPositionsToPB(account.Dust),
+				Error:              account.Error,
+			})
+			result.RemainingPositions = append(result.RemainingPositions, remaining...)
+		}
+	}
+	return result
+}
+
 func operatorActionToPB(value store.OperatorActionRecord) *tradepb.OperatorAction {
 	if value.ActionID == "" {
 		return nil
 	}
-	var result string
-	if value.ResultJSON != nil {
-		result = *value.ResultJSON
-	}
 	return &tradepb.OperatorAction{
 		ActionId: value.ActionID, LogicalAccountId: value.LogicalAccountID,
 		ActionType: value.ActionType, Reason: value.Reason, Status: value.Status,
-		ResultJson: result, LastError: value.LastError,
+		Result: operatorActionResultToPB(value), LastError: value.LastError,
 		CreatedAt: unixMilli(value.CreatedAt), UpdatedAt: unixMilli(value.UpdatedAt),
 	}
 }

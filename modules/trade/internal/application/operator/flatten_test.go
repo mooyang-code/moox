@@ -7,7 +7,6 @@ import (
 	"time"
 
 	orderapp "github.com/mooyang-code/moox/modules/trade/internal/application/order"
-	operatordomain "github.com/mooyang-code/moox/modules/trade/internal/domain/operator"
 	orderdomain "github.com/mooyang-code/moox/modules/trade/internal/domain/order"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
@@ -46,7 +45,7 @@ func TestFlattenFreshSyncsBeforeCancelAndClose(t *testing.T) {
 		"sync:account-b",
 	}, fixture.trace)
 	// 子单已成交但持仓还没反映（兜底原因可重试），动作保持运行中，由工作线程继续。
-	require.Equal(t, string(operatordomain.StatusRunning), result.Action.Status)
+	require.Equal(t, store.ActionStatusRunning, result.Action.Status)
 	require.Len(t, fixture.orders.specs, 1)
 	spec := fixture.orders.specs[0]
 	require.Equal(t, "account-a", spec.TradingAccountID)
@@ -68,7 +67,7 @@ func TestFlattenUsesPausedAutomationStateAndRunningAction(t *testing.T) {
 		require.Equal(t, "PAUSED", account.AutomationState())
 		action, err := fixture.store.GetOperatorAction(ctx, "space-1", "flatten-1")
 		require.NoError(t, err)
-		require.Equal(t, string(operatordomain.StatusRunning), action.Status)
+		require.Equal(t, store.ActionStatusRunning, action.Status)
 		return nil
 	}
 
@@ -121,7 +120,7 @@ func TestFlattenWaitsForCancellationConfirmation(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Empty(t, fixture.orders.specs)
-	require.Equal(t, string(operatordomain.StatusRunning), result.Action.Status)
+	require.Equal(t, store.ActionStatusRunning, result.Action.Status)
 	require.Contains(t, result.Accounts[0].Error, "撤单还没有得到交易所确认")
 }
 
@@ -169,7 +168,7 @@ func TestFlattenSkipsStaleFailedAccountAndContinuesOthers(t *testing.T) {
 	require.Equal(t, "account-b", fixture.orders.specs[0].TradingAccountID)
 	require.Equal(t, exchange.SideBuy, fixture.orders.specs[0].Side)
 	require.Equal(t, "3", fixture.orders.specs[0].Quantity.String())
-	require.Equal(t, string(operatordomain.StatusRunning), result.Action.Status)
+	require.Equal(t, store.ActionStatusRunning, result.Action.Status)
 	require.Equal(t, "sync unavailable", result.Accounts[0].Error)
 }
 
@@ -186,7 +185,7 @@ func TestFlattenReportsPartialRemainingPositionsAndEndsPaused(t *testing.T) {
 	)
 
 	require.NoError(t, err)
-	require.Equal(t, string(operatordomain.StatusPartial), result.Action.Status)
+	require.Equal(t, store.ActionStatusPartial, result.Action.Status)
 	require.NotEmpty(t, result.Accounts[0].Remaining)
 	require.Contains(t, result.Accounts[0].Remaining[0].Reason, "最小值")
 	account, err := fixture.store.GetLogicalAccount(
@@ -215,17 +214,18 @@ func TestFlattenRetriesSameActionWithoutDuplicateChildren(t *testing.T) {
 		OwnerType: "OPERATOR", OwnerID: "flatten-1",
 		LogicalAccountID: "logical-1", State: string(orderdomain.Pending), Version: 1,
 	})
-	requestJSON, err := flattenRequestJSON(FlattenCommand{
+	plan, err := (&Service{}).newManualFlattenPlan(FlattenCommand{
 		SpaceID: "space-1", ActionID: "flatten-1",
 		LogicalAccountID: "logical-1", Reason: "close risk",
 	})
 	require.NoError(t, err)
+	requestJSON := plan.requestJSON
 	_, _, err = fixture.store.CreateOperatorAction(
 		context.Background(),
 		store.OperatorActionRecord{
 			SpaceID: "space-1", ActionID: "flatten-1",
-			LogicalAccountID: "logical-1", ActionType: string(operatordomain.ActionFlatten),
-			Reason: "close risk", RequestJSON: requestJSON, Status: string(operatordomain.StatusRunning),
+			LogicalAccountID: "logical-1", ActionType: store.ActionFlatten,
+			Reason: "close risk", RequestJSON: requestJSON, Status: store.ActionStatusRunning,
 		},
 	)
 	require.NoError(t, err)
@@ -320,7 +320,7 @@ func TestFlattenRemainsRecoverableWhenEveryMemberIsUnavailable(t *testing.T) {
 	)
 
 	require.NoError(t, err)
-	require.Equal(t, string(operatordomain.StatusRunning), result.Action.Status)
+	require.Equal(t, store.ActionStatusRunning, result.Action.Status)
 	require.Empty(t, fixture.orders.specs)
 }
 
@@ -403,7 +403,7 @@ func TestFlattenRetriesDelayedFillUntilPositionIsZero(t *testing.T) {
 	)
 
 	require.NoError(t, err)
-	require.Equal(t, string(operatordomain.StatusCompleted), result.Action.Status)
+	require.Equal(t, store.ActionStatusCompleted, result.Action.Status)
 	require.Len(t, fixture.orders.specs, 1)
 	require.Empty(t, result.Accounts[0].Remaining)
 }
@@ -433,7 +433,7 @@ func TestFlattenRetryStopsAtDeadline(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Less(t, time.Since(started), 5*time.Second)
-	require.Equal(t, string(operatordomain.StatusRunning), result.Action.Status)
+	require.Equal(t, store.ActionStatusRunning, result.Action.Status)
 	// 开始一次、首轮收尾一次；没撤单时不再多做一次轻量同步。
 	require.Equal(t, 2, fixture.syncer.callsFor("account-a"))
 }
@@ -477,7 +477,7 @@ func TestFlattenRunningReplayContinuesSameActionWithoutDuplicateChild(t *testing
 		context.Background(), command,
 	)
 	require.NoError(t, err)
-	require.Equal(t, string(operatordomain.StatusRunning), first.Action.Status)
+	require.Equal(t, store.ActionStatusRunning, first.Action.Status)
 	require.NoError(t, setOperatorOrderState(
 		context.Background(),
 		fixture.store,
@@ -492,6 +492,6 @@ func TestFlattenRunningReplayContinuesSameActionWithoutDuplicateChild(t *testing
 	)
 
 	require.NoError(t, err)
-	require.Equal(t, string(operatordomain.StatusCompleted), replayed.Action.Status)
+	require.Equal(t, store.ActionStatusCompleted, replayed.Action.Status)
 	require.Len(t, fixture.orders.specs, 1)
 }

@@ -10,7 +10,6 @@ import (
 	accountsyncapp "github.com/mooyang-code/moox/modules/trade/internal/application/accountsync"
 	"github.com/mooyang-code/moox/modules/trade/internal/application/fillreduce"
 	orderapp "github.com/mooyang-code/moox/modules/trade/internal/application/order"
-	operatordomain "github.com/mooyang-code/moox/modules/trade/internal/domain/operator"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/execution"
@@ -65,11 +64,11 @@ func (a failedSyncAdapter) CancelOrder(context.Context, exchange.SymbolKey, stri
 }
 
 func TestOperatorRealSyncMixedDatabaseFailureNeverBecomesHealthy(t *testing.T) {
-	for _, kind := range []string{string(operatordomain.ActionManualOrder), string(operatordomain.ActionFlatten), string(operatordomain.ActionCancelOrder)} {
+	for _, kind := range []string{store.ActionManualOrder, store.ActionFlatten, store.ActionCancelOrder} {
 		t.Run(kind, func(t *testing.T) {
 			f, s, a := realSubmissionService(t)
 			var orderID string
-			if kind == string(operatordomain.ActionCancelOrder) {
+			if kind == store.ActionCancelOrder {
 				accepted, err := s.PlaceOrder(context.Background(), submissionCommand(f))
 				require.NoError(t, err)
 				require.NoError(t, s.ResumeOperatorAction(context.Background(), accepted.Action))
@@ -77,7 +76,7 @@ func TestOperatorRealSyncMixedDatabaseFailureNeverBecomesHealthy(t *testing.T) {
 			}
 			syncer := realOperatorSync{&accountsyncapp.Service{Store: f.store, Adapters: failedSyncAdapter{a}, Fills: &fillreduce.Reducer{Store: f.store}}}
 			s.Syncer = syncer
-			if kind == string(operatordomain.ActionCancelOrder) {
+			if kind == store.ActionCancelOrder {
 				orders := s.Orders.(*orderapp.Service)
 				orders.Adapters = failedSyncAdapter{a}
 				orders.Syncer = syncer
@@ -92,12 +91,12 @@ func TestOperatorRealSyncMixedDatabaseFailureNeverBecomesHealthy(t *testing.T) {
 			defer f.store.DBForTest().Callback().Raw().Remove(callback)
 			var err error
 			switch kind {
-			case string(operatordomain.ActionManualOrder):
+			case store.ActionManualOrder:
 				setControlMode(t, f, "STRATEGY")
 				_, err = s.PlaceOrder(context.Background(), submissionCommand(f))
-			case string(operatordomain.ActionFlatten):
+			case store.ActionFlatten:
 				_, err = s.FlattenLogicalAccount(context.Background(), FlattenCommand{SpaceID: "space-1", ActionID: "mixed-flatten", LogicalAccountID: "logical-1", Reason: "stop"})
-			case string(operatordomain.ActionCancelOrder):
+			case store.ActionCancelOrder:
 				_, err = s.CancelOrder(context.Background(), CancelOrderCommand{SpaceID: "space-1", ActionID: "mixed-cancel", OrderID: orderID, Reason: "stop"})
 			}
 			require.ErrorIs(t, err, failure)
@@ -107,22 +106,22 @@ func TestOperatorRealSyncMixedDatabaseFailureNeverBecomesHealthy(t *testing.T) {
 }
 
 func TestOperatorWorkerRealServicesTimeoutActionThenAdvancesNext(t *testing.T) {
-	for _, kind := range []string{string(operatordomain.ActionManualOrder), string(operatordomain.ActionFlatten), string(operatordomain.ActionCancelOrder)} {
+	for _, kind := range []string{store.ActionManualOrder, store.ActionFlatten, store.ActionCancelOrder} {
 		t.Run(kind, func(t *testing.T) {
 			f, s, adapter := realSubmissionService(t)
 			s.Syncer = realOperatorSync{&accountsyncapp.Service{Store: f.store, Adapters: deadlineSyncAdapter{}, Fills: &fillreduce.Reducer{Store: f.store}}}
 			var raw string
 			switch kind {
-			case string(operatordomain.ActionManualOrder):
+			case store.ActionManualOrder:
 				command := submissionCommand(f)
 				command.ActionID = "a-action"
 				command.ClientOrderID = "a-client"
 				var err error
 				raw, err = manualOrderRequestJSON(command)
 				require.NoError(t, err)
-			case string(operatordomain.ActionFlatten):
+			case store.ActionFlatten:
 				raw = `{"logical_account_id":"logical-1"}`
-			case string(operatordomain.ActionCancelOrder):
+			case store.ActionCancelOrder:
 				command := submissionCommand(f)
 				command.ActionID = "completed"
 				command.ClientOrderID = "cancel-child"
@@ -135,11 +134,11 @@ func TestOperatorWorkerRealServicesTimeoutActionThenAdvancesNext(t *testing.T) {
 				orders.Syncer = databaseSubmissionSyncer{f.store}
 			}
 			var resultJSON *string
-			if kind == string(operatordomain.ActionManualOrder) {
+			if kind == store.ActionManualOrder {
 				takeover := `{"takeover":true}`
 				resultJSON = &takeover
 			}
-			action, _, err := f.store.CreateOperatorAction(context.Background(), store.OperatorActionRecord{SpaceID: "space-1", ActionID: "a-action", LogicalAccountID: "logical-1", ActionType: kind, Reason: "ordinary order", RequestJSON: raw, Status: string(operatordomain.StatusRunning), CreatedAt: f.now, ResultJSON: resultJSON})
+			action, _, err := f.store.CreateOperatorAction(context.Background(), store.OperatorActionRecord{SpaceID: "space-1", ActionID: "a-action", LogicalAccountID: "logical-1", ActionType: kind, Reason: "ordinary order", RequestJSON: raw, Status: store.ActionStatusRunning, CreatedAt: f.now, ResultJSON: resultJSON})
 			require.NoError(t, err)
 			command := submissionCommand(f)
 			command.ActionID = "z-action"
@@ -162,11 +161,11 @@ func TestOperatorWorkerRealServicesTimeoutActionThenAdvancesNext(t *testing.T) {
 			require.True(t, worker.Snapshot().Ready, worker.Snapshot().LastError)
 			persisted, err := f.store.GetOperatorAction(context.Background(), "space-1", action.ActionID)
 			require.NoError(t, err)
-			require.Equal(t, string(operatordomain.StatusRunning), persisted.Status)
+			require.Equal(t, store.ActionStatusRunning, persisted.Status)
 			require.Contains(t, persisted.LastError, "deadline")
 			progressed, err := f.store.GetOperatorAction(context.Background(), "space-1", second.Action.ActionID)
 			require.NoError(t, err)
-			require.Equal(t, string(operatordomain.StatusCompleted), progressed.Status)
+			require.Equal(t, store.ActionStatusCompleted, progressed.Status)
 		})
 	}
 }
@@ -198,7 +197,7 @@ func TestCancelDeadlineRemainsRecoverableWithIdentity(t *testing.T) {
 	require.Equal(t, currentOrder, result.Order)
 	persisted, err := f.store.GetOperatorAction(context.Background(), "space-1", "cancel-1")
 	require.NoError(t, err)
-	require.Equal(t, string(operatordomain.StatusRunning), persisted.Status)
+	require.Equal(t, store.ActionStatusRunning, persisted.Status)
 	require.Contains(t, persisted.LastError, "deadline")
 }
 
@@ -256,12 +255,12 @@ func TestFlattenSharedSyncFailureIsNotHealthy(t *testing.T) {
 	defer f.store.DBForTest().Callback().Raw().Remove(callback)
 	result, err := s.FlattenLogicalAccount(context.Background(), FlattenCommand{SpaceID: "space-1", LogicalAccountID: "logical-1", ActionID: "flatten-1", Reason: "stop"})
 	require.ErrorIs(t, err, failure)
-	require.Equal(t, string(operatordomain.StatusRunning), result.Action.Status)
+	require.Equal(t, store.ActionStatusRunning, result.Action.Status)
 }
 
 func TestFlattenCanceledLockPersistsRetryAndKeepsIdentity(t *testing.T) {
 	f, s, _ := realSubmissionService(t)
-	action, _, err := f.store.CreateOperatorAction(context.Background(), store.OperatorActionRecord{SpaceID: "space-1", ActionID: "flatten-lock", LogicalAccountID: "logical-1", ActionType: string(operatordomain.ActionFlatten), RequestJSON: `{"logical_account_id":"logical-1"}`, Reason: "stop", Status: string(operatordomain.StatusRunning)})
+	action, _, err := f.store.CreateOperatorAction(context.Background(), store.OperatorActionRecord{SpaceID: "space-1", ActionID: "flatten-lock", LogicalAccountID: "logical-1", ActionType: store.ActionFlatten, RequestJSON: `{"logical_account_id":"logical-1"}`, Reason: "stop", Status: store.ActionStatusRunning})
 	require.NoError(t, err)
 	unlock := f.store.LockLogicalAccount("space-1", "logical-1")
 	defer unlock()
@@ -270,7 +269,7 @@ func TestFlattenCanceledLockPersistsRetryAndKeepsIdentity(t *testing.T) {
 	result, err := s.FlattenLogicalAccount(ctx, FlattenCommand{SpaceID: "space-1", ActionID: action.ActionID, LogicalAccountID: "logical-1", Reason: "stop"})
 	// 运行中的清仓拿不到锁时由工作线程继续，调用方看到“运行中”，不报错。
 	require.NoError(t, err)
-	require.Equal(t, string(operatordomain.StatusRunning), result.Action.Status)
+	require.Equal(t, store.ActionStatusRunning, result.Action.Status)
 	require.Equal(t, action.ActionID, result.Action.ActionID)
 	require.Contains(t, result.Action.LastError, "deadline")
 }
@@ -290,7 +289,7 @@ func TestCancelDiagnosticAndCompletionWriteFailureKeepDurableAction(t *testing.T
 				orders.Adapters = cancelDeadlineAdapter{a}
 				orders.Syncer = databaseSubmissionSyncer{f.store}
 			}
-			action, _, err := f.store.CreateOperatorAction(context.Background(), store.OperatorActionRecord{SpaceID: "space-1", ActionID: "cancel-write", LogicalAccountID: "logical-1", ActionType: string(operatordomain.ActionCancelOrder), RequestJSON: `{"order_id":"` + accepted.Order.OrderID + `"}`, Reason: "stop", Status: string(operatordomain.StatusRunning)})
+			action, _, err := f.store.CreateOperatorAction(context.Background(), store.OperatorActionRecord{SpaceID: "space-1", ActionID: "cancel-write", LogicalAccountID: "logical-1", ActionType: store.ActionCancelOrder, RequestJSON: `{"order_id":"` + accepted.Order.OrderID + `"}`, Reason: "stop", Status: store.ActionStatusRunning})
 			require.NoError(t, err)
 			failure := errors.New("action update unavailable")
 			callback := "test:cancel_action_write"
@@ -328,7 +327,7 @@ func TestFlattenRecoversUnknownChildBeforeQuoteAndNeverCompletesUncertain(t *tes
 	require.Zero(t, a.posts)
 	persisted, err := f.store.GetOperatorAction(context.Background(), "space-1", action.ActionID)
 	require.NoError(t, err)
-	require.Equal(t, string(operatordomain.StatusRunning), persisted.Status)
+	require.Equal(t, store.ActionStatusRunning, persisted.Status)
 }
 
 func TestManualRecoveryBusinessRejectionAndUnknownQuery(t *testing.T) {
@@ -343,9 +342,9 @@ func TestManualRecoveryBusinessRejectionAndUnknownQuery(t *testing.T) {
 			require.NoError(t, f.store.DBForTest().Exec("UPDATE t_operator_actions SET c_action_type='MANUAL_ORDER',c_request_json=? WHERE c_action_id=?", raw, accepted.Action.ActionID).Error)
 			action, err := f.store.GetOperatorAction(context.Background(), "space-1", accepted.Action.ActionID)
 			require.NoError(t, err)
-			want := string(operatordomain.StatusFailed)
+			want := store.ActionStatusFailed
 			if path == "unknown" {
-				want = string(operatordomain.StatusRunning)
+				want = store.ActionStatusRunning
 				require.NoError(t, f.store.DBForTest().Exec("UPDATE t_trade_orders SET c_state='SUBMIT_UNKNOWN',c_submitted_at=? WHERE c_order_id=?", f.now.UnixMilli(), accepted.Order.OrderID).Error)
 				a.lookupErr = errors.New("temporary lookup failure")
 			} else {
@@ -365,21 +364,21 @@ func TestManualRecoveryBusinessRejectionAndUnknownQuery(t *testing.T) {
 }
 
 func TestManualAndCancelLockWaitsAreCancelableAndKeepDurableIDs(t *testing.T) {
-	for _, kind := range []string{string(operatordomain.ActionManualOrder), string(operatordomain.ActionCancelOrder)} {
+	for _, kind := range []string{store.ActionManualOrder, store.ActionCancelOrder} {
 		t.Run(kind, func(t *testing.T) {
 			f, s, _ := realSubmissionService(t)
 			command := submissionCommand(f)
 			accepted, err := s.PlaceOrder(context.Background(), command)
 			require.NoError(t, err)
 			var raw string
-			if kind == string(operatordomain.ActionManualOrder) {
+			if kind == store.ActionManualOrder {
 				raw, err = manualOrderRequestJSON(command)
 				require.NoError(t, err)
 			} else {
 				raw = `{"order_id":"` + accepted.Order.OrderID + `"}`
 			}
 			require.NoError(t, f.store.DBForTest().Exec("UPDATE t_operator_actions SET c_action_type=?,c_request_json=? WHERE c_action_id=?", kind, raw, accepted.Action.ActionID).Error)
-			if kind == string(operatordomain.ActionManualOrder) {
+			if kind == store.ActionManualOrder {
 				// 接管流程：等锁超时只是暂时没做完，对调用方算受理成功。
 				require.NoError(t, f.store.DBForTest().Exec(`UPDATE t_operator_actions SET c_result_json=json_set(c_result_json, '$.takeover', json('true')) WHERE c_action_id=?`, accepted.Action.ActionID).Error)
 			}
@@ -389,7 +388,7 @@ func TestManualAndCancelLockWaitsAreCancelableAndKeepDurableIDs(t *testing.T) {
 			defer cancel()
 			var action store.OperatorActionRecord
 			var orderID string
-			if kind == string(operatordomain.ActionManualOrder) {
+			if kind == store.ActionManualOrder {
 				got, callErr := s.PlaceOrder(ctx, command)
 				err = callErr
 				action = got.Action
@@ -400,7 +399,7 @@ func TestManualAndCancelLockWaitsAreCancelableAndKeepDurableIDs(t *testing.T) {
 				action = got.Action
 				orderID = got.Order.OrderID
 			}
-			if kind == string(operatordomain.ActionManualOrder) {
+			if kind == store.ActionManualOrder {
 				require.NoError(t, err)
 			} else {
 				require.ErrorIs(t, err, context.DeadlineExceeded)
@@ -467,12 +466,12 @@ func TestSubmitWorkerLockTimeoutContinuesNextActionWithHealthyDiagnostics(t *tes
 			} else {
 				current, err := f.store.GetOperatorAction(context.Background(), "space-1", first.Action.ActionID)
 				require.NoError(t, err)
-				require.Equal(t, string(operatordomain.StatusRunning), current.Status)
+				require.Equal(t, store.ActionStatusRunning, current.Status)
 				require.Contains(t, current.LastError, "deadline")
 			}
 			current, err := f.store.GetOperatorAction(context.Background(), "space-1", second.Action.ActionID)
 			require.NoError(t, err)
-			require.Equal(t, string(operatordomain.StatusCompleted), current.Status)
+			require.Equal(t, store.ActionStatusCompleted, current.Status)
 		})
 	}
 }
