@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	gonanoid "github.com/matoous/go-nanoid/v2"
+	equityapp "github.com/mooyang-code/moox/modules/trade/internal/application/equity"
 	"github.com/mooyang-code/moox/modules/trade/internal/application/exposure"
 	orderapp "github.com/mooyang-code/moox/modules/trade/internal/application/order"
 	targetapp "github.com/mooyang-code/moox/modules/trade/internal/application/target"
@@ -51,14 +53,25 @@ type Readiness struct {
 type Service struct {
 	Store  *store.Store
 	Syncer AccountSyncer
+	// Equity 用于成员变更与资金设置变更前后的组合受管权益估值（事务外执行）；为空时自动按 Store 构造默认估值器。
+	Equity EquityEvaluator
 	// Prices 用于判断现货零头的最小名义金额；为空时只比较最小数量。
 	Prices         targetapp.PriceSource
 	Now            func() time.Time
+	NewCashflowID  func() string
 	MaxSnapshotAge time.Duration
 	// OnFundSettingsChanged 在资金设置保存后调用，通知资金维护任务重新检查；为空时不通知。
 	OnFundSettingsChanged func(spaceID, logicalAccountID string)
 	// WakeTarget 在关闭策略会话（CloseTargetSession）提交之后唤醒这个组合的执行器，接法同事件消费者的 WakeTarget；为空时不唤醒（测试用）。
 	WakeTarget func(spaceID, logicalAccountID string)
+}
+
+// EquityEvaluator 用冻结的成员余额快照与报价成对估算结构性变更前后的组合受管权益。
+type EquityEvaluator interface {
+	EvaluateLogicalAccountChange(
+		ctx context.Context,
+		req equityapp.ChangeValuationRequest,
+	) (equityapp.LogicalValuation, equityapp.LogicalValuation, error)
 }
 
 type AccountSyncer interface {
@@ -161,7 +174,7 @@ func (s *Service) UpdateOrderSettings(
 	})
 }
 
-// UpdateFundSettings 校验并保存资金设置，保存后通知资金维护任务重新检查。
+// UpdateFundSettings 校验并保存资金设置，并在受管权益因设置变化而改变时于同一事务内记录现金流与刷新当前分钟桶权益点。
 func (s *Service) UpdateFundSettings(
 	ctx context.Context,
 	spaceID string,
@@ -181,21 +194,78 @@ func (s *Service) UpdateFundSettings(
 		return store.LogicalAccountRecord{}, fmt.Errorf("%w: %v", store.ErrInvalidRecord, err)
 	}
 	maintenance := parsed.BNBDiscount || parsed.BNBReserveEnabled() || parsed.DustConvert || len(parsed.StablecoinTargets) > 0
-	// 下面的检查读组合和成员的当前状态，放在组合锁里做：和加成员、改成员互斥，不会检查通过后成员又变了。
-	check := func(existing store.LogicalAccountRecord) error {
-		// BNB 抵扣、BNB 保留、小额兑换和稳定币调平只对实盘组合生效：模拟盘组合设了也没有任何维护任务去补，
-		// 换算目标时却会一直扣着 BNB 的缺口，所以直接拒绝。
-		if existing.ExecutionMode() == string(exchange.ExecutionModePaper) && maintenance {
-			return fmt.Errorf("%w: 模拟盘组合不支持 BNB 抵扣、BNB 保留、小额兑换和稳定币保证金（只对实盘生效）", store.ErrInvalidRecord)
+
+	unlock, lockErr := s.Store.LockLogicalAccountContext(ctx, spaceID, logicalAccountID)
+	if lockErr != nil {
+		return store.LogicalAccountRecord{}, lockErr
+	}
+	defer unlock()
+
+	existing, err := s.Store.GetLogicalAccount(ctx, spaceID, logicalAccountID)
+	if err != nil {
+		return store.LogicalAccountRecord{}, err
+	}
+	if existing.ExecutionMode() == string(exchange.ExecutionModePaper) && maintenance {
+		return store.LogicalAccountRecord{}, fmt.Errorf("%w: 模拟盘组合不支持 BNB 抵扣、BNB 保留、小额兑换和稳定币保证金（只对实盘生效）", store.ErrInvalidRecord)
+	}
+	if maintenance {
+		if err := s.requireBinanceMembers(ctx, spaceID, logicalAccountID); err != nil {
+			return store.LogicalAccountRecord{}, err
 		}
-		if !maintenance {
+	}
+
+	// 事务外估值：仅当组合存在启用成员、旧设置可读、且本次修改影响了受管权益口径时才成对估值；差额为 0 时不记现金流。
+	enabledMembers, err := s.Store.ListLogicalAccountMembers(ctx, spaceID, logicalAccountID, false)
+	if err != nil {
+		return store.LogicalAccountRecord{}, err
+	}
+	var (
+		recordChange bool
+		beforeVal    equityapp.LogicalValuation
+		afterVal     equityapp.LogicalValuation
+	)
+	if len(enabledMembers) > 0 {
+		oldSettings, resolveErr := s.Store.ResolveFundSettings(existing)
+		if resolveErr != nil {
+			log.WarnContextf(ctx, "组合 %s 旧资金设置不可解析，本次更新跳过结构性现金流估算：%v", logicalAccountID, resolveErr)
+		} else if !fundSettingsEquityImpactEqual(oldSettings, parsed) {
+			memberIDs := memberTradingAccountIDs(enabledMembers)
+			var evalErr error
+			beforeVal, afterVal, evalErr = s.equityEvaluator().EvaluateLogicalAccountChange(ctx, equityapp.ChangeValuationRequest{
+				SpaceID:               spaceID,
+				LogicalAccountID:      logicalAccountID,
+				BeforeMemberIDs:       memberIDs,
+				BeforeSettings:        oldSettings,
+				AfterMemberIDs:        memberIDs,
+				AfterSettings:         parsed,
+				AllowDegradedFallback: false,
+			})
+			if evalErr != nil {
+				return store.LogicalAccountRecord{}, evalErr
+			}
+			if !afterVal.Equity.Sub(beforeVal.Equity).IsZero() {
+				recordChange = true
+			}
+		}
+	}
+
+	if err := s.Store.Transaction(ctx, func(tx *store.Tx) error {
+		if err := tx.SetLogicalAccountFundSettings(spaceID, logicalAccountID, canonical); err != nil {
+			return err
+		}
+		if !recordChange {
 			return nil
 		}
-		return s.requireBinanceMembers(ctx, spaceID, logicalAccountID)
+		// 事务写锁内取时间，确保此前已提交的任意权益采样桶都不晚于本次刷新桶。
+		return s.writeStructuralCashflowAndPoint(
+			tx, existing, "", store.CashflowSourceSettingsAdjust,
+			beforeVal, afterVal, true, s.now(),
+		)
+	}); err != nil {
+		return store.LogicalAccountRecord{}, err
 	}
-	record, err := s.saveSettings(ctx, spaceID, logicalAccountID, check, func(tx *store.Tx) error {
-		return tx.SetLogicalAccountFundSettings(spaceID, logicalAccountID, canonical)
-	})
+
+	record, err := s.Store.GetLogicalAccount(ctx, spaceID, logicalAccountID)
 	if err == nil && s.OnFundSettingsChanged != nil {
 		s.OnFundSettingsChanged(spaceID, logicalAccountID)
 	}
@@ -362,12 +432,94 @@ func (s *Service) putMember(ctx context.Context, command AddMemberCommand) error
 	if err := s.checkMemberAgainstFundSettings(ctx, command); err != nil {
 		return err
 	}
+	logical, err := s.Store.GetLogicalAccount(ctx, command.SpaceID, command.LogicalAccountID)
+	if err != nil {
+		return err
+	}
+	members, err := s.Store.ListLogicalAccountMembers(ctx, command.SpaceID, command.LogicalAccountID, true)
+	if err != nil {
+		return err
+	}
+	wasMember := false
+	wasEnabled := false
+	beforeEnabledIDs := make([]string, 0, len(members))
+	for _, member := range members {
+		if member.Enabled {
+			beforeEnabledIDs = append(beforeEnabledIDs, member.TradingAccountID)
+		}
+		if member.TradingAccountID == command.TradingAccountID {
+			wasMember = true
+			wasEnabled = member.Enabled
+		}
+	}
+
+	var (
+		source          string
+		afterEnabledIDs []string
+	)
+	switch {
+	case !wasMember && command.Enabled:
+		source = store.CashflowSourceMemberJoin
+		afterEnabledIDs = append(append([]string(nil), beforeEnabledIDs...), command.TradingAccountID)
+	case wasMember && !wasEnabled && command.Enabled:
+		source = store.CashflowSourceMemberEnable
+		afterEnabledIDs = append(append([]string(nil), beforeEnabledIDs...), command.TradingAccountID)
+	case wasMember && wasEnabled && !command.Enabled:
+		source = store.CashflowSourceMemberDisable
+		afterEnabledIDs = removeID(beforeEnabledIDs, command.TradingAccountID)
+	}
+
+	var (
+		recordChange bool
+		beforeVal    equityapp.LogicalValuation
+		afterVal     equityapp.LogicalValuation
+	)
+	if source != "" && logical.CanEditMembers() {
+		// 仅在执行账户存在且环境与结算币均匹配时才做事务外估值；非 ErrRecordNotFound 读错误直接返回，绝不静默跳过现金流与权益点刷新。
+		acct, acctErr := s.Store.GetTradingAccount(ctx, command.SpaceID, command.TradingAccountID)
+		if acctErr != nil && !errors.Is(acctErr, gorm.ErrRecordNotFound) {
+			return acctErr
+		}
+		if acctErr == nil &&
+			string(acct.EffectiveEnvironment()) == logical.Environment &&
+			acct.SettlementAsset == logical.SettlementAsset {
+			settings, resolveErr := s.Store.ResolveFundSettings(logical)
+			if resolveErr != nil {
+				settings, _, _ = fundsettings.ParseLenient("")
+			}
+			// 停用成员在凭证失效或无会话时不能阻断，允许降级估值；加入/启用成员要求实时估值成功。
+			allowDegraded := source == store.CashflowSourceMemberDisable
+			beforeVal, afterVal, err = s.equityEvaluator().EvaluateLogicalAccountChange(ctx, equityapp.ChangeValuationRequest{
+				SpaceID:               command.SpaceID,
+				LogicalAccountID:      command.LogicalAccountID,
+				BeforeMemberIDs:       beforeEnabledIDs,
+				BeforeSettings:        settings,
+				AfterMemberIDs:        afterEnabledIDs,
+				AfterSettings:         settings,
+				AllowDegradedFallback: allowDegraded,
+			})
+			if err != nil {
+				return err
+			}
+			recordChange = true
+		}
+	}
+
 	return s.Store.Transaction(ctx, func(tx *store.Tx) error {
-		return tx.PutLogicalAccountMember(store.LogicalAccountMemberRecord{
+		if err := tx.PutLogicalAccountMember(store.LogicalAccountMemberRecord{
 			SpaceID: command.SpaceID, LogicalAccountID: command.LogicalAccountID,
 			TradingAccountID: command.TradingAccountID,
 			Enabled:          command.Enabled, Priority: command.Priority,
-		})
+		}); err != nil {
+			return err
+		}
+		if !recordChange {
+			return nil
+		}
+		return s.writeStructuralCashflowAndPoint(
+			tx, logical, command.TradingAccountID, source,
+			beforeVal, afterVal, len(afterEnabledIDs) > 0, s.now(),
+		)
 	})
 }
 
@@ -431,9 +583,66 @@ func (s *Service) RemoveMember(
 		}
 		return "", ErrRemovalHasExposure
 	}
+	logical, logicalErr := s.Store.GetLogicalAccount(ctx, spaceID, logicalAccountID)
+	if logicalErr != nil && !errors.Is(logicalErr, gorm.ErrRecordNotFound) {
+		return "", logicalErr
+	}
+	var (
+		recordChange    bool
+		beforeVal       equityapp.LogicalValuation
+		afterVal        equityapp.LogicalValuation
+		hasAfterMembers bool
+	)
+	if logicalErr == nil && logical.CanEditMembers() {
+		members, listErr := s.Store.ListLogicalAccountMembers(ctx, spaceID, logicalAccountID, true)
+		if listErr != nil {
+			return "", listErr
+		}
+		wasEnabled := false
+		beforeEnabledIDs := make([]string, 0, len(members))
+		for _, member := range members {
+			if member.Enabled {
+				beforeEnabledIDs = append(beforeEnabledIDs, member.TradingAccountID)
+				if member.TradingAccountID == tradingAccountID {
+					wasEnabled = true
+				}
+			}
+		}
+		if wasEnabled {
+			afterEnabledIDs := removeID(beforeEnabledIDs, tradingAccountID)
+			hasAfterMembers = len(afterEnabledIDs) > 0
+			settings, resolveErr := s.Store.ResolveFundSettings(logical)
+			if resolveErr != nil {
+				settings, _, _ = fundsettings.ParseLenient("")
+			}
+			beforeVal, afterVal, err = s.equityEvaluator().EvaluateLogicalAccountChange(ctx, equityapp.ChangeValuationRequest{
+				SpaceID:               spaceID,
+				LogicalAccountID:      logicalAccountID,
+				BeforeMemberIDs:       beforeEnabledIDs,
+				BeforeSettings:        settings,
+				AfterMemberIDs:        afterEnabledIDs,
+				AfterSettings:         settings,
+				AllowDegradedFallback: true,
+			})
+			if err != nil {
+				return "", err
+			}
+			recordChange = true
+		}
+	}
+
 	if err := s.Store.Transaction(ctx, func(tx *store.Tx) error {
-		return tx.DeleteLogicalAccountMember(
+		if err := tx.DeleteLogicalAccountMember(
 			spaceID, logicalAccountID, tradingAccountID,
+		); err != nil {
+			return err
+		}
+		if !recordChange {
+			return nil
+		}
+		return s.writeStructuralCashflowAndPoint(
+			tx, logical, tradingAccountID, store.CashflowSourceMemberLeave,
+			beforeVal, afterVal, hasAfterMembers, s.now(),
 		)
 	}); err != nil {
 		return "", err
@@ -879,4 +1088,166 @@ func (s *Service) now() time.Time {
 		return s.Now().UTC()
 	}
 	return time.Now().UTC()
+}
+
+func (s *Service) newCashflowID() string {
+	if s != nil && s.NewCashflowID != nil {
+		return s.NewCashflowID()
+	}
+	id, err := gonanoid.New()
+	if err != nil {
+		panic(fmt.Sprintf("generate cashflow ID: %v", err))
+	}
+	return id
+}
+
+func (s *Service) equityEvaluator() EquityEvaluator {
+	if s != nil && s.Equity != nil {
+		return s.Equity
+	}
+	return &equityapp.Service{Store: s.Store, Now: s.Now}
+}
+
+func memberTradingAccountIDs(members []store.LogicalAccountMemberRecord) []string {
+	ids := make([]string, 0, len(members))
+	for _, m := range members {
+		ids = append(ids, m.TradingAccountID)
+	}
+	return ids
+}
+
+func removeID(ids []string, target string) []string {
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if id != target {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// writeStructuralCashflowAndPoint 在同一数据库事务内写入结构性现金流（差额非 0 时）并强制刷新当前分钟桶的组合权益点。
+func (s *Service) writeStructuralCashflowAndPoint(
+	tx *store.Tx,
+	logical store.LogicalAccountRecord,
+	tradingAccountID string,
+	source string,
+	beforeVal equityapp.LogicalValuation,
+	afterVal equityapp.LogicalValuation,
+	hasAfterMembers bool,
+	at time.Time,
+) error {
+	occurredAt := at.UTC().UnixMilli()
+	bucketTime := equityapp.MinuteBucket(at)
+	delta := afterVal.Equity.Sub(beforeVal.Equity)
+	if !delta.IsZero() {
+		if err := tx.InsertCashflow(store.CashflowRecord{
+			SpaceID:          logical.SpaceID,
+			CashflowID:       s.newCashflowID(),
+			LogicalAccountID: logical.LogicalAccountID,
+			TradingAccountID: tradingAccountID,
+			Source:           source,
+			Asset:            logical.SettlementAsset,
+			Amount:           delta.String(),
+			Value:            delta.String(),
+			ValuationSource:  store.ValuationSnapshot,
+			OccurredAt:       occurredAt,
+			Status:           store.CashflowStatusConfirmed,
+		}); err != nil {
+			return err
+		}
+	}
+
+	if bucketTime <= 0 {
+		return nil
+	}
+	var sourceTime int64
+	switch {
+	case !hasAfterMembers:
+		// 无启用成员时权益恒为 0，ResolveLogicalAccountEquity 已按 <= 0 拦截，写入 occurredAt 可挡住同桶更旧采样。
+		sourceTime = occurredAt
+	case afterVal.TradableFresh && afterVal.SourceTime > 0:
+		sourceTime = afterVal.SourceTime
+	default:
+		// 存在未启用/未就绪/未同步或降级估值的成员时，写入明确过期的正时间戳 1：
+		// 既保证绩效曲线当前桶同步更新，又绝不会绕过 ResolveLogicalAccountEquity 的 90 秒新鲜度门禁。
+		sourceTime = 1
+	}
+	var pnlPtr *string
+	if hasAfterMembers && afterVal.UnrealizedPnL != nil {
+		v := afterVal.UnrealizedPnL.String()
+		pnlPtr = &v
+	}
+	return tx.ForceUpsertLogicalAccountEquityPoint(store.EquityPointRecord{
+		SpaceID:          logical.SpaceID,
+		LogicalAccountID: logical.LogicalAccountID,
+		BucketTime:       bucketTime,
+		Equity:           afterVal.Equity.String(),
+		AvailableFunds:   afterVal.AvailableFunds.String(),
+		UsedMargin:       afterVal.UsedMargin.String(),
+		UnrealizedPnL:    pnlPtr,
+		SourceTime:       sourceTime,
+	})
+}
+
+// fundSettingsEquityImpactEqual 判断两份资金设置在影响组合受管权益与受管资产集合的字段上是否完全一致。
+func fundSettingsEquityImpactEqual(a, b fundsettings.Settings) bool {
+	if a.BNBReserveEnabled() != b.BNBReserveEnabled() {
+		return false
+	}
+	if !decimalMapEqual(a.MarginCoins, b.MarginCoins) {
+		return false
+	}
+	if !stringSetEqual(a.StablecoinMargin, b.StablecoinMargin) {
+		return false
+	}
+	if !decimalMapKeysEqual(a.StablecoinTargets, b.StablecoinTargets) {
+		return false
+	}
+	return stringSetEqual(a.ArbitrageBaseAssets, b.ArbitrageBaseAssets)
+}
+
+func decimalMapEqual(a, b map[string]shared.Decimal) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, va := range a {
+		vb, ok := b[k]
+		if !ok || va.Cmp(vb) != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func decimalMapKeysEqual(a, b map[string]shared.Decimal) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k := range a {
+		if _, ok := b[k]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func stringSetEqual(a, b []string) bool {
+	setA := make(map[string]struct{}, len(a))
+	for _, v := range a {
+		setA[strings.ToUpper(strings.TrimSpace(v))] = struct{}{}
+	}
+	setB := make(map[string]struct{}, len(b))
+	for _, v := range b {
+		setB[strings.ToUpper(strings.TrimSpace(v))] = struct{}{}
+	}
+	if len(setA) != len(setB) {
+		return false
+	}
+	for k := range setA {
+		if _, ok := setB[k]; !ok {
+			return false
+		}
+	}
+	return true
 }

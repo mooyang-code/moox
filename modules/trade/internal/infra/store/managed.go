@@ -24,24 +24,57 @@ func (s *Store) ManagedAssets(ctx context.Context, spaceID, tradingAccountID str
 	if !account.HasBalanceMarket() {
 		return map[string]struct{}{account.SettlementAsset: {}}, nil
 	}
-	managedKeys, err := s.ManagedSymbolKeys(ctx, spaceID, tradingAccountID)
-	if err != nil {
-		return nil, err
-	}
-	// targetInstruments 是当前目标里的标的（按标的 ID）。
-	targetInstruments := map[string]struct{}{}
 	// 设置按账户所属组合读（含停用成员，和清仓同一个入口）：数值字段坏了按默认处理，排除字段坏了报错、不下单。
 	settings, settingsErr := s.FundSettingsForAccount(ctx, spaceID, tradingAccountID)
 	if settingsErr != nil {
 		return nil, settingsErr
 	}
 	// 目标里的标的只在成员启用时并入受管资产。
+	logicalID := ""
 	logical, _, err := s.FindLogicalAccountByTradingAccount(ctx, spaceID, tradingAccountID)
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, err
 	}
 	if err == nil {
-		target, targetErr := s.GetLogicalAccountTarget(ctx, spaceID, logical.LogicalAccountID)
+		logicalID = logical.LogicalAccountID
+	}
+	return s.managedAssetsWithInputs(ctx, spaceID, logicalID, account, settings)
+}
+
+// ManagedAssetsForLogical 按显式指定的目标组合与资金设置计算某执行账户的受管资产集合，
+// 用于成员加入前或资金设置变更前的模拟估值（此时库里尚未写入新的成员关系或新设置）。
+func (s *Store) ManagedAssetsForLogical(
+	ctx context.Context,
+	spaceID string,
+	logicalAccountID string,
+	tradingAccountID string,
+	settings fundsettings.Settings,
+) (map[string]struct{}, error) {
+	account, err := s.GetTradingAccountByID(ctx, tradingAccountID)
+	if err != nil {
+		return nil, err
+	}
+	if !account.HasBalanceMarket() {
+		return map[string]struct{}{account.SettlementAsset: {}}, nil
+	}
+	return s.managedAssetsWithInputs(ctx, spaceID, logicalAccountID, account, settings)
+}
+
+func (s *Store) managedAssetsWithInputs(
+	ctx context.Context,
+	spaceID string,
+	logicalAccountID string,
+	account TradingAccountRecord,
+	settings fundsettings.Settings,
+) (map[string]struct{}, error) {
+	managedKeys, err := s.ManagedSymbolKeys(ctx, spaceID, account.TradingAccountID)
+	if err != nil {
+		return nil, err
+	}
+	// targetInstruments 是当前目标里的标的（按标的 ID）。
+	targetInstruments := map[string]struct{}{}
+	if logicalAccountID != "" {
+		target, targetErr := s.GetLogicalAccountTarget(ctx, spaceID, logicalAccountID)
 		if targetErr != nil && !errors.Is(targetErr, gorm.ErrRecordNotFound) {
 			return nil, targetErr
 		}
@@ -49,7 +82,7 @@ func (s *Store) ManagedAssets(ctx context.Context, spaceID, tradingAccountID str
 			targetInstruments[current.InstrumentID] = struct{}{}
 		}
 	}
-	instruments, err := s.ListInstrumentsForAccount(ctx, tradingAccountID)
+	instruments, err := s.ListInstrumentsForAccount(ctx, account.TradingAccountID)
 	if err != nil {
 		return nil, err
 	}
