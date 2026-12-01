@@ -69,16 +69,16 @@ func TestStoredInspectionToPBHandlesEmptyAndStructured(t *testing.T) {
 	require.Nil(t, storedInspectionToPB("{bad"))
 
 	encoded, err := (exchange.Inspection{
-		AccountMode:       exchange.AccountModeBinancePortfolioMargin,
-		CanTradeSpot:      true,
-		CanTradeSwap:      true,
-		IPRestricted:      true,
-		PositionMode:      exchange.PositionModeOneWay,
-		AvailableMarkets:  []exchange.MarketType{exchange.MarketTypeSpot, exchange.MarketTypeSwap},
-		Blockers:          []exchange.InspectionFinding{{Code: exchange.FindingWithdrawPermission, Message: "提现权限已开启"}},
-		InspectedAt:       time.UnixMilli(1700000000123).UTC(),
+		AccountMode:         exchange.AccountModeBinancePortfolioMargin,
+		CanTradeSpot:        true,
+		CanTradeSwap:        true,
+		IPRestricted:        true,
+		PositionMode:        exchange.PositionModeOneWay,
+		AvailableMarkets:    []exchange.MarketType{exchange.MarketTypeSpot, exchange.MarketTypeSwap},
+		Blockers:            []exchange.InspectionFinding{{Code: exchange.FindingWithdrawPermission, Message: "提现权限已开启"}},
+		InspectedAt:         time.UnixMilli(1700000000123).UTC(),
 		ConsecutiveFailures: 2,
-		LastFailure:       "timeout",
+		LastFailure:         "timeout",
 	}).Encode()
 	require.NoError(t, err)
 	pb := storedInspectionToPB(encoded)

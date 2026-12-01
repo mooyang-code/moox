@@ -349,11 +349,15 @@ func (s *Service) runFlatten(
 	// 锁内重读后动作仍在运行：把它置为运行的那次调用已在同一事务里写过暂停。工作线程恢复时不再重复写暂停，
 	// 防止覆写风控减仓写入的暂停来源（MARGIN）和减仓状态。
 	alreadyRunning := found && existing.Status == store.ActionStatusRunning
+	// 锁前判定为恢复运行中动作、但等锁期间动作已落终态（COMPLETED/PARTIAL/FAILED）：不再重启，直接返回已落库终态。
+	if resuming && !alreadyRunning {
+		return previous, nil
+	}
 	var action store.OperatorActionRecord
 	var other *store.OperatorActionRecord
 	err = s.Store.Transaction(ctx, func(tx *store.Tx) error {
 		// 锁内再查一次，防止两个请求同时通过锁前的检查；恢复自身动作时同样不查。
-		if !resuming {
+		if !alreadyRunning {
 			for _, actionType := range flattenActionTypes {
 				running, err := tx.RunningOperatorActionsOfType(plan.spaceID, plan.logicalAccountID, actionType)
 				if err != nil {
@@ -411,7 +415,7 @@ func (s *Service) runFlatten(
 	// 这一轮执行的起点：运行中的动作被工作线程反复恢复时沿用原来的起点；从 FAILED、PARTIAL 重新进入运行（同一个动作号重试）、
 	// 或刚创建时记现在（Unix 毫秒，与 t_trade_orders.c_ctime 的毫秒粒度对齐）。
 	attemptStart := s.clock().UnixMilli()
-	if resuming {
+	if alreadyRunning {
 		if previous.progress.AttemptStartedAt > 0 {
 			attemptStart = previous.progress.AttemptStartedAt
 		} else if !existing.CreatedAt.IsZero() {
@@ -434,7 +438,7 @@ func (s *Service) runFlatten(
 		}
 	}
 	// 上一次已经定了结局、只差收拾子单：这次只收拾，不再下单。上一轮记下的各账户进度、进入收尾的时间保留。
-	if resuming && previous.progress.FinishingStatus != "" {
+	if alreadyRunning && previous.progress.FinishingStatus != "" {
 		state.progress.Accounts = previous.progress.Accounts
 		state.progress.Unblocked = previous.progress.Unblocked
 		state.progress.FinishingSince = previous.progress.FinishingSince

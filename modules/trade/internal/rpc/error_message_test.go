@@ -89,6 +89,9 @@ func TestErrorInfoKeepsUserFacingMessages(t *testing.T) {
 		{accountapp.ErrPaperAccountImmutable, tradepb.ErrorCode_INVALID_PARAM},
 		{accountapp.ErrOrderRetentionPaperOnly, tradepb.ErrorCode_INVALID_PARAM},
 		{accountapp.ErrInvalidOrderRetention, tradepb.ErrorCode_INVALID_PARAM},
+		{store.ErrInvalidLogicalAccount, tradepb.ErrorCode_INVALID_PARAM},
+		{store.ErrAutomationState, tradepb.ErrorCode_INVALID_PARAM},
+		{store.ErrInvalidOperatorAction, tradepb.ErrorCode_INVALID_PARAM},
 		{operatorapp.RecordedFailure("撤单还没有得到交易所确认：订单 o1"), tradepb.ErrorCode_INNER_ERR},
 		{accountapp.ErrInspectionUnavailable, tradepb.ErrorCode_INNER_ERR},
 	}

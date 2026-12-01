@@ -494,6 +494,14 @@ func (tx *Tx) CreateOrder(record OrderRecord) error {
 	if record.Version == 0 {
 		record.Version = 1
 	}
+	createdAtMS := time.Now().UTC().UnixMilli()
+	if !record.CreatedAt.IsZero() {
+		createdAtMS = record.CreatedAt.UTC().UnixMilli()
+	}
+	updatedAtMS := createdAtMS
+	if !record.UpdatedAt.IsZero() {
+		updatedAtMS = record.UpdatedAt.UTC().UnixMilli()
+	}
 	return writeError(tx.db.Exec(execInsertOrder,
 		record.SpaceID, record.OrderID, record.TradingAccountID, record.ClientOrderID,
 		record.ExchangeOrderID, record.Exchange, record.MarketType, record.InstrumentID, record.ExchangeSymbol,
@@ -505,6 +513,7 @@ func (tx *Tx) CreateOrder(record OrderRecord) error {
 		record.ReservedAsset, record.ReservedQuantity,
 		record.RemainingReservedQuantity, record.PaperExecutionPrice, record.FirstMatchPending,
 		record.RejectCode, record.RejectReason, record.ExchangeUpdatedAt, record.Version, record.SubmittedAt, record.FinishedAt,
+		createdAtMS, updatedAtMS,
 	).Error)
 }
 
@@ -1965,8 +1974,8 @@ const (
 			c_state, c_attempt, c_filled_quantity, c_average_price,
 			c_reserved_asset, c_reserved_quantity, c_remaining_reserved_quantity,
 			c_paper_execution_price, c_first_match_pending, c_reject_code, c_reject_reason,
-			c_exchange_updated_at, c_version, c_submitted_at, c_finished_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+			c_exchange_updated_at, c_version, c_submitted_at, c_finished_at, c_ctime, c_mtime
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 	// 按版本号更新订单。
 	execUpdateOrderVersioned = `UPDATE t_trade_orders
 		SET c_exchange_order_id = ?, c_state = ?, c_attempt = ?, c_quantity = ?, c_filled_quantity = ?,

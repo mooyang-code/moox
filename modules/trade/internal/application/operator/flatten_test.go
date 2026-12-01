@@ -495,3 +495,72 @@ func TestFlattenRunningReplayContinuesSameActionWithoutDuplicateChild(t *testing
 	require.Equal(t, store.ActionStatusCompleted, replayed.Action.Status)
 	require.Len(t, fixture.orders.specs, 1)
 }
+
+func TestResumeReduceDoesNotRestartOrOverwriteMarginPauseWhenFinishedDuringLockWait(t *testing.T) {
+	fixture := newOperatorFixture(t, exchange.MarketTypeSwap)
+	fixture.position(t, "account-a", "BTCUSDT", "2")
+	ctx := context.Background()
+	actionID := "margin-reduce-race"
+	reqJSON := `{"logical_account_id":"logical-1","reduce_ratio":"0.5"}`
+	runningAction := store.OperatorActionRecord{
+		SpaceID:          "space-1",
+		ActionID:         actionID,
+		LogicalAccountID: "logical-1",
+		ActionType:       store.ActionReduce,
+		Source:           store.ActionSourceMargin,
+		Reason:           "保证金率过低",
+		RequestJSON:      reqJSON,
+		Status:           store.ActionStatusRunning,
+		CreatedAt:        fixture.now,
+		UpdatedAt:        fixture.now,
+	}
+	require.NoError(t, fixture.store.Transaction(ctx, func(tx *store.Tx) error {
+		if err := tx.PauseLogicalAccount("space-1", "logical-1", store.Pause{
+			Source:       store.PauseSourceMargin,
+			MarginReduce: store.MarginReduced,
+			Reason:       "保证金率过低",
+		}); err != nil {
+			return err
+		}
+		_, _, err := tx.EnsureOperatorAction(runningAction)
+		return err
+	}))
+
+	// 持锁期间启动 ResumeOperatorAction，让它在锁前看到 RUNNING 后阻塞在等锁处；
+	// 随后把动作推进为 PARTIAL 终态再释放锁，验证恢复协程不会重启终态动作或覆盖 MARGIN 暂停来源。
+	unlock, err := fixture.store.LockLogicalAccountContext(ctx, "space-1", "logical-1")
+	require.NoError(t, err)
+
+	service := fixture.service()
+	done := make(chan error, 1)
+	go func() {
+		done <- service.ResumeOperatorAction(ctx, runningAction)
+	}()
+
+	time.Sleep(50 * time.Millisecond)
+	require.NoError(t, fixture.store.Transaction(ctx, func(tx *store.Tx) error {
+		finished := runningAction
+		finished.Status = store.ActionStatusPartial
+		finished.LastError = "已有终态"
+		finished.UpdatedAt = fixture.now.Add(time.Second)
+		if err := tx.UpdateOperatorAction(finished); err != nil {
+			return err
+		}
+		return tx.PauseLogicalAccount("space-1", "logical-1", store.Pause{
+			Source:       store.PauseSourceMargin,
+			MarginReduce: store.MarginReducePartial,
+			Reason:       "保证金率过低",
+		})
+	}))
+	unlock()
+
+	require.NoError(t, <-done)
+	persisted, err := fixture.store.GetOperatorAction(ctx, "space-1", actionID)
+	require.NoError(t, err)
+	require.Equal(t, store.ActionStatusPartial, persisted.Status, "等锁期间已落终态的动作不得被恢复协程重启")
+	logical, err := fixture.store.GetLogicalAccount(ctx, "space-1", "logical-1")
+	require.NoError(t, err)
+	require.Equal(t, store.PauseSourceMargin, logical.PauseSource, "不得用默认 USER 暂停覆写 MARGIN 暂停")
+	require.Equal(t, store.MarginReducePartial, logical.MarginReduceState)
+	require.Empty(t, fixture.orders.specs, "已落终态不得继续发单")
+}
