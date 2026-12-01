@@ -252,21 +252,20 @@ message ListReplaysReq { common.Page page = 1; }
 message ListReplaysRsp { common.RetInfo ret_info = 1; repeated Replay replays = 2; common.PageResult page_result = 3; }
 message ListReplayBarsReq { string replay_id = 1; common.Page page = 2; bool brief = 3; }  // brief 只返回曲线与摘要字段，不含目标、持仓与摘要 JSON
 message ListReplayBarsRsp { common.RetInfo ret_info = 1; repeated ReplayBar bars = 2; common.PageResult page_result = 3; }
-// ReplayInstrumentEvent 是单个标的在某个市场的一次仓位变动或缺价清算事件。
+// ReplayInstrumentEvent 是单个标的在某个市场的一次仓位状态变化或缺价清算事件。
 message ReplayInstrumentEvent {
-  int64 bar_end_time = 1;                // 发生仓位变动或清算的周期结束时刻（Unix 毫秒）
-  int64 bar_start_time = 2;              // 对应 Storage K 线的起始时刻（Unix 毫秒；按回放日历与频率换算，无法换算时为 0）
-  string action = 3;                     // open_long | add_long | reduce_long | close_long | open_short | add_short | reduce_short | close_short | reverse_long_to_short | reverse_short_to_long | liquidated
+  int64 bar_end_time = 1;                // 发生仓位状态变化或清算的周期结束时刻（Unix 毫秒）
+  int64 bar_start_time = 2;              // 对应 Storage K 线的起始时刻（Unix 毫秒；按回放日历与周期换算，无法换算时为 0）
+  string action = 3;                     // open_long | close_long | open_short | close_short | reverse_long_to_short | reverse_short_to_long | liquidated
   double prev_quantity = 4;              // 变动前的持仓数量（多头为正、空头为负）
   double quantity = 5;                   // 变动后的持仓数量（多头为正、空头为负；清仓或清算为 0）
-  double price = 6;                      // 估值参考价（优先取变动后持仓的 last_price，清仓或清算时取变动前估值价）
+  double price = 6;                      // 参考价格（开仓与反手取当期持仓 last_price，平仓优先取当期收盘价，仅缺价清算回退前价）
   double value = 7;                      // 变动后的持仓市值或永续名义价值（空头为负；清仓或清算为 0）
 }
 message ListReplayInstrumentEventsReq {
   string replay_id = 1;
   string instrument_id = 2;              // 标的 ID（不含市场后缀）
   string market = 3;                     // 可选：spot | swap | equity；单市场回放可省略，多市场回放必须指定以隔离现货与永续
-  string frequency = 4;                  // 可选：K 线周期（如 1d / 1h / 5m），传入或 DSL 声明 bar 时用于精确换算 bar_start_time
 }
 message ListReplayInstrumentEventsRsp { common.RetInfo ret_info = 1; repeated ReplayInstrumentEvent events = 2; }
 message CancelReplayReq { string replay_id = 1; }

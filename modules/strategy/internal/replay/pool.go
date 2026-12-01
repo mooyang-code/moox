@@ -217,7 +217,7 @@ func (p *poolPass) end() time.Time {
 func (p *poolPass) step(ctx context.Context, bar period.PeriodBoundaries, state engine.State) (engine.Decision, map[string]float64, map[string]float64, error) {
 	results := make([]pool.MemberResult, 0, len(p.members))
 	for _, member := range p.members {
-		decision, _, err := evaluateBar(ctx, member.program, member.resolved, member.markets, nil, p.membership, member.segments, bar, state.Members[member.id])
+		decision, _, err := evaluateBarFn(ctx, member.program, member.resolved, member.markets, nil, p.membership, member.segments, bar, state.Members[member.id])
 		if err != nil {
 			return engine.Decision{}, nil, nil, fmt.Errorf("成员 %s：%w", member.id, err)
 		}
@@ -395,28 +395,34 @@ func (r *Runner) replayPool(ctx context.Context, job store.Replay, strategy dsl.
 	acc.metrics.Limitations = append(limitations(r.liquidateAfter(), tags, resolved.Market.Has(dsl.MarketSwap), cfg.Spec.Fees.FundingColumn, job.SlippageBps), poolNote)
 	pass := newPoolPass(shared, job.SpaceID, resolved, pooled.Members, pooled.Programs, cfg, views, subjects, job, r, end, acc, abort, true)
 	book := r.newBook(job, resolved, acc)
+	exitWith := func(err error) (Metrics, error) {
+		if flushErr := book.flush(ctx); flushErr != nil {
+			r.logf("回放 %s 退出前落盘已算出的周期失败：%v", job.ReplayID, flushErr)
+		}
+		return acc.finish(), err
+	}
 	state := engine.State{}
 	chunk := r.chunkBars()
 	for start := 0; start < len(bars); start += chunk {
 		segment := bars[start:min(start+chunk, len(bars))]
 		if err := pass.load(ctx, segment); err != nil {
-			return acc.finish(), err
+			return exitWith(err)
+		}
+		if err := abort(ctx); err != nil {
+			return exitWith(err)
 		}
 		bars, segment = truncateBars(bars, start, chunk, pass.end(), resolved, acc)
 		for _, bar := range segment {
-			if err := abort(ctx); err != nil {
-				return acc.finish(), err
-			}
 			decision, prices, funding, err := pass.step(ctx, bar, state)
 			if err != nil {
-				return acc.finish(), err
+				return exitWith(err)
 			}
-			if err := book.settle(ctx, bar, decision, prices, funding, nil); err != nil {
-				return acc.finish(), err
+			if err := book.settle(bar, decision, prices, funding, nil); err != nil {
+				return exitWith(err)
 			}
 			state = decision.State
 		}
-		if err := r.Store.UpdateReplayProgress(ctx, job.ReplayID, segment[len(segment)-1].BarEnd, r.now()); err != nil {
+		if err := book.flush(ctx); err != nil {
 			return acc.finish(), err
 		}
 	}

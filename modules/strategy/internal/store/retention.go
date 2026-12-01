@@ -28,6 +28,10 @@ const (
 			WHERE c_status IN ('succeeded', 'failed', 'cancelled')
 		)
 		WHERE c_rank > ?`
+	// sqlDeleteReplayEventsBatch 分批删除一个回放的单标的事件记录。
+	sqlDeleteReplayEventsBatch = `
+		DELETE FROM t_strategy_replay_events
+		WHERE rowid IN (SELECT rowid FROM t_strategy_replay_events WHERE c_replay_id = ? LIMIT ?)`
 	// sqlDeleteReplayBarsBatch 分批删除一个回放的周期记录。
 	sqlDeleteReplayBarsBatch = `
 		DELETE FROM t_strategy_replay_bars
@@ -95,15 +99,17 @@ func (s *Store) DeleteReplaysBeyond(ctx context.Context, keep int) (int64, error
 	return deleted, nil
 }
 
-// deleteReplay 先分批删除回放的周期记录，再删除任务本身，单条语句不会长时间占住唯一的数据库连接。
+// deleteReplay 先分批删除回放的事件索引与周期记录，再删除任务本身，单条语句不会长时间占住唯一的数据库连接。
 func (s *Store) deleteReplay(ctx context.Context, replayID string) (int64, error) {
-	for {
-		result := s.db.WithContext(ctx).Exec(sqlDeleteReplayBarsBatch, replayID, retentionBatch)
-		if result.Error != nil {
-			return 0, result.Error
-		}
-		if result.RowsAffected < retentionBatch {
-			break
+	for _, statement := range []string{sqlDeleteReplayEventsBatch, sqlDeleteReplayBarsBatch} {
+		for {
+			result := s.db.WithContext(ctx).Exec(statement, replayID, retentionBatch)
+			if result.Error != nil {
+				return 0, result.Error
+			}
+			if result.RowsAffected < retentionBatch {
+				break
+			}
 		}
 	}
 	result := s.db.WithContext(ctx).Exec(sqlDeleteReplay, replayID)

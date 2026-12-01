@@ -178,7 +178,7 @@ func (s *Service) StartReplay(ctx context.Context, req *strategypb.StartReplayRe
 	for key, task := range bindings {
 		replayTasks[key] = store.ReplayTask{FactorTaskID: task.FactorTaskID, DatasetID: task.DatasetID, ViewGeneration: generations[key]}
 	}
-	replay := store.Replay{ReplayID: replayID, StrategyID: source.strategyID, InstanceID: source.instanceID, SessionID: source.sessionID, DSLYaml: source.dslYaml, DSLHash: dsl.Hash([]byte(source.dslYaml)), Calendar: resolved.Calendar, SpaceID: scoped, Tasks: replayTasks, Input: inputSource, StartTime: start, EndTime: end, SpotFeeBps: req.GetSpotFeeBps(), SwapFeeBps: req.GetSwapFeeBps(), SlippageBps: req.GetSlippageBps(), FundingColumn: fundingColumn, MembersJSON: membersJSON, Factors: resolved.Factors, CreatedAt: s.nowTime()}
+	replay := store.Replay{ReplayID: replayID, StrategyID: source.strategyID, InstanceID: source.instanceID, SessionID: source.sessionID, DSLYaml: source.dslYaml, DSLHash: dsl.Hash([]byte(source.dslYaml)), Calendar: resolved.Calendar, Bar: resolved.Bar, SpaceID: scoped, Tasks: replayTasks, Input: inputSource, StartTime: start, EndTime: end, SpotFeeBps: req.GetSpotFeeBps(), SwapFeeBps: req.GetSwapFeeBps(), SlippageBps: req.GetSlippageBps(), FundingColumn: fundingColumn, MembersJSON: membersJSON, Factors: resolved.Factors, CreatedAt: s.nowTime()}
 	if err := s.Store.CreateReplay(ctx, replay); err != nil {
 		return &strategypb.StartReplayRsp{RetInfo: invalid(err)}, nil
 	}
@@ -404,17 +404,6 @@ func (s *Service) ListReplayInstrumentEvents(ctx context.Context, req *strategyp
 	if err != nil {
 		return &strategypb.ListReplayInstrumentEventsRsp{RetInfo: invalid(err)}, nil
 	}
-	freq := strings.ToLower(strings.TrimSpace(req.GetFrequency()))
-	if freq != "" {
-		if err := period.CheckCalendar(replay.Calendar, freq); err != nil {
-			return &strategypb.ListReplayInstrumentEventsRsp{RetInfo: invalid(fmt.Errorf("日历 %s 与周期 %s 的组合不受支持：%w", replay.Calendar, freq, err))}, nil
-		}
-	} else if parsed, parseErr := dsl.Parse([]byte(replay.DSLYaml)); parseErr == nil && strings.TrimSpace(parsed.Bar) != "" {
-		candidate := strings.ToLower(strings.TrimSpace(parsed.Bar))
-		if period.CheckCalendar(replay.Calendar, candidate) == nil {
-			freq = candidate
-		}
-	}
 	events, err := s.Store.ListReplayInstrumentEvents(ctx, replay.ReplayID, instrumentID, market)
 	if err != nil {
 		return &strategypb.ListReplayInstrumentEventsRsp{RetInfo: failure(err)}, nil
@@ -422,8 +411,8 @@ func (s *Service) ListReplayInstrumentEvents(ctx context.Context, req *strategyp
 	items := make([]*strategypb.ReplayInstrumentEvent, 0, len(events))
 	for _, ev := range events {
 		var barStart time.Time
-		if freq != "" {
-			if bounds, boundErr := period.FromBarEnd(replay.Calendar, freq, ev.BarEndTime); boundErr == nil {
+		if replay.Bar != "" {
+			if bounds, boundErr := period.FromBarEnd(replay.Calendar, replay.Bar, ev.BarEndTime); boundErr == nil {
 				barStart = bounds.StorageStart
 			}
 		}

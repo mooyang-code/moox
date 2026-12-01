@@ -395,22 +395,28 @@ func (r *Runner) replay(ctx context.Context, job store.Replay) (Metrics, error) 
 	state := engine.State{}
 	// 声明了 factor_params 的策略（只在“因子现算”下回放）每段一根：本根 ok 时求出的参数交给下一根的因子计算。
 	tuned := compute && len(program.Params) > 0
+	exitWith := func(err error) (Metrics, error) {
+		if flushErr := book.flush(ctx); flushErr != nil {
+			r.logf("回放 %s 退出前落盘已算出的周期失败：%v", job.ReplayID, flushErr)
+		}
+		return acc.finish(), err
+	}
 	var next engine.ParamSet
 	for start := 0; start < len(bars); start += chunk {
 		segment := bars[start:min(start+chunk, len(bars))]
 		segments, err := source.Load(ctx, segment, next)
 		if err != nil {
-			return acc.finish(), err
+			return exitWith(err)
+		}
+		if err := abort(ctx); err != nil {
+			return exitWith(err)
 		}
 		next = nil
 		bars, segment = truncateBars(bars, start, chunk, source.End(), resolved, acc)
 		for _, bar := range segment {
-			if err := abort(ctx); err != nil {
-				return acc.finish(), err
-			}
-			decision, frame, err := evaluateBar(ctx, program, resolved, replayMarkets, refs, members, segments, bar, state)
+			decision, frame, err := evaluateBarFn(ctx, program, resolved, replayMarkets, refs, members, segments, bar, state)
 			if err != nil {
-				return acc.finish(), err
+				return exitWith(err)
 			}
 			if tuned && decision.Status == engine.StatusOK {
 				outcome := engine.EvaluateParams(program, frame, resolved.FactorParams)
@@ -425,14 +431,14 @@ func (r *Runner) replay(ctx context.Context, job store.Replay) (Metrics, error) 
 				decision.Summary.Notes = append(decision.Summary.Notes, rejected...)
 				r.logf("回放 %s 周期 %s：%s", job.ReplayID, bar.BarEnd.UTC().Format(time.RFC3339), strings.Join(rejected, "；"))
 			}
-			if err := book.settle(ctx, bar, decision, barPrices(replayMarkets, segments, key), barFunding(replayMarkets, segments, key, job.FundingColumn), source.Applied(key)); err != nil {
-				return acc.finish(), err
+			if err := book.settle(bar, decision, barPrices(replayMarkets, segments, key), barFunding(replayMarkets, segments, key, job.FundingColumn), source.Applied(key)); err != nil {
+				return exitWith(err)
 			}
 			if decision.Status == engine.StatusOK {
 				state = decision.State
 			}
 		}
-		if err := r.Store.UpdateReplayProgress(ctx, job.ReplayID, segment[len(segment)-1].BarEnd, r.now()); err != nil {
+		if err := book.flush(ctx); err != nil {
 			return acc.finish(), err
 		}
 	}
@@ -457,7 +463,21 @@ func truncateBars(bars []period.PeriodBoundaries, start, chunk int, end time.Tim
 	return bars, bars[start:min(start+chunk, len(bars))]
 }
 
-// replayBook 是回放的理论账本与逐期记录：按决策的目标调仓、写入这一期、累计指标。单策略回放与策略池回放（池级账本承接合成后的池目标）共用。
+type prevPosition struct {
+	quantity  float64
+	lastPrice float64
+}
+
+type pendingMetric struct {
+	barEnd     time.Time
+	ok         bool
+	skipReason string
+	outcome    ledger.Outcome
+	holdings   int
+}
+
+// replayBook 是回放的理论账本与按段批量落盘缓冲：按决策的目标调仓、提取单标的仓位状态变化事件、暂存本段记录与待累计指标，
+// 在段末或提前退出前经 flush 一次性落盘并累计指标。单策略回放与策略池回放（池级账本承接合成后的池目标）共用。
 type replayBook struct {
 	runner   *Runner
 	job      store.Replay
@@ -466,6 +486,9 @@ type replayBook struct {
 	ledger   *ledger.Ledger
 	// previousEquity 是上一期末的权益（算本期收益用）。
 	previousEquity float64
+	bars           []store.ReplayBar
+	events         []store.ReplayInstrumentEvent
+	pending        []pendingMetric
 }
 
 // newBook 构造回放的账本：费率与滑点用回放任务的（现货、永续费率与 slippage_bps）。
@@ -475,14 +498,19 @@ func (r *Runner) newBook(job store.Replay, resolved input.Resolved, acc *accumul
 	return &replayBook{runner: r, job: job, resolved: resolved, acc: acc, ledger: book, previousEquity: r.initialEquity()}
 }
 
-// settle 让账本承接一期的决策（skipped 期只估值、不调仓），先写入这一期再累计指标：写入失败时，保留的部分指标与已写入的周期一致。
+// settle 让账本承接一期的决策（skipped 期只估值、不调仓），构造本期记录与单标的仓位状态变化事件并暂存到本段缓冲，
+// 由 flush 一次性落盘后再累计指标：确保部分指标始终与已写入库表的周期一致。
 // params 是这一期因子实际生效的逐期提交参数（只有“因子现算”来源有），随这一期记录写入。
-func (b *replayBook) settle(ctx context.Context, bar period.PeriodBoundaries, decision engine.Decision, prices, funding map[string]float64, params engine.ParamSet) error {
+func (b *replayBook) settle(bar period.PeriodBoundaries, decision engine.Decision, prices, funding map[string]float64, params engine.ParamSet) error {
 	ok := decision.Status == engine.StatusOK
 	targets := make(map[string]float64, len(decision.Targets))
 	for _, target := range decision.Targets {
 		weight, _ := strconv.ParseFloat(target.Weight.String(), 64)
 		targets[engine.TargetKey(target.InstrumentID, target.Market)] = weight
+	}
+	prevPositions := make(map[string]prevPosition, len(b.ledger.Positions))
+	for key, pos := range b.ledger.Positions {
+		prevPositions[key] = prevPosition{quantity: pos.Quantity, lastPrice: pos.LastPrice}
 	}
 	outcome := b.ledger.Step(ledger.Step{Prices: prices, Targets: targets, OK: ok, Funding: funding})
 	barReturn := 0.0
@@ -490,14 +518,146 @@ func (b *replayBook) settle(ctx context.Context, bar period.PeriodBoundaries, de
 		barReturn = outcome.EquityAfter/b.previousEquity - 1
 	}
 	b.previousEquity = outcome.EquityAfter
-	if err := b.runner.writeBar(ctx, b.job.ReplayID, bar.BarEnd, decision, b.ledger, outcome, barReturn, params); err != nil {
+	record, err := buildReplayBar(b.job.ReplayID, bar.BarEnd, decision, b.ledger, outcome, barReturn, params)
+	if err != nil {
 		return err
 	}
-	b.acc.add(bar.BarEnd, ok, decision.SkipReason, outcome, b.ledger.Holdings())
-	if outcome.Bankrupt {
-		b.acc.setNote(noteBankrupt, fmt.Sprintf("权益在 %s 这一期不为正（模拟爆仓），此后各期空仓：目标不再成交，权益保持不变", period.BarEndLabel(b.resolved.Calendar, b.resolved.Bar, bar.BarEnd)))
+	barEvents, err := extractReplayEvents(b.job.ReplayID, bar.BarEnd, prevPositions, b.ledger.Positions, prices, outcome.Liquidated)
+	if err != nil {
+		return err
+	}
+	b.bars = append(b.bars, record)
+	b.events = append(b.events, barEvents...)
+	b.pending = append(b.pending, pendingMetric{
+		barEnd:     bar.BarEnd,
+		ok:         ok,
+		skipReason: decision.SkipReason,
+		outcome:    outcome,
+		holdings:   b.ledger.Holdings(),
+	})
+	return nil
+}
+
+// flush 把本段已结算的周期、事件与进度放入单次 SQLite 事务落盘；落盘成功后才累计指标，确保部分指标只包含已落盘的根。
+func (b *replayBook) flush(ctx context.Context) error {
+	if len(b.bars) == 0 {
+		return nil
+	}
+	bars, events, pending := b.bars, b.events, b.pending
+	b.bars, b.events, b.pending = nil, nil, nil
+	if err := b.runner.Store.AppendReplayChunk(ctx, b.job.ReplayID, bars, events, b.runner.now()); err != nil {
+		return err
+	}
+	for _, item := range pending {
+		b.acc.add(item.barEnd, item.ok, item.skipReason, item.outcome, item.holdings)
+		if item.outcome.Bankrupt {
+			b.acc.setNote(noteBankrupt, fmt.Sprintf("权益在 %s 这一期不为正（模拟爆仓），此后各期空仓：目标不再成交，权益保持不变", period.BarEndLabel(b.resolved.Calendar, b.resolved.Bar, item.barEnd)))
+		}
 	}
 	return nil
+}
+
+// extractReplayEvents 对比调仓前后持仓与缺价清算列表，仅记录仓位状态变化（开仓、平仓、反手、缺价清算），不记录持仓期间的加减仓。
+// 开仓与反手取当期持仓 LastPrice；平仓优先取当期真实收盘价 prices[key]，仅缺价（如 liquidated）回退 prevPrice。
+func extractReplayEvents(replayID string, barEnd time.Time, prev map[string]prevPosition, curr map[string]*ledger.Position, prices map[string]float64, liquidatedKeys []string) ([]store.ReplayInstrumentEvent, error) {
+	keySet := make(map[string]struct{}, len(prev)+len(curr)+len(liquidatedKeys))
+	for key := range prev {
+		keySet[key] = struct{}{}
+	}
+	for key := range curr {
+		keySet[key] = struct{}{}
+	}
+	liquidated := make(map[string]struct{}, len(liquidatedKeys))
+	for _, key := range liquidatedKeys {
+		liquidated[key] = struct{}{}
+		keySet[key] = struct{}{}
+	}
+	if len(keySet) == 0 {
+		return nil, nil
+	}
+	keys := make([]string, 0, len(keySet))
+	for key := range keySet {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	events := make([]store.ReplayInstrumentEvent, 0)
+	for _, key := range keys {
+		prevPos := prev[key]
+		currPos := curr[key]
+		prevRawQty := prevPos.quantity
+		var currRawQty float64
+		if currPos != nil {
+			currRawQty = currPos.Quantity
+		}
+		_, isLiquidated := liquidated[key]
+		action := deriveInstrumentAction(prevRawQty, currRawQty, isLiquidated)
+		if action == "" {
+			continue
+		}
+		instrumentID, market := engine.SplitTargetKey(key)
+		if instrumentID == "" || market == "" {
+			return nil, fmt.Errorf("回放持仓键 %q 缺少市场后缀", key)
+		}
+		var price, value float64
+		switch action {
+		case store.EventLiquidated:
+			price = prevPos.lastPrice
+		case store.EventOpenLong, store.EventOpenShort, store.EventReverseLongToShort, store.EventReverseShortToLong:
+			price = currPos.LastPrice
+			value = round4(currPos.Value)
+		case store.EventCloseLong, store.EventCloseShort:
+			if p := prices[key]; p > 0 {
+				price = p
+			} else {
+				price = prevPos.lastPrice
+			}
+		}
+		events = append(events, store.ReplayInstrumentEvent{
+			ReplayID:     replayID,
+			Market:       market,
+			InstrumentID: instrumentID,
+			BarEndTime:   barEnd,
+			Action:       action,
+			PrevQuantity: formatEventQuantity(prevRawQty),
+			Quantity:     formatEventQuantity(currRawQty),
+			Price:        price,
+			Value:        value,
+		})
+	}
+	return events, nil
+}
+
+// formatEventQuantity 保留 8 位小数可读精度，但对小于 5e-9 的真实非零微仓保留原始数量，避免把实仓抹成 0。
+func formatEventQuantity(raw float64) float64 {
+	if raw == 0 {
+		return 0
+	}
+	if rounded := roundPlaces(raw, quantityPlaces); rounded != 0 {
+		return rounded
+	}
+	return raw
+}
+
+func deriveInstrumentAction(prevQty, currQty float64, liquidated bool) string {
+	if liquidated && prevQty != 0 {
+		return store.EventLiquidated
+	}
+	switch {
+	case prevQty == 0 && currQty > 0:
+		return store.EventOpenLong
+	case prevQty == 0 && currQty < 0:
+		return store.EventOpenShort
+	case prevQty > 0 && currQty == 0:
+		return store.EventCloseLong
+	case prevQty < 0 && currQty == 0:
+		return store.EventCloseShort
+	case prevQty > 0 && currQty < 0:
+		return store.EventReverseLongToShort
+	case prevQty < 0 && currQty > 0:
+		return store.EventReverseShortToLong
+	default:
+		return ""
+	}
 }
 
 // barPrices 是一根 bar 上各（标的，市场）的收盘价：按各 View 的原始行取，不受选币池构造的去重影响（另一个市场的持仓也要估值）；
@@ -702,6 +862,9 @@ func sortedNames[V any](values map[string]V) []string {
 	return names
 }
 
+// evaluateBarFn 指向逐期求值函数，便于测试在段中途注入求值错误。
+var evaluateBarFn = evaluateBar
+
 // evaluate 装配一期的帧并求值。与实时一致：基础集合只由选币市场的行构成，另一个市场只提供可用标记；只有策略涉及的标的
 // （∪E(r)，年龄剔除之前）在本期（用到 bars[-1] 时还有上一根）出现多个序列才整期跳过，无关标的的歧义不影响本期，只是它们的价格
 // 不用于估值。年龄判定按市场各自的历史；多个市场时，年龄没通过的市场不用它的行。
@@ -851,26 +1014,26 @@ func factorDrift(pinned, current map[string]string) string {
 	return ""
 }
 
-func (r *Runner) writeBar(ctx context.Context, replayID string, barEnd time.Time, decision engine.Decision, book *ledger.Ledger, outcome ledger.Outcome, barReturn float64, params engine.ParamSet) error {
+func buildReplayBar(replayID string, barEnd time.Time, decision engine.Decision, book *ledger.Ledger, outcome ledger.Outcome, barReturn float64, params engine.ParamSet) (store.ReplayBar, error) {
 	targets := decision.Targets
 	if decision.Status != engine.StatusOK {
 		targets = nil
 	}
 	_, targetsJSON, err := trigger.EncodeTargets(targets)
 	if err != nil {
-		return err
+		return store.ReplayBar{}, err
 	}
 	positions, err := json.Marshal(snapshotLedger(book))
 	if err != nil {
-		return err
+		return store.ReplayBar{}, err
 	}
 	summary, err := json.Marshal(map[string]any{"skip_reason": decision.SkipReason, "decision": decision.Summary, "ledger": roundedOutcome(outcome)})
 	if err != nil {
-		return err
+		return store.ReplayBar{}, err
 	}
 	paramsJSON, err := encodeParams(params)
 	if err != nil {
-		return err
+		return store.ReplayBar{}, err
 	}
 	frozen := 0
 	for _, position := range book.Positions {
@@ -878,11 +1041,11 @@ func (r *Runner) writeBar(ctx context.Context, replayID string, barEnd time.Time
 			frozen++
 		}
 	}
-	return r.Store.AppendReplayBar(ctx, store.ReplayBar{
+	return store.ReplayBar{
 		ReplayID: replayID, BarEndTime: barEnd, Status: decision.Status, TargetsJSON: targetsJSON, PositionsJSON: positions, SummaryJSON: summary, ParamsJSON: paramsJSON,
 		Return: round4(barReturn), Equity: round4(outcome.EquityAfter), Turnover: round4(outcome.Turnover), Fee: round4(outcome.Fee),
 		SpotValue: round4(outcome.SpotValue), SwapValue: round4(outcome.SwapValue), SwapGrossValue: round4(outcome.SwapGrossValue), Holdings: book.Holdings(), Frozen: frozen, SkipReason: decision.SkipReason, Unfilled: len(outcome.Unfilled), Liquidated: len(outcome.Liquidated),
-	})
+	}, nil
 }
 
 // encodeParams 把一期生效的可变成员参数编码成记录里的 params_json（成员键 → 参数名 → {default, overrides}，与实时结果的
