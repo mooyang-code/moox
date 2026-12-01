@@ -45,7 +45,7 @@
 ./bin/moox-cli factor create --factor-id ma --name 均线 --spec-file my.yaml
 ./bin/moox-cli factor member add --task-id <任务> --factor-id ma --param window=20
 ./bin/moox-cli factor member enable --task-id <任务> --member-key ma__60
-./bin/moox-cli factor recalc submit --task-id <任务> --from 2026-10-01T00:00:00Z --to 2026-10-02T00:00:00Z
+./bin/moox-cli factor recalc submit --avoid auto --task-id <任务> --from 2026-10-01T00:00:00Z --to 2026-10-02T00:00:00Z
 
 # 策略：校验 DSL、创建定义与实例（实例新建后停用，确认无误再启用）
 ./bin/moox-cli strategy validate --dsl-file s.yaml --factor-task spot=<任务>

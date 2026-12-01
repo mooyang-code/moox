@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -16,6 +17,7 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/marketfetch"
 	"github.com/mooyang-code/moox/modules/collector/internal/model"
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
+	"github.com/mooyang-code/moox/packages/avoidwin"
 	"golang.org/x/time/rate"
 	"trpc.group/trpc-go/trpc-go/log"
 )
@@ -59,6 +61,8 @@ type JobRequest struct {
 	Force bool
 	// Watermark 非空表示这是自动补采作业：作业成功后才把该数据集的扫描水位推进到 To。
 	Watermark *WatermarkTarget
+	// Avoid 是作业的避让频率（规范写法；空表示豁免），见 store.BackfillJob.Avoid。
+	Avoid string
 }
 
 // WatermarkTarget 标识自动补采作业成功后要推进水位的数据集与频率。
@@ -178,6 +182,51 @@ type Backfiller struct {
 	seedRound int
 	// timelines 按空间增量缓存只读 Timeline，避免每次分块执行都全表反序列化大 JSON。
 	timelines timelineCache
+	// runningAvoid 是按当前正在运行的策略算出的避让（avoid=auto 的作业用），由 SetRunningAvoid 每分钟刷新；初始为不避让。
+	runningAvoid atomic.Pointer[avoidwin.Spec]
+	// avoidWakeAt 是各空间已安排的“避让窗口结束后再认领一次”的时刻（tickMu 保护），同一空间只挂一个定时器。
+	avoidWakeAt map[string]time.Time
+}
+
+// SetRunningAvoid 记下按正在运行的策略算出的避让，avoid=auto 的作业（首次接入补历史）从下一次认领起按它避让。
+func (b *Backfiller) SetRunningAvoid(spec avoidwin.Spec) { b.runningAvoid.Store(&spec) }
+
+// jobAvoid 返回作业的避让规则：空表示豁免（巡检补缺口、收市后重取、恢复追赶），auto 取正在运行的策略现算的结果。
+func (b *Backfiller) jobAvoid(job store.BackfillJob) avoidwin.Spec {
+	switch job.Avoid {
+	case "":
+		return avoidwin.Spec{}
+	case avoidwin.Auto:
+		if spec := b.runningAvoid.Load(); spec != nil {
+			return *spec
+		}
+		return avoidwin.Spec{}
+	}
+	spec, err := avoidwin.Parse(job.Avoid)
+	if err != nil {
+		return avoidwin.Spec{}
+	}
+	return spec
+}
+
+// scheduleAvoidWake 在避让窗口结束时再跑一次 Tick（调用方持有 tickMu）：调度节拍按整分钟走，可能总落在窗口里。
+func (b *Backfiller) scheduleAvoidWake(spaceID string, at, now time.Time) {
+	if b.avoidWakeAt == nil {
+		b.avoidWakeAt = map[string]time.Time{}
+	}
+	if existing, ok := b.avoidWakeAt[spaceID]; ok && existing.After(now) && !existing.After(at) {
+		return
+	}
+	b.avoidWakeAt[spaceID] = at
+	time.AfterFunc(at.Sub(now)+50*time.Millisecond, func() {
+		ctx := b.baseContext()
+		if ctx.Err() != nil {
+			return
+		}
+		if err := b.Tick(ctx, spaceID); err != nil {
+			log.WarnContextf(ctx, "collector backfill avoid wake tick failed space=%s: %v", spaceID, err)
+		}
+	})
 }
 
 func (b *Backfiller) loadTimeline(ctx context.Context, spaceID string) (Timeline, error) {
@@ -296,7 +345,7 @@ func (b *Backfiller) submit(ctx context.Context, request JobRequest, source stri
 	if err != nil || len(gaps) == 0 {
 		return "", 0, err
 	}
-	job := store.BackfillJob{SpaceID: request.SpaceID, Source: source, Kind: store.BackfillKindGap, DatasetID: request.DatasetID, SubjectID: request.SubjectID, From: request.From, To: request.To}
+	job := store.BackfillJob{SpaceID: request.SpaceID, Source: source, Kind: store.BackfillKindGap, DatasetID: request.DatasetID, SubjectID: request.SubjectID, From: request.From, To: request.To, Avoid: request.Avoid}
 	if request.Force {
 		job.Kind = store.BackfillKindForce
 	}
@@ -465,6 +514,24 @@ func (b *Backfiller) Tick(ctx context.Context, spaceID string) error {
 	if err != nil {
 		return err
 	}
+	now := b.now()
+	if at, ok := b.avoidWakeAt[spaceID]; ok && !at.After(now) {
+		delete(b.avoidWakeAt, spaceID)
+	}
+	// wake 是本轮因避让跳过的作业里最早能继续的时刻：到点再跑一次 Tick。已在执行的分块不打断。
+	var wake time.Time
+	avoiding := func(spec avoidwin.Spec) bool {
+		blocked, until := spec.Blocked(now)
+		if blocked && (wake.IsZero() || until.Before(wake)) {
+			wake = until
+		}
+		return blocked
+	}
+	defer func() {
+		if !wake.IsZero() {
+			b.scheduleAvoidWake(spaceID, wake, now)
+		}
+	}()
 	// 补缺口（rank 0）与强制重拉（rank 1）排在前面、共用空间补采名额；历史补齐（source == seed）排在最后、
 	// 按自己的上限（seedSlots）在各补齐数据集之间按最少在途数均衡分配名额，避免多个数据集同时补齐时先建作业的
 	// 数据集长期占满名额、饿死后一个数据集并把它的预计剩余时间拉成几十天。
@@ -497,7 +564,7 @@ func (b *Backfiller) Tick(ctx context.Context, spaceID string) error {
 			return err
 		}
 		nonSeedInFlight := max(inFlight-seedInFlight, 0)
-		if free := b.maxInFlight(ctx, spaceID) - nonSeedInFlight; free > 0 {
+		if free := b.maxInFlight(ctx, spaceID) - nonSeedInFlight; free > 0 && !avoiding(b.jobAvoid(job)) {
 			if err := b.claimAndLaunch(ctx, spaceID, job, free, false); err != nil {
 				return err
 			}
@@ -507,7 +574,9 @@ func (b *Backfiller) Tick(ctx context.Context, spaceID string) error {
 		}
 	}
 	if len(seedJobs) > 0 {
-		if err := b.tickSeedJobs(ctx, spaceID, seedJobs, seedInFlightByJob, seedInFlight); err != nil {
+		// 补历史的作业都是 avoid=auto，共用正在运行的策略算出的避让：窗口内只收尾、不认领。
+		claim := !avoiding(b.jobAvoid(seedJobs[0]))
+		if err := b.tickSeedJobs(ctx, spaceID, seedJobs, seedInFlightByJob, seedInFlight, claim); err != nil {
 			return err
 		}
 	}
@@ -590,14 +659,14 @@ type seedDatasetGroup struct {
 
 // tickSeedJobs 按数据集均衡分配补齐名额：始终把空闲名额分给当前在途分块最少、仍有待执行分块的数据集，
 // 并发补齐同一空间的多个数据集（例如币安现货 1m 与合约 1m）时不会互相饿死。
-func (b *Backfiller) tickSeedJobs(ctx context.Context, spaceID string, seedJobs []store.BackfillJob, inFlightByJob map[string]int, seedInFlight int) error {
+func (b *Backfiller) tickSeedJobs(ctx context.Context, spaceID string, seedJobs []store.BackfillJob, inFlightByJob map[string]int, seedInFlight int, claim bool) error {
 	type pendingLaunch struct {
 		job    store.BackfillJob
 		chunks []store.BackfillChunk
 	}
 	var toLaunch []pendingLaunch
 	free := b.seedSlots(ctx, spaceID) - seedInFlight
-	if free > 0 {
+	if free > 0 && claim {
 		byKey := make(map[string]*seedDatasetGroup)
 		groups := make([]*seedDatasetGroup, 0, len(seedJobs))
 		for _, job := range seedJobs {

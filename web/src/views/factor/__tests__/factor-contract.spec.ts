@@ -7,7 +7,6 @@ import type {
   FactorTask,
   ListFactorTasksReq,
   ListRecalcJobsReq,
-  RecalcFactorsReq,
   RecalcJob,
   TaskRunSummary
 } from "@/api/factor/types";
@@ -58,30 +57,23 @@ describe("factor API contract", () => {
   });
 
   it("accepts set-scoped async recalc jobs with a job id", () => {
-    const request: RecalcFactorsReq = {
+    const start = "2026-07-26T00:00:00Z";
+    const job: RecalcJob = {
+      job_id: "recalc-1",
       task_id: "factor_task_crypto_1m",
       members: ["Bias"],
       subjects: ["BTC-USDT"],
-      job_id: "recalc-1",
-      start_time: "2026-07-26T00:00:00Z",
-      end_time: "2026-07-27T00:00:00Z"
-    };
-    const job: RecalcJob = {
-      job_id: request.job_id,
-      task_id: request.task_id,
-      members: request.members,
-      subjects: request.subjects,
-      start_time: request.start_time,
-      end_time: request.end_time,
+      start_time: start,
+      end_time: "2026-07-27T00:00:00Z",
       status: "running",
-      progress_time: request.start_time,
+      progress_time: start,
       error: "",
-      created_at: request.start_time,
-      updated_at: request.start_time
+      created_at: start,
+      updated_at: start
     };
     const list: ListRecalcJobsReq = { task_id: job.task_id, statuses: ["queued", "running"] };
-    expect(list.task_id).toBe(request.task_id);
-    expect(job.progress_time).toBe(request.start_time);
+    expect(list.task_id).toBe(job.task_id);
+    expect(job.progress_time).toBe(start);
   });
 
   it("exposes per-member period states and the task name and binding", () => {

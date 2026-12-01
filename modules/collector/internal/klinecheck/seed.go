@@ -11,6 +11,7 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
 	"github.com/mooyang-code/moox/modules/collector/internal/marketfetch"
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
+	"github.com/mooyang-code/moox/packages/avoidwin"
 	"golang.org/x/time/rate"
 	"trpc.group/trpc-go/trpc-go/log"
 )
@@ -444,7 +445,8 @@ func (b *Backfiller) submitSeedBatch(ctx context.Context, spaceID string, seed s
 	if len(gaps) == 0 {
 		return "", nil
 	}
-	job := store.BackfillJob{SpaceID: spaceID, Source: store.BackfillSourceSeed, Kind: store.BackfillKindGap, DatasetID: seed.DatasetID, Frequency: seed.Frequency, From: seed.TargetFrom, To: to}
+	// 补历史按正在运行的策略现算避让（Tick 时读 RunningAvoid）：系统初始化时还没有策略在跑，全速补齐。
+	job := store.BackfillJob{SpaceID: spaceID, Source: store.BackfillSourceSeed, Kind: store.BackfillKindGap, DatasetID: seed.DatasetID, Frequency: seed.Frequency, From: seed.TargetFrom, To: to, Avoid: avoidwin.Auto}
 	id, _, err := b.createJobWith(ctx, job, gaps, MaxChunksPerJob, merge)
 	return id, err
 }

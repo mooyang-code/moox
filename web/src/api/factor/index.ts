@@ -22,7 +22,6 @@ import type {
   ListFactorFunctionsRsp,
   PreviewFactorReq,
   PreviewFactorRsp,
-  RecalcFactorsReq,
   ValidateFactorSpecRsp,
   RecalcJob,
   SetTaskMemberStatusResult
@@ -172,11 +171,6 @@ export function deleteFactor(factor_id: string) {
 
 export function getFactor(factor_id: string) {
   return callFactor<{ factor_id: string }, FactorRetRsp<GetFactorRsp>>("GetFactor", { factor_id });
-}
-
-export async function recalcFactors(params: RecalcFactorsReq) {
-  const rsp = await callFactor<RecalcFactorsReq, FactorRetRsp<{ job: RecalcJob }>>("RecalcFactors", params);
-  return rsp.job;
 }
 
 export async function cancelRecalcJob(job_id: string) {

@@ -425,6 +425,9 @@ message SubmitKlineBackfillReq {
   string to = 5;
   // force 为 true 时不检查缺口，范围内应有的 K 线全部重拉。
   bool force = 6;
+  // avoid 必填：要避让的正在运行的策略频率，逗号分隔（如 1m,5m），没有在运行的策略填 none。
+  // 调度时在这些频率的收线前后（收线前 5 秒到收线后 20 秒或 60 秒，见 packages/avoidwin）不认领新分块。
+  string avoid = 7;
 }
 
 message SubmitKlineBackfillRsp {
@@ -472,6 +475,9 @@ message KlineBackfillJob {
   int32 cancelled = 18;
   // dataset_name 是数据集的展示名（所属采集任务名），不限数据集或任务已删除时为空。
   string dataset_name = 19;
+  // avoid 是作业的避让频率：手工提交的为规范写法（none 表示不避让）；auto 表示按正在运行的策略现算（首次接入补历史）；
+  // 空表示豁免（巡检补缺口、收市后重取、恢复追赶）。
+  string avoid = 20;
 }
 
 message GetKlineBackfillReq {

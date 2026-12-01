@@ -1,9 +1,9 @@
 <template>
   <a-modal
     :visible="visible"
-    :title="mode === 'check' ? '检查缺口' : '新建补采'"
+    title="检查缺口"
     :width="result ? 860 : 520"
-    :ok-text="mode === 'check' ? '检查' : '提交'"
+    ok-text="检查"
     :ok-loading="busy"
     :footer="!result"
     unmount-on-close
@@ -29,10 +29,7 @@
             item.label
           }}</a-button>
         </a-space>
-        <a-form-item v-if="mode === 'backfill'">
-          <a-checkbox v-model="form.force">整段重拉（不检查缺口，范围内应有的 K 线全部重拉）</a-checkbox>
-        </a-form-item>
-        <a-form-item v-else>
+        <a-form-item>
           <a-checkbox v-model="form.deep">深度检查（校验字段齐全）</a-checkbox>
         </a-form-item>
       </a-form>
@@ -68,9 +65,11 @@
           <a-table-column title="缺失根数" data-index="missing" :width="90" align="right" />
         </template>
       </a-table>
+      <div v-if="(result.missing || 0) > 0" class="muted skill-hint">
+        补采请通过 moox skill 操作（会自动避开正在运行的策略的收线时刻）。
+      </div>
       <div class="dialog-footer">
         <a-button @click="close">关闭</a-button>
-        <a-button v-if="(result.missing || 0) > 0" type="primary" :loading="busy" @click="backfillGaps">补采这些缺口</a-button>
       </div>
     </template>
   </a-modal>
@@ -79,15 +78,14 @@
 <script setup lang="ts">
 import TimeText from "@/components/time-text/index.vue";
 import { computed, ref, watch } from "vue";
-import { Message, Modal } from "@arco-design/web-vue";
-import { checkKline, submitKlineBackfill, type CheckKlineResponse } from "@/api/collector/runtime-status";
+import { Message } from "@arco-design/web-vue";
+import { checkKline, type CheckKlineResponse } from "@/api/collector/runtime-status";
 import { useDisplayZone } from "@/hooks/useDisplayZone";
 import ZonedRangePicker from "@/components/zoned-date-picker/zoned-range-picker.vue";
-import { backfillScopeSummary, quickRange } from "./backfill-model";
+import { quickRange } from "./backfill-model";
 
 const props = defineProps<{
   visible: boolean;
-  mode: "check" | "backfill";
   spaceId: string;
   datasetOptions: { value: string; label: string }[];
   datasetId?: string;
@@ -95,7 +93,6 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (event: "update:visible", value: boolean): void;
-  (event: "submitted", jobId: string): void;
 }>();
 
 const quickRanges = [
@@ -104,14 +101,12 @@ const quickRanges = [
   { hours: 24 * 7, label: "最近 7 天" }
 ];
 
-// 补采按 K 线的时刻：显示和选择都按当前空间登记的时区，提交时换成 UTC
+// 按 K 线的时刻：显示和选择都按当前空间登记的时区，提交时换成 UTC
 const displayZone = useDisplayZone();
-const form = ref({ datasetId: "", subjectId: "", range: null as [number, number] | null, force: false, deep: false });
+const form = ref({ datasetId: "", subjectId: "", range: null as [number, number] | null, deep: false });
 const rangeError = ref("");
 const busy = ref(false);
 const result = ref<CheckKlineResponse | null>(null);
-// 检查时的范围：“补采这些缺口”按同一范围按缺口补采。
-const checkedRequest = ref<{ dataset_id?: string; subject_id?: string; from: string; to: string } | null>(null);
 
 const gapRows = computed(() =>
   (result.value?.gaps || []).map((item, index) => ({
@@ -125,10 +120,9 @@ watch(
   () => props.visible,
   visible => {
     if (!visible) return;
-    form.value = { datasetId: props.datasetId || "", subjectId: "", range: null, force: false, deep: false };
+    form.value = { datasetId: props.datasetId || "", subjectId: "", range: null, deep: false };
     rangeError.value = "";
     result.value = null;
-    checkedRequest.value = null;
   }
 );
 
@@ -155,71 +149,18 @@ function rangeRequest() {
   return { dataset_id: form.value.datasetId || undefined, subject_id: form.value.subjectId.trim() || undefined, from, to };
 }
 
-async function submitBackfill(request: { dataset_id?: string; subject_id?: string; from: string; to: string }, force: boolean) {
-  const created = await submitKlineBackfill({ space_id: props.spaceId, ...request, force });
-  Message.success(created.job_id ? `已创建补采作业，共 ${created.chunks || 0} 个分块` : "范围内没有缺口");
-  if (created.job_id) emit("submitted", created.job_id);
-}
-
-/** 没选数据集或整段重拉时，先弹范围摘要确认（这种补采量大、会占满采集函数）。 */
-function confirmLargeBackfill(request: { dataset_id?: string; subject_id?: string; from: string; to: string }, force: boolean) {
-  const summary = backfillScopeSummary({
-    datasetLabel: request.dataset_id
-      ? props.datasetOptions.find(item => item.value === request.dataset_id)?.label || request.dataset_id
-      : "",
-    datasetCount: props.datasetOptions.length,
-    subjectId: request.subject_id || "",
-    from: request.from,
-    to: request.to,
-    force
-  });
-  if (!summary) return Promise.resolve(true);
-  return new Promise<boolean>(resolve => {
-    Modal.confirm({
-      title: force ? "确认整段重拉？" : "确认补采全部数据集？",
-      content: summary,
-      okText: "开始补采",
-      okButtonProps: { status: "warning" },
-      cancelText: "取消",
-      onOk: () => resolve(true),
-      onCancel: () => resolve(false)
-    });
-  });
-}
-
 async function onSubmit(): Promise<boolean> {
   const request = rangeRequest();
   if (!request) return false;
   busy.value = true;
   try {
-    if (props.mode === "check") {
-      result.value = await checkKline({ space_id: props.spaceId, ...request, deep: form.value.deep });
-      checkedRequest.value = request;
-      // 留在弹窗里展示结果。
-      return false;
-    }
-    if (!(await confirmLargeBackfill(request, form.value.force))) return false;
-    await submitBackfill(request, form.value.force);
-    close();
-    return true;
-  } catch (error) {
-    console.error("检查或补采失败:", error);
-    Message.error(error instanceof Error ? error.message : "检查或补采失败");
+    result.value = await checkKline({ space_id: props.spaceId, ...request, deep: form.value.deep });
+    // 留在弹窗里展示结果。
     return false;
-  } finally {
-    busy.value = false;
-  }
-}
-
-async function backfillGaps() {
-  if (!checkedRequest.value) return;
-  busy.value = true;
-  try {
-    await submitBackfill(checkedRequest.value, false);
-    close();
   } catch (error) {
-    console.error("补采失败:", error);
-    Message.error(error instanceof Error ? error.message : "补采失败");
+    console.error("检查缺口失败:", error);
+    Message.error(error instanceof Error ? error.message : "检查缺口失败");
+    return false;
   } finally {
     busy.value = false;
   }
@@ -243,6 +184,9 @@ async function backfillGaps() {
 .muted {
   color: var(--color-text-3);
   font-size: 12px;
+}
+.skill-hint {
+  margin-top: var(--moox-space-3);
 }
 .dialog-footer {
   display: flex;
