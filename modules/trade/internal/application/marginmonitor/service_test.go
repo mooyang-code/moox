@@ -2,6 +2,10 @@ package marginmonitor
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -10,6 +14,9 @@ import (
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/fundsettings"
 	operatordomain "github.com/mooyang-code/moox/modules/trade/internal/domain/operator"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
+	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
+	"github.com/mooyang-code/moox/modules/trade/internal/exchange/httpclient"
+	"github.com/mooyang-code/moox/modules/trade/internal/exchange/okx"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
 	"github.com/stretchr/testify/require"
 )
@@ -145,7 +152,7 @@ func TestEvaluateUsesTheConfiguredThresholds(t *testing.T) {
 	require.True(t, reading.Triggered, "1.8 低于配置的阈值 2")
 }
 
-func TestMonitoredOnlyBinanceProductionLiveAccountsWithAKnownType(t *testing.T) {
+func TestMonitoredBinanceAndOKXProductionLiveAccountsWithAKnownType(t *testing.T) {
 	account := standardAccount("1")
 	require.True(t, monitored(account))
 	require.Empty(t, unsupportedNote(account))
@@ -161,18 +168,27 @@ func TestMonitoredOnlyBinanceProductionLiveAccountsWithAKnownType(t *testing.T) 
 		require.Empty(t, unsupportedNote(changed), name+"：不在监控范围，也不用提示")
 	}
 
-	// OKX 暂不接入；账户类型没有检测写入：都不监控，但要说明原因。
-	okx := account
-	okx.Exchange, okx.AccountMode = "okx", "OKX_UNIFIED"
-	require.False(t, monitored(okx))
-	require.Contains(t, unsupportedNote(okx), "OKX")
+	// OKX 统一账户已接入监控；模拟盘/测试网/仅现货仍不监控。
+	okxAccount := account
+	okxAccount.Exchange, okxAccount.AccountMode = "okx", "OKX_UNIFIED"
+	require.True(t, monitored(okxAccount))
+	require.Empty(t, unsupportedNote(okxAccount))
+	okxTestnet := okxAccount
+	okxTestnet.Environment = "TESTNET"
+	require.False(t, monitored(okxTestnet))
+	okxSpotOnly := okxAccount
+	okxSpotOnly.Markets = []string{"spot"}
+	require.False(t, monitored(okxSpotOnly))
+
+	// 币安和 OKX 账户类型还没有检测写入时：不监控，说明原因。
 	unknown := account
 	unknown.AccountMode = ""
 	require.False(t, monitored(unknown))
 	require.Contains(t, unsupportedNote(unknown), "账户类型")
-	unknownOKX := okx
+	unknownOKX := okxAccount
 	unknownOKX.AccountMode = ""
-	require.Contains(t, unsupportedNote(unknownOKX), "OKX")
+	require.False(t, monitored(unknownOKX))
+	require.Contains(t, unsupportedNote(unknownOKX), "账户类型")
 }
 
 // ---- 触发流程 ----
@@ -656,17 +672,146 @@ func TestDetectionWritingTheAccountModeEnablesTheMonitor(t *testing.T) {
 	require.Len(t, unified.reduces, 1, "检测写入统一账户后监控生效，读数是 总权益 ÷ 维持保证金")
 }
 
-// OKX 的实盘永续账户不监控，只告警一次（不管检测有没有写入账户类型）。
-func TestOKXAccountIsNotMonitoredAndWarnsOnce(t *testing.T) {
-	f := newFixture(t, "", "400")
-	require.NoError(t, f.store.DBForTest().Exec(`UPDATE t_trading_accounts SET c_exchange = 'okx', c_account_mode = 'OKX_UNIFIED'`).Error)
+// OKX 实盘永续统一账户（OKX_UNIFIED）接入保证金率监控：
+//   - 交易所给了 mgnRatio（写在 UniMMR）直接用它比阈值（默认 1.5）；
+//   - mgnRatio 为空时退回折算后有效保证金权益 ÷ 维持保证金；
+//   - 触发后暂停组合并按比例减仓，但不触发普通账户的现货→合约归集；
+//   - 未就绪（含余额待确认 AwaitingBalance）保持不触发告警/暂停（阶段 T2-4 护栏）。
+func TestOKXUnifiedAccountTriggersReduceWithoutCollectAndRespectsReadiness(t *testing.T) {
+	// 1) mgnRatio 低于 1.5：触发暂停+减仓；完成后不调用 Collect。
+	f := newFixture(t, "", "4200")
+	require.NoError(t, f.store.DBForTest().Exec(`UPDATE t_trading_accounts SET c_exchange = 'okx', c_account_mode = 'OKX_UNIFIED',
+		c_snapshot_json = json_set(c_snapshot_json, '$.maintenance_margin', '3000', '$.uni_mmr', '1.36')`).Error)
 	f.run()
+	require.Len(t, f.reduces, 1)
+	require.True(t, f.logical().Pause().Margin())
+	require.NoError(t, f.store.DBForTest().Exec(`UPDATE t_operator_actions SET c_status = 'COMPLETED'`).Error)
+	f.run()
+	require.Empty(t, f.collect, "OKX 是单钱包统一账户，不做币安普通账户的现货→合约归集")
+
+	// 2) mgnRatio 缺失时退回折算后有效保证金权益 ÷ 维持保证金（4200 / 3000 = 1.4 < 1.5）。
+	fallback := newFixture(t, "", "4200")
+	require.NoError(t, fallback.store.DBForTest().Exec(`UPDATE t_trading_accounts SET c_exchange = 'okx', c_account_mode = 'OKX_UNIFIED',
+		c_snapshot_json = json_set(c_snapshot_json, '$.maintenance_margin', '3000', '$.uni_mmr', '')`).Error)
+	fallback.run()
+	require.Len(t, fallback.reduces, 1)
+
+	// 3) 余额待确认导致 !Ready 时保持不触发（阶段 T2-4）。
+	awaiting := newFixture(t, "", "4200")
+	require.NoError(t, awaiting.store.DBForTest().Exec(`UPDATE t_trading_accounts SET c_exchange = 'okx', c_account_mode = 'OKX_UNIFIED',
+		c_snapshot_json = json_set(c_snapshot_json, '$.maintenance_margin', '3000', '$.uni_mmr', '1.2')`).Error)
+	require.NoError(t, awaiting.store.Transaction(context.Background(), func(tx *store.Tx) error {
+		return tx.UpdateTradingAccountReadiness("space-1", "account-1", false, time.Now().UnixMilli(), "awaiting balance confirmation")
+	}))
+	awaiting.run()
+	require.Empty(t, awaiting.reduces, "AwaitingBalance / !Ready 不得触发风控减仓")
+	require.Empty(t, awaiting.pauses, "AwaitingBalance / !Ready 不得触发风控暂停")
+}
+
+// OKX 账户类型还没有检测写入时：不监控，只告警一次；写入 OKX_UNIFIED 后立即生效。
+func TestOKXUnknownAccountModeWarnsOnceThenActivatesAfterDetection(t *testing.T) {
+	f := newFixture(t, "", "4200")
+	require.NoError(t, f.store.DBForTest().Exec(`UPDATE t_trading_accounts SET c_exchange = 'okx', c_account_mode = '',
+		c_snapshot_json = json_set(c_snapshot_json, '$.maintenance_margin', '3000', '$.uni_mmr', '1.36')`).Error)
 	f.run()
 	f.run()
 	require.Empty(t, f.reduces)
 	require.Len(t, f.service.warned, 1, "只告警一次")
 	for key := range f.service.warned {
 		require.Contains(t, key, "account-1")
+	}
+
+	require.NoError(t, f.store.DBForTest().Exec(`UPDATE t_trading_accounts SET c_account_mode = 'OKX_UNIFIED'`).Error)
+	f.run()
+	require.Len(t, f.reduces, 1)
+}
+
+// 端到端串联 okx.Adapter + 三种账户模式（acctLv=2/3/4）的 testdata 样例 + Evaluate：
+// 同时验证交易所给 mgnRatio 与 mgnRatio 为空退回折算后权益自算两条路径都能正确触发（不会被未打折的 totalEq 掩盖风险）。
+func TestEvaluateOKXSnapshotsFromRecordedSamples(t *testing.T) {
+	settings := defaults(t) // 统一账户阈值 1.5
+	cases := []struct {
+		name             string
+		acctLv           string
+		sample           string
+		wantValue        string
+		wantFallback     string
+		wantFallbackTrig bool
+	}{
+		{"acctLv=2 合约/单币种", "2", "account_balance_acct_lv2.json", "1.35", "1.40625", true},
+		{"acctLv=3 跨币种", "3", "account_balance_acct_lv3.json", "1.36", "1.4", true},
+		{"acctLv=4 组合保证金", "4", "account_balance_acct_lv4.json", "1.32", "1.3666666666666667", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, err := os.ReadFile(filepath.Join("..", "..", "exchange", "okx", "testdata", tc.sample))
+			require.NoError(t, err)
+			clearMgnRatio := false
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/v5/account/config":
+					_, _ = w.Write([]byte(`{"code":"0","msg":"","data":[{"acctLv":"` + tc.acctLv + `","posMode":"net_mode"}]}`))
+				case "/api/v5/account/balance":
+					if !clearMgnRatio {
+						_, _ = w.Write(raw)
+						return
+					}
+					var env struct {
+						Code string           `json:"code"`
+						Msg  string           `json:"msg"`
+						Data []map[string]any `json:"data"`
+					}
+					require.NoError(t, json.Unmarshal(raw, &env))
+					env.Data[0]["mgnRatio"] = ""
+					if details, ok := env.Data[0]["details"].([]any); ok {
+						for _, item := range details {
+							if row, ok := item.(map[string]any); ok {
+								row["mgnRatio"] = ""
+							}
+						}
+					}
+					out, err := json.Marshal(env)
+					require.NoError(t, err)
+					_, _ = w.Write(out)
+				default:
+					t.Errorf("意外路径 %s", r.URL.Path)
+				}
+			}))
+			defer server.Close()
+
+			adapter := okx.NewWithClient(exchange.AccountConfig{
+				TradingAccountID: "okx-1", Exchange: exchange.ExchangeOKX,
+				Markets:       []exchange.MarketType{exchange.MarketTypeSpot, exchange.MarketTypeSwap},
+				ExecutionMode: exchange.ExecutionModeLive, AccountMode: exchange.AccountModeOKXUnified,
+				Environment: exchange.AccountEnvironmentProduction, SettlementAsset: "USDT", MarginMode: exchange.MarginModeCross,
+			}, exchange.Credential{APIKey: "k", APISecret: "s", Passphrase: "p"}, httpclient.New(server.URL))
+
+			// 路径 A：交易所直接返回 mgnRatio。
+			snap, err := adapter.GetAccountSnapshot(context.Background())
+			require.NoError(t, err)
+			account := store.TradingAccountRecord{
+				Name: "OKX", Exchange: "okx", AccountMode: "OKX_UNIFIED",
+				Snapshot: store.SnapshotFromExchange(snap),
+			}
+			reading, ok := Evaluate(account, nil, settings)
+			require.True(t, ok)
+			require.True(t, reading.Unified)
+			require.True(t, reading.FromUniMMR)
+			require.Equal(t, tc.wantValue, reading.Value.String())
+			require.True(t, reading.Triggered)
+
+			// 路径 B：mgnRatio 缺失，退回折算后权益 ÷ 维持保证金（绝不是 totalEq ÷ mmr）。
+			clearMgnRatio = true
+			snap, err = adapter.GetAccountSnapshot(context.Background())
+			require.NoError(t, err)
+			account.Snapshot = store.SnapshotFromExchange(snap)
+			reading, ok = Evaluate(account, nil, settings)
+			require.True(t, ok)
+			require.True(t, reading.Unified)
+			require.False(t, reading.FromUniMMR)
+			require.Equal(t, tc.wantFallbackTrig, reading.Triggered)
+			require.InDelta(t, parseOrZero(tc.wantFallback).Float64(), reading.Value.Float64(), 1e-6)
+		})
 	}
 }
 

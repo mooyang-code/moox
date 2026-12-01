@@ -13,9 +13,11 @@ import (
 	"github.com/mooyang-code/moox/modules/trade/internal/application/accountsync"
 	"github.com/mooyang-code/moox/modules/trade/internal/application/fillreduce"
 	logicalapp "github.com/mooyang-code/moox/modules/trade/internal/application/logicalaccount"
+	"github.com/mooyang-code/moox/modules/trade/internal/application/marginmonitor"
 	operatorapp "github.com/mooyang-code/moox/modules/trade/internal/application/operator"
 	orderapp "github.com/mooyang-code/moox/modules/trade/internal/application/order"
 	targetapp "github.com/mooyang-code/moox/modules/trade/internal/application/target"
+	"github.com/mooyang-code/moox/modules/trade/internal/domain/fundsettings"
 	orderdomain "github.com/mooyang-code/moox/modules/trade/internal/domain/order"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
@@ -78,7 +80,7 @@ func openLiveHarness(
 			Instruments:      wiring.InstrumentSource{Store: database},
 			Positions:        wiring.PositionSource{Store: database},
 			MaxReferenceAge:  30 * time.Second,
-			MaxChildNotional: options.MaxNotional,
+			MaxChildNotional: options.validatorMaxNotional(),
 			MaxLeverage:      shared.MustDecimal("20"),
 			FeeBufferRate:    shared.MustDecimal("0.002"),
 			Quotes:           manager,
@@ -94,13 +96,18 @@ func openLiveHarness(
 	manager.NewSession = func(record store.TradingAccountRecord) (traderuntime.ManagedSession, error) {
 		if record.Environment != string(exchange.AccountEnvironmentTestnet) ||
 			record.ExecutionMode != string(exchange.ExecutionModeLive) ||
-			!slices.Equal(record.Markets, smokeMarketStrings(options.Exchange, options.MarketType)) ||
+			!slices.Equal(record.Markets, smokeMarketStrings(options.Exchange, options.MarketSelection)) ||
 			record.Exchange != string(options.Exchange) {
 			return nil, errors.New("测试网冒烟会话配置偏离预期的 TESTNET LIVE 账户")
 		}
 		adapter, err := registry.Bind(smokeAccountConfig(record), credential)
 		if err != nil {
 			return nil, err
+		}
+		if options.Exchange == exchange.ExchangeOKX {
+			if _, isMulti := adapter.(*execution.MultiMarket); isMulti {
+				return nil, errors.New("OKX 必须绑定单 WholeAccount 适配器，而非 MultiMarket")
+			}
 		}
 		adapter = newProbingAdapter(adapter, probe)
 		accountEvents := execution.AccountEventsOf(adapter)
@@ -227,6 +234,31 @@ func (h *liveHarness) adapter() (execution.ExecutionAdapter, error) {
 	return h.manager.Adapter(h.identity.AccountID)
 }
 
+func (h *liveHarness) ensureAccountReady(ctx context.Context) error {
+	if _, err := h.sync.SyncAccount(ctx, h.identity.AccountID); err != nil {
+		return err
+	}
+	ticker := time.NewTicker(250 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		account, err := h.store.GetTradingAccountByID(ctx, h.identity.AccountID)
+		if err != nil {
+			return err
+		}
+		if account.Ready {
+			return nil
+		}
+		if _, err := h.sync.SyncAccount(ctx, h.identity.AccountID); err != nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("wait smoke account ready after sync: %w", ctx.Err())
+		case <-ticker.C:
+		}
+	}
+}
+
 func runSubmitPhase(
 	ctx context.Context,
 	options smokeOptions,
@@ -245,15 +277,19 @@ func runSubmitPhase(
 	if _, err := harness.sync.SyncAccount(ctx, harness.identity.AccountID); err != nil {
 		return fmt.Errorf("fresh account sync: %w", err)
 	}
-	instrumentRecord, err := harness.store.GetInstrumentInEnvironment(
-		ctx,
-		string(options.Exchange), string(exchange.AccountEnvironmentTestnet),
-		string(options.MarketType), options.ExchangeSymbol,
-	)
-	if err != nil {
-		return err
+	if options.Exchange == exchange.ExchangeOKX {
+		if peak := harness.probe.peakActiveStreams(); peak != 1 {
+			return fmt.Errorf("OKX WholeAccount expected 1 private WS stream, peak active = %d", peak)
+		}
 	}
-	instrument := wiring.InstrumentFromRecord(options.Exchange, options.MarketType, instrumentRecord)
+	if options.ExerciseFill {
+		if err := exerciseSwapFill(ctx, harness, options); err != nil {
+			return err
+		}
+		if err := harness.ensureAccountReady(ctx); err != nil {
+			return fmt.Errorf("sync after swap fill cleanup: %w", err)
+		}
+	}
 	adapter, err := harness.adapter()
 	if err != nil {
 		return err
@@ -262,111 +298,324 @@ func runSubmitPhase(
 	if !ok {
 		return errors.New("testnet adapter has no reference price source")
 	}
-	quote, err := priceSource.GetReferencePrice(ctx, exchange.NewSymbolKey(options.MarketType, options.ExchangeSymbol))
+	state := smokeState{
+		Version:          2,
+		Exchange:         options.Exchange,
+		Environment:      exchange.AccountEnvironmentTestnet,
+		MarketSelection:  options.MarketSelection,
+		SpaceID:          smokeSpaceID,
+		AccountID:        harness.identity.AccountID,
+		LogicalAccountID: harness.identity.LogicalAccountID,
+	}
+	for _, market := range options.activeMarkets() {
+		symbol := options.symbolFor(market)
+		instrumentRecord, err := harness.store.GetInstrumentInEnvironment(
+			ctx,
+			string(options.Exchange), string(exchange.AccountEnvironmentTestnet),
+			string(market), symbol,
+		)
+		if err != nil {
+			return err
+		}
+		instrument := wiring.InstrumentFromRecord(options.Exchange, market, instrumentRecord)
+		quote, err := priceSource.GetReferencePrice(ctx, exchange.NewSymbolKey(market, symbol))
+		if err != nil {
+			return err
+		}
+		plan, err := planPassiveBuy(
+			quote.Price,
+			instrument.PriceTick,
+			instrument.ExchangeQuantityStep,
+			instrument.MinExchangeQuantity,
+			instrument.MinNotional,
+			instrument.ContractValue,
+			options.maxNotionalFor(market),
+		)
+		if err != nil {
+			return err
+		}
+		baseline, err := harness.exposure(ctx, harness.identity.AccountID, instrumentRecord)
+		if err != nil {
+			return err
+		}
+		clientOrderID := xid.New().String()
+		result, err := harness.operator.PlaceOrder(
+			ctx,
+			operatorapp.ManualOrderCommand{
+				SpaceID: smokeSpaceID, ActionID: xid.New().String(), LogicalAccountID: harness.identity.LogicalAccountID,
+				TradingAccountID: harness.identity.AccountID,
+				ClientOrderID:    clientOrderID, InstrumentID: instrument.InstrumentID,
+				Type: exchange.OrderTypeLimit, FillPolicy: exchange.FillPolicyGTC,
+				Side: exchange.SideBuy, PositionSide: exchange.RuleFor(market).PositionSide,
+				Quantity: plan.Quantity, LimitPrice: &plan.Price,
+				Reason: "real testnet smoke submit",
+			},
+		)
+		if err != nil {
+			if local, getErr := harness.store.GetOrderByClientID(
+				ctx,
+				smokeSpaceID,
+				harness.identity.AccountID,
+				instrument.MarketType,
+				clientOrderID,
+			); getErr == nil {
+				state.Orders = append(state.Orders, smokeOrderState{
+					MarketType:        market,
+					InstrumentID:      instrument.InstrumentID,
+					ExchangeSymbol:    instrument.ExchangeSymbol,
+					BaseAsset:         instrument.BaseAsset,
+					BaselineBaseTotal: baseline.String(),
+					ClientOrderID:     clientOrderID,
+					OrderID:           local.OrderID,
+					ExchangeOrderID:   local.ExchangeOrderID,
+				})
+				if stateErr := writeState(options.State, state); stateErr != nil {
+					return errors.Join(err, stateErr)
+				}
+			}
+			return fmt.Errorf("submit passive %s testnet order: %w", market, err)
+		}
+		if result.Order.ExchangeOrderID == "" {
+			return fmt.Errorf("Exchange accepted %s order without Exchange order ID", market)
+		}
+		fmt.Printf("%s %s PASS submit client_order_id=%s exchange_order_id=%s\n",
+			options.Exchange, market, clientOrderID, result.Order.ExchangeOrderID)
+		state.Orders = append(state.Orders, smokeOrderState{
+			MarketType:        market,
+			InstrumentID:      instrument.InstrumentID,
+			ExchangeSymbol:    instrument.ExchangeSymbol,
+			BaseAsset:         instrument.BaseAsset,
+			BaselineBaseTotal: baseline.String(),
+			ClientOrderID:     clientOrderID,
+			OrderID:           result.Order.OrderID,
+			ExchangeOrderID:   result.Order.ExchangeOrderID,
+		})
+		if err := writeState(options.State, state); err != nil {
+			return err
+		}
+	}
+	for _, orderState := range state.Orders {
+		queried, err := adapter.GetOrder(ctx, exchange.NewSymbolKey(orderState.MarketType, orderState.ExchangeSymbol), orderState.ClientOrderID)
+		if err != nil {
+			return fmt.Errorf("query accepted %s order by client ID: %w", orderState.MarketType, err)
+		}
+		if err := validateQueriedOrder(orderState, queried); err != nil {
+			return err
+		}
+		fmt.Printf("%s %s PASS query state=%s\n", options.Exchange, orderState.MarketType, queried.Status)
+		if err := harness.probe.waitOrder(ctx, orderState.MarketType, orderState.ClientOrderID); err != nil {
+			return fmt.Errorf(
+				"wait private %s order event for %s: %w",
+				orderState.MarketType,
+				orderState.ClientOrderID,
+				err,
+			)
+		}
+		fmt.Printf("%s %s PASS stream client_order_id=%s\n", options.Exchange, orderState.MarketType, orderState.ClientOrderID)
+	}
+	if _, err := harness.sync.SyncAccount(ctx, harness.identity.AccountID); err != nil {
+		return fmt.Errorf("post-submit account sync convergence: %w", err)
+	}
+	for _, orderState := range state.Orders {
+		local, err := harness.store.GetOrder(ctx, smokeSpaceID, orderState.OrderID)
+		if err != nil {
+			return err
+		}
+		if local.ClientOrderID != orderState.ClientOrderID ||
+			local.ExchangeOrderID != orderState.ExchangeOrderID {
+			return fmt.Errorf("post-submit local %s order identity did not converge", orderState.MarketType)
+		}
+		fmt.Printf("%s %s PASS sync local_state=%s\n", options.Exchange, orderState.MarketType, local.State)
+	}
+	if err := logMarginReading(ctx, harness, options.Exchange, false); err != nil {
+		return err
+	}
+	if options.Exchange == exchange.ExchangeOKX {
+		if peak := harness.probe.peakActiveStreams(); peak != 1 {
+			return fmt.Errorf("OKX WholeAccount expected 1 private WS stream, peak active = %d", peak)
+		}
+		fmt.Printf("%s PASS single-stream peak_active=%d subscribes=%d\n",
+			options.Exchange, harness.probe.peakActiveStreams(), harness.probe.subscribeCalls())
+	}
+	return nil
+}
+
+// exerciseSwapFill 在永续市场执行一笔最小规模市价买单并立即平仓，验证单条私有流上的成交回报、持仓同步与保证金率读数。
+func exerciseSwapFill(ctx context.Context, harness *liveHarness, options smokeOptions) (err error) {
+	symbol := options.symbolFor(exchange.MarketTypeSwap)
+	instrumentRecord, err := harness.store.GetInstrumentInEnvironment(
+		ctx,
+		string(options.Exchange), string(exchange.AccountEnvironmentTestnet),
+		string(exchange.MarketTypeSwap), symbol,
+	)
+	if err != nil {
+		return fmt.Errorf("load swap instrument for fill test: %w", err)
+	}
+	instrument := wiring.InstrumentFromRecord(options.Exchange, exchange.MarketTypeSwap, instrumentRecord)
+	adapter, err := harness.adapter()
 	if err != nil {
 		return err
 	}
-	plan, err := planPassiveBuy(
+	priceSource, ok := adapter.(execution.ReferencePriceSource)
+	if !ok {
+		return errors.New("testnet adapter has no reference price source")
+	}
+	quote, err := priceSource.GetReferencePrice(ctx, exchange.NewSymbolKey(exchange.MarketTypeSwap, symbol))
+	if err != nil {
+		return err
+	}
+	quantity, err := planMarketBuy(
 		quote.Price,
-		instrument.PriceTick,
 		instrument.ExchangeQuantityStep,
 		instrument.MinExchangeQuantity,
 		instrument.MinNotional,
 		instrument.ContractValue,
-		options.MaxNotional,
+		options.maxNotionalFor(exchange.MarketTypeSwap),
 	)
 	if err != nil {
-		return err
+		return fmt.Errorf("plan swap fill order: %w", err)
 	}
 	baseline, err := harness.exposure(ctx, harness.identity.AccountID, instrumentRecord)
 	if err != nil {
 		return err
 	}
-	clientOrderID := xid.New().String()
-	result, err := harness.operator.PlaceOrder(
+	buyClientOrderID := xid.New().String()
+	buyResult, err := harness.operator.PlaceOrder(
 		ctx,
 		operatorapp.ManualOrderCommand{
 			SpaceID: smokeSpaceID, ActionID: xid.New().String(), LogicalAccountID: harness.identity.LogicalAccountID,
 			TradingAccountID: harness.identity.AccountID,
-			ClientOrderID:    clientOrderID, InstrumentID: instrument.InstrumentID,
-			Type: exchange.OrderTypeLimit, FillPolicy: exchange.FillPolicyGTC,
-			Side: exchange.SideBuy, PositionSide: exchange.RuleFor(options.MarketType).PositionSide,
-			Quantity: plan.Quantity, LimitPrice: &plan.Price,
-			Reason: "real testnet smoke submit",
+			ClientOrderID:    buyClientOrderID, InstrumentID: instrument.InstrumentID,
+			Type: exchange.OrderTypeMarket, Side: exchange.SideBuy,
+			PositionSide: exchange.RuleFor(exchange.MarketTypeSwap).PositionSide,
+			Quantity:     quantity, Reason: "real testnet smoke swap fill",
 		},
 	)
 	if err != nil {
-		if local, getErr := harness.store.GetOrderByClientID(
-			ctx,
-			smokeSpaceID,
-			harness.identity.AccountID,
-			instrument.MarketType,
-			clientOrderID,
-		); getErr == nil {
-			state := smokeState{
-				Version: 1, Exchange: options.Exchange,
-				Environment: exchange.AccountEnvironmentTestnet, MarketType: options.MarketType,
-				SpaceID: smokeSpaceID, AccountID: harness.identity.AccountID,
-				LogicalAccountID: harness.identity.LogicalAccountID,
-				InstrumentID:     instrument.InstrumentID, ExchangeSymbol: instrument.ExchangeSymbol,
-				BaseAsset:         instrument.BaseAsset,
-				BaselineBaseTotal: baseline.String(),
-				ClientOrderID:     clientOrderID, OrderID: local.OrderID,
-				ExchangeOrderID: local.ExchangeOrderID,
-			}
-			if stateErr := writeState(options.State, state); stateErr != nil {
-				return errors.Join(err, stateErr)
-			}
+		return fmt.Errorf("submit swap fill buy: %w", err)
+	}
+	closed := false
+	defer func() {
+		if closed {
+			return
 		}
-		return fmt.Errorf("submit passive testnet order: %w", err)
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_ = harness.ensureAccountReady(cleanupCtx)
+		buyState := smokeOrderState{
+			MarketType:        exchange.MarketTypeSwap,
+			InstrumentID:      instrument.InstrumentID,
+			ExchangeSymbol:    instrument.ExchangeSymbol,
+			BaseAsset:         instrument.BaseAsset,
+			BaselineBaseTotal: baseline.String(),
+			ClientOrderID:     buyClientOrderID,
+			OrderID:           buyResult.Order.OrderID,
+			ExchangeOrderID:   buyResult.Order.ExchangeOrderID,
+		}
+		_, closeErr := cleanupTestExposure(cleanupCtx, harness, harness.identity, buyState)
+		if closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("emergency swap fill close: %w", closeErr))
+		}
+	}()
+	if err := waitLocalTerminal(ctx, harness, buyResult.Order.OrderID); err != nil {
+		return fmt.Errorf("wait swap fill buy terminal: %w", err)
 	}
-	if result.Order.ExchangeOrderID == "" {
-		return errors.New("Exchange accepted order without Exchange order ID")
+	if err := harness.probe.waitFill(ctx, exchange.MarketTypeSwap, buyClientOrderID); err != nil {
+		return fmt.Errorf("wait private swap fill callback for %s: %w", buyClientOrderID, err)
 	}
-	fmt.Printf("%s PASS submit client_order_id=%s exchange_order_id=%s\n",
-		options.Exchange, clientOrderID, result.Order.ExchangeOrderID)
-	state := smokeState{
-		Version: 1, Exchange: options.Exchange,
-		Environment: exchange.AccountEnvironmentTestnet, MarketType: options.MarketType,
-		SpaceID: smokeSpaceID, AccountID: harness.identity.AccountID,
-		LogicalAccountID: harness.identity.LogicalAccountID,
-		InstrumentID:     instrument.InstrumentID, ExchangeSymbol: instrument.ExchangeSymbol,
-		BaseAsset:         instrument.BaseAsset,
-		BaselineBaseTotal: baseline.String(),
-		ClientOrderID:     clientOrderID, OrderID: result.Order.OrderID,
-		ExchangeOrderID: result.Order.ExchangeOrderID,
+	if err := harness.ensureAccountReady(ctx); err != nil {
+		return fmt.Errorf("sync after swap fill: %w", err)
 	}
-	if err := writeState(options.State, state); err != nil {
-		return err
-	}
-	queried, err := adapter.GetOrder(ctx, exchange.NewSymbolKey(options.MarketType, options.ExchangeSymbol), clientOrderID)
-	if err != nil {
-		return fmt.Errorf("query accepted order by client ID: %w", err)
-	}
-	if err := validateQueriedOrder(state, queried); err != nil {
-		return err
-	}
-	fmt.Printf("%s PASS query state=%s\n", options.Exchange, queried.Status)
-	if err := harness.probe.wait(ctx, clientOrderID); err != nil {
-		return fmt.Errorf(
-			"wait private order event for %s: %w",
-			clientOrderID,
-			err,
-		)
-	}
-	fmt.Printf("%s PASS stream client_order_id=%s\n", options.Exchange, clientOrderID)
-	if _, err := harness.sync.SyncAccount(ctx, harness.identity.AccountID); err != nil {
-		return fmt.Errorf("post-submit account sync convergence: %w", err)
-	}
-	local, err := harness.store.GetOrder(ctx, smokeSpaceID, result.Order.OrderID)
+	afterFill, err := harness.exposure(ctx, harness.identity.AccountID, instrumentRecord)
 	if err != nil {
 		return err
 	}
-	if local.ClientOrderID != clientOrderID ||
-		local.ExchangeOrderID != result.Order.ExchangeOrderID {
-		return errors.New("post-submit local order identity did not converge")
+	delta := afterFill.Sub(baseline)
+	if delta.Cmp(shared.Zero()) <= 0 {
+		return fmt.Errorf("swap position did not increase after fill: baseline=%s after=%s", baseline, afterFill)
 	}
-	fmt.Printf("%s PASS sync local_state=%s\n", options.Exchange, local.State)
+	fmt.Printf("%s swap PASS fill+position client_order_id=%s delta=%s\n", options.Exchange, buyClientOrderID, delta)
+	if err := logMarginReading(ctx, harness, options.Exchange, true); err != nil {
+		return err
+	}
+	localBuy, err := harness.store.GetOrder(ctx, smokeSpaceID, buyResult.Order.OrderID)
+	if err != nil {
+		return err
+	}
+	closeQty, err := planCleanup(true, baseline, afterFill, mustDecimal(localBuy.FilledQuantity))
+	if err != nil || closeQty.Cmp(shared.Zero()) <= 0 {
+		return fmt.Errorf("plan swap fill close failed: qty=%s err=%w", closeQty, err)
+	}
+	sellClientOrderID := xid.New().String()
+	sellResult, err := harness.operator.PlaceOrder(
+		ctx,
+		operatorapp.ManualOrderCommand{
+			SpaceID: smokeSpaceID, ActionID: xid.New().String(), LogicalAccountID: harness.identity.LogicalAccountID,
+			TradingAccountID: harness.identity.AccountID,
+			ClientOrderID:    sellClientOrderID, InstrumentID: instrument.InstrumentID,
+			Type: exchange.OrderTypeMarket, Side: exchange.SideSell,
+			PositionSide: exchange.RuleFor(exchange.MarketTypeSwap).PositionSide,
+			Quantity:     closeQty, Reason: "real testnet smoke swap fill close",
+		},
+	)
+	if err != nil {
+		return fmt.Errorf("submit swap fill close: %w", err)
+	}
+	if err := waitLocalTerminal(ctx, harness, sellResult.Order.OrderID); err != nil {
+		return fmt.Errorf("wait swap fill close terminal: %w", err)
+	}
+	if err := harness.probe.waitFill(ctx, exchange.MarketTypeSwap, sellClientOrderID); err != nil {
+		return fmt.Errorf("wait private swap close fill callback for %s: %w", sellClientOrderID, err)
+	}
+	if err := harness.ensureAccountReady(ctx); err != nil {
+		return fmt.Errorf("sync after swap close: %w", err)
+	}
+	afterClose, err := harness.exposure(ctx, harness.identity.AccountID, instrumentRecord)
+	if err != nil {
+		return err
+	}
+	contractValue := mustDecimal(instrumentRecord.ContractValue)
+	if contractValue.Cmp(shared.Zero()) <= 0 {
+		contractValue = shared.MustDecimal("1")
+	}
+	step := mustDecimal(instrumentRecord.ExchangeQuantityStep).Mul(contractValue)
+	remaining := afterClose.Sub(baseline)
+	if remaining.Abs().Cmp(step) >= 0 {
+		return fmt.Errorf("swap position did not return to baseline after close: baseline=%s after=%s", baseline, afterClose)
+	}
+	closed = true
+	fmt.Printf("%s swap PASS fill-close remaining_delta=%s\n", options.Exchange, remaining)
+	return nil
+}
+
+func logMarginReading(ctx context.Context, harness *liveHarness, exchangeName exchange.Exchange, requireReading bool) error {
+	account, err := harness.store.GetTradingAccountByID(ctx, harness.identity.AccountID)
+	if err != nil {
+		return err
+	}
+	positions, err := harness.store.ListPositions(ctx, account.SpaceID, account.TradingAccountID, exchange.SymbolKey{})
+	if err != nil {
+		return err
+	}
+	settings, _, _ := fundsettings.ParseLenient("")
+	reading, ok := marginmonitor.Evaluate(account, positions, settings)
+	if !ok {
+		if requireReading {
+			return fmt.Errorf(
+				"%s expected valid margin reading with open swap position, got equity=%q maintenance_margin=%q uni_mmr=%q",
+				exchangeName, account.Snapshot.ExchangeEquity, account.Snapshot.MaintenanceMargin, account.Snapshot.UniMMR,
+			)
+		}
+		fmt.Printf("%s margin_snapshot equity=%s maintenance_margin=%s uni_mmr=%s reading=none\n",
+			exchangeName, account.Snapshot.ExchangeEquity, account.Snapshot.MaintenanceMargin, account.Snapshot.UniMMR)
+		return nil
+	}
+	if requireReading && reading.Value.Cmp(shared.Zero()) <= 0 {
+		return fmt.Errorf("%s expected positive margin ratio reading, got %s", exchangeName, reading.Value)
+	}
+	fmt.Printf("%s PASS margin_reading unified=%t value=%s from_exchange=%t computed=%s equity=%s maintenance_margin=%s\n",
+		exchangeName, reading.Unified, reading.Value, reading.FromUniMMR, reading.Computed,
+		account.Snapshot.ExchangeEquity, account.Snapshot.MaintenanceMargin)
 	return nil
 }
 
@@ -375,7 +624,7 @@ func runRecoverPhase(
 	options smokeOptions,
 	credential exchange.Credential,
 ) (err error) {
-	state, err := readState(options.State, options.Exchange, options.MarketType)
+	state, err := readState(options.State, options.Exchange, options.MarketSelection)
 	if err != nil {
 		return err
 	}
@@ -395,94 +644,100 @@ func runRecoverPhase(
 	if err := harness.waitSessionReady(ctx); err != nil {
 		return err
 	}
-	local, err := harness.store.GetOrder(ctx, smokeSpaceID, state.OrderID)
-	if err != nil {
-		return fmt.Errorf("load order after restart: %w", err)
-	}
-	if local.ClientOrderID != state.ClientOrderID ||
-		(state.ExchangeOrderID != "" &&
-			local.ExchangeOrderID != state.ExchangeOrderID) {
-		return errors.New("persisted local order identity changed across restart")
-	}
-	local, err = recoverPersistedOrder(ctx, harness, state)
-	if err != nil {
-		return err
-	}
 	adapter, err := harness.adapter()
 	if err != nil {
 		return err
 	}
-	queried, err := adapter.GetOrder(ctx, exchange.NewSymbolKey(state.MarketType, state.ExchangeSymbol), state.ClientOrderID)
-	if err != nil {
-		return fmt.Errorf("restart query by client ID: %w", err)
-	}
-	if err := validateQueriedOrder(state, queried); err != nil {
-		return err
-	}
-	if state.ExchangeOrderID == "" {
-		if strings.TrimSpace(queried.ExchangeOrderID) == "" {
-			return errors.New("unknown submit recovery returned no Exchange order ID")
+	for i := range state.Orders {
+		orderState := &state.Orders[i]
+		local, err := harness.store.GetOrder(ctx, smokeSpaceID, orderState.OrderID)
+		if err != nil {
+			return fmt.Errorf("load %s order after restart: %w", orderState.MarketType, err)
 		}
-		state.ExchangeOrderID = queried.ExchangeOrderID
-		if err := writeState(options.State, state); err != nil {
+		if local.ClientOrderID != orderState.ClientOrderID ||
+			(orderState.ExchangeOrderID != "" &&
+				local.ExchangeOrderID != orderState.ExchangeOrderID) {
+			return fmt.Errorf("persisted local %s order identity changed across restart", orderState.MarketType)
+		}
+		local, err = recoverPersistedOrder(ctx, harness, *orderState)
+		if err != nil {
 			return err
 		}
-	}
-	fmt.Printf("%s PASS restart state=%s exchange_order_id=%s\n",
-		options.Exchange, queried.Status, queried.ExchangeOrderID)
-	if _, err := harness.sync.SyncAccount(ctx, state.AccountID); err != nil {
-		return err
-	}
-	local, err = harness.store.GetOrder(ctx, smokeSpaceID, state.OrderID)
-	if err != nil {
-		return err
-	}
-	if !orderdomain.State(local.State).Terminal() {
-		if _, err := harness.operator.CancelOrder(
-			ctx,
-			operatorapp.CancelOrderCommand{
-				SpaceID: smokeSpaceID, ActionID: xid.New().String(),
-				OrderID: state.OrderID, Reason: "real testnet smoke cleanup",
-			},
-		); err != nil {
-			return fmt.Errorf("cancel testnet order: %w", err)
+		queried, err := adapter.GetOrder(ctx, exchange.NewSymbolKey(orderState.MarketType, orderState.ExchangeSymbol), orderState.ClientOrderID)
+		if err != nil {
+			return fmt.Errorf("restart query %s by client ID: %w", orderState.MarketType, err)
 		}
-	}
-	if err := waitLocalTerminal(ctx, harness, state.OrderID); err != nil {
-		return err
-	}
-	queried, err = adapter.GetOrder(ctx, exchange.NewSymbolKey(state.MarketType, state.ExchangeSymbol), state.ClientOrderID)
-	if err != nil {
-		return fmt.Errorf("query terminal testnet order: %w", err)
-	}
-	if err := validateQueriedOrder(state, queried); err != nil {
-		return err
-	}
-	if !terminalExchangeStatus(queried.Status) {
-		return fmt.Errorf("Exchange order remains active after cleanup: %s", queried.Status)
-	}
-	remaining, err := cleanupTestExposure(ctx, harness, state)
-	fmt.Printf(
-		"%s remaining_position account=%s asset=%s quantity=%s\n",
-		options.Exchange,
-		state.AccountID,
-		state.BaseAsset,
-		remaining,
-	)
-	if err != nil {
-		return err
+		if err := validateQueriedOrder(*orderState, queried); err != nil {
+			return err
+		}
+		if orderState.ExchangeOrderID == "" {
+			if strings.TrimSpace(queried.ExchangeOrderID) == "" {
+				return errors.New("unknown submit recovery returned no Exchange order ID")
+			}
+			orderState.ExchangeOrderID = queried.ExchangeOrderID
+			if err := writeState(options.State, state); err != nil {
+				return err
+			}
+		}
+		fmt.Printf("%s %s PASS restart state=%s exchange_order_id=%s\n",
+			options.Exchange, orderState.MarketType, queried.Status, queried.ExchangeOrderID)
+		if _, err := harness.sync.SyncAccount(ctx, state.AccountID); err != nil {
+			return err
+		}
+		local, err = harness.store.GetOrder(ctx, smokeSpaceID, orderState.OrderID)
+		if err != nil {
+			return err
+		}
+		if !orderdomain.State(local.State).Terminal() {
+			if _, err := harness.operator.CancelOrder(
+				ctx,
+				operatorapp.CancelOrderCommand{
+					SpaceID: smokeSpaceID, ActionID: xid.New().String(),
+					OrderID: orderState.OrderID, Reason: "real testnet smoke cleanup",
+				},
+			); err != nil {
+				return fmt.Errorf("cancel %s testnet order: %w", orderState.MarketType, err)
+			}
+		}
+		if err := waitLocalTerminal(ctx, harness, orderState.OrderID); err != nil {
+			return err
+		}
+		queried, err = adapter.GetOrder(ctx, exchange.NewSymbolKey(orderState.MarketType, orderState.ExchangeSymbol), orderState.ClientOrderID)
+		if err != nil {
+			return fmt.Errorf("query terminal %s testnet order: %w", orderState.MarketType, err)
+		}
+		if err := validateQueriedOrder(*orderState, queried); err != nil {
+			return err
+		}
+		if !terminalExchangeStatus(queried.Status) {
+			return fmt.Errorf("Exchange %s order remains active after cleanup: %s", orderState.MarketType, queried.Status)
+		}
+		remaining, err := cleanupTestExposure(ctx, harness, smokeIdentity{
+			AccountID: state.AccountID, LogicalAccountID: state.LogicalAccountID,
+		}, *orderState)
+		fmt.Printf(
+			"%s %s remaining_position account=%s asset=%s quantity=%s\n",
+			options.Exchange,
+			orderState.MarketType,
+			state.AccountID,
+			orderState.BaseAsset,
+			remaining,
+		)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("%s %s PASS cleanup terminal_state=%s\n", options.Exchange, orderState.MarketType, queried.Status)
 	}
 	if err := os.Remove(options.State); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	fmt.Printf("%s PASS cleanup terminal_state=%s\n", options.Exchange, queried.Status)
 	return nil
 }
 
 func recoverPersistedOrder(
 	ctx context.Context,
 	harness *liveHarness,
-	state smokeState,
+	state smokeOrderState,
 ) (store.OrderRecord, error) {
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
@@ -600,19 +855,20 @@ func waitLocalTerminal(
 func cleanupTestExposure(
 	ctx context.Context,
 	harness *liveHarness,
-	state smokeState,
+	identity smokeIdentity,
+	state smokeOrderState,
 ) (shared.Decimal, error) {
-	if _, err := harness.sync.SyncAccount(ctx, state.AccountID); err != nil {
+	if _, err := harness.sync.SyncAccount(ctx, identity.AccountID); err != nil {
 		return shared.Zero(), err
 	}
 	instrumentRecord, err := harness.store.GetInstrumentByIDForAccount(
-		ctx, smokeSpaceID, state.AccountID, state.InstrumentID,
+		ctx, smokeSpaceID, identity.AccountID, state.InstrumentID,
 	)
 	if err != nil {
 		return shared.Zero(), err
 	}
 	baseline := mustDecimal(state.BaselineBaseTotal)
-	total, err := harness.exposure(ctx, state.AccountID, instrumentRecord)
+	total, err := harness.exposure(ctx, identity.AccountID, instrumentRecord)
 	if err != nil {
 		return shared.Zero(), err
 	}
@@ -643,8 +899,8 @@ func cleanupTestExposure(
 	cleanup, err := harness.operator.PlaceOrder(
 		ctx,
 		operatorapp.ManualOrderCommand{
-			SpaceID: smokeSpaceID, ActionID: xid.New().String(), LogicalAccountID: state.LogicalAccountID,
-			TradingAccountID: state.AccountID, ClientOrderID: xid.New().String(),
+			SpaceID: smokeSpaceID, ActionID: xid.New().String(), LogicalAccountID: identity.LogicalAccountID,
+			TradingAccountID: identity.AccountID, ClientOrderID: xid.New().String(),
 			InstrumentID: state.InstrumentID, Type: exchange.OrderTypeMarket,
 			Side: exchange.SideSell, PositionSide: exchange.RuleFor(state.MarketType).PositionSide, Quantity: quantity,
 			Reason: "real testnet smoke reverse cleanup",
@@ -656,7 +912,7 @@ func cleanupTestExposure(
 	if err := waitLocalTerminal(ctx, harness, cleanup.Order.OrderID); err != nil {
 		return delta, err
 	}
-	total, err = harness.exposure(ctx, state.AccountID, instrumentRecord)
+	total, err = harness.exposure(ctx, identity.AccountID, instrumentRecord)
 	if err != nil {
 		return delta, err
 	}

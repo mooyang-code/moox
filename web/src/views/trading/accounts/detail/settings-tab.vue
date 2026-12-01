@@ -95,7 +95,7 @@
           :error="settingsOf.fund_settings_error"
           :paper="logical.execution_mode === ExecutionMode.PAPER"
           :testnet="env === 'testnet'"
-          :has-binance-live="hasBinanceLive"
+          :has-monitored-live="hasMonitoredLive"
           :non-binance="nonBinance"
           :standard-account="hasStandardAccount"
           :settlement-asset="logical.settlement_asset"
@@ -225,13 +225,13 @@ const settingsOf = computed(() => logical.value as LogicalAccountWithSettings);
 const nonBinance = computed(() =>
   (logical.value.members || []).some(member => accounts.value.get(member.trading_account_id)?.exchange !== "binance")
 );
-// 资金设置里“币安生产账户”相关的选项：有已启用的币安生产成员，开通了永续，并且账户本身是启用状态
-const hasBinanceLive = computed(() =>
+// 资金设置里保证金率监控是否生效：有已启用的币安或 OKX 生产实盘成员，开通了永续，并且账户本身是启用状态
+const hasMonitoredLive = computed(() =>
   (logical.value.members || []).some(member => {
     const account = accounts.value.get(member.trading_account_id);
     return (
       member.enabled &&
-      account?.exchange === "binance" &&
+      (account?.exchange === "binance" || account?.exchange === "okx") &&
       accountEnvironment(account) === "prod" &&
       Boolean(account.markets?.includes("swap")) &&
       account.status === "ENABLED"
