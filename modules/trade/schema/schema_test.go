@@ -46,6 +46,10 @@ func TestAllSQLCreatesLogicalAccountTargetAndOperatorTablesWithoutLedger(t *test
 		"t_trade_blocked_instruments",
 		"t_trade_delists",
 		"t_trade_delist_flattens",
+		"t_cashflows",
+		"t_portfolio_tags",
+		"t_portfolio_tag_members",
+		"t_portfolio_digest_schedules",
 	}
 	sort.Strings(want)
 	require.Equal(t, want, tables)
@@ -57,6 +61,7 @@ func TestEachSQLLoadsIntoEmptyDatabase(t *testing.T) {
 		"logical_account.sql": logicalAccountSQL, "paper.sql": paperSQL, "equity.sql": equitySQL,
 		"target_history.sql": targetHistorySQL, "execution.sql": executionSQL,
 		"wallet_transfer.sql": walletTransferSQL, "delist.sql": delistSQL,
+		"cashflow.sql": cashflowSQL, "portfolio.sql": portfolioSQL,
 	} {
 		t.Run(name, func(t *testing.T) {
 			db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
@@ -156,6 +161,13 @@ func TestAllSQLDefinesApprovedIdentityScopes(t *testing.T) {
 		{"t_logical_account_targets", []string{"c_space_id", "c_target_id"}},
 		{"t_operator_actions", []string{"c_space_id", "c_action_id"}},
 		{"t_paper_asset_balances", []string{"c_space_id", "c_trading_account_id", "c_asset"}},
+		{"t_cashflows", []string{"c_space_id", "c_cashflow_id"}},
+		{"t_cashflows", []string{"c_space_id", "c_trading_account_id", "c_source", "c_exchange_ref_id"}},
+		{"t_portfolio_tags", []string{"c_space_id", "c_tag_id"}},
+		{"t_portfolio_tags", []string{"c_space_id", "c_name"}},
+		{"t_portfolio_tag_members", []string{"c_space_id", "c_tag_id", "c_logical_account_id"}},
+		{"t_portfolio_digest_schedules", []string{"c_space_id", "c_schedule_id"}},
+		{"t_portfolio_digest_schedules", []string{"c_space_id", "c_scope_type", "c_scope_id"}},
 	}
 	for _, tt := range tests {
 		require.True(t, hasUniqueIndex(t, db, tt.table, tt.columns),
@@ -372,10 +384,13 @@ func TestAllSQLDefinesMtimeTriggersAndNewIndexes(t *testing.T) {
 	`).Scan(&triggers).Error)
 	wantTriggers := []string{
 		"trg_t_account_equity_points_mtime",
+		"trg_t_cashflows_mtime",
 		"trg_t_logical_account_equity_points_mtime",
 		"trg_t_logical_account_members_mtime",
 		"trg_t_logical_account_targets_mtime",
 		"trg_t_logical_accounts_mtime",
+		"trg_t_portfolio_digest_schedules_mtime",
+		"trg_t_portfolio_tags_mtime",
 		"trg_t_trade_instruments_mtime",
 		"trg_t_trade_orders_mtime",
 		"trg_t_trade_wallet_transfers_mtime",
@@ -388,10 +403,22 @@ func TestAllSQLDefinesMtimeTriggersAndNewIndexes(t *testing.T) {
 	require.NoError(t, db.Raw(`
 		SELECT name
 		FROM sqlite_master
-		WHERE type = 'index' AND name IN ('idx_target_history_valid_until', 'idx_operator_actions_logical_source')
+		WHERE type = 'index' AND name IN (
+			'idx_target_history_valid_until',
+			'idx_operator_actions_logical_source',
+			'idx_cashflows_logical_time',
+			'uk_cashflows_exchange_ref',
+			'idx_portfolio_tag_members_logical'
+		)
 		ORDER BY name
 	`).Scan(&indexes).Error)
-	require.Equal(t, []string{"idx_operator_actions_logical_source", "idx_target_history_valid_until"}, indexes)
+	require.Equal(t, []string{
+		"idx_cashflows_logical_time",
+		"idx_operator_actions_logical_source",
+		"idx_portfolio_tag_members_logical",
+		"idx_target_history_valid_until",
+		"uk_cashflows_exchange_ref",
+	}, indexes)
 
 	sql := AllSQL()
 	require.Contains(t, sql, "c_created_at INTEGER NOT NULL")
@@ -399,6 +426,117 @@ func TestAllSQLDefinesMtimeTriggersAndNewIndexes(t *testing.T) {
 	require.Contains(t, sql, "c_acked_margin_action_id TEXT NOT NULL DEFAULT ''")
 	require.Contains(t, sql, "c_reject_code TEXT NOT NULL DEFAULT ''")
 	require.Contains(t, sql, "c_failure_kind TEXT NOT NULL DEFAULT ''")
+}
+
+func TestCashflowAndPortfolioSchemaConstraints(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.Exec(`PRAGMA foreign_keys = ON`).Error)
+	require.NoError(t, db.Exec(AllSQL()).Error)
+
+	require.NoError(t, db.Exec(`
+		INSERT INTO t_logical_accounts (c_space_id, c_logical_account_id, c_name, c_environment, c_settlement_asset)
+		VALUES ('crypto', 'la-1', '组合一', 'PAPER', 'USDT')
+	`).Error)
+
+	// 两条非交易所现金流（c_exchange_ref_id 为空串）可以共存；非空流水号在同 (space, account, source, ref) 下去重。
+	for _, id := range []string{"cf-1", "cf-2"} {
+		require.NoError(t, db.Exec(`
+			INSERT INTO t_cashflows (
+				c_space_id, c_cashflow_id, c_logical_account_id, c_source,
+				c_asset, c_amount, c_value, c_valuation_source, c_occurred_at
+			) VALUES ('crypto', ?, 'la-1', 'MANUAL', 'USDT', '100', '100', 'MANUAL_INPUT', 1700000000000)
+		`, id).Error)
+	}
+	require.NoError(t, db.Exec(`
+		INSERT INTO t_cashflows (
+			c_space_id, c_cashflow_id, c_logical_account_id, c_trading_account_id, c_source,
+			c_asset, c_amount, c_value, c_valuation_source, c_exchange_ref_id, c_occurred_at
+		) VALUES ('crypto', 'cf-ex-1', 'la-1', 'ta-1', 'EXCHANGE_DEPOSIT', 'USDT', '50', '50', 'SETTLEMENT_PARITY', 'tx-1', 1700000001000)
+	`).Error)
+	require.Error(t, db.Exec(`
+		INSERT INTO t_cashflows (
+			c_space_id, c_cashflow_id, c_logical_account_id, c_trading_account_id, c_source,
+			c_asset, c_amount, c_value, c_valuation_source, c_exchange_ref_id, c_occurred_at
+		) VALUES ('crypto', 'cf-ex-2', 'la-1', 'ta-1', 'EXCHANGE_DEPOSIT', 'USDT', '50', '50', 'SETTLEMENT_PARITY', 'tx-1', 1700000002000)
+	`).Error, "相同交易所流水号必须去重")
+
+	// 非法来源、非法估值来源、非法状态、非正发生时间、空资产与不存在的组合均应被拒绝。
+	require.Error(t, db.Exec(`
+		INSERT INTO t_cashflows (
+			c_space_id, c_cashflow_id, c_logical_account_id, c_source,
+			c_asset, c_amount, c_value, c_valuation_source, c_occurred_at
+		) VALUES ('crypto', 'cf-bad-src', 'la-1', 'UNKNOWN', 'USDT', '10', '10', 'MANUAL_INPUT', 1)
+	`).Error)
+	require.Error(t, db.Exec(`
+		INSERT INTO t_cashflows (
+			c_space_id, c_cashflow_id, c_logical_account_id, c_source,
+			c_asset, c_amount, c_value, c_valuation_source, c_occurred_at
+		) VALUES ('crypto', 'cf-bad-val', 'la-1', 'MANUAL', 'USDT', '10', '10', 'BAD', 1)
+	`).Error)
+	require.Error(t, db.Exec(`
+		INSERT INTO t_cashflows (
+			c_space_id, c_cashflow_id, c_logical_account_id, c_source,
+			c_asset, c_amount, c_value, c_valuation_source, c_occurred_at, c_status
+		) VALUES ('crypto', 'cf-bad-st', 'la-1', 'MANUAL', 'USDT', '10', '10', 'MANUAL_INPUT', 1, 'DELETED')
+	`).Error)
+	require.Error(t, db.Exec(`
+		INSERT INTO t_cashflows (
+			c_space_id, c_cashflow_id, c_logical_account_id, c_source,
+			c_asset, c_amount, c_value, c_valuation_source, c_occurred_at
+		) VALUES ('crypto', 'cf-bad-ts', 'la-1', 'MANUAL', 'USDT', '10', '10', 'MANUAL_INPUT', 0)
+	`).Error)
+	require.Error(t, db.Exec(`
+		INSERT INTO t_cashflows (
+			c_space_id, c_cashflow_id, c_logical_account_id, c_source,
+			c_asset, c_amount, c_value, c_valuation_source, c_occurred_at
+		) VALUES ('crypto', 'cf-empty-asset', 'la-1', 'MANUAL', '', '10', '10', 'MANUAL_INPUT', 1)
+	`).Error)
+	require.Error(t, db.Exec(`
+		INSERT INTO t_cashflows (
+			c_space_id, c_cashflow_id, c_logical_account_id, c_source,
+			c_asset, c_amount, c_value, c_valuation_source, c_occurred_at
+		) VALUES ('crypto', 'cf-empty-amount', 'la-1', 'MANUAL', 'USDT', '', '10', 'MANUAL_INPUT', 1)
+	`).Error)
+	require.Error(t, db.Exec(`
+		INSERT INTO t_cashflows (
+			c_space_id, c_cashflow_id, c_logical_account_id, c_source,
+			c_asset, c_amount, c_value, c_valuation_source, c_occurred_at
+		) VALUES ('crypto', 'cf-empty-value', 'la-1', 'MANUAL', 'USDT', '10', '', 'MANUAL_INPUT', 1)
+	`).Error)
+	require.Error(t, db.Exec(`
+		INSERT INTO t_cashflows (
+			c_space_id, c_cashflow_id, c_logical_account_id, c_source,
+			c_asset, c_amount, c_value, c_valuation_source, c_occurred_at
+		) VALUES ('crypto', 'cf-bad-fk', 'missing-la', 'MANUAL', 'USDT', '10', '10', 'MANUAL_INPUT', 1)
+	`).Error)
+
+	// 标签、标签成员级联删除与日报计划约束。
+	require.NoError(t, db.Exec(`INSERT INTO t_portfolio_tags (c_space_id, c_tag_id, c_name) VALUES ('crypto', 'tag-1', '趋势组')`).Error)
+	require.Error(t, db.Exec(`INSERT INTO t_portfolio_tags (c_space_id, c_tag_id, c_name) VALUES ('crypto', 'tag-2', '趋势组')`).Error, "同空间标签名唯一")
+	require.Error(t, db.Exec(`INSERT INTO t_portfolio_tags (c_space_id, c_tag_id, c_name) VALUES ('crypto', 'tag-3', '')`).Error, "标签名不能为空")
+	require.NoError(t, db.Exec(`INSERT INTO t_portfolio_tag_members (c_space_id, c_tag_id, c_logical_account_id) VALUES ('crypto', 'tag-1', 'la-1')`).Error)
+	require.NoError(t, db.Exec(`DELETE FROM t_portfolio_tags WHERE c_space_id = 'crypto' AND c_tag_id = 'tag-1'`).Error)
+	var remaining int64
+	require.NoError(t, db.Raw(`SELECT COUNT(*) FROM t_portfolio_tag_members`).Scan(&remaining).Error)
+	require.Zero(t, remaining, "删标签应级联删除成员")
+
+	require.NoError(t, db.Exec(`
+		INSERT INTO t_portfolio_digest_schedules (c_space_id, c_schedule_id, c_scope_type, c_scope_id, c_send_time)
+		VALUES ('crypto', 'sch-1', 'SPACE', 'PAPER', '08:00')
+	`).Error)
+	require.Error(t, db.Exec(`
+		INSERT INTO t_portfolio_digest_schedules (c_space_id, c_schedule_id, c_scope_type, c_scope_id, c_send_time)
+		VALUES ('crypto', 'sch-2', 'SPACE', 'PAPER', '09:00')
+	`).Error, "同空间同范围唯一")
+	require.Error(t, db.Exec(`
+		INSERT INTO t_portfolio_digest_schedules (c_space_id, c_schedule_id, c_scope_type, c_scope_id, c_send_time)
+		VALUES ('crypto', 'sch-3', 'INVALID', 'PAPER', '08:00')
+	`).Error)
+	require.Error(t, db.Exec(`
+		INSERT INTO t_portfolio_digest_schedules (c_space_id, c_schedule_id, c_scope_type, c_scope_id, c_send_time)
+		VALUES ('crypto', 'sch-4', 'TAG', 'tag-1', '8:00')
+	`).Error, "send_time 必须长度 5")
 }
 
 func hasUniqueIndex(t *testing.T, db *gorm.DB, table string, want []string) bool {
