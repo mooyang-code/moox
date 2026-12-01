@@ -463,9 +463,6 @@ func truncateBars(bars []period.PeriodBoundaries, start, chunk int, end time.Tim
 	return bars, bars[start:min(start+chunk, len(bars))]
 }
 
-// instrumentQtyEps 低于输出 8 位小数精度的粉尘阈值，避免浮点误差误判仓位状态变化。
-const instrumentQtyEps = 1e-10
-
 type prevPosition struct {
 	quantity  float64
 	lastPrice float64
@@ -587,13 +584,13 @@ func extractReplayEvents(replayID string, barEnd time.Time, prev map[string]prev
 	for _, key := range keys {
 		prevPos := prev[key]
 		currPos := curr[key]
-		prevQty := roundPlaces(prevPos.quantity, quantityPlaces)
-		var currQty float64
+		prevRawQty := prevPos.quantity
+		var currRawQty float64
 		if currPos != nil {
-			currQty = roundPlaces(currPos.Quantity, quantityPlaces)
+			currRawQty = currPos.Quantity
 		}
 		_, isLiquidated := liquidated[key]
-		action := deriveInstrumentAction(prevQty, currQty, isLiquidated)
+		action := deriveInstrumentAction(prevRawQty, currRawQty, isLiquidated)
 		if action == "" {
 			continue
 		}
@@ -602,16 +599,18 @@ func extractReplayEvents(replayID string, barEnd time.Time, prev map[string]prev
 			return nil, fmt.Errorf("回放持仓键 %q 缺少市场后缀", key)
 		}
 		var price, value float64
-		switch {
-		case isLiquidated:
+		switch action {
+		case store.EventLiquidated:
 			price = prevPos.lastPrice
-		case currPos != nil && currQty != 0:
+		case store.EventOpenLong, store.EventOpenShort, store.EventReverseLongToShort, store.EventReverseShortToLong:
 			price = currPos.LastPrice
 			value = round4(currPos.Value)
-		case prices[key] > 0:
-			price = prices[key]
-		default:
-			price = prevPos.lastPrice
+		case store.EventCloseLong, store.EventCloseShort:
+			if p := prices[key]; p > 0 {
+				price = p
+			} else {
+				price = prevPos.lastPrice
+			}
 		}
 		events = append(events, store.ReplayInstrumentEvent{
 			ReplayID:     replayID,
@@ -619,8 +618,8 @@ func extractReplayEvents(replayID string, barEnd time.Time, prev map[string]prev
 			InstrumentID: instrumentID,
 			BarEndTime:   barEnd,
 			Action:       action,
-			PrevQuantity: prevQty,
-			Quantity:     currQty,
+			PrevQuantity: formatEventQuantity(prevRawQty),
+			Quantity:     formatEventQuantity(currRawQty),
 			Price:        price,
 			Value:        value,
 		})
@@ -628,13 +627,18 @@ func extractReplayEvents(replayID string, barEnd time.Time, prev map[string]prev
 	return events, nil
 }
 
+// formatEventQuantity 保留 8 位小数可读精度，但对小于 5e-9 的真实非零微仓保留原始数量，避免把实仓抹成 0。
+func formatEventQuantity(raw float64) float64 {
+	if raw == 0 {
+		return 0
+	}
+	if rounded := roundPlaces(raw, quantityPlaces); rounded != 0 {
+		return rounded
+	}
+	return raw
+}
+
 func deriveInstrumentAction(prevQty, currQty float64, liquidated bool) string {
-	if math.Abs(prevQty) <= instrumentQtyEps {
-		prevQty = 0
-	}
-	if math.Abs(currQty) <= instrumentQtyEps {
-		currQty = 0
-	}
 	if liquidated && prevQty != 0 {
 		return store.EventLiquidated
 	}
