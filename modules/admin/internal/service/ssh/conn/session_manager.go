@@ -40,12 +40,10 @@ func (m *SessionManager) Delete(sessionID string) {
 		}
 	}()
 
-	cli, ok := m.clients.Load(sessionID)
+	cli, ok := m.clients.LoadAndDelete(sessionID)
 	if !ok || cli == nil {
 		return
 	}
-
-	m.clients.Delete(sessionID)
 
 	conn, ok := cli.(*SSHConn)
 	if !ok || conn == nil {

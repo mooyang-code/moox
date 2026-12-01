@@ -47,7 +47,7 @@ type Watch struct {
 func NewWatch(host, policyPath string, local func() bool, logf func(string, ...any)) *Watch {
 	return &Watch{host: host, local: local, now: time.Now, logf: logf,
 		send: func(ctx context.Context, message notification.Message) error {
-			return sendToPolicyChannels(ctx, policyPath, message)
+			return sendToPolicyChannels(ctx, policyPath, message, notification.NewSender, logf)
 		}}
 }
 
@@ -137,8 +137,8 @@ func (w *Watch) message(kind string, severity notification.Severity, title, body
 	}
 }
 
-// sendToPolicyChannels 发给主机策略缓存里的全部渠道；至少一个渠道送达就算送达。
-func sendToPolicyChannels(ctx context.Context, path string, message notification.Message) error {
+// sendToPolicyChannels 发给主机策略缓存里的全部渠道；遍历全部渠道发送，至少一个渠道送达就算送达。
+func sendToPolicyChannels(ctx context.Context, path string, message notification.Message, newSender func(notification.ChannelConfig) (notification.Sender, error), logf func(string, ...any)) error {
 	policy, err := hostpolicy.Read(path)
 	if err != nil {
 		return fmt.Errorf("读取主机策略缓存失败：%w", err)
@@ -146,18 +146,30 @@ func sendToPolicyChannels(ctx context.Context, path string, message notification
 	if len(policy.NotificationChannels) == 0 {
 		return fmt.Errorf("主机策略缓存里没有告警渠道")
 	}
+	if newSender == nil {
+		newSender = notification.NewSender
+	}
+	delivered := 0
 	var failures []string
 	for _, channel := range policy.NotificationChannels {
-		sender, err := notification.NewSender(notification.ChannelConfig{Type: notification.ChannelType(channel.Type), WebhookURL: channel.WebhookURL, Secret: channel.Secret})
+		sender, err := newSender(notification.ChannelConfig{Type: notification.ChannelType(channel.Type), WebhookURL: channel.WebhookURL, Secret: channel.Secret})
 		if err == nil {
 			sendCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 			err = sender.Send(sendCtx, message)
 			cancel()
 		}
 		if err == nil {
-			return nil
+			delivered++
+			continue
 		}
 		failures = append(failures, channel.Type+"："+strings.ReplaceAll(err.Error(), channel.WebhookURL, "<webhook>"))
+	}
+	if delivered > 0 {
+		if len(failures) > 0 && logf != nil {
+			logf("host-agent direct alert %q delivered to %d/%d channels; failed: %s",
+				message.Title, delivered, len(policy.NotificationChannels), strings.Join(failures, "；"))
+		}
+		return nil
 	}
 	return fmt.Errorf("全部渠道推送失败：%s", strings.Join(failures, "；"))
 }

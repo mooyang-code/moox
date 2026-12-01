@@ -13,9 +13,12 @@ import (
 
 	"github.com/mooyang-code/moox/packages/dataformat"
 	"github.com/mooyang-code/moox/packages/events"
+	"trpc.group/trpc-go/trpc-go/server"
+	"trpc.group/trpc-go/trpc-go/transport"
 )
 
-func TestStartOrdersBrokerRegistryAndHealth(t *testing.T) {
+func writeTestAppConfig(t *testing.T) (string, string) {
+	t.Helper()
 	raw, err := os.ReadFile("../../config/app.yaml")
 	if err != nil {
 		t.Fatal(err)
@@ -34,6 +37,11 @@ func TestStartOrdersBrokerRegistryAndHealth(t *testing.T) {
 	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	return path, storeDir
+}
+
+func TestStartOrdersBrokerRegistryAndHealth(t *testing.T) {
+	path, storeDir := writeTestAppConfig(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	rt, err := Start(ctx, nil, path)
@@ -75,6 +83,68 @@ func TestStartOrdersBrokerRegistryAndHealth(t *testing.T) {
 	}
 	if _, err := Start(ctx, nil, path); !errors.Is(err, dataformat.ErrIncompatibleFormat) || !strings.Contains(err.Error(), "setup install --wipe") {
 		t.Fatalf("期望格式不符拒启，实际 err = %v", err)
+	}
+}
+
+func TestStartRegistersOnShutdownHook(t *testing.T) {
+	path, _ := writeTestAppConfig(t)
+	mgrListener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	healthListener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		_ = mgrListener.Close()
+		t.Fatal(err)
+	}
+	s := &server.Server{}
+	s.AddService("trpc.moox.eventbus.EventBusMgr", server.New(
+		server.WithServiceName("trpc.moox.eventbus.EventBusMgr"),
+		server.WithListener(mgrListener),
+		server.WithAddress(mgrListener.Addr().String()),
+		server.WithNetwork("tcp"),
+		server.WithProtocol("trpc"),
+		server.WithTransport(transport.NewServerTransport()),
+	))
+	s.AddService("trpc.moox.eventbus.Health", server.New(
+		server.WithServiceName("trpc.moox.eventbus.Health"),
+		server.WithListener(healthListener),
+		server.WithAddress(healthListener.Addr().String()),
+		server.WithNetwork("tcp"),
+		server.WithProtocol("http_no_protocol"),
+		server.WithTransport(transport.NewServerTransport()),
+	))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	rt, err := Start(ctx, s, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = rt.Shutdown(context.Background()) })
+
+	if !rt.Broker.Ready() || !rt.Health.Ready() || rt.Conn.IsClosed() {
+		t.Fatal("runtime did not become ready")
+	}
+
+	// 启动后取消启动上下文不应触发停机（已移除无效的 ctx.Done 协程），真正停机由 server.Close 触发 OnShutdown。
+	cancel()
+	time.Sleep(50 * time.Millisecond)
+	if !rt.Broker.Ready() || !rt.Health.Ready() || rt.Conn.IsClosed() {
+		t.Fatal("canceling startup ctx should not shut down runtime")
+	}
+
+	if err := s.Close(nil); err != nil {
+		t.Fatal(err)
+	}
+	if rt.Broker.Ready() {
+		t.Fatal("broker remains ready after server shutdown")
+	}
+	if rt.Health.Ready() {
+		t.Fatal("health remains ready after server shutdown")
+	}
+	if !rt.Conn.IsClosed() {
+		t.Fatal("nats connection remains open after server shutdown")
 	}
 }
 

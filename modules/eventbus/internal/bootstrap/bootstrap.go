@@ -116,7 +116,9 @@ func Start(ctx context.Context, s *server.Server, configPath string) (*Runtime, 
 		}
 	}
 	rt := &Runtime{Config: cfg, Broker: b, Conn: nc, Registry: reg, Health: hs}
-	go func() { <-ctx.Done(); _ = rt.Shutdown(trpc.BackgroundContext()) }()
+	if s != nil {
+		s.RegisterOnShutdown(func() { _ = rt.Shutdown(trpc.BackgroundContext()) })
+	}
 	return rt, nil
 }
 

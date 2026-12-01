@@ -3,6 +3,7 @@ package lifecycle
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -280,11 +281,12 @@ func TestPauseExpiresAutoResumes(t *testing.T) {
 	require.True(t, c.Running(), "追平后自动放行")
 }
 
-// 暂停、恢复命令成功后各记一条审计事件，带模块、暂停类型、操作者与原因；被拒绝的命令不记。
-func TestPauseAndResumeAuditEvents(t *testing.T) {
+// 暂停、恢复、放行命令成功后各记一条审计事件，带模块、暂停类型、操作者与原因；被拒绝的命令不记。
+func TestPauseResumeAndReleaseAuditEvents(t *testing.T) {
 	var mu sync.Mutex
 	var events []string
-	c, err := New(Options{Module: "factor-engine", Hooks: (&fakeModule{}).hooks(), Audit: func(event string) {
+	f := &fakeModule{}
+	c, err := New(Options{Module: "factor-engine", Hooks: f.hooks(), Audit: func(event string) {
 		mu.Lock()
 		defer mu.Unlock()
 		events = append(events, event)
@@ -296,7 +298,12 @@ func TestPauseAndResumeAuditEvents(t *testing.T) {
 	require.NoError(t, err)
 	_, err = c.Execute(ctx, Request{Command: CmdPause, PauseKind: "bogus", By: "cli:ops"})
 	require.Error(t, err)
-	_, err = c.Execute(ctx, Request{Command: CmdResume, PauseKind: PauseSystem, By: "cli:ops"})
+	_, err = c.Execute(ctx, Request{Command: CmdResume, PauseKind: PauseSystem, ManualRelease: true, By: "cli:ops"})
+	require.NoError(t, err)
+	_, err = c.Execute(ctx, Request{Command: CmdRelease, By: "cli:ops"})
+	require.Error(t, err, "未追平的放行被拒绝，不记审计")
+	f.setCaught(true)
+	_, err = c.Execute(ctx, Request{Command: CmdRelease, By: "cli:ops", Reason: "追平放行"})
 	require.NoError(t, err)
 
 	mu.Lock()
@@ -304,5 +311,168 @@ func TestPauseAndResumeAuditEvents(t *testing.T) {
 	require.Equal(t, []string{
 		`lifecycle_pause module=factor-engine kind=system by=cli:ops reason="切换行情源"`,
 		`lifecycle_resume module=factor-engine kind=system by=cli:ops reason=""`,
+		`lifecycle_release module=factor-engine kind= by=cli:ops reason="追平放行"`,
 	}, events)
+}
+
+// blockStateFile 通过把状态文件路径换成同名目录制造原子 Rename 失败，不依赖文件权限位，在 root 下同样生效。
+func blockStateFile(t *testing.T, stateFile string) {
+	t.Helper()
+	_ = os.Remove(stateFile)
+	require.NoError(t, os.MkdirAll(stateFile, 0o750))
+}
+
+func unblockStateFile(t *testing.T, stateFile string) {
+	t.Helper()
+	require.NoError(t, os.RemoveAll(stateFile))
+}
+
+func assertNoTempFiles(t *testing.T, dir string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	for _, e := range entries {
+		require.NotContains(t, e.Name(), ".tmp-", "写盘后不应遗留临时文件")
+	}
+}
+
+// 暂停方向写盘失败：不回滚，保持内存暂停并通知模块关门禁，同时返回错误（且不是 in_flight_pending），不遗留临时文件。
+func TestPauseSaveFailureKeepsPausedAndReturnsError(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "lifecycle.json")
+
+	f := &fakeModule{}
+	c := newController(t, f, file)
+	blockStateFile(t, file)
+	state, err := c.Execute(context.Background(), Request{Command: CmdPause, Reason: "维护"})
+	require.Error(t, err)
+	require.False(t, IsInFlightPending(err), "暂停写盘失败不是在途未排空")
+	require.Equal(t, StagePaused, state.Stage)
+	require.Equal(t, StagePaused, c.Stage(), "内存保持暂停，不回滚")
+	require.True(t, c.Halted())
+	require.True(t, state.QuiescedAt.IsZero())
+	require.Equal(t, []string{"running>paused"}, f.changes, "必须通知模块关门禁")
+	assertNoTempFiles(t, dir)
+}
+
+// markQuiesced 写盘失败：保持暂停与收敛时间并返回错误（且不是 in_flight_pending）。
+func TestMarkQuiescedSaveFailureKeepsPausedAndReturnsError(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "lifecycle.json")
+	c, err := New(Options{
+		Module:    "trade",
+		StateFile: file,
+		Now:       func() time.Time { return t0 },
+		Hooks: Hooks{
+			Quiesce: func(context.Context) error {
+				// pause 写盘已成功，进入 markQuiesced 前阻塞写盘。
+				blockStateFile(t, file)
+				return nil
+			},
+		},
+	})
+	require.NoError(t, err)
+
+	state, err := c.Execute(context.Background(), Request{Command: CmdPause})
+	require.Error(t, err)
+	require.False(t, IsInFlightPending(err))
+	require.Equal(t, StagePaused, state.Stage)
+	require.Equal(t, StagePaused, c.Stage())
+	require.False(t, state.QuiescedAt.IsZero())
+	assertNoTempFiles(t, dir)
+}
+
+// 恢复与放行方向写盘失败：回滚内存态、不发 OnChange 通知、不记审计，返回错误。
+func TestResumeAndReleaseSaveFailureRollBackWithoutNotify(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "lifecycle.json")
+	f := &fakeModule{}
+	var audits []string
+	c, err := New(Options{
+		Module:    "strategy",
+		StateFile: file,
+		Now:       func() time.Time { return t0 },
+		Hooks:     f.hooks(),
+		Audit:     func(ev string) { audits = append(audits, ev) },
+	})
+	require.NoError(t, err)
+	ctx := context.Background()
+
+	_, err = c.Execute(ctx, Request{Command: CmdPause, Reason: "维护"})
+	require.NoError(t, err)
+	info, err := os.Stat(file)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o600), info.Mode().Perm(), "状态文件权限应为 0600")
+	f.changes = nil
+	audits = nil
+
+	// resume 写盘失败：回滚保持 StagePaused，不通知、不记审计。
+	blockStateFile(t, file)
+	state, err := c.Execute(ctx, Request{Command: CmdResume, ManualRelease: true})
+	require.Error(t, err)
+	require.Equal(t, StagePaused, state.Stage)
+	require.Equal(t, StagePaused, c.Stage())
+	require.True(t, c.State().Quiesced(), "回滚后原暂停与收敛时间保持不变")
+	require.Empty(t, f.changes, "写盘失败不得发 OnChange")
+	require.Empty(t, audits, "写盘失败不得记审计")
+	assertNoTempFiles(t, dir)
+
+	// 恢复磁盘后 resume 成功，再让 release 写盘失败：回滚保持 StageResuming，不通知、不记审计。
+	unblockStateFile(t, file)
+	_, err = c.Execute(ctx, Request{Command: CmdResume, ManualRelease: true})
+	require.NoError(t, err)
+	require.Equal(t, StageResuming, c.Stage())
+	f.setCaught(true)
+	f.changes = nil
+	audits = nil
+
+	blockStateFile(t, file)
+	state, err = c.Execute(ctx, Request{Command: CmdRelease, By: "cli:ops"})
+	require.Error(t, err)
+	require.Equal(t, StageResuming, state.Stage)
+	require.Equal(t, StageResuming, c.Stage())
+	require.True(t, c.Halted(), "放行写盘失败后模块仍保持停下")
+	require.NotNil(t, state.Pause, "回滚后暂停详情未丢")
+	require.True(t, state.ReleasedAt.IsZero(), "回滚后未写放行时间")
+	require.Empty(t, f.changes, "放行写盘失败不得发 OnChange")
+	require.Empty(t, audits, "放行写盘失败不得记审计")
+	assertNoTempFiles(t, dir)
+}
+
+// settle 自动放行写盘失败：回滚保持 StageResuming、不发 notify，磁盘恢复后下一轮 Refresh 重试并成功放行。
+func TestSettleAutoReleaseSaveFailureRetriesOnNextRefresh(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "lifecycle.json")
+	f := &fakeModule{}
+	c := newController(t, f, file)
+	ctx := context.Background()
+
+	_, err := c.Execute(ctx, Request{Command: CmdPause})
+	require.NoError(t, err)
+	_, err = c.Execute(ctx, Request{Command: CmdResume})
+	require.NoError(t, err)
+	require.Equal(t, StageResuming, c.Stage())
+	f.changes = nil
+
+	// 追平但写盘失败：应回滚保持 StageResuming，不发 notify。
+	f.setCaught(true)
+	blockStateFile(t, file)
+	c.Refresh(ctx)
+	require.Equal(t, StageResuming, c.Stage(), "自动放行写盘失败应回滚保持 StageResuming")
+	require.True(t, c.Halted())
+	require.NotNil(t, c.State().Pause)
+	require.Empty(t, f.changes, "写盘失败不得发 OnChange")
+	assertNoTempFiles(t, dir)
+
+	// 磁盘恢复后下一轮 Refresh 重试并完成自动放行。
+	unblockStateFile(t, file)
+	c.Refresh(ctx)
+	require.Equal(t, StageRunning, c.Stage(), "下轮 Refresh 重试应成功放行")
+	require.True(t, c.Running())
+	require.Equal(t, []string{"resuming>running"}, f.changes)
+
+	// 确认已落盘。
+	reloaded := newController(t, f, file)
+	require.Equal(t, StageRunning, reloaded.Stage())
+	require.Equal(t, t0, reloaded.ReleasedAt())
 }

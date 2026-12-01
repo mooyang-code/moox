@@ -3,12 +3,12 @@ package rpc
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
 
 	"github.com/mooyang-code/moox/modules/eventbus/internal/config"
-	"github.com/mooyang-code/moox/modules/eventbus/internal/registry"
 	eventbusgen "github.com/mooyang-code/moox/modules/eventbus/proto/eventbusgen"
 	commonpb "github.com/mooyang-code/moox/packages/commonpb"
 	"github.com/mooyang-code/moox/packages/events"
@@ -84,21 +84,25 @@ func (s *Service) ListEvents(ctx context.Context, req *eventbusgen.ListEventsReq
 	if err != nil {
 		return &eventbusgen.ListEventsRsp{RetInfo: retErr(err)}, nil
 	}
-	items := make([]registry.Topic, 0)
+	items := make([]*eventbusgen.EventInfo, 0, len(eventRegistry.Events()))
 	for _, event := range eventRegistry.Events() {
 		family, familyErr := eventRegistry.FamilyPattern(event)
 		if familyErr != nil {
 			return &eventbusgen.ListEventsRsp{RetInfo: retErr(familyErr)}, nil
 		}
-		items = append(items, registry.Topic{Topic: family, Stream: event.Stream(), EventName: event.Name(), EventVersion: event.Version(), Payload: string(event.PayloadFullName()), Enabled: true, Owner: event.Owner()})
+		items = append(items, &eventbusgen.EventInfo{
+			SubjectPattern: family,
+			Stream:         event.Stream(),
+			EventName:      event.Name(),
+			EventVersion:   event.Version(),
+			PayloadType:    string(event.PayloadFullName()),
+			Enabled:        true,
+			Owner:          event.Owner(),
+		})
 	}
-	sort.Slice(items, func(i, j int) bool { return items[i].Topic < items[j].Topic })
+	sort.Slice(items, func(i, j int) bool { return items[i].GetSubjectPattern() < items[j].GetSubjectPattern() })
 	page, rows := paginateRows(req.GetPage(), items)
-	out := make([]*eventbusgen.EventInfo, 0, len(rows))
-	for _, t := range rows {
-		out = append(out, &eventbusgen.EventInfo{SubjectPattern: t.Topic, Stream: t.Stream, EventName: t.EventName, EventVersion: t.EventVersion, PayloadType: t.Payload, Enabled: t.Enabled, Owner: t.Owner})
-	}
-	return &eventbusgen.ListEventsRsp{RetInfo: retOK(), Events: out, PageResult: page}, nil
+	return &eventbusgen.ListEventsRsp{RetInfo: retOK(), Events: rows, PageResult: page}, nil
 }
 
 func (s *Service) ListStreams(ctx context.Context, req *eventbusgen.ListStreamsReq) (*eventbusgen.ListStreamsRsp, error) {
@@ -141,7 +145,7 @@ func (s *Service) ListConsumers(ctx context.Context, req *eventbusgen.ListConsum
 	rows := []row{}
 	for _, stream := range streams {
 		if _, err := s.js.StreamInfo(stream, nats.Context(ctx)); err != nil {
-			return &eventbusgen.ListConsumersRsp{RetInfo: retErr(fmt.Errorf("stream not found"))}, nil
+			return &eventbusgen.ListConsumersRsp{RetInfo: retErr(fmt.Errorf("stream %q: %w", stream, err))}, nil
 		}
 		for info := range s.js.ConsumersInfo(stream, nats.Context(ctx)) {
 			if info != nil {
@@ -169,11 +173,11 @@ func (s *Service) GetConsumer(ctx context.Context, req *eventbusgen.GetConsumerR
 	}
 	stream, name := strings.TrimSpace(req.GetStream()), strings.TrimSpace(req.GetName())
 	if stream == "" || name == "" {
-		return &eventbusgen.GetConsumerRsp{RetInfo: retErr(fmt.Errorf("stream and name are required"))}, nil
+		return &eventbusgen.GetConsumerRsp{RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_INVALID_PARAM, Msg: "stream and name are required"}}, nil
 	}
 	info, err := s.js.ConsumerInfo(stream, name, nats.Context(ctx))
 	if err != nil {
-		return &eventbusgen.GetConsumerRsp{RetInfo: retErr(fmt.Errorf("consumer not found"))}, nil
+		return &eventbusgen.GetConsumerRsp{RetInfo: retErr(fmt.Errorf("consumer %q on stream %q: %w", name, stream, err))}, nil
 	}
 	return &eventbusgen.GetConsumerRsp{RetInfo: retOK(), Consumer: consumerInfo(info)}, nil
 }
@@ -192,7 +196,7 @@ func (s *Service) streams(ctx context.Context) ([]*nats.StreamInfo, error) {
 	for _, spec := range s.cfg.Streams {
 		info, err := s.js.StreamInfo(spec.Name, nats.Context(ctx))
 		if err != nil {
-			return nil, fmt.Errorf("stream %q not found", spec.Name)
+			return nil, fmt.Errorf("stream %q: %w", spec.Name, err)
 		}
 		if info == nil {
 			return nil, fmt.Errorf("stream %q info is empty", spec.Name)
@@ -222,15 +226,10 @@ func consumerInfo(info *nats.ConsumerInfo) *eventbusgen.ConsumerInfo {
 func retOK() *commonpb.RetInfo { return &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS, Msg: "ok"} }
 func retErr(err error) *commonpb.RetInfo {
 	code := commonpb.ErrorCode_INNER_ERR
-	sanitized := sanitize(err)
-	message := strings.ToLower(sanitized)
-	if strings.Contains(message, "not found") {
+	if errors.Is(err, nats.ErrStreamNotFound) || errors.Is(err, nats.ErrConsumerNotFound) {
 		code = commonpb.ErrorCode_NOT_FOUND
 	}
-	if strings.Contains(message, "required") || strings.Contains(message, "invalid") {
-		code = commonpb.ErrorCode_INVALID_PARAM
-	}
-	return &commonpb.RetInfo{Code: code, Msg: sanitized}
+	return &commonpb.RetInfo{Code: code, Msg: sanitize(err)}
 }
 func sanitize(err error) string {
 	if err == nil {
