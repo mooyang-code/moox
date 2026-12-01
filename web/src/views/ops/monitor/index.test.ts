@@ -452,7 +452,8 @@ describe("monitor page", () => {
     await flushPromises();
     expect(mockedCallControl).toHaveBeenLastCalledWith("monitor", "AddNotificationChannel", {
       channel_type: "wecom",
-      webhook_url: feishu
+      webhook_url: feishu,
+      purpose: "all"
     });
     expect(
       list()
@@ -508,6 +509,7 @@ describe("monitor page", () => {
     expect(mockedCallControl).toHaveBeenLastCalledWith("monitor", "AddNotificationChannel", {
       channel_type: "dingtalk",
       webhook_url: dingtalk,
+      purpose: "all",
       secret: "SECabc"
     });
     const list = page.find('[aria-label="通知渠道"]');
@@ -515,6 +517,81 @@ describe("monitor page", () => {
     expect(list.text()).toContain("已设置密钥");
     expect(list.text()).not.toContain("SECabc");
     expect((section().find('input[type="password"]').element as HTMLInputElement).value).toBe("");
+  });
+
+  it("supports configuring and updating notification channel purpose and excludes digest-only channels from alert summary", async () => {
+    vi.spyOn(Message, "success").mockImplementation(() => ({ close: () => undefined }));
+    const wecom = "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=11111111";
+    const digestHook = "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=22222222";
+    const page = render({ ...healthy, notification: { channel_count: 1, channel_types: ["wecom"] } });
+    await flushPromises();
+
+    mockedCallControl.mockResolvedValueOnce({
+      channels: [{ channel_id: "nc_1", channel_type: "wecom", webhook_url: wecom, purpose: "all" }]
+    });
+    await page
+      .findAll("button")
+      .find(button => button.text() === "消息通知设置")!
+      .trigger("click");
+    await flushPromises();
+
+    // 新增一个仅日报渠道：页头告警推送仍只计 1 个
+    const section = () => page.find('[aria-label="添加通知渠道"]');
+    const purposeSelect = section().findAll("select")[1];
+    await purposeSelect.setValue("digest");
+    await section().find("input").setValue(digestHook);
+    mockedCallControl.mockResolvedValueOnce({
+      channel: { channel_id: "nc_2", channel_type: "wecom", webhook_url: digestHook, purpose: "digest" }
+    });
+    await page
+      .findAll("button")
+      .find(button => button.text() === "添加")!
+      .trigger("click");
+    await flushPromises();
+    expect(mockedCallControl).toHaveBeenLastCalledWith("monitor", "AddNotificationChannel", {
+      channel_type: "wecom",
+      webhook_url: digestHook,
+      purpose: "digest"
+    });
+    expect(page.text()).toContain("告警推送：企业微信（已配置）");
+
+    // 把 nc_1 也改成 digest：告警推送变为未配置
+    mockedCallControl.mockResolvedValueOnce({
+      channel: { channel_id: "nc_1", channel_type: "wecom", webhook_url: wecom, purpose: "digest" }
+    });
+    const rowPurposeSelects = page.find('[aria-label="通知渠道"]').findAll("select");
+    await rowPurposeSelects[0].setValue("digest");
+    await flushPromises();
+    expect(mockedCallControl).toHaveBeenLastCalledWith("monitor", "UpdateNotificationChannel", {
+      channel_id: "nc_1",
+      purpose: "digest"
+    });
+    expect(page.text()).toContain("告警推送：未配置");
+  });
+
+  it("keeps original channel purpose and alert summary when purpose update fails", async () => {
+    const errorSpy = vi.spyOn(Message, "error").mockImplementation(() => ({ close: () => undefined }));
+    const wecom = "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=33333333";
+    const page = render({ ...healthy, notification: { channel_count: 1, channel_types: ["wecom"] } });
+    await flushPromises();
+
+    mockedCallControl.mockResolvedValueOnce({
+      channels: [{ channel_id: "nc_1", channel_type: "wecom", webhook_url: wecom, purpose: "all" }]
+    });
+    await page
+      .findAll("button")
+      .find(button => button.text() === "消息通知设置")!
+      .trigger("click");
+    await flushPromises();
+
+    mockedCallControl.mockRejectedValueOnce(new Error("渠道用途更新失败"));
+    const rowSelect = page.find('[aria-label="通知渠道"] select');
+    await rowSelect.setValue("digest");
+    await flushPromises();
+
+    expect(errorSpy).toHaveBeenCalledWith("渠道用途更新失败");
+    expect((rowSelect.element as HTMLSelectElement).value).toBe("all");
+    expect(page.text()).toContain("告警推送：企业微信（已配置）");
   });
 
   it("always labels component chips with their names", async () => {

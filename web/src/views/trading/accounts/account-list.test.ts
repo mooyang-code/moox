@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { AccountEnvironment, ExecutionMode, type LogicalAccount, type TradingAccount } from "@/api/trade/types";
-import { accountMapOf, comboRows, executionRows } from "./account-list";
+import {
+  AccountEnvironment,
+  ExecutionMode,
+  type LogicalAccount,
+  type PortfolioTag,
+  type TradingAccount
+} from "@/api/trade/types";
+import { accountMapOf, comboRows, executionRows, filterComboRowsByTag, tagsForEnvironment } from "./account-list";
 
 const account = (id: string, extra: Partial<TradingAccount> = {}) =>
   ({
@@ -76,21 +82,73 @@ describe("账户列表模型", () => {
     expect(executionRows(accounts, [], "prod").map(row => row.key)).toEqual(["live-off"]);
   });
 
-  it("从列表响应直接解析持仓标的数与近 24 小时权益变化比例，缺失或非法时回退为空和 0", () => {
+  it("从列表响应直接解析持仓标的数，缺失时回退为 0", () => {
+    const accounts = accountMapOf([account("a")]);
+    const rows = comboRows(
+      [logical("p1", ["a"], { position_count: 3 }), logical("p2", ["a"]), logical("p3", ["a"], { position_count: 1 })],
+      accounts,
+      "paper"
+    );
+    expect(rows.map(row => [row.key, row.positionCount])).toEqual([
+      ["p1", 3],
+      ["p2", 0],
+      ["p3", 1]
+    ]);
+  });
+
+  it("解析单位净值、多周期收益率、标签与待核对现金流条数，并支持按标签筛选与环境过滤", () => {
     const accounts = accountMapOf([account("a")]);
     const rows = comboRows(
       [
-        logical("p1", ["a"], { position_count: 3, equity_change_24h: "10", equity_change_pct_24h: "0.1" }),
-        logical("p2", ["a"], { equity_change_pct_24h: "" }),
-        logical("p3", ["a"], { position_count: 1, equity_change_pct_24h: "not-a-number" })
+        logical("p1", ["a"], {
+          current_nav: "1.125",
+          return_1d: "0.01",
+          return_7d: "0.05",
+          return_30d: "0.10",
+          return_all: "0.125",
+          tag_ids: ["t1", "t2"],
+          pending_cashflow_count: 2
+        }),
+        logical("p2", ["a"], {
+          current_nav: "0.98",
+          return_all: "-0.02",
+          tag_ids: ["t2"]
+        })
       ],
       accounts,
       "paper"
     );
-    expect(rows.map(row => [row.key, row.positionCount, row.equityChangePct24h])).toEqual([
-      ["p1", 3, 0.1],
-      ["p2", 0, null],
-      ["p3", 1, null]
-    ]);
+    expect(rows[0]).toMatchObject({
+      currentNav: 1.125,
+      return1d: 0.01,
+      return7d: 0.05,
+      return30d: 0.1,
+      returnAll: 0.125,
+      tagIds: ["t1", "t2"],
+      pendingCashflowCount: 2
+    });
+    expect(filterComboRowsByTag(rows, "t1").map(r => r.key)).toEqual(["p1"]);
+    expect(filterComboRowsByTag(rows, "t2").map(r => r.key)).toEqual(["p1", "p2"]);
+    expect(filterComboRowsByTag(rows, undefined).map(r => r.key)).toEqual(["p1", "p2"]);
+
+    const tags: PortfolioTag[] = [
+      { tag_id: "t1", space_id: "crypto", name: "模拟策略", environment: AccountEnvironment.PAPER, logical_account_ids: ["p1"] },
+      {
+        tag_id: "t_empty",
+        space_id: "crypto",
+        name: "空标签",
+        environment: AccountEnvironment.UNSPECIFIED,
+        logical_account_ids: []
+      },
+      {
+        tag_id: "t_prod",
+        space_id: "crypto",
+        name: "生产策略",
+        environment: AccountEnvironment.PRODUCTION,
+        logical_account_ids: ["live1"]
+      }
+    ];
+    expect(tagsForEnvironment(tags, "paper", true).map(t => t.tag_id)).toEqual(["t1", "t_empty"]);
+    expect(tagsForEnvironment(tags, "paper", false).map(t => t.tag_id)).toEqual(["t1"]);
   });
 });
