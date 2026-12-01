@@ -55,17 +55,17 @@ type Query struct {
 
 // Result 是单个组合或标签的完整绩效查询结果。
 type Result struct {
-	SettlementAsset      string
-	Environment          string
-	BTCDenominated       bool
-	CurrentEquity        *shared.Decimal
-	CurrentNAV           *shared.Decimal
-	WindowReturn         *shared.Decimal
-	WindowNetPnL         *shared.Decimal
-	Curve                []NAVPoint
-	PeriodReturns        []PeriodReturn
-	Metrics              Metrics
-	Underwater           []perfmetrics.DrawdownPoint
+	SettlementAsset          string
+	Environment              string
+	BTCDenominated           bool
+	CurrentEquity            *shared.Decimal
+	CurrentNAV               *shared.Decimal
+	WindowReturn             *shared.Decimal
+	WindowNetPnL             *shared.Decimal
+	Curve                    []NAVPoint
+	PeriodReturns            []PeriodReturn
+	Metrics                  Metrics
+	Underwater               []perfmetrics.DrawdownPoint
 	Cashflows                []store.CashflowRecord
 	PendingCashflowCount     int32
 	DrawdownWarningThreshold float64

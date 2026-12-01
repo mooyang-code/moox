@@ -17,10 +17,10 @@ import (
 
 type stubSpotAdapter struct {
 	execution.ExecutionAdapter
-	quotes   map[exchange.SymbolKey]exchange.ReferencePrice
-	onQuote  func(key exchange.SymbolKey, call int) (exchange.ReferencePrice, error)
-	calls    map[exchange.SymbolKey]int
-	err      error
+	quotes  map[exchange.SymbolKey]exchange.ReferencePrice
+	onQuote func(key exchange.SymbolKey, call int) (exchange.ReferencePrice, error)
+	calls   map[exchange.SymbolKey]int
+	err     error
 }
 
 func (a *stubSpotAdapter) GetReferencePrice(_ context.Context, key exchange.SymbolKey) (exchange.ReferencePrice, error) {
