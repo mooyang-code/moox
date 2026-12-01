@@ -20,6 +20,7 @@ import (
 	operatorapp "github.com/mooyang-code/moox/modules/trade/internal/application/operator"
 	orderapp "github.com/mooyang-code/moox/modules/trade/internal/application/order"
 	performanceapp "github.com/mooyang-code/moox/modules/trade/internal/application/performance"
+	portfolioapp "github.com/mooyang-code/moox/modules/trade/internal/application/portfolio"
 	positionapp "github.com/mooyang-code/moox/modules/trade/internal/application/position"
 	targetapp "github.com/mooyang-code/moox/modules/trade/internal/application/target"
 	walletapp "github.com/mooyang-code/moox/modules/trade/internal/application/wallet"
@@ -496,7 +497,17 @@ func initialize(
 		})
 	}
 	cashflowService := &cashflowapp.Service{Store: tradeStore}
-	performanceService := &performanceapp.Service{Store: tradeStore}
+	performanceService := &performanceapp.Service{
+		Store:                    tradeStore,
+		DrawdownWarningThreshold: cfg.Portfolio.DrawdownWarningThreshold,
+	}
+	positionQuery := &positionapp.Query{Store: tradeStore.ReadOnly(), Adapters: manager}
+	portfolioService := &portfolioapp.Service{
+		Store:                         tradeStore,
+		Positions:                     positionQuery,
+		DrawdownWarningThreshold:      cfg.Portfolio.DrawdownWarningThreshold,
+		ConcentrationWarningThreshold: cfg.Portfolio.ConcentrationWarningThreshold,
+	}
 	rpc.RegisterAll(
 		serverInstance,
 		&rpc.AccountServer{Accounts: accounts, Sync: syncService, Store: tradeStore, AfterInspection: inspectionWorker.Handle},
@@ -524,7 +535,7 @@ func initialize(
 		&rpc.ExecutionServer{
 			Store:     tradeStore,
 			Lanes:     targetExecutor.LaneStatuses,
-			Positions: &positionapp.Query{Store: tradeStore.ReadOnly(), Adapters: manager},
+			Positions: positionQuery,
 			Submit: func(callCtx context.Context, command rpc.SubmitOrderCommand) (store.OperatorActionRecord, store.OrderRecord, error) {
 				result, submitErr := operatorService.PlaceOrder(callCtx, operatorapp.ManualOrderCommand{
 					SpaceID: command.SpaceID, ActionID: command.ActionID, LogicalAccountID: command.LogicalAccountID,
@@ -562,6 +573,7 @@ func initialize(
 			Delist:             delistService,
 			Cashflows:          cashflowService,
 			Performance:        performanceService,
+			Portfolio:          portfolioService,
 			Lifecycle:          life,
 			FlattenAccount: func(
 				callCtx context.Context, spaceID, actionID, tradingAccountID, reason string,

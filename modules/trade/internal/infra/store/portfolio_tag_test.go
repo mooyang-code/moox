@@ -25,7 +25,7 @@ func TestPortfolioTagCRUDAndMemberHomogeneity(t *testing.T) {
 		}))
 		// 重名冲突。
 		err := tx.CreatePortfolioTag(PortfolioTagRecord{SpaceID: "crypto", TagID: "tag-dup", Name: "趋势策略"})
-		require.ErrorIs(t, err, ErrConflict)
+		require.ErrorIs(t, err, ErrPortfolioTagNameTaken)
 		return nil
 	}))
 
@@ -92,7 +92,7 @@ func TestPortfolioTagCRUDAndMemberHomogeneity(t *testing.T) {
 	// UpdatePortfolioTag 重名冲突与不存在标签报错；并给 tag-1 与空间各建一条日报计划以验证删标签联动清理。
 	require.NoError(t, s.Transaction(ctx, func(tx *Tx) error {
 		_, err := tx.UpdatePortfolioTag("crypto", "tag-1", "全天候", "", "")
-		require.ErrorIs(t, err, ErrConflict)
+		require.ErrorIs(t, err, ErrPortfolioTagNameTaken)
 		_, err = tx.UpdatePortfolioTag("crypto", "missing-tag", "新名", "", "")
 		require.ErrorIs(t, err, gorm.ErrRecordNotFound)
 

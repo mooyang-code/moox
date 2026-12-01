@@ -28,6 +28,8 @@ func TestTradeRPCExposesOnlyApprovedServicesAndMethods(t *testing.T) {
 			"UnblockInstrument", "ListBlockedInstruments", "ListInstrumentHolders",
 			"ListDelists", "SummarizeAccountPnl", "ListOperatorActions",
 			"GetPortfolioPerformance", "ListCashflows", "CreateManualCashflow", "UpdateCashflow",
+			"ListPortfolioTags", "CreatePortfolioTag", "UpdatePortfolioTag", "DeletePortfolioTag",
+			"SetPortfolioTagMembers", "QueryCrossAccountExposure",
 			"GetLifecycle", "ControlLifecycle",
 		},
 	}
@@ -264,6 +266,11 @@ func TestScopedRequestsRejectMissingIdentity(t *testing.T) {
 		&ListCashflowsReq{},
 		&CreateManualCashflowReq{},
 		&UpdateCashflowReq{},
+		&CreatePortfolioTagReq{},
+		&UpdatePortfolioTagReq{},
+		&DeletePortfolioTagReq{},
+		&SetPortfolioTagMembersReq{},
+		&QueryCrossAccountExposureReq{},
 	}
 	for _, request := range requests {
 		t.Run(reflect.TypeOf(request).Elem().Name(), func(t *testing.T) {
@@ -488,6 +495,44 @@ func TestPortfolioPerformanceAndCashflowValidation(t *testing.T) {
 	longNote := strings.Repeat("长", 201)
 	if err := (&UpdateCashflowReq{CashflowId: "cf-1", Note: &longNote}).Validate(); err == nil {
 		t.Fatal("oversized UpdateCashflowReq note accepted")
+	}
+
+	// Portfolio tag & cross-account exposure validations.
+	if err := (&ListPortfolioTagsReq{}).Validate(); err != nil {
+		t.Fatalf("valid ListPortfolioTagsReq rejected: %v", err)
+	}
+	if err := (&CreatePortfolioTagReq{Name: "趋势组", Description: "说明", Color: "#165dff", LogicalAccountIds: []string{"la-1"}}).Validate(); err != nil {
+		t.Fatalf("valid CreatePortfolioTagReq rejected: %v", err)
+	}
+	if err := (&CreatePortfolioTagReq{Name: strings.Repeat("名", 65)}).Validate(); err == nil {
+		t.Fatal("oversized tag name accepted")
+	}
+	if err := (&CreatePortfolioTagReq{Name: "组" + strings.Repeat(" ", 64)}).Validate(); err == nil {
+		t.Fatal("whitespace-padded oversized tag name accepted")
+	}
+	if err := (&CreatePortfolioTagReq{Name: "组", Description: strings.Repeat("说", 201)}).Validate(); err == nil {
+		t.Fatal("oversized tag description accepted")
+	}
+	if err := (&CreatePortfolioTagReq{Name: "组", Color: strings.Repeat("#", 33)}).Validate(); err == nil {
+		t.Fatal("oversized tag color accepted")
+	}
+	if err := (&QueryCrossAccountExposureReq{Environment: AccountEnvironment_ACCOUNT_ENVIRONMENT_PAPER, SettlementAsset: "USDT" + strings.Repeat(" ", 30)}).Validate(); err == nil {
+		t.Fatal("whitespace-padded oversized settlement_asset accepted")
+	}
+	if err := (&CreatePortfolioTagReq{Name: "组", LogicalAccountIds: []string{"  "}}).Validate(); err == nil {
+		t.Fatal("empty logical_account_id in CreatePortfolioTagReq accepted")
+	}
+	if err := (&SetPortfolioTagMembersReq{TagId: "tag-1"}).Validate(); err != nil {
+		t.Fatalf("clearing tag members rejected: %v", err)
+	}
+	if err := (&QueryCrossAccountExposureReq{Environment: AccountEnvironment_ACCOUNT_ENVIRONMENT_PAPER, SettlementAsset: "USDT"}).Validate(); err != nil {
+		t.Fatalf("valid QueryCrossAccountExposureReq rejected: %v", err)
+	}
+	if err := (&QueryCrossAccountExposureReq{Environment: AccountEnvironment_ACCOUNT_ENVIRONMENT_PAPER, TagId: "tag-1"}).Validate(); err == nil {
+		t.Fatal("both environment and tag_id accepted")
+	}
+	if err := (&QueryCrossAccountExposureReq{Environment: AccountEnvironment(99)}).Validate(); err == nil {
+		t.Fatal("unknown environment accepted")
 	}
 }
 

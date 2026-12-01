@@ -3,9 +3,9 @@
   "summary": {
     "components": 16,
     "services": 23,
-    "methods": 294,
-    "read_only_methods": 135,
-    "retryable_methods": 138,
+    "methods": 300,
+    "read_only_methods": 137,
+    "retryable_methods": 140,
     "callers": 19,
     "principals": 1
   },
@@ -1679,7 +1679,19 @@
           "timeout_ms": 5000
         },
         {
+          "name": "CreatePortfolioTag",
+          "read_only": false,
+          "retryable": false,
+          "timeout_ms": 5000
+        },
+        {
           "name": "CreateTradingAccount",
+          "read_only": false,
+          "retryable": false,
+          "timeout_ms": 5000
+        },
+        {
+          "name": "DeletePortfolioTag",
           "read_only": false,
           "retryable": false,
           "timeout_ms": 5000
@@ -1805,6 +1817,12 @@
           "timeout_ms": 5000
         },
         {
+          "name": "ListPortfolioTags",
+          "read_only": true,
+          "retryable": true,
+          "timeout_ms": 5000
+        },
+        {
           "name": "ListPositions",
           "read_only": true,
           "retryable": true,
@@ -1833,6 +1851,12 @@
           "read_only": false,
           "retryable": false,
           "timeout_ms": 5000
+        },
+        {
+          "name": "QueryCrossAccountExposure",
+          "read_only": true,
+          "retryable": true,
+          "timeout_ms": 10000
         },
         {
           "name": "QueryEquityCurve",
@@ -1866,6 +1890,12 @@
         },
         {
           "name": "SetLeverage",
+          "read_only": false,
+          "retryable": false,
+          "timeout_ms": 5000
+        },
+        {
+          "name": "SetPortfolioTagMembers",
           "read_only": false,
           "retryable": false,
           "timeout_ms": 5000
@@ -1914,6 +1944,12 @@
         },
         {
           "name": "UpdateLogicalAccountOrderSettings",
+          "read_only": false,
+          "retryable": false,
+          "timeout_ms": 5000
+        },
+        {
+          "name": "UpdatePortfolioTag",
           "read_only": false,
           "retryable": false,
           "timeout_ms": 5000
@@ -2160,7 +2196,9 @@
       "trpc.moox.trade.TradeConsoleService/CancelOrder",
       "trpc.moox.trade.TradeConsoleService/CreateLogicalAccount",
       "trpc.moox.trade.TradeConsoleService/CreateManualCashflow",
+      "trpc.moox.trade.TradeConsoleService/CreatePortfolioTag",
       "trpc.moox.trade.TradeConsoleService/CreateTradingAccount",
+      "trpc.moox.trade.TradeConsoleService/DeletePortfolioTag",
       "trpc.moox.trade.TradeConsoleService/FlattenLogicalAccount",
       "trpc.moox.trade.TradeConsoleService/FlattenTradingAccount",
       "trpc.moox.trade.TradeConsoleService/GetExecutionCapabilities",
@@ -2181,17 +2219,20 @@
       "trpc.moox.trade.TradeConsoleService/ListLogicalAccounts",
       "trpc.moox.trade.TradeConsoleService/ListOperatorActions",
       "trpc.moox.trade.TradeConsoleService/ListOrders",
+      "trpc.moox.trade.TradeConsoleService/ListPortfolioTags",
       "trpc.moox.trade.TradeConsoleService/ListPositions",
       "trpc.moox.trade.TradeConsoleService/ListShadowTargets",
       "trpc.moox.trade.TradeConsoleService/ListTradableInstruments",
       "trpc.moox.trade.TradeConsoleService/ListTradingAccounts",
       "trpc.moox.trade.TradeConsoleService/PauseLogicalAccount",
+      "trpc.moox.trade.TradeConsoleService/QueryCrossAccountExposure",
       "trpc.moox.trade.TradeConsoleService/QueryEquityCurve",
       "trpc.moox.trade.TradeConsoleService/ReinspectTradingAccount",
       "trpc.moox.trade.TradeConsoleService/RemoveLogicalAccountMember",
       "trpc.moox.trade.TradeConsoleService/ResolveWalletTransfer",
       "trpc.moox.trade.TradeConsoleService/ResumeLogicalAccount",
       "trpc.moox.trade.TradeConsoleService/SetLeverage",
+      "trpc.moox.trade.TradeConsoleService/SetPortfolioTagMembers",
       "trpc.moox.trade.TradeConsoleService/SubmitOrder",
       "trpc.moox.trade.TradeConsoleService/SummarizeAccountPnl",
       "trpc.moox.trade.TradeConsoleService/SyncTradingAccount",
@@ -2200,6 +2241,7 @@
       "trpc.moox.trade.TradeConsoleService/UpdateLogicalAccount",
       "trpc.moox.trade.TradeConsoleService/UpdateLogicalAccountFundSettings",
       "trpc.moox.trade.TradeConsoleService/UpdateLogicalAccountOrderSettings",
+      "trpc.moox.trade.TradeConsoleService/UpdatePortfolioTag",
       "trpc.moox.trade.TradeConsoleService/UpdateTradingAccount"
     ],
     "egress-proxy": [],
@@ -2461,7 +2503,9 @@
       "trpc.moox.trade.TradeConsoleService/ControlLifecycle",
       "trpc.moox.trade.TradeConsoleService/CreateLogicalAccount",
       "trpc.moox.trade.TradeConsoleService/CreateManualCashflow",
+      "trpc.moox.trade.TradeConsoleService/CreatePortfolioTag",
       "trpc.moox.trade.TradeConsoleService/CreateTradingAccount",
+      "trpc.moox.trade.TradeConsoleService/DeletePortfolioTag",
       "trpc.moox.trade.TradeConsoleService/FlattenLogicalAccount",
       "trpc.moox.trade.TradeConsoleService/FlattenTradingAccount",
       "trpc.moox.trade.TradeConsoleService/GetExecutionCapabilities",
@@ -2482,17 +2526,20 @@
       "trpc.moox.trade.TradeConsoleService/ListLogicalAccounts",
       "trpc.moox.trade.TradeConsoleService/ListOperatorActions",
       "trpc.moox.trade.TradeConsoleService/ListOrders",
+      "trpc.moox.trade.TradeConsoleService/ListPortfolioTags",
       "trpc.moox.trade.TradeConsoleService/ListPositions",
       "trpc.moox.trade.TradeConsoleService/ListShadowTargets",
       "trpc.moox.trade.TradeConsoleService/ListTradableInstruments",
       "trpc.moox.trade.TradeConsoleService/ListTradingAccounts",
       "trpc.moox.trade.TradeConsoleService/PauseLogicalAccount",
+      "trpc.moox.trade.TradeConsoleService/QueryCrossAccountExposure",
       "trpc.moox.trade.TradeConsoleService/QueryEquityCurve",
       "trpc.moox.trade.TradeConsoleService/ReinspectTradingAccount",
       "trpc.moox.trade.TradeConsoleService/RemoveLogicalAccountMember",
       "trpc.moox.trade.TradeConsoleService/ResolveWalletTransfer",
       "trpc.moox.trade.TradeConsoleService/ResumeLogicalAccount",
       "trpc.moox.trade.TradeConsoleService/SetLeverage",
+      "trpc.moox.trade.TradeConsoleService/SetPortfolioTagMembers",
       "trpc.moox.trade.TradeConsoleService/SubmitOrder",
       "trpc.moox.trade.TradeConsoleService/SummarizeAccountPnl",
       "trpc.moox.trade.TradeConsoleService/SyncTradingAccount",
@@ -2500,6 +2547,7 @@
       "trpc.moox.trade.TradeConsoleService/UpdateLogicalAccount",
       "trpc.moox.trade.TradeConsoleService/UpdateLogicalAccountFundSettings",
       "trpc.moox.trade.TradeConsoleService/UpdateLogicalAccountOrderSettings",
+      "trpc.moox.trade.TradeConsoleService/UpdatePortfolioTag",
       "trpc.moox.trade.TradeConsoleService/UpdateTradingAccount"
     ],
     "scf-collector": [],

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -25,10 +26,21 @@ type BTCPriceSource interface {
 	BTCPrices(ctx context.Context, startMS, endMS int64) ([]BTCPricePoint, error)
 }
 
+const DefaultDrawdownWarningThreshold = 0.15
+
 // Service 提供组合与标签的净值绩效查询和列表摘要批量计算（全部走只读连接池）。
 type Service struct {
-	Store     *store.Store
-	BTCPrices BTCPriceSource
+	Store                    *store.Store
+	BTCPrices                BTCPriceSource
+	DrawdownWarningThreshold float64
+}
+
+func (s *Service) drawdownThreshold() float64 {
+	if s != nil && !math.IsNaN(s.DrawdownWarningThreshold) && !math.IsInf(s.DrawdownWarningThreshold, 0) &&
+		s.DrawdownWarningThreshold > 0 && s.DrawdownWarningThreshold <= 1 {
+		return s.DrawdownWarningThreshold
+	}
+	return DefaultDrawdownWarningThreshold
 }
 
 // Query 是 GetPortfolioPerformance 的查询入参。
@@ -54,8 +66,10 @@ type Result struct {
 	PeriodReturns        []PeriodReturn
 	Metrics              Metrics
 	Underwater           []perfmetrics.DrawdownPoint
-	Cashflows            []store.CashflowRecord
-	PendingCashflowCount int32
+	Cashflows                []store.CashflowRecord
+	PendingCashflowCount     int32
+	DrawdownWarningThreshold float64
+	DrawdownExceedsThreshold bool
 }
 
 // ListSummary 是组合列表与详情上轻量展示的净值与多周期收益率摘要。
@@ -158,18 +172,20 @@ func (s *Service) GetPerformance(ctx context.Context, q Query) (Result, error) {
 	}
 	cfSamples := toCashflowSamples(confirmedCFs)
 
+	ddThreshold := s.drawdownThreshold()
 	fullSeries := ComputeNAVSeries(mergedPoints, cfSamples)
 	if len(fullSeries) == 0 {
 		emptyDaily, periodsPerYear := DailyClosePoints(nil, spaceID)
 		emptyMetrics, emptyUW := ComputeMetrics(emptyDaily, periodsPerYear)
 		return Result{
-			SettlementAsset:      settlementAsset,
-			Environment:          environment,
-			BTCDenominated:       q.BTCDenominated,
-			PeriodReturns:        ComputePeriodReturns(nil),
-			Metrics:              emptyMetrics,
-			Underwater:           emptyUW,
-			PendingCashflowCount: pendingTotal,
+			SettlementAsset:          settlementAsset,
+			Environment:              environment,
+			BTCDenominated:           q.BTCDenominated,
+			PeriodReturns:            ComputePeriodReturns(nil),
+			Metrics:                  emptyMetrics,
+			Underwater:               emptyUW,
+			PendingCashflowCount:     pendingTotal,
+			DrawdownWarningThreshold: ddThreshold,
 		}, nil
 	}
 
@@ -259,20 +275,25 @@ func (s *Service) GetPerformance(ctx context.Context, q Query) (Result, error) {
 		curve = DownsampleCurve(windowSeries, bucketMS)
 	}
 
+	// 比较时按 6 位小数向偶数舍入规整回撤与阈值，与 RPC strconv.FormatFloat 的展示精度严格一致。
+	ddExceeded := math.RoundToEven(math.Abs(metrics.CurrentDrawdown)*1e6) > math.RoundToEven(ddThreshold*1e6)
+
 	return Result{
-		SettlementAsset:      settlementAsset,
-		Environment:          environment,
-		BTCDenominated:       q.BTCDenominated,
-		CurrentEquity:        &curEquity,
-		CurrentNAV:           &curNAV,
-		WindowReturn:         windowRet,
-		WindowNetPnL:         windowPnL,
-		Curve:                curve,
-		PeriodReturns:        periodReturns,
-		Metrics:              metrics,
-		Underwater:           underwater,
-		Cashflows:            windowCFs,
-		PendingCashflowCount: pendingTotal,
+		SettlementAsset:          settlementAsset,
+		Environment:              environment,
+		BTCDenominated:           q.BTCDenominated,
+		CurrentEquity:            &curEquity,
+		CurrentNAV:               &curNAV,
+		WindowReturn:             windowRet,
+		WindowNetPnL:             windowPnL,
+		Curve:                    curve,
+		PeriodReturns:            periodReturns,
+		Metrics:                  metrics,
+		Underwater:               underwater,
+		Cashflows:                windowCFs,
+		PendingCashflowCount:     pendingTotal,
+		DrawdownWarningThreshold: ddThreshold,
+		DrawdownExceedsThreshold: ddExceeded,
 	}, nil
 }
 

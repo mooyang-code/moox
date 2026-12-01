@@ -109,6 +109,18 @@ type TradeConsoleServiceService interface {
 	CreateManualCashflow(ctx context.Context, req *CreateManualCashflowReq) (*CreateManualCashflowRsp, error)
 
 	UpdateCashflow(ctx context.Context, req *UpdateCashflowReq) (*UpdateCashflowRsp, error)
+	// ListPortfolioTags 组合标签与跨账户净敞口（一期 1A）。
+	ListPortfolioTags(ctx context.Context, req *ListPortfolioTagsReq) (*ListPortfolioTagsRsp, error)
+
+	CreatePortfolioTag(ctx context.Context, req *CreatePortfolioTagReq) (*CreatePortfolioTagRsp, error)
+
+	UpdatePortfolioTag(ctx context.Context, req *UpdatePortfolioTagReq) (*UpdatePortfolioTagRsp, error)
+
+	DeletePortfolioTag(ctx context.Context, req *DeletePortfolioTagReq) (*DeletePortfolioTagRsp, error)
+
+	SetPortfolioTagMembers(ctx context.Context, req *SetPortfolioTagMembersReq) (*SetPortfolioTagMembersRsp, error)
+
+	QueryCrossAccountExposure(ctx context.Context, req *QueryCrossAccountExposureReq) (*QueryCrossAccountExposureRsp, error)
 	// GetLifecycle GetLifecycle 读 Trade 模块的暂停与恢复追赶状态（设计 3.7，请求与响应见 moox_common.proto）。
 	GetLifecycle(ctx context.Context, req *commonpb.GetLifecycleReq) (*commonpb.GetLifecycleRsp, error)
 	// ControlLifecycle ControlLifecycle 暂停、恢复与放行 Trade：暂停要等在途的订单提交结束（最长 30 秒），不撤单、不平仓。
@@ -925,6 +937,114 @@ func TradeConsoleServiceService_UpdateCashflow_Handler(svr interface{}, ctx cont
 	return rsp, nil
 }
 
+func TradeConsoleServiceService_ListPortfolioTags_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &ListPortfolioTagsReq{}
+	filters, err := f(req)
+	if err != nil {
+		return nil, err
+	}
+	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
+		return svr.(TradeConsoleServiceService).ListPortfolioTags(ctx, reqbody.(*ListPortfolioTagsReq))
+	}
+
+	var rsp interface{}
+	rsp, err = filters.Filter(ctx, req, handleFunc)
+	if err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func TradeConsoleServiceService_CreatePortfolioTag_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &CreatePortfolioTagReq{}
+	filters, err := f(req)
+	if err != nil {
+		return nil, err
+	}
+	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
+		return svr.(TradeConsoleServiceService).CreatePortfolioTag(ctx, reqbody.(*CreatePortfolioTagReq))
+	}
+
+	var rsp interface{}
+	rsp, err = filters.Filter(ctx, req, handleFunc)
+	if err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func TradeConsoleServiceService_UpdatePortfolioTag_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &UpdatePortfolioTagReq{}
+	filters, err := f(req)
+	if err != nil {
+		return nil, err
+	}
+	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
+		return svr.(TradeConsoleServiceService).UpdatePortfolioTag(ctx, reqbody.(*UpdatePortfolioTagReq))
+	}
+
+	var rsp interface{}
+	rsp, err = filters.Filter(ctx, req, handleFunc)
+	if err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func TradeConsoleServiceService_DeletePortfolioTag_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &DeletePortfolioTagReq{}
+	filters, err := f(req)
+	if err != nil {
+		return nil, err
+	}
+	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
+		return svr.(TradeConsoleServiceService).DeletePortfolioTag(ctx, reqbody.(*DeletePortfolioTagReq))
+	}
+
+	var rsp interface{}
+	rsp, err = filters.Filter(ctx, req, handleFunc)
+	if err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func TradeConsoleServiceService_SetPortfolioTagMembers_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &SetPortfolioTagMembersReq{}
+	filters, err := f(req)
+	if err != nil {
+		return nil, err
+	}
+	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
+		return svr.(TradeConsoleServiceService).SetPortfolioTagMembers(ctx, reqbody.(*SetPortfolioTagMembersReq))
+	}
+
+	var rsp interface{}
+	rsp, err = filters.Filter(ctx, req, handleFunc)
+	if err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func TradeConsoleServiceService_QueryCrossAccountExposure_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &QueryCrossAccountExposureReq{}
+	filters, err := f(req)
+	if err != nil {
+		return nil, err
+	}
+	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
+		return svr.(TradeConsoleServiceService).QueryCrossAccountExposure(ctx, reqbody.(*QueryCrossAccountExposureReq))
+	}
+
+	var rsp interface{}
+	rsp, err = filters.Filter(ctx, req, handleFunc)
+	if err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
 func TradeConsoleServiceService_GetLifecycle_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &commonpb.GetLifecycleReq{}
 	filters, err := f(req)
@@ -1147,6 +1267,30 @@ var TradeConsoleServiceServer_ServiceDesc = server.ServiceDesc{
 			Func: TradeConsoleServiceService_UpdateCashflow_Handler,
 		},
 		{
+			Name: "/trpc.moox.trade.TradeConsoleService/ListPortfolioTags",
+			Func: TradeConsoleServiceService_ListPortfolioTags_Handler,
+		},
+		{
+			Name: "/trpc.moox.trade.TradeConsoleService/CreatePortfolioTag",
+			Func: TradeConsoleServiceService_CreatePortfolioTag_Handler,
+		},
+		{
+			Name: "/trpc.moox.trade.TradeConsoleService/UpdatePortfolioTag",
+			Func: TradeConsoleServiceService_UpdatePortfolioTag_Handler,
+		},
+		{
+			Name: "/trpc.moox.trade.TradeConsoleService/DeletePortfolioTag",
+			Func: TradeConsoleServiceService_DeletePortfolioTag_Handler,
+		},
+		{
+			Name: "/trpc.moox.trade.TradeConsoleService/SetPortfolioTagMembers",
+			Func: TradeConsoleServiceService_SetPortfolioTagMembers_Handler,
+		},
+		{
+			Name: "/trpc.moox.trade.TradeConsoleService/QueryCrossAccountExposure",
+			Func: TradeConsoleServiceService_QueryCrossAccountExposure_Handler,
+		},
+		{
 			Name: "/trpc.moox.trade.TradeConsoleService/GetLifecycle",
 			Func: TradeConsoleServiceService_GetLifecycle_Handler,
 		},
@@ -1306,6 +1450,26 @@ func (s *UnimplementedTradeConsoleService) UpdateCashflow(ctx context.Context, r
 	return nil, errors.New("rpc UpdateCashflow of service TradeConsoleService is not implemented")
 }
 
+// ListPortfolioTags 组合标签与跨账户净敞口（一期 1A）。
+func (s *UnimplementedTradeConsoleService) ListPortfolioTags(ctx context.Context, req *ListPortfolioTagsReq) (*ListPortfolioTagsRsp, error) {
+	return nil, errors.New("rpc ListPortfolioTags of service TradeConsoleService is not implemented")
+}
+func (s *UnimplementedTradeConsoleService) CreatePortfolioTag(ctx context.Context, req *CreatePortfolioTagReq) (*CreatePortfolioTagRsp, error) {
+	return nil, errors.New("rpc CreatePortfolioTag of service TradeConsoleService is not implemented")
+}
+func (s *UnimplementedTradeConsoleService) UpdatePortfolioTag(ctx context.Context, req *UpdatePortfolioTagReq) (*UpdatePortfolioTagRsp, error) {
+	return nil, errors.New("rpc UpdatePortfolioTag of service TradeConsoleService is not implemented")
+}
+func (s *UnimplementedTradeConsoleService) DeletePortfolioTag(ctx context.Context, req *DeletePortfolioTagReq) (*DeletePortfolioTagRsp, error) {
+	return nil, errors.New("rpc DeletePortfolioTag of service TradeConsoleService is not implemented")
+}
+func (s *UnimplementedTradeConsoleService) SetPortfolioTagMembers(ctx context.Context, req *SetPortfolioTagMembersReq) (*SetPortfolioTagMembersRsp, error) {
+	return nil, errors.New("rpc SetPortfolioTagMembers of service TradeConsoleService is not implemented")
+}
+func (s *UnimplementedTradeConsoleService) QueryCrossAccountExposure(ctx context.Context, req *QueryCrossAccountExposureReq) (*QueryCrossAccountExposureRsp, error) {
+	return nil, errors.New("rpc QueryCrossAccountExposure of service TradeConsoleService is not implemented")
+}
+
 // GetLifecycle GetLifecycle 读 Trade 模块的暂停与恢复追赶状态（设计 3.7，请求与响应见 moox_common.proto）。
 func (s *UnimplementedTradeConsoleService) GetLifecycle(ctx context.Context, req *commonpb.GetLifecycleReq) (*commonpb.GetLifecycleRsp, error) {
 	return nil, errors.New("rpc GetLifecycle of service TradeConsoleService is not implemented")
@@ -1413,6 +1577,18 @@ type TradeConsoleServiceClientProxy interface {
 	CreateManualCashflow(ctx context.Context, req *CreateManualCashflowReq, opts ...client.Option) (rsp *CreateManualCashflowRsp, err error)
 
 	UpdateCashflow(ctx context.Context, req *UpdateCashflowReq, opts ...client.Option) (rsp *UpdateCashflowRsp, err error)
+	// ListPortfolioTags 组合标签与跨账户净敞口（一期 1A）。
+	ListPortfolioTags(ctx context.Context, req *ListPortfolioTagsReq, opts ...client.Option) (rsp *ListPortfolioTagsRsp, err error)
+
+	CreatePortfolioTag(ctx context.Context, req *CreatePortfolioTagReq, opts ...client.Option) (rsp *CreatePortfolioTagRsp, err error)
+
+	UpdatePortfolioTag(ctx context.Context, req *UpdatePortfolioTagReq, opts ...client.Option) (rsp *UpdatePortfolioTagRsp, err error)
+
+	DeletePortfolioTag(ctx context.Context, req *DeletePortfolioTagReq, opts ...client.Option) (rsp *DeletePortfolioTagRsp, err error)
+
+	SetPortfolioTagMembers(ctx context.Context, req *SetPortfolioTagMembersReq, opts ...client.Option) (rsp *SetPortfolioTagMembersRsp, err error)
+
+	QueryCrossAccountExposure(ctx context.Context, req *QueryCrossAccountExposureReq, opts ...client.Option) (rsp *QueryCrossAccountExposureRsp, err error)
 	// GetLifecycle GetLifecycle 读 Trade 模块的暂停与恢复追赶状态（设计 3.7，请求与响应见 moox_common.proto）。
 	GetLifecycle(ctx context.Context, req *commonpb.GetLifecycleReq, opts ...client.Option) (rsp *commonpb.GetLifecycleRsp, err error)
 	// ControlLifecycle ControlLifecycle 暂停、恢复与放行 Trade：暂停要等在途的订单提交结束（最长 30 秒），不撤单、不平仓。
@@ -2322,6 +2498,126 @@ func (c *TradeConsoleServiceClientProxyImpl) UpdateCashflow(ctx context.Context,
 	callopts = append(callopts, c.opts...)
 	callopts = append(callopts, opts...)
 	rsp := &UpdateCashflowRsp{}
+	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func (c *TradeConsoleServiceClientProxyImpl) ListPortfolioTags(ctx context.Context, req *ListPortfolioTagsReq, opts ...client.Option) (*ListPortfolioTagsRsp, error) {
+	ctx, msg := codec.WithCloneMessage(ctx)
+	defer codec.PutBackMessage(msg)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/ListPortfolioTags")
+	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithCalleeApp("moox")
+	msg.WithCalleeServer("trade")
+	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeMethod("ListPortfolioTags")
+	msg.WithSerializationType(codec.SerializationTypePB)
+	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
+	callopts = append(callopts, c.opts...)
+	callopts = append(callopts, opts...)
+	rsp := &ListPortfolioTagsRsp{}
+	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func (c *TradeConsoleServiceClientProxyImpl) CreatePortfolioTag(ctx context.Context, req *CreatePortfolioTagReq, opts ...client.Option) (*CreatePortfolioTagRsp, error) {
+	ctx, msg := codec.WithCloneMessage(ctx)
+	defer codec.PutBackMessage(msg)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/CreatePortfolioTag")
+	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithCalleeApp("moox")
+	msg.WithCalleeServer("trade")
+	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeMethod("CreatePortfolioTag")
+	msg.WithSerializationType(codec.SerializationTypePB)
+	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
+	callopts = append(callopts, c.opts...)
+	callopts = append(callopts, opts...)
+	rsp := &CreatePortfolioTagRsp{}
+	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func (c *TradeConsoleServiceClientProxyImpl) UpdatePortfolioTag(ctx context.Context, req *UpdatePortfolioTagReq, opts ...client.Option) (*UpdatePortfolioTagRsp, error) {
+	ctx, msg := codec.WithCloneMessage(ctx)
+	defer codec.PutBackMessage(msg)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/UpdatePortfolioTag")
+	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithCalleeApp("moox")
+	msg.WithCalleeServer("trade")
+	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeMethod("UpdatePortfolioTag")
+	msg.WithSerializationType(codec.SerializationTypePB)
+	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
+	callopts = append(callopts, c.opts...)
+	callopts = append(callopts, opts...)
+	rsp := &UpdatePortfolioTagRsp{}
+	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func (c *TradeConsoleServiceClientProxyImpl) DeletePortfolioTag(ctx context.Context, req *DeletePortfolioTagReq, opts ...client.Option) (*DeletePortfolioTagRsp, error) {
+	ctx, msg := codec.WithCloneMessage(ctx)
+	defer codec.PutBackMessage(msg)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/DeletePortfolioTag")
+	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithCalleeApp("moox")
+	msg.WithCalleeServer("trade")
+	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeMethod("DeletePortfolioTag")
+	msg.WithSerializationType(codec.SerializationTypePB)
+	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
+	callopts = append(callopts, c.opts...)
+	callopts = append(callopts, opts...)
+	rsp := &DeletePortfolioTagRsp{}
+	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func (c *TradeConsoleServiceClientProxyImpl) SetPortfolioTagMembers(ctx context.Context, req *SetPortfolioTagMembersReq, opts ...client.Option) (*SetPortfolioTagMembersRsp, error) {
+	ctx, msg := codec.WithCloneMessage(ctx)
+	defer codec.PutBackMessage(msg)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/SetPortfolioTagMembers")
+	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithCalleeApp("moox")
+	msg.WithCalleeServer("trade")
+	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeMethod("SetPortfolioTagMembers")
+	msg.WithSerializationType(codec.SerializationTypePB)
+	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
+	callopts = append(callopts, c.opts...)
+	callopts = append(callopts, opts...)
+	rsp := &SetPortfolioTagMembersRsp{}
+	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func (c *TradeConsoleServiceClientProxyImpl) QueryCrossAccountExposure(ctx context.Context, req *QueryCrossAccountExposureReq, opts ...client.Option) (*QueryCrossAccountExposureRsp, error) {
+	ctx, msg := codec.WithCloneMessage(ctx)
+	defer codec.PutBackMessage(msg)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/QueryCrossAccountExposure")
+	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithCalleeApp("moox")
+	msg.WithCalleeServer("trade")
+	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeMethod("QueryCrossAccountExposure")
+	msg.WithSerializationType(codec.SerializationTypePB)
+	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
+	callopts = append(callopts, c.opts...)
+	callopts = append(callopts, opts...)
+	rsp := &QueryCrossAccountExposureRsp{}
 	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
 		return nil, err
 	}
