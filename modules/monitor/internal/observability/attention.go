@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/monitor/internal/domain"
 	"github.com/mooyang-code/moox/packages/events"
 	"github.com/mooyang-code/moox/packages/report"
 )
@@ -63,7 +64,7 @@ func (b Builder) buildAttentionStatuses(ctx context.Context, now time.Time) ([]B
 		}
 		status := BusinessStatus{
 			SpaceID: events.SystemSpaceID, Kind: AttentionCheckKind, Module: item.ServiceName, CheckID: checkID, Name: name,
-			Severity: severity, Status: "healthy", Reason: "正常", LastCheckedAt: item.LastSeenAt,
+			Severity: severity, Status: "healthy", Reason: "正常", LastCheckedAt: domain.FromUnixMilli(item.LastSeenAt),
 		}
 		if item.Value > 0 {
 			status.Status, status.Reason = "down", labelValue(item.LabelsJSON, "detail")

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	mooxsecurity "github.com/mooyang-code/moox/packages/security"
@@ -120,7 +121,7 @@ func setAdminPassword(db *gorm.DB, username, password string, stdout io.Writer) 
 	if err != nil {
 		return err
 	}
-	result := db.Exec(`UPDATE t_users SET c_password_hash = ?, c_mtime = CURRENT_TIMESTAMP WHERE c_username = ?`, hash, username)
+	result := db.Exec(`UPDATE t_users SET c_password_hash = ?, c_mtime = ? WHERE c_username = ?`, hash, time.Now().UnixMilli(), username)
 	if result.Error != nil {
 		return fmt.Errorf("update admin password: %w", result.Error)
 	}

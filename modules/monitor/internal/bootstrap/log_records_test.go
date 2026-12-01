@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/monitor/internal/domain"
 	"github.com/mooyang-code/moox/modules/monitor/internal/store"
 	"github.com/mooyang-code/moox/modules/monitor/schema"
 	"github.com/mooyang-code/moox/packages/metricspb"
@@ -44,7 +45,7 @@ func TestLogObservabilityRouteStoresRecordsOnce(t *testing.T) {
 	require.Len(t, rows, 3)
 	// 时间戳离谱（1970 年）的记录按入库时间保存，不会立刻被清理掉。
 	require.Equal(t, "重启后的第一条", rows[0].Message)
-	require.WithinDuration(t, time.Now(), rows[0].LoggedAt, time.Minute)
+	require.WithinDuration(t, time.Now(), domain.FromUnixMilli(rows[0].LoggedAt), time.Minute)
 	first := rows[2]
 	require.Equal(t, "storage", first.HostID)
 	require.Equal(t, "storage-primary", first.Component)
@@ -52,7 +53,7 @@ func TestLogObservabilityRouteStoresRecordsOnce(t *testing.T) {
 	require.Equal(t, "view/commit.go:120", first.Caller)
 	require.Equal(t, `{"view":"v1"}`, first.Fields)
 	require.Equal(t, 4, first.MergedCount)
-	require.WithinDuration(t, at, first.LoggedAt, time.Millisecond)
+	require.WithinDuration(t, at, domain.FromUnixMilli(first.LoggedAt), time.Millisecond)
 	require.Equal(t, "process_started", rows[1].Event)
 }
 

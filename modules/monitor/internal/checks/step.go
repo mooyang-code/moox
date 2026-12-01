@@ -18,26 +18,28 @@ func Step(prev domain.Check, fact Fact, rule Rule, now time.Time) (domain.Check,
 	if next.Severity == "" {
 		next.Severity = Severity(fact.CheckID)
 	}
-	next.Status, next.Reason, next.RawError, next.CheckedAt = fact.Status, fact.Reason, fact.RawError, now
+	nowMs := domain.ToUnixMilli(now)
+	next.Status, next.Reason, next.RawError, next.CheckedAt = fact.Status, fact.Reason, fact.RawError, nowMs
 	if next.AlertStatus == "" {
 		next.AlertStatus = domain.AlertStatusOK
 	}
-	if next.CreatedAt.IsZero() {
-		next.CreatedAt = now
+	if next.CreatedAt == 0 {
+		next.CreatedAt = nowMs
 	}
+	next.UpdatedAt = nowMs
 	var events []string
 	if !fact.Passed() {
 		next.FailureCount++
 		next.SuccessCount = 0
-		failedAt := now
+		failedAt := nowMs
 		next.FailureReason, next.FailureRawError, next.FailedAt = fact.Reason, fact.RawError, &failedAt
 		switch {
 		case !next.Firing() && next.FailureCount >= rule.Failures:
-			triggered := now
+			triggered := nowMs
 			next.AlertStatus, next.TriggeredAt, next.NotifiedAt = domain.AlertStatusFiring, &triggered, &triggered
 			events = append(events, domain.AlertEventTriggered)
-		case next.Firing() && (next.NotifiedAt == nil || now.Sub(*next.NotifiedAt) >= rule.Reminder):
-			notified := now
+		case next.Firing() && (next.NotifiedAt == nil || nowMs-*next.NotifiedAt >= rule.Reminder.Milliseconds()):
+			notified := nowMs
 			next.NotifiedAt = &notified
 			events = append(events, domain.AlertEventReminder)
 		}

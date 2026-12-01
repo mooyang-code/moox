@@ -8,6 +8,7 @@
 -- 5. Dataset 的行全部存放在主服务的 Pebble 库里，元数据不记录存储位置。
 -- 6. DuckDB、Bleve 索引跟随 Pebble 主存的变更日志异步派生。
 -- 7. 每张表只保留主键、唯一约束、外键与查询条件用到的列，整条消息放在 c_item_json。
+-- 8. 时间列统一为 Unix 毫秒整数（INTEGER）；t_subject_tags.c_inactive_at 在册成员为 0。
 
 PRAGMA foreign_keys = ON;
 
@@ -19,8 +20,8 @@ CREATE TABLE IF NOT EXISTS t_spaces (
     c_owner TEXT NOT NULL DEFAULT '',
     c_status TEXT NOT NULL DEFAULT 'active',
     c_item_json TEXT NOT NULL DEFAULT '{}',
-    c_ctime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    c_mtime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
+    c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     CHECK (c_status IN ('active', 'disabled')),
     UNIQUE (c_space_id),
     UNIQUE (c_name)
@@ -34,7 +35,7 @@ AFTER UPDATE ON t_spaces
 FOR EACH ROW
 WHEN NEW.c_mtime = OLD.c_mtime
 BEGIN
-    UPDATE t_spaces SET c_mtime = CURRENT_TIMESTAMP WHERE c_id = OLD.c_id;
+    UPDATE t_spaces SET c_mtime = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE c_id = OLD.c_id;
 END;
 
 -- ************ 数据来源与数据对象 ************
@@ -45,8 +46,8 @@ CREATE TABLE IF NOT EXISTS t_data_sources (
     c_name TEXT NOT NULL,
     c_status TEXT NOT NULL DEFAULT 'active',
     c_item_json TEXT NOT NULL DEFAULT '{}',
-    c_ctime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    c_mtime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
+    c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     CHECK (c_status IN ('active', 'disabled')),
     FOREIGN KEY (c_space_id) REFERENCES t_spaces (c_space_id) ON DELETE CASCADE ON UPDATE CASCADE,
     UNIQUE (c_space_id, c_data_source_id),
@@ -60,7 +61,7 @@ AFTER UPDATE ON t_data_sources
 FOR EACH ROW
 WHEN NEW.c_mtime = OLD.c_mtime
 BEGIN
-    UPDATE t_data_sources SET c_mtime = CURRENT_TIMESTAMP WHERE c_id = OLD.c_id;
+    UPDATE t_data_sources SET c_mtime = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE c_id = OLD.c_id;
 END;
 
 CREATE TABLE IF NOT EXISTS t_subjects (
@@ -70,8 +71,8 @@ CREATE TABLE IF NOT EXISTS t_subjects (
     c_name TEXT NOT NULL DEFAULT '',
     c_status TEXT NOT NULL DEFAULT 'active',
     c_item_json TEXT NOT NULL DEFAULT '{}',
-    c_ctime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    c_mtime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
+    c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     CHECK (c_status IN ('active', 'disabled')),
     FOREIGN KEY (c_space_id) REFERENCES t_spaces (c_space_id) ON DELETE CASCADE ON UPDATE CASCADE,
     UNIQUE (c_space_id, c_subject_id)
@@ -84,7 +85,7 @@ AFTER UPDATE ON t_subjects
 FOR EACH ROW
 WHEN NEW.c_mtime = OLD.c_mtime
 BEGIN
-    UPDATE t_subjects SET c_mtime = CURRENT_TIMESTAMP WHERE c_id = OLD.c_id;
+    UPDATE t_subjects SET c_mtime = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE c_id = OLD.c_id;
 END;
 
 -- 标签：一组 Subject；业务含义（市场、同步配置等）放在消息的 attributes，Storage 不解释
@@ -96,8 +97,8 @@ CREATE TABLE IF NOT EXISTS t_tags (
     c_mode TEXT NOT NULL,
     c_builtin INTEGER NOT NULL DEFAULT 0,
     c_item_json TEXT NOT NULL DEFAULT '{}',
-    c_ctime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    c_mtime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
+    c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     CHECK (c_mode IN ('auto', 'manual')),
     CHECK (c_builtin IN (0, 1)),
     FOREIGN KEY (c_space_id) REFERENCES t_spaces (c_space_id) ON DELETE CASCADE ON UPDATE CASCADE,
@@ -110,7 +111,7 @@ AFTER UPDATE ON t_tags
 FOR EACH ROW
 WHEN NEW.c_mtime = OLD.c_mtime
 BEGIN
-    UPDATE t_tags SET c_mtime = CURRENT_TIMESTAMP WHERE c_id = OLD.c_id;
+    UPDATE t_tags SET c_mtime = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE c_id = OLD.c_id;
 END;
 
 CREATE TABLE IF NOT EXISTS t_subject_tags (
@@ -119,11 +120,11 @@ CREATE TABLE IF NOT EXISTS t_subject_tags (
     c_tag_id TEXT NOT NULL,
     c_subject_id TEXT NOT NULL,
     c_status TEXT NOT NULL DEFAULT 'active',
-    c_inactive_at DATETIME NOT NULL DEFAULT '',
+    c_inactive_at INTEGER NOT NULL DEFAULT 0,
     -- 这个成员在这个标签（即这个市场）上的交易状态，由 Collector 的交易状态检测写入：trading 正常、suspended 停牌、delisted 退市
     c_trading_status TEXT NOT NULL DEFAULT 'trading',
-    c_ctime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    c_mtime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
+    c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     CHECK (c_status IN ('active', 'inactive')),
     CHECK (c_trading_status IN ('trading', 'suspended', 'delisted')),
     FOREIGN KEY (c_space_id, c_tag_id) REFERENCES t_tags (c_space_id, c_tag_id) ON DELETE CASCADE ON UPDATE CASCADE,
@@ -139,7 +140,7 @@ AFTER UPDATE ON t_subject_tags
 FOR EACH ROW
 WHEN NEW.c_mtime = OLD.c_mtime
 BEGIN
-    UPDATE t_subject_tags SET c_mtime = CURRENT_TIMESTAMP WHERE c_id = OLD.c_id;
+    UPDATE t_subject_tags SET c_mtime = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE c_id = OLD.c_id;
 END;
 
 -- ************ Dataset 与 DatasetColumn ************
@@ -155,8 +156,8 @@ CREATE TABLE IF NOT EXISTS t_datasets (
     c_status TEXT NOT NULL DEFAULT 'active',
     c_item_json TEXT NOT NULL DEFAULT '{}',
     c_subject_tags_json TEXT NOT NULL DEFAULT '[]',
-    c_ctime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    c_mtime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
+    c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     CHECK (c_data_kind IN ('record', 'time_series')),
     CHECK (c_revision > 0),
     CHECK (c_status IN ('active', 'disabled')),
@@ -174,7 +175,7 @@ AFTER UPDATE ON t_datasets
 FOR EACH ROW
 WHEN NEW.c_mtime = OLD.c_mtime
 BEGIN
-    UPDATE t_datasets SET c_mtime = CURRENT_TIMESTAMP WHERE c_id = OLD.c_id;
+    UPDATE t_datasets SET c_mtime = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE c_id = OLD.c_id;
 END;
 
 -- ************ 标的修订号 ************
@@ -299,8 +300,8 @@ CREATE TABLE IF NOT EXISTS t_dataset_columns (
     c_column_name TEXT NOT NULL,
     c_status TEXT NOT NULL DEFAULT 'active',
     c_item_json TEXT NOT NULL DEFAULT '{}',
-    c_ctime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    c_mtime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
+    c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     CHECK (c_status IN ('active', 'disabled')),
     FOREIGN KEY (c_space_id, c_dataset_id) REFERENCES t_datasets (c_space_id, c_dataset_id) ON DELETE CASCADE ON UPDATE CASCADE,
     UNIQUE (c_space_id, c_dataset_id, c_column_name)
@@ -313,5 +314,5 @@ AFTER UPDATE ON t_dataset_columns
 FOR EACH ROW
 WHEN NEW.c_mtime = OLD.c_mtime
 BEGIN
-    UPDATE t_dataset_columns SET c_mtime = CURRENT_TIMESTAMP WHERE c_id = OLD.c_id;
+    UPDATE t_dataset_columns SET c_mtime = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE c_id = OLD.c_id;
 END;

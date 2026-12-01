@@ -22,9 +22,9 @@ var (
 
 // IdentityKey 是一个不属于主机的身份登记的公钥（base64）。
 type IdentityKey struct {
-	Identity  string    `gorm:"column:c_identity;primaryKey" json:"identity"`
-	PublicKey string    `gorm:"column:c_sign_public_key" json:"public_key"`
-	UpdatedAt time.Time `gorm:"column:c_mtime" json:"updated_at"`
+	Identity  string `gorm:"column:c_identity;primaryKey" json:"identity"`
+	PublicKey string `gorm:"column:c_sign_public_key" json:"public_key"`
+	UpdatedAt int64  `gorm:"column:c_mtime;autoUpdateTime:milli" json:"updated_at"`
 }
 
 func (IdentityKey) TableName() string { return "t_identity_keys" }
@@ -73,7 +73,7 @@ func (s *Store) SetIdentity(ctx context.Context, identity, publicKey string) err
 	if err := s.check(identity, publicKey); err != nil {
 		return err
 	}
-	row := IdentityKey{Identity: identity, PublicKey: publicKey, UpdatedAt: time.Now().UTC()}
+	row := IdentityKey{Identity: identity, PublicKey: publicKey, UpdatedAt: time.Now().UnixMilli()}
 	return s.db.WithContext(ctx).Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "c_identity"}}, UpdateAll: true}).Create(&row).Error
 }
 
@@ -82,7 +82,7 @@ func (s *Store) EnsureIdentity(ctx context.Context, identity, publicKey string) 
 	if err := s.check(identity, publicKey); err != nil {
 		return "", err
 	}
-	row := IdentityKey{Identity: identity, PublicKey: publicKey, UpdatedAt: time.Now().UTC()}
+	row := IdentityKey{Identity: identity, PublicKey: publicKey, UpdatedAt: time.Now().UnixMilli()}
 	if err := s.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&row).Error; err != nil {
 		return "", err
 	}
@@ -145,7 +145,7 @@ func (s *Store) SetHostPublicKey(ctx context.Context, hostID, publicKey string) 
 		return ErrInvalidPublicKey
 	}
 	result := s.db.WithContext(ctx).Table("t_hosts").Where("c_host_id = ?", hostID).
-		Updates(map[string]any{"c_sign_public_key": publicKey, "c_mtime": time.Now().UTC()})
+		Updates(map[string]any{"c_sign_public_key": publicKey, "c_mtime": time.Now().UnixMilli()})
 	if result.Error != nil {
 		return result.Error
 	}

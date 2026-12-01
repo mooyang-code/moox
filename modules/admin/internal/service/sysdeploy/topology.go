@@ -188,7 +188,7 @@ func (d *TopologyDAO) ReplaceTopology(ctx context.Context, req *pb.SyncTopologyR
 		for _, spec := range specs {
 			specByHost[spec.GetHostId()] = spec
 		}
-		now := time.Now().UTC()
+		now := time.Now().UnixMilli()
 		for _, host := range nextHosts {
 			if old, ok := previous[host.HostID]; !ok || connectionChanged(old, host) {
 				touched = append(touched, host.HostID)
