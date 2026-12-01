@@ -77,7 +77,7 @@ type Upload struct {
 func (p *Packages) InitUpload(ctx context.Context, req UploadRequest) (Upload, error) {
 	for name, value := range map[string]string{"包名": req.PackageName, "版本": req.Version, "运行时": req.Runtime} {
 		if strings.TrimSpace(value) == "" {
-			return Upload{}, fmt.Errorf("上传代码包必须写明%s", name)
+			return Upload{}, wrapError(ErrInvalidParam, "上传代码包必须写明%s", name)
 		}
 	}
 	if p.defaultAccountID == "" {
@@ -88,7 +88,7 @@ func (p *Packages) InitUpload(ctx context.Context, req UploadRequest) (Upload, e
 		return Upload{}, err
 	}
 	if account == nil {
-		return Upload{}, fmt.Errorf("云账号 %s 不存在", p.defaultAccountID)
+		return Upload{}, wrapError(ErrNotFound, "云账号 %s 不存在", p.defaultAccountID)
 	}
 	if account.COSRegion == "" || account.COSBucket == "" {
 		return Upload{}, fmt.Errorf("云账号 %s 没有配置 COS 地域与桶", account.AccountID)
@@ -123,17 +123,17 @@ func (p *Packages) InitUpload(ctx context.Context, req UploadRequest) (Upload, e
 // CompleteUpload 核对 COS 里的对象（大小与 MD5）后把代码包标成可用。
 func (p *Packages) CompleteUpload(ctx context.Context, packageID string, size int64, md5 string) (Package, error) {
 	if size <= 0 || strings.TrimSpace(md5) == "" {
-		return Package{}, fmt.Errorf("完成上传必须带文件大小与 MD5")
+		return Package{}, wrapError(ErrInvalidParam, "完成上传必须带文件大小与 MD5")
 	}
 	pkg, err := p.packages.Get(ctx, packageID)
 	if err != nil {
 		return Package{}, err
 	}
 	if pkg == nil {
-		return Package{}, fmt.Errorf("代码包 %s 不存在", packageID)
+		return Package{}, wrapError(ErrNotFound, "代码包 %s 不存在", packageID)
 	}
 	if pkg.Status != store.FunctionPackagePending {
-		return Package{}, fmt.Errorf("代码包 %s 不在等待上传的状态", packageID)
+		return Package{}, wrapError(ErrConflict, "代码包 %s 不在等待上传的状态", packageID)
 	}
 	objects, err := p.objectsFor(ctx, *pkg)
 	if err != nil {
@@ -323,14 +323,14 @@ func (c *cosObjects) Verify(ctx context.Context, key string, size int64, md5 str
 		}
 	}
 	if contentLength != size {
-		return fmt.Errorf("对象大小不一致：COS 是 %d，期望 %d", contentLength, size)
+		return wrapError(ErrInvalidParam, "对象大小不一致：COS 是 %d，期望 %d", contentLength, size)
 	}
 	etag := strings.Trim(strings.ToLower(resp.Header.Get("ETag")), `"`)
 	if etag == "" {
 		return fmt.Errorf("COS 返回的 ETag 为空")
 	}
 	if want := strings.ToLower(strings.TrimSpace(md5)); etag != want {
-		return fmt.Errorf("对象 MD5 不一致：COS 是 %s，期望 %s", etag, want)
+		return wrapError(ErrInvalidParam, "对象 MD5 不一致：COS 是 %s，期望 %s", etag, want)
 	}
 	return nil
 }

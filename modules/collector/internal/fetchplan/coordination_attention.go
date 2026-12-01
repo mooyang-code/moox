@@ -83,7 +83,6 @@ var coordinationFailureTexts = map[string]string{
 	"storage":     "标的快照登记失败：请检查 Storage 连接，以及 Collector 与 Storage 计算的快照哈希是否一致",
 	"package":     "采集函数代码包解析失败：用 moox-cli collector package list --space-id <空间> 检查代码包是否已上传、状态是否可用",
 	"dataset":     "数据集属性（允许迟到）设置失败：请检查 Storage 连接和数据集配置",
-	"activity":    "采集计划活动日志未写入，计划保持未生效：请检查 Admin 的活动日志服务",
 	"preflight":   "创建新采集计划前的检查未通过：请检查数据源前置条件，例如 A 股交易日历的覆盖期",
 	"capacity":    "采集计划无法放进函数：请检查每函数标的数（symbols_per_function）、环境变量大小和外部入口配置",
 }

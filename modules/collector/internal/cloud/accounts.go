@@ -9,8 +9,28 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
 )
 
-// ErrAccountInUse 表示云账号还在被使用，不能删除。
-var ErrAccountInUse = errors.New("云账号还在使用中")
+var (
+	// ErrAccountInUse 表示云账号还在被使用，不能删除。
+	ErrAccountInUse = errors.New("云账号还在使用中")
+	// ErrInvalidParam 表示调用方传入的参数不合法。
+	ErrInvalidParam = errors.New("参数无效")
+	// ErrNotFound 表示云账号或代码包不存在。
+	ErrNotFound = errors.New("资源不存在")
+	// ErrConflict 表示资源当前状态不允许此操作。
+	ErrConflict = errors.New("状态冲突")
+)
+
+type taggedError struct {
+	sentinel error
+	msg      string
+}
+
+func (e taggedError) Error() string { return e.msg }
+func (e taggedError) Unwrap() error { return e.sentinel }
+
+func wrapError(sentinel error, format string, args ...any) error {
+	return taggedError{sentinel: sentinel, msg: fmt.Sprintf(format, args...)}
+}
 
 // Accounts 管理云账号。账号只登记密钥 ID 与 COS 桶，密钥本身在 Admin 的 SecretMgr。
 type Accounts struct {
@@ -41,13 +61,13 @@ func (a *Accounts) Save(ctx context.Context, account store.CloudAccount) error {
 		account.Provider = "tencent"
 	}
 	if account.AccountID == "" {
-		return fmt.Errorf("云账号 ID 不能为空")
+		return wrapError(ErrInvalidParam, "云账号 ID 不能为空")
 	}
 	if account.Provider != "tencent" {
-		return fmt.Errorf("只支持腾讯云账号，收到的厂商是 %q", account.Provider)
+		return wrapError(ErrInvalidParam, "只支持腾讯云账号，收到的厂商是 %q", account.Provider)
 	}
 	if account.CredentialSecretID == "" {
-		return fmt.Errorf("云账号必须登记密钥 ID（SecretMgr 里类别为 cloud、厂商为 tencent 的秘钥）")
+		return wrapError(ErrInvalidParam, "云账号必须登记密钥 ID（SecretMgr 里类别为 cloud、厂商为 tencent 的秘钥）")
 	}
 	return a.accounts.Upsert(ctx, account)
 }
