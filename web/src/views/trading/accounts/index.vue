@@ -46,7 +46,8 @@
         <template #columns>
           <a-table-column title="组合账户" :width="230">
             <template #cell="{ record }">
-              <strong>{{ record.logical.name }}</strong>
+              <!-- 组合名是去详情的链接：支持 Ctrl/Cmd 点击在新标签页打开；整行点击也进详情 -->
+              <router-link class="combo-name" :to="logicalDetailPath(env, record.key)">{{ record.logical.name }}</router-link>
               <div class="tx-muted tx-mono">{{ record.logical.logical_account_id }}</div>
             </template>
           </a-table-column>
@@ -124,6 +125,11 @@
               </a-tooltip>
             </template>
           </a-table-column>
+          <a-table-column :width="44" align="center" :fixed="isNarrow ? undefined : 'right'">
+            <template #cell>
+              <icon-right class="row-enter" aria-hidden="true" />
+            </template>
+          </a-table-column>
         </template>
         <template #empty>
           {{ environmentLabel(env) }}还没有组合账户。<a-link @click="createDialog?.open(env)">新建一个</a-link>
@@ -136,6 +142,7 @@
 
 <script setup lang="ts">
 import InfoTip from "@/components/info-tip/index.vue";
+import { useWindowSize } from "@vueuse/core";
 import { computed, onBeforeUnmount, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { strategyInstanceDetailLink } from "@/router/links";
@@ -160,10 +167,13 @@ import ExecutionTab from "./execution-tab.vue";
 defineOptions({ name: "trading-accounts" });
 
 // 各列宽度之和：窄屏时表格横向滚动，每一列都保持自己的宽度，不会被挤成 0
-const LIST_WIDTH = 230 + 180 + 100 + 200 + 130 + 170 + 130 + 70 + 140;
+const LIST_WIDTH = 230 + 180 + 100 + 200 + 130 + 170 + 130 + 70 + 140 + 44;
 
 const route = useRoute();
 const router = useRouter();
+// 窄屏时右侧箭头列不固定，不然会盖住数据列
+const { width: viewportWidth } = useWindowSize();
+const isNarrow = computed(() => viewportWidth.value < 768);
 
 // 三个环境各一个菜单，共用这个页面：环境写在路由 meta 里
 const env = computed<Environment>(() => environmentOfRoute(route) ?? "paper");
@@ -226,6 +236,8 @@ function changeList(key: string | number) {
 }
 
 function onRowClick(record: ComboRow, event: Event) {
+  // 选中文字（复制组合编号）时不当作点击
+  if (window.getSelection()?.toString()) return;
   if ((event.target as HTMLElement).closest(".arco-link, a, button")) return;
   // 详情地址带着当前环境：没有成员的实盘组合在测试账户、实盘账户两个菜单都列出，详情按进来的菜单显示环境
   void router.push(logicalDetailPath(env.value, record.key));
@@ -283,5 +295,35 @@ void load();
 
 :deep(.combo-row) {
   cursor: pointer;
+}
+
+/* 整行可点：悬停时整行加底色，组合名加下划线，右侧箭头变成主色 */
+:deep(.combo-row:hover > .arco-table-td) {
+  background: var(--color-fill-2);
+}
+
+.combo-name {
+  color: rgb(var(--primary-6));
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.combo-name:hover,
+:deep(.combo-row:hover) .combo-name {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.combo-name:focus-visible {
+  outline: 2px solid rgb(var(--primary-6));
+  outline-offset: 2px;
+}
+
+.row-enter {
+  color: var(--color-text-4);
+}
+
+:deep(.combo-row:hover) .row-enter {
+  color: rgb(var(--primary-6));
 }
 </style>

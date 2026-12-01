@@ -598,7 +598,7 @@ describe("strategy replay page", () => {
     const wrapper = mountPage();
     await flushPromises();
     const text = wrapper.text();
-    expect(text).toContain("因子数据来源 因子现算");
+    expect(wrapper.find(".detail-facts").text()).toContain("因子数据来源因子现算");
     expect(text).toContain("生效参数：按成员自己的参数");
     expect(text).toContain("生效参数：f__var window = 30（另有 2 个标的单独取值）");
   });
@@ -1511,7 +1511,7 @@ describe("strategy replay page", () => {
     const wrapper = mountPage();
     await flushPromises();
     expect(listText(wrapper)).toContain("2026-09-01 UTC+8 → 2026-10-01 UTC+8（不含结束日）");
-    expect(wrapper.text()).toContain("区间 2026-09-01 UTC+8 → 2026-10-01 UTC+8（不含结束日）");
+    expect(wrapper.find(".detail-facts").text()).toContain("区间2026-09-01 UTC+8 → 2026-10-01 UTC+8（不含结束日）");
   });
 
   it("releases the chart on unmount", async () => {

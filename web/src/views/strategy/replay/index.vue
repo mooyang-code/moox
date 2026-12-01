@@ -46,16 +46,28 @@
           <a-empty v-else-if="!selected" description="选择或发起一个回放" />
           <template v-else>
             <div class="detail-head">
-              <div>
-                <a-tag :color="replayStatusColor(selected.status)">{{ replayStatusLabel(selected.status) }}</a-tag>
-                <span class="mono">{{ selected.replay_id }}</span>
-                <span class="muted" :title="selected.dsl_hash"> · DSL {{ shortHash(selected.dsl_hash) }}</span>
+              <div class="detail-title">
+                <div class="detail-name">
+                  <a-tag :color="replayStatusColor(selected.status)">{{ replayStatusLabel(selected.status) }}</a-tag>
+                  <a-link
+                    v-if="selected.strategy_id"
+                    class="detail-source"
+                    @click="router.push(definitionsLink(selected.strategy_id))"
+                    >{{ sourceLabel(selected) }}</a-link
+                  >
+                  <strong v-else>{{ sourceLabel(selected) }}</strong>
+                </div>
+                <div class="muted">
+                  <span class="mono">{{ selected.replay_id }}</span>
+                  <span :title="selected.dsl_hash"> · DSL {{ shortHash(selected.dsl_hash) }}</span>
+                </div>
               </div>
-              <a-space>
+              <a-space wrap>
                 <a-button size="small" :loading="rerunning" @click="rerunWithConfig">按此配置重新发起</a-button>
                 <a-button
                   v-if="(selected.status === 'queued' || selected.status === 'running') && selected.replay_id === selectedId"
                   class="cancel-replay"
+                  size="small"
                   status="warning"
                   :loading="cancelling"
                   @click="confirmCancel"
@@ -63,24 +75,38 @@
                 >
               </a-space>
             </div>
-            <div class="muted detail-info">
-              <a-link v-if="selected.strategy_id" @click="router.push(definitionsLink(selected.strategy_id))">{{
-                sourceLabel(selected)
-              }}</a-link>
-              <template v-else>{{ sourceLabel(selected) }}</template>
-              <template v-if="selected.instance_id">
-                · 实例
-                <a-link class="mono" @click="router.push(detailLink(selected.instance_id))">{{ selected.instance_id }}</a-link
-                >，会话 <span class="mono">{{ selected.session_id }}</span></template
-              >
-              · 计算任务 {{ replayTasksText(selected) }} · 因子数据来源 {{ replayInputLabel(selected.input) }} · 区间
-              {{ replayRangeLabel(selected, displayZone) }} · 手续费
-              {{ replayFeeText(selected) }}
-              <template v-if="metrics?.first_bar_end">
-                · 实际首根 {{ formatInstant(metrics.first_bar_end, displayZone) }}，末根
-                {{ formatInstant(metrics.last_bar_end, displayZone) }}</template
-              >
-            </div>
+            <!-- 回放配置按“名称：取值”分格列出，比一整行用点号串起来更好扫读 -->
+            <dl class="detail-facts">
+              <div v-if="selected.instance_id">
+                <dt>实例 / 会话</dt>
+                <dd>
+                  <a-link class="mono" @click="router.push(detailLink(selected.instance_id))">{{ selected.instance_id }}</a-link>
+                  <span class="mono"> / {{ selected.session_id }}</span>
+                </dd>
+              </div>
+              <div>
+                <dt>计算任务</dt>
+                <dd class="mono">{{ replayTasksText(selected) }}</dd>
+              </div>
+              <div>
+                <dt>因子数据来源</dt>
+                <dd>{{ replayInputLabel(selected.input) }}</dd>
+              </div>
+              <div>
+                <dt>区间</dt>
+                <dd>{{ replayRangeLabel(selected, displayZone) }}</dd>
+              </div>
+              <div>
+                <dt>手续费</dt>
+                <dd>{{ replayFeeText(selected) }}</dd>
+              </div>
+              <div v-if="metrics?.first_bar_end">
+                <dt>实际首根 / 末根</dt>
+                <dd>
+                  {{ formatInstant(metrics.first_bar_end, displayZone) }} / {{ formatInstant(metrics.last_bar_end, displayZone) }}
+                </dd>
+              </div>
+            </dl>
             <a-alert v-if="selected.status === 'failed'" type="error" show-icon class="top-alert"
               >回放失败：{{
                 selected.error === "interrupted" ? "进程重启中断，已写入的周期保留，可重新发起" : selected.error
@@ -112,7 +138,7 @@
                 <span>平均持仓数</span><strong>{{ metrics.average_holdings.toFixed(2) }}</strong>
               </div>
               <div class="metric">
-                <span>周期（ok / 跳过）</span><strong>{{ metrics.ok_bars }} / {{ metrics.skipped_bars }}</strong>
+                <span>周期（正常 / 跳过）</span><strong>{{ metrics.ok_bars }} / {{ metrics.skipped_bars }}</strong>
               </div>
               <div class="metric">
                 <span>总手续费</span><strong>{{ pct(metrics.total_fee / (metrics.initial_equity || 1)) }}</strong>
@@ -229,7 +255,7 @@
                 <a-table-column title="状态" :width="150"
                   ><template #cell="{ record }"
                     ><a-tag size="small" :color="record.status === 'ok' ? 'green' : 'orange'">{{
-                      record.status === "ok" ? "ok" : skipReasonLabel(record.skip_reason)
+                      record.status === "ok" ? "正常" : skipReasonLabel(record.skip_reason)
                     }}</a-tag></template
                   ></a-table-column
                 >
@@ -1034,12 +1060,47 @@ onBeforeUnmount(() => {
 }
 .detail-head {
   display: flex;
-  align-items: center;
+  flex-wrap: wrap;
+  align-items: flex-start;
   justify-content: space-between;
-  margin-bottom: 6px;
-}
-.detail-info {
+  gap: 8px 16px;
   margin-bottom: 12px;
+}
+.detail-title {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.detail-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
+}
+.detail-source {
+  font-size: 16px;
+  font-weight: 600;
+}
+.detail-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px 24px;
+  margin: 0 0 16px;
+  padding: 12px 0;
+  border-top: 1px solid var(--color-border-2);
+  border-bottom: 1px solid var(--color-border-2);
+}
+.detail-facts > div {
+  min-width: 0;
+}
+.detail-facts dt {
+  margin-bottom: 2px;
+  color: var(--color-text-3);
+  font-size: 12px;
+}
+.detail-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 .metrics {
   display: grid;
@@ -1059,6 +1120,7 @@ onBeforeUnmount(() => {
 }
 .metric strong {
   font-size: 16px;
+  font-variant-numeric: tabular-nums;
 }
 .up {
   color: rgb(var(--green-6));
