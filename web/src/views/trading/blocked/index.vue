@@ -22,7 +22,8 @@
       <div class="section-head">
         <h3 class="section-title">下架处理</h3>
         <span class="tx-muted">
-          <template v-if="activeCount">进行中 {{ activeCount }} 条 · </template>共 {{ delists.length }} 条
+          <template v-if="activeCount">进行中 {{ activeCount }} 条 · </template>列出
+          {{ delists.length }} 条（进行中的全部，另带最近结束的）
         </span>
       </div>
       <p class="tx-muted section-note">
@@ -143,6 +144,8 @@ function delistRowClass(record: DelistRecord): string {
 
 /** 点一行展开或收起清仓明细；点到行里的链接、按钮时不处理。 */
 function toggleDelist(record: DelistRecord, event: Event) {
+  // 选中文字（复制代码、编号）时不当作点击
+  if (window.getSelection()?.toString()) return;
   if ((event.target as HTMLElement).closest(".arco-link, a, button, .arco-table-expand-btn")) return;
   const key = record.delist_id;
   expandedKeys.value = expandedKeys.value.includes(key)

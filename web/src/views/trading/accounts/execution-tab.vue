@@ -169,6 +169,8 @@ watch(
 
 /** 点一行展开或收起它的设置；点到行里的链接、按钮时不处理。 */
 function toggleRow(record: ExecutionRow, event: Event) {
+  // 选中文字（复制账户编号）时不当作点击
+  if (window.getSelection()?.toString()) return;
   if ((event.target as HTMLElement).closest(".arco-link, a, button, .arco-table-expand-btn")) return;
   const key = record.key;
   expandedKeys.value = expandedKeys.value.includes(key)
