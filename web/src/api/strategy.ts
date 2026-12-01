@@ -455,19 +455,18 @@ function normalizeReplayInstrumentEvent(raw: any): ReplayInstrumentEvent {
   };
 }
 
-/** 读取单标的在整次回放区间内的仓位变动与缺价清算事件（按市场隔离）。 */
+/** 读取单标的在整次回放区间内的仓位状态变化与缺价清算事件（按市场隔离）。 */
 export async function listReplayInstrumentEvents(
   replay_id: string,
-  params: { instrument_id: string; market?: string; frequency?: string }
+  params: { instrument_id: string; market?: string }
 ): Promise<ReplayInstrumentEvent[]> {
   const response = await callStrategy<
-    { replay_id: string; instrument_id: string; market?: string; frequency?: string },
+    { replay_id: string; instrument_id: string; market?: string },
     { events?: ReplayInstrumentEvent[] }
   >("ListReplayInstrumentEvents", {
     replay_id,
     instrument_id: params.instrument_id,
-    ...(params.market ? { market: params.market } : {}),
-    ...(params.frequency ? { frequency: params.frequency } : {})
+    ...(params.market ? { market: params.market } : {})
   });
   return (response.events ?? []).map(normalizeReplayInstrumentEvent);
 }

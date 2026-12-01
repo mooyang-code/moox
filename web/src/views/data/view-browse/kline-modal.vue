@@ -131,6 +131,7 @@ import {
   indicatorCreatePayload,
   indicatorDisabledReason,
   inferPricePrecision,
+  inferVolumePrecision,
   isIndicatorEnabled,
   isMainIndicator,
   klineChartMinHeight,
@@ -248,6 +249,15 @@ function syncSignalMarkers(maxTimestamp?: number) {
   }
 }
 
+function appendSignalMarkers(afterTimestamp: number | undefined, maxTimestamp: number) {
+  if (!chart || !showSignals.value || !props.markers?.length) return;
+  const overlays = buildSignalOverlayCreates(props.markers, maxTimestamp, afterTimestamp);
+  if (overlays.length === 0) return;
+  ensureSignalOverlayRegistered();
+  chart.createOverlay(overlays, CANDLE_PANE_ID);
+  hasMountedSignals = true;
+}
+
 function onToggleIndicator(id: KlineIndicatorId) {
   const { next, enabled, blockedReason } = toggleIndicator(indicators.value, id);
   if (blockedReason) {
@@ -348,7 +358,7 @@ function renderChart() {
     Message.error("K线图初始化失败");
     return;
   }
-  chart.setPriceVolumePrecision(inferPricePrecision(props.records), 2);
+  chart.setPriceVolumePrecision(inferPricePrecision(props.records), inferVolumePrecision(props.records));
   chart.setBarSpace(10);
   chart.applyNewData(props.records);
   applySelectedIndicators();
@@ -370,26 +380,38 @@ function togglePlayback() {
   }
   if (!chart || props.records.length === 0) return;
   stopPlayback();
-  if (playbackCursor.value <= 0 || playbackCursor.value >= props.records.length) playbackCursor.value = 1;
+  const needsReset = playbackCursor.value <= 0 || playbackCursor.value >= props.records.length;
+  if (needsReset) {
+    playbackCursor.value = 1;
+    applyPlaybackResetFrame();
+  }
+  if (playbackCursor.value >= props.records.length) return;
   playing.value = true;
-  applyPlaybackFrame();
   playbackTimer = setInterval(() => {
-    if (!playing.value || playbackCursor.value >= props.records.length) {
+    if (!playing.value || !chart || playbackCursor.value >= props.records.length) {
       stopPlayback();
       return;
     }
+    const prevBar = props.records[playbackCursor.value - 1];
+    const nextBar = props.records[playbackCursor.value];
     playbackCursor.value += 1;
-    applyPlaybackFrame();
+    applyPlaybackStep(prevBar, nextBar);
     if (playbackCursor.value >= props.records.length) stopPlayback();
   }, PLAYBACK_INTERVAL_MS);
 }
 
-function applyPlaybackFrame() {
+function applyPlaybackResetFrame() {
   if (!chart || props.records.length === 0) return;
   const cursor = Math.min(props.records.length, Math.max(1, playbackCursor.value));
   const slice = props.records.slice(0, cursor);
   chart.applyNewData(slice);
   syncSignalMarkers(slice[slice.length - 1]?.timestamp);
+}
+
+function applyPlaybackStep(prevBar: KlineChartRecord | undefined, nextBar: KlineChartRecord | undefined) {
+  if (!chart || !nextBar) return;
+  chart.updateData(nextBar);
+  appendSignalMarkers(prevBar?.timestamp, nextBar.timestamp);
 }
 
 function stopPlayback() {

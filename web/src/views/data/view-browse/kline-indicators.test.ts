@@ -8,6 +8,7 @@ import {
   indicatorCreatePayload,
   indicatorDisabledReason,
   inferPricePrecision,
+  inferVolumePrecision,
   klineChartMinHeight,
   loadIndicatorSelection,
   normalizeIndicatorSelection,
@@ -94,6 +95,26 @@ describe("kline-indicators", () => {
     expect(
       inferPricePrecision([{ open: Number.NaN, high: Number.POSITIVE_INFINITY, low: Number.NEGATIVE_INFINITY, close: 0 }])
     ).toBe(2);
+  });
+
+  it("按成交量样本动态推断 0～6 位小数精度", () => {
+    expect(inferVolumePrecision([])).toBe(0);
+    expect(inferVolumePrecision([{}])).toBe(0);
+    expect(inferVolumePrecision([{ volume: 0 }, { volume: 100 }, { volume: 2500 }])).toBe(0);
+    expect(inferVolumePrecision([{ volume: 12.5 }])).toBe(1);
+    expect(inferVolumePrecision([{ volume: 100 }, { volume: 0.05 }, { volume: 0.0025 }])).toBe(4);
+    expect(inferVolumePrecision([{ volume: 0.001234 }])).toBe(6);
+    expect(inferVolumePrecision([{ volume: 0.00123456 }])).toBe(6);
+    expect(inferVolumePrecision([{ volume: 1e-7 }])).toBe(6);
+    expect(inferVolumePrecision([{ volume: -0.125 }])).toBe(3);
+    expect(
+      inferVolumePrecision([
+        { volume: Number.NaN },
+        { volume: Number.POSITIVE_INFINITY },
+        { volume: Number.NEGATIVE_INFINITY },
+        { volume: 1.5e21 }
+      ])
+    ).toBe(0);
   });
 
   it("规范化与本地存储读取对非法数据安全兜底", () => {

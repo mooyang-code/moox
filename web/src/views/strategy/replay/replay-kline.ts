@@ -9,7 +9,8 @@ import { listReplayInstrumentEvents } from "@/api/strategy";
 import type { Replay, ReplayBar } from "@/api/strategy-types";
 import { createLatestRequestGuard } from "@/utils/latest-request";
 import { toInstantMs } from "@/utils/time-zone";
-import { alignReplayEventsToKline, type KlineSignalMarker } from "@/views/data/view-browse/kline-markers";
+import type { KlineSignalMarker } from "@/views/data/view-browse/kline-markers";
+import { alignReplayEventsToKline } from "./replay-markers";
 import {
   MAX_KLINE_LIMIT,
   buildKlineChartRecords,
@@ -303,8 +304,7 @@ export function useReplayKline(options: UseReplayKlineOptions) {
         }),
         listReplayInstrumentEvents(replay.replay_id, {
           instrument_id: id,
-          market: resolvedTask.market,
-          frequency: task.frequency
+          market: resolvedTask.market
         })
       ]);
       if (!req.isLatest()) return;
