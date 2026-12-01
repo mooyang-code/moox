@@ -475,15 +475,18 @@ func TestTerminalExternalFillPausesSynchronouslyWithoutObserver(t *testing.T) {
 func TestAccountFactsWakeTargetWorkerAfterReleasingAccountLock(t *testing.T) {
 	tradeStore := openSyncStore(t)
 	seedSyncAccount(t, tradeStore)
-	woke := make(chan struct{}, 1)
+	woke := make(chan string, 1)
 	service := Service{
 		Store: tradeStore, Adapters: syncAdapterSource{adapter: &syncAdapter{}},
 		Fills: &fillreduce.Reducer{Store: tradeStore},
-		Wake: func() {
+		WakeTarget: func(spaceID, logicalAccountID string) {
+			unlockExec, err := tradeStore.LockLogicalAccountExecutionContext(context.Background(), spaceID, logicalAccountID)
+			require.NoError(t, err)
+			defer unlockExec()
 			unlock, err := tradeStore.LockTradingAccountContext(context.Background(), "account-1")
 			require.NoError(t, err)
 			unlock()
-			woke <- struct{}{}
+			woke <- spaceID + "/" + logicalAccountID
 		},
 		Now: func() time.Time { return time.UnixMilli(3_000) },
 	}
@@ -506,7 +509,8 @@ func TestAccountFactsWakeTargetWorkerAfterReleasingAccountLock(t *testing.T) {
 		t.Fatal("AccountFacts callback ran while the TradingAccount lock was held")
 	}
 	select {
-	case <-woke:
+	case target := <-woke:
+		require.Equal(t, "space-1/logical-1", target)
 	case <-time.After(time.Second):
 		t.Fatal("TargetWorker was not woken after account facts changed")
 	}
@@ -741,8 +745,8 @@ func TestPartialPositionAndAccountPushDoNotWakeTargetBeforeFullSync(t *testing.T
 	wakes := 0
 	service := Service{
 		Store: tradeStore, Adapters: syncAdapterSource{adapter: &syncAdapter{}},
-		Fills: &fillreduce.Reducer{Store: tradeStore},
-		Wake:  func() { wakes++ },
+		Fills:      &fillreduce.Reducer{Store: tradeStore},
+		WakeTarget: func(string, string) { wakes++ },
 	}
 	require.NoError(t, service.ApplyPosition(
 		context.Background(), "account-1", exchange.Position{Market: exchange.MarketTypeSwap,
@@ -1873,4 +1877,111 @@ func TestSetReadyKeepsAdmissionClosedWhileFillGapExists(t *testing.T) {
 	account, err := tradeStore.GetTradingAccountByID(context.Background(), "account-1")
 	require.NoError(t, err)
 	require.False(t, account.Ready)
+}
+
+// 账户同步、快照、私有流及就绪更新后，只定向唤醒该账户所属的启用组合；
+// 不唤醒其他组合，未加入组合或已停用成员的账户不触发唤醒。
+func TestSyncWakesOnlyOwningLogicalAccount(t *testing.T) {
+	ctx := context.Background()
+	tradeStore := openSyncStore(t)
+	seedSyncAccount(t, tradeStore)
+	require.NoError(t, tradeStore.Transaction(ctx, func(tx *store.Tx) error {
+		for _, acct := range []struct {
+			id, secret string
+		}{
+			{id: "account-2", secret: "secret-2"},
+			{id: "account-unassigned", secret: "secret-3"},
+			{id: "account-disabled", secret: "secret-4"},
+		} {
+			if err := tx.CreateTradingAccount(store.TradingAccountRecord{
+				CreatedAt: time.UnixMilli(1), SpaceID: "space-1", TradingAccountID: acct.id, Name: acct.id,
+				Exchange: "binance", Markets: []string{"swap"}, ExecutionMode: "LIVE",
+				Environment: "TESTNET", CredentialSecretID: acct.secret, SettlementAsset: "USDT",
+				MarginMode: "CROSS", Status: "ENABLED",
+				LeverageSettings: store.LeverageSettings{store.DefaultLeverageKey: "5"},
+				FillCursors:      store.FillCursors{"swap:BTC-USDT": "0"},
+			}); err != nil {
+				return err
+			}
+		}
+		if err := tx.CreateLogicalAccount(store.LogicalAccountRecord{
+			SpaceID: "space-1", LogicalAccountID: "logical-2", Name: "logical-2",
+			Environment: "TESTNET", SettlementAsset: "USDT", PauseReason: "test",
+		}); err != nil {
+			return err
+		}
+		if err := tx.PutLogicalAccountMember(store.LogicalAccountMemberRecord{
+			SpaceID: "space-1", LogicalAccountID: "logical-2",
+			TradingAccountID: "account-2", Enabled: true, Priority: 1,
+		}); err != nil {
+			return err
+		}
+		return tx.PutLogicalAccountMember(store.LogicalAccountMemberRecord{
+			SpaceID: "space-1", LogicalAccountID: "logical-2",
+			TradingAccountID: "account-disabled", Enabled: false, Priority: 2,
+		})
+	}))
+
+	var woken []string
+	now := time.UnixMilli(3_000)
+	adapter := newLagAdapter(now)
+	service := &Service{
+		Store: tradeStore, Adapters: syncAdapterSource{adapter: adapter},
+		Fills:        &fillreduce.Reducer{Store: tradeStore},
+		SessionState: readySessionState(true),
+		WakeTarget: func(spaceID, logicalAccountID string) {
+			woken = append(woken, spaceID+"/"+logicalAccountID)
+		},
+		Now: func() time.Time { return now },
+	}
+
+	_, err := service.SyncAccount(ctx, "account-1")
+	require.NoError(t, err)
+	_, err = service.ApplySnapshot(ctx, "account-1", Snapshot{
+		Account: exchange.AccountSnapshot{
+			AvailableFunds: shared.MustDecimal("900"), Equity: shared.MustDecimal("1000"),
+			ExchangeUpdatedAt: now,
+		},
+	})
+	require.NoError(t, err)
+	require.NoError(t, service.ApplyOrder(ctx, "account-1", exchange.Order{
+		Market: exchange.MarketTypeSwap, ExchangeOrderID: "ex-1", ClientOrderID: "cl-1",
+		ExchangeSymbol: "BTC-USDT", OrderType: exchange.OrderTypeMarket,
+		Side: exchange.SideBuy, PositionSide: exchange.PositionSideNet,
+		Quantity: shared.MustDecimal("1"), Status: exchange.OrderStatusOpen,
+		CreatedAt: now, UpdatedAt: now,
+	}))
+	_, err = service.ApplyFill(ctx, "account-1", exchange.Fill{
+		Market: exchange.MarketTypeSwap, ExchangeTradeID: "tr-1", ExchangeOrderID: "ex-1",
+		ClientOrderID: "cl-1", ExchangeSymbol: "BTC-USDT",
+		Side: exchange.SideBuy, PositionSide: exchange.PositionSideNet,
+		Quantity: shared.MustDecimal("1"), Price: shared.MustDecimal("100"),
+		SettlementAsset: "USDT", TradedAt: now,
+	})
+	require.NoError(t, err)
+	require.NoError(t, service.SetReady(ctx, "account-1", true, nil))
+
+	require.Equal(t, []string{
+		"space-1/logical-1",
+		"space-1/logical-1",
+		"space-1/logical-1",
+		"space-1/logical-1",
+		"space-1/logical-1",
+	}, woken)
+
+	// 同步组合 2 的启用成员只唤醒 logical-2。
+	woken = nil
+	_, err = service.SyncAccountLight(ctx, "account-2")
+	require.NoError(t, err)
+	require.Equal(t, []string{"space-1/logical-2"}, woken)
+
+	// 未加入组合的账户、以及停用成员同步后都不唤醒任何组合。
+	woken = nil
+	_, err = service.SyncAccount(ctx, "account-unassigned")
+	require.NoError(t, err)
+	require.NoError(t, service.SetReady(ctx, "account-unassigned", true, nil))
+	_, err = service.SyncAccount(ctx, "account-disabled")
+	require.NoError(t, err)
+	require.NoError(t, service.SetReady(ctx, "account-disabled", true, nil))
+	require.Empty(t, woken)
 }
