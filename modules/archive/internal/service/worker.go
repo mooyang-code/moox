@@ -24,14 +24,18 @@ func (w *WorkerService) ArchiveWorkerHeartbeat(ctx context.Context, req *archive
 	if strings.TrimSpace(req.GetWorkerId()) == "" {
 		return &archivepb.ArchiveWorkerHeartbeatRsp{RetInfo: invalid(errors.New("worker_id 不能为空"))}, nil
 	}
-	err := s.store.Heartbeat(ctx, store.Worker{
+	reclaimed, err := s.store.Heartbeat(ctx, store.Worker{
 		WorkerID: req.GetWorkerId(), Version: req.GetVersion(), RootDir: req.GetRootDir(),
 		DiskTotalBytes: req.GetDiskTotalBytes(), DiskFreeBytes: req.GetDiskFreeBytes(), DiskUsedBytes: req.GetDiskUsedBytes(), MinFreeBytes: req.GetMinFreeBytes(),
 		StagingBytes: req.GetStagingBytes(), Maintaining: req.GetMaintaining(), PacingJSON: req.GetPacingJson(), RunningRunIDs: req.GetRunningRunIds(),
 		ObjectStoreJSON: objectStoreToJSON(req.GetObjectStore()),
-	}, s.clock())
+	}, s.clock(), req.GetJustStarted())
 	if err != nil {
 		return &archivepb.ArchiveWorkerHeartbeatRsp{RetInfo: inner(err)}, nil
+	}
+	if reclaimed.Requeued > 0 || reclaimed.FailedImports > 0 {
+		log.WarnContextf(ctx, "归档 worker %s 刚启动完成首次心跳：已立即收回旧运行（重置排队 %d、导入记失败 %d）",
+			req.GetWorkerId(), reclaimed.Requeued, reclaimed.FailedImports)
 	}
 	rsp := &archivepb.ArchiveWorkerHeartbeatRsp{RetInfo: success()}
 	cancelled, err := s.store.RunningRunIDsCancelled(ctx, req.GetRunningRunIds())
@@ -54,10 +58,6 @@ func (w *WorkerService) ArchiveWorkerHeartbeat(ctx context.Context, req *archive
 // ListFollowTasks 返回当前全部可跟随任务的完整执行参数（空间时区、日终时刻、保留期、元数据、回补起点、最近成功时刻、按需分区登记），供 worker 本地循环跟随。
 func (w *WorkerService) ListFollowTasks(ctx context.Context, req *archivepb.ListFollowTasksReq) (*archivepb.ListFollowTasksRsp, error) {
 	s := w.svc
-	status, err := s.workerStatus(ctx)
-	if err != nil {
-		return &archivepb.ListFollowTasksRsp{RetInfo: inner(err)}, nil
-	}
 	tasks, err := s.store.ListFollowableTasks(ctx)
 	if err != nil {
 		return &archivepb.ListFollowTasksRsp{RetInfo: inner(err)}, nil
@@ -92,17 +92,17 @@ func (w *WorkerService) ListFollowTasks(ctx context.Context, req *archivepb.List
 		taskID := strconv.FormatInt(task.ID, 10)
 		var registered []store.Partition
 		if synced[task.SpaceID+"/"+task.DatasetID] != taskID {
-			registered, err = s.store.TaskPartitions(ctx, task.SpaceID, task.DatasetID, time.Time{}, status.remoteEnabled)
+			registered, err = s.store.TaskPartitions(ctx, task.SpaceID, task.DatasetID)
 			if err != nil {
 				return &archivepb.ListFollowTasksRsp{RetInfo: inner(err)}, nil
 			}
 		}
-		item, err := s.buildFollowTask(task, ds, tz, registered)
+		spec, err := s.buildTaskSpec(task, ds, tz, registered)
 		if err != nil {
 			log.WarnContextf(ctx, "archive ListFollowTasks: skip task %s/%s: %v", task.SpaceID, task.DatasetID, err)
 			continue
 		}
-		rsp.Tasks = append(rsp.Tasks, item)
+		rsp.Tasks = append(rsp.Tasks, &archivepb.FollowTask{Task: spec})
 	}
 	return rsp, nil
 }
@@ -163,11 +163,6 @@ func (w *WorkerService) PullArchiveRun(ctx context.Context, req *archivepb.PullA
 		return &archivepb.PullArchiveRunRsp{RetInfo: success()}, nil
 	}
 	now := s.clock()
-	// 先取对象存储是否启用：放在领取之后出错，已领取的运行就只能等租约过期。
-	status, err := s.workerStatus(ctx)
-	if err != nil {
-		return &archivepb.PullArchiveRunRsp{RetInfo: inner(err)}, nil
-	}
 	// 在领取前预解析全部待领运行涉及的空间时区与数据集元数据，只领取解析成功的任务：
 	// 防止 Storage 瞬断或空间/数据集被删时已把运行置为 running 锁死 10 分钟租约。
 	queuedTasks, err := s.store.QueuedTasks(ctx)
@@ -231,7 +226,7 @@ func (w *WorkerService) PullArchiveRun(ctx context.Context, req *archivepb.PullA
 		taskID := strconv.FormatInt(c.Task.ID, 10)
 		var registered []store.Partition
 		if c.Run.Kind == store.KindImport || synced[key] != taskID {
-			registered, err = s.store.TaskPartitions(ctx, c.Task.SpaceID, c.Task.DatasetID, time.Time{}, status.remoteEnabled)
+			registered, err = s.store.TaskPartitions(ctx, c.Task.SpaceID, c.Task.DatasetID)
 			if err != nil {
 				// 运行已领取：读不到分区登记就让它照常下发会冒用残缺的本地状态，宁可让租约过期后重来。
 				return &archivepb.PullArchiveRunRsp{RetInfo: inner(err)}, nil
@@ -256,18 +251,18 @@ func syncedTaskMap(refs []*archivepb.TaskRef) map[string]string {
 	return synced
 }
 
-// buildFollowTask 组装下发给 worker 的任务参数，供 ListFollowTasks 与 assignment 共用。
-func (s *Service) buildFollowTask(task store.Task, ds Dataset, spaceTZ string, registered []store.Partition) (*archivepb.FollowTask, error) {
+// buildTaskSpec 组装下发给 worker 的任务公共参数，供 FollowTask 与 RunAssignment 共用。
+func (s *Service) buildTaskSpec(task store.Task, ds Dataset, spaceTZ string, registered []store.Partition) (*archivepb.TaskSpec, error) {
 	unit, err := schedule.PartitionUnit(task.Freq)
 	if err != nil {
 		return nil, err
 	}
-	dayClose, _ := spaceMarket(task.SpaceID)
+	dayClose, _ := datasetMarket(task.SpaceID, ds)
 	parts := make([]*archivepb.ArchivePartition, 0, len(registered))
 	for _, p := range registered {
 		parts = append(parts, registeredPartitionToPB(p))
 	}
-	return &archivepb.FollowTask{
+	return &archivepb.TaskSpec{
 		SpaceId:                 task.SpaceID,
 		DatasetId:               task.DatasetID,
 		TaskId:                  strconv.FormatInt(task.ID, 10),
@@ -289,20 +284,16 @@ func (s *Service) buildFollowTask(task store.Task, ds Dataset, spaceTZ string, r
 
 // assignment 把领取到的运行与任务打包成下发给 worker 的参数。
 func (s *Service) assignment(c store.Claimed, ds Dataset, spaceTZ string, registered []store.Partition) (*archivepb.RunAssignment, error) {
-	ft, err := s.buildFollowTask(c.Task, ds, spaceTZ, registered)
+	spec, err := s.buildTaskSpec(c.Task, ds, spaceTZ, registered)
 	if err != nil {
 		return nil, err
 	}
 	return &archivepb.RunAssignment{
 		RunId: c.Run.RunID, LeaseToken: c.Run.LeaseToken, Kind: c.Run.Kind,
-		SpaceId: ft.SpaceId, DatasetId: ft.DatasetId, TaskId: ft.TaskId,
-		Purpose: ft.Purpose, DirName: ft.DirName, Frequency: ft.Frequency, PartitionUnit: ft.PartitionUnit, Retention: ft.Retention,
-		AllowedLatenessSeconds: ft.AllowedLatenessSeconds, SpaceTz: ft.SpaceTz, LocalClose: ft.LocalClose,
-		StagingRetentionSeconds: ft.StagingRetentionSeconds,
-		ScheduledAt:             millisOf(c.Run.ScheduledAt), StartedAt: millisOf(c.Run.StartedAt),
+		Task:        spec,
+		ScheduledAt: millisOf(c.Run.ScheduledAt), StartedAt: millisOf(c.Run.StartedAt),
 		RangeStart: fmtRFC(c.Run.RangeStart), RangeEnd: fmtRFC(c.Run.RangeEnd),
-		BackfillFrom: ft.BackfillFrom, LeaseTtlSeconds: uint32(s.cfg.Run.LeaseTTL / time.Second),
-		DatasetMetaJson: ft.DatasetMetaJson, LastSuccessAt: ft.LastSuccessAt, RegisteredPartitions: ft.RegisteredPartitions,
+		LeaseTtlSeconds: uint32(s.cfg.Run.LeaseTTL / time.Second),
 	}, nil
 }
 

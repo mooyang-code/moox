@@ -1,5 +1,5 @@
 -- Archive worker 暂存库固定状态表（动态暂存表 staged_<hash> 不在此声明）。
--- 时间列统一存 Unix 纳秒整数；task_state 保存任务绑定与变更日志位点，partition_state 保存永久分区状态。
+-- 固定状态表的时间列统一存 Unix 毫秒整数（可空列以 NULL 表示没有）；task_state 保存任务绑定与变更日志位点，partition_state 保存永久分区状态。
 
 CREATE TABLE IF NOT EXISTS task_state (
     space_id TEXT NOT NULL,

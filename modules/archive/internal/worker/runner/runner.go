@@ -101,6 +101,7 @@ type runState struct {
 	bound   bool // 任务已绑定且列信息齐全，暂存状态属于当前任务，可以收集分区报告
 	r       *Runner
 	a       *archivepb.RunAssignment
+	spec    *archivepb.TaskSpec
 	task    staging.Task
 	loc     *time.Location
 	unit    string
@@ -146,26 +147,27 @@ func (r *Runner) Execute(ctx context.Context, a *archivepb.RunAssignment, report
 	if a.GetStartedAt() <= 0 {
 		return nil, fmt.Errorf("运行 %s 没有开始时刻 started_at", a.GetRunId())
 	}
+	spec := a.GetTask()
 	started := time.UnixMilli(a.GetStartedAt())
-	loc, err := time.LoadLocation(a.GetSpaceTz())
+	loc, err := time.LoadLocation(spec.GetSpaceTz())
 	if err != nil {
-		return nil, fmt.Errorf("run %s has invalid space time zone %q: %w", a.GetRunId(), a.GetSpaceTz(), err)
+		return nil, fmt.Errorf("run %s has invalid space time zone %q: %w", a.GetRunId(), spec.GetSpaceTz(), err)
 	}
-	if a.GetPartitionUnit() != "day" && a.GetPartitionUnit() != "month" {
-		return nil, fmt.Errorf("run %s has invalid partition unit %q", a.GetRunId(), a.GetPartitionUnit())
+	if spec.GetPartitionUnit() != "day" && spec.GetPartitionUnit() != "month" {
+		return nil, fmt.Errorf("run %s has invalid partition unit %q", a.GetRunId(), spec.GetPartitionUnit())
 	}
-	span, err := schedule.BarSpan(a.GetFrequency())
+	span, err := schedule.BarSpan(spec.GetFrequency())
 	if err != nil {
 		return nil, err
 	}
-	if _, err := export.DatasetDir(a.GetSpaceId(), a.GetPurpose(), a.GetDirName()); err != nil {
-		return nil, fmt.Errorf("run %s 的任务目录无效（用途 %q、目录名 %q）: %w", a.GetRunId(), a.GetPurpose(), a.GetDirName(), err)
+	if _, err := export.DatasetDir(spec.GetSpaceId(), spec.GetPurpose(), spec.GetDirName()); err != nil {
+		return nil, fmt.Errorf("run %s 的任务目录无效（用途 %q、目录名 %q）: %w", a.GetRunId(), spec.GetPurpose(), spec.GetDirName(), err)
 	}
 	s := &runState{
-		r: r, a: a, loc: loc, unit: a.GetPartitionUnit(), started: started.UTC(),
-		lateness: time.Duration(a.GetAllowedLatenessSeconds()) * time.Second, span: span, hold: time.Duration(a.GetStagingRetentionSeconds()) * time.Second,
+		r: r, a: a, spec: spec, loc: loc, unit: spec.GetPartitionUnit(), started: started.UTC(),
+		lateness: time.Duration(spec.GetAllowedLatenessSeconds()) * time.Second, span: span, hold: time.Duration(spec.GetStagingRetentionSeconds()) * time.Second,
 		report: report, subjects: map[string]struct{}{}, reopened: map[string]bool{}, previews: map[string]string{}, exported: map[string]bool{}, touched: map[string]bool{},
-		task: staging.Task{SpaceID: a.GetSpaceId(), DatasetID: a.GetDatasetId(), Purpose: a.GetPurpose(), DirName: a.GetDirName()},
+		task: staging.Task{SpaceID: spec.GetSpaceId(), DatasetID: spec.GetDatasetId(), Purpose: spec.GetPurpose(), DirName: spec.GetDirName()},
 	}
 	out = &Outcome{Status: "succeeded"}
 	defer func() {
@@ -196,7 +198,7 @@ func (r *Runner) Execute(ctx context.Context, a *archivepb.RunAssignment, report
 		}
 	}()
 	// 任务被删除后重建时，旧任务的位点和暂存数据不能带到新任务上。
-	if err = r.Staging.BindTask(ctx, s.task, a.GetTaskId()); err != nil {
+	if err = r.Staging.BindTask(ctx, s.task, spec.GetTaskId()); err != nil {
 		return out, err
 	}
 	// 暂存库丢失后，按 mgr 的登记补齐本地缺的分区状态：已有文件的分区不会被当成新分区从残缺数据导出。
@@ -270,8 +272,8 @@ func (s *runState) settleUntil(ctx context.Context, out *Outcome, until time.Tim
 
 // prepareTable 取数据集的列、建暂存表并写 dataset.json；成功后任务算已绑定，可以收集分区报告。
 func (s *runState) prepareTable(ctx context.Context) error {
-	r, a := s.r, s.a
-	columns, err := r.Source.Columns(ctx, a.GetSpaceId(), a.GetDatasetId())
+	r, spec := s.r, s.spec
+	columns, err := r.Source.Columns(ctx, spec.GetSpaceId(), spec.GetDatasetId())
 	if err != nil {
 		return err
 	}
@@ -281,8 +283,8 @@ func (s *runState) prepareTable(ctx context.Context) error {
 		return err
 	}
 	if err := r.Files.WriteDatasetJSON(r.Files.BuildDatasetMeta(export.DatasetMetaInput{
-		SpaceID: a.GetSpaceId(), DatasetID: a.GetDatasetId(), Purpose: a.GetPurpose(), DirName: a.GetDirName(), Frequency: a.GetFrequency(), PartitionUnit: a.GetPartitionUnit(),
-		Timezone: a.GetSpaceTz(), DatasetJSON: a.GetDatasetMetaJson(), Columns: columns, Infos: r.columnMetas(a.GetSpaceId(), a.GetDatasetId()),
+		SpaceID: spec.GetSpaceId(), DatasetID: spec.GetDatasetId(), Purpose: spec.GetPurpose(), DirName: spec.GetDirName(), Frequency: spec.GetFrequency(), PartitionUnit: spec.GetPartitionUnit(),
+		Timezone: spec.GetSpaceTz(), DatasetJSON: spec.GetDatasetMetaJson(), Columns: columns, Infos: r.columnMetas(spec.GetSpaceId(), spec.GetDatasetId()),
 	}, r.now())); err != nil {
 		return fmt.Errorf("写 dataset.json 失败: %w", err)
 	}
@@ -291,8 +293,8 @@ func (s *runState) prepareTable(ctx context.Context) error {
 
 // restorePartitions 把下发的有文件的分区登记补进本地分区状态（只插入本地没有的分区，一律按 final）。
 func (s *runState) restorePartitions(ctx context.Context) error {
-	regs := make([]staging.PartitionState, 0, len(s.a.GetRegisteredPartitions()))
-	for _, p := range s.a.GetRegisteredPartitions() {
+	regs := make([]staging.PartitionState, 0, len(s.spec.GetRegisteredPartitions()))
+	for _, p := range s.spec.GetRegisteredPartitions() {
 		if p.GetFilePath() == "" {
 			continue
 		}
@@ -347,7 +349,7 @@ func (s *runState) rangeChunks() ([][2]time.Time, []*archivepb.UnrecoverableRang
 	}
 	start, end = start.UTC(), end.UTC()
 	var unrecoverable []*archivepb.UnrecoverableRange
-	if limit, forever, err := parseRetention(a.GetRetention()); err != nil {
+	if limit, forever, err := parseRetention(s.spec.GetRetention()); err != nil {
 		return nil, nil, err
 	} else if !forever {
 		if earliest := s.started.Add(-limit); start.Before(earliest) {
@@ -413,8 +415,8 @@ func (s *runState) readChunk(ctx context.Context, start, end time.Time, subjects
 			return err
 		}
 		page, err := s.readPage(ctx, source.Range{
-			SpaceID: s.a.GetSpaceId(), DatasetID: s.a.GetDatasetId(), Columns: s.task.Columns, Start: start, End: end,
-			Subjects: subjects, Freq: s.a.GetFrequency(), Cursor: cursor, PageRows: pageRows,
+			SpaceID: s.spec.GetSpaceId(), DatasetID: s.spec.GetDatasetId(), Columns: s.task.Columns, Start: start, End: end,
+			Subjects: subjects, Freq: s.spec.GetFrequency(), Cursor: cursor, PageRows: pageRows,
 		})
 		if err != nil {
 			return err
@@ -511,7 +513,7 @@ func (s *runState) stage(ctx context.Context, rows []staging.Row) (staging.Stage
 
 // closeAt 返回分区的收盘时间。
 func (s *runState) closeAt(p staging.PartitionState) (time.Time, error) {
-	return schedule.PartitionClose(s.unit, s.loc, s.a.GetLocalClose(), s.a.GetFrequency(), p.Start, p.End)
+	return schedule.PartitionClose(s.unit, s.loc, s.spec.GetLocalClose(), s.spec.GetFrequency(), p.Start, p.End)
 }
 
 // exportDue 导出所有到时间且需要导出的分区：运行开始 ≥ 分区收盘时间 + 允许迟到。
