@@ -180,6 +180,113 @@ describe("Trade public API", () => {
       owner_type: "SYSTEM"
     });
   });
+
+  it("覆盖一期 1A 新增的绩效、现金流、标签、敞口、复盘与资产日报全部 16 个 RPC 封装及标签字典", async () => {
+    await trade.getPortfolioPerformance({ logical_account_id: "la-1", btc_denominated: true });
+    expect(call).toHaveBeenLastCalledWith("trade", "GetPortfolioPerformance", {
+      logical_account_id: "la-1",
+      btc_denominated: true
+    });
+
+    await trade.listCashflows({ logical_account_id: "la-1", status: "CONFIRMED", limit: 50 });
+    expect(call).toHaveBeenLastCalledWith("trade", "ListCashflows", {
+      logical_account_id: "la-1",
+      status: "CONFIRMED",
+      limit: 50
+    });
+
+    await trade.createManualCashflow({ logical_account_id: "la-1", value: "1000", note: "入金" });
+    expect(call).toHaveBeenLastCalledWith("trade", "CreateManualCashflow", {
+      logical_account_id: "la-1",
+      value: "1000",
+      note: "入金"
+    });
+
+    await trade.updateCashflow({ cashflow_id: "cf-1", status: "IGNORED" });
+    expect(call).toHaveBeenLastCalledWith("trade", "UpdateCashflow", { cashflow_id: "cf-1", status: "IGNORED" });
+
+    await trade.listPortfolioTags();
+    expect(call).toHaveBeenLastCalledWith("trade", "ListPortfolioTags", {});
+
+    await trade.createPortfolioTag({ name: "趋势组", color: "#165dff", logical_account_ids: ["la-1"] });
+    expect(call).toHaveBeenLastCalledWith("trade", "CreatePortfolioTag", {
+      name: "趋势组",
+      color: "#165dff",
+      logical_account_ids: ["la-1"]
+    });
+
+    await trade.updatePortfolioTag({ tag_id: "tag-1", name: "新名" });
+    expect(call).toHaveBeenLastCalledWith("trade", "UpdatePortfolioTag", { tag_id: "tag-1", name: "新名" });
+
+    await trade.deletePortfolioTag("tag-1");
+    expect(call).toHaveBeenLastCalledWith("trade", "DeletePortfolioTag", { tag_id: "tag-1" });
+
+    await trade.setPortfolioTagMembers({ tag_id: "tag-1", logical_account_ids: ["la-1", "la-2"] });
+    expect(call).toHaveBeenLastCalledWith("trade", "SetPortfolioTagMembers", {
+      tag_id: "tag-1",
+      logical_account_ids: ["la-1", "la-2"]
+    });
+
+    await trade.queryCrossAccountExposure({ tag_id: "tag-1" });
+    expect(call).toHaveBeenLastCalledWith("trade", "QueryCrossAccountExposure", { tag_id: "tag-1" });
+
+    await trade.queryPositionPnlLeaders({ tag_id: "tag-1", window_hours: 24 });
+    expect(call).toHaveBeenLastCalledWith("trade", "QueryPositionPnlLeaders", { tag_id: "tag-1", window_hours: 24 });
+
+    await trade.getPositionAssetDetail({ asset: "BTC", logical_account_id: "la-1", days: 7 });
+    expect(call).toHaveBeenLastCalledWith("trade", "GetPositionAssetDetail", {
+      asset: "BTC",
+      logical_account_id: "la-1",
+      days: 7
+    });
+
+    await trade.listDigestSchedules();
+    expect(call).toHaveBeenLastCalledWith("trade", "ListDigestSchedules", {});
+
+    await trade.upsertDigestSchedule({
+      scope_type: "LOGICAL_ACCOUNT",
+      scope_id: "la-1",
+      enabled: true,
+      timezone: "Asia/Shanghai",
+      send_time: "08:00",
+      redact_amount: true
+    });
+    expect(call).toHaveBeenLastCalledWith("trade", "UpsertDigestSchedule", {
+      scope_type: "LOGICAL_ACCOUNT",
+      scope_id: "la-1",
+      enabled: true,
+      timezone: "Asia/Shanghai",
+      send_time: "08:00",
+      redact_amount: true
+    });
+
+    await trade.deleteDigestSchedule("sch-1");
+    expect(call).toHaveBeenLastCalledWith("trade", "DeleteDigestSchedule", { schedule_id: "sch-1" });
+
+    await trade.triggerDigestNow("sch-1");
+    expect(call).toHaveBeenLastCalledWith("trade", "TriggerDigestNow", { schedule_id: "sch-1" });
+
+    expect(Object.keys(trade.cashflowStatusLabels).sort()).toEqual(["CONFIRMED", "IGNORED", "PENDING_REVIEW"]);
+    expect(Object.keys(trade.cashflowSourceLabels).sort()).toEqual([
+      "EXCHANGE_DEPOSIT",
+      "EXCHANGE_TRANSFER",
+      "EXCHANGE_WITHDRAW",
+      "JUMP_SUSPECT",
+      "MANUAL",
+      "MEMBER_DISABLE",
+      "MEMBER_ENABLE",
+      "MEMBER_JOIN",
+      "MEMBER_LEAVE",
+      "SETTINGS_ADJUST"
+    ]);
+    expect(Object.keys(trade.valuationSourceLabels).sort()).toEqual([
+      "CURRENT_FALLBACK",
+      "EXCHANGE_KLINE",
+      "MANUAL_INPUT",
+      "SETTLEMENT_PARITY",
+      "SNAPSHOT"
+    ]);
+  });
 });
 
 describe("交易所中文名", () => {

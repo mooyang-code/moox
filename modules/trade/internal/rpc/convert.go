@@ -12,6 +12,7 @@ import (
 	cashflowapp "github.com/mooyang-code/moox/modules/trade/internal/application/cashflow"
 	delistapp "github.com/mooyang-code/moox/modules/trade/internal/application/delist"
 	digestapp "github.com/mooyang-code/moox/modules/trade/internal/application/digest"
+	equityapp "github.com/mooyang-code/moox/modules/trade/internal/application/equity"
 	logicalapp "github.com/mooyang-code/moox/modules/trade/internal/application/logicalaccount"
 	operatorapp "github.com/mooyang-code/moox/modules/trade/internal/application/operator"
 	orderapp "github.com/mooyang-code/moox/modules/trade/internal/application/order"
@@ -100,6 +101,7 @@ func errorInfo(err error) *tradepb.RetInfo {
 		errors.Is(err, orderapp.ErrExternalConflict),
 		errors.Is(err, orderapp.ErrAutomationPaused),
 		errors.Is(err, orderapp.ErrAccountNotReady),
+		errors.Is(err, equityapp.ErrMemberValuationFailed),
 		errors.Is(err, tradingaccount.ErrAccountNotExecutable),
 		errors.Is(err, orderapp.ErrInstrumentHalted):
 		code = tradepb.ErrorCode_CONFLICT

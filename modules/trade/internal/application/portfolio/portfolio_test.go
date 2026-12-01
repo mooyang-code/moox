@@ -110,13 +110,11 @@ func TestPortfolioTagCRUDHomogeneityRollbackAndSpaceIsolation(t *testing.T) {
 
 	svc := &Service{
 		Store:                         s,
-		DrawdownWarningThreshold:      2.0,  // 超上界回退默认 0.15
 		ConcentrationWarningThreshold: 99.0, // 超上界回退默认 0.30
 		Now:                           func() time.Time { return now },
 	}
-	require.Equal(t, DefaultDrawdownWarningThreshold, svc.DrawdownThreshold())
-	require.Equal(t, DefaultConcentrationWarningThreshold, svc.ConcentrationThreshold())
-	require.Equal(t, DefaultDrawdownWarningThreshold, (&Service{DrawdownWarningThreshold: math.NaN()}).DrawdownThreshold())
+	require.Equal(t, DefaultConcentrationWarningThreshold, svc.concentrationThreshold())
+	require.Equal(t, DefaultConcentrationWarningThreshold, (&Service{ConcentrationWarningThreshold: math.NaN()}).concentrationThreshold())
 
 	// CreateTag 传入异构或跨空间成员时必须整事务回滚，不能残留空标签。
 	_, err := svc.CreateTag(ctx, CreateTagCommand{

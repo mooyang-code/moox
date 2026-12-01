@@ -45,14 +45,6 @@ func NewPublicKlineClient(baseURL string) *PublicKlineClient {
 	return &PublicKlineClient{client: client}
 }
 
-// FetchPublicKlines 允许通过现有 OKX 适配器直接查询公开 K 线（无需签名）。
-func (a *Adapter) FetchPublicKlines(ctx context.Context, q exchange.KlineQuery) ([]exchange.Kline, error) {
-	if a == nil {
-		return nil, exchange.Rejected("okx adapter is nil", nil)
-	}
-	return (&PublicKlineClient{client: a.client}).FetchKlines(ctx, q)
-}
-
 // FetchKlines 调用 OKX 公开 K 线接口（先查 /market/candles 单页最多 300 根，超出近端深度时无缝续查 /market/history-candles），
 // 统一转为按开盘时间升序排列且去重的 K 线切片。
 func (c *PublicKlineClient) FetchKlines(ctx context.Context, q exchange.KlineQuery) ([]exchange.Kline, error) {

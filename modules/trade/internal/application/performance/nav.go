@@ -227,15 +227,20 @@ func WindowStats(series []NAVPoint, startIdx, endIdx int) (shared.Decimal, share
 }
 
 // FullHistoryStats 计算从组合递推起点到 endIdx 的累计收益率与剔除出入金后的净盈亏：
-// 首点未发生口径重置（具备完整初始入账）时从递推初值 (NAV=1, E=0, cumCF=0) 起算，
+// 首个有效建仓点（Shares > 0）未发生口径重置（具备完整初始入账）时从递推初值 (NAV=1, E=0, cumCF=0) 起算，
 // 确保历史降采样或首分钟桶含盈亏时 ReturnAll 与 CurrentNAV - 1 一致且不丢失首桶盈亏；
-// 首点发生口径重置（缺少初始入账）时回退从 series[0] 起算，避免把初始本金误算为盈亏。
+// 若首个有效建仓点发生口径重置（缺少初始入账，含前导零权益点后首次带入未入账本金）则回退从该点起算，避免把初始本金误算为盈亏。
 func FullHistoryStats(series []NAVPoint, endIdx int) (shared.Decimal, shared.Decimal, bool) {
 	if endIdx < 0 || endIdx >= len(series) {
 		return decimalZero, decimalZero, false
 	}
-	if series[0].Reset {
-		return WindowStats(series, 0, endIdx)
+	for i := 0; i <= endIdx; i++ {
+		if series[i].Shares.Cmp(decimalZero) > 0 {
+			if series[i].Reset {
+				return WindowStats(series, i, endIdx)
+			}
+			break
+		}
 	}
 	end := series[endIdx]
 	ret := RoundHalfUp(end.NAV.Sub(decimalOne), navDecimalScale)

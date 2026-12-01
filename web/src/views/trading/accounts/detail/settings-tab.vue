@@ -123,7 +123,7 @@
             multiple
             allow-clear
             :loading="loadingTags"
-            :disabled="Boolean(tagsError)"
+            :disabled="Boolean(tagsError) || savingTags"
             placeholder="选择要绑定的标签（仅列出同环境同结算币或空标签）"
             class="tags-select"
           >
@@ -160,10 +160,15 @@
         </a-alert>
         <a-form :model="digestForm" layout="vertical" class="digest-form">
           <a-form-item label="启用计划">
-            <a-switch v-model="digestForm.enabled" :disabled="Boolean(digestError) || loadingDigest" />
+            <a-switch v-model="digestForm.enabled" :disabled="Boolean(digestError) || loadingDigest || digestBusy" />
           </a-form-item>
           <a-form-item label="时区（IANA）" extra="例如 Asia/Shanghai、UTC、America/New_York">
-            <a-select v-model="digestForm.timezone" allow-create allow-search :disabled="Boolean(digestError) || loadingDigest">
+            <a-select
+              v-model="digestForm.timezone"
+              allow-create
+              allow-search
+              :disabled="Boolean(digestError) || loadingDigest || digestBusy"
+            >
               <a-option v-for="tz in DIGEST_TIMEZONES" :key="tz" :value="tz">{{ tz }}</a-option>
             </a-select>
           </a-form-item>
@@ -172,11 +177,11 @@
               v-model="digestForm.send_time"
               placeholder="08:00"
               :max-length="5"
-              :disabled="Boolean(digestError) || loadingDigest"
+              :disabled="Boolean(digestError) || loadingDigest || digestBusy"
             />
           </a-form-item>
           <a-form-item label="金额脱敏" extra="开启后日报只推送收益率与回撤比例，隐藏权益与盈亏金额">
-            <a-switch v-model="digestForm.redact_amount" :disabled="Boolean(digestError) || loadingDigest" />
+            <a-switch v-model="digestForm.redact_amount" :disabled="Boolean(digestError) || loadingDigest || digestBusy" />
           </a-form-item>
         </a-form>
         <div v-if="digestSchedule && !digestError" class="digest-status tx-muted">
@@ -188,7 +193,7 @@
             type="primary"
             size="small"
             :loading="savingDigest"
-            :disabled="Boolean(digestError) || loadingDigest"
+            :disabled="Boolean(digestError) || loadingDigest || digestBusy"
             @click="saveDigest"
           >
             {{ digestSchedule ? "保存计划" : "创建计划" }}
@@ -196,7 +201,7 @@
           <a-tooltip content="计划配置有未保存的修改，请先保存后再试发" :disabled="!digestDirty">
             <a-button
               size="small"
-              :disabled="Boolean(digestError) || loadingDigest || !digestSchedule || digestDirty"
+              :disabled="Boolean(digestError) || loadingDigest || digestBusy || !digestSchedule || digestDirty"
               :loading="triggeringDigest"
               @click="runDigestNow"
             >
@@ -207,7 +212,7 @@
             v-if="digestSchedule && !digestError"
             size="small"
             status="danger"
-            :disabled="loadingDigest"
+            :disabled="loadingDigest || digestBusy"
             :loading="deletingDigest"
             @click="confirmDeleteDigest"
           >
@@ -544,7 +549,7 @@ async function loadTags() {
 }
 
 async function saveTags() {
-  if (tagsError.value) return;
+  if (tagsError.value || savingTags.value) return;
   const logicalId = logical.value.logical_account_id;
   const prevSet = new Set(initialTagIds.value);
   const nextSet = new Set(selectedTagIds.value);
@@ -601,9 +606,16 @@ const digestError = ref("");
 const savingDigest = ref(false);
 const deletingDigest = ref(false);
 const triggeringDigest = ref(false);
+const digestBusy = computed(() => savingDigest.value || deletingDigest.value || triggeringDigest.value);
 const digestPreviewVisible = ref(false);
 const digestPreview = ref<TriggerDigestNowRsp | null>(null);
 const digestSubmitScope = createSubmitScope();
+let digestModalSession = 0;
+let activeConfirmModal: { close: () => void } | null = null;
+function closeConfirmModal() {
+  activeConfirmModal?.close();
+  activeConfirmModal = null;
+}
 const digestForm = reactive({
   enabled: true,
   timezone: "Asia/Shanghai",
@@ -617,8 +629,8 @@ const digestDirty = computed(() => {
   if (!s) return false;
   return (
     Boolean(s.enabled) !== digestForm.enabled ||
-    (s.timezone || "Asia/Shanghai") !== digestForm.timezone.trim() ||
-    (s.send_time || "08:00") !== digestForm.send_time.trim() ||
+    (s.timezone || "Asia/Shanghai") !== (digestForm.timezone || "").trim() ||
+    (s.send_time || "08:00") !== (digestForm.send_time || "").trim() ||
     Boolean(s.redact_amount) !== digestForm.redact_amount
   );
 });
@@ -654,9 +666,9 @@ async function loadDigest() {
 }
 
 async function saveDigest() {
-  if (digestError.value || loadingDigest.value) return;
-  const sendTime = digestForm.send_time.trim();
-  const timezone = digestForm.timezone.trim();
+  if (digestError.value || loadingDigest.value || digestBusy.value) return;
+  const sendTime = (digestForm.send_time || "").trim();
+  const timezone = (digestForm.timezone || "").trim();
   if (!timezone) {
     Message.warning("请填写时区");
     return;
@@ -693,7 +705,7 @@ async function saveDigest() {
 
 async function runDigestNow() {
   const scheduleId = digestSchedule.value?.schedule_id;
-  if (!scheduleId || digestDirty.value || digestError.value) return;
+  if (!scheduleId || digestDirty.value || digestError.value || loadingDigest.value || digestBusy.value) return;
   const submission = digestSubmitScope.begin();
   triggeringDigest.value = true;
   try {
@@ -728,16 +740,27 @@ async function runDigestNow() {
 
 function confirmDeleteDigest() {
   const scheduleId = digestSchedule.value?.schedule_id;
-  if (!scheduleId || digestError.value) return;
-  Modal.warning({
+  if (!scheduleId || digestError.value || loadingDigest.value || digestBusy.value) return;
+  closeConfirmModal();
+  const session = digestModalSession;
+  let handle: { close: () => void } | null = null;
+  handle = Modal.warning({
     title: "删除资产日报计划",
     content: "删除后不再定时发送本组合的资产日报。是否继续？",
     hideCancel: false,
-    onOk: () => void handleDeleteDigest(scheduleId)
+    onClose: () => {
+      if (activeConfirmModal === handle) activeConfirmModal = null;
+    },
+    onOk: () => {
+      if (session !== digestModalSession) return;
+      void handleDeleteDigest(scheduleId);
+    }
   });
+  activeConfirmModal = handle;
 }
 
 async function handleDeleteDigest(scheduleId: string) {
+  if (digestBusy.value) return;
   const submission = digestSubmitScope.begin();
   deletingDigest.value = true;
   try {
@@ -755,6 +778,8 @@ async function handleDeleteDigest(scheduleId: string) {
 watch(
   () => logical.value.logical_account_id,
   () => {
+    digestModalSession += 1;
+    closeConfirmModal();
     tagsSubmitScope.invalidate();
     digestSubmitScope.invalidate();
     savingTags.value = false;
@@ -773,6 +798,8 @@ watch(
 onBeforeUnmount(() => {
   tagsSeq += 1;
   digestSeq += 1;
+  digestModalSession += 1;
+  closeConfirmModal();
   tagsSubmitScope.invalidate();
   digestSubmitScope.invalidate();
 });
@@ -831,38 +858,6 @@ async function renameCombo() {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
   column-gap: var(--moox-space-6);
-}
-
-.danger-zone {
-  border: 1px solid rgb(var(--red-6));
-  border-radius: var(--border-radius-small);
-}
-
-.danger-zone h3 {
-  margin: 0;
-  padding: 10px 16px;
-  border-bottom: 1px solid var(--color-border-2);
-  color: rgb(var(--red-6));
-  font-size: 15px;
-}
-
-.danger-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--moox-space-3);
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--color-border-2);
-}
-
-.danger-row:last-child {
-  border-bottom: 0;
-}
-
-.danger-text {
-  min-width: 220px;
-  flex: 1;
-  font-size: 13px;
 }
 
 .dialog-text {

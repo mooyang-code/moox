@@ -591,6 +591,25 @@ func TestPerformanceServiceLogicalAndTagEndToEnd(t *testing.T) {
 	require.False(t, ddRes2.DrawdownExceedsThreshold, "20% 回撤不应超过自定义 25% 阈值")
 }
 
+func TestFullHistoryStatsLeadingZeroEquityWithReset(t *testing.T) {
+	base := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
+	points := []EquitySample{
+		{BucketTime: base, Equity: d("0")},
+		{BucketTime: base + 60_000, Equity: d("10000")},
+		{BucketTime: base + 120_000, Equity: d("11000")},
+	}
+	series := ComputeNAVSeries(points, nil)
+	require.Len(t, series, 3)
+	require.False(t, series[0].Reset)
+	require.True(t, series[1].Reset, "前导零权益后首次带入未入账本金应触发口径重置")
+	require.False(t, series[2].Reset)
+
+	ret, pnl, ok := FullHistoryStats(series, 2)
+	require.True(t, ok)
+	require.Equal(t, "0.1", ret.String(), "累计收益率应为 +10%")
+	require.Equal(t, "1000", pnl.String(), "净盈亏应仅含真实盈利 1000，不得将未入账初始本金 10000 误算为盈利")
+}
+
 func formatTestFloat(v float64) string {
 	r := math.Round(v*1e6) / 1e6
 	return strconv.FormatFloat(r, 'f', -1, 64)

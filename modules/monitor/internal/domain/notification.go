@@ -42,12 +42,6 @@ func (c NotificationChannel) ReceivesAlert() bool {
 	return p == NotificationPurposeAlert || p == NotificationPurposeAll
 }
 
-// ReceivesDigest 报告该渠道是否接收资产日报（仅 digest 与 all）。
-func (c NotificationChannel) ReceivesDigest() bool {
-	p := c.EffectivePurpose()
-	return p == NotificationPurposeDigest || p == NotificationPurposeAll
-}
-
 // NormalizeNotificationPurpose 规范化并校验渠道用途；allowEmpty 为 true 时空串默认为 all。
 func NormalizeNotificationPurpose(raw string, allowEmpty bool) (string, error) {
 	p := strings.ToLower(strings.TrimSpace(raw))

@@ -49,7 +49,7 @@
                   size="mini"
                   type="text"
                   status="danger"
-                  :loading="deletingTagId === record.tag_id"
+                  :loading="deletingTagIds.has(record.tag_id)"
                   @click="confirmDeleteTag(record)"
                 >
                   删除
@@ -313,8 +313,20 @@ function memberNamesText(ids: readonly string[] | undefined): string {
 const modalVisible = ref(false);
 const editingTag = ref<PortfolioTag | null>(null);
 const savingTag = ref(false);
-const deletingTagId = ref("");
+const deletingTagIds = ref<Set<string>>(new Set());
 const tagSubmitScope = createSubmitScope();
+let tabSession = 0;
+let activeConfirmModal: { close: () => void } | null = null;
+function closeConfirmModal() {
+  activeConfirmModal?.close();
+  activeConfirmModal = null;
+}
+function setTagDeleting(tagId: string, busy: boolean) {
+  const next = new Set(deletingTagIds.value);
+  if (busy) next.add(tagId);
+  else next.delete(tagId);
+  deletingTagIds.value = next;
+}
 const tagForm = reactive({
   name: "",
   description: "",
@@ -413,25 +425,38 @@ async function submitTag(): Promise<boolean> {
 }
 
 function confirmDeleteTag(tag: PortfolioTag) {
-  Modal.warning({
+  if (deletingTagIds.value.has(tag.tag_id)) return;
+  closeConfirmModal();
+  const session = tabSession;
+  let handle: { close: () => void } | null = null;
+  handle = Modal.warning({
     title: `删除标签「${tag.name}」`,
     content: "删除标签不会影响成员组合本身及其历史数据，但该标签关联的资产日报计划将无法继续汇总。是否继续？",
     hideCancel: false,
-    onOk: () => void handleDeleteTag(tag)
+    onClose: () => {
+      if (activeConfirmModal === handle) activeConfirmModal = null;
+    },
+    onOk: () => {
+      if (session !== tabSession) return;
+      void handleDeleteTag(tag, session);
+    }
   });
+  activeConfirmModal = handle;
 }
 
-async function handleDeleteTag(tag: PortfolioTag) {
-  deletingTagId.value = tag.tag_id;
+async function handleDeleteTag(tag: PortfolioTag, session = tabSession) {
+  if (session !== tabSession || deletingTagIds.value.has(tag.tag_id)) return;
+  setTagDeleting(tag.tag_id, true);
   try {
     await deletePortfolioTag(tag.tag_id);
+    if (session !== tabSession) return;
     selectedKeys.value = selectedKeys.value.filter(key => key !== `tag:${tag.tag_id}`);
     Message.success("已删除标签");
     emit("changed");
   } catch (error) {
-    Message.error(error instanceof Error ? error.message : "删除标签失败");
+    if (session === tabSession) Message.error(error instanceof Error ? error.message : "删除标签失败");
   } finally {
-    deletingTagId.value = "";
+    if (session === tabSession) setTagDeleting(tag.tag_id, false);
   }
 }
 
@@ -488,6 +513,7 @@ async function loadComparison() {
     .map(key => optionMap.get(key))
     .filter((item): item is NonNullable<typeof item> => Boolean(item));
   if (!targets.length) {
+    comparing.value = false;
     loadedResults.value = [];
     compareError.value = "";
     disposeChart();
@@ -538,6 +564,9 @@ watch(isCrypto, value => {
 watch(
   () => props.env,
   () => {
+    tabSession += 1;
+    closeConfirmModal();
+    deletingTagIds.value = new Set();
     hasInitializedSelection.value = false;
   }
 );
@@ -564,6 +593,8 @@ watch([view, displayZone], () => void renderChart());
 
 onBeforeUnmount(() => {
   compareSeq += 1;
+  tabSession += 1;
+  closeConfirmModal();
   tagSubmitScope.invalidate();
   disposeChart();
 });
