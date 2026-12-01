@@ -1622,7 +1622,8 @@ func orderSQL(sorts []*pb.SortSpec, order pb.SortOrder, columns map[string]pb.Fi
 }
 
 // PlanOldestRows 实现 viewindex.OldestRowsDeleter：先从计数表找出行数超过 keep 的序列（计数表很小，不扫行），
-// 再逐个序列查删除分界——从最旧往新数第 k+1 行的 data_time，比它更旧的 k 行就是本批要删的最旧数据。只读，不需要写锁。
+// 再用一条查询扫一遍行表，取出每个序列从最旧往新数第 k+1 行的 data_time 作为删除分界，比它更旧的 k 行就是本批要删的最旧数据。
+// 不能逐个序列各查一次：每条查询都要扫整张行表，线上 500 多个序列时一轮要十几秒。只读，不需要写锁。
 func (m *IndexManager) PlanOldestRows(ctx context.Context, id string, keep uint64, maxSeries, maxRows int) ([]viewindex.OldestRowsCut, error) {
 	var err error
 	if ctx, err = duckDBContext(ctx); err != nil {
@@ -1664,28 +1665,57 @@ func (m *IndexManager) PlanOldestRows(ctx context.Context, id string, keep uint6
 		return nil, err
 	}
 	rows.Close()
-	planned := cuts[:0]
+	if len(cuts) == 0 {
+		return nil, nil
+	}
+	// min(data_time, n) 按序列取最旧的 n 个时间（升序列表），第 k+1 个就是分界；n 取本批最大的 k+1。
+	var longest uint64
+	values := make([]string, 0, len(cuts))
+	args := make([]any, 0, len(cuts)*4)
 	for _, cut := range cuts {
-		err := db.QueryRowContext(ctx, `
-			SELECT data_time FROM view_rows
-			WHERE subject_id = ? AND freq = ? AND series_tag = ?
-			ORDER BY data_time
-			LIMIT 1 OFFSET ?`, cut.SubjectID, cut.Freq, cut.SeriesTag, cut.Rows).Scan(&cut.Before)
-		if errors.Is(err, sql.ErrNoRows) {
-			// 计数比实际行数多（不应发生）：没有足够的行可留，这个序列本批不删。
-			continue
-		}
-		if err != nil {
+		longest = max(longest, cut.Rows)
+		values = append(values, "(?, ?, ?, ?)")
+		args = append(args, cut.SubjectID, cut.Freq, cut.SeriesTag, cut.Rows)
+	}
+	cutRows, err := db.QueryContext(ctx, fmt.Sprintf(`
+		WITH cuts(subject_id, freq, series_tag, k) AS (VALUES %s)
+		SELECT c.subject_id, c.freq, c.series_tag, list_extract(min(v.data_time, %d), c.k::BIGINT + 1)
+		FROM view_rows v JOIN cuts c ON v.subject_id = c.subject_id AND v.freq = c.freq AND v.series_tag = c.series_tag
+		GROUP BY c.subject_id, c.freq, c.series_tag, c.k`, strings.Join(values, ", "), longest+1), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer cutRows.Close()
+	before := make(map[[3]string]time.Time, len(cuts))
+	for cutRows.Next() {
+		var key [3]string
+		var at sql.NullTime
+		if err := cutRows.Scan(&key[0], &key[1], &key[2], &at); err != nil {
 			return nil, err
 		}
+		// 计数比实际行数多（不应发生）时取不到第 k+1 行，这个序列本批不删。
+		if at.Valid {
+			before[key] = at.Time
+		}
+	}
+	if err := cutRows.Err(); err != nil {
+		return nil, err
+	}
+	planned := cuts[:0]
+	for _, cut := range cuts {
+		at, ok := before[[3]string{cut.SubjectID, cut.Freq, cut.SeriesTag}]
+		if !ok {
+			continue
+		}
+		cut.Before = at
 		planned = append(planned, cut)
 	}
 	return planned, nil
 }
 
-// DeleteOldestRows 实现 viewindex.OldestRowsDeleter：在一个事务里删除各序列分界之前的最旧行，
+// DeleteOldestRows 实现 viewindex.OldestRowsDeleter：在一个事务里用一条语句删除各序列分界之前的最旧行，
 // 按实际删除行数减少 view_series_counts，并更新 view_meta.updated_at（查询按它判断分页读取期间数据有没有变）。
-// 调用方必须持有这个索引的写锁。
+// 调用方必须持有这个索引的写锁；逐个序列各删一次会让每条语句都扫整张行表，持锁时间随序列数成倍增长。
 func (m *IndexManager) DeleteOldestRows(ctx context.Context, id string, cuts []viewindex.OldestRowsCut) (uint64, error) {
 	var err error
 	if ctx, err = duckDBContext(ctx); err != nil {
@@ -1703,32 +1733,53 @@ func (m *IndexManager) DeleteOldestRows(ctx context.Context, id string, cuts []v
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	var total uint64
+	values := make([]string, 0, len(cuts))
+	args := make([]any, 0, len(cuts)*4)
 	for _, cut := range cuts {
-		result, err := tx.ExecContext(ctx, `
-			DELETE FROM view_rows
-			WHERE subject_id = ? AND freq = ? AND series_tag = ? AND data_time < ?`,
-			cut.SubjectID, cut.Freq, cut.SeriesTag, cut.Before)
-		if err != nil {
-			return 0, fmt.Errorf("删除 View 序列最旧数据失败 %s/%s/%s：%w", cut.SubjectID, cut.Freq, cut.SeriesTag, err)
-		}
-		deleted, err := result.RowsAffected()
-		if err != nil {
-			return 0, err
-		}
-		if deleted == 0 {
-			continue
-		}
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE view_series_counts SET row_count = row_count - ?
-			WHERE subject_id = ? AND freq = ? AND series_tag = ?`,
-			deleted, cut.SubjectID, cut.Freq, cut.SeriesTag); err != nil {
-			return 0, err
-		}
-		total += uint64(deleted)
+		// 分界按 UTC 文本转成 TIMESTAMP_NS 比较，和写入 data_time 的方式一致，不经过会话时区。
+		values = append(values, "(?, ?, ?, CAST(? AS TIMESTAMP_NS))")
+		args = append(args, cut.SubjectID, cut.Freq, cut.SeriesTag, cut.Before.UTC().Format("2006-01-02T15:04:05.000000000Z"))
 	}
-	if total == 0 {
+	// 计划之后、拿到写锁之前可能有写入插进来，按 RETURNING 的实际删除行数逐序列减计数。
+	deletedRows, err := tx.QueryContext(ctx, fmt.Sprintf(`
+		DELETE FROM view_rows USING (VALUES %s) AS cuts(subject_id, freq, series_tag, before)
+		WHERE view_rows.subject_id = cuts.subject_id AND view_rows.freq = cuts.freq
+			AND view_rows.series_tag = cuts.series_tag AND view_rows.data_time < cuts.before
+		RETURNING view_rows.subject_id, view_rows.freq, view_rows.series_tag`, strings.Join(values, ", ")), args...)
+	if err != nil {
+		return 0, fmt.Errorf("删除 View 序列最旧数据失败：%w", err)
+	}
+	deleted := make(map[[3]string]uint64, len(cuts))
+	for deletedRows.Next() {
+		var key [3]string
+		if err := deletedRows.Scan(&key[0], &key[1], &key[2]); err != nil {
+			deletedRows.Close()
+			return 0, err
+		}
+		deleted[key]++
+	}
+	if err := deletedRows.Err(); err != nil {
+		deletedRows.Close()
+		return 0, err
+	}
+	deletedRows.Close()
+	if len(deleted) == 0 {
 		return 0, nil
+	}
+	var total uint64
+	values = values[:0]
+	args = args[:0]
+	for key, n := range deleted {
+		values = append(values, "(?, ?, ?, ?)")
+		args = append(args, key[0], key[1], key[2], n)
+		total += n
+	}
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf(`
+		UPDATE view_series_counts SET row_count = view_series_counts.row_count - deleted.n
+		FROM (VALUES %s) AS deleted(subject_id, freq, series_tag, n)
+		WHERE view_series_counts.subject_id = deleted.subject_id AND view_series_counts.freq = deleted.freq
+			AND view_series_counts.series_tag = deleted.series_tag`, strings.Join(values, ", ")), args...); err != nil {
+		return 0, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE view_meta SET updated_at = ? WHERE singleton = 1`, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
 		return 0, err
