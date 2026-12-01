@@ -36,11 +36,10 @@ type Catalog struct {
 	Components []Component `yaml:"components" json:"components"`
 }
 
-// Identity 是不对应任何部署的调用身份。External 为真时它是外部身份：只能经 Access 进入，
+// Identity 是不对应任何部署的外部调用身份：只能经入口主机网关的外部入口（11004）进入，
 // 能调的方法是 callers 里写了它的那些。
 type Identity struct {
-	ID       string `yaml:"id" json:"id"`
-	External bool   `yaml:"external" json:"external"`
+	ID string `yaml:"id" json:"id"`
 }
 
 type Component struct {
@@ -361,27 +360,17 @@ func (c Catalog) ConsoleService(name, method string) (Service, bool) {
 }
 
 // ConsoleSpacePolicy 返回控制台请求 (consoleName, method) 的空间策略：
-// 优先取方法级声明，其次取服务级声明，省略默认为 space_required。
+// 仅匹配对 console 放行的服务与方法，优先取方法级声明，其次取服务级声明，未放行或省略默认为 space_required。
 func (c Catalog) ConsoleSpacePolicy(consoleName, method string) string {
-	if consoleName == "" {
+	service, ok := c.ConsoleService(consoleName, method)
+	if !ok {
 		return SpacePolicyRequired
 	}
-	servicePolicy := ""
-	for _, component := range c.Components {
-		for _, service := range component.Services {
-			if service.ConsoleName != consoleName {
-				continue
-			}
-			if service.SpacePolicy != "" {
-				servicePolicy = service.SpacePolicy
-			}
-			if m, ok := service.Method(method); ok && m.SpacePolicy != "" {
-				return m.SpacePolicy
-			}
-		}
+	if m, ok := service.Method(method); ok && m.SpacePolicy != "" {
+		return m.SpacePolicy
 	}
-	if servicePolicy != "" {
-		return servicePolicy
+	if service.SpacePolicy != "" {
+		return service.SpacePolicy
 	}
 	return SpacePolicyRequired
 }

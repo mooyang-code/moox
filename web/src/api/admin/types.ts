@@ -66,8 +66,8 @@ export interface CatalogComponent {
 }
 export interface ComponentCatalog {
   version: number;
-  /** 不对应部署的调用身份；external 为真的从入口主机网关的外部入口（11004）进入。 */
-  identities?: { id: string; external?: boolean }[];
+  /** 不对应部署的外部调用身份（从入口主机网关的外部入口 11004 进入）。 */
+  identities?: { id: string }[];
   components?: CatalogComponent[];
 }
 export interface CatalogResponse {
