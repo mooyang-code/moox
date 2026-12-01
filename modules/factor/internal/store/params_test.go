@@ -113,16 +113,18 @@ func TestSubmitMemberParamsDoesNotTouchMtime(t *testing.T) {
 	ctx := context.Background()
 	require.NoError(t, s.CreateTask(ctx, testTask("task_prices", domain.TaskStatusEnabled)))
 	key := addVarMember(t, s, "task_prices", "ema")
-	require.NoError(t, s.db.Exec("UPDATE t_factor_task_members SET c_mtime = '2000-01-01 00:00:00'").Error)
+	const oldMillis int64 = 946684800000
+	require.NoError(t, s.db.Exec("UPDATE t_factor_task_members SET c_mtime = ?", oldMillis).Error)
 
 	require.Equal(t, SubmitAccepted, submit(t, s, 1000, "req-1", key, snapshot(30, nil)).Result)
-	var mtime string
+	var mtime int64
 	require.NoError(t, s.db.Raw("SELECT c_mtime FROM t_factor_task_members WHERE c_member_key = ?", key).Scan(&mtime).Error)
-	require.Contains(t, mtime, "2000-01-01")
+	require.Equal(t, oldMillis, mtime)
 
 	require.NoError(t, s.SetMemberStatus(ctx, "task_prices", key, domain.MemberStatusDisabled, domain.MemberStatusEnabled))
 	require.NoError(t, s.db.Raw("SELECT c_mtime FROM t_factor_task_members WHERE c_member_key = ?", key).Scan(&mtime).Error)
-	require.NotContains(t, mtime, "2000-01-01")
+	require.Greater(t, mtime, int64(1_000_000_000_000))
+	require.NotEqual(t, oldMillis, mtime)
 }
 
 // 删成员时它的提交状态跟着删掉（外键级联）：同名成员重新加入后目标期从头开始。

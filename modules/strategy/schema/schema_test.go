@@ -102,9 +102,9 @@ func TestStrategySchemaIndexesAndConstraints(t *testing.T) {
 			t.Errorf("schema 缺少 %q", part)
 		}
 	}
-	for _, obsolete := range []string{"c_enabled", "unique (c_factor_task_id)", "c_rule_states_json", "c_warm_state", "data_revision", "input_bindings_json", "snapshot_json", "c_topic", "c_payload"} {
+	for _, obsolete := range []string{"c_enabled", "unique (c_factor_task_id)", "c_rule_states_json", "c_warm_state", "data_revision", "input_bindings_json", "snapshot_json", "c_topic", "c_payload", "datetime", "current_timestamp"} {
 		if strings.Contains(strings.ToLower(sql), obsolete) {
-			t.Errorf("schema 仍包含过时列 %q", obsolete)
+			t.Errorf("schema 仍包含过时列或时间类型 %q", obsolete)
 		}
 	}
 }
@@ -120,7 +120,7 @@ func TestResultItemsCascadeOnResultDelete(t *testing.T) {
 		`INSERT INTO t_strategy_instances (c_instance_id, c_strategy_id, c_space_id) VALUES ('i', 's', 'sp')`,
 		`INSERT INTO t_strategy_sessions (c_session_id, c_instance_id, c_dsl_hash, c_resolved_json, c_started_at) VALUES ('se', 'i', 'h', '{}', 1)`,
 		`INSERT INTO t_strategy_results (c_result_id, c_instance_id, c_session_id, c_bar_end_time, c_valid_until, c_status, c_input_json, c_targets_json, c_summary_json) VALUES ('r', 'i', 'se', 1, 2, 'ok', '{}', '[]', '{}')`,
-		`INSERT INTO t_strategy_result_items (c_result_id, c_rule_id, c_instrument_id, c_stage, c_ctime) VALUES ('r', 'rule', 'BTC-USDT', 'weighted', '2026-10-01 00:00:00')`,
+		`INSERT INTO t_strategy_result_items (c_result_id, c_rule_id, c_instrument_id, c_stage, c_ctime) VALUES ('r', 'rule', 'BTC-USDT', 'weighted', 1790812800000)`,
 		`DELETE FROM t_strategy_results WHERE c_result_id = 'r'`,
 	}
 	for _, statement := range statements {
