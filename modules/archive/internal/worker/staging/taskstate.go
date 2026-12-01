@@ -35,7 +35,7 @@ func (s *Store) Rescan(ctx context.Context, spaceID, datasetID string) (from, un
 	if err != nil || !f.Valid || !u.Valid {
 		return time.Time{}, time.Time{}, false, err
 	}
-	return fromNanos(f.Int64), fromNanos(u.Int64), true, nil
+	return fromMillis(f.Int64), fromMillis(u.Int64), true, nil
 }
 
 // SetRebase 在一个事务里重建基线：位点取日志头部，整段重读进度设为 [from, until)。先落位点再读数据：
@@ -44,7 +44,7 @@ func (s *Store) SetRebase(ctx context.Context, spaceID, datasetID, storeID strin
 	_, err := s.db.ExecContext(ctx, `INSERT INTO task_state (space_id, dataset_id, change_store_id, change_sequence, rescan_from, rescan_until) VALUES (?, ?, ?, ?, ?, ?)
 ON CONFLICT (space_id, dataset_id) DO UPDATE SET change_store_id = excluded.change_store_id, change_sequence = excluded.change_sequence,
 rescan_from = excluded.rescan_from, rescan_until = excluded.rescan_until`,
-		spaceID, datasetID, storeID, sequence, nanos(from), nanos(until))
+		spaceID, datasetID, storeID, sequence, millis(from), millis(until))
 	return err
 }
 
@@ -55,7 +55,7 @@ func (s *Store) AdvanceRescan(ctx context.Context, spaceID, datasetID string, to
 		return err
 	}
 	_, err := s.db.ExecContext(ctx, `UPDATE task_state SET rescan_from = ? WHERE space_id = ? AND dataset_id = ? AND rescan_from IS NOT NULL`,
-		nanos(to), spaceID, datasetID)
+		millis(to), spaceID, datasetID)
 	return err
 }
 

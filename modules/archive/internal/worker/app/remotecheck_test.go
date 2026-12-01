@@ -10,9 +10,9 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/archive/internal/objectstore"
-	"github.com/mooyang-code/moox/modules/archive/internal/objectstore/fakes3"
 	"github.com/mooyang-code/moox/modules/archive/internal/worker/staging"
 	archivepb "github.com/mooyang-code/moox/modules/archive/proto/archivegen"
+	"github.com/mooyang-code/moox/modules/archive/test/fakes3"
 )
 
 const checkBucket = "moox-archive-1250000000"
@@ -55,8 +55,8 @@ func TestHeartbeatCarriesTheObjectStoreSummaryAndRunsReportUploads(t *testing.T)
 	for i := 0; i < 5; i++ {
 		h.src.rows = append(h.src.rows, staging.Row{SubjectID: "BTC", DataTime: day.Add(time.Duration(i) * time.Minute), Values: []any{float64(i)}})
 	}
-	h.mgr.assignments = []*archivepb.RunAssignment{assignment("r1", func(a *archivepb.RunAssignment) { a.BackfillFrom = "2026-10-16T22:00:00Z" })}
-	h.app.pullOnce(ctx)
+	h.mgr.assignments = []*archivepb.RunAssignment{assignment("r1", func(a *archivepb.RunAssignment) { a.Task.BackfillFrom = "2026-10-16T22:00:00Z" })}
+	h.app.PullOnce(ctx)
 	req := h.waitComplete()
 	if req.GetStatus() != "succeeded" || req.GetPartitionsExported() != 1 || req.GetPartitionsUploaded() != 1 {
 		t.Fatalf("complete = %v", req)

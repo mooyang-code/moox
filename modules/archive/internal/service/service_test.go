@@ -313,7 +313,7 @@ func TestUpdateArchiveTaskOnlyChangesTheStatus(t *testing.T) {
 	}
 	resumed, _ := h.mgr.UpdateArchiveTask(ctx, &archivepb.UpdateArchiveTaskReq{SpaceId: "crypto", DatasetId: "ds_1m", Status: "enabled"})
 	requireOK(t, resumed.GetRetInfo())
-	if follow, _ := h.worker.ListFollowTasks(ctx, &archivepb.ListFollowTasksReq{}); len(follow.GetTasks()) != 1 || follow.GetTasks()[0].GetDatasetId() != "ds_1m" {
+	if follow, _ := h.worker.ListFollowTasks(ctx, &archivepb.ListFollowTasksReq{}); len(follow.GetTasks()) != 1 || follow.GetTasks()[0].GetTask().GetDatasetId() != "ds_1m" {
 		t.Fatalf("重新启用后恢复出现在跟随清单: %v", follow.GetTasks())
 	}
 	missing, _ := h.mgr.UpdateArchiveTask(ctx, &archivepb.UpdateArchiveTaskReq{SpaceId: "crypto", DatasetId: "nope"})
@@ -423,10 +423,11 @@ func TestWorkerLeaseAndPullFlow(t *testing.T) {
 		t.Fatalf("runs = %v", runs)
 	}
 	run := runs[0]
-	if run.GetLeaseToken() == "" || run.GetKind() != "manual" || run.GetFrequency() != "1m" || run.GetPartitionUnit() != "day" ||
-		run.GetAllowedLatenessSeconds() != 900 || run.GetStagingRetentionSeconds() != 72*3600 || run.GetSpaceTz() != "UTC" || run.GetLocalClose() != "" ||
-		run.GetBackfillFrom() != "2026-10-15T00:00:00Z" || run.GetStartedAt() != rfcMillis("2026-10-17T01:00:00Z") || run.GetLeaseTtlSeconds() != 600 ||
-		run.GetPurpose() != "data" || run.GetDirName() != "ds-1m" {
+	spec := run.GetTask()
+	if run.GetLeaseToken() == "" || run.GetKind() != "manual" || spec.GetFrequency() != "1m" || spec.GetPartitionUnit() != "day" ||
+		spec.GetAllowedLatenessSeconds() != 900 || spec.GetStagingRetentionSeconds() != 72*3600 || spec.GetSpaceTz() != "UTC" || spec.GetLocalClose() != "" ||
+		spec.GetBackfillFrom() != "2026-10-15T00:00:00Z" || run.GetStartedAt() != rfcMillis("2026-10-17T01:00:00Z") || run.GetLeaseTtlSeconds() != 600 ||
+		spec.GetPurpose() != "data" || spec.GetDirName() != "ds-1m" {
 		t.Fatalf("assignment = %v", run)
 	}
 	if more := h.pull(2); len(more) != 0 {
@@ -547,7 +548,7 @@ func TestCompleteArchiveRunRegistersPartitionsAndRejectsBadReports(t *testing.T)
 	if len(runs) != 1 {
 		t.Fatalf("换了 worker_id 之后任务也应能领取: %v", runs)
 	}
-	if regs := runs[0].GetRegisteredPartitions(); len(regs) != 1 || regs[0].GetFileSha256() != "abc" {
+	if regs := runs[0].GetTask().GetRegisteredPartitions(); len(regs) != 1 || regs[0].GetFileSha256() != "abc" {
 		t.Fatalf("下发的登记 = %v", regs)
 	}
 	done, _ := h.worker.CompleteArchiveRun(ctx, &archivepb.CompleteArchiveRunReq{RunId: runs[0].GetRunId(), LeaseToken: runs[0].GetLeaseToken(), Status: "succeeded",
@@ -571,7 +572,7 @@ func TestDeleteArchiveTaskNotifiesTheWorkerAndKeepsPartitionedTasks(t *testing.T
 		PartitionKey: "2026-10-16", Status: "exported", RangeStart: "2026-10-16T00:00:00Z", RangeEnd: "2026-10-17T00:00:00Z", FilePath: "f", FileSha256: "abc",
 	}}}
 	requireOK(t, func() *commonpb.RetInfo { r, _ := h.worker.CompleteArchiveRun(ctx, done); return r.GetRetInfo() }())
-	partitioned := run.GetDatasetId()
+	partitioned := run.GetTask().GetDatasetId()
 	other := "ds_1h"
 	if partitioned == "ds_1h" {
 		other = "ds_1m"
@@ -684,9 +685,9 @@ func TestListFollowTasksAndReportFollowResult(t *testing.T) {
 	if len(listRsp.GetTasks()) != 2 {
 		t.Fatalf("follow tasks = %v", listRsp.GetTasks())
 	}
-	byID := map[string]*archivepb.FollowTask{}
+	byID := map[string]*archivepb.TaskSpec{}
 	for _, ft := range listRsp.GetTasks() {
-		byID[ft.GetDatasetId()] = ft
+		byID[ft.GetTask().GetDatasetId()] = ft.GetTask()
 	}
 	if ft := byID["ds_1m"]; ft.GetPartitionUnit() != "day" || ft.GetRetention() != "168h" || ft.GetSpaceTz() != "UTC" || ft.GetAllowedLatenessSeconds() != 900 || ft.GetTaskId() == "" {
 		t.Fatalf("ds_1m follow task = %v", ft)
@@ -725,14 +726,14 @@ func TestListFollowTasksAndReportFollowResult(t *testing.T) {
 		SyncedTasks: []*archivepb.TaskRef{{SpaceId: "crypto", DatasetId: "ds_1m", TaskId: byID["ds_1m"].GetTaskId()}},
 	})
 	for _, ft := range syncedRsp.GetTasks() {
-		if ft.GetDatasetId() == "ds_1m" && len(ft.GetRegisteredPartitions()) != 0 {
-			t.Fatalf("已同步任务不应重传分区: %v", ft.GetRegisteredPartitions())
+		if ft.GetTask().GetDatasetId() == "ds_1m" && len(ft.GetTask().GetRegisteredPartitions()) != 0 {
+			t.Fatalf("已同步任务不应重传分区: %v", ft.GetTask().GetRegisteredPartitions())
 		}
 	}
 	unsyncedRsp, _ := h.worker.ListFollowTasks(ctx, &archivepb.ListFollowTasksReq{})
 	for _, ft := range unsyncedRsp.GetTasks() {
-		if ft.GetDatasetId() == "ds_1m" && len(ft.GetRegisteredPartitions()) != 1 {
-			t.Fatalf("未同步任务应补发全部已登记分区: %v", ft.GetRegisteredPartitions())
+		if ft.GetTask().GetDatasetId() == "ds_1m" && len(ft.GetTask().GetRegisteredPartitions()) != 1 {
+			t.Fatalf("未同步任务应补发全部已登记分区: %v", ft.GetTask().GetRegisteredPartitions())
 		}
 	}
 
@@ -760,7 +761,7 @@ func TestListFollowTasksAndReportFollowResult(t *testing.T) {
 	}
 }
 
-func TestMaintainRefreshesDatasetInfoOncePerHour(t *testing.T) {
+func TestMaintainReconcilesDatasetsEveryFiveMinutes(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	requireOK(t, h.create("ds_1m", nil).GetRetInfo())
@@ -769,18 +770,19 @@ func TestMaintainRefreshesDatasetInfoOncePerHour(t *testing.T) {
 	ds.Retention = "336h"
 	h.datasets.datasets["crypto/ds_1m"] = ds
 	h.datasets.mu.Unlock()
-	callsBefore := h.datasets.calls
+	listBefore := h.datasets.listCalls
 	if err := h.svc.Maintain(ctx); err != nil {
 		t.Fatal(err)
 	}
 	list, _ := h.mgr.ListArchiveTasks(ctx, &archivepb.ListArchiveTasksReq{SpaceId: "crypto"})
-	if list.GetTasks()[0].GetRetention() != "336h" || h.datasets.calls != callsBefore+1 {
-		t.Fatalf("task = %v calls=%d", list.GetTasks()[0], h.datasets.calls)
+	if list.GetTasks()[0].GetRetention() != "336h" || h.datasets.listCalls != listBefore+1 {
+		t.Fatalf("task = %v listCalls=%d", list.GetTasks()[0], h.datasets.listCalls)
 	}
-	if err := h.svc.Maintain(ctx); err != nil || h.datasets.calls != callsBefore+1 {
-		t.Fatalf("一小时内不重复刷新: calls=%d err=%v", h.datasets.calls, err)
+	h.now = h.now.Add(4 * time.Minute)
+	if err := h.svc.Maintain(ctx); err != nil || h.datasets.listCalls != listBefore+1 {
+		t.Fatalf("5 分钟内不重复对账: listCalls=%d err=%v", h.datasets.listCalls, err)
 	}
-	h.now = h.now.Add(61 * time.Minute)
+	h.now = h.now.Add(time.Minute)
 	h.datasets.datasetErr = fmt.Errorf("storage unavailable")
 	if err := h.svc.Maintain(ctx); err == nil {
 		t.Fatal("存储临时错误要返回错误，下一轮重试")
@@ -791,7 +793,7 @@ func TestMaintainRefreshesDatasetInfoOncePerHour(t *testing.T) {
 	}
 }
 
-// 源数据集不存在的完整生命周期：网络错误不动任务；Storage 明确返回不存在时记“源数据集不存在”、不再出现在跟随清单、不停用任务、不退回每分钟重试；
+// 源数据集不存在的完整生命周期：网络错误不动任务；对账发现数据集已不在 Storage 清单时记“源数据集不存在”、不再出现在跟随清单、不停用任务、不退回每分钟重试；
 // 同名数据集重现后自动恢复跟随，人工停用的任务保持停用。
 func TestMaintainMarksSourceDatasetMissingAndRecoversWhenDatasetReappears(t *testing.T) {
 	h := newHarness(t)
@@ -806,16 +808,16 @@ func TestMaintainMarksSourceDatasetMissingAndRecoversWhenDatasetReappears(t *tes
 	h.heartbeat("w1")
 	h.finishQueued()
 
-	// 先完成一轮正常刷新，ds_1m 在跟随清单里。
+	// 先完成一轮正常对账，ds_1m 在跟随清单里。
 	if err := h.svc.Maintain(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if follow, _ := h.worker.ListFollowTasks(ctx, &archivepb.ListFollowTasksReq{}); len(follow.GetTasks()) != 1 || follow.GetTasks()[0].GetDatasetId() != "ds_1m" {
+	if follow, _ := h.worker.ListFollowTasks(ctx, &archivepb.ListFollowTasksReq{}); len(follow.GetTasks()) != 1 || follow.GetTasks()[0].GetTask().GetDatasetId() != "ds_1m" {
 		t.Fatalf("应有 ds_1m 在跟随清单里: %+v", follow.GetTasks())
 	}
 
 	// 1. Storage 临时错误：不标记“源数据集不存在”，继续沿用内存缓存。
-	h.now = h.now.Add(61 * time.Minute)
+	h.now = h.now.Add(reconcileDatasetsEvery)
 	h.datasets.datasetErr = fmt.Errorf("dial tcp: connection refused")
 	if err := h.svc.Maintain(ctx); err == nil {
 		t.Fatal("网络错误应返回失败并等待重试")
@@ -825,25 +827,25 @@ func TestMaintainMarksSourceDatasetMissingAndRecoversWhenDatasetReappears(t *tes
 	}
 	h.datasets.datasetErr = nil
 
-	// 2. Storage 明确返回“不存在”：标记任务、从跟随清单剔除，且不停用任务、不算刷新失败。
+	// 2. 数据集已在 Storage 被删（ListDatasets 清单里不再出现）：标记任务 SourceMissing=true、从跟随清单剔除，且不停用任务、不算对账失败。
 	orig1m := h.datasets.datasets["crypto/ds_1m"]
 	orig1h := h.datasets.datasets["crypto/ds_1h"]
 	delete(h.datasets.datasets, "crypto/ds_1m")
 	delete(h.datasets.datasets, "crypto/ds_1h")
-	callsBefore := h.datasets.calls
+	listBefore := h.datasets.listCalls
 	if err := h.svc.Maintain(ctx); err != nil {
-		t.Fatalf("明确数据集不存在不应触发刷新报错与每分钟重试: %v", err)
+		t.Fatalf("明确数据集不存在不应触发对账报错与每分钟重试: %v", err)
 	}
-	if h.datasets.calls != callsBefore+2 {
-		t.Fatalf("calls = %d, want %d", h.datasets.calls, callsBefore+2)
+	if h.datasets.listCalls != listBefore+1 {
+		t.Fatalf("listCalls = %d, want %d", h.datasets.listCalls, listBefore+1)
 	}
-	// 1 分钟后再 Maintain：不会每分钟重刷 Storage。
+	// 1 分钟后再 Maintain：5 分钟内不会每分钟重刷 Storage。
 	h.now = h.now.Add(time.Minute)
 	if err := h.svc.Maintain(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if h.datasets.calls != callsBefore+2 {
-		t.Fatalf("一小时内不应重复刷新 Storage: calls=%d", h.datasets.calls)
+	if h.datasets.listCalls != listBefore+1 {
+		t.Fatalf("5 分钟内不应重复刷新 Storage: listCalls=%d", h.datasets.listCalls)
 	}
 	// 源数据集不存在时不出现在跟随清单。
 	if follow, _ := h.worker.ListFollowTasks(ctx, &archivepb.ListFollowTasksReq{}); len(follow.GetTasks()) != 0 {
@@ -876,11 +878,11 @@ func TestMaintainMarksSourceDatasetMissingAndRecoversWhenDatasetReappears(t *tes
 		t.Fatalf("overview alerts = %v", overview.GetAlerts())
 	}
 
-	// 3. 数据集重新出现：1 小时后刷新自动清掉标记、恢复进入跟随清单并刷新保留期，原本人工停用的任务仍保持停用。
+	// 3. 数据集重新出现：5 分钟后对账自动清掉标记、恢复进入跟随清单并刷新保留期，原本人工停用的任务仍保持停用。
 	orig1m.Retention = "336h"
 	h.datasets.datasets["crypto/ds_1m"] = orig1m
 	h.datasets.datasets["crypto/ds_1h"] = orig1h
-	h.now = h.now.Add(61 * time.Minute)
+	h.now = h.now.Add(reconcileDatasetsEvery)
 	if err := h.svc.Maintain(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -893,7 +895,7 @@ func TestMaintainMarksSourceDatasetMissingAndRecoversWhenDatasetReappears(t *tes
 		t.Fatalf("ds_1h 重现后应清掉标记但保持人工停用: %+v", task1h)
 	}
 	follow, _ := h.worker.ListFollowTasks(ctx, &archivepb.ListFollowTasksReq{})
-	if len(follow.GetTasks()) != 1 || follow.GetTasks()[0].GetDatasetId() != "ds_1m" || follow.GetTasks()[0].GetRetention() != "336h" {
+	if len(follow.GetTasks()) != 1 || follow.GetTasks()[0].GetTask().GetDatasetId() != "ds_1m" || follow.GetTasks()[0].GetTask().GetRetention() != "336h" {
 		t.Fatalf("ds_1m 应恢复进入跟随清单并刷新保留期，人工停用的 ds_1h 不进入: %+v", follow.GetTasks())
 	}
 }
@@ -935,7 +937,7 @@ func TestMaintainAutoEnsuresEligibleDatasetsAndRespectsPausedTasks(t *testing.T)
 	}
 	requireOK(t, del.GetRetInfo())
 
-	h.now = h.now.Add(time.Minute)
+	h.now = h.now.Add(reconcileDatasetsEvery)
 	if err := h.svc.Maintain(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -982,7 +984,7 @@ func TestMaintainAutoEnsureReportsAttentionOnConflictAndStorageFailure(t *testin
 	bad.Freq = "5m"
 	h.datasets.datasets["crypto/ds_bad"] = bad
 
-	h.now = h.now.Add(time.Minute)
+	h.now = h.now.Add(reconcileDatasetsEvery)
 	if err := h.svc.Maintain(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -993,20 +995,23 @@ func TestMaintainAutoEnsureReportsAttentionOnConflictAndStorageFailure(t *testin
 		t.Fatalf("全部补齐后关注项应清空: %v", issues)
 	}
 
-	// 3. Storage ListDatasets 单次或短时失败不立刻报关注项，连续失败达到阈值（3 次）后上报，恢复后清空并重置计数。
+	// 3. Storage ListDatasets 单次或短时失败不立刻报关注项（因失败未推进 lastReconcile，下分钟重试），连续失败达到阈值（3 次）后上报，恢复后清空并重置计数。
 	h.datasets.listErr = fmt.Errorf("storage dial timeout")
+	h.now = h.now.Add(reconcileDatasetsEvery)
 	for round := 1; round < listDatasetsFailAlertThreshold; round++ {
-		h.now = h.now.Add(time.Minute)
-		if err := h.svc.Maintain(ctx); err != nil {
-			t.Fatal(err)
+		if round > 1 {
+			h.now = h.now.Add(time.Minute)
+		}
+		if err := h.svc.Maintain(ctx); err == nil {
+			t.Fatalf("第 %d 次清单失败应返回错误以便下分钟重试", round)
 		}
 		if issues := h.svc.EnsureIssues(); len(issues) != 0 {
 			t.Fatalf("清单读取第 %d 次瞬时失败不应立刻报关注项: %v", round, issues)
 		}
 	}
 	h.now = h.now.Add(time.Minute)
-	if err := h.svc.Maintain(ctx); err != nil {
-		t.Fatal(err)
+	if err := h.svc.Maintain(ctx); err == nil {
+		t.Fatal("清单连续失败应返回错误")
 	}
 	if issues := h.svc.EnsureIssues(); len(issues) != 1 || !strings.Contains(issues[0], "读取 Storage 数据集清单失败") {
 		t.Fatalf("清单连续失败达阈值后应记录关注项: %v", issues)
@@ -1019,11 +1024,11 @@ func TestMaintainAutoEnsureReportsAttentionOnConflictAndStorageFailure(t *testin
 	if issues := h.svc.EnsureIssues(); len(issues) != 0 {
 		t.Fatalf("Storage 恢复后关注项应清空: %v", issues)
 	}
-	// 恢复后再发生单次失败仍不立刻告警。
+	// 恢复后 5 分钟再次发生单次失败仍不立刻告警。
 	h.datasets.listErr = fmt.Errorf("transient error")
-	h.now = h.now.Add(time.Minute)
-	if err := h.svc.Maintain(ctx); err != nil {
-		t.Fatal(err)
+	h.now = h.now.Add(reconcileDatasetsEvery)
+	if err := h.svc.Maintain(ctx); err == nil {
+		t.Fatal("单次失败应返回错误以便重试")
 	}
 	if issues := h.svc.EnsureIssues(); len(issues) != 0 {
 		t.Fatalf("恢复后再次单次失败不应立刻报关注项: %v", issues)
@@ -1256,7 +1261,7 @@ func TestSuccessfulRunKeepsBackfillAndAssignmentCarriesRegistry(t *testing.T) {
 	requireOK(t, h.create("ds_1m", func(r *archivepb.CreateArchiveTaskReq) { r.BackfillFrom = backfill }).GetRetInfo())
 	h.heartbeat("w1")
 	run := h.pull(1)[0]
-	if run.GetBackfillFrom() != backfill || run.GetLastSuccessAt() != 0 || run.GetTaskId() == "" {
+	if run.GetTask().GetBackfillFrom() != backfill || run.GetTask().GetLastSuccessAt() != 0 || run.GetTask().GetTaskId() == "" {
 		t.Fatalf("首次运行应带回补起点、没有最近成功时间: %v", run)
 	}
 	r, _ := h.worker.CompleteArchiveRun(ctx, &archivepb.CompleteArchiveRunReq{RunId: run.GetRunId(), LeaseToken: run.GetLeaseToken(), Status: "succeeded",
@@ -1271,7 +1276,7 @@ func TestSuccessfulRunKeepsBackfillAndAssignmentCarriesRegistry(t *testing.T) {
 	now, _ := h.mgr.RunArchiveTaskNow(ctx, &archivepb.RunArchiveTaskNowReq{SpaceId: "crypto", DatasetId: "ds_1m"})
 	requireOK(t, now.GetRetInfo())
 	next := h.pull(1)[0]
-	if next.GetBackfillFrom() != backfill || next.GetLastSuccessAt() == 0 || len(next.GetRegisteredPartitions()) != 1 || next.GetRegisteredPartitions()[0].GetStatus() != "final" {
+	if next.GetTask().GetBackfillFrom() != backfill || next.GetTask().GetLastSuccessAt() == 0 || len(next.GetTask().GetRegisteredPartitions()) != 1 || next.GetTask().GetRegisteredPartitions()[0].GetStatus() != "final" {
 		t.Fatalf("下发应带回补起点、最近成功时间与分区登记: %v", next)
 	}
 	list, _ := h.mgr.ListArchiveTasks(ctx, &archivepb.ListArchiveTasksReq{SpaceId: "crypto"})
@@ -1299,21 +1304,21 @@ func TestTaskCarriesDatasetMetadataToTheWorkerAndRefreshesIt(t *testing.T) {
 	h.heartbeat("w1")
 	follow, _ := h.worker.ListFollowTasks(ctx, &archivepb.ListFollowTasksReq{})
 	requireOK(t, follow.GetRetInfo())
-	meta := follow.GetTasks()[0].GetDatasetMetaJson()
+	meta := follow.GetTasks()[0].GetTask().GetDatasetMetaJson()
 	for _, want := range []string{`"name":"现货分钟K线"`, `"description":"币安现货 1 分钟 K 线"`, `"frequency":"1m"`, `"data_source_id":"binance_spot"`, `"subject_tags":["crypto_spot"]`, `"online_retention":"168h"`} {
 		if !strings.Contains(meta, want) {
 			t.Fatalf("dataset_meta_json 缺少 %s: %s", want, meta)
 		}
 	}
-	// 数据集简介改了：缓存刷新后下发新的元数据。
+	// 数据集简介改了：对账刷新后下发新的元数据。
 	changed := h.datasets.datasets["crypto/ds_1m"]
 	changed.Description = "新的简介"
 	h.datasets.datasets["crypto/ds_1m"] = changed
-	if err := h.svc.refreshDatasets(ctx); err != nil {
+	if err := h.svc.reconcileDatasets(ctx, h.now); err != nil {
 		t.Fatal(err)
 	}
 	follow, _ = h.worker.ListFollowTasks(ctx, &archivepb.ListFollowTasksReq{})
-	if got := follow.GetTasks()[0].GetDatasetMetaJson(); !strings.Contains(got, "新的简介") {
+	if got := follow.GetTasks()[0].GetTask().GetDatasetMetaJson(); !strings.Contains(got, "新的简介") {
 		t.Fatalf("dataset_meta_json 应被刷新: %s", got)
 	}
 }
@@ -1359,7 +1364,7 @@ func TestImportRunCarriesAllPartitionsAndDoesNotAdvanceLastSuccess(t *testing.T)
 
 	// 未同步（如暂存库新建/丢失）时 ListFollowTasks 一次性下发全部已登记分区（含超保留期的历史分区），避免重建后旧分区下载 404。
 	followList, _ := h.worker.ListFollowTasks(ctx, &archivepb.ListFollowTasksReq{})
-	if len(followList.GetTasks()) != 1 || len(followList.GetTasks()[0].GetRegisteredPartitions()) != 2 || followList.GetTasks()[0].GetRegisteredPartitions()[0].GetPartitionKey() != "2026-01-05" {
+	if len(followList.GetTasks()) != 1 || len(followList.GetTasks()[0].GetTask().GetRegisteredPartitions()) != 2 || followList.GetTasks()[0].GetTask().GetRegisteredPartitions()[0].GetPartitionKey() != "2026-01-05" {
 		t.Fatalf("未同步跟随清单应下发全部历史登记: %v", followList.GetTasks())
 	}
 
@@ -1370,7 +1375,7 @@ func TestImportRunCarriesAllPartitionsAndDoesNotAdvanceLastSuccess(t *testing.T)
 	// 导入即使在 synced_tasks 匹配时也始终下发全部已登记分区。
 	impRsp, err := h.worker.PullArchiveRun(ctx, &archivepb.PullArchiveRunReq{
 		FreeSlots: 1, MaxStorageRuns: 2,
-		SyncedTasks: []*archivepb.TaskRef{{SpaceId: "crypto", DatasetId: "ds_1m", TaskId: first.GetTaskId()}},
+		SyncedTasks: []*archivepb.TaskRef{{SpaceId: "crypto", DatasetId: "ds_1m", TaskId: first.GetTask().GetTaskId()}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1380,7 +1385,7 @@ func TestImportRunCarriesAllPartitionsAndDoesNotAdvanceLastSuccess(t *testing.T)
 	if len(assigned) != 1 || assigned[0].GetKind() != store.KindImport {
 		t.Fatalf("assignment = %v", assigned)
 	}
-	if regs := assigned[0].GetRegisteredPartitions(); len(regs) != 2 || regs[0].GetPartitionKey() != "2026-01-05" {
+	if regs := assigned[0].GetTask().GetRegisteredPartitions(); len(regs) != 2 || regs[0].GetPartitionKey() != "2026-01-05" {
 		t.Fatalf("导入应下发全部登记: %v", regs)
 	}
 	r, _ = h.worker.CompleteArchiveRun(ctx, &archivepb.CompleteArchiveRunReq{RunId: assigned[0].GetRunId(), LeaseToken: assigned[0].GetLeaseToken(),
@@ -1451,7 +1456,7 @@ func TestPullArchiveRunSendsRegisteredPartitionsOnlyOnDemand(t *testing.T) {
 	requireOK(t, h.create("ds_1m", nil).GetRetInfo())
 	h.heartbeat("w1")
 	first := h.pull(1)[0]
-	taskID := first.GetTaskId()
+	taskID := first.GetTask().GetTaskId()
 	r, _ := h.worker.CompleteArchiveRun(ctx, &archivepb.CompleteArchiveRunReq{
 		RunId: first.GetRunId(), LeaseToken: first.GetLeaseToken(), Status: "succeeded",
 		Partitions: []*archivepb.ArchivePartition{{
@@ -1472,7 +1477,7 @@ func TestPullArchiveRunSendsRegisteredPartitionsOnlyOnDemand(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireOK(t, syncedPull.GetRetInfo())
-	if len(syncedPull.GetRuns()) != 1 || len(syncedPull.GetRuns()[0].GetRegisteredPartitions()) != 0 {
+	if len(syncedPull.GetRuns()) != 1 || len(syncedPull.GetRuns()[0].GetTask().GetRegisteredPartitions()) != 0 {
 		t.Fatalf("已同步任务不应下发 registered_partitions: %v", syncedPull.GetRuns())
 	}
 	done, _ := h.worker.CompleteArchiveRun(ctx, &archivepb.CompleteArchiveRunReq{
@@ -1491,7 +1496,7 @@ func TestPullArchiveRunSendsRegisteredPartitionsOnlyOnDemand(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireOK(t, stalePull.GetRetInfo())
-	if regs := stalePull.GetRuns()[0].GetRegisteredPartitions(); len(regs) != 1 || regs[0].GetPartitionKey() != "2026-10-16" {
+	if regs := stalePull.GetRuns()[0].GetTask().GetRegisteredPartitions(); len(regs) != 1 || regs[0].GetPartitionKey() != "2026-10-16" {
 		t.Fatalf("task_id 不匹配应补发 registered_partitions: %v", regs)
 	}
 	done, _ = h.worker.CompleteArchiveRun(ctx, &archivepb.CompleteArchiveRunReq{
@@ -1511,7 +1516,7 @@ func TestPullArchiveRunSendsRegisteredPartitionsOnlyOnDemand(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireOK(t, impPull.GetRetInfo())
-	if regs := impPull.GetRuns()[0].GetRegisteredPartitions(); len(regs) != 1 {
+	if regs := impPull.GetRuns()[0].GetTask().GetRegisteredPartitions(); len(regs) != 1 {
 		t.Fatalf("导入运行应始终下发全部登记: %v", regs)
 	}
 }
@@ -1525,8 +1530,8 @@ func TestSpaceTimezoneReadsFromStorageAndCaches(t *testing.T) {
 	h.heartbeat("w1")
 
 	runs := h.pull(1)
-	if len(runs) != 1 || runs[0].GetSpaceTz() != "Asia/Tokyo" {
-		t.Fatalf("assignment space_tz = %q, want Asia/Tokyo", runs[0].GetSpaceTz())
+	if len(runs) != 1 || runs[0].GetTask().GetSpaceTz() != "Asia/Tokyo" {
+		t.Fatalf("assignment space_tz = %q, want Asia/Tokyo", runs[0].GetTask().GetSpaceTz())
 	}
 	if h.datasets.spaceCalls != 1 {
 		t.Fatalf("spaceCalls = %d, want 1", h.datasets.spaceCalls)
@@ -1549,7 +1554,7 @@ func TestSpaceTimezoneReadsFromStorageAndCaches(t *testing.T) {
 	runNow, _ := h.mgr.RunArchiveTaskNow(ctx, &archivepb.RunArchiveTaskNowReq{SpaceId: "stockjp", DatasetId: "jp_1m"})
 	requireOK(t, runNow.GetRetInfo())
 	runs = h.pull(1)
-	if len(runs) != 1 || runs[0].GetSpaceTz() != "Asia/Tokyo" {
+	if len(runs) != 1 || runs[0].GetTask().GetSpaceTz() != "Asia/Tokyo" {
 		t.Fatalf("Storage 抖动时应沿用缓存时区: %v", runs)
 	}
 	if h.datasets.spaceCalls != 2 {
@@ -1583,7 +1588,7 @@ func TestPullArchiveRunSyncsAllHistoricalPartitionsAfterStagingLoss(t *testing.T
 	runNow, _ := h.mgr.RunArchiveTaskNow(ctx, &archivepb.RunArchiveTaskNowReq{SpaceId: "crypto", DatasetId: "ds_1m"})
 	requireOK(t, runNow.GetRetInfo())
 	rebuiltLocal := h.pull(1)[0]
-	if regs := rebuiltLocal.GetRegisteredPartitions(); len(regs) != 2 || regs[0].GetPartitionKey() != "2026-01-05" || regs[1].GetPartitionKey() != "2026-10-16" {
+	if regs := rebuiltLocal.GetTask().GetRegisteredPartitions(); len(regs) != 2 || regs[0].GetPartitionKey() != "2026-01-05" || regs[1].GetPartitionKey() != "2026-10-16" {
 		t.Fatalf("纯本地重建暂存库应完整同步超保留期历史分区: %v", regs)
 	}
 	done, _ = h.worker.CompleteArchiveRun(ctx, &archivepb.CompleteArchiveRunReq{
@@ -1603,7 +1608,7 @@ func TestPullArchiveRunSyncsAllHistoricalPartitionsAfterStagingLoss(t *testing.T
 	runNow, _ = h.mgr.RunArchiveTaskNow(ctx, &archivepb.RunArchiveTaskNowReq{SpaceId: "crypto", DatasetId: "ds_1m"})
 	requireOK(t, runNow.GetRetInfo())
 	rebuiltRemote := h.pull(1)[0]
-	if regs := rebuiltRemote.GetRegisteredPartitions(); len(regs) != 2 || regs[0].GetPartitionKey() != "2026-01-05" {
+	if regs := rebuiltRemote.GetTask().GetRegisteredPartitions(); len(regs) != 2 || regs[0].GetPartitionKey() != "2026-01-05" {
 		t.Fatalf("启用外部 S3 后重建暂存库应同步全部历史未上传分区: %v", regs)
 	}
 }
@@ -1631,7 +1636,7 @@ func TestPullArchiveRunDoesNotLockLeaseWhenSpaceTimezoneFails(t *testing.T) {
 	// Storage 恢复后可立即领取，无需等待 10 分钟租约过期。
 	h.datasets.spaceErr = nil
 	runs := h.pull(1)
-	if len(runs) != 1 || runs[0].GetSpaceTz() != "Asia/Tokyo" {
+	if len(runs) != 1 || runs[0].GetTask().GetSpaceTz() != "Asia/Tokyo" {
 		t.Fatalf("Storage 恢复后应立即领到运行: %v", runs)
 	}
 	done, _ := h.worker.CompleteArchiveRun(ctx, &archivepb.CompleteArchiveRunReq{
@@ -1648,7 +1653,7 @@ func TestPullArchiveRunDoesNotLockLeaseWhenSpaceTimezoneFails(t *testing.T) {
 	h.datasets.spaceErrs = map[string]error{"stockjp": fmt.Errorf("%w: stockjp", ErrSpaceNotFound)}
 
 	mixed := h.pull(2)
-	if len(mixed) != 1 || mixed[0].GetSpaceId() != "crypto" {
+	if len(mixed) != 1 || mixed[0].GetTask().GetSpaceId() != "crypto" {
 		t.Fatalf("健康空间 crypto 应被领取且跳过已删空间 stockjp: %v", mixed)
 	}
 	h.svc.mu.Lock()
@@ -1671,28 +1676,110 @@ func TestPullArchiveRunDoesNotLockLeaseWhenSpaceTimezoneFails(t *testing.T) {
 	}
 }
 
-// 下发的本地日终时刻取自 packages/barclock：港股 16:10（等收市竞价）、A 股 15:00、美股 16:00，加密货币与未登记空间为空。
-func TestAssignmentLocalCloseComesFromBarclock(t *testing.T) {
+// 下发的本地日终时刻优先由数据集 calendar/alignment 经 barclock 推导，未声明时回退到空间 ID。
+func TestAssignmentLocalCloseComesFromDatasetCalendarAndBarclock(t *testing.T) {
 	h := newHarness(t)
 	cases := []struct {
+		name  string
 		space string
+		ds    Dataset
 		want  string
 	}{
-		{"crypto", ""},
-		{"stockcn", "15:00"},
-		{"stockhk", "16:10"},
-		{"stockus", "16:00"},
-		{"stockjp", ""},
+		{"crypto 默认", "crypto", Dataset{Retention: "168h"}, ""},
+		{"stockcn 回退空间", "stockcn", Dataset{Retention: "168h"}, "15:00"},
+		{"stockhk 回退空间", "stockhk", Dataset{Retention: "168h"}, "16:10"},
+		{"stockus 回退空间", "stockus", Dataset{Retention: "168h"}, "16:00"},
+		{"未知空间默认全天", "stockjp", Dataset{Retention: "168h"}, ""},
+		{"自定义空间按 calendar 推导 A 股", "custom_cn", Dataset{Retention: "168h", Attributes: map[string]string{"calendar": "cn_stock"}}, "15:00"},
+		{"自定义空间按 session+calendar 推导港股", "custom_hk", Dataset{Retention: "168h", Alignment: "session", Attributes: map[string]string{"calendar": "hk_stock"}}, "16:10"},
+		{"stockcn 中显式 epoch_utc 覆盖为全天", "stockcn", Dataset{Retention: "168h", Alignment: "epoch_utc"}, ""},
 	}
 	for _, tc := range cases {
-		a, err := h.svc.assignment(store.Claimed{Task: store.Task{SpaceID: tc.space, DatasetID: "ds_1m", Freq: "1m"}}, Dataset{Retention: "168h"}, "UTC", nil)
+		a, err := h.svc.assignment(store.Claimed{Task: store.Task{SpaceID: tc.space, DatasetID: "ds_1m", Freq: "1m"}}, tc.ds, "UTC", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := a.GetLocalClose(); got != tc.want {
-			t.Errorf("space %s local_close = %q，期望 %q", tc.space, got, tc.want)
+		if got := a.GetTask().GetLocalClose(); got != tc.want {
+			t.Errorf("%s (%s): local_close = %q，期望 %q", tc.name, tc.space, got, tc.want)
 		}
 	}
+}
+
+// worker 重启后带 just_started=true 的首次心跳在单事务内立即收回 running 运行（import 标 failed、其余回 queued），
+// 且旧令牌的迟到 Progress/CompleteArchiveRun 被拒，重启后的 worker 可立即重新领取并完成。
+func TestWorkerRestartHeartbeatImmediatelyReclaimsRunsAndRejectsStaleToken(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	requireOK(t, h.createOnly("ds_1m", nil).GetRetInfo())
+	requireOK(t, h.createOnly("cn_1m", func(r *archivepb.CreateArchiveTaskReq) { r.SpaceId = "stockcn" }).GetRetInfo())
+	h.heartbeat("w1")
+	runNowRsp, _ := h.mgr.RunArchiveTaskNow(ctx, &archivepb.RunArchiveTaskNowReq{SpaceId: "crypto", DatasetId: "ds_1m"})
+	requireOK(t, runNowRsp.GetRetInfo())
+	impStartRsp, _ := h.mgr.StartArchiveImport(ctx, &archivepb.StartArchiveImportReq{SpaceId: "stockcn", DatasetId: "cn_1m"})
+	requireOK(t, impStartRsp.GetRetInfo())
+
+	claimed := h.pull(4)
+	if len(claimed) != 2 {
+		t.Fatalf("claimed = %d", len(claimed))
+	}
+	var manualRun, importRun *archivepb.RunAssignment
+	for _, r := range claimed {
+		switch r.GetKind() {
+		case store.KindManual:
+			manualRun = r
+		case store.KindImport:
+			importRun = r
+		}
+	}
+	if manualRun == nil || importRun == nil {
+		t.Fatalf("claimed = %v", claimed)
+	}
+
+	// 模拟 worker 重启后发送首条心跳（JustStarted=true）。
+	h.now = h.now.Add(20 * time.Second)
+	hbRsp, err := h.worker.ArchiveWorkerHeartbeat(ctx, &archivepb.ArchiveWorkerHeartbeatReq{
+		WorkerId: "w1", Version: "test", RootDir: "/data/archive", JustStarted: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireOK(t, hbRsp.GetRetInfo())
+
+	gotImp, _ := h.mgr.GetArchiveRun(ctx, &archivepb.GetArchiveRunReq{RunId: importRun.GetRunId()})
+	if gotImp.GetRun().GetStatus() != store.RunFailed {
+		t.Fatalf("import 应立即标为 failed: %v", gotImp.GetRun())
+	}
+	gotMan, _ := h.mgr.GetArchiveRun(ctx, &archivepb.GetArchiveRunReq{RunId: manualRun.GetRunId()})
+	if gotMan.GetRun().GetStatus() != store.RunQueued {
+		t.Fatalf("manual 应立即重置回 queued: %v", gotMan.GetRun())
+	}
+
+	// 旧令牌迟到上报被拒。
+	progRsp, _ := h.worker.ReportArchiveRunProgress(ctx, &archivepb.ReportArchiveRunProgressReq{
+		RunId: manualRun.GetRunId(), LeaseToken: manualRun.GetLeaseToken(), RowsRead: 10,
+	})
+	requireOK(t, progRsp.GetRetInfo())
+	if !progRsp.GetCancelled() {
+		t.Fatal("旧令牌 Progress 应返回 cancelled=true")
+	}
+	compRsp, _ := h.worker.CompleteArchiveRun(ctx, &archivepb.CompleteArchiveRunReq{
+		RunId: manualRun.GetRunId(), LeaseToken: manualRun.GetLeaseToken(), Status: store.RunSucceeded,
+	})
+	requireCode(t, compRsp.GetRetInfo(), commonpb.ErrorCode_CONFLICT, "")
+
+	// 重启后的 worker 立即领取回重置的 manual 运行，获得新令牌并完成；旧令牌依然被拒。
+	again := h.pull(2)
+	if len(again) != 1 || again[0].GetRunId() != manualRun.GetRunId() || again[0].GetLeaseToken() == manualRun.GetLeaseToken() {
+		t.Fatalf("重新领取 = %v", again)
+	}
+	staleAgain, _ := h.worker.CompleteArchiveRun(ctx, &archivepb.CompleteArchiveRunReq{
+		RunId: manualRun.GetRunId(), LeaseToken: manualRun.GetLeaseToken(), Status: store.RunSucceeded,
+	})
+	requireCode(t, staleAgain.GetRetInfo(), commonpb.ErrorCode_CONFLICT, "")
+	okDone, _ := h.worker.CompleteArchiveRun(ctx, &archivepb.CompleteArchiveRunReq{
+		RunId: again[0].GetRunId(), LeaseToken: again[0].GetLeaseToken(), Status: store.RunSucceeded,
+	})
+	requireOK(t, okDone.GetRetInfo())
 }
 
 // 长时间手动运行（耗时超过 30 分钟）成功完成后，c_last_success_at 记录完成时刻，不应误报“最近一次成功的跟随距今超过 30 分钟”。

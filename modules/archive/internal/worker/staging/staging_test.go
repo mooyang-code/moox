@@ -809,3 +809,101 @@ func TestRestorePartitionsRejectsNonLocalFilePaths(t *testing.T) {
 		}
 	}
 }
+
+// 固定状态表（task_state、partition_state）的时间列统一存 Unix 毫秒量级整数（可空列保留 NULL），
+// 动态暂存表 staged_<hash>.data_time 保持 Unix 纳秒量级，定稿桥接正确转换且不丢行。
+func TestFixedStateTablesStoreUnixMillisWhileStagedTableKeepsNanos(t *testing.T) {
+	s, ctx, task := openTest(t), context.Background(), klineTask()
+	if err := s.BindTask(ctx, task, "1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EnsureTable(ctx, task); err != nil {
+		t.Fatal(err)
+	}
+	from, until := day0, day1
+	if err := s.SetRebase(ctx, task.SpaceID, task.DatasetID, "store-1", 10, from, until); err != nil {
+		t.Fatal(err)
+	}
+	var rawFrom, rawUntil int64
+	if err := s.db.QueryRowContext(ctx, `SELECT rescan_from, rescan_until FROM task_state WHERE space_id = ? AND dataset_id = ?`,
+		task.SpaceID, task.DatasetID).Scan(&rawFrom, &rawUntil); err != nil {
+		t.Fatal(err)
+	}
+	if rawFrom != from.UnixMilli() || rawUntil != until.UnixMilli() {
+		t.Fatalf("task_state 应存 Unix 毫秒: from=%d (want %d) until=%d (want %d)", rawFrom, from.UnixMilli(), rawUntil, until.UnixMilli())
+	}
+
+	at := day0.Add(time.Hour)
+	if _, err := s.Stage(ctx, task, []Row{row("BTC", at.Add(123), "", 1.0, 2.0, nil, nil)}, utcDay, now0); err != nil {
+		t.Fatal(err)
+	}
+	// 动态暂存表 data_time 仍是 Unix 纳秒量级（保留 123ns）。
+	var rawDataTime int64
+	if err := s.db.QueryRowContext(ctx, fmt.Sprintf(`SELECT data_time FROM %s LIMIT 1`, quote(task.Table()))).Scan(&rawDataTime); err != nil {
+		t.Fatal(err)
+	}
+	if rawDataTime != at.Add(123).UnixNano() {
+		t.Fatalf("staged 表 data_time 应保持 Unix 纳秒: got=%d want=%d", rawDataTime, at.Add(123).UnixNano())
+	}
+
+	exportedAt := now0.Add(time.Minute)
+	if err := s.MarkExported(ctx, task.SpaceID, task.DatasetID, "2026-10-15", exportedAt, "rel.csv", "sha1"); err != nil {
+		t.Fatal(err)
+	}
+	retryBase := now0.Add(2 * time.Minute)
+	if err := s.MarkUploadFailed(ctx, task.SpaceID, task.DatasetID, "2026-10-15", "sha1", "timeout", retryBase); err != nil {
+		t.Fatal(err)
+	}
+	var rawRetry int64
+	if err := s.db.QueryRowContext(ctx, `SELECT remote_retry_at FROM partition_state WHERE space_id = ? AND dataset_id = ? AND partition_key = '2026-10-15'`,
+		task.SpaceID, task.DatasetID).Scan(&rawRetry); err != nil {
+		t.Fatal(err)
+	}
+	if rawRetry != retryBase.Add(time.Minute).UnixMilli() {
+		t.Fatalf("remote_retry_at 应存 Unix 毫秒: got=%d want=%d", rawRetry, retryBase.Add(time.Minute).UnixMilli())
+	}
+
+	uploadedAt := now0.Add(3 * time.Minute)
+	verifiedAt := now0.Add(4 * time.Minute)
+	if ok, err := s.MarkUploaded(ctx, task.SpaceID, task.DatasetID, "2026-10-15", "sha1", Remote{
+		Key: "k1", ETag: "e1", UploadedAt: uploadedAt, VerifiedAt: verifiedAt,
+	}); err != nil || !ok {
+		t.Fatalf("MarkUploaded: ok=%v err=%v", ok, err)
+	}
+	finalizedAt := now0.Add(72 * time.Hour)
+	if err := s.Finalize(ctx, task, []string{"2026-10-15"}, finalizedAt); err != nil {
+		t.Fatal(err)
+	}
+
+	var rStart, rEnd, lastChanged, expAt, minDT, maxDT, finAt, upAt, verAt int64
+	var retryNull sql.NullInt64
+	if err := s.db.QueryRowContext(ctx, `SELECT range_start, range_end, last_changed_at, exported_at, min_data_time, max_data_time, finalized_at, remote_uploaded_at, remote_verified_at, remote_retry_at
+FROM partition_state WHERE space_id = ? AND dataset_id = ? AND partition_key = '2026-10-15'`,
+		task.SpaceID, task.DatasetID).Scan(&rStart, &rEnd, &lastChanged, &expAt, &minDT, &maxDT, &finAt, &upAt, &verAt, &retryNull); err != nil {
+		t.Fatal(err)
+	}
+	checks := map[string][2]int64{
+		"range_start":        {rStart, day0.UnixMilli()},
+		"range_end":          {rEnd, day1.UnixMilli()},
+		"last_changed_at":    {lastChanged, now0.UnixMilli()},
+		"exported_at":        {expAt, exportedAt.UnixMilli()},
+		"min_data_time":      {minDT, at.UnixMilli()},
+		"max_data_time":      {maxDT, at.UnixMilli()},
+		"finalized_at":       {finAt, finalizedAt.UnixMilli()},
+		"remote_uploaded_at": {upAt, uploadedAt.UnixMilli()},
+		"remote_verified_at": {verAt, verifiedAt.UnixMilli()},
+	}
+	for col, pair := range checks {
+		if pair[0] != pair[1] || pair[0] < 1e12 || pair[0] >= 1e14 {
+			t.Errorf("%s 应为 Unix 毫秒量级 %d，实际 %d", col, pair[1], pair[0])
+		}
+	}
+	if retryNull.Valid {
+		t.Fatalf("上传成功后 remote_retry_at 应为 SQL NULL，实际 %v", retryNull)
+	}
+	// 定稿已按纳秒范围正确删除暂存行。
+	var left int
+	if err := s.db.QueryRowContext(ctx, fmt.Sprintf(`SELECT COUNT(*) FROM %s`, quote(task.Table()))).Scan(&left); err != nil || left != 0 {
+		t.Fatalf("定稿后 staged 表应无残留行: left=%d err=%v", left, err)
+	}
+}

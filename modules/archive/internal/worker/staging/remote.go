@@ -29,7 +29,7 @@ func UploadRetryDelay(attempts int) time.Duration {
 // PendingUploads 返回数据集里待上传的分区：有文件，且远端不是已校验的当前版本；跳过还在退避中的（remote_retry_at > now）。
 // 按导出时间升序。“待上传”不另设标记，和 mgr 的“未复制”是同一个口径，重导出改了 sha256 就自动成为待上传。
 func (s *Store) PendingUploads(ctx context.Context, spaceID, datasetID string, now time.Time) ([]PartitionState, error) {
-	rows, err := s.db.QueryContext(ctx, queryPendingUploads, spaceID, datasetID, nanos(now))
+	rows, err := s.db.QueryContext(ctx, queryPendingUploads, spaceID, datasetID, millis(now))
 	if err != nil {
 		return nil, err
 	}
@@ -48,7 +48,7 @@ func (s *Store) PendingUploads(ctx context.Context, spaceID, datasetID string, n
 // MarkUploaded 记下上传并校验通过的远端副本，清掉失败次数、错误与重试时刻，并置待上报。条件是文件 sha256 仍等于 fileSHA：
 // 上传期间分区被重导出时不记成已上传，返回 false。
 func (s *Store) MarkUploaded(ctx context.Context, spaceID, datasetID, key, fileSHA string, remote Remote) (bool, error) {
-	result, err := s.db.ExecContext(ctx, markUploaded, remote.Key, fileSHA, remote.ETag, nullNanos(remote.UploadedAt), nullNanos(remote.VerifiedAt),
+	result, err := s.db.ExecContext(ctx, markUploaded, remote.Key, fileSHA, remote.ETag, nullMillis(remote.UploadedAt), nullMillis(remote.VerifiedAt),
 		spaceID, datasetID, key, fileSHA)
 	if err != nil {
 		return false, err
@@ -68,13 +68,13 @@ func (s *Store) MarkUploadFailed(ctx context.Context, spaceID, datasetID, key, f
 		return err
 	}
 	attempts++
-	_, err = s.db.ExecContext(ctx, markUploadFailed, attempts, reason, nanos(now.Add(UploadRetryDelay(attempts))), spaceID, datasetID, key, fileSHA)
+	_, err = s.db.ExecContext(ctx, markUploadFailed, attempts, reason, millis(now.Add(UploadRetryDelay(attempts))), spaceID, datasetID, key, fileSHA)
 	return err
 }
 
 // MarkRemoteVerified 更新维护抽查通过的时间，并置待上报。
 func (s *Store) MarkRemoteVerified(ctx context.Context, spaceID, datasetID, key string, at time.Time) error {
-	_, err := s.db.ExecContext(ctx, markRemoteVerified, nanos(at), spaceID, datasetID, key)
+	_, err := s.db.ExecContext(ctx, markRemoteVerified, millis(at), spaceID, datasetID, key)
 	return err
 }
 

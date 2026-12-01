@@ -114,7 +114,7 @@ func (s *Store) Stage(ctx context.Context, task Task, rows []Row, partition func
 					}
 					args = append(args, bound)
 				}
-				args = append(args, ref.Key, nanos(ref.Start), nanos(ref.End))
+				args = append(args, ref.Key, millis(ref.Start), millis(ref.End))
 			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO incoming VALUES `+strings.Join(placeholders, ","), args...); err != nil {
 				return fmt.Errorf("stage incoming rows: %w", err)
@@ -160,7 +160,7 @@ FROM incoming i LEFT JOIN %s s ON i.subject_id = s.subject_id AND i.data_time = 
 				_ = stats.Close()
 				return err
 			}
-			t.ref.Start, t.ref.End = fromNanos(pstart), fromNanos(pend)
+			t.ref.Start, t.ref.End = fromMillis(pstart), fromMillis(pend)
 			t.changed, t.added = uint64(changed), uint64(added)
 			list = append(list, t)
 		}
@@ -187,7 +187,7 @@ FROM incoming i LEFT JOIN %s s ON i.subject_id = s.subject_id AND i.data_time = 
 			if _, err := tx.ExecContext(ctx, `INSERT INTO partition_state (space_id, dataset_id, partition_key, range_start, range_end, status, last_changed_at)
 VALUES (?, ?, ?, ?, ?, 'open', ?)
 ON CONFLICT (space_id, dataset_id, partition_key) DO UPDATE SET last_changed_at = excluded.last_changed_at, report_pending = 1`,
-				task.SpaceID, task.DatasetID, t.ref.Key, nanos(t.ref.Start), nanos(t.ref.End), nanos(now)); err != nil {
+				task.SpaceID, task.DatasetID, t.ref.Key, millis(t.ref.Start), millis(t.ref.End), millis(now)); err != nil {
 				return err
 			}
 		}

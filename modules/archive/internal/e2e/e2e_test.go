@@ -55,7 +55,7 @@ func (p *inProcess) ListFollowTasks(ctx context.Context, req *archivepb.ListFoll
 	rsp, _ := p.svc.ListFollowTasks(ctx, req)
 	p.lastSynced = len(req.GetSyncedTasks())
 	if len(rsp.GetTasks()) > 0 {
-		p.lastRegs = len(rsp.GetTasks()[0].GetRegisteredPartitions())
+		p.lastRegs = len(rsp.GetTasks()[0].GetTask().GetRegisteredPartitions())
 	} else {
 		p.lastRegs = 0
 	}
@@ -69,7 +69,7 @@ func (p *inProcess) Pull(ctx context.Context, req *archivepb.PullArchiveRunReq) 
 	rsp, _ := p.svc.PullArchiveRun(ctx, req)
 	p.lastSynced = len(req.GetSyncedTasks())
 	if len(rsp.GetRuns()) > 0 {
-		p.lastRegs = len(rsp.GetRuns()[0].GetRegisteredPartitions())
+		p.lastRegs = len(rsp.GetRuns()[0].GetTask().GetRegisteredPartitions())
 	} else {
 		p.lastRegs = 0
 	}
