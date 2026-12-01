@@ -49,6 +49,7 @@ func TestStrategyRPCUnifiedLookupAndWriteErrors(t *testing.T) {
 		"ListStrategyTargets":        mustCode(h.service.ListStrategyTargets(h.ctx, &strategypb.ListStrategyTargetsReq{InstanceId: "missing"})),
 		"GetStrategyDisplaySettings": mustCode(h.service.GetStrategyDisplaySettings(h.ctx, &strategypb.GetStrategyDisplaySettingsReq{InstanceId: "missing"})),
 		"SetStrategyDisplaySettings": mustCode(h.service.SetStrategyDisplaySettings(h.ctx, &strategypb.SetStrategyDisplaySettingsReq{InstanceId: "missing", Hidden: &strategypb.DisplayHidden{}})),
+		"ConfirmStrategyInstance":    mustCode(h.service.ConfirmStrategyInstance(h.ctx, &strategypb.ConfirmStrategyInstanceReq{InstanceId: "missing"})),
 	} {
 		if code != commonpb.ErrorCode_NOT_FOUND {
 			t.Fatalf("%s 不存在的资源应返回 NOT_FOUND，实际 %v", name, code)
@@ -64,16 +65,19 @@ func TestStrategyRPCUnifiedLookupAndWriteErrors(t *testing.T) {
 	other := trpc.BackgroundContext()
 	trpc.SetMetaData(other, "x-space-id", []byte("stockcn"))
 	for name, code := range map[string]commonpb.ErrorCode{
-		"UpdateStrategy(enabled)":           mustCode(h.service.UpdateStrategy(h.ctx, &strategypb.UpdateStrategyReq{StrategyId: "s1", DslYaml: demoDSL})),
-		"DeleteStrategy(by_instance)":       mustCode(h.service.DeleteStrategy(h.ctx, &strategypb.DeleteStrategyReq{StrategyId: "s1"})),
-		"DeleteStrategy(by_pool)":           mustCode(h.service.DeleteStrategy(h.ctx, &strategypb.DeleteStrategyReq{StrategyId: "member_spot"})),
-		"CreateInstance(missing_strategy)":  mustCode(h.service.CreateStrategyInstance(h.ctx, &strategypb.CreateStrategyInstanceReq{Instance: &strategypb.StrategyInstance{InstanceId: "i3", StrategyId: "missing", FactorTasks: map[string]string{"spot": "ftask_a"}}})),
-		"UpdateInstance(missing_strategy)":  mustCode(h.service.UpdateStrategyInstance(h.ctx, &strategypb.UpdateStrategyInstanceReq{Instance: &strategypb.StrategyInstance{InstanceId: "i2", StrategyId: "missing"}})),
-		"ListStrategyResults(other_space)":  mustCode(h.service.ListStrategyResults(other, &strategypb.ListStrategyResultsReq{InstanceId: "i1"})),
-		"GetStrategyResult(other_space)":    mustCode(h.service.GetStrategyResult(other, &strategypb.GetStrategyResultReq{ResultId: "res_1"})),
-		"ListStrategyTargets(other_space)":  mustCode(h.service.ListStrategyTargets(other, &strategypb.ListStrategyTargetsReq{InstanceId: "i1"})),
-		"GetDisplaySettings(other_space)":   mustCode(h.service.GetStrategyDisplaySettings(other, &strategypb.GetStrategyDisplaySettingsReq{InstanceId: "i1"})),
-		"SetDisplaySettings(other_space)":   mustCode(h.service.SetStrategyDisplaySettings(other, &strategypb.SetStrategyDisplaySettingsReq{InstanceId: "i1", Hidden: &strategypb.DisplayHidden{}})),
+		"UpdateStrategy(enabled)":          mustCode(h.service.UpdateStrategy(h.ctx, &strategypb.UpdateStrategyReq{StrategyId: "s1", DslYaml: demoDSL})),
+		"DeleteStrategy(by_instance)":      mustCode(h.service.DeleteStrategy(h.ctx, &strategypb.DeleteStrategyReq{StrategyId: "s1"})),
+		"DeleteStrategy(by_pool)":          mustCode(h.service.DeleteStrategy(h.ctx, &strategypb.DeleteStrategyReq{StrategyId: "member_spot"})),
+		"CreateInstance(missing_strategy)": mustCode(h.service.CreateStrategyInstance(h.ctx, &strategypb.CreateStrategyInstanceReq{Instance: &strategypb.StrategyInstance{InstanceId: "i3", StrategyId: "missing", FactorTasks: map[string]string{"spot": "ftask_a"}}})),
+		"UpdateInstance(missing_strategy)": mustCode(h.service.UpdateStrategyInstance(h.ctx, &strategypb.UpdateStrategyInstanceReq{Instance: &strategypb.StrategyInstance{InstanceId: "i2", StrategyId: "missing"}})),
+		"ConfirmInstance(no_account)":      mustCode(h.service.ConfirmStrategyInstance(h.ctx, &strategypb.ConfirmStrategyInstanceReq{InstanceId: "i1"})),
+		"ConfirmInstance(disabled)":        mustCode(h.service.ConfirmStrategyInstance(h.ctx, &strategypb.ConfirmStrategyInstanceReq{InstanceId: "i2"})),
+		"ConfirmInstance(other_space)":     mustCode(h.service.ConfirmStrategyInstance(other, &strategypb.ConfirmStrategyInstanceReq{InstanceId: "i1"})),
+		"ListStrategyResults(other_space)": mustCode(h.service.ListStrategyResults(other, &strategypb.ListStrategyResultsReq{InstanceId: "i1"})),
+		"GetStrategyResult(other_space)":   mustCode(h.service.GetStrategyResult(other, &strategypb.GetStrategyResultReq{ResultId: "res_1"})),
+		"ListStrategyTargets(other_space)": mustCode(h.service.ListStrategyTargets(other, &strategypb.ListStrategyTargetsReq{InstanceId: "i1"})),
+		"GetDisplaySettings(other_space)":  mustCode(h.service.GetStrategyDisplaySettings(other, &strategypb.GetStrategyDisplaySettingsReq{InstanceId: "i1"})),
+		"SetDisplaySettings(other_space)":  mustCode(h.service.SetStrategyDisplaySettings(other, &strategypb.SetStrategyDisplaySettingsReq{InstanceId: "i1", Hidden: &strategypb.DisplayHidden{}})),
 	} {
 		if code != commonpb.ErrorCode_INVALID_PARAM {
 			t.Fatalf("%s 业务拒绝或跨空间应返回 INVALID_PARAM，实际 %v", name, code)
@@ -91,6 +95,7 @@ func TestStrategyRPCUnifiedLookupAndWriteErrors(t *testing.T) {
 		"DeleteStrategy":             mustCode(h.service.DeleteStrategy(h.ctx, &strategypb.DeleteStrategyReq{StrategyId: "s1"})),
 		"CreateStrategyInstance":     mustCode(h.service.CreateStrategyInstance(h.ctx, &strategypb.CreateStrategyInstanceReq{Instance: &strategypb.StrategyInstance{InstanceId: "i_new", StrategyId: "s1", FactorTasks: map[string]string{"spot": "ftask_a"}}})),
 		"UpdateStrategyInstance":     mustCode(h.service.UpdateStrategyInstance(h.ctx, &strategypb.UpdateStrategyInstanceReq{Instance: &strategypb.StrategyInstance{InstanceId: "i2", StrategyId: "s1"}})),
+		"ConfirmStrategyInstance":    mustCode(h.service.ConfirmStrategyInstance(h.ctx, &strategypb.ConfirmStrategyInstanceReq{InstanceId: "i1"})),
 		"ListStrategyResults":        mustCode(h.service.ListStrategyResults(h.ctx, &strategypb.ListStrategyResultsReq{InstanceId: "i1"})),
 		"GetStrategyResult":          mustCode(h.service.GetStrategyResult(h.ctx, &strategypb.GetStrategyResultReq{ResultId: "res_1"})),
 		"ListStrategyTargets":        mustCode(h.service.ListStrategyTargets(h.ctx, &strategypb.ListStrategyTargetsReq{InstanceId: "i1"})),
@@ -100,6 +105,32 @@ func TestStrategyRPCUnifiedLookupAndWriteErrors(t *testing.T) {
 		if code != commonpb.ErrorCode_INNER_ERR {
 			t.Fatalf("%s 底层存储错误应返回 INNER_ERR，实际 %v", name, code)
 		}
+	}
+}
+
+// ConfirmStrategyInstance 在 confirmable 阶段读取会话遇到数据库错误时必须返回 INNER_ERR，
+// 业务前置拒绝（如 session_id 不匹配）则返回 INVALID_PARAM。
+func TestConfirmStrategyInstanceMapsConfirmableStoreErrorToInnerErr(t *testing.T) {
+	h := newHarness(t)
+	h.createStrategy("s1", demoDSL)
+	created := h.createInstance("i_acct", "s1", "ftask_a", "acct-1", true)
+	requireOK(t, int32(created.GetRetInfo().GetCode()), created.GetRetInfo().GetMsg())
+
+	if code := mustCode(h.service.ConfirmStrategyInstance(h.ctx, &strategypb.ConfirmStrategyInstanceReq{
+		InstanceId: "i_acct", SessionId: "stale-session",
+	})); code != commonpb.ErrorCode_INVALID_PARAM {
+		t.Fatalf("会话不匹配应返回 INVALID_PARAM，实际 %v", code)
+	}
+
+	// 破坏 t_strategy_sessions 的 c_members_json 列：lockInstance 里的 GetInstance 仍可成功，
+	// 但 confirmable 里的 GetSession 会返回底层 SQLite 错误，必须映射为 INNER_ERR。
+	if err := h.service.Store.ExecForTest(`ALTER TABLE t_strategy_sessions RENAME COLUMN c_members_json TO c_members_json_broken;`); err != nil {
+		t.Fatal(err)
+	}
+	if code := mustCode(h.service.ConfirmStrategyInstance(h.ctx, &strategypb.ConfirmStrategyInstanceReq{
+		InstanceId: "i_acct",
+	})); code != commonpb.ErrorCode_INNER_ERR {
+		t.Fatalf("confirmable 读取会话的底层 DB 错误应返回 INNER_ERR，实际 %v", code)
 	}
 }
 

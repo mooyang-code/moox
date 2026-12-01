@@ -42,7 +42,7 @@ func (r *Runtime) newLifecycle() (*lifecycle.Controller, error) {
 	if err != nil {
 		return nil, err
 	}
-	r.pauseSig.setPaused(life.Stage() == lifecycle.StagePaused)
+	r.pauseSig.sync(func() bool { return life.Stage() == lifecycle.StagePaused })
 	return life, nil
 }
 
@@ -253,13 +253,14 @@ func (r *Runtime) beginWrite(_ context.Context, taskID string, live, catchup boo
 	return release, true
 }
 
-// syncPauseSignal 以当前生命周期阶段为准同步暂停取消信号，避免并发暂停/恢复导致回调乱序把已恢复状态误翻回暂停。
+// syncPauseSignal 在 pauseSignal 锁内读取最新生命周期阶段并同步通道，避免并发暂停/恢复导致回调乱序或 TOCTOU 把已恢复状态误翻回暂停。
 func (r *Runtime) syncPauseSignal(fallback bool) {
-	paused := fallback
-	if r.life != nil {
-		paused = r.life.Stage() == lifecycle.StagePaused
-	}
-	r.pauseSig.setPaused(paused)
+	r.pauseSig.sync(func() bool {
+		if r.life != nil {
+			return r.life.Stage() == lifecycle.StagePaused
+		}
+		return fallback
+	})
 }
 
 // quiesce 是生命周期的 Quiesce 钩子：门禁已经关闭，先触发补算取消信号再等在途的写结果操作结束。
