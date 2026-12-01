@@ -24,6 +24,8 @@ func (r *Runtime) newLifecycle() (*lifecycle.Controller, error) {
 		Audit:     func(event string) { log.Infof("%s", event) },
 		Module:    "factor-engine",
 		StateFile: r.cfg.Lifecycle.StateFile,
+		// 补算在避让策略收线的窗口里等待时仍算在途写（最长约 85 秒，见 packages/avoidwin），暂停要等它写完这一批。
+		QuiesceTimeout: 2 * time.Minute,
 		Hooks: lifecycle.Hooks{
 			Catchup: r.catchupHook,
 			Quiesce: r.quiesce,
