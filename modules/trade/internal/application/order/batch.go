@@ -30,7 +30,7 @@ type BatchResult struct {
 //	  逐笔持账户锁：外部冲突检查、全部提交前校验、落 SUBMITTING，释放账户锁；本阶段目标授权每个执行账户只查一次
 //	  有界并发发往交易所，发送前整批再确认一次目标授权
 //	  逐笔持账户锁记录结果
-//	全部发出后：有成交回执的账户关闭准入
+//	全部发出后：逐账户持账户锁关闭有成交回执账户的准入
 //	批后：有成交或余额拒单的账户请求会话做一次防抖轻量同步（等私有流成交先入账，一致时只要 10 权重）；
 //	      没有会话时直接轻量同步
 //
@@ -107,7 +107,7 @@ func (s *Service) SubmitBatch(ctx context.Context, spaceID string, orderIDs []st
 			}(index, send)
 		}
 		wg.Wait()
-		// 全部发出后再关闭有成交账户的准入（仍持执行锁）：成交明细补齐、余额覆盖后由同步恢复。
+		// 全部发出后再关闭有成交账户的准入（仍持执行锁，并逐账户拿账户锁）：成交明细补齐、余额覆盖后由同步恢复。
 		closed := make(map[string]struct{})
 		for _, send := range sends {
 			if send == nil || !send.closeReadiness {
@@ -119,9 +119,7 @@ func (s *Service) SubmitBatch(ctx context.Context, spaceID string, orderIDs []st
 			}
 			closed[accountID] = struct{}{}
 			closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-			err := s.Store.Transaction(closeCtx, func(tx *store.Tx) error {
-				return tx.UpdateTradingAccountReadiness(send.record.SpaceID, accountID, false, s.now().UnixMilli(), fillreduce.AwaitingBalanceReason)
-			})
+			err := s.closeBatchAccountReadiness(closeCtx, send.record.SpaceID, accountID)
 			cancel()
 			if err != nil {
 				// 子单已经发出，结果照常返回；下一轮有在途子单不会发新批，成交入账时也会关闭准入。
@@ -148,6 +146,18 @@ func (s *Service) SubmitBatch(ctx context.Context, spaceID string, orderIDs []st
 		return results, errors.Join(append(closeErrors, syncErrors...)...)
 	}
 	return results, errors.Join(closeErrors...)
+}
+
+// closeBatchAccountReadiness 在持有账户锁的前提下关闭单个账户的准入，与同步、SetReady 等准入写入互斥。
+func (s *Service) closeBatchAccountReadiness(ctx context.Context, spaceID, accountID string) error {
+	unlock, err := s.Store.LockTradingAccountContext(ctx, accountID)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return s.Store.Transaction(ctx, func(tx *store.Tx) error {
+		return tx.UpdateTradingAccountReadiness(spaceID, accountID, false, s.now().UnixMilli(), fillreduce.AwaitingBalanceReason)
+	})
 }
 
 // prepareBatchOrder 持账户锁做一笔订单的提交前检查并落 SUBMITTING。
