@@ -57,8 +57,16 @@
         class="block"
         >{{ item }}</a-alert
       >
-      <a-tabs v-if="result.resolved_json || result.trial" default-active-key="trial">
-        <a-tab-pane v-if="result.trial" key="trial" title="试算结果">
+      <template v-if="resultTabs.length">
+        <PageTitleTabs
+          :model-value="activeResultTab"
+          :items="resultTabs"
+          size="small"
+          aria-label="试算结果"
+          class="result-tabs"
+          @change="key => (resultTab = key)"
+        />
+        <template v-if="activeResultTab === 'trial' && result.trial">
           <p class="block trial-line" :class="{ 'is-skipped': result.trial.status !== 'ok' }">
             {{ result.trial.status === "ok" ? "试算通过" : `本期跳过：${skipReasonLabel(result.trial.skip_reason)}` }}，K 线结束
             {{ formatInstant(result.trial.bar_end_time, displayZone) }}
@@ -70,16 +78,15 @@
             >
           </p>
           <ResultItems :result="result.trial" :items="result.trial_items" />
-        </a-tab-pane>
-        <a-tab-pane v-if="result.resolved_json" key="binding" title="绑定解析"
-          ><ResolvedTable :resolved-json="result.resolved_json"
-        /></a-tab-pane>
-      </a-tabs>
+        </template>
+        <ResolvedTable v-else-if="activeResultTab === 'binding' && result.resolved_json" :resolved-json="result.resolved_json" />
+      </template>
     </template>
   </div>
 </template>
 
 <script setup lang="ts">
+import PageTitleTabs from "@/components/page-title-tabs/index.vue";
 import { computed, reactive, ref, watch } from "vue";
 import { listAllFactorTasks } from "@/api/factor";
 import { validateStrategy } from "@/api/strategy";
@@ -111,6 +118,15 @@ const tasks = ref<TaskOption[]>([]);
 const tasksLoading = ref(false);
 const running = ref(false);
 const result = ref<ValidateStrategyResult | null>(null);
+// 结果页签：有试算结果才有“试算结果”，有绑定解析才有“绑定解析”；当前页签不在了就落到第一个
+const resultTabs = computed(() => [
+  ...(result.value?.trial ? [{ key: "trial", label: "试算结果" }] : []),
+  ...(result.value?.resolved_json ? [{ key: "binding", label: "绑定解析" }] : [])
+]);
+const resultTab = ref("trial");
+const activeResultTab = computed(() =>
+  resultTabs.value.some(item => item.key === resultTab.value) ? resultTab.value : (resultTabs.value[0]?.key ?? "")
+);
 // 结果对应的 DSL：DSL 改了以后旧结果保留，但标明对应修改前的 DSL。
 const resultSource = ref("");
 const tasksError = ref("");
@@ -266,5 +282,9 @@ watch(
   .trial-bar {
     flex-direction: column;
   }
+}
+
+.result-tabs {
+  margin: var(--moox-space-2) 0;
 }
 </style>
