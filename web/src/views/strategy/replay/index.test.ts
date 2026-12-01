@@ -295,20 +295,33 @@ describe("strategy replay page", () => {
     expect(wrapper.findAll("button.replay-row")[1].attributes("aria-current")).toBe("true");
   });
 
-  it("按此配置重新发起：用回放详情里当时的配置填表单并打开发起抽屉，打开后表单不被重置", async () => {
+  it("按此配置重新发起：直接用已加载的回放详情填表单、清空旧 instance_strategy_id 并打开发起抽屉", async () => {
     const done = replay("r2", "succeeded", "{}", { dsl_yaml: "name: old_version", spot_fee_bps: 7 });
     api.listReplays.mockResolvedValue({ items: [done], page: { total: 1 } });
     api.getReplay.mockResolvedValue(done);
     const wrapper = mountPage();
     await flushPromises();
+    const form = (wrapper.vm as unknown as { form: Record<string, unknown> }).form;
+    form.instance_id = "inst-old";
+    form.instance_strategy_id = "s_old_pool";
+    api.getReplay.mockClear();
+
     await wrapper
       .findAll("button")
       .find(item => item.text() === "按此配置重新发起")!
       .trigger("click");
     await flushPromises();
+    expect(api.getReplay).not.toHaveBeenCalled();
     expect(nav.route.query.create).toBe("1");
-    const form = (wrapper.vm as unknown as { form: Record<string, unknown> }).form;
-    expect(form).toMatchObject({ source: "dsl", dsl_yaml: "name: old_version", tasks: { spot: "ftask_a" }, spot_fee_bps: 7 });
+    expect(form).toMatchObject({
+      source: "dsl",
+      dsl_yaml: "name: old_version",
+      instance_id: "",
+      instance_strategy_id: "",
+      single_market: "spot",
+      tasks: { spot: "ftask_a" },
+      spot_fee_bps: 7
+    });
   });
 
   it("keeps polling the selected running replay across cycles when the list page has none", async () => {
@@ -1848,7 +1861,7 @@ describe("strategy replay page URL state and create drawer", () => {
       expect(createObjectURL).toHaveBeenCalledTimes(1);
       expect(clickSpy).toHaveBeenCalledTimes(1);
       expect(revokeObjectURL).not.toHaveBeenCalled();
-      vi.advanceTimersByTime(1000);
+      vi.advanceTimersByTime(60_000);
       expect(revokeObjectURL).toHaveBeenCalledWith("blob:mock-csv");
       wrapper.unmount();
     } finally {
@@ -1972,8 +1985,7 @@ describe("strategy replay page URL state and create drawer", () => {
     await flushPromises();
     expect(api.listReplayInstrumentEvents).toHaveBeenLastCalledWith("r_kline", {
       instrument_id: "BTC-USDT",
-      market: "spot",
-      frequency: "1h"
+      market: "spot"
     });
     expect(wrapper.find(".kline-modal-stub").attributes("data-visible")).toBe("true");
     expect(wrapper.find(".kline-modal-stub").attributes("data-subject")).toBe("BTC-USDT");
@@ -1985,8 +1997,7 @@ describe("strategy replay page URL state and create drawer", () => {
     await flushPromises();
     expect(api.listReplayInstrumentEvents).toHaveBeenLastCalledWith("r_kline", {
       instrument_id: "ETH-USDT",
-      market: "swap",
-      frequency: "1h"
+      market: "swap"
     });
     expect(wrapper.find(".kline-modal-stub").attributes("data-subject")).toBe("ETH-USDT");
     expect(wrapper.find(".kline-modal-stub").attributes("data-subtitle")).toBe("永续");
