@@ -18,6 +18,7 @@ import (
 	orderapp "github.com/mooyang-code/moox/modules/trade/internal/application/order"
 	targetapp "github.com/mooyang-code/moox/modules/trade/internal/application/target"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/fundsettings"
+	operatordomain "github.com/mooyang-code/moox/modules/trade/internal/domain/operator"
 	orderdomain "github.com/mooyang-code/moox/modules/trade/internal/domain/order"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
@@ -234,13 +235,29 @@ func (h *liveHarness) adapter() (execution.ExecutionAdapter, error) {
 	return h.manager.Adapter(h.identity.AccountID)
 }
 
-func (h *liveHarness) ensureAccountReady(ctx context.Context) error {
-	if _, err := h.sync.SyncAccount(ctx, h.identity.AccountID); err != nil {
-		return err
+// smokeReadyPollInterval 是等待账户同步恢复就绪的轮询间隔（避开 OKX /api/v5/account/config 5次/2秒 限频）。
+var smokeReadyPollInterval = 750 * time.Millisecond
+
+const smokeSubmitMaxAttempts = 6
+
+func waitSmokeRetry(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
 	}
-	ticker := time.NewTicker(250 * time.Millisecond)
+}
+
+func (h *liveHarness) ensureAccountReady(ctx context.Context) error {
+	ticker := time.NewTicker(smokeReadyPollInterval)
 	defer ticker.Stop()
 	for {
+		if _, err := h.sync.SyncAccount(ctx, h.identity.AccountID); err != nil {
+			return err
+		}
 		account, err := h.store.GetTradingAccountByID(ctx, h.identity.AccountID)
 		if err != nil {
 			return err
@@ -248,15 +265,75 @@ func (h *liveHarness) ensureAccountReady(ctx context.Context) error {
 		if account.Ready {
 			return nil
 		}
-		if _, err := h.sync.SyncAccount(ctx, h.identity.AccountID); err != nil {
-			return err
-		}
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("wait smoke account ready after sync: %w", ctx.Err())
 		case <-ticker.C:
 		}
 	}
+}
+
+// placeOrderReady 在下单前确保账户就绪，并在 takeover 路径因瞬时私有流推送导致 ErrAccountNotReady
+// 被 operator.PlaceOrder 转为延迟受理（err == nil 且 ExchangeOrderID 为空）时，等账户同步恢复就绪后
+// 用同一 ActionID 重试推进提交，防止在没有 OperatorWorker 的冒烟进程里子单停在 PENDING 或超时挂死。
+func (h *liveHarness) placeOrderReady(
+	ctx context.Context,
+	command operatorapp.ManualOrderCommand,
+) (operatorapp.ManualOrderResult, error) {
+	var last operatorapp.ManualOrderResult
+	for attempt := 0; attempt < smokeSubmitMaxAttempts; attempt++ {
+		account, err := h.store.GetTradingAccountByID(ctx, h.identity.AccountID)
+		if err != nil {
+			return last, err
+		}
+		if attempt > 0 || !account.Ready {
+			if err := h.ensureAccountReady(ctx); err != nil {
+				return last, err
+			}
+		}
+		result, err := h.operator.PlaceOrder(ctx, command)
+		if err != nil {
+			return result, err
+		}
+		last = result
+		if result.Order.ExchangeOrderID != "" {
+			return result, nil
+		}
+		if result.Order.OrderID != "" {
+			local, getErr := h.store.GetOrder(ctx, smokeSpaceID, result.Order.OrderID)
+			if getErr == nil {
+				if local.ExchangeOrderID != "" {
+					result.Order = local
+					return result, nil
+				}
+				state := orderdomain.State(local.State)
+				if state == orderdomain.Pending || state == orderdomain.Submitting || state == orderdomain.SubmitUnknown {
+					if attempt+1 < smokeSubmitMaxAttempts {
+						if err := waitSmokeRetry(ctx, smokeReadyPollInterval); err != nil {
+							return result, err
+						}
+						continue
+					}
+					return result, fmt.Errorf("order %s remained %s without Exchange order ID after retries", local.OrderID, local.State)
+				}
+				return result, fmt.Errorf("order %s entered state %s without Exchange order ID", local.OrderID, local.State)
+			}
+		}
+		if result.Action.ActionID != "" {
+			action, getErr := h.store.GetOperatorAction(ctx, smokeSpaceID, result.Action.ActionID)
+			if getErr == nil && action.Status == string(operatordomain.StatusRunning) {
+				if attempt+1 < smokeSubmitMaxAttempts {
+					if err := waitSmokeRetry(ctx, smokeReadyPollInterval); err != nil {
+						return result, err
+					}
+					continue
+				}
+				return result, fmt.Errorf("manual order action %s stayed RUNNING without Exchange order ID after retries", action.ActionID)
+			}
+		}
+		return result, errors.New("Exchange accepted order without Exchange order ID")
+	}
+	return last, errors.New("manual order did not obtain Exchange order ID")
 }
 
 func runSubmitPhase(
@@ -307,7 +384,12 @@ func runSubmitPhase(
 		AccountID:        harness.identity.AccountID,
 		LogicalAccountID: harness.identity.LogicalAccountID,
 	}
-	for _, market := range options.activeMarkets() {
+	for i, market := range options.activeMarkets() {
+		if i > 0 {
+			if err := harness.ensureAccountReady(ctx); err != nil {
+				return fmt.Errorf("ensure account ready before %s passive submit: %w", market, err)
+			}
+		}
 		symbol := options.symbolFor(market)
 		instrumentRecord, err := harness.store.GetInstrumentInEnvironment(
 			ctx,
@@ -339,7 +421,7 @@ func runSubmitPhase(
 			return err
 		}
 		clientOrderID := xid.New().String()
-		result, err := harness.operator.PlaceOrder(
+		result, err := harness.placeOrderReady(
 			ctx,
 			operatorapp.ManualOrderCommand{
 				SpaceID: smokeSpaceID, ActionID: xid.New().String(), LogicalAccountID: harness.identity.LogicalAccountID,
@@ -380,7 +462,7 @@ func runSubmitPhase(
 		}
 		fmt.Printf("%s %s PASS submit client_order_id=%s exchange_order_id=%s\n",
 			options.Exchange, market, clientOrderID, result.Order.ExchangeOrderID)
-		state.Orders = append(state.Orders, smokeOrderState{
+		orderState := smokeOrderState{
 			MarketType:        market,
 			InstrumentID:      instrument.InstrumentID,
 			ExchangeSymbol:    instrument.ExchangeSymbol,
@@ -389,12 +471,11 @@ func runSubmitPhase(
 			ClientOrderID:     clientOrderID,
 			OrderID:           result.Order.OrderID,
 			ExchangeOrderID:   result.Order.ExchangeOrderID,
-		})
+		}
+		state.Orders = append(state.Orders, orderState)
 		if err := writeState(options.State, state); err != nil {
 			return err
 		}
-	}
-	for _, orderState := range state.Orders {
 		queried, err := adapter.GetOrder(ctx, exchange.NewSymbolKey(orderState.MarketType, orderState.ExchangeSymbol), orderState.ClientOrderID)
 		if err != nil {
 			return fmt.Errorf("query accepted %s order by client ID: %w", orderState.MarketType, err)
@@ -480,7 +561,7 @@ func exerciseSwapFill(ctx context.Context, harness *liveHarness, options smokeOp
 		return err
 	}
 	buyClientOrderID := xid.New().String()
-	buyResult, err := harness.operator.PlaceOrder(
+	buyResult, err := harness.placeOrderReady(
 		ctx,
 		operatorapp.ManualOrderCommand{
 			SpaceID: smokeSpaceID, ActionID: xid.New().String(), LogicalAccountID: harness.identity.LogicalAccountID,
@@ -493,6 +574,9 @@ func exerciseSwapFill(ctx context.Context, harness *liveHarness, options smokeOp
 	)
 	if err != nil {
 		return fmt.Errorf("submit swap fill buy: %w", err)
+	}
+	if buyResult.Order.ExchangeOrderID == "" {
+		return errors.New("swap fill buy returned empty Exchange order ID")
 	}
 	closed := false
 	defer func() {
@@ -547,7 +631,7 @@ func exerciseSwapFill(ctx context.Context, harness *liveHarness, options smokeOp
 		return fmt.Errorf("plan swap fill close failed: qty=%s err=%w", closeQty, err)
 	}
 	sellClientOrderID := xid.New().String()
-	sellResult, err := harness.operator.PlaceOrder(
+	sellResult, err := harness.placeOrderReady(
 		ctx,
 		operatorapp.ManualOrderCommand{
 			SpaceID: smokeSpaceID, ActionID: xid.New().String(), LogicalAccountID: harness.identity.LogicalAccountID,
@@ -560,6 +644,9 @@ func exerciseSwapFill(ctx context.Context, harness *liveHarness, options smokeOp
 	)
 	if err != nil {
 		return fmt.Errorf("submit swap fill close: %w", err)
+	}
+	if sellResult.Order.ExchangeOrderID == "" {
+		return errors.New("swap fill close returned empty Exchange order ID")
 	}
 	if err := waitLocalTerminal(ctx, harness, sellResult.Order.OrderID); err != nil {
 		return fmt.Errorf("wait swap fill close terminal: %w", err)
@@ -896,7 +983,7 @@ func cleanupTestExposure(
 	if quantity.Cmp(mustDecimal(instrument.MinExchangeQuantity).Mul(contractValue)) < 0 {
 		return delta, errors.New("test fill is below the Exchange cleanup minimum")
 	}
-	cleanup, err := harness.operator.PlaceOrder(
+	cleanup, err := harness.placeOrderReady(
 		ctx,
 		operatorapp.ManualOrderCommand{
 			SpaceID: smokeSpaceID, ActionID: xid.New().String(), LogicalAccountID: identity.LogicalAccountID,
@@ -908,6 +995,9 @@ func cleanupTestExposure(
 	)
 	if err != nil {
 		return delta, fmt.Errorf("reverse test fill: %w", err)
+	}
+	if cleanup.Order.ExchangeOrderID == "" {
+		return delta, errors.New("reverse cleanup order returned empty Exchange order ID")
 	}
 	if err := waitLocalTerminal(ctx, harness, cleanup.Order.OrderID); err != nil {
 		return delta, err
