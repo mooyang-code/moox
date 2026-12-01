@@ -21,10 +21,7 @@
 
       <div class="section-head">
         <h3 class="section-title">下架处理</h3>
-        <span class="tx-muted">
-          <template v-if="activeCount">进行中 {{ activeCount }} 条 · </template>列出
-          {{ delists.length }} 条（进行中的全部，另带最近结束的）
-        </span>
+        <span class="tx-muted">进行中 {{ activeCount }} 条 · 最近结束 {{ delists.length - activeCount }} 条</span>
       </div>
       <p class="tx-muted section-note">
         Trade 收到下架后立即禁止买入，下架前 24 小时、2 小时各规划一轮清仓（只平策略持有的部分），下架后 10
