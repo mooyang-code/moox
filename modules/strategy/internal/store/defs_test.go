@@ -111,3 +111,34 @@ func TestCreateDefinitionRevivesSoftDeletedID(t *testing.T) {
 		t.Fatalf("旧版本应保留：%+v err=%v", version, err)
 	}
 }
+
+// 仍被未删除的策略池成员引用的策略不能删除（返回 ErrInvalid 并列出策略池 ID）；
+// 策略池软删除后，成员策略即可正常软删除。
+func TestSoftDeleteDefinitionRejectedWhileReferencedByLivePool(t *testing.T) {
+	repo := openTestStore(t)
+	ctx := context.Background()
+	memberDSL := "name: member\nbar: 1h\nmarket: {select: spot}\nrules:\n  - {id: r, type: rank, score: close, select: {top: 1}, weight: 1}\n"
+	poolDSL := "name: pool\nbar: 1h\nstrategy_pool:\n  members:\n    - {id: a, strategy: member_a}\n  allocation: {method: fixed, ratios: {a: 1}}\n"
+	for _, def := range []Definition{
+		{StrategyID: "member_a", Name: "member_a", DSLYaml: memberDSL, DSLHash: "ha", CreatedAt: testNow},
+		{StrategyID: "member_b", Name: "member_b", DSLYaml: memberDSL, DSLHash: "hb", CreatedAt: testNow},
+		{StrategyID: "pool_1", Name: "pool_1", DSLYaml: poolDSL, DSLHash: "hp", CreatedAt: testNow},
+	} {
+		if err := repo.CreateDefinition(ctx, def); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := repo.SoftDeleteDefinition(ctx, "member_a", testNow.Add(time.Minute))
+	if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "pool_1") {
+		t.Fatalf("被未删除策略池引用的成员应返回 ErrInvalid 并列出池 ID：%v", err)
+	}
+	if err := repo.SoftDeleteDefinition(ctx, "member_b", testNow.Add(time.Minute)); err != nil {
+		t.Fatalf("未被策略池引用的策略应可删除：%v", err)
+	}
+	if err := repo.SoftDeleteDefinition(ctx, "pool_1", testNow.Add(2*time.Minute)); err != nil {
+		t.Fatalf("删除策略池本身应成功：%v", err)
+	}
+	if err := repo.SoftDeleteDefinition(ctx, "member_a", testNow.Add(3*time.Minute)); err != nil {
+		t.Fatalf("策略池已软删除后应允许删除成员策略：%v", err)
+	}
+}

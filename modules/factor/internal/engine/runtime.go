@@ -74,14 +74,15 @@ type Runtime struct {
 	series   *seriesstore.Store
 	data     *localdata.Data
 	// sources 判断数据源当前能不能计算，运行时就是本地数据层 data。
-	sources sourceGate
-	admit   *memadmit.Admitter
-	health  *healthz.State
-	life    *lifecycle.Controller
-	checks  taskChecks
-	writes  *inflight
-	udf     *udfModules
-	replays *replayManager
+	sources  sourceGate
+	admit    *memadmit.Admitter
+	health   *healthz.State
+	life     *lifecycle.Controller
+	checks   taskChecks
+	writes   *inflight
+	pauseSig pauseSignal
+	udf      *udfModules
+	replays  *replayManager
 
 	// reconcileMu serializes consumer start/stop; consumerMu only guards the
 	// pointer so status and health reads never wait on EventBus I/O.
@@ -246,6 +247,7 @@ func Initialize(ctx context.Context, s *server.Server, cfg *Config, version stri
 		recalcexec.WithWatermark(committedThrough{r.continuity}.CommittedThrough),
 		recalcexec.WithMemoryBudget(int64(cfg.Compute.MaxMemory)),
 		recalcexec.WithWriteScope(func(ctx context.Context, taskID string) (func(), bool) { return r.beginWrite(ctx, taskID, true, true) }),
+		recalcexec.WithPauseSignal(r.pauseSig.signal),
 		recalcexec.WithParamReader(recalcexec.NewStorageParamReader(r.storage)), recalcexec.WithHistory(r.data))
 	recalc := &recalcLoop{client: r.manager, executor: executor, source: r.storage, active: r.active, poll: cfg.Recalc.PollInterval,
 		prepare: r.prepareJobModules, pullAllowed: r.pullAllowed, moduleOpen: r.moduleRunning, pulling: func() func() { return r.writes.enter("") },

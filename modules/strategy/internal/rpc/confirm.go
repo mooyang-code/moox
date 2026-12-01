@@ -35,7 +35,7 @@ func (s *Service) ConfirmStrategyInstance(ctx context.Context, req *strategypb.C
 	}
 	if instance.ConfirmedAt == nil {
 		if err := s.Store.ConfirmInstance(ctx, instance.InstanceID, *instance.SessionID, s.nowTime()); err != nil {
-			return &strategypb.ConfirmStrategyInstanceRsp{RetInfo: invalid(err), Instance: instanceProto(instance)}, nil
+			return &strategypb.ConfirmStrategyInstanceRsp{RetInfo: writeError(err), Instance: instanceProto(instance)}, nil
 		}
 	}
 	confirmed, err := s.Store.GetInstance(ctx, instance.InstanceID)

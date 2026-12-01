@@ -127,17 +127,25 @@ func (d storageData) HistorySubjectsWithin(ctx context.Context, plan Plan, limit
 	return out, nil
 }
 
-// probeColumn 是确认候选标的有没有行时读的那一列：计划的携带列或成员的第一个输入列。
+// probeColumn 是确认候选标的有没有行时读的那一列：计划的携带列或成员的第一个非虚拟输入列。
 func probeColumn(plan Plan) string {
-	if len(plan.CarryColumns) > 0 {
-		return plan.CarryColumns[0]
+	for _, col := range plan.CarryColumns {
+		if col != serieswindow.FilledColumn {
+			return col
+		}
 	}
 	for _, member := range plan.Members {
-		if compiled := member.Factor.Compiled(); compiled != nil && len(compiled.InputColumns) > 0 {
-			return compiled.InputColumns[0]
+		if compiled := member.Factor.Compiled(); compiled != nil {
+			for _, col := range compiled.InputColumns {
+				if col != serieswindow.FilledColumn {
+					return col
+				}
+			}
 		}
-		if len(member.Factor.InputColumns) > 0 {
-			return member.Factor.InputColumns[0]
+		for _, col := range member.Factor.InputColumns {
+			if col != serieswindow.FilledColumn {
+				return col
+			}
 		}
 	}
 	return ""
@@ -167,10 +175,19 @@ func (d storageData) Load(ctx context.Context, plan Plan) (DataResult, error) {
 	}
 	cols := make(map[string]*seriesstore.Columns, len(frames))
 	rows := make(map[string]*storageio.Frame, len(frames))
-	var numeric []string
-	for subject, frame := range frames {
-		fields, positions := numericFields(frame)
-		numeric = fields.names()
+	subjects := make([]string, 0, len(frames))
+	for subject := range frames {
+		subjects = append(subjects, subject)
+	}
+	sort.Strings(subjects)
+	numeric := unionNumericFields(frames, subjects)
+	numericAllowed := make(map[string]bool, len(numeric))
+	for _, name := range numeric {
+		numericAllowed[name] = true
+	}
+	for _, subject := range subjects {
+		frame := frames[subject]
+		fields, positions := numericFieldsFor(frame, numericAllowed)
 		c := seriesstore.NewColumns(fields.fields, len(frame.Rows))
 		sorted := append([][]any(nil), frame.Rows...)
 		sort.SliceStable(sorted, func(i, j int) bool {
@@ -216,37 +233,62 @@ func (storageData) WindowStatuses() []WarmupStatus { return nil }
 
 type fieldList struct{ fields []seriesstore.Field }
 
-func (f fieldList) names() []string {
-	out := make([]string, len(f.fields))
-	for i, x := range f.fields {
-		out[i] = x.Name
+// unionNumericFields 跨全部标的取数值列的并集并排序，不随 map 遍历顺序变化：
+// 在任意标的中见过非数值（非 nil、非 float64/int64）的列被排除；其余在任意标的中见过数值或全部标的均无行时保留。
+func unionNumericFields(frames map[string]*storageio.Frame, subjects []string) []string {
+	nonNumeric := map[string]bool{}
+	candidates := map[string]bool{}
+	anyRows := false
+	for _, subject := range subjects {
+		frame := frames[subject]
+		if len(frame.Rows) > 0 {
+			anyRows = true
+		}
+		for i := 2; i < len(frame.Columns); i++ {
+			name := frame.Columns[i]
+			for _, row := range frame.Rows {
+				if row[i] == nil {
+					continue
+				}
+				switch row[i].(type) {
+				case float64, int64:
+					candidates[name] = true
+				default:
+					nonNumeric[name] = true
+				}
+				break
+			}
+		}
 	}
+	if !anyRows {
+		for _, subject := range subjects {
+			frame := frames[subject]
+			for i := 2; i < len(frame.Columns); i++ {
+				candidates[frame.Columns[i]] = true
+			}
+		}
+	}
+	out := make([]string, 0, len(candidates))
+	for name := range candidates {
+		if !nonNumeric[name] {
+			out = append(out, name)
+		}
+	}
+	sort.Strings(out)
 	return out
 }
 
-// numericFields 取帧里的数值列（按第一个非空值判断类型）。
-func numericFields(frame *storageio.Frame) (fieldList, []int) {
+// numericFieldsFor 按已汇总的数值列集合取出该帧对应的字段与列下标。
+func numericFieldsFor(frame *storageio.Frame, allowed map[string]bool) (fieldList, []int) {
 	var out fieldList
 	var positions []int
 	for i := 2; i < len(frame.Columns); i++ {
-		numeric := true
-		seen := false
-		for _, row := range frame.Rows {
-			if row[i] == nil {
-				continue
-			}
-			seen = true
-			switch row[i].(type) {
-			case float64, int64:
-			default:
-				numeric = false
-			}
-			break
+		name := frame.Columns[i]
+		if !allowed[name] {
+			continue
 		}
-		if numeric && (seen || len(frame.Rows) == 0) {
-			out.fields = append(out.fields, seriesstore.Field{Name: frame.Columns[i], Type: seriesstore.TypeFloat64})
-			positions = append(positions, i)
-		}
+		out.fields = append(out.fields, seriesstore.Field{Name: name, Type: seriesstore.TypeFloat64})
+		positions = append(positions, i)
 	}
 	return out, positions
 }
