@@ -111,10 +111,11 @@ func (p *pauseSignal) signal() <-chan struct{} {
 	return p.ch
 }
 
-func (p *pauseSignal) setPaused(paused bool) {
+// sync 在持锁期间读取最新的暂停状态并同步通道，避免锁外读状态再更新引发的 TOCTOU 竞态。
+func (p *pauseSignal) sync(isPaused func() bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if paused {
+	if isPaused() {
 		if p.paused {
 			return
 		}

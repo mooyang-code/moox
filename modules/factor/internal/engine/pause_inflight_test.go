@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -311,4 +312,50 @@ func TestPauseCancelsInflightRecalcChunkAndQuiescesPromptly(t *testing.T) {
 	statuses := reportedStatuses(client)
 	require.NotContains(t, statuses, jobStatusFailed, "暂停中断不能把补算作业标为 failed")
 	require.Equal(t, []string{jobStatusQueued}, statuses, "作业应归还为 queued 以便恢复后继续")
+}
+
+// 1D-7：高频并发暂停与恢复交错下，pauseSignal 在持锁期间读取最新生命周期阶段，
+// 结束后通道开关状态始终与 r.life.Stage() 严格一致，不会卡死在过期暂停态或漏取消。
+func TestPauseSignalStaysConsistentUnderConcurrentPauseResume(t *testing.T) {
+	r, _ := newLifecycleRuntime(t)
+	startRunningModule(t, r)
+	ctx := context.Background()
+
+	assertMatchesStage := func(label string) {
+		t.Helper()
+		wantPaused := r.life.Stage() == lifecycle.StagePaused
+		select {
+		case <-r.pauseSig.signal():
+			require.True(t, wantPaused, "%s：生命周期已非暂停（%s），但 pauseSig 仍处于关闭态", label, r.life.Stage())
+		default:
+			require.False(t, wantPaused, "%s：生命周期处于暂停，但 pauseSig 未关闭", label)
+		}
+	}
+
+	var wg sync.WaitGroup
+	for g := 0; g < 4; g++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := 0; i < 40; i++ {
+				if (id+i)%2 == 0 {
+					_, _ = r.life.Execute(ctx, lifecycle.Request{Command: lifecycle.CmdPause})
+				} else {
+					_, _ = r.life.Execute(ctx, lifecycle.Request{Command: lifecycle.CmdResume})
+				}
+				_ = r.pauseSig.signal()
+			}
+		}(g)
+	}
+	wg.Wait()
+	assertMatchesStage("并发暂停/恢复结束后")
+
+	// 显式收尾到暂停再恢复到运行，确认状态机与 pauseSig 仍能正常切换。
+	_, err := r.life.Execute(ctx, lifecycle.Request{Command: lifecycle.CmdPause})
+	require.NoError(t, err)
+	assertMatchesStage("显式暂停后")
+
+	_, err = r.life.Execute(ctx, lifecycle.Request{Command: lifecycle.CmdResume})
+	require.NoError(t, err)
+	assertMatchesStage("显式恢复后")
 }
