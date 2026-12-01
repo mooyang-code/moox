@@ -327,14 +327,31 @@ func (b *Backfiller) Submit(ctx context.Context, request JobRequest, source stri
 	return b.submit(ctx, request, source, MaxChunksPerJob)
 }
 
+// periodGapMaxAge 是单期立即补采只处理的期龄：期结束超过这么久的（例如 collector-stream 断连后一次补报的积压）留给自动扫描按水位合并追赶。
+const periodGapMaxAge = 10 * time.Minute
+
 // SubmitPeriodGap 为推送采集上报缺失的一期建自动补采作业（只补这个数据集这一期，先查缺口，没有缺口不建）。
-// 自动扫描对未结束的同数据集自动作业会跳过，不会重复建；两边先后建出同一缺口的作业时写入是幂等的。
+// 与自动扫描同一互斥：这个数据集已有未结束的自动作业时不建，持续中断时退化为原来的按水位扫描，不会每期各建一个作业；
+// 期结束已超过 periodGapMaxAge 的也不建。
 func (b *Backfiller) SubmitPeriodGap(ctx context.Context, spaceID, datasetID, frequencyName string, period time.Time) (string, int, error) {
 	frequency, err := marketdata.ParseFrequency(frequencyName)
 	if err != nil {
 		return "", 0, err
 	}
-	request := JobRequest{SpaceID: spaceID, DatasetID: datasetID, From: period, To: frequency.BarEnd(period)}
+	end := frequency.BarEnd(period)
+	if b.now().Sub(end) > periodGapMaxAge {
+		return "", 0, nil
+	}
+	active, err := b.Store.ActiveJobs(ctx, spaceID)
+	if err != nil {
+		return "", 0, err
+	}
+	for _, job := range active {
+		if job.Source == store.BackfillSourceAuto && (job.DatasetID == "" || (job.DatasetID == datasetID && (job.Frequency == "" || job.Frequency == frequencyName))) {
+			return "", 0, nil
+		}
+	}
+	request := JobRequest{SpaceID: spaceID, DatasetID: datasetID, From: period, To: end}
 	return b.submit(ctx, request, store.BackfillSourceAuto, autoMaxChunks)
 }
 
