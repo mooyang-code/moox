@@ -1332,6 +1332,82 @@ func (s *Store) ListFills(ctx context.Context, spaceID string, query FillQuery) 
 	return fillRecordsFromRows(rows), total, nil
 }
 
+// ListFillsByLogicalAccounts 按组合列表、基础标的（可选）与时间窗批量读取最新 limit 笔成交明细
+// （触发上限时保留最新成交而非最旧成交，返回切片按成交时间升序排列便于主图叠加）。
+func (s *Store) ListFillsByLogicalAccounts(
+	ctx context.Context,
+	spaceID string,
+	logicalAccountIDs []string,
+	asset string,
+	startMS, endMS int64,
+	limit int,
+) ([]FillRecord, bool, error) {
+	if len(logicalAccountIDs) == 0 {
+		return nil, false, nil
+	}
+	ids := dedupeNonEmptyStrings(logicalAccountIDs)
+	if len(ids) == 0 {
+		return nil, false, nil
+	}
+	if limit <= 0 {
+		limit = 2000
+	}
+	upperAsset := strings.ToUpper(strings.TrimSpace(asset))
+	var escapedPrefix string
+	if upperAsset != "" {
+		escapedPrefix = escapeLike(upperAsset) + "-%"
+	}
+	// 每分片按倒序多取 1 条：超限时截留最新的 limit 条，再合并排序并最终转为升序返回。
+	fetchLimit := limit + 1
+	var all []fillRow
+	truncated := false
+	for _, chunk := range chunkStrings(ids, inClauseChunkSize) {
+		db := s.db.WithContext(ctx).Table("t_order_fills").
+			Where("c_space_id = ? AND c_logical_account_id IN ?", spaceID, chunk)
+		if upperAsset != "" {
+			db = db.Where("(UPPER(c_instrument_id) = ? OR UPPER(c_instrument_id) LIKE ? ESCAPE '\\')", upperAsset, escapedPrefix)
+		}
+		if startMS > 0 {
+			db = db.Where("c_traded_at >= ?", startMS)
+		}
+		if endMS > 0 {
+			db = db.Where("c_traded_at <= ?", endMS)
+		}
+		var rows []fillRow
+		if err := db.Order("c_traded_at DESC, c_fill_id DESC").Limit(fetchLimit).Find(&rows).Error; err != nil {
+			return nil, false, err
+		}
+		if len(rows) > limit {
+			truncated = true
+			rows = rows[:limit]
+		}
+		all = append(all, rows...)
+	}
+	if len(ids) > inClauseChunkSize {
+		slices.SortFunc(all, func(a, b fillRow) int {
+			if a.TradedAt != b.TradedAt {
+				if a.TradedAt > b.TradedAt {
+					return -1
+				}
+				return 1
+			}
+			return strings.Compare(b.FillID, a.FillID)
+		})
+	}
+	if len(all) > limit {
+		truncated = true
+		all = all[:limit]
+	}
+	// 转为按成交时间升序排列，供 K 线主图从左到右叠加买卖打点。
+	slices.Reverse(all)
+	return fillRecordsFromRows(all), truncated, nil
+}
+
+func escapeLike(raw string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return r.Replace(raw)
+}
+
 func fillRecordsFromRows(rows []fillRow) []FillRecord {
 	records := make([]FillRecord, 0, len(rows))
 	for _, row := range rows {

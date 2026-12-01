@@ -8,6 +8,7 @@ import (
 
 	portfolioapp "github.com/mooyang-code/moox/modules/trade/internal/application/portfolio"
 	positionapp "github.com/mooyang-code/moox/modules/trade/internal/application/position"
+	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
 	tradepb "github.com/mooyang-code/moox/modules/trade/proto/tradegen"
 	"github.com/mooyang-code/moox/packages/spacecontext"
@@ -162,4 +163,52 @@ func TestPortfolioTagAndCrossAccountExposureRPCs(t *testing.T) {
 	missing, err := console.DeletePortfolioTag(ctx, &tradepb.DeletePortfolioTagReq{TagId: tagID})
 	require.NoError(t, err)
 	require.Equal(t, tradepb.ErrorCode_NOT_FOUND, missing.GetRetInfo().GetCode())
+
+	// 7. 盈亏贡献榜与持仓复盘 RPC（含未配置 K 线源报错文案与正常返回）。
+	noKlineRsp, err := console.QueryPositionPnlLeaders(ctx, &tradepb.QueryPositionPnlLeadersReq{
+		LogicalAccountId: "la-1", WindowHours: 24,
+	})
+	require.NoError(t, err)
+	require.NotEqual(t, tradepb.ErrorCode_SUCCESS, noKlineRsp.GetRetInfo().GetCode())
+	require.Contains(t, noKlineRsp.GetRetInfo().GetMsg(), "公开 K 线")
+	require.NotEqual(t, internalErrorMessage, noKlineRsp.GetRetInfo().GetMsg())
+
+	hourMS := int64(time.Hour / time.Millisecond)
+	console.Portfolio.Klines = stubPublicKlines{klines: []exchange.Kline{
+		{OpenTime: now.UnixMilli() - 25*hourMS, CloseTime: now.UnixMilli() - 24*hourMS - 1, Open: "55000", High: "56000", Low: "54500", Close: "55000", Volume: "100"},
+	}}
+	leadersRsp, err := console.QueryPositionPnlLeaders(ctx, &tradepb.QueryPositionPnlLeadersReq{
+		Environment: tradepb.AccountEnvironment_ACCOUNT_ENVIRONMENT_PAPER, WindowHours: 24,
+	})
+	require.NoError(t, err)
+	require.Equal(t, tradepb.ErrorCode_SUCCESS, leadersRsp.GetRetInfo().GetCode())
+	require.Equal(t, portfolioapp.PnlLeadersDisclaimer, leadersRsp.GetNote())
+	require.Len(t, leadersRsp.GetGainers(), 1)
+	require.Equal(t, "BTC", leadersRsp.GetGainers()[0].GetAsset())
+	require.Equal(t, "750", leadersRsp.GetGainers()[0].GetEstimatedPnl())
+
+	detailRsp, err := console.GetPositionAssetDetail(ctx, &tradepb.GetPositionAssetDetailReq{
+		Asset: "BTC", LogicalAccountId: "la-1", Days: 7,
+	})
+	require.NoError(t, err)
+	require.Equal(t, tradepb.ErrorCode_SUCCESS, detailRsp.GetRetInfo().GetCode())
+	require.Equal(t, "BTC", detailRsp.GetAsset())
+	require.Len(t, detailRsp.GetKlines(), 1)
+	require.Equal(t, int32(5), detailRsp.GetFillRetentionDays())
+	require.Contains(t, detailRsp.GetFillRetentionNote(), "5 天")
+
+	// 非加密货币空间拒绝。
+	stockLeaders, err := console.QueryPositionPnlLeaders(otherCtx, &tradepb.QueryPositionPnlLeadersReq{
+		Environment: tradepb.AccountEnvironment_ACCOUNT_ENVIRONMENT_PAPER,
+	})
+	require.NoError(t, err)
+	require.Equal(t, tradepb.ErrorCode_INVALID_PARAM, stockLeaders.GetRetInfo().GetCode())
+}
+
+type stubPublicKlines struct {
+	klines []exchange.Kline
+}
+
+func (s stubPublicKlines) FetchKlines(context.Context, exchange.KlineQuery) ([]exchange.Kline, error) {
+	return s.klines, nil
 }

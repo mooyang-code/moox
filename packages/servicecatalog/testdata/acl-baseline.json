@@ -3,9 +3,9 @@
   "summary": {
     "components": 16,
     "services": 23,
-    "methods": 300,
-    "read_only_methods": 137,
-    "retryable_methods": 140,
+    "methods": 302,
+    "read_only_methods": 139,
+    "retryable_methods": 142,
     "callers": 19,
     "principals": 1
   },
@@ -1751,6 +1751,12 @@
           "timeout_ms": 15000
         },
         {
+          "name": "GetPositionAssetDetail",
+          "read_only": true,
+          "retryable": true,
+          "timeout_ms": 15000
+        },
+        {
           "name": "GetTradingAccount",
           "read_only": true,
           "retryable": true,
@@ -1863,6 +1869,12 @@
           "read_only": true,
           "retryable": true,
           "timeout_ms": 5000
+        },
+        {
+          "name": "QueryPositionPnlLeaders",
+          "read_only": true,
+          "retryable": true,
+          "timeout_ms": 15000
         },
         {
           "name": "ReinspectTradingAccount",
@@ -2208,6 +2220,7 @@
       "trpc.moox.trade.TradeConsoleService/GetOperatorAction",
       "trpc.moox.trade.TradeConsoleService/GetOrder",
       "trpc.moox.trade.TradeConsoleService/GetPortfolioPerformance",
+      "trpc.moox.trade.TradeConsoleService/GetPositionAssetDetail",
       "trpc.moox.trade.TradeConsoleService/GetTradingAccount",
       "trpc.moox.trade.TradeConsoleService/InspectExchangeCredential",
       "trpc.moox.trade.TradeConsoleService/ListAccountLedger",
@@ -2227,6 +2240,7 @@
       "trpc.moox.trade.TradeConsoleService/PauseLogicalAccount",
       "trpc.moox.trade.TradeConsoleService/QueryCrossAccountExposure",
       "trpc.moox.trade.TradeConsoleService/QueryEquityCurve",
+      "trpc.moox.trade.TradeConsoleService/QueryPositionPnlLeaders",
       "trpc.moox.trade.TradeConsoleService/ReinspectTradingAccount",
       "trpc.moox.trade.TradeConsoleService/RemoveLogicalAccountMember",
       "trpc.moox.trade.TradeConsoleService/ResolveWalletTransfer",
@@ -2515,6 +2529,7 @@
       "trpc.moox.trade.TradeConsoleService/GetOperatorAction",
       "trpc.moox.trade.TradeConsoleService/GetOrder",
       "trpc.moox.trade.TradeConsoleService/GetPortfolioPerformance",
+      "trpc.moox.trade.TradeConsoleService/GetPositionAssetDetail",
       "trpc.moox.trade.TradeConsoleService/GetTradingAccount",
       "trpc.moox.trade.TradeConsoleService/InspectExchangeCredential",
       "trpc.moox.trade.TradeConsoleService/ListAccountLedger",
@@ -2534,6 +2549,7 @@
       "trpc.moox.trade.TradeConsoleService/PauseLogicalAccount",
       "trpc.moox.trade.TradeConsoleService/QueryCrossAccountExposure",
       "trpc.moox.trade.TradeConsoleService/QueryEquityCurve",
+      "trpc.moox.trade.TradeConsoleService/QueryPositionPnlLeaders",
       "trpc.moox.trade.TradeConsoleService/ReinspectTradingAccount",
       "trpc.moox.trade.TradeConsoleService/RemoveLogicalAccountMember",
       "trpc.moox.trade.TradeConsoleService/ResolveWalletTransfer",

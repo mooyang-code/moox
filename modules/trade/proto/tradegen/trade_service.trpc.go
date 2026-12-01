@@ -121,6 +121,10 @@ type TradeConsoleServiceService interface {
 	SetPortfolioTagMembers(ctx context.Context, req *SetPortfolioTagMembersReq) (*SetPortfolioTagMembersRsp, error)
 
 	QueryCrossAccountExposure(ctx context.Context, req *QueryCrossAccountExposureReq) (*QueryCrossAccountExposureRsp, error)
+	// QueryPositionPnlLeaders 加密货币盈亏贡献榜与单标的 K 线复盘（一期 1A，仅加密货币空间）。
+	QueryPositionPnlLeaders(ctx context.Context, req *QueryPositionPnlLeadersReq) (*QueryPositionPnlLeadersRsp, error)
+
+	GetPositionAssetDetail(ctx context.Context, req *GetPositionAssetDetailReq) (*GetPositionAssetDetailRsp, error)
 	// GetLifecycle GetLifecycle 读 Trade 模块的暂停与恢复追赶状态（设计 3.7，请求与响应见 moox_common.proto）。
 	GetLifecycle(ctx context.Context, req *commonpb.GetLifecycleReq) (*commonpb.GetLifecycleRsp, error)
 	// ControlLifecycle ControlLifecycle 暂停、恢复与放行 Trade：暂停要等在途的订单提交结束（最长 30 秒），不撤单、不平仓。
@@ -1045,6 +1049,42 @@ func TradeConsoleServiceService_QueryCrossAccountExposure_Handler(svr interface{
 	return rsp, nil
 }
 
+func TradeConsoleServiceService_QueryPositionPnlLeaders_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &QueryPositionPnlLeadersReq{}
+	filters, err := f(req)
+	if err != nil {
+		return nil, err
+	}
+	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
+		return svr.(TradeConsoleServiceService).QueryPositionPnlLeaders(ctx, reqbody.(*QueryPositionPnlLeadersReq))
+	}
+
+	var rsp interface{}
+	rsp, err = filters.Filter(ctx, req, handleFunc)
+	if err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func TradeConsoleServiceService_GetPositionAssetDetail_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &GetPositionAssetDetailReq{}
+	filters, err := f(req)
+	if err != nil {
+		return nil, err
+	}
+	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
+		return svr.(TradeConsoleServiceService).GetPositionAssetDetail(ctx, reqbody.(*GetPositionAssetDetailReq))
+	}
+
+	var rsp interface{}
+	rsp, err = filters.Filter(ctx, req, handleFunc)
+	if err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
 func TradeConsoleServiceService_GetLifecycle_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &commonpb.GetLifecycleReq{}
 	filters, err := f(req)
@@ -1291,6 +1331,14 @@ var TradeConsoleServiceServer_ServiceDesc = server.ServiceDesc{
 			Func: TradeConsoleServiceService_QueryCrossAccountExposure_Handler,
 		},
 		{
+			Name: "/trpc.moox.trade.TradeConsoleService/QueryPositionPnlLeaders",
+			Func: TradeConsoleServiceService_QueryPositionPnlLeaders_Handler,
+		},
+		{
+			Name: "/trpc.moox.trade.TradeConsoleService/GetPositionAssetDetail",
+			Func: TradeConsoleServiceService_GetPositionAssetDetail_Handler,
+		},
+		{
 			Name: "/trpc.moox.trade.TradeConsoleService/GetLifecycle",
 			Func: TradeConsoleServiceService_GetLifecycle_Handler,
 		},
@@ -1470,6 +1518,14 @@ func (s *UnimplementedTradeConsoleService) QueryCrossAccountExposure(ctx context
 	return nil, errors.New("rpc QueryCrossAccountExposure of service TradeConsoleService is not implemented")
 }
 
+// QueryPositionPnlLeaders 加密货币盈亏贡献榜与单标的 K 线复盘（一期 1A，仅加密货币空间）。
+func (s *UnimplementedTradeConsoleService) QueryPositionPnlLeaders(ctx context.Context, req *QueryPositionPnlLeadersReq) (*QueryPositionPnlLeadersRsp, error) {
+	return nil, errors.New("rpc QueryPositionPnlLeaders of service TradeConsoleService is not implemented")
+}
+func (s *UnimplementedTradeConsoleService) GetPositionAssetDetail(ctx context.Context, req *GetPositionAssetDetailReq) (*GetPositionAssetDetailRsp, error) {
+	return nil, errors.New("rpc GetPositionAssetDetail of service TradeConsoleService is not implemented")
+}
+
 // GetLifecycle GetLifecycle 读 Trade 模块的暂停与恢复追赶状态（设计 3.7，请求与响应见 moox_common.proto）。
 func (s *UnimplementedTradeConsoleService) GetLifecycle(ctx context.Context, req *commonpb.GetLifecycleReq) (*commonpb.GetLifecycleRsp, error) {
 	return nil, errors.New("rpc GetLifecycle of service TradeConsoleService is not implemented")
@@ -1589,6 +1645,10 @@ type TradeConsoleServiceClientProxy interface {
 	SetPortfolioTagMembers(ctx context.Context, req *SetPortfolioTagMembersReq, opts ...client.Option) (rsp *SetPortfolioTagMembersRsp, err error)
 
 	QueryCrossAccountExposure(ctx context.Context, req *QueryCrossAccountExposureReq, opts ...client.Option) (rsp *QueryCrossAccountExposureRsp, err error)
+	// QueryPositionPnlLeaders 加密货币盈亏贡献榜与单标的 K 线复盘（一期 1A，仅加密货币空间）。
+	QueryPositionPnlLeaders(ctx context.Context, req *QueryPositionPnlLeadersReq, opts ...client.Option) (rsp *QueryPositionPnlLeadersRsp, err error)
+
+	GetPositionAssetDetail(ctx context.Context, req *GetPositionAssetDetailReq, opts ...client.Option) (rsp *GetPositionAssetDetailRsp, err error)
 	// GetLifecycle GetLifecycle 读 Trade 模块的暂停与恢复追赶状态（设计 3.7，请求与响应见 moox_common.proto）。
 	GetLifecycle(ctx context.Context, req *commonpb.GetLifecycleReq, opts ...client.Option) (rsp *commonpb.GetLifecycleRsp, err error)
 	// ControlLifecycle ControlLifecycle 暂停、恢复与放行 Trade：暂停要等在途的订单提交结束（最长 30 秒），不撤单、不平仓。
@@ -2618,6 +2678,46 @@ func (c *TradeConsoleServiceClientProxyImpl) QueryCrossAccountExposure(ctx conte
 	callopts = append(callopts, c.opts...)
 	callopts = append(callopts, opts...)
 	rsp := &QueryCrossAccountExposureRsp{}
+	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func (c *TradeConsoleServiceClientProxyImpl) QueryPositionPnlLeaders(ctx context.Context, req *QueryPositionPnlLeadersReq, opts ...client.Option) (*QueryPositionPnlLeadersRsp, error) {
+	ctx, msg := codec.WithCloneMessage(ctx)
+	defer codec.PutBackMessage(msg)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/QueryPositionPnlLeaders")
+	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithCalleeApp("moox")
+	msg.WithCalleeServer("trade")
+	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeMethod("QueryPositionPnlLeaders")
+	msg.WithSerializationType(codec.SerializationTypePB)
+	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
+	callopts = append(callopts, c.opts...)
+	callopts = append(callopts, opts...)
+	rsp := &QueryPositionPnlLeadersRsp{}
+	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func (c *TradeConsoleServiceClientProxyImpl) GetPositionAssetDetail(ctx context.Context, req *GetPositionAssetDetailReq, opts ...client.Option) (*GetPositionAssetDetailRsp, error) {
+	ctx, msg := codec.WithCloneMessage(ctx)
+	defer codec.PutBackMessage(msg)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/GetPositionAssetDetail")
+	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithCalleeApp("moox")
+	msg.WithCalleeServer("trade")
+	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeMethod("GetPositionAssetDetail")
+	msg.WithSerializationType(codec.SerializationTypePB)
+	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
+	callopts = append(callopts, c.opts...)
+	callopts = append(callopts, opts...)
+	rsp := &GetPositionAssetDetailRsp{}
 	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
 		return nil, err
 	}

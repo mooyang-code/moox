@@ -31,8 +31,10 @@ import (
 	"github.com/mooyang-code/moox/modules/trade/internal/eventconsumer"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange/ashare"
+	"github.com/mooyang-code/moox/modules/trade/internal/exchange/binance"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange/hkex"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange/httpclient"
+	"github.com/mooyang-code/moox/modules/trade/internal/exchange/okx"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange/stockfeed"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange/usstock"
 	"github.com/mooyang-code/moox/modules/trade/internal/execution"
@@ -497,14 +499,20 @@ func initialize(
 		})
 	}
 	cashflowService := &cashflowapp.Service{Store: tradeStore}
+	publicKlines := portfolioapp.NewPublicKlineService(
+		binance.NewPublicKlineClient("", ""),
+		okx.NewPublicKlineClient(""),
+	)
 	performanceService := &performanceapp.Service{
 		Store:                    tradeStore,
+		BTCPrices:                publicKlines,
 		DrawdownWarningThreshold: cfg.Portfolio.DrawdownWarningThreshold,
 	}
 	positionQuery := &positionapp.Query{Store: tradeStore.ReadOnly(), Adapters: manager}
 	portfolioService := &portfolioapp.Service{
 		Store:                         tradeStore,
 		Positions:                     positionQuery,
+		Klines:                        publicKlines,
 		DrawdownWarningThreshold:      cfg.Portfolio.DrawdownWarningThreshold,
 		ConcentrationWarningThreshold: cfg.Portfolio.ConcentrationWarningThreshold,
 	}
