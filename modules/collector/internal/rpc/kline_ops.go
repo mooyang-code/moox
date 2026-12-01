@@ -10,6 +10,7 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/klinecheck"
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
 	pb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
+	"github.com/mooyang-code/moox/packages/avoidwin"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -95,9 +96,13 @@ func (s *Service) SubmitKlineBackfill(ctx context.Context, req *pb.SubmitKlineBa
 	if err != nil {
 		return &pb.SubmitKlineBackfillRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, err.Error())}, nil
 	}
+	avoid, err := avoidwin.Parse(req.GetAvoid())
+	if err != nil {
+		return &pb.SubmitKlineBackfillRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, err.Error())}, nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, klineOpsTimeout)
 	defer cancel()
-	jobID, chunks, err := s.klineOps.Submit(ctx, klinecheck.JobRequest{SpaceID: strings.TrimSpace(req.GetSpaceId()), DatasetID: strings.TrimSpace(req.GetDatasetId()), SubjectID: strings.TrimSpace(req.GetSubjectId()), From: from, To: to, Force: req.GetForce()}, store.BackfillSourceManual)
+	jobID, chunks, err := s.klineOps.Submit(ctx, klinecheck.JobRequest{SpaceID: strings.TrimSpace(req.GetSpaceId()), DatasetID: strings.TrimSpace(req.GetDatasetId()), SubjectID: strings.TrimSpace(req.GetSubjectId()), From: from, To: to, Force: req.GetForce(), Avoid: avoid.String()}, store.BackfillSourceManual)
 	if err != nil {
 		log.ErrorContextf(ctx, "submit kline backfill failed: %v", err)
 		return &pb.SubmitKlineBackfillRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, err.Error())}, nil
@@ -111,7 +116,7 @@ func jobToPB(status klinecheck.JobStatus, names map[string]string) *pb.KlineBack
 		DatasetName: names[job.DatasetID],
 		JobId:       job.JobID, SpaceId: job.SpaceID, Source: job.Source, Kind: job.Kind, DatasetId: job.DatasetID, Frequency: job.Frequency, SubjectId: job.SubjectID,
 		From: job.From.UTC().Format(time.RFC3339), To: job.To.UTC().Format(time.RFC3339), Status: job.Status, LastError: job.LastError,
-		CreatedAt: unixMillis(job.CreatedAt), UpdatedAt: unixMillis(job.UpdatedAt),
+		CreatedAt: unixMillis(job.CreatedAt), UpdatedAt: unixMillis(job.UpdatedAt), Avoid: job.Avoid,
 		Queued: int32(status.Counts[store.BackfillQueued]), Running: int32(status.Counts[store.BackfillRunning]), Succeeded: int32(status.Counts[store.BackfillSucceeded]),
 		Failed: int32(status.Counts[store.BackfillFailed]), Cancelled: int32(status.Counts[store.BackfillCancelled]),
 	}

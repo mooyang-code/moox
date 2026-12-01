@@ -86,7 +86,7 @@ env -u HTTP_PROXY -u HTTPS_PROXY moox-cli monitor mute --for 3h --reason 初始�
 文件最后一根到现在的缺口用 REST 补采。范围从**文件末根的下一期**到**实时写入的起点**（新数据集的实时写入起点就是 `moox-cli collector status --file ./moox.toml --space-id <空间>` 里该数据集的 `effective_from`，即首份采集计划的生效周期；也可以用第一批 WS 数据的时间核对。已经在写入时取最近已收盘的一根）：
 
 ```bash
-env -u HTTP_PROXY -u HTTPS_PROXY moox-cli collector kline backfill --file ./moox.toml --space-id <空间> --dataset-id <数据集> --force --from <末根+1期> --to <实时起点>
+env -u HTTP_PROXY -u HTTPS_PROXY moox-cli collector kline backfill --avoid auto --file ./moox.toml --space-id <空间> --dataset-id <数据集> --force --from <末根+1期> --to <实时起点>
 env -u HTTP_PROXY -u HTTPS_PROXY moox-cli collector kline backfill-status --file ./moox.toml --space-id <空间> --job-id <作业ID>   # 等到没有 queued/running
 env -u HTTP_PROXY -u HTTPS_PROXY moox-cli collector kline backfill-retry  --file ./moox.toml --space-id <空间> --job-id <作业ID>   # 有失败分块时重试，直到全部成功
 env -u HTTP_PROXY -u HTTPS_PROXY moox-cli collector kline check --deep --file ./moox.toml --space-id <空间> --dataset-id <数据集> --from <末根+1期> --to <现在>
@@ -186,7 +186,7 @@ env -u HTTP_PROXY -u HTTPS_PROXY moox-cli monitor unmute --file ./moox.toml
 
 - 策略 `min_age_bars` 按关联因子任务的结果 View 的覆盖判断：任务可以先于策略运行积累历史，结果 View 的覆盖不够时启用被拒绝。
 - 用到 `bars[-1]` 因子列的规则，启用后的第一期会以 `previous_version_unknown` 整期跳过，第二期起正常（新实例没有持仓，不会触发退出）。
-- 需要历史因子值时再手动补算：`moox-cli factor recalc submit --task-id <任务> --from … --to …` 指定范围。每个补算块会往 Storage 写几十万行因子结果，
+- 需要历史因子值时再手动补算：`moox-cli factor recalc submit --avoid auto --task-id <任务> --from … --to …` 指定范围。每个补算块会往 Storage 写几十万行因子结果，
   Storage 的 View 约 1 万行/秒才消化得完，范围按需、一次不要太大。
 
 ## 常见问题

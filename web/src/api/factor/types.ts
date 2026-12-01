@@ -7,8 +7,6 @@ export type FactorTaskStatus = "pending" | "enabled" | "disabled";
 export type MemberKind = "fixed" | "var";
 export type PeriodFactorStatus = "complete" | "degraded" | "skipped";
 export type RecalcJobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
-/** 补算作业的标的范围选择：全部（源数据集的全部标的）或指定一组。不是计算任务的属性。 */
-export type RecalcSubjectMode = "all" | "include";
 export type FactorType = "timeseries" | "cross_section";
 
 // 墙钟时刻（created_at、updated_at、last_heartbeat_at、catalog_synced_at、last_submitted_at）在 JSON 里是 Unix 毫秒的数字字符串，
@@ -242,16 +240,6 @@ export interface EngineStatus {
   runners: FactorRunnerStatus[];
   recent_runs: TaskRunSummary[];
   engine?: EngineInfo;
-}
-
-export interface RecalcFactorsReq {
-  task_id: string;
-  /** 要补算的成员键；空表示全部已启用成员。 */
-  members: string[];
-  subjects: string[];
-  start_time: string;
-  end_time: string;
-  job_id: string;
 }
 
 export interface RecalcJob {

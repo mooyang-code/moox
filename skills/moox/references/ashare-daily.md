@@ -103,7 +103,7 @@ A 股日线任务可以在每根日线上带五组附加字段，共 27 个：�
 计划生效之前的历史用强制补采。日线的行键是交易日期的 UTC 零点，`--from`、`--to` 直接写日期（左闭右开）：
 
 ```bash
-./bin/moox-cli collector kline backfill --space-id stockcn --dataset-id dataset_<task_id> \
+./bin/moox-cli collector kline backfill --avoid auto --space-id stockcn --dataset-id dataset_<task_id> \
   --from 2025-11-01 --to 2026-11-11 --force
 ./bin/moox-cli collector kline backfill-list --space-id stockcn --dataset-id dataset_<task_id>        # 列出作业进度
 ./bin/moox-cli collector kline backfill-status --space-id stockcn --job-id <job_id>                   # 看单个作业与失败分块
@@ -152,7 +152,7 @@ output: fin_net_profit_parent_ttm / fin_equity_parent
 ./bin/moox-cli factor member enable --space-id stockcn --task-id <日线因子任务> --member-key roe_ttm
 ```
 
-- 成员加入时是停用的，`factor member enable` 之后才计算。启用不会自动补算历史，需要历史因子值时用 `factor recalc submit --space-id stockcn --task-id <任务> --from 2025-11-01T00:00:00Z --to 2026-11-11T00:00:00Z`（`--from`、`--to` 只接受 RFC3339，左闭右开，不能只写日期）。
+- 成员加入时是停用的，`factor member enable` 之后才计算。启用不会自动补算历史，需要历史因子值时用 `factor recalc submit --avoid auto --space-id stockcn --task-id <任务> --from 2025-11-01T00:00:00Z --to 2026-11-11T00:00:00Z`（`--from`、`--to` 只接受 RFC3339，左闭右开，不能只写日期）。
 - 前复权价本身（以当前这一根为基准）：k 根之前的前复权收盘价是 `delay(close, k) * delay(adj_factor, k) / adj_factor`。只算涨幅、偏离这类比值时用后复权价即可，结果相同。
 - 财务字段为空（金融类公司没有的科目、缺上年数据的滚动值）时因子值也为空。
 - 把这个因子任务和成员写进自己的因子任务文件，以后重装时用 `factor task apply --file` 导入。`mom_adj`、`roe_ttm` 已在内置因子库 `modules/factor/factors/stockcn_daily.yaml` 里（库里还有下面“内置的估值与筹码因子”列出的 9 个）。文件格式同仓库的 `config/setup/factor-tasks.yaml`，三项都要写：`source_dir`（因子库目录，相对这个文件所在的目录）、`tasks`、`definitions`。例如在仓库根目录建 `my-factors.yaml`：

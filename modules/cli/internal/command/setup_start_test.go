@@ -642,7 +642,7 @@ func TestSetupStartRecalcTimesOutWithCommand(t *testing.T) {
 	require.Equal(t, "waiting", recalc)
 	require.Empty(t, client.recalcs)
 	require.Len(t, notes, 1)
-	require.Contains(t, notes[0], "factor recalc submit --space-id stockhk --task-id ftask_hk_5m --job-id setup-start-ftask_hk_5m")
+	require.Contains(t, notes[0], "factor recalc submit --avoid auto --space-id stockhk --task-id ftask_hk_5m --job-id setup-start-ftask_hk_5m")
 }
 
 // 源数据集没有补齐记录（不补历史）：等记录出现的时限过后跳过，不提交。

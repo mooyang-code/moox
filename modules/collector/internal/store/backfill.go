@@ -54,10 +54,12 @@ type BackfillJob struct {
 	To        time.Time
 	// AdvanceWatermark 为 true 表示自动补采作业：作业全部成功后才把该数据集的扫描水位推进到 To。
 	AdvanceWatermark bool
-	Status           string
-	LastError        string
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
+	// Avoid 是避让频率：规范写法（none 不避让）、auto（按正在运行的策略现算）或空（豁免），见 packages/avoidwin。
+	Avoid     string
+	Status    string
+	LastError string
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // BackfillChunk 是补采的最小执行单位：一个数据集、一个标的、一段连续时间（至多 1000 根）。
@@ -101,6 +103,7 @@ type backfillJobRow struct {
 	From             int64  `gorm:"column:c_from"`
 	To               int64  `gorm:"column:c_to"`
 	AdvanceWatermark bool   `gorm:"column:c_advance_watermark"`
+	Avoid            string `gorm:"column:c_avoid"`
 	Status           string `gorm:"column:c_status"`
 	LastError        string `gorm:"column:c_last_error"`
 	CreatedAt        int64  `gorm:"column:c_ctime"`
@@ -112,7 +115,7 @@ func (backfillJobRow) TableName() string { return "t_collector_kline_backfill_jo
 func (row backfillJobRow) job() BackfillJob {
 	return BackfillJob{
 		JobID: row.JobID, SpaceID: row.SpaceID, Source: row.Source, Kind: row.Kind, DatasetID: row.DatasetID, Frequency: row.Frequency, SubjectID: row.SubjectID,
-		From: fromUnixMilli(row.From), To: fromUnixMilli(row.To), AdvanceWatermark: row.AdvanceWatermark, Status: row.Status, LastError: row.LastError,
+		From: fromUnixMilli(row.From), To: fromUnixMilli(row.To), AdvanceWatermark: row.AdvanceWatermark, Avoid: row.Avoid, Status: row.Status, LastError: row.LastError,
 		CreatedAt: fromUnixMilli(row.CreatedAt), UpdatedAt: fromUnixMilli(row.UpdatedAt),
 	}
 }
@@ -196,7 +199,7 @@ func (r *BackfillRepository) CreateJob(ctx context.Context, job BackfillJob, chu
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		row := backfillJobRow{
 			JobID: job.JobID, SpaceID: job.SpaceID, Source: job.Source, Kind: job.Kind, DatasetID: job.DatasetID, Frequency: job.Frequency, SubjectID: job.SubjectID,
-			From: toUnixMilli(job.From), To: toUnixMilli(job.To), AdvanceWatermark: job.AdvanceWatermark, Status: BackfillQueued, CreatedAt: now, UpdatedAt: now,
+			From: toUnixMilli(job.From), To: toUnixMilli(job.To), AdvanceWatermark: job.AdvanceWatermark, Avoid: job.Avoid, Status: BackfillQueued, CreatedAt: now, UpdatedAt: now,
 		}
 		if err := tx.Create(&row).Error; err != nil {
 			return err

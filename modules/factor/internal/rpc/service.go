@@ -14,6 +14,7 @@ import (
 	"github.com/mooyang-code/moox/modules/factor/internal/recalc"
 	"github.com/mooyang-code/moox/modules/factor/internal/store"
 	factorpb "github.com/mooyang-code/moox/modules/factor/proto/factorgen"
+	"github.com/mooyang-code/moox/packages/avoidwin"
 	"github.com/mooyang-code/moox/packages/commonpb"
 	"github.com/mooyang-code/moox/packages/factorexpr"
 	"gorm.io/gorm"
@@ -58,7 +59,7 @@ func unixTime(value int64) time.Time {
 
 // RecalcAPI isolates asynchronous recalculation orchestration from RPC.
 type RecalcAPI interface {
-	Submit(ctx context.Context, taskID string, members, subjects []string, jobID string, start, end time.Time) (store.RecalcJob, error)
+	Submit(ctx context.Context, taskID string, members, subjects []string, jobID string, start, end time.Time, avoid string) (store.RecalcJob, error)
 	List(ctx context.Context, taskID string, statuses []string) ([]store.RecalcJob, error)
 	Get(ctx context.Context, jobID string) (store.RecalcJob, error)
 	Cancel(ctx context.Context, jobID string) (store.RecalcJob, error)
@@ -444,6 +445,9 @@ func (s *Service) RecalcFactors(ctx context.Context, req *factorpb.RecalcFactors
 	if err := s.checkTaskSpace(ctx, req.GetTaskId()); err != nil {
 		return &factorpb.RecalcFactorsRsp{RetInfo: invalid(err)}, nil
 	}
+	if _, err := avoidwin.Parse(req.GetAvoid()); err != nil {
+		return &factorpb.RecalcFactorsRsp{RetInfo: invalid(err)}, nil
+	}
 	start, err := factorwire.ParseTime(req.GetStartTime())
 	if err != nil || start.IsZero() {
 		return &factorpb.RecalcFactorsRsp{RetInfo: invalid(fmt.Errorf("start_time must be an RFC3339 timestamp"))}, nil
@@ -464,7 +468,7 @@ func (s *Service) RecalcFactors(ctx context.Context, req *factorpb.RecalcFactors
 	if err != nil {
 		return &factorpb.RecalcFactorsRsp{RetInfo: invalid(fmt.Errorf("recalc range must be aligned to %s: %w", set.Freq, err))}, nil
 	}
-	job, err := s.recalc.Submit(ctx, req.GetTaskId(), factorwire.CloneStrings(req.GetMembers()), factorwire.CloneStrings(req.GetSubjects()), req.GetJobId(), start, end)
+	job, err := s.recalc.Submit(ctx, req.GetTaskId(), factorwire.CloneStrings(req.GetMembers()), factorwire.CloneStrings(req.GetSubjects()), req.GetJobId(), start, end, req.GetAvoid())
 	if err != nil {
 		return &factorpb.RecalcFactorsRsp{RetInfo: inner(err)}, nil
 	}

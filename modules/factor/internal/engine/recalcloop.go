@@ -11,6 +11,7 @@ import (
 	"github.com/mooyang-code/moox/modules/factor/internal/pipeline"
 	"github.com/mooyang-code/moox/modules/factor/internal/recalcexec"
 	"github.com/mooyang-code/moox/modules/factor/internal/seriesstore"
+	"github.com/mooyang-code/moox/packages/avoidwin"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -232,6 +233,13 @@ func (l *recalcLoop) runJob(ctx context.Context, job *PulledJob, axis periodcloc
 	}
 	l.extendHistory(ctx, job, axis)
 	l.catchUpLatest(ctx, job)
+	// 避让正在运行的策略收线时刻：结果分批写入前按它等待（pipeline.Runner.writeBatch）；持任务锁的分块会去掉它（见 recalcexec）。
+	// 读不出来（不该发生：提交时已校验）就不避让，不让作业卡住。
+	if spec, err := avoidwin.Parse(job.Avoid); err == nil {
+		ctx = avoidwin.WithSpec(ctx, spec)
+	} else if job.Avoid != "" {
+		log.WarnContextf(ctx, "factor_recalc_avoid_invalid job_id=%s avoid=%q error=%v", job.JobID, job.Avoid, err)
+	}
 	lastNote := ""
 	step, stepErr := seriesstore.Step(set.Set.Freq)
 	if stepErr != nil {
