@@ -44,11 +44,12 @@ func (r *ComponentHealthRepository) Reconcile(ctx context.Context, rows []domain
 		if len(old) > domain.MaxTopologyDeployments {
 			return fmt.Errorf("component health exceeds %d deployments", domain.MaxTopologyDeployments)
 		}
+		nowMs := domain.ToUnixMilli(now)
 		previous := make(map[string]domain.ComponentHealthState, len(old))
 		for _, row := range old {
 			key := row.HostID + "\x00" + row.ComponentID
 			previous[key] = row
-			if !seen[key] && !row.ObservedAt.After(now) {
+			if !seen[key] && row.ObservedAt <= nowMs {
 				if err := tx.Delete(&row).Error; err != nil {
 					return err
 				}
@@ -56,10 +57,10 @@ func (r *ComponentHealthRepository) Reconcile(ctx context.Context, rows []domain
 		}
 		for _, row := range rows {
 			prev, exists := previous[row.HostID+"\x00"+row.ComponentID]
-			if exists && prev.ObservedAt.After(now) {
+			if exists && prev.ObservedAt > nowMs {
 				continue
 			}
-			row.SinceAt, row.ObservedAt = now.UTC(), now.UTC()
+			row.SinceAt, row.ObservedAt = nowMs, nowMs
 			if exists && prev.Status == row.Status {
 				row.SinceAt = prev.SinceAt
 			}

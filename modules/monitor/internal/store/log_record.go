@@ -76,7 +76,7 @@ type LogBucket struct {
 func (r *LogRecordRepository) Buckets(ctx context.Context, filter LogRecordFilter) ([]LogBucket, error) {
 	var buckets []LogBucket
 	err := r.filtered(ctx, filter).
-		Select("strftime('%Y-%m-%dT%H:00:00Z', c_logged_at) AS hour, "+
+		Select("strftime('%Y-%m-%dT%H:00:00Z', c_logged_at / 1000, 'unixepoch') AS hour, "+
 			"SUM(CASE WHEN c_level IN ? THEN 1 ELSE 0 END) AS errors, "+
 			"SUM(CASE WHEN c_level IN ? THEN 0 ELSE 1 END) AS events", levelsAtOrAbove("error"), levelsAtOrAbove("error")).
 		Group("hour").Order("hour").Scan(&buckets).Error
@@ -101,10 +101,10 @@ func (r *LogRecordRepository) filtered(ctx context.Context, filter LogRecordFilt
 		query = query.Where(`(c_message LIKE ? ESCAPE '\' OR c_event LIKE ? ESCAPE '\' OR c_caller LIKE ? ESCAPE '\')`, pattern, pattern, pattern)
 	}
 	if !filter.Start.IsZero() {
-		query = query.Where("c_logged_at >= ?", filter.Start.UTC())
+		query = query.Where("c_logged_at >= ?", domain.ToUnixMilli(filter.Start))
 	}
 	if !filter.End.IsZero() {
-		query = query.Where("c_logged_at < ?", filter.End.UTC())
+		query = query.Where("c_logged_at < ?", domain.ToUnixMilli(filter.End))
 	}
 	return query
 }

@@ -81,7 +81,7 @@ func TestMetricMessageStoreListLatestByMetricNamesIsBoundedAndStable(t *testing.
 			rows = append(rows, MetricSeries{
 				SeriesID: fmt.Sprintf("view-%05d", index), MetricName: ViewOutputLaggingSubjectMetric,
 				LabelsJSON: fmt.Sprintf(`{"space_id":"crypto","dataset_id":"dataset","freq":"1m","series_tag":"default","subject_id":"%05d"}`, index),
-				Value:      float64(index + 1), ObservedAt: time.Unix(int64(index+1), 0).UTC(),
+				Value:      float64(index + 1), ObservedAt: time.Unix(int64(index+1), 0).UTC().UnixMilli(),
 			})
 		}
 		rows = append(rows,
@@ -124,8 +124,8 @@ func TestMetricMessageStoreListLatestByViewScopesFiltersBeforeRead(t *testing.T)
 	require.NoError(t, mgr.ApplySchema(schema.SQL()))
 	_, err = store.WithDatabase(mgr, func(db *gorm.DB) error {
 		return db.Create([]MetricSeries{
-			{SeriesID: "configured", MetricName: ViewOutputLaggingSubjectMetric, LabelsJSON: `{"space_id":"crypto","dataset_id":"binance","subject_id":"BTC","freq":"1m","series_tag":"default"}`, Value: 10, ObservedAt: time.Unix(10, 0).UTC()},
-			{SeriesID: "unconfigured", MetricName: ViewOutputLaggingSubjectMetric, LabelsJSON: `{"space_id":"mooxsys","dataset_id":"metrics","subject_id":"cpu","freq":"30s","series_tag":"default"}`, Value: 10, ObservedAt: time.Unix(10, 0).UTC()},
+			{SeriesID: "configured", MetricName: ViewOutputLaggingSubjectMetric, LabelsJSON: `{"space_id":"crypto","dataset_id":"binance","subject_id":"BTC","freq":"1m","series_tag":"default"}`, Value: 10, ObservedAt: time.Unix(10, 0).UTC().UnixMilli()},
+			{SeriesID: "unconfigured", MetricName: ViewOutputLaggingSubjectMetric, LabelsJSON: `{"space_id":"mooxsys","dataset_id":"metrics","subject_id":"cpu","freq":"30s","series_tag":"default"}`, Value: 10, ObservedAt: time.Unix(10, 0).UTC().UnixMilli()},
 		}).Error
 	})
 	require.NoError(t, err)
@@ -188,7 +188,7 @@ func TestMetricMessageStoreCommitsLargeReportInBatches(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, float64(40), plain.Value)
 	require.Equal(t, "m2", plain.MessageID)
-	require.True(t, plain.ObservedAt.Equal(at.Add(time.Second)))
+	require.Equal(t, at.Add(time.Second).UnixMilli(), plain.ObservedAt)
 }
 
 func TestMetricMessageStorePrunesRetiredSeriesAndReporters(t *testing.T) {
@@ -213,9 +213,9 @@ func TestMetricMessageStorePrunesRetiredSeriesAndReporters(t *testing.T) {
 	_, err = r.CommitIngest(context.Background(), &eventpb.EventMessage{EventId: "renamed"}, retiredReport, nil)
 	require.NoError(t, err)
 	require.NoError(t, r.db.Model(&MetricService{}).Where("c_service_name = ?", retiredReport.ServiceName).
-		Update("c_last_seen_at", now.Add(-RetiredSeriesAfter-time.Minute)).Error)
+		Update("c_last_seen_at", now.Add(-RetiredSeriesAfter-time.Minute).UnixMilli()).Error)
 	require.NoError(t, r.db.Model(&MetricService{}).Where("c_service_name = ?", report.ServiceName).
-		Update("c_last_seen_at", now.Add(-time.Minute)).Error)
+		Update("c_last_seen_at", now.Add(-time.Minute).UnixMilli()).Error)
 	pruned, err := r.PruneRetiredSeries(context.Background(), now, []ReporterDeployment{})
 	require.NoError(t, err)
 	require.EqualValues(t, 1, pruned)
@@ -241,11 +241,11 @@ func TestMetricCleanupKeepsLastReportOfEveryRegisteredDeployment(t *testing.T) {
 	r := metricMessageStoreForTest(t, mgr)
 	now := time.Now().UTC()
 	for _, row := range []MetricService{
-		{ServiceName: "collector", NodeID: "control", InstanceID: "current", BootID: "old", LastSeenAt: now.Add(-4 * RetiredSeriesAfter)},
-		{ServiceName: "collector", NodeID: "control", InstanceID: "current", BootID: "new", LastSeenAt: now.Add(-2 * RetiredSeriesAfter)},
-		{ServiceName: "collector", NodeID: "control", InstanceID: "retired-instance", BootID: "1", LastSeenAt: now.Add(-3 * RetiredSeriesAfter)},
-		{ServiceName: "collector", NodeID: "other-host", InstanceID: "unregistered", BootID: "1", LastSeenAt: now.Add(-2 * RetiredSeriesAfter)},
-		{ServiceName: "admin", NodeID: "other-host", InstanceID: "disabled", BootID: "1", LastSeenAt: now.Add(-5 * RetiredSeriesAfter)},
+		{ServiceName: "collector", NodeID: "control", InstanceID: "current", BootID: "old", LastSeenAt: now.Add(-4 * RetiredSeriesAfter).UnixMilli()},
+		{ServiceName: "collector", NodeID: "control", InstanceID: "current", BootID: "new", LastSeenAt: now.Add(-2 * RetiredSeriesAfter).UnixMilli()},
+		{ServiceName: "collector", NodeID: "control", InstanceID: "retired-instance", BootID: "1", LastSeenAt: now.Add(-3 * RetiredSeriesAfter).UnixMilli()},
+		{ServiceName: "collector", NodeID: "other-host", InstanceID: "unregistered", BootID: "1", LastSeenAt: now.Add(-2 * RetiredSeriesAfter).UnixMilli()},
+		{ServiceName: "admin", NodeID: "other-host", InstanceID: "disabled", BootID: "1", LastSeenAt: now.Add(-5 * RetiredSeriesAfter).UnixMilli()},
 	} {
 		require.NoError(t, r.db.Create(&row).Error)
 	}
@@ -265,7 +265,7 @@ func TestMetricCleanupKeepsLastReportOfEveryRegisteredDeployment(t *testing.T) {
 		require.True(t, row.IsStale, "last reporting time is retained without inventing recovery")
 		if row.ServiceName == "collector" {
 			require.Equal(t, "new", row.BootID)
-			require.WithinDuration(t, now.Add(-2*RetiredSeriesAfter), row.LastSeenAt, time.Millisecond)
+			require.WithinDuration(t, now.Add(-2*RetiredSeriesAfter), time.UnixMilli(row.LastSeenAt).UTC(), time.Millisecond)
 		}
 	}
 	_, err = r.PruneRetiredSeries(t.Context(), now, []ReporterDeployment{})

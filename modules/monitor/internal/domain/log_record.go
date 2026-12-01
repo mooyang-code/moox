@@ -1,7 +1,5 @@
 package domain
 
-import "time"
-
 // LogRecord 是一条重要日志：某个服务的 Error 及以上级别日志，或它显式标出的关键事件。
 type LogRecord struct {
 	ID int64 `gorm:"column:c_id;primaryKey"`
@@ -19,9 +17,9 @@ type LogRecord struct {
 	// Fields 是日志带的结构化字段（JSON 对象，值都是字符串）。
 	Fields string `gorm:"column:c_fields"`
 	// MergedCount 大于 0 表示在这条之前，同一代码位置另有这么多条日志因为太密被合并掉了。
-	MergedCount int       `gorm:"column:c_merged_count"`
-	LoggedAt    time.Time `gorm:"column:c_logged_at"`
-	CreatedAt   time.Time `gorm:"column:c_ctime;autoCreateTime"`
+	MergedCount int   `gorm:"column:c_merged_count"`
+	LoggedAt    int64 `gorm:"column:c_logged_at"`
+	CreatedAt   int64 `gorm:"column:c_ctime;autoCreateTime:milli"`
 }
 
 func (LogRecord) TableName() string { return "t_monitor_log_records" }

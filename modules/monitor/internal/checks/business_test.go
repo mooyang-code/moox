@@ -50,27 +50,28 @@ func openBusinessStore(t *testing.T) (*store.Store, *store.Repositories) {
 // seedSeries 写一条指标序列与它的最新值。
 func seedSeries(t *testing.T, db *gorm.DB, service, instance, id, name, labels string, value float64, seenAt time.Time) {
 	t.Helper()
+	seenMs := seenAt.UTC().UnixMilli()
 	require.NoError(t, db.Create(&monmetrics.MetricSeries{
 		ServiceName: service, InstanceID: instance, SeriesID: id,
-		MetricName: name, MetricType: "gauge", LabelsJSON: labels, LastSeenAt: seenAt,
+		MetricName: name, MetricType: "gauge", LabelsJSON: labels, LastSeenAt: seenMs,
 	}).Error)
 	require.NoError(t, db.Clauses(metricLatestUpsert).Create(&monmetrics.MetricSeries{
 		SeriesID: id, ServiceName: service, InstanceID: instance,
-		MetricName: name, MetricType: "gauge", LabelsJSON: labels, Value: value, ObservedAt: seenAt,
+		MetricName: name, MetricType: "gauge", LabelsJSON: labels, Value: value, ObservedAt: seenMs,
 	}).Error)
 }
 
 // seedCheckRow 预置一行失败中的检查；firing 为真时它正在告警。
 func seedCheckRow(t *testing.T, repositories *store.Repositories, spaceID, checkID string, firing bool) {
 	t.Helper()
-	now := time.Now().UTC()
+	nowMs := time.Now().UTC().UnixMilli()
 	row := domain.Check{
 		SpaceID: spaceID, CheckID: checkID, Name: checkID, Severity: domain.SeverityCritical,
-		Status: domain.CheckStatusDown, Reason: "旧失败", CheckedAt: now, FailureCount: 3,
-		AlertStatus: domain.AlertStatusOK, CreatedAt: now,
+		Status: domain.CheckStatusDown, Reason: "旧失败", CheckedAt: nowMs, FailureCount: 3,
+		AlertStatus: domain.AlertStatusOK, CreatedAt: nowMs,
 	}
 	if firing {
-		row.AlertStatus, row.TriggeredAt, row.NotifiedAt = domain.AlertStatusFiring, &now, &now
+		row.AlertStatus, row.TriggeredAt, row.NotifiedAt = domain.AlertStatusFiring, &nowMs, &nowMs
 	}
 	require.NoError(t, repositories.Checks.SaveRound(t.Context(), []domain.Check{row}, nil, nil))
 }
@@ -153,8 +154,8 @@ func klineViewQuery(t *testing.T, manager *store.Store, now time.Time) *monmetri
 	labels := `{"space_id":"crypto","dataset_id":"dataset","freq":"1m"}`
 	query, err := store.WithDatabase(manager, func(db *gorm.DB) *monmetrics.QueryService {
 		for _, row := range []monmetrics.MetricSeries{
-			{SeriesID: "latest", MetricName: monmetrics.ViewOutputLatestMetric, MetricType: "gauge", LabelsJSON: labels, Value: float64(now.Add(-10 * time.Minute).Unix()), ObservedAt: now},
-			{SeriesID: "subjects", MetricName: monmetrics.ViewOutputSubjectsMetric, MetricType: "gauge", LabelsJSON: labels, Value: 1, ObservedAt: now},
+			{SeriesID: "latest", MetricName: monmetrics.ViewOutputLatestMetric, MetricType: "gauge", LabelsJSON: labels, Value: float64(now.Add(-10 * time.Minute).Unix()), ObservedAt: now.UTC().UnixMilli()},
+			{SeriesID: "subjects", MetricName: monmetrics.ViewOutputSubjectsMetric, MetricType: "gauge", LabelsJSON: labels, Value: 1, ObservedAt: now.UTC().UnixMilli()},
 		} {
 			require.NoError(t, db.Create(&row).Error)
 		}
@@ -414,7 +415,7 @@ func TestBusinessFreshnessReporterRemovesReporterForDisabledDeployment(t *testin
 	query, err := store.WithDatabase(manager, func(db *gorm.DB) *monmetrics.QueryService {
 		require.NoError(t, db.Create(&monmetrics.MetricService{
 			ServiceName: "factor-mgr", InstanceID: "factor-mgr@control", BootID: "old-boot",
-			NodeID: "control", LastSeenAt: now.Add(-time.Hour), IsStale: true,
+			NodeID: "control", LastSeenAt: now.Add(-time.Hour).UnixMilli(), IsStale: true,
 		}).Error)
 		return monmetrics.NewQueryService(monmetrics.NewMetricMessageStore(db), nil)
 	})
@@ -467,7 +468,7 @@ func staleFactorQuery(t *testing.T, manager *store.Store, now time.Time) *monmet
 	labels := `{"dataset_id":"factor_output","freq":"1m","space_id":"crypto"}`
 	query, err := store.WithDatabase(manager, func(db *gorm.DB) *monmetrics.QueryService {
 		require.NoError(t, db.Create(&monmetrics.MetricService{
-			ServiceName: "factor-mgr", InstanceID: "factor-mgr@node-a", BootID: "boot-a", NodeID: "node-a", LastSeenAt: staleAt,
+			ServiceName: "factor-mgr", InstanceID: "factor-mgr@node-a", BootID: "boot-a", NodeID: "node-a", LastSeenAt: staleAt.UnixMilli(),
 		}).Error)
 		for _, metric := range []struct {
 			id, name, labels string
@@ -515,7 +516,7 @@ func TestBusinessFreshnessReporterAlertsOncePerStaleReporterAndSuppressesDataset
 	_, err = store.WithDatabase(manager, func(db *gorm.DB) struct{} {
 		require.NoError(t, db.Model(&monmetrics.MetricService{}).
 			Where("c_service_name = ? AND c_instance_id = ?", "factor-mgr", "factor-mgr@node-a").
-			Updates(map[string]any{"c_last_seen_at": now}).Error)
+			Updates(map[string]any{"c_last_seen_at": now.UnixMilli()}).Error)
 		return struct{}{}
 	})
 	require.NoError(t, err)
@@ -560,7 +561,7 @@ func TestBusinessFreshnessReporterDoesNotResolveAttentionWhenProducerJustStopped
 	now := time.Now().UTC().Truncate(time.Second)
 	query, err := store.WithDatabase(manager, func(db *gorm.DB) *monmetrics.QueryService {
 		require.NoError(t, db.Create(&monmetrics.MetricService{
-			ServiceName: "trade", InstanceID: "trade@node-a", BootID: "boot-a", NodeID: "node-a", LastSeenAt: now.Add(-130 * time.Second),
+			ServiceName: "trade", InstanceID: "trade@node-a", BootID: "boot-a", NodeID: "node-a", LastSeenAt: now.Add(-130 * time.Second).UnixMilli(),
 		}).Error)
 		seedSeries(t, db, "trade", "trade@node-a", "paused", report.AttentionMetric,
 			`{"kind":"auto_paused","name":"组合账户自动暂停","severity":"critical","detail":"组合 A"}`, 1, now.Add(-130*time.Second))
@@ -755,7 +756,7 @@ func TestBusinessFreshnessReporterFreezesObservationChecksWhileIngestIsDown(t *t
 	now := time.Now().UTC().Truncate(time.Second)
 	query, err := store.WithDatabase(manager, func(db *gorm.DB) *monmetrics.QueryService {
 		require.NoError(t, db.Create(&monmetrics.MetricService{
-			ServiceName: "collector", InstanceID: "collector@node-a", BootID: "boot-a", NodeID: "node-a", LastSeenAt: now.Add(-10 * time.Minute),
+			ServiceName: "collector", InstanceID: "collector@node-a", BootID: "boot-a", NodeID: "node-a", LastSeenAt: now.Add(-10 * time.Minute).UnixMilli(),
 		}).Error)
 		return monmetrics.NewQueryService(monmetrics.NewMetricMessageStore(db), nil)
 	})
@@ -803,8 +804,8 @@ func TestBusinessFreshnessReporterFreezesKlineChecksWhileIngestIsDown(t *testing
 	query, err := store.WithDatabase(manager, func(db *gorm.DB) *monmetrics.QueryService {
 		for _, row := range []monmetrics.MetricSeries{
 			// 10:00:30 时已收盘的最新一根是 09:59:00，快照刚刚上报，处于正常状态。
-			{SeriesID: "kline-latest", MetricName: monmetrics.ViewOutputLatestMetric, MetricType: "gauge", LabelsJSON: labels, Value: float64(now.Add(-90 * time.Second).Unix()), ObservedAt: now},
-			{SeriesID: "kline-subjects", MetricName: monmetrics.ViewOutputSubjectsMetric, MetricType: "gauge", LabelsJSON: labels, Value: 1, ObservedAt: now},
+			{SeriesID: "kline-latest", MetricName: monmetrics.ViewOutputLatestMetric, MetricType: "gauge", LabelsJSON: labels, Value: float64(now.Add(-90 * time.Second).Unix()), ObservedAt: now.UnixMilli()},
+			{SeriesID: "kline-subjects", MetricName: monmetrics.ViewOutputSubjectsMetric, MetricType: "gauge", LabelsJSON: labels, Value: 1, ObservedAt: now.UnixMilli()},
 		} {
 			require.NoError(t, db.Create(&row).Error)
 		}
@@ -959,8 +960,8 @@ func TestBusinessFreshnessSkipsKlineChecksWhileCollectorHalted(t *testing.T) {
 	labels := `{"space_id":"crypto","dataset_id":"dataset","freq":"1m"}`
 	_, err = store.WithDatabase(manager, func(db *gorm.DB) error {
 		for _, row := range []monmetrics.MetricSeries{
-			{SeriesID: "latest", MetricName: monmetrics.ViewOutputLatestMetric, MetricType: "gauge", LabelsJSON: labels, Value: float64(now.Add(-10 * time.Minute).Unix()), ObservedAt: now},
-			{SeriesID: "subjects", MetricName: monmetrics.ViewOutputSubjectsMetric, MetricType: "gauge", LabelsJSON: labels, Value: 1, ObservedAt: now},
+			{SeriesID: "latest", MetricName: monmetrics.ViewOutputLatestMetric, MetricType: "gauge", LabelsJSON: labels, Value: float64(now.Add(-10 * time.Minute).Unix()), ObservedAt: now.UTC().UnixMilli()},
+			{SeriesID: "subjects", MetricName: monmetrics.ViewOutputSubjectsMetric, MetricType: "gauge", LabelsJSON: labels, Value: 1, ObservedAt: now.UTC().UnixMilli()},
 		} {
 			require.NoError(t, db.Create(&row).Error)
 		}

@@ -1,4 +1,5 @@
 -- MooX Admin 本地基础数据库表设计
+-- 时间列统一存 Unix 毫秒整数（INTEGER）。
 
 PRAGMA foreign_keys = ON;
 
@@ -8,10 +9,10 @@ CREATE TABLE IF NOT EXISTS t_users (
     c_user_id TEXT NOT NULL,
     c_username TEXT NOT NULL,
     c_password_hash TEXT NOT NULL,
-    c_last_login_at DATETIME,
+    c_last_login_at INTEGER,
     c_last_login_ip TEXT NOT NULL DEFAULT '',
-    c_ctime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    c_mtime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
+    c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_user_id ON t_users (c_user_id);
@@ -22,7 +23,7 @@ AFTER UPDATE ON t_users
 FOR EACH ROW
 WHEN NEW.c_mtime = OLD.c_mtime
 BEGIN
-    UPDATE t_users SET c_mtime = CURRENT_TIMESTAMP WHERE c_id = OLD.c_id;
+    UPDATE t_users SET c_mtime = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE c_id = OLD.c_id;
 END;
 
 -- 主机登记表：唯一的主机来源，只能通过 moox-cli 维护
@@ -47,8 +48,8 @@ CREATE TABLE IF NOT EXISTS t_hosts (
     c_ssh_fingerprint TEXT NOT NULL DEFAULT '',
     -- 这台主机的签名公钥（base64 的 32 字节 ed25519 公钥），本机全部组件共用；空表示还没签发过身份包，私钥只在主机上
     c_sign_public_key TEXT NOT NULL DEFAULT '',
-    c_ctime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    c_mtime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
+    c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     CHECK (c_status IN ('enabled', 'disabled')),
     CHECK (c_reachability IN ('direct', 'outbound')),
     CHECK (c_external_entry IN (0, 1)),
@@ -61,22 +62,22 @@ AFTER UPDATE ON t_hosts
 FOR EACH ROW
 WHEN NEW.c_mtime = OLD.c_mtime
 BEGIN
-    UPDATE t_hosts SET c_mtime = CURRENT_TIMESTAMP WHERE c_host_id = OLD.c_host_id;
+    UPDATE t_hosts SET c_mtime = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE c_host_id = OLD.c_host_id;
 END;
 
 -- 不属于主机的签名身份的公钥：moox-cli、scf-collector；一个身份一把，没有新旧并存
 CREATE TABLE IF NOT EXISTS t_identity_keys (
     c_identity TEXT NOT NULL PRIMARY KEY,
     c_sign_public_key TEXT NOT NULL,
-    c_mtime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))
 );
 
 CREATE TABLE IF NOT EXISTS t_deployments (
     c_host_id TEXT NOT NULL,
     c_component_id TEXT NOT NULL,
     c_status TEXT NOT NULL DEFAULT 'enabled',
-    c_ctime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    c_mtime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
+    c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     CHECK (c_status IN ('enabled', 'disabled')),
     FOREIGN KEY (c_host_id) REFERENCES t_hosts (c_host_id) ON DELETE CASCADE,
     PRIMARY KEY (c_host_id, c_component_id)
@@ -89,7 +90,7 @@ AFTER UPDATE ON t_deployments
 FOR EACH ROW
 WHEN NEW.c_mtime = OLD.c_mtime
 BEGIN
-    UPDATE t_deployments SET c_mtime = CURRENT_TIMESTAMP
+    UPDATE t_deployments SET c_mtime = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)
     WHERE c_host_id = OLD.c_host_id AND c_component_id = OLD.c_component_id;
 END;
 
@@ -113,8 +114,9 @@ CREATE TABLE IF NOT EXISTS t_secrets (
     c_extra_config TEXT NOT NULL DEFAULT '',
     c_status TEXT NOT NULL DEFAULT 'active',
     c_creator TEXT NOT NULL DEFAULT '',
-    c_ctime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    c_mtime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
+    c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
+    CHECK (c_status IN ('active', 'inactive')),
     UNIQUE (c_secret_id)
 );
 
@@ -127,7 +129,7 @@ AFTER UPDATE ON t_secrets
 FOR EACH ROW
 WHEN NEW.c_mtime = OLD.c_mtime
 BEGIN
-    UPDATE t_secrets SET c_mtime = CURRENT_TIMESTAMP WHERE c_id = OLD.c_id;
+    UPDATE t_secrets SET c_mtime = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE c_id = OLD.c_id;
 END;
 
 -- 活动日志：各模块写入的、需要展示给用户的事件；永久保存，不清理；c_ctime 为 Unix 毫秒时间戳

@@ -50,7 +50,7 @@ func TestStep(t *testing.T) {
 			t.Fatalf("恢复确认期间应保留失败原因: %+v", row)
 		}
 		row = run(t, row, []step{{ok, 10 * time.Minute, []string{domain.AlertEventResolved}, false}})
-		if row.Severity != domain.SeverityCritical || row.Name != "检查" || !row.CreatedAt.Equal(start) {
+		if row.Severity != domain.SeverityCritical || row.Name != "检查" || row.CreatedAt != start.UnixMilli() {
 			t.Fatalf("名称、级别、首次出现时间不对: %+v", row)
 		}
 	})

@@ -17,12 +17,13 @@ const retentionDeleteRows = 2000
 // batches of at most retentionDeleteRows. column must be indexed.
 func DeleteBefore(ctx context.Context, db *gorm.DB, table, column string, cutoff time.Time) (int64, error) {
 	query := fmt.Sprintf("DELETE FROM %[1]s WHERE c_id IN (SELECT c_id FROM %[1]s WHERE %[2]s < ? ORDER BY %[2]s LIMIT ?)", table, column)
+	cutoffMs := cutoff.UTC().UnixMilli()
 	var total int64
 	for {
 		if err := ctx.Err(); err != nil {
 			return total, err
 		}
-		result := db.WithContext(ctx).Exec(query, cutoff, retentionDeleteRows)
+		result := db.WithContext(ctx).Exec(query, cutoffMs, retentionDeleteRows)
 		if result.Error != nil {
 			return total, result.Error
 		}

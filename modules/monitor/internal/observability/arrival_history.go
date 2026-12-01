@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/monitor/internal/domain"
 	"github.com/mooyang-code/moox/modules/monitor/internal/marketclock"
 	monmetrics "github.com/mooyang-code/moox/modules/monitor/internal/metrics"
 	frequencypkg "github.com/mooyang-code/moox/packages/frequency"
@@ -183,16 +184,18 @@ func arrivalStage(row monmetrics.BarArrival, sourceID, factorID string) string {
 
 // arrivalPoint 按市场交易日历算出这一根的收线时间、延迟与跳过的根数。日历算不出时按名义周期推算收线、不数跳过的根。
 func arrivalPoint(clock marketclock.MarketClock, freq frequencypkg.Frequency, record monmetrics.BarArrival) ArrivalPoint {
-	point := ArrivalPoint{Close: record.BarAt.Add(freq.NominalDuration())}
-	bar, err := clock.BarAt(record.BarAt, freq)
+	barAt := domain.FromUnixMilli(record.BarAt)
+	arrivedAt := domain.FromUnixMilli(record.ArrivedAt)
+	point := ArrivalPoint{Close: barAt.Add(freq.NominalDuration())}
+	bar, err := clock.BarAt(barAt, freq)
 	if err == nil {
 		point.Close = bar.Close
 	}
-	point.DelaySeconds = int64(max(record.ArrivedAt.Sub(point.Close), 0) / time.Second)
+	point.DelaySeconds = int64(max(arrivedAt.Sub(point.Close), 0) / time.Second)
 	if err != nil || record.PreviousBarAt == nil {
 		return point
 	}
-	previous, err := clock.BarAt(*record.PreviousBarAt, freq)
+	previous, err := clock.BarAt(domain.FromUnixMilli(*record.PreviousBarAt), freq)
 	if err != nil {
 		return point
 	}

@@ -40,7 +40,8 @@ func TestOverviewV2MixedFactsSnapshot(t *testing.T) {
 		Datasets:     []observability.DatasetFrequencyStatus{{Producer: "storage", SpaceID: "crypto", DatasetID: "bars", Freq: "1m", Status: "degraded", Reason: "输出水位已落后", LastRunAt: now, LastSuccessAt: now.Add(-time.Minute), InputWatermarkAt: now, OutputWatermarkAt: now.Add(-2 * time.Minute), LastReportedAt: now, LatestBarClose: now.Add(-time.Minute), OutputArrivedAt: now.Add(-time.Minute + 3*time.Second), DelaySeconds: 3, DelayKnown: true, ExpectedBarAt: now.Add(-2 * time.Minute), ExpectedBarClose: now.Add(-time.Minute), LatenessLimitSeconds: 600, Timezone: "UTC"}},
 	}
 	view := projectFacts(facts)
-	hostAlert, err := (Builder{}).projectAlert(t.Context(), domain.Check{CheckID: "host:offline:cpu", Name: "主机 offline · CPU 使用率", Severity: domain.SeverityWarning, Status: domain.CheckStatusDown, AlertStatus: domain.AlertStatusFiring, TriggeredAt: &now, CheckedAt: now}, facts)
+	nowMs := now.UnixMilli()
+	hostAlert, err := (Builder{}).projectAlert(t.Context(), domain.Check{CheckID: "host:offline:cpu", Name: "主机 offline · CPU 使用率", Severity: domain.SeverityWarning, Status: domain.CheckStatusDown, AlertStatus: domain.AlertStatusFiring, TriggeredAt: &nowMs, CheckedAt: nowMs}, facts)
 	require.NoError(t, err)
 	view.Alerts = append(view.Alerts, hostAlert)
 	view.Summary.AlertCount = int32(len(view.Alerts))
@@ -85,15 +86,16 @@ func TestActiveHostAlertsAndRecoveryKeepCauseAndLatestCheckSeparate(t *testing.T
 	require.NoError(t, manager.ApplySchema(schema.SQL()))
 	repos := manager.Repositories()
 	now := time.Date(2026, 10, 9, 12, 0, 0, 0, time.UTC)
+	nowMs := now.UnixMilli()
 	checkID := "ready:control:strategy"
-	failedAt := now.Add(-time.Hour)
+	failedAt := now.Add(-time.Hour).UnixMilli()
 	require.NoError(t, repos.Checks.SaveRound(t.Context(), []domain.Check{
 		// 最近一次已通过、还在等恢复确认：原因取最近一次失败。
-		{SpaceID: "mooxsys", CheckID: checkID, Name: "任意名称", Severity: domain.SeverityCritical, Status: domain.CheckStatusOK, CheckedAt: now.Add(19 * time.Second),
+		{SpaceID: "mooxsys", CheckID: checkID, Name: "任意名称", Severity: domain.SeverityCritical, Status: domain.CheckStatusOK, CheckedAt: now.Add(19 * time.Second).UnixMilli(),
 			FailureReason: "组件未就绪：证书过期", FailureRawError: "x509: 原始错误\ncertificate expired", FailedAt: &failedAt,
-			AlertStatus: domain.AlertStatusFiring, TriggeredAt: &now, CreatedAt: now},
+			AlertStatus: domain.AlertStatusFiring, TriggeredAt: &nowMs, CreatedAt: nowMs},
 		{SpaceID: "mooxsys", CheckID: "host:control:cpu", Name: "主机 control · CPU 使用率", Severity: domain.SeverityWarning, Status: domain.CheckStatusDown,
-			Reason: "CPU 使用率 95.0%，超过阈值 80%", CheckedAt: now, AlertStatus: domain.AlertStatusFiring, TriggeredAt: &now, CreatedAt: now},
+			Reason: "CPU 使用率 95.0%，超过阈值 80%", CheckedAt: nowMs, AlertStatus: domain.AlertStatusFiring, TriggeredAt: &nowMs, CreatedAt: nowMs},
 	}, nil, nil))
 	view, err := (Builder{Checks: repos.Checks, Alerts: repos.Alerts, Now: func() time.Time { return now }}).Build(t.Context(), "crypto")
 	require.NoError(t, err)
@@ -215,18 +217,19 @@ func TestCalendarExpiryBusinessCheckProjectsWarningAsDegradedAndExpiredAsDown(t 
 	require.NoError(t, manager.ApplySchema(schema.SQL()))
 	repos := manager.Repositories()
 	now := time.Date(2027, 11, 15, 0, 0, 0, 0, time.UTC)
+	nowMs := now.UnixMilli()
 	require.NoError(t, repos.Checks.SaveRound(t.Context(), []domain.Check{
 		{
 			SpaceID: "mooxsys", CheckID: "calendar_expiry:stockcn", Name: "交易日历 · A 股（cn_stock）",
 			Severity: domain.SeverityWarning, Status: domain.CheckStatusDown,
 			Reason:    "内嵌交易日历将在 46 天后到期（最后覆盖 2027-12-31），请尽快更新日历表",
-			CheckedAt: now, AlertStatus: domain.AlertStatusFiring, TriggeredAt: &now, CreatedAt: now,
+			CheckedAt: nowMs, AlertStatus: domain.AlertStatusFiring, TriggeredAt: &nowMs, CreatedAt: nowMs,
 		},
 		{
 			SpaceID: "mooxsys", CheckID: "calendar_expiry:stockus", Name: "交易日历 · 美股（us_stock）",
 			Severity: domain.SeverityCritical, Status: domain.CheckStatusDown,
 			Reason:    "内嵌交易日历已过期（最后覆盖 2027-12-31），请立即更新日历表",
-			CheckedAt: now, AlertStatus: domain.AlertStatusFiring, TriggeredAt: &now, CreatedAt: now,
+			CheckedAt: nowMs, AlertStatus: domain.AlertStatusFiring, TriggeredAt: &nowMs, CreatedAt: nowMs,
 		},
 	}, nil, nil))
 	view, err := (Builder{Checks: repos.Checks, Alerts: repos.Alerts, Now: func() time.Time { return now }}).Build(t.Context(), "")
