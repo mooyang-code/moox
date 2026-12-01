@@ -10,6 +10,7 @@ import (
 	"github.com/mooyang-code/moox/modules/factor/internal/domain"
 	"github.com/mooyang-code/moox/modules/factor/internal/factorlib"
 	"github.com/mooyang-code/moox/modules/factor/internal/storageio"
+	"github.com/mooyang-code/moox/modules/factor/internal/store"
 	"gorm.io/gorm"
 )
 
@@ -18,7 +19,7 @@ import (
 func (s *Service) ImportCatalog(ctx context.Context, files []factorlib.File) ([]domain.FactorDef, error) {
 	entries, err := factorlib.ParseFiles(files)
 	if err != nil {
-		return nil, err
+		return nil, domain.Invalid(err)
 	}
 	usesUDF := false
 	for _, entry := range entries {
@@ -46,7 +47,7 @@ func (s *Service) ImportCatalog(ctx context.Context, files []factorlib.File) ([]
 	prepared := make([]domain.FactorDef, 0, len(entries))
 	for _, entry := range entries {
 		if _, err := s.db.GetFactor(ctx, entry.FactorID); err == nil {
-			return nil, fmt.Errorf("因子 %s 已存在（%s），改定义请用 factor update", entry.FactorID, entry.File)
+			return nil, fmt.Errorf("%w: 因子 %s 已存在（%s），改定义请用 factor update", store.ErrConflict, entry.FactorID, entry.File)
 		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, err
 		}
@@ -58,7 +59,7 @@ func (s *Service) ImportCatalog(ctx context.Context, files []factorlib.File) ([]
 		}
 		factor, err := domain.NormalizeFactorDefinition(def)
 		if err != nil {
-			return nil, fmt.Errorf("因子 %s（%s）：%w", entry.FactorID, entry.File, err)
+			return nil, domain.Invalidf("因子 %s（%s）：%w", entry.FactorID, entry.File, err)
 		}
 		prepared = append(prepared, factor)
 	}
@@ -88,7 +89,7 @@ func (s *Service) ImportCatalog(ctx context.Context, files []factorlib.File) ([]
 func (s *Service) PurgeResultDataset(ctx context.Context, spaceID, datasetID string) error {
 	spaceID, datasetID = strings.TrimSpace(spaceID), strings.TrimSpace(datasetID)
 	if spaceID == "" || datasetID == "" {
-		return errors.New("space_id 和 dataset_id 不能为空")
+		return domain.Invalid(errors.New("space_id 和 dataset_id 不能为空"))
 	}
 	if s.metadata == nil {
 		return errors.New("缺少 Storage 元数据客户端，不能删除结果数据集")
@@ -99,7 +100,7 @@ func (s *Service) PurgeResultDataset(ctx context.Context, spaceID, datasetID str
 	}
 	for _, task := range tasks {
 		if task.SpaceID == spaceID && task.ResultDatasetID == datasetID {
-			return fmt.Errorf("数据集 %s 仍是因子任务 %s 的结果数据集", datasetID, task.TaskID)
+			return fmt.Errorf("%w: 数据集 %s 仍是因子任务 %s 的结果数据集", store.ErrConflict, datasetID, task.TaskID)
 		}
 	}
 	dataset, err := s.metadata.GetDataset(ctx, spaceID, datasetID)
@@ -107,7 +108,7 @@ func (s *Service) PurgeResultDataset(ctx context.Context, spaceID, datasetID str
 		return fmt.Errorf("读取数据集 %s：%w", datasetID, err)
 	}
 	if dataset.Attributes["dataset_role"] != storageio.DatasetRoleFactorResult {
-		return fmt.Errorf("数据集 %s 不是因子结果数据集", datasetID)
+		return domain.Invalidf("数据集 %s 不是因子结果数据集", datasetID)
 	}
 	if err := s.metadata.DeleteDataset(ctx, spaceID, datasetID); err != nil {
 		return fmt.Errorf("删除结果数据集 %s：%w", datasetID, err)

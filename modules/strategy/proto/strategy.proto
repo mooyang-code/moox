@@ -49,6 +49,7 @@ message InstrumentWeight {
   string instrument_id = 1;
   string target_weight = 2;
   string market = 3;                     // spot | swap | equity；同一个标的的现货、永续各是一个目标
+  bool hold = 4;                         // 为 true 表示保持该标的当前持仓数量不动（市场不可用或只缺上一根时的冻结）
 }
 
 // StrategyResult 是一个处理过的周期：ok 带目标，skipped 带原因。
@@ -243,7 +244,7 @@ message StartReplayReq {
   double swap_fee_bps = 10;              // 永续的单边手续费（基点）
   string funding_column = 11;            // 可选：永续持仓按 View 里的这一列（本根累计的资金费率，例如 funding_rate）结算资金费；策略池不能写，改写池 DSL 的 fees.funding_column
   double slippage_bps = 12;              // 可选：滑点（基点，0～200）；成交价在收盘价上按方向加减这个比例，买入上浮、卖出下浮
-  string input = 13;                     // 可选：主帧的输入来源，view（默认，读结果 View）| compute（因子现算）；声明了 factor_params 的策略必须用 compute；compute 不支持策略池、绑了两个主帧任务的实例与股票市场
+  string input = 13;                     // 可选：主帧的输入来源，view（默认，读结果 View）| compute（因子现算）；声明了 factor_params 的策略必须用 compute；compute 不支持策略池与股票市场
 }
 message StartReplayRsp { common.RetInfo ret_info = 1; Replay replay = 2; int32 bar_count = 3; int64 first_bar_end = 4; int64 last_bar_end = 5; }
 message GetReplayReq { string replay_id = 1; }

@@ -559,6 +559,31 @@ func TestDeleteTaskRejectedWhileMembersExist(t *testing.T) {
 	require.ErrorContains(t, err, "members")
 }
 
+// 1D-5：任务存在排队或运行中的补算作业时 DeleteTask 必须拒绝并返回 store.ErrConflict；作业结束/取消后可删除。
+func TestDeleteTaskRejectedWhileActiveRecalcExists(t *testing.T) {
+	ctx := context.Background()
+	db := openCatalogStore(t)
+	svc := newReadyService(t, db, newMetadataFake())
+	require.NoError(t, db.SetTaskStatus(ctx, testTaskID(), domain.TaskStatusEnabled, domain.TaskStatusDisabled))
+
+	_, err := db.CreateRecalcJob(ctx, store.RecalcJob{
+		JobID: "job-active", TaskID: testTaskID(), Members: []string{"momentum"}, Subjects: []string{"BTC"},
+		StartTime: 60, EndTime: 120, Status: store.RecalcStatusRunning, Avoid: "none",
+	})
+	require.NoError(t, err)
+
+	err = svc.DeleteTask(ctx, testTaskID(), false)
+	require.ErrorIs(t, err, store.ErrConflict)
+	require.ErrorContains(t, err, "job-active")
+
+	_, err = db.UpdateRecalcJob(ctx, "job-active", func(job *store.RecalcJob) error {
+		job.Status = store.RecalcStatusCancelled
+		return nil
+	})
+	require.NoError(t, err)
+	require.NoError(t, svc.DeleteTask(ctx, testTaskID(), false))
+}
+
 func TestListFactorsWithAndWithoutTask(t *testing.T) {
 	db := openCatalogStore(t)
 	svc := newReadyService(t, db, newMetadataFake())

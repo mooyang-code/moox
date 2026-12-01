@@ -2,6 +2,8 @@ package rpc
 
 import (
 	"context"
+	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -11,6 +13,7 @@ import (
 	factorpb "github.com/mooyang-code/moox/modules/factor/proto/factorgen"
 	"github.com/mooyang-code/moox/packages/commonpb"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 // 参数只由参数写入方（内部服务）提交：带空间元数据的控制台调用被拒绝。
@@ -110,4 +113,69 @@ func TestAddTaskMemberPassesKindAndStatus(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, commonpb.ErrorCode_INVALID_PARAM, bad.GetRetInfo().GetCode())
+}
+
+// 1D-1：SubmitFactorParams 写入方不符必须返回 INVALID_PARAM（策略侧据此停止无限退避重试），且 mapErr 准确区分各类错误码。
+func TestSubmitFactorParamsWrongWriterReturnsInvalidParam(t *testing.T) {
+	ctx := context.Background()
+	db, err := store.Open(&store.Options{Path: filepath.Join(t.TempDir(), "factor.db")})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+
+	cat := catalog.NewService(db, newSyncMetaFake())
+	svc := NewService(cat, &recalcFake{})
+
+	_, err = cat.CreateFactor(ctx, domain.FactorDef{
+		FactorID: "varma",
+		Name:     "可变均线",
+		Spec:     "params:\n  window: {type: int, min: 1, max: 20, default: 5}\noutput: ts_mean(close, window)\n",
+	})
+	require.NoError(t, err)
+	_, err = cat.CreateTask(ctx, domain.FactorTask{
+		TaskID: "ftask_tuned", SpaceID: "crypto", Name: "调参任务", SourceDatasetID: "dataset_src", Freq: "1m",
+	})
+	require.NoError(t, err)
+	_, err = cat.AddTaskMember(ctx, "ftask_tuned", "varma", domain.MemberKindVar, nil, domain.MemberStatusEnabled)
+	require.NoError(t, err)
+	_, err = cat.BindTask(ctx, "ftask_tuned", "inst-owner")
+	require.NoError(t, err)
+
+	req := &factorpb.SubmitFactorParamsReq{
+		Writer: "inst-other", TaskId: "ftask_tuned", RequestId: "req-1", PeriodTime: 600,
+		Members: []*factorpb.MemberParams{{
+			MemberKey: "varma__var",
+			Params:    map[string]*factorpb.ParamValue{"window": {DefaultValue: 10}},
+		}},
+	}
+	rsp, err := svc.SubmitFactorParams(ctx, req)
+	require.NoError(t, err)
+	require.Equal(t, commonpb.ErrorCode_INVALID_PARAM, rsp.GetRetInfo().GetCode(), "写入方不符必须返回 INVALID_PARAM")
+	require.Contains(t, rsp.GetRetInfo().GetMsg(), "不是因子任务")
+
+	// 任务不存在返回 NOT_FOUND。
+	missingReq := &factorpb.SubmitFactorParamsReq{
+		Writer: "inst-owner", TaskId: "ftask_missing", RequestId: "req-2", PeriodTime: 600,
+		Members: req.Members,
+	}
+	missingRsp, err := svc.SubmitFactorParams(ctx, missingReq)
+	require.NoError(t, err)
+	require.Equal(t, commonpb.ErrorCode_NOT_FOUND, missingRsp.GetRetInfo().GetCode())
+}
+
+func TestMapErrDistinguishesNotFoundConflictInvalidAndInner(t *testing.T) {
+	require.Equal(t, commonpb.ErrorCode_NOT_FOUND, mapErr(gorm.ErrRecordNotFound).GetCode())
+	require.Equal(t, commonpb.ErrorCode_CONFLICT, mapErr(store.ErrConflict).GetCode())
+	require.Equal(t, commonpb.ErrorCode_INVALID_PARAM, mapErr(domain.Invalid(errors.New("bad input"))).GetCode())
+	require.Equal(t, commonpb.ErrorCode_INNER_ERR, mapErr(errors.New("db io error")).GetCode())
+
+	// DeleteFactorTask 收到冲突返回 CONFLICT，DeleteFactor 收到不存在返回 NOT_FOUND。
+	svcConflict := NewService(&catalogFake{set: domain.FactorTask{TaskID: "ftask_a", SpaceID: "crypto"}, err: store.ErrConflict}, &recalcFake{})
+	delTask, err := svcConflict.DeleteFactorTask(context.Background(), &factorpb.DeleteFactorTaskReq{TaskId: "ftask_a"})
+	require.NoError(t, err)
+	require.Equal(t, commonpb.ErrorCode_CONFLICT, delTask.GetRetInfo().GetCode())
+
+	svcNotFound := NewService(&catalogFake{err: gorm.ErrRecordNotFound}, &recalcFake{})
+	delFactor, err := svcNotFound.DeleteFactor(context.Background(), &factorpb.DeleteFactorReq{FactorId: "missing"})
+	require.NoError(t, err)
+	require.Equal(t, commonpb.ErrorCode_NOT_FOUND, delFactor.GetRetInfo().GetCode())
 }

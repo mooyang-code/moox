@@ -31,11 +31,11 @@ func (s *Service) ConfirmStrategyInstance(ctx context.Context, req *strategypb.C
 		return &strategypb.ConfirmStrategyInstanceRsp{RetInfo: invalid(errors.New("实例不在当前空间"))}, nil
 	}
 	if err := s.confirmable(ctx, instance, strings.TrimSpace(req.GetSessionId())); err != nil {
-		return &strategypb.ConfirmStrategyInstanceRsp{RetInfo: invalid(err), Instance: instanceProto(instance)}, nil
+		return &strategypb.ConfirmStrategyInstanceRsp{RetInfo: lookupError(err), Instance: instanceProto(instance)}, nil
 	}
 	if instance.ConfirmedAt == nil {
 		if err := s.Store.ConfirmInstance(ctx, instance.InstanceID, *instance.SessionID, s.nowTime()); err != nil {
-			return &strategypb.ConfirmStrategyInstanceRsp{RetInfo: invalid(err), Instance: instanceProto(instance)}, nil
+			return &strategypb.ConfirmStrategyInstanceRsp{RetInfo: writeError(err), Instance: instanceProto(instance)}, nil
 		}
 	}
 	confirmed, err := s.Store.GetInstance(ctx, instance.InstanceID)
@@ -49,13 +49,13 @@ func (s *Service) ConfirmStrategyInstance(ctx context.Context, req *strategypb.C
 // 预热看会话里落库的预热终点（进程重启后也准），预热管理器只用来给出失败的原因。
 func (s *Service) confirmable(ctx context.Context, instance store.Instance, sessionID string) error {
 	if !instance.Enabled || instance.SessionID == nil {
-		return errors.New("实例没有启用，不能确认实盘")
+		return &badRequestError{errors.New("实例没有启用，不能确认实盘")}
 	}
 	if instance.LogicalAccountID == nil {
-		return errors.New("实例没有挂组合账户，只计算不下单，不需要确认实盘")
+		return &badRequestError{errors.New("实例没有挂组合账户，只计算不下单，不需要确认实盘")}
 	}
 	if sessionID != "" && sessionID != *instance.SessionID {
-		return errors.New("实例已重新启用，请刷新后查看新会话的影子目标再确认")
+		return &badRequestError{errors.New("实例已重新启用，请刷新后查看新会话的影子目标再确认")}
 	}
 	session, err := s.Store.GetSession(ctx, *instance.SessionID)
 	if err != nil {
@@ -64,10 +64,10 @@ func (s *Service) confirmable(ctx context.Context, instance store.Instance, sess
 	if session.MembersJSON != "" && session.WarmedThrough == nil {
 		if s.Warmer != nil {
 			if reason := s.Warmer.Blocked(instance.InstanceID); reason != "" {
-				return errors.New(reason + "，不能确认实盘")
+				return &badRequestError{errors.New(reason + "，不能确认实盘")}
 			}
 		}
-		return errors.New("策略池预热未完成，不能确认实盘")
+		return &badRequestError{errors.New("策略池预热未完成，不能确认实盘")}
 	}
 	return nil
 }
