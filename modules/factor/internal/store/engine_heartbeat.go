@@ -22,11 +22,12 @@ func (s *Store) SaveEngineHeartbeat(ctx context.Context, heartbeat EngineHeartbe
 	if strings.TrimSpace(heartbeat.EngineID) == "" || heartbeat.At.IsZero() {
 		return fmt.Errorf("engine heartbeat requires an engine id and a time")
 	}
+	now := nowUnixMilli()
 	return s.db.WithContext(ctx).Exec(`
-		INSERT INTO t_factor_engine_heartbeat (c_id, c_engine_id, c_boot_id, c_heartbeat_at) VALUES (1, ?, ?, ?)
+		INSERT INTO t_factor_engine_heartbeat (c_id, c_engine_id, c_boot_id, c_heartbeat_at, c_mtime) VALUES (1, ?, ?, ?, ?)
 		ON CONFLICT (c_id) DO UPDATE SET c_engine_id = excluded.c_engine_id, c_boot_id = excluded.c_boot_id,
-			c_heartbeat_at = excluded.c_heartbeat_at, c_mtime = CURRENT_TIMESTAMP`,
-		heartbeat.EngineID, heartbeat.BootID, heartbeat.At.UTC().UnixMilli()).Error
+			c_heartbeat_at = excluded.c_heartbeat_at, c_mtime = excluded.c_mtime`,
+		heartbeat.EngineID, heartbeat.BootID, heartbeat.At.UTC().UnixMilli(), now).Error
 }
 
 // LastEngineHeartbeat 返回最近一次心跳；ok 为 false 表示从未收到。

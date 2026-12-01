@@ -124,9 +124,9 @@ type resultRow struct {
 	SummaryJSON     string        `gorm:"column:c_summary_json"`
 	EventData       []byte        `gorm:"column:c_event_data"`
 	PublishStatus   PublishStatus `gorm:"column:c_publish_status"`
-	CreatedAt       time.Time     `gorm:"column:c_ctime"`
+	CreatedAt       int64         `gorm:"column:c_ctime;autoCreateTime:milli"`
 	NextParams      string        `gorm:"column:c_next_params_json"`
-	ParamsDelivered sql.NullTime  `gorm:"column:c_params_delivered_at"`
+	ParamsDelivered sql.NullInt64 `gorm:"column:c_params_delivered_at"`
 	ParamsError     string        `gorm:"column:c_params_error"`
 }
 
@@ -137,7 +137,7 @@ func (r resultRow) result() Result {
 		Status: r.Status, SkipReason: r.SkipReason, DSLHash: r.DSLHash,
 		InputJSON: json.RawMessage(r.InputJSON), TargetsJSON: json.RawMessage(r.TargetsJSON),
 		SummaryJSON: json.RawMessage(r.SummaryJSON),
-		EventData:   append([]byte(nil), r.EventData...), PublishStatus: r.PublishStatus, CreatedAt: r.CreatedAt.UTC(),
+		EventData:   append([]byte(nil), r.EventData...), PublishStatus: r.PublishStatus, CreatedAt: fromMillis(r.CreatedAt),
 		NextParamsJSON: json.RawMessage(r.NextParams), ParamsDeliveredAt: nullableTime(r.ParamsDelivered), ParamsError: r.ParamsError,
 	}
 }
@@ -188,10 +188,8 @@ const (
 	sqlCancelPendingResult = `UPDATE t_strategy_results SET c_publish_status = 'cancelled', c_event_data = NULL WHERE c_result_id = ? AND c_publish_status = 'pending'`
 	// sqlTransitionPublishStatus 比较交换推进投递状态到终态（sent/cancelled）并清空事件字节。
 	sqlTransitionPublishStatus = `UPDATE t_strategy_results SET c_publish_status = ?, c_event_data = NULL WHERE c_result_id = ? AND c_publish_status = ?`
-	// sqlCountPendingOutbox 统计带事件数据的待投递结果。
-	sqlCountPendingOutbox = `SELECT COUNT(*) FROM t_strategy_results WHERE c_publish_status = 'pending' AND c_event_data IS NOT NULL`
-	// sqlSelectOldestPendingOutbox 读取最早一条带事件数据的待投递结果的创建时间。
-	sqlSelectOldestPendingOutbox = `SELECT c_ctime FROM t_strategy_results WHERE c_publish_status = 'pending' AND c_event_data IS NOT NULL ORDER BY c_ctime, c_result_id LIMIT 1`
+	// sqlPendingOutboxStats 一次读取带事件数据的待投递结果数量与最早创建时间（消除两次查询间的竞态）。
+	sqlPendingOutboxStats = `SELECT COUNT(*) AS c_count, MIN(c_ctime) AS c_oldest FROM t_strategy_results WHERE c_publish_status = 'pending' AND c_event_data IS NOT NULL`
 )
 
 // CommitRequest 是一次结果提交。
@@ -338,12 +336,13 @@ func (s *Store) CommitResult(ctx context.Context, request CommitRequest) (Result
 			committed = existing.result()
 			return nil
 		}
+		createdMs := millis(result.CreatedAt)
 		if err := tx.Exec(sqlInsertResult, result.ResultID, result.InstanceID, result.SessionID, millis(result.BarEndTime), millis(result.ValidUntil), result.Status, result.SkipReason,
-			string(result.InputJSON), string(result.TargetsJSON), string(result.SummaryJSON), result.EventData, result.PublishStatus, result.CreatedAt.UTC(),
+			string(result.InputJSON), string(result.TargetsJSON), string(result.SummaryJSON), result.EventData, result.PublishStatus, createdMs,
 			string(result.NextParamsJSON)).Error; err != nil {
 			return err
 		}
-		if err := insertItems(tx, result.ResultID, result.CreatedAt.UTC(), request.Items); err != nil {
+		if err := insertItems(tx, result.ResultID, createdMs, request.Items); err != nil {
 			return err
 		}
 		if request.ClearState {
@@ -373,7 +372,7 @@ func (s *Store) CommitResult(ctx context.Context, request CommitRequest) (Result
 	return committed, created, err
 }
 
-func insertItems(tx *gorm.DB, resultID string, createdAt time.Time, items []ResultItem) error {
+func insertItems(tx *gorm.DB, resultID string, createdAt int64, items []ResultItem) error {
 	const chunk = 200
 	for start := 0; start < len(items); start += chunk {
 		end := start + chunk
@@ -448,10 +447,10 @@ func (s *Store) LatestMarks(ctx context.Context, instanceID string) (processed, 
 
 func (s *Store) latestMark(ctx context.Context, query, instanceID string) (ResultMark, error) {
 	var rows []struct {
-		SessionID  string    `gorm:"column:c_session_id"`
-		BarEndTime int64     `gorm:"column:c_bar_end_time"`
-		CreatedAt  time.Time `gorm:"column:c_ctime"`
-		SkipReason string    `gorm:"column:c_skip_reason"`
+		SessionID  string `gorm:"column:c_session_id"`
+		BarEndTime int64  `gorm:"column:c_bar_end_time"`
+		CreatedAt  int64  `gorm:"column:c_ctime;autoCreateTime:milli"`
+		SkipReason string `gorm:"column:c_skip_reason"`
 	}
 	if err := s.db.WithContext(ctx).Raw(query, instanceID).Scan(&rows).Error; err != nil {
 		return ResultMark{}, err
@@ -459,7 +458,7 @@ func (s *Store) latestMark(ctx context.Context, query, instanceID string) (Resul
 	if len(rows) == 0 {
 		return ResultMark{}, nil
 	}
-	return ResultMark{SessionID: rows[0].SessionID, BarEnd: fromMillis(rows[0].BarEndTime), CreatedAt: rows[0].CreatedAt.UTC(), SkipReason: rows[0].SkipReason}, nil
+	return ResultMark{SessionID: rows[0].SessionID, BarEnd: fromMillis(rows[0].BarEndTime), CreatedAt: fromMillis(rows[0].CreatedAt), SkipReason: rows[0].SkipReason}, nil
 }
 
 // ResultAtBar 返回本会话某个周期的记录。
@@ -678,19 +677,16 @@ type OutboxStats struct {
 
 // PendingOutboxStats 返回待投递结果的数量与最早创建时间。
 func (s *Store) PendingOutboxStats(ctx context.Context) (OutboxStats, error) {
-	var stats OutboxStats
-	if err := s.db.WithContext(ctx).Raw(sqlCountPendingOutbox).Scan(&stats.PendingCount).Error; err != nil {
+	var row struct {
+		Count  int64         `gorm:"column:c_count"`
+		Oldest sql.NullInt64 `gorm:"column:c_oldest"`
+	}
+	if err := s.db.WithContext(ctx).Raw(sqlPendingOutboxStats).Scan(&row).Error; err != nil {
 		return OutboxStats{}, err
 	}
-	if stats.PendingCount == 0 {
-		return stats, nil
+	stats := OutboxStats{PendingCount: row.Count}
+	if row.Count > 0 && row.Oldest.Valid {
+		stats.OldestPending = fromMillis(row.Oldest.Int64)
 	}
-	var oldest struct {
-		CreatedAt time.Time `gorm:"column:c_ctime"`
-	}
-	if err := s.db.WithContext(ctx).Raw(sqlSelectOldestPendingOutbox).Scan(&oldest).Error; err != nil {
-		return OutboxStats{}, err
-	}
-	stats.OldestPending = oldest.CreatedAt.UTC()
 	return stats, nil
 }

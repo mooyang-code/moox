@@ -214,6 +214,9 @@ CREATE TABLE IF NOT EXISTS t_collector_source_absences (
     PRIMARY KEY (c_space_id, c_dataset_id, c_frequency, c_subject_id, c_from)
 );
 
+CREATE INDEX IF NOT EXISTS idx_t_collector_source_absences_to
+ON t_collector_source_absences (c_space_id, c_dataset_id, c_to);
+
 -- 数据集首次接入时的历史补齐：补齐期间读这个数据集的因子不计算、策略不求值。
 -- c_status 取 preparing（还在拼作业）、running、done、skipped（用户手动放行）、failed（拼作业连续失败，已放行下游）；c_job_ids 是补齐作业的 ID（JSON 数组）。
 CREATE TABLE IF NOT EXISTS t_collector_history_seeds (
@@ -286,6 +289,10 @@ CREATE TABLE IF NOT EXISTS t_collector_subject_exclusions (
     c_expires_at INTEGER,
     PRIMARY KEY (c_space_id, c_subject_id, c_market_type)
 );
+
+CREATE INDEX IF NOT EXISTS idx_t_collector_subject_exclusions_expires
+ON t_collector_subject_exclusions (c_expires_at)
+WHERE c_expires_at IS NOT NULL;
 
 -- 标签的标的同步运行状态：同步任务何时跑、结果如何只属于 Collector，不放进 Storage 的标签。
 -- 调度判断读这张表；Monitor 与管理台经 ListTagSyncStatus 读取。
@@ -400,6 +407,7 @@ CREATE TABLE IF NOT EXISTS t_collector_event_outbox (
 
 CREATE INDEX IF NOT EXISTS idx_t_collector_event_outbox_pending ON t_collector_event_outbox (c_published, c_id);
 CREATE INDEX IF NOT EXISTS idx_t_collector_event_outbox_ctime ON t_collector_event_outbox (c_published, c_ctime);
+CREATE INDEX IF NOT EXISTS idx_t_collector_event_outbox_space ON t_collector_event_outbox (c_space_id);
 
 -- 下架检测发现（或手工登记）的下架通知：与该标的（交易所、市场、代码、范围）最近一次发布的下架时间相同时只更新最后报告时间，
 -- 不同（包括改回以前出现过的时间）就是一次新的发布，所以同一标的可以有多行；事件经上面的发件箱发布。
