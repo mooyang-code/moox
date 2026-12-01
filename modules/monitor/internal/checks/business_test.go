@@ -131,15 +131,15 @@ func TestBusinessFreshnessReporterRemovesDatasetNoLongerExpected(t *testing.T) {
 	requireRemovedWithRecovery(t, repositories, "crypto", checkID)
 }
 
-// 业务域不删探针域（行情探针、标签巡检）的检查。
-func TestBusinessFreshnessReporterKeepsCanaryDomainChecks(t *testing.T) {
+// 业务域不删常驻巡检域（交易日历到期、内置标签巡检）的检查。
+func TestBusinessFreshnessReporterKeepsInspectionDomainChecks(t *testing.T) {
 	_, repositories := openBusinessStore(t)
-	for _, checkID := range []string{"market_canary:market_kline:BTC-USDT:1m:venue:binance", SubjectTagPrefix + "crypto:binance_spot"} {
+	for _, checkID := range []string{CalendarExpiryCheckID("stockcn"), SubjectTagPrefix + "crypto:binance_spot"} {
 		seedCheckRow(t, repositories, "crypto", checkID, true)
 	}
 	run := buildBusinessFreshnessReporter(&monitorobservability.Builder{Topology: repositories.Topology}, repositories)
 	require.NoError(t, run(t.Context()))
-	for _, checkID := range []string{"market_canary:market_kline:BTC-USDT:1m:venue:binance", SubjectTagPrefix + "crypto:binance_spot"} {
+	for _, checkID := range []string{CalendarExpiryCheckID("stockcn"), SubjectTagPrefix + "crypto:binance_spot"} {
 		row := checkRow(t, repositories, "crypto", checkID)
 		require.NotNil(t, row, checkID)
 		require.True(t, row.Firing(), checkID)

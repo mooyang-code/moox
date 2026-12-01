@@ -28,10 +28,6 @@ func invoke[T any](ctx context.Context, c *Client, service, method string, reque
 	return response, nil
 }
 
-func (c *Client) ReadRows(ctx context.Context, request *storagepb.PrimaryReadRowsReq, options ...client.Option) (*storagepb.PrimaryReadRowsRsp, error) {
-	return invoke[storagepb.PrimaryReadRowsRsp](ctx, c, "PrimaryStore", "ReadRows", request, options)
-}
-
 func (c *Client) GetDataset(ctx context.Context, request *storagepb.GetDatasetReq, options ...client.Option) (*storagepb.GetDatasetRsp, error) {
 	return invoke[storagepb.GetDatasetRsp](ctx, c, "Metadata", "GetDataset", request, options)
 }

@@ -23,26 +23,6 @@ func TestBoundedPage(t *testing.T) {
 	assert.Equal(t, 500, limit)
 }
 
-func TestListServicesForFiltersBeforeApplyingLimit(t *testing.T) {
-	mgr, err := store.Open(filepath.Join(t.TempDir(), "monitor.db"))
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, mgr.Close()) })
-	require.NoError(t, mgr.ApplySchema(schema.SQL()))
-	messageStore := metricMessageStoreForTest(t, mgr)
-	require.NoError(t, messageStore.db.Create([]MetricService{
-		{ServiceName: "unrelated", InstanceID: "unrelated@node-a", NodeID: "node-a", BootID: "b1"},
-		{ServiceName: "selected", InstanceID: "selected@node-a", NodeID: "node-a", BootID: "b2"},
-		{ServiceName: "selected", InstanceID: "selected-2@node-a", NodeID: "node-a", BootID: "b3"},
-	}).Error)
-	now := time.Now().UTC()
-	rows, err := NewCatalog(messageStore).ListServicesForAt(context.Background(), []string{"selected"}, "node-a", 2, now)
-	require.NoError(t, err)
-	require.Len(t, rows, 2)
-	require.Equal(t, "selected", rows[0].ServiceName)
-	_, err = NewCatalog(messageStore).ListServicesForAt(context.Background(), []string{"selected"}, "node-a", 1, now)
-	require.Error(t, err)
-}
-
 func TestCurrentBootIDsPrefersNewestCtimeAmongFreshBoots(t *testing.T) {
 	mgr, err := store.Open(filepath.Join(t.TempDir(), "monitor.db"))
 	require.NoError(t, err)
@@ -91,13 +71,6 @@ func TestListServicesCountsLogicalInstancesInsteadOfBootHistory(t *testing.T) {
 	require.Equal(t, int64(1), total)
 	require.Len(t, rows, 1)
 	require.Equal(t, "boot-1000", rows[0].BootID)
-
-	selected, err := NewCatalog(messageStore).ListServicesForAt(
-		context.Background(), []string{"monitor"}, "node-a", 1, now.Add(1001*time.Second),
-	)
-	require.NoError(t, err)
-	require.Len(t, selected, 1)
-	require.Equal(t, "boot-1000", selected[0].BootID)
 }
 
 func TestCanonicalJSON(t *testing.T) {
@@ -112,39 +85,43 @@ func TestMetricCatalogNoDataAfter(t *testing.T) {
 	assert.Equal(t, 5*time.Minute, c.NoDataAfter())
 }
 
-func TestListFreshSeriesForInstanceFiltersHistoricalLabelsBeforeLimit(t *testing.T) {
+func TestListSeriesByPrefixAndByNames(t *testing.T) {
 	mgr, err := store.Open(filepath.Join(t.TempDir(), "monitor.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, mgr.Close()) })
 	require.NoError(t, mgr.ApplySchema(schema.SQL()))
 	messageStore := metricMessageStoreForTest(t, mgr)
 	now := time.Now().UTC().Truncate(time.Second)
-	rows := make([]MetricSeries, 0, 503)
-	for i := 0; i < 501; i++ {
-		rows = append(rows, MetricSeries{
-			ServiceName: "collector", InstanceID: "collector@control",
-			SeriesID: fmt.Sprintf("stale-%03d", i), MetricName: "heartbeat",
-			LabelsJSON: `{}`, LastSeenAt: now.Add(-3 * time.Minute),
-		})
-	}
-	rows = append(rows,
-		MetricSeries{
-			ServiceName: "collector", InstanceID: "collector@control",
-			SeriesID: "fresh-a", MetricName: "heartbeat", LabelsJSON: `{}`, LastSeenAt: now,
-		},
-		MetricSeries{
-			ServiceName: "collector", InstanceID: "collector@control",
-			SeriesID: "fresh-b", MetricName: "heartbeat", LabelsJSON: `{}`, LastSeenAt: now,
-		},
-	)
-	require.NoError(t, messageStore.db.CreateInBatches(rows, 100).Error)
+	require.NoError(t, messageStore.db.Create([]MetricSeries{
+		{ServiceName: "factor-mgr", InstanceID: "factor-mgr@a", SeriesID: "s1", MetricName: "moox_factor_dataset_enabled", LabelsJSON: `{"dataset_id":"d1"}`, Value: 1, ObservedAt: now, LastSeenAt: now},
+		{ServiceName: "factor-mgr", InstanceID: "factor-mgr@a", SeriesID: "s2", MetricName: "moox_factor_dataset_last_run_timestamp_seconds", LabelsJSON: `{"dataset_id":"d1"}`, Value: 100, ObservedAt: now, LastSeenAt: now},
+		{ServiceName: "factor-mgr", InstanceID: "factor-mgr@a", SeriesID: "s3", MetricName: "mooxXfactor_dataset_enabled", LabelsJSON: `{}`, Value: 1, ObservedAt: now, LastSeenAt: now},
+		{ServiceName: "factor-mgr", InstanceID: "factor-mgr@a", SeriesID: "s4", MetricName: "moox_factor_other", LabelsJSON: `{}`, Value: 1, ObservedAt: now, LastSeenAt: now},
+		{ServiceName: "collector", InstanceID: "collector@a", SeriesID: "s5", MetricName: "moox_factor_dataset_enabled", LabelsJSON: `{}`, Value: 1, ObservedAt: now, LastSeenAt: now},
+	}).Error)
 
-	got, err := NewCatalog(messageStore).ListFreshSeriesForInstanceAt(
-		context.Background(), "collector@control", "heartbeat", now, 500,
-	)
+	catalog := NewCatalog(messageStore)
+	byPrefix, err := catalog.ListSeriesByPrefix(context.Background(), "factor-mgr", "moox_factor_dataset_", 10)
 	require.NoError(t, err)
-	require.Len(t, got, 2)
-	assert.Equal(t, []string{"fresh-a", "fresh-b"}, []string{got[0].SeriesID, got[1].SeriesID})
+	require.Len(t, byPrefix, 2)
+	assert.Equal(t, []string{"s1", "s2"}, []string{byPrefix[0].SeriesID, byPrefix[1].SeriesID})
+	assert.Equal(t, float64(100), byPrefix[1].Value)
+
+	_, err = catalog.ListSeriesByPrefix(context.Background(), "factor-mgr", "moox_factor_dataset_", 1)
+	require.Error(t, err)
+	_, err = catalog.ListSeriesByPrefix(context.Background(), "factor-mgr", "", 10)
+	require.Error(t, err)
+
+	byNames, err := catalog.ListSeriesByNames(context.Background(), "factor-mgr", []string{"moox_factor_dataset_enabled", "moox_factor_other"}, 10)
+	require.NoError(t, err)
+	require.Len(t, byNames, 2)
+	assert.Equal(t, []string{"s1", "s4"}, []string{byNames[0].SeriesID, byNames[1].SeriesID})
+
+	_, err = catalog.ListSeriesByNames(context.Background(), "factor-mgr", []string{"moox_factor_dataset_enabled", "moox_factor_other"}, 1)
+	require.Error(t, err)
+	empty, err := catalog.ListSeriesByNames(context.Background(), "factor-mgr", nil, 10)
+	require.NoError(t, err)
+	require.Empty(t, empty)
 }
 
 func TestMetricCatalogTimeScansRFC3339(t *testing.T) {

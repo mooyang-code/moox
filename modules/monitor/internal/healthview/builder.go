@@ -251,7 +251,8 @@ func projectBusinessCheck(row domain.Check) *pb.HealthBusinessCheck {
 		module = service
 	}
 	status := domain.HealthStatus(row.Status)
-	if kind == observability.AttentionCheckKind && row.Status == domain.CheckStatusDown && row.Severity == domain.SeverityWarning {
+	if row.Status == domain.CheckStatusDown && row.Severity == domain.SeverityWarning &&
+		(kind == observability.AttentionCheckKind || kind == "calendar_expiry") {
 		status = domain.HealthStatus(domain.CheckStatusDegraded)
 	}
 	return &pb.HealthBusinessCheck{

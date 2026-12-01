@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	storagepb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
@@ -14,13 +15,18 @@ import (
 type fakeMetadata struct {
 	subjects     []*storagepb.DatasetSubject
 	dataset      *storagepb.Dataset
+	datasetCode  commonpb.ErrorCode
+	datasetErr   error
 	subjectCalls int
 	datasetCalls int
 }
 
 func (f *fakeMetadata) GetDataset(context.Context, *storagepb.GetDatasetReq, ...client.Option) (*storagepb.GetDatasetRsp, error) {
 	f.datasetCalls++
-	return &storagepb.GetDatasetRsp{RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS}, Dataset: f.dataset}, nil
+	if f.datasetErr != nil {
+		return nil, f.datasetErr
+	}
+	return &storagepb.GetDatasetRsp{RetInfo: &commonpb.RetInfo{Code: f.datasetCode}, Dataset: f.dataset}, nil
 }
 func (f *fakeMetadata) ListDatasets(context.Context, *storagepb.ListDatasetsReq, ...client.Option) (*storagepb.ListDatasetsRsp, error) {
 	return &storagepb.ListDatasetsRsp{RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS}}, nil
@@ -49,13 +55,32 @@ func TestStorageAdapterListsAndCachesActiveDatasetSubjects(t *testing.T) {
 	assert.Equal(t, 1, f.subjectCalls)
 }
 
-func TestStorageAdapterCachesDatasetDisplayName(t *testing.T) {
-	f := &fakeMetadata{dataset: &storagepb.Dataset{Name: " 现货小时K线 "}}
+func TestStorageAdapterSharesGetDatasetCacheBetweenDisplayNameAndGone(t *testing.T) {
+	f := &fakeMetadata{dataset: &storagepb.Dataset{Name: " 现货小时K线 ", Status: "active"}}
 	adapter := NewStorageAdapter(f)
 	assert.Equal(t, "现货小时K线", adapter.DatasetDisplayName(context.Background(), "crypto", "dataset"))
+	assert.False(t, adapter.DatasetGone(context.Background(), "crypto", "dataset"))
 	assert.Equal(t, "现货小时K线", adapter.DatasetDisplayName(context.Background(), "crypto", "dataset"))
-	assert.Equal(t, 1, f.datasetCalls)
+	assert.Equal(t, 1, f.datasetCalls, "DisplayName 与 DatasetGone 共享同一份 GetDataset 缓存")
 	assert.Empty(t, adapter.DatasetDisplayName(context.Background(), "crypto", " "))
+
+	disabled := &fakeMetadata{dataset: &storagepb.Dataset{Name: "已停用因子", Status: "disabled"}}
+	disabledAdapter := NewStorageAdapter(disabled)
+	assert.True(t, disabledAdapter.DatasetGone(context.Background(), "crypto", "ds_disabled"))
+	assert.Equal(t, "已停用因子", disabledAdapter.DatasetDisplayName(context.Background(), "crypto", "ds_disabled"))
+	assert.Equal(t, 1, disabled.datasetCalls)
+
+	missing := &fakeMetadata{datasetCode: commonpb.ErrorCode_DATASET_NOT_FOUND}
+	missingAdapter := NewStorageAdapter(missing)
+	assert.True(t, missingAdapter.DatasetGone(context.Background(), "crypto", "ds_deleted"))
+	assert.True(t, missingAdapter.DatasetGone(context.Background(), "crypto", "ds_deleted"))
+	assert.Equal(t, 1, missing.datasetCalls)
+
+	failing := &fakeMetadata{datasetErr: errors.New("rpc timeout")}
+	failingAdapter := NewStorageAdapter(failing)
+	assert.False(t, failingAdapter.DatasetGone(context.Background(), "crypto", "ds_err"))
+	assert.Empty(t, failingAdapter.DatasetDisplayName(context.Background(), "crypto", "ds_err"))
+	assert.Equal(t, 2, failing.datasetCalls, "失败结果不写入缓存")
 }
 
 func TestStorageHelpers(t *testing.T) {

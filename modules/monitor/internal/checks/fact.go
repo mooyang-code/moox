@@ -19,7 +19,7 @@ type Fact struct {
 	Status   string
 	Reason   string
 	RawError string
-	// Diagnostic 是机器诊断（K 线评估的诊断串、行情探针阈值明细、主机 CPU/内存检查的进程排行），
+	// Diagnostic 是机器诊断（K 线评估的诊断串、主机 CPU/内存检查的进程排行），
 	// 只在写触发、提醒事件时带进 payload，不入检查表。
 	Diagnostic string
 }
@@ -36,16 +36,16 @@ type Domain int
 const (
 	// DomainHost 是主机类检查（host:<主机>:<种类>）。
 	DomainHost Domain = iota
-	// DomainCanary 是行情探针与内置标签巡检（market_canary:、subject_tag:）。
-	DomainCanary
+	// DomainInspection 是不依赖观测输入的常驻巡检（内置标签巡检 subject_tag:、交易日历到期 calendar_expiry:）。
+	DomainInspection
 	// DomainBusiness 是其余全部：组件、模块健康、数据集、K 线、关注项与 Monitor 自己的检查。
 	DomainBusiness
 )
 
-// 探针域的检查 ID 前缀。
+// 常驻巡检域的检查 ID 前缀。
 const (
-	MarketCanaryPrefix = "market_canary:"
-	SubjectTagPrefix   = "subject_tag:"
+	SubjectTagPrefix     = "subject_tag:"
+	CalendarExpiryPrefix = "calendar_expiry:"
 )
 
 // DomainOf 返回检查所属的域。
@@ -53,8 +53,8 @@ func DomainOf(checkID string) Domain {
 	if _, _, ok := hostmetrics.ParseCheckID(checkID); ok {
 		return DomainHost
 	}
-	if strings.HasPrefix(checkID, MarketCanaryPrefix) || strings.HasPrefix(checkID, SubjectTagPrefix) {
-		return DomainCanary
+	if strings.HasPrefix(checkID, SubjectTagPrefix) || strings.HasPrefix(checkID, CalendarExpiryPrefix) {
+		return DomainInspection
 	}
 	return DomainBusiness
 }

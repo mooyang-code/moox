@@ -313,8 +313,7 @@ func (e *KlineFreshnessEvaluator) Evaluate(ctx context.Context, nowValues ...tim
 			reports = append(reports, report)
 			continue
 		}
-		suffix := expectedKlineSubjectSuffix(e.query.DatasetMarketType(ctx, rule.SpaceID, rule.DatasetID))
-		e.evaluateViewSummary(&report, rule, clock, freq, expected, summary, activeSubjects, suffix, newSubjects, now)
+		e.evaluateViewSummary(&report, rule, clock, freq, expected, summary, activeSubjects, newSubjects, now)
 		reports = append(reports, report)
 	}
 	e.syncPendingState(activePending)
@@ -454,76 +453,6 @@ func overdueAfter(clock marketclock.MarketClock, freq frequencypkg.Frequency, la
 // ReportSnapshotGrace 等已移至 metrics 包；保留 positive 辅助函数。
 func positive(value time.Duration) time.Duration {
 	return max(value, 0)
-}
-
-// activeSubjectName maps a View subject onto the active metadata catalog. It
-// tolerates a subject identity migration that only adds a market suffix to the
-// View output (for example, OPG-USDT -> OPG-USDT-SPOT): a suffix match is used
-// only when it resolves to one active catalog subject. Without a catalog every
-// subject counts as active.
-func activeSubjectName(subjectID string, active map[string]struct{}, aliases map[string][]string, expectedSuffix string) (string, bool) {
-	subjectID = strings.TrimSpace(subjectID)
-	if active == nil {
-		return subjectID, true
-	}
-	if _, ok := active[subjectID]; ok {
-		return subjectID, subjectSuffixCompatible(subjectID, expectedSuffix)
-	}
-	candidates := aliases[canonicalKlineSubjectID(subjectID)]
-	if len(candidates) != 1 || !subjectSuffixCompatible(subjectID, expectedSuffix) || !subjectSuffixCompatible(candidates[0], expectedSuffix) {
-		return "", false
-	}
-	return candidates[0], true
-}
-
-func activeSubjectAliases(active map[string]struct{}) map[string][]string {
-	aliases := make(map[string][]string, len(active))
-	for subjectID := range active {
-		canonical := canonicalKlineSubjectID(subjectID)
-		aliases[canonical] = append(aliases[canonical], subjectID)
-	}
-	return aliases
-}
-
-// expectedKlineSubjectSuffix 按数据集的品种属性给出标的 ID 应带的品种后缀；其他品种（股票等）的标的 ID 不带后缀。
-func expectedKlineSubjectSuffix(marketType string) string {
-	switch marketType {
-	case "spot":
-		return "SPOT"
-	case "swap":
-		return "SWAP"
-	}
-	return ""
-}
-
-func subjectSuffixCompatible(subjectID, expected string) bool {
-	if expected == "" {
-		return true
-	}
-	suffix := subjectProductSuffix(subjectID)
-	return suffix == "" || suffix == expected
-}
-
-func canonicalKlineSubjectID(subjectID string) string {
-	subjectID = strings.TrimSpace(subjectID)
-	upper := strings.ToUpper(subjectID)
-	for _, suffix := range []string{"-SPOT", "-SWAP"} {
-		if strings.HasSuffix(upper, suffix) && len(subjectID) > len(suffix) {
-			return subjectID[:len(subjectID)-len(suffix)]
-		}
-	}
-	return subjectID
-}
-
-func subjectProductSuffix(subjectID string) string {
-	upper := strings.ToUpper(strings.TrimSpace(subjectID))
-	if strings.HasSuffix(upper, "-SPOT") {
-		return "SPOT"
-	}
-	if strings.HasSuffix(upper, "-SWAP") {
-		return "SWAP"
-	}
-	return ""
 }
 
 func KlineFreshnessCheckID(rule KlineFreshnessRule) string {
@@ -693,7 +622,7 @@ func parseViewSummaryLabels(rawLabels string, withSubject bool) (viewSummaryIden
 // whole once the bar after its latest bar is overdue. Otherwise its lagging
 // subjects, and active subjects with no output once the View has moved a bar
 // past the start of tracking, are stale.
-func (e *KlineFreshnessEvaluator) evaluateViewSummary(report *KlineFreshnessReport, rule KlineFreshnessRule, clock marketclock.MarketClock, freq frequencypkg.Frequency, expected marketclock.Bar, summary viewSummary, active map[string]struct{}, suffix string, newSubjects map[string]time.Time, now time.Time) {
+func (e *KlineFreshnessEvaluator) evaluateViewSummary(report *KlineFreshnessReport, rule KlineFreshnessRule, clock marketclock.MarketClock, freq frequencypkg.Frequency, expected marketclock.Bar, summary viewSummary, active map[string]struct{}, newSubjects map[string]time.Time, now time.Time) {
 	report.ObservedCount = summary.subjects
 	report.OldestDataTime = summary.latest
 	// 摘要是 Storage View 上报快照那一刻的状态（每 30 秒上报一次，整分与半分对齐）：逾期按快照时刻算。按当前时间算会把
@@ -716,7 +645,6 @@ func (e *KlineFreshnessEvaluator) evaluateViewSummary(report *KlineFreshnessRepo
 		return
 	}
 	report.StaleAge = 0
-	aliases := activeSubjectAliases(active)
 	stale := make(map[string]struct{})
 	inactive, withinGrace := 0, 0
 	// 重新上架的对象在 Storage 里还留着下架前的水位，会出现在落后名单里：它在宽限期内，同样不算过期。
@@ -728,10 +656,12 @@ func (e *KlineFreshnessEvaluator) evaluateViewSummary(report *KlineFreshnessRepo
 	relisted := 0
 	threshold := rule.Lateness
 	for _, item := range summary.laggingSubjects {
-		name, ok := activeSubjectName(item.subjectID, active, aliases, suffix)
-		if !ok {
-			inactive++
-			continue
+		name := strings.TrimSpace(item.subjectID)
+		if active != nil {
+			if _, ok := active[name]; !ok {
+				inactive++
+				continue
+			}
 		}
 		if deadline, isNew := remaining[name]; isNew {
 			delete(remaining, name)

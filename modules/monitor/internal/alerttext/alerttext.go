@@ -109,18 +109,10 @@ func Subjects(names []string, total int) string {
 // reasons translates the machine reason codes some checks report; checks
 // that already report sentences pass through unchanged.
 var reasons = map[string]string{
-	"invalid_config":                      "探针配置无效，请检查监控配置",
-	"subject_catalog_unavailable":         "无法读取采集对象清单",
-	"storage_unreachable":                 "无法连接存储服务，读取不到行情数据",
-	"insufficient_closed_bars":            "已收盘的K线数量不足，无法判断（刚启动采集的前几分钟属于正常）",
-	"stale_watermark":                     "行情K线没有按时更新",
-	"no_eligible_kline_feed":              "没有符合条件的K线采集来源",
-	"calendar_unavailable":                "无法加载内嵌的交易日历",
-	"calendar_expired":                    "内嵌的交易日历已过期，请更新 packages/marketcalendar 后重新发布",
-	"calendar_expiring":                   "内嵌的交易日历即将过期，请尽快更新 packages/marketcalendar 并重新发布",
-	"source_provider_not_eligible":        "行情数据来源不符合要求",
-	"no_closed_bar_data":                  "没有已收盘的K线数据",
-	"closed_bar_coverage_below_threshold": "已收盘K线的覆盖率低于阈值，部分对象缺数据",
+	"subject_catalog_unavailable": "无法读取采集对象清单",
+	"calendar_unavailable":        "无法加载内嵌的交易日历",
+	"calendar_expired":            "内嵌的交易日历已过期，请更新 packages/marketcalendar 后重新发布",
+	"calendar_expiring":           "内嵌的交易日历即将过期，请尽快更新 packages/marketcalendar 并重新发布",
 }
 
 // Reason returns the plain Chinese text for a machine reason code, or the
