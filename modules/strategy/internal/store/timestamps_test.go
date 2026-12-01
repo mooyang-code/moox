@@ -295,3 +295,81 @@ func TestStrategyTimeRangeQueriesAndRetention(t *testing.T) {
 		t.Fatalf("清理后剩余回放 = (%+v, total=%d, err=%v)", remaining, total, err)
 	}
 }
+
+// 验证 PendingOutboxStats 在空表与有待投递行时单次查询准确返回计数与零值/最早毫秒时间（不会出现 1970 误报）。
+func TestPendingOutboxStatsEmptyAndOldestMillis(t *testing.T) {
+	ctx := context.Background()
+	repo := openTestStore(t)
+
+	empty, err := repo.PendingOutboxStats(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if empty.PendingCount != 0 || !empty.OldestPending.IsZero() {
+		t.Fatalf("空待投递表应返回 0 和零值时间，实际 %+v", empty)
+	}
+
+	t0 := time.Date(2026, 12, 1, 9, 0, 0, 500_000_000, time.UTC)
+	t1 := t0.Add(2 * time.Minute)
+	if err := repo.CreateDefinition(ctx, Definition{StrategyID: "s_ob", Name: "ob", DSLYaml: "name: ob", DSLHash: "sha256:ob", CreatedAt: t0}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.CreateInstance(ctx, Instance{InstanceID: "i_ob", StrategyID: "s_ob", SpaceID: "crypto", FactorTasks: map[string]string{"spot": "ftask_ob"}, CreatedAt: t0}); err != nil {
+		t.Fatal(err)
+	}
+	resolved := `{"tasks":{"spot":{"factor_task_id":"ftask_ob","dataset_id":"dataset_factor_ob"}}}`
+	if err := repo.EnableInstance(ctx, Session{SessionID: "sess_ob", InstanceID: "i_ob", DSLHash: "sha256:ob", ResolvedJSON: resolved, CreatedAt: t0}, "name: ob"); err != nil {
+		t.Fatal(err)
+	}
+	// 用两条独立周期但不同实例/或先写入不覆盖：同一实例提交新 ok 会取消旧 pending，这里验证两条时取最早、取消后归零。
+	if _, _, err := repo.CommitResult(ctx, CommitRequest{
+		Result: Result{
+			ResultID: "r_ob1", InstanceID: "i_ob", SessionID: "sess_ob",
+			BarEndTime: t0, ValidUntil: t0.Add(time.Hour), Status: StatusOK,
+			InputJSON: json.RawMessage(`{}`), TargetsJSON: json.RawMessage(`[]`), SummaryJSON: json.RawMessage(`{}`),
+			PublishStatus: PublishPending, EventData: []byte("evt1"), CreatedAt: t0,
+		},
+		Now: t0,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.CreateInstance(ctx, Instance{InstanceID: "i_ob2", StrategyID: "s_ob", SpaceID: "crypto", FactorTasks: map[string]string{"spot": "ftask_ob"}, CreatedAt: t0}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.EnableInstance(ctx, Session{SessionID: "sess_ob2", InstanceID: "i_ob2", DSLHash: "sha256:ob", ResolvedJSON: resolved, CreatedAt: t0}, "name: ob"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := repo.CommitResult(ctx, CommitRequest{
+		Result: Result{
+			ResultID: "r_ob2", InstanceID: "i_ob2", SessionID: "sess_ob2",
+			BarEndTime: t1, ValidUntil: t1.Add(time.Hour), Status: StatusOK,
+			InputJSON: json.RawMessage(`{}`), TargetsJSON: json.RawMessage(`[]`), SummaryJSON: json.RawMessage(`{}`),
+			PublishStatus: PublishPending, EventData: []byte("evt2"), CreatedAt: t1,
+		},
+		Now: t1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	stats, err := repo.PendingOutboxStats(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.PendingCount != 2 || !stats.OldestPending.Equal(t0) {
+		t.Fatalf("待投递统计 = %+v，期望 count=2 oldest=%v", stats, t0)
+	}
+
+	if err := repo.TransitionPublishStatus(ctx, "r_ob1", PublishPending, PublishSent); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.TransitionPublishStatus(ctx, "r_ob2", PublishPending, PublishSent); err != nil {
+		t.Fatal(err)
+	}
+	drained, err := repo.PendingOutboxStats(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if drained.PendingCount != 0 || !drained.OldestPending.IsZero() {
+		t.Fatalf("排空后应返回 0 和零值时间，实际 %+v", drained)
+	}
+}

@@ -188,10 +188,8 @@ const (
 	sqlCancelPendingResult = `UPDATE t_strategy_results SET c_publish_status = 'cancelled', c_event_data = NULL WHERE c_result_id = ? AND c_publish_status = 'pending'`
 	// sqlTransitionPublishStatus 比较交换推进投递状态到终态（sent/cancelled）并清空事件字节。
 	sqlTransitionPublishStatus = `UPDATE t_strategy_results SET c_publish_status = ?, c_event_data = NULL WHERE c_result_id = ? AND c_publish_status = ?`
-	// sqlCountPendingOutbox 统计带事件数据的待投递结果。
-	sqlCountPendingOutbox = `SELECT COUNT(*) FROM t_strategy_results WHERE c_publish_status = 'pending' AND c_event_data IS NOT NULL`
-	// sqlSelectOldestPendingOutbox 读取最早一条带事件数据的待投递结果的创建时间。
-	sqlSelectOldestPendingOutbox = `SELECT c_ctime FROM t_strategy_results WHERE c_publish_status = 'pending' AND c_event_data IS NOT NULL ORDER BY c_ctime, c_result_id LIMIT 1`
+	// sqlPendingOutboxStats 一次读取带事件数据的待投递结果数量与最早创建时间（消除两次查询间的竞态）。
+	sqlPendingOutboxStats = `SELECT COUNT(*) AS c_count, MIN(c_ctime) AS c_oldest FROM t_strategy_results WHERE c_publish_status = 'pending' AND c_event_data IS NOT NULL`
 )
 
 // CommitRequest 是一次结果提交。
@@ -679,19 +677,16 @@ type OutboxStats struct {
 
 // PendingOutboxStats 返回待投递结果的数量与最早创建时间。
 func (s *Store) PendingOutboxStats(ctx context.Context) (OutboxStats, error) {
-	var stats OutboxStats
-	if err := s.db.WithContext(ctx).Raw(sqlCountPendingOutbox).Scan(&stats.PendingCount).Error; err != nil {
+	var row struct {
+		Count  int64         `gorm:"column:c_count"`
+		Oldest sql.NullInt64 `gorm:"column:c_oldest"`
+	}
+	if err := s.db.WithContext(ctx).Raw(sqlPendingOutboxStats).Scan(&row).Error; err != nil {
 		return OutboxStats{}, err
 	}
-	if stats.PendingCount == 0 {
-		return stats, nil
+	stats := OutboxStats{PendingCount: row.Count}
+	if row.Count > 0 && row.Oldest.Valid {
+		stats.OldestPending = fromMillis(row.Oldest.Int64)
 	}
-	var oldest struct {
-		CreatedAt int64 `gorm:"column:c_ctime;autoCreateTime:milli"`
-	}
-	if err := s.db.WithContext(ctx).Raw(sqlSelectOldestPendingOutbox).Scan(&oldest).Error; err != nil {
-		return OutboxStats{}, err
-	}
-	stats.OldestPending = fromMillis(oldest.CreatedAt)
 	return stats, nil
 }

@@ -420,10 +420,9 @@ func registerCollectorBackground(ctx context.Context, s *server.Server, cfg *Con
 				deletedRows["subject_exclusions"] = exclusionsDeleted
 			}
 			absencesDeleted, err := cleanupSpaceSourceAbsences(passCtx, dbm.Backfill(), metadataSource, spaceID, now)
+			deletedRows["source_absences"] = absencesDeleted
 			if err != nil {
 				passErrors = append(passErrors, fmt.Errorf("cleanup source absences for space %s: %w", spaceID, err))
-			} else {
-				deletedRows["source_absences"] = absencesDeleted
 			}
 			if err := observeCollectorMaintenanceSpace(passCtx, dbm, metrics, spaceID, now, deletedRows); err != nil {
 				log.WarnContextf(passCtx, "Collector store metrics refresh failed space=%s: %v", spaceID, err)

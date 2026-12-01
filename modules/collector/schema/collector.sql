@@ -407,6 +407,7 @@ CREATE TABLE IF NOT EXISTS t_collector_event_outbox (
 
 CREATE INDEX IF NOT EXISTS idx_t_collector_event_outbox_pending ON t_collector_event_outbox (c_published, c_id);
 CREATE INDEX IF NOT EXISTS idx_t_collector_event_outbox_ctime ON t_collector_event_outbox (c_published, c_ctime);
+CREATE INDEX IF NOT EXISTS idx_t_collector_event_outbox_space ON t_collector_event_outbox (c_space_id);
 
 -- 下架检测发现（或手工登记）的下架通知：与该标的（交易所、市场、代码、范围）最近一次发布的下架时间相同时只更新最后报告时间，
 -- 不同（包括改回以前出现过的时间）就是一次新的发布，所以同一标的可以有多行；事件经上面的发件箱发布。

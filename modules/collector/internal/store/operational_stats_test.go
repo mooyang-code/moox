@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -118,4 +119,26 @@ func TestOperationalStatsCoversAllCoreLargeTablesAndSpaceIsolation(t *testing.T)
 	capped, err := s.OperationalStats(ctx, "crypto", 1)
 	require.NoError(t, err)
 	require.Equal(t, OperationalRowCount{Count: 1, Capped: true}, capped.Rows["backfill_chunks"])
+
+	// 验证全部 9 张受监控大表的按空间计数查询均命中索引，不走全表 SCAN。
+	assertUsesIndex := func(kind, query string) {
+		t.Helper()
+		var planRows []struct {
+			Detail string `gorm:"column:detail"`
+		}
+		require.NoError(t, s.db.Raw("EXPLAIN QUERY PLAN "+query, "crypto", 11).Scan(&planRows).Error, kind)
+		details := make([]string, len(planRows))
+		for i, row := range planRows {
+			details[i] = row.Detail
+		}
+		joined := strings.Join(details, " | ")
+		require.NotContains(t, joined, "SCAN t_collector_", "大表 %s 行数统计不得全表扫描，实际计划：%s", kind, joined)
+		require.Contains(t, joined, "SEARCH ", "大表 %s 行数统计应命中索引，实际计划：%s", kind, joined)
+	}
+	for kind, table := range operationalTables {
+		assertUsesIndex(kind, "SELECT COUNT(*) FROM (SELECT 1 FROM "+table+" WHERE c_space_id = ? LIMIT ?)")
+	}
+	for kind, query := range operationalJoinQueries {
+		assertUsesIndex(kind, query)
+	}
 }
