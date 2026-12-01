@@ -168,6 +168,17 @@ export interface LogicalAccount {
   equity_change_24h?: string;
   /** 近 24 小时权益变化比例（如 0.05 表示 +5%），历史点不足或起点为 0 时为空 */
   equity_change_pct_24h?: string;
+  /** 当前单位净值（剔除出入金后；尚无权益点时为空） */
+  current_nav?: string;
+  /** 1 天、7 天、30 天、全部净值收益率（小数字符串，如 0.05 表示 +5%） */
+  return_1d?: string;
+  return_7d?: string;
+  return_30d?: string;
+  return_all?: string;
+  /** 所属组合标签 ID 列表 */
+  tag_ids?: string[];
+  /** 待人工核对的现金流条数 */
+  pending_cashflow_count?: number;
 }
 
 export interface Order {
@@ -492,15 +503,6 @@ export interface LogicalAccountResponse {
   logical_account: LogicalAccount;
 }
 
-export interface EquityPoint {
-  bucket_time: string;
-  equity: string;
-  available_funds: string;
-  used_margin: string;
-  unrealized_pnl?: string;
-  source_time: string;
-}
-
 export interface ExecutionCapabilities {
   can_place_order: boolean;
   unavailable_reason: string;
@@ -611,4 +613,345 @@ export interface ListOperatorActionsReq {
   start_time?: string;
   end_time?: string;
   page?: Page;
+}
+
+// ===== 组合绩效与现金流（一期 1A） =====
+
+export type CashflowStatus = "CONFIRMED" | "PENDING_REVIEW" | "IGNORED";
+
+export interface Cashflow {
+  cashflow_id: string;
+  space_id: string;
+  logical_account_id: string;
+  trading_account_id?: string;
+  /** MEMBER_JOIN、MEMBER_LEAVE、MEMBER_ENABLE、MEMBER_DISABLE、SETTINGS_ADJUST、MANUAL、EXCHANGE_DEPOSIT、EXCHANGE_WITHDRAW、EXCHANGE_TRANSFER、JUMP_SUSPECT */
+  cashflow_source: string;
+  asset: string;
+  amount: string;
+  value: string;
+  /** SETTLEMENT_PARITY、SNAPSHOT、EXCHANGE_KLINE、CURRENT_FALLBACK、MANUAL_INPUT */
+  valuation_source: string;
+  exchange_ref_id?: string;
+  /** 现金流发生时刻（Unix 毫秒字符串） */
+  occurred_at: string;
+  status: CashflowStatus | string;
+  note?: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface ListCashflowsReq {
+  logical_account_id?: string;
+  tag_id?: string;
+  status?: CashflowStatus | string;
+  start_time?: string;
+  end_time?: string;
+  limit?: number;
+}
+
+export interface CreateManualCashflowReq {
+  logical_account_id: string;
+  trading_account_id?: string;
+  asset?: string;
+  amount?: string;
+  /** 折算为结算币的带符号金额：转入为正，转出为负 */
+  value: string;
+  /** Unix 毫秒字符串；省略或 "0" 时后端默认当前时间 */
+  occurred_at?: string;
+  note?: string;
+}
+
+export interface UpdateCashflowReq {
+  cashflow_id: string;
+  status?: CashflowStatus;
+  note?: string;
+}
+
+export interface PortfolioNavPoint {
+  bucket_time: string;
+  /** 始终为结算币口径的绝对权益 */
+  equity: string;
+  /** 单位净值；btc_denominated=true 时为 BTC 本位单位净值 */
+  nav: string;
+  basis_reset?: boolean;
+}
+
+export interface PortfolioDrawdownPoint {
+  time: string;
+  /** 非正小数字符串，0 表示高点，-0.05 表示回撤 5% */
+  drawdown: string;
+}
+
+export interface PortfolioPeriodReturn {
+  /** 1d、7d、30d、90d、all */
+  period: string;
+  return_rate?: string;
+  /** 剔除出入金后的结算币净盈亏；btc_denominated=true 时为空 */
+  net_pnl?: string;
+}
+
+export interface PortfolioMetrics {
+  max_drawdown?: string;
+  current_drawdown?: string;
+  max_drawdown_peak_at?: string;
+  max_drawdown_trough_at?: string;
+  max_drawdown_recovered_at?: string;
+  max_drawdown_days?: number;
+  max_drawdown_recovery_days?: number;
+  annualized_return?: string;
+  annualized_volatility?: string;
+  sharpe_ratio?: string;
+  sortino_ratio?: string;
+  calmar_ratio?: string;
+  profit_days?: number;
+  loss_days?: number;
+  flat_days?: number;
+  daily_win_rate?: string;
+  daily_payoff_ratio?: string;
+  trading_days?: number;
+  daily_return_samples?: number;
+  insufficient_sample_reason?: string;
+}
+
+export interface GetPortfolioPerformanceReq {
+  logical_account_id?: string;
+  tag_id?: string;
+  start_time?: string;
+  end_time?: string;
+  btc_denominated?: boolean;
+}
+
+export interface GetPortfolioPerformanceRsp {
+  ret_info: RetInfo;
+  settlement_asset?: string;
+  environment?: AccountEnvironment;
+  btc_denominated?: boolean;
+  current_equity?: string;
+  current_nav?: string;
+  window_return?: string;
+  window_net_pnl?: string;
+  curve?: PortfolioNavPoint[];
+  period_returns?: PortfolioPeriodReturn[];
+  metrics?: PortfolioMetrics;
+  underwater?: PortfolioDrawdownPoint[];
+  cashflows?: Cashflow[];
+  pending_cashflow_count?: number;
+  drawdown_warning_threshold?: string;
+  drawdown_exceeds_threshold?: boolean;
+}
+
+// ===== 组合标签与跨账户净敞口 =====
+
+export interface PortfolioTag {
+  tag_id: string;
+  space_id: string;
+  name: string;
+  description?: string;
+  color?: string;
+  logical_account_ids?: string[];
+  environment?: AccountEnvironment;
+  settlement_asset?: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface CreatePortfolioTagReq {
+  name: string;
+  description?: string;
+  color?: string;
+  logical_account_ids?: string[];
+}
+
+export interface UpdatePortfolioTagReq {
+  tag_id: string;
+  name: string;
+  description?: string;
+  color?: string;
+}
+
+export interface SetPortfolioTagMembersReq {
+  tag_id: string;
+  logical_account_ids: string[];
+}
+
+export interface CrossAccountExposureItem {
+  asset: string;
+  signed_quantity: string;
+  net_notional: string;
+  gross_notional: string;
+  long_notional: string;
+  short_notional: string;
+  logical_account_count: number;
+  logical_account_ids?: string[];
+  equity_ratio?: string;
+  exceeds_threshold?: boolean;
+  valuation_incomplete?: boolean;
+}
+
+export interface QueryCrossAccountExposureReq {
+  environment?: AccountEnvironment;
+  tag_id?: string;
+  settlement_asset?: string;
+}
+
+export interface QueryCrossAccountExposureRsp {
+  ret_info: RetInfo;
+  environment?: AccountEnvironment;
+  settlement_asset?: string;
+  logical_account_count?: number;
+  total_equity?: string;
+  total_equity_incomplete?: boolean;
+  concentration_threshold?: string;
+  items?: CrossAccountExposureItem[];
+}
+
+// ===== 加密货币盈亏贡献榜与 K 线持仓复盘 =====
+
+export interface PositionPnlLeader {
+  asset: string;
+  signed_quantity: string;
+  current_price: string;
+  past_price: string;
+  price_change_pct: string;
+  current_notional: string;
+  estimated_pnl: string;
+  logical_account_count: number;
+  logical_account_ids?: string[];
+}
+
+export interface QueryPositionPnlLeadersReq {
+  logical_account_id?: string;
+  tag_id?: string;
+  environment?: AccountEnvironment;
+  settlement_asset?: string;
+  window_hours?: number;
+}
+
+export interface QueryPositionPnlLeadersRsp {
+  ret_info: RetInfo;
+  environment?: AccountEnvironment;
+  settlement_asset?: string;
+  window_hours?: number;
+  as_of?: string;
+  note?: string;
+  gainers?: PositionPnlLeader[];
+  losers?: PositionPnlLeader[];
+  skipped_assets?: string[];
+}
+
+export interface PublicKline {
+  open_time: string;
+  close_time: string;
+  open: string;
+  high: string;
+  low: string;
+  close: string;
+  volume: string;
+}
+
+export interface AssetLogicalHolding {
+  logical_account_id: string;
+  logical_account_name: string;
+  trading_account_id: string;
+  trading_account_name: string;
+  exchange: Exchange | string;
+  execution_mode: ExecutionMode;
+  market_type: MarketType | string;
+  instrument_id: string;
+  signed_quantity: string;
+  mark_price?: string;
+  market_value?: string;
+  /** 仅永续合约与模拟盘返回成本价（show_cost_line=true）；实盘现货不返回 */
+  entry_price?: string;
+  show_cost_line?: boolean;
+  unrealized_pnl?: string;
+}
+
+export interface AssetFillMarker {
+  fill_id: string;
+  order_id: string;
+  logical_account_id: string;
+  logical_account_name: string;
+  trading_account_id: string;
+  market_type: MarketType | string;
+  instrument_id: string;
+  side: OrderSide;
+  price: string;
+  quantity: string;
+  fee?: string;
+  fee_asset?: string;
+  realized_pnl?: string;
+  traded_at: string;
+}
+
+export interface GetPositionAssetDetailReq {
+  asset: string;
+  logical_account_id?: string;
+  tag_id?: string;
+  environment?: AccountEnvironment;
+  settlement_asset?: string;
+  days?: number;
+}
+
+export interface GetPositionAssetDetailRsp {
+  ret_info: RetInfo;
+  asset?: string;
+  settlement_asset?: string;
+  kline_symbol?: string;
+  kline_market_type?: string;
+  start_time?: string;
+  end_time?: string;
+  klines?: PublicKline[];
+  holdings?: AssetLogicalHolding[];
+  fills?: AssetFillMarker[];
+  fills_truncated?: boolean;
+  /** 模拟盘成交明细保留边界（Unix 毫秒字符串）；0 或空表示无模拟盘截断边界 */
+  fill_retention_boundary_at?: string;
+  fill_retention_days?: number;
+  fill_retention_note?: string;
+}
+
+// ===== 资产日报计划 =====
+
+export type DigestScopeType = "SPACE" | "LOGICAL_ACCOUNT" | "TAG";
+
+export interface DigestSchedule {
+  schedule_id: string;
+  space_id: string;
+  scope_type: DigestScopeType | string;
+  scope_id: string;
+  enabled?: boolean;
+  timezone: string;
+  send_time: string;
+  redact_amount?: boolean;
+  last_sent_date?: string;
+  last_error?: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface UpsertDigestScheduleReq {
+  schedule_id?: string;
+  scope_type: DigestScopeType;
+  scope_id: string;
+  enabled: boolean;
+  timezone: string;
+  send_time: string;
+  redact_amount: boolean;
+}
+
+export interface DigestDeliveryTarget {
+  target_id: string;
+  target_type: string;
+  success?: boolean;
+  error_message?: string;
+}
+
+export interface TriggerDigestNowRsp {
+  ret_info: RetInfo;
+  title?: string;
+  markdown_body?: string;
+  attempted?: number;
+  succeeded?: number;
+  results?: DigestDeliveryTarget[];
 }

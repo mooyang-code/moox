@@ -32,6 +32,8 @@ export interface DetailContext {
   /** 清仓进行中：期间不能再下单或清仓 */
   flattenRunning: ComputedRef<boolean>;
   reload: () => Promise<void>;
+  /** 增删改现金流、成员或资金设置后递增数据版本号，触发概览净值曲线与绩效指标同步刷新 */
+  bumpDataVersion?: () => void;
   openOrder: (instrumentId?: string, accountId?: string, prefill?: OrderPrefill) => void;
   openFlatten: (account?: TradingAccount) => void;
   openCancel: (order: Order) => void;

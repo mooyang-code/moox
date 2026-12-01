@@ -6,11 +6,19 @@ import type { LogicalAccount } from "@/api/trade";
 import type { FundSettings } from "@/api/trade/settings";
 import type { Environment } from "@/components/trade-confirm/environment";
 
-const mocks = vi.hoisted(() => ({ listLogicalAccounts: vi.fn(), updateFund: vi.fn(), updateOrder: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  listLogicalAccounts: vi.fn(),
+  listPortfolioTags: vi.fn(),
+  listDigestSchedules: vi.fn(),
+  updateFund: vi.fn(),
+  updateOrder: vi.fn()
+}));
 vi.mock("vue-router", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("@/api/trade", async () => ({
   ...(await vi.importActual<typeof import("@/api/trade")>("@/api/trade")),
-  listLogicalAccounts: mocks.listLogicalAccounts
+  listLogicalAccounts: mocks.listLogicalAccounts,
+  listPortfolioTags: mocks.listPortfolioTags,
+  listDigestSchedules: mocks.listDigestSchedules
 }));
 vi.mock("@/api/trade/settings", async () => ({
   ...(await vi.importActual<typeof import("@/api/trade/settings")>("@/api/trade/settings")),
@@ -88,6 +96,8 @@ const marginDialog = () => wrapper.findAllComponents(ConfirmDialog).find(item =>
 
 beforeEach(() => {
   mocks.listLogicalAccounts.mockReset().mockResolvedValue({ logical_accounts: [] });
+  mocks.listPortfolioTags.mockReset().mockResolvedValue({ tags: [] });
+  mocks.listDigestSchedules.mockReset().mockResolvedValue({ schedules: [] });
   mocks.updateFund.mockReset().mockResolvedValue({});
   mocks.updateOrder.mockReset().mockResolvedValue({});
   reload.mockClear();
@@ -181,5 +191,19 @@ describe("设置页的 BNB 补买说明", () => {
     expect(wrapper.text()).toContain("BNB 保留金额");
     expect(wrapper.text()).toContain("BNB 市值低于这个金额减 10");
     expect(wrapper.text()).not.toContain("普通账户：只补现货钱包");
+  });
+});
+
+describe("设置页资产日报读取失败防护", () => {
+  it("日报计划读取失败时展示错误提示并禁用保存，避免覆盖已有脱敏设置", async () => {
+    mocks.listDigestSchedules.mockRejectedValueOnce(new Error("服务暂不可用"));
+    mountTab("paper");
+    await flushPromises();
+    const digestSection = wrapper.find("#settings-digest");
+    expect(digestSection.text()).toContain("日报计划读取失败");
+    const createBtn = digestSection
+      .findAll("button")
+      .find(btn => btn.text().includes("创建计划") || btn.text().includes("保存计划"));
+    expect(createBtn?.attributes("disabled")).toBeDefined();
   });
 });

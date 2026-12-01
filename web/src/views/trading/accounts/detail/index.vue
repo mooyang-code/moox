@@ -159,6 +159,13 @@
               <a-button size="mini" @click="setTab('overview')">去看执行账户状态</a-button>
             </template>
           </a-alert>
+          <a-alert v-if="(logical.pending_cashflow_count || 0) > 0" type="warning" class="banner" :show-icon="false">
+            <template #title>有 {{ logical.pending_cashflow_count }} 笔待核对出入金</template>
+            待核对记录暂不计入单位净值，请确认是否为真实出入金或将其忽略。
+            <template #action>
+              <a-button size="mini" @click="setTab('cashflows')">去核对</a-button>
+            </template>
+          </a-alert>
         </div>
 
         <!-- 页签样式与列表页、因子“计算任务”页一致 -->
@@ -169,6 +176,7 @@
         <OrdersTab v-else-if="tab === 'orders'" />
         <FillsTab v-else-if="tab === 'fills'" />
         <LedgerTab v-else-if="tab === 'ledger'" />
+        <CashflowsTab v-else-if="tab === 'cashflows'" />
         <SettingsTab v-else />
 
         <OrderDialog
@@ -339,6 +347,7 @@ import {
   targetExpired
 } from "./detail-model";
 import { operatorActionTypeText } from "./operator-actions-model";
+import CashflowsTab from "./cashflows-tab.vue";
 import FillsTab from "./fills-tab.vue";
 import LedgerTab from "./ledger-tab.vue";
 import OrderDialog from "./order-dialog.vue";
@@ -683,6 +692,9 @@ provide(detailContextKey, {
   membersEditable,
   flattenRunning,
   reload,
+  bumpDataVersion: () => {
+    dataVersion.value += 1;
+  },
   openOrder,
   openFlatten,
   openCancel,
