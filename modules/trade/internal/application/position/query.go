@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
@@ -219,7 +218,7 @@ func listSwapPositions(
 			UnrealizedPnL:     pnl,
 			RealizedPnL:       record.RealizedPnL,
 			ExchangeUpdatedAt: record.ExchangeUpdatedAt,
-			UpdatedAt:         unixMilli(record.UpdatedAt),
+			UpdatedAt:         shared.UnixMilli(record.UpdatedAt),
 		})
 	}
 	return rows, nil
@@ -261,7 +260,7 @@ func (q *Query) listBalancePositions(
 			Asset:             balance.Asset,
 			SignedQuantity:    quantity.String(),
 			ExchangeUpdatedAt: account.Snapshot.ExchangeUpdatedAt,
-			UpdatedAt:         unixMilli(account.UpdatedAt),
+			UpdatedAt:         shared.UnixMilli(account.UpdatedAt),
 		}
 		if available, availErr := shared.ParseDecimal(balance.Available); availErr == nil {
 			item.Sellable = available.String()
@@ -311,7 +310,7 @@ func (q *Query) listBalancePositions(
 				markPrice = quote.Price
 				item.MarkPrice = quote.Price.String()
 				item.MarketValue = quantity.Mul(quote.Price).String()
-				item.ExchangeUpdatedAt = quote.UpdatedAt.UnixMilli()
+				item.ExchangeUpdatedAt = shared.UnixMilli(quote.UpdatedAt)
 			}
 		} else if paper && traded {
 			// 已关闭的模拟账户没有行情：有成交过时用标的汇总里的最近成交价估值，没有就只给标的和数量，不编造估值。
@@ -368,11 +367,4 @@ func balanceMarketOf(markets []string) string {
 		}
 	}
 	return ""
-}
-
-func unixMilli(value time.Time) int64 {
-	if value.IsZero() {
-		return 0
-	}
-	return value.UnixMilli()
 }

@@ -32,7 +32,7 @@ type subjectExclusionRow struct {
 	MarketType string `gorm:"column:c_market_type;primaryKey"`
 	Reason     string `gorm:"column:c_reason"`
 	Caller     string `gorm:"column:c_caller"`
-	CreatedAt  int64  `gorm:"column:c_ctime"`
+	CreatedAt  int64  `gorm:"column:c_ctime;autoCreateTime:milli"`
 	ExpiresAt  *int64 `gorm:"column:c_expires_at"`
 }
 

@@ -95,7 +95,7 @@
 - **在哪**：管理台机。
 - **常用**：写与校验 DSL、创建定义与实例按 [`strategy-dsl.md`](strategy-dsl.md)；
   `strategy list|show|validate|create|update|delete`、`strategy instance list|show|create|update|enable|disable|confirm|delete`、`strategy result list|show`、`strategy target list`、
-  `strategy display get|set`；策略服务里的历史回放 `strategy replay start|list|show|bars|cancel`；
+  `strategy display get|set`；策略服务里的历史回放 `strategy replay start|list|show|bars|events|cancel`；
   迁移整套 Python 选币策略：[`strategy-migration.md`](strategy-migration.md)。
 - **市场模式**：DSL 顶层 `market` 的 `select`（从现货、永续还是两边选币）与 `prefer`（两边都能交易时优先在哪个市场下单）只有 5 种合法组合，
   决定实例要绑几个因子任务（[`strategy-dsl.md`](strategy-dsl.md) 的“market：市场模式”）。
@@ -107,7 +107,7 @@
 
 ## 交易
 
-- **做什么**：执行账户与组合账户、目标收敛下单、订单成交持仓、模拟盘（币安、OKX、A 股、港股；A 股与港股只有模拟盘，港股按港元结算、每手股数逐只不同、当日买入可卖）；实盘风控：下架处理（收到下架事件立即把标的写进名单、只减不增，T−24h、T−2h 两轮自动清仓策略持有的部分，T+10 分钟核对；演练只对模拟盘生效）、保证金率监控（目前只监控币安生产环境的实盘账户，跌破阈值自动暂停组合并按比例减仓）。
+- **做什么**：执行账户与组合账户、目标收敛下单、订单成交持仓、模拟盘（币安、OKX、A 股、港股、美股；A 股、港股与美股只有模拟盘，港股按港元结算、每手股数逐只不同、当日买入可卖，美股按美元结算）；实盘风控：下架处理（收到下架事件立即把标的写进名单、只减不增，T−24h、T−2h 两轮自动清仓策略持有的部分，T+10 分钟核对；演练只对模拟盘生效）、保证金率监控（监控币安与 OKX 生产环境的实盘永续账户，跌破阈值自动暂停组合并按比例减仓）。
 - **在哪**：组件 `trade`，默认海外机（`[deployments]` 决定）。
 - **常用**（查询；写操作见 `command-index.md` 的 trade 一节，默认只预览，`--yes` 才执行）：
 

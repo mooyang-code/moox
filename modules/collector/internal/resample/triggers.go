@@ -185,7 +185,10 @@ func (t *BackfillTrigger) OnBackfilled(ctx context.Context, spaceID, eventID str
 	if newID == nil {
 		newID = func() string { return "rsj-" + xid.New().String() }
 	}
-	notBefore := time.UnixMilli(payload.GetConfirmedAt()).UTC().Add(t.SettleAfter)
+	var notBefore time.Time
+	if confirmedAt := payload.GetConfirmedAt(); confirmedAt > 0 {
+		notBefore = time.UnixMilli(confirmedAt).UTC().Add(t.SettleAfter)
+	}
 	var errs []error
 	for _, task := range tasks {
 		if err := t.submitTask(ctx, task, eventID, payload.GetSubjectIds(), start, end, notBefore, newID, now); err != nil {
@@ -200,7 +203,7 @@ func (t *BackfillTrigger) submitTask(ctx context.Context, task *Task, eventID st
 		return errors.New("resample state repository is required")
 	}
 	if notBefore.IsZero() {
-		notBefore = now
+		notBefore = now.Add(t.SettleAfter)
 	}
 	buckets, err := task.Clock.Between(start, end, MaxJobBuckets+1)
 	if err != nil {

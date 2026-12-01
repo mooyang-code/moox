@@ -39,8 +39,8 @@ type fetchPlanRow struct {
 	Plan      string `gorm:"column:c_plan"`
 	Progress  string `gorm:"column:c_progress"`
 	LastError string `gorm:"column:c_last_error"`
-	CreatedAt int64  `gorm:"column:c_ctime"`
-	UpdatedAt int64  `gorm:"column:c_mtime"`
+	CreatedAt int64  `gorm:"column:c_ctime;autoCreateTime:milli"`
+	UpdatedAt int64  `gorm:"column:c_mtime;autoUpdateTime:milli"`
 }
 
 func (fetchPlanRow) TableName() string { return "t_collector_fetch_plans" }

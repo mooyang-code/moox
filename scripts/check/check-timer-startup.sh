@@ -7,7 +7,9 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "${ROOT}"
 
 failed=0
-while IFS= read -r config; do
+while IFS= read -r -d '' config; do
+  [[ -f "${config}" ]] || continue
+  grep -q 'startAtOnce=1' "${config}" || continue
   if [[ "${config}" != */config/* ]]; then
     echo "${config} 不在模块的 config 目录下，检查不到对应代码" >&2
     failed=1
@@ -20,7 +22,7 @@ while IFS= read -r config; do
       failed=1
     fi
   done < <(grep -rn --include='*.go' --exclude='*_test.go' 'timer.RegisterHandlerService(' "${module}" || true)
-done < <(grep -rl --include='*.yaml' 'startAtOnce=1' modules)
+done < <(git ls-files -z -- 'modules/*.yaml')
 
 if [[ "${failed}" != 0 ]]; then
   echo '上面的定时任务要经 timerjob.KeepRunning 注册' >&2

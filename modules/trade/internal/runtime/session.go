@@ -733,7 +733,7 @@ func (s *ExchangeSession) persistInstruments(
 				MinNotional:          instrument.MinNotional.String(), Status: instrument.Status,
 				MaxBuyPriceRatio:  instrument.MaxBuyPriceRatio.String(),
 				MinSellPriceRatio: instrument.MinSellPriceRatio.String(),
-				ExchangeUpdatedAt: instrument.ExchangeUpdatedAt.UnixMilli(),
+				ExchangeUpdatedAt: shared.UnixMilli(instrument.ExchangeUpdatedAt),
 			}); err != nil {
 				return err
 			}

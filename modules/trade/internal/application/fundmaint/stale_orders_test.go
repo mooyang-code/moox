@@ -96,3 +96,11 @@ func TestStablecoinDiscardsPendingAndRecoversCancelingOldBuys(t *testing.T) {
 	require.Equal(t, []string{"canceling-buy"}, g.orders.recovered)
 	require.Empty(t, g.orders.canceled)
 }
+
+func TestStablecoinZeroSubmittedAtStoppedEvenWithEarlyClock(t *testing.T) {
+	f := newFixture(t, stableSettings, []store.AssetBalance{balance("USDT", "800"), balance("USDC", "200")})
+	f.service.Now = func() time.Time { return time.UnixMilli(1_000).UTC() }
+	seedSystemOrder(t, f, "pending-early-clock", ownerStableRebalance, "USDC-USDT-SPOT", "USDCUSDT", "PENDING", 0)
+	require.NoError(t, f.run())
+	require.Equal(t, []string{"pending-early-clock"}, f.orders.discarded)
+}

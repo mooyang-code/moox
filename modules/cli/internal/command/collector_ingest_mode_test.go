@@ -3,7 +3,9 @@ package command
 import (
 	"bytes"
 	"context"
+	"errors"
 	"testing"
+	"time"
 
 	collectorpb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
 	"github.com/mooyang-code/moox/packages/commonpb"
@@ -43,4 +45,15 @@ func TestGetIngestModeReadsCollectorStatusAndFiltersDataset(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, filtered.GetModes(), 1)
 	require.Equal(t, "ds_1h", filtered.GetModes()[0].GetDatasetId())
+}
+
+func TestFormatIngestModeSetErrorGuardsZeroHeartbeat(t *testing.T) {
+	baseErr := errors.New("collector-stream offline")
+	zeroErr := formatIngestModeSetError(baseErr, &collectorpb.StreamWorkerStatus{InstanceId: "stream-1", HeartbeatAt: 0})
+	require.EqualError(t, zeroErr, "collector-stream offline（collector-stream stream-1 最近心跳 -）")
+	require.NotContains(t, zeroErr.Error(), "1970")
+
+	ts := time.Date(2026, 12, 1, 10, 20, 30, 0, time.UTC)
+	validErr := formatIngestModeSetError(baseErr, &collectorpb.StreamWorkerStatus{InstanceId: "stream-1", HeartbeatAt: ts.UnixMilli()})
+	require.EqualError(t, validErr, "collector-stream offline（collector-stream stream-1 最近心跳 2026-12-01T10:20:30Z）")
 }

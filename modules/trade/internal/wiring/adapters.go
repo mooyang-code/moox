@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/mooyang-code/moox/modules/trade/internal/application/accountsync"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
@@ -88,7 +87,7 @@ func InstrumentFromRecord(exchangeName exchange.Exchange, market exchange.Market
 		MinExchangeQuantity:  parseDecimalOrZero(record.MinExchangeQuantity),
 		PriceTick:            parseDecimalOrZero(record.PriceTick), MinNotional: parseDecimalOrZero(record.MinNotional),
 		MaxBuyPriceRatio: parseDecimalOrZero(record.MaxBuyPriceRatio), MinSellPriceRatio: parseDecimalOrZero(record.MinSellPriceRatio),
-		Status: record.Status, ExchangeUpdatedAt: time.UnixMilli(record.ExchangeUpdatedAt),
+		Status: record.Status, ExchangeUpdatedAt: shared.UnixMilliTime(record.ExchangeUpdatedAt),
 	}
 }
 
@@ -137,7 +136,7 @@ func (s PositionSource) GetPositionForAccount(
 		EntryPrice: parseDecimalOrZero(record.EntryPrice), MarkPrice: parseDecimalOrZero(record.MarkPrice), Leverage: parseDecimalOrZero(record.Leverage),
 		MarginMode: exchange.MarginMode(record.MarginMode), UsedMargin: parseDecimalOrZero(record.UsedMargin),
 		LiquidationPrice: parseDecimalOrZero(record.LiquidationPrice), UnrealizedPnL: parseDecimalOrZero(record.UnrealizedPnL),
-		RealizedPnL: parseDecimalOrZero(record.RealizedPnL), ExchangeUpdatedAt: time.UnixMilli(record.ExchangeUpdatedAt),
+		RealizedPnL: parseDecimalOrZero(record.RealizedPnL), ExchangeUpdatedAt: shared.UnixMilliTime(record.ExchangeUpdatedAt),
 	}, nil
 }
 

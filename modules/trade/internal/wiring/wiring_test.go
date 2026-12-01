@@ -103,3 +103,46 @@ func TestRegisterCryptoExchangesValidatesCredentialsAndComposesMultiMarket(t *te
 	_, isBinanceMulti := binanceAdapter.(*execution.MultiMarket)
 	require.True(t, isBinanceMulti, "币安普通账户双市场仍应由 MultiMarket 合成，实际 %T", binanceAdapter)
 }
+
+func TestWiringAdaptersGuardZeroExchangeUpdatedAt(t *testing.T) {
+	ctx := context.Background()
+	inst := InstrumentFromRecord(exchange.ExchangeBinance, exchange.MarketTypeSpot, store.InstrumentRecord{
+		ExchangeSymbol: "BTCUSDT", InstrumentID: "BTC-USDT-SPOT", ExchangeUpdatedAt: 0,
+	})
+	require.True(t, inst.ExchangeUpdatedAt.IsZero(), "ExchangeUpdatedAt=0 不得还原成 1970-01-01")
+
+	db, err := store.Open(filepath.Join(t.TempDir(), "trade.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	require.NoError(t, db.Transaction(ctx, func(tx *store.Tx) error {
+		if err := tx.CreateTradingAccount(store.TradingAccountRecord{
+			SpaceID: "space-1", TradingAccountID: "acc-1", Name: "test",
+			Exchange: "binance", Markets: []string{"swap"},
+			ExecutionMode: "PAPER", Environment: "PAPER", SettlementAsset: "USDT",
+			MarginMode: "CROSS", Status: "ENABLED",
+		}); err != nil {
+			return err
+		}
+		if err := tx.UpsertInstrument(store.InstrumentRecord{
+			Exchange: "binance", MarketType: "swap", Environment: "PRODUCTION",
+			ExchangeSymbol: "BTCUSDT", InstrumentID: "BTC-USDT-SWAP",
+			BaseAsset: "BTC", QuoteAsset: "USDT", SettlementAsset: "USDT",
+			Linear: true, ContractValue: "1", ContractValueAsset: "BTC",
+			ExchangeQuantityStep: "0.001", MinExchangeQuantity: "0.001",
+			PriceTick: "0.01", MinNotional: "5", Status: "TRADING", ExchangeUpdatedAt: 0,
+		}); err != nil {
+			return err
+		}
+		return tx.UpsertPosition(store.PositionRecord{
+			SpaceID: "space-1", TradingAccountID: "acc-1",
+			MarketType: "swap", InstrumentID: "BTC-USDT-SWAP", ExchangeSymbol: "BTCUSDT",
+			PositionSide: "NET", SignedQuantity: "1", EntryPrice: "100", MarkPrice: "100",
+			Leverage: "1", MarginMode: "CROSS", UsedMargin: "100", UnrealizedPnL: "0", RealizedPnL: "0",
+			ExchangeUpdatedAt: 0,
+		})
+	}))
+
+	pos, err := (PositionSource{Store: db}).GetPositionForAccount(ctx, "acc-1", "BTC-USDT-SWAP")
+	require.NoError(t, err)
+	require.True(t, pos.ExchangeUpdatedAt.IsZero(), "持仓 ExchangeUpdatedAt=0 不得还原成 1970-01-01")
+}
