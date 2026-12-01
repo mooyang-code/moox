@@ -514,16 +514,18 @@ func (s *Service) taskViews(ctx context.Context, space string, tasks []store.Tas
 	out := make([]*archivepb.ArchiveTask, 0, len(tasks))
 	for _, task := range tasks {
 		key := task.SpaceID + "/" + task.DatasetID
+		var ds Dataset
 		retention := ""
 		if !task.SourceMissing {
-			if ds, derr := s.datasetInfo(ctx, task.SpaceID, task.DatasetID); derr != nil {
+			if resolved, derr := s.datasetInfo(ctx, task.SpaceID, task.DatasetID); derr != nil {
 				log.WarnContextf(ctx, "archive taskViews: resolve dataset %s metadata: %v", key, derr)
 			} else {
+				ds = resolved
 				retention = ds.Retention
 			}
 		}
 		view := s.taskToPB(task, retention)
-		dayClose, _ := spaceMarket(task.SpaceID)
+		dayClose, _ := datasetMarket(task.SpaceID, ds)
 		in := healthInput{Now: now, Task: task, Retention: retention, OpenParts: openByTask[key], OldestQueued: queued[key], WorkerLastSeen: status.lastSeen,
 			Lateness: s.cfg.AllowedLateness, SpaceTZ: spaceTZs[task.SpaceID], SpaceLocalClose: dayClose,
 			RemoteEnabled: status.remoteEnabled, Remote: backlogs[key]}

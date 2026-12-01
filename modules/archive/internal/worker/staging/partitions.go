@@ -90,10 +90,10 @@ func scanPartitionWith(row interface{ Scan(...any) error }, withTask bool) (Part
 	if err := row.Scan(targets...); err != nil {
 		return PartitionState{}, "", "", err
 	}
-	p.Start, p.End, p.LastChangedAt = fromNanos(start), fromNanos(end), fromNanos(changed)
-	p.ExportedAt, p.MinDataTime, p.MaxDataTime, p.FinalizedAt = scanNanos(exported), scanNanos(minTime), scanNanos(maxTime), scanNanos(finalized)
+	p.Start, p.End, p.LastChangedAt = fromMillis(start), fromMillis(end), fromMillis(changed)
+	p.ExportedAt, p.MinDataTime, p.MaxDataTime, p.FinalizedAt = scanMillis(exported), scanMillis(minTime), scanMillis(maxTime), scanMillis(finalized)
 	p.RowCount, p.SubjectCount, p.ReportPending = uint64(rows), uint64(subjects), pending != 0
-	p.Remote.UploadedAt, p.Remote.VerifiedAt, p.Remote.RetryAt = scanNanos(uploaded), scanNanos(verified), scanNanos(retry)
+	p.Remote.UploadedAt, p.Remote.VerifiedAt, p.Remote.RetryAt = scanMillis(uploaded), scanMillis(verified), scanMillis(retry)
 	return p, space, dataset, nil
 }
 
@@ -204,7 +204,7 @@ func (s *Store) ExportCSV(ctx context.Context, task Task, p PartitionState, out 
 // 上传失败次数、重试时刻与错误清零（远端字段保留，sha256 变了就自动成为“待上传”）。
 func (s *Store) MarkExported(ctx context.Context, spaceID, datasetID, key string, exportedAt time.Time, relPath, sha string) error {
 	result, err := s.db.ExecContext(ctx, markExported,
-		nanos(exportedAt), relPath, sha, spaceID, datasetID, key)
+		millis(exportedAt), relPath, sha, spaceID, datasetID, key)
 	if err != nil {
 		return err
 	}
@@ -239,18 +239,19 @@ func finalizeOne(ctx context.Context, tx *sql.Tx, task Task, key string, finaliz
 	if !exported.Valid || changed > exported.Int64 {
 		return fmt.Errorf("分区 %s 有尚未导出的变化，不能定稿", key)
 	}
-	// 删除暂存行之前把统计记进分区状态：定稿后登记（行数、标的数、数据时间范围）只能靠它。
+	// 删除暂存行之前把统计记进分区状态：partition_state 存 Unix 毫秒，staged_<hash>.data_time 存 Unix 纳秒。
+	startNanos, endNanos := nanos(fromMillis(start)), nanos(fromMillis(end))
 	var rows, subjects int64
 	var minTime, maxTime sql.NullInt64
-	if err := tx.QueryRowContext(ctx, fmt.Sprintf(`SELECT count(*), count(DISTINCT subject_id), min(data_time), max(data_time) FROM %s WHERE data_time >= ? AND data_time < ?`, quote(task.Table())), start, end).
+	if err := tx.QueryRowContext(ctx, fmt.Sprintf(`SELECT count(*), count(DISTINCT subject_id), min(data_time), max(data_time) FROM %s WHERE data_time >= ? AND data_time < ?`, quote(task.Table())), startNanos, endNanos).
 		Scan(&rows, &subjects, &minTime, &maxTime); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE data_time >= ? AND data_time < ?`, quote(task.Table())), start, end); err != nil {
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE data_time >= ? AND data_time < ?`, quote(task.Table())), startNanos, endNanos); err != nil {
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE partition_state SET status = 'final', row_count = ?, subject_count = ?, min_data_time = ?, max_data_time = ?, finalized_at = ?, report_pending = 1
-WHERE space_id = ? AND dataset_id = ? AND partition_key = ?`, rows, subjects, minTime, maxTime, nanos(finalizedAt), task.SpaceID, task.DatasetID, key)
+WHERE space_id = ? AND dataset_id = ? AND partition_key = ?`, rows, subjects, nullMillis(scanNanos(minTime)), nullMillis(scanNanos(maxTime)), millis(finalizedAt), task.SpaceID, task.DatasetID, key)
 	return err
 }
 
@@ -285,9 +286,9 @@ func (s *Store) RestorePartitions(ctx context.Context, spaceID, datasetID string
 				return fmt.Errorf("分区 %s 的登记有远端对象键却没有 sha256，无法恢复", p.Key)
 			}
 			result, err := tx.ExecContext(ctx, restorePartition,
-				spaceID, datasetID, p.Key, nanos(p.Start), nanos(p.End), nanos(changed), nanos(p.ExportedAt),
-				p.FilePath, p.SHA256, p.ExportCount, int64(p.RowCount), int64(p.SubjectCount), nullNanos(p.MinDataTime), nullNanos(p.MaxDataTime), nanos(finalized),
-				p.Remote.Key, p.Remote.SHA256, p.Remote.ETag, nullNanos(p.Remote.UploadedAt), nullNanos(p.Remote.VerifiedAt), p.Remote.Error)
+				spaceID, datasetID, p.Key, millis(p.Start), millis(p.End), millis(changed), millis(p.ExportedAt),
+				p.FilePath, p.SHA256, p.ExportCount, int64(p.RowCount), int64(p.SubjectCount), nullMillis(p.MinDataTime), nullMillis(p.MaxDataTime), millis(finalized),
+				p.Remote.Key, p.Remote.SHA256, p.Remote.ETag, nullMillis(p.Remote.UploadedAt), nullMillis(p.Remote.VerifiedAt), p.Remote.Error)
 			if err != nil {
 				return fmt.Errorf("恢复分区 %s: %w", p.Key, err)
 			}
