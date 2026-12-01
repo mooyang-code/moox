@@ -35,6 +35,14 @@ func (s *createSpaceMetadataStore) CreateSpace(_ context.Context, item *pb.Space
 	return item, nil
 }
 
+func (s *createSpaceMetadataStore) UpdateSpace(_ context.Context, item *pb.Space) (*pb.Space, error) {
+	if s.space == nil || s.space.GetSpaceId() != item.GetSpaceId() {
+		return nil, sql.ErrNoRows
+	}
+	s.space = item
+	return item, nil
+}
+
 func (s *createSpaceMetadataStore) GetSpace(context.Context, string) (*pb.Space, error) {
 	if s.readErr != nil {
 		return nil, s.readErr
@@ -241,4 +249,25 @@ func TestGetDatasetDistinguishesMissingFromReadErrors(t *testing.T) {
 	rsp, err = svc.GetDataset(context.Background(), &pb.GetDatasetReq{SpaceId: "space-a", DatasetId: "dataset_a"})
 	require.NoError(t, err)
 	require.Equal(t, pb.ErrorCode_DATASET_NOT_FOUND, rsp.GetRetInfo().GetCode())
+}
+
+func TestUpdateSpaceRejectsMissingSpace(t *testing.T) {
+	store := &createSpaceMetadataStore{}
+	service, err := NewMetadataService(store, nil, Options{})
+	require.NoError(t, err)
+
+	rsp, err := service.UpdateSpace(context.Background(), &pb.UpdateSpaceReq{Space: &pb.Space{
+		SpaceId: "missing", Name: "Missing",
+	}})
+	require.NoError(t, err)
+	require.Equal(t, pb.ErrorCode_NOT_FOUND, rsp.GetRetInfo().GetCode())
+	require.Nil(t, store.space)
+
+	store.space = &pb.Space{SpaceId: "crypto", Name: "Old"}
+	rsp, err = service.UpdateSpace(context.Background(), &pb.UpdateSpaceReq{Space: &pb.Space{
+		SpaceId: "crypto", Name: "New", Timezone: "UTC",
+	}})
+	require.NoError(t, err)
+	require.Equal(t, pb.ErrorCode_SUCCESS, rsp.GetRetInfo().GetCode())
+	require.Equal(t, "New", rsp.GetSpace().GetName())
 }

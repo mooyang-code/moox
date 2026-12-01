@@ -48,7 +48,7 @@ func (s *Service) UpdateSpace(ctx context.Context, req *pb.UpdateSpaceReq) (*pb.
 	if err := validateSpaceTimezone(space); err != nil {
 		return &pb.UpdateSpaceRsp{RetInfo: retinfo.FromError(err)}, nil
 	}
-	updated, err := s.metadata.UpsertSpace(ctx, space)
+	updated, err := s.metadata.UpdateSpace(ctx, space)
 	if err != nil {
 		return &pb.UpdateSpaceRsp{RetInfo: retinfo.FromError(err)}, nil
 	}

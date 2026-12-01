@@ -138,10 +138,10 @@ func TestFinishOldestRowsDeleteMovesCoverageForwardAndStatCannotMoveItBack(t *te
 	require.NoError(t, err)
 	require.Equal(t, from, stats.IndexedFrom)
 
-	// 全量统计在删除之前读到的最早时间（base）不能把起点改回去。
-	merged, _, err := persistCoverageBounds(ctx, db, canonicalCoverageTime(base), "")
+	// Stat 只读合并，不写回 view_meta，且以实际最早时间为下限，不把起点改回去。
+	fullStats, err := m.Stat(ctx, "idx")
 	require.NoError(t, err)
-	require.Equal(t, from, merged, "合并覆盖范围时以实际最早时间为下限")
+	require.Equal(t, from, fullStats.IndexedFrom, "Stat 返回的覆盖起点应以实际最早时间为下限")
 	stats, err = m.StatMetadata(ctx, "idx")
 	require.NoError(t, err)
 	require.Equal(t, from, stats.IndexedFrom)
@@ -199,4 +199,23 @@ func TestDeleteOldestRowsCountsRowsWrittenAfterPlan(t *testing.T) {
 		require.Equal(t, 10, counted, "%s 的计数", subject)
 		require.Equal(t, 10, actual, "%s 的实际行数", subject)
 	}
+}
+
+func TestFinishOldestRowsDeleteClearsCoverageBoundsWhenEmptied(t *testing.T) {
+	ctx := context.Background()
+	m, _ := deleteOldestTestIndex(t)
+	db, _, _, _, err := m.getIndex(ctx, "idx")
+	require.NoError(t, err)
+	_, err = db.Exec(`DELETE FROM view_rows`)
+	require.NoError(t, err)
+	_, err = db.Exec(`UPDATE view_series_counts SET row_count = 0`)
+	require.NoError(t, err)
+
+	from, err := m.FinishOldestRowsDelete(ctx, "idx", 10)
+	require.NoError(t, err)
+	require.Empty(t, from)
+	meta, err := m.StatMetadata(ctx, "idx")
+	require.NoError(t, err)
+	require.Empty(t, meta.IndexedFrom, "删空后应清空覆盖起点")
+	require.Empty(t, meta.IndexedTo, "删空后应清空覆盖终点")
 }

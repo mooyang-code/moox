@@ -143,25 +143,6 @@ func (m *Manager) Stop(spaceID, datasetID string) {
 	}
 }
 
-// Retain 停掉 keep 不包含的跟随器（数据集已删除或停用）。
-func (m *Manager) Retain(keep func(spaceID, datasetID string) bool) {
-	if m == nil {
-		return
-	}
-	m.mu.Lock()
-	var stopped []*follower
-	for ref, f := range m.followers {
-		if !keep(ref.SpaceID, ref.DatasetID) {
-			stopped = append(stopped, f)
-			delete(m.followers, ref)
-		}
-	}
-	m.mu.Unlock()
-	for _, f := range stopped {
-		f.stop()
-	}
-}
-
 // Close 停止全部跟随器，各自落盘最后的进度。
 func (m *Manager) Close() {
 	if m == nil {
