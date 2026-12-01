@@ -1,22 +1,15 @@
 package replay
 
 import (
-	"math"
 	"strconv"
 	"time"
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/ledger"
-
 	"github.com/mooyang-code/moox/modules/strategy/internal/period"
+	"github.com/mooyang-code/moox/packages/perfmetrics"
 )
 
 const (
-	// returnFlatEps 是区分正收益期、负收益期和平盘期的阈值，屏蔽浮点极小残差。
-	returnFlatEps = 1e-12
-	// zeroStdEps 是判定波动率/下行偏差退化为 0 的阈值，避免常收益序列因浮点误差放大出无意义的极高比率。
-	zeroStdEps = 1e-12
-	// drawdownEps 是判定有效回撤的最小阈值，避免浮点微扰产生伪回撤区间。
-	drawdownEps = 1e-12
 	// riskMetricsLimitation 说明风险调整指标与周期胜率/盈亏比的计算口径。
 	riskMetricsLimitation = "夏普与索提诺按无风险利率 0、逐期收益按全年 bar 数年化；胜率与盈亏比为逐期（bar）口径，非逐笔开平仓口径"
 )
@@ -63,19 +56,9 @@ type Metrics struct {
 type accumulator struct {
 	metrics        Metrics
 	previousEquity float64
-	peak           float64
-	peakAt         time.Time
-	peakBar        int
-	maxDDPeak      float64
-	maxDDTroughBar int
-	maxDDRecovered bool
+	drawdown       perfmetrics.DrawdownTracker
+	returns        perfmetrics.ReturnTracker
 	bankruptFrozen bool
-	returnCount    int
-	returnMean     float64
-	returnM2       float64
-	downsideSqSum  float64
-	positiveSum    float64
-	negativeSum    float64
 	turnoverSum    float64
 	holdingsSum    float64
 	periodsPerYr   float64
@@ -89,7 +72,7 @@ func newAccumulator(initialEquity, periodsPerYear float64, minBars int) *accumul
 	return &accumulator{
 		metrics:        Metrics{InitialEquity: initialEquity, FinalEquity: initialEquity, SkipReasons: map[string]int{}},
 		previousEquity: initialEquity,
-		peak:           initialEquity,
+		drawdown:       perfmetrics.NewDrawdownTracker(initialEquity),
 		periodsPerYr:   periodsPerYear,
 		minBars:        minBars,
 	}
@@ -138,7 +121,7 @@ func (a *accumulator) add(barEnd time.Time, ok bool, reason string, outcome ledg
 	a.previousEquity = outcome.EquityAfter
 	if !a.bankruptFrozen {
 		if prevEquity > 0 {
-			a.addReturnSample(outcome.EquityAfter/prevEquity - 1)
+			a.returns.Add(outcome.EquityAfter/prevEquity - 1)
 		}
 		if outcome.Bankrupt || outcome.EquityAfter <= 0 {
 			// 爆仓或权益归零/转负当期的亏损样本纳入统计，此后各期空仓零收益不再喂入，避免稀释波动率与正负期占比。
@@ -147,54 +130,7 @@ func (a *accumulator) add(barEnd time.Time, ok bool, reason string, outcome ledg
 	}
 
 	m.FinalEquity = outcome.EquityAfter
-	if m.MaxDrawdown > 0 && !a.maxDDRecovered && (a.maxDDPeak <= 0 || outcome.EquityAfter >= a.maxDDPeak*(1-drawdownEps)) {
-		a.maxDDRecovered = true
-		m.MaxDrawdownRecoveredAt = barEnd
-		bars := m.Bars - a.maxDDTroughBar
-		m.MaxDrawdownRecoveryBars = &bars
-	}
-	if outcome.EquityAfter >= a.peak {
-		a.peak = outcome.EquityAfter
-		a.peakAt = barEnd
-		a.peakBar = m.Bars
-	}
-	if a.peak > 0 {
-		if drawdown := 1 - outcome.EquityAfter/a.peak; drawdown > m.MaxDrawdown && drawdown > drawdownEps {
-			m.MaxDrawdown = drawdown
-			a.maxDDPeak = a.peak
-			a.maxDDTroughBar = m.Bars
-			a.maxDDRecovered = false
-			m.MaxDrawdownPeakAt = a.peakAt
-			m.MaxDrawdownTroughAt = barEnd
-			m.MaxDrawdownBars = m.Bars - a.peakBar
-			m.MaxDrawdownRecoveredAt = time.Time{}
-			m.MaxDrawdownRecoveryBars = nil
-		}
-	}
-}
-
-func (a *accumulator) addReturnSample(barReturn float64) {
-	if math.IsNaN(barReturn) || math.IsInf(barReturn, 0) {
-		return
-	}
-	a.returnCount++
-	delta := barReturn - a.returnMean
-	a.returnMean += delta / float64(a.returnCount)
-	delta2 := barReturn - a.returnMean
-	a.returnM2 += delta * delta2
-	if barReturn < 0 {
-		a.downsideSqSum += barReturn * barReturn
-	}
-	switch {
-	case barReturn > returnFlatEps:
-		a.metrics.PositiveBars++
-		a.positiveSum += barReturn
-	case barReturn < -returnFlatEps:
-		a.metrics.NegativeBars++
-		a.negativeSum += barReturn
-	default:
-		a.metrics.FlatBars++
-	}
+	a.drawdown.Add(barEnd, outcome.EquityAfter)
 }
 
 // setNote 设置一条按 key 区分的局限说明：同一 key 只保留最新的一条（例如多次截短只留最后一次的终点）。
@@ -219,6 +155,13 @@ func (a *accumulator) finish() Metrics {
 	if m.InitialEquity > 0 {
 		m.TotalReturn = m.FinalEquity/m.InitialEquity - 1
 	}
+	dd := a.drawdown.Stats()
+	m.MaxDrawdown = dd.MaxDrawdown
+	m.MaxDrawdownPeakAt = dd.PeakAt
+	m.MaxDrawdownTroughAt = dd.TroughAt
+	m.MaxDrawdownRecoveredAt = dd.RecoveredAt
+	m.MaxDrawdownBars = dd.DurationPeriods
+	m.MaxDrawdownRecoveryBars = dd.RecoveryPeriods
 	// 年化只在区间不短于一周时给出：更短的区间外推一年没有意义，还可能溢出为 +Inf 导致指标无法编码。
 	if note := a.annualize(&m); note != "" {
 		m.Limitations = append(append([]string(nil), m.Limitations...), note)
@@ -237,50 +180,23 @@ func (a *accumulator) finish() Metrics {
 }
 
 func (a *accumulator) computeRiskMetrics(m *Metrics) {
-	if active := m.PositiveBars + m.NegativeBars; active > 0 {
-		m.BarWinRate = finitePtr(float64(m.PositiveBars) / float64(active))
+	periodsForRisk := 0.0
+	if m.Bars >= a.minBars && a.periodsPerYr > 0 {
+		periodsForRisk = a.periodsPerYr
 	}
-	if m.NegativeBars > 0 {
-		avgNeg := math.Abs(a.negativeSum / float64(m.NegativeBars))
-		if avgNeg > 0 {
-			avgPos := 0.0
-			if m.PositiveBars > 0 {
-				avgPos = a.positiveSum / float64(m.PositiveBars)
-			}
-			m.BarPayoffRatio = finitePtr(avgPos / avgNeg)
-		}
-	}
-	if m.AnnualizedReturn != nil && m.MaxDrawdown > 0 {
-		m.CalmarRatio = finitePtr(*m.AnnualizedReturn / m.MaxDrawdown)
-	}
-	if m.Bars < a.minBars || a.periodsPerYr <= 0 || a.returnCount < 2 {
-		return
-	}
-	scale := math.Sqrt(a.periodsPerYr)
-	variance := a.returnM2 / float64(a.returnCount-1)
-	if variance < 0 {
-		variance = 0
-	}
-	stdDev := math.Sqrt(variance)
-	m.AnnualizedVolatility = finitePtr(stdDev * scale)
-
+	rs := a.returns.Stats(periodsForRisk)
+	m.PositiveBars = rs.PositivePeriods
+	m.NegativeBars = rs.NegativePeriods
+	m.FlatBars = rs.FlatPeriods
+	m.BarWinRate = rs.WinRate
+	m.BarPayoffRatio = rs.PayoffRatio
+	m.AnnualizedVolatility = rs.AnnualizedVolatility
+	m.CalmarRatio = perfmetrics.CalmarRatio(m.AnnualizedReturn, m.MaxDrawdown)
 	if a.bankruptFrozen || m.FinalEquity <= 0 {
 		return
 	}
-	if stdDev > zeroStdEps {
-		m.SharpeRatio = finitePtr((a.returnMean / stdDev) * scale)
-	}
-	downsideDev := math.Sqrt(a.downsideSqSum / float64(a.returnCount))
-	if downsideDev > zeroStdEps {
-		m.SortinoRatio = finitePtr((a.returnMean / downsideDev) * scale)
-	}
-}
-
-func finitePtr(value float64) *float64 {
-	if math.IsNaN(value) || math.IsInf(value, 0) {
-		return nil
-	}
-	return &value
+	m.SharpeRatio = rs.SharpeRatio
+	m.SortinoRatio = rs.SortinoRatio
 }
 
 // annualize 计算年化收益；不给出时返回说明原因的局限性条目。
@@ -294,11 +210,11 @@ func (a *accumulator) annualize(m *Metrics) string {
 	if 1+m.TotalReturn <= 0 {
 		return "期末权益不为正，不给出年化收益"
 	}
-	annualized := math.Pow(1+m.TotalReturn, a.periodsPerYr/float64(m.Bars)) - 1
-	if math.IsNaN(annualized) || math.IsInf(annualized, 0) {
+	annualized := perfmetrics.AnnualizedReturn(m.TotalReturn, m.Bars, a.periodsPerYr)
+	if annualized == nil {
 		return "年化结果溢出，不给出年化收益"
 	}
-	m.AnnualizedReturn = &annualized
+	m.AnnualizedReturn = annualized
 	return ""
 }
 

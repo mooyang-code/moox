@@ -18,9 +18,11 @@ func TestListLogicalAccountsIncludesAggregatedPositionCountAnd24hChange(t *testi
 	ctx := spacecontext.WithSpaceID(context.Background(), "space-1")
 	st := openRPCStore(t)
 	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	// 成员加入发生在 24h 窗口之前，避免同事务权益点落在 now 掩盖下方构造的 [now-20h, now-1h] 采样点。
+	clock := now.Add(-25 * time.Hour)
 
 	logicalSrv := &LogicalAccountServer{
-		LogicalAccounts: &logicalapp.Service{Store: st, Syncer: noopSyncer{}, Now: func() time.Time { return now }},
+		LogicalAccounts: &logicalapp.Service{Store: st, Syncer: noopSyncer{}, Now: func() time.Time { return clock }},
 		Store:           st,
 		Now:             func() time.Time { return now },
 	}
@@ -104,6 +106,7 @@ func TestListLogicalAccountsIncludesAggregatedPositionCountAnd24hChange(t *testi
 		return nil
 	}))
 
+	clock = now
 	listed, err := logicalSrv.ListLogicalAccounts(ctx, &tradepb.ListLogicalAccountsReq{})
 	require.NoError(t, err)
 	require.Equal(t, tradepb.ErrorCode_SUCCESS, listed.GetRetInfo().GetCode())

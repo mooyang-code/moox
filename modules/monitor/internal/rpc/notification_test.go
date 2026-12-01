@@ -1,13 +1,18 @@
 package rpc
 
 import (
+	"context"
+	"errors"
 	"path/filepath"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/mooyang-code/moox/modules/monitor/internal/store"
 	monitorpb "github.com/mooyang-code/moox/modules/monitor/proto/monitorgen"
 	"github.com/mooyang-code/moox/modules/monitor/schema"
 	"github.com/mooyang-code/moox/packages/commonpb"
+	"github.com/mooyang-code/moox/packages/notification"
 	"github.com/stretchr/testify/require"
 )
 
@@ -207,4 +212,149 @@ func TestImportNotificationChannelsOverwritesIdempotentlyAndValidatesBatch(t *te
 	failed, err := uninitialized.ImportNotificationChannels(t.Context(), &monitorpb.ImportNotificationChannelsReq{})
 	require.NoError(t, err)
 	require.Equal(t, commonpb.ErrorCode_INNER_ERR, failed.GetRetInfo().GetCode())
+}
+
+type funcNotificationSender func(context.Context, notification.Message) error
+
+func (f funcNotificationSender) Send(ctx context.Context, msg notification.Message) error {
+	return f(ctx, msg)
+}
+
+// 验收 8.4 #6：三种用途精确分流；SyncHostAgent 不下发 digest 渠道；导出导入保留用途；SendDigest 不写检查表和告警事件表。
+func TestNotificationPurposeRoutingSyncHostAgentBackupRestoreAndSendDigest(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "monitor.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	require.NoError(t, db.ApplySchema(schema.SQL()))
+
+	var mu sync.Mutex
+	var deliveredURLs []string
+	var deliveredMsgs []notification.Message
+	failURL := "https://alerts.example.com/all-broken"
+	service := New(db.Repositories(), Options{
+		DigestSenderFactory: func(cfg notification.ChannelConfig) (notification.Sender, error) {
+			return funcNotificationSender(func(_ context.Context, msg notification.Message) error {
+				// 验证多渠道并发投递：两路各停 40ms，并发总耗时远低于串行 80ms。
+				time.Sleep(40 * time.Millisecond)
+				mu.Lock()
+				deliveredURLs = append(deliveredURLs, cfg.WebhookURL)
+				deliveredMsgs = append(deliveredMsgs, msg)
+				mu.Unlock()
+				if cfg.WebhookURL == failURL {
+					return errors.New("notification: Webhook returned HTTP 500")
+				}
+				return nil
+			}), nil
+		},
+	})
+
+	const alertURL = "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=alert-only"
+	const digestURL = "https://open.feishu.cn/open-apis/bot/v2/hook/digest-only"
+
+	addAlert, err := service.AddNotificationChannel(t.Context(), &monitorpb.AddNotificationChannelReq{
+		ChannelType: "wecom", WebhookUrl: alertURL, Purpose: "alert",
+	})
+	require.NoError(t, err)
+	require.Equal(t, commonpb.ErrorCode_SUCCESS, addAlert.GetRetInfo().GetCode())
+	require.Equal(t, "alert", addAlert.GetChannel().GetPurpose())
+
+	addDigest, err := service.AddNotificationChannel(t.Context(), &monitorpb.AddNotificationChannelReq{
+		ChannelType: "feishu", WebhookUrl: digestURL, Secret: "sec-d", Purpose: "digest",
+	})
+	require.NoError(t, err)
+	require.Equal(t, commonpb.ErrorCode_SUCCESS, addDigest.GetRetInfo().GetCode())
+	require.Equal(t, "digest", addDigest.GetChannel().GetPurpose())
+
+	addAll, err := service.AddNotificationChannel(t.Context(), &monitorpb.AddNotificationChannelReq{
+		ChannelType: "webhook", WebhookUrl: failURL, Purpose: "all",
+	})
+	require.NoError(t, err)
+	require.Equal(t, commonpb.ErrorCode_SUCCESS, addAll.GetRetInfo().GetCode())
+	require.Equal(t, "all", addAll.GetChannel().GetPurpose())
+
+	// 非法用途拒绝。
+	badPurpose, err := service.AddNotificationChannel(t.Context(), &monitorpb.AddNotificationChannelReq{
+		ChannelType: "webhook", WebhookUrl: "https://alerts.example.com/bad", Purpose: "sms",
+	})
+	require.NoError(t, err)
+	require.Equal(t, commonpb.ErrorCode_INVALID_PARAM, badPurpose.GetRetInfo().GetCode())
+
+	// 1. SyncHostAgent 只下发 alert 和 all，严禁下发 digest 渠道。
+	synced, err := service.SyncHostAgent(t.Context(), &monitorpb.SyncHostAgentReq{})
+	require.NoError(t, err)
+	require.Equal(t, commonpb.ErrorCode_SUCCESS, synced.GetRetInfo().GetCode())
+	require.Len(t, synced.GetChannels(), 2)
+	syncedURLs := []string{synced.GetChannels()[0].GetWebhookUrl(), synced.GetChannels()[1].GetWebhookUrl()}
+	require.ElementsMatch(t, []string{alertURL, failURL}, syncedURLs)
+
+	// 2. SendDigest 只投递 digest 和 all，不投递 alert，返回逐渠道结果，且不写 checks/alert_events 表。
+	digestRsp, err := service.SendDigest(t.Context(), &monitorpb.SendDigestReq{
+		Title:        "MooX 资产日报",
+		MarkdownBody: "### 加密货币\n- 1日收益：+1.25%",
+		SpaceId:      "crypto",
+	})
+	require.NoError(t, err)
+	require.Equal(t, commonpb.ErrorCode_SUCCESS, digestRsp.GetRetInfo().GetCode())
+	require.Equal(t, int32(2), digestRsp.GetAttempted())
+	require.Equal(t, int32(1), digestRsp.GetSucceeded())
+	require.ElementsMatch(t, []string{digestURL, failURL}, deliveredURLs)
+	require.Len(t, digestRsp.GetResults(), 2)
+	require.True(t, digestRsp.GetResults()[0].GetSuccess())
+	require.False(t, digestRsp.GetResults()[1].GetSuccess())
+	require.Contains(t, digestRsp.GetResults()[1].GetErrorMessage(), "HTTP 500")
+	require.NotEmpty(t, deliveredMsgs)
+	require.Equal(t, "crypto", deliveredMsgs[0].Labels["space"])
+
+	checkCount, err := db.Repositories().Checks.Count(t.Context())
+	require.NoError(t, err)
+	events, err := db.Repositories().Alerts.ListRecentEvents(t.Context(), 10)
+	require.NoError(t, err)
+	require.Zero(t, checkCount, "SendDigest 不得写入检查表")
+	require.Empty(t, events, "SendDigest 不得写入告警事件表")
+
+	// 3. UpdateNotificationChannel 可改用途，改完立刻反映在 SyncHostAgent 分流中。
+	upd, err := service.UpdateNotificationChannel(t.Context(), &monitorpb.UpdateNotificationChannelReq{
+		ChannelId: addAlert.GetChannel().GetChannelId(),
+		Purpose:   "digest",
+	})
+	require.NoError(t, err)
+	require.Equal(t, commonpb.ErrorCode_SUCCESS, upd.GetRetInfo().GetCode())
+	require.Equal(t, "digest", upd.GetChannel().GetPurpose())
+
+	syncedAfter, err := service.SyncHostAgent(t.Context(), &monitorpb.SyncHostAgentReq{})
+	require.NoError(t, err)
+	require.Len(t, syncedAfter.GetChannels(), 1)
+	require.Equal(t, failURL, syncedAfter.GetChannels()[0].GetWebhookUrl())
+
+	// 4. 导出 -> 清库重装 -> 导入，完整保留每个渠道的用途。
+	exported, err := service.ExportNotificationChannels(t.Context(), &monitorpb.ExportNotificationChannelsReq{})
+	require.NoError(t, err)
+	require.Len(t, exported.GetChannels(), 3)
+
+	freshDB, err := store.Open(filepath.Join(t.TempDir(), "fresh-monitor.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, freshDB.Close()) })
+	require.NoError(t, freshDB.ApplySchema(schema.SQL()))
+	freshSvc := New(freshDB.Repositories(), Options{})
+
+	importItems := make([]*monitorpb.ImportNotificationChannel, 0, len(exported.GetChannels()))
+	for _, ch := range exported.GetChannels() {
+		importItems = append(importItems, &monitorpb.ImportNotificationChannel{
+			ChannelType: ch.GetChannelType(),
+			WebhookUrl:  ch.GetWebhookUrl(),
+			Secret:      ch.GetSecret(),
+			Purpose:     ch.GetPurpose(),
+		})
+	}
+	impRsp, err := freshSvc.ImportNotificationChannels(t.Context(), &monitorpb.ImportNotificationChannelsReq{Channels: importItems})
+	require.NoError(t, err)
+	require.Equal(t, commonpb.ErrorCode_SUCCESS, impRsp.GetRetInfo().GetCode())
+	require.Equal(t, int32(3), impRsp.GetCreated())
+
+	restored, err := freshSvc.ListNotificationChannels(t.Context(), &monitorpb.ListNotificationChannelsReq{})
+	require.NoError(t, err)
+	require.Len(t, restored.GetChannels(), 3)
+	require.Equal(t, "digest", restored.GetChannels()[0].GetPurpose())
+	require.Equal(t, "digest", restored.GetChannels()[1].GetPurpose())
+	require.Equal(t, "all", restored.GetChannels()[2].GetPurpose())
 }

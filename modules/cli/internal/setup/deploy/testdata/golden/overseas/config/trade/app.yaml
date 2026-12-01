@@ -22,3 +22,8 @@ runtime:
   live_trading_enabled: false
   # 本地与交易所余额差异超过这个比例时报余额同步异常，取值 (0, 1]。
   balance_difference_threshold: 0.05
+portfolio:
+  # 当前回撤超过该比例时在页面与资产日报中标出，取值 (0, 1]。
+  drawdown_warning_threshold: 0.15
+  # 单个标的净敞口绝对值占总权益超过该比例时在页面与资产日报中标出，取值 (0, 10]。
+  concentration_warning_threshold: 0.30

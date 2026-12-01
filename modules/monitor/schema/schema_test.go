@@ -128,10 +128,15 @@ func TestMonitorSchemaMillisTimestampsAndRangeQueries(t *testing.T) {
 
 	// 验证 Repository 创建/更新产出的时间列为毫秒量级，并支持按时间范围查询。
 	repos := mgr.Repositories()
-	ch, err := repos.Notifications.Add(t.Context(), "feishu", "https://example.test/feishu", "")
+	ch, err := repos.Notifications.Add(t.Context(), "feishu", "https://example.test/feishu", "", "all")
 	require.NoError(t, err)
 	require.GreaterOrEqual(t, ch.CreatedAt, minUnixMilli)
 	require.GreaterOrEqual(t, ch.UpdatedAt, minUnixMilli)
+
+	updatedCh, err := repos.Notifications.UpdatePurpose(t.Context(), ch.ChannelID, "digest")
+	require.NoError(t, err)
+	require.Equal(t, "digest", updatedCh.Purpose)
+	require.GreaterOrEqual(t, updatedCh.UpdatedAt, minUnixMilli)
 
 	_, updatedCount, err := repos.Notifications.Import(t.Context(), []store.NotificationChannelInput{{
 		ChannelType: "feishu",

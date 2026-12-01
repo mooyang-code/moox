@@ -205,6 +205,62 @@ func TestTradeTablesStoreUnixMilliTimestampsOnCreateAndUpdate(t *testing.T) {
 	}))
 	assertMilliColumn(t, s, "t_trade_wallet_transfers", "c_ctime", "c_space_id = ? AND c_transfer_id = ?", paper.SpaceID, "xfer-milli-1")
 	assertMilliColumn(t, s, "t_trade_wallet_transfers", "c_mtime", "c_space_id = ? AND c_transfer_id = ?", paper.SpaceID, "xfer-milli-1")
+
+	// 7. t_cashflows + t_portfolio_tags + t_portfolio_tag_members + t_portfolio_digest_schedules
+	require.NoError(t, s.Transaction(ctx, func(tx *Tx) error {
+		if err := tx.InsertCashflow(CashflowRecord{
+			SpaceID: paper.SpaceID, CashflowID: "cf-milli-1", LogicalAccountID: "logical-milli",
+			Source: CashflowSourceManual, Asset: "USDT", Amount: "100", Value: "100",
+			ValuationSource: ValuationManualInput, OccurredAt: nowMS, Status: CashflowStatusConfirmed,
+		}); err != nil {
+			return err
+		}
+		note := "updated"
+		if _, err := tx.UpdateCashflow(paper.SpaceID, "cf-milli-1", nil, &note); err != nil {
+			return err
+		}
+		if err := tx.CreatePortfolioTag(PortfolioTagRecord{
+			SpaceID: paper.SpaceID, TagID: "tag-milli-1", Name: "标签毫秒测试",
+		}); err != nil {
+			return err
+		}
+		if _, err := tx.UpdatePortfolioTag(paper.SpaceID, "tag-milli-1", "标签毫秒测试改名", "desc", "#165dff"); err != nil {
+			return err
+		}
+		if err := tx.SetPortfolioTagMembers(paper.SpaceID, "tag-milli-1", []string{"logical-milli"}); err != nil {
+			return err
+		}
+		if _, err := tx.UpsertDigestSchedule(DigestScheduleRecord{
+			SpaceID: paper.SpaceID, ScheduleID: "sch-milli-1",
+			ScopeType: DigestScopeLogicalAccount, ScopeID: "logical-milli",
+			Enabled: true, Timezone: "Asia/Shanghai", SendTime: "08:00",
+		}); err != nil {
+			return err
+		}
+		return tx.MarkDigestScheduleSent(paper.SpaceID, "sch-milli-1", "2026-12-01")
+	}))
+	assertMilliColumn(t, s, "t_cashflows", "c_ctime", "c_space_id = ? AND c_cashflow_id = ?", paper.SpaceID, "cf-milli-1")
+	assertMilliColumn(t, s, "t_cashflows", "c_mtime", "c_space_id = ? AND c_cashflow_id = ?", paper.SpaceID, "cf-milli-1")
+	assertMilliColumn(t, s, "t_portfolio_tags", "c_ctime", "c_space_id = ? AND c_tag_id = ?", paper.SpaceID, "tag-milli-1")
+	assertMilliColumn(t, s, "t_portfolio_tags", "c_mtime", "c_space_id = ? AND c_tag_id = ?", paper.SpaceID, "tag-milli-1")
+	assertMilliColumn(t, s, "t_portfolio_tag_members", "c_ctime", "c_space_id = ? AND c_tag_id = ?", paper.SpaceID, "tag-milli-1")
+	assertMilliColumn(t, s, "t_portfolio_digest_schedules", "c_ctime", "c_space_id = ? AND c_schedule_id = ?", paper.SpaceID, "sch-milli-1")
+	assertMilliColumn(t, s, "t_portfolio_digest_schedules", "c_mtime", "c_space_id = ? AND c_schedule_id = ?", paper.SpaceID, "sch-milli-1")
+
+	gotCF, err := s.GetCashflow(ctx, paper.SpaceID, "cf-milli-1")
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, gotCF.CreatedAt.UnixMilli(), minUnixMilli)
+	require.GreaterOrEqual(t, gotCF.UpdatedAt.UnixMilli(), minUnixMilli)
+
+	gotTag, err := s.GetPortfolioTag(ctx, paper.SpaceID, "tag-milli-1")
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, gotTag.CreatedAt.UnixMilli(), minUnixMilli)
+	require.GreaterOrEqual(t, gotTag.UpdatedAt.UnixMilli(), minUnixMilli)
+
+	gotSch, err := s.GetDigestSchedule(ctx, paper.SpaceID, "sch-milli-1")
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, gotSch.CreatedAt.UnixMilli(), minUnixMilli)
+	require.GreaterOrEqual(t, gotSch.UpdatedAt.UnixMilli(), minUnixMilli)
 }
 
 func TestListOrdersFiltersTimeRangeAtMillisecondPrecision(t *testing.T) {

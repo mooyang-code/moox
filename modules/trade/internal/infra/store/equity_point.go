@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -51,6 +52,16 @@ func (tx *Tx) UpsertLogicalAccountEquityPoint(record EquityPointRecord) error {
 		return fmt.Errorf("%w: incomplete logical equity point", ErrInvalidRecord)
 	}
 	return writeError(tx.db.Exec(execUpsertLogicalAccountEquityPoint, record.SpaceID, record.LogicalAccountID, record.BucketTime, record.Equity,
+		record.AvailableFunds, record.UsedMargin, record.UnrealizedPnL, record.SourceTime).Error)
+}
+
+// ForceUpsertLogicalAccountEquityPoint 在组合锁与事务内无条件刷新当前分钟桶的组合权益点，
+// 用于成员变更和资金设置变更后立刻把桶内权益同步到变更后的受管权益（含无启用成员写 0），不受旧 c_source_time 拦截。
+func (tx *Tx) ForceUpsertLogicalAccountEquityPoint(record EquityPointRecord) error {
+	if record.SpaceID == "" || record.LogicalAccountID == "" || record.BucketTime <= 0 || record.SourceTime <= 0 {
+		return fmt.Errorf("%w: incomplete logical equity point", ErrInvalidRecord)
+	}
+	return writeError(tx.db.Exec(execForceUpsertLogicalAccountEquityPoint, record.SpaceID, record.LogicalAccountID, record.BucketTime, record.Equity,
 		record.AvailableFunds, record.UsedMargin, record.UnrealizedPnL, record.SourceTime).Error)
 }
 
@@ -109,6 +120,52 @@ func (s *Store) ListLogicalAccountEquityPoints(ctx context.Context, spaceID, log
 		points = append(points, EquityPointRecord{SpaceID: row.SpaceID, LogicalAccountID: row.LogicalAccountID, BucketTime: row.BucketTime, Equity: row.Equity, AvailableFunds: row.AvailableFunds, UsedMargin: row.UsedMargin, UnrealizedPnL: row.UnrealizedPnL, SourceTime: row.SourceTime})
 	}
 	return points, nil
+}
+
+// ListLogicalAccountEquityPointsBatch 批量读取多个组合账户在 [fromBucket, toBucket] 内的净值点（各自按时间升序）。
+func (s *Store) ListLogicalAccountEquityPointsBatch(ctx context.Context, spaceID string, logicalAccountIDs []string, fromBucket, toBucket int64) (map[string][]EquityPointRecord, error) {
+	result := make(map[string][]EquityPointRecord)
+	spaceID = strings.TrimSpace(spaceID)
+	if spaceID == "" || len(logicalAccountIDs) == 0 {
+		return result, nil
+	}
+	ids := dedupeNonEmptyStrings(logicalAccountIDs)
+	for _, chunk := range chunkStrings(ids, inClauseChunkSize) {
+		var rows []struct {
+			SpaceID          string  `gorm:"column:c_space_id"`
+			LogicalAccountID string  `gorm:"column:c_logical_account_id"`
+			BucketTime       int64   `gorm:"column:c_bucket_time"`
+			Equity           string  `gorm:"column:c_equity"`
+			AvailableFunds   string  `gorm:"column:c_available_funds"`
+			UsedMargin       string  `gorm:"column:c_used_margin"`
+			UnrealizedPnL    *string `gorm:"column:c_unrealized_pnl"`
+			SourceTime       int64   `gorm:"column:c_source_time"`
+		}
+		db := s.db.WithContext(ctx).Table("t_logical_account_equity_points").
+			Where("c_space_id = ? AND c_logical_account_id IN ?", spaceID, chunk)
+		if fromBucket > 0 {
+			db = db.Where("c_bucket_time >= ?", fromBucket)
+		}
+		if toBucket > 0 {
+			db = db.Where("c_bucket_time <= ?", toBucket)
+		}
+		if err := db.Order("c_logical_account_id ASC, c_bucket_time ASC").Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			result[row.LogicalAccountID] = append(result[row.LogicalAccountID], EquityPointRecord{
+				SpaceID:          row.SpaceID,
+				LogicalAccountID: row.LogicalAccountID,
+				BucketTime:       row.BucketTime,
+				Equity:           row.Equity,
+				AvailableFunds:   row.AvailableFunds,
+				UsedMargin:       row.UsedMargin,
+				UnrealizedPnL:    row.UnrealizedPnL,
+				SourceTime:       row.SourceTime,
+			})
+		}
+	}
+	return result, nil
 }
 
 // LatestLogicalAccountEquityPoint 只读最后一条，目标换算时不用扫全部分钟点。
@@ -267,6 +324,17 @@ const (
 			c_source_time = excluded.c_source_time,
 			c_mtime = ` + sqlUnixMilliNow + `
 		WHERE excluded.c_source_time >= c_source_time`
+	execForceUpsertLogicalAccountEquityPoint = `INSERT INTO t_logical_account_equity_points (
+			c_space_id, c_logical_account_id, c_bucket_time, c_equity,
+			c_available_funds, c_used_margin, c_unrealized_pnl, c_source_time
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(c_space_id, c_logical_account_id, c_bucket_time) DO UPDATE SET
+			c_equity = excluded.c_equity,
+			c_available_funds = excluded.c_available_funds,
+			c_used_margin = excluded.c_used_margin,
+			c_unrealized_pnl = excluded.c_unrealized_pnl,
+			c_source_time = excluded.c_source_time,
+			c_mtime = ` + sqlUnixMilliNow + ``
 	// 按桶宽对 [lowerBound, upperBound) 内的历史净值点降采样：保留每桶最后一个点（也自然保留窗口内账户最新一点），分批删除其余点。
 	execDownsampleAccountEquityPoints = `DELETE FROM t_account_equity_points
 		WHERE rowid IN (

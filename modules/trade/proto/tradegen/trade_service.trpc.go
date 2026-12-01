@@ -101,6 +101,38 @@ type TradeConsoleServiceService interface {
 	SummarizeAccountPnl(ctx context.Context, req *SummarizeAccountPnlReq) (*SummarizeAccountPnlRsp, error)
 
 	ListOperatorActions(ctx context.Context, req *ListOperatorActionsReq) (*ListOperatorActionsRsp, error)
+	// GetPortfolioPerformance 组合绩效与现金流管理（一期 1A）。
+	GetPortfolioPerformance(ctx context.Context, req *GetPortfolioPerformanceReq) (*GetPortfolioPerformanceRsp, error)
+
+	ListCashflows(ctx context.Context, req *ListCashflowsReq) (*ListCashflowsRsp, error)
+
+	CreateManualCashflow(ctx context.Context, req *CreateManualCashflowReq) (*CreateManualCashflowRsp, error)
+
+	UpdateCashflow(ctx context.Context, req *UpdateCashflowReq) (*UpdateCashflowRsp, error)
+	// ListPortfolioTags 组合标签与跨账户净敞口（一期 1A）。
+	ListPortfolioTags(ctx context.Context, req *ListPortfolioTagsReq) (*ListPortfolioTagsRsp, error)
+
+	CreatePortfolioTag(ctx context.Context, req *CreatePortfolioTagReq) (*CreatePortfolioTagRsp, error)
+
+	UpdatePortfolioTag(ctx context.Context, req *UpdatePortfolioTagReq) (*UpdatePortfolioTagRsp, error)
+
+	DeletePortfolioTag(ctx context.Context, req *DeletePortfolioTagReq) (*DeletePortfolioTagRsp, error)
+
+	SetPortfolioTagMembers(ctx context.Context, req *SetPortfolioTagMembersReq) (*SetPortfolioTagMembersRsp, error)
+
+	QueryCrossAccountExposure(ctx context.Context, req *QueryCrossAccountExposureReq) (*QueryCrossAccountExposureRsp, error)
+	// QueryPositionPnlLeaders 加密货币盈亏贡献榜与单标的 K 线复盘（一期 1A，仅加密货币空间）。
+	QueryPositionPnlLeaders(ctx context.Context, req *QueryPositionPnlLeadersReq) (*QueryPositionPnlLeadersRsp, error)
+
+	GetPositionAssetDetail(ctx context.Context, req *GetPositionAssetDetailReq) (*GetPositionAssetDetailRsp, error)
+	// ListDigestSchedules 资产日报计划管理与立即试发（一期 1A）。
+	ListDigestSchedules(ctx context.Context, req *ListDigestSchedulesReq) (*ListDigestSchedulesRsp, error)
+
+	UpsertDigestSchedule(ctx context.Context, req *UpsertDigestScheduleReq) (*UpsertDigestScheduleRsp, error)
+
+	DeleteDigestSchedule(ctx context.Context, req *DeleteDigestScheduleReq) (*DeleteDigestScheduleRsp, error)
+
+	TriggerDigestNow(ctx context.Context, req *TriggerDigestNowReq) (*TriggerDigestNowRsp, error)
 	// GetLifecycle GetLifecycle 读 Trade 模块的暂停与恢复追赶状态（设计 3.7，请求与响应见 moox_common.proto）。
 	GetLifecycle(ctx context.Context, req *commonpb.GetLifecycleReq) (*commonpb.GetLifecycleRsp, error)
 	// ControlLifecycle ControlLifecycle 暂停、恢复与放行 Trade：暂停要等在途的订单提交结束（最长 30 秒），不撤单、不平仓。
@@ -845,6 +877,294 @@ func TradeConsoleServiceService_ListOperatorActions_Handler(svr interface{}, ctx
 	return rsp, nil
 }
 
+func TradeConsoleServiceService_GetPortfolioPerformance_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &GetPortfolioPerformanceReq{}
+	filters, err := f(req)
+	if err != nil {
+		return nil, err
+	}
+	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
+		return svr.(TradeConsoleServiceService).GetPortfolioPerformance(ctx, reqbody.(*GetPortfolioPerformanceReq))
+	}
+
+	var rsp interface{}
+	rsp, err = filters.Filter(ctx, req, handleFunc)
+	if err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func TradeConsoleServiceService_ListCashflows_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &ListCashflowsReq{}
+	filters, err := f(req)
+	if err != nil {
+		return nil, err
+	}
+	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
+		return svr.(TradeConsoleServiceService).ListCashflows(ctx, reqbody.(*ListCashflowsReq))
+	}
+
+	var rsp interface{}
+	rsp, err = filters.Filter(ctx, req, handleFunc)
+	if err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func TradeConsoleServiceService_CreateManualCashflow_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &CreateManualCashflowReq{}
+	filters, err := f(req)
+	if err != nil {
+		return nil, err
+	}
+	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
+		return svr.(TradeConsoleServiceService).CreateManualCashflow(ctx, reqbody.(*CreateManualCashflowReq))
+	}
+
+	var rsp interface{}
+	rsp, err = filters.Filter(ctx, req, handleFunc)
+	if err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func TradeConsoleServiceService_UpdateCashflow_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &UpdateCashflowReq{}
+	filters, err := f(req)
+	if err != nil {
+		return nil, err
+	}
+	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
+		return svr.(TradeConsoleServiceService).UpdateCashflow(ctx, reqbody.(*UpdateCashflowReq))
+	}
+
+	var rsp interface{}
+	rsp, err = filters.Filter(ctx, req, handleFunc)
+	if err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func TradeConsoleServiceService_ListPortfolioTags_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &ListPortfolioTagsReq{}
+	filters, err := f(req)
+	if err != nil {
+		return nil, err
+	}
+	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
+		return svr.(TradeConsoleServiceService).ListPortfolioTags(ctx, reqbody.(*ListPortfolioTagsReq))
+	}
+
+	var rsp interface{}
+	rsp, err = filters.Filter(ctx, req, handleFunc)
+	if err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func TradeConsoleServiceService_CreatePortfolioTag_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &CreatePortfolioTagReq{}
+	filters, err := f(req)
+	if err != nil {
+		return nil, err
+	}
+	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
+		return svr.(TradeConsoleServiceService).CreatePortfolioTag(ctx, reqbody.(*CreatePortfolioTagReq))
+	}
+
+	var rsp interface{}
+	rsp, err = filters.Filter(ctx, req, handleFunc)
+	if err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func TradeConsoleServiceService_UpdatePortfolioTag_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &UpdatePortfolioTagReq{}
+	filters, err := f(req)
+	if err != nil {
+		return nil, err
+	}
+	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
+		return svr.(TradeConsoleServiceService).UpdatePortfolioTag(ctx, reqbody.(*UpdatePortfolioTagReq))
+	}
+
+	var rsp interface{}
+	rsp, err = filters.Filter(ctx, req, handleFunc)
+	if err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func TradeConsoleServiceService_DeletePortfolioTag_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &DeletePortfolioTagReq{}
+	filters, err := f(req)
+	if err != nil {
+		return nil, err
+	}
+	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
+		return svr.(TradeConsoleServiceService).DeletePortfolioTag(ctx, reqbody.(*DeletePortfolioTagReq))
+	}
+
+	var rsp interface{}
+	rsp, err = filters.Filter(ctx, req, handleFunc)
+	if err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func TradeConsoleServiceService_SetPortfolioTagMembers_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &SetPortfolioTagMembersReq{}
+	filters, err := f(req)
+	if err != nil {
+		return nil, err
+	}
+	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
+		return svr.(TradeConsoleServiceService).SetPortfolioTagMembers(ctx, reqbody.(*SetPortfolioTagMembersReq))
+	}
+
+	var rsp interface{}
+	rsp, err = filters.Filter(ctx, req, handleFunc)
+	if err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func TradeConsoleServiceService_QueryCrossAccountExposure_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &QueryCrossAccountExposureReq{}
+	filters, err := f(req)
+	if err != nil {
+		return nil, err
+	}
+	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
+		return svr.(TradeConsoleServiceService).QueryCrossAccountExposure(ctx, reqbody.(*QueryCrossAccountExposureReq))
+	}
+
+	var rsp interface{}
+	rsp, err = filters.Filter(ctx, req, handleFunc)
+	if err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func TradeConsoleServiceService_QueryPositionPnlLeaders_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &QueryPositionPnlLeadersReq{}
+	filters, err := f(req)
+	if err != nil {
+		return nil, err
+	}
+	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
+		return svr.(TradeConsoleServiceService).QueryPositionPnlLeaders(ctx, reqbody.(*QueryPositionPnlLeadersReq))
+	}
+
+	var rsp interface{}
+	rsp, err = filters.Filter(ctx, req, handleFunc)
+	if err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func TradeConsoleServiceService_GetPositionAssetDetail_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &GetPositionAssetDetailReq{}
+	filters, err := f(req)
+	if err != nil {
+		return nil, err
+	}
+	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
+		return svr.(TradeConsoleServiceService).GetPositionAssetDetail(ctx, reqbody.(*GetPositionAssetDetailReq))
+	}
+
+	var rsp interface{}
+	rsp, err = filters.Filter(ctx, req, handleFunc)
+	if err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func TradeConsoleServiceService_ListDigestSchedules_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &ListDigestSchedulesReq{}
+	filters, err := f(req)
+	if err != nil {
+		return nil, err
+	}
+	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
+		return svr.(TradeConsoleServiceService).ListDigestSchedules(ctx, reqbody.(*ListDigestSchedulesReq))
+	}
+
+	var rsp interface{}
+	rsp, err = filters.Filter(ctx, req, handleFunc)
+	if err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func TradeConsoleServiceService_UpsertDigestSchedule_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &UpsertDigestScheduleReq{}
+	filters, err := f(req)
+	if err != nil {
+		return nil, err
+	}
+	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
+		return svr.(TradeConsoleServiceService).UpsertDigestSchedule(ctx, reqbody.(*UpsertDigestScheduleReq))
+	}
+
+	var rsp interface{}
+	rsp, err = filters.Filter(ctx, req, handleFunc)
+	if err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func TradeConsoleServiceService_DeleteDigestSchedule_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &DeleteDigestScheduleReq{}
+	filters, err := f(req)
+	if err != nil {
+		return nil, err
+	}
+	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
+		return svr.(TradeConsoleServiceService).DeleteDigestSchedule(ctx, reqbody.(*DeleteDigestScheduleReq))
+	}
+
+	var rsp interface{}
+	rsp, err = filters.Filter(ctx, req, handleFunc)
+	if err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func TradeConsoleServiceService_TriggerDigestNow_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &TriggerDigestNowReq{}
+	filters, err := f(req)
+	if err != nil {
+		return nil, err
+	}
+	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
+		return svr.(TradeConsoleServiceService).TriggerDigestNow(ctx, reqbody.(*TriggerDigestNowReq))
+	}
+
+	var rsp interface{}
+	rsp, err = filters.Filter(ctx, req, handleFunc)
+	if err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
 func TradeConsoleServiceService_GetLifecycle_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &commonpb.GetLifecycleReq{}
 	filters, err := f(req)
@@ -1051,6 +1371,70 @@ var TradeConsoleServiceServer_ServiceDesc = server.ServiceDesc{
 			Func: TradeConsoleServiceService_ListOperatorActions_Handler,
 		},
 		{
+			Name: "/trpc.moox.trade.TradeConsoleService/GetPortfolioPerformance",
+			Func: TradeConsoleServiceService_GetPortfolioPerformance_Handler,
+		},
+		{
+			Name: "/trpc.moox.trade.TradeConsoleService/ListCashflows",
+			Func: TradeConsoleServiceService_ListCashflows_Handler,
+		},
+		{
+			Name: "/trpc.moox.trade.TradeConsoleService/CreateManualCashflow",
+			Func: TradeConsoleServiceService_CreateManualCashflow_Handler,
+		},
+		{
+			Name: "/trpc.moox.trade.TradeConsoleService/UpdateCashflow",
+			Func: TradeConsoleServiceService_UpdateCashflow_Handler,
+		},
+		{
+			Name: "/trpc.moox.trade.TradeConsoleService/ListPortfolioTags",
+			Func: TradeConsoleServiceService_ListPortfolioTags_Handler,
+		},
+		{
+			Name: "/trpc.moox.trade.TradeConsoleService/CreatePortfolioTag",
+			Func: TradeConsoleServiceService_CreatePortfolioTag_Handler,
+		},
+		{
+			Name: "/trpc.moox.trade.TradeConsoleService/UpdatePortfolioTag",
+			Func: TradeConsoleServiceService_UpdatePortfolioTag_Handler,
+		},
+		{
+			Name: "/trpc.moox.trade.TradeConsoleService/DeletePortfolioTag",
+			Func: TradeConsoleServiceService_DeletePortfolioTag_Handler,
+		},
+		{
+			Name: "/trpc.moox.trade.TradeConsoleService/SetPortfolioTagMembers",
+			Func: TradeConsoleServiceService_SetPortfolioTagMembers_Handler,
+		},
+		{
+			Name: "/trpc.moox.trade.TradeConsoleService/QueryCrossAccountExposure",
+			Func: TradeConsoleServiceService_QueryCrossAccountExposure_Handler,
+		},
+		{
+			Name: "/trpc.moox.trade.TradeConsoleService/QueryPositionPnlLeaders",
+			Func: TradeConsoleServiceService_QueryPositionPnlLeaders_Handler,
+		},
+		{
+			Name: "/trpc.moox.trade.TradeConsoleService/GetPositionAssetDetail",
+			Func: TradeConsoleServiceService_GetPositionAssetDetail_Handler,
+		},
+		{
+			Name: "/trpc.moox.trade.TradeConsoleService/ListDigestSchedules",
+			Func: TradeConsoleServiceService_ListDigestSchedules_Handler,
+		},
+		{
+			Name: "/trpc.moox.trade.TradeConsoleService/UpsertDigestSchedule",
+			Func: TradeConsoleServiceService_UpsertDigestSchedule_Handler,
+		},
+		{
+			Name: "/trpc.moox.trade.TradeConsoleService/DeleteDigestSchedule",
+			Func: TradeConsoleServiceService_DeleteDigestSchedule_Handler,
+		},
+		{
+			Name: "/trpc.moox.trade.TradeConsoleService/TriggerDigestNow",
+			Func: TradeConsoleServiceService_TriggerDigestNow_Handler,
+		},
+		{
 			Name: "/trpc.moox.trade.TradeConsoleService/GetLifecycle",
 			Func: TradeConsoleServiceService_GetLifecycle_Handler,
 		},
@@ -1196,6 +1580,62 @@ func (s *UnimplementedTradeConsoleService) ListOperatorActions(ctx context.Conte
 	return nil, errors.New("rpc ListOperatorActions of service TradeConsoleService is not implemented")
 }
 
+// GetPortfolioPerformance 组合绩效与现金流管理（一期 1A）。
+func (s *UnimplementedTradeConsoleService) GetPortfolioPerformance(ctx context.Context, req *GetPortfolioPerformanceReq) (*GetPortfolioPerformanceRsp, error) {
+	return nil, errors.New("rpc GetPortfolioPerformance of service TradeConsoleService is not implemented")
+}
+func (s *UnimplementedTradeConsoleService) ListCashflows(ctx context.Context, req *ListCashflowsReq) (*ListCashflowsRsp, error) {
+	return nil, errors.New("rpc ListCashflows of service TradeConsoleService is not implemented")
+}
+func (s *UnimplementedTradeConsoleService) CreateManualCashflow(ctx context.Context, req *CreateManualCashflowReq) (*CreateManualCashflowRsp, error) {
+	return nil, errors.New("rpc CreateManualCashflow of service TradeConsoleService is not implemented")
+}
+func (s *UnimplementedTradeConsoleService) UpdateCashflow(ctx context.Context, req *UpdateCashflowReq) (*UpdateCashflowRsp, error) {
+	return nil, errors.New("rpc UpdateCashflow of service TradeConsoleService is not implemented")
+}
+
+// ListPortfolioTags 组合标签与跨账户净敞口（一期 1A）。
+func (s *UnimplementedTradeConsoleService) ListPortfolioTags(ctx context.Context, req *ListPortfolioTagsReq) (*ListPortfolioTagsRsp, error) {
+	return nil, errors.New("rpc ListPortfolioTags of service TradeConsoleService is not implemented")
+}
+func (s *UnimplementedTradeConsoleService) CreatePortfolioTag(ctx context.Context, req *CreatePortfolioTagReq) (*CreatePortfolioTagRsp, error) {
+	return nil, errors.New("rpc CreatePortfolioTag of service TradeConsoleService is not implemented")
+}
+func (s *UnimplementedTradeConsoleService) UpdatePortfolioTag(ctx context.Context, req *UpdatePortfolioTagReq) (*UpdatePortfolioTagRsp, error) {
+	return nil, errors.New("rpc UpdatePortfolioTag of service TradeConsoleService is not implemented")
+}
+func (s *UnimplementedTradeConsoleService) DeletePortfolioTag(ctx context.Context, req *DeletePortfolioTagReq) (*DeletePortfolioTagRsp, error) {
+	return nil, errors.New("rpc DeletePortfolioTag of service TradeConsoleService is not implemented")
+}
+func (s *UnimplementedTradeConsoleService) SetPortfolioTagMembers(ctx context.Context, req *SetPortfolioTagMembersReq) (*SetPortfolioTagMembersRsp, error) {
+	return nil, errors.New("rpc SetPortfolioTagMembers of service TradeConsoleService is not implemented")
+}
+func (s *UnimplementedTradeConsoleService) QueryCrossAccountExposure(ctx context.Context, req *QueryCrossAccountExposureReq) (*QueryCrossAccountExposureRsp, error) {
+	return nil, errors.New("rpc QueryCrossAccountExposure of service TradeConsoleService is not implemented")
+}
+
+// QueryPositionPnlLeaders 加密货币盈亏贡献榜与单标的 K 线复盘（一期 1A，仅加密货币空间）。
+func (s *UnimplementedTradeConsoleService) QueryPositionPnlLeaders(ctx context.Context, req *QueryPositionPnlLeadersReq) (*QueryPositionPnlLeadersRsp, error) {
+	return nil, errors.New("rpc QueryPositionPnlLeaders of service TradeConsoleService is not implemented")
+}
+func (s *UnimplementedTradeConsoleService) GetPositionAssetDetail(ctx context.Context, req *GetPositionAssetDetailReq) (*GetPositionAssetDetailRsp, error) {
+	return nil, errors.New("rpc GetPositionAssetDetail of service TradeConsoleService is not implemented")
+}
+
+// ListDigestSchedules 资产日报计划管理与立即试发（一期 1A）。
+func (s *UnimplementedTradeConsoleService) ListDigestSchedules(ctx context.Context, req *ListDigestSchedulesReq) (*ListDigestSchedulesRsp, error) {
+	return nil, errors.New("rpc ListDigestSchedules of service TradeConsoleService is not implemented")
+}
+func (s *UnimplementedTradeConsoleService) UpsertDigestSchedule(ctx context.Context, req *UpsertDigestScheduleReq) (*UpsertDigestScheduleRsp, error) {
+	return nil, errors.New("rpc UpsertDigestSchedule of service TradeConsoleService is not implemented")
+}
+func (s *UnimplementedTradeConsoleService) DeleteDigestSchedule(ctx context.Context, req *DeleteDigestScheduleReq) (*DeleteDigestScheduleRsp, error) {
+	return nil, errors.New("rpc DeleteDigestSchedule of service TradeConsoleService is not implemented")
+}
+func (s *UnimplementedTradeConsoleService) TriggerDigestNow(ctx context.Context, req *TriggerDigestNowReq) (*TriggerDigestNowRsp, error) {
+	return nil, errors.New("rpc TriggerDigestNow of service TradeConsoleService is not implemented")
+}
+
 // GetLifecycle GetLifecycle 读 Trade 模块的暂停与恢复追赶状态（设计 3.7，请求与响应见 moox_common.proto）。
 func (s *UnimplementedTradeConsoleService) GetLifecycle(ctx context.Context, req *commonpb.GetLifecycleReq) (*commonpb.GetLifecycleRsp, error) {
 	return nil, errors.New("rpc GetLifecycle of service TradeConsoleService is not implemented")
@@ -1295,6 +1735,38 @@ type TradeConsoleServiceClientProxy interface {
 	SummarizeAccountPnl(ctx context.Context, req *SummarizeAccountPnlReq, opts ...client.Option) (rsp *SummarizeAccountPnlRsp, err error)
 
 	ListOperatorActions(ctx context.Context, req *ListOperatorActionsReq, opts ...client.Option) (rsp *ListOperatorActionsRsp, err error)
+	// GetPortfolioPerformance 组合绩效与现金流管理（一期 1A）。
+	GetPortfolioPerformance(ctx context.Context, req *GetPortfolioPerformanceReq, opts ...client.Option) (rsp *GetPortfolioPerformanceRsp, err error)
+
+	ListCashflows(ctx context.Context, req *ListCashflowsReq, opts ...client.Option) (rsp *ListCashflowsRsp, err error)
+
+	CreateManualCashflow(ctx context.Context, req *CreateManualCashflowReq, opts ...client.Option) (rsp *CreateManualCashflowRsp, err error)
+
+	UpdateCashflow(ctx context.Context, req *UpdateCashflowReq, opts ...client.Option) (rsp *UpdateCashflowRsp, err error)
+	// ListPortfolioTags 组合标签与跨账户净敞口（一期 1A）。
+	ListPortfolioTags(ctx context.Context, req *ListPortfolioTagsReq, opts ...client.Option) (rsp *ListPortfolioTagsRsp, err error)
+
+	CreatePortfolioTag(ctx context.Context, req *CreatePortfolioTagReq, opts ...client.Option) (rsp *CreatePortfolioTagRsp, err error)
+
+	UpdatePortfolioTag(ctx context.Context, req *UpdatePortfolioTagReq, opts ...client.Option) (rsp *UpdatePortfolioTagRsp, err error)
+
+	DeletePortfolioTag(ctx context.Context, req *DeletePortfolioTagReq, opts ...client.Option) (rsp *DeletePortfolioTagRsp, err error)
+
+	SetPortfolioTagMembers(ctx context.Context, req *SetPortfolioTagMembersReq, opts ...client.Option) (rsp *SetPortfolioTagMembersRsp, err error)
+
+	QueryCrossAccountExposure(ctx context.Context, req *QueryCrossAccountExposureReq, opts ...client.Option) (rsp *QueryCrossAccountExposureRsp, err error)
+	// QueryPositionPnlLeaders 加密货币盈亏贡献榜与单标的 K 线复盘（一期 1A，仅加密货币空间）。
+	QueryPositionPnlLeaders(ctx context.Context, req *QueryPositionPnlLeadersReq, opts ...client.Option) (rsp *QueryPositionPnlLeadersRsp, err error)
+
+	GetPositionAssetDetail(ctx context.Context, req *GetPositionAssetDetailReq, opts ...client.Option) (rsp *GetPositionAssetDetailRsp, err error)
+	// ListDigestSchedules 资产日报计划管理与立即试发（一期 1A）。
+	ListDigestSchedules(ctx context.Context, req *ListDigestSchedulesReq, opts ...client.Option) (rsp *ListDigestSchedulesRsp, err error)
+
+	UpsertDigestSchedule(ctx context.Context, req *UpsertDigestScheduleReq, opts ...client.Option) (rsp *UpsertDigestScheduleRsp, err error)
+
+	DeleteDigestSchedule(ctx context.Context, req *DeleteDigestScheduleReq, opts ...client.Option) (rsp *DeleteDigestScheduleRsp, err error)
+
+	TriggerDigestNow(ctx context.Context, req *TriggerDigestNowReq, opts ...client.Option) (rsp *TriggerDigestNowRsp, err error)
 	// GetLifecycle GetLifecycle 读 Trade 模块的暂停与恢复追赶状态（设计 3.7，请求与响应见 moox_common.proto）。
 	GetLifecycle(ctx context.Context, req *commonpb.GetLifecycleReq, opts ...client.Option) (rsp *commonpb.GetLifecycleRsp, err error)
 	// ControlLifecycle ControlLifecycle 暂停、恢复与放行 Trade：暂停要等在途的订单提交结束（最长 30 秒），不撤单、不平仓。
@@ -2124,6 +2596,326 @@ func (c *TradeConsoleServiceClientProxyImpl) ListOperatorActions(ctx context.Con
 	callopts = append(callopts, c.opts...)
 	callopts = append(callopts, opts...)
 	rsp := &ListOperatorActionsRsp{}
+	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func (c *TradeConsoleServiceClientProxyImpl) GetPortfolioPerformance(ctx context.Context, req *GetPortfolioPerformanceReq, opts ...client.Option) (*GetPortfolioPerformanceRsp, error) {
+	ctx, msg := codec.WithCloneMessage(ctx)
+	defer codec.PutBackMessage(msg)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/GetPortfolioPerformance")
+	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithCalleeApp("moox")
+	msg.WithCalleeServer("trade")
+	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeMethod("GetPortfolioPerformance")
+	msg.WithSerializationType(codec.SerializationTypePB)
+	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
+	callopts = append(callopts, c.opts...)
+	callopts = append(callopts, opts...)
+	rsp := &GetPortfolioPerformanceRsp{}
+	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func (c *TradeConsoleServiceClientProxyImpl) ListCashflows(ctx context.Context, req *ListCashflowsReq, opts ...client.Option) (*ListCashflowsRsp, error) {
+	ctx, msg := codec.WithCloneMessage(ctx)
+	defer codec.PutBackMessage(msg)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/ListCashflows")
+	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithCalleeApp("moox")
+	msg.WithCalleeServer("trade")
+	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeMethod("ListCashflows")
+	msg.WithSerializationType(codec.SerializationTypePB)
+	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
+	callopts = append(callopts, c.opts...)
+	callopts = append(callopts, opts...)
+	rsp := &ListCashflowsRsp{}
+	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func (c *TradeConsoleServiceClientProxyImpl) CreateManualCashflow(ctx context.Context, req *CreateManualCashflowReq, opts ...client.Option) (*CreateManualCashflowRsp, error) {
+	ctx, msg := codec.WithCloneMessage(ctx)
+	defer codec.PutBackMessage(msg)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/CreateManualCashflow")
+	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithCalleeApp("moox")
+	msg.WithCalleeServer("trade")
+	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeMethod("CreateManualCashflow")
+	msg.WithSerializationType(codec.SerializationTypePB)
+	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
+	callopts = append(callopts, c.opts...)
+	callopts = append(callopts, opts...)
+	rsp := &CreateManualCashflowRsp{}
+	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func (c *TradeConsoleServiceClientProxyImpl) UpdateCashflow(ctx context.Context, req *UpdateCashflowReq, opts ...client.Option) (*UpdateCashflowRsp, error) {
+	ctx, msg := codec.WithCloneMessage(ctx)
+	defer codec.PutBackMessage(msg)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/UpdateCashflow")
+	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithCalleeApp("moox")
+	msg.WithCalleeServer("trade")
+	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeMethod("UpdateCashflow")
+	msg.WithSerializationType(codec.SerializationTypePB)
+	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
+	callopts = append(callopts, c.opts...)
+	callopts = append(callopts, opts...)
+	rsp := &UpdateCashflowRsp{}
+	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func (c *TradeConsoleServiceClientProxyImpl) ListPortfolioTags(ctx context.Context, req *ListPortfolioTagsReq, opts ...client.Option) (*ListPortfolioTagsRsp, error) {
+	ctx, msg := codec.WithCloneMessage(ctx)
+	defer codec.PutBackMessage(msg)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/ListPortfolioTags")
+	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithCalleeApp("moox")
+	msg.WithCalleeServer("trade")
+	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeMethod("ListPortfolioTags")
+	msg.WithSerializationType(codec.SerializationTypePB)
+	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
+	callopts = append(callopts, c.opts...)
+	callopts = append(callopts, opts...)
+	rsp := &ListPortfolioTagsRsp{}
+	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func (c *TradeConsoleServiceClientProxyImpl) CreatePortfolioTag(ctx context.Context, req *CreatePortfolioTagReq, opts ...client.Option) (*CreatePortfolioTagRsp, error) {
+	ctx, msg := codec.WithCloneMessage(ctx)
+	defer codec.PutBackMessage(msg)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/CreatePortfolioTag")
+	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithCalleeApp("moox")
+	msg.WithCalleeServer("trade")
+	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeMethod("CreatePortfolioTag")
+	msg.WithSerializationType(codec.SerializationTypePB)
+	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
+	callopts = append(callopts, c.opts...)
+	callopts = append(callopts, opts...)
+	rsp := &CreatePortfolioTagRsp{}
+	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func (c *TradeConsoleServiceClientProxyImpl) UpdatePortfolioTag(ctx context.Context, req *UpdatePortfolioTagReq, opts ...client.Option) (*UpdatePortfolioTagRsp, error) {
+	ctx, msg := codec.WithCloneMessage(ctx)
+	defer codec.PutBackMessage(msg)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/UpdatePortfolioTag")
+	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithCalleeApp("moox")
+	msg.WithCalleeServer("trade")
+	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeMethod("UpdatePortfolioTag")
+	msg.WithSerializationType(codec.SerializationTypePB)
+	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
+	callopts = append(callopts, c.opts...)
+	callopts = append(callopts, opts...)
+	rsp := &UpdatePortfolioTagRsp{}
+	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func (c *TradeConsoleServiceClientProxyImpl) DeletePortfolioTag(ctx context.Context, req *DeletePortfolioTagReq, opts ...client.Option) (*DeletePortfolioTagRsp, error) {
+	ctx, msg := codec.WithCloneMessage(ctx)
+	defer codec.PutBackMessage(msg)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/DeletePortfolioTag")
+	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithCalleeApp("moox")
+	msg.WithCalleeServer("trade")
+	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeMethod("DeletePortfolioTag")
+	msg.WithSerializationType(codec.SerializationTypePB)
+	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
+	callopts = append(callopts, c.opts...)
+	callopts = append(callopts, opts...)
+	rsp := &DeletePortfolioTagRsp{}
+	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func (c *TradeConsoleServiceClientProxyImpl) SetPortfolioTagMembers(ctx context.Context, req *SetPortfolioTagMembersReq, opts ...client.Option) (*SetPortfolioTagMembersRsp, error) {
+	ctx, msg := codec.WithCloneMessage(ctx)
+	defer codec.PutBackMessage(msg)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/SetPortfolioTagMembers")
+	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithCalleeApp("moox")
+	msg.WithCalleeServer("trade")
+	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeMethod("SetPortfolioTagMembers")
+	msg.WithSerializationType(codec.SerializationTypePB)
+	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
+	callopts = append(callopts, c.opts...)
+	callopts = append(callopts, opts...)
+	rsp := &SetPortfolioTagMembersRsp{}
+	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func (c *TradeConsoleServiceClientProxyImpl) QueryCrossAccountExposure(ctx context.Context, req *QueryCrossAccountExposureReq, opts ...client.Option) (*QueryCrossAccountExposureRsp, error) {
+	ctx, msg := codec.WithCloneMessage(ctx)
+	defer codec.PutBackMessage(msg)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/QueryCrossAccountExposure")
+	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithCalleeApp("moox")
+	msg.WithCalleeServer("trade")
+	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeMethod("QueryCrossAccountExposure")
+	msg.WithSerializationType(codec.SerializationTypePB)
+	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
+	callopts = append(callopts, c.opts...)
+	callopts = append(callopts, opts...)
+	rsp := &QueryCrossAccountExposureRsp{}
+	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func (c *TradeConsoleServiceClientProxyImpl) QueryPositionPnlLeaders(ctx context.Context, req *QueryPositionPnlLeadersReq, opts ...client.Option) (*QueryPositionPnlLeadersRsp, error) {
+	ctx, msg := codec.WithCloneMessage(ctx)
+	defer codec.PutBackMessage(msg)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/QueryPositionPnlLeaders")
+	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithCalleeApp("moox")
+	msg.WithCalleeServer("trade")
+	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeMethod("QueryPositionPnlLeaders")
+	msg.WithSerializationType(codec.SerializationTypePB)
+	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
+	callopts = append(callopts, c.opts...)
+	callopts = append(callopts, opts...)
+	rsp := &QueryPositionPnlLeadersRsp{}
+	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func (c *TradeConsoleServiceClientProxyImpl) GetPositionAssetDetail(ctx context.Context, req *GetPositionAssetDetailReq, opts ...client.Option) (*GetPositionAssetDetailRsp, error) {
+	ctx, msg := codec.WithCloneMessage(ctx)
+	defer codec.PutBackMessage(msg)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/GetPositionAssetDetail")
+	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithCalleeApp("moox")
+	msg.WithCalleeServer("trade")
+	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeMethod("GetPositionAssetDetail")
+	msg.WithSerializationType(codec.SerializationTypePB)
+	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
+	callopts = append(callopts, c.opts...)
+	callopts = append(callopts, opts...)
+	rsp := &GetPositionAssetDetailRsp{}
+	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func (c *TradeConsoleServiceClientProxyImpl) ListDigestSchedules(ctx context.Context, req *ListDigestSchedulesReq, opts ...client.Option) (*ListDigestSchedulesRsp, error) {
+	ctx, msg := codec.WithCloneMessage(ctx)
+	defer codec.PutBackMessage(msg)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/ListDigestSchedules")
+	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithCalleeApp("moox")
+	msg.WithCalleeServer("trade")
+	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeMethod("ListDigestSchedules")
+	msg.WithSerializationType(codec.SerializationTypePB)
+	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
+	callopts = append(callopts, c.opts...)
+	callopts = append(callopts, opts...)
+	rsp := &ListDigestSchedulesRsp{}
+	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func (c *TradeConsoleServiceClientProxyImpl) UpsertDigestSchedule(ctx context.Context, req *UpsertDigestScheduleReq, opts ...client.Option) (*UpsertDigestScheduleRsp, error) {
+	ctx, msg := codec.WithCloneMessage(ctx)
+	defer codec.PutBackMessage(msg)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/UpsertDigestSchedule")
+	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithCalleeApp("moox")
+	msg.WithCalleeServer("trade")
+	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeMethod("UpsertDigestSchedule")
+	msg.WithSerializationType(codec.SerializationTypePB)
+	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
+	callopts = append(callopts, c.opts...)
+	callopts = append(callopts, opts...)
+	rsp := &UpsertDigestScheduleRsp{}
+	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func (c *TradeConsoleServiceClientProxyImpl) DeleteDigestSchedule(ctx context.Context, req *DeleteDigestScheduleReq, opts ...client.Option) (*DeleteDigestScheduleRsp, error) {
+	ctx, msg := codec.WithCloneMessage(ctx)
+	defer codec.PutBackMessage(msg)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/DeleteDigestSchedule")
+	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithCalleeApp("moox")
+	msg.WithCalleeServer("trade")
+	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeMethod("DeleteDigestSchedule")
+	msg.WithSerializationType(codec.SerializationTypePB)
+	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
+	callopts = append(callopts, c.opts...)
+	callopts = append(callopts, opts...)
+	rsp := &DeleteDigestScheduleRsp{}
+	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func (c *TradeConsoleServiceClientProxyImpl) TriggerDigestNow(ctx context.Context, req *TriggerDigestNowReq, opts ...client.Option) (*TriggerDigestNowRsp, error) {
+	ctx, msg := codec.WithCloneMessage(ctx)
+	defer codec.PutBackMessage(msg)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/TriggerDigestNow")
+	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithCalleeApp("moox")
+	msg.WithCalleeServer("trade")
+	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeMethod("TriggerDigestNow")
+	msg.WithSerializationType(codec.SerializationTypePB)
+	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
+	callopts = append(callopts, c.opts...)
+	callopts = append(callopts, opts...)
+	rsp := &TriggerDigestNowRsp{}
 	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
 		return nil, err
 	}

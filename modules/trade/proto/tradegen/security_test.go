@@ -27,6 +27,11 @@ func TestTradeRPCExposesOnlyApprovedServicesAndMethods(t *testing.T) {
 			"ListAccountLedger", "FlattenTradingAccount",
 			"UnblockInstrument", "ListBlockedInstruments", "ListInstrumentHolders",
 			"ListDelists", "SummarizeAccountPnl", "ListOperatorActions",
+			"GetPortfolioPerformance", "ListCashflows", "CreateManualCashflow", "UpdateCashflow",
+			"ListPortfolioTags", "CreatePortfolioTag", "UpdatePortfolioTag", "DeletePortfolioTag",
+			"SetPortfolioTagMembers", "QueryCrossAccountExposure",
+			"QueryPositionPnlLeaders", "GetPositionAssetDetail",
+			"ListDigestSchedules", "UpsertDigestSchedule", "DeleteDigestSchedule", "TriggerDigestNow",
 			"GetLifecycle", "ControlLifecycle",
 		},
 	}
@@ -255,6 +260,20 @@ func TestScopedRequestsRejectMissingIdentity(t *testing.T) {
 		&ListOrdersReq{},
 		&ListFillsReq{},
 		&ListPositionsReq{},
+		&GetPortfolioPerformanceReq{},
+		&ListCashflowsReq{},
+		&CreateManualCashflowReq{},
+		&UpdateCashflowReq{},
+		&CreatePortfolioTagReq{},
+		&UpdatePortfolioTagReq{},
+		&DeletePortfolioTagReq{},
+		&SetPortfolioTagMembersReq{},
+		&QueryCrossAccountExposureReq{},
+		&QueryPositionPnlLeadersReq{},
+		&GetPositionAssetDetailReq{},
+		&UpsertDigestScheduleReq{},
+		&DeleteDigestScheduleReq{},
+		&TriggerDigestNowReq{},
 	}
 	for _, request := range requests {
 		t.Run(reflect.TypeOf(request).Elem().Name(), func(t *testing.T) {
@@ -402,6 +421,188 @@ func TestLogicalOperationValidationRequiresActionAndReason(t *testing.T) {
 		LogicalAccountId: "logical-1",
 	}).Validate(); err == nil {
 		t.Fatal("flatten without reason was accepted")
+	}
+}
+
+func TestPortfolioPerformanceAndCashflowValidation(t *testing.T) {
+	// GetPortfolioPerformanceReq: logical_account_id 与 tag_id 互斥，时间范围不能负或反转。
+	if err := (&GetPortfolioPerformanceReq{LogicalAccountId: "la-1"}).Validate(); err != nil {
+		t.Fatalf("valid GetPortfolioPerformanceReq rejected: %v", err)
+	}
+	if err := (&GetPortfolioPerformanceReq{LogicalAccountId: "la-1", TagId: "tag-1"}).Validate(); err == nil {
+		t.Fatal("both logical_account_id and tag_id accepted")
+	}
+	if err := (&GetPortfolioPerformanceReq{LogicalAccountId: "la-1", StartTime: 100, EndTime: 50}).Validate(); err == nil {
+		t.Fatal("reversed time range accepted")
+	}
+	if err := (&GetPortfolioPerformanceReq{TagId: "tag-1", StartTime: -1}).Validate(); err == nil {
+		t.Fatal("negative start_time accepted")
+	}
+
+	// ListCashflowsReq: 互斥 ID、合法状态、limit 上限、时间范围。
+	if err := (&ListCashflowsReq{TagId: "tag-1", Status: "CONFIRMED", Limit: 100}).Validate(); err != nil {
+		t.Fatalf("valid ListCashflowsReq rejected: %v", err)
+	}
+	if err := (&ListCashflowsReq{LogicalAccountId: "la-1", TagId: "tag-1"}).Validate(); err == nil {
+		t.Fatal("ListCashflowsReq accepted both IDs")
+	}
+	if err := (&ListCashflowsReq{LogicalAccountId: "la-1", Status: "BAD"}).Validate(); err == nil {
+		t.Fatal("invalid status accepted")
+	}
+	if err := (&ListCashflowsReq{LogicalAccountId: "la-1", Limit: 1001}).Validate(); err == nil {
+		t.Fatal("oversized limit accepted")
+	}
+	if err := (&ListCashflowsReq{LogicalAccountId: "la-1", Limit: -1}).Validate(); err == nil {
+		t.Fatal("negative limit accepted")
+	}
+
+	// CreateManualCashflowReq: 带符号非零规范小数、长度与备注上限。
+	if err := (&CreateManualCashflowReq{
+		LogicalAccountId: "la-1", Asset: "BTC", Amount: "-0.5", Value: "-30000", OccurredAt: 1000, Note: "手工记录",
+	}).Validate(); err != nil {
+		t.Fatalf("valid CreateManualCashflowReq rejected: %v", err)
+	}
+	for _, badVal := range []string{"", "0", "-0", "0.00", "+10", "1e6", "NaN", " 10", strings.Repeat("9", 257)} {
+		if err := (&CreateManualCashflowReq{LogicalAccountId: "la-1", Value: badVal}).Validate(); err == nil {
+			t.Fatalf("invalid value %q accepted", badVal)
+		}
+	}
+	if err := (&CreateManualCashflowReq{LogicalAccountId: "la-1", Value: "100", Amount: "0"}).Validate(); err == nil {
+		t.Fatal("zero amount accepted")
+	}
+	if err := (&CreateManualCashflowReq{LogicalAccountId: "la-1", Value: "100", Asset: strings.Repeat("A", 33)}).Validate(); err == nil {
+		t.Fatal("oversized asset accepted")
+	}
+	if err := (&CreateManualCashflowReq{LogicalAccountId: "la-1", Value: "100", Note: strings.Repeat("注", 201)}).Validate(); err == nil {
+		t.Fatal("oversized note accepted")
+	}
+	if err := (&CreateManualCashflowReq{LogicalAccountId: "la-1", Value: "100", OccurredAt: -1}).Validate(); err == nil {
+		t.Fatal("negative occurred_at accepted")
+	}
+
+	// UpdateCashflowReq: 状态/备注至少其一、非法状态和超长备注被拒。
+	goodStatus := "IGNORED"
+	goodNote := "人工核对"
+	if err := (&UpdateCashflowReq{CashflowId: "cf-1", Status: &goodStatus, Note: &goodNote}).Validate(); err != nil {
+		t.Fatalf("valid UpdateCashflowReq rejected: %v", err)
+	}
+	if err := (&UpdateCashflowReq{CashflowId: "cf-1"}).Validate(); err == nil {
+		t.Fatal("empty UpdateCashflowReq accepted")
+	}
+	badStatus := "UNKNOWN"
+	if err := (&UpdateCashflowReq{CashflowId: "cf-1", Status: &badStatus}).Validate(); err == nil {
+		t.Fatal("invalid UpdateCashflowReq status accepted")
+	}
+	longNote := strings.Repeat("长", 201)
+	if err := (&UpdateCashflowReq{CashflowId: "cf-1", Note: &longNote}).Validate(); err == nil {
+		t.Fatal("oversized UpdateCashflowReq note accepted")
+	}
+
+	// Portfolio tag & cross-account exposure validations.
+	if err := (&ListPortfolioTagsReq{}).Validate(); err != nil {
+		t.Fatalf("valid ListPortfolioTagsReq rejected: %v", err)
+	}
+	if err := (&CreatePortfolioTagReq{Name: "趋势组", Description: "说明", Color: "#165dff", LogicalAccountIds: []string{"la-1"}}).Validate(); err != nil {
+		t.Fatalf("valid CreatePortfolioTagReq rejected: %v", err)
+	}
+	if err := (&CreatePortfolioTagReq{Name: strings.Repeat("名", 65)}).Validate(); err == nil {
+		t.Fatal("oversized tag name accepted")
+	}
+	if err := (&CreatePortfolioTagReq{Name: "组" + strings.Repeat(" ", 64)}).Validate(); err == nil {
+		t.Fatal("whitespace-padded oversized tag name accepted")
+	}
+	if err := (&CreatePortfolioTagReq{Name: "组", Description: strings.Repeat("说", 201)}).Validate(); err == nil {
+		t.Fatal("oversized tag description accepted")
+	}
+	if err := (&CreatePortfolioTagReq{Name: "组", Color: strings.Repeat("#", 33)}).Validate(); err == nil {
+		t.Fatal("oversized tag color accepted")
+	}
+	if err := (&QueryCrossAccountExposureReq{Environment: AccountEnvironment_ACCOUNT_ENVIRONMENT_PAPER, SettlementAsset: "USDT" + strings.Repeat(" ", 30)}).Validate(); err == nil {
+		t.Fatal("whitespace-padded oversized settlement_asset accepted")
+	}
+	if err := (&CreatePortfolioTagReq{Name: "组", LogicalAccountIds: []string{"  "}}).Validate(); err == nil {
+		t.Fatal("empty logical_account_id in CreatePortfolioTagReq accepted")
+	}
+	if err := (&SetPortfolioTagMembersReq{TagId: "tag-1"}).Validate(); err != nil {
+		t.Fatalf("clearing tag members rejected: %v", err)
+	}
+	if err := (&QueryCrossAccountExposureReq{Environment: AccountEnvironment_ACCOUNT_ENVIRONMENT_PAPER, SettlementAsset: "USDT"}).Validate(); err != nil {
+		t.Fatalf("valid QueryCrossAccountExposureReq rejected: %v", err)
+	}
+	if err := (&QueryCrossAccountExposureReq{Environment: AccountEnvironment_ACCOUNT_ENVIRONMENT_PAPER, TagId: "tag-1"}).Validate(); err == nil {
+		t.Fatal("both environment and tag_id accepted")
+	}
+	if err := (&QueryCrossAccountExposureReq{Environment: AccountEnvironment(99)}).Validate(); err == nil {
+		t.Fatal("unknown environment accepted")
+	}
+
+	// PnL leaders & asset detail validations.
+	if err := (&QueryPositionPnlLeadersReq{LogicalAccountId: "la-1", WindowHours: 24}).Validate(); err != nil {
+		t.Fatalf("valid QueryPositionPnlLeadersReq rejected: %v", err)
+	}
+	if err := (&QueryPositionPnlLeadersReq{LogicalAccountId: "la-1", TagId: "tag-1"}).Validate(); err == nil {
+		t.Fatal("multiple scopes accepted in QueryPositionPnlLeadersReq")
+	}
+	if err := (&QueryPositionPnlLeadersReq{LogicalAccountId: "la-1", WindowHours: 721}).Validate(); err == nil {
+		t.Fatal("oversized window_hours accepted")
+	}
+	if err := (&QueryPositionPnlLeadersReq{LogicalAccountId: "la-1", WindowHours: -1}).Validate(); err == nil {
+		t.Fatal("negative window_hours accepted")
+	}
+	if err := (&GetPositionAssetDetailReq{Asset: "BTC", TagId: "tag-1", Days: 7}).Validate(); err != nil {
+		t.Fatalf("valid GetPositionAssetDetailReq rejected: %v", err)
+	}
+	if err := (&GetPositionAssetDetailReq{TagId: "tag-1"}).Validate(); err == nil {
+		t.Fatal("empty asset accepted in GetPositionAssetDetailReq")
+	}
+	if err := (&GetPositionAssetDetailReq{Asset: "BTC", LogicalAccountId: "la-1", Days: 91}).Validate(); err == nil {
+		t.Fatal("oversized days accepted in GetPositionAssetDetailReq")
+	}
+	if err := (&GetPositionAssetDetailReq{Asset: "BTC", LogicalAccountId: "la-1", Days: -1}).Validate(); err == nil {
+		t.Fatal("negative days accepted in GetPositionAssetDetailReq")
+	}
+
+	// Whitespace-padded length checks & Digest schedule validations.
+	if err := (&CreateManualCashflowReq{
+		LogicalAccountId: "la-1",
+		Value:            "100",
+		Asset:            "BTC" + strings.Repeat(" ", 40),
+	}).Validate(); err == nil {
+		t.Fatal("whitespace-padded oversized asset accepted in CreateManualCashflowReq")
+	}
+	if err := (&UpsertDigestScheduleReq{
+		ScopeType: "LOGICAL_ACCOUNT",
+		ScopeId:   "la-1",
+		Timezone:  "Asia/Shanghai",
+		SendTime:  "08:00",
+	}).Validate(); err != nil {
+		t.Fatalf("valid UpsertDigestScheduleReq rejected: %v", err)
+	}
+	if err := (&UpsertDigestScheduleReq{
+		ScheduleId: strings.Repeat("s", 65),
+		ScopeType:  "LOGICAL_ACCOUNT",
+		ScopeId:    "la-1",
+	}).Validate(); err == nil {
+		t.Fatal("oversized schedule_id accepted in UpsertDigestScheduleReq")
+	}
+	if err := (&UpsertDigestScheduleReq{
+		ScopeType: "LOGICAL_ACCOUNT",
+		ScopeId:   "la-1" + strings.Repeat(" ", 130),
+	}).Validate(); err == nil {
+		t.Fatal("whitespace-padded oversized scope_id accepted in UpsertDigestScheduleReq")
+	}
+	if err := (&UpsertDigestScheduleReq{
+		ScopeType: "LOGICAL_ACCOUNT",
+		ScopeId:   "la-1",
+		Timezone:  "UTC" + strings.Repeat(" ", 70),
+	}).Validate(); err == nil {
+		t.Fatal("whitespace-padded oversized timezone accepted in UpsertDigestScheduleReq")
+	}
+	if err := (&DeleteDigestScheduleReq{ScheduleId: "sch-1"}).Validate(); err != nil {
+		t.Fatalf("valid DeleteDigestScheduleReq rejected: %v", err)
+	}
+	if err := (&TriggerDigestNowReq{ScheduleId: "sch-1"}).Validate(); err != nil {
+		t.Fatalf("valid TriggerDigestNowReq rejected: %v", err)
 	}
 }
 
