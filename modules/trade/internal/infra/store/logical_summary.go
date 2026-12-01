@@ -263,10 +263,38 @@ func (s *Store) batchLogicalMemberStats(
 	for logicalID, coins := range coinsByLogical {
 		counts[logicalID] = int32(len(coins))
 	}
+	var logicalRows []struct {
+		LogicalAccountID string `gorm:"column:c_logical_account_id"`
+		FundSettingsJSON string `gorm:"column:c_fund_settings_json"`
+	}
+	if err := s.db.WithContext(ctx).Table("t_logical_accounts").
+		Select("c_logical_account_id, c_fund_settings_json").
+		Where("c_space_id = ? AND c_logical_account_id IN ?", spaceID, logicalIDs).
+		Scan(&logicalRows).Error; err != nil {
+		return nil, nil, err
+	}
+	marginCoinByLogical := make(map[string]shared.Decimal, len(logicalRows))
+	for _, row := range logicalRows {
+		settings, err := s.ResolveFundSettings(LogicalAccountRecord{
+			SpaceID:          spaceID,
+			LogicalAccountID: row.LogicalAccountID,
+			FundSettingsJSON: row.FundSettingsJSON,
+		})
+		if err != nil {
+			continue
+		}
+		if v := settings.MarginCoinValue(); !v.IsZero() {
+			marginCoinByLogical[row.LogicalAccountID] = v
+		}
+	}
 	equities := make(map[string]*string, len(expectedMembers))
 	for logicalID, total := range expectedMembers {
 		if total > 0 && syncedMembers[logicalID] == total {
-			str := equitySums[logicalID].String()
+			sum := equitySums[logicalID]
+			if marginCoin, ok := marginCoinByLogical[logicalID]; ok {
+				sum = sum.Add(marginCoin)
+			}
+			str := sum.String()
 			equities[logicalID] = &str
 		}
 	}

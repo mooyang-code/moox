@@ -5,7 +5,9 @@ import (
 	"errors"
 	"time"
 
+	cashflowapp "github.com/mooyang-code/moox/modules/trade/internal/application/cashflow"
 	delistapp "github.com/mooyang-code/moox/modules/trade/internal/application/delist"
+	performanceapp "github.com/mooyang-code/moox/modules/trade/internal/application/performance"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/execution"
@@ -32,6 +34,10 @@ type ConsoleServer struct {
 	FlattenAccount     FlattenTradingAccountFunc
 	// Delist 是下架名单、下架记录与持有者查询。
 	Delist *delistapp.Service
+	// Cashflows 是组合现金流查询、手工补录与状态核对服务。
+	Cashflows *cashflowapp.Service
+	// Performance 是组合与标签的单位净值及绩效查询服务。
+	Performance *performanceapp.Service
 	// Lifecycle 是模块的生命周期控制器（GetLifecycle、ControlLifecycle 转给它，见 lifecycle.go）。
 	Lifecycle *lifecycle.Controller
 }

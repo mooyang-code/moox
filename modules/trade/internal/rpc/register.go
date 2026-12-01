@@ -1,7 +1,9 @@
 package rpc
 
 import (
+	cashflowapp "github.com/mooyang-code/moox/modules/trade/internal/application/cashflow"
 	delistapp "github.com/mooyang-code/moox/modules/trade/internal/application/delist"
+	performanceapp "github.com/mooyang-code/moox/modules/trade/internal/application/performance"
 	executionport "github.com/mooyang-code/moox/modules/trade/internal/execution"
 	tradepb "github.com/mooyang-code/moox/modules/trade/proto/tradegen"
 	"github.com/mooyang-code/moox/packages/lifecycle"
@@ -31,7 +33,18 @@ func RegisterAll(
 	console.Adapters = options.Adapters
 	console.FlattenAccount = options.FlattenAccount
 	console.Delist = options.Delist
+	console.Cashflows = options.Cashflows
+	console.Performance = options.Performance
 	console.Lifecycle = options.Lifecycle
+	if console.Cashflows == nil && console.Store != nil {
+		console.Cashflows = &cashflowapp.Service{Store: console.Store}
+	}
+	if console.Performance == nil && console.Store != nil {
+		console.Performance = &performanceapp.Service{Store: console.Store}
+	}
+	if logicalAccounts != nil && logicalAccounts.Performance == nil {
+		logicalAccounts.Performance = console.Performance
+	}
 	tradepb.RegisterTradeConsoleServiceService(consoleService, console)
 }
 
@@ -42,5 +55,7 @@ type ConsoleOptions struct {
 	Adapters           AdapterSource
 	FlattenAccount     FlattenTradingAccountFunc
 	Delist             *delistapp.Service
+	Cashflows          *cashflowapp.Service
+	Performance        *performanceapp.Service
 	Lifecycle          *lifecycle.Controller
 }

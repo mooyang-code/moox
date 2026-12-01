@@ -993,6 +993,14 @@ components:
             timeout_ms: 15000
           - name: ListOperatorActions
             read_only: true
+          # 组合绩效与现金流管理（一期 1A）。
+          - name: GetPortfolioPerformance
+            read_only: true
+            timeout_ms: 15000
+          - name: ListCashflows
+            read_only: true
+          - name: CreateManualCashflow
+          - name: UpdateCashflow
           # 模块生命周期：管理台与命令行都能读；暂停、恢复、放行只给命令行。暂停要等在途订单提交结束（最长 30 秒）。
           - name: GetLifecycle
             space_policy: global

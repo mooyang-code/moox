@@ -1,0 +1,383 @@
+package performance
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
+	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
+	"github.com/mooyang-code/moox/packages/perfmetrics"
+	"trpc.group/trpc-go/trpc-go/log"
+)
+
+var (
+	ErrServiceConfig        = errors.New("组合绩效服务未配置")
+	ErrBTCPricesUnavailable = errors.New("BTC 历史行情不可用")
+)
+
+// BTCPriceSource 为加密货币空间提供指定时间范围的 BTC/USDT 公开 K 线收盘价（在 1A-6 接入交易所公开 K 线客户端）。
+type BTCPriceSource interface {
+	BTCPrices(ctx context.Context, startMS, endMS int64) ([]BTCPricePoint, error)
+}
+
+// Service 提供组合与标签的净值绩效查询和列表摘要批量计算（全部走只读连接池）。
+type Service struct {
+	Store     *store.Store
+	BTCPrices BTCPriceSource
+}
+
+// Query 是 GetPortfolioPerformance 的查询入参。
+type Query struct {
+	SpaceID          string
+	LogicalAccountID string
+	TagID            string
+	StartTime        int64
+	EndTime          int64
+	BTCDenominated   bool
+}
+
+// Result 是单个组合或标签的完整绩效查询结果。
+type Result struct {
+	SettlementAsset      string
+	Environment          string
+	BTCDenominated       bool
+	CurrentEquity        *shared.Decimal
+	CurrentNAV           *shared.Decimal
+	WindowReturn         *shared.Decimal
+	WindowNetPnL         *shared.Decimal
+	Curve                []NAVPoint
+	PeriodReturns        []PeriodReturn
+	Metrics              Metrics
+	Underwater           []perfmetrics.DrawdownPoint
+	Cashflows            []store.CashflowRecord
+	PendingCashflowCount int32
+}
+
+// ListSummary 是组合列表与详情上轻量展示的净值与多周期收益率摘要。
+type ListSummary struct {
+	CurrentNAV           *shared.Decimal
+	Return1D             *shared.Decimal
+	Return7D             *shared.Decimal
+	Return30D            *shared.Decimal
+	ReturnAll            *shared.Decimal
+	TagIDs               []string
+	PendingCashflowCount int32
+}
+
+// GetPerformance 查询单个组合账户或标签的净值曲线、多周期收益、日频绩效指标、水下回撤与窗口现金流。
+func (s *Service) GetPerformance(ctx context.Context, q Query) (Result, error) {
+	if s == nil || s.Store == nil {
+		return Result{}, ErrServiceConfig
+	}
+	spaceID := strings.TrimSpace(q.SpaceID)
+	logicalID := strings.TrimSpace(q.LogicalAccountID)
+	tagID := strings.TrimSpace(q.TagID)
+	if spaceID == "" {
+		return Result{}, fmt.Errorf("%w: space_id 不能为空", store.ErrInvalidRecord)
+	}
+	if (logicalID == "") == (tagID == "") {
+		return Result{}, fmt.Errorf("%w: logical_account_id 与 tag_id 必须二选一", store.ErrInvalidRecord)
+	}
+	if q.StartTime < 0 || q.EndTime < 0 {
+		return Result{}, fmt.Errorf("%w: 时间范围不能为负", store.ErrInvalidRecord)
+	}
+	if q.StartTime > 0 && q.EndTime > 0 && q.StartTime > q.EndTime {
+		return Result{}, fmt.Errorf("%w: 起始时间不能晚于结束时间", store.ErrInvalidRecord)
+	}
+	if q.BTCDenominated && !strings.EqualFold(spaceID, "crypto") {
+		return Result{}, fmt.Errorf("%w: 仅加密货币空间支持 BTC 本位净值", store.ErrInvalidRecord)
+	}
+
+	ro := s.Store.ReadOnly()
+	var (
+		memberIDs       []string
+		settlementAsset string
+		environment     string
+		mergedPoints    []EquitySample
+	)
+
+	if logicalID != "" {
+		logical, err := ro.GetLogicalAccount(ctx, spaceID, logicalID)
+		if err != nil {
+			return Result{}, err
+		}
+		settlementAsset = logical.SettlementAsset
+		environment = logical.Environment
+		memberIDs = []string{logicalID}
+
+		rawPts, err := ro.ListLogicalAccountEquityPoints(ctx, spaceID, logicalID, 0, 0)
+		if err != nil {
+			return Result{}, err
+		}
+		mergedPoints = toEquitySamples(rawPts)
+	} else {
+		if _, err := ro.GetPortfolioTag(ctx, spaceID, tagID); err != nil {
+			return Result{}, err
+		}
+		ids, err := ro.ListPortfolioTagMembers(ctx, spaceID, tagID)
+		if err != nil {
+			return Result{}, err
+		}
+		memberIDs = ids
+		if len(memberIDs) > 0 {
+			first, err := ro.GetLogicalAccount(ctx, spaceID, memberIDs[0])
+			if err != nil {
+				return Result{}, err
+			}
+			settlementAsset = first.SettlementAsset
+			environment = first.Environment
+			batchPts, err := ro.ListLogicalAccountEquityPointsBatch(ctx, spaceID, memberIDs, 0, 0)
+			if err != nil {
+				return Result{}, err
+			}
+			converted := make(map[string][]EquitySample, len(batchPts))
+			for id, pts := range batchPts {
+				converted[id] = toEquitySamples(pts)
+			}
+			mergedPoints = MergeMemberSeries(converted)
+		}
+	}
+
+	pendingMap, err := ro.CountPendingCashflowsByLogicalAccounts(ctx, spaceID, memberIDs)
+	if err != nil {
+		return Result{}, err
+	}
+	var pendingTotal int32
+	for _, cnt := range pendingMap {
+		pendingTotal += int32(cnt)
+	}
+
+	confirmedCFs, err := ro.ListConfirmedCashflows(ctx, spaceID, memberIDs)
+	if err != nil {
+		return Result{}, err
+	}
+	cfSamples := toCashflowSamples(confirmedCFs)
+
+	fullSeries := ComputeNAVSeries(mergedPoints, cfSamples)
+	if len(fullSeries) == 0 {
+		emptyDaily, periodsPerYear := DailyClosePoints(nil, spaceID)
+		emptyMetrics, emptyUW := ComputeMetrics(emptyDaily, periodsPerYear)
+		return Result{
+			SettlementAsset:      settlementAsset,
+			Environment:          environment,
+			BTCDenominated:       q.BTCDenominated,
+			PeriodReturns:        ComputePeriodReturns(nil),
+			Metrics:              emptyMetrics,
+			Underwater:           emptyUW,
+			PendingCashflowCount: pendingTotal,
+		}, nil
+	}
+
+	if q.BTCDenominated {
+		if s.BTCPrices == nil {
+			return Result{}, fmt.Errorf("%w: BTC 历史行情源未配置", ErrBTCPricesUnavailable)
+		}
+		// 向前多取 24 小时，确保首点能对齐到不晚于首点的最近一根 K 线。
+		priceStart := fullSeries[0].BucketTime - int64(24*time.Hour/time.Millisecond)
+		if priceStart < 0 {
+			priceStart = 0
+		}
+		prices, priceErr := s.BTCPrices.BTCPrices(ctx, priceStart, fullSeries[len(fullSeries)-1].BucketTime)
+		if priceErr != nil {
+			log.Warnf("拉取 BTC 历史 K 线失败：%v", priceErr)
+			return Result{}, fmt.Errorf("%w: 获取 BTC 历史 K 线失败", ErrBTCPricesUnavailable)
+		}
+		fullSeries, err = ApplyBTCDenomination(fullSeries, prices)
+		if err != nil {
+			return Result{}, err
+		}
+	}
+
+	periodReturns := ComputePeriodReturns(fullSeries)
+	if q.BTCDenominated {
+		// BTC 本位仅衡量相对 BTC 的净值收益率，结算币金额口径的净盈亏不再返回以免混淆。
+		for i := range periodReturns {
+			periodReturns[i].NetPnL = nil
+		}
+	}
+	last := fullSeries[len(fullSeries)-1]
+	curEquity := last.Equity
+	curNAV := last.NAV
+
+	// 截取展示时间窗（基于全历史递推后的精确净值，不破坏起止净值连续性）。
+	windowStartIdx, windowEndIdx := sliceWindowIndices(fullSeries, q.StartTime, q.EndTime)
+	var (
+		windowSeries []NAVPoint
+		windowRet    *shared.Decimal
+		windowPnL    *shared.Decimal
+		windowCFs    []store.CashflowRecord
+	)
+	if windowStartIdx <= windowEndIdx && windowStartIdx >= 0 && windowEndIdx < len(fullSeries) {
+		windowSeries = fullSeries[windowStartIdx : windowEndIdx+1]
+		var (
+			ret shared.Decimal
+			pnl shared.Decimal
+			ok  bool
+		)
+		if windowStartIdx == 0 {
+			ret, pnl, ok = FullHistoryStats(fullSeries, windowEndIdx)
+		} else {
+			ret, pnl, ok = WindowStats(fullSeries, windowStartIdx, windowEndIdx)
+		}
+		if ok {
+			r := ret
+			windowRet = &r
+			if !q.BTCDenominated {
+				p := pnl
+				windowPnL = &p
+			}
+		}
+		// 严格按 2.3 节归属区间筛出归属到 windowSeries 的已确认现金流，既不漏首桶也不纳入尾后未生效的现金流。
+		cfUpperExcl := windowSeries[len(windowSeries)-1].BucketTime + minuteBucketMS
+		hasLower := windowStartIdx > 0
+		var cfLowerIncl int64
+		if hasLower {
+			cfLowerIncl = fullSeries[windowStartIdx-1].BucketTime + minuteBucketMS
+		}
+		for _, cf := range confirmedCFs {
+			if cf.OccurredAt >= cfUpperExcl {
+				continue
+			}
+			if hasLower && cf.OccurredAt < cfLowerIncl {
+				continue
+			}
+			windowCFs = append(windowCFs, cf)
+		}
+	}
+
+	dailyPoints, periodsPerYear := DailyClosePoints(windowSeries, spaceID)
+	metrics, underwater := ComputeMetrics(dailyPoints, periodsPerYear)
+
+	var curve []NAVPoint
+	if len(windowSeries) > 0 {
+		bucketMS := ChartBucketMS(windowSeries[0].BucketTime, windowSeries[len(windowSeries)-1].BucketTime)
+		curve = DownsampleCurve(windowSeries, bucketMS)
+	}
+
+	return Result{
+		SettlementAsset:      settlementAsset,
+		Environment:          environment,
+		BTCDenominated:       q.BTCDenominated,
+		CurrentEquity:        &curEquity,
+		CurrentNAV:           &curNAV,
+		WindowReturn:         windowRet,
+		WindowNetPnL:         windowPnL,
+		Curve:                curve,
+		PeriodReturns:        periodReturns,
+		Metrics:              metrics,
+		Underwater:           underwater,
+		Cashflows:            windowCFs,
+		PendingCashflowCount: pendingTotal,
+	}, nil
+}
+
+// BatchLogicalSummaries 批量计算组合列表所需的轻量化指标（当前净值、1d/7d/30d/all 收益率、所属标签与待核对现金流条数），
+// 不计算回撤与比率类指标，且全程经只读连接池批量查询，避免 N+1。
+func (s *Service) BatchLogicalSummaries(ctx context.Context, spaceID string, logicalIDs []string) (map[string]ListSummary, error) {
+	result := make(map[string]ListSummary, len(logicalIDs))
+	if s == nil || s.Store == nil || len(logicalIDs) == 0 {
+		return result, nil
+	}
+	ro := s.Store.ReadOnly()
+	ptsByID, err := ro.ListLogicalAccountEquityPointsBatch(ctx, spaceID, logicalIDs, 0, 0)
+	if err != nil {
+		return nil, err
+	}
+	cfs, err := ro.ListConfirmedCashflows(ctx, spaceID, logicalIDs)
+	if err != nil {
+		return nil, err
+	}
+	cfsByID := make(map[string][]CashflowSample, len(logicalIDs))
+	for _, cf := range cfs {
+		val, parseErr := shared.ParseDecimal(cf.Value)
+		if parseErr != nil {
+			continue
+		}
+		cfsByID[cf.LogicalAccountID] = append(cfsByID[cf.LogicalAccountID], CashflowSample{
+			OccurredAt: cf.OccurredAt,
+			Value:      val,
+		})
+	}
+	tagsByID, err := ro.ListTagIDsByLogicalAccounts(ctx, spaceID, logicalIDs)
+	if err != nil {
+		return nil, err
+	}
+	pendingByID, err := ro.CountPendingCashflowsByLogicalAccounts(ctx, spaceID, logicalIDs)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, id := range logicalIDs {
+		item := ListSummary{
+			TagIDs:               tagsByID[id],
+			PendingCashflowCount: int32(pendingByID[id]),
+		}
+		series := ComputeNAVSeries(toEquitySamples(ptsByID[id]), cfsByID[id])
+		if len(series) > 0 {
+			nav := series[len(series)-1].NAV
+			item.CurrentNAV = &nav
+			for _, pr := range ComputePeriodReturns(series) {
+				switch pr.Period {
+				case "1d":
+					item.Return1D = pr.ReturnRate
+				case "7d":
+					item.Return7D = pr.ReturnRate
+				case "30d":
+					item.Return30D = pr.ReturnRate
+				case "all":
+					item.ReturnAll = pr.ReturnRate
+				}
+			}
+		}
+		result[id] = item
+	}
+	return result, nil
+}
+
+func sliceWindowIndices(series []NAVPoint, startTime, endTime int64) (int, int) {
+	if len(series) == 0 {
+		return 1, 0
+	}
+	startIdx := 0
+	if startTime > 0 {
+		// 找到第一个 BucketTime >= startTime 的点。
+		idx, _ := slices.BinarySearchFunc(series, startTime, func(p NAVPoint, target int64) int {
+			return cmp.Compare(p.BucketTime, target)
+		})
+		startIdx = idx
+	}
+	endIdx := len(series) - 1
+	if endTime > 0 {
+		endIdx = lastIndexAtOrBefore(series, endTime)
+	}
+	return startIdx, endIdx
+}
+
+func toEquitySamples(records []store.EquityPointRecord) []EquitySample {
+	out := make([]EquitySample, 0, len(records))
+	for _, r := range records {
+		eq, err := shared.ParseDecimal(r.Equity)
+		if err != nil {
+			continue
+		}
+		out = append(out, EquitySample{BucketTime: r.BucketTime, Equity: eq})
+	}
+	return out
+}
+
+func toCashflowSamples(records []store.CashflowRecord) []CashflowSample {
+	out := make([]CashflowSample, 0, len(records))
+	for _, r := range records {
+		v, err := shared.ParseDecimal(r.Value)
+		if err != nil {
+			continue
+		}
+		out = append(out, CashflowSample{OccurredAt: r.OccurredAt, Value: v})
+	}
+	return out
+}

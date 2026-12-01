@@ -3,9 +3,9 @@
   "summary": {
     "components": 16,
     "services": 23,
-    "methods": 290,
-    "read_only_methods": 133,
-    "retryable_methods": 136,
+    "methods": 294,
+    "read_only_methods": 135,
+    "retryable_methods": 138,
     "callers": 19,
     "principals": 1
   },
@@ -1673,6 +1673,12 @@
           "timeout_ms": 5000
         },
         {
+          "name": "CreateManualCashflow",
+          "read_only": false,
+          "retryable": false,
+          "timeout_ms": 5000
+        },
+        {
           "name": "CreateTradingAccount",
           "read_only": false,
           "retryable": false,
@@ -1727,6 +1733,12 @@
           "timeout_ms": 5000
         },
         {
+          "name": "GetPortfolioPerformance",
+          "read_only": true,
+          "retryable": true,
+          "timeout_ms": 15000
+        },
+        {
           "name": "GetTradingAccount",
           "read_only": true,
           "retryable": true,
@@ -1746,6 +1758,12 @@
         },
         {
           "name": "ListBlockedInstruments",
+          "read_only": true,
+          "retryable": true,
+          "timeout_ms": 5000
+        },
+        {
+          "name": "ListCashflows",
           "read_only": true,
           "retryable": true,
           "timeout_ms": 5000
@@ -1872,6 +1890,12 @@
         },
         {
           "name": "UnblockInstrument",
+          "read_only": false,
+          "retryable": false,
+          "timeout_ms": 5000
+        },
+        {
+          "name": "UpdateCashflow",
           "read_only": false,
           "retryable": false,
           "timeout_ms": 5000
@@ -2135,6 +2159,7 @@
       "trpc.moox.trade.TradeConsoleService/AddLogicalAccountMember",
       "trpc.moox.trade.TradeConsoleService/CancelOrder",
       "trpc.moox.trade.TradeConsoleService/CreateLogicalAccount",
+      "trpc.moox.trade.TradeConsoleService/CreateManualCashflow",
       "trpc.moox.trade.TradeConsoleService/CreateTradingAccount",
       "trpc.moox.trade.TradeConsoleService/FlattenLogicalAccount",
       "trpc.moox.trade.TradeConsoleService/FlattenTradingAccount",
@@ -2144,10 +2169,12 @@
       "trpc.moox.trade.TradeConsoleService/GetLogicalAccountTarget",
       "trpc.moox.trade.TradeConsoleService/GetOperatorAction",
       "trpc.moox.trade.TradeConsoleService/GetOrder",
+      "trpc.moox.trade.TradeConsoleService/GetPortfolioPerformance",
       "trpc.moox.trade.TradeConsoleService/GetTradingAccount",
       "trpc.moox.trade.TradeConsoleService/InspectExchangeCredential",
       "trpc.moox.trade.TradeConsoleService/ListAccountLedger",
       "trpc.moox.trade.TradeConsoleService/ListBlockedInstruments",
+      "trpc.moox.trade.TradeConsoleService/ListCashflows",
       "trpc.moox.trade.TradeConsoleService/ListDelists",
       "trpc.moox.trade.TradeConsoleService/ListFills",
       "trpc.moox.trade.TradeConsoleService/ListInstrumentHolders",
@@ -2169,6 +2196,7 @@
       "trpc.moox.trade.TradeConsoleService/SummarizeAccountPnl",
       "trpc.moox.trade.TradeConsoleService/SyncTradingAccount",
       "trpc.moox.trade.TradeConsoleService/UnblockInstrument",
+      "trpc.moox.trade.TradeConsoleService/UpdateCashflow",
       "trpc.moox.trade.TradeConsoleService/UpdateLogicalAccount",
       "trpc.moox.trade.TradeConsoleService/UpdateLogicalAccountFundSettings",
       "trpc.moox.trade.TradeConsoleService/UpdateLogicalAccountOrderSettings",
@@ -2432,6 +2460,7 @@
       "trpc.moox.trade.TradeConsoleService/CancelOrder",
       "trpc.moox.trade.TradeConsoleService/ControlLifecycle",
       "trpc.moox.trade.TradeConsoleService/CreateLogicalAccount",
+      "trpc.moox.trade.TradeConsoleService/CreateManualCashflow",
       "trpc.moox.trade.TradeConsoleService/CreateTradingAccount",
       "trpc.moox.trade.TradeConsoleService/FlattenLogicalAccount",
       "trpc.moox.trade.TradeConsoleService/FlattenTradingAccount",
@@ -2441,10 +2470,12 @@
       "trpc.moox.trade.TradeConsoleService/GetLogicalAccountTarget",
       "trpc.moox.trade.TradeConsoleService/GetOperatorAction",
       "trpc.moox.trade.TradeConsoleService/GetOrder",
+      "trpc.moox.trade.TradeConsoleService/GetPortfolioPerformance",
       "trpc.moox.trade.TradeConsoleService/GetTradingAccount",
       "trpc.moox.trade.TradeConsoleService/InspectExchangeCredential",
       "trpc.moox.trade.TradeConsoleService/ListAccountLedger",
       "trpc.moox.trade.TradeConsoleService/ListBlockedInstruments",
+      "trpc.moox.trade.TradeConsoleService/ListCashflows",
       "trpc.moox.trade.TradeConsoleService/ListDelists",
       "trpc.moox.trade.TradeConsoleService/ListFills",
       "trpc.moox.trade.TradeConsoleService/ListInstrumentHolders",
@@ -2465,6 +2496,7 @@
       "trpc.moox.trade.TradeConsoleService/SubmitOrder",
       "trpc.moox.trade.TradeConsoleService/SummarizeAccountPnl",
       "trpc.moox.trade.TradeConsoleService/SyncTradingAccount",
+      "trpc.moox.trade.TradeConsoleService/UpdateCashflow",
       "trpc.moox.trade.TradeConsoleService/UpdateLogicalAccount",
       "trpc.moox.trade.TradeConsoleService/UpdateLogicalAccountFundSettings",
       "trpc.moox.trade.TradeConsoleService/UpdateLogicalAccountOrderSettings",
