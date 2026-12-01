@@ -122,7 +122,7 @@ func (s *Service) DeleteCloudAccount(ctx context.Context, req *pb.DeleteCloudAcc
 func (s *Service) ListCloudRegions(context.Context, *pb.ListCloudRegionsReq) (*pb.ListCloudRegionsRsp, error) {
 	regions := make([]*pb.CloudRegion, 0, len(tencentenv.SCFRegions()))
 	for _, region := range tencentenv.SCFRegions() {
-		regions = append(regions, &pb.CloudRegion{Code: region.Code, Name: region.Name, Tag: region.Tag, MaxInstances: 128, MaxNamespacesPerRegion: 32, MaxFunctionsPerNamespace: 1024})
+		regions = append(regions, &pb.CloudRegion{Code: region.Code, Name: region.Name, Tag: region.Tag})
 	}
 	return &pb.ListCloudRegionsRsp{RetInfo: retOK(), Regions: regions}, nil
 }

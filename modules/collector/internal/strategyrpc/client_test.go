@@ -7,6 +7,7 @@ import (
 
 	strategypb "github.com/mooyang-code/moox/modules/strategy/proto/strategygen"
 	"github.com/mooyang-code/moox/packages/commonpb"
+	"github.com/mooyang-code/moox/packages/gatewayclient"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -15,16 +16,16 @@ type stubInvoker struct {
 	targets   map[string]*strategypb.ListStrategyTargetsRsp
 }
 
-func (s stubInvoker) Invoke(_ context.Context, service, method string, req, rsp any) error {
+func (s stubInvoker) Invoke(ctx context.Context, service, method string, req, rsp any) error {
 	if service != "trpc.moox.strategy.StrategyMgr" {
 		panic("unexpected service: " + service)
 	}
 	switch method {
 	case "ListStrategyInstances":
-		r := req.(*strategypb.ListStrategyInstancesReq)
+		_ = req.(*strategypb.ListStrategyInstancesReq)
 		out := rsp.(*strategypb.ListStrategyInstancesRsp)
 		out.RetInfo = &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS}
-		out.Instances = s.instances[r.GetSpaceId()]
+		out.Instances = s.instances[gatewayclient.CallMetadataFromContext(ctx).SpaceID]
 	case "ListStrategyTargets":
 		r := req.(*strategypb.ListStrategyTargetsReq)
 		out := rsp.(*strategypb.ListStrategyTargetsRsp)

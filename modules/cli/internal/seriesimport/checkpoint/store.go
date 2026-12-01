@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
-	_ "github.com/glebarez/go-sqlite"
 	"github.com/mooyang-code/moox/modules/cli/internal/seriesimport/schema"
+	"github.com/mooyang-code/moox/packages/sqlitedb"
 )
 
 // Store 是断点存储。
@@ -15,11 +15,10 @@ type Store struct{ db *sql.DB }
 
 // Open 打开（必要时创建）断点库。path 为 ":memory:" 时是内存库（测试用）。
 func Open(path string) (*Store, error) {
-	db, err := sql.Open("sqlite", path)
+	db, err := sqlitedb.OpenSQL(sqlitedb.Options{Path: path})
 	if err != nil {
 		return nil, err
 	}
-	db.SetMaxOpenConns(1)
 	if _, err := db.Exec(schema.AllSQL()); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("初始化断点库：%w", err)
@@ -59,7 +58,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (c_job_id, c_file, c_target) DO UPDATE SET
     c_batches_done = excluded.c_batches_done, c_rows_done = excluded.c_rows_done,
     c_status = excluded.c_status, c_error = excluded.c_error, c_mtime = excluded.c_mtime`,
-		job, file, target, p.BatchesDone, p.RowsDone, p.Status, p.Error, time.Now().UTC().Format(time.RFC3339))
+		job, file, target, p.BatchesDone, p.RowsDone, p.Status, p.Error, time.Now().UnixMilli())
 	return err
 }
 
