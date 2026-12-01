@@ -9,10 +9,10 @@
     :scroll="{ x: LIST_WIDTH }"
   >
     <template #columns>
-      <a-table-column title="标的" :width="190">
+      <a-table-column title="标的" :width="220">
         <template #cell="{ record }">
           <strong>{{ record.instrument.exchange_symbol }}</strong>
-          <span class="tx-muted"> {{ marketLabel(record.instrument.market_type) }}</span>
+          <span class="tx-muted tx-unit">{{ marketLabel(record.instrument.market_type) }}</span>
         </template>
       </a-table-column>
       <a-table-column title="交易所" :width="100">
@@ -32,7 +32,7 @@
           <span v-else class="tx-muted">—</span>
         </template>
       </a-table-column>
-      <a-table-column title="写入时间" :width="170">
+      <a-table-column title="写入时间" :width="190">
         <template #cell="{ record }">
           <span class="tx-muted tx-nowrap"><TimeText :value="record.instrument.blocked_at" zone="UTC" /></span>
         </template>
@@ -79,7 +79,7 @@ const props = defineProps<{ rows: BlockedInstrument[]; loading: boolean }>();
 const emit = defineEmits<{ changed: []; locate: [delistId: string] }>();
 
 // 各列宽度之和：窄屏时表格横向滚动，每一列都保持自己的宽度
-const LIST_WIDTH = 190 + 100 + 90 + 320 + 200 + 170 + 90;
+const LIST_WIDTH = 220 + 100 + 90 + 320 + 200 + 190 + 90;
 // 窄屏时右侧操作列不固定，不然会盖住数据列
 const { width: viewportWidth } = useWindowSize();
 const isNarrow = computed(() => viewportWidth.value < 768);
