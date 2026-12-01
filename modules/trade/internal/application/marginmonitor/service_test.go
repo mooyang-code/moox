@@ -12,7 +12,6 @@ import (
 
 	operatorapp "github.com/mooyang-code/moox/modules/trade/internal/application/operator"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/fundsettings"
-	operatordomain "github.com/mooyang-code/moox/modules/trade/internal/domain/operator"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange/httpclient"
@@ -280,7 +279,7 @@ func newFixture(t *testing.T, fundSettings, exchangeEquity string) *fixture {
 				var ensureErr error
 				record, _, ensureErr = tx.EnsureOperatorAction(store.OperatorActionRecord{
 					SpaceID: spaceID, ActionID: actionID, LogicalAccountID: logicalID, ActionType: "REDUCE",
-					Source:      string(operatordomain.SourceMargin),
+					Source:      store.ActionSourceMargin,
 					Reason:      reason,
 					RequestJSON: `{"logical_account_id":"logical-1","reduce_ratio":"0.1"}`, Status: "RUNNING",
 					CreatedAt: now, UpdatedAt: now,
@@ -346,7 +345,7 @@ func TestRunTriggersReduceAndPausesOnce(t *testing.T) {
 	require.Contains(t, call.actionID, "margin-logical-1-")
 	stored, err := f.store.GetOperatorAction(context.Background(), "space-1", call.actionID)
 	require.NoError(t, err)
-	require.Equal(t, string(operatordomain.SourceMargin), stored.Source)
+	require.Equal(t, store.ActionSourceMargin, stored.Source)
 	require.Equal(t, "0.1", call.ratio.String())
 	require.Equal(t, store.MarginPause(store.MarginReduced).Reason, call.reason, "暂停原因是固定文字，不带变化的数字")
 	require.True(t, f.logical().Pause().Auto(), "风控暂停同时算系统自动暂停")

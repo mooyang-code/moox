@@ -9,7 +9,6 @@ import (
 	"time"
 
 	orderapp "github.com/mooyang-code/moox/modules/trade/internal/application/order"
-	operatordomain "github.com/mooyang-code/moox/modules/trade/internal/domain/operator"
 	orderdomain "github.com/mooyang-code/moox/modules/trade/internal/domain/order"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
 	"gorm.io/gorm"
@@ -80,15 +79,15 @@ func (s *Service) CancelOrder(
 			store.OperatorActionRecord{
 				SpaceID: command.SpaceID, ActionID: command.ActionID,
 				LogicalAccountID: existing.LogicalAccountID,
-				ActionType:       string(operatordomain.ActionCancelOrder), Reason: strings.TrimSpace(command.Reason),
-				RequestJSON: requestJSON, Status: string(operatordomain.StatusRunning),
+				ActionType:       store.ActionCancelOrder, Reason: strings.TrimSpace(command.Reason),
+				RequestJSON: requestJSON, Status: store.ActionStatusRunning,
 			},
 		)
 		if ensureErr != nil {
 			return CancelOrderResult{}, ensureErr
 		}
 		knownAction = current
-		if current.Status != string(operatordomain.StatusRunning) {
+		if current.Status != store.ActionStatusRunning {
 			return s.loadCancelOrderResult(ctx, current)
 		}
 	} else if !errors.Is(existingErr, gorm.ErrRecordNotFound) {
@@ -134,10 +133,10 @@ func (s *Service) CancelOrder(
 			store.OperatorActionRecord{
 				SpaceID: command.SpaceID, ActionID: command.ActionID,
 				LogicalAccountID: orderRecord.LogicalAccountID,
-				ActionType:       string(operatordomain.ActionCancelOrder),
-				Source:           string(operatordomain.SourceUser),
+				ActionType:       store.ActionCancelOrder,
+				Source:           store.ActionSourceUser,
 				Reason:           strings.TrimSpace(command.Reason),
-				RequestJSON:      requestJSON, Status: string(operatordomain.StatusRunning),
+				RequestJSON:      requestJSON, Status: store.ActionStatusRunning,
 				CreatedAt: now, UpdatedAt: now,
 			},
 		)
@@ -147,7 +146,7 @@ func (s *Service) CancelOrder(
 		return CancelOrderResult{}, err
 	}
 	knownAction = action
-	if action.Status != string(operatordomain.StatusRunning) {
+	if action.Status != store.ActionStatusRunning {
 		return s.loadCancelOrderResult(ctx, action)
 	}
 	current, err := s.Store.GetOrder(ctx, command.SpaceID, command.OrderID)
@@ -191,7 +190,7 @@ func (s *Service) CancelOrder(
 	}
 	raw := string(resultData)
 	previousAction := action
-	action.Status = string(operatordomain.StatusCompleted)
+	action.Status = store.ActionStatusCompleted
 	action.ResultJSON = &raw
 	action.LastError = ""
 	if err := s.updateAction(ctx, action); err != nil {
@@ -250,10 +249,10 @@ func (s *Service) failCancelAction(
 	} else {
 		orderRecord = current
 	}
-	action.Status = string(operatordomain.StatusRunning)
+	action.Status = store.ActionStatusRunning
 	if s.actionOlderThan(action, cancelActionTimeout) {
 		// 撤单迟迟确认不了就结束操作，否则恢复自动执行会一直被挡住。
-		action.Status = string(operatordomain.StatusFailed)
+		action.Status = store.ActionStatusFailed
 	}
 	action.LastError = cause.Error()
 	data, marshalErr := json.Marshal(map[string]string{

@@ -22,7 +22,6 @@ import (
 	targetapp "github.com/mooyang-code/moox/modules/trade/internal/application/target"
 	walletapp "github.com/mooyang-code/moox/modules/trade/internal/application/wallet"
 	"github.com/mooyang-code/moox/modules/trade/internal/config"
-	operatordomain "github.com/mooyang-code/moox/modules/trade/internal/domain/operator"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/ordersettings"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/eventconsumer"
@@ -253,10 +252,10 @@ func initialize(
 	inspectionWorker := &traderuntime.InspectionWorker{Store: tradeStore, Accounts: accounts, Logical: logicalAccounts}
 	// 资金维护（BNB 抵扣与补买、小额兑 BNB、稳定币调平）：每小时一次，资金设置变更后马上一次。
 	fundService := &fundmaint.Service{Store: tradeStore, Adapters: manager, Orders: orderService}
-	fundWorker := &traderuntime.FundWorker{Maintainer: fundService, Interval: time.Hour, Gate: lifeGate.Open}
+	fundWorker := &traderuntime.PeriodicWorker{Name: "资金维护任务", Task: fundService.RunAll, Interval: time.Hour, Gate: lifeGate.Open}
 	logicalAccounts.OnFundSettingsChanged = func(spaceID, logicalAccountID string) {
 		fundService.Invalidate(context.Background(), spaceID, logicalAccountID)
-		fundWorker.Wake(spaceID, logicalAccountID)
+		fundWorker.Wake()
 	}
 	operatorService := &operatorapp.Service{
 		Exchanges: registry, Wake: targetWorker.Wake,
@@ -270,9 +269,9 @@ func initialize(
 		Reduce: func(
 			callCtx context.Context, spaceID, actionID, logicalAccountID string, ratio shared.Decimal, pause store.Pause,
 		) (store.OperatorActionRecord, error) {
-			result, reduceErr := operatorService.FlattenLogicalAccount(callCtx, operatorapp.FlattenCommand{
+			result, reduceErr := operatorService.ReduceLogicalAccount(callCtx, operatorapp.ReduceCommand{
 				SpaceID: spaceID, ActionID: actionID, LogicalAccountID: logicalAccountID,
-				Reason: pause.Reason, ReduceRatio: ratio, PauseAs: pause, Source: operatordomain.SourceMargin,
+				Reason: pause.Reason, ReduceRatio: ratio, PauseAs: pause,
 			})
 			return result.Action, reduceErr
 		},
@@ -285,28 +284,28 @@ func initialize(
 		},
 		Pause: logicalAccounts.PauseIf,
 	}
-	marginWorker := &traderuntime.FundWorker{Maintainer: marginService, Interval: time.Minute, Gate: lifeGate.Open, Name: "保证金率监控"}
-	// 目标回执与影子目标的清理：启动时一次，之后每 6 小时一次；同样复用这个定时任务外壳。清理不是交易行为，不受暂停影响。
-	targetHistoryWorker := &traderuntime.FundWorker{
-		Maintainer: &traderuntime.TargetHistoryPruner{Store: tradeStore}, Interval: 6 * time.Hour, Name: "目标回执与影子目标清理",
+	marginWorker := &traderuntime.PeriodicWorker{Name: "保证金率监控", Task: marginService.RunAll, Interval: time.Minute, Gate: lifeGate.Open}
+	// 目标回执与影子目标的清理：启动时一次，之后每 6 小时一次。清理不是交易行为，不受暂停影响。
+	targetHistoryWorker := &traderuntime.PeriodicWorker{
+		Name: "目标回执与影子目标清理", Task: (&traderuntime.TargetHistoryPruner{Store: tradeStore}).RunAll, Interval: 6 * time.Hour,
 	}
 	// 结束超过保留天数（模拟账户配置，默认 5 天）的订单与成交的清理（所有模拟账户，见 OrderHistoryPruner）：启动时一次，之后每小时一次，分批让出连接（积压清完后每轮只有一小时的量）。
-	orderHistoryWorker := &traderuntime.FundWorker{
-		Maintainer: &traderuntime.OrderHistoryPruner{Store: tradeStore}, Interval: time.Hour, Name: "历史订单清理",
+	orderHistoryWorker := &traderuntime.PeriodicWorker{
+		Name: "历史订单清理", Task: (&traderuntime.OrderHistoryPruner{Store: tradeStore}).RunAll, Interval: time.Hour,
 	}
 	// 分钟净值历史降采样：与 store.DefaultEquityRetentionTiers 一致，0~7 天保留分钟级，7~30 天降采样为 15 分钟级，30~365 天降采样为小时级，365 天以上降采样为日级。
-	equityHistoryWorker := &traderuntime.FundWorker{
-		Maintainer: &traderuntime.EquityHistoryDownsampler{Store: tradeStore}, Interval: 6 * time.Hour, Name: "分钟净值历史降采样",
+	equityHistoryWorker := &traderuntime.PeriodicWorker{
+		Name: "分钟净值历史降采样", Task: (&traderuntime.EquityHistoryDownsampler{Store: tradeStore}).RunAll, Interval: 6 * time.Hour,
 	}
-	// 下架处理：收事件、名单查询与定时推进共用这一个实例。清仓在进程内直接调用 FlattenLogicalAccount。
+	// 下架处理：收事件、名单查询与定时推进共用这一个实例。清仓在进程内直接调用 DelistFlattenLogicalAccount。
 	delistService := &delistapp.Service{
 		Store: tradeStore, OnChanged: targetWorker.Wake,
 		Prices: targetapp.ExchangePriceSource{Adapters: manager, Exchanges: registry},
 		Flatten: func(callCtx context.Context, request delistapp.FlattenRequest) error {
-			_, flattenErr := operatorService.FlattenLogicalAccount(callCtx, operatorapp.FlattenCommand{
+			_, flattenErr := operatorService.DelistFlattenLogicalAccount(callCtx, operatorapp.DelistFlattenCommand{
 				SpaceID: request.SpaceID, ActionID: request.ActionID, LogicalAccountID: request.LogicalAccountID,
 				Reason: request.Reason, InstrumentID: request.InstrumentID, Exchange: request.Exchange,
-				Source: operatordomain.SourceDelist, DeadlineAt: request.DeadlineAt,
+				DeadlineAt: request.DeadlineAt,
 			})
 			if errors.Is(flattenErr, operatorapp.ErrLogicalAccountBusy) {
 				return delistapp.ErrFlattenBusy
@@ -315,7 +314,7 @@ func initialize(
 		},
 	}
 	// 下架定时任务：每 30 秒按记录推进时间线；暂停、恢复追赶时不推进（收事件、写名单照常）。
-	delistWorker := &traderuntime.FundWorker{Maintainer: delistService, Interval: 30 * time.Second, Gate: lifeGate.Open, Name: "下架处理"}
+	delistWorker := &traderuntime.PeriodicWorker{Name: "下架处理", Task: delistService.RunAll, Interval: 30 * time.Second, Gate: lifeGate.Open}
 	operatorWorker := &traderuntime.OperatorWorker{
 		Actions: tradeStore, Resumer: operatorService, Interval: time.Second,
 		ActionScoped: operatorapp.ActionScopedError,
@@ -384,7 +383,7 @@ func initialize(
 			SubscribePaperState:   traderuntime.CombineStateSubscriptions(paperMatcherWorker.SubscribeState, paperMatcher.SubscribeState),
 			OnReady: func(tradingAccountID string) {
 				equitySampler.Enqueue(tradingAccountID)
-				fundWorker.AccountReady(tradingAccountID)
+				fundWorker.WakeOnce(tradingAccountID)
 			},
 			SyncInterval: 30 * time.Second,
 		}, nil

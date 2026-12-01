@@ -7,6 +7,29 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestOperatorActionValidation(t *testing.T) {
+	action := OperatorActionRecord{
+		SpaceID: "space-1", ActionID: "action-1",
+		LogicalAccountID: "logical-1",
+		ActionType:       ActionFlatten, Reason: "risk",
+		RequestJSON: `{}`, Status: ActionStatusRunning,
+	}
+	require.NoError(t, action.Validate())
+	action.ActionType = ActionCancelOrder
+	require.NoError(t, action.Validate())
+	action.ActionType = ActionManualOrder
+	require.NoError(t, action.Validate())
+
+	action.Reason = ""
+	require.ErrorIs(t, action.Validate(), ErrInvalidOperatorAction)
+	action.Reason = "risk"
+	action.ActionType = "UNKNOWN"
+	require.ErrorIs(t, action.Validate(), ErrInvalidOperatorAction)
+	action.ActionType = ActionFlatten
+	action.Status = "QUEUED"
+	require.ErrorIs(t, action.Validate(), ErrInvalidOperatorAction)
+}
+
 func TestOperatorActionIDIsIdempotentAndConflictingRequestFails(t *testing.T) {
 	s := openTestStore(t)
 	seedLogicalAccount(t, s, "")

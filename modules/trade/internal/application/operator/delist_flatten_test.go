@@ -3,22 +3,21 @@ package operator
 import (
 	"context"
 	"encoding/json"
-	"github.com/mooyang-code/moox/modules/trade/internal/infra/store/storetest"
-	"testing"
-	"time"
-
-	operatordomain "github.com/mooyang-code/moox/modules/trade/internal/domain/operator"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange/okx"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
+	"github.com/mooyang-code/moox/modules/trade/internal/infra/store/storetest"
 	"github.com/stretchr/testify/require"
+	"testing"
+	"time"
 )
 
-func delistCommand(actionID, instrumentID string) FlattenCommand {
-	command := flattenCommand(actionID)
-	command.InstrumentID = instrumentID
-	return command
+func delistCommand(actionID, instrumentID string) DelistFlattenCommand {
+	return DelistFlattenCommand{
+		SpaceID: "space-1", ActionID: actionID, LogicalAccountID: "logical-1",
+		InstrumentID: instrumentID, Reason: "close risk",
+	}
 }
 
 func TestDelistLimitPriceRoundsAgainstTheOrderDirection(t *testing.T) {
@@ -34,7 +33,7 @@ func TestDelistFlattenPlacesPseudoMarketIOCOrders(t *testing.T) {
 	fixture := newMixedFlattenFixture(t)
 	fixture.block(t, "swap", "BTCUSDT")
 
-	_, err := fixture.service().FlattenLogicalAccount(context.Background(), delistCommand("delist-ioc", "BTC-USDT-SWAP"))
+	_, err := fixture.service().DelistFlattenLogicalAccount(context.Background(), delistCommand("delist-ioc", "BTC-USDT-SWAP"))
 
 	require.NoError(t, err)
 	require.Len(t, fixture.orders.specs, 1)
@@ -75,7 +74,7 @@ func TestDelistFlattenRetriesAfterAnUnfilledIOCOrder(t *testing.T) {
 	command := delistCommand("delist-retry", "BTC-USDT-SWAP")
 	fixture.orders.nextID = ""
 
-	_, err := fixture.service().FlattenLogicalAccount(context.Background(), command)
+	_, err := fixture.service().DelistFlattenLogicalAccount(context.Background(), command)
 	require.NoError(t, err)
 	require.Len(t, fixture.orders.specs, 1)
 	first := fixture.orders.specs[0].ClientOrderID
@@ -83,7 +82,7 @@ func TestDelistFlattenRetriesAfterAnUnfilledIOCOrder(t *testing.T) {
 	require.NoError(t, fixture.store.DBForTest().Exec(`UPDATE t_trade_orders SET c_state = 'EXPIRED', c_filled_quantity = '0', c_exchange_symbol = 'BTCUSDT' WHERE c_owner_id = 'delist-retry'`).Error)
 	fixture.orders.nextID = "child-second"
 
-	_, err = fixture.service().FlattenLogicalAccount(context.Background(), command)
+	_, err = fixture.service().DelistFlattenLogicalAccount(context.Background(), command)
 
 	require.NoError(t, err)
 	require.Len(t, fixture.orders.specs, 2, "再下一单，不是被判终结")
@@ -96,15 +95,14 @@ func TestDelistFlattenRetriesAfterAnUnfilledIOCOrder(t *testing.T) {
 // ageOrders 把本动作已有子单的创建时间往前拨：模拟它们是上一轮执行留下的。
 func ageOrders(t *testing.T, fixture *operatorFixture, actionID string) {
 	t.Helper()
-	earlier := fixture.now.UTC().Add(-10 * time.Minute).Format("2006-01-02 15:04:05")
+	earlier := fixture.now.UTC().Add(-10 * time.Minute).UnixMilli()
 	require.NoError(t, fixture.store.DBForTest().Exec(`UPDATE t_trade_orders SET c_ctime = ? WHERE c_owner_id = ?`, earlier, actionID).Error)
 }
 
-// currentRoundOrders 把本动作已有子单的创建时间往后拨几秒：订单创建时间只精确到秒，起点也取到秒，
-// 同一秒内的子单算上一轮留下的；测试里要让它们算这一轮的。
+// currentRoundOrders 把本动作已有子单的创建时间往后拨到本轮起点之后：确保测试中注入的旧单计入当前轮。
 func currentRoundOrders(t *testing.T, fixture *operatorFixture, actionID string) {
 	t.Helper()
-	later := fixture.now.UTC().Add(5 * time.Second).Format("2006-01-02 15:04:05")
+	later := fixture.now.UTC().Add(5 * time.Second).UnixMilli()
 	require.NoError(t, fixture.store.DBForTest().Exec(`UPDATE t_trade_orders SET c_ctime = ? WHERE c_owner_id = ?`, later, actionID).Error)
 }
 
@@ -114,23 +112,23 @@ func TestDelistFlattenRetryAfterARejectionStartsOver(t *testing.T) {
 	fixture.block(t, "swap", "BTCUSDT")
 	command := delistCommand("delist-reject", "BTC-USDT-SWAP")
 	fixture.orders.nextID = ""
-	_, err := fixture.service().FlattenLogicalAccount(context.Background(), command)
+	_, err := fixture.service().DelistFlattenLogicalAccount(context.Background(), command)
 	require.NoError(t, err)
 	require.NoError(t, fixture.store.DBForTest().Exec(`UPDATE t_trade_orders SET c_state = 'REJECTED', c_reject_reason = '交易对暂停', c_submitted_at = 1000, c_exchange_symbol = 'BTCUSDT' WHERE c_owner_id = 'delist-reject'`).Error)
 	currentRoundOrders(t, fixture, "delist-reject")
 	fixture.orders.specs = nil
 
 	// 这一轮里最近一笔被拒：不再下，动作以 PARTIAL 结束。
-	result, err := fixture.service().FlattenLogicalAccount(context.Background(), command)
+	result, err := fixture.service().DelistFlattenLogicalAccount(context.Background(), command)
 	require.NoError(t, err)
 	require.Empty(t, fixture.orders.specs)
-	require.Equal(t, string(operatordomain.StatusPartial), result.Action.Status)
+	require.Equal(t, store.ActionStatusPartial, result.Action.Status)
 	require.Contains(t, result.Accounts[0].Remaining[0].Reason, "被交易所拒绝")
 
 	// 同一个动作号重试：重新进入运行，起点之后没有被拒的子单，会再下一笔。
 	ageOrders(t, fixture, "delist-reject")
 	fixture.orders.nextID = "child-retry"
-	result, err = fixture.service().FlattenLogicalAccount(context.Background(), command)
+	result, err = fixture.service().DelistFlattenLogicalAccount(context.Background(), command)
 	require.NoError(t, err)
 	require.Len(t, fixture.orders.specs, 1, "被拒一次不能让整轮平仓报废")
 	require.Positive(t, result.AttemptStartedAt)
@@ -142,7 +140,7 @@ func TestDelistFlattenUnfilledStreakCapsThenResetsOnRetry(t *testing.T) {
 	fixture.block(t, "swap", "BTCUSDT")
 	command := delistCommand("delist-streak", "BTC-USDT-SWAP")
 	fixture.orders.nextID = ""
-	_, err := fixture.service().FlattenLogicalAccount(context.Background(), command)
+	_, err := fixture.service().DelistFlattenLogicalAccount(context.Background(), command)
 	require.NoError(t, err)
 	require.NoError(t, fixture.store.DBForTest().Exec(`UPDATE t_trade_orders SET c_state = 'EXPIRED', c_filled_quantity = '0', c_exchange_symbol = 'BTCUSDT' WHERE c_owner_id = 'delist-streak'`).Error)
 	limit := "97"
@@ -158,7 +156,7 @@ func TestDelistFlattenUnfilledStreakCapsThenResetsOnRetry(t *testing.T) {
 	currentRoundOrders(t, fixture, "delist-streak")
 	fixture.orders.specs = nil
 
-	result, err := fixture.service().FlattenLogicalAccount(context.Background(), command)
+	result, err := fixture.service().DelistFlattenLogicalAccount(context.Background(), command)
 	require.NoError(t, err)
 	require.Empty(t, fixture.orders.specs)
 	require.Contains(t, result.Accounts[0].Remaining[0].Reason, "需要人工处理")
@@ -166,18 +164,18 @@ func TestDelistFlattenUnfilledStreakCapsThenResetsOnRetry(t *testing.T) {
 	// 最近一笔有成交说明在推进：连续没成交的笔数从头数。
 	require.NoError(t, fixture.store.DBForTest().Exec(`UPDATE t_trade_orders SET c_filled_quantity = '1' WHERE c_order_id = 'old-t'`).Error)
 	fixture.orders.nextID = "child-progress"
-	_, err = fixture.service().FlattenLogicalAccount(context.Background(), command)
+	_, err = fixture.service().DelistFlattenLogicalAccount(context.Background(), command)
 	require.NoError(t, err)
 	require.Len(t, fixture.orders.specs, 1, "部分成交不计入连续未成交，继续下单")
 
 	// 封顶之后同号重试：这些子单都是上一轮留下的，不再计入。
 	require.NoError(t, fixture.store.DBForTest().Exec(`UPDATE t_trade_orders SET c_filled_quantity = '0', c_state = 'EXPIRED', c_exchange_symbol = 'BTCUSDT' WHERE c_owner_id = 'delist-streak'`).Error)
-	_, err = fixture.service().FlattenLogicalAccount(context.Background(), command)
+	_, err = fixture.service().DelistFlattenLogicalAccount(context.Background(), command)
 	require.NoError(t, err)
 	fixture.orders.specs = nil
 	ageOrders(t, fixture, "delist-streak")
 	fixture.orders.nextID = "child-after-reset"
-	_, err = fixture.service().FlattenLogicalAccount(context.Background(), command)
+	_, err = fixture.service().DelistFlattenLogicalAccount(context.Background(), command)
 	require.NoError(t, err)
 	require.Len(t, fixture.orders.specs, 1, "同号重试重新来过，起点之前的子单不计")
 }
@@ -191,10 +189,10 @@ func TestDelistFlattenPacesConsecutiveIOCOrders(t *testing.T) {
 	fixture.orders.nextID = ""
 	service := fixture.service()
 	service.DelistAttemptInterval = time.Minute
-	first, err := service.FlattenLogicalAccount(context.Background(), command)
+	first, err := service.DelistFlattenLogicalAccount(context.Background(), command)
 	require.NoError(t, err)
 	require.Len(t, fixture.orders.specs, 1)
-	require.Equal(t, fixture.now.Truncate(time.Second).UnixMilli(), first.AttemptStartedAt, "轮次起点必须使用注入时钟")
+	require.Equal(t, fixture.now.UnixMilli(), first.AttemptStartedAt, "轮次起点必须使用注入时钟")
 	require.NoError(t, fixture.store.DBForTest().Exec(
 		`UPDATE t_trade_orders SET c_state = 'EXPIRED', c_exchange_symbol = 'BTCUSDT', c_finished_at = ? WHERE c_owner_id = 'delist-pace'`,
 		fixture.now.UnixMilli(),
@@ -203,15 +201,15 @@ func TestDelistFlattenPacesConsecutiveIOCOrders(t *testing.T) {
 
 	// 推进注入时钟 30 秒（小于 1 分钟间隔）：仍被间隔挡住，不下单。
 	fixture.now = fixture.now.Add(30 * time.Second)
-	result, err := service.FlattenLogicalAccount(context.Background(), command)
+	result, err := service.DelistFlattenLogicalAccount(context.Background(), command)
 
 	require.NoError(t, err)
 	require.Len(t, fixture.orders.specs, 1, "离上一笔结束太近，这一轮不再下")
-	require.Equal(t, string(operatordomain.StatusRunning), result.Action.Status, "不算终结，下一轮继续")
+	require.Equal(t, store.ActionStatusRunning, result.Action.Status, "不算终结，下一轮继续")
 
 	// 推进注入时钟超过 1 分钟间隔：放行下第二笔。
 	fixture.now = fixture.now.Add(31 * time.Second)
-	_, err = service.FlattenLogicalAccount(context.Background(), command)
+	_, err = service.DelistFlattenLogicalAccount(context.Background(), command)
 	require.NoError(t, err)
 	require.Len(t, fixture.orders.specs, 2, "注入时钟越过间隔后应继续下单")
 }
@@ -223,9 +221,9 @@ func TestDelistFlattenStopsWhenTheInstrumentIsUnblocked(t *testing.T) {
 	command := delistCommand("delist-unblock", "BTC-USDT-SWAP")
 	fixture.orders.leaveOpen = map[string]bool{"child-account-a-BTC-USDT-SWAP": true}
 	fixture.orders.nextID = ""
-	first, err := fixture.service().FlattenLogicalAccount(context.Background(), command)
+	first, err := fixture.service().DelistFlattenLogicalAccount(context.Background(), command)
 	require.NoError(t, err)
-	require.Equal(t, string(operatordomain.StatusRunning), first.Action.Status, "子单还挂着，动作继续")
+	require.Equal(t, store.ActionStatusRunning, first.Action.Status, "子单还挂着，动作继续")
 
 	removed, err := storetest.UnblockInstrument(fixture.store, "binance", "swap", "BTCUSDT")
 	require.NoError(t, err)
@@ -235,10 +233,10 @@ func TestDelistFlattenStopsWhenTheInstrumentIsUnblocked(t *testing.T) {
 	service := fixture.service()
 	service.Wake = func() { wakes++ }
 
-	result, err := service.FlattenLogicalAccount(context.Background(), command)
+	result, err := service.DelistFlattenLogicalAccount(context.Background(), command)
 
 	require.NoError(t, err)
-	require.Equal(t, string(operatordomain.StatusCompleted), result.Action.Status)
+	require.Equal(t, store.ActionStatusCompleted, result.Action.Status)
 	require.True(t, result.Unblocked)
 	require.Equal(t, 1, wakes, "提前结束时唤醒目标，周期长的策略不用等下一份目标")
 	require.Empty(t, fixture.orders.specs, "解除后不再下单")
@@ -249,7 +247,7 @@ func TestDelistFlattenStopsWhenTheInstrumentIsUnblocked(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(*result.Action.ResultJSON), &persisted))
 	require.True(t, persisted.Unblocked, "结果 JSON 顶层带 unblocked 标记")
 	// 完成之后再用同一个动作号调：直接返回旧结果。
-	again, err := fixture.service().FlattenLogicalAccount(context.Background(), command)
+	again, err := fixture.service().DelistFlattenLogicalAccount(context.Background(), command)
 	require.NoError(t, err)
 	require.True(t, again.Unblocked)
 }
@@ -275,7 +273,7 @@ func TestDelistFlattenOnlyTouchesMembersOfTheGivenExchange(t *testing.T) {
 	command := delistCommand("delist-binance", "BTC-USDT-SWAP")
 	command.Exchange = "binance"
 
-	result, err := fixture.service().FlattenLogicalAccount(context.Background(), command)
+	result, err := fixture.service().DelistFlattenLogicalAccount(context.Background(), command)
 
 	require.NoError(t, err)
 	require.Equal(t, []string{"BTC-USDT-SWAP:SELL:3"}, placed(fixture))
@@ -290,11 +288,11 @@ func TestDelistFlattenDoesNotSilentlyCompleteForAnArbitrageHedgeLeg(t *testing.T
 	fixture.block(t, "swap", "BTCUSDT")
 	require.NoError(t, fixture.store.DBForTest().Exec(`UPDATE t_logical_accounts SET c_fund_settings_json = '{"arbitrage_base_assets":["BTC"]}' WHERE c_logical_account_id = 'logical-1'`).Error)
 
-	result, err := fixture.service().FlattenLogicalAccount(context.Background(), delistCommand("delist-hedge", "BTC-USDT-SWAP"))
+	result, err := fixture.service().DelistFlattenLogicalAccount(context.Background(), delistCommand("delist-hedge", "BTC-USDT-SWAP"))
 
 	require.NoError(t, err)
 	require.Empty(t, fixture.orders.specs, "对冲腿不自动平仓")
-	require.Equal(t, string(operatordomain.StatusPartial), result.Action.Status)
+	require.Equal(t, store.ActionStatusPartial, result.Action.Status)
 	require.Len(t, result.Accounts[0].Remaining, 1)
 	require.Equal(t, reasonArbitrageHedgeLeg, result.Accounts[0].Remaining[0].Reason)
 }
@@ -304,12 +302,12 @@ func TestDelistFlattenBusyWhenWholeFlattenIsRunning(t *testing.T) {
 	fixture := newMixedFlattenFixture(t)
 	fixture.block(t, "swap", "BTCUSDT")
 	_, _, err := fixture.store.CreateOperatorAction(context.Background(), store.OperatorActionRecord{
-		SpaceID: "space-1", ActionID: "whole", LogicalAccountID: "logical-1", ActionType: string(operatordomain.ActionFlatten),
-		Reason: "清仓", RequestJSON: `{"logical_account_id":"logical-1"}`, Status: string(operatordomain.StatusRunning),
+		SpaceID: "space-1", ActionID: "whole", LogicalAccountID: "logical-1", ActionType: store.ActionFlatten,
+		Reason: "清仓", RequestJSON: `{"logical_account_id":"logical-1"}`, Status: store.ActionStatusRunning,
 	})
 	require.NoError(t, err)
 
-	_, err = fixture.service().FlattenLogicalAccount(context.Background(), delistCommand("delist-busy", "BTC-USDT-SWAP"))
+	_, err = fixture.service().DelistFlattenLogicalAccount(context.Background(), delistCommand("delist-busy", "BTC-USDT-SWAP"))
 
 	require.ErrorIs(t, err, ErrLogicalAccountBusy)
 	require.Empty(t, fixture.orders.specs)
@@ -323,9 +321,9 @@ func TestResumeOperatorActionContinuesDelistFlattenAndReduce(t *testing.T) {
 	command.Exchange = "binance"
 	fixture.orders.leaveOpen = map[string]bool{"child-account-a-BTC-USDT-SWAP": true}
 	fixture.orders.nextID = ""
-	first, err := fixture.service().FlattenLogicalAccount(context.Background(), command)
+	first, err := fixture.service().DelistFlattenLogicalAccount(context.Background(), command)
 	require.NoError(t, err)
-	require.Equal(t, string(operatordomain.StatusRunning), first.Action.Status)
+	require.Equal(t, store.ActionStatusRunning, first.Action.Status)
 	require.JSONEq(t, `{"logical_account_id":"logical-1","instrument_id":"BTC-USDT-SWAP","exchange":"binance"}`, first.Action.RequestJSON)
 
 	_, err = storetest.UnblockInstrument(fixture.store, "binance", "swap", "BTCUSDT")
@@ -334,7 +332,7 @@ func TestResumeOperatorActionContinuesDelistFlattenAndReduce(t *testing.T) {
 	require.NoError(t, fixture.service().ResumeOperatorAction(context.Background(), first.Action))
 	action, err := fixture.store.GetOperatorAction(context.Background(), "space-1", "delist-resume")
 	require.NoError(t, err)
-	require.Equal(t, string(operatordomain.StatusCompleted), action.Status)
+	require.Equal(t, store.ActionStatusCompleted, action.Status)
 
 }
 
@@ -360,10 +358,10 @@ func TestDelistFlattenCompletesWhileOtherInstrumentsHaveOpenOrders(t *testing.T)
 		return nil
 	}
 
-	result, err := fixture.service().FlattenLogicalAccount(context.Background(), delistCommand("delist-with-open", "BTC-USDT-SWAP"))
+	result, err := fixture.service().DelistFlattenLogicalAccount(context.Background(), delistCommand("delist-with-open", "BTC-USDT-SWAP"))
 
 	require.NoError(t, err)
-	require.Equal(t, string(operatordomain.StatusCompleted), result.Action.Status, "result=%+v", result.Accounts)
+	require.Equal(t, store.ActionStatusCompleted, result.Action.Status, "result=%+v", result.Accounts)
 	for _, entry := range fixture.trace {
 		require.NotContains(t, entry, "cancel:", "别的标的的挂单不撤")
 	}
@@ -379,7 +377,7 @@ func TestDelistFlattenUnblockWaitsForCancelConfirmation(t *testing.T) {
 	command := delistCommand("delist-cancel-confirm", "BTC-USDT-SWAP")
 	fixture.orders.leaveOpen = map[string]bool{"child-account-a-BTC-USDT-SWAP": true}
 	fixture.orders.nextID = ""
-	_, err := fixture.service().FlattenLogicalAccount(context.Background(), command)
+	_, err := fixture.service().DelistFlattenLogicalAccount(context.Background(), command)
 	require.NoError(t, err)
 	_, err = storetest.UnblockInstrument(fixture.store, "binance", "swap", "BTCUSDT")
 	require.NoError(t, err)
@@ -389,9 +387,9 @@ func TestDelistFlattenUnblockWaitsForCancelConfirmation(t *testing.T) {
 	service.Wake = func() { wakes++ }
 
 	// 撤单发出了但订单还开着（撤单没确认）：动作继续运行，不记完成、不唤醒。
-	result, err := service.FlattenLogicalAccount(context.Background(), command)
+	result, err := service.DelistFlattenLogicalAccount(context.Background(), command)
 	require.NoError(t, err)
-	require.Equal(t, string(operatordomain.StatusRunning), result.Action.Status)
+	require.Equal(t, store.ActionStatusRunning, result.Action.Status)
 	require.False(t, result.Unblocked)
 	require.Zero(t, wakes)
 	require.Empty(t, fixture.orders.specs, "解除后不再下单")
@@ -399,9 +397,9 @@ func TestDelistFlattenUnblockWaitsForCancelConfirmation(t *testing.T) {
 
 	// 撤单确认之后才记完成并唤醒。
 	fixture.orders.leaveOpen = nil
-	result, err = service.FlattenLogicalAccount(context.Background(), command)
+	result, err = service.DelistFlattenLogicalAccount(context.Background(), command)
 	require.NoError(t, err)
-	require.Equal(t, string(operatordomain.StatusCompleted), result.Action.Status)
+	require.Equal(t, store.ActionStatusCompleted, result.Action.Status)
 	require.True(t, result.Unblocked)
 	require.Equal(t, 1, wakes)
 }
@@ -411,14 +409,14 @@ func TestDelistFlattenWithAnotherActionIDOnTheSameInstrumentIsBusy(t *testing.T)
 	fixture := newMixedFlattenFixture(t)
 	fixture.block(t, "swap", "BTCUSDT")
 	_, _, err := fixture.store.CreateOperatorAction(context.Background(), store.OperatorActionRecord{
-		SpaceID: "space-1", ActionID: "drill", LogicalAccountID: "logical-1", ActionType: string(operatordomain.ActionDelistFlatten), Reason: "演练",
-		RequestJSON: `{"logical_account_id":"logical-1","instrument_id":"BTC-USDT-SWAP","exchange":"binance"}`, Status: string(operatordomain.StatusRunning),
+		SpaceID: "space-1", ActionID: "drill", LogicalAccountID: "logical-1", ActionType: store.ActionDelistFlatten, Reason: "演练",
+		RequestJSON: `{"logical_account_id":"logical-1","instrument_id":"BTC-USDT-SWAP","exchange":"binance"}`, Status: store.ActionStatusRunning,
 	})
 	require.NoError(t, err)
 	command := delistCommand("real", "BTC-USDT-SWAP")
 	command.Exchange = "binance"
 
-	result, err := fixture.service().FlattenLogicalAccount(context.Background(), command)
+	result, err := fixture.service().DelistFlattenLogicalAccount(context.Background(), command)
 
 	require.ErrorIs(t, err, ErrLogicalAccountBusy)
 	require.Empty(t, result.Action.ActionID, "不返回别人的动作")
@@ -442,7 +440,7 @@ func TestDelistFlattenWaitsOutTheIntervalWithoutSpinningSyncs(t *testing.T) {
 	command := delistCommand("delist-spin", "BTC-USDT-SWAP")
 	command.Exchange = "binance"
 
-	_, err := service.FlattenLogicalAccount(context.Background(), command)
+	_, err := service.DelistFlattenLogicalAccount(context.Background(), command)
 	require.NoError(t, err)
 
 	// 第一笔和第二笔下单之间的同步次数：等间隔的 400 毫秒里不能同步（空转的话每 10 毫秒一轮、两次同步，上百次）。
@@ -475,15 +473,15 @@ func TestDelistFlattenRetryDeadlineStartsAtTheRoundNotTheActionCreation(t *testi
 	fixture.orders.nextID = ""
 	service := fixture.service()
 	service.Now = time.Now
-	first, err := service.FlattenLogicalAccount(context.Background(), command)
+	first, err := service.DelistFlattenLogicalAccount(context.Background(), command)
 	require.NoError(t, err)
-	require.Equal(t, string(operatordomain.StatusRunning), first.Action.Status)
+	require.Equal(t, store.ActionStatusRunning, first.Action.Status)
 
 	// 动作是 40 分钟前创建的，且已经结束（FAILED）；同一个动作号重试。
 	require.NoError(t, fixture.store.DBForTest().Exec(`UPDATE t_operator_actions SET c_created_at = ?, c_status = 'FAILED' WHERE c_action_id = 'delist-old'`, time.Now().Add(-40*time.Minute).UTC().UnixMilli()).Error)
-	result, err := service.FlattenLogicalAccount(context.Background(), command)
+	result, err := service.DelistFlattenLogicalAccount(context.Background(), command)
 	require.NoError(t, err)
-	require.Equal(t, string(operatordomain.StatusRunning), result.Action.Status, "期限从这一轮的起点算，不是动作创建时间")
+	require.Equal(t, store.ActionStatusRunning, result.Action.Status, "期限从这一轮的起点算，不是动作创建时间")
 
 	// 这一轮自己超过 30 分钟才记 PARTIAL。
 	var persisted struct {
@@ -491,9 +489,9 @@ func TestDelistFlattenRetryDeadlineStartsAtTheRoundNotTheActionCreation(t *testi
 	}
 	require.NoError(t, json.Unmarshal([]byte(*result.Action.ResultJSON), &persisted))
 	require.NoError(t, fixture.store.DBForTest().Exec(`UPDATE t_operator_actions SET c_result_json = json_set(c_result_json, '$.attempt_started_at', ?)`, time.Now().Add(-40*time.Minute).UnixMilli()).Error)
-	result, err = service.FlattenLogicalAccount(context.Background(), command)
+	result, err = service.DelistFlattenLogicalAccount(context.Background(), command)
 	require.NoError(t, err)
-	require.Equal(t, string(operatordomain.StatusPartial), result.Action.Status)
+	require.Equal(t, store.ActionStatusPartial, result.Action.Status)
 }
 
 // 等间隔的睡眠期间解除禁止：睡醒后先查名单，不能再下一笔 IOC（多卖的一笔随后又会被执行器买回来）。
@@ -512,11 +510,11 @@ func TestDelistFlattenDoesNotPlaceAfterTheUnblockDuringTheIntervalSleep(t *testi
 		_, _ = storetest.UnblockInstrument(fixture.store, "binance", "swap", "BTCUSDT")
 	}()
 
-	result, err := service.FlattenLogicalAccount(context.Background(), command)
+	result, err := service.DelistFlattenLogicalAccount(context.Background(), command)
 
 	require.NoError(t, err)
 	require.Len(t, fixture.orders.specs, 1, "解除禁止之后不再下单")
-	require.Equal(t, string(operatordomain.StatusCompleted), result.Action.Status)
+	require.Equal(t, store.ActionStatusCompleted, result.Action.Status)
 	require.True(t, result.Unblocked)
 }
 
@@ -534,12 +532,12 @@ func TestDelistFlattenEndsTheRoundWhenTheWakeUpLeavesNoRoomToPlace(t *testing.T)
 	command.Exchange = "binance"
 
 	started := time.Now()
-	result, err := service.FlattenLogicalAccount(context.Background(), command)
+	result, err := service.DelistFlattenLogicalAccount(context.Background(), command)
 
 	require.NoError(t, err)
 	require.Less(t, time.Since(started), 700*time.Millisecond, "没有睡到间隔结束，也没有空转到期限")
 	require.Len(t, fixture.orders.specs, 1)
-	require.Equal(t, string(operatordomain.StatusRunning), result.Action.Status, "下一次调用接着来")
+	require.Equal(t, store.ActionStatusRunning, result.Action.Status, "下一次调用接着来")
 	require.Empty(t, result.Action.LastError)
 }
 
@@ -553,10 +551,10 @@ func TestDelistFlattenOfALiveAccountUnderPaperOnlyBlockDoesNotSell(t *testing.T)
 	require.NoError(t, fixture.store.DBForTest().Exec(`UPDATE t_trading_accounts SET c_execution_mode = 'LIVE', c_live_environment = 'PRODUCTION', c_account_mode = 'BINANCE_STANDARD', c_credential_secret_id = 'secret-a' WHERE c_trading_account_id = 'account-a'`).Error)
 	fixture.store.InvalidateCaches()
 
-	result, err := fixture.service().FlattenLogicalAccount(context.Background(), delistCommand("delist-live-drill", "BTC-USDT-SWAP"))
+	result, err := fixture.service().DelistFlattenLogicalAccount(context.Background(), delistCommand("delist-live-drill", "BTC-USDT-SWAP"))
 
 	require.NoError(t, err)
-	require.Equal(t, string(operatordomain.StatusCompleted), result.Action.Status)
+	require.Equal(t, store.ActionStatusCompleted, result.Action.Status)
 	require.True(t, result.Unblocked)
 	require.Empty(t, fixture.orders.specs, "实盘账户不在演练名单里，不卖")
 }

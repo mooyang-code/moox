@@ -9,7 +9,6 @@ import (
 
 	orderapp "github.com/mooyang-code/moox/modules/trade/internal/application/order"
 	targetapp "github.com/mooyang-code/moox/modules/trade/internal/application/target"
-	logicaldomain "github.com/mooyang-code/moox/modules/trade/internal/domain/logicalaccount"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store/storetest"
@@ -530,7 +529,7 @@ func TestAddMemberRejectsAccountOwnedByAnotherGroupBeforeSync(t *testing.T) {
 			SpaceID: "space-1", LogicalAccountID: "logical-2",
 			TradingAccountID: "account-a", Enabled: enabled,
 		})
-		require.ErrorIs(t, err, logicaldomain.ErrMemberElsewhere)
+		require.ErrorIs(t, err, store.ErrMemberElsewhere)
 	}
 	require.Zero(t, calls)
 }

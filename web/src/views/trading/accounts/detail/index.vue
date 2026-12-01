@@ -118,8 +118,8 @@
               订单 <span class="tx-mono">{{ tracker.submittedOrder.value.order_id }}</span
               >：{{ orderStateLabels[tracker.submittedOrder.value.state] || tracker.submittedOrder.value.state }}
             </div>
-            <template v-if="flattenResult">
-              <div v-for="item in flattenResult.accounts" :key="item.trading_account_id" class="banner-line">
+            <template v-if="flattenAccountStatuses.length">
+              <div v-for="item in flattenAccountStatuses" :key="item.trading_account_id" class="banner-line">
                 {{ accounts.get(item.trading_account_id)?.name || item.trading_account_id }}：{{
                   actionStateLabels[item.status] || item.status
                 }}
@@ -303,7 +303,6 @@ import {
   listTradingAccounts,
   orderOwnerLabels,
   orderStateLabels,
-  parseFlattenResult,
   pauseLogicalAccount,
   resumeLogicalAccount,
   syncTradingAccount
@@ -436,7 +435,7 @@ const tracker = useActionTracker({
   onChanged: () => afterAction()
 });
 const flattenRunning = computed(() => isFlattenRunning(tracker.action.value));
-const flattenResult = computed(() => parseFlattenResult(tracker.action.value || undefined));
+const flattenAccountStatuses = computed(() => tracker.action.value?.result?.account_statuses ?? []);
 const actionTitle = computed(() => {
   const action = tracker.action.value;
   if (!action) return "";

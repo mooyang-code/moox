@@ -9,7 +9,6 @@ import (
 	"time"
 
 	orderapp "github.com/mooyang-code/moox/modules/trade/internal/application/order"
-	operatordomain "github.com/mooyang-code/moox/modules/trade/internal/domain/operator"
 	orderdomain "github.com/mooyang-code/moox/modules/trade/internal/domain/order"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
@@ -60,9 +59,9 @@ func TestDelistDeadlineDiscardsOwnPendingChild(t *testing.T) {
 	service := fixture.service()
 	service.Orders = orders
 
-	result, err := service.FlattenLogicalAccount(context.Background(), command)
+	result, err := service.DelistFlattenLogicalAccount(context.Background(), command)
 	require.NoError(t, err)
-	require.Equal(t, string(operatordomain.StatusRunning), result.Action.Status)
+	require.Equal(t, store.ActionStatusRunning, result.Action.Status)
 	require.Equal(t, string(orderdomain.Pending), childState(t, fixture, "child-pending"))
 
 	// 截止时间过了：工作线程用同一个动作号恢复。
@@ -73,7 +72,7 @@ func TestDelistDeadlineDiscardsOwnPendingChild(t *testing.T) {
 
 	stored, err = fixture.store.GetOperatorAction(context.Background(), "space-1", "delist-pending")
 	require.NoError(t, err)
-	require.Equal(t, string(operatordomain.StatusPartial), stored.Status)
+	require.Equal(t, store.ActionStatusPartial, stored.Status)
 	require.Equal(t, "CANCELED", childState(t, fixture, "child-pending"), "待提交的子单丢弃，从没发到交易所")
 }
 
@@ -87,7 +86,7 @@ func TestDelistDeadlineWaitsForUnknownChildThenFinishes(t *testing.T) {
 	orders := keepPendingOrders{operatorOrderStub: fixture.orders, keep: map[string]bool{"child-unknown": true}}
 	service := fixture.service()
 	service.Orders = orders
-	_, err := service.FlattenLogicalAccount(context.Background(), command)
+	_, err := service.DelistFlattenLogicalAccount(context.Background(), command)
 	require.NoError(t, err)
 	require.NoError(t, fixture.store.DBForTest().Exec(`UPDATE t_trade_orders SET c_state = 'SUBMIT_UNKNOWN', c_submitted_at = 1 WHERE c_order_id = 'child-unknown'`).Error)
 	orders.unknown = map[string]bool{"child-unknown": true}
@@ -95,10 +94,10 @@ func TestDelistDeadlineWaitsForUnknownChildThenFinishes(t *testing.T) {
 
 	fixture.now = fixture.now.Add(2 * time.Hour)
 	fixture.orders.specs = nil
-	result, err := service.FlattenLogicalAccount(context.Background(), command)
+	result, err := service.DelistFlattenLogicalAccount(context.Background(), command)
 	require.NoError(t, err)
-	require.Equal(t, string(operatordomain.StatusRunning), result.Action.Status, "还有结果未知的子单，不能先记结束")
-	require.Equal(t, string(operatordomain.StatusPartial), result.FinishingStatus)
+	require.Equal(t, store.ActionStatusRunning, result.Action.Status, "还有结果未知的子单，不能先记结束")
+	require.Equal(t, store.ActionStatusPartial, result.FinishingStatus)
 	require.Empty(t, fixture.orders.specs)
 
 	// 解析出来退回待提交：恢复时丢弃并记 PARTIAL，不再下单。
@@ -110,12 +109,12 @@ func TestDelistDeadlineWaitsForUnknownChildThenFinishes(t *testing.T) {
 	require.NoError(t, service.ResumeOperatorAction(context.Background(), stored))
 	stored, err = fixture.store.GetOperatorAction(context.Background(), "space-1", "delist-unknown")
 	require.NoError(t, err)
-	require.Equal(t, string(operatordomain.StatusPartial), stored.Status)
+	require.Equal(t, store.ActionStatusPartial, stored.Status)
 	require.Equal(t, "CANCELED", childState(t, fixture, "child-unknown"))
 	require.Empty(t, fixture.orders.specs)
-	decoded, err := decodeFlattenResult(stored)
+	decoded, err := decodeFlattenState(stored)
 	require.NoError(t, err)
-	require.Empty(t, decoded.FinishingStatus)
+	require.Empty(t, decoded.progress.FinishingStatus)
 }
 
 // 已解除禁止又过了截止时间：先看解除禁止，撤掉本动作的单后记 COMPLETED 并带“已解除禁止”标记，不记 PARTIAL。
@@ -126,7 +125,7 @@ func TestDelistUnblockBeatsDeadline(t *testing.T) {
 	command.DeadlineAt = fixture.now.Add(10 * time.Minute).UnixMilli()
 	fixture.orders.nextID = "child-open"
 	fixture.orders.leaveOpen = map[string]bool{"child-open": true}
-	_, err := fixture.service().FlattenLogicalAccount(context.Background(), command)
+	_, err := fixture.service().DelistFlattenLogicalAccount(context.Background(), command)
 	require.NoError(t, err)
 
 	_, err = storetest.UnblockInstrument(fixture.store, "binance", "swap", "BTCUSDT")
@@ -134,14 +133,14 @@ func TestDelistUnblockBeatsDeadline(t *testing.T) {
 	fixture.now = fixture.now.Add(15 * time.Minute)
 
 	// 撤单还没确认：等撤单确认，不因为过了截止时间就压成 PARTIAL。
-	result, err := fixture.service().FlattenLogicalAccount(context.Background(), command)
+	result, err := fixture.service().DelistFlattenLogicalAccount(context.Background(), command)
 	require.NoError(t, err)
-	require.Equal(t, string(operatordomain.StatusRunning), result.Action.Status)
+	require.Equal(t, store.ActionStatusRunning, result.Action.Status)
 
 	fixture.orders.leaveOpen = nil
-	result, err = fixture.service().FlattenLogicalAccount(context.Background(), command)
+	result, err = fixture.service().DelistFlattenLogicalAccount(context.Background(), command)
 	require.NoError(t, err)
-	require.Equal(t, string(operatordomain.StatusCompleted), result.Action.Status)
+	require.Equal(t, store.ActionStatusCompleted, result.Action.Status)
 	require.True(t, result.Unblocked)
 	require.Equal(t, "CANCELED", childState(t, fixture, "child-open"))
 }
@@ -153,40 +152,54 @@ func TestDelistDeadlineRetryKeepsProgress(t *testing.T) {
 	command := delistCommand("delist-progress", "BTC-USDT-SWAP")
 	command.DeadlineAt = fixture.now.Add(time.Hour).UnixMilli()
 	fixture.orders.nextID = ""
-	_, err := fixture.service().FlattenLogicalAccount(context.Background(), command)
+	_, err := fixture.service().DelistFlattenLogicalAccount(context.Background(), command)
 	require.NoError(t, err)
 	require.NoError(t, fixture.store.DBForTest().Exec(`UPDATE t_trade_orders SET c_state = 'REJECTED', c_reject_reason = 'x', c_submitted_at = 1000, c_exchange_symbol = 'BTCUSDT' WHERE c_owner_id = 'delist-progress'`).Error)
 	currentRoundOrders(t, fixture, "delist-progress")
-	first, err := fixture.service().FlattenLogicalAccount(context.Background(), command)
+	first, err := fixture.service().DelistFlattenLogicalAccount(context.Background(), command)
 	require.NoError(t, err)
-	require.Equal(t, string(operatordomain.StatusPartial), first.Action.Status)
+	require.Equal(t, store.ActionStatusPartial, first.Action.Status)
 	require.NotEmpty(t, first.Accounts)
 
 	fixture.now = fixture.now.Add(2 * time.Hour)
-	second, err := fixture.service().FlattenLogicalAccount(context.Background(), command)
+	second, err := fixture.service().DelistFlattenLogicalAccount(context.Background(), command)
 	require.NoError(t, err)
-	require.Equal(t, string(operatordomain.StatusPartial), second.Action.Status)
+	require.Equal(t, store.ActionStatusPartial, second.Action.Status)
 	require.Equal(t, first.Accounts[0].TradingAccountID, second.Accounts[0].TradingAccountID)
 	require.Len(t, second.Accounts[0].Remaining, len(first.Accounts[0].Remaining))
 	require.Equal(t, first.Accounts[0].Remaining[0].Quantity, second.Accounts[0].Remaining[0].Quantity)
 	require.Equal(t, first.Accounts[0].Remaining[0].Reason, second.Accounts[0].Remaining[0].Reason)
 }
 
-// 一轮执行中途过了截止时间：后面的单不再下。这里用现货、合约各有持仓的账户，第一笔（现货）提交时把时钟拨过截止时间，
-// 同一轮的第二笔（合约）就不下了。
+// 一轮执行中途过了截止时间：后面的单不再下。这里让两个成员都持有 BTC-USDT-SWAP，第一个成员提交时把时钟拨过截止时间，
+// 同一轮的第二个成员就不下了。
 func TestDeadlineCheckedBeforeEveryOrder(t *testing.T) {
 	fixture := newMixedFlattenFixture(t)
-	command := flattenCommand("deadline-midway")
+	fixture.block(t, "swap", "BTCUSDT")
+	require.NoError(t, fixture.store.DBForTest().Exec(`UPDATE t_trading_accounts SET c_exchange = 'binance', c_markets = 'spot,swap', c_margin_mode = 'CROSS' WHERE c_trading_account_id = 'account-b'`).Error)
+	require.NoError(t, fixture.store.Transaction(context.Background(), func(tx *store.Tx) error {
+		swap := fixture.instrument("account-a")
+		swap.MarketType, swap.InstrumentID = "swap", "BTC-USDT-SWAP"
+		swap.Linear, swap.ContractValue, swap.ContractValueAsset = true, "1", "BTC"
+		if err := tx.UpsertInstrument(swap); err != nil {
+			return err
+		}
+		return tx.UpsertPosition(store.PositionRecord{
+			SpaceID: "space-1", TradingAccountID: "account-b", MarketType: "swap", ExchangeSymbol: "BTCUSDT", PositionSide: "NET",
+			SignedQuantity: "4", EntryPrice: "100", MarkPrice: "100", Leverage: "5", MarginMode: "CROSS", ExchangeUpdatedAt: fixture.now.UnixMilli(),
+		})
+	}))
+	command := delistCommand("deadline-midway", "BTC-USDT-SWAP")
 	command.DeadlineAt = fixture.now.Add(time.Minute).UnixMilli()
 	fixture.orders.nextID = ""
 	service := fixture.service()
 	service.Orders = advanceOnSubmit{operatorOrderStub: fixture.orders, advance: func() { fixture.now = fixture.now.Add(2 * time.Minute) }}
 
-	result, err := service.FlattenLogicalAccount(context.Background(), command)
+	result, err := service.DelistFlattenLogicalAccount(context.Background(), command)
 	require.NoError(t, err)
 	require.Len(t, fixture.orders.specs, 1, "第一笔之后已过截止时间，第二笔不下")
-	require.Equal(t, string(operatordomain.StatusPartial), result.Action.Status)
-	require.Contains(t, result.Accounts[0].Error, errDelistDeadlinePassed.Error())
+	require.Equal(t, store.ActionStatusPartial, result.Action.Status)
+	require.Contains(t, result.Accounts[1].Error, errDelistDeadlinePassed.Error())
 }
 
 // advanceOnSubmit 在每次提交时调用 advance（拨时钟）。
@@ -211,7 +224,7 @@ func TestFlattenTimeoutDiscardsOwnPendingChild(t *testing.T) {
 	command := flattenCommand("flatten-timeout")
 	result, err := service.FlattenLogicalAccount(context.Background(), command)
 	require.NoError(t, err)
-	require.Equal(t, string(operatordomain.StatusRunning), result.Action.Status)
+	require.Equal(t, store.ActionStatusRunning, result.Action.Status)
 
 	fixture.now = time.Now().Add(31 * time.Minute)
 	stored, err := fixture.store.GetOperatorAction(context.Background(), "space-1", "flatten-timeout")
@@ -219,7 +232,7 @@ func TestFlattenTimeoutDiscardsOwnPendingChild(t *testing.T) {
 	require.NoError(t, service.ResumeOperatorAction(context.Background(), stored))
 	stored, err = fixture.store.GetOperatorAction(context.Background(), "space-1", "flatten-timeout")
 	require.NoError(t, err)
-	require.Equal(t, string(operatordomain.StatusPartial), stored.Status)
+	require.Equal(t, store.ActionStatusPartial, stored.Status)
 	require.Equal(t, "CANCELED", childState(t, fixture, pending))
 }
 
@@ -230,7 +243,7 @@ func TestDelistLimitPriceIsClampedToPriceBand(t *testing.T) {
 	require.NoError(t, fixture.store.DBForTest().Exec(`UPDATE t_trade_instruments SET c_min_sell_price_ratio = '0.98' WHERE c_instrument_id = 'BTC-USDT-SWAP'`).Error)
 	fixture.store.InvalidateCaches()
 
-	_, err := fixture.service().FlattenLogicalAccount(context.Background(), delistCommand("delist-band", "BTC-USDT-SWAP"))
+	_, err := fixture.service().DelistFlattenLogicalAccount(context.Background(), delistCommand("delist-band", "BTC-USDT-SWAP"))
 	require.NoError(t, err)
 	require.Len(t, fixture.orders.specs, 1)
 	require.Equal(t, "98.2", fixture.orders.specs[0].LimitPrice.String())
@@ -250,7 +263,7 @@ func (o failResolveOrders) ResolveUnknown(ctx context.Context, spaceID, orderID 
 }
 
 // startFinishingWithUnknownChild 让下架清仓留下一笔结果未知的子单并过截止时间，返回带着这笔子单解析错误的服务。
-func startFinishingWithUnknownChild(t *testing.T, fixture *operatorFixture, actionID, childID string, resolveErr error) (*Service, FlattenCommand) {
+func startFinishingWithUnknownChild(t *testing.T, fixture *operatorFixture, actionID, childID string, resolveErr error) (*Service, DelistFlattenCommand) {
 	t.Helper()
 	fixture.block(t, "swap", "BTCUSDT")
 	command := delistCommand(actionID, "BTC-USDT-SWAP")
@@ -259,7 +272,7 @@ func startFinishingWithUnknownChild(t *testing.T, fixture *operatorFixture, acti
 	keep := keepPendingOrders{operatorOrderStub: fixture.orders, keep: map[string]bool{childID: true}}
 	service := fixture.service()
 	service.Orders = keep
-	_, err := service.FlattenLogicalAccount(context.Background(), command)
+	_, err := service.DelistFlattenLogicalAccount(context.Background(), command)
 	require.NoError(t, err)
 	require.NoError(t, fixture.store.DBForTest().Exec(`UPDATE t_trade_orders SET c_state = 'SUBMIT_UNKNOWN', c_submitted_at = 1 WHERE c_order_id = ?`, childID).Error)
 	service.Orders = failResolveOrders{keepPendingOrders: keep, resolveErr: map[string]error{childID: resolveErr}}
@@ -268,16 +281,16 @@ func startFinishingWithUnknownChild(t *testing.T, fixture *operatorFixture, acti
 	return service, command
 }
 
-func resumeStored(t *testing.T, fixture *operatorFixture, service *Service, actionID string) FlattenResult {
+func resumeStored(t *testing.T, fixture *operatorFixture, service *Service, actionID string) DelistFlattenResult {
 	t.Helper()
 	stored, err := fixture.store.GetOperatorAction(context.Background(), "space-1", actionID)
 	require.NoError(t, err)
 	require.NoError(t, service.ResumeOperatorAction(context.Background(), stored), "子单解析失败是本动作的账户问题，不能让工作线程报错")
 	stored, err = fixture.store.GetOperatorAction(context.Background(), "space-1", actionID)
 	require.NoError(t, err)
-	decoded, err := decodeFlattenResult(stored)
+	decoded, err := decodeFlattenState(stored)
 	require.NoError(t, err)
-	return decoded
+	return delistFlattenResultFromState(decoded)
 }
 
 // 收尾时子单解析一直报错（例如凭证失效）：动作保持运行最多 30 分钟（从进入收尾算起，重启后照样算），
@@ -289,10 +302,10 @@ func TestFlattenFinishingGivesUpAfterTimeout(t *testing.T) {
 	service, command := startFinishingWithUnknownChild(t, fixture, "delist-stuck", "child-stuck", authErr)
 	enteredAt := fixture.now
 
-	result, err := service.FlattenLogicalAccount(context.Background(), command)
+	result, err := service.DelistFlattenLogicalAccount(context.Background(), command)
 	require.NoError(t, err, "解析失败不作为调用错误返回")
-	require.Equal(t, string(operatordomain.StatusRunning), result.Action.Status)
-	require.Equal(t, string(operatordomain.StatusPartial), result.FinishingStatus)
+	require.Equal(t, store.ActionStatusRunning, result.Action.Status)
+	require.Equal(t, store.ActionStatusPartial, result.FinishingStatus)
 	require.Equal(t, enteredAt.UnixMilli(), result.FinishingSince)
 	require.Contains(t, result.Action.LastError, "child-stuck")
 
@@ -301,13 +314,13 @@ func TestFlattenFinishingGivesUpAfterTimeout(t *testing.T) {
 	restarted := fixture.service()
 	restarted.Orders = service.Orders
 	decoded := resumeStored(t, fixture, restarted, "delist-stuck")
-	require.Equal(t, string(operatordomain.StatusRunning), decoded.Action.Status)
+	require.Equal(t, store.ActionStatusRunning, decoded.Action.Status)
 	require.Equal(t, enteredAt.UnixMilli(), decoded.FinishingSince, "重启后不重新计时")
 
 	// 满 30 分钟：落成 PARTIAL，子单号写进结果。
 	fixture.now = enteredAt.Add(30 * time.Minute)
 	decoded = resumeStored(t, fixture, restarted, "delist-stuck")
-	require.Equal(t, string(operatordomain.StatusPartial), decoded.Action.Status)
+	require.Equal(t, store.ActionStatusPartial, decoded.Action.Status)
 	require.Equal(t, []string{"child-stuck"}, decoded.ManualCheckOrderIDs)
 	require.Empty(t, decoded.FinishingStatus)
 	require.Zero(t, decoded.FinishingSince)
@@ -323,33 +336,33 @@ func TestFlattenFinishingGivesUpOnSharedErrorAfterTimeout(t *testing.T) {
 	service, command := startFinishingWithUnknownChild(t, fixture, "delist-shared", "child-shared", errors.New("disk I/O error"))
 	enteredAt := fixture.now
 
-	result, err := service.FlattenLogicalAccount(context.Background(), command)
+	result, err := service.DelistFlattenLogicalAccount(context.Background(), command)
 	require.NoError(t, err, "收拾子单的错误只记在动作上")
-	require.Equal(t, string(operatordomain.StatusRunning), result.Action.Status)
-	require.Equal(t, string(operatordomain.StatusPartial), result.FinishingStatus)
+	require.Equal(t, store.ActionStatusRunning, result.Action.Status)
+	require.Equal(t, store.ActionStatusPartial, result.FinishingStatus)
 	require.Equal(t, enteredAt.UnixMilli(), result.FinishingSince)
 
-	resume := func() (FlattenResult, error) {
+	resume := func() (DelistFlattenResult, error) {
 		stored, getErr := fixture.store.GetOperatorAction(context.Background(), "space-1", "delist-shared")
 		require.NoError(t, getErr)
 		resumeErr := service.ResumeOperatorAction(context.Background(), stored)
 		stored, getErr = fixture.store.GetOperatorAction(context.Background(), "space-1", "delist-shared")
 		require.NoError(t, getErr)
-		decoded, decodeErr := decodeFlattenResult(stored)
+		decoded, decodeErr := decodeFlattenState(stored)
 		require.NoError(t, decodeErr)
-		return decoded, resumeErr
+		return delistFlattenResultFromState(decoded), resumeErr
 	}
 	fixture.now = enteredAt.Add(29 * time.Minute)
 	decoded, err := resume()
 	require.NoError(t, err)
-	require.Equal(t, string(operatordomain.StatusRunning), decoded.Action.Status)
+	require.Equal(t, store.ActionStatusRunning, decoded.Action.Status)
 	require.Contains(t, decoded.Action.LastError, "disk I/O error")
 	require.Equal(t, enteredAt.UnixMilli(), decoded.FinishingSince, "不重新计时")
 
 	fixture.now = enteredAt.Add(30 * time.Minute)
 	decoded, err = resume()
 	require.NoError(t, err)
-	require.Equal(t, string(operatordomain.StatusPartial), decoded.Action.Status)
+	require.Equal(t, store.ActionStatusPartial, decoded.Action.Status)
 	require.Equal(t, []string{"child-shared"}, decoded.ManualCheckOrderIDs)
 	require.Empty(t, decoded.FinishingStatus)
 	require.Zero(t, decoded.FinishingSince)
@@ -396,14 +409,14 @@ func TestFlattenFinishingBudgetEndDiscardsPendingAndRespectsTimeout(t *testing.T
 		Err: &exchange.Error{Kind: exchange.ErrorAuthentication, Code: "-2015"}}
 	service, command := startFinishingWithUnknownChild(t, fixture, "delist-budget", "child-budget-a", authErr)
 	enteredAt := fixture.now
-	result, err := service.FlattenLogicalAccount(context.Background(), command)
+	result, err := service.DelistFlattenLogicalAccount(context.Background(), command)
 	require.NoError(t, err)
-	require.Equal(t, string(operatordomain.StatusRunning), result.Action.Status)
+	require.Equal(t, store.ActionStatusRunning, result.Action.Status)
 	require.Equal(t, enteredAt.UnixMilli(), result.FinishingSince)
 	operatorChild(t, fixture, "account-b", "delist-budget", "child-budget-b", string(orderdomain.Pending))
 	failing := service.Orders.(failResolveOrders)
 
-	resumeCanceled := func() FlattenResult {
+	resumeCanceled := func() DelistFlattenResult {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		service.Orders = cancelOnResolve{failResolveOrders: failing, cancel: cancel}
@@ -413,15 +426,15 @@ func TestFlattenFinishingBudgetEndDiscardsPendingAndRespectsTimeout(t *testing.T
 		require.True(t, err == nil || ActionScopedError(err), "预算用完不能被当成共享故障：%v", err)
 		stored, err = fixture.store.GetOperatorAction(context.Background(), "space-1", "delist-budget")
 		require.NoError(t, err)
-		decoded, err := decodeFlattenResult(stored)
+		decoded, err := decodeFlattenState(stored)
 		require.NoError(t, err)
-		return decoded
+		return delistFlattenResultFromState(decoded)
 	}
 
 	// 上限之内：保持收尾，B 的待提交子单已丢弃，A 那笔留给下次。
 	fixture.now = enteredAt.Add(10 * time.Minute)
 	decoded := resumeCanceled()
-	require.Equal(t, string(operatordomain.StatusRunning), decoded.Action.Status)
+	require.Equal(t, store.ActionStatusRunning, decoded.Action.Status)
 	require.Equal(t, enteredAt.UnixMilli(), decoded.FinishingSince, "不重新计时")
 	require.Equal(t, "CANCELED", childState(t, fixture, "child-budget-b"), "第一步只读写本地库，预算用完也照样丢弃待提交子单")
 	require.Equal(t, string(orderdomain.SubmitUnknown), childState(t, fixture, "child-budget-a"))
@@ -430,7 +443,7 @@ func TestFlattenFinishingBudgetEndDiscardsPendingAndRespectsTimeout(t *testing.T
 	// 满 30 分钟预算仍每次用完：照常落成，A 交给人工核对。
 	fixture.now = enteredAt.Add(30 * time.Minute)
 	decoded = resumeCanceled()
-	require.Equal(t, string(operatordomain.StatusPartial), decoded.Action.Status)
+	require.Equal(t, store.ActionStatusPartial, decoded.Action.Status)
 	require.Equal(t, []string{"child-budget-a"}, decoded.ManualCheckOrderIDs)
 	require.True(t, unsettledNoted(fixture, "delist-budget", "需人工核对"))
 	require.False(t, unsettledNoted(fixture, "delist-budget", "读写不了子单"), "不能记成共享故障")
@@ -443,9 +456,9 @@ func TestFlattenFinishingSharedErrorListsChildrenOfAllMembers(t *testing.T) {
 	fixture := newMixedFlattenFixture(t)
 	service, command := startFinishingWithUnknownChild(t, fixture, "delist-shared-all", "child-shared-a", errors.New("disk I/O error"))
 	enteredAt := fixture.now
-	result, err := service.FlattenLogicalAccount(context.Background(), command)
+	result, err := service.DelistFlattenLogicalAccount(context.Background(), command)
 	require.NoError(t, err)
-	require.Equal(t, string(operatordomain.StatusRunning), result.Action.Status)
+	require.Equal(t, store.ActionStatusRunning, result.Action.Status)
 	operatorChild(t, fixture, "account-b", "delist-shared-all", "child-shared-b-pending", string(orderdomain.Pending))
 	operatorChild(t, fixture, "account-b", "delist-shared-all", "child-shared-b-unknown", string(orderdomain.SubmitUnknown))
 
@@ -455,10 +468,10 @@ func TestFlattenFinishingSharedErrorListsChildrenOfAllMembers(t *testing.T) {
 	require.NoError(t, service.ResumeOperatorAction(context.Background(), stored))
 	stored, err = fixture.store.GetOperatorAction(context.Background(), "space-1", "delist-shared-all")
 	require.NoError(t, err)
-	decoded, err := decodeFlattenResult(stored)
+	decoded, err := decodeFlattenState(stored)
 	require.NoError(t, err)
-	require.Equal(t, string(operatordomain.StatusPartial), decoded.Action.Status)
-	require.Equal(t, []string{"child-shared-a"}, decoded.ManualCheckOrderIDs, "只有 A 那笔没收拾掉")
+	require.Equal(t, store.ActionStatusPartial, decoded.action.Status)
+	require.Equal(t, []string{"child-shared-a"}, decoded.progress.ManualCheckOrderIDs, "只有 A 那笔没收拾掉")
 	require.Equal(t, "CANCELED", childState(t, fixture, "child-shared-b-pending"), "待提交的子单丢弃，释放资金预留")
 	require.NotEqual(t, string(orderdomain.SubmitUnknown), childState(t, fixture, "child-shared-b-unknown"), "A 的失败不挡 B，B 的结果未知子单照样解析")
 	require.True(t, unsettledNoted(fixture, "delist-shared-all", "没收拾掉"))
@@ -481,9 +494,9 @@ func TestFlattenFinishingReleasesUnsettleableChild(t *testing.T) {
 			fixture := newMixedFlattenFixture(t)
 			service, command := startFinishingWithUnknownChild(t, fixture, "delist-gone", "child-gone", tc.err)
 
-			result, err := service.FlattenLogicalAccount(context.Background(), command)
+			result, err := service.DelistFlattenLogicalAccount(context.Background(), command)
 			require.NoError(t, err)
-			require.Equal(t, string(operatordomain.StatusPartial), result.Action.Status)
+			require.Equal(t, store.ActionStatusPartial, result.Action.Status)
 			require.Equal(t, []string{"child-gone"}, result.ManualCheckOrderIDs)
 			require.Empty(t, result.FinishingStatus)
 			require.Empty(t, fixture.orders.specs)
@@ -500,19 +513,19 @@ func TestFlattenFinishingWaitsForMissingSession(t *testing.T) {
 	service, command := startFinishingWithUnknownChild(t, fixture, "delist-nosession", "child-nosession", noSession)
 	enteredAt := fixture.now
 
-	result, err := service.FlattenLogicalAccount(context.Background(), command)
+	result, err := service.DelistFlattenLogicalAccount(context.Background(), command)
 	require.NoError(t, err)
-	require.Equal(t, string(operatordomain.StatusRunning), result.Action.Status, "没有会话不当场放行")
-	require.Equal(t, string(operatordomain.StatusPartial), result.FinishingStatus)
+	require.Equal(t, store.ActionStatusRunning, result.Action.Status, "没有会话不当场放行")
+	require.Equal(t, store.ActionStatusPartial, result.FinishingStatus)
 	require.Empty(t, result.ManualCheckOrderIDs)
 
 	fixture.now = enteredAt.Add(29 * time.Minute)
 	decoded := resumeStored(t, fixture, service, "delist-nosession")
-	require.Equal(t, string(operatordomain.StatusRunning), decoded.Action.Status)
+	require.Equal(t, store.ActionStatusRunning, decoded.Action.Status)
 
 	fixture.now = enteredAt.Add(30 * time.Minute)
 	decoded = resumeStored(t, fixture, service, "delist-nosession")
-	require.Equal(t, string(operatordomain.StatusPartial), decoded.Action.Status)
+	require.Equal(t, store.ActionStatusPartial, decoded.Action.Status)
 	require.Equal(t, []string{"child-nosession"}, decoded.ManualCheckOrderIDs)
 	require.Empty(t, decoded.FinishingStatus)
 	require.Empty(t, fixture.orders.specs, "收尾期间不下单")
@@ -573,9 +586,9 @@ func TestSettleFlattenChildrenKeepsErrorsOnTheAction(t *testing.T) {
 				service.Orders = cancelOnResolve{failResolveOrders: service.Orders.(failResolveOrders), cancel: cancel}
 			}
 
-			result, err := service.FlattenLogicalAccount(ctx, command)
-			require.Equal(t, string(operatordomain.StatusRunning), result.Action.Status)
-			require.Equal(t, string(operatordomain.StatusPartial), result.FinishingStatus, "收拾不完就保持收尾")
+			result, err := service.DelistFlattenLogicalAccount(ctx, command)
+			require.Equal(t, store.ActionStatusRunning, result.Action.Status)
+			require.Equal(t, store.ActionStatusPartial, result.FinishingStatus, "收拾不完就保持收尾")
 			require.NoError(t, err, "收拾子单的错误只记在动作上，不作为调用错误返回")
 			stored, getErr := fixture.store.GetOperatorAction(context.Background(), "space-1", "delist-settle")
 			require.NoError(t, getErr)
@@ -599,14 +612,21 @@ func TestActionScopedErrorCoversMemberRemovalAndConflict(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fixture := newMixedFlattenFixture(t)
-			command := flattenCommand("flatten-removed")
-			command.TradingAccountID, command.Exchange, command.InstrumentID = tc.account, tc.exchange, tc.instrument
-			_, err := fixture.service().FlattenLogicalAccount(context.Background(), command)
+			var err error
+			if tc.instrument != "" {
+				command := delistCommand("flatten-removed", tc.instrument)
+				command.Exchange = tc.exchange
+				_, err = fixture.service().DelistFlattenLogicalAccount(context.Background(), command)
+			} else {
+				command := flattenCommand("flatten-removed")
+				command.TradingAccountID = tc.account
+				_, err = fixture.service().FlattenLogicalAccount(context.Background(), command)
+			}
 			require.ErrorIs(t, err, ErrNotInLogicalAccount)
 			require.True(t, ActionScopedError(err))
 			stored, getErr := fixture.store.GetOperatorAction(context.Background(), "space-1", "flatten-removed")
 			require.NoError(t, getErr)
-			require.Equal(t, string(operatordomain.StatusFailed), stored.Status)
+			require.Equal(t, store.ActionStatusFailed, stored.Status)
 
 			require.NoError(t, fixture.store.DBForTest().Exec(`UPDATE t_operator_actions SET c_status = 'RUNNING' WHERE c_action_id = 'flatten-removed'`).Error)
 			stored, getErr = fixture.store.GetOperatorAction(context.Background(), "space-1", "flatten-removed")
@@ -661,7 +681,7 @@ func TestFlattenFinishingDiscardLockWaitIsActionScoped(t *testing.T) {
 	require.Equal(t, "CANCELED", childState(t, fixture, "child-lock-b"), "B 的待提交子单当轮丢弃")
 	require.Equal(t, []string{"child-lock-a", "child-lock-b"}, attempts, "A 等锁超时一次后，它余下的待提交子单这一轮不再试")
 	decoded := resumeStoredNoAssert(t, fixture, "delist-lock")
-	require.Equal(t, string(operatordomain.StatusRunning), decoded.Action.Status)
+	require.Equal(t, store.ActionStatusRunning, decoded.Action.Status)
 	require.False(t, unsettledNoted(fixture, "delist-lock", "读写不了子单"))
 }
 
@@ -702,17 +722,17 @@ func TestFlattenFinishingHungResolveDoesNotStarveOtherMembers(t *testing.T) {
 	require.NoError(t, err, "解析挂住只记在本动作上")
 	require.Equal(t, string(orderdomain.SubmitUnknown), childState(t, fixture, "child-hang-a"))
 	require.Equal(t, "CANCELED", childState(t, fixture, "child-ok-b"), "B 的子单轮得到，解析后退回待提交就丢弃")
-	require.Equal(t, string(operatordomain.StatusRunning), resumeStoredNoAssert(t, fixture, "delist-hang").Action.Status)
+	require.Equal(t, store.ActionStatusRunning, resumeStoredNoAssert(t, fixture, "delist-hang").Action.Status)
 }
 
 // resumeStoredNoAssert 只读出动作当前的结果，不再恢复一次。
-func resumeStoredNoAssert(t *testing.T, fixture *operatorFixture, actionID string) FlattenResult {
+func resumeStoredNoAssert(t *testing.T, fixture *operatorFixture, actionID string) DelistFlattenResult {
 	t.Helper()
 	stored, err := fixture.store.GetOperatorAction(context.Background(), "space-1", actionID)
 	require.NoError(t, err)
-	decoded, err := decodeFlattenResult(stored)
+	decoded, err := decodeFlattenState(stored)
 	require.NoError(t, err)
-	return decoded
+	return delistFlattenResultFromState(decoded)
 }
 
 // 某个账户的子单列不出来（读库报错，这里用一行坏数据模拟）：记为没列全，其余账户照常收拾；未满 30 分钟保持收尾，
@@ -730,18 +750,18 @@ func TestFlattenFinishingIncompleteListingRespectsTimeout(t *testing.T) {
 	require.Error(t, listErr, "坏数据要让列子单报错")
 
 	decoded := resumeStored(t, fixture, service, "delist-list")
-	require.Equal(t, string(operatordomain.StatusRunning), decoded.Action.Status, "没列全就保持收尾")
+	require.Equal(t, store.ActionStatusRunning, decoded.Action.Status, "没列全就保持收尾")
 	require.Equal(t, enteredAt.UnixMilli(), decoded.FinishingSince)
 	fixture.now = enteredAt.Add(29 * time.Minute)
 	decoded = resumeStored(t, fixture, service, "delist-list")
-	require.Equal(t, string(operatordomain.StatusRunning), decoded.Action.Status)
+	require.Equal(t, store.ActionStatusRunning, decoded.Action.Status)
 	require.Equal(t, enteredAt.UnixMilli(), decoded.FinishingSince, "不重新计时")
 	require.Equal(t, "CANCELED", childState(t, fixture, "child-list-a"), "其余账户照常收拾")
 	require.Contains(t, decoded.Action.LastError, "account-b")
 
 	fixture.now = enteredAt.Add(30 * time.Minute)
 	decoded = resumeStored(t, fixture, service, "delist-list")
-	require.Equal(t, string(operatordomain.StatusPartial), decoded.Action.Status)
+	require.Equal(t, store.ActionStatusPartial, decoded.Action.Status)
 	require.True(t, unsettledNoted(fixture, "delist-list", "没能列全"))
 	require.Empty(t, fixture.orders.specs, "收尾期间不下单")
 }

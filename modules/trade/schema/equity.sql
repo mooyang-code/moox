@@ -7,7 +7,7 @@ CREATE TABLE IF NOT EXISTS t_account_equity_points (
     c_used_margin TEXT NOT NULL,
     c_unrealized_pnl TEXT,
     c_source_time INTEGER NOT NULL,
-    c_mtime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     FOREIGN KEY (c_space_id, c_trading_account_id)
         REFERENCES t_trading_accounts (c_space_id, c_trading_account_id),
     PRIMARY KEY (c_space_id, c_trading_account_id, c_bucket_time)
@@ -21,7 +21,7 @@ FOR EACH ROW
 WHEN NEW.c_mtime = OLD.c_mtime
 BEGIN
     UPDATE t_account_equity_points
-    SET c_mtime = CURRENT_TIMESTAMP
+    SET c_mtime = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)
     WHERE c_space_id = OLD.c_space_id
         AND c_trading_account_id = OLD.c_trading_account_id
         AND c_bucket_time = OLD.c_bucket_time;
@@ -36,7 +36,7 @@ CREATE TABLE IF NOT EXISTS t_logical_account_equity_points (
     c_used_margin TEXT NOT NULL,
     c_unrealized_pnl TEXT,
     c_source_time INTEGER NOT NULL,
-    c_mtime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     FOREIGN KEY (c_space_id, c_logical_account_id)
         REFERENCES t_logical_accounts (c_space_id, c_logical_account_id),
     PRIMARY KEY (c_space_id, c_logical_account_id, c_bucket_time)
@@ -50,7 +50,7 @@ FOR EACH ROW
 WHEN NEW.c_mtime = OLD.c_mtime
 BEGIN
     UPDATE t_logical_account_equity_points
-    SET c_mtime = CURRENT_TIMESTAMP
+    SET c_mtime = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)
     WHERE c_space_id = OLD.c_space_id
         AND c_logical_account_id = OLD.c_logical_account_id
         AND c_bucket_time = OLD.c_bucket_time;

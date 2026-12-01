@@ -7,8 +7,34 @@ import (
 	"fmt"
 	"time"
 
-	operatordomain "github.com/mooyang-code/moox/modules/trade/internal/domain/operator"
 	"gorm.io/gorm"
+)
+
+var ErrInvalidOperatorAction = errors.New("人工操作记录不合法")
+
+const (
+	// ActionManualOrder 是人工下单，按组合的控制模式决定要不要先接管（见 operator.Service.PlaceOrder）。
+	ActionManualOrder = "MANUAL_ORDER"
+	ActionCancelOrder = "CANCEL_ORDER"
+	ActionFlatten     = "FLATTEN"
+	// ActionReduce 按比例减仓，清仓就是比例为 100% 的减仓。
+	ActionReduce = "REDUCE"
+	// ActionDelistFlatten 对单个下架标的清仓，不暂停组合。
+	ActionDelistFlatten = "DELIST_FLATTEN"
+)
+
+// 操作动作的触发来源；程序按本字段识别风控/下架/人工动作，不依赖 ActionID 前缀。
+const (
+	ActionSourceUser   = "USER"
+	ActionSourceMargin = "MARGIN"
+	ActionSourceDelist = "DELIST"
+)
+
+const (
+	ActionStatusRunning   = "RUNNING"
+	ActionStatusCompleted = "COMPLETED"
+	ActionStatusPartial   = "PARTIAL"
+	ActionStatusFailed    = "FAILED"
 )
 
 type OperatorActionRecord struct {
@@ -27,6 +53,43 @@ type OperatorActionRecord struct {
 	UpdatedAt   time.Time
 }
 
+func (r OperatorActionRecord) Validate() error {
+	if blank(r.SpaceID) || blank(r.ActionID) || blank(r.LogicalAccountID) ||
+		blank(r.Reason) || blank(r.RequestJSON) ||
+		!validOperatorActionType(r.ActionType) || !validOperatorActionStatus(r.Status) ||
+		(r.Source != "" && !validOperatorActionSource(r.Source)) {
+		return fmt.Errorf("%w: 缺少必填字段或取值不受支持", ErrInvalidOperatorAction)
+	}
+	return nil
+}
+
+func validOperatorActionType(value string) bool {
+	switch value {
+	case ActionManualOrder, ActionCancelOrder, ActionFlatten, ActionReduce, ActionDelistFlatten:
+		return true
+	default:
+		return false
+	}
+}
+
+func validOperatorActionSource(value string) bool {
+	switch value {
+	case ActionSourceUser, ActionSourceMargin, ActionSourceDelist:
+		return true
+	default:
+		return false
+	}
+}
+
+func validOperatorActionStatus(value string) bool {
+	switch value {
+	case ActionStatusRunning, ActionStatusCompleted, ActionStatusPartial, ActionStatusFailed:
+		return true
+	default:
+		return false
+	}
+}
+
 type operatorActionRow struct {
 	SpaceID          string  `gorm:"column:c_space_id"`
 	ActionID         string  `gorm:"column:c_action_id"`
@@ -38,8 +101,8 @@ type operatorActionRow struct {
 	Status           string  `gorm:"column:c_status"`
 	ResultJSON       *string `gorm:"column:c_result_json"`
 	LastError        string  `gorm:"column:c_last_error"`
-	CreatedAt        int64   `gorm:"column:c_created_at"`
-	UpdatedAt        int64   `gorm:"column:c_updated_at"`
+	CreatedAt        int64   `gorm:"column:c_created_at;autoCreateTime:milli"`
+	UpdatedAt        int64   `gorm:"column:c_updated_at;autoUpdateTime:milli"`
 }
 
 func (operatorActionRow) TableName() string {
@@ -130,16 +193,16 @@ func normalizeOperatorAction(
 	}
 	record.RequestJSON = requestJSON
 	if record.Status == "" {
-		record.Status = string(operatordomain.StatusRunning)
+		record.Status = ActionStatusRunning
 	}
 	if record.Source == "" {
-		if record.ActionType == string(operatordomain.ActionDelistFlatten) {
-			record.Source = string(operatordomain.SourceDelist)
+		if record.ActionType == ActionDelistFlatten {
+			record.Source = ActionSourceDelist
 		} else {
-			record.Source = string(operatordomain.SourceUser)
+			record.Source = ActionSourceUser
 		}
 	}
-	if err := operatorActionDomain(record).Validate(); err != nil {
+	if err := record.Validate(); err != nil {
 		return OperatorActionRecord{}, fmt.Errorf("%w: %v", ErrInvalidRecord, err)
 	}
 	if record.ResultJSON != nil {
@@ -189,7 +252,7 @@ func (s *Store) ListRunningOperatorActions(
 	var rows []operatorActionRow
 	if err := s.db.WithContext(ctx).
 		Where("c_space_id = ? AND c_logical_account_id = ? AND c_status = ?",
-			spaceID, logicalAccountID, operatordomain.StatusRunning).
+			spaceID, logicalAccountID, ActionStatusRunning).
 		Order("c_created_at, c_action_id").
 		Find(&rows).Error; err != nil {
 		return nil, err
@@ -206,7 +269,7 @@ func (tx *Tx) RunningOperatorActionsOfType(spaceID, logicalAccountID, actionType
 	var rows []operatorActionRow
 	if err := tx.db.
 		Where("c_space_id = ? AND c_logical_account_id = ? AND c_action_type = ? AND c_status = ?",
-			spaceID, logicalAccountID, actionType, operatordomain.StatusRunning).
+			spaceID, logicalAccountID, actionType, ActionStatusRunning).
 		Order("c_created_at, c_action_id").
 		Find(&rows).Error; err != nil {
 		return nil, err
@@ -223,7 +286,7 @@ func (s *Store) ListAllRunningOperatorActions(
 ) ([]OperatorActionRecord, error) {
 	var rows []operatorActionRow
 	if err := s.db.WithContext(ctx).
-		Where("c_status = ?", operatordomain.StatusRunning).
+		Where("c_status = ?", ActionStatusRunning).
 		Order("c_space_id, c_created_at, c_action_id").
 		Find(&rows).Error; err != nil {
 		return nil, err
@@ -238,7 +301,7 @@ func (s *Store) ListAllRunningOperatorActions(
 func (tx *Tx) UpdateOperatorAction(
 	record OperatorActionRecord,
 ) error {
-	if err := operatorActionDomain(record).Validate(); err != nil {
+	if err := record.Validate(); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidRecord, err)
 	}
 	var resultJSON any
@@ -258,18 +321,6 @@ func (tx *Tx) UpdateOperatorAction(
 		record.SpaceID, record.ActionID,
 	)
 	return requireUpdated(result.Error, result.RowsAffected, "operator action")
-}
-
-func operatorActionDomain(record OperatorActionRecord) operatordomain.Action {
-	return operatordomain.Action{
-		SpaceID: record.SpaceID, ID: record.ActionID,
-		LogicalAccountID: record.LogicalAccountID,
-		Type:             operatordomain.ActionType(record.ActionType),
-		Source:           operatordomain.ActionSource(record.Source),
-		Reason:           record.Reason, RequestJSON: record.RequestJSON,
-		Status:     operatordomain.Status(record.Status),
-		ResultJSON: record.ResultJSON, LastError: record.LastError,
-	}
 }
 
 func operatorActionRecord(row operatorActionRow) OperatorActionRecord {
@@ -369,7 +420,7 @@ func (tx *Tx) LastMarginReduceAction(spaceID, logicalAccountID string) (*Operato
 
 func lastMarginReduceAction(db *gorm.DB, spaceID, logicalAccountID string) (*OperatorActionRecord, error) {
 	var rows []operatorActionRow
-	if err := db.Raw(queryLastMarginReduceAction, spaceID, logicalAccountID, string(operatordomain.ActionReduce), string(operatordomain.SourceMargin)).
+	if err := db.Raw(queryLastMarginReduceAction, spaceID, logicalAccountID, ActionReduce, ActionSourceMargin).
 		Scan(&rows).Error; err != nil {
 		return nil, err
 	}

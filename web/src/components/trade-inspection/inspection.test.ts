@@ -1,12 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  accountModeLabel,
-  fromInspection,
-  fromStoredInspection,
-  inspectionFailureNote,
-  inspectionRows,
-  inspectionVerdict
-} from "./inspection";
+import { accountModeLabel, fromInspection, inspectionFailureNote, inspectionRows, inspectionVerdict } from "./inspection";
 import {
   canTestConnection,
   exchangeFromProvider,
@@ -16,44 +9,28 @@ import {
 } from "./inspection-request";
 
 describe("检测结果的展示模型", () => {
-  it("RPC 返回按枚举转市场、读取阻断项", () => {
+  it("按强类型 ExchangeInspection 解析市场、阻断项与连续失败说明", () => {
     const view = fromInspection({
       account_mode: "BINANCE_STANDARD",
       can_withdraw: true,
       can_trade_spot: true,
       available_markets: ["spot", "swap"],
       blockers: [{ code: "withdraw_permission", message: "密钥带有提现权限" }],
-      inspected_at: "1790000000000"
+      inspected_at: "1790000000000",
+      consecutive_failures: 6,
+      last_failure: "HTTP 503"
     });
     expect(view.availableMarkets).toEqual(["spot", "swap"]);
     expect(view.inspectedAt).toBe(1790000000000);
     expect(inspectionVerdict(view)).toBe("blocked");
+    expect(inspectionFailureNote(view)).toContain("最近 6 次复查没有检测成功");
+    expect(inspectionFailureNote(view)).toContain("HTTP 503");
   });
 
-  it("账户里存的检测结果按后端存储的字段解析，零时间当作没有检测时间", () => {
-    const stored = JSON.stringify({
-      account_mode: "OKX_UNIFIED",
-      okx_acct_lv: "1",
-      position_mode: "ONE_WAY",
-      available_markets: ["spot"],
-      can_trade_spot: true,
-      inspected_at: "0001-01-01T00:00:00Z",
-      consecutive_failures: 6,
-      last_failure: "HTTP 503"
-    });
-    const view = fromStoredInspection(stored);
-    expect(view).not.toBeNull();
-    expect(view?.inspectedAt).toBe(0);
-    expect(view?.availableMarkets).toEqual(["spot"]);
-    expect(inspectionFailureNote(view!)).toContain("最近 6 次复查没有检测成功");
-    expect(inspectionFailureNote(view!)).toContain("HTTP 503");
-  });
-
-  it("没检测过的账户（空串、空对象、坏 JSON）没有检测结果", () => {
-    expect(fromStoredInspection("")).toBeNull();
-    expect(fromStoredInspection("{}")).toBeNull();
-    expect(fromStoredInspection("not json")).toBeNull();
-    expect(fromStoredInspection(undefined)).toBeNull();
+  it("缺省或零检测时间按 0 处理", () => {
+    expect(fromInspection(undefined).inspectedAt).toBe(0);
+    expect(fromInspection({ inspected_at: "0" }).inspectedAt).toBe(0);
+    expect(fromInspection({ inspected_at: "0001-01-01T00:00:00Z" }).inspectedAt).toBe(0);
   });
 
   it("明细行：普通账户显示万向划转权限，OKX 显示账户层级，测试网只说明跳过", () => {
