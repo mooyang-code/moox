@@ -1,14 +1,17 @@
 <template>
   <div class="moox-page tx-blocked">
     <div class="moox-inner">
-      <!-- 页面名称已在顶部页签里，这里不再重复标题；两段说明收进提示图标 -->
+      <!-- 页签样式与因子“计算任务”页一致：页签即页面标题，数量和说明放在下面一行 -->
+      <PageTitleTabs :model-value="tab" :items="TABS" aria-label="下架名单" @change="key => (tab = key as Tab)" />
+
       <div class="list-toolbar">
-        <a-tabs v-model:active-key="tab" size="medium" class="list-tabs">
-          <a-tab-pane key="delist" :title="`下架处理 ${delists.length}`" />
-          <a-tab-pane key="blocked" :title="`名单 ${rows.length}`" />
-        </a-tabs>
-        <InfoTip :text="tabDesc" />
-        <span v-if="tab === 'delist' && activeCount" class="tx-muted">进行中 {{ activeCount }} 条</span>
+        <span class="list-count">
+          <template v-if="tab === 'delist'">
+            共 {{ delists.length }} 条下架记录<template v-if="activeCount">，进行中 {{ activeCount }} 条</template>
+          </template>
+          <template v-else>共 {{ rows.length }} 个禁止交易的标的</template>
+          <InfoTip :text="tabDesc" />
+        </span>
         <span class="spacer" />
         <a-button :loading="loading" aria-label="刷新下架名单" @click="load">
           <template #icon><icon-refresh /></template>
@@ -92,6 +95,7 @@
 import { computed, nextTick, onBeforeUnmount, ref } from "vue";
 import { useRouter } from "vue-router";
 import InfoTip from "@/components/info-tip/index.vue";
+import PageTitleTabs from "@/components/page-title-tabs/index.vue";
 import { tradingAccountDetailPath } from "@/router/links";
 import TimeText from "@/components/time-text/index.vue";
 import { exchangeLabel, listBlockedInstruments } from "@/api/trade";
@@ -123,7 +127,12 @@ const requests = createLatestRequestGuard();
 
 // 两个页签：下架处理（默认）、名单
 const GLOBAL_NOTE = "全局生效，不分环境和空间：名单里的标的只减不增，不能交易时整项跳过；时间按 UTC 显示。";
-const tab = ref<"delist" | "blocked">("delist");
+type Tab = "delist" | "blocked";
+const TABS = [
+  { key: "delist", label: "下架处理" },
+  { key: "blocked", label: "禁止交易名单" }
+] as const;
+const tab = ref<Tab>("delist");
 const tabDesc = computed(() =>
   tab.value === "delist"
     ? `Trade 收到下架后立即禁止买入，下架前 24 小时、2 小时各规划一轮清仓（只平策略持有的部分），下架后 10 分钟核对；进行中的记录每 30 秒刷新，点一行查看清仓明细。${GLOBAL_NOTE}`
@@ -195,15 +204,11 @@ usePolling(load, 30_000, hasActive);
   flex-wrap: wrap;
   align-items: center;
   gap: var(--moox-space-3);
-  margin-bottom: var(--moox-space-3);
+  margin: var(--moox-space-3) 0;
 }
 
-.list-tabs {
-  min-width: 0;
-}
-
-.list-tabs :deep(.arco-tabs-content) {
-  display: none;
+.list-count {
+  color: var(--color-text-2);
 }
 
 .spacer {
