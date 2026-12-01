@@ -7,9 +7,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/trade/internal/application/fillreduce"
 	orderdomain "github.com/mooyang-code/moox/modules/trade/internal/domain/order"
+	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/execution"
+	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
 	"github.com/stretchr/testify/require"
 )
 
@@ -154,4 +157,169 @@ func TestSubmitBatchRequestsSessionSyncInsteadOfSyncing(t *testing.T) {
 			require.Equal(t, 1, syncer.calls)
 		}
 	}
+}
+
+type accountEligibilityMap map[string]store.TradingAccountRecord
+
+func (m accountEligibilityMap) ExecutionEligibility(_ context.Context, tradingAccountID string) (store.TradingAccountRecord, error) {
+	return m[tradingAccountID], nil
+}
+
+type perOrderAdapter struct {
+	*adapterStub
+	place func(context.Context, exchange.OrderRequest) (exchange.Order, error)
+}
+
+func (a *perOrderAdapter) PlaceOrder(ctx context.Context, request exchange.OrderRequest) (exchange.Order, error) {
+	return a.place(ctx, request)
+}
+
+// SubmitBatch 关准入路径必须持有对应账户的 accountLock，与 SetReady/同步等准入写入互斥。
+func TestSubmitBatchCloseReadinessAcquiresAccountLock(t *testing.T) {
+	ctx := context.Background()
+	service, db, stub := newTestService(t)
+	now := service.now()
+
+	account1 := executableAccount(exchange.MarketTypeSpot)
+	account2 := executableAccount(exchange.MarketTypeSpot)
+	account2.TradingAccountID = "account-2"
+	account2.Name = "secondary"
+	account2.CredentialSecretID = "secret-2"
+	require.NoError(t, db.Transaction(ctx, func(tx *store.Tx) error {
+		if err := tx.UpdateTradingAccountReadiness("space-1", account1.TradingAccountID, true, now.UnixMilli(), ""); err != nil {
+			return err
+		}
+		if err := tx.CreateTradingAccount(account2); err != nil {
+			return err
+		}
+		if err := tx.UpdateTradingAccountReadiness("space-1", account2.TradingAccountID, true, now.UnixMilli(), ""); err != nil {
+			return err
+		}
+		if err := tx.PauseLogicalAccount("space-1", "logical-1", store.UserPause("setup")); err != nil {
+			return err
+		}
+		if err := tx.PutLogicalAccountMember(store.LogicalAccountMemberRecord{
+			SpaceID: "space-1", LogicalAccountID: "logical-1",
+			TradingAccountID: account2.TradingAccountID, Enabled: true, Priority: 2,
+		}); err != nil {
+			return err
+		}
+		return tx.ResumeLogicalAccount("space-1", "logical-1")
+	}))
+
+	service.Validator.Accounts = accountEligibilityMap{
+		account1.TradingAccountID: account1,
+		account2.TradingAccountID: account2,
+	}
+	next := 0
+	service.NewOrderID = func() string { next++; return fmt.Sprintf("batch-order-%d", next) }
+
+	spec1 := testSpec(now)
+	spec1.TradingAccountID = account1.TradingAccountID
+	spec1.ClientOrderID = "client-filled"
+	order1, err := service.Place(ctx, "space-1", spec1)
+	require.NoError(t, err)
+
+	spec2 := testSpec(now)
+	spec2.TradingAccountID = account2.TradingAccountID
+	spec2.ClientOrderID = "client-open"
+	order2, err := service.Place(ctx, "space-1", spec2)
+	require.NoError(t, err)
+
+	secondStarted := make(chan struct{})
+	releaseSecond := make(chan struct{})
+	service.Adapters = batchAdapterSource{adapter: &perOrderAdapter{
+		adapterStub: stub,
+		place: func(_ context.Context, req exchange.OrderRequest) (exchange.Order, error) {
+			if req.ClientOrderID == "client-filled" {
+				return exchange.Order{
+					Market:          exchange.MarketTypeSpot,
+					ExchangeOrderID: "ex-filled",
+					Status:          exchange.OrderStatusPartiallyFilled,
+					FilledQuantity:  shared.MustDecimal("0.01"),
+					UpdatedAt:       now,
+				}, nil
+			}
+			close(secondStarted)
+			<-releaseSecond
+			return exchange.Order{
+				Market:          exchange.MarketTypeSpot,
+				ExchangeOrderID: "ex-open",
+				Status:          exchange.OrderStatusOpen,
+			}, nil
+		},
+	}}
+
+	type batchOutcome struct {
+		results []BatchResult
+		err     error
+	}
+	done := make(chan batchOutcome, 1)
+	go func() {
+		res, submitErr := service.SubmitBatch(ctx, "space-1", []string{string(order1.ID), string(order2.ID)})
+		done <- batchOutcome{results: res, err: submitErr}
+	}()
+
+	// 等第一笔带成交的订单完成回执落库（deliverSubmit 已释放 account-1 锁）且第二笔进入发送阶段。
+	<-secondStarted
+	require.Eventually(t, func() bool {
+		rec, getErr := db.GetOrder(ctx, "space-1", string(order1.ID))
+		return getErr == nil && rec.State == string(orderdomain.Open)
+	}, time.Second, time.Millisecond)
+
+	// 在整批发送结束前抢先持住 account-1 锁；此时 account-1 尚未关闭准入。
+	unlockAccount1, err := db.LockTradingAccountContext(ctx, account1.TradingAccountID)
+	require.NoError(t, err)
+	before, err := db.GetTradingAccountByID(ctx, account1.TradingAccountID)
+	require.NoError(t, err)
+	require.True(t, before.Ready)
+
+	// 放行第二笔订单，整批进入关准入阶段；因 account-1 锁被持有，必须等待而不能无锁写库。
+	close(releaseSecond)
+	select {
+	case outcome := <-done:
+		unlockAccount1()
+		t.Fatalf("SubmitBatch closed readiness without waiting for accountLock: %+v", outcome)
+	case <-time.After(50 * time.Millisecond):
+	}
+	stillHeld, err := db.GetTradingAccountByID(ctx, account1.TradingAccountID)
+	require.NoError(t, err)
+	require.True(t, stillHeld.Ready, "持锁期间准入不能被修改")
+
+	// 释放 account-1 锁后，关准入继续完成。
+	unlockAccount1()
+	select {
+	case outcome := <-done:
+		require.NoError(t, outcome.err)
+		require.Len(t, outcome.results, 2)
+	case <-time.After(time.Second):
+		t.Fatal("SubmitBatch did not finish after releasing accountLock")
+	}
+
+	after, err := db.GetTradingAccountByID(ctx, account1.TradingAccountID)
+	require.NoError(t, err)
+	require.False(t, after.Ready)
+	require.Equal(t, fillreduce.AwaitingBalanceReason, after.LastError)
+}
+
+func TestCloseBatchAccountReadinessHonorsLockDeadline(t *testing.T) {
+	ctx := context.Background()
+	service, db, _ := newTestService(t)
+	now := service.now()
+	require.NoError(t, db.Transaction(ctx, func(tx *store.Tx) error {
+		return tx.UpdateTradingAccountReadiness("space-1", "account-1", true, now.UnixMilli(), "")
+	}))
+
+	unlock, err := db.LockTradingAccountContext(ctx, "account-1")
+	require.NoError(t, err)
+	defer unlock()
+
+	shortCtx, cancel := context.WithTimeout(ctx, 30*time.Millisecond)
+	defer cancel()
+	err = service.closeBatchAccountReadiness(shortCtx, "space-1", "account-1")
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+
+	after, err := db.GetTradingAccountByID(ctx, "account-1")
+	require.NoError(t, err)
+	require.True(t, after.Ready)
 }
