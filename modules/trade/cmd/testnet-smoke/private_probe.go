@@ -4,57 +4,132 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/execution"
 )
 
+type probeEventKey struct {
+	market        exchange.MarketType
+	clientOrderID string
+}
+
 type privateOrderProbe struct {
-	mu      sync.Mutex
-	seen    map[string]struct{}
-	waiters map[string]chan struct{}
+	subscribeCount atomic.Int32
+	activeStreams  atomic.Int32
+	peakStreams    atomic.Int32
+
+	mu          sync.Mutex
+	seenOrders  map[probeEventKey]struct{}
+	orderWaiter map[probeEventKey]chan struct{}
+	seenFills   map[probeEventKey]struct{}
+	fillWaiter  map[probeEventKey]chan struct{}
 }
 
 func newPrivateOrderProbe() *privateOrderProbe {
 	return &privateOrderProbe{
-		seen:    make(map[string]struct{}),
-		waiters: make(map[string]chan struct{}),
+		seenOrders:  make(map[probeEventKey]struct{}),
+		orderWaiter: make(map[probeEventKey]chan struct{}),
+		seenFills:   make(map[probeEventKey]struct{}),
+		fillWaiter:  make(map[probeEventKey]chan struct{}),
 	}
 }
 
-func (p *privateOrderProbe) observe(clientOrderID string) {
+func (p *privateOrderProbe) enterSubscribe() func() {
+	if p == nil {
+		return func() {}
+	}
+	p.subscribeCount.Add(1)
+	active := p.activeStreams.Add(1)
+	for {
+		peak := p.peakStreams.Load()
+		if active <= peak || p.peakStreams.CompareAndSwap(peak, active) {
+			break
+		}
+	}
+	return func() {
+		p.activeStreams.Add(-1)
+	}
+}
+
+func (p *privateOrderProbe) subscribeCalls() int32 {
+	if p == nil {
+		return 0
+	}
+	return p.subscribeCount.Load()
+}
+
+func (p *privateOrderProbe) peakActiveStreams() int32 {
+	if p == nil {
+		return 0
+	}
+	return p.peakStreams.Load()
+}
+
+func (p *privateOrderProbe) observeOrder(market exchange.MarketType, clientOrderID string) {
 	if p == nil || clientOrderID == "" {
 		return
 	}
+	key := probeEventKey{market: market, clientOrderID: clientOrderID}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.seen[clientOrderID] = struct{}{}
-	if waiter := p.waiters[clientOrderID]; waiter != nil {
+	p.seenOrders[key] = struct{}{}
+	if waiter := p.orderWaiter[key]; waiter != nil {
 		close(waiter)
-		delete(p.waiters, clientOrderID)
+		delete(p.orderWaiter, key)
 	}
+}
+
+func (p *privateOrderProbe) observeFill(market exchange.MarketType, clientOrderID string) {
+	if p == nil || clientOrderID == "" {
+		return
+	}
+	key := probeEventKey{market: market, clientOrderID: clientOrderID}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.seenFills[key] = struct{}{}
+	if waiter := p.fillWaiter[key]; waiter != nil {
+		close(waiter)
+		delete(p.fillWaiter, key)
+	}
+	p.seenOrders[key] = struct{}{}
+	if waiter := p.orderWaiter[key]; waiter != nil {
+		close(waiter)
+		delete(p.orderWaiter, key)
+	}
+}
+
+func (p *privateOrderProbe) waitOrder(ctx context.Context, market exchange.MarketType, clientOrderID string) error {
+	return p.wait(ctx, p.seenOrders, p.orderWaiter, probeEventKey{market: market, clientOrderID: clientOrderID})
+}
+
+func (p *privateOrderProbe) waitFill(ctx context.Context, market exchange.MarketType, clientOrderID string) error {
+	return p.wait(ctx, p.seenFills, p.fillWaiter, probeEventKey{market: market, clientOrderID: clientOrderID})
 }
 
 func (p *privateOrderProbe) wait(
 	ctx context.Context,
-	clientOrderID string,
+	seen map[probeEventKey]struct{},
+	waiters map[probeEventKey]chan struct{},
+	key probeEventKey,
 ) error {
-	if p == nil || clientOrderID == "" {
+	if p == nil || key.clientOrderID == "" {
 		return errors.New("private order probe requires a client order ID")
 	}
 	p.mu.Lock()
-	if _, found := p.seen[clientOrderID]; found {
+	if _, found := seen[key]; found {
 		p.mu.Unlock()
 		return nil
 	}
 	waiter := make(chan struct{})
-	p.waiters[clientOrderID] = waiter
+	waiters[key] = waiter
 	p.mu.Unlock()
 	select {
 	case <-ctx.Done():
 		p.mu.Lock()
-		delete(p.waiters, clientOrderID)
+		delete(waiters, key)
 		p.mu.Unlock()
 		return ctx.Err()
 	case <-waiter:
@@ -89,6 +164,8 @@ func (a probingAdapter) Subscribe(
 	if a.accountEvents == nil {
 		return errors.New("testnet adapter has no account-event source")
 	}
+	leave := a.probe.enterSubscribe()
+	defer leave()
 	return a.accountEvents.Subscribe(ctx, probingHandler{
 		AccountEventHandler: handler,
 		probe:               a.probe,
@@ -167,7 +244,7 @@ func (h probingHandler) OnOrder(
 	ctx context.Context,
 	order exchange.Order,
 ) error {
-	h.probe.observe(order.ClientOrderID)
+	h.probe.observeOrder(order.Market, order.ClientOrderID)
 	return h.AccountEventHandler.OnOrder(ctx, order)
 }
 
@@ -175,7 +252,7 @@ func (h probingHandler) OnFill(
 	ctx context.Context,
 	fill exchange.Fill,
 ) error {
-	h.probe.observe(fill.ClientOrderID)
+	h.probe.observeFill(fill.Market, fill.ClientOrderID)
 	return h.AccountEventHandler.OnFill(ctx, fill)
 }
 

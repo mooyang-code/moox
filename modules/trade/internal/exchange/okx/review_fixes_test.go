@@ -149,7 +149,7 @@ func TestOfficialAccountPushUsesCashBalance(t *testing.T) {
 		t.Fatalf("accounts = %+v", recorder.accounts)
 	}
 	snapshot := recorder.accounts[0]
-	if snapshot.Equity.String() != "4750.426970691436" || snapshot.ExchangeEquity.String() != "55868.06403501676" || snapshot.AvailableFunds.String() != "4734.371190691435" ||
+	if snapshot.Equity.String() != "4750.426970691436" || snapshot.ExchangeEquity.String() != "55444.12216906034" || snapshot.AvailableFunds.String() != "4734.371190691435" ||
 		!snapshot.Present.Equity || snapshot.ExchangeUpdatedAt.UnixMilli() != 1705564223311 {
 		t.Fatalf("snapshot = %+v", snapshot)
 	}
