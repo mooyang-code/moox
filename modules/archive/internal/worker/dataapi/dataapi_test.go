@@ -18,9 +18,9 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/archive/internal/objectstore"
-	"github.com/mooyang-code/moox/modules/archive/internal/objectstore/fakes3"
 	"github.com/mooyang-code/moox/modules/archive/internal/worker/export"
 	"github.com/mooyang-code/moox/modules/archive/internal/worker/staging"
+	"github.com/mooyang-code/moox/modules/archive/test/fakes3"
 	"github.com/stretchr/testify/require"
 )
 

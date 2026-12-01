@@ -65,6 +65,24 @@ func TestArchiveSchemaLoadsIntoAnEmptyDatabaseRepeatedly(t *testing.T) {
 	openMemory(t, AllSQL(), AllSQL())
 }
 
+// 暂存库固定状态表可重复载入空库，且时间列保持可空（IS NULL / COALESCE 依赖 NULL 语义）。
+func TestStagingSchemaLoadsRepeatedlyAndKeepsNullableTimeColumns(t *testing.T) {
+	db := openMemory(t, StagingSQL(), StagingSQL())
+	if _, err := db.Exec(`INSERT INTO task_state (space_id, dataset_id) VALUES ('crypto', 'ds_1m')`); err != nil {
+		t.Fatalf("insert task_state with NULL rescan columns: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO partition_state (space_id, dataset_id, partition_key, range_start, range_end, last_changed_at)
+VALUES ('crypto', 'ds_1m', '2026-10-15', 1792022400000, 1792108800000, 1792108800000)`); err != nil {
+		t.Fatalf("insert partition_state with NULL optional time columns: %v", err)
+	}
+	var nullCount int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM partition_state
+WHERE exported_at IS NULL AND min_data_time IS NULL AND max_data_time IS NULL AND finalized_at IS NULL
+  AND remote_uploaded_at IS NULL AND remote_verified_at IS NULL AND remote_retry_at IS NULL`).Scan(&nullCount); err != nil || nullCount != 1 {
+		t.Fatalf("可空时间列默认值应为 NULL: count=%d err=%v", nullCount, err)
+	}
+}
+
 func TestArchiveSchemaConstraints(t *testing.T) {
 	db := openMemory(t, AllSQL())
 	exec := func(query string, args ...any) error {

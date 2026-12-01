@@ -146,6 +146,10 @@ func (s *Service) suggestedDirName(ctx context.Context, spaceID string, ds Datas
 	if err != nil {
 		return "", err
 	}
-	_, allDay := spaceMarket(spaceID)
+	marketDS := ds
+	if strings.TrimSpace(marketDS.Alignment) == "" && strings.TrimSpace(marketDS.Attributes["calendar"]) == "" {
+		marketDS = source
+	}
+	_, allDay := datasetMarket(spaceID, marketDS)
 	return suggestDirName(ds, source, allDay), nil
 }
