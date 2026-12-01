@@ -42,6 +42,16 @@ export const routesConfigStore = () => {
     tabsList.value.splice(index, 1);
     return true;
   }
+  /** 切空间时清理所有空间内标签页的非 tab 查询参数，避免点回旧标签页时带着旧空间的详情/筛选 ID。 */
+  function clearSpaceTabQueries() {
+    for (const item of tabsList.value) {
+      if (item?.meta?.scope !== "space" || !item.query) continue;
+      const rawTab = item.query.tab;
+      const firstTab = Array.isArray(rawTab) ? rawTab[0] : rawTab;
+      const keptTab = typeof firstTab === "string" && firstTab ? firstTab : undefined;
+      item.query = keptTab !== undefined ? { tab: keptTab } : {};
+    }
+  }
   /** 退出登录时清空标签页 */
   function clearTabs() {
     tabsList.value = [];
@@ -53,6 +63,7 @@ export const routesConfigStore = () => {
     setTabs,
     setCurrentRoute,
     removeTabsList,
+    clearSpaceTabQueries,
     clearTabs
   };
 };

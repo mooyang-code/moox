@@ -1,6 +1,11 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { extractSpacePolicies, generateSpacePolicyModuleFromYAML, resolveSpacePolicy } from "../build/space-policy-plugin";
+import {
+  extractSpacePolicies,
+  generateSpacePolicyModuleFromYAML,
+  isReadOnlyMethod,
+  resolveSpacePolicy
+} from "../build/space-policy-plugin";
 
 describe("space-policy-plugin", () => {
   it("支持服务级 space_optional，且方法级策略优先于服务级（与后端 ConsoleSpacePolicy 一致）", () => {
@@ -29,10 +34,18 @@ components:
         console_name: default-svc
         methods:
           - name: DefaultMethod
+            read_only: true
           - name: OptionalOverride
             space_policy: space_optional
           - name: GlobalOverride
             space_policy: global
+            read_only: true
+      - path: trpc.moox.demo.DefaultSvcExtra
+        console_name: default-svc
+        methods:
+          - name: SummarizePnl
+            read_only: true
+          - name: WriteThing
 `;
 
     const table = extractSpacePolicies(yaml, "test-catalog.yaml");
@@ -50,12 +63,20 @@ components:
     expect(resolveSpacePolicy(table, "default-svc", "GlobalOverride")).toBe("global");
     expect(resolveSpacePolicy(table, "unknown-svc", "AnyMethod")).toBe("space_required");
 
+    expect(isReadOnlyMethod(table, "default-svc", "DefaultMethod")).toBe(true);
+    expect(isReadOnlyMethod(table, "default-svc", "GlobalOverride")).toBe(true);
+    expect(isReadOnlyMethod(table, "default-svc", "SummarizePnl")).toBe(true);
+    expect(isReadOnlyMethod(table, "default-svc", "WriteThing")).toBe(false);
+    expect(isReadOnlyMethod(table, "default-svc", "OptionalOverride")).toBe(false);
+
     const generated = generateSpacePolicyModuleFromYAML(yaml, "test-catalog.yaml");
     expect(generated).toContain('"optional-svc": "space_optional"');
     expect(generated).toContain('"RequiredOverride": "space_required"');
+    expect(generated).toContain("export const READ_ONLY_METHODS =");
+    expect(generated).toContain('"default-svc": ["DefaultMethod", "GlobalOverride", "SummarizePnl"]');
   });
 
-  it("拒绝非法 space_policy 或无 console_name 的服务级 space_policy", () => {
+  it("拒绝非法 space_policy、非布尔 read_only 或无 console_name 的服务级 space_policy", () => {
     expect(() =>
       extractSpacePolicies(
         `
@@ -68,6 +89,21 @@ components:
         "bad.yaml"
       )
     ).toThrow(/非法/);
+
+    expect(() =>
+      extractSpacePolicies(
+        `
+components:
+  - services:
+      - path: trpc.moox.demo.BadReadOnly
+        console_name: bad
+        methods:
+          - name: ReadSomething
+            read_only: "yes"
+`,
+        "bad-ro.yaml"
+      )
+    ).toThrow(/read_only 非法/);
 
     expect(() =>
       extractSpacePolicies(

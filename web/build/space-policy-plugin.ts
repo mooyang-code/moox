@@ -14,11 +14,13 @@ export type SpacePolicy = "global" | "space_optional" | "space_required";
 export interface SpacePolicyTable {
   servicePolicies: Record<string, SpacePolicy>;
   methodPolicies: Record<string, Record<string, SpacePolicy>>;
+  readOnlyMethods: Record<string, string[]>;
 }
 
 interface RawCatalogMethod {
   name?: string;
   space_policy?: string;
+  read_only?: boolean;
 }
 
 interface RawCatalogService {
@@ -49,6 +51,7 @@ export function extractSpacePolicies(rawYAML: string, sourceLabel = CATALOG_PATH
 
   const servicePolicies: Record<string, SpacePolicy> = {};
   const methodPolicies: Record<string, Record<string, SpacePolicy>> = {};
+  const readOnlySets: Record<string, Set<string>> = {};
 
   for (const component of doc.components) {
     for (const service of component.services ?? []) {
@@ -66,6 +69,12 @@ export function extractSpacePolicies(rawYAML: string, sourceLabel = CATALOG_PATH
         servicePolicies[consoleName] = service.space_policy;
       }
       for (const method of service.methods ?? []) {
+        if (method.read_only !== undefined && typeof method.read_only !== "boolean") {
+          throw new Error(`方法 ${service.path ?? ""}/${method.name ?? ""} 的 read_only 非法：${String(method.read_only)}`);
+        }
+        if (method.read_only && method.name) {
+          (readOnlySets[consoleName] ??= new Set()).add(method.name);
+        }
         if (method.space_policy === undefined) continue;
         if (!isSpacePolicy(method.space_policy)) {
           throw new Error(`方法 ${service.path ?? ""}/${method.name ?? ""} 的 space_policy 非法：${method.space_policy}`);
@@ -76,12 +85,22 @@ export function extractSpacePolicies(rawYAML: string, sourceLabel = CATALOG_PATH
     }
   }
 
-  return { servicePolicies, methodPolicies };
+  const readOnlyMethods: Record<string, string[]> = {};
+  for (const service of Object.keys(readOnlySets).sort()) {
+    readOnlyMethods[service] = [...readOnlySets[service]].sort();
+  }
+
+  return { servicePolicies, methodPolicies, readOnlyMethods };
 }
 
 /** 解析单个控制台方法的最终策略：方法级覆盖服务级，未声明默认 space_required。 */
 export function resolveSpacePolicy(table: SpacePolicyTable, service: string, method: string): SpacePolicy {
   return table.methodPolicies[service]?.[method] ?? table.servicePolicies[service] ?? "space_required";
+}
+
+/** 判断单个控制台方法是否在服务目录中声明为只读。 */
+export function isReadOnlyMethod(table: SpacePolicyTable, service: string, method: string): boolean {
+  return Boolean(table.readOnlyMethods[service]?.includes(method));
 }
 
 function formatPolicyRecord(entries: Record<string, SpacePolicy>): string {
@@ -103,12 +122,24 @@ function formatMethodPolicyMap(entries: Record<string, Record<string, SpacePolic
   return `{\n${lines.join(",\n")}\n}`;
 }
 
+function formatReadOnlyMethodMap(entries: Record<string, string[]>): string {
+  const services = Object.keys(entries).sort();
+  if (services.length === 0) return "{}";
+  const lines = services.map(service => {
+    const methods = [...entries[service]].sort();
+    const inner = methods.map(method => JSON.stringify(method)).join(", ");
+    return `  ${JSON.stringify(service)}: [${inner}]`;
+  });
+  return `{\n${lines.join(",\n")}\n}`;
+}
+
 export function generateSpacePolicyModuleFromYAML(rawYAML: string, sourceLabel = CATALOG_PATH): string {
-  const { servicePolicies, methodPolicies } = extractSpacePolicies(rawYAML, sourceLabel);
+  const { servicePolicies, methodPolicies, readOnlyMethods } = extractSpacePolicies(rawYAML, sourceLabel);
   return [
     "// 构建时由 packages/servicecatalog/catalog.yaml 自动生成，禁止手工修改。",
     `export const SERVICE_SPACE_POLICIES = ${formatPolicyRecord(servicePolicies)};`,
     `export const METHOD_SPACE_POLICIES = ${formatMethodPolicyMap(methodPolicies)};`,
+    `export const READ_ONLY_METHODS = ${formatReadOnlyMethodMap(readOnlyMethods)};`,
     ""
   ].join("\n");
 }

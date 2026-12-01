@@ -12,11 +12,7 @@ export type FieldValueType =
   | number;
 
 export type { Page, PageResult, TotalMode, TotalState } from "@/api/page";
-
-export interface RetInfo {
-  code: number | string;
-  msg: string;
-}
+export type { RetInfo } from "@/api/ret-info";
 
 export interface TimeRange {
   start_time?: string;

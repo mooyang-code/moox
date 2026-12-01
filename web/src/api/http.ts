@@ -4,7 +4,7 @@ import { Message } from "@arco-design/web-vue";
 import { gatewayOrigin } from "@/api/gateway";
 import pinia from "@/store/index";
 import { useUserInfoStore } from "@/store/modules/user-info";
-import { isRetInfoSuccess } from "./ret-info";
+import { isRetInfoSuccess, type RetInfo } from "./ret-info";
 import { expireBrowserSession } from "./admin/session-expiry";
 import { runWithSpaceContext } from "./admin/space-client";
 import { onSpaceGenerationChange, readSelectedSpaceId, selectedSpaceGeneration } from "./admin/space-header";
@@ -12,17 +12,13 @@ import { AuthSessionExpiredError } from "./admin/auth-errors";
 import { StaleSpaceRequestError } from "./admin/stale-space";
 import { explainTimeout, explainTransportError } from "./network-error";
 
+export type { RetInfo };
+
 /**
  * 管理台唯一的请求入口：call(服务, 方法, 请求体) 发到 /api/admin/<服务>/<方法>。
  * 规则：请求层不弹提示，只把失败抛成 RequestError（会话失效抛 AuthSessionExpiredError，切换空间造成的取消抛
  * StaleSpaceRequestError）；要不要提示、在哪提示由页面决定，页面要提示时用 reportError。
  */
-
-/** 后端响应里的 ret_info。 */
-export interface RetInfo {
-  code?: number | string;
-  msg?: string;
-}
 
 /** 失败的请求：业务失败带着完整的响应体（ret_info 与同时返回的其他字段），网络与 HTTP 失败只有提示文字。 */
 export class RequestError extends Error {

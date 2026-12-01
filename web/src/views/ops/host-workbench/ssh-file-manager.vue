@@ -149,6 +149,7 @@ import { Message } from "@arco-design/web-vue";
 import { AuthSessionExpiredError } from "@/api/admin/auth-errors";
 import { sftpList, sftpMkdir, sftpDelete, sftpDownload, sftpUpload, type SftpFileItem } from "@/api/modules/ssh";
 import { saveBlob } from "@/utils/download";
+import { createLatestRequestGuard } from "@/utils/latest-request";
 import { deleteConfirmText, mkdirTitle } from "./file-actions";
 // 主机文件和空间无关，修改时间按 UTC 显示（后端返回 RFC3339）
 import { formatInstant } from "@/utils/time-zone";
@@ -195,24 +196,28 @@ const formatFileSize = (bytes: number): string => {
 };
 
 // ---------- 数据加载 ----------
+const dirRequests = createLatestRequestGuard();
+
 const loadDir = async (path: string) => {
   if (!resolvedSessionId.value) {
     Message.warning("缺少 sessionId 参数");
     return;
   }
+  const request = dirRequests.begin();
   loading.value = true;
   try {
     const res = await sftpList(resolvedSessionId.value, path);
+    if (!request.isLatest()) return;
     fileList.value = res.files || [];
     breadcrumbs.value = res.paths || [];
     currentDir.value = res.current_dir || "/";
     pathInput.value = res.current_dir || "/";
   } catch (error) {
-    if (error instanceof AuthSessionExpiredError) return;
+    if (!request.isLatest() || error instanceof AuthSessionExpiredError) return;
     console.error("加载目录失败:", error);
     Message.error("加载目录失败");
   } finally {
-    loading.value = false;
+    if (request.isLatest()) loading.value = false;
   }
 };
 
@@ -391,7 +396,10 @@ const abortAllTransfers = () => {
   downloading.value = {};
 };
 
-onBeforeUnmount(abortAllTransfers);
+onBeforeUnmount(() => {
+  dirRequests.invalidate();
+  abortAllTransfers();
+});
 
 // ---------- 删除 ----------
 const deleteItem = async (record: SftpFileItem) => {
@@ -410,6 +418,7 @@ const deleteItem = async (record: SftpFileItem) => {
 watch(
   resolvedSessionId,
   id => {
+    dirRequests.invalidate();
     abortAllTransfers();
     if (id) {
       currentDir.value = DEFAULT_SFTP_DIR;

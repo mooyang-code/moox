@@ -230,7 +230,16 @@ export interface BackfillJobFilter {
   dataset_id?: string;
 }
 
-// 网关要求请求体里的 space_id 与 X-Space-Id 一致：读当前所选空间以外的空间（首页逐个空间读历史补齐）时传 { spaceId }。
+export interface ListHistorySeedsRequest {
+  space_id?: string;
+  only_running?: boolean;
+}
+
+export interface ListHistorySeedsResponse {
+  seeds?: HistorySeed[];
+}
+
+// 网关要求请求体里的 space_id 与 X-Space-Id 一致：读当前所选空间以外的空间时显式传 { spaceId }。
 // 显式空间的请求不随切换空间取消，只在确实要跨空间读取时传。
 export function getCollectorStatus(spaceId: string, options: CallOptions = {}) {
   return call<{ space_id: string }, GetCollectorStatusResponse>(
@@ -239,6 +248,11 @@ export function getCollectorStatus(spaceId: string, options: CallOptions = {}) {
     { space_id: spaceId },
     options
   );
+}
+
+/** 轻量读取历史补齐记录；请求体不传 space_id 时返回全部空间的补齐记录。 */
+export function listHistorySeeds(req: ListHistorySeedsRequest = {}, options: CallOptions = {}) {
+  return call<ListHistorySeedsRequest, ListHistorySeedsResponse>("collector", "ListHistorySeeds", req, options);
 }
 
 export function listKlineBackfills(spaceId: string, filter: BackfillJobFilter, page = 1, size = 20) {

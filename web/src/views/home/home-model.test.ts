@@ -471,6 +471,7 @@ describe("home tiles", () => {
             name: "存储",
             datasets: [
               {
+                space_id: "crypto",
                 producer: "storage",
                 dataset_id: "dataset_abc",
                 frequency: "1m",
@@ -479,6 +480,7 @@ describe("home tiles", () => {
                 overdue_seconds: "52920"
               },
               {
+                space_id: "crypto",
                 producer: "storage",
                 dataset_id: "dataset_abc",
                 frequency: "1h",
@@ -513,11 +515,18 @@ describe("home tiles", () => {
           id: "a",
           severity: "warning",
           title: "入库落后",
-          object: { type: "dataset", dataset_id: "dataset_abc", frequency: "1m" }
+          object: { type: "dataset", space_id: "crypto", producer: "storage", dataset_id: "dataset_abc", frequency: "1m" }
+        },
+        // 不同阶段（storage_view）或不同空间（stockcn）的告警不能误去重当前空间的 storage 落后项
+        {
+          id: "b",
+          severity: "warning",
+          title: "视图落后",
+          object: { type: "dataset", space_id: "crypto", producer: "storage_view", dataset_id: "dataset_abc", frequency: "1h" }
         }
       ]
     });
-    expect(covered.map(item => item.source)).toEqual(["监控", "数据"]);
+    expect(covered.map(item => item.source)).toEqual(["监控", "监控", "数据"]);
   });
 
   it("drops no-change subject events and shortens the effective time in activity titles", () => {

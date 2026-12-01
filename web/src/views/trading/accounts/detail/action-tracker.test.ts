@@ -3,7 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent } from "vue";
 
 const mocks = vi.hoisted(() => ({ getOperatorAction: vi.fn(), getOrder: vi.fn() }));
-vi.mock("@/api/trade", () => mocks);
+vi.mock("@/api/trade", async importOriginal => ({
+  ...(await importOriginal<typeof import("@/api/trade")>()),
+  getOperatorAction: mocks.getOperatorAction,
+  getOrder: mocks.getOrder
+}));
+import { RequestError } from "@/api/http";
 import { useActionTracker } from "./action-tracker";
 
 function setup() {
@@ -60,6 +65,28 @@ describe("操作跟踪", () => {
     resolveOrder({ order: { order_id: "o1", state: "OPEN" } });
     await vi.advanceTimersByTimeAsync(0);
     expect(tracker.error.value).toBe("");
+    wrapper.unmount();
+  });
+
+  it("result_json 非法时不阻断终态停止；遇 NOT_FOUND 停止轮询", async () => {
+    const { tracker, wrapper } = setup();
+    mocks.getOperatorAction.mockResolvedValue({
+      action: { action_id: "a1", action_type: "MANUAL_ORDER", status: "COMPLETED", result_json: "{bad json" }
+    });
+    tracker.start("a1");
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(tracker.error.value).toBe("");
+    expect(mocks.getOperatorAction).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(mocks.getOperatorAction).toHaveBeenCalledTimes(1);
+
+    mocks.getOperatorAction.mockReset().mockRejectedValue(new RequestError("不存在", { ret_info: { code: 5, msg: "不存在" } }));
+    tracker.start("a2");
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(tracker.error.value).toBe("不存在");
+    expect(mocks.getOperatorAction).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(mocks.getOperatorAction).toHaveBeenCalledTimes(1);
     wrapper.unmount();
   });
 });

@@ -130,7 +130,7 @@ const tableRows = computed(() => (result.value?.rows || []).map((cells, index) =
 // 不满一页说明没有更早的行了
 const hasEarlier = computed(() => tableRows.value.length >= PAGE_SIZE);
 
-async function load(before: string) {
+async function load(before: string, nextCursors?: string[]) {
   if (!props.subject) return;
   const token = gate.begin();
   controller?.abort();
@@ -143,6 +143,7 @@ async function load(before: string) {
       controller.signal
     );
     if (!token.isLatest()) return;
+    if (nextCursors !== undefined) cursors.value = nextCursors;
     result.value = rsp;
   } catch (cause) {
     if (!token.isLatest() || cause instanceof AuthSessionExpiredError) return;
@@ -156,28 +157,31 @@ function reload() {
   void load(cursor.value);
 }
 function newest() {
-  cursors.value = [];
-  void load("");
+  void load("", []);
 }
 function earlier() {
   const rows = result.value?.rows || [];
   const last = rows.at(-1)?.[0];
   if (!last) return;
-  cursors.value = [...cursors.value, last];
-  void load(last);
+  void load(last, [...cursors.value, last]);
 }
 
 watch(
   [() => props.datasetId, () => props.subject],
   () => {
+    gate.invalidate();
+    controller?.abort();
+    controller = null;
+    loading.value = false;
     result.value = null;
     cursors.value = [];
     error.value = "";
-    void load("");
+    if (props.subject) void load("");
   },
   { immediate: true }
 );
 onBeforeUnmount(() => {
+  gate.invalidate();
   controller?.abort();
   if (searchTimer) clearTimeout(searchTimer);
 });

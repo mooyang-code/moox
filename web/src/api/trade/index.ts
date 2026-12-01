@@ -1,18 +1,19 @@
 import { call, RequestError } from "@/api/http";
+import { ErrorCode } from "@/api/ret-info";
 
 /** 交易账户的交易所会话还没有启动（ErrorCode.TRADE_SESSION_NOT_READY = 19）：请求没有发到交易所，等几秒重试即可。 */
 export function isTradeSessionNotReady(error: unknown): boolean {
-  return error instanceof RequestError && error.hasCode(19, "TRADE_SESSION_NOT_READY");
+  return error instanceof RequestError && error.hasCode(ErrorCode.TRADE_SESSION_NOT_READY, "TRADE_SESSION_NOT_READY");
 }
 
 /** 执行账户上已有持仓或挂单，加入组合要确认接管（ErrorCode.TRADE_ADOPTION_REQUIRED = 20）。 */
 export function isTradeAdoptionRequired(error: unknown): boolean {
-  return error instanceof RequestError && error.hasCode(20, "TRADE_ADOPTION_REQUIRED");
+  return error instanceof RequestError && error.hasCode(ErrorCode.TRADE_ADOPTION_REQUIRED, "TRADE_ADOPTION_REQUIRED");
 }
 
 /** 对象不存在（ErrorCode.NOT_FOUND）。 */
 export function isTradeNotFound(error: unknown): boolean {
-  return error instanceof RequestError && error.hasCode(5, "NOT_FOUND");
+  return error instanceof RequestError && error.hasCode(ErrorCode.NOT_FOUND, "NOT_FOUND");
 }
 import type {
   AccountResponse,

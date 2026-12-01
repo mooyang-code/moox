@@ -171,10 +171,20 @@ async function load(options: { silent?: boolean } = {}) {
   }
 }
 
+let scrolledJob = "";
+
+watch(highlightJob, value => {
+  if (!value) scrolledJob = "";
+});
+
 async function scrollToHighlight() {
-  if (!highlightJob.value) return;
+  const target = highlightJob.value;
+  if (!target || target === scrolledJob) return;
   await nextTick();
-  document.querySelector(".recalc-row--highlight")?.scrollIntoView({ block: "center", behavior: "smooth" });
+  const el = document.querySelector(".recalc-row--highlight");
+  if (!el) return;
+  scrolledJob = target;
+  el.scrollIntoView({ block: "center", behavior: "smooth" });
 }
 
 function refresh() {

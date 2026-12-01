@@ -4,9 +4,7 @@
       <PageTitleTabs :model-value="activeTab" :items="tabs" aria-label="采集运行" @change="onTabChange" />
 
       <section class="task-management-content" :class="{ 'task-management-content--fill': fillHeight }">
-        <keep-alive>
-          <component :is="activeComponent" />
-        </keep-alive>
+        <component :is="activeComponent" />
       </section>
     </div>
   </div>

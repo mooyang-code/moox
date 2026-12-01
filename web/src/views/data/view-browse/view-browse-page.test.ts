@@ -15,12 +15,16 @@ vi.mock("./composables/view-browse-catalog", () => ({ loadTargetedDatasets: mock
 vi.mock("@/api/storage/metadata", () => ({
   listAllDatasetColumns: mocks.columns
 }));
-vi.mock("@/api/storage/view", async importOriginal => ({
-  isViewNotFoundError: (await importOriginal<typeof import("@/api/storage/view")>()).isViewNotFoundError,
-  getViewState: mocks.viewState,
-  queryTimeSeriesRows: mocks.queryTimeSeries,
-  searchRecordRows: mocks.queryRecords
-}));
+vi.mock("@/api/storage/view", async importOriginal => {
+  const actual = await importOriginal<typeof import("@/api/storage/view")>();
+  return {
+    isViewNotFoundError: actual.isViewNotFoundError,
+    isViewNotReadyError: actual.isViewNotReadyError,
+    getViewState: mocks.viewState,
+    queryTimeSeriesRows: mocks.queryTimeSeries,
+    searchRecordRows: mocks.queryRecords
+  };
+});
 vi.mock("@/store/modules/space", async () => {
   const { ref } = await import("vue");
   mocks.selectedSpaceId = ref("crypto");
