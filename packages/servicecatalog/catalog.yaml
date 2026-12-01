@@ -239,7 +239,13 @@ components:
             idempotent: true
             operators: [moox-cli]
           - name: AddNotificationChannel
+          - name: UpdateNotificationChannel
           - name: DeleteNotificationChannel
+          # 仅允许 trade 服务发送资产日报到用途为 digest 或 all 的渠道，不写入检查和告警事件表。
+          - name: SendDigest
+            callers: [trade]
+            operators: []
+            timeout_ms: 15000
           - name: ListHostAgents
             read_only: true
           - name: QueryHostMetricHistory
@@ -1018,6 +1024,13 @@ components:
           - name: GetPositionAssetDetail
             read_only: true
             timeout_ms: 15000
+          # 资产日报计划管理与立即试发（一期 1A）。
+          - name: ListDigestSchedules
+            read_only: true
+          - name: UpsertDigestSchedule
+          - name: DeleteDigestSchedule
+          - name: TriggerDigestNow
+            timeout_ms: 25000
           # 模块生命周期：管理台与命令行都能读；暂停、恢复、放行只给命令行。暂停要等在途订单提交结束（最长 30 秒）。
           - name: GetLifecycle
             space_policy: global

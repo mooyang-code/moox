@@ -55,9 +55,23 @@ func TestSenderIsNilWithoutChannels(t *testing.T) {
 	if err != nil || sender != nil {
 		t.Fatalf("no channels must mean no sender: %v %v", sender, err)
 	}
-	sender, err = Sender(t.Context(), staticLister{{ChannelType: "wecom", WebhookURL: "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=abcd"}})
+	// 仅存在 digest 用途渠道时，告警发送器必须返回 nil（不向日报群推告警）。
+	sender, err = Sender(t.Context(), staticLister{{ChannelType: "wecom", WebhookURL: "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=digest", Purpose: domain.NotificationPurposeDigest}})
+	if err != nil || sender != nil {
+		t.Fatalf("digest-only channel must not receive alerts: %v %v", sender, err)
+	}
+	// alert 与 all 渠道都会接收告警，digest 渠道被排除。
+	sender, err = Sender(t.Context(), staticLister{
+		{ChannelType: "wecom", WebhookURL: "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=alert1", Purpose: domain.NotificationPurposeAlert},
+		{ChannelType: "feishu", WebhookURL: "https://open.feishu.cn/open-apis/bot/v2/hook/digest1", Purpose: domain.NotificationPurposeDigest},
+		{ChannelType: "webhook", WebhookURL: "https://alerts.example.com/all1", Purpose: domain.NotificationPurposeAll},
+	})
 	if err != nil || sender == nil {
-		t.Fatalf("a configured channel must produce a sender: %v %v", sender, err)
+		t.Fatalf("alert/all channels must produce a sender: %v %v", sender, err)
+	}
+	targets, ok := sender.(fanout)
+	if !ok || len(targets) != 2 {
+		t.Fatalf("expected 2 alert targets (alert + all), got %#v", sender)
 	}
 }
 

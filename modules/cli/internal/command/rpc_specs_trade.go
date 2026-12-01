@@ -13,6 +13,9 @@ func init() {
 	rpcGroupShort["trade delist"] = "下架记录与时间线"
 	rpcGroupShort["trade paper"] = "模拟账户"
 	rpcGroupShort["trade shadow"] = "试运行中的策略实例发来的影子目标（只换算、不下单）"
+	rpcGroupShort["trade cashflow"] = "组合现金流（出入金与结构变动）"
+	rpcGroupShort["trade tag"] = "组合标签"
+	rpcGroupShort["trade digest"] = "资产日报计划"
 
 	registerRPCSpecs(
 		rpcSpec{Path: []string{"trade", "account", "list"}, Short: "列出交易账户", Service: tradeConsole, Method: "ListTradingAccounts", Page: rpcPageSize,
@@ -65,5 +68,33 @@ func init() {
 				reqFlag("exchange-symbol", "exchange_symbol", "交易所代码，例如 FOOUSDT、FOO-USDT-SWAP"), boolFlag("paper-only", "paper_only", "只看模拟盘")}},
 		rpcSpec{Path: []string{"trade", "delist", "list"}, Short: "列出下架记录（全局，按创建时间倒序）：状态、已规划轮次、各轮各组合的清仓动作", Service: tradeConsole, Method: "ListDelists", NoSpace: true,
 			Flags: []rpcFlag{boolFlag("active-only", "active_only", "只列进行中的"), intFlag("limit", "limit", "最多返回几条（默认 100，最多 500）")}},
+		rpcSpec{Path: []string{"trade", "perf"}, Short: "查询组合或标签的单位净值曲线、多周期收益、回撤与绩效指标", Service: tradeConsole, Method: "GetPortfolioPerformance",
+			Flags: []rpcFlag{strFlag("logical-account-id", "logical_account_id", "组合 ID（与 --tag-id 二选一）"), strFlag("tag-id", "tag_id", "标签 ID（与 --logical-account-id 二选一）"),
+				instantFlag("start-time", "start_time", "起点（RFC3339）", false), instantFlag("end-time", "end_time", "终点（RFC3339）", false),
+				boolFlag("btc-denominated", "btc_denominated", "是否按 BTC 本位折算（仅加密货币空间）")}},
+		rpcSpec{Path: []string{"trade", "cashflow", "list"}, Short: "列出组合或标签的现金流记录", Service: tradeConsole, Method: "ListCashflows",
+			Flags: []rpcFlag{strFlag("logical-account-id", "logical_account_id", "组合 ID（与 --tag-id 二选一）"), strFlag("tag-id", "tag_id", "标签 ID（与 --logical-account-id 二选一）"),
+				strFlag("status", "status", "状态过滤（CONFIRMED、PENDING_REVIEW、IGNORED）"),
+				instantFlag("start-time", "start_time", "起点（RFC3339）", false), instantFlag("end-time", "end_time", "终点（RFC3339）", false),
+				intFlag("limit", "limit", "最多返回条数（默认 200，最多 1000）")}},
+		rpcSpec{Path: []string{"trade", "tag", "list"}, Short: "列出当前空间的组合标签及成员列表", Service: tradeConsole, Method: "ListPortfolioTags"},
+		rpcSpec{Path: []string{"trade", "exposure"}, Short: "查询某环境或标签下跨组合的净敞口与集中度占比", Service: tradeConsole, Method: "QueryCrossAccountExposure",
+			Flags: []rpcFlag{strFlag("environment", "environment", "账户环境（ACCOUNT_ENVIRONMENT_PAPER/TESTNET/PRODUCTION，与 --tag-id 二选一）"),
+				strFlag("tag-id", "tag_id", "标签 ID（与 --environment 二选一）"),
+				strFlag("settlement-asset", "settlement_asset", "按结算币过滤（同环境存在多种结算币时必填）")}},
+		rpcSpec{Path: []string{"trade", "pnl-leaders"}, Short: "查询加密货币持仓过去 X 小时估算盈亏贡献榜（盈利前十与亏损前十）", Service: tradeConsole, Method: "QueryPositionPnlLeaders",
+			Flags: []rpcFlag{strFlag("logical-account-id", "logical_account_id", "组合 ID（与 --tag-id、--environment 三选一）"),
+				strFlag("tag-id", "tag_id", "标签 ID（与 --logical-account-id、--environment 三选一）"),
+				strFlag("environment", "environment", "账户环境（三选一）"),
+				strFlag("settlement-asset", "settlement_asset", "按结算币过滤"),
+				intFlag("window-hours", "window_hours", "回看小时数（默认 24，范围 1～720）")}},
+		rpcSpec{Path: []string{"trade", "asset-detail"}, Short: "查询加密货币单标的近 N 天 1 小时公开 K 线、持仓成本线与成交打点", Service: tradeConsole, Method: "GetPositionAssetDetail",
+			Flags: []rpcFlag{reqFlag("asset", "asset", "标的基础资产，如 BTC"),
+				strFlag("logical-account-id", "logical_account_id", "组合 ID（三选一）"),
+				strFlag("tag-id", "tag_id", "标签 ID（三选一）"),
+				strFlag("environment", "environment", "账户环境（三选一）"),
+				strFlag("settlement-asset", "settlement_asset", "按结算币过滤"),
+				intFlag("days", "days", "回看天数（默认 7，范围 1～90）")}},
+		rpcSpec{Path: []string{"trade", "digest", "list"}, Short: "列出当前空间的资产日报计划", Service: tradeConsole, Method: "ListDigestSchedules"},
 	)
 }

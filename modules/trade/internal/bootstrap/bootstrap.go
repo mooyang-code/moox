@@ -12,6 +12,7 @@ import (
 	"github.com/mooyang-code/moox/modules/trade/internal/application/accountsync"
 	cashflowapp "github.com/mooyang-code/moox/modules/trade/internal/application/cashflow"
 	delistapp "github.com/mooyang-code/moox/modules/trade/internal/application/delist"
+	digestapp "github.com/mooyang-code/moox/modules/trade/internal/application/digest"
 	equityapp "github.com/mooyang-code/moox/modules/trade/internal/application/equity"
 	"github.com/mooyang-code/moox/modules/trade/internal/application/fillreduce"
 	"github.com/mooyang-code/moox/modules/trade/internal/application/fundmaint"
@@ -516,6 +517,13 @@ func initialize(
 		DrawdownWarningThreshold:      cfg.Portfolio.DrawdownWarningThreshold,
 		ConcentrationWarningThreshold: cfg.Portfolio.ConcentrationWarningThreshold,
 	}
+	digestService := &digestapp.Service{
+		Store:       tradeStore,
+		Performance: performanceService,
+		Portfolio:   portfolioService,
+		Monitor:     digestapp.NewGatewayMonitorClient(gateway),
+	}
+	runWorker(digestService.Run)
 	rpc.RegisterAll(
 		serverInstance,
 		&rpc.AccountServer{Accounts: accounts, Sync: syncService, Store: tradeStore, AfterInspection: inspectionWorker.Handle},
@@ -582,6 +590,7 @@ func initialize(
 			Cashflows:          cashflowService,
 			Performance:        performanceService,
 			Portfolio:          portfolioService,
+			Digest:             digestService,
 			Lifecycle:          life,
 			FlattenAccount: func(
 				callCtx context.Context, spaceID, actionID, tradingAccountID, reason string,

@@ -176,7 +176,7 @@ func TestSetupBackupWritesEncryptedFileAndPrintsCountsOnly(t *testing.T) {
 		bundle:      `{"format":"moox.secrets/v1","ciphertext":"SECRET-BUNDLE-CIPHER"}`,
 		secretCount: 3,
 		channels: []*monitorpb.ExportedNotificationChannel{
-			{ChannelId: "c1", ChannelType: "feishu", WebhookUrl: "https://open.feishu.cn/open-apis/bot/v2/hook/top-secret-hook", Secret: "top-secret-sign"},
+			{ChannelId: "c1", ChannelType: "feishu", WebhookUrl: "https://open.feishu.cn/open-apis/bot/v2/hook/top-secret-hook", Secret: "top-secret-sign", Purpose: "digest"},
 		},
 	}
 	previous := openCommandGateway
@@ -223,6 +223,7 @@ func TestSetupBackupWritesEncryptedFileAndPrintsCountsOnly(t *testing.T) {
 	assert.Equal(t, gateway.bundle, opened.File.Secrets.Bundle)
 	require.Len(t, opened.Channels, 1)
 	assert.Equal(t, "top-secret-sign", opened.Channels[0].Secret)
+	assert.Equal(t, "digest", opened.Channels[0].Purpose)
 }
 
 func TestSetupBackupVerifyReadsBackAndCallsImportSecretsWithoutOverwrite(t *testing.T) {
@@ -417,8 +418,8 @@ func TestImportBackupSecretsAndChannelsSplitAndClearPendingFlagAtEnd(t *testing.
 	defer creds.Clear()
 
 	raw, err := setupbackup.Seal(`{"format":"moox.secrets/v1","ciphertext":"RESTORE-ME"}`, 2, []setupbackup.Channel{
-		{ChannelID: "old-id", ChannelType: "feishu", WebhookURL: "https://open.feishu.cn/hook/abc", Secret: "sec-abc"},
-		{ChannelID: "old-id-2", ChannelType: "wecom", WebhookURL: "https://qyapi.weixin.qq.com/hook/def"},
+		{ChannelID: "old-id", ChannelType: "feishu", WebhookURL: "https://open.feishu.cn/hook/abc", Secret: "sec-abc", Purpose: "digest"},
+		{ChannelID: "old-id-2", ChannelType: "wecom", WebhookURL: "https://qyapi.weixin.qq.com/hook/def", Purpose: "alert"},
 	}, creds, time.Date(2026, 11, 28, 2, 0, 0, 0, time.UTC))
 	require.NoError(t, err)
 	require.NoError(t, setupbackup.WriteAtomic(backupPath, raw))
@@ -490,6 +491,8 @@ func TestImportBackupSecretsAndChannelsSplitAndClearPendingFlagAtEnd(t *testing.
 	assert.Equal(t, "feishu", channelsGateway.importedChannels[0].GetChannelType())
 	assert.Equal(t, "https://open.feishu.cn/hook/abc", channelsGateway.importedChannels[0].GetWebhookUrl())
 	assert.Equal(t, "sec-abc", channelsGateway.importedChannels[0].GetSecret())
+	assert.Equal(t, "digest", channelsGateway.importedChannels[0].GetPurpose())
+	assert.Equal(t, "alert", channelsGateway.importedChannels[1].GetPurpose())
 	assert.Equal(t, "imported", channelsSummary.Status)
 	assert.EqualValues(t, 1, channelsSummary.ChannelsCreated)
 	assert.EqualValues(t, 1, channelsSummary.ChannelsUpdated)

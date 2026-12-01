@@ -31,6 +31,7 @@ func TestTradeRPCExposesOnlyApprovedServicesAndMethods(t *testing.T) {
 			"ListPortfolioTags", "CreatePortfolioTag", "UpdatePortfolioTag", "DeletePortfolioTag",
 			"SetPortfolioTagMembers", "QueryCrossAccountExposure",
 			"QueryPositionPnlLeaders", "GetPositionAssetDetail",
+			"ListDigestSchedules", "UpsertDigestSchedule", "DeleteDigestSchedule", "TriggerDigestNow",
 			"GetLifecycle", "ControlLifecycle",
 		},
 	}

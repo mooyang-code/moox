@@ -958,3 +958,72 @@ func (r *GetPositionAssetDetailReq) Validate() error {
 	}
 	return nil
 }
+
+const (
+	maxDigestTimezoneLen = 64
+	maxDigestScopeIDLen  = 128
+)
+
+func (r *ListDigestSchedulesReq) Validate() error {
+	if r == nil {
+		return fmt.Errorf("request is required")
+	}
+	return nil
+}
+
+func (r *UpsertDigestScheduleReq) Validate() error {
+	if r == nil {
+		return fmt.Errorf("request is required")
+	}
+	scopeType := strings.TrimSpace(r.ScopeType)
+	scopeID := strings.TrimSpace(r.ScopeId)
+	if scopeID == "" {
+		return fmt.Errorf("scope_id is required")
+	}
+	if len([]rune(scopeID)) > maxDigestScopeIDLen {
+		return fmt.Errorf("scope_id is too long")
+	}
+	switch scopeType {
+	case "SPACE":
+		switch strings.ToUpper(scopeID) {
+		case "PAPER", "TESTNET", "PRODUCTION":
+		default:
+			return fmt.Errorf("SPACE scope_id must be PAPER, TESTNET, or PRODUCTION")
+		}
+	case "LOGICAL_ACCOUNT", "TAG":
+	default:
+		return fmt.Errorf("scope_type is invalid")
+	}
+	if tz := strings.TrimSpace(r.Timezone); tz != "" {
+		if len([]rune(tz)) > maxDigestTimezoneLen {
+			return fmt.Errorf("timezone is too long")
+		}
+	}
+	if st := strings.TrimSpace(r.SendTime); st != "" {
+		if len(st) != 5 || st[2] != ':' ||
+			st[0] < '0' || st[0] > '9' || st[1] < '0' || st[1] > '9' ||
+			st[3] < '0' || st[3] > '9' || st[4] < '0' || st[4] > '9' {
+			return fmt.Errorf("send_time must be HH:MM")
+		}
+		h := int(st[0]-'0')*10 + int(st[1]-'0')
+		m := int(st[3]-'0')*10 + int(st[4]-'0')
+		if h > 23 || m > 59 {
+			return fmt.Errorf("send_time is invalid")
+		}
+	}
+	return nil
+}
+
+func (r *DeleteDigestScheduleReq) Validate() error {
+	if r == nil || strings.TrimSpace(r.ScheduleId) == "" {
+		return fmt.Errorf("schedule_id is required")
+	}
+	return nil
+}
+
+func (r *TriggerDigestNowReq) Validate() error {
+	if r == nil || strings.TrimSpace(r.ScheduleId) == "" {
+		return fmt.Errorf("schedule_id is required")
+	}
+	return nil
+}

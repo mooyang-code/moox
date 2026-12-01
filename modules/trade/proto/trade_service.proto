@@ -937,6 +937,11 @@ service TradeConsoleService {
   // 加密货币盈亏贡献榜与单标的 K 线复盘（一期 1A，仅加密货币空间）。
   rpc QueryPositionPnlLeaders(QueryPositionPnlLeadersReq) returns (QueryPositionPnlLeadersRsp);
   rpc GetPositionAssetDetail(GetPositionAssetDetailReq) returns (GetPositionAssetDetailRsp);
+  // 资产日报计划管理与立即试发（一期 1A）。
+  rpc ListDigestSchedules(ListDigestSchedulesReq) returns (ListDigestSchedulesRsp);
+  rpc UpsertDigestSchedule(UpsertDigestScheduleReq) returns (UpsertDigestScheduleRsp);
+  rpc DeleteDigestSchedule(DeleteDigestScheduleReq) returns (DeleteDigestScheduleRsp);
+  rpc TriggerDigestNow(TriggerDigestNowReq) returns (TriggerDigestNowRsp);
   // GetLifecycle 读 Trade 模块的暂停与恢复追赶状态（设计 3.7，请求与响应见 moox_common.proto）。
   rpc GetLifecycle(common.GetLifecycleReq) returns (common.GetLifecycleRsp);
   // ControlLifecycle 暂停、恢复与放行 Trade：暂停要等在途的订单提交结束（最长 30 秒），不撤单、不平仓。
@@ -1511,4 +1516,70 @@ message GetPositionAssetDetailRsp {
   int64 fill_retention_boundary_at = 12;
   int32 fill_retention_days = 13;
   string fill_retention_note = 14;
+}
+
+message DigestSchedule {
+  string schedule_id = 1;
+  string space_id = 2;
+  // SPACE（scope_id 为 PAPER/TESTNET/PRODUCTION）、LOGICAL_ACCOUNT 或 TAG。
+  string scope_type = 3;
+  string scope_id = 4;
+  bool enabled = 5;
+  string timezone = 6;
+  string send_time = 7;
+  bool redact_amount = 8;
+  string last_sent_date = 9;
+  string last_error = 10;
+  int64 created_at = 11;
+  int64 updated_at = 12;
+}
+
+message ListDigestSchedulesReq {}
+
+message ListDigestSchedulesRsp {
+  common.RetInfo ret_info = 1;
+  repeated DigestSchedule schedules = 2;
+}
+
+message UpsertDigestScheduleReq {
+  string schedule_id = 1;
+  string scope_type = 2;
+  string scope_id = 3;
+  bool enabled = 4;
+  string timezone = 5;
+  string send_time = 6;
+  bool redact_amount = 7;
+}
+
+message UpsertDigestScheduleRsp {
+  common.RetInfo ret_info = 1;
+  DigestSchedule schedule = 2;
+}
+
+message DeleteDigestScheduleReq {
+  string schedule_id = 1;
+}
+
+message DeleteDigestScheduleRsp {
+  common.RetInfo ret_info = 1;
+}
+
+message DigestDeliveryTarget {
+  string target_id = 1;
+  string target_type = 2;
+  bool success = 3;
+  string error_message = 4;
+}
+
+message TriggerDigestNowReq {
+  string schedule_id = 1;
+}
+
+message TriggerDigestNowRsp {
+  common.RetInfo ret_info = 1;
+  string title = 2;
+  string markdown_body = 3;
+  int32 attempted = 4;
+  int32 succeeded = 5;
+  repeated DigestDeliveryTarget results = 6;
 }

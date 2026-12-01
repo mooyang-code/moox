@@ -78,20 +78,20 @@ func digestScheduleRecord(row digestScheduleRow) DigestScheduleRecord {
 func ValidateDigestScope(scopeType, scopeID string) error {
 	scopeID = strings.TrimSpace(scopeID)
 	if scopeID == "" {
-		return fmt.Errorf("%w: digest scope_id is required", ErrInvalidRecord)
+		return fmt.Errorf("%w: 日报范围标识（scope_id）不能为空", ErrInvalidRecord)
 	}
 	switch scopeType {
 	case DigestScopeSpace:
-		switch exchange.AccountEnvironment(scopeID) {
+		switch exchange.AccountEnvironment(strings.ToUpper(scopeID)) {
 		case exchange.AccountEnvironmentPaper, exchange.AccountEnvironmentTestnet, exchange.AccountEnvironmentProduction:
 			return nil
 		default:
-			return fmt.Errorf("%w: SPACE digest scope_id must be PAPER, TESTNET, or PRODUCTION", ErrInvalidRecord)
+			return fmt.Errorf("%w: SPACE 范围的 scope_id 必须为 PAPER、TESTNET 或 PRODUCTION", ErrInvalidRecord)
 		}
 	case DigestScopeLogicalAccount, DigestScopeTag:
 		return nil
 	default:
-		return fmt.Errorf("%w: invalid digest scope_type %q", ErrInvalidRecord, scopeType)
+		return fmt.Errorf("%w: 不支持的日报范围类型 %q", ErrInvalidRecord, scopeType)
 	}
 }
 
@@ -103,25 +103,25 @@ func ValidateDigestSendTime(sendTime string) error {
 	if len(sendTime) != 5 || sendTime[2] != ':' ||
 		!isASCIIDigit(sendTime[0]) || !isASCIIDigit(sendTime[1]) ||
 		!isASCIIDigit(sendTime[3]) || !isASCIIDigit(sendTime[4]) {
-		return fmt.Errorf("%w: digest send_time must be HH:MM", ErrInvalidRecord)
+		return fmt.Errorf("%w: 发送时刻格式必须为 HH:MM", ErrInvalidRecord)
 	}
 	hour := int(sendTime[0]-'0')*10 + int(sendTime[1]-'0')
 	min := int(sendTime[3]-'0')*10 + int(sendTime[4]-'0')
 	if hour > 23 || min > 59 {
-		return fmt.Errorf("%w: invalid digest send_time %q", ErrInvalidRecord, sendTime)
+		return fmt.Errorf("%w: 无效的发送时刻 %q", ErrInvalidRecord, sendTime)
 	}
 	return nil
 }
 
 func ValidateDigestTimezone(tz string) error {
 	if tz == "" || strings.TrimSpace(tz) != tz {
-		return fmt.Errorf("%w: digest timezone must be a non-empty IANA timezone without surrounding whitespace", ErrInvalidRecord)
+		return fmt.Errorf("%w: 日报时区必须为不含首尾空白的非空 IANA 时区", ErrInvalidRecord)
 	}
 	if strings.EqualFold(tz, "Local") {
-		return fmt.Errorf("%w: digest timezone cannot be %q; specify an explicit IANA timezone", ErrInvalidRecord, tz)
+		return fmt.Errorf("%w: 日报时区不能使用 %q，请指定明确的 IANA 时区（如 Asia/Shanghai）", ErrInvalidRecord, tz)
 	}
 	if _, err := time.LoadLocation(tz); err != nil {
-		return fmt.Errorf("%w: invalid digest timezone %q: %v", ErrInvalidRecord, tz, err)
+		return fmt.Errorf("%w: 无效的 IANA 时区 %q", ErrInvalidRecord, tz)
 	}
 	return nil
 }
@@ -131,10 +131,13 @@ func ValidateDigestTimezone(tz string) error {
 func (tx *Tx) UpsertDigestSchedule(record DigestScheduleRecord) (DigestScheduleRecord, error) {
 	spaceID := strings.TrimSpace(record.SpaceID)
 	if spaceID == "" {
-		return DigestScheduleRecord{}, fmt.Errorf("%w: digest schedule space_id is required", ErrInvalidRecord)
+		return DigestScheduleRecord{}, fmt.Errorf("%w: 日报计划 space_id 不能为空", ErrInvalidRecord)
 	}
 	scopeType := strings.TrimSpace(record.ScopeType)
 	scopeID := strings.TrimSpace(record.ScopeID)
+	if scopeType == DigestScopeSpace {
+		scopeID = strings.ToUpper(scopeID)
+	}
 	if err := ValidateDigestScope(scopeType, scopeID); err != nil {
 		return DigestScheduleRecord{}, err
 	}
@@ -221,14 +224,14 @@ func (tx *Tx) verifyDigestTargetExists(spaceID, scopeType, scopeID string) error
 	case DigestScopeLogicalAccount:
 		if _, err := tx.GetLogicalAccount(spaceID, scopeID); err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return fmt.Errorf("%w: logical account %q not found", ErrInvalidRecord, scopeID)
+				return fmt.Errorf("%w: 目标组合 %q 不存在", ErrInvalidRecord, scopeID)
 			}
 			return err
 		}
 	case DigestScopeTag:
 		if _, err := tx.GetPortfolioTag(spaceID, scopeID); err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return fmt.Errorf("%w: portfolio tag %q not found", ErrInvalidRecord, scopeID)
+				return fmt.Errorf("%w: 目标标签 %q 不存在", ErrInvalidRecord, scopeID)
 			}
 			return err
 		}

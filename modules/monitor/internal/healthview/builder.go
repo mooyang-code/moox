@@ -106,7 +106,7 @@ func (b Builder) Build(ctx context.Context, spaceID string) (*Overview, error) {
 		out.IncidentWindowHours = int32(IncidentWindow / time.Hour)
 	}
 	if b.Notifications != nil {
-		channels, err := b.Notifications.List(ctx)
+		channels, err := b.Notifications.ListForAlert(ctx)
 		if err != nil {
 			return nil, err
 		}

@@ -446,15 +446,41 @@ func (s *Service) QueryCrossAccountExposure(
 	if s == nil || s.Store == nil {
 		return CrossAccountExposureResult{}, ErrServiceConfig
 	}
-	threshold := s.concentrationThreshold()
 	ro := s.Store.ReadOnly()
 	scope, err := resolvePortfolioScope(ctx, ro, q.SpaceID, "", q.TagID, q.Environment, q.SettlementAsset, false)
 	if err != nil {
 		return CrossAccountExposureResult{}, err
 	}
+	return s.queryExposureWithScope(ctx, ro, strings.TrimSpace(q.SpaceID), scope)
+}
+
+// QueryLogicalAccountExposure 查询单个组合账户的净敞口与集中度阈值结果，供单组合资产日报使用。
+func (s *Service) QueryLogicalAccountExposure(
+	ctx context.Context,
+	spaceID string,
+	logicalAccountID string,
+) (CrossAccountExposureResult, error) {
+	if s == nil || s.Store == nil {
+		return CrossAccountExposureResult{}, ErrServiceConfig
+	}
+	ro := s.Store.ReadOnly()
+	scope, err := resolvePortfolioScope(ctx, ro, spaceID, logicalAccountID, "", "", "", true)
+	if err != nil {
+		return CrossAccountExposureResult{}, err
+	}
+	return s.queryExposureWithScope(ctx, ro, strings.TrimSpace(spaceID), scope)
+}
+
+func (s *Service) queryExposureWithScope(
+	ctx context.Context,
+	ro *store.Store,
+	spaceID string,
+	scope resolvedPortfolioScope,
+) (CrossAccountExposureResult, error) {
+	threshold := s.concentrationThreshold()
 	if len(scope.logicalIDs) == 0 {
 		return CrossAccountExposureResult{
-			SpaceID:                strings.TrimSpace(q.SpaceID),
+			SpaceID:                spaceID,
 			Environment:            scope.environment,
 			SettlementAsset:        scope.settlement,
 			TotalEquity:            shared.Zero(),
@@ -463,7 +489,7 @@ func (s *Service) QueryCrossAccountExposure(
 		}, nil
 	}
 
-	totalEquity, totalEquityIncomplete, _, legs, err := s.collectManagedPositionLegs(ctx, ro, strings.TrimSpace(q.SpaceID), scope)
+	totalEquity, totalEquityIncomplete, _, legs, err := s.collectManagedPositionLegs(ctx, ro, spaceID, scope)
 	if err != nil {
 		return CrossAccountExposureResult{}, err
 	}
@@ -554,7 +580,7 @@ func (s *Service) QueryCrossAccountExposure(
 	})
 
 	return CrossAccountExposureResult{
-		SpaceID:                strings.TrimSpace(q.SpaceID),
+		SpaceID:                spaceID,
 		Environment:            scope.environment,
 		SettlementAsset:        scope.settlement,
 		LogicalAccountCount:    int32(len(scope.logicalIDs)),

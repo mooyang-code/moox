@@ -65,7 +65,7 @@ CREATE TABLE IF NOT EXISTS t_monitor_host_samples (
 
 CREATE INDEX IF NOT EXISTS idx_monitor_host_samples_observed ON t_monitor_host_samples (c_observed_at);
 
--- 告警推送渠道（企业微信、飞书、钉钉群机器人或通用 Webhook），告警发给全部渠道；初始渠道由 moox-cli setup init 在没有任何渠道时写入一次，之后在监控页增删
+-- 通知推送渠道（企业微信、飞书、钉钉群机器人或通用 Webhook），按 c_purpose 分流故障告警（alert）与资产日报（digest）；初始渠道由 moox-cli setup init 在没有任何渠道时写入一次，之后在监控页增删改
 -- c_secret 选填：飞书的签名校验密钥、钉钉的加签密钥或通用 Webhook 的签名密钥，只写不读
 CREATE TABLE IF NOT EXISTS t_monitor_notification_channels (
     c_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -73,10 +73,12 @@ CREATE TABLE IF NOT EXISTS t_monitor_notification_channels (
     c_channel_type TEXT NOT NULL,
     c_webhook_url TEXT NOT NULL,
     c_secret TEXT NOT NULL DEFAULT '',
+    c_purpose TEXT NOT NULL DEFAULT 'all',
     c_ctime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     c_mtime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CHECK (c_channel_type IN ('wecom', 'feishu', 'dingtalk', 'webhook')),
     CHECK (c_webhook_url <> ''),
+    CHECK (c_purpose IN ('alert', 'digest', 'all')),
     UNIQUE (c_channel_id),
     UNIQUE (c_webhook_url)
 );
