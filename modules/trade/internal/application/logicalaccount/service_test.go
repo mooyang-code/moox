@@ -533,3 +533,11 @@ func TestAddMemberRejectsAccountOwnedByAnotherGroupBeforeSync(t *testing.T) {
 	}
 	require.Zero(t, calls)
 }
+
+func TestSnapshotStaleGuardsNonPositiveLastSyncAt(t *testing.T) {
+	svc := &Service{MaxSnapshotAge: time.Minute}
+	earlyNow := time.UnixMilli(1_000).UTC()
+	require.True(t, svc.snapshotStale(earlyNow, 0), "lastSyncAt=0 在任何时钟下都必须视为过期")
+	require.True(t, svc.snapshotStale(earlyNow, -1), "lastSyncAt<0 在任何时钟下都必须视为过期")
+	require.False(t, svc.snapshotStale(earlyNow, 500))
+}

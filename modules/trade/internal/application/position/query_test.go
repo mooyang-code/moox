@@ -408,3 +408,42 @@ func TestQueryPaperPrefetchesQuotesAndKeepsAverageCost(t *testing.T) {
 	require.Empty(t, doge.InstrumentID, "没有标的的资产照样展示，不估值")
 	require.Empty(t, doge.MarkPrice)
 }
+
+func TestQueryListZeroQuoteUpdatedAtRemainsZero(t *testing.T) {
+	ctx := context.Background()
+	db, err := store.Open(filepath.Join(t.TempDir(), "trade.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+
+	require.NoError(t, db.Transaction(ctx, func(tx *store.Tx) error {
+		if err := tx.CreateTradingAccount(store.TradingAccountRecord{
+			SpaceID: "space-1", TradingAccountID: "spot-zero", Name: "spot-zero",
+			Exchange: "binance", Markets: []string{"spot"}, ExecutionMode: "PAPER",
+			Environment: "PAPER", SettlementAsset: "USDT", MarginMode: "CROSS", Status: "ENABLED",
+			Snapshot: store.TradingAccountSnapshot{
+				Balances: []store.AssetBalance{
+					{Wallet: string(exchange.WalletUnified), Asset: "BTC", Available: "2", Total: "2"},
+				},
+			},
+		}); err != nil {
+			return err
+		}
+		return tx.UpsertInstrument(store.InstrumentRecord{
+			Exchange: "binance", Environment: "PRODUCTION", MarketType: "spot",
+			InstrumentID: "BTC-USDT-SPOT", ExchangeSymbol: "BTCUSDT",
+			BaseAsset: "BTC", QuoteAsset: "USDT", SettlementAsset: "USDT",
+			ContractValue: "1", ExchangeQuantityStep: "0.001", MinExchangeQuantity: "0.001",
+			PriceTick: "0.01", MinNotional: "5", Status: "TRADING",
+		})
+	}))
+
+	adapter := stubQuoteAdapter{quotes: map[exchange.SymbolKey]execution.MarketQuote{
+		exchange.NewSymbolKey(exchange.MarketTypeSpot, "BTCUSDT"): {Last: shared.MustDecimal("100")},
+	}}
+	rows, err := (&Query{Store: db, Adapters: stubAdapterSource{adapters: map[string]execution.ExecutionAdapter{"spot-zero": adapter}}}).List(ctx, ListRequest{
+		SpaceID: "space-1", TradingAccountID: "spot-zero",
+	})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Zero(t, rows[0].ExchangeUpdatedAt, "零值报价时间不得写成 -62135596800000")
+}

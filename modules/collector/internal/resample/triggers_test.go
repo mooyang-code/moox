@@ -279,3 +279,39 @@ func TestTaskIndexSkipsTaskWhoseSourceDatasetIsUnavailable(t *testing.T) {
 	require.Len(t, tasks, 1)
 	require.Equal(t, "task", tasks[0].Spec.TaskID)
 }
+
+// ConfirmedAt <= 0 时不得调用 time.UnixMilli(0) 写成 1970 绕过 SettleAfter 静默等待期，必须回落到 now + SettleAfter。
+func TestBackfillTriggerZeroOrNegativeConfirmedAtRespectsSettleAfter(t *testing.T) {
+	ctx := context.Background()
+	mgr := openState(t)
+	seedTask(t, mgr, newFakeStorage(), []string{"BTC"}, utc("2026-01-01T00:00:00Z"), utc("2026-01-01T01:00:00Z"))
+	now := utc("2026-10-21T12:00:00Z")
+	settle := 2 * time.Minute
+	trigger := &BackfillTrigger{
+		Index:       &TaskIndex{Tasks: mgr.Tasks(), Source: fakeSource{subjects: []string{"BTC"}}},
+		State:       mgr.Resample(),
+		SettleAfter: settle,
+		Now:         func() time.Time { return now },
+	}
+	start := utc("2026-10-21T10:00:00Z")
+	for _, tc := range []struct {
+		eventID     string
+		confirmedAt int64
+		offset      time.Duration
+	}{
+		{eventID: "kbf-zero", confirmedAt: 0, offset: 0},
+		{eventID: "kbf-negative", confirmedAt: -1000, offset: time.Hour},
+	} {
+		require.NoError(t, trigger.OnBackfilled(ctx, "crypto", tc.eventID, &eventpb.CollectorKlineBackfilled{
+			DatasetId: "dataset_src", Frequency: "5m", SubjectIds: []string{"BTC"},
+			Start: start.Add(tc.offset).Unix(), End: start.Add(tc.offset + 30*time.Minute).Unix(),
+			Origin: "auto", ConfirmedAt: tc.confirmedAt,
+		}))
+	}
+	jobs, err := mgr.Resample().ListJobs(ctx, "crypto", "task", "", 10)
+	require.NoError(t, err)
+	require.Len(t, jobs, 2)
+	for _, job := range jobs {
+		require.Equal(t, now.Add(settle), job.NotBefore, "request=%s 不得绕过 SettleAfter 静默期", job.RequestID)
+	}
+}

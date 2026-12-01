@@ -16,19 +16,18 @@ const field = (scope: Locator, label: string) =>
     .locator("input")
     .first();
 
-const detailTab = (page: Page, label: string) =>
-  page.locator(".detail-tabs .arco-tabs-tab").filter({ hasText: new RegExp(`^${label}$`) });
+const detailTab = (page: Page, label: string) => page.locator(".detail-tabs").getByRole("tab", { name: label, exact: true });
 
 async function openDetail(page: Page, id: string, tab = "") {
   await page.goto(`/#/trading/accounts/${id}${tab ? `?tab=${tab}` : ""}`);
 }
 
 const listTab = (page: Page, label: string) =>
-  page.locator(".list-tabs .arco-tabs-tab").filter({ hasText: new RegExp(`^${label}`) });
+  page.getByRole("tablist", { name: "交易账户" }).getByRole("tab", { name: new RegExp(`^${label}`) });
 
 test("三个环境各一个菜单，组合账户、执行账户分两个子页签，执行账户显示市场和所属组合", async ({ page }) => {
   await page.goto("/#/trading/paper");
-  await expect(page.getByRole("heading", { name: "模拟账户" })).toBeVisible();
+  await expect(page.locator(".list-count")).toContainText("模拟账户");
   for (const title of ["组合账户", "交易所", "关联策略", "自动执行", "权益", "近 24 小时", "持仓", "就绪"]) {
     await expect(page.getByRole("columnheader", { name: title, exact: true })).toBeVisible();
   }
@@ -47,11 +46,11 @@ test("三个环境各一个菜单，组合账户、执行账户分两个子页�
   await expect(page).toHaveURL(/#\/trading\/paper$/);
 
   await page.goto("/#/trading/testnet");
-  await expect(page.getByRole("heading", { name: "测试账户" })).toBeVisible();
+  await expect(page.locator(".list-count")).toContainText("测试账户");
   await expect(page.getByText("测试网组合")).toBeVisible();
   await expect(page.getByText("默认策略模拟组合")).toHaveCount(0);
   await page.goto("/#/trading/live");
-  await expect(page.getByRole("heading", { name: "实盘账户" })).toBeVisible();
+  await expect(page.locator(".list-count")).toContainText("实盘账户");
   await expect(page.getByText("生产组合")).toBeVisible();
 });
 
@@ -141,7 +140,7 @@ test("详情页六个页签用 ?tab= 直达，切换页签不重建页面", asyn
   await expect(page.locator(".tx-detail")).toHaveAttribute("data-marker", "kept");
 
   await openDetail(page, "la-paper-1", "positions");
-  await expect(detailTab(page, "持仓与目标")).toHaveClass(/arco-tabs-tab-active/);
+  await expect(detailTab(page, "持仓与目标")).toHaveAttribute("aria-selected", "true");
   // 按币一行：BTC 同时有现货和永续目标
   const btc = page.getByRole("row", { name: /BTC/ }).first();
   await expect(btc).toBeVisible();
@@ -197,7 +196,7 @@ test("从详情页返回列表时重新读取，不显示缓存的旧数据", as
   await page.getByText("默认策略模拟组合").click();
   await expect(page.getByRole("heading", { name: "默认策略模拟组合" })).toBeVisible();
   await page.getByRole("button", { name: "模拟账户" }).first().click();
-  await expect(page.locator(".list-tabs")).toBeVisible();
+  await expect(page.getByRole("tablist", { name: "交易账户" })).toBeVisible();
   await expect.poll(() => calls.listLogicals).toBeGreaterThan(before);
 });
 
@@ -205,12 +204,15 @@ test("1280 宽时组合和执行账户列表的每一列都保持自己的宽度
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto("/#/trading/paper");
   await expect(page.getByText("默认策略模拟组合")).toBeVisible();
-  const widths = await page
+  const cols = await page
     .locator(".tx-accounts th.arco-table-th")
-    .evaluateAll(items => items.map(item => item.getBoundingClientRect().width));
-  expect(widths.length).toBeGreaterThanOrEqual(8);
-  // 每一列至少 60 像素；关联策略列有自己的宽度
-  for (const width of widths) expect(width).toBeGreaterThanOrEqual(60);
+    .evaluateAll(items =>
+      items.map(item => ({ title: item.textContent?.trim() ?? "", width: item.getBoundingClientRect().width }))
+    );
+  const namedCols = cols.filter(col => col.title.length > 0);
+  expect(namedCols.length).toBeGreaterThanOrEqual(8);
+  // 每一数据列至少 60 像素（末列为 44px 的进入箭头列）；关联策略列有自己的宽度
+  for (const col of namedCols) expect(col.width, `列「${col.title}」过窄`).toBeGreaterThanOrEqual(60);
   const strategy = await page.getByRole("columnheader", { name: "关联策略", exact: true }).boundingBox();
   expect(strategy?.width).toBeGreaterThanOrEqual(190);
   await expect(page.getByText("动量轮动")).toBeVisible();

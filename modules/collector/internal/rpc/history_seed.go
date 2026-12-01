@@ -24,9 +24,12 @@ func historySeedsToPB(views []klinecheck.SeedView) []*pb.HistorySeed {
 			SpaceId: view.SpaceID, DatasetId: view.DatasetID, Frequency: view.Frequency, Status: status,
 			TargetFrom: view.TargetFrom.Format(time.RFC3339), EffectiveFrom: view.EffectiveFrom.Format(time.RFC3339),
 			TotalChunks: int32(view.TotalChunks), DoneChunks: int32(view.DoneChunks), FailedChunks: int32(view.FailedChunks),
-			EtaSeconds: int64(view.ETA / time.Second), StartedAt: view.StartedAt.UnixMilli(), Note: view.Note,
+			EtaSeconds: int64(view.ETA / time.Second), Note: view.Note,
 		}
-		if view.FinishedAt != nil {
+		if !view.StartedAt.IsZero() {
+			item.StartedAt = view.StartedAt.UnixMilli()
+		}
+		if view.FinishedAt != nil && !view.FinishedAt.IsZero() {
 			item.FinishedAt = view.FinishedAt.UnixMilli()
 		}
 		out = append(out, item)

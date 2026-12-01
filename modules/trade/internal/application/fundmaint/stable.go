@@ -49,7 +49,7 @@ func (s *Service) settleStableOrders(ctx context.Context, account store.TradingA
 	now := s.now()
 	stopped := false
 	for _, record := range open {
-		if now.Sub(time.UnixMilli(record.SubmittedAt)) < stableOrderMaxAge {
+		if record.SubmittedAt > 0 && now.Sub(shared.UnixMilliTime(record.SubmittedAt)) < stableOrderMaxAge {
 			continue
 		}
 		if err := s.stopOrder(ctx, record); err != nil {

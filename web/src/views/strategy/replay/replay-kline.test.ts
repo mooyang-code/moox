@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ErrorCode } from "@/api/ret-info";
 import type { FactorTask } from "@/api/factor/types";
 import type { Replay, ReplayBar } from "@/api/strategy-types";
 
@@ -39,11 +40,16 @@ vi.mock("@/api/factor", () => ({
   getFactorTask: mocks.getFactorTask
 }));
 
-vi.mock("@/api/storage/view", () => ({
-  queryTimeSeriesRows: mocks.queryTimeSeriesRows,
-  isViewNotFoundError: (err: unknown) => err instanceof mocks.RequestError && err.hasCode(10, "VIEW_NOT_FOUND"),
-  isViewColumnNotFoundError: (err: unknown) => err instanceof mocks.RequestError && err.hasCode(12, "VIEW_COLUMN_NOT_FOUND")
-}));
+vi.mock("@/api/storage/view", async () => {
+  const { ErrorCode: retErrorCode } = await vi.importActual<typeof import("@/api/ret-info")>("@/api/ret-info");
+  return {
+    queryTimeSeriesRows: mocks.queryTimeSeriesRows,
+    isViewNotFoundError: (err: unknown) =>
+      err instanceof mocks.RequestError && err.hasCode(retErrorCode.VIEW_NOT_FOUND, "VIEW_NOT_FOUND"),
+    isViewColumnNotFoundError: (err: unknown) =>
+      err instanceof mocks.RequestError && err.hasCode(retErrorCode.VIEW_COLUMN_NOT_FOUND, "VIEW_COLUMN_NOT_FOUND")
+  };
+});
 
 vi.mock("@/api/strategy", () => ({
   listReplayInstrumentEvents: mocks.listReplayInstrumentEvents
@@ -216,10 +222,12 @@ describe("replay-kline 纯逻辑与联动加载", () => {
       status: "enabled"
     };
     mocks.getFactorTask.mockResolvedValueOnce(task);
-    mocks.queryTimeSeriesRows.mockRejectedValueOnce(new mocks.RequestError("missing volume", 12)).mockResolvedValueOnce({
-      rows: [makeOhlcvRow(BASE, 100), makeOhlcvRow(BASE + HOUR, 105)],
-      page_result: { has_more: false }
-    });
+    mocks.queryTimeSeriesRows
+      .mockRejectedValueOnce(new mocks.RequestError("missing volume", ErrorCode.VIEW_COLUMN_NOT_FOUND))
+      .mockResolvedValueOnce({
+        rows: [makeOhlcvRow(BASE, 100), makeOhlcvRow(BASE + HOUR, 105)],
+        page_result: { has_more: false }
+      });
     mocks.listReplayInstrumentEvents.mockResolvedValueOnce([
       {
         bar_end_time: String(BASE + HOUR),
@@ -291,7 +299,7 @@ describe("replay-kline 纯逻辑与联动加载", () => {
     expect(kline.visible.value).toBe(false);
     expect(mocks.warning).toHaveBeenLastCalledWith("回放区间已超出 K 线 View 保留范围");
 
-    mocks.queryTimeSeriesRows.mockRejectedValueOnce(new mocks.RequestError("view not found", 10));
+    mocks.queryTimeSeriesRows.mockRejectedValueOnce(new mocks.RequestError("view not found", ErrorCode.VIEW_NOT_FOUND));
     mocks.listReplayInstrumentEvents.mockResolvedValueOnce([]);
     await kline.openInstrumentKline("BTC-USDT", "spot");
     expect(kline.visible.value).toBe(false);

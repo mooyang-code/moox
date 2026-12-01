@@ -411,7 +411,7 @@ func (a *Adapter) ListPositionSnapshots(ctx context.Context) ([]exchange.Positio
 			MarkPrice: decimalOrZero(row.MarkPrice), Leverage: decimalOrZero(row.Leverage),
 			MarginMode: exchange.MarginMode(row.MarginMode), UsedMargin: decimalOrZero(row.UsedMargin),
 			LiquidationPrice: decimalOrZero(row.LiquidationPrice), UnrealizedPnL: decimalOrZero(row.UnrealizedPnL),
-			RealizedPnL: decimalOrZero(row.RealizedPnL), ExchangeUpdatedAt: time.UnixMilli(row.ExchangeUpdatedAt).UTC(),
+			RealizedPnL: decimalOrZero(row.RealizedPnL), ExchangeUpdatedAt: shared.UnixMilliTime(row.ExchangeUpdatedAt),
 		}
 		if position.Market == exchange.MarketTypeSwap && !position.SignedQuantity.IsZero() {
 			quote, quoteErr := a.GetReferencePrice(ctx, exchange.NewSymbolKey(position.Market, position.ExchangeSymbol))

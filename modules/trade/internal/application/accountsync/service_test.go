@@ -1985,3 +1985,60 @@ func TestSyncWakesOnlyOwningLogicalAccount(t *testing.T) {
 	require.NoError(t, service.SetReady(ctx, "account-disabled", true, nil))
 	require.Empty(t, woken)
 }
+
+func TestAccountSyncZeroTimestampsRemainZero(t *testing.T) {
+	ctx := context.Background()
+	tradeStore, err := store.Open(filepath.Join(t.TempDir(), "trade.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, tradeStore.Close()) })
+
+	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	account := store.TradingAccountRecord{
+		SpaceID: "space-1", TradingAccountID: "acc-1", Name: "live",
+		Exchange: "binance", Markets: []string{"swap"}, ExecutionMode: "LIVE",
+		Environment: "TESTNET", CredentialSecretID: "sec-1", SettlementAsset: "USDT",
+		MarginMode: "CROSS", Status: "ENABLED",
+	}
+	require.NoError(t, tradeStore.Transaction(ctx, func(tx *store.Tx) error {
+		if err := tx.CreateTradingAccount(account); err != nil {
+			return err
+		}
+		return tx.UpsertInstrument(store.InstrumentRecord{
+			Exchange: "binance", Environment: "TESTNET", MarketType: "swap",
+			ExchangeSymbol: "BTCUSDT", InstrumentID: "BTC-USDT-SWAP",
+			BaseAsset: "BTC", QuoteAsset: "USDT", SettlementAsset: "USDT",
+			Linear: true, ContractValue: "1", ContractValueAsset: "BTC",
+			ExchangeQuantityStep: "0.001", MinExchangeQuantity: "0.001",
+			PriceTick: "0.1", MinNotional: "5", Status: "TRADING",
+		})
+	}))
+
+	svc := &Service{
+		Store: tradeStore,
+		Fills: &fillreduce.Reducer{Store: tradeStore, Now: func() time.Time { return now }},
+		Now:   func() time.Time { return now },
+	}
+	imported, err := svc.importExternalOrder(ctx, account, exchange.Order{
+		Market: exchange.MarketTypeSwap, ExchangeOrderID: "ex-zero", ExchangeSymbol: "BTCUSDT",
+		OrderType: exchange.OrderTypeMarket, Side: exchange.SideBuy,
+		Quantity: shared.MustDecimal("1"), AveragePrice: shared.MustDecimal("100"),
+		Status: exchange.OrderStatusOpen,
+	}, shared.Zero(), false)
+	require.NoError(t, err)
+	require.Zero(t, imported.ExchangeUpdatedAt, "零值 UpdatedAt 不得写成 -62135596800000")
+	require.Equal(t, now.UnixMilli(), imported.ReferencePriceAt)
+
+	require.NoError(t, svc.applyOrderState(ctx, imported, exchange.Order{
+		Market: exchange.MarketTypeSwap, ExchangeOrderID: "ex-zero", ExchangeSymbol: "BTCUSDT",
+		Status: exchange.OrderStatusRejected,
+	}))
+	stored, err := tradeStore.GetOrder(ctx, account.SpaceID, imported.OrderID)
+	require.NoError(t, err)
+	require.Zero(t, stored.ExchangeUpdatedAt, "终态更新遇到零值时间不得写成 -62135596800000")
+
+	posRec := positionRecord(account, exchange.Position{
+		Market: exchange.MarketTypeSwap, InstrumentID: "BTC-USDT-SWAP", ExchangeSymbol: "BTCUSDT",
+		PositionSide: exchange.PositionSideNet, SignedQuantity: shared.MustDecimal("1"),
+	})
+	require.Zero(t, posRec.ExchangeUpdatedAt, "零值持仓时间不得写成 -62135596800000")
+}

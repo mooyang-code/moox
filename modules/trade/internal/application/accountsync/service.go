@@ -1434,9 +1434,9 @@ func (s *Service) applyOrderState(
 	record store.OrderRecord,
 	current exchange.Order,
 ) error {
-	exchangeUpdatedAt := current.UpdatedAt.UnixMilli()
+	exchangeUpdatedAt := shared.UnixMilli(current.UpdatedAt)
 	if exchangeUpdatedAt <= 0 {
-		exchangeUpdatedAt = current.CreatedAt.UnixMilli()
+		exchangeUpdatedAt = shared.UnixMilli(current.CreatedAt)
 	}
 	if exchangeUpdatedAt > 0 && record.ExchangeUpdatedAt > exchangeUpdatedAt {
 		return nil
@@ -1453,7 +1453,7 @@ func (s *Service) applyOrderState(
 	case exchange.OrderStatusCanceled, exchange.OrderStatusPartiallyCanceled:
 		return s.Fills.ConfirmCancel(ctx, record.SpaceID, record.OrderID)
 	case exchange.OrderStatusRejected, exchange.OrderStatusExpired:
-		record.ExchangeUpdatedAt = exchangeUpdatedAt
+		record.ExchangeUpdatedAt = max(record.ExchangeUpdatedAt, exchangeUpdatedAt)
 		return s.terminalize(ctx, record, current.Status)
 	}
 	next := state
@@ -1628,12 +1628,12 @@ func (s *Service) importExternalOrder(
 		TimeInForce: string(tif), Side: string(current.Side),
 		PositionSide: string(positionSide), Quantity: current.Quantity.String(),
 		LimitPrice: limitPrice, ReferencePrice: reference.String(),
-		ReferencePriceAt: referenceAt.UnixMilli(), ReduceOnly: current.ReduceOnly,
+		ReferencePriceAt: shared.UnixMilli(referenceAt), ReduceOnly: current.ReduceOnly,
 		OwnerType: "EXTERNAL", OwnerID: ownerID,
 		LogicalAccountID: logicalAccountID, State: string(orderdomain.Open),
 		FilledQuantity: filledQuantity, AveragePrice: averagePrice, ReservedQuantity: "0",
 		RemainingReservedQuantity: "0",
-		ExchangeUpdatedAt:         current.UpdatedAt.UnixMilli(),
+		ExchangeUpdatedAt:         shared.UnixMilli(current.UpdatedAt),
 		Version:                   1,
 	}
 	err = s.Store.Transaction(ctx, func(tx *store.Tx) error {
@@ -1906,6 +1906,6 @@ func positionRecord(
 		LiquidationPrice:  position.LiquidationPrice.String(),
 		UnrealizedPnL:     position.UnrealizedPnL.String(),
 		RealizedPnL:       position.RealizedPnL.String(),
-		ExchangeUpdatedAt: position.ExchangeUpdatedAt.UnixMilli(),
+		ExchangeUpdatedAt: shared.UnixMilli(position.ExchangeUpdatedAt),
 	}
 }

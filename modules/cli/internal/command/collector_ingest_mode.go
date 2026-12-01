@@ -170,10 +170,7 @@ func runIngestModeSet(ctx context.Context, out io.Writer, flags ingestModeFlags)
 		return fmt.Errorf("set ingest mode: %w", err)
 	}
 	if err := collectorRetError("set ingest mode", rsp.GetRetInfo()); err != nil {
-		if stream := rsp.GetStream(); stream != nil {
-			return fmt.Errorf("%w（collector-stream %s 最近心跳 %s）", err, stream.GetInstanceId(), time.UnixMilli(stream.GetHeartbeatAt()).UTC().Format(time.RFC3339))
-		}
-		return err
+		return formatIngestModeSetError(err, rsp.GetStream())
 	}
 	// 等对账（每分钟一轮）生成交接计划，打印每个数据集按频率选用的生效周期 P。
 	deadline := time.Now().Add(flags.Wait)
@@ -203,4 +200,15 @@ func runIngestModeSet(ctx context.Context, out io.Writer, flags ingestModeFlags)
 	view := ingestModeView(latest)
 	view["status"] = "已保存；交接计划尚未出现（数据集的执行端可能没有变化，或对账还没跑到），用 ingest-mode get 查看"
 	return printJSON(out, view)
+}
+
+func formatIngestModeSetError(err error, stream *collectorpb.StreamWorkerStatus) error {
+	if err == nil || stream == nil {
+		return err
+	}
+	heartbeat := "-"
+	if stream.GetHeartbeatAt() > 0 {
+		heartbeat = time.UnixMilli(stream.GetHeartbeatAt()).UTC().Format(time.RFC3339)
+	}
+	return fmt.Errorf("%w（collector-stream %s 最近心跳 %s）", err, stream.GetInstanceId(), heartbeat)
 }

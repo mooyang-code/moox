@@ -298,3 +298,17 @@ func TestOperatorActionRecordZeroTimestampsRemainZero(t *testing.T) {
 	require.True(t, rec.CreatedAt.IsZero())
 	require.True(t, rec.UpdatedAt.IsZero())
 }
+
+func TestAccountSnapshotZeroTimestampsDoNotProduceSentinelOrEpoch(t *testing.T) {
+	stored := SnapshotFromExchange(exchange.AccountSnapshot{
+		WalletUpdatedAt: map[exchange.Wallet]time.Time{
+			exchange.WalletSpot: {},
+		},
+	})
+	require.Zero(t, stored.ExchangeUpdatedAt, "零值 ExchangeUpdatedAt 不得写成 -62135596800000")
+	require.Zero(t, stored.WalletUpdatedAt[string(exchange.WalletSpot)], "零值 WalletUpdatedAt 不得写成 -62135596800000")
+
+	roundTrip := stored.ToExchange()
+	require.True(t, roundTrip.ExchangeUpdatedAt.IsZero(), "0 不得还原成 1970-01-01")
+	require.True(t, roundTrip.WalletUpdatedAt[exchange.WalletSpot].IsZero(), "0 不得还原成 1970-01-01")
+}
