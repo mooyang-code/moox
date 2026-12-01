@@ -145,6 +145,31 @@ func TestKlineSynthesizedAuctionAndLunch(t *testing.T) {
 	require.Equal(t, 9100.0-5200.0, last.Volume)
 }
 
+// 交易所撤销成交后腾讯把累计值改小（取自 2026-12-01 00001 15:31～15:36 的实际返回）：不能整只失败，
+// 回落那一行增量记 0，之后从回落后的累计值接着算。
+func TestKlineToleratesCumulativeCorrection(t *testing.T) {
+	body := []byte(`{"code":0,"msg":"","data":{"hk00001":{"data":{"date":"20261201","data":[
+		"0930 66.000 1000 66000.0",
+		"1531 67.000 4697768 304818821.216","1532 67.000 4522128 298719826.516","1533 67.000 4523128 298786826.516",
+		"1534 67.050 4561128 301334676.516","1535 67.050 4566203 301674984.016",
+		"1536 67.100 4569703 301909709.016","1537 67.100 4572203 302077359.016","1538 67.050 4576203 302345584.016",
+		"1539 67.050 4578703 302513259.016","1540 67.100 4586703 303049784.016"
+	]}}}}`)
+	provider := newKlineProvider(t, body, http.StatusOK, hkTime(t, "2026-12-01 15:45"), nil)
+	rows, err := provider.FetchKlines(context.Background(), klineRequest("00001.XHKG", "00001"))
+	require.NoError(t, err)
+	bars := barsByStart(t, rows)
+
+	// 15:30 那根：15:31 的增量照算，15:32 回落记 0，15:33～15:35 从回落后的值接着算。
+	require.Equal(t, (4697768.0-1000.0)+0+(4566203.0-4522128.0), bars["1530"].Volume)
+	require.InDelta(t, (304818821.216-66000.0)+0+(301674984.016-298719826.516), bars["1530"].Amount, 1e-3)
+	require.Equal(t, 4586703.0-4566203.0, bars["1535"].Volume)
+	for start, bar := range bars {
+		require.GreaterOrEqual(t, bar.Volume, 0.0, start)
+		require.GreaterOrEqual(t, bar.Amount, 0.0, start)
+	}
+}
+
 func TestKlineErrors(t *testing.T) {
 	now := hkTime(t, "2026-11-23 15:53")
 	cases := map[string]struct {
@@ -155,7 +180,6 @@ func TestKlineErrors(t *testing.T) {
 		"上游报错":    {`{"code":-1,"msg":"code param error","data":[]}`, http.StatusOK, marketdata.ErrProtocol},
 		"没有这只":    {`{"code":0,"msg":"","data":{"hk00001":{"data":{"date":"20261123","data":[]}}}}`, http.StatusOK, marketdata.ErrProtocol},
 		"时刻倒退":    {`{"code":0,"data":{"hk00700":{"data":{"date":"20261123","data":["0931 1 10 10","0930 1 5 5"]}}}}`, http.StatusOK, marketdata.ErrProtocol},
-		"累计值变小":   {`{"code":0,"data":{"hk00700":{"data":{"date":"20261123","data":["0930 1 10 10","0931 1 5 10"]}}}}`, http.StatusOK, marketdata.ErrProtocol},
 		"价格为零":    {`{"code":0,"data":{"hk00700":{"data":{"date":"20261123","data":["0930 0 10 10"]}}}}`, http.StatusOK, marketdata.ErrProtocol},
 		"日期不对":    {`{"code":0,"data":{"hk00700":{"data":{"date":"","data":["0930 1 10 10"]}}}}`, http.StatusOK, marketdata.ErrProtocol},
 		"还没开盘":    {`{"code":0,"data":{"hk00700":{"data":{"date":"20261123","data":[]}}}}`, http.StatusOK, marketdata.ErrNoClosedBar},
