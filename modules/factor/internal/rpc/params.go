@@ -10,6 +10,7 @@ import (
 	"github.com/mooyang-code/moox/modules/factor/internal/domain"
 	"github.com/mooyang-code/moox/modules/factor/internal/factorwire"
 	factorpb "github.com/mooyang-code/moox/modules/factor/proto/factorgen"
+	"github.com/mooyang-code/moox/packages/spacecontext"
 )
 
 // 分类、策略实例的私有因子任务与参数提交（因子动态调参执行计划 2.2～2.4）。
@@ -70,7 +71,7 @@ func (s *Service) SetFactorCategory(ctx context.Context, req *factorpb.SetFactor
 
 // SubmitFactorParams 只接受内部服务（参数写入方）的调用：带空间元数据的控制台调用直接拒绝，参数只能由关联的策略实例提交。
 func (s *Service) SubmitFactorParams(ctx context.Context, req *factorpb.SubmitFactorParamsReq) (*factorpb.SubmitFactorParamsRsp, error) {
-	if _, scoped, err := callerSpace(ctx); err != nil || scoped {
+	if _, scoped, err := spacecontext.CallerSpace(ctx); err != nil || scoped {
 		if err == nil {
 			err = errors.New("参数只能由参数写入方（策略实例）提交")
 		}

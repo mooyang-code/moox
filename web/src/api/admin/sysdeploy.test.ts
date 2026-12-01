@@ -55,7 +55,7 @@ describe("SysDeploy v2", () => {
       sha256: "a".repeat(64),
       catalog: {
         version: 2,
-        identities: [{ id: "scf-collector", external: true }],
+        identities: [{ id: "scf-collector" }],
         components: [{ id: "host-gateway", name: "主机网关", binary: "moox-host-gateway", scope: "host", health_port: 11012 }]
       }
     };

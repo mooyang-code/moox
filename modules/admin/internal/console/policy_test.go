@@ -45,7 +45,8 @@ func TestMethodSpacePolicyThreeTierMatrix(t *testing.T) {
 		{"collector", "ListSubjectListers", servicecatalog.SpacePolicyGlobal},
 		{"collector", "RegisterDelistNotice", servicecatalog.SpacePolicyGlobal},
 		{"collector", "GetLifecycle", servicecatalog.SpacePolicyGlobal},
-		{"collector", "ControlLifecycle", servicecatalog.SpacePolicyGlobal},
+		// ControlLifecycle 仅对 moox-cli 开放、未对 console 放行，ConsoleSpacePolicy 不采用其方法级 global，默认收紧为 space_required。
+		{"collector", "ControlLifecycle", servicecatalog.SpacePolicyRequired},
 		{"collector", "GetTaskList", servicecatalog.SpacePolicyRequired},
 		{"collector", "ListCloudFunctions", servicecatalog.SpacePolicyRequired},
 
@@ -56,7 +57,7 @@ func TestMethodSpacePolicyThreeTierMatrix(t *testing.T) {
 		{"trade", "ListInstrumentHolders", servicecatalog.SpacePolicyGlobal},
 		{"trade", "ListDelists", servicecatalog.SpacePolicyGlobal},
 		{"trade", "GetLifecycle", servicecatalog.SpacePolicyGlobal},
-		{"trade", "ControlLifecycle", servicecatalog.SpacePolicyGlobal},
+		{"trade", "ControlLifecycle", servicecatalog.SpacePolicyRequired},
 		{"trade", "ListLogicalAccounts", servicecatalog.SpacePolicyRequired},
 		{"trade", "ListTradingAccounts", servicecatalog.SpacePolicyRequired},
 		{"trade", "ListOrders", servicecatalog.SpacePolicyRequired},
@@ -67,7 +68,7 @@ func TestMethodSpacePolicyThreeTierMatrix(t *testing.T) {
 		{"strategy", "ListStrategies", servicecatalog.SpacePolicyGlobal},
 		{"strategy", "DeleteStrategy", servicecatalog.SpacePolicyGlobal},
 		{"strategy", "GetLifecycle", servicecatalog.SpacePolicyGlobal},
-		{"strategy", "ControlLifecycle", servicecatalog.SpacePolicyGlobal},
+		{"strategy", "ControlLifecycle", servicecatalog.SpacePolicyRequired},
 		{"strategy", "GetStrategy", servicecatalog.SpacePolicyOptional},
 		{"strategy", "ValidateStrategy", servicecatalog.SpacePolicyOptional},
 		{"strategy", "ListStrategyInstances", servicecatalog.SpacePolicyRequired},
@@ -84,7 +85,8 @@ func TestMethodSpacePolicyThreeTierMatrix(t *testing.T) {
 		{"factor-mgr", "CreateFactor", servicecatalog.SpacePolicyGlobal},
 		{"factor-mgr", "UpdateFactor", servicecatalog.SpacePolicyGlobal},
 		{"factor-mgr", "DeleteFactor", servicecatalog.SpacePolicyGlobal},
-		{"factor-mgr", "ImportFactorCatalog", servicecatalog.SpacePolicyGlobal},
+		// ImportFactorCatalog 仅对 moox-cli 开放、未对 console 放行。
+		{"factor-mgr", "ImportFactorCatalog", servicecatalog.SpacePolicyRequired},
 		{"factor-mgr", "ValidateFactorSpec", servicecatalog.SpacePolicyGlobal},
 		{"factor-mgr", "ListFactorFunctions", servicecatalog.SpacePolicyGlobal},
 		{"factor-mgr", "ListFactorCategories", servicecatalog.SpacePolicyGlobal},

@@ -71,7 +71,7 @@ func catalogToProto(catalog servicecatalog.Catalog) *pb.ComponentCatalog {
 		Components: make([]*pb.CatalogComponent, 0, len(catalog.Components)),
 	}
 	for _, id := range catalog.Identities {
-		out.Identities = append(out.Identities, &pb.CatalogIdentity{Id: id.ID, External: id.External})
+		out.Identities = append(out.Identities, &pb.CatalogIdentity{Id: id.ID})
 	}
 	for _, component := range catalog.Components {
 		item := &pb.CatalogComponent{
