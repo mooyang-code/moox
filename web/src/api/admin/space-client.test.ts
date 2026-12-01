@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { setSelectedSpaceIdCache } from "./space-header";
 import { StaleSpaceRequestError } from "./stale-space";
-import { runWithSpaceContext, setSpaceInitializer, spacePolicyForUrl } from "./space-client";
+import { isReadOnlyUrl, runWithSpaceContext, setSpaceInitializer, spacePolicyForUrl } from "./space-client";
 
 afterEach(() => {
   setSpaceInitializer(null);
@@ -12,7 +12,7 @@ describe("runWithSpaceContext", () => {
   it("空间内请求自动注入当前选中空间，不附带任何签名头或状态污染", async () => {
     setSelectedSpaceIdCache("space-1");
     let capturedSpace: string | undefined;
-    await runWithSpaceContext({ url: "/api/admin/collector/GetTask", data: {} }, async ctx => {
+    await runWithSpaceContext({ url: "/api/admin/collector/GetTaskDetail", data: {} }, async ctx => {
       capturedSpace = ctx.spaceId;
       return { ok: true };
     });
@@ -85,11 +85,11 @@ describe("runWithSpaceContext", () => {
         return new Promise(() => undefined);
       });
 
-    const read = hang("/api/admin/collector/GetTask");
+    const read = hang("/api/admin/collector/GetTaskDetail");
     void hang("/api/admin/sysdeploy/GetCatalog");
     void hang("/api/admin/collector/ListCloudAccounts");
     void hang("/api/admin/collector/CreateTask");
-    void hang("/api/admin/collector/GetTask", "other-space");
+    void hang("/api/admin/collector/GetTaskDetail", "other-space");
 
     const outcome = read.then(
       () => "resolved",
@@ -105,7 +105,7 @@ describe("runWithSpaceContext", () => {
   it("切走又切回原空间（A→B→A）时，旧代次的迟到响应与错误同样被判为 StaleSpaceRequestError", async () => {
     setSelectedSpaceIdCache("space-a");
     let resolveRead!: (value: string) => void;
-    const read = runWithSpaceContext({ url: "/api/admin/collector/GetTask", data: {} }, () => {
+    const read = runWithSpaceContext({ url: "/api/admin/collector/GetTaskDetail", data: {} }, () => {
       return new Promise<string>(resolve => {
         resolveRead = resolve;
       });
@@ -128,7 +128,7 @@ describe("runWithSpaceContext", () => {
         })
     );
     const seen: Array<{ signal?: AbortSignal }> = [];
-    const read = runWithSpaceContext({ url: "/api/admin/collector/GetTask", data: {} }, ctx => {
+    const read = runWithSpaceContext({ url: "/api/admin/collector/GetTaskDetail", data: {} }, ctx => {
       seen.push({ signal: ctx.signal });
       return new Promise(() => undefined);
     });
@@ -268,5 +268,27 @@ describe("runWithSpaceContext", () => {
     expect(await outcome).toBe("stale");
     expect(seen[0].signal?.aborted).toBe(true);
     expect(seen[1].signal).toBeUndefined();
+  });
+
+  it("只读方法表由 catalog.yaml 生成：非查询动词命名的只读方法切空间时同样取消，未标记 read_only 的方法不按正则误判", async () => {
+    expect(isReadOnlyUrl("/api/admin/archive/PrepareArchiveTask")).toBe(true);
+    expect(isReadOnlyUrl("/api/admin/trade/SummarizeAccountPnl")).toBe(true);
+    expect(isReadOnlyUrl("/api/admin/storage/ResolveSubjects")).toBe(true);
+    expect(isReadOnlyUrl("/api/admin/collector/CreateTask")).toBe(false);
+    expect(isReadOnlyUrl("/api/admin/secret/ExportSecrets")).toBe(false);
+
+    setSelectedSpaceIdCache("space-a");
+    let capturedSignal: AbortSignal | undefined;
+    const pnlRead = runWithSpaceContext({ url: "/api/admin/trade/SummarizeAccountPnl", data: {} }, ctx => {
+      capturedSignal = ctx.signal;
+      return new Promise(() => undefined);
+    });
+    const outcome = pnlRead.then(
+      () => "resolved",
+      error => (error instanceof StaleSpaceRequestError ? "stale" : "other")
+    );
+    setSelectedSpaceIdCache("space-b");
+    expect(await outcome).toBe("stale");
+    expect(capturedSignal?.aborted).toBe(true);
   });
 });

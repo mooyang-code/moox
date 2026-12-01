@@ -50,8 +50,6 @@ router.beforeEach(async (to: any, _from: any, next: any) => {
   }
 
   next();
-  // 项目内的跳转，处理跳转路由高亮
-  currentlyRoute(to);
 });
 
 // 路由跳转错误
@@ -60,9 +58,10 @@ router.onError((error: any) => {
   console.warn("路由错误", error.message);
 });
 
-// 路由加载后
-router.afterEach(() => {
+// 路由加载后：仅在导航未取消且未重定向失败时更新标签栏与高亮
+router.afterEach((to, _from, failure) => {
   NProgress.done();
+  if (!failure) currentlyRoute(to);
 });
 
 export default router;

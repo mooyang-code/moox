@@ -186,18 +186,35 @@ describe("factor definitions page", () => {
     if (mocks.spaceId) mocks.spaceId.value = "";
   });
 
-  it("waits for the selected space before listing and reloads when it appears", async () => {
+  it("无空间时因子定义页签照常加载且允许查询/新建，仅产出字段页签提示先选择空间", async () => {
     const wrapper = mountPage();
     await flushPromises();
-    expect(mocks.listFactors).not.toHaveBeenCalled();
+    expect(mocks.listFactors).toHaveBeenCalledTimes(1);
+    expect(mocks.listFactorCategories).toHaveBeenCalledTimes(1);
+    expect(wrapper.text()).not.toContain("请先在顶部选择空间");
+    expect(rowIds(wrapper)).toEqual(["Ma", "Ema", "Rsi", "X"]);
+    const queryBtn = wrapper.findAll("button").find(button => button.text().includes("查询"));
+    const createBtn = wrapper.findAll("button").find(button => button.text().includes("新建因子"));
+    expect(queryBtn?.attributes("disabled")).toBeUndefined();
+    expect(createBtn?.attributes("disabled")).toBeUndefined();
 
+    // 切到“产出字段”Tab 且无空间时，仅该 Tab 提示选择空间
+    const fieldsTab = wrapper.findAll("[role='tab']").find(btn => btn.text().includes("产出字段"));
+    await fieldsTab!.trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain("请先在顶部选择空间");
+
+    // 切回因子定义后，选择/切换空间仍会重新加载列表以同步当前空间的使用情况
+    const defTab = wrapper.findAll("[role='tab']").find(btn => btn.text().includes("因子定义"));
+    await defTab!.trigger("click");
+    await flushPromises();
     mocks.spaceId!.value = "crypto";
     await flushPromises();
-    expect(mocks.listFactors).toHaveBeenCalledTimes(1);
+    expect(mocks.listFactors).toHaveBeenCalledTimes(2);
 
     mocks.spaceId!.value = "equity";
     await flushPromises();
-    expect(mocks.listFactors).toHaveBeenCalledTimes(2);
+    expect(mocks.listFactors).toHaveBeenCalledTimes(3);
     wrapper.unmount();
   });
 

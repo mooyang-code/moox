@@ -93,6 +93,8 @@ const STAGE_LABELS: Record<string, string> = {
 
 export interface FreshnessRow {
   key: string;
+  spaceId: string;
+  producer: string;
   datasetId: string;
   stage: string;
   name: string;
@@ -137,8 +139,11 @@ export function freshnessRows(overview: HealthOverview | undefined, names: NameB
             : 0;
       // 数据已写到的最近一根的收线时刻，由后端按交易日历算出。
       const closeMs = tone === "idle" ? null : toMillis(item.latest_bar_close_at);
+      const spaceId = item.space_id || "";
       const row: FreshnessRow = {
-        key: `${producer}/${item.space_id}/${id}/${item.frequency}`,
+        key: `${producer}/${spaceId}/${id}/${item.frequency}`,
+        spaceId,
+        producer,
         datasetId: id,
         stage: STAGE_LABELS[producer] || stage.name || producer,
         name: names.datasets[id] || id,
@@ -333,15 +338,18 @@ export function attentionItems(input: {
       target: item.target
     });
   }
-  // 数据落后：监控已为同一数据集出过告警的不重复列出。
+  // 数据落后：监控已为同一（空间、阶段、数据集、频率）出过告警的不重复列出。
   const alerted = new Set(
     input.alerts
       .filter(alert => alert.object?.type === "dataset")
-      .map(alert => `${alert.object?.dataset_id}/${alert.object?.frequency}`)
+      .map(
+        alert =>
+          `${alert.object?.space_id || ""}/${alert.object?.producer || ""}/${alert.object?.dataset_id || ""}/${alert.object?.frequency || ""}`
+      )
   );
   for (const row of input.freshness) {
     if (row.tone !== "warn" && row.tone !== "bad") continue;
-    if (alerted.has(`${row.datasetId}/${row.freq}`)) continue;
+    if (alerted.has(`${row.spaceId}/${row.producer}/${row.datasetId}/${row.freq}`)) continue;
     items.push({
       key: `data-${row.key}`,
       tone: row.tone,
