@@ -22,5 +22,5 @@ func (c *Client) SyncTopology(ctx context.Context, cfg *topology.Config) error {
 	if err := c.invoke(ctx, "trpc.moox.ops.SysDeploy", "SyncTopology", declared, response); err != nil {
 		return err
 	}
-	return checkRetInfo(response.GetRetInfo())
+	return checkRetInfo("SyncTopology", response.GetRetInfo())
 }

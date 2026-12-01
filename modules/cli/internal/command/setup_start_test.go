@@ -13,13 +13,20 @@ import (
 
 	"github.com/mooyang-code/moox/modules/cli/internal/rpcclient"
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/topology"
+	collectorpb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
+	strategypb "github.com/mooyang-code/moox/modules/strategy/proto/strategygen"
+	tradepb "github.com/mooyang-code/moox/modules/trade/proto/tradegen"
+	"github.com/mooyang-code/moox/packages/commonpb"
+	"github.com/mooyang-code/moox/packages/gatewayclient"
 	"github.com/mooyang-code/moox/packages/storagepolicy"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/structpb"
 )
 
 type fakeStartClient struct {
-	tasks     []rpcclient.CollectionTaskSummary
-	instances []setupStartInstance
+	tasks     []*collectorpb.CollectionTask
+	instances []*strategypb.StrategyInstance
 	online    bool
 	enabled   []string
 	triggers  int
@@ -37,17 +44,17 @@ type fakeStartClient struct {
 	// datasetMisses 是数据集还没登记的查询次数。
 	datasetMisses   int
 	datasetChecks   int
-	accounts        []setupStartAccount
-	logicals        []setupStartLogical
+	accounts        []*tradepb.TradingAccount
+	logicals        []*tradepb.LogicalAccount
 	accountsCreated int
 	membersAdded    int
 	reserve         []string
-	resample        []rpcclient.CollectionTaskSummary
+	resample        []*collectorpb.CollectionTask
 	// sessionMisses 是加成员时还要返回“会话还没有启动”的次数。
 	sessionMisses int
 	resumed       []string
 	// seeds 是 HistorySeeds 的返回；seedRuns 是补齐记录还要显示 running 的查询次数。
-	seeds    []setupStartSeed
+	seeds    []*collectorpb.HistorySeed
 	seedRuns int
 	// recalcs 记下提交的补算：任务 ID|作业 ID|起点|终点；recalcStatus 是已有作业 ID 的状态（重复提交时原样返回）。
 	recalcs      []string
@@ -68,13 +75,17 @@ func (f *fakeStartClient) ConfirmInstance(_ context.Context, _, instanceID strin
 	return nil
 }
 
-func (f *fakeStartClient) HistorySeeds(context.Context, string) ([]setupStartSeed, error) {
-	seeds := slices.Clone(f.seeds)
+func (f *fakeStartClient) HistorySeeds(context.Context, string) ([]*collectorpb.HistorySeed, error) {
+	seeds := make([]*collectorpb.HistorySeed, len(f.seeds))
+	for i, seed := range f.seeds {
+		cloned := proto.Clone(seed).(*collectorpb.HistorySeed)
+		if f.seedRuns > 0 {
+			cloned.Status = "running"
+		}
+		seeds[i] = cloned
+	}
 	if f.seedRuns > 0 {
 		f.seedRuns--
-		for i := range seeds {
-			seeds[i].Status = "running"
-		}
 	}
 	return seeds, nil
 }
@@ -86,10 +97,10 @@ func (f *fakeStartClient) SubmitRecalc(_ context.Context, _, taskID, jobID strin
 	return "queued", nil
 }
 
-func (f *fakeStartClient) Tasks(context.Context, string) ([]rpcclient.CollectionTaskSummary, error) {
+func (f *fakeStartClient) Tasks(context.Context, string) ([]*collectorpb.CollectionTask, error) {
 	return f.tasks, nil
 }
-func (f *fakeStartClient) ResampleTasks(context.Context, string) ([]rpcclient.CollectionTaskSummary, error) {
+func (f *fakeStartClient) ResampleTasks(context.Context, string) ([]*collectorpb.CollectionTask, error) {
 	return f.resample, nil
 }
 func (f *fakeStartClient) EnableTask(_ context.Context, _, taskID string) error {
@@ -125,14 +136,14 @@ func (f *fakeStartClient) Trigger(context.Context, string) error {
 func (f *fakeStartClient) PlanState(context.Context, string) (bool, string, error) {
 	return true, "", nil
 }
-func (f *fakeStartClient) Instances(context.Context, string) ([]setupStartInstance, error) {
+func (f *fakeStartClient) Instances(context.Context, string) ([]*strategypb.StrategyInstance, error) {
 	return f.instances, nil
 }
 func (f *fakeStartClient) EnsureStrategy(context.Context, string, string, string) error {
 	f.strategy++
 	return nil
 }
-func (f *fakeStartClient) CreateInstance(_ context.Context, instance setupStartInstance) error {
+func (f *fakeStartClient) CreateInstance(_ context.Context, instance *strategypb.StrategyInstance) error {
 	f.created++
 	f.instances = append(f.instances, instance)
 	return nil
@@ -146,33 +157,38 @@ func (f *fakeStartClient) DatasetReady(_ context.Context, _, datasetID string) (
 	}
 	return true, nil
 }
-func (f *fakeStartClient) TradingAccounts(context.Context, string) ([]setupStartAccount, error) {
+func (f *fakeStartClient) TradingAccounts(context.Context, string) ([]*tradepb.TradingAccount, error) {
 	return f.accounts, nil
 }
 func (f *fakeStartClient) CreatePaperAccount(_ context.Context, _ string, paper paperExample) (string, error) {
 	id := "acct-" + strings.Repeat("x", len(f.accounts)+1)
-	f.accounts = append(f.accounts, setupStartAccount{ID: id, Name: paper.AccountName, Status: "ENABLED", Paper: []byte(`{}`)})
+	f.accounts = append(f.accounts, &tradepb.TradingAccount{
+		TradingAccountId: id,
+		Name:             paper.AccountName,
+		Status:           "ENABLED",
+		ExecutionConfig:  &tradepb.TradingAccount_Paper{Paper: &tradepb.PaperConfig{}},
+	})
 	f.paperAccounts = append(f.paperAccounts, strings.Join([]string{paper.AccountName, paper.Exchange, paper.Market, paper.SettlementAsset, paper.InitialBalance, paper.TakerFeeRate}, "|"))
 	f.accountsCreated++
 	return id, nil
 }
-func (f *fakeStartClient) LogicalAccounts(context.Context, string) ([]setupStartLogical, error) {
+func (f *fakeStartClient) LogicalAccounts(context.Context, string) ([]*tradepb.LogicalAccount, error) {
 	return f.logicals, nil
 }
 func (f *fakeStartClient) CreatePaperLogical(_ context.Context, _, name, settlementAsset string) (string, error) {
 	id := "logical-" + strings.Repeat("x", len(f.logicals)+1)
 	f.logicalAssets = append(f.logicalAssets, settlementAsset)
-	f.logicals = append(f.logicals, setupStartLogical{ID: id, Name: name})
+	f.logicals = append(f.logicals, &tradepb.LogicalAccount{LogicalAccountId: id, Name: name})
 	return id, nil
 }
 func (f *fakeStartClient) AddLogicalMember(_ context.Context, _, logicalID, accountID string) error {
 	if f.sessionMisses > 0 {
 		f.sessionMisses--
-		return fmt.Errorf("AddLogicalAccountMember: %w", &rpcBusinessError{Code: "19", Msg: "交易账户会话还没有启动"})
+		return fmt.Errorf("AddLogicalAccountMember: %w", &rpcclient.RetError{Method: "AddLogicalAccountMember", Code: commonpb.ErrorCode_TRADE_SESSION_NOT_READY, Msg: "交易账户会话还没有启动"})
 	}
-	for i := range f.logicals {
-		if f.logicals[i].ID == logicalID {
-			f.logicals[i].Members = append(f.logicals[i].Members, setupStartMember{AccountID: accountID})
+	for _, logical := range f.logicals {
+		if logical.LogicalAccountId == logicalID {
+			logical.Members = append(logical.Members, &tradepb.LogicalAccountMember{TradingAccountId: accountID})
 		}
 	}
 	f.membersAdded++
@@ -193,14 +209,29 @@ type nil2T struct{}
 func (nil2T) Errorf(format string, args ...any) { panic(format) }
 func (nil2T) FailNow()                          { panic("failed") }
 
+func loadRepoStrategyExamples(t *testing.T) strategyExamplesSeed {
+	t.Helper()
+	seed, err := loadStrategyExamples(filepath.Join(repoRoot(t), filepath.FromSlash(defaultStrategyExamplesSeed)))
+	require.NoError(t, err)
+	return seed
+}
+
 func startRepository(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
+	seedSrc := filepath.Join(repoRoot(t), filepath.FromSlash(defaultStrategyExamplesSeed))
+	rawSeed, err := os.ReadFile(seedSrc)
+	require.NoError(t, err)
+	seedDst := filepath.Join(root, filepath.FromSlash(defaultStrategyExamplesSeed))
+	require.NoError(t, os.MkdirAll(filepath.Dir(seedDst), 0o755))
+	require.NoError(t, os.WriteFile(seedDst, rawSeed, 0o644))
+	seedExamples, err := loadStrategyExamples(seedDst)
+	require.NoError(t, err)
 	examples := []spaceExample{}
-	for _, example := range spaceExamples {
+	for _, example := range seedExamples.Observation {
 		examples = append(examples, example)
 	}
-	for _, paper := range spacePaperExamples {
+	for _, paper := range seedExamples.Paper {
 		examples = append(examples, paper.spaceExample)
 	}
 	for _, example := range examples {
@@ -215,7 +246,7 @@ func startRepository(t *testing.T) string {
 }
 
 func startClient() *fakeStartClient {
-	return &fakeStartClient{online: true, tasks: []rpcclient.CollectionTaskSummary{{TaskID: "a"}, {TaskID: "b"}}}
+	return &fakeStartClient{online: true, tasks: []*collectorpb.CollectionTask{{TaskId: "a"}, {TaskId: "b"}}}
 }
 
 func TestSetupStartEnablesAllTasksThenTriggersOnce(t *testing.T) {
@@ -231,7 +262,7 @@ func TestSetupStartEnablesAllTasksThenTriggersOnce(t *testing.T) {
 
 func TestSetupStartSkipsManualStartTasks(t *testing.T) {
 	client := startClient()
-	client.tasks = append(client.tasks, rpcclient.CollectionTaskSummary{TaskID: "m", TaskName: "手动任务"})
+	client.tasks = append(client.tasks, &collectorpb.CollectionTask{TaskId: "m", TaskName: "手动任务"})
 	summary, err := runSetupStart(context.Background(), setupDeps{}, client, testSetupSnapshot(t), startRepository(t), "crypto", time.Millisecond)
 	require.NoError(t, err)
 	require.Equal(t, []string{"a", "b"}, client.enabled, "start: manual 的任务不启用；别的空间的同名标记不影响")
@@ -251,7 +282,7 @@ func TestSetupStartWithoutTasksFails(t *testing.T) {
 func TestSetupStartStrategyIsRepeatableAndSharesTask(t *testing.T) {
 	repository := startRepository(t)
 	client := startClient()
-	example := spaceExamples["crypto"]
+	example := loadRepoStrategyExamples(t).Observation["crypto"]
 	status, err := setupStartStrategy(context.Background(), client, repository, "crypto", example, "")
 	require.NoError(t, err)
 	require.Equal(t, "created", status)
@@ -262,7 +293,7 @@ func TestSetupStartStrategyIsRepeatableAndSharesTask(t *testing.T) {
 
 	// 默认示例不写 factor_params，不独占关联任务：用户自己的实例也引用这个任务时照常创建。
 	shared := startClient()
-	shared.instances = []setupStartInstance{{InstanceID: "mine", FactorTasks: map[string]string{example.Market: example.FactorTask}}}
+	shared.instances = []*strategypb.StrategyInstance{{InstanceId: "mine", FactorTasks: map[string]string{example.Market: example.FactorTask}}}
 	status, err = setupStartStrategy(context.Background(), shared, repository, "crypto", example, "")
 	require.NoError(t, err)
 	require.Equal(t, "created", status)
@@ -277,7 +308,7 @@ func TestSetupStartPrerequisitesDependOnSpace(t *testing.T) {
 
 func TestSetupStartEnableTaskRetriesWhileSubjectsNotResolvable(t *testing.T) {
 	client := &fakeStartClient{subjectMisses: 2, syncBusy: 1, syncSubjects: 300}
-	task := rpcclient.CollectionTaskSummary{TaskID: "a", TagIDs: []string{"cn_hs300"}}
+	task := &collectorpb.CollectionTask{TaskId: "a", TagIds: []string{"cn_hs300"}}
 	require.NoError(t, setupStartEnableTask(context.Background(), client, "stockcn", task, time.Millisecond, time.Minute))
 	require.Equal(t, 3, client.enableCalls, "Collector 忙时下一轮再同步，同步完再启用")
 	require.Equal(t, 2, client.syncs)
@@ -292,7 +323,7 @@ func TestSetupStartEnableTaskRetriesWhileSubjectsNotResolvable(t *testing.T) {
 func TestSetupStartEnableTaskWaitsOutLongFirstPatrol(t *testing.T) {
 	require.GreaterOrEqual(t, setupStartSubjectWait, 5*time.Minute, "首轮巡检约 2.5 分钟，60 秒等不到")
 	client := &fakeStartClient{subjectMisses: 1000, syncBusy: 40, syncSubjects: 526}
-	task := rpcclient.CollectionTaskSummary{TaskID: "spot", TagIDs: []string{"binance_spot"}}
+	task := &collectorpb.CollectionTask{TaskId: "spot", TagIds: []string{"binance_spot"}}
 	require.NoError(t, setupStartEnableTask(context.Background(), client, "crypto", task, time.Millisecond, time.Minute))
 	require.Equal(t, 41, client.syncs, "正忙 40 轮后第 41 次同步成功")
 	require.Equal(t, []string{"spot"}, client.enabled)
@@ -300,7 +331,7 @@ func TestSetupStartEnableTaskWaitsOutLongFirstPatrol(t *testing.T) {
 
 // 到时限仍在排队：报清楚在等什么、下一步做什么，不原样返回控制面的“没有有效标的”。
 func TestSetupStartEnableTaskExplainsTimeout(t *testing.T) {
-	task := rpcclient.CollectionTaskSummary{TaskID: "spx", TagIDs: []string{"us_spx"}}
+	task := &collectorpb.CollectionTask{TaskId: "spx", TagIds: []string{"us_spx"}}
 	busy := &fakeStartClient{subjectMisses: 1 << 30, syncBusy: 1 << 30}
 	err := setupStartEnableTask(context.Background(), busy, "stockus", task, time.Millisecond, 20*time.Millisecond)
 	require.ErrorContains(t, err, "Collector 一直在同步别的标签，没轮到标签 us_spx")
@@ -320,18 +351,18 @@ func TestSetupStartEnableTaskExplainsTimeout(t *testing.T) {
 
 func TestSetupStartEnableTaskDoesNotRetryOtherErrors(t *testing.T) {
 	client := &fakeStartClient{otherErr: errors.New("UpdateTask rejected: 其他原因")}
-	require.Error(t, setupStartEnableTask(context.Background(), client, "crypto", rpcclient.CollectionTaskSummary{TaskID: "a"}, time.Millisecond, time.Minute))
+	require.Error(t, setupStartEnableTask(context.Background(), client, "crypto", &collectorpb.CollectionTask{TaskId: "a"}, time.Millisecond, time.Minute))
 	require.Equal(t, 1, client.enableCalls)
 }
 
 func TestSetupStartStockCNExampleUsesItsOwnTask(t *testing.T) {
 	repository := startRepository(t)
 	client := startClient()
-	example := spacePaperExamples["stockcn"].spaceExample
+	example := loadRepoStrategyExamples(t).Paper["stockcn"].spaceExample
 	status, err := setupStartStrategy(context.Background(), client, repository, "stockcn", example, "")
 	require.NoError(t, err)
 	require.Equal(t, "created", status)
-	require.Equal(t, []setupStartInstance{{InstanceID: "default_dual_ma_cn_5m", StrategyID: "default_dual_ma_cn_5m", SpaceID: "stockcn", FactorTasks: map[string]string{"equity": "ftask_cn_5m"}, Enabled: true}}, client.instances)
+	require.Equal(t, []*strategypb.StrategyInstance{{InstanceId: "default_dual_ma_cn_5m", StrategyId: "default_dual_ma_cn_5m", SpaceId: "stockcn", FactorTasks: map[string]string{"equity": "ftask_cn_5m"}, Enabled: true}}, client.instances)
 }
 
 // 默认示例策略都是分批换仓的低换手写法：挂模拟账户（或以后挂上）也不会每根全体调仓。
@@ -354,7 +385,7 @@ func TestDefaultExampleStrategiesHoldInBatches(t *testing.T) {
 
 // 港股的默认示例读港股自己的因子任务，策略文件是分批换仓、留 2% 现金的低换手写法（可以直接挂港股模拟盘）。
 func TestSetupStartStockHKExampleUsesItsOwnTask(t *testing.T) {
-	example := spacePaperExamples["stockhk"].spaceExample
+	example := loadRepoStrategyExamples(t).Paper["stockhk"].spaceExample
 	require.Equal(t, "ftask_hk_5m", example.FactorTask)
 	raw, err := os.ReadFile(filepath.Join(repoRoot(t), filepath.FromSlash(example.DSL)))
 	require.NoError(t, err)
@@ -369,7 +400,7 @@ func TestSetupStartStockHKExampleUsesItsOwnTask(t *testing.T) {
 	status, err := setupStartStrategy(context.Background(), client, repository, "stockhk", example, "")
 	require.NoError(t, err)
 	require.Equal(t, "created", status)
-	require.Equal(t, []setupStartInstance{{InstanceID: "default_dual_ma_hk_5m", StrategyID: "default_dual_ma_hk_5m", SpaceID: "stockhk", FactorTasks: map[string]string{"equity": "ftask_hk_5m"}, Enabled: true}}, client.instances)
+	require.Equal(t, []*strategypb.StrategyInstance{{InstanceId: "default_dual_ma_hk_5m", StrategyId: "default_dual_ma_hk_5m", SpaceId: "stockhk", FactorTasks: map[string]string{"equity": "ftask_hk_5m"}, Enabled: true}}, client.instances)
 }
 
 // 有因子引擎时导入种子文件里这个空间的任务（别的空间的不导入，定义全部带上）；种子里没有默认示例用的任务时不建示例策略。
@@ -447,15 +478,15 @@ func TestSetupStartCreatesPaperExampleOnce(t *testing.T) {
 	require.Equal(t, "created", summary.Strategy)
 	require.Equal(t, "created", summary.Paper)
 	require.GreaterOrEqual(t, client.datasetChecks, 4, "合成数据集还没登记时等它登记再导入因子")
-	paper := spacePaperExamples["crypto"]
+	paper := loadRepoStrategyExamples(t).Paper["crypto"]
 	require.Len(t, client.accounts, 1)
 	require.Len(t, client.logicals, 1)
-	logicalID := client.logicals[0].ID
+	logicalID := client.logicals[0].LogicalAccountId
 	require.Equal(t, []string{logicalID + "=0.05"}, client.reserve)
 	require.Equal(t, []string{logicalID}, client.resumed, "新建的组合默认暂停，要恢复自动执行")
-	require.Equal(t, []setupStartMember{{AccountID: client.accounts[0].ID}}, client.logicals[0].Members)
-	require.Contains(t, client.instances, setupStartInstance{InstanceID: paper.InstanceID, StrategyID: paper.StrategyID, SpaceID: "crypto",
-		FactorTasks: map[string]string{"swap": "ftask_swap_5m"}, LogicalAccountID: logicalID, Enabled: true})
+	require.Equal(t, []*tradepb.LogicalAccountMember{{TradingAccountId: client.accounts[0].TradingAccountId}}, client.logicals[0].Members)
+	require.Contains(t, client.instances, &strategypb.StrategyInstance{InstanceId: paper.InstanceID, StrategyId: paper.StrategyID, SpaceId: "crypto",
+		FactorTasks: map[string]string{"swap": "ftask_swap_5m"}, LogicalAccountId: logicalID, Enabled: true})
 	require.Equal(t, []string{paper.InstanceID}, client.confirmed, "组合里只有模拟账户，新建后直接确认下单")
 	require.Contains(t, strings.Join(summary.Notes, "\n"), "已确认按目标在模拟账户里下单")
 	require.Equal(t, []string{"默认合约模拟账户|binance|swap|USDT|100000|0.0005"}, client.paperAccounts)
@@ -476,22 +507,25 @@ func TestSetupStartCreatesPaperExampleOnce(t *testing.T) {
 
 // 同名账户是已关闭的模拟账户或实盘账户：账户名空间内唯一，没法新建，跳过示例并说明；同名组合已有时复用、只补成员。
 func TestSetupStartPaperExampleSkipsWhenAccountNameTaken(t *testing.T) {
-	paper := spacePaperExamples["crypto"]
-	for _, taken := range []setupStartAccount{{ID: "closed", Name: paper.AccountName, Status: "DISABLED", Paper: []byte(`{}`)}, {ID: "live", Name: paper.AccountName, Status: "ENABLED"}} {
+	paper := loadRepoStrategyExamples(t).Paper["crypto"]
+	for _, taken := range []*tradepb.TradingAccount{
+		{TradingAccountId: "closed", Name: paper.AccountName, Status: "DISABLED", ExecutionConfig: &tradepb.TradingAccount_Paper{Paper: &tradepb.PaperConfig{}}},
+		{TradingAccountId: "live", Name: paper.AccountName, Status: "ENABLED"},
+	} {
 		deps, snapshot, repository := paperStartFixture(t, true)
 		client := startClient()
-		client.accounts = []setupStartAccount{taken}
+		client.accounts = []*tradepb.TradingAccount{taken}
 		summary, err := runSetupStart(context.Background(), deps, client, snapshot, repository, "crypto", time.Millisecond)
 		require.NoError(t, err)
 		require.Equal(t, "observation", summary.Paper)
 		require.Zero(t, client.accountsCreated)
 		require.Empty(t, client.confirmed)
-		require.Contains(t, client.instances, setupStartInstance{InstanceID: paper.InstanceID, StrategyID: paper.StrategyID, SpaceID: "crypto",
+		require.Contains(t, client.instances, &strategypb.StrategyInstance{InstanceId: paper.InstanceID, StrategyId: paper.StrategyID, SpaceId: "crypto",
 			FactorTasks: map[string]string{"swap": "ftask_swap_5m"}, Enabled: true}, "按观察实例建，不挂账户")
 		require.Contains(t, strings.Join(summary.Notes, "\n"), "已被一个不是启用中模拟账户的账户占用")
 	}
 
-	client := &fakeStartClient{logicals: []setupStartLogical{{ID: "mine", Name: paper.LogicalName}}}
+	client := &fakeStartClient{logicals: []*tradepb.LogicalAccount{{LogicalAccountId: "mine", Name: paper.LogicalName}}}
 	portfolio, err := setupStartPaperPortfolio(context.Background(), client, "crypto", paper, time.Millisecond)
 	require.NoError(t, err)
 	require.Equal(t, "mine", portfolio.ID)
@@ -500,15 +534,15 @@ func TestSetupStartPaperExampleSkipsWhenAccountNameTaken(t *testing.T) {
 	require.Equal(t, 1, client.accountsCreated)
 	require.Empty(t, client.reserve, "已有组合不改资金设置")
 	require.Empty(t, client.resumed, "已有组合的暂停状态不动")
-	require.Equal(t, []setupStartMember{{AccountID: client.accounts[0].ID}}, client.logicals[0].Members)
+	require.Equal(t, []*tradepb.LogicalAccountMember{{TradingAccountId: client.accounts[0].TradingAccountId}}, client.logicals[0].Members)
 }
 
 // 实例已在：只启用，不碰 Trade（账户可能已被挪到别的组合）。
 func TestSetupStartPaperExampleExistingInstanceSkipsTrade(t *testing.T) {
 	deps, snapshot, repository := paperStartFixture(t, true)
 	client := startClient()
-	paper := spacePaperExamples["crypto"]
-	client.instances = []setupStartInstance{{InstanceID: paper.InstanceID, Enabled: true}}
+	paper := loadRepoStrategyExamples(t).Paper["crypto"]
+	client.instances = []*strategypb.StrategyInstance{{InstanceId: paper.InstanceID, Enabled: true}}
 	summary, err := runSetupStart(context.Background(), deps, client, snapshot, repository, "crypto", time.Millisecond)
 	require.NoError(t, err)
 	require.Equal(t, "unchanged", summary.Paper)
@@ -519,11 +553,13 @@ func TestSetupStartPaperExampleExistingInstanceSkipsTrade(t *testing.T) {
 // 合成任务在源任务启用后才启用（可逐级）；源任务是手动启用的、没启用时不动。
 func TestSetupStartEnablesResampleAfterItsSource(t *testing.T) {
 	client := startClient()
-	client.resample = []rpcclient.CollectionTaskSummary{{TaskID: "r2"}, {TaskID: "r1"}, {TaskID: "rm"}}
-	client.resample[0].CollectParams.SourceTaskID = "r1"
-	client.resample[1].CollectParams.SourceTaskID = "a"
-	client.resample[2].CollectParams.SourceTaskID = "m"
-	client.tasks = append(client.tasks, rpcclient.CollectionTaskSummary{TaskID: "m"})
+	resampleTask := func(id, source string) *collectorpb.CollectionTask {
+		params, err := structpb.NewStruct(map[string]any{"source_task_id": source})
+		require.NoError(t, err)
+		return &collectorpb.CollectionTask{TaskId: id, CollectParams: params}
+	}
+	client.resample = []*collectorpb.CollectionTask{resampleTask("r2", "r1"), resampleTask("r1", "a"), resampleTask("rm", "m")}
+	client.tasks = append(client.tasks, &collectorpb.CollectionTask{TaskId: "m"})
 	summary, err := runSetupStart(context.Background(), setupDeps{}, client, testSetupSnapshot(t), startRepository(t), "crypto", time.Millisecond)
 	require.NoError(t, err)
 	require.Equal(t, []string{"a", "b", "r1", "r2"}, client.enabled)
@@ -546,11 +582,11 @@ func TestSetupStartSkipsPaperExampleWithoutTrade(t *testing.T) {
 
 // 用户往默认组合里加了不是模拟账户的成员：照常挂组合，但不自动确认下单（实盘下单要用户同意）；确认失败只写提示。
 func TestSetupStartPaperExampleConfirmsOnlyAllPaperPortfolio(t *testing.T) {
-	paper := spacePaperExamples["crypto"]
+	paper := loadRepoStrategyExamples(t).Paper["crypto"]
 	deps, snapshot, repository := paperStartFixture(t, true)
 	client := startClient()
-	client.accounts = []setupStartAccount{{ID: "live", Name: "实盘", Status: "ENABLED"}}
-	client.logicals = []setupStartLogical{{ID: "mine", Name: paper.LogicalName, Members: []setupStartMember{{AccountID: "live"}}}}
+	client.accounts = []*tradepb.TradingAccount{{TradingAccountId: "live", Name: "实盘", Status: "ENABLED"}}
+	client.logicals = []*tradepb.LogicalAccount{{LogicalAccountId: "mine", Name: paper.LogicalName, Members: []*tradepb.LogicalAccountMember{{TradingAccountId: "live"}}}}
 	summary, err := runSetupStart(context.Background(), deps, client, snapshot, repository, "crypto", time.Millisecond)
 	require.NoError(t, err)
 	require.Equal(t, "created", summary.Paper)
@@ -560,7 +596,7 @@ func TestSetupStartPaperExampleConfirmsOnlyAllPaperPortfolio(t *testing.T) {
 	// 复用了上次运行留下的暂停组合：照常确认，但提示要先恢复自动执行。
 	deps, snapshot, repository = paperStartFixture(t, true)
 	client = startClient()
-	client.logicals = []setupStartLogical{{ID: "paused", Name: paper.LogicalName, AutomationState: "PAUSED"}}
+	client.logicals = []*tradepb.LogicalAccount{{LogicalAccountId: "paused", Name: paper.LogicalName, AutomationState: "PAUSED"}}
 	summary, err = runSetupStart(context.Background(), deps, client, snapshot, repository, "crypto", time.Millisecond)
 	require.NoError(t, err)
 	require.Equal(t, []string{paper.InstanceID}, client.confirmed)
@@ -576,11 +612,12 @@ func TestSetupStartPaperExampleConfirmsOnlyAllPaperPortfolio(t *testing.T) {
 
 // 股票空间的示例挂各自币种的模拟账户与组合：A 股 CNY、港股 HKD、美股 USD，佣金取 taker 费率，股票不传保证金模式。
 func TestSetupStartStockPaperExamplesUseTheirOwnMarket(t *testing.T) {
-	cn, hk, us := spacePaperExamples["stockcn"], spacePaperExamples["stockhk"], spacePaperExamples["stockus"]
+	examples := loadRepoStrategyExamples(t)
+	cn, hk, us := examples.Paper["stockcn"], examples.Paper["stockhk"], examples.Paper["stockus"]
 	require.Equal(t, []string{"ashare", "equity", "CNY", "10000000", "0.00025"}, []string{cn.Exchange, cn.Market, cn.SettlementAsset, cn.InitialBalance, cn.TakerFeeRate})
 	require.Equal(t, []string{"hkex", "equity", "HKD", "10000000", "0.0003"}, []string{hk.Exchange, hk.Market, hk.SettlementAsset, hk.InitialBalance, hk.TakerFeeRate})
 	require.Equal(t, []string{"usstock", "equity", "USD", "100000", "0.0001", "default_dual_ma_us_5m"}, []string{us.Exchange, us.Market, us.SettlementAsset, us.InitialBalance, us.TakerFeeRate, us.InstanceID})
-	_, observed := spaceExamples["stockus"]
+	_, observed := examples.Observation["stockus"]
 	require.False(t, observed, "美股不再只建观察示例")
 
 	client := &fakeStartClient{}
@@ -604,7 +641,7 @@ func TestSetupStartWaitDatasetTimesOut(t *testing.T) {
 
 // 仓库里的种子：合成任务、合约 5m 因子任务与示例策略文件互相对得上。
 func TestPaperExampleMatchesRepositorySeeds(t *testing.T) {
-	paper := spacePaperExamples["crypto"]
+	paper := loadRepoStrategyExamples(t).Paper["crypto"]
 	root := repoRoot(t)
 	raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(paper.DSL)))
 	require.NoError(t, err)
@@ -622,7 +659,7 @@ func TestPaperExampleMatchesRepositorySeeds(t *testing.T) {
 func TestSetupStartRecalcSubmitsAfterSeedDone(t *testing.T) {
 	now := time.Date(2026, 11, 29, 2, 30, 45, 0, time.UTC)
 	clock := func() time.Time { return now }
-	client := &fakeStartClient{seeds: []setupStartSeed{{DatasetID: "ds_cn", Frequency: "5m", Status: "done", TargetFrom: "2026-02-03T01:35:00Z"}}, seedRuns: 2}
+	client := &fakeStartClient{seeds: []*collectorpb.HistorySeed{{DatasetId: "ds_cn", Frequency: "5m", Status: "done", TargetFrom: "2026-02-03T01:35:00Z"}}, seedRuns: 2}
 	tasks := []setupFactorTask{{TaskID: "ftask_cn_5m", SourceDatasetID: "ds_cn", Freq: "5m"}}
 	recalc, notes, err := setupStartRecalc(context.Background(), client, "stockcn", tasks, time.Millisecond, time.Hour, clock)
 	require.NoError(t, err)
@@ -635,7 +672,7 @@ func TestSetupStartRecalcSubmitsAfterSeedDone(t *testing.T) {
 func TestSetupStartRecalcTimesOutWithCommand(t *testing.T) {
 	now := time.Date(2026, 11, 29, 2, 30, 0, 0, time.UTC)
 	clock := func() time.Time { now = now.Add(time.Minute); return now }
-	client := &fakeStartClient{seeds: []setupStartSeed{{DatasetID: "ds_hk", Frequency: "5m", Status: "done", TargetFrom: "2026-11-02T01:35:00Z"}}, seedRuns: 1000}
+	client := &fakeStartClient{seeds: []*collectorpb.HistorySeed{{DatasetId: "ds_hk", Frequency: "5m", Status: "done", TargetFrom: "2026-11-02T01:35:00Z"}}, seedRuns: 1000}
 	tasks := []setupFactorTask{{TaskID: "ftask_hk_5m", SourceDatasetID: "ds_hk", Freq: "5m"}}
 	recalc, notes, err := setupStartRecalc(context.Background(), client, "stockhk", tasks, time.Millisecond, 10*time.Minute, clock)
 	require.NoError(t, err)
@@ -664,7 +701,7 @@ type flakySeedClient struct {
 	fails int
 }
 
-func (f *flakySeedClient) HistorySeeds(ctx context.Context, spaceID string) ([]setupStartSeed, error) {
+func (f *flakySeedClient) HistorySeeds(ctx context.Context, spaceID string) ([]*collectorpb.HistorySeed, error) {
 	if f.fails > 0 {
 		f.fails--
 		return nil, errors.New("gateway timeout")
@@ -675,9 +712,9 @@ func (f *flakySeedClient) HistorySeeds(ctx context.Context, spaceID string) ([]s
 func TestSetupStartRecalcToleratesSeedQueryErrorsAndSkipsFailedSeed(t *testing.T) {
 	now := time.Date(2026, 11, 29, 2, 30, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
-	client := &flakySeedClient{fakeStartClient: &fakeStartClient{seeds: []setupStartSeed{
-		{DatasetID: "ds_cn", Frequency: "5m", Status: "done", TargetFrom: "2026-02-03T01:35:00Z"},
-		{DatasetID: "ds_hk", Frequency: "5m", Status: "failed", TargetFrom: "2026-11-02T01:35:00Z"},
+	client := &flakySeedClient{fakeStartClient: &fakeStartClient{seeds: []*collectorpb.HistorySeed{
+		{DatasetId: "ds_cn", Frequency: "5m", Status: "done", TargetFrom: "2026-02-03T01:35:00Z"},
+		{DatasetId: "ds_hk", Frequency: "5m", Status: "failed", TargetFrom: "2026-11-02T01:35:00Z"},
 	}}, fails: 2}
 	tasks := []setupFactorTask{{TaskID: "ftask_cn_5m", SourceDatasetID: "ds_cn", Freq: "5m"}, {TaskID: "ftask_hk_5m", SourceDatasetID: "ds_hk", Freq: "5m"}}
 	recalc, _, err := setupStartRecalc(context.Background(), client, "stockcn", tasks, time.Millisecond, time.Hour, clock)
@@ -717,4 +754,118 @@ func TestSetupStartRecalcResubmitsFailedJob(t *testing.T) {
 		client.recalcStatus[fmt.Sprintf("setup-start-ftask_cn_5m-r%d", i)] = "failed"
 	}
 	require.ErrorContains(t, setupStartSubmitRecalc(context.Background(), client, "stockcn", "ftask_cn_5m", from, to), "失败了 6 次")
+}
+
+type typedStartGateway struct {
+	handle func(ctx context.Context, service, method string, req, rsp any) error
+}
+
+func (g typedStartGateway) Invoke(ctx context.Context, service, method string, req, rsp any) error {
+	return g.handle(ctx, service, method, req, rsp)
+}
+
+func TestGatewayStartClientTypedCalls(t *testing.T) {
+	okRet := &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS}
+	var seenSpaces []string
+	var createdAccounts []*tradepb.CreateTradingAccountReq
+	var createdLogical *tradepb.CreateLogicalAccountReq
+	var updatedFunds *tradepb.UpdateLogicalAccountFundSettingsReq
+
+	gw := typedStartGateway{handle: func(ctx context.Context, service, method string, req, rsp any) error {
+		seenSpaces = append(seenSpaces, service+"."+method+":"+gatewayclient.CallMetadataFromContext(ctx).SpaceID)
+		switch method {
+		case "ListStrategyInstances":
+			_ = req.(*strategypb.ListStrategyInstancesReq)
+			out := rsp.(*strategypb.ListStrategyInstancesRsp)
+			out.RetInfo = okRet
+			out.Instances = []*strategypb.StrategyInstance{{InstanceId: "inst_1", Enabled: true}}
+		case "CreateStrategy":
+			out := rsp.(*strategypb.CreateStrategyRsp)
+			out.RetInfo = &commonpb.RetInfo{Code: commonpb.ErrorCode_CONFLICT, Msg: "already exists"}
+		case "SyncSubjects":
+			out := rsp.(*collectorpb.SyncSubjectsRsp)
+			out.RetInfo = &commonpb.RetInfo{Code: commonpb.ErrorCode_CONFLICT, Msg: "busy"}
+		case "CreateTradingAccount":
+			createdAccounts = append(createdAccounts, req.(*tradepb.CreateTradingAccountReq))
+			out := rsp.(*tradepb.CreateTradingAccountRsp)
+			out.RetInfo = okRet
+			out.Account = &tradepb.TradingAccount{TradingAccountId: "acct_1"}
+		case "CreateLogicalAccount":
+			createdLogical = req.(*tradepb.CreateLogicalAccountReq)
+			out := rsp.(*tradepb.CreateLogicalAccountRsp)
+			out.RetInfo = okRet
+			out.LogicalAccount = &tradepb.LogicalAccount{LogicalAccountId: "logical_1"}
+		case "GetLogicalAccount":
+			out := rsp.(*tradepb.GetLogicalAccountRsp)
+			out.RetInfo = okRet
+			out.LogicalAccount = &tradepb.LogicalAccount{
+				LogicalAccountId: "logical_1",
+				FundSettings:     &tradepb.FundSettings{BnbDiscount: true, DustConvertIntervalDays: 7},
+			}
+		case "UpdateLogicalAccountFundSettings":
+			updatedFunds = req.(*tradepb.UpdateLogicalAccountFundSettingsReq)
+			out := rsp.(*tradepb.UpdateLogicalAccountFundSettingsRsp)
+			out.RetInfo = okRet
+		default:
+			return fmt.Errorf("unexpected %s.%s", service, method)
+		}
+		return nil
+	}}
+
+	client := gatewayStartClient{gateway: gw}
+	instances, err := client.Instances(context.Background(), "crypto")
+	require.NoError(t, err)
+	require.Len(t, instances, 1)
+	require.Equal(t, "inst_1", instances[0].GetInstanceId())
+
+	require.NoError(t, client.EnsureStrategy(context.Background(), "crypto", "s1", "name: s1"), "CONFLICT 视为已存在")
+
+	_, err = client.SyncSubjects(context.Background(), "crypto", "tag_a")
+	require.ErrorIs(t, err, errSubjectSyncBusy)
+
+	examples := loadRepoStrategyExamples(t)
+	id, err := client.CreatePaperAccount(context.Background(), "crypto", examples.Paper["crypto"])
+	require.NoError(t, err)
+	require.Equal(t, "acct_1", id)
+	_, err = client.CreatePaperAccount(context.Background(), "stockcn", examples.Paper["stockcn"])
+	require.NoError(t, err)
+	require.Len(t, createdAccounts, 2)
+	require.Equal(t, "CROSS", createdAccounts[0].GetMarginMode(), "永续模拟账户带 CROSS 保证金模式")
+	require.Empty(t, createdAccounts[1].GetMarginMode(), "股票模拟账户不设保证金模式")
+	require.Equal(t, "1", createdAccounts[0].GetPaper().GetSlippageBps())
+
+	logicalID, err := client.CreatePaperLogical(context.Background(), "crypto", "默认合约模拟组合", "USDT")
+	require.NoError(t, err)
+	require.Equal(t, "logical_1", logicalID)
+	require.Equal(t, tradepb.AccountEnvironment_ACCOUNT_ENVIRONMENT_PAPER, createdLogical.GetEnvironment())
+	require.Equal(t, tradepb.ControlMode_CONTROL_MODE_STRATEGY, createdLogical.GetControlMode())
+
+	require.NoError(t, client.SetReserveRatio(context.Background(), "crypto", "logical_1", "0.05"))
+	require.Equal(t, "0.05", updatedFunds.GetSettings().GetReserveRatio())
+	require.True(t, updatedFunds.GetSettings().GetBnbDiscount(), "保留组合已有资金设置")
+	require.Equal(t, int32(7), updatedFunds.GetSettings().GetDustConvertIntervalDays())
+	require.Contains(t, seenSpaces, strategyMgr+".ListStrategyInstances:crypto")
+}
+
+func TestLoadStrategyExamplesRejectsInvalidFiles(t *testing.T) {
+	dir := t.TempDir()
+	unknownField := filepath.Join(dir, "unknown.yaml")
+	require.NoError(t, os.WriteFile(unknownField, []byte("observation:\n  - space_id: crypto\n    bogus: 1\n"), 0o600))
+	_, err := loadStrategyExamples(unknownField)
+	require.ErrorContains(t, err, "bogus")
+
+	dupSpace := filepath.Join(dir, "dup.yaml")
+	require.NoError(t, os.WriteFile(dupSpace, []byte(`observation:
+  - {space_id: crypto, strategy_id: s1, instance_id: i1, market: swap, factor_task: f1, dsl: a.yaml}
+  - {space_id: crypto, strategy_id: s2, instance_id: i2, market: swap, factor_task: f2, dsl: b.yaml}
+`), 0o600))
+	_, err = loadStrategyExamples(dupSpace)
+	require.ErrorContains(t, err, "重复声明")
+
+	missingReserve := filepath.Join(dir, "missing.yaml")
+	require.NoError(t, os.WriteFile(missingReserve, []byte(`paper:
+  - {space_id: crypto, strategy_id: s1, instance_id: i1, market: swap, factor_task: f1, dsl: a.yaml, account_name: a, logical_name: l, exchange: binance, settlement_asset: USDT, initial_balance: "100", maker_fee_rate: "0", taker_fee_rate: "0"}
+`), 0o600))
+	_, err = loadStrategyExamples(missingReserve)
+	require.ErrorContains(t, err, "reserve_ratio")
 }

@@ -70,9 +70,23 @@ func TestDefaultSetupBundleUsesOnlyFixedFiles(t *testing.T) {
 	for _, name := range []string{
 		"metadata.yaml",
 		"collection-tasks.yaml",
+		"factor-tasks.yaml",
+		"strategy-examples.yaml",
 	} {
 		_, err := os.Stat(defaultSetupBundlePath(name))
 		require.NoError(t, err, name)
+	}
+	examples, err := loadStrategyExamples(defaultSetupBundlePath("strategy-examples.yaml"))
+	require.NoError(t, err)
+	require.Len(t, examples.Observation, 1)
+	require.Len(t, examples.Paper, 4)
+	for _, example := range examples.Observation {
+		_, err := os.Stat(filepath.Join(repoRoot(t), filepath.FromSlash(example.DSL)))
+		require.NoError(t, err, example.DSL)
+	}
+	for _, paper := range examples.Paper {
+		_, err := os.Stat(filepath.Join(repoRoot(t), filepath.FromSlash(paper.DSL)))
+		require.NoError(t, err, paper.DSL)
 	}
 	for _, path := range []string{
 		"metadata-quant-initial.seed.yaml",

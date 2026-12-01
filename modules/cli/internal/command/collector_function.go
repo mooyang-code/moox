@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/mooyang-code/moox/modules/cli/internal/rpcclient"
+	collectorpb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
 	"github.com/spf13/cobra"
 )
 
@@ -101,36 +102,37 @@ func openCollectorFunctionClient(ctx context.Context, flags collectorFunctionFla
 }
 
 type collectorFunctionListView struct {
-	SpaceID    string                    `json:"space_id"`
-	Total      int                       `json:"total"`
-	DriftCount int                       `json:"drift_count"`
-	Functions  []rpcclient.CloudFunction `json:"functions"`
-	Unplanned  []unplannedFunctionView   `json:"unplanned"`
-	Note       string                    `json:"note,omitempty"`
+	SpaceID    string                       `json:"space_id"`
+	Total      int                          `json:"total"`
+	DriftCount int                          `json:"drift_count"`
+	Functions  []*collectorpb.CloudFunction `json:"functions"`
+	Unplanned  []unplannedFunctionView      `json:"unplanned"`
+	Note       string                       `json:"note,omitempty"`
 }
 
 // unplannedFunctionView 是计划外的一个函数，带上只删它自己的命令（限定命名空间与地域，不碰在用的同名函数）。
 type unplannedFunctionView struct {
-	rpcclient.CloudFunction
+	*collectorpb.CloudFunction
 	DeleteCommand string `json:"delete_command"`
 }
 
 // unplannedDeleteCommand 是只删一个函数的命令：同名函数在别的命名空间里可能正在用，所以一定带上命名空间与地域。
-func unplannedDeleteCommand(spaceID string, function rpcclient.CloudFunction) string {
-	return fmt.Sprintf("moox-cli collector function delete --space-id %s --name %s --namespace %s --region %s", spaceID, function.Name, function.Namespace, function.Region)
+func unplannedDeleteCommand(spaceID string, function *collectorpb.CloudFunction) string {
+	return fmt.Sprintf("moox-cli collector function delete --space-id %s --name %s --namespace %s --region %s", spaceID, function.GetName(), function.GetNamespace(), function.GetRegion())
 }
 
 // buildCollectorFunctionList 把读回分成计划内与计划外两组；drift 为 true 时计划内只留不一致的。
-func buildCollectorFunctionList(spaceID string, functions []rpcclient.CloudFunction, drift bool) collectorFunctionListView {
-	view := collectorFunctionListView{SpaceID: spaceID, Total: len(functions), Functions: []rpcclient.CloudFunction{}, Unplanned: []unplannedFunctionView{}}
+func buildCollectorFunctionList(spaceID string, functions []*collectorpb.CloudFunction, drift bool) collectorFunctionListView {
+	view := collectorFunctionListView{SpaceID: spaceID, Total: len(functions), Functions: []*collectorpb.CloudFunction{}, Unplanned: []unplannedFunctionView{}}
 	for _, function := range functions {
-		if function.Drifted() {
+		drifted := rpcclient.CloudFunctionDrifted(function)
+		if drifted {
 			view.DriftCount++
 		}
 		switch {
-		case function.Unplanned:
+		case function.GetUnplanned():
 			view.Unplanned = append(view.Unplanned, unplannedFunctionView{CloudFunction: function, DeleteCommand: unplannedDeleteCommand(spaceID, function)})
-		case !drift || function.Drifted():
+		case !drift || drifted:
 			view.Functions = append(view.Functions, function)
 		}
 	}
@@ -170,16 +172,22 @@ func runCollectorFunctionDelete(cmd *cobra.Command, flags collectorFunctionFlags
 		return err
 	}
 	defer closeGateway()
-	request := rpcclient.DeleteCloudFunctionsRequest{Names: names, Prefix: prefix, Namespace: strings.TrimSpace(flags.Namespace), Region: strings.ToLower(strings.TrimSpace(flags.Region))}
+	request := &collectorpb.DeleteCloudFunctionsReq{
+		SpaceId:   client.SpaceID,
+		Names:     names,
+		Prefix:    prefix,
+		Namespace: strings.TrimSpace(flags.Namespace),
+		Region:    strings.ToLower(strings.TrimSpace(flags.Region)),
+	}
 	if !flags.Yes {
 		request.DryRun = true
 		preview, err := client.DeleteCloudFunctions(ctx, request)
 		if err != nil {
 			return err
 		}
-		targets, refused := []rpcclient.CloudFunctionDeletion{}, []rpcclient.CloudFunctionDeletion{}
+		targets, refused := []*collectorpb.CloudFunctionDeletion{}, []*collectorpb.CloudFunctionDeletion{}
 		for _, item := range preview {
-			if item.Error != "" {
+			if item.GetError() != "" {
 				refused = append(refused, item)
 			} else {
 				targets = append(targets, item)
@@ -199,9 +207,9 @@ func runCollectorFunctionDelete(cmd *cobra.Command, flags collectorFunctionFlags
 	var failed, running int
 	for _, result := range results {
 		switch {
-		case result.Error != "":
+		case result.GetError() != "":
 			failed++
-		case !result.Done:
+		case !result.GetDone():
 			running++
 		}
 	}
@@ -218,21 +226,21 @@ func runCollectorFunctionDelete(cmd *cobra.Command, flags collectorFunctionFlags
 }
 
 type collectorProbeReport struct {
-	SpaceID             string                     `json:"space_id"`
-	Results             []rpcclient.FunctionEgress `json:"results"`
-	DistinctOutboundIPs []string                   `json:"distinct_outbound_ips"`
-	DistinctCount       int                        `json:"distinct_count"`
-	FailedCount         int                        `json:"failed_count"`
+	SpaceID             string                        `json:"space_id"`
+	Results             []*collectorpb.FunctionEgress `json:"results"`
+	DistinctOutboundIPs []string                      `json:"distinct_outbound_ips"`
+	DistinctCount       int                           `json:"distinct_count"`
+	FailedCount         int                           `json:"failed_count"`
 }
 
-func buildCollectorProbeReport(spaceID string, probes []rpcclient.FunctionEgress) collectorProbeReport {
+func buildCollectorProbeReport(spaceID string, probes []*collectorpb.FunctionEgress) collectorProbeReport {
 	report := collectorProbeReport{SpaceID: spaceID, Results: probes, DistinctOutboundIPs: []string{}}
 	seen := map[string]bool{}
 	for _, probe := range probes {
-		if probe.Error != "" {
+		if probe.GetError() != "" {
 			report.FailedCount++
 		}
-		if ip := strings.TrimSpace(probe.IP); ip != "" && !seen[ip] {
+		if ip := strings.TrimSpace(probe.GetIp()); ip != "" && !seen[ip] {
 			seen[ip] = true
 			report.DistinctOutboundIPs = append(report.DistinctOutboundIPs, ip)
 		}

@@ -15,7 +15,9 @@ import (
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/verify"
 	collectorpb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
 	factorpb "github.com/mooyang-code/moox/modules/factor/proto/factorgen"
+	strategypb "github.com/mooyang-code/moox/modules/strategy/proto/strategygen"
 	"github.com/mooyang-code/moox/packages/commonpb"
+	"github.com/mooyang-code/moox/packages/gatewayclient"
 )
 
 type fakeVerifySource struct {
@@ -187,31 +189,49 @@ func TestRunSetupVerifySurvivesTransientReadErrors(t *testing.T) {
 
 // fakeVerifyGateway 按线上的形状回答：视图 ID 带类型和频率，数据集 ID 不带。
 type fakeVerifyGateway struct {
-	strategy      string
+	strategy      *strategypb.ListStrategyInstancesRsp
+	strategySpace *string
 	factors       *factorpb.ListFactorTasksRsp
 	tasksDisabled bool
 	seeds         []*collectorpb.HistorySeed
 	ingestModes   []*collectorpb.IngestMode
 }
 
-func (g fakeVerifyGateway) Invoke(_ context.Context, _, method string, req, rsp any) error {
+func (g fakeVerifyGateway) Invoke(ctx context.Context, _, method string, req, rsp any) error {
+	okRet := &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS}
 	switch out := rsp.(type) {
 	case *collectorpb.GetTaskListRsp:
+		out.RetInfo = okRet
 		if g.tasksDisabled && req.(*collectorpb.GetTaskListReq).Enabled != nil {
 			return nil
 		}
 		out.Tasks = []*collectorpb.CollectionTask{{TaskId: "task_a", Result: &collectorpb.TaskResult{DatasetId: "dataset_task_a"}}}
 	case *collectorpb.GetCollectorStatusRsp:
+		out.RetInfo = okRet
 		out.Datasets = []*collectorpb.CollectorDatasetStatus{{DatasetId: "dataset_task_a", Frequency: "1m"}}
 		out.Applied = &collectorpb.FetchPlanSummary{}
 		out.HistorySeeds = g.seeds
 		out.IngestModes = g.ingestModes
 	case *collectorpb.CheckKlineRsp:
+		out.RetInfo = okRet
 		out.Expected, out.Missing = 3, 0
 	case *factorpb.ListFactorTasksRsp:
 		proto.Merge(out, g.factors)
+		if out.RetInfo == nil {
+			out.RetInfo = okRet
+		}
+	case *strategypb.ListStrategyInstancesRsp:
+		if g.strategySpace != nil {
+			*g.strategySpace = gatewayclient.CallMetadataFromContext(ctx).SpaceID
+		}
+		if g.strategy != nil {
+			proto.Merge(out, g.strategy)
+		}
+		if out.RetInfo == nil {
+			out.RetInfo = okRet
+		}
 	case *monitorpb.GetHealthOverviewRsp:
-		out.RetInfo = &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS}
+		out.RetInfo = okRet
 		out.Overview = &monitorpb.HealthOverview{}
 	default:
 		return errors.New("unexpected " + method)
@@ -219,25 +239,23 @@ func (g fakeVerifyGateway) Invoke(_ context.Context, _, method string, req, rsp 
 	return nil
 }
 
-func (g fakeVerifyGateway) Forward(context.Context, string, string, int, []byte) ([]byte, error) {
-	return []byte(g.strategy), nil
-}
-
 func TestSetupVerifyReaderMatchesDatasetsByTaskResult(t *testing.T) {
 	factors := &factorpb.ListFactorTasksRsp{FactorTasks: []*factorpb.FactorTaskInfo{{FactorTask: &factorpb.FactorTask{TaskId: "f", SpaceId: "crypto", Frequency: "1m", SourceDatasetId: "dataset_task_a"}}}}
-	reader := setupVerifyReader{gateway: fakeVerifyGateway{strategy: `{"instances":[]}`, factors: factors}, spaceID: "crypto", factorDeployed: true}
+	var seenSpace string
+	reader := setupVerifyReader{gateway: fakeVerifyGateway{strategy: &strategypb.ListStrategyInstancesRsp{}, strategySpace: &seenSpace, factors: factors}, spaceID: "crypto", factorDeployed: true}
 	input, err := reader.read(context.Background(), map[string]int64{})
 	require.NoError(t, err)
+	require.Equal(t, "crypto", seenSpace, "空间 ID 通过网关元数据传给 StrategyMgr")
 	require.True(t, input.Datasets[0].Registered, "数据集要按任务结果对上")
 	require.Equal(t, 3, input.Datasets[0].Expected)
 	require.True(t, input.Factors[0].SourceEnabled)
 
-	reader.gateway = fakeVerifyGateway{strategy: `{"instances":[]}`, factors: factors, tasksDisabled: true}
+	reader.gateway = fakeVerifyGateway{strategy: &strategypb.ListStrategyInstancesRsp{}, factors: factors, tasksDisabled: true}
 	input, err = reader.read(context.Background(), map[string]int64{})
 	require.NoError(t, err)
 	require.True(t, input.TasksDisabled, "有任务但全停用")
 
-	reader.gateway = fakeVerifyGateway{strategy: `{"ret_info":{"code":"INNER_ERR","msg":"boom"}}`, factors: factors}
+	reader.gateway = fakeVerifyGateway{strategy: &strategypb.ListStrategyInstancesRsp{RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_INNER_ERR, Msg: "boom"}}, factors: factors}
 	_, err = reader.read(context.Background(), map[string]int64{})
 	require.ErrorContains(t, err, "boom", "策略后端报错不能当作没有实例")
 
@@ -254,7 +272,7 @@ func TestSetupVerifyReaderMarksSeedingFactors(t *testing.T) {
 		{FactorTask: &factorpb.FactorTask{TaskId: "ftask_spot_5m", SpaceId: "crypto", Frequency: "5m", SourceDatasetId: "dataset_task_a"}},
 	}}
 	seeds := []*collectorpb.HistorySeed{{DatasetId: "dataset_task_a", Frequency: "1m", Status: "running"}, {DatasetId: "dataset_task_a", Frequency: "5m", Status: "done"}}
-	reader := setupVerifyReader{gateway: fakeVerifyGateway{strategy: `{"instances":[]}`, factors: factors, seeds: seeds}, spaceID: "crypto", factorDeployed: true}
+	reader := setupVerifyReader{gateway: fakeVerifyGateway{strategy: &strategypb.ListStrategyInstancesRsp{}, factors: factors, seeds: seeds}, spaceID: "crypto", factorDeployed: true}
 	input, err := reader.read(context.Background(), map[string]int64{})
 	require.NoError(t, err)
 	require.True(t, input.Factors[0].SourceSeeding)
@@ -277,7 +295,7 @@ func TestSetupVerifyReaderNeedsStreamOnlyForEnabledTasks(t *testing.T) {
 	factors := &factorpb.ListFactorTasksRsp{}
 	disabledOnly := setupVerifyReader{
 		gateway: fakeVerifyGateway{
-			strategy:    `{"instances":[]}`,
+			strategy:    &strategypb.ListStrategyInstancesRsp{},
 			factors:     factors,
 			ingestModes: []*collectorpb.IngestMode{{DatasetId: "ds_1m", Ingest: "stream", Enabled: false}},
 		},
@@ -289,7 +307,7 @@ func TestSetupVerifyReaderNeedsStreamOnlyForEnabledTasks(t *testing.T) {
 
 	withEnabled := setupVerifyReader{
 		gateway: fakeVerifyGateway{
-			strategy:    `{"instances":[]}`,
+			strategy:    &strategypb.ListStrategyInstancesRsp{},
 			factors:     factors,
 			ingestModes: []*collectorpb.IngestMode{{DatasetId: "ds_1m", Ingest: "stream", Enabled: true}},
 		},
