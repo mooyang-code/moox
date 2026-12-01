@@ -3,7 +3,7 @@ package command
 import (
 	"testing"
 
-	core "github.com/mooyang-code/moox/packages/doctor"
+	doctorcli "github.com/mooyang-code/moox/modules/cli/internal/doctor"
 	"github.com/stretchr/testify/require"
 )
 
@@ -24,10 +24,10 @@ func TestDoctorRegistersOnlyBootstrapAndAlerts(t *testing.T) {
 func TestValidateDoctorFlagsAndExitCodes(t *testing.T) {
 	require.Error(t, validateDoctorFlags("yaml", "", nil))
 	require.Error(t, validateDoctorFlags("json", "", []string{"same", "same"}))
-	require.Equal(t, 0, doctorExitCode(core.ConclusionHealthy))
-	require.Equal(t, 1, doctorExitCode(core.ConclusionDegraded))
-	require.Equal(t, 2, doctorExitCode(core.ConclusionUnhealthy))
-	require.Equal(t, 3, doctorExitCode(core.ConclusionInconclusive))
+	require.Equal(t, 0, doctorExitCode(doctorcli.ConclusionHealthy))
+	require.Equal(t, 1, doctorExitCode(doctorcli.ConclusionDegraded))
+	require.Equal(t, 2, doctorExitCode(doctorcli.ConclusionUnhealthy))
+	require.Equal(t, 3, doctorExitCode(doctorcli.ConclusionInconclusive))
 }
 
 func TestResolveDoctorEnvUsesEnvironmentOverrides(t *testing.T) {

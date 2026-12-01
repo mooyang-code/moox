@@ -79,20 +79,43 @@ func TestExecutionBinaryDependenciesMatchBaseline(t *testing.T) {
 	}
 }
 
-// controlPlanePackages 是执行面程序的依赖里不得出现的包：Collector 的库与 SQLite 驱动、控制面（含调腾讯云的 cloud 包）、
-// Admin 的协议和客户端。
+// controlPlanePackages 是执行面程序的依赖里不得出现的包：Collector 的库与 SQLite 驱动、控制面（含调腾讯云的 cloud/tencentcls 包与控制面 SDK）、
+// Admin 的协议和客户端。数据面写日志的 github.com/tencentcloud/tencentcloud-cls-sdk-go 不在此列。
 var controlPlanePackages = []string{
 	"/modules/collector/internal/store", "/modules/collector/internal/fetchplan",
-	"/modules/collector/internal/egressbalance", "/modules/collector/internal/cloud", "/modules/admin/", "gorm.io/", "sqlite",
+	"/modules/collector/internal/egressbalance", "/modules/collector/internal/cloud",
+	"/modules/admin/", "/packages/tencentcls", "github.com/tencentcloud/tencentcloud-sdk-go/",
+	"gorm.io/", "sqlite",
 }
 
-// 云函数程序与 collector-stream 不带 store、SQLite 驱动、控制面与 Admin 的协议。
+// scfForbiddenPackages 是云函数入口额外不得出现的包：
+// 控制面腾讯云 SDK（如 tencentcloud-sdk-go/tencentcloud/cls/v20201016）以及 EventBus / NATS 客户端与常驻指标上报包
+// （SCF 环境禁止任何 EventBus 变量，写日志只保留数据面 tencentcloud-cls-sdk-go）。
+var scfForbiddenPackages = []string{
+	"github.com/tencentcloud/tencentcloud-sdk-go/",
+	"github.com/nats-io/nats.go",
+	"/packages/tencentcls",
+	"/packages/report",
+	"/packages/jetstream",
+	"/packages/events",
+}
+
+// 云函数程序与 collector-stream 不带 store、SQLite 驱动、控制面 SDK 与 Admin 的协议；
+// 云函数程序还不带 EventBus/NATS 与常驻指标上报。
 func TestExecutionBinariesExcludeControlPlane(t *testing.T) {
-	for _, target := range executionBinaries {
-		for _, dependency := range listDependencies(t, target) {
+	for name, target := range executionBinaries {
+		deps := listDependencies(t, target)
+		for _, dependency := range deps {
 			for _, forbidden := range controlPlanePackages {
 				if strings.Contains(dependency, forbidden) {
 					t.Errorf("%s 依赖了执行面不该带的 %s", target, dependency)
+				}
+			}
+			if name == "scf_market_data" {
+				for _, forbidden := range scfForbiddenPackages {
+					if strings.Contains(dependency, forbidden) {
+						t.Errorf("%s 依赖了云函数入口不该带的 %s", target, dependency)
+					}
 				}
 			}
 		}

@@ -11,7 +11,6 @@ import (
 
 	monitorpb "github.com/mooyang-code/moox/modules/monitor/proto/monitorgen"
 	"github.com/mooyang-code/moox/packages/commonpb"
-	"github.com/mooyang-code/moox/packages/hostpolicy"
 	"github.com/mooyang-code/moox/packages/notification"
 	"github.com/stretchr/testify/require"
 )
@@ -178,12 +177,12 @@ func (f funcSender) Send(ctx context.Context, message notification.Message) erro
 // sendToPolicyChannels 必须遍历全部渠道发送，不能在首个渠道成功后提前返回；至少一个渠道送达即返回 nil，全失败返回错误并脱敏 URL。
 func TestSendToPolicyChannelsDeliversToAllChannels(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "host-policy.json")
-	channels := []hostpolicy.Channel{
+	channels := []Channel{
 		{Type: "wecom", WebhookURL: "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=k1"},
 		{Type: "feishu", WebhookURL: "https://open.feishu.cn/open-apis/bot/v2/hook/k2", Secret: "sec-2"},
 		{Type: "webhook", WebhookURL: "https://alerts.example.com/hook/k3"},
 	}
-	require.NoError(t, hostpolicy.Write(path, hostpolicy.Policy{
+	require.NoError(t, WritePolicy(path, Policy{
 		Version:              1,
 		FetchedAt:            time.Now().UTC(),
 		NotificationChannels: channels,

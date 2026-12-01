@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/mooyang-code/moox/packages/cloudprovider/tencent"
 	"github.com/mooyang-code/moox/packages/servicecatalog"
+	"github.com/mooyang-code/moox/packages/tencentenv"
 )
 
 // SCFPlan 描述 SCF 定时触发采集（Timer 模式）：哪些空间、哪些市场在哪些地域运行，以及这些地域的函数网络。
@@ -153,7 +153,7 @@ func (c *Config) CheckSCFPlan() error {
 	if account.AccountID == "" || account.AccountName == "" || account.CredentialSecretID == "" || account.AppID == "" || account.COSRegion == "" || account.COSBucket == "" {
 		return fmt.Errorf("config_invalid: scf_plan requires scf_plan.cloud_account with account_id, account_name, credential_secret_id, app_id, cos_region, and cos_bucket")
 	}
-	if !tencent.IsSCFRegion(account.COSRegion) {
+	if !tencentenv.IsSCFRegion(account.COSRegion) {
 		return fmt.Errorf("config_invalid: scf_plan cloud account cos_region %q is not supported", account.COSRegion)
 	}
 	if plan.BackfillReservedConcurrency < 0 || plan.BackfillReservedConcurrency > maxBackfillReservedConcurrency {
@@ -187,7 +187,7 @@ func (c *Config) CheckSCFPlan() error {
 			return fmt.Errorf("config_invalid: %s.markets must not be empty", path)
 		}
 		if space.BackfillRegion != "" {
-			if !tencent.IsSCFRegion(space.BackfillRegion) {
+			if !tencentenv.IsSCFRegion(space.BackfillRegion) {
 				return fmt.Errorf("config_invalid: %s.backfill_region %q is not supported", path, space.BackfillRegion)
 			}
 			used[space.BackfillRegion] = struct{}{}
@@ -197,7 +197,7 @@ func (c *Config) CheckSCFPlan() error {
 				return fmt.Errorf("config_invalid: %s.markets.%s needs a lowercase market name and at least one region", path, market)
 			}
 			for _, region := range regions {
-				if !tencent.IsSCFRegion(region) {
+				if !tencentenv.IsSCFRegion(region) {
 					return fmt.Errorf("config_invalid: %s.markets.%s region %q is not supported", path, market, region)
 				}
 				used[region] = struct{}{}
@@ -210,7 +210,7 @@ func (c *Config) CheckSCFPlan() error {
 		}
 	}
 	for region, network := range plan.Regions {
-		if !tencent.IsSCFRegion(region) {
+		if !tencentenv.IsSCFRegion(region) {
 			return fmt.Errorf("config_invalid: scf_plan.regions.%s is not a supported region", region)
 		}
 		switch network.Network {

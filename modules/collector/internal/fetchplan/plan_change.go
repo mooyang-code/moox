@@ -14,7 +14,7 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
 	"github.com/mooyang-code/moox/modules/collector/internal/marketfetch"
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
-	"github.com/mooyang-code/moox/packages/cloudprovider/tencent"
+	"github.com/mooyang-code/moox/packages/tencentenv"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -231,7 +231,7 @@ func (r *PlanReconciler) functionEnvironment(region string, plan *marketfetch.Pl
 		marketfetch.PlanEnvName:             encoded,
 		"MOOX_MARKET_FETCH_ASSIGNMENT_HASH": hex.EncodeToString(sum[:8]),
 		"MOOX_MARKET_FETCH_SUBJECT_COUNT":   strconv.Itoa(count),
-		"MOOX_FETCH_TIMEOUT_SECONDS":        strconv.Itoa(tencent.CollectorTimerTimeoutSeconds),
+		"MOOX_FETCH_TIMEOUT_SECONDS":        strconv.Itoa(tencentenv.CollectorTimerTimeoutSeconds),
 	}
 	if r.Entry == nil {
 		return nil, errors.New("SCF entry environment is required")
@@ -240,7 +240,7 @@ func (r *PlanReconciler) functionEnvironment(region string, plan *marketfetch.Pl
 	if err != nil {
 		return nil, err
 	}
-	if err := tencent.ValidateCollectorEntryEnvironment(access); err != nil {
+	if err := tencentenv.ValidateCollectorEntryEnvironment(access); err != nil {
 		return nil, err
 	}
 	for _, key := range []string{"MOOX_ENTRY_ADDRESS", "MOOX_ENTRY_HOST", "MOOX_CALLER", "MOOX_CALLER_KEY_ID", "MOOX_CALLER_KEY"} {
@@ -275,7 +275,7 @@ func (r *PlanReconciler) validateContent(content *FetchPlanContent) error {
 		for key, value := range environment {
 			merged[key] = value
 		}
-		if size := tencent.SCFEnvironmentBytes(merged); size > maxSCFEnvironmentBytes {
+		if size := tencentenv.SCFEnvironmentBytes(merged); size > maxSCFEnvironmentBytes {
 			return fmt.Errorf("function %s environment is %d bytes; reduce symbols_per_function", name, size)
 		}
 	}

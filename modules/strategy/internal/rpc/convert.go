@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
@@ -25,9 +26,22 @@ func instanceProto(value store.Instance) *strategypb.StrategyInstance {
 	return &strategypb.StrategyInstance{
 		InstanceId: value.InstanceID, StrategyId: value.StrategyID, StrategyName: value.StrategyName, SpaceId: value.SpaceID, FactorTasks: value.FactorTasks,
 		LogicalAccountId: dereference(value.LogicalAccountID), Enabled: value.Enabled, SessionId: dereference(value.SessionID),
-		ResolvedJson: string(value.ResolvedJSON), Health: value.Health, CreatedAt: millis(value.CreatedAt), UpdatedAt: millis(value.UpdatedAt),
+		ResolvedJson: string(value.ResolvedJSON), Bar: resolvedBar(value.ResolvedJSON), Health: value.Health, CreatedAt: millis(value.CreatedAt), UpdatedAt: millis(value.UpdatedAt),
 		ConfirmedAt: optionalMillis(value.ConfirmedAt),
 	}
+}
+
+func resolvedBar(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var resolved struct {
+		Bar string `json:"bar"`
+	}
+	if json.Unmarshal(raw, &resolved) != nil {
+		return ""
+	}
+	return strings.TrimSpace(resolved.Bar)
 }
 
 func resultProto(value store.Result) *strategypb.StrategyResult {

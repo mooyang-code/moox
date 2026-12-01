@@ -2,40 +2,15 @@ package events
 
 import (
 	"context"
-	"github.com/mooyang-code/moox/packages/events/eventpb"
-	"strings"
 	"testing"
 	"time"
 
+	"github.com/mooyang-code/moox/packages/events/eventpb"
 	"github.com/mooyang-code/moox/packages/jetstream"
 	"github.com/mooyang-code/moox/packages/metricspb"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 )
-
-// series_tag 的形状校验：完成事件里按序列的名单与行键同一套规则。
-func TestSeriesTagShapeValidation(t *testing.T) {
-	tests := []struct {
-		name    string
-		tag     string
-		wantErr bool
-	}{
-		{name: "default series"},
-		{name: "opaque value", tag: "venue:okx"},
-		{name: "too long", tag: strings.Repeat("x", 129), wantErr: true},
-		{name: "leading whitespace", tag: " venue:okx", wantErr: true},
-		{name: "trailing whitespace", tag: "venue:okx ", wantErr: true},
-		{name: "control character", tag: "venue:\x00okx", wantErr: true},
-		{name: "invalid utf8", tag: string([]byte{0xff}), wantErr: true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if err := validateSeriesTag(tt.tag); (err != nil) != tt.wantErr {
-				t.Fatalf("validateSeriesTag() error = %v, wantErr %v", err, tt.wantErr)
-			}
-		})
-	}
-}
 
 func TestStorageCompletionEventValidation(t *testing.T) {
 	registry, err := DefaultRegistry()

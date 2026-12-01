@@ -94,7 +94,8 @@ func Decode(raw []byte, value any) error {
 	if err := decoder.Decode(value); err != nil {
 		return errors.New("invalid relay message")
 	}
-	if decoder.More() {
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
 		return errors.New("invalid relay message")
 	}
 	return nil

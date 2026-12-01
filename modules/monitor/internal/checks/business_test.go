@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/monitor/internal/config"
 	"github.com/mooyang-code/moox/modules/monitor/internal/domain"
 	"github.com/mooyang-code/moox/modules/monitor/internal/kline"
 	monmetrics "github.com/mooyang-code/moox/modules/monitor/internal/metrics"
@@ -487,7 +488,7 @@ func staleFactorQuery(t *testing.T, manager *store.Store, now time.Time) *monmet
 	return query
 }
 
-var stalePolicy = report.RealtimeTimeSeriesPolicy{Defaults: report.RealtimeTimeSeriesDefaults{
+var stalePolicy = config.RealtimeTimeSeriesPolicy{Defaults: config.RealtimeTimeSeriesDefaults{
 	RunMissedIntervals: 2, SuccessMissedIntervals: 3, MinuteLateness: 10 * time.Minute, HourLateness: time.Hour,
 }}
 
@@ -741,8 +742,8 @@ func TestBusinessFreshnessReporterNamesStrategyDatasetByInstance(t *testing.T) {
 }
 
 // latenessPolicy 是所有周期都允许迟到 lateness 的健康策略。
-func latenessPolicy(lateness time.Duration) report.RealtimeTimeSeriesPolicy {
-	return report.RealtimeTimeSeriesPolicy{Defaults: report.RealtimeTimeSeriesDefaults{
+func latenessPolicy(lateness time.Duration) config.RealtimeTimeSeriesPolicy {
+	return config.RealtimeTimeSeriesPolicy{Defaults: config.RealtimeTimeSeriesDefaults{
 		RunMissedIntervals: 2, SuccessMissedIntervals: 3, MinuteLateness: lateness, HourLateness: lateness,
 	}}
 }

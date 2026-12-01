@@ -101,7 +101,7 @@ func (h *Handler) RunPlan(ctx context.Context, plan *Plan, run PlanRun) (*model.
 		return respond(false, err.Error(), nil)
 	}
 	defer closeGateway()
-	defer h.reportMetrics(ctx)
+	defer h.flushCLS(ctx)
 	wait := plan.StartDelay(entry, scheduled.UTC().Truncate(time.Minute))
 	for index := range planned {
 		planned[index].Request.TimerLateMS = int(entry.Sub(scheduled).Milliseconds())

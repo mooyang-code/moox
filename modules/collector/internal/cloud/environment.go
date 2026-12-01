@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/mooyang-code/moox/packages/cloudprovider/tencent"
+	"github.com/mooyang-code/moox/packages/tencentenv"
 )
 
 const (
@@ -106,11 +106,11 @@ func validateEnvironment(values map[string]string) error {
 	if strings.TrimSpace(values[planKey]) == "" && strings.TrimSpace(values[modeKey]) != "backfill" {
 		return fmt.Errorf("只管理带采集计划的定时采集函数与补采函数：环境里没有 %s，%s 也不是 backfill", planKey, modeKey)
 	}
-	if err := tencent.ValidateCollectorMarketFetchEnvironment(values); err != nil {
+	if err := tencentenv.ValidateCollectorMarketFetchEnvironment(values); err != nil {
 		return err
 	}
-	if values[timeoutKey] != strconv.Itoa(tencent.CollectorTimerTimeoutSeconds) {
-		return fmt.Errorf("环境里的 %s 必须是 %d", timeoutKey, tencent.CollectorTimerTimeoutSeconds)
+	if values[timeoutKey] != strconv.Itoa(tencentenv.CollectorTimerTimeoutSeconds) {
+		return fmt.Errorf("环境里的 %s 必须是 %d", timeoutKey, tencentenv.CollectorTimerTimeoutSeconds)
 	}
 	return nil
 }

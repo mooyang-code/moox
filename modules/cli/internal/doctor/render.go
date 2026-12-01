@@ -6,11 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-
-	core "github.com/mooyang-code/moox/packages/doctor"
 )
 
-func Render(report core.Report, format string) ([]byte, error) {
+func Render(report Report, format string) ([]byte, error) {
 	switch format {
 	case "json":
 		return report.MarshalJSONBounded()
@@ -52,20 +50,20 @@ func WriteAtomic(path string, data []byte) error {
 	return os.Rename(tmpName, path)
 }
 
-func renderText(report core.Report) []byte {
+func renderText(report Report) []byte {
 	var out bytes.Buffer
 	fmt.Fprintf(&out, "MooX Doctor %s\n", report.Conclusion)
-	fmt.Fprintf(&out, "run: %s\nmode: %s\n", report.RunID, report.Mode)
+	fmt.Fprintf(&out, "run: %s\n", report.RunID)
 	for _, check := range report.Checks {
 		fmt.Fprintf(&out, "[%s] %s: %s\n", check.Status, check.ID, check.Summary)
 	}
 	return out.Bytes()
 }
 
-func renderMarkdown(report core.Report) []byte {
+func renderMarkdown(report Report) []byte {
 	var out bytes.Buffer
 	fmt.Fprintf(&out, "# MooX Doctor: %s\n\n", report.Conclusion)
-	fmt.Fprintf(&out, "- Run: `%s`\n- Mode: `%s`\n\n", report.RunID, report.Mode)
+	fmt.Fprintf(&out, "- Run: `%s`\n\n", report.RunID)
 	out.WriteString("| Status | Check | Summary |\n| --- | --- | --- |\n")
 	for _, check := range report.Checks {
 		summary := strings.ReplaceAll(check.Summary, "|", "\\|")

@@ -7,18 +7,18 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/mooyang-code/moox/packages/cloudprovider/tencent"
+	"github.com/mooyang-code/moox/modules/cli/internal/tencentcloud"
 )
 
 // ErrHostNotFound 表示在给定地域里都没找到这个公网 IP 对应的实例。
 var ErrHostNotFound = errors.New("tencent instance not found")
 
 type TencentCloud struct {
-	Network    *tencent.NetworkClient
-	Lighthouse *tencent.Client
+	Network    *tencentcloud.NetworkClient
+	Lighthouse *tencentcloud.Client
 }
 
-func (c TencentCloud) LookupHost(ctx context.Context, publicIP string, regions []string) (tencent.CloudInstance, error) {
+func (c TencentCloud) LookupHost(ctx context.Context, publicIP string, regions []string) (tencentcloud.CloudInstance, error) {
 	var last error
 	for _, region := range regions {
 		if c.Lighthouse != nil {
@@ -48,9 +48,9 @@ func (c TencentCloud) LookupHost(ctx context.Context, publicIP string, regions [
 		}
 	}
 	if last != nil {
-		return tencent.CloudInstance{}, fmt.Errorf("lookup %s: %w", publicIP, last)
+		return tencentcloud.CloudInstance{}, fmt.Errorf("lookup %s: %w", publicIP, last)
 	}
-	return tencent.CloudInstance{}, fmt.Errorf("%w for public ip %s", ErrHostNotFound, publicIP)
+	return tencentcloud.CloudInstance{}, fmt.Errorf("%w for public ip %s", ErrHostNotFound, publicIP)
 }
 
 func tencentIgnorable(err error) bool {

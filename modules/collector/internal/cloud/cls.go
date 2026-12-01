@@ -13,7 +13,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mooyang-code/moox/packages/cloudprovider/tencent"
+	"github.com/mooyang-code/moox/packages/tencentcls"
+	"github.com/mooyang-code/moox/packages/tencentenv"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -87,11 +88,11 @@ func (p *CLSProvisioner) writer(management Credential) (Credential, error) {
 }
 
 // CLSFactory 用云账号密钥创建 CLS 管理客户端。
-type CLSFactory func(credential Credential, region, endpoint string) (tencent.CLSAPI, error)
+type CLSFactory func(credential Credential, region, endpoint string) (tencentcls.API, error)
 
 // DefaultCLSFactory 使用腾讯云 SDK。
-func DefaultCLSFactory(credential Credential, region, endpoint string) (tencent.CLSAPI, error) {
-	return tencent.NewCLSSDKAPI(tencent.CLSSDKOptions{SecretID: credential.SecretID, SecretKey: credential.SecretKey, Region: region, Endpoint: endpoint})
+func DefaultCLSFactory(credential Credential, region, endpoint string) (tencentcls.API, error) {
+	return tencentcls.NewSDKAPI(tencentcls.SDKOptions{SecretID: credential.SecretID, SecretKey: credential.SecretKey, Region: region, Endpoint: endpoint})
 }
 
 type clsSettings struct {
@@ -197,9 +198,9 @@ func (p *CLSProvisioner) resolve(ctx context.Context, accountID string, credenti
 	if err != nil {
 		return p.remember(entry, clsSettings{}, fmt.Errorf("create cls client failed"))
 	}
-	result, err := tencent.BootstrapCLS(provisionCtx, api, tencent.CLSBootstrapOptions{
+	result, err := tencentcls.Bootstrap(provisionCtx, api, tencentcls.BootstrapOptions{
 		LogsetName: p.cfg.LogsetName, TopicName: p.cfg.TopicName, RetentionDays: p.cfg.RetentionDays, Partitions: p.cfg.Partitions,
-		IndexFields: tencent.MarketFetchLogIndexFields,
+		IndexFields: tencentenv.MarketFetchLogIndexFields,
 	})
 	if err != nil {
 		if ctx.Err() != nil {

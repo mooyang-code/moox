@@ -14,7 +14,7 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/cloud"
 	"github.com/mooyang-code/moox/modules/collector/internal/marketfetch"
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
-	"github.com/mooyang-code/moox/packages/cloudprovider/tencent"
+	"github.com/mooyang-code/moox/packages/tencentenv"
 )
 
 // planCloud 是对账器用到的云端能力：云函数的读回与写入（写入只经操作表），加上按包名取最新的可用代码包。
@@ -114,7 +114,7 @@ func (r *PlanReconciler) desiredSpec(target functionTarget) (cloud.FunctionSpec,
 	}
 	return cloud.FunctionSpec{
 		Ref: r.functionRef(target.Name, target.Region), Environment: environment, MemoryMB: int64(r.memoryMB()),
-		TimeoutS: tencent.CollectorTimerTimeoutSeconds, VPCID: network.VPCID, SubnetID: network.SubnetID,
+		TimeoutS: tencentenv.CollectorTimerTimeoutSeconds, VPCID: network.VPCID, SubnetID: network.SubnetID,
 		Timer: &cloud.Timer{Cron: target.Cron, Enabled: target.Cron != ""},
 	}, nil
 }

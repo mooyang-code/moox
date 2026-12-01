@@ -7,8 +7,8 @@ import (
 	"time"
 
 	collectorpb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
+	"github.com/mooyang-code/moox/modules/monitor/internal/config"
 	"github.com/mooyang-code/moox/packages/commonpb"
-	"github.com/mooyang-code/moox/packages/report"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 	"trpc.group/trpc-go/trpc-go/client"
@@ -477,8 +477,8 @@ func TestKlineFreshnessEvaluatorFailsWhenTaskStaysPreparingPastGrace(t *testing.
 }
 
 // latenessPolicy 是所有周期都允许迟到 lateness 的健康策略。
-func latenessPolicy(lateness time.Duration) report.RealtimeTimeSeriesPolicy {
-	return report.RealtimeTimeSeriesPolicy{Defaults: report.RealtimeTimeSeriesDefaults{
+func latenessPolicy(lateness time.Duration) config.RealtimeTimeSeriesPolicy {
+	return config.RealtimeTimeSeriesPolicy{Defaults: config.RealtimeTimeSeriesDefaults{
 		RunMissedIntervals: 2, SuccessMissedIntervals: 3, MinuteLateness: lateness, HourLateness: lateness,
 	}}
 }

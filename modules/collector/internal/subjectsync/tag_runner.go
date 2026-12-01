@@ -13,7 +13,7 @@ import (
 
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
 	pb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
-	"github.com/mooyang-code/moox/packages/cnstock"
+	"github.com/mooyang-code/moox/packages/stockquote"
 	"github.com/robfig/cron"
 	"trpc.group/trpc-go/trpc-go/log"
 )
@@ -286,7 +286,7 @@ func (r *TagRunner) fallbackSnapshot(ctx context.Context, tag *pb.Tag, timeout t
 
 // snapshotRetryable 判断取快照失败后本次同步内是否值得再试：东方财富主机冷却中（主动停手）时请求根本没有发出去，
 // 立即重试只会得到同样的错误，也违背冷却的本意，所以不重试，等下一轮调度。
-func snapshotRetryable(err error) bool { return !errors.Is(err, cnstock.ErrCoolingDown) }
+func snapshotRetryable(err error) bool { return !errors.Is(err, stockquote.ErrCoolingDown) }
 
 // fetchSnapshot 取标签的成员快照：配置了 sync.index 时取该指数的成分股（来源是 sync.index_source，不写时等于
 // sync.source），否则取 sync.source 的全部标的。

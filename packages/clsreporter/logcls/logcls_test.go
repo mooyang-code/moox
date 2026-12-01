@@ -63,15 +63,19 @@ func TestSetupWithoutCLSDoesNothing(t *testing.T) {
 	})
 }
 
-// 服务日志只认 MOOX_LOG_CLS_*：环境里同时有云函数那一组 MOOX_CLS_* 时不能拿错。
+// 服务日志只认 MOOX_LOG_CLS_*：环境里同时有云函数那一组 MOOX_CLS_* 时不能拿错，缺少必填项时报错前缀也应是 MOOX_LOG_CLS_*。
 func TestServiceLogEnvIgnoresFunctionVariables(t *testing.T) {
 	env := map[string]string{
 		"MOOX_CLS_ENABLED": "true", "MOOX_CLS_ENDPOINT": "function.example", "MOOX_CLS_TOPIC_ID": "function-topic",
 		"MOOX_CLS_SECRET_ID": "function-id", "MOOX_CLS_SECRET_KEY": "function-key",
 	}
 	getenv := func(key string) string { return env[key] }
-	if _, enabled, err := clsreporter.ConfigFromEnv(serviceLogEnv(getenv)); err != nil || enabled {
+	if _, enabled, err := clsreporter.ConfigFromEnvWithPrefix(serviceLogEnvPrefix, getenv); err != nil || enabled {
 		t.Fatalf("只有云函数那一组变量时不应启用：enabled=%v err=%v", enabled, err)
+	}
+	env["MOOX_LOG_CLS_ENABLED"] = "true"
+	if _, _, err := clsreporter.ConfigFromEnvWithPrefix(serviceLogEnvPrefix, getenv); err == nil || !strings.Contains(err.Error(), "MOOX_LOG_CLS_") || strings.Contains(err.Error(), "MOOX_CLS_") {
+		t.Fatalf("缺少服务日志变量时应报 MOOX_LOG_CLS_* 前缀：%v", err)
 	}
 	for key, value := range map[string]string{
 		"MOOX_LOG_CLS_ENABLED": "true", "MOOX_LOG_CLS_ENDPOINT": "ap-guangzhou.cls.tencentcs.com", "MOOX_LOG_CLS_TOPIC_ID": "service-topic",
@@ -79,7 +83,7 @@ func TestServiceLogEnvIgnoresFunctionVariables(t *testing.T) {
 	} {
 		env[key] = value
 	}
-	cfg, enabled, err := clsreporter.ConfigFromEnv(serviceLogEnv(getenv))
+	cfg, enabled, err := clsreporter.ConfigFromEnvWithPrefix(serviceLogEnvPrefix, getenv)
 	if err != nil || !enabled {
 		t.Fatalf("enabled=%v err=%v", enabled, err)
 	}

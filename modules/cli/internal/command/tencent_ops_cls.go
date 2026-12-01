@@ -8,7 +8,8 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/cli/internal/clsprepare"
-	"github.com/mooyang-code/moox/packages/cloudprovider/tencent"
+	"github.com/mooyang-code/moox/packages/tencentcls"
+	"github.com/mooyang-code/moox/packages/tencentenv"
 	"github.com/spf13/cobra"
 )
 
@@ -88,7 +89,7 @@ func runCLSResolve(cmd *cobra.Command, opts clsBootstrapOptions) error {
 	opts.SecretID = firstNonEmpty(opts.SecretID, os.Getenv("TENCENTCLOUD_SECRET_ID"), os.Getenv("TENCENT_SECRET_ID"))
 	opts.SecretKey = firstNonEmpty(opts.SecretKey, os.Getenv("TENCENTCLOUD_SECRET_KEY"), os.Getenv("TENCENT_SECRET_KEY"))
 	opts.Region = firstNonEmpty(opts.Region, os.Getenv("TENCENTCLOUD_REGION"), "ap-guangzhou")
-	api, err := tencent.NewCLSSDKAPI(tencent.CLSSDKOptions{
+	api, err := tencentcls.NewSDKAPI(tencentcls.SDKOptions{
 		SecretID: opts.SecretID, SecretKey: opts.SecretKey, Region: opts.Region, Endpoint: opts.Endpoint,
 	})
 	if err != nil {
@@ -96,7 +97,7 @@ func runCLSResolve(cmd *cobra.Command, opts clsBootstrapOptions) error {
 	}
 	ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)
 	defer cancel()
-	resources, err := tencent.ResolveExistingCLS(ctx, api, opts.LogsetName, opts.TopicName)
+	resources, err := tencentcls.ResolveExisting(ctx, api, opts.LogsetName, opts.TopicName)
 	if err != nil {
 		return err
 	}
@@ -138,7 +139,7 @@ func runCLSBootstrap(cmd *cobra.Command, opts clsBootstrapOptions) error {
 		})
 	}
 
-	api, err := tencent.NewCLSSDKAPI(tencent.CLSSDKOptions{
+	api, err := tencentcls.NewSDKAPI(tencentcls.SDKOptions{
 		SecretID: opts.SecretID, SecretKey: opts.SecretKey,
 		Region: opts.Region, Endpoint: opts.Endpoint,
 	})
@@ -147,7 +148,7 @@ func runCLSBootstrap(cmd *cobra.Command, opts clsBootstrapOptions) error {
 	}
 	ctx, cancel := context.WithTimeout(cmd.Context(), 90*time.Second)
 	defer cancel()
-	result, err := tencent.BootstrapCLS(ctx, api, tencent.CLSBootstrapOptions{
+	result, err := tencentcls.Bootstrap(ctx, api, tencentcls.BootstrapOptions{
 		LogsetName: opts.LogsetName, TopicName: opts.TopicName,
 		RetentionDays: opts.RetentionDays, Partitions: opts.Partitions,
 		IndexFields: clsIndexFields(opts.TopicName),
@@ -173,9 +174,9 @@ func clsIngestHost(region string) string {
 }
 
 // clsIndexFields 按主题选择要建的键值索引：服务日志的主题用服务日志的字段，其余（云函数采集日志）用采集日志的字段。
-func clsIndexFields(topicName string) []tencent.CLSIndexField {
-	if strings.TrimSpace(topicName) == tencent.ServiceLogTopicName {
-		return tencent.ServiceLogIndexFields
+func clsIndexFields(topicName string) []tencentenv.CLSIndexField {
+	if strings.TrimSpace(topicName) == tencentenv.ServiceLogTopicName {
+		return tencentenv.ServiceLogIndexFields
 	}
-	return tencent.MarketFetchLogIndexFields
+	return tencentenv.MarketFetchLogIndexFields
 }

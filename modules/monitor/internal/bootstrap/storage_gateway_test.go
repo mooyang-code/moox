@@ -176,18 +176,18 @@ func TestMonitorStorageUsesDeploymentIdentityAndClosesOwnedClient(t *testing.T) 
 	require.NoError(t, err)
 	require.Len(t, snapshot.Deployments, 1)
 	require.Equal(t, "control.example.test", snapshot.Hosts[0].GetAddress())
-	// Monitor 不在 SyncTopology 的调用方名单里。同机直连不查名单（名单由网关在跨主机调用时把关），请求会到达本机服务。
+	// Monitor 不在 SyncTopology 的调用方名单里：即便同机直连，客户端也必须按服务目录拒绝，不能把请求发到本机服务。
 	embedded, err := servicecatalog.LoadEmbedded()
 	require.NoError(t, err)
 	require.False(t, embedded.Allowed("monitor", "trpc.moox.ops.SysDeploy", "SyncTopology"))
 	var unlisted adminpb.SyncTopologyRsp
-	require.NoError(t, runtime.Gateway.Invoke(t.Context(), "trpc.moox.ops.SysDeploy", "SyncTopology", &adminpb.SyncTopologyReq{}, &unlisted))
+	require.ErrorContains(t, runtime.Gateway.Invoke(t.Context(), "trpc.moox.ops.SysDeploy", "SyncTopology", &adminpb.SyncTopologyReq{}, &unlisted), "not allowed")
 	wire.mu.Lock()
 	reads, calls, refreshes, statusChanges := wire.reads, wire.calls, wire.refreshes, wire.statusChanges
 	wire.mu.Unlock()
 	require.Equal(t, 2, reads)
-	require.Equal(t, 7, calls)
-	require.Equal(t, 1, statusChanges)
+	require.Equal(t, 6, calls)
+	require.Equal(t, 0, statusChanges)
 	require.GreaterOrEqual(t, refreshes, 2)
 	_, err = runtime.StorageGateway.GetDataset(t.Context(), &storagepb.GetDatasetReq{SpaceId: "crypto"}, client.WithTarget("ip://192.0.2.99:20200"))
 	require.ErrorContains(t, err, "instead of tRPC client options")
