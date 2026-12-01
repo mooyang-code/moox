@@ -13,7 +13,7 @@ import (
 	"github.com/mooyang-code/moox/modules/archive/internal/store"
 	"github.com/mooyang-code/moox/packages/barclock"
 	"github.com/mooyang-code/moox/packages/commonpb"
-	"trpc.group/trpc-go/trpc-go/codec"
+	"github.com/mooyang-code/moox/packages/spacecontext"
 )
 
 // Dataset 是创建与执行任务所需的数据集信息，来自 Storage 的 Metadata.GetDataset / ListDatasets。
@@ -244,31 +244,10 @@ func (s *Service) evictDataset(spaceID, datasetID string) {
 	s.mu.Unlock()
 }
 
-const spaceIDMetadata = "X-Space-Id"
-
-// callerSpace 返回调用方（经 Console 携带）声明的空间。没有空间元数据的调用（CLI、内部服务）不受空间限制；
-// 多个不同的空间值视为非法。
-func callerSpace(ctx context.Context) (space string, scoped bool, err error) {
-	for key, value := range codec.Message(ctx).ServerMetaData() {
-		if !strings.EqualFold(key, spaceIDMetadata) {
-			continue
-		}
-		candidate := strings.TrimSpace(string(value))
-		if scoped && candidate != space {
-			return "", true, fmt.Errorf("请求头里的空间 ID 相互冲突")
-		}
-		space, scoped = candidate, true
-	}
-	if scoped && space == "" {
-		return "", true, fmt.Errorf("请求头里的空间 ID 为空")
-	}
-	return space, scoped, nil
-}
-
 // resolveSpace 合并请求里的 space_id 与请求头里的空间：两者都有时必须一致；都没有时 required 为真则报错。
 func resolveSpace(ctx context.Context, requested string, required bool) (string, error) {
 	requested = strings.TrimSpace(requested)
-	header, scoped, err := callerSpace(ctx)
+	header, scoped, err := spacecontext.CallerSpace(ctx)
 	if err != nil {
 		return "", err
 	}

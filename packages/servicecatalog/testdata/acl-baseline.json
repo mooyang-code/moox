@@ -1955,6 +1955,7 @@
       "trpc.moox.collector.StreamCollector/PullStreamPlan",
       "trpc.moox.collector.StreamCollector/ReportStreamPeriods",
       "trpc.moox.collector.StreamCollector/StreamHeartbeat",
+      "trpc.moox.storage.Metadata/ListSubjects",
       "trpc.moox.storage.PrimaryStore/CommitTimeSeriesBatch",
       "trpc.moox.storage.PrimaryStore/UpsertFields"
     ],

@@ -17,6 +17,7 @@ import (
 	"github.com/mooyang-code/moox/packages/avoidwin"
 	"github.com/mooyang-code/moox/packages/commonpb"
 	"github.com/mooyang-code/moox/packages/factorexpr"
+	"github.com/mooyang-code/moox/packages/spacecontext"
 	"gorm.io/gorm"
 )
 
@@ -110,7 +111,7 @@ func (s *Service) CreateFactorTask(ctx context.Context, req *factorpb.CreateFact
 	if err != nil {
 		return &factorpb.CreateFactorTaskRsp{RetInfo: invalid(err)}, nil
 	}
-	if space, scoped, err := callerSpace(ctx); err != nil || scoped && in.SpaceID != space {
+	if space, scoped, err := spacecontext.CallerSpace(ctx); err != nil || scoped && in.SpaceID != space {
 		if err == nil {
 			err = fmt.Errorf("factor task space %q does not match the request space %q", in.SpaceID, space)
 		}
@@ -217,7 +218,7 @@ func (s *Service) GetFactorTask(ctx context.Context, req *factorpb.GetFactorTask
 }
 
 func (s *Service) ListFactorTasks(ctx context.Context, req *factorpb.ListFactorTasksReq) (*factorpb.ListFactorTasksRsp, error) {
-	headerSpace, scoped, scopeErr := callerSpace(ctx)
+	headerSpace, scoped, scopeErr := spacecontext.CallerSpace(ctx)
 	if scopeErr != nil {
 		return &factorpb.ListFactorTasksRsp{RetInfo: invalid(scopeErr)}, nil
 	}
@@ -302,7 +303,7 @@ func (s *Service) PurgeResultDataset(ctx context.Context, req *factorpb.PurgeRes
 	if strings.TrimSpace(req.GetSpaceId()) == "" || strings.TrimSpace(req.GetDatasetId()) == "" {
 		return &factorpb.PurgeResultDatasetRsp{RetInfo: invalid(fmt.Errorf("space_id 和 dataset_id 不能为空"))}, nil
 	}
-	if space, scoped, err := callerSpace(ctx); err != nil {
+	if space, scoped, err := spacecontext.CallerSpace(ctx); err != nil {
 		return &factorpb.PurgeResultDatasetRsp{RetInfo: invalid(err)}, nil
 	} else if scoped && space != strings.TrimSpace(req.GetSpaceId()) {
 		return &factorpb.PurgeResultDatasetRsp{RetInfo: invalid(fmt.Errorf("数据集不属于空间 %q", space))}, nil
@@ -626,7 +627,8 @@ func mapErr(err error) *commonpb.RetInfo {
 		return notFound(err)
 	case errors.Is(err, store.ErrConflict):
 		return conflict(err)
-	case errors.Is(err, domain.ErrInvalid), errors.Is(err, catalog.ErrInvalidUdf), errors.As(err, &exprErr):
+	case errors.Is(err, domain.ErrInvalid), errors.Is(err, catalog.ErrInvalidUdf),
+		errors.Is(err, spacecontext.ErrEmptySpace), errors.Is(err, spacecontext.ErrConflictingSpace), errors.As(err, &exprErr):
 		return invalid(err)
 	default:
 		return inner(err)
