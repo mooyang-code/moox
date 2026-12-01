@@ -1,5 +1,6 @@
 import { reactive, ref } from "vue";
 import { errorMessage, RequestError } from "@/api/http";
+import { ErrorCode } from "@/api/ret-info";
 import { getInstance, getStrategy, listStrategyResults, listStrategyTargets } from "@/api/strategy";
 import type { Strategy, StrategyInstance, StrategyResult, StrategyTargetSnapshot } from "@/api/strategy-types";
 
@@ -7,7 +8,7 @@ import type { Strategy, StrategyInstance, StrategyResult, StrategyTargetSnapshot
 export type StrategyDefinitionStatus = "unknown" | "loaded" | "missing" | "error";
 
 function isNotFound(error: unknown): boolean {
-  return error instanceof RequestError && error.hasCode(5, "NOT_FOUND");
+  return error instanceof RequestError && error.hasCode(ErrorCode.NOT_FOUND, "NOT_FOUND");
 }
 
 /**

@@ -360,6 +360,8 @@ const outputFieldsVisible = ref(false);
 const loadingTypeFields = ref(false);
 const typeFieldsLoadError = ref(false);
 let taskTypeFieldRequestToken = 0;
+let previewTimer: ReturnType<typeof setTimeout> | undefined;
+let previewToken = 0;
 
 const editorTitle = computed(() => (editorMode.value === "create" ? "新建采集任务" : "修改采集任务"));
 const editing = computed(() => editorMode.value === "edit");
@@ -597,6 +599,9 @@ async function validateEditor() {
       if (!sourceTaskId.value.trim()) throw new Error("请选择源采集任务");
       if (resampleError.value) throw new Error(resampleError.value);
     }
+    if (editing.value && originalOutputFields.value.length > 0 && !input.outputFields?.length) {
+      throw new Error("已有输出字段不能全部清空，请至少保留一个输出字段");
+    }
     if (!frequencyValue.value.trim()) throw new Error("请输入采集频率");
     return true;
   } catch (error) {
@@ -688,8 +693,6 @@ async function saveEditor() {
 }
 
 // 预览：选源任务或改目标频率后，向后端取推导出的源参数并按合成规则校验（防抖）。
-let previewTimer: ReturnType<typeof setTimeout> | undefined;
-let previewToken = 0;
 function scheduleResamplePreview() {
   if (previewTimer) clearTimeout(previewTimer);
   previewTimer = setTimeout(() => void refreshResamplePreview(), 300);
@@ -763,6 +766,8 @@ watch(visible, () => {
 });
 onBeforeUnmount(() => {
   taskTypeFieldRequestToken += 1;
+  previewToken += 1;
+  if (previewTimer) clearTimeout(previewTimer);
   editorScope.invalidate();
 });
 </script>

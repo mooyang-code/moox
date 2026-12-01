@@ -596,6 +596,7 @@ async function openNotification() {
     channels.value = rsp.channels || [];
     syncNotificationSummary();
     draft.webhook_url = "";
+    draft.secret = "";
     notificationVisible.value = true;
   } catch (err) {
     Message.error(err instanceof Error ? err.message : "通知渠道加载失败");

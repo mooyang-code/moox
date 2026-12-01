@@ -33,7 +33,8 @@ vi.mock("@/api/admin/activity", () => ({
 vi.mock("@/api/collector/runtime-status", () => ({
   getCollectorStatus: vi.fn(async () => ({
     functions: [{ executor: "scf" }, { executor: "scf" }, { executor: "scf" }, { executor: "stream" }, { executor: "local" }]
-  }))
+  })),
+  listHistorySeeds: vi.fn(async () => ({ seeds: [] }))
 }));
 vi.mock("@/api/factor", () => ({
   listFactorTasks: vi.fn(async () => ({
@@ -62,6 +63,7 @@ vi.mock("@/api/strategy", () => ({
 vi.mock("@/api/trade", () => ({ listTradingAccounts: vi.fn(async () => ({ accounts: [], page_result: { total: 0 } })) }));
 
 import Home from "./home.vue";
+import { getCollectorStatus, listHistorySeeds } from "@/api/collector/runtime-status";
 import { listFactorTasks } from "@/api/factor";
 import { monitorApi } from "@/api/monitor";
 
@@ -114,6 +116,8 @@ async function render() {
 describe("home page", () => {
   beforeEach(() => {
     ctx.push.mockReset();
+    vi.mocked(getCollectorStatus).mockClear();
+    vi.mocked(listHistorySeeds).mockReset().mockResolvedValue({ seeds: [] });
     ctx.space = reactive({ selectedSpaceId: "crypto", selectedSpace: { name: "加密货币市场" }, setSelectedSpace: vi.fn() });
     ctx.overview = {
       topology_known: true,
@@ -291,5 +295,34 @@ describe("home page", () => {
     // 新鲜度磁贴只列不正常的行
     expect(wrapper.find('[aria-label="数据新鲜度"]').text()).toContain("现货K线");
     expect(wrapper.find('[aria-label="数据新鲜度"]').text()).not.toContain("都正常");
+  });
+
+  it("历史补齐进度改用单次轻量 listHistorySeeds({}) 查全空间，不按空间循环调 GetCollectorStatus", async () => {
+    ctx.space.spaces = [
+      { space_id: "crypto", name: "加密货币市场" },
+      { space_id: "stockcn", name: "A 股市场" },
+      { space_id: "stockus", name: "美股市场" }
+    ];
+    vi.mocked(listHistorySeeds).mockResolvedValue({
+      seeds: [
+        { space_id: "crypto", dataset_id: "ds_1", status: "running", done_chunks: 2, total_chunks: 10, eta_seconds: 120 },
+        { space_id: "stockcn", dataset_id: "ds_2", status: "running", done_chunks: 5, total_chunks: 8, eta_seconds: 60 },
+        { space_id: "stockus", dataset_id: "ds_3", status: "done", done_chunks: 4, total_chunks: 4, eta_seconds: 0 }
+      ]
+    });
+
+    const wrapper = await render();
+
+    expect(listHistorySeeds).toHaveBeenCalledTimes(1);
+    expect(listHistorySeeds).toHaveBeenCalledWith({});
+    // GetCollectorStatus 仅在首屏 loadSpaceScoped 里为当前空间调一次（用于云函数数量），不按空间循环
+    expect(getCollectorStatus).toHaveBeenCalledTimes(1);
+    expect(getCollectorStatus).toHaveBeenCalledWith("crypto");
+
+    const seedLines = wrapper.findAll(".banner-seed");
+    expect(seedLines).toHaveLength(2);
+    expect(seedLines[0].text()).toContain("已完成 2/10 分块");
+    expect(seedLines[1].text()).toContain("A 股市场 ·");
+    expect(seedLines[1].text()).toContain("已完成 5/8 分块");
   });
 });

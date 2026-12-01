@@ -117,11 +117,23 @@ usePolling(() => refreshData(false), AUTO_REFRESH_MS, autoRefresh);
 function manualRefresh() {
   return refreshData(true);
 }
+let appliedHostId = "";
 watch([rows, requestedHostID], ([value, hostID]) => {
-  const requested = hostID ? value.find(row => row.hostId === hostID) : undefined;
-  if (requested) selectedKey.value = requested.key;
-  else if (hostID) selectedKey.value = "";
-  else if (!value.length) selectedKey.value = "";
+  if (hostID !== appliedHostId) {
+    const requested = hostID ? value.find(row => row.hostId === hostID) : undefined;
+    if (requested) {
+      selectedKey.value = requested.key;
+      appliedHostId = hostID;
+      return;
+    }
+    if (!hostID) {
+      appliedHostId = "";
+    } else {
+      selectedKey.value = "";
+      return;
+    }
+  }
+  if (!value.length) selectedKey.value = "";
   else if (!value.some(row => row.key === selectedKey.value)) selectedKey.value = value[0].key;
 });
 watch(viewMode, value => localStorage.setItem(VIEW_MODE_KEY, value));
