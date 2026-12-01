@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/mooyang-code/moox/modules/trade/internal/domain/tradingaccount"
 	"gorm.io/gorm"
 )
 
@@ -84,6 +85,51 @@ func (s *Store) GetPaperAccountConfig(ctx context.Context, spaceID, tradingAccou
 		return PaperAccountConfigRecord{}, err
 	}
 	return row.record(), nil
+}
+
+// BatchPaperOrderRetentionDays 批量读取一组组合账户下所有模拟盘成员（含停用）的订单/成交保留天数配置。
+// 某模拟盘账户缺少配置行时与 OrderHistoryPruner 一致按默认 5 天返回，避免 N+1 查询。
+func (s *Store) BatchPaperOrderRetentionDays(
+	ctx context.Context,
+	spaceID string,
+	logicalAccountIDs []string,
+) ([]int, error) {
+	if len(logicalAccountIDs) == 0 {
+		return nil, nil
+	}
+	ids := dedupeNonEmptyStrings(logicalAccountIDs)
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	seenAccount := make(map[string]struct{})
+	var daysList []int
+	for _, chunk := range chunkStrings(ids, inClauseChunkSize) {
+		var rows []struct {
+			TradingAccountID   string `gorm:"column:c_trading_account_id"`
+			OrderRetentionDays *int   `gorm:"column:c_order_retention_days"`
+		}
+		if err := s.db.WithContext(ctx).
+			Table("t_logical_account_members AS m").
+			Select("a.c_trading_account_id, p.c_order_retention_days").
+			Joins("INNER JOIN t_trading_accounts AS a ON a.c_space_id = m.c_space_id AND a.c_trading_account_id = m.c_trading_account_id").
+			Joins("LEFT JOIN t_paper_account_configs AS p ON p.c_space_id = a.c_space_id AND p.c_trading_account_id = a.c_trading_account_id").
+			Where("m.c_space_id = ? AND m.c_logical_account_id IN ? AND a.c_execution_mode = 'PAPER'", spaceID, chunk).
+			Scan(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			if _, ok := seenAccount[row.TradingAccountID]; ok {
+				continue
+			}
+			seenAccount[row.TradingAccountID] = struct{}{}
+			if row.OrderRetentionDays == nil {
+				daysList = append(daysList, tradingaccount.DefaultOrderRetentionDays)
+			} else {
+				daysList = append(daysList, *row.OrderRetentionDays)
+			}
+		}
+	}
+	return daysList, nil
 }
 
 // 以下 SQL 整条写成常量，不在调用处拼接或内联。

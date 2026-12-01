@@ -9,6 +9,7 @@ import (
 	"github.com/mooyang-code/moox/modules/monitor/internal/store"
 	monitorpb "github.com/mooyang-code/moox/modules/monitor/proto/monitorgen"
 	"github.com/mooyang-code/moox/packages/lifecycle"
+	"github.com/mooyang-code/moox/packages/notification"
 )
 
 // Options contains only dependencies required by the public Monitor RPCs.
@@ -26,18 +27,21 @@ type Options struct {
 	EvaluationStale func() string
 	// HostReports 处理 HostAgent 随 SyncHostAgent 带来的主机快照；为 nil 时丢弃快照。
 	HostReports func(context.Context, *monitorpb.HostReport) error
+	// DigestSenderFactory 构造日报渠道发送器；为空时默认使用 notification.NewSender（单测可注入桩发送器）。
+	DigestSenderFactory func(notification.ChannelConfig) (notification.Sender, error)
 }
 
 type Service struct {
-	alerts        *store.AlertRepository
-	notifications *store.NotificationRepository
-	logs          *store.LogRecordRepository
-	startedAt     time.Time
-	hostStore     *hostmetrics.Store
-	healthView    *healthview.Builder
-	lifecycle     func() *lifecycle.Controller
-	evalStale     func() string
-	hostReports   func(context.Context, *monitorpb.HostReport) error
+	alerts              *store.AlertRepository
+	notifications       *store.NotificationRepository
+	logs                *store.LogRecordRepository
+	startedAt           time.Time
+	hostStore           *hostmetrics.Store
+	healthView          *healthview.Builder
+	lifecycle           func() *lifecycle.Controller
+	evalStale           func() string
+	hostReports         func(context.Context, *monitorpb.HostReport) error
+	digestSenderFactory func(notification.ChannelConfig) (notification.Sender, error)
 }
 
 func New(repos *store.Repositories, opts Options) *Service {
@@ -45,14 +49,15 @@ func New(repos *store.Repositories, opts Options) *Service {
 		repos = store.NewRepositories(nil)
 	}
 	return &Service{
-		alerts:        repos.Alerts,
-		notifications: repos.Notifications,
-		logs:          repos.Logs,
-		startedAt:     opts.StartedAt,
-		hostStore:     opts.HostStore,
-		healthView:    opts.HealthView,
-		lifecycle:     opts.Lifecycle,
-		evalStale:     opts.EvaluationStale,
-		hostReports:   opts.HostReports,
+		alerts:              repos.Alerts,
+		notifications:       repos.Notifications,
+		logs:                repos.Logs,
+		startedAt:           opts.StartedAt,
+		hostStore:           opts.HostStore,
+		healthView:          opts.HealthView,
+		lifecycle:           opts.Lifecycle,
+		evalStale:           opts.EvaluationStale,
+		hostReports:         opts.HostReports,
+		digestSenderFactory: opts.DigestSenderFactory,
 	}
 }

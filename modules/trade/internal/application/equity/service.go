@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -18,6 +19,22 @@ import (
 	"gorm.io/gorm"
 	"trpc.group/trpc-go/trpc-go/log"
 )
+
+// ErrMemberValuationFailed 表示组合结构变更期间某成员受管资产行情暂不可用，无法精确计算结构性现金流。
+var ErrMemberValuationFailed = errors.New("成员受管资产估值失败")
+
+type memberValuationError struct {
+	label string
+	cause error
+}
+
+func (e *memberValuationError) Error() string {
+	return fmt.Sprintf("成员 %s 受管资产估值失败，请稍后重试", e.label)
+}
+
+func (e *memberValuationError) Unwrap() []error {
+	return []error{ErrMemberValuationFailed, e.cause}
+}
 
 type Service struct {
 	Store    *store.Store
@@ -132,7 +149,17 @@ func (s *Service) SampleAccount(ctx context.Context, accountID string) error {
 	if err != nil {
 		return err
 	}
-	valued, valueErr := s.valueSnapshot(ctx, account, confirmedSnapshot(account))
+	basis, settings, err := s.sampleBasis(ctx, account)
+	if err != nil {
+		return err
+	}
+	var valued store.TradingAccountSnapshot
+	var valueErr error
+	if basis.logicalAccountID != "" {
+		valued, valueErr = s.valueSnapshotWithBasis(ctx, account, confirmedSnapshot(account), basis.logicalAccountID, settings)
+	} else {
+		valued, valueErr = s.valueSnapshot(ctx, account, confirmedSnapshot(account))
+	}
 	if valueErr != nil {
 		return valueErr
 	}
@@ -150,7 +177,33 @@ func (s *Service) SampleAccount(ctx context.Context, accountID string) error {
 	if err := s.Store.Transaction(ctx, func(tx *store.Tx) error { return tx.UpsertAccountEquityPoint(point) }); err != nil {
 		return err
 	}
-	return s.sampleLogicalAccounts(ctx, account.SpaceID, accountID, &snapshot)
+	return s.sampleLogicalAccounts(ctx, account.SpaceID, accountID, &snapshot, basis)
+}
+
+// sampledAccountBasis 记录 SampleAccount 估值执行账户时所依据的组合与资金设置，
+// 防止并发发生 AddMember/UpdateFundSettings 后 sampleLogicalAccount 误复用旧设置口径的 *sampled 覆盖新权益点。
+type sampledAccountBasis struct {
+	logicalAccountID string
+	fundSettingsJSON string
+}
+
+func (s *Service) sampleBasis(ctx context.Context, account store.TradingAccountRecord) (sampledAccountBasis, fundsettings.Settings, error) {
+	logical, _, err := s.Store.FindLogicalAccountByTradingAccount(ctx, account.SpaceID, account.TradingAccountID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		settings, _, _ := fundsettings.ParseLenient("")
+		return sampledAccountBasis{}, settings, nil
+	}
+	if err != nil {
+		return sampledAccountBasis{}, fundsettings.Settings{}, err
+	}
+	settings, err := s.Store.ResolveFundSettings(logical)
+	if err != nil {
+		return sampledAccountBasis{}, fundsettings.Settings{}, err
+	}
+	return sampledAccountBasis{
+		logicalAccountID: logical.LogicalAccountID,
+		fundSettingsJSON: logical.FundSettingsJSON,
+	}, settings, nil
 }
 
 // shouldWarnMissingSettlement 限频：同一个账户一小时只告警一次（权益采样每 20 秒一次，不能刷屏）。
@@ -231,6 +284,23 @@ func (s *Service) valueSnapshot(ctx context.Context, account store.TradingAccoun
 	return s.unifiedSnapshot(ctx, account, snapshot, nil)
 }
 
+func (s *Service) valueSnapshotWithBasis(
+	ctx context.Context,
+	account store.TradingAccountRecord,
+	snapshot store.TradingAccountSnapshot,
+	logicalAccountID string,
+	settings fundsettings.Settings,
+) (store.TradingAccountSnapshot, error) {
+	if account.HasBalanceMarket() && !s.sourceFresh(snapshot.ExchangeUpdatedAt) {
+		return store.TradingAccountSnapshot{}, fmt.Errorf("equity: stale Spot balance snapshot")
+	}
+	managed, err := s.Store.ManagedAssetsForLogical(ctx, account.SpaceID, logicalAccountID, account.TradingAccountID, settings)
+	if err != nil {
+		return store.TradingAccountSnapshot{}, err
+	}
+	return s.unifiedSnapshotCore(ctx, account, snapshot, settings, managed, nil)
+}
+
 // ValueEquity 按统一公式算执行账户快照的权益，给账户同步写库用：不做新鲜度检查（币安现货余额的时间是最后变更时间，
 // 可能很旧），只返回权益，快照的时间和可用资金由同步自己决定。prices 为空时按执行账户取适配器。
 func (s *Service) ValueEquity(ctx context.Context, account store.TradingAccountRecord, snapshot store.TradingAccountSnapshot, prices execution.ReferencePriceSource) (string, error) {
@@ -244,9 +314,210 @@ func (s *Service) ValueEquity(ctx context.Context, account store.TradingAccountR
 	return valued.Equity, nil
 }
 
+// LogicalValuation 描述在给定启用成员集合与资金设置下的组合受管权益估值（在数据库事务外完成）。
+type LogicalValuation struct {
+	Equity         shared.Decimal
+	AvailableFunds shared.Decimal
+	UsedMargin     shared.Decimal
+	UnrealizedPnL  *shared.Decimal
+	SourceTime     int64
+	// TradableFresh 仅在存在启用成员且所有成员均已启用、就绪、估值无降级且拥有正的确认快照时间时为 true；
+	// 否则调用方写结构性刷新权益点时不得写入新鲜 SourceTime，以免绕过 ResolveLogicalAccountEquity 的 90 秒安全门禁。
+	TradableFresh bool
+}
+
+// ChangeValuationRequest 描述一次结构性变更（成员变更或资金设置变更）前后的成对估值参数。
+// Before 与 After 共享同一份冻结的成员快照与同一轮报价缓存，避免并发同步或行情抖动串入现金流。
+type ChangeValuationRequest struct {
+	SpaceID               string
+	LogicalAccountID      string
+	BeforeMemberIDs       []string
+	BeforeSettings        fundsettings.Settings
+	AfterMemberIDs        []string
+	AfterSettings         fundsettings.Settings
+	AllowDegradedFallback bool
+}
+
+// EvaluateLogicalAccountChange 在单次调用内冻结所有涉及成员的余额快照与现货报价，分别算出变更前与变更后的组合受管权益。
+func (s *Service) EvaluateLogicalAccountChange(
+	ctx context.Context,
+	req ChangeValuationRequest,
+) (LogicalValuation, LogicalValuation, error) {
+	if s == nil || s.Store == nil {
+		return LogicalValuation{}, LogicalValuation{}, fmt.Errorf("equity: store is not configured")
+	}
+	beforeIDs := dedupeIDs(req.BeforeMemberIDs)
+	afterIDs := dedupeIDs(req.AfterMemberIDs)
+	allIDs := dedupeIDs(append(append([]string(nil), beforeIDs...), afterIDs...))
+
+	accounts := make(map[string]store.TradingAccountRecord, len(allIDs))
+	priceCaches := make(map[string]*cachedPriceSource, len(allIDs))
+	for _, accountID := range allIDs {
+		account, err := s.Store.GetTradingAccountByID(ctx, accountID)
+		if err != nil {
+			return LogicalValuation{}, LogicalValuation{}, err
+		}
+		accounts[accountID] = account
+		if s.Adapters != nil {
+			if adapter, adapterErr := s.Adapters.Adapter(accountID); adapterErr == nil && adapter != nil {
+				priceCaches[accountID] = &cachedPriceSource{inner: adapter}
+			}
+		}
+	}
+
+	before, err := s.evaluateFrozenMembers(ctx, req.SpaceID, req.LogicalAccountID, beforeIDs, req.BeforeSettings, accounts, priceCaches, req.AllowDegradedFallback)
+	if err != nil {
+		return LogicalValuation{}, LogicalValuation{}, err
+	}
+	after, err := s.evaluateFrozenMembers(ctx, req.SpaceID, req.LogicalAccountID, afterIDs, req.AfterSettings, accounts, priceCaches, req.AllowDegradedFallback)
+	if err != nil {
+		return LogicalValuation{}, LogicalValuation{}, err
+	}
+	return before, after, nil
+}
+
+func (s *Service) evaluateFrozenMembers(
+	ctx context.Context,
+	spaceID string,
+	logicalAccountID string,
+	memberIDs []string,
+	settings fundsettings.Settings,
+	accounts map[string]store.TradingAccountRecord,
+	priceCaches map[string]*cachedPriceSource,
+	allowDegradedFallback bool,
+) (LogicalValuation, error) {
+	if len(memberIDs) == 0 {
+		return LogicalValuation{
+			Equity:         shared.Zero(),
+			AvailableFunds: shared.Zero(),
+			UsedMargin:     shared.Zero(),
+			TradableFresh:  false,
+		}, nil
+	}
+
+	equitySum := shared.Zero()
+	availableSum := shared.Zero()
+	usedSum := shared.Zero()
+	unrealizedSum := shared.Zero()
+	allPnl := true
+	tradableFresh := true
+	var sourceTime int64
+
+	for _, accountID := range memberIDs {
+		account := accounts[accountID]
+		snap := confirmedSnapshot(account)
+		managed, managedErr := s.Store.ManagedAssetsForLogical(ctx, spaceID, logicalAccountID, accountID, settings)
+		if managedErr != nil {
+			return LogicalValuation{}, managedErr
+		}
+		var prices execution.ReferencePriceSource
+		if cached := priceCaches[accountID]; cached != nil {
+			prices = cached
+		}
+		valued, valueErr := s.unifiedSnapshotCore(ctx, account, snap, settings, managed, prices)
+		if valueErr != nil {
+			if !allowDegradedFallback {
+				log.WarnContextf(ctx, "组合结构变更估值失败：组合 %s 成员 %s（%s）受管资产估值失败：%v", logicalAccountID, accountLabelOrID(account), accountID, valueErr)
+				return LogicalValuation{}, &memberValuationError{label: accountLabelOrID(account), cause: valueErr}
+			}
+			log.WarnContextf(ctx, "组合结构变更估值降级：组合 %s 成员 %s 现货估值失败，沿用最后确认快照权益：%v", logicalAccountID, accountID, valueErr)
+			valued = snap
+			tradableFresh = false
+		}
+		if account.Status != string(exchange.AccountStatusEnabled) || !account.Ready || valued.ExchangeUpdatedAt <= 0 {
+			tradableFresh = false
+		}
+		equitySum = equitySum.Add(decimal(valued.Equity))
+		availableSum = availableSum.Add(decimal(valued.AvailableFunds))
+		usedSum = usedSum.Add(decimal(valued.UsedMargin))
+		unrealizedSum = unrealizedSum.Add(decimal(valued.UnrealizedPnL))
+		if strings.TrimSpace(valued.UnrealizedPnL) == "" {
+			allPnl = false
+		}
+		if valued.ExchangeUpdatedAt > 0 && (sourceTime == 0 || valued.ExchangeUpdatedAt < sourceTime) {
+			sourceTime = valued.ExchangeUpdatedAt
+		}
+	}
+
+	equitySum = equitySum.Add(settings.MarginCoinValue())
+	out := LogicalValuation{
+		Equity:         equitySum,
+		AvailableFunds: availableSum,
+		UsedMargin:     usedSum,
+		SourceTime:     sourceTime,
+		TradableFresh:  tradableFresh && sourceTime > 0,
+	}
+	if allPnl {
+		pnl := unrealizedSum
+		out.UnrealizedPnL = &pnl
+	}
+	return out, nil
+}
+
+type cachedPriceSource struct {
+	inner execution.ReferencePriceSource
+	cache map[exchange.SymbolKey]cachedQuoteResult
+}
+
+type cachedQuoteResult struct {
+	quote exchange.ReferencePrice
+	err   error
+}
+
+func (c *cachedPriceSource) PrefetchQuotes(ctx context.Context, keys []exchange.SymbolKey) error {
+	if c.inner == nil || len(keys) == 0 {
+		return nil
+	}
+	missing := make([]exchange.SymbolKey, 0, len(keys))
+	for _, key := range keys {
+		if _, ok := c.cache[key]; !ok {
+			missing = append(missing, key)
+		}
+	}
+	if len(missing) > 0 {
+		execution.PrefetchQuotes(ctx, c.inner, missing)
+	}
+	return nil
+}
+
+func (c *cachedPriceSource) GetReferencePrice(ctx context.Context, key exchange.SymbolKey) (exchange.ReferencePrice, error) {
+	if c.cache == nil {
+		c.cache = make(map[exchange.SymbolKey]cachedQuoteResult)
+	}
+	if hit, ok := c.cache[key]; ok {
+		return hit.quote, hit.err
+	}
+	q, err := c.inner.GetReferencePrice(ctx, key)
+	c.cache[key] = cachedQuoteResult{quote: q, err: err}
+	return q, err
+}
+
+func dedupeIDs(ids []string) []string {
+	seen := make(map[string]struct{}, len(ids))
+	out := make([]string, 0, len(ids))
+	for _, raw := range ids {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	return out
+}
+
+func accountLabelOrID(account store.TradingAccountRecord) string {
+	if name := strings.TrimSpace(account.Name); name != "" {
+		return name
+	}
+	return account.TradingAccountID
+}
+
 // unifiedSnapshot 是统一权益公式本身（见 valueSnapshot），不检查余额新鲜度。
 func (s *Service) unifiedSnapshot(ctx context.Context, account store.TradingAccountRecord, snapshot store.TradingAccountSnapshot, prices execution.ReferencePriceSource) (store.TradingAccountSnapshot, error) {
-	settlement := account.SettlementAsset
 	settings, err := s.fundSettings(ctx, account)
 	if err != nil {
 		return store.TradingAccountSnapshot{}, err
@@ -255,6 +526,18 @@ func (s *Service) unifiedSnapshot(ctx context.Context, account store.TradingAcco
 	if err != nil {
 		return store.TradingAccountSnapshot{}, err
 	}
+	return s.unifiedSnapshotCore(ctx, account, snapshot, settings, managed, prices)
+}
+
+func (s *Service) unifiedSnapshotCore(
+	ctx context.Context,
+	account store.TradingAccountRecord,
+	snapshot store.TradingAccountSnapshot,
+	settings fundsettings.Settings,
+	managed map[string]struct{},
+	prices execution.ReferencePriceSource,
+) (store.TradingAccountSnapshot, error) {
+	settlement := account.SettlementAsset
 	unrealized := decimal(snapshot.UnrealizedPnL)
 	settlementNet := shared.Zero()
 	settlementSeen := false
@@ -478,7 +761,7 @@ func (s *Service) stablecoinPrice(ctx context.Context, account store.TradingAcco
 	return one
 }
 
-func (s *Service) sampleLogicalAccounts(ctx context.Context, spaceID, accountID string, sampled *store.TradingAccountSnapshot) error {
+func (s *Service) sampleLogicalAccounts(ctx context.Context, spaceID, accountID string, sampled *store.TradingAccountSnapshot, basis sampledAccountBasis) error {
 	logicals, err := s.Store.ListLogicalAccounts(ctx, spaceID)
 	if err != nil {
 		return err
@@ -486,7 +769,7 @@ func (s *Service) sampleLogicalAccounts(ctx context.Context, spaceID, accountID 
 	// 单个组合账户失败不影响其他组合账户。
 	var sampleErrors []error
 	for _, logical := range logicals {
-		if err := s.sampleLogicalAccount(ctx, spaceID, accountID, logical, sampled); err != nil {
+		if err := s.sampleLogicalAccount(ctx, spaceID, accountID, logical, sampled, basis); err != nil {
 			sampleErrors = append(sampleErrors, fmt.Errorf("equity: logical account %s: %w", logical.LogicalAccountID, err))
 		}
 	}
@@ -499,6 +782,7 @@ func (s *Service) sampleLogicalAccount(
 	accountID string,
 	logical store.LogicalAccountRecord,
 	sampled *store.TradingAccountSnapshot,
+	basis sampledAccountBasis,
 ) error {
 	// Disabled memberships are not executable and must not contribute
 	// capital to a logical account target conversion.
@@ -516,6 +800,10 @@ func (s *Service) sampleLogicalAccount(
 	if !contains {
 		return nil
 	}
+	settings, settingsErr := s.Store.ResolveFundSettings(logical)
+	if settingsErr != nil {
+		return settingsErr
+	}
 	equity, available, used, unrealized := shared.Zero(), shared.Zero(), shared.Zero(), shared.Zero()
 	allPnl := true
 	logicalValid := true
@@ -530,6 +818,9 @@ func (s *Service) sampleLogicalAccount(
 			break
 		}
 	}
+	canReuseSampled := sampled != nil &&
+		basis.logicalAccountID == logical.LogicalAccountID &&
+		basis.fundSettingsJSON == logical.FundSettingsJSON
 	for _, member := range orderedMembers {
 		memberAccount, accountErr := s.Store.GetTradingAccountByID(ctx, member.TradingAccountID)
 		if accountErr != nil {
@@ -540,10 +831,10 @@ func (s *Service) sampleLogicalAccount(
 			break
 		}
 		memberSnapshot := confirmedSnapshot(memberAccount)
-		if member.TradingAccountID == accountID && sampled != nil {
+		if member.TradingAccountID == accountID && canReuseSampled {
 			memberSnapshot = *sampled
 		} else {
-			valued, valueErr := s.valueSnapshot(ctx, memberAccount, memberSnapshot)
+			valued, valueErr := s.valueSnapshotWithBasis(ctx, memberAccount, memberSnapshot, logical.LogicalAccountID, settings)
 			if valueErr != nil {
 				return valueErr
 			}
@@ -568,10 +859,6 @@ func (s *Service) sampleLogicalAccount(
 	if !logicalValid || sourceTime <= 0 {
 		return nil
 	}
-	settings, settingsErr := s.Store.ResolveFundSettings(logical)
-	if settingsErr != nil {
-		return settingsErr
-	}
 	equity = equity.Add(settings.MarginCoinValue())
 	var pnl *string
 	if allPnl {
@@ -579,7 +866,38 @@ func (s *Service) sampleLogicalAccount(
 		pnl = &value
 	}
 	point := store.EquityPointRecord{SpaceID: spaceID, LogicalAccountID: logical.LogicalAccountID, BucketTime: MinuteBucket(s.now()), Equity: equity.String(), AvailableFunds: available.String(), UsedMargin: used.String(), UnrealizedPnL: pnl, SourceTime: sourceTime}
-	return s.Store.Transaction(ctx, func(tx *store.Tx) error { return tx.UpsertLogicalAccountEquityPoint(point) })
+	expectedMembers := sortedMemberIDs(members)
+	expectedFundSettings := logical.FundSettingsJSON
+	return s.Store.Transaction(ctx, func(tx *store.Tx) error {
+		// 事务内快速复核启用成员与资金设置未在采样期间发生结构性变更，防止旧快照覆盖刚提交的变更后权益点。
+		currentLogical, getErr := tx.GetLogicalAccount(spaceID, logical.LogicalAccountID)
+		if getErr != nil {
+			if errors.Is(getErr, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			return getErr
+		}
+		if currentLogical.FundSettingsJSON != expectedFundSettings {
+			return nil
+		}
+		currentMembers, listErr := tx.ListLogicalAccountMembers(spaceID, logical.LogicalAccountID, false)
+		if listErr != nil {
+			return listErr
+		}
+		if !slices.Equal(sortedMemberIDs(currentMembers), expectedMembers) {
+			return nil
+		}
+		return tx.UpsertLogicalAccountEquityPoint(point)
+	})
+}
+
+func sortedMemberIDs(members []store.LogicalAccountMemberRecord) []string {
+	ids := make([]string, 0, len(members))
+	for _, m := range members {
+		ids = append(ids, m.TradingAccountID)
+	}
+	slices.Sort(ids)
+	return ids
 }
 
 func decimal(raw string) shared.Decimal {

@@ -264,7 +264,10 @@ export interface NotificationSummary {
   /** 各渠道的平台（wecom / feishu），按添加顺序，可重复。 */
   channel_types?: string[];
 }
-/** 一个告警推送渠道；告警发给全部渠道。channel_type：wecom、feishu、dingtalk、webhook。 */
+/** 通知渠道用途：alert 仅故障告警、digest 仅资产日报、all 两者都收。 */
+export type NotificationPurpose = "alert" | "digest" | "all";
+
+/** 一个通知推送渠道。channel_type：wecom、feishu、dingtalk、webhook。 */
 export interface NotificationChannel {
   channel_id?: string;
   channel_type?: string;
@@ -272,6 +275,8 @@ export interface NotificationChannel {
   created_at?: string;
   /** 是否设置了密钥（飞书签名校验、钉钉加签或通用 Webhook 签名）；密钥本身不返回。 */
   has_secret?: boolean;
+  /** 渠道用途：alert / digest / all，默认 all。 */
+  purpose?: NotificationPurpose;
 }
 
 /** 一条重要日志：某个服务的 Error 及以上级别日志，或它显式标出的关键事件。 */

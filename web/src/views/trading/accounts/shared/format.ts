@@ -24,13 +24,16 @@ export function fmtQtyShort(value: number | string | undefined | null): string {
   return n.toLocaleString("en-US", { maximumSignificantDigits: 4, useGrouping: false });
 }
 
-/** 价格：按大小留位数，一以上留 4 位小数，小于一留 5 位有效数字。 */
+/** 价格：按大小留位数，一以上留 4 位小数，小于一留 5 位有效数字且避免科学计数法。 */
 export function fmtPrice(value: number | string | undefined | null): string {
   if (value === undefined || value === null || value === "") return "—";
   const n = Number(value);
   if (!Number.isFinite(n) || n === 0) return "—";
-  if (Math.abs(n) >= 1) return n.toLocaleString("en-US", { maximumFractionDigits: 4 });
-  return String(Number(n.toPrecision(5)));
+  const abs = Math.abs(n);
+  if (abs >= 1) return n.toLocaleString("en-US", { maximumFractionDigits: 4 });
+  const exp = Math.floor(Math.log10(abs));
+  const digits = Math.min(12, Math.max(0, 4 - exp));
+  return n.toFixed(digits).replace(/(\.\d*?[1-9])0+$|\.0+$/, "$1");
 }
 
 /** 金额：千分位，默认 2 位小数。 */

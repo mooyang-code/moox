@@ -155,6 +155,17 @@ message LogicalAccount {
   AccountEnvironment environment = 27;
   // 只读：启用成员的权益合计；还没有已同步权益的启用成员时未设置，用于区分“成员还没同步”与“权益为零”。
   optional string total_equity = 28;
+  // 只读：当前单位净值（剔除出入金后；尚无权益点时为空）。
+  optional string current_nav = 29;
+  // 只读：1 天、7 天、30 天、全部净值收益率（小数字符串，例如 0.05 表示 +5%）。
+  optional string return_1d = 30;
+  optional string return_7d = 31;
+  optional string return_30d = 32;
+  optional string return_all = 33;
+  // 只读：所属组合标签 ID 列表。
+  repeated string tag_ids = 34;
+  // 只读：待人工核对的现金流条数。
+  int32 pending_cashflow_count = 35;
 }
 
 // 组合账户的下单设置，数值用字符串；写入时的校验见 domain/ordersettings。
@@ -928,6 +939,26 @@ service TradeConsoleService {
   rpc ListDelists(ListDelistsReq) returns (ListDelistsRsp);
   rpc SummarizeAccountPnl(SummarizeAccountPnlReq) returns (SummarizeAccountPnlRsp);
   rpc ListOperatorActions(ListOperatorActionsReq) returns (ListOperatorActionsRsp);
+  // 组合绩效与现金流管理（一期 1A）。
+  rpc GetPortfolioPerformance(GetPortfolioPerformanceReq) returns (GetPortfolioPerformanceRsp);
+  rpc ListCashflows(ListCashflowsReq) returns (ListCashflowsRsp);
+  rpc CreateManualCashflow(CreateManualCashflowReq) returns (CreateManualCashflowRsp);
+  rpc UpdateCashflow(UpdateCashflowReq) returns (UpdateCashflowRsp);
+  // 组合标签与跨账户净敞口（一期 1A）。
+  rpc ListPortfolioTags(ListPortfolioTagsReq) returns (ListPortfolioTagsRsp);
+  rpc CreatePortfolioTag(CreatePortfolioTagReq) returns (CreatePortfolioTagRsp);
+  rpc UpdatePortfolioTag(UpdatePortfolioTagReq) returns (UpdatePortfolioTagRsp);
+  rpc DeletePortfolioTag(DeletePortfolioTagReq) returns (DeletePortfolioTagRsp);
+  rpc SetPortfolioTagMembers(SetPortfolioTagMembersReq) returns (SetPortfolioTagMembersRsp);
+  rpc QueryCrossAccountExposure(QueryCrossAccountExposureReq) returns (QueryCrossAccountExposureRsp);
+  // 加密货币盈亏贡献榜与单标的 K 线复盘（一期 1A，仅加密货币空间）。
+  rpc QueryPositionPnlLeaders(QueryPositionPnlLeadersReq) returns (QueryPositionPnlLeadersRsp);
+  rpc GetPositionAssetDetail(GetPositionAssetDetailReq) returns (GetPositionAssetDetailRsp);
+  // 资产日报计划管理与立即试发（一期 1A）。
+  rpc ListDigestSchedules(ListDigestSchedulesReq) returns (ListDigestSchedulesRsp);
+  rpc UpsertDigestSchedule(UpsertDigestScheduleReq) returns (UpsertDigestScheduleRsp);
+  rpc DeleteDigestSchedule(DeleteDigestScheduleReq) returns (DeleteDigestScheduleRsp);
+  rpc TriggerDigestNow(TriggerDigestNowReq) returns (TriggerDigestNowRsp);
   // GetLifecycle 读 Trade 模块的暂停与恢复追赶状态（设计 3.7，请求与响应见 moox_common.proto）。
   rpc GetLifecycle(common.GetLifecycleReq) returns (common.GetLifecycleRsp);
   // ControlLifecycle 暂停、恢复与放行 Trade：暂停要等在途的订单提交结束（最长 30 秒），不撤单、不平仓。
@@ -1138,4 +1169,434 @@ message ListOperatorActionsRsp {
   common.RetInfo ret_info = 1;
   repeated OperatorAction actions = 2;
   common.PageResult page_result = 3;
+}
+
+// ===== 组合绩效与现金流（一期 1A） =====
+
+message Cashflow {
+  string cashflow_id = 1;
+  string space_id = 2;
+  string logical_account_id = 3;
+  string trading_account_id = 4;
+  // MEMBER_JOIN、MEMBER_LEAVE、MEMBER_ENABLE、MEMBER_DISABLE、SETTINGS_ADJUST、MANUAL 等。
+  string cashflow_source = 5;
+  string asset = 6;
+  string amount = 7;
+  string value = 8;
+  // SETTLEMENT_PARITY、SNAPSHOT、EXCHANGE_KLINE、CURRENT_FALLBACK、MANUAL_INPUT。
+  string valuation_source = 9;
+  string exchange_ref_id = 10;
+  // 现金流发生时刻（Unix 毫秒）。
+  int64 occurred_at = 11;
+  // CONFIRMED、PENDING_REVIEW、IGNORED。
+  string status = 12;
+  string note = 13;
+  int64 created_at = 14;
+  int64 updated_at = 15;
+}
+
+message ListCashflowsReq {
+  string logical_account_id = 1;
+  string tag_id = 2;
+  // 可选状态筛选：CONFIRMED、PENDING_REVIEW、IGNORED；空表示全部。
+  string status = 3;
+  int64 start_time = 4;
+  int64 end_time = 5;
+  int32 limit = 6;
+}
+
+message ListCashflowsRsp {
+  common.RetInfo ret_info = 1;
+  repeated Cashflow cashflows = 2;
+}
+
+message CreateManualCashflowReq {
+  string logical_account_id = 1;
+  string trading_account_id = 2;
+  // 留空时默认取组合结算币。
+  string asset = 3;
+  // 留空且资产为结算币时默认等于 value；非结算币时必填且与 value 同号。
+  string amount = 4;
+  // 折算为结算币的带符号金额：转入为正，转出为负。
+  string value = 5;
+  // 现金流发生时刻（Unix 毫秒）；为 0 时默认取当前时间。
+  int64 occurred_at = 6;
+  string note = 7;
+}
+
+message CreateManualCashflowRsp {
+  common.RetInfo ret_info = 1;
+  Cashflow cashflow = 2;
+}
+
+message UpdateCashflowReq {
+  string cashflow_id = 1;
+  optional string status = 2;
+  optional string note = 3;
+}
+
+message UpdateCashflowRsp {
+  common.RetInfo ret_info = 1;
+  Cashflow cashflow = 2;
+}
+
+message PortfolioNavPoint {
+  int64 bucket_time = 1;
+  // 始终为结算币口径的绝对权益（即使 btc_denominated=true 也不改写为 BTC 数量）。
+  string equity = 2;
+  // 单位净值；btc_denominated=true 时为 BTC 本位单位净值。
+  string nav = 3;
+  bool basis_reset = 4;
+}
+
+message PortfolioDrawdownPoint {
+  int64 time = 1;
+  // 非正小数字符串，0 表示高点，-0.05 表示回撤 5%。
+  string drawdown = 2;
+}
+
+message PortfolioPeriodReturn {
+  // 1d、7d、30d、90d、all。
+  string period = 1;
+  optional string return_rate = 2;
+  // 剔除出入金后的结算币净盈亏；btc_denominated=true 时置空以避免与结算币金额混淆。
+  optional string net_pnl = 3;
+}
+
+message PortfolioMetrics {
+  string max_drawdown = 1;
+  string current_drawdown = 2;
+  int64 max_drawdown_peak_at = 3;
+  int64 max_drawdown_trough_at = 4;
+  int64 max_drawdown_recovered_at = 5;
+  int32 max_drawdown_days = 6;
+  optional int32 max_drawdown_recovery_days = 7;
+  optional string annualized_return = 8;
+  optional string annualized_volatility = 9;
+  optional string sharpe_ratio = 10;
+  optional string sortino_ratio = 11;
+  optional string calmar_ratio = 12;
+  int32 profit_days = 13;
+  int32 loss_days = 14;
+  int32 flat_days = 15;
+  optional string daily_win_rate = 16;
+  optional string daily_payoff_ratio = 17;
+  int32 trading_days = 18;
+  int32 daily_return_samples = 19;
+  string insufficient_sample_reason = 20;
+}
+
+message GetPortfolioPerformanceReq {
+  string logical_account_id = 1;
+  string tag_id = 2;
+  int64 start_time = 3;
+  int64 end_time = 4;
+  bool btc_denominated = 5;
+}
+
+message GetPortfolioPerformanceRsp {
+  common.RetInfo ret_info = 1;
+  string settlement_asset = 2;
+  AccountEnvironment environment = 3;
+  bool btc_denominated = 4;
+  // 始终为结算币口径的当前权益。
+  optional string current_equity = 5;
+  optional string current_nav = 6;
+  optional string window_return = 7;
+  // 窗口内剔除出入金后的结算币净盈亏；btc_denominated=true 时置空。
+  optional string window_net_pnl = 8;
+  repeated PortfolioNavPoint curve = 9;
+  repeated PortfolioPeriodReturn period_returns = 10;
+  PortfolioMetrics metrics = 11;
+  repeated PortfolioDrawdownPoint underwater = 12;
+  repeated Cashflow cashflows = 13;
+  int32 pending_cashflow_count = 14;
+  // 全局回撤标记阈值（正小数，如 0.15 表示 15%）与当前回撤是否超过该阈值。
+  string drawdown_warning_threshold = 15;
+  bool drawdown_exceeds_threshold = 16;
+}
+
+// ===== 组合标签与跨账户净敞口（一期 1A） =====
+
+message PortfolioTag {
+  string tag_id = 1;
+  string space_id = 2;
+  string name = 3;
+  string description = 4;
+  string color = 5;
+  repeated string logical_account_ids = 6;
+  // 由成员组合推导；无成员时为 UNSPECIFIED / 空串。
+  AccountEnvironment environment = 7;
+  string settlement_asset = 8;
+  int64 created_at = 9;
+  int64 updated_at = 10;
+}
+
+message ListPortfolioTagsReq {}
+
+message ListPortfolioTagsRsp {
+  common.RetInfo ret_info = 1;
+  repeated PortfolioTag tags = 2;
+}
+
+message CreatePortfolioTagReq {
+  string name = 1;
+  string description = 2;
+  string color = 3;
+  // 可选初始成员组合；非空时同事务校验环境与结算币一致并绑定。
+  repeated string logical_account_ids = 4;
+}
+
+message CreatePortfolioTagRsp {
+  common.RetInfo ret_info = 1;
+  PortfolioTag tag = 2;
+}
+
+message UpdatePortfolioTagReq {
+  string tag_id = 1;
+  string name = 2;
+  string description = 3;
+  string color = 4;
+}
+
+message UpdatePortfolioTagRsp {
+  common.RetInfo ret_info = 1;
+  PortfolioTag tag = 2;
+}
+
+message DeletePortfolioTagReq {
+  string tag_id = 1;
+}
+
+message DeletePortfolioTagRsp {
+  common.RetInfo ret_info = 1;
+}
+
+message SetPortfolioTagMembersReq {
+  string tag_id = 1;
+  repeated string logical_account_ids = 2;
+}
+
+message SetPortfolioTagMembersRsp {
+  common.RetInfo ret_info = 1;
+  PortfolioTag tag = 2;
+}
+
+message CrossAccountExposureItem {
+  // 归一后的基础标的（如 BTC、ETH、600519.XSHG、00700.XHKG、AAPL.XNAS）。
+  string asset = 1;
+  // 跨组合汇总的带符号净数量（现货/股票与合约多头为正、合约空头为负）。
+  string signed_quantity = 2;
+  // 带符号净名义敞口（结算币口径，多为正、空为负）。
+  string net_notional = 3;
+  // 总名义敞口（各腿绝对值之和，反映对冲前总规模）。
+  string gross_notional = 4;
+  string long_notional = 5;
+  string short_notional = 6;
+  int32 logical_account_count = 7;
+  repeated string logical_account_ids = 8;
+  // 带符号净敞口占范围总权益比例；总权益不完整、总权益非正或该标的估值不完整时为空。
+  optional string equity_ratio = 9;
+  // 净敞口绝对值占总权益比例是否超过全局集中度阈值。
+  bool exceeds_threshold = 10;
+  // 该标的是否存在缺失参考价的腿。
+  bool valuation_incomplete = 11;
+}
+
+message QueryCrossAccountExposureReq {
+  // environment 与 tag_id 二选一。
+  AccountEnvironment environment = 1;
+  string tag_id = 2;
+  // 按 environment 查询且存在多种结算币时用于过滤；按 tag_id 查询时忽略。
+  string settlement_asset = 3;
+}
+
+message QueryCrossAccountExposureRsp {
+  common.RetInfo ret_info = 1;
+  AccountEnvironment environment = 2;
+  string settlement_asset = 3;
+  int32 logical_account_count = 4;
+  string total_equity = 5;
+  bool total_equity_incomplete = 6;
+  string concentration_threshold = 7;
+  repeated CrossAccountExposureItem items = 8;
+}
+
+// ===== 加密货币盈亏贡献榜与 K 线持仓复盘（一期 1A，仅加密货币空间） =====
+
+message PositionPnlLeader {
+  string asset = 1;
+  string signed_quantity = 2;
+  string current_price = 3;
+  string past_price = 4;
+  string price_change_pct = 5;
+  string current_notional = 6;
+  string estimated_pnl = 7;
+  int32 logical_account_count = 8;
+  repeated string logical_account_ids = 9;
+}
+
+message QueryPositionPnlLeadersReq {
+  // logical_account_id、tag_id、environment 三选一。
+  string logical_account_id = 1;
+  string tag_id = 2;
+  AccountEnvironment environment = 3;
+  // 按 environment 查询且存在多种结算币时用于过滤。
+  string settlement_asset = 4;
+  // 估算回看小时数，默认 24，范围 1～720。
+  int32 window_hours = 5;
+}
+
+message QueryPositionPnlLeadersRsp {
+  common.RetInfo ret_info = 1;
+  AccountEnvironment environment = 2;
+  string settlement_asset = 3;
+  int32 window_hours = 4;
+  int64 as_of = 5;
+  // 估算口径说明：“按当前持仓估算，不含窗口内已平掉的部分”。
+  string note = 6;
+  repeated PositionPnlLeader gainers = 7;
+  repeated PositionPnlLeader losers = 8;
+  // 因公开 K 线暂不可用而跳过的标的列表。
+  repeated string skipped_assets = 9;
+}
+
+message PublicKline {
+  int64 open_time = 1;
+  int64 close_time = 2;
+  string open = 3;
+  string high = 4;
+  string low = 5;
+  string close = 6;
+  string volume = 7;
+}
+
+message AssetLogicalHolding {
+  string logical_account_id = 1;
+  string logical_account_name = 2;
+  string trading_account_id = 3;
+  string trading_account_name = 4;
+  string exchange = 5;
+  ExecutionMode execution_mode = 6;
+  string market_type = 7;
+  string instrument_id = 8;
+  string signed_quantity = 9;
+  optional string mark_price = 10;
+  optional string market_value = 11;
+  // 仅永续合约与模拟盘返回成本价（show_cost_line=true）；实盘现货不返回。
+  optional string entry_price = 12;
+  bool show_cost_line = 13;
+  optional string unrealized_pnl = 14;
+}
+
+message AssetFillMarker {
+  string fill_id = 1;
+  string order_id = 2;
+  string logical_account_id = 3;
+  string logical_account_name = 4;
+  string trading_account_id = 5;
+  string market_type = 6;
+  string instrument_id = 7;
+  OrderSide side = 8;
+  string price = 9;
+  string quantity = 10;
+  string fee = 11;
+  string fee_asset = 12;
+  string realized_pnl = 13;
+  int64 traded_at = 14;
+}
+
+message GetPositionAssetDetailReq {
+  string asset = 1;
+  // logical_account_id、tag_id、environment 三选一。
+  string logical_account_id = 2;
+  string tag_id = 3;
+  AccountEnvironment environment = 4;
+  string settlement_asset = 5;
+  // 拉取近 N 天 1 小时 K 线与成交点，默认 7，范围 1～90。
+  int32 days = 6;
+}
+
+message GetPositionAssetDetailRsp {
+  common.RetInfo ret_info = 1;
+  string asset = 2;
+  string settlement_asset = 3;
+  string kline_symbol = 4;
+  string kline_market_type = 5;
+  int64 start_time = 6;
+  int64 end_time = 7;
+  repeated PublicKline klines = 8;
+  repeated AssetLogicalHolding holdings = 9;
+  repeated AssetFillMarker fills = 10;
+  bool fills_truncated = 11;
+  // 模拟盘成交明细保留边界（Unix 毫秒）；0 表示无模拟盘截断边界。
+  int64 fill_retention_boundary_at = 12;
+  int32 fill_retention_days = 13;
+  string fill_retention_note = 14;
+}
+
+message DigestSchedule {
+  string schedule_id = 1;
+  string space_id = 2;
+  // SPACE（scope_id 为 PAPER/TESTNET/PRODUCTION）、LOGICAL_ACCOUNT 或 TAG。
+  string scope_type = 3;
+  string scope_id = 4;
+  bool enabled = 5;
+  string timezone = 6;
+  string send_time = 7;
+  bool redact_amount = 8;
+  string last_sent_date = 9;
+  string last_error = 10;
+  int64 created_at = 11;
+  int64 updated_at = 12;
+}
+
+message ListDigestSchedulesReq {}
+
+message ListDigestSchedulesRsp {
+  common.RetInfo ret_info = 1;
+  repeated DigestSchedule schedules = 2;
+}
+
+message UpsertDigestScheduleReq {
+  string schedule_id = 1;
+  string scope_type = 2;
+  string scope_id = 3;
+  bool enabled = 4;
+  string timezone = 5;
+  string send_time = 6;
+  bool redact_amount = 7;
+}
+
+message UpsertDigestScheduleRsp {
+  common.RetInfo ret_info = 1;
+  DigestSchedule schedule = 2;
+}
+
+message DeleteDigestScheduleReq {
+  string schedule_id = 1;
+}
+
+message DeleteDigestScheduleRsp {
+  common.RetInfo ret_info = 1;
+}
+
+message DigestDeliveryTarget {
+  string target_id = 1;
+  string target_type = 2;
+  bool success = 3;
+  string error_message = 4;
+}
+
+message TriggerDigestNowReq {
+  string schedule_id = 1;
+}
+
+message TriggerDigestNowRsp {
+  common.RetInfo ret_info = 1;
+  string title = 2;
+  string markdown_body = 3;
+  int32 attempted = 4;
+  int32 succeeded = 5;
+  repeated DigestDeliveryTarget results = 6;
 }

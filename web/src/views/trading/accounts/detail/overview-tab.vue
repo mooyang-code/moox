@@ -1,9 +1,16 @@
 <template>
   <div class="overview">
     <div class="column">
-      <SectionBlock title="权益曲线">
-        <template #sub>{{ logical.settlement_asset }}，每分钟一个点</template>
-        <EquityCurve :logical-account-id="logical.logical_account_id" />
+      <SectionBlock title="组合绩效">
+        <template #sub>{{ logical.settlement_asset }}，剔除出入金后的单位净值与日频绩效</template>
+        <template #extra><a-link @click="goCashflows">出入金记录</a-link></template>
+        <EquityCurve
+          :logical-account-id="logical.logical_account_id"
+          :is-crypto="cryptoMode"
+          :settlement-asset="logical.settlement_asset"
+          :data-version="dataVersion"
+          @open-cashflows="goCashflows"
+        />
       </SectionBlock>
       <PnlBreakdown />
     </div>
@@ -92,11 +99,16 @@ import PnlBreakdown from "./pnl-breakdown.vue";
 import { targetCoinCount } from "./positions-model";
 import { formatInstant } from "@/utils/time-zone";
 import { useDisplayZone } from "@/hooks/useDisplayZone";
+import { useSpaceStore } from "@/store/modules/space";
+import { isCryptoSpace } from "../exposure-model";
 
 // 交易页的时间按当前空间登记的时区显示
 const displayZone = useDisplayZone();
+const spaceStore = useSpaceStore();
 const context = inject(detailContextKey)!;
-const { logical, target, targetExpired, snapshot, coinRows, accounts, flattenRunning, syncAccounts, openFlatten } = context;
+const { logical, target, targetExpired, snapshot, coinRows, accounts, dataVersion, flattenRunning, syncAccounts, openFlatten } =
+  context;
+const cryptoMode = computed(() => isCryptoSpace(spaceStore.selectedSpaceId));
 const route = useRoute();
 const router = useRouter();
 
@@ -141,6 +153,9 @@ function goPositions() {
 }
 function goSettings() {
   goTab("settings");
+}
+function goCashflows() {
+  goTab("cashflows");
 }
 </script>
 

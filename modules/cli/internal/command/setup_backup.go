@@ -207,6 +207,7 @@ func exportBackupToFile(ctx context.Context, gateway gatewayclient.Invoker, back
 			ChannelType: item.GetChannelType(),
 			WebhookURL:  item.GetWebhookUrl(),
 			Secret:      item.GetSecret(),
+			Purpose:     item.GetPurpose(),
 			CreatedAt:   item.GetCreatedAt(),
 		})
 	}
@@ -423,6 +424,7 @@ func importBackupChannels(ctx context.Context, gateway gatewayclient.Invoker, ba
 				ChannelType: ch.ChannelType,
 				WebhookUrl:  ch.WebhookURL,
 				Secret:      ch.Secret,
+				Purpose:     ch.Purpose,
 			})
 		}
 		channelRsp := &monitorpb.ImportNotificationChannelsRsp{}

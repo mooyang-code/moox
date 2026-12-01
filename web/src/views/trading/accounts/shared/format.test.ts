@@ -16,9 +16,12 @@ describe("表格里的数量和价格", () => {
     expect(fmtQtyShort("abc")).toBe("—");
   });
 
-  it("价格：一以上 4 位小数，小于一 5 位有效数字，没有价格显示“—”", () => {
+  it("价格：一以上 4 位小数，小于一 5 位有效数字且不输出科学计数法，没有价格显示“—”", () => {
     expect(fmtPrice("103456.789012")).toBe("103,456.789");
     expect(fmtPrice("0.00111234567")).toBe("0.0011123");
+    expect(fmtPrice("0.00000852")).toBe("0.00000852");
+    expect(fmtPrice("0.000000852")).toBe("0.000000852");
+    expect(fmtPrice("0.0000000123456")).toBe("0.000000012346");
     expect(fmtPrice(0)).toBe("—");
     expect(fmtPrice(undefined)).toBe("—");
   });

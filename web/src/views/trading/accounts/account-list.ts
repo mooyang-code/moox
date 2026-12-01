@@ -1,6 +1,11 @@
-import { ExecutionMode, type LogicalAccount, type TradingAccount } from "@/api/trade/types";
+import { ExecutionMode, type LogicalAccount, type PortfolioTag, type TradingAccount } from "@/api/trade/types";
 import { exchangeLabel } from "@/api/trade";
-import { logicalInEnvironment, accountEnvironment, type Environment } from "@/components/trade-confirm/environment";
+import {
+  logicalInEnvironment,
+  accountEnvironment,
+  toAccountEnvironment,
+  type Environment
+} from "@/components/trade-confirm/environment";
 
 export function accountMapOf(accounts: readonly TradingAccount[]): Map<string, TradingAccount> {
   return new Map(accounts.map(account => [account.trading_account_id, account]));
@@ -57,7 +62,13 @@ export interface ComboRow {
   env: Environment;
   exchangesText: string;
   equity: number | null;
-  equityChangePct24h: number | null;
+  currentNav: number | null;
+  return1d: number | null;
+  return7d: number | null;
+  return30d: number | null;
+  returnAll: number | null;
+  tagIds: string[];
+  pendingCashflowCount: number;
   positionCount: number;
   settlementAsset: string;
   /** 组合里能找到的执行账户（含停用的成员） */
@@ -90,10 +101,34 @@ export function comboRows(
         env,
         exchangesText: exchanges.length ? exchanges.join("、") : "-",
         equity: optionalNumber(logical.total_equity),
-        equityChangePct24h: optionalNumber(logical.equity_change_pct_24h),
+        currentNav: optionalNumber(logical.current_nav),
+        return1d: optionalNumber(logical.return_1d),
+        return7d: optionalNumber(logical.return_7d),
+        return30d: optionalNumber(logical.return_30d),
+        returnAll: optionalNumber(logical.return_all),
+        tagIds: [...(logical.tag_ids || [])],
+        pendingCashflowCount: logical.pending_cashflow_count ?? 0,
         positionCount: logical.position_count ?? 0,
         settlementAsset: logical.settlement_asset,
         members
       };
     });
+}
+
+/** 按标签筛选组合行；未选标签时原样返回。 */
+export function filterComboRowsByTag(rows: readonly ComboRow[], tagId: string | undefined): ComboRow[] {
+  if (!tagId) return [...rows];
+  return rows.filter(row => row.tagIds.includes(tagId));
+}
+
+/** 当前环境下可见的标签（匹配当前环境，或尚未绑定任何成员的空标签）。 */
+export function tagsForEnvironment(tags: readonly PortfolioTag[], env: Environment, includeEmpty = true): PortfolioTag[] {
+  const targetEnv = toAccountEnvironment(env);
+  return tags.filter(tag => {
+    const hasMembers = (tag.logical_account_ids?.length ?? 0) > 0;
+    if (!hasMembers || !tag.environment) {
+      return includeEmpty;
+    }
+    return tag.environment === targetEnv;
+  });
 }

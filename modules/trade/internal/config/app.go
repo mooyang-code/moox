@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -24,6 +25,15 @@ type AppConfig struct {
 	sourcePath    string                   `yaml:"-"`
 	EventBus      EventBusConfig           `yaml:"eventbus"`
 	Runtime       RuntimeConfig            `yaml:"runtime"`
+	Portfolio     PortfolioConfig          `yaml:"portfolio"`
+}
+
+// PortfolioConfig 保存组合绩效与日报的全局标记阈值（设计 5.4 节，全局各一个值）。
+type PortfolioConfig struct {
+	// DrawdownWarningThreshold 是当前回撤超过该比例时在页面与资产日报中标出的阈值，默认 0.15，取值 (0, 1]。
+	DrawdownWarningThreshold float64 `yaml:"drawdown_warning_threshold"`
+	// ConcentrationWarningThreshold 是单个标的净敞口绝对值占总权益超过该比例时的集中度标记阈值，默认 0.30，取值 (0, 10]。
+	ConcentrationWarningThreshold float64 `yaml:"concentration_warning_threshold"`
 }
 
 // DatabaseConfig 数据库配置（当前仅支持 sqlite）。
@@ -57,7 +67,11 @@ func DefaultConfig() *AppConfig {
 		Database: DatabaseConfig{
 			Path: "./data/moox_trade.db",
 		},
-		Runtime:       RuntimeConfig{BalanceDifferenceThreshold: 0.05},
+		Runtime: RuntimeConfig{BalanceDifferenceThreshold: 0.05},
+		Portfolio: PortfolioConfig{
+			DrawdownWarningThreshold:      0.15,
+			ConcentrationWarningThreshold: 0.30,
+		},
 		GatewayClient: gatewayclient.FileConfig{Caller: "trade", KeyFile: "../../secrets/host.key"},
 		EventBus:      EventBusConfig{Enabled: true, URLs: []string{"nats://127.0.0.1:4222"}, TargetConsumer: TargetConsumer, DelistConsumer: DelistConsumer},
 	}
@@ -119,6 +133,14 @@ func (c *AppConfig) Validate() error {
 	}
 	if c.Runtime.BalanceDifferenceThreshold <= 0 || c.Runtime.BalanceDifferenceThreshold > 1 {
 		return fmt.Errorf("runtime.balance_difference_threshold 必须在 (0, 1] 之间")
+	}
+	if math.IsNaN(c.Portfolio.DrawdownWarningThreshold) || math.IsInf(c.Portfolio.DrawdownWarningThreshold, 0) ||
+		c.Portfolio.DrawdownWarningThreshold <= 0 || c.Portfolio.DrawdownWarningThreshold > 1 {
+		return fmt.Errorf("portfolio.drawdown_warning_threshold 必须在 (0, 1] 之间")
+	}
+	if math.IsNaN(c.Portfolio.ConcentrationWarningThreshold) || math.IsInf(c.Portfolio.ConcentrationWarningThreshold, 0) ||
+		c.Portfolio.ConcentrationWarningThreshold <= 0 || c.Portfolio.ConcentrationWarningThreshold > 10 {
+		return fmt.Errorf("portfolio.concentration_warning_threshold 必须在 (0, 10] 之间")
 	}
 	if c.Database.Path == "" {
 		return fmt.Errorf("database path is required")

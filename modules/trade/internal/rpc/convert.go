@@ -9,10 +9,15 @@ import (
 	"unicode"
 
 	accountapp "github.com/mooyang-code/moox/modules/trade/internal/application/account"
+	cashflowapp "github.com/mooyang-code/moox/modules/trade/internal/application/cashflow"
 	delistapp "github.com/mooyang-code/moox/modules/trade/internal/application/delist"
+	digestapp "github.com/mooyang-code/moox/modules/trade/internal/application/digest"
+	equityapp "github.com/mooyang-code/moox/modules/trade/internal/application/equity"
 	logicalapp "github.com/mooyang-code/moox/modules/trade/internal/application/logicalaccount"
 	operatorapp "github.com/mooyang-code/moox/modules/trade/internal/application/operator"
 	orderapp "github.com/mooyang-code/moox/modules/trade/internal/application/order"
+	performanceapp "github.com/mooyang-code/moox/modules/trade/internal/application/performance"
+	portfolioapp "github.com/mooyang-code/moox/modules/trade/internal/application/portfolio"
 	positionapp "github.com/mooyang-code/moox/modules/trade/internal/application/position"
 	orderdomain "github.com/mooyang-code/moox/modules/trade/internal/domain/order"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/tradingaccount"
@@ -63,6 +68,16 @@ func errorInfo(err error) *tradepb.RetInfo {
 	switch {
 	case errors.Is(err, operatorapp.ErrInvalidActionResult),
 		errors.Is(err, accountapp.ErrInspectionUnavailable),
+		errors.Is(err, performanceapp.ErrServiceConfig),
+		errors.Is(err, performanceapp.ErrBTCPricesUnavailable),
+		errors.Is(err, portfolioapp.ErrServiceConfig),
+		errors.Is(err, portfolioapp.ErrPublicKlineUnavailable),
+		errors.Is(err, digestapp.ErrServiceConfig),
+		errors.Is(err, digestapp.ErrNoDigestChannels),
+		errors.Is(err, digestapp.ErrDigestDeliveryFailed),
+		errors.Is(err, store.ErrFundSettingsUnreadable),
+		errors.Is(err, cashflowapp.ErrServiceConfig),
+		errors.Is(err, errServiceUnavailable),
 		// 从库里还原的操作失败（撤单、人工单重放）：文案是当时落库的原因。
 		errors.Is(err, operatorapp.ErrRecordedFailure):
 		code = tradepb.ErrorCode_INNER_ERR
@@ -86,6 +101,7 @@ func errorInfo(err error) *tradepb.RetInfo {
 		errors.Is(err, orderapp.ErrExternalConflict),
 		errors.Is(err, orderapp.ErrAutomationPaused),
 		errors.Is(err, orderapp.ErrAccountNotReady),
+		errors.Is(err, equityapp.ErrMemberValuationFailed),
 		errors.Is(err, tradingaccount.ErrAccountNotExecutable),
 		errors.Is(err, orderapp.ErrInstrumentHalted):
 		code = tradepb.ErrorCode_CONFLICT
@@ -95,6 +111,8 @@ func errorInfo(err error) *tradepb.RetInfo {
 			return retInfo(code, uniqueConflictMessage)
 		}
 	case errors.Is(err, store.ErrNameTaken),
+		errors.Is(err, store.ErrPortfolioTagNameTaken),
+		errors.Is(err, store.ErrPortfolioTagInhomogeneous),
 		errors.Is(err, logicalapp.ErrMemberNotSynced),
 		errors.Is(err, errInstrumentNotInAccount),
 		errors.Is(err, store.ErrInvalidRecord),

@@ -34,9 +34,12 @@
           fixed="left"
           :sortable="{ sortDirections: ['ascend', 'descend'] }"
         >
-          <template #cell="{ record }"
-            ><strong class="tx-nowrap">{{ record.coin }}</strong></template
-          >
+          <template #cell="{ record }">
+            <a-link v-if="cryptoMode" class="tx-nowrap" @click="openReview(record.coin)">
+              <strong>{{ record.coin }}</strong>
+            </a-link>
+            <strong v-else class="tx-nowrap">{{ record.coin }}</strong>
+          </template>
         </a-table-column>
         <a-table-column
           title="市值"
@@ -138,9 +141,10 @@
             ><span class="tx-num">{{ record.spotBalance ? fmtQtyShort(record.spotBalance) : "—" }}</span></template
           >
         </a-table-column>
-        <a-table-column title="操作" :width="170" :fixed="isNarrow ? undefined : 'right'">
+        <a-table-column title="操作" :width="cryptoMode ? 210 : 170" :fixed="isNarrow ? undefined : 'right'">
           <template #cell="{ record }">
             <a-space :size="0">
+              <a-button v-if="cryptoMode" size="mini" type="text" @click="openReview(record.coin)">复盘</a-button>
               <a-button
                 v-for="hint in orderHints(record)"
                 :key="hint.market"
@@ -156,6 +160,13 @@
       </template>
     </a-table>
     <a-alert v-if="target?.last_error" type="warning" class="alert">{{ target.last_error }}</a-alert>
+    <AssetReviewDrawer
+      v-if="cryptoMode"
+      v-model:visible="reviewVisible"
+      :asset="reviewAsset"
+      :logical-account-id="logical.logical_account_id"
+      :settlement-asset="logical.settlement_asset"
+    />
   </SectionBlock>
 </template>
 
@@ -166,7 +177,10 @@ import { useRoute, useRouter } from "vue-router";
 import { ControlMode } from "@/api/trade";
 import { fmtMoney, fmtPrice, fmtQtyShort, fmtSigned, pnlClass } from "../shared/format";
 import { marketLabel } from "../shared/markets";
+import AssetReviewDrawer from "../shared/asset-review-drawer.vue";
 import SectionBlock from "../shared/section-block.vue";
+import { useSpaceStore } from "@/store/modules/space";
+import { isCryptoSpace } from "../exposure-model";
 import { detailContextKey } from "./context";
 import {
   cleanNumber,
@@ -242,6 +256,15 @@ function memberFor(row: CoinRow, hint: OrderHint): string | undefined {
 /** 行内下单：每个有目标或有持仓的市场一个入口，带上市场、方向和与目标的差额。 */
 function orderHints(row: CoinRow) {
   return rowOrderHints(row, logical.value.settlement_asset);
+}
+const spaceStore = useSpaceStore();
+const cryptoMode = computed(() => isCryptoSpace(spaceStore.selectedSpaceId));
+const reviewVisible = ref(false);
+const reviewAsset = ref("");
+function openReview(coin: string) {
+  if (!cryptoMode.value || !coin) return;
+  reviewAsset.value = coin;
+  reviewVisible.value = true;
 }
 function openRowOrder(row: CoinRow, hint: OrderHint) {
   openOrder(hint.instrumentId, memberFor(row, hint), { side: hint.side, quantity: hint.quantity });
