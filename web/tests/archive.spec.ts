@@ -51,11 +51,7 @@ test("建归档任务：手工新建抽屉、目录名默认建议值、路径�
 test("任务详情：分区页签和月份筛选进 URL，刷新后不变，后退回到上一个状态", async ({ page }) => {
   await page.goto("/#/archive/tasks?task=ds_kline_1m");
   const drawer = page.locator(".arco-drawer");
-  // Arco 的页签没有 tab 角色，按类名找
-  await drawer
-    .locator(".arco-tabs-tab")
-    .filter({ hasText: /^分区$/ })
-    .click();
+  await drawer.getByRole("tab", { name: "分区", exact: true }).click();
   await expect(page).toHaveURL(/tab=partitions/);
   const from = drawer.locator(".task-partitions .arco-picker input").first();
   await from.fill("2026-10");
@@ -63,7 +59,7 @@ test("任务详情：分区页签和月份筛选进 URL，刷新后不变，后�
   await expect(page).toHaveURL(/from=2026-10/);
   expect(calls.bodies.ListArchivePartitions?.at(-1)).toMatchObject({ dataset_id: "ds_kline_1m", from_month: "2026-10" });
   await page.reload();
-  await expect(page.locator(".arco-drawer .arco-tabs-tab-active")).toHaveText("分区");
+  await expect(page.locator('.arco-drawer [role="tab"][aria-selected="true"]')).toHaveText("分区");
   await expect(page).toHaveURL(/from=2026-10/);
   await page.goBack();
   await expect(page).not.toHaveURL(/from=2026-10/);
@@ -90,7 +86,7 @@ test("分区下载：已校验的直接下载（同源带 Cookie，不取票据�
 test("最新数据：标的进 URL，表头写最近一次跟随，更早翻页带 before", async ({ page }) => {
   await page.goto("/#/archive/tasks?task=ds_kline_1m&tab=recent&subject=BTC-USDT");
   const drawer = page.locator(".arco-drawer");
-  await expect(drawer.locator(".arco-tabs-tab-active")).toHaveText("最新数据");
+  await expect(drawer.locator('[role="tab"][aria-selected="true"]')).toHaveText("最新数据");
   await expect(drawer).toContainText("最近一次跟随");
   await expect(drawer).toContainText("之后写进 Storage 的行可能还没进暂存库");
   const rows = drawer.locator(".task-recent tbody tr");

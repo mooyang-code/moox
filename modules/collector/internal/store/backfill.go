@@ -106,8 +106,8 @@ type backfillJobRow struct {
 	Avoid            string `gorm:"column:c_avoid"`
 	Status           string `gorm:"column:c_status"`
 	LastError        string `gorm:"column:c_last_error"`
-	CreatedAt        int64  `gorm:"column:c_ctime"`
-	UpdatedAt        int64  `gorm:"column:c_mtime"`
+	CreatedAt        int64  `gorm:"column:c_ctime;autoCreateTime:milli"`
+	UpdatedAt        int64  `gorm:"column:c_mtime;autoUpdateTime:milli"`
 }
 
 func (backfillJobRow) TableName() string { return "t_collector_kline_backfill_jobs" }
@@ -136,7 +136,7 @@ type backfillChunkRow struct {
 	StartedAt   *int64 `gorm:"column:c_started_at"`
 	LatestEndAt *int64 `gorm:"column:c_latest_end_at"`
 	LastError   string `gorm:"column:c_last_error"`
-	UpdatedAt   int64  `gorm:"column:c_mtime"`
+	UpdatedAt   int64  `gorm:"column:c_mtime;autoUpdateTime:milli"`
 }
 
 func (backfillChunkRow) TableName() string { return "t_collector_kline_backfill_chunks" }
@@ -156,7 +156,7 @@ type backfillWatermarkRow struct {
 	DatasetID    string `gorm:"column:c_dataset_id;primaryKey"`
 	Frequency    string `gorm:"column:c_frequency;primaryKey"`
 	ScannedUntil int64  `gorm:"column:c_scanned_until"`
-	UpdatedAt    int64  `gorm:"column:c_mtime"`
+	UpdatedAt    int64  `gorm:"column:c_mtime;autoUpdateTime:milli"`
 }
 
 func (backfillWatermarkRow) TableName() string { return "t_collector_backfill_watermarks" }

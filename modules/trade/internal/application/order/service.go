@@ -1280,7 +1280,7 @@ func (s *Service) prepareSubmit(
 		}
 		if refreshedReference {
 			record.ReferencePrice = aggregate.Spec.ReferencePrice.String()
-			record.ReferencePriceAt = aggregate.Spec.ReferencePriceAt.UnixMilli()
+			record.ReferencePriceAt = shared.UnixMilli(aggregate.Spec.ReferencePriceAt)
 			if err := tx.UpdatePendingOrderReference(record, expected); err != nil {
 				return err
 			}
@@ -1580,7 +1580,7 @@ func orderRecord(validation Validation, value orderdomain.Order) store.OrderReco
 		Side: string(value.Spec.Side), PositionSide: string(value.Spec.PositionSide),
 		Quantity: value.Spec.Quantity.String(), LimitPrice: limitPrice,
 		ReferencePrice:   value.Spec.ReferencePrice.String(),
-		ReferencePriceAt: value.Spec.ReferencePriceAt.UnixMilli(),
+		ReferencePriceAt: shared.UnixMilli(value.Spec.ReferencePriceAt),
 		ReduceOnly:       value.Spec.ReducePositionOnly,
 		OwnerType:        string(value.Spec.Owner.Type), OwnerID: value.Spec.Owner.OwnerID,
 		LogicalAccountID: value.Spec.Owner.LogicalAccountID,
@@ -1641,7 +1641,7 @@ func domainOrder(record store.OrderRecord) (orderdomain.Order, error) {
 				LimitPrice:       limitPrice,
 			},
 			ReferencePrice:     referencePrice,
-			ReferencePriceAt:   time.UnixMilli(record.ReferencePriceAt),
+			ReferencePriceAt:   shared.UnixMilliTime(record.ReferencePriceAt),
 			ReducePositionOnly: record.ReduceOnly,
 			Owner: orderdomain.OrderOwner{
 				Type: orderdomain.OwnerType(record.OwnerType), OwnerID: record.OwnerID,

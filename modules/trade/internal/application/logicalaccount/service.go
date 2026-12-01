@@ -1135,11 +1135,14 @@ func (s *Service) managedExposure(ctx context.Context, spaceID, tradingAccountID
 }
 
 func (s *Service) snapshotStale(now time.Time, lastSyncAt int64) bool {
+	if lastSyncAt <= 0 {
+		return true
+	}
 	maxAge := s.MaxSnapshotAge
 	if maxAge <= 0 {
 		maxAge = time.Minute
 	}
-	return now.Sub(time.UnixMilli(lastSyncAt)) > maxAge
+	return now.Sub(shared.UnixMilliTime(lastSyncAt)) > maxAge
 }
 
 func (s *Service) now() time.Time {

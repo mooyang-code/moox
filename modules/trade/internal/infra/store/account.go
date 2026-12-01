@@ -133,7 +133,7 @@ func SnapshotFromExchange(snapshot exchange.AccountSnapshot) TradingAccountSnaps
 		MaintenanceMargin: snapshot.MaintenanceMargin.String(),
 		UnrealizedPnL:     snapshot.UnrealizedPnL.String(),
 		ExchangeEquity:    snapshot.ExchangeEquity.String(),
-		ExchangeUpdatedAt: snapshot.ExchangeUpdatedAt.UnixMilli(),
+		ExchangeUpdatedAt: shared.UnixMilli(snapshot.ExchangeUpdatedAt),
 	}
 	if !snapshot.UniMMR.IsZero() {
 		record.UniMMR = snapshot.UniMMR.String()
@@ -141,7 +141,7 @@ func SnapshotFromExchange(snapshot exchange.AccountSnapshot) TradingAccountSnaps
 	if len(snapshot.WalletUpdatedAt) > 0 {
 		record.WalletUpdatedAt = make(map[string]int64, len(snapshot.WalletUpdatedAt))
 		for wallet, at := range snapshot.WalletUpdatedAt {
-			record.WalletUpdatedAt[string(wallet)] = at.UnixMilli()
+			record.WalletUpdatedAt[string(wallet)] = shared.UnixMilli(at)
 		}
 	}
 	return record
@@ -157,15 +157,12 @@ func (s TradingAccountSnapshot) ToExchange() exchange.AccountSnapshot {
 			Total: decimalOrZero(balance.Total), Borrowed: decimalOrZero(balance.Borrowed),
 		})
 	}
-	var updatedAt time.Time
-	if s.ExchangeUpdatedAt > 0 {
-		updatedAt = time.UnixMilli(s.ExchangeUpdatedAt).UTC()
-	}
+	updatedAt := shared.UnixMilliTime(s.ExchangeUpdatedAt)
 	var walletUpdatedAt map[exchange.Wallet]time.Time
 	if len(s.WalletUpdatedAt) > 0 {
 		walletUpdatedAt = make(map[exchange.Wallet]time.Time, len(s.WalletUpdatedAt))
 		for wallet, at := range s.WalletUpdatedAt {
-			walletUpdatedAt[exchange.Wallet(wallet)] = time.UnixMilli(at).UTC()
+			walletUpdatedAt[exchange.Wallet(wallet)] = shared.UnixMilliTime(at)
 		}
 	}
 	return exchange.AccountSnapshot{

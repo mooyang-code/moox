@@ -40,3 +40,19 @@ func TestSwapOnlyPaperSettlementRowIsNotRewritten(t *testing.T) {
 	}
 	require.Zero(t, snapshot.AvailableFunds.Cmp(shared.MustDecimal("954")), "账户级可用资金含浮盈、扣保证金")
 }
+
+func TestListPositionSnapshotsZeroExchangeUpdatedAtRemainsZero(t *testing.T) {
+	now := time.UnixMilli(1_000_000).UTC()
+	adapter := &Adapter{
+		Store: swapOnlyFacts{twoMarketFacts{positions: []store.PositionRecord{{
+			MarketType: "swap", ExchangeSymbol: "BTCUSDT", SignedQuantity: "3", EntryPrice: "100", Leverage: "5",
+			ExchangeUpdatedAt: 0,
+		}}}},
+		MarketData: &twoMarketPrices{seen: map[exchange.SymbolKey]int{}, at: now},
+		Now:        func() time.Time { return now },
+	}
+	positions, err := adapter.ListPositionSnapshots(context.Background())
+	require.NoError(t, err)
+	require.Len(t, positions, 1)
+	require.True(t, positions[0].ExchangeUpdatedAt.IsZero(), "ExchangeUpdatedAt=0 不得还原成 1970-01-01")
+}

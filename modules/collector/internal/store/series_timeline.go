@@ -33,7 +33,7 @@ type seriesTimelineRow struct {
 	Series        string `gorm:"column:c_series"`
 	LatenessS     int    `gorm:"column:c_lateness_s"`
 	OutputFields  string `gorm:"column:c_output_fields"`
-	CreatedAt     int64  `gorm:"column:c_ctime"`
+	CreatedAt     int64  `gorm:"column:c_ctime;autoCreateTime:milli"`
 }
 
 func (seriesTimelineRow) TableName() string { return "t_collector_series_timeline" }

@@ -29,7 +29,7 @@ type sourceAbsenceRow struct {
 	From      int64  `gorm:"column:c_from;primaryKey"`
 	To        int64  `gorm:"column:c_to"`
 	Bars      int    `gorm:"column:c_bars"`
-	CreatedAt int64  `gorm:"column:c_ctime"`
+	CreatedAt int64  `gorm:"column:c_ctime;autoCreateTime:milli"`
 }
 
 func (sourceAbsenceRow) TableName() string { return "t_collector_source_absences" }

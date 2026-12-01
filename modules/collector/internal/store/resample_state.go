@@ -112,7 +112,7 @@ type resampleSnapshotRow struct {
 	EffectiveFrom int64  `gorm:"column:c_effective_from"`
 	SeriesHash    string `gorm:"column:c_series_hash"`
 	Subjects      string `gorm:"column:c_subjects"`
-	CreatedAt     int64  `gorm:"column:c_ctime"`
+	CreatedAt     int64  `gorm:"column:c_ctime;autoCreateTime:milli"`
 }
 
 func (resampleSnapshotRow) TableName() string { return "t_collector_resample_snapshots" }
@@ -136,8 +136,8 @@ type resampleJobRow struct {
 	Skipped        int64  `gorm:"column:c_skipped"`
 	SkippedSamples string `gorm:"column:c_skipped_samples"`
 	LastError      string `gorm:"column:c_last_error"`
-	CreatedAt      int64  `gorm:"column:c_ctime"`
-	UpdatedAt      int64  `gorm:"column:c_mtime"`
+	CreatedAt      int64  `gorm:"column:c_ctime;autoCreateTime:milli"`
+	UpdatedAt      int64  `gorm:"column:c_mtime;autoUpdateTime:milli"`
 }
 
 func (resampleJobRow) TableName() string { return "t_collector_resample_jobs" }
@@ -165,7 +165,7 @@ type backfillNoticeRow struct {
 	Origin    string `gorm:"column:c_origin"`
 	JobID     string `gorm:"column:c_job_id"`
 	BatchID   string `gorm:"column:c_batch_id"`
-	CreatedAt int64  `gorm:"column:c_ctime"`
+	CreatedAt int64  `gorm:"column:c_ctime;autoCreateTime:milli"`
 }
 
 func (backfillNoticeRow) TableName() string { return "t_collector_backfill_notices" }
@@ -193,7 +193,7 @@ type eventOutboxRow struct {
 	SubjectToken string `gorm:"column:c_subject_token"`
 	Payload      []byte `gorm:"column:c_payload"`
 	Published    int    `gorm:"column:c_published"`
-	CreatedAt    int64  `gorm:"column:c_ctime"`
+	CreatedAt    int64  `gorm:"column:c_ctime;autoCreateTime:milli"`
 }
 
 func (eventOutboxRow) TableName() string { return "t_collector_event_outbox" }
