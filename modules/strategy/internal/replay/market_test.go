@@ -93,7 +93,7 @@ func startMarketReplay(t *testing.T, repo *store.Store, client upstream.Client, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	job := store.Replay{ReplayID: id, DSLYaml: dslYaml, DSLHash: dsl.Hash([]byte(dslYaml)), Calendar: "crypto_24x7", SpaceID: "crypto", Tasks: tasks, StartTime: origin.Add(2 * time.Hour), EndTime: origin.Add(time.Duration(2+hours) * time.Hour), SpotFeeBps: spotFee, SwapFeeBps: swapFee, Factors: resolved.Factors, CreatedAt: origin}
+	job := store.Replay{ReplayID: id, DSLYaml: dslYaml, DSLHash: dsl.Hash([]byte(dslYaml)), Calendar: resolved.Calendar, Bar: resolved.Bar, SpaceID: "crypto", Tasks: tasks, StartTime: origin.Add(2 * time.Hour), EndTime: origin.Add(time.Duration(2+hours) * time.Hour), SpotFeeBps: spotFee, SwapFeeBps: swapFee, Factors: resolved.Factors, CreatedAt: origin}
 	if err := repo.CreateReplay(context.Background(), job); err != nil {
 		t.Fatal(err)
 	}

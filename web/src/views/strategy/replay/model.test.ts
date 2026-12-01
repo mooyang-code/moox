@@ -228,6 +228,14 @@ describe("replay model helpers", () => {
       "权益曲线：共 3 根，2026-09-01 01:00:00 UTC 权益 1.0000，2026-09-01 03:00:00 UTC 权益 0.9000，最高 1.2000，最低 0.9000"
     );
     expect(equitySummary(points, "Asia/Shanghai")).toContain("2026-09-01 09:00:00 UTC+8 权益 1.0000");
+
+    // 超过 V8 函数参数展开上限的长序列也能用循环归约算出极值，不触发栈溢出
+    const baseMs = Date.UTC(2026, 8, 1, 0, 0, 0);
+    const largeSeries = Array.from({ length: 130_000 }, (_, idx) =>
+      point(String(baseMs + idx * 60_000), idx === 50_000 ? 2.5 : idx === 100_000 ? 0.5 : 1)
+    );
+    expect(equitySummary(largeSeries, "UTC")).toContain("共 130000 根");
+    expect(equitySummary(largeSeries, "UTC")).toContain("最高 2.5000，最低 0.5000");
   });
 
   it("labels A-share daily ranges with dates in the space zone, other ranges with times", () => {
@@ -270,6 +278,8 @@ describe("回放对比", () => {
     expect(replayFormFromReplay(base)).toMatchObject({
       source: "dsl",
       dsl_yaml: "name: demo",
+      instance_id: "",
+      instance_strategy_id: "",
       tasks: { swap: "ft1" },
       range: [Date.UTC(2026, 9, 1), Date.UTC(2026, 9, 2)],
       spot_fee_bps: 8,
