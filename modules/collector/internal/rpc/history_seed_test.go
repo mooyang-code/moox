@@ -34,13 +34,14 @@ func (o *seedOps) SkipSeeds(_ context.Context, spaceID, datasetID string) (int, 
 func TestListHistorySeedsMapsProgress(t *testing.T) {
 	now := time.Date(2026, 11, 25, 1, 0, 0, 0, time.UTC)
 	finished := now.Add(time.Hour)
+	zeroTime := time.Time{}
 	ops := &seedOps{views: []klinecheck.SeedView{{
 		HistorySeed: store.HistorySeed{SpaceID: "stockus", DatasetID: "ds", Frequency: "5m", Status: store.SeedRunning, TargetFrom: now.Add(-24 * time.Hour), EffectiveFrom: now, StartedAt: now, Note: "说明"},
 		TotalChunks: 100, DoneChunks: 40, FailedChunks: 2, ETA: 90 * time.Second,
 	}, {
 		HistorySeed: store.HistorySeed{SpaceID: "stockus", DatasetID: "ds2", Frequency: "1m", Status: store.SeedDone, FinishedAt: &finished},
 	}, {
-		HistorySeed: store.HistorySeed{SpaceID: "stockus", DatasetID: "ds3", Frequency: "1m", Status: store.SeedPreparing},
+		HistorySeed: store.HistorySeed{SpaceID: "stockus", DatasetID: "ds3", Frequency: "1m", Status: store.SeedPreparing, FinishedAt: &zeroTime},
 	}}}
 	svc := &Service{klineOps: ops}
 	rsp, err := svc.ListHistorySeeds(context.Background(), &pb.ListHistorySeedsReq{SpaceId: " stockus ", OnlyRunning: true})
@@ -60,6 +61,9 @@ func TestListHistorySeedsMapsProgress(t *testing.T) {
 	require.Zero(t, first.GetFinishedAt())
 	require.Equal(t, now.UnixMilli(), first.GetStartedAt())
 	require.Equal(t, finished.UnixMilli(), rsp.GetSeeds()[1].GetFinishedAt())
+	require.Zero(t, rsp.GetSeeds()[1].GetStartedAt(), "零值 StartedAt 必须输出 0 而非负数")
+	require.Zero(t, rsp.GetSeeds()[2].GetStartedAt())
+	require.Zero(t, rsp.GetSeeds()[2].GetFinishedAt(), "零值 *FinishedAt 必须输出 0 而非负数")
 }
 
 func TestSkipHistorySeedRequiresSpace(t *testing.T) {

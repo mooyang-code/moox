@@ -1545,3 +1545,33 @@ func TestPlacePersistsPseudoMarketAttempt(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 2, record.Attempt)
 }
+
+func TestOrderRecordAndDomainOrderGuardZeroReferencePriceAt(t *testing.T) {
+	spec := orderdomain.OrderSpec{
+		ClientOrderSpec: orderdomain.ClientOrderSpec{
+			TradingAccountID: "acc-1", ClientOrderID: "cli-zero", InstrumentID: "BTC-USDT-SWAP",
+			Type: exchange.OrderTypeMarket, FillPolicy: exchange.FillPolicyUnspecified,
+			Side: exchange.SideBuy, PositionSide: exchange.PositionSideNet, Quantity: shared.MustDecimal("1"),
+		},
+		ReferencePrice:   shared.MustDecimal("100"),
+		ReferencePriceAt: time.Time{},
+		Owner:            orderdomain.OrderOwner{Type: orderdomain.OwnerOperator, OwnerID: "op-1"},
+	}
+	agg := orderdomain.Order{
+		ID:      "ord-zero",
+		Spec:    spec,
+		State:   orderdomain.Pending,
+		Version: 1,
+	}
+	rec := orderRecord(Validation{
+		Account:          store.TradingAccountRecord{SpaceID: "space-1", Exchange: "binance"},
+		Instrument:       exchange.Instrument{MarketType: exchange.MarketTypeSwap, InstrumentID: "BTC-USDT-SWAP", ExchangeSymbol: "BTCUSDT"},
+		ReservedAsset:    "USDT",
+		ReservedQuantity: shared.MustDecimal("100"),
+	}, agg)
+	require.Zero(t, rec.ReferencePriceAt, "零值 ReferencePriceAt 不得写成 -62135596800000")
+
+	roundTrip, err := domainOrder(rec)
+	require.NoError(t, err)
+	require.True(t, roundTrip.Spec.ReferencePriceAt.IsZero(), "ReferencePriceAt=0 不得还原成 1970-01-01")
+}

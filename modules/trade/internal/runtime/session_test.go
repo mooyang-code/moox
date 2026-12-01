@@ -633,3 +633,30 @@ func TestExchangeSessionStartsWithDelistedInstrumentOrder(t *testing.T) {
 	require.NoError(t, err)
 	require.Zero(t, gaps)
 }
+
+func TestPersistInstrumentsGuardsZeroExchangeUpdatedAt(t *testing.T) {
+	ctx := context.Background()
+	tradeStore, err := store.Open(filepath.Join(t.TempDir(), "trade.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, tradeStore.Close()) })
+
+	account := store.TradingAccountRecord{
+		SpaceID: "space-1", TradingAccountID: "acc-inst-zero", Name: "paper",
+		Exchange: "binance", Markets: []string{"swap"}, ExecutionMode: "PAPER",
+		Environment: "PAPER", SettlementAsset: "USDT", MarginMode: "CROSS", Status: "ENABLED",
+	}
+	session := &ExchangeSession{Account: account, Sync: &accountsync.Service{Store: tradeStore}}
+	require.NoError(t, session.persistInstruments(ctx, []exchange.Instrument{{
+		Exchange: exchange.ExchangeBinance, MarketType: exchange.MarketTypeSwap,
+		ExchangeSymbol: "BTCUSDT", InstrumentID: "BTC-USDT-SWAP",
+		BaseAsset: "BTC", QuoteAsset: "USDT", SettlementAsset: "USDT",
+		Linear: true, ContractValue: shared.MustDecimal("1"), ContractValueAsset: "BTC",
+		ExchangeQuantityStep: shared.MustDecimal("0.001"), MinExchangeQuantity: shared.MustDecimal("0.001"),
+		PriceTick: shared.MustDecimal("0.1"), MinNotional: shared.MustDecimal("5"),
+		Status: "TRADING", ExchangeUpdatedAt: time.Time{},
+	}}))
+
+	rec, err := tradeStore.GetInstrumentInEnvironment(ctx, "binance", "PRODUCTION", "swap", "BTCUSDT")
+	require.NoError(t, err)
+	require.Zero(t, rec.ExchangeUpdatedAt, "零值 ExchangeUpdatedAt 不得写成 -62135596800000")
+}

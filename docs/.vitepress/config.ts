@@ -8,6 +8,7 @@ export default defineConfig({
   lastUpdated: true,
   cleanUrls: true,
   ignoreDeadLinks: true,
+  srcExclude: ['计划/**'],
 
   head: [
     ['meta', { name: 'theme-color', content: '#3c8772' }],
