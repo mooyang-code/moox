@@ -72,20 +72,21 @@ export function fmtUnsignedPercent(value: string | number | undefined | null, di
 
 /**
  * 格式化回撤指标（后端 metrics.current_drawdown / max_drawdown 为非负比例，如 "0.15" 表示回撤 15%）：
- * 无论入参是正数还是负数，均以非正百分比展示（0 显示 "0.00%"，非零显示 "-15.00%"），绝不出现 "+" 号。
+ * 无论入参是正数还是负数，均按展示精度四舍五入后以非正百分比展示（四舍五入为 0 显示 "0.00%"，避免 "-0.00%"）。
  */
 export function fmtDrawdown(value: string | number | undefined | null, digits = 2): string {
   const n = parseOptionalNumber(value);
   if (n === null) return "—";
-  const dd = Math.abs(n);
-  if (dd === 0) return `${(0).toFixed(digits)}%`;
-  return `-${(dd * 100).toFixed(digits)}%`;
+  const pct = Number((Math.abs(n) * 100).toFixed(digits));
+  if (pct === 0) return `${(0).toFixed(digits)}%`;
+  return `-${pct.toFixed(digits)}%`;
 }
 
-/** 回撤警示样式：存在非零回撤（无论原值为正比例还是负比例）时返回 tx-neg。 */
-export function drawdownClass(value: string | number | undefined | null): "tx-neg" | "" {
+/** 回撤警示样式：按展示精度存在非零回撤时返回 tx-neg，避免极小残差标红为 "-0.00%"。 */
+export function drawdownClass(value: string | number | undefined | null, digits = 2): "tx-neg" | "" {
   const n = parseOptionalNumber(value);
-  return n !== null && Math.abs(n) > 0 ? "tx-neg" : "";
+  if (n === null) return "";
+  return Number((Math.abs(n) * 100).toFixed(digits)) > 0 ? "tx-neg" : "";
 }
 
 export function perfRangeBounds(range: PerfRange, nowMs = Date.now()): { start_time?: string; end_time?: string } {

@@ -143,7 +143,7 @@ func digestScheduleToPB(rec store.DigestScheduleRecord) *tradepb.DigestSchedule 
 		RedactAmount: rec.RedactAmount,
 		LastSentDate: rec.LastSentDate,
 		LastError:    rec.LastError,
-		CreatedAt:    rec.CreatedAt.UnixMilli(),
-		UpdatedAt:    rec.UpdatedAt.UnixMilli(),
+		CreatedAt:    unixMilli(rec.CreatedAt),
+		UpdatedAt:    unixMilli(rec.UpdatedAt),
 	}
 }

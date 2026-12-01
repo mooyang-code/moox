@@ -200,7 +200,7 @@
 import InfoTip from "@/components/info-tip/index.vue";
 import PageTitleTabs from "@/components/page-title-tabs/index.vue";
 import { useWindowSize } from "@vueuse/core";
-import { computed, onBeforeUnmount, ref } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { strategyInstanceDetailLink } from "@/router/links";
 import { ControlMode, listLogicalAccounts, listPortfolioTags, listTradingAccounts } from "@/api/trade";
@@ -258,6 +258,9 @@ const accounts = ref<TradingAccount[]>([]);
 const tags = ref<PortfolioTag[]>([]);
 const tagsError = ref("");
 const selectedTagId = ref<string | undefined>(undefined);
+watch(env, () => {
+  selectedTagId.value = undefined;
+});
 const strategies = ref<Map<string, StrategyLink>>(new Map());
 // 关联策略读取失败：列表里写“策略读取失败”，不当成没有绑定
 const strategiesFailed = ref(false);

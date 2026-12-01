@@ -52,14 +52,6 @@ func (c *PublicKlineClient) perPageLimit() int {
 	return binanceKlineMaxPerPage
 }
 
-// FetchPublicKlines 允许通过现有币安适配器直接查询公开 K 线（无需签名）。
-func (a *Adapter) FetchPublicKlines(ctx context.Context, q exchange.KlineQuery) ([]exchange.Kline, error) {
-	if a == nil {
-		return nil, exchange.Rejected("binance adapter is nil", nil)
-	}
-	return (&PublicKlineClient{spot: a.spot, swap: a.swap}).FetchKlines(ctx, q)
-}
-
 // FetchKlines 调用币安公开 K 线接口（现货 /api/v3/klines、永续 /fapi/v1/klines），按开盘时间升序去重返回。
 func (c *PublicKlineClient) FetchKlines(ctx context.Context, q exchange.KlineQuery) ([]exchange.Kline, error) {
 	if c == nil || c.spot == nil || c.swap == nil {

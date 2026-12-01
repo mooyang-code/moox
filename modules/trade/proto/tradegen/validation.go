@@ -726,7 +726,7 @@ func (r *CreateManualCashflowReq) Validate() error {
 	if r.Amount != "" && !isCanonicalSignedNonZeroDecimal(r.Amount) {
 		return fmt.Errorf("amount must be a canonical non-zero decimal")
 	}
-	if len([]rune(strings.TrimSpace(r.Asset))) > maxCashflowAssetLen {
+	if len([]rune(r.Asset)) > maxCashflowAssetLen {
 		return fmt.Errorf("asset is too long")
 	}
 	if len([]rune(r.Note)) > maxCashflowNoteLen {
@@ -912,8 +912,9 @@ func (r *GetPositionAssetDetailReq) Validate() error {
 }
 
 const (
-	maxDigestTimezoneLen = 64
-	maxDigestScopeIDLen  = 128
+	maxDigestScheduleIDLen = 64
+	maxDigestTimezoneLen   = 64
+	maxDigestScopeIDLen    = 128
 )
 
 func (r *ListDigestSchedulesReq) Validate() error {
@@ -927,13 +928,16 @@ func (r *UpsertDigestScheduleReq) Validate() error {
 	if r == nil {
 		return fmt.Errorf("request is required")
 	}
+	if len([]rune(r.ScheduleId)) > maxDigestScheduleIDLen {
+		return fmt.Errorf("schedule_id is too long")
+	}
+	if len([]rune(r.ScopeId)) > maxDigestScopeIDLen {
+		return fmt.Errorf("scope_id is too long")
+	}
 	scopeType := strings.TrimSpace(r.ScopeType)
 	scopeID := strings.TrimSpace(r.ScopeId)
 	if scopeID == "" {
 		return fmt.Errorf("scope_id is required")
-	}
-	if len([]rune(scopeID)) > maxDigestScopeIDLen {
-		return fmt.Errorf("scope_id is too long")
 	}
 	switch scopeType {
 	case "SPACE":
@@ -946,10 +950,8 @@ func (r *UpsertDigestScheduleReq) Validate() error {
 	default:
 		return fmt.Errorf("scope_type is invalid")
 	}
-	if tz := strings.TrimSpace(r.Timezone); tz != "" {
-		if len([]rune(tz)) > maxDigestTimezoneLen {
-			return fmt.Errorf("timezone is too long")
-		}
+	if len([]rune(r.Timezone)) > maxDigestTimezoneLen {
+		return fmt.Errorf("timezone is too long")
 	}
 	if st := strings.TrimSpace(r.SendTime); st != "" {
 		if len(st) != 5 || st[2] != ':' ||

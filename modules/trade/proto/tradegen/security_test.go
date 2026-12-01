@@ -271,6 +271,9 @@ func TestScopedRequestsRejectMissingIdentity(t *testing.T) {
 		&QueryCrossAccountExposureReq{},
 		&QueryPositionPnlLeadersReq{},
 		&GetPositionAssetDetailReq{},
+		&UpsertDigestScheduleReq{},
+		&DeleteDigestScheduleReq{},
+		&TriggerDigestNowReq{},
 	}
 	for _, request := range requests {
 		t.Run(reflect.TypeOf(request).Elem().Name(), func(t *testing.T) {
@@ -557,6 +560,49 @@ func TestPortfolioPerformanceAndCashflowValidation(t *testing.T) {
 	}
 	if err := (&GetPositionAssetDetailReq{Asset: "BTC", LogicalAccountId: "la-1", Days: -1}).Validate(); err == nil {
 		t.Fatal("negative days accepted in GetPositionAssetDetailReq")
+	}
+
+	// Whitespace-padded length checks & Digest schedule validations.
+	if err := (&CreateManualCashflowReq{
+		LogicalAccountId: "la-1",
+		Value:            "100",
+		Asset:            "BTC" + strings.Repeat(" ", 40),
+	}).Validate(); err == nil {
+		t.Fatal("whitespace-padded oversized asset accepted in CreateManualCashflowReq")
+	}
+	if err := (&UpsertDigestScheduleReq{
+		ScopeType: "LOGICAL_ACCOUNT",
+		ScopeId:   "la-1",
+		Timezone:  "Asia/Shanghai",
+		SendTime:  "08:00",
+	}).Validate(); err != nil {
+		t.Fatalf("valid UpsertDigestScheduleReq rejected: %v", err)
+	}
+	if err := (&UpsertDigestScheduleReq{
+		ScheduleId: strings.Repeat("s", 65),
+		ScopeType:  "LOGICAL_ACCOUNT",
+		ScopeId:    "la-1",
+	}).Validate(); err == nil {
+		t.Fatal("oversized schedule_id accepted in UpsertDigestScheduleReq")
+	}
+	if err := (&UpsertDigestScheduleReq{
+		ScopeType: "LOGICAL_ACCOUNT",
+		ScopeId:   "la-1" + strings.Repeat(" ", 130),
+	}).Validate(); err == nil {
+		t.Fatal("whitespace-padded oversized scope_id accepted in UpsertDigestScheduleReq")
+	}
+	if err := (&UpsertDigestScheduleReq{
+		ScopeType: "LOGICAL_ACCOUNT",
+		ScopeId:   "la-1",
+		Timezone:  "UTC" + strings.Repeat(" ", 70),
+	}).Validate(); err == nil {
+		t.Fatal("whitespace-padded oversized timezone accepted in UpsertDigestScheduleReq")
+	}
+	if err := (&DeleteDigestScheduleReq{ScheduleId: "sch-1"}).Validate(); err != nil {
+		t.Fatalf("valid DeleteDigestScheduleReq rejected: %v", err)
+	}
+	if err := (&TriggerDigestNowReq{ScheduleId: "sch-1"}).Validate(); err != nil {
+		t.Fatalf("valid TriggerDigestNowReq rejected: %v", err)
 	}
 }
 

@@ -357,6 +357,7 @@ async function loadExposure() {
   const req = currentScopeReq();
   const seq = ++exposureSeq;
   if (!req) {
+    loadingExposure.value = false;
     exposure.value = null;
     exposureError.value = "";
     disposeBarChart();
@@ -382,14 +383,16 @@ async function loadExposure() {
 }
 
 async function loadLeaders() {
+  const seq = ++leadersSeq;
   if (!cryptoMode.value) {
+    loadingLeaders.value = false;
     leaders.value = null;
     leadersError.value = "";
     return;
   }
   const req = currentScopeReq();
-  const seq = ++leadersSeq;
   if (!req) {
+    loadingLeaders.value = false;
     leaders.value = null;
     leadersError.value = "";
     return;

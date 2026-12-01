@@ -125,7 +125,7 @@
           <a-input v-model="draft.valueInput" placeholder="例如：1000" />
         </a-form-item>
         <a-form-item label="资产" :extra="`留空默认取结算币 ${logical.settlement_asset}`">
-          <a-input v-model="draft.asset" :placeholder="logical.settlement_asset" />
+          <a-input v-model="draft.asset" :max-length="32" :placeholder="logical.settlement_asset" />
         </a-form-item>
         <a-form-item
           v-if="isNonSettlementDraft"
@@ -195,6 +195,11 @@ let reqSeq = 0;
 let tabSession = 0;
 const createScope = createSubmitScope();
 const noteScope = createSubmitScope();
+let activeConfirmModal: { close: () => void } | null = null;
+function closeConfirmModal() {
+  activeConfirmModal?.close();
+  activeConfirmModal = null;
+}
 
 function setRowUpdating(id: string, busy: boolean) {
   const next = new Set(updatingIds.value);
@@ -238,6 +243,10 @@ watch(
   () => logical.value.logical_account_id,
   () => {
     tabSession += 1;
+    closeConfirmModal();
+    createVisible.value = false;
+    noteVisible.value = false;
+    noteTarget.value = null;
     createScope.invalidate();
     noteScope.invalidate();
     creating.value = false;
@@ -316,22 +325,31 @@ async function submitCreate(): Promise<boolean> {
 // ---- 状态流转 ----
 function requestStatusChange(row: Cashflow, nextStatus: CashflowStatus) {
   if (updatingIds.value.has(row.cashflow_id)) return;
+  const session = tabSession;
   // 已确认记录改为已忽略不可恢复，必须二次确认。
   if (row.status === "CONFIRMED" && nextStatus === "IGNORED") {
-    Modal.warning({
+    closeConfirmModal();
+    let handle: { close: () => void } | null = null;
+    handle = Modal.warning({
       title: "忽略已确认的出入金记录",
       content: `忽略后该笔 ${fmtSigned(row.value)} ${logical.value.settlement_asset} 现金流将不再参与净值递推，且不可恢复为已确认状态（若误操作需重新手工补录）。是否继续？`,
       hideCancel: false,
-      onOk: () => void changeStatus(row, nextStatus)
+      onClose: () => {
+        if (activeConfirmModal === handle) activeConfirmModal = null;
+      },
+      onOk: () => {
+        if (session !== tabSession) return;
+        void changeStatus(row, nextStatus, session);
+      }
     });
+    activeConfirmModal = handle;
     return;
   }
-  void changeStatus(row, nextStatus);
+  void changeStatus(row, nextStatus, session);
 }
 
-async function changeStatus(row: Cashflow, nextStatus: CashflowStatus) {
-  if (updatingIds.value.has(row.cashflow_id)) return;
-  const session = tabSession;
+async function changeStatus(row: Cashflow, nextStatus: CashflowStatus, session = tabSession) {
+  if (session !== tabSession || updatingIds.value.has(row.cashflow_id)) return;
   setRowUpdating(row.cashflow_id, true);
   try {
     await updateCashflow({ cashflow_id: row.cashflow_id, status: nextStatus });
@@ -388,6 +406,7 @@ async function submitNote(): Promise<boolean> {
 onBeforeUnmount(() => {
   reqSeq += 1;
   tabSession += 1;
+  closeConfirmModal();
   createScope.invalidate();
   noteScope.invalidate();
 });

@@ -704,22 +704,37 @@ async function changeChannelPurpose(channel: NotificationChannel, nextPurpose: N
     if (session === notificationSession) setBusy(updatingPurpose, id, false);
   }
 }
+let activeDeleteModal: { close: () => void } | null = null;
+function closeDeleteModal() {
+  activeDeleteModal?.close();
+  activeDeleteModal = null;
+}
+
 function removeChannel(channel: NotificationChannel) {
   if (isChannelBusy(channel.channel_id)) return;
+  const session = notificationSession;
   const last = channels.value.length === 1;
-  Modal.warning({
+  closeDeleteModal();
+  let handle: { close: () => void } | null = null;
+  handle = Modal.warning({
     title: "删除通知渠道",
     content: last
       ? "这是最后一个渠道，删除后告警和日报都将不再推送到站外。是否继续？"
       : `删除后不再向这个${channelName(channel.channel_type)}渠道推送消息，是否继续？`,
     hideCancel: false,
-    onOk: () => void deleteChannel(channel)
+    onClose: () => {
+      if (activeDeleteModal === handle) activeDeleteModal = null;
+    },
+    onOk: () => {
+      if (session !== notificationSession) return;
+      void deleteChannel(channel, session);
+    }
   });
+  activeDeleteModal = handle;
 }
-async function deleteChannel(channel: NotificationChannel) {
+async function deleteChannel(channel: NotificationChannel, session = notificationSession) {
   const id = channel.channel_id || "";
-  if (!id || isChannelBusy(id)) return;
-  const session = notificationSession;
+  if (session !== notificationSession || !id || isChannelBusy(id)) return;
   setBusy(removing, id, true);
   try {
     await monitorApi.deleteNotificationChannel({ channel_id: id });
@@ -740,6 +755,7 @@ async function deleteChannel(channel: NotificationChannel) {
 const notificationScope = createSubmitScope();
 watch(notificationVisible, () => {
   notificationSession += 1;
+  closeDeleteModal();
   notificationScope.invalidate();
   adding.value = false;
   updatingPurpose.value = new Set();
@@ -761,6 +777,7 @@ onBeforeUnmount(() => {
   if (clock !== undefined) window.clearInterval(clock);
   refreshGuard.invalidate();
   notificationSession += 1;
+  closeDeleteModal();
   notificationScope.invalidate();
 });
 

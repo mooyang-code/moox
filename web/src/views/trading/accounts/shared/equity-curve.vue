@@ -152,7 +152,6 @@ import {
 const props = withDefaults(
   defineProps<{
     logicalAccountId?: string;
-    tagId?: string;
     isCrypto?: boolean;
     settlementAsset?: string;
     dataVersion?: number;
@@ -228,15 +227,20 @@ async function renderChart() {
 }
 
 async function load() {
-  if (!props.logicalAccountId && !props.tagId) return;
   const seq = ++requestSeq;
+  if (!props.logicalAccountId) {
+    loading.value = false;
+    perf.value = null;
+    error.value = "";
+    disposeChart();
+    return;
+  }
   loading.value = true;
   error.value = "";
   disposeChart();
   try {
     const response = await getPortfolioPerformance({
-      ...(props.logicalAccountId ? { logical_account_id: props.logicalAccountId } : {}),
-      ...(props.tagId ? { tag_id: props.tagId } : {}),
+      logical_account_id: props.logicalAccountId,
       ...perfRangeBounds(range.value, Date.now()),
       btc_denominated: props.isCrypto ? btcDenominated.value : false
     });
@@ -264,7 +268,7 @@ watch(
   }
 );
 
-watch([() => props.logicalAccountId, () => props.tagId, () => props.dataVersion], () => void load(), { immediate: true });
+watch([() => props.logicalAccountId, () => props.dataVersion], () => void load(), { immediate: true });
 watch([view, displayZone], () => void renderChart());
 
 onBeforeUnmount(() => {

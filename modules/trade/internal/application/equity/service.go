@@ -20,6 +20,22 @@ import (
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
+// ErrMemberValuationFailed 表示组合结构变更期间某成员受管资产行情暂不可用，无法精确计算结构性现金流。
+var ErrMemberValuationFailed = errors.New("成员受管资产估值失败")
+
+type memberValuationError struct {
+	label string
+	cause error
+}
+
+func (e *memberValuationError) Error() string {
+	return fmt.Sprintf("成员 %s 受管资产估值失败，请稍后重试", e.label)
+}
+
+func (e *memberValuationError) Unwrap() []error {
+	return []error{ErrMemberValuationFailed, e.cause}
+}
+
 type Service struct {
 	Store    *store.Store
 	Adapters interface {
@@ -401,7 +417,8 @@ func (s *Service) evaluateFrozenMembers(
 		valued, valueErr := s.unifiedSnapshotCore(ctx, account, snap, settings, managed, prices)
 		if valueErr != nil {
 			if !allowDegradedFallback {
-				return LogicalValuation{}, fmt.Errorf("成员 %s 受管资产估值失败，请稍后重试：%w", accountLabelOrID(account), valueErr)
+				log.WarnContextf(ctx, "组合结构变更估值失败：组合 %s 成员 %s（%s）受管资产估值失败：%v", logicalAccountID, accountLabelOrID(account), accountID, valueErr)
+				return LogicalValuation{}, &memberValuationError{label: accountLabelOrID(account), cause: valueErr}
 			}
 			log.WarnContextf(ctx, "组合结构变更估值降级：组合 %s 成员 %s 现货估值失败，沿用最后确认快照权益：%v", logicalAccountID, accountID, valueErr)
 			valued = snap

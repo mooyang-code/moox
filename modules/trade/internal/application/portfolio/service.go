@@ -15,8 +15,6 @@ import (
 )
 
 const (
-	// DefaultDrawdownWarningThreshold 是默认回撤警告阈值（15%）。
-	DefaultDrawdownWarningThreshold = 0.15
 	// DefaultConcentrationWarningThreshold 是默认单标的集中度警告阈值（30%）。
 	DefaultConcentrationWarningThreshold = 0.30
 )
@@ -34,7 +32,6 @@ type Service struct {
 	Store                         *store.Store
 	Positions                     PositionLister
 	Klines                        exchange.PublicKlineClient
-	DrawdownWarningThreshold      float64
 	ConcentrationWarningThreshold float64
 	NewID                         func() string
 	Now                           func() time.Time
@@ -56,24 +53,6 @@ func (s *Service) concentrationThreshold() float64 {
 		return s.ConcentrationWarningThreshold
 	}
 	return DefaultConcentrationWarningThreshold
-}
-
-func (s *Service) drawdownThreshold() float64 {
-	if s != nil && !math.IsNaN(s.DrawdownWarningThreshold) && !math.IsInf(s.DrawdownWarningThreshold, 0) &&
-		s.DrawdownWarningThreshold > 0 && s.DrawdownWarningThreshold <= 1 {
-		return s.DrawdownWarningThreshold
-	}
-	return DefaultDrawdownWarningThreshold
-}
-
-// DrawdownThreshold 返回生效的全局回撤警告阈值（供每日简报等复用）。
-func (s *Service) DrawdownThreshold() float64 {
-	return s.drawdownThreshold()
-}
-
-// ConcentrationThreshold 返回生效的全局集中度警告阈值（供每日简报等复用）。
-func (s *Service) ConcentrationThreshold() float64 {
-	return s.concentrationThreshold()
 }
 
 func (s *Service) newID() (string, error) {

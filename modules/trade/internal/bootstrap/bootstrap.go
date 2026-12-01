@@ -513,7 +513,6 @@ func initialize(
 		Store:                         tradeStore,
 		Positions:                     positionQuery,
 		Klines:                        publicKlines,
-		DrawdownWarningThreshold:      cfg.Portfolio.DrawdownWarningThreshold,
 		ConcentrationWarningThreshold: cfg.Portfolio.ConcentrationWarningThreshold,
 	}
 	digestService := &digestapp.Service{

@@ -153,4 +153,13 @@ describe("performance-model", () => {
     ) as Record<string, any>;
     expect(multiOnlySpec.point).toEqual({ visible: false });
   });
+
+  it("极小回撤按展示精度四舍五入为 0 时不显示红色 -0.00%", () => {
+    expect(fmtDrawdown("0.00001")).toBe("0.00%");
+    expect(drawdownClass("0.00001")).toBe("");
+    expect(fmtDrawdown("0.00004")).toBe("0.00%");
+    expect(drawdownClass("0.00004")).toBe("");
+    expect(fmtDrawdown("0.0001")).toBe("-0.01%");
+    expect(drawdownClass("0.0001")).toBe("tx-neg");
+  });
 });

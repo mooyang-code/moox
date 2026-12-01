@@ -223,12 +223,22 @@ const costLines = computed(() => extractCostLines(detail.value?.holdings));
 const retention = computed(() => buildRetentionBoundary(detail.value?.fill_retention_boundary_at, bars.value));
 
 function inferPricePrecision(sample: number): number {
+  let rawDecimals = 0;
+  for (const kline of detail.value?.klines || []) {
+    for (const raw of [kline.open, kline.high, kline.low, kline.close]) {
+      const idx = raw.indexOf(".");
+      if (idx >= 0) {
+        const trimmed = raw.slice(idx + 1).replace(/0+$/, "");
+        if (trimmed.length > rawDecimals) rawDecimals = trimmed.length;
+      }
+    }
+  }
+  if (rawDecimals > 0) return Math.min(8, Math.max(2, rawDecimals));
   if (!Number.isFinite(sample) || sample <= 0) return 2;
   if (sample >= 1000) return 2;
   if (sample >= 1) return 4;
   if (sample >= 0.01) return 5;
   if (sample >= 0.0001) return 6;
-  if (sample >= 0.000001) return 7;
   return 8;
 }
 
@@ -333,6 +343,7 @@ watch(
       void load();
     } else {
       requestSeq += 1;
+      loading.value = false;
       disposeChart();
     }
   }
