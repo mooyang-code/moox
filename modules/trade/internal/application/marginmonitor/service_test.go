@@ -815,6 +815,137 @@ func TestEvaluateOKXSnapshotsFromRecordedSamples(t *testing.T) {
 	}
 }
 
+// 边界：OKX acctLv=2/3/4 穿仓负 mgnRatio、负 adjEq / 负 (eq - isoEq) 退回自算均正确触发；
+// 零持仓 / 零 mmr / 空串不误触发（ok=false）；acctLv=2 下 BTC 在前且小写 usdt 照样正确触发。
+func TestEvaluateOKXEdgeCasesNegativeBankruptZeroMMRAndDetailOrder(t *testing.T) {
+	settings := defaults(t) // 统一账户阈值 1.5
+
+	evalBalance := func(t *testing.T, acctLv, balanceBody string) (Reading, bool) {
+		t.Helper()
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/v5/account/config":
+				_, _ = w.Write([]byte(`{"code":"0","msg":"","data":[{"acctLv":"` + acctLv + `","posMode":"net_mode"}]}`))
+			case "/api/v5/account/balance":
+				_, _ = w.Write([]byte(`{"code":"0","msg":"","data":[` + balanceBody + `]}`))
+			default:
+				t.Errorf("意外路径 %s", r.URL.Path)
+			}
+		}))
+		defer server.Close()
+		adapter := okx.NewWithClient(exchange.AccountConfig{
+			TradingAccountID: "okx-edge", Exchange: exchange.ExchangeOKX,
+			Markets:       []exchange.MarketType{exchange.MarketTypeSpot, exchange.MarketTypeSwap},
+			ExecutionMode: exchange.ExecutionModeLive, AccountMode: exchange.AccountModeOKXUnified,
+			Environment: exchange.AccountEnvironmentProduction, SettlementAsset: "USDT", MarginMode: exchange.MarginModeCross,
+		}, exchange.Credential{APIKey: "k", APISecret: "s", Passphrase: "p"}, httpclient.New(server.URL))
+		snap, err := adapter.GetAccountSnapshot(context.Background())
+		require.NoError(t, err)
+		account := store.TradingAccountRecord{
+			Name: "OKX", Exchange: "okx", AccountMode: "OKX_UNIFIED",
+			Snapshot: store.SnapshotFromExchange(snap),
+		}
+		return Evaluate(account, nil, settings)
+	}
+
+	t.Run("穿仓负 mgnRatio 直接触发（acctLv=2/3/4）", func(t *testing.T) {
+		for _, tc := range []struct{ acctLv, body, want string }{
+			{
+				"2",
+				`{"uTime":"1700000000000","totalEq":"50000","adjEq":"","imr":"","mmr":"","mgnRatio":"","details":[
+					{"ccy":"BTC","eq":"0.5","cashBal":"0.5","availBal":"0.5","availEq":"0.5","frozenBal":"0"},
+					{"ccy":"usdt","eq":"-120","isoEq":"30","cashBal":"0","availBal":"0","availEq":"0","frozenBal":"0","imr":"500","mmr":"400","mgnRatio":"-0.375","upl":"-120"}
+				]}`,
+				"-0.375",
+			},
+			{
+				"3",
+				`{"uTime":"1700000000000","totalEq":"5000","adjEq":"-200","imr":"800","mmr":"400","mgnRatio":"-0.5","details":[
+					{"ccy":"USDT","eq":"-200","cashBal":"0","availBal":"0","availEq":"0","frozenBal":"0","upl":"-200"}
+				]}`,
+				"-0.5",
+			},
+			{
+				"4",
+				`{"uTime":"1700000000000","totalEq":"9000","adjEq":"-100","imr":"800","mmr":"400","mgnRatio":"-0.25","details":[
+					{"ccy":"USDT","eq":"-100","cashBal":"0","availBal":"0","availEq":"0","frozenBal":"0","upl":"-100"}
+				]}`,
+				"-0.25",
+			},
+		} {
+			reading, ok := evalBalance(t, tc.acctLv, tc.body)
+			require.True(t, ok, "acctLv=%s", tc.acctLv)
+			require.True(t, reading.FromUniMMR, "acctLv=%s", tc.acctLv)
+			require.Equal(t, tc.want, reading.Value.String(), "acctLv=%s", tc.acctLv)
+			require.True(t, reading.Triggered, "acctLv=%s", tc.acctLv)
+		}
+	})
+
+	t.Run("mgnRatio 缺失且穿仓负有效权益退回自算正确触发（acctLv=2/3/4）", func(t *testing.T) {
+		for _, tc := range []struct {
+			acctLv, body string
+			want         float64
+		}{
+			{
+				"2",
+				`{"uTime":"1700000000000","totalEq":"50000","adjEq":"","imr":"","mmr":"","mgnRatio":"","details":[
+					{"ccy":"BTC","eq":"0.5","cashBal":"0.5","availBal":"0.5","availEq":"0.5","frozenBal":"0"},
+					{"ccy":"usdt","eq":"-120","isoEq":"30","cashBal":"0","availBal":"0","availEq":"0","frozenBal":"0","imr":"500","mmr":"400","mgnRatio":"","upl":"-120"}
+				]}`,
+				-0.375, // (-120 - 30) / 400
+			},
+			{
+				"3",
+				`{"uTime":"1700000000000","totalEq":"5000","adjEq":"-200","imr":"800","mmr":"400","mgnRatio":"","details":[
+					{"ccy":"USDT","eq":"-200","cashBal":"0","availBal":"0","availEq":"0","frozenBal":"0","upl":"-200"}
+				]}`,
+				-0.5, // -200 / 400
+			},
+			{
+				"4",
+				`{"uTime":"1700000000000","totalEq":"9000","adjEq":"-100","imr":"800","mmr":"400","mgnRatio":"","details":[
+					{"ccy":"USDT","eq":"-100","cashBal":"0","availBal":"0","availEq":"0","frozenBal":"0","upl":"-100"}
+				]}`,
+				-0.25, // -100 / 400
+			},
+		} {
+			reading, ok := evalBalance(t, tc.acctLv, tc.body)
+			require.True(t, ok, "acctLv=%s", tc.acctLv)
+			require.False(t, reading.FromUniMMR, "acctLv=%s", tc.acctLv)
+			require.InDelta(t, tc.want, reading.Value.Float64(), 1e-6, "acctLv=%s", tc.acctLv)
+			require.True(t, reading.Triggered, "acctLv=%s", tc.acctLv)
+		}
+	})
+
+	t.Run("零持仓、零 mmr 与空串不触发（acctLv=2/3/4）", func(t *testing.T) {
+		for _, tc := range []struct{ acctLv, body string }{
+			{
+				"2",
+				`{"uTime":"1700000000000","totalEq":"10000","adjEq":"","imr":"","mmr":"","mgnRatio":"","details":[
+					{"ccy":"BTC","eq":"0.1","cashBal":"0.1","availBal":"0.1","availEq":"0.1","frozenBal":"0"},
+					{"ccy":"usdt","eq":"1000","isoEq":"0","cashBal":"1000","availBal":"1000","availEq":"1000","frozenBal":"0","imr":"0","mmr":"0","mgnRatio":"","upl":"0"}
+				]}`,
+			},
+			{
+				"3",
+				`{"uTime":"1700000000000","totalEq":"10000","adjEq":"9500","imr":"0","mmr":"0","mgnRatio":"","details":[
+					{"ccy":"USDT","eq":"1000","cashBal":"1000","availBal":"1000","availEq":"1000","frozenBal":"0","upl":"0"}
+				]}`,
+			},
+			{
+				"4",
+				`{"uTime":"1700000000000","totalEq":"10000","adjEq":"","imr":"","mmr":"","mgnRatio":"","details":[
+					{"ccy":"USDT","eq":"1000","cashBal":"1000","availBal":"1000","availEq":"1000","frozenBal":"0","upl":"0"}
+				]}`,
+			},
+		} {
+			reading, ok := evalBalance(t, tc.acctLv, tc.body)
+			require.False(t, ok, "acctLv=%s 零 mmr/空串应返回 ok=false", tc.acctLv)
+			require.False(t, reading.Triggered, "acctLv=%s", tc.acctLv)
+		}
+	})
+}
+
 // “减仓待执行”期间保证金率又回到安全线：减仓不会再做，原因改成“没有减仓、等待确认后恢复”，不能一直写待执行；
 // 之后比值再跌破阈值，照样补上减仓。
 func TestPendingReasonBecomesUnreducedOnceTheRatioIsSafe(t *testing.T) {

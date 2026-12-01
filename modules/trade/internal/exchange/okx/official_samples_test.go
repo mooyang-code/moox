@@ -277,7 +277,7 @@ func TestBalanceMarginFieldsAcrossAccountLevels(t *testing.T) {
 			name:              "acctLv=2 合约/单币种保证金取 details[USDT] (eq-isoEq)",
 			acctLv:            "2",
 			sampleFile:        "account_balance_acct_lv2.json",
-			wantExchangeEq:    "4500", // eq 5000 - isoEq 500，不含 50000 USD 的现货 BTC
+			wantExchangeEq:    "4500", // eq 4800 - isoEq 300 = 4500，不含 50000 USD 的现货 BTC
 			wantUsedMargin:    "2600",
 			wantMaintMargin:   "3200",
 			wantUniMMR:        "1.35",
@@ -360,6 +360,83 @@ func TestIncrementalPushWithoutSettlementOnAcctLv2PreservesMarginFields(t *testi
 	require.False(t, present.UsedMargin)
 	require.True(t, recorder.accounts[0].UniMMR.IsZero())
 	require.True(t, recorder.accounts[0].RequiresSync)
+}
+
+// 边界：acctLv=2 下 details 多币种顺序（BTC 排在 USDT 前面）与大小写不敏感（小写 usdt），
+// 以及穿仓负 mgnRatio / 负 adjEq / 负 eq-isoEq 与零持仓零 mmr/空串场景。
+func TestBalanceMarginEdgeCasesOrderCaseNegativeAndZero(t *testing.T) {
+	t.Run("acctLv=2 BTC 在前且小写 usdt 仍准确解析", func(t *testing.T) {
+		adapter := wholeAccountAdapter("http://unused")
+		adapter.acctLv = "2"
+		snap, err := adapter.balanceSnapshot(balanceEnvelope{
+			UTime: "1700000000000", TotalEq: "54800",
+			Details: []balanceDetail{
+				{Ccy: "BTC", Eq: "0.5", CashBal: "0.5", AvailBal: "0.5", AvailEq: "0.5", FrozenBal: "0"},
+				{Ccy: "ETH", Eq: "2", CashBal: "2", AvailBal: "2", AvailEq: "2", FrozenBal: "0"},
+				{Ccy: "usdt", Eq: "4800", IsoEq: "300", CashBal: "4900", AvailBal: "1900", AvailEq: "1900", FrozenBal: "2600", Imr: "2600", Mmr: "3200", MgnRatio: "1.35", Upl: "-100"},
+			},
+		})
+		require.NoError(t, err)
+		require.Equal(t, "4500", snap.ExchangeEquity.String())
+		require.Equal(t, "2600", snap.UsedMargin.String())
+		require.Equal(t, "3200", snap.MaintenanceMargin.String())
+		require.Equal(t, "1.35", snap.UniMMR.String())
+		require.True(t, snap.Present.MaintenanceMargin)
+		require.True(t, snap.Present.Equity)
+	})
+
+	t.Run("acctLv=2 穿仓负 mgnRatio 与负 eq-isoEq 保留负号", func(t *testing.T) {
+		adapter := wholeAccountAdapter("http://unused")
+		adapter.acctLv = "2"
+		snap, err := adapter.balanceSnapshot(balanceEnvelope{
+			UTime: "1700000000000", TotalEq: "50000",
+			Details: []balanceDetail{
+				{Ccy: "BTC", Eq: "0.5", CashBal: "0.5", AvailBal: "0.5", AvailEq: "0.5", FrozenBal: "0"},
+				{Ccy: "USDT", Eq: "-120", IsoEq: "30", CashBal: "0", AvailBal: "0", AvailEq: "0", FrozenBal: "0", Imr: "500", Mmr: "400", MgnRatio: "-0.375", Upl: "-120"},
+			},
+		})
+		require.NoError(t, err)
+		require.Equal(t, "-150", snap.ExchangeEquity.String())
+		require.Equal(t, "400", snap.MaintenanceMargin.String())
+		require.Equal(t, "-0.375", snap.UniMMR.String())
+	})
+
+	t.Run("acctLv=3/4 穿仓负 adjEq 与负 mgnRatio 保留负号", func(t *testing.T) {
+		for _, acctLv := range []string{"3", "4"} {
+			adapter := wholeAccountAdapter("http://unused")
+			adapter.acctLv = acctLv
+			snap, err := adapter.balanceSnapshot(balanceEnvelope{
+				UTime: "1700000000000", TotalEq: "1000", AdjEq: "-250.5", Imr: "800", Mmr: "500", MgnRatio: "-0.501",
+				Details: []balanceDetail{
+					{Ccy: "USDT", Eq: "-250.5", CashBal: "0", AvailBal: "0", AvailEq: "0", FrozenBal: "0", Upl: "-250.5"},
+				},
+			})
+			require.NoError(t, err, acctLv)
+			require.Equal(t, "-250.5", snap.ExchangeEquity.String(), acctLv)
+			require.Equal(t, "500", snap.MaintenanceMargin.String(), acctLv)
+			require.Equal(t, "-0.501", snap.UniMMR.String(), acctLv)
+		}
+	})
+
+	t.Run("零持仓零 mmr 与空串 mgnRatio 不产生虚假保证金率", func(t *testing.T) {
+		for _, acctLv := range []string{"2", "3", "4"} {
+			adapter := wholeAccountAdapter("http://unused")
+			adapter.acctLv = acctLv
+			env := balanceEnvelope{
+				UTime: "1700000000000", TotalEq: "10000",
+				Details: []balanceDetail{
+					{Ccy: "USDT", Eq: "10000", IsoEq: "0", CashBal: "10000", AvailBal: "10000", AvailEq: "10000", FrozenBal: "0", Imr: "", Mmr: "", MgnRatio: "", Upl: "0"},
+				},
+			}
+			if acctLv != "2" {
+				env.AdjEq, env.Imr, env.Mmr, env.MgnRatio = "9500", "0", "0", ""
+			}
+			snap, err := adapter.balanceSnapshot(env)
+			require.NoError(t, err, acctLv)
+			require.True(t, snap.MaintenanceMargin.IsZero(), acctLv)
+			require.True(t, snap.UniMMR.IsZero(), acctLv)
+		}
+	})
 }
 
 // 官方持仓样例是保证金（MARGIN）逐仓的，改成永续全仓后核对字段：pos、avgPx、markPx、lever、upl 的名字和含义。
