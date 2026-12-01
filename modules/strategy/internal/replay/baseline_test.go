@@ -313,7 +313,7 @@ func baselineBarRecords(t *testing.T, bars []store.ReplayBar) []any {
 		out = append(out, map[string]any{
 			"bar_end": bar.BarEndTime.Unix(), "status": bar.Status, "skip_reason": bar.SkipReason,
 			"return": bar.Return, "equity": bar.Equity, "turnover": bar.Turnover, "fee": bar.Fee,
-			"spot_value": bar.SpotValue, "swap_value": bar.SwapValue,
+			"spot_value": bar.SpotValue, "swap_value": bar.SwapValue, "swap_gross_value": bar.SwapGrossValue,
 			"holdings": bar.Holdings, "frozen": bar.Frozen, "unfilled": bar.Unfilled, "liquidated": bar.Liquidated,
 			"targets": baselineDecode(t, bar.TargetsJSON), "positions": baselineDecode(t, bar.PositionsJSON), "summary": baselineDecode(t, bar.SummaryJSON),
 		})

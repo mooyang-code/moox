@@ -159,7 +159,7 @@
     "series_tag": "",
     "settle_delay_ms": 800,
     "breaker_threshold": 6,
-    "field_sources": 5,
+    "field_sources": 7,
     "extra_field_ids": [
       "adj_factor",
       "sw_l1",
@@ -187,7 +187,24 @@
       "total_shares",
       "float_shares",
       "dividend_per_share",
-      "is_st"
+      "is_st",
+      "mkt_main_net_inflow",
+      "mkt_main_net_inflow_ratio",
+      "mkt_super_large_net_inflow",
+      "mkt_super_large_net_inflow_ratio",
+      "mkt_large_net_inflow",
+      "mkt_large_net_inflow_ratio",
+      "mkt_mid_net_inflow",
+      "mkt_mid_net_inflow_ratio",
+      "mkt_retail_net_inflow",
+      "mkt_retail_net_inflow_ratio",
+      "cn_money_report_month",
+      "cn_m2_supply",
+      "cn_m2_yoy",
+      "cn_m1_supply",
+      "cn_m1_yoy",
+      "cn_m0_supply",
+      "cn_m0_yoy"
     ],
     "sources": {
       "eastmoney": {
@@ -231,7 +248,7 @@
     "series_tag": "",
     "settle_delay_ms": 800,
     "breaker_threshold": 12,
-    "field_sources": 5,
+    "field_sources": 7,
     "extra_field_ids": [
       "adj_factor",
       "sw_l1",
@@ -259,7 +276,24 @@
       "total_shares",
       "float_shares",
       "dividend_per_share",
-      "is_st"
+      "is_st",
+      "mkt_main_net_inflow",
+      "mkt_main_net_inflow_ratio",
+      "mkt_super_large_net_inflow",
+      "mkt_super_large_net_inflow_ratio",
+      "mkt_large_net_inflow",
+      "mkt_large_net_inflow_ratio",
+      "mkt_mid_net_inflow",
+      "mkt_mid_net_inflow_ratio",
+      "mkt_retail_net_inflow",
+      "mkt_retail_net_inflow_ratio",
+      "cn_money_report_month",
+      "cn_m2_supply",
+      "cn_m2_yoy",
+      "cn_m1_supply",
+      "cn_m1_yoy",
+      "cn_m0_supply",
+      "cn_m0_yoy"
     ],
     "sources": {
       "eastmoney": {
@@ -325,7 +359,7 @@
     "series_tag": "",
     "settle_delay_ms": 800,
     "breaker_threshold": 12,
-    "field_sources": 5,
+    "field_sources": 7,
     "extra_field_ids": [
       "adj_factor",
       "sw_l1",
@@ -353,7 +387,24 @@
       "total_shares",
       "float_shares",
       "dividend_per_share",
-      "is_st"
+      "is_st",
+      "mkt_main_net_inflow",
+      "mkt_main_net_inflow_ratio",
+      "mkt_super_large_net_inflow",
+      "mkt_super_large_net_inflow_ratio",
+      "mkt_large_net_inflow",
+      "mkt_large_net_inflow_ratio",
+      "mkt_mid_net_inflow",
+      "mkt_mid_net_inflow_ratio",
+      "mkt_retail_net_inflow",
+      "mkt_retail_net_inflow_ratio",
+      "cn_money_report_month",
+      "cn_m2_supply",
+      "cn_m2_yoy",
+      "cn_m1_supply",
+      "cn_m1_yoy",
+      "cn_m0_supply",
+      "cn_m0_yoy"
     ],
     "sources": {
       "eastmoney": {

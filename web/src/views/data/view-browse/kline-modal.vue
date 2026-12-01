@@ -5,6 +5,7 @@
         <div class="kline-toolbar">
           <div class="kline-symbol-block">
             <strong>{{ subjectId }}</strong>
+            <span v-if="subtitle" class="kline-subtitle">{{ subtitle }}</span>
             <span>{{ freq }}</span>
             <span>{{ records.length }} 根</span>
           </div>
@@ -24,28 +25,86 @@
                 </template>
               </a-button>
             </a-tooltip>
-            <span>数量</span>
-            <a-input-number
-              v-model="limitModel"
-              class="kline-limit-input"
-              size="small"
-              :min="MIN_KLINE_LIMIT"
-              :max="MAX_KLINE_LIMIT"
-              :step="50"
-              :precision="0"
-            />
-            <a-button size="small" type="outline" :loading="loading" @click="emit('reload')">
-              <template #icon><icon-refresh /></template>
-              应用
-            </a-button>
+            <template v-if="!hideLimitControls">
+              <span>数量</span>
+              <a-input-number
+                v-model="limitModel"
+                class="kline-limit-input"
+                size="small"
+                :min="MIN_KLINE_LIMIT"
+                :max="MAX_KLINE_LIMIT"
+                :step="50"
+                :precision="0"
+              />
+              <a-button size="small" type="outline" :loading="loading" @click="emit('reload')">
+                <template #icon><icon-refresh /></template>
+                应用
+              </a-button>
+            </template>
           </div>
           <div v-if="latest" class="kline-price-strip">
             <span class="kline-last-price" :class="changeClass">{{ formatKlineNumber(latest.close) }}</span>
             <span :class="changeClass">{{ changeText }}</span>
           </div>
         </div>
-        <div v-if="records.length > 0" ref="chartHost" class="kline-chart-host"></div>
-        <a-empty v-else description="当前结果缺少 open/high/low/close 字段，无法生成K线图" />
+        <div v-if="notice" class="kline-notice" role="status">{{ notice }}</div>
+        <div class="kline-indicator-bar">
+          <div class="kline-indicator-group" role="group" aria-label="主图叠加指标">
+            <span class="kline-indicator-label">主图</span>
+            <button
+              v-for="item in KLINE_MAIN_INDICATORS"
+              :key="item.id"
+              type="button"
+              class="kline-indicator-chip"
+              :class="{ 'is-active': isIndicatorEnabled(indicators, item.id) }"
+              :aria-pressed="isIndicatorEnabled(indicators, item.id)"
+              @click="onToggleIndicator(item.id)"
+            >
+              {{ item.label }}
+            </button>
+          </div>
+          <span class="kline-indicator-divider" aria-hidden="true"></span>
+          <div class="kline-indicator-group" role="group" aria-label="副图技术指标">
+            <span class="kline-indicator-label">副图</span>
+            <a-tooltip
+              v-for="item in KLINE_SUB_INDICATORS"
+              :key="item.id"
+              :content="disabledReasonOf(item.id)"
+              :disabled="!disabledReasonOf(item.id)"
+            >
+              <button
+                type="button"
+                class="kline-indicator-chip"
+                :class="{
+                  'is-active': isIndicatorEnabled(indicators, item.id),
+                  'is-disabled': !canEnableIndicator(indicators, item.id)
+                }"
+                :aria-disabled="!canEnableIndicator(indicators, item.id)"
+                :aria-pressed="isIndicatorEnabled(indicators, item.id)"
+                @click="onToggleIndicator(item.id)"
+              >
+                {{ item.label }}
+              </button>
+            </a-tooltip>
+            <span class="kline-indicator-hint">（除 VOL 外最多 {{ MAX_EXTRA_SUB_INDICATORS }} 个）</span>
+          </div>
+          <template v-if="markerCount > 0">
+            <span class="kline-indicator-divider" aria-hidden="true"></span>
+            <div class="kline-indicator-group" role="group" aria-label="回放交易信号">
+              <button
+                type="button"
+                class="kline-indicator-chip kline-signal-toggle"
+                :class="{ 'is-active': showSignals }"
+                :aria-pressed="showSignals"
+                @click="showSignals = !showSignals"
+              >
+                信号 ({{ markerCount }})
+              </button>
+            </div>
+          </template>
+        </div>
+        <div v-if="records.length > 0" ref="chartHost" class="kline-chart-host" :style="chartHostStyle"></div>
+        <a-empty v-else :description="emptyDescription || '当前结果缺少 open/high/low/close 字段，无法生成K线图'" />
       </div>
     </a-spin>
   </a-modal>
@@ -56,16 +115,49 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { Message } from "@arco-design/web-vue";
 import { TooltipShowRule, TooltipShowType, dispose as disposeChartInstance, init as initChart } from "klinecharts";
 import type { Chart } from "klinecharts";
-import { MAX_KLINE_LIMIT, MIN_KLINE_LIMIT, type KlineChartRecord } from "./view-browse-utils";
+import { DEFAULT_KLINE_LIMIT, MAX_KLINE_LIMIT, MIN_KLINE_LIMIT, type KlineChartRecord } from "./view-browse-utils";
+import {
+  KLINE_SIGNAL_GROUP_ID,
+  buildSignalOverlayCreates,
+  ensureSignalOverlayRegistered,
+  type KlineSignalMarker
+} from "./kline-markers";
+import {
+  KLINE_MAIN_INDICATORS,
+  KLINE_SUB_INDICATORS,
+  MAX_EXTRA_SUB_INDICATORS,
+  canEnableIndicator,
+  getIndicatorOption,
+  indicatorCreatePayload,
+  indicatorDisabledReason,
+  inferPricePrecision,
+  isIndicatorEnabled,
+  isMainIndicator,
+  klineChartMinHeight,
+  loadIndicatorSelection,
+  saveIndicatorSelection,
+  toggleIndicator,
+  type KlineIndicatorId,
+  type KlineIndicatorSelection,
+  type KlineMainIndicatorId,
+  type KlineSubIndicatorId,
+  type StorageLike
+} from "./kline-indicators";
 
 const props = defineProps<{
   visible: boolean;
   subjectId: string;
+  subtitle?: string;
   freq: string;
   records: KlineChartRecord[];
   loading: boolean;
   zone: string;
-  limit: number;
+  limit?: number;
+  markers?: KlineSignalMarker[];
+  notice?: string;
+  hideLimitControls?: boolean;
+  focusTimestamp?: number;
+  emptyDescription?: string;
 }>();
 
 const emit = defineEmits<{
@@ -75,8 +167,12 @@ const emit = defineEmits<{
 }>();
 
 const visibleModel = computed({ get: () => props.visible, set: value => emit("update:visible", value) });
-const limitModel = computed({ get: () => props.limit, set: value => emit("update:limit", value) });
-const title = computed(() => (props.subjectId ? `${props.subjectId} K线` : "K线图"));
+const limitModel = computed({ get: () => props.limit ?? DEFAULT_KLINE_LIMIT, set: value => emit("update:limit", value) });
+const markerCount = computed(() => props.markers?.length ?? 0);
+const title = computed(() => {
+  if (!props.subjectId) return "K线图";
+  return props.subtitle ? `${props.subjectId}（${props.subtitle}） K线` : `${props.subjectId} K线`;
+});
 const latest = computed(() => props.records[props.records.length - 1]);
 const previous = computed(() => props.records[props.records.length - 2]);
 const priceChange = computed(() => (latest.value && previous.value ? latest.value.close - previous.value.close : 0));
@@ -90,14 +186,101 @@ const changeText = computed(() => {
 const chartHost = ref<HTMLElement>();
 const playing = ref(false);
 const playbackCursor = ref(0);
+const showSignals = ref(true);
+const indicators = ref<KlineIndicatorSelection>(loadIndicatorSelection(browserStorage()));
+const chartHostStyle = computed(() => ({
+  "--kline-chart-min-height": `${klineChartMinHeight(indicators.value.sub.length)}px`
+}));
 let chart: Chart | null = null;
 let resizeObserver: ResizeObserver | null = null;
 let playbackTimer: ReturnType<typeof setInterval> | null = null;
+let unmounted = false;
+let hasMountedSignals = false;
+const subPaneIds = new Map<KlineSubIndicatorId, string>();
 const PLAYBACK_INTERVAL_MS = 320;
+const CANDLE_PANE_ID = "candle_pane";
+
+function browserStorage(): StorageLike | null {
+  try {
+    return typeof window !== "undefined" ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+function disabledReasonOf(id: KlineIndicatorId): string {
+  return indicatorDisabledReason(indicators.value, id);
+}
+
+function mountMainIndicator(id: KlineMainIndicatorId) {
+  if (!chart) return;
+  chart.createIndicator(indicatorCreatePayload(id), true, { id: CANDLE_PANE_ID });
+}
+
+function mountSubIndicator(id: KlineSubIndicatorId) {
+  if (!chart || subPaneIds.has(id)) return;
+  const option = getIndicatorOption(id);
+  const paneId = chart.createIndicator(indicatorCreatePayload(id), false, {
+    height: option.paneHeight ?? 104,
+    minHeight: option.paneMinHeight ?? 80
+  });
+  if (paneId) subPaneIds.set(id, paneId);
+}
+
+function applySelectedIndicators() {
+  if (!chart) return;
+  for (const id of indicators.value.main) mountMainIndicator(id);
+  for (const id of indicators.value.sub) mountSubIndicator(id);
+}
+
+function syncSignalMarkers(maxTimestamp?: number) {
+  if (!chart) return;
+  if (hasMountedSignals) {
+    chart.removeOverlay({ groupId: KLINE_SIGNAL_GROUP_ID });
+    hasMountedSignals = false;
+  }
+  if (!showSignals.value || !props.markers?.length) return;
+  ensureSignalOverlayRegistered();
+  const overlays = buildSignalOverlayCreates(props.markers, maxTimestamp);
+  if (overlays.length > 0) {
+    chart.createOverlay(overlays, CANDLE_PANE_ID);
+    hasMountedSignals = true;
+  }
+}
+
+function onToggleIndicator(id: KlineIndicatorId) {
+  const { next, enabled, blockedReason } = toggleIndicator(indicators.value, id);
+  if (blockedReason) {
+    Message.warning(blockedReason);
+    return;
+  }
+  indicators.value = next;
+  saveIndicatorSelection(next, browserStorage());
+  if (!chart) return;
+  if (isMainIndicator(id)) {
+    if (enabled) mountMainIndicator(id);
+    else chart.removeIndicator(CANDLE_PANE_ID, id);
+    return;
+  }
+  if (enabled) {
+    mountSubIndicator(id);
+  } else {
+    const paneId = subPaneIds.get(id);
+    if (paneId) {
+      chart.removeIndicator(paneId, id);
+      subPaneIds.delete(id);
+    }
+  }
+  nextTick(() => chart?.resize());
+}
 
 function renderChart() {
+  if (unmounted) return;
   const host = chartHost.value;
-  if (!props.visible || !host || props.records.length === 0) return;
+  if (!props.visible || !host || props.records.length === 0) {
+    disposeChart();
+    return;
+  }
   disposeChart();
   chart = initChart(host, {
     locale: "zh-CN",
@@ -120,10 +303,37 @@ function renderChart() {
           downWickColor: "#26a69a",
           noChangeWickColor: "#9ba8b7"
         },
-        tooltip: { showRule: TooltipShowRule.None, showType: TooltipShowType.Standard, text: { color: "#d9e1ec", size: 12 } }
+        priceMark: {
+          last: {
+            upColor: "#ef5350",
+            downColor: "#26a69a",
+            noChangeColor: "#9ba8b7"
+          }
+        },
+        tooltip: {
+          showRule: TooltipShowRule.FollowCross,
+          showType: TooltipShowType.Standard,
+          custom: [
+            { title: "time", value: "{time}" },
+            { title: "open", value: "{open}" },
+            { title: "high", value: "{high}" },
+            { title: "low", value: "{low}" },
+            { title: "close", value: "{close}" },
+            { title: "change", value: "{change}" },
+            { title: "volume", value: "{volume}" }
+          ],
+          text: { color: "#d9e1ec", size: 12 }
+        }
       },
       indicator: {
-        tooltip: { showRule: TooltipShowRule.None, showName: true, showParams: true, text: { color: "#9ba8b7", size: 12 } }
+        bars: [
+          {
+            upColor: "rgba(239, 83, 80, 0.72)",
+            downColor: "rgba(38, 166, 154, 0.72)",
+            noChangeColor: "rgba(155, 168, 183, 0.72)"
+          }
+        ],
+        tooltip: { showRule: TooltipShowRule.Always, showName: true, showParams: true, text: { color: "#9ba8b7", size: 12 } }
       },
       xAxis: { axisLine: { color: "rgba(160, 174, 192, 0.22)" }, tickText: { color: "#8c9bab" } },
       yAxis: { axisLine: { color: "rgba(160, 174, 192, 0.22)" }, tickText: { color: "#8c9bab" } },
@@ -138,10 +348,14 @@ function renderChart() {
     Message.error("K线图初始化失败");
     return;
   }
-  chart.setPriceVolumePrecision(8, 2);
+  chart.setPriceVolumePrecision(inferPricePrecision(props.records), 2);
   chart.setBarSpace(10);
   chart.applyNewData(props.records);
-  chart.createIndicator("VOL", false, { height: 112, minHeight: 84 });
+  applySelectedIndicators();
+  syncSignalMarkers();
+  if (typeof props.focusTimestamp === "number" && Number.isFinite(props.focusTimestamp)) {
+    chart.scrollToTimestamp?.(props.focusTimestamp);
+  }
   playbackCursor.value = props.records.length;
   resizeObserver = new ResizeObserver(([entry]) => {
     if (chart && entry.contentRect.width > 0 && entry.contentRect.height > 0) chart.resize();
@@ -173,7 +387,9 @@ function togglePlayback() {
 function applyPlaybackFrame() {
   if (!chart || props.records.length === 0) return;
   const cursor = Math.min(props.records.length, Math.max(1, playbackCursor.value));
-  chart.applyNewData(props.records.slice(0, cursor));
+  const slice = props.records.slice(0, cursor);
+  chart.applyNewData(slice);
+  syncSignalMarkers(slice[slice.length - 1]?.timestamp);
 }
 
 function stopPlayback() {
@@ -186,6 +402,8 @@ function disposeChart() {
   stopPlayback();
   resizeObserver?.disconnect();
   resizeObserver = null;
+  subPaneIds.clear();
+  hasMountedSignals = false;
   if (chart) disposeChartInstance(chart);
   chart = null;
 }
@@ -195,14 +413,53 @@ function formatKlineNumber(value: number) {
 }
 
 watch(
-  () => [props.visible, props.records] as const,
-  ([visible]) => {
-    if (visible) nextTick(renderChart);
-    else disposeChart();
+  () => [props.visible, props.records, props.records.length, props.zone] as const,
+  ([visible], prev) => {
+    const wasVisible = prev?.[0] ?? false;
+    if (visible) {
+      // 每次从隐藏态重新打开弹窗（含 keep-alive 复原与多页签修改后）重新同步本地指标偏好，并重置信号展示开关。
+      if (prev && !wasVisible) {
+        indicators.value = loadIndicatorSelection(browserStorage());
+        showSignals.value = true;
+      }
+      nextTick(renderChart);
+    } else {
+      disposeChart();
+    }
   },
-  { deep: true }
+  { immediate: true, flush: "post" }
 );
-onBeforeUnmount(disposeChart);
+
+function currentPlaybackMaxTimestamp(): number | undefined {
+  if (playbackCursor.value > 0 && playbackCursor.value < props.records.length) {
+    return props.records[playbackCursor.value - 1]?.timestamp;
+  }
+  return undefined;
+}
+
+watch(
+  () => [props.markers, showSignals.value] as const,
+  () => {
+    if (!props.visible || !chart) return;
+    syncSignalMarkers(currentPlaybackMaxTimestamp());
+  },
+  { flush: "post" }
+);
+
+watch(
+  () => props.focusTimestamp,
+  ts => {
+    if (props.visible && chart && typeof ts === "number" && Number.isFinite(ts)) {
+      chart.scrollToTimestamp?.(ts);
+    }
+  },
+  { flush: "post" }
+);
+
+onBeforeUnmount(() => {
+  unmounted = true;
+  disposeChart();
+});
 </script>
 
 <style scoped>
@@ -249,6 +506,22 @@ onBeforeUnmount(disposeChart);
   font-size: 18px;
   font-weight: 700;
 }
+.kline-subtitle {
+  padding: 1px 6px;
+  border: 1px solid #2f3b4a;
+  border-radius: 4px;
+  color: #d9e1ec;
+  background: #1b232e;
+}
+.kline-notice {
+  padding: 7px 12px;
+  border: 1px solid rgba(60, 137, 232, 0.35);
+  border-radius: 6px;
+  color: #c8ddf6;
+  font-size: 12px;
+  line-height: 18px;
+  background: rgba(60, 137, 232, 0.12);
+}
 .kline-symbol-block span,
 .kline-control-strip {
   color: #9ba8b7;
@@ -293,11 +566,72 @@ onBeforeUnmount(disposeChart);
 .is-flat {
   color: #9ba8b7;
 }
+.kline-indicator-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  width: 100%;
+  padding: 8px 14px;
+  border: 1px solid #222b35;
+  border-radius: 8px;
+  box-sizing: border-box;
+  background: #131820;
+}
+.kline-indicator-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.kline-indicator-label,
+.kline-indicator-hint {
+  color: #8c9bab;
+  font-size: 12px;
+}
+.kline-indicator-divider {
+  width: 1px;
+  height: 16px;
+  background: #273240;
+}
+.kline-indicator-chip {
+  padding: 2px 9px;
+  border: 1px solid #2f3b4a;
+  border-radius: 4px;
+  color: #b7c4d3;
+  font-size: 12px;
+  line-height: 20px;
+  background: #101318;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    color 0.15s ease,
+    background-color 0.15s ease;
+}
+.kline-indicator-chip:hover:not(.is-disabled) {
+  border-color: #4f6b8a;
+  color: #fff;
+}
+.kline-indicator-chip:focus-visible {
+  outline: 2px solid #59a6ff;
+  outline-offset: 1px;
+}
+.kline-indicator-chip.is-active {
+  border-color: #3c89e8;
+  color: #e6f4ff;
+  background: rgba(60, 137, 232, 0.22);
+}
+.kline-indicator-chip.is-disabled {
+  border-color: #202833;
+  color: #556272;
+  background: #101318;
+  cursor: not-allowed;
+}
 .kline-chart-host {
   width: 100%;
   max-width: 100%;
-  height: min(62vh, 560px);
-  min-height: 420px;
+  min-height: var(--kline-chart-min-height, 420px);
+  height: max(min(62vh, 560px), var(--kline-chart-min-height, 420px));
   box-sizing: border-box;
   overflow: hidden;
   border: 1px solid #222b35;
@@ -313,8 +647,8 @@ onBeforeUnmount(disposeChart);
   .kline-control-strip {
     justify-content: flex-start;
   }
-  .kline-chart-host {
-    min-height: 360px;
+  .kline-indicator-divider {
+    display: none;
   }
 }
 </style>

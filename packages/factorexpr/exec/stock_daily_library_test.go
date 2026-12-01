@@ -174,3 +174,121 @@ func TestValuationLibraryFactors(t *testing.T) {
 	check("pe_ttm", 42, nan)
 	check("pb", 41, closeAt(41)*4e9/1e10)
 }
+
+// 内置宏观与市场资金因子在执行器上的数值检查：
+// 1. cn_m1_m2_spread（回看 30）：M1 同比减 M2 同比，单日或短期缺值沿用前值，连续 30 根缺值返回空；
+// 2. mkt_main_flow_ma / mkt_main_flow_ratio_ma（回看 64，默认 window=5）：
+//   - 窗口前空白历史保持为空（绝不填 0）；
+//   - 连续 1～4 天偶发缺值由 ts_last_valid(..., 5) 沿用前值，不污染后续 window 天；
+//   - 连续 5 天及以上缺值返回空。
+func TestMacroAndMarketFlowLibraryFactors(t *testing.T) {
+	const length = 120
+	nan := math.NaN()
+	data := map[string][]float64{
+		"cn_m1_yoy":                 make([]float64, length),
+		"cn_m2_yoy":                 make([]float64, length),
+		"mkt_main_net_inflow":       make([]float64, length),
+		"mkt_main_net_inflow_ratio": make([]float64, length),
+	}
+	for i := 0; i < length; i++ {
+		data["cn_m1_yoy"][i] = 4.4
+		data["cn_m2_yoy"][i] = 7.1
+		if i < 70 {
+			// 模拟大盘资金流约 120 交易日窗口前的空白历史。
+			data["mkt_main_net_inflow"][i] = nan
+			data["mkt_main_net_inflow_ratio"][i] = nan
+		} else {
+			step := float64(i - 69)
+			data["mkt_main_net_inflow"][i] = step * 1e9
+			data["mkt_main_net_inflow_ratio"][i] = step * 0.5
+		}
+	}
+
+	// 宏观：第 35～39 根短期缺值应沿用前值；第 50～82 根连续 33 根缺值（第 78 根仍在 30 根窗口内，第 79 根起为空）；第 83 根起新值生效。
+	for i := 35; i <= 39; i++ {
+		data["cn_m1_yoy"][i] = nan
+	}
+	for i := 50; i <= 82; i++ {
+		data["cn_m1_yoy"][i] = nan
+	}
+	for i := 83; i < length; i++ {
+		data["cn_m1_yoy"][i] = 6.0
+		data["cn_m2_yoy"][i] = 8.5
+	}
+
+	// 大盘资金流：
+	// - 第 80 根单日缺值（应沿用第 79 根）
+	data["mkt_main_net_inflow"][80] = nan
+	data["mkt_main_net_inflow_ratio"][80] = nan
+	// - 第 90～93 根连续 4 日缺值（仍在 ts_last_valid(..., 5) 窗口内，应沿用第 89 根）
+	for i := 90; i <= 93; i++ {
+		data["mkt_main_net_inflow"][i] = nan
+		data["mkt_main_net_inflow_ratio"][i] = nan
+	}
+	// - 第 100～104 根连续 5 日缺值（第 104 根 ts_last_valid 为空，导致第 104～108 根均值均为 NaN，第 109 根恢复）
+	for i := 100; i <= 104; i++ {
+		data["mkt_main_net_inflow"][i] = nan
+		data["mkt_main_net_inflow_ratio"][i] = nan
+	}
+
+	specs := stockDailySpecs(t, "cn_m1_m2_spread", "mkt_main_flow_ma", "mkt_main_flow_ratio_ma")
+	spread, spreadStart := evalSpec(t, specs["cn_m1_m2_spread"], data, length)
+	if spreadStart != 29 {
+		t.Fatalf("cn_m1_m2_spread 起算位置 = %d，应为 29（回看 30）", spreadStart)
+	}
+	flowMA, flowStart := evalSpec(t, specs["mkt_main_flow_ma"], data, length)
+	if flowStart != 63 {
+		t.Fatalf("mkt_main_flow_ma 起算位置 = %d，应为 63（回看 64）", flowStart)
+	}
+	ratioMA, ratioStart := evalSpec(t, specs["mkt_main_flow_ratio_ma"], data, length)
+	if ratioStart != 63 {
+		t.Fatalf("mkt_main_flow_ratio_ma 起算位置 = %d，应为 63（回看 64）", ratioStart)
+	}
+
+	check := func(name string, got []float64, index int, want float64) {
+		t.Helper()
+		v := got[index]
+		tol := 1e-9 * math.Max(1, math.Abs(want))
+		if math.IsNaN(want) != math.IsNaN(v) || (!math.IsNaN(want) && math.Abs(v-want) > tol) {
+			t.Fatalf("%s 第 %d 根 = %v，应为 %v", name, index, v, want)
+		}
+	}
+
+	// cn_m1_m2_spread
+	check("cn_m1_m2_spread", spread, 29, 4.4-7.1)
+	check("cn_m1_m2_spread", spread, 39, 4.4-7.1)
+	check("cn_m1_m2_spread", spread, 78, 4.4-7.1)
+	check("cn_m1_m2_spread", spread, 79, nan)
+	check("cn_m1_m2_spread", spread, 82, nan)
+	check("cn_m1_m2_spread", spread, 83, 6.0-8.5)
+
+	// 资金流窗口前空白历史保持为空（不会填 0）
+	check("mkt_main_flow_ma", flowMA, 63, nan)
+	check("mkt_main_flow_ma", flowMA, 69, nan)
+	check("mkt_main_flow_ma", flowMA, 73, nan) // 仅 4 根有效值（70～73）
+	check("mkt_main_flow_ratio_ma", ratioMA, 69, nan)
+	check("mkt_main_flow_ratio_ma", ratioMA, 73, nan)
+
+	// 第 74 根集齐 5 根（step 1..5，均值 = 3）
+	check("mkt_main_flow_ma", flowMA, 74, 3e9)
+	check("mkt_main_flow_ratio_ma", ratioMA, 74, 1.5)
+
+	// 第 80 根单日缺值被沿用为第 79 根（step 10）：第 80 根窗口有效序列为 [7, 8, 9, 10, 10] → 均值 8.8
+	check("mkt_main_flow_ma", flowMA, 80, 8.8e9)
+	check("mkt_main_flow_ratio_ma", ratioMA, 80, 4.4)
+	// 第 81 根窗口有效序列为 [8, 9, 10, 10, 12] → 均值 9.8，未受单日缺失污染
+	check("mkt_main_flow_ma", flowMA, 81, 9.8e9)
+	check("mkt_main_flow_ratio_ma", ratioMA, 81, 4.9)
+
+	// 第 90～93 根连续 4 日缺值均沿用第 89 根（step 20）：第 93 根 5 根全是 20 → 均值 20
+	check("mkt_main_flow_ma", flowMA, 93, 20e9)
+	check("mkt_main_flow_ratio_ma", ratioMA, 93, 10.0)
+
+	// 第 100～104 根连续 5 日缺值：第 103 根仍沿用第 99 根（step 30），第 104～108 根为空，第 109 根（step 36..40）恢复为 38
+	check("mkt_main_flow_ma", flowMA, 103, 30e9)
+	check("mkt_main_flow_ma", flowMA, 104, nan)
+	check("mkt_main_flow_ma", flowMA, 108, nan)
+	check("mkt_main_flow_ma", flowMA, 109, 38e9)
+	check("mkt_main_flow_ratio_ma", ratioMA, 104, nan)
+	check("mkt_main_flow_ratio_ma", ratioMA, 109, 19.0)
+}

@@ -319,6 +319,7 @@
 | `strategy list` | 列出策略定义 |
 | `strategy replay bars` | 查看回放逐期明细 |
 | `strategy replay cancel` | 取消回放 |
+| `strategy replay events` | 查看回放单标的仓位变动与清算事件 |
 | `strategy replay list` | 列出策略历史回放 |
 | `strategy replay show` | 查看一次回放 |
 | `strategy replay start` | 开始一次策略历史回放（支持现货、永续与混合市场） |

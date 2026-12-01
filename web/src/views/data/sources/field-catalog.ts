@@ -9,7 +9,7 @@ export type FieldLandedFilter = "" | "landed" | "spec_only";
 export const UNGROUPED_LABEL = "未分组";
 
 /** 左侧一级分组的固定业务展示顺序；未列出的自定义分组排在「未分组」之前。 */
-const GROUP_ORDER = ["行情价格", "成交估值", "合约指标", "复权", "行业", "财务数据", "标识信息"];
+const GROUP_ORDER = ["行情价格", "成交估值", "合约指标", "复权", "行业", "财务数据", "市场资金", "宏观经济", "标识信息"];
 
 export interface FieldExtraScope {
   provider_id: string;

@@ -80,6 +80,13 @@ func init() {
 			Flags: []rpcFlag{reqFlag("replay-id", "replay_id", "回放 ID")}},
 		rpcSpec{Path: []string{"strategy", "replay", "bars"}, Short: "查看回放逐期明细", Service: strategyMgr, Method: "ListReplayBars", Page: rpcPageSize,
 			Flags: []rpcFlag{reqFlag("replay-id", "replay_id", "回放 ID"), boolFlag("brief", "brief", "只返回摘要")}},
+		rpcSpec{Path: []string{"strategy", "replay", "events"}, Short: "查看回放单标的仓位变动与清算事件", Service: strategyMgr, Method: "ListReplayInstrumentEvents",
+			Flags: []rpcFlag{
+				reqFlag("replay-id", "replay_id", "回放 ID"),
+				reqFlag("instrument-id", "instrument_id", "标的 ID（不含市场后缀）"),
+				strFlag("market", "market", "市场（spot | swap | equity；单市场回放可省略，多市场回放必填）"),
+				strFlag("frequency", "frequency", "可选：K 线周期（如 1d / 1h / 5m），用于换算 bar_start_time"),
+			}},
 		rpcSpec{Path: []string{"strategy", "replay", "cancel"}, Short: "取消回放", Service: strategyMgr, Method: "CancelReplay",
 			Flags: []rpcFlag{reqFlag("replay-id", "replay_id", "回放 ID")}},
 

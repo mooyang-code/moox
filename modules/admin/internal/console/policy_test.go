@@ -75,6 +75,7 @@ func TestMethodSpacePolicyThreeTierMatrix(t *testing.T) {
 		{"strategy", "ListStrategyResults", servicecatalog.SpacePolicyRequired},
 		{"strategy", "ListReplays", servicecatalog.SpacePolicyRequired},
 		{"strategy", "ListReplayBars", servicecatalog.SpacePolicyRequired},
+		{"strategy", "ListReplayInstrumentEvents", servicecatalog.SpacePolicyRequired},
 
 		// ActivityLog space_optional
 		{"activity", "ListActivityLogs", servicecatalog.SpacePolicyOptional},

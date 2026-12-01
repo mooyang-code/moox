@@ -687,6 +687,8 @@ components:
             read_only: true
           - name: ListReplayBars
             read_only: true
+          - name: ListReplayInstrumentEvents
+            read_only: true
           - name: CancelReplay
           - name: GetStrategyDisplaySettings
             read_only: true

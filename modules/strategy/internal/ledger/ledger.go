@@ -93,9 +93,11 @@ type Outcome struct {
 	BuyScale *float64 `json:"buy_scale,omitempty"`
 	// Bankrupt 只在权益首次降到不超过 0 的那一期为真（模拟爆仓）；此后各期空仓。
 	Bankrupt bool `json:"bankrupt,omitempty"`
-	// SpotValue 是期末现货类持仓的市值之和；SwapValue 是永续持仓的净名义价值（多头为正，空头为负）。
-	SpotValue float64 `json:"spot_value"`
-	SwapValue float64 `json:"swap_value"`
+	// SpotValue 是期末现货类持仓的市值之和；SwapValue 是永续持仓的净名义价值（多头为正，空头为负）；
+	// SwapGrossValue 是永续持仓的总名义价值之和（绝对值相加，多空不抵消）。
+	SpotValue      float64 `json:"spot_value"`
+	SwapValue      float64 `json:"swap_value"`
+	SwapGrossValue float64 `json:"swap_gross_value"`
 }
 
 func isSwapKey(key string) bool {
@@ -126,16 +128,18 @@ func (l *Ledger) Holdings() int {
 	return len(l.Positions)
 }
 
-// values 返回期末现货类持仓的市值之和与永续持仓的净名义价值。
-func (l *Ledger) values() (spot, swap float64) {
+// values 返回期末现货类持仓的市值之和、永续持仓的净名义价值与总名义价值（按绝对值相加）。
+func (l *Ledger) values() (spot, swapNet, swapGross float64) {
 	for _, key := range l.sortedIDs() {
+		value := l.Positions[key].Value
 		if isSwapKey(key) {
-			swap += l.Positions[key].Value
+			swapNet += value
+			swapGross += math.Abs(value)
 		} else {
-			spot += l.Positions[key].Value
+			spot += value
 		}
 	}
-	return spot, swap
+	return spot, swapNet, swapGross
 }
 
 // Step 推进一期，等于依次调用 Mark 与 Rebalance（不能与它们混用）。
@@ -230,7 +234,7 @@ func (l *Ledger) rebalance(outcome Outcome, step Step) Outcome {
 	dust := dustRatio * math.Max(outcome.EquityBefore, 1)
 	if !step.OK {
 		outcome.EquityAfter = outcome.EquityBefore
-		outcome.SpotValue, outcome.SwapValue = l.values()
+		outcome.SpotValue, outcome.SwapValue, outcome.SwapGrossValue = l.values()
 		return outcome
 	}
 	for _, id := range l.sortedIDs() {
@@ -412,7 +416,7 @@ func (l *Ledger) rebalance(outcome Outcome, step Step) Outcome {
 	}
 	sortKeys(outcome.Unfilled)
 	outcome.EquityAfter = l.Equity()
-	outcome.SpotValue, outcome.SwapValue = l.values()
+	outcome.SpotValue, outcome.SwapValue, outcome.SwapGrossValue = l.values()
 	if outcome.EquityBefore > 0 {
 		// 单边换手：成交额（买卖之和）/ 2 / 成交前权益，与实时结果的 Σ|w_new − w_old| / 2 口径一致。
 		outcome.Turnover = outcome.Traded / 2 / outcome.EquityBefore

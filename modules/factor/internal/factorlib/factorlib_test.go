@@ -24,6 +24,8 @@ func TestRepositoryLibrariesCompile(t *testing.T) {
 			"chip_profit_ratio": 500, "chip_avg_cost": 500, "chip_concentration": 500,
 			// 估值类：股本与每股股利取最近 20 根里最后一个有值的。
 			"total_mv": 20, "float_mv": 20, "pe_ttm": 20, "pb": 20, "ps_ttm": 20, "dv_ratio": 20,
+			// 宏观类与市场资金类：M1-M2 剪刀差回看 30；大盘资金流均值按 window 上限 60 与 ts_last_valid(5) 推导为 64。
+			"cn_m1_m2_spread": 30, "mkt_main_flow_ma": 64, "mkt_main_flow_ratio_ma": 64,
 		},
 		"../../../../examples/factors": {"bias": 120, "cci": 239, "ma_fast": 60, "ma_slow": 240, "channel": 120},
 	}

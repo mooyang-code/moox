@@ -1,6 +1,6 @@
-# 因子库（表达式写法）：A 股日线因子，用到日线附加字段（后复权因子 adj_factor、fin_ 开头的财务字段、换手率 turnover_rate、股本与每股股利）。
+# 因子库（表达式写法）：A 股日线因子，用到日线附加字段（后复权因子 adj_factor、fin_ 开头的财务字段、换手率 turnover_rate、股本与每股股利、大盘资金流 mkt_*、宏观货币供应量 cn_*）。
 # 只能用在带这些字段的日线数据集上，字段口径见 docs/模块/采集.md 第 4a、4b 节。
-# 格式同 xbx.yaml。分类：动量类（momentum）、基本面类（fundamental）、筹码类（chip）、估值类（valuation）。
+# 格式同 xbx.yaml。分类：动量类（momentum）、基本面类（fundamental）、筹码类（chip）、估值类（valuation）、宏观类（macro）、市场资金类（market_flow）。
 - factor_id: mom_adj
   name: 复权涨幅
   category_id: momentum
@@ -110,3 +110,33 @@
   category_name: 估值类
   spec: |
     output: ts_last_valid(dividend_per_share, 20) / close * 100
+
+# 宏观类（macro）：基于央行月度货币供应量同比（按次月 16 日起生效并广播至日线），衡量宏观流动性剪刀差。
+# 用 ts_last_valid(..., 30) 兜底偶发单日缺值。
+- factor_id: cn_m1_m2_spread
+  name: M1-M2 同比剪刀差
+  category_id: macro
+  category_name: 宏观类
+  spec: |
+    output: ts_last_valid(cn_m1_yoy, 30) - ts_last_valid(cn_m2_yoy, 30)
+
+# 市场资金类（market_flow）：基于沪深两市大盘主力净流入额与净流入占比（近约 120 个交易日窗口）。
+# 先用 ts_last_valid(..., 5) 兜底连续不超过 4 个交易日的偶发缺值再求均值，避免单日缺值污染之后 window 天；
+# 不用 fill_nan(..., 0)，避免把约 120 个交易日窗口之前的空白历史填成 0 误导长回放。
+- factor_id: mkt_main_flow_ma
+  name: 大盘主力净流入均值
+  category_id: market_flow
+  category_name: 市场资金类
+  spec: |
+    params:
+      window: {type: int, min: 2, max: 60, default: 5}
+    output: ts_mean(ts_last_valid(mkt_main_net_inflow, 5), window)
+
+- factor_id: mkt_main_flow_ratio_ma
+  name: 大盘主力净流入占比均值
+  category_id: market_flow
+  category_name: 市场资金类
+  spec: |
+    params:
+      window: {type: int, min: 2, max: 60, default: 5}
+    output: ts_mean(ts_last_valid(mkt_main_net_inflow_ratio, 5), window)

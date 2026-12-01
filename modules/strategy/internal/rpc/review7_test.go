@@ -22,9 +22,10 @@ func TestReplayLookupMapsSpaceAndStoreErrors(t *testing.T) {
 	other := trpc.BackgroundContext()
 	trpc.SetMetaData(other, "x-space-id", []byte("stock"))
 	for name, code := range map[string]commonpb.ErrorCode{
-		"GetReplay":      mustCode(h.service.GetReplay(other, &strategypb.GetReplayReq{ReplayId: id})),
-		"ListReplayBars": mustCode(h.service.ListReplayBars(other, &strategypb.ListReplayBarsReq{ReplayId: id})),
-		"CancelReplay":   mustCode(h.service.CancelReplay(other, &strategypb.CancelReplayReq{ReplayId: id})),
+		"GetReplay":                  mustCode(h.service.GetReplay(other, &strategypb.GetReplayReq{ReplayId: id})),
+		"ListReplayBars":             mustCode(h.service.ListReplayBars(other, &strategypb.ListReplayBarsReq{ReplayId: id})),
+		"ListReplayInstrumentEvents": mustCode(h.service.ListReplayInstrumentEvents(other, &strategypb.ListReplayInstrumentEventsReq{ReplayId: id, InstrumentId: "BTC-USDT", Market: "spot"})),
+		"CancelReplay":               mustCode(h.service.CancelReplay(other, &strategypb.CancelReplayReq{ReplayId: id})),
 	} {
 		if code != commonpb.ErrorCode_INVALID_PARAM {
 			t.Fatalf("%s 跨空间访问应返回参数无效：%v", name, code)
@@ -35,9 +36,10 @@ func TestReplayLookupMapsSpaceAndStoreErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, code := range map[string]commonpb.ErrorCode{
-		"GetReplay":      mustCode(h.service.GetReplay(h.ctx, &strategypb.GetReplayReq{ReplayId: id})),
-		"ListReplayBars": mustCode(h.service.ListReplayBars(h.ctx, &strategypb.ListReplayBarsReq{ReplayId: id})),
-		"CancelReplay":   mustCode(h.service.CancelReplay(h.ctx, &strategypb.CancelReplayReq{ReplayId: id})),
+		"GetReplay":                  mustCode(h.service.GetReplay(h.ctx, &strategypb.GetReplayReq{ReplayId: id})),
+		"ListReplayBars":             mustCode(h.service.ListReplayBars(h.ctx, &strategypb.ListReplayBarsReq{ReplayId: id})),
+		"ListReplayInstrumentEvents": mustCode(h.service.ListReplayInstrumentEvents(h.ctx, &strategypb.ListReplayInstrumentEventsReq{ReplayId: id, InstrumentId: "BTC-USDT", Market: "spot"})),
+		"CancelReplay":               mustCode(h.service.CancelReplay(h.ctx, &strategypb.CancelReplayReq{ReplayId: id})),
 	} {
 		if code != commonpb.ErrorCode_INNER_ERR {
 			t.Fatalf("%s 查询阶段的存储错误应返回内部错误：%v", name, code)

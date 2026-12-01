@@ -507,6 +507,7 @@ func TestStrategyUnifiedPagination(t *testing.T) {
 		bar := store.ReplayBar{
 			ReplayID: replayID, BarEndTime: h.now.Add(time.Duration(i+1) * time.Hour), Status: store.StatusOK,
 			TargetsJSON: []byte(`[]`), PositionsJSON: []byte(`{}`), SummaryJSON: []byte(`{}`), ParamsJSON: []byte(`{}`), Equity: 1.0,
+			SwapValue: -0.2, SwapGrossValue: 1.6,
 		}
 		if err := h.service.Store.AppendReplayBar(h.ctx, bar); err != nil {
 			t.Fatal(err)
@@ -514,12 +515,15 @@ func TestStrategyUnifiedPagination(t *testing.T) {
 	}
 	bp1, _ := h.service.ListReplayBars(h.ctx, &strategypb.ListReplayBarsReq{ReplayId: replayID, Page: &commonpb.Page{Page: 1, Size: 2}})
 	requireOK(t, int32(bp1.GetRetInfo().GetCode()), bp1.GetRetInfo().GetMsg())
-	if len(bp1.GetBars()) != 2 {
-		t.Fatalf("ListReplayBars page 1 len=%d", len(bp1.GetBars()))
+	if len(bp1.GetBars()) != 2 || bp1.GetBars()[0].GetSwapGrossValue() != 1.6 {
+		t.Fatalf("ListReplayBars page 1 len=%d swap_gross_value=%v", len(bp1.GetBars()), bp1.GetBars()[0].GetSwapGrossValue())
 	}
 	assertPage("ListReplayBars p1", bp1.GetPageResult(), 1, 2, 3, true)
 	bpBrief, _ := h.service.ListReplayBars(h.ctx, &strategypb.ListReplayBarsReq{ReplayId: replayID, Brief: true, Page: &commonpb.Page{Page: 1, Size: 1000}})
 	requireOK(t, int32(bpBrief.GetRetInfo().GetCode()), bpBrief.GetRetInfo().GetMsg())
+	if len(bpBrief.GetBars()) != 3 || bpBrief.GetBars()[0].GetSwapGrossValue() != 1.6 {
+		t.Fatalf("ListReplayBars brief swap_gross_value=%v", bpBrief.GetBars()[0].GetSwapGrossValue())
+	}
 	assertPage("ListReplayBars brief", bpBrief.GetPageResult(), 1, 1000, 3, false)
 	bpFullClamped, _ := h.service.ListReplayBars(h.ctx, &strategypb.ListReplayBarsReq{ReplayId: replayID, Brief: false, Page: &commonpb.Page{Page: 1, Size: 500}})
 	requireOK(t, int32(bpFullClamped.GetRetInfo().GetCode()), bpFullClamped.GetRetInfo().GetMsg())

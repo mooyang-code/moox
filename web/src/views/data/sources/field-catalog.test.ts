@@ -202,6 +202,53 @@ describe("mergeFieldCatalog", () => {
     expect(filteredGroups.find(g => g.key === "行情价格")?.count).toBe(0);
   });
 
+  it("places 市场资金 and 宏观经济 groups right after 财务数据 and before 标识信息", () => {
+    const items = mergeFieldCatalog({
+      spaceId: "stockcn",
+      baseFields: [...baseFields, { field_id: "symbol", display_name: "标的", group: "标识信息", value_type: "string" }],
+      extraFields: [
+        ...extraFields,
+        {
+          field_id: "cn_m2_yoy",
+          display_name: "M2 同比增长",
+          group: "宏观经济",
+          market_id: "stockcn",
+          instrument_type: "equity",
+          frequencies: ["1d"],
+          provider_id: "eastmoney_macro_money",
+          provider_name: "东方财富货币供应量",
+          value_type: "double",
+          fill: "prev"
+        },
+        {
+          field_id: "mkt_main_net_inflow",
+          display_name: "大盘主力净流入额",
+          group: "市场资金",
+          market_id: "stockcn",
+          instrument_type: "equity",
+          frequencies: ["1d"],
+          provider_id: "eastmoney_fund_flow",
+          provider_name: "东方财富大盘资金流",
+          value_type: "double",
+          fill: "prev"
+        }
+      ],
+      datasetBundles: [{ dataset: financialRecordDataset, columns: recordColumns }]
+    });
+
+    const groups = buildFieldGroupItems(items, items);
+    expect(groups.map(g => g.key)).toEqual([
+      "行情价格",
+      "成交估值",
+      "复权",
+      "财务数据",
+      "市场资金",
+      "宏观经济",
+      "标识信息",
+      UNGROUPED_LABEL
+    ]);
+  });
+
   it("filters by provider, landed state, valueType, and keyword across aliases/datasets/providers", () => {
     const items = mergeFieldCatalog({
       spaceId: "stockcn",

@@ -51,12 +51,14 @@
           "equity_before": 100,
           "fee": 0.0999,
           "spot_value": 99.9001,
+          "swap_gross_value": 0,
           "swap_value": 0,
           "traded": 99.9001,
           "turnover": 0.4995
         },
         "skip_reason": ""
       },
+      "swap_gross_value": 0,
       "swap_value": 0,
       "targets": [
         {
@@ -125,12 +127,14 @@
           "equity_before": 99.9001,
           "fee": 0,
           "spot_value": 99.9001,
+          "swap_gross_value": 0,
           "swap_value": 0,
           "traded": 0,
           "turnover": 0
         },
         "skip_reason": "no_data"
       },
+      "swap_gross_value": 0,
       "swap_value": 0,
       "targets": [],
       "turnover": 0,
@@ -193,12 +197,14 @@
           "equity_before": 107.3001,
           "fee": 0,
           "spot_value": 107.3001,
+          "swap_gross_value": 0,
           "swap_value": 0,
           "traded": 0,
           "turnover": 0
         },
         "skip_reason": ""
       },
+      "swap_gross_value": 0,
       "swap_value": 0,
       "targets": [
         {
@@ -267,12 +273,14 @@
           "equity_before": 107.3001,
           "fee": 0,
           "spot_value": 107.3001,
+          "swap_gross_value": 0,
           "swap_value": 0,
           "traded": 0,
           "turnover": 0
         },
         "skip_reason": "no_data"
       },
+      "swap_gross_value": 0,
       "swap_value": 0,
       "targets": [],
       "turnover": 0,
@@ -338,12 +346,14 @@
           "equity_before": 96.2001,
           "fee": 0.1922,
           "spot_value": 96.0079,
+          "swap_gross_value": 0,
           "swap_value": 0,
           "traded": 192.208,
           "turnover": 0.999
         },
         "skip_reason": ""
       },
+      "swap_gross_value": 0,
       "swap_value": 0,
       "targets": [
         {
@@ -412,12 +422,14 @@
           "equity_before": 96.9136,
           "fee": 0,
           "spot_value": 96.9136,
+          "swap_gross_value": 0,
           "swap_value": 0,
           "traded": 0,
           "turnover": 0
         },
         "skip_reason": ""
       },
+      "swap_gross_value": 0,
       "swap_value": 0,
       "targets": [
         {

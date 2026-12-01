@@ -26,6 +26,7 @@ import {
   listStrategyResults,
   listStrategyTargets,
   listReplayBars,
+  listReplayInstrumentEvents,
   startReplay,
   validateStrategy
 } from "./strategy";
@@ -231,7 +232,17 @@ describe("strategy API", () => {
 
   it("reads replay bars in brief or full pages", async () => {
     call.mockResolvedValueOnce({
-      bars: [{ bar_end_time: "t", equity: 1.2, holdings: 3, skip_reason: "no_data" }],
+      bars: [
+        {
+          bar_end_time: "t",
+          equity: 1.2,
+          spot_value: 0.4,
+          swap_value: -0.2,
+          swap_gross_value: 1.6,
+          holdings: 3,
+          skip_reason: "no_data"
+        }
+      ],
       page_result: { page: 2, size: 2000, total: 1, has_more: false }
     });
     const page = await listReplayBars("p1", { page: 2, size: 2000, brief: true });
@@ -240,8 +251,54 @@ describe("strategy API", () => {
       page: { page: 2, size: 2000 },
       brief: true
     });
-    expect(page.items[0]).toMatchObject({ equity: 1.2, holdings: 3, skip_reason: "no_data", targets: [] });
+    expect(page.items[0]).toMatchObject({
+      equity: 1.2,
+      spot_value: 0.4,
+      swap_value: -0.2,
+      swap_gross_value: 1.6,
+      holdings: 3,
+      skip_reason: "no_data",
+      targets: []
+    });
     expect(page.page).toMatchObject({ page: 2, size: 2000, total: 1, has_more: false });
+  });
+
+  it("reads replay instrument events with market and frequency parameters", async () => {
+    call.mockResolvedValueOnce({
+      events: [
+        {
+          bar_end_time: "1788310800000",
+          bar_start_time: "1788307200000",
+          action: "open_long",
+          prev_quantity: 0,
+          quantity: 1.5,
+          price: 100.5,
+          value: 150.75
+        }
+      ]
+    });
+    const events = await listReplayInstrumentEvents("p1", {
+      instrument_id: "BTC-USDT",
+      market: "swap",
+      frequency: "1h"
+    });
+    expect(call).toHaveBeenLastCalledWith("strategy", "ListReplayInstrumentEvents", {
+      replay_id: "p1",
+      instrument_id: "BTC-USDT",
+      market: "swap",
+      frequency: "1h"
+    });
+    expect(events).toEqual([
+      {
+        bar_end_time: "1788310800000",
+        bar_start_time: "1788307200000",
+        action: "open_long",
+        prev_quantity: 0,
+        quantity: 1.5,
+        price: 100.5,
+        value: 150.75
+      }
+    ]);
   });
 
   it("silences the global error toast for background polling requests", async () => {

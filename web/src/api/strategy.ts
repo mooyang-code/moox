@@ -6,6 +6,7 @@ import type {
   InstrumentWeight,
   Replay,
   ReplayBar,
+  ReplayInstrumentEvent,
   StartedReplay,
   StartReplayRequest,
   Strategy,
@@ -156,6 +157,7 @@ function normalizeReplayBar(value: any): ReplayBar {
     fee: Number(value?.fee ?? 0),
     spot_value: Number(value?.spot_value ?? 0),
     swap_value: Number(value?.swap_value ?? 0),
+    swap_gross_value: Number(value?.swap_gross_value ?? 0),
     holdings: Number(value?.holdings ?? 0),
     frozen: Number(value?.frozen ?? 0),
     skip_reason: value?.skip_reason ?? "",
@@ -439,6 +441,35 @@ export async function listReplayBars(replay_id: string, params: Page & { brief?:
     items: (response.bars ?? []).map(normalizeReplayBar),
     page: normalizePageResult(response.page_result, page)
   };
+}
+
+function normalizeReplayInstrumentEvent(raw: any): ReplayInstrumentEvent {
+  return {
+    bar_end_time: instant(raw?.bar_end_time),
+    bar_start_time: instant(raw?.bar_start_time),
+    action: raw?.action ?? "",
+    prev_quantity: Number(raw?.prev_quantity ?? 0),
+    quantity: Number(raw?.quantity ?? 0),
+    price: Number(raw?.price ?? 0),
+    value: Number(raw?.value ?? 0)
+  };
+}
+
+/** 读取单标的在整次回放区间内的仓位变动与缺价清算事件（按市场隔离）。 */
+export async function listReplayInstrumentEvents(
+  replay_id: string,
+  params: { instrument_id: string; market?: string; frequency?: string }
+): Promise<ReplayInstrumentEvent[]> {
+  const response = await callStrategy<
+    { replay_id: string; instrument_id: string; market?: string; frequency?: string },
+    { events?: ReplayInstrumentEvent[] }
+  >("ListReplayInstrumentEvents", {
+    replay_id,
+    instrument_id: params.instrument_id,
+    ...(params.market ? { market: params.market } : {}),
+    ...(params.frequency ? { frequency: params.frequency } : {})
+  });
+  return (response.events ?? []).map(normalizeReplayInstrumentEvent);
 }
 
 export async function cancelReplay(replay_id: string) {

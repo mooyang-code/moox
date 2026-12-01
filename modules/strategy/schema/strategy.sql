@@ -210,8 +210,8 @@ CREATE TABLE IF NOT EXISTS t_strategy_replays (
 CREATE INDEX IF NOT EXISTS idx_t_strategy_replays_space ON t_strategy_replays (c_space_id, c_ctime);
 
 -- 回放每期一行：目标、理论持仓账本、摘要与曲线字段，随所属回放清理；c_spot_value 是期末现货类持仓市值之和，
--- c_swap_value 是永续持仓的净名义价值（多头为正、空头为负）；c_params_json 是这一期因子实际生效的、由回放逐期提交的可变成员参数
--- （只有“因子现算”来源的调参策略有内容，其余为 {}）
+-- c_swap_value 是永续持仓的净名义价值（多头为正、空头为负），c_swap_gross_value 是永续持仓的总名义价值之和（按绝对值相加）；
+-- c_params_json 是这一期因子实际生效的、由回放逐期提交的可变成员参数（只有“因子现算”来源的调参策略有内容，其余为 {}）
 CREATE TABLE IF NOT EXISTS t_strategy_replay_bars (
     c_replay_id TEXT NOT NULL,
     c_bar_end_time INTEGER NOT NULL,
@@ -226,6 +226,7 @@ CREATE TABLE IF NOT EXISTS t_strategy_replay_bars (
     c_fee REAL,
     c_spot_value REAL NOT NULL DEFAULT 0,
     c_swap_value REAL NOT NULL DEFAULT 0,
+    c_swap_gross_value REAL NOT NULL DEFAULT 0,
     c_holdings INTEGER NOT NULL DEFAULT 0,
     c_frozen INTEGER NOT NULL DEFAULT 0,
     c_skip_reason TEXT NOT NULL DEFAULT '',

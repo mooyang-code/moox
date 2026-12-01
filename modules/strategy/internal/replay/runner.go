@@ -881,7 +881,7 @@ func (r *Runner) writeBar(ctx context.Context, replayID string, barEnd time.Time
 	return r.Store.AppendReplayBar(ctx, store.ReplayBar{
 		ReplayID: replayID, BarEndTime: barEnd, Status: decision.Status, TargetsJSON: targetsJSON, PositionsJSON: positions, SummaryJSON: summary, ParamsJSON: paramsJSON,
 		Return: round4(barReturn), Equity: round4(outcome.EquityAfter), Turnover: round4(outcome.Turnover), Fee: round4(outcome.Fee),
-		SpotValue: round4(outcome.SpotValue), SwapValue: round4(outcome.SwapValue), Holdings: book.Holdings(), Frozen: frozen, SkipReason: decision.SkipReason, Unfilled: len(outcome.Unfilled), Liquidated: len(outcome.Liquidated),
+		SpotValue: round4(outcome.SpotValue), SwapValue: round4(outcome.SwapValue), SwapGrossValue: round4(outcome.SwapGrossValue), Holdings: book.Holdings(), Frozen: frozen, SkipReason: decision.SkipReason, Unfilled: len(outcome.Unfilled), Liquidated: len(outcome.Liquidated),
 	})
 }
 

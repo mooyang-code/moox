@@ -2,6 +2,7 @@ package replay
 
 import (
 	"math"
+	"time"
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/ledger"
 )
@@ -46,7 +47,7 @@ func roundedOutcome(o ledger.Outcome) ledger.Outcome {
 	o.Traded, o.Fee, o.Turnover = round4(o.Traded), round4(o.Fee), round4(o.Turnover)
 	o.Slippage = round4(o.Slippage)
 	o.BuyScale = round4Ptr(o.BuyScale)
-	o.SpotValue, o.SwapValue = round4(o.SpotValue), round4(o.SwapValue)
+	o.SpotValue, o.SwapValue, o.SwapGrossValue = round4(o.SpotValue), round4(o.SwapValue), round4(o.SwapGrossValue)
 	return o
 }
 
@@ -56,5 +57,21 @@ func (m Metrics) rounded() Metrics {
 	m.TotalReturn, m.MaxDrawdown = round4(m.TotalReturn), round4(m.MaxDrawdown)
 	m.AverageTurnover, m.AverageHoldings, m.TotalFee = round4(m.AverageTurnover), round4(m.AverageHoldings), round4(m.TotalFee)
 	m.AnnualizedReturn = round4Ptr(m.AnnualizedReturn)
+	m.AnnualizedVolatility = round4Ptr(m.AnnualizedVolatility)
+	m.SharpeRatio = round4Ptr(m.SharpeRatio)
+	m.SortinoRatio = round4Ptr(m.SortinoRatio)
+	m.CalmarRatio = round4Ptr(m.CalmarRatio)
+	m.BarWinRate = round4Ptr(m.BarWinRate)
+	m.BarPayoffRatio = round4Ptr(m.BarPayoffRatio)
+	if m.MaxDrawdown <= 0 {
+		// 微小回撤修约后归零时，同步清空回撤起止区间与卡玛比率，避免输出 max_drawdown=0 却伴随巨额卡玛比率的矛盾结果。
+		m.MaxDrawdown = 0
+		m.CalmarRatio = nil
+		m.MaxDrawdownPeakAt = time.Time{}
+		m.MaxDrawdownTroughAt = time.Time{}
+		m.MaxDrawdownRecoveredAt = time.Time{}
+		m.MaxDrawdownBars = 0
+		m.MaxDrawdownRecoveryBars = nil
+	}
 	return m
 }

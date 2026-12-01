@@ -10,6 +10,8 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
 	"github.com/mooyang-code/moox/modules/collector/internal/sources/binance"
 	"github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn/eastmoney"
+	"github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn/eastmoneyfundflow"
+	"github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn/eastmoneymacro"
 	"github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn/eastmoneyselect"
 	"github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn/eastmoneyturnover"
 	"github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn/sina"
@@ -98,7 +100,7 @@ func build() *marketdata.Catalog {
 			}
 			return tdx.New(tdx.Config{Host: host, Port: port, Timeout: s.RateLimit.RequestTimeout, RateLimit: s.RateLimit, MaxBarsPerRequest: s.MaxBarsPerRequest}), nil
 		}),
-		// A 股日线的附加字段来源（复权、行业、财务、换手率、股本）：不取 K 线、不进路由配置，限速参数来自各自的数据源配置文件。
+		// A 股日线的附加字段来源（复权、行业、财务、换手率、股本、大盘资金流、宏观货币）：不取 K 线、不进路由配置，限速参数来自各自的数据源配置文件。
 		entry(stockcn, marketdata.InstrumentEquity, "sina_hfq", "hfq_http", func(deps marketdata.Deps) (marketdata.MarketProvider, error) {
 			return sinahfq.New(sinahfq.Config{RateLimit: deps.Settings.RateLimit}), nil
 		}),
@@ -113,6 +115,12 @@ func build() *marketdata.Catalog {
 		}),
 		entry(stockcn, marketdata.InstrumentEquity, "eastmoney_select", "select_http", func(deps marketdata.Deps) (marketdata.MarketProvider, error) {
 			return eastmoneyselect.New(eastmoneyselect.Config{RateLimit: deps.Settings.RateLimit}), nil
+		}),
+		entry(stockcn, marketdata.InstrumentEquity, "eastmoney_fund_flow", "fund_flow_http", func(deps marketdata.Deps) (marketdata.MarketProvider, error) {
+			return eastmoneyfundflow.New(eastmoneyfundflow.Config{RateLimit: deps.Settings.RateLimit}), nil
+		}),
+		entry(stockcn, marketdata.InstrumentEquity, "eastmoney_macro_money", "macro_money_http", func(deps marketdata.Deps) (marketdata.MarketProvider, error) {
+			return eastmoneymacro.New(eastmoneymacro.Config{RateLimit: deps.Settings.RateLimit}), nil
 		}),
 		// 港股股票：K 线来源按 config/markets/stockhk/route.yaml 分配，东方财富是主源，只取 K 线；腾讯备源在下面。
 		routedEntry(stockhk, marketdata.InstrumentEquity, "eastmoney", hkeastmoney.DefaultSourceID, func(deps marketdata.Deps) (marketdata.MarketProvider, error) {

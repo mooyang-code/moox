@@ -1,0 +1,57 @@
+{
+  "version": null,
+  "result": {
+    "pages": 1,
+    "data": [
+      {
+        "REPORT_DATE": "2026-10-01 00:00:00",
+        "BASIC_CURRENCY": 3590550.61,
+        "BASIC_CURRENCY_SAME": 7.1,
+        "CURRENCY": 1168959.97,
+        "CURRENCY_SAME": 4.4,
+        "FREE_CASH": 149971.13,
+        "FREE_CASH_SAME": 10.7
+      },
+      {
+        "REPORT_DATE": "2026-09-01 00:00:00",
+        "BASIC_CURRENCY": 3562100.25,
+        "BASIC_CURRENCY_SAME": 6.8,
+        "CURRENCY": 1152000.10,
+        "CURRENCY_SAME": 3.9,
+        "FREE_CASH": null,
+        "FREE_CASH_SAME": "-"
+      },
+      {
+        "REPORT_DATE": "2025-12-01 00:00:00",
+        "BASIC_CURRENCY": 3135300.0,
+        "BASIC_CURRENCY_SAME": 7.3,
+        "CURRENCY": 671000.0,
+        "CURRENCY_SAME": -1.4,
+        "FREE_CASH": 128200.0,
+        "FREE_CASH_SAME": 13.0
+      },
+      {
+        "REPORT_DATE": "2025-11-01 00:00:00",
+        "BASIC_CURRENCY": 3119600.0,
+        "BASIC_CURRENCY_SAME": 7.1,
+        "CURRENCY": 650900.0,
+        "CURRENCY_SAME": -3.7,
+        "FREE_CASH": 124200.0,
+        "FREE_CASH_SAME": 12.7
+      },
+      {
+        "REPORT_DATE": "2008-01-01 00:00:00",
+        "BASIC_CURRENCY": 417846.17,
+        "BASIC_CURRENCY_SAME": 18.94,
+        "CURRENCY": 154872.64,
+        "CURRENCY_SAME": 20.72,
+        "FREE_CASH": 36685.62,
+        "FREE_CASH_SAME": 31.21
+      }
+    ],
+    "count": 5
+  },
+  "success": true,
+  "message": "ok",
+  "code": 0
+}

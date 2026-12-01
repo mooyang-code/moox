@@ -8,9 +8,12 @@ const api = vi.hoisted(() => ({
   getReplay: vi.fn(),
   listReplays: vi.fn(),
   listReplayBars: vi.fn(),
+  listReplayInstrumentEvents: vi.fn(),
   startReplay: vi.fn(),
   cancelReplay: vi.fn(),
+  getFactorTask: vi.fn(),
   listFactorTasks: vi.fn(),
+  queryTimeSeriesRows: vi.fn(),
   loadAllStrategies: vi.fn(),
   reportError: vi.fn(),
   // serverNow 是请求层按 Date 头换算的服务端时间；null 表示还没有读到。
@@ -28,17 +31,32 @@ vi.mock("@/api/strategy", () => ({
   getReplay: api.getReplay,
   listReplays: api.listReplays,
   listReplayBars: api.listReplayBars,
+  listReplayInstrumentEvents: api.listReplayInstrumentEvents,
   startReplay: api.startReplay,
   cancelReplay: api.cancelReplay
 }));
 vi.mock("@/api/factor", async () => {
   const { allFactorTasksFrom } = await import("../../../../tests/factor-task-pages");
-  return { listFactorTasks: api.listFactorTasks, listAllFactorTasks: allFactorTasksFrom(api.listFactorTasks) };
+  return {
+    getFactorTask: api.getFactorTask,
+    listFactorTasks: api.listFactorTasks,
+    listAllFactorTasks: allFactorTasksFrom(api.listFactorTasks)
+  };
 });
+vi.mock("@/api/storage/view", () => ({
+  queryTimeSeriesRows: api.queryTimeSeriesRows,
+  isViewNotFoundError: () => false,
+  isViewColumnNotFoundError: () => false
+}));
 vi.mock("@/api/http", () => ({ reportError: api.reportError, serverNow: () => api.serverNow }));
 // 确认对话框直接当作点了确认
 vi.mock("@arco-design/web-vue", () => ({
-  Message: { success: vi.fn(), error: vi.fn() },
+  Message: {
+    success: vi.fn(),
+    error: vi.fn(),
+    warning: vi.fn(),
+    loading: vi.fn(() => ({ close: vi.fn() }))
+  },
   Modal: { confirm: vi.fn((options: { onOk?: () => void }) => options.onOk?.()) }
 }));
 // 假路由：push/replace 同步更新响应式 query，并记录导航，页面据此读写 URL 状态。
@@ -166,7 +184,15 @@ const stubs = {
   "a-spin": { props: ["tip"], template: '<div class="spin">{{ tip }}</div>' },
   "a-alert": { template: '<div class="alert"><slot /><slot name="action" /></div>' },
   // 抽屉内容始终渲染（含页脚），便于直接操作表单；是否打开由 visible 属性体现。
-  "a-drawer": { props: ["visible"], template: '<div class="drawer" :data-visible="visible"><slot /><slot name="footer" /></div>' }
+  "a-drawer": {
+    props: ["visible"],
+    template: '<div class="drawer" :data-visible="visible"><slot /><slot name="footer" /></div>'
+  },
+  KlineModal: {
+    props: ["visible", "subjectId", "subtitle", "freq", "records", "markers", "notice", "focusTimestamp", "hideLimitControls"],
+    template:
+      '<div class="kline-modal-stub" :data-visible="String(visible)" :data-subject="subjectId" :data-subtitle="subtitle" :data-freq="freq" :data-records="(records || []).length" :data-markers="(markers || []).length" :data-notice="notice || \'\'" />'
+  }
 };
 
 // 其余 Arco 组件只透传默认插槽，避免未注册组件的警告淹没测试输出。
@@ -1749,5 +1775,222 @@ describe("strategy replay page URL state and create drawer", () => {
     await flushPromises();
     expect(api.getReplay.mock.calls.map(call => call[0])).not.toContain("r5");
     expect(nav.route.query.replay_id).toBe("r2");
+  });
+
+  it("renders 12 performance cards, swap_gross_value, weight bar, and exports UTF-8 BOM CSV", async () => {
+    const richMetrics = JSON.stringify({
+      bars: 10,
+      ok_bars: 9,
+      skipped_bars: 1,
+      initial_equity: 1,
+      final_equity: 1.25,
+      total_return: 0.25,
+      annualized_return: 1.1,
+      max_drawdown: 0.08,
+      annualized_volatility: 0.22,
+      sharpe_ratio: 1.95,
+      sortino_ratio: 2.6,
+      calmar_ratio: 13.75,
+      max_drawdown_peak_at: "2026-09-01T01:00:00Z",
+      max_drawdown_trough_at: "2026-09-01T03:00:00Z",
+      max_drawdown_recovered_at: "2026-09-01T06:00:00Z",
+      max_drawdown_bars: 2,
+      max_drawdown_recovery_bars: 3,
+      positive_bars: 6,
+      negative_bars: 3,
+      flat_bars: 1,
+      bar_win_rate: 0.6667,
+      bar_payoff_ratio: 1.45,
+      average_turnover: 0.1,
+      average_holdings: 2,
+      total_fee: 0.002,
+      unfilled_bars: 0,
+      liquidations: 0,
+      limitations: []
+    });
+    const swapReplay = replay("r_swap", "succeeded", richMetrics, {
+      tasks: { swap: { factor_task_id: "ft_swap", dataset_id: "ds_swap" } }
+    });
+    api.listReplays.mockResolvedValue({ items: [swapReplay], page: { total: 1 } });
+    api.getReplay.mockResolvedValue(swapReplay);
+    api.listReplayBars.mockResolvedValue({
+      items: [
+        {
+          ...bar("{}"),
+          equity: 100,
+          spot_value: 0,
+          swap_value: 0,
+          swap_gross_value: 200,
+          positions_json:
+            '{"cash":100,"positions":{"BTC|swap":{"quantity":1,"last_price":100,"value":100},"ETH|swap":{"quantity":-2,"last_price":50,"value":-100}}}'
+        }
+      ],
+      page: { total: 1 }
+    });
+
+    const createObjectURL = vi.fn(() => "blob:mock-csv");
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal("URL", { createObjectURL, revokeObjectURL });
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+
+    try {
+      const wrapper = mountPage();
+      await flushPromises();
+
+      expect(wrapper.findAll(".metric")).toHaveLength(12);
+      expect(wrapper.text()).toContain("1.95");
+      expect(wrapper.text()).toContain("2.60");
+      expect(wrapper.text()).toContain("峰值→谷底 2 期，恢复 3 期");
+      expect(wrapper.text()).toContain("永续总名义价值 200.0000");
+
+      const exportBtn = wrapper.findAll("button").find(b => b.text() === "导出周期 CSV")!;
+      await exportBtn.trigger("click");
+      expect(createObjectURL).toHaveBeenCalledTimes(1);
+      expect(clickSpy).toHaveBeenCalledTimes(1);
+      expect(revokeObjectURL).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1000);
+      expect(revokeObjectURL).toHaveBeenCalledWith("blob:mock-csv");
+      wrapper.unmount();
+    } finally {
+      clickSpy.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("点击持仓与目标标的可加载源 K 线并叠加单标的信号打点", async () => {
+    const startMs = Date.UTC(2026, 8, 2, 0, 0, 0);
+    const barEndMs = startMs + 3_600_000;
+    const dualReplay = replay("r_kline", "succeeded", "{}", {
+      start_time: String(startMs),
+      end_time: String(startMs + 2 * 3_600_000),
+      tasks: {
+        spot: { factor_task_id: "ft_spot", dataset_id: "ds_f_spot" },
+        swap: { factor_task_id: "ft_swap", dataset_id: "ds_f_swap" }
+      }
+    });
+    api.listReplays.mockResolvedValue({ items: [dualReplay], page: { total: 1 } });
+    api.getReplay.mockResolvedValue(dualReplay);
+    api.listReplayBars.mockResolvedValue({
+      items: [
+        {
+          ...bar("{}"),
+          bar_end_time: String(barEndMs),
+          spot_value: 100,
+          swap_value: 0,
+          swap_gross_value: 0,
+          targets: [{ instrument_id: "ETH-USDT", target_weight: "-0.5", market: "swap" }],
+          positions_json: '{"cash":100,"positions":{"BTC-USDT|spot":{"quantity":1,"last_price":100,"value":100}}}'
+        }
+      ],
+      page: { total: 1 }
+    });
+    api.getFactorTask.mockImplementation(async (taskId: string) => ({
+      task_id: taskId,
+      space_id: "crypto",
+      source_dataset_id: taskId === "ft_swap" ? "ds_kline_swap" : "ds_kline_spot",
+      frequency: "1h",
+      name: taskId,
+      result_dataset_id: "ds_res",
+      status: "enabled"
+    }));
+    api.queryTimeSeriesRows.mockImplementation(async (req: any) => ({
+      rows: [
+        {
+          key: {
+            space_id: "crypto",
+            dataset_id: req.dataset_id,
+            time_series: {
+              subject_id: req.selectors[0].subject_id,
+              frequency: "1h",
+              data_time: new Date(startMs).toISOString(),
+              series_tag: "venue:binance"
+            }
+          },
+          fields: [
+            { field_id: "open", value: { double_value: 99 } },
+            { field_id: "high", value: { double_value: 105 } },
+            { field_id: "low", value: { double_value: 98 } },
+            { field_id: "close", value: { double_value: 100 } },
+            { field_id: "volume", value: { double_value: 50 } }
+          ]
+        }
+      ],
+      page_result: { has_more: false }
+    }));
+    api.listReplayInstrumentEvents.mockResolvedValue([
+      {
+        bar_end_time: String(barEndMs),
+        bar_start_time: String(startMs),
+        action: "open_long",
+        prev_quantity: 0,
+        quantity: 1,
+        price: 100,
+        value: 100
+      }
+    ]);
+
+    // 提供能渲染 #cell 插槽的 a-table / a-table-column stub，覆盖主表目标列与展开行持仓列两个点击入口
+    const { defineComponent, h, provide, inject } = await import("vue");
+    const RowsKey = Symbol("rows");
+    const cellTable = defineComponent({
+      props: ["data"],
+      setup(props, { slots }) {
+        provide(RowsKey, () => props.data || []);
+        return () =>
+          h("div", { class: "table" }, [
+            slots.columns?.(),
+            ...(props.data || []).map((row: any) => h("div", { class: "expanded" }, slots["expand-row"]?.({ record: row })))
+          ]);
+      }
+    });
+    const cellColumn = defineComponent({
+      props: ["title"],
+      setup(_props, { slots }) {
+        const getRows = inject<() => any[]>(RowsKey, () => []);
+        return () =>
+          h(
+            "div",
+            getRows().map(row => slots.cell?.({ record: row }))
+          );
+      }
+    });
+
+    const all: Record<string, unknown> = { ...stubs, "a-table": cellTable, "a-table-column": cellColumn };
+    for (const name of passthrough) if (!(name in all)) all[name] = { template: "<div><slot /></div>" };
+    const wrapper = mount(ReplayPage, { global: { stubs: all } });
+    await flushPromises();
+
+    // 1) 点击展开行持仓 BTC-USDT（现货），并核对多市场主表目标列明确带市场标识
+    const links = wrapper.findAll("button.instrument-link");
+    const btcLink = links.find(b => b.text().includes("BTC-USDT"))!;
+    const ethLink = links.find(b => b.text().includes("ETH-USDT"))!;
+    expect(btcLink).toBeDefined();
+    expect(ethLink).toBeDefined();
+    expect(ethLink.text()).toContain("ETH-USDT（永续）");
+
+    await btcLink.trigger("click");
+    await flushPromises();
+    expect(api.listReplayInstrumentEvents).toHaveBeenLastCalledWith("r_kline", {
+      instrument_id: "BTC-USDT",
+      market: "spot",
+      frequency: "1h"
+    });
+    expect(wrapper.find(".kline-modal-stub").attributes("data-visible")).toBe("true");
+    expect(wrapper.find(".kline-modal-stub").attributes("data-subject")).toBe("BTC-USDT");
+    expect(wrapper.find(".kline-modal-stub").attributes("data-subtitle")).toBe("现货");
+    expect(wrapper.find(".kline-modal-stub").attributes("data-markers")).toBe("1");
+
+    // 2) 点击主表目标 ETH-USDT（永续）
+    await ethLink.trigger("click");
+    await flushPromises();
+    expect(api.listReplayInstrumentEvents).toHaveBeenLastCalledWith("r_kline", {
+      instrument_id: "ETH-USDT",
+      market: "swap",
+      frequency: "1h"
+    });
+    expect(wrapper.find(".kline-modal-stub").attributes("data-subject")).toBe("ETH-USDT");
+    expect(wrapper.find(".kline-modal-stub").attributes("data-subtitle")).toBe("永续");
+
+    wrapper.unmount();
   });
 });
