@@ -1,33 +1,28 @@
 <template>
   <div class="moox-page tx-blocked">
     <div class="moox-inner">
-      <div class="page-head">
-        <div>
-          <h2 class="page-title">下架名单</h2>
-          <p class="tx-muted page-desc">全局生效，不分环境和空间：名单里的标的只减不增，不能交易时整项跳过；时间按 UTC 显示。</p>
-        </div>
-        <a-space wrap>
-          <a-button :loading="loading" aria-label="刷新下架名单" @click="load">
-            <template #icon><icon-refresh /></template>
-            刷新
-          </a-button>
-          <a-button type="primary" aria-label="手工登记下架" @click="dialogVisible = true">
-            <template #icon><icon-plus /></template>
-            手工登记下架
-          </a-button>
-        </a-space>
+      <!-- 页面名称已在顶部页签里，这里不再重复标题；两段说明收进提示图标 -->
+      <div class="list-toolbar">
+        <a-tabs v-model:active-key="tab" size="medium" class="list-tabs">
+          <a-tab-pane key="delist" :title="`下架处理 ${delists.length}`" />
+          <a-tab-pane key="blocked" :title="`名单 ${rows.length}`" />
+        </a-tabs>
+        <InfoTip :text="tabDesc" />
+        <span v-if="tab === 'delist' && activeCount" class="tx-muted">进行中 {{ activeCount }} 条</span>
+        <span class="spacer" />
+        <a-button :loading="loading" aria-label="刷新下架名单" @click="load">
+          <template #icon><icon-refresh /></template>
+          刷新
+        </a-button>
+        <a-button type="primary" aria-label="手工登记下架" @click="dialogVisible = true">
+          <template #icon><icon-plus /></template>
+          手工登记下架
+        </a-button>
       </div>
       <a-alert v-if="loadError" type="error" class="alert">{{ loadError }}</a-alert>
 
-      <div class="section-head">
-        <h3 class="section-title">下架处理</h3>
-        <span class="tx-muted">进行中 {{ activeCount }} 条 · 最近结束 {{ delists.length - activeCount }} 条</span>
-      </div>
-      <p class="tx-muted section-note">
-        Trade 收到下架后立即禁止买入，下架前 24 小时、2 小时各规划一轮清仓（只平策略持有的部分），下架后 10
-        分钟核对。进行中的记录每 30 秒刷新；点一行查看清仓明细。
-      </p>
       <a-table
+        v-if="tab === 'delist'"
         ref="delistTable"
         :bordered="{ cell: true }"
         size="small"
@@ -87,11 +82,7 @@
         <template #empty>没有下架处理记录。</template>
       </a-table>
 
-      <div class="section-head">
-        <h3 class="section-title">名单</h3>
-        <span class="tx-muted">{{ rows.length }} 个标的禁止买入</span>
-      </div>
-      <BlockedTab :rows="rows" :loading="loading" @changed="load" @locate="locate" />
+      <BlockedTab v-else :rows="rows" :loading="loading" @changed="load" @locate="locate" />
     </div>
     <DelistDialog v-model:visible="dialogVisible" @registered="load" />
   </div>
@@ -100,6 +91,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref } from "vue";
 import { useRouter } from "vue-router";
+import InfoTip from "@/components/info-tip/index.vue";
 import { tradingAccountDetailPath } from "@/router/links";
 import TimeText from "@/components/time-text/index.vue";
 import { exchangeLabel, listBlockedInstruments } from "@/api/trade";
@@ -129,6 +121,14 @@ const dialogVisible = ref(false);
 const highlighted = ref("");
 const requests = createLatestRequestGuard();
 
+// 两个页签：下架处理（默认）、名单
+const GLOBAL_NOTE = "全局生效，不分环境和空间：名单里的标的只减不增，不能交易时整项跳过；时间按 UTC 显示。";
+const tab = ref<"delist" | "blocked">("delist");
+const tabDesc = computed(() =>
+  tab.value === "delist"
+    ? `Trade 收到下架后立即禁止买入，下架前 24 小时、2 小时各规划一轮清仓（只平策略持有的部分），下架后 10 分钟核对；进行中的记录每 30 秒刷新，点一行查看清仓明细。${GLOBAL_NOTE}`
+    : `名单里的标的禁止买入，策略目标里加仓的部分会被截掉。${GLOBAL_NOTE}`
+);
 const delistTable = ref<{ $el: HTMLElement }>();
 const expandedKeys = ref<string[]>([]);
 
@@ -166,8 +166,9 @@ async function load() {
   }
 }
 
-/** 名单里的“下架记录”点过来：高亮并展开上段对应的记录，滚动到它。 */
+/** 名单里的“下架记录”点过来：切到下架处理页签，高亮并展开对应记录，滚动到它。 */
 async function locate(delistId: string) {
+  tab.value = "delist";
   highlighted.value = delistId;
   if (!expandedKeys.value.includes(delistId)) expandedKeys.value = [...expandedKeys.value, delistId];
   await nextTick();
@@ -189,41 +190,24 @@ usePolling(load, 30_000, hasActive);
 
 <style src="../accounts/shared/accounts.css"></style>
 <style scoped>
-.page-head {
+.list-toolbar {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
+  align-items: center;
   gap: var(--moox-space-3);
   margin-bottom: var(--moox-space-3);
 }
 
-.page-title {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 600;
-  line-height: 32px;
+.list-tabs {
+  min-width: 0;
 }
 
-.page-desc {
-  margin: 2px 0 0;
+.list-tabs :deep(.arco-tabs-content) {
+  display: none;
 }
 
-.section-head {
-  display: flex;
-  align-items: baseline;
-  gap: var(--moox-space-3);
-  margin: var(--moox-space-5) 0 var(--moox-space-2);
-}
-
-.section-title {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-}
-
-.section-note {
-  margin: 0 0 var(--moox-space-3);
+.spacer {
+  flex: 1;
 }
 
 :deep(.delist-row) {
