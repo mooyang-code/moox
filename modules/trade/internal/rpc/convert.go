@@ -14,6 +14,7 @@ import (
 	operatorapp "github.com/mooyang-code/moox/modules/trade/internal/application/operator"
 	orderapp "github.com/mooyang-code/moox/modules/trade/internal/application/order"
 	performanceapp "github.com/mooyang-code/moox/modules/trade/internal/application/performance"
+	portfolioapp "github.com/mooyang-code/moox/modules/trade/internal/application/portfolio"
 	positionapp "github.com/mooyang-code/moox/modules/trade/internal/application/position"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/logicalaccount"
 	orderdomain "github.com/mooyang-code/moox/modules/trade/internal/domain/order"
@@ -79,6 +80,8 @@ func errorInfo(err error) *tradepb.RetInfo {
 		errors.Is(err, orderapp.ErrPriceLimit),
 		errors.Is(err, performanceapp.ErrServiceConfig),
 		errors.Is(err, performanceapp.ErrBTCPricesUnavailable),
+		errors.Is(err, portfolioapp.ErrServiceConfig),
+		errors.Is(err, store.ErrFundSettingsUnreadable),
 		errors.Is(err, cashflowapp.ErrServiceConfig),
 		errors.Is(err, errServiceUnavailable),
 		// 从库里还原的操作失败（撤单、人工单重放）：文案是当时落库的原因。
@@ -106,6 +109,8 @@ func errorInfo(err error) *tradepb.RetInfo {
 			return retInfo(code, uniqueConflictMessage)
 		}
 	case errors.Is(err, store.ErrNameTaken),
+		errors.Is(err, store.ErrPortfolioTagNameTaken),
+		errors.Is(err, store.ErrPortfolioTagInhomogeneous),
 		errors.Is(err, logicalapp.ErrMemberNotSynced),
 		errors.Is(err, errInstrumentNotInAccount),
 		errors.Is(err, store.ErrInvalidRecord),

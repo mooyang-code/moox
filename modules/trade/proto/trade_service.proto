@@ -927,6 +927,13 @@ service TradeConsoleService {
   rpc ListCashflows(ListCashflowsReq) returns (ListCashflowsRsp);
   rpc CreateManualCashflow(CreateManualCashflowReq) returns (CreateManualCashflowRsp);
   rpc UpdateCashflow(UpdateCashflowReq) returns (UpdateCashflowRsp);
+  // 组合标签与跨账户净敞口（一期 1A）。
+  rpc ListPortfolioTags(ListPortfolioTagsReq) returns (ListPortfolioTagsRsp);
+  rpc CreatePortfolioTag(CreatePortfolioTagReq) returns (CreatePortfolioTagRsp);
+  rpc UpdatePortfolioTag(UpdatePortfolioTagReq) returns (UpdatePortfolioTagRsp);
+  rpc DeletePortfolioTag(DeletePortfolioTagReq) returns (DeletePortfolioTagRsp);
+  rpc SetPortfolioTagMembers(SetPortfolioTagMembersReq) returns (SetPortfolioTagMembersRsp);
+  rpc QueryCrossAccountExposure(QueryCrossAccountExposureReq) returns (QueryCrossAccountExposureRsp);
   // GetLifecycle 读 Trade 模块的暂停与恢复追赶状态（设计 3.7，请求与响应见 moox_common.proto）。
   rpc GetLifecycle(common.GetLifecycleReq) returns (common.GetLifecycleRsp);
   // ControlLifecycle 暂停、恢复与放行 Trade：暂停要等在途的订单提交结束（最长 30 秒），不撤单、不平仓。
@@ -1279,4 +1286,113 @@ message GetPortfolioPerformanceRsp {
   repeated PortfolioDrawdownPoint underwater = 12;
   repeated Cashflow cashflows = 13;
   int32 pending_cashflow_count = 14;
+  // 全局回撤标记阈值（正小数，如 0.15 表示 15%）与当前回撤是否超过该阈值。
+  string drawdown_warning_threshold = 15;
+  bool drawdown_exceeds_threshold = 16;
+}
+
+// ===== 组合标签与跨账户净敞口（一期 1A） =====
+
+message PortfolioTag {
+  string tag_id = 1;
+  string space_id = 2;
+  string name = 3;
+  string description = 4;
+  string color = 5;
+  repeated string logical_account_ids = 6;
+  // 由成员组合推导；无成员时为 UNSPECIFIED / 空串。
+  AccountEnvironment environment = 7;
+  string settlement_asset = 8;
+  int64 created_at = 9;
+  int64 updated_at = 10;
+}
+
+message ListPortfolioTagsReq {}
+
+message ListPortfolioTagsRsp {
+  common.RetInfo ret_info = 1;
+  repeated PortfolioTag tags = 2;
+}
+
+message CreatePortfolioTagReq {
+  string name = 1;
+  string description = 2;
+  string color = 3;
+  // 可选初始成员组合；非空时同事务校验环境与结算币一致并绑定。
+  repeated string logical_account_ids = 4;
+}
+
+message CreatePortfolioTagRsp {
+  common.RetInfo ret_info = 1;
+  PortfolioTag tag = 2;
+}
+
+message UpdatePortfolioTagReq {
+  string tag_id = 1;
+  string name = 2;
+  string description = 3;
+  string color = 4;
+}
+
+message UpdatePortfolioTagRsp {
+  common.RetInfo ret_info = 1;
+  PortfolioTag tag = 2;
+}
+
+message DeletePortfolioTagReq {
+  string tag_id = 1;
+}
+
+message DeletePortfolioTagRsp {
+  common.RetInfo ret_info = 1;
+}
+
+message SetPortfolioTagMembersReq {
+  string tag_id = 1;
+  repeated string logical_account_ids = 2;
+}
+
+message SetPortfolioTagMembersRsp {
+  common.RetInfo ret_info = 1;
+  PortfolioTag tag = 2;
+}
+
+message CrossAccountExposureItem {
+  // 归一后的基础标的（如 BTC、ETH、600519.XSHG、00700.XHKG、AAPL.XNAS）。
+  string asset = 1;
+  // 跨组合汇总的带符号净数量（现货/股票与合约多头为正、合约空头为负）。
+  string signed_quantity = 2;
+  // 带符号净名义敞口（结算币口径，多为正、空为负）。
+  string net_notional = 3;
+  // 总名义敞口（各腿绝对值之和，反映对冲前总规模）。
+  string gross_notional = 4;
+  string long_notional = 5;
+  string short_notional = 6;
+  int32 logical_account_count = 7;
+  repeated string logical_account_ids = 8;
+  // 带符号净敞口占范围总权益比例；总权益不完整、总权益非正或该标的估值不完整时为空。
+  optional string equity_ratio = 9;
+  // 净敞口绝对值占总权益比例是否超过全局集中度阈值。
+  bool exceeds_threshold = 10;
+  // 该标的是否存在缺失参考价的腿。
+  bool valuation_incomplete = 11;
+}
+
+message QueryCrossAccountExposureReq {
+  // environment 与 tag_id 二选一。
+  AccountEnvironment environment = 1;
+  string tag_id = 2;
+  // 按 environment 查询且存在多种结算币时用于过滤；按 tag_id 查询时忽略。
+  string settlement_asset = 3;
+}
+
+message QueryCrossAccountExposureRsp {
+  common.RetInfo ret_info = 1;
+  AccountEnvironment environment = 2;
+  string settlement_asset = 3;
+  int32 logical_account_count = 4;
+  string total_equity = 5;
+  bool total_equity_incomplete = 6;
+  string concentration_threshold = 7;
+  repeated CrossAccountExposureItem items = 8;
 }

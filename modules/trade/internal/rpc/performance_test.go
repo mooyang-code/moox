@@ -54,11 +54,13 @@ func TestPortfolioPerformanceAndCashflowRPCs(t *testing.T) {
 		Performance:          perfSvc,
 	}
 
-	// 1. GetPortfolioPerformance 初始净值 1.21。
+	// 1. GetPortfolioPerformance 初始净值 1.21，并透出全局回撤阈值。
 	perf1, err := console.GetPortfolioPerformance(ctx, &tradepb.GetPortfolioPerformanceReq{LogicalAccountId: "la-1"})
 	require.NoError(t, err)
 	require.Equal(t, tradepb.ErrorCode_SUCCESS, perf1.GetRetInfo().GetCode())
 	require.Equal(t, "1.21", perf1.GetCurrentNav())
+	require.Equal(t, "0.15", perf1.GetDrawdownWarningThreshold())
+	require.False(t, perf1.GetDrawdownExceedsThreshold())
 	require.NotEmpty(t, perf1.GetMetrics().GetInsufficientSampleReason())
 
 	// 2. 手工补录一笔 +1000 现金流落在第 2 天 -> 净值变化；再改为 IGNORED -> 净值恢复为 1.21（8.4 验收项）。
@@ -124,4 +126,19 @@ func TestPortfolioPerformanceAndCashflowRPCs(t *testing.T) {
 	require.NotContains(t, formatFloat(1e305, 6), "Inf")
 	require.Equal(t, "0", formatFloat(-0.00000001, 6))
 	require.Equal(t, "-0.05", formatFloat(-0.050000, 6))
+
+	// 7. 回撤超过自定义阈值时 GetPortfolioPerformance 返回 drawdown_exceeds_threshold=true。
+	require.NoError(t, s.Transaction(ctx, func(tx *store.Tx) error {
+		ts := base + 3*dayMS
+		return tx.UpsertLogicalAccountEquityPoint(store.EquityPointRecord{
+			SpaceID: "crypto", LogicalAccountID: "la-1", BucketTime: ts,
+			Equity: "9680", AvailableFunds: "9680", UsedMargin: "0", SourceTime: ts,
+		})
+	}))
+	console.Performance = &performanceapp.Service{Store: s, DrawdownWarningThreshold: 0.10}
+	ddRsp, err := console.GetPortfolioPerformance(ctx, &tradepb.GetPortfolioPerformanceReq{LogicalAccountId: "la-1"})
+	require.NoError(t, err)
+	require.Equal(t, tradepb.ErrorCode_SUCCESS, ddRsp.GetRetInfo().GetCode())
+	require.Equal(t, "0.1", ddRsp.GetDrawdownWarningThreshold())
+	require.True(t, ddRsp.GetDrawdownExceedsThreshold(), "从 12100 跌至 9680（回撤 20%）应触发 10% 阈值")
 }

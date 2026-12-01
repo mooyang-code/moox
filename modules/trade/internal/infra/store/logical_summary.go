@@ -9,6 +9,128 @@ import (
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 )
 
+// LogicalAccountEquitySummary 是组合账户启用成员的受管权益合计（不扫描权益曲线表或持仓表，供净敞口等路径使用）。
+type LogicalAccountEquitySummary struct {
+	EnabledMemberIDs []string
+	TotalEquity      *string
+}
+
+// BatchLogicalAccountEquities 按分片批量读取组合启用成员集合、对应执行账户快照及启用成员受管权益合计（含保证金币固定值）。
+// 无启用成员的组合 EnabledMemberIDs 为空且 TotalEquity 为 nil；有启用成员但任一成员缺有效权益时 TotalEquity 为 nil。
+func (s *Store) BatchLogicalAccountEquities(
+	ctx context.Context,
+	spaceID string,
+	logicalIDs []string,
+) (map[string]LogicalAccountEquitySummary, map[string]TradingAccountRecord, error) {
+	result := make(map[string]LogicalAccountEquitySummary, len(logicalIDs))
+	accounts := make(map[string]TradingAccountRecord)
+	if len(logicalIDs) == 0 {
+		return result, accounts, nil
+	}
+	ids := dedupeNonEmptyStrings(logicalIDs)
+	for _, id := range ids {
+		result[id] = LogicalAccountEquitySummary{}
+	}
+
+	type memberRow struct {
+		LogicalAccountID string `gorm:"column:c_logical_account_id"`
+		TradingAccountID string `gorm:"column:c_trading_account_id"`
+	}
+	memberToLogical := make(map[string]string)
+	accountIDs := make([]string, 0)
+	for _, chunk := range chunkStrings(ids, inClauseChunkSize) {
+		var rows []memberRow
+		if err := s.db.WithContext(ctx).Table("t_logical_account_members").
+			Select("c_logical_account_id, c_trading_account_id").
+			Where("c_space_id = ? AND c_logical_account_id IN ? AND c_enabled = 1", spaceID, chunk).
+			Order("c_logical_account_id ASC, c_trading_account_id ASC").
+			Scan(&rows).Error; err != nil {
+			return nil, nil, err
+		}
+		for _, row := range rows {
+			summary := result[row.LogicalAccountID]
+			summary.EnabledMemberIDs = append(summary.EnabledMemberIDs, row.TradingAccountID)
+			result[row.LogicalAccountID] = summary
+			memberToLogical[row.TradingAccountID] = row.LogicalAccountID
+			accountIDs = append(accountIDs, row.TradingAccountID)
+		}
+	}
+	if len(accountIDs) == 0 {
+		return result, accounts, nil
+	}
+
+	equitySums := make(map[string]shared.Decimal, len(ids))
+	syncedMembers := make(map[string]int, len(ids))
+	for _, chunk := range chunkStrings(dedupeNonEmptyStrings(accountIDs), inClauseChunkSize) {
+		var accountRows []tradingAccountRow
+		if err := s.db.WithContext(ctx).Table("t_trading_accounts").
+			Where("c_space_id = ? AND c_trading_account_id IN ?", spaceID, chunk).
+			Find(&accountRows).Error; err != nil {
+			return nil, nil, err
+		}
+		for _, row := range accountRows {
+			account, err := decodeAccountRow(row)
+			if err != nil {
+				return nil, nil, err
+			}
+			accounts[account.TradingAccountID] = account
+			if logicalID, ok := memberToLogical[account.TradingAccountID]; ok {
+				if raw := strings.TrimSpace(account.Snapshot.Equity); raw != "" {
+					if val, parseErr := shared.ParseDecimal(raw); parseErr == nil {
+						if syncedMembers[logicalID] > 0 {
+							equitySums[logicalID] = equitySums[logicalID].Add(val)
+						} else {
+							equitySums[logicalID] = val
+						}
+						syncedMembers[logicalID]++
+					}
+				}
+			}
+		}
+	}
+
+	marginCoinByLogical := make(map[string]shared.Decimal)
+	for _, chunk := range chunkStrings(ids, inClauseChunkSize) {
+		var logicalRows []struct {
+			LogicalAccountID string `gorm:"column:c_logical_account_id"`
+			FundSettingsJSON string `gorm:"column:c_fund_settings_json"`
+		}
+		if err := s.db.WithContext(ctx).Table("t_logical_accounts").
+			Select("c_logical_account_id, c_fund_settings_json").
+			Where("c_space_id = ? AND c_logical_account_id IN ?", spaceID, chunk).
+			Scan(&logicalRows).Error; err != nil {
+			return nil, nil, err
+		}
+		for _, row := range logicalRows {
+			settings, err := s.ResolveFundSettings(LogicalAccountRecord{
+				SpaceID:          spaceID,
+				LogicalAccountID: row.LogicalAccountID,
+				FundSettingsJSON: row.FundSettingsJSON,
+			})
+			if err != nil {
+				continue
+			}
+			if v := settings.MarginCoinValue(); !v.IsZero() {
+				marginCoinByLogical[row.LogicalAccountID] = v
+			}
+		}
+	}
+
+	for id, summary := range result {
+		total := len(summary.EnabledMemberIDs)
+		if total > 0 && syncedMembers[id] == total {
+			sum := equitySums[id]
+			if marginCoin, ok := marginCoinByLogical[id]; ok {
+				sum = sum.Add(marginCoin)
+			}
+			str := sum.String()
+			summary.TotalEquity = &str
+			result[id] = summary
+		}
+	}
+	return result, accounts, nil
+}
+
 // LogicalAccountSummary 是组合账户列表与详情直接携带的聚合摘要：持仓标的数、成员权益合计与近 24 小时净值变化。
 type LogicalAccountSummary struct {
 	PositionCount int32

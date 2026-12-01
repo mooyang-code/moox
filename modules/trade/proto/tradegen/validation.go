@@ -805,3 +805,95 @@ func (r *UpdateCashflowReq) Validate() error {
 	}
 	return nil
 }
+
+const (
+	maxPortfolioTagNameLen = 64
+	maxPortfolioTagDescLen = 200
+	maxPortfolioTagColor   = 32
+	maxPortfolioTagMembers = 500
+)
+
+func validatePortfolioTagMeta(name, desc, color string) error {
+	trimmedName := strings.TrimSpace(name)
+	if trimmedName == "" {
+		return fmt.Errorf("name is required")
+	}
+	if len([]rune(name)) > maxPortfolioTagNameLen {
+		return fmt.Errorf("name is too long")
+	}
+	if len([]rune(desc)) > maxPortfolioTagDescLen {
+		return fmt.Errorf("description is too long")
+	}
+	if len([]rune(color)) > maxPortfolioTagColor {
+		return fmt.Errorf("color is too long")
+	}
+	return nil
+}
+
+func validatePortfolioTagMemberIDs(ids []string) error {
+	if len(ids) > maxPortfolioTagMembers {
+		return fmt.Errorf("logical_account_ids exceeds limit %d", maxPortfolioTagMembers)
+	}
+	for _, id := range ids {
+		if strings.TrimSpace(id) == "" {
+			return fmt.Errorf("logical_account_id must not be empty")
+		}
+	}
+	return nil
+}
+
+func (r *ListPortfolioTagsReq) Validate() error {
+	if r == nil {
+		return fmt.Errorf("request is required")
+	}
+	return nil
+}
+
+func (r *CreatePortfolioTagReq) Validate() error {
+	if r == nil {
+		return fmt.Errorf("request is required")
+	}
+	if err := validatePortfolioTagMeta(r.Name, r.Description, r.Color); err != nil {
+		return err
+	}
+	return validatePortfolioTagMemberIDs(r.LogicalAccountIds)
+}
+
+func (r *UpdatePortfolioTagReq) Validate() error {
+	if r == nil || strings.TrimSpace(r.TagId) == "" {
+		return fmt.Errorf("tag_id is required")
+	}
+	return validatePortfolioTagMeta(r.Name, r.Description, r.Color)
+}
+
+func (r *DeletePortfolioTagReq) Validate() error {
+	if r == nil || strings.TrimSpace(r.TagId) == "" {
+		return fmt.Errorf("tag_id is required")
+	}
+	return nil
+}
+
+func (r *SetPortfolioTagMembersReq) Validate() error {
+	if r == nil || strings.TrimSpace(r.TagId) == "" {
+		return fmt.Errorf("tag_id is required")
+	}
+	return validatePortfolioTagMemberIDs(r.LogicalAccountIds)
+}
+
+func (r *QueryCrossAccountExposureReq) Validate() error {
+	if r == nil {
+		return fmt.Errorf("request is required")
+	}
+	hasEnv := r.Environment != AccountEnvironment_ACCOUNT_ENVIRONMENT_UNSPECIFIED
+	hasTag := strings.TrimSpace(r.TagId) != ""
+	if hasEnv == hasTag {
+		return fmt.Errorf("environment and tag_id must provide exactly one")
+	}
+	if hasEnv && !validLogicalEnvironment(r.Environment) {
+		return fmt.Errorf("environment is invalid")
+	}
+	if len([]rune(r.SettlementAsset)) > maxCashflowAssetLen {
+		return fmt.Errorf("settlement_asset is too long")
+	}
+	return nil
+}

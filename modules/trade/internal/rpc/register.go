@@ -4,6 +4,7 @@ import (
 	cashflowapp "github.com/mooyang-code/moox/modules/trade/internal/application/cashflow"
 	delistapp "github.com/mooyang-code/moox/modules/trade/internal/application/delist"
 	performanceapp "github.com/mooyang-code/moox/modules/trade/internal/application/performance"
+	portfolioapp "github.com/mooyang-code/moox/modules/trade/internal/application/portfolio"
 	executionport "github.com/mooyang-code/moox/modules/trade/internal/execution"
 	tradepb "github.com/mooyang-code/moox/modules/trade/proto/tradegen"
 	"github.com/mooyang-code/moox/packages/lifecycle"
@@ -35,12 +36,20 @@ func RegisterAll(
 	console.Delist = options.Delist
 	console.Cashflows = options.Cashflows
 	console.Performance = options.Performance
+	console.Portfolio = options.Portfolio
 	console.Lifecycle = options.Lifecycle
 	if console.Cashflows == nil && console.Store != nil {
 		console.Cashflows = &cashflowapp.Service{Store: console.Store}
 	}
 	if console.Performance == nil && console.Store != nil {
 		console.Performance = &performanceapp.Service{Store: console.Store}
+	}
+	if console.Portfolio == nil && console.Store != nil {
+		var posLister portfolioapp.PositionLister
+		if execution != nil && execution.Positions != nil {
+			posLister = execution.Positions
+		}
+		console.Portfolio = &portfolioapp.Service{Store: console.Store, Positions: posLister}
 	}
 	if logicalAccounts != nil && logicalAccounts.Performance == nil {
 		logicalAccounts.Performance = console.Performance
@@ -57,5 +66,6 @@ type ConsoleOptions struct {
 	Delist             *delistapp.Service
 	Cashflows          *cashflowapp.Service
 	Performance        *performanceapp.Service
+	Portfolio          *portfolioapp.Service
 	Lifecycle          *lifecycle.Controller
 }

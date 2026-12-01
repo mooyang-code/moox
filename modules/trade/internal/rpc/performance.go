@@ -82,8 +82,10 @@ func (s *ConsoleServer) GetPortfolioPerformance(
 		PeriodReturns:        periodReturns,
 		Metrics:              portfolioMetricsToPB(res.Metrics),
 		Underwater:           underwater,
-		Cashflows:            cashflows,
-		PendingCashflowCount: res.PendingCashflowCount,
+		Cashflows:                cashflows,
+		PendingCashflowCount:     res.PendingCashflowCount,
+		DrawdownWarningThreshold: formatFloat(res.DrawdownWarningThreshold, 6),
+		DrawdownExceedsThreshold: res.DrawdownExceedsThreshold,
 	}, nil
 }
 

@@ -11,7 +11,12 @@ import (
 )
 
 // ErrPortfolioTagInhomogeneous 表示同一标签内加入了环境或结算币不同的组合账户。
-var ErrPortfolioTagInhomogeneous = errors.New("同一标签内的组合账户必须环境与结算币一致")
+var (
+	ErrPortfolioTagInhomogeneous = errors.New("同一标签内的组合账户必须环境与结算币一致")
+	ErrPortfolioTagNameTaken     = errors.New("标签名称已被使用，请换一个")
+)
+
+const uniquePortfolioTagName = "t_portfolio_tags.c_space_id, t_portfolio_tags.c_name"
 
 // PortfolioTagRecord 是 t_portfolio_tags 的存储模型。
 type PortfolioTagRecord struct {
@@ -57,7 +62,7 @@ func (tx *Tx) CreatePortfolioTag(record PortfolioTagRecord) error {
 	if spaceID == "" || tagID == "" || name == "" {
 		return fmt.Errorf("%w: portfolio tag space, id, and name are required", ErrInvalidRecord)
 	}
-	return writeError(tx.db.Exec(
+	return portfolioTagWriteError(tx.db.Exec(
 		execInsertPortfolioTag,
 		spaceID,
 		tagID,
@@ -76,12 +81,22 @@ func (tx *Tx) UpdatePortfolioTag(spaceID, tagID, name, description, color string
 	}
 	res := tx.db.Exec(execUpdatePortfolioTag, name, strings.TrimSpace(description), strings.TrimSpace(color), spaceID, tagID)
 	if res.Error != nil {
-		return PortfolioTagRecord{}, writeError(res.Error)
+		return PortfolioTagRecord{}, portfolioTagWriteError(res.Error)
 	}
 	if res.RowsAffected == 0 {
 		return PortfolioTagRecord{}, gorm.ErrRecordNotFound
 	}
 	return tx.GetPortfolioTag(spaceID, tagID)
+}
+
+func portfolioTagWriteError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if msg := err.Error(); strings.Contains(msg, uniqueConstraintFailed) && strings.Contains(msg, uniquePortfolioTagName) {
+		return ErrPortfolioTagNameTaken
+	}
+	return writeError(err)
 }
 
 // DeletePortfolioTag 删除标签，并在同一事务内清理指向该标签的 TAG 范围资产日报计划，避免遗留孤儿计划。
@@ -167,19 +182,19 @@ func (tx *Tx) SetPortfolioTagMembers(spaceID, tagID string, logicalAccountIDs []
 		account, err := tx.GetLogicalAccount(spaceID, id)
 		if err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return fmt.Errorf("%w: logical account %q not found", ErrInvalidRecord, id)
+				return fmt.Errorf("%w: 组合账户 %q 不存在", ErrInvalidRecord, id)
 			}
 			return err
 		}
 		if expectedEnv == "" {
 			expectedEnv = account.Environment
-			expectedAsset = account.SettlementAsset
+			expectedAsset = strings.ToUpper(strings.TrimSpace(account.SettlementAsset))
 			continue
 		}
-		if account.Environment != expectedEnv || account.SettlementAsset != expectedAsset {
+		if account.Environment != expectedEnv || !strings.EqualFold(strings.TrimSpace(account.SettlementAsset), expectedAsset) {
 			return fmt.Errorf("%w: %w（%s/%s 与 %s/%s）",
 				ErrInvalidRecord, ErrPortfolioTagInhomogeneous,
-				expectedEnv, expectedAsset, account.Environment, account.SettlementAsset)
+				expectedEnv, expectedAsset, account.Environment, strings.ToUpper(strings.TrimSpace(account.SettlementAsset)))
 		}
 	}
 
@@ -195,13 +210,21 @@ func (tx *Tx) SetPortfolioTagMembers(spaceID, tagID string, logicalAccountIDs []
 }
 
 func (s *Store) ListPortfolioTagMembers(ctx context.Context, spaceID, tagID string) ([]string, error) {
+	return listPortfolioTagMembers(s.db.WithContext(ctx), spaceID, tagID)
+}
+
+func (tx *Tx) ListPortfolioTagMembers(spaceID, tagID string) ([]string, error) {
+	return listPortfolioTagMembers(tx.db, spaceID, tagID)
+}
+
+func listPortfolioTagMembers(db *gorm.DB, spaceID, tagID string) ([]string, error) {
 	spaceID = strings.TrimSpace(spaceID)
 	tagID = strings.TrimSpace(tagID)
 	if spaceID == "" || tagID == "" {
 		return nil, fmt.Errorf("%w: portfolio tag space and id are required", ErrInvalidRecord)
 	}
 	var ids []string
-	err := s.db.WithContext(ctx).Table("t_portfolio_tag_members").
+	err := db.Table("t_portfolio_tag_members").
 		Select("c_logical_account_id").
 		Where("c_space_id = ? AND c_tag_id = ?", spaceID, tagID).
 		Order("c_logical_account_id ASC").

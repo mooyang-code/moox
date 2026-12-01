@@ -564,6 +564,31 @@ func TestPerformanceServiceLogicalAndTagEndToEnd(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, subWin.Curve, 1)
 	require.Empty(t, subWin.Cashflows)
+
+	// 回撤超阈值判定与越界/NaN 阈值回退默认值校验。
+	require.Equal(t, DefaultDrawdownWarningThreshold, (&Service{DrawdownWarningThreshold: 0}).drawdownThreshold())
+	require.Equal(t, DefaultDrawdownWarningThreshold, (&Service{DrawdownWarningThreshold: 1.5}).drawdownThreshold())
+	require.Equal(t, DefaultDrawdownWarningThreshold, (&Service{DrawdownWarningThreshold: math.NaN()}).drawdownThreshold())
+
+	require.NoError(t, s.Transaction(ctx, func(tx *store.Tx) error {
+		// Day 3 权益从 11000 跌至 8800（回撤 20%）。
+		ts := base + 3*dayMS
+		return tx.UpsertLogicalAccountEquityPoint(store.EquityPointRecord{
+			SpaceID: "crypto", LogicalAccountID: "la-1", BucketTime: ts,
+			Equity: "8800", AvailableFunds: "8800", UsedMargin: "0", SourceTime: ts,
+		})
+	}))
+	ddDefaultSvc := &Service{Store: s} // 默认 15%，20% 回撤超阈值
+	ddRes1, err := ddDefaultSvc.GetPerformance(ctx, Query{SpaceID: "crypto", LogicalAccountID: "la-1"})
+	require.NoError(t, err)
+	require.Equal(t, DefaultDrawdownWarningThreshold, ddRes1.DrawdownWarningThreshold)
+	require.True(t, ddRes1.DrawdownExceedsThreshold, "20% 回撤应超过默认 15% 阈值")
+
+	ddHighSvc := &Service{Store: s, DrawdownWarningThreshold: 0.25} // 自定义 25%，20% 不超阈值
+	ddRes2, err := ddHighSvc.GetPerformance(ctx, Query{SpaceID: "crypto", LogicalAccountID: "la-1"})
+	require.NoError(t, err)
+	require.Equal(t, 0.25, ddRes2.DrawdownWarningThreshold)
+	require.False(t, ddRes2.DrawdownExceedsThreshold, "20% 回撤不应超过自定义 25% 阈值")
 }
 
 func formatTestFloat(v float64) string {

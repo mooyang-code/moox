@@ -8,6 +8,7 @@ import (
 	cashflowapp "github.com/mooyang-code/moox/modules/trade/internal/application/cashflow"
 	delistapp "github.com/mooyang-code/moox/modules/trade/internal/application/delist"
 	performanceapp "github.com/mooyang-code/moox/modules/trade/internal/application/performance"
+	portfolioapp "github.com/mooyang-code/moox/modules/trade/internal/application/portfolio"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/execution"
@@ -38,6 +39,8 @@ type ConsoleServer struct {
 	Cashflows *cashflowapp.Service
 	// Performance 是组合与标签的单位净值及绩效查询服务。
 	Performance *performanceapp.Service
+	// Portfolio 是组合标签管理与跨账户净敞口查询服务。
+	Portfolio *portfolioapp.Service
 	// Lifecycle 是模块的生命周期控制器（GetLifecycle、ControlLifecycle 转给它，见 lifecycle.go）。
 	Lifecycle *lifecycle.Controller
 }
