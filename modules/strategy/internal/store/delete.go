@@ -28,6 +28,14 @@ const (
 	sqlDeleteInstanceResultsBatch = `
 		DELETE FROM t_strategy_results
 		WHERE rowid IN (SELECT rowid FROM t_strategy_results WHERE c_instance_id = ? LIMIT ?)`
+	sqlDeleteInstanceReplayEventsBatch = `
+		DELETE FROM t_strategy_replay_events
+		WHERE rowid IN (
+			SELECT e.rowid FROM t_strategy_replay_events e
+			JOIN t_strategy_replays r ON r.c_replay_id = e.c_replay_id
+			WHERE r.c_instance_id = ?
+			LIMIT ?
+		)`
 	sqlDeleteInstanceReplayBarsBatch = `
 		DELETE FROM t_strategy_replay_bars
 		WHERE rowid IN (
@@ -68,6 +76,7 @@ var instanceBatchedDeletes = []string{
 	sqlDeleteInstanceReadyEventsBatch,
 	sqlDeleteInstanceResultItemsBatch,
 	sqlDeleteInstanceResultsBatch,
+	sqlDeleteInstanceReplayEventsBatch,
 	sqlDeleteInstanceReplayBarsBatch,
 }
 

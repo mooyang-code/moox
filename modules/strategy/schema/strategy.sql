@@ -170,8 +170,9 @@ CREATE TABLE IF NOT EXISTS t_strategy_result_items (
 
 CREATE INDEX IF NOT EXISTS idx_t_strategy_result_items_ctime ON t_strategy_result_items (c_ctime);
 
--- 回放任务：基于因子任务的研究回放（主帧读结果 View 或因子现算），按天数与每个空间的个数清理；c_tasks_json 是任务键（市场，附加来源为 来源名:市场）→
--- {factor_task_id, dataset_id, view_generation}：结果数据集由任务推导，view_generation 是提交时校验区间所用的活动索引代次；
+-- 回放任务：基于因子任务的研究回放（主帧读结果 View 或因子现算），按天数与每个空间的个数清理；c_bar 是解析后的回放周期（如 1h、1d、5m）；
+-- c_tasks_json 是任务键（市场，附加来源为 来源名:市场）→ {factor_task_id, dataset_id, view_generation}：结果数据集由任务推导，
+-- view_generation 是提交时校验区间所用的活动索引代次；
 -- 费率分两列：c_spot_fee_bps 用于现货与股票，c_swap_fee_bps 用于永续；c_slippage_bps 是滑点（成交价在收盘价上按方向加减的比例）；
 -- c_members_json 是策略池回放固化的成员快照（单策略回放为 NULL），c_funding_column 是单策略回放计资金费用的列名（空串表示不计）；
 -- c_input 是主帧的输入来源：view 读结果 View，compute 是“因子现算”（经主机网关调因子引擎现算，附加来源与参考市场仍读 View）
@@ -183,6 +184,7 @@ CREATE TABLE IF NOT EXISTS t_strategy_replays (
     c_dsl_yaml TEXT NOT NULL,
     c_dsl_hash TEXT NOT NULL,
     c_calendar TEXT NOT NULL,
+    c_bar TEXT NOT NULL,
     c_space_id TEXT NOT NULL,
     c_tasks_json TEXT NOT NULL,
     c_input TEXT NOT NULL DEFAULT 'view',
@@ -233,6 +235,22 @@ CREATE TABLE IF NOT EXISTS t_strategy_replay_bars (
     c_unfilled INTEGER NOT NULL DEFAULT 0,
     c_liquidated INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (c_replay_id, c_bar_end_time),
+    FOREIGN KEY (c_replay_id) REFERENCES t_strategy_replays (c_replay_id) ON DELETE CASCADE
+);
+
+-- 回放单标的仓位状态变化与缺价清算事件索引：只记开仓、平仓、反手与缺价清算，不记持仓期间的加减仓；
+-- 与所属周期在同一事务写入，按 (c_replay_id, c_market, c_instrument_id, c_bar_end_time) 主键前缀范围查询
+CREATE TABLE IF NOT EXISTS t_strategy_replay_events (
+    c_replay_id TEXT NOT NULL,
+    c_market TEXT NOT NULL,
+    c_instrument_id TEXT NOT NULL,
+    c_bar_end_time INTEGER NOT NULL,
+    c_action TEXT NOT NULL,
+    c_prev_qty REAL NOT NULL,
+    c_qty REAL NOT NULL,
+    c_price REAL NOT NULL,
+    c_value REAL NOT NULL,
+    PRIMARY KEY (c_replay_id, c_market, c_instrument_id, c_bar_end_time),
     FOREIGN KEY (c_replay_id) REFERENCES t_strategy_replays (c_replay_id) ON DELETE CASCADE
 );
 

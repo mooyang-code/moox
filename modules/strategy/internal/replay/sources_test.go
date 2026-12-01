@@ -151,7 +151,7 @@ func replaySourceAgainstLive(t *testing.T, dslYaml string) (*sourceClient, map[t
 	require.NoError(t, err)
 	resolved, program, err := input.ResolveTasks(context.Background(), client, "crypto", tasks, strategy)
 	require.NoError(t, err)
-	job := store.Replay{ReplayID: "s1", DSLYaml: dslYaml, DSLHash: dsl.Hash([]byte(dslYaml)), Calendar: "crypto_24x7", SpaceID: "crypto",
+	job := store.Replay{ReplayID: "s1", DSLYaml: dslYaml, DSLHash: dsl.Hash([]byte(dslYaml)), Calendar: resolved.Calendar, Bar: resolved.Bar, SpaceID: "crypto",
 		Tasks:     map[string]store.ReplayTask{"spot": spotTask, "slow:spot": {FactorTaskID: "ftask_s", DatasetID: slowView, ViewGeneration: "idx_s"}},
 		StartTime: origin.Add(2 * time.Hour), EndTime: origin.Add(22 * time.Hour), SpotFeeBps: 10, Factors: resolved.Factors, CreatedAt: origin}
 	require.NoError(t, repo.CreateReplay(context.Background(), job))
@@ -212,7 +212,7 @@ portfolio: {max_missing: 1}
 	resolved, program, err := input.ResolveTasks(context.Background(), client, "crypto", tasks, strategy)
 	require.NoError(t, err)
 	require.Len(t, resolved.Tasks, 1)
-	job := store.Replay{ReplayID: "r1", DSLYaml: dslYaml, DSLHash: dsl.Hash([]byte(dslYaml)), Calendar: "crypto_24x7", SpaceID: "crypto",
+	job := store.Replay{ReplayID: "r1", DSLYaml: dslYaml, DSLHash: dsl.Hash([]byte(dslYaml)), Calendar: resolved.Calendar, Bar: resolved.Bar, SpaceID: "crypto",
 		Tasks: map[string]store.ReplayTask{"swap": swapTask, "spot": spotTask}, StartTime: origin.Add(2 * time.Hour), EndTime: origin.Add(14 * time.Hour), SwapFeeBps: 5, Factors: resolved.Factors, CreatedAt: origin}
 	require.NoError(t, repo.CreateReplay(context.Background(), job))
 	claimed, found, err := repo.ClaimNextReplay(context.Background(), origin)
