@@ -65,7 +65,7 @@
       <AccountInspectionPanel
         v-if="!paper"
         :account-id="account.trading_account_id"
-        :inspection-json="account.inspection_json"
+        :inspection="account.inspection"
         @updated="emit('changed')"
       />
     </div>

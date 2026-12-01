@@ -477,31 +477,31 @@ func (r TradingAccountRecord) ExecutionEligibility() error {
 }
 
 type tradingAccountRow struct {
-	SpaceID              string    `gorm:"column:c_space_id"`
-	TradingAccountID     string    `gorm:"column:c_trading_account_id"`
-	Name                 string    `gorm:"column:c_name"`
-	Exchange             string    `gorm:"column:c_exchange"`
-	Markets              string    `gorm:"column:c_markets"`
-	ExecutionMode        string    `gorm:"column:c_execution_mode"`
-	AccountMode          string    `gorm:"column:c_account_mode"`
-	InspectionJSON       string    `gorm:"column:c_inspection_json"`
-	Environment          string    `gorm:"column:c_live_environment"`
-	CredentialSecretID   string    `gorm:"column:c_credential_secret_id"`
-	SettlementAsset      string    `gorm:"column:c_settlement_asset"`
-	MarginMode           string    `gorm:"column:c_margin_mode"`
-	Status               string    `gorm:"column:c_status"`
-	Ready                bool      `gorm:"column:c_ready"`
-	LeverageSettingsJSON string    `gorm:"column:c_leverage_settings_json"`
-	FillCursorsJSON      string    `gorm:"column:c_fill_cursors_json"`
-	SnapshotJSON         string    `gorm:"column:c_snapshot_json"`
-	SnapshotSourceTime   int64     `gorm:"column:c_snapshot_source_time"`
-	BalancePendingJSON   string    `gorm:"column:c_balance_pending_json"`
-	LastDustConvertAt    int64     `gorm:"column:c_last_dust_convert_at"`
-	LastSyncAt           int64     `gorm:"column:c_last_sync_at"`
-	LastReadyAt          int64     `gorm:"column:c_last_ready_at"`
-	LastError            string    `gorm:"column:c_last_error"`
-	CreatedAt            time.Time `gorm:"column:c_ctime"`
-	UpdatedAt            time.Time `gorm:"column:c_mtime"`
+	SpaceID              string `gorm:"column:c_space_id"`
+	TradingAccountID     string `gorm:"column:c_trading_account_id"`
+	Name                 string `gorm:"column:c_name"`
+	Exchange             string `gorm:"column:c_exchange"`
+	Markets              string `gorm:"column:c_markets"`
+	ExecutionMode        string `gorm:"column:c_execution_mode"`
+	AccountMode          string `gorm:"column:c_account_mode"`
+	InspectionJSON       string `gorm:"column:c_inspection_json"`
+	Environment          string `gorm:"column:c_live_environment"`
+	CredentialSecretID   string `gorm:"column:c_credential_secret_id"`
+	SettlementAsset      string `gorm:"column:c_settlement_asset"`
+	MarginMode           string `gorm:"column:c_margin_mode"`
+	Status               string `gorm:"column:c_status"`
+	Ready                bool   `gorm:"column:c_ready"`
+	LeverageSettingsJSON string `gorm:"column:c_leverage_settings_json"`
+	FillCursorsJSON      string `gorm:"column:c_fill_cursors_json"`
+	SnapshotJSON         string `gorm:"column:c_snapshot_json"`
+	SnapshotSourceTime   int64  `gorm:"column:c_snapshot_source_time"`
+	BalancePendingJSON   string `gorm:"column:c_balance_pending_json"`
+	LastDustConvertAt    int64  `gorm:"column:c_last_dust_convert_at"`
+	LastSyncAt           int64  `gorm:"column:c_last_sync_at"`
+	LastReadyAt          int64  `gorm:"column:c_last_ready_at"`
+	LastError            string `gorm:"column:c_last_error"`
+	CreatedAt            int64  `gorm:"column:c_ctime;autoCreateTime:milli"`
+	UpdatedAt            int64  `gorm:"column:c_mtime;autoUpdateTime:milli"`
 }
 
 func (tradingAccountRow) TableName() string {
@@ -599,7 +599,7 @@ func (tx *Tx) CreateTradingAccount(record TradingAccountRecord) error {
 		row.Status, row.Ready,
 		row.LeverageSettingsJSON,
 		row.FillCursorsJSON, row.SnapshotJSON,
-		row.SnapshotSourceTime, row.LastSyncAt, row.LastReadyAt, row.LastError, createdAt,
+		row.SnapshotSourceTime, row.LastSyncAt, row.LastReadyAt, row.LastError, createdAt.UTC().UnixMilli(),
 	).Error
 	if err != nil {
 		return nameWriteError(err, uniqueTradingAccountName)
@@ -682,7 +682,7 @@ const setTradingAccountInspectionSQL = `
 	UPDATE t_trading_accounts
 	SET c_account_mode = ?, c_inspection_json = ?,
 		c_ready = CASE WHEN c_account_mode <> ? THEN 0 ELSE c_ready END,
-		c_mtime = CURRENT_TIMESTAMP
+		c_mtime = ` + sqlUnixMilliNow + `
 	WHERE c_space_id = ? AND c_trading_account_id = ? AND c_credential_secret_id = ?
 `
 
@@ -879,6 +879,31 @@ func (s *Store) ListTradingAccounts(
 	return records, nil
 }
 
+// BatchGetTradingAccountsByIDs 批量读取多个执行账户主表记录（不加载模拟配置），供组合列表批量计算市场与就绪度。
+func (s *Store) BatchGetTradingAccountsByIDs(
+	ctx context.Context,
+	tradingAccountIDs []string,
+) (map[string]TradingAccountRecord, error) {
+	result := make(map[string]TradingAccountRecord, len(tradingAccountIDs))
+	if len(tradingAccountIDs) == 0 {
+		return result, nil
+	}
+	var rows []tradingAccountRow
+	if err := s.db.WithContext(ctx).
+		Where("c_trading_account_id IN ?", tradingAccountIDs).
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		record, err := decodeAccountRow(row)
+		if err != nil {
+			return nil, err
+		}
+		result[record.TradingAccountID] = record
+	}
+	return result, nil
+}
+
 func (s *Store) ListAllTradingAccounts(ctx context.Context) ([]TradingAccountRecord, error) {
 	var rows []tradingAccountRow
 	if err := s.db.WithContext(ctx).Order("c_space_id, c_name, c_trading_account_id").Find(&rows).Error; err != nil {
@@ -995,7 +1020,7 @@ func decodeAccountRow(row tradingAccountRow) (TradingAccountRecord, error) {
 		Snapshot:           snapshot,
 		SnapshotSourceTime: row.SnapshotSourceTime, BalancePending: balancePending, LastDustConvertAt: row.LastDustConvertAt, LastSyncAt: row.LastSyncAt,
 		LastReadyAt: row.LastReadyAt, LastError: row.LastError,
-		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+		CreatedAt: unixMilliTime(row.CreatedAt), UpdatedAt: unixMilliTime(row.UpdatedAt),
 	}, nil
 }
 
@@ -1160,14 +1185,14 @@ const (
 				c_balance_pending_json, ?,
 				MAX(COALESCE(json_extract(c_balance_pending_json, ?), 0), ?)
 			),
-			c_mtime = CURRENT_TIMESTAMP
+			c_mtime = ` + sqlUnixMilliNow + `
 		WHERE c_space_id = ? AND c_trading_account_id = ?`
 	execClearBalancePendingThrough = `UPDATE t_trading_accounts
-		SET c_balance_pending_json = json_remove(c_balance_pending_json, ?), c_mtime = CURRENT_TIMESTAMP
+		SET c_balance_pending_json = json_remove(c_balance_pending_json, ?), c_mtime = ` + sqlUnixMilliNow + `
 		WHERE c_space_id = ? AND c_trading_account_id = ?
 			AND COALESCE(json_extract(c_balance_pending_json, ?), 0) <= ?`
 	execSetLastDustConvertAt = `UPDATE t_trading_accounts
-		SET c_last_dust_convert_at = ?, c_mtime = CURRENT_TIMESTAMP
+		SET c_last_dust_convert_at = ?, c_mtime = ` + sqlUnixMilliNow + `
 		WHERE c_space_id = ? AND c_trading_account_id = ?`
 	queryTradingAccountConfigState = `SELECT c_execution_mode, c_settlement_asset, c_status
 		FROM t_trading_accounts
@@ -1183,24 +1208,24 @@ const (
 				THEN 0
 				ELSE c_ready
 			END,
-			c_mtime = CURRENT_TIMESTAMP
+			c_mtime = ` + sqlUnixMilliNow + `
 		WHERE c_space_id = ? AND c_trading_account_id = ?`
 	execUpdateLeverageSettings = `UPDATE t_trading_accounts
 		SET c_leverage_settings_json = ?,
-			c_mtime = CURRENT_TIMESTAMP
+			c_mtime = ` + sqlUnixMilliNow + `
 		WHERE c_space_id = ? AND c_trading_account_id = ?`
 	execUpdateTradingAccountFacts = `UPDATE t_trading_accounts
 		SET c_fill_cursors_json = ?, c_snapshot_json = ?,
 			c_snapshot_source_time = ?, c_last_sync_at = ?,
-			c_mtime = CURRENT_TIMESTAMP
+			c_mtime = ` + sqlUnixMilliNow + `
 		WHERE c_space_id = ? AND c_trading_account_id = ?`
 	execUpdateAccountSnapshot = `UPDATE t_trading_accounts
-		SET c_snapshot_json = ?, c_mtime = CURRENT_TIMESTAMP
+		SET c_snapshot_json = ?, c_mtime = ` + sqlUnixMilliNow + `
 		WHERE c_space_id = ? AND c_trading_account_id = ?`
 	execUpdateAccountReadiness = `UPDATE t_trading_accounts
 		SET c_ready = ?,
 			c_last_ready_at = CASE WHEN ? THEN ? ELSE c_last_ready_at END,
 			c_last_error = ?,
-			c_mtime = CURRENT_TIMESTAMP
+			c_mtime = ` + sqlUnixMilliNow + `
 		WHERE c_space_id = ? AND c_trading_account_id = ?`
 )

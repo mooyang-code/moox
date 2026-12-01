@@ -75,26 +75,17 @@ func (s *Service) CreatePaperAccount(ctx context.Context, command CreatePaperCom
 	hasLeverage := slices.ContainsFunc(markets, func(market exchange.MarketType) bool {
 		return exchange.RuleFor(market).Leverage
 	})
-	if !hasLeverage && command.MarginMode != exchange.MarginModeUnspecified {
-		return store.TradingAccountRecord{}, fmt.Errorf("%w: 没有开通 SWAP 的账户不能配置保证金模式", tradingaccount.ErrInvalidAccount)
-	}
 	if hasLeverage && command.SettlementAsset != "USDT" {
 		return store.TradingAccountRecord{}, fmt.Errorf("%w: SWAP 账户结算资产必须为 USDT", tradingaccount.ErrInvalidAccount)
 	}
-	if hasLeverage && command.MarginMode != exchange.MarginModeUnspecified && command.MarginMode != exchange.MarginModeCross {
-		return store.TradingAccountRecord{}, fmt.Errorf("%w: SWAP 账户仅支持全仓保证金模式", tradingaccount.ErrInvalidAccount)
-	}
-	if command.InitialBalance.Cmp(shared.Zero()) <= 0 {
-		return store.TradingAccountRecord{}, fmt.Errorf("%w: 初始资金必须大于 0", tradingaccount.ErrInvalidAccount)
-	}
-	if command.MakerFeeRate.IsNegative() || command.TakerFeeRate.IsNegative() || command.SlippageBPS.IsNegative() {
-		return store.TradingAccountRecord{}, fmt.Errorf("%w: 费率与滑点不能为负数", tradingaccount.ErrInvalidAccount)
-	}
-	if command.SlippageBPS.Cmp(shared.MustDecimal("10000")) >= 0 {
-		return store.TradingAccountRecord{}, fmt.Errorf("%w: 滑点必须小于 10000 基点", tradingaccount.ErrInvalidAccount)
-	}
 	if hasLeverage && command.MarginMode == exchange.MarginModeUnspecified {
 		command.MarginMode = exchange.MarginModeCross
+	}
+	if err := tradingaccount.ValidateLeverageRules(hasLeverage, command.MarginMode, nil); err != nil {
+		return store.TradingAccountRecord{}, err
+	}
+	if err := tradingaccount.ValidatePaperParams(command.InitialBalance, command.MakerFeeRate, command.TakerFeeRate, command.SlippageBPS, retentionDays); err != nil {
+		return store.TradingAccountRecord{}, err
 	}
 	leverageSettings := store.LeverageSettings{}
 	if hasLeverage {

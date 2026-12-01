@@ -21,8 +21,8 @@ CREATE TABLE IF NOT EXISTS t_trade_wallet_transfers (
     c_last_error TEXT NOT NULL DEFAULT '',
     c_requested_at INTEGER NOT NULL,
     c_completed_at INTEGER NOT NULL DEFAULT 0,
-    c_ctime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    c_mtime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
+    c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     CHECK (c_direction IN ('TO_SPOT', 'TO_FUTURES')),
     CHECK (c_capped IN (0, 1)),
     CHECK (c_state IN ('PENDING', 'COMPLETED', 'FAILED')),
@@ -53,6 +53,6 @@ FOR EACH ROW
 WHEN NEW.c_mtime = OLD.c_mtime
 BEGIN
     UPDATE t_trade_wallet_transfers
-    SET c_mtime = CURRENT_TIMESTAMP
+    SET c_mtime = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)
     WHERE c_space_id = OLD.c_space_id AND c_transfer_id = OLD.c_transfer_id;
 END;

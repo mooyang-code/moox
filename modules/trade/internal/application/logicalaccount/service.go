@@ -12,7 +12,6 @@ import (
 	orderapp "github.com/mooyang-code/moox/modules/trade/internal/application/order"
 	targetapp "github.com/mooyang-code/moox/modules/trade/internal/application/target"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/fundsettings"
-	logicaldomain "github.com/mooyang-code/moox/modules/trade/internal/domain/logicalaccount"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/ordersettings"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
@@ -79,17 +78,17 @@ func (s *Service) Create(
 	}
 	trimmedName := strings.TrimSpace(name)
 	normalizedAsset := strings.ToUpper(strings.TrimSpace(settlementAsset))
-	mode := logicaldomain.ControlMode(strings.TrimSpace(controlMode))
+	mode := store.ControlMode(strings.TrimSpace(controlMode))
 	if mode == "" {
-		mode = logicaldomain.ControlStrategy
+		mode = store.ControlStrategy
 	}
 	var pauseSource store.PauseSource
 	var pauseReason string
-	if mode == logicaldomain.ControlStrategy {
+	if mode == store.ControlStrategy {
 		pauseSource = store.PauseSourceUser
-		pauseReason = logicaldomain.DefaultPauseReason
+		pauseReason = store.DefaultPauseReason
 	}
-	if err := logicaldomain.ValidateConfig(
+	if err := store.ValidateLogicalAccountConfig(
 		spaceID, logicalAccountID, trimmedName, environment, normalizedAsset, mode, string(pauseSource), pauseReason, "",
 	); err != nil {
 		return store.LogicalAccountRecord{}, err
@@ -282,7 +281,7 @@ func (s *Service) AddMember(ctx context.Context, command AddMemberCommand) (stri
 	// 归属检查放在同步和持仓检查之前，否则已属于别的组合的账户会先看到无关的错误。
 	if owner, _, err := s.Store.FindLogicalAccountMembership(ctx, command.SpaceID, command.TradingAccountID); err == nil {
 		if owner.LogicalAccountID != command.LogicalAccountID {
-			return "", fmt.Errorf("%w（组合账户 %s）", logicaldomain.ErrMemberElsewhere, owner.Name)
+			return "", fmt.Errorf("%w（组合账户 %s）", store.ErrMemberElsewhere, owner.Name)
 		}
 	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return "", err
@@ -621,85 +620,134 @@ func (s *Service) readiness(
 	if err != nil {
 		return Readiness{}, err
 	}
-	reasons := make([]string, 0)
-	if len(members) == 0 {
-		reasons = append(reasons, "没有启用的成员")
+	_, readinessByID, err := s.ReadinessBatch(ctx, st, []store.LogicalAccountRecord{logicalAccount}, map[string][]store.LogicalAccountMemberRecord{
+		logicalAccountID: members,
+	})
+	if err != nil {
+		return Readiness{}, err
+	}
+	return readinessByID[logicalAccountID], nil
+}
+
+// ReadinessBatch 批量计算一组组合账户的可交易市场与就绪状态：成员账户、活跃订单与当前目标均一次性批量查出，
+// 不做缓存也不退化为按组合逐条查询。membersByLogical 可包含启用与停用成员，计算时只看启用成员。
+func (s *Service) ReadinessBatch(
+	ctx context.Context,
+	st *store.Store,
+	records []store.LogicalAccountRecord,
+	membersByLogical map[string][]store.LogicalAccountMemberRecord,
+) (map[string][]string, map[string]Readiness, error) {
+	if s == nil || st == nil {
+		return nil, nil, ErrServiceConfig
+	}
+	marketsByLogical := make(map[string][]string, len(records))
+	readinessByLogical := make(map[string]Readiness, len(records))
+	if len(records) == 0 {
+		return marketsByLogical, readinessByLogical, nil
+	}
+	spaceID := records[0].SpaceID
+	enabledByLogical := make(map[string][]store.LogicalAccountMemberRecord, len(records))
+	accountIDSet := make(map[string]struct{})
+	strategyLogicalIDs := make([]string, 0, len(records))
+	for _, record := range records {
+		for _, member := range membersByLogical[record.LogicalAccountID] {
+			if member.Enabled {
+				enabledByLogical[record.LogicalAccountID] = append(enabledByLogical[record.LogicalAccountID], member)
+				accountIDSet[member.TradingAccountID] = struct{}{}
+			}
+		}
+		if record.ControlMode != string(store.ControlManual) {
+			strategyLogicalIDs = append(strategyLogicalIDs, record.LogicalAccountID)
+		}
+	}
+	accountIDs := make([]string, 0, len(accountIDSet))
+	for accountID := range accountIDSet {
+		accountIDs = append(accountIDs, accountID)
+	}
+	accounts, err := st.BatchGetTradingAccountsByIDs(ctx, accountIDs)
+	if err != nil {
+		return nil, nil, err
+	}
+	activeOrders, err := st.BatchListActiveOrdersForAccounts(ctx, spaceID, accountIDs)
+	if err != nil {
+		return nil, nil, err
+	}
+	targets, err := st.BatchGetLogicalAccountTargets(ctx, spaceID, strategyLogicalIDs)
+	if err != nil {
+		return nil, nil, err
 	}
 	now := s.now()
-	for _, member := range members {
-		account, getErr := st.GetTradingAccountByID(
-			ctx, member.TradingAccountID,
-		)
-		if getErr != nil {
-			return Readiness{}, getErr
+	instrumentsByAccount := make(map[string][]store.InstrumentRecord)
+	for _, record := range records {
+		enabled := enabledByLogical[record.LogicalAccountID]
+		marketSets := make([][]exchange.MarketType, 0, len(enabled))
+		reasons := make([]string, 0)
+		if len(enabled) == 0 {
+			reasons = append(reasons, "没有启用的成员")
 		}
-		// 原因会显示在页面上、拼进恢复被拒的报错，用账户名称。
-		label := accountLabel(account)
-		switch {
-		case account.Status != "ENABLED":
-			reasons = append(reasons, label+" 已停用")
-		case !account.Ready:
-			reasons = append(reasons, label+" 未就绪")
-		case account.LastSyncAt <= 0:
-			reasons = append(reasons, label+" 尚未完成首次同步")
-		case s.snapshotStale(now, account.LastSyncAt):
-			reasons = append(reasons, label+" 账户快照已过期")
-		}
-		orders, listErr := st.ListActiveOrdersForAccount(ctx, spaceID, account.TradingAccountID)
-		if listErr != nil {
-			return Readiness{}, listErr
-		}
-		for _, current := range orders {
-			if current.State == "SUBMITTING" || current.State == "SUBMIT_UNKNOWN" {
-				reasons = append(
-					reasons,
-					label+" 有未确认的提交订单 "+current.OrderID,
-				)
+		for _, member := range enabled {
+			account, ok := accounts[member.TradingAccountID]
+			if !ok {
+				return nil, nil, gorm.ErrRecordNotFound
 			}
-			if current.OwnerType == "EXTERNAL" {
-				reasons = append(
-					reasons,
-					label+" 有外部挂单 "+current.OrderID+"（不是 MooX 下的单），撤掉后再恢复",
-				)
+			marketSets = append(marketSets, account.MarketTypes())
+			// 原因会显示在页面上、拼进恢复被拒的报错，用账户名称。
+			label := accountLabel(account)
+			switch {
+			case account.Status != "ENABLED":
+				reasons = append(reasons, label+" 已停用")
+			case !account.Ready:
+				reasons = append(reasons, label+" 未就绪")
+			case account.LastSyncAt <= 0:
+				reasons = append(reasons, label+" 尚未完成首次同步")
+			case s.snapshotStale(now, account.LastSyncAt):
+				reasons = append(reasons, label+" 账户快照已过期")
+			}
+			for _, current := range activeOrders[account.TradingAccountID] {
+				if current.State == "SUBMITTING" || current.State == "SUBMIT_UNKNOWN" {
+					reasons = append(
+						reasons,
+						label+" 有未确认的提交订单 "+current.OrderID,
+					)
+				}
+				if current.OwnerType == "EXTERNAL" {
+					reasons = append(
+						reasons,
+						label+" 有外部挂单 "+current.OrderID+"（不是 MooX 下的单），撤掉后再恢复",
+					)
+				}
 			}
 		}
-	}
-	if logicalAccount.ControlMode == "MANUAL" {
+		union := exchange.UnionMarkets(marketSets...)
+		markets := make([]string, len(union))
+		for i, market := range union {
+			markets[i] = string(market)
+		}
+		marketsByLogical[record.LogicalAccountID] = markets
+		if record.ControlMode != string(store.ControlManual) {
+			if target, hasTarget := targets[record.LogicalAccountID]; hasTarget && now.UnixMilli() < target.ValidUntil {
+				supported, supportErr := supportedInstrumentsBatch(ctx, st, enabled, accounts, instrumentsByAccount)
+				if supportErr != nil {
+					return nil, nil, supportErr
+				}
+				for _, desired := range target.Targets {
+					// 保持标的不会被下单，不因它暂时不可用而阻止恢复自动化。
+					if desired.Hold {
+						continue
+					}
+					if _, ok := supported[desired.InstrumentID]; !ok {
+						reasons = append(
+							reasons,
+							"目标里的标的 "+desired.InstrumentID+" 在启用的执行账户上都不能交易（没有这个标的、已暂停或下架，或结算资产不同）",
+						)
+					}
+				}
+			}
+		}
 		sort.Strings(reasons)
-		return Readiness{Ready: len(reasons) == 0, Reasons: reasons}, nil
+		readinessByLogical[record.LogicalAccountID] = Readiness{Ready: len(reasons) == 0, Reasons: reasons}
 	}
-	target, targetErr := st.GetLogicalAccountTarget(
-		ctx, spaceID, logicalAccountID,
-	)
-	switch {
-	case targetErr == nil:
-		// Resume enables automation, not an expired target. Execution waits
-		// for the next valid target and checks its validity window itself.
-		if now.UnixMilli() >= target.ValidUntil {
-			break
-		}
-		supported, supportErr := supportedInstruments(ctx, st, members)
-		if supportErr != nil {
-			return Readiness{}, supportErr
-		}
-		for _, desired := range target.Targets {
-			// 保持标的不会被下单，不因它暂时不可用而阻止恢复自动化。
-			if desired.Hold {
-				continue
-			}
-			if _, ok := supported[desired.InstrumentID]; !ok {
-				reasons = append(
-					reasons,
-					"目标里的标的 "+desired.InstrumentID+" 在启用的执行账户上都不能交易（没有这个标的、已暂停或下架，或结算资产不同）",
-				)
-			}
-		}
-	case errors.Is(targetErr, gorm.ErrRecordNotFound):
-	default:
-		return Readiness{}, targetErr
-	}
-	sort.Strings(reasons)
-	return Readiness{Ready: len(reasons) == 0, Reasons: reasons}, nil
+	return marketsByLogical, readinessByLogical, nil
 }
 
 // accountLabel 是给用户看的执行账户名称，没有名称时退回编号。
@@ -710,16 +758,27 @@ func accountLabel(account store.TradingAccountRecord) string {
 	return account.TradingAccountID
 }
 
-func supportedInstruments(ctx context.Context, st *store.Store, members []store.LogicalAccountMemberRecord) (map[string]struct{}, error) {
+func supportedInstrumentsBatch(
+	ctx context.Context,
+	st *store.Store,
+	members []store.LogicalAccountMemberRecord,
+	accounts map[string]store.TradingAccountRecord,
+	instrumentsByAccount map[string][]store.InstrumentRecord,
+) (map[string]struct{}, error) {
 	supported := make(map[string]struct{})
 	for _, member := range members {
-		account, err := st.GetTradingAccountByID(ctx, member.TradingAccountID)
-		if err != nil {
-			return nil, err
+		account, ok := accounts[member.TradingAccountID]
+		if !ok {
+			return nil, gorm.ErrRecordNotFound
 		}
-		instruments, err := st.ListInstrumentsForAccount(ctx, account.TradingAccountID)
-		if err != nil {
-			return nil, err
+		instruments, loaded := instrumentsByAccount[account.TradingAccountID]
+		if !loaded {
+			var err error
+			instruments, err = st.ListInstrumentsForAccount(ctx, account.TradingAccountID)
+			if err != nil {
+				return nil, err
+			}
+			instrumentsByAccount[account.TradingAccountID] = instruments
 		}
 		for _, instrument := range instruments {
 			if !exchange.StatusTradable(instrument.Status) {

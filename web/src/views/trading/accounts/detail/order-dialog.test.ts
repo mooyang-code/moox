@@ -48,7 +48,7 @@ const accepted = () => ({
     logical_account_id: "logical",
     action_type: "MANUAL_ORDER",
     status: "RUNNING",
-    result_json: '{"order_id":"order"}'
+    result: { order_id: "order" }
   } as OperatorAction,
   order: { order_id: "order", state: "PENDING" } as Order
 });
@@ -143,7 +143,6 @@ describe("下单对话框", () => {
         action_id: "action",
         client_order_id: "client",
         market_type: "spot",
-        position_side: undefined,
         deadline_at: String(Date.parse("2030-01-01T12:00:00Z"))
       })
     );
@@ -151,15 +150,16 @@ describe("下单对话框", () => {
     expect(submitted).toBe(1);
   });
 
-  it("策略驱动的接管下单要明说，永续订单带市场和净持仓方向，现货不带", async () => {
+  it("策略驱动的接管下单要明说，永续订单带市场、不传冗余 position_side", async () => {
     logicalRef.value = makeLogical({ control_mode: 1, markets: ["spot", "swap"] });
     const vm = await openEntry("paper", "BTC-USDT-SWAP");
     expect(document.body.textContent).toContain("接管并下单");
     await vm.submitManual();
     // 和自主下单是同一个接口，要不要先暂停由后端按控制模式决定
     expect(mocks.submitOrder).toHaveBeenCalledWith(
-      expect.objectContaining({ logical_account_id: "logical", market_type: "swap", position_side: 1 })
+      expect.objectContaining({ logical_account_id: "logical", market_type: "swap" })
     );
+    expect(mocks.submitOrder.mock.calls[0][0]).not.toHaveProperty("position_side");
   });
 
   it("响应码非零时保留操作编号，查询暂时失败也继续轮询", async () => {
@@ -207,7 +207,7 @@ describe("下单对话框", () => {
     const vm = await openEntry();
     await vm.submitManual();
     mocks.getOperatorAction.mockResolvedValue({
-      action: { action_id: "flatten", action_type: "FLATTEN", status: "COMPLETED", result_json: '{"accounts":[]}' }
+      action: { action_id: "flatten", action_type: "FLATTEN", status: "COMPLETED", result: { account_statuses: [] } }
     });
     tracker.start("flatten");
     await vi.advanceTimersByTimeAsync(1600);
@@ -251,7 +251,7 @@ describe("下单对话框", () => {
   it("策略驱动的接管下单还没有子订单时继续跟踪操作", async () => {
     logicalRef.value = makeLogical({ control_mode: 1 });
     const vm = await openEntry();
-    const deferredAction = { ...accepted().action, action_type: "MANUAL_ORDER", result_json: "{}" };
+    const deferredAction = { ...accepted().action, action_type: "MANUAL_ORDER", result: undefined };
     mocks.submitOrder.mockResolvedValue({ ret_info: { code: 0 }, action: deferredAction });
     mocks.getOperatorAction.mockResolvedValue({ action: deferredAction });
     await vm.submitManual();

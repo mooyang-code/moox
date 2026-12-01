@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-
-	operatordomain "github.com/mooyang-code/moox/modules/trade/internal/domain/operator"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
@@ -54,9 +52,9 @@ func (d delistFlattens) covers(account store.TradingAccountRecord, instrumentID 
 
 // flattenChildTypes 是子单不算冲突的人工动作类型：清仓一族。人工下单（MANUAL_ORDER）的单仍然算冲突。
 var flattenChildTypes = map[string]struct{}{
-	string(operatordomain.ActionDelistFlatten): {},
-	string(operatordomain.ActionFlatten):       {},
-	string(operatordomain.ActionReduce):        {},
+	store.ActionDelistFlatten: {},
+	store.ActionFlatten:       {},
+	store.ActionReduce:        {},
 }
 
 // flattenChildCache 记一轮收敛里查过的人工动作号是不是清仓一族，同一个动作的多笔子单只查一次。
@@ -92,7 +90,7 @@ func (e *Executor) runningDelistFlattens(ctx context.Context, spaceID, logicalAc
 	}
 	result := delistFlattens{actionIDs: make(map[string]struct{})}
 	for _, action := range running {
-		if action.ActionType != string(operatordomain.ActionDelistFlatten) {
+		if action.ActionType != store.ActionDelistFlatten {
 			continue
 		}
 		var scope delistFlattenScope

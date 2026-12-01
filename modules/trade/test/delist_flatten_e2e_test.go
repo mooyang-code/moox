@@ -49,7 +49,7 @@ func TestDelistFlattenThroughTheRealOrderPath(t *testing.T) {
 		Store: f.store, Orders: f.orders, Syncer: syncBridge{service: f.sync}, Prices: prices,
 		Now: func() time.Time { return now }, FlattenMaxAttempts: 2, FlattenRetryInterval: time.Millisecond,
 	}
-	result, err := operatorService.FlattenLogicalAccount(ctx, operator.FlattenCommand{
+	result, err := operatorService.DelistFlattenLogicalAccount(ctx, operator.DelistFlattenCommand{
 		SpaceID: testSpace, ActionID: "delist-e2e", LogicalAccountID: testLogicalAccount, Reason: "标的即将下架",
 		InstrumentID: testInstrumentID(exchange.MarketTypeSwap), Exchange: "binance",
 	})

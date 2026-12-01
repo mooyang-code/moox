@@ -253,7 +253,7 @@ const (
 			c_used_margin = excluded.c_used_margin,
 			c_unrealized_pnl = excluded.c_unrealized_pnl,
 			c_source_time = excluded.c_source_time,
-			c_mtime = CURRENT_TIMESTAMP
+			c_mtime = ` + sqlUnixMilliNow + `
 		WHERE excluded.c_source_time >= c_source_time`
 	execUpsertLogicalAccountEquityPoint = `INSERT INTO t_logical_account_equity_points (
 			c_space_id, c_logical_account_id, c_bucket_time, c_equity,
@@ -265,7 +265,7 @@ const (
 			c_used_margin = excluded.c_used_margin,
 			c_unrealized_pnl = excluded.c_unrealized_pnl,
 			c_source_time = excluded.c_source_time,
-			c_mtime = CURRENT_TIMESTAMP
+			c_mtime = ` + sqlUnixMilliNow + `
 		WHERE excluded.c_source_time >= c_source_time`
 	// 按桶宽对 [lowerBound, upperBound) 内的历史净值点降采样：保留每桶最后一个点（也自然保留窗口内账户最新一点），分批删除其余点。
 	execDownsampleAccountEquityPoints = `DELETE FROM t_account_equity_points

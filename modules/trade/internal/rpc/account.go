@@ -150,10 +150,6 @@ func (h *AccountServer) UpdateTradingAccount(
 	if value := normalized(req.GetSettlementAsset()); value != "" {
 		command.SettlementAsset = &value
 	}
-	if value := normalized(req.GetMarginMode()); value != "" {
-		margin := exchange.MarginMode(value)
-		command.MarginMode = &margin
-	}
 	if value := normalized(req.GetStatus()); value != "" {
 		status := exchange.AccountStatus(value)
 		command.Status = &status
@@ -177,7 +173,7 @@ func (h *AccountServer) GetTradingAccount(
 	if err != nil {
 		return &tradepb.GetTradingAccountRsp{RetInfo: invalidOrErrorInfo(err)}, nil
 	}
-	record, err := h.Store.GetTradingAccount(ctx, spaceID, req.GetTradingAccountId())
+	record, err := h.Store.ReadOnly().GetTradingAccount(ctx, spaceID, req.GetTradingAccountId())
 	return &tradepb.GetTradingAccountRsp{RetInfo: errorInfo(err), Account: accountToPB(record)}, nil
 }
 
