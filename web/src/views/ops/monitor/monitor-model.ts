@@ -670,7 +670,7 @@ export function pipelineStages(
 
 const KIND_LABELS: Record<string, string> = {
   kline_freshness: "K 线新鲜度",
-  market_canary: "行情探针",
+  calendar_expiry: "交易日历",
   metrics_ingest: "指标入库",
   module: "模块运行",
   observation: "观测输入",

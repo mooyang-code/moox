@@ -52,13 +52,6 @@ func (b Builder) buildAttentionStatuses(ctx context.Context, now time.Time) ([]B
 		if item.ServiceName == "" || kind == "" {
 			continue
 		}
-		latest, err := b.Metrics.Latest(ctx, item.SeriesID)
-		if err != nil {
-			return nil, err
-		}
-		if latest == nil {
-			continue
-		}
 		checkID := AttentionCheckID(item.ServiceName, kind)
 		name := labelValue(item.LabelsJSON, "name")
 		if name == "" {
@@ -72,7 +65,7 @@ func (b Builder) buildAttentionStatuses(ctx context.Context, now time.Time) ([]B
 			SpaceID: events.SystemSpaceID, Kind: AttentionCheckKind, Module: item.ServiceName, CheckID: checkID, Name: name,
 			Severity: severity, Status: "healthy", Reason: "正常", LastCheckedAt: item.LastSeenAt,
 		}
-		if latest.Value > 0 {
+		if item.Value > 0 {
 			status.Status, status.Reason = "down", labelValue(item.LabelsJSON, "detail")
 			if severity == report.AttentionWarning {
 				status.Status = "degraded"

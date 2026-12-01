@@ -227,7 +227,7 @@ func TestMetricMessageStorePrunesRetiredSeriesAndReporters(t *testing.T) {
 	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
 	_, err = r.GetLatest(context.Background(), "live")
 	require.NoError(t, err)
-	series, err := r.ListSeries(context.Background(), report.ServiceName, "g", 10)
+	series, _, err := NewCatalog(r).ListSeries(context.Background(), report.ServiceName, "g", "", 0, 10)
 	require.NoError(t, err)
 	require.Len(t, series, 1)
 	require.Equal(t, "live", series[0].SeriesID)

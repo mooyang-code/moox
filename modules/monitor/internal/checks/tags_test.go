@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestMarketCanaryTagChecks(t *testing.T) {
+func TestSubjectTagChecks(t *testing.T) {
 	now := time.Date(2026, 9, 25, 10, 0, 0, 0, time.UTC)
 	attrs := map[string]string{"sync.cron": "0 * * * *", "sync.timezone": "UTC"}
 	tag := func(active uint32, attributes map[string]string) *storagepb.Tag {
@@ -88,7 +88,7 @@ func TestSubjectTagFactsCoverBuiltinTagsInAllSpaces(t *testing.T) {
 	require.True(t, hs300.Passed(), hs300.Reason)
 	require.Equal(t, "采集对象标签 · 沪深300", hs300.Name)
 	require.False(t, byKey["stockhk/"+SubjectTagCheckID("stockhk", "hk_hsi")].Passed())
-	require.Equal(t, DomainCanary, DomainOf(hs300.CheckID))
+	require.Equal(t, DomainInspection, DomainOf(hs300.CheckID))
 }
 
 type failingTagSyncStatus struct{}

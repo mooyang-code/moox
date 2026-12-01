@@ -115,7 +115,6 @@ export function alertLink(object?: HealthObject): AlertLink {
   }
   switch (object?.kind) {
     case "kline_freshness":
-    case "market_canary":
       return COLLECTOR_RESULTS;
     case "attention":
       // 下架处理的两种关注项去下架名单页（上段是下架处理记录）
