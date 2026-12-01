@@ -1,14 +1,16 @@
 <template>
   <div class="moox-page tx-accounts">
     <div class="moox-inner">
-      <h2 class="page-title">{{ environmentMenus[env].title }}</h2>
+      <!-- 页签样式与因子“计算任务”页一致：页签即页面标题，数量和说明放在下面一行 -->
+      <PageTitleTabs :model-value="list" :items="LIST_TABS" aria-label="交易账户" @change="changeList" />
 
       <div class="list-toolbar">
-        <a-tabs :active-key="list" size="medium" class="list-tabs" @change="changeList">
-          <a-tab-pane key="combo" :title="`组合账户 ${rows.length}`" />
-          <a-tab-pane key="execution" :title="`执行账户 ${execution.length}`" />
-        </a-tabs>
-        <InfoTip :text="listDesc" />
+        <span class="list-count">
+          {{ environmentMenus[env].title }}，共 {{ list === "execution" ? execution.length : rows.length }} 个{{
+            list === "execution" ? "执行" : "组合"
+          }}账户
+          <InfoTip :text="listDesc" />
+        </span>
         <span class="spacer" />
         <a-button :loading="loading" aria-label="刷新交易账户" @click="load">
           <template #icon><icon-refresh /></template>
@@ -142,6 +144,7 @@
 
 <script setup lang="ts">
 import InfoTip from "@/components/info-tip/index.vue";
+import PageTitleTabs from "@/components/page-title-tabs/index.vue";
 import { useWindowSize } from "@vueuse/core";
 import { computed, onBeforeUnmount, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -179,6 +182,10 @@ const isNarrow = computed(() => viewportWidth.value < 768);
 const env = computed<Environment>(() => environmentOfRoute(route) ?? "paper");
 // 子页签：组合账户（默认，不写进 URL）、执行账户（?list=execution）
 type ListTab = "combo" | "execution";
+const LIST_TABS = [
+  { key: "combo", label: "组合账户" },
+  { key: "execution", label: "执行账户" }
+] as const;
 const list = computed<ListTab>(() => (route.query.list === "execution" ? "execution" : "combo"));
 const focusAccountId = computed(() => (typeof route.query.account === "string" ? route.query.account : ""));
 const currentDesc = computed(() => environmentTabs.find(item => item.key === env.value)?.desc ?? "");
@@ -230,7 +237,7 @@ async function loadStrategies(request: { isLatest(): boolean }) {
 const strategyOf = (row: ComboRow) => strategies.value.get(row.key);
 const memberNames = (row: ComboRow) => row.members.map(item => item.name).join("、");
 
-function changeList(key: string | number) {
+function changeList(key: string) {
   const next = key === "execution" ? key : undefined;
   void router.replace({ query: { ...route.query, list: next, account: undefined } });
 }
@@ -262,13 +269,6 @@ void load();
 
 <style src="./shared/accounts.css"></style>
 <style scoped>
-.page-title {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 600;
-  line-height: 32px;
-}
-
 .list-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -277,12 +277,8 @@ void load();
   margin: var(--moox-space-3) 0;
 }
 
-.list-tabs {
-  min-width: 0;
-}
-
-.list-tabs :deep(.arco-tabs-content) {
-  display: none;
+.list-count {
+  color: var(--color-text-2);
 }
 
 .spacer {

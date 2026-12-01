@@ -161,9 +161,8 @@
           </a-alert>
         </div>
 
-        <a-tabs :active-key="tab" class="detail-tabs" @change="(key: string | number) => setTab(String(key))">
-          <a-tab-pane v-for="item in detailTabs" :key="item.key" :title="item.label" />
-        </a-tabs>
+        <!-- 页签样式与列表页、因子“计算任务”页一致 -->
+        <PageTitleTabs :model-value="tab" :items="detailTabs" aria-label="账户详情" class="detail-tabs" @change="setTab" />
 
         <OverviewTab v-if="tab === 'overview'" />
         <PositionsTab v-else-if="tab === 'positions'" />
@@ -280,6 +279,7 @@
 </template>
 
 <script setup lang="ts">
+import PageTitleTabs from "@/components/page-title-tabs/index.vue";
 import TimeText from "@/components/time-text/index.vue";
 import { computed, onBeforeUnmount, provide, ref, watch } from "vue";
 import { usePolling } from "@/hooks/usePolling";
@@ -786,7 +786,7 @@ provide(detailContextKey, {
 }
 
 .detail-tabs {
-  margin-top: var(--moox-space-2);
+  margin: var(--moox-space-4) 0 var(--moox-space-3);
 }
 
 .dialog-text {

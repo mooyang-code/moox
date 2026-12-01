@@ -36,8 +36,6 @@ const stubs = {
   "a-alert": { template: '<div class="alert"><slot /></div>' },
   "a-descriptions": { template: "<div><slot /></div>" },
   "a-descriptions-item": { template: "<div><slot /></div>" },
-  "a-tabs": { template: "<div><slot /></div>" },
-  "a-tab-pane": { template: "<div><slot /></div>" },
   "a-link": true,
   "a-tag": true,
   "a-popconfirm": true,

@@ -38,19 +38,21 @@
       <code>moox-cli setup trust-browser</code> 最稳妥）。安装时优先用下面的系统命令，不要不加检查地运行包内脚本。
     </a-alert>
 
-    <a-tabs :default-active-key="initialGuide" size="small">
-      <a-tab-pane v-for="guide in guides" :key="guide.key" :title="guide.label">
+    <PageTitleTabs v-model="guideTab" :items="guides" size="small" aria-label="安装方式" class="ca-tabs" />
+    <template v-for="guide in guides" :key="guide.key">
+      <div v-if="guide.key === guideTab">
         <pre v-for="command in guide.commands" :key="command" class="ca-command">{{ command }}</pre>
         <ol v-if="guide.steps?.length" class="ca-steps">
           <li v-for="step in guide.steps" :key="step">{{ step }}</li>
         </ol>
         <p v-if="guide.note" class="ca-note">{{ guide.note }}</p>
-      </a-tab-pane>
-    </a-tabs>
+      </div>
+    </template>
   </a-modal>
 </template>
 
 <script setup lang="ts">
+import PageTitleTabs from "@/components/page-title-tabs/index.vue";
 import { ref, watch } from "vue";
 import {
   defaultGuideKey,
@@ -68,6 +70,7 @@ const emit = defineEmits<{ (event: "update:visible", value: boolean): void }>();
 const guides = rootCaGuides();
 // 手机上打开时直接停在手机的页签。
 const initialGuide = defaultGuideKey(typeof navigator === "undefined" ? "" : navigator.userAgent);
+const guideTab = ref<string>(initialGuide);
 const loading = ref(false);
 const fingerprint = ref<string | null>(null);
 
@@ -136,5 +139,9 @@ watch(
   background: var(--color-fill-2);
   font-size: 12px;
   user-select: all;
+}
+
+.ca-tabs {
+  margin: var(--moox-space-3) 0 var(--moox-space-2);
 }
 </style>

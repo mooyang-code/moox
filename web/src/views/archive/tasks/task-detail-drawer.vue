@@ -78,49 +78,50 @@
         </a-table>
       </div>
 
-      <a-tabs :active-key="query.tab" @change="(key: string | number) => emit('update:query', { tab: tabOf(key) })">
-        <a-tab-pane key="runs" title="运行记录">
-          <TaskRuns
-            v-if="query.tab === 'runs'"
-            :dataset-id="task.dataset_id || ''"
-            :query="query"
-            :zone="zone"
-            :now-ms="nowMs"
-            :task-running="task.last_run?.status === 'running'"
-            :remote-enabled="remoteEnabled"
-            :refresh-key="runsRefreshKey"
-            @update:query="patch => emit('update:query', patch)"
-            @changed="emit('changed')"
-          />
-        </a-tab-pane>
-        <a-tab-pane key="partitions" title="分区">
-          <TaskPartitions
-            v-if="query.tab === 'partitions'"
-            :task="task"
-            :space-id="spaceId"
-            :query="query"
-            :zone="zone"
-            :remote-enabled="remoteEnabled"
-            @update:query="patch => emit('update:query', patch)"
-          />
-        </a-tab-pane>
-        <a-tab-pane key="recent" title="最新数据">
-          <TaskRecent
-            v-if="query.tab === 'recent'"
-            :space-id="spaceId"
-            :dataset-id="task.dataset_id || ''"
-            :subject="query.subject"
-            :zone="zone"
-            :last-success-at="task.last_success_at"
-            @update:subject="subject => emit('update:query', { subject })"
-          />
-        </a-tab-pane>
-      </a-tabs>
+      <PageTitleTabs
+        :model-value="query.tab"
+        :items="DETAIL_TABS"
+        size="small"
+        aria-label="归档任务详情"
+        class="detail-tabs"
+        @change="key => emit('update:query', { tab: tabOf(key) })"
+      />
+      <TaskRuns
+        v-if="query.tab === 'runs'"
+        :dataset-id="task.dataset_id || ''"
+        :query="query"
+        :zone="zone"
+        :now-ms="nowMs"
+        :task-running="task.last_run?.status === 'running'"
+        :remote-enabled="remoteEnabled"
+        :refresh-key="runsRefreshKey"
+        @update:query="patch => emit('update:query', patch)"
+        @changed="emit('changed')"
+      />
+      <TaskPartitions
+        v-if="query.tab === 'partitions'"
+        :task="task"
+        :space-id="spaceId"
+        :query="query"
+        :zone="zone"
+        :remote-enabled="remoteEnabled"
+        @update:query="patch => emit('update:query', patch)"
+      />
+      <TaskRecent
+        v-if="query.tab === 'recent'"
+        :space-id="spaceId"
+        :dataset-id="task.dataset_id || ''"
+        :subject="query.subject"
+        :zone="zone"
+        :last-success-at="task.last_success_at"
+        @update:subject="subject => emit('update:query', { subject })"
+      />
     </template>
   </a-drawer>
 </template>
 
 <script setup lang="ts">
+import PageTitleTabs from "@/components/page-title-tabs/index.vue";
 import { reportError } from "@/api/http";
 import { Message, Modal } from "@arco-design/web-vue";
 import { clearArchiveUnrecoverable, type ArchiveTask } from "@/api/archive";
@@ -162,7 +163,13 @@ const emit = defineEmits<{
   changed: [];
 }>();
 
-const tabOf = (key: string | number): DetailTab =>
+const DETAIL_TABS = [
+  { key: "runs", label: "运行记录" },
+  { key: "partitions", label: "分区" },
+  { key: "recent", label: "最新数据" }
+] as const;
+
+const tabOf = (key: string): DetailTab =>
   String(key) === "partitions" ? "partitions" : String(key) === "recent" ? "recent" : "runs";
 
 /** 任务目录（相对归档根目录）：<空间>/<用途>/<目录名> */
@@ -268,5 +275,9 @@ function confirmClearUnrecoverable() {
 
 .tone-muted {
   color: var(--color-text-3);
+}
+
+.detail-tabs {
+  margin: var(--moox-space-3) 0 var(--moox-space-2);
 }
 </style>
