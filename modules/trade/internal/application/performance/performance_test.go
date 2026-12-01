@@ -29,7 +29,7 @@ func TestComputeNAVSeries_CoreInvariants(t *testing.T) {
 		}
 		cfs := []CashflowSample{
 			{OccurredAt: base + 10_000, Value: d("10000")},
-			{OccurredAt: base + min + 50_000, Value: d("5000")},   // 发生在分钟末，仍归入本桶
+			{OccurredAt: base + min + 50_000, Value: d("5000")}, // 发生在分钟末，仍归入本桶
 			{OccurredAt: base + 2*min + 5_000, Value: d("-3000")},
 			{OccurredAt: base + 3*min + 59_999, Value: d("13000")},
 			{OccurredAt: base + 4*min, Value: d("-17500")},
@@ -79,8 +79,8 @@ func TestComputeNAVSeries_CoreInvariants(t *testing.T) {
 
 	t.Run("missing cashflow marks reset and keeps nav finite", func(t *testing.T) {
 		pts := []EquitySample{
-			{BucketTime: base, Equity: d("10000")},       // 缺少初始入金 -> shares<=0 -> reset=true, nav=1
-			{BucketTime: base + min, Equity: d("11000")}, // nav=1.1
+			{BucketTime: base, Equity: d("10000")},        // 缺少初始入金 -> shares<=0 -> reset=true, nav=1
+			{BucketTime: base + min, Equity: d("11000")},  // nav=1.1
 			{BucketTime: base + 2*min, Equity: d("5000")}, // 超额出金 -20000 但仍有 5000 -> reset=true, nav=1.1
 			{BucketTime: base + 3*min, Equity: d("5500")}, // nav=1.21
 		}
