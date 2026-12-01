@@ -14,7 +14,7 @@
         >
           <span class="replay-line">
             <a-tag size="small" :color="replayStatusColor(item.status)">{{ replayStatusLabel(item.status) }}</a-tag>
-            <span>{{ replaySourceLabel(item, strategies) }}</span>
+            <span class="replay-source">{{ replaySourceLabel(item, strategies) }}</span>
           </span>
           <span class="replay-line muted mono">{{ replayTasksText(item) }}</span>
           <span class="replay-line muted">{{ replayRangeLabel(item, displayZone) }}</span>
@@ -97,17 +97,19 @@ const emit = defineEmits<{ select: [string]; pageChange: [number]; create: [] }>
 .replay-pager {
   margin-top: 8px;
 }
-/* 整条可点：悬停加底色；选中的一条加底色和左侧主色竖线，和右侧详情对应 */
+/* 整条可点：悬停加浅底色；选中的一条用浅主色底，来源名加粗，和右侧详情对应 */
 .replay-item {
-  border-left: 2px solid transparent;
+  border-radius: 4px;
   transition: background-color 0.1s;
 }
 .replay-item:hover {
   background: var(--color-fill-1);
 }
 .replay-item.active {
-  border-left-color: rgb(var(--primary-6));
-  background: var(--color-fill-2);
+  background: var(--color-primary-light-1);
+}
+.replay-item.active .replay-source {
+  font-weight: 600;
 }
 .muted {
   color: var(--color-text-3);
