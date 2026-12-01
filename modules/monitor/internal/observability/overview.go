@@ -14,13 +14,13 @@ import (
 	frequencypkg "github.com/mooyang-code/moox/packages/frequency"
 
 	"github.com/mooyang-code/moox/modules/monitor/internal/alerttext"
+	"github.com/mooyang-code/moox/modules/monitor/internal/config"
 	"github.com/mooyang-code/moox/modules/monitor/internal/domain"
 	"github.com/mooyang-code/moox/modules/monitor/internal/hostmetrics"
 	"github.com/mooyang-code/moox/modules/monitor/internal/kline"
 	"github.com/mooyang-code/moox/modules/monitor/internal/marketclock"
 	monmetrics "github.com/mooyang-code/moox/modules/monitor/internal/metrics"
 	"github.com/mooyang-code/moox/modules/monitor/internal/store"
-	"github.com/mooyang-code/moox/packages/report"
 )
 
 const (
@@ -126,7 +126,7 @@ type Builder struct {
 	Metrics  *monmetrics.QueryService
 	Hosts    *hostmetrics.Store
 	Topology *store.TopologyRepository
-	Policy   report.RealtimeTimeSeriesPolicy
+	Policy   config.RealtimeTimeSeriesPolicy
 	// Inventory 是采集任务清单，用来确定每个空间的市场交易日历（市场、日历、时区、交易时段）。
 	Inventory InventorySource
 	// Seeding 记下最近仍有数据集“待生效（上游历史补齐中）”的空间：补齐中与结束后一段时间内，storage-view 上报的
@@ -386,6 +386,53 @@ type datasetValues struct {
 	confirmedAt time.Time
 }
 
+const (
+	viewWatermarkMetric = "moox_storage_view_output_watermark_timestamp_seconds"
+	viewArrivalMetric   = "moox_storage_view_output_arrival_timestamp_seconds"
+	// maxDatasetPrefixSeries 是单个 (service, moox_<module>_dataset_) 前缀一次批量拉取的序列上限：
+	// 覆盖 MaxDatasetFrequencyStatuses 条数据集及其配套指标和改名残留的 info 序列。
+	maxDatasetPrefixSeries = 20 * MaxDatasetFrequencyStatuses
+)
+
+type datasetPrefixKey struct {
+	service, prefix string
+}
+
+type datasetSeriesKey struct {
+	service, instance, metric, labels string
+}
+
+type datasetInventoryKey struct {
+	service, instance, metric string
+}
+
+type datasetMetricIndex struct {
+	bySeries    map[datasetSeriesKey]monmetrics.MetricSeries
+	byInventory map[datasetInventoryKey]monmetrics.MetricSeries
+	infoRows    []monmetrics.MetricSeries
+}
+
+func (idx *datasetMetricIndex) add(row monmetrics.MetricSeries) {
+	if strings.HasSuffix(row.MetricName, "_dataset_info") {
+		idx.infoRows = append(idx.infoRows, row)
+		return
+	}
+	if strings.HasSuffix(row.MetricName, "_dataset_inventory_last_success_timestamp_seconds") {
+		key := datasetInventoryKey{service: row.ServiceName, instance: row.InstanceID, metric: row.MetricName}
+		if existing, exists := idx.byInventory[key]; !exists || row.ObservedAt.After(existing.ObservedAt) {
+			idx.byInventory[key] = row
+		}
+		return
+	}
+	key := datasetSeriesKey{
+		service: row.ServiceName, instance: row.InstanceID, metric: row.MetricName,
+		labels: monmetrics.CanonicalLabels(row.LabelsJSON),
+	}
+	if existing, exists := idx.bySeries[key]; !exists || row.ObservedAt.After(existing.ObservedAt) {
+		idx.bySeries[key] = row
+	}
+}
+
 func (b Builder) buildDatasets(ctx context.Context, spaceID string, now time.Time) ([]DatasetFrequencyStatus, error) {
 	if b.Metrics == nil || b.Metrics.Catalog() == nil {
 		return []DatasetFrequencyStatus{}, nil
@@ -407,22 +454,88 @@ func (b Builder) buildDatasets(ctx context.Context, spaceID string, now time.Tim
 		}
 		names = append(names, rows...)
 	}
-	var enabledSeries []monmetrics.MetricSeries
+	prefixesToLoad := make(map[datasetPrefixKey]struct{})
+	enabledPrefixes := make(map[datasetPrefixKey]struct{})
+	storagePrefixes := make(map[datasetPrefixKey]struct{})
+	infoOnlyPrefixes := make(map[datasetPrefixKey]struct{})
+	viewServices := make(map[string]struct{})
+	viewHasArrival := make(map[string]bool)
 	for _, name := range names {
-		if !strings.HasPrefix(name.MetricName, "moox_") || !strings.HasSuffix(name.MetricName, "_dataset_enabled") {
-			continue
+		if module := datasetModuleFromMetric(name.MetricName); module != "" {
+			pk := datasetPrefixKey{service: name.ServiceName, prefix: "moox_" + module + "_dataset_"}
+			switch {
+			case strings.HasSuffix(name.MetricName, "_dataset_enabled"):
+				prefixesToLoad[pk] = struct{}{}
+				enabledPrefixes[pk] = struct{}{}
+			case module == "storage" && strings.HasSuffix(name.MetricName, "_dataset_last_run_timestamp_seconds"):
+				prefixesToLoad[pk] = struct{}{}
+				storagePrefixes[pk] = struct{}{}
+			case strings.HasSuffix(name.MetricName, "_dataset_info"):
+				infoOnlyPrefixes[pk] = struct{}{}
+			}
 		}
-		rows, total, err := b.Metrics.Catalog().ListSeries(ctx, name.ServiceName, name.MetricName, "", 0, MaxDatasetFrequencyStatuses+1)
+		switch name.MetricName {
+		case viewWatermarkMetric:
+			viewServices[name.ServiceName] = struct{}{}
+		case viewArrivalMetric:
+			viewHasArrival[name.ServiceName] = true
+		}
+	}
+	sortedPrefixes := make([]datasetPrefixKey, 0, len(prefixesToLoad))
+	for pk := range prefixesToLoad {
+		sortedPrefixes = append(sortedPrefixes, pk)
+	}
+	sort.Slice(sortedPrefixes, func(i, j int) bool {
+		if sortedPrefixes[i].service != sortedPrefixes[j].service {
+			return sortedPrefixes[i].service < sortedPrefixes[j].service
+		}
+		return sortedPrefixes[i].prefix < sortedPrefixes[j].prefix
+	})
+	index := datasetMetricIndex{
+		bySeries:    make(map[datasetSeriesKey]monmetrics.MetricSeries),
+		byInventory: make(map[datasetInventoryKey]monmetrics.MetricSeries),
+	}
+	var enabledSeries []monmetrics.MetricSeries
+	var storageRunSeries []monmetrics.MetricSeries
+	for _, pk := range sortedPrefixes {
+		rows, err := b.Metrics.Catalog().ListSeriesByPrefix(ctx, pk.service, pk.prefix, maxDatasetPrefixSeries)
 		if err != nil {
 			return nil, err
 		}
-		if total > MaxDatasetFrequencyStatuses {
-			return nil, datasetLimitError()
+		delete(infoOnlyPrefixes, pk)
+		enabledCount := 0
+		storageRunCount := 0
+		enabledMetric := pk.prefix + "enabled"
+		storageRunMetric := pk.prefix + "last_run_timestamp_seconds"
+		_, wantEnabled := enabledPrefixes[pk]
+		_, wantStorageRun := storagePrefixes[pk]
+		for _, row := range rows {
+			index.add(row)
+			if wantEnabled && row.MetricName == enabledMetric {
+				enabledCount++
+				if enabledCount > MaxDatasetFrequencyStatuses {
+					return nil, datasetLimitError()
+				}
+				enabledSeries = append(enabledSeries, row)
+			}
+			if wantStorageRun && row.MetricName == storageRunMetric {
+				storageRunCount++
+				if storageRunCount > MaxDatasetFrequencyStatuses {
+					return nil, datasetLimitError()
+				}
+				storageRunSeries = append(storageRunSeries, row)
+			}
 		}
-		if err := ensureDatasetLimit(len(enabledSeries) + len(rows)); err != nil {
-			return nil, err
+	}
+	// 名称只用于给检查起名：若某个服务单独上报了 _dataset_info，补读出错也不让概览失败。
+	for pk := range infoOnlyPrefixes {
+		rows, err := b.Metrics.Catalog().ListSeriesByNames(ctx, pk.service, []string{pk.prefix + "info"}, maxDatasetNameSeries)
+		if err != nil {
+			break
 		}
-		enabledSeries = append(enabledSeries, rows...)
+		for _, row := range rows {
+			index.add(row)
+		}
 	}
 	currentBoots, err := b.Metrics.Catalog().CurrentBootIDs(ctx, now)
 	if err != nil {
@@ -447,20 +560,16 @@ func (b Builder) buildDatasets(ctx context.Context, spaceID string, now time.Tim
 		if spaceID != "" && labels["space_id"] != spaceID {
 			continue
 		}
-		enabled, err := b.Metrics.Latest(ctx, series.SeriesID)
-		if err != nil {
-			return nil, err
-		}
-		fromCurrentBoot := metricSampleFromBoot(enabled.MessageID, currentBoots[monmetrics.ReporterInstanceKey(series.ServiceName, series.InstanceID)])
-		if enabled.Value <= 0 {
+		fromCurrentBoot := metricSampleFromBoot(series.MessageID, currentBoots[monmetrics.ReporterInstanceKey(series.ServiceName, series.InstanceID)])
+		if series.Value <= 0 {
 			// 生产者明确说这个数据集现在不期望产出（任务暂停、停用）：记下来，它下游的 View 检查也不做。
 			if fromCurrentBoot {
 				disabledScopes[datasetScopeKey(labels["space_id"], labels["dataset_id"], labels["freq"])] = struct{}{}
-				if enabled.Value < 0 {
+				if series.Value < 0 {
 					producer := datasetModuleFromMetric(series.MetricName)
 					seedingPending[strings.Join([]string{producer, labels["space_id"], labels["dataset_id"], labels["freq"]}, "\x00")] = DatasetFrequencyStatus{
 						Producer: producer, SpaceID: labels["space_id"], DatasetID: labels["dataset_id"], Freq: labels["freq"],
-						Status: "disabled", Reason: DatasetReasonHistorySeeding, LastReportedAt: enabled.ObservedAt.UTC(),
+						Status: "disabled", Reason: DatasetReasonHistorySeeding, LastReportedAt: series.ObservedAt.UTC(),
 					}
 				}
 			}
@@ -475,11 +584,9 @@ func (b Builder) buildDatasets(ctx context.Context, spaceID string, now time.Tim
 			instance: series.InstanceID, spaceID: labels["space_id"],
 			datasetID: labels["dataset_id"], freq: labels["freq"], labels: series.LabelsJSON,
 		}
-		values[key] = datasetValues{reporterStale: series.IsStale, reportedAt: enabled.ObservedAt.UTC()}
+		values[key] = datasetValues{reporterStale: series.IsStale, reportedAt: series.ObservedAt.UTC()}
 	}
-	if err := b.populateDatasetValues(ctx, values, enabledSeries); err != nil {
-		return nil, err
-	}
+	populateDatasetValues(values, index)
 	expectedScopes := make(map[string]float64, len(values))
 	for key, current := range values {
 		scope := datasetScopeKey(key.spaceID, key.datasetID, key.freq)
@@ -488,49 +595,34 @@ func (b Builder) buildDatasets(ctx context.Context, spaceID string, now time.Tim
 		}
 	}
 	storageValues := make(map[datasetKey]datasetValues)
-	for _, name := range names {
-		if datasetModuleFromMetric(name.MetricName) != "storage" ||
-			!strings.HasSuffix(name.MetricName, "_dataset_last_run_timestamp_seconds") {
+	for _, series := range storageRunSeries {
+		labels, err := datasetLabels(series.LabelsJSON)
+		if err != nil {
+			return nil, fmt.Errorf("dataset labels for %s: %w", series.SeriesID, err)
+		}
+		if labels["space_id"] == "" || labels["dataset_id"] == "" || labels["freq"] == "" {
+			return nil, fmt.Errorf("dataset labels for %s are incomplete", series.SeriesID)
+		}
+		if spaceID != "" && labels["space_id"] != spaceID {
 			continue
 		}
-		rows, total, err := b.Metrics.Catalog().ListSeries(ctx, name.ServiceName, name.MetricName, "", 0, MaxDatasetFrequencyStatuses+1)
-		if err != nil {
-			return nil, err
+		interval, expected := expectedScopes[datasetScopeKey(labels["space_id"], labels["dataset_id"], labels["freq"])]
+		if !expected {
+			continue
 		}
-		if total > MaxDatasetFrequencyStatuses {
-			return nil, datasetLimitError()
+		key := datasetKey{
+			service: series.ServiceName, producer: "storage", instance: series.InstanceID,
+			spaceID: labels["space_id"], datasetID: labels["dataset_id"],
+			freq: labels["freq"], labels: series.LabelsJSON,
 		}
-		for _, series := range rows {
-			labels, err := datasetLabels(series.LabelsJSON)
-			if err != nil {
-				return nil, fmt.Errorf("dataset labels for %s: %w", series.SeriesID, err)
-			}
-			if labels["space_id"] == "" || labels["dataset_id"] == "" || labels["freq"] == "" {
-				return nil, fmt.Errorf("dataset labels for %s are incomplete", series.SeriesID)
-			}
-			if spaceID != "" && labels["space_id"] != spaceID {
-				continue
-			}
-			interval, expected := expectedScopes[datasetScopeKey(labels["space_id"], labels["dataset_id"], labels["freq"])]
-			if !expected {
-				continue
-			}
-			key := datasetKey{
-				service: series.ServiceName, producer: "storage", instance: series.InstanceID,
-				spaceID: labels["space_id"], datasetID: labels["dataset_id"],
-				freq: labels["freq"], labels: series.LabelsJSON,
-			}
-			if _, exists := storageValues[key]; !exists {
-				storageValues[key] = datasetValues{
-					interval:      interval,
-					reporterStale: factReporterStale(series, currentBoots),
-				}
+		if _, exists := storageValues[key]; !exists {
+			storageValues[key] = datasetValues{
+				interval:      interval,
+				reporterStale: factReporterStale(series, currentBoots),
 			}
 		}
 	}
-	if err := b.populateDatasetValues(ctx, storageValues, enabledSeries); err != nil {
-		return nil, err
-	}
+	populateDatasetValues(storageValues, index)
 	if err := ensureDatasetLimit(len(values) + len(storageValues)); err != nil {
 		return nil, err
 	}
@@ -541,19 +633,38 @@ func (b Builder) buildDatasets(ctx context.Context, spaceID string, now time.Tim
 	// behind the authoritative Primary dataset while the latter remains healthy.
 	// Treat each View/frequency tuple as an independent freshness producer so it
 	// gets a separate business check instead of being folded into storage output.
-	const viewWatermarkMetric = "moox_storage_view_output_watermark_timestamp_seconds"
-	for _, name := range names {
-		if name.MetricName != viewWatermarkMetric {
-			continue
+	sortedViewServices := make([]string, 0, len(viewServices))
+	for svc := range viewServices {
+		sortedViewServices = append(sortedViewServices, svc)
+	}
+	sort.Strings(sortedViewServices)
+	type viewArrivalKey struct{ instance, labels string }
+	for _, svc := range sortedViewServices {
+		wantMetrics := []string{viewWatermarkMetric}
+		if viewHasArrival[svc] {
+			wantMetrics = append(wantMetrics, viewArrivalMetric)
 		}
-		rows, total, err := b.Metrics.Catalog().ListSeries(ctx, name.ServiceName, viewWatermarkMetric, "", 0, MaxDatasetFrequencyStatuses+1)
+		rows, err := b.Metrics.Catalog().ListSeriesByNames(ctx, svc, wantMetrics, 2*MaxDatasetFrequencyStatuses)
 		if err != nil {
 			return nil, err
 		}
-		if total > MaxDatasetFrequencyStatuses {
+		var watermarks []monmetrics.MetricSeries
+		arrivals := make(map[viewArrivalKey]float64)
+		for _, row := range rows {
+			switch row.MetricName {
+			case viewWatermarkMetric:
+				watermarks = append(watermarks, row)
+			case viewArrivalMetric:
+				ak := viewArrivalKey{instance: row.InstanceID, labels: monmetrics.CanonicalLabels(row.LabelsJSON)}
+				if _, exists := arrivals[ak]; !exists {
+					arrivals[ak] = row.Value
+				}
+			}
+		}
+		if len(watermarks) > MaxDatasetFrequencyStatuses {
 			return nil, datasetLimitError()
 		}
-		for _, series := range rows {
+		for _, series := range watermarks {
 			labels, err := datasetLabels(series.LabelsJSON)
 			if err != nil {
 				return nil, fmt.Errorf("view watermark labels for %s: %w", series.SeriesID, err)
@@ -581,17 +692,10 @@ func (b Builder) buildDatasets(ctx context.Context, spaceID string, now time.Tim
 					continue
 				}
 			}
-			latest, err := b.Metrics.Latest(ctx, series.SeriesID)
-			if err != nil {
-				return nil, err
-			}
-			observed := latest.ObservedAt.UTC().Unix()
-			arrival, err := b.viewArrival(ctx, series)
-			if err != nil {
-				return nil, err
-			}
+			observed := series.ObservedAt.UTC().Unix()
+			arrival := arrivals[viewArrivalKey{instance: series.InstanceID, labels: monmetrics.CanonicalLabels(series.LabelsJSON)}]
 			key := datasetKey{service: series.ServiceName, producer: "storage_view", instance: series.InstanceID, spaceID: viewSpaceID, datasetID: viewDatasetID, primaryDatasetID: viewDatasetID, freq: freq, labels: series.LabelsJSON}
-			values[key] = datasetValues{interval: interval.Seconds(), lastRun: float64(observed), lastSuccess: float64(observed), output: latest.Value, arrival: arrival, reporterStale: factReporterStale(series, currentBoots), reportedAt: latest.ObservedAt.UTC()}
+			values[key] = datasetValues{interval: interval.Seconds(), lastRun: float64(observed), lastSuccess: float64(observed), output: series.Value, arrival: arrival, reporterStale: factReporterStale(series, currentBoots), reportedAt: series.ObservedAt.UTC()}
 		}
 	}
 	type aggregatedDataset struct {
@@ -632,7 +736,7 @@ func (b Builder) buildDatasets(ctx context.Context, spaceID string, now time.Tim
 		}
 		aggregated[identity] = current
 	}
-	displayNames := b.datasetDisplayNames(ctx, names, spaceID)
+	displayNames := datasetDisplayNames(index.infoRows, spaceID)
 	clocks := b.spaceClocks(ctx, now)
 	out := make([]DatasetFrequencyStatus, 0, len(aggregated))
 	for identity, current := range aggregated {
@@ -655,56 +759,38 @@ func (b Builder) buildDatasets(ctx context.Context, spaceID string, now time.Tim
 // 超出上限的部分不再读取，对应数据集退回默认名称，不影响状态判断。
 const maxDatasetNameSeries = 4 * MaxDatasetFrequencyStatuses
 
-// datasetDisplayNames 读取生产者上报的数据集展示名称，键与数据集聚合身份一致（生产者、空间、数据集、频率）。
-// 只认仍在上报的序列；同一数据集有多条（刚改名，旧序列还没过期）时取最近上报的那条。名称只用于给检查起名：
-// 读取出错时停止读取、返回已读到的部分，其余数据集退回默认名称，不让概览和业务检查因此失败。
-func (b Builder) datasetDisplayNames(ctx context.Context, names []monmetrics.MetricName, spaceID string) map[string]string {
+// datasetDisplayNames 从已批量拉取的 _dataset_info 序列中提取数据集展示名称，键与数据集聚合身份一致（生产者、空间、数据集、频率）。
+// 只认仍在上报的序列；同一数据集有多条（刚改名，旧序列还没过期）时取最近上报的那条。
+func datasetDisplayNames(infoRows []monmetrics.MetricSeries, spaceID string) map[string]string {
 	type candidate struct {
 		name   string
 		seenAt time.Time
 	}
 	best := make(map[string]candidate)
-	read := 0
-metrics:
-	for _, metric := range names {
-		if !strings.HasPrefix(metric.MetricName, "moox_") || !strings.HasSuffix(metric.MetricName, "_dataset_info") {
+	limit := min(len(infoRows), maxDatasetNameSeries)
+	for _, series := range infoRows[:limit] {
+		if series.IsStale {
 			continue
 		}
-		producer := datasetModuleFromMetric(metric.MetricName)
+		producer := datasetModuleFromMetric(series.MetricName)
 		if producer == "" {
 			continue
 		}
-		for offset := 0; read < maxDatasetNameSeries; {
-			rows, total, err := b.Metrics.Catalog().ListSeries(ctx, metric.ServiceName, metric.MetricName, "", offset, 500)
-			if err != nil {
-				break metrics
-			}
-			read += len(rows)
-			for _, series := range rows {
-				if series.IsStale {
-					continue
-				}
-				labels, err := datasetLabels(series.LabelsJSON)
-				if err != nil {
-					continue
-				}
-				name := strings.TrimSpace(labels["name"])
-				if name == "" || labels["space_id"] == "" || labels["dataset_id"] == "" || labels["freq"] == "" {
-					continue
-				}
-				if spaceID != "" && labels["space_id"] != spaceID {
-					continue
-				}
-				identity := strings.Join([]string{producer, labels["space_id"], labels["dataset_id"], labels["freq"]}, "\x00")
-				current, exists := best[identity]
-				if !exists || series.LastSeenAt.After(current.seenAt) || (series.LastSeenAt.Equal(current.seenAt) && name < current.name) {
-					best[identity] = candidate{name: name, seenAt: series.LastSeenAt}
-				}
-			}
-			offset += len(rows)
-			if len(rows) == 0 || int64(offset) >= total {
-				break
-			}
+		labels, err := datasetLabels(series.LabelsJSON)
+		if err != nil {
+			continue
+		}
+		name := strings.TrimSpace(labels["name"])
+		if name == "" || labels["space_id"] == "" || labels["dataset_id"] == "" || labels["freq"] == "" {
+			continue
+		}
+		if spaceID != "" && labels["space_id"] != spaceID {
+			continue
+		}
+		identity := strings.Join([]string{producer, labels["space_id"], labels["dataset_id"], labels["freq"]}, "\x00")
+		current, exists := best[identity]
+		if !exists || series.LastSeenAt.After(current.seenAt) || (series.LastSeenAt.Equal(current.seenAt) && name < current.name) {
+			best[identity] = candidate{name: name, seenAt: series.LastSeenAt}
 		}
 	}
 	out := make(map[string]string, len(best))
@@ -712,26 +798,6 @@ metrics:
 		out[identity] = item.name
 	}
 	return out
-}
-
-// viewArrival 读取与 View 水位同一身份的到达时间（View 水位最近一次前进时提交完成的时刻）；没有上报时为 0。
-func (b Builder) viewArrival(ctx context.Context, watermark monmetrics.MetricSeries) (float64, error) {
-	const viewArrivalMetric = "moox_storage_view_output_arrival_timestamp_seconds"
-	series, err := b.Metrics.Catalog().FindSeries(ctx, "", watermark.ServiceName, viewArrivalMetric, watermark.LabelsJSON, 10)
-	if err != nil {
-		return 0, err
-	}
-	for _, item := range series {
-		if item.InstanceID != watermark.InstanceID {
-			continue
-		}
-		latest, err := b.Metrics.Latest(ctx, item.SeriesID)
-		if err != nil {
-			return 0, err
-		}
-		return latest.Value, nil
-	}
-	return 0, nil
 }
 
 func minPositive(left, right float64) float64 {
@@ -770,13 +836,10 @@ func confirmedUntil(merged, next datasetValues) time.Time {
 	}
 }
 
-func (b Builder) populateDatasetValues(
-	ctx context.Context,
-	values map[datasetKey]datasetValues,
-	enabledSeries []monmetrics.MetricSeries,
-) error {
+func populateDatasetValues(values map[datasetKey]datasetValues, index datasetMetricIndex) {
 	for key, current := range values {
-		prefix := strings.TrimSuffix(metricPrefixForDataset(key, enabledSeries), "enabled")
+		prefix := "moox_" + key.producer + "_dataset_"
+		canonical := monmetrics.CanonicalLabels(key.labels)
 		for suffix, target := range map[string]*float64{
 			"expected_interval_seconds":          &current.interval,
 			"last_run_timestamp_seconds":         &current.lastRun,
@@ -786,59 +849,27 @@ func (b Builder) populateDatasetValues(
 			"output_watermark_timestamp_seconds": &current.output,
 			"output_arrival_timestamp_seconds":   &current.arrival,
 		} {
-			series, err := b.Metrics.Catalog().FindSeries(ctx, "", key.service, prefix+suffix, key.labels, 500)
-			if err != nil {
-				return err
-			}
-			for _, item := range series {
-				if item.InstanceID != key.instance {
-					continue
-				}
-				latest, err := b.Metrics.Latest(ctx, item.SeriesID)
-				if err != nil {
-					return err
-				}
-				*target = latest.Value
-				current.reportedAt = maxTime(current.reportedAt, latest.ObservedAt.UTC())
-				break
+			if item, ok := index.bySeries[datasetSeriesKey{
+				service: key.service, instance: key.instance, metric: prefix + suffix, labels: canonical,
+			}]; ok {
+				*target = item.Value
+				current.reportedAt = maxTime(current.reportedAt, item.ObservedAt.UTC())
 			}
 		}
-		if !ownsExpectedDatasetInventory(key.producer) {
-			values[key] = current
-			continue
-		}
-		inventorySeries, _, err := b.Metrics.Catalog().ListSeries(ctx, key.service, prefix+"inventory_last_success_timestamp_seconds", "", 0, 100)
-		if err != nil {
-			return err
-		}
-		for _, item := range inventorySeries {
-			if item.InstanceID != key.instance {
-				continue
+		if ownsExpectedDatasetInventory(key.producer) {
+			if item, ok := index.byInventory[datasetInventoryKey{
+				service: key.service, instance: key.instance, metric: prefix + "inventory_last_success_timestamp_seconds",
+			}]; ok {
+				current.inventory = item.Value
+				current.reportedAt = maxTime(current.reportedAt, item.ObservedAt.UTC())
 			}
-			latest, err := b.Metrics.Latest(ctx, item.SeriesID)
-			if err != nil {
-				return err
-			}
-			current.inventory = latest.Value
-			current.reportedAt = maxTime(current.reportedAt, latest.ObservedAt.UTC())
-			break
 		}
 		values[key] = current
 	}
-	return nil
 }
 
 func datasetScopeKey(spaceID, datasetID, freq string) string {
 	return strings.Join([]string{spaceID, datasetID, freq}, "\x00")
-}
-
-func metricPrefixForDataset(key datasetKey, series []monmetrics.MetricSeries) string {
-	for _, item := range series {
-		if item.ServiceName == key.service && item.InstanceID == key.instance && item.LabelsJSON == key.labels {
-			return strings.TrimSuffix(item.MetricName, "_dataset_enabled") + "_dataset_enabled"
-		}
-	}
-	return "moox_" + key.producer + "_dataset_"
 }
 
 func datasetModuleFromMetric(metricName string) string {
@@ -895,7 +926,7 @@ func factReporterStale(series monmetrics.MetricSeries, currentBoots map[string]s
 
 // datasetStatus 判定一个数据集的状态。新鲜度看“最新一根 K 线是否按时到达”：按市场交易日历算出此刻应已收线的最新一根（预期 K 线），
 // 还没到、并且生产者在收线超过允许迟到之后的上报里仍没有它，才判为过期；已经到了的根即使迟到，也只记下延迟，当前状态仍是正常。
-func datasetStatus(now time.Time, key datasetKey, value datasetValues, policy report.RealtimeTimeSeriesPolicy, clock spaceClock) DatasetFrequencyStatus {
+func datasetStatus(now time.Time, key datasetKey, value datasetValues, policy config.RealtimeTimeSeriesPolicy, clock spaceClock) DatasetFrequencyStatus {
 	item := DatasetFrequencyStatus{
 		Producer: key.producer, SpaceID: key.spaceID, DatasetID: key.datasetID, Freq: key.freq,
 		PrimaryDatasetID: key.primaryDatasetID,
@@ -992,7 +1023,7 @@ func ownsExpectedDatasetInventory(producer string) bool {
 	return producer == "collector" || producer == "factor"
 }
 
-func datasetTolerances(key datasetKey, interval float64, policy report.RealtimeTimeSeriesPolicy) (time.Duration, time.Duration, time.Duration) {
+func datasetTolerances(key datasetKey, interval float64, policy config.RealtimeTimeSeriesPolicy) (time.Duration, time.Duration, time.Duration) {
 	runBase := time.Duration(interval * float64(time.Second))
 	defaults := policy.Defaults
 	var runLag, successLag time.Duration

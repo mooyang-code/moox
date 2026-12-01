@@ -42,6 +42,8 @@ message StrategyInstance {
   int64 confirmed_at = 13;
   // 关联策略定义的名称（由 t_strategy_defs 带出）。
   string strategy_name = 14;
+  // 策略周期（取自最近一次会话固化的解析结果，未启用过时为空；如 1m、5m、1h、1d）。
+  string bar = 15;
 }
 
 // InstrumentWeight 是一个标的的目标权重。
@@ -49,6 +51,7 @@ message InstrumentWeight {
   string instrument_id = 1;
   string target_weight = 2;
   string market = 3;                     // spot | swap | equity；同一个标的的现货、永续各是一个目标
+  bool hold = 4;                         // 为 true 表示保持该标的当前持仓数量不动（市场不可用或只缺上一根时的冻结）
 }
 
 // StrategyResult 是一个处理过的周期：ok 带目标，skipped 带原因。
@@ -243,7 +246,7 @@ message StartReplayReq {
   double swap_fee_bps = 10;              // 永续的单边手续费（基点）
   string funding_column = 11;            // 可选：永续持仓按 View 里的这一列（本根累计的资金费率，例如 funding_rate）结算资金费；策略池不能写，改写池 DSL 的 fees.funding_column
   double slippage_bps = 12;              // 可选：滑点（基点，0～200）；成交价在收盘价上按方向加减这个比例，买入上浮、卖出下浮
-  string input = 13;                     // 可选：主帧的输入来源，view（默认，读结果 View）| compute（因子现算）；声明了 factor_params 的策略必须用 compute；compute 不支持策略池、绑了两个主帧任务的实例与股票市场
+  string input = 13;                     // 可选：主帧的输入来源，view（默认，读结果 View）| compute（因子现算）；声明了 factor_params 的策略必须用 compute；compute 不支持策略池与股票市场
 }
 message StartReplayRsp { common.RetInfo ret_info = 1; Replay replay = 2; int32 bar_count = 3; int64 first_bar_end = 4; int64 last_bar_end = 5; }
 message GetReplayReq { string replay_id = 1; }
@@ -252,21 +255,20 @@ message ListReplaysReq { common.Page page = 1; }
 message ListReplaysRsp { common.RetInfo ret_info = 1; repeated Replay replays = 2; common.PageResult page_result = 3; }
 message ListReplayBarsReq { string replay_id = 1; common.Page page = 2; bool brief = 3; }  // brief 只返回曲线与摘要字段，不含目标、持仓与摘要 JSON
 message ListReplayBarsRsp { common.RetInfo ret_info = 1; repeated ReplayBar bars = 2; common.PageResult page_result = 3; }
-// ReplayInstrumentEvent 是单个标的在某个市场的一次仓位变动或缺价清算事件。
+// ReplayInstrumentEvent 是单个标的在某个市场的一次仓位状态变化或缺价清算事件。
 message ReplayInstrumentEvent {
-  int64 bar_end_time = 1;                // 发生仓位变动或清算的周期结束时刻（Unix 毫秒）
-  int64 bar_start_time = 2;              // 对应 Storage K 线的起始时刻（Unix 毫秒；按回放日历与频率换算，无法换算时为 0）
-  string action = 3;                     // open_long | add_long | reduce_long | close_long | open_short | add_short | reduce_short | close_short | reverse_long_to_short | reverse_short_to_long | liquidated
+  int64 bar_end_time = 1;                // 发生仓位状态变化或清算的周期结束时刻（Unix 毫秒）
+  int64 bar_start_time = 2;              // 对应 Storage K 线的起始时刻（Unix 毫秒；按回放日历与周期换算，无法换算时为 0）
+  string action = 3;                     // open_long | close_long | open_short | close_short | reverse_long_to_short | reverse_short_to_long | liquidated
   double prev_quantity = 4;              // 变动前的持仓数量（多头为正、空头为负）
   double quantity = 5;                   // 变动后的持仓数量（多头为正、空头为负；清仓或清算为 0）
-  double price = 6;                      // 估值参考价（优先取变动后持仓的 last_price，清仓或清算时取变动前估值价）
+  double price = 6;                      // 参考价格（开仓与反手取当期持仓 last_price，平仓优先取当期收盘价，仅缺价清算回退前价）
   double value = 7;                      // 变动后的持仓市值或永续名义价值（空头为负；清仓或清算为 0）
 }
 message ListReplayInstrumentEventsReq {
   string replay_id = 1;
   string instrument_id = 2;              // 标的 ID（不含市场后缀）
   string market = 3;                     // 可选：spot | swap | equity；单市场回放可省略，多市场回放必须指定以隔离现货与永续
-  string frequency = 4;                  // 可选：K 线周期（如 1d / 1h / 5m），传入或 DSL 声明 bar 时用于精确换算 bar_start_time
 }
 message ListReplayInstrumentEventsRsp { common.RetInfo ret_info = 1; repeated ReplayInstrumentEvent events = 2; }
 message CancelReplayReq { string replay_id = 1; }

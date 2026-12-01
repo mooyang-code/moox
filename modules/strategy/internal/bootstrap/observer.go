@@ -245,6 +245,11 @@ func (o *instanceObserver) refresh(ctx context.Context) error {
 			delete(o.restored, id)
 		}
 	}
+	for id := range o.accumulatingSince {
+		if _, ok := next[id]; !ok {
+			delete(o.accumulatingSince, id)
+		}
+	}
 	return nil
 }
 

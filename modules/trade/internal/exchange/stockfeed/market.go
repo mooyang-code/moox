@@ -10,7 +10,7 @@ import (
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/execution"
-	"github.com/mooyang-code/moox/packages/cnstock"
+	"github.com/mooyang-code/moox/packages/stockquote"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -31,7 +31,7 @@ var (
 type ListSource func(context.Context) ([]exchange.Instrument, error)
 
 // QuoteSource 取一批股票的实时快照（按标的 ID 索引）。
-type QuoteSource func(context.Context, []string) (map[string]cnstock.Quote, error)
+type QuoteSource func(context.Context, []string) (map[string]stockquote.Quote, error)
 
 // Seed 在标的列表第一次加载完之前，读库里已有的标的；进程重启后会话不必等标的列表。
 type Seed func(context.Context) ([]exchange.Instrument, error)
@@ -66,7 +66,7 @@ type Market struct {
 }
 
 type cachedQuote struct {
-	quote     cnstock.Quote
+	quote     stockquote.Quote
 	fetchedAt time.Time
 }
 
@@ -224,7 +224,7 @@ func (m *Market) PrefetchQuotes(ctx context.Context, keys []exchange.SymbolKey) 
 
 // networkFailure 报告取价失败是不是网络类错误：超时或连不上、错误状态码、限流。
 func networkFailure(err error) bool {
-	return errors.Is(err, cnstock.ErrTimeout) || errors.Is(err, cnstock.ErrHTTPStatus) || errors.Is(err, cnstock.ErrRateLimited)
+	return errors.Is(err, stockquote.ErrTimeout) || errors.Is(err, stockquote.ErrHTTPStatus) || errors.Is(err, stockquote.ErrRateLimited)
 }
 
 func (m *Market) snapshot(ctx context.Context, key exchange.SymbolKey) (cachedQuote, error) {

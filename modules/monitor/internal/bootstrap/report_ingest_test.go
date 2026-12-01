@@ -12,7 +12,6 @@ import (
 	"github.com/mooyang-code/moox/packages/events"
 	"github.com/mooyang-code/moox/packages/metricspb"
 	"github.com/mooyang-code/moox/packages/report"
-	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 )
@@ -31,7 +30,7 @@ func TestRealReportsFromNewReportersAreAccepted(t *testing.T) {
 	require.NoError(t, err)
 
 	for _, tc := range []struct{ module, service string }{{"egress", "egress-proxy"}} {
-		handler, err := report.NewHandlerWithRegistry(report.Config{Module: tc.module, ServiceName: tc.service, InstanceID: tc.service + "@control", NodeID: "control", BootID: "boot-" + tc.service}, prometheus.NewRegistry())
+		handler, err := report.NewHandler(report.Config{Module: tc.module, ServiceName: tc.service, InstanceID: tc.service + "@control", NodeID: "control", BootID: "boot-" + tc.service})
 		require.NoError(t, err)
 		snapshot, err := handler.BuildSnapshot()
 		require.NoError(t, err)

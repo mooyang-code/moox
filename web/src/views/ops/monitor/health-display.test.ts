@@ -23,7 +23,7 @@ describe("health display", () => {
       label: "查看采集结果",
       spaceId: "stockcn"
     });
-    expect(alertLink({ type: "business", kind: "market_canary" }).label).toBe("查看采集结果");
+    expect(alertLink({ type: "business", kind: "kline_freshness" }).label).toBe("查看采集结果");
     expect(alertLink({ type: "business", kind: "attention", component_id: "trade", attention_kind: "auto_paused" }).href).toBe(
       "#/trading/live"
     );

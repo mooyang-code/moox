@@ -77,31 +77,44 @@ func run(ctx context.Context, cfg *streamapp.Config) error {
 	if err := healthz.RegisterNoProtocolServiceMux(healthService, health); err != nil {
 		return err
 	}
-	runCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	app.Start(runCtx)
 	// 运行指标经消息总线上报 Monitor（服务目录 transport: reporter）：没有上报时 Monitor 判定该组件“没有收到运行指标”。
 	reporter, err := report.NewHandler(report.DefaultConfig("collector", "collector-stream"))
 	if err != nil {
 		return fmt.Errorf("create collector-stream metrics reporter: %w", err)
 	}
 	reporter.SetReadiness(healthz.Readiness(state.Snapshot))
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	app.Start(runCtx)
 	go reporter.Run(runCtx)
 	done := make(chan error, 1)
 	go func() { done <- server.Serve() }()
 	// /readyz：已应用 Collector 要求的计划版本，且全部市场的连接都已订阅完成。
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
+	const shutdownWaitTimeout = 15 * time.Second
+	waitApp := func() {
+		waitCtx, cancelWait := context.WithTimeout(context.Background(), shutdownWaitTimeout)
+		defer cancelWait()
+		if err := app.Wait(waitCtx); err != nil {
+			log.Warnf("collector-stream shutdown wait timed out: %v", err)
+		}
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			state.SetReady(false)
 			drain.Begin()
 			cancel()
-			return errors.Join(server.Close(nil), <-done)
+			serverErr := errors.Join(server.Close(nil), <-done)
+			// 先等 Agent.Run / Runtime / Scheduler 完成在途提交与上报，再由 defer app.Close() 关闭 Gateway。
+			waitApp()
+			return serverErr
 		case err := <-done:
 			state.SetReady(false)
+			cancel()
 			_ = server.Close(nil)
+			waitApp()
 			if err == nil {
 				err = errors.New("collector-stream server exited unexpectedly")
 			}

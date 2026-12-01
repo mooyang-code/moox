@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -42,12 +43,18 @@ type Adapter struct {
 
 	mu          sync.RWMutex
 	instruments map[exchange.SymbolKey]exchange.Instrument
+	acctLv      string
 	prices      exchange.PriceBoard
 }
 
 func New(config exchange.AccountConfig, credential exchange.Credential) *Adapter {
 	client := httpclient.New(defaultBaseURL)
 	client.Classify = classifyRateLimit
+	return NewWithClient(config, credential, client)
+}
+
+// NewWithClient 使用指定 HTTP 客户端构造 OKX 适配器（供测试注入本地桩服务端）。
+func NewWithClient(config exchange.AccountConfig, credential exchange.Credential, client *httpclient.Client) *Adapter {
 	return &Adapter{
 		config: config, credential: credential,
 		client:      client,
@@ -65,17 +72,36 @@ func classifyRateLimit(status int, _ []byte) exchange.ErrorKind {
 
 func (a *Adapter) Exchange() exchange.Exchange { return exchange.ExchangeOKX }
 
-// ownMarket 校验标的键属于本适配器服务的市场：传错市场直接报错，不会悄悄按本市场处理。
+func (a *Adapter) hasMarket(market exchange.MarketType) bool {
+	return slices.Contains(a.config.Markets, market)
+}
+
+func (a *Adapter) currentAcctLv() string {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.acctLv
+}
+
+// ownMarket 校验标的键属于本适配器开通的市场：传错市场直接报错，不会悄悄按别的市场处理。
 func (a *Adapter) ownMarket(key exchange.SymbolKey) error {
-	if key.Market != a.config.Market() {
-		return &exchange.Error{Kind: exchange.ErrorRejected, Err: fmt.Errorf("标的键 %s 不属于本适配器服务的市场 %s", key, a.config.Market())}
+	if !key.Market.Valid() || !a.hasMarket(key.Market) {
+		return &exchange.Error{Kind: exchange.ErrorRejected, Err: fmt.Errorf("标的键 %s 不属于本适配器开通的市场 %v", key, a.config.Markets)}
 	}
 	return nil
 }
 
-// key 返回本适配器所服务市场下的标的键。
-func (a *Adapter) key(symbol string) exchange.SymbolKey {
-	return exchange.SymbolKey{Market: a.config.Market(), Symbol: symbol}
+// resolveMarket 解析下单请求所属市场：单市场适配器允许调用方省略请求里的 Market，多市场适配器必须显式指定。
+func (a *Adapter) resolveMarket(market exchange.MarketType) (exchange.MarketType, error) {
+	if market == exchange.MarketTypeUnspecified {
+		market = a.config.Market()
+	}
+	if !market.Valid() || !a.hasMarket(market) {
+		return exchange.MarketTypeUnspecified, &exchange.Error{
+			Kind: exchange.ErrorRejected,
+			Err:  fmt.Errorf("市场 %q 不属于本适配器开通的市场 %v", market, a.config.Markets),
+		}
+	}
+	return market, nil
 }
 
 // RateStatus 返回限流状态。OKX 没有权重响应头，只有暂停信息。
@@ -199,11 +225,26 @@ func signature(secret, timestamp, method, path, body string) string {
 	return base64.StdEncoding.EncodeToString(exchange.HMACSHA256([]byte(secret), []byte(payload)))
 }
 
-func (a *Adapter) instrumentType() string {
-	if a.config.Market() == exchange.MarketTypeSwap {
+func instTypeFor(market exchange.MarketType) string {
+	switch market {
+	case exchange.MarketTypeSwap:
 		return "SWAP"
+	case exchange.MarketTypeSpot:
+		return "SPOT"
+	default:
+		return ""
 	}
-	return "SPOT"
+}
+
+func marketFromInstType(raw string) (exchange.MarketType, bool) {
+	switch strings.ToUpper(strings.TrimSpace(raw)) {
+	case "SPOT":
+		return exchange.MarketTypeSpot, true
+	case "SWAP":
+		return exchange.MarketTypeSwap, true
+	default:
+		return exchange.MarketTypeUnspecified, false
+	}
 }
 
 type instrumentPayload struct {
@@ -222,8 +263,35 @@ type instrumentPayload struct {
 }
 
 func (a *Adapter) LoadInstruments(ctx context.Context) ([]exchange.Instrument, error) {
+	out := make([]exchange.Instrument, 0)
+	loaded := make(map[exchange.SymbolKey]exchange.Instrument)
+	for _, market := range a.config.Markets {
+		instType := instTypeFor(market)
+		if instType == "" {
+			continue
+		}
+		items, err := a.loadMarketInstruments(ctx, market, instType)
+		if err != nil {
+			return nil, err
+		}
+		for _, instrument := range items {
+			loaded[exchange.NewSymbolKey(market, instrument.ExchangeSymbol)] = instrument
+			out = append(out, instrument)
+		}
+	}
+	a.mu.Lock()
+	a.instruments = loaded
+	a.mu.Unlock()
+	return out, nil
+}
+
+func (a *Adapter) loadMarketInstruments(
+	ctx context.Context,
+	market exchange.MarketType,
+	instType string,
+) ([]exchange.Instrument, error) {
 	data, err := a.request(ctx, http.MethodGet, "/api/v5/public/instruments", url.Values{
-		"instType": []string{a.instrumentType()},
+		"instType": []string{instType},
 	}, nil, false)
 	if err != nil {
 		return nil, err
@@ -234,11 +302,11 @@ func (a *Adapter) LoadInstruments(ctx context.Context) ([]exchange.Instrument, e
 	}
 	out := make([]exchange.Instrument, 0, len(payload))
 	for _, row := range payload {
-		if row.InstType != a.instrumentType() {
+		if row.InstType != instType {
 			continue
 		}
 		baseAsset, quoteAsset := row.BaseCcy, row.QuoteCcy
-		if a.config.Market() == exchange.MarketTypeSwap {
+		if market == exchange.MarketTypeSwap {
 			if row.CtType != "linear" || row.SettleCcy != "USDT" ||
 				row.CtVal == "" || row.CtValCcy == "" {
 				continue
@@ -248,13 +316,13 @@ func (a *Adapter) LoadInstruments(ctx context.Context) ([]exchange.Instrument, e
 		instrumentID, idErr := exchange.CanonicalInstrumentID(
 			baseAsset,
 			quoteAsset,
-			a.config.Market(),
+			market,
 		)
 		if idErr != nil {
 			return nil, exchange.Rejected("canonical instrument ID", idErr)
 		}
 		instrument := exchange.Instrument{
-			Exchange: exchange.ExchangeOKX, MarketType: a.config.Market(),
+			Exchange: exchange.ExchangeOKX, MarketType: market,
 			ExchangeSymbol: row.InstID, InstrumentID: instrumentID,
 			BaseAsset: baseAsset, QuoteAsset: quoteAsset,
 			Status: row.State, ExchangeUpdatedAt: time.Now().UTC(),
@@ -269,7 +337,7 @@ func (a *Adapter) LoadInstruments(ctx context.Context) ([]exchange.Instrument, e
 		if err != nil {
 			return nil, err
 		}
-		if a.config.Market() == exchange.MarketTypeSwap {
+		if market == exchange.MarketTypeSwap {
 			instrument.Linear = true
 			instrument.SettlementAsset = row.SettleCcy
 			instrument.ContractValue, err = decimal(row.CtVal)
@@ -286,12 +354,6 @@ func (a *Adapter) LoadInstruments(ctx context.Context) ([]exchange.Instrument, e
 		}
 		out = append(out, instrument)
 	}
-	a.mu.Lock()
-	a.instruments = make(map[exchange.SymbolKey]exchange.Instrument, len(out))
-	for _, instrument := range out {
-		a.instruments[a.key(instrument.ExchangeSymbol)] = instrument
-	}
-	a.mu.Unlock()
 	return out, nil
 }
 
@@ -303,7 +365,7 @@ func (a *Adapter) GetReferencePrice(
 		return exchange.ReferencePrice{}, err
 	}
 	symbol := key.Symbol
-	if price, at, ok := a.prices.Get(ctx, a.key(symbol), a.allPrices); ok {
+	if price, at, ok := a.prices.Get(ctx, key, a.allPrices); ok {
 		return exchange.ReferencePrice{Price: price, UpdatedAt: at}, nil
 	}
 	data, err := a.request(
@@ -342,21 +404,27 @@ func (a *Adapter) GetReferencePrice(
 }
 
 func (a *Adapter) allPrices(ctx context.Context) (map[exchange.SymbolKey]shared.Decimal, error) {
-	data, err := a.request(ctx, http.MethodGet, "/api/v5/market/tickers", url.Values{"instType": []string{a.instrumentType()}}, nil, false)
-	if err != nil {
-		return nil, err
-	}
-	var rows []struct {
-		InstID string `json:"instId"`
-		Last   string `json:"last"`
-	}
-	if err := json.Unmarshal(data, &rows); err != nil {
-		return nil, exchange.Rejected("decode all prices", err)
-	}
-	prices := make(map[exchange.SymbolKey]shared.Decimal, len(rows))
-	for _, row := range rows {
-		if price, err := shared.ParseDecimal(row.Last); err == nil {
-			prices[a.key(row.InstID)] = price
+	prices := make(map[exchange.SymbolKey]shared.Decimal)
+	for _, market := range a.config.Markets {
+		instType := instTypeFor(market)
+		if instType == "" {
+			continue
+		}
+		data, err := a.request(ctx, http.MethodGet, "/api/v5/market/tickers", url.Values{"instType": []string{instType}}, nil, false)
+		if err != nil {
+			return nil, err
+		}
+		var rows []struct {
+			InstID string `json:"instId"`
+			Last   string `json:"last"`
+		}
+		if err := json.Unmarshal(data, &rows); err != nil {
+			return nil, exchange.Rejected("decode all prices", err)
+		}
+		for _, row := range rows {
+			if price, err := shared.ParseDecimal(row.Last); err == nil {
+				prices[exchange.NewSymbolKey(market, row.InstID)] = price
+			}
 		}
 	}
 	return prices, nil
@@ -381,14 +449,14 @@ func (a *Adapter) GetQuote(ctx context.Context, key exchange.SymbolKey) (executi
 	return execution.MarketQuote{Bid: exchange.ParseQuote(rows[0].Bid), Ask: exchange.ParseQuote(rows[0].Ask), Last: exchange.ParseQuote(rows[0].Last), SourceTime: time.Now().UTC()}, nil
 }
 
-func (a *Adapter) instrument(symbol string) (exchange.Instrument, error) {
+func (a *Adapter) instrument(key exchange.SymbolKey) (exchange.Instrument, error) {
 	a.mu.RLock()
-	instrument, ok := a.instruments[a.key(symbol)]
+	instrument, ok := a.instruments[key]
 	a.mu.RUnlock()
 	if !ok {
 		return exchange.Instrument{}, &exchange.Error{
 			Kind: exchange.ErrorNotReady,
-			Err:  fmt.Errorf("OKX instrument %q is not loaded", symbol),
+			Err:  fmt.Errorf("OKX instrument %q is not loaded", key.Symbol),
 		}
 	}
 	return instrument, nil
@@ -396,22 +464,29 @@ func (a *Adapter) instrument(symbol string) (exchange.Instrument, error) {
 
 // unlisted 报告永续合约不在已加载的本地标的表里（USDC 本位、币本位等）。持仓、挂单、成交接口和私有流
 // 会返回整个账户的永续，这些合约不归 moox 管，调用方跳过，不换算张数也不报错。
-// 标的表还没加载时不算，照旧报“未加载”，免得把全部持仓当成没有。
-func (a *Adapter) unlisted(symbol string) bool {
-	if a.config.Market() != exchange.MarketTypeSwap {
+// 永续标的表还没加载时不算，照旧报“未加载”，免得把全部持仓当成没有。
+func (a *Adapter) unlisted(market exchange.MarketType, symbol string) bool {
+	if market != exchange.MarketTypeSwap {
 		return false
 	}
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	_, found := a.instruments[a.key(symbol)]
-	return !found && len(a.instruments) > 0
+	if _, found := a.instruments[exchange.NewSymbolKey(market, symbol)]; found {
+		return false
+	}
+	for key := range a.instruments {
+		if key.Market == exchange.MarketTypeSwap {
+			return true
+		}
+	}
+	return false
 }
 
-func (a *Adapter) toExchangeQuantity(symbol string, base shared.Decimal) (shared.Decimal, error) {
-	if a.config.Market() == exchange.MarketTypeSpot {
+func (a *Adapter) toExchangeQuantity(key exchange.SymbolKey, base shared.Decimal) (shared.Decimal, error) {
+	if key.Market == exchange.MarketTypeSpot {
 		return base, nil
 	}
-	instrument, err := a.instrument(symbol)
+	instrument, err := a.instrument(key)
 	if err != nil {
 		return shared.Decimal{}, err
 	}
@@ -429,11 +504,11 @@ func (a *Adapter) toExchangeQuantity(symbol string, base shared.Decimal) (shared
 	return contracts, nil
 }
 
-func (a *Adapter) toBaseQuantity(symbol string, contracts shared.Decimal) (shared.Decimal, error) {
-	if a.config.Market() == exchange.MarketTypeSpot {
+func (a *Adapter) toBaseQuantity(key exchange.SymbolKey, contracts shared.Decimal) (shared.Decimal, error) {
+	if key.Market == exchange.MarketTypeSpot {
 		return contracts, nil
 	}
-	instrument, err := a.instrument(symbol)
+	instrument, err := a.instrument(key)
 	if err != nil {
 		return shared.Decimal{}, err
 	}
@@ -444,25 +519,33 @@ func (a *Adapter) toBaseQuantity(symbol string, contracts shared.Decimal) (share
 	return base, nil
 }
 
+type balanceDetail struct {
+	Ccy       string `json:"ccy"`
+	AvailBal  string `json:"availBal"`
+	FrozenBal string `json:"frozenBal"`
+	CashBal   string `json:"cashBal"`
+	Eq        string `json:"eq"`
+	IsoEq     string `json:"isoEq"`
+	AvailEq   string `json:"availEq"`
+	Imr       string `json:"imr"`
+	Mmr       string `json:"mmr"`
+	MgnRatio  string `json:"mgnRatio"`
+	Upl       string `json:"upl"`
+}
+
 type balanceEnvelope struct {
-	UTime   string `json:"uTime"`
-	TotalEq string `json:"totalEq"`
-	Details []struct {
-		Ccy       string `json:"ccy"`
-		AvailBal  string `json:"availBal"`
-		FrozenBal string `json:"frozenBal"`
-		CashBal   string `json:"cashBal"`
-		Eq        string `json:"eq"`
-		AvailEq   string `json:"availEq"`
-		Imr       string `json:"imr"`
-		Mmr       string `json:"mmr"`
-		Upl       string `json:"upl"`
-	} `json:"details"`
+	UTime    string          `json:"uTime"`
+	TotalEq  string          `json:"totalEq"`
+	AdjEq    string          `json:"adjEq"`
+	Imr      string          `json:"imr"`
+	Mmr      string          `json:"mmr"`
+	MgnRatio string          `json:"mgnRatio"`
+	Details  []balanceDetail `json:"details"`
 }
 
 func (a *Adapter) GetAccountSnapshot(ctx context.Context) (exchange.AccountSnapshot, error) {
-	if a.config.Market() == exchange.MarketTypeSwap {
-		if err := a.ensureNetPositionMode(ctx); err != nil {
+	if a.hasMarket(exchange.MarketTypeSwap) {
+		if _, err := a.ensureAccountConfig(ctx); err != nil {
 			return exchange.AccountSnapshot{}, err
 		}
 	}
@@ -477,17 +560,42 @@ func (a *Adapter) GetAccountSnapshot(ctx context.Context) (exchange.AccountSnaps
 	return a.balanceSnapshot(payload[0])
 }
 
-// balanceSnapshot 把 REST 余额和私有流 account 推送统一转成账户快照。余额数量取 cashBal（不含未实现盈亏），
-// 未实现盈亏只从 upl 取一次；totalEq（全币种折合 USD，账户里有别的币时会和统一权益重复）只记入 ExchangeEquity 供展示核对。
-// 推送只带有变化的币种，所以结算币相关字段只有带了结算币明细才标记为存在，否则合并时会把它们写成 0。
+// useAccountLevelMargin 判断保证金风控字段是取自账户顶层还是结算币明细。
+// 按 OKX v5 官方文档 GET /api/v5/account/balance 各账户模式（acctLv）适用性表：
+//   - acctLv=3（跨币种保证金）、acctLv=4（组合保证金）：顶层返回 adjEq、imr、mmr、mgnRatio（USD 折算），
+//     details[] 里的 imr/mmr/mgnRatio 恒为空串；
+//   - acctLv=2（合约模式 / 单币种保证金）：顶层 adjEq、imr、mmr、mgnRatio 恒为空串，
+//     单币种全仓保证金指标出现在 details[结算币] 的 eq/isoEq/imr/mmr/mgnRatio；
+//   - acctLv 尚未获取（如私有流先到或纯现货账户）：按顶层是否返回了账户级保证金字段自动识别。
+func useAccountLevelMargin(acctLv string, row balanceEnvelope) bool {
+	switch acctLv {
+	case "2":
+		return false
+	case "3", "4":
+		return true
+	default:
+		return strings.TrimSpace(row.AdjEq) != "" ||
+			strings.TrimSpace(row.Imr) != "" ||
+			strings.TrimSpace(row.Mmr) != "" ||
+			strings.TrimSpace(row.MgnRatio) != ""
+	}
+}
+
+// balanceSnapshot 把 REST 余额和私有流 account 推送统一转成账户快照。
+//   - 余额数量取 cashBal（不含未实现盈亏），未实现盈亏取结算币明细的 upl；
+//   - 保证金监控所需字段按 OKX 账户模式读取，绝不用未按抵押率打折的 totalEq 作为自算保证金率分子：
+//   - 跨币种/组合保证金（acctLv=3/4）：ExchangeEquity 取顶层折算后有效保证金权益 adjEq，
+//     UsedMargin/MaintenanceMargin/UniMMR 取顶层 imr/mmr/mgnRatio；
+//   - 合约/单币种保证金（acctLv=2）：ExchangeEquity 取结算币全仓权益（details[结算币].eq - isoEq），
+//     UsedMargin/MaintenanceMargin/UniMMR 取 details[结算币] 的 imr/mmr/mgnRatio。
+//   - 私有流增量推送只带变化的币种，结算币明细缺失时不标记结算币相关字段为存在，避免合并时覆盖为 0。
 func (a *Adapter) balanceSnapshot(row balanceEnvelope) (exchange.AccountSnapshot, error) {
 	snapshot := exchange.AccountSnapshot{
 		ExchangeUpdatedAt: millisString(row.UTime),
 		Present:           exchange.AccountSnapshotPresence{Balances: true},
 	}
-	if exchangeEquity, err := exchange.DecimalOrZero(row.TotalEq); err == nil {
-		snapshot.ExchangeEquity = exchangeEquity
-	}
+	var settlementDetail balanceDetail
+	settlementFound := false
 	for _, detail := range row.Details {
 		// 只用 cashBal：缺失按 0 处理，不退回含未实现盈亏的 eq（会和 upl 重复计入）。
 		total, err := exchange.DecimalOrZero(detail.CashBal)
@@ -513,45 +621,91 @@ func (a *Adapter) balanceSnapshot(row balanceEnvelope) (exchange.AccountSnapshot
 		if !strings.EqualFold(detail.Ccy, a.config.SettlementAsset) {
 			continue
 		}
+		settlementDetail = detail
+		settlementFound = true
 		snapshot.Equity = total
 		snapshot.AvailableFunds = available
-		snapshot.UsedMargin, err = exchange.DecimalOrZero(detail.Imr)
-		if err == nil {
-			snapshot.MaintenanceMargin, err = exchange.DecimalOrZero(detail.Mmr)
-		}
-		if err == nil {
-			snapshot.UnrealizedPnL, err = exchange.DecimalOrZero(detail.Upl)
-		}
+		snapshot.UnrealizedPnL, err = exchange.DecimalOrZero(detail.Upl)
 		if err != nil {
 			return exchange.AccountSnapshot{}, err
 		}
 		snapshot.Present.Equity = true
 		snapshot.Present.AvailableFunds = true
+		snapshot.Present.UnrealizedPnL = true
+	}
+
+	if useAccountLevelMargin(a.currentAcctLv(), row) {
+		var err error
+		if strings.TrimSpace(row.AdjEq) != "" {
+			if snapshot.ExchangeEquity, err = exchange.DecimalOrZero(row.AdjEq); err != nil {
+				return exchange.AccountSnapshot{}, err
+			}
+		}
+		if snapshot.UsedMargin, err = exchange.DecimalOrZero(row.Imr); err != nil {
+			return exchange.AccountSnapshot{}, err
+		}
+		if snapshot.MaintenanceMargin, err = exchange.DecimalOrZero(row.Mmr); err != nil {
+			return exchange.AccountSnapshot{}, err
+		}
+		if snapshot.UniMMR, err = exchange.DecimalOrZero(row.MgnRatio); err != nil {
+			return exchange.AccountSnapshot{}, err
+		}
 		snapshot.Present.UsedMargin = true
 		snapshot.Present.MaintenanceMargin = true
-		snapshot.Present.UnrealizedPnL = true
+	} else if settlementFound {
+		var err error
+		if strings.TrimSpace(settlementDetail.Eq) != "" {
+			eq, eqErr := exchange.DecimalOrZero(settlementDetail.Eq)
+			if eqErr != nil {
+				return exchange.AccountSnapshot{}, eqErr
+			}
+			isoEq, isoErr := exchange.DecimalOrZero(settlementDetail.IsoEq)
+			if isoErr != nil {
+				return exchange.AccountSnapshot{}, isoErr
+			}
+			snapshot.ExchangeEquity = eq.Sub(isoEq)
+		}
+		if snapshot.UsedMargin, err = exchange.DecimalOrZero(settlementDetail.Imr); err != nil {
+			return exchange.AccountSnapshot{}, err
+		}
+		if snapshot.MaintenanceMargin, err = exchange.DecimalOrZero(settlementDetail.Mmr); err != nil {
+			return exchange.AccountSnapshot{}, err
+		}
+		if snapshot.UniMMR, err = exchange.DecimalOrZero(settlementDetail.MgnRatio); err != nil {
+			return exchange.AccountSnapshot{}, err
+		}
+		snapshot.Present.UsedMargin = true
+		snapshot.Present.MaintenanceMargin = true
 	}
 	return snapshot, nil
 }
 
-func (a *Adapter) ensureNetPositionMode(ctx context.Context) error {
+func (a *Adapter) ensureAccountConfig(ctx context.Context) (string, error) {
 	data, err := a.request(ctx, http.MethodGet, "/api/v5/account/config", nil, nil, true)
 	if err != nil {
-		return err
+		return "", err
 	}
 	var payload []struct {
+		AcctLv       string `json:"acctLv"`
 		PositionMode string `json:"posMode"`
 	}
 	if err := json.Unmarshal(data, &payload); err != nil || len(payload) == 0 {
-		return exchange.Rejected("decode OKX account configuration", err)
+		return "", exchange.Rejected("decode OKX account configuration", err)
 	}
 	if payload[0].PositionMode != "net_mode" {
-		return exchange.Rejected("OKX hedge position mode is unsupported", nil)
+		return "", exchange.Rejected("OKX hedge position mode is unsupported", nil)
 	}
-	return nil
+	acctLv := strings.TrimSpace(payload[0].AcctLv)
+	if acctLv != "" {
+		a.mu.Lock()
+		a.acctLv = acctLv
+		a.mu.Unlock()
+	}
+	return acctLv, nil
 }
 
 type positionPayload struct {
+	InstType string `json:"instType"`
 	InstID   string `json:"instId"`
 	PosSide  string `json:"posSide"`
 	Pos      string `json:"pos"`
@@ -568,7 +722,7 @@ type positionPayload struct {
 }
 
 func (a *Adapter) ListPositionSnapshots(ctx context.Context) ([]exchange.Position, error) {
-	if a.config.Market() == exchange.MarketTypeSpot {
+	if !a.hasMarket(exchange.MarketTypeSwap) {
 		return nil, nil
 	}
 	data, err := a.request(ctx, http.MethodGet, "/api/v5/account/positions", url.Values{
@@ -594,22 +748,22 @@ func (a *Adapter) ListPositionSnapshots(ctx context.Context) ([]exchange.Positio
 			// 逐仓持仓只标记、不解析其余字段（也不换算张数，标的可能不在本地标的表里）：
 			// 调用方据此暂停组合，该持仓不入投影。
 			out = append(out, exchange.Position{
-				Market: a.config.Market(), TradingAccountID: a.config.TradingAccountID,
+				Market: exchange.MarketTypeSwap, TradingAccountID: a.config.TradingAccountID,
 				ExchangeSymbol: row.InstID, PositionSide: exchange.PositionSideNet,
 				SignedQuantity: contracts, MarginMode: exchange.MarginModeIsolated,
 				ExchangeUpdatedAt: millisString(row.UTime),
 			})
 			continue
 		}
-		if a.unlisted(row.InstID) {
+		if a.unlisted(exchange.MarketTypeSwap, row.InstID) {
 			continue
 		}
-		quantity, err := a.toBaseQuantity(row.InstID, contracts)
+		quantity, err := a.toBaseQuantity(exchange.NewSymbolKey(exchange.MarketTypeSwap, row.InstID), contracts)
 		if err != nil {
 			return nil, err
 		}
 		position := exchange.Position{
-			Market:           a.config.Market(),
+			Market:           exchange.MarketTypeSwap,
 			TradingAccountID: a.config.TradingAccountID,
 			ExchangeSymbol:   row.InstID, PositionSide: exchange.PositionSideNet,
 			SignedQuantity: quantity, MarginMode: exchange.MarginModeCross,
@@ -647,6 +801,7 @@ func (a *Adapter) ListPositionSnapshots(ctx context.Context) ([]exchange.Positio
 }
 
 type orderPayload struct {
+	InstType   string `json:"instType"`
 	InstID     string `json:"instId"`
 	OrdID      string `json:"ordId"`
 	ClOrdID    string `json:"clOrdId"`
@@ -669,32 +824,44 @@ type orderPayload struct {
 const openOrdersPageSize = 100
 
 func (a *Adapter) ListOpenOrders(ctx context.Context) ([]exchange.Order, error) {
-	var all []orderPayload
-	after := ""
-	for {
-		query := url.Values{
-			"instType": []string{a.instrumentType()},
-			"limit":    []string{strconv.Itoa(openOrdersPageSize)},
+	out := make([]exchange.Order, 0)
+	for _, market := range a.config.Markets {
+		instType := instTypeFor(market)
+		if instType == "" {
+			continue
 		}
-		if after != "" {
-			query.Set("after", after)
+		var all []orderPayload
+		after := ""
+		for {
+			query := url.Values{
+				"instType": []string{instType},
+				"limit":    []string{strconv.Itoa(openOrdersPageSize)},
+			}
+			if after != "" {
+				query.Set("after", after)
+			}
+			data, err := a.request(ctx, http.MethodGet, "/api/v5/trade/orders-pending", query, nil, true)
+			if err != nil {
+				return nil, err
+			}
+			var page []orderPayload
+			if err := json.Unmarshal(data, &page); err != nil {
+				return nil, exchange.Rejected("decode open orders", err)
+			}
+			all = append(all, page...)
+			// 按订单号倒序分页，after 取本页最后一笔。
+			if len(page) < openOrdersPageSize || page[len(page)-1].OrdID == "" || page[len(page)-1].OrdID == after {
+				break
+			}
+			after = page[len(page)-1].OrdID
 		}
-		data, err := a.request(ctx, http.MethodGet, "/api/v5/trade/orders-pending", query, nil, true)
+		items, err := a.orders(market, all)
 		if err != nil {
 			return nil, err
 		}
-		var page []orderPayload
-		if err := json.Unmarshal(data, &page); err != nil {
-			return nil, exchange.Rejected("decode open orders", err)
-		}
-		all = append(all, page...)
-		// 按订单号倒序分页，after 取本页最后一笔。
-		if len(page) < openOrdersPageSize || page[len(page)-1].OrdID == "" || page[len(page)-1].OrdID == after {
-			break
-		}
-		after = page[len(page)-1].OrdID
+		out = append(out, items...)
 	}
-	return a.orders(all)
+	return out, nil
 }
 
 func (a *Adapter) GetOrder(
@@ -719,7 +886,7 @@ func (a *Adapter) GetOrder(
 			Kind: exchange.ErrorOrderNotFound, Err: errors.New("OKX order not found"),
 		}
 	}
-	return a.order(payload[0])
+	return a.order(key.Market, payload[0])
 }
 
 func (a *Adapter) GetOrderByExchangeID(
@@ -744,17 +911,21 @@ func (a *Adapter) GetOrderByExchangeID(
 			Kind: exchange.ErrorOrderNotFound, Err: errors.New("OKX order not found"),
 		}
 	}
-	return a.order(payload[0])
+	return a.order(key.Market, payload[0])
 }
 
 func (a *Adapter) PlaceOrder(
 	ctx context.Context,
 	request exchange.OrderRequest,
 ) (exchange.Order, error) {
-	if err := exchange.ValidateOrderRequest(request, a.config.Market(), ValidClientOrderID); err != nil {
+	market, err := a.resolveMarket(request.Market)
+	if err != nil {
 		return exchange.Order{}, err
 	}
-	quantity, err := a.toExchangeQuantity(request.ExchangeSymbol, request.Quantity)
+	if err := exchange.ValidateOrderRequest(request, market, ValidClientOrderID); err != nil {
+		return exchange.Order{}, err
+	}
+	quantity, err := a.toExchangeQuantity(exchange.NewSymbolKey(market, request.ExchangeSymbol), request.Quantity)
 	if err != nil {
 		return exchange.Order{}, err
 	}
@@ -764,7 +935,7 @@ func (a *Adapter) PlaceOrder(
 		"ordType": strings.ToLower(string(request.OrderType)),
 		"sz":      quantity.String(),
 	}
-	if a.config.Market() == exchange.MarketTypeSpot &&
+	if market == exchange.MarketTypeSpot &&
 		request.OrderType == exchange.OrderTypeMarket &&
 		request.Side == exchange.SideBuy {
 		// Domain MARKET quantities are always base-asset quantities. OKX
@@ -775,7 +946,7 @@ func (a *Adapter) PlaceOrder(
 		body["px"] = request.LimitPrice.String()
 		body["ordType"] = mapOKXLimitType(request.EffectiveFillPolicy())
 	}
-	if a.config.Market() == exchange.MarketTypeSwap {
+	if market == exchange.MarketTypeSwap {
 		body["tdMode"] = "cross"
 		body["posSide"] = "net"
 		if request.ReduceOnly {
@@ -794,7 +965,7 @@ func (a *Adapter) PlaceOrder(
 		return exchange.Order{}, a.rateLimited(classifyOKXCode(payload[0].SCode, payload[0].SMsg), true)
 	}
 	return exchange.Order{
-		Market:          a.config.Market(),
+		Market:          market,
 		ExchangeOrderID: payload[0].OrdID,
 		ClientOrderID:   request.ClientOrderID,
 		ExchangeSymbol:  request.ExchangeSymbol,
@@ -835,7 +1006,7 @@ func (a *Adapter) CancelOrder(
 	// 回执只说明撤单已受理；最终状态和可能抢先发生的成交由调用方撤单后的同步拿到，这里不再追查订单：
 	// 追查失败会被当成撤单没发出而重发。
 	return exchange.Order{
-		Market:          a.config.Market(),
+		Market:          key.Market,
 		ExchangeOrderID: payload[0].OrdID, ClientOrderID: clientOrderID, ExchangeSymbol: symbolValue,
 	}, nil
 }
@@ -871,7 +1042,7 @@ func (a *Adapter) ListRecentFills(
 		return nil, cursor, exchange.Rejected("symbol is required to list OKX fills", nil)
 	}
 	const pageSize = 100
-	payload, err := a.fillPage(ctx, symbolValue, "before", cursor, pageSize)
+	payload, err := a.fillPage(ctx, key, "before", cursor, pageSize)
 	if err != nil {
 		return nil, cursor, err
 	}
@@ -886,7 +1057,7 @@ func (a *Adapter) ListRecentFills(
 			(cursor != "" && compareBillID(oldest, cursor) <= 0) {
 			break
 		}
-		nextPage, pageErr := a.fillPage(ctx, symbolValue, "after", oldest, pageSize)
+		nextPage, pageErr := a.fillPage(ctx, key, "after", oldest, pageSize)
 		if pageErr != nil {
 			return nil, cursor, pageErr
 		}
@@ -906,10 +1077,10 @@ func (a *Adapter) ListRecentFills(
 	normalized := make([]billedFill, 0, len(rows))
 	for index := len(rows) - 1; index >= 0; index-- {
 		row := rows[index]
-		if (cursor != "" && compareBillID(row.BillID, cursor) <= 0) || a.unlisted(row.InstID) {
+		if (cursor != "" && compareBillID(row.BillID, cursor) <= 0) || a.unlisted(key.Market, row.InstID) {
 			continue
 		}
-		fill, err := a.fill(row)
+		fill, err := a.fill(key.Market, row)
 		if err != nil {
 			return nil, cursor, err
 		}
@@ -934,7 +1105,7 @@ var fillsRequestInterval = 220 * time.Millisecond
 
 func (a *Adapter) fillPage(
 	ctx context.Context,
-	symbol string,
+	key exchange.SymbolKey,
 	direction string,
 	cursor string,
 	limit int,
@@ -947,8 +1118,8 @@ func (a *Adapter) fillPage(
 	case <-timer.C:
 	}
 	query := url.Values{
-		"instType": []string{a.instrumentType()},
-		"instId":   []string{symbol},
+		"instType": []string{instTypeFor(key.Market)},
+		"instId":   []string{key.Symbol},
 		"limit":    []string{strconv.Itoa(limit)},
 	}
 	if cursor != "" {
@@ -983,7 +1154,7 @@ func (a *Adapter) SetLeverage(
 		return err
 	}
 	symbolValue := key.Symbol
-	if a.config.Market() != exchange.MarketTypeSwap ||
+	if key.Market != exchange.MarketTypeSwap ||
 		strings.TrimSpace(symbolValue) == "" ||
 		leverage.Cmp(shared.Zero()) <= 0 ||
 		strings.ContainsAny(leverage.String(), "./") {
@@ -1003,7 +1174,7 @@ func (a *Adapter) SetMarginMode(
 	if err := a.ownMarket(key); err != nil {
 		return err
 	}
-	if a.config.Market() != exchange.MarketTypeSwap || mode != exchange.MarginModeCross ||
+	if key.Market != exchange.MarketTypeSwap || mode != exchange.MarginModeCross ||
 		strings.TrimSpace(key.Symbol) == "" {
 		return exchange.Rejected("only CROSS SWAP margin mode is supported", nil)
 	}
@@ -1011,13 +1182,13 @@ func (a *Adapter) SetMarginMode(
 	return nil
 }
 
-func (a *Adapter) orders(payload []orderPayload) ([]exchange.Order, error) {
+func (a *Adapter) orders(market exchange.MarketType, payload []orderPayload) ([]exchange.Order, error) {
 	out := make([]exchange.Order, 0, len(payload))
 	for _, row := range payload {
-		if a.unlisted(row.InstID) {
+		if a.unlisted(market, row.InstID) {
 			continue
 		}
-		order, err := a.order(row)
+		order, err := a.order(market, row)
 		if err != nil {
 			return nil, err
 		}
@@ -1026,12 +1197,13 @@ func (a *Adapter) orders(payload []orderPayload) ([]exchange.Order, error) {
 	return out, nil
 }
 
-func (a *Adapter) order(row orderPayload) (exchange.Order, error) {
+func (a *Adapter) order(market exchange.MarketType, row orderPayload) (exchange.Order, error) {
+	key := exchange.NewSymbolKey(market, row.InstID)
 	contracts, err := exchange.DecimalOrZero(row.Sz)
 	if err != nil {
 		return exchange.Order{}, err
 	}
-	quantity, err := a.toBaseQuantity(row.InstID, contracts)
+	quantity, err := a.toBaseQuantity(key, contracts)
 	if err != nil {
 		return exchange.Order{}, err
 	}
@@ -1039,7 +1211,7 @@ func (a *Adapter) order(row orderPayload) (exchange.Order, error) {
 	if err != nil {
 		return exchange.Order{}, err
 	}
-	filled, err := a.toBaseQuantity(row.InstID, filledContracts)
+	filled, err := a.toBaseQuantity(key, filledContracts)
 	if err != nil {
 		return exchange.Order{}, err
 	}
@@ -1052,7 +1224,7 @@ func (a *Adapter) order(row orderPayload) (exchange.Order, error) {
 		return exchange.Order{}, err
 	}
 	positionSide := exchange.PositionSideUnspecified
-	if a.config.Market() == exchange.MarketTypeSwap {
+	if market == exchange.MarketTypeSwap {
 		if row.PosSide != "" && row.PosSide != "net" {
 			return exchange.Order{}, exchange.Rejected("hedge order is unsupported", nil)
 		}
@@ -1064,7 +1236,7 @@ func (a *Adapter) order(row orderPayload) (exchange.Order, error) {
 		limitPrice = &price
 	}
 	return exchange.Order{
-		Market:          a.config.Market(),
+		Market:          market,
 		ExchangeOrderID: row.OrdID, ClientOrderID: row.ClOrdID,
 		ExchangeSymbol: row.InstID, OrderType: orderType, TimeInForce: tif,
 		Side: exchange.Side(strings.ToUpper(row.Side)), PositionSide: positionSide,
@@ -1076,7 +1248,7 @@ func (a *Adapter) order(row orderPayload) (exchange.Order, error) {
 	}, nil
 }
 
-func (a *Adapter) fill(row fillPayload) (exchange.Fill, error) {
+func (a *Adapter) fill(market exchange.MarketType, row fillPayload) (exchange.Fill, error) {
 	fillMillis, err := strconv.ParseInt(row.FillTime, 10, 64)
 	if err != nil || fillMillis <= 0 {
 		return exchange.Fill{}, exchange.Rejected("fill execution time is required", err)
@@ -1089,7 +1261,7 @@ func (a *Adapter) fill(row fillPayload) (exchange.Fill, error) {
 	if err != nil {
 		return exchange.Fill{}, err
 	}
-	quantity, err := a.toBaseQuantity(row.InstID, contracts)
+	quantity, err := a.toBaseQuantity(exchange.NewSymbolKey(market, row.InstID), contracts)
 	if err != nil {
 		return exchange.Fill{}, err
 	}
@@ -1106,14 +1278,14 @@ func (a *Adapter) fill(row fillPayload) (exchange.Fill, error) {
 		return exchange.Fill{}, err
 	}
 	positionSide := exchange.PositionSideUnspecified
-	if a.config.Market() == exchange.MarketTypeSwap {
+	if market == exchange.MarketTypeSwap {
 		if row.PosSide != "" && row.PosSide != "net" {
 			return exchange.Fill{}, exchange.Rejected("hedge fill is unsupported", nil)
 		}
 		positionSide = exchange.PositionSideNet
 	}
 	return exchange.Fill{
-		Market:          a.config.Market(),
+		Market:          market,
 		ExchangeTradeID: row.TradeID, ExchangeOrderID: row.OrdID,
 		ClientOrderID: row.ClOrdID, ExchangeSymbol: row.InstID,
 		Side: exchange.Side(strings.ToUpper(row.Side)), PositionSide: positionSide,

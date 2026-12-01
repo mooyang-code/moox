@@ -94,7 +94,7 @@ func startPoolReplay(t *testing.T, repo *store.Store, client upstream.Client, id
 	for market, task := range pooled.Resolved.Tasks {
 		tasks[market] = store.ReplayTask{FactorTaskID: task.FactorTaskID, DatasetID: task.DatasetID, ViewGeneration: "idx"}
 	}
-	job := store.Replay{ReplayID: id, DSLYaml: raw, DSLHash: dsl.Hash([]byte(raw)), Calendar: "crypto_24x7", SpaceID: "crypto", Tasks: tasks,
+	job := store.Replay{ReplayID: id, DSLYaml: raw, DSLHash: dsl.Hash([]byte(raw)), Calendar: pooled.Resolved.Calendar, Bar: pooled.Resolved.Bar, SpaceID: "crypto", Tasks: tasks,
 		StartTime: origin.Add(2 * time.Hour), EndTime: origin.Add(time.Duration(2+hours) * time.Hour), SpotFeeBps: 10, SwapFeeBps: 5,
 		MembersJSON: snapshot, Factors: pooled.Resolved.Factors, CreatedAt: origin}
 	if err := repo.CreateReplay(context.Background(), job); err != nil {
@@ -461,7 +461,7 @@ func TestPoolReplayRejectsBrokenSnapshot(t *testing.T) {
 			client := &fakeClient{marketType: "spot"}
 			_, pooled := resolvePool(t, client, raw, list)
 			snapshot, _ := pooled.MembersJSON()
-			job := store.Replay{ReplayID: "broken", DSLYaml: raw, DSLHash: dsl.Hash([]byte(raw)), Calendar: "crypto_24x7", SpaceID: "crypto",
+			job := store.Replay{ReplayID: "broken", DSLYaml: raw, DSLHash: dsl.Hash([]byte(raw)), Calendar: pooled.Resolved.Calendar, Bar: pooled.Resolved.Bar, SpaceID: "crypto",
 				Tasks:     map[string]store.ReplayTask{"spot": {FactorTaskID: "ftask_a", DatasetID: "dataset_factor_a", ViewGeneration: "idx"}},
 				StartTime: origin.Add(2 * time.Hour), EndTime: origin.Add(14 * time.Hour), MembersJSON: snapshot, Factors: pooled.Resolved.Factors, CreatedAt: origin}
 			edit(&job)
@@ -485,7 +485,7 @@ func TestPoolReplayRejectsBrokenSnapshot(t *testing.T) {
 func TestCreateReplayRejectsInvalidMembersSnapshot(t *testing.T) {
 	repo := openStore(t)
 	for _, raw := range []string{"[]", "{}", "not json"} {
-		job := store.Replay{ReplayID: "bad", DSLYaml: replayDSL, DSLHash: dsl.Hash([]byte(replayDSL)), Calendar: "crypto_24x7", SpaceID: "crypto",
+		job := store.Replay{ReplayID: "bad", DSLYaml: replayDSL, DSLHash: dsl.Hash([]byte(replayDSL)), Calendar: "crypto_24x7", Bar: "1h", SpaceID: "crypto",
 			Tasks:     map[string]store.ReplayTask{"spot": {FactorTaskID: "ftask_a", DatasetID: "dataset_factor_a", ViewGeneration: "idx"}},
 			StartTime: origin, EndTime: origin.Add(time.Hour), MembersJSON: raw, CreatedAt: origin}
 		if err := repo.CreateReplay(context.Background(), job); err == nil || !strings.Contains(err.Error(), "成员快照") {

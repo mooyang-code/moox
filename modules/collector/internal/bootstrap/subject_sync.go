@@ -15,7 +15,7 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
 	"github.com/mooyang-code/moox/modules/collector/internal/subjectsync"
 	"github.com/mooyang-code/moox/modules/collector/internal/tradingstatus"
-	"github.com/mooyang-code/moox/packages/cnstock"
+	"github.com/mooyang-code/moox/packages/stockquote"
 	"github.com/mooyang-code/moox/packages/timerjob"
 	"github.com/prometheus/client_golang/prometheus"
 	"trpc.group/trpc-go/trpc-database/timer"
@@ -97,7 +97,7 @@ func registerSubjectSyncRuntime(s *server.Server, cfg *Config, process *Runtime,
 // newTradingStatusRunner 按各市场 market.yaml 的 trading_status 组装检测任务：股票用腾讯快照（控制机直连），
 // crypto 用标的同步的币安 lister（经出口代理）加下架记录。cryptoEnabled 为假时不装 crypto 的任务。
 func newTradingStatusRunner(storage *subjectsync.StorageClient, listers subjectsync.Listers, delists *store.DelistNoticeRepository, cryptoEnabled bool) (*tradingstatus.Runner, error) {
-	tencent := cnstock.TencentClient{HTTPClient: &http.Client{Timeout: 10 * time.Second}}
+	tencent := stockquote.TencentClient{HTTPClient: &http.Client{Timeout: 10 * time.Second}}
 	stockMarkets := map[string]string{"stockcn": tradingstatus.MarketCN, "stockhk": tradingstatus.MarketHK, "stockus": tradingstatus.MarketUS}
 	marketIDs := markets.IDs()
 	sort.Strings(marketIDs)

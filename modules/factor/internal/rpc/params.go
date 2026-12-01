@@ -10,6 +10,7 @@ import (
 	"github.com/mooyang-code/moox/modules/factor/internal/domain"
 	"github.com/mooyang-code/moox/modules/factor/internal/factorwire"
 	factorpb "github.com/mooyang-code/moox/modules/factor/proto/factorgen"
+	"github.com/mooyang-code/moox/packages/spacecontext"
 )
 
 // 分类、策略实例的私有因子任务与参数提交（因子动态调参执行计划 2.2～2.4）。
@@ -22,7 +23,7 @@ func categoryToPB(category domain.FactorCategory) *factorpb.FactorCategory {
 func (s *Service) ListFactorCategories(ctx context.Context, _ *factorpb.ListFactorCategoriesReq) (*factorpb.ListFactorCategoriesRsp, error) {
 	categories, err := s.catalog.ListCategories(ctx)
 	if err != nil {
-		return &factorpb.ListFactorCategoriesRsp{RetInfo: inner(err)}, nil
+		return &factorpb.ListFactorCategoriesRsp{RetInfo: mapErr(err)}, nil
 	}
 	out := make([]*factorpb.FactorCategory, 0, len(categories))
 	for _, category := range categories {
@@ -42,7 +43,7 @@ func (s *Service) UpsertFactorCategory(ctx context.Context, req *factorpb.Upsert
 	}
 	category, err := s.catalog.UpsertCategory(ctx, in)
 	if err != nil {
-		return &factorpb.UpsertFactorCategoryRsp{RetInfo: inner(err)}, nil
+		return &factorpb.UpsertFactorCategoryRsp{RetInfo: mapErr(err)}, nil
 	}
 	return &factorpb.UpsertFactorCategoryRsp{RetInfo: success(), Category: categoryToPB(category)}, nil
 }
@@ -52,7 +53,7 @@ func (s *Service) DeleteFactorCategory(ctx context.Context, req *factorpb.Delete
 		return &factorpb.DeleteFactorCategoryRsp{RetInfo: invalid(errors.New("category_id is required"))}, nil
 	}
 	if err := s.catalog.DeleteCategory(ctx, req.GetCategoryId()); err != nil {
-		return &factorpb.DeleteFactorCategoryRsp{RetInfo: inner(err)}, nil
+		return &factorpb.DeleteFactorCategoryRsp{RetInfo: mapErr(err)}, nil
 	}
 	return &factorpb.DeleteFactorCategoryRsp{RetInfo: success()}, nil
 }
@@ -63,14 +64,14 @@ func (s *Service) SetFactorCategory(ctx context.Context, req *factorpb.SetFactor
 	}
 	factor, err := s.catalog.SetFactorCategory(ctx, req.GetFactorId(), req.GetCategoryId())
 	if err != nil {
-		return &factorpb.SetFactorCategoryRsp{RetInfo: inner(err)}, nil
+		return &factorpb.SetFactorCategoryRsp{RetInfo: mapErr(err)}, nil
 	}
 	return &factorpb.SetFactorCategoryRsp{RetInfo: success(), Factor: factorwire.DefToPB(factor)}, nil
 }
 
 // SubmitFactorParams 只接受内部服务（参数写入方）的调用：带空间元数据的控制台调用直接拒绝，参数只能由关联的策略实例提交。
 func (s *Service) SubmitFactorParams(ctx context.Context, req *factorpb.SubmitFactorParamsReq) (*factorpb.SubmitFactorParamsRsp, error) {
-	if _, scoped, err := callerSpace(ctx); err != nil || scoped {
+	if _, scoped, err := spacecontext.CallerSpace(ctx); err != nil || scoped {
 		if err == nil {
 			err = errors.New("参数只能由参数写入方（策略实例）提交")
 		}
@@ -88,7 +89,7 @@ func (s *Service) SubmitFactorParams(ctx context.Context, req *factorpb.SubmitFa
 	}
 	results, err := s.catalog.SubmitParams(ctx, req.GetWriter(), req.GetTaskId(), time.Unix(req.GetPeriodTime(), 0).UTC(), req.GetRequestId(), submissions)
 	if err != nil {
-		return &factorpb.SubmitFactorParamsRsp{RetInfo: inner(err)}, nil
+		return &factorpb.SubmitFactorParamsRsp{RetInfo: mapErr(err)}, nil
 	}
 	out := make([]*factorpb.MemberSubmitResult, 0, len(results))
 	for _, result := range results {
@@ -103,11 +104,11 @@ func (s *Service) GetFactorParams(ctx context.Context, req *factorpb.GetFactorPa
 		return &factorpb.GetFactorParamsRsp{RetInfo: invalid(errors.New("task_id is required"))}, nil
 	}
 	if err := s.checkTaskSpace(ctx, req.GetTaskId()); err != nil {
-		return &factorpb.GetFactorParamsRsp{RetInfo: invalid(err)}, nil
+		return &factorpb.GetFactorParamsRsp{RetInfo: mapErr(err)}, nil
 	}
 	members, err := s.catalog.GetParams(ctx, req.GetTaskId())
 	if err != nil {
-		return &factorpb.GetFactorParamsRsp{RetInfo: inner(err)}, nil
+		return &factorpb.GetFactorParamsRsp{RetInfo: mapErr(err)}, nil
 	}
 	rsp := &factorpb.GetFactorParamsRsp{RetInfo: success()}
 	for _, member := range members {

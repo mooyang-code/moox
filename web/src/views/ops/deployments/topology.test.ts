@@ -18,7 +18,7 @@ import {
 
 interface RawCatalogYAML {
   version: number;
-  identities?: { id: string; external?: boolean }[];
+  identities?: { id: string }[];
   components?: Array<{
     id: string;
     name: string;

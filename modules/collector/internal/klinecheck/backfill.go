@@ -163,7 +163,7 @@ type Backfiller struct {
 	lastScan map[string]time.Time
 	// refetchedDay 是每个空间最近一次已提交收市后整天重取的那天（范围起点），只在内存里，防止同一轮里重复提交。
 	refetchedDay map[string]time.Time
-	workers      sync.WaitGroup
+	workers      workerGroup
 	// seedPreparing 是本进程里正在拼作业的补齐（键为 空间|数据集|频率），seedSamples 是各补齐最近的完成分块数采样，用来估计剩余时间；
 	// seedFailures 是各补齐连续拼作业失败的次数（只在内存里，进程重启从零算）。
 	seedPreparing map[string]bool
@@ -292,6 +292,60 @@ func (b *Backfiller) releaseFunction(key string) {
 	defer b.mu.Unlock()
 	if b.functionBusy[key] > 0 {
 		b.functionBusy[key]--
+	}
+}
+
+// workerGroup 等价于 sync.WaitGroup，但用互斥锁串行化计数增减与等待检查，避免计数器在 0 附近并发 Add(1) 与 Wait() 触发 panic，
+// 且等待期间不持锁，允许在途补采协程补位启动新协程（不死锁）。
+type workerGroup struct {
+	mu    sync.Mutex
+	count int
+	zero  chan struct{}
+}
+
+func (g *workerGroup) Add(delta int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	prev := g.count
+	g.count += delta
+	if g.count < 0 {
+		panic("klinecheck: negative workerGroup counter")
+	}
+	if prev == 0 && g.count > 0 {
+		g.zero = make(chan struct{})
+	}
+	if prev > 0 && g.count == 0 && g.zero != nil {
+		close(g.zero)
+		g.zero = nil
+	}
+}
+
+func (g *workerGroup) Done() { g.Add(-1) }
+
+func (g *workerGroup) Wait() {
+	g.mu.Lock()
+	ch := g.zero
+	count := g.count
+	g.mu.Unlock()
+	if count == 0 || ch == nil {
+		return
+	}
+	<-ch
+}
+
+func (g *workerGroup) WaitContext(ctx context.Context) error {
+	g.mu.Lock()
+	ch := g.zero
+	count := g.count
+	g.mu.Unlock()
+	if count == 0 || ch == nil {
+		return nil
+	}
+	select {
+	case <-ch:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 

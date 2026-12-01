@@ -170,19 +170,13 @@ func TestRejectReasonClassifiesParserErrors(t *testing.T) {
 	require.Equal(t, RejectParse, RejectReason(nil))
 }
 
-func TestIngestRejectedKeepsTheLatestReasonPerService(t *testing.T) {
-	r := seriesLimitStore(t, SeriesLimits{})
-	before := testutil.ToFloat64(ingestTotal.WithLabelValues("rejected", RejectChecksum))
-	r.RecordIngestRejected(nil, "svc-b", RejectParse)
-	r.RecordIngestRejected(nil, "svc-b", RejectChecksum)
-	require.Equal(t, before+1, testutil.ToFloat64(ingestTotal.WithLabelValues("rejected", RejectChecksum)))
-
-	rejects := r.IngestRejects()
-	require.Len(t, rejects, 1)
-	require.Equal(t, "svc-b", rejects[0].Service)
-	require.Equal(t, RejectChecksum, rejects[0].LastReason)
-	require.EqualValues(t, 1, rejects[0].ByReason[RejectParse])
-	require.False(t, rejects[0].LastAt.IsZero())
+func TestRecordIngestRejectedIncrementsPrometheusCounter(t *testing.T) {
+	beforeParse := testutil.ToFloat64(ingestTotal.WithLabelValues("rejected", RejectParse))
+	beforeChecksum := testutil.ToFloat64(ingestTotal.WithLabelValues("rejected", RejectChecksum))
+	RecordIngestRejected(nil, RejectParse)
+	RecordIngestRejected(nil, RejectChecksum)
+	require.Equal(t, beforeParse+1, testutil.ToFloat64(ingestTotal.WithLabelValues("rejected", RejectParse)))
+	require.Equal(t, beforeChecksum+1, testutil.ToFloat64(ingestTotal.WithLabelValues("rejected", RejectChecksum)))
 }
 
 func TestRecordSamplesFilteredCountsPerService(t *testing.T) {
@@ -196,10 +190,8 @@ func TestIngestDiagnosticsAreBounded(t *testing.T) {
 	d := newIngestDiagnostics()
 	for i := 0; i < maxDiagServices+50; i++ {
 		d.recordDropped(fmt.Sprintf("svc-%d", i), "m", 1, time.Now())
-		d.recordRejected(fmt.Sprintf("svc-%d", i), RejectParse, time.Now())
 	}
 	require.Len(t, d.drops(time.Time{}), maxDiagServices)
-	require.Len(t, d.rejects(), maxDiagServices)
 }
 
 func TestSeriesLimitGaugeSurvivesAnEmptySnapshot(t *testing.T) {

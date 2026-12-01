@@ -44,6 +44,17 @@ func TestStreamHeartbeatAttention(t *testing.T) {
 
 	require.NoError(t, db.StreamWorkers().Heartbeat(ctx, store.StreamWorker{SpaceID: "crypto", InstanceID: "hk-1", Status: "{}", HeartbeatAt: now}))
 	require.Empty(t, refresh(build(now.Add(-time.Hour), now)), "心跳恢复后回到 0")
+
+	// 本地采集（ingest=local）同样走 collector-stream，无心跳时必须触发告警且文案覆盖推送/本地采集。
+	require.NoError(t, db.Tasks().Create(ctx, domain.CollectionTask{SpaceID: "stockcn", TaskID: "task_local", TaskName: "a股1m", DataType: domain.DataTypeKline, Ingest: domain.IngestLocal,
+		Enabled: true, TagIDs: []string{"cn_a_share"}, CollectParams: `{"frequency":"1m"}`, ResultDatasetID: "ds_local"}))
+	localDetail := func() string {
+		h := build(now.Add(-time.Hour), now)
+		require.NoError(t, h.Refresh(ctx, []string{"stockcn"}))
+		return attn.Active()[attention.KindStreamHeartbeatLost]
+	}()
+	require.Contains(t, localDetail, "stockcn 从未收到心跳")
+	require.Contains(t, localDetail, "推送/本地采集（collector-stream）没有写入方")
 }
 
 // 连续 3 期有失败标的才上报，期数增加 detail 不变；有一期正常即恢复。

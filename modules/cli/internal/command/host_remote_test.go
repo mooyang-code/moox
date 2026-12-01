@@ -18,7 +18,6 @@ import (
 
 	doctorcli "github.com/mooyang-code/moox/modules/cli/internal/doctor"
 	setupssh "github.com/mooyang-code/moox/modules/cli/internal/setup/ssh"
-	core "github.com/mooyang-code/moox/packages/doctor"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -229,7 +228,7 @@ func TestHostRemoteReadFileReadsLocalDirectlyWithoutSwallowingNotExist(t *testin
 	require.NoError(t, err)
 	check := report.CheckByID("bootstrap.release_contract")
 	require.NotNil(t, check)
-	require.Equal(t, core.StatusFail, check.Status)
+	require.Equal(t, doctorcli.StatusFail, check.Status)
 	require.Contains(t, check.Error, "读不到部署记录")
 	require.NotContains(t, check.Error, "不是合法的 JSON")
 

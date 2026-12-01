@@ -45,10 +45,9 @@ message HostGatewayRuntimeStatus {
   repeated trpc.moox.admin.RelaySessionStatus relay_sessions = 4;
 }
 
-// 服务目录里不对应部署的调用身份（external 为真时从入口主机网关的外部入口 11004 进入）。
+// 服务目录里不对应部署的外部调用身份（只能从入口主机网关的外部入口 11004 进入）。
 message CatalogIdentity {
   string id = 1;
-  bool external = 2;
 }
 
 // 服务目录里的一个方法；callers 已按目录规则展开（含人操作身份与机器身份）。

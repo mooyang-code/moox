@@ -195,7 +195,7 @@ func (s *Service) sourceDataset(ctx context.Context, set domain.FactorTask) (sto
 		return storageio.DatasetInfo{}, nil, fmt.Errorf("get source dataset: %w", err)
 	}
 	if source.Status != storageio.DatasetStatusActive {
-		return storageio.DatasetInfo{}, nil, errors.New("source dataset must be active")
+		return storageio.DatasetInfo{}, nil, domain.Invalid(errors.New("source dataset must be active"))
 	}
 	// Collector 的 K 线合成结果不声明单一数据来源，源 K 线的来源记在属性里：
 	// 因子结果数据集要绑定一个数据来源，取它。
@@ -203,16 +203,16 @@ func (s *Service) sourceDataset(ctx context.Context, set domain.FactorTask) (sto
 		source.DataSourceID = source.Attributes["source_data_source_id"]
 	}
 	if source.Attributes["dataset_role"] == storageio.DatasetRoleFactorResult {
-		return storageio.DatasetInfo{}, nil, errors.New("factor_result dataset cannot be used as a source")
+		return storageio.DatasetInfo{}, nil, domain.Invalid(errors.New("factor_result dataset cannot be used as a source"))
 	}
 	if source.DataKind != storageio.DataKindTimeSeries {
-		return storageio.DatasetInfo{}, nil, errors.New("factor tasks require a time_series source dataset")
+		return storageio.DatasetInfo{}, nil, domain.Invalid(errors.New("factor tasks require a time_series source dataset"))
 	}
 	if source.Freq != set.Freq {
-		return storageio.DatasetInfo{}, nil, fmt.Errorf("source dataset freq is %q, not %q", source.Freq, set.Freq)
+		return storageio.DatasetInfo{}, nil, domain.Invalidf("source dataset freq is %q, not %q", source.Freq, set.Freq)
 	}
 	if source.SpaceID != set.SpaceID || source.DatasetID != set.SourceDatasetID || source.DataSourceID == "" {
-		return storageio.DatasetInfo{}, nil, errors.New("source dataset identity or data source is invalid")
+		return storageio.DatasetInfo{}, nil, domain.Invalid(errors.New("source dataset identity or data source is invalid"))
 	}
 	columns, err := s.metadata.ListColumns(ctx, set.SpaceID, set.SourceDatasetID)
 	if err != nil {

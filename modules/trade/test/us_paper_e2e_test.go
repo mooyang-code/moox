@@ -21,10 +21,10 @@ import (
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
 	"github.com/mooyang-code/moox/modules/trade/internal/rpc"
 	tradepb "github.com/mooyang-code/moox/modules/trade/proto/tradegen"
-	"github.com/mooyang-code/moox/packages/cnstock"
 	"github.com/mooyang-code/moox/packages/events"
 	"github.com/mooyang-code/moox/packages/jetstream"
 	"github.com/mooyang-code/moox/packages/spacecontext"
+	"github.com/mooyang-code/moox/packages/stockquote"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 )
@@ -70,12 +70,12 @@ func TestUSPaperTargetToOrderFillPositionLedger(t *testing.T) {
 
 	// 行情与标的：腾讯快照的替身，买一卖一为空（腾讯美股没有盘口），行情时间落后 13 秒（按取价时刻算，不判过期）。
 	// NVR 一股 7000 多美元，10 万美元的 5% 买不起一股；ODD 腾讯不认识，不进标的表。
-	quotes := func(_ context.Context, ids []string) (map[string]cnstock.Quote, error) {
-		all := map[string]cnstock.Quote{
+	quotes := func(_ context.Context, ids []string) (map[string]stockquote.Quote, error) {
+		all := map[string]stockquote.Quote{
 			"AAPL.XNAS": {InstrumentID: "AAPL.XNAS", Last: "354.67", PrevClose: "358.54", Time: now.Add(-13 * time.Second)},
 			"NVR.XNYS":  {InstrumentID: "NVR.XNYS", Last: "7012.50", PrevClose: "7100.00", Time: now.Add(-13 * time.Second)},
 		}
-		result := map[string]cnstock.Quote{}
+		result := map[string]stockquote.Quote{}
 		for _, id := range ids {
 			if quote, ok := all[id]; ok {
 				result[id] = quote

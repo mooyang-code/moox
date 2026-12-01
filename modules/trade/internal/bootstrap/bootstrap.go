@@ -248,7 +248,7 @@ func initialize(
 		Store: tradeStore, Executor: targetExecutor, Interval: time.Second,
 		Metrics: tradeStore.ModuleMetrics(), Gate: lifeGate.Open,
 	}
-	syncService.Wake = targetWorker.Wake
+	syncService.WakeTarget = targetWorker.WakeTarget
 	paperMatcher.WakeTarget = targetWorker.WakeTarget
 	logicalAccounts := &logicalapp.Service{
 		Store: tradeStore, Syncer: syncer,

@@ -192,21 +192,11 @@ func NewHandler(cfg Config) (*Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	// 常驻服务顺带把重要日志接到 EventBus。只在这里接：云函数和 moox-cli 走 NewHandlerWithRegistry，不接。
+	// 常驻服务顺带把重要日志接到 EventBus。
 	attachLogSink(handler.cfg)
 	// 每次启动记一条关键事件：重要日志里能看出进程什么时候重启过、是哪个版本。
 	logsink.Important(trpc.BackgroundContext(), "process_started", "%s 启动（版本 %s，启动号 %s）", handler.cfg.ServiceName, handler.cfg.Version, handler.cfg.BootID)
 	return handler, nil
-}
-
-// NewHandlerWithRegistry is the SCF Sentinel mode: the caller owns the
-// process-local registry, updates it in a timer handler, and invokes Handle.
-// NewHandler remains the long-running service mode using Prometheus defaults.
-func NewHandlerWithRegistry(cfg Config, registry *prometheus.Registry) (*Handler, error) {
-	if registry == nil {
-		return nil, fmt.Errorf("metrics reporter registry is required")
-	}
-	return newHandler(cfg, registry, registry)
 }
 
 func newHandler(cfg Config, registerer prometheus.Registerer, gatherer prometheus.Gatherer) (*Handler, error) {

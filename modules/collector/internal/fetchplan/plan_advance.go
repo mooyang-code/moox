@@ -14,7 +14,7 @@ import (
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
-// advance 续跑一份未生效的采集计划：登记快照、写“开始”日志、下发，全部确认并写完“已生效”日志就记 applied。
+// advance 续跑一份未生效的采集计划：登记快照、写“开始”日志（尽力而为）、下发，全部确认后写“已生效”日志（尽力而为）并记 applied。
 func (r *PlanReconciler) advance(ctx context.Context, record *store.FetchPlanRecord) error {
 	content, err := decodeFetchPlanContent(record.Plan)
 	if err != nil {
@@ -28,9 +28,11 @@ func (r *PlanReconciler) advance(ctx context.Context, record *store.FetchPlanRec
 	if err != nil || !ready {
 		return err
 	}
-	// 登记完成后才记“开始”日志：被撤回的数据集不会出现在日志里。
+	// 登记完成后才记“开始”日志（被撤回的数据集不会出现在日志里）；活动日志尽力而为，失败不阻塞计划推进。
 	if !progress.LoggedStart {
-		if r.logPlan(ctx, record, content, false) == nil {
+		if logErr := r.logPlan(ctx, record, content, false); logErr != nil {
+			log.WarnContextf(ctx, "collector fetch plan start activity log failed space=%s plan=%d: %v", r.SpaceID, record.ID, logErr)
+		} else {
 			progress.LoggedStart = true
 			if err := r.saveProgress(ctx, record, progress, record.Status, record.LastError); err != nil {
 				return err
@@ -47,15 +49,11 @@ func (r *PlanReconciler) advance(ctx context.Context, record *store.FetchPlanRec
 		return err
 	}
 	if !progress.LoggedApply {
-		if r.logPlan(ctx, record, content, true) == nil {
+		if logErr := r.logPlan(ctx, record, content, true); logErr != nil {
+			log.WarnContextf(ctx, "collector fetch plan applied activity log failed space=%s plan=%d: %v", r.SpaceID, record.ID, logErr)
+		} else {
 			progress.LoggedApply = true
-			if err := r.saveProgress(ctx, record, progress, record.Status, ""); err != nil {
-				return err
-			}
 		}
-	}
-	if !progress.LoggedStart || !progress.LoggedApply {
-		return r.fail("activity", errors.New("activity log is not written yet; fetch plan stays open"))
 	}
 	if err := r.saveProgress(ctx, record, progress, store.FetchPlanApplied, ""); err != nil {
 		return err
@@ -331,7 +329,7 @@ func movesToWorker(content *FetchPlanContent) bool {
 	return false
 }
 
-// logPlan 写入活动日志：计划开始（每个换了份的数据集一条）与计划生效。写入失败返回错误，下一轮重试；幂等键保证不重复。
+// logPlan 写入活动日志：计划开始（每个换了份的数据集一条）与计划生效。写入失败只由调用方记 Warn，不阻塞计划生效；幂等键保证不重复。
 // 只做裁剪或只改函数内容的计划（没有 replace、append）两条都不写。
 func (r *PlanReconciler) logPlan(ctx context.Context, record *store.FetchPlanRecord, content *FetchPlanContent, applied bool) error {
 	if r.Activity == nil {

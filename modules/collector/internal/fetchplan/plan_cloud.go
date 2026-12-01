@@ -14,7 +14,7 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/cloud"
 	"github.com/mooyang-code/moox/modules/collector/internal/marketfetch"
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
-	"github.com/mooyang-code/moox/packages/cloudprovider/tencent"
+	"github.com/mooyang-code/moox/packages/tencentenv"
 )
 
 // planCloud 是对账器用到的云端能力：云函数的读回与写入（写入只经操作表），加上按包名取最新的可用代码包。
@@ -114,7 +114,7 @@ func (r *PlanReconciler) desiredSpec(target functionTarget) (cloud.FunctionSpec,
 	}
 	return cloud.FunctionSpec{
 		Ref: r.functionRef(target.Name, target.Region), Environment: environment, MemoryMB: int64(r.memoryMB()),
-		TimeoutS: tencent.CollectorTimerTimeoutSeconds, VPCID: network.VPCID, SubnetID: network.SubnetID,
+		TimeoutS: tencentenv.CollectorTimerTimeoutSeconds, VPCID: network.VPCID, SubnetID: network.SubnetID,
 		Timer: &cloud.Timer{Cron: target.Cron, Enabled: target.Cron != ""},
 	}, nil
 }
@@ -602,6 +602,14 @@ func (r *PlanReconciler) belongs(ref cloud.FunctionRef, planned map[string]cloud
 	return r.ownsBackfillName(ref.Name)
 }
 
+// ErrInvalidParam 表示云函数运维请求参数不合法（用于区分云端调用或数据库内部错误）。
+var ErrInvalidParam = errors.New("参数无效")
+
+type invalidParamError struct{ msg string }
+
+func (e invalidParamError) Error() string { return e.msg }
+func (e invalidParamError) Unwrap() error { return ErrInvalidParam }
+
 // DeleteCloudFunctionsRequest 是 DeleteCloudFunctions 的条件：Names 与 Prefix 至少给一个；Namespace、Region 非空时只删这个命名空间、
 // 这个地域里的（同名函数在旧命名空间的副本与在用的函数分得开）；DryRun 为 true 时只返回会删哪些，不删。
 type DeleteCloudFunctionsRequest struct {
@@ -626,15 +634,15 @@ func (r *PlanReconciler) DeleteCloudFunctions(ctx context.Context, req DeleteClo
 		}
 	}
 	if len(wanted) == 0 && prefix == "" {
-		return nil, errors.New("要写明函数名或前缀")
+		return nil, invalidParamError{msg: "要写明函数名或前缀"}
 	}
 	if prefix != "" && !strings.HasPrefix(prefix, r.fleetPrefix()) && !strings.HasPrefix(prefix, r.backfillPrefix()) {
-		return nil, fmt.Errorf("前缀 %q 不是本空间的函数名前缀（%s 或 %s）", prefix, r.fleetPrefix(), r.backfillPrefix())
+		return nil, invalidParamError{msg: fmt.Sprintf("前缀 %q 不是本空间的函数名前缀（%s 或 %s）", prefix, r.fleetPrefix(), r.backfillPrefix())}
 	}
 	regions := r.planRegions()
 	if region != "" {
 		if !slices.Contains(regions, region) {
-			return nil, fmt.Errorf("地域 %q 不在空间 %s 的 scf_plan 配置里（%s）", region, r.SpaceID, strings.Join(regions, "、"))
+			return nil, invalidParamError{msg: fmt.Sprintf("地域 %q 不在空间 %s 的 scf_plan 配置里（%s）", region, r.SpaceID, strings.Join(regions, "、"))}
 		}
 		regions = []string{region}
 	}

@@ -184,9 +184,6 @@ func (c Catalog) validateIdentities(components map[string]bool) (map[string]bool
 		if !identifier.MatchString(identity.ID) || identities[identity.ID] || reserved || components[identity.ID] {
 			return nil, fmt.Errorf("invalid or duplicate identity %q", identity.ID)
 		}
-		if !identity.External {
-			return nil, fmt.Errorf("identity %q must be external", identity.ID)
-		}
 		identities[identity.ID] = true
 	}
 	return identities, nil

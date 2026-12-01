@@ -33,6 +33,10 @@ export interface PriceSample {
   close: number;
 }
 
+export interface VolumeSample {
+  volume?: number;
+}
+
 /** 除 VOL 外最多同时开启的副图指标个数，避免主图被压扁。 */
 export const MAX_EXTRA_SUB_INDICATORS = 2;
 
@@ -202,6 +206,26 @@ export function inferPricePrecision(records: readonly PriceSample[]): number {
       }
       if (maxDecimals >= 8) return 8;
     }
+  }
+  return maxDecimals;
+}
+
+/** 按 K 线样本的小数位动态推断成交量精度（0～6 位），兼顾 A 股整数成交量与高价币小额小数成交量。 */
+export function inferVolumePrecision(records: readonly VolumeSample[]): number {
+  let maxDecimals = 0;
+  for (const record of records) {
+    const value = record.volume;
+    if (typeof value !== "number") continue;
+    const abs = Math.abs(value);
+    if (!Number.isFinite(abs) || abs === 0 || Number.isInteger(abs)) continue;
+    if (abs < 1e-6) return 6;
+    const fixed = abs.toFixed(6).replace(/0+$/, "");
+    const dot = fixed.indexOf(".");
+    if (dot >= 0) {
+      const decimals = fixed.length - dot - 1;
+      if (decimals > maxDecimals) maxDecimals = decimals;
+    }
+    if (maxDecimals >= 6) return 6;
   }
   return maxDecimals;
 }

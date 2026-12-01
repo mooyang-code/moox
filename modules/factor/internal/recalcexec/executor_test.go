@@ -471,3 +471,41 @@ func TestExecutorGateStopsWritesBeforeRunner(t *testing.T) {
 	require.NoError(t, executor.Run(context.Background(), testWindow(4), fixedSource(executorSelection("BTC")), recordProgress(&records, 0)))
 	require.Len(t, runner.snapshot(), 2, "门禁放开后正常运行")
 }
+
+type pauseTestRunner func(ctx context.Context, plan pipeline.Plan) (pipeline.Outcome, error)
+
+func (f pauseTestRunner) Run(ctx context.Context, plan pipeline.Plan) (pipeline.Outcome, error) {
+	return f(ctx, plan)
+}
+
+// 1D-7：分块正在运行/避让等待期间触发暂停取消信号时，立即取消分块上下文并以 ErrGated 返回，绝不触发分块退避重试。
+func TestExecutorPauseSignalCancelsInflightChunkWithoutRetry(t *testing.T) {
+	pauseCh := make(chan struct{})
+	started := make(chan struct{})
+	var calls int
+	runner := pauseTestRunner(func(ctx context.Context, _ pipeline.Plan) (pipeline.Outcome, error) {
+		calls++
+		close(started)
+		<-ctx.Done()
+		// 模拟即使底层返回取消错误，执行器也必须识别暂停信号归为 ErrGated 且不重试。
+		return pipeline.Outcome{}, ctx.Err()
+	})
+	executor := NewExecutor(runner,
+		WithChunkPeriods(2),
+		WithPauseSignal(func() <-chan struct{} { return pauseCh }),
+	)
+	var records []progressRecord
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- executor.Run(context.Background(), testWindow(4), fixedSource(executorSelection("BTC")), recordProgress(&records, 0))
+	}()
+
+	<-started
+	t0 := time.Now()
+	close(pauseCh)
+	err := <-errCh
+	require.Less(t, time.Since(t0), time.Second, "触发暂停信号后应立即中断，不走 5s 退避重试")
+	require.ErrorIs(t, err, ErrGated)
+	require.Equal(t, 1, calls, "被暂停取消的分块不得重试")
+	require.Empty(t, records)
+}

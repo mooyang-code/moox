@@ -326,3 +326,57 @@ func TestStatusReportsEveryModuleAndUnreachableOnes(t *testing.T) {
 	require.Error(t, err)
 	require.True(t, strings.Contains(err.Error(), "没有可操作的模块"))
 }
+
+type stubLifecycle struct {
+	exec func(context.Context, lifecycle.Request) (lifecycle.State, error)
+}
+
+func (s stubLifecycle) Status(context.Context) (lifecycle.State, error) {
+	return lifecycle.State{}, nil
+}
+func (s stubLifecycle) Catchup(context.Context) (lifecycle.State, error) {
+	return lifecycle.State{}, nil
+}
+func (s stubLifecycle) Exec(ctx context.Context, req lifecycle.Request) (lifecycle.State, error) {
+	return s.exec(ctx, req)
+}
+
+// Pause 必须按结构化的 in_flight_pending 判断排空未完成，而不是匹配中文文案：
+//   - 返回 ErrInFlightPending 且消息不含中文文案时，非策略模块记 Warning 并继续；
+//   - 返回普通错误但消息含中文文案时，不按在途未排空放过，而是直接中止报错。
+func TestPauseUsesStructuredInFlightPendingInsteadOfMessageMatch(t *testing.T) {
+	o := &Orchestrator{
+		Modules: []Module{
+			{Name: Strategy, API: stubLifecycle{exec: func(context.Context, lifecycle.Request) (lifecycle.State, error) {
+				return lifecycle.State{Stage: lifecycle.StagePaused}, nil
+			}}},
+			{Name: Trade, API: stubLifecycle{exec: func(context.Context, lifecycle.Request) (lifecycle.State, error) {
+				return lifecycle.State{Stage: lifecycle.StagePaused}, &lifecycle.ErrInFlightPending{Message: "in-flight order"}
+			}}},
+			{Name: Collector, API: stubLifecycle{exec: func(context.Context, lifecycle.Request) (lifecycle.State, error) {
+				return lifecycle.State{Stage: lifecycle.StagePaused}, nil
+			}}},
+		},
+	}
+	res, err := o.Pause(context.Background(), "maintenance")
+	require.NoError(t, err)
+	require.Equal(t, []string{Strategy, Trade, Collector}, res.Paused)
+	require.Len(t, res.Warnings, 1)
+	require.Contains(t, res.Warnings[0], "in-flight order")
+
+	// 即使文案包含旧中文串，但不是结构化 ErrInFlightPending，也不能当警告放过。
+	o2 := &Orchestrator{
+		Modules: []Module{
+			{Name: Trade, API: stubLifecycle{exec: func(context.Context, lifecycle.Request) (lifecycle.State, error) {
+				return lifecycle.State{Stage: lifecycle.StagePaused}, errors.New("已暂停，但在途操作没有结束：伪装错误")
+			}}},
+			{Name: Collector, API: stubLifecycle{exec: func(context.Context, lifecycle.Request) (lifecycle.State, error) {
+				return lifecycle.State{Stage: lifecycle.StagePaused}, nil
+			}}},
+		},
+	}
+	res2, err := o2.Pause(context.Background(), "maintenance")
+	require.Error(t, err)
+	require.Empty(t, res2.Warnings)
+	require.Empty(t, res2.Paused)
+}

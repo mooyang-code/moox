@@ -193,8 +193,8 @@ func TestDatasetCache_ConcurrentRefreshAndReads(t *testing.T) {
 				require.True(t, ok)
 				require.Same(t, cols[0], col)
 				require.True(t, cache.HasDataset("crypto", "dataset_kline_5m"))
-				_, err = cache.GetDataset(ctx, "crypto", "dataset_kline_5m")
-				require.NoError(t, err)
+				_, getErr := cache.GetDataset(ctx, "crypto", "dataset_kline_5m")
+				require.NoError(t, getErr)
 			}
 		}()
 	}

@@ -2,6 +2,7 @@ import { mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useRoutesConfigStore } from "@/store/modules/route-config";
+import { useSpaceStore } from "@/store/modules/space";
 
 const routerMock = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock("vue-router", () => ({ useRouter: () => routerMock }));
@@ -139,6 +140,53 @@ describe("标签栏 Tabs", () => {
 
     expect(store.tabsList.map((item: { name: string }) => item.name)).toEqual(["home", "strategy-tasks"]);
     expect(routerMock.push).toHaveBeenCalledWith({ path: "/strategy/tasks", query: {} });
+    wrapper.unmount();
+  });
+
+  it("切空间时清理 tabsList 中所有 scope === 'space' 标签页的非 tab 查询参数，保留全局页参数与首次初始化参数", async () => {
+    const store = useRoutesConfigStore();
+    const spaceStore = useSpaceStore();
+    spaceStore.spaces = [
+      { space_id: "crypto", name: "Crypto", status: "active" },
+      { space_id: "stockcn", name: "A股", status: "active" }
+    ];
+    const collectorTab = {
+      path: "/collector/tasks",
+      name: "collector-tasks",
+      meta: { title: "采集运行", affix: false, scope: "space" },
+      query: { tab: "results", resultTask: "task_crypto_1", detail: "task_crypto_1" },
+      params: {}
+    };
+    const subjectsTab = {
+      path: "/data/subjects",
+      name: "data-subjects",
+      meta: { title: "数据对象", affix: false, scope: "space" },
+      query: { tag: "binance_spot" },
+      params: {}
+    };
+    const hostTab = {
+      path: "/ops/hosts",
+      name: "ops-hosts",
+      meta: { title: "主机工作台", affix: false, scope: "global" },
+      query: { tab: "monitor", host_id: "host-1" },
+      params: {}
+    };
+    store.tabsList = [homeTab, collectorTab, subjectsTab, hostTab];
+    store.currentRoute = homeTab;
+
+    const wrapper = mount(Tabs, { global: { stubs } });
+
+    // 首次初始化空间（"" → "crypto"）保留深链接参数
+    spaceStore.setSelectedSpace("crypto");
+    expect(store.tabsList[1].query).toEqual({ tab: "results", resultTask: "task_crypto_1", detail: "task_crypto_1" });
+    expect(store.tabsList[2].query).toEqual({ tag: "binance_spot" });
+    expect(store.tabsList[3].query).toEqual({ tab: "monitor", host_id: "host-1" });
+
+    // 真正切换空间（"crypto" → "stockcn"）：仅清理 scope === "space" 标签页的非 tab 参数
+    spaceStore.setSelectedSpace("stockcn");
+    expect(store.tabsList[1].query).toEqual({ tab: "results" });
+    expect(store.tabsList[2].query).toEqual({});
+    expect(store.tabsList[3].query).toEqual({ tab: "monitor", host_id: "host-1" });
     wrapper.unmount();
   });
 });

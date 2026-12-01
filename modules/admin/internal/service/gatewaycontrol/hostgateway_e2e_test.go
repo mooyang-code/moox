@@ -46,7 +46,7 @@ const collectPath = "trpc.moox.collector.CollectMgr"
 // storage 上是 monitor。 Separate Linux
 // loopback IPs preserve the canonical remote port without endpoint overrides.
 // 快照只带主机、部署与公钥，路由、调用名单由网关进程按内嵌目录自己算。客户端的目标服务在本机时直连服务端口
-// （不签名、不经本机网关），跨主机才经对端网关的 11003 验签；本机网关的回环端口仍然验签转发，这里用原始请求覆盖它。
+// （不签名、不经本机网关，但仍按服务目录校验调用名单），跨主机才经对端网关的 11003 验签；本机网关的回环端口仍然验签转发，这里用原始请求覆盖它。
 // Both pure Go executables may be cross-compiled on the developer's machine.
 // closeE2EClient 关掉测试里的网关客户端。场景里网关进程重启过，客户端池里留着的旧 TLS 连接对端已经不在，
 // 关闭时发 close_notify 会报 broken pipe 或连接被重置：连接本来就要关，这类错误不算失败。
@@ -130,11 +130,11 @@ func TestHostGatewayRealAdminE2E(t *testing.T) {
 		t.Cleanup(func() { closeE2EClient(t, c) })
 		clients[host] = c
 		// PrimaryStore 在 storage 上：control 的客户端跨主机经 storage 网关的 11003 验签转发；
-		// storage 的客户端直连本机服务端口，不经网关。两条路都到同一个假服务。
+		// storage 的客户端直连本机服务端口，不经网关，但仍按服务目录校验调用名单（collector 与 monitor 均在 ReadRows 名单内）。
 		require.Equal(t, []string{"storage"}, c.Directory().Services[primaryPath])
 		reached := backendCalls.Load()
 		var result wrapperspb.StringValue
-		require.NoError(t, c.Invoke(ctx, primaryPath, "ReadTimeSeriesRows", wrapperspb.String("object through "+host), &result))
+		require.NoError(t, c.Invoke(ctx, primaryPath, "ReadRows", wrapperspb.String("object through "+host), &result))
 		require.Equal(t, "object through "+host, result.Value)
 		require.Equal(t, reached+1, backendCalls.Load())
 		for _, payload := range []struct {
@@ -144,7 +144,7 @@ func TestHostGatewayRealAdminE2E(t *testing.T) {
 			{codec.SerializationTypePB, []byte{0x0a, 1, 'a', 0x0a, 1, 'b'}},
 			{codec.SerializationTypeJSON, []byte(" { \"value\" : \"raw JSON\" }\n")},
 		} {
-			result, err := c.Forward(ctx, primaryPath, "ReadTimeSeriesRows", payload.serialization, payload.raw)
+			result, err := c.Forward(ctx, primaryPath, "ReadRows", payload.serialization, payload.raw)
 			require.NoError(t, err)
 			require.Equal(t, payload.raw, result)
 		}
@@ -160,26 +160,25 @@ func TestHostGatewayRealAdminE2E(t *testing.T) {
 		require.Equal(t, raw, resultJSON)
 		require.NoError(t, browser.Close())
 	}
-	// 同机直连不查方法名单：storage 上的 host-agent 不在 PrimaryStore 任何方法的调用名单里，直连本机服务端口照样能调；
-	// 同一个请求签了名送到本机网关的回环端口，网关按名单拒绝。
+	// 同机直连同样在客户端按服务目录校验方法名单：storage 上的 host-agent 不在 PrimaryStore 任何方法的调用名单里，
+	// 客户端直连调用会被直接拦截（不到达后端）；同一个请求签了名送到本机网关的回环端口，网关同样按名单拒绝。
 	require.False(t, mustE2ECatalog(t).Allowed("host-agent", primaryPath, "ReadTimeSeriesRows"))
 	agent := authtest.Component("host-agent", "storage")
 	direct, err := gatewayclient.New(gatewayclient.Config{Mode: gatewayclient.Internal, Credentials: agent, LocalHostID: "storage", LocalAddress: configs["storage"].Server.LocalAddr, CAFile: configs["storage"].TLS.CAFile, Serialization: codec.SerializationTypePB, Timeout: 2 * time.Second})
 	require.NoError(t, err)
 	body := []byte{0x0a, 1, 'x'}
 	reached := backendCalls.Load()
-	echoed, err := direct.Forward(ctx, primaryPath, "ReadTimeSeriesRows", codec.SerializationTypePB, body)
-	require.NoError(t, err)
-	require.Equal(t, body, echoed)
-	require.Equal(t, reached+1, backendCalls.Load())
+	_, err = direct.Forward(ctx, primaryPath, "ReadTimeSeriesRows", codec.SerializationTypePB, body)
+	require.ErrorContains(t, err, "not allowed")
+	require.Equal(t, reached, backendCalls.Load())
 	require.NoError(t, direct.Close())
 	_, err = e2eRawCall(configs["storage"].Server.LocalAddr, nil, primaryPath, "ReadTimeSeriesRows", codec.SerializationTypePB, body, signedE2E(t, agent, "storage", primaryPath, "ReadTimeSeriesRows", body))
 	require.EqualValues(t, gatewayauth.RetRejected, errs.Code(err), "本机网关仍按调用名单拒绝")
 	// 本机网关的回环端口仍然验签转发：monitor 用 storage 的主机密钥签名，调它真实使用的 ReadRows。
-	echoed, err = e2eRawCall(configs["storage"].Server.LocalAddr, nil, primaryPath, "ReadRows", codec.SerializationTypePB, body, signedE2E(t, local["storage"], "storage", primaryPath, "ReadRows", body))
+	echoed, err := e2eRawCall(configs["storage"].Server.LocalAddr, nil, primaryPath, "ReadRows", codec.SerializationTypePB, body, signedE2E(t, local["storage"], "storage", primaryPath, "ReadRows", body))
 	require.NoError(t, err)
 	require.Equal(t, body, echoed)
-	require.Equal(t, reached+2, backendCalls.Load())
+	require.Equal(t, reached+1, backendCalls.Load())
 	t.Log("SCENARIO PASS object-and-exact-raw-pb-json-local-and-tls")
 
 	storageTLS := e2eTrust(t, configs["storage"].TLS.CAFile, "storage")

@@ -1,8 +1,7 @@
 import { computed, ref, type Ref } from "vue";
 import { Message } from "@arco-design/web-vue";
-import { readAllPages } from "@/api/read-all-pages";
 import { queryTimeSeriesRows } from "@/api/storage/view";
-import type { FilterSpec, Row, RowKey, TimeRange } from "@/api/storage/types";
+import type { FilterSpec, RowKey, TimeRange } from "@/api/storage/types";
 import { createLatestRequestGuard } from "@/utils/latest-request";
 import {
   buildKlineChartRecords,
@@ -21,10 +20,9 @@ import {
 
 export type ViewBrowseTableRow = BrowseTableRow & { freq?: string; rawKey?: RowKey };
 
-export const KLINE_PAGE_SIZE = 25;
-
 interface KlineQuerySnapshot {
   filter: FilterSpec | undefined;
+  timeRange: TimeRange | undefined;
   columnNames: string[];
   sorts: ReturnType<typeof buildKlineQuerySorts>;
   limit: number;
@@ -68,14 +66,17 @@ export function useViewKline(options: UseViewKlineOptions) {
     );
   }
 
-  /** 行操作“K 线”：直接用这一行的标的和序列标签打开图表。 */
+  /** 行操作“K 线”：直接用这一行的标的和序列标签打开图表，不受查询区 24 小时预览窗截断。 */
   async function openRowKline(record: { rawKey?: { time_series?: { subject_id?: string; series_tag?: string } } }) {
     const subjectId = record.rawKey?.time_series?.subject_id;
     if (!subjectId) return;
     const seriesTag = record.rawKey?.time_series?.series_tag ?? "";
     klineRowFilter.value = { subjectId, seriesTag };
     klineSubjectId.value = subjectId;
-    const ok = await loadKlineRecords(subjectId, seriesTag, rowKlineFilter(subjectId, seriesTag));
+    const ok = await loadKlineRecords(subjectId, seriesTag, {
+      filter: rowKlineFilter(subjectId, seriesTag),
+      usePreviewRange: false
+    });
     if (ok) klineVisible.value = true;
   }
 
@@ -101,7 +102,10 @@ export function useViewKline(options: UseViewKlineOptions) {
   async function reloadKlineRecords() {
     const row = klineRowFilter.value;
     if (row) {
-      await loadKlineRecords(row.subjectId, row.seriesTag, rowKlineFilter(row.subjectId, row.seriesTag));
+      await loadKlineRecords(row.subjectId, row.seriesTag, {
+        filter: rowKlineFilter(row.subjectId, row.seriesTag),
+        usePreviewRange: false
+      });
       return;
     }
     const subjectId = klineSubjectId.value || klineSubjectIdFromFilters(options.filters.value);
@@ -118,13 +122,19 @@ export function useViewKline(options: UseViewKlineOptions) {
     await loadKlineRecords(subjectId, seriesTag);
   }
 
-  async function loadKlineRecords(subjectId: string, seriesTag: string, filterOverride?: FilterSpec) {
+  async function loadKlineRecords(
+    subjectId: string,
+    seriesTag: string,
+    loadOptions: { filter?: FilterSpec; usePreviewRange?: boolean } = {}
+  ) {
     const datasetId = options.datasetId();
     if (!datasetId) return false;
     const request = klineRequestGuard.begin();
-    // 发起时固定整次查询的筛选、投影列、排序与数量：加载期间修改筛选框不能让后续分页读取另一套条件
+    const usePreviewRange = loadOptions.usePreviewRange ?? true;
+    // 发起时固定整次查询的筛选、时间范围、投影列、排序与数量。
     const query: KlineQuerySnapshot = {
-      filter: filterOverride ?? options.ownFilterExprs(),
+      filter: loadOptions.filter ?? options.ownFilterExprs(),
+      timeRange: usePreviewRange ? options.previewRange() : undefined,
       columnNames: [...options.columnNames()],
       sorts: buildKlineQuerySorts(),
       limit: normalizedKlineLimit.value
@@ -163,27 +173,21 @@ export function useViewKline(options: UseViewKlineOptions) {
     isCurrent: () => boolean
   ): Promise<ViewBrowseTableRow[]> {
     const space_id = options.spaceId();
-    const timeRange = options.previewRange();
     const limit = query.limit;
-    let read = 0;
-    const maxPages = Math.max(50, Math.ceil(limit / KLINE_PAGE_SIZE) * 2);
-    const rows = await readAllPages<Row>(async pageNo => {
-      const rsp = await queryTimeSeriesRows({
-        space_id,
-        dataset_id: datasetId,
-        ...(timeRange ? { time_range: timeRange } : {}),
-        ...(query.columnNames.length > 0 ? { column_names: query.columnNames } : {}),
-        filter: query.filter,
-        sorts: query.sorts,
-        limit,
-        page: { page: pageNo, size: KLINE_PAGE_SIZE },
-        total_mode: "NONE"
-      });
-      if (!isCurrent()) return { items: [], hasMore: false }; // 已失效：不再翻页
-      const pageRows = rsp.rows || [];
-      read += pageRows.length;
-      return { items: pageRows, hasMore: Boolean(rsp.page_result?.has_more) && read < limit };
-    }, maxPages);
+    // 后端在 limit > 0 时忽略分页偏移按 limit 一次返回；单页大小与 limit 对齐、单次请求即可，避免重复拉取同一批行。
+    const rsp = await queryTimeSeriesRows({
+      space_id,
+      dataset_id: datasetId,
+      ...(query.timeRange ? { time_range: query.timeRange } : {}),
+      ...(query.columnNames.length > 0 ? { column_names: query.columnNames } : {}),
+      filter: query.filter,
+      sorts: query.sorts,
+      limit,
+      page: { page: 1, size: limit },
+      total_mode: "NONE"
+    });
+    if (!isCurrent()) return [];
+    const rows = rsp.rows || [];
     return timeSeriesRowsToTableRows(rows).map((row, index) => ({
       ...row,
       freq: rows[index]?.key?.time_series?.frequency || "-",

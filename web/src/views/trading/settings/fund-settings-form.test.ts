@@ -6,7 +6,6 @@ import {
   defaultFundSettings,
   fundSettingsToModel,
   marginMonitorHiddenNote,
-  marginMonitorMixedNote,
   parseAssetList,
   showsLiveOnlyFields,
   showsMarginMonitor,
@@ -242,39 +241,37 @@ describe("fund settings form", () => {
       );
     });
 
-    it("显示条件：模拟盘、测试网、没有币安生产实盘成员隐藏；混合组合和纯币安组合显示", () => {
+    it("显示条件：模拟盘、测试网、没有被监控的生产实盘永续成员隐藏；纯币安、纯 OKX 与混合组合都显示", () => {
       expect(showsMarginMonitor()).toBe(true);
-      expect(showsMarginMonitor({ nonBinance: false, testnet: false, hasBinanceLive: true })).toBe(true);
-      // 混合组合：有币安生产实盘成员，也有 OKX 成员
-      expect(showsMarginMonitor({ nonBinance: true, hasBinanceLive: true })).toBe(true);
-      expect(showsMarginMonitor({ paper: true, hasBinanceLive: true })).toBe(false);
-      expect(showsMarginMonitor({ testnet: true, hasBinanceLive: true })).toBe(false);
-      // 全是 OKX 等不被监控的成员
-      expect(showsMarginMonitor({ nonBinance: true, hasBinanceLive: false })).toBe(false);
-      expect(showsMarginMonitor({ paper: true, testnet: true, nonBinance: true, hasBinanceLive: false })).toBe(false);
+      expect(showsMarginMonitor({ nonBinance: false, testnet: false, hasMonitoredLive: true })).toBe(true);
+      // 纯 OKX 或混合生产实盘永续组合：隐藏币安专属项，但显示保证金率监控
+      expect(showsMarginMonitor({ nonBinance: true, hasMonitoredLive: true })).toBe(true);
+      expect(showsLiveOnlyFields({ nonBinance: true, hasMonitoredLive: true })).toBe(false);
+      expect(showsMarginMonitor({ paper: true, hasMonitoredLive: true })).toBe(false);
+      expect(showsMarginMonitor({ testnet: true, hasMonitoredLive: true })).toBe(false);
+      // 没有开通永续的生产实盘成员（如纯现货组合）
+      expect(showsMarginMonitor({ nonBinance: true, hasMonitoredLive: false })).toBe(false);
+      expect(showsMarginMonitor({ nonBinance: false, hasMonitoredLive: false })).toBe(false);
+      expect(showsMarginMonitor({ paper: true, testnet: true, nonBinance: true, hasMonitoredLive: false })).toBe(false);
     });
 
     it("校验：隐藏时不拦截保存，显示时照常拦截", () => {
       const bad = withMargin({ margin_reduce_ratio: "1" });
-      expect(validateFundSettingsModel(bad, { hasBinanceLive: true, nonBinance: true })).toContain("触发后减仓比例");
-      for (const scope of [{ paper: true }, { testnet: true }, { nonBinance: true, hasBinanceLive: false }]) {
+      expect(validateFundSettingsModel(bad, { hasMonitoredLive: true, nonBinance: true })).toContain("触发后减仓比例");
+      for (const scope of [{ paper: true }, { testnet: true }, { nonBinance: true, hasMonitoredLive: false }]) {
         expect(validateFundSettingsModel(bad, scope)).toBe("");
       }
     });
 
-    it("隐藏时的说明按原因分别写；模拟盘由整体说明负责；混合组合在区块里另有说明", () => {
+    it("隐藏时的说明按原因分别写；模拟盘由整体说明负责", () => {
       expect(marginMonitorHiddenNote()).toBe("");
       expect(marginMonitorHiddenNote({ paper: true })).toBe("");
-      expect(marginMonitorHiddenNote({ hasBinanceLive: true, nonBinance: true })).toBe("");
-      expect(marginMonitorHiddenNote({ testnet: true, hasBinanceLive: true })).toContain("只对生产环境的币安实盘组合生效");
-      expect(marginMonitorHiddenNote({ testnet: true, hasBinanceLive: false })).toContain("只对生产环境");
-      expect(marginMonitorHiddenNote({ nonBinance: true, hasBinanceLive: false })).toContain(
-        "没有会被监控的币安账户（生产实盘、已启用、开通了永续），保证金率监控不生效"
+      expect(marginMonitorHiddenNote({ hasMonitoredLive: true, nonBinance: true })).toBe("");
+      expect(marginMonitorHiddenNote({ testnet: true, hasMonitoredLive: true })).toContain("只对生产环境的实盘组合生效");
+      expect(marginMonitorHiddenNote({ testnet: true, hasMonitoredLive: false })).toContain("只对生产环境");
+      expect(marginMonitorHiddenNote({ nonBinance: true, hasMonitoredLive: false })).toContain(
+        "没有会被监控的实盘账户（币安或 OKX 生产实盘、已启用、开通了永续），保证金率监控不生效"
       );
-      expect(marginMonitorMixedNote({ nonBinance: true, hasBinanceLive: true })).toContain("对整组减仓（含 OKX 成员）");
-      expect(marginMonitorMixedNote({ hasBinanceLive: true })).toBe("");
-      expect(marginMonitorMixedNote({ nonBinance: true, hasBinanceLive: false })).toBe("");
-      expect(marginMonitorMixedNote({ nonBinance: true, testnet: true, hasBinanceLive: true })).toBe("");
     });
 
     it("提交时去掉空白，空值不带字段；开关按所填提交", () => {
@@ -305,7 +302,7 @@ describe("fund settings form", () => {
       buildFundSettingsRequest(withStoredMarginMonitor(edited ?? fundSettingsToModel(stored), stored, scope), scope);
 
     it("隐藏时提交库里已存的值，不重置为默认值", () => {
-      const scopes: FundFormScope[] = [{ paper: true }, { testnet: true }, { nonBinance: true, hasBinanceLive: false }];
+      const scopes: FundFormScope[] = [{ paper: true }, { testnet: true }, { nonBinance: true, hasMonitoredLive: false }];
       for (const scope of scopes) {
         expect(submitWith(scope)).toMatchObject({
           margin_ratio_threshold: "0.2",
@@ -332,8 +329,8 @@ describe("fund settings form", () => {
       expect(request.margin_monitor_disabled).toBe(false);
     });
 
-    it("混合组合保存不重置阈值：已存 0.2 且关闭监控，改别的项保存后原样提交", () => {
-      const scope: FundFormScope = { nonBinance: true, hasBinanceLive: true };
+    it("纯 OKX 与混合组合保存不重置阈值：已存 0.2 且关闭监控，改别的项保存后原样提交", () => {
+      const scope: FundFormScope = { nonBinance: true, hasMonitoredLive: true };
       const model = { ...fundSettingsToModel({ ...stored, margin_ratio_threshold: "0.2" }), reserve_ratio: "0.1" };
       expect(validateFundSettingsModel(model, scope)).toBe("");
       expect(submitWith(scope, model)).toMatchObject({

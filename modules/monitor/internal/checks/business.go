@@ -174,7 +174,7 @@ func NewBusinessReporter(
 		}
 		// 观测输入（EventBus 上的服务指标，含主机网关的组件上报与 storage-view 视图摘要）中断，或刚恢复、上报方还没补上样本时：
 		// 依赖它们的检查（含 K 线新鲜度）全部冻结——既不新增告警，也不恢复已有告警——只留"观测输入"这一项说明原因；
-		// 行情探针（直读 Storage）与标签巡检在探针域，照常判定。
+		// 内置标签巡检与交易日历到期检查在常驻巡检域，照常判定。
 		if observation != nil {
 			if obsSuspended {
 				round.FrozenAll = true
@@ -339,7 +339,7 @@ const ObservationIngestCheckID = "observation:ingest"
 
 // ObservationIndependent 报告一项业务检查是否不依赖观测输入：
 // 业务域中只有“观测输入”本身不依赖观测输入；K 线新鲜度读的是经 EventBus 入库的 storage-view 视图摘要，观测暂停时一并冻结。
-// 行情探针（直读 Storage）与标签巡检在探针域，不受观测输入冻结影响。
+// 内置标签巡检与交易日历到期检查在常驻巡检域，不受观测输入冻结影响。
 func ObservationIndependent(checkID string) bool {
 	return checkID == ObservationIngestCheckID
 }

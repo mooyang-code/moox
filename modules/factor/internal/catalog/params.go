@@ -40,20 +40,20 @@ func (s *Service) SubmitParams(ctx context.Context, writer, taskID string, perio
 	submissions []MemberSubmission) ([]store.ParamSubmitOutcome, error) {
 	writer, taskID, requestID = strings.TrimSpace(writer), strings.TrimSpace(taskID), strings.TrimSpace(requestID)
 	if writer == "" {
-		return nil, errors.New("参数写入方不能为空")
+		return nil, domain.Invalid(errors.New("参数写入方不能为空"))
 	}
 	if requestID == "" {
-		return nil, errors.New("request_id 不能为空")
+		return nil, domain.Invalid(errors.New("request_id 不能为空"))
 	}
 	task, err := s.db.GetTask(ctx, taskID)
 	if err != nil {
 		return nil, fmt.Errorf("读取因子任务 %s：%w", taskID, err)
 	}
 	if task.BoundInstanceID == "" || task.BoundInstanceID != writer {
-		return nil, fmt.Errorf("%s 不是因子任务 %s 关联的策略实例，不能提交参数", writer, taskID)
+		return nil, domain.Invalidf("%s 不是因子任务 %s 关联的策略实例，不能提交参数", writer, taskID)
 	}
 	if err := s.checkPeriod(task, period); err != nil {
-		return nil, err
+		return nil, domain.Invalid(err)
 	}
 	members, err := s.db.ListMembers(ctx, taskID, "")
 	if err != nil {
@@ -133,7 +133,7 @@ func (s *Service) checkReferenceSubjects(ctx context.Context, task domain.Factor
 			inScope = scope
 		}
 		if err := domain.ValidateReferenceSubjects(member, inScope); err != nil {
-			return err
+			return domain.Invalid(err)
 		}
 	}
 	return nil

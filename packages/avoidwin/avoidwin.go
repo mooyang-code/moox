@@ -6,14 +6,15 @@
 package avoidwin
 
 import (
+	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
+
+	"github.com/mooyang-code/moox/packages/frequency"
 )
 
 // None 表示没有正在运行的策略、不用避让（全速执行）。
@@ -45,21 +46,24 @@ type Spec struct {
 
 type specKey struct{}
 
-// ParseFrequency 解析策略频率（如 1m、5m、1h、1d、1w）。
+func parseFrequency(raw string) (frequency.Frequency, time.Duration, error) {
+	trimmed := strings.TrimSpace(raw)
+	parsed, err := frequency.Parse(trimmed)
+	if err != nil {
+		return "", 0, fmt.Errorf("频率 %q 不合法：%w", trimmed, err)
+	}
+	duration := parsed.Duration()
+	if duration <= 0 {
+		return "", 0, fmt.Errorf("频率 %q 不支持避让（月线无固定周期）", trimmed)
+	}
+	return parsed, duration, nil
+}
+
+// ParseFrequency 解析策略频率（如 30s、1m、5m、1h、1d、1w），复用 packages/frequency.Parse：
+// 不做全局小写转换（区分 1m 与 1M），拒绝月线（1M、1mo 等 Duration()==0）与不整除一天的日内周期（如 7m）。
 func ParseFrequency(freq string) (time.Duration, error) {
-	freq = strings.ToLower(strings.TrimSpace(freq))
-	if len(freq) < 2 {
-		return 0, fmt.Errorf("频率 %q 不合法", freq)
-	}
-	n, err := strconv.Atoi(freq[:len(freq)-1])
-	if err != nil || n <= 0 {
-		return 0, fmt.Errorf("频率 %q 不合法", freq)
-	}
-	unit := map[byte]time.Duration{'m': time.Minute, 'h': time.Hour, 'd': 24 * time.Hour, 'w': 7 * 24 * time.Hour}[freq[len(freq)-1]]
-	if unit == 0 {
-		return 0, fmt.Errorf("频率 %q 不合法（单位只能是 m、h、d、w）", freq)
-	}
-	return time.Duration(n) * unit, nil
+	_, duration, err := parseFrequency(freq)
+	return duration, err
 }
 
 // FromFrequencies 按频率列表生成 Spec；空列表表示不避让。
@@ -68,16 +72,20 @@ func FromFrequencies(freqs []string) (Spec, error) {
 	seen := map[string]bool{}
 	var names []string
 	for _, raw := range freqs {
-		freq := strings.ToLower(strings.TrimSpace(raw))
-		if freq == "" || seen[freq] {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
 			continue
 		}
-		d, err := ParseFrequency(freq)
+		parsed, d, err := parseFrequency(trimmed)
 		if err != nil {
 			return Spec{}, err
 		}
-		seen[freq] = true
-		names = append(names, freq)
+		name := parsed.String()
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		names = append(names, name)
 		after := afterLong
 		if d <= shortCutoff {
 			after = afterShort
@@ -90,25 +98,25 @@ func FromFrequencies(freqs []string) (Spec, error) {
 	slices.SortFunc(names, func(a, b string) int {
 		da, _ := ParseFrequency(a)
 		db, _ := ParseFrequency(b)
-		return int(da - db)
+		return cmp.Or(cmp.Compare(da, db), cmp.Compare(a, b))
 	})
 	spec := Spec{freqs: names}
 	for _, w := range byPeriod {
 		spec.windows = append(spec.windows, w)
 	}
-	slices.SortFunc(spec.windows, func(a, b Window) int { return int(a.Period - b.Period) })
+	slices.SortFunc(spec.windows, func(a, b Window) int { return cmp.Compare(a.Period, b.Period) })
 	return spec, nil
 }
 
 // Parse 解析作业上的 avoid 字段：逗号分隔的频率或 none。auto 与空串由调用方先处理，这里拒绝。
 func Parse(value string) (Spec, error) {
-	value = strings.ToLower(strings.TrimSpace(value))
-	switch value {
-	case "":
+	value = strings.TrimSpace(value)
+	switch {
+	case value == "":
 		return Spec{}, errors.New("避让时刻（avoid）必填：填正在运行的策略频率（如 1m,5m），没有在运行的策略填 none")
-	case Auto:
+	case strings.EqualFold(value, Auto):
 		return Spec{}, errors.New("avoid=auto 要先换算成具体频率")
-	case None:
+	case strings.EqualFold(value, None):
 		return Spec{}, nil
 	}
 	return FromFrequencies(strings.Split(value, ","))
@@ -211,21 +219,11 @@ func RunningSpec(instances []Instance, now time.Time) (Spec, error) {
 	since := RunningSince(now)
 	var freqs []string
 	for _, instance := range instances {
-		if instance.Bar == "" || instance.LastBarEnd.IsZero() || instance.LastBarEnd.Before(since) {
+		bar := strings.TrimSpace(instance.Bar)
+		if bar == "" || instance.LastBarEnd.IsZero() || instance.LastBarEnd.Before(since) {
 			continue
 		}
-		freqs = append(freqs, instance.Bar)
+		freqs = append(freqs, bar)
 	}
 	return FromFrequencies(freqs)
-}
-
-// BarOf 从实例的 resolved_json 取策略频率；取不到返回空串。
-func BarOf(resolvedJSON string) string {
-	var resolved struct {
-		Bar string `json:"bar"`
-	}
-	if json.Unmarshal([]byte(resolvedJSON), &resolved) != nil {
-		return ""
-	}
-	return strings.TrimSpace(resolved.Bar)
 }

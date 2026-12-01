@@ -30,7 +30,7 @@ func init() {
 }
 
 func setup(getenv func(string) string) {
-	cfg, enabled, err := clsreporter.ConfigFromEnv(serviceLogEnv(getenv))
+	cfg, enabled, err := clsreporter.ConfigFromEnvWithPrefix(serviceLogEnvPrefix, getenv)
 	if err != nil {
 		// 这里不能用 tRPC 日志（日志插件正在装配）；写到标准错误，由 journald 留存。
 		fmt.Fprintf(os.Stderr, "logcls: CLS 日志上报没有启用：%v\n", err)
@@ -61,13 +61,9 @@ func setup(getenv func(string) string) {
 	})
 }
 
-// serviceLogEnv 把 clsreporter 按 MOOX_CLS_* 取的值换成服务日志自己的前缀 MOOX_LOG_CLS_*。
-// 两组不能混：MOOX_CLS_* 是云函数采集日志用的，指向另一个主题和另一把密钥，Collector 进程的环境里两组可能同时存在。
-func serviceLogEnv(getenv func(string) string) func(string) string {
-	return func(key string) string {
-		return getenv(strings.Replace(key, "MOOX_CLS_", "MOOX_LOG_CLS_", 1))
-	}
-}
+// serviceLogEnvPrefix 是常驻服务日志上报到 CLS 的环境变量前缀：
+// 与云函数采集日志用的 MOOX_CLS_* 分开（指向另一个主题和另一把密钥，Collector 进程的环境里两组可能同时存在）。
+const serviceLogEnvPrefix = "MOOX_LOG_CLS_"
 
 func parseLevel(value string) (zapcore.Level, error) {
 	value = strings.ToLower(strings.TrimSpace(value))

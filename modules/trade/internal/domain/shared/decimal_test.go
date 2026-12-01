@@ -67,3 +67,33 @@ func TestDecimalNonTerminatingStringIsParseable(t *testing.T) {
 		}
 	}
 }
+
+func TestDecimalIsZeroAndIsNegativeZeroAlloc(t *testing.T) {
+	cases := []struct {
+		name     string
+		value    Decimal
+		zero     bool
+		negative bool
+	}{
+		{name: "zero value", value: Decimal{}, zero: true, negative: false},
+		{name: "zero literal", value: MustDecimal("0"), zero: true, negative: false},
+		{name: "zero fraction", value: MustDecimal("0.00"), zero: true, negative: false},
+		{name: "negative zero", value: MustDecimal("-0"), zero: true, negative: false},
+		{name: "positive", value: MustDecimal("0.0001"), zero: false, negative: false},
+		{name: "negative", value: MustDecimal("-0.0001"), zero: false, negative: true},
+	}
+	for _, tc := range cases {
+		require.Equal(t, tc.zero, tc.value.IsZero(), tc.name)
+		require.Equal(t, tc.negative, tc.value.IsNegative(), tc.name)
+	}
+
+	sample := MustDecimal("-12.34")
+	var sink bool
+	require.Zero(t, testing.AllocsPerRun(100, func() {
+		sink = sample.IsZero()
+		sink = sample.IsNegative()
+		sink = (Decimal{}).IsZero()
+		sink = (Decimal{}).IsNegative()
+	}))
+	_ = sink
+}

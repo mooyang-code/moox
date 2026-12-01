@@ -105,7 +105,7 @@ type Service struct {
 	Orders         *orderapp.Service
 	Metrics        Metrics
 	Equity         EquityValuer
-	Wake           func()
+	WakeTarget     func(spaceID, logicalAccountID string)
 	Now            func() time.Time
 	LateFillWindow time.Duration
 }
@@ -160,7 +160,7 @@ func (s *Service) syncAccount(
 			s.Metrics.Observe(tradingAccountID, s.now(), maxDifference, observed)
 		}
 	}()
-	unlockAccount, unlockExecution, err := s.lockSyncScope(ctx, tradingAccountID)
+	scope, err := s.lockSyncScope(ctx, tradingAccountID)
 	if err != nil {
 		var accountErr *orderapp.AccountExecutionError
 		if errors.As(err, &accountErr) {
@@ -169,11 +169,11 @@ func (s *Service) syncAccount(
 		return Result{}, err
 	}
 	result, maxDifference, err = s.syncAccountLocked(ctx, tradingAccountID, mode)
-	unlockAccount()
+	scope.unlockAccount()
 	if err == nil && result.ExternalFactsImported {
 		err = s.pauseForExternalFact(ctx, tradingAccountID)
 	}
-	unlockExecution()
+	scope.unlockExecution()
 	if err != nil {
 		return result, err
 	}
@@ -185,7 +185,7 @@ func (s *Service) syncAccount(
 		}
 		return result, err
 	}
-	s.wakeTargets()
+	s.wakeTarget(scope.spaceID, scope.logicalAccountID)
 	return result, nil
 }
 
@@ -523,16 +523,16 @@ func (s *Service) ApplySnapshot(
 	if err := s.validate(); err != nil {
 		return Result{}, err
 	}
-	unlockAccount, unlockExecution, err := s.lockSyncScope(ctx, tradingAccountID)
+	scope, err := s.lockSyncScope(ctx, tradingAccountID)
 	if err != nil {
 		return Result{}, err
 	}
 	result, err := s.applySnapshot(ctx, tradingAccountID, snapshot)
-	unlockAccount()
+	scope.unlockAccount()
 	if err == nil && result.ExternalFactsImported {
 		err = s.pauseForExternalFact(ctx, tradingAccountID)
 	}
-	unlockExecution()
+	scope.unlockExecution()
 	if err != nil {
 		return result, err
 	}
@@ -540,7 +540,7 @@ func (s *Service) ApplySnapshot(
 	if err != nil {
 		return result, err
 	}
-	s.wakeTargets()
+	s.wakeTarget(scope.spaceID, scope.logicalAccountID)
 	return result, nil
 }
 
@@ -860,31 +860,34 @@ func (s *Service) ApplyFill(
 	if err := s.validate(); err != nil {
 		return false, err
 	}
-	unlock, unlockExecution, err := s.lockSyncScope(ctx, tradingAccountID)
+	scope, err := s.lockSyncScope(ctx, tradingAccountID)
 	if err != nil {
 		return false, err
 	}
-	defer unlockExecution()
-	account, err := s.Store.GetTradingAccountByID(ctx, tradingAccountID)
-	if err != nil {
-		unlock()
-		return false, err
-	}
-	applied, external, err := s.applyFill(
-		ctx,
-		account,
-		fill,
-		fillreduce.OriginPrivateSocket,
-		shared.Zero(),
-	)
-	unlock()
-	if err == nil && external {
-		err = s.pauseForExternalFact(ctx, tradingAccountID)
-	}
+	applied, err := func() (bool, error) {
+		defer scope.unlockExecution()
+		account, err := s.Store.GetTradingAccountByID(ctx, tradingAccountID)
+		if err != nil {
+			scope.unlockAccount()
+			return false, err
+		}
+		applied, external, err := s.applyFill(
+			ctx,
+			account,
+			fill,
+			fillreduce.OriginPrivateSocket,
+			shared.Zero(),
+		)
+		scope.unlockAccount()
+		if err == nil && external {
+			err = s.pauseForExternalFact(ctx, tradingAccountID)
+		}
+		return applied, err
+	}()
 	if err != nil {
 		return applied, err
 	}
-	s.wakeTargets()
+	s.wakeTarget(scope.spaceID, scope.logicalAccountID)
 	return applied, nil
 }
 
@@ -896,25 +899,28 @@ func (s *Service) ApplyOrder(
 	if err := s.validate(); err != nil {
 		return err
 	}
-	unlock, unlockExecution, err := s.lockSyncScope(ctx, tradingAccountID)
+	scope, err := s.lockSyncScope(ctx, tradingAccountID)
 	if err != nil {
 		return err
 	}
-	defer unlockExecution()
-	account, err := s.Store.GetTradingAccountByID(ctx, tradingAccountID)
+	err = func() error {
+		defer scope.unlockExecution()
+		account, err := s.Store.GetTradingAccountByID(ctx, tradingAccountID)
+		if err != nil {
+			scope.unlockAccount()
+			return err
+		}
+		_, external, _, err := s.applyOrder(ctx, account, current)
+		scope.unlockAccount()
+		if err == nil && external {
+			err = s.pauseForExternalFact(ctx, tradingAccountID)
+		}
+		return err
+	}()
 	if err != nil {
-		unlock()
 		return err
 	}
-	_, external, _, err := s.applyOrder(ctx, account, current)
-	unlock()
-	if err == nil && external {
-		err = s.pauseForExternalFact(ctx, tradingAccountID)
-	}
-	if err != nil {
-		return err
-	}
-	s.wakeTargets()
+	s.wakeTarget(scope.spaceID, scope.logicalAccountID)
 	return nil
 }
 
@@ -1053,7 +1059,7 @@ func (s *Service) SetReady(
 	if err != nil {
 		return err
 	}
-	s.wakeTargets()
+	s.wakeTargetForAccount(ctx, account.SpaceID, tradingAccountID)
 	return nil
 }
 
@@ -1585,49 +1591,72 @@ func (s *Service) validate() error {
 	return nil
 }
 
-// wakeTargets 在账户事实变化后唤醒目标收敛，调用时不能持有账户锁。
-func (s *Service) wakeTargets() {
-	if s.Wake != nil {
-		s.Wake()
+// wakeTarget 在账户事实变化后定向唤醒该账户所属组合的目标收敛，调用时不能持有账户锁或执行锁。
+func (s *Service) wakeTarget(spaceID, logicalAccountID string) {
+	if s.WakeTarget != nil && spaceID != "" && logicalAccountID != "" {
+		s.WakeTarget(spaceID, logicalAccountID)
 	}
+}
+
+func (s *Service) wakeTargetForAccount(ctx context.Context, spaceID, tradingAccountID string) {
+	if s.WakeTarget == nil || spaceID == "" || tradingAccountID == "" {
+		return
+	}
+	logicalAccountID, err := s.logicalAccountOf(ctx, spaceID, tradingAccountID)
+	if err != nil {
+		return
+	}
+	s.wakeTarget(spaceID, logicalAccountID)
+}
+
+type syncScope struct {
+	spaceID          string
+	logicalAccountID string
+	unlockAccount    func()
+	unlockExecution  func()
 }
 
 // lockSyncScope 拿到同步需要的执行锁和账户锁，不碰全局成员锁：同步期间要调用 REST，
 // 持有全局锁会让其他组合账户的同步和成交入账一起排队。成员变更同时持有这两把锁，
 // 所以复核通过后归属不会变化；复核不一致说明刚好发生了成员变更，释放后重试。
-func (s *Service) lockSyncScope(ctx context.Context, tradingAccountID string) (unlockAccount, unlockExecution func(), err error) {
+func (s *Service) lockSyncScope(ctx context.Context, tradingAccountID string) (syncScope, error) {
 	account, err := s.Store.GetTradingAccountByID(ctx, tradingAccountID)
 	if err != nil {
-		return nil, nil, err
+		return syncScope{}, err
 	}
 	for attempt := 0; attempt < 4; attempt++ {
 		logicalAccountID, err := s.logicalAccountOf(ctx, account.SpaceID, tradingAccountID)
 		if err != nil {
-			return nil, nil, err
+			return syncScope{}, err
 		}
 		execution := func() {}
 		if logicalAccountID != "" {
 			execution, err = s.Store.LockLogicalAccountExecutionContext(ctx, account.SpaceID, logicalAccountID)
 			if err != nil {
-				return nil, nil, &orderapp.AccountExecutionError{TradingAccountID: tradingAccountID, Operation: "sync_execution_lock", Err: err}
+				return syncScope{}, &orderapp.AccountExecutionError{TradingAccountID: tradingAccountID, Operation: "sync_execution_lock", Err: err}
 			}
 		}
 		unlock, err := s.Store.LockTradingAccountContext(ctx, tradingAccountID)
 		if err != nil {
 			execution()
-			return nil, nil, &orderapp.AccountExecutionError{TradingAccountID: tradingAccountID, Operation: "sync_account_lock", Err: err}
+			return syncScope{}, &orderapp.AccountExecutionError{TradingAccountID: tradingAccountID, Operation: "sync_account_lock", Err: err}
 		}
 		confirmed, err := s.logicalAccountOf(ctx, account.SpaceID, tradingAccountID)
 		if err == nil && confirmed == logicalAccountID {
-			return unlock, execution, nil
+			return syncScope{
+				spaceID:          account.SpaceID,
+				logicalAccountID: logicalAccountID,
+				unlockAccount:    unlock,
+				unlockExecution:  execution,
+			}, nil
 		}
 		unlock()
 		execution()
 		if err != nil {
-			return nil, nil, err
+			return syncScope{}, err
 		}
 	}
-	return nil, nil, fmt.Errorf("%w: logical account membership changed during sync", store.ErrConflict)
+	return syncScope{}, fmt.Errorf("%w: logical account membership changed during sync", store.ErrConflict)
 }
 
 func (s *Service) logicalAccountOf(ctx context.Context, spaceID, tradingAccountID string) (string, error) {

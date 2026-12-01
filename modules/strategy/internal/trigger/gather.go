@@ -389,16 +389,19 @@ func (h *Handler) sweepStale(ctx context.Context, p *periodContext, complete boo
 			if _, aligned, err := source.Period(barEnd); err != nil || !aligned {
 				continue
 			}
+			sourceMissing := false
 			for _, key := range resolved.TaskKeys() {
 				datasetID := source.Tasks[key].DatasetID
 				if have[datasetID] {
 					continue
 				}
-				missingSources = append(missingSources, name)
+				sourceMissing = true
 				if latest[datasetID].After(barEnd) {
 					moved = true
 				}
-				break
+			}
+			if sourceMissing {
+				missingSources = append(missingSources, name)
 			}
 		}
 		// 要等的 View 都已记下的期不是缺数据，只是还没求值：不补记，由 processPending 按 bar 顺序求值。

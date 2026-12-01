@@ -16,7 +16,6 @@ import (
 // Checks, raw metric catalogs, webhook CRUD and custom rule engines are
 // intentionally absent: those are internal implementation details now.
 type Options struct {
-	InstanceID string
 	// StartedAt 是 Monitor 进程的启动时间，随 SyncHostAgent 下发：各主机采集器按它的变化发现 Monitor 反复重启。
 	StartedAt  time.Time
 	HostStore  *hostmetrics.Store

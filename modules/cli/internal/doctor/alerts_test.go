@@ -6,7 +6,6 @@ import (
 	"time"
 
 	monitorpb "github.com/mooyang-code/moox/modules/monitor/proto/monitorgen"
-	core "github.com/mooyang-code/moox/packages/doctor"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
@@ -42,7 +41,7 @@ func healthyOverview() (*monitorpb.HealthOverview, *monitorpb.HealthPipelineStag
 func TestBuildAlertsReportHealthy(t *testing.T) {
 	overview, _ := healthyOverview()
 	report := BuildAlertsReport(overview)
-	require.Equal(t, core.ConclusionHealthy, report.Conclusion)
+	require.Equal(t, ConclusionHealthy, report.Conclusion)
 	require.Empty(t, report.Items)
 	require.NotEmpty(t, report.Notes, "要说明报告没有覆盖策略与因子")
 }
@@ -67,7 +66,7 @@ func TestBuildAlertsReportCollectsEveryUnhealthySource(t *testing.T) {
 	overview.Hosts = append(overview.Hosts, &monitorpb.HealthHost{HostId: "overseas", Status: "down", Reason: "主机采集代理停止上报"})
 
 	report := BuildAlertsReport(overview)
-	require.Equal(t, core.ConclusionUnhealthy, report.Conclusion)
+	require.Equal(t, ConclusionUnhealthy, report.Conclusion)
 	require.Equal(t, int32(1), report.AlertCount)
 
 	bySource := map[string][]AlertItem{}
@@ -105,12 +104,12 @@ func TestBuildAlertsReportCollectsEveryUnhealthySource(t *testing.T) {
 func TestBuildAlertsReportConclusionByWorstSeverity(t *testing.T) {
 	overview, stage := healthyOverview()
 	stage.Datasets = append(stage.Datasets, &monitorpb.HealthDataset{DatasetId: "w", Frequency: "1m", Status: "degraded", Reason: "warming"})
-	require.Equal(t, core.ConclusionHealthy, BuildAlertsReport(overview).Conclusion)
+	require.Equal(t, ConclusionHealthy, BuildAlertsReport(overview).Conclusion)
 
 	overview.Components = append(overview.Components, &monitorpb.HealthComponent{HostId: "h", ComponentId: "c", Status: "degraded"})
-	require.Equal(t, core.ConclusionDegraded, BuildAlertsReport(overview).Conclusion)
+	require.Equal(t, ConclusionDegraded, BuildAlertsReport(overview).Conclusion)
 
-	require.Equal(t, core.ConclusionInconclusive, BuildAlertsReport(nil).Conclusion)
+	require.Equal(t, ConclusionInconclusive, BuildAlertsReport(nil).Conclusion)
 }
 
 func TestRenderAlertsFormats(t *testing.T) {

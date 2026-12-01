@@ -12,7 +12,7 @@ import (
 
 	moox "github.com/mooyang-code/moox"
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/topology"
-	"github.com/mooyang-code/moox/packages/cloudprovider/tencent"
+	"github.com/mooyang-code/moox/packages/tencentenv"
 )
 
 // exampleTemplate、secretsTemplate 直接嵌入仓库根目录的 moox.toml.example 与 moox.secrets.toml.example。
@@ -158,7 +158,7 @@ var cryptoSeedSCFRegions = []string{"ap-seoul", "ap-tokyo"}
 // 代码包放在管理台所在地域、按 AppId 命名的 COS 桶（首次上传时自动创建）。
 // 拿不到 AppId、管理台地域不支持 SCF，或两类空间都不满足条件时返回 nil，[scf_plan] 保持关闭。
 func renderSCFPlan(request *Request) []string {
-	if request.appID == "" || !tencent.IsSCFRegion(request.region) {
+	if request.appID == "" || !tencentenv.IsSCFRegion(request.region) {
 		return nil
 	}
 	stockEntry := scfEntryHost(request.hosts)
@@ -259,7 +259,7 @@ func storageExternalEntryHost(hosts []Host) *Host {
 func scfEntryHost(hosts []Host) *Host {
 	usable := func(candidate *Host) bool {
 		if !candidate.ExternalEntry || candidate.VpcID == "" || candidate.SubnetID == "" ||
-			candidate.PrivateAddress == "" || !tencent.IsSCFRegion(candidate.Region) {
+			candidate.PrivateAddress == "" || !tencentenv.IsSCFRegion(candidate.Region) {
 			return false
 		}
 		for _, host := range hosts {

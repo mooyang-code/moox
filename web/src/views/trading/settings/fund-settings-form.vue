@@ -64,26 +64,27 @@
     <section v-if="marginMonitor" class="settings-group">
       <h4>保证金率监控</h4>
       <p v-if="manual" class="settings-hint">
-        只对生产环境的币安实盘组合生效。触发后先撤掉组合的全部挂单，再把每个持仓按“触发后减仓比例”减掉，组合不暂停；普通账户减仓后把现货钱包里的
+        只对生产环境的实盘组合（币安、OKX
+        永续账户）生效。触发后先撤掉组合的全部挂单，再把每个持仓按“触发后减仓比例”减掉，组合不暂停；币安普通账户减仓后把现货钱包里的
         {{ unit }} 划回合约钱包。仍满足触发条件时，上一次减仓结束后每分钟再减一次；持仓太小减不动时，一小时内不再发起。
       </p>
       <p v-else class="settings-hint">
-        只对生产环境的币安实盘组合生效。触发后暂停组合的自动执行，撤掉全部挂单，再把每个持仓按“触发后减仓比例”减掉；普通账户减仓后把现货钱包里的
+        只对生产环境的实盘组合（币安、OKX
+        永续账户）生效。触发后暂停组合的自动执行，撤掉全部挂单，再把每个持仓按“触发后减仓比例”减掉；币安普通账户减仓后把现货钱包里的
         {{ unit }} 划回合约钱包。确认账户安全后要手动恢复，恢复后才会再次触发。
       </p>
-      <p v-if="mixedNote" class="settings-hint">{{ mixedNote }}</p>
       <a-form-item label="关闭保证金率监控" extra="开启后不再监控，触发条件满足也不会暂停组合或减仓">
         <a-switch v-model="model.margin_monitor_disabled" />
       </a-form-item>
       <a-form-item
         label="普通账户触发阈值"
-        extra="合约钱包权益 ÷ 合约持仓名义，不高于这个值时触发。留空用默认 0.5，范围大于 0 且不超过 10"
+        extra="币安普通账户合约钱包权益 ÷ 合约持仓名义，不高于这个值时触发。留空用默认 0.5，范围大于 0 且不超过 10"
       >
         <a-input v-model="model.margin_ratio_threshold" placeholder="默认 0.5" />
       </a-form-item>
       <a-form-item
         label="统一账户触发阈值（uniMMR）"
-        extra="统一账户的 uniMMR 低于这个值时触发。留空用默认 1.5，范围大于 1 且不超过 100"
+        extra="币安统一账户的 uniMMR 或 OKX 账户的维持保证金率（mgnRatio）低于这个值时触发。留空用默认 1.5，范围大于 1 且不超过 100"
       >
         <a-input v-model="model.unified_mmr_threshold" placeholder="默认 1.5" />
       </a-form-item>
@@ -127,7 +128,6 @@ import {
   defaultFundSettings,
   fundSettingsToModel,
   marginMonitorHiddenNote,
-  marginMonitorMixedNote,
   showsLiveOnlyFields,
   showsMarginMonitor,
   validateFundSettingsModel,
@@ -137,8 +137,8 @@ import {
 /**
  * 资金设置表单，可以独立挂载：当前设置由父组件传入，点保存只发出 save 事件（带校验过的设置），
  * 由父组件调用 updateLogicalAccountFundSettings 并重新取组合账户；点还原发出 refresh，让父组件重新取数。
- * paper、nonBinance 为真时不显示仅币安实盘生效的项；保证金率监控只对生产环境的币安实盘生效，
- * paper、testnet 为真或 hasBinanceLive 为 false 时不显示（不校验，提交库里已存的值，不重置）。
+ * paper、nonBinance 为真时不显示仅币安实盘生效的项；保证金率监控只对生产环境的币安、OKX 实盘永续生效，
+ * paper、testnet 为真或 hasMonitoredLive 为 false 时不显示（不校验，提交库里已存的值，不重置）。
  */
 const props = defineProps<{
   settings?: FundSettings;
@@ -151,8 +151,8 @@ const props = defineProps<{
   nonBinance?: boolean;
   /** 测试网组合（不监控保证金率）。父组件按交易账户的环境传入 */
   testnet?: boolean;
-  /** 组合里有会被监控的币安账户：启用的成员、账户已启用、生产实盘、开通了永续（停用成员、只开现货的账户不算）；不传按有处理 */
-  hasBinanceLive?: boolean;
+  /** 组合里有会被监控的实盘账户：启用的成员、账户已启用、生产实盘、币安或 OKX、开通了永续（停用成员、只开现货的账户不算）；不传按有处理 */
+  hasMonitoredLive?: boolean;
   /** 组合的结算币，默认 USDT：稳定币保证金必须含它，保证金币和底仓不能写它 */
   settlementAsset?: string;
   /** 组合里有币安普通账户（不含统一账户）：BNB 保留金额旁显示补买范围的说明 */
@@ -166,7 +166,7 @@ const scope = computed(() => ({
   paper: props.paper,
   nonBinance: props.nonBinance,
   testnet: props.testnet,
-  hasBinanceLive: props.hasBinanceLive,
+  hasMonitoredLive: props.hasMonitoredLive,
   settlementAsset: props.settlementAsset,
   standardAccount: props.standardAccount
 }));
@@ -174,7 +174,6 @@ const liveOnly = computed(() => showsLiveOnlyFields(scope.value));
 const bnbHints = computed(() => bnbReserveHints(scope.value));
 const marginMonitor = computed(() => showsMarginMonitor(scope.value));
 const marginNote = computed(() => marginMonitorHiddenNote(scope.value));
-const mixedNote = computed(() => marginMonitorMixedNote(scope.value));
 const unit = computed(() => (props.settlementAsset || "USDT").toUpperCase());
 const manual = computed(() => props.controlMode === ControlMode.MANUAL);
 

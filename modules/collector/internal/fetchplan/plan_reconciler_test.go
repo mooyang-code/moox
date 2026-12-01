@@ -221,17 +221,30 @@ func TestPlanReconcilerWithdrawsADatasetOnExplicitStaleRejection(t *testing.T) {
 	}
 }
 
-func TestPlanReconcilerActivityLogFailureKeepsPlanOpenAndDoesNotDuplicate(t *testing.T) {
+func TestPlanReconcilerActivityLogFailureDoesNotBlockApplied(t *testing.T) {
 	h := newPlanHarness(t, 60)
-	h.activity.failures = 3
+	h.activity.failures = 10
 	r := h.reconciler()
-	require.Error(t, h.reconcile(r))
-	require.NotNil(t, h.open(), "the plan is not applied before both entries are written")
-	h.now = h.now.Add(20 * time.Second)
+	require.NoError(t, h.reconcile(r))
+	require.Nil(t, h.open(), "Admin 活动日志故障不得阻塞计划落库为 applied")
+	require.Equal(t, store.FetchPlanApplied, h.lastRecord().Status)
+	require.Empty(t, h.activity.entries)
+	for _, name := range h.cloudTimers() {
+		require.True(t, h.timerEnabled(name), name)
+	}
+
+	// Admin 恢复后，下一次跨轮下发照常写两条日志且不重复写 start 日志。
+	h.activity.failures = 0
+	h.setSubjects(120)
+	names := h.cloudTimers()
+	recover := h.failWrites("UpdateFunctionConfiguration", names[0])
 	require.Error(t, h.reconcile(r))
 	require.NotNil(t, h.open())
+	require.Len(t, h.activity.entries, 1)
+	recover()
 	require.NoError(t, h.reconcile(r))
 	require.Nil(t, h.open())
+	require.Equal(t, store.FetchPlanApplied, h.lastRecord().Status)
 	require.Len(t, h.activity.entries, 2)
 }
 
@@ -737,8 +750,8 @@ func TestDisableAllDoesNotTrustAReadbackTakenBeforeInFlightJobsSettle(t *testing
 func TestReenableAfterDisableRepushesAnUnfinishedPlan(t *testing.T) {
 	h := newPlanHarness(t, 60)
 	r := h.reconciler()
-	// 生效日志写不进去：计划下发完也留在未生效状态。
-	h.activity.failures = 1000
+	// 落库 applied 失败：计划下发完也留在未生效状态。
+	h.store.failApply = true
 	_ = h.reconcile(r)
 	require.NotNil(t, h.open(), "计划尚未生效")
 	for _, name := range h.cloudTimers() {
@@ -756,7 +769,7 @@ func TestReenableAfterDisableRepushesAnUnfinishedPlan(t *testing.T) {
 	require.Empty(t, progress.Pushed, "停用后下发确认作废")
 
 	// 重新启用（恢复时空间协程用新的对账器）：原计划的下发确认已作废，函数的定时器被重新打开。
-	h.activity.failures = 0
+	h.store.failApply = false
 	resumed := h.reconciler()
 	require.NoError(t, h.reconcile(resumed))
 	for _, name := range h.cloudTimers() {
@@ -767,7 +780,7 @@ func TestReenableAfterDisableRepushesAnUnfinishedPlan(t *testing.T) {
 func TestDisableAllInvalidatesConfirmationsBeforeSubmittingDisables(t *testing.T) {
 	h := newPlanHarness(t, 60)
 	r := h.reconciler()
-	h.activity.failures = 1000
+	h.store.failApply = true
 	_ = h.reconcile(r)
 	require.NotNil(t, h.open())
 	before, err := DecodeFetchPlanProgress(h.open().Progress)
@@ -785,7 +798,7 @@ func TestDisableAllInvalidatesConfirmationsBeforeSubmittingDisables(t *testing.T
 	require.False(t, after.StreamPushed)
 
 	recover()
-	h.activity.failures = 0
+	h.store.failApply = false
 	require.NoError(t, h.reconcile(h.reconciler()))
 	for _, name := range names {
 		require.True(t, h.timerEnabled(name), name)

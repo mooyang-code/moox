@@ -336,6 +336,7 @@ async function submit(): Promise<boolean> {
   try {
     await upsertTag(toTagPayload(spaceId, formSnapshot, activeTagSnapshot), !isEditing);
   } catch (error) {
+    if (!submission.isCurrent()) return false;
     const message = error instanceof Error ? error.message : "标签保存失败";
     if (!isEditing && /tag name .* already exists/i.test(message)) {
       Message.warning("标签名称已存在，请使用其他名称");
@@ -345,12 +346,13 @@ async function submit(): Promise<boolean> {
       Message.warning(`标签 ID “${formSnapshot.tag_id.trim().toLowerCase()}”已存在，请使用其他 ID`);
       return false;
     }
-    throw error;
+    reportError(error, "标签保存失败");
+    return false;
   }
   Message.success("标签已保存");
   if (!submission.isCurrent()) return false; // 已保存，但表单已被关闭/重新打开或空间已切换：不操作当前表单
   visible.value = false;
-  await load();
+  await load().catch(reportError);
   return true;
 }
 

@@ -255,8 +255,7 @@ describe("replay-kline 纯逻辑与联动加载", () => {
     expect(mocks.loadingClose).toHaveBeenCalledTimes(1);
     expect(mocks.listReplayInstrumentEvents).toHaveBeenCalledWith("r1", {
       instrument_id: "BTC-USDT",
-      market: "swap",
-      frequency: "1h"
+      market: "swap"
     });
     expect(kline.visible.value).toBe(true);
     expect(kline.subtitle.value).toBe("永续");

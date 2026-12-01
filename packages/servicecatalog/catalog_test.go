@@ -142,13 +142,12 @@ func TestCatalogRejectsInvalidDefinitions(t *testing.T) {
 			secrets.ConsoleName, secrets.Methods[0].Name = "storage", "ListSpaces"
 		}},
 		{"duplicate identity", func(c *Catalog) { c.Identities = append(c.Identities, c.Identities[0]) }},
-		{"identity is not external", func(c *Catalog) { c.Identities[0].External = false }},
-		{"identity without methods", func(c *Catalog) { c.Identities = append(c.Identities, Identity{ID: "orphan", External: true}) }},
-		{"identity shares a regular component ID", func(c *Catalog) { c.Identities = append(c.Identities, Identity{ID: "monitor", External: true}) }},
-		{"identity uses an operator ID", func(c *Catalog) { c.Identities = append(c.Identities, Identity{ID: "moox-cli", External: true}) }},
+		{"identity without methods", func(c *Catalog) { c.Identities = append(c.Identities, Identity{ID: "orphan"}) }},
+		{"identity shares a regular component ID", func(c *Catalog) { c.Identities = append(c.Identities, Identity{ID: "monitor"}) }},
+		{"identity uses an operator ID", func(c *Catalog) { c.Identities = append(c.Identities, Identity{ID: "moox-cli"}) }},
 		{"host gateway on business service", func(c *Catalog) { methodPtr(c, cloud, "GetTaskList").Callers = []string{"host-gateway"} }},
 		{"invalid doctor transport", func(c *Catalog) { c.Components[0].Doctor.Transport = "push" }},
-		{"identity shares an external program ID", func(c *Catalog) { c.Identities = append(c.Identities, Identity{ID: "factor-engine", External: true}) }},
+		{"identity shares an external program ID", func(c *Catalog) { c.Identities = append(c.Identities, Identity{ID: "factor-engine"}) }},
 		{"external program declares a port", func(c *Catalog) { componentPtr(c, "archive-worker").Ports = []int{11999} }},
 		{"external program service reuses its health port", func(c *Catalog) {
 			componentPtr(c, "factor-engine").Services[0].Port = componentPtr(c, "factor-engine").Health.Port
@@ -801,5 +800,52 @@ func TestValidatePortZeroRestrictedToAdminConsoleOnlyServices(t *testing.T) {
 	})
 	if err := c.Validate(); err == nil {
 		t.Fatal("admin port 0 service with machine callers must fail validation")
+	}
+}
+
+func TestConsoleSpacePolicyChecksConsoleAllowed(t *testing.T) {
+	// 共享同一 console_name（如 storage）的多个服务，若排在前面的服务声明了同名方法但未对 console 放行，
+	// ConsoleSpacePolicy 不得取到未放行服务的空间策略，必须匹配真正对 console 放行的服务。
+	c := mustCatalog(t)
+	metadata := servicePtr(&c, "trpc.moox.storage.Metadata")
+	primary := servicePtr(&c, "trpc.moox.storage.PrimaryStore")
+	noOperators := []string{}
+	consoleOnly := []string{OperatorConsole}
+	metadata.Methods = append(metadata.Methods, Method{
+		Name:        "SharedProbe",
+		ReadOnly:    true,
+		SpacePolicy: SpacePolicyGlobal,
+		Operators:   &noOperators,
+	})
+	primary.Methods = append(primary.Methods, Method{
+		Name:        "SharedProbe",
+		ReadOnly:    true,
+		SpacePolicy: SpacePolicyOptional,
+		Operators:   &consoleOnly,
+	})
+	if err := c.Validate(); err != nil {
+		t.Fatalf("catalog validate: %v", err)
+	}
+	if got := c.ConsoleSpacePolicy("storage", "SharedProbe"); got != SpacePolicyOptional {
+		t.Fatalf("ConsoleSpacePolicy(storage, SharedProbe) = %q, want %q", got, SpacePolicyOptional)
+	}
+
+	// 对 console 未放行的方法（即便服务级或方法级标了 global）统一回落到 space_required。
+	for _, tc := range []struct {
+		service, method, want string
+	}{
+		{"storage", "ListSpaces", SpacePolicyGlobal},
+		{"storage", "ListDatasets", SpacePolicyRequired},
+		{"storage", "ReadTimeSeriesRows", SpacePolicyRequired},
+		{"secret", "ListSecrets", SpacePolicyGlobal},
+		{"secret", "GetSecretValue", SpacePolicyRequired},
+		{"collector", "GetLifecycle", SpacePolicyGlobal},
+		{"collector", "ControlLifecycle", SpacePolicyRequired},
+		{"strategy", "GetStrategy", SpacePolicyOptional},
+		{"", "ListSpaces", SpacePolicyRequired},
+	} {
+		if got := c.ConsoleSpacePolicy(tc.service, tc.method); got != tc.want {
+			t.Errorf("ConsoleSpacePolicy(%q, %q) = %q, want %q", tc.service, tc.method, got, tc.want)
+		}
 	}
 }

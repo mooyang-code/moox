@@ -14,7 +14,6 @@ import (
 	"github.com/mooyang-code/moox/modules/strategy/internal/replay"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	strategypb "github.com/mooyang-code/moox/modules/strategy/proto/strategygen"
-	"github.com/mooyang-code/moox/packages/commonpb"
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/period"
 )
@@ -178,7 +177,7 @@ func (s *Service) StartReplay(ctx context.Context, req *strategypb.StartReplayRe
 	for key, task := range bindings {
 		replayTasks[key] = store.ReplayTask{FactorTaskID: task.FactorTaskID, DatasetID: task.DatasetID, ViewGeneration: generations[key]}
 	}
-	replay := store.Replay{ReplayID: replayID, StrategyID: source.strategyID, InstanceID: source.instanceID, SessionID: source.sessionID, DSLYaml: source.dslYaml, DSLHash: dsl.Hash([]byte(source.dslYaml)), Calendar: resolved.Calendar, SpaceID: scoped, Tasks: replayTasks, Input: inputSource, StartTime: start, EndTime: end, SpotFeeBps: req.GetSpotFeeBps(), SwapFeeBps: req.GetSwapFeeBps(), SlippageBps: req.GetSlippageBps(), FundingColumn: fundingColumn, MembersJSON: membersJSON, Factors: resolved.Factors, CreatedAt: s.nowTime()}
+	replay := store.Replay{ReplayID: replayID, StrategyID: source.strategyID, InstanceID: source.instanceID, SessionID: source.sessionID, DSLYaml: source.dslYaml, DSLHash: dsl.Hash([]byte(source.dslYaml)), Calendar: resolved.Calendar, Bar: resolved.Bar, SpaceID: scoped, Tasks: replayTasks, Input: inputSource, StartTime: start, EndTime: end, SpotFeeBps: req.GetSpotFeeBps(), SwapFeeBps: req.GetSwapFeeBps(), SlippageBps: req.GetSlippageBps(), FundingColumn: fundingColumn, MembersJSON: membersJSON, Factors: resolved.Factors, CreatedAt: s.nowTime()}
 	if err := s.Store.CreateReplay(ctx, replay); err != nil {
 		return &strategypb.StartReplayRsp{RetInfo: invalid(err)}, nil
 	}
@@ -312,28 +311,13 @@ func (s *Service) scopedReplay(ctx context.Context, replayID string) (store.Repl
 	return replay, nil
 }
 
-// badRequestError 标记请求本身的问题（缺少空间或 ID、回放不在当前空间）。
-type badRequestError struct{ error }
-
-func (e *badRequestError) Unwrap() error { return e.error }
-
-// replayLookupError 把读取回放的错误映射为返回码：请求本身的问题 → 参数无效；回放不存在 → NOT_FOUND；
-// 其余（存储错误）→ 内部错误，而不是笼统地当作参数无效。
-func replayLookupError(err error) *commonpb.RetInfo {
-	var bad *badRequestError
-	if errors.As(err, &bad) {
-		return invalid(err)
-	}
-	return failure(err)
-}
-
 func (s *Service) GetReplay(ctx context.Context, req *strategypb.GetReplayReq) (*strategypb.GetReplayRsp, error) {
 	if err := s.ready(); err != nil {
 		return &strategypb.GetReplayRsp{RetInfo: failure(err)}, nil
 	}
 	replay, err := s.scopedReplay(ctx, req.GetReplayId())
 	if err != nil {
-		return &strategypb.GetReplayRsp{RetInfo: replayLookupError(err)}, nil
+		return &strategypb.GetReplayRsp{RetInfo: lookupError(err)}, nil
 	}
 	return &strategypb.GetReplayRsp{RetInfo: success(), Replay: replayProto(replay)}, nil
 }
@@ -365,7 +349,7 @@ func (s *Service) ListReplayBars(ctx context.Context, req *strategypb.ListReplay
 	}
 	replay, err := s.scopedReplay(ctx, req.GetReplayId())
 	if err != nil {
-		return &strategypb.ListReplayBarsRsp{RetInfo: replayLookupError(err)}, nil
+		return &strategypb.ListReplayBarsRsp{RetInfo: lookupError(err)}, nil
 	}
 	// 完整记录含目标与持仓 JSON，每页最多 100 根，避免报文超过网关的大小上限；brief 只有曲线与摘要字段，每页最多 5000 根。
 	page, size := pageValues(req.GetPage())
@@ -394,7 +378,7 @@ func (s *Service) ListReplayInstrumentEvents(ctx context.Context, req *strategyp
 	}
 	replay, err := s.scopedReplay(ctx, req.GetReplayId())
 	if err != nil {
-		return &strategypb.ListReplayInstrumentEventsRsp{RetInfo: replayLookupError(err)}, nil
+		return &strategypb.ListReplayInstrumentEventsRsp{RetInfo: lookupError(err)}, nil
 	}
 	instrumentID := strings.TrimSpace(req.GetInstrumentId())
 	if instrumentID == "" {
@@ -404,17 +388,6 @@ func (s *Service) ListReplayInstrumentEvents(ctx context.Context, req *strategyp
 	if err != nil {
 		return &strategypb.ListReplayInstrumentEventsRsp{RetInfo: invalid(err)}, nil
 	}
-	freq := strings.ToLower(strings.TrimSpace(req.GetFrequency()))
-	if freq != "" {
-		if err := period.CheckCalendar(replay.Calendar, freq); err != nil {
-			return &strategypb.ListReplayInstrumentEventsRsp{RetInfo: invalid(fmt.Errorf("日历 %s 与周期 %s 的组合不受支持：%w", replay.Calendar, freq, err))}, nil
-		}
-	} else if parsed, parseErr := dsl.Parse([]byte(replay.DSLYaml)); parseErr == nil && strings.TrimSpace(parsed.Bar) != "" {
-		candidate := strings.ToLower(strings.TrimSpace(parsed.Bar))
-		if period.CheckCalendar(replay.Calendar, candidate) == nil {
-			freq = candidate
-		}
-	}
 	events, err := s.Store.ListReplayInstrumentEvents(ctx, replay.ReplayID, instrumentID, market)
 	if err != nil {
 		return &strategypb.ListReplayInstrumentEventsRsp{RetInfo: failure(err)}, nil
@@ -422,8 +395,8 @@ func (s *Service) ListReplayInstrumentEvents(ctx context.Context, req *strategyp
 	items := make([]*strategypb.ReplayInstrumentEvent, 0, len(events))
 	for _, ev := range events {
 		var barStart time.Time
-		if freq != "" {
-			if bounds, boundErr := period.FromBarEnd(replay.Calendar, freq, ev.BarEndTime); boundErr == nil {
+		if replay.Bar != "" {
+			if bounds, boundErr := period.FromBarEnd(replay.Calendar, replay.Bar, ev.BarEndTime); boundErr == nil {
 				barStart = bounds.StorageStart
 			}
 		}
@@ -465,7 +438,7 @@ func (s *Service) CancelReplay(ctx context.Context, req *strategypb.CancelReplay
 	}
 	replay, err := s.scopedReplay(ctx, req.GetReplayId())
 	if err != nil {
-		return &strategypb.CancelReplayRsp{RetInfo: replayLookupError(err)}, nil
+		return &strategypb.CancelReplayRsp{RetInfo: lookupError(err)}, nil
 	}
 	if err := s.Store.CancelReplay(ctx, replay.ReplayID, s.nowTime()); err != nil {
 		if errors.Is(err, store.ErrNotFound) {

@@ -516,44 +516,6 @@ func (m *Manager) Ensure(ctx context.Context, spaceID, taskID, dataType, marketT
 	return ids, nil
 }
 
-// UpdateSubjectTags updates the scope of an existing task-owned result Dataset
-// without reprovisioning its columns or physical rows.
-func (m *Manager) UpdateSubjectTags(ctx context.Context, spaceID, datasetID string, tags []string) error {
-	if m == nil || m.metadata == nil {
-		return fmt.Errorf("task result metadata manager is not configured")
-	}
-	rsp, err := m.metadata.GetDataset(ctx, &storagepb.GetDatasetReq{SpaceId: spaceID, DatasetId: datasetID})
-	if err != nil {
-		return fmt.Errorf("get result dataset for subject tags: %w", err)
-	}
-	if rsp == nil || rsp.GetRetInfo() == nil || rsp.GetRetInfo().GetCode() != storagepb.ErrorCode_SUCCESS || rsp.GetDataset() == nil {
-		return metadataError("get result dataset for subject tags", nil, func() *storagepb.RetInfo {
-			if rsp == nil {
-				return nil
-			}
-			return rsp.GetRetInfo()
-		}())
-	}
-	updated := proto.Clone(rsp.GetDataset()).(*storagepb.Dataset)
-	updated.SubjectTags = normalizeSubjectTags(tags)
-	if sameSubjectTags(rsp.GetDataset().GetSubjectTags(), updated.GetSubjectTags()) {
-		return nil
-	}
-	result, err := m.metadata.UpsertDataset(ctx, &storagepb.UpsertDatasetReq{Dataset: updated})
-	if err != nil {
-		return fmt.Errorf("update result dataset subject tags: %w", err)
-	}
-	if result == nil || result.GetRetInfo() == nil || result.GetRetInfo().GetCode() != storagepb.ErrorCode_SUCCESS {
-		return metadataError("update result dataset subject tags", nil, func() *storagepb.RetInfo {
-			if result == nil {
-				return nil
-			}
-			return result.GetRetInfo()
-		}())
-	}
-	return nil
-}
-
 // EnsureAllowedLateness 保证结果数据集的允许迟到时间（Storage 建立周期时读取）与任务设置一致；没有变化时不更新。
 func (m *Manager) EnsureAllowedLateness(ctx context.Context, spaceID, datasetID string, seconds int) error {
 	if m == nil || m.metadata == nil {

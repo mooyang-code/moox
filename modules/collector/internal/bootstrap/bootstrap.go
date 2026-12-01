@@ -25,10 +25,10 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
 	collectorpb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
 	collectorschema "github.com/mooyang-code/moox/modules/collector/schema"
-	"github.com/mooyang-code/moox/packages/cnstock"
 	"github.com/mooyang-code/moox/packages/healthz"
 	"github.com/mooyang-code/moox/packages/lifecycle"
 	"github.com/mooyang-code/moox/packages/report"
+	"github.com/mooyang-code/moox/packages/stockquote"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"trpc.group/trpc-go/trpc-database/timer"
@@ -89,7 +89,7 @@ func Initialize(ctx context.Context, s *server.Server, configPath string) (*Runt
 	// 东方财富的主动限流与冷却：进程内所有直连 *.eastmoney.com 的请求（A 股标的列表、美股交易所对照等）共用，
 	// 要早于标签同步等任何会访问东方财富的后台任务启动。关注项与 EventBus 的关注项合并上报，所以共用一个实例。
 	attn := attention.New(prometheus.DefaultRegisterer)
-	if err := cnstock.ConfigureRequestLimit(cfg.EgressLimits.Eastmoney, eastmoneylimit.New(prometheus.DefaultRegisterer, attn).Observe); err != nil {
+	if err := stockquote.ConfigureRequestLimit(cfg.EgressLimits.Eastmoney, eastmoneylimit.New(prometheus.DefaultRegisterer, attn).Observe); err != nil {
 		return nil, fmt.Errorf("初始化东方财富限流器: %w", err)
 	}
 

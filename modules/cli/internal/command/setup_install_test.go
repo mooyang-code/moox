@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	doctorcli "github.com/mooyang-code/moox/modules/cli/internal/doctor"
 	"github.com/mooyang-code/moox/modules/cli/internal/rpcclient"
 	setupbackup "github.com/mooyang-code/moox/modules/cli/internal/setup/backup"
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/configcrypt"
@@ -27,7 +28,6 @@ import (
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/identitybundle"
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/topology"
 	pkgdataformat "github.com/mooyang-code/moox/packages/dataformat"
-	core "github.com/mooyang-code/moox/packages/doctor"
 )
 
 // fourHostSnapshot 是示例拓扑：控制机、存储机（带 EventBus）、海外机、只能出站的因子机。
@@ -1249,22 +1249,22 @@ func TestSetupInstallDoctorStepOrderAndPolling(t *testing.T) {
 
 	// 仅 monitor.* 未通过时，等待 Monitor 首轮上报就位后通过。
 	attempts := 0
-	err = runSetupDoctorHost(t.Context(), "control", 200*time.Millisecond, 10*time.Millisecond, func(context.Context) (core.Report, error) {
+	err = runSetupDoctorHost(t.Context(), "control", 200*time.Millisecond, 10*time.Millisecond, func(context.Context) (doctorcli.Report, error) {
 		attempts++
 		if attempts < 2 {
-			return core.Report{
-				Conclusion: core.ConclusionUnhealthy,
-				Checks: []core.CheckResult{
-					{ID: "service.health:monitor@control", Status: core.StatusPass},
-					{ID: "monitor.component:monitor@control", Status: core.StatusFail, Summary: "尚未收到监控上报"},
+			return doctorcli.Report{
+				Conclusion: doctorcli.ConclusionUnhealthy,
+				Checks: []doctorcli.CheckResult{
+					{ID: "service.health:monitor@control", Status: doctorcli.StatusPass},
+					{ID: "monitor.component:monitor@control", Status: doctorcli.StatusFail, Summary: "尚未收到监控上报"},
 				},
 			}, nil
 		}
-		return core.Report{
-			Conclusion: core.ConclusionHealthy,
-			Checks: []core.CheckResult{
-				{ID: "service.health:monitor@control", Status: core.StatusPass},
-				{ID: "monitor.component:monitor@control", Status: core.StatusPass},
+		return doctorcli.Report{
+			Conclusion: doctorcli.ConclusionHealthy,
+			Checks: []doctorcli.CheckResult{
+				{ID: "service.health:monitor@control", Status: doctorcli.StatusPass},
+				{ID: "monitor.component:monitor@control", Status: doctorcli.StatusPass},
 			},
 		}, nil
 	})
@@ -1273,12 +1273,12 @@ func TestSetupInstallDoctorStepOrderAndPolling(t *testing.T) {
 
 	// 本机事实探测失败立即返回，不空等轮询。
 	localAttempts := 0
-	err = runSetupDoctorHost(t.Context(), "control", time.Second, 10*time.Millisecond, func(context.Context) (core.Report, error) {
+	err = runSetupDoctorHost(t.Context(), "control", time.Second, 10*time.Millisecond, func(context.Context) (doctorcli.Report, error) {
 		localAttempts++
-		return core.Report{
-			Conclusion: core.ConclusionUnhealthy,
-			Checks: []core.CheckResult{
-				{ID: "service.health:monitor@control", Status: core.StatusFail, Summary: "本机 /readyz 未就绪"},
+		return doctorcli.Report{
+			Conclusion: doctorcli.ConclusionUnhealthy,
+			Checks: []doctorcli.CheckResult{
+				{ID: "service.health:monitor@control", Status: doctorcli.StatusFail, Summary: "本机 /readyz 未就绪"},
 			},
 		}, nil
 	})

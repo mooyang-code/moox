@@ -4,13 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net"
+	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
+	"github.com/gorilla/websocket"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/execution"
-	"golang.org/x/net/websocket"
 )
 
 // privateHandshakeTimeout 是私有流拨号、登录与订阅确认阶段的统一期限。
@@ -37,51 +38,55 @@ func (a *Adapter) Subscribe(ctx context.Context, handler execution.AccountEventH
 		return &exchange.Error{Kind: exchange.ErrorTransportUnknown, Err: err}
 	}
 	defer connection.Close()
+	done := make(chan struct{})
+	defer close(done)
 	go func() {
-		<-ctx.Done()
-		_ = connection.Close()
+		select {
+		case <-ctx.Done():
+			_ = connection.Close()
+		case <-done:
+		}
 	}()
 
 	pending, err := a.privateHandshake(connection)
 	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return err
 	}
-	_ = connection.SetDeadline(time.Time{})
+	_ = connection.SetReadDeadline(time.Time{})
+	_ = connection.SetWriteDeadline(time.Time{})
 	handler.OnSubscribed()
 	for _, payload := range pending {
 		if err := a.dispatchPrivate(ctx, payload, handler); err != nil {
 			return err
 		}
 	}
-
-	for {
-		if err := a.receivePrivateMessage(ctx, connection, handler); err != nil {
-			return err
-		}
-	}
+	return a.receivePrivateLoop(ctx, connection, handler)
 }
 
 // dialPrivateStream 建立私有流连接；ctx 同时约束 TCP/TLS 建连与 HTTP Upgrade 响应。
 func dialPrivateStream(ctx context.Context, endpoint string) (*websocket.Conn, error) {
-	config, err := websocket.NewConfig(endpoint, "https://moox.local")
-	if err != nil {
-		return nil, err
-	}
-	return config.DialContext(ctx)
+	connection, _, err := websocket.DefaultDialer.DialContext(
+		ctx, endpoint, http.Header{"Origin": []string{"https://moox.local"}},
+	)
+	return connection, err
 }
 
 // privateHandshake 完成登录与订阅确认，整个过程受 privateHandshakeTimeout 约束，返回确认前缓冲的数据帧。
 func (a *Adapter) privateHandshake(connection *websocket.Conn) ([][]byte, error) {
 	// 登录与订阅确认阶段设置统一期限：服务端保持连接但不应答时返回错误，由上层重连
 	handshakeDeadline := time.Now().Add(privateHandshakeTimeout)
-	_ = connection.SetDeadline(handshakeDeadline)
+	_ = connection.SetReadDeadline(handshakeDeadline)
+	_ = connection.SetWriteDeadline(handshakeDeadline)
 	timestamp := strconv.FormatInt(time.Now().Unix(), 10)
 	login := map[string]any{"op": "login", "args": []map[string]string{{
 		"apiKey": a.credential.APIKey, "passphrase": a.credential.Passphrase,
 		"timestamp": timestamp,
 		"sign":      signature(a.credential.APISecret, timestamp, "GET", "/users/self/verify", ""),
 	}}}
-	if err := websocket.JSON.Send(connection, login); err != nil {
+	if err := connection.WriteJSON(login); err != nil {
 		return nil, &exchange.Error{Kind: exchange.ErrorTransportUnknown, Err: err}
 	}
 	if err := expectOKXAck(connection, "login"); err != nil {
@@ -89,48 +94,80 @@ func (a *Adapter) privateHandshake(connection *websocket.Conn) ([][]byte, error)
 	}
 	channels := a.privateChannels()
 	subscribe := map[string]any{"op": "subscribe", "args": channels}
-	if err := websocket.JSON.Send(connection, subscribe); err != nil {
+	if err := connection.WriteJSON(subscribe); err != nil {
 		return nil, &exchange.Error{Kind: exchange.ErrorTransportUnknown, Err: err}
 	}
 	return expectOKXSubscribeAcks(connection, channels)
 }
 
-// receivePrivateMessage 读一条私有流消息；空闲超过 privateIdleTimeout 就发 ping，pong 在 privatePongTimeout 内必须回来。
-func (a *Adapter) receivePrivateMessage(
+// receivePrivateLoop 持续读取私有流并维护 OKX 文本 ping/pong 心跳。
+// gorilla/websocket 在一次 ReadMessage 超时后会把连接标记为不可再读，因此不能靠读超时触发 ping；
+// 这里由保活协程在空闲 privateIdleTimeout 后发送文本 "ping"，读循环的读期限设为
+// privateIdleTimeout + privatePongTimeout，任何入站帧（含 "pong"）都会刷新读期限并重置空闲计时。
+func (a *Adapter) receivePrivateLoop(
 	ctx context.Context,
 	connection *websocket.Conn,
 	handler execution.AccountEventHandler,
 ) error {
-	_ = connection.SetReadDeadline(time.Now().Add(privateIdleTimeout))
-	var payload []byte
-	err := websocket.Message.Receive(connection, &payload)
-	if err == nil {
-		if string(payload) == "pong" {
-			return nil
+	stopKeepalive := make(chan struct{})
+	keepaliveDone := make(chan struct{})
+	activity := make(chan struct{}, 1)
+	go func() {
+		defer close(keepaliveDone)
+		idle := time.NewTimer(privateIdleTimeout)
+		defer idle.Stop()
+		for {
+			select {
+			case <-stopKeepalive:
+				return
+			case <-ctx.Done():
+				return
+			case <-activity:
+				if !idle.Stop() {
+					select {
+					case <-idle.C:
+					default:
+					}
+				}
+				idle.Reset(privateIdleTimeout)
+			case <-idle.C:
+				_ = connection.SetWriteDeadline(time.Now().Add(privatePongTimeout))
+				if err := connection.WriteMessage(websocket.TextMessage, []byte("ping")); err != nil {
+					_ = connection.Close()
+					return
+				}
+				select {
+				case <-stopKeepalive:
+					return
+				case <-ctx.Done():
+					return
+				case <-activity:
+					idle.Reset(privateIdleTimeout)
+				}
+			}
 		}
-		return a.dispatchPrivate(ctx, payload, handler)
-	}
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	timeout, ok := err.(net.Error)
-	if !ok || !timeout.Timeout() {
-		return &exchange.Error{Kind: exchange.ErrorTransportUnknown, Err: err}
-	}
-	_ = connection.SetWriteDeadline(time.Now().Add(privatePongTimeout))
-	if err := websocket.Message.Send(connection, "ping"); err != nil {
-		return &exchange.Error{Kind: exchange.ErrorTransportUnknown, Err: err}
-	}
-	_ = connection.SetReadDeadline(time.Now().Add(privatePongTimeout))
+	}()
+	defer func() {
+		close(stopKeepalive)
+		_ = connection.Close()
+		<-keepaliveDone
+	}()
+
 	for {
-		if err := websocket.Message.Receive(connection, &payload); err != nil {
+		_ = connection.SetReadDeadline(time.Now().Add(privateIdleTimeout + privatePongTimeout))
+		_, payload, err := connection.ReadMessage()
+		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
 			return &exchange.Error{Kind: exchange.ErrorTransportUnknown, Err: err}
 		}
+		select {
+		case activity <- struct{}{}:
+		default:
+		}
 		if string(payload) == "pong" {
-			return nil
+			continue
 		}
 		if err := a.dispatchPrivate(ctx, payload, handler); err != nil {
 			return err
@@ -138,18 +175,28 @@ func (a *Adapter) receivePrivateMessage(
 	}
 }
 
+// subscribeAckKey 用 (channel, instType) 唯一标识一条私有流订阅确认：
+// 单连接同时订阅 orders(SPOT) 与 orders(SWAP) 时必须带上 instType，否则第二个确认会被误判成重复确认。
+type subscribeAckKey struct {
+	channel  string
+	instType string
+}
+
 func expectOKXSubscribeAcks(
 	connection *websocket.Conn,
 	channels []map[string]string,
 ) ([][]byte, error) {
-	pending := make(map[string]struct{}, len(channels))
+	pending := make(map[subscribeAckKey]struct{}, len(channels))
 	buffered := make([][]byte, 0)
 	for _, channel := range channels {
-		pending[channel["channel"]] = struct{}{}
+		pending[subscribeAckKey{
+			channel:  channel["channel"],
+			instType: channel["instType"],
+		}] = struct{}{}
 	}
 	for len(pending) > 0 {
-		var raw []byte
-		if err := websocket.Message.Receive(connection, &raw); err != nil {
+		_, raw, err := connection.ReadMessage()
+		if err != nil {
 			return nil, &exchange.Error{Kind: exchange.ErrorTransportUnknown, Err: err}
 		}
 		var payload privateMessage
@@ -169,13 +216,17 @@ func expectOKXSubscribeAcks(
 		if payload.Code != "" && payload.Code != "0" {
 			return nil, privateEventError(payload)
 		}
-		if _, found := pending[payload.Arg.Channel]; !found {
+		key := subscribeAckKey{
+			channel:  payload.Arg.Channel,
+			instType: payload.Arg.InstType,
+		}
+		if _, found := pending[key]; !found {
 			return nil, exchange.Rejected(
 				"unexpected or duplicate private channel acknowledgement",
 				nil,
 			)
 		}
-		delete(pending, payload.Arg.Channel)
+		delete(pending, key)
 	}
 	return buffered, nil
 }
@@ -185,11 +236,18 @@ func expectOKXSubscribeAcks(
 const eventOnlyPush = `{"updateInterval": "0"}`
 
 func (a *Adapter) privateChannels() []map[string]string {
-	channels := []map[string]string{
-		{"channel": "orders", "instType": a.instrumentType()},
-		{"channel": "account", "extraParams": eventOnlyPush},
+	channels := make([]map[string]string, 0, len(a.config.Markets)+2)
+	for _, market := range a.config.Markets {
+		if instType := instTypeFor(market); instType != "" {
+			channels = append(channels, map[string]string{
+				"channel": "orders", "instType": instType,
+			})
+		}
 	}
-	if a.config.Market() == exchange.MarketTypeSwap {
+	channels = append(channels, map[string]string{
+		"channel": "account", "extraParams": eventOnlyPush,
+	})
+	if a.hasMarket(exchange.MarketTypeSwap) {
 		channels = append(channels, map[string]string{
 			"channel": "positions", "instType": "SWAP", "extraParams": eventOnlyPush,
 		})
@@ -203,7 +261,7 @@ func expectOKXAck(connection *websocket.Conn, expected string) error {
 		Code  string `json:"code"`
 		Msg   string `json:"msg"`
 	}
-	if err := websocket.JSON.Receive(connection, &payload); err != nil {
+	if err := connection.ReadJSON(&payload); err != nil {
 		return &exchange.Error{Kind: exchange.ErrorTransportUnknown, Err: err}
 	}
 	if payload.Event != expected || (payload.Code != "" && payload.Code != "0") {
@@ -214,7 +272,8 @@ func expectOKXAck(connection *websocket.Conn, expected string) error {
 
 type privateMessage struct {
 	Arg struct {
-		Channel string `json:"channel"`
+		Channel  string `json:"channel"`
+		InstType string `json:"instType"`
 	} `json:"arg"`
 	Event string `json:"event"`
 	// Channel 是 channel-conn-count、channel-conn-count-error 事件顶层的频道名（不在 arg 里）。
@@ -244,6 +303,26 @@ func privateEventError(message privateMessage) error {
 		detail += "：" + message.Msg
 	}
 	return classifyOKXCode(message.Code, detail)
+}
+
+// privateOrderMarket 根据订单推送的 row.instType / arg.instType 解析所属市场。
+// skip 为真表示非本账户开通的市场（例如 MARGIN/FUTURES 或未开通的 SPOT/SWAP），应跳过。
+func (a *Adapter) privateOrderMarket(argInstType, rowInstType string) (market exchange.MarketType, skip bool, err error) {
+	raw := strings.TrimSpace(rowInstType)
+	if raw == "" {
+		raw = strings.TrimSpace(argInstType)
+	}
+	if raw != "" {
+		parsed, known := marketFromInstType(raw)
+		if !known || !a.hasMarket(parsed) {
+			return exchange.MarketTypeUnspecified, true, nil
+		}
+		return parsed, false, nil
+	}
+	if single := a.config.Market(); single != exchange.MarketTypeUnspecified {
+		return single, false, nil
+	}
+	return exchange.MarketTypeUnspecified, false, exchange.Rejected("missing instType in private order event", nil)
 }
 
 func (a *Adapter) dispatchPrivate(
@@ -279,11 +358,18 @@ func (a *Adapter) dispatchPrivate(
 			return exchange.Rejected("decode private orders", err)
 		}
 		for _, row := range rows {
-			// 标的表外的合约：订单和随附的成交一起跳过。
-			if a.unlisted(row.InstID) {
+			market, skip, err := a.privateOrderMarket(message.Arg.InstType, row.InstType)
+			if err != nil {
+				return err
+			}
+			if skip {
 				continue
 			}
-			order, err := a.order(row.orderPayload)
+			// 标的表外的合约：订单和随附的成交一起跳过。
+			if a.unlisted(market, row.InstID) {
+				continue
+			}
+			order, err := a.order(market, row.orderPayload)
 			if err != nil {
 				return err
 			}
@@ -293,7 +379,7 @@ func (a *Adapter) dispatchPrivate(
 			if row.TradeID == "" || row.FillSz == "" || row.FillSz == "0" {
 				continue
 			}
-			fill, err := a.fill(fillPayload{
+			fill, err := a.fill(market, fillPayload{
 				InstID: row.InstID, TradeID: row.TradeID,
 				OrdID: row.OrdID, ClOrdID: row.ClOrdID,
 				Side: row.Side, PosSide: row.PosSide,
@@ -309,11 +395,20 @@ func (a *Adapter) dispatchPrivate(
 			}
 		}
 	case "positions":
+		if !a.hasMarket(exchange.MarketTypeSwap) {
+			return nil
+		}
+		if message.Arg.InstType != "" && !strings.EqualFold(message.Arg.InstType, "SWAP") {
+			return nil
+		}
 		var rows []positionPayload
 		if err := json.Unmarshal(message.Data, &rows); err != nil {
 			return exchange.Rejected("decode private positions", err)
 		}
 		for _, row := range rows {
+			if row.InstType != "" && !strings.EqualFold(row.InstType, "SWAP") {
+				continue
+			}
 			if row.PosSide != "" && row.PosSide != "net" {
 				return exchange.Rejected("hedge position mode is unsupported", nil)
 			}
@@ -327,7 +422,7 @@ func (a *Adapter) dispatchPrivate(
 					continue
 				}
 				isolated := exchange.Position{
-					Market: a.config.Market(), TradingAccountID: a.config.TradingAccountID,
+					Market: exchange.MarketTypeSwap, TradingAccountID: a.config.TradingAccountID,
 					ExchangeSymbol: row.InstID, PositionSide: exchange.PositionSideNet,
 					SignedQuantity: contracts, MarginMode: exchange.MarginModeIsolated,
 					ExchangeUpdatedAt: millisString(row.UTime),
@@ -337,15 +432,15 @@ func (a *Adapter) dispatchPrivate(
 				}
 				continue
 			}
-			if a.unlisted(row.InstID) {
+			if a.unlisted(exchange.MarketTypeSwap, row.InstID) {
 				continue
 			}
-			quantity, err := a.toBaseQuantity(row.InstID, contracts)
+			quantity, err := a.toBaseQuantity(exchange.NewSymbolKey(exchange.MarketTypeSwap, row.InstID), contracts)
 			if err != nil {
 				return err
 			}
 			position := exchange.Position{
-				Market:           a.config.Market(),
+				Market:           exchange.MarketTypeSwap,
 				TradingAccountID: a.config.TradingAccountID,
 				ExchangeSymbol:   row.InstID, PositionSide: exchange.PositionSideNet,
 				SignedQuantity: quantity, MarginMode: exchange.MarginModeCross,

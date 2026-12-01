@@ -44,12 +44,9 @@ func RecordIngest(moduleMetrics *report.ModuleMetrics, result string, observed t
 	recordIngest(moduleMetrics, result, observed)
 }
 
-// RecordIngestRejected 记录一份被拒收的快照：按原因计数，并留下该服务最近一次被拒的原因与时间供诊断。
-func (r *MetricMessageStore) RecordIngestRejected(moduleMetrics *report.ModuleMetrics, service, reason string) {
+// RecordIngestRejected 记录一份被拒收的快照（按原因计数）。
+func RecordIngestRejected(moduleMetrics *report.ModuleMetrics, reason string) {
 	recordIngestReason(moduleMetrics, "rejected", reason, time.Time{})
-	if r != nil {
-		r.diag.recordRejected(service, reason, time.Now().UTC())
-	}
 }
 
 // RecordSamplesFiltered 记录按白名单被丢弃的样本数。生产者改了指标名而白名单没跟上时，靠它看出来。

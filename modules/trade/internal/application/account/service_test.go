@@ -3,16 +3,20 @@ package account
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
+	logicalapp "github.com/mooyang-code/moox/modules/trade/internal/application/logicalaccount"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/tradingaccount"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func openTestAccountStore(t *testing.T) *store.Store {
@@ -459,13 +463,17 @@ var okInspector = &fakeInspector{}
 
 type fakeInspector struct {
 	// result 非空时返回它；err 非空时返回错误。
-	result *exchange.Inspection
-	err    error
-	calls  []exchange.InspectRequest
+	result  *exchange.Inspection
+	err     error
+	calls   []exchange.InspectRequest
+	onCheck func()
 }
 
 func (f *fakeInspector) Inspect(_ context.Context, name exchange.Exchange, request exchange.InspectRequest) (exchange.Inspection, error) {
 	f.calls = append(f.calls, request)
+	if f.onCheck != nil {
+		f.onCheck()
+	}
 	if f.err != nil {
 		return exchange.Inspection{}, f.err
 	}
@@ -606,4 +614,132 @@ func TestUpdateRejectsDisablingAccountStillInLogicalAccount(t *testing.T) {
 	updated, err := service.Update(ctx, UpdateCommand{TradingAccountID: value.TradingAccountID, Status: &status})
 	require.NoError(t, err)
 	require.Equal(t, "DISABLED", updated.Status)
+}
+
+// 前置归属校验通过后、进入写库事务前账户被加入组合：写库事务内复查必须拦截停用。
+func TestUpdateDisableRechecksMembershipInTransaction(t *testing.T) {
+	ctx := context.Background()
+	db := openTestAccountStore(t)
+	value := validAccount()
+	setLive(&value, exchange.AccountEnvironmentTestnet, "secret-1")
+	value.Status = string(exchange.AccountStatusEnabled)
+	seedAccount(t, db, value)
+	require.NoError(t, db.Transaction(ctx, func(tx *store.Tx) error {
+		return tx.CreateLogicalAccount(store.LogicalAccountRecord{
+			SpaceID: value.SpaceID, LogicalAccountID: "logical-1", Name: "组合一",
+			Environment: "TESTNET", SettlementAsset: "USDT", PauseReason: "configure",
+		})
+	}))
+
+	// 在前置校验之后、写库事务之前的检测钩子里写入成员，稳定复现锁前校验失效的窗口。
+	inspector := &fakeInspector{
+		onCheck: func() {
+			require.NoError(t, db.Transaction(ctx, func(tx *store.Tx) error {
+				return tx.PutLogicalAccountMember(store.LogicalAccountMemberRecord{
+					SpaceID: value.SpaceID, LogicalAccountID: "logical-1",
+					TradingAccountID: value.TradingAccountID, Enabled: true, Priority: 1,
+				})
+			}))
+		},
+	}
+	nextSecret := "secret-2"
+	disabled := exchange.AccountStatusDisabled
+	service := Service{
+		Store: db,
+		Secrets: &fakeSecrets{secret: ExchangeSecret{
+			SecretID: nextSecret, Category: "exchange",
+			Exchange: exchange.ExchangeBinance, Status: "active",
+		}},
+		Inspector: inspector,
+	}
+
+	_, err := service.Update(ctx, UpdateCommand{
+		TradingAccountID:   value.TradingAccountID,
+		CredentialSecretID: &nextSecret,
+		Status:             &disabled,
+	})
+	require.ErrorIs(t, err, ErrAccountInLogicalAccount)
+	require.Contains(t, err.Error(), "组合一")
+
+	stored, err := db.GetTradingAccountByID(ctx, value.TradingAccountID)
+	require.NoError(t, err)
+	require.Equal(t, string(exchange.AccountStatusEnabled), stored.Status)
+	require.Equal(t, "secret-1", stored.CredentialSecretID)
+}
+
+type noopAccountSyncer struct{}
+
+func (noopAccountSyncer) SyncAccount(context.Context, string) error { return nil }
+
+// 停用实盘账户与并发加入组合：无论调度顺序如何，归属校验都不能被绕过，绝不能出现“已停用仍在组合中”。
+func TestUpdateDisableAndAddMemberConcurrentNeverBypassMembershipCheck(t *testing.T) {
+	ctx := context.Background()
+	db := openTestAccountStore(t)
+	now := time.Unix(1_700_000_000, 0)
+	accountSvc := Service{Store: db}
+	logicalSvc := logicalapp.Service{
+		Store:  db,
+		Syncer: noopAccountSyncer{},
+		Now:    func() time.Time { return now },
+	}
+	disabled := exchange.AccountStatusDisabled
+
+	for i := range 20 {
+		accountID := fmt.Sprintf("live-%d", i)
+		logicalID := fmt.Sprintf("logical-%d", i)
+		value := validAccount()
+		value.TradingAccountID = accountID
+		value.Name = accountID
+		setLive(&value, exchange.AccountEnvironmentTestnet, fmt.Sprintf("secret-%d", i))
+		value.Status = string(exchange.AccountStatusEnabled)
+		require.NoError(t, db.Transaction(ctx, func(tx *store.Tx) error {
+			if err := tx.CreateTradingAccount(value); err != nil {
+				return err
+			}
+			if err := tx.UpdateTradingAccountReadiness(value.SpaceID, accountID, true, now.UnixMilli(), ""); err != nil {
+				return err
+			}
+			return tx.CreateLogicalAccount(store.LogicalAccountRecord{
+				SpaceID: value.SpaceID, LogicalAccountID: logicalID, Name: logicalID,
+				Environment: "TESTNET", SettlementAsset: "USDT", PauseReason: "configure",
+			})
+		}))
+
+		start := make(chan struct{})
+		var disableErr, addErr error
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, disableErr = accountSvc.Update(ctx, UpdateCommand{
+				TradingAccountID: accountID,
+				Status:           &disabled,
+			})
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			_, addErr = logicalSvc.AddMember(ctx, logicalapp.AddMemberCommand{
+				SpaceID: value.SpaceID, LogicalAccountID: logicalID,
+				TradingAccountID: accountID, Enabled: true, Priority: 1,
+			})
+		}()
+		close(start)
+		wg.Wait()
+
+		require.False(t, disableErr == nil && addErr == nil, "停用和并发加成员绝不能同时成功")
+		stored, err := db.GetTradingAccountByID(ctx, accountID)
+		require.NoError(t, err)
+		_, _, memberErr := db.FindLogicalAccountMembership(ctx, value.SpaceID, accountID)
+		inLogical := memberErr == nil
+		if memberErr != nil {
+			require.ErrorIs(t, memberErr, gorm.ErrRecordNotFound)
+		}
+		require.False(t, stored.Status == string(exchange.AccountStatusDisabled) && inLogical,
+			"已停用的账户绝不能留在组合里")
+		if inLogical {
+			require.ErrorIs(t, disableErr, ErrAccountInLogicalAccount)
+		}
+	}
 }

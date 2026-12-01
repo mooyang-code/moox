@@ -11,7 +11,6 @@ import (
 
 	monitorpb "github.com/mooyang-code/moox/modules/monitor/proto/monitorgen"
 	"github.com/mooyang-code/moox/packages/commonpb"
-	core "github.com/mooyang-code/moox/packages/doctor"
 	"github.com/mooyang-code/moox/packages/events"
 	"github.com/stretchr/testify/require"
 )
@@ -42,7 +41,7 @@ func writeVersion(t *testing.T, root, checksum string) {
 }
 
 func TestRunBootstrapInventory(t *testing.T) {
-	manifest, err := core.LoadEmbeddedManifest()
+	manifest, err := LoadEmbeddedManifest()
 	require.NoError(t, err)
 	root := t.TempDir()
 	rows := make([]Deployment, 0, len(manifest.Components))
@@ -52,35 +51,35 @@ func TestRunBootstrapInventory(t *testing.T) {
 	writeVersion(t, root, manifest.Checksum)
 	report, err := RunBootstrap(context.Background(), BootstrapOptions{NodeID: "node-a", LocalNodeID: "node-a", DeployRoot: root, CheckIDs: []string{"bootstrap.inventory"}, Client: deploymentClientStub{rows: rows}})
 	require.NoError(t, err)
-	require.Equal(t, core.ConclusionHealthy, report.Conclusion)
+	require.Equal(t, ConclusionHealthy, report.Conclusion)
 	require.Len(t, report.Checks, 2)
 }
 
 // 部署记录的服务目录摘要与 CLI 内嵌的不一致、没有部署记录时，发布契约检查不通过；不再依赖数据集健康策略文件。
 func TestRunBootstrapChecksDeployedCatalog(t *testing.T) {
-	manifest, err := core.LoadEmbeddedManifest()
+	manifest, err := LoadEmbeddedManifest()
 	require.NoError(t, err)
 	root := t.TempDir()
-	run := func(options BootstrapOptions) core.CheckStatus {
+	run := func(options BootstrapOptions) CheckStatus {
 		options.NodeID, options.LocalNodeID = "node-a", "node-a"
 		options.CheckIDs = []string{"bootstrap.release_contract"}
 		report, err := RunBootstrap(context.Background(), options)
 		require.NoError(t, err)
 		return report.CheckByID("bootstrap.release_contract").Status
 	}
-	require.Equal(t, core.StatusFail, run(BootstrapOptions{DeployRoot: root}), "没有 version.json")
+	require.Equal(t, StatusFail, run(BootstrapOptions{DeployRoot: root}), "没有 version.json")
 	writeVersion(t, root, "sha256:"+strings.Repeat("0", 64))
-	require.Equal(t, core.StatusFail, run(BootstrapOptions{DeployRoot: root}), "摘要不一致")
+	require.Equal(t, StatusFail, run(BootstrapOptions{DeployRoot: root}), "摘要不一致")
 	writeVersion(t, root, manifest.Checksum)
-	require.Equal(t, core.StatusPass, run(BootstrapOptions{DeployRoot: root}))
-	require.Equal(t, core.StatusFail, run(BootstrapOptions{}), "没有部署根")
+	require.Equal(t, StatusPass, run(BootstrapOptions{DeployRoot: root}))
+	require.Equal(t, StatusFail, run(BootstrapOptions{}), "没有部署根")
 	// 远端节点经注入的读取函数取 version.json。
 	var asked string
 	read := func(_ context.Context, node, path string) ([]byte, error) {
 		asked = node + ":" + path
 		return os.ReadFile(path)
 	}
-	require.Equal(t, core.StatusPass, run(BootstrapOptions{DeployRoot: root, ReadFile: read}))
+	require.Equal(t, StatusPass, run(BootstrapOptions{DeployRoot: root, ReadFile: read}))
 	require.Equal(t, "node-a:"+filepath.Join(root, "version.json"), asked)
 }
 
@@ -88,7 +87,7 @@ func TestRunBootstrapRemoteNodeRequiresRemoteCapabilities(t *testing.T) {
 	_, err := RunBootstrap(context.Background(), BootstrapOptions{NodeID: "remote", LocalNodeID: "local"})
 	require.ErrorContains(t, err, "远端 SSH 能力")
 
-	manifest, err := core.LoadEmbeddedManifest()
+	manifest, err := LoadEmbeddedManifest()
 	require.NoError(t, err)
 	root := t.TempDir()
 	writeVersion(t, root, manifest.Checksum)
@@ -118,7 +117,7 @@ func TestRunBootstrapRemoteNodeRequiresRemoteCapabilities(t *testing.T) {
 		},
 	})
 	require.NoError(t, err)
-	require.Equal(t, core.ConclusionHealthy, report.Conclusion)
+	require.Equal(t, ConclusionHealthy, report.Conclusion)
 	require.Equal(t, "remote", readNode)
 	require.Equal(t, "/data/moox/version.json", readPath)
 	require.Equal(t, "remote", probedNode)
@@ -129,7 +128,7 @@ func TestRunBootstrapRemoteNodeRequiresRemoteCapabilities(t *testing.T) {
 
 // 自启动与 systemd 状态检查对每个组件都读 systemd 用户服务 moox-<组件>.service；数据目录检查写的是 <部署根>/data/<组件>。
 func TestBootstrapRunnerUsesInjectedHostCapabilities(t *testing.T) {
-	manifest, err := core.LoadEmbeddedManifest()
+	manifest, err := LoadEmbeddedManifest()
 	require.NoError(t, err)
 	deployRoot := t.TempDir()
 	var probed []string
@@ -148,8 +147,8 @@ func TestBootstrapRunnerUsesInjectedHostCapabilities(t *testing.T) {
 		},
 	}
 	for _, id := range []string{"factor-mgr", "factor-engine"} {
-		require.Equal(t, core.StatusPass, runner.run(context.Background(), core.CheckSpec{ID: "bootstrap.path_permissions:" + id + "@node-a"}, nil).Status)
-		require.Equal(t, core.StatusPass, runner.run(context.Background(), core.CheckSpec{ID: "bootstrap.service_autostart:" + id + "@node-a"}, nil).Status)
+		require.Equal(t, StatusPass, runner.run(context.Background(), CheckSpec{ID: "bootstrap.path_permissions:" + id + "@node-a"}, nil).Status)
+		require.Equal(t, StatusPass, runner.run(context.Background(), CheckSpec{ID: "bootstrap.service_autostart:" + id + "@node-a"}, nil).Status)
 	}
 	require.Equal(t, []string{deployRoot + "|data/factor-mgr", deployRoot + "|data/factor-engine"}, probed)
 	require.Equal(t, []string{"node-a/moox-factor-mgr.service", "node-a/moox-factor-engine.service"}, units)
@@ -158,16 +157,16 @@ func TestBootstrapRunnerUsesInjectedHostCapabilities(t *testing.T) {
 	runner.options.Systemd = func(context.Context, string, string) (SystemdState, error) {
 		return SystemdState{Enabled: false, Active: true, Linger: true}, nil
 	}
-	require.Equal(t, core.StatusFail, runner.run(context.Background(), core.CheckSpec{ID: "bootstrap.service_autostart:factor-mgr@node-a"}, nil).Status)
+	require.Equal(t, StatusFail, runner.run(context.Background(), CheckSpec{ID: "bootstrap.service_autostart:factor-mgr@node-a"}, nil).Status)
 	runner.options.Systemd = nil
-	require.Equal(t, core.StatusUnknown, runner.run(context.Background(), core.CheckSpec{ID: "bootstrap.service_autostart:factor-mgr@node-a"}, nil).Status)
+	require.Equal(t, StatusUnknown, runner.run(context.Background(), CheckSpec{ID: "bootstrap.service_autostart:factor-mgr@node-a"}, nil).Status)
 	runner.options.DeployRoot = ""
-	require.Equal(t, core.StatusWarn, runner.run(context.Background(), core.CheckSpec{ID: "bootstrap.path_permissions:factor-mgr@node-a"}, nil).Status)
+	require.Equal(t, StatusWarn, runner.run(context.Background(), CheckSpec{ID: "bootstrap.path_permissions:factor-mgr@node-a"}, nil).Status)
 }
 
 // 服务身份检查核对 service/instance_id/node_id/boot_id。
 func TestBootstrapServiceIdentityCheck(t *testing.T) {
-	manifest, err := core.LoadEmbeddedManifest()
+	manifest, err := LoadEmbeddedManifest()
 	require.NoError(t, err)
 	runner := &bootstrapRunner{
 		manifest:    manifest,
@@ -183,21 +182,21 @@ func TestBootstrapServiceIdentityCheck(t *testing.T) {
 			},
 		},
 	}
-	res := runner.run(context.Background(), core.CheckSpec{ID: "bootstrap.service_identity:monitor@control"}, nil)
-	require.Equal(t, core.StatusPass, res.Status)
+	res := runner.run(context.Background(), CheckSpec{ID: "bootstrap.service_identity:monitor@control"}, nil)
+	require.Equal(t, StatusPass, res.Status)
 
 	// 节点 SSH 不可达时记为无法判断（UNKNOWN），不是误判服务故障。
 	runner.options.Probe = func(context.Context, string, int, string) (ProbeResult, error) {
 		return ProbeResult{}, fmt.Errorf("%w: ssh refused", ErrNodeUnreachable)
 	}
-	require.Equal(t, core.StatusUnknown, runner.run(context.Background(), core.CheckSpec{ID: "bootstrap.service_identity:monitor@control"}, nil).Status)
-	require.Equal(t, core.StatusUnknown, runner.run(context.Background(), core.CheckSpec{ID: "bootstrap.network:monitor@control"}, nil).Status)
-	require.Equal(t, core.StatusUnknown, runner.run(context.Background(), core.CheckSpec{ID: "service.health:monitor@control"}, nil).Status)
+	require.Equal(t, StatusUnknown, runner.run(context.Background(), CheckSpec{ID: "bootstrap.service_identity:monitor@control"}, nil).Status)
+	require.Equal(t, StatusUnknown, runner.run(context.Background(), CheckSpec{ID: "bootstrap.network:monitor@control"}, nil).Status)
+	require.Equal(t, StatusUnknown, runner.run(context.Background(), CheckSpec{ID: "service.health:monitor@control"}, nil).Status)
 }
 
 // 本机健康端口探测：bootstrap.network 查 /healthz，service.health 查 /readyz。
 func TestBootstrapProbesLocalHealthAndReadyPorts(t *testing.T) {
-	manifest, err := core.LoadEmbeddedManifest()
+	manifest, err := LoadEmbeddedManifest()
 	require.NoError(t, err)
 	var asked []string
 	runner := &bootstrapRunner{
@@ -208,16 +207,16 @@ func TestBootstrapProbesLocalHealthAndReadyPorts(t *testing.T) {
 			return ProbeResult{StatusCode: 200}, nil
 		}},
 	}
-	require.Equal(t, core.StatusPass, runner.run(context.Background(), core.CheckSpec{ID: "bootstrap.network:factor-mgr@node-a"}, nil).Status)
-	require.Equal(t, core.StatusPass, runner.run(context.Background(), core.CheckSpec{ID: "service.health:factor-mgr@node-a"}, nil).Status)
+	require.Equal(t, StatusPass, runner.run(context.Background(), CheckSpec{ID: "bootstrap.network:factor-mgr@node-a"}, nil).Status)
+	require.Equal(t, StatusPass, runner.run(context.Background(), CheckSpec{ID: "service.health:factor-mgr@node-a"}, nil).Status)
 	require.Equal(t, []string{"node-a:11414/healthz", "node-a:11414/readyz"}, asked)
 	runner.options.Probe = nil
-	require.Equal(t, core.StatusFail, runner.run(context.Background(), core.CheckSpec{ID: "service.health:factor-mgr@node-a"}, nil).Status)
+	require.Equal(t, StatusFail, runner.run(context.Background(), CheckSpec{ID: "service.health:factor-mgr@node-a"}, nil).Status)
 }
 
 // 自检第二部分直接读取 Monitor 的 GetHealthOverview：检查组件上报、就绪与严重告警，不在 CLI 侧重算。
 func TestRunBootstrapReadsMonitorHealthOverview(t *testing.T) {
-	manifest, err := core.LoadEmbeddedManifest()
+	manifest, err := LoadEmbeddedManifest()
 	require.NoError(t, err)
 	root := t.TempDir()
 	writeVersion(t, root, manifest.Checksum)
@@ -260,9 +259,9 @@ func TestRunBootstrapReadsMonitorHealthOverview(t *testing.T) {
 	}
 	report, err := RunBootstrap(context.Background(), baseOptions(healthyOverview, nil))
 	require.NoError(t, err)
-	require.Equal(t, core.ConclusionHealthy, report.Conclusion)
-	require.Equal(t, core.StatusPass, report.CheckByID("monitor.component:collector@control").Status)
-	require.Equal(t, core.StatusPass, report.CheckByID("monitor.alerts:control").Status)
+	require.Equal(t, ConclusionHealthy, report.Conclusion)
+	require.Equal(t, StatusPass, report.CheckByID("monitor.component:collector@control").Status)
+	require.Equal(t, StatusPass, report.CheckByID("monitor.alerts:control").Status)
 
 	// 2. 组件未就绪或停止上报、以及本节点严重告警：直接反映为 FAIL。
 	unhealthyOverview := &monitorpb.HealthOverview{
@@ -277,21 +276,21 @@ func TestRunBootstrapReadsMonitorHealthOverview(t *testing.T) {
 	}
 	report, err = RunBootstrap(context.Background(), baseOptions(unhealthyOverview, nil))
 	require.NoError(t, err)
-	require.Equal(t, core.ConclusionUnhealthy, report.Conclusion)
-	require.Equal(t, core.StatusFail, report.CheckByID("monitor.component:collector@control").Status)
+	require.Equal(t, ConclusionUnhealthy, report.Conclusion)
+	require.Equal(t, StatusFail, report.CheckByID("monitor.component:collector@control").Status)
 	require.Contains(t, report.CheckByID("monitor.component:collector@control").Summary, "存储连接未就绪")
-	require.Equal(t, core.StatusFail, report.CheckByID("monitor.alerts:control").Status)
+	require.Equal(t, StatusFail, report.CheckByID("monitor.alerts:control").Status)
 	require.Contains(t, report.CheckByID("monitor.alerts:control").Summary, "采集服务未就绪")
 
 	// 3. Monitor 概览不可读时，monitor.overview 记 UNKNOWN，下游 monitor.* 自动 BLOCKED。
 	report, err = RunBootstrap(context.Background(), baseOptions(nil, errors.New("monitor unreachable")))
 	require.NoError(t, err)
-	require.Equal(t, core.ConclusionInconclusive, report.Conclusion)
-	require.Equal(t, core.StatusUnknown, report.CheckByID("monitor.overview").Status)
-	require.Equal(t, core.StatusBlocked, report.CheckByID("monitor.component:collector@control").Status)
-	require.Equal(t, core.StatusBlocked, report.CheckByID("monitor.alerts:control").Status)
+	require.Equal(t, ConclusionInconclusive, report.Conclusion)
+	require.Equal(t, StatusUnknown, report.CheckByID("monitor.overview").Status)
+	require.Equal(t, StatusBlocked, report.CheckByID("monitor.component:collector@control").Status)
+	require.Equal(t, StatusBlocked, report.CheckByID("monitor.alerts:control").Status)
 
-	// 4. 新装后暂停态组件通过自检；请求只查 mooxsys 空间，业务空间的严重告警（未启动空间标的或首根 K 线未闭合的行情探针）不阻塞安装自检。
+	// 4. 新装后暂停态组件通过自检；请求只查 mooxsys 空间，业务空间的严重告警（未启动空间标的或 K 线新鲜度告警）不阻塞安装自检。
 	var requestedSpace string
 	freshOpts := BootstrapOptions{
 		NodeID:      "control",
@@ -313,7 +312,7 @@ func TestRunBootstrapReadsMonitorHealthOverview(t *testing.T) {
 				},
 				Alerts: []*monitorpb.HealthAlert{
 					{Id: "stockcn-tag", Severity: "critical", Title: "A 股标的标签为空", Object: &monitorpb.HealthObject{Type: "subject_tag", SpaceId: "stockcn"}},
-					{Id: "crypto-canary", Severity: "critical", Title: "行情探针无 K 线", Object: &monitorpb.HealthObject{Type: "market_canary", SpaceId: "crypto"}},
+					{Id: "crypto-kline", Severity: "critical", Title: "K 线结果停更", Object: &monitorpb.HealthObject{Type: "business", Kind: "kline_freshness", SpaceId: "crypto"}},
 				},
 			},
 		},
@@ -328,7 +327,7 @@ func TestRunBootstrapReadsMonitorHealthOverview(t *testing.T) {
 	report, err = RunBootstrap(context.Background(), freshOpts)
 	require.NoError(t, err)
 	require.Equal(t, events.SystemSpaceID, requestedSpace, "自检应只请求 mooxsys 系统空间概览")
-	require.Equal(t, core.ConclusionHealthy, report.Conclusion)
-	require.Equal(t, core.StatusPass, report.CheckByID("monitor.component:strategy@control").Status)
-	require.Equal(t, core.StatusPass, report.CheckByID("monitor.alerts:control").Status)
+	require.Equal(t, ConclusionHealthy, report.Conclusion)
+	require.Equal(t, StatusPass, report.CheckByID("monitor.component:strategy@control").Status)
+	require.Equal(t, StatusPass, report.CheckByID("monitor.alerts:control").Status)
 }

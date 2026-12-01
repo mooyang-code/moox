@@ -49,8 +49,8 @@ func (d Decimal) Div(o Decimal) Decimal { return Decimal{v: new(big.Rat).Quo(d.r
 func (d Decimal) Neg() Decimal          { return Decimal{v: new(big.Rat).Neg(d.rat())} }
 func (d Decimal) Abs() Decimal          { return Decimal{v: new(big.Rat).Abs(d.rat())} }
 func (d Decimal) Cmp(o Decimal) int     { return d.rat().Cmp(o.rat()) }
-func (d Decimal) IsZero() bool          { return d.Cmp(Zero()) == 0 }
-func (d Decimal) IsNegative() bool      { return d.Cmp(Zero()) < 0 }
+func (d Decimal) IsZero() bool          { return d.v == nil || d.v.Sign() == 0 }
+func (d Decimal) IsNegative() bool      { return d.v != nil && d.v.Sign() < 0 }
 func (d Decimal) IsInteger() bool       { return d.rat().IsInt() }
 
 // Float64 返回近似浮点值，只用于指标和告警，不能参与资金计算。

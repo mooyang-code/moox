@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -39,6 +40,8 @@ type memPlanStore struct {
 	// shadow 非空时，计划记录的每次写入都同样写进这个真实的 SQLite 计划库（时间线等价测试用）：
 	// 时间线行走的是生产的写入路径，与计划记录同一个事务。记录本身仍以内存里的为准。
 	shadow *store.FetchPlanRepository
+	// failApply 为 true 时拒绝把计划状态更新为 applied，模拟下发确认后落库生效前失败/崩溃。
+	failApply bool
 }
 
 func (s *memPlanStore) Open(_ context.Context, spaceID string) (*store.FetchPlanRecord, error) {
@@ -91,6 +94,9 @@ func (s *memPlanStore) Create(ctx context.Context, spaceID, plan, progress strin
 func (s *memPlanStore) Update(ctx context.Context, id int64, status, progress, lastError string, timeline ...store.SeriesTimelineEntry) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.failApply && status == store.FetchPlanApplied {
+		return errors.New("store apply failed")
+	}
 	record := s.records[id-1]
 	if s.shadow != nil {
 		if err := s.shadow.Update(ctx, id, status, progress, lastError, timeline...); err != nil {
@@ -452,6 +458,7 @@ type planHarness struct {
 	symbols   *planSymbolsStub
 	tasks     *planTasksStub
 	now       time.Time
+	cloudNow  atomic.Int64
 }
 
 func newPlanHarness(t *testing.T, subjectCount int) *planHarness {
@@ -459,7 +466,8 @@ func newPlanHarness(t *testing.T, subjectCount int) *planHarness {
 		t: t, store: &memPlanStore{}, registrar: &fakeRegistrar{}, activity: &fakeActivity{}, lateness: &fakeLateness{},
 		symbols: &planSymbolsStub{}, now: time.Date(2026, 10, 12, 8, 30, 20, 0, time.UTC), scf: cloudtest.NewSCF(),
 	}
-	h.cloud = newTestCloud(t, h.scf, func() time.Time { return h.now })
+	h.cloudNow.Store(h.now.UnixNano())
+	h.cloud = newTestCloud(t, h.scf, func() time.Time { return time.Unix(0, h.cloudNow.Load()).UTC() })
 	h.registrar.clock = func() time.Time { return h.now }
 	h.setSubjects(subjectCount)
 	h.tasks = &planTasksStub{tasks: []domain.CollectionTask{{
@@ -491,9 +499,16 @@ func (h *planHarness) buildReconciler() *PlanReconciler {
 			BaseEnvironment: map[string]string{"MOOX_SPACE_ID": "crypto"}},
 		Groups: &GroupBuilder{Tasks: h.tasks, Symbols: h.symbols},
 		Store:  h.store, Storage: h.registrar, Cloud: h.cloud, Entry: testSCFEntryEnvironment, Lateness: h.lateness, Activity: h.activity,
-		Now:       func() time.Time { return h.now },
+		Now: func() time.Time {
+			h.cloudNow.Store(h.now.UnixNano())
+			return h.now
+		},
 		opWaitMax: 5 * time.Second,
-		sleep:     func(_ context.Context, d time.Duration) error { h.now = h.now.Add(d); return nil },
+		sleep: func(_ context.Context, d time.Duration) error {
+			h.now = h.now.Add(d)
+			h.cloudNow.Store(h.now.UnixNano())
+			return nil
+		},
 	}
 }
 
