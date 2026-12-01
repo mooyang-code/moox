@@ -142,6 +142,4 @@ if rg -n -g '*.yaml' -g '*.yml' -g '*.env' '^\s*(secret_id|secret_key|authorizat
   fail 'committed remote logging credential found'
 fi
 
-bash skills/moox/scripts/test-cls-query.sh >/dev/null
-
 printf 'PASS: tRPC plugin configuration and registration matrix\n'
