@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -109,6 +110,52 @@ func (s *Store) ListLogicalAccountEquityPoints(ctx context.Context, spaceID, log
 		points = append(points, EquityPointRecord{SpaceID: row.SpaceID, LogicalAccountID: row.LogicalAccountID, BucketTime: row.BucketTime, Equity: row.Equity, AvailableFunds: row.AvailableFunds, UsedMargin: row.UsedMargin, UnrealizedPnL: row.UnrealizedPnL, SourceTime: row.SourceTime})
 	}
 	return points, nil
+}
+
+// ListLogicalAccountEquityPointsBatch 批量读取多个组合账户在 [fromBucket, toBucket] 内的净值点（各自按时间升序）。
+func (s *Store) ListLogicalAccountEquityPointsBatch(ctx context.Context, spaceID string, logicalAccountIDs []string, fromBucket, toBucket int64) (map[string][]EquityPointRecord, error) {
+	result := make(map[string][]EquityPointRecord)
+	spaceID = strings.TrimSpace(spaceID)
+	if spaceID == "" || len(logicalAccountIDs) == 0 {
+		return result, nil
+	}
+	ids := dedupeNonEmptyStrings(logicalAccountIDs)
+	for _, chunk := range chunkStrings(ids, inClauseChunkSize) {
+		var rows []struct {
+			SpaceID          string  `gorm:"column:c_space_id"`
+			LogicalAccountID string  `gorm:"column:c_logical_account_id"`
+			BucketTime       int64   `gorm:"column:c_bucket_time"`
+			Equity           string  `gorm:"column:c_equity"`
+			AvailableFunds   string  `gorm:"column:c_available_funds"`
+			UsedMargin       string  `gorm:"column:c_used_margin"`
+			UnrealizedPnL    *string `gorm:"column:c_unrealized_pnl"`
+			SourceTime       int64   `gorm:"column:c_source_time"`
+		}
+		db := s.db.WithContext(ctx).Table("t_logical_account_equity_points").
+			Where("c_space_id = ? AND c_logical_account_id IN ?", spaceID, chunk)
+		if fromBucket > 0 {
+			db = db.Where("c_bucket_time >= ?", fromBucket)
+		}
+		if toBucket > 0 {
+			db = db.Where("c_bucket_time <= ?", toBucket)
+		}
+		if err := db.Order("c_logical_account_id ASC, c_bucket_time ASC").Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			result[row.LogicalAccountID] = append(result[row.LogicalAccountID], EquityPointRecord{
+				SpaceID:          row.SpaceID,
+				LogicalAccountID: row.LogicalAccountID,
+				BucketTime:       row.BucketTime,
+				Equity:           row.Equity,
+				AvailableFunds:   row.AvailableFunds,
+				UsedMargin:       row.UsedMargin,
+				UnrealizedPnL:    row.UnrealizedPnL,
+				SourceTime:       row.SourceTime,
+			})
+		}
+	}
+	return result, nil
 }
 
 // LatestLogicalAccountEquityPoint 只读最后一条，目标换算时不用扫全部分钟点。
