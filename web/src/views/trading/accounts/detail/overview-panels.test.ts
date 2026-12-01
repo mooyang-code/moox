@@ -88,7 +88,7 @@ describe("概览的人工操作记录", () => {
   });
   afterEach(() => wrapper?.unmount());
 
-  it("列出类型、状态、原因和错误，result_json 只提示已解除禁止", async () => {
+  it("列出类型、状态、原因和错误，操作结果只提示已解除禁止", async () => {
     mocks.listOperatorActions.mockResolvedValue({
       ...ok,
       actions: [
@@ -97,7 +97,10 @@ describe("概览的人工操作记录", () => {
           action_type: "DELIST_FLATTEN",
           reason: "ABC 即将下架",
           status: "COMPLETED",
-          result_json: '{"unblocked":true,"accounts":[{"secret":"内部明细"}]}',
+          result: {
+            unblocked: true,
+            account_statuses: [{ trading_account_id: "acc-1", status: "COMPLETED", error: "内部明细" }]
+          },
           last_error: "",
           created_at: "1700000000000"
         },
@@ -106,7 +109,6 @@ describe("概览的人工操作记录", () => {
           action_type: "REDUCE",
           reason: "保证金率过低",
           status: "FAILED",
-          result_json: "",
           last_error: "撤单失败",
           created_at: "1699990000000"
         }

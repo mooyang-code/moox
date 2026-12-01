@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/monitor/internal/config"
+	"github.com/mooyang-code/moox/modules/monitor/internal/domain"
 	"github.com/mooyang-code/moox/modules/monitor/internal/marketclock"
 	monmetrics "github.com/mooyang-code/moox/modules/monitor/internal/metrics"
 	"github.com/mooyang-code/moox/packages/barclock"
@@ -576,7 +577,7 @@ func (e *KlineFreshnessEvaluator) loadViewSummaries(ctx context.Context, filters
 					summary.trackedSince = value
 				}
 			case monmetrics.ViewOutputSubjectsMetric:
-				summary.subjects, summary.snapshotAt = int(row.Value), row.ObservedAt
+				summary.subjects, summary.snapshotAt = int(row.Value), domain.FromUnixMilli(row.ObservedAt)
 			case monmetrics.ViewOutputLaggingMetric:
 				summary.lagging = int(row.Value)
 			}
@@ -590,7 +591,7 @@ func (e *KlineFreshnessEvaluator) loadViewSummaries(ctx context.Context, filters
 		summary := summaries[identity]
 		// A subject named in an older snapshot may have caught up since; only
 		// names from the View's latest snapshot count.
-		if summary == nil || row.ObservedAt.Before(summary.snapshotAt) {
+		if summary == nil || domain.FromUnixMilli(row.ObservedAt).Before(summary.snapshotAt) {
 			continue
 		}
 		value, err := klineUnixTime(row.Value)

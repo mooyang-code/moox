@@ -24,7 +24,7 @@
   - 已无调用方的孤立函数、方法、类、常量
 
 **数据库 Schema 格式规范**
-- **适用范围**：所有 `modules/*/schema/*.sql` 文件；SQLite 方言和具体排版以 `modules/storage/schema/metadata.sql` 为基准
+- **适用范围**：所有 `modules/*/schema/*.sql` 文件（含 `modules/cli/internal/seriesimport/schema/importer.sql`）；SQLite 方言和具体排版以 `modules/storage/schema/metadata.sql` 为基准
 - **关键字与缩进**：SQL 关键字大写，使用 4 个空格缩进，不使用 Tab，不保留行尾空白，文件以单个换行结尾
 - **表定义**：`CREATE TABLE` 的左括号留在声明行；每个字段和表级约束独占一行；字段在前，`CHECK`、`FOREIGN KEY`、`UNIQUE`、`PRIMARY KEY` 等表级约束在后；除最后一项外均以逗号结尾
 - **括号与逗号**：对象名或约束关键字与左括号之间保留一个空格，例如 `t_table (c_id)`、`PRIMARY KEY (c_id)`、`REFERENCES t_table (c_id)`；逗号后保留一个空格
@@ -32,6 +32,9 @@
 - **触发器**：触发器名、`BEFORE`/`AFTER`、`FOR EACH ROW`、`WHEN`、`BEGIN`、`END` 分行书写；触发器体使用 4 个空格缩进，只保留原逻辑实际需要的子句
 - **语句间距**：表定义与其首个索引之间空一行；索引组与下一张表或触发器之间空一行；不要使用多个连续空行
 - **注释**：使用 `--` 注释说明业务含义或表分区，避免无意义注释和依赖尾随空格的视觉对齐
+- **时间戳统一 Unix 毫秒整数**：全仓 SQLite 表不再使用 `DATETIME` 或 `CURRENT_TIMESTAMP`，所有墙钟时间列统一用 `INTEGER` 存储 Unix 毫秒；非空默认值统一写成 `INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))`，`c_mtime` 触发器保持 `WHEN NEW.c_mtime = OLD.c_mtime`，触发器体使用 `CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)`
+- **可空时间列保留可空语义**：表达“尚未发生”的时间列（如 `c_deleted_at`、`c_closed_at`、`c_confirmed_at`、`c_triggered_at`、暂存库 `exported_at`/`remote_verified_at` 等）若查询 SQL 依赖 `IS NULL` 语义，须保留可空（`INTEGER`），不得一刀切改为 `NOT NULL DEFAULT 0`
+- **GORM 模型毫秒防坑**：GORM 对名为 `CreatedAt`/`UpdatedAt` 的整数（`int64`）字段默认自动填**秒**；所有 GORM 模型中的整数时间字段必须显式标注 `autoCreateTime:milli` / `autoUpdateTime:milli`，或在写入路径显式赋值 `UnixMilli()`，绝不依赖 GORM 默认秒级自动填充
 - **变更边界**：纯格式调整不得修改 SQL token、约束、默认值、索引条件、触发器行为或其他 DDL 语义
 - **提交前校验**：所有 schema 文件必须能逐个载入空 SQLite 数据库，并执行 `git diff --check`；纯格式调整还需确认格式化前后 SQL token 等价
 
@@ -40,7 +43,9 @@ CREATE TABLE IF NOT EXISTS t_examples (
     c_id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
     c_name TEXT NOT NULL,
     c_status TEXT NOT NULL DEFAULT 'active',
-    c_mtime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    c_deleted_at INTEGER,
+    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
+    c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     CHECK (c_status IN ('active', 'disabled')),
     UNIQUE (c_name)
 );
@@ -52,7 +57,7 @@ AFTER UPDATE ON t_examples
 FOR EACH ROW
 WHEN NEW.c_mtime = OLD.c_mtime
 BEGIN
-    UPDATE t_examples SET c_mtime = CURRENT_TIMESTAMP WHERE c_id = OLD.c_id;
+    UPDATE t_examples SET c_mtime = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE c_id = OLD.c_id;
 END;
 ```
 

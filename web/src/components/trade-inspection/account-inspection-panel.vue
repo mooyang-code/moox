@@ -15,17 +15,17 @@
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import type { TradingAccount } from "@/api/trade/types";
+import type { ExchangeInspection, TradingAccount } from "@/api/trade/types";
 import InspectionResult from "./inspection-result.vue";
 import { useDisplayZone } from "@/hooks/useDisplayZone";
-import { accountModeLabel, fromStoredInspection, type InspectionView } from "./inspection";
+import { accountModeLabel, fromInspection, type InspectionView } from "./inspection";
 import { runReinspect } from "./inspection-actions";
 
 defineOptions({ name: "TradeAccountInspectionPanel" });
 
 // 执行账户的检测展示：账户类型、最近一次检测结果和“重新检测”。交易账户列表的“执行账户”页签里，每个账户展开后挂一个。
-// accountId 是执行账户 ID，inspectionJson 是账户里存的最近一次检测结果（TradingAccount.inspection_json）。
-const props = defineProps<{ accountId: string; inspectionJson?: string }>();
+// accountId 是执行账户 ID，inspection 是账户上最近一次检测的强类型结果（TradingAccount.inspection）。
+const props = defineProps<{ accountId: string; inspection?: ExchangeInspection }>();
 // 检测时间：交易页按当前空间的时区
 const displayZone = useDisplayZone();
 const emit = defineEmits<{ updated: [account: TradingAccount | null] }>();
@@ -36,7 +36,7 @@ const failed = ref(false);
 // 重新检测后用返回的结果（检测没完成时是保留的上次结果）；还没点过时用账户里存的。
 const fresh = ref<InspectionView | null>(null);
 
-const view = computed<InspectionView | null>(() => fresh.value ?? fromStoredInspection(props.inspectionJson));
+const view = computed<InspectionView | null>(() => fresh.value ?? (props.inspection ? fromInspection(props.inspection) : null));
 const messageType = computed(() => (failed.value ? "warning" : "info"));
 
 async function reinspect() {

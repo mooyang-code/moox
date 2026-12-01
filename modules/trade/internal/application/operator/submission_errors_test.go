@@ -8,7 +8,6 @@ import (
 	"time"
 
 	orderapp "github.com/mooyang-code/moox/modules/trade/internal/application/order"
-	operatordomain "github.com/mooyang-code/moox/modules/trade/internal/domain/operator"
 	orderdomain "github.com/mooyang-code/moox/modules/trade/internal/domain/order"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/tradingaccount"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
@@ -36,7 +35,7 @@ func (a rejectedSubmissionAdapter) PlaceOrder(context.Context, exchange.OrderReq
 type databaseSubmissionSyncer struct{ store *store.Store }
 
 func (s databaseSubmissionSyncer) SyncAccount(ctx context.Context, id string) error {
-	return s.store.DBForTest().WithContext(ctx).Exec("UPDATE t_trading_accounts SET c_mtime=CURRENT_TIMESTAMP WHERE c_trading_account_id=?", id).Error
+	return s.store.DBForTest().WithContext(ctx).Exec("UPDATE t_trading_accounts SET c_mtime = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE c_trading_account_id = ?", id).Error
 }
 
 func TestSubmissionJoinedExchangeAndSyncDatabaseFailurePreservesRejection(t *testing.T) {
@@ -62,7 +61,7 @@ func TestSubmissionJoinedExchangeAndSyncDatabaseFailurePreservesRejection(t *tes
 	require.Equal(t, "0", child.RemainingReservedQuantity)
 	action, err := f.store.GetOperatorAction(context.Background(), result.Action.SpaceID, result.Action.ActionID)
 	require.NoError(t, err)
-	require.Equal(t, string(operatordomain.StatusFailed), action.Status)
+	require.Equal(t, store.ActionStatusFailed, action.Status)
 }
 
 type deadlineOrders struct{ OrderService }
@@ -103,7 +102,7 @@ func TestSubmissionAllErrorLeavesMustBeAccountLocal(t *testing.T) {
 	dbErr := errors.New("sync database unavailable")
 	require.False(t, submissionAccountError(errors.Join(accountErr, dbErr)))
 	require.True(t, submissionAccountError(errors.Join(accountErr, tradingaccount.ErrAccountNotExecutable)))
-	require.ErrorIs(t, submissionRecoveryError(ManualOrderResult{Action: store.OperatorActionRecord{Status: string(operatordomain.StatusRunning)}}, errors.Join(submissionDeferredError{cause: accountErr}, dbErr)), dbErr)
+	require.ErrorIs(t, submissionRecoveryError(ManualOrderResult{Action: store.OperatorActionRecord{Status: store.ActionStatusRunning}}, errors.Join(submissionDeferredError{cause: accountErr}, dbErr)), dbErr)
 }
 
 func TestSubmissionCanceledDependenciesStillPersistDiagnostics(t *testing.T) {
@@ -144,7 +143,7 @@ func TestSubmissionCanceledDependenciesStillPersistDiagnostics(t *testing.T) {
 			persisted, err := f.store.GetOperatorAction(context.Background(), command.SpaceID, command.ActionID)
 			require.NoError(t, err)
 			require.Contains(t, persisted.LastError, context.DeadlineExceeded.Error())
-			require.Equal(t, string(operatordomain.StatusRunning), persisted.Status)
+			require.Equal(t, store.ActionStatusRunning, persisted.Status)
 		})
 	}
 }

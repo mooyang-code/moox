@@ -26,12 +26,12 @@ func TestComponentStatusSinceSurvivesRestartAndChangesOnlyOnTransition(t *testin
 	require.NoError(t, repo.Reconcile(t.Context(), rows, now.Add(time.Minute)))
 	got, err := repo.List(t.Context())
 	require.NoError(t, err)
-	require.Equal(t, now, got[0].SinceAt)
+	require.Equal(t, now.UnixMilli(), got[0].SinceAt)
 	rows[0].Status = "healthy"
 	require.NoError(t, repo.Reconcile(t.Context(), rows, now.Add(2*time.Minute)))
 	got, err = repo.List(t.Context())
 	require.NoError(t, err)
-	require.Equal(t, now.Add(2*time.Minute), got[0].SinceAt)
+	require.Equal(t, now.Add(2*time.Minute).UnixMilli(), got[0].SinceAt)
 	rows[0].Status = "down"
 	require.NoError(t, repo.Reconcile(t.Context(), rows, now))
 	got, err = repo.List(t.Context())

@@ -1,7 +1,5 @@
 package sysdeploy
 
-import "time"
-
 type HostRecord struct {
 	HostID         string `gorm:"column:c_host_id;primaryKey"`
 	Label          string `gorm:"column:c_label"`
@@ -17,19 +15,19 @@ type HostRecord struct {
 	SSHUser        string `gorm:"column:c_ssh_user"`
 	SSHFingerprint string `gorm:"column:c_ssh_fingerprint"`
 	// SignPublicKey 是这台主机的签名公钥（base64）；主机同步不改它，只有签发身份包时写入。
-	SignPublicKey string    `gorm:"column:c_sign_public_key"`
-	CreatedAt     time.Time `gorm:"column:c_ctime;autoCreateTime"`
-	UpdatedAt     time.Time `gorm:"column:c_mtime;autoUpdateTime"`
+	SignPublicKey string `gorm:"column:c_sign_public_key"`
+	CreatedAt     int64  `gorm:"column:c_ctime;autoCreateTime:milli"`
+	UpdatedAt     int64  `gorm:"column:c_mtime;autoUpdateTime:milli"`
 }
 
 func (HostRecord) TableName() string { return "t_hosts" }
 
 type DeploymentRecord struct {
-	HostID      string    `gorm:"column:c_host_id;primaryKey"`
-	ComponentID string    `gorm:"column:c_component_id;primaryKey"`
-	Status      string    `gorm:"column:c_status"`
-	CreatedAt   time.Time `gorm:"column:c_ctime;autoCreateTime"`
-	UpdatedAt   time.Time `gorm:"column:c_mtime;autoUpdateTime"`
+	HostID      string `gorm:"column:c_host_id;primaryKey"`
+	ComponentID string `gorm:"column:c_component_id;primaryKey"`
+	Status      string `gorm:"column:c_status"`
+	CreatedAt   int64  `gorm:"column:c_ctime;autoCreateTime:milli"`
+	UpdatedAt   int64  `gorm:"column:c_mtime;autoUpdateTime:milli"`
 }
 
 func (DeploymentRecord) TableName() string { return "t_deployments" }

@@ -121,7 +121,7 @@ func TestConfirmedAtFollowsEnableConfirmDisableAndEveryReadPath(t *testing.T) {
 	}
 
 	// 表约束兜底：停用的实例不能带确认时间。
-	if err := repo.db.Exec(`UPDATE t_strategy_instances SET c_confirmed_at = CURRENT_TIMESTAMP WHERE c_instance_id = 'trader'`).Error; err == nil {
+	if err := repo.db.Exec(`UPDATE t_strategy_instances SET c_confirmed_at = 1790812800000 WHERE c_instance_id = 'trader'`).Error; err == nil {
 		t.Fatal("停用的实例不应带确认时间")
 	}
 }

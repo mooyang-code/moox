@@ -8,7 +8,6 @@ import (
 
 	equityapp "github.com/mooyang-code/moox/modules/trade/internal/application/equity"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/fundsettings"
-	logicaldomain "github.com/mooyang-code/moox/modules/trade/internal/domain/logicalaccount"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
 	"github.com/stretchr/testify/require"
 )
@@ -299,7 +298,7 @@ func TestStructuralRefreshDoesNotForgeFreshnessAndRollsBackOnFailure(t *testing.
 		return tx.ResumeLogicalAccount("crypto", "la-1")
 	}))
 	_, err = svc.RemoveMember(ctx, "crypto", "la-1", "ta-ready")
-	require.ErrorContains(t, err, logicaldomain.ErrMembershipChange.Error())
+	require.ErrorContains(t, err, store.ErrMembershipChange.Error())
 	cfs, err = s.ReadOnly().ListConfirmedCashflows(ctx, "crypto", []string{"la-1"})
 	require.NoError(t, err)
 	require.Len(t, cfs, 1)

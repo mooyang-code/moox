@@ -201,7 +201,6 @@ func SetConfig(path, target, value string, write bool, keys configcrypt.KeyStore
 		if _, err = topology.ParseSecrets(edited); err != nil {
 			return report, fmt.Errorf("改写后的配置校验没有通过，未写回：%w", err)
 		}
-		edited = stripDeprecatedSecretSections(edited)
 	} else {
 		if _, err = topology.Parse(edited); err != nil {
 			return report, fmt.Errorf("改写后的配置校验没有通过，未写回：%w", err)

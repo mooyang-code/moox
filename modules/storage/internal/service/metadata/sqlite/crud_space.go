@@ -42,10 +42,9 @@ func (s *Store) CreateSpace(ctx context.Context, item *pb.Space) (*pb.Space, err
 		return nil, storeerr.Invalidf("space_id and name are required")
 	}
 	item.Status = defaultStatus(item.GetStatus())
-	nowTime := s.nowUTC()
-	now := sqlTimestampText(nowTime)
-	item.CreatedAt = nowTime.UnixMilli()
-	item.UpdatedAt = nowTime.UnixMilli()
+	nowMs := s.nowUTC().UnixMilli()
+	item.CreatedAt = nowMs
+	item.UpdatedAt = nowMs
 	raw, err := marshal(item)
 	if err != nil {
 		return nil, err
@@ -53,7 +52,7 @@ func (s *Store) CreateSpace(ctx context.Context, item *pb.Space) (*pb.Space, err
 	if _, err := s.db.ExecContext(ctx, `
 		INSERT INTO t_spaces (c_space_id, c_name, c_owner, c_status, c_item_json, c_ctime, c_mtime)
 		VALUES (?, ?, ?, ?, ?, ?, ?)
-	`, item.GetSpaceId(), item.GetName(), item.GetOwner(), item.GetStatus(), raw, now, now); err != nil {
+	`, item.GetSpaceId(), item.GetName(), item.GetOwner(), item.GetStatus(), raw, nowMs, nowMs); err != nil {
 		return nil, err
 	}
 	// The INSERT is committed by the SQLite connection. Do not perform a

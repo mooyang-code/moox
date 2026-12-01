@@ -139,15 +139,15 @@ type replayRow struct {
 	ProgressTime  sql.NullInt64  `gorm:"column:c_progress_time"`
 	MetricsJSON   string         `gorm:"column:c_metrics_json"`
 	Error         string         `gorm:"column:c_error"`
-	CreatedAt     time.Time      `gorm:"column:c_ctime"`
-	UpdatedAt     time.Time      `gorm:"column:c_mtime"`
+	CreatedAt     int64          `gorm:"column:c_ctime;autoCreateTime:milli"`
+	UpdatedAt     int64          `gorm:"column:c_mtime;autoUpdateTime:milli"`
 }
 
 func (r replayRow) replay() Replay {
 	replay := Replay{
 		ReplayID: r.ReplayID, StrategyID: nullableString(r.StrategyID), InstanceID: nullableString(r.InstanceID), SessionID: nullableString(r.SessionID), DSLYaml: r.DSLYaml, DSLHash: r.DSLHash, Calendar: r.Calendar, Bar: r.Bar, SpaceID: r.SpaceID, Input: r.Input,
 		StartTime: fromMillis(r.StartTime), EndTime: fromMillis(r.EndTime), SpotFeeBps: r.SpotFeeBps, SwapFeeBps: r.SwapFeeBps, SlippageBps: r.SlippageBps, FundingColumn: r.FundingColumn, MembersJSON: r.MembersJSON.String, Status: r.Status,
-		MetricsJSON: json.RawMessage(r.MetricsJSON), Error: r.Error, CreatedAt: r.CreatedAt.UTC(), UpdatedAt: r.UpdatedAt.UTC(),
+		MetricsJSON: json.RawMessage(r.MetricsJSON), Error: r.Error, CreatedAt: fromMillis(r.CreatedAt), UpdatedAt: fromMillis(r.UpdatedAt),
 	}
 	if r.ProgressTime.Valid {
 		at := fromMillis(r.ProgressTime.Int64)
@@ -281,7 +281,8 @@ func (s *Store) CreateReplay(ctx context.Context, replay Replay) error {
 		if active >= MaxActiveReplays {
 			return fmt.Errorf("空间 %s 已有 %d 个排队或运行中的回放，请等它们完成或取消后再发起", replay.SpaceID, active)
 		}
-		return tx.Exec(sqlInsertReplay, replay.ReplayID, stringValue(replay.StrategyID), stringValue(replay.InstanceID), stringValue(replay.SessionID), replay.DSLYaml, replay.DSLHash, replay.Calendar, bar, replay.SpaceID, string(tasksJSON), input, millis(replay.StartTime), millis(replay.EndTime), replay.SpotFeeBps, replay.SwapFeeBps, replay.SlippageBps, replay.FundingColumn, membersJSON, string(factorsJSON), now, now).Error
+		nowMs := millis(now)
+		return tx.Exec(sqlInsertReplay, replay.ReplayID, stringValue(replay.StrategyID), stringValue(replay.InstanceID), stringValue(replay.SessionID), replay.DSLYaml, replay.DSLHash, replay.Calendar, bar, replay.SpaceID, string(tasksJSON), input, millis(replay.StartTime), millis(replay.EndTime), replay.SpotFeeBps, replay.SwapFeeBps, replay.SlippageBps, replay.FundingColumn, membersJSON, string(factorsJSON), nowMs, nowMs).Error
 	})
 }
 
@@ -344,7 +345,8 @@ func (s *Store) ClaimNextReplay(ctx context.Context, at time.Time) (Replay, bool
 		if row.ReplayID == "" {
 			return nil
 		}
-		result := tx.Exec(sqlClaimReplay, now, row.ReplayID)
+		nowMs := millis(now)
+		result := tx.Exec(sqlClaimReplay, nowMs, row.ReplayID)
 		if result.Error != nil {
 			return result.Error
 		}
@@ -352,7 +354,7 @@ func (s *Store) ClaimNextReplay(ctx context.Context, at time.Time) (Replay, bool
 			return nil
 		}
 		row.Status = ReplayRunning
-		row.UpdatedAt = now
+		row.UpdatedAt = nowMs
 		claimed = row.replay()
 		found = true
 		return nil
@@ -377,7 +379,7 @@ func (s *Store) FinishReplay(ctx context.Context, replayID, status string, metri
 		}
 		metrics = string(metricsJSON)
 	}
-	result := s.db.WithContext(ctx).Exec(sqlFinishReplay, status, metrics, errText, now, replayID)
+	result := s.db.WithContext(ctx).Exec(sqlFinishReplay, status, metrics, errText, millis(now), replayID)
 	if result.Error != nil {
 		return result.Error
 	}
@@ -397,7 +399,7 @@ func (s *Store) RecordCancelledReplayMetrics(ctx context.Context, replayID strin
 	if err := json.Unmarshal(metricsJSON, &object); err != nil || object == nil {
 		return errors.New("回放指标必须是 JSON 对象")
 	}
-	return s.db.WithContext(ctx).Exec(sqlRecordCancelledReplayMetrics, string(metricsJSON), now, replayID).Error
+	return s.db.WithContext(ctx).Exec(sqlRecordCancelledReplayMetrics, string(metricsJSON), millis(now), replayID).Error
 }
 
 // CancelReplay 取消 queued 或 running 的回放；运行中的任务由执行循环在下一期检查状态后停止。
@@ -406,7 +408,7 @@ func (s *Store) CancelReplay(ctx context.Context, replayID string, at time.Time)
 	if err != nil {
 		return err
 	}
-	result := s.db.WithContext(ctx).Exec(sqlCancelReplay, now, replayID)
+	result := s.db.WithContext(ctx).Exec(sqlCancelReplay, millis(now), replayID)
 	if result.Error != nil {
 		return result.Error
 	}
@@ -441,7 +443,7 @@ func (s *Store) MarkRunningReplaysInterrupted(ctx context.Context, at time.Time)
 	if err != nil {
 		return 0, err
 	}
-	result := s.db.WithContext(ctx).Exec(sqlMarkRunningReplaysInterrupted, now)
+	result := s.db.WithContext(ctx).Exec(sqlMarkRunningReplaysInterrupted, millis(now))
 	return result.RowsAffected, result.Error
 }
 
@@ -514,7 +516,7 @@ func (s *Store) AppendReplayChunk(ctx context.Context, replayID string, bars []R
 				return err
 			}
 		}
-		return tx.Exec(sqlUpdateReplayProgress, millis(progress), now, replayID).Error
+		return tx.Exec(sqlUpdateReplayProgress, millis(progress), millis(now), replayID).Error
 	})
 }
 

@@ -133,3 +133,20 @@ func (r *SubjectExclusionRepository) Active(ctx context.Context, spaceID string,
 	}
 	return result, nil
 }
+
+// CleanupExpired 删除在 now 时刻已过期的排除条目（c_expires_at IS NOT NULL AND c_expires_at <= now）；
+// 永不过期（c_expires_at IS NULL）或尚未到期的条目保留。spaceID 为空时清理全部空间，非空时仅清理该空间。
+func (r *SubjectExclusionRepository) CleanupExpired(ctx context.Context, spaceID string, now time.Time) (int64, error) {
+	if r == nil || r.db == nil {
+		return 0, fmt.Errorf("subject exclusion repository is not initialized")
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	query := r.db.WithContext(ctx).Where("c_expires_at IS NOT NULL AND c_expires_at <= ?", toUnixMilli(now))
+	if spaceID = strings.ToLower(strings.TrimSpace(spaceID)); spaceID != "" {
+		query = query.Where("c_space_id = ?", spaceID)
+	}
+	result := query.Delete(&subjectExclusionRow{})
+	return result.RowsAffected, result.Error
+}

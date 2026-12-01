@@ -153,3 +153,29 @@ func TestRestorePartitionsKeepsTheRemoteFields(t *testing.T) {
 		t.Fatal("有对象键却没有 sha256 的登记应报错")
 	}
 }
+
+// 未校验分区（remote_sha256 与 file_sha256 相同但 remote_verified_at 为 NULL）不得当成已复制：
+// Replicated() 返回 false，PendingUploads 仍返回它，ReplicatedPartitions 不包含它。
+func TestUnverifiedPartitionIsNotTreatedAsReplicated(t *testing.T) {
+	s, ctx, task := openTest(t), context.Background(), klineTask()
+	p := exported(t, s, task, day0.Add(time.Hour), "crypto/ds_1m/2026/20261015.csv.gz", "sha-unverified")
+	// 仅记入 UploadedAt 与匹配 SHA256，VerifiedAt 为零值（SQL NULL）。
+	if ok, err := s.MarkUploaded(ctx, "crypto", "ds_1m", p.Key, "sha-unverified", Remote{
+		Key: "k1", ETag: "e1", UploadedAt: now0,
+	}); err != nil || !ok {
+		t.Fatalf("MarkUploaded: ok=%v err=%v", ok, err)
+	}
+	got, ok, err := s.Partition(ctx, "crypto", "ds_1m", p.Key)
+	if err != nil || !ok {
+		t.Fatalf("Partition: ok=%v err=%v", ok, err)
+	}
+	if got.Replicated() {
+		t.Fatalf("remote_verified_at 为空时 Replicated() 必须为 false: %+v", got.Remote)
+	}
+	if pending, err := s.PendingUploads(ctx, "crypto", "ds_1m", now0); err != nil || len(pending) != 1 || pending[0].Key != p.Key {
+		t.Fatalf("未校验分区必须仍在待上传队列中: pending=%+v err=%v", pending, err)
+	}
+	if refs, err := s.ReplicatedPartitions(ctx, 10); err != nil || len(refs) != 0 {
+		t.Fatalf("未校验分区不得出现在 ReplicatedPartitions 中: refs=%+v err=%v", refs, err)
+	}
+}

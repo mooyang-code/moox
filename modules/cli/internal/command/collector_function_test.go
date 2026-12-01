@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/mooyang-code/moox/modules/cli/internal/rpcclient"
+	collectorpb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -105,25 +105,25 @@ func TestCollectorFunctionDeleteReportsResultsWithNamespaces(t *testing.T) {
 	})
 	require.ErrorContains(t, err, "1 个函数没删成")
 	var summary struct {
-		Results []rpcclient.CloudFunctionDeletion `json:"results"`
-		Note    string                            `json:"note"`
+		Results []*collectorpb.CloudFunctionDeletion `json:"results"`
+		Note    string                               `json:"note"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(stdout), &summary))
 	require.Len(t, summary.Results, 3)
-	assert.Equal(t, "legacy", summary.Results[1].Namespace)
+	assert.Equal(t, "legacy", summary.Results[1].GetNamespace())
 	assert.Contains(t, summary.Note, "1 个函数还在删")
 	var body map[string]any
 	require.NoError(t, json.Unmarshal(gateway.bodies["DeleteCloudFunctions"], &body))
 	assert.Equal(t, "crypto", body["space_id"])
 	assert.Equal(t, []any{"f-001", "f-009"}, body["names"])
-	assert.Equal(t, false, body["dry_run"], "--yes 真删")
+	assert.NotEqual(t, true, body["dry_run"], "--yes 真删")
 	assert.NotContains(t, gateway.methods, "ListCloudFunctions", "--yes 直接删，不先读回")
 }
 
 // probe-egress：汇总不同的出口 IP；有探测失败的返回错误。
 func TestCollectorFunctionProbeSummarisesDistinctEgressIPs(t *testing.T) {
-	report := buildCollectorProbeReport("stockcn", []rpcclient.FunctionEgress{
-		{Name: "a", IP: "198.51.100.2"}, {Name: "b", IP: "198.51.100.1"}, {Name: "c", IP: "198.51.100.2"}, {Name: "d", Error: "超时"},
+	report := buildCollectorProbeReport("stockcn", []*collectorpb.FunctionEgress{
+		{Name: "a", Ip: "198.51.100.2"}, {Name: "b", Ip: "198.51.100.1"}, {Name: "c", Ip: "198.51.100.2"}, {Name: "d", Error: "超时"},
 	})
 	assert.Equal(t, []string{"198.51.100.1", "198.51.100.2"}, report.DistinctOutboundIPs)
 	assert.Equal(t, 2, report.DistinctCount)

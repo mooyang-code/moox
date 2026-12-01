@@ -108,7 +108,7 @@ func TestValidateSCFPackageZipRejectsDuplicatePaths(t *testing.T) {
 	require.NoError(t, err)
 	zw := zip.NewWriter(file)
 	for range 2 {
-		require.NoError(t, addZipBytes(zw, testfixture.LinuxExecutable(elf.EM_X86_64), "main", 0o755))
+		require.NoError(t, addTestZipBytes(zw, testfixture.LinuxExecutable(elf.EM_X86_64), "main", 0o755))
 	}
 	require.NoError(t, zw.Close())
 	require.NoError(t, file.Close())
@@ -134,7 +134,7 @@ func TestValidateSCFPackageZipRequiresExecutableLinuxMain(t *testing.T) {
 			file, err := os.Create(path)
 			require.NoError(t, err)
 			zw := zip.NewWriter(file)
-			require.NoError(t, addZipBytes(zw, tc.content, "main", tc.mode))
+			require.NoError(t, addTestZipBytes(zw, tc.content, "main", tc.mode))
 			require.NoError(t, zw.Close())
 			require.NoError(t, file.Close())
 			err = ValidateSCFPackageZip(path)
@@ -148,7 +148,7 @@ func TestValidateSCFPackageZipRequiresExecutableLinuxMain(t *testing.T) {
 			file, err := os.Create(path)
 			require.NoError(t, err)
 			zw := zip.NewWriter(file)
-			require.NoError(t, addZipBytes(zw, testfixture.LinuxExecutable(machine), "main", 0o755))
+			require.NoError(t, addTestZipBytes(zw, testfixture.LinuxExecutable(machine), "main", 0o755))
 			require.NoError(t, zw.Close())
 			require.NoError(t, file.Close())
 			require.NoError(t, ValidateSCFPackageZip(path))
@@ -171,9 +171,20 @@ func writeTestPackage(t *testing.T, files map[string][]byte) string {
 		if name == "main" {
 			mode = 0o755
 		}
-		require.NoError(t, addZipBytes(zw, content, name, mode))
+		require.NoError(t, addTestZipBytes(zw, content, name, mode))
 	}
 	require.NoError(t, zw.Close())
 	require.NoError(t, file.Close())
 	return path
+}
+
+func addTestZipBytes(zw *zip.Writer, content []byte, dst string, mode os.FileMode) error {
+	header := &zip.FileHeader{Name: filepath.ToSlash(dst), Method: zip.Deflate}
+	header.SetMode(mode)
+	writer, err := zw.CreateHeader(header)
+	if err != nil {
+		return err
+	}
+	_, err = writer.Write(content)
+	return err
 }

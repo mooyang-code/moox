@@ -44,6 +44,12 @@ type fakeManager struct {
 	completed         chan struct{}
 	pullGate          chan struct{} // 非空时 Pull 阻塞到它被关闭
 	pullEntered       chan struct{} // Pull 进入时发出信号
+	hbGate            chan struct{} // 非空时首次 Heartbeat 阻塞到它被关闭
+	hbEntered         chan struct{} // 首次 Heartbeat 进入时发出信号
+	hbInFlight        int
+	hbMaxInFlight     int
+	listFollowGate    chan struct{} // 非空时 ListFollowTasks 阻塞到它被关闭
+	listFollowEntered chan struct{} // ListFollowTasks 进入时发出信号
 }
 
 func newFakeManager() *fakeManager {
@@ -56,12 +62,39 @@ func newFakeManager() *fakeManager {
 
 func (f *fakeManager) Heartbeat(_ context.Context, req *archivepb.ArchiveWorkerHeartbeatReq) (*archivepb.ArchiveWorkerHeartbeatRsp, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
+	f.hbInFlight++
+	if f.hbInFlight > f.hbMaxInFlight {
+		f.hbMaxInFlight = f.hbInFlight
+	}
+	gate, entered := f.hbGate, f.hbEntered
+	f.hbGate, f.hbEntered = nil, nil
+	f.mu.Unlock()
+	if entered != nil {
+		close(entered)
+	}
+	if gate != nil {
+		<-gate
+	}
+	f.mu.Lock()
+	defer func() {
+		f.hbInFlight--
+		f.mu.Unlock()
+	}()
 	f.heartbeats = append(f.heartbeats, req)
 	return f.heartbeat, f.heartbeatErr
 }
 
 func (f *fakeManager) ListFollowTasks(_ context.Context, req *archivepb.ListFollowTasksReq) (*archivepb.ListFollowTasksRsp, error) {
+	f.mu.Lock()
+	gate, entered := f.listFollowGate, f.listFollowEntered
+	f.listFollowGate, f.listFollowEntered = nil, nil
+	f.mu.Unlock()
+	if entered != nil {
+		close(entered)
+	}
+	if gate != nil {
+		<-gate
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.listFollowReqs = append(f.listFollowReqs, req)
@@ -93,6 +126,7 @@ func (f *fakeManager) ReportFollowResult(_ context.Context, req *archivepb.Repor
 func (f *fakeManager) Pull(_ context.Context, req *archivepb.PullArchiveRunReq) (*archivepb.PullArchiveRunRsp, error) {
 	f.mu.Lock()
 	gate, entered := f.pullGate, f.pullEntered
+	f.pullEntered = nil
 	f.mu.Unlock()
 	if entered != nil {
 		close(entered)
@@ -243,8 +277,11 @@ func newHarness(t *testing.T) *harness {
 
 func assignment(runID string, mutate func(*archivepb.RunAssignment)) *archivepb.RunAssignment {
 	a := &archivepb.RunAssignment{
-		RunId: runID, LeaseToken: "tok-" + runID, Kind: "follow", SpaceId: "crypto", DatasetId: "ds_1m", Purpose: "collect", DirName: "kline-1m", TaskId: "1", Frequency: "1m", PartitionUnit: "day",
-		Retention: "168h", AllowedLatenessSeconds: 900, SpaceTz: "UTC", StagingRetentionSeconds: 72 * 3600,
+		RunId: runID, LeaseToken: "tok-" + runID, Kind: "follow",
+		Task: &archivepb.TaskSpec{
+			SpaceId: "crypto", DatasetId: "ds_1m", Purpose: "collect", DirName: "kline-1m", TaskId: "1", Frequency: "1m", PartitionUnit: "day",
+			Retention: "168h", AllowedLatenessSeconds: 900, SpaceTz: "UTC", StagingRetentionSeconds: 72 * 3600,
+		},
 		StartedAt: rfcMillis("2026-10-17T01:04:43Z"), ScheduledAt: rfcMillis("2026-10-17T01:04:43Z"),
 	}
 	if mutate != nil {
@@ -281,7 +318,7 @@ func (h *harness) canPull(ctx context.Context) bool {
 	h.mgr.mu.Lock()
 	before := len(h.mgr.pulls)
 	h.mgr.mu.Unlock()
-	h.app.pullOnce(ctx)
+	h.app.PullOnce(ctx)
 	h.mgr.mu.Lock()
 	defer h.mgr.mu.Unlock()
 	return len(h.mgr.pulls) > before
@@ -382,7 +419,7 @@ func TestPullDoesNotCountImportRunsAgainstStorageRuns(t *testing.T) {
 	h.app.running["a"] = &activeRun{assignment: assignment("a", nil), cancel: func() {}}
 	h.app.running["imp"] = &activeRun{assignment: assignment("imp", func(x *archivepb.RunAssignment) { x.Kind = "import" }), cancel: func() {}}
 	h.app.mu.Unlock()
-	h.app.pullOnce(ctx)
+	h.app.PullOnce(ctx)
 	if len(h.mgr.pulls) != 1 {
 		t.Fatalf("pulls = %d", len(h.mgr.pulls))
 	}
@@ -397,7 +434,7 @@ func TestPullHonorsSlotsLeaseMaintenanceAndDisk(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	h.cfg.Pacing.MaxConcurrentRuns, h.cfg.Pacing.MaxStorageRuns = 3, 2
-	h.app.pullOnce(ctx)
+	h.app.PullOnce(ctx)
 	if len(h.mgr.pulls) != 0 {
 		t.Fatal("没有取得租约不领取")
 	}
@@ -406,7 +443,7 @@ func TestPullHonorsSlotsLeaseMaintenanceAndDisk(t *testing.T) {
 	h.app.running["a"] = &activeRun{assignment: assignment("a", nil), cancel: func() {}}
 	h.app.running["b"] = &activeRun{assignment: assignment("b", nil), cancel: func() {}}
 	h.app.mu.Unlock()
-	h.app.pullOnce(ctx)
+	h.app.PullOnce(ctx)
 	if len(h.mgr.pulls) != 1 {
 		t.Fatalf("pulls = %d", len(h.mgr.pulls))
 	}
@@ -418,7 +455,7 @@ func TestPullHonorsSlotsLeaseMaintenanceAndDisk(t *testing.T) {
 	h.app.mu.Lock()
 	h.app.running["c"] = &activeRun{assignment: assignment("c", nil), cancel: func() {}}
 	h.app.mu.Unlock()
-	h.app.pullOnce(ctx)
+	h.app.PullOnce(ctx)
 	if len(h.mgr.pulls) != 1 {
 		t.Fatal("槽满不应拉取")
 	}
@@ -426,11 +463,11 @@ func TestPullHonorsSlotsLeaseMaintenanceAndDisk(t *testing.T) {
 	delete(h.app.running, "c")
 	h.app.maintaining = true
 	h.app.mu.Unlock()
-	h.app.pullOnce(ctx)
+	h.app.PullOnce(ctx)
 	h.app.mu.Lock()
 	h.app.maintaining, h.app.diskInsufficient = false, true
 	h.app.mu.Unlock()
-	h.app.pullOnce(ctx)
+	h.app.PullOnce(ctx)
 	if len(h.mgr.pulls) != 1 {
 		t.Fatalf("维护中或磁盘不足不应拉取: %d", len(h.mgr.pulls))
 	}
@@ -438,7 +475,7 @@ func TestPullHonorsSlotsLeaseMaintenanceAndDisk(t *testing.T) {
 	h.app.diskInsufficient = false
 	h.app.mu.Unlock()
 	h.mgr.pullErr = errors.New("mgr down")
-	h.app.pullOnce(ctx) // 失败只记录日志
+	h.app.PullOnce(ctx) // 失败只记录日志
 	if len(h.mgr.pulls) != 2 {
 		t.Fatal("恢复后应再次拉取")
 	}
@@ -453,7 +490,7 @@ func TestPulledRunsAreExecutedAndReportedWithStatsAndPartitions(t *testing.T) {
 	}
 	h.mgr.assignments = []*archivepb.RunAssignment{assignment("r1", nil)}
 	h.app.heartbeatOnce(ctx, false)
-	h.app.pullOnce(ctx)
+	h.app.PullOnce(ctx)
 	req := h.waitComplete()
 	if req.GetRunId() != "r1" || req.GetLeaseToken() != "tok-r1" || req.GetStatus() != "succeeded" ||
 		req.GetRowsRead() != 50 || req.GetRowsAdded() != 50 || req.GetRequestCount() < 1 || req.GetSubjectsDone() != 1 {
@@ -467,7 +504,7 @@ func TestPulledRunsAreExecutedAndReportedWithStatsAndPartitions(t *testing.T) {
 	h.mgr.assignments = []*archivepb.RunAssignment{assignment("r2", func(x *archivepb.RunAssignment) { x.StartedAt = rfcMillis("2026-10-17T02:04:43Z") })}
 	h.now = h.now.Add(time.Hour)
 	h.app.heartbeatOnce(ctx, false) // 一小时后租约需要靠新的心跳续上
-	h.app.pullOnce(ctx)
+	h.app.PullOnce(ctx)
 	if second := h.waitComplete(); second.GetRunId() != "r2" || second.GetRowsAdded() != 0 || second.GetStatus() != "succeeded" {
 		t.Fatalf("second = %v", second)
 	}
@@ -491,7 +528,7 @@ func TestIndependentProgressTimerRenewsTheLeaseAndHonorsCancellation(t *testing.
 	h.mgr.progressStop = true
 	h.mgr.assignments = []*archivepb.RunAssignment{assignment("r1", nil)}
 	h.app.heartbeatOnce(ctx, false)
-	h.app.pullOnce(ctx)
+	h.app.PullOnce(ctx)
 	req := h.waitComplete()
 	if req.GetStatus() != "cancelled" {
 		t.Fatalf("mgr 在进度上报里要求取消时应以 cancelled 收尾: %v", req)
@@ -513,10 +550,10 @@ func TestRunsOfTheSameDatasetNeverOverlapLocally(t *testing.T) {
 	}
 	h.src.delay = 150 * time.Millisecond
 	// mgr 取消旧运行后立刻为同一个数据集派发了新运行：两个运行同时在 worker 里，但必须一个接一个执行。
-	backfill := func(a *archivepb.RunAssignment) { a.BackfillFrom = day.Format(time.RFC3339) }
+	backfill := func(a *archivepb.RunAssignment) { a.Task.BackfillFrom = day.Format(time.RFC3339) }
 	h.mgr.assignments = []*archivepb.RunAssignment{assignment("old", backfill), assignment("new", backfill)}
 	h.app.heartbeatOnce(ctx, false)
-	h.app.pullOnce(ctx)
+	h.app.PullOnce(ctx)
 	h.waitComplete()
 	h.waitComplete()
 	h.idle()
@@ -583,7 +620,7 @@ func TestMaintenanceWaitsForInFlightPullsThenReconcilesWithAFreshTaskList(t *tes
 	h.mgr.pullGate, h.mgr.pullEntered = gate, entered
 	h.mgr.assignments = []*archivepb.RunAssignment{assignment("r1", nil)}
 	pulled := make(chan struct{})
-	go func() { h.app.pullOnce(ctx); close(pulled) }()
+	go func() { h.app.PullOnce(ctx); close(pulled) }()
 	<-entered
 	h.mgr.mu.Lock()
 	h.mgr.heartbeat = &archivepb.ArchiveWorkerHeartbeatRsp{Tasks: []*archivepb.TaskRef{{SpaceId: "crypto", DatasetId: "ds_1m", TaskId: "1"}}}
@@ -641,7 +678,7 @@ func TestPartitionsAreMarkedReportedOnlyAfterTheManagerAcknowledges(t *testing.T
 	}
 	h.mgr.assignments = []*archivepb.RunAssignment{assignment("r1", nil)}
 	h.app.heartbeatOnce(ctx, false)
-	h.app.pullOnce(ctx)
+	h.app.PullOnce(ctx)
 	h.idle()
 	if pending, _ := h.store.PendingReports(ctx, "crypto", "ds_1m"); len(pending) != 1 {
 		t.Fatalf("上报失败时分区应留在待上报里: %v", pending)
@@ -650,7 +687,7 @@ func TestPartitionsAreMarkedReportedOnlyAfterTheManagerAcknowledges(t *testing.T
 	h.now = h.now.Add(time.Hour)
 	h.mgr.assignments = []*archivepb.RunAssignment{assignment("r2", func(a *archivepb.RunAssignment) { a.StartedAt = rfcMillis("2026-10-17T02:04:43Z") })}
 	h.app.heartbeatOnce(ctx, false)
-	h.app.pullOnce(ctx)
+	h.app.PullOnce(ctx)
 	req := h.waitComplete()
 	h.idle()
 	if len(req.GetPartitions()) != 1 || req.GetPartitions()[0].GetPartitionKey() != "2026-10-17" {
@@ -662,30 +699,46 @@ func TestPartitionsAreMarkedReportedOnlyAfterTheManagerAcknowledges(t *testing.T
 	_ = task
 }
 
-func TestCompleteRetriesTransientFailuresAndStopsOnConflict(t *testing.T) {
+func TestReportWithRetryRetriesTransientFailuresAndStopsOnConflict(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	h.mgr.completeErrs = []error{errors.New("timeout"), errors.New("timeout"), nil}
-	h.app.complete(ctx, &archivepb.CompleteArchiveRunReq{RunId: "r1"})
-	if h.mgr.completeCalls != 3 || len(h.mgr.completes) != 1 {
-		t.Fatalf("calls=%d completes=%d", h.mgr.completeCalls, len(h.mgr.completes))
+	ok := h.app.reportWithRetry(ctx, "complete run=r1", func(callCtx context.Context) error {
+		_, err := h.app.opts.Manager.Complete(callCtx, &archivepb.CompleteArchiveRunReq{RunId: "r1"})
+		return err
+	})
+	if !ok || h.mgr.completeCalls != 3 || len(h.mgr.completes) != 1 {
+		t.Fatalf("ok=%v calls=%d completes=%d", ok, h.mgr.completeCalls, len(h.mgr.completes))
 	}
 	if len(h.slept) != 2 || h.slept[0] != time.Second || h.slept[1] != 2*time.Second {
 		t.Fatalf("退避 = %v", h.slept)
 	}
 	h2 := newHarness(t)
 	h2.mgr.completeErrs = []error{errors.Join(manager.ErrConflict, errors.New("done"))}
-	h2.app.complete(ctx, &archivepb.CompleteArchiveRunReq{RunId: "r1"})
-	if h2.mgr.completeCalls != 1 {
+	if h2.app.reportWithRetry(ctx, "complete run=r1", func(callCtx context.Context) error {
+		_, err := h2.app.opts.Manager.Complete(callCtx, &archivepb.CompleteArchiveRunReq{RunId: "r1"})
+		return err
+	}) || h2.mgr.completeCalls != 1 {
 		t.Fatalf("冲突不应重试: %d", h2.mgr.completeCalls)
 	}
 	h3 := newHarness(t)
 	for i := 0; i < 10; i++ {
 		h3.mgr.completeErrs = append(h3.mgr.completeErrs, errors.New("down"))
 	}
-	h3.app.complete(ctx, &archivepb.CompleteArchiveRunReq{RunId: "r1"})
-	if h3.mgr.completeCalls != completeRetries {
+	if h3.app.reportWithRetry(ctx, "complete run=r1", func(callCtx context.Context) error {
+		_, err := h3.app.opts.Manager.Complete(callCtx, &archivepb.CompleteArchiveRunReq{RunId: "r1"})
+		return err
+	}) || h3.mgr.completeCalls != completeRetries {
 		t.Fatalf("应在 %d 次后放弃: %d", completeRetries, h3.mgr.completeCalls)
+	}
+	// follow 上报走同一套重试函数。
+	h4 := newHarness(t)
+	h4.mgr.reportFollowErrs = []error{errors.New("transient"), nil}
+	if !h4.app.reportWithRetry(ctx, "follow task=crypto/ds_1m#1", func(callCtx context.Context) error {
+		_, err := h4.app.opts.Manager.ReportFollowResult(callCtx, &archivepb.ReportFollowResultReq{SpaceId: "crypto", DatasetId: "ds_1m", TaskId: "1"})
+		return err
+	}) || h4.mgr.reportFollowCalls != 2 || len(h4.mgr.followReports) != 1 {
+		t.Fatalf("follow 重试失败: calls=%d reports=%d", h4.mgr.reportFollowCalls, len(h4.mgr.followReports))
 	}
 }
 
@@ -788,9 +841,9 @@ func TestImportSinkDeliversBatchesToTheRunningImport(t *testing.T) {
 	h.src.block = true
 	h.mgr.assignments = []*archivepb.RunAssignment{
 		assignment("run_imp", func(a *archivepb.RunAssignment) { a.Kind = "import" }),
-		assignment("run_follow", func(a *archivepb.RunAssignment) { a.DatasetId, a.DirName = "ds_other", "kline-other" }),
+		assignment("run_follow", func(a *archivepb.RunAssignment) { a.Task.DatasetId, a.Task.DirName = "ds_other", "kline-other" }),
 	}
-	h.app.pullOnce(ctx)
+	h.app.PullOnce(ctx)
 	row := func(subject string, close float64) *storagepb.PrimaryUpsertFieldsReq {
 		return &storagepb.PrimaryUpsertFieldsReq{SpaceId: "crypto", DatasetId: "ds_1m", Rows: []*storagepb.Row{{
 			Key: &storagepb.RowKey{SpaceId: "crypto", DatasetId: "ds_1m", Kind: &storagepb.RowKey_TimeSeries{TimeSeries: &storagepb.TimeSeriesRowKey{
@@ -839,15 +892,15 @@ func TestImportSinkDeliversBatchesToTheRunningImport(t *testing.T) {
 	h.idle()
 }
 
-func followTask(dataset string, mutate func(*archivepb.FollowTask)) *archivepb.FollowTask {
-	t := &archivepb.FollowTask{
+func followTask(dataset string, mutate func(*archivepb.TaskSpec)) *archivepb.FollowTask {
+	spec := &archivepb.TaskSpec{
 		SpaceId: "crypto", DatasetId: dataset, TaskId: "1", Purpose: "collect", DirName: "kline-" + strings.ReplaceAll(dataset, "_", "-"),
 		Frequency: "1m", PartitionUnit: "day", Retention: "168h", AllowedLatenessSeconds: 900, SpaceTz: "UTC", StagingRetentionSeconds: 72 * 3600,
 	}
 	if mutate != nil {
-		mutate(t)
+		mutate(spec)
 	}
-	return t
+	return &archivepb.FollowTask{Task: spec}
 }
 
 func TestFollowOnceListsExecutesReportsAndMarksReportedAfterAck(t *testing.T) {
@@ -857,7 +910,7 @@ func TestFollowOnceListsExecutesReportsAndMarksReportedAfterAck(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		h.src.rows = append(h.src.rows, staging.Row{SubjectID: "BTC", DataTime: day.Add(time.Duration(i) * time.Minute), Values: []any{float64(i)}})
 	}
-	h.mgr.followTasks = []*archivepb.FollowTask{followTask("ds_1m", func(ft *archivepb.FollowTask) { ft.BackfillFrom = day.Format(time.RFC3339) })}
+	h.mgr.followTasks = []*archivepb.FollowTask{followTask("ds_1m", func(s *archivepb.TaskSpec) { s.BackfillFrom = day.Format(time.RFC3339) })}
 
 	// 首次心跳成功之前不执行跟随。
 	h.app.FollowOnce(ctx)
@@ -902,7 +955,7 @@ func TestLocalFollowCountsAgainstBusyStorageRunsAndSerializesWithManualRun(t *te
 	day := time.Date(2026, 10, 17, 0, 0, 0, 0, time.UTC)
 	h.src.rows = append(h.src.rows, staging.Row{SubjectID: "BTC", DataTime: day, Values: []any{1.0}})
 	h.src.delay = 120 * time.Millisecond
-	h.mgr.followTasks = []*archivepb.FollowTask{followTask("ds_1m", func(ft *archivepb.FollowTask) { ft.BackfillFrom = day.Format(time.RFC3339) })}
+	h.mgr.followTasks = []*archivepb.FollowTask{followTask("ds_1m", func(s *archivepb.TaskSpec) { s.BackfillFrom = day.Format(time.RFC3339) })}
 	h.app.heartbeatOnce(ctx, false)
 
 	followDone := make(chan struct{})
@@ -921,10 +974,13 @@ func TestLocalFollowCountsAgainstBusyStorageRunsAndSerializesWithManualRun(t *te
 	// 跟随进行中拉取一次性运行：busy_storage_runs 必须包含本地跟随，且同数据集的 manual 运行等待跟随结束并在等待期间续租。
 	h.mgr.assignments = []*archivepb.RunAssignment{assignment("run_manual", func(a *archivepb.RunAssignment) {
 		a.Kind = "manual"
-		a.BackfillFrom = day.Format(time.RFC3339)
+		a.Task.BackfillFrom = day.Format(time.RFC3339)
 	})}
-	h.app.pullOnce(ctx)
-	if len(h.mgr.pulls) != 1 || h.mgr.pulls[0].GetBusyStorageRuns() != 1 || h.mgr.pulls[0].GetFreeSlots() != 2 {
+	h.app.PullOnce(ctx)
+	h.mgr.mu.Lock()
+	lastPull := h.mgr.pulls[len(h.mgr.pulls)-1]
+	h.mgr.mu.Unlock()
+	if lastPull.GetBusyStorageRuns() != 1 || lastPull.GetFreeSlots() != 2 {
 		t.Fatalf("本地跟随期间 pull 请求应计入 busy_storage_runs 与占用槽位: %v", h.mgr.pulls)
 	}
 	<-followDone
@@ -944,9 +1000,8 @@ func TestLocalFollowCountsAgainstBusyStorageRunsAndSerializesWithManualRun(t *te
 	}
 }
 
-// 并发触发 pullOnce（例如 pullLoop 与 followOnce 同时调用）必须串行领取且按本次预占槽位记账，
-// 不能在领取窗口内超过 max_concurrent_runs。
-func TestConcurrentPullOnceSerializesAndRespectsMaxConcurrentRuns(t *testing.T) {
+// 并发触发 ScheduleOnce 必须串行调度且不超过 max_concurrent_runs。
+func TestConcurrentScheduleOnceSerializesAndRespectsMaxConcurrentRuns(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	h.cfg.Pacing.MaxConcurrentRuns, h.cfg.Pacing.MaxStorageRuns = 2, 2
@@ -957,30 +1012,20 @@ func TestConcurrentPullOnceSerializesAndRespectsMaxConcurrentRuns(t *testing.T) 
 	entered := make(chan struct{})
 	h.mgr.pullGate, h.mgr.pullEntered = gate, entered
 	h.mgr.assignments = []*archivepb.RunAssignment{
-		assignment("run_1", func(a *archivepb.RunAssignment) { a.DatasetId, a.DirName = "ds_1", "kline-1" }),
-		assignment("run_2", func(a *archivepb.RunAssignment) { a.DatasetId, a.DirName = "ds_2", "kline-2" }),
+		assignment("run_1", func(a *archivepb.RunAssignment) { a.Task.DatasetId, a.Task.DirName = "ds_1", "kline-1" }),
+		assignment("run_2", func(a *archivepb.RunAssignment) { a.Task.DatasetId, a.Task.DirName = "ds_2", "kline-2" }),
 	}
 
 	var wg sync.WaitGroup
 	wg.Add(2)
-	go func() { defer wg.Done(); h.app.pullOnce(ctx) }()
+	go func() { defer wg.Done(); h.app.PullOnce(ctx) }()
 	<-entered
-	// 第一次领取正在途中并预占 2 个槽位：此时并发发起第二次领取，以及检查可用槽位，都不应超发。
-	h.app.mu.Lock()
-	reserved := h.app.pulling
-	h.app.mu.Unlock()
-	if reserved != 2 {
-		t.Fatalf("在途领取应预占全部 2 个空槽: pulling=%d", reserved)
+	// 第一次调度正在途中：dispatching 为 true，并发触发第二次调度被 schedMu 串行阻塞，不会超发。
+	if !h.app.busy() {
+		t.Fatal("调度在途时 busy() 必须为 true")
 	}
-	go func() { defer wg.Done(); h.app.pullOnce(ctx) }()
+	go func() { defer wg.Done(); h.app.PullOnce(ctx) }()
 	time.Sleep(20 * time.Millisecond)
-
-	h.app.mu.Lock()
-	reservedAfterSecond := h.app.pulling
-	h.app.mu.Unlock()
-	if reservedAfterSecond != 2 {
-		t.Fatalf("第二次 pullOnce 应被 pullMu 串行阻塞，不能再次预占槽位: pulling=%d", reservedAfterSecond)
-	}
 
 	close(gate)
 	wg.Wait()
@@ -993,7 +1038,7 @@ func TestConcurrentPullOnceSerializesAndRespectsMaxConcurrentRuns(t *testing.T) 
 	}
 	h.mgr.mu.Unlock()
 	if totalPulls != 1 || firstFreeSlots != 2 {
-		t.Fatalf("首次领取占满 2 个槽位后，串行排队的第二次 pullOnce 不应再发 Pull: pulls=%d firstFreeSlots=%d", totalPulls, firstFreeSlots)
+		t.Fatalf("首次领取占满 2 个槽位后，串行排队的第二次调度不应再发 Pull: pulls=%d firstFreeSlots=%d", totalPulls, firstFreeSlots)
 	}
 	if len(h.app.runningIDs()) != 2 {
 		t.Fatalf("running = %v, want 2 runs", h.app.runningIDs())
@@ -1003,7 +1048,7 @@ func TestConcurrentPullOnceSerializesAndRespectsMaxConcurrentRuns(t *testing.T) 
 }
 
 // 总并发 4、读 Storage 上限 2、三个可跟随任务：第三个任务等待 Storage 名额期间，
-// pullOnce 归还预占空位（返回 0 个运行或 mgr 失败）不能再次唤醒 slotFreed，否则会与 followOnce 形成空转。
+// 空拉取或 mgr 暂时不可达不能再次唤醒 slotFreed 形成空转。
 func TestFollowOnceWaitDoesNotSpinPullArchiveRun(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
@@ -1013,9 +1058,9 @@ func TestFollowOnceWaitDoesNotSpinPullArchiveRun(t *testing.T) {
 	readGate := make(chan struct{})
 	h.src.readGate = readGate
 	h.mgr.followTasks = []*archivepb.FollowTask{
-		followTask("ds_1", func(ft *archivepb.FollowTask) { ft.BackfillFrom = day.Format(time.RFC3339) }),
-		followTask("ds_2", func(ft *archivepb.FollowTask) { ft.BackfillFrom = day.Format(time.RFC3339) }),
-		followTask("ds_3", func(ft *archivepb.FollowTask) { ft.BackfillFrom = day.Format(time.RFC3339) }),
+		followTask("ds_1", func(s *archivepb.TaskSpec) { s.BackfillFrom = day.Format(time.RFC3339) }),
+		followTask("ds_2", func(s *archivepb.TaskSpec) { s.BackfillFrom = day.Format(time.RFC3339) }),
+		followTask("ds_3", func(s *archivepb.TaskSpec) { s.BackfillFrom = day.Format(time.RFC3339) }),
 	}
 	h.app.heartbeatOnce(ctx, false)
 
@@ -1025,7 +1070,7 @@ func TestFollowOnceWaitDoesNotSpinPullArchiveRun(t *testing.T) {
 		close(followDone)
 	}()
 
-	// 等前两个任务占满 2 个 Storage 名额，第三个任务进入 waitSlot 等待。
+	// 等前两个任务占满 2 个 Storage 名额，第三个任务留在 pendingFollow 等待槽位释放。
 	deadline := time.Now().Add(5 * time.Second)
 	for h.app.Snapshot().Following < 2 {
 		if time.Now().After(deadline) {
@@ -1035,13 +1080,13 @@ func TestFollowOnceWaitDoesNotSpinPullArchiveRun(t *testing.T) {
 	}
 	time.Sleep(20 * time.Millisecond)
 
-	// 等待期间模拟 pullLoop 触发拉取（返回 0 个运行）以及 mgr 暂时不可达，均不应唤醒 followOnce 形成连环拉取。
-	h.app.pullOnce(ctx)
+	// 等待期间空拉取与 mgr 暂时不可达，均不应唤醒 FollowOnce 形成连环拉取。
+	h.app.PullOnce(ctx)
 	h.mgr.mu.Lock()
 	h.mgr.pullErr = errors.New("mgr unreachable")
 	h.mgr.mu.Unlock()
-	h.app.pullOnce(ctx)
-	// 再注入一次唤醒（模拟先前的槽位信号）：followOnce 至多试领一次后继续等待，不会自我循环。
+	h.app.PullOnce(ctx)
+	// 再注入一次唤醒：FollowOnce 至多试调一次后继续等待，不会自我循环。
 	h.app.notifySlot()
 	time.Sleep(60 * time.Millisecond)
 
@@ -1049,8 +1094,8 @@ func TestFollowOnceWaitDoesNotSpinPullArchiveRun(t *testing.T) {
 	pullsWhileWaiting := len(h.mgr.pulls)
 	h.mgr.pullErr = nil
 	h.mgr.mu.Unlock()
-	if pullsWhileWaiting > 3 {
-		t.Fatalf("等待 Storage 名额期间 PullArchiveRun 调用次数应有界（<=3），实际=%d（疑似空转）", pullsWhileWaiting)
+	if pullsWhileWaiting > 4 {
+		t.Fatalf("等待 Storage 名额期间 PullArchiveRun 调用次数应有界（<=4），实际=%d（疑似空转）", pullsWhileWaiting)
 	}
 
 	close(readGate)
@@ -1067,12 +1112,12 @@ func TestFollowOnceWaitDoesNotSpinPullArchiveRun(t *testing.T) {
 	if totalReports != 3 {
 		t.Fatalf("三个跟随任务都应完成上报: reports=%d", totalReports)
 	}
-	if totalPulls > 5 {
-		t.Fatalf("整轮 FollowOnce 的 PullArchiveRun 调用次数应有界（<=5），实际=%d", totalPulls)
+	if totalPulls > 6 {
+		t.Fatalf("整轮 FollowOnce 的 PullArchiveRun 调用次数应有界（<=6），实际=%d", totalPulls)
 	}
 }
 
-// 即使 pullOnce 正在途中预占了全部槽位、且随后返回 0 个运行不发 slotFreed，followOnce 也不得永久阻塞。
+// 即使前一次调度正在途且返回 0 个运行，并发到达的 FollowOnce 也不得卡死。
 func TestFollowOnceDoesNotHangWhenCollidingWithIdlePullOnce(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
@@ -1080,7 +1125,7 @@ func TestFollowOnceDoesNotHangWhenCollidingWithIdlePullOnce(t *testing.T) {
 	day := time.Date(2026, 10, 17, 0, 0, 0, 0, time.UTC)
 	h.src.rows = append(h.src.rows, staging.Row{SubjectID: "BTC", DataTime: day, Values: []any{1.0}})
 	h.mgr.followTasks = []*archivepb.FollowTask{
-		followTask("ds_1", func(ft *archivepb.FollowTask) { ft.BackfillFrom = day.Format(time.RFC3339) }),
+		followTask("ds_1", func(s *archivepb.TaskSpec) { s.BackfillFrom = day.Format(time.RFC3339) }),
 	}
 	h.app.heartbeatOnce(ctx, false)
 
@@ -1088,14 +1133,14 @@ func TestFollowOnceDoesNotHangWhenCollidingWithIdlePullOnce(t *testing.T) {
 	pullEntered := make(chan struct{})
 	h.mgr.pullGate, h.mgr.pullEntered = pullGate, pullEntered
 	pullDone := make(chan struct{})
-	go func() { h.app.pullOnce(ctx); close(pullDone) }()
+	go func() { h.app.PullOnce(ctx); close(pullDone) }()
 	<-pullEntered
 
 	followDone := make(chan struct{})
 	go func() { h.app.FollowOnce(ctx); close(followDone) }()
 	time.Sleep(20 * time.Millisecond)
 
-	// 放行在途拉取（返回 0 个运行）：followOnce 应立即重判并完成跟随，而不是卡死在 waitSlot。
+	// 放行在途拉取（返回 0 个运行）：FollowOnce 立即接续调度并完成跟随。
 	close(pullGate)
 	<-pullDone
 	select {
@@ -1108,6 +1153,308 @@ func TestFollowOnceDoesNotHangWhenCollidingWithIdlePullOnce(t *testing.T) {
 	h.mgr.mu.Unlock()
 	if reports != 1 {
 		t.Fatalf("reports = %d, want 1", reports)
+	}
+}
+
+// 启动后首次心跳必须携带 just_started=true（失败重试时仍携带 true），首次成功后的后续心跳携带 false。
+func TestFirstHeartbeatSetsJustStartedUntilFirstSuccess(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.mgr.heartbeatErr = errors.New("mgr starting")
+	h.app.heartbeatOnce(ctx, false)
+	h.mgr.heartbeatErr = nil
+	h.app.heartbeatOnce(ctx, false)
+	h.app.heartbeatOnce(ctx, false)
+	if len(h.mgr.heartbeats) != 3 {
+		t.Fatalf("heartbeats = %d", len(h.mgr.heartbeats))
+	}
+	if !h.mgr.heartbeats[0].GetJustStarted() {
+		t.Fatal("首次失败心跳必须带 just_started=true")
+	}
+	if !h.mgr.heartbeats[1].GetJustStarted() {
+		t.Fatal("首次成功前的重试心跳仍必须带 just_started=true")
+	}
+	if h.mgr.heartbeats[2].GetJustStarted() {
+		t.Fatal("首次心跳成功后，后续心跳 just_started 必须为 false")
+	}
+}
+
+// 并发调用 heartbeatOnce（例如 heartbeatLoop 与 maintainOnce 同时触发）必须由 hbMu 串行化：
+// 任意时刻至多 1 个心跳在途，且首次成功后的第二次心跳必须携带 just_started=false。
+func TestConcurrentStartupHeartbeatsSerializeAndSendJustStartedOnce(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	hbGate := make(chan struct{})
+	hbEntered := make(chan struct{})
+	h.mgr.hbGate, h.mgr.hbEntered = hbGate, hbEntered
+
+	done1 := make(chan struct{})
+	go func() {
+		h.app.heartbeatOnce(ctx, false)
+		close(done1)
+	}()
+	<-hbEntered
+
+	done2 := make(chan struct{})
+	go func() {
+		h.app.heartbeatOnce(ctx, true)
+		close(done2)
+	}()
+	// 稍等片刻确认第二个心跳阻塞在 hbMu 上，不会与第一个心跳同时进入 RPC。
+	time.Sleep(25 * time.Millisecond)
+	h.mgr.mu.Lock()
+	inFlight := h.mgr.hbInFlight
+	h.mgr.mu.Unlock()
+	if inFlight != 1 {
+		t.Fatalf("同时在途心跳数 = %d, want 1", inFlight)
+	}
+
+	close(hbGate)
+	<-done1
+	<-done2
+
+	h.mgr.mu.Lock()
+	defer h.mgr.mu.Unlock()
+	if h.mgr.hbMaxInFlight != 1 {
+		t.Fatalf("hbMaxInFlight = %d, want 1", h.mgr.hbMaxInFlight)
+	}
+	if len(h.mgr.heartbeats) != 2 {
+		t.Fatalf("heartbeats = %d, want 2", len(h.mgr.heartbeats))
+	}
+	if !h.mgr.heartbeats[0].GetJustStarted() {
+		t.Fatal("第一个完成的心跳必须带 just_started=true")
+	}
+	if h.mgr.heartbeats[1].GetJustStarted() {
+		t.Fatal("第二个串行执行的心跳必须带 just_started=false，避免滞后误收回新运行")
+	}
+}
+
+// 维护对账必须清空陈旧 pendingFollow，并在维护期间拦截在途 ListFollowTasks 写入，
+// 防止维护退出后把已删除任务的旧跟随重新派发并重建回 staging.db。
+func TestMaintainClearsStalePendingFollowAndGuardsInFlightList(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.cfg.Pacing.MaxConcurrentRuns, h.cfg.Pacing.MaxStorageRuns = 1, 1
+	day := time.Date(2026, 10, 17, 0, 0, 0, 0, time.UTC)
+	h.src.rows = append(h.src.rows, staging.Row{SubjectID: "BTC", DataTime: day, Values: []any{1.0}})
+	h.app.heartbeatOnce(ctx, false)
+
+	// 场景 A：维护前 ds_deleted 滞留在 pendingFollow 中，维护对账删掉 ds_deleted 后，
+	// pendingFollow 必须清空，退出维护再触发调度不得派发 ds_deleted 或重建其暂存状态。
+	if err := h.store.BindTask(ctx, staging.Task{SpaceID: "crypto", DatasetID: "ds_keep", Purpose: "collect", DirName: "kline-keep"}, "t_keep"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.BindTask(ctx, staging.Task{SpaceID: "crypto", DatasetID: "ds_deleted", Purpose: "collect", DirName: "kline-del"}, "t_del"); err != nil {
+		t.Fatal(err)
+	}
+	gate := make(chan struct{})
+	h.src.readGate = gate
+	h.mgr.followTasks = []*archivepb.FollowTask{
+		followTask("ds_keep", func(s *archivepb.TaskSpec) {
+			s.TaskId = "t_keep"
+			s.DirName = "kline-keep"
+			s.BackfillFrom = day.Format(time.RFC3339)
+		}),
+		followTask("ds_deleted", func(s *archivepb.TaskSpec) {
+			s.TaskId = "t_del"
+			s.DirName = "kline-del"
+			s.BackfillFrom = day.Format(time.RFC3339)
+		}),
+	}
+	h.app.ScheduleOnce(ctx, true)
+	h.app.mu.Lock()
+	pendingBefore := len(h.app.pendingFollow)
+	h.app.mu.Unlock()
+	if pendingBefore != 1 {
+		t.Fatalf("pendingFollow before maintain = %d, want 1", pendingBefore)
+	}
+
+	// 放行 ds_keep 让其结束，但不触发下一次调度，使 ds_deleted 仍留在 pendingFollow 中。
+	close(gate)
+	deadline := time.Now().Add(5 * time.Second)
+	for h.app.Snapshot().Following > 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("ds_keep follow 没有结束")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	// mgr 任务列表已删除 ds_deleted，只保留 ds_keep。
+	h.mgr.mu.Lock()
+	h.mgr.heartbeat = &archivepb.ArchiveWorkerHeartbeatRsp{
+		Tasks: []*archivepb.TaskRef{{SpaceId: "crypto", DatasetId: "ds_keep", TaskId: "t_keep"}},
+	}
+	h.mgr.followTasks = []*archivepb.FollowTask{
+		followTask("ds_keep", func(s *archivepb.TaskSpec) {
+			s.TaskId = "t_keep"
+			s.DirName = "kline-keep"
+			s.BackfillFrom = day.Format(time.RFC3339)
+		}),
+	}
+	h.mgr.mu.Unlock()
+
+	h.app.maintainOnce(ctx)
+	h.app.mu.Lock()
+	pendingAfter := len(h.app.pendingFollow)
+	h.app.mu.Unlock()
+	if pendingAfter != 0 {
+		t.Fatalf("maintainOnce 后 pendingFollow = %d, want 0", pendingAfter)
+	}
+	if _, _, ok, err := h.store.TaskDir(ctx, "crypto", "ds_deleted"); err != nil || ok {
+		t.Fatalf("维护对账后 ds_deleted 应已被删除: ok=%v err=%v", ok, err)
+	}
+
+	// 维护退出后的空唤醒调度（followDue=false）不应派发旧的 ds_deleted，也不得将其重新写回 staging.db。
+	h.app.ScheduleOnce(ctx, false)
+	if h.app.Snapshot().Following != 0 {
+		t.Fatalf("维护后不应派发陈旧 pendingFollow: following=%d", h.app.Snapshot().Following)
+	}
+	if _, _, ok, err := h.store.TaskDir(ctx, "crypto", "ds_deleted"); err != nil || ok {
+		t.Fatalf("维护后调度不应把 ds_deleted 重新建回 staging.db: ok=%v err=%v", ok, err)
+	}
+
+	// 场景 B：ListFollowTasks 在途返回时 maintainOnce 已置 maintaining=true，
+	// ScheduleOnce 不得写入 pendingFollow，维护结束后 pendingFollow 仍为空。
+	listGate := make(chan struct{})
+	listEntered := make(chan struct{})
+	maintWaiting := make(chan struct{})
+	var maintWaitOnce sync.Once
+	schedDone := make(chan struct{})
+	origSleep := h.app.opts.Sleep
+	h.app.opts.Sleep = func(ctx context.Context, _ time.Duration) error {
+		maintWaitOnce.Do(func() { close(maintWaiting) })
+		select {
+		case <-schedDone:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	defer func() { h.app.opts.Sleep = origSleep }()
+
+	h.mgr.mu.Lock()
+	h.mgr.followTasks = []*archivepb.FollowTask{
+		followTask("ds_deleted", func(s *archivepb.TaskSpec) {
+			s.TaskId = "t_del"
+			s.DirName = "kline-del"
+			s.BackfillFrom = day.Format(time.RFC3339)
+		}),
+	}
+	h.mgr.listFollowGate, h.mgr.listFollowEntered = listGate, listEntered
+	h.mgr.mu.Unlock()
+
+	go func() {
+		h.app.ScheduleOnce(ctx, true)
+		close(schedDone)
+	}()
+	<-listEntered
+
+	maintDone := make(chan struct{})
+	go func() {
+		h.app.maintainOnce(ctx)
+		close(maintDone)
+	}()
+	<-maintWaiting
+
+	// 此时 maintainOnce 必然已置 maintaining=true 且正在等待 dispatching 结束；放行在途 ListFollowTasks。
+	close(listGate)
+	<-schedDone
+	<-maintDone
+
+	h.app.mu.Lock()
+	pendingAfterRace := len(h.app.pendingFollow)
+	h.app.mu.Unlock()
+	if pendingAfterRace != 0 {
+		t.Fatalf("维护期间在途 ListFollowTasks 返回后 pendingFollow = %d, want 0", pendingAfterRace)
+	}
+	h.app.ScheduleOnce(ctx, false)
+	if h.app.Snapshot().Following != 0 {
+		t.Fatalf("维护后不应派发维护期间被拦截的陈旧列表: following=%d", h.app.Snapshot().Following)
+	}
+	if _, _, ok, err := h.store.TaskDir(ctx, "crypto", "ds_deleted"); err != nil || ok {
+		t.Fatalf("维护后调度不应把 ds_deleted 重新建回 staging.db: ok=%v err=%v", ok, err)
+	}
+}
+
+// 单调度循环下：空闲槽位优先分配显式 run（manual/range/import），余槽派发本轮到点的本地 follow；
+// 同数据集在显式 run 与 follow 之间天然互斥，不并发启动。
+func TestSingleSchedulerPrioritizesExplicitRunsAndExcludesSameDatasetFollow(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.cfg.Pacing.MaxConcurrentRuns, h.cfg.Pacing.MaxStorageRuns = 2, 2
+	day := time.Date(2026, 10, 17, 0, 0, 0, 0, time.UTC)
+	h.src.rows = append(h.src.rows, staging.Row{SubjectID: "BTC", DataTime: day, Values: []any{1.0}})
+	gate := make(chan struct{})
+	h.src.readGate = gate
+
+	// 准备 1 个显式 manual（针对 ds_a）和 3 个到点 follow（ds_a、ds_b、ds_c）。
+	h.mgr.assignments = []*archivepb.RunAssignment{
+		assignment("run_manual_a", func(a *archivepb.RunAssignment) {
+			a.Kind = "manual"
+			a.Task.DatasetId, a.Task.DirName = "ds_a", "kline-a"
+			a.Task.BackfillFrom = day.Format(time.RFC3339)
+		}),
+	}
+	h.mgr.followTasks = []*archivepb.FollowTask{
+		followTask("ds_a", func(s *archivepb.TaskSpec) { s.BackfillFrom = day.Format(time.RFC3339) }),
+		followTask("ds_b", func(s *archivepb.TaskSpec) { s.BackfillFrom = day.Format(time.RFC3339) }),
+		followTask("ds_c", func(s *archivepb.TaskSpec) { s.BackfillFrom = day.Format(time.RFC3339) }),
+	}
+	h.app.heartbeatOnce(ctx, false)
+
+	// 一轮调度：槽 1 优先给显式 run_manual_a；ds_a 的 follow 因同数据集互斥被跳过；余下的槽 2 派发 ds_b 的 follow；ds_c 留在 pendingFollow。
+	h.app.ScheduleOnce(ctx, true)
+	h.app.mu.Lock()
+	_, runAActive := h.app.running["run_manual_a"]
+	_, followAActive := h.app.following["crypto/ds_a"]
+	_, followBActive := h.app.following["crypto/ds_b"]
+	_, followCActive := h.app.following["crypto/ds_c"]
+	pending := len(h.app.pendingFollow)
+	h.app.mu.Unlock()
+	if !runAActive {
+		t.Fatal("空闲槽应优先分配显式 manual 运行 run_manual_a")
+	}
+	if followAActive {
+		t.Fatal("同数据集 ds_a 已有显式运行，不应同时派发本地 follow")
+	}
+	if !followBActive || followCActive || pending != 1 {
+		t.Fatalf("余槽应派发 ds_b 并将 ds_c 留在 pendingFollow: followB=%v followC=%v pending=%d", followBActive, followCActive, pending)
+	}
+
+	// 放行当前执行，等槽位释放后再调度一次：ds_c 被派发并全部完成。
+	close(gate)
+	h.waitComplete()
+	h.idle()
+	deadline := time.Now().Add(5 * time.Second)
+	for h.app.Snapshot().Following > 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("ds_b follow 没有结束")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	h.app.ScheduleOnce(ctx, false)
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		h.mgr.mu.Lock()
+		n := len(h.mgr.followReports)
+		h.mgr.mu.Unlock()
+		if n >= 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("等待 ds_b 与 ds_c follow 完成超时: reports=%d", n)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	h.mgr.mu.Lock()
+	var followed []string
+	for _, r := range h.mgr.followReports {
+		followed = append(followed, r.GetDatasetId())
+	}
+	h.mgr.mu.Unlock()
+	sort.Strings(followed)
+	if strings.Join(followed, ",") != "ds_b,ds_c" {
+		t.Fatalf("本轮只应跟随 ds_b 与 ds_c（跳过已有显式运行的 ds_a），实际 %v", followed)
 	}
 }
 

@@ -65,7 +65,7 @@ func (b Builder) Build(ctx context.Context, spaceID string) (*Overview, error) {
 		}
 		for _, component := range out.Components {
 			if state, ok := byKey[component.HostId+"\x00"+component.ComponentId]; ok && state.Status == component.Status {
-				component.StatusSince = stamp(state.SinceAt)
+				component.StatusSince = state.SinceAt
 			}
 		}
 	}
@@ -257,6 +257,6 @@ func projectBusinessCheck(row domain.Check) *pb.HealthBusinessCheck {
 	}
 	return &pb.HealthBusinessCheck{
 		CheckId: row.CheckID, Name: row.Name, Kind: kind, Module: module, SpaceId: row.SpaceID, Status: status,
-		Reason: ChineseReason(row.Reason), RawError: unhealthyRaw(status, row.Reason, row.RawError), CheckedAt: stamp(row.CheckedAt),
+		Reason: ChineseReason(row.Reason), RawError: unhealthyRaw(status, row.Reason, row.RawError), CheckedAt: row.CheckedAt,
 	}
 }

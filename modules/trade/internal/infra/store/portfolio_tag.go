@@ -30,13 +30,13 @@ type PortfolioTagRecord struct {
 }
 
 type portfolioTagRow struct {
-	SpaceID     string    `gorm:"column:c_space_id"`
-	TagID       string    `gorm:"column:c_tag_id"`
-	Name        string    `gorm:"column:c_name"`
-	Description string    `gorm:"column:c_description"`
-	Color       string    `gorm:"column:c_color"`
-	CreatedAt   time.Time `gorm:"column:c_ctime"`
-	UpdatedAt   time.Time `gorm:"column:c_mtime"`
+	SpaceID     string `gorm:"column:c_space_id"`
+	TagID       string `gorm:"column:c_tag_id"`
+	Name        string `gorm:"column:c_name"`
+	Description string `gorm:"column:c_description"`
+	Color       string `gorm:"column:c_color"`
+	CreatedAt   int64  `gorm:"column:c_ctime;autoCreateTime:milli"`
+	UpdatedAt   int64  `gorm:"column:c_mtime;autoUpdateTime:milli"`
 }
 
 func (portfolioTagRow) TableName() string {
@@ -50,8 +50,8 @@ func portfolioTagRecord(row portfolioTagRow) PortfolioTagRecord {
 		Name:        row.Name,
 		Description: row.Description,
 		Color:       row.Color,
-		CreatedAt:   row.CreatedAt,
-		UpdatedAt:   row.UpdatedAt,
+		CreatedAt:   unixMilliTime(row.CreatedAt),
+		UpdatedAt:   unixMilliTime(row.UpdatedAt),
 	}
 }
 
@@ -292,7 +292,7 @@ const (
 	) VALUES (?, ?, ?, ?, ?)`
 
 	execUpdatePortfolioTag = `UPDATE t_portfolio_tags
-		SET c_name = ?, c_description = ?, c_color = ?, c_mtime = CURRENT_TIMESTAMP
+		SET c_name = ?, c_description = ?, c_color = ?, c_mtime = ` + sqlUnixMilliNow + `
 		WHERE c_space_id = ? AND c_tag_id = ?`
 
 	execDeletePortfolioTag = `DELETE FROM t_portfolio_tags

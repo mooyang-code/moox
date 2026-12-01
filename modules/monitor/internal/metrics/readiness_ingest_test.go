@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/monitor/internal/domain"
 	"github.com/mooyang-code/moox/modules/monitor/internal/store"
 	"github.com/mooyang-code/moox/modules/monitor/schema"
 	"github.com/mooyang-code/moox/packages/events/eventpb"
@@ -52,7 +53,7 @@ func TestIngestRecordsReadinessLifecycleDelegatesAndBoots(t *testing.T) {
 	engine := byService["factor-engine"]
 	require.Empty(t, engine.NodeID, "代报行不带主机，由概览按组件名对到部署")
 	require.Equal(t, ReadinessReady, engine.Readiness)
-	require.WithinDuration(t, now.Add(-5*time.Second), engine.LastSeenAt, time.Second)
+	require.WithinDuration(t, now.Add(-5*time.Second), domain.FromUnixMilli(engine.LastSeenAt), time.Second)
 	require.NotContains(t, byService, "archive-worker", "从没心跳过的外部程序不记，按从未上报处理")
 
 	report("m3", now, "boot-2", true, "running")

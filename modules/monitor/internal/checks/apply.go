@@ -90,7 +90,7 @@ func (a *Applier) Apply(ctx context.Context, round Round) error {
 		event := domain.AlertEvent{
 			EventID: uuid.NewString(), SpaceID: row.SpaceID, CheckID: row.CheckID, Title: row.Name, Severity: row.Severity,
 			EventType: eventType, Message: message(eventType, row, reason, diagnostic, now),
-			Payload: payload(eventType, reason, diagnostic), CreatedAt: now,
+			Payload: payload(eventType, reason, diagnostic), CreatedAt: domain.ToUnixMilli(now),
 		}
 		events = append(events, event)
 		sends = append(sends, pending{event: event, row: row, removed: removed})
@@ -160,7 +160,7 @@ func (a *Applier) recordSendFailure(ctx context.Context, item pending, sendErr e
 	failed := domain.AlertEvent{
 		EventID: uuid.NewString(), SpaceID: item.row.SpaceID, CheckID: item.row.CheckID, Title: item.row.Name, Severity: item.row.Severity,
 		EventType: domain.AlertEventSendFailed, Message: "通知发送失败：" + sendErr.Error(),
-		Payload: payload(domain.AlertEventSendFailed, item.row.FailureReason, ""), CreatedAt: now,
+		Payload: payload(domain.AlertEventSendFailed, item.row.FailureReason, ""), CreatedAt: domain.ToUnixMilli(now),
 	}
 	var upserts []domain.Check
 	if retry && !item.removed {

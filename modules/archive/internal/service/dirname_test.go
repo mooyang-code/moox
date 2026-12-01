@@ -200,3 +200,21 @@ func TestFactorResultDirNameNeedsTheSourceDataset(t *testing.T) {
 		t.Fatalf("源数据集已删除时回退: %v", gone)
 	}
 }
+
+// 非标准空间名的数据集，由 calendar 属性识别为 session 市场（不把 API 来源写进目录名）。
+func TestSuggestedDirNameDerivesMarketFromDatasetCalendar(t *testing.T) {
+	h := newHarness(t)
+	h.datasets.datasets["my_cn_space/ds_cn"] = Dataset{
+		SpaceID: "my_cn_space", DatasetID: "ds_cn", DataSourceID: "eastmoney", DataKind: "time_series",
+		Freq: "5m", Status: "active", Retention: "840h", SubjectTags: []string{"cn_hs300"},
+		Attributes: map[string]string{"dataset_role": "raw_collection", "market_type": "equity", "calendar": "cn_stock"},
+	}
+	rsp, err := h.mgr.PrepareArchiveTask(context.Background(), &archivepb.PrepareArchiveTaskReq{SpaceId: "my_cn_space", DatasetId: "ds_cn"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireOK(t, rsp.GetRetInfo())
+	if rsp.GetSuggestedDirName() != "hs300-kline-5m" {
+		t.Fatalf("calendar=cn_stock 不应拼接 data_source_id，实际 %q", rsp.GetSuggestedDirName())
+	}
+}

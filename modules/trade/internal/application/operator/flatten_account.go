@@ -7,7 +7,6 @@ import (
 	"time"
 
 	orderapp "github.com/mooyang-code/moox/modules/trade/internal/application/order"
-	operatordomain "github.com/mooyang-code/moox/modules/trade/internal/domain/operator"
 	orderdomain "github.com/mooyang-code/moox/modules/trade/internal/domain/order"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/execution"
@@ -18,14 +17,14 @@ import (
 
 func (s *Service) flattenAccount(
 	ctx context.Context,
-	command FlattenCommand,
+	plan *flattenPlan,
 	scope flattenScope,
 	tradingAccountID string,
 	deadline time.Time,
 ) (FlattenAccountResult, bool) {
 	result := FlattenAccountResult{
 		TradingAccountID: tradingAccountID,
-		Status:           string(operatordomain.StatusRunning),
+		Status:           store.ActionStatusRunning,
 	}
 	recoveryCtx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
@@ -36,9 +35,9 @@ func (s *Service) flattenAccount(
 	}
 	// 资金设置每个账户每轮只读一次，平仓、剩余统计、减仓目标共用：读不出来（排除字段坏了、数据库忙）
 	// 就不下单，不能悄悄按默认设置把底仓的对冲腿平掉。
-	settings, err := s.fundSettingsOf(ctx, command.SpaceID, tradingAccountID)
+	settings, err := s.fundSettingsOf(ctx, plan.spaceID, tradingAccountID)
 	if err != nil {
-		result.Status = string(operatordomain.StatusFailed)
+		result.Status = store.ActionStatusFailed
 		result.Error = err.Error()
 		result.cause = err
 		if errors.Is(err, store.ErrFundSettingsUnreadable) {
@@ -49,34 +48,34 @@ func (s *Service) flattenAccount(
 		return result, false
 	}
 	scope.settings = settings
-	if s.stopIfUnblocked(ctx, command, scope, tradingAccountID, &result) {
+	if plan.stopIfUnblocked != nil && plan.stopIfUnblocked(ctx, tradingAccountID, &result) {
 		return result, true
 	}
-	if beforeCancel, err := s.syncAndCancel(ctx, command, scope, tradingAccountID); err != nil {
+	if beforeCancel, err := s.syncAndCancel(ctx, plan, scope, tradingAccountID); err != nil {
 		// 同步、查可撤单失败时还没动过单，记失败；撤单、确认失败时记部分完成并列出剩余。
-		result.Status = string(operatordomain.StatusPartial)
+		result.Status = store.ActionStatusPartial
 		if beforeCancel {
-			result.Status = string(operatordomain.StatusFailed)
+			result.Status = store.ActionStatusFailed
 		}
 		result.Error = err.Error()
 		result.cause = err
 		if !beforeCancel {
 			result.Remaining = s.remainingForAccount(
-				ctx, command.SpaceID, tradingAccountID, nil, &result, scope,
+				ctx, plan.spaceID, tradingAccountID, nil, &result, scope,
 			)
 		}
 		return result, false
 	}
-	if err := s.recoverFlattenChildren(ctx, command, tradingAccountID, &result); err != nil {
+	if err := s.recoverFlattenChildren(ctx, plan, tradingAccountID, &result); err != nil {
 		result.addError(err)
-		result.Remaining = s.remainingForAccount(ctx, command.SpaceID, tradingAccountID, nil, &result, scope)
+		result.Remaining = s.remainingForAccount(ctx, plan.spaceID, tradingAccountID, nil, &result, scope)
 		return result, false
 	}
 	account, err := s.Store.GetTradingAccount(
-		ctx, command.SpaceID, tradingAccountID,
+		ctx, plan.spaceID, tradingAccountID,
 	)
 	if err != nil {
-		result.Status = string(operatordomain.StatusPartial)
+		result.Status = store.ActionStatusPartial
 		result.Error = err.Error()
 		result.cause = err
 		return result, false
@@ -84,8 +83,8 @@ func (s *Service) flattenAccount(
 	if scope.reducing && scope.ensureTargets != nil {
 		if err := scope.ensureTargets(ctx, tradingAccountID, scope.settings); err != nil {
 			result.addError(err)
-			result.Status = string(operatordomain.StatusPartial)
-			result.Remaining = s.remainingForAccount(ctx, command.SpaceID, tradingAccountID, nil, &result, scope)
+			result.Status = store.ActionStatusPartial
+			result.Remaining = s.remainingForAccount(ctx, plan.spaceID, tradingAccountID, nil, &result, scope)
 			return result, false
 		}
 	}
@@ -118,7 +117,7 @@ func (s *Service) flattenAccount(
 				}
 			}
 		}
-		if attempt > 0 && s.stopIfUnblocked(ctx, command, scope, tradingAccountID, &result) {
+		if attempt > 0 && plan.stopIfUnblocked != nil && plan.stopIfUnblocked(ctx, tradingAccountID, &result) {
 			return result, true
 		}
 		if attempt > 0 {
@@ -127,13 +126,13 @@ func (s *Service) flattenAccount(
 				result.cause = errors.Join(result.cause, &orderapp.AccountExecutionError{TradingAccountID: tradingAccountID, Operation: "flatten_wait", Err: err})
 				break
 			}
-			if _, err := s.syncAndCancel(ctx, command, scope, tradingAccountID); err != nil {
+			if _, err := s.syncAndCancel(ctx, plan, scope, tradingAccountID); err != nil {
 				result.Error = err.Error()
 				result.cause = errors.Join(result.cause, err)
 				break
 			}
 			account, err = s.Store.GetTradingAccount(
-				ctx, command.SpaceID, tradingAccountID,
+				ctx, plan.spaceID, tradingAccountID,
 			)
 			if err != nil {
 				result.Error = err.Error()
@@ -157,10 +156,10 @@ func (s *Service) flattenAccount(
 		default:
 			// 持仓来自余额的市场（现货、股票）和来自持仓表的市场（合约）各清各的。
 			if account.HasBalanceMarket() {
-				s.flattenSpot(ctx, command, scope, account, &result, reasons)
+				s.flattenSpot(ctx, plan, scope, account, &result, reasons)
 			}
 			if account.HasPositionMarket() {
-				s.flattenSwap(ctx, command, scope, account, &result, reasons)
+				s.flattenSwap(ctx, plan, scope, account, &result, reasons)
 			}
 		}
 		if ctx.Err() != nil {
@@ -175,27 +174,27 @@ func (s *Service) flattenAccount(
 			}
 		}
 		result.Remaining = s.remainingForAccount(
-			ctx, command.SpaceID, tradingAccountID, reasons, &result, scope,
+			ctx, plan.spaceID, tradingAccountID, reasons, &result, scope,
 		)
-		if err := s.confirmFlattenChildren(ctx, command, tradingAccountID, &result); err != nil {
+		if err := s.confirmFlattenChildren(ctx, plan.spaceID, plan.actionID, tradingAccountID, &result); err != nil {
 			result.addError(err)
 		}
 		if result.Error == "" && len(result.Remaining) == 0 {
 			if submissionAccountError(result.cause) {
 				result.cause = nil
 			}
-			result.Status = string(operatordomain.StatusCompleted)
+			result.Status = store.ActionStatusCompleted
 			result.decided = true
 			return result, true
 		}
 		if !flattenRoundRetryable(result) {
-			result.Status = string(operatordomain.StatusPartial)
+			result.Status = store.ActionStatusPartial
 			result.decided = true
 			return result, true
 		}
 	}
 	// 走到这里是预算用完或本轮遇到可重试的问题，交给下一次运行继续。
-	result.Status = string(operatordomain.StatusPartial)
+	result.Status = store.ActionStatusPartial
 	result.decided, result.retry = true, true
 	return result, true
 }
@@ -210,28 +209,28 @@ func flattenRoundRetryable(result FlattenAccountResult) bool {
 	return !allSubmissionErrors(result.cause, isFlattenFinal)
 }
 
-func (s *Service) recoverFlattenChildren(ctx context.Context, command FlattenCommand, accountID string, result *FlattenAccountResult) error {
-	orders, err := s.Store.ListActiveOrdersForAccount(ctx, command.SpaceID, accountID)
+func (s *Service) recoverFlattenChildren(ctx context.Context, plan *flattenPlan, accountID string, result *FlattenAccountResult) error {
+	orders, err := s.Store.ListActiveOrdersForAccount(ctx, plan.spaceID, accountID)
 	if err != nil {
 		return err
 	}
 	for _, child := range orders {
-		if child.OwnerType != string(orderdomain.OwnerOperator) || child.OwnerID != command.ActionID || orderdomain.State(child.State).Terminal() {
+		if child.OwnerType != string(orderdomain.OwnerOperator) || child.OwnerID != plan.actionID || orderdomain.State(child.State).Terminal() {
 			continue
 		}
 		result.ChildOrderIDs = appendUnique(result.ChildOrderIDs, child.OrderID)
 		switch orderdomain.State(child.State) {
 		case orderdomain.Pending:
-			// 过了下架时间，待提交的子单不再发出，直接丢弃。
-			if s.pastDeadline(command) {
-				_, err = s.Orders.DiscardPending(ctx, command.SpaceID, child.OrderID)
+			// 过了截止时间，待提交的子单不再发出，直接丢弃。
+			if plan.isPastDeadline() {
+				_, err = s.Orders.DiscardPending(ctx, plan.spaceID, child.OrderID)
 				break
 			}
-			_, err = s.Orders.Submit(ctx, command.SpaceID, child.OrderID)
+			_, err = s.Orders.Submit(ctx, plan.spaceID, child.OrderID)
 		case orderdomain.Submitting, orderdomain.SubmitUnknown:
-			_, err = s.Orders.ResolveUnknown(ctx, command.SpaceID, child.OrderID)
+			_, err = s.Orders.ResolveUnknown(ctx, plan.spaceID, child.OrderID)
 		case orderdomain.Canceling, orderdomain.CancelUnknown:
-			_, err = s.Orders.RecoverCancel(ctx, command.SpaceID, child.OrderID)
+			_, err = s.Orders.RecoverCancel(ctx, plan.spaceID, child.OrderID)
 		}
 		if err != nil {
 			return err
@@ -240,16 +239,16 @@ func (s *Service) recoverFlattenChildren(ctx context.Context, command FlattenCom
 			return &orderapp.AccountExecutionError{TradingAccountID: accountID, Operation: "flatten_recovery", Err: ctx.Err()}
 		}
 	}
-	return s.confirmFlattenChildren(ctx, command, accountID, result)
+	return s.confirmFlattenChildren(ctx, plan.spaceID, plan.actionID, accountID, result)
 }
 
-func (s *Service) confirmFlattenChildren(ctx context.Context, command FlattenCommand, accountID string, result *FlattenAccountResult) error {
-	orders, err := s.Store.ListActiveOrdersForAccount(ctx, command.SpaceID, accountID)
+func (s *Service) confirmFlattenChildren(ctx context.Context, spaceID, actionID, accountID string, result *FlattenAccountResult) error {
+	orders, err := s.Store.ListActiveOrdersForAccount(ctx, spaceID, accountID)
 	if err != nil {
 		return err
 	}
 	for _, child := range orders {
-		if child.OwnerType == string(orderdomain.OwnerOperator) && child.OwnerID == command.ActionID && !orderdomain.State(child.State).Terminal() {
+		if child.OwnerType == string(orderdomain.OwnerOperator) && child.OwnerID == actionID && !orderdomain.State(child.State).Terminal() {
 			result.ChildOrderIDs = appendUnique(result.ChildOrderIDs, child.OrderID)
 			return &orderapp.AccountExecutionError{TradingAccountID: accountID, Operation: "flatten_confirmation", Err: fmt.Errorf("清仓子单 %s 还没结束，等交易所确认", child.OrderID)}
 		}
@@ -261,24 +260,24 @@ func (s *Service) confirmFlattenChildren(ctx context.Context, command FlattenCom
 // beforeCancel 为真表示失败发生在撤单之前（同步、查可撤单失败），还没动过单。
 func (s *Service) syncAndCancel(
 	ctx context.Context,
-	command FlattenCommand,
+	plan *flattenPlan,
 	scope flattenScope,
 	tradingAccountID string,
 ) (beforeCancel bool, err error) {
 	if err := s.syncLight(ctx, tradingAccountID); err != nil {
 		return true, err
 	}
-	canceling, err := s.hasCancelableOrders(ctx, command.SpaceID, tradingAccountID, command.ActionID, scope)
+	canceling, err := s.hasCancelableOrders(ctx, plan.spaceID, tradingAccountID, plan.actionID, scope)
 	if err != nil {
 		return true, err
 	}
-	if err := s.cancelAccountOrders(ctx, command.SpaceID, tradingAccountID, command.ActionID, scope); err != nil {
+	if err := s.cancelAccountOrders(ctx, plan.spaceID, tradingAccountID, plan.actionID, scope); err != nil {
 		return false, err
 	}
 	if err := s.syncAfterCancel(ctx, tradingAccountID, canceling); err != nil {
 		return false, err
 	}
-	return false, s.confirmAccountCancellations(ctx, command.SpaceID, tradingAccountID, command.ActionID, scope)
+	return false, s.confirmAccountCancellations(ctx, plan.spaceID, tradingAccountID, plan.actionID, scope)
 }
 
 // cancelableOrders 列出账户上清仓前要撤的单：范围内、还没结束、不是本动作自己的子单。

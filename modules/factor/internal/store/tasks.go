@@ -5,30 +5,29 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/mooyang-code/moox/modules/factor/internal/domain"
 	"gorm.io/gorm"
 )
 
 type factorTaskRow struct {
-	TaskID          string    `gorm:"column:c_task_id"`
-	SpaceID         string    `gorm:"column:c_space_id"`
-	Name            string    `gorm:"column:c_name"`
-	SourceDatasetID string    `gorm:"column:c_source_dataset_id"`
-	Freq            string    `gorm:"column:c_freq"`
-	ResultDatasetID string    `gorm:"column:c_result_dataset_id"`
-	BoundInstanceID string    `gorm:"column:c_bound_instance_id"`
-	Status          string    `gorm:"column:c_status"`
-	CreatedAt       time.Time `gorm:"column:c_ctime"`
-	UpdatedAt       time.Time `gorm:"column:c_mtime"`
+	TaskID          string `gorm:"column:c_task_id"`
+	SpaceID         string `gorm:"column:c_space_id"`
+	Name            string `gorm:"column:c_name"`
+	SourceDatasetID string `gorm:"column:c_source_dataset_id"`
+	Freq            string `gorm:"column:c_freq"`
+	ResultDatasetID string `gorm:"column:c_result_dataset_id"`
+	BoundInstanceID string `gorm:"column:c_bound_instance_id"`
+	Status          string `gorm:"column:c_status"`
+	CreatedAt       int64  `gorm:"column:c_ctime;autoCreateTime:milli"`
+	UpdatedAt       int64  `gorm:"column:c_mtime;autoUpdateTime:milli"`
 }
 
 func (r factorTaskRow) domain() (domain.FactorTask, error) {
 	return domain.FactorTask{
 		TaskID: r.TaskID, SpaceID: r.SpaceID, Name: r.Name, SourceDatasetID: r.SourceDatasetID, Freq: r.Freq,
 		ResultDatasetID: r.ResultDatasetID, BoundInstanceID: r.BoundInstanceID, Status: r.Status,
-		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+		CreatedAt: fromUnixMilli(r.CreatedAt), UpdatedAt: fromUnixMilli(r.UpdatedAt),
 	}, nil
 }
 
@@ -50,16 +49,16 @@ func (s *Store) CreateTask(ctx context.Context, task domain.FactorTask) error {
 	if task.Status == "" {
 		task.Status = domain.TaskStatusPending
 	}
-	now := time.Now().UTC()
-	if task.CreatedAt.IsZero() {
-		task.CreatedAt = now
+	now := nowUnixMilli()
+	createdAt := toUnixMilli(task.CreatedAt)
+	if createdAt == 0 {
+		createdAt = now
 	}
-	task.UpdatedAt = now
 	result := s.db.WithContext(ctx).Exec(`
 		INSERT INTO t_factor_tasks
 		(c_task_id, c_space_id, c_name, c_source_dataset_id, c_freq, c_result_dataset_id, c_status, c_ctime, c_mtime)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, task.TaskID, task.SpaceID, task.Name, task.SourceDatasetID, task.Freq, task.ResultDatasetID, task.Status, task.CreatedAt, task.UpdatedAt)
+	`, task.TaskID, task.SpaceID, task.Name, task.SourceDatasetID, task.Freq, task.ResultDatasetID, task.Status, createdAt, now)
 	if result.Error != nil {
 		if isUniqueConstraint(result.Error) {
 			return fmt.Errorf("%w: factor task %q or its name %q already exists", ErrConflict, task.TaskID, task.Name)
@@ -116,7 +115,7 @@ func (s *Store) SetTaskStatus(ctx context.Context, taskID, expectedStatus, statu
 	}
 	result := s.db.WithContext(ctx).Exec(`
 		UPDATE t_factor_tasks SET c_status = ?, c_mtime = ? WHERE c_task_id = ? AND c_status = ?
-	`, status, time.Now().UTC(), taskID, expectedStatus)
+	`, status, nowUnixMilli(), taskID, expectedStatus)
 	if result.Error != nil {
 		return result.Error
 	}

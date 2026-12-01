@@ -114,6 +114,6 @@ func logRecordRow(identity logsink.Identity, record logsink.Record, now time.Tim
 		RecordKey: identity.InstanceID + "|" + identity.BootID + "|" + strconv.FormatUint(record.Sequence, 10),
 		HostID:    identity.NodeID, Component: identity.ServiceName, InstanceID: identity.InstanceID,
 		Level: strings.ToLower(strings.TrimSpace(record.Level)), Event: record.Event, Message: record.Message, Caller: record.Caller,
-		Fields: fields, MergedCount: int(record.MergedCount), LoggedAt: loggedAt.UTC(),
+		Fields: fields, MergedCount: int(record.MergedCount), LoggedAt: domain.ToUnixMilli(loggedAt),
 	}
 }

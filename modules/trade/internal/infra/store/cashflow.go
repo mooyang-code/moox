@@ -72,21 +72,21 @@ type CashflowListQuery struct {
 }
 
 type cashflowRow struct {
-	SpaceID          string    `gorm:"column:c_space_id"`
-	CashflowID       string    `gorm:"column:c_cashflow_id"`
-	LogicalAccountID string    `gorm:"column:c_logical_account_id"`
-	TradingAccountID string    `gorm:"column:c_trading_account_id"`
-	Source           string    `gorm:"column:c_source"`
-	Asset            string    `gorm:"column:c_asset"`
-	Amount           string    `gorm:"column:c_amount"`
-	Value            string    `gorm:"column:c_value"`
-	ValuationSource  string    `gorm:"column:c_valuation_source"`
-	ExchangeRefID    string    `gorm:"column:c_exchange_ref_id"`
-	OccurredAt       int64     `gorm:"column:c_occurred_at"`
-	Status           string    `gorm:"column:c_status"`
-	Note             string    `gorm:"column:c_note"`
-	CreatedAt        time.Time `gorm:"column:c_ctime"`
-	UpdatedAt        time.Time `gorm:"column:c_mtime"`
+	SpaceID          string `gorm:"column:c_space_id"`
+	CashflowID       string `gorm:"column:c_cashflow_id"`
+	LogicalAccountID string `gorm:"column:c_logical_account_id"`
+	TradingAccountID string `gorm:"column:c_trading_account_id"`
+	Source           string `gorm:"column:c_source"`
+	Asset            string `gorm:"column:c_asset"`
+	Amount           string `gorm:"column:c_amount"`
+	Value            string `gorm:"column:c_value"`
+	ValuationSource  string `gorm:"column:c_valuation_source"`
+	ExchangeRefID    string `gorm:"column:c_exchange_ref_id"`
+	OccurredAt       int64  `gorm:"column:c_occurred_at"`
+	Status           string `gorm:"column:c_status"`
+	Note             string `gorm:"column:c_note"`
+	CreatedAt        int64  `gorm:"column:c_ctime;autoCreateTime:milli"`
+	UpdatedAt        int64  `gorm:"column:c_mtime;autoUpdateTime:milli"`
 }
 
 func (cashflowRow) TableName() string {
@@ -108,8 +108,8 @@ func cashflowRecord(row cashflowRow) CashflowRecord {
 		OccurredAt:       row.OccurredAt,
 		Status:           row.Status,
 		Note:             row.Note,
-		CreatedAt:        row.CreatedAt,
-		UpdatedAt:        row.UpdatedAt,
+		CreatedAt:        unixMilliTime(row.CreatedAt),
+		UpdatedAt:        unixMilliTime(row.UpdatedAt),
 	}
 }
 
@@ -381,7 +381,7 @@ const (
 	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 	execUpdateCashflow = `UPDATE t_cashflows
-		SET c_status = ?, c_note = ?, c_mtime = CURRENT_TIMESTAMP
+		SET c_status = ?, c_note = ?, c_mtime = ` + sqlUnixMilliNow + `
 		WHERE c_space_id = ? AND c_cashflow_id = ?`
 )
 

@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	pb "github.com/mooyang-code/moox/modules/admin/proto/admingen"
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/topology"
@@ -43,7 +44,7 @@ func (c *Client) Apply(ctx context.Context, secrets *topology.Secrets) (ApplyRes
 	if err := c.invoke(ctx, secretMgrService, "EnsureInitialSecret", request, response); err != nil {
 		return ApplyResult{}, err
 	}
-	if err := checkRetInfo(response.GetRetInfo()); err != nil {
+	if err := checkRetInfo("EnsureInitialSecret", response.GetRetInfo()); err != nil {
 		return ApplyResult{}, err
 	}
 	result := ApplyResult{
@@ -62,24 +63,28 @@ func (c *Client) invoke(ctx context.Context, service, method string, request, re
 	}
 	if err := c.gateway.Invoke(ctx, service, method, request, response); err != nil {
 		if errs.Code(err) == errs.RetClientDecodeFail {
-			return fmt.Errorf("setup_response_invalid")
+			return fmt.Errorf("setup_response_invalid: %s.%s: %w", service, method, err)
 		}
-		return fmt.Errorf("setup_not_reachable")
+		return fmt.Errorf("setup_not_reachable: %s.%s: %w", service, method, err)
 	}
 	return nil
 }
 
-func checkRetInfo(retInfo *commonpb.RetInfo) error {
+func checkRetInfo(method string, retInfo *commonpb.RetInfo) error {
 	if retInfo == nil {
-		return fmt.Errorf("setup_response_invalid")
+		return fmt.Errorf("setup_response_invalid: %s: 响应缺少 ret_info", method)
 	}
 	if retInfo.GetCode() == commonpb.ErrorCode_SUCCESS {
 		return nil
 	}
-	if retInfo.GetCode() == commonpb.ErrorCode_INVALID_PARAM {
-		return fmt.Errorf("setup_invalid")
+	msg := strings.TrimSpace(retInfo.GetMsg())
+	if msg == "" {
+		msg = retInfo.GetCode().String()
 	}
-	return fmt.Errorf("setup_remote_failed")
+	if retInfo.GetCode() == commonpb.ErrorCode_INVALID_PARAM {
+		return fmt.Errorf("setup_invalid: %s: %s", method, msg)
+	}
+	return fmt.Errorf("setup_remote_failed: %s: %s (code %d)", method, msg, retInfo.GetCode())
 }
 
 func ensureInitialSecretRequest(manifest *topology.Secrets) *pb.EnsureInitialSecretReq {

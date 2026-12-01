@@ -81,20 +81,11 @@ func TestCloudIsValidSecretCategory(t *testing.T) {
 	assert.True(t, validCategories["cloud"])
 }
 
-func TestUnixMilli(t *testing.T) {
-	assert.Zero(t, unixMilli(time.Time{}))
-	at := time.Date(2024, 1, 2, 3, 4, 5, 6_000_000, time.UTC)
-	assert.Equal(t, at.UnixMilli(), unixMilli(at))
-	// 时区不影响毫秒值
-	shanghai := time.FixedZone("UTC+8", 8*3600)
-	assert.Equal(t, at.UnixMilli(), unixMilli(at.In(shanghai)))
-}
-
 func TestSecretModelConversions(t *testing.T) {
 	assert.Nil(t, secretModelToPB(nil))
 	assert.Nil(t, secretPBToModel(nil))
 
-	used := time.Date(2024, 2, 3, 4, 5, 6, 0, time.UTC)
+	used := time.Date(2024, 2, 3, 4, 5, 6, 0, time.UTC).UnixMilli()
 	m := &model.Secret{
 		ID:          7,
 		SecretID:    "sec_1",
@@ -114,6 +105,8 @@ func TestSecretModelConversions(t *testing.T) {
 	pbSecret := secretModelToPB(m)
 	require.NotNil(t, pbSecret)
 	assert.Equal(t, "sec_1", pbSecret.SecretId)
+	assert.Equal(t, used, pbSecret.CreatedAt)
+	assert.Equal(t, used, pbSecret.UpdatedAt)
 	assert.NotEqual(t, "super-secret-value", pbSecret.SecretValue)
 	assert.Contains(t, pbSecret.SecretValue, maskChar)
 

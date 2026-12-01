@@ -86,7 +86,7 @@ func logRecordPB(record domain.LogRecord) *monitorpb.LogRecord {
 	out := &monitorpb.LogRecord{
 		Id: record.ID, HostId: record.HostID, Component: record.Component, InstanceId: record.InstanceID, Level: record.Level,
 		Event: record.Event, Message: record.Message, Caller: record.Caller, MergedCount: int32(record.MergedCount),
-		LoggedAt: millis(record.LoggedAt),
+		LoggedAt: record.LoggedAt,
 	}
 	if strings.TrimSpace(record.Fields) != "" && record.Fields != "{}" {
 		_ = json.Unmarshal([]byte(record.Fields), &out.Fields)

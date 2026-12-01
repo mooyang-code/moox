@@ -83,19 +83,19 @@ const recalcJobColumns = `c_job_id, c_task_id, c_members_json, c_subjects_json,
 	 c_default_filled_json, c_avoid, c_ctime, c_mtime`
 
 type recalcJobRow struct {
-	JobID         string    `gorm:"column:c_job_id"`
-	TaskID        string    `gorm:"column:c_task_id"`
-	MembersJSON   string    `gorm:"column:c_members_json"`
-	SubjectsJSON  string    `gorm:"column:c_subjects_json"`
-	StartTime     int64     `gorm:"column:c_start_time"`
-	EndTime       int64     `gorm:"column:c_end_time"`
-	Status        string    `gorm:"column:c_status"`
-	ProgressTime  int64     `gorm:"column:c_progress_time"`
-	Error         string    `gorm:"column:c_error"`
-	DefaultFilled string    `gorm:"column:c_default_filled_json"`
-	Avoid         string    `gorm:"column:c_avoid"`
-	CreatedAt     time.Time `gorm:"column:c_ctime"`
-	UpdatedAt     time.Time `gorm:"column:c_mtime"`
+	JobID         string `gorm:"column:c_job_id"`
+	TaskID        string `gorm:"column:c_task_id"`
+	MembersJSON   string `gorm:"column:c_members_json"`
+	SubjectsJSON  string `gorm:"column:c_subjects_json"`
+	StartTime     int64  `gorm:"column:c_start_time"`
+	EndTime       int64  `gorm:"column:c_end_time"`
+	Status        string `gorm:"column:c_status"`
+	ProgressTime  int64  `gorm:"column:c_progress_time"`
+	Error         string `gorm:"column:c_error"`
+	DefaultFilled string `gorm:"column:c_default_filled_json"`
+	Avoid         string `gorm:"column:c_avoid"`
+	CreatedAt     int64  `gorm:"column:c_ctime;autoCreateTime:milli"`
+	UpdatedAt     int64  `gorm:"column:c_mtime;autoUpdateTime:milli"`
 }
 
 func (r recalcJobRow) job() (RecalcJob, error) {
@@ -116,7 +116,7 @@ func (r recalcJobRow) job() (RecalcJob, error) {
 		Members: members, Subjects: subjects,
 		StartTime: r.StartTime, EndTime: r.EndTime, Status: r.Status,
 		ProgressTime: r.ProgressTime, Error: r.Error, DefaultFilled: filled, Avoid: r.Avoid,
-		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+		CreatedAt: fromUnixMilli(r.CreatedAt), UpdatedAt: fromUnixMilli(r.UpdatedAt),
 	}, nil
 }
 
@@ -168,7 +168,7 @@ func normalizeRecalcJob(job RecalcJob) (RecalcJob, string, string, error) {
 }
 
 func insertRecalcJob(tx *gorm.DB, job RecalcJob, membersJSON, subjectsJSON string) (RecalcJob, error) {
-	now := time.Now().UTC()
+	now := nowUnixMilli()
 	result := tx.Exec(`
 		INSERT INTO t_factor_recalc_jobs
 		(c_job_id, c_task_id, c_members_json, c_subjects_json,
@@ -231,7 +231,7 @@ func (s *Store) UpdateRecalcJob(ctx context.Context, jobID string, mutate func(*
 		result = tx.Exec(`
 			UPDATE t_factor_recalc_jobs SET c_status = ?, c_progress_time = ?, c_error = ?, c_mtime = ?
 			WHERE c_job_id = ?
-		`, candidate.Status, candidate.ProgressTime, candidate.Error, time.Now().UTC(), jobID)
+		`, candidate.Status, candidate.ProgressTime, candidate.Error, nowUnixMilli(), jobID)
 		if result.Error != nil {
 			return result.Error
 		}
@@ -330,11 +330,11 @@ func (s *Store) PruneRecalcJobs(ctx context.Context, now time.Time, retention ti
 	var deleted int64
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if retention > 0 {
-			cutoff := now.Add(-retention).Format(time.RFC3339Nano)
+			cutoff := now.Add(-retention).UnixMilli()
 			res := tx.Exec(`
 				DELETE FROM t_factor_recalc_jobs
 				WHERE c_status IN (?, ?, ?)
-				  AND julianday(c_mtime) < julianday(?)
+				  AND c_mtime < ?
 			`, RecalcStatusSucceeded, RecalcStatusFailed, RecalcStatusCancelled, cutoff)
 			if res.Error != nil {
 				return res.Error
@@ -349,7 +349,7 @@ func (s *Store) PruneRecalcJobs(ctx context.Context, now time.Time, retention ti
 						SELECT c_job_id,
 						       ROW_NUMBER() OVER (
 						           PARTITION BY c_task_id
-						           ORDER BY julianday(c_ctime) DESC, c_job_id DESC
+						           ORDER BY c_ctime DESC, c_job_id DESC
 						       ) AS rn
 						FROM t_factor_recalc_jobs
 						WHERE c_status IN (?, ?, ?)
