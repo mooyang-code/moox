@@ -16,26 +16,9 @@ NO_DATA_AFTER = datetime.timedelta(minutes=2)
 
 
 def parse(ts):
-    if not ts:
+    if isinstance(ts, bool) or not isinstance(ts, (int, float)) or ts <= 0:
         return None
-    ts = ts.replace("Z", "+00:00")
-    if "." in ts:
-        head, rest = ts.split(".", 1)
-        frac = rest
-        tz = ""
-        for sign in ("+", "-"):
-            if sign in rest:
-                frac, tz = rest.split(sign, 1)
-                tz = sign + tz
-                break
-        ts = head + "." + frac[:6].ljust(6, "0") + tz
-    try:
-        parsed = datetime.datetime.fromisoformat(ts)
-    except ValueError:
-        return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=datetime.timezone.utc)
-    return parsed.astimezone(datetime.timezone.utc)
+    return datetime.datetime.fromtimestamp(ts / 1000.0, tz=datetime.timezone.utc)
 
 
 def ago(ts, now):

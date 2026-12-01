@@ -32,25 +32,26 @@ schema, path = sys.argv[1], sys.argv[2]
 db = sqlite3.connect(path)
 db.executescript(open(schema, encoding="utf-8").read())
 now = datetime.datetime.now(datetime.timezone.utc)
-old = (now - datetime.timedelta(hours=3)).isoformat()
+now_ms = int(now.timestamp() * 1000)
+old_ms = int((now - datetime.timedelta(hours=3)).timestamp() * 1000)
 
 def check(check_id, status, reason, alert="ok", triggered=None, failure=""):
     db.execute("INSERT INTO t_monitor_checks (c_space_id, c_check_id, c_name, c_severity, c_status, c_reason, c_checked_at, "
                "c_failure_reason, c_alert_status, c_triggered_at) VALUES ('crypto', ?, ?, 'critical', ?, ?, ?, ?, ?, ?)",
-               (check_id, check_id, status, reason, now.isoformat(), failure, alert, triggered))
+               (check_id, check_id, status, reason, now_ms, failure, alert, triggered))
 
-check("dataset:storage:firing:1m", "down", "数据落后 3 根", "firing", old, "数据落后 3 根")
-check("dataset:storage:recovering:1m", "ok", "正常", "firing", old, "数据落后 5 根")
+check("dataset:storage:firing:1m", "down", "数据落后 3 根", "firing", old_ms, "数据落后 3 根")
+check("dataset:storage:recovering:1m", "ok", "正常", "firing", old_ms, "数据落后 5 根")
 check("dataset:storage:other:1m", "ok", "正常")
 check("host:abcd:cpu", "ok", "CPU 使用率 20.0%")
 db.execute("INSERT INTO t_monitor_alert_events (c_event_id, c_space_id, c_check_id, c_title, c_severity, c_event_type, c_created_at) "
-           "VALUES ('e1', 'crypto', 'dataset:storage:firing:1m', '行情数据集', 'critical', 'triggered', ?)", (old,))
+           "VALUES ('e1', 'crypto', 'dataset:storage:firing:1m', '行情数据集', 'critical', 'triggered', ?)", (old_ms,))
 label = '{"dataset_id":"dataset_quiet_kline_1h"}'
 db.execute("INSERT INTO t_monitor_metric_series (c_service_name, c_instance_id, c_series_id, c_metric_name, c_metric_type, c_labels_json, c_last_seen_at, c_value, c_observed_at) "
-           "VALUES ('storage-view', 'sv@control', 's1', 'moox_storage_view_output_watermark_timestamp_seconds', 'gauge', ?, ?, 0, ?)", (label, old, old))
+           "VALUES ('storage-view', 'sv@control', 's1', 'moox_storage_view_output_watermark_timestamp_seconds', 'gauge', ?, ?, 0, ?)", (label, old_ms, old_ms))
 fresh = '{"dataset_id":"dataset_live_kline_1m"}'
 db.execute("INSERT INTO t_monitor_metric_series (c_service_name, c_instance_id, c_series_id, c_metric_name, c_metric_type, c_labels_json, c_last_seen_at, c_value, c_observed_at) "
-           "VALUES ('storage-view', 'sv@control', 's2', 'moox_storage_view_output_watermark_timestamp_seconds', 'gauge', ?, ?, 0, ?)", (fresh, now.isoformat(), now.isoformat()))
+           "VALUES ('storage-view', 'sv@control', 's2', 'moox_storage_view_output_watermark_timestamp_seconds', 'gauge', ?, ?, 0, ?)", (fresh, now_ms, now_ms))
 db.commit()
 db.close()
 EOF
