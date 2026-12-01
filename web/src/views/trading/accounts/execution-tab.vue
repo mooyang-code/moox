@@ -9,6 +9,8 @@
     :scroll="{ x: LIST_WIDTH }"
     :expandable="{ width: 40 }"
     v-model:expanded-keys="expandedKeys"
+    row-class="exec-row"
+    @row-click="toggleRow"
   >
     <template #columns>
       <a-table-column title="执行账户" :width="180">
@@ -165,6 +167,15 @@ watch(
   { immediate: true }
 );
 
+/** 点一行展开或收起它的设置；点到行里的链接、按钮时不处理。 */
+function toggleRow(record: ExecutionRow, event: Event) {
+  if ((event.target as HTMLElement).closest(".arco-link, a, button, .arco-table-expand-btn")) return;
+  const key = record.key;
+  expandedKeys.value = expandedKeys.value.includes(key)
+    ? expandedKeys.value.filter(item => item !== key)
+    : [...expandedKeys.value, key];
+}
+
 function openCombo(logicalId: string) {
   void router.push({ path: logicalDetailPath(props.env, logicalId), query: { list: "execution" } });
 }
@@ -193,6 +204,10 @@ defineExpose({ setStatus });
 
 <style src="./shared/accounts.css"></style>
 <style scoped>
+:deep(.exec-row) {
+  cursor: pointer;
+}
+
 .confirm-line {
   margin: 0 0 var(--moox-space-2);
 }
