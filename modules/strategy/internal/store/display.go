@@ -109,6 +109,9 @@ func (s *Store) SetDisplayHidden(ctx context.Context, instanceID string, hidden 
 	if err != nil {
 		return DisplayHidden{}, err
 	}
-	now := at.UTC()
-	return hidden, s.db.WithContext(ctx).Exec(sqlUpsertDisplaySettings, instanceID, string(raw), now, now).Error
+	if at.IsZero() {
+		at = time.Now().UTC()
+	}
+	nowMs := millis(at)
+	return hidden, s.db.WithContext(ctx).Exec(sqlUpsertDisplaySettings, instanceID, string(raw), nowMs, nowMs).Error
 }

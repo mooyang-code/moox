@@ -152,9 +152,17 @@ func Scan(ctx context.Context, cfg *topology.Config, dial Dial, options Options)
 	return reports, nil
 }
 
+func inspectRequest(root string, sizes bool) map[string]any {
+	return map[string]any{
+		"root":         root,
+		"sizes":        sizes,
+		"data_layouts": StatefulLayouts(),
+	}
+}
+
 func inspect(ctx context.Context, dial Dial, host topology.Host, root string, sizes bool) (HostReport, error) {
 	report := HostReport{Host: host.Name, Address: host.Address, Root: root}
-	request, err := json.Marshal(map[string]any{"root": root, "sizes": sizes})
+	request, err := json.Marshal(inspectRequest(root, sizes))
 	if err != nil {
 		return report, err
 	}

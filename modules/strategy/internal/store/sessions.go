@@ -41,12 +41,12 @@ type sessionRow struct {
 	ResolvedJSON     string         `gorm:"column:c_resolved_json"`
 	MembersJSON      string         `gorm:"column:c_members_json"`
 	WarmedThrough    sql.NullInt64  `gorm:"column:c_warmed_through"`
-	CreatedAt        time.Time      `gorm:"column:c_ctime"`
-	ClosedAt         sql.NullTime   `gorm:"column:c_closed_at"`
+	CreatedAt        int64          `gorm:"column:c_ctime;autoCreateTime:milli"`
+	ClosedAt         sql.NullInt64  `gorm:"column:c_closed_at"`
 }
 
 func (r sessionRow) session() Session {
-	session := Session{SessionID: r.SessionID, InstanceID: r.InstanceID, StartedAt: r.StartedAt, DSLHash: r.DSLHash, ResolvedJSON: r.ResolvedJSON, MembersJSON: r.MembersJSON, CreatedAt: r.CreatedAt.UTC(), ClosedAt: nullableTime(r.ClosedAt)}
+	session := Session{SessionID: r.SessionID, InstanceID: r.InstanceID, StartedAt: r.StartedAt, DSLHash: r.DSLHash, ResolvedJSON: r.ResolvedJSON, MembersJSON: r.MembersJSON, CreatedAt: fromMillis(r.CreatedAt), ClosedAt: nullableTime(r.ClosedAt)}
 	if r.LogicalAccountID.Valid {
 		account := r.LogicalAccountID.String
 		session.LogicalAccountID = &account
@@ -137,13 +137,14 @@ func (s *Store) EnableInstance(ctx context.Context, session Session, dslYaml str
 		if err := ensureDefinitionVersion(tx, session.DSLHash, dslYaml, now); err != nil {
 			return err
 		}
-		if err := tx.Exec(sqlInsertSession, session.SessionID, session.DSLHash, resolved, session.MembersJSON, millis(now), now, session.InstanceID).Error; err != nil {
+		nowMs := millis(now)
+		if err := tx.Exec(sqlInsertSession, session.SessionID, session.DSLHash, resolved, session.MembersJSON, nowMs, nowMs, session.InstanceID).Error; err != nil {
 			return err
 		}
 		if err := carryState(tx, session.InstanceID, session.SessionID, session.DSLHash, resolved, session.MembersJSON, now); err != nil {
 			return err
 		}
-		enabled := tx.Exec(sqlEnableInstance, session.SessionID, now, now, session.InstanceID)
+		enabled := tx.Exec(sqlEnableInstance, session.SessionID, nowMs, nowMs, session.InstanceID)
 		if enabled.Error != nil {
 			return enabled.Error
 		}

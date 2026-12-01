@@ -199,10 +199,10 @@ const (
 		SET c_state = 'CANCELED', c_first_match_pending = 0,
 			c_remaining_reserved_quantity = '0', c_reject_code = ?, c_reject_reason = ?,
 			c_finished_at = ?,
-			c_version = c_version + 1, c_mtime = CURRENT_TIMESTAMP
+			c_version = c_version + 1, c_mtime = ` + sqlUnixMilliNow + `
 		WHERE c_space_id = ? AND c_order_id = ? AND c_version = ?`
-	execUpdateClosedPaperSnapshot = `UPDATE t_trading_accounts SET c_snapshot_json = ?, c_mtime = CURRENT_TIMESTAMP
+	execUpdateClosedPaperSnapshot = `UPDATE t_trading_accounts SET c_snapshot_json = ?, c_mtime = ` + sqlUnixMilliNow + `
 		WHERE c_space_id = ? AND c_trading_account_id = ?`
-	execSetTradingAccountStatus = `UPDATE t_trading_accounts SET c_status = ?, c_ready = 0, c_mtime = CURRENT_TIMESTAMP
+	execSetTradingAccountStatus = `UPDATE t_trading_accounts SET c_status = ?, c_ready = 0, c_mtime = ` + sqlUnixMilliNow + `
 		WHERE c_space_id = ? AND c_trading_account_id = ?`
 )

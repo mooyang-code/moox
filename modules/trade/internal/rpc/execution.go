@@ -75,8 +75,9 @@ func (h *ExecutionServer) submitOrderCommand(
 		TradingAccountID: req.GetTradingAccountId(),
 		ClientOrderID:    req.GetClientOrderId(), InstrumentID: instrumentID,
 		OrderType: orderTypeFromPB(req.GetOrderType()), FillPolicy: fillPolicyFromPB(req.GetFillPolicy()),
-		Side: sideFromPB(req.GetSide()), PositionSide: positionSideFromPB(req.GetPositionSide()),
-		Quantity: quantity, LimitPrice: limitPrice, Reason: req.GetReason(), DeadlineAt: req.GetDeadlineAt(),
+		Side:         sideFromPB(req.GetSide()),
+		PositionSide: exchange.RuleFor(exchange.MarketOfInstrumentID(instrumentID)).PositionSide,
+		Quantity:     quantity, LimitPrice: limitPrice, Reason: req.GetReason(), DeadlineAt: req.GetDeadlineAt(),
 	}, nil
 }
 

@@ -49,7 +49,7 @@ describe("操作跟踪", () => {
   it("下一轮操作查到了、订单还没返回时，错误保持到订单也查成功才清除", async () => {
     const { tracker, wrapper } = setup();
     mocks.getOperatorAction.mockResolvedValue({
-      action: { ...running.action, action_type: "MANUAL_ORDER", result_json: '{"order_id":"o1"}' }
+      action: { ...running.action, action_type: "MANUAL_ORDER", result: { order_id: "o1" } }
     });
     let resolveOrder!: (value: unknown) => void;
     mocks.getOrder
@@ -68,10 +68,10 @@ describe("操作跟踪", () => {
     wrapper.unmount();
   });
 
-  it("result_json 非法时不阻断终态停止；遇 NOT_FOUND 停止轮询", async () => {
+  it("result 缺失时不阻断终态停止；遇 NOT_FOUND 停止轮询", async () => {
     const { tracker, wrapper } = setup();
     mocks.getOperatorAction.mockResolvedValue({
-      action: { action_id: "a1", action_type: "MANUAL_ORDER", status: "COMPLETED", result_json: "{bad json" }
+      action: { action_id: "a1", action_type: "MANUAL_ORDER", status: "COMPLETED" }
     });
     tracker.start("a1");
     await vi.advanceTimersByTimeAsync(1500);

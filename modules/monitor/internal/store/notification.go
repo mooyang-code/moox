@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/mooyang-code/moox/modules/monitor/internal/domain"
 	"github.com/mooyang-code/moox/packages/notification"
@@ -92,7 +91,7 @@ func (r *NotificationRepository) Import(ctx context.Context, items []Notificatio
 	if len(normalized) == 0 {
 		return 0, 0, nil
 	}
-	now := time.Now().UTC()
+	now := domain.NowUnixMilli()
 	err = r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		for _, item := range normalized {
 			var existing domain.NotificationChannel

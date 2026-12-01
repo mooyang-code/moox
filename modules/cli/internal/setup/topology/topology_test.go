@@ -1,7 +1,6 @@
 package topology
 
 import (
-	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -81,28 +80,16 @@ func TestParseDefaultsAndHostProjection(t *testing.T) {
 	assert.Nil(t, noKey.ControlHost().IdentityFiles(), "没配私钥时用 ssh-agent 与默认私钥")
 }
 
-// 已删除或放错文件的段直接报错，并指出是哪一段、该去哪里。
-func TestParseRejectsRemovedSectionsAndSaysWhich(t *testing.T) {
+// 放错文件的秘密段直接报错并指出应写入秘密文件；未知键严格拒绝。
+func TestParseRejectsMisplacedSecretsAndUnknownKeys(t *testing.T) {
 	for name, tc := range map[string]struct {
 		body string
 		want []string
 	}{
-		"只有 [[factors.tasks]]":    {validConfig + "\n[[factors.tasks]]\nid = \"ftask_x\"\nname = \"任务\"\n", []string{"[[factors.tasks]]", "factor-tasks.yaml", "factor task apply --file"}},
-		"[factors]":               {validConfig + "\n[factors]\nenabled = true\n", []string{"出现了 [factors]"}},
-		"[[factors.definitions]]": {validConfig + "\n[[factors.definitions]]\nfactor_id = \"ma\"\nfile = \"common.yaml\"\n", []string{"[[factors.definitions]]"}},
-		"[admin]":                 {"[admin]\nusername = \"admin\"\n" + validConfig, []string{"[admin]", SecretsFileName}},
-		"[tencent_cloud]":         {"[tencent_cloud]\nsecret_id = \"x\"\n" + validConfig, []string{"[tencent_cloud]", SecretsFileName}},
-		"tencent_cloud.region":    {"[tencent_cloud]\nregion = \"ap-guangzhou\"\n" + validConfig, []string{"tencent_cloud.region 已删除", "控制机"}},
-		"[notification]":          {validConfig + "\n[notification]\nchannel_type = \"wecom\"\n", []string{"[notification]", "监控告警"}},
-		"[[exchange_keys]]":       {validConfig + "\n[[exchange_keys]]\nname = \"main\"\n", []string{"[[exchange_keys]]", "密钥管理"}},
-		"CLS 写入密钥":                {validConfig + "\n[logging.cls]\nwriter_secret_key = \"x\"\n", []string{"logging.cls.writer_secret_key", SecretsFileName}},
-		"[local_logs]":            {validConfig + "\n[local_logs]\nmax_size_mb = 50\n", []string{"[local_logs] 已删除"}},
-		"[observability]":         {validConfig + "\n[observability]\ndeliver_policy = \"all\"\n", []string{"[observability] 已删除"}},
-		"tls_enabled":             {strings.Replace(validConfig, "port = 4222", "port = 4222\ntls_enabled = true", 1), []string{"eventbus.tls_enabled 已删除"}},
-		"ssh.password":            {strings.Replace(validConfig, `username = "ubuntu"`, `username = "ubuntu", password = "p"`, 1), []string{"hosts.control.ssh.password 已删除"}},
-		"私钥口令":                    {strings.Replace(validConfig, `username = "ubuntu"`, `username = "ubuntu", private_key_passphrase = "p"`, 1), []string{"hosts.control.ssh.private_key_passphrase 已删除"}},
-		"assumed_egress_ips":      {validConfig + "\n[scf_plan]\nassumed_egress_ips = 5\n", []string{"scf_plan.assumed_egress_ips 已删除", "删掉这一行"}},
-		"control_root":            {"[paths]\ndeploy_root = \"/data/moox\"\ncontrol_root = \"/data/moox/prod\"\n" + validConfig, []string{"paths.control_root 已删除"}},
+		"[admin]":         {"[admin]\nusername = \"admin\"\n" + validConfig, []string{"[admin]", SecretsFileName}},
+		"[tencent_cloud]": {"[tencent_cloud]\nsecret_id = \"x\"\n" + validConfig, []string{"[tencent_cloud]", SecretsFileName}},
+		"CLS 写入密钥 ID":     {validConfig + "\n[logging.cls]\nwriter_secret_id = \"x\"\n", []string{"logging.cls.writer_secret_id", SecretsFileName}},
+		"CLS 写入密钥 Key":    {validConfig + "\n[logging.cls]\nwriter_secret_key = \"x\"\n", []string{"logging.cls.writer_secret_key", SecretsFileName}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := Parse([]byte(tc.body))
@@ -112,8 +99,14 @@ func TestParseRejectsRemovedSectionsAndSaysWhich(t *testing.T) {
 			}
 		})
 	}
-	_, err := Parse([]byte("unexpected = true\n" + validConfig))
-	require.ErrorContains(t, err, "不认识的键")
+	for _, unknown := range []string{
+		"unexpected = true\n" + validConfig,
+		validConfig + "\n[notification]\nchannel_type = \"wecom\"\n",
+		validConfig + "\n[local_logs]\nmax_size_mb = 50\n",
+	} {
+		_, err := Parse([]byte(unknown))
+		require.ErrorContains(t, err, "不认识的键")
+	}
 }
 
 func TestParseRejectsOldEncryptedFormat(t *testing.T) {
@@ -210,87 +203,29 @@ func TestLoadAnyPathAndSecretsBeside(t *testing.T) {
 }
 
 func TestParseSecretsRules(t *testing.T) {
-	var notice bytes.Buffer
-	prevNotice := deprecatedSecretsNotice
-	deprecatedSecretsNotice = &notice
-	t.Cleanup(func() { deprecatedSecretsNotice = prevNotice })
-
-	// 旧秘密文件带 [notification] / [[exchange_keys]] 时容忍并忽略，同时在标准错误输出提示。
-	secrets, err := ParseSecrets([]byte(validSecrets + "\n[notification]\nchannel_type = \"wecom\"\nwebhook_url = \"\"\n"))
-	require.NoError(t, err)
-	assert.Equal(t, "admin", secrets.Admin.Username)
-	assert.Contains(t, notice.String(), "[notification]")
-	assert.Contains(t, notice.String(), "已不再使用，交易所密钥与告警渠道请在管理台录入")
-
-	notice.Reset()
-	secrets, err = ParseSecrets([]byte(validSecrets + "\n[[exchange_keys]]\nname = \"main\"\nexchange = \"okx\"\nenvironment = \"production\"\napi_key = \"k\"\nsecret_key = \"s\"\n"))
-	require.NoError(t, err)
-	assert.Equal(t, "secret-id", secrets.TencentCloud.SecretID)
-	assert.Contains(t, notice.String(), "[[exchange_keys]]")
-	assert.Contains(t, notice.String(), "已不再使用，交易所密钥与告警渠道请在管理台录入")
-
-	// 带废弃段的同时出现其他未知键时，仍然严格拒绝。
-	notice.Reset()
-	_, err = ParseSecrets([]byte(validSecrets + "\n[notification]\nchannel_type = \"wecom\"\n\n[unknown_extra]\nfoo = \"bar\"\n"))
-	require.ErrorContains(t, err, "unknown_extra")
-	assert.Empty(t, notice.String(), "解析报错时不应误报提示")
-
-	_, err = ParseSecrets([]byte(strings.Replace(validSecrets, `secret_key = "secret-key"`, "secret_key = \"secret-key\"\nregion = \"ap-guangzhou\"", 1)))
-	require.ErrorContains(t, err, "tencent_cloud.region 已删除")
-
-	_, err = ParseSecrets([]byte(validSecrets + "\n[hosts.control]\naddress = \"192.0.2.10\"\n"))
-	require.ErrorContains(t, err, "写在 moox.toml 里")
+	// 秘密文件严格拒绝未声明的键（包含已移除的 [notification] / [[exchange_keys]] / tencent_cloud.region）。
+	for _, unknown := range []string{
+		validSecrets + "\n[notification]\nchannel_type = \"wecom\"\nwebhook_url = \"\"\n",
+		validSecrets + "\n[[exchange_keys]]\nname = \"main\"\nexchange = \"okx\"\n",
+		strings.Replace(validSecrets, `secret_key = "secret-key"`, "secret_key = \"secret-key\"\nregion = \"ap-guangzhou\"", 1),
+		validSecrets + "\n[hosts.control]\naddress = \"192.0.2.10\"\n",
+	} {
+		_, err := ParseSecrets([]byte(unknown))
+		require.ErrorContains(t, err, "写在 moox.toml 里")
+	}
 
 	// 解析错误只给行号与键名，不带那一行的内容。
-	_, err = ParseSecrets([]byte("[admin]\nusername = \"admin\"\npassword = super-secret-value\n"))
+	_, err := ParseSecrets([]byte("[admin]\nusername = \"admin\"\npassword = super-secret-value\n"))
 	require.ErrorContains(t, err, "第 3 行")
 	assert.NotContains(t, err.Error(), "super-secret-value")
 
-	secrets, err = ParseSecrets([]byte(validSecrets))
+	secrets, err := ParseSecrets([]byte(validSecrets))
 	require.NoError(t, err)
 	cfg, err := Parse([]byte(validConfig + "\n[logging.cls]\nenabled = true\nendpoint = \"ap-guangzhou.cls.tencentcs.com\"\ntopic_id = \"topic\"\n"))
 	require.NoError(t, err)
 	require.ErrorContains(t, secrets.CheckFor(&cfg), "writer_secret_id")
 	secrets.Logging.CLS = CLSWriter{WriterSecretID: "id", WriterSecretKey: "key"}
 	require.NoError(t, secrets.CheckFor(&cfg))
-}
-
-func TestLoadSecretsToleratesLegacyNotificationAndExchangeKeys(t *testing.T) {
-	restore := configcrypt.SetDefaultForTest(memoryKeys{})
-	t.Cleanup(restore)
-	var notice bytes.Buffer
-	prevNotice := deprecatedSecretsNotice
-	deprecatedSecretsNotice = &notice
-	t.Cleanup(func() { deprecatedSecretsNotice = prevNotice })
-
-	dir := t.TempDir()
-	configPath := filepath.Join(dir, "moox.toml")
-	require.NoError(t, os.WriteFile(configPath, []byte(validConfig), 0o600))
-	legacySecrets := validSecrets + `
-[notification]
-channel_type = "wecom"
-webhook_url = "https://example.com/hook"
-secret = ""
-
-[[exchange_keys]]
-name = "readonly"
-exchange = "binance"
-environment = "production"
-api_key = "k1"
-secret_key = "s1"
-readonly = true
-`
-	sealed, err := configcrypt.Encrypt([]byte(legacySecrets), configcrypt.Default())
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(dir, SecretsFileName), sealed, 0o600))
-
-	secrets, err := LoadSecrets(configPath)
-	require.NoError(t, err)
-	assert.Equal(t, "admin", secrets.Admin.Username)
-	assert.Equal(t, "secret-id", secrets.TencentCloud.SecretID)
-	assert.Contains(t, notice.String(), "[notification]")
-	assert.Contains(t, notice.String(), "[[exchange_keys]]")
-	assert.Contains(t, notice.String(), "已不再使用，交易所密钥与告警渠道请在管理台录入")
 }
 
 // memoryKeys 是测试用的固定密钥。

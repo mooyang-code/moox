@@ -362,7 +362,7 @@ func (s *Store) Progress(ctx context.Context, runID, leaseToken string, stats Ru
 		if err != nil {
 			return err
 		}
-		if run.Status != RunRunning || run.LeaseToken != leaseToken {
+		if run.Status != RunRunning || leaseToken == "" || run.LeaseToken != leaseToken {
 			cancelled = true
 			return nil
 		}

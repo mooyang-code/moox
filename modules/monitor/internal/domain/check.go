@@ -1,7 +1,5 @@
 package domain
 
-import "time"
-
 // 检查最近一次结果的状态：degraded 按通过记录（不触发也不延续告警），页面显示“需关注”。
 const (
 	CheckStatusOK       = "ok"
@@ -22,22 +20,22 @@ type Check struct {
 	Name     string `gorm:"column:c_name"`
 	Severity string `gorm:"column:c_severity"`
 	// 最近一次结果。
-	Status    string    `gorm:"column:c_status"`
-	Reason    string    `gorm:"column:c_reason"`
-	RawError  string    `gorm:"column:c_raw_error"`
-	CheckedAt time.Time `gorm:"column:c_checked_at"`
+	Status    string `gorm:"column:c_status"`
+	Reason    string `gorm:"column:c_reason"`
+	RawError  string `gorm:"column:c_raw_error"`
+	CheckedAt int64  `gorm:"column:c_checked_at"`
 	// 最近一次失败：告警恢复确认期间页面仍显示它。
-	FailureReason   string     `gorm:"column:c_failure_reason"`
-	FailureRawError string     `gorm:"column:c_failure_raw_error"`
-	FailedAt        *time.Time `gorm:"column:c_failed_at"`
+	FailureReason   string `gorm:"column:c_failure_reason"`
+	FailureRawError string `gorm:"column:c_failure_raw_error"`
+	FailedAt        *int64 `gorm:"column:c_failed_at"`
 	// 连续计数与告警状态。NotifiedAt 为空表示上次推送没有送达，下一轮重发。
-	FailureCount int        `gorm:"column:c_failure_count"`
-	SuccessCount int        `gorm:"column:c_success_count"`
-	AlertStatus  string     `gorm:"column:c_alert_status"`
-	TriggeredAt  *time.Time `gorm:"column:c_triggered_at"`
-	NotifiedAt   *time.Time `gorm:"column:c_notified_at"`
-	CreatedAt    time.Time  `gorm:"column:c_ctime;autoCreateTime:false"`
-	UpdatedAt    time.Time  `gorm:"column:c_mtime;autoUpdateTime:false"`
+	FailureCount int    `gorm:"column:c_failure_count"`
+	SuccessCount int    `gorm:"column:c_success_count"`
+	AlertStatus  string `gorm:"column:c_alert_status"`
+	TriggeredAt  *int64 `gorm:"column:c_triggered_at"`
+	NotifiedAt   *int64 `gorm:"column:c_notified_at"`
+	CreatedAt    int64  `gorm:"column:c_ctime;autoCreateTime:milli"`
+	UpdatedAt    int64  `gorm:"column:c_mtime;autoUpdateTime:milli"`
 }
 
 func (Check) TableName() string {

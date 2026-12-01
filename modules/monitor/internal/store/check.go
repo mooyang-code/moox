@@ -93,7 +93,7 @@ func (r *CheckRepository) Count(ctx context.Context) (int64, error) {
 var checkColumns = []string{
 	"c_name", "c_severity", "c_status", "c_reason", "c_raw_error", "c_checked_at",
 	"c_failure_reason", "c_failure_raw_error", "c_failed_at", "c_failure_count", "c_success_count",
-	"c_alert_status", "c_triggered_at", "c_notified_at",
+	"c_alert_status", "c_triggered_at", "c_notified_at", "c_mtime",
 }
 
 // SaveRound 在一个事务里写入一轮的结果：更新或新建检查行、删除不再产出的行、写告警事件。

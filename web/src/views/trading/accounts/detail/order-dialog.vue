@@ -85,7 +85,6 @@ import {
   FillPolicy,
   OrderSide,
   OrderType,
-  PositionSide,
   getExecutionCapabilities,
   listTradableInstruments,
   submitOrder
@@ -311,8 +310,6 @@ async function submitManual() {
       client_order_id: manualForm.client_order_id.trim(),
       instrument_id: instrumentId,
       market_type: market,
-      // 只有永续有持仓方向，现货不传
-      position_side: market === "swap" ? PositionSide.NET : undefined,
       quantity: manualForm.quantity.trim(),
       fill_policy: manualForm.order_type === OrderType.MARKET ? FillPolicy.UNSPECIFIED : manualForm.fill_policy,
       limit_price: manualForm.order_type === OrderType.LIMIT ? manualForm.limit_price.trim() : undefined,

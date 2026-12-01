@@ -6,10 +6,80 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/trade/internal/domain/logicalaccount"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"gorm.io/gorm"
 )
+
+var (
+	ErrInvalidLogicalAccount = errors.New("组合账户参数不合法")
+	ErrMembershipChange      = errors.New("策略驱动的组合账户在修改成员前要先暂停")
+	ErrInhomogeneous         = errors.New("组合成员必须与组合同一环境、同一结算资产")
+	// ErrMemberElsewhere：一个执行账户最多属于一个组合账户，换组合要先从原组合移除。
+	ErrMemberElsewhere = errors.New("执行账户已属于其他组合账户，先从该组合移除")
+	ErrAutomationState = errors.New("组合账户的自动执行状态不合法")
+)
+
+type AutomationState string
+
+type ControlMode string
+
+const (
+	ControlStrategy ControlMode = "STRATEGY"
+	ControlManual   ControlMode = "MANUAL"
+)
+
+const (
+	AutomationActive AutomationState = "ACTIVE"
+	AutomationPaused AutomationState = "PAUSED"
+)
+
+// DefaultPauseReason 是新建策略驱动组合时的初始暂停原因。
+const DefaultPauseReason = "新建的组合账户，等待恢复自动执行"
+
+// ValidateLogicalAccountConfig 校验组合账户配置与暂停状态不变量：
+// 自主下单组合不带暂停状态（暂停来源、原因与减仓状态恒为空）；
+// 策略组合的暂停来源与暂停原因同时为空或同时非空，保证金减仓状态仅在来源为 MARGIN 时非空。
+func ValidateLogicalAccountConfig(
+	spaceID string,
+	id string,
+	name string,
+	environment exchange.AccountEnvironment,
+	settlementAsset string,
+	controlMode ControlMode,
+	pauseSource string,
+	pauseReason string,
+	marginReduceState string,
+) error {
+	if controlMode != ControlStrategy && controlMode != ControlManual {
+		return fmt.Errorf("%w: 不支持的控制方式 %q", ErrInvalidLogicalAccount, controlMode)
+	}
+	if blank(spaceID) || blank(id) || blank(name) ||
+		!environment.Valid() ||
+		blank(settlementAsset) {
+		return fmt.Errorf("%w: 缺少必填字段或取值不受支持", ErrInvalidLogicalAccount)
+	}
+	if controlMode == ControlManual {
+		if !blank(pauseSource) || !blank(pauseReason) || !blank(marginReduceState) {
+			return fmt.Errorf("%w: 自主下单组合不带暂停状态", ErrAutomationState)
+		}
+		return nil
+	}
+	if blank(pauseSource) != blank(pauseReason) {
+		return fmt.Errorf("%w: 暂停来源与暂停原因必须同时为空或同时填写", ErrAutomationState)
+	}
+	if (pauseSource == "MARGIN") != !blank(marginReduceState) {
+		return fmt.Errorf("%w: 保证金减仓状态仅在保证金风控暂停时填写", ErrAutomationState)
+	}
+	return nil
+}
+
+// ValidateLogicalAccountMember 校验组合账户成员标识是否完整。
+func ValidateLogicalAccountMember(spaceID, logicalAccountID, tradingAccountID string) error {
+	if blank(spaceID) || blank(logicalAccountID) || blank(tradingAccountID) {
+		return fmt.Errorf("%w: 组合成员缺少必填标识", ErrInvalidLogicalAccount)
+	}
+	return nil
+}
 
 type LogicalAccountRecord struct {
 	ControlMode      string
@@ -48,7 +118,7 @@ func (r LogicalAccountRecord) ExecutionMode() string {
 
 // IsManual 报告组合是否是自主下单模式（没有策略自动执行，也没有暂停状态）。
 func (r LogicalAccountRecord) IsManual() bool {
-	return r.ControlMode == string(logicalaccount.ControlManual)
+	return r.ControlMode == string(ControlManual)
 }
 
 // IsPaused 报告策略组合当前是否处于暂停状态；自主下单组合恒为 false。
@@ -67,9 +137,9 @@ func (r LogicalAccountRecord) AutomationState() string {
 		return ""
 	}
 	if r.PauseSource != "" {
-		return string(logicalaccount.AutomationPaused)
+		return string(AutomationPaused)
 	}
-	return string(logicalaccount.AutomationActive)
+	return string(AutomationActive)
 }
 
 // CanEditMembers 报告当前是否允许增删成员：自主下单组合随时允许，策略组合须先暂停。
@@ -93,21 +163,21 @@ type LogicalAccountMemberRecord struct {
 }
 
 type logicalAccountRow struct {
-	ControlMode         string    `gorm:"column:c_control_mode"`
-	SpaceID             string    `gorm:"column:c_space_id"`
-	LogicalAccountID    string    `gorm:"column:c_logical_account_id"`
-	Name                string    `gorm:"column:c_name"`
-	ClosedThrough       int64     `gorm:"column:c_closed_through"`
-	Environment         string    `gorm:"column:c_environment"`
-	SettlementAsset     string    `gorm:"column:c_settlement_asset"`
-	OrderSettingsJSON   string    `gorm:"column:c_order_settings_json"`
-	FundSettingsJSON    string    `gorm:"column:c_fund_settings_json"`
-	PauseReason         string    `gorm:"column:c_pause_reason"`
-	PauseSource         string    `gorm:"column:c_pause_source"`
-	MarginReduceState   string    `gorm:"column:c_margin_reduce_state"`
-	AckedMarginActionID string    `gorm:"column:c_acked_margin_action_id"`
-	CreatedAt           time.Time `gorm:"column:c_ctime"`
-	UpdatedAt           time.Time `gorm:"column:c_mtime"`
+	ControlMode         string `gorm:"column:c_control_mode"`
+	SpaceID             string `gorm:"column:c_space_id"`
+	LogicalAccountID    string `gorm:"column:c_logical_account_id"`
+	Name                string `gorm:"column:c_name"`
+	ClosedThrough       int64  `gorm:"column:c_closed_through"`
+	Environment         string `gorm:"column:c_environment"`
+	SettlementAsset     string `gorm:"column:c_settlement_asset"`
+	OrderSettingsJSON   string `gorm:"column:c_order_settings_json"`
+	FundSettingsJSON    string `gorm:"column:c_fund_settings_json"`
+	PauseReason         string `gorm:"column:c_pause_reason"`
+	PauseSource         string `gorm:"column:c_pause_source"`
+	MarginReduceState   string `gorm:"column:c_margin_reduce_state"`
+	AckedMarginActionID string `gorm:"column:c_acked_margin_action_id"`
+	CreatedAt           int64  `gorm:"column:c_ctime;autoCreateTime:milli"`
+	UpdatedAt           int64  `gorm:"column:c_mtime;autoUpdateTime:milli"`
 }
 
 func (logicalAccountRow) TableName() string {
@@ -115,13 +185,13 @@ func (logicalAccountRow) TableName() string {
 }
 
 type logicalAccountMemberRow struct {
-	SpaceID          string    `gorm:"column:c_space_id"`
-	LogicalAccountID string    `gorm:"column:c_logical_account_id"`
-	TradingAccountID string    `gorm:"column:c_trading_account_id"`
-	Enabled          bool      `gorm:"column:c_enabled"`
-	Priority         int       `gorm:"column:c_priority"`
-	CreatedAt        time.Time `gorm:"column:c_ctime"`
-	UpdatedAt        time.Time `gorm:"column:c_mtime"`
+	SpaceID          string `gorm:"column:c_space_id"`
+	LogicalAccountID string `gorm:"column:c_logical_account_id"`
+	TradingAccountID string `gorm:"column:c_trading_account_id"`
+	Enabled          bool   `gorm:"column:c_enabled"`
+	Priority         int    `gorm:"column:c_priority"`
+	CreatedAt        int64  `gorm:"column:c_ctime;autoCreateTime:milli"`
+	UpdatedAt        int64  `gorm:"column:c_mtime;autoUpdateTime:milli"`
 }
 
 func (logicalAccountMemberRow) TableName() string {
@@ -130,15 +200,15 @@ func (logicalAccountMemberRow) TableName() string {
 
 func (tx *Tx) CreateLogicalAccount(record LogicalAccountRecord) error {
 	if record.ControlMode == "" {
-		record.ControlMode = string(logicalaccount.ControlStrategy)
+		record.ControlMode = string(ControlStrategy)
 	}
 	if !record.IsManual() && record.PauseReason != "" && record.PauseSource == "" {
 		record.PauseSource = PauseSourceUser
 	}
-	if err := logicalaccount.ValidateConfig(
+	if err := ValidateLogicalAccountConfig(
 		record.SpaceID, record.LogicalAccountID, record.Name,
 		exchange.AccountEnvironment(record.Environment), record.SettlementAsset,
-		logicalaccount.ControlMode(record.ControlMode),
+		ControlMode(record.ControlMode),
 		string(record.PauseSource), record.PauseReason, string(record.MarginReduceState),
 	); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidRecord, err)
@@ -221,8 +291,8 @@ func (tx *Tx) SetLogicalAccountName(
 }
 
 const (
-	updateLogicalAccountOrderSettingsSQL = `UPDATE t_logical_accounts SET c_order_settings_json = ?, c_mtime = CURRENT_TIMESTAMP WHERE c_space_id = ? AND c_logical_account_id = ?`
-	updateLogicalAccountFundSettingsSQL  = `UPDATE t_logical_accounts SET c_fund_settings_json = ?, c_mtime = CURRENT_TIMESTAMP WHERE c_space_id = ? AND c_logical_account_id = ?`
+	updateLogicalAccountOrderSettingsSQL = `UPDATE t_logical_accounts SET c_order_settings_json = ?, c_mtime = ` + sqlUnixMilliNow + ` WHERE c_space_id = ? AND c_logical_account_id = ?`
+	updateLogicalAccountFundSettingsSQL  = `UPDATE t_logical_accounts SET c_fund_settings_json = ?, c_mtime = ` + sqlUnixMilliNow + ` WHERE c_space_id = ? AND c_logical_account_id = ?`
 )
 
 // SetLogicalAccountOrderSettings 写入下单设置（调用方已校验并转成规范 JSON）。
@@ -324,7 +394,7 @@ func logicalAccountMarkets(db *gorm.DB, spaceID, logicalAccountID string) ([]str
 }
 
 func (tx *Tx) PutLogicalAccountMember(record LogicalAccountMemberRecord) error {
-	if err := logicalaccount.ValidateMember(record.SpaceID, record.LogicalAccountID, record.TradingAccountID); err != nil {
+	if err := ValidateLogicalAccountMember(record.SpaceID, record.LogicalAccountID, record.TradingAccountID); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidRecord, err)
 	}
 	account, err := tx.GetLogicalAccount(record.SpaceID, record.LogicalAccountID)
@@ -332,14 +402,14 @@ func (tx *Tx) PutLogicalAccountMember(record LogicalAccountMemberRecord) error {
 		return err
 	}
 	if !account.CanEditMembers() {
-		return fmt.Errorf("%w: %v", ErrInvalidRecord, logicalaccount.ErrMembershipChange)
+		return fmt.Errorf("%w: %v", ErrInvalidRecord, ErrMembershipChange)
 	}
 	var elsewhere int64
 	if err := tx.db.Raw(queryCountMemberAccountMembership, record.SpaceID, record.TradingAccountID, record.LogicalAccountID).Scan(&elsewhere).Error; err != nil {
 		return err
 	}
 	if elsewhere > 0 {
-		return fmt.Errorf("%w: %w", ErrInvalidRecord, logicalaccount.ErrMemberElsewhere)
+		return fmt.Errorf("%w: %w", ErrInvalidRecord, ErrMemberElsewhere)
 	}
 	physical, err := tx.GetTradingAccount(record.SpaceID, record.TradingAccountID)
 	if err != nil {
@@ -347,7 +417,7 @@ func (tx *Tx) PutLogicalAccountMember(record LogicalAccountMemberRecord) error {
 	}
 	if string(physical.EffectiveEnvironment()) != account.Environment ||
 		physical.SettlementAsset != account.SettlementAsset {
-		return fmt.Errorf("%w: %v", ErrInvalidRecord, logicalaccount.ErrInhomogeneous)
+		return fmt.Errorf("%w: %v", ErrInvalidRecord, ErrInhomogeneous)
 	}
 	err = tx.db.Exec(execInsertLogicalAccountMember,
 		record.SpaceID, record.LogicalAccountID, record.TradingAccountID,
@@ -391,6 +461,30 @@ func (s *Store) ListLogicalAccountMembers(
 	return records, nil
 }
 
+// BatchListLogicalAccountMembers 批量查询多个组合账户的全部成员（按优先级与账号排序），避免列表页 N+1 查询。
+func (s *Store) BatchListLogicalAccountMembers(
+	ctx context.Context,
+	spaceID string,
+	logicalAccountIDs []string,
+) (map[string][]LogicalAccountMemberRecord, error) {
+	result := make(map[string][]LogicalAccountMemberRecord, len(logicalAccountIDs))
+	if len(logicalAccountIDs) == 0 {
+		return result, nil
+	}
+	var rows []logicalAccountMemberRow
+	if err := s.db.WithContext(ctx).
+		Where("c_space_id = ? AND c_logical_account_id IN ?", spaceID, logicalAccountIDs).
+		Order("c_logical_account_id, c_priority, c_trading_account_id").
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		record := logicalAccountMemberRecord(row)
+		result[record.LogicalAccountID] = append(result[record.LogicalAccountID], record)
+	}
+	return result, nil
+}
+
 func (tx *Tx) DeleteLogicalAccountMember(
 	spaceID string,
 	logicalAccountID string,
@@ -401,7 +495,7 @@ func (tx *Tx) DeleteLogicalAccountMember(
 		return err
 	}
 	if !account.CanEditMembers() {
-		return fmt.Errorf("%w: %v", ErrInvalidRecord, logicalaccount.ErrMembershipChange)
+		return fmt.Errorf("%w: %v", ErrInvalidRecord, ErrMembershipChange)
 	}
 	result := tx.db.Exec(execDeleteLogicalAccountMember, spaceID, logicalAccountID, tradingAccountID)
 	return requireUpdated(result.Error, result.RowsAffected, "logical account member")
@@ -472,7 +566,7 @@ func logicalAccountRecord(row logicalAccountRow) LogicalAccountRecord {
 		PauseReason: row.PauseReason,
 		PauseSource: PauseSource(row.PauseSource), MarginReduceState: MarginReduceState(row.MarginReduceState),
 		AckedMarginActionID: row.AckedMarginActionID,
-		CreatedAt:           row.CreatedAt, UpdatedAt: row.UpdatedAt,
+		CreatedAt:           unixMilliTime(row.CreatedAt), UpdatedAt: unixMilliTime(row.UpdatedAt),
 	}
 }
 
@@ -481,7 +575,7 @@ func logicalAccountMemberRecord(row logicalAccountMemberRow) LogicalAccountMembe
 		SpaceID: row.SpaceID, LogicalAccountID: row.LogicalAccountID,
 		TradingAccountID: row.TradingAccountID,
 		Enabled:          row.Enabled, Priority: row.Priority,
-		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+		CreatedAt: unixMilliTime(row.CreatedAt), UpdatedAt: unixMilliTime(row.UpdatedAt),
 	}
 }
 
@@ -497,16 +591,16 @@ const (
 	execResumeLogicalAccount = `UPDATE t_logical_accounts
 		SET c_acked_margin_action_id = CASE WHEN c_pause_source <> '' THEN ? ELSE c_acked_margin_action_id END,
 			c_pause_reason = '', c_pause_source = '', c_margin_reduce_state = '',
-			c_mtime = CURRENT_TIMESTAMP
+			c_mtime = ` + sqlUnixMilliNow + `
 		WHERE c_space_id = ? AND c_logical_account_id = ? AND c_control_mode = 'STRATEGY'`
 	execPauseLogicalAccount = `UPDATE t_logical_accounts
 		SET c_pause_reason = ?, c_pause_source = ?, c_margin_reduce_state = ?,
-			c_mtime = CURRENT_TIMESTAMP
+			c_mtime = ` + sqlUnixMilliNow + `
 		WHERE c_space_id = ? AND c_logical_account_id = ? AND c_control_mode = 'STRATEGY'`
 	// 条件暂停：按当前的暂停来源与减仓状态比对（运行中两者都为空），只对策略组合生效。
 	execPauseLogicalAccountIf = `UPDATE t_logical_accounts
 		SET c_pause_reason = ?, c_pause_source = ?, c_margin_reduce_state = ?,
-			c_mtime = CURRENT_TIMESTAMP
+			c_mtime = ` + sqlUnixMilliNow + `
 		WHERE c_space_id = ? AND c_logical_account_id = ? AND c_control_mode = 'STRATEGY'
 			AND c_pause_source = ? AND c_margin_reduce_state = ?`
 	queryLogicalAccountMemberMarkets = `SELECT a.c_markets
@@ -516,7 +610,7 @@ const (
 			AND a.c_trading_account_id = m.c_trading_account_id
 		WHERE m.c_space_id = ? AND m.c_logical_account_id = ? AND m.c_enabled = 1`
 	execRenameLogicalAccount = `UPDATE t_logical_accounts
-		SET c_name = ?, c_mtime = CURRENT_TIMESTAMP
+		SET c_name = ?, c_mtime = ` + sqlUnixMilliNow + `
 		WHERE c_space_id = ? AND c_logical_account_id = ?`
 	queryCountMemberAccountMembership = `SELECT COUNT(*) FROM t_logical_account_members
 		WHERE c_space_id = ? AND c_trading_account_id = ? AND c_logical_account_id <> ?`
@@ -528,14 +622,14 @@ const (
 		DO UPDATE SET
 			c_enabled = excluded.c_enabled,
 			c_priority = excluded.c_priority,
-			c_mtime = CURRENT_TIMESTAMP`
+			c_mtime = ` + sqlUnixMilliNow + ``
 	execDeleteLogicalAccountMember = `DELETE FROM t_logical_account_members
 		WHERE c_space_id = ? AND c_logical_account_id = ?
 			AND c_trading_account_id = ?`
 	// 给启用成员还没结束、也没有组合编号的订单（只可能是外部单）补上组合编号；不动版本号，订单的版本化更新不写这一列。
 	// 订单状态列表经 json_each(?) 传入（activeOrderStatesJSON）。
 	execAdoptMemberOpenOrders = `UPDATE t_trade_orders
-		SET c_logical_account_id = ?, c_mtime = CURRENT_TIMESTAMP
+		SET c_logical_account_id = ?, c_mtime = ` + sqlUnixMilliNow + `
 		WHERE c_space_id = ? AND c_trading_account_id = ? AND c_logical_account_id IS NULL
 			AND c_state IN (SELECT value FROM json_each(?))`
 	// 给上面将被补上组合编号的订单的已有成交补上同一个组合编号，条件与 execAdoptMemberOpenOrders 相同，须在它之前执行。

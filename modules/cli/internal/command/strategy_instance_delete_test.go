@@ -6,11 +6,12 @@ import (
 	"testing"
 
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/topology"
-
 	factorpb "github.com/mooyang-code/moox/modules/factor/proto/factorgen"
+	strategypb "github.com/mooyang-code/moox/modules/strategy/proto/strategygen"
 	"github.com/mooyang-code/moox/packages/commonpb"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 	"trpc.group/trpc-go/trpc-go/errs"
 )
 
@@ -18,42 +19,53 @@ import (
 type deleteGateway struct {
 	methods   []string
 	deleteErr error
-	deleteRsp string
+	deleteRsp *strategypb.DeleteStrategyInstanceRsp
 }
 
 func (g *deleteGateway) Forward(_ context.Context, service, method string, _ int, _ []byte) ([]byte, error) {
-	g.methods = append(g.methods, method)
-	switch method {
-	case "GetStrategyInstance":
-		return []byte(`{"ret_info":{"code":0},"instance":{"instance_id":"i1","strategy_id":"s1","enabled":false,
-			"factor_tasks":{"spot":"ftask_spot","swap":"ftask_swap","equity":"ftask_shared"}}}`), nil
-	case "DeleteStrategyInstance":
-		if g.deleteErr != nil {
-			return nil, g.deleteErr
-		}
-		if g.deleteRsp != "" {
-			return []byte(g.deleteRsp), nil
-		}
-		return []byte(`{"ret_info":{"code":0}}`), nil
-	}
 	return nil, errs.New(errs.RetServerNoFunc, service+"/"+method)
 }
 
-func (g *deleteGateway) Invoke(_ context.Context, _, method string, req, rsp any) error {
+func (g *deleteGateway) Invoke(_ context.Context, service, method string, req, rsp any) error {
 	g.methods = append(g.methods, method)
-	out := rsp.(*factorpb.GetFactorTaskRsp)
-	switch req.(*factorpb.GetFactorTaskReq).GetTaskId() {
-	case "ftask_swap":
-		out.RetInfo = &commonpb.RetInfo{Code: commonpb.ErrorCode_NOT_FOUND}
-		return nil
-	case "ftask_shared":
+	switch method {
+	case "GetStrategyInstance":
+		out := rsp.(*strategypb.GetStrategyInstanceRsp)
 		out.RetInfo = &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS}
-		out.FactorTask = &factorpb.FactorTask{TaskId: "ftask_shared", Name: "公共任务", ResultDatasetId: "dataset_factor_shared"}
+		out.Instance = &strategypb.StrategyInstance{
+			InstanceId:  "i1",
+			StrategyId:  "s1",
+			Enabled:     false,
+			FactorTasks: map[string]string{"spot": "ftask_spot", "swap": "ftask_swap", "equity": "ftask_shared"},
+		}
+		return nil
+	case "DeleteStrategyInstance":
+		if g.deleteErr != nil {
+			return g.deleteErr
+		}
+		out := rsp.(*strategypb.DeleteStrategyInstanceRsp)
+		if g.deleteRsp != nil {
+			proto.Merge(out, g.deleteRsp)
+			return nil
+		}
+		out.RetInfo = &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS}
+		return nil
+	case "GetFactorTask":
+		out := rsp.(*factorpb.GetFactorTaskRsp)
+		switch req.(*factorpb.GetFactorTaskReq).GetTaskId() {
+		case "ftask_swap":
+			out.RetInfo = &commonpb.RetInfo{Code: commonpb.ErrorCode_NOT_FOUND}
+			return nil
+		case "ftask_shared":
+			out.RetInfo = &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS}
+			out.FactorTask = &factorpb.FactorTask{TaskId: "ftask_shared", Name: "公共任务", ResultDatasetId: "dataset_factor_shared"}
+			return nil
+		}
+		out.RetInfo = &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS}
+		out.FactorTask = &factorpb.FactorTask{TaskId: "ftask_spot", Name: "现货因子", ResultDatasetId: "dataset_factor_spot", BoundInstanceId: "i1"}
 		return nil
 	}
-	out.RetInfo = &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS}
-	out.FactorTask = &factorpb.FactorTask{TaskId: "ftask_spot", Name: "现货因子", ResultDatasetId: "dataset_factor_spot", BoundInstanceId: "i1"}
-	return nil
+	return errs.New(errs.RetServerNoFunc, service+"/"+method)
 }
 
 func (g *deleteGateway) Close() error { return nil }
@@ -104,15 +116,22 @@ func TestStrategyInstanceDeleteTimeoutAsksToRetry(t *testing.T) {
 	_, err := runStrategyDeleteCommand(t, &deleteGateway{deleteErr: errs.New(errs.RetClientTimeout, "client timeout")}, "--yes")
 	require.ErrorContains(t, err, strategyInstanceDeleteIncomplete)
 
-	_, err = runStrategyDeleteCommand(t, &deleteGateway{deleteRsp: `{"ret_info":{"code":4,"msg":"删除因子任务 ftask_spot 未完成：请求超时"},"incomplete":true}`}, "--yes")
+	_, err = runStrategyDeleteCommand(t, &deleteGateway{deleteRsp: &strategypb.DeleteStrategyInstanceRsp{
+		RetInfo:    &commonpb.RetInfo{Code: commonpb.ErrorCode_INNER_ERR, Msg: "删除因子任务 ftask_spot 未完成：请求超时"},
+		Incomplete: true,
+	}}, "--yes")
 	require.ErrorContains(t, err, strategyInstanceDeleteIncomplete)
 
 	// 还没动手就失败（例如读取因子任务失败或有回放在进行）：原样报错，不加“删除未完成”。
-	_, err = runStrategyDeleteCommand(t, &deleteGateway{deleteRsp: `{"ret_info":{"code":4,"msg":"读取因子任务 ftask_spot 失败，暂不能删除"}}`}, "--yes")
+	_, err = runStrategyDeleteCommand(t, &deleteGateway{deleteRsp: &strategypb.DeleteStrategyInstanceRsp{
+		RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_INNER_ERR, Msg: "读取因子任务 ftask_spot 失败，暂不能删除"},
+	}}, "--yes")
 	require.ErrorContains(t, err, "读取因子任务")
 	assert.NotContains(t, err.Error(), strategyInstanceDeleteIncomplete)
 
-	_, err = runStrategyDeleteCommand(t, &deleteGateway{deleteRsp: `{"ret_info":{"code":1,"msg":"有回放正在读取这个实例的数据（rep-1），请先取消回放，再删除实例"}}`}, "--yes")
+	_, err = runStrategyDeleteCommand(t, &deleteGateway{deleteRsp: &strategypb.DeleteStrategyInstanceRsp{
+		RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_INVALID_PARAM, Msg: "有回放正在读取这个实例的数据（rep-1），请先取消回放，再删除实例"},
+	}}, "--yes")
 	require.ErrorContains(t, err, "请先取消回放")
 	assert.NotContains(t, err.Error(), strategyInstanceDeleteIncomplete)
 }

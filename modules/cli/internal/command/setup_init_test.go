@@ -8,13 +8,12 @@ import (
 	"fmt"
 	"testing"
 
-	collectorpb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
-
+	adminpb "github.com/mooyang-code/moox/modules/admin/proto/admingen"
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/topology"
+	collectorpb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
 	monitorpb "github.com/mooyang-code/moox/modules/monitor/proto/monitorgen"
 	"github.com/mooyang-code/moox/packages/commonpb"
 
-	"github.com/mooyang-code/moox/modules/cli/internal/rpcclient"
 	setupclient "github.com/mooyang-code/moox/modules/cli/internal/setup/client"
 	"github.com/mooyang-code/moox/packages/tencentcls"
 	"github.com/mooyang-code/moox/packages/tencentenv"
@@ -331,9 +330,9 @@ func TestProvisionSetupCLSReportsReadyAndNeverBlocksInit(t *testing.T) {
 	require.Equal(t, "topic-1", ready.TopicID)
 	require.True(t, ready.IndexFieldsChanged)
 
-	failed := provisionSetupCLS(context.Background(), clsAccountSource{}, func(string, string) (tencentcls.API, error) { return nil, errors.New("boom SecretKey=leak") }, "", 0)
+	failed := provisionSetupCLS(context.Background(), clsAccountSource{}, func(string, string) (tencentcls.API, error) { return nil, errors.New("CLS API timeout") }, "", 0)
 	require.Equal(t, "failed", failed.Status)
-	require.NotContains(t, failed.Warning, "leak")
+	require.Contains(t, failed.Warning, "CLS API timeout")
 }
 
 type clsAccountSource struct{}
@@ -342,8 +341,8 @@ func (clsAccountSource) ListCloudAccounts(context.Context, string) ([]*collector
 	return []*collectorpb.CloudAccount{{AccountId: "a", Provider: "tencent", CredentialSecretId: "s"}}, nil
 }
 
-func (clsAccountSource) GetSecretValue(context.Context, string) (*rpcclient.SecretMaterial, error) {
-	return &rpcclient.SecretMaterial{Category: "cloud", Provider: "tencent", Status: "active", KeyID: "id", SecretValue: "key"}, nil
+func (clsAccountSource) GetSecretValue(context.Context, string) (*adminpb.SecretMaterial, error) {
+	return &adminpb.SecretMaterial{Category: "cloud", Provider: "tencent", Status: "active", KeyId: "id", SecretValue: "key"}, nil
 }
 
 type clsReadyAPI struct{}

@@ -34,7 +34,16 @@ const (
 	sqliteBusyTimeoutMS = 5000
 	// readOnlyConns 是只读连接池的连接数：管理台几个页签同时查询够用。
 	readOnlyConns = 4
+	// sqlUnixMilliNow 与 Trade schema 默认值和触发器保持一致的当前 Unix 毫秒 SQL 表达式。
+	sqlUnixMilliNow = `CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)`
 )
+
+func unixMilliTime(ms int64) time.Time {
+	if ms == 0 {
+		return time.Time{}
+	}
+	return time.UnixMilli(ms).UTC()
+}
 
 var (
 	ErrConflict           = errors.New("数据已经被修改，刷新后再试")

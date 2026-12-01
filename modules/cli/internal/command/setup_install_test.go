@@ -19,7 +19,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	doctorcli "github.com/mooyang-code/moox/modules/cli/internal/doctor"
-	"github.com/mooyang-code/moox/modules/cli/internal/rpcclient"
 	setupbackup "github.com/mooyang-code/moox/modules/cli/internal/setup/backup"
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/configcrypt"
 	setupdataformat "github.com/mooyang-code/moox/modules/cli/internal/setup/dataformat"
@@ -27,6 +26,7 @@ import (
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/deployscan"
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/identitybundle"
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/topology"
+	collectorpb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
 	pkgdataformat "github.com/mooyang-code/moox/packages/dataformat"
 )
 
@@ -294,7 +294,7 @@ func newInstallHarness(t *testing.T) *installHarness {
 				return nil, nil, err
 			}
 			client := startClient()
-			client.tasks = []rpcclient.CollectionTaskSummary{{TaskID: "a"}}
+			client.tasks = []*collectorpb.CollectionTask{{TaskId: "a"}}
 			return client, func() {}, nil
 		},
 	}

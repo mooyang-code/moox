@@ -62,10 +62,14 @@ func message(eventType string, row domain.Check, reason, diagnostic string, at t
 
 // alertDuration 是告警已持续多久，例如“1 小时 5 分钟”；不知道时为空。
 func alertDuration(row domain.Check, now time.Time) string {
-	if row.TriggeredAt == nil || now.IsZero() || now.Before(*row.TriggeredAt) {
+	if row.TriggeredAt == nil || now.IsZero() {
 		return ""
 	}
-	return alerttext.Duration(now.Sub(*row.TriggeredAt))
+	diff := domain.ToUnixMilli(now) - *row.TriggeredAt
+	if diff < 0 {
+		return ""
+	}
+	return alerttext.Duration(time.Duration(diff) * time.Millisecond)
 }
 
 // payload 是事件的结构化内容：问题描述、机器诊断；主机 CPU、内存检查另带当时的进程排行（进程事后退出或被杀掉，仍能查到当时是谁占的）。

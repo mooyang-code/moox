@@ -19,7 +19,7 @@ const (
 
 // TargetHistoryPruner 删掉有效期截止已超过 7 天的目标历史（正式与影子目标）。它们每分钟一份、每份几十 KB，不清理会一直涨；
 // 读它们的只有接收时的幂等检查（只在目标有效期内起作用）、换手告警（最近 1 小时外加 1 条基准）和影子目标查看（最近 100 条），
-// 7 天前的行已经用不上。按有效期截止判断，保证删掉的都已过期。实现 FundMaintainer，由 FundWorker 定时运行；
+// 7 天前的行已经用不上。按有效期截止判断，保证删掉的都已过期。由 PeriodicWorker 定时运行；
 // 清理不是交易行为，不受暂停影响。
 type TargetHistoryPruner struct {
 	Store *store.Store

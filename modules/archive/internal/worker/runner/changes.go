@@ -24,7 +24,7 @@ type changeRead struct {
 // （[回补起点, 最早分区) 首次运行已整段读过，之后那里的写入都在变更日志里，不会这样）；早于 R 的 Storage 已经删掉了。
 // 先建任务、后补的历史（补采、补算、导入 Storage）落在最早分区之前、回补起点之后，靠取 min 才不被截掉。
 func (s *runState) lowerBound(ctx context.Context) (time.Time, error) {
-	bound, err := parseOptionalTime(s.a.GetBackfillFrom())
+	bound, err := parseOptionalTime(s.spec.GetBackfillFrom())
 	if err != nil {
 		return time.Time{}, fmt.Errorf("backfill_from: %w", err)
 	}
@@ -47,7 +47,7 @@ func (s *runState) lowerBound(ctx context.Context) (time.Time, error) {
 
 // retentionStart 返回保留期起点 R = 本次运行开始 − 线上保留期；保留期为 forever 时 ok 为假。
 func (s *runState) retentionStart() (time.Time, bool, error) {
-	limit, forever, err := parseRetention(s.a.GetRetention())
+	limit, forever, err := parseRetention(s.spec.GetRetention())
 	if err != nil || forever {
 		return time.Time{}, false, err
 	}
@@ -134,8 +134,8 @@ func (s *runState) rebase(ctx context.Context, out *Outcome, gap bool) error {
 	if retention, ok, err := s.retentionStart(); err != nil {
 		return err
 	} else if ok && s.a.GetKind() != kindManual {
-		lastSuccess := timeOfMillis(s.a.GetLastSuccessAt())
-		backfill, err := parseOptionalTime(s.a.GetBackfillFrom())
+		lastSuccess := timeOfMillis(s.spec.GetLastSuccessAt())
+		backfill, err := parseOptionalTime(s.spec.GetBackfillFrom())
 		if err != nil {
 			return fmt.Errorf("backfill_from: %w", err)
 		}

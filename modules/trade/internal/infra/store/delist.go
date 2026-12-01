@@ -59,8 +59,8 @@ type DelistRecord struct {
 	PlannedRound int    `gorm:"column:c_planned_round"`
 	Note         string `gorm:"column:c_note"`
 	Result       string `gorm:"column:c_result"`
-	CreatedAt    int64  `gorm:"column:c_created_at"`
-	UpdatedAt    int64  `gorm:"column:c_updated_at"`
+	CreatedAt    int64  `gorm:"column:c_created_at;autoCreateTime:milli"`
+	UpdatedAt    int64  `gorm:"column:c_updated_at;autoUpdateTime:milli"`
 	FinishedAt   int64  `gorm:"column:c_finished_at"`
 }
 
@@ -79,7 +79,7 @@ type DelistFlattenRecord struct {
 	Round            int    `gorm:"column:c_round"`
 	SpaceID          string `gorm:"column:c_space_id"`
 	LogicalAccountID string `gorm:"column:c_logical_account_id"`
-	CreatedAt        int64  `gorm:"column:c_created_at"`
+	CreatedAt        int64  `gorm:"column:c_created_at;autoCreateTime:milli"`
 }
 
 // ActionID 返回该轮该组合确定的操作号。

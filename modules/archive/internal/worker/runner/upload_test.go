@@ -10,9 +10,9 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/archive/internal/objectstore"
-	"github.com/mooyang-code/moox/modules/archive/internal/objectstore/fakes3"
 	"github.com/mooyang-code/moox/modules/archive/internal/worker/staging"
 	archivepb "github.com/mooyang-code/moox/modules/archive/proto/archivegen"
+	"github.com/mooyang-code/moox/modules/archive/test/fakes3"
 )
 
 const remoteBucket = "moox-archive-1250000000"
@@ -51,7 +51,7 @@ func finalDay(t *testing.T, e *env) *archivepb.ArchivePartition {
 	day := time.Date(2026, 10, 10, 0, 0, 0, 0, time.UTC)
 	e.src.rows = rows("BTC", day.Add(time.Hour), 30, 1)
 	e.now = time.Date(2026, 10, 14, 1, 0, 0, 0, time.UTC)
-	out := e.run(2000, func(a *archivepb.RunAssignment) { a.BackfillFrom = "2026-10-10T00:00:00Z" }, nil)
+	out := e.run(2000, func(a *archivepb.RunAssignment) { a.Task.BackfillFrom = "2026-10-10T00:00:00Z" }, nil)
 	p := report(out, "2026-10-10")
 	if p == nil || p.GetStatus() != "final" {
 		t.Fatalf("应已定稿: %v", p)
@@ -135,7 +135,7 @@ func TestUploadFailureMessageAndStopAfterTheFirstRemoteFailure(t *testing.T) {
 	day := time.Date(2026, 10, 10, 0, 0, 0, 0, time.UTC)
 	e.src.rows = append(rows("BTC", day.Add(time.Hour), 3, 1), rows("BTC", day.AddDate(0, 0, 1).Add(time.Hour), 3, 1)...)
 	e.now = time.Date(2026, 10, 14, 1, 0, 0, 0, time.UTC)
-	e.run(2000, func(a *archivepb.RunAssignment) { a.BackfillFrom = "2026-10-10T00:00:00Z" }, nil)
+	e.run(2000, func(a *archivepb.RunAssignment) { a.Task.BackfillFrom = "2026-10-10T00:00:00Z" }, nil)
 	srv := withRemote(t, e)
 	srv.Hook = func(r *http.Request, _ string) (int, string, bool) {
 		if r.Method == http.MethodPut {
@@ -159,7 +159,7 @@ func TestBacklogBudgetIsCountedPerRunAndSkipsOnlyOlderPartitions(t *testing.T) {
 	day := time.Date(2026, 10, 10, 0, 0, 0, 0, time.UTC)
 	e.src.rows = append(rows("BTC", day.Add(time.Hour), 3, 1), rows("BTC", day.AddDate(0, 0, 1).Add(time.Hour), 3, 1)...)
 	e.now = time.Date(2026, 10, 14, 1, 0, 0, 0, time.UTC)
-	e.run(2000, func(a *archivepb.RunAssignment) { a.BackfillFrom = "2026-10-10T00:00:00Z" }, nil)
+	e.run(2000, func(a *archivepb.RunAssignment) { a.Task.BackfillFrom = "2026-10-10T00:00:00Z" }, nil)
 	srv := withRemote(t, e)
 	r := e.runner(2000)
 	s := &runState{r: r, task: staging.Task{SpaceID: "crypto", DatasetID: "ds_1m", Purpose: "collect", DirName: "kline-1m"}, exported: map[string]bool{"2026-10-11": true}}
@@ -304,7 +304,7 @@ func TestRestoredRegistrationFetchesFromTheObjectStoreOnANewMachine(t *testing.T
 	fresh.now = old.now.Add(time.Hour)
 	out := fresh.run(2000, func(a *archivepb.RunAssignment) {
 		rangeOfDay(a)
-		a.RegisteredPartitions = []*archivepb.ArchivePartition{registered}
+		a.Task.RegisteredPartitions = []*archivepb.ArchivePartition{registered}
 	}, nil)
 	got := report(out, "2026-10-10")
 	if out.Status != "succeeded" || got.GetRowCount() != 31 || !strings.Contains(out.Message, "已从对象存储取回") {
@@ -325,7 +325,7 @@ func TestRestoredPartitionWithoutALocalFileReportsWhyItCannotUpload(t *testing.T
 	fresh.now = old.now.Add(time.Hour)
 	out := fresh.run(2000, func(a *archivepb.RunAssignment) {
 		a.Kind, a.RangeStart, a.RangeEnd = "range", "2026-10-12T00:00:00Z", "2026-10-12T01:00:00Z"
-		a.RegisteredPartitions = []*archivepb.ArchivePartition{registered}
+		a.Task.RegisteredPartitions = []*archivepb.ArchivePartition{registered}
 	}, nil)
 	if !strings.Contains(out.Message, "本地文件不存在") {
 		t.Fatalf("out = %+v", out)
@@ -344,13 +344,13 @@ func TestDatasetJSONIsUploadedOnlyWhenItChangedAndAPartitionUploaded(t *testing.
 	// 数据集说明变了，但本次没有分区上传：不传。
 	srv.Reset()
 	e.now = e.now.Add(time.Hour)
-	e.run(2000, func(a *archivepb.RunAssignment) { a.DatasetMetaJson = `{"name":"改名了"}` }, nil)
+	e.run(2000, func(a *archivepb.RunAssignment) { a.Task.DatasetMetaJson = `{"name":"改名了"}` }, nil)
 	if countRequests(srv, http.MethodPut, "dataset.json") != 0 {
 		t.Fatal("没有分区上传成功时不传 dataset.json")
 	}
 	// 有分区上传成功：内容变了才传。
 	lateRow(e)
-	e.run(2000, func(a *archivepb.RunAssignment) { rangeOfDay(a); a.DatasetMetaJson = `{"name":"改名了"}` }, nil)
+	e.run(2000, func(a *archivepb.RunAssignment) { rangeOfDay(a); a.Task.DatasetMetaJson = `{"name":"改名了"}` }, nil)
 	if countRequests(srv, http.MethodPut, "dataset.json") != 1 || string(srv.Object(metaKey).Body) == before || !strings.Contains(string(srv.Object(metaKey).Body), "改名了") {
 		t.Fatal("内容变了且有分区上传成功时应上传 dataset.json")
 	}

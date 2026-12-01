@@ -23,6 +23,7 @@ type Dataset struct {
 	Name      string
 	DataKind  string
 	Freq      string
+	Alignment string
 	Status    string
 	// Retention 是线上保留期："<n>h" 或 "forever"。
 	Retention string
@@ -77,7 +78,7 @@ type Service struct {
 	now      func() time.Time
 
 	mu                    sync.Mutex
-	lastRefresh           time.Time
+	lastReconcile         time.Time
 	lastCleanup           time.Time
 	lastVacuum            time.Time
 	spaceTZ               map[string]spaceTZEntry
@@ -263,9 +264,16 @@ func resolveSpace(ctx context.Context, requested string, required bool) (string,
 	return requested, nil
 }
 
-// spaceMarket 从共享包 barclock 读取空间的日终时刻（本地 HH:MM，全天交易为空）与是否全天交易；
-// 未登记的空间按全天交易处理。
-func spaceMarket(spaceID string) (dayClose string, allDay bool) {
+// datasetMarket 优先按数据集的 calendar 属性与 alignment 从 barclock 解析日终时刻（本地 HH:MM，全天交易为空）与是否全天交易；
+// 数据集未声明时回退到按空间 ID 查找，未登记的空间按全天交易处理。
+func datasetMarket(spaceID string, ds Dataset) (dayClose string, allDay bool) {
+	alignment := strings.TrimSpace(ds.Alignment)
+	calendar := strings.TrimSpace(ds.Attributes["calendar"])
+	if alignment != "" || calendar != "" {
+		if market, err := barclock.MarketForDataset(alignment, calendar); err == nil {
+			return market.DayClose, market.Alignment != barclock.AlignmentSession
+		}
+	}
 	market, err := barclock.MarketFor(spaceID)
 	if err != nil {
 		return "", true

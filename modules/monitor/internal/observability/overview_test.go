@@ -147,11 +147,11 @@ func TestBuilderDeduplicatesServiceBootHistory(t *testing.T) {
 		for _, service := range []monmetrics.MetricService{
 			{
 				ServiceName: "collector", InstanceID: "collector@node-a", BootID: "boot-old",
-				NodeID: "node-a", LastSeenAt: now.Add(-10 * time.Minute),
+				NodeID: "node-a", LastSeenAt: now.Add(-10 * time.Minute).UnixMilli(),
 			},
 			{
 				ServiceName: "collector", InstanceID: "collector@node-a", BootID: "boot-new",
-				NodeID: "node-a", LastSeenAt: now,
+				NodeID: "node-a", LastSeenAt: now.UnixMilli(),
 			},
 		} {
 			if err := db.Create(&service).Error; err != nil {
@@ -177,7 +177,7 @@ func TestBuilderNotReadyReportMarksComponentDown(t *testing.T) {
 	query, repositories := openOverviewState(t, func(db *gorm.DB) {
 		if err := db.Create(&monmetrics.MetricService{
 			ServiceName: "storage-primary", InstanceID: "storage@node-a", BootID: "boot-a",
-			NodeID: "node-a", LastSeenAt: now, Readiness: monmetrics.ReadinessNotReady, NotReadyReason: "数据库不可用",
+			NodeID: "node-a", LastSeenAt: now.UnixMilli(), Readiness: monmetrics.ReadinessNotReady, NotReadyReason: "数据库不可用",
 		}).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -221,11 +221,11 @@ func TestBuilderIgnoresDatasetEnabledFromSupersededFactorBoot(t *testing.T) {
 		require.NoError(t, db.Create([]monmetrics.MetricService{
 			{
 				ServiceName: "factor-mgr", InstanceID: "factor-mgr@control", NodeID: "control",
-				BootID: oldBoot, Version: "sha256:old", LastSeenAt: now, CreatedAt: now.Add(-72 * time.Hour),
+				BootID: oldBoot, Version: "sha256:old", LastSeenAt: now.UnixMilli(), CreatedAt: now.Add(-72 * time.Hour).UnixMilli(),
 			},
 			{
 				ServiceName: "factor-mgr", InstanceID: "factor-mgr@control", NodeID: "control",
-				BootID: newBoot, Version: "sha256:new", LastSeenAt: now.Add(-time.Second), CreatedAt: now.Add(-time.Minute),
+				BootID: newBoot, Version: "sha256:new", LastSeenAt: now.Add(-time.Second).UnixMilli(), CreatedAt: now.Add(-time.Minute).UnixMilli(),
 			},
 		}).Error)
 		seedOverviewMetricForInstance(t, db, "retired-enabled", "factor-mgr", "factor-mgr@control", "moox_factor_dataset_enabled", retired, 1, now)
@@ -433,15 +433,16 @@ func seedOverviewMetricForInstance(
 	observedAt time.Time,
 ) {
 	t.Helper()
+	observedMs := observedAt.UTC().UnixMilli()
 	if err := db.Create(&monmetrics.MetricSeries{
 		ServiceName: serviceName, InstanceID: instanceID, SeriesID: id,
-		MetricName: name, MetricType: "gauge", LabelsJSON: labels, LastSeenAt: observedAt,
+		MetricName: name, MetricType: "gauge", LabelsJSON: labels, LastSeenAt: observedMs,
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Clauses(metricLatestUpsert).Create(&monmetrics.MetricSeries{
 		SeriesID: id, ServiceName: serviceName, InstanceID: instanceID,
-		MetricName: name, MetricType: "gauge", LabelsJSON: labels, Value: value, ObservedAt: observedAt,
+		MetricName: name, MetricType: "gauge", LabelsJSON: labels, Value: value, ObservedAt: observedMs,
 	}).Error; err != nil {
 		t.Fatal(err)
 	}

@@ -12,7 +12,7 @@ const defaultEquityDownsampleBatch = 2000
 
 // EquityHistoryDownsampler 按分层保留策略对分钟净值历史（执行账户与组合账户两张表）执行分批降采样，
 // 防止单表随运行时间无限膨胀（见 store.DefaultEquityRetentionTiers）。
-// 实现 FundMaintainer 接口，由 FundWorker 定期驱动。
+// 由 PeriodicWorker 定期驱动。
 type EquityHistoryDownsampler struct {
 	Store      *store.Store
 	Now        func() time.Time

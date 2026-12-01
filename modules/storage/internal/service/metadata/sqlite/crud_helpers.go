@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
-	"time"
 
 	pb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -134,7 +132,8 @@ func scanMessage[T proto.Message](row rowScanner, newMessage func() T) (T, error
 }
 
 func scanMessageWithSQLTimestamps[T proto.Message](row rowScanner, newMessage func() T) (T, error) {
-	var raw, createdAt, updatedAt string
+	var raw string
+	var createdAt, updatedAt int64
 	if err := row.Scan(&raw, &createdAt, &updatedAt); err != nil {
 		var zero T
 		if errors.Is(err, sql.ErrNoRows) {
@@ -158,48 +157,21 @@ func scanMessageWithSQLTimestamps[T proto.Message](row rowScanner, newMessage fu
 	return msg, nil
 }
 
-// setTimestampField 把库里的时间文本按字段类型回填到消息：int64 字段写 Unix 毫秒，string 字段写 RFC3339Nano（UTC）。
-// 文本为空时不回填；字段不存在、类型既不是 int64 也不是 string、文本解析不了都报错，不静默跳过。
-func setTimestampField(msg proto.Message, name, text string) error {
+// setTimestampField 把库里的 Unix 毫秒时间戳回填到消息的 int64 字段。
+// 值为 0 时不回填；字段不存在或类型不是 int64 都报错，不静默跳过。
+func setTimestampField(msg proto.Message, name string, ms int64) error {
 	field := msg.ProtoReflect().Descriptor().Fields().ByName(protoreflect.Name(name))
 	if field == nil {
 		return fmt.Errorf("元数据消息 %s 没有时间字段 %s", msg.ProtoReflect().Descriptor().FullName(), name)
 	}
-	ms, err := sqlTimestampMillis(text)
-	if err != nil {
-		return fmt.Errorf("元数据字段 %s：%w", name, err)
-	}
 	if ms == 0 {
 		return nil
 	}
-	switch field.Kind() {
-	case protoreflect.Int64Kind:
-		msg.ProtoReflect().Set(field, protoreflect.ValueOfInt64(ms))
-	case protoreflect.StringKind:
-		msg.ProtoReflect().Set(field, protoreflect.ValueOfString(time.UnixMilli(ms).UTC().Format(time.RFC3339Nano)))
-	default:
+	if field.Kind() != protoreflect.Int64Kind {
 		return fmt.Errorf("元数据字段 %s 的类型 %s 不能回填时间", name, field.Kind())
 	}
+	msg.ProtoReflect().Set(field, protoreflect.ValueOfInt64(ms))
 	return nil
-}
-
-// sqlTimestampMillis 把 SQLite 时间列的文本（RFC3339Nano，或 CURRENT_TIMESTAMP 的“年-月-日 时:分:秒”）换成 Unix 毫秒；空文本得 0。
-func sqlTimestampMillis(value string) (int64, error) {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return 0, nil
-	}
-	for _, layout := range []string{time.RFC3339Nano, "2006-01-02 15:04:05.999999999", "2006-01-02 15:04:05"} {
-		if parsed, err := time.Parse(layout, value); err == nil {
-			return parsed.UnixMilli(), nil
-		}
-	}
-	return 0, fmt.Errorf("无法解析时间文本 %q", value)
-}
-
-// sqlTimestampText 是写进 SQLite 时间列的文本；与 sqlTimestampMillis 配对，读回得到同一个毫秒数。
-func sqlTimestampText(t time.Time) string {
-	return t.UTC().Format(time.RFC3339Nano)
 }
 
 func marshal(msg proto.Message) (string, error) {

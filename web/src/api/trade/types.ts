@@ -45,12 +45,6 @@ export const FillPolicy = {
 } as const;
 export type FillPolicy = (typeof FillPolicy)[keyof typeof FillPolicy];
 
-export const PositionSide = {
-  UNSPECIFIED: 0,
-  NET: 1
-} as const;
-export type PositionSide = (typeof PositionSide)[keyof typeof PositionSide];
-
 export const OrderSide = {
   UNSPECIFIED: 0,
   BUY: 1,
@@ -114,8 +108,8 @@ export interface TradingAccount {
   paper?: PaperConfig;
   /** 账户类型，只由交易所检测写入：BINANCE_PORTFOLIO_MARGIN、BINANCE_STANDARD、OKX_UNIFIED；模拟盘和股票为空 */
   account_mode?: string;
-  /** 最近一次检测的结果（JSON） */
-  inspection_json?: string;
+  /** 最近一次交易所密钥检测的强类型结果 */
+  inspection?: ExchangeInspection;
 }
 
 export interface LiveConfig {
@@ -178,7 +172,6 @@ export interface Order {
   order_type: OrderType;
   fill_policy: FillPolicy;
   side: OrderSide;
-  position_side: PositionSide;
   quantity: string;
   limit_price?: string;
   reference_price: string;
@@ -216,7 +209,6 @@ export interface Fill {
   instrument_id: string;
   exchange_symbol: string;
   side: OrderSide;
-  position_side: PositionSide;
   price: string;
   quantity: string;
   fee: string;
@@ -236,7 +228,6 @@ export interface Position {
   exchange_symbol: string;
   /** 币种或资产代码（如 BTC、USDT、600519.XSHG） */
   asset?: string;
-  position_side: PositionSide;
   signed_quantity: string;
   entry_price: string;
   mark_price: string;
@@ -350,37 +341,41 @@ export interface LogicalAccountTarget {
   valid_until?: number | string;
 }
 
-export interface OperatorAction {
-  action_id: string;
-  logical_account_id: string;
-  action_type: string;
-  reason: string;
-  status: string;
-  result_json: string;
-  last_error: string;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface RemainingPosition {
+export interface OperatorRemainingPosition {
   instrument_id?: string;
   asset?: string;
   quantity: string;
   reason: string;
 }
 
-export interface FlattenAccountResult {
+export interface OperatorActionAccountStatus {
   trading_account_id: string;
   status: string;
   child_order_ids?: string[];
-  remaining_positions?: RemainingPosition[];
+  remaining_positions?: OperatorRemainingPosition[];
   /** 下不了单的现货零头，不算剩余 */
-  dust_positions?: RemainingPosition[];
+  dust_positions?: OperatorRemainingPosition[];
   error?: string;
 }
 
-export interface FlattenResult {
-  accounts: FlattenAccountResult[];
+export interface OperatorActionResult {
+  order_id?: string;
+  unblocked?: boolean;
+  account_statuses?: OperatorActionAccountStatus[];
+  remaining_positions?: OperatorRemainingPosition[];
+  manual_check_order_ids?: string[];
+}
+
+export interface OperatorAction {
+  action_id: string;
+  logical_account_id: string;
+  action_type: string;
+  reason: string;
+  status: string;
+  result?: OperatorActionResult;
+  last_error: string;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface CreateTradingAccountReq {
@@ -399,7 +394,6 @@ export interface UpdateTradingAccountReq {
   name?: string;
   credential_secret_id?: string;
   settlement_asset?: string;
-  margin_mode?: string;
   status?: string;
   /** 模拟账户的订单保留天数（0～365，0 表示不清理），不传表示不改；实盘账户传了会被拒绝 */
   order_retention_days?: number;
@@ -440,7 +434,6 @@ export interface SubmitOrderReq {
   order_type: OrderType;
   fill_policy: FillPolicy;
   side: OrderSide;
-  position_side?: PositionSide;
   quantity: string;
   limit_price?: string;
   reason: string;

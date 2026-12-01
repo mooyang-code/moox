@@ -105,7 +105,7 @@ func submitOne(tx *gorm.DB, taskID string, period int64, requestID string, submi
 		ON CONFLICT (c_task_id, c_member_key) DO UPDATE SET
 			c_params = excluded.c_params, c_period = excluded.c_period,
 			c_request_id = excluded.c_request_id, c_submitted_at = excluded.c_submitted_at
-	`, taskID, submission.MemberKey, string(encoded), period, requestID, time.Now().UTC()).Error; err != nil {
+	`, taskID, submission.MemberKey, string(encoded), period, requestID, nowUnixMilli()).Error; err != nil {
 		return outcome, err
 	}
 	outcome.Result = SubmitAccepted
@@ -116,12 +116,12 @@ func formatPeriod(period int64) string { return time.Unix(period, 0).UTC().Forma
 
 // memberParamRow 是成员行左连参数表的结果：没有提交过的成员参数列为空。
 type memberParamRow struct {
-	MemberKey   string     `gorm:"column:c_member_key"`
-	Kind        string     `gorm:"column:c_kind"`
-	Params      string     `gorm:"column:c_params"`
-	Period      int64      `gorm:"column:c_period"`
-	RequestID   string     `gorm:"column:c_request_id"`
-	SubmittedAt *time.Time `gorm:"column:c_submitted_at"`
+	MemberKey   string `gorm:"column:c_member_key"`
+	Kind        string `gorm:"column:c_kind"`
+	Params      string `gorm:"column:c_params"`
+	Period      int64  `gorm:"column:c_period"`
+	RequestID   string `gorm:"column:c_request_id"`
+	SubmittedAt *int64 `gorm:"column:c_submitted_at"`
 }
 
 const memberParamColumns = `m.c_member_key, m.c_kind, COALESCE(p.c_params, '{}') AS c_params, COALESCE(p.c_period, 0) AS c_period,
@@ -154,7 +154,7 @@ func (s *Store) ListMemberParamStates(ctx context.Context, taskID string) ([]dom
 		}
 		state := domain.MemberParamState{MemberKey: row.MemberKey, Params: params, LastSubmittedPeriod: row.Period, LastRequestID: row.RequestID}
 		if row.SubmittedAt != nil {
-			state.LastSubmittedAt = *row.SubmittedAt
+			state.LastSubmittedAt = fromUnixMilli(*row.SubmittedAt)
 		}
 		states = append(states, state)
 	}

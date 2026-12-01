@@ -53,10 +53,9 @@ func (s *Store) CreateDataset(ctx context.Context, item *pb.Dataset, columns ...
 	}
 	item.Status = "active"
 	item.Revision = 1
-	nowTime := s.nowUTC()
-	now := sqlTimestampText(nowTime)
-	item.CreatedAt = nowTime.UnixMilli()
-	item.UpdatedAt = nowTime.UnixMilli()
+	nowMs := s.nowUTC().UnixMilli()
+	item.CreatedAt = nowMs
+	item.UpdatedAt = nowMs
 	raw, err := marshal(item)
 	if err != nil {
 		return nil, err
@@ -71,7 +70,7 @@ func (s *Store) CreateDataset(ctx context.Context, item *pb.Dataset, columns ...
 			c_revision, c_status, c_item_json, c_subject_tags_json, c_ctime, c_mtime
 		)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, item.GetSpaceId(), item.GetDatasetId(), nullableDatasetSource(item.GetDataSourceId()), item.GetName(), dataKindSQL(item.GetDataKind()), item.GetFrequency(), item.GetRevision(), item.GetStatus(), raw, subjectTags, now, now)
+	`, item.GetSpaceId(), item.GetDatasetId(), nullableDatasetSource(item.GetDataSourceId()), item.GetName(), dataKindSQL(item.GetDataKind()), item.GetFrequency(), item.GetRevision(), item.GetStatus(), raw, subjectTags, nowMs, nowMs)
 	if err != nil {
 		if code, ok := sqlitedb.ErrorCode(err); ok && code == 2067 {
 			if strings.Contains(strings.ToLower(err.Error()), "c_name") {
@@ -166,8 +165,8 @@ func (s *Store) updateDatasetWithColumns(ctx context.Context, item *pb.Dataset, 
 	item.Status = status
 	item.Revision = existing.GetRevision() + 1
 	item.CreatedAt = existing.GetCreatedAt()
-	updatedAt := s.nowUTC()
-	item.UpdatedAt = updatedAt.UnixMilli()
+	updatedMs := s.nowUTC().UnixMilli()
+	item.UpdatedAt = updatedMs
 	raw, err := marshal(item)
 	if err != nil {
 		return nil, err
@@ -181,7 +180,7 @@ func (s *Store) updateDatasetWithColumns(ctx context.Context, item *pb.Dataset, 
 			c_data_source_id = ?, c_name = ?,
 			c_status = ?, c_item_json = ?, c_subject_tags_json = ?, c_revision = c_revision + 1, c_mtime = ?
 		WHERE c_space_id = ? AND c_dataset_id = ? AND c_revision = ?
-	`, nullableDatasetSource(dataSourceID), item.GetName(), item.GetStatus(), raw, subjectTags, sqlTimestampText(updatedAt), item.GetSpaceId(), item.GetDatasetId(), existing.GetRevision())
+	`, nullableDatasetSource(dataSourceID), item.GetName(), item.GetStatus(), raw, subjectTags, updatedMs, item.GetSpaceId(), item.GetDatasetId(), existing.GetRevision())
 	if err != nil {
 		return nil, err
 	}

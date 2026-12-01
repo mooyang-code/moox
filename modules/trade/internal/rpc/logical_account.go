@@ -122,9 +122,23 @@ func (h *LogicalAccountServer) ListLogicalAccounts(
 	if summaryErr != nil {
 		return &tradepb.ListLogicalAccountsRsp{RetInfo: errorInfo(summaryErr)}, nil
 	}
+	membersByLogical, membersErr := st.BatchListLogicalAccountMembers(ctx, spaceID, ids)
+	if membersErr != nil {
+		return &tradepb.ListLogicalAccountsRsp{RetInfo: errorInfo(membersErr)}, nil
+	}
+	marketsByLogical, readinessByLogical, batchErr := h.LogicalAccounts.ReadinessBatch(ctx, st, slice, membersByLogical)
 	values := make([]*tradepb.LogicalAccount, 0, len(slice))
 	for _, record := range slice {
-		pb := h.logicalAccount(ctx, st, record)
+		members := membersByLogical[record.LogicalAccountID]
+		var markets []string
+		var readiness logicalapp.Readiness
+		if batchErr != nil {
+			readiness = logicalapp.Readiness{Reasons: []string{batchErr.Error()}}
+		} else {
+			markets = marketsByLogical[record.LogicalAccountID]
+			readiness = readinessByLogical[record.LogicalAccountID]
+		}
+		pb := logicalAccountToPB(record, members, markets, readiness)
 		applyLogicalAccountSummary(pb, summaries[record.LogicalAccountID])
 		values = append(values, pb)
 	}

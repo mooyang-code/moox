@@ -26,13 +26,13 @@ func GetUserInfoFromCtx(ctx context.Context) (userID string, username string, er
 func BuildSafeUserInfo(user *User) *pb.UserInfo {
 	var lastLoginAt int64
 	if user.LastLoginAt != nil {
-		lastLoginAt = user.LastLoginAt.UnixMilli()
+		lastLoginAt = *user.LastLoginAt
 	}
 
 	return &pb.UserInfo{
 		UserId:      user.UserID,
 		Username:    html.EscapeString(user.Username),
-		CreatedAt:   user.CreatedAt.UnixMilli(),
+		CreatedAt:   user.CreatedAt,
 		LastLoginAt: lastLoginAt,
 		LastLoginIp: html.EscapeString(user.LastLoginIP),
 	}

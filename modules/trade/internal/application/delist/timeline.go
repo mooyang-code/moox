@@ -4,12 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
 	"sort"
 	"strings"
 	"time"
-
-	operatordomain "github.com/mooyang-code/moox/modules/trade/internal/domain/operator"
-	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -144,7 +142,7 @@ func (s *Service) drive(ctx context.Context, record store.DelistRecord) error {
 			failures = append(failures, err)
 			continue
 		}
-		if found && (operatordomain.Status(action.Status) != operatordomain.StatusFailed ||
+		if found && (action.Status != store.ActionStatusFailed ||
 			s.now().UTC().Sub(action.UpdatedAt.UTC()) < failedRetryAfter) {
 			continue // RUNNING 由动作工人恢复；COMPLETED、PARTIAL 这一轮结束
 		}
@@ -311,9 +309,9 @@ func (s *Service) Attention(ctx context.Context, now time.Time) ([]string, error
 			switch {
 			case !found && now.Sub(time.UnixMilli(row.CreatedAt)) >= launchStuckAfter:
 				items = append(items, prefix+" 30 分钟还没能发起清仓")
-			case found && operatordomain.Status(action.Status) == operatordomain.StatusFailed:
+			case found && action.Status == store.ActionStatusFailed:
 				items = append(items, prefix+" 清仓失败")
-			case found && operatordomain.Status(action.Status) == operatordomain.StatusPartial:
+			case found && action.Status == store.ActionStatusPartial:
 				items = append(items, prefix+" 清仓只平了一部分")
 			}
 		}

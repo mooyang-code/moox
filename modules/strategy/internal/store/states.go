@@ -21,11 +21,11 @@ type State struct {
 }
 
 type stateRow struct {
-	InstanceID string    `gorm:"column:c_instance_id"`
-	SessionID  string    `gorm:"column:c_session_id"`
-	BarEndTime int64     `gorm:"column:c_bar_end_time"`
-	StateJSON  string    `gorm:"column:c_state_json"`
-	UpdatedAt  time.Time `gorm:"column:c_mtime"`
+	InstanceID string `gorm:"column:c_instance_id"`
+	SessionID  string `gorm:"column:c_session_id"`
+	BarEndTime int64  `gorm:"column:c_bar_end_time"`
+	StateJSON  string `gorm:"column:c_state_json"`
+	UpdatedAt  int64  `gorm:"column:c_mtime;autoUpdateTime:milli"`
 }
 
 // 规则状态的 SQL：整条写成常量，不在调用处拼接。
@@ -56,7 +56,7 @@ func readState(tx *gorm.DB, instanceID string) (stateRow, bool, error) {
 
 // upsertState 在调用方的事务里写入或覆盖实例的规则状态。
 func upsertState(tx *gorm.DB, state State, now time.Time) error {
-	return tx.Exec(sqlUpsertState, state.InstanceID, state.SessionID, millis(state.BarEndTime), string(state.StateJSON), now.UTC()).Error
+	return tx.Exec(sqlUpsertState, state.InstanceID, state.SessionID, millis(state.BarEndTime), string(state.StateJSON), millis(now)).Error
 }
 
 // carryState 在打开新会话的事务里决定实例已有的规则状态是否沿用：状态所属会话固化的 DSL 版本、绑定解析与策略池成员
@@ -76,7 +76,7 @@ func carryState(tx *gorm.DB, instanceID, sessionID, dslHash, resolvedJSON, membe
 	if !same {
 		return tx.Exec(sqlDeleteState, instanceID).Error
 	}
-	return tx.Exec(sqlRebindState, sessionID, now.UTC(), instanceID).Error
+	return tx.Exec(sqlRebindState, sessionID, millis(now), instanceID).Error
 }
 
 // GetState 返回实例的规则状态；还没有状态时 found 为 false。
@@ -87,6 +87,6 @@ func (s *Store) GetState(ctx context.Context, instanceID string) (State, bool, e
 	}
 	return State{
 		InstanceID: row.InstanceID, SessionID: row.SessionID, BarEndTime: fromMillis(row.BarEndTime),
-		StateJSON: json.RawMessage(row.StateJSON), UpdatedAt: row.UpdatedAt.UTC(),
+		StateJSON: json.RawMessage(row.StateJSON), UpdatedAt: fromMillis(row.UpdatedAt),
 	}, true, nil
 }

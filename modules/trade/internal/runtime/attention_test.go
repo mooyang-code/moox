@@ -7,7 +7,6 @@ import (
 	"time"
 
 	targetapp "github.com/mooyang-code/moox/modules/trade/internal/application/target"
-	operatordomain "github.com/mooyang-code/moox/modules/trade/internal/domain/operator"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
 	"github.com/mooyang-code/moox/modules/trade/internal/telemetry"
 	"github.com/stretchr/testify/require"
@@ -170,7 +169,7 @@ func TestAttentionReportsMarginReduceOfAManualGroupOnlyWhileRecent(t *testing.T)
 	now := time.Now().UTC()
 	_, _, err = tradeStore.CreateOperatorAction(ctx, store.OperatorActionRecord{
 		SpaceID: "space-1", ActionID: "margin-logical-1-1", LogicalAccountID: "logical-1", ActionType: "REDUCE",
-		Source:      string(operatordomain.SourceMargin),
+		Source:      store.ActionSourceMargin,
 		Reason:      store.MarginPause(store.MarginReduced).Reason,
 		RequestJSON: `{"logical_account_id":"logical-1","reduce_ratio":"0.1"}`, Status: "RUNNING",
 		CreatedAt: now, UpdatedAt: now,

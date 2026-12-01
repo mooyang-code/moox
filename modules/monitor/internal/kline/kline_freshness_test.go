@@ -284,7 +284,7 @@ func newViewSummaryQuery(t *testing.T, samples []viewSummaryTestSample, metadata
 				trackedSince = sample.Latest
 			}
 			add := func(name, subject string, value float64, observedAt time.Time) {
-				rows = append(rows, monmetrics.MetricSeries{SeriesID: fmt.Sprintf("%d-%s-%s", index, name, subject), MetricName: name, LabelsJSON: labels(subject), Value: value, ObservedAt: observedAt})
+				rows = append(rows, monmetrics.MetricSeries{SeriesID: fmt.Sprintf("%d-%s-%s", index, name, subject), MetricName: name, LabelsJSON: labels(subject), Value: value, ObservedAt: observedAt.UTC().UnixMilli()})
 			}
 			add(monmetrics.ViewOutputLatestMetric, "", float64(sample.Latest.Unix()), sample.ObservedAt)
 			add(monmetrics.ViewOutputTrackedSinceMetric, "", float64(trackedSince.Unix()), sample.ObservedAt)

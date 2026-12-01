@@ -85,6 +85,8 @@ func TestMetadataSchemaContract(t *testing.T) {
 		"c_attrs_json",
 		"'building'",
 		"'archived'",
+		"DATETIME",
+		"CURRENT_TIMESTAMP",
 	}, removedTables...) {
 		if strings.Contains(text, forbidden) {
 			t.Errorf("metadata schema contains removed schema element %q", forbidden)
@@ -150,6 +152,8 @@ func TestMetadataSchemaDDLExecutes(t *testing.T) {
 		{name: "c_freq", typeName: "TEXT"},
 		{name: "c_revision", typeName: "INTEGER"},
 		{name: "c_status", typeName: "TEXT"},
+		{name: "c_ctime", typeName: "INTEGER"},
+		{name: "c_mtime", typeName: "INTEGER"},
 	} {
 		column := requireColumn(t, datasetColumns, want.name, want.typeName)
 		if column.notNull != 1 {
@@ -159,6 +163,15 @@ func TestMetadataSchemaDDLExecutes(t *testing.T) {
 	assertColumnDefault(t, datasetColumns, "c_revision", "1")
 	assertColumnDefault(t, datasetColumns, "c_status", "'active'")
 
+	subjectTagColumns := pragmaTableInfo(t, db, "t_subject_tags")
+	for _, col := range []string{"c_inactive_at", "c_ctime", "c_mtime"} {
+		column := requireColumn(t, subjectTagColumns, col, "INTEGER")
+		if column.notNull != 1 {
+			t.Errorf("t_subject_tags.%s notnull = %d, want 1", col, column.notNull)
+		}
+	}
+	assertColumnDefault(t, subjectTagColumns, "c_inactive_at", "0")
+
 	if _, err := db.ExecContext(ctx, `
 		INSERT INTO t_spaces (c_space_id, c_name) VALUES ('space', 'Space');
 		INSERT INTO t_data_sources (c_space_id, c_data_source_id, c_name)
@@ -167,6 +180,28 @@ func TestMetadataSchemaDDLExecutes(t *testing.T) {
 		VALUES ('space', 'dataset', 'source', 'Dataset', 'record');
 	`); err != nil {
 		t.Fatalf("insert dataset: %v", err)
+	}
+
+	const minUnixMilli int64 = 1_000_000_000_000
+	var ctime, mtime int64
+	if err := db.QueryRowContext(ctx, `SELECT c_ctime, c_mtime FROM t_datasets WHERE c_space_id = 'space' AND c_dataset_id = 'dataset'`).Scan(&ctime, &mtime); err != nil {
+		t.Fatalf("select dataset timestamps: %v", err)
+	}
+	if ctime < minUnixMilli || mtime < minUnixMilli {
+		t.Fatalf("dataset default timestamps = %d/%d, want >= %d", ctime, mtime, minUnixMilli)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE t_datasets SET c_mtime = 1700000000000 WHERE c_space_id = 'space' AND c_dataset_id = 'dataset'`); err != nil {
+		t.Fatalf("seed old mtime: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE t_datasets SET c_name = 'Dataset2' WHERE c_space_id = 'space' AND c_dataset_id = 'dataset'`); err != nil {
+		t.Fatalf("trigger mtime update: %v", err)
+	}
+	var updatedMtime int64
+	if err := db.QueryRowContext(ctx, `SELECT c_mtime FROM t_datasets WHERE c_space_id = 'space' AND c_dataset_id = 'dataset'`).Scan(&updatedMtime); err != nil {
+		t.Fatalf("select updated mtime: %v", err)
+	}
+	if updatedMtime < minUnixMilli || updatedMtime <= 1700000000000 {
+		t.Fatalf("dataset trigger mtime = %d, want > 1700000000000", updatedMtime)
 	}
 }
 

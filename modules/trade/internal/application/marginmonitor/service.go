@@ -32,7 +32,6 @@ import (
 
 	operatorapp "github.com/mooyang-code/moox/modules/trade/internal/application/operator"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/fundsettings"
-	operatordomain "github.com/mooyang-code/moox/modules/trade/internal/domain/operator"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
@@ -44,7 +43,7 @@ const emptyReduceRetry = time.Hour
 
 // reducedNothing 报告一次已完成的减仓是否没有登记任何减仓目标。
 func reducedNothing(action store.OperatorActionRecord) bool {
-	if action.Status != string(operatordomain.StatusCompleted) || action.ResultJSON == nil {
+	if action.Status != store.ActionStatusCompleted || action.ResultJSON == nil {
 		return false
 	}
 	var result struct {
@@ -320,7 +319,7 @@ func (s *Service) RunLogicalAccount(ctx context.Context, logical store.LogicalAc
 		return err
 	}
 	for _, action := range running {
-		if action.ActionType == string(operatordomain.ActionFlatten) || action.ActionType == string(operatordomain.ActionReduce) {
+		if action.ActionType == store.ActionFlatten || action.ActionType == store.ActionReduce {
 			return nil
 		}
 	}
@@ -392,9 +391,9 @@ func (s *Service) noteReduceOutcome(ctx context.Context, logical store.LogicalAc
 	}
 	var outcome store.MarginReduceState
 	switch action.Status {
-	case string(operatordomain.StatusFailed):
+	case store.ActionStatusFailed:
 		outcome = store.MarginReduceFailed
-	case string(operatordomain.StatusPartial):
+	case store.ActionStatusPartial:
 		outcome = store.MarginReducePartial
 	default:
 		return nil
@@ -453,7 +452,7 @@ func (s *Service) trigger(ctx context.Context, logical store.LogicalAccountRecor
 // 归集的账户有一个没就绪就先不记完成，下一轮再来。
 func (s *Service) collectAfterReduce(ctx context.Context, logical store.LogicalAccountRecord, accounts []store.TradingAccountRecord) error {
 	action, err := s.lastMarginAction(ctx, logical)
-	if err != nil || action == nil || action.Status == string(operatordomain.StatusRunning) {
+	if err != nil || action == nil || action.Status == store.ActionStatusRunning {
 		return err
 	}
 	// 动作之后组合恢复过（用户确认安全后恢复，时间与已确认动作号记在库里）：旧动作的归集不再做，下一次风控触发有新的动作号。

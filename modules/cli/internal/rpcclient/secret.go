@@ -2,36 +2,24 @@ package rpcclient
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
+
+	adminpb "github.com/mooyang-code/moox/modules/admin/proto/admingen"
 )
 
-type SecretMaterial struct {
-	SecretID    string `json:"secret_id"`
-	Category    string `json:"category"`
-	Provider    string `json:"provider"`
-	Status      string `json:"status"`
-	KeyID       string `json:"key_id"`
-	SecretValue string `json:"secret_value"`
-}
+const secretMgrService = "trpc.moox.ops.SecretMgr"
 
-func (c *Client) GetSecretValue(ctx context.Context, secretID string) (*SecretMaterial, error) {
-	raw, err := c.gatewayJSON(ctx, "trpc.moox.ops.SecretMgr", "GetSecretValue", map[string]any{"secret_id": secretID})
-	if err != nil {
+func (c *Client) GetSecretValue(ctx context.Context, secretID string) (*adminpb.SecretMaterial, error) {
+	rsp := &adminpb.GetSecretValueRsp{}
+	if err := c.InvokeChecked(ctx, secretMgrService, "GetSecretValue", &adminpb.GetSecretValueReq{SecretId: secretID}, rsp); err != nil {
 		return nil, err
 	}
-	var response struct {
-		RetInfo *retInfo        `json:"ret_info"`
-		Secret  *SecretMaterial `json:"secret"`
+	secret := rsp.GetSecret()
+	if secret == nil {
+		return nil, fmt.Errorf("GetSecretValue: 响应缺少 secret")
 	}
-	if err := json.Unmarshal(raw, &response); err != nil {
-		return nil, err
-	}
-	if response.RetInfo == nil || !isRetInfoSuccess(response.RetInfo.Code) || response.Secret == nil {
-		return nil, fmt.Errorf("GetSecretValue rejected")
-	}
-	if response.Secret.Status != "active" || response.Secret.Category != "cloud" || response.Secret.Provider != "tencent" {
+	if secret.GetStatus() != "active" || secret.GetCategory() != "cloud" || secret.GetProvider() != "tencent" {
 		return nil, fmt.Errorf("secret must be active category=cloud provider=tencent")
 	}
-	return response.Secret, nil
+	return secret, nil
 }

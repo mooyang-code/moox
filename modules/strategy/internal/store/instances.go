@@ -54,12 +54,12 @@ type instanceRow struct {
 	StrategyName     string         `gorm:"column:c_strategy_name"`
 	SpaceID          string         `gorm:"column:c_space_id"`
 	LogicalAccountID sql.NullString `gorm:"column:c_logical_account_id"`
-	ConfirmedAt      sql.NullTime   `gorm:"column:c_confirmed_at"`
+	ConfirmedAt      sql.NullInt64  `gorm:"column:c_confirmed_at"`
 	SessionID        sql.NullString `gorm:"column:c_session_id"`
 	ResolvedJSON     string         `gorm:"column:c_resolved_json"`
 	Health           string         `gorm:"column:c_health"`
-	CreatedAt        time.Time      `gorm:"column:c_ctime"`
-	UpdatedAt        time.Time      `gorm:"column:c_mtime"`
+	CreatedAt        int64          `gorm:"column:c_ctime;autoCreateTime:milli"`
+	UpdatedAt        int64          `gorm:"column:c_mtime;autoUpdateTime:milli"`
 }
 
 func (r instanceRow) instance() Instance {
@@ -67,7 +67,7 @@ func (r instanceRow) instance() Instance {
 		InstanceID: r.InstanceID, StrategyID: r.StrategyID, StrategyName: r.StrategyName, SpaceID: r.SpaceID,
 		LogicalAccountID: nullableString(r.LogicalAccountID), Enabled: r.SessionID.Valid, ConfirmedAt: nullableTime(r.ConfirmedAt), SessionID: nullableString(r.SessionID),
 		ResolvedJSON: json.RawMessage(r.ResolvedJSON), Health: r.Health,
-		CreatedAt: r.CreatedAt.UTC(), UpdatedAt: r.UpdatedAt.UTC(),
+		CreatedAt: fromMillis(r.CreatedAt), UpdatedAt: fromMillis(r.UpdatedAt),
 	}
 }
 
@@ -281,11 +281,12 @@ func (s *Store) CreateInstance(ctx context.Context, instance Instance) error {
 	if err != nil {
 		return err
 	}
+	nowMs := millis(now)
 	return s.transaction(ctx, func(tx *gorm.DB) error {
 		if err := requireLiveDefinition(tx, instance.StrategyID); err != nil {
 			return err
 		}
-		if err := tx.Exec(sqlInsertInstance, instance.InstanceID, instance.StrategyID, instance.SpaceID, stringValue(instance.LogicalAccountID), now, now).Error; err != nil {
+		if err := tx.Exec(sqlInsertInstance, instance.InstanceID, instance.StrategyID, instance.SpaceID, stringValue(instance.LogicalAccountID), nowMs, nowMs).Error; err != nil {
 			return err
 		}
 		for key, taskID := range instance.FactorTasks {
@@ -346,7 +347,7 @@ func (s *Store) UpdateInstance(ctx context.Context, instance Instance) error {
 		if err := tx.Exec(sqlDeleteState, instance.InstanceID).Error; err != nil {
 			return err
 		}
-		return tx.Exec(sqlUpdateInstance, instance.StrategyID, stringValue(instance.LogicalAccountID), now, instance.InstanceID).Error
+		return tx.Exec(sqlUpdateInstance, instance.StrategyID, stringValue(instance.LogicalAccountID), millis(now), instance.InstanceID).Error
 	})
 }
 
@@ -424,7 +425,7 @@ func (s *Store) MarkInstanceDegraded(ctx context.Context, instanceID, sessionID 
 	if err != nil {
 		return err
 	}
-	return s.db.WithContext(ctx).Exec(sqlMarkInstanceDegraded, now, instanceID, sessionID).Error
+	return s.db.WithContext(ctx).Exec(sqlMarkInstanceDegraded, millis(now), instanceID, sessionID).Error
 }
 
 // RecoverInstanceHealth 在 ok 周期把 degraded 恢复为 ok。只作用于仍以该会话启用的实例。
@@ -433,7 +434,7 @@ func (s *Store) RecoverInstanceHealth(ctx context.Context, instanceID, sessionID
 	if err != nil {
 		return err
 	}
-	return s.db.WithContext(ctx).Exec(sqlRecoverInstanceHealth, now, instanceID, sessionID).Error
+	return s.db.WithContext(ctx).Exec(sqlRecoverInstanceHealth, millis(now), instanceID, sessionID).Error
 }
 
 // DisableInstance 在一个事务里停用实例（批 3 的 3.6）：置为停用、清掉实例上的会话、关闭这个会话；停用的实例上从不挂会话。
@@ -446,6 +447,7 @@ func (s *Store) DisableInstance(ctx context.Context, instanceID, sessionID strin
 	if strings.TrimSpace(instanceID) == "" || strings.TrimSpace(sessionID) == "" {
 		return errors.New("停用实例需要 instance_id 与会话 ID")
 	}
+	nowMs := millis(now)
 	return s.transaction(ctx, func(tx *gorm.DB) error {
 		current, err := readInstance(tx, instanceID)
 		if err != nil {
@@ -454,10 +456,10 @@ func (s *Store) DisableInstance(ctx context.Context, instanceID, sessionID strin
 		if !current.SessionID.Valid || current.SessionID.String != sessionID {
 			return errConfirmSessionChanged
 		}
-		if err := tx.Exec(sqlDisableInstance, now, instanceID, sessionID).Error; err != nil {
+		if err := tx.Exec(sqlDisableInstance, nowMs, instanceID, sessionID).Error; err != nil {
 			return err
 		}
-		return tx.Exec(sqlCloseSession, now, sessionID).Error
+		return tx.Exec(sqlCloseSession, nowMs, sessionID).Error
 	})
 }
 
@@ -494,7 +496,8 @@ var errConfirmSessionChanged = errors.New("实例的会话已变化，请刷新�
 
 // confirmInstanceRow 按“还是这次启用、还没确认”的条件写入确认时间；一行都没改到说明条件已经不成立，不能当成确认成功。
 func confirmInstanceRow(tx *gorm.DB, instanceID, sessionID string, now time.Time) error {
-	result := tx.Exec(sqlConfirmInstance, now, now, instanceID, sessionID)
+	nowMs := millis(now)
+	result := tx.Exec(sqlConfirmInstance, nowMs, nowMs, instanceID, sessionID)
 	if result.Error != nil {
 		return result.Error
 	}
