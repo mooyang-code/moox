@@ -61,7 +61,7 @@ func TestMetricsRouteAcceptsUnregisteredReportsWithoutBypassingValidation(t *tes
 	encoded := encode("unregistered", now, report)
 	require.NoError(t, ingest(encoded))
 	require.NoError(t, ingest(encoded))
-	series, err := messages.ListSeries(t.Context(), "collector", "moox_collector_runs_total", 10)
+	series, _, err := query.Catalog().ListSeries(t.Context(), "collector", "moox_collector_runs_total", "", 0, 10)
 	require.NoError(t, err)
 	require.Len(t, series, 1, "redelivery stays idempotent")
 	got, err := (monitorobservability.Builder{Metrics: query, Topology: manager.Repositories().Topology, Now: func() time.Time { return now }}).Build(t.Context(), "")
@@ -132,18 +132,16 @@ func TestMetricsRouteCountsFilteredSamplesAndRejectReasons(t *testing.T) {
 	require.NoError(t, ingest("filter-1", "mooxsys", good))
 	require.Equal(t, before+1, counterValue(t, "moox_monitor_metrics_samples_filtered_total", map[string]string{"service": "filter-svc"}))
 
-	// 校验和不对：按 checksum 拒收，并记在该服务名下。
+	// 校验和不对：按 checksum 拒收；空间不对：按 space 拒收（均计入 Prometheus 拒收指标）。
+	beforeChecksum := counterValue(t, "moox_monitor_metrics_ingest_total", map[string]string{"result": "rejected", "reason": monmetrics.RejectChecksum})
+	beforeSpace := counterValue(t, "moox_monitor_metrics_ingest_total", map[string]string{"result": "rejected", "reason": monmetrics.RejectSpace})
 	bad := &metricspb.MetricReport{ServiceName: "reject-svc", InstanceId: "reject-svc@node", NodeId: "node", BootId: "boot", Snapshot: snapshot(raw)}
 	bad.Snapshot.DataSha256 = make([]byte, 32)
 	require.Error(t, ingest("reject-1", "mooxsys", bad))
-	// 空间不对：按 space 拒收。
 	require.Error(t, ingest("reject-2", "crypto", &metricspb.MetricReport{ServiceName: "space-svc", InstanceId: "space-svc@node", NodeId: "node", BootId: "boot", Snapshot: snapshot(raw)}))
 
-	reasons := map[string]string{}
-	for _, item := range messages.IngestRejects() {
-		reasons[item.Service] = item.LastReason
-	}
-	require.Equal(t, map[string]string{"reject-svc": monmetrics.RejectChecksum, "space-svc": monmetrics.RejectSpace}, reasons)
+	require.Equal(t, beforeChecksum+1, counterValue(t, "moox_monitor_metrics_ingest_total", map[string]string{"result": "rejected", "reason": monmetrics.RejectChecksum}))
+	require.Equal(t, beforeSpace+1, counterValue(t, "moox_monitor_metrics_ingest_total", map[string]string{"result": "rejected", "reason": monmetrics.RejectSpace}))
 }
 
 // counterValue 从默认注册表读出带指定标签的计数器当前值；指标还没出现过时为 0。

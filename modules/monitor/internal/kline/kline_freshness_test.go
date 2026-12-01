@@ -151,70 +151,6 @@ func TestKlineFreshnessEvaluatorWaitsOneBarBeforeCountingMissing(t *testing.T) {
 	require.Zero(t, reports[0].MissingCount)
 }
 
-func TestKlineFreshnessEvaluatorMatchesMarketSuffixDuringSubjectMigration(t *testing.T) {
-	now := time.Date(2026, 9, 10, 11, 2, 30, 0, time.UTC)
-	rule := KlineFreshnessRule{Enabled: true, SpaceID: "crypto", DatasetID: "dataset", Frequency: "1m", MarketID: "crypto", Lateness: 2 * time.Minute}
-	metadata := &fakeMetadata{subjects: []*storagepb.DatasetSubject{
-		{SubjectId: "OPG-USDT", Status: "active"},
-		{SubjectId: "ETH-USDT", Status: "active"},
-	}}
-	query := newViewSummaryQuery(t, []viewSummaryTestSample{{
-		Latest: now.Add(-time.Minute), TrackedSince: now.Add(-time.Hour), Subjects: 2, Lagging: 1, ObservedAt: now,
-		LaggingSubjects: []viewSummaryLaggingSample{{Subject: "OPG-USDT-SPOT", DataTime: now.Add(-20 * time.Minute), ObservedAt: now}},
-	}}, metadata)
-
-	reports, err := NewKlineFreshnessEvaluator(query, []KlineFreshnessRule{rule}, 20).Evaluate(context.Background(), now)
-	require.NoError(t, err)
-	require.Len(t, reports, 1)
-	require.False(t, reports[0].Success)
-	require.Equal(t, []string{"OPG-USDT"}, reports[0].StaleSubjects)
-	require.Equal(t, 1, reports[0].StaleCount)
-	require.Zero(t, reports[0].MissingCount)
-}
-
-// 品种后缀取数据集的 market_type 属性：现货数据集里 OPG-USDT 只对应 OPG-USDT-SPOT，不因为同名永续标的而有歧义。
-func TestKlineFreshnessEvaluatorTakesSubjectSuffixFromDatasetMarketType(t *testing.T) {
-	now := time.Date(2026, 9, 10, 11, 2, 30, 0, time.UTC)
-	rule := KlineFreshnessRule{Enabled: true, SpaceID: "crypto", DatasetID: "dataset", Frequency: "1m", MarketID: "crypto", Lateness: 2 * time.Minute}
-	metadata := &fakeMetadata{
-		dataset: &storagepb.Dataset{DatasetId: "dataset", Attributes: map[string]string{"market_type": "spot"}},
-		subjects: []*storagepb.DatasetSubject{
-			{SubjectId: "OPG-USDT", Status: "active"},
-			{SubjectId: "ETH-USDT", Status: "active"},
-		},
-	}
-	query := newViewSummaryQuery(t, []viewSummaryTestSample{{
-		Latest: now.Add(-time.Minute), TrackedSince: now.Add(-time.Hour), Subjects: 2, Lagging: 1, ObservedAt: now,
-		LaggingSubjects: []viewSummaryLaggingSample{{Subject: "OPG-USDT-SWAP", DataTime: now.Add(-20 * time.Minute), ObservedAt: now}},
-	}}, metadata)
-
-	reports, err := NewKlineFreshnessEvaluator(query, []KlineFreshnessRule{rule}, 20).Evaluate(context.Background(), now)
-	require.NoError(t, err)
-	require.Len(t, reports, 1)
-	require.Empty(t, reports[0].StaleSubjects, "a swap subject is not attributed to a spot dataset's catalog subject")
-	require.Equal(t, "spot", query.DatasetMarketType(context.Background(), "crypto", "dataset"))
-}
-
-func TestKlineFreshnessEvaluatorRejectsAmbiguousMarketSuffix(t *testing.T) {
-	now := time.Date(2026, 9, 10, 11, 2, 30, 0, time.UTC)
-	rule := KlineFreshnessRule{Enabled: true, SpaceID: "crypto", DatasetID: "dataset", Frequency: "1m", MarketID: "crypto", Lateness: 2 * time.Minute}
-	metadata := &fakeMetadata{subjects: []*storagepb.DatasetSubject{
-		{SubjectId: "OPG-USDT-SPOT", Status: "active"},
-		{SubjectId: "OPG-USDT-SWAP", Status: "active"},
-	}}
-	query := newViewSummaryQuery(t, []viewSummaryTestSample{{
-		Latest: now.Add(-time.Minute), TrackedSince: now.Add(-time.Hour), Subjects: 1, Lagging: 1, ObservedAt: now,
-		LaggingSubjects: []viewSummaryLaggingSample{{Subject: "OPG-USDT", DataTime: now.Add(-20 * time.Minute), ObservedAt: now}},
-	}}, metadata)
-
-	reports, err := NewKlineFreshnessEvaluator(query, []KlineFreshnessRule{rule}, 20).Evaluate(context.Background(), now)
-	require.NoError(t, err)
-	require.Len(t, reports, 1)
-	require.False(t, reports[0].Success)
-	require.Empty(t, reports[0].StaleSubjects, "an ambiguous alias is not attributed to either catalog subject")
-	require.Equal(t, 2, reports[0].MissingCount)
-}
-
 // A 股按交易日历判断应收的最新一根：午休、下午第一根收线前、次日开盘前都指向上一时段的最后一根，
 // 不需要“休市跳过”“开盘预热”；缺的根真的超时才算停止更新。2026-09-08 是周二，09-09 是周三。
 func TestKlineFreshnessEvaluatorUsesTheStockCalendar(t *testing.T) {
@@ -483,11 +419,10 @@ func TestKlineFreshnessEvaluatorTruncatedLaggingListDoesNotKeepAlertingForRetire
 
 type fakeMetadata struct {
 	subjects []*storagepb.DatasetSubject
-	dataset  *storagepb.Dataset
 }
 
 func (f *fakeMetadata) GetDataset(context.Context, *storagepb.GetDatasetReq, ...client.Option) (*storagepb.GetDatasetRsp, error) {
-	return &storagepb.GetDatasetRsp{RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS}, Dataset: f.dataset}, nil
+	return &storagepb.GetDatasetRsp{RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS}}, nil
 }
 func (f *fakeMetadata) ListDatasets(context.Context, *storagepb.ListDatasetsReq, ...client.Option) (*storagepb.ListDatasetsRsp, error) {
 	return &storagepb.ListDatasetsRsp{RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS}}, nil

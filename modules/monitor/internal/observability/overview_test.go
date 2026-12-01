@@ -1,8 +1,10 @@
 package observability
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -554,4 +556,85 @@ func TestViewFollowAttentionRelaxedWhileAndAfterSeeding(t *testing.T) {
 	require.True(t, memory.Active("stockus", now.Add(23*time.Hour)))
 	require.False(t, memory.Active("crypto", now))
 	require.False(t, memory.Active("stockus", now.Add(25*time.Hour)))
+}
+
+// 消除 N+1 回查后，健康概览对 t_monitor_metric_series 按前缀/集合批量读取并在内存组装：
+// 数据集数量从 1 增至 20 时，SQL 查询次数保持常量 O(1)，不再随数据集数线性暴涨。
+func TestBuilderBuildDatasetsUsesConstantSQLQueriesWithoutNPlusOne(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Minute)
+	run := func(datasetCount int) (Overview, int64) {
+		manager, err := store.Open(filepath.Join(t.TempDir(), fmt.Sprintf("monitor-%d.db", datasetCount)))
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = manager.Close() })
+		require.NoError(t, manager.ApplySchema(schema.SQL()))
+
+		query, err := store.WithDatabase(manager, func(db *gorm.DB) *monmetrics.QueryService {
+			seedOverviewMetricForInstance(t, db, "factor-inventory", "factor-mgr", "factor-mgr@control",
+				"moox_factor_dataset_inventory_last_success_timestamp_seconds", `{}`, float64(now.Unix()), now)
+			for i := 0; i < datasetCount; i++ {
+				ds := fmt.Sprintf("dataset_factor_%02d", i)
+				labels := fmt.Sprintf(`{"dataset_id":"%s","freq":"1m","space_id":"crypto"}`, ds)
+				infoLabels := fmt.Sprintf(`{"dataset_id":"%s","freq":"1m","name":"因子 %02d","space_id":"crypto"}`, ds, i)
+				ts := float64(now.Add(-time.Minute).Unix())
+				seedOverviewMetricForInstance(t, db, fmt.Sprintf("f-en-%d", i), "factor-mgr", "factor-mgr@control", "moox_factor_dataset_enabled", labels, 1, now)
+				seedOverviewMetricForInstance(t, db, fmt.Sprintf("f-iv-%d", i), "factor-mgr", "factor-mgr@control", "moox_factor_dataset_expected_interval_seconds", labels, 60, now)
+				seedOverviewMetricForInstance(t, db, fmt.Sprintf("f-run-%d", i), "factor-mgr", "factor-mgr@control", "moox_factor_dataset_last_run_timestamp_seconds", labels, ts, now)
+				seedOverviewMetricForInstance(t, db, fmt.Sprintf("f-ok-%d", i), "factor-mgr", "factor-mgr@control", "moox_factor_dataset_last_success_timestamp_seconds", labels, ts, now)
+				seedOverviewMetricForInstance(t, db, fmt.Sprintf("f-in-%d", i), "factor-mgr", "factor-mgr@control", "moox_factor_dataset_input_watermark_timestamp_seconds", labels, ts, now)
+				seedOverviewMetricForInstance(t, db, fmt.Sprintf("f-out-%d", i), "factor-mgr", "factor-mgr@control", "moox_factor_dataset_output_watermark_timestamp_seconds", labels, ts, now)
+				seedOverviewMetricForInstance(t, db, fmt.Sprintf("f-info-%d", i), "factor-mgr", "factor-mgr@control", "moox_factor_dataset_info", infoLabels, 1, now)
+
+				seedOverviewMetricForInstance(t, db, fmt.Sprintf("s-run-%d", i), "storage-primary", "storage-primary@storage", "moox_storage_dataset_last_run_timestamp_seconds", labels, ts, now)
+				seedOverviewMetricForInstance(t, db, fmt.Sprintf("s-ok-%d", i), "storage-primary", "storage-primary@storage", "moox_storage_dataset_last_success_timestamp_seconds", labels, ts, now)
+				seedOverviewMetricForInstance(t, db, fmt.Sprintf("s-out-%d", i), "storage-primary", "storage-primary@storage", "moox_storage_dataset_output_watermark_timestamp_seconds", labels, ts, now)
+
+				seedOverviewMetricForInstance(t, db, fmt.Sprintf("v-out-%d", i), "storage-view", "storage-view@storage", viewWatermarkMetric, labels, ts, now)
+				seedOverviewMetricForInstance(t, db, fmt.Sprintf("v-arr-%d", i), "storage-view", "storage-view@storage", viewArrivalMetric, labels, float64(now.Add(2*time.Second).Unix()), now)
+			}
+			return monmetrics.NewQueryService(monmetrics.NewMetricMessageStore(db), nil)
+		})
+		require.NoError(t, err)
+
+		var sqlQueries atomic.Int64
+		_, err = store.WithDatabase(manager, func(db *gorm.DB) error {
+			if cbErr := db.Callback().Query().Before("gorm:query").Register("test:count_overview_query", func(*gorm.DB) {
+				sqlQueries.Add(1)
+			}); cbErr != nil {
+				return cbErr
+			}
+			return db.Callback().Raw().Before("gorm:raw").Register("test:count_overview_raw", func(*gorm.DB) {
+				sqlQueries.Add(1)
+			})
+		})
+		require.NoError(t, err)
+
+		overview, err := (Builder{
+			Metrics:   query,
+			Inventory: cryptoInventory,
+			Now:       func() time.Time { return now },
+			Policy:    testRealtimePolicy(),
+		}).Build(t.Context(), "")
+		require.NoError(t, err)
+		return overview, sqlQueries.Load()
+	}
+
+	one, queriesOne := run(1)
+	twenty, queriesTwenty := run(20)
+	require.Len(t, one.Datasets, 3)
+	require.Len(t, twenty.Datasets, 60)
+	require.Equal(t, queriesOne, queriesTwenty, "数据集从 1 增至 20 时 SQL 查询次数应保持常量（无 N+1）")
+	require.LessOrEqual(t, queriesTwenty, int64(12), "20 个数据集（60 条视图/生产者行）应在少量批量查询内完成")
+
+	var sawFactorName, sawViewDelay bool
+	for _, item := range twenty.Datasets {
+		require.Equal(t, "healthy", item.Status, "%s/%s reason=%s", item.Producer, item.DatasetID, item.Reason)
+		if item.Producer == "factor" && item.DatasetID == "dataset_factor_19" && item.DisplayName == "因子 19" {
+			sawFactorName = true
+		}
+		if item.Producer == "storage_view" && item.DatasetID == "dataset_factor_19" && item.DelayKnown && item.DelaySeconds == 2 {
+			sawViewDelay = true
+		}
+	}
+	require.True(t, sawFactorName, "批量组装应保留 _dataset_info 展示名称")
+	require.True(t, sawViewDelay, "批量组装应保留 storage_view 到达延迟")
 }

@@ -84,11 +84,10 @@ func latestModuleTime(ctx context.Context, query *monmetrics.QueryService, metri
 		if json.Unmarshal([]byte(item.LabelsJSON), &labels) != nil || labels["health_check"] != healthCheck {
 			continue
 		}
-		value, err := query.Latest(ctx, item.SeriesID)
-		if err != nil || value.Value <= 0 {
+		if item.Value <= 0 {
 			continue
 		}
-		if at := time.Unix(int64(value.Value), 0).UTC(); at.After(latest) {
+		if at := time.Unix(int64(item.Value), 0).UTC(); at.After(latest) {
 			latest = at
 		}
 	}

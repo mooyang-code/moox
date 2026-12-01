@@ -291,7 +291,7 @@ func TestRunBootstrapReadsMonitorHealthOverview(t *testing.T) {
 	require.Equal(t, core.StatusBlocked, report.CheckByID("monitor.component:collector@control").Status)
 	require.Equal(t, core.StatusBlocked, report.CheckByID("monitor.alerts:control").Status)
 
-	// 4. 新装后暂停态组件通过自检；请求只查 mooxsys 空间，业务空间的严重告警（未启动空间标的或首根 K 线未闭合的行情探针）不阻塞安装自检。
+	// 4. 新装后暂停态组件通过自检；请求只查 mooxsys 空间，业务空间的严重告警（未启动空间标的或 K 线新鲜度告警）不阻塞安装自检。
 	var requestedSpace string
 	freshOpts := BootstrapOptions{
 		NodeID:      "control",
@@ -313,7 +313,7 @@ func TestRunBootstrapReadsMonitorHealthOverview(t *testing.T) {
 				},
 				Alerts: []*monitorpb.HealthAlert{
 					{Id: "stockcn-tag", Severity: "critical", Title: "A 股标的标签为空", Object: &monitorpb.HealthObject{Type: "subject_tag", SpaceId: "stockcn"}},
-					{Id: "crypto-canary", Severity: "critical", Title: "行情探针无 K 线", Object: &monitorpb.HealthObject{Type: "market_canary", SpaceId: "crypto"}},
+					{Id: "crypto-kline", Severity: "critical", Title: "K 线结果停更", Object: &monitorpb.HealthObject{Type: "business", Kind: "kline_freshness", SpaceId: "crypto"}},
 				},
 			},
 		},
