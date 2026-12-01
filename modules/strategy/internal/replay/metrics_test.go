@@ -294,3 +294,300 @@ func TestMetricsEdgeBoundaries(t *testing.T) {
 		t.Fatalf("微小回撤修约归零后应清空 Calmar 与回撤区间：%+v", mt)
 	}
 }
+
+// TestRefactorParityWithLegacyMetrics 验证回放改用 packages/perfmetrics 后，全量指标与重构前逻辑完全一致。
+func TestRefactorParityWithLegacyMetrics(t *testing.T) {
+	type step struct {
+		ok       bool
+		reason   string
+		outcome  ledger.Outcome
+		holdings int
+	}
+	// legacyCompute 精确复现重构前 replay/metrics.go 的独立逐期计算逻辑，用来做逐字段等价回归校验。
+	legacyCompute := func(initialEquity, periodsPerYr float64, minBars int, steps []step) Metrics {
+		const eps = 1e-12
+		m := Metrics{InitialEquity: initialEquity, FinalEquity: initialEquity, SkipReasons: map[string]int{}}
+		prevEq := initialEquity
+		peak := initialEquity
+		var peakAt time.Time
+		peakBar := 0
+		maxDDPeak := 0.0
+		maxDDTroughBar := 0
+		maxDDRecovered := false
+		frozen := false
+		retCount := 0
+		retMean, retM2, downSq, posSum, negSum := 0.0, 0.0, 0.0, 0.0, 0.0
+		turnoverSum, holdingsSum := 0.0, 0.0
+
+		for i, st := range steps {
+			barEnd := origin.Add(time.Duration(i) * time.Hour)
+			if m.Bars == 0 {
+				m.FirstBarEnd = barEnd
+			}
+			m.LastBarEnd = barEnd
+			m.Bars++
+			if st.ok {
+				m.OKBars++
+				turnoverSum += st.outcome.Turnover
+			} else {
+				m.SkippedBars++
+				m.SkipReasons[st.reason]++
+			}
+			if len(st.outcome.Unfilled) > 0 {
+				m.UnfilledBars++
+			}
+			m.Liquidations += len(st.outcome.Liquidated)
+			if st.outcome.Bankrupt {
+				m.BankruptAt = barEnd
+			}
+			m.TotalFee += st.outcome.Fee
+			holdingsSum += float64(st.holdings)
+
+			if !frozen {
+				if prevEq > 0 {
+					r := st.outcome.EquityAfter/prevEq - 1
+					if !math.IsNaN(r) && !math.IsInf(r, 0) {
+						retCount++
+						d := r - retMean
+						retMean += d / float64(retCount)
+						retM2 += d * (r - retMean)
+						if r < 0 {
+							downSq += r * r
+						}
+						switch {
+						case r > eps:
+							m.PositiveBars++
+							posSum += r
+						case r < -eps:
+							m.NegativeBars++
+							negSum += r
+						default:
+							m.FlatBars++
+						}
+					}
+				}
+				if st.outcome.Bankrupt || st.outcome.EquityAfter <= 0 {
+					frozen = true
+				}
+			}
+			prevEq = st.outcome.EquityAfter
+			m.FinalEquity = st.outcome.EquityAfter
+
+			if m.MaxDrawdown > 0 && !maxDDRecovered && (maxDDPeak <= 0 || st.outcome.EquityAfter >= maxDDPeak*(1-eps)) {
+				maxDDRecovered = true
+				m.MaxDrawdownRecoveredAt = barEnd
+				bars := m.Bars - maxDDTroughBar
+				m.MaxDrawdownRecoveryBars = &bars
+			}
+			if st.outcome.EquityAfter >= peak {
+				peak = st.outcome.EquityAfter
+				peakAt = barEnd
+				peakBar = m.Bars
+			}
+			if peak > 0 {
+				if dd := 1 - st.outcome.EquityAfter/peak; dd > m.MaxDrawdown && dd > eps {
+					m.MaxDrawdown = dd
+					maxDDPeak = peak
+					maxDDTroughBar = m.Bars
+					maxDDRecovered = false
+					m.MaxDrawdownPeakAt = peakAt
+					m.MaxDrawdownTroughAt = barEnd
+					m.MaxDrawdownBars = m.Bars - peakBar
+					m.MaxDrawdownRecoveredAt = time.Time{}
+					m.MaxDrawdownRecoveryBars = nil
+				}
+			}
+		}
+
+		if m.InitialEquity > 0 {
+			m.TotalReturn = m.FinalEquity/m.InitialEquity - 1
+		}
+		if m.Bars > 0 && periodsPerYr > 0 {
+			switch {
+			case m.Bars < minBars:
+				m.Limitations = append(m.Limitations, "区间不足一周，不给出年化收益")
+			case 1+m.TotalReturn <= 0:
+				m.Limitations = append(m.Limitations, "期末权益不为正，不给出年化收益")
+			default:
+				ann := math.Pow(1+m.TotalReturn, periodsPerYr/float64(m.Bars)) - 1
+				if math.IsNaN(ann) || math.IsInf(ann, 0) {
+					m.Limitations = append(m.Limitations, "年化结果溢出，不给出年化收益")
+				} else {
+					m.AnnualizedReturn = &ann
+				}
+			}
+		}
+		if active := m.PositiveBars + m.NegativeBars; active > 0 {
+			v := float64(m.PositiveBars) / float64(active)
+			m.BarWinRate = &v
+		}
+		if m.NegativeBars > 0 {
+			avgNeg := math.Abs(negSum / float64(m.NegativeBars))
+			if avgNeg > 0 {
+				avgPos := 0.0
+				if m.PositiveBars > 0 {
+					avgPos = posSum / float64(m.PositiveBars)
+				}
+				v := avgPos / avgNeg
+				m.BarPayoffRatio = &v
+			}
+		}
+		if m.AnnualizedReturn != nil && m.MaxDrawdown > 0 {
+			v := *m.AnnualizedReturn / m.MaxDrawdown
+			if !math.IsNaN(v) && !math.IsInf(v, 0) {
+				m.CalmarRatio = &v
+			}
+		}
+		if m.Bars >= minBars && periodsPerYr > 0 && retCount >= 2 {
+			scale := math.Sqrt(periodsPerYr)
+			variance := retM2 / float64(retCount-1)
+			if variance < 0 {
+				variance = 0
+			}
+			std := math.Sqrt(variance)
+			vol := std * scale
+			m.AnnualizedVolatility = &vol
+			if !frozen && m.FinalEquity > 0 {
+				if std > eps {
+					v := (retMean / std) * scale
+					m.SharpeRatio = &v
+				}
+				downDev := math.Sqrt(downSq / float64(retCount))
+				if downDev > eps {
+					v := (retMean / downDev) * scale
+					m.SortinoRatio = &v
+				}
+			}
+		}
+		if m.OKBars > 0 {
+			m.AverageTurnover = turnoverSum / float64(m.OKBars)
+		}
+		if m.Bars > 0 {
+			m.AverageHoldings = holdingsSum / float64(m.Bars)
+		}
+		if len(m.SkipReasons) == 0 {
+			m.SkipReasons = nil
+		}
+		return m.rounded()
+	}
+
+	cases := []struct {
+		name         string
+		initial      float64
+		periodsPerYr float64
+		minBars      int
+		equities     []float64
+		bankruptAt   int
+	}{
+		{
+			name:         "multi_wave_drawdown_and_recovery",
+			initial:      10000,
+			periodsPerYr: 244,
+			minBars:      5,
+			equities:     []float64{10200, 10500, 10500, 9800, 9450, 9900, 10500, 10900, 10100, 10400, 11200},
+			bankruptAt:   -1,
+		},
+		{
+			name:         "short_window_under_min_bars",
+			initial:      1,
+			periodsPerYr: 365 * 24,
+			minBars:      168,
+			equities:     []float64{1.02, 0.99, 1.03, 1.01, 1.05},
+			bankruptAt:   -1,
+		},
+		{
+			name:         "bankrupt_midway_with_trailing_zeros",
+			initial:      1,
+			periodsPerYr: 244,
+			minBars:      5,
+			equities:     []float64{1.1, 1.25, 0.85, 0.4, 0.0, 0.0, 0.0, 0.0},
+			bankruptAt:   4,
+		},
+		{
+			name:         "first_bar_drop_then_recover",
+			initial:      1,
+			periodsPerYr: 365,
+			minBars:      7,
+			equities:     []float64{0.92, 0.95, 0.99, 1.0, 1.04, 1.01, 1.06, 1.08},
+			bankruptAt:   -1,
+		},
+		{
+			name:         "all_flat",
+			initial:      100,
+			periodsPerYr: 365,
+			minBars:      5,
+			equities:     []float64{100, 100, 100, 100, 100, 100},
+			bankruptAt:   -1,
+		},
+		{
+			name:         "constant_compound_growth",
+			initial:      1,
+			periodsPerYr: 244,
+			minBars:      5,
+			equities:     []float64{1.01, 1.0201, 1.030301, 1.04060401, 1.0510100501, 1.061520150601},
+			bankruptAt:   -1,
+		},
+		{
+			name:         "zero_loss_with_volatility",
+			initial:      1,
+			periodsPerYr: 244,
+			minBars:      5,
+			equities:     []float64{1.01, 1.0302, 1.035351, 1.06641153, 1.08240770295, 1.10946789552375},
+			bankruptAt:   -1,
+		},
+		{
+			name:         "all_negative",
+			initial:      1,
+			periodsPerYr: 244,
+			minBars:      5,
+			equities:     []float64{0.99, 0.975, 0.96, 0.94, 0.925, 0.90},
+			bankruptAt:   -1,
+		},
+		{
+			name:         "one_ulp_recovery_and_tiny_drawdown_rounded_zero",
+			initial:      1,
+			periodsPerYr: 244,
+			minBars:      5,
+			equities:     []float64{1.01, 1.02, 1.01999, 1.02 - 5e-13, 1.04, 1.05},
+			bankruptAt:   -1,
+		},
+		{
+			name:         "second_deeper_unrecovered_drawdown",
+			initial:      100,
+			periodsPerYr: 244,
+			minBars:      5,
+			equities:     []float64{110, 100, 110, 120, 90, 95, 100},
+			bankruptAt:   -1,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			steps := make([]step, len(tc.equities))
+			acc := newAccumulator(tc.initial, tc.periodsPerYr, tc.minBars)
+			for i, eq := range tc.equities {
+				st := step{
+					ok:       i%4 != 3,
+					reason:   "skip_test",
+					outcome:  ledger.Outcome{EquityAfter: eq, Turnover: 0.15, Fee: 0.5, Bankrupt: i == tc.bankruptAt},
+					holdings: 3,
+				}
+				steps[i] = st
+				acc.add(origin.Add(time.Duration(i)*time.Hour), st.ok, st.reason, st.outcome, st.holdings)
+			}
+			got := acc.finish()
+			want := legacyCompute(tc.initial, tc.periodsPerYr, tc.minBars, steps)
+			gotJSON, err := json.Marshal(got)
+			if err != nil {
+				t.Fatalf("marshal got: %v", err)
+			}
+			wantJSON, err := json.Marshal(want)
+			if err != nil {
+				t.Fatalf("marshal want: %v", err)
+			}
+			if string(gotJSON) != string(wantJSON) {
+				t.Fatalf("refactor mismatch:\n got: %s\nwant: %s", gotJSON, wantJSON)
+			}
+		})
+	}
+}
