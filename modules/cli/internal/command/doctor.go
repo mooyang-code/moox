@@ -9,7 +9,6 @@ import (
 
 	doctorcli "github.com/mooyang-code/moox/modules/cli/internal/doctor"
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/topology"
-	core "github.com/mooyang-code/moox/packages/doctor"
 	"github.com/mooyang-code/moox/packages/gatewayclient"
 	"github.com/spf13/cobra"
 )
@@ -192,8 +191,8 @@ func validateDoctorFlags(format, output string, checks []string) error {
 	if format != "json" && format != "text" && format != "markdown" {
 		return fmt.Errorf("报告格式必须是 json、text 或 markdown")
 	}
-	if len(checks) > core.MaxSelectedChecks {
-		return fmt.Errorf("指定的自检项超过上限 %d", core.MaxSelectedChecks)
+	if len(checks) > doctorcli.MaxSelectedChecks {
+		return fmt.Errorf("指定的自检项超过上限 %d", doctorcli.MaxSelectedChecks)
 	}
 	seen := map[string]bool{}
 	for _, check := range checks {
@@ -211,13 +210,13 @@ func validateDoctorFlags(format, output string, checks []string) error {
 	return nil
 }
 
-func doctorExitCode(conclusion core.Conclusion) int {
+func doctorExitCode(conclusion doctorcli.Conclusion) int {
 	switch conclusion {
-	case core.ConclusionHealthy:
+	case doctorcli.ConclusionHealthy:
 		return 0
-	case core.ConclusionDegraded:
+	case doctorcli.ConclusionDegraded:
 		return 1
-	case core.ConclusionUnhealthy:
+	case doctorcli.ConclusionUnhealthy:
 		return 2
 	default:
 		return 3

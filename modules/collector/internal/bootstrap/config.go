@@ -16,9 +16,9 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/eventbus"
 	"github.com/mooyang-code/moox/modules/collector/internal/fetchplan"
 	"github.com/mooyang-code/moox/modules/collector/internal/subjectsync"
-	"github.com/mooyang-code/moox/packages/cnstock"
 	"github.com/mooyang-code/moox/packages/gatewayclient"
 	"github.com/mooyang-code/moox/packages/security/domainpolicy"
+	"github.com/mooyang-code/moox/packages/stockquote"
 	"github.com/mooyang-code/moox/packages/storagepolicy"
 	"gopkg.in/yaml.v3"
 )
@@ -137,7 +137,7 @@ func (c CloudConfig) validate() error {
 
 // EgressLimitsConfig 是各外部数据源的限流参数。
 type EgressLimitsConfig struct {
-	Eastmoney cnstock.RequestLimitConfig `yaml:"eastmoney"`
+	Eastmoney stockquote.RequestLimitConfig `yaml:"eastmoney"`
 }
 
 // StreamConfig 是推送采集的参数。没有 REST 兜底，也没有兜底相关的配置。
@@ -374,7 +374,7 @@ func Default() *Config {
 		},
 		SCFPlan:      defaultSCFPlan(),
 		SubjectSync:  subjectsync.DefaultConfig(),
-		EgressLimits: EgressLimitsConfig{Eastmoney: cnstock.DefaultRequestLimitConfig()},
+		EgressLimits: EgressLimitsConfig{Eastmoney: stockquote.DefaultRequestLimitConfig()},
 		Stream:       defaultStreamConfig(),
 		Cloud:        CloudConfig{CLS: cloud.DefaultCLSConfig()},
 		PlanHealth:   PlanHealthConfig{StaleAfter: 15 * time.Minute, PendingGrace: 5 * time.Minute},

@@ -5,7 +5,6 @@ import (
 	"math/big"
 	"regexp"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/mooyang-code/moox/packages/events/eventpb"
 	"github.com/mooyang-code/moox/packages/metricspb"
@@ -305,22 +304,4 @@ func validateLogicalAccountTargetWeightRequested(message *eventpb.EventMessage, 
 // validTargetMarketType 判断目标里的市场是否是 Trade 认识的三种市场之一。
 func validTargetMarketType(value string) bool {
 	return value == "spot" || value == "swap" || value == "equity"
-}
-
-func validateSeriesTag(value string) error {
-	if !utf8.ValidString(value) {
-		return fmt.Errorf("must be valid UTF-8")
-	}
-	if len(value) > 128 {
-		return fmt.Errorf("exceeds 128 bytes")
-	}
-	if strings.TrimSpace(value) != value {
-		return fmt.Errorf("must not contain leading or trailing whitespace")
-	}
-	for _, r := range value {
-		if r < 0x20 || r == 0x7f {
-			return fmt.Errorf("must not contain ASCII control characters")
-		}
-	}
-	return nil
 }

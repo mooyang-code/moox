@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/attention"
-	"github.com/mooyang-code/moox/packages/cnstock"
+	"github.com/mooyang-code/moox/packages/stockquote"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/require"
@@ -28,36 +28,36 @@ func TestObserverMetricsAndAttention(t *testing.T) {
 	attn := attention.New(registry)
 	observer := New(registry, attn)
 
-	observer.Observe(cnstock.LimitEvent{Kind: cnstock.EventSent, Host: host1, Wait: 500 * time.Millisecond})
-	observer.Observe(cnstock.LimitEvent{Kind: cnstock.EventSent, Host: host1})
-	observer.Observe(cnstock.LimitEvent{Kind: cnstock.EventRejected, Host: host1})
+	observer.Observe(stockquote.LimitEvent{Kind: stockquote.EventSent, Host: host1, Wait: 500 * time.Millisecond})
+	observer.Observe(stockquote.LimitEvent{Kind: stockquote.EventSent, Host: host1})
+	observer.Observe(stockquote.LimitEvent{Kind: stockquote.EventRejected, Host: host1})
 	require.Equal(t, 2.0, testutil.ToFloat64(observer.requests.WithLabelValues(host1)))
 	require.Equal(t, 1.0, testutil.ToFloat64(observer.rejected.WithLabelValues(host1)))
 	require.Equal(t, 0.0, testutil.ToFloat64(observer.cooling.WithLabelValues(host1)))
 
 	// push2 单独冷却：FetchClist 会回退 push2test，同步照常，只记日志与指标，不上报关注项。
-	observer.Observe(cnstock.LimitEvent{Kind: cnstock.EventCooldownStarted, Host: host1, Cooldown: 10 * time.Minute, Level: 1, Reason: cnstock.ReasonTransportFailure, Failures: 5})
+	observer.Observe(stockquote.LimitEvent{Kind: stockquote.EventCooldownStarted, Host: host1, Cooldown: 10 * time.Minute, Level: 1, Reason: stockquote.ReasonTransportFailure, Failures: 5})
 	require.Equal(t, 1.0, testutil.ToFloat64(observer.cooldowns.WithLabelValues(host1)))
 	require.Equal(t, 1.0, testutil.ToFloat64(observer.cooling.WithLabelValues(host1)))
 	require.Equal(t, 0.0, attentionValue(attn, bothCooling), "push2 单独冷却不上报")
 	require.Equal(t, 0.0, attentionValue(attn, ""))
 
 	// push2test 也进入冷却（探测失败的 429，Failures 为 0）：同步真的做不了，上报；detail 是固定文字，不含时长与次数。
-	observer.Observe(cnstock.LimitEvent{Kind: cnstock.EventCooldownStarted, Host: host2, Cooldown: 20 * time.Minute, Level: 2, Reason: cnstock.ReasonRateLimited})
+	observer.Observe(stockquote.LimitEvent{Kind: stockquote.EventCooldownStarted, Host: host2, Cooldown: 20 * time.Minute, Level: 2, Reason: stockquote.ReasonRateLimited})
 	require.Equal(t, 1.0, attentionValue(attn, bothCooling))
 
 	// 任一恢复后清零。
-	observer.Observe(cnstock.LimitEvent{Kind: cnstock.EventProbe, Host: host1, Level: 1})
-	observer.Observe(cnstock.LimitEvent{Kind: cnstock.EventRecovered, Host: host1})
+	observer.Observe(stockquote.LimitEvent{Kind: stockquote.EventProbe, Host: host1, Level: 1})
+	observer.Observe(stockquote.LimitEvent{Kind: stockquote.EventRecovered, Host: host1})
 	require.Equal(t, 0.0, testutil.ToFloat64(observer.cooling.WithLabelValues(host1)))
 	require.Equal(t, 0.0, attentionValue(attn, bothCooling))
 
 	// push2 再次冷却时又是两个都冷却，恢复 push2test 同样清零；push2his 的冷却不影响关注项。
-	observer.Observe(cnstock.LimitEvent{Kind: cnstock.EventCooldownStarted, Host: host1, Cooldown: 10 * time.Minute, Level: 1, Reason: cnstock.ReasonForbidden})
+	observer.Observe(stockquote.LimitEvent{Kind: stockquote.EventCooldownStarted, Host: host1, Cooldown: 10 * time.Minute, Level: 1, Reason: stockquote.ReasonForbidden})
 	require.Equal(t, 1.0, attentionValue(attn, bothCooling))
-	observer.Observe(cnstock.LimitEvent{Kind: cnstock.EventRecovered, Host: host2})
+	observer.Observe(stockquote.LimitEvent{Kind: stockquote.EventRecovered, Host: host2})
 	require.Equal(t, 0.0, attentionValue(attn, bothCooling))
-	observer.Observe(cnstock.LimitEvent{Kind: cnstock.EventCooldownStarted, Host: "push2his.eastmoney.com", Cooldown: time.Minute, Level: 1, Reason: cnstock.ReasonForbidden})
+	observer.Observe(stockquote.LimitEvent{Kind: stockquote.EventCooldownStarted, Host: "push2his.eastmoney.com", Cooldown: time.Minute, Level: 1, Reason: stockquote.ReasonForbidden})
 	require.Equal(t, 0.0, attentionValue(attn, bothCooling))
 }
 
@@ -66,7 +66,7 @@ func TestObserverHostLabelIsBounded(t *testing.T) {
 	registry := prometheus.NewRegistry()
 	observer := New(registry, nil)
 	for _, host := range []string{"a.eastmoney.com", "b.eastmoney.com", "eastmoney.com"} {
-		observer.Observe(cnstock.LimitEvent{Kind: cnstock.EventSent, Host: host})
+		observer.Observe(stockquote.LimitEvent{Kind: stockquote.EventSent, Host: host})
 	}
 	require.Equal(t, 3.0, testutil.ToFloat64(observer.requests.WithLabelValues("other")))
 	families, err := registry.Gather()
@@ -86,17 +86,17 @@ func TestObserverWithRealLimiter(t *testing.T) {
 	registry := prometheus.NewRegistry()
 	attn := attention.New(registry)
 	observer := New(registry, attn)
-	cfg := cnstock.DefaultRequestLimitConfig()
+	cfg := stockquote.DefaultRequestLimitConfig()
 	cfg.RequestsPerSecond, cfg.Burst = 20, 50
-	limiter, err := cnstock.NewRequestLimiter(cfg, observer.Observe)
+	limiter, err := stockquote.NewRequestLimiter(cfg, observer.Observe)
 	require.NoError(t, err)
 	for i := 0; i < 5; i++ {
 		release, err := limiter.Acquire(t.Context(), host1)
 		require.NoError(t, err)
-		release(cnstock.Outcome{Kind: cnstock.OutcomeTransportFailure})
+		release(stockquote.Outcome{Kind: stockquote.OutcomeTransportFailure})
 	}
 	_, err = limiter.Acquire(t.Context(), host1)
-	require.ErrorIs(t, err, cnstock.ErrCoolingDown)
+	require.ErrorIs(t, err, stockquote.ErrCoolingDown)
 	require.Equal(t, 5.0, testutil.ToFloat64(observer.requests.WithLabelValues(host1)))
 	require.Equal(t, 1.0, testutil.ToFloat64(observer.rejected.WithLabelValues(host1)))
 	require.Equal(t, 1.0, testutil.ToFloat64(observer.cooling.WithLabelValues(host1)))
@@ -106,7 +106,7 @@ func TestObserverWithRealLimiter(t *testing.T) {
 	for i := 0; i < 5; i++ {
 		release, err := limiter.Acquire(t.Context(), host2)
 		require.NoError(t, err)
-		release(cnstock.Outcome{Kind: cnstock.OutcomeTransportFailure})
+		release(stockquote.Outcome{Kind: stockquote.OutcomeTransportFailure})
 	}
 	require.Equal(t, 1.0, attentionValue(attn, bothCooling))
 }

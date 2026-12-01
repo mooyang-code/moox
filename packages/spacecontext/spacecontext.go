@@ -11,10 +11,18 @@ package spacecontext
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"trpc.group/trpc-go/trpc-go/codec"
 	"trpc.group/trpc-go/trpc-go/filter"
+)
+
+var (
+	// ErrEmptySpace 表示请求元数据携带了空间头但值为空。
+	ErrEmptySpace = errors.New("请求头里的空间 ID 为空")
+	// ErrConflictingSpace 表示请求元数据携带了多个取值不同的空间头。
+	ErrConflictingSpace = errors.New("请求头里的空间 ID 相互冲突")
 )
 
 // SpaceIDHeader 是网关与管理台转发空间标识使用的元数据键名。
@@ -63,4 +71,29 @@ func FromContext(ctx context.Context) (string, bool) {
 		spaceID, found = candidate, true
 	}
 	return spaceID, spaceID != ""
+}
+
+// CallerSpace 直接从 tRPC ServerMetaData 读取调用方声明的空间标识（X-Space-Id）：
+//   - 未携带空间头时返回 ("", false, nil)（表示调用方未按空间收窄，如内部服务或无头 CLI）；
+//   - 携带单一有效值（或多个值相同的大小写别名）时返回 (space, true, nil)；
+//   - 携带空串/纯空白头时返回 ("", true, ErrEmptySpace)；
+//   - 携带多个取值不同的大小写别名时返回 ("", true, ErrConflictingSpace)。
+//
+// 本函数不包装 FromContext：FromContext 会把空串头与多值冲突折成 ("", false)，
+// 而按请求头做可选范围限定的模块（如 Archive、Factor）必须对这两种非法元数据明确报错。
+func CallerSpace(ctx context.Context) (space string, scoped bool, err error) {
+	for key, value := range codec.Message(ctx).ServerMetaData() {
+		if !strings.EqualFold(key, SpaceIDHeader) {
+			continue
+		}
+		candidate := strings.TrimSpace(string(value))
+		if scoped && candidate != space {
+			return "", true, ErrConflictingSpace
+		}
+		space, scoped = candidate, true
+	}
+	if scoped && space == "" {
+		return "", true, ErrEmptySpace
+	}
+	return space, scoped, nil
 }

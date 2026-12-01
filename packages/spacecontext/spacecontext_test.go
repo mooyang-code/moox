@@ -63,3 +63,52 @@ func TestFromContextPrefersExplicitSpaceID(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, "crypto", got)
 }
+
+func TestCallerSpace(t *testing.T) {
+	t.Run("missing without trpc message", func(t *testing.T) {
+		space, scoped, err := CallerSpace(context.Background())
+		require.NoError(t, err)
+		require.False(t, scoped)
+		require.Empty(t, space)
+	})
+
+	t.Run("ignores WithSpaceID and reads ServerMetaData directly", func(t *testing.T) {
+		space, scoped, err := CallerSpace(WithSpaceID(context.Background(), "crypto"))
+		require.NoError(t, err)
+		require.False(t, scoped)
+		require.Empty(t, space)
+	})
+
+	for _, tc := range []struct {
+		name      string
+		metadata  codec.MetaData
+		wantSpace string
+		wantScope bool
+		wantErr   error
+	}{
+		{name: "missing header", metadata: codec.MetaData{"X-Other": []byte("v")}, wantSpace: "", wantScope: false, wantErr: nil},
+		{name: "nil metadata", metadata: nil, wantSpace: "", wantScope: false, wantErr: nil},
+		{name: "canonical single value", metadata: codec.MetaData{SpaceIDHeader: []byte("crypto")}, wantSpace: "crypto", wantScope: true, wantErr: nil},
+		{name: "lowercase trimmed value", metadata: codec.MetaData{"x-space-id": []byte(" stockcn ")}, wantSpace: "stockcn", wantScope: true, wantErr: nil},
+		{name: "identical case-insensitive aliases", metadata: codec.MetaData{SpaceIDHeader: []byte("crypto"), "x-space-id": []byte(" crypto ")}, wantSpace: "crypto", wantScope: true, wantErr: nil},
+		{name: "empty header", metadata: codec.MetaData{SpaceIDHeader: []byte("")}, wantSpace: "", wantScope: true, wantErr: ErrEmptySpace},
+		{name: "whitespace header", metadata: codec.MetaData{"x-space-id": []byte("   \t ")}, wantSpace: "", wantScope: true, wantErr: ErrEmptySpace},
+		{name: "conflicting headers", metadata: codec.MetaData{SpaceIDHeader: []byte("crypto"), "x-space-id": []byte("stockcn")}, wantSpace: "", wantScope: true, wantErr: ErrConflictingSpace},
+		{name: "conflicting empty and non-empty headers", metadata: codec.MetaData{SpaceIDHeader: []byte("crypto"), "x-space-id": []byte("   ")}, wantSpace: "", wantScope: true, wantErr: ErrConflictingSpace},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, message := codec.WithNewMessage(context.Background())
+			defer codec.PutBackMessage(message)
+			message.WithServerMetaData(tc.metadata)
+
+			space, scoped, err := CallerSpace(ctx)
+			require.Equal(t, tc.wantSpace, space)
+			require.Equal(t, tc.wantScope, scoped)
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}

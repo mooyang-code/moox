@@ -10,7 +10,7 @@ import (
 
 	setupssh "github.com/mooyang-code/moox/modules/cli/internal/setup/ssh"
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/topology"
-	cloudprovider "github.com/mooyang-code/moox/packages/cloudprovider"
+	"github.com/mooyang-code/moox/modules/cli/internal/tencentcloud"
 )
 
 const maxHostWorkers = 4
@@ -29,12 +29,16 @@ type Result struct {
 	Checks []Check `json:"checks"`
 }
 
+type IdentityValidator interface {
+	GetCallerIdentity(context.Context) (tencentcloud.CallerIdentity, error)
+}
+
 type SSHChecker interface {
 	Check(context.Context, topology.Host) error
 }
 
 type Dependencies struct {
-	Identity cloudprovider.IdentityValidator
+	Identity IdentityValidator
 	SSH      SSHChecker
 }
 

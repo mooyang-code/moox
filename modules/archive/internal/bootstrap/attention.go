@@ -4,6 +4,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/mooyang-code/moox/modules/archive/internal/service"
 	"github.com/mooyang-code/moox/packages/report"
 )
 
@@ -30,7 +31,7 @@ var attentionKinds = []report.AttentionKind{
 // objectStoreAttention 返回对象存储不可用的 detail：不可用超过 5 分钟才报；没有配置对象存储或 worker 不在线（ok 为假）时不报，
 // worker 离线由 worker_offline 说明。
 func objectStoreAttention(ok bool, worker string, state int, probeError string) []string {
-	if !ok || state != report.ObjectStoreDown {
+	if !ok || state != service.ObjectStoreDown {
 		return nil
 	}
 	return []string{worker + " 的对象存储不可用已超过 5 分钟：" + probeError}

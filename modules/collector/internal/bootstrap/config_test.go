@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mooyang-code/moox/packages/cnstock"
+	"github.com/mooyang-code/moox/packages/stockquote"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/fetchplan"
 	"github.com/stretchr/testify/assert"
@@ -116,11 +116,11 @@ func TestLoadCollectorRetentionDefaultsAndOverrides(t *testing.T) {
 func TestLoadEgressLimitsEastmoney(t *testing.T) {
 	cfg, err := Load(writeCollectorConfig(t, "delist:\n  auto_detect: true\n"))
 	require.NoError(t, err)
-	assert.Equal(t, cnstock.DefaultRequestLimitConfig(), cfg.EgressLimits.Eastmoney, "旧配置不写这一段时默认生效")
+	assert.Equal(t, stockquote.DefaultRequestLimitConfig(), cfg.EgressLimits.Eastmoney, "旧配置不写这一段时默认生效")
 
 	cfg, err = Load(writeCollectorConfig(t, "egress_limits:\n  eastmoney:\n    requests_per_second: 1.5\n    cooldown_initial: 5m\n    cooldown_max: 30m\n"))
 	require.NoError(t, err)
-	want := cnstock.DefaultRequestLimitConfig()
+	want := stockquote.DefaultRequestLimitConfig()
 	want.RequestsPerSecond, want.CooldownInitial, want.CooldownMax = 1.5, 5*time.Minute, 30*time.Minute
 	assert.Equal(t, want, cfg.EgressLimits.Eastmoney, "未写的项取默认值")
 
@@ -147,7 +147,7 @@ func TestTemplateEgressLimitsMatchCodeDefaults(t *testing.T) {
 		EgressLimits EgressLimitsConfig `yaml:"egress_limits"`
 	}
 	require.NoError(t, yaml.Unmarshal(raw, &template))
-	assert.Equal(t, cnstock.DefaultRequestLimitConfig(), template.EgressLimits.Eastmoney)
+	assert.Equal(t, stockquote.DefaultRequestLimitConfig(), template.EgressLimits.Eastmoney)
 }
 
 func TestLoadRejectsInvalidCollectorRetention(t *testing.T) {

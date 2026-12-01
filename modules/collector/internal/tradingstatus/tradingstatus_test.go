@@ -9,7 +9,7 @@ import (
 
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
 	pb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
-	"github.com/mooyang-code/moox/packages/cnstock"
+	"github.com/mooyang-code/moox/packages/stockquote"
 	"github.com/stretchr/testify/require"
 )
 
@@ -133,17 +133,17 @@ func TestRunnerSkipsTheRoundDuringExchangeMaintenance(t *testing.T) {
 }
 
 type fakeTencent struct {
-	quotes map[string]cnstock.Quote
+	quotes map[string]stockquote.Quote
 	fail   map[string]bool // 批次第一只 → 这一批失败
 	calls  [][]string
 }
 
-func (f *fakeTencent) answer(batch []string) (map[string]cnstock.Quote, error) {
+func (f *fakeTencent) answer(batch []string) (map[string]stockquote.Quote, error) {
 	f.calls = append(f.calls, batch)
 	if f.fail[batch[0]] {
 		return nil, errors.New("timeout")
 	}
-	out := map[string]cnstock.Quote{}
+	out := map[string]stockquote.Quote{}
 	for _, id := range batch {
 		if q, ok := f.quotes[id]; ok {
 			out[id] = q
@@ -151,27 +151,27 @@ func (f *fakeTencent) answer(batch []string) (map[string]cnstock.Quote, error) {
 	}
 	return out, nil
 }
-func (f *fakeTencent) Snapshot(_ context.Context, ids []string) (map[string]cnstock.Quote, error) {
+func (f *fakeTencent) Snapshot(_ context.Context, ids []string) (map[string]stockquote.Quote, error) {
 	return f.answer(ids)
 }
-func (f *fakeTencent) SnapshotHK(_ context.Context, ids []string) (map[string]cnstock.Quote, error) {
+func (f *fakeTencent) SnapshotHK(_ context.Context, ids []string) (map[string]stockquote.Quote, error) {
 	return f.answer(ids)
 }
-func (f *fakeTencent) StatusUS(_ context.Context, ids []string) (map[string]cnstock.Quote, error) {
+func (f *fakeTencent) StatusUS(_ context.Context, ids []string) (map[string]stockquote.Quote, error) {
 	return f.answer(ids)
 }
 
 // 腾讯快照：退市优先于停牌，其余正常；每 60 只一批，失败的批次只丢这一批；上游不认识的不在结果里。
 func TestTencentSourceMapsStatusesBatchByBatch(t *testing.T) {
 	ids := make([]string, 0, 130)
-	quotes := map[string]cnstock.Quote{}
+	quotes := map[string]stockquote.Quote{}
 	for i := 0; i < 130; i++ {
 		id := fmt.Sprintf("%06d.XSHG", 600000+i)
 		ids = append(ids, id)
-		quotes[id] = cnstock.Quote{InstrumentID: id}
+		quotes[id] = stockquote.Quote{InstrumentID: id}
 	}
-	quotes[ids[1]] = cnstock.Quote{Halted: true}
-	quotes[ids[2]] = cnstock.Quote{Delisted: true, Halted: true}
+	quotes[ids[1]] = stockquote.Quote{Halted: true}
+	quotes[ids[2]] = stockquote.Quote{Delisted: true, Halted: true}
 	delete(quotes, ids[3])
 	client := &fakeTencent{quotes: quotes, fail: map[string]bool{ids[60]: true}}
 	out, err := TencentSource{Client: client, Market: MarketCN}.Check(context.Background(), ids)

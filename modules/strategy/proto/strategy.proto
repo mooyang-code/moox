@@ -42,6 +42,8 @@ message StrategyInstance {
   int64 confirmed_at = 13;
   // 关联策略定义的名称（由 t_strategy_defs 带出）。
   string strategy_name = 14;
+  // 策略周期（取自最近一次会话固化的解析结果，未启用过时为空；如 1m、5m、1h、1d）。
+  string bar = 15;
 }
 
 // InstrumentWeight 是一个标的的目标权重。

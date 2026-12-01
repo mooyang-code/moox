@@ -57,6 +57,10 @@ for module in "${MODULES[@]}"; do
     (cd "${ROOT}" && go test "${test_flags[@]}" .)
     echo "==> go vet ."
     (cd "${ROOT}" && go vet .)
+  elif [[ "${module}" == "modules/storage" ]]; then
+    (cd "${ROOT}/${module}" && CGO_ENABLED=1 go test "${test_flags[@]}" ./...)
+    echo "==> go vet ${module}"
+    (cd "${ROOT}/${module}" && CGO_ENABLED=1 go vet ./...)
   else
     (cd "${ROOT}/${module}" && go test "${test_flags[@]}" ./...)
     echo "==> go vet ${module}"

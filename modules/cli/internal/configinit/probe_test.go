@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mooyang-code/moox/packages/cloudprovider/tencent"
+	"github.com/mooyang-code/moox/modules/cli/internal/tencentcloud"
 )
 
 func statusOf(report ProbeReport, name string) (string, string) {
@@ -115,7 +115,7 @@ func TestCloudLookupsAreCachedPerKeys(t *testing.T) {
 }
 
 func TestDescribeInstanceUsesChineseNames(t *testing.T) {
-	got := describeInstance(tencent.CloudInstance{Kind: tencent.KindLighthouse, Region: "ap-nanjing", Zone: "ap-nanjing-1", InstanceName: "moox-storage", CPU: 4, MemoryGB: 16, DiskGB: 100})
+	got := describeInstance(tencentcloud.CloudInstance{Kind: tencentcloud.KindLighthouse, Region: "ap-nanjing", Zone: "ap-nanjing-1", InstanceName: "moox-storage", CPU: 4, MemoryGB: 16, DiskGB: 100})
 	if got.KindName != "轻量应用服务器" || got.RegionName != "南京" || got.ZoneName != "南京一区" || got.CPU != 4 {
 		t.Fatalf("instance = %+v", got)
 	}
@@ -125,7 +125,7 @@ func TestDescribeInstanceUsesChineseNames(t *testing.T) {
 	if zoneName("ap-guangzhou", "") != "广州" || zoneName("xx-unknown", "xx-unknown-1") != "xx-unknown一区" {
 		t.Fatalf("回退显示不对: %q %q", zoneName("ap-guangzhou", ""), zoneName("xx-unknown", "xx-unknown-1"))
 	}
-	if describeInstance(tencent.CloudInstance{Kind: tencent.KindCVM, Region: "ap-guangzhou"}).KindName != "云服务器" {
+	if describeInstance(tencentcloud.CloudInstance{Kind: tencentcloud.KindCVM, Region: "ap-guangzhou"}).KindName != "云服务器" {
 		t.Fatal("CVM 应显示为云服务器")
 	}
 }
