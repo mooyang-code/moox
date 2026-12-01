@@ -214,6 +214,9 @@ CREATE TABLE IF NOT EXISTS t_collector_source_absences (
     PRIMARY KEY (c_space_id, c_dataset_id, c_frequency, c_subject_id, c_from)
 );
 
+CREATE INDEX IF NOT EXISTS idx_t_collector_source_absences_to
+ON t_collector_source_absences (c_space_id, c_dataset_id, c_to);
+
 -- 数据集首次接入时的历史补齐：补齐期间读这个数据集的因子不计算、策略不求值。
 -- c_status 取 preparing（还在拼作业）、running、done、skipped（用户手动放行）、failed（拼作业连续失败，已放行下游）；c_job_ids 是补齐作业的 ID（JSON 数组）。
 CREATE TABLE IF NOT EXISTS t_collector_history_seeds (
@@ -286,6 +289,10 @@ CREATE TABLE IF NOT EXISTS t_collector_subject_exclusions (
     c_expires_at INTEGER,
     PRIMARY KEY (c_space_id, c_subject_id, c_market_type)
 );
+
+CREATE INDEX IF NOT EXISTS idx_t_collector_subject_exclusions_expires
+ON t_collector_subject_exclusions (c_expires_at)
+WHERE c_expires_at IS NOT NULL;
 
 -- 标签的标的同步运行状态：同步任务何时跑、结果如何只属于 Collector，不放进 Storage 的标签。
 -- 调度判断读这张表；Monitor 与管理台经 ListTagSyncStatus 读取。

@@ -58,16 +58,16 @@ func (s *Store) PutReadyEvent(ctx context.Context, event ReadyEvent) (bool, erro
 	if err != nil {
 		return false, err
 	}
-	result := s.db.WithContext(ctx).Exec(sqlInsertReadyEvent, event.InstanceID, event.SessionID, event.DatasetID, millis(event.BarEnd), event.EventID, event.Payload, arrived)
+	result := s.db.WithContext(ctx).Exec(sqlInsertReadyEvent, event.InstanceID, event.SessionID, event.DatasetID, millis(event.BarEnd), event.EventID, event.Payload, millis(arrived))
 	return result.RowsAffected == 1, result.Error
 }
 
 type readyEventRow struct {
-	DatasetID string    `gorm:"column:c_dataset_id"`
-	BarEnd    int64     `gorm:"column:c_bar_end_time"`
-	EventID   string    `gorm:"column:c_event_id"`
-	Payload   []byte    `gorm:"column:c_event_bytes"`
-	Arrived   time.Time `gorm:"column:c_ctime"`
+	DatasetID string `gorm:"column:c_dataset_id"`
+	BarEnd    int64  `gorm:"column:c_bar_end_time"`
+	EventID   string `gorm:"column:c_event_id"`
+	Payload   []byte `gorm:"column:c_event_bytes"`
+	Arrived   int64  `gorm:"column:c_ctime"`
 }
 
 // ReadyEventsAt 返回本会话某个周期已到达的就绪事件（按 View 排序）。
@@ -78,7 +78,7 @@ func (s *Store) ReadyEventsAt(ctx context.Context, instanceID, sessionID string,
 	}
 	events := make([]ReadyEvent, 0, len(rows))
 	for _, row := range rows {
-		events = append(events, ReadyEvent{InstanceID: instanceID, SessionID: sessionID, DatasetID: row.DatasetID, BarEnd: fromMillis(row.BarEnd), EventID: row.EventID, Payload: row.Payload, ArrivedAt: row.Arrived.UTC()})
+		events = append(events, ReadyEvent{InstanceID: instanceID, SessionID: sessionID, DatasetID: row.DatasetID, BarEnd: fromMillis(row.BarEnd), EventID: row.EventID, Payload: row.Payload, ArrivedAt: fromMillis(row.Arrived)})
 	}
 	return events, nil
 }
@@ -125,7 +125,7 @@ func (s *Store) LatestReadyByDataset(ctx context.Context, instanceID, sessionID 
 func (s *Store) DeleteReadyEventsBefore(ctx context.Context, cutoff time.Time) (int64, error) {
 	var total int64
 	for {
-		result := s.db.WithContext(ctx).Exec(sqlDeleteReadyEventsBefore, cutoff.UTC(), retentionBatch)
+		result := s.db.WithContext(ctx).Exec(sqlDeleteReadyEventsBefore, millis(cutoff), retentionBatch)
 		if result.Error != nil {
 			return total, result.Error
 		}
