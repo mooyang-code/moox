@@ -49,7 +49,8 @@ func (c *Controller) GetLifecycle(ctx context.Context, req *commonpb.GetLifecycl
 }
 
 // ControlLifecycle 实现各模块服务的 ControlLifecycle：请求不合法为 INVALID_PARAM，当前状态不允许为 CONFLICT，
-// 其余失败（例如暂停后在途操作没有在时限内结束）为 INNER_ERR；后两种也带上模块当前的状态。
+// 其余失败（例如暂停后在途操作没有在时限内结束）为 INNER_ERR；在途操作未排空时置 in_flight_pending 为真；
+// 后两种也带上模块当前的状态。
 func (c *Controller) ControlLifecycle(ctx context.Context, req *commonpb.ControlLifecycleReq) (*commonpb.ControlLifecycleRsp, error) {
 	if c == nil {
 		return &commonpb.ControlLifecycleRsp{RetInfo: retInfo(commonpb.ErrorCode_INNER_ERR, errNotReady)}, nil
@@ -63,6 +64,8 @@ func (c *Controller) ControlLifecycle(ctx context.Context, req *commonpb.Control
 	switch {
 	case errors.As(err, &denied):
 		return &commonpb.ControlLifecycleRsp{RetInfo: retInfo(commonpb.ErrorCode_CONFLICT, err.Error()), Lifecycle: Snapshot(state)}, nil
+	case IsInFlightPending(err):
+		return &commonpb.ControlLifecycleRsp{RetInfo: retInfo(commonpb.ErrorCode_INNER_ERR, err.Error()), Lifecycle: Snapshot(state), InFlightPending: true}, nil
 	case err != nil:
 		return &commonpb.ControlLifecycleRsp{RetInfo: retInfo(commonpb.ErrorCode_INNER_ERR, err.Error()), Lifecycle: Snapshot(state)}, nil
 	}
@@ -103,8 +106,8 @@ func (r *Remote) get(ctx context.Context, refresh bool) (State, error) {
 	return StateFromSnapshot(rsp.GetLifecycle())
 }
 
-// Exec 执行命令并返回模块的新状态。模块拒绝时错误就是模块给出的说明（编排器按说明区分“在途操作没有结束”），
-// 状态仍是模块当前的状态。
+// Exec 执行命令并返回模块的新状态。模块拒绝时错误就是模块给出的说明，
+// 暂停已生效但在途操作尚未排空时返回 *ErrInFlightPending；状态仍是模块当前的状态。
 func (r *Remote) Exec(ctx context.Context, req Request) (State, error) {
 	rsp := &commonpb.ControlLifecycleRsp{}
 	if err := r.Gateway.Invoke(ctx, r.Service, ControlMethod, RequestToProto(req), rsp); err != nil {
@@ -112,7 +115,11 @@ func (r *Remote) Exec(ctx context.Context, req Request) (State, error) {
 	}
 	state, err := StateFromSnapshot(rsp.GetLifecycle())
 	if code := rsp.GetRetInfo().GetCode(); code != commonpb.ErrorCode_SUCCESS {
-		return state, errors.New(failureText(code, rsp.GetRetInfo().GetMsg()))
+		msg := failureText(code, rsp.GetRetInfo().GetMsg())
+		if rsp.GetInFlightPending() {
+			return state, &ErrInFlightPending{Message: msg}
+		}
+		return state, errors.New(msg)
 	}
 	return state, err
 }

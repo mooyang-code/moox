@@ -3,6 +3,7 @@ package lifecycle
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -104,8 +105,8 @@ func TestRemoteRoundTripsStateAndCommands(t *testing.T) {
 	require.ErrorContains(t, err, "connection refused")
 }
 
-// 服务端的返回码：请求不合法 INVALID_PARAM，状态不允许 CONFLICT，在途操作没结束 INNER_ERR（说明原文保留，编排器据此判断）；
-// 控制器还没建好时两个方法都返回 INNER_ERR。
+// 服务端的返回码：请求不合法 INVALID_PARAM，状态不允许 CONFLICT，在途操作没结束 INNER_ERR 且置 in_flight_pending 为真；
+// 暂停写盘失败与已排空后重复暂停不置 in_flight_pending；控制器还没建好时两个方法都返回 INNER_ERR。
 func TestControlLifecycleReturnCodes(t *testing.T) {
 	ctx := context.Background()
 	c := newController(t, &fakeModule{}, "")
@@ -115,24 +116,56 @@ func TestControlLifecycleReturnCodes(t *testing.T) {
 		rsp, err := c.ControlLifecycle(ctx, req)
 		require.NoError(t, err)
 		require.Equal(t, commonpb.ErrorCode_INVALID_PARAM, rsp.GetRetInfo().GetCode(), req.String())
+		require.False(t, rsp.GetInFlightPending())
 		require.Equal(t, "running", rsp.GetLifecycle().GetStage())
 	}
 	rsp, _ := c.ControlLifecycle(ctx, &commonpb.ControlLifecycleReq{Command: "resume"})
 	require.Equal(t, commonpb.ErrorCode_CONFLICT, rsp.GetRetInfo().GetCode())
+	require.False(t, rsp.GetInFlightPending())
 
+	quiesceFails := true
 	slow, err := New(Options{Module: "trade", QuiesceTimeout: time.Millisecond, Hooks: Hooks{Quiesce: func(ctx context.Context) error {
-		<-ctx.Done()
-		return errors.New("仍有 1 个目标在收敛")
+		if quiesceFails {
+			<-ctx.Done()
+			return errors.New("仍有 1 个目标在收敛")
+		}
+		return nil
 	}}})
 	require.NoError(t, err)
 	rsp, _ = slow.ControlLifecycle(ctx, &commonpb.ControlLifecycleReq{Command: "pause", PauseKind: "system"})
 	require.Equal(t, commonpb.ErrorCode_INNER_ERR, rsp.GetRetInfo().GetCode())
+	require.True(t, rsp.GetInFlightPending(), "仅排空未完成时 in_flight_pending 为真")
 	require.Contains(t, rsp.GetRetInfo().GetMsg(), "已暂停，但在途操作没有结束")
 	require.Equal(t, "paused", rsp.GetLifecycle().GetStage(), "门禁已经关闭")
+
+	// Remote.Exec 把 in_flight_pending 还原为 *ErrInFlightPending，且不重复拼接前缀。
+	remote := &Remote{Gateway: &controllerInvoker{c: slow, service: "trpc.moox.trade.TradeConsoleService"}, Service: "trpc.moox.trade.TradeConsoleService"}
+	_, execErr := remote.Exec(ctx, Request{Command: CmdPause, PauseKind: PauseSystem})
+	require.Error(t, execErr)
+	require.True(t, IsInFlightPending(execErr))
+	require.Equal(t, "已暂停，但在途操作没有结束：仍有 1 个目标在收敛", execErr.Error())
+
+	// 排空完成后重复暂停：in_flight_pending 为假。
+	quiesceFails = false
+	rsp, _ = slow.ControlLifecycle(ctx, &commonpb.ControlLifecycleReq{Command: "pause", PauseKind: "system"})
+	require.Equal(t, commonpb.ErrorCode_SUCCESS, rsp.GetRetInfo().GetCode())
+	require.False(t, rsp.GetInFlightPending())
+
+	// 暂停写盘失败：Stage==paused && QuiescedAt==0，但不是排空未完成，in_flight_pending 必须为假。
+	blockedFile := filepath.Join(t.TempDir(), "lifecycle.json")
+	saveFailCtrl, err := New(Options{Module: "trade", StateFile: blockedFile})
+	require.NoError(t, err)
+	blockStateFile(t, blockedFile)
+	rsp, _ = saveFailCtrl.ControlLifecycle(ctx, &commonpb.ControlLifecycleReq{Command: "pause", PauseKind: "system"})
+	require.Equal(t, commonpb.ErrorCode_INNER_ERR, rsp.GetRetInfo().GetCode())
+	require.False(t, rsp.GetInFlightPending(), "写盘失败不能误标 in_flight_pending")
+	require.Equal(t, "paused", rsp.GetLifecycle().GetStage())
+	require.Zero(t, rsp.GetLifecycle().GetQuiescedAt())
 
 	var none *Controller
 	get, _ := none.GetLifecycle(ctx, &commonpb.GetLifecycleReq{})
 	require.Equal(t, commonpb.ErrorCode_INNER_ERR, get.GetRetInfo().GetCode())
 	control, _ := none.ControlLifecycle(ctx, &commonpb.ControlLifecycleReq{Command: "pause"})
 	require.Equal(t, commonpb.ErrorCode_INNER_ERR, control.GetRetInfo().GetCode())
+	require.False(t, control.GetInFlightPending())
 }

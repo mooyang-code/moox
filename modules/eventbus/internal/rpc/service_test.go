@@ -3,6 +3,7 @@ package rpc
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"testing"
 	"time"
@@ -168,9 +169,25 @@ func TestSanitizePreservesSlashAndRedactsSecrets(t *testing.T) {
 	if got := sanitize(errors.New("stream/consumer not found")); got != "stream/consumer not found" {
 		t.Fatalf("sanitize erased slash error: %q", got)
 	}
+	// 普通含 "not found" 文案的错误不能被误判为 NOT_FOUND，仅 nats.ErrStreamNotFound / ErrConsumerNotFound 映射为 NOT_FOUND。
 	ret := retErr(errors.New("stream/consumer not found"))
-	if ret.GetCode() != commonpb.ErrorCode_NOT_FOUND || ret.GetMsg() != "stream/consumer not found" {
-		t.Fatalf("retErr with slash = %+v", ret)
+	if ret.GetCode() != commonpb.ErrorCode_INNER_ERR || ret.GetMsg() != "stream/consumer not found" {
+		t.Fatalf("retErr(plain string) = %+v, want INNER_ERR", ret)
+	}
+	for _, err := range []error{
+		nats.ErrStreamNotFound,
+		fmt.Errorf("stream %q: %w", "MOOX_STORAGE", nats.ErrStreamNotFound),
+		nats.ErrConsumerNotFound,
+		fmt.Errorf("consumer %q: %w", "c1", nats.ErrConsumerNotFound),
+	} {
+		if got := retErr(err); got.GetCode() != commonpb.ErrorCode_NOT_FOUND {
+			t.Fatalf("retErr(%v) = %+v, want NOT_FOUND", err, got)
+		}
+	}
+	for _, err := range []error{nats.ErrTimeout, context.DeadlineExceeded, errors.New("required field failed")} {
+		if got := retErr(err); got.GetCode() != commonpb.ErrorCode_INNER_ERR {
+			t.Fatalf("retErr(%v) = %+v, want INNER_ERR", err, got)
+		}
 	}
 	for _, sensitive := range []string{
 		"bad password for broker",
@@ -181,5 +198,63 @@ func TestSanitizePreservesSlashAndRedactsSecrets(t *testing.T) {
 		if got := sanitize(errors.New(sensitive)); got != "eventbus operation failed" {
 			t.Fatalf("sanitize(%q) = %q, want redacted", sensitive, got)
 		}
+	}
+}
+
+type stubStateSource struct {
+	streamErr   error
+	consumerErr error
+}
+
+func (s stubStateSource) StreamInfo(string, ...nats.JSOpt) (*nats.StreamInfo, error) {
+	return nil, s.streamErr
+}
+
+func (s stubStateSource) Consumers(string, ...nats.JSOpt) <-chan *nats.ConsumerInfo {
+	ch := make(chan *nats.ConsumerInfo)
+	close(ch)
+	return ch
+}
+
+func (s stubStateSource) ConsumersInfo(string, ...nats.JSOpt) <-chan *nats.ConsumerInfo {
+	ch := make(chan *nats.ConsumerInfo)
+	close(ch)
+	return ch
+}
+
+func (s stubStateSource) ConsumerInfo(string, string, ...nats.JSOpt) (*nats.ConsumerInfo, error) {
+	return nil, s.consumerErr
+}
+
+func TestRPCErrorMappingAndValidationRemoval(t *testing.T) {
+	// 删除 eventbusgen/validation.go 后，GetConsumerReq 不再实现 Validate() error，由处理函数返回结构化 RetInfo。
+	var req any = &eventbuspb.GetConsumerReq{}
+	if _, ok := req.(interface{ Validate() error }); ok {
+		t.Fatal("GetConsumerReq should not implement Validate() error")
+	}
+
+	cfg := rpcTestConfig(t)
+	ctx := context.Background()
+
+	svcTimeout := New(stubStateSource{streamErr: nats.ErrTimeout, consumerErr: nats.ErrTimeout}, cfg, Options{Ready: func() bool { return true }})
+	if rsp, err := svcTimeout.ListConsumers(ctx, &eventbuspb.ListConsumersReq{Stream: "MOOX_STORAGE"}); err != nil || rsp.GetRetInfo().GetCode() != commonpb.ErrorCode_INNER_ERR {
+		t.Fatalf("ListConsumers timeout = %+v, err=%v; want INNER_ERR", rsp.GetRetInfo(), err)
+	}
+	if rsp, err := svcTimeout.GetConsumer(ctx, &eventbuspb.GetConsumerReq{Stream: "MOOX_STORAGE", Name: "c1"}); err != nil || rsp.GetRetInfo().GetCode() != commonpb.ErrorCode_INNER_ERR {
+		t.Fatalf("GetConsumer timeout = %+v, err=%v; want INNER_ERR", rsp.GetRetInfo(), err)
+	}
+	if rsp, err := svcTimeout.ListStreams(ctx, &eventbuspb.ListStreamsReq{}); err != nil || rsp.GetRetInfo().GetCode() != commonpb.ErrorCode_INNER_ERR {
+		t.Fatalf("ListStreams timeout = %+v, err=%v; want INNER_ERR", rsp.GetRetInfo(), err)
+	}
+	if rsp, err := svcTimeout.GetConsumer(ctx, &eventbuspb.GetConsumerReq{}); err != nil || rsp.GetRetInfo().GetCode() != commonpb.ErrorCode_INVALID_PARAM {
+		t.Fatalf("GetConsumer missing args = %+v, err=%v; want INVALID_PARAM", rsp.GetRetInfo(), err)
+	}
+
+	svcNotFound := New(stubStateSource{streamErr: nats.ErrStreamNotFound, consumerErr: nats.ErrConsumerNotFound}, cfg, Options{Ready: func() bool { return true }})
+	if rsp, err := svcNotFound.ListConsumers(ctx, &eventbuspb.ListConsumersReq{Stream: "MISSING"}); err != nil || rsp.GetRetInfo().GetCode() != commonpb.ErrorCode_NOT_FOUND {
+		t.Fatalf("ListConsumers not found = %+v, err=%v; want NOT_FOUND", rsp.GetRetInfo(), err)
+	}
+	if rsp, err := svcNotFound.GetConsumer(ctx, &eventbuspb.GetConsumerReq{Stream: "MOOX_STORAGE", Name: "missing"}); err != nil || rsp.GetRetInfo().GetCode() != commonpb.ErrorCode_NOT_FOUND {
+		t.Fatalf("GetConsumer not found = %+v, err=%v; want NOT_FOUND", rsp.GetRetInfo(), err)
 	}
 }
