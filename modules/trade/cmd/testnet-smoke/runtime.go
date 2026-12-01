@@ -17,27 +17,27 @@ type smokeIdentity struct {
 }
 
 // smokeMarkets 是冒烟账户开通的市场：币安现货、合约测试网是两套域名和两把密钥，一个账户只开一个市场；
-// OKX 模拟盘一把密钥同时能做现货和永续，一个账户同时开通两个市场（--market 只决定这一次演练哪个市场）。
-func smokeMarkets(exchangeName exchange.Exchange, market exchange.MarketType) []exchange.MarketType {
-	if exchangeName == exchange.ExchangeOKX {
+// OKX 模拟盘一把密钥同时能做现货和永续，一个账户同时开通两个市场（WholeAccount 单适配器、单条私有流）。
+func smokeMarkets(exchangeName exchange.Exchange, selection string) []exchange.MarketType {
+	if exchangeName == exchange.ExchangeOKX || selection == marketBoth {
 		return []exchange.MarketType{exchange.MarketTypeSpot, exchange.MarketTypeSwap}
 	}
-	return []exchange.MarketType{market}
+	return []exchange.MarketType{exchange.MarketType(selection)}
 }
 
-func smokeMarketStrings(exchangeName exchange.Exchange, market exchange.MarketType) []string {
+func smokeMarketStrings(exchangeName exchange.Exchange, selection string) []string {
 	var out []string
-	for _, item := range smokeMarkets(exchangeName, market) {
+	for _, item := range smokeMarkets(exchangeName, selection) {
 		out = append(out, string(item))
 	}
 	return out
 }
 
 // smokeIdentityFor 币安每个（交易所、市场）一个独立的账户（现货、合约各用各的测试网账户）；OKX 只有一个账户。
-func smokeIdentityFor(exchangeName exchange.Exchange, market exchange.MarketType) smokeIdentity {
+func smokeIdentityFor(exchangeName exchange.Exchange, selection string) smokeIdentity {
 	name := strings.ToLower(string(exchangeName))
 	if exchangeName != exchange.ExchangeOKX {
-		name += "-" + strings.ToLower(string(market))
+		name += "-" + strings.ToLower(selection)
 	}
 	return smokeIdentity{
 		AccountID:        "testnet-smoke-" + name,
@@ -82,7 +82,7 @@ func smokeAccountName(options smokeOptions) string {
 	if options.Exchange == exchange.ExchangeOKX {
 		return "Testnet smoke OKX"
 	}
-	return "Testnet smoke " + string(options.Exchange) + " " + string(options.MarketType)
+	return "Testnet smoke " + string(options.Exchange) + " " + options.MarketSelection
 }
 
 func seedSmokeStore(
@@ -96,11 +96,13 @@ func seedSmokeStore(
 			options.Exchange != exchange.ExchangeOKX) {
 		return smokeIdentity{}, errors.New("testnet smoke store requires a supported TESTNET Exchange")
 	}
-	if options.MarketType != exchange.MarketTypeSpot && options.MarketType != exchange.MarketTypeSwap {
-		return smokeIdentity{}, errors.New("testnet smoke store requires a SPOT or SWAP market")
+	if options.MarketSelection != string(exchange.MarketTypeSpot) &&
+		options.MarketSelection != string(exchange.MarketTypeSwap) &&
+		options.MarketSelection != marketBoth {
+		return smokeIdentity{}, errors.New("testnet smoke store requires spot, swap or both market")
 	}
-	identity := smokeIdentityFor(options.Exchange, options.MarketType)
-	markets := smokeMarketStrings(options.Exchange, options.MarketType)
+	identity := smokeIdentityFor(options.Exchange, options.MarketSelection)
+	markets := smokeMarketStrings(options.Exchange, options.MarketSelection)
 	existing, err := database.GetTradingAccount(
 		ctx,
 		smokeSpaceID,
@@ -124,6 +126,7 @@ func seedSmokeStore(
 	case !errors.Is(err, gorm.ErrRecordNotFound):
 		return smokeIdentity{}, err
 	}
+	accountMarkets := smokeMarkets(options.Exchange, options.MarketSelection)
 	err = database.Transaction(ctx, func(tx *store.Tx) error {
 		if err := tx.CreateTradingAccount(store.TradingAccountRecord{
 			SpaceID: smokeSpaceID, TradingAccountID: identity.AccountID,
@@ -134,9 +137,9 @@ func seedSmokeStore(
 			Environment:        string(exchange.AccountEnvironmentTestnet),
 			CredentialSecretID: options.SecretID,
 			SettlementAsset:    "USDT",
-			MarginMode:         smokeMarginMode(smokeMarkets(options.Exchange, options.MarketType)),
+			MarginMode:         smokeMarginMode(accountMarkets),
 			Status:             string(exchange.AccountStatusEnabled),
-			LeverageSettings:   smokeLeverage(smokeMarkets(options.Exchange, options.MarketType)),
+			LeverageSettings:   smokeLeverage(accountMarkets),
 			FillCursors:        store.FillCursors{},
 		}); err != nil {
 			return err
@@ -197,7 +200,7 @@ func validateSmokeLogicalAccount(
 	return nil
 }
 
-func validateQueriedOrder(state smokeState, current exchange.Order) error {
+func validateQueriedOrder(state smokeOrderState, current exchange.Order) error {
 	if current.ClientOrderID != state.ClientOrderID {
 		return errors.New("queried client order ID does not match persisted state")
 	}

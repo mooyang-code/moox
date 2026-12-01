@@ -1,20 +1,22 @@
-// Package marginmonitor 是交易计划 4.7 的保证金率监控：币安实盘账户的保证金率跌到阈值以下时，暂停组合并发起按比例减仓（REDUCE），
-// 普通账户再把现货钱包的 USDT 归集回合约钱包，前后都告警，由用户确认安全后手动恢复。
+// Package marginmonitor 是交易计划 4.7 的保证金率监控：币安与 OKX 实盘账户的保证金率跌到阈值以下时，暂停组合并发起按比例减仓（REDUCE），
+// 币安普通账户再把现货钱包的 USDT 归集回合约钱包，前后都告警，由用户确认安全后手动恢复。
 // 自主下单组合没有自动执行，减仓不暂停组合；上一次风控减仓结束后比值仍不高于阈值就再减一次。
 //
-// 口径（币安生产环境、已启用且就绪的实盘永续账户）：
-//   - 普通账户（BINANCE_STANDARD）：交易所总权益 ÷ 合约持仓名义，不高于阈值（默认 0.5）时触发。总权益取账户快照的 ExchangeEquity：
+// 口径（币安、OKX 生产环境、已启用且就绪的实盘永续账户）：
+//   - 币安普通账户（BINANCE_STANDARD）：交易所总权益 ÷ 合约持仓名义，不高于阈值（默认 0.5）时触发。总权益取账户快照的 ExchangeEquity：
 //     现货快照不填这个字段，多市场合并时相加，所以普通账户上它就是合约接口的 totalMarginBalance（钱包余额 + 未实现盈亏 + 多资产模式下的抵押，
 //     正是币安决定强平的口径，保证金币手工划到合约钱包的部分也算在内）。持仓名义 = Σ 持仓数量绝对值 × 标记价（没有标记价用开仓均价）。
 //     计划 4.6 的“策略权益不用交易所总权益”指的是换算目标的权益，不是这里的风控读数。
-//   - 统一账户（BINANCE_PORTFOLIO_MARGIN）：uniMMR = 总权益 ÷ 维持保证金，低于阈值（默认 1.5）时触发；总权益取 ExchangeEquity，
-//     维持保证金取快照里的 MaintenanceMargin；交易所给了 uniMMR（快照的 UniMMR）就直接用它比阈值（分子计入抵押率并扣掉挂单浮亏，
-//     比自己算的更准），只有它为空才退回总权益 ÷ 维持保证金。
-//   - 分母为零或数据缺失（没有持仓、维持保证金或总权益没填、快照太久没更新）一律不触发：数据不全时不能凭空减仓。
+//   - 币安统一账户（BINANCE_PORTFOLIO_MARGIN）与 OKX 统一账户（OKX_UNIFIED）：
+//     uniMMR / mgnRatio 低于阈值（默认 1.5）时触发；交易所给了 uniMMR（币安 papi account 的 uniMMR 或 OKX 的 mgnRatio，
+//     写在快照的 UniMMR）就直接用它比阈值，只有它为空才退回折算后有效保证金权益（ExchangeEquity）÷ 维持保证金（MaintenanceMargin）：
+//   - 币安统一账户：accountEquity ÷ accountMaintMargin；
+//   - OKX 跨币种/组合保证金（acctLv=3/4）：顶层折算后权益 adjEq ÷ 顶层维持保证金 mmr（绝不用未打折的 totalEq）；
+//   - OKX 合约/单币种保证金（acctLv=2）：结算币全仓权益（details[USDT].eq - isoEq）÷ details[USDT].mmr。
+//   - 分母为零或数据缺失（没有持仓、维持保证金或有效保证金权益没填、快照太久没更新）一律不触发：数据不全时不能凭空减仓。
 //     普通账户的总权益填了但不大于 0（亏光甚至穿仓）是最危险的情况，有合约持仓就触发。
 //   - 没就绪的账户这一轮不判断，但快照太久没更新的告警照发。
-//   - OKX 暂不接入：官方样例里账户级的维持保证金在 mmr、adjEq，币种明细里的 mmr 和 mgnRatio 是空串，现有快照读不对，先不监控、告警一次；
-//     账户类型还没有检测写入（依赖交易所检测任务 T5）的实盘永续账户同样不监控、告警一次。
+//   - 账户类型还没有检测写入（依赖交易所检测任务 T5）的实盘永续账户不监控、告警一次。
 //   - 测试网和模拟盘不监控。
 package marginmonitor
 
@@ -152,7 +154,7 @@ func inScope(account store.TradingAccountRecord) bool {
 		account.Status == string(exchange.AccountStatusEnabled) && account.SupportsMarket(string(exchange.MarketTypeSwap))
 }
 
-// monitored 报告账户是否是被监控的类型（币安普通账户、统一账户），不管是否就绪：
+// monitored 报告账户是否是被监控的类型（币安普通账户、币安统一账户、OKX 统一账户），不管是否就绪：
 // 没就绪的账户虽然这一轮不判断，快照太久没更新的告警照发。
 func monitored(account store.TradingAccountRecord) bool {
 	if !inScope(account) {
@@ -161,6 +163,8 @@ func monitored(account store.TradingAccountRecord) bool {
 	switch exchange.AccountMode(account.AccountMode) {
 	case exchange.AccountModeBinanceStandard, exchange.AccountModeBinancePortfolioMargin:
 		return account.Exchange == string(exchange.ExchangeBinance)
+	case exchange.AccountModeOKXUnified:
+		return account.Exchange == string(exchange.ExchangeOKX)
 	}
 	return false
 }
@@ -170,28 +174,26 @@ func unsupportedNote(account store.TradingAccountRecord) string {
 	if !inScope(account) {
 		return ""
 	}
-	switch {
-	case account.Exchange == string(exchange.ExchangeOKX):
-		return "OKX 保证金率监控未接入：这个账户没有保证金率保护"
-	case exchange.AccountMode(account.AccountMode) == exchange.AccountModeUnspecified:
+	if exchange.AccountMode(account.AccountMode) == exchange.AccountModeUnspecified {
 		return "账户类型还没有检测写入（依赖交易所检测），保证金率监控对这个账户不生效"
 	}
 	return ""
 }
 
-// Evaluate 算出一个账户的保证金率读数；数据不全（分母为零、没有持仓、总权益没填）时 ok 为假，不触发。
+// Evaluate 算出一个账户的保证金率读数；数据不全（分母为零、没有持仓、有效保证金权益没填）时 ok 为假，不触发。
 func Evaluate(account store.TradingAccountRecord, positions []store.PositionRecord, settings fundsettings.Settings) (Reading, bool) {
 	reading := Reading{AccountName: account.Name}
 	equity := parseOrZero(account.Snapshot.ExchangeEquity)
 	if exchange.AccountMode(account.AccountMode) != exchange.AccountModeBinanceStandard {
 		reading.Unified, reading.Threshold = true, settings.UnifiedMMRThreshold
 		maintenance := parseOrZero(account.Snapshot.MaintenanceMargin)
-		if equity.Cmp(shared.Zero()) > 0 && maintenance.Cmp(shared.Zero()) > 0 {
+		// 有效保证金权益为 0 可能是字段缺失（落库默认 "0"），不据此计算；非零（含穿仓负值）且维持保证金 > 0 时可算出比值。
+		if !equity.IsZero() && maintenance.Cmp(shared.Zero()) > 0 {
 			reading.Computed = equity.Div(maintenance)
 		}
-		// 优先用交易所给的 uniMMR：它的分子是计入抵押率、再扣掉挂单浮亏后的调整后权益；自己算的 accountEquity ÷ accountMaintMargin
-		// 没扣挂单浮亏，有挂单时可能比币安的 uniMMR 略高。交易所没给时才退回自己算。
-		if uni := parseOrZero(account.Snapshot.UniMMR); uni.Cmp(shared.Zero()) > 0 {
+		// 优先用交易所给的 uniMMR（币安 papi account 的 uniMMR / OKX 的 mgnRatio）：
+		// 它的分子已按抵押率打折并计入挂单浮亏/强平费，比自己算的更准；交易所没给时才退回折算后有效保证金权益 ÷ 维持保证金。
+		if uni := parseOrZero(account.Snapshot.UniMMR); !uni.IsZero() {
 			reading.Value, reading.FromUniMMR = uni, true
 		} else if !reading.Computed.IsZero() {
 			reading.Value = reading.Computed
