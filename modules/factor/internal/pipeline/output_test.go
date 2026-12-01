@@ -11,6 +11,7 @@ import (
 	"github.com/mooyang-code/moox/modules/factor/internal/domain"
 	"github.com/mooyang-code/moox/modules/factor/internal/periodclock"
 	"github.com/mooyang-code/moox/modules/factor/internal/storageio"
+	"github.com/mooyang-code/moox/packages/avoidwin"
 	"github.com/stretchr/testify/require"
 )
 
@@ -130,6 +131,47 @@ func TestWritePermanentErrorIsNotRetriedNorInfra(t *testing.T) {
 	require.Error(t, err)
 	require.False(t, errors.Is(err, storageio.ErrInfra))
 	require.Len(t, store.writeCalls, 1)
+}
+
+// 1D-7：写入前、避让窗口等待期间或重试退避期间收到 ctx 取消，绝不能包成 storageio.ErrInfra（否则触发补算分块退避重试）。
+func TestWriteCancellationIsNotWrappedAsErrInfra(t *testing.T) {
+	plan := Plan{Set: domain.FactorTask{TaskID: "set", SpaceID: "crypto", ResultDatasetID: "dataset_factor_bars"}}
+	rows := []storageio.ResultRow{{SubjectID: "BTC", DataTime: time.Unix(10000, 0), Fields: map[string]any{"close": 1}}}
+
+	// 1. 进入前已取消。
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	store := &outputStore{}
+	runner := NewRunner(store, nil, periodclock.Continuous{}, Config{})
+	err := runner.Write(canceled, plan, time.Unix(10000, 0), rows, 1000)
+	require.ErrorIs(t, err, context.Canceled)
+	require.False(t, errors.Is(err, storageio.ErrInfra), "取消错误绝不能包成 ErrInfra")
+	require.Empty(t, store.writeCalls)
+
+	// 2. 避让窗口（avoidwin.WaitContext）等待期间被取消。
+	spec, err := avoidwin.Parse("1m")
+	require.NoError(t, err)
+	avoidCtx, cancelAvoid := context.WithCancel(avoidwin.WithSpec(context.Background(), spec))
+	cancelAvoid()
+	err = runner.Write(avoidCtx, plan, time.Unix(10000, 0), rows, 1000)
+	require.ErrorIs(t, err, context.Canceled)
+	require.False(t, errors.Is(err, storageio.ErrInfra))
+	require.Empty(t, store.writeCalls)
+
+	// 3. 重试退避等待期间被取消。
+	retryStore := &outputStore{writeErr: fmt.Errorf("%w: temporary", storageio.ErrInfra)}
+	slowRunner := NewRunner(retryStore, nil, periodclock.Continuous{}, Config{WriteRetries: 3, WriteRetryBackoff: 5 * time.Second})
+	retryCtx, cancelRetry := context.WithCancel(context.Background())
+	go func() {
+		time.Sleep(30 * time.Millisecond)
+		cancelRetry()
+	}()
+	started := time.Now()
+	err = slowRunner.Write(retryCtx, plan, time.Unix(10000, 0), rows, 1000)
+	require.Less(t, time.Since(started), time.Second)
+	require.ErrorIs(t, err, context.Canceled)
+	require.False(t, errors.Is(err, storageio.ErrInfra))
+	require.Len(t, retryStore.writeCalls, 1)
 }
 
 func TestOutcomeStatusDegradedWhenAnyFactorFailed(t *testing.T) {

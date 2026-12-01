@@ -251,3 +251,64 @@ func TestLifecycleStatusWithoutPause(t *testing.T) {
 	require.True(t, st.PausedSince.IsZero())
 	require.Equal(t, domain.EngineLifecycle{Stage: st.Stage}, st)
 }
+
+// 1D-7：补算分块正在避让窗口或分批写入中等待时触发模块暂停，暂停取消信号立即唤醒并中断分块，
+// 释放在途写计数让暂停快速收敛，作业以 queued 归还而不是标为 failed。
+func TestPauseCancelsInflightRecalcChunkAndQuiescesPromptly(t *testing.T) {
+	r, _ := newLifecycleRuntime(t)
+	startRunningModule(t, r)
+	ctx := context.Background()
+
+	client := &jobClientFake{job: testJob("BTC"), found: true}
+	entered := make(chan struct{})
+	var calls int
+	blockingRunner := runnerFunc(func(runCtx context.Context, _ pipeline.Plan) (pipeline.Outcome, error) {
+		calls++
+		close(entered)
+		<-runCtx.Done()
+		return pipeline.Outcome{}, runCtx.Err()
+	})
+	executor := recalcexec.NewExecutor(blockingRunner,
+		recalcexec.WithChunkPeriods(2),
+		recalcexec.WithWriteScope(func(ctx context.Context, taskID string) (func(), bool) {
+			return r.beginWrite(ctx, taskID, true, true)
+		}),
+		recalcexec.WithPauseSignal(r.pauseSig.signal),
+	)
+	loop := &recalcLoop{
+		client: client, executor: executor, source: &sourceFake{}, poll: time.Millisecond,
+		gateWait: 5 * time.Second, gateRetry: time.Millisecond,
+		pullAllowed: r.pullAllowed, moduleOpen: r.moduleRunning,
+		pulling: func() func() { return r.writes.enter("") },
+	}
+
+	type runOutcome struct {
+		found bool
+		err   error
+	}
+	runDone := make(chan runOutcome, 1)
+	go func() {
+		found, err := loop.RunOnce(ctx)
+		runDone <- runOutcome{found, err}
+	}()
+
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("等待补算分块开始执行超时")
+	}
+
+	started := time.Now()
+	state, err := r.life.Execute(ctx, lifecycle.Request{Command: lifecycle.CmdPause})
+	require.NoError(t, err)
+	require.Less(t, time.Since(started), 2*time.Second, "暂停应立即取消在途补算分块并收敛")
+	require.True(t, state.Quiesced(), "取消后在途写计数归零，暂停立即收敛")
+
+	got := <-runDone
+	require.NoError(t, got.err)
+	require.False(t, got.found)
+	require.Equal(t, 1, calls, "被暂停取消的分块不得重试")
+	statuses := reportedStatuses(client)
+	require.NotContains(t, statuses, jobStatusFailed, "暂停中断不能把补算作业标为 failed")
+	require.Equal(t, []string{jobStatusQueued}, statuses, "作业应归还为 queued 以便恢复后继续")
+}

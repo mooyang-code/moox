@@ -317,6 +317,8 @@ type catalogFake struct {
 	addStatus         string
 	deletedBound      []string
 	checkedBound      []string
+	getTaskCalls      int
+	getTaskMetaCalls  int
 }
 
 func (f *catalogFake) CreateTask(_ context.Context, in domain.FactorTask) (domain.FactorTask, error) {
@@ -327,8 +329,21 @@ func (f *catalogFake) SetTaskStatus(_ context.Context, _, status string) (domain
 	f.set.Status = status
 	return f.set, nil
 }
-func (f *catalogFake) DeleteTask(context.Context, string, bool) error { return nil }
+func (f *catalogFake) DeleteTask(context.Context, string, bool) error { return f.err }
+func (f *catalogFake) GetTaskMeta(_ context.Context, taskID string) (domain.FactorTask, error) {
+	f.getTaskMetaCalls++
+	for _, s := range f.sets {
+		if s.TaskID == taskID {
+			return s, nil
+		}
+	}
+	if f.set.TaskID == "" {
+		return domain.FactorTask{}, gorm.ErrRecordNotFound
+	}
+	return f.set, nil
+}
 func (f *catalogFake) GetTask(context.Context, string) (domain.FactorTask, []domain.TaskMember, error) {
+	f.getTaskCalls++
 	if f.set.TaskID == "" {
 		return domain.FactorTask{}, nil, gorm.ErrRecordNotFound
 	}

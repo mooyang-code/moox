@@ -56,7 +56,7 @@ func targetProtos(raw json.RawMessage) []*strategypb.InstrumentWeight {
 	}
 	out := make([]*strategypb.InstrumentWeight, 0, len(targets))
 	for _, target := range targets {
-		out = append(out, &strategypb.InstrumentWeight{InstrumentId: target.InstrumentID, TargetWeight: target.TargetWeight, Market: target.Market})
+		out = append(out, &strategypb.InstrumentWeight{InstrumentId: target.InstrumentID, TargetWeight: target.TargetWeight, Market: target.Market, Hold: target.Hold})
 	}
 	return out
 }

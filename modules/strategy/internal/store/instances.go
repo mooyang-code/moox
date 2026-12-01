@@ -141,13 +141,13 @@ const (
 
 func validateInstanceIdentity(instance Instance) error {
 	if strings.TrimSpace(instance.InstanceID) == "" || strings.TrimSpace(instance.StrategyID) == "" || strings.TrimSpace(instance.SpaceID) == "" {
-		return errors.New("实例缺少 instance_id、strategy_id 或 space_id")
+		return invalidErr(errors.New("实例缺少 instance_id、strategy_id 或 space_id"))
 	}
 	if err := ValidateTaskKeys(instance.FactorTasks); err != nil {
-		return err
+		return invalidErr(err)
 	}
 	if instance.LogicalAccountID != nil && strings.TrimSpace(*instance.LogicalAccountID) == "" {
-		return errors.New("logical_account_id 不能为空字符串")
+		return invalidErr(errors.New("logical_account_id 不能为空字符串"))
 	}
 	return nil
 }
@@ -328,17 +328,17 @@ func (s *Store) UpdateInstance(ctx context.Context, instance Instance) error {
 			return err
 		}
 		if current.SessionID.Valid {
-			return errors.New("实例必须先停用才能修改")
+			return invalidErr(errors.New("实例必须先停用才能修改"))
 		}
 		tasks, err := instanceTasks(tx, instance.InstanceID)
 		if err != nil {
 			return err
 		}
 		if !SameTasks(tasks, instance.FactorTasks) {
-			return errors.New("实例的因子任务在创建时写定，不能修改")
+			return invalidErr(errors.New("实例的因子任务在创建时写定，不能修改"))
 		}
 		if current.SpaceID != instance.SpaceID {
-			return errors.New("实例不能迁移到其他空间")
+			return invalidErr(errors.New("实例不能迁移到其他空间"))
 		}
 		if err := requireLiveDefinition(tx, instance.StrategyID); err != nil {
 			return err
@@ -469,7 +469,7 @@ func (s *Store) ConfirmInstance(ctx context.Context, instanceID, sessionID strin
 		return err
 	}
 	if strings.TrimSpace(instanceID) == "" || strings.TrimSpace(sessionID) == "" {
-		return errors.New("确认实例需要 instance_id 与会话 ID")
+		return invalidErr(errors.New("确认实例需要 instance_id 与会话 ID"))
 	}
 	return s.transaction(ctx, func(tx *gorm.DB) error {
 		current, err := readInstance(tx, instanceID)
@@ -477,10 +477,10 @@ func (s *Store) ConfirmInstance(ctx context.Context, instanceID, sessionID strin
 			return err
 		}
 		if !current.SessionID.Valid || current.SessionID.String != sessionID {
-			return errConfirmSessionChanged
+			return invalidErr(errConfirmSessionChanged)
 		}
 		if !current.LogicalAccountID.Valid {
-			return errors.New("实例没有挂组合账户，不需要确认")
+			return invalidErr(errors.New("实例没有挂组合账户，不需要确认"))
 		}
 		if current.ConfirmedAt.Valid {
 			return nil
@@ -499,7 +499,7 @@ func confirmInstanceRow(tx *gorm.DB, instanceID, sessionID string, now time.Time
 		return result.Error
 	}
 	if result.RowsAffected == 0 {
-		return errConfirmSessionChanged
+		return invalidErr(errConfirmSessionChanged)
 	}
 	return nil
 }
@@ -541,7 +541,7 @@ func requireLiveDefinition(tx *gorm.DB, strategyID string) error {
 		return err
 	}
 	if live == 0 {
-		return fmt.Errorf("策略定义 %s 不存在", strategyID)
+		return invalidErrf("策略定义 %s 不存在", strategyID)
 	}
 	return nil
 }

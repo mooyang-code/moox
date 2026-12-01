@@ -90,3 +90,44 @@ func (f *inflight) wait(ctx context.Context, taskID string) error {
 		}
 	}
 }
+
+// pauseSignal 在模块暂停时关闭通道，及时取消正在跨避让窗口或分批写入的补算分块；
+// 离开暂停态时重建通道。零值可用（初始为未暂停）。
+type pauseSignal struct {
+	mu     sync.Mutex
+	paused bool
+	ch     chan struct{}
+}
+
+func (p *pauseSignal) signal() <-chan struct{} {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.ch == nil {
+		p.ch = make(chan struct{})
+		if p.paused {
+			close(p.ch)
+		}
+	}
+	return p.ch
+}
+
+func (p *pauseSignal) setPaused(paused bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if paused {
+		if p.paused {
+			return
+		}
+		p.paused = true
+		if p.ch == nil {
+			p.ch = make(chan struct{})
+		}
+		close(p.ch)
+		return
+	}
+	if !p.paused {
+		return
+	}
+	p.paused = false
+	p.ch = make(chan struct{})
+}

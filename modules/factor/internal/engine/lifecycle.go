@@ -20,7 +20,7 @@ import (
 
 // newLifecycle 创建引擎的生命周期控制器。
 func (r *Runtime) newLifecycle() (*lifecycle.Controller, error) {
-	return lifecycle.New(lifecycle.Options{
+	life, err := lifecycle.New(lifecycle.Options{
 		Audit:     func(event string) { log.Infof("%s", event) },
 		Module:    "factor-engine",
 		StateFile: r.cfg.Lifecycle.StateFile,
@@ -30,6 +30,7 @@ func (r *Runtime) newLifecycle() (*lifecycle.Controller, error) {
 			Catchup: r.catchupHook,
 			Quiesce: r.quiesce,
 			OnChange: func(from, to lifecycle.Stage, reason string) {
+				r.syncPauseSignal(to == lifecycle.StagePaused)
 				if to == lifecycle.StageResuming {
 					// 恢复一开始就同步目录：追赶的前置条件要等本次恢复之后的同步。
 					r.syncer.SyncSoon()
@@ -38,6 +39,11 @@ func (r *Runtime) newLifecycle() (*lifecycle.Controller, error) {
 			},
 		},
 	})
+	if err != nil {
+		return nil, err
+	}
+	r.pauseSig.setPaused(life.Stage() == lifecycle.StagePaused)
+	return life, nil
 }
 
 // windowCheckName、modulesCheckName 是“本地窗口已载入”“自定义算子模块就绪”两项检查的名字：恢复追赶据此区分暂时不通过与别的不通过项。
@@ -247,8 +253,20 @@ func (r *Runtime) beginWrite(_ context.Context, taskID string, live, catchup boo
 	return release, true
 }
 
-// quiesce 是生命周期的 Quiesce 钩子：门禁已经关闭，等在途的写结果操作（实时计算、补算分块、追赶推进、补算领取）结束。
-func (r *Runtime) quiesce(ctx context.Context) error { return r.writes.wait(ctx, "") }
+// syncPauseSignal 以当前生命周期阶段为准同步暂停取消信号，避免并发暂停/恢复导致回调乱序把已恢复状态误翻回暂停。
+func (r *Runtime) syncPauseSignal(fallback bool) {
+	paused := fallback
+	if r.life != nil {
+		paused = r.life.Stage() == lifecycle.StagePaused
+	}
+	r.pauseSig.setPaused(paused)
+}
+
+// quiesce 是生命周期的 Quiesce 钩子：门禁已经关闭，先触发补算取消信号再等在途的写结果操作结束。
+func (r *Runtime) quiesce(ctx context.Context) error {
+	r.syncPauseSignal(true)
+	return r.writes.wait(ctx, "")
+}
 
 // pullAllowed 报告是否可以领取补算作业：模块在运行、因子目录已载入才领取。不用 active()，它还服务于消费者、预载与数据同步。
 func (r *Runtime) pullAllowed() bool {

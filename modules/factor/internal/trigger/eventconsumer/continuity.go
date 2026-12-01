@@ -333,14 +333,6 @@ func (c *Continuity) missingSubjects(ctx context.Context, set domain.FactorTask,
 	return missing, nil
 }
 
-func periodStep(set domain.FactorTask) time.Duration {
-	step, err := periodclock.Continuous{}.Duration(set.Freq)
-	if err != nil {
-		return time.Minute
-	}
-	return step
-}
-
 func uniqueStrings(values []string) []string {
 	seen := make(map[string]struct{}, len(values))
 	out := make([]string, 0, len(values))
