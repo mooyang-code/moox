@@ -220,7 +220,7 @@ func TestInternalGatewayCallersAreAllowedInCatalog(t *testing.T) {
 
 	// 同包内调用 wrapperFunc 的额外文件（例如 engine/params.go 调用 managerclient.go 的 c.call，upstream/engine.go 调用 gateway.go 的 invokeGateway）。
 	extraWrapperFiles := map[string]string{
-		"modules/factor/internal/engine/params.go":    "modules/factor/internal/engine/managerclient.go",
+		"modules/factor/internal/engine/params.go":     "modules/factor/internal/engine/managerclient.go",
 		"modules/strategy/internal/upstream/engine.go": "modules/strategy/internal/upstream/gateway.go",
 	}
 
