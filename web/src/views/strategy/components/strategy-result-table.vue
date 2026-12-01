@@ -82,22 +82,18 @@
         >{{ explainError }}<template #action><a-button size="small" @click="retryExplain">重试</a-button></template></a-alert
       >
       <template v-else-if="detail">
-        <a-tabs default-active-key="items">
-          <a-tab-pane key="items" title="逐标的解释"><ResultItems :result="detail.result" :items="detail.items" /></a-tab-pane>
-          <a-tab-pane key="targets" title="目标权重"><TargetList :targets="detail.result.targets" /></a-tab-pane>
-          <a-tab-pane key="binding" title="当时的绑定"
-            ><ResolvedTable :resolved-json="detail.resolved_json" empty-text="会话快照缺失"
-          /></a-tab-pane>
-          <a-tab-pane key="dsl" title="当时的 DSL">
-            <pre class="code-block">{{ detail.dsl_yaml || "DSL 版本缺失" }}</pre>
-          </a-tab-pane>
-        </a-tabs>
+        <PageTitleTabs v-model="explainTab" :items="EXPLAIN_TABS" size="small" aria-label="结果解释" class="explain-tabs" />
+        <ResultItems v-if="explainTab === 'items'" :result="detail.result" :items="detail.items" />
+        <TargetList v-else-if="explainTab === 'targets'" :targets="detail.result.targets" />
+        <ResolvedTable v-else-if="explainTab === 'binding'" :resolved-json="detail.resolved_json" empty-text="会话快照缺失" />
+        <pre v-else class="code-block">{{ detail.dsl_yaml || "DSL 版本缺失" }}</pre>
       </template>
     </a-spin>
   </a-drawer>
 </template>
 
 <script setup lang="ts">
+import PageTitleTabs from "@/components/page-title-tabs/index.vue";
 import { computed, defineComponent, h, ref } from "vue";
 import type { InstrumentWeight, StrategyResult, StrategyResultDetail } from "@/api/strategy-types";
 import { getStrategyResult } from "@/api/strategy";
@@ -130,6 +126,14 @@ const explainVisible = ref(false);
 const explainLoading = ref(false);
 const explainError = ref("");
 const detail = ref<StrategyResultDetail | null>(null);
+const EXPLAIN_TABS = [
+  { key: "items", label: "逐标的解释" },
+  { key: "targets", label: "目标权重" },
+  { key: "binding", label: "当时的绑定" },
+  { key: "dsl", label: "当时的 DSL" }
+] as const;
+// 每次打开解释都从“逐标的解释”开始
+const explainTab = ref<string>("items");
 const explainTitle = ref("结果解释");
 let explainRequest = 0;
 let explainTarget: StrategyResult | null = null;
@@ -177,6 +181,7 @@ function retryExplain() {
   if (explainTarget) void explain(explainTarget);
 }
 async function explain(record: StrategyResult) {
+  explainTab.value = "items";
   explainTarget = record;
   const requestId = ++explainRequest;
   explainTitle.value = `结果解释 · ${formatInstant(record.bar_end_time, displayZone.value)}`;
@@ -254,5 +259,9 @@ function publishColor(value?: string) {
     align-items: flex-start;
     flex-direction: column;
   }
+}
+
+.explain-tabs {
+  margin-bottom: var(--moox-space-3);
 }
 </style>
