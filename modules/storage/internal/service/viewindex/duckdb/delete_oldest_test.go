@@ -176,3 +176,27 @@ func TestDeleteOldestRowsHandlesEmptySeriesTagAndOtherFrequency(t *testing.T) {
 		require.Equal(t, 10, actual, "freq=%s 的空序列标签实际行数", freq)
 	}
 }
+
+// 计划之后、删除之前补进一根更旧的数据：删除按实际删掉的行数减计数，计数仍与实际行数一致。
+func TestDeleteOldestRowsCountsRowsWrittenAfterPlan(t *testing.T) {
+	ctx := context.Background()
+	m, base := deleteOldestTestIndex(t)
+	cuts, err := m.PlanOldestRows(ctx, "idx", 10, 64, 100)
+	require.NoError(t, err)
+	require.Len(t, cuts, 2)
+	older := viewindex.RowWrite{
+		Key: viewindex.RowKey{Key: &pb.RowKey{SpaceId: "s", DatasetId: "prices", Kind: &pb.RowKey_TimeSeries{TimeSeries: &pb.TimeSeriesRowKey{
+			SubjectId: "A", Frequency: "1m", DataTime: base.Add(-time.Minute).Format(time.RFC3339), SeriesTag: "venue:x",
+		}}}},
+		Fields: []*pb.FieldValue{{FieldId: "close", Value: &pb.TypedValue{Value: &pb.TypedValue_DoubleValue{DoubleValue: -1}}}},
+	}
+	require.NoError(t, m.Write(ctx, "idx", viewindex.ViewIndexWriteBatch{RowWrites: []viewindex.RowWrite{older}, ViewRevision: 1, ViewSchemaHash: "hash", WriteMode: viewindex.LiveWrite}))
+	deleted, err := m.DeleteOldestRows(ctx, "idx", cuts)
+	require.NoError(t, err)
+	require.Equal(t, uint64(8), deleted, "A 删 5 根加补进来的 1 根，B 删 2 根")
+	for _, subject := range []string{"A", "B"} {
+		counted, actual, _ := seriesState(t, m, subject)
+		require.Equal(t, 10, counted, "%s 的计数", subject)
+		require.Equal(t, 10, actual, "%s 的实际行数", subject)
+	}
+}
