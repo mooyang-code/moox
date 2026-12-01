@@ -93,7 +93,7 @@ func TestSeriesLimitDailyLimitAndWindowReset(t *testing.T) {
 	require.Equal(t, []string{"a", "b"}, seriesNames(t, r, "svc"), "日限额 2 个")
 
 	// 把已建序列的创建时间挪到 2 小时前：小时窗口清零，日窗口仍占满。
-	require.NoError(t, r.db.Model(&MetricSeries{}).Where("1 = 1").Update("c_ctime", time.Now().UTC().Add(-2*time.Hour)).Error)
+	require.NoError(t, r.db.Model(&MetricSeries{}).Where("1 = 1").Update("c_ctime", time.Now().UTC().Add(-2*time.Hour).UnixMilli()).Error)
 	status, err := r.SeriesLimitStatus(context.Background(), time.Now().UTC())
 	require.NoError(t, err)
 	require.EqualValues(t, 0, status.HourCurrent)
@@ -102,7 +102,7 @@ func TestSeriesLimitDailyLimitAndWindowReset(t *testing.T) {
 	require.Equal(t, []string{"a", "b"}, seriesNames(t, r, "svc"), "日窗口还没过，仍然拒绝")
 
 	// 再挪到 25 小时前：日窗口也清零，新序列可以进来。
-	require.NoError(t, r.db.Model(&MetricSeries{}).Where("1 = 1").Update("c_ctime", time.Now().UTC().Add(-25*time.Hour)).Error)
+	require.NoError(t, r.db.Model(&MetricSeries{}).Where("1 = 1").Update("c_ctime", time.Now().UTC().Add(-25*time.Hour).UnixMilli()).Error)
 	commit(t, r, "m3", "svc", samplesFor("svc", "c"))
 	require.Equal(t, []string{"a", "b", "c"}, seriesNames(t, r, "svc"))
 }

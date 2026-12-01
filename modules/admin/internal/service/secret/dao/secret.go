@@ -106,7 +106,7 @@ func (d *SecretDAO) Create(ctx context.Context, secret *model.Secret) error {
 	if err := EncryptSecretFields(&record, d.encryptionKey); err != nil {
 		return err
 	}
-	now := time.Now()
+	now := time.Now().UnixMilli()
 	record.CreateTime = now
 	record.ModifyTime = now
 	if err := d.db.WithContext(ctx).Create(&record).Error; err != nil {
@@ -130,7 +130,7 @@ func (d *SecretDAO) Update(ctx context.Context, secret *model.Secret) error {
 	if err := EncryptSecretFields(&record, d.encryptionKey); err != nil {
 		return err
 	}
-	record.ModifyTime = time.Now()
+	record.ModifyTime = time.Now().UnixMilli()
 	result := d.db.WithContext(ctx).Scopes(userSecrets).Model(&record).Where("c_secret_id = ?", record.SecretID).
 		Select("*").Omit("c_id", "c_ctime", "c_secret_id").Updates(&record)
 	if result.Error != nil {
@@ -224,7 +224,7 @@ func (d *SecretDAO) applyFilters(db *gorm.DB, f *SecretFilters) *gorm.DB {
 func (d *SecretDAO) UpdateStatus(ctx context.Context, secretID, status string) error {
 	result := d.db.WithContext(ctx).Scopes(userSecrets).Model(&model.Secret{}).
 		Where("c_secret_id = ?", secretID).
-		Update("c_status", status)
+		Updates(map[string]any{"c_status": status, "c_mtime": time.Now().UnixMilli()})
 	if result.Error != nil {
 		return result.Error
 	}

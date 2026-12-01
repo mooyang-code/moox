@@ -61,9 +61,9 @@ func TestBusinessFreshnessRecordsNewSubjectsAsDegradedWithoutFailing(t *testing.
 	labels := `{"space_id":"crypto","dataset_id":"dataset","freq":"1h"}`
 	query, err := store.WithDatabase(manager, func(db *gorm.DB) *monmetrics.QueryService {
 		for _, row := range []monmetrics.MetricSeries{
-			{SeriesID: "latest", MetricName: monmetrics.ViewOutputLatestMetric, MetricType: "gauge", LabelsJSON: labels, Value: float64(now.Truncate(time.Hour).Add(-time.Hour).Unix()), ObservedAt: now},
-			{SeriesID: "tracked", MetricName: monmetrics.ViewOutputTrackedSinceMetric, MetricType: "gauge", LabelsJSON: labels, Value: float64(now.Add(-6 * time.Hour).Unix()), ObservedAt: now},
-			{SeriesID: "subjects", MetricName: monmetrics.ViewOutputSubjectsMetric, MetricType: "gauge", LabelsJSON: labels, Value: 2, ObservedAt: now},
+			{SeriesID: "latest", MetricName: monmetrics.ViewOutputLatestMetric, MetricType: "gauge", LabelsJSON: labels, Value: float64(now.Truncate(time.Hour).Add(-time.Hour).Unix()), ObservedAt: now.UnixMilli()},
+			{SeriesID: "tracked", MetricName: monmetrics.ViewOutputTrackedSinceMetric, MetricType: "gauge", LabelsJSON: labels, Value: float64(now.Add(-6 * time.Hour).Unix()), ObservedAt: now.UnixMilli()},
+			{SeriesID: "subjects", MetricName: monmetrics.ViewOutputSubjectsMetric, MetricType: "gauge", LabelsJSON: labels, Value: 2, ObservedAt: now.UnixMilli()},
 		} {
 			require.NoError(t, db.Create(&row).Error)
 		}

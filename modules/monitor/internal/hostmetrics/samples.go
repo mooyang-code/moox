@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/monitor/internal/domain"
 	"github.com/mooyang-code/moox/modules/monitor/internal/store"
 	"github.com/mooyang-code/moox/packages/hostmetricpb"
 	"google.golang.org/protobuf/proto"
@@ -23,10 +24,10 @@ const ForecastHistoryLimit = 7*24*60 + 8
 const defaultHistoryLimit = 500
 
 type hostSampleRecord struct {
-	ID         int64     `gorm:"column:c_id;primaryKey"`
-	HostID     string    `gorm:"column:c_host_id"`
-	ObservedAt time.Time `gorm:"column:c_observed_at"`
-	Snapshot   []byte    `gorm:"column:c_snapshot"`
+	ID         int64  `gorm:"column:c_id;primaryKey"`
+	HostID     string `gorm:"column:c_host_id"`
+	ObservedAt int64  `gorm:"column:c_observed_at"`
+	Snapshot   []byte `gorm:"column:c_snapshot"`
 }
 
 func (hostSampleRecord) TableName() string { return "t_monitor_host_samples" }
@@ -53,7 +54,7 @@ func (s *SampleStore) Write(ctx context.Context, hostID string, observedAt time.
 	if err != nil {
 		return fmt.Errorf("编码主机快照: %w", err)
 	}
-	record := hostSampleRecord{HostID: hostID, ObservedAt: observedAt.UTC().Truncate(time.Minute), Snapshot: encoded}
+	record := hostSampleRecord{HostID: hostID, ObservedAt: domain.ToUnixMilli(observedAt.UTC().Truncate(time.Minute)), Snapshot: encoded}
 	return s.db.WithContext(ctx).Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "c_host_id"}, {Name: "c_observed_at"}},
 		DoUpdates: clause.AssignmentColumns([]string{"c_snapshot"}),
@@ -76,7 +77,7 @@ func (s *SampleStore) History(ctx context.Context, hostID string, start, end tim
 	// 先只读行号，抽好要返回的行再读快照内容。
 	var ids []int64
 	if err := s.db.WithContext(ctx).Model(&hostSampleRecord{}).
-		Where("c_host_id = ? AND c_observed_at >= ? AND c_observed_at <= ?", hostID, start.UTC(), end.UTC()).
+		Where("c_host_id = ? AND c_observed_at >= ? AND c_observed_at <= ?", hostID, domain.ToUnixMilli(start), domain.ToUnixMilli(end)).
 		Order("c_observed_at").Pluck("c_id", &ids).Error; err != nil {
 		return nil, fmt.Errorf("读取主机快照历史: %w", err)
 	}
@@ -90,11 +91,12 @@ func (s *SampleStore) History(ctx context.Context, hostID string, start, end tim
 	}
 	out := make([]HistoryPoint, 0, len(records))
 	for _, record := range records {
+		observedAt := domain.FromUnixMilli(record.ObservedAt)
 		snapshot := new(hostmetricpb.HostSnapshot)
 		if err := proto.Unmarshal(record.Snapshot, snapshot); err != nil {
-			return nil, fmt.Errorf("解码主机快照 host_id=%s observed_at=%s: %w", hostID, record.ObservedAt.UTC().Format(time.RFC3339), err)
+			return nil, fmt.Errorf("解码主机快照 host_id=%s observed_at=%s: %w", hostID, observedAt.Format(time.RFC3339), err)
 		}
-		out = append(out, HistoryPoint{HostID: hostID, ObservedAt: record.ObservedAt.UTC(), Snapshot: snapshot})
+		out = append(out, HistoryPoint{HostID: hostID, ObservedAt: observedAt, Snapshot: snapshot})
 	}
 	return out, nil
 }
@@ -120,11 +122,11 @@ func (s *SampleStore) DailyLatestHistory(ctx context.Context, hostID string, sta
 			low = start
 		}
 		nextDay := dayStart.AddDate(0, 0, 1)
-		query := s.db.WithContext(ctx).Model(&hostSampleRecord{}).Where("c_host_id = ? AND c_observed_at >= ?", hostID, low)
+		query := s.db.WithContext(ctx).Model(&hostSampleRecord{}).Where("c_host_id = ? AND c_observed_at >= ?", hostID, domain.ToUnixMilli(low))
 		if !nextDay.After(end) {
-			query = query.Where("c_observed_at < ?", nextDay)
+			query = query.Where("c_observed_at < ?", domain.ToUnixMilli(nextDay))
 		} else {
-			query = query.Where("c_observed_at <= ?", end)
+			query = query.Where("c_observed_at <= ?", domain.ToUnixMilli(end))
 		}
 		var record hostSampleRecord
 		err := query.Order("c_observed_at DESC").Limit(1).Take(&record).Error
@@ -135,11 +137,12 @@ func (s *SampleStore) DailyLatestHistory(ctx context.Context, hostID string, sta
 		if err != nil {
 			return nil, fmt.Errorf("读取主机每日最新快照: %w", err)
 		}
+		observedAt := domain.FromUnixMilli(record.ObservedAt)
 		snapshot := new(hostmetricpb.HostSnapshot)
 		if err := proto.Unmarshal(record.Snapshot, snapshot); err != nil {
-			return nil, fmt.Errorf("解码主机快照 host_id=%s observed_at=%s: %w", hostID, record.ObservedAt.UTC().Format(time.RFC3339), err)
+			return nil, fmt.Errorf("解码主机快照 host_id=%s observed_at=%s: %w", hostID, observedAt.Format(time.RFC3339), err)
 		}
-		out = append(out, HistoryPoint{HostID: hostID, ObservedAt: record.ObservedAt.UTC(), Snapshot: snapshot})
+		out = append(out, HistoryPoint{HostID: hostID, ObservedAt: observedAt, Snapshot: snapshot})
 		dayStart = nextDay
 	}
 	return out, nil

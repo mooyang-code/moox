@@ -52,7 +52,7 @@ func TestCommitIngestDeduplicatesAndKeepsNewestLatest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if latest.Value != 2 || !latest.ObservedAt.Equal(s.ObservedAt) {
+	if latest.Value != 2 || latest.ObservedAt != s.ObservedAt.UnixMilli() {
 		t.Fatalf("latest was not advanced: %+v", latest)
 	}
 }
@@ -94,8 +94,8 @@ func TestCommitIngestDoesNotMoveSeriesLastSeenBackwards(t *testing.T) {
 	if queryErr != nil {
 		t.Fatal(queryErr)
 	}
-	if !series.LastSeenAt.Equal(newest) {
-		t.Fatalf("series last_seen_at=%s, want %s", series.LastSeenAt, newest)
+	if series.LastSeenAt != newest.UnixMilli() {
+		t.Fatalf("series last_seen_at=%d, want %d", series.LastSeenAt, newest.UnixMilli())
 	}
 }
 
@@ -148,7 +148,7 @@ func TestCommitIngestRecordsProducerLastSeenAndNeverMovesBackwards(t *testing.T)
 		})
 		requireNoError(t, err)
 		requireNoError(t, queryErr)
-		return service.LastSeenAt.UTC()
+		return time.UnixMilli(service.LastSeenAt).UTC()
 	}
 
 	recent := time.Now().UTC().Add(-10 * time.Second).Truncate(time.Millisecond)

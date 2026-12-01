@@ -23,9 +23,9 @@ type incidentKey struct{ space, check string }
 
 type incident struct {
 	key          incidentKey
-	triggeredAt  time.Time
-	resolvedAt   time.Time
-	firstEventAt time.Time
+	triggeredAt  int64
+	resolvedAt   int64
+	firstEventAt int64
 	reason       string
 	// processes 是触发时占用最高的进程（主机 CPU、内存告警）。
 	processes    []*pb.AlertProcess
@@ -51,7 +51,7 @@ func (b Builder) incidents(ctx context.Context, spaceID string, active map[incid
 	// 读满上限说明更早的窗口内事件被截掉了，补查触发时要从已读到的最早事件往前找。
 	lookupBefore := since
 	if len(events) >= maxIncidentEvents && len(events) > 0 {
-		lookupBefore = events[0].CreatedAt
+		lookupBefore = domain.FromUnixMilli(events[0].CreatedAt)
 	}
 	latest := make(map[incidentKey]*incident)
 	// labels 是每个检查最近一条事件：标题与级别取它记下的，检查删除后仍能显示。
@@ -87,14 +87,14 @@ func (b Builder) incidents(ctx context.Context, spaceID string, active map[incid
 		case domain.AlertEventReminder:
 			// 恢复通知失败后告警仍在进行，再次失败时继续提醒：同一条经过重新进行中。
 			current.reminders++
-			current.open, current.resolvedAt = true, time.Time{}
+			current.open, current.resolvedAt = true, 0
 		case domain.AlertEventResolved:
 			current.open, current.resolvedAt = false, event.CreatedAt
 		case domain.AlertEventSendFailed:
 			current.notifyFailed = true
 		}
 	}
-	sort.SliceStable(all, func(i, j int) bool { return all[i].sortTime().After(all[j].sortTime()) })
+	sort.SliceStable(all, func(i, j int) bool { return all[i].sortTime() > all[j].sortTime() })
 	if len(all) > maxIncidents {
 		all = all[:maxIncidents]
 	}
@@ -102,13 +102,13 @@ func (b Builder) incidents(ctx context.Context, spaceID string, active map[incid
 	for _, item := range all {
 		object := alertObject(item.key.space, item.key.check)
 		out = append(out, &pb.AlertIncident{
-			Id:            item.key.space + ":" + item.key.check + "@" + strconv.FormatInt(stamp(item.sortTime()), 10),
+			Id:            item.key.space + ":" + item.key.check + "@" + strconv.FormatInt(item.sortTime(), 10),
 			Severity:      labels[item.key].Severity,
 			Object:        object,
 			Title:         labels[item.key].Title,
 			Reason:        item.reason,
-			TriggeredAt:   stamp(item.triggeredAt),
-			ResolvedAt:    stamp(item.resolvedAt),
+			TriggeredAt:   item.triggeredAt,
+			ResolvedAt:    item.resolvedAt,
 			Active:        latest[item.key] == item && active[item.key],
 			ReminderCount: item.reminders,
 			NotifyFailed:  item.notifyFailed,
@@ -118,8 +118,8 @@ func (b Builder) incidents(ctx context.Context, spaceID string, active map[incid
 	return out, nil
 }
 
-func (i *incident) sortTime() time.Time {
-	if !i.triggeredAt.IsZero() {
+func (i *incident) sortTime() int64 {
+	if i.triggeredAt != 0 {
 		return i.triggeredAt
 	}
 	return i.firstEventAt

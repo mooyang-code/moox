@@ -22,9 +22,9 @@ func TestQueryLogRecordsPagesAndValidates(t *testing.T) {
 	repos := db.Repositories()
 	base := time.Date(2026, 11, 12, 4, 0, 0, 0, time.UTC)
 	_, err = repos.Logs.InsertBatch(t.Context(), []domain.LogRecord{
-		{RecordKey: "k1", HostID: "storage", Component: "storage-primary", Level: "error", Message: "第一条", Caller: "a.go:1", Fields: `{"view":"v1"}`, MergedCount: 2, LoggedAt: base},
-		{RecordKey: "k2", HostID: "storage", Component: "storage-primary", Level: "info", Event: "process_started", Message: "第二条", Fields: "{}", LoggedAt: base.Add(time.Minute)},
-		{RecordKey: "k3", HostID: "control", Component: "monitor", Level: "error", Message: "第三条", Fields: "{}", LoggedAt: base.Add(2 * time.Minute)},
+		{RecordKey: "k1", HostID: "storage", Component: "storage-primary", Level: "error", Message: "第一条", Caller: "a.go:1", Fields: `{"view":"v1"}`, MergedCount: 2, LoggedAt: base.UnixMilli()},
+		{RecordKey: "k2", HostID: "storage", Component: "storage-primary", Level: "info", Event: "process_started", Message: "第二条", Fields: "{}", LoggedAt: base.Add(time.Minute).UnixMilli()},
+		{RecordKey: "k3", HostID: "control", Component: "monitor", Level: "error", Message: "第三条", Fields: "{}", LoggedAt: base.Add(2 * time.Minute).UnixMilli()},
 	})
 	require.NoError(t, err)
 	service := New(repos, Options{})
@@ -63,8 +63,8 @@ func TestQueryLogRecordsPagesAndValidates(t *testing.T) {
 	require.Equal(t, int32(1), withBuckets.GetBuckets()[0].GetEvents())
 	// 没有给起点时分布只统计最近 7 天，列表不受影响。
 	_, err = repos.Logs.InsertBatch(t.Context(), []domain.LogRecord{
-		{RecordKey: "old", HostID: "h", Component: "recent-test", Level: "error", Message: "八天前", Fields: "{}", LoggedAt: time.Now().Add(-8 * 24 * time.Hour).UTC()},
-		{RecordKey: "new", HostID: "h", Component: "recent-test", Level: "error", Message: "一小时前", Fields: "{}", LoggedAt: time.Now().Add(-time.Hour).UTC()},
+		{RecordKey: "old", HostID: "h", Component: "recent-test", Level: "error", Message: "八天前", Fields: "{}", LoggedAt: time.Now().Add(-8 * 24 * time.Hour).UTC().UnixMilli()},
+		{RecordKey: "new", HostID: "h", Component: "recent-test", Level: "error", Message: "一小时前", Fields: "{}", LoggedAt: time.Now().Add(-time.Hour).UTC().UnixMilli()},
 	})
 	require.NoError(t, err)
 	recent, err := service.QueryLogRecords(t.Context(), &monitorpb.QueryLogRecordsReq{Component: "recent-test", WithBuckets: true})
@@ -93,7 +93,7 @@ func TestQueryLogRecordsReportsMoreAtTheMaximumPageSize(t *testing.T) {
 	base := time.Date(2026, 11, 12, 4, 0, 0, 0, time.UTC)
 	batch := make([]domain.LogRecord, 0, store.MaxLogRecordPage+1)
 	for i := 0; i <= store.MaxLogRecordPage; i++ {
-		batch = append(batch, domain.LogRecord{RecordKey: fmt.Sprintf("k%d", i), HostID: "control", Component: "monitor", Level: "error", Message: "x", Fields: "{}", LoggedAt: base.Add(time.Duration(i) * time.Second)})
+		batch = append(batch, domain.LogRecord{RecordKey: fmt.Sprintf("k%d", i), HostID: "control", Component: "monitor", Level: "error", Message: "x", Fields: "{}", LoggedAt: base.Add(time.Duration(i) * time.Second).UnixMilli()})
 	}
 	_, err = repos.Logs.InsertBatch(t.Context(), batch)
 	require.NoError(t, err)

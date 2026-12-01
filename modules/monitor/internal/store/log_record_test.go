@@ -9,7 +9,7 @@ import (
 )
 
 func logRow(key, host, component, level, message string, at time.Time) domain.LogRecord {
-	return domain.LogRecord{RecordKey: key, HostID: host, Component: component, InstanceID: component + "@" + host, Level: level, Message: message, Caller: "pkg/file.go:1", Fields: "{}", LoggedAt: at}
+	return domain.LogRecord{RecordKey: key, HostID: host, Component: component, InstanceID: component + "@" + host, Level: level, Message: message, Caller: "pkg/file.go:1", Fields: "{}", LoggedAt: at.UTC().UnixMilli()}
 }
 
 func TestLogRecordsInsertIsIdempotentAndQueryFilters(t *testing.T) {

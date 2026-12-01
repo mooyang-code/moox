@@ -46,8 +46,8 @@ func TestSecretDAO_Create_FindByID_RoundTrip_ShouldEncryptBothValueAndExtraConfi
 	require.NoError(t, d.Create(context.Background(), secret))
 	// 调用方入参保持明文不被原地加密污染，同时回填 ID 与时间戳。
 	assert.Positive(t, secret.ID)
-	assert.False(t, secret.CreateTime.IsZero())
-	assert.False(t, secret.ModifyTime.IsZero())
+	assert.GreaterOrEqual(t, secret.CreateTime, int64(1e12))
+	assert.GreaterOrEqual(t, secret.ModifyTime, int64(1e12))
 	assert.Equal(t, "plain-secret", secret.SecretValue)
 	assert.Equal(t, `{"passphrase":"okx-secret-passphrase"}`, secret.ExtraConfig)
 
@@ -133,7 +133,8 @@ func TestSecretDAO_List_WithFilters_ShouldReturnMatches(t *testing.T) {
 }
 
 func TestSecretDAO_UpdateStatus_ValidSecret_ShouldUpdate(t *testing.T) {
-	d := NewSecretDAO(setupSecretDAOTestDB(t), testSecretKey)
+	db := setupSecretDAOTestDB(t)
+	d := NewSecretDAO(db, testSecretKey)
 	secret := sampleSecret()
 	require.NoError(t, d.Create(context.Background(), secret))
 	require.NoError(t, d.UpdateStatus(context.Background(), secret.SecretID, "inactive"))
@@ -141,6 +142,51 @@ func TestSecretDAO_UpdateStatus_ValidSecret_ShouldUpdate(t *testing.T) {
 	got, err := d.FindByID(context.Background(), secret.SecretID)
 	require.NoError(t, err)
 	assert.Equal(t, "inactive", got.Status)
+	assert.GreaterOrEqual(t, got.CreateTime, int64(1e12))
+	assert.GreaterOrEqual(t, got.ModifyTime, int64(1e12))
+
+	// c_status CHECK 约束拒绝非 active/inactive 值。
+	require.Error(t, d.UpdateStatus(context.Background(), secret.SecretID, "disabled"))
+}
+
+func TestSecretDAO_TimestampsMilliAndRangeQuery(t *testing.T) {
+	db := setupSecretDAOTestDB(t)
+	d := NewSecretDAO(db, testSecretKey)
+	ctx := context.Background()
+
+	s1 := sampleSecret()
+	s1.Name = "older"
+	require.NoError(t, d.Create(ctx, s1))
+	s2 := sampleSecret()
+	s2.Name = "newer"
+	require.NoError(t, d.Create(ctx, s2))
+
+	// 显式调整两条记录的毫秒时间戳，验证按毫秒范围查询与按 c_mtime DESC 排序一致。
+	const t1 int64 = 1700000001000
+	const t2 int64 = 1700000005000
+	require.NoError(t, db.Exec(`UPDATE t_secrets SET c_ctime = ?, c_mtime = ? WHERE c_secret_id = ?`, t1, t1, s1.SecretID).Error)
+	require.NoError(t, db.Exec(`UPDATE t_secrets SET c_ctime = ?, c_mtime = ? WHERE c_secret_id = ?`, t2, t2, s2.SecretID).Error)
+
+	var inRange []model.Secret
+	require.NoError(t, db.Where("c_mtime >= ? AND c_mtime < ?", t1+1, t2+1).Find(&inRange).Error)
+	require.Len(t, inRange, 1)
+	assert.Equal(t, s2.SecretID, inRange[0].SecretID)
+
+	rows, total, err := d.List(ctx, 0, 10, nil)
+	require.NoError(t, err)
+	require.Equal(t, int64(2), total)
+	require.Equal(t, s2.SecretID, rows[0].SecretID)
+
+	// UpdateStatus 与 Update 均写入当前 Unix 毫秒，使 s1 排到 s2 前面（无时区混写问题）。
+	require.NoError(t, d.UpdateStatus(ctx, s1.SecretID, "inactive"))
+	got1, err := d.FindByID(ctx, s1.SecretID)
+	require.NoError(t, err)
+	assert.GreaterOrEqual(t, got1.ModifyTime, int64(1e12))
+	assert.Greater(t, got1.ModifyTime, t2)
+
+	rows, _, err = d.List(ctx, 0, 10, nil)
+	require.NoError(t, err)
+	require.Equal(t, s1.SecretID, rows[0].SecretID)
 }
 
 func TestSystemSecretEncryptsExtraConfigToo(t *testing.T) {
