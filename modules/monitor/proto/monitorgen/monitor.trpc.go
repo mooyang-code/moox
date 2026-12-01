@@ -29,7 +29,11 @@ type MonitorMgrService interface {
 
 	AddNotificationChannel(ctx context.Context, req *AddNotificationChannelReq) (*AddNotificationChannelRsp, error)
 
+	UpdateNotificationChannel(ctx context.Context, req *UpdateNotificationChannelReq) (*UpdateNotificationChannelRsp, error)
+
 	DeleteNotificationChannel(ctx context.Context, req *DeleteNotificationChannelReq) (*DeleteNotificationChannelRsp, error)
+
+	SendDigest(ctx context.Context, req *SendDigestReq) (*SendDigestRsp, error)
 
 	ListHostAgents(ctx context.Context, req *ListHostAgentsReq) (*ListHostAgentsRsp, error)
 
@@ -138,6 +142,24 @@ func MonitorMgrService_AddNotificationChannel_Handler(svr interface{}, ctx conte
 	return rsp, nil
 }
 
+func MonitorMgrService_UpdateNotificationChannel_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &UpdateNotificationChannelReq{}
+	filters, err := f(req)
+	if err != nil {
+		return nil, err
+	}
+	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
+		return svr.(MonitorMgrService).UpdateNotificationChannel(ctx, reqbody.(*UpdateNotificationChannelReq))
+	}
+
+	var rsp interface{}
+	rsp, err = filters.Filter(ctx, req, handleFunc)
+	if err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
 func MonitorMgrService_DeleteNotificationChannel_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &DeleteNotificationChannelReq{}
 	filters, err := f(req)
@@ -146,6 +168,24 @@ func MonitorMgrService_DeleteNotificationChannel_Handler(svr interface{}, ctx co
 	}
 	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
 		return svr.(MonitorMgrService).DeleteNotificationChannel(ctx, reqbody.(*DeleteNotificationChannelReq))
+	}
+
+	var rsp interface{}
+	rsp, err = filters.Filter(ctx, req, handleFunc)
+	if err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func MonitorMgrService_SendDigest_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &SendDigestReq{}
+	filters, err := f(req)
+	if err != nil {
+		return nil, err
+	}
+	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
+		return svr.(MonitorMgrService).SendDigest(ctx, reqbody.(*SendDigestReq))
 	}
 
 	var rsp interface{}
@@ -326,8 +366,16 @@ var MonitorMgrServer_ServiceDesc = server.ServiceDesc{
 			Func: MonitorMgrService_AddNotificationChannel_Handler,
 		},
 		{
+			Name: "/trpc.moox.monitor.MonitorMgr/UpdateNotificationChannel",
+			Func: MonitorMgrService_UpdateNotificationChannel_Handler,
+		},
+		{
 			Name: "/trpc.moox.monitor.MonitorMgr/DeleteNotificationChannel",
 			Func: MonitorMgrService_DeleteNotificationChannel_Handler,
+		},
+		{
+			Name: "/trpc.moox.monitor.MonitorMgr/SendDigest",
+			Func: MonitorMgrService_SendDigest_Handler,
 		},
 		{
 			Name: "/trpc.moox.monitor.MonitorMgr/ListHostAgents",
@@ -390,8 +438,14 @@ func (s *UnimplementedMonitorMgr) ImportNotificationChannels(ctx context.Context
 func (s *UnimplementedMonitorMgr) AddNotificationChannel(ctx context.Context, req *AddNotificationChannelReq) (*AddNotificationChannelRsp, error) {
 	return nil, errors.New("rpc AddNotificationChannel of service MonitorMgr is not implemented")
 }
+func (s *UnimplementedMonitorMgr) UpdateNotificationChannel(ctx context.Context, req *UpdateNotificationChannelReq) (*UpdateNotificationChannelRsp, error) {
+	return nil, errors.New("rpc UpdateNotificationChannel of service MonitorMgr is not implemented")
+}
 func (s *UnimplementedMonitorMgr) DeleteNotificationChannel(ctx context.Context, req *DeleteNotificationChannelReq) (*DeleteNotificationChannelRsp, error) {
 	return nil, errors.New("rpc DeleteNotificationChannel of service MonitorMgr is not implemented")
+}
+func (s *UnimplementedMonitorMgr) SendDigest(ctx context.Context, req *SendDigestReq) (*SendDigestRsp, error) {
+	return nil, errors.New("rpc SendDigest of service MonitorMgr is not implemented")
 }
 func (s *UnimplementedMonitorMgr) ListHostAgents(ctx context.Context, req *ListHostAgentsReq) (*ListHostAgentsRsp, error) {
 	return nil, errors.New("rpc ListHostAgents of service MonitorMgr is not implemented")
@@ -436,7 +490,11 @@ type MonitorMgrClientProxy interface {
 
 	AddNotificationChannel(ctx context.Context, req *AddNotificationChannelReq, opts ...client.Option) (rsp *AddNotificationChannelRsp, err error)
 
+	UpdateNotificationChannel(ctx context.Context, req *UpdateNotificationChannelReq, opts ...client.Option) (rsp *UpdateNotificationChannelRsp, err error)
+
 	DeleteNotificationChannel(ctx context.Context, req *DeleteNotificationChannelReq, opts ...client.Option) (rsp *DeleteNotificationChannelRsp, err error)
+
+	SendDigest(ctx context.Context, req *SendDigestReq, opts ...client.Option) (rsp *SendDigestRsp, err error)
 
 	ListHostAgents(ctx context.Context, req *ListHostAgentsReq, opts ...client.Option) (rsp *ListHostAgentsRsp, err error)
 
@@ -564,6 +622,26 @@ func (c *MonitorMgrClientProxyImpl) AddNotificationChannel(ctx context.Context, 
 	return rsp, nil
 }
 
+func (c *MonitorMgrClientProxyImpl) UpdateNotificationChannel(ctx context.Context, req *UpdateNotificationChannelReq, opts ...client.Option) (*UpdateNotificationChannelRsp, error) {
+	ctx, msg := codec.WithCloneMessage(ctx)
+	defer codec.PutBackMessage(msg)
+	msg.WithClientRPCName("/trpc.moox.monitor.MonitorMgr/UpdateNotificationChannel")
+	msg.WithCalleeServiceName(MonitorMgrServer_ServiceDesc.ServiceName)
+	msg.WithCalleeApp("moox")
+	msg.WithCalleeServer("monitor")
+	msg.WithCalleeService("MonitorMgr")
+	msg.WithCalleeMethod("UpdateNotificationChannel")
+	msg.WithSerializationType(codec.SerializationTypePB)
+	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
+	callopts = append(callopts, c.opts...)
+	callopts = append(callopts, opts...)
+	rsp := &UpdateNotificationChannelRsp{}
+	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
 func (c *MonitorMgrClientProxyImpl) DeleteNotificationChannel(ctx context.Context, req *DeleteNotificationChannelReq, opts ...client.Option) (*DeleteNotificationChannelRsp, error) {
 	ctx, msg := codec.WithCloneMessage(ctx)
 	defer codec.PutBackMessage(msg)
@@ -578,6 +656,26 @@ func (c *MonitorMgrClientProxyImpl) DeleteNotificationChannel(ctx context.Contex
 	callopts = append(callopts, c.opts...)
 	callopts = append(callopts, opts...)
 	rsp := &DeleteNotificationChannelRsp{}
+	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func (c *MonitorMgrClientProxyImpl) SendDigest(ctx context.Context, req *SendDigestReq, opts ...client.Option) (*SendDigestRsp, error) {
+	ctx, msg := codec.WithCloneMessage(ctx)
+	defer codec.PutBackMessage(msg)
+	msg.WithClientRPCName("/trpc.moox.monitor.MonitorMgr/SendDigest")
+	msg.WithCalleeServiceName(MonitorMgrServer_ServiceDesc.ServiceName)
+	msg.WithCalleeApp("moox")
+	msg.WithCalleeServer("monitor")
+	msg.WithCalleeService("MonitorMgr")
+	msg.WithCalleeMethod("SendDigest")
+	msg.WithSerializationType(codec.SerializationTypePB)
+	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
+	callopts = append(callopts, c.opts...)
+	callopts = append(callopts, opts...)
+	rsp := &SendDigestRsp{}
 	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
 		return nil, err
 	}

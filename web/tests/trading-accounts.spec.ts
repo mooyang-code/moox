@@ -16,19 +16,31 @@ const field = (scope: Locator, label: string) =>
     .locator("input")
     .first();
 
-const detailTab = (page: Page, label: string) => page.locator(".detail-tabs").getByRole("tab", { name: label, exact: true });
+const detailTab = (page: Page, label: string) =>
+  page.getByRole("tablist", { name: "账户详情" }).getByRole("tab", { name: label, exact: true });
 
 async function openDetail(page: Page, id: string, tab = "") {
   await page.goto(`/#/trading/accounts/${id}${tab ? `?tab=${tab}` : ""}`);
 }
 
 const listTab = (page: Page, label: string) =>
-  page.getByRole("tablist", { name: "交易账户" }).getByRole("tab", { name: new RegExp(`^${label}`) });
+  page.getByRole("tablist", { name: "交易账户" }).getByRole("tab", { name: label, exact: true });
 
-test("三个环境各一个菜单，组合账户、执行账户分两个子页签，执行账户显示市场和所属组合", async ({ page }) => {
+test("三个环境各一个菜单，组合账户、执行账户、标签对比与净敞口分四个子页签，执行账户显示市场和所属组合", async ({ page }) => {
   await page.goto("/#/trading/paper");
-  await expect(page.locator(".list-count")).toContainText("模拟账户");
-  for (const title of ["组合账户", "交易所", "关联策略", "自动执行", "权益", "近 24 小时", "持仓", "就绪"]) {
+  await expect(page.getByText(/模拟账户，共 \d+ 个组合账户/)).toBeVisible();
+  for (const title of [
+    "组合账户",
+    "交易所",
+    "关联策略",
+    "自动执行",
+    "权益",
+    "单位净值",
+    "收益率（1d / 7d / 30d / 全部）",
+    "标签",
+    "持仓",
+    "就绪"
+  ]) {
     await expect(page.getByRole("columnheader", { name: title, exact: true })).toBeVisible();
   }
   await expect(page.getByText("默认策略模拟组合")).toBeVisible();
@@ -42,15 +54,25 @@ test("三个环境各一个菜单，组合账户、执行账户分两个子页�
   await expect(page.getByText("币安模拟").first()).toBeVisible();
   await expect(page.getByText("币安 · 现货、永续")).toBeVisible();
   await expect(page.getByRole("row", { name: /OKX 模拟（未加入）/ }).getByText("未加入", { exact: true })).toBeVisible();
+  await listTab(page, "标签对比").click();
+  await expect(page).toHaveURL(/list=tags/);
+  await expect(page.getByText("趋势组").first()).toBeVisible();
+  await listTab(page, "净敞口").click();
+  await expect(page).toHaveURL(/list=exposure/);
+  const btcRow = page.getByRole("row", { name: /BTC/ }).first();
+  await expect(btcRow).toBeVisible();
+  await expect(btcRow).toContainText("+44,800.00");
+  await expect(btcRow).toContainText("超阈值");
+  await expect(btcRow).toContainText("1 个");
   await listTab(page, "组合账户").click();
   await expect(page).toHaveURL(/#\/trading\/paper$/);
 
   await page.goto("/#/trading/testnet");
-  await expect(page.locator(".list-count")).toContainText("测试账户");
+  await expect(page.getByText(/测试账户，共 \d+ 个组合账户/)).toBeVisible();
   await expect(page.getByText("测试网组合")).toBeVisible();
   await expect(page.getByText("默认策略模拟组合")).toHaveCount(0);
   await page.goto("/#/trading/live");
-  await expect(page.locator(".list-count")).toContainText("实盘账户");
+  await expect(page.getByText(/实盘账户，共 \d+ 个组合账户/)).toBeVisible();
   await expect(page.getByText("生产组合")).toBeVisible();
 });
 
@@ -122,7 +144,7 @@ test("新建模拟账户四步，测试网和生产环境也可选，请求带�
   });
 });
 
-test("详情页六个页签用 ?tab= 直达，切换页签不重建页面", async ({ page }) => {
+test("详情页七个页签用 ?tab= 直达，切换页签不重建页面", async ({ page }) => {
   await openDetail(page, "la-paper-1");
   await expect(page.getByRole("heading", { name: "默认策略模拟组合" })).toBeVisible();
   await expect(page.getByText("动量轮动").first()).toBeVisible();
@@ -132,6 +154,7 @@ test("详情页六个页签用 ?tab= 直达，切换页签不重建页面", asyn
     ["orders", "订单"],
     ["fills", "成交"],
     ["ledger", "资金流水"],
+    ["cashflows", "出入金"],
     ["settings", "成员与设置"]
   ]) {
     await detailTab(page, label).click();
@@ -204,15 +227,12 @@ test("1280 宽时组合和执行账户列表的每一列都保持自己的宽度
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto("/#/trading/paper");
   await expect(page.getByText("默认策略模拟组合")).toBeVisible();
-  const cols = await page
+  const widths = await page
     .locator(".tx-accounts th.arco-table-th")
-    .evaluateAll(items =>
-      items.map(item => ({ title: item.textContent?.trim() ?? "", width: item.getBoundingClientRect().width }))
-    );
-  const namedCols = cols.filter(col => col.title.length > 0);
-  expect(namedCols.length).toBeGreaterThanOrEqual(8);
-  // 每一数据列至少 60 像素（末列为 44px 的进入箭头列）；关联策略列有自己的宽度
-  for (const col of namedCols) expect(col.width, `列「${col.title}」过窄`).toBeGreaterThanOrEqual(60);
+    .evaluateAll(items => items.filter(item => item.textContent?.trim()).map(item => item.getBoundingClientRect().width));
+  expect(widths.length).toBeGreaterThanOrEqual(11);
+  // 每一列有标题的数据列至少 60 像素；关联策略列有自己的宽度
+  for (const width of widths) expect(width).toBeGreaterThanOrEqual(60);
   const strategy = await page.getByRole("columnheader", { name: "关联策略", exact: true }).boundingBox();
   expect(strategy?.width).toBeGreaterThanOrEqual(190);
   await expect(page.getByText("动量轮动")).toBeVisible();

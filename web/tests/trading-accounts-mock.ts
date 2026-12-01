@@ -90,8 +90,16 @@ const logicals = [
     readiness_reasons: [],
     members: [{ trading_account_id: "ta-paper-1", enabled: true, priority: 1 }],
     position_count: 2,
+    total_equity: "100850.12",
     equity_change_24h: "850.12",
-    equity_change_pct_24h: "0.0085012"
+    equity_change_pct_24h: "0.0085012",
+    current_nav: "1.008501",
+    return_1d: "0.0085012",
+    return_7d: "0.021",
+    return_30d: "0.045",
+    return_all: "0.045",
+    tag_ids: ["tag-trend"],
+    pending_cashflow_count: 0
   },
   {
     logical_account_id: "la-paper-manual",
@@ -302,13 +310,104 @@ async function gateway(route: Route) {
           ]
         })
       });
-    case "QueryEquityCurve":
+    case "GetPortfolioPerformance":
       return route.fulfill({
         json: ok({
-          points: [
-            { bucket_time: String(NOW - 80_000_000), equity: "100000" },
-            { bucket_time: String(NOW - 1_000_000), equity: "100850.12" }
+          settlement_asset: "USDT",
+          btc_denominated: Boolean(body.btc_denominated),
+          current_nav: "1.008501",
+          current_equity: "100850.12",
+          window_return: "0.0085012",
+          window_net_pnl: "850.12",
+          pending_cashflow_count: 0,
+          drawdown_warning_threshold: "0.15",
+          drawdown_exceeds_threshold: false,
+          curve: [
+            {
+              bucket_time: String(NOW - 80_000_000),
+              equity: "100000",
+              nav: "1.000000",
+              basis_reset: false
+            },
+            {
+              bucket_time: String(NOW - 1_000_000),
+              equity: "100850.12",
+              nav: "1.008501",
+              basis_reset: false
+            }
+          ],
+          underwater: [
+            { time: String(NOW - 80_000_000), drawdown: "0" },
+            { time: String(NOW - 1_000_000), drawdown: "0" }
+          ],
+          cashflows: [],
+          period_returns: [{ period: "1d", return_rate: "0.0085012", net_pnl: "850.12" }],
+          metrics: {
+            trading_days: 2,
+            insufficient_sample_reason: "历史不足 30 个交易日，暂不计算年化与风险调整比率",
+            current_drawdown: "0",
+            max_drawdown: "0"
+          }
+        })
+      });
+    case "ListPortfolioTags":
+      return route.fulfill({
+        json: ok({
+          tags: [
+            {
+              tag_id: "tag-trend",
+              space_id: "space-1",
+              name: "趋势组",
+              description: "趋势策略组合",
+              color: "#165dff",
+              logical_account_ids: ["la-paper-1"],
+              environment: 3,
+              settlement_asset: "USDT"
+            }
           ]
+        })
+      });
+    case "ListCashflows":
+      return route.fulfill({ json: ok({ cashflows: [] }) });
+    case "ListDigestSchedules":
+      return route.fulfill({ json: ok({ schedules: [] }) });
+    case "QueryCrossAccountExposure":
+      return route.fulfill({
+        json: ok({
+          environment: 3,
+          settlement_asset: "USDT",
+          logical_account_count: 1,
+          total_equity: "100850.12",
+          total_equity_incomplete: false,
+          concentration_threshold: "0.3",
+          items: [
+            {
+              asset: "BTC",
+              signed_quantity: "0.7",
+              net_notional: "44800",
+              gross_notional: "44800",
+              long_notional: "44800",
+              short_notional: "0",
+              logical_account_count: 1,
+              logical_account_ids: ["la-paper-1"],
+              equity_ratio: "0.4442",
+              exceeds_threshold: true,
+              valuation_incomplete: false
+            }
+          ]
+        })
+      });
+    case "QueryPositionPnlLeaders":
+      return route.fulfill({
+        json: ok({
+          environment: 3,
+          settlement_asset: "USDT",
+          window_hours: 24,
+          as_of: String(NOW),
+          note: "估算值不含窗口内已平仓部分",
+          gainers: [],
+          losers: [],
+          skipped_assets: []
         })
       });
     case "ListOrders": {

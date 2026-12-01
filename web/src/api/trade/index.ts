@@ -19,16 +19,24 @@ import type {
   AccountResponse,
   AddLogicalAccountMemberReq,
   BlockedInstrument,
+  Cashflow,
+  CreateManualCashflowReq,
+  CreatePortfolioTagReq,
   CreateTradingAccountReq,
   CreateLogicalAccountReq,
+  DigestSchedule,
   TradingAccount,
   ExchangeInspection,
   ExecutionCapabilities,
-  EquityPoint,
   Fill,
+  GetPortfolioPerformanceReq,
+  GetPortfolioPerformanceRsp,
+  GetPositionAssetDetailReq,
+  GetPositionAssetDetailRsp,
   InspectExchangeCredentialReq,
   LedgerEntry,
   ListAccountLedgerReq,
+  ListCashflowsReq,
   ListOperatorActionsReq,
   ListTradingAccountsReq,
   ListFillsReq,
@@ -42,6 +50,12 @@ import type {
   Order,
   Page,
   PageResult,
+  PortfolioTag,
+  QueryCrossAccountExposureReq,
+  QueryCrossAccountExposureRsp,
+  QueryPositionPnlLeadersReq,
+  QueryPositionPnlLeadersRsp,
+  SetPortfolioTagMembersReq,
   SubmitOrderReq,
   Position,
   ShadowTarget,
@@ -49,9 +63,13 @@ import type {
   SummarizeAccountPnlRsp,
   TargetLane,
   TradableInstrument,
+  TriggerDigestNowRsp,
   RetInfo,
   UnblockInstrumentReq,
-  UpdateTradingAccountReq
+  UpdateCashflowReq,
+  UpdatePortfolioTagReq,
+  UpdateTradingAccountReq,
+  UpsertDigestScheduleReq
 } from "./types";
 
 export * from "./types";
@@ -123,15 +141,6 @@ export function listTradableInstruments(trading_account_id: string) {
     "ListTradableInstruments",
     { trading_account_id }
   );
-}
-
-export function queryEquityCurve(req: {
-  trading_account_id?: string;
-  logical_account_id?: string;
-  start_time?: string;
-  end_time?: string;
-}) {
-  return call<typeof req, { ret_info: RetInfo; points: EquityPoint[] }>("trade", "QueryEquityCurve", req);
 }
 
 /** 从交易所即查资金流水（手续费、资金费、已实现盈亏、划转等），按时间倒序 */
@@ -283,6 +292,105 @@ export function listOperatorActions(req: ListOperatorActionsReq) {
     req
   );
 }
+
+// ===== 组合绩效与现金流（一期 1A） =====
+
+export function getPortfolioPerformance(req: GetPortfolioPerformanceReq) {
+  return call<GetPortfolioPerformanceReq, GetPortfolioPerformanceRsp>("trade", "GetPortfolioPerformance", req);
+}
+
+export function listCashflows(req: ListCashflowsReq = {}) {
+  return call<ListCashflowsReq, { ret_info: RetInfo; cashflows?: Cashflow[] }>("trade", "ListCashflows", req);
+}
+
+export function createManualCashflow(req: CreateManualCashflowReq) {
+  return call<CreateManualCashflowReq, { ret_info: RetInfo; cashflow: Cashflow }>("trade", "CreateManualCashflow", req);
+}
+
+export function updateCashflow(req: UpdateCashflowReq) {
+  return call<UpdateCashflowReq, { ret_info: RetInfo; cashflow: Cashflow }>("trade", "UpdateCashflow", req);
+}
+
+// ===== 组合标签与跨账户净敞口 =====
+
+export function listPortfolioTags() {
+  return call<Record<string, never>, { ret_info: RetInfo; tags?: PortfolioTag[] }>("trade", "ListPortfolioTags", {});
+}
+
+export function createPortfolioTag(req: CreatePortfolioTagReq) {
+  return call<CreatePortfolioTagReq, { ret_info: RetInfo; tag: PortfolioTag }>("trade", "CreatePortfolioTag", req);
+}
+
+export function updatePortfolioTag(req: UpdatePortfolioTagReq) {
+  return call<UpdatePortfolioTagReq, { ret_info: RetInfo; tag: PortfolioTag }>("trade", "UpdatePortfolioTag", req);
+}
+
+export function deletePortfolioTag(tag_id: string) {
+  return call<{ tag_id: string }, { ret_info: RetInfo }>("trade", "DeletePortfolioTag", { tag_id });
+}
+
+export function setPortfolioTagMembers(req: SetPortfolioTagMembersReq) {
+  return call<SetPortfolioTagMembersReq, { ret_info: RetInfo; tag: PortfolioTag }>("trade", "SetPortfolioTagMembers", req);
+}
+
+export function queryCrossAccountExposure(req: QueryCrossAccountExposureReq) {
+  return call<QueryCrossAccountExposureReq, QueryCrossAccountExposureRsp>("trade", "QueryCrossAccountExposure", req);
+}
+
+// ===== 加密货币盈亏贡献榜与 K 线持仓复盘 =====
+
+export function queryPositionPnlLeaders(req: QueryPositionPnlLeadersReq) {
+  return call<QueryPositionPnlLeadersReq, QueryPositionPnlLeadersRsp>("trade", "QueryPositionPnlLeaders", req);
+}
+
+export function getPositionAssetDetail(req: GetPositionAssetDetailReq) {
+  return call<GetPositionAssetDetailReq, GetPositionAssetDetailRsp>("trade", "GetPositionAssetDetail", req);
+}
+
+// ===== 资产日报计划 =====
+
+export function listDigestSchedules() {
+  return call<Record<string, never>, { ret_info: RetInfo; schedules?: DigestSchedule[] }>("trade", "ListDigestSchedules", {});
+}
+
+export function upsertDigestSchedule(req: UpsertDigestScheduleReq) {
+  return call<UpsertDigestScheduleReq, { ret_info: RetInfo; schedule: DigestSchedule }>("trade", "UpsertDigestSchedule", req);
+}
+
+export function deleteDigestSchedule(schedule_id: string) {
+  return call<{ schedule_id: string }, { ret_info: RetInfo }>("trade", "DeleteDigestSchedule", { schedule_id });
+}
+
+export function triggerDigestNow(schedule_id: string) {
+  return call<{ schedule_id: string }, TriggerDigestNowRsp>("trade", "TriggerDigestNow", { schedule_id });
+}
+
+export const cashflowSourceLabels: Record<string, string> = {
+  MEMBER_JOIN: "成员加入",
+  MEMBER_LEAVE: "成员移出",
+  MEMBER_ENABLE: "成员启用",
+  MEMBER_DISABLE: "成员停用",
+  SETTINGS_ADJUST: "资金设置变更",
+  MANUAL: "手工补录",
+  EXCHANGE_DEPOSIT: "交易所充值",
+  EXCHANGE_WITHDRAW: "交易所提现",
+  EXCHANGE_TRANSFER: "交易所划转",
+  JUMP_SUSPECT: "疑似出入金跳变"
+};
+
+export const cashflowStatusLabels: Record<string, string> = {
+  CONFIRMED: "已确认",
+  PENDING_REVIEW: "待核对",
+  IGNORED: "已忽略"
+};
+
+export const valuationSourceLabels: Record<string, string> = {
+  SETTLEMENT_PARITY: "结算币等值",
+  SNAPSHOT: "成员快照估值",
+  EXCHANGE_KLINE: "历史 K 线折算",
+  CURRENT_FALLBACK: "当前价兜底（请复核）",
+  MANUAL_INPUT: "手工录入"
+};
 
 /** 交易所的中文名，按接口里的小写取值取。 */
 export const exchangeLabels: Record<string, string> = {

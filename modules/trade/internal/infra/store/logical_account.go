@@ -445,8 +445,24 @@ func (s *Store) ListLogicalAccountMembers(
 	logicalAccountID string,
 	includeDisabled bool,
 ) ([]LogicalAccountMemberRecord, error) {
-	query := s.db.WithContext(ctx).
-		Where("c_space_id = ? AND c_logical_account_id = ?", spaceID, logicalAccountID)
+	return listLogicalAccountMembers(s.db.WithContext(ctx), spaceID, logicalAccountID, includeDisabled)
+}
+
+func (tx *Tx) ListLogicalAccountMembers(
+	spaceID string,
+	logicalAccountID string,
+	includeDisabled bool,
+) ([]LogicalAccountMemberRecord, error) {
+	return listLogicalAccountMembers(tx.db, spaceID, logicalAccountID, includeDisabled)
+}
+
+func listLogicalAccountMembers(
+	db *gorm.DB,
+	spaceID string,
+	logicalAccountID string,
+	includeDisabled bool,
+) ([]LogicalAccountMemberRecord, error) {
+	query := db.Where("c_space_id = ? AND c_logical_account_id = ?", spaceID, logicalAccountID)
 	if !includeDisabled {
 		query = query.Where("c_enabled = 1")
 	}
