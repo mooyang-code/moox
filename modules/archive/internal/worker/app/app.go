@@ -80,6 +80,9 @@ type App struct {
 	opts Options
 
 	mu sync.Mutex
+	// hbMu 串行化 heartbeatOnce：确保任意时刻至多一个心跳在途，且首次成功置位 lastHeartbeatOK 后
+	// 不会再有滞后的 just_started=true 心跳到达 mgr 把刚领到的新运行误收回。
+	hbMu sync.Mutex
 	// schedMu 串行化 ScheduleOnce（主循环只有一个调度协程，此锁用于保护测试或并发触发）。
 	schedMu         sync.Mutex
 	lastHeartbeatOK time.Time
@@ -304,6 +307,9 @@ func (a *App) probeOnce(ctx context.Context) {
 
 // heartbeatOnce 发送一次心跳。includeTasks 为真时（每日维护对账）向 mgr 请求当前全部任务并返回（键 "space/dataset"，值 task_id）；心跳失败返回 nil。
 func (a *App) heartbeatOnce(ctx context.Context, includeTasks bool) map[string]string {
+	a.hbMu.Lock()
+	defer a.hbMu.Unlock()
+
 	cfg := a.opts.Config
 	total, used, free, derr := a.opts.DiskUsage(cfg.Worker.RootDir)
 	a.mu.Lock()
@@ -518,22 +524,24 @@ func (a *App) ScheduleOnce(ctx context.Context, followDue bool) {
 			tasks := append([]*archivepb.FollowTask(nil), listRsp.GetTasks()...)
 			// 按上次本地跟随的开始时刻从早到晚排，未跟随过的排最前，防止长重读任务饿死其余短任务。
 			a.mu.Lock()
-			lastStart := make(map[string]time.Time, len(tasks))
-			for _, task := range tasks {
-				spec := task.GetTask()
-				key := spec.GetSpaceId() + "/" + spec.GetDatasetId()
-				lastStart[key] = a.lastFollowStart[key]
-			}
-			sort.Slice(tasks, func(i, j int) bool {
-				si, sj := tasks[i].GetTask(), tasks[j].GetTask()
-				ki, kj := si.GetSpaceId()+"/"+si.GetDatasetId(), sj.GetSpaceId()+"/"+sj.GetDatasetId()
-				ti, tj := lastStart[ki], lastStart[kj]
-				if !ti.Equal(tj) {
-					return ti.Before(tj)
+			if !a.maintaining {
+				lastStart := make(map[string]time.Time, len(tasks))
+				for _, task := range tasks {
+					spec := task.GetTask()
+					key := spec.GetSpaceId() + "/" + spec.GetDatasetId()
+					lastStart[key] = a.lastFollowStart[key]
 				}
-				return ki < kj
-			})
-			a.pendingFollow = tasks
+				sort.Slice(tasks, func(i, j int) bool {
+					si, sj := tasks[i].GetTask(), tasks[j].GetTask()
+					ki, kj := si.GetSpaceId()+"/"+si.GetDatasetId(), sj.GetSpaceId()+"/"+sj.GetDatasetId()
+					ti, tj := lastStart[ki], lastStart[kj]
+					if !ti.Equal(tj) {
+						return ti.Before(tj)
+					}
+					return ki < kj
+				})
+				a.pendingFollow = tasks
+			}
 			a.mu.Unlock()
 		}
 	}
@@ -920,6 +928,7 @@ func (a *App) untilMaintenance() time.Duration {
 func (a *App) maintainOnce(ctx context.Context) {
 	a.mu.Lock()
 	a.maintaining = true
+	a.pendingFollow = nil
 	a.mu.Unlock()
 	a.notifySlot()
 	defer func() {
@@ -938,6 +947,10 @@ func (a *App) maintainOnce(ctx context.Context) {
 			return
 		}
 	}
+	// 清空维护前可能残留的 pendingFollow，避免对账删除已删/重建任务后，退出维护立刻派发陈旧跟随又把暂存状态重建回来。
+	a.mu.Lock()
+	a.pendingFollow = nil
+	a.mu.Unlock()
 	// 用这次心跳自己的结果：缓存的旧列表可能早已过时；只在对账时请求任务列表，常规 10s 心跳不查任务表。
 	if keep := a.heartbeatOnce(ctx, true); keep == nil {
 		log.Warnf("archive worker maintenance: 没有拿到当前任务列表，跳过对账")
