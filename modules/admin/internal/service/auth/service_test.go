@@ -67,7 +67,10 @@ func TestUserDAO_CRUD(t *testing.T) {
 	got, err = d.GetUserByID(context.Background(), "user-1")
 	require.NoError(t, err)
 	assert.Equal(t, "10.0.0.1", got.LastLoginIP)
-	assert.NotNil(t, got.LastLoginAt)
+	require.NotNil(t, got.LastLoginAt)
+	assert.GreaterOrEqual(t, *got.LastLoginAt, int64(1e12))
+	assert.GreaterOrEqual(t, got.CreatedAt, int64(1e12))
+	assert.GreaterOrEqual(t, got.UpdatedAt, int64(1e12))
 }
 
 func TestSessionStore_Lifecycle(t *testing.T) {
@@ -120,12 +123,12 @@ func TestContextAndSafeUserInfoHelpers(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "用户ID未在上下文中找到")
 
-	created := time.Date(2026, 11, 24, 8, 0, 0, 123_000_000, time.UTC)
-	lastLogin := created.Add(time.Hour)
+	created := time.Date(2026, 11, 24, 8, 0, 0, 123_000_000, time.UTC).UnixMilli()
+	lastLogin := created + time.Hour.Milliseconds()
 	info := BuildSafeUserInfo(&User{UserID: "user-1", Username: "<script>alert(1)</script>", CreatedAt: created, LastLoginAt: &lastLogin, LastLoginIP: "127.0.0.1"})
 	assert.NotContains(t, info.GetUsername(), "<script>")
-	assert.Equal(t, created.UnixMilli(), info.GetCreatedAt())
-	assert.Equal(t, lastLogin.UnixMilli(), info.GetLastLoginAt())
+	assert.Equal(t, created, info.GetCreatedAt())
+	assert.Equal(t, lastLogin, info.GetLastLoginAt())
 	assert.Zero(t, BuildSafeUserInfo(&User{UserID: "u2", Username: "a", CreatedAt: created}).GetLastLoginAt())
 
 	assert.NoError(t, ValidateStringFormat("abc123", "用户名"))
@@ -148,7 +151,8 @@ func newLoginFixture(t *testing.T) *loginFixture {
 	t.Helper()
 	passwordHash, err := mooxsecurity.HashPassword(testPassword)
 	require.NoError(t, err)
-	db := setupUserTestDB(t, &User{UserID: "user-login-1", Username: "admin", PasswordHash: passwordHash, CreatedAt: time.Now(), UpdatedAt: time.Now()})
+	nowMs := time.Now().UnixMilli()
+	db := setupUserTestDB(t, &User{UserID: "user-login-1", Username: "admin", PasswordHash: passwordHash, CreatedAt: nowMs, UpdatedAt: nowMs})
 	sessions, err := NewSessionStore(24 * time.Hour)
 	require.NoError(t, err)
 	f := &loginFixture{now: time.Unix(1_800_000_000, 0)}

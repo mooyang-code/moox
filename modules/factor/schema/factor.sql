@@ -1,5 +1,8 @@
 PRAGMA foreign_keys = ON;
 
+-- 审计与运维时间列（c_ctime、c_mtime、c_submitted_at、c_heartbeat_at）统一存 Unix 毫秒整数（INTEGER）；
+-- 周期时间列（c_period、c_start_time、c_end_time、c_progress_time）与 Storage 对齐，存 Unix 秒整数。
+
 -- 因子计算任务：一个源数据集和频率，产出一个结果数据集。c_name 直接用作 Storage 结果数据集的名称
 CREATE TABLE IF NOT EXISTS t_factor_tasks (
     c_task_id TEXT NOT NULL PRIMARY KEY,
@@ -11,8 +14,8 @@ CREATE TABLE IF NOT EXISTS t_factor_tasks (
     -- 关联的策略实例：独占、永久，写入后不能修改或清空；空串表示还没有关联
     c_bound_instance_id TEXT NOT NULL DEFAULT '',
     c_status TEXT NOT NULL DEFAULT 'pending',
-    c_ctime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    c_mtime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
+    c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     CHECK (c_status IN ('pending', 'enabled', 'disabled')),
     UNIQUE (c_result_dataset_id),
     UNIQUE (c_space_id, c_name)
@@ -25,7 +28,7 @@ AFTER UPDATE OF c_name, c_source_dataset_id, c_freq, c_result_dataset_id, c_boun
 FOR EACH ROW
 WHEN NEW.c_mtime = OLD.c_mtime
 BEGIN
-    UPDATE t_factor_tasks SET c_mtime = CURRENT_TIMESTAMP WHERE c_task_id = OLD.c_task_id;
+    UPDATE t_factor_tasks SET c_mtime = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE c_task_id = OLD.c_task_id;
 END;
 
 -- 因子分类（例如动量类、波动类）：只是元数据，用于因子库查找与按类展示
@@ -33,8 +36,8 @@ CREATE TABLE IF NOT EXISTS t_factor_categories (
     c_category_id TEXT NOT NULL PRIMARY KEY,
     c_name TEXT NOT NULL,
     c_sort_order INTEGER NOT NULL DEFAULT 0,
-    c_ctime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    c_mtime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
+    c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))
 );
 
 INSERT OR IGNORE INTO t_factor_categories (c_category_id, c_name, c_sort_order)
@@ -45,7 +48,7 @@ AFTER UPDATE ON t_factor_categories
 FOR EACH ROW
 WHEN NEW.c_mtime = OLD.c_mtime
 BEGIN
-    UPDATE t_factor_categories SET c_mtime = CURRENT_TIMESTAMP WHERE c_category_id = OLD.c_category_id;
+    UPDATE t_factor_categories SET c_mtime = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE c_category_id = OLD.c_category_id;
 END;
 
 -- 因子定义：只描述算法，与因子任务无关，无运行状态。c_spec 是表达式定义文本（YAML），
@@ -57,8 +60,8 @@ CREATE TABLE IF NOT EXISTS t_factor_defs (
     c_spec TEXT NOT NULL,
     c_spec_hash TEXT NOT NULL,
     c_allow_partial_universe INTEGER NOT NULL DEFAULT 0,
-    c_ctime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    c_mtime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
+    c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     CHECK (c_allow_partial_universe IN (0, 1)),
     FOREIGN KEY (c_category_id) REFERENCES t_factor_categories (c_category_id) ON DELETE RESTRICT
 );
@@ -70,7 +73,7 @@ AFTER UPDATE ON t_factor_defs
 FOR EACH ROW
 WHEN NEW.c_mtime = OLD.c_mtime
 BEGIN
-    UPDATE t_factor_defs SET c_mtime = CURRENT_TIMESTAMP WHERE c_factor_id = OLD.c_factor_id;
+    UPDATE t_factor_defs SET c_mtime = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE c_factor_id = OLD.c_factor_id;
 END;
 
 -- 因子任务成员：定义在某个因子任务中的运行实例，身份是任务内唯一的成员键（因子 ID 加参数段），启停状态属于成员。
@@ -83,8 +86,8 @@ CREATE TABLE IF NOT EXISTS t_factor_task_members (
     c_status TEXT NOT NULL DEFAULT 'disabled',
     -- 固定参数，或可变成员的默认参数：加成员时的完整参数（规范 JSON），之后不变
     c_params TEXT NOT NULL DEFAULT '{}',
-    c_ctime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    c_mtime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
+    c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     CHECK (c_kind IN ('fixed', 'var')),
     CHECK (c_status IN ('enabled', 'disabled')),
     FOREIGN KEY (c_task_id) REFERENCES t_factor_tasks (c_task_id),
@@ -104,7 +107,7 @@ AFTER UPDATE ON t_factor_task_members
 FOR EACH ROW
 WHEN NEW.c_mtime = OLD.c_mtime
 BEGIN
-    UPDATE t_factor_task_members SET c_mtime = CURRENT_TIMESTAMP WHERE c_task_id = OLD.c_task_id AND c_member_key = OLD.c_member_key;
+    UPDATE t_factor_task_members SET c_mtime = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE c_task_id = OLD.c_task_id AND c_member_key = OLD.c_member_key;
 END;
 
 -- 可变成员最近一次被接受的提交：运行状态，不属于配置（目录同步、目录指纹都不看它），只有一格，不保留提交历史。
@@ -115,7 +118,7 @@ CREATE TABLE IF NOT EXISTS t_factor_member_params (
     c_params TEXT NOT NULL DEFAULT '{}',
     c_period INTEGER NOT NULL DEFAULT 0,
     c_request_id TEXT NOT NULL DEFAULT '',
-    c_submitted_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    c_submitted_at INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     FOREIGN KEY (c_task_id, c_member_key) REFERENCES t_factor_task_members (c_task_id, c_member_key) ON DELETE CASCADE,
     PRIMARY KEY (c_task_id, c_member_key)
 );
@@ -136,8 +139,8 @@ CREATE TABLE IF NOT EXISTS t_factor_recalc_jobs (
     c_default_filled_json TEXT NOT NULL DEFAULT '{}',
     -- 避让频率（规范写法，如 1m,5m；none 表示不避让）：执行时避开这些频率的策略收线时刻，见 packages/avoidwin
     c_avoid TEXT NOT NULL DEFAULT '',
-    c_ctime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    c_mtime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
+    c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     CHECK (c_status IN ('queued', 'running', 'succeeded', 'failed', 'cancelled')),
     CHECK (c_end_time > c_start_time),
     FOREIGN KEY (c_task_id) REFERENCES t_factor_tasks (c_task_id) ON DELETE CASCADE
@@ -151,15 +154,15 @@ AFTER UPDATE ON t_factor_recalc_jobs
 FOR EACH ROW
 WHEN NEW.c_mtime = OLD.c_mtime
 BEGIN
-    UPDATE t_factor_recalc_jobs SET c_mtime = CURRENT_TIMESTAMP WHERE c_job_id = OLD.c_job_id;
+    UPDATE t_factor_recalc_jobs SET c_mtime = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE c_job_id = OLD.c_job_id;
 END;
 
 -- 自定义算子（wasm UDF）：名称指向当前启用的版本，空串表示还没有启用
 CREATE TABLE IF NOT EXISTS t_factor_udfs (
     c_name TEXT NOT NULL PRIMARY KEY,
     c_active_hash TEXT NOT NULL DEFAULT '',
-    c_ctime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    c_mtime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
+    c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))
 );
 
 CREATE TRIGGER IF NOT EXISTS trg_t_factor_udfs_mtime
@@ -167,7 +170,7 @@ AFTER UPDATE ON t_factor_udfs
 FOR EACH ROW
 WHEN NEW.c_mtime = OLD.c_mtime
 BEGIN
-    UPDATE t_factor_udfs SET c_mtime = CURRENT_TIMESTAMP WHERE c_name = OLD.c_name;
+    UPDATE t_factor_udfs SET c_mtime = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE c_name = OLD.c_name;
 END;
 
 -- 自定义算子的版本：不可变，主键是 wasm 字节的 sha256；c_manifest 含说明与示例（可随重复上传更新），
@@ -181,7 +184,7 @@ CREATE TABLE IF NOT EXISTS t_factor_udf_versions (
     c_sdk_version TEXT NOT NULL,
     c_toolchain TEXT NOT NULL,
     c_report TEXT NOT NULL,
-    c_ctime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     FOREIGN KEY (c_name) REFERENCES t_factor_udfs (c_name) ON DELETE RESTRICT
 );
 
@@ -194,7 +197,7 @@ CREATE TABLE IF NOT EXISTS t_factor_engine_heartbeat (
     c_engine_id TEXT NOT NULL,
     c_boot_id TEXT NOT NULL DEFAULT '',
     c_heartbeat_at INTEGER NOT NULL,
-    c_mtime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     CHECK (c_id = 1)
 );
 

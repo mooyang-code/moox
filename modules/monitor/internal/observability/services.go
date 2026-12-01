@@ -87,7 +87,7 @@ func (b Builder) buildServices(ctx context.Context, now time.Time, hosts []HostS
 	}
 	var unregistered []ServiceStatus
 	for _, row := range rows {
-		if registered[deploymentKey(row.NodeID, row.ServiceName)] || external[row.ServiceName] || row.IsStale || row.LastSeenAt.IsZero() {
+		if registered[deploymentKey(row.NodeID, row.ServiceName)] || external[row.ServiceName] || row.IsStale || row.LastSeenAt == 0 {
 			continue
 		}
 		item := withReporters(ServiceStatus{NodeID: row.NodeID, ServiceName: row.ServiceName, Source: SourceReporter}, []monmetrics.MetricService{row})
@@ -99,17 +99,6 @@ func (b Builder) buildServices(ctx context.Context, now time.Time, hosts []HostS
 		return strings.Join([]string{a.NodeID, a.ServiceName, a.InstanceID}, "\x00") < strings.Join([]string{z.NodeID, z.ServiceName, z.InstanceID}, "\x00")
 	})
 	return services, unregistered, snapshot, nil
-}
-
-// Services 只给出各登记部署按最近一次上报得到的状态（含模块级生命周期），不构建整份概览；host-agent 按这台主机最近一次主机快照判断。
-// 组件检查与行情探针都用它的结论。
-func (b Builder) Services(ctx context.Context, now time.Time) ([]ServiceStatus, error) {
-	hosts, err := b.buildHosts(ctx, now)
-	if err != nil {
-		return nil, err
-	}
-	services, _, _, err := b.buildServices(ctx, now, hosts)
-	return services, err
 }
 
 // componentSource 按目录里组件的上报方式（doctor.transport）给出它健康的来源。
@@ -163,9 +152,10 @@ func withReporters(item ServiceStatus, rows []monmetrics.MetricService) ServiceS
 		if row.IsStale {
 			status = "stale"
 		}
-		item.Instances = append(item.Instances, ReporterInstance{InstanceID: row.InstanceID, BootID: row.BootID, Version: row.Version, Status: status, LastSeenAt: row.LastSeenAt.UTC()})
-		if row.LastSeenAt.After(item.LastSeenAt) {
-			item.InstanceID, item.LastSeenAt, item.ReporterStatus = row.InstanceID, row.LastSeenAt.UTC(), status
+		seenAt := domain.FromUnixMilli(row.LastSeenAt)
+		item.Instances = append(item.Instances, ReporterInstance{InstanceID: row.InstanceID, BootID: row.BootID, Version: row.Version, Status: status, LastSeenAt: seenAt})
+		if seenAt.After(item.LastSeenAt) {
+			item.InstanceID, item.LastSeenAt, item.ReporterStatus = row.InstanceID, seenAt, status
 			latest = &rows[i]
 		}
 	}

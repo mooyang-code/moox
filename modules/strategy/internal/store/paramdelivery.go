@@ -93,7 +93,7 @@ func (s *Store) MarkParamsDelivered(ctx context.Context, resultID string, at tim
 	if err != nil {
 		return err
 	}
-	return s.db.WithContext(ctx).Exec(sqlMarkParamsDelivered, now, resultID).Error
+	return s.db.WithContext(ctx).Exec(sqlMarkParamsDelivered, millis(now), resultID).Error
 }
 
 // MarkParamsRejected 记下参数被因子侧明确拒绝的原因：不再重试，也不算送达（连续没有送达会触发告警）。

@@ -35,10 +35,13 @@ func (s *Store) SaveAgePassed(ctx context.Context, spaceID, datasetID, indexID s
 	if err != nil {
 		return err
 	}
+	if at.IsZero() {
+		at = time.Now().UTC()
+	}
 	return s.transaction(ctx, func(tx *gorm.DB) error {
 		if err := tx.Exec(sqlDeleteStaleAgePassed, spaceID, datasetID, indexID).Error; err != nil {
 			return err
 		}
-		return tx.Exec(sqlInsertAgePassed, spaceID, datasetID, indexID, minAgeBars, market, at.UTC(), string(ids)).Error
+		return tx.Exec(sqlInsertAgePassed, spaceID, datasetID, indexID, minAgeBars, market, millis(at), string(ids)).Error
 	})
 }

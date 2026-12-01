@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/mooyang-code/moox/modules/cli/internal/rpcclient"
+	adminpb "github.com/mooyang-code/moox/modules/admin/proto/admingen"
 	collectorpb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
 	"github.com/mooyang-code/moox/packages/tencentcls"
 	"github.com/mooyang-code/moox/packages/tencentenv"
@@ -15,7 +15,7 @@ import (
 
 type fakeAccounts struct {
 	items     []*collectorpb.CloudAccount
-	secrets   map[string]*rpcclient.SecretMaterial
+	secrets   map[string]*adminpb.SecretMaterial
 	revealed  string
 	listErr   error
 	revealErr error
@@ -25,7 +25,7 @@ func (f *fakeAccounts) ListCloudAccounts(context.Context, string) ([]*collectorp
 	return f.items, f.listErr
 }
 
-func (f *fakeAccounts) GetSecretValue(_ context.Context, secretID string) (*rpcclient.SecretMaterial, error) {
+func (f *fakeAccounts) GetSecretValue(_ context.Context, secretID string) (*adminpb.SecretMaterial, error) {
 	f.revealed = secretID
 	return f.secrets[secretID], f.revealErr
 }
@@ -89,9 +89,9 @@ func testSource() *fakeAccounts {
 			{AccountId: "newest", Provider: "tencent", CredentialSecretId: "newest"},
 			{AccountId: "older", Provider: "tencent", CredentialSecretId: "older"},
 		},
-		secrets: map[string]*rpcclient.SecretMaterial{
-			"newest": {Category: "cloud", Provider: "tencent", Status: "active", KeyID: "sid-new", SecretValue: "skey-new"},
-			"older":  {Category: "cloud", Provider: "tencent", Status: "active", KeyID: "sid-old", SecretValue: "skey-old"},
+		secrets: map[string]*adminpb.SecretMaterial{
+			"newest": {Category: "cloud", Provider: "tencent", Status: "active", KeyId: "sid-new", SecretValue: "skey-new"},
+			"older":  {Category: "cloud", Provider: "tencent", Status: "active", KeyId: "sid-old", SecretValue: "skey-old"},
 		},
 	}
 }
@@ -128,7 +128,7 @@ func TestProvisionRejectsUnknownExplicitAccount(t *testing.T) {
 
 func TestProvisionRejectsIncompleteCredentialsBeforeCallingCLS(t *testing.T) {
 	source := testSource()
-	source.secrets["newest"] = &rpcclient.SecretMaterial{Category: "cloud", Provider: "tencent", Status: "active"}
+	source.secrets["newest"] = &adminpb.SecretMaterial{Category: "cloud", Provider: "tencent", Status: "active"}
 	called := false
 	_, err := Provision(context.Background(), source, func(string, string) (tencentcls.API, error) {
 		called = true
@@ -138,16 +138,8 @@ func TestProvisionRejectsIncompleteCredentialsBeforeCallingCLS(t *testing.T) {
 	require.False(t, called)
 }
 
-func TestProvisionDoesNotExposeSensitiveUpstreamErrors(t *testing.T) {
-	const upstream = "sid-new skey-new Authorization: TC3-HMAC-SHA256 private request-body"
-	assertSanitized := func(t *testing.T, err error, context string) {
-		t.Helper()
-		require.ErrorContains(t, err, context)
-		require.NotContains(t, err.Error(), "sid-new")
-		require.NotContains(t, err.Error(), "skey-new")
-		require.NotContains(t, err.Error(), "Authorization")
-		require.NotContains(t, err.Error(), "request-body")
-	}
+func TestProvisionPreservesUpstreamErrorsForDiagnosis(t *testing.T) {
+	const upstream = "AuthFailure.SignatureFailure: request rejected"
 
 	t.Run("list accounts", func(t *testing.T) {
 		source := testSource()
@@ -155,7 +147,8 @@ func TestProvisionDoesNotExposeSensitiveUpstreamErrors(t *testing.T) {
 		_, err := Provision(context.Background(), source, func(string, string) (tencentcls.API, error) {
 			return fakeCLS{}, nil
 		}, "", 0)
-		assertSanitized(t, err, "list Tencent cloud accounts")
+		require.ErrorContains(t, err, "list Tencent cloud accounts")
+		require.ErrorContains(t, err, upstream)
 	})
 
 	t.Run("reveal account", func(t *testing.T) {
@@ -164,41 +157,41 @@ func TestProvisionDoesNotExposeSensitiveUpstreamErrors(t *testing.T) {
 		_, err := Provision(context.Background(), source, func(string, string) (tencentcls.API, error) {
 			return fakeCLS{}, nil
 		}, "", 0)
-		assertSanitized(t, err, `reveal cloud account "newest"`)
+		require.ErrorContains(t, err, `reveal cloud account "newest"`)
+		require.ErrorContains(t, err, upstream)
 	})
 
 	t.Run("create client", func(t *testing.T) {
 		_, err := Provision(context.Background(), testSource(), func(string, string) (tencentcls.API, error) {
 			return nil, errors.New(upstream)
 		}, "", 0)
-		assertSanitized(t, err, "create CLS client")
+		require.ErrorContains(t, err, "create CLS client")
+		require.ErrorContains(t, err, upstream)
 	})
 
 	t.Run("bootstrap resources", func(t *testing.T) {
 		_, err := Provision(context.Background(), testSource(), func(string, string) (tencentcls.API, error) {
 			return failingCLS{err: errors.New(upstream)}, nil
 		}, "", 0)
-		assertSanitized(t, err, "prepare fixed CLS resources")
+		require.ErrorContains(t, err, "prepare fixed CLS resources")
+		require.ErrorContains(t, err, upstream)
 	})
 }
 
-func TestProvisionPreservesContextErrorIdentityWithoutExposingUpstreamText(t *testing.T) {
+func TestProvisionPreservesContextErrorIdentity(t *testing.T) {
 	for name, contextErr := range map[string]error{
 		"canceled": context.Canceled,
 		"deadline": context.DeadlineExceeded,
 	} {
 		t.Run(name, func(t *testing.T) {
-			upstreamErr := fmt.Errorf("sid-new skey-new Authorization: private request-body: %w", contextErr)
+			upstreamErr := fmt.Errorf("cls call interrupted: %w", contextErr)
 			_, err := Provision(context.Background(), testSource(), func(string, string) (tencentcls.API, error) {
 				return nil, upstreamErr
 			}, "", 0)
 
-			require.EqualError(t, err, "create CLS client failed")
+			require.ErrorContains(t, err, "create CLS client")
+			require.ErrorContains(t, err, "cls call interrupted")
 			require.ErrorIs(t, err, contextErr)
-			require.NotContains(t, err.Error(), "sid-new")
-			require.NotContains(t, err.Error(), "skey-new")
-			require.NotContains(t, err.Error(), "Authorization")
-			require.NotContains(t, err.Error(), "request-body")
 		})
 	}
 }
@@ -232,14 +225,6 @@ func TestProvisionEnsuresIndexFieldsAndWritesNoCredentialFile(t *testing.T) {
 	require.Equal(t, "topic-1", result.TopicID)
 	require.True(t, result.IndexFieldsChanged)
 	require.Equal(t, tencentenv.MarketFetchLogIndexFields, got)
-}
-
-func TestProvisionHidesUpstreamErrorText(t *testing.T) {
-	_, err := Provision(context.Background(), testSource(), func(string, string) (tencentcls.API, error) {
-		return failingCLS{err: errors.New("SecretId=AKIDleak")}, nil
-	}, "", 0)
-	require.Error(t, err)
-	require.NotContains(t, err.Error(), "AKID")
 }
 
 // newTopicCLS 模拟主题还不存在：记录建主题时用的保留天数。

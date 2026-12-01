@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/monitor/internal/domain"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -27,18 +28,18 @@ var barArrivalProducers = map[string]struct{}{"storage": {}, "storage_view": {},
 // BarArrival 是一次输出水位前进：生产者在 ArrivedAt 写完了开盘时间为 BarAt 的那一根。PreviousBarAt 是上一份快照里的水位，
 // 两者之间若隔了几根（补数据时一批写完），那几根不单独记录。PrimaryDatasetID 只对 View 填写，等于它所属的数据集（每个数据集恰好一个 View），用来把 View 的到达归到源数据集的链路上。
 type BarArrival struct {
-	ID               uint64     `gorm:"column:c_id;primaryKey"`
-	Producer         string     `gorm:"column:c_producer"`
-	SpaceID          string     `gorm:"column:c_space_id"`
-	DatasetID        string     `gorm:"column:c_dataset_id"`
-	PrimaryDatasetID string     `gorm:"column:c_primary_dataset_id"`
-	Freq             string     `gorm:"column:c_freq"`
-	BarAt            time.Time  `gorm:"column:c_bar_at"`
-	PreviousBarAt    *time.Time `gorm:"column:c_previous_bar_at"`
-	ArrivedAt        time.Time  `gorm:"column:c_arrived_at"`
-	ReportedAt       time.Time  `gorm:"column:c_reported_at"`
-	ServiceName      string     `gorm:"column:c_service_name"`
-	InstanceID       string     `gorm:"column:c_instance_id"`
+	ID               uint64 `gorm:"column:c_id;primaryKey"`
+	Producer         string `gorm:"column:c_producer"`
+	SpaceID          string `gorm:"column:c_space_id"`
+	DatasetID        string `gorm:"column:c_dataset_id"`
+	PrimaryDatasetID string `gorm:"column:c_primary_dataset_id"`
+	Freq             string `gorm:"column:c_freq"`
+	BarAt            int64  `gorm:"column:c_bar_at"`
+	PreviousBarAt    *int64 `gorm:"column:c_previous_bar_at"`
+	ArrivedAt        int64  `gorm:"column:c_arrived_at"`
+	ReportedAt       int64  `gorm:"column:c_reported_at"`
+	ServiceName      string `gorm:"column:c_service_name"`
+	InstanceID       string `gorm:"column:c_instance_id"`
 }
 
 func (BarArrival) TableName() string { return "t_monitor_bar_arrivals" }
@@ -96,11 +97,12 @@ func detectBarArrivals(samples []Sample, previous map[string]float64) []BarArriv
 		}
 		record := BarArrival{
 			Producer: producer, SpaceID: spaceID, DatasetID: datasetID, PrimaryDatasetID: primaryDatasetID, Freq: freq,
-			BarAt: barAt, ArrivedAt: arrivedAt, ReportedAt: sample.ObservedAt.UTC(),
+			BarAt: domain.ToUnixMilli(barAt), ArrivedAt: domain.ToUnixMilli(arrivedAt), ReportedAt: domain.ToUnixMilli(sample.ObservedAt),
 			ServiceName: sample.ServiceName, InstanceID: sample.InstanceID,
 		}
 		if previousAt, ok := unixSecondsTime(before); seen && ok {
-			record.PreviousBarAt = &previousAt
+			prevMs := domain.ToUnixMilli(previousAt)
+			record.PreviousBarAt = &prevMs
 		}
 		out = append(out, record)
 	}
@@ -161,7 +163,7 @@ func (r *MetricMessageStore) ListBarArrivals(ctx context.Context, chain BarArriv
 	members = members.Or("c_producer = 'storage_view' AND c_primary_dataset_id IN ?", primaries).
 		Or("c_producer = 'strategy'")
 	err = r.db.WithContext(ctx).
-		Where("c_space_id = ? AND c_freq = ? AND c_bar_at >= ? AND c_bar_at < ?", chain.SpaceID, chain.Freq, from.UTC(), to.UTC()).
+		Where("c_space_id = ? AND c_freq = ? AND c_bar_at >= ? AND c_bar_at < ?", chain.SpaceID, chain.Freq, domain.ToUnixMilli(from), domain.ToUnixMilli(to)).
 		Where(members).
 		Order("c_bar_at ASC, c_id ASC").Limit(maxBarArrivalRows + 1).Find(&rows).Error
 	if err != nil {
@@ -181,6 +183,6 @@ func (r *MetricMessageStore) PruneBarArrivals(ctx context.Context, cutoff time.T
 	if r == nil || r.db == nil {
 		return 0, errors.New("metrics store is not initialized")
 	}
-	result := r.db.WithContext(ctx).Where("c_arrived_at < ?", cutoff.UTC()).Delete(&BarArrival{})
+	result := r.db.WithContext(ctx).Where("c_arrived_at < ?", domain.ToUnixMilli(cutoff)).Delete(&BarArrival{})
 	return result.RowsAffected, result.Error
 }

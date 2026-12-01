@@ -44,8 +44,8 @@ func TestDetectBarArrivalsOnlyForAdvancedPipelineWatermarks(t *testing.T) {
 	require.Len(t, first, 2)
 	require.Equal(t, "storage", first[0].Producer)
 	require.Equal(t, "dataset_spot_1m", first[0].DatasetID)
-	require.True(t, first[0].BarAt.Equal(bar))
-	require.True(t, first[0].ArrivedAt.Equal(bar.Add(time.Minute+time.Second)))
+	require.Equal(t, bar.UnixMilli(), first[0].BarAt)
+	require.Equal(t, bar.Add(time.Minute+time.Second).UnixMilli(), first[0].ArrivedAt)
 	require.Nil(t, first[0].PreviousBarAt)
 	require.Equal(t, "storage_view", first[1].Producer)
 	require.Equal(t, "dataset_spot_1m", first[1].DatasetID)
@@ -59,9 +59,9 @@ func TestDetectBarArrivalsOnlyForAdvancedPipelineWatermarks(t *testing.T) {
 	caughtUp := arrivalSnapshot("storage-primary", "moox_storage_dataset", storageLabelsJSON, storageLabels, bar.Add(3*time.Minute), bar.Add(4*time.Minute+5*time.Second), observed.Add(3*time.Minute))
 	got := detectBarArrivals(caughtUp, previous)
 	require.Len(t, got, 1)
-	require.True(t, got[0].BarAt.Equal(bar.Add(3*time.Minute)))
+	require.Equal(t, bar.Add(3*time.Minute).UnixMilli(), got[0].BarAt)
 	require.NotNil(t, got[0].PreviousBarAt)
-	require.True(t, got[0].PreviousBarAt.Equal(bar))
+	require.Equal(t, bar.UnixMilli(), *got[0].PreviousBarAt)
 
 	// 缺到达时间的不推算。
 	require.Empty(t, detectBarArrivals(storage[:1], nil))
@@ -95,11 +95,11 @@ func TestCommitIngestRecordsEachAdvanceOnce(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, truncated)
 	require.Len(t, rows, 2)
-	require.True(t, rows[0].BarAt.Equal(bar))
-	require.True(t, rows[1].BarAt.Equal(bar.Add(time.Minute)))
+	require.Equal(t, bar.UnixMilli(), rows[0].BarAt)
+	require.Equal(t, bar.Add(time.Minute).UnixMilli(), rows[1].BarAt)
 	require.NotNil(t, rows[1].PreviousBarAt)
-	require.True(t, rows[1].PreviousBarAt.Equal(bar))
-	require.True(t, rows[1].ArrivedAt.Equal(bar.Add(2*time.Minute+time.Second)))
+	require.Equal(t, bar.UnixMilli(), *rows[1].PreviousBarAt)
+	require.Equal(t, bar.Add(2*time.Minute+time.Second).UnixMilli(), rows[1].ArrivedAt)
 
 	// 查询区间按开盘时间、左闭右开；别的链路、别的周期不返回。
 	rows, _, err = r.ListBarArrivals(context.Background(), chain, bar.Add(time.Minute), bar.Add(2*time.Minute))

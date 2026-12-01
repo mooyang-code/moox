@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/monitor/internal/domain"
 	"gorm.io/gorm"
 )
 
@@ -12,11 +13,11 @@ import (
 type SubjectFirstSeenRepository struct{ store *Store }
 
 type subjectFirstSeenRow struct {
-	SpaceID     string    `gorm:"column:c_space_id;primaryKey"`
-	DatasetID   string    `gorm:"column:c_dataset_id;primaryKey"`
-	SubjectID   string    `gorm:"column:c_subject_id;primaryKey"`
-	FirstSeenAt time.Time `gorm:"column:c_first_seen_at"`
-	Baseline    bool      `gorm:"column:c_baseline"`
+	SpaceID     string `gorm:"column:c_space_id;primaryKey"`
+	DatasetID   string `gorm:"column:c_dataset_id;primaryKey"`
+	SubjectID   string `gorm:"column:c_subject_id;primaryKey"`
+	FirstSeenAt int64  `gorm:"column:c_first_seen_at"`
+	Baseline    bool   `gorm:"column:c_baseline"`
 }
 
 func (subjectFirstSeenRow) TableName() string { return "t_monitor_subject_first_seen" }
@@ -55,12 +56,13 @@ func (r *SubjectFirstSeenRepository) ObserveSubjects(ctx context.Context, spaceI
 				known[row.SubjectID] = row
 			}
 			baseline := len(rows) == 0
+			nowMs := domain.ToUnixMilli(now)
 			var added []subjectFirstSeenRow
 			for subjectID := range active {
 				if _, ok := known[subjectID]; ok {
 					continue
 				}
-				added = append(added, subjectFirstSeenRow{SpaceID: spaceID, DatasetID: datasetID, SubjectID: subjectID, FirstSeenAt: now.UTC(), Baseline: baseline})
+				added = append(added, subjectFirstSeenRow{SpaceID: spaceID, DatasetID: datasetID, SubjectID: subjectID, FirstSeenAt: nowMs, Baseline: baseline})
 			}
 			if len(added) > 0 {
 				if err := tx.CreateInBatches(&added, subjectDeleteChunk).Error; err != nil {
@@ -72,12 +74,12 @@ func (r *SubjectFirstSeenRepository) ObserveSubjects(ctx context.Context, spaceI
 				if _, ok := active[subjectID]; !ok {
 					retired = append(retired, subjectID)
 				} else if !row.Baseline {
-					fresh[subjectID] = row.FirstSeenAt.UTC()
+					fresh[subjectID] = domain.FromUnixMilli(row.FirstSeenAt)
 				}
 			}
 			for _, row := range added {
 				if !row.Baseline {
-					fresh[row.SubjectID] = row.FirstSeenAt
+					fresh[row.SubjectID] = domain.FromUnixMilli(row.FirstSeenAt)
 				}
 			}
 			for start := 0; start < len(retired); start += subjectDeleteChunk {
@@ -109,7 +111,7 @@ func (r *SubjectFirstSeenRepository) DatasetFirstSeen(ctx context.Context, space
 	value, err := WithDatabase(r.store, func(db *gorm.DB) result {
 		var row subjectFirstSeenRow
 		err := db.WithContext(ctx).Where("c_space_id = ? AND c_dataset_id = ?", spaceID, datasetID).Order("c_first_seen_at").Limit(1).Find(&row).Error
-		return result{at: row.FirstSeenAt.UTC(), ok: err == nil && row.SubjectID != "", err: err}
+		return result{at: domain.FromUnixMilli(row.FirstSeenAt), ok: err == nil && row.SubjectID != "", err: err}
 	})
 	if err != nil {
 		return time.Time{}, false, err

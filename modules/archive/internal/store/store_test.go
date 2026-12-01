@@ -562,7 +562,7 @@ func TestUpsertPartitionReplacesRemoteFieldsAndKeepsTheFileSize(t *testing.T) {
 	}
 }
 
-func TestTaskPartitionsAlsoSendsOldUnreplicatedPartitionsWhenTheObjectStoreIsOn(t *testing.T) {
+func TestTaskPartitionsReturnsAllRegisteredPartitionsOrderedByKey(t *testing.T) {
 	s := openTest(t)
 	ctx := context.Background()
 	mustTask(t, s, "crypto", "ds1", true)
@@ -576,22 +576,18 @@ func TestTaskPartitionsAlsoSendsOldUnreplicatedPartitionsWhenTheObjectStoreIsOn(
 	replicated.Remote = Remote{Key: "k", SHA256: replicated.FileSHA256, VerifiedAt: t0}
 	stale := day("2026-01-02", old.AddDate(0, 0, 1))
 	stale.Remote = Remote{Key: "k", SHA256: "older", VerifiedAt: t0}
-	pending := day("2026-01-03", old.AddDate(0, 0, 2))
+	unverified := day("2026-01-03", old.AddDate(0, 0, 2))
+	unverified.Remote = Remote{Key: "k", SHA256: unverified.FileSHA256, UploadedAt: t0} // 未校验
 	openOld := finishedPartition("2026-01-04", PartitionOpen)
 	openOld.RangeStart, openOld.RangeEnd = old.AddDate(0, 0, 3), old.AddDate(0, 0, 4)
 	recent := day("2026-10-16", time.Date(2026, 10, 16, 0, 0, 0, 0, time.UTC))
 	recent.Remote = Remote{Key: "k", SHA256: recent.FileSHA256, VerifiedAt: t0}
-	for _, p := range []Partition{replicated, stale, pending, openOld, recent} {
+	for _, p := range []Partition{recent, openOld, stale, replicated, unverified} {
 		if err := upsert(t, s, p); err != nil {
 			t.Fatal(err)
 		}
 	}
-	since := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
-	// 没启用对象存储：所有分区都“未复制”，只下发保留期以内的，下发量不随年份增长。
-	if plain, err := s.TaskPartitions(ctx, "crypto", "ds1", since, false); err != nil || len(plain) != 1 || plain[0].PartitionKey != "2026-10-16" {
-		t.Fatalf("未启用时只下发保留期以内的: %+v %v", plain, err)
-	}
-	got, err := s.TaskPartitions(ctx, "crypto", "ds1", since, true)
+	got, err := s.TaskPartitions(ctx, "crypto", "ds1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -599,11 +595,17 @@ func TestTaskPartitionsAlsoSendsOldUnreplicatedPartitionsWhenTheObjectStoreIsOn(
 	for _, p := range got {
 		keys = append(keys, p.PartitionKey)
 	}
-	if strings.Join(keys, ",") != "2026-01-02,2026-01-03,2026-10-16" {
-		t.Fatalf("下发的分区 = %v（早于保留期、已复制的与没有文件的不下发）", keys)
+	if strings.Join(keys, ",") != "2026-01-01,2026-01-02,2026-01-03,2026-01-04,2026-10-16" {
+		t.Fatalf("下发的分区 = %v", keys)
 	}
-	if got[0].Remote.SHA256 != "older" {
-		t.Fatalf("下发的登记要带远端字段: %+v", got[0].Remote)
+	if got[1].Remote.SHA256 != "older" {
+		t.Fatalf("下发的登记要带远端字段: %+v", got[1].Remote)
+	}
+	if got[2].Replicated() {
+		t.Fatalf("未校验分区（verified_at=0）不能算作已复制: %+v", got[2])
+	}
+	if !got[0].Replicated() {
+		t.Fatalf("已校验且 sha256 一致的分区应算已复制: %+v", got[0])
 	}
 }
 
@@ -697,11 +699,11 @@ func TestHeartbeatStoresDiskUsageAndTheFreeSpaceFloor(t *testing.T) {
 	s := openTest(t)
 	ctx := context.Background()
 	w := Worker{WorkerID: "w1", DiskTotalBytes: 2000, DiskFreeBytes: 1600, DiskUsedBytes: 300, MinFreeBytes: 500}
-	if err := s.Heartbeat(ctx, w, t0); err != nil {
+	if _, err := s.Heartbeat(ctx, w, t0, false); err != nil {
 		t.Fatal(err)
 	}
 	w.DiskFreeBytes, w.DiskUsedBytes = 400, 1500
-	if err := s.Heartbeat(ctx, w, t0.Add(time.Second)); err != nil {
+	if _, err := s.Heartbeat(ctx, w, t0.Add(time.Second), false); err != nil {
 		t.Fatal(err)
 	}
 	got, ok, _ := s.GetWorker(ctx)
@@ -714,13 +716,13 @@ func TestHeartbeatStoresTheObjectStoreSummaryAndRunsStoreUploads(t *testing.T) {
 	s := openTest(t)
 	ctx := context.Background()
 	summary := `{"endpoint":"cos.ap-nanjing.myqcloud.com","bucket":"b-1"}`
-	if err := s.Heartbeat(ctx, Worker{WorkerID: "w1", ObjectStoreJSON: summary}, t0); err != nil {
+	if _, err := s.Heartbeat(ctx, Worker{WorkerID: "w1", ObjectStoreJSON: summary}, t0, false); err != nil {
 		t.Fatal(err)
 	}
 	if got, ok, _ := s.GetWorker(ctx); !ok || got.ObjectStoreJSON != summary {
 		t.Fatalf("worker = %+v", got)
 	}
-	if err := s.Heartbeat(ctx, Worker{WorkerID: "w1"}, t0.Add(time.Second)); err != nil {
+	if _, err := s.Heartbeat(ctx, Worker{WorkerID: "w1"}, t0.Add(time.Second), false); err != nil {
 		t.Fatal(err)
 	}
 	if got, _, _ := s.GetWorker(ctx); got.ObjectStoreJSON != "{}" {
@@ -1003,14 +1005,14 @@ func TestHeartbeatKeepsOnlyTheLatestWorker(t *testing.T) {
 		t.Fatalf("没有心跳时不应有 worker: ok=%v err=%v", ok, err)
 	}
 	w1 := Worker{WorkerID: "w1", Version: "v1", RootDir: "/data", DiskTotalBytes: 100, DiskFreeBytes: 50, RunningRunIDs: []string{"r1"}}
-	if err := s.Heartbeat(ctx, w1, t0); err != nil {
+	if _, err := s.Heartbeat(ctx, w1, t0, false); err != nil {
 		t.Fatal(err)
 	}
 	got, ok, err := s.GetWorker(ctx)
 	if err != nil || !ok || got.WorkerID != "w1" || got.RootDir != "/data" || len(got.RunningRunIDs) != 1 || !got.LastHeartbeat.Equal(t0) {
 		t.Fatalf("worker = %+v ok=%v err=%v", got, ok, err)
 	}
-	if err := s.Heartbeat(ctx, Worker{WorkerID: "w2"}, t0.Add(time.Minute)); err != nil {
+	if _, err := s.Heartbeat(ctx, Worker{WorkerID: "w2"}, t0.Add(time.Minute), false); err != nil {
 		t.Fatal(err)
 	}
 	var rows int
@@ -1191,5 +1193,195 @@ func TestSourceDatasetMissingLifecycleAndIsolationFromPartitionRegression(t *tes
 	}
 	if followable, err := s.ListFollowableTasks(ctx); err != nil || len(followable) != 2 {
 		t.Fatalf("ds1 恢复后应重新进入跟随清单: followable=%+v err=%v", followable, err)
+	}
+}
+
+// worker 重启首次心跳（justStarted=true）在单事务内立即收回旧 running 运行：
+// import 标为 failed，manual/range 重置回 queued，并清空租约令牌；迟到的旧令牌 Progress/CompleteRun 均被拒。
+func TestHeartbeatJustStartedImmediatelyReclaimsRunningRunsAndRejectsStaleTokens(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	for _, ds := range []string{"ds_manual", "ds_range", "ds_import", "ds_queued"} {
+		mustTask(t, s, "crypto", ds, false)
+	}
+	if _, err := s.CreateRun(ctx, "crypto", "ds_manual", RunSpec{Kind: KindManual}, t0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateRun(ctx, "crypto", "ds_range", RunSpec{Kind: KindRange, RangeStart: t0.Add(-time.Hour), RangeEnd: t0}, t0.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateRun(ctx, "crypto", "ds_import", RunSpec{Kind: KindImport}, t0.Add(2*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := s.ClaimRuns(ctx, ClaimRequest{FreeSlots: 4, Now: t0, LeaseTTL: 10 * time.Minute})
+	if err != nil || len(claimed) != 3 {
+		t.Fatalf("claimed = %d err=%v", len(claimed), err)
+	}
+	byDS := map[string]Claimed{}
+	for _, c := range claimed {
+		byDS[c.Task.DatasetID] = c
+	}
+	// 上报一点进度，确认重置回 queued 时会清零进度统计。
+	if cancelled, err := s.Progress(ctx, byDS["ds_manual"].Run.RunID, byDS["ds_manual"].Run.LeaseToken,
+		RunStats{SubjectsDone: 5, RequestCount: 9, BytesRead: 1024, RowsRead: 100}, t0.Add(time.Minute), 10*time.Minute); err != nil || cancelled {
+		t.Fatalf("progress: cancelled=%v err=%v", cancelled, err)
+	}
+	// 再放一条原本就是 queued 的运行，确认不会受影响。
+	queuedRun, err := s.CreateRun(ctx, "crypto", "ds_queued", RunSpec{Kind: KindManual}, t0.Add(3*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 普通心跳（justStarted=false）绝不收回 running 运行。
+	reclaimed, err := s.Heartbeat(ctx, Worker{WorkerID: "w1", RunningRunIDs: []string{byDS["ds_manual"].Run.RunID}}, t0.Add(2*time.Minute), false)
+	if err != nil || reclaimed.Requeued != 0 || reclaimed.FailedImports != 0 {
+		t.Fatalf("普通心跳不应收回运行: reclaimed=%+v err=%v", reclaimed, err)
+	}
+	// 重启后首次心跳（justStarted=true）立即收回全部 running 运行。
+	restartAt := t0.Add(3 * time.Minute)
+	reclaimed, err = s.Heartbeat(ctx, Worker{WorkerID: "w1"}, restartAt, true)
+	if err != nil || reclaimed.Requeued != 2 || reclaimed.FailedImports != 1 {
+		t.Fatalf("reclaimed = %+v err=%v", reclaimed, err)
+	}
+	// import -> failed（清租约、记结束时刻和说明）。
+	imp, _ := s.GetRun(ctx, byDS["ds_import"].Run.RunID)
+	if imp.Status != RunFailed || !imp.FinishedAt.Equal(restartAt) || imp.LeaseToken != "" || !imp.LeaseUntil.IsZero() || imp.Message != WorkerRestartedImportFailed {
+		t.Fatalf("import run = %+v", imp)
+	}
+	// manual / range -> queued（清开始时刻、租约与进度统计）。
+	for _, ds := range []string{"ds_manual", "ds_range"} {
+		r, _ := s.GetRun(ctx, byDS[ds].Run.RunID)
+		if r.Status != RunQueued || !r.StartedAt.IsZero() || !r.FinishedAt.IsZero() || r.LeaseToken != "" || !r.LeaseUntil.IsZero() || r.Stats.RowsRead != 0 {
+			t.Fatalf("%s run = %+v", ds, r)
+		}
+	}
+	if q, _ := s.GetRun(ctx, queuedRun.RunID); q.Status != RunQueued {
+		t.Fatalf("queued run = %+v", q)
+	}
+	// 迟到的旧令牌在 queued 阶段被拒。
+	oldManual := byDS["ds_manual"].Run
+	if cancelled, err := s.Progress(ctx, oldManual.RunID, oldManual.LeaseToken, RunStats{RowsRead: 1}, restartAt.Add(time.Second), 10*time.Minute); err != nil || !cancelled {
+		t.Fatalf("queued 阶段旧令牌 Progress 应返回 cancelled=true: cancelled=%v err=%v", cancelled, err)
+	}
+	if err := s.CompleteRun(ctx, CompleteRequest{RunID: oldManual.RunID, LeaseToken: oldManual.LeaseToken, Status: RunSucceeded, Now: restartAt.Add(time.Second)}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("queued 阶段旧令牌 CompleteRun 应返回 ErrConflict: %v", err)
+	}
+	// 重启后的 worker 重新领取，获得新租约令牌；旧令牌依然被拒，新令牌正常生效。
+	reclaimedRuns, err := s.ClaimRuns(ctx, ClaimRequest{FreeSlots: 4, Now: restartAt.Add(5 * time.Second), LeaseTTL: 10 * time.Minute})
+	if err != nil || len(reclaimedRuns) != 3 {
+		t.Fatalf("重新领取 = %d err=%v", len(reclaimedRuns), err)
+	}
+	var newManual Run
+	for _, c := range reclaimedRuns {
+		if c.Run.RunID == oldManual.RunID {
+			newManual = c.Run
+		}
+	}
+	if newManual.LeaseToken == "" || newManual.LeaseToken == oldManual.LeaseToken {
+		t.Fatalf("新令牌应与旧令牌不同: old=%q new=%q", oldManual.LeaseToken, newManual.LeaseToken)
+	}
+	if cancelled, err := s.Progress(ctx, oldManual.RunID, oldManual.LeaseToken, RunStats{RowsRead: 2}, restartAt.Add(10*time.Second), 10*time.Minute); err != nil || !cancelled {
+		t.Fatalf("重新领取后旧令牌 Progress 应被拒: cancelled=%v err=%v", cancelled, err)
+	}
+	if err := s.CompleteRun(ctx, CompleteRequest{RunID: oldManual.RunID, LeaseToken: oldManual.LeaseToken, Status: RunSucceeded, Now: restartAt.Add(10 * time.Second)}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("重新领取后旧令牌 CompleteRun 应被拒: %v", err)
+	}
+	if err := s.CompleteRun(ctx, CompleteRequest{RunID: newManual.RunID, LeaseToken: newManual.LeaseToken, Status: RunSucceeded, Now: restartAt.Add(12 * time.Second)}); err != nil {
+		t.Fatalf("新令牌 CompleteRun 应成功: %v", err)
+	}
+}
+
+// range 与 import 绝不改任务的跟随位点、最近成功时间、跟随错误与重读进度，同时照常登记分区、累积不可恢复区间并推进 final_until。
+func TestRangeAndImportCompleteRunNeverMutateTaskFollowFields(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	taskRow, _ := mustTask(t, s, "crypto", "ds1", false)
+	// 先制造一条带跟随错误与重读进度的任务状态。
+	rescanFrom, rescanUntil := t0.Add(-2*time.Hour), t0.Add(-time.Hour)
+	if err := s.ReportFollow(ctx, FollowReport{
+		SpaceID: "crypto", DatasetID: "ds1", TaskID: taskRow.ID, Status: RunSucceeded,
+		StartedAt: t0, FinishedAt: t0, Message: "上次跟随正常",
+		RescanFrom: rescanFrom, RescanUntil: rescanUntil,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReportFollow(ctx, FollowReport{
+		SpaceID: "crypto", DatasetID: "ds1", TaskID: taskRow.ID, Status: RunFailed,
+		StartedAt: t0.Add(time.Minute), FinishedAt: t0.Add(time.Minute), Message: "storage 超时",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := s.GetTask(ctx, "crypto", "ds1")
+	for _, spec := range []RunSpec{
+		{Kind: KindRange, RangeStart: t0.Add(-24 * time.Hour), RangeEnd: t0},
+		{Kind: KindImport},
+	} {
+		if _, err := s.CreateRun(ctx, "crypto", "ds1", spec, t0.Add(2*time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		c := mustClaim(t, s, t0.Add(3*time.Minute))
+		part := finishedPartition("2026-10-16", PartitionFinal)
+		if err := s.CompleteRun(ctx, CompleteRequest{
+			RunID: c.Run.RunID, LeaseToken: c.Run.LeaseToken, Status: RunSucceeded, Message: spec.Kind + " 完成",
+			Now:        t0.Add(10 * time.Minute),
+			Partitions: []Partition{part},
+			FinalUntil: t0,
+		}); err != nil {
+			t.Fatalf("%s CompleteRun: %v", spec.Kind, err)
+		}
+		after, _ := s.GetTask(ctx, "crypto", "ds1")
+		if !after.LastFollowAt.Equal(before.LastFollowAt) || !after.LastSuccessAt.Equal(before.LastSuccessAt) ||
+			after.LastFollowError != before.LastFollowError || after.LastFollowMessage != before.LastFollowMessage ||
+			!after.RescanFrom.Equal(before.RescanFrom) || !after.RescanUntil.Equal(before.RescanUntil) {
+			t.Fatalf("%s 不应改跟随字段: before=%+v after=%+v", spec.Kind, before, after)
+		}
+		if !after.FinalUntil.Equal(t0) {
+			t.Fatalf("%s 应推进 final_until: %+v", spec.Kind, after.FinalUntil)
+		}
+		gotPart, err := s.GetPartition(ctx, "crypto", "ds1", "2026-10-16")
+		if err != nil || gotPart.LastRunID != c.Run.RunID {
+			t.Fatalf("%s 应登记分区和 last_run_id: %+v err=%v", spec.Kind, gotPart, err)
+		}
+	}
+}
+
+// RemoteBacklogs 一次查询汇总多个任务，包含未校验分区（verified_at=0）、exported_at=0、同导出时间按分区键排序及最新错误。
+func TestRemoteBacklogsWindowQueryHandlesMultipleTasksAndUnverifiedPartitions(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	mustTask(t, s, "crypto", "ds1", true)
+	mustTask(t, s, "crypto", "ds2", true)
+	// ds1: p1 已上传但未校验（verified_at=0）不算已复制；p2 exported_at=0；p3 同 exported_at 按键排序在 p1 前。
+	p1 := finishedPartition("2026-10-15", PartitionFinal)
+	p1.ExportedAt = t0.Add(-10 * time.Hour)
+	p1.Remote = Remote{Key: "k1", SHA256: p1.FileSHA256, UploadedAt: t0} // VerifiedAt 为零 -> 未复制
+	p2 := finishedPartition("2026-10-13", PartitionFinal)
+	p2.ExportedAt = time.Time{} // exported_at = 0 排在非零之后
+	p3 := finishedPartition("2026-10-14", PartitionFinal)
+	p3.ExportedAt = t0.Add(-10 * time.Hour) // 与 p1 同 exported_at，但分区键更小
+	// ds2: 只有 exported_at = 0 的未复制分区。
+	q1 := finishedPartition("2026-10-12", PartitionFinal)
+	q1.ExportedAt = time.Time{}
+	q2 := finishedPartition("2026-10-11", PartitionFinal)
+	q2.ExportedAt = time.Time{}
+	for _, item := range []struct {
+		ds string
+		p  Partition
+	}{{"ds1", p1}, {"ds1", p2}, {"ds1", p3}, {"ds2", q1}, {"ds2", q2}} {
+		item.p.SpaceID, item.p.DatasetID = "crypto", item.ds
+		if err := s.tx(ctx, func(tx *sql.Tx) error { return upsertPartition(ctx, tx, item.p) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	backlogs, err := s.RemoteBacklogs(ctx, "crypto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b1 := backlogs["crypto/ds1"]
+	if b1.Unreplicated != 3 || !b1.OldestExportedAt.Equal(t0.Add(-10*time.Hour)) || b1.OldestKey != "2026-10-14" {
+		t.Fatalf("ds1 backlog = %+v", b1)
+	}
+	b2 := backlogs["crypto/ds2"]
+	if b2.Unreplicated != 2 || !b2.OldestExportedAt.IsZero() || b2.OldestKey != "" {
+		t.Fatalf("ds2 backlog = %+v", b2)
 	}
 }

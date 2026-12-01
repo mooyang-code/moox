@@ -82,10 +82,10 @@ func (b Builder) projectAlert(ctx context.Context, check domain.Check, facts obs
 	object := alertObject(check.SpaceID, check.CheckID)
 	alert := &pb.HealthAlert{
 		Id: alertID(check.SpaceID, check.CheckID), Severity: check.Severity, Object: object, Title: check.Name,
-		LastCheckedAt: stamp(check.CheckedAt), Recovering: check.Status != domain.CheckStatusDown,
+		LastCheckedAt: check.CheckedAt, Recovering: check.Status != domain.CheckStatusDown,
 	}
 	if check.TriggeredAt != nil {
-		alert.TriggeredAt = stamp(*check.TriggeredAt)
+		alert.TriggeredAt = *check.TriggeredAt
 	}
 	reason, raw := check.Reason, check.RawError
 	if alert.Recovering {

@@ -196,7 +196,7 @@ message UpdateStrategyInstanceReq { StrategyInstance instance = 1; }
 message UpdateStrategyInstanceRsp { common.RetInfo ret_info = 1; StrategyInstance instance = 2; }
 message GetStrategyInstanceReq { string instance_id = 1; }
 message GetStrategyInstanceRsp { common.RetInfo ret_info = 1; StrategyInstance instance = 2; }
-message ListStrategyInstancesReq { common.Page page = 1; string strategy_id = 2; string space_id = 3; optional bool enabled = 4; }
+message ListStrategyInstancesReq { common.Page page = 1; string strategy_id = 2; optional bool enabled = 4; }
 message ListStrategyInstancesRsp { common.RetInfo ret_info = 1; repeated StrategyInstance instances = 2; common.PageResult page_result = 3; }
 message SetStrategyInstanceEnabledReq { string instance_id = 1; bool enabled = 2; }
 message SetStrategyInstanceEnabledRsp { common.RetInfo ret_info = 1; StrategyInstance instance = 2; }

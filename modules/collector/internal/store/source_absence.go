@@ -132,3 +132,42 @@ func (r *BackfillRepository) ClearAbsences(ctx context.Context, spaceID, dataset
 	result := r.db.WithContext(ctx).Where("c_space_id = ? AND c_dataset_id = ? AND c_frequency = ?", spaceID, datasetID, frequency).Delete(&sourceAbsenceRow{})
 	return result.RowsAffected, result.Error
 }
+
+// AbsenceDatasets 返回空间在 t_collector_source_absences 中存在记录的全部数据集 ID（去重排序）。
+func (r *BackfillRepository) AbsenceDatasets(ctx context.Context, spaceID string) ([]string, error) {
+	if err := r.ready(); err != nil {
+		return nil, err
+	}
+	spaceID = strings.TrimSpace(spaceID)
+	if spaceID == "" {
+		return nil, fmt.Errorf("space_id is required")
+	}
+	var datasetIDs []string
+	if err := r.db.WithContext(ctx).Model(&sourceAbsenceRow{}).
+		Distinct("c_dataset_id").
+		Where("c_space_id = ?", spaceID).
+		Order("c_dataset_id").
+		Pluck("c_dataset_id", &datasetIDs).Error; err != nil {
+		return nil, err
+	}
+	return datasetIDs, nil
+}
+
+// CleanupAbsencesBefore 删除空间内指定数据集结束时刻不晚于 before（c_to <= before）的已确认缺失记录；
+// 与 [before, +∞) 仍有交集（c_to > before）的记录保留。返回删除的行数。
+func (r *BackfillRepository) CleanupAbsencesBefore(ctx context.Context, spaceID, datasetID string, before time.Time) (int64, error) {
+	if err := r.ready(); err != nil {
+		return 0, err
+	}
+	spaceID, datasetID = strings.TrimSpace(spaceID), strings.TrimSpace(datasetID)
+	if spaceID == "" || datasetID == "" {
+		return 0, fmt.Errorf("space_id and dataset_id are required")
+	}
+	if before.IsZero() {
+		return 0, fmt.Errorf("before time is required")
+	}
+	result := r.db.WithContext(ctx).
+		Where("c_space_id = ? AND c_dataset_id = ? AND c_to <= ?", spaceID, datasetID, toUnixMilli(before)).
+		Delete(&sourceAbsenceRow{})
+	return result.RowsAffected, result.Error
+}

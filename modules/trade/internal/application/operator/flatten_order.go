@@ -6,13 +6,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"time"
 
 	"github.com/mooyang-code/moox/modules/trade/internal/application/exposure"
 	orderapp "github.com/mooyang-code/moox/modules/trade/internal/application/order"
 	targetapp "github.com/mooyang-code/moox/modules/trade/internal/application/target"
-	operatordomain "github.com/mooyang-code/moox/modules/trade/internal/domain/operator"
 	orderdomain "github.com/mooyang-code/moox/modules/trade/internal/domain/order"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
@@ -20,13 +20,129 @@ import (
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
-// 清仓下单：永续与现货各自的平仓、子单号、交易规则校验。
+// 清仓下单：永续与现货各自的平仓、子单号、子单历史统计与交易规则校验。
 
 // errWaitingBalance：账户在等余额确认，本轮暂停下单，属可重试。
 var errWaitingBalance = errors.New("账户等待余额确认，本轮暂停下单")
 
 // flattenNewOrderReserve 是剩余预算不足时不再发新单的余量，留给结果落库和收尾同步。
 const flattenNewOrderReserve = time.Second
+
+// flattenMaxUnfilled 是清仓、减仓、下架清仓在一个标的上连续零成交的子单上限，到了就按终结处理、要人工看，不无限下单。
+const flattenMaxUnfilled = 20
+
+// flattenChildHistory 是清仓动作在一个标的上已结束的子单历史。
+type flattenChildHistory struct {
+	// finished 是本动作在这个标的上已结束的子单总数（不分起点）：并进子单号的哈希，保证每笔的号不同。
+	finished int
+	// zeroFilled 是其中一股都没成交的笔数（不分起点）：加密市场清仓、减仓的尝试序号只数它，
+	// 有成交的终态子单不换号——持仓还没同步时按旧数量再下，会命中原号而不下单，避免重复减仓。
+	zeroFilled int
+	// lastRejected、rejectReason 说明这一轮（起点之后）最近一笔是否被交易所拒绝；unfilled 是这一轮最近连续一股都没成交的笔数。
+	lastRejected bool
+	rejectReason string
+	unfilled     int
+	// lastFinishedAt 是最近一笔结束的时间（任何一轮），用来控制两笔 IOC 之间的最小间隔。
+	lastFinishedAt time.Time
+}
+
+// loadFlattenChildHistory 读本动作在这个标的上已结束的子单。被拒和连续未成交只统计这一轮起点之后创建的子单：
+// 同一个动作号在 FAILED、PARTIAL 之后重试会重新记起点，让重试真的重新来过；起点之前的子单只影响号和间隔。
+func (s *Service) loadFlattenChildHistory(ctx context.Context, plan *flattenPlan, tradingAccountID string, key exchange.SymbolKey) (flattenChildHistory, error) {
+	records, err := s.Store.ListOrdersForLane(
+		ctx, plan.spaceID, tradingAccountID, key,
+		string(orderdomain.OwnerOperator), plan.actionID,
+	)
+	if err != nil {
+		return flattenChildHistory{}, err
+	}
+	var finished []store.OrderRecord
+	for _, current := range records {
+		if orderdomain.State(current.State).Terminal() {
+			finished = append(finished, current)
+		}
+	}
+	sort.SliceStable(finished, func(i, j int) bool {
+		if !finished[i].CreatedAt.Equal(finished[j].CreatedAt) {
+			return finished[i].CreatedAt.Before(finished[j].CreatedAt)
+		}
+		return finished[i].OrderID < finished[j].OrderID
+	})
+	history := flattenChildHistory{finished: len(finished)}
+	var thisRound []store.OrderRecord
+	for _, current := range finished {
+		if filled, parseErr := decimalOrZero(current.FilledQuantity); parseErr == nil && filled.Cmp(shared.Zero()) <= 0 {
+			history.zeroFilled++
+		}
+		at := current.CreatedAt
+		if current.FinishedAt > 0 {
+			at = time.UnixMilli(current.FinishedAt)
+		}
+		if at.After(history.lastFinishedAt) {
+			history.lastFinishedAt = at
+		}
+		if current.CreatedAt.UnixMilli() >= plan.attemptStart {
+			thisRound = append(thisRound, current)
+		}
+	}
+	if n := len(thisRound); n > 0 && thisRound[n-1].State == string(orderdomain.Rejected) && !localCapacityReject(thisRound[n-1]) {
+		history.lastRejected, history.rejectReason = true, thisRound[n-1].RejectReason
+	}
+	for index := len(thisRound) - 1; index >= 0; index-- {
+		filled, parseErr := decimalOrZero(thisRound[index].FilledQuantity)
+		if parseErr != nil || filled.Cmp(shared.Zero()) > 0 {
+			break
+		}
+		// 休市前一刻发出、休市时被模拟撮合撤掉的单不是一次真正的尝试，下个时段继续。
+		if thisRound[index].RejectCode == string(orderdomain.RejectCodeOutOfSession) {
+			continue
+		}
+		history.unfilled++
+	}
+	return history, nil
+}
+
+// localCapacityReject 报告拒单是否是提交前在本地判定的资金不足、只减仓无效（还没发给交易所，SubmittedAt 为 0；按结构化 RejectCode 判断）。
+// 它们与 Place 的口径一致：持仓、余额可能只是还没同步，按零成交换号重试、到上限才终结，不当成交易所的确定性拒绝。
+func localCapacityReject(record store.OrderRecord) bool {
+	return record.SubmittedAt == 0 &&
+		(record.RejectCode == string(orderdomain.RejectCodeInsufficientFunds) ||
+			record.RejectCode == string(orderdomain.RejectCodeReduceOnly))
+}
+
+// checkFlattenAttempt 判断加密市场清仓、减仓这一笔能不能下：最近一笔被交易所拒绝（同样的单再发还是拒绝），
+// 或这一轮连续 flattenMaxUnfilled 笔零成交（已过期、已撤销、本地校验没过）是终结错误；其余零成交的换号重试。
+func checkFlattenAttempt(history flattenChildHistory) error {
+	switch {
+	case history.lastRejected:
+		return flattenFinal{fmt.Errorf("清仓的订单被拒绝：%s", history.rejectReason)}
+	case history.unfilled >= flattenMaxUnfilled:
+		return flattenFinal{fmt.Errorf("清仓连续 %d 笔订单一股都没成交，需要人工处理", history.unfilled)}
+	}
+	return nil
+}
+
+// checkStockFlattenAttempt 判断 A 股清仓、减仓这一笔能不能下：
+//   - 停牌、卖出时跌停（现价在跌停价且没有买一）：一股都卖不出，按可重试处理，下一轮再看，由清仓动作的 30 分钟期限兜底；
+//     和“当日买入，次日可卖”不同，后者在当天怎么重试都卖不了，按终结处理；
+//   - 最近一笔被拒绝，或这一轮连续 flattenMaxUnfilled 笔零成交（休市时被撤掉的不算）：终结。
+func checkStockFlattenAttempt(history flattenChildHistory, side exchange.Side, quote Quote) error {
+	switch {
+	case quote.Halted:
+		return manualFailureError{message: "停牌，复牌后再卖", cause: ErrInvalidCommand}
+	case side == exchange.SideSell && quote.LimitDown.Cmp(shared.Zero()) > 0 && quote.Price.Cmp(quote.LimitDown) <= 0 &&
+		quote.Bid.Cmp(shared.Zero()) <= 0:
+		return manualFailureError{message: "跌停，没有买一，打开后再卖", cause: ErrInvalidCommand}
+	case side == exchange.SideBuy && quote.LimitUp.Cmp(shared.Zero()) > 0 && quote.Price.Cmp(quote.LimitUp) >= 0 &&
+		quote.Ask.Cmp(shared.Zero()) <= 0:
+		return manualFailureError{message: "涨停，没有卖一，打开后再买", cause: ErrInvalidCommand}
+	case history.lastRejected:
+		return flattenFinal{fmt.Errorf("清仓的订单被拒绝：%s", history.rejectReason)}
+	case history.unfilled >= flattenMaxUnfilled:
+		return flattenFinal{fmt.Errorf("清仓连续 %d 笔限价单一股都没成交，需要人工处理", history.unfilled)}
+	}
+	return nil
+}
 
 // waitFlattenReady 在每笔清仓子单前等账户就绪：实盘每笔成交都会关闭准入，等轻量同步确认余额后才能下下一笔。
 // 等待中的未就绪不算错误；预算不够就返回 false，结束本轮，由下一轮继续。
@@ -54,14 +170,14 @@ func (s *Service) waitFlattenReady(ctx context.Context, spaceID, tradingAccountI
 
 func (s *Service) flattenSwap(
 	ctx context.Context,
-	command FlattenCommand,
+	plan *flattenPlan,
 	scope flattenScope,
 	account store.TradingAccountRecord,
 	result *FlattenAccountResult,
 	reasons map[string]flattenReason,
 ) {
 	positions, err := s.Store.ListPositions(
-		ctx, command.SpaceID, account.TradingAccountID, exchange.SymbolKey{},
+		ctx, plan.spaceID, account.TradingAccountID, exchange.SymbolKey{},
 	)
 	if err != nil {
 		result.addError(err)
@@ -129,12 +245,12 @@ func (s *Service) flattenSwap(
 		if quantity.IsNegative() {
 			side = exchange.SideBuy
 		}
-		if !s.waitFlattenReady(ctx, command.SpaceID, account.TradingAccountID) {
+		if !s.waitFlattenReady(ctx, plan.spaceID, account.TradingAccountID) {
 			result.addError(&orderapp.AccountExecutionError{TradingAccountID: account.TradingAccountID, Operation: "flatten_wait_ready", Err: errWaitingBalance})
 			return
 		}
 		if err := s.placeOrContinueFlattenChild(
-			ctx, command, account, instrument, side, quantity.Abs(), result,
+			ctx, plan, account, instrument, side, quantity.Abs(), result,
 		); err != nil {
 			reasons[key] = flattenReason{text: err.Error(), final: isFlattenFinal(err)}
 			if !result.notePacing(err) { // 间隔未到只是等一等，不是错误
@@ -146,7 +262,7 @@ func (s *Service) flattenSwap(
 
 func (s *Service) flattenSpot(
 	ctx context.Context,
-	command FlattenCommand,
+	plan *flattenPlan,
 	scope flattenScope,
 	account store.TradingAccountRecord,
 	result *FlattenAccountResult,
@@ -157,7 +273,7 @@ func (s *Service) flattenSpot(
 		result.addError(err)
 		return
 	}
-	managed, err := s.Store.ManagedAssets(ctx, command.SpaceID, account.TradingAccountID)
+	managed, err := s.Store.ManagedAssets(ctx, plan.spaceID, account.TradingAccountID)
 	if err != nil {
 		result.addError(err)
 		return
@@ -259,12 +375,12 @@ func (s *Service) flattenSpot(
 				continue
 			}
 		}
-		if !s.waitFlattenReady(ctx, command.SpaceID, account.TradingAccountID) {
+		if !s.waitFlattenReady(ctx, plan.spaceID, account.TradingAccountID) {
 			result.addError(&orderapp.AccountExecutionError{TradingAccountID: account.TradingAccountID, Operation: "flatten_wait_ready", Err: errWaitingBalance})
 			return
 		}
 		if err := s.placeOrContinueFlattenChildWithQuote(
-			ctx, command, account, instrument,
+			ctx, plan, account, instrument,
 			exchange.SideSell, quantity, quote, result,
 		); err != nil {
 			reasons[key] = flattenReason{text: err.Error(), final: isFlattenFinal(err)}
@@ -277,7 +393,7 @@ func (s *Service) flattenSpot(
 
 func (s *Service) placeOrContinueFlattenChild(
 	ctx context.Context,
-	command FlattenCommand,
+	plan *flattenPlan,
 	account store.TradingAccountRecord,
 	instrument store.InstrumentRecord,
 	side exchange.Side,
@@ -291,13 +407,13 @@ func (s *Service) placeOrContinueFlattenChild(
 		return &orderapp.AccountExecutionError{TradingAccountID: account.TradingAccountID, Operation: "flatten_quote", Err: err}
 	}
 	return s.placeOrContinueFlattenChildWithQuote(
-		ctx, command, account, instrument, side, quantity, quote, result,
+		ctx, plan, account, instrument, side, quantity, quote, result,
 	)
 }
 
 func (s *Service) placeOrContinueFlattenChildWithQuote(
 	ctx context.Context,
-	command FlattenCommand,
+	plan *flattenPlan,
 	account store.TradingAccountRecord,
 	instrument store.InstrumentRecord,
 	side exchange.Side,
@@ -305,24 +421,17 @@ func (s *Service) placeOrContinueFlattenChildWithQuote(
 	quote Quote,
 	result *FlattenAccountResult,
 ) error {
-	// 下架清仓用伪市价单（限价 + IOC，滑点 3%）：每一轮按最新报价重新下，零成交的 IOC 单不算终结。
-	delist := command.actionType() == operatordomain.ActionDelistFlatten
-	// stockIOC：股票没有市价单，清仓、减仓也发限价 IOC。
-	stockIOC := exchange.RuleFor(instrument.MarketType).QuoteGuards
-	// 所有市场的子单号都带上第几次尝试：零成交的子单（已过期、已撤销、本地校验没过）结束后同一个动作号换号再下，
-	// 不会撞上上一笔已结束的子单；交易所明确拒绝的才终结。
-	// 下架清仓和股票数本动作在这个标的上已结束的全部子单；加密市场清仓、减仓只数零成交的：
-	// 有成交的子单（含部分成交）结束后，持仓还没同步时按旧数量再下会命中原号而不下单，同步后数量变了自然换号。
-	history, err := s.loadDelistHistory(ctx, command, account.TradingAccountID, exchange.NewSymbolKey(instrument.MarketType, instrument.ExchangeSymbol))
+	rule := exchange.RuleFor(instrument.MarketType)
+	history, err := s.loadFlattenChildHistory(ctx, plan, account.TradingAccountID, exchange.NewSymbolKey(instrument.MarketType, instrument.ExchangeSymbol))
 	if err != nil {
 		return err
 	}
-	attempt := history.finished
-	if !delist && !stockIOC {
-		attempt = history.zeroFilled
+	attempt := history.zeroFilled
+	if plan.orderPolicy.countAllFinished || rule.QuoteGuards {
+		attempt = history.finished
 	}
 	clientOrderID := flattenClientOrderIDForSpec(
-		command.ActionID,
+		plan.actionID,
 		account.TradingAccountID,
 		exchange.NewSymbolKey(instrument.MarketType, instrument.ExchangeSymbol),
 		side,
@@ -330,8 +439,8 @@ func (s *Service) placeOrContinueFlattenChildWithQuote(
 		attempt,
 	)
 	existing, found, err := s.flattenChild(
-		ctx, command.SpaceID, account.TradingAccountID,
-		command.ActionID, exchange.NewSymbolKey(instrument.MarketType, instrument.ExchangeSymbol), clientOrderID,
+		ctx, plan.spaceID, account.TradingAccountID,
+		plan.actionID, exchange.NewSymbolKey(instrument.MarketType, instrument.ExchangeSymbol), clientOrderID,
 	)
 	if err != nil {
 		return err
@@ -342,39 +451,32 @@ func (s *Service) placeOrContinueFlattenChildWithQuote(
 		)
 		switch orderdomain.State(existing.State) {
 		case orderdomain.Pending:
-			if s.pastDeadline(command) {
-				if _, err = s.Orders.DiscardPending(ctx, command.SpaceID, existing.OrderID); err != nil {
+			if plan.isPastDeadline() {
+				if _, err = s.Orders.DiscardPending(ctx, plan.spaceID, existing.OrderID); err != nil {
 					return err
 				}
 				return flattenFinal{errDelistDeadlinePassed}
 			}
-			_, err = s.Orders.Submit(ctx, command.SpaceID, existing.OrderID)
+			_, err = s.Orders.Submit(ctx, plan.spaceID, existing.OrderID)
 			return err
 		case orderdomain.Submitting, orderdomain.SubmitUnknown:
-			_, err = s.Orders.ResolveUnknown(ctx, command.SpaceID, existing.OrderID)
+			_, err = s.Orders.ResolveUnknown(ctx, plan.spaceID, existing.OrderID)
 			return err
 		case orderdomain.Canceling, orderdomain.CancelUnknown:
-			_, err = s.Orders.RecoverCancel(ctx, command.SpaceID, existing.OrderID)
+			_, err = s.Orders.RecoverCancel(ctx, plan.spaceID, existing.OrderID)
 			return err
 		default:
 			return nil
 		}
 	}
-	// 每笔新单之前都看截止时间：一轮里前面的单耗掉时间，过了下架时间后面的就不再下。
-	if s.pastDeadline(command) {
+	// 每笔新单之前都看截止时间：一轮里前面的单耗掉时间，过了截止时间后面的就不再下。
+	if plan.isPastDeadline() {
 		return flattenFinal{errDelistDeadlinePassed}
 	}
-	if delist {
-		// 要下新的一笔了：被拒绝、连续没成交封顶、离上一笔结束太近都先不下。
-		if err := s.checkDelistAttempt(history); err != nil {
+	if plan.orderPolicy.checkAttempt != nil {
+		if err := plan.orderPolicy.checkAttempt(history, instrument, side, quote); err != nil {
 			return err
 		}
-	} else if stockIOC {
-		if err := checkStockFlattenAttempt(history, side, quote); err != nil {
-			return err
-		}
-	} else if err := checkFlattenAttempt(history); err != nil {
-		return err
 	}
 	spec := orderdomain.OrderSpec{
 		ClientOrderSpec: orderdomain.ClientOrderSpec{
@@ -384,14 +486,14 @@ func (s *Service) placeOrContinueFlattenChildWithQuote(
 			Side: side, Quantity: quantity,
 		},
 		ReferencePrice: quote.Price, ReferencePriceAt: quote.UpdatedAt,
-		ReducePositionOnly: exchange.RuleFor(instrument.MarketType).ReduceOnly,
+		ReducePositionOnly: rule.ReduceOnly,
 		Owner: orderdomain.OrderOwner{
-			Type: orderdomain.OwnerOperator, OwnerID: command.ActionID,
-			LogicalAccountID: command.LogicalAccountID,
+			Type: orderdomain.OwnerOperator, OwnerID: plan.actionID,
+			LogicalAccountID: plan.logicalAccountID,
 		},
 	}
-	spec.PositionSide = exchange.RuleFor(instrument.MarketType).PositionSide
-	if delist || exchange.RuleFor(instrument.MarketType).QuoteGuards {
+	spec.PositionSide = rule.PositionSide
+	if plan.orderPolicy.forceLimitIOC || rule.QuoteGuards {
 		// 3% 滑点可能超出交易所的价格偏离限制（币安 PERCENT_PRICE、A 股价格笼子），和目标执行器的伪市价单用同一个夹价函数，免得被拒。
 		// 股票没有市价单：清仓同样发限价 IOC，再截到涨跌停价之间（A 股），并对齐到价位表（港股）。
 		limit := targetapp.ClampToPriceBand(delistLimitPrice(quote.Price, side, instrument.PriceTick), targetapp.CageBasis(quote, side), side, instrument)
@@ -399,7 +501,7 @@ func (s *Service) placeOrContinueFlattenChildWithQuote(
 		limit = exchange.RuleAt(instrument.Exchange, instrument.MarketType).SnapPrice(limit, side)
 		spec.Type, spec.FillPolicy, spec.LimitPrice = exchange.OrderTypeLimit, exchange.FillPolicyIOC, &limit
 	}
-	placed, err := s.Orders.Place(ctx, command.SpaceID, spec)
+	placed, err := s.Orders.Place(ctx, plan.spaceID, spec)
 	if err != nil {
 		// 资金不足（预留不足时也返回它）和只减仓被拒可能只是持仓、余额还没同步，按可重试处理。
 		if orderapp.IsPermanentValidationError(err) &&
@@ -411,14 +513,9 @@ func (s *Service) placeOrContinueFlattenChildWithQuote(
 	result.ChildOrderIDs = appendUnique(
 		result.ChildOrderIDs, string(placed.ID),
 	)
-	_, err = s.Orders.Submit(ctx, command.SpaceID, string(placed.ID))
-	// IOC 单发出后马上就结束了：下一笔最早时间直接记成现在加间隔，下一轮先睡再同步，不用再多跑一轮被间隔挡住的空轮。
-	if err == nil && delist {
-		if interval := s.delistAttemptInterval(); interval > 0 {
-			if until := s.clock().Add(interval); until.After(result.pacingUntil) {
-				result.pacingUntil = until
-			}
-		}
+	_, err = s.Orders.Submit(ctx, plan.spaceID, string(placed.ID))
+	if err == nil && plan.orderPolicy.onSubmitted != nil {
+		plan.orderPolicy.onSubmitted(result)
 	}
 	return err
 }

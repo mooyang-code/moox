@@ -346,7 +346,7 @@ async function gateway(route: Route) {
               action_type: "DELIST_FLATTEN",
               reason: "ABC 即将下架",
               status: "COMPLETED",
-              result_json: '{"unblocked":true}',
+              result: { unblocked: true },
               created_at: String(NOW - 120_000),
               updated_at: String(NOW - 60_000)
             },
@@ -356,7 +356,6 @@ async function gateway(route: Route) {
               action_type: "REDUCE",
               reason: "保证金率过低",
               status: "FAILED",
-              result_json: "",
               last_error: "撤单失败",
               created_at: String(NOW - 3_600_000),
               updated_at: String(NOW - 3_500_000)
@@ -454,8 +453,7 @@ async function gateway(route: Route) {
             logical_account_id: body.logical_account_id,
             action_type: "FLATTEN",
             reason: body.reason,
-            status: "RUNNING",
-            result_json: ""
+            status: "RUNNING"
           }
         })
       });
@@ -466,8 +464,7 @@ async function gateway(route: Route) {
             action_id: body.action_id,
             logical_account_id: "la-prod-1",
             action_type: "FLATTEN",
-            status: "RUNNING",
-            result_json: ""
+            status: "RUNNING"
           }
         })
       });

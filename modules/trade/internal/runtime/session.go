@@ -178,83 +178,19 @@ func (s *ExchangeSession) Run(ctx context.Context) error {
 	if err, ended := privateStreamError(disconnected, streamDone); ended {
 		return s.disconnect(ctx, err)
 	}
-	accountReadAt := time.Now()
-	accountSnapshot, err := s.Adapter.GetAccountSnapshot(ctx)
-	if err != nil {
-		return s.disconnect(ctx, err)
-	}
-	if err, ended := privateStreamError(disconnected, streamDone); ended {
-		return s.disconnect(ctx, err)
-	}
-	positions, err := s.Adapter.ListPositionSnapshots(ctx)
-	if err == nil {
-		positions, err = s.Sync.FilterIsolatedPositions(ctx, s.Account.TradingAccountID, positions)
-	}
-	if err != nil {
-		return s.disconnect(ctx, err)
-	}
-	if err, ended := privateStreamError(disconnected, streamDone); ended {
-		return s.disconnect(ctx, err)
-	}
-	orders, err := s.Adapter.ListOpenOrders(ctx)
-	if err != nil {
-		return s.disconnect(ctx, err)
-	}
-	if err, ended := privateStreamError(disconnected, streamDone); ended {
-		return s.disconnect(ctx, err)
-	}
-	localOrders, err := s.Sync.Store.ListOrdersForAccount(
-		ctx,
-		s.Account.SpaceID,
-		s.Account.TradingAccountID,
-		time.Now().Add(-sessionOrderWindow).UnixMilli(),
-	)
-	if err != nil {
-		return s.disconnect(ctx, err)
-	}
-	instrumentRecords, err := s.Sync.Store.ListInstrumentsForAccount(ctx, s.Account.TradingAccountID)
-	if err != nil {
-		return s.disconnect(ctx, err)
-	}
-	symbols, err := s.Sync.BoundedFullSymbols(ctx, s.Account, orders, localOrders, positions, instrumentRecords, accountSnapshot)
-	if err != nil {
-		return s.disconnect(ctx, err)
-	}
-	fills := make([]exchange.Fill, 0)
-	cursors := cloneFillCursors(s.Account.FillCursors)
-	var goneSymbols []exchange.SymbolKey
-	for _, key := range symbols {
-		rows, cursor, listErr := s.Adapter.ListRecentFills(
-			ctx,
-			key,
-			cursors[key.String()],
-		)
-		if exchange.IsInstrumentNotFound(listErr) {
-			// 标的已下架：和账户同步一样跳过、成交游标原样保留，补不上的成交缺口由入账快照收掉。
-			// 在这里断开的话每次重连都撞同一个错，会话永远起不来。
-			log.WarnContextf(ctx, "标的 %s 在交易所已不存在，跳过成交查询：account=%s", key, s.Account.TradingAccountID)
-			goneSymbols = append(goneSymbols, key)
-			continue
-		}
-		if listErr != nil {
-			return s.disconnect(ctx, listErr)
-		}
+	checkStream := func() error {
 		if err, ended := privateStreamError(disconnected, streamDone); ended {
-			return s.disconnect(ctx, err)
+			return err
 		}
-		fills = append(fills, rows...)
-		if cursor != "" {
-			cursors[key.String()] = cursor
-		}
+		return nil
+	}
+	snapshot, err := s.Sync.FetchStartupSnapshot(ctx, s.Account, s.Adapter, sessionOrderWindow, checkStream)
+	if err != nil {
+		return s.disconnect(ctx, err)
 	}
 
 	s.opMu.Lock()
-	_, err = s.Sync.ApplySnapshot(ctx, s.Account.TradingAccountID, accountsync.Snapshot{
-		Fills: fills, Orders: orders, Positions: positions,
-		Account: accountSnapshot, AccountReadAt: accountReadAt, FillCursors: cursors,
-		GoneSymbols: goneSymbols, Ready: false,
-		Prices: s.Adapter,
-	})
+	_, err = s.Sync.ApplySnapshot(ctx, s.Account.TradingAccountID, snapshot)
 	s.opMu.Unlock()
 	if err != nil {
 		return s.disconnect(ctx, err)
@@ -1021,14 +957,6 @@ func (h *sessionHandler) finishActivation(ctx context.Context) error {
 			}
 		}
 	}
-}
-
-func cloneFillCursors(current store.FillCursors) store.FillCursors {
-	result := make(store.FillCursors, len(current))
-	for symbol, cursor := range current {
-		result[symbol] = cursor
-	}
-	return result
 }
 
 // 编译期确认会话实现了 Manager 按类型断言使用的方法集。

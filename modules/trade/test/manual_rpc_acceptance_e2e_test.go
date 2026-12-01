@@ -36,7 +36,7 @@ func TestManualRPCTransientAcceptanceReturnsSuccessWithDurableAction(t *testing.
 				ActionId: command.ActionID, LogicalAccountId: testLogicalAccount, TradingAccountId: command.TradingAccountID,
 				ClientOrderId: command.ClientOrderID, InstrumentId: command.InstrumentID,
 				OrderType: tradepb.OrderType_ORDER_TYPE_MARKET, Side: tradepb.OrderSide_ORDER_SIDE_BUY,
-				PositionSide: tradepb.PositionSide_POSITION_SIDE_NET, Quantity: "0.01", Reason: command.Reason,
+				Quantity: "0.01", Reason: command.Reason,
 			}
 			for attempt := 0; attempt < 2; attempt++ {
 				response, err := handler.SubmitOrder(ctx, req)

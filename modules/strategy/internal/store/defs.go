@@ -31,17 +31,17 @@ type DefinitionVersion struct {
 }
 
 type definitionRow struct {
-	StrategyID string       `gorm:"column:c_strategy_id"`
-	Name       string       `gorm:"column:c_name"`
-	DSLYaml    string       `gorm:"column:c_dsl_yaml"`
-	DSLHash    string       `gorm:"column:c_dsl_hash"`
-	DeletedAt  sql.NullTime `gorm:"column:c_deleted_at"`
-	CreatedAt  time.Time    `gorm:"column:c_ctime"`
-	UpdatedAt  time.Time    `gorm:"column:c_mtime"`
+	StrategyID string        `gorm:"column:c_strategy_id"`
+	Name       string        `gorm:"column:c_name"`
+	DSLYaml    string        `gorm:"column:c_dsl_yaml"`
+	DSLHash    string        `gorm:"column:c_dsl_hash"`
+	DeletedAt  sql.NullInt64 `gorm:"column:c_deleted_at"`
+	CreatedAt  int64         `gorm:"column:c_ctime;autoCreateTime:milli"`
+	UpdatedAt  int64         `gorm:"column:c_mtime;autoUpdateTime:milli"`
 }
 
 func (r definitionRow) definition() Definition {
-	return Definition{StrategyID: r.StrategyID, Name: r.Name, DSLYaml: r.DSLYaml, DSLHash: r.DSLHash, DeletedAt: nullableTime(r.DeletedAt), CreatedAt: r.CreatedAt.UTC(), UpdatedAt: r.UpdatedAt.UTC()}
+	return Definition{StrategyID: r.StrategyID, Name: r.Name, DSLYaml: r.DSLYaml, DSLHash: r.DSLHash, DeletedAt: nullableTime(r.DeletedAt), CreatedAt: fromMillis(r.CreatedAt), UpdatedAt: fromMillis(r.UpdatedAt)}
 }
 
 // 策略定义的 SQL：整条写成常量，不在调用处拼接；读定义的语句列清单与 definitionRow 一一对应。
@@ -82,7 +82,7 @@ func validateDefinition(def Definition) error {
 }
 
 func ensureDefinitionVersion(tx *gorm.DB, hash, yaml string, at time.Time) error {
-	return tx.Exec(sqlInsertDefinitionVersion, hash, yaml, at.UTC()).Error
+	return tx.Exec(sqlInsertDefinitionVersion, hash, yaml, millis(at)).Error
 }
 
 // CreateDefinition 新建定义并登记其 DSL 版本。ID 已被未删除的定义占用时返回 ErrDefinitionExists；
@@ -95,6 +95,7 @@ func (s *Store) CreateDefinition(ctx context.Context, def Definition) error {
 	if err != nil {
 		return err
 	}
+	nowMs := millis(now)
 	return s.transaction(ctx, func(tx *gorm.DB) error {
 		if err := ensureDefinitionVersion(tx, def.DSLHash, def.DSLYaml, now); err != nil {
 			return err
@@ -105,9 +106,9 @@ func (s *Store) CreateDefinition(ctx context.Context, def Definition) error {
 		}
 		switch {
 		case current.StrategyID == "":
-			return tx.Exec(sqlInsertDefinition, def.StrategyID, def.Name, def.DSLYaml, def.DSLHash, now, now).Error
+			return tx.Exec(sqlInsertDefinition, def.StrategyID, def.Name, def.DSLYaml, def.DSLHash, nowMs, nowMs).Error
 		case current.DeletedAt.Valid:
-			return tx.Exec(sqlReviveDefinition, def.Name, def.DSLYaml, def.DSLHash, now, now, def.StrategyID).Error
+			return tx.Exec(sqlReviveDefinition, def.Name, def.DSLYaml, def.DSLHash, nowMs, nowMs, def.StrategyID).Error
 		default:
 			return ErrDefinitionExists
 		}
@@ -141,7 +142,7 @@ func (s *Store) UpdateDefinition(ctx context.Context, def Definition) error {
 		if err := ensureDefinitionVersion(tx, def.DSLHash, def.DSLYaml, now); err != nil {
 			return err
 		}
-		return tx.Exec(sqlUpdateDefinition, def.Name, def.DSLYaml, def.DSLHash, now, def.StrategyID).Error
+		return tx.Exec(sqlUpdateDefinition, def.Name, def.DSLYaml, def.DSLHash, millis(now), def.StrategyID).Error
 	})
 }
 
@@ -208,7 +209,8 @@ func (s *Store) SoftDeleteDefinition(ctx context.Context, strategyID string, at 
 			sort.Strings(pools)
 			return invalidErrf("策略定义仍被策略池（%s）引用，不能删除", strings.Join(pools, "、"))
 		}
-		result := tx.Exec(sqlSoftDeleteDefinition, now, now, strategyID)
+		nowMs := millis(now)
+		result := tx.Exec(sqlSoftDeleteDefinition, nowMs, nowMs, strategyID)
 		if result.Error != nil {
 			return result.Error
 		}
@@ -222,9 +224,9 @@ func (s *Store) SoftDeleteDefinition(ctx context.Context, strategyID string, at 
 // GetDefinitionVersion 按内容哈希读取 DSL 文本。
 func (s *Store) GetDefinitionVersion(ctx context.Context, dslHash string) (DefinitionVersion, error) {
 	var row struct {
-		DSLHash   string    `gorm:"column:c_dsl_hash"`
-		DSLYaml   string    `gorm:"column:c_dsl_yaml"`
-		CreatedAt time.Time `gorm:"column:c_ctime"`
+		DSLHash   string `gorm:"column:c_dsl_hash"`
+		DSLYaml   string `gorm:"column:c_dsl_yaml"`
+		CreatedAt int64  `gorm:"column:c_ctime;autoCreateTime:milli"`
 	}
 	if err := s.db.WithContext(ctx).Raw(sqlSelectDefinitionVersion, dslHash).Scan(&row).Error; err != nil {
 		return DefinitionVersion{}, err
@@ -232,5 +234,5 @@ func (s *Store) GetDefinitionVersion(ctx context.Context, dslHash string) (Defin
 	if row.DSLHash == "" {
 		return DefinitionVersion{}, ErrNotFound
 	}
-	return DefinitionVersion{DSLHash: row.DSLHash, DSLYaml: row.DSLYaml, CreatedAt: row.CreatedAt.UTC()}, nil
+	return DefinitionVersion{DSLHash: row.DSLHash, DSLYaml: row.DSLYaml, CreatedAt: fromMillis(row.CreatedAt)}, nil
 }

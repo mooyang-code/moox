@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"time"
 
 	metadatastore "github.com/mooyang-code/moox/modules/storage/internal/service/metadata"
 	"github.com/mooyang-code/moox/modules/storage/internal/storeerr"
@@ -58,7 +57,8 @@ func (s *Store) ListTagMembers(ctx context.Context, query metadatastore.TagMembe
 	items := make([]*pb.TagMember, 0)
 	for rows.Next() {
 		item := &pb.TagMember{Subject: &pb.Subject{}}
-		var raw, inactiveAt string
+		var raw string
+		var inactiveAt int64
 		if err := rows.Scan(&item.SpaceId, &item.TagId, &item.Status, &inactiveAt, &item.TradingStatus, &raw); err != nil {
 			return nil, nil, err
 		}
@@ -187,9 +187,9 @@ func (s *Store) SetTagMemberStatus(ctx context.Context, spaceID, tagID string, s
 	if err := requireManualTag(ctx, tx, spaceID, tagID); err != nil {
 		return 0, err
 	}
-	inactiveAt := ""
+	var inactiveAt int64
 	if status == metadatastore.TagMemberInactive {
-		inactiveAt = formatSQLiteTime(s.nowUTC())
+		inactiveAt = s.nowUTC().UnixMilli()
 	}
 	result, err := tx.ExecContext(ctx, setTagMembersStatusSQL, status, inactiveAt, spaceID, tagID, jsonStringArray(uniqueStrings(subjectIDs)))
 	if err != nil {
@@ -249,7 +249,7 @@ func (s *Store) ApplyTagSnapshot(ctx context.Context, spaceID, tagID string, ite
 		}
 		n, _ := res.RowsAffected()
 		result.Activated = int(n)
-		res, err = tx.ExecContext(ctx, inactivateMissingMembersSQL, formatSQLiteTime(s.nowUTC()), spaceID, tagID, idsJSON)
+		res, err = tx.ExecContext(ctx, inactivateMissingMembersSQL, s.nowUTC().UnixMilli(), spaceID, tagID, idsJSON)
 		if err != nil {
 			return metadatastore.TagSnapshotResult{}, err
 		}
@@ -439,8 +439,6 @@ func jsonStringArray(values []string) string {
 	return string(raw)
 }
 
-func formatSQLiteTime(t time.Time) string { return t.UTC().Format(sqliteTimeLayout) }
-
 // 成员列表的筛选条件固定：状态、关键字为空表示不限，关键字已转为小写。
 const (
 	tagMemberKeywordFilter = `(? = '' OR instr(lower(s.c_subject_id), ?) > 0 OR instr(lower(s.c_name), ?) > 0)`
@@ -461,7 +459,7 @@ const (
 const (
 	deleteTagMembersSQL          = `DELETE FROM t_subject_tags WHERE c_space_id = ? AND c_tag_id = ? AND c_subject_id IN (SELECT value FROM json_each(?))`
 	setTagMembersStatusSQL       = `UPDATE t_subject_tags SET c_status = ?, c_inactive_at = ? WHERE c_space_id = ? AND c_tag_id = ? AND c_subject_id IN (SELECT value FROM json_each(?))`
-	activateSnapshotMembersSQL   = `UPDATE t_subject_tags SET c_status = 'active', c_inactive_at = '' WHERE c_space_id = ? AND c_tag_id = ? AND c_subject_id IN (SELECT value FROM json_each(?)) AND c_status <> 'active'`
+	activateSnapshotMembersSQL   = `UPDATE t_subject_tags SET c_status = 'active', c_inactive_at = 0 WHERE c_space_id = ? AND c_tag_id = ? AND c_subject_id IN (SELECT value FROM json_each(?)) AND c_status <> 'active'`
 	inactivateMissingMembersSQL  = `UPDATE t_subject_tags SET c_status = 'inactive', c_inactive_at = ? WHERE c_space_id = ? AND c_tag_id = ? AND c_status = 'active' AND c_subject_id NOT IN (SELECT value FROM json_each(?))`
 	setTagMemberTradingStatusSQL = `UPDATE t_subject_tags SET c_trading_status = ? WHERE c_space_id = ? AND c_tag_id = ? AND c_subject_id = ? AND c_trading_status <> ?`
 	resolveSubjectsSQL           = `SELECT s.c_item_json FROM t_subjects s JOIN t_subject_tags m ON m.c_space_id = s.c_space_id AND m.c_subject_id = s.c_subject_id WHERE s.c_space_id = ? AND s.c_status = 'active' AND m.c_status = 'active' AND m.c_trading_status = 'trading' AND m.c_tag_id IN (SELECT value FROM json_each(?)) GROUP BY s.c_subject_id, s.c_item_json ORDER BY s.c_subject_id`

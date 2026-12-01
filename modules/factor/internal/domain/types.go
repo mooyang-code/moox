@@ -29,73 +29,67 @@ const DefaultCategoryID = "uncategorized"
 // BoundInstanceID 是关联的策略实例：任务独占、永久，一个实例可以关联多个任务，写入后不能修改；为空表示还没有关联。
 // 任务的标的就是源数据集当前的标的，没有单独的对象范围。
 type FactorTask struct {
-	TaskID          string    `json:"task_id" gorm:"column:c_task_id;primaryKey"`
-	SpaceID         string    `json:"space_id" gorm:"column:c_space_id"`
-	Name            string    `json:"name" gorm:"column:c_name"`
-	SourceDatasetID string    `json:"source_dataset_id" gorm:"column:c_source_dataset_id"`
-	Freq            string    `json:"freq" gorm:"column:c_freq"`
-	ResultDatasetID string    `json:"result_dataset_id" gorm:"column:c_result_dataset_id"`
-	BoundInstanceID string    `json:"bound_instance_id" gorm:"column:c_bound_instance_id"`
-	Status          string    `json:"status" gorm:"column:c_status"`
-	CreatedAt       time.Time `json:"created_at" gorm:"column:c_ctime"`
-	UpdatedAt       time.Time `json:"updated_at" gorm:"column:c_mtime"`
+	TaskID          string    `json:"task_id"`
+	SpaceID         string    `json:"space_id"`
+	Name            string    `json:"name"`
+	SourceDatasetID string    `json:"source_dataset_id"`
+	Freq            string    `json:"freq"`
+	ResultDatasetID string    `json:"result_dataset_id"`
+	BoundInstanceID string    `json:"bound_instance_id"`
+	Status          string    `json:"status"`
+	CreatedAt       time.Time `json:"created_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
 }
-
-func (FactorTask) TableName() string { return "t_factor_tasks" }
 
 // ComputeGroup 是任务所属的计算组：同一源数据集、同一频率的任务在引擎里一起计算。
 func (s FactorTask) ComputeGroup() string { return s.SpaceID + "/" + s.SourceDatasetID + "/" + s.Freq }
 
 // FactorCategory 是因子分类（例如动量类、波动类）：只是元数据，用于因子库查找与按类展示，不进 definition_hash。
 type FactorCategory struct {
-	CategoryID string    `json:"category_id" gorm:"column:c_category_id;primaryKey"`
-	Name       string    `json:"name" gorm:"column:c_name"`
-	SortOrder  int       `json:"sort_order" gorm:"column:c_sort_order"`
-	CreatedAt  time.Time `json:"created_at" gorm:"column:c_ctime"`
-	UpdatedAt  time.Time `json:"updated_at" gorm:"column:c_mtime"`
+	CategoryID string    `json:"category_id"`
+	Name       string    `json:"name"`
+	SortOrder  int       `json:"sort_order"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
 }
-
-func (FactorCategory) TableName() string { return "t_factor_categories" }
 
 // FactorDef describes an algorithm only; 它与因子任务无关，也没有运行状态.
 // 持久化的只有 FactorID、Name、CategoryID、Spec、SpecHash、AllowPartialUniverse 与时间；FactorType、InputColumns、
 // Outputs、LookbackPeriods 由编译 Spec 派生（CompileDefinition），不落库。
 type FactorDef struct {
-	FactorID             string    `json:"factor_id" gorm:"column:c_factor_id;primaryKey"`
-	Name                 string    `json:"name" gorm:"column:c_name"`
-	CategoryID           string    `json:"category_id" gorm:"column:c_category_id"`
-	Spec                 string    `json:"spec" gorm:"column:c_spec"`
-	SpecHash             string    `json:"spec_hash" gorm:"column:c_spec_hash"`
-	AllowPartialUniverse bool      `json:"allow_partial_universe" gorm:"column:c_allow_partial_universe"`
-	CreatedAt            time.Time `json:"created_at" gorm:"column:c_ctime"`
-	UpdatedAt            time.Time `json:"updated_at" gorm:"column:c_mtime"`
+	FactorID             string    `json:"factor_id"`
+	Name                 string    `json:"name"`
+	CategoryID           string    `json:"category_id"`
+	Spec                 string    `json:"spec"`
+	SpecHash             string    `json:"spec_hash"`
+	AllowPartialUniverse bool      `json:"allow_partial_universe"`
+	CreatedAt            time.Time `json:"created_at"`
+	UpdatedAt            time.Time `json:"updated_at"`
 
-	FactorType      string   `json:"factor_type,omitempty" gorm:"-"`
-	InputColumns    []string `json:"input_columns,omitempty" gorm:"-"`
-	Outputs         []string `json:"outputs,omitempty" gorm:"-"`
-	LookbackPeriods int      `json:"lookback_periods,omitempty" gorm:"-"`
+	FactorType      string   `json:"factor_type,omitempty"`
+	InputColumns    []string `json:"input_columns,omitempty"`
+	Outputs         []string `json:"outputs,omitempty"`
+	LookbackPeriods int      `json:"lookback_periods,omitempty"`
 	// UDFs 是这份定义引用的自定义算子在本次编译所用的版本与元数据（名称 → 版本）：读取定义时按启用版本（或补算作业固化的绑定）
 	// 解析，随目录快照与补算任务一起传到引擎（引擎把目录快照写成 JSON，重启后据此恢复）。它不落库，也不进 spec_hash，
 	// 但版本哈希会进规范文本与 definition_hash。
-	UDFs        map[string]factorexpr.UDF `json:"udfs,omitempty" gorm:"-"`
+	UDFs        map[string]factorexpr.UDF `json:"udfs,omitempty"`
 	compiled    *factorexpr.Factor
 	compiledKey string
 }
-
-func (FactorDef) TableName() string { return "t_factor_defs" }
 
 // FactorTaskMember 是定义在某个因子任务里的运行实例，身份是任务内唯一的成员键（因子 ID 加参数段，规则见 packages/factorname）。
 // 固定成员的参数（Params）在加成员时写定；可变成员的 Params 是默认参数，策略逐期提交的值是运行状态，
 // 不属于配置，单独记在参数表里（MemberParamState）。
 type FactorTaskMember struct {
-	TaskID    string             `json:"task_id" gorm:"column:c_task_id;primaryKey"`
-	MemberKey string             `json:"member_key" gorm:"column:c_member_key;primaryKey"`
-	FactorID  string             `json:"factor_id" gorm:"column:c_factor_id"`
-	Kind      string             `json:"kind" gorm:"column:c_kind"`
-	Status    string             `json:"status" gorm:"column:c_status"`
-	Params    map[string]float64 `json:"params,omitempty" gorm:"column:c_params;serializer:json"`
-	CreatedAt time.Time          `json:"created_at" gorm:"column:c_ctime"`
-	UpdatedAt time.Time          `json:"updated_at" gorm:"column:c_mtime"`
+	TaskID    string             `json:"task_id"`
+	MemberKey string             `json:"member_key"`
+	FactorID  string             `json:"factor_id"`
+	Kind      string             `json:"kind"`
+	Status    string             `json:"status"`
+	Params    map[string]float64 `json:"params,omitempty"`
+	CreatedAt time.Time          `json:"created_at"`
+	UpdatedAt time.Time          `json:"updated_at"`
 }
 
 // MemberParamState 是可变成员最近一次被接受的提交。Params 是各标的的参数；
@@ -107,8 +101,6 @@ type MemberParamState struct {
 	LastRequestID       string
 	LastSubmittedAt     time.Time
 }
-
-func (FactorTaskMember) TableName() string { return "t_factor_task_members" }
 
 // TaskMember 是任务一侧的成员视图：成员加上它的定义。
 type TaskMember struct {

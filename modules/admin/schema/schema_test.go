@@ -154,3 +154,110 @@ func TestHostSchemaCarriesLabelAndSSHColumns(t *testing.T) {
 		t.Fatal("schema accepted an out-of-range ssh port")
 	}
 }
+
+func TestAdminSchemaMillisTimestampsAndSecretStatusCheck(t *testing.T) {
+	raw := AdminSQL()
+	if strings.Contains(raw, "DATETIME") || strings.Contains(raw, "CURRENT_TIMESTAMP") {
+		t.Fatal("admin schema must use Unix millisecond INTEGER timestamps without DATETIME/CURRENT_TIMESTAMP")
+	}
+	if !strings.Contains(raw, "CHECK (c_status IN ('active', 'inactive'))") {
+		t.Fatal("t_secrets missing CHECK constraint for c_status")
+	}
+
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec(raw); err != nil {
+		t.Fatal(err)
+	}
+
+	const minMilli int64 = 1_000_000_000_000
+	if _, err := db.Exec(`INSERT INTO t_users (c_user_id, c_username, c_password_hash) VALUES ('u1', 'admin', 'hash')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO t_hosts (c_host_id, c_address) VALUES ('control', 'control.example.test')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO t_deployments (c_host_id, c_component_id) VALUES ('control', 'admin')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO t_identity_keys (c_identity, c_sign_public_key) VALUES ('moox-cli', 'key')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO t_secrets (c_secret_id, c_name, c_category, c_secret_value) VALUES ('s1', 'sec', 'other', 'enc')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO t_secrets (c_secret_id, c_name, c_category, c_secret_value, c_status) VALUES ('s2', 'bad', 'other', 'enc', 'disabled')`); err == nil {
+		t.Fatal("t_secrets accepted invalid c_status 'disabled'")
+	}
+
+	for _, tc := range []struct {
+		query string
+	}{
+		{`SELECT c_ctime, c_mtime FROM t_users WHERE c_user_id = 'u1'`},
+		{`SELECT c_ctime, c_mtime FROM t_hosts WHERE c_host_id = 'control'`},
+		{`SELECT c_ctime, c_mtime FROM t_deployments WHERE c_host_id = 'control' AND c_component_id = 'admin'`},
+		{`SELECT c_ctime, c_mtime FROM t_secrets WHERE c_secret_id = 's1'`},
+	} {
+		var ctime, mtime int64
+		if err := db.QueryRow(tc.query).Scan(&ctime, &mtime); err != nil {
+			t.Fatalf("%s: %v", tc.query, err)
+		}
+		if ctime < minMilli || mtime < minMilli {
+			t.Fatalf("%s: expected unix millis >= %d, got ctime=%d mtime=%d", tc.query, minMilli, ctime, mtime)
+		}
+	}
+
+	var keyMtime int64
+	if err := db.QueryRow(`SELECT c_mtime FROM t_identity_keys WHERE c_identity = 'moox-cli'`).Scan(&keyMtime); err != nil {
+		t.Fatal(err)
+	}
+	if keyMtime < minMilli {
+		t.Fatalf("t_identity_keys.c_mtime = %d, want >= %d", keyMtime, minMilli)
+	}
+
+	// 验证 mtime 触发器在 UPDATE 未显式改 c_mtime 时写入毫秒值。
+	for _, tc := range []struct {
+		reset  string
+		update string
+		check  string
+	}{
+		{
+			reset:  `UPDATE t_users SET c_mtime = 1000 WHERE c_user_id = 'u1'`,
+			update: `UPDATE t_users SET c_last_login_ip = '127.0.0.1' WHERE c_user_id = 'u1'`,
+			check:  `SELECT c_mtime FROM t_users WHERE c_user_id = 'u1'`,
+		},
+		{
+			reset:  `UPDATE t_hosts SET c_mtime = 1000 WHERE c_host_id = 'control'`,
+			update: `UPDATE t_hosts SET c_label = 'ctrl' WHERE c_host_id = 'control'`,
+			check:  `SELECT c_mtime FROM t_hosts WHERE c_host_id = 'control'`,
+		},
+		{
+			reset:  `UPDATE t_deployments SET c_mtime = 1000 WHERE c_host_id = 'control' AND c_component_id = 'admin'`,
+			update: `UPDATE t_deployments SET c_status = 'disabled' WHERE c_host_id = 'control' AND c_component_id = 'admin'`,
+			check:  `SELECT c_mtime FROM t_deployments WHERE c_host_id = 'control' AND c_component_id = 'admin'`,
+		},
+		{
+			reset:  `UPDATE t_secrets SET c_mtime = 1000 WHERE c_secret_id = 's1'`,
+			update: `UPDATE t_secrets SET c_status = 'inactive' WHERE c_secret_id = 's1'`,
+			check:  `SELECT c_mtime FROM t_secrets WHERE c_secret_id = 's1'`,
+		},
+	} {
+		if _, err := db.Exec(tc.reset); err != nil {
+			t.Fatalf("%s: %v", tc.reset, err)
+		}
+		if _, err := db.Exec(tc.update); err != nil {
+			t.Fatalf("%s: %v", tc.update, err)
+		}
+		var mtime int64
+		if err := db.QueryRow(tc.check).Scan(&mtime); err != nil {
+			t.Fatalf("%s: %v", tc.check, err)
+		}
+		if mtime < minMilli {
+			t.Fatalf("%s: trigger produced mtime=%d, want >= %d", tc.check, mtime, minMilli)
+		}
+	}
+}

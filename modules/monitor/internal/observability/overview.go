@@ -419,7 +419,7 @@ func (idx *datasetMetricIndex) add(row monmetrics.MetricSeries) {
 	}
 	if strings.HasSuffix(row.MetricName, "_dataset_inventory_last_success_timestamp_seconds") {
 		key := datasetInventoryKey{service: row.ServiceName, instance: row.InstanceID, metric: row.MetricName}
-		if existing, exists := idx.byInventory[key]; !exists || row.ObservedAt.After(existing.ObservedAt) {
+		if existing, exists := idx.byInventory[key]; !exists || row.ObservedAt > existing.ObservedAt {
 			idx.byInventory[key] = row
 		}
 		return
@@ -428,7 +428,7 @@ func (idx *datasetMetricIndex) add(row monmetrics.MetricSeries) {
 		service: row.ServiceName, instance: row.InstanceID, metric: row.MetricName,
 		labels: monmetrics.CanonicalLabels(row.LabelsJSON),
 	}
-	if existing, exists := idx.bySeries[key]; !exists || row.ObservedAt.After(existing.ObservedAt) {
+	if existing, exists := idx.bySeries[key]; !exists || row.ObservedAt > existing.ObservedAt {
 		idx.bySeries[key] = row
 	}
 }
@@ -569,7 +569,7 @@ func (b Builder) buildDatasets(ctx context.Context, spaceID string, now time.Tim
 					producer := datasetModuleFromMetric(series.MetricName)
 					seedingPending[strings.Join([]string{producer, labels["space_id"], labels["dataset_id"], labels["freq"]}, "\x00")] = DatasetFrequencyStatus{
 						Producer: producer, SpaceID: labels["space_id"], DatasetID: labels["dataset_id"], Freq: labels["freq"],
-						Status: "disabled", Reason: DatasetReasonHistorySeeding, LastReportedAt: series.ObservedAt.UTC(),
+						Status: "disabled", Reason: DatasetReasonHistorySeeding, LastReportedAt: domain.FromUnixMilli(series.ObservedAt),
 					}
 				}
 			}
@@ -584,7 +584,7 @@ func (b Builder) buildDatasets(ctx context.Context, spaceID string, now time.Tim
 			instance: series.InstanceID, spaceID: labels["space_id"],
 			datasetID: labels["dataset_id"], freq: labels["freq"], labels: series.LabelsJSON,
 		}
-		values[key] = datasetValues{reporterStale: series.IsStale, reportedAt: series.ObservedAt.UTC()}
+		values[key] = datasetValues{reporterStale: series.IsStale, reportedAt: domain.FromUnixMilli(series.ObservedAt)}
 	}
 	populateDatasetValues(values, index)
 	expectedScopes := make(map[string]float64, len(values))
@@ -692,10 +692,11 @@ func (b Builder) buildDatasets(ctx context.Context, spaceID string, now time.Tim
 					continue
 				}
 			}
-			observed := series.ObservedAt.UTC().Unix()
+			observedAt := domain.FromUnixMilli(series.ObservedAt)
+			observed := observedAt.Unix()
 			arrival := arrivals[viewArrivalKey{instance: series.InstanceID, labels: monmetrics.CanonicalLabels(series.LabelsJSON)}]
 			key := datasetKey{service: series.ServiceName, producer: "storage_view", instance: series.InstanceID, spaceID: viewSpaceID, datasetID: viewDatasetID, primaryDatasetID: viewDatasetID, freq: freq, labels: series.LabelsJSON}
-			values[key] = datasetValues{interval: interval.Seconds(), lastRun: float64(observed), lastSuccess: float64(observed), output: series.Value, arrival: arrival, reporterStale: factReporterStale(series, currentBoots), reportedAt: series.ObservedAt.UTC()}
+			values[key] = datasetValues{interval: interval.Seconds(), lastRun: float64(observed), lastSuccess: float64(observed), output: series.Value, arrival: arrival, reporterStale: factReporterStale(series, currentBoots), reportedAt: observedAt}
 		}
 	}
 	type aggregatedDataset struct {
@@ -764,7 +765,7 @@ const maxDatasetNameSeries = 4 * MaxDatasetFrequencyStatuses
 func datasetDisplayNames(infoRows []monmetrics.MetricSeries, spaceID string) map[string]string {
 	type candidate struct {
 		name   string
-		seenAt time.Time
+		seenAt int64
 	}
 	best := make(map[string]candidate)
 	limit := min(len(infoRows), maxDatasetNameSeries)
@@ -789,7 +790,7 @@ func datasetDisplayNames(infoRows []monmetrics.MetricSeries, spaceID string) map
 		}
 		identity := strings.Join([]string{producer, labels["space_id"], labels["dataset_id"], labels["freq"]}, "\x00")
 		current, exists := best[identity]
-		if !exists || series.LastSeenAt.After(current.seenAt) || (series.LastSeenAt.Equal(current.seenAt) && name < current.name) {
+		if !exists || series.LastSeenAt > current.seenAt || (series.LastSeenAt == current.seenAt && name < current.name) {
 			best[identity] = candidate{name: name, seenAt: series.LastSeenAt}
 		}
 	}
@@ -853,7 +854,7 @@ func populateDatasetValues(values map[datasetKey]datasetValues, index datasetMet
 				service: key.service, instance: key.instance, metric: prefix + suffix, labels: canonical,
 			}]; ok {
 				*target = item.Value
-				current.reportedAt = maxTime(current.reportedAt, item.ObservedAt.UTC())
+				current.reportedAt = maxTime(current.reportedAt, domain.FromUnixMilli(item.ObservedAt))
 			}
 		}
 		if ownsExpectedDatasetInventory(key.producer) {
@@ -861,7 +862,7 @@ func populateDatasetValues(values map[datasetKey]datasetValues, index datasetMet
 				service: key.service, instance: key.instance, metric: prefix + "inventory_last_success_timestamp_seconds",
 			}]; ok {
 				current.inventory = item.Value
-				current.reportedAt = maxTime(current.reportedAt, item.ObservedAt.UTC())
+				current.reportedAt = maxTime(current.reportedAt, domain.FromUnixMilli(item.ObservedAt))
 			}
 		}
 		values[key] = current

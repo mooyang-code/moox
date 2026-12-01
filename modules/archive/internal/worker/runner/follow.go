@@ -61,7 +61,7 @@ func (s *runState) runFollow(ctx context.Context, out *Outcome) error {
 	cursor := source.ChangeCursor{StoreID: storeID, Sequence: sequence}
 	if ok {
 		// 在导出之前取出上一轮读了一半的页：正在读的分区这时不能导出。
-		s.page = s.r.takePage(s.pageKey(), s.a.GetTaskId(), cursor)
+		s.page = s.r.takePage(s.pageKey(), s.spec.GetTaskId(), cursor)
 	}
 	if err := s.settle(ctx, out); err != nil {
 		return err
@@ -130,7 +130,7 @@ func (s *runState) followChanges(ctx context.Context, out *Outcome, cursor sourc
 			if page.Gap {
 				return s.rebase(ctx, out, true)
 			}
-			s.page = &pendingPage{taskID: s.a.GetTaskId(), cursor: cursor, next: page.Next, hasMore: page.HasMore,
+			s.page = &pendingPage{taskID: s.spec.GetTaskId(), cursor: cursor, next: page.Next, hasMore: page.HasMore,
 				segments: s.changeSegments(s.groupChanges(page.Spans, bound))}
 			s.r.keepPage(s.pageKey(), s.page)
 		}

@@ -27,17 +27,17 @@ func TestArchiveTRPCJSONRoundTrip(t *testing.T) {
 	})
 	assertTRPCJSONRoundTrip(t, &GetArchiveOverviewRsp{Worker: &ArchiveWorkerInfo{WorkerId: "w", LastHeartbeatAt: at, ObjectStore: &ObjectStoreInfo{UnavailableSince: at + 1}}},
 		new(GetArchiveOverviewRsp), map[string]int64{"worker.last_heartbeat_at": at, "worker.object_store.unavailable_since": at + 1})
-	assertTRPCJSONRoundTrip(t, &ListFollowTasksRsp{Tasks: []*FollowTask{{SpaceId: "crypto", DatasetId: "d", TaskId: "1", LastSuccessAt: at,
-		RegisteredPartitions: []*ArchivePartition{{PartitionKey: "2026-10-16", FinalizedAt: at + 1}}}}}, new(ListFollowTasksRsp), map[string]int64{
-		"tasks.0.last_success_at": at, "tasks.0.registered_partitions.0.finalized_at": at + 1,
+	assertTRPCJSONRoundTrip(t, &ListFollowTasksRsp{Tasks: []*FollowTask{{Task: &TaskSpec{SpaceId: "crypto", DatasetId: "d", TaskId: "1", LastSuccessAt: at,
+		RegisteredPartitions: []*ArchivePartition{{PartitionKey: "2026-10-16", FinalizedAt: at + 1}}}}}}, new(ListFollowTasksRsp), map[string]int64{
+		"tasks.0.task.last_success_at": at, "tasks.0.task.registered_partitions.0.finalized_at": at + 1,
 	})
 	assertTRPCJSONRoundTrip(t, &ReportFollowResultReq{SpaceId: "crypto", DatasetId: "d", TaskId: "1", StartedAt: at, FinishedAt: at + 1,
 		Partitions: []*ArchivePartition{{PartitionKey: "2026-10-16", LastChangedAt: at + 2}}}, new(ReportFollowResultReq), map[string]int64{
 		"started_at": at, "finished_at": at + 1, "partitions.0.last_changed_at": at + 2,
 	})
-	assertTRPCJSONRoundTrip(t, &PullArchiveRunRsp{Runs: []*RunAssignment{{RunId: "r", ScheduledAt: at, StartedAt: at + 1, LastSuccessAt: at + 2,
-		RegisteredPartitions: []*ArchivePartition{{PartitionKey: "2026-10-16", FinalizedAt: at + 3}}}}}, new(PullArchiveRunRsp), map[string]int64{
-		"runs.0.scheduled_at": at, "runs.0.started_at": at + 1, "runs.0.last_success_at": at + 2, "runs.0.registered_partitions.0.finalized_at": at + 3,
+	assertTRPCJSONRoundTrip(t, &PullArchiveRunRsp{Runs: []*RunAssignment{{RunId: "r", ScheduledAt: at, StartedAt: at + 1,
+		Task: &TaskSpec{LastSuccessAt: at + 2, RegisteredPartitions: []*ArchivePartition{{PartitionKey: "2026-10-16", FinalizedAt: at + 3}}}}}}, new(PullArchiveRunRsp), map[string]int64{
+		"runs.0.scheduled_at": at, "runs.0.started_at": at + 1, "runs.0.task.last_success_at": at + 2, "runs.0.task.registered_partitions.0.finalized_at": at + 3,
 	})
 	assertTRPCJSONRoundTrip(t, &CompleteArchiveRunReq{RunId: "r", Partitions: []*ArchivePartition{{PartitionKey: "2026-10-16", LastChangedAt: at, ExportedAt: at + 1,
 		FinalizedAt: at + 2, RemoteUploadedAt: at + 3, RemoteVerifiedAt: at + 4}}}, new(CompleteArchiveRunReq), map[string]int64{

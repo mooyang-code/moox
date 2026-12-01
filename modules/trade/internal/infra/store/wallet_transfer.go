@@ -110,7 +110,7 @@ func (tx *Tx) InsertWalletTransfer(record WalletTransferRecord) error {
 const updateWalletTransferSQL = `
 	UPDATE t_trade_wallet_transfers
 	SET c_exchange_transfer_id = COALESCE(NULLIF(?, ''), c_exchange_transfer_id),
-		c_state = ?, c_failure_kind = ?, c_last_error = ?, c_completed_at = ?, c_mtime = CURRENT_TIMESTAMP
+		c_state = ?, c_failure_kind = ?, c_last_error = ?, c_completed_at = ?, c_mtime = ` + sqlUnixMilliNow + `
 	WHERE c_space_id = ? AND c_transfer_id = ? AND c_state = ?
 `
 

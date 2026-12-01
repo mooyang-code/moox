@@ -100,16 +100,9 @@ func (s *Store) ListPartitions(ctx context.Context, spaceID, datasetID, fromKey,
 	return out, total, rows.Err()
 }
 
-// TaskPartitions 按分区键升序返回一个任务下发给 worker 的分区登记：结束时间晚于 since 的（since 为零表示全部）。
-// withUnreplicated 为真（启用了对象存储）时，再加上更早但有文件、还没有已校验远端副本的：暂存库重建后它们还要补传；
-// 已复制的旧分区不下发。没启用对象存储时所有分区都“未复制”，不加这一条，下发量才不随年份增长。
-func (s *Store) TaskPartitions(ctx context.Context, spaceID, datasetID string, since time.Time, withUnreplicated bool) ([]Partition, error) {
-	query := queryPartitions5
-	if withUnreplicated {
-		query = queryPartitions6
-	}
-	ms := millisOf(since)
-	rows, err := s.db.QueryContext(ctx, query, spaceID, datasetID, ms, ms)
+// TaskPartitions 按分区键升序返回一个任务的全部已登记分区，用于暂存库重建或未同步时下发给 worker。
+func (s *Store) TaskPartitions(ctx context.Context, spaceID, datasetID string) ([]Partition, error) {
+	rows, err := s.db.QueryContext(ctx, queryPartitions5, spaceID, datasetID)
 	if err != nil {
 		return nil, err
 	}
@@ -182,9 +175,57 @@ type CompleteRequest struct {
 	Now           time.Time
 }
 
+// partitionReport 是 CompleteRun 与 ReportFollow 共用的分区与定稿边界上报部分。
+type partitionReport struct {
+	spaceID       string
+	datasetID     string
+	lastRunID     string
+	partitions    []Partition
+	unrecoverable []Unrecoverable
+	finalUntil    time.Time
+	advanceFinal  bool
+}
+
+// applyPartitionReport 在事务内完成 CompleteRun 与 ReportFollow 相同的步骤：回退检查、清阻塞原因、写分区、
+// 不可恢复区间累计与定稿边界推进。若发现分区回退则直接返回原因且不改动任何表，由调用方各自落失败状态。
+func applyPartitionReport(ctx context.Context, tx *sql.Tx, rep partitionReport) (string, error) {
+	reason, err := findRegression(ctx, tx, rep.spaceID, rep.datasetID, rep.partitions)
+	if err != nil || reason != "" {
+		return reason, err
+	}
+	// 只有带分区的上报才清掉分区登记被拒的原因：被拒的分区一直待上报，任务绑定后的每次上报都会带上它；
+	// 不带分区的上报（绑定前失败、排队时被取消）说明不了问题已解决。
+	if len(rep.partitions) > 0 {
+		if _, err := tx.ExecContext(ctx, `UPDATE t_archive_tasks SET c_blocked_reason = '' WHERE c_space_id = ? AND c_dataset_id = ? AND c_blocked_reason != ''`,
+			rep.spaceID, rep.datasetID); err != nil {
+			return "", err
+		}
+	}
+	for _, partition := range rep.partitions {
+		partition.SpaceID, partition.DatasetID, partition.LastRunID = rep.spaceID, rep.datasetID, rep.lastRunID
+		if err := upsertPartition(ctx, tx, partition); err != nil {
+			return "", err
+		}
+	}
+	if len(rep.unrecoverable) > 0 {
+		if err := accumulateUnrecoverable(ctx, tx, rep.spaceID, rep.datasetID, rep.unrecoverable); err != nil {
+			return "", err
+		}
+	}
+	if rep.advanceFinal && !rep.finalUntil.IsZero() {
+		final := millisOf(rep.finalUntil)
+		if _, err := tx.ExecContext(ctx, `UPDATE t_archive_tasks SET c_final_until = ? WHERE c_space_id = ? AND c_dataset_id = ? AND (c_final_until = 0 OR c_final_until < ?)`,
+			final, rep.spaceID, rep.datasetID, final); err != nil {
+			return "", err
+		}
+	}
+	return "", nil
+}
+
 // CompleteRun 在一个事务里更新运行状态、分区登记、任务的最近成功时间、整段重读进度与定稿边界。
 // 运行已被用户取消（cancelled）时仍接受统计与分区登记，状态保持 cancelled；已处于其他终态的运行返回 ErrConflict。
 // 上报里有分区的行数或标的数比已登记的少（已有文件时）就整次拒绝：运行记为失败，不更新分区与任务，返回 ErrPartitionRegression。
+// 仅 manual 成功时推进任务的跟随位点与重读进度；range 与 import 绝不改任务的跟随位点与跟随错误。
 func (s *Store) CompleteRun(ctx context.Context, req CompleteRequest) error {
 	if req.Status != RunSucceeded && req.Status != RunFailed && req.Status != RunCancelled {
 		return fmt.Errorf("invalid completion status %q", req.Status)
@@ -201,7 +242,7 @@ func (s *Store) CompleteRun(ctx context.Context, req CompleteRequest) error {
 		if err != nil {
 			return err
 		}
-		if run.LeaseToken != req.LeaseToken {
+		if req.LeaseToken == "" || run.LeaseToken != req.LeaseToken {
 			return ErrConflict
 		}
 		if run.Status != RunRunning && run.Status != RunCancelled {
@@ -214,7 +255,11 @@ func (s *Store) CompleteRun(ctx context.Context, req CompleteRequest) error {
 				message = run.Message
 			}
 		}
-		reason, err := findRegression(ctx, tx, run.SpaceID, run.DatasetID, req.Partitions)
+		reason, err := applyPartitionReport(ctx, tx, partitionReport{
+			spaceID: run.SpaceID, datasetID: run.DatasetID, lastRunID: req.RunID,
+			partitions: req.Partitions, unrecoverable: req.Unrecoverable,
+			finalUntil: req.FinalUntil, advanceFinal: status == RunSucceeded,
+		})
 		if err != nil {
 			return err
 		}
@@ -228,33 +273,18 @@ func (s *Store) CompleteRun(ctx context.Context, req CompleteRequest) error {
 			_, err := tx.ExecContext(ctx, `UPDATE t_archive_tasks SET c_blocked_reason = ? WHERE c_space_id = ? AND c_dataset_id = ?`, reason, run.SpaceID, run.DatasetID)
 			return err
 		}
-		// 只有带分区的上报才清掉分区登记被拒的原因：被拒的分区一直待上报，任务绑定后的每次上报都会带上它；
-		// 不带分区的上报（绑定前失败、排队时被取消）说明不了问题已解决。
-		if len(req.Partitions) > 0 {
-			if _, err := tx.ExecContext(ctx, `UPDATE t_archive_tasks SET c_blocked_reason = '' WHERE c_space_id = ? AND c_dataset_id = ? AND c_blocked_reason != ''`,
-				run.SpaceID, run.DatasetID); err != nil {
-				return err
-			}
-		}
 		if _, err := tx.ExecContext(ctx, completeRun, status, millisOf(req.Now), message,
 			req.Stats.SubjectsDone, req.Stats.RequestCount, req.Stats.BytesRead, req.Stats.RowsRead,
 			req.Stats.RowsAdded, req.Stats.RowsChanged, req.Stats.PartitionsExported, req.Stats.PartitionsFinalized, req.Stats.PartitionsUploaded,
 			mergeUnrecoverable(req.Unrecoverable), req.RunID); err != nil {
 			return err
 		}
-		for _, partition := range req.Partitions {
-			partition.SpaceID, partition.DatasetID, partition.LastRunID = run.SpaceID, run.DatasetID, req.RunID
-			if err := upsertPartition(ctx, tx, partition); err != nil {
-				return err
-			}
-		}
-		// 被取消的运行即使 worker 上报成功也不推进任务状态；manual 成功时同步推进最近跟随与重读进度。
+		// 被取消的运行即使 worker 上报成功也不推进任务状态；仅 manual 成功时同步推进最近跟随与重读进度。
 		// c_last_success_at 记录成功完成时刻（与 c_last_follow_at 一致），避免长时间手动运行结束后触发“距今超过 30 分钟”的健康误报。
 		if status == RunSucceeded && run.Kind == KindManual {
-			started := millisOf(run.StartedAt)
 			finished := millisOf(req.Now)
 			if finished == 0 {
-				finished = started
+				finished = millisOf(run.StartedAt)
 			}
 			if _, err := tx.ExecContext(ctx, `UPDATE t_archive_tasks
 SET c_last_follow_at = CASE WHEN c_last_follow_at < ? THEN ? ELSE c_last_follow_at END,
@@ -265,18 +295,6 @@ SET c_last_follow_at = CASE WHEN c_last_follow_at < ? THEN ? ELSE c_last_follow_
     c_rescan_until = ?
 WHERE c_space_id = ? AND c_dataset_id = ?`,
 				finished, finished, finished, finished, message, millisOf(req.RescanFrom), millisOf(req.RescanUntil), run.SpaceID, run.DatasetID); err != nil {
-				return err
-			}
-		}
-		if len(req.Unrecoverable) > 0 {
-			if err := accumulateUnrecoverable(ctx, tx, run.SpaceID, run.DatasetID, req.Unrecoverable); err != nil {
-				return err
-			}
-		}
-		if status == RunSucceeded && !req.FinalUntil.IsZero() {
-			final := millisOf(req.FinalUntil)
-			if _, err := tx.ExecContext(ctx, `UPDATE t_archive_tasks SET c_final_until = ? WHERE c_space_id = ? AND c_dataset_id = ? AND (c_final_until = 0 OR c_final_until < ?)`,
-				final, run.SpaceID, run.DatasetID, final); err != nil {
 				return err
 			}
 		}
@@ -325,12 +343,15 @@ func (s *Store) ReportFollow(ctx context.Context, req FollowReport) error {
 		if task.ID != req.TaskID {
 			return fmt.Errorf("%w：任务 ID 不匹配（上报 %d，当前 %d）", ErrConflict, req.TaskID, task.ID)
 		}
-		started := millisOf(req.StartedAt)
 		finished := millisOf(req.FinishedAt)
 		if finished == 0 {
-			finished = started
+			finished = millisOf(req.StartedAt)
 		}
-		reason, err := findRegression(ctx, tx, req.SpaceID, req.DatasetID, req.Partitions)
+		reason, err := applyPartitionReport(ctx, tx, partitionReport{
+			spaceID: req.SpaceID, datasetID: req.DatasetID, lastRunID: "",
+			partitions: req.Partitions, unrecoverable: req.Unrecoverable,
+			finalUntil: req.FinalUntil, advanceFinal: req.Status == RunSucceeded,
+		})
 		if err != nil {
 			return err
 		}
@@ -343,17 +364,6 @@ SET c_blocked_reason = ?,
     c_last_follow_message = ''
 WHERE c_id = ?`, reason, finished, finished, reason, task.ID)
 			return err
-		}
-		if len(req.Partitions) > 0 {
-			if _, err := tx.ExecContext(ctx, `UPDATE t_archive_tasks SET c_blocked_reason = '' WHERE c_id = ? AND c_blocked_reason != ''`, task.ID); err != nil {
-				return err
-			}
-		}
-		for _, partition := range req.Partitions {
-			partition.SpaceID, partition.DatasetID, partition.LastRunID = req.SpaceID, req.DatasetID, ""
-			if err := upsertPartition(ctx, tx, partition); err != nil {
-				return err
-			}
 		}
 		switch req.Status {
 		case RunSucceeded:
@@ -383,18 +393,6 @@ WHERE c_id = ?`,
 			}
 		case RunCancelled:
 			// 被取消的跟随只登记已导出分区，不推进成功时间也不覆盖失败信息或重读进度。
-		}
-		if len(req.Unrecoverable) > 0 {
-			if err := accumulateUnrecoverable(ctx, tx, req.SpaceID, req.DatasetID, req.Unrecoverable); err != nil {
-				return err
-			}
-		}
-		if req.Status == RunSucceeded && !req.FinalUntil.IsZero() {
-			final := millisOf(req.FinalUntil)
-			if _, err := tx.ExecContext(ctx, `UPDATE t_archive_tasks SET c_final_until = ? WHERE c_id = ? AND (c_final_until = 0 OR c_final_until < ?)`,
-				final, task.ID, final); err != nil {
-				return err
-			}
 		}
 		return nil
 	})
@@ -540,7 +538,7 @@ func (s *Store) RemoteBacklogs(ctx context.Context, spaceID string) (map[string]
 		var space, dataset string
 		var b RemoteBacklog
 		var oldest timeValue
-		if err := rows.Scan(&space, &dataset, &b.Unreplicated, &oldest); err != nil {
+		if err := rows.Scan(&space, &dataset, &b.Unreplicated, &oldest, &b.OldestKey); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
@@ -549,13 +547,6 @@ func (s *Store) RemoteBacklogs(ctx context.Context, spaceID string) (map[string]
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return nil, err
-	}
-	for key, b := range out {
-		space, dataset, _ := strings.Cut(key, "/")
-		if err := s.db.QueryRowContext(ctx, queryRemoteOldest, space, dataset).Scan(&b.OldestKey); err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return nil, err
-		}
-		out[key] = b
 	}
 	rows, err = s.db.QueryContext(ctx, queryRemoteLastError, spaceID, spaceID)
 	if err != nil {
@@ -567,11 +558,8 @@ func (s *Store) RemoteBacklogs(ctx context.Context, spaceID string) (map[string]
 		if err := rows.Scan(&space, &dataset, &key, &text); err != nil {
 			return nil, err
 		}
-		// 同一毫秒内可能有几条并列：取分区键最小的那条，结果稳定。
 		b := out[space+"/"+dataset]
-		if b.LastError == "" || key < b.ErrorKey {
-			b.LastError, b.ErrorKey = text, key
-		}
+		b.LastError, b.ErrorKey = text, key
 		out[space+"/"+dataset] = b
 	}
 	return out, rows.Err()
@@ -600,11 +588,8 @@ const (
 	queryPartitions2 = `SELECT ` + partitionColumns + ` FROM t_archive_partitions WHERE c_space_id = ? AND c_dataset_id = ? AND c_partition_key = ?`
 	queryPartitions3 = `SELECT ` + runColumns + ` FROM t_archive_runs WHERE c_run_id = ?`
 	queryPartitions4 = `SELECT ` + partitionColumns + ` FROM t_archive_partitions WHERE c_status = 'open' AND (? = '' OR c_space_id = ?)`
-	queryPartitions5 = `SELECT ` + partitionColumns + ` FROM t_archive_partitions WHERE c_space_id = ? AND c_dataset_id = ? AND (? = 0 OR c_range_end > ?) ORDER BY c_partition_key`
-	queryPartitions6 = `SELECT ` + partitionColumns + ` FROM t_archive_partitions WHERE c_space_id = ? AND c_dataset_id = ?
-AND ((? = 0 OR c_range_end > ?) OR (` + unreplicatedFilter + `))
-ORDER BY c_partition_key`
-	completeRun = `UPDATE t_archive_runs SET c_status = ?, c_finished_at = ?, c_message = ?, c_subjects_done = ?,
+	queryPartitions5 = `SELECT ` + partitionColumns + ` FROM t_archive_partitions WHERE c_space_id = ? AND c_dataset_id = ? ORDER BY c_partition_key`
+	completeRun      = `UPDATE t_archive_runs SET c_status = ?, c_finished_at = ?, c_message = ?, c_subjects_done = ?,
 c_request_count = ?, c_bytes_read = ?, c_rows_read = ?, c_rows_added = ?, c_rows_changed = ?, c_partitions_exported = ?, c_partitions_finalized = ?,
 c_partitions_uploaded = ?, c_unrecoverable_json = ?, c_lease_until = 0, c_lease_token = '' WHERE c_run_id = ?`
 	insertPartition = `INSERT INTO t_archive_partitions (c_space_id, c_dataset_id, c_partition_key, c_range_start, c_range_end, c_status,
@@ -622,15 +607,29 @@ WHERE c_space_id = ? AND c_dataset_id = ? AND c_partition_key = ?`
 // 远端副本积压：未复制 = 有文件且 NOT (远端 sha256 = 文件 sha256 且已校验)。
 const (
 	unreplicatedFilter = `c_file_path != '' AND NOT (c_remote_sha256 = c_file_sha256 AND c_remote_verified_at > 0)`
-	queryRemoteBacklog = `SELECT c_space_id, c_dataset_id, COUNT(*), MIN(NULLIF(c_exported_at, 0)) FROM t_archive_partitions
-WHERE (? = '' OR c_space_id = ?) AND ` + unreplicatedFilter + ` GROUP BY c_space_id, c_dataset_id`
-	queryRemoteOldest = `SELECT c_partition_key FROM t_archive_partitions WHERE c_space_id = ? AND c_dataset_id = ? AND ` + unreplicatedFilter + `
-ORDER BY CASE WHEN c_exported_at = 0 THEN 1 ELSE 0 END, c_exported_at, c_partition_key LIMIT 1`
-	// 每个任务最近一次更新的那条错误（按 c_mtime，不按字典序取 MAX）。
-	queryRemoteLastError = `SELECT c_space_id, c_dataset_id, c_partition_key, c_remote_error FROM t_archive_partitions p
-WHERE (? = '' OR c_space_id = ?) AND c_remote_error != ''
-AND c_mtime = (SELECT MAX(q.c_mtime) FROM t_archive_partitions q
-WHERE q.c_space_id = p.c_space_id AND q.c_dataset_id = p.c_dataset_id AND q.c_remote_error != '')`
+	queryRemoteBacklog = `SELECT c_space_id, c_dataset_id, unreplicated, oldest_exported_at,
+       CASE WHEN oldest_exported_at IS NULL THEN '' ELSE c_partition_key END
+FROM (
+    SELECT c_space_id, c_dataset_id, c_partition_key,
+           COUNT(*) OVER (PARTITION BY c_space_id, c_dataset_id) AS unreplicated,
+           MIN(NULLIF(c_exported_at, 0)) OVER (PARTITION BY c_space_id, c_dataset_id) AS oldest_exported_at,
+           ROW_NUMBER() OVER (
+               PARTITION BY c_space_id, c_dataset_id
+               ORDER BY CASE WHEN c_exported_at = 0 THEN 1 ELSE 0 END, c_exported_at, c_partition_key
+           ) AS rn
+    FROM t_archive_partitions
+    WHERE (? = '' OR c_space_id = ?) AND ` + unreplicatedFilter + `
+)
+WHERE rn = 1`
+	// 每个任务最近一次更新的那条错误（按 c_mtime，同毫秒内取分区键最小的那条）。
+	queryRemoteLastError = `SELECT c_space_id, c_dataset_id, c_partition_key, c_remote_error
+FROM (
+    SELECT c_space_id, c_dataset_id, c_partition_key, c_remote_error,
+           ROW_NUMBER() OVER (PARTITION BY c_space_id, c_dataset_id ORDER BY c_mtime DESC, c_partition_key) AS rn
+    FROM t_archive_partitions
+    WHERE (? = '' OR c_space_id = ?) AND c_remote_error != ''
+)
+WHERE rn = 1`
 )
 
 // 分区列表的筛选条件固定，datasetID、fromKey、toKey 为空表示不限。

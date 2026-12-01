@@ -1,7 +1,7 @@
 import type { ExchangeInspection, InspectionFinding } from "@/api/trade/types";
 import { marketLabel } from "@/views/trading/accounts/shared/markets";
 
-// 检测结果的展示模型：RPC 返回（ExchangeInspection）和账户里存的 inspection_json 形状不同，都转成这一份给组件显示。
+// 检测结果的展示模型：统一由后端返回的强类型 ExchangeInspection 转成这一份给组件显示。
 export interface InspectionView {
   accountMode: string;
   skipped: boolean;
@@ -59,9 +59,10 @@ function findings(value: unknown): InspectionFinding[] {
     .map(item => ({ code: String(item.code ?? ""), message: String(item.message) }));
 }
 
-// 来自 RPC 的检测结果。
+// 来自后端强类型 ExchangeInspection 的检测结果。
 export function fromInspection(value: ExchangeInspection | undefined | null): InspectionView {
   const raw = value ?? {};
+  const inspectedAt = toMillis(raw.inspected_at);
   return {
     accountMode: raw.account_mode ?? "",
     skipped: !!raw.skipped,
@@ -76,42 +77,9 @@ export function fromInspection(value: ExchangeInspection | undefined | null): In
     availableMarkets: [...(raw.available_markets ?? [])],
     blockers: findings(raw.blockers),
     warnings: findings(raw.warnings),
-    inspectedAt: toMillis(raw.inspected_at),
+    inspectedAt: inspectedAt > 0 ? inspectedAt : 0,
     consecutiveFailures: raw.consecutive_failures ?? 0,
     lastFailure: raw.last_failure ?? ""
-  };
-}
-
-// 来自账户里存的 inspection_json（后端按下划线字段名存储，市场是小写文本、时间是 RFC3339）。空串和 "{}" 表示还没检测过，返回 null。
-export function fromStoredInspection(json: string | undefined | null): InspectionView | null {
-  if (!json || json.trim() === "" || json.trim() === "{}") return null;
-  let raw: Record<string, unknown>;
-  try {
-    raw = JSON.parse(json) as Record<string, unknown>;
-  } catch {
-    return null;
-  }
-  const text = (key: string) => (typeof raw[key] === "string" ? (raw[key] as string) : "");
-  const flag = (key: string) => raw[key] === true;
-  const inspectedAt = toMillis(raw.inspected_at);
-  return {
-    accountMode: text("account_mode"),
-    skipped: flag("skipped"),
-    canWithdraw: flag("can_withdraw"),
-    canTradeSpot: flag("can_trade_spot"),
-    canTradeSwap: flag("can_trade_swap"),
-    universalTransfer: flag("universal_transfer"),
-    ipRestricted: flag("ip_restricted"),
-    rawPermissions: text("raw_permissions"),
-    okxAcctLv: text("okx_acct_lv"),
-    positionMode: text("position_mode"),
-    availableMarkets: Array.isArray(raw.available_markets) ? (raw.available_markets as unknown[]).map(String) : [],
-    blockers: findings(raw.blockers),
-    warnings: findings(raw.warnings),
-    // Go 的零时间序列化成 0001-01-01，当作没有检测时间。
-    inspectedAt: inspectedAt > 0 ? inspectedAt : 0,
-    consecutiveFailures: typeof raw.consecutive_failures === "number" ? raw.consecutive_failures : 0,
-    lastFailure: text("last_failure")
   };
 }
 

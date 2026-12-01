@@ -15,8 +15,6 @@ import (
 	"github.com/mooyang-code/moox/packages/sqlitedb"
 )
 
-const sqliteTimeLayout = "2006-01-02 15:04:05"
-
 var tagIDPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 
 func normalizeTag(item *pb.Tag) error {
@@ -104,7 +102,7 @@ func scanTag(row rowScanner) (*pb.Tag, error) {
 	var builtin int
 	var raw string
 	item := &pb.Tag{}
-	var createdAt, updatedAt string
+	var createdAt, updatedAt int64
 	var active, inactive uint32
 	if err := row.Scan(&builtin, &raw, &createdAt, &updatedAt, &active, &inactive); err != nil {
 		return nil, err

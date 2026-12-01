@@ -20,5 +20,5 @@ func TestGetSecretValueUsesCommandGateway(t *testing.T) {
 	client.SpaceID = "crypto"
 	secret, err := client.GetSecretValue(context.Background(), "secret-1")
 	require.NoError(t, err)
-	require.Equal(t, "sid", secret.KeyID)
+	require.Equal(t, "sid", secret.GetKeyId())
 }

@@ -61,7 +61,7 @@ func (f fakeTagSyncStatus) ListTagSyncStatus(_ context.Context, spaceID string) 
 	return f.items, nil
 }
 
-// 标签巡检覆盖所有空间的内置标签，不限于行情探针所在空间；非内置标签不巡检；同名标签按空间区分同步记录。
+// 标签巡检覆盖所有空间的内置标签；非内置标签不巡检；同名标签按空间区分同步记录。
 func TestSubjectTagFactsCoverBuiltinTagsInAllSpaces(t *testing.T) {
 	now := time.Date(2026, 11, 12, 10, 0, 0, 0, time.UTC)
 	attrs := map[string]string{"sync.cron": "0 * * * *", "sync.timezone": "UTC"}

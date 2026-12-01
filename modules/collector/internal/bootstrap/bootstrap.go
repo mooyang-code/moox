@@ -390,6 +390,9 @@ func registerCollectorBackground(ctx context.Context, s *server.Server, cfg *Con
 			return errors.Join(append(passErrors, fmt.Errorf("读取管理集合失败: %w", err))...)
 		}
 		if len(spaceIDs) == 0 {
+			if _, err := dbm.SubjectExclusions().CleanupExpired(passCtx, "", now); err != nil {
+				passErrors = append(passErrors, fmt.Errorf("cleanup expired subject exclusions: %w", err))
+			}
 			return errors.Join(passErrors...)
 		}
 		for _, spaceID := range spaceIDs {
@@ -410,8 +413,24 @@ func registerCollectorBackground(ctx context.Context, s *server.Server, cfg *Con
 			} else {
 				deletedRows["backfill_jobs"] = backfillDeleted
 			}
+			exclusionsDeleted, err := dbm.SubjectExclusions().CleanupExpired(passCtx, spaceID, now)
+			if err != nil {
+				passErrors = append(passErrors, fmt.Errorf("cleanup expired subject exclusions for space %s: %w", spaceID, err))
+			} else {
+				deletedRows["subject_exclusions"] = exclusionsDeleted
+			}
+			absencesDeleted, err := cleanupSpaceSourceAbsences(passCtx, dbm.Backfill(), metadataSource, spaceID, now)
+			deletedRows["source_absences"] = absencesDeleted
+			if err != nil {
+				passErrors = append(passErrors, fmt.Errorf("cleanup source absences for space %s: %w", spaceID, err))
+			}
 			if err := observeCollectorMaintenanceSpace(passCtx, dbm, metrics, spaceID, now, deletedRows); err != nil {
 				log.WarnContextf(passCtx, "Collector store metrics refresh failed space=%s: %v", spaceID, err)
+			}
+		}
+		if passCtx.Err() == nil {
+			if _, err := dbm.SubjectExclusions().CleanupExpired(passCtx, "", now); err != nil {
+				passErrors = append(passErrors, fmt.Errorf("cleanup expired subject exclusions: %w", err))
 			}
 		}
 		return errors.Join(passErrors...)
@@ -449,6 +468,47 @@ func observeCollectorMaintenanceSpace(ctx context.Context, db *store.Store, metr
 	statsCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	return metrics.RefreshOperationalStats(statsCtx, db, spaceID, now)
+}
+
+// cleanupSpaceSourceAbsences 按各数据集在 Storage 的有效保留期清理已超出保留窗口的已确认来源缺失记录：
+// 永久保留或保留期未知的数据集不删；仅删除整个缺失区间均早于等于保留边界（c_to <= now - retention）的行，
+// 仍在保留期内或跨越保留边界的行保留。
+func cleanupSpaceSourceAbsences(ctx context.Context, backfill *store.BackfillRepository, datasets datasetReader, spaceID string, now time.Time) (int64, error) {
+	if backfill == nil || datasets == nil {
+		return 0, nil
+	}
+	datasetIDs, err := backfill.AbsenceDatasets(ctx, spaceID)
+	if err != nil || len(datasetIDs) == 0 {
+		return 0, err
+	}
+	var deleted int64
+	var errs []error
+	for _, datasetID := range datasetIDs {
+		if ctx.Err() != nil {
+			errs = append(errs, ctx.Err())
+			break
+		}
+		info, err := datasets.GetDataset(ctx, spaceID, datasetID)
+		if err != nil {
+			if errors.Is(err, storagesource.ErrNotFound) {
+				log.WarnContextf(ctx, "skip source absence cleanup for missing dataset space=%s dataset=%s: %v", spaceID, datasetID, err)
+				continue
+			}
+			errs = append(errs, fmt.Errorf("get dataset %s/%s: %w", spaceID, datasetID, err))
+			continue
+		}
+		window, bounded := info.RetentionWindow()
+		if !bounded || window <= 0 {
+			continue
+		}
+		removed, err := backfill.CleanupAbsencesBefore(ctx, spaceID, datasetID, now.Add(-window))
+		if err != nil {
+			errs = append(errs, fmt.Errorf("cleanup source absences %s/%s: %w", spaceID, datasetID, err))
+			continue
+		}
+		deleted += removed
+	}
+	return deleted, errors.Join(errs...)
 }
 
 // 已结束的补采作业的保留期：自动作业量大、只用于观察近况；手动作业保留更久以便追溯。

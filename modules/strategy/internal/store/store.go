@@ -244,11 +244,11 @@ func stringValue(value *string) any {
 	return *value
 }
 
-func nullableTime(value sql.NullTime) *time.Time {
+func nullableTime(value sql.NullInt64) *time.Time {
 	if !value.Valid {
 		return nil
 	}
-	at := value.Time.UTC()
+	at := fromMillis(value.Int64)
 	return &at
 }
 

@@ -125,7 +125,6 @@ describe("Trade public API", () => {
       order_type: 1 as const,
       fill_policy: 0 as const,
       side: 1 as const,
-      position_side: 0 as const,
       quantity: "0.01",
       reason: "ordinary",
       deadline_at: "2000000000000"
@@ -137,35 +136,16 @@ describe("Trade public API", () => {
     expect(sent).not.toHaveProperty("source");
     expect(sent).not.toHaveProperty("owner_id");
     expect(sent).not.toHaveProperty("reduce_position_only");
+    expect(sent).not.toHaveProperty("position_side");
     expect(trade).not.toHaveProperty("placeManualOrder");
   });
 
-  it("reads current quantity targets and parses per-account flatten progress", async () => {
+  it("reads current quantity targets and exposes no legacy result_json parser", async () => {
     await trade.getLogicalAccountTarget("logical-1");
     expect(call).toHaveBeenCalledWith("trade", "GetLogicalAccountTarget", { logical_account_id: "logical-1" });
     await trade.listShadowTargets("instance-1", 10);
     expect(call).toHaveBeenLastCalledWith("trade", "ListShadowTargets", { instance_id: "instance-1", limit: 10 });
-    expect(
-      trade.parseFlattenResult({
-        action_id: "action-1",
-        logical_account_id: "logical-1",
-        action_type: "FLATTEN",
-        reason: "risk",
-        status: "PARTIAL",
-        result_json: JSON.stringify({
-          accounts: [
-            {
-              trading_account_id: "account-1",
-              status: "PARTIAL",
-              remaining_positions: [{ instrument_id: "instrument-1", quantity: "0.1", reason: "order rejected" }]
-            }
-          ]
-        }),
-        last_error: "",
-        created_at: "1",
-        updated_at: "2"
-      })?.accounts[0].remaining_positions?.[0].quantity
-    ).toBe("0.1");
+    expect(trade).not.toHaveProperty("parseFlattenResult");
   });
 
   it("管理台不暴露已删除的写名单和下架清仓接口", () => {

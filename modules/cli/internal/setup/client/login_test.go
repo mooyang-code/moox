@@ -83,15 +83,16 @@ func TestVerifyPublicLoginTrustsOnlyFetchedConsoleCA(t *testing.T) {
 	assert.Equal(t, "valid", result.LoginAPI)
 }
 
-func TestVerifyPublicLoginReturnsStableSecretFreeError(t *testing.T) {
+func TestVerifyPublicLoginPreservesUpstreamErrorText(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, `{"ret_info":{"code":4,"msg":"recognizable-admin-password"}}`)
+		_, _ = io.WriteString(w, `{"ret_info":{"code":4,"msg":"invalid credentials"}}`)
 	}))
 	defer server.Close()
 
 	_, err := verifyPublicLogin(context.Background(), server.URL, "admin", "recognizable-admin-password", server.Client())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "login_verification_failed")
+	assert.Contains(t, err.Error(), "invalid credentials")
 	assert.NotContains(t, err.Error(), "recognizable-admin-password")
 }
 

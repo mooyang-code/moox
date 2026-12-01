@@ -16,14 +16,14 @@ func TestReverseReconciliationUsesAllDeploymentsAndExactIdentity(t *testing.T) {
 	now := time.Date(2026, 10, 9, 12, 0, 0, 0, time.UTC)
 	query, repos := openOverviewState(t, func(db *gorm.DB) {
 		for _, row := range []monmetrics.MetricService{
-			{ServiceName: "collector", NodeID: "control", InstanceID: "current", BootID: "new", LastSeenAt: now},
-			{ServiceName: "collector", NodeID: "control", InstanceID: "current", BootID: "old", LastSeenAt: now.Add(-time.Hour)},
-			{ServiceName: "collector", NodeID: "disabled-host", InstanceID: "disabled-host", BootID: "1", LastSeenAt: now},
-			{ServiceName: "egress-proxy", NodeID: "control", InstanceID: "disabled-deployment", BootID: "1", LastSeenAt: now},
-			{ServiceName: "storage-primary", NodeID: "storage", InstanceID: "orphan", BootID: "1", LastSeenAt: now},
-			{ServiceName: "collector-extra", NodeID: "control", InstanceID: "unknown-component", BootID: "1", LastSeenAt: now},
-			{ServiceName: "trade", NodeID: "control", InstanceID: "old-orphan", BootID: "1", LastSeenAt: now.Add(-3 * time.Minute)},
-			{ServiceName: "scf-collector", NodeID: "function-1", InstanceID: "invocation", BootID: "1", LastSeenAt: now},
+			{ServiceName: "collector", NodeID: "control", InstanceID: "current", BootID: "new", LastSeenAt: now.UnixMilli()},
+			{ServiceName: "collector", NodeID: "control", InstanceID: "current", BootID: "old", LastSeenAt: now.Add(-time.Hour).UnixMilli()},
+			{ServiceName: "collector", NodeID: "disabled-host", InstanceID: "disabled-host", BootID: "1", LastSeenAt: now.UnixMilli()},
+			{ServiceName: "egress-proxy", NodeID: "control", InstanceID: "disabled-deployment", BootID: "1", LastSeenAt: now.UnixMilli()},
+			{ServiceName: "storage-primary", NodeID: "storage", InstanceID: "orphan", BootID: "1", LastSeenAt: now.UnixMilli()},
+			{ServiceName: "collector-extra", NodeID: "control", InstanceID: "unknown-component", BootID: "1", LastSeenAt: now.UnixMilli()},
+			{ServiceName: "trade", NodeID: "control", InstanceID: "old-orphan", BootID: "1", LastSeenAt: now.Add(-3 * time.Minute).UnixMilli()},
+			{ServiceName: "scf-collector", NodeID: "function-1", InstanceID: "invocation", BootID: "1", LastSeenAt: now.UnixMilli()},
 		} {
 			require.NoError(t, db.Create(&row).Error)
 		}
@@ -79,7 +79,7 @@ func TestReverseReconciliationUsesAllDeploymentsAndExactIdentity(t *testing.T) {
 func TestReverseReconciliationWaitsForFirstCompleteTopology(t *testing.T) {
 	now := time.Now().UTC()
 	query, repos := openOverviewState(t, func(db *gorm.DB) {
-		require.NoError(t, db.Create(&monmetrics.MetricService{ServiceName: "collector", NodeID: "control", InstanceID: "current", BootID: "1", LastSeenAt: now}).Error)
+		require.NoError(t, db.Create(&monmetrics.MetricService{ServiceName: "collector", NodeID: "control", InstanceID: "current", BootID: "1", LastSeenAt: now.UnixMilli()}).Error)
 	})
 	builder := Builder{Metrics: query, Topology: repos.Topology, Now: func() time.Time { return now }}
 	got, err := builder.Build(t.Context(), "")
@@ -103,7 +103,7 @@ func TestReverseReconciliationReadsSecondReporterPageAndRejectsOverflow(t *testi
 			query, repos := openOverviewState(t, func(db *gorm.DB) {
 				rows := make([]monmetrics.MetricService, count)
 				for i := range rows {
-					rows[i] = monmetrics.MetricService{ServiceName: "unregistered", NodeID: "control", InstanceID: fmt.Sprint(i), BootID: "1", LastSeenAt: now}
+					rows[i] = monmetrics.MetricService{ServiceName: "unregistered", NodeID: "control", InstanceID: fmt.Sprint(i), BootID: "1", LastSeenAt: now.UnixMilli()}
 				}
 				require.NoError(t, db.CreateInBatches(rows, 100).Error)
 			})
@@ -127,8 +127,8 @@ func TestServiceLifecycleOnlyFromFreshReport(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	paused := `{"stage":"paused","pauseKind":"system","pausedSince":"1794708000000"}`
 	query, repos := openOverviewState(t, func(db *gorm.DB) {
-		require.NoError(t, db.Create(&monmetrics.MetricService{ServiceName: "strategy", NodeID: "control", InstanceID: "strategy@control", BootID: "1", LastSeenAt: now, Readiness: monmetrics.ReadinessReady, LifecycleJSON: paused}).Error)
-		require.NoError(t, db.Create(&monmetrics.MetricService{ServiceName: "trade", NodeID: "control", InstanceID: "trade@control", BootID: "1", LastSeenAt: now.Add(-10 * time.Minute), Readiness: monmetrics.ReadinessReady, LifecycleJSON: paused}).Error)
+		require.NoError(t, db.Create(&monmetrics.MetricService{ServiceName: "strategy", NodeID: "control", InstanceID: "strategy@control", BootID: "1", LastSeenAt: now.UnixMilli(), Readiness: monmetrics.ReadinessReady, LifecycleJSON: paused}).Error)
+		require.NoError(t, db.Create(&monmetrics.MetricService{ServiceName: "trade", NodeID: "control", InstanceID: "trade@control", BootID: "1", LastSeenAt: now.Add(-10 * time.Minute).UnixMilli(), Readiness: monmetrics.ReadinessReady, LifecycleJSON: paused}).Error)
 	})
 	catalog, err := servicecatalog.LoadEmbedded()
 	require.NoError(t, err)
@@ -154,7 +154,7 @@ func TestServiceLifecycleOnlyFromFreshReport(t *testing.T) {
 func TestDelegatedAndHostSnapshotSources(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	query, repos := openOverviewState(t, func(db *gorm.DB) {
-		require.NoError(t, db.Create(&monmetrics.MetricService{ServiceName: "factor-engine", InstanceID: "engine@mac", BootID: "e1", LastSeenAt: now, Readiness: monmetrics.ReadinessNotReady, NotReadyReason: "因子目录未载入", CreatedAt: now}).Error)
+		require.NoError(t, db.Create(&monmetrics.MetricService{ServiceName: "factor-engine", InstanceID: "engine@mac", BootID: "e1", LastSeenAt: now.UnixMilli(), Readiness: monmetrics.ReadinessNotReady, NotReadyReason: "因子目录未载入", CreatedAt: now.UnixMilli()}).Error)
 	})
 	catalog, err := servicecatalog.LoadEmbedded()
 	require.NoError(t, err)
@@ -195,8 +195,8 @@ func TestDelegatedAndHostSnapshotSources(t *testing.T) {
 func TestSilentEnabledDeploymentsAreDown(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	query, repos := openOverviewState(t, func(db *gorm.DB) {
-		require.NoError(t, db.Create(&monmetrics.MetricService{ServiceName: "trade", NodeID: "control", InstanceID: "trade@control", BootID: "1", LastSeenAt: now.Add(-10 * time.Minute), Readiness: monmetrics.ReadinessReady}).Error)
-		require.NoError(t, db.Create(&monmetrics.MetricService{ServiceName: "monitor", NodeID: "control", InstanceID: "monitor@control", BootID: "1", LastSeenAt: now, Readiness: monmetrics.ReadinessReady}).Error)
+		require.NoError(t, db.Create(&monmetrics.MetricService{ServiceName: "trade", NodeID: "control", InstanceID: "trade@control", BootID: "1", LastSeenAt: now.Add(-10 * time.Minute).UnixMilli(), Readiness: monmetrics.ReadinessReady}).Error)
+		require.NoError(t, db.Create(&monmetrics.MetricService{ServiceName: "monitor", NodeID: "control", InstanceID: "monitor@control", BootID: "1", LastSeenAt: now.UnixMilli(), Readiness: monmetrics.ReadinessReady}).Error)
 	})
 	catalog, err := servicecatalog.LoadEmbedded()
 	require.NoError(t, err)

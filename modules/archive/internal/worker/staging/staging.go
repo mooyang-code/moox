@@ -1,8 +1,9 @@
 // Package staging is the worker's SQLite staging area: one staged table per task plus the task
 // watermark and the (permanent) partition state. 纯 Go 实现（modernc SQLite），不需要 cgo。
 //
-// 时间一律存 Unix 纳秒整数：Storage 的行键保留纳秒，降精度会让同一标的、同一序列相差不到 1 毫秒的两行互相覆盖。
-// 转换集中在 nanos / fromNanos / nullNanos / scanNanos。
+// 固定状态表（task_state、partition_state）的时间列统一存 Unix 毫秒整数（可空列以 SQL NULL 表示没有），
+// 转换集中在 millis / fromMillis / nullMillis / scanMillis；动态暂存表（staged_<hash>）的行键 data_time 与
+// TypeTime 值列保持 Unix 纳秒整数（nanos / fromNanos / scanNanos），避免相差不到 1 毫秒的同键行互相覆盖。
 package staging
 
 import (
@@ -108,17 +109,29 @@ func sqlType(t string) (string, error) {
 
 func quote(name string) string { return `"` + name + `"` }
 
-// nanos、fromNanos、nullNanos 是时间列与纳秒整数之间的转换；零值时间对应 SQL NULL。
-func nanos(t time.Time) int64 { return t.UTC().UnixNano() }
+// millis、fromMillis、nullMillis、scanMillis 用于固定状态表（task_state、partition_state）的 Unix 毫秒时间列；零值时间对应 SQL NULL。
+func millis(t time.Time) int64 { return t.UTC().UnixMilli() }
 
-func fromNanos(n int64) time.Time { return time.Unix(0, n).UTC() }
+func fromMillis(ms int64) time.Time { return time.UnixMilli(ms).UTC() }
 
-func nullNanos(t time.Time) any {
+func nullMillis(t time.Time) any {
 	if t.IsZero() {
 		return nil
 	}
-	return nanos(t)
+	return millis(t)
 }
+
+func scanMillis(v sql.NullInt64) time.Time {
+	if !v.Valid {
+		return time.Time{}
+	}
+	return fromMillis(v.Int64)
+}
+
+// nanos、fromNanos、scanNanos 用于动态暂存表（staged_<hash>）的纳秒行键 data_time 与 TypeTime 值列。
+func nanos(t time.Time) int64 { return t.UTC().UnixNano() }
+
+func fromNanos(n int64) time.Time { return time.Unix(0, n).UTC() }
 
 func scanNanos(v sql.NullInt64) time.Time {
 	if !v.Valid {

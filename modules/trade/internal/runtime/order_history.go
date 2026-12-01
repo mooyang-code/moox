@@ -25,7 +25,7 @@ const (
 // 每轮按账户分别算边界。删掉的成交的手续费、已实现盈亏和笔数先按小时汇总，收益拆解不受影响（见 store.DeleteFinishedOrdersBefore）。
 //
 // 所有模拟账户都清理：受管判断、持仓均价和取不到价时的最近成交价读标的汇总（t_account_instrument_summaries），
-// 不依赖成交历史。实盘账户不清理：订单与成交是账务记录，而且实盘成交按交易所成交号去重，成交游标回退时已删的成交会被重新入账。实现 FundMaintainer，由 FundWorker 定时运行；清理不是交易行为，不受暂停影响。
+// 不依赖成交历史。实盘账户不清理：订单与成交是账务记录，而且实盘成交按交易所成交号去重，成交游标回退时已删的成交会被重新入账。由 PeriodicWorker 定时运行；清理不是交易行为，不受暂停影响。
 type OrderHistoryPruner struct {
 	Store *store.Store
 	Now   func() time.Time

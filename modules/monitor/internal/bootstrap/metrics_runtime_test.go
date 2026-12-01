@@ -91,7 +91,7 @@ func TestMetricsRouteAcceptsUnregisteredReportsWithoutBypassingValidation(t *tes
 	for _, row := range rows {
 		if row.ServiceName == "archive" {
 			require.True(t, row.IsStale, "committing delayed history cannot revive an old reporter")
-			require.WithinDuration(t, now.Add(-time.Hour), row.LastSeenAt, time.Millisecond)
+			require.WithinDuration(t, now.Add(-time.Hour), time.UnixMilli(row.LastSeenAt).UTC(), time.Millisecond)
 		}
 	}
 }

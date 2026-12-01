@@ -189,8 +189,11 @@ func (e *env) runner(pageRows int) *Runner {
 
 func (e *env) assignment(mutate func(*archivepb.RunAssignment)) *archivepb.RunAssignment {
 	a := &archivepb.RunAssignment{
-		RunId: "run_1", LeaseToken: "tok", Kind: "follow", SpaceId: "crypto", DatasetId: "ds_1m", Purpose: "collect", DirName: "kline-1m", TaskId: "1", Frequency: "1m", PartitionUnit: "day",
-		Retention: "168h", AllowedLatenessSeconds: 900, SpaceTz: "UTC", StagingRetentionSeconds: 72 * 3600,
+		RunId: "run_1", LeaseToken: "tok", Kind: "follow",
+		Task: &archivepb.TaskSpec{
+			SpaceId: "crypto", DatasetId: "ds_1m", Purpose: "collect", DirName: "kline-1m", TaskId: "1", Frequency: "1m", PartitionUnit: "day",
+			Retention: "168h", AllowedLatenessSeconds: 900, SpaceTz: "UTC", StagingRetentionSeconds: 72 * 3600,
+		},
 		StartedAt: e.now.UnixMilli(), ScheduledAt: e.now.UnixMilli(),
 	}
 	if mutate != nil {
@@ -251,7 +254,7 @@ func TestFirstFollowRebasesAndRescansFromTheBackfill(t *testing.T) {
 	e.src.rows = append(rows("BTC", day, 60, 1), rows("ETH", day, 60, 100)...)
 	e.src.changeLog = [][]source.ChangeSpan{{{SubjectID: "BTC", Start: day, End: day}}} // 首次运行之前已有的条目不重放
 	var progress []Progress
-	out := e.run(50, func(a *archivepb.RunAssignment) { a.BackfillFrom = "2026-10-16T23:00:00Z" }, func(p Progress) bool { progress = append(progress, p); return false })
+	out := e.run(50, func(a *archivepb.RunAssignment) { a.Task.BackfillFrom = "2026-10-16T23:00:00Z" }, func(p Progress) bool { progress = append(progress, p); return false })
 	if out.Status != "succeeded" || out.Progress.RowsRead != 120 || out.RowsAdded != 120 || out.RowsChanged != 0 || out.Progress.SubjectsDone != 2 || len(out.Unrecoverable) != 0 {
 		t.Fatalf("out = %+v", out)
 	}
@@ -292,7 +295,7 @@ func TestFollowWithoutNewWritesExportsDuePartitionsAndKeepsTheCursor(t *testing.
 	e := newEnv(t)
 	day := time.Date(2026, 10, 17, 0, 0, 0, 0, time.UTC)
 	e.src.rows = rows("BTC", day, 120, 1) // 00:00–01:59
-	e.run(2000, func(a *archivepb.RunAssignment) { a.BackfillFrom = "2026-10-17T00:00:00Z" }, nil)
+	e.run(2000, func(a *archivepb.RunAssignment) { a.Task.BackfillFrom = "2026-10-17T00:00:00Z" }, nil)
 	before := changeCursor(t, e)
 	e.src.requests = nil
 	e.now = time.Date(2026, 10, 18, 0, 20, 43, 0, time.UTC)    // 10-17 收盘 + 15 分钟之后
@@ -321,7 +324,7 @@ func TestPartitionIsExportedAfterCloseAndThenFinalizedAfterTheHoldPeriod(t *test
 	e.src.rows = append(rows("BTC", day.Add(23*time.Hour), 60, 1), rows("ETH", day.Add(23*time.Hour+30*time.Minute), 30, 50)...)
 	// 第一次运行在次日 00:05：昨天的分区收盘 00:00，还要等 L=15 分钟 → 00:15 之前不导出。
 	e.now = time.Date(2026, 10, 17, 0, 5, 43, 0, time.UTC)
-	out := e.run(2000, func(a *archivepb.RunAssignment) { a.BackfillFrom = "2026-10-16T22:00:00Z" }, nil)
+	out := e.run(2000, func(a *archivepb.RunAssignment) { a.Task.BackfillFrom = "2026-10-16T22:00:00Z" }, nil)
 	if p := report(out, "2026-10-16"); p == nil || p.GetStatus() != "open" || out.Exported != 0 {
 		t.Fatalf("00:05 不应导出: %v", p)
 	}
@@ -371,7 +374,7 @@ func TestLateRowsReopenAFinalPartitionAndKeepEveryOriginalRow(t *testing.T) {
 	e.src.rows = rows("BTC", day.Add(time.Hour), 30, 1)
 	// 补拉一周前的区间，一路走到定稿。
 	e.now = time.Date(2026, 10, 14, 1, 0, 0, 0, time.UTC)
-	out := e.run(2000, func(a *archivepb.RunAssignment) { a.BackfillFrom = "2026-10-10T00:00:00Z" }, nil)
+	out := e.run(2000, func(a *archivepb.RunAssignment) { a.Task.BackfillFrom = "2026-10-10T00:00:00Z" }, nil)
 	// 分区 10-10 收盘 10-11 00:00，加 L 与 3 天暂存保留期 = 10-14 00:15，本次运行 10-14 01:00 已经满足：先导出、随即定稿。
 	if p := report(out, "2026-10-10"); p == nil || p.GetStatus() != "final" || p.GetExportCount() != 1 || out.Exported != 1 || out.Finalized != 1 {
 		t.Fatalf("应已导出并定稿: %v out=%+v", p, out)
@@ -418,7 +421,7 @@ func TestRangeIsReadPartitionByPartition(t *testing.T) {
 	e.src.rows = rows("BTC", start, 60*30, 1) // 跨 14 日晚到 16 日
 	e.now = time.Date(2026, 10, 16, 6, 0, 0, 0, time.UTC)
 	out := e.run(2000, func(a *archivepb.RunAssignment) {
-		a.Kind, a.RangeStart, a.RangeEnd, a.Retention = "range", start.Format(time.RFC3339), e.now.Format(time.RFC3339), "forever"
+		a.Kind, a.RangeStart, a.RangeEnd, a.Task.Retention = "range", start.Format(time.RFC3339), e.now.Format(time.RFC3339), "forever"
 	}, nil)
 	var bounds []string
 	for _, r := range e.src.requests {
@@ -440,7 +443,7 @@ func TestRetentionClampsTheRangeAndReportsWhatCannotBeRecovered(t *testing.T) {
 	e := newEnv(t)
 	e.src.rows = rows("BTC", e.now.Add(-30*time.Hour), 10, 1)
 	out := e.run(2000, func(a *archivepb.RunAssignment) {
-		a.Kind, a.Retention = "range", "24h"
+		a.Kind, a.Task.Retention = "range", "24h"
 		a.RangeStart, a.RangeEnd = e.now.Add(-48*time.Hour).Format(time.RFC3339), e.now.Format(time.RFC3339)
 	}, nil)
 	if len(out.Unrecoverable) != 1 {
@@ -458,7 +461,7 @@ func TestRetentionClampsTheRangeAndReportsWhatCannotBeRecovered(t *testing.T) {
 	if out.Status != "succeeded" {
 		t.Fatalf("out = %+v", out)
 	}
-	if _, err := e.runner(10).Execute(context.Background(), e.assignment(func(a *archivepb.RunAssignment) { a.Retention = "soon" }), nil, nil); err != nil && out == nil {
+	if _, err := e.runner(10).Execute(context.Background(), e.assignment(func(a *archivepb.RunAssignment) { a.Task.Retention = "soon" }), nil, nil); err != nil && out == nil {
 		t.Fatal(err)
 	}
 }
@@ -467,7 +470,7 @@ func TestCancellationLeavesStagedBatchesAndKeepsTheRescanProgress(t *testing.T) 
 	e := newEnv(t)
 	day := time.Date(2026, 10, 17, 0, 0, 0, 0, time.UTC)
 	e.src.rows = rows("BTC", day, 60, 1) // 00:00–00:59
-	backfill := func(a *archivepb.RunAssignment) { a.BackfillFrom = day.Format(time.RFC3339) }
+	backfill := func(a *archivepb.RunAssignment) { a.Task.BackfillFrom = day.Format(time.RFC3339) }
 	out := e.run(20, backfill, func(p Progress) bool { return p.RowsRead >= 40 })
 	if out.Status != "cancelled" || out.Progress.RowsRead != 40 {
 		t.Fatalf("out = %+v", out)
@@ -517,9 +520,9 @@ func TestStockCNPartitionWaitsForTheLocalCloseAndMonthPartitionsUseTheTwelveHour
 	// A 股 1m：上海 2026-10-16 的交易时段 09:30–15:00 → 这天的分区是 [10-15 16:00Z, 10-16 16:00Z)。
 	open := time.Date(2026, 10, 16, 9, 30, 0, 0, sh)
 	e.src.rows = rows("600000", open.UTC(), 60, 1)
-	cn := func(a *archivepb.RunAssignment) { a.SpaceTz, a.LocalClose = "Asia/Shanghai", "15:00" }
+	cn := func(a *archivepb.RunAssignment) { a.Task.SpaceTz, a.Task.LocalClose = "Asia/Shanghai", "15:00" }
 	e.now = time.Date(2026, 10, 16, 7, 10, 0, 0, time.UTC) // 上海 15:10：收盘 + 10 分钟，不到 15 分钟
-	out := e.run(2000, func(a *archivepb.RunAssignment) { cn(a); a.BackfillFrom = "2026-10-15T16:00:00Z" }, nil)
+	out := e.run(2000, func(a *archivepb.RunAssignment) { cn(a); a.Task.BackfillFrom = "2026-10-15T16:00:00Z" }, nil)
 	if p := report(out, "2026-10-16"); p == nil || p.GetStatus() != "open" || out.Exported != 0 {
 		t.Fatalf("收盘 + L 之前不导出: %v", p)
 	}
@@ -537,8 +540,8 @@ func TestStockCNPartitionWaitsForTheLocalCloseAndMonthPartitionsUseTheTwelveHour
 	}
 	m.now = time.Date(2026, 10, 3, 0, 0, 0, 0, time.UTC)
 	out = m.run(2000, func(a *archivepb.RunAssignment) {
-		a.Frequency, a.PartitionUnit, a.Retention = "1d", "month", "forever"
-		a.BackfillFrom = "2026-09-25T00:00:00Z"
+		a.Task.Frequency, a.Task.PartitionUnit, a.Task.Retention = "1d", "month", "forever"
+		a.Task.BackfillFrom = "2026-09-25T00:00:00Z"
 	}, nil)
 	oct, sep := report(out, "2026-10"), report(out, "2026-09")
 	if oct == nil || oct.GetRowCount() != 2 || sep == nil || sep.GetRowCount() != 1 {
@@ -553,16 +556,16 @@ func TestExecuteRejectsBadAssignmentsAndMissingColumns(t *testing.T) {
 	e := newEnv(t)
 	for name, mutate := range map[string]func(*archivepb.RunAssignment){
 		"missing started_at": func(a *archivepb.RunAssignment) { a.StartedAt = 0 },
-		"bad tz":             func(a *archivepb.RunAssignment) { a.SpaceTz = "Mars/Base" },
-		"bad unit":           func(a *archivepb.RunAssignment) { a.PartitionUnit = "week" },
+		"bad tz":             func(a *archivepb.RunAssignment) { a.Task.SpaceTz = "Mars/Base" },
+		"bad unit":           func(a *archivepb.RunAssignment) { a.Task.PartitionUnit = "week" },
 		"bad range":          func(a *archivepb.RunAssignment) { a.Kind, a.RangeStart, a.RangeEnd = "range", "x", "y" },
-		"bad backfill":       func(a *archivepb.RunAssignment) { a.BackfillFrom = "later" },
-		"bad retention":      func(a *archivepb.RunAssignment) { a.Retention = "soon" },
-		"bad freq":           func(a *archivepb.RunAssignment) { a.Frequency = "7x" },
-		"no dir name":        func(a *archivepb.RunAssignment) { a.DirName = "" },
-		"no purpose":         func(a *archivepb.RunAssignment) { a.Purpose = "" },
-		"unsafe dir":         func(a *archivepb.RunAssignment) { a.DirName = "../x" },
-		"dot purpose":        func(a *archivepb.RunAssignment) { a.Purpose = ".state" },
+		"bad backfill":       func(a *archivepb.RunAssignment) { a.Task.BackfillFrom = "later" },
+		"bad retention":      func(a *archivepb.RunAssignment) { a.Task.Retention = "soon" },
+		"bad freq":           func(a *archivepb.RunAssignment) { a.Task.Frequency = "7x" },
+		"no dir name":        func(a *archivepb.RunAssignment) { a.Task.DirName = "" },
+		"no purpose":         func(a *archivepb.RunAssignment) { a.Task.Purpose = "" },
+		"unsafe dir":         func(a *archivepb.RunAssignment) { a.Task.DirName = "../x" },
+		"dot purpose":        func(a *archivepb.RunAssignment) { a.Task.Purpose = ".state" },
 		"unknown kind":       func(a *archivepb.RunAssignment) { a.Kind = "tick" },
 		"import no feed":     func(a *archivepb.RunAssignment) { a.Kind = "import" },
 	} {
@@ -582,7 +585,7 @@ func TestPartitionsStayPendingUntilAcknowledgedSoALostCompletionIsReportedAgain(
 	day := time.Date(2026, 10, 10, 0, 0, 0, 0, time.UTC)
 	e.src.rows = rows("BTC", day.Add(time.Hour), 30, 1)
 	e.now = time.Date(2026, 10, 14, 1, 0, 0, 0, time.UTC)
-	out := e.run(2000, func(a *archivepb.RunAssignment) { a.BackfillFrom = "2026-10-10T00:00:00Z" }, nil)
+	out := e.run(2000, func(a *archivepb.RunAssignment) { a.Task.BackfillFrom = "2026-10-10T00:00:00Z" }, nil)
 	p := report(out, "2026-10-10")
 	if p == nil || p.GetStatus() != "final" || p.GetRowCount() != 30 || len(out.ReportedKeys) != 1 {
 		t.Fatalf("out=%+v", out)
@@ -611,7 +614,7 @@ func TestExportedPartitionWhoseFileWasDeletedIsExportedAgain(t *testing.T) {
 	day := time.Date(2026, 10, 10, 0, 0, 0, 0, time.UTC)
 	e.src.rows = rows("BTC", day.Add(time.Hour), 30, 1)
 	e.now = time.Date(2026, 10, 11, 1, 0, 0, 0, time.UTC)
-	out := e.run(2000, func(a *archivepb.RunAssignment) { a.BackfillFrom = "2026-10-10T00:00:00Z" }, nil)
+	out := e.run(2000, func(a *archivepb.RunAssignment) { a.Task.BackfillFrom = "2026-10-10T00:00:00Z" }, nil)
 	p := report(out, "2026-10-10")
 	if p == nil || p.GetStatus() != "exported" {
 		t.Fatalf("out=%+v", out)
@@ -646,7 +649,7 @@ func TestLostStagingIsRebuiltFromTheManagerRegistrationWithoutLosingRows(t *test
 	day := time.Date(2026, 10, 16, 0, 0, 0, 0, time.UTC)
 	e.src.rows = append(rows("BTC", day.Add(23*time.Hour), 60, 1), rows("ETH", day.Add(23*time.Hour+30*time.Minute), 30, 50)...)
 	e.now = time.Date(2026, 10, 17, 0, 34, 43, 0, time.UTC)
-	out := e.run(2000, func(a *archivepb.RunAssignment) { a.BackfillFrom = "2026-10-16T22:00:00Z" }, nil)
+	out := e.run(2000, func(a *archivepb.RunAssignment) { a.Task.BackfillFrom = "2026-10-16T22:00:00Z" }, nil)
 	registered := report(out, "2026-10-16")
 	if registered.GetStatus() != "exported" || registered.GetRowCount() != 90 || !strings.HasSuffix(registered.GetFilePath(), ".csv.gz") {
 		t.Fatalf("registered = %v", registered)
@@ -669,8 +672,8 @@ func TestLostStagingIsRebuiltFromTheManagerRegistrationWithoutLosingRows(t *test
 	e.src.requests = nil
 	e.now = e.now.Add(time.Hour)
 	out = e.run(2000, func(a *archivepb.RunAssignment) {
-		a.LastSuccessAt = lastSuccess.UnixMilli()
-		a.RegisteredPartitions = []*archivepb.ArchivePartition{registered}
+		a.Task.LastSuccessAt = lastSuccess.UnixMilli()
+		a.Task.RegisteredPartitions = []*archivepb.ArchivePartition{registered}
 	}, nil)
 	if out.Status != "succeeded" {
 		t.Fatalf("out = %+v", out)
@@ -697,7 +700,7 @@ func TestReadBackUsesTheRecordedPathAfterTheExportFormatChanged(t *testing.T) {
 	day := time.Date(2026, 10, 10, 0, 0, 0, 0, time.UTC)
 	e.src.rows = rows("BTC", day.Add(time.Hour), 30, 1)
 	e.now = time.Date(2026, 10, 14, 1, 0, 0, 0, time.UTC)
-	out := e.run(2000, func(a *archivepb.RunAssignment) { a.BackfillFrom = "2026-10-10T00:00:00Z" }, nil)
+	out := e.run(2000, func(a *archivepb.RunAssignment) { a.Task.BackfillFrom = "2026-10-10T00:00:00Z" }, nil)
 	if p := report(out, "2026-10-10"); p.GetStatus() != "final" || p.GetFilePath() != "crypto/collect/kline-1m/2026/20261010.csv" {
 		t.Fatalf("p = %v", p)
 	}
@@ -727,7 +730,7 @@ func TestReadBackRefusesAFileWhoseSHA256Changed(t *testing.T) {
 	day := time.Date(2026, 10, 10, 0, 0, 0, 0, time.UTC)
 	e.src.rows = rows("BTC", day.Add(time.Hour), 30, 1)
 	e.now = time.Date(2026, 10, 14, 1, 0, 0, 0, time.UTC)
-	out := e.run(2000, func(a *archivepb.RunAssignment) { a.BackfillFrom = "2026-10-10T00:00:00Z" }, nil)
+	out := e.run(2000, func(a *archivepb.RunAssignment) { a.Task.BackfillFrom = "2026-10-10T00:00:00Z" }, nil)
 	path := filepath.Join(e.root, filepath.FromSlash(report(out, "2026-10-10").GetFilePath()))
 	raw, _ := os.ReadFile(path)
 	truncated := raw[:len(raw)-len("2026-10-10T01:29:00Z,BTC,\"\",30.0,30.5\n")]
@@ -761,7 +764,7 @@ func TestExportRefusesToOverwriteAFileTheStagingDoesNotKnow(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.now = time.Date(2026, 10, 17, 0, 34, 43, 0, time.UTC)
-	out := e.run(2000, func(a *archivepb.RunAssignment) { a.BackfillFrom = "2026-10-16T22:00:00Z" }, nil)
+	out := e.run(2000, func(a *archivepb.RunAssignment) { a.Task.BackfillFrom = "2026-10-16T22:00:00Z" }, nil)
 	if out.Status != "failed" || !strings.Contains(out.Message, "已存在") {
 		t.Fatalf("out = %+v", out)
 	}
@@ -774,8 +777,8 @@ func TestExportRefusesToOverwriteAFileTheStagingDoesNotKnow(t *testing.T) {
 func TestFirstRunBeforeTheRetentionReportsWhatCannotBeRecovered(t *testing.T) {
 	e := newEnv(t)
 	out := e.run(2000, func(a *archivepb.RunAssignment) {
-		a.Retention = "24h"
-		a.BackfillFrom = e.now.Add(-48 * time.Hour).Format(time.RFC3339)
+		a.Task.Retention = "24h"
+		a.Task.BackfillFrom = e.now.Add(-48 * time.Hour).Format(time.RFC3339)
 	}, nil)
 	if out.Status != "succeeded" || len(out.Unrecoverable) != 1 || out.Unrecoverable[0].GetStartTime() != e.now.Add(-48*time.Hour).Format(time.RFC3339) ||
 		out.Unrecoverable[0].GetEndTime() != e.now.Add(-24*time.Hour).Format(time.RFC3339) {
@@ -789,8 +792,8 @@ func TestFirstRunBeforeTheRetentionReportsWhatCannotBeRecovered(t *testing.T) {
 func TestRetentionCutShorterThanABarIsNotReported(t *testing.T) {
 	e := newEnv(t)
 	out := e.run(2000, func(a *archivepb.RunAssignment) {
-		a.Retention = "24h"
-		a.BackfillFrom = e.now.Add(-24*time.Hour - 30*time.Second).Format(time.RFC3339)
+		a.Task.Retention = "24h"
+		a.Task.BackfillFrom = e.now.Add(-24*time.Hour - 30*time.Second).Format(time.RFC3339)
 	}, nil)
 	if out.Status != "succeeded" || len(out.Unrecoverable) != 0 {
 		t.Fatalf("out = %+v", out)

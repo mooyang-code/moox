@@ -43,8 +43,8 @@ CREATE TABLE IF NOT EXISTS t_trade_orders (
     c_version INTEGER NOT NULL DEFAULT 1,
     c_submitted_at INTEGER NOT NULL DEFAULT 0,
     c_finished_at INTEGER NOT NULL DEFAULT 0,
-    c_ctime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    c_mtime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
+    c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     CHECK (c_first_match_pending IN (0, 1)),
     CHECK (c_attempt >= 0),
     CHECK (c_owner_type IN ('TARGET', 'OPERATOR', 'EXTERNAL', 'SYSTEM')),
@@ -160,7 +160,7 @@ FOR EACH ROW
 WHEN NEW.c_mtime = OLD.c_mtime
 BEGIN
     UPDATE t_trade_orders
-    SET c_mtime = CURRENT_TIMESTAMP
+    SET c_mtime = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)
     WHERE c_space_id = OLD.c_space_id AND c_order_id = OLD.c_order_id;
 END;
 
@@ -185,7 +185,7 @@ CREATE TABLE IF NOT EXISTS t_order_fills (
     c_realized_pnl TEXT NOT NULL DEFAULT '0',
     c_role TEXT NOT NULL DEFAULT '',
     c_traded_at INTEGER NOT NULL,
-    c_ctime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     c_logical_account_id TEXT,
     FOREIGN KEY (c_space_id, c_order_id)
         REFERENCES t_trade_orders (c_space_id, c_order_id),
@@ -284,7 +284,7 @@ CREATE TABLE IF NOT EXISTS t_trading_positions (
     c_exchange_updated_at INTEGER NOT NULL DEFAULT 0,
     -- 权威（REST 完整）持仓快照已经覆盖到的时间：时间早于它的迟到成交已包含在快照数量里，不能再叠加
     c_snapshot_covered_until INTEGER NOT NULL DEFAULT 0,
-    c_mtime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     FOREIGN KEY (c_space_id, c_trading_account_id)
         REFERENCES t_trading_accounts (c_space_id, c_trading_account_id),
     PRIMARY KEY (
@@ -302,7 +302,7 @@ FOR EACH ROW
 WHEN NEW.c_mtime = OLD.c_mtime
 BEGIN
     UPDATE t_trading_positions
-    SET c_mtime = CURRENT_TIMESTAMP
+    SET c_mtime = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)
     WHERE c_space_id = OLD.c_space_id
         AND c_trading_account_id = OLD.c_trading_account_id
         AND c_market_type = OLD.c_market_type

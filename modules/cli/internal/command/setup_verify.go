@@ -2,7 +2,6 @@ package command
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -17,6 +16,8 @@ import (
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/verify"
 	collectorpb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
 	factorpb "github.com/mooyang-code/moox/modules/factor/proto/factorgen"
+	strategypb "github.com/mooyang-code/moox/modules/strategy/proto/strategygen"
+	"github.com/mooyang-code/moox/packages/commonpb"
 	"github.com/mooyang-code/moox/packages/frequency"
 	"github.com/mooyang-code/moox/packages/gatewayclient"
 )
@@ -146,14 +147,8 @@ func runSetupVerify(ctx context.Context, source setupVerifySource, timeout, poll
 	}
 }
 
-// setupVerifyGateway 同时用于直接调用和带空间头的 JSON 调用。
-type setupVerifyGateway interface {
-	gatewayclient.Invoker
-	rpcclient.GatewayForwarder
-}
-
 type setupVerifyReader struct {
-	gateway        setupVerifyGateway
+	gateway        gatewayclient.Invoker
 	spaceID        string
 	factorDeployed bool
 }
@@ -163,28 +158,19 @@ func (r setupVerifyReader) read(ctx context.Context, baseline map[string]int64) 
 	input := verify.Input{Now: now, FactorDeployed: r.factorDeployed}
 	enabled := true
 	tasks := &collectorpb.GetTaskListRsp{}
-	if err := r.gateway.Invoke(ctx, collectMgr, "GetTaskList", &collectorpb.GetTaskListReq{SpaceId: r.spaceID, DataType: "kline", Enabled: &enabled}, tasks); err != nil {
+	if err := rpcclient.InvokeChecked(ctx, r.gateway, collectMgr, "GetTaskList", &collectorpb.GetTaskListReq{SpaceId: r.spaceID, DataType: "kline", Enabled: &enabled}, tasks); err != nil {
 		return input, fmt.Errorf("read collector tasks: %w", err)
-	}
-	if err := collectorRetError("read collector tasks", tasks.GetRetInfo()); err != nil {
-		return input, err
 	}
 	if len(tasks.GetTasks()) == 0 {
 		all := &collectorpb.GetTaskListRsp{}
-		if err := r.gateway.Invoke(ctx, collectMgr, "GetTaskList", &collectorpb.GetTaskListReq{SpaceId: r.spaceID, DataType: "kline"}, all); err != nil {
+		if err := rpcclient.InvokeChecked(ctx, r.gateway, collectMgr, "GetTaskList", &collectorpb.GetTaskListReq{SpaceId: r.spaceID, DataType: "kline"}, all); err != nil {
 			return input, fmt.Errorf("read collector tasks: %w", err)
-		}
-		if err := collectorRetError("read collector tasks", all.GetRetInfo()); err != nil {
-			return input, err
 		}
 		input.TasksDisabled = len(all.GetTasks()) != 0
 	}
 	status := &collectorpb.GetCollectorStatusRsp{}
-	if err := r.gateway.Invoke(ctx, collectMgr, "GetCollectorStatus", &collectorpb.GetCollectorStatusReq{SpaceId: r.spaceID}, status); err != nil {
+	if err := rpcclient.InvokeChecked(ctx, r.gateway, collectMgr, "GetCollectorStatus", &collectorpb.GetCollectorStatusReq{SpaceId: r.spaceID}, status); err != nil {
 		return input, fmt.Errorf("read collector status: %w", err)
-	}
-	if err := collectorRetError("read collector status", status.GetRetInfo()); err != nil {
-		return input, err
 	}
 	input.HasPlan = status.GetOpen() != nil || status.GetApplied() != nil
 	input.PlanIssue = strings.Join(status.GetReasons(), "；")
@@ -216,11 +202,8 @@ func (r setupVerifyReader) read(ctx context.Context, baseline map[string]int64) 
 			if from, ok := klineVerifyFrom(now, dataset.Frequency, dataset.EffectiveFrom); ok {
 				check := &collectorpb.CheckKlineRsp{}
 				req := &collectorpb.CheckKlineReq{SpaceId: r.spaceID, DatasetId: id, From: from.Format(time.RFC3339), To: now.Format(time.RFC3339)}
-				if err := r.gateway.Invoke(ctx, collectMgr, "CheckKline", req, check); err != nil {
+				if err := rpcclient.InvokeChecked(ctx, r.gateway, collectMgr, "CheckKline", req, check); err != nil {
 					return input, fmt.Errorf("check kline: %w", err)
-				}
-				if err := collectorRetError("check kline", check.GetRetInfo()); err != nil {
-					return input, err
 				}
 				dataset.Expected, dataset.Missing = int(check.GetExpected()), int(check.GetMissing())
 			}
@@ -229,11 +212,8 @@ func (r setupVerifyReader) read(ctx context.Context, baseline map[string]int64) 
 	}
 	if r.factorDeployed {
 		rsp := &factorpb.ListFactorTasksRsp{}
-		if err := r.gateway.Invoke(ctx, factorMgr, "ListFactorTasks", &factorpb.ListFactorTasksReq{Status: "enabled"}, rsp); err != nil {
+		if err := rpcclient.InvokeChecked(ctx, r.gateway, factorMgr, "ListFactorTasks", &factorpb.ListFactorTasksReq{Status: "enabled"}, rsp); err != nil {
 			return input, fmt.Errorf("read factor tasks: %w", err)
-		}
-		if ret := rsp.GetRetInfo(); ret.GetCode() != 0 {
-			return input, fmt.Errorf("read factor tasks: %s (code %d)", ret.GetMsg(), ret.GetCode())
 		}
 		for _, info := range rsp.GetFactorTasks() {
 			task := info.GetFactorTask()
@@ -279,7 +259,7 @@ func klineVerifyFrom(now time.Time, raw string, effectiveFrom time.Time) (time.T
 }
 
 // readCriticalAlerts 只看这个空间：其他没启动的空间有告警是正常的，不能拦住这次验收。组件和主机不分空间，都在结果里。
-func readCriticalAlerts(ctx context.Context, gateway setupVerifyGateway, spaceID string) ([]string, error) {
+func readCriticalAlerts(ctx context.Context, gateway gatewayclient.Invoker, spaceID string) ([]string, error) {
 	overview, err := doctorcli.New(gateway).GetHealthOverview(ctx, spaceID)
 	if err != nil {
 		return nil, err
@@ -313,35 +293,23 @@ func criticalAlertLines(items []doctorcli.AlertItem) []string {
 	return alerts
 }
 
-// readStrategyInstances 读空间的策略实例。CLI 不依赖策略模块的协议包，这里按 JSON 取需要的字段。
-func readStrategyInstances(ctx context.Context, gateway rpcclient.GatewayForwarder, spaceID string) ([]verify.Instance, error) {
-	var rsp json.RawMessage
+// readStrategyInstances 经强类型 StrategyMgr.ListStrategyInstances 读空间的策略实例。
+func readStrategyInstances(ctx context.Context, gateway gatewayclient.Invoker, spaceID string) ([]verify.Instance, error) {
 	client := &rpcclient.Client{Gateway: gateway, SpaceID: spaceID}
-	if err := client.CallGatewayJSON(ctx, strategyMgr, "ListStrategyInstances", map[string]any{"space_id": spaceID, "page": map[string]any{"page": 1, "size": 100}}, &rsp); err != nil {
+	rsp := &strategypb.ListStrategyInstancesRsp{}
+	if err := client.InvokeChecked(ctx, strategyMgr, "ListStrategyInstances", &strategypb.ListStrategyInstancesReq{
+		Page: &commonpb.Page{Page: 1, Size: 100},
+	}, rsp); err != nil {
 		return nil, fmt.Errorf("read strategy instances: %w", err)
 	}
-	var parsed struct {
-		RetInfo struct {
-			Code json.RawMessage `json:"code"`
-			Msg  string          `json:"msg"`
-		} `json:"ret_info"`
-		Instances []struct {
-			InstanceID         string   `json:"instance_id"`
-			Enabled            bool     `json:"enabled"`
-			SessionID          string   `json:"session_id"`
-			MissingFactorTasks []string `json:"missing_factor_tasks"`
-		} `json:"instances"`
-	}
-	if err := json.Unmarshal(rsp, &parsed); err != nil {
-		return nil, fmt.Errorf("read strategy instances: %w", err)
-	}
-	// JSON 里枚举可能是数字或名字，成功时也可能省略。
-	if code := strings.Trim(string(parsed.RetInfo.Code), `"`); code != "" && code != "0" && code != "SUCCESS" {
-		return nil, fmt.Errorf("read strategy instances: %s (code %s)", parsed.RetInfo.Msg, code)
-	}
-	instances := make([]verify.Instance, 0, len(parsed.Instances))
-	for _, item := range parsed.Instances {
-		instances = append(instances, verify.Instance{ID: item.InstanceID, Enabled: item.Enabled, SessionID: item.SessionID, MissingFactorTasks: item.MissingFactorTasks})
+	instances := make([]verify.Instance, 0, len(rsp.GetInstances()))
+	for _, item := range rsp.GetInstances() {
+		instances = append(instances, verify.Instance{
+			ID:                 item.GetInstanceId(),
+			Enabled:            item.GetEnabled(),
+			SessionID:          item.GetSessionId(),
+			MissingFactorTasks: item.GetMissingFactorTasks(),
+		})
 	}
 	slices.SortFunc(instances, func(a, b verify.Instance) int { return strings.Compare(a.ID, b.ID) })
 	return instances, nil

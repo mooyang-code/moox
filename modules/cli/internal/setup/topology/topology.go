@@ -141,22 +141,8 @@ func decodeError(name string, err error) error {
 	return fmt.Errorf("config_invalid: %s 的值类型不对或不是合法的 TOML", name)
 }
 
-// undecodedError 先找已删除或放错文件的段，指明是哪一段、该放到哪里；都不是时报第一个不认识的键。
+// undecodedError 先找放错文件的秘密段，指明是哪一段、该放到哪里；都不是时报第一个不认识的键。
 func undecodedError(keys []toml.Key) error {
-	// [tencent_cloud] 下只有 region 时是旧写法里的地域，不是放错文件的密钥。
-	onlyRegion := false
-	for _, key := range keys {
-		if len(key) >= 2 && key[0] == "tencent_cloud" {
-			if key[1] != "region" {
-				onlyRegion = false
-				break
-			}
-			onlyRegion = true
-		}
-	}
-	if onlyRegion {
-		return errors.New("config_invalid: " + removedInConfig(toml.Key{"tencent_cloud", "region"}))
-	}
 	for _, key := range keys {
 		if message := removedInConfig(key); message != "" {
 			return errors.New("config_invalid: " + message)
@@ -181,49 +167,11 @@ func removedInConfig(key toml.Key) string {
 		return ""
 	}
 	switch key[0] {
-	case "factors":
-		section := "[factors]"
-		switch at(1) {
-		case "tasks":
-			section = "[[factors.tasks]]"
-		case "definitions":
-			section = "[[factors.definitions]]"
-		}
-		return "moox.toml 里出现了 " + section + "：因子段（[factors]、[[factors.tasks]]、[[factors.definitions]]）已移出配置文件。" +
-			"默认因子任务在仓库的 config/setup/factor-tasks.yaml，由 setup start 导入；自己的任务剪到单独的 yaml 文件（键名不变），用 moox-cli factor task apply --file 导入"
 	case "admin", "tencent_cloud":
-		if key[0] == "tencent_cloud" && at(1) == "region" {
-			return "tencent_cloud.region 已删除：腾讯云的默认地域取控制机 [hosts.<控制机>] 的 region"
-		}
 		return fmt.Sprintf("moox.toml 里出现了 %s：它是秘密，要写在同目录的 %s 里（moox.toml 只放拓扑与部署参数）", secretSections[key[0]], SecretsFileName)
-	case "notification":
-		return "moox.toml 里出现了 [notification]：告警渠道已移出配置文件，请在安装完成后到管理台「资源与运维 › 监控告警」里配置"
-	case "exchange_keys":
-		return "moox.toml 里出现了 [[exchange_keys]]：交易所密钥已移出配置文件，请在安装完成后到管理台「系统设置 › 密钥管理」里配置"
-	case "local_logs":
-		return "[local_logs] 已删除：日志轮转的大小与份数写在各组件的配置模板里"
-	case "observability":
-		return "[observability] 已删除"
-	case "eventbus":
-		if at(1) == "tls_enabled" {
-			return "eventbus.tls_enabled 已删除：EventBus 总是走 TLS"
-		}
-	case "paths":
-		switch at(1) {
-		case "control_root", "storage_root", "archive_root":
-			return "paths." + at(1) + " 已删除：每台主机只有一个部署根 paths.deploy_root"
-		}
 	case "logging":
 		if at(1) == "cls" && (at(2) == "writer_secret_id" || at(2) == "writer_secret_key") {
 			return "logging.cls." + at(2) + " 是秘密，要写在同目录的 " + SecretsFileName + " 的 [logging.cls] 里"
-		}
-	case "scf_plan":
-		if at(1) == "assumed_egress_ips" {
-			return "scf_plan.assumed_egress_ips 已删除（限速预算估算已删除），请从 moox.toml 删掉这一行"
-		}
-	case "hosts":
-		if at(2) == "ssh" && (at(3) == "password" || at(3) == "private_key_passphrase") {
-			return fmt.Sprintf("hosts.%s.ssh.%s 已删除：只支持免密的密钥登录，私钥不带口令（带口令的私钥交给 ssh-agent）", at(1), at(3))
 		}
 	}
 	return ""

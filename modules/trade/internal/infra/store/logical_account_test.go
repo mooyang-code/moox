@@ -5,9 +5,28 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/trade/internal/domain/logicalaccount"
+	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/stretchr/testify/require"
 )
+
+func TestValidateLogicalAccountConfigRejectsInvalidFieldsAndControlMode(t *testing.T) {
+	require.NoError(t, ValidateLogicalAccountConfig("space-1", "logical-1", "main", exchange.AccountEnvironmentPaper, "USDT", ControlStrategy, "USER", DefaultPauseReason, ""))
+	require.NoError(t, ValidateLogicalAccountConfig("space-1", "logical-1", "main", exchange.AccountEnvironmentTestnet, "USDT", ControlStrategy, "", "", ""))
+	require.NoError(t, ValidateLogicalAccountConfig("space-1", "logical-1", "manual", exchange.AccountEnvironmentProduction, "USDT", ControlManual, "", "", ""))
+
+	require.ErrorIs(t, ValidateLogicalAccountConfig("space-1", "logical-1", "main", exchange.AccountEnvironmentUnspecified, "USDT", ControlStrategy, "", "", ""), ErrInvalidLogicalAccount)
+	require.ErrorIs(t, ValidateLogicalAccountConfig("space-1", "logical-1", "main", exchange.AccountEnvironmentPaper, "USDT", "UNKNOWN", "", "", ""), ErrInvalidLogicalAccount)
+	require.ErrorIs(t, ValidateLogicalAccountConfig("", "logical-1", "main", exchange.AccountEnvironmentPaper, "USDT", ControlStrategy, "", "", ""), ErrInvalidLogicalAccount)
+}
+
+func TestValidateLogicalAccountConfigEnforcesPauseInvariants(t *testing.T) {
+	require.ErrorIs(t, ValidateLogicalAccountConfig("space-1", "logical-1", "manual", exchange.AccountEnvironmentPaper, "USDT", ControlManual, "USER", "人工暂停", ""), ErrAutomationState)
+	require.ErrorIs(t, ValidateLogicalAccountConfig("space-1", "logical-1", "main", exchange.AccountEnvironmentPaper, "USDT", ControlStrategy, "USER", "", ""), ErrAutomationState)
+	require.ErrorIs(t, ValidateLogicalAccountConfig("space-1", "logical-1", "main", exchange.AccountEnvironmentPaper, "USDT", ControlStrategy, "", "孤立原因", ""), ErrAutomationState)
+	require.ErrorIs(t, ValidateLogicalAccountConfig("space-1", "logical-1", "main", exchange.AccountEnvironmentPaper, "USDT", ControlStrategy, "MARGIN", "保证金低", ""), ErrAutomationState)
+	require.ErrorIs(t, ValidateLogicalAccountConfig("space-1", "logical-1", "main", exchange.AccountEnvironmentPaper, "USDT", ControlStrategy, "USER", "人工暂停", "REDUCED"), ErrAutomationState)
+	require.NoError(t, ValidateLogicalAccountConfig("space-1", "logical-1", "main", exchange.AccountEnvironmentProduction, "USDT", ControlStrategy, "MARGIN", "保证金低", "REDUCED"))
+}
 
 func TestLogicalAccountMembershipAllowsOneGroupPerTradingAccount(t *testing.T) {
 	s := openTestStore(t)
@@ -48,7 +67,7 @@ func TestLogicalAccountMembershipAllowsOneGroupPerTradingAccount(t *testing.T) {
 			TradingAccountID: "account-1", Enabled: true,
 		})
 	})
-	require.ErrorIs(t, err, logicalaccount.ErrMemberElsewhere)
+	require.ErrorIs(t, err, ErrMemberElsewhere)
 
 	// 停用成员也算归属：同一执行账户不能再以停用成员加入另一个组合。
 	err = s.Transaction(ctx, func(tx *Tx) error {
@@ -57,7 +76,7 @@ func TestLogicalAccountMembershipAllowsOneGroupPerTradingAccount(t *testing.T) {
 			TradingAccountID: "account-1", Enabled: false,
 		})
 	})
-	require.ErrorIs(t, err, logicalaccount.ErrMemberElsewhere)
+	require.ErrorIs(t, err, ErrMemberElsewhere)
 
 	// 绕过服务层直接写库时，唯一约束兜底。
 	err = s.Transaction(ctx, func(tx *Tx) error {

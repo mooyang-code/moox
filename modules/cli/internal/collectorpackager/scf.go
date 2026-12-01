@@ -182,14 +182,3 @@ func addZipFile(zw *zip.Writer, src, dst string) error {
 	_, err = io.Copy(w, in)
 	return err
 }
-
-func addZipBytes(zw *zip.Writer, content []byte, dst string, mode os.FileMode) error {
-	header := &zip.FileHeader{Name: filepath.ToSlash(dst), Method: zip.Deflate}
-	header.SetMode(mode)
-	writer, err := zw.CreateHeader(header)
-	if err != nil {
-		return err
-	}
-	_, err = writer.Write(content)
-	return err
-}

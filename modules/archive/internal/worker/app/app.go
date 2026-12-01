@@ -80,8 +80,11 @@ type App struct {
 	opts Options
 
 	mu sync.Mutex
-	// pullMu 串行化 pullLoop 与 followOnce 的领取调用，避免并发领取在同一空位窗口内超过 max_concurrent_runs。
-	pullMu          sync.Mutex
+	// hbMu 串行化 heartbeatOnce：确保任意时刻至多一个心跳在途，且首次成功置位 lastHeartbeatOK 后
+	// 不会再有滞后的 just_started=true 心跳到达 mgr 把刚领到的新运行误收回。
+	hbMu sync.Mutex
+	// schedMu 串行化 ScheduleOnce（主循环只有一个调度协程，此锁用于保护测试或并发触发）。
+	schedMu         sync.Mutex
 	lastHeartbeatOK time.Time
 	lastError       string
 	maintaining     bool
@@ -96,14 +99,15 @@ type App struct {
 	following map[string]*activeFollow
 	// lastFollowStart 记录每个任务最近一次本地跟随的开始时刻，用于在多任务争抢读 Storage 名额时按最久未跟随优先轮转。
 	lastFollowStart map[string]time.Time
-	// pulling 是正在进行中的领取调用所预占的并发槽数，followListing 是正在拉取跟随清单的调用数：
-	// 维护要等它们登记完之后再开始，followOnce 也按 pulling 避开已预占的槽位。
-	pulling       int
-	followListing int
+	// dispatching 为 true 表示 ScheduleOnce 正在向 mgr 拉取运行或跟随清单且尚未登记完毕：维护必须等待它结束。
+	dispatching bool
+	// followDue 表示本轮每分钟跟随已到点，待有空闲槽位时拉取跟随清单；pendingFollow 是清单中尚未派发的余项。
+	followDue     bool
+	pendingFollow []*archivepb.FollowTask
 	// datasetSlots 让同一个数据集的执行（本地跟随与手动、补拉、导入运行）在本地串行：
 	// 领到的手动运行等当轮跟随让出数据集，等待期间续租定时器照常续租，不会空耗租约。
 	datasetSlots map[string]chan struct{}
-	// slotFreed 在任意运行或跟随结束、或进入维护/磁盘不足时通知等待并发槽的 followOnce。
+	// slotFreed 在首次心跳成功、任意运行或跟随结束、维护结束或磁盘状态变化时唤醒单调度循环。
 	slotFreed     chan struct{}
 	progressEvery time.Duration
 	// probeError 是最近一次对象存储探测失败的原因，unavailableSince 是连续不可用的起点；可用时都为空。
@@ -171,7 +175,6 @@ func (a *App) Run(ctx context.Context) error {
 		}()
 	}
 	loop(func() time.Duration { return a.opts.Config.Worker.HeartbeatInterval }, func(ctx context.Context) { a.heartbeatOnce(ctx, false) })
-	loop(func() time.Duration { return a.opts.Config.Worker.PullInterval }, a.pullOnce)
 	if a.opts.Remote != nil {
 		// 单独一个循环：探测可能因超时与重试卡几十秒，不能拖住心跳。启动后立即做第一次探测。
 		loop(func() time.Duration { return probeEvery }, a.probeOnce)
@@ -179,7 +182,7 @@ func (a *App) Run(ctx context.Context) error {
 	loops.Add(1)
 	go func() {
 		defer loops.Done()
-		a.followLoop(ctx)
+		a.scheduleLoop(ctx)
 	}()
 	loops.Add(1)
 	go func() {
@@ -225,11 +228,11 @@ func (a *App) waitSlot(ctx context.Context) error {
 
 // ---- 心跳 ----
 
-// busy 报告是否还有进行中的运行、本地跟随或在途的领取/拉取。
+// busy 报告是否还有进行中的运行、本地跟随或在途的调度拉取。
 func (a *App) busy() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return len(a.running) > 0 || len(a.following) > 0 || a.pulling > 0 || a.followListing > 0
+	return len(a.running) > 0 || len(a.following) > 0 || a.dispatching
 }
 
 func (a *App) runningIDs() []string {
@@ -257,7 +260,8 @@ func (a *App) busyStorageRunsLocked() int {
 // hasActiveRunLocked 报告指定数据集是否已有正在执行的手动、补拉或导入运行；须在持有 a.mu 时调用。
 func (a *App) hasActiveRunLocked(key string) bool {
 	for _, r := range a.running {
-		if r.assignment.GetSpaceId()+"/"+r.assignment.GetDatasetId() == key {
+		spec := r.assignment.GetTask()
+		if spec.GetSpaceId()+"/"+spec.GetDatasetId() == key {
 			return true
 		}
 	}
@@ -270,10 +274,10 @@ func (a *App) HeartbeatOnce(ctx context.Context) { a.heartbeatOnce(ctx, false) }
 // MaintainOnce 执行一次维护（同上）。
 func (a *App) MaintainOnce(ctx context.Context) { a.maintainOnce(ctx) }
 
-// PullOnce 领取并启动一次手动/区间/导入运行（同上）。
-func (a *App) PullOnce(ctx context.Context) { a.pullOnce(ctx) }
+// PullOnce 触发一次调度（优先领取并启动手动/区间/导入运行；测试也直接调用）。
+func (a *App) PullOnce(ctx context.Context) { a.ScheduleOnce(ctx, false) }
 
-// FollowOnce 拉取启用任务清单并执行一轮本地跟随，等待本轮全部任务完成后返回（主循环每分钟调用；测试也直接调用）。
+// FollowOnce 触发一轮本地跟随并等待本轮全部任务完成后返回（测试与联调直接调用）。
 func (a *App) FollowOnce(ctx context.Context) { a.followOnce(ctx) }
 
 // ProbeOnce 探测一次对象存储（同上）。
@@ -303,6 +307,9 @@ func (a *App) probeOnce(ctx context.Context) {
 
 // heartbeatOnce 发送一次心跳。includeTasks 为真时（每日维护对账）向 mgr 请求当前全部任务并返回（键 "space/dataset"，值 task_id）；心跳失败返回 nil。
 func (a *App) heartbeatOnce(ctx context.Context, includeTasks bool) map[string]string {
+	a.hbMu.Lock()
+	defer a.hbMu.Unlock()
+
 	cfg := a.opts.Config
 	total, used, free, derr := a.opts.DiskUsage(cfg.Worker.RootDir)
 	a.mu.Lock()
@@ -316,8 +323,9 @@ func (a *App) heartbeatOnce(ctx context.Context, includeTasks bool) map[string]s
 	total, used, free = a.diskTotal, a.diskUsed, a.diskFree
 	maintaining := a.maintaining
 	nowInsufficient := a.diskInsufficient
+	justStarted := a.lastHeartbeatOK.IsZero()
 	a.mu.Unlock()
-	if nowInsufficient && !prevInsufficient {
+	if nowInsufficient != prevInsufficient {
 		a.notifySlot()
 	}
 	pacingJSON := a.pacingJSON()
@@ -327,15 +335,16 @@ func (a *App) heartbeatOnce(ctx context.Context, includeTasks bool) map[string]s
 		WorkerId: cfg.Worker.WorkerID, Version: a.opts.Version, RootDir: cfg.Worker.RootDir,
 		DiskTotalBytes: total, DiskFreeBytes: free, DiskUsedBytes: used, MinFreeBytes: uint64(cfg.Worker.MinFreeBytes),
 		StagingBytes: uint64(a.opts.Staging.FileBytes()), Maintaining: maintaining, PacingJson: string(pacingJSON), RunningRunIds: a.runningIDs(),
-		ObjectStore: a.objectStoreInfo(), IncludeTasks: includeTasks,
+		ObjectStore: a.objectStoreInfo(), IncludeTasks: includeTasks, JustStarted: justStarted,
 	})
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	if err != nil {
 		a.lastError = err.Error()
+		a.mu.Unlock()
 		log.Warnf("archive worker heartbeat failed: %v", err)
 		return nil
 	}
+	firstOK := a.lastHeartbeatOK.IsZero()
 	a.lastError = ""
 	a.lastHeartbeatOK = a.opts.Now()
 	for _, id := range rsp.GetCancelRunIds() {
@@ -347,6 +356,10 @@ func (a *App) heartbeatOnce(ctx context.Context, includeTasks bool) map[string]s
 	tasks := make(map[string]string, len(rsp.GetTasks()))
 	for _, ref := range rsp.GetTasks() {
 		tasks[ref.GetSpaceId()+"/"+ref.GetDatasetId()] = ref.GetTaskId()
+	}
+	a.mu.Unlock()
+	if firstOK {
+		a.notifySlot()
 	}
 	return tasks
 }
@@ -362,14 +375,32 @@ func (a *App) pacingJSON() string {
 	return string(raw)
 }
 
-// ---- 本地跟随循环 ----
+// ---- 单调度循环与固定并发工作池 ----
 
-func (a *App) followLoop(ctx context.Context) {
+// scheduleLoop 是 worker 唯一的调度循环：在空闲槽位上优先领取显式运行（manual/range/import），
+// 余槽派发本轮到点或尚未派发完的本地跟随，避免双循环互相抢槽。
+func (a *App) scheduleLoop(ctx context.Context) {
+	pullInterval := a.opts.Config.Worker.PullInterval
+	if pullInterval <= 0 {
+		pullInterval = time.Second
+	}
+	pullTimer := time.NewTimer(pullInterval)
+	defer pullTimer.Stop()
+	followTimer := time.NewTimer(a.untilNextFollow())
+	defer followTimer.Stop()
 	for {
-		if a.opts.Sleep(ctx, a.untilNextFollow()) != nil {
+		select {
+		case <-ctx.Done():
 			return
+		case <-a.slotFreed:
+			a.ScheduleOnce(ctx, false)
+		case <-pullTimer.C:
+			a.ScheduleOnce(ctx, false)
+			pullTimer.Reset(pullInterval)
+		case <-followTimer.C:
+			a.ScheduleOnce(ctx, true)
+			followTimer.Reset(a.untilNextFollow())
 		}
-		a.followOnce(ctx)
 	}
 }
 
@@ -395,109 +426,191 @@ func (a *App) syncedTaskRefs(ctx context.Context) []*archivepb.TaskRef {
 	return refs
 }
 
-// followOnce 从 mgr 拉取当前全部启用且可跟随的任务，按最久未跟随优先顺序在并发与读 Storage 上限内执行一轮跟随并上报结果。
-func (a *App) followOnce(ctx context.Context) {
+// ScheduleOnce 执行一次统一调度：先将空闲槽位优先分配给显式运行（manual/range/import），
+// 再将剩余槽位分配给本轮到点（followDue）或积压的本地跟随（按最久未跟随优先、同数据集天然互斥）。
+func (a *App) ScheduleOnce(ctx context.Context, followDue bool) {
+	a.schedMu.Lock()
+	defer a.schedMu.Unlock()
+	if ctx.Err() != nil {
+		return
+	}
 	cfg := a.opts.Config
 	a.mu.Lock()
+	// 读槽位前排空已滞留的唤醒信号：早于此刻释放的槽位本次调度都会直接看到，
+	// 晚于此刻释放的槽位在解锁后再发信号，不会丢失，也不会造成多一次空调度。
+	select {
+	case <-a.slotFreed:
+	default:
+	}
 	if a.maintaining || a.diskInsufficient || a.lastHeartbeatOK.IsZero() {
 		a.mu.Unlock()
 		return
 	}
-	a.followListing++
+	if followDue {
+		a.followDue = true
+	}
+	free := cfg.Pacing.MaxConcurrentRuns - len(a.running) - len(a.following)
+	busyStorage := a.busyStorageRunsLocked()
+	if free <= 0 {
+		a.mu.Unlock()
+		return
+	}
+	a.dispatching = true
 	a.mu.Unlock()
-	listingDone := false
-	finishListing := func() {
-		if !listingDone {
-			listingDone = true
+
+	cleared := false
+	defer func() {
+		if !cleared {
 			a.mu.Lock()
-			a.followListing--
+			a.dispatching = false
 			a.mu.Unlock()
 		}
-	}
-	defer finishListing()
+	}()
 
+	// 1. 空闲槽位优先分配给显式运行（manual/range/import）。
 	callCtx, cancel := context.WithTimeout(ctx, rpcTimeout)
-	refs := a.syncedTaskRefs(callCtx)
-	rsp, err := a.opts.Manager.ListFollowTasks(callCtx, &archivepb.ListFollowTasksReq{SyncedTasks: refs})
+	syncedRefs := a.syncedTaskRefs(callCtx)
+	pullRsp, pullErr := a.opts.Manager.Pull(callCtx, &archivepb.PullArchiveRunReq{
+		FreeSlots:       uint32(free),
+		MaxStorageRuns:  uint32(cfg.Pacing.MaxStorageRuns),
+		BusyStorageRuns: uint32(busyStorage),
+		SyncedTasks:     syncedRefs,
+	})
 	cancel()
-	if err != nil {
-		log.Warnf("archive worker list follow tasks failed: %v", err)
-		return
+	if pullErr != nil {
+		log.Warnf("archive worker pull failed: %v", pullErr)
+	} else if len(pullRsp.GetRuns()) > 0 {
+		a.mu.Lock()
+		runs := make([]*activeRun, 0, len(pullRsp.GetRuns()))
+		for _, assignment := range pullRsp.GetRuns() {
+			runCtx, runCancel := context.WithCancel(ctx)
+			run := &activeRun{assignment: assignment, cancel: runCancel, ctx: runCtx}
+			if assignment.GetKind() == "import" {
+				run.batches, run.finished = make(chan runner.ImportBatch), make(chan struct{})
+			}
+			a.running[assignment.GetRunId()] = run
+			runs = append(runs, run)
+		}
+		a.mu.Unlock()
+		for _, run := range runs {
+			a.launch(run)
+		}
 	}
-	tasks := append([]*archivepb.FollowTask(nil), rsp.GetTasks()...)
-	if len(tasks) == 0 {
-		return
-	}
-	// 按上次本地跟随的开始时刻从早到晚排，未跟随过的排最前，防止长重读任务饿死其余短任务。
+
+	// 2. 用剩余空闲槽位派发本轮到点或积压的本地跟随。
 	a.mu.Lock()
-	lastStart := make(map[string]time.Time, len(tasks))
-	for _, task := range tasks {
-		key := task.GetSpaceId() + "/" + task.GetDatasetId()
-		lastStart[key] = a.lastFollowStart[key]
+	blocked := a.maintaining || a.diskInsufficient || ctx.Err() != nil
+	free = cfg.Pacing.MaxConcurrentRuns - len(a.running) - len(a.following)
+	busyStorage = a.busyStorageRunsLocked()
+	needList := a.followDue
+	hasPending := len(a.pendingFollow) > 0
+	canFollow := !blocked && free > 0 && busyStorage < cfg.Pacing.MaxStorageRuns
+	if canFollow && needList {
+		a.followDue = false
 	}
 	a.mu.Unlock()
-	sort.Slice(tasks, func(i, j int) bool {
-		ki := tasks[i].GetSpaceId() + "/" + tasks[i].GetDatasetId()
-		kj := tasks[j].GetSpaceId() + "/" + tasks[j].GetDatasetId()
-		ti, tj := lastStart[ki], lastStart[kj]
-		if !ti.Equal(tj) {
-			return ti.Before(tj)
-		}
-		return ki < kj
-	})
 
-	var roundWG sync.WaitGroup
-dispatch:
-	for _, task := range tasks {
-		key := task.GetSpaceId() + "/" + task.GetDatasetId()
-		for {
+	if !canFollow || (!needList && !hasPending) {
+		return
+	}
+	if needList {
+		listCtx, listCancel := context.WithTimeout(ctx, rpcTimeout)
+		refs := a.syncedTaskRefs(listCtx)
+		listRsp, listErr := a.opts.Manager.ListFollowTasks(listCtx, &archivepb.ListFollowTasksReq{SyncedTasks: refs})
+		listCancel()
+		if listErr != nil {
+			log.Warnf("archive worker list follow tasks failed: %v", listErr)
+		} else {
+			tasks := append([]*archivepb.FollowTask(nil), listRsp.GetTasks()...)
+			// 按上次本地跟随的开始时刻从早到晚排，未跟随过的排最前，防止长重读任务饿死其余短任务。
 			a.mu.Lock()
-			if a.maintaining || a.diskInsufficient || ctx.Err() != nil {
-				a.mu.Unlock()
-				break dispatch
+			if !a.maintaining {
+				lastStart := make(map[string]time.Time, len(tasks))
+				for _, task := range tasks {
+					spec := task.GetTask()
+					key := spec.GetSpaceId() + "/" + spec.GetDatasetId()
+					lastStart[key] = a.lastFollowStart[key]
+				}
+				sort.Slice(tasks, func(i, j int) bool {
+					si, sj := tasks[i].GetTask(), tasks[j].GetTask()
+					ki, kj := si.GetSpaceId()+"/"+si.GetDatasetId(), sj.GetSpaceId()+"/"+sj.GetDatasetId()
+					ti, tj := lastStart[ki], lastStart[kj]
+					if !ti.Equal(tj) {
+						return ti.Before(tj)
+					}
+					return ki < kj
+				})
+				a.pendingFollow = tasks
 			}
-			if _, busyFollow := a.following[key]; busyFollow || a.hasActiveRunLocked(key) {
-				a.mu.Unlock()
-				continue dispatch
-			}
-			activeTotal := len(a.running) + len(a.following)
-			totalBusy := activeTotal + a.pulling
-			storageBusy := a.busyStorageRunsLocked()
-			if totalBusy < cfg.Pacing.MaxConcurrentRuns && storageBusy < cfg.Pacing.MaxStorageRuns {
-				followCtx, cancel := context.WithCancel(ctx)
-				f := &activeFollow{task: task, cancel: cancel, ctx: followCtx}
-				a.following[key] = f
-				a.lastFollowStart[key] = a.opts.Now().UTC()
-				a.mu.Unlock()
-				roundWG.Add(1)
-				a.launchFollow(key, f, &roundWG)
-				continue dispatch
-			}
-			// 仅被在途 pullOnce 的预占槽位挡住（真实运行和读 Storage 都有余量）：
-			// 等这次领取结束释放 pullMu 后直接重判，既不进 waitSlot 避免永久阻塞，也不重复触发 pullOnce。
-			waitingPull := a.pulling > 0 && activeTotal < cfg.Pacing.MaxConcurrentRuns && storageBusy < cfg.Pacing.MaxStorageRuns
 			a.mu.Unlock()
-			if waitingPull {
-				a.pullMu.Lock()
-				a.pullMu.Unlock()
+		}
+	}
+
+	type launchedFollow struct {
+		key string
+		f   *activeFollow
+	}
+	var launched []launchedFollow
+	a.mu.Lock()
+	if !a.maintaining && !a.diskInsufficient && ctx.Err() == nil {
+		var remaining []*archivepb.FollowTask
+		for i, task := range a.pendingFollow {
+			spec := task.GetTask()
+			key := spec.GetSpaceId() + "/" + spec.GetDatasetId()
+			// 按数据集天然互斥：已有显式运行或本地跟随占着该数据集则跳过本轮。
+			if _, busyFollow := a.following[key]; busyFollow || a.hasActiveRunLocked(key) {
 				continue
 			}
-			if a.waitSlot(ctx) != nil {
-				break dispatch
+			if len(a.running)+len(a.following) >= cfg.Pacing.MaxConcurrentRuns || a.busyStorageRunsLocked() >= cfg.Pacing.MaxStorageRuns {
+				remaining = append(remaining, a.pendingFollow[i:]...)
+				break
 			}
-			// 等到槽位释放后，先让 pullOnce 试领一次排队中的手动/区间/导入运行，避免连续多轮重读饿死手动运行。
-			a.pullOnce(ctx)
+			followCtx, followCancel := context.WithCancel(ctx)
+			f := &activeFollow{task: task, cancel: followCancel, ctx: followCtx}
+			a.following[key] = f
+			a.lastFollowStart[key] = a.opts.Now().UTC()
+			launched = append(launched, launchedFollow{key: key, f: f})
 		}
+		a.pendingFollow = remaining
 	}
-	finishListing()
-	roundWG.Wait()
+	a.dispatching = false
+	cleared = true
+	a.mu.Unlock()
+
+	for _, item := range launched {
+		a.launchFollow(item.key, item.f)
+	}
 }
 
-func (a *App) launchFollow(key string, f *activeFollow, roundWG *sync.WaitGroup) {
+// followOnce 驱动一轮完整的本地跟随（含等待余槽派发完本轮全部任务并完成上报），供测试与联调同步调用。
+func (a *App) followOnce(ctx context.Context) {
+	a.ScheduleOnce(ctx, true)
+	for {
+		a.mu.Lock()
+		blocked := a.maintaining || a.diskInsufficient || a.lastHeartbeatOK.IsZero()
+		hasPending := a.followDue || len(a.pendingFollow) > 0
+		hasFollowing := len(a.following) > 0
+		a.mu.Unlock()
+		if (!hasPending || blocked) && !hasFollowing {
+			return
+		}
+		if a.waitSlot(ctx) != nil {
+			return
+		}
+		a.mu.Lock()
+		blocked = a.maintaining || a.diskInsufficient || a.lastHeartbeatOK.IsZero()
+		hasPending = a.followDue || len(a.pendingFollow) > 0
+		a.mu.Unlock()
+		if hasPending && !blocked {
+			a.ScheduleOnce(ctx, false)
+		}
+	}
+}
+
+func (a *App) launchFollow(key string, f *activeFollow) {
 	a.wg.Add(1)
 	go func() {
 		defer a.wg.Done()
-		defer roundWG.Done()
 		defer f.cancel()
 		a.executeFollow(f.ctx, f)
 		a.mu.Lock()
@@ -510,30 +623,16 @@ func (a *App) launchFollow(key string, f *activeFollow, roundWG *sync.WaitGroup)
 // followAssignment 把 mgr 下发的 FollowTask 组装成 runner.Execute 使用的输入。
 func followAssignment(task *archivepb.FollowTask, startedAt time.Time) *archivepb.RunAssignment {
 	return &archivepb.RunAssignment{
-		Kind:                    "follow",
-		SpaceId:                 task.GetSpaceId(),
-		DatasetId:               task.GetDatasetId(),
-		TaskId:                  task.GetTaskId(),
-		Purpose:                 task.GetPurpose(),
-		DirName:                 task.GetDirName(),
-		Frequency:               task.GetFrequency(),
-		PartitionUnit:           task.GetPartitionUnit(),
-		Retention:               task.GetRetention(),
-		AllowedLatenessSeconds:  task.GetAllowedLatenessSeconds(),
-		SpaceTz:                 task.GetSpaceTz(),
-		LocalClose:              task.GetLocalClose(),
-		StagingRetentionSeconds: task.GetStagingRetentionSeconds(),
-		StartedAt:               startedAt.UTC().UnixMilli(),
-		BackfillFrom:            task.GetBackfillFrom(),
-		DatasetMetaJson:         task.GetDatasetMetaJson(),
-		LastSuccessAt:           task.GetLastSuccessAt(),
-		RegisteredPartitions:    task.GetRegisteredPartitions(),
+		Kind:      "follow",
+		Task:      task.GetTask(),
+		StartedAt: startedAt.UTC().UnixMilli(),
 	}
 }
 
 func (a *App) executeFollow(ctx context.Context, f *activeFollow) {
 	task := f.task
-	release, err := a.acquireDataset(ctx, task.GetSpaceId(), task.GetDatasetId())
+	spec := task.GetTask()
+	release, err := a.acquireDataset(ctx, spec.GetSpaceId(), spec.GetDatasetId())
 	if err != nil {
 		return
 	}
@@ -543,9 +642,9 @@ func (a *App) executeFollow(ctx context.Context, f *activeFollow) {
 	report := func(runner.Progress) bool { return f.stop.Load() }
 	outcome, execErr := a.opts.Runner.Execute(ctx, assignment, report, nil)
 	req := &archivepb.ReportFollowResultReq{
-		SpaceId:    task.GetSpaceId(),
-		DatasetId:  task.GetDatasetId(),
-		TaskId:     task.GetTaskId(),
+		SpaceId:    spec.GetSpaceId(),
+		DatasetId:  spec.GetDatasetId(),
+		TaskId:     spec.GetTaskId(),
 		StartedAt:  startedAt.UnixMilli(),
 		FinishedAt: a.opts.Now().UTC().UnixMilli(),
 	}
@@ -564,104 +663,20 @@ func (a *App) executeFollow(ctx context.Context, f *activeFollow) {
 			req.RescanUntil = outcome.RescanUntil.UTC().Format(time.RFC3339)
 		}
 	}
-	confirmed := a.reportFollow(ctx, req)
+	confirmed := a.reportWithRetry(ctx, fmt.Sprintf("follow report task=%s/%s#%s", spec.GetSpaceId(), spec.GetDatasetId(), spec.GetTaskId()),
+		func(callCtx context.Context) error {
+			_, err := a.opts.Manager.ReportFollowResult(callCtx, req)
+			return err
+		})
 	if confirmed && len(reported) > 0 {
 		// mgr 确认登记之后才清除待上报标记；上报失败时分区留在待上报里，下一轮跟随会再带上。
-		if err := a.opts.Staging.MarkReported(context.WithoutCancel(ctx), task.GetSpaceId(), task.GetDatasetId(), reported); err != nil {
-			log.Warnf("archive worker mark reported follow=%s/%s: %v", task.GetSpaceId(), task.GetDatasetId(), err)
+		if err := a.opts.Staging.MarkReported(context.WithoutCancel(ctx), spec.GetSpaceId(), spec.GetDatasetId(), reported); err != nil {
+			log.Warnf("archive worker mark reported follow=%s/%s: %v", spec.GetSpaceId(), spec.GetDatasetId(), err)
 		}
 	}
 }
 
-// reportFollow 上报一轮本地跟随的结果：暂时失败时退避重试；mgr 返回冲突（任务重建、分区倒退）或不存在时放弃。返回 true 表示 mgr 已确认。
-func (a *App) reportFollow(ctx context.Context, req *archivepb.ReportFollowResultReq) bool {
-	for attempt := 0; attempt < completeRetries; attempt++ {
-		callCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rpcTimeout)
-		_, err := a.opts.Manager.ReportFollowResult(callCtx, req)
-		cancel()
-		if err == nil {
-			return true
-		}
-		if errors.Is(err, manager.ErrConflict) || errors.Is(err, manager.ErrNotFound) {
-			log.Warnf("archive worker follow report rejected task=%s/%s#%s: %v", req.GetSpaceId(), req.GetDatasetId(), req.GetTaskId(), err)
-			return false
-		}
-		log.Warnf("archive worker follow report failed task=%s/%s attempt=%d: %v", req.GetSpaceId(), req.GetDatasetId(), attempt+1, err)
-		if ctx.Err() != nil && attempt >= 1 {
-			return false
-		}
-		if attempt+1 < completeRetries {
-			backoff := time.Duration(1<<attempt) * time.Second
-			if a.opts.Sleep(context.WithoutCancel(ctx), backoff) != nil {
-				return false
-			}
-		}
-	}
-	log.Errorf("archive worker gave up reporting follow task=%s/%s; partitions stay pending for the next round", req.GetSpaceId(), req.GetDatasetId())
-	return false
-}
-
-// ---- 领取与执行（manual、range、import） ----
-
-func (a *App) pullOnce(ctx context.Context) {
-	a.pullMu.Lock()
-	defer a.pullMu.Unlock()
-	if ctx.Err() != nil {
-		return
-	}
-	cfg := a.opts.Config
-	a.mu.Lock()
-	free := cfg.Pacing.MaxConcurrentRuns - len(a.running) - len(a.following) - a.pulling
-	blocked := a.maintaining || a.diskInsufficient
-	busy := uint32(a.busyStorageRunsLocked())
-	if free > 0 && !blocked && !a.lastHeartbeatOK.IsZero() {
-		// 与维护的「开始」以及 followOnce 的空位检查在同一把锁里决定：按本次申请的空位数预占槽位，
-		// 避免领取途中 followOnce 抢占剩余槽位、或维护漏掉在途任务。
-		a.pulling += free
-	} else {
-		a.mu.Unlock()
-		return
-	}
-	a.mu.Unlock()
-	registered := false
-	defer func() {
-		if !registered {
-			a.mu.Lock()
-			a.pulling -= free
-			a.mu.Unlock()
-		}
-	}()
-	callCtx, cancel := context.WithTimeout(ctx, rpcTimeout)
-	defer cancel()
-	syncedRefs := a.syncedTaskRefs(callCtx)
-	rsp, err := a.opts.Manager.Pull(callCtx, &archivepb.PullArchiveRunReq{
-		FreeSlots:      uint32(free),
-		MaxStorageRuns: uint32(cfg.Pacing.MaxStorageRuns), BusyStorageRuns: busy,
-		SyncedTasks: syncedRefs,
-	})
-	if err != nil {
-		log.Warnf("archive worker pull failed: %v", err)
-		return
-	}
-	// 先把全部运行登记进 running，再释放 pulling，维护才不会在两者之间看到「空闲」。
-	a.mu.Lock()
-	runs := make([]*activeRun, 0, len(rsp.GetRuns()))
-	for _, assignment := range rsp.GetRuns() {
-		runCtx, cancel := context.WithCancel(ctx)
-		run := &activeRun{assignment: assignment, cancel: cancel, ctx: runCtx}
-		if assignment.GetKind() == "import" {
-			run.batches, run.finished = make(chan runner.ImportBatch), make(chan struct{})
-		}
-		a.running[assignment.GetRunId()] = run
-		runs = append(runs, run)
-	}
-	a.pulling -= free
-	registered = true
-	a.mu.Unlock()
-	for _, run := range runs {
-		a.launch(run)
-	}
-}
+// ---- 执行显式运行（manual、range、import）与结果上报 ----
 
 func (a *App) launch(run *activeRun) {
 	a.wg.Add(1)
@@ -743,10 +758,11 @@ func (a *App) execute(ctx context.Context, run *activeRun) {
 	}
 	defer stopTick()
 
+	spec := assignment.GetTask()
 	req := &archivepb.CompleteArchiveRunReq{RunId: assignment.GetRunId(), LeaseToken: assignment.GetLeaseToken()}
 	var reported []string
 	// 同数据集的串行保护延续到完成上报和确认清理之后：否则取消的旧运行或跟随的迟到上报可能覆盖新运行刚登记的分区。
-	release, err := a.acquireDataset(ctx, assignment.GetSpaceId(), assignment.GetDatasetId())
+	release, err := a.acquireDataset(ctx, spec.GetSpaceId(), spec.GetDatasetId())
 	if err == nil {
 		defer release()
 	}
@@ -782,10 +798,14 @@ func (a *App) execute(ctx context.Context, run *activeRun) {
 		}
 	}
 	stopTick()
-	confirmed := a.complete(ctx, req)
+	confirmed := a.reportWithRetry(ctx, fmt.Sprintf("complete run=%s", req.GetRunId()),
+		func(callCtx context.Context) error {
+			_, err := a.opts.Manager.Complete(callCtx, req)
+			return err
+		})
 	if confirmed && len(reported) > 0 {
 		// mgr 确认登记之后才清除待上报标记；上报失败时分区留在待上报里，下一次运行或跟随会再带上。
-		if err := a.opts.Staging.MarkReported(context.WithoutCancel(ctx), assignment.GetSpaceId(), assignment.GetDatasetId(), reported); err != nil {
+		if err := a.opts.Staging.MarkReported(context.WithoutCancel(ctx), spec.GetSpaceId(), spec.GetDatasetId(), reported); err != nil {
 			log.Warnf("archive worker mark reported run=%s: %v", assignment.GetRunId(), err)
 		}
 	}
@@ -849,21 +869,21 @@ func (a *App) Finish(runID string) error {
 	return nil
 }
 
-// complete 上报结果：暂时失败时退避重试；mgr 返回冲突（运行已结束或令牌失效）或不存在时放弃。返回 true 表示 mgr 已确认。
-// 进程退出（ctx 取消）时用一个独立的短超时再试一次，让被取消的运行也能登记已导出的分区。
-func (a *App) complete(ctx context.Context, req *archivepb.CompleteArchiveRunReq) bool {
+// reportWithRetry 上报跟随或运行结果：暂时失败时指数退避重试；mgr 返回冲突（运行已结束、令牌失效、任务重建或分区倒退）或不存在时放弃。
+// 返回 true 表示 mgr 已确认。进程退出（ctx 取消）时仍用独立超时最多尝试两次，让被取消的执行也能登记已导出的分区。
+func (a *App) reportWithRetry(ctx context.Context, label string, send func(context.Context) error) bool {
 	for attempt := 0; attempt < completeRetries; attempt++ {
 		callCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rpcTimeout)
-		_, err := a.opts.Manager.Complete(callCtx, req)
+		err := send(callCtx)
 		cancel()
 		if err == nil {
 			return true
 		}
 		if errors.Is(err, manager.ErrConflict) || errors.Is(err, manager.ErrNotFound) {
-			log.Warnf("archive worker complete rejected run=%s: %v", req.GetRunId(), err)
+			log.Warnf("archive worker %s rejected: %v", label, err)
 			return false
 		}
-		log.Warnf("archive worker complete failed run=%s attempt=%d: %v", req.GetRunId(), attempt+1, err)
+		log.Warnf("archive worker %s failed attempt=%d: %v", label, attempt+1, err)
 		if ctx.Err() != nil && attempt >= 1 {
 			return false
 		}
@@ -874,7 +894,7 @@ func (a *App) complete(ctx context.Context, req *archivepb.CompleteArchiveRunReq
 			}
 		}
 	}
-	log.Errorf("archive worker gave up reporting run=%s; the manager will mark it failed when its lease expires and the partitions stay pending for the next round", req.GetRunId())
+	log.Errorf("archive worker gave up %s; partitions stay pending for the next round", label)
 	return false
 }
 
@@ -908,12 +928,14 @@ func (a *App) untilMaintenance() time.Duration {
 func (a *App) maintainOnce(ctx context.Context) {
 	a.mu.Lock()
 	a.maintaining = true
+	a.pendingFollow = nil
 	a.mu.Unlock()
 	a.notifySlot()
 	defer func() {
 		a.mu.Lock()
 		a.maintaining = false
 		a.mu.Unlock()
+		a.notifySlot()
 	}()
 	deadline := a.opts.Now().Add(maintenanceWait)
 	for a.busy() {
@@ -925,6 +947,10 @@ func (a *App) maintainOnce(ctx context.Context) {
 			return
 		}
 	}
+	// 清空维护前可能残留的 pendingFollow，避免对账删除已删/重建任务后，退出维护立刻派发陈旧跟随又把暂存状态重建回来。
+	a.mu.Lock()
+	a.pendingFollow = nil
+	a.mu.Unlock()
 	// 用这次心跳自己的结果：缓存的旧列表可能早已过时；只在对账时请求任务列表，常规 10s 心跳不查任务表。
 	if keep := a.heartbeatOnce(ctx, true); keep == nil {
 		log.Warnf("archive worker maintenance: 没有拿到当前任务列表，跳过对账")

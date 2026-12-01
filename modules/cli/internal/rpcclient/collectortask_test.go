@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/mooyang-code/moox/modules/cli/internal/testfixture"
+	collectorpb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -64,7 +65,7 @@ func TestCreateTaskStartsDisabled(t *testing.T) {
 
 	taskID, err := collectorTestClient(server).CreateTask(context.Background(), "stockcn", "A 股 K 线 1m", "kline", "moox-cli", []string{"cn_a_share"}, map[string]any{
 		"frequency": "1m",
-	}, &ResultConfig{Description: "A 股 K 线结果"})
+	}, &collectorpb.ResultConfig{Description: "A 股 K 线结果"})
 	require.NoError(t, err)
 	assert.Equal(t, "d5v5n3p8r7c9m2k4j6h1", taskID)
 }
@@ -109,9 +110,9 @@ func TestListEnabledTasksDecodesTaskNameAndResultSummary(t *testing.T) {
 	tasks, err := collectorTestClient(server).ListEnabledTasks(context.Background(), "stockcn")
 	require.NoError(t, err)
 	require.Len(t, tasks, 1)
-	assert.Equal(t, "A 股 K 线 1m", tasks[0].TaskName)
-	assert.Equal(t, "dataset-1", tasks[0].Result.DatasetID)
-	assert.Equal(t, "ready", tasks[0].Result.Status)
-	assert.Equal(t, "2026-09-20T12:00:00Z", tasks[0].Result.LastDataTime)
-	assert.Equal(t, "time_series", tasks[0].Result.DataKind)
+	assert.Equal(t, "A 股 K 线 1m", tasks[0].GetTaskName())
+	assert.Equal(t, "dataset-1", tasks[0].GetResult().GetDatasetId())
+	assert.Equal(t, "ready", tasks[0].GetResult().GetStatus())
+	assert.Equal(t, "2026-09-20T12:00:00Z", tasks[0].GetResult().GetLastDataTime())
+	assert.Equal(t, "time_series", tasks[0].GetResult().GetDataKind())
 }

@@ -21,6 +21,10 @@ func (s *Store) PullRecalcJob(ctx context.Context, now time.Time, skipTasks map[
 	if s == nil || s.db == nil {
 		return RecalcJob{}, false, fmt.Errorf("factor database is not open")
 	}
+	nowMs := toUnixMilli(now)
+	if nowMs == 0 {
+		nowMs = nowUnixMilli()
+	}
 	var pulled RecalcJob
 	found := false
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -36,7 +40,7 @@ func (s *Store) PullRecalcJob(ctx context.Context, now time.Time, skipTasks map[
 				return err
 			}
 			if err := tx.Exec(`UPDATE t_factor_recalc_jobs SET c_status = 'queued', c_mtime = ? WHERE c_job_id = ? AND c_status = 'running'`,
-				now.UTC(), row.JobID).Error; err != nil {
+				nowMs, row.JobID).Error; err != nil {
 				return err
 			}
 		}
@@ -50,7 +54,7 @@ func (s *Store) PullRecalcJob(ctx context.Context, now time.Time, skipTasks map[
 				continue
 			}
 			result := tx.Exec(`UPDATE t_factor_recalc_jobs SET c_status = 'running', c_progress_time = ?, c_mtime = ?
-				WHERE c_job_id = ? AND c_status = 'queued'`, max(row.ProgressTime, row.StartTime), now.UTC(), row.JobID)
+				WHERE c_job_id = ? AND c_status = 'queued'`, max(row.ProgressTime, row.StartTime), nowMs, row.JobID)
 			if result.Error != nil {
 				return result.Error
 			}
@@ -116,12 +120,16 @@ func (s *Store) ReportRecalcProgress(ctx context.Context, jobID string, progress
 				return err
 			}
 		}
+		nowMs := toUnixMilli(now)
+		if nowMs == 0 {
+			nowMs = nowUnixMilli()
+		}
 		if err := tx.Exec(`
 			UPDATE t_factor_recalc_jobs
 			SET c_status = ?, c_progress_time = ?, c_error = ?,
 				c_default_filled_json = CASE WHEN ? = '' THEN c_default_filled_json ELSE ? END, c_mtime = ?
 			WHERE c_job_id = ?
-		`, status, progress, errText, filledJSON, filledJSON, now.UTC(), jobID).Error; err != nil {
+		`, status, progress, errText, filledJSON, filledJSON, nowMs, jobID).Error; err != nil {
 			return err
 		}
 		updated, err = readRecalcJob(tx, jobID)
