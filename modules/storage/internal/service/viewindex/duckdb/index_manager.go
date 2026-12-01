@@ -812,20 +812,24 @@ func (m *IndexManager) Stat(ctx context.Context, id string) (viewindex.ViewIndex
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*), MIN(data_time), MAX(data_time) FROM view_rows`).Scan(&stats.EntryCount, &from, &to); err != nil {
 		return viewindex.ViewIndexStats{}, err
 	}
-	observedFrom, observedTo := "", ""
-	if from.Valid {
-		observedFrom = canonicalCoverageTime(from.Time)
+	if stats.EntryCount == 0 {
+		stats.IndexedFrom, stats.IndexedTo = "", ""
+	} else {
+		observedFrom, observedTo := "", ""
+		if from.Valid {
+			observedFrom = canonicalCoverageTime(from.Time)
+		}
+		if to.Valid {
+			observedTo = canonicalCoverageTime(to.Time)
+		}
+		mergedFrom, mergedTo := mergeCoverageBounds(stats.IndexedFrom, stats.IndexedTo, observedFrom, observedTo)
+		// 覆盖起点只往外扩是为了不丢掉统计期间才写进来的更早的行；但定时删除最旧数据会让起点前移，
+		// 若 view_meta 读到的是删除前的旧值，以实际最早时间为下限，且 Stat 只在内存合并、不写回 view_meta。
+		if observedFrom != "" && mergedFrom != "" && beforeCanonicalTime(mergedFrom, observedFrom) {
+			mergedFrom = observedFrom
+		}
+		stats.IndexedFrom, stats.IndexedTo = mergedFrom, mergedTo
 	}
-	if to.Valid {
-		observedTo = canonicalCoverageTime(to.Time)
-	}
-	mergedFrom, mergedTo := mergeCoverageBounds(stats.IndexedFrom, stats.IndexedTo, observedFrom, observedTo)
-	// 覆盖起点只往外扩是为了不丢掉统计期间才写进来的更早的行；但定时删除最旧数据会让起点前移，
-	// 若 view_meta 读到的是删除前的旧值，以实际最早时间为下限，且 Stat 只在内存合并、不写回 view_meta。
-	if observedFrom != "" && mergedFrom != "" && beforeCanonicalTime(mergedFrom, observedFrom) {
-		mergedFrom = observedFrom
-	}
-	stats.IndexedFrom, stats.IndexedTo = mergedFrom, mergedTo
 	stats.Exists = true
 	stats.PhysicalBytes = uint64(fileInfo.Size())
 	if walInfo, walErr := os.Stat(path + ".wal"); walErr == nil {
