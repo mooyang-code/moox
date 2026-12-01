@@ -23,8 +23,8 @@ func TestSealAndOpenRoundTripHidesChannelSecrets(t *testing.T) {
 	require.GreaterOrEqual(t, len(creds.Passphrase()), 64)
 
 	channels := []Channel{
-		{ChannelID: "ch-1", ChannelType: "feishu", WebhookURL: "https://open.feishu.cn/open-apis/bot/v2/hook/secret-hook-1", Secret: "feishu-sign-secret", CreatedAt: 1700000000000},
-		{ChannelID: "ch-2", ChannelType: "wecom", WebhookURL: "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=wecom-key"},
+		{ChannelID: "ch-1", ChannelType: "feishu", WebhookURL: "https://open.feishu.cn/open-apis/bot/v2/hook/secret-hook-1", Secret: "feishu-sign-secret", Purpose: "digest", CreatedAt: 1700000000000},
+		{ChannelID: "ch-2", ChannelType: "wecom", WebhookURL: "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=wecom-key", Purpose: "alert"},
 	}
 	raw, err := Seal(`{"format":"moox.secrets/v1","ciphertext":"abc"}`, 2, channels, creds, time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC))
 	require.NoError(t, err)

@@ -125,6 +125,14 @@ type TradeConsoleServiceService interface {
 	QueryPositionPnlLeaders(ctx context.Context, req *QueryPositionPnlLeadersReq) (*QueryPositionPnlLeadersRsp, error)
 
 	GetPositionAssetDetail(ctx context.Context, req *GetPositionAssetDetailReq) (*GetPositionAssetDetailRsp, error)
+	// ListDigestSchedules 资产日报计划管理与立即试发（一期 1A）。
+	ListDigestSchedules(ctx context.Context, req *ListDigestSchedulesReq) (*ListDigestSchedulesRsp, error)
+
+	UpsertDigestSchedule(ctx context.Context, req *UpsertDigestScheduleReq) (*UpsertDigestScheduleRsp, error)
+
+	DeleteDigestSchedule(ctx context.Context, req *DeleteDigestScheduleReq) (*DeleteDigestScheduleRsp, error)
+
+	TriggerDigestNow(ctx context.Context, req *TriggerDigestNowReq) (*TriggerDigestNowRsp, error)
 	// GetLifecycle GetLifecycle 读 Trade 模块的暂停与恢复追赶状态（设计 3.7，请求与响应见 moox_common.proto）。
 	GetLifecycle(ctx context.Context, req *commonpb.GetLifecycleReq) (*commonpb.GetLifecycleRsp, error)
 	// ControlLifecycle ControlLifecycle 暂停、恢复与放行 Trade：暂停要等在途的订单提交结束（最长 30 秒），不撤单、不平仓。
@@ -1085,6 +1093,78 @@ func TradeConsoleServiceService_GetPositionAssetDetail_Handler(svr interface{}, 
 	return rsp, nil
 }
 
+func TradeConsoleServiceService_ListDigestSchedules_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &ListDigestSchedulesReq{}
+	filters, err := f(req)
+	if err != nil {
+		return nil, err
+	}
+	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
+		return svr.(TradeConsoleServiceService).ListDigestSchedules(ctx, reqbody.(*ListDigestSchedulesReq))
+	}
+
+	var rsp interface{}
+	rsp, err = filters.Filter(ctx, req, handleFunc)
+	if err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func TradeConsoleServiceService_UpsertDigestSchedule_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &UpsertDigestScheduleReq{}
+	filters, err := f(req)
+	if err != nil {
+		return nil, err
+	}
+	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
+		return svr.(TradeConsoleServiceService).UpsertDigestSchedule(ctx, reqbody.(*UpsertDigestScheduleReq))
+	}
+
+	var rsp interface{}
+	rsp, err = filters.Filter(ctx, req, handleFunc)
+	if err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func TradeConsoleServiceService_DeleteDigestSchedule_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &DeleteDigestScheduleReq{}
+	filters, err := f(req)
+	if err != nil {
+		return nil, err
+	}
+	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
+		return svr.(TradeConsoleServiceService).DeleteDigestSchedule(ctx, reqbody.(*DeleteDigestScheduleReq))
+	}
+
+	var rsp interface{}
+	rsp, err = filters.Filter(ctx, req, handleFunc)
+	if err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func TradeConsoleServiceService_TriggerDigestNow_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &TriggerDigestNowReq{}
+	filters, err := f(req)
+	if err != nil {
+		return nil, err
+	}
+	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
+		return svr.(TradeConsoleServiceService).TriggerDigestNow(ctx, reqbody.(*TriggerDigestNowReq))
+	}
+
+	var rsp interface{}
+	rsp, err = filters.Filter(ctx, req, handleFunc)
+	if err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
 func TradeConsoleServiceService_GetLifecycle_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &commonpb.GetLifecycleReq{}
 	filters, err := f(req)
@@ -1339,6 +1419,22 @@ var TradeConsoleServiceServer_ServiceDesc = server.ServiceDesc{
 			Func: TradeConsoleServiceService_GetPositionAssetDetail_Handler,
 		},
 		{
+			Name: "/trpc.moox.trade.TradeConsoleService/ListDigestSchedules",
+			Func: TradeConsoleServiceService_ListDigestSchedules_Handler,
+		},
+		{
+			Name: "/trpc.moox.trade.TradeConsoleService/UpsertDigestSchedule",
+			Func: TradeConsoleServiceService_UpsertDigestSchedule_Handler,
+		},
+		{
+			Name: "/trpc.moox.trade.TradeConsoleService/DeleteDigestSchedule",
+			Func: TradeConsoleServiceService_DeleteDigestSchedule_Handler,
+		},
+		{
+			Name: "/trpc.moox.trade.TradeConsoleService/TriggerDigestNow",
+			Func: TradeConsoleServiceService_TriggerDigestNow_Handler,
+		},
+		{
 			Name: "/trpc.moox.trade.TradeConsoleService/GetLifecycle",
 			Func: TradeConsoleServiceService_GetLifecycle_Handler,
 		},
@@ -1526,6 +1622,20 @@ func (s *UnimplementedTradeConsoleService) GetPositionAssetDetail(ctx context.Co
 	return nil, errors.New("rpc GetPositionAssetDetail of service TradeConsoleService is not implemented")
 }
 
+// ListDigestSchedules 资产日报计划管理与立即试发（一期 1A）。
+func (s *UnimplementedTradeConsoleService) ListDigestSchedules(ctx context.Context, req *ListDigestSchedulesReq) (*ListDigestSchedulesRsp, error) {
+	return nil, errors.New("rpc ListDigestSchedules of service TradeConsoleService is not implemented")
+}
+func (s *UnimplementedTradeConsoleService) UpsertDigestSchedule(ctx context.Context, req *UpsertDigestScheduleReq) (*UpsertDigestScheduleRsp, error) {
+	return nil, errors.New("rpc UpsertDigestSchedule of service TradeConsoleService is not implemented")
+}
+func (s *UnimplementedTradeConsoleService) DeleteDigestSchedule(ctx context.Context, req *DeleteDigestScheduleReq) (*DeleteDigestScheduleRsp, error) {
+	return nil, errors.New("rpc DeleteDigestSchedule of service TradeConsoleService is not implemented")
+}
+func (s *UnimplementedTradeConsoleService) TriggerDigestNow(ctx context.Context, req *TriggerDigestNowReq) (*TriggerDigestNowRsp, error) {
+	return nil, errors.New("rpc TriggerDigestNow of service TradeConsoleService is not implemented")
+}
+
 // GetLifecycle GetLifecycle 读 Trade 模块的暂停与恢复追赶状态（设计 3.7，请求与响应见 moox_common.proto）。
 func (s *UnimplementedTradeConsoleService) GetLifecycle(ctx context.Context, req *commonpb.GetLifecycleReq) (*commonpb.GetLifecycleRsp, error) {
 	return nil, errors.New("rpc GetLifecycle of service TradeConsoleService is not implemented")
@@ -1649,6 +1759,14 @@ type TradeConsoleServiceClientProxy interface {
 	QueryPositionPnlLeaders(ctx context.Context, req *QueryPositionPnlLeadersReq, opts ...client.Option) (rsp *QueryPositionPnlLeadersRsp, err error)
 
 	GetPositionAssetDetail(ctx context.Context, req *GetPositionAssetDetailReq, opts ...client.Option) (rsp *GetPositionAssetDetailRsp, err error)
+	// ListDigestSchedules 资产日报计划管理与立即试发（一期 1A）。
+	ListDigestSchedules(ctx context.Context, req *ListDigestSchedulesReq, opts ...client.Option) (rsp *ListDigestSchedulesRsp, err error)
+
+	UpsertDigestSchedule(ctx context.Context, req *UpsertDigestScheduleReq, opts ...client.Option) (rsp *UpsertDigestScheduleRsp, err error)
+
+	DeleteDigestSchedule(ctx context.Context, req *DeleteDigestScheduleReq, opts ...client.Option) (rsp *DeleteDigestScheduleRsp, err error)
+
+	TriggerDigestNow(ctx context.Context, req *TriggerDigestNowReq, opts ...client.Option) (rsp *TriggerDigestNowRsp, err error)
 	// GetLifecycle GetLifecycle 读 Trade 模块的暂停与恢复追赶状态（设计 3.7，请求与响应见 moox_common.proto）。
 	GetLifecycle(ctx context.Context, req *commonpb.GetLifecycleReq, opts ...client.Option) (rsp *commonpb.GetLifecycleRsp, err error)
 	// ControlLifecycle ControlLifecycle 暂停、恢复与放行 Trade：暂停要等在途的订单提交结束（最长 30 秒），不撤单、不平仓。
@@ -2718,6 +2836,86 @@ func (c *TradeConsoleServiceClientProxyImpl) GetPositionAssetDetail(ctx context.
 	callopts = append(callopts, c.opts...)
 	callopts = append(callopts, opts...)
 	rsp := &GetPositionAssetDetailRsp{}
+	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func (c *TradeConsoleServiceClientProxyImpl) ListDigestSchedules(ctx context.Context, req *ListDigestSchedulesReq, opts ...client.Option) (*ListDigestSchedulesRsp, error) {
+	ctx, msg := codec.WithCloneMessage(ctx)
+	defer codec.PutBackMessage(msg)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/ListDigestSchedules")
+	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithCalleeApp("moox")
+	msg.WithCalleeServer("trade")
+	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeMethod("ListDigestSchedules")
+	msg.WithSerializationType(codec.SerializationTypePB)
+	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
+	callopts = append(callopts, c.opts...)
+	callopts = append(callopts, opts...)
+	rsp := &ListDigestSchedulesRsp{}
+	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func (c *TradeConsoleServiceClientProxyImpl) UpsertDigestSchedule(ctx context.Context, req *UpsertDigestScheduleReq, opts ...client.Option) (*UpsertDigestScheduleRsp, error) {
+	ctx, msg := codec.WithCloneMessage(ctx)
+	defer codec.PutBackMessage(msg)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/UpsertDigestSchedule")
+	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithCalleeApp("moox")
+	msg.WithCalleeServer("trade")
+	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeMethod("UpsertDigestSchedule")
+	msg.WithSerializationType(codec.SerializationTypePB)
+	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
+	callopts = append(callopts, c.opts...)
+	callopts = append(callopts, opts...)
+	rsp := &UpsertDigestScheduleRsp{}
+	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func (c *TradeConsoleServiceClientProxyImpl) DeleteDigestSchedule(ctx context.Context, req *DeleteDigestScheduleReq, opts ...client.Option) (*DeleteDigestScheduleRsp, error) {
+	ctx, msg := codec.WithCloneMessage(ctx)
+	defer codec.PutBackMessage(msg)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/DeleteDigestSchedule")
+	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithCalleeApp("moox")
+	msg.WithCalleeServer("trade")
+	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeMethod("DeleteDigestSchedule")
+	msg.WithSerializationType(codec.SerializationTypePB)
+	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
+	callopts = append(callopts, c.opts...)
+	callopts = append(callopts, opts...)
+	rsp := &DeleteDigestScheduleRsp{}
+	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func (c *TradeConsoleServiceClientProxyImpl) TriggerDigestNow(ctx context.Context, req *TriggerDigestNowReq, opts ...client.Option) (*TriggerDigestNowRsp, error) {
+	ctx, msg := codec.WithCloneMessage(ctx)
+	defer codec.PutBackMessage(msg)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/TriggerDigestNow")
+	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithCalleeApp("moox")
+	msg.WithCalleeServer("trade")
+	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeMethod("TriggerDigestNow")
+	msg.WithSerializationType(codec.SerializationTypePB)
+	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
+	callopts = append(callopts, c.opts...)
+	callopts = append(callopts, opts...)
+	rsp := &TriggerDigestNowRsp{}
 	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
 		return nil, err
 	}

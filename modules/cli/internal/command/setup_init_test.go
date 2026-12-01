@@ -365,3 +365,39 @@ func (clsReadyAPI) CreateIndex(context.Context, string) (string, error) { return
 func (clsReadyAPI) EnsureIndexFields(context.Context, string, []tencent.CLSIndexField) (bool, string, error) {
 	return true, "r", nil
 }
+
+type fakeMonitorChannelsWithPurposes struct {
+	purposes []string
+}
+
+func (f fakeMonitorChannelsWithPurposes) Invoke(_ context.Context, service, method string, _ any, rsp any) error {
+	if service != monitorService || method != "ListNotificationChannels" {
+		return errors.New("unexpected rpc")
+	}
+	response := rsp.(*monitorpb.ListNotificationChannelsRsp)
+	response.RetInfo = &commonpb.RetInfo{}
+	for i, p := range f.purposes {
+		response.Channels = append(response.Channels, &monitorpb.NotificationChannel{
+			ChannelId: fmt.Sprint(i), ChannelType: "feishu", Purpose: p,
+		})
+	}
+	return nil
+}
+
+func (fakeMonitorChannelsWithPurposes) Forward(context.Context, string, string, int, []byte) ([]byte, error) {
+	return nil, errors.New("not used")
+}
+
+func (fakeMonitorChannelsWithPurposes) Close() error { return nil }
+
+func TestCheckSetupNotificationChannelsIgnoresDigestOnly(t *testing.T) {
+	digestOnly, err := checkSetupNotificationChannels(t.Context(), fakeMonitorChannelsWithPurposes{purposes: []string{"digest"}}, "https://console/monitor")
+	require.NoError(t, err)
+	require.Equal(t, notificationEmpty, digestOnly.Status)
+	require.Contains(t, digestOnly.Warning, "尚未配置告警通知渠道")
+
+	mixed, err := checkSetupNotificationChannels(t.Context(), fakeMonitorChannelsWithPurposes{purposes: []string{"digest", "alert", "all"}}, "https://console/monitor")
+	require.NoError(t, err)
+	require.Equal(t, notificationConfigured, mixed.Status)
+	require.Equal(t, 2, mixed.Existing)
+}

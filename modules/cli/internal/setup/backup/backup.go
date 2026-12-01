@@ -31,12 +31,13 @@ const (
 	maxBackupBytes = 16 << 20
 )
 
-// Channel 是加密保存在备份文件里的告警渠道，含完整 Webhook URL 与签名密钥。
+// Channel 是加密保存在备份文件里的通知渠道，含完整 Webhook URL、签名密钥与用途。
 type Channel struct {
 	ChannelID   string `json:"channel_id,omitempty"`
 	ChannelType string `json:"channel_type"`
 	WebhookURL  string `json:"webhook_url"`
 	Secret      string `json:"secret,omitempty"`
+	Purpose     string `json:"purpose,omitempty"`
 	CreatedAt   int64  `json:"created_at,omitempty"`
 }
 

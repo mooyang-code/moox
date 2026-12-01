@@ -3,6 +3,7 @@ package rpc
 import (
 	cashflowapp "github.com/mooyang-code/moox/modules/trade/internal/application/cashflow"
 	delistapp "github.com/mooyang-code/moox/modules/trade/internal/application/delist"
+	digestapp "github.com/mooyang-code/moox/modules/trade/internal/application/digest"
 	performanceapp "github.com/mooyang-code/moox/modules/trade/internal/application/performance"
 	portfolioapp "github.com/mooyang-code/moox/modules/trade/internal/application/portfolio"
 	executionport "github.com/mooyang-code/moox/modules/trade/internal/execution"
@@ -37,6 +38,7 @@ func RegisterAll(
 	console.Cashflows = options.Cashflows
 	console.Performance = options.Performance
 	console.Portfolio = options.Portfolio
+	console.Digest = options.Digest
 	console.Lifecycle = options.Lifecycle
 	if console.Cashflows == nil && console.Store != nil {
 		console.Cashflows = &cashflowapp.Service{Store: console.Store}
@@ -50,6 +52,13 @@ func RegisterAll(
 			posLister = execution.Positions
 		}
 		console.Portfolio = &portfolioapp.Service{Store: console.Store, Positions: posLister}
+	}
+	if console.Digest == nil && console.Store != nil {
+		console.Digest = &digestapp.Service{
+			Store:       console.Store,
+			Performance: console.Performance,
+			Portfolio:   console.Portfolio,
+		}
 	}
 	if logicalAccounts != nil && logicalAccounts.Performance == nil {
 		logicalAccounts.Performance = console.Performance
@@ -67,5 +76,6 @@ type ConsoleOptions struct {
 	Cashflows          *cashflowapp.Service
 	Performance        *performanceapp.Service
 	Portfolio          *portfolioapp.Service
+	Digest             *digestapp.Service
 	Lifecycle          *lifecycle.Controller
 }

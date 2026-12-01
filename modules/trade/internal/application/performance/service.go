@@ -112,7 +112,6 @@ func (s *Service) GetPerformance(ctx context.Context, q Query) (Result, error) {
 		memberIDs       []string
 		settlementAsset string
 		environment     string
-		mergedPoints    []EquitySample
 	)
 
 	if logicalID != "" {
@@ -123,12 +122,6 @@ func (s *Service) GetPerformance(ctx context.Context, q Query) (Result, error) {
 		settlementAsset = logical.SettlementAsset
 		environment = logical.Environment
 		memberIDs = []string{logicalID}
-
-		rawPts, err := ro.ListLogicalAccountEquityPoints(ctx, spaceID, logicalID, 0, 0)
-		if err != nil {
-			return Result{}, err
-		}
-		mergedPoints = toEquitySamples(rawPts)
 	} else {
 		if _, err := ro.GetPortfolioTag(ctx, spaceID, tagID); err != nil {
 			return Result{}, err
@@ -145,16 +138,61 @@ func (s *Service) GetPerformance(ctx context.Context, q Query) (Result, error) {
 			}
 			settlementAsset = first.SettlementAsset
 			environment = first.Environment
-			batchPts, err := ro.ListLogicalAccountEquityPointsBatch(ctx, spaceID, memberIDs, 0, 0)
-			if err != nil {
-				return Result{}, err
-			}
-			converted := make(map[string][]EquitySample, len(batchPts))
-			for id, pts := range batchPts {
-				converted[id] = toEquitySamples(pts)
-			}
-			mergedPoints = MergeMemberSeries(converted)
 		}
+	}
+
+	return s.EvaluateAccounts(ctx, spaceID, memberIDs, environment, settlementAsset, q.StartTime, q.EndTime, q.BTCDenominated)
+}
+
+// EvaluateAccounts 对同环境、同结算币的一组组合账户计算聚合净值曲线、多周期收益、日频指标与当前回撤，
+// 供 GetPerformance（单组合/标签）与资产日报（单组合/标签/空间环境分组）共用同一口径。
+func (s *Service) EvaluateAccounts(
+	ctx context.Context,
+	spaceID string,
+	memberIDs []string,
+	environment string,
+	settlementAsset string,
+	startTime int64,
+	endTime int64,
+	btcDenominated bool,
+) (Result, error) {
+	if s == nil || s.Store == nil {
+		return Result{}, ErrServiceConfig
+	}
+	spaceID = strings.TrimSpace(spaceID)
+	if spaceID == "" {
+		return Result{}, fmt.Errorf("%w: space_id 不能为空", store.ErrInvalidRecord)
+	}
+	if startTime < 0 || endTime < 0 {
+		return Result{}, fmt.Errorf("%w: 时间范围不能为负", store.ErrInvalidRecord)
+	}
+	if startTime > 0 && endTime > 0 && startTime > endTime {
+		return Result{}, fmt.Errorf("%w: 起始时间不能晚于结束时间", store.ErrInvalidRecord)
+	}
+	if btcDenominated && !strings.EqualFold(spaceID, "crypto") {
+		return Result{}, fmt.Errorf("%w: 仅加密货币空间支持 BTC 本位净值", store.ErrInvalidRecord)
+	}
+
+	ro := s.Store.ReadOnly()
+	var mergedPoints []EquitySample
+	switch len(memberIDs) {
+	case 0:
+	case 1:
+		rawPts, err := ro.ListLogicalAccountEquityPoints(ctx, spaceID, memberIDs[0], 0, 0)
+		if err != nil {
+			return Result{}, err
+		}
+		mergedPoints = toEquitySamples(rawPts)
+	default:
+		batchPts, err := ro.ListLogicalAccountEquityPointsBatch(ctx, spaceID, memberIDs, 0, 0)
+		if err != nil {
+			return Result{}, err
+		}
+		converted := make(map[string][]EquitySample, len(batchPts))
+		for id, pts := range batchPts {
+			converted[id] = toEquitySamples(pts)
+		}
+		mergedPoints = MergeMemberSeries(converted)
 	}
 
 	pendingMap, err := ro.CountPendingCashflowsByLogicalAccounts(ctx, spaceID, memberIDs)
@@ -180,7 +218,7 @@ func (s *Service) GetPerformance(ctx context.Context, q Query) (Result, error) {
 		return Result{
 			SettlementAsset:          settlementAsset,
 			Environment:              environment,
-			BTCDenominated:           q.BTCDenominated,
+			BTCDenominated:           btcDenominated,
 			PeriodReturns:            ComputePeriodReturns(nil),
 			Metrics:                  emptyMetrics,
 			Underwater:               emptyUW,
@@ -189,7 +227,7 @@ func (s *Service) GetPerformance(ctx context.Context, q Query) (Result, error) {
 		}, nil
 	}
 
-	if q.BTCDenominated {
+	if btcDenominated {
 		if s.BTCPrices == nil {
 			return Result{}, fmt.Errorf("%w: BTC 历史行情源未配置", ErrBTCPricesUnavailable)
 		}
@@ -210,7 +248,7 @@ func (s *Service) GetPerformance(ctx context.Context, q Query) (Result, error) {
 	}
 
 	periodReturns := ComputePeriodReturns(fullSeries)
-	if q.BTCDenominated {
+	if btcDenominated {
 		// BTC 本位仅衡量相对 BTC 的净值收益率，结算币金额口径的净盈亏不再返回以免混淆。
 		for i := range periodReturns {
 			periodReturns[i].NetPnL = nil
@@ -221,7 +259,7 @@ func (s *Service) GetPerformance(ctx context.Context, q Query) (Result, error) {
 	curNAV := last.NAV
 
 	// 截取展示时间窗（基于全历史递推后的精确净值，不破坏起止净值连续性）。
-	windowStartIdx, windowEndIdx := sliceWindowIndices(fullSeries, q.StartTime, q.EndTime)
+	windowStartIdx, windowEndIdx := sliceWindowIndices(fullSeries, startTime, endTime)
 	var (
 		windowSeries []NAVPoint
 		windowRet    *shared.Decimal
@@ -243,7 +281,7 @@ func (s *Service) GetPerformance(ctx context.Context, q Query) (Result, error) {
 		if ok {
 			r := ret
 			windowRet = &r
-			if !q.BTCDenominated {
+			if !btcDenominated {
 				p := pnl
 				windowPnL = &p
 			}
@@ -281,7 +319,7 @@ func (s *Service) GetPerformance(ctx context.Context, q Query) (Result, error) {
 	return Result{
 		SettlementAsset:          settlementAsset,
 		Environment:              environment,
-		BTCDenominated:           q.BTCDenominated,
+		BTCDenominated:           btcDenominated,
 		CurrentEquity:            &curEquity,
 		CurrentNAV:               &curNAV,
 		WindowReturn:             windowRet,

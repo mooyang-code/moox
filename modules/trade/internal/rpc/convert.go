@@ -10,6 +10,7 @@ import (
 	accountapp "github.com/mooyang-code/moox/modules/trade/internal/application/account"
 	cashflowapp "github.com/mooyang-code/moox/modules/trade/internal/application/cashflow"
 	delistapp "github.com/mooyang-code/moox/modules/trade/internal/application/delist"
+	digestapp "github.com/mooyang-code/moox/modules/trade/internal/application/digest"
 	logicalapp "github.com/mooyang-code/moox/modules/trade/internal/application/logicalaccount"
 	operatorapp "github.com/mooyang-code/moox/modules/trade/internal/application/operator"
 	orderapp "github.com/mooyang-code/moox/modules/trade/internal/application/order"
@@ -82,6 +83,9 @@ func errorInfo(err error) *tradepb.RetInfo {
 		errors.Is(err, performanceapp.ErrBTCPricesUnavailable),
 		errors.Is(err, portfolioapp.ErrServiceConfig),
 		errors.Is(err, portfolioapp.ErrPublicKlineUnavailable),
+		errors.Is(err, digestapp.ErrServiceConfig),
+		errors.Is(err, digestapp.ErrNoDigestChannels),
+		errors.Is(err, digestapp.ErrDigestDeliveryFailed),
 		errors.Is(err, store.ErrFundSettingsUnreadable),
 		errors.Is(err, cashflowapp.ErrServiceConfig),
 		errors.Is(err, errServiceUnavailable),

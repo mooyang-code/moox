@@ -30,7 +30,8 @@ func (s *Service) SyncHostAgent(ctx context.Context, req *monitorpb.SyncHostAgen
 	if s.notifications == nil {
 		return &monitorpb.SyncHostAgentRsp{RetInfo: inner(errNotificationUnavailable)}, nil
 	}
-	channels, err := s.notifications.List(ctx)
+	// 主机直推只用于故障告警，绝不下发用途为 digest 的日报渠道，防止控制机失联告警误进日报群。
+	channels, err := s.notifications.ListForAlert(ctx)
 	if err != nil {
 		return &monitorpb.SyncHostAgentRsp{RetInfo: inner(err)}, nil
 	}
