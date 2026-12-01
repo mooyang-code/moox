@@ -60,7 +60,7 @@ func TestAdminClientsUseSharedSSHNativeGateway(t *testing.T) {
 	client := &rpcclient.Client{Gateway: gateway, SpaceID: "crypto"}
 	secret, err := client.GetSecretValue(t.Context(), "secret-1")
 	require.NoError(t, err)
-	require.Equal(t, "fixture-secret", secret.SecretValue)
+	require.Equal(t, "fixture-secret", secret.GetSecretValue())
 	setup := setupclient.New(gateway)
 	applied, err := setup.Apply(t.Context(), secrets)
 	require.NoError(t, err)

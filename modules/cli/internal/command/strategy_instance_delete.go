@@ -2,7 +2,6 @@ package command
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,7 +10,9 @@ import (
 
 	"github.com/mooyang-code/moox/modules/cli/internal/rpcclient"
 	factorpb "github.com/mooyang-code/moox/modules/factor/proto/factorgen"
+	strategypb "github.com/mooyang-code/moox/modules/strategy/proto/strategygen"
 	"github.com/mooyang-code/moox/packages/commonpb"
+	"github.com/mooyang-code/moox/packages/gatewayclient"
 	"github.com/spf13/cobra"
 	"trpc.group/trpc-go/trpc-go/errs"
 )
@@ -29,16 +30,6 @@ type strategyDeleteTask struct {
 	// kept 没绑定到此实例（例如公共任务），保留不动，只去掉实例对它的引用。
 	State  string `json:"state"`
 	Reason string `json:"reason,omitempty"`
-}
-
-// strategyDeleteInstance 是 GetStrategyInstance 里删除要用到的字段（CLI 不依赖策略模块的协议包，按 JSON 取）。
-type strategyDeleteInstance struct {
-	InstanceID       string            `json:"instance_id"`
-	StrategyID       string            `json:"strategy_id"`
-	Enabled          bool              `json:"enabled"`
-	SessionID        string            `json:"session_id"`
-	LogicalAccountID string            `json:"logical_account_id"`
-	FactorTasks      map[string]string `json:"factor_tasks"`
 }
 
 func newStrategyInstanceDeleteCommand() *cobra.Command {
@@ -73,7 +64,7 @@ func newStrategyInstanceDeleteCommand() *cobra.Command {
 	return cmd
 }
 
-func runStrategyInstanceDelete(ctx context.Context, cmd *cobra.Command, gateway commandGateway, spaceID, instanceID string, yes bool) error {
+func runStrategyInstanceDelete(ctx context.Context, cmd *cobra.Command, gateway gatewayclient.Invoker, spaceID, instanceID string, yes bool) error {
 	client := &rpcclient.Client{Gateway: gateway, SpaceID: spaceID}
 	instance, found, err := readStrategyDeleteInstance(ctx, client, instanceID)
 	if err != nil {
@@ -82,7 +73,7 @@ func runStrategyInstanceDelete(ctx context.Context, cmd *cobra.Command, gateway 
 	if !found {
 		return printJSON(cmd.OutOrStdout(), map[string]any{"status": "not_found", "instance_id": instanceID, "message": "实例不存在，可能已经删除"})
 	}
-	tasks, err := strategyDeleteTasks(ctx, gateway, spaceID, instance)
+	tasks, err := strategyDeleteTasks(ctx, gateway, instance)
 	if err != nil {
 		return err
 	}
@@ -96,31 +87,28 @@ func runStrategyInstanceDelete(ctx context.Context, cmd *cobra.Command, gateway 
 	}
 	if !yes {
 		preview := map[string]any{
-			"action": "delete_strategy_instance", "space_id": spaceID, "instance_id": instance.InstanceID, "strategy_id": instance.StrategyID,
+			"action": "delete_strategy_instance", "space_id": spaceID, "instance_id": instance.GetInstanceId(), "strategy_id": instance.GetStrategyId(),
 			"delete_factor_tasks": deleted, "keep_factor_tasks": kept,
 			"warning": "delete_factor_tasks 里的因子任务和结果数据集会一起删除，结果数据不可恢复；keep_factor_tasks 保留不动；Trade 里的历史目标与订单不删",
 		}
-		if instance.LogicalAccountID != "" {
-			preview["logical_account_id"] = instance.LogicalAccountID
+		if instance.GetLogicalAccountId() != "" {
+			preview["logical_account_id"] = instance.GetLogicalAccountId()
 		}
 		if blocker := strategyDeleteBlocker(instance); blocker != "" {
 			preview["blocked"] = blocker
 		}
 		return writePreview(cmd, preview)
 	}
-	var response json.RawMessage
-	if err := client.CallGatewayJSON(ctx, strategyMgr, "DeleteStrategyInstance", map[string]any{"instance_id": instanceID}, &response); err != nil {
+	rsp := &strategypb.DeleteStrategyInstanceRsp{}
+	if err := client.InvokeChecked(ctx, strategyMgr, "DeleteStrategyInstance", &strategypb.DeleteStrategyInstanceReq{InstanceId: instanceID}, rsp); err != nil {
+		var retErr *rpcclient.RetError
+		if errors.As(err, &retErr) {
+			if rsp.GetIncomplete() {
+				return fmt.Errorf("%s：%w", strategyInstanceDeleteIncomplete, err)
+			}
+			return err
+		}
 		if strategyDeleteTimedOut(err) {
-			return fmt.Errorf("%s：%w", strategyInstanceDeleteIncomplete, err)
-		}
-		return err
-	}
-	if err := rpcRetError(response); err != nil {
-		// incomplete 为真表示删除已经开始、没做完；为假时什么都还没删，原样报错。
-		var head struct {
-			Incomplete bool `json:"incomplete"`
-		}
-		if json.Unmarshal(response, &head) == nil && head.Incomplete {
 			return fmt.Errorf("%s：%w", strategyInstanceDeleteIncomplete, err)
 		}
 		return err
@@ -129,51 +117,40 @@ func runStrategyInstanceDelete(ctx context.Context, cmd *cobra.Command, gateway 
 }
 
 // readStrategyDeleteInstance 读取实例；实例不存在时 found 为假。
-func readStrategyDeleteInstance(ctx context.Context, client *rpcclient.Client, instanceID string) (strategyDeleteInstance, bool, error) {
-	var rsp struct {
-		RetInfo struct {
-			Code json.RawMessage `json:"code"`
-			Msg  string          `json:"msg"`
-		} `json:"ret_info"`
-		Instance strategyDeleteInstance `json:"instance"`
+func readStrategyDeleteInstance(ctx context.Context, client *rpcclient.Client, instanceID string) (*strategypb.StrategyInstance, bool, error) {
+	rsp := &strategypb.GetStrategyInstanceRsp{}
+	if err := client.InvokeChecked(ctx, strategyMgr, "GetStrategyInstance", &strategypb.GetStrategyInstanceReq{InstanceId: instanceID}, rsp); err != nil {
+		if rpcclient.HasRetCode(err, commonpb.ErrorCode_NOT_FOUND) {
+			return nil, false, nil
+		}
+		return nil, false, fmt.Errorf("读取策略实例：%w", err)
 	}
-	if err := client.CallGatewayJSON(ctx, strategyMgr, "GetStrategyInstance", map[string]any{"instance_id": instanceID}, &rsp); err != nil {
-		return strategyDeleteInstance{}, false, fmt.Errorf("读取策略实例：%w", err)
-	}
-	switch code := strings.Trim(string(rsp.RetInfo.Code), `"`); code {
-	case "", "0", "SUCCESS":
-		return rsp.Instance, true, nil
-	case "5", "NOT_FOUND":
-		return strategyDeleteInstance{}, false, nil
-	default:
-		return strategyDeleteInstance{}, false, fmt.Errorf("读取策略实例：%s (code %s)", rsp.RetInfo.Msg, code)
-	}
+	return rsp.GetInstance(), true, nil
 }
 
 // strategyDeleteTasks 按市场列出实例的因子任务与结果数据集，按关联分组：关联到此实例的将删除（还被别的实例引用时服务端拒绝），
 // 没关联的保留，Factor 里已经不存在的标为已删除。
-func strategyDeleteTasks(ctx context.Context, gateway commandGateway, spaceID string, instance strategyDeleteInstance) ([]strategyDeleteTask, error) {
+func strategyDeleteTasks(ctx context.Context, gateway gatewayclient.Invoker, instance *strategypb.StrategyInstance) ([]strategyDeleteTask, error) {
 	var tasks []strategyDeleteTask
+	factorTasks := instance.GetFactorTasks()
 	for _, market := range []string{"spot", "swap", "equity"} {
-		taskID, ok := instance.FactorTasks[market]
+		taskID, ok := factorTasks[market]
 		if !ok {
 			continue
 		}
 		rsp := &factorpb.GetFactorTaskRsp{}
-		if err := gateway.Invoke(ctx, factorMgr, "GetFactorTask", &factorpb.GetFactorTaskReq{TaskId: taskID}, rsp); err != nil {
-			return nil, fmt.Errorf("读取因子任务 %s：%w", taskID, err)
-		}
+		err := rpcclient.InvokeChecked(ctx, gateway, factorMgr, "GetFactorTask", &factorpb.GetFactorTaskReq{TaskId: taskID}, rsp)
 		task := strategyDeleteTask{Market: market, TaskID: taskID, State: "to_delete"}
-		switch rsp.GetRetInfo().GetCode() {
-		case commonpb.ErrorCode_SUCCESS:
+		switch {
+		case err == nil:
 			task.Name, task.ResultDatasetID = rsp.GetFactorTask().GetName(), rsp.GetFactorTask().GetResultDatasetId()
-			if rsp.GetFactorTask().GetBoundInstanceId() != instance.InstanceID {
+			if rsp.GetFactorTask().GetBoundInstanceId() != instance.GetInstanceId() {
 				task.State, task.Reason = "kept", "未关联到此实例"
 			}
-		case commonpb.ErrorCode_NOT_FOUND:
+		case rpcclient.HasRetCode(err, commonpb.ErrorCode_NOT_FOUND):
 			task.State = "already_deleted"
 		default:
-			return nil, fmt.Errorf("读取因子任务 %s：%s (code %d)", taskID, rsp.GetRetInfo().GetMsg(), rsp.GetRetInfo().GetCode())
+			return nil, fmt.Errorf("读取因子任务 %s：%w", taskID, err)
 		}
 		tasks = append(tasks, task)
 	}
@@ -181,11 +158,11 @@ func strategyDeleteTasks(ctx context.Context, gateway commandGateway, spaceID st
 }
 
 // strategyDeleteBlocker 是预览里提前说明的拒绝原因（执行时服务端同样会拒绝）。
-func strategyDeleteBlocker(instance strategyDeleteInstance) string {
+func strategyDeleteBlocker(instance *strategypb.StrategyInstance) string {
 	switch {
-	case instance.Enabled:
+	case instance.GetEnabled():
 		return "实例启用中，先用 strategy instance disable 停用"
-	case instance.SessionID != "":
+	case instance.GetSessionId() != "":
 		return "实例的启用或停用操作尚未完成，稍后再删除"
 	}
 	return ""

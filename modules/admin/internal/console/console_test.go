@@ -144,7 +144,7 @@ func TestConsoleThreeTierSpacePolicyRouting(t *testing.T) {
 		// 3. space_required：无空间仍严格拒绝（403/400）；带错配 space_id 返回 400
 		{"strategy ListStrategyInstances no space", "/api/admin/strategy/ListStrategyInstances", "", `{}`, http.StatusForbidden, false, ""},
 		{"strategy ListStrategyInstances with space", "/api/admin/strategy/ListStrategyInstances", "crypto", `{}`, http.StatusOK, true, "crypto"},
-		{"strategy ListStrategyInstances mismatched space", "/api/admin/strategy/ListStrategyInstances", "crypto", `{"space_id":"stockcn"}`, http.StatusBadRequest, false, ""},
+		{"collector GetTaskList mismatched space", "/api/admin/collector/GetTaskList", "crypto", `{"space_id":"stockcn"}`, http.StatusBadRequest, false, ""},
 		{"trade ListLogicalAccounts no space", "/api/admin/trade/ListLogicalAccounts", "", `{}`, http.StatusForbidden, false, ""},
 		{"trade ListLogicalAccounts with space", "/api/admin/trade/ListLogicalAccounts", "crypto", `{}`, http.StatusOK, true, "crypto"},
 		{"trade ListLogicalAccounts mismatched space", "/api/admin/trade/ListLogicalAccounts", "crypto", `{"space_id":"stockcn"}`, http.StatusBadRequest, false, ""},

@@ -113,9 +113,15 @@ func TestScanSendsRootAsJSONAndKeepsHostOrderAndVersionBytes(t *testing.T) {
 	call := argv["control"]
 	require.Equal(t, []string{"python3", "-c"}, call[:2])
 	require.Equal(t, inspectScript, call[2])
-	var request map[string]any
+	var request struct {
+		Root        string                    `json:"root"`
+		Sizes       bool                      `json:"sizes"`
+		DataLayouts []StatefulComponentLayout `json:"data_layouts"`
+	}
 	require.NoError(t, json.Unmarshal([]byte(call[3]), &request))
-	require.Equal(t, map[string]any{"root": "/data/moox", "sizes": true}, request)
+	require.Equal(t, "/data/moox", request.Root)
+	require.True(t, request.Sizes)
+	require.Len(t, request.DataLayouts, len(StatefulComponents()))
 
 	// 只查一台。
 	dial, argv = fakeDial(map[string]string{"storage": encode(false, false, "")}, nil)
@@ -456,7 +462,7 @@ func TestInspectScriptReportsAllStatefulDataFormats(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(env.root, "data/factor-engine/engine/catalog.json"), []byte("{}"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(env.root, "data/factor-engine/udf/demo.wasm"), []byte("wasm"), 0o600))
 
-	out, err := env.run(t, inspectScript, map[string]any{"root": env.root, "sizes": false})
+	out, err := env.run(t, inspectScript, inspectRequest(env.root, false))
 	require.NoError(t, err)
 	var emptyResult inspectResult
 	require.NoError(t, decode(out, &emptyResult))
@@ -486,7 +492,7 @@ func TestInspectScriptReportsAllStatefulDataFormats(t *testing.T) {
 	writeFile("archive/.state/staging.db", "staging-bytes")
 	writeFile("archive/.state/data-format", `{"component":"archive-worker"}`)
 
-	out, err = env.run(t, inspectScript, map[string]any{"root": env.root, "sizes": false})
+	out, err = env.run(t, inspectScript, inspectRequest(env.root, false))
 	require.NoError(t, err)
 	var populated inspectResult
 	require.NoError(t, decode(out, &populated))

@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/mooyang-code/moox/modules/cli/internal/setup/deployscan"
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/fsutil"
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/identitybundle"
 	setupssh "github.com/mooyang-code/moox/modules/cli/internal/setup/ssh"
@@ -30,8 +31,9 @@ import (
 type adminPaths struct{ binary, database, master, pki string }
 
 func controlAdminPaths(layout Layout) adminPaths {
+	adminDB, _ := deployscan.SQLiteFile("admin")
 	return adminPaths{
-		binary: layout.Bin("moox-admin-cli"), database: path.Join(layout.Data("admin"), "admin.db"),
+		binary: layout.Bin("moox-admin-cli"), database: path.Join(layout.Data("admin"), adminDB),
 		master: layout.Secret("admin-master.key"), pki: layout.Secret("pki"),
 	}
 }

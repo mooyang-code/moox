@@ -16,6 +16,7 @@ import (
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/topology"
 	"github.com/mooyang-code/moox/modules/cli/internal/testfixture"
 	pb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
+	"github.com/mooyang-code/moox/packages/commonpb"
 	directorypb "github.com/mooyang-code/moox/packages/gatewayclient/directorypb"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -41,7 +42,7 @@ func (w *collectorWire) CreateTask(_ context.Context, req *pb.CreateTaskReq) (*p
 		return nil, fmt.Errorf("invalid disabled task or scope")
 	}
 	w.calls <- "CreateTask"
-	return &pb.CreateTaskRsp{TaskId: "task-1"}, nil
+	return &pb.CreateTaskRsp{RetInfo: &commonpb.RetInfo{}, TaskId: "task-1"}, nil
 }
 
 func (w *collectorWire) GetTaskDetail(_ context.Context, req *pb.GetTaskDetailReq) (*pb.GetTaskDetailRsp, error) {
@@ -50,7 +51,7 @@ func (w *collectorWire) GetTaskDetail(_ context.Context, req *pb.GetTaskDetailRe
 	}
 	w.calls <- "GetTaskDetail"
 	params, _ := structpb.NewStruct(map[string]any{"frequency": "1m", "allowed_lateness_seconds": 30})
-	return &pb.GetTaskDetailRsp{Task: &pb.CollectionTask{SpaceId: "stockcn", TaskId: "task-1", TaskName: "task", CollectParams: params}}, nil
+	return &pb.GetTaskDetailRsp{RetInfo: &commonpb.RetInfo{}, Task: &pb.CollectionTask{SpaceId: "stockcn", TaskId: "task-1", TaskName: "task", CollectParams: params}}, nil
 }
 
 func (w *collectorWire) UpdateTask(_ context.Context, req *pb.UpdateTaskReq) (*pb.UpdateTaskRsp, error) {
@@ -58,7 +59,7 @@ func (w *collectorWire) UpdateTask(_ context.Context, req *pb.UpdateTaskReq) (*p
 		return nil, fmt.Errorf("task fields changed during enable")
 	}
 	w.calls <- "UpdateTask"
-	return &pb.UpdateTaskRsp{}, nil
+	return &pb.UpdateTaskRsp{RetInfo: &commonpb.RetInfo{}}, nil
 }
 
 func (w *collectorWire) GetTaskList(_ context.Context, req *pb.GetTaskListReq) (*pb.GetTaskListRsp, error) {
@@ -66,7 +67,7 @@ func (w *collectorWire) GetTaskList(_ context.Context, req *pb.GetTaskListReq) (
 		return nil, fmt.Errorf("invalid list scope")
 	}
 	w.calls <- "GetTaskList"
-	return &pb.GetTaskListRsp{Tasks: []*pb.CollectionTask{{SpaceId: "stockcn", TaskId: "task-1"}}}, nil
+	return &pb.GetTaskListRsp{RetInfo: &commonpb.RetInfo{}, Tasks: []*pb.CollectionTask{{SpaceId: "stockcn", TaskId: "task-1"}}}, nil
 }
 
 func (w *collectorWire) DisableTask(_ context.Context, req *pb.DisableTaskReq) (*pb.DisableTaskRsp, error) {
@@ -74,7 +75,7 @@ func (w *collectorWire) DisableTask(_ context.Context, req *pb.DisableTaskReq) (
 		return nil, fmt.Errorf("invalid disable scope")
 	}
 	w.calls <- "DisableTask"
-	return &pb.DisableTaskRsp{}, nil
+	return &pb.DisableTaskRsp{RetInfo: &commonpb.RetInfo{}}, nil
 }
 
 func (w *collectorWire) DeleteTask(_ context.Context, req *pb.DeleteTaskReq) (*pb.DeleteTaskRsp, error) {
@@ -82,7 +83,7 @@ func (w *collectorWire) DeleteTask(_ context.Context, req *pb.DeleteTaskReq) (*p
 		return nil, fmt.Errorf("invalid delete scope")
 	}
 	w.calls <- "DeleteTask"
-	return &pb.DeleteTaskRsp{}, nil
+	return &pb.DeleteTaskRsp{RetInfo: &commonpb.RetInfo{}}, nil
 }
 
 func (w *collectorWire) GetTaskResultInventory(_ context.Context, req *pb.GetTaskResultInventoryReq) (*pb.GetTaskResultInventoryRsp, error) {
@@ -123,7 +124,7 @@ func TestCollectorTaskWorkflowUsesNativeGatewayJSONAndInventoryPB(t *testing.T) 
 	tasks, err := c.ListEnabledTasks(ctx, "stockcn")
 	require.NoError(t, err)
 	require.Len(t, tasks, 1)
-	require.Equal(t, id, tasks[0].TaskID)
+	require.Equal(t, id, tasks[0].GetTaskId())
 	require.NoError(t, c.DisableTask(ctx, "stockcn", id))
 	require.NoError(t, c.DeleteTask(ctx, "stockcn", id, true))
 	var inventory pb.GetTaskResultInventoryRsp

@@ -2,47 +2,48 @@ package command
 
 import (
 	"context"
-	"encoding/json"
-	"strconv"
 	"testing"
 	"time"
 
+	storagepb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
+	strategypb "github.com/mooyang-code/moox/modules/strategy/proto/strategygen"
+	"github.com/mooyang-code/moox/packages/commonpb"
+	"github.com/mooyang-code/moox/packages/gatewayclient"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 )
 
 type avoidGatewayStub struct {
 	spaces    []string
-	instances map[string][]map[string]any
-	targets   map[string]map[string]any
+	instances map[string][]*strategypb.StrategyInstance
+	targets   map[string]*strategypb.ListStrategyTargetsRsp
 }
 
-func (s avoidGatewayStub) Forward(_ context.Context, service, method string, _ int, body []byte) ([]byte, error) {
-	var req map[string]any
-	_ = json.Unmarshal(body, &req)
+func (s avoidGatewayStub) Invoke(ctx context.Context, service, method string, req, rsp any) error {
 	switch service + "/" + method {
 	case metadataSvc + "/ListSpaces":
-		items := make([]map[string]any, 0, len(s.spaces))
+		out := rsp.(*storagepb.ListSpacesRsp)
+		out.RetInfo = &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS}
 		for _, id := range s.spaces {
-			items = append(items, map[string]any{"space_id": id})
+			out.Spaces = append(out.Spaces, &storagepb.Space{SpaceId: id})
 		}
-		return json.Marshal(map[string]any{
-			"ret_info": map[string]any{"code": 0},
-			"spaces":   items,
-		})
+		return nil
 	case strategyMgr + "/ListStrategyInstances":
-		spaceID, _ := req["space_id"].(string)
-		return json.Marshal(map[string]any{
-			"ret_info":  map[string]any{"code": 0},
-			"instances": s.instances[spaceID],
-		})
+		_ = req.(*strategypb.ListStrategyInstancesReq)
+		spaceID := gatewayclient.CallMetadataFromContext(ctx).SpaceID
+		out := rsp.(*strategypb.ListStrategyInstancesRsp)
+		out.RetInfo = &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS}
+		out.Instances = s.instances[spaceID]
+		return nil
 	case strategyMgr + "/ListStrategyTargets":
-		instanceID, _ := req["instance_id"].(string)
-		if rsp, ok := s.targets[instanceID]; ok {
-			return json.Marshal(rsp)
+		r := req.(*strategypb.ListStrategyTargetsReq)
+		out := rsp.(*strategypb.ListStrategyTargetsRsp)
+		if target, ok := s.targets[r.GetInstanceId()]; ok {
+			proto.Merge(out, target)
+		} else {
+			out.RetInfo = &commonpb.RetInfo{Code: commonpb.ErrorCode_NOT_FOUND, Msg: "not found"}
 		}
-		return json.Marshal(map[string]any{
-			"ret_info": map[string]any{"code": "NOT_FOUND", "msg": "not found"},
-		})
+		return nil
 	default:
 		panic("unexpected call: " + service + "/" + method)
 	}
@@ -52,25 +53,25 @@ func TestRunningAvoidReadsBarFieldDirectly(t *testing.T) {
 	now := time.Date(2026, 12, 1, 1, 40, 0, 0, time.UTC)
 	gw := avoidGatewayStub{
 		spaces: []string{"crypto"},
-		instances: map[string][]map[string]any{
+		instances: map[string][]*strategypb.StrategyInstance{
 			"crypto": {
-				{"instance_id": "inst_5m", "bar": "5m", "resolved_json": `{"bar":"1m"}`},
-				{"instance_id": "inst_only_resolved", "resolved_json": `{"bar":"1m"}`},
-				{"instance_id": "inst_stale", "bar": "1h"},
+				{InstanceId: "inst_5m", Bar: "5m", ResolvedJson: `{"bar":"1m"}`},
+				{InstanceId: "inst_only_resolved", ResolvedJson: `{"bar":"1m"}`},
+				{InstanceId: "inst_stale", Bar: "1h"},
 			},
 		},
-		targets: map[string]map[string]any{
+		targets: map[string]*strategypb.ListStrategyTargetsRsp{
 			"inst_5m": {
-				"ret_info":     map[string]any{"code": 0},
-				"bar_end_time": strconv.FormatInt(now.Add(-time.Minute).UnixMilli(), 10),
+				RetInfo:    &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS},
+				BarEndTime: now.Add(-time.Minute).UnixMilli(),
 			},
 			"inst_only_resolved": {
-				"ret_info":     map[string]any{"code": 0},
-				"bar_end_time": strconv.FormatInt(now.Add(-time.Minute).UnixMilli(), 10),
+				RetInfo:    &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS},
+				BarEndTime: now.Add(-time.Minute).UnixMilli(),
 			},
 			"inst_stale": {
-				"ret_info":     map[string]any{"code": 0},
-				"bar_end_time": strconv.FormatInt(now.Add(-10*24*time.Hour).UnixMilli(), 10),
+				RetInfo:    &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS},
+				BarEndTime: now.Add(-10 * 24 * time.Hour).UnixMilli(),
 			},
 		},
 	}

@@ -2,16 +2,18 @@ package command
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/mooyang-code/moox/modules/cli/internal/rpcclient"
+	storagepb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
+	strategypb "github.com/mooyang-code/moox/modules/strategy/proto/strategygen"
 	"github.com/mooyang-code/moox/packages/avoidwin"
+	"github.com/mooyang-code/moox/packages/commonpb"
+	"github.com/mooyang-code/moox/packages/gatewayclient"
+	"google.golang.org/protobuf/proto"
 )
 
 // avoidFlag 是补采、补算提交命令的避让参数（必填）。
@@ -47,52 +49,38 @@ func resolveAvoidRequest(ctx context.Context, inv rpcInvocation, request map[str
 
 // runningAvoid 列出各空间启用的策略实例与它们最近一期目标，按正在运行的（avoidwin.RunningSpec）算出避让；
 // running 是参与计算的实例（实例 ID@频率），没有时为“无”。
-func runningAvoid(ctx context.Context, gateway rpcclient.GatewayForwarder, now time.Time) (avoidwin.Spec, []string, error) {
-	call := func(spaceID, service, method string, request, response any) (bool, error) {
-		var raw json.RawMessage
-		client := &rpcclient.Client{Gateway: gateway, SpaceID: spaceID}
-		if err := client.CallGatewayJSON(ctx, service, method, request, &raw); err != nil {
-			return false, fmt.Errorf("%s: %w", method, err)
-		}
-		if err := rpcRetError(raw); err != nil {
-			var business *rpcBusinessError
-			if errors.As(err, &business) && (business.Code == "5" || business.Code == "NOT_FOUND") {
-				return false, nil
-			}
-			return false, fmt.Errorf("%s: %w", method, err)
-		}
-		return true, json.Unmarshal(raw, response)
-	}
-	var spaces struct {
-		Spaces []struct {
-			SpaceID string `json:"space_id"`
-		} `json:"spaces"`
-	}
-	if _, err := call("", metadataSvc, "ListSpaces", map[string]any{"page": map[string]any{"page": 1, "size": 500}}, &spaces); err != nil {
+func runningAvoid(ctx context.Context, gateway gatewayclient.Invoker, now time.Time) (avoidwin.Spec, []string, error) {
+	spaces := &storagepb.ListSpacesRsp{}
+	if err := rpcclient.InvokeChecked(ctx, gateway, metadataSvc, "ListSpaces", &storagepb.ListSpacesReq{
+		Page: &commonpb.Page{Page: 1, Size: 500},
+	}, spaces); err != nil {
 		return avoidwin.Spec{}, nil, err
 	}
 	var instances []avoidwin.Instance
-	for _, space := range spaces.Spaces {
-		var list struct {
-			Instances []struct {
-				InstanceID string `json:"instance_id"`
-				Bar        string `json:"bar"`
-			} `json:"instances"`
-		}
-		if _, err := call(space.SpaceID, strategyMgr, "ListStrategyInstances", map[string]any{"space_id": space.SpaceID, "enabled": true, "page": map[string]any{"page": 1, "size": 500}}, &list); err != nil {
+	for _, space := range spaces.GetSpaces() {
+		client := &rpcclient.Client{Gateway: gateway, SpaceID: space.GetSpaceId()}
+		list := &strategypb.ListStrategyInstancesRsp{}
+		if err := client.InvokeChecked(ctx, strategyMgr, "ListStrategyInstances", &strategypb.ListStrategyInstancesReq{
+			Enabled: proto.Bool(true),
+			Page:    &commonpb.Page{Page: 1, Size: 500},
+		}, list); err != nil {
 			return avoidwin.Spec{}, nil, err
 		}
-		for _, instance := range list.Instances {
-			var targets struct {
-				BarEndTime json.RawMessage `json:"bar_end_time"`
-			}
-			found, err := call(space.SpaceID, strategyMgr, "ListStrategyTargets", map[string]any{"instance_id": instance.InstanceID}, &targets)
+		for _, instance := range list.GetInstances() {
+			targets := &strategypb.ListStrategyTargetsRsp{}
+			err := client.InvokeChecked(ctx, strategyMgr, "ListStrategyTargets", &strategypb.ListStrategyTargetsReq{
+				InstanceId: instance.GetInstanceId(),
+			}, targets)
+			found := true
 			if err != nil {
-				return avoidwin.Spec{}, nil, err
+				if !rpcclient.HasRetCode(err, commonpb.ErrorCode_NOT_FOUND) {
+					return avoidwin.Spec{}, nil, err
+				}
+				found = false
 			}
-			item := avoidwin.Instance{ID: instance.InstanceID, Bar: strings.TrimSpace(instance.Bar)}
-			if ms, _ := strconv.ParseInt(strings.Trim(string(targets.BarEndTime), `"`), 10, 64); found && ms > 0 {
-				item.LastBarEnd = time.UnixMilli(ms)
+			item := avoidwin.Instance{ID: instance.GetInstanceId(), Bar: strings.TrimSpace(instance.GetBar())}
+			if found && targets.GetBarEndTime() > 0 {
+				item.LastBarEnd = time.UnixMilli(targets.GetBarEndTime())
 			}
 			instances = append(instances, item)
 		}

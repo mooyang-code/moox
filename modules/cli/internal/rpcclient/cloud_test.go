@@ -150,26 +150,29 @@ func TestDeleteCloudFunctionsDecodesTheNamespaceOfEachResult(t *testing.T) {
 			{"name":"f-000","region":"ap-nanjing","namespace":"legacy","done":true}]}`))
 	}))
 	defer server.Close()
-	results, err := spaceTestClient(server, "crypto").DeleteCloudFunctions(context.Background(), DeleteCloudFunctionsRequest{Names: []string{"f-000"}, Namespace: "legacy", Region: "ap-nanjing", DryRun: true})
+	results, err := spaceTestClient(server, "crypto").DeleteCloudFunctions(context.Background(), &collectorpb.DeleteCloudFunctionsReq{Names: []string{"f-000"}, Namespace: "legacy", Region: "ap-nanjing", DryRun: true})
 	require.NoError(t, err)
 	require.Len(t, results, 2)
-	assert.Equal(t, "default", results[0].Namespace)
-	assert.Equal(t, "legacy", results[1].Namespace)
+	assert.Equal(t, "default", results[0].GetNamespace())
+	assert.Equal(t, "legacy", results[1].GetNamespace())
 }
 
 func TestCloudFunctionDrifted(t *testing.T) {
-	good := CloudFunction{Exists: true, TimerMatches: true, PackageLatest: true, EnvironmentMatches: true}
-	assert.False(t, good.Drifted())
-	for name, change := range map[string]func(*CloudFunction){
-		"不存在":    func(f *CloudFunction) { f.Exists = false },
-		"没读到":    func(f *CloudFunction) { f.ReadError = "限频" },
-		"定时器":    func(f *CloudFunction) { f.TimerMatches = false },
-		"代码包":    func(f *CloudFunction) { f.PackageLatest = false },
-		"环境":     func(f *CloudFunction) { f.EnvironmentMatches = false },
-		"计划外的函数": func(f *CloudFunction) { f.Unplanned = true },
+	base := func() *collectorpb.CloudFunction {
+		return &collectorpb.CloudFunction{Exists: true, TimerMatches: true, PackageLatest: true, EnvironmentMatches: true}
+	}
+	assert.False(t, CloudFunctionDrifted(base()))
+	assert.True(t, CloudFunctionDrifted(nil))
+	for name, change := range map[string]func(*collectorpb.CloudFunction){
+		"不存在":    func(f *collectorpb.CloudFunction) { f.Exists = false },
+		"没读到":    func(f *collectorpb.CloudFunction) { f.ReadError = "限频" },
+		"定时器":    func(f *collectorpb.CloudFunction) { f.TimerMatches = false },
+		"代码包":    func(f *collectorpb.CloudFunction) { f.PackageLatest = false },
+		"环境":     func(f *collectorpb.CloudFunction) { f.EnvironmentMatches = false },
+		"计划外的函数": func(f *collectorpb.CloudFunction) { f.Unplanned = true },
 	} {
-		function := good
-		change(&function)
-		assert.True(t, function.Drifted(), name)
+		function := base()
+		change(function)
+		assert.True(t, CloudFunctionDrifted(function), name)
 	}
 }

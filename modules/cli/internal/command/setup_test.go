@@ -452,7 +452,7 @@ secret_key = "cloud-test-secret"
 	return &setupSnapshot{Manifest: &cfg, Secrets: &secrets}
 }
 
-func TestLoadSetupSnapshotAcceptsLegacySecretsFile(t *testing.T) {
+func TestLoadSetupSnapshotRejectsLegacySecretsFile(t *testing.T) {
 	restore := configcrypt.SetDefaultForTest(&configcrypt.MemoryStore{})
 	t.Cleanup(restore)
 
@@ -491,8 +491,6 @@ readonly = true
 	require.NoError(t, os.WriteFile(filepath.Join(dir, topology.SecretsFileName), sealed, 0o600))
 
 	snapshot, err := loadSetupSnapshot(cfgPath)
-	require.NoError(t, err)
-	require.NotNil(t, snapshot)
-	assert.Equal(t, "admin", snapshot.Secrets.Admin.Username)
-	assert.Equal(t, "AKID-test-secret", snapshot.Secrets.TencentCloud.SecretID)
+	require.ErrorContains(t, err, "moox.secrets.toml 里有不认识的键")
+	assert.Nil(t, snapshot)
 }
