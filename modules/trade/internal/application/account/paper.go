@@ -2,7 +2,6 @@ package account
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -13,7 +12,6 @@ import (
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/execution"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
-	"gorm.io/gorm"
 )
 
 // CreatePaperCommand 是创建模拟盘执行账户的命令；与实盘账户统一，建户与加入组合分步完成。
@@ -152,14 +150,10 @@ func (s *Service) ClosePaperAccount(ctx context.Context, spaceID, accountID stri
 		return store.TradingAccountRecord{}, lockErr
 	}
 	defer unlock()
-	logical, _, findErr := s.Store.FindLogicalAccountMembership(ctx, spaceID, accountID)
-	if findErr == nil {
-		return store.TradingAccountRecord{}, fmt.Errorf("%w（组合账户 %s）", ErrAccountInLogicalAccount, logical.Name)
-	}
-	if !errors.Is(findErr, gorm.ErrRecordNotFound) {
-		return store.TradingAccountRecord{}, findErr
-	}
 	if err := s.Store.Transaction(ctx, func(tx *store.Tx) error {
+		if err := rejectAccountInLogicalAccount(tx, spaceID, accountID); err != nil {
+			return err
+		}
 		return tx.ClosePaperAccount(spaceID, accountID, s.now())
 	}); err != nil {
 		return store.TradingAccountRecord{}, err

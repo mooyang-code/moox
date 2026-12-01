@@ -483,6 +483,146 @@ func TestTargetWorkerTickerSkipsSettledTargets(t *testing.T) {
 	require.Contains(t, targets.statuses, targetapp.StatusConverged)
 }
 
+type statusFilteredTargetStore struct {
+	mu      sync.Mutex
+	records []store.LogicalAccountTargetRecord
+}
+
+func (s *statusFilteredTargetStore) GetLogicalAccountTarget(_ context.Context, space, logical string) (store.LogicalAccountTargetRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, record := range s.records {
+		if record.SpaceID == space && record.LogicalAccountID == logical {
+			return record, nil
+		}
+	}
+	return store.LogicalAccountTargetRecord{}, gorm.ErrRecordNotFound
+}
+
+func (s *statusFilteredTargetStore) ListLogicalAccountTargets(_ context.Context, statuses ...string) ([]store.LogicalAccountTargetRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	allowed := make(map[string]struct{}, len(statuses))
+	for _, status := range statuses {
+		allowed[status] = struct{}{}
+	}
+	var out []store.LogicalAccountTargetRecord
+	for _, record := range s.records {
+		if len(allowed) == 0 {
+			out = append(out, record)
+			continue
+		}
+		if _, ok := allowed[record.Status]; ok {
+			out = append(out, record)
+		}
+	}
+	return out, nil
+}
+
+// runActive 只扫描 PENDING/CONVERGING，不能把不在本轮扫描范围内的 BLOCKED 目标诊断错误清掉。
+func TestTargetWorkerRunActivePreservesBlockedTargetError(t *testing.T) {
+	targets := &statusFilteredTargetStore{records: []store.LogicalAccountTargetRecord{
+		{SpaceID: "space-1", LogicalAccountID: "logical-blocked", TargetID: "target-blocked", Status: targetapp.StatusBlocked},
+		{SpaceID: "space-1", LogicalAccountID: "logical-active", TargetID: "target-active", Status: targetapp.StatusPending},
+	}}
+	blockedFails := true
+	activeFails := true
+	worker := &TargetWorker{
+		Store: targets,
+		Executor: targetConvergeFunc(func(_ context.Context, _, logical string) (targetapp.Result, error) {
+			switch logical {
+			case "logical-blocked":
+				if blockedFails {
+					return targetapp.Result{Status: targetapp.StatusBlocked}, &targetapp.AccountError{TradingAccountID: "account-blocked", Err: errors.New("quote unavailable")}
+				}
+				return targetapp.Result{Status: targetapp.StatusConverged}, nil
+			case "logical-active":
+				if activeFails {
+					return targetapp.Result{Status: targetapp.StatusPending}, &targetapp.AccountError{TradingAccountID: "account-active", Err: errors.New("temporary error")}
+				}
+				return targetapp.Result{Status: targetapp.StatusConverged}, nil
+			default:
+				return targetapp.Result{}, nil
+			}
+		}),
+	}
+
+	// 全量扫描记录两个目标的错误。
+	require.NoError(t, worker.runOnce(context.Background()))
+	require.Len(t, worker.Snapshot().TargetErrors, 2)
+
+	// 活跃目标恢复，runActive 仅清掉活跃目标自己的错误，仍保留已阻塞目标的错误。
+	activeFails = false
+	require.NoError(t, worker.runActive(context.Background()))
+	require.Equal(t, []TargetFailure{{
+		SpaceID:          "space-1",
+		LogicalAccountID: "logical-blocked",
+		TargetID:         "target-blocked",
+		TradingAccountID: "account-blocked",
+		Error:            "执行账户 account-blocked：quote unavailable",
+	}}, worker.Snapshot().TargetErrors)
+
+	// 即使当前没有活跃目标，定时 runActive 也不能把已阻塞目标的错误清空。
+	targets.mu.Lock()
+	targets.records[1].Status = targetapp.StatusConverged
+	targets.mu.Unlock()
+	require.NoError(t, worker.runActive(context.Background()))
+	require.Len(t, worker.Snapshot().TargetErrors, 1)
+	require.Equal(t, "logical-blocked", worker.Snapshot().TargetErrors[0].LogicalAccountID)
+
+	// 定向唤醒已阻塞目标并恢复成功后，其错误才被清掉。
+	blockedFails = false
+	require.NoError(t, worker.runTargets(context.Background(), []targetKey{{"space-1", "logical-blocked"}}))
+	require.Empty(t, worker.Snapshot().TargetErrors)
+}
+
+// 定向唤醒只重算对应组合（含已阻塞、已收敛目标），不触发其他无关组合的重算。
+func TestTargetWorkerDirectedWakeSkipsUnrelatedLogicalAccounts(t *testing.T) {
+	targets := &statusFilteredTargetStore{records: []store.LogicalAccountTargetRecord{
+		{SpaceID: "space-1", LogicalAccountID: "logical-1", TargetID: "target-1", Status: targetapp.StatusBlocked},
+		{SpaceID: "space-1", LogicalAccountID: "logical-2", TargetID: "target-2", Status: targetapp.StatusBlocked},
+		{SpaceID: "space-1", LogicalAccountID: "logical-3", TargetID: "target-3", Status: targetapp.StatusConverged},
+	}}
+	converger := &logicalTargetConvergerStub{
+		wake:   make(chan struct{}, 8),
+		result: targetapp.Result{Status: targetapp.StatusConverged},
+	}
+	worker := &TargetWorker{Store: targets, Executor: converger, Interval: time.Hour}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- worker.Run(ctx) }()
+	t.Cleanup(func() { cancel(); require.ErrorIs(t, <-done, context.Canceled) })
+
+	// 等待启动时的首轮全量扫描完成，清空调用记录。
+	require.Eventually(t, func() bool {
+		converger.mu.Lock()
+		defer converger.mu.Unlock()
+		return len(converger.calls) == 3
+	}, time.Second, time.Millisecond)
+	converger.mu.Lock()
+	converger.calls = nil
+	converger.mu.Unlock()
+	for len(converger.wake) > 0 {
+		<-converger.wake
+	}
+
+	// 定向唤醒 logical-1：只有 logical-1 被重算，logical-2 和 logical-3 保持静默。
+	worker.WakeTarget("space-1", "logical-1")
+	select {
+	case <-converger.wake:
+	case <-time.After(time.Second):
+		t.Fatal("directed wake did not converge logical-1")
+	}
+	require.Never(t, func() bool {
+		converger.mu.Lock()
+		defer converger.mu.Unlock()
+		return len(converger.calls) > 1
+	}, 40*time.Millisecond, 5*time.Millisecond)
+	converger.mu.Lock()
+	defer converger.mu.Unlock()
+	require.Equal(t, []string{"space-1/logical-1"}, converger.calls)
+}
+
 func withoutExpired(statuses []string) []string {
 	kept := make([]string, 0, len(statuses))
 	for _, status := range statuses {
