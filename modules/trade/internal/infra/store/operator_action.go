@@ -330,8 +330,8 @@ func operatorActionRecord(row operatorActionRow) OperatorActionRecord {
 		ActionType:       row.ActionType, Source: row.Source, Reason: row.Reason,
 		RequestJSON: row.RequestJSON, Status: row.Status,
 		ResultJSON: row.ResultJSON, LastError: row.LastError,
-		CreatedAt: time.UnixMilli(row.CreatedAt).UTC(),
-		UpdatedAt: time.UnixMilli(row.UpdatedAt).UTC(),
+		CreatedAt: unixMilliTime(row.CreatedAt),
+		UpdatedAt: unixMilliTime(row.UpdatedAt),
 	}
 }
 

@@ -253,3 +253,48 @@ func TestListOrdersFiltersTimeRangeAtMillisecondPrecision(t *testing.T) {
 	require.Equal(t, "ord-300", orders[0].OrderID)
 	require.Equal(t, baseMS+300, orders[0].CreatedAt.UnixMilli())
 }
+
+func TestCreateOrderTimestampDoesNotLagGoClock(t *testing.T) {
+	ctx := context.Background()
+	s := openTestStore(t)
+	acc := testAccount()
+	acc.Markets = []string{"swap"}
+	acc.MarginMode = "CROSS"
+	require.NoError(t, s.Transaction(ctx, func(tx *Tx) error {
+		return tx.CreateTradingAccount(acc)
+	}))
+
+	// 连续 50 次在读取 Go UnixMilli 后立刻 CreateOrder，验证 c_ctime/c_mtime 不会因 SQLite julianday 浮点截断倒挂 -1ms。
+	for i := 0; i < 50; i++ {
+		beforeMS := time.Now().UTC().UnixMilli()
+		id := fmt.Sprintf("ord-clock-%02d", i)
+		require.NoError(t, s.Transaction(ctx, func(tx *Tx) error {
+			return tx.CreateOrder(OrderRecord{
+				SpaceID: acc.SpaceID, OrderID: id, TradingAccountID: acc.TradingAccountID,
+				ClientOrderID: "cli-" + id, Exchange: "binance", MarketType: "swap",
+				InstrumentID: "BTC-USDT-SWAP", ExchangeSymbol: "BTCUSDT",
+				OrderType: "MARKET", Side: "BUY", PositionSide: "NET",
+				Quantity: "1", ReferencePrice: "50000", ReferencePriceAt: beforeMS,
+				OwnerType: "EXTERNAL", OwnerID: "ext", State: "OPEN", Version: 1,
+			})
+		}))
+		got, err := s.GetOrder(ctx, acc.SpaceID, id)
+		require.NoError(t, err)
+		require.GreaterOrEqual(t, got.CreatedAt.UnixMilli(), beforeMS, "iteration=%d c_ctime 不得早于调用前 Go 毫秒时钟", i)
+		require.GreaterOrEqual(t, got.UpdatedAt.UnixMilli(), beforeMS, "iteration=%d c_mtime 不得早于调用前 Go 毫秒时钟", i)
+	}
+}
+
+func TestOperatorActionRecordZeroTimestampsRemainZero(t *testing.T) {
+	rec := operatorActionRecord(operatorActionRow{
+		SpaceID:          "space-1",
+		ActionID:         "act-zero",
+		LogicalAccountID: "logical-1",
+		ActionType:       ActionFlatten,
+		Status:           ActionStatusRunning,
+		CreatedAt:        0,
+		UpdatedAt:        0,
+	})
+	require.True(t, rec.CreatedAt.IsZero())
+	require.True(t, rec.UpdatedAt.IsZero())
+}
