@@ -126,7 +126,7 @@ func (s *ServiceImpl) ListHosts(ctx context.Context, req *pb.ListDeploymentHosts
 	response.PageResult = page
 	hosts = hosts[start:end]
 	for _, h := range hosts {
-		response.Hosts = append(response.Hosts, &pb.DeploymentHost{HostId: h.HostID, Label: h.Label, SshPort: int32(h.SSHPort), SshUser: h.SSHUser, Address: h.Address, PrivateAddress: h.PrivateAddress, Region: h.Region, Status: h.Status, Reachability: servicecatalog.ReachabilityName(h.Reachability), ExternalEntry: h.ExternalEntry, Description: h.Description, CreatedAt: h.CreatedAt.UnixMilli(), UpdatedAt: h.UpdatedAt.UnixMilli()})
+		response.Hosts = append(response.Hosts, &pb.DeploymentHost{HostId: h.HostID, Label: h.Label, SshPort: int32(h.SSHPort), SshUser: h.SSHUser, Address: h.Address, PrivateAddress: h.PrivateAddress, Region: h.Region, Status: h.Status, Reachability: servicecatalog.ReachabilityName(h.Reachability), ExternalEntry: h.ExternalEntry, Description: h.Description, CreatedAt: h.CreatedAt, UpdatedAt: h.UpdatedAt})
 	}
 	return response, nil
 }
@@ -148,7 +148,7 @@ func (s *ServiceImpl) ListDeployments(ctx context.Context, req *pb.ListDeploymen
 	response.PageResult = page
 	deployments = deployments[start:end]
 	for _, p := range deployments {
-		response.Deployments = append(response.Deployments, &pb.ComponentDeployment{HostId: p.HostID, ComponentId: p.ComponentID, Status: p.Status, CreatedAt: p.CreatedAt.UnixMilli(), UpdatedAt: p.UpdatedAt.UnixMilli()})
+		response.Deployments = append(response.Deployments, &pb.ComponentDeployment{HostId: p.HostID, ComponentId: p.ComponentID, Status: p.Status, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt})
 	}
 	return response, nil
 }

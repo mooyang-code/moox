@@ -148,21 +148,21 @@ func (tx *Tx) checkTargetSession(account LogicalAccountRecord, incoming TargetSe
 }
 
 type logicalAccountTargetRow struct {
-	SpaceID            string    `gorm:"column:c_space_id"`
-	LogicalAccountID   string    `gorm:"column:c_logical_account_id"`
-	TargetID           string    `gorm:"column:c_target_id"`
-	InstanceID         string    `gorm:"column:c_instance_id"`
-	SessionID          string    `gorm:"column:c_session_id"`
-	SessionStartedAt   int64     `gorm:"column:c_session_started_at"`
-	StrategyID         string    `gorm:"column:c_strategy_id"`
-	BarEndTime         int64     `gorm:"column:c_bar_end_time"`
-	ValidUntil         int64     `gorm:"column:c_valid_until"`
-	TargetsJSON        string    `gorm:"column:c_targets_json"`
-	Status             string    `gorm:"column:c_status"`
-	BlockedTargetsJSON string    `gorm:"column:c_blocked_targets_json"`
-	LastError          string    `gorm:"column:c_last_error"`
-	AcceptedAt         int64     `gorm:"column:c_accepted_at"`
-	UpdatedAt          time.Time `gorm:"column:c_mtime"`
+	SpaceID            string `gorm:"column:c_space_id"`
+	LogicalAccountID   string `gorm:"column:c_logical_account_id"`
+	TargetID           string `gorm:"column:c_target_id"`
+	InstanceID         string `gorm:"column:c_instance_id"`
+	SessionID          string `gorm:"column:c_session_id"`
+	SessionStartedAt   int64  `gorm:"column:c_session_started_at"`
+	StrategyID         string `gorm:"column:c_strategy_id"`
+	BarEndTime         int64  `gorm:"column:c_bar_end_time"`
+	ValidUntil         int64  `gorm:"column:c_valid_until"`
+	TargetsJSON        string `gorm:"column:c_targets_json"`
+	Status             string `gorm:"column:c_status"`
+	BlockedTargetsJSON string `gorm:"column:c_blocked_targets_json"`
+	LastError          string `gorm:"column:c_last_error"`
+	AcceptedAt         int64  `gorm:"column:c_accepted_at"`
+	UpdatedAt          int64  `gorm:"column:c_mtime;autoUpdateTime:milli"`
 }
 
 func (logicalAccountTargetRow) TableName() string {
@@ -369,6 +369,32 @@ func (s *Store) GetLogicalAccountTarget(
 	return logicalAccountTargetRecord(row)
 }
 
+// BatchGetLogicalAccountTargets 批量读取多个组合账户的当前目标，按组合 ID 映射返回。
+func (s *Store) BatchGetLogicalAccountTargets(
+	ctx context.Context,
+	spaceID string,
+	logicalAccountIDs []string,
+) (map[string]LogicalAccountTargetRecord, error) {
+	result := make(map[string]LogicalAccountTargetRecord, len(logicalAccountIDs))
+	if len(logicalAccountIDs) == 0 {
+		return result, nil
+	}
+	var rows []logicalAccountTargetRow
+	if err := s.db.WithContext(ctx).
+		Where("c_space_id = ? AND c_logical_account_id IN ?", spaceID, logicalAccountIDs).
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		record, err := logicalAccountTargetRecord(row)
+		if err != nil {
+			return nil, err
+		}
+		result[record.LogicalAccountID] = record
+	}
+	return result, nil
+}
+
 func (s *Store) ListLogicalAccountTargets(
 	ctx context.Context,
 	statuses ...string,
@@ -438,7 +464,7 @@ func logicalAccountTargetRecord(
 		BarEndTime: row.BarEndTime, ValidUntil: row.ValidUntil,
 		Status: row.Status, BlockedTargets: blocked,
 		LastError: row.LastError, AcceptedAt: row.AcceptedAt,
-		UpdatedAt: row.UpdatedAt,
+		UpdatedAt: unixMilliTime(row.UpdatedAt),
 	}, nil
 }
 
@@ -609,7 +635,7 @@ func decodeCurrentTargets(raw string) ([]InstrumentQuantity, error) {
 const (
 	// 按目标号、实例、会话与收盘时刻定位当前目标行改状态；已过期的目标只允许再写成过期。
 	updateTargetStateSQL = `UPDATE t_logical_account_targets
-		SET c_status = ?, c_blocked_targets_json = ?, c_last_error = ?, c_mtime = CURRENT_TIMESTAMP
+		SET c_status = ?, c_blocked_targets_json = ?, c_last_error = ?, c_mtime = ` + sqlUnixMilliNow + `
 		WHERE c_space_id = ? AND c_logical_account_id = ?
 			AND c_target_id = ? AND c_instance_id = ? AND c_session_id = ? AND c_bar_end_time = ?
 			AND (c_status <> 'EXPIRED' OR ? = 'EXPIRED')`
@@ -634,7 +660,7 @@ const (
 			c_blocked_targets_json = excluded.c_blocked_targets_json,
 			c_last_error = excluded.c_last_error,
 			c_accepted_at = excluded.c_accepted_at,
-			c_mtime = CURRENT_TIMESTAMP
+			c_mtime = ` + sqlUnixMilliNow + `
 		WHERE excluded.c_session_started_at > t_logical_account_targets.c_session_started_at
 		   OR (t_logical_account_targets.c_instance_id = excluded.c_instance_id
 		       AND t_logical_account_targets.c_session_id = excluded.c_session_id
@@ -643,12 +669,12 @@ const (
 		FROM t_logical_account_targets WHERE c_space_id = ? AND c_logical_account_id = ?`
 	// 推进组合的“关闭到”时刻，只增不减。
 	execAdvanceClosedThrough = `UPDATE t_logical_accounts
-		SET c_closed_through = ?, c_mtime = CURRENT_TIMESTAMP
+		SET c_closed_through = ?, c_mtime = ` + sqlUnixMilliNow + `
 		WHERE c_space_id = ? AND c_logical_account_id = ? AND c_closed_through < ?`
 	// 关闭会话时缩短目标行的有效期：只改属于已关闭会话、还没过期、确实会缩短的那一行。
 	// 新的有效期取“现在”与 bar_end_time 加 1 毫秒中较大的一个，保持 c_valid_until 晚于 c_bar_end_time。
 	execShortenClosedTargetValidity = `UPDATE t_logical_account_targets
-		SET c_valid_until = MAX(?, c_bar_end_time + 1), c_mtime = CURRENT_TIMESTAMP
+		SET c_valid_until = MAX(?, c_bar_end_time + 1), c_mtime = ` + sqlUnixMilliNow + `
 		WHERE c_space_id = ? AND c_logical_account_id = ?
 			AND c_session_started_at <= ? AND c_status <> 'EXPIRED'
 			AND c_valid_until > MAX(?, c_bar_end_time + 1)`

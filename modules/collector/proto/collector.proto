@@ -1095,9 +1095,6 @@ message CloudRegion {
   string code = 1;
   string name = 2;
   string tag = 3;
-  int32 max_instances = 4;
-  int32 max_namespaces_per_region = 5;
-  int32 max_functions_per_namespace = 6;
 }
 
 message ListCloudRegionsReq {}

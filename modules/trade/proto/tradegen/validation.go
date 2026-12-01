@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"math/big"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 )
@@ -43,53 +42,22 @@ func (r *CreateTradingAccountReq) Validate() error {
 	if strings.TrimSpace(r.SettlementAsset) == "" {
 		return fmt.Errorf("settlement_asset is required for paper account")
 	}
-	if err := validateOrderRetentionDays(r.Paper.OrderRetentionDays); err != nil {
-		return err
-	}
 	if !isCanonicalPositiveDecimal(r.Paper.InitialBalance) ||
 		!isOptionalCanonicalUnsignedDecimal(r.Paper.MakerFeeRate) ||
 		!isOptionalCanonicalUnsignedDecimal(r.Paper.TakerFeeRate) ||
 		!isOptionalCanonicalUnsignedDecimal(r.Paper.SlippageBps) {
 		return fmt.Errorf("paper configuration decimals are invalid")
 	}
-	if !isSlippageBPSLessThan10000(r.Paper.SlippageBps) {
-		return fmt.Errorf("slippage_bps must be less than 10000")
-	}
-	margin := strings.ToUpper(strings.TrimSpace(r.MarginMode))
-	hasSwap := slices.Contains(r.Markets, marketSwap)
-	if !hasSwap && margin != "" {
-		return fmt.Errorf("paper account without swap cannot configure margin_mode")
-	}
-	if hasSwap && margin != "" && margin != "CROSS" {
-		return fmt.Errorf("swap paper account requires CROSS margin_mode")
-	}
-	if hasSwap && !strings.EqualFold(strings.TrimSpace(r.SettlementAsset), "USDT") {
-		return fmt.Errorf("swap 模拟盘的结算资产必须是 USDT")
-	}
 	return nil
 }
 
 func (r *UpdateTradingAccountReq) Validate() error {
-	if err := requireID(r != nil, value(func() string {
+	return requireID(r != nil, value(func() string {
 		if r == nil {
 			return ""
 		}
 		return r.TradingAccountId
-	}), "trading_account_id"); err != nil {
-		return err
-	}
-	return validateOrderRetentionDays(r.OrderRetentionDays)
-}
-
-// maxOrderRetentionDays 与交易模块 tradingaccount.MaxOrderRetentionDays 一致。
-const maxOrderRetentionDays = 365
-
-// validateOrderRetentionDays 检查订单保留天数：不传不检查，传了要在 0～365 之间（0 表示不清理）。
-func validateOrderRetentionDays(days *int32) error {
-	if days != nil && (*days < 0 || *days > maxOrderRetentionDays) {
-		return fmt.Errorf("order_retention_days 要在 0～%d 之间（0 表示不清理）", maxOrderRetentionDays)
-	}
-	return nil
+	}), "trading_account_id")
 }
 
 func (r *GetTradingAccountReq) Validate() error {
@@ -385,9 +353,8 @@ func (r *SubmitOrderReq) Validate() error {
 	}
 	if !validOrderType(r.OrderType) ||
 		!validFillPolicy(r.FillPolicy) ||
-		!validOrderSide(r.Side) ||
-		!validPositionSide(r.PositionSide) {
-		return fmt.Errorf("order type, fill policy, side or position side is invalid")
+		!validOrderSide(r.Side) {
+		return fmt.Errorf("order type, fill policy or side is invalid")
 	}
 	if !isCanonicalPositiveDecimal(r.Quantity) {
 		return fmt.Errorf("quantity must be a canonical positive decimal")
@@ -563,11 +530,6 @@ func validFillPolicy(value FillPolicy) bool {
 	}
 }
 
-func validPositionSide(value PositionSide) bool {
-	return value == PositionSide_POSITION_SIDE_UNSPECIFIED ||
-		value == PositionSide_POSITION_SIDE_NET
-}
-
 func validOrderSide(value OrderSide) bool {
 	return value == OrderSide_ORDER_SIDE_BUY ||
 		value == OrderSide_ORDER_SIDE_SELL
@@ -611,16 +573,6 @@ func isOptionalCanonicalUnsignedDecimal(value string) bool {
 		return true
 	}
 	return len(value) <= maxDecimalLength && canonicalUnsignedDecimalPattern.MatchString(value)
-}
-
-var maxSlippageBPSExclusive = big.NewRat(10000, 1)
-
-func isSlippageBPSLessThan10000(value string) bool {
-	if value == "" {
-		return true
-	}
-	number, ok := new(big.Rat).SetString(value)
-	return ok && number.Sign() >= 0 && number.Cmp(maxSlippageBPSExclusive) < 0
 }
 
 func requireID(present bool, id string, field string) error {

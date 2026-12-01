@@ -44,8 +44,9 @@ const (
 // 明细自带 c_ctime 索引，每次只扫描新过期的行，耗时不随历史结果增长。
 func (s *Store) DeleteResultItemsBefore(ctx context.Context, cutoff time.Time) (int64, error) {
 	var total int64
+	cutoffMs := millis(cutoff)
 	for {
-		result := s.db.WithContext(ctx).Exec(sqlDeleteResultItemsBefore, cutoff.UTC(), retentionBatch)
+		result := s.db.WithContext(ctx).Exec(sqlDeleteResultItemsBefore, cutoffMs, retentionBatch)
 		if result.Error != nil {
 			return total, result.Error
 		}
@@ -60,9 +61,10 @@ func (s *Store) DeleteResultItemsBefore(ctx context.Context, cutoff time.Time) (
 // 每条语句的工作量有界，不会在单连接上长时间阻塞事件处理与接口。
 func (s *Store) DeleteReplaysBefore(ctx context.Context, cutoff time.Time) (int64, error) {
 	var deleted int64
+	cutoffMs := millis(cutoff)
 	for {
 		var ids []string
-		if err := s.db.WithContext(ctx).Raw(sqlSelectFinishedReplaysBefore, cutoff.UTC()).Scan(&ids).Error; err != nil {
+		if err := s.db.WithContext(ctx).Raw(sqlSelectFinishedReplaysBefore, cutoffMs).Scan(&ids).Error; err != nil {
 			return deleted, err
 		}
 		if len(ids) == 0 {

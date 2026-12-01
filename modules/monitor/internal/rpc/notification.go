@@ -57,7 +57,7 @@ func (s *Service) ExportNotificationChannels(ctx context.Context, _ *monitorpb.E
 			ChannelType: channel.ChannelType,
 			WebhookUrl:  channel.WebhookURL,
 			Secret:      channel.Secret,
-			CreatedAt:   millis(channel.CreatedAt),
+			CreatedAt:   channel.CreatedAt,
 			Purpose:     channel.EffectivePurpose(),
 		})
 	}
@@ -268,7 +268,7 @@ func notificationChannelPB(channel domain.NotificationChannel) *monitorpb.Notifi
 		ChannelId:   channel.ChannelID,
 		ChannelType: channel.ChannelType,
 		WebhookUrl:  channel.WebhookURL,
-		CreatedAt:   millis(channel.CreatedAt),
+		CreatedAt:   channel.CreatedAt,
 		HasSecret:   channel.Secret != "",
 		Purpose:     channel.EffectivePurpose(),
 	}

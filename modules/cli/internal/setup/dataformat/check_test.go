@@ -162,7 +162,8 @@ func TestAcceptanceEventPayloadAndLifecycleVersionSensitivity(t *testing.T) {
 	require.NoError(t, err)
 
 	// 模拟全部 12 个有状态组件均已有本地数据且落盘当前版本的 data-format。
-	allObserved := make(map[string]deployscan.ComponentDataFormat, len(statefulComponents))
+	components := StatefulComponents()
+	allObserved := make(map[string]deployscan.ComponentDataFormat, len(components))
 	for cid, rec := range baseExpected {
 		raw, marshalErr := json.Marshal(rec)
 		require.NoError(t, marshalErr)
@@ -181,7 +182,7 @@ func TestAcceptanceEventPayloadAndLifecycleVersionSensitivity(t *testing.T) {
 	eventExpected, err := ExpectedWith(eventInputs)
 	require.NoError(t, err)
 
-	eventReport := CheckHost("all", statefulComponents, allObserved, eventExpected)
+	eventReport := CheckHost("all", components, allObserved, eventExpected)
 	require.False(t, eventReport.CanKeep)
 	gotEventChanged := make([]string, 0, len(eventReport.Incompatible))
 	for _, item := range eventReport.Incompatible {
@@ -202,7 +203,7 @@ func TestAcceptanceEventPayloadAndLifecycleVersionSensitivity(t *testing.T) {
 	require.Equal(t, baseExpected["eventbus"].Parts[pkgdataformat.PartEventBusTopology], tunedInputs.EventBusTopologyDigest)
 	tunedExpected, err := ExpectedWith(tunedInputs)
 	require.NoError(t, err)
-	tunedReport := CheckHost("all", statefulComponents, allObserved, tunedExpected)
+	tunedReport := CheckHost("all", components, allObserved, tunedExpected)
 	require.True(t, tunedReport.CanKeep)
 	require.Empty(t, tunedReport.Incompatible)
 
@@ -214,7 +215,7 @@ func TestAcceptanceEventPayloadAndLifecycleVersionSensitivity(t *testing.T) {
 	topoInputs.EventBusTopologyDigest = events.TopologyFormatDigestFromSpecs(streams, events.Consumers())
 	topoExpected, err := ExpectedWith(topoInputs)
 	require.NoError(t, err)
-	topoReport := CheckHost("all", statefulComponents, allObserved, topoExpected)
+	topoReport := CheckHost("all", components, allObserved, topoExpected)
 	require.False(t, topoReport.CanKeep)
 	require.Len(t, topoReport.Incompatible, 1)
 	require.Equal(t, "eventbus", topoReport.Incompatible[0].Component)
@@ -227,7 +228,7 @@ func TestAcceptanceEventPayloadAndLifecycleVersionSensitivity(t *testing.T) {
 	lifeExpected, err := ExpectedWith(lifeInputs)
 	require.NoError(t, err)
 
-	lifeReport := CheckHost("all", statefulComponents, allObserved, lifeExpected)
+	lifeReport := CheckHost("all", components, allObserved, lifeExpected)
 	require.False(t, lifeReport.CanKeep)
 	gotLifeChanged := make([]string, 0, len(lifeReport.Incompatible))
 	for _, item := range lifeReport.Incompatible {

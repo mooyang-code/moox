@@ -71,8 +71,8 @@ func latestResult(t *testing.T, repositories *store.Repositories, spaceID, check
 }
 
 func serviceRow(service string, lastSeen time.Time, readiness, reason string) monmetrics.MetricService {
-	return monmetrics.MetricService{ServiceName: service, InstanceID: service + "@node-a", BootID: "boot-a", NodeID: "node-a", LastSeenAt: lastSeen,
-		Readiness: readiness, NotReadyReason: reason, CreatedAt: lastSeen.Add(-time.Hour)}
+	return monmetrics.MetricService{ServiceName: service, InstanceID: service + "@node-a", BootID: "boot-a", NodeID: "node-a", LastSeenAt: lastSeen.UTC().UnixMilli(),
+		Readiness: readiness, NotReadyReason: reason, CreatedAt: lastSeen.Add(-time.Hour).UTC().UnixMilli()}
 }
 
 // 停止上报：超过无数据时限没有上报的组件判失败；登记了部署却从没上报过的组件同样判失败，不论目录里的功能观测标记。
@@ -122,7 +122,7 @@ func bootRows(service string, now time.Time, boots int, withOlder bool) []monmet
 	var rows []monmetrics.MetricService
 	for i := 0; i < boots; i++ {
 		row := serviceRow(service, now.Add(-time.Duration(i)*time.Minute), monmetrics.ReadinessReady, "")
-		row.BootID, row.CreatedAt = fmt.Sprintf("boot-%d", i), now.Add(-time.Duration(2*i+1)*time.Minute)
+		row.BootID, row.CreatedAt = fmt.Sprintf("boot-%d", i), now.Add(-time.Duration(2*i+1)*time.Minute).UTC().UnixMilli()
 		rows = append(rows, row)
 	}
 	if withOlder {
@@ -166,7 +166,7 @@ func TestComponentRestartCheckCountsBootChangesInTenMinutes(t *testing.T) {
 func TestComponentChecksFreezeWhileObservationIsSuspended(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	rows := bootRows("collector", now, monmetrics.RestartChanges, true)
-	rows[0].LastSeenAt, rows[0].Readiness, rows[0].NotReadyReason = now, monmetrics.ReadinessNotReady, "数据库不可用"
+	rows[0].LastSeenAt, rows[0].Readiness, rows[0].NotReadyReason = now.UnixMilli(), monmetrics.ReadinessNotReady, "数据库不可用"
 	h := newComponentHarness(t, "collector", rows...)
 	h.state = ObservationState{Suspended: true, Reason: "eventbus unreachable"}
 	require.NoError(t, h.run())

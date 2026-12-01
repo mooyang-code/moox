@@ -21,7 +21,7 @@ func PutSystemSecret(db *gorm.DB, encryptionKey string, secret *model.Secret) er
 		return err
 	}
 	record.ID = 0
-	now := time.Now()
+	now := time.Now().UnixMilli()
 	record.CreateTime, record.ModifyTime = now, now
 	if err := db.Where("c_secret_id = ?", secret.SecretID).Delete(&model.Secret{}).Error; err != nil {
 		return err

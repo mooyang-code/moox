@@ -37,9 +37,9 @@ func (d *UserDAO) GetUserByUsername(ctx context.Context, username string) (*User
 
 // UpdateUserLoginInfo 更新用户登录信息。
 func (d *UserDAO) UpdateUserLoginInfo(ctx context.Context, userID, clientIP string) error {
-	now := time.Now()
+	now := time.Now().UnixMilli()
 	updates := map[string]any{
-		"c_last_login_at": &now,
+		"c_last_login_at": now,
 		"c_last_login_ip": clientIP,
 		"c_mtime":         now,
 	}

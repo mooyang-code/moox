@@ -224,8 +224,8 @@ test("组合账户暂停时展示待执行目标和逐账户清仓结果", async
           action_type: "FLATTEN",
           reason: "risk cleanup",
           status: "PARTIAL",
-          result_json: JSON.stringify({
-            accounts: [
+          result: {
+            account_statuses: [
               {
                 trading_account_id: "binance-paper",
                 status: "PARTIAL",
@@ -233,7 +233,7 @@ test("组合账户暂停时展示待执行目标和逐账户清仓结果", async
                 error: "minimum quantity"
               }
             ]
-          })
+          }
         }
       })
     })

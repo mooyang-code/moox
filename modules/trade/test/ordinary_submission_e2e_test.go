@@ -35,9 +35,9 @@ func TestOrdinaryPaperRPCWorkerFillAndReplay(t *testing.T) {
 				AccountServer:        &rpc.AccountServer{Store: db, Accounts: &accountapp.Service{Store: db}},
 				LogicalAccountServer: logicalSrv,
 			}
-			marketPB, positionPB := "spot", tradepb.PositionSide_POSITION_SIDE_UNSPECIFIED
+			marketPB := "spot"
 			if market == exchange.MarketTypeSwap {
-				marketPB, positionPB = "swap", tradepb.PositionSide_POSITION_SIDE_NET
+				marketPB = "swap"
 			}
 			created, err := console.CreateTradingAccount(ctx, &tradepb.CreateTradingAccountReq{
 				Name: "ordinary-paper", Exchange: "binance",
@@ -91,7 +91,7 @@ func TestOrdinaryPaperRPCWorkerFillAndReplay(t *testing.T) {
 				return result.Action, result.Order, err
 			}}
 			req := &tradepb.SubmitOrderReq{ActionId: "ordinary-action", LogicalAccountId: logicalID, TradingAccountId: accountID, ClientOrderId: "ordinary-client", InstrumentId: testInstrumentID(market),
-				OrderType: tradepb.OrderType_ORDER_TYPE_MARKET, Side: tradepb.OrderSide_ORDER_SIDE_BUY, PositionSide: positionPB, Quantity: "0.01", Reason: "ordinary", DeadlineAt: testNow.Add(time.Minute).UnixMilli()}
+				OrderType: tradepb.OrderType_ORDER_TYPE_MARKET, Side: tradepb.OrderSide_ORDER_SIDE_BUY, Quantity: "0.01", Reason: "ordinary", DeadlineAt: testNow.Add(time.Minute).UnixMilli()}
 			accepted, err := h.SubmitOrder(ctx, req)
 			require.NoError(t, err)
 			require.Equal(t, tradepb.ErrorCode_SUCCESS, accepted.GetRetInfo().GetCode(), accepted.GetRetInfo())

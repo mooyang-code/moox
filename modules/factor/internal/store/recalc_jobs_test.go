@@ -210,7 +210,7 @@ func TestPruneRecalcJobsRespectsRetentionPerTaskCapAndActiveJobs(t *testing.T) {
 	seedRecalcParentTask(t, s, "task_b")
 
 	now := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
-	insertJob := func(jobID, taskID, status string, ctime, mtime string) {
+	insertJob := func(jobID, taskID, status string, ctime, mtime int64) {
 		t.Helper()
 		_, err := s.CreateRecalcJob(ctx, RecalcJob{
 			JobID: jobID, TaskID: taskID,
@@ -223,18 +223,18 @@ func TestPruneRecalcJobsRespectsRetentionPerTaskCapAndActiveJobs(t *testing.T) {
 		).Error)
 	}
 
-	// task_a: 2 条过期已完结（覆盖 RFC3339Nano 与 SQLite DATETIME 两种格式）、3 条窗口内已完结、2 条活跃作业（即使过期也不能删）。
-	insertJob("a_expired_rfc", "task_a", RecalcStatusSucceeded, now.Add(-40*time.Hour).Format(time.RFC3339Nano), now.Add(-35*time.Hour).Format(time.RFC3339Nano))
-	insertJob("a_expired_sql", "task_a", RecalcStatusFailed, now.Add(-38*time.Hour).Format("2006-01-02 15:04:05"), now.Add(-30*time.Hour).Format("2006-01-02 15:04:05"))
-	insertJob("a_recent_1", "task_a", RecalcStatusCancelled, now.Add(-10*time.Hour).Format(time.RFC3339Nano), now.Add(-10*time.Hour).Format(time.RFC3339Nano))
-	insertJob("a_recent_2", "task_a", RecalcStatusSucceeded, now.Add(-5*time.Hour).Format(time.RFC3339Nano), now.Add(-5*time.Hour).Format(time.RFC3339Nano))
-	insertJob("a_recent_3", "task_a", RecalcStatusFailed, now.Add(-1*time.Hour).Format(time.RFC3339Nano), now.Add(-1*time.Hour).Format(time.RFC3339Nano))
-	insertJob("a_queued_old", "task_a", RecalcStatusQueued, now.Add(-50*time.Hour).Format(time.RFC3339Nano), now.Add(-50*time.Hour).Format(time.RFC3339Nano))
-	insertJob("a_running_old", "task_a", RecalcStatusRunning, now.Add(-45*time.Hour).Format(time.RFC3339Nano), now.Add(-45*time.Hour).Format(time.RFC3339Nano))
+	// task_a: 2 条过期已完结、3 条窗口内已完结、2 条活跃作业（即使过期也不能删）。
+	insertJob("a_expired_1", "task_a", RecalcStatusSucceeded, now.Add(-40*time.Hour).UnixMilli(), now.Add(-35*time.Hour).UnixMilli())
+	insertJob("a_expired_2", "task_a", RecalcStatusFailed, now.Add(-38*time.Hour).UnixMilli(), now.Add(-30*time.Hour).UnixMilli())
+	insertJob("a_recent_1", "task_a", RecalcStatusCancelled, now.Add(-10*time.Hour).UnixMilli(), now.Add(-10*time.Hour).UnixMilli())
+	insertJob("a_recent_2", "task_a", RecalcStatusSucceeded, now.Add(-5*time.Hour).UnixMilli(), now.Add(-5*time.Hour).UnixMilli())
+	insertJob("a_recent_3", "task_a", RecalcStatusFailed, now.Add(-1*time.Hour).UnixMilli(), now.Add(-1*time.Hour).UnixMilli())
+	insertJob("a_queued_old", "task_a", RecalcStatusQueued, now.Add(-50*time.Hour).UnixMilli(), now.Add(-50*time.Hour).UnixMilli())
+	insertJob("a_running_old", "task_a", RecalcStatusRunning, now.Add(-45*time.Hour).UnixMilli(), now.Add(-45*time.Hour).UnixMilli())
 
 	// task_b: 2 条窗口内已完结，应按任务独立保留。
-	insertJob("b_recent_1", "task_b", RecalcStatusSucceeded, now.Add(-6*time.Hour).Format(time.RFC3339Nano), now.Add(-6*time.Hour).Format(time.RFC3339Nano))
-	insertJob("b_recent_2", "task_b", RecalcStatusCancelled, now.Add(-2*time.Hour).Format(time.RFC3339Nano), now.Add(-2*time.Hour).Format(time.RFC3339Nano))
+	insertJob("b_recent_1", "task_b", RecalcStatusSucceeded, now.Add(-6*time.Hour).UnixMilli(), now.Add(-6*time.Hour).UnixMilli())
+	insertJob("b_recent_2", "task_b", RecalcStatusCancelled, now.Add(-2*time.Hour).UnixMilli(), now.Add(-2*time.Hour).UnixMilli())
 
 	deleted, err := s.PruneRecalcJobs(ctx, now, 24*time.Hour, 2)
 	require.NoError(t, err)

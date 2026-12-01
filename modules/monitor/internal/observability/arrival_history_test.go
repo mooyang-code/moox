@@ -61,9 +61,14 @@ func openArrivalMetrics(t *testing.T, seed func(*gorm.DB), datasets ...*storagep
 }
 
 func arrivalRow(producer, spaceID, datasetID, primaryID string, bar, arrived time.Time, previous *time.Time) monmetrics.BarArrival {
+	var prevMs *int64
+	if previous != nil {
+		ms := previous.UTC().UnixMilli()
+		prevMs = &ms
+	}
 	return monmetrics.BarArrival{
 		Producer: producer, SpaceID: spaceID, DatasetID: datasetID, PrimaryDatasetID: primaryID, Freq: "1m",
-		BarAt: bar.UTC(), PreviousBarAt: previous, ArrivedAt: arrived.UTC(), ReportedAt: arrived.UTC(),
+		BarAt: bar.UTC().UnixMilli(), PreviousBarAt: prevMs, ArrivedAt: arrived.UTC().UnixMilli(), ReportedAt: arrived.UTC().UnixMilli(),
 	}
 }
 

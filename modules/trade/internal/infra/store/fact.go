@@ -157,7 +157,7 @@ const execUpsertInstrument = `INSERT INTO t_trade_instruments (
 			c_min_sell_price_ratio = excluded.c_min_sell_price_ratio,
 			c_status = excluded.c_status,
 			c_exchange_updated_at = excluded.c_exchange_updated_at,
-			c_mtime = CURRENT_TIMESTAMP`
+			c_mtime = ` + sqlUnixMilliNow
 
 func (s *Store) GetInstrument(
 	ctx context.Context,
@@ -409,46 +409,46 @@ type OrderRecord struct {
 }
 
 type orderRow struct {
-	SpaceID                   string    `gorm:"column:c_space_id"`
-	OrderID                   string    `gorm:"column:c_order_id"`
-	TradingAccountID          string    `gorm:"column:c_trading_account_id"`
-	ClientOrderID             string    `gorm:"column:c_client_order_id"`
-	ExchangeOrderID           string    `gorm:"column:c_exchange_order_id"`
-	Exchange                  string    `gorm:"column:c_exchange"`
-	MarketType                string    `gorm:"column:c_market_type"`
-	InstrumentID              string    `gorm:"column:c_instrument_id"`
-	ExchangeSymbol            string    `gorm:"column:c_exchange_symbol"`
-	OrderType                 string    `gorm:"column:c_order_type"`
-	TimeInForce               string    `gorm:"column:c_time_in_force"`
-	Side                      string    `gorm:"column:c_side"`
-	PositionSide              string    `gorm:"column:c_position_side"`
-	Quantity                  string    `gorm:"column:c_quantity"`
-	LimitPrice                *string   `gorm:"column:c_limit_price"`
-	ReferencePrice            string    `gorm:"column:c_reference_price"`
-	ReferencePriceAt          int64     `gorm:"column:c_reference_price_at"`
-	ReduceOnly                bool      `gorm:"column:c_reduce_only"`
-	OwnerType                 string    `gorm:"column:c_owner_type"`
-	OwnerID                   string    `gorm:"column:c_owner_id"`
-	LogicalAccountID          *string   `gorm:"column:c_logical_account_id"`
-	InstanceID                *string   `gorm:"column:c_instance_id"`
-	PositionBefore            string    `gorm:"column:c_position_before"`
-	State                     string    `gorm:"column:c_state"`
-	Attempt                   int       `gorm:"column:c_attempt"`
-	FilledQuantity            string    `gorm:"column:c_filled_quantity"`
-	AveragePrice              string    `gorm:"column:c_average_price"`
-	ReservedAsset             string    `gorm:"column:c_reserved_asset"`
-	ReservedQuantity          string    `gorm:"column:c_reserved_quantity"`
-	RemainingReservedQuantity string    `gorm:"column:c_remaining_reserved_quantity"`
-	PaperExecutionPrice       *string   `gorm:"column:c_paper_execution_price"`
-	FirstMatchPending         bool      `gorm:"column:c_first_match_pending"`
-	RejectCode                string    `gorm:"column:c_reject_code"`
-	RejectReason              string    `gorm:"column:c_reject_reason"`
-	ExchangeUpdatedAt         int64     `gorm:"column:c_exchange_updated_at"`
-	Version                   uint64    `gorm:"column:c_version"`
-	SubmittedAt               int64     `gorm:"column:c_submitted_at"`
-	FinishedAt                int64     `gorm:"column:c_finished_at"`
-	CreatedAt                 time.Time `gorm:"column:c_ctime"`
-	UpdatedAt                 time.Time `gorm:"column:c_mtime"`
+	SpaceID                   string  `gorm:"column:c_space_id"`
+	OrderID                   string  `gorm:"column:c_order_id"`
+	TradingAccountID          string  `gorm:"column:c_trading_account_id"`
+	ClientOrderID             string  `gorm:"column:c_client_order_id"`
+	ExchangeOrderID           string  `gorm:"column:c_exchange_order_id"`
+	Exchange                  string  `gorm:"column:c_exchange"`
+	MarketType                string  `gorm:"column:c_market_type"`
+	InstrumentID              string  `gorm:"column:c_instrument_id"`
+	ExchangeSymbol            string  `gorm:"column:c_exchange_symbol"`
+	OrderType                 string  `gorm:"column:c_order_type"`
+	TimeInForce               string  `gorm:"column:c_time_in_force"`
+	Side                      string  `gorm:"column:c_side"`
+	PositionSide              string  `gorm:"column:c_position_side"`
+	Quantity                  string  `gorm:"column:c_quantity"`
+	LimitPrice                *string `gorm:"column:c_limit_price"`
+	ReferencePrice            string  `gorm:"column:c_reference_price"`
+	ReferencePriceAt          int64   `gorm:"column:c_reference_price_at"`
+	ReduceOnly                bool    `gorm:"column:c_reduce_only"`
+	OwnerType                 string  `gorm:"column:c_owner_type"`
+	OwnerID                   string  `gorm:"column:c_owner_id"`
+	LogicalAccountID          *string `gorm:"column:c_logical_account_id"`
+	InstanceID                *string `gorm:"column:c_instance_id"`
+	PositionBefore            string  `gorm:"column:c_position_before"`
+	State                     string  `gorm:"column:c_state"`
+	Attempt                   int     `gorm:"column:c_attempt"`
+	FilledQuantity            string  `gorm:"column:c_filled_quantity"`
+	AveragePrice              string  `gorm:"column:c_average_price"`
+	ReservedAsset             string  `gorm:"column:c_reserved_asset"`
+	ReservedQuantity          string  `gorm:"column:c_reserved_quantity"`
+	RemainingReservedQuantity string  `gorm:"column:c_remaining_reserved_quantity"`
+	PaperExecutionPrice       *string `gorm:"column:c_paper_execution_price"`
+	FirstMatchPending         bool    `gorm:"column:c_first_match_pending"`
+	RejectCode                string  `gorm:"column:c_reject_code"`
+	RejectReason              string  `gorm:"column:c_reject_reason"`
+	ExchangeUpdatedAt         int64   `gorm:"column:c_exchange_updated_at"`
+	Version                   uint64  `gorm:"column:c_version"`
+	SubmittedAt               int64   `gorm:"column:c_submitted_at"`
+	FinishedAt                int64   `gorm:"column:c_finished_at"`
+	CreatedAt                 int64   `gorm:"column:c_ctime;autoCreateTime:milli"`
+	UpdatedAt                 int64   `gorm:"column:c_mtime;autoUpdateTime:milli"`
 }
 
 func (tx *Tx) CreateOrder(record OrderRecord) error {
@@ -494,6 +494,14 @@ func (tx *Tx) CreateOrder(record OrderRecord) error {
 	if record.Version == 0 {
 		record.Version = 1
 	}
+	createdAtMS := time.Now().UTC().UnixMilli()
+	if !record.CreatedAt.IsZero() {
+		createdAtMS = record.CreatedAt.UTC().UnixMilli()
+	}
+	updatedAtMS := createdAtMS
+	if !record.UpdatedAt.IsZero() {
+		updatedAtMS = record.UpdatedAt.UTC().UnixMilli()
+	}
 	return writeError(tx.db.Exec(execInsertOrder,
 		record.SpaceID, record.OrderID, record.TradingAccountID, record.ClientOrderID,
 		record.ExchangeOrderID, record.Exchange, record.MarketType, record.InstrumentID, record.ExchangeSymbol,
@@ -505,6 +513,7 @@ func (tx *Tx) CreateOrder(record OrderRecord) error {
 		record.ReservedAsset, record.ReservedQuantity,
 		record.RemainingReservedQuantity, record.PaperExecutionPrice, record.FirstMatchPending,
 		record.RejectCode, record.RejectReason, record.ExchangeUpdatedAt, record.Version, record.SubmittedAt, record.FinishedAt,
+		createdAtMS, updatedAtMS,
 	).Error)
 }
 
@@ -682,6 +691,32 @@ func (s *Store) ListActiveOrdersForAccount(
 		return nil, err
 	}
 	return sortedOrderRecords(rows), nil
+}
+
+// BatchListActiveOrdersForAccounts 批量读取多个执行账户的未结束订单，按账户 ID 分组返回。
+func (s *Store) BatchListActiveOrdersForAccounts(
+	ctx context.Context,
+	spaceID string,
+	tradingAccountIDs []string,
+) (map[string][]OrderRecord, error) {
+	result := make(map[string][]OrderRecord, len(tradingAccountIDs))
+	if len(tradingAccountIDs) == 0 {
+		return result, nil
+	}
+	var rows []orderRow
+	if err := s.db.WithContext(ctx).Table("t_trade_orders").
+		Where("c_space_id = ? AND c_trading_account_id IN ? AND c_state IN ?", spaceID, tradingAccountIDs, activeOrderStates).
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	grouped := make(map[string][]orderRow, len(tradingAccountIDs))
+	for _, row := range rows {
+		grouped[row.TradingAccountID] = append(grouped[row.TradingAccountID], row)
+	}
+	for accountID, group := range grouped {
+		result[accountID] = sortedOrderRecords(group)
+	}
+	return result, nil
 }
 
 // RejectedTargetAccounts 返回本目标在该标的上被交易所拒绝过的执行账户及拒单原因。
@@ -934,10 +969,10 @@ func (s *Store) ListOrders(ctx context.Context, spaceID string, query OrderQuery
 		db = db.Where("c_state IN ?", activeOrderStates)
 	}
 	if query.StartTime > 0 {
-		db = db.Where("c_ctime >= datetime(? / 1000, 'unixepoch')", query.StartTime)
+		db = db.Where("c_ctime >= ?", query.StartTime)
 	}
 	if query.EndTime > 0 {
-		db = db.Where("c_ctime <= datetime(? / 1000, 'unixepoch')", query.EndTime)
+		db = db.Where("c_ctime <= ?", query.EndTime)
 	}
 	var total int64
 	if err := db.Count(&total).Error; err != nil {
@@ -1104,7 +1139,7 @@ func orderRecordFromRow(row orderRow) OrderRecord {
 		RejectCode: row.RejectCode, RejectReason: row.RejectReason, ExchangeUpdatedAt: row.ExchangeUpdatedAt,
 		Version:     row.Version,
 		SubmittedAt: row.SubmittedAt, FinishedAt: row.FinishedAt,
-		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+		CreatedAt: unixMilliTime(row.CreatedAt), UpdatedAt: unixMilliTime(row.UpdatedAt),
 	}
 }
 
@@ -1252,28 +1287,28 @@ func (tx *Tx) fillIdentityExists(record FillRecord) (bool, error) {
 }
 
 type fillRow struct {
-	SpaceID          string    `gorm:"column:c_space_id"`
-	FillID           string    `gorm:"column:c_fill_id"`
-	ExchangeTradeID  string    `gorm:"column:c_exchange_trade_id"`
-	OrderID          string    `gorm:"column:c_order_id"`
-	ExchangeOrderID  string    `gorm:"column:c_exchange_order_id"`
-	TradingAccountID string    `gorm:"column:c_trading_account_id"`
-	Exchange         string    `gorm:"column:c_exchange"`
-	MarketType       string    `gorm:"column:c_market_type"`
-	InstrumentID     string    `gorm:"column:c_instrument_id"`
-	ExchangeSymbol   string    `gorm:"column:c_exchange_symbol"`
-	Side             string    `gorm:"column:c_side"`
-	PositionSide     string    `gorm:"column:c_position_side"`
-	Price            string    `gorm:"column:c_price"`
-	Quantity         string    `gorm:"column:c_quantity"`
-	Fee              string    `gorm:"column:c_fee"`
-	FeeAsset         string    `gorm:"column:c_fee_asset"`
-	SettlementAsset  string    `gorm:"column:c_settlement_asset"`
-	RealizedPnL      string    `gorm:"column:c_realized_pnl"`
-	Role             string    `gorm:"column:c_role"`
-	TradedAt         int64     `gorm:"column:c_traded_at"`
-	LogicalAccountID *string   `gorm:"column:c_logical_account_id"`
-	CreatedAt        time.Time `gorm:"column:c_ctime"`
+	SpaceID          string  `gorm:"column:c_space_id"`
+	FillID           string  `gorm:"column:c_fill_id"`
+	ExchangeTradeID  string  `gorm:"column:c_exchange_trade_id"`
+	OrderID          string  `gorm:"column:c_order_id"`
+	ExchangeOrderID  string  `gorm:"column:c_exchange_order_id"`
+	TradingAccountID string  `gorm:"column:c_trading_account_id"`
+	Exchange         string  `gorm:"column:c_exchange"`
+	MarketType       string  `gorm:"column:c_market_type"`
+	InstrumentID     string  `gorm:"column:c_instrument_id"`
+	ExchangeSymbol   string  `gorm:"column:c_exchange_symbol"`
+	Side             string  `gorm:"column:c_side"`
+	PositionSide     string  `gorm:"column:c_position_side"`
+	Price            string  `gorm:"column:c_price"`
+	Quantity         string  `gorm:"column:c_quantity"`
+	Fee              string  `gorm:"column:c_fee"`
+	FeeAsset         string  `gorm:"column:c_fee_asset"`
+	SettlementAsset  string  `gorm:"column:c_settlement_asset"`
+	RealizedPnL      string  `gorm:"column:c_realized_pnl"`
+	Role             string  `gorm:"column:c_role"`
+	TradedAt         int64   `gorm:"column:c_traded_at"`
+	LogicalAccountID *string `gorm:"column:c_logical_account_id"`
+	CreatedAt        int64   `gorm:"column:c_ctime;autoCreateTime:milli"`
 }
 
 type FillQuery struct {
@@ -1421,7 +1456,7 @@ func fillRecordsFromRows(rows []fillRow) []FillRecord {
 			Fee: row.Fee, FeeAsset: row.FeeAsset,
 			SettlementAsset: row.SettlementAsset, RealizedPnL: row.RealizedPnL,
 			Role: row.Role, TradedAt: row.TradedAt,
-			LogicalAccountID: valueOrEmpty(row.LogicalAccountID), CreatedAt: row.CreatedAt,
+			LogicalAccountID: valueOrEmpty(row.LogicalAccountID), CreatedAt: unixMilliTime(row.CreatedAt),
 		})
 	}
 	return records
@@ -1737,23 +1772,23 @@ func (tx *Tx) GetPosition(
 	positionSide string,
 ) (PositionRecord, bool, error) {
 	var row struct {
-		SpaceID           string    `gorm:"column:c_space_id"`
-		TradingAccountID  string    `gorm:"column:c_trading_account_id"`
-		MarketType        string    `gorm:"column:c_market_type"`
-		InstrumentID      string    `gorm:"column:c_instrument_id"`
-		ExchangeSymbol    string    `gorm:"column:c_exchange_symbol"`
-		PositionSide      string    `gorm:"column:c_position_side"`
-		SignedQuantity    string    `gorm:"column:c_signed_quantity"`
-		EntryPrice        string    `gorm:"column:c_entry_price"`
-		MarkPrice         string    `gorm:"column:c_mark_price"`
-		Leverage          string    `gorm:"column:c_leverage"`
-		MarginMode        string    `gorm:"column:c_margin_mode"`
-		UsedMargin        string    `gorm:"column:c_used_margin"`
-		LiquidationPrice  string    `gorm:"column:c_liquidation_price"`
-		UnrealizedPnL     string    `gorm:"column:c_unrealized_pnl"`
-		RealizedPnL       string    `gorm:"column:c_realized_pnl"`
-		ExchangeUpdatedAt int64     `gorm:"column:c_exchange_updated_at"`
-		UpdatedAt         time.Time `gorm:"column:c_mtime"`
+		SpaceID           string `gorm:"column:c_space_id"`
+		TradingAccountID  string `gorm:"column:c_trading_account_id"`
+		MarketType        string `gorm:"column:c_market_type"`
+		InstrumentID      string `gorm:"column:c_instrument_id"`
+		ExchangeSymbol    string `gorm:"column:c_exchange_symbol"`
+		PositionSide      string `gorm:"column:c_position_side"`
+		SignedQuantity    string `gorm:"column:c_signed_quantity"`
+		EntryPrice        string `gorm:"column:c_entry_price"`
+		MarkPrice         string `gorm:"column:c_mark_price"`
+		Leverage          string `gorm:"column:c_leverage"`
+		MarginMode        string `gorm:"column:c_margin_mode"`
+		UsedMargin        string `gorm:"column:c_used_margin"`
+		LiquidationPrice  string `gorm:"column:c_liquidation_price"`
+		UnrealizedPnL     string `gorm:"column:c_unrealized_pnl"`
+		RealizedPnL       string `gorm:"column:c_realized_pnl"`
+		ExchangeUpdatedAt int64  `gorm:"column:c_exchange_updated_at"`
+		UpdatedAt         int64  `gorm:"column:c_mtime;autoUpdateTime:milli"`
 	}
 	result := tx.db.Raw(queryPosition, spaceID, tradingAccountID, key.Market, key.Symbol, positionSide).Scan(&row)
 	if result.Error != nil {
@@ -1771,7 +1806,7 @@ func (tx *Tx) GetPosition(
 		LiquidationPrice: row.LiquidationPrice,
 		UnrealizedPnL:    row.UnrealizedPnL, RealizedPnL: row.RealizedPnL,
 		ExchangeUpdatedAt: row.ExchangeUpdatedAt,
-		UpdatedAt:         row.UpdatedAt,
+		UpdatedAt:         unixMilliTime(row.UpdatedAt),
 	}, true, nil
 }
 
@@ -1839,23 +1874,23 @@ func (s *Store) listPositions(
 	db := filter(s.db.WithContext(ctx).Table("t_trading_positions").
 		Where("c_space_id = ? AND c_trading_account_id = ?", spaceID, tradingAccountID))
 	var rows []struct {
-		SpaceID           string    `gorm:"column:c_space_id"`
-		TradingAccountID  string    `gorm:"column:c_trading_account_id"`
-		MarketType        string    `gorm:"column:c_market_type"`
-		InstrumentID      string    `gorm:"column:c_instrument_id"`
-		ExchangeSymbol    string    `gorm:"column:c_exchange_symbol"`
-		PositionSide      string    `gorm:"column:c_position_side"`
-		SignedQuantity    string    `gorm:"column:c_signed_quantity"`
-		EntryPrice        string    `gorm:"column:c_entry_price"`
-		MarkPrice         string    `gorm:"column:c_mark_price"`
-		Leverage          string    `gorm:"column:c_leverage"`
-		MarginMode        string    `gorm:"column:c_margin_mode"`
-		UsedMargin        string    `gorm:"column:c_used_margin"`
-		LiquidationPrice  string    `gorm:"column:c_liquidation_price"`
-		UnrealizedPnL     string    `gorm:"column:c_unrealized_pnl"`
-		RealizedPnL       string    `gorm:"column:c_realized_pnl"`
-		ExchangeUpdatedAt int64     `gorm:"column:c_exchange_updated_at"`
-		UpdatedAt         time.Time `gorm:"column:c_mtime"`
+		SpaceID           string `gorm:"column:c_space_id"`
+		TradingAccountID  string `gorm:"column:c_trading_account_id"`
+		MarketType        string `gorm:"column:c_market_type"`
+		InstrumentID      string `gorm:"column:c_instrument_id"`
+		ExchangeSymbol    string `gorm:"column:c_exchange_symbol"`
+		PositionSide      string `gorm:"column:c_position_side"`
+		SignedQuantity    string `gorm:"column:c_signed_quantity"`
+		EntryPrice        string `gorm:"column:c_entry_price"`
+		MarkPrice         string `gorm:"column:c_mark_price"`
+		Leverage          string `gorm:"column:c_leverage"`
+		MarginMode        string `gorm:"column:c_margin_mode"`
+		UsedMargin        string `gorm:"column:c_used_margin"`
+		LiquidationPrice  string `gorm:"column:c_liquidation_price"`
+		UnrealizedPnL     string `gorm:"column:c_unrealized_pnl"`
+		RealizedPnL       string `gorm:"column:c_realized_pnl"`
+		ExchangeUpdatedAt int64  `gorm:"column:c_exchange_updated_at"`
+		UpdatedAt         int64  `gorm:"column:c_mtime;autoUpdateTime:milli"`
 	}
 	if err := db.Order("c_market_type, c_exchange_symbol, c_position_side").Find(&rows).Error; err != nil {
 		return nil, err
@@ -1870,7 +1905,7 @@ func (s *Store) listPositions(
 			MarginMode: row.MarginMode, UsedMargin: row.UsedMargin,
 			LiquidationPrice: row.LiquidationPrice,
 			UnrealizedPnL:    row.UnrealizedPnL, RealizedPnL: row.RealizedPnL,
-			ExchangeUpdatedAt: row.ExchangeUpdatedAt, UpdatedAt: row.UpdatedAt,
+			ExchangeUpdatedAt: row.ExchangeUpdatedAt, UpdatedAt: unixMilliTime(row.UpdatedAt),
 		})
 	}
 	return records, nil
@@ -2015,15 +2050,15 @@ const (
 			c_state, c_attempt, c_filled_quantity, c_average_price,
 			c_reserved_asset, c_reserved_quantity, c_remaining_reserved_quantity,
 			c_paper_execution_price, c_first_match_pending, c_reject_code, c_reject_reason,
-			c_exchange_updated_at, c_version, c_submitted_at, c_finished_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+			c_exchange_updated_at, c_version, c_submitted_at, c_finished_at, c_ctime, c_mtime
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 	// 按版本号更新订单。
 	execUpdateOrderVersioned = `UPDATE t_trade_orders
 		SET c_exchange_order_id = ?, c_state = ?, c_attempt = ?, c_quantity = ?, c_filled_quantity = ?,
 			c_average_price = ?, c_reduce_only = ?, c_reserved_asset = ?,
 			c_reserved_quantity = ?, c_remaining_reserved_quantity = ?,
 			c_reject_code = ?, c_reject_reason = ?, c_exchange_updated_at = ?, c_version = ?,
-			c_submitted_at = ?, c_finished_at = ?, c_mtime = CURRENT_TIMESTAMP
+			c_submitted_at = ?, c_finished_at = ?, c_mtime = ` + sqlUnixMilliNow + `
 		WHERE c_space_id = ? AND c_order_id = ? AND c_version = ?`
 	queryCountLogicalMember = `SELECT COUNT(*) FROM t_logical_account_members
 		WHERE c_space_id = ? AND c_logical_account_id = ? AND c_trading_account_id = ?`
@@ -2077,7 +2112,7 @@ const (
 			c_unrealized_pnl = excluded.c_unrealized_pnl,
 			c_realized_pnl = excluded.c_realized_pnl,
 			c_exchange_updated_at = excluded.c_exchange_updated_at,
-			c_mtime = CURRENT_TIMESTAMP
+			c_mtime = ` + sqlUnixMilliNow + `
 		WHERE excluded.c_exchange_updated_at >=
 			t_trading_positions.c_exchange_updated_at
 			OR t_trading_positions.c_exchange_updated_at <= ?`

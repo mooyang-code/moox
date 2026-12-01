@@ -3,7 +3,6 @@ package domain
 import (
 	"fmt"
 	"strings"
-	"time"
 )
 
 // 通知渠道用途枚举：alert 只收故障告警、digest 只收资产日报、all 两者都收。
@@ -16,14 +15,14 @@ const (
 // NotificationChannel 是一个通知推送渠道（企业微信、飞书、钉钉群机器人或通用 Webhook），按 Purpose 分流告警与日报。
 // Secret 选填：飞书的签名校验密钥、钉钉的加签密钥或通用 Webhook 的签名密钥，只下发给发送方，不通过列表接口返回。
 type NotificationChannel struct {
-	ID          int64     `gorm:"column:c_id;primaryKey"`
-	ChannelID   string    `gorm:"column:c_channel_id"`
-	ChannelType string    `gorm:"column:c_channel_type"`
-	WebhookURL  string    `gorm:"column:c_webhook_url"`
-	Secret      string    `gorm:"column:c_secret"`
-	Purpose     string    `gorm:"column:c_purpose"`
-	CreatedAt   time.Time `gorm:"column:c_ctime"`
-	UpdatedAt   time.Time `gorm:"column:c_mtime"`
+	ID          int64  `gorm:"column:c_id;primaryKey"`
+	ChannelID   string `gorm:"column:c_channel_id"`
+	ChannelType string `gorm:"column:c_channel_type"`
+	WebhookURL  string `gorm:"column:c_webhook_url"`
+	Secret      string `gorm:"column:c_secret"`
+	Purpose     string `gorm:"column:c_purpose"`
+	CreatedAt   int64  `gorm:"column:c_ctime;autoCreateTime:milli"`
+	UpdatedAt   int64  `gorm:"column:c_mtime;autoUpdateTime:milli"`
 }
 
 func (NotificationChannel) TableName() string { return "t_monitor_notification_channels" }

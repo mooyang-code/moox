@@ -16,6 +16,7 @@ import (
 	"strings"
 	"text/template"
 
+	"github.com/mooyang-code/moox/modules/cli/internal/setup/deployscan"
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/topology"
 	"github.com/mooyang-code/moox/packages/servicecatalog"
 	"github.com/mooyang-code/moox/packages/servicecatalog/hostbundle"
@@ -34,17 +35,6 @@ const defaultStreamSpace = "crypto"
 
 // localGatewayAddress 是本机主机网关给同机组件用的入口。
 const localGatewayAddress = "127.0.0.1:11002"
-
-// sqliteDatabaseFiles 是各 SQLite 业务组件在各自 data/<组件>/ 下的数据库文件名，配置键统一为 database.path。
-var sqliteDatabaseFiles = map[string]string{
-	"admin":       "admin.db",
-	"monitor":     "monitor.db",
-	"collector":   "moox_collector.db",
-	"factor-mgr":  "factor.db",
-	"archive-mgr": "archive.db",
-	"strategy":    "strategy.sqlite",
-	"trade":       "moox_trade.db",
-}
 
 // Identity 是从控制机取到并校验过的身份材料，按部署根布局摆放。
 type Identity struct {
@@ -304,7 +294,8 @@ func (r *renderer) environment(component servicecatalog.Component, values map[st
 		values["MOOX_ADMIN_PKI_DIR"] = layout.Secret("pki")
 		// 管理台代浏览器调用各服务时用控制机的主机密钥、以 console 的身份签名。
 		values["MOOX_ADMIN_HOST_KEY_FILE"] = layout.Secret("host.key")
-		values["MOOX_ADMIN_DB_PATH"] = path.Join(layout.Data(id), "admin.db")
+		adminDB, _ := deployscan.SQLiteFile("admin")
+		values["MOOX_ADMIN_DB_PATH"] = path.Join(layout.Data(id), adminDB)
 		// 浏览器入口由 Admin 自己监听：证书用 MooX CA 签，Host 必须等于控制机地址。
 		values["MOOX_ADMIN_WEB_LISTEN"], values["MOOX_ADMIN_WEB_ADDRESS"] = "0.0.0.0:9527", r.Host.Address
 	case "collector":
@@ -316,7 +307,7 @@ func (r *renderer) environment(component servicecatalog.Component, values map[st
 		values["MOOX_STORAGE_ROLE"] = strings.TrimPrefix(id, "storage-")
 		values["MOOX_STORAGE_HOME"] = layout.Data(id)
 		values["MOOX_STORAGE_CONFIG"] = path.Join(layout.Config(id), "storage.yaml")
-		values["MOOX_STORAGE_METADATA_PATH"] = path.Join(layout.Data(id), "metadata/storage_metadata.db")
+		values["MOOX_STORAGE_METADATA_PATH"] = path.Join(layout.Data(id), deployscan.StorageMetadataRelPath)
 		values["MOOX_STORAGE_PRIMARY_TARGET"] = "ip://127.0.0.1:20102"
 		values["MOOX_STORAGE_METADATA_TARGET"] = "ip://127.0.0.1:20100"
 	}
@@ -361,7 +352,7 @@ func (r *renderer) configFile(component servicecatalog.Component, name string, r
 	if (id == "storage-primary" || id == "storage-view") && hasPath(document, "storage") {
 		set("storage.root", data)
 		set("storage.policy_file", path.Join(layout.Config(id), "storage-policy.json"))
-		set("storage.metadata", map[string]string{"path": path.Join(data, "metadata/storage_metadata.db")})
+		set("storage.metadata", map[string]string{"path": path.Join(data, deployscan.StorageMetadataRelPath)})
 		devices := map[string]string{"pebble_path": path.Join(data, "pebble")}
 		if id == "storage-view" {
 			devices["view_index_root"] = path.Join(data, "view-indexes")
@@ -370,7 +361,7 @@ func (r *renderer) configFile(component servicecatalog.Component, name string, r
 		set("storage.eventbus", map[string]string{"credential_file": credential})
 	}
 	if name == "app.yaml" || name == "engine.yaml" {
-		if dbFile, ok := sqliteDatabaseFiles[id]; ok {
+		if dbFile, ok := deployscan.SQLiteFile(id); ok {
 			set("database.path", path.Join(data, dbFile))
 		}
 		if hasPath(document, "eventbus") {

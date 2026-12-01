@@ -5,8 +5,8 @@ CREATE TABLE IF NOT EXISTS t_portfolio_tags (
     c_name TEXT NOT NULL,
     c_description TEXT NOT NULL DEFAULT '',
     c_color TEXT NOT NULL DEFAULT '',
-    c_ctime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    c_mtime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
+    c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     CHECK (c_name <> ''),
     UNIQUE (c_space_id, c_name),
     PRIMARY KEY (c_space_id, c_tag_id)
@@ -18,7 +18,7 @@ FOR EACH ROW
 WHEN NEW.c_mtime = OLD.c_mtime
 BEGIN
     UPDATE t_portfolio_tags
-    SET c_mtime = CURRENT_TIMESTAMP
+    SET c_mtime = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)
     WHERE c_space_id = OLD.c_space_id AND c_tag_id = OLD.c_tag_id;
 END;
 
@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS t_portfolio_tag_members (
     c_space_id TEXT NOT NULL,
     c_tag_id TEXT NOT NULL,
     c_logical_account_id TEXT NOT NULL,
-    c_ctime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     FOREIGN KEY (c_space_id, c_tag_id)
         REFERENCES t_portfolio_tags (c_space_id, c_tag_id)
         ON DELETE CASCADE,
@@ -57,8 +57,8 @@ CREATE TABLE IF NOT EXISTS t_portfolio_digest_schedules (
     -- 最近一次发送成功的日期（按 c_timezone，YYYY-MM-DD），用来保证一天只发一次
     c_last_sent_date TEXT NOT NULL DEFAULT '',
     c_last_error TEXT NOT NULL DEFAULT '',
-    c_ctime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    c_mtime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
+    c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     CHECK (c_scope_type IN ('SPACE', 'LOGICAL_ACCOUNT', 'TAG')),
     CHECK (c_scope_id <> ''),
     CHECK (c_enabled IN (0, 1)),
@@ -74,6 +74,6 @@ FOR EACH ROW
 WHEN NEW.c_mtime = OLD.c_mtime
 BEGIN
     UPDATE t_portfolio_digest_schedules
-    SET c_mtime = CURRENT_TIMESTAMP
+    SET c_mtime = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)
     WHERE c_space_id = OLD.c_space_id AND c_schedule_id = OLD.c_schedule_id;
 END;

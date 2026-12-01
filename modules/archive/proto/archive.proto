@@ -398,6 +398,8 @@ message ArchiveWorkerHeartbeatReq {
   ObjectStoreInfo object_store = 12;
   // include_tasks：仅在维护对账时置为 true，要求 mgr 返回当前全部任务列表；普通心跳不查任务表。
   bool include_tasks = 13;
+  // just_started：worker 刚启动首次握手前置为 true，mgr 据此在单事务内立即收回该 worker 名下仍为 running 的运行。
+  bool just_started = 14;
 }
 message ArchiveWorkerHeartbeatRsp {
   common.RetInfo ret_info = 1;
@@ -414,8 +416,8 @@ message ListFollowTasksReq {
   repeated TaskRef synced_tasks = 1;
 }
 
-// FollowTask 是下发给 worker 执行本地跟随所需的全部任务参数。
-message FollowTask {
+// TaskSpec 是下发给 worker 执行本地跟随或显式运行所需的任务公共参数。
+message TaskSpec {
   string space_id = 1;
   string dataset_id = 2;
   // 任务自增 ID（不复用）。任务删除后重建会得到新值，worker 据此丢弃旧任务遗留的位点和暂存数据，上报结果也按它校验。
@@ -441,6 +443,11 @@ message FollowTask {
   int64 last_success_at = 15;
   // 该任务在 mgr 的分区登记（不带预览与列名）；worker 本地缺分区状态时据此补齐。
   repeated ArchivePartition registered_partitions = 16;
+}
+
+// FollowTask 是下发给 worker 执行本地跟随所需的全部任务参数。
+message FollowTask {
+  TaskSpec task = 1;
 }
 message ListFollowTasksRsp {
   common.RetInfo ret_info = 1;
@@ -486,39 +493,15 @@ message RunAssignment {
   string run_id = 1;
   string lease_token = 2;
   string kind = 3;
-  string space_id = 4;
-  string dataset_id = 5;
-  // 任务自增 ID（不复用）。任务删除后重建会得到新值，worker 据此丢弃旧任务遗留的位点和暂存数据。
-  string task_id = 6;
-  // 任务的用途与目录名：分区文件写在 <space>/<purpose>/<dir_name>/<yyyy>/ 下。
-  string purpose = 7;
-  string dir_name = 8;
-  string frequency = 9;
-  string partition_unit = 10;
-  string retention = 11;
-  // 允许迟到（秒）：分区收盘后再等这么久才导出。
-  uint32 allowed_lateness_seconds = 12;
-  // 空间时区与本地日终时刻（"15:00"；空串表示全天交易）。
-  string space_tz = 13;
-  string local_close = 14;
-  // 暂存保留期（秒）。
-  uint32 staging_retention_seconds = 15;
+  TaskSpec task = 4;
   // 计划时刻（Unix 毫秒）。
-  int64 scheduled_at = 16;
+  int64 scheduled_at = 5;
   // 本次运行开始的时刻（Unix 毫秒），也是读取区间的终点。
-  int64 started_at = 17;
+  int64 started_at = 6;
   // 读取区间（kind=range 时有值）。
-  string range_start = 18;
-  string range_end = 19;
-  // 归档起点（任务的回补起点）：暂存区没有分区时整段重读的下界。
-  string backfill_from = 20;
-  uint32 lease_ttl_seconds = 21;
-  // 数据集元数据 JSON（名称、简介、数据来源、标的范围等），由 mgr 从 Storage 读取，worker 写进 <space>/<purpose>/<dir_name>/dataset.json。
-  string dataset_meta_json = 22;
-  // 最近一次成功的跟随或整段重读的开始时刻（Unix 毫秒，没有时为 0）；位点断档时据此判断无法补齐的区间。
-  int64 last_success_at = 23;
-  // 该任务在 mgr 的分区登记（不带预览与列名）；worker 本地缺分区状态时据此补齐。
-  repeated ArchivePartition registered_partitions = 24;
+  string range_start = 7;
+  string range_end = 8;
+  uint32 lease_ttl_seconds = 9;
 }
 message PullArchiveRunRsp {
   common.RetInfo ret_info = 1;

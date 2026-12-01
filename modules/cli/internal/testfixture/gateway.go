@@ -51,7 +51,7 @@ func (f HandlerGateway) Forward(ctx context.Context, service, method string, ser
 }
 
 func (f HandlerGateway) Invoke(ctx context.Context, service, method string, req, rsp any) error {
-	body, err := protojson.Marshal(req.(proto.Message))
+	body, err := protojson.MarshalOptions{UseProtoNames: true}.Marshal(req.(proto.Message))
 	if err != nil {
 		return err
 	}

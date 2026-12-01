@@ -1,3 +1,6 @@
+-- Monitor SQLite schema
+-- 时间列统一存 Unix 毫秒整数（INTEGER）。
+
 -- 完整部署快照与系统探测定义在同一事务内更新。
 CREATE TABLE IF NOT EXISTS t_monitor_topology (
     c_id INTEGER NOT NULL PRIMARY KEY,
@@ -6,7 +9,7 @@ CREATE TABLE IF NOT EXISTS t_monitor_topology (
 );
 
 -- 每项检查一行：最近一次结果与告警状态。检查由评估按本轮事实生成，本轮不再产出且没有冻结的检查当轮删除；
--- 告警阈值与级别由检查 ID 在代码里推出，不入库（关注项的级别由生产者给出，记在 c_severity）。c_ctime 是检查第一次出现的时间。时间均为 UTC。
+-- 告警阈值与级别由检查 ID 在代码里推出，不入库（关注项的级别由生产者给出，记在 c_severity）。c_ctime 是检查第一次出现的时间。
 CREATE TABLE IF NOT EXISTS t_monitor_checks (
     c_space_id TEXT NOT NULL,
     c_check_id TEXT NOT NULL,
@@ -15,17 +18,17 @@ CREATE TABLE IF NOT EXISTS t_monitor_checks (
     c_status TEXT NOT NULL,
     c_reason TEXT NOT NULL DEFAULT '',
     c_raw_error TEXT NOT NULL DEFAULT '',
-    c_checked_at DATETIME NOT NULL,
+    c_checked_at INTEGER NOT NULL,
     c_failure_reason TEXT NOT NULL DEFAULT '',
     c_failure_raw_error TEXT NOT NULL DEFAULT '',
-    c_failed_at DATETIME,
+    c_failed_at INTEGER,
     c_failure_count INTEGER NOT NULL DEFAULT 0,
     c_success_count INTEGER NOT NULL DEFAULT 0,
     c_alert_status TEXT NOT NULL DEFAULT 'ok',
-    c_triggered_at DATETIME,
-    c_notified_at DATETIME,
-    c_ctime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    c_mtime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    c_triggered_at INTEGER,
+    c_notified_at INTEGER,
+    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
+    c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     CHECK (c_severity IN ('critical', 'warning')),
     CHECK (c_status IN ('ok', 'degraded', 'down')),
     CHECK (c_alert_status IN ('ok', 'firing')),
@@ -39,7 +42,7 @@ AFTER UPDATE ON t_monitor_checks
 FOR EACH ROW
 WHEN NEW.c_mtime = OLD.c_mtime
 BEGIN
-    UPDATE t_monitor_checks SET c_mtime = CURRENT_TIMESTAMP WHERE c_space_id = OLD.c_space_id AND c_check_id = OLD.c_check_id;
+    UPDATE t_monitor_checks SET c_mtime = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE c_space_id = OLD.c_space_id AND c_check_id = OLD.c_check_id;
 END;
 
 -- 每台登记主机最近一次上报：以 Admin 登记的主机 ID 为键，重装 HostAgent 沿用同一行。
@@ -47,18 +50,18 @@ CREATE TABLE IF NOT EXISTS t_monitor_host_agents (
     c_host_id TEXT NOT NULL PRIMARY KEY,
     c_hostname TEXT NOT NULL,
     c_boot_id TEXT NOT NULL,
-    c_last_seen_at DATETIME NOT NULL,
+    c_last_seen_at INTEGER NOT NULL,
     c_last_event_id TEXT NOT NULL,
-    c_ctime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    c_mtime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
+    c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))
 );
 
 -- 主机快照历史：每台主机每分钟一行（同一分钟内后到的覆盖先到的），c_snapshot 是 HostSnapshot 的 protobuf 编码。
--- 按采样时间保留 7 天，由数据清理定时任务删除。时间均为 UTC。
+-- 按采样时间保留 7 天，由数据清理定时任务删除。
 CREATE TABLE IF NOT EXISTS t_monitor_host_samples (
     c_id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
     c_host_id TEXT NOT NULL,
-    c_observed_at DATETIME NOT NULL,
+    c_observed_at INTEGER NOT NULL,
     c_snapshot BLOB NOT NULL,
     UNIQUE (c_host_id, c_observed_at)
 );
@@ -74,8 +77,8 @@ CREATE TABLE IF NOT EXISTS t_monitor_notification_channels (
     c_webhook_url TEXT NOT NULL,
     c_secret TEXT NOT NULL DEFAULT '',
     c_purpose TEXT NOT NULL DEFAULT 'all',
-    c_ctime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    c_mtime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
+    c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     CHECK (c_channel_type IN ('wecom', 'feishu', 'dingtalk', 'webhook')),
     CHECK (c_webhook_url <> ''),
     CHECK (c_purpose IN ('alert', 'digest', 'all')),
@@ -94,7 +97,7 @@ CREATE TABLE IF NOT EXISTS t_monitor_alert_events (
     c_event_type TEXT NOT NULL,
     c_message TEXT NOT NULL DEFAULT '',
     c_payload TEXT NOT NULL DEFAULT '{}',
-    c_created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    c_created_at INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     CHECK (c_event_type IN ('triggered', 'reminder', 'resolved', 'send_failed')),
     UNIQUE (c_event_id)
 );
@@ -115,12 +118,12 @@ CREATE TABLE IF NOT EXISTS t_monitor_metric_services (
     c_boot_id TEXT NOT NULL DEFAULT '',
     c_node_id TEXT NOT NULL DEFAULT '',
     c_version TEXT NOT NULL DEFAULT '',
-    c_last_seen_at DATETIME NOT NULL,
+    c_last_seen_at INTEGER NOT NULL,
     c_readiness TEXT NOT NULL DEFAULT '',
     c_not_ready_reason TEXT NOT NULL DEFAULT '',
     c_lifecycle_json TEXT NOT NULL DEFAULT '',
-    c_ctime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    c_mtime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
+    c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     CHECK (c_readiness IN ('', 'ready', 'not_ready'))
 );
 
@@ -137,13 +140,13 @@ CREATE TABLE IF NOT EXISTS t_monitor_metric_series (
     c_metric_name TEXT NOT NULL,
     c_metric_type TEXT NOT NULL,
     c_labels_json TEXT NOT NULL DEFAULT '{}',
-    c_last_seen_at DATETIME NOT NULL,
+    c_last_seen_at INTEGER NOT NULL,
     c_value REAL NOT NULL,
-    c_observed_at DATETIME NOT NULL,
+    c_observed_at INTEGER NOT NULL,
     c_interval_seconds INTEGER NOT NULL DEFAULT 0,
     c_message_id TEXT NOT NULL DEFAULT '',
-    c_ctime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    c_mtime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
+    c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS uk_monitor_metric_series_key ON t_monitor_metric_series (c_series_id);
@@ -154,14 +157,14 @@ CREATE INDEX IF NOT EXISTS idx_monitor_metric_series_last_seen ON t_monitor_metr
 CREATE TABLE IF NOT EXISTS t_monitor_metric_ingest_messages (
     c_id INTEGER PRIMARY KEY AUTOINCREMENT,
     c_message_id TEXT NOT NULL,
-    c_expires_at DATETIME NOT NULL
+    c_expires_at INTEGER NOT NULL
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS uk_monitor_metric_ingest_message ON t_monitor_metric_ingest_messages (c_message_id);
 CREATE INDEX IF NOT EXISTS idx_monitor_metric_ingest_expiry ON t_monitor_metric_ingest_messages (c_expires_at);
 
 -- 数据链路逐根到达记录：生产者的输出水位每前进一次记一行（新的最新一根；一批写完的更早几根不单独记），
--- 与指标入库在同一事务里写入；按空间、周期与开盘时间查询，按到达时间清理（保留 7 天）。时间均为 UTC。
+-- 与指标入库在同一事务里写入；按空间、周期与开盘时间查询，按到达时间清理（保留 7 天）。
 CREATE TABLE IF NOT EXISTS t_monitor_bar_arrivals (
     c_id INTEGER PRIMARY KEY AUTOINCREMENT,
     c_producer TEXT NOT NULL,
@@ -169,13 +172,13 @@ CREATE TABLE IF NOT EXISTS t_monitor_bar_arrivals (
     c_dataset_id TEXT NOT NULL,
     c_primary_dataset_id TEXT NOT NULL DEFAULT '',
     c_freq TEXT NOT NULL,
-    c_bar_at DATETIME NOT NULL,
-    c_previous_bar_at DATETIME,
-    c_arrived_at DATETIME NOT NULL,
-    c_reported_at DATETIME NOT NULL,
+    c_bar_at INTEGER NOT NULL,
+    c_previous_bar_at INTEGER,
+    c_arrived_at INTEGER NOT NULL,
+    c_reported_at INTEGER NOT NULL,
     c_service_name TEXT NOT NULL DEFAULT '',
     c_instance_id TEXT NOT NULL DEFAULT '',
-    c_ctime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS uk_monitor_bar_arrival
@@ -188,7 +191,7 @@ AFTER UPDATE ON t_monitor_metric_services
 FOR EACH ROW
 WHEN NEW.c_mtime = OLD.c_mtime
 BEGIN
-    UPDATE t_monitor_metric_services SET c_mtime = CURRENT_TIMESTAMP WHERE c_id = OLD.c_id;
+    UPDATE t_monitor_metric_services SET c_mtime = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE c_id = OLD.c_id;
 END;
 
 CREATE TRIGGER IF NOT EXISTS trg_monitor_metric_series_mtime
@@ -196,15 +199,15 @@ AFTER UPDATE ON t_monitor_metric_series
 FOR EACH ROW
 WHEN NEW.c_mtime = OLD.c_mtime
 BEGIN
-    UPDATE t_monitor_metric_series SET c_mtime = CURRENT_TIMESTAMP WHERE c_id = OLD.c_id;
+    UPDATE t_monitor_metric_series SET c_mtime = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE c_id = OLD.c_id;
 END;
 
 CREATE TABLE IF NOT EXISTS t_monitor_component_health (
     c_host_id TEXT NOT NULL,
     c_component_id TEXT NOT NULL,
     c_status TEXT NOT NULL,
-    c_since_at DATETIME NOT NULL,
-    c_observed_at DATETIME NOT NULL,
+    c_since_at INTEGER NOT NULL,
+    c_observed_at INTEGER NOT NULL,
     PRIMARY KEY (c_host_id, c_component_id),
     CHECK (c_status IN ('healthy', 'degraded', 'down', 'unknown', 'disabled', 'unchecked'))
 );
@@ -213,8 +216,8 @@ CREATE TABLE IF NOT EXISTS t_monitor_component_health (
 CREATE TABLE IF NOT EXISTS t_monitor_task_inventory (
     c_id INTEGER NOT NULL PRIMARY KEY,
     c_snapshot TEXT NOT NULL,
-    c_fetched_at DATETIME NOT NULL,
-    c_mtime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    c_fetched_at INTEGER NOT NULL,
+    c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     CHECK (c_id = 1)
 );
 
@@ -224,7 +227,7 @@ CREATE TABLE IF NOT EXISTS t_monitor_subject_first_seen (
     c_space_id TEXT NOT NULL,
     c_dataset_id TEXT NOT NULL,
     c_subject_id TEXT NOT NULL,
-    c_first_seen_at DATETIME NOT NULL,
+    c_first_seen_at INTEGER NOT NULL,
     c_baseline INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (c_space_id, c_dataset_id, c_subject_id),
     CHECK (c_baseline IN (0, 1))
@@ -244,8 +247,8 @@ CREATE TABLE IF NOT EXISTS t_monitor_log_records (
     c_caller TEXT NOT NULL DEFAULT '',
     c_fields TEXT NOT NULL DEFAULT '{}',
     c_merged_count INTEGER NOT NULL DEFAULT 0,
-    c_logged_at DATETIME NOT NULL,
-    c_ctime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    c_logged_at INTEGER NOT NULL,
+    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     UNIQUE (c_record_key)
 );
 

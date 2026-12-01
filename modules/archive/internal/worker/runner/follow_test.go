@@ -39,7 +39,7 @@ func span(subject string, start, end time.Time) source.ChangeSpan {
 func firstFollow(t *testing.T, e *env) {
 	t.Helper()
 	e.src.rows = rows("BTC", time.Date(2026, 10, 17, 0, 0, 0, 0, time.UTC), 60, 1)
-	out := e.run(2000, func(a *archivepb.RunAssignment) { a.BackfillFrom = "2026-10-16T23:00:00Z" }, nil)
+	out := e.run(2000, func(a *archivepb.RunAssignment) { a.Task.BackfillFrom = "2026-10-16T23:00:00Z" }, nil)
 	if out.Status != "succeeded" {
 		t.Fatalf("首次运行: %+v", out)
 	}
@@ -92,7 +92,7 @@ func TestHourQuietWindowOnlyExportsAndManualOnlyRegistersTheRescan(t *testing.T)
 }
 
 func TestRescanStopsAtASegmentBoundaryWhenTheBudgetRunsOut(t *testing.T) {
-	backfill := func(a *archivepb.RunAssignment) { a.BackfillFrom = "2026-10-16T00:00:00Z" }
+	backfill := func(a *archivepb.RunAssignment) { a.Task.BackfillFrom = "2026-10-16T00:00:00Z" }
 	t.Run("超过 60 秒", func(t *testing.T) {
 		e := newEnv(t)
 		e.src.onRead = func(source.Range) { e.now = e.now.Add(25 * time.Second) }
@@ -134,7 +134,7 @@ func TestRescanExportsOnlyPartitionsBeforeTheProgress(t *testing.T) {
 	}
 	e.now = time.Date(2026, 10, 14, 1, 0, 0, 0, time.UTC)
 	e.src.onRead = func(source.Range) { e.now = e.now.Add(25 * time.Second) }
-	mutate := func(a *archivepb.RunAssignment) { a.BackfillFrom = d0.Format(time.RFC3339) }
+	mutate := func(a *archivepb.RunAssignment) { a.Task.BackfillFrom = d0.Format(time.RFC3339) }
 	rounds := 0
 	for ; rounds < 100; rounds++ {
 		out := e.run(2000, mutate, nil)
@@ -179,7 +179,7 @@ func TestRescanResumesFromTheProgressAfterAFailure(t *testing.T) {
 	e.src.failFrom = d0.Add(5 * time.Hour)
 	r := e.runner(2000)
 	r.ReadAttempts = 1
-	out, err := r.Execute(context.Background(), e.assignment(func(a *archivepb.RunAssignment) { a.BackfillFrom = d0.Format(time.RFC3339) }), nil, nil)
+	out, err := r.Execute(context.Background(), e.assignment(func(a *archivepb.RunAssignment) { a.Task.BackfillFrom = d0.Format(time.RFC3339) }), nil, nil)
 	if err != nil || out.Status != "failed" {
 		t.Fatalf("out=%+v err=%v", out, err)
 	}
@@ -205,7 +205,7 @@ func TestRowsWrittenBeforeTheHeadWithLaterDataTimesAreArchived(t *testing.T) {
 	e := newEnv(t)
 	late := e.now.Add(30 * time.Second).Truncate(time.Minute).Add(time.Minute)
 	e.src.onHead = func() { e.src.rows = append(e.src.rows, rows("BTC", late, 1, 7)...) }
-	out := e.run(2000, func(a *archivepb.RunAssignment) { a.BackfillFrom = "2026-10-17T00:00:00Z" }, nil)
+	out := e.run(2000, func(a *archivepb.RunAssignment) { a.Task.BackfillFrom = "2026-10-17T00:00:00Z" }, nil)
 	if out.Status != "succeeded" || out.RowsAdded != 1 || report(out, "2026-10-17").GetMaxDataTime() != late.Format(time.RFC3339) {
 		t.Fatalf("out = %+v", out)
 	}
@@ -221,8 +221,8 @@ func TestChangeLogGapRebasesAndReportsWhatCannotBeRecovered(t *testing.T) {
 	e.now = e.now.Add(time.Minute)
 	lastSuccess := e.now.Add(-10 * 24 * time.Hour)
 	out := e.run(2000, func(a *archivepb.RunAssignment) {
-		a.BackfillFrom = "2026-10-16T23:00:00Z"
-		a.LastSuccessAt = lastSuccess.UnixMilli()
+		a.Task.BackfillFrom = "2026-10-16T23:00:00Z"
+		a.Task.LastSuccessAt = lastSuccess.UnixMilli()
 	}, nil)
 	if out.Status != "succeeded" || !strings.Contains(out.Message, "断档") {
 		t.Fatalf("out = %+v", out)
@@ -242,7 +242,10 @@ func TestChangeLogGapRebasesAndReportsWhatCannotBeRecovered(t *testing.T) {
 func TestChangesAreReadPerSubjectUnlessTooMany(t *testing.T) {
 	e := newEnv(t)
 	e.now = time.Date(2026, 11, 20, 1, 0, 0, 0, time.UTC)
-	forever := func(a *archivepb.RunAssignment) { a.BackfillFrom = "2026-10-19T00:00:00Z"; a.Retention = "forever" }
+	forever := func(a *archivepb.RunAssignment) {
+		a.Task.BackfillFrom = "2026-10-19T00:00:00Z"
+		a.Task.Retention = "forever"
+	}
 	e.run(2000, forever, nil)
 	e.src.requests = nil
 	many := func(at time.Time) []source.ChangeSpan {
@@ -350,7 +353,7 @@ func TestChangeLogBacklogIsSpreadOverRoundsWithAtLeastOneSegmentPerRound(t *test
 func longPage(t *testing.T, e *env) uint64 {
 	t.Helper()
 	d0 := time.Date(2026, 10, 16, 0, 0, 0, 0, time.UTC)
-	if out := e.run(2000, func(a *archivepb.RunAssignment) { a.BackfillFrom = d0.Format(time.RFC3339) }, nil); out.Status != "succeeded" {
+	if out := e.run(2000, func(a *archivepb.RunAssignment) { a.Task.BackfillFrom = d0.Format(time.RFC3339) }, nil); out.Status != "succeeded" {
 		t.Fatalf("首次运行: %+v", out)
 	}
 	base := changeCursor(t, e)
@@ -481,7 +484,7 @@ func TestSelectorReadsAreCutByRowsAndStayInThePartition(t *testing.T) {
 func TestManySubjectsRewrittenForADayAreReadInSegments(t *testing.T) {
 	e := newEnv(t)
 	d0 := time.Date(2026, 10, 16, 0, 0, 0, 0, time.UTC)
-	e.run(2000, func(a *archivepb.RunAssignment) { a.BackfillFrom = d0.Format(time.RFC3339) }, nil)
+	e.run(2000, func(a *archivepb.RunAssignment) { a.Task.BackfillFrom = d0.Format(time.RFC3339) }, nil)
 	var spans []source.ChangeSpan
 	for i := 0; i < 100; i++ {
 		spans = append(spans, span(fmt.Sprintf("S%03d", i), d0, d0.Add(24*time.Hour-time.Minute)))
@@ -543,7 +546,7 @@ func TestManualDropsTheHalfReadPage(t *testing.T) {
 // 下界取 min(最早分区, 回补起点)，更早的数据跟随后照样进归档。
 func TestHistoryWrittenAfterTheTaskIsCreatedIsArchived(t *testing.T) {
 	e := newEnv(t)
-	backfill := func(a *archivepb.RunAssignment) { a.BackfillFrom = "2026-10-11T02:00:00Z" }
+	backfill := func(a *archivepb.RunAssignment) { a.Task.BackfillFrom = "2026-10-11T02:00:00Z" }
 	if out := e.run(2000, backfill, nil); out.Status != "succeeded" || out.RowsAdded != 0 {
 		t.Fatalf("首次运行（空数据集）: %+v", out)
 	}
@@ -572,7 +575,7 @@ func TestChangesBeforeTheBackfillOrTheRetentionAreNotRead(t *testing.T) {
 	t.Run("早于回补起点与最早分区", func(t *testing.T) {
 		e := newEnv(t)
 		firstFollow(t, e) // 回补起点 10-16 23:00，只有 10-17 一个分区
-		backfill := func(a *archivepb.RunAssignment) { a.BackfillFrom = "2026-10-16T23:00:00Z" }
+		backfill := func(a *archivepb.RunAssignment) { a.Task.BackfillFrom = "2026-10-16T23:00:00Z" }
 		e.src.rows = append(e.src.rows, rows("BTC", time.Date(2026, 10, 16, 12, 0, 0, 0, time.UTC), 1, 9)...)
 		e.src.changeLog = append(e.src.changeLog,
 			[]source.ChangeSpan{span("BTC", time.Date(2026, 10, 16, 12, 0, 0, 0, time.UTC), time.Date(2026, 10, 17, 0, 10, 0, 0, time.UTC))})
@@ -589,8 +592,8 @@ func TestChangesBeforeTheBackfillOrTheRetentionAreNotRead(t *testing.T) {
 		e := newEnv(t)
 		old := &archivepb.ArchivePartition{PartitionKey: "2026-10-05", RangeStart: "2026-10-05T00:00:00Z", RangeEnd: "2026-10-06T00:00:00Z", Status: "final",
 			FilePath: "crypto/collect/kline-1m/2026/20261005.csv", FileSha256: "x", ExportedAt: rfcMillis("2026-10-06T00:20:00Z"), RowCount: 1, SubjectCount: 1}
-		registered := func(a *archivepb.RunAssignment) { a.RegisteredPartitions = []*archivepb.ArchivePartition{old} }
-		e.run(2000, func(a *archivepb.RunAssignment) { registered(a); a.BackfillFrom = "2026-10-05T00:00:00Z" }, nil)
+		registered := func(a *archivepb.RunAssignment) { a.Task.RegisteredPartitions = []*archivepb.ArchivePartition{old} }
+		e.run(2000, func(a *archivepb.RunAssignment) { registered(a); a.Task.BackfillFrom = "2026-10-05T00:00:00Z" }, nil)
 		retention := e.now.Add(-168 * time.Hour)
 		if !e.src.requests[0].Start.Equal(retention) {
 			t.Fatalf("首次重读从保留期起点读: %s", e.src.requests[0].Start)
@@ -613,8 +616,8 @@ func TestManualRebuildsTheBaselineEvenWithAValidCursor(t *testing.T) {
 	e.now = e.now.Add(time.Minute)
 	out := e.run(2000, func(a *archivepb.RunAssignment) {
 		a.Kind = "manual"
-		a.BackfillFrom = "2026-10-16T23:00:00Z"
-		a.LastSuccessAt = rfcMillis("2026-09-01T00:00:00Z")
+		a.Task.BackfillFrom = "2026-10-16T23:00:00Z"
+		a.Task.LastSuccessAt = rfcMillis("2026-09-01T00:00:00Z")
 	}, nil)
 	if out.Status != "succeeded" || e.src.headCalls != heads+1 || out.RowsAdded != 0 || out.Progress.RowsRead != 60 || len(out.Unrecoverable) != 0 {
 		t.Fatalf("out = %+v", out)

@@ -7,7 +7,7 @@ CREATE TABLE IF NOT EXISTS t_paper_account_configs (
     c_slippage_bps TEXT NOT NULL,
     -- 已结束订单与成交保留的天数，0 表示不清理；所有模拟账户都按它清理（见交易模块文档）
     c_order_retention_days INTEGER NOT NULL DEFAULT 5,
-    c_ctime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     CHECK (c_initial_balance <> '0'),
     CHECK (c_maker_fee_rate <> ''),
     CHECK (c_taker_fee_rate <> ''),

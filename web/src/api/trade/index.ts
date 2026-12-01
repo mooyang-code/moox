@@ -472,13 +472,3 @@ export const orderOwnerLabels: Record<string, string> = {
   EXTERNAL: "外部",
   SYSTEM: "系统"
 };
-
-export function parseFlattenResult(action?: OperatorAction): import("./types").FlattenResult | null {
-  if (!action?.result_json) return null;
-  try {
-    const parsed = JSON.parse(action.result_json) as import("./types").FlattenResult;
-    return Array.isArray(parsed.accounts) ? parsed : null;
-  } catch {
-    return null;
-  }
-}

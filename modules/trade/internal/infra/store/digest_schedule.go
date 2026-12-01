@@ -40,18 +40,18 @@ type DigestScheduleRecord struct {
 }
 
 type digestScheduleRow struct {
-	SpaceID      string    `gorm:"column:c_space_id"`
-	ScheduleID   string    `gorm:"column:c_schedule_id"`
-	ScopeType    string    `gorm:"column:c_scope_type"`
-	ScopeID      string    `gorm:"column:c_scope_id"`
-	Enabled      int       `gorm:"column:c_enabled"`
-	Timezone     string    `gorm:"column:c_timezone"`
-	SendTime     string    `gorm:"column:c_send_time"`
-	RedactAmount int       `gorm:"column:c_redact_amount"`
-	LastSentDate string    `gorm:"column:c_last_sent_date"`
-	LastError    string    `gorm:"column:c_last_error"`
-	CreatedAt    time.Time `gorm:"column:c_ctime"`
-	UpdatedAt    time.Time `gorm:"column:c_mtime"`
+	SpaceID      string `gorm:"column:c_space_id"`
+	ScheduleID   string `gorm:"column:c_schedule_id"`
+	ScopeType    string `gorm:"column:c_scope_type"`
+	ScopeID      string `gorm:"column:c_scope_id"`
+	Enabled      int    `gorm:"column:c_enabled"`
+	Timezone     string `gorm:"column:c_timezone"`
+	SendTime     string `gorm:"column:c_send_time"`
+	RedactAmount int    `gorm:"column:c_redact_amount"`
+	LastSentDate string `gorm:"column:c_last_sent_date"`
+	LastError    string `gorm:"column:c_last_error"`
+	CreatedAt    int64  `gorm:"column:c_ctime;autoCreateTime:milli"`
+	UpdatedAt    int64  `gorm:"column:c_mtime;autoUpdateTime:milli"`
 }
 
 func (digestScheduleRow) TableName() string {
@@ -70,8 +70,8 @@ func digestScheduleRecord(row digestScheduleRow) DigestScheduleRecord {
 		RedactAmount: row.RedactAmount != 0,
 		LastSentDate: row.LastSentDate,
 		LastError:    row.LastError,
-		CreatedAt:    row.CreatedAt,
-		UpdatedAt:    row.UpdatedAt,
+		CreatedAt:    unixMilliTime(row.CreatedAt),
+		UpdatedAt:    unixMilliTime(row.UpdatedAt),
 	}
 }
 
@@ -358,7 +358,7 @@ const (
 	execUpdateDigestSchedule = `UPDATE t_portfolio_digest_schedules
 		SET c_scope_type = ?, c_scope_id = ?, c_enabled = ?,
 			c_timezone = ?, c_send_time = ?, c_redact_amount = ?,
-			c_last_sent_date = ?, c_last_error = ?, c_mtime = CURRENT_TIMESTAMP
+			c_last_sent_date = ?, c_last_error = ?, c_mtime = ` + sqlUnixMilliNow + `
 		WHERE c_space_id = ? AND c_schedule_id = ?`
 
 	execDeleteDigestSchedule = `DELETE FROM t_portfolio_digest_schedules
@@ -368,10 +368,10 @@ const (
 		WHERE c_space_id = ? AND c_scope_type = ? AND c_scope_id = ?`
 
 	execMarkDigestScheduleSent = `UPDATE t_portfolio_digest_schedules
-		SET c_last_sent_date = ?, c_last_error = '', c_mtime = CURRENT_TIMESTAMP
+		SET c_last_sent_date = ?, c_last_error = '', c_mtime = ` + sqlUnixMilliNow + `
 		WHERE c_space_id = ? AND c_schedule_id = ?`
 
 	execMarkDigestScheduleError = `UPDATE t_portfolio_digest_schedules
-		SET c_last_error = ?, c_mtime = CURRENT_TIMESTAMP
+		SET c_last_error = ?, c_mtime = ` + sqlUnixMilliNow + `
 		WHERE c_space_id = ? AND c_schedule_id = ?`
 )

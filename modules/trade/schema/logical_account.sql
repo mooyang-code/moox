@@ -19,8 +19,8 @@ CREATE TABLE IF NOT EXISTS t_logical_accounts (
     c_margin_reduce_state TEXT NOT NULL DEFAULT '',
     -- 恢复自动执行时已人工确认的最近一次保证金风控减仓动作号
     c_acked_margin_action_id TEXT NOT NULL DEFAULT '',
-    c_ctime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    c_mtime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
+    c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     CHECK (c_control_mode IN ('STRATEGY', 'MANUAL')),
     CHECK (c_environment IN ('PAPER', 'TESTNET', 'PRODUCTION')),
     CHECK (json_valid(c_order_settings_json)),
@@ -45,7 +45,7 @@ FOR EACH ROW
 WHEN NEW.c_mtime = OLD.c_mtime
 BEGIN
     UPDATE t_logical_accounts
-    SET c_mtime = CURRENT_TIMESTAMP
+    SET c_mtime = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)
     WHERE c_space_id = OLD.c_space_id AND c_logical_account_id = OLD.c_logical_account_id;
 END;
 
@@ -55,8 +55,8 @@ CREATE TABLE IF NOT EXISTS t_logical_account_members (
     c_trading_account_id TEXT NOT NULL,
     c_enabled INTEGER NOT NULL DEFAULT 1,
     c_priority INTEGER NOT NULL DEFAULT 0,
-    c_ctime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    c_mtime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
+    c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     CHECK (c_enabled IN (0, 1)),
     FOREIGN KEY (c_space_id, c_logical_account_id)
         REFERENCES t_logical_accounts (c_space_id, c_logical_account_id)
@@ -80,7 +80,7 @@ FOR EACH ROW
 WHEN NEW.c_mtime = OLD.c_mtime
 BEGIN
     UPDATE t_logical_account_members
-    SET c_mtime = CURRENT_TIMESTAMP
+    SET c_mtime = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)
     WHERE c_space_id = OLD.c_space_id
         AND c_logical_account_id = OLD.c_logical_account_id
         AND c_trading_account_id = OLD.c_trading_account_id;
@@ -102,7 +102,7 @@ CREATE TABLE IF NOT EXISTS t_logical_account_targets (
     c_blocked_targets_json TEXT NOT NULL DEFAULT '[]',
     c_last_error TEXT NOT NULL DEFAULT '',
     c_accepted_at INTEGER NOT NULL,
-    c_mtime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     CHECK (
         c_instance_id <> ''
         AND c_session_id <> ''
@@ -132,7 +132,7 @@ FOR EACH ROW
 WHEN NEW.c_mtime = OLD.c_mtime
 BEGIN
     UPDATE t_logical_account_targets
-    SET c_mtime = CURRENT_TIMESTAMP
+    SET c_mtime = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)
     WHERE c_space_id = OLD.c_space_id AND c_logical_account_id = OLD.c_logical_account_id;
 END;
 

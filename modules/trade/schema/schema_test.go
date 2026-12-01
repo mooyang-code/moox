@@ -421,6 +421,8 @@ func TestAllSQLDefinesMtimeTriggersAndNewIndexes(t *testing.T) {
 	}, indexes)
 
 	sql := AllSQL()
+	require.NotContains(t, sql, "DATETIME")
+	require.NotContains(t, sql, "CURRENT_TIMESTAMP")
 	require.Contains(t, sql, "c_created_at INTEGER NOT NULL")
 	require.Contains(t, sql, "c_updated_at INTEGER NOT NULL")
 	require.Contains(t, sql, "c_acked_margin_action_id TEXT NOT NULL DEFAULT ''")

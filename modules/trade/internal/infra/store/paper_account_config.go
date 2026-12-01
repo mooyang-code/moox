@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/tradingaccount"
 	"gorm.io/gorm"
 )
@@ -57,13 +56,6 @@ func (tx *Tx) CreatePaperAccountConfig(record PaperAccountConfigRecord) error {
 	if err != nil {
 		return err
 	}
-	slipValue, _ := shared.ParseDecimal(slippage)
-	if slipValue.Cmp(shared.MustDecimal("10000")) >= 0 {
-		return fmt.Errorf("%w: slippage bps must be below 10000", ErrInvalidRecord)
-	}
-	if !tradingaccount.ValidOrderRetentionDays(record.OrderRetentionDays) {
-		return fmt.Errorf("%w: 订单保留天数要在 0～%d 之间", ErrInvalidRecord, tradingaccount.MaxOrderRetentionDays)
-	}
 	if err := writeError(tx.db.Exec(execInsertPaperAccountConfig, record.SpaceID, record.TradingAccountID, initial, maker, taker, slippage,
 		record.OrderRetentionDays).Error); err != nil {
 		return err
@@ -75,9 +67,6 @@ func (tx *Tx) CreatePaperAccountConfig(record PaperAccountConfigRecord) error {
 func (tx *Tx) SetPaperOrderRetentionDays(spaceID, tradingAccountID string, days int) error {
 	if blank(spaceID) || blank(tradingAccountID) {
 		return fmt.Errorf("%w: incomplete paper account config", ErrInvalidRecord)
-	}
-	if !tradingaccount.ValidOrderRetentionDays(days) {
-		return fmt.Errorf("%w: 订单保留天数要在 0～%d 之间", ErrInvalidRecord, tradingaccount.MaxOrderRetentionDays)
 	}
 	result := tx.db.Exec(execUpdatePaperOrderRetentionDays, days, spaceID, tradingAccountID)
 	if err := writeError(result.Error); err != nil {

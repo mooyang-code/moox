@@ -44,11 +44,6 @@ enum FillPolicy {
   FILL_POLICY_FOK = 3;
 }
 
-enum PositionSide {
-  POSITION_SIDE_UNSPECIFIED = 0;
-  POSITION_SIDE_NET = 1;
-}
-
 enum OrderSide {
   ORDER_SIDE_UNSPECIFIED = 0;
   ORDER_SIDE_BUY = 1;
@@ -117,8 +112,8 @@ message TradingAccount {
   int64 updated_at = 20;
   // 账户类型，只由交易所检测写入：BINANCE_PORTFOLIO_MARGIN、BINANCE_STANDARD、OKX_UNIFIED；模拟盘和股票为空。
   string account_mode = 21;
-  // 最近一次检测的结果（JSON）：权限、持仓模式、检测时间、阻断项。
-  string inspection_json = 22;
+  // 最近一次检测的结果（权限、持仓模式、检测时间、阻断项）。
+  ExchangeInspection inspection = 22;
 }
 
 message LogicalAccountMember {
@@ -231,7 +226,6 @@ message Order {
   OrderType order_type = 9;
   FillPolicy fill_policy = 10;
   OrderSide side = 11;
-  PositionSide position_side = 12;
   string quantity = 13;
   optional string limit_price = 14;
   string reference_price = 15;
@@ -271,7 +265,6 @@ message Fill {
   string instrument_id = 8;
   string exchange_symbol = 9;
   OrderSide side = 10;
-  PositionSide position_side = 11;
   string price = 12;
   string quantity = 13;
   string fee = 14;
@@ -289,7 +282,6 @@ message Position {
   string trading_account_id = 1;
   string instrument_id = 2;
   string exchange_symbol = 3;
-  PositionSide position_side = 4;
   // 永续为带符号持仓数量（多正空负），现货与股票为余额总数。
   string signed_quantity = 5;
   // 永续为开仓均价，模拟盘现货与股票为成交均价。
@@ -346,13 +338,40 @@ message LogicalAccountTarget {
   int64 valid_until = 16;
 }
 
+// 清仓/减仓后剩余的持仓或现货零头。
+message OperatorRemainingPosition {
+  string instrument_id = 1;
+  string asset = 2;
+  string quantity = 3;
+  string reason = 4;
+}
+
+// 清仓/减仓动作里单个执行账户的进度与结果。
+message OperatorActionAccountStatus {
+  string trading_account_id = 1;
+  string status = 2;
+  repeated string child_order_ids = 3;
+  repeated OperatorRemainingPosition remaining_positions = 4;
+  repeated OperatorRemainingPosition dust_positions = 5;
+  string error = 6;
+}
+
+// 人工、风控减仓、下架清仓等操作动作的结构化摘要结果。
+message OperatorActionResult {
+  string order_id = 1;
+  bool unblocked = 2;
+  repeated OperatorActionAccountStatus account_statuses = 3;
+  repeated OperatorRemainingPosition remaining_positions = 4;
+  repeated string manual_check_order_ids = 5;
+}
+
 message OperatorAction {
   string action_id = 1;
   string logical_account_id = 2;
   string action_type = 3;
   string reason = 4;
   string status = 5;
-  string result_json = 6;
+  OperatorActionResult result = 6;
   string last_error = 7;
   int64 created_at = 8;
   int64 updated_at = 9;
@@ -379,7 +398,6 @@ message UpdateTradingAccountReq {
   string name = 2;
   string credential_secret_id = 3;
   string settlement_asset = 4;
-  string margin_mode = 5;
   // 停用账户（status = DISABLED）前须先移出所属组合；停用模拟盘账户会原子撤销未结订单并刷新余额快照。
   string status = 6;
   // 模拟账户的订单保留天数：0 表示不清理，1～365 天；不传表示不改。只有模拟账户能改（创建后唯一能改的模拟配置），
@@ -661,7 +679,6 @@ message SubmitOrderReq {
   OrderType order_type = 6;
   FillPolicy fill_policy = 7;
   OrderSide side = 8;
-  PositionSide position_side = 9;
   string quantity = 10;
   optional string limit_price = 11;
   string reason = 12;

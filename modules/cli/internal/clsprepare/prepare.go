@@ -2,11 +2,10 @@ package clsprepare
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
-	"github.com/mooyang-code/moox/modules/cli/internal/rpcclient"
+	adminpb "github.com/mooyang-code/moox/modules/admin/proto/admingen"
 	collectorpb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
 	"github.com/mooyang-code/moox/packages/tencentcls"
 	"github.com/mooyang-code/moox/packages/tencentenv"
@@ -23,7 +22,7 @@ const (
 
 type AccountSource interface {
 	ListCloudAccounts(context.Context, string) ([]*collectorpb.CloudAccount, error)
-	GetSecretValue(context.Context, string) (*rpcclient.SecretMaterial, error)
+	GetSecretValue(context.Context, string) (*adminpb.SecretMaterial, error)
 }
 
 type Factory func(secretID, secretKey string) (tencentcls.API, error)
@@ -57,7 +56,7 @@ func Provision(ctx context.Context, source AccountSource, factory Factory, cloud
 
 	accounts, err := source.ListCloudAccounts(ctx, "tencent")
 	if err != nil {
-		return Result{}, safeUpstreamError("list Tencent cloud accounts", err)
+		return Result{}, fmt.Errorf("list Tencent cloud accounts: %w", err)
 	}
 	account, err := selectAccount(accounts, cloudAccountID)
 	if err != nil {
@@ -65,26 +64,26 @@ func Provision(ctx context.Context, source AccountSource, factory Factory, cloud
 	}
 	secret, err := source.GetSecretValue(ctx, account.GetCredentialSecretId())
 	if err != nil {
-		return Result{}, safeUpstreamError(fmt.Sprintf("reveal cloud account %q", account.GetAccountId()), err)
+		return Result{}, fmt.Errorf("reveal cloud account %q: %w", account.GetAccountId(), err)
 	}
 	if secret == nil || account.GetCredentialSecretId() == "" {
 		return Result{}, fmt.Errorf("cloud account %q returned incomplete Tencent credentials", account.GetAccountId())
 	}
-	if secret.Provider != "tencent" || secret.Category != "cloud" || secret.Status != "active" ||
-		strings.TrimSpace(secret.KeyID) == "" || strings.TrimSpace(secret.SecretValue) == "" {
+	if secret.GetProvider() != "tencent" || secret.GetCategory() != "cloud" || secret.GetStatus() != "active" ||
+		strings.TrimSpace(secret.GetKeyId()) == "" || strings.TrimSpace(secret.GetSecretValue()) == "" {
 		return Result{}, fmt.Errorf("cloud account %q returned incomplete Tencent credentials", account.GetAccountId())
 	}
 
-	api, err := factory(secret.KeyID, secret.SecretValue)
+	api, err := factory(secret.GetKeyId(), secret.GetSecretValue())
 	if err != nil {
-		return Result{}, safeUpstreamError("create CLS client", err)
+		return Result{}, fmt.Errorf("create CLS client: %w", err)
 	}
 	resources, err := tencentcls.Bootstrap(ctx, api, tencentcls.BootstrapOptions{
 		LogsetName: LogsetName, TopicName: TopicName, RetentionDays: retentionDays, Partitions: Partitions,
 		IndexFields: tencentenv.MarketFetchLogIndexFields,
 	})
 	if err != nil {
-		return Result{}, safeUpstreamError("prepare fixed CLS resources", err)
+		return Result{}, fmt.Errorf("prepare fixed CLS resources: %w", err)
 	}
 	return Result{
 		AccountID: account.GetAccountId(), Region: Region, Host: Host,
@@ -92,27 +91,6 @@ func Provision(ctx context.Context, source AccountSource, factory Factory, cloud
 		ServiceOpened: resources.ServiceOpened, LogsetCreated: resources.LogsetCreated,
 		TopicCreated: resources.TopicCreated, IndexCreated: resources.IndexCreated, IndexFieldsChanged: resources.IndexFieldsChanged,
 	}, nil
-}
-
-type sanitizedUpstreamError struct {
-	operation string
-	cause     error
-}
-
-func (e sanitizedUpstreamError) Error() string { return e.operation + " failed" }
-func (e sanitizedUpstreamError) Unwrap() error { return e.cause }
-
-// safeUpstreamError deliberately discards collaborator error text because SDK and
-// HTTP errors can contain secrets. Only standard context identity is retained.
-func safeUpstreamError(operation string, err error) error {
-	var cause error
-	switch {
-	case errors.Is(err, context.Canceled):
-		cause = context.Canceled
-	case errors.Is(err, context.DeadlineExceeded):
-		cause = context.DeadlineExceeded
-	}
-	return sanitizedUpstreamError{operation: operation, cause: cause}
 }
 
 func selectAccount(accounts []*collectorpb.CloudAccount, requested string) (*collectorpb.CloudAccount, error) {

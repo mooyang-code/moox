@@ -18,13 +18,14 @@ func TestResultDatasetIDDerivesFromTaskID(t *testing.T) {
 }
 
 func TestFactorDefUsesDatasetPipelineFields(t *testing.T) {
+	// 领域模型只表达业务结构，不携带过时的 gorm 列标签（数据库映射由 store 层的 int64 行结构体负责）。
+	for _, model := range []any{FactorTask{}, FactorCategory{}, FactorDef{}, FactorTaskMember{}} {
+		typeOf := reflect.TypeOf(model)
+		for i := 0; i < typeOf.NumField(); i++ {
+			require.Empty(t, typeOf.Field(i).Tag.Get("gorm"), "%s.%s 不应带 gorm 标签", typeOf.Name(), typeOf.Field(i).Name)
+		}
+	}
 	typeOf := reflect.TypeOf(FactorDef{})
-	createdAt, ok := typeOf.FieldByName("CreatedAt")
-	require.True(t, ok)
-	require.Equal(t, "column:c_ctime", createdAt.Tag.Get("gorm"))
-	updatedAt, ok := typeOf.FieldByName("UpdatedAt")
-	require.True(t, ok)
-	require.Equal(t, "column:c_mtime", updatedAt.Tag.Get("gorm"))
 	_, hasSourcePath := typeOf.FieldByName("SourcePath")
 	require.False(t, hasSourcePath)
 

@@ -45,7 +45,7 @@ func init() {
 		rpcSpec{Path: []string{"strategy", "delete"}, Short: "删除策略定义（默认只预览，--yes 才执行）", Service: strategyMgr, Method: "DeleteStrategy", NoSpace: true, Destructive: true,
 			Flags: []rpcFlag{reqFlag("strategy-id", "strategy_id", "策略 ID")}},
 
-		rpcSpec{Path: []string{"strategy", "instance", "list"}, Short: "列出策略实例（--space-id 过滤空间，默认 crypto）", Service: strategyMgr, Method: "ListStrategyInstances", Page: rpcPageSize, SpaceField: "space_id",
+		rpcSpec{Path: []string{"strategy", "instance", "list"}, Short: "列出策略实例（--space-id 过滤空间，默认 crypto）", Service: strategyMgr, Method: "ListStrategyInstances", Page: rpcPageSize,
 			Flags: []rpcFlag{strFlag("strategy-id", "strategy_id", "只列这个策略的实例"), boolFlag("enabled", "enabled", "按启用状态过滤（--enabled=false 只列停用的）")}},
 		rpcSpec{Path: []string{"strategy", "instance", "show"}, Short: "查看一个策略实例", Service: strategyMgr, Method: "GetStrategyInstance",
 			Flags: []rpcFlag{reqFlag("instance-id", "instance_id", "实例 ID")}},

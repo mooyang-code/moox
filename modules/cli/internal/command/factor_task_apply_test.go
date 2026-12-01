@@ -374,11 +374,19 @@ func TestRepositoryFactorSeedLoads(t *testing.T) {
 	crypto, err := loadFactorPlan(path, storagepolicy.Default(), "crypto")
 	require.NoError(t, err)
 	require.Len(t, crypto.Tasks, 3)
-	for space, example := range spaceExamples {
+	examples, err := loadStrategyExamples(filepath.Join(repoRoot(t), filepath.FromSlash(defaultStrategyExamplesSeed)))
+	require.NoError(t, err)
+	for space, example := range examples.Observation {
 		scoped, err := loadFactorPlan(path, storagepolicy.Default(), space)
 		require.NoError(t, err)
 		require.True(t, slices.ContainsFunc(scoped.Tasks, func(task setupFactorTask) bool { return task.TaskID == example.FactorTask }),
-			"默认示例策略 %s 读的因子任务 %s 要在种子里", example.StrategyID, example.FactorTask)
+			"默认观察示例策略 %s 读的因子任务 %s 要在种子里", example.StrategyID, example.FactorTask)
+	}
+	for space, paper := range examples.Paper {
+		scoped, err := loadFactorPlan(path, storagepolicy.Default(), space)
+		require.NoError(t, err)
+		require.True(t, slices.ContainsFunc(scoped.Tasks, func(task setupFactorTask) bool { return task.TaskID == paper.FactorTask }),
+			"默认模拟示例策略 %s 读的因子任务 %s 要在种子里", paper.StrategyID, paper.FactorTask)
 	}
 }
 

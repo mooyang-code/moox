@@ -1,9 +1,6 @@
 package model
 
-import (
-	"strings"
-	"time"
-)
+import "strings"
 
 // 主机的 SSH 登录凭据（密码或私钥）由 SSH 服务按主机维护，不经过通用的 SecretMgr API。
 // 秘钥 ID 为 SSHHostIDPrefix + 主机 ID，c_key_id 存登录用户名。
@@ -37,20 +34,20 @@ const TencentDefaultSecretID = "tencent-default"
 
 // Secret 秘钥管理表（物理硬删除，c_secret_value 与 c_extra_config 均 AES-GCM 加密存储）。
 type Secret struct {
-	ID          int       `gorm:"primaryKey;column:c_id;autoIncrement" json:"id"`
-	SecretID    string    `gorm:"column:c_secret_id;not null" json:"secret_id"`
-	Name        string    `gorm:"column:c_name;not null" json:"name"`
-	Description string    `gorm:"column:c_description;not null;default:''" json:"description"`
-	Category    string    `gorm:"column:c_category;not null" json:"category"`
-	Provider    string    `gorm:"column:c_provider;not null;default:''" json:"provider"`
-	SecretType  string    `gorm:"column:c_secret_type;not null;default:'api_key'" json:"secret_type"`
-	KeyID       string    `gorm:"column:c_key_id;not null;default:''" json:"key_id"`
-	SecretValue string    `gorm:"column:c_secret_value;not null" json:"secret_value"`
-	ExtraConfig string    `gorm:"column:c_extra_config;not null;default:''" json:"extra_config"`
-	Status      string    `gorm:"column:c_status;not null;default:'active'" json:"status"`
-	Creator     string    `gorm:"column:c_creator;not null;default:''" json:"creator"`
-	CreateTime  time.Time `gorm:"column:c_ctime;type:datetime;default:CURRENT_TIMESTAMP" json:"create_time"`
-	ModifyTime  time.Time `gorm:"column:c_mtime;type:datetime;default:CURRENT_TIMESTAMP" json:"modify_time"`
+	ID          int    `gorm:"primaryKey;column:c_id;autoIncrement" json:"id"`
+	SecretID    string `gorm:"column:c_secret_id;not null" json:"secret_id"`
+	Name        string `gorm:"column:c_name;not null" json:"name"`
+	Description string `gorm:"column:c_description;not null;default:''" json:"description"`
+	Category    string `gorm:"column:c_category;not null" json:"category"`
+	Provider    string `gorm:"column:c_provider;not null;default:''" json:"provider"`
+	SecretType  string `gorm:"column:c_secret_type;not null;default:'api_key'" json:"secret_type"`
+	KeyID       string `gorm:"column:c_key_id;not null;default:''" json:"key_id"`
+	SecretValue string `gorm:"column:c_secret_value;not null" json:"secret_value"`
+	ExtraConfig string `gorm:"column:c_extra_config;not null;default:''" json:"extra_config"`
+	Status      string `gorm:"column:c_status;not null;default:'active'" json:"status"`
+	Creator     string `gorm:"column:c_creator;not null;default:''" json:"creator"`
+	CreateTime  int64  `gorm:"column:c_ctime;autoCreateTime:milli" json:"create_time"`
+	ModifyTime  int64  `gorm:"column:c_mtime;autoUpdateTime:milli" json:"modify_time"`
 }
 
 func (s *Secret) TableName() string {

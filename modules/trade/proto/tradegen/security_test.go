@@ -80,9 +80,6 @@ func TestTradeRPCUsesApprovedEnums(t *testing.T) {
 			"FILL_POLICY_UNSPECIFIED", "FILL_POLICY_GTC", "FILL_POLICY_IOC",
 			"FILL_POLICY_FOK",
 		},
-		"PositionSide": {
-			"POSITION_SIDE_UNSPECIFIED", "POSITION_SIDE_NET",
-		},
 		"OrderSide": {
 			"ORDER_SIDE_UNSPECIFIED", "ORDER_SIDE_BUY", "ORDER_SIDE_SELL",
 		},
@@ -133,7 +130,6 @@ func TestManualOrderRequestHasExactApprovedShape(t *testing.T) {
 		"order_type":         6,
 		"fill_policy":        7,
 		"side":               8,
-		"position_side":      9,
 		"quantity":           10,
 		"limit_price":        11,
 		"reason":             12,
@@ -354,7 +350,6 @@ func TestManualOrderValidation(t *testing.T) {
 			OrderType:        OrderType_ORDER_TYPE_MARKET,
 			FillPolicy:       FillPolicy_FILL_POLICY_UNSPECIFIED,
 			Side:             OrderSide_ORDER_SIDE_BUY,
-			PositionSide:     PositionSide_POSITION_SIDE_NET,
 			Quantity:         "1",
 			Reason:           "operator intervention",
 		}
@@ -395,7 +390,6 @@ func TestManualOrderValidation(t *testing.T) {
 		func(req *SubmitOrderReq) { req.OrderType = OrderType(99) },
 		func(req *SubmitOrderReq) { req.FillPolicy = FillPolicy(99) },
 		func(req *SubmitOrderReq) { req.Side = OrderSide(99) },
-		func(req *SubmitOrderReq) { req.PositionSide = PositionSide(99) },
 	} {
 		req := newMarketOrder()
 		mutate(req)

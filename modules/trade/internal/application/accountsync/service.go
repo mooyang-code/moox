@@ -189,6 +189,118 @@ func (s *Service) syncAccount(
 	return result, nil
 }
 
+// FetchStartupSnapshot 拉取会话启动所需的全量快照（账户、持仓、挂单、全量边界标的的近期成交），
+// 与 syncAccountLocked 共用同一套标的范围与成交拉取逻辑。checkAbort 非空时在每步交易所调用后检查私有流是否已断开。
+func (s *Service) FetchStartupSnapshot(
+	ctx context.Context,
+	account store.TradingAccountRecord,
+	adapter execution.ExecutionAdapter,
+	orderWindow time.Duration,
+	checkAbort func() error,
+) (Snapshot, error) {
+	abort := func() error {
+		if checkAbort != nil {
+			return checkAbort()
+		}
+		return nil
+	}
+	accountReadAt := s.now()
+	accountSnapshot, err := adapter.GetAccountSnapshot(ctx)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	if err := abort(); err != nil {
+		return Snapshot{}, err
+	}
+	positions, err := adapter.ListPositionSnapshots(ctx)
+	if err == nil {
+		positions, err = s.FilterIsolatedPositions(ctx, account.TradingAccountID, positions)
+	}
+	if err != nil {
+		return Snapshot{}, err
+	}
+	if err := abort(); err != nil {
+		return Snapshot{}, err
+	}
+	orders, err := adapter.ListOpenOrders(ctx)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	if err := abort(); err != nil {
+		return Snapshot{}, err
+	}
+	localOrders, err := s.Store.ListOrdersForAccount(
+		ctx,
+		account.SpaceID,
+		account.TradingAccountID,
+		s.now().Add(-orderWindow).UnixMilli(),
+	)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	instrumentRecords, err := s.Store.ListInstrumentsForAccount(ctx, account.TradingAccountID)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	symbols, err := s.BoundedFullSymbols(ctx, account, orders, localOrders, positions, instrumentRecords, accountSnapshot)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	fills, cursors, goneSymbols, err := s.fetchRecentFills(ctx, adapter, account.TradingAccountID, symbols, account.FillCursors, checkAbort)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	return Snapshot{
+		Fills:         fills,
+		Orders:        orders,
+		Positions:     positions,
+		Account:       accountSnapshot,
+		AccountReadAt: accountReadAt,
+		FillCursors:   cursors,
+		GoneSymbols:   goneSymbols,
+		Ready:         false,
+		Prices:        adapter,
+	}, nil
+}
+
+// fetchRecentFills 按标的列表拉取近期成交并推进游标；交易所确认标的不存在（已下架）时跳过并记录进 goneSymbols，游标原样保留。
+func (s *Service) fetchRecentFills(
+	ctx context.Context,
+	adapter execution.ExecutionAdapter,
+	tradingAccountID string,
+	symbols []exchange.SymbolKey,
+	baseCursors store.FillCursors,
+	checkAbort func() error,
+) ([]exchange.Fill, store.FillCursors, []exchange.SymbolKey, error) {
+	fills := make([]exchange.Fill, 0)
+	cursors := cloneCursors(baseCursors)
+	var goneSymbols []exchange.SymbolKey
+	for _, key := range symbols {
+		rows, cursor, listErr := adapter.ListRecentFills(ctx, key, cursors[key.String()])
+		if exchange.IsInstrumentNotFound(listErr) {
+			// 交易所确认标的不存在（已下架）：没有成交可拉，跳过这个标的，不让整次同步或启动失败。
+			// 成交游标原样保留：删掉的话标的一旦又查得到（误报、重新上市），币安会从 fromId=0 把全部历史成交重拉一遍。
+			// 提示和补不上的成交缺口由入账快照统一处理（见 Snapshot.GoneSymbols）。
+			log.WarnContextf(ctx, "标的 %s 在交易所已不存在，跳过成交查询：account=%s", key, tradingAccountID)
+			goneSymbols = append(goneSymbols, key)
+			continue
+		}
+		if listErr != nil {
+			return nil, nil, nil, listErr
+		}
+		if checkAbort != nil {
+			if err := checkAbort(); err != nil {
+				return nil, nil, nil, err
+			}
+		}
+		fills = append(fills, rows...)
+		if strings.TrimSpace(cursor) != "" {
+			cursors[key.String()] = cursor
+		}
+	}
+	return fills, cursors, goneSymbols, nil
+}
+
 func (s *Service) syncAccountLocked(
 	ctx context.Context,
 	tradingAccountID string,
@@ -262,27 +374,10 @@ func (s *Service) syncAccountLocked(
 		result, failErr := s.fail(ctx, account, err)
 		return result, maxDifference, failErr
 	}
-	fills := make([]exchange.Fill, 0)
-	cursors := cloneCursors(account.FillCursors)
-	var goneSymbols []exchange.SymbolKey
-	for _, key := range symbols {
-		rows, cursor, listErr := adapter.ListRecentFills(ctx, key, cursors[key.String()])
-		if exchange.IsInstrumentNotFound(listErr) {
-			// 交易所确认标的不存在（已下架）：没有成交可拉，跳过这个标的，不让整次同步失败。
-			// 未结束的单、成交缺口、成交游标、和交易所不一致的本地持仓都会把下架标的带进来，不跳过的话账户永远同步不过去。
-			// 成交游标原样保留：删掉的话标的一旦又查得到（误报、重新上市），币安会从 fromId=0 把全部历史成交重拉一遍。
-			// 提示和补不上的成交缺口由入账快照统一处理（见 Snapshot.GoneSymbols）；会话启动拉成交走的是同一套。
-			goneSymbols = append(goneSymbols, key)
-			continue
-		}
-		if listErr != nil {
-			result, failErr := s.fail(ctx, account, accountDependencyError(tradingAccountID, "list_fills", listErr))
-			return result, maxDifference, failErr
-		}
-		fills = append(fills, rows...)
-		if strings.TrimSpace(cursor) != "" {
-			cursors[key.String()] = cursor
-		}
+	fills, cursors, goneSymbols, listErr := s.fetchRecentFills(ctx, adapter, tradingAccountID, symbols, account.FillCursors, nil)
+	if listErr != nil {
+		result, failErr := s.fail(ctx, account, accountDependencyError(tradingAccountID, "list_fills", listErr))
+		return result, maxDifference, failErr
 	}
 
 	orders := append([]exchange.Order(nil), openOrders...)

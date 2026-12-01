@@ -35,7 +35,7 @@ func (r *AlertRepository) ListRecentEvents(ctx context.Context, limit int) ([]do
 // ListEventsSince 返回 since 之后（含）的告警事件，按时间升序；超过 limit 条时只保留最新的 limit 条。
 // spaces 为空表示不限空间。
 func (r *AlertRepository) ListEventsSince(ctx context.Context, spaces []string, since time.Time, limit int) ([]domain.AlertEvent, error) {
-	query := r.db.WithContext(ctx).Where("c_created_at >= ?", since.UTC())
+	query := r.db.WithContext(ctx).Where("c_created_at >= ?", domain.ToUnixMilli(since))
 	if len(spaces) > 0 {
 		query = query.Where("c_space_id IN ?", spaces)
 	}
@@ -54,7 +54,7 @@ func (r *AlertRepository) ListEventsSince(ctx context.Context, spaces []string, 
 func (r *AlertRepository) LatestTriggeredEventBefore(ctx context.Context, spaceID, checkID string, before time.Time) (*domain.AlertEvent, error) {
 	var event domain.AlertEvent
 	err := r.db.WithContext(ctx).
-		Where("c_space_id = ? AND c_check_id = ? AND c_event_type = ? AND c_created_at < ?", spaceID, checkID, domain.AlertEventTriggered, before.UTC()).
+		Where("c_space_id = ? AND c_check_id = ? AND c_event_type = ? AND c_created_at < ?", spaceID, checkID, domain.AlertEventTriggered, domain.ToUnixMilli(before)).
 		Order("c_created_at DESC, c_id DESC").
 		First(&event).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {

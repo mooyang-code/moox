@@ -30,33 +30,6 @@ func TestCreateTradingAccountRequiresValidDistinctMarkets(t *testing.T) {
 	}
 }
 
-func TestCreatePaperAccountMarginRulesFollowSwapInMarkets(t *testing.T) {
-	paper := func(margin, settlement string, markets ...string) *CreateTradingAccountReq {
-		return &CreateTradingAccountReq{
-			Name: "paper", Exchange: "binance", Markets: markets, SettlementAsset: settlement,
-			MarginMode: margin,
-			Paper:      &PaperConfig{InitialBalance: "1000", MakerFeeRate: "0", TakerFeeRate: "0", SlippageBps: "0"},
-		}
-	}
-	swap, spot := "swap", "spot"
-	if err := paper("", "USDT", spot, swap).Validate(); err != nil {
-		t.Fatalf("现货加合约、USDT 结算应合法：%v", err)
-	}
-	if err := paper("CROSS", "USDT", swap).Validate(); err != nil {
-		t.Fatalf("合约全仓应合法：%v", err)
-	}
-	for name, req := range map[string]*CreateTradingAccountReq{
-		"没有合约不能设保证金模式": paper("CROSS", "USDT", spot),
-		"合约必须全仓":       paper("ISOLATED", "USDT", swap),
-		"含合约必须 USDT":   paper("", "BTC", spot, swap),
-		"没有市场":         paper("", "USDT"),
-	} {
-		if err := req.Validate(); err == nil {
-			t.Errorf("%s: 应被拒绝", name)
-		}
-	}
-}
-
 func TestCreateLogicalAccountRequiresThreeValueEnvironment(t *testing.T) {
 	for _, env := range []AccountEnvironment{
 		AccountEnvironment_ACCOUNT_ENVIRONMENT_PAPER,
@@ -76,7 +49,7 @@ func TestCreateLogicalAccountRequiresThreeValueEnvironment(t *testing.T) {
 	}
 }
 
-func TestCreatePaperAccountSlippageAndOptionalFeesValidation(t *testing.T) {
+func TestCreatePaperAccountFormatBoundaries(t *testing.T) {
 	makeReq := func(maker, taker, slippage string) *CreateTradingAccountReq {
 		return &CreateTradingAccountReq{
 			Name: "paper", Exchange: "binance", Markets: []string{"spot"},
@@ -87,18 +60,17 @@ func TestCreatePaperAccountSlippageAndOptionalFeesValidation(t *testing.T) {
 		}
 	}
 	for name, req := range map[string]*CreateTradingAccountReq{
-		"费率滑点缺省按0":    makeReq("", "", ""),
-		"边界滑点9999.99": makeReq("0.0002", "0.0005", "9999.99"),
+		"费率滑点缺省按0": makeReq("", "", ""),
+		"合法非负小数格式": makeReq("0.0002", "0.0005", "10"),
 	} {
 		if err := req.Validate(); err != nil {
 			t.Errorf("%s 应通过：%v", name, err)
 		}
 	}
 	for name, req := range map[string]*CreateTradingAccountReq{
-		"滑点等于10000": makeReq("0", "0", "10000"),
-		"滑点大于10000": makeReq("0", "0", "10000.01"),
-		"负滑点":       makeReq("0", "0", "-1"),
-		"负费率":       makeReq("-0.001", "0", "0"),
+		"负滑点":   makeReq("0", "0", "-1"),
+		"负费率":   makeReq("-0.001", "0", "0"),
+		"非数字滑点": makeReq("0", "0", "abc"),
 	} {
 		if err := req.Validate(); err == nil {
 			t.Errorf("%s 应被拒绝", name)

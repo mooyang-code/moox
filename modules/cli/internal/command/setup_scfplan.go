@@ -11,6 +11,7 @@ import (
 	"github.com/mooyang-code/moox/modules/cli/internal/rpcclient"
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/topology"
 	collectorpb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
+	"github.com/mooyang-code/moox/packages/gatewayclient"
 )
 
 // setupSCFPlanSummary 是 Timer 采集计划在初始化里的结果：每个空间的代码包是否就绪。
@@ -99,7 +100,7 @@ func ensureSCFPlanPackages(ctx context.Context, manifest *topology.Config, packa
 }
 
 type adminSCFPlanPackages struct {
-	gateway rpcclient.GatewayForwarder
+	gateway gatewayclient.Invoker
 	// collectorRoot 是构建代码包用的 Collector 模块目录，取自这次安装的源目录，不看当前目录。
 	collectorRoot string
 }

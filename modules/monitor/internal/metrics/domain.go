@@ -1,15 +1,13 @@
 package metrics
 
-import "time"
-
 type MetricService struct {
-	ID          uint64    `gorm:"column:c_id;primaryKey"`
-	ServiceName string    `gorm:"column:c_service_name"`
-	InstanceID  string    `gorm:"column:c_instance_id"`
-	BootID      string    `gorm:"column:c_boot_id"`
-	NodeID      string    `gorm:"column:c_node_id"`
-	Version     string    `gorm:"column:c_version"`
-	LastSeenAt  time.Time `gorm:"column:c_last_seen_at"`
+	ID          uint64 `gorm:"column:c_id;primaryKey"`
+	ServiceName string `gorm:"column:c_service_name"`
+	InstanceID  string `gorm:"column:c_instance_id"`
+	BootID      string `gorm:"column:c_boot_id"`
+	NodeID      string `gorm:"column:c_node_id"`
+	Version     string `gorm:"column:c_version"`
+	LastSeenAt  int64  `gorm:"column:c_last_seen_at"`
 	// Readiness 是最近一次上报的就绪判断：ready、not_ready，空表示上报方没有就绪判断（云函数）。
 	Readiness      string `gorm:"column:c_readiness"`
 	NotReadyReason string `gorm:"column:c_not_ready_reason"`
@@ -17,9 +15,9 @@ type MetricService struct {
 	LifecycleJSON string `gorm:"column:c_lifecycle_json"`
 	// IsStale is derived on read from LastSeenAt; it is not stored.
 	IsStale bool `gorm:"-"`
-	// CreatedAt 是这次启动第一次上报的时间（写入时取上报时间），反复重启按它数。
-	CreatedAt time.Time `gorm:"column:c_ctime"`
-	UpdatedAt time.Time `gorm:"column:c_mtime"`
+	// CreatedAt 是这次启动第一次上报的时间（写入时取上报时间，Unix 毫秒），反复重启按它数。
+	CreatedAt int64 `gorm:"column:c_ctime;autoCreateTime:milli"`
+	UpdatedAt int64 `gorm:"column:c_mtime;autoUpdateTime:milli"`
 }
 
 func (MetricService) TableName() string { return "t_monitor_metric_services" }
@@ -39,24 +37,24 @@ type MetricSeries struct {
 	MetricName  string `gorm:"column:c_metric_name"`
 	MetricType  string `gorm:"column:c_metric_type"`
 	LabelsJSON  string `gorm:"column:c_labels_json"`
-	// LastSeenAt 是最近一次上报这条序列的时间；最新值只前进到更新的观测，ObservedAt 可能早于它。
-	LastSeenAt time.Time `gorm:"column:c_last_seen_at"`
+	// LastSeenAt 是最近一次上报这条序列的时间（Unix 毫秒）；最新值只前进到更新的观测，ObservedAt 可能早于它。
+	LastSeenAt int64 `gorm:"column:c_last_seen_at"`
 	// IsStale is derived on read from LastSeenAt; it is not stored.
-	IsStale         bool      `gorm:"-"`
-	Value           float64   `gorm:"column:c_value"`
-	ObservedAt      time.Time `gorm:"column:c_observed_at"`
-	IntervalSeconds int       `gorm:"column:c_interval_seconds"`
-	MessageID       string    `gorm:"column:c_message_id"`
-	CreatedAt       time.Time `gorm:"column:c_ctime"`
-	UpdatedAt       time.Time `gorm:"column:c_mtime"`
+	IsStale         bool    `gorm:"-"`
+	Value           float64 `gorm:"column:c_value"`
+	ObservedAt      int64   `gorm:"column:c_observed_at"`
+	IntervalSeconds int     `gorm:"column:c_interval_seconds"`
+	MessageID       string  `gorm:"column:c_message_id"`
+	CreatedAt       int64   `gorm:"column:c_ctime;autoCreateTime:milli"`
+	UpdatedAt       int64   `gorm:"column:c_mtime;autoUpdateTime:milli"`
 }
 
 func (MetricSeries) TableName() string { return "t_monitor_metric_series" }
 
 type MetricIngestMessage struct {
-	ID        uint64    `gorm:"column:c_id;primaryKey"`
-	MessageID string    `gorm:"column:c_message_id"`
-	ExpiresAt time.Time `gorm:"column:c_expires_at"`
+	ID        uint64 `gorm:"column:c_id;primaryKey"`
+	MessageID string `gorm:"column:c_message_id"`
+	ExpiresAt int64  `gorm:"column:c_expires_at"`
 }
 
 func (MetricIngestMessage) TableName() string { return "t_monitor_metric_ingest_messages" }

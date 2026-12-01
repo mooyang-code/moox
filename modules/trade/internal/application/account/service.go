@@ -73,7 +73,6 @@ type UpdateCommand struct {
 	Name               *string
 	CredentialSecretID *string
 	SettlementAsset    *string
-	MarginMode         *exchange.MarginMode
 	Status             *exchange.AccountStatus
 	// OrderRetentionDays 是模拟账户的订单保留天数（0 表示不清理），模拟账户创建后唯一能改的配置；实盘账户给了就拒绝。
 	OrderRetentionDays *int
@@ -150,7 +149,7 @@ func (s *Service) Update(
 	}
 	if current.ExecutionMode == string(exchange.ExecutionModePaper) {
 		if command.Name != nil || command.CredentialSecretID != nil ||
-			command.SettlementAsset != nil || command.MarginMode != nil ||
+			command.SettlementAsset != nil ||
 			(command.Status != nil && *command.Status != exchange.AccountStatusDisabled) {
 			return store.TradingAccountRecord{}, ErrPaperAccountImmutable
 		}
@@ -467,9 +466,6 @@ func applyUpdate(value *store.TradingAccountRecord, command UpdateCommand) {
 	}
 	if command.SettlementAsset != nil {
 		value.SettlementAsset = *command.SettlementAsset
-	}
-	if command.MarginMode != nil {
-		value.MarginMode = string(*command.MarginMode)
 	}
 	if command.Status != nil {
 		value.Status = string(*command.Status)

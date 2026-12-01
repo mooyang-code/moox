@@ -24,8 +24,8 @@ CREATE TABLE IF NOT EXISTS t_cashflows (
     -- CONFIRMED 计入净值、PENDING_REVIEW 待人工核对（不计入）、IGNORED 已忽略（不计入）
     c_status TEXT NOT NULL DEFAULT 'CONFIRMED',
     c_note TEXT NOT NULL DEFAULT '',
-    c_ctime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    c_mtime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
+    c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     CHECK (c_source IN (
         'MEMBER_JOIN', 'MEMBER_LEAVE', 'MEMBER_ENABLE', 'MEMBER_DISABLE', 'SETTINGS_ADJUST', 'MANUAL',
         'EXCHANGE_DEPOSIT', 'EXCHANGE_WITHDRAW', 'EXCHANGE_TRANSFER', 'JUMP_SUSPECT'
@@ -51,6 +51,6 @@ FOR EACH ROW
 WHEN NEW.c_mtime = OLD.c_mtime
 BEGIN
     UPDATE t_cashflows
-    SET c_mtime = CURRENT_TIMESTAMP
+    SET c_mtime = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)
     WHERE c_space_id = OLD.c_space_id AND c_cashflow_id = OLD.c_cashflow_id;
 END;

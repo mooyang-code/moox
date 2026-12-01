@@ -85,9 +85,8 @@ func invokeRPC(ctx context.Context, inv rpcInvocation) (json.RawMessage, error) 
 		return nil, err
 	}
 	defer gateway.Close()
-	client := &rpcclient.Client{Gateway: gateway, SpaceID: inv.SpaceID, HostID: inv.HostID}
 	var response json.RawMessage
-	if err := client.CallGatewayJSON(ctx, inv.Service, inv.Method, inv.Request, &response); err != nil {
+	if err := rpcclient.CallGatewayJSON(ctx, gateway, inv.SpaceID, inv.HostID, inv.Service, inv.Method, inv.Request, &response); err != nil {
 		return nil, err
 	}
 	return response, nil

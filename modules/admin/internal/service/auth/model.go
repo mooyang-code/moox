@@ -1,8 +1,6 @@
 package auth
 
 import (
-	"time"
-
 	appconfig "github.com/mooyang-code/moox/modules/admin/internal/config"
 )
 
@@ -20,14 +18,14 @@ type (
 
 // User 用户数据模型 (对应 t_users 表)。系统只有一个超级用户，没有角色、状态与个人资料。
 type User struct {
-	ID           int64      `gorm:"column:c_id;primaryKey;autoIncrement" json:"id"`
-	UserID       string     `gorm:"column:c_user_id;uniqueIndex;not null" json:"user_id"`
-	Username     string     `gorm:"column:c_username;uniqueIndex;not null" json:"username"`
-	PasswordHash string     `gorm:"column:c_password_hash;not null" json:"-"`
-	LastLoginAt  *time.Time `gorm:"column:c_last_login_at" json:"last_login_at"`
-	LastLoginIP  string     `gorm:"column:c_last_login_ip;default:''" json:"last_login_ip"`
-	CreatedAt    time.Time  `gorm:"column:c_ctime;default:CURRENT_TIMESTAMP" json:"created_at"`
-	UpdatedAt    time.Time  `gorm:"column:c_mtime;default:CURRENT_TIMESTAMP" json:"updated_at"`
+	ID           int64  `gorm:"column:c_id;primaryKey;autoIncrement" json:"id"`
+	UserID       string `gorm:"column:c_user_id;uniqueIndex;not null" json:"user_id"`
+	Username     string `gorm:"column:c_username;uniqueIndex;not null" json:"username"`
+	PasswordHash string `gorm:"column:c_password_hash;not null" json:"-"`
+	LastLoginAt  *int64 `gorm:"column:c_last_login_at" json:"last_login_at"`
+	LastLoginIP  string `gorm:"column:c_last_login_ip;default:''" json:"last_login_ip"`
+	CreatedAt    int64  `gorm:"column:c_ctime;autoCreateTime:milli" json:"created_at"`
+	UpdatedAt    int64  `gorm:"column:c_mtime;autoUpdateTime:milli" json:"updated_at"`
 }
 
 func (u *User) TableName() string { return "t_users" }
