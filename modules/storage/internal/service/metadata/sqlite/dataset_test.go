@@ -312,3 +312,38 @@ func TestDatasetCreatedAtSurvivesUpdates(t *testing.T) {
 		}
 	}
 }
+
+// UpsertDataset 更新已有数据集和列在同一事务内：任一列校验失败时整笔回滚，数据集名称与修订号保持不变。
+func TestUpsertDatasetRollsBackDatasetUpdateWhenColumnUpdateFails(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t, ctx)
+	seedDatasetParents(t, ctx, store)
+	created, err := store.CreateDataset(ctx, &pb.Dataset{
+		SpaceId: "space", DatasetId: "dataset", DataSourceId: "source",
+		Name: "Original", DataKind: pb.DataKind_DATA_KIND_TIME_SERIES, Frequency: "1m",
+	}, &pb.DatasetColumn{
+		ColumnName: "close", ValueType: pb.FieldValueType_FIELD_VALUE_TYPE_DOUBLE, DisplayName: "收盘价",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = store.UpsertDataset(ctx, &pb.Dataset{
+		SpaceId: "space", DatasetId: "dataset", DataSourceId: "source",
+		Name: "Renamed", DataKind: pb.DataKind_DATA_KIND_TIME_SERIES, Frequency: "1m",
+	}, &pb.DatasetColumn{
+		ColumnName: "close", ValueType: pb.FieldValueType_FIELD_VALUE_TYPE_STRING, DisplayName: "改类型应失败",
+	})
+	if err == nil {
+		t.Fatal("expected UpsertDataset to fail on column type change")
+	}
+
+	after, err := store.GetDataset(ctx, "space", "dataset")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.GetName() != "Original" || after.GetRevision() != created.GetRevision() {
+		t.Fatalf("dataset was partially updated despite column failure: name=%q rev=%d, want %q rev=%d",
+			after.GetName(), after.GetRevision(), "Original", created.GetRevision())
+	}
+}

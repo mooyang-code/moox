@@ -7,7 +7,10 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/mooyang-code/moox/modules/storage/internal/service/viewindex"
 	pb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
@@ -149,4 +152,72 @@ func TestDataViewSupportsTimeRangeAndTextOnlyQueries(t *testing.T) {
 
 func successRetInfo() *pb.RetInfo {
 	return &pb.RetInfo{Code: pb.ErrorCode_SUCCESS}
+}
+
+type closableTestEngine struct {
+	*queryEngine
+	closed  atomic.Int32
+	onClose func()
+}
+
+func (e *closableTestEngine) Close() error {
+	e.closed.Add(1)
+	if e.onClose != nil {
+		e.onClose()
+	}
+	return nil
+}
+
+// Close 必须先停止 Follow、维护回填与每分钟定时任务，再关闭底层引擎（DuckDB/Bleve），且支持重复调用。
+func TestServiceCloseStopsBackgroundBeforeClosingEngines(t *testing.T) {
+	var mu sync.Mutex
+	var eventsOrder []string
+	record := func(event string) {
+		mu.Lock()
+		eventsOrder = append(eventsOrder, event)
+		mu.Unlock()
+	}
+
+	bgStopped := atomic.Bool{}
+	engine := &closableTestEngine{
+		queryEngine: &queryEngine{},
+		onClose: func() {
+			if !bgStopped.Load() {
+				t.Errorf("engine closed before background tasks stopped")
+			}
+			record("engine_closed")
+		},
+	}
+	svc := newTestService(map[string]viewindex.Engine{"duckdb": engine})
+	svc.stopFollow = &backgroundStop{fn: func() {
+		time.Sleep(10 * time.Millisecond)
+		bgStopped.Store(true)
+		record("follow_stopped")
+	}}
+	svc.stopMaintainer = &backgroundStop{fn: func() { record("maintainer_stopped") }}
+	svc.stopMinuteTasks = &backgroundStop{fn: func() { record("minute_stopped") }}
+
+	if err := svc.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if engine.closed.Load() != 1 {
+		t.Fatalf("engine close count = %d, want 1", engine.closed.Load())
+	}
+	mu.Lock()
+	if len(eventsOrder) != 4 || eventsOrder[len(eventsOrder)-1] != "engine_closed" {
+		t.Fatalf("unexpected shutdown order: %v", eventsOrder)
+	}
+	mu.Unlock()
+
+	// 真实 DuckDB + Bleve 实例经 New 打开后 Close 应无报错且可重复调用。
+	realSvc, err := New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := realSvc.Close(); err != nil {
+		t.Fatalf("realSvc.Close #1: %v", err)
+	}
+	if err := realSvc.Close(); err != nil {
+		t.Fatalf("realSvc.Close #2: %v", err)
+	}
 }

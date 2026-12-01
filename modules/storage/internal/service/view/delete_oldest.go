@@ -68,7 +68,20 @@ func (s *Service) StartMinuteTasks(ctx context.Context, opts DeleteOldestOptions
 			}
 		}
 	}()
-	return func() { cancel(); <-done }
+	var handle *backgroundStop
+	handle = &backgroundStop{fn: func() {
+		cancel()
+		<-done
+		s.mu.Lock()
+		if s.stopMinuteTasks == handle {
+			s.stopMinuteTasks = nil
+		}
+		s.mu.Unlock()
+	}}
+	s.mu.Lock()
+	s.stopMinuteTasks = handle
+	s.mu.Unlock()
+	return handle.stop
 }
 
 // nextDeleteOldestTick 返回 now 之后最近的“某分钟第 10 秒”。

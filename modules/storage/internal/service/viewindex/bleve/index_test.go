@@ -306,3 +306,69 @@ func TestStatTreatsDirectoryWithoutMetaAsHalfPrepared(t *testing.T) {
 		t.Fatalf("半成品应能删除，stat err=%v", err)
 	}
 }
+
+func TestBleveRoundTripsJSONAndBytesAndAllowsConcurrentQueries(t *testing.T) {
+	ctx := context.Background()
+	index, err := Open(Options{Path: filepath.Join(t.TempDir(), "bleve")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer index.Close()
+	schema := viewindex.ViewIndexSchema{
+		SpaceID: "s", DatasetID: "records", ViewVersion: 1, Engine: "bleve", SchemaHash: "hash",
+		Columns: []*viewindex.Column{
+			{ColumnName: "payload", ValueType: pb.FieldValueType_FIELD_VALUE_TYPE_JSON},
+			{ColumnName: "raw", ValueType: pb.FieldValueType_FIELD_VALUE_TYPE_BYTES},
+		},
+	}
+	if err := index.Prepare(ctx, "idx", schema); err != nil {
+		t.Fatal(err)
+	}
+	row := viewindex.RowWrite{
+		Key: viewindex.RowKey{Key: &pb.RowKey{SpaceId: "s", DatasetId: "records", Kind: &pb.RowKey_Record{Record: &pb.RecordRowKey{RecordId: "r1", Version: "1"}}}},
+		Fields: []*pb.FieldValue{
+			{FieldId: "payload", Value: &pb.TypedValue{Value: &pb.TypedValue_JsonValue{JsonValue: `{"k":"v"}`}}},
+			{FieldId: "raw", Value: &pb.TypedValue{Value: &pb.TypedValue_BytesValue{BytesValue: []byte("hello-bytes")}}},
+		},
+	}
+	if err := index.Write(ctx, "idx", viewindex.ViewIndexWriteBatch{RowWrites: []viewindex.RowWrite{row}, ViewRevision: 1, ViewSchemaHash: "hash", WriteMode: viewindex.LiveWrite}); err != nil {
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	errCh := make(chan error, 8)
+	for g := 0; g < 8; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for n := 0; n < 10; n++ {
+				rows, _, err := index.Query(ctx, "idx", viewindex.QuerySpec{Limit: 10})
+				if err != nil {
+					errCh <- err
+					return
+				}
+				if len(rows) != 1 || len(rows[0].GetFields()) != 2 {
+					errCh <- os.ErrInvalid
+					return
+				}
+				got := make(map[string]*pb.TypedValue, 2)
+				for _, f := range rows[0].GetFields() {
+					got[f.GetFieldId()] = f.GetValue()
+				}
+				if _, ok := got["payload"].GetValue().(*pb.TypedValue_JsonValue); !ok || got["payload"].GetJsonValue() != `{"k":"v"}` {
+					errCh <- os.ErrInvalid
+					return
+				}
+				if _, ok := got["raw"].GetValue().(*pb.TypedValue_BytesValue); !ok || string(got["raw"].GetBytesValue()) != "hello-bytes" {
+					errCh <- os.ErrInvalid
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatalf("concurrent Query failed: %v", err)
+	}
+}

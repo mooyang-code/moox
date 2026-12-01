@@ -256,18 +256,11 @@ func (s *Store) ApplyTagSnapshot(ctx context.Context, spaceID, tagID string, ite
 		n, _ = res.RowsAffected()
 		result.Inactivated = int(n)
 	}
-	if mode == metadatastore.TagModeManual {
-		// A probing snapshot can only change existing manual members.
-		for _, item := range items {
-			if item == nil {
-				continue
-			}
-			_, _ = tx.ExecContext(ctx, `UPDATE t_subject_tags SET c_status = 'active', c_inactive_at = '' WHERE c_space_id = ? AND c_tag_id = ? AND c_subject_id = ?`, spaceID, tagID, item.GetSubjectId())
-		}
-	}
 	return result, tx.Commit()
 }
 
+// UpdateSubjectAttributes 合并更新标的属性与名称。仅在属性或名称实际变化时执行 UPDATE，
+// 避免值未变化仍触发 t_subjects 的修订号触发器造成下游缓存白白重算。
 func (s *Store) UpdateSubjectAttributes(ctx context.Context, spaceID string, items []*pb.SubjectAttributes) (int, int, error) {
 	tx, err := beginImmediate(ctx, s.db)
 	if err != nil {
@@ -276,12 +269,17 @@ func (s *Store) UpdateSubjectAttributes(ctx context.Context, spaceID string, ite
 	defer tx.Rollback()
 	updated, skipped := 0, 0
 	for _, item := range items {
-		if item == nil || strings.TrimSpace(item.GetSubjectId()) == "" {
+		if item == nil {
+			skipped++
+			continue
+		}
+		subjectID := strings.TrimSpace(item.GetSubjectId())
+		if subjectID == "" {
 			skipped++
 			continue
 		}
 		var raw string
-		if err := tx.QueryRowContext(ctx, `SELECT c_item_json FROM t_subjects WHERE c_space_id = ? AND c_subject_id = ?`, spaceID, item.GetSubjectId()).Scan(&raw); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT c_item_json FROM t_subjects WHERE c_space_id = ? AND c_subject_id = ?`, spaceID, subjectID).Scan(&raw); err != nil {
 			if err == sql.ErrNoRows {
 				skipped++
 				continue
@@ -292,20 +290,29 @@ func (s *Store) UpdateSubjectAttributes(ctx context.Context, spaceID string, ite
 		if err := unmarshalOptions.Unmarshal([]byte(raw), subject); err != nil {
 			return 0, 0, err
 		}
+		changed := false
 		for key, value := range item.GetAttributes() {
 			if subject.Attributes == nil {
 				subject.Attributes = map[string]string{}
 			}
-			subject.Attributes[key] = value
+			if prev, exists := subject.Attributes[key]; !exists || prev != value {
+				subject.Attributes[key] = value
+				changed = true
+			}
 		}
-		if strings.TrimSpace(item.GetName()) != "" {
-			subject.Name = strings.TrimSpace(item.GetName())
+		if name := strings.TrimSpace(item.GetName()); name != "" && name != subject.GetName() {
+			subject.Name = name
+			changed = true
+		}
+		if !changed {
+			skipped++
+			continue
 		}
 		encoded, err := marshal(subject)
 		if err != nil {
 			return 0, 0, err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE t_subjects SET c_name = ?, c_item_json = ? WHERE c_space_id = ? AND c_subject_id = ?`, subject.GetName(), encoded, spaceID, item.GetSubjectId()); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE t_subjects SET c_name = ?, c_item_json = ? WHERE c_space_id = ? AND c_subject_id = ?`, subject.GetName(), encoded, spaceID, subjectID); err != nil {
 			return 0, 0, err
 		}
 		updated++

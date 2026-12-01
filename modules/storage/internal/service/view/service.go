@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -49,6 +50,26 @@ type Service struct {
 	maintenance MaintenanceOptions
 	// buildMu 让首次建索引与断档重建一个接一个进行，不同时压在 Primary 上。
 	buildMu sync.Mutex
+	// stopFollow、stopMaintainer、stopMinuteTasks 记下各后台循环的停止函数，供 Close 停机收尾时先停后台再关引擎。
+	stopFollow      *backgroundStop
+	stopMaintainer  *backgroundStop
+	stopMinuteTasks *backgroundStop
+}
+
+type backgroundStop struct {
+	once sync.Once
+	fn   func()
+}
+
+func (b *backgroundStop) stop() {
+	if b == nil {
+		return
+	}
+	b.once.Do(func() {
+		if b.fn != nil {
+			b.fn()
+		}
+	})
 }
 
 // datasetRef 是一个 View 的身份：空间与数据集。
@@ -255,9 +276,46 @@ func New(root string) (*Service, error) {
 	if err == nil {
 		engines["duckdb"] = duckdbEngine
 	} else if !viewduckdb.IsUnavailable(err) {
+		_ = bleveEngine.Close()
 		return nil, fmt.Errorf("open duckdb view indexes: %w", err)
 	}
 	return &Service{engines: engines, views: make(map[datasetRef]*viewRuntime), metrics: observability.DefaultViewMetrics}, nil
+}
+
+// Close 停止 Follow、维护回填与每分钟定时任务，再关闭底层索引引擎（DuckDB 停用量日志协程并落盘关闭、Bleve 关闭句柄）。
+func (s *Service) Close() error {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	stops := []*backgroundStop{s.stopMinuteTasks, s.stopMaintainer, s.stopFollow}
+	s.stopMinuteTasks = nil
+	s.stopMaintainer = nil
+	s.stopFollow = nil
+	s.mu.Unlock()
+
+	var wg sync.WaitGroup
+	for _, stop := range stops {
+		if stop == nil {
+			continue
+		}
+		wg.Add(1)
+		go func(stop *backgroundStop) {
+			defer wg.Done()
+			stop.stop()
+		}(stop)
+	}
+	wg.Wait()
+
+	var result error
+	for _, engine := range s.engines {
+		closer, ok := engine.(io.Closer)
+		if !ok {
+			continue
+		}
+		result = errors.Join(result, closer.Close())
+	}
+	return result
 }
 
 // SetMetrics replaces the aggregate view metrics sink. It is intended for
