@@ -6,6 +6,7 @@
 只用标准库，以只读方式打开数据库，不写任何东西。
 """
 import datetime
+import math
 import os
 import sqlite3
 import sys
@@ -16,9 +17,12 @@ NO_DATA_AFTER = datetime.timedelta(minutes=2)
 
 
 def parse(ts):
-    if isinstance(ts, bool) or not isinstance(ts, (int, float)) or ts <= 0:
+    if isinstance(ts, bool) or not isinstance(ts, (int, float)) or not math.isfinite(ts) or ts <= 0:
         return None
-    return datetime.datetime.fromtimestamp(ts / 1000.0, tz=datetime.timezone.utc)
+    try:
+        return datetime.datetime.fromtimestamp(ts / 1000.0, tz=datetime.timezone.utc)
+    except (OverflowError, OSError, ValueError):
+        return None
 
 
 def ago(ts, now):

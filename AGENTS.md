@@ -24,7 +24,7 @@
   - 已无调用方的孤立函数、方法、类、常量
 
 **数据库 Schema 格式规范**
-- **适用范围**：所有 `modules/*/schema/*.sql` 文件；SQLite 方言和具体排版以 `modules/storage/schema/metadata.sql` 为基准
+- **适用范围**：所有 `modules/*/schema/*.sql` 文件（含 `modules/cli/internal/seriesimport/schema/importer.sql`）；SQLite 方言和具体排版以 `modules/storage/schema/metadata.sql` 为基准
 - **关键字与缩进**：SQL 关键字大写，使用 4 个空格缩进，不使用 Tab，不保留行尾空白，文件以单个换行结尾
 - **表定义**：`CREATE TABLE` 的左括号留在声明行；每个字段和表级约束独占一行；字段在前，`CHECK`、`FOREIGN KEY`、`UNIQUE`、`PRIMARY KEY` 等表级约束在后；除最后一项外均以逗号结尾
 - **括号与逗号**：对象名或约束关键字与左括号之间保留一个空格，例如 `t_table (c_id)`、`PRIMARY KEY (c_id)`、`REFERENCES t_table (c_id)`；逗号后保留一个空格
