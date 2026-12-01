@@ -56,7 +56,9 @@ describe("A 股模拟账户", () => {
     expect(validateStep({ ...form, markets: ["spot"] }, 2)).toContain("只能开通股票");
     expect(validateStep({ ...form, settlementAsset: "USDT" }, 2)).toContain("CNY");
     expect(validateStep({ ...form, kind: "testnet", secretId: "s" }, 1)).toContain("QMT");
-    expect(validateStep({ ...createDefaultForm(), name: "b", markets: ["equity"] }, 2)).toContain("只能在 A 股、港股场所开通");
+    expect(validateStep({ ...createDefaultForm(), name: "b", markets: ["equity"] }, 2)).toContain(
+      "只能在A 股、港股、美股场所开通"
+    );
   });
 });
 
@@ -105,6 +107,26 @@ describe("港股模拟账户", () => {
     expect(validateStep({ ...form, markets: ["spot"] }, 2)).toContain("港股只能开通股票");
     expect(validateStep({ ...form, settlementAsset: "CNY" }, 2)).toContain("港股按港元（HKD）结算");
     expect(validateStep({ ...form, kind: "prod", secretId: "s" }, 1)).toContain("港股只支持模拟盘");
+  });
+});
+
+describe("美股模拟账户", () => {
+  it("选美股后市场固定为股票、美元结算、默认 10 万美元、佣金 0.01%，请求带美股场所", () => {
+    const form = { ...createDefaultForm(), name: "美股模拟", exchange: "usstock" as const };
+    applyExchangeDefaults(form);
+    expect(form.markets).toEqual(["equity"]);
+    expect(form.settlementAsset).toBe("USD");
+    expect(defaultFees(["equity"], "usstock")).toEqual({ maker: "0.0001", taker: "0.0001" });
+    expect(validateStep(form, 1)).toBe("");
+    expect(validateStep(form, 2)).toBe("");
+    expect(buildPaperRequest(form)).toMatchObject({
+      exchange: "usstock",
+      markets: ["equity"],
+      settlement_asset: "USD",
+      paper: { initial_balance: "100000", maker_fee_rate: "0.0001", taker_fee_rate: "0.0001" }
+    });
+    expect(validateStep({ ...form, settlementAsset: "USDT" }, 2)).toContain("美股按美元（USD）结算");
+    expect(validateStep({ ...form, kind: "prod", secretId: "s" }, 1)).toContain("美股只支持模拟盘");
   });
 });
 

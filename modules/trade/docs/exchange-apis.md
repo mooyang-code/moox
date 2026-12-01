@@ -2,7 +2,7 @@
 
 Trade 应用层只依赖统一 `execution.ExecutionAdapter`；行情和账户事件分别通过
 `execution.MarketDataSource`、`execution.AccountEventSource` 注入。Binance 和 OKX 的
-REST/WebSocket 差异在各自适配器内完成，不进入应用层。本文记录当前仓库的调用映射，不声明交易所最新接口规范；实现分别在 `internal/exchange/binance/` 与 `internal/exchange/okx/`。A 股、港股只有模拟盘：`internal/exchange/ashare/`、`hkex/`、`stockfeed/` 只提供公共行情（腾讯快照）、交易时段和标的列表，没有下单接口，不在本文范围。
+REST/WebSocket 差异在各自适配器内完成，不进入应用层。本文记录当前仓库的调用映射，不声明交易所最新接口规范；实现分别在 `internal/exchange/binance/` 与 `internal/exchange/okx/`。A 股、港股、美股只有模拟盘：`internal/exchange/ashare/`、`hkex/`、`usstock/`、`stockfeed/` 只提供公共行情（腾讯快照）、交易时段和标的列表，没有下单接口，不在本文范围。
 
 ## 公共能力
 

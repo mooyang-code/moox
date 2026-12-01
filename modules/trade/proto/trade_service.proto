@@ -8,7 +8,7 @@ option go_package = "github.com/mooyang-code/moox/modules/trade/proto/tradegen;t
 
 // Decimal values are encoded as strings. Timestamps are Unix milliseconds.
 
-// 交易所字段（exchange）是小写文本：binance、okx、ashare（A 股）、hkex（港股，只有模拟盘）。
+// 交易所字段（exchange）是小写文本：binance、okx、ashare（A 股）、hkex（港股，只有模拟盘）、usstock（美股，只有模拟盘）。
 // 市场类型字段（market_type、markets）是小写文本：spot 现货、swap 永续、equity 股票。
 // 标的 ID 后缀（BTC-USDT-SPOT、BTC-USDT-SWAP）与交易所代码（exchange_symbol）是原文，不随市场类型的写法变。
 

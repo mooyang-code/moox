@@ -283,7 +283,7 @@ watch(
   () => form.kind,
   () => {
     form.secretId = "";
-    // 股票场所（A 股、港股）只开放模拟盘：换成测试网、生产环境时回到币安
+    // 股票场所（A 股、港股、美股）只开放模拟盘：换成测试网、生产环境时回到币安
     if (form.kind !== "paper" && stockExchangeOf(form)) {
       form.exchange = "binance";
       applyExchangeDefaults(form);

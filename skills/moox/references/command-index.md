@@ -274,7 +274,7 @@
 | `setup operator` | 准备这台电脑的操作身份：生成 moox-cli 的签名私钥；--register 把公钥登记到已经装好的控制机 |
 | `setup package-components` | 按服务目录把编译好的 Linux 二进制打成每个组件一个包（发布脚本用） |
 | `setup restart` | 重启一个组件（systemctl --user restart；已被停用的组件会被拉起但不恢复开机自启，要恢复用 start-component）（默认只预览） |
-| `setup start` | 启动一个空间：启用采集任务，导入默认因子任务，创建默认示例策略；部署了 Trade 时 crypto、A 股、港股的示例挂默认模拟组合并直接按目标下单，美股只建观察示例 |
+| `setup start` | 启动一个空间：启用采集任务，导入默认因子任务，创建默认示例策略；部署了 Trade 时 crypto、A 股、港股、美股的示例挂默认模拟组合并直接按目标下单 |
 | `setup start-component` | 恢复一个被停掉的组件并开机自启（systemctl --user enable --now）（默认只预览） |
 | `setup status` | 只读查看各主机的部署状态：version.json 里的版本，以及每个组件的用户服务是否在运行 |
 | `setup stop` | 临时停掉一个组件并不再开机自启（systemctl --user disable --now）；不改登记，下次部署按 moox.toml 的声明重新拉起，长期停用写进 [deployments_disabled]（默认只预览） |

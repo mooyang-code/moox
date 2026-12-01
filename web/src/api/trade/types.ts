@@ -7,8 +7,8 @@ export interface RetInfo {
   msg: string;
 }
 
-/** 交易所：binance 币安、okx OKX、ashare A 股、hkex 港股（接口里的小写文本） */
-export type Exchange = "binance" | "okx" | "ashare" | "hkex";
+/** 交易所：binance 币安、okx OKX、ashare A 股、hkex 港股、usstock 美股（接口里的小写文本） */
+export type Exchange = "binance" | "okx" | "ashare" | "hkex" | "usstock";
 /** 市场：spot 现货、swap 永续、equity 股票（接口里的小写文本） */
 export type MarketType = "spot" | "swap" | "equity";
 

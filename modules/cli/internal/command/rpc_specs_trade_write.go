@@ -96,7 +96,7 @@ func init() {
 
 		// ---- 模拟账户 ----
 		rpcSpec{Path: []string{"trade", "paper", "create"}, Destructive: true, Short: "新建模拟账户（与实盘建户一致，需另行加入组合；默认只预览，--yes 才执行）", Service: tradeConsole, Method: "CreateTradingAccount",
-			Flags: []rpcFlag{reqFlag("account-name", "name", "模拟账户名称"), reqFlag("exchange", "exchange", "模拟的交易所（binance、okx、ashare 或 hkex）"),
+			Flags: []rpcFlag{reqFlag("account-name", "name", "模拟账户名称"), reqFlag("exchange", "exchange", "模拟的交易所（binance、okx、ashare、hkex 或 usstock）"),
 				{Name: "markets", Field: "markets", Kind: rpcJSON, Required: true, Usage: "开通的市场，JSON 数组，如 [\"swap\"]"}, usdt,
 				strFlag("margin-mode", "margin_mode", "保证金模式（开永续时写 CROSS）"), reqFlag("initial-balance", "paper.initial_balance", "初始资金"),
 				{Name: "maker-fee-rate", Field: "paper.maker_fee_rate", Kind: rpcString, Default: "0.0002", Usage: "挂单费率"},
