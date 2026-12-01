@@ -34,12 +34,28 @@ func TestInvokeCheckedAndHasRetCode(t *testing.T) {
 			out.RetInfo = nil
 		case "not_found":
 			out.RetInfo = &commonpb.RetInfo{Code: commonpb.ErrorCode_NOT_FOUND, Msg: "missing"}
+		case "blank_msg":
+			out.RetInfo = &commonpb.RetInfo{Code: commonpb.ErrorCode_CONFLICT, Msg: "   "}
 		case "transport":
 			return errors.New("connection refused")
 		}
 		return nil
 	})
 	client := &Client{Gateway: gw, SpaceID: "crypto", HostID: "control"}
+
+	var invoked bool
+	guardGW := stubInvoker(func(context.Context, string, string, any, any) error {
+		invoked = true
+		return nil
+	})
+	err = InvokeChecked(context.Background(), guardGW, collectMgrService, "nil_rsp", &collectorpb.ListCloudAccountsReq{}, nil)
+	require.ErrorContains(t, err, "response message is nil")
+	assert.False(t, invoked, "nil rsp 必须在调用底层网关前拦截")
+
+	var typedNilRsp *collectorpb.ListCloudAccountsRsp
+	err = InvokeChecked(context.Background(), guardGW, collectMgrService, "typed_nil_rsp", &collectorpb.ListCloudAccountsReq{}, typedNilRsp)
+	require.ErrorContains(t, err, "response message is nil")
+	assert.False(t, invoked, "typed-nil rsp 必须在调用底层网关前拦截")
 
 	require.NoError(t, client.InvokeChecked(context.Background(), collectMgrService, "ok", &collectorpb.ListCloudAccountsReq{}, &collectorpb.ListCloudAccountsRsp{}))
 	assert.Equal(t, "crypto", gotMeta.SpaceID)
@@ -52,6 +68,10 @@ func TestInvokeCheckedAndHasRetCode(t *testing.T) {
 	require.True(t, HasRetCode(err, commonpb.ErrorCode_NOT_FOUND))
 	require.True(t, HasRetCode(fmt.Errorf("wrapped: %w", err), commonpb.ErrorCode_NOT_FOUND))
 	require.False(t, HasRetCode(err, commonpb.ErrorCode_CONFLICT))
+
+	err = client.InvokeChecked(context.Background(), collectMgrService, "blank_msg", &collectorpb.ListCloudAccountsReq{}, &collectorpb.ListCloudAccountsRsp{})
+	require.True(t, HasRetCode(err, commonpb.ErrorCode_CONFLICT))
+	require.Equal(t, "blank_msg: CONFLICT (code 14)", err.Error())
 
 	err = client.InvokeChecked(context.Background(), collectMgrService, "transport", &collectorpb.ListCloudAccountsReq{}, &collectorpb.ListCloudAccountsRsp{})
 	require.ErrorContains(t, err, "connection refused")
