@@ -1,24 +1,36 @@
 <template>
   <div class="moox-page tx-blocked">
     <div class="moox-inner">
-      <h2 class="page-title">下架名单</h2>
-      <div class="list-toolbar">
-        <span class="tx-muted">全局生效，不分环境和空间：名单里的标的只减不增，不能交易时整项跳过；时间按 UTC 显示。</span>
-        <span class="spacer" />
-        <a-button aria-label="手工登记下架" @click="dialogVisible = true">手工登记下架</a-button>
-        <a-button :loading="loading" aria-label="刷新下架名单" @click="load">
-          <template #icon><icon-refresh /></template>
-          刷新
-        </a-button>
+      <div class="page-head">
+        <div>
+          <h2 class="page-title">下架名单</h2>
+          <p class="tx-muted page-desc">全局生效，不分环境和空间：名单里的标的只减不增，不能交易时整项跳过；时间按 UTC 显示。</p>
+        </div>
+        <a-space wrap>
+          <a-button :loading="loading" aria-label="刷新下架名单" @click="load">
+            <template #icon><icon-refresh /></template>
+            刷新
+          </a-button>
+          <a-button type="primary" aria-label="手工登记下架" @click="dialogVisible = true">
+            <template #icon><icon-plus /></template>
+            手工登记下架
+          </a-button>
+        </a-space>
       </div>
       <a-alert v-if="loadError" type="error" class="alert">{{ loadError }}</a-alert>
 
-      <h3 class="section-title">下架处理</h3>
+      <div class="section-head">
+        <h3 class="section-title">下架处理</h3>
+        <span class="tx-muted">
+          <template v-if="activeCount">进行中 {{ activeCount }} 条 · </template>共 {{ delists.length }} 条
+        </span>
+      </div>
       <p class="tx-muted section-note">
         Trade 收到下架后立即禁止买入，下架前 24 小时、2 小时各规划一轮清仓（只平策略持有的部分），下架后 10
-        分钟核对。进行中的记录每 30 秒刷新。
+        分钟核对。进行中的记录每 30 秒刷新；点一行查看清仓明细。
       </p>
       <a-table
+        ref="delistTable"
         :bordered="{ cell: true }"
         size="small"
         row-key="delist_id"
@@ -27,7 +39,9 @@
         :pagination="false"
         :scroll="{ x: DELIST_WIDTH }"
         :expandable="{ width: 40 }"
-        :row-class="(record: DelistRecord) => (record.delist_id === highlighted ? 'is-highlighted' : '')"
+        v-model:expanded-keys="expandedKeys"
+        :row-class="delistRowClass"
+        @row-click="toggleDelist"
       >
         <template #columns>
           <a-table-column title="标的" :width="200">
@@ -75,7 +89,10 @@
         <template #empty>没有下架处理记录。</template>
       </a-table>
 
-      <h3 class="section-title">名单</h3>
+      <div class="section-head">
+        <h3 class="section-title">名单</h3>
+        <span class="tx-muted">{{ rows.length }} 个标的禁止买入</span>
+      </div>
       <BlockedTab :rows="rows" :loading="loading" @changed="load" @locate="locate" />
     </div>
     <DelistDialog v-model:visible="dialogVisible" @registered="load" />
@@ -83,7 +100,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref } from "vue";
 import { useRouter } from "vue-router";
 import { tradingAccountDetailPath } from "@/router/links";
 import TimeText from "@/components/time-text/index.vue";
@@ -114,7 +131,24 @@ const dialogVisible = ref(false);
 const highlighted = ref("");
 const requests = createLatestRequestGuard();
 
-const hasActive = computed(() => delists.value.some(item => item.status === "ACTIVE"));
+const delistTable = ref<{ $el: HTMLElement }>();
+const expandedKeys = ref<string[]>([]);
+
+const activeCount = computed(() => delists.value.filter(item => item.status === "ACTIVE").length);
+const hasActive = computed(() => activeCount.value > 0);
+
+function delistRowClass(record: DelistRecord): string {
+  return record.delist_id === highlighted.value ? "delist-row is-highlighted" : "delist-row";
+}
+
+/** 点一行展开或收起清仓明细；点到行里的链接、按钮时不处理。 */
+function toggleDelist(record: DelistRecord, event: Event) {
+  if ((event.target as HTMLElement).closest(".arco-link, a, button, .arco-table-expand-btn")) return;
+  const key = record.delist_id;
+  expandedKeys.value = expandedKeys.value.includes(key)
+    ? expandedKeys.value.filter(item => item !== key)
+    : [...expandedKeys.value, key];
+}
 
 async function load() {
   const request = requests.begin();
@@ -132,9 +166,12 @@ async function load() {
   }
 }
 
-/** 名单里的“下架记录”点过来：高亮上段对应的记录。 */
-function locate(delistId: string) {
+/** 名单里的“下架记录”点过来：高亮并展开上段对应的记录，滚动到它。 */
+async function locate(delistId: string) {
   highlighted.value = delistId;
+  if (!expandedKeys.value.includes(delistId)) expandedKeys.value = [...expandedKeys.value, delistId];
+  await nextTick();
+  delistTable.value?.$el?.querySelector(".is-highlighted")?.scrollIntoView({ block: "center", behavior: "smooth" });
 }
 
 /** 组合账户属于某个空间：先切到那个空间再打开账户详情。 */
@@ -152,6 +189,15 @@ usePolling(load, 30_000, hasActive);
 
 <style src="../accounts/shared/accounts.css"></style>
 <style scoped>
+.page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--moox-space-3);
+  margin-bottom: var(--moox-space-3);
+}
+
 .page-title {
   margin: 0;
   font-size: 20px;
@@ -159,26 +205,29 @@ usePolling(load, 30_000, hasActive);
   line-height: 32px;
 }
 
+.page-desc {
+  margin: 2px 0 0;
+}
+
+.section-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--moox-space-3);
+  margin: var(--moox-space-5) 0 var(--moox-space-2);
+}
+
 .section-title {
-  margin: var(--moox-space-4) 0 var(--moox-space-2);
+  margin: 0;
   font-size: 16px;
   font-weight: 600;
 }
 
 .section-note {
-  margin: 0 0 var(--moox-space-2);
+  margin: 0 0 var(--moox-space-3);
 }
 
-.list-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--moox-space-3);
-  margin: var(--moox-space-3) 0;
-}
-
-.spacer {
-  flex: 1;
+:deep(.delist-row) {
+  cursor: pointer;
 }
 
 .alert {
