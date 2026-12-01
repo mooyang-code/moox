@@ -215,7 +215,8 @@ func (p *KlineProvider) fetchMinutes(ctx context.Context, symbol string) (time.T
 }
 
 // parseMinutes 解析 hkMinute 的返回：{"code":0,"data":{"hk00700":{"data":{"date":"20261123","data":["0930 335.000 1261051 422889153.600",...]}}}}。
-// 时刻按香港时间解释（与北京时间相同）；行必须按时刻递增、累计值不减，否则按协议错误处理。
+// 时刻按香港时间解释（与北京时间相同）；行必须按时刻递增，否则按协议错误处理。
+// 累计值允许回落：交易所撤销成交后腾讯会把累计值改小（2026-12-01 00001 在 15:32 少了约 17.6 万股），合成时按 0 增量处理。
 func parseMinutes(body []byte, symbol string) (time.Time, []minuteRow, error) {
 	var payload struct {
 		Code *int            `json:"code"`
@@ -262,8 +263,8 @@ func parseMinutes(body []byte, symbol string) (time.Time, []minuteRow, error) {
 		row := minuteRow{At: day.Add(time.Duration(hour)*time.Hour + time.Duration(minute)*time.Minute).UTC(), Price: price, Volume: volume, Amount: amount}
 		if n := len(rows); n > 0 {
 			prev := rows[n-1]
-			if !row.At.After(prev.At) || row.Volume < prev.Volume || row.Amount < prev.Amount {
-				return time.Time{}, nil, fmt.Errorf("%w: 腾讯港股分时 %s 的行 %q 时刻不递增或累计值变小", marketdata.ErrProtocol, symbol, line)
+			if !row.At.After(prev.At) {
+				return time.Time{}, nil, fmt.Errorf("%w: 腾讯港股分时 %s 的行 %q 时刻不递增", marketdata.ErrProtocol, symbol, line)
 			}
 		}
 		rows = append(rows, row)
@@ -290,7 +291,8 @@ type minuteBar struct {
 //     两者都不在时段内（收市竞价写在 16:00 之后的行）并进前一根。
 //   - 开盘价取这一根开始那一刻的价格（上一根最后一行的价格；09:30 那根是开盘那一行），收盘价取这一根最后一行；
 //     最高、最低取开盘价与这一根各行价格的极值。
-//   - 成交量、成交额是这一根各行累计值的增量之和，当天第一行（含开盘竞价）的增量是它本身。
+//   - 成交量、成交额是这一根各行累计值的增量之和，当天第一行（含开盘竞价）的增量是它本身；
+//     累计值回落（撤销成交）的那一行增量记 0，之后从回落后的累计值接着算，各根不会出现负数。
 //   - 只返回已经收盘（now 不早于结束时刻）、且分时已经走到结束时刻（有不早于结束时刻的行）的根。
 func aggregateMinutes(clock barclock.Clock, rows []minuteRow, now time.Time) ([]minuteBar, error) {
 	if len(rows) == 0 {
@@ -309,7 +311,7 @@ func aggregateMinutes(clock barclock.Clock, rows []minuteRow, now time.Time) ([]
 		}
 		volume, amount, open := row.Volume, row.Amount, row.Price
 		if index > 0 {
-			volume, amount, open = row.Volume-prev.Volume, row.Amount-prev.Amount, prev.Price
+			volume, amount, open = max(0, row.Volume-prev.Volume), max(0, row.Amount-prev.Amount), prev.Price
 		}
 		prev = row
 		switch {
