@@ -108,7 +108,7 @@ func TestReplaySlippageReachesLedger(t *testing.T) {
 	repo := openStore(t)
 	run := func(id string, slippage float64) (Metrics, []store.ReplayBar) {
 		client := &fakeClient{marketType: "spot"}
-		job := store.Replay{ReplayID: id, DSLYaml: replayDSL, DSLHash: "h", Calendar: "crypto_24x7", SpaceID: "crypto", Tasks: map[string]store.ReplayTask{"spot": spotTask},
+		job := store.Replay{ReplayID: id, DSLYaml: replayDSL, DSLHash: "h", Calendar: "crypto_24x7", Bar: "1h", SpaceID: "crypto", Tasks: map[string]store.ReplayTask{"spot": spotTask},
 			StartTime: origin.Add(2 * time.Hour), EndTime: origin.Add(10 * time.Hour), SpotFeeBps: 10, SlippageBps: slippage, Factors: pinnedFactors(t, replayDSL), CreatedAt: origin}
 		if err := repo.CreateReplay(context.Background(), job); err != nil {
 			t.Fatal(err)

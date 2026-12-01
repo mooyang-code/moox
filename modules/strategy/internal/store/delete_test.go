@@ -32,9 +32,11 @@ func seedInstanceRows(t *testing.T, repo *Store, instanceID, taskID, datasetID s
 			[]any{instanceID, sessionID, at}},
 		{`INSERT INTO t_strategy_ready_events (c_instance_id, c_session_id, c_dataset_id, c_bar_end_time, c_event_id, c_event_bytes) VALUES (?, ?, ?, 1, 'evt', x'00')`,
 			[]any{instanceID, sessionID, datasetID}},
-		{`INSERT INTO t_strategy_replays (c_replay_id, c_instance_id, c_session_id, c_dsl_yaml, c_dsl_hash, c_calendar, c_space_id, c_tasks_json, c_start_time, c_end_time, c_status)
-			VALUES (?, ?, ?, 'name: demo', ?, 'crypto_24x7', 'space', '{}', 1, 2, 'succeeded')`, []any{replayID, instanceID, sessionID, testHash}},
+		{`INSERT INTO t_strategy_replays (c_replay_id, c_instance_id, c_session_id, c_dsl_yaml, c_dsl_hash, c_calendar, c_bar, c_space_id, c_tasks_json, c_start_time, c_end_time, c_status)
+			VALUES (?, ?, ?, 'name: demo', ?, 'crypto_24x7', '1h', 'space', '{}', 1, 2, 'succeeded')`, []any{replayID, instanceID, sessionID, testHash}},
 		{`INSERT INTO t_strategy_replay_bars (c_replay_id, c_bar_end_time, c_status, c_targets_json, c_positions_json, c_summary_json) VALUES (?, 1, 'ok', '[]', '{}', '{}')`,
+			[]any{replayID}},
+		{`INSERT INTO t_strategy_replay_events (c_replay_id, c_market, c_instrument_id, c_bar_end_time, c_action, c_prev_qty, c_qty, c_price, c_value) VALUES (?, 'spot', 'BTC-USDT', 1, 'open_long', 0, 1, 100, 100)`,
 			[]any{replayID}},
 		{`INSERT INTO t_strategy_display_settings (c_instance_id) VALUES (?)`, []any{instanceID}},
 		{`INSERT INTO t_strategy_age_passed (c_space_id, c_dataset_id, c_index_id, c_min_age_bars, c_market, c_subject_id) VALUES ('space', ?, 'idx', 10, 'spot', 'BTC-USDT')`,
@@ -78,6 +80,7 @@ func instanceRowCounts(t *testing.T, repo *Store, tables []string, instanceID st
 	}
 	counts["t_strategy_result_items"] = countRows(t, repo, `SELECT COUNT(*) FROM t_strategy_result_items WHERE c_result_id = ?`, "res_"+instanceID)
 	counts["t_strategy_replay_bars"] = countRows(t, repo, `SELECT COUNT(*) FROM t_strategy_replay_bars WHERE c_replay_id = ?`, "rep_"+instanceID)
+	counts["t_strategy_replay_events"] = countRows(t, repo, `SELECT COUNT(*) FROM t_strategy_replay_events WHERE c_replay_id = ?`, "rep_"+instanceID)
 	return counts
 }
 
@@ -148,8 +151,8 @@ func TestDeleteInstanceRejectsActiveInstance(t *testing.T) {
 func TestEveryStrategyTableIsClassifiedForInstanceDeletion(t *testing.T) {
 	repo := openTestStore(t)
 	global := map[string]bool{"t_strategy_defs": true, "t_strategy_def_versions": true}
-	// 没有 c_instance_id、由 DeleteInstance 另外清理的表：结果明细随结果、回放明细随回放、年龄探针按 View。
-	cleanedOtherwise := map[string]bool{"t_strategy_result_items": true, "t_strategy_replay_bars": true, "t_strategy_age_passed": true}
+	// 没有 c_instance_id、由 DeleteInstance 另外清理的表：结果明细随结果、回放明细与事件索引随回放、年龄探针按 View。
+	cleanedOtherwise := map[string]bool{"t_strategy_result_items": true, "t_strategy_replay_bars": true, "t_strategy_replay_events": true, "t_strategy_age_passed": true}
 	withInstance := map[string]bool{}
 	for _, table := range tablesWithInstanceID(t, repo) {
 		withInstance[table] = true
@@ -217,6 +220,10 @@ func TestDeleteInstanceDeletesDetailRowsInBatches(t *testing.T) {
 		}
 		if err := repo.db.Exec(`INSERT INTO t_strategy_replay_bars (c_replay_id, c_bar_end_time, c_status, c_targets_json, c_positions_json, c_summary_json)
 			VALUES ('rep_inst_batch', ?, 'ok', '[]', '{}', '{}')`, i).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := repo.db.Exec(`INSERT INTO t_strategy_replay_events (c_replay_id, c_market, c_instrument_id, c_bar_end_time, c_action, c_prev_qty, c_qty, c_price, c_value)
+			VALUES ('rep_inst_batch', 'spot', 'BTC-USDT', ?, 'open_long', 0, 1, 100, 100)`, i).Error; err != nil {
 			t.Fatal(err)
 		}
 		if err := repo.db.Exec(`INSERT INTO t_strategy_age_passed (c_space_id, c_dataset_id, c_index_id, c_min_age_bars, c_market, c_subject_id)

@@ -4,12 +4,25 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
 
 func newReplay(id string, created time.Time) Replay {
-	return Replay{ReplayID: id, DSLYaml: "name: demo", DSLHash: testHash, Calendar: "crypto_24x7", SpaceID: "space", Tasks: map[string]ReplayTask{"spot": {FactorTaskID: "ftask_a", DatasetID: "dataset_factor_a", ViewGeneration: "idx"}}, StartTime: testNow, EndTime: testNow.Add(24 * time.Hour), SpotFeeBps: 10, CreatedAt: created}
+	return Replay{
+		ReplayID:   id,
+		DSLYaml:    "name: demo",
+		DSLHash:    testHash,
+		Calendar:   "crypto_24x7",
+		Bar:        "1h",
+		SpaceID:    "space",
+		Tasks:      map[string]ReplayTask{"spot": {FactorTaskID: "ftask_a", DatasetID: "dataset_factor_a", ViewGeneration: "idx"}},
+		StartTime:  testNow,
+		EndTime:    testNow.Add(24 * time.Hour),
+		SpotFeeBps: 10,
+		CreatedAt:  created,
+	}
 }
 
 func TestReplayLifecycle(t *testing.T) {
@@ -22,24 +35,33 @@ func TestReplayLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := repo.GetReplay(ctx, "p1")
-	if err != nil || got.Status != ReplayQueued || got.SpotFeeBps != 10 || got.ProgressTime != nil || string(got.MetricsJSON) != "{}" {
+	if err != nil || got.Status != ReplayQueued || got.Bar != "1h" || got.SpotFeeBps != 10 || got.ProgressTime != nil || string(got.MetricsJSON) != "{}" {
 		t.Fatalf("回放不符：%+v err=%v", got, err)
 	}
 	claimed, found, err := repo.ClaimNextReplay(ctx, testNow)
-	if err != nil || !found || claimed.ReplayID != "p1" || claimed.Status != ReplayRunning {
+	if err != nil || !found || claimed.ReplayID != "p1" || claimed.Status != ReplayRunning || claimed.Bar != "1h" {
 		t.Fatalf("应认领最早的 pending 回放：%+v found=%v err=%v", claimed, found, err)
 	}
-	if err := repo.UpdateReplayProgress(ctx, "p1", testNow.Add(time.Hour), testNow); err != nil {
-		t.Fatal(err)
-	}
-	if err := repo.AppendReplayBar(ctx, ReplayBar{ReplayID: "p1", BarEndTime: testNow.Add(time.Hour), Status: "ok", TargetsJSON: json.RawMessage(`[]`), PositionsJSON: json.RawMessage(`{}`), SummaryJSON: json.RawMessage(`{}`), Equity: 100, SpotValue: 40, SwapValue: -10, SwapGrossValue: 110}); err != nil {
+	bar1End := testNow.Add(time.Hour)
+	if err := repo.AppendReplayChunk(ctx, "p1",
+		[]ReplayBar{{
+			ReplayID: "p1", BarEndTime: bar1End, Status: "ok",
+			TargetsJSON: json.RawMessage(`[]`), PositionsJSON: json.RawMessage(`{}`), SummaryJSON: json.RawMessage(`{}`),
+			Equity: 100, SpotValue: 40, SwapValue: -10, SwapGrossValue: 110,
+		}},
+		[]ReplayInstrumentEvent{{
+			ReplayID: "p1", Market: "spot", InstrumentID: "BTC-USDT", BarEndTime: bar1End,
+			Action: EventOpenLong, PrevQuantity: 0, Quantity: 0.4, Price: 100, Value: 40,
+		}},
+		testNow,
+	); err != nil {
 		t.Fatal(err)
 	}
 	if err := repo.FinishReplay(ctx, "p1", ReplaySucceeded, json.RawMessage(`{"total_return":0.1}`), "", testNow); err != nil {
 		t.Fatal(err)
 	}
 	done, err := repo.GetReplay(ctx, "p1")
-	if err != nil || done.Status != ReplaySucceeded || string(done.MetricsJSON) != `{"total_return":0.1}` || done.ProgressTime == nil {
+	if err != nil || done.Status != ReplaySucceeded || string(done.MetricsJSON) != `{"total_return":0.1}` || done.ProgressTime == nil || !done.ProgressTime.Equal(bar1End) {
 		t.Fatalf("完成状态不符：%+v err=%v", done, err)
 	}
 	bars, total, err := repo.ListReplayBars(ctx, "p1", 0, 10, false)
@@ -49,6 +71,10 @@ func TestReplayLifecycle(t *testing.T) {
 	briefBars, briefTotal, err := repo.ListReplayBars(ctx, "p1", 0, 10, true)
 	if err != nil || briefTotal != 1 || len(briefBars) != 1 || briefBars[0].SwapGrossValue != 110 {
 		t.Fatalf("brief 回放周期不符：%+v total=%d err=%v", briefBars, briefTotal, err)
+	}
+	events, err := repo.ListReplayInstrumentEvents(ctx, "p1", "BTC-USDT", "spot")
+	if err != nil || len(events) != 1 || events[0].Action != EventOpenLong || events[0].Price != 100 {
+		t.Fatalf("回放事件不符：%+v err=%v", events, err)
 	}
 	if err := repo.CancelReplay(ctx, "p2", testNow); err != nil {
 		t.Fatal(err)
@@ -60,7 +86,7 @@ func TestReplayLifecycle(t *testing.T) {
 		t.Fatalf("已取消的回放不应再次取消：%v", err)
 	}
 	listed, total, err := repo.ListReplays(ctx, "space", 0, 10)
-	if err != nil || total != 2 || len(listed) != 2 || listed[0].ReplayID != "p2" {
+	if err != nil || total != 2 || len(listed) != 2 || listed[0].ReplayID != "p2" || listed[0].Bar != "1h" {
 		t.Fatalf("列表不符：%+v total=%d err=%v", listed, total, err)
 	}
 	if _, found, err := repo.ClaimNextReplay(ctx, testNow); err != nil || found {
@@ -68,7 +94,7 @@ func TestReplayLifecycle(t *testing.T) {
 	}
 }
 
-// S24（存储部分）：进程重启把遗留的 running 回放标记为 failed(interrupted)，已写入的 bars 保留。
+// S24（存储部分）：进程重启把遗留的 running 回放标记为 failed(interrupted)，已写入的 bars 与 events 保留。
 func TestMarkRunningReplaysInterruptedKeepsBars(t *testing.T) {
 	repo := openTestStore(t)
 	ctx := context.Background()
@@ -78,7 +104,12 @@ func TestMarkRunningReplaysInterruptedKeepsBars(t *testing.T) {
 	if _, _, err := repo.ClaimNextReplay(ctx, testNow); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.AppendReplayBar(ctx, ReplayBar{ReplayID: "p1", BarEndTime: testNow.Add(time.Hour), Status: "ok", TargetsJSON: json.RawMessage(`[]`), PositionsJSON: json.RawMessage(`{}`), SummaryJSON: json.RawMessage(`{}`)}); err != nil {
+	barEnd := testNow.Add(time.Hour)
+	if err := repo.AppendReplayChunk(ctx, "p1",
+		[]ReplayBar{{ReplayID: "p1", BarEndTime: barEnd, Status: "ok", TargetsJSON: json.RawMessage(`[]`), PositionsJSON: json.RawMessage(`{}`), SummaryJSON: json.RawMessage(`{}`)}},
+		[]ReplayInstrumentEvent{{ReplayID: "p1", Market: "spot", InstrumentID: "BTC-USDT", BarEndTime: barEnd, Action: EventOpenLong, Quantity: 1, Price: 100, Value: 100}},
+		testNow,
+	); err != nil {
 		t.Fatal(err)
 	}
 	affected, err := repo.MarkRunningReplaysInterrupted(ctx, testNow.Add(time.Hour))
@@ -91,6 +122,9 @@ func TestMarkRunningReplaysInterruptedKeepsBars(t *testing.T) {
 	}
 	if _, total, err := repo.ListReplayBars(ctx, "p1", 0, 10, false); err != nil || total != 1 {
 		t.Fatalf("已写入的周期应保留：total=%d err=%v", total, err)
+	}
+	if evs, err := repo.ListReplayInstrumentEvents(ctx, "p1", "BTC-USDT", "spot"); err != nil || len(evs) != 1 {
+		t.Fatalf("已写入的事件应保留：%+v err=%v", evs, err)
 	}
 }
 
@@ -150,22 +184,56 @@ func TestRetentionDeletesItemsInBatches(t *testing.T) {
 	}
 }
 
-// 过期回放逐个分批删除周期记录后再删任务本身。
-func TestRetentionDeletesReplaysInBatches(t *testing.T) {
+// 过期回放逐个先分批删除事件索引、再分批删除周期记录、最后删任务本身（不依赖外键级联一次删光），且不影响保留回放的事件。
+func TestRetentionDeletesReplaysAndEventsInBatches(t *testing.T) {
 	repo := openTestStore(t)
 	ctx := context.Background()
 	if err := repo.CreateReplay(ctx, newReplay("p1", testNow)); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := repo.ClaimNextReplay(ctx, testNow); err != nil {
+	if err := repo.CreateReplay(ctx, newReplay("p2", testNow.Add(2*time.Hour))); err != nil {
 		t.Fatal(err)
 	}
-	for bar := 1; bar <= 5; bar++ {
-		if err := repo.AppendReplayBar(ctx, ReplayBar{ReplayID: "p1", BarEndTime: testNow.Add(time.Duration(bar) * time.Hour), Status: "ok", TargetsJSON: []byte(`[]`), PositionsJSON: []byte(`{}`), SummaryJSON: []byte(`{}`)}); err != nil {
+	for _, id := range []string{"p1", "p2"} {
+		if _, _, err := repo.ClaimNextReplay(ctx, testNow); err != nil {
+			t.Fatal(err)
+		}
+		bars := make([]ReplayBar, 0, 5)
+		events := make([]ReplayInstrumentEvent, 0, 5)
+		for bar := 1; bar <= 5; bar++ {
+			barEnd := testNow.Add(time.Duration(bar) * time.Hour)
+			bars = append(bars, ReplayBar{
+				ReplayID: id, BarEndTime: barEnd, Status: "ok",
+				TargetsJSON: []byte(`[]`), PositionsJSON: []byte(`{}`), SummaryJSON: []byte(`{}`),
+			})
+			action := EventOpenLong
+			prevQty, qty := 0.0, 1.0
+			if bar%2 == 0 {
+				action = EventCloseLong
+				prevQty, qty = 1.0, 0.0
+			}
+			events = append(events, ReplayInstrumentEvent{
+				ReplayID: id, Market: "spot", InstrumentID: "BTC-USDT", BarEndTime: barEnd,
+				Action: action, PrevQuantity: prevQty, Quantity: qty, Price: 100 + float64(bar), Value: qty * (100 + float64(bar)),
+			})
+		}
+		if err := repo.AppendReplayChunk(ctx, id, bars, events, testNow); err != nil {
+			t.Fatal(err)
+		}
+		if err := repo.FinishReplay(ctx, id, ReplaySucceeded, nil, "", testNow); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := repo.FinishReplay(ctx, "p1", ReplaySucceeded, nil, "", testNow); err != nil {
+	// 用触发器断言：删除 t_strategy_replays 主记录之前，事件表与周期表必须已由分批语句清空，不能靠外键级联删除。
+	if err := repo.ExecForTest(`
+		CREATE TRIGGER trg_test_replay_children_cleared
+		BEFORE DELETE ON t_strategy_replays
+		WHEN EXISTS (SELECT 1 FROM t_strategy_replay_events WHERE c_replay_id = OLD.c_replay_id)
+		  OR EXISTS (SELECT 1 FROM t_strategy_replay_bars WHERE c_replay_id = OLD.c_replay_id)
+		BEGIN
+			SELECT RAISE(ABORT, 'children must be batch-deleted before replay');
+		END;
+	`); err != nil {
 		t.Fatal(err)
 	}
 	previous := retentionBatch
@@ -173,14 +241,22 @@ func TestRetentionDeletesReplaysInBatches(t *testing.T) {
 	t.Cleanup(func() { retentionBatch = previous })
 	deleted, err := repo.DeleteReplaysBefore(ctx, testNow.Add(time.Hour))
 	if err != nil || deleted != 1 {
-		t.Fatalf("应删除 1 个回放：deleted=%d err=%v", deleted, err)
+		t.Fatalf("应分批删除 1 个过期回放：deleted=%d err=%v", deleted, err)
 	}
 	if _, total, err := repo.ListReplayBars(ctx, "p1", 0, 10, false); err != nil || total != 0 {
-		t.Fatalf("周期记录应全部删除：total=%d err=%v", total, err)
+		t.Fatalf("过期回放的周期记录应全部删除：total=%d err=%v", total, err)
+	}
+	var p1Events int64
+	if err := repo.DBForTest().Raw(`SELECT COUNT(*) FROM t_strategy_replay_events WHERE c_replay_id = ?`, "p1").Scan(&p1Events).Error; err != nil || p1Events != 0 {
+		t.Fatalf("过期回放的事件记录应全部删除：count=%d err=%v", p1Events, err)
+	}
+	p2Events, err := repo.ListReplayInstrumentEvents(ctx, "p2", "BTC-USDT", "spot")
+	if err != nil || len(p2Events) != 5 {
+		t.Fatalf("未过期回放的事件应完整保留：len=%d err=%v", len(p2Events), err)
 	}
 }
 
-func TestListReplayInstrumentEventsLifecycleAndMarketIsolation(t *testing.T) {
+func TestListReplayInstrumentEventsIndexLookupAndChunkAtomicity(t *testing.T) {
 	repo := openTestStore(t)
 	ctx := context.Background()
 	r := newReplay("ev1", testNow)
@@ -188,39 +264,49 @@ func TestListReplayInstrumentEventsLifecycleAndMarketIsolation(t *testing.T) {
 	if err := repo.CreateReplay(ctx, r); err != nil {
 		t.Fatal(err)
 	}
-	bars := []struct {
-		hour      int
-		positions string
-		summary   string
-	}{
-		// bar 1: spot 开多 1.0 @ 100；swap 开空 -2.0 @ 101
-		{1, `{"cash":100,"positions":{"BTC-USDT|spot":{"quantity":1,"last_price":100,"value":100},"BTC-USDT|swap":{"quantity":-2,"last_price":101,"value":-202}}}`, `{}`},
-		// bar 2: spot 持仓不变（不应出事件）；swap 加空至 -3.0 @ 102
-		{2, `{"cash":100,"positions":{"BTC-USDT|spot":{"quantity":1,"last_price":105,"value":105},"BTC-USDT|swap":{"quantity":-3,"last_price":102,"value":-306}}}`, `{}`},
-		// bar 3: spot 加多至 1.5 @ 110；swap 减空至 -1.0 @ 103
-		{3, `{"cash":50,"positions":{"BTC-USDT|spot":{"quantity":1.5,"last_price":110,"value":165},"BTC-USDT|swap":{"quantity":-1,"last_price":103,"value":-103}}}`, `{}`},
-		// bar 4: spot 减多至 0.5 @ 120；swap 反手做多 +2.0 @ 104
-		{4, `{"cash":170,"positions":{"BTC-USDT|spot":{"quantity":0.5,"last_price":120,"value":60},"BTC-USDT|swap":{"quantity":2,"last_price":104,"value":208}}}`, `{}`},
-		// bar 5: spot 平多；swap 反手做空 -1.5 @ 105
-		{5, `{"cash":230,"positions":{"BTC-USDT|swap":{"quantity":-1.5,"last_price":105,"value":-157.5}}}`, `{}`},
-		// bar 6: spot 再次开多 0.8 @ 130（用裸键测试非 swap 兼容）；swap 平空
-		{6, `{"cash":126,"positions":{"BTC-USDT":{"quantity":0.8,"last_price":130,"value":104}}}`, `{}`},
-		// bar 7: spot 缺价清算（summary.ledger.liquidated 含 BTC-USDT）
-		{7, `{"cash":230,"positions":{}}`, `{"ledger":{"liquidated":["BTC-USDT"]}}`},
-		// bar 8: 空仓保持（不应出事件）
-		{8, `{"cash":230,"positions":{}}`, `{}`},
+	if _, _, err := repo.ClaimNextReplay(ctx, testNow); err != nil {
+		t.Fatal(err)
 	}
-	for _, b := range bars {
-		if err := repo.AppendReplayBar(ctx, ReplayBar{
-			ReplayID:      "ev1",
-			BarEndTime:    testNow.Add(time.Duration(b.hour) * time.Hour),
-			Status:        "ok",
-			TargetsJSON:   json.RawMessage(`[]`),
-			PositionsJSON: json.RawMessage(b.positions),
-			SummaryJSON:   json.RawMessage(b.summary),
-		}); err != nil {
-			t.Fatal(err)
+
+	bar := func(h int) ReplayBar {
+		return ReplayBar{
+			ReplayID: "ev1", BarEndTime: testNow.Add(time.Duration(h) * time.Hour), Status: "ok",
+			TargetsJSON: json.RawMessage(`[]`), PositionsJSON: json.RawMessage(`{}`), SummaryJSON: json.RawMessage(`{}`),
 		}
+	}
+	chunk1Bars := []ReplayBar{bar(1), bar(2), bar(3), bar(4)}
+	chunk1Events := []ReplayInstrumentEvent{
+		{ReplayID: "ev1", Market: "spot", InstrumentID: "BTC-USDT", BarEndTime: testNow.Add(1 * time.Hour), Action: EventOpenLong, PrevQuantity: 0, Quantity: 1, Price: 100, Value: 100},
+		{ReplayID: "ev1", Market: "swap", InstrumentID: "BTC-USDT", BarEndTime: testNow.Add(1 * time.Hour), Action: EventOpenShort, PrevQuantity: 0, Quantity: -2, Price: 101, Value: -202},
+		{ReplayID: "ev1", Market: "spot", InstrumentID: "BTC-USDT", BarEndTime: testNow.Add(2 * time.Hour), Action: EventCloseLong, PrevQuantity: 1, Quantity: 0, Price: 125, Value: 0},
+		{ReplayID: "ev1", Market: "swap", InstrumentID: "BTC-USDT", BarEndTime: testNow.Add(2 * time.Hour), Action: EventReverseShortToLong, PrevQuantity: -2, Quantity: 1.5, Price: 104, Value: 156},
+		{ReplayID: "ev1", Market: "spot", InstrumentID: "BTC-USDT", BarEndTime: testNow.Add(3 * time.Hour), Action: EventOpenLong, PrevQuantity: 0, Quantity: 0.8, Price: 130, Value: 104},
+		{ReplayID: "ev1", Market: "swap", InstrumentID: "BTC-USDT", BarEndTime: testNow.Add(3 * time.Hour), Action: EventReverseLongToShort, PrevQuantity: 1.5, Quantity: -1.2, Price: 105, Value: -126},
+		{ReplayID: "ev1", Market: "spot", InstrumentID: "BTC-USDT", BarEndTime: testNow.Add(4 * time.Hour), Action: EventLiquidated, PrevQuantity: 0.8, Quantity: 0, Price: 130, Value: 0},
+		{ReplayID: "ev1", Market: "swap", InstrumentID: "BTC-USDT", BarEndTime: testNow.Add(4 * time.Hour), Action: EventCloseShort, PrevQuantity: -1.2, Quantity: 0, Price: 99, Value: 0},
+	}
+	if err := repo.AppendReplayChunk(ctx, "ev1", chunk1Bars, chunk1Events, testNow); err != nil {
+		t.Fatal(err)
+	}
+
+	// 验证非状态变化动作（如已删除的 add_long）被拒绝
+	if err := repo.AppendReplayChunk(ctx, "ev1", []ReplayBar{bar(5)}, []ReplayInstrumentEvent{
+		{ReplayID: "ev1", Market: "spot", InstrumentID: "BTC-USDT", BarEndTime: testNow.Add(5 * time.Hour), Action: "add_long", PrevQuantity: 1, Quantity: 2, Price: 100, Value: 200},
+	}, testNow); err == nil || !strings.Contains(err.Error(), "无效") {
+		t.Fatalf("非法 action 应被拒绝：%v", err)
+	}
+
+	// 验证分块事务原子性：后一条主键冲突时整段回滚，不残留新周期与新事件
+	if err := repo.AppendReplayChunk(ctx, "ev1", []ReplayBar{bar(5), bar(4)}, []ReplayInstrumentEvent{
+		{ReplayID: "ev1", Market: "spot", InstrumentID: "ETH-USDT", BarEndTime: testNow.Add(5 * time.Hour), Action: EventOpenLong, PrevQuantity: 0, Quantity: 1, Price: 200, Value: 200},
+	}, testNow); err == nil {
+		t.Fatal("主键冲突的分块事务应失败")
+	}
+	if _, total, err := repo.ListReplayBars(ctx, "ev1", 0, 10, false); err != nil || total != 4 {
+		t.Fatalf("事务回滚后周期数应仍为 4：total=%d err=%v", total, err)
+	}
+	if ethEvents, err := repo.ListReplayInstrumentEvents(ctx, "ev1", "ETH-USDT", "spot"); err != nil || len(ethEvents) != 0 {
+		t.Fatalf("事务回滚后不应残留 ETH 事件：%+v err=%v", ethEvents, err)
 	}
 
 	spotEvents, err := repo.ListReplayInstrumentEvents(ctx, "ev1", "BTC-USDT", "spot")
@@ -235,11 +321,9 @@ func TestListReplayInstrumentEventsLifecycleAndMarketIsolation(t *testing.T) {
 		price   float64
 	}{
 		{1, EventOpenLong, 0, 1, 100},
-		{3, EventAddLong, 1, 1.5, 110},
-		{4, EventReduceLong, 1.5, 0.5, 120},
-		{5, EventCloseLong, 0.5, 0, 120},
-		{6, EventOpenLong, 0, 0.8, 130},
-		{7, EventLiquidated, 0.8, 0, 130},
+		{2, EventCloseLong, 1, 0, 125},
+		{3, EventOpenLong, 0, 0.8, 130},
+		{4, EventLiquidated, 0.8, 0, 130},
 	}
 	if len(spotEvents) != len(wantSpot) {
 		t.Fatalf("spot 事件数不符：got=%d want=%d (%+v)", len(spotEvents), len(wantSpot), spotEvents)
@@ -263,24 +347,17 @@ func TestListReplayInstrumentEventsLifecycleAndMarketIsolation(t *testing.T) {
 		price   float64
 	}{
 		{1, EventOpenShort, 0, -2, 101},
-		{2, EventAddShort, -2, -3, 102},
-		{3, EventReduceShort, -3, -1, 103},
-		{4, EventReverseShortToLong, -1, 2, 104},
-		{5, EventReverseLongToShort, 2, -1.5, 105},
-		{6, EventCloseShort, -1.5, 0, 105},
+		{2, EventReverseShortToLong, -2, 1.5, 104},
+		{3, EventReverseLongToShort, 1.5, -1.2, 105},
+		{4, EventCloseShort, -1.2, 0, 99},
 	}
 	if len(swapEvents) != len(wantSwap) {
-		t.Fatalf("swap 事件数不符（不得串入裸键 spot 持仓）：got=%d want=%d (%+v)", len(swapEvents), len(wantSwap), swapEvents)
+		t.Fatalf("swap 事件数不符：got=%d want=%d (%+v)", len(swapEvents), len(wantSwap), swapEvents)
 	}
 	for i, w := range wantSwap {
 		got := swapEvents[i]
 		if !got.BarEndTime.Equal(testNow.Add(time.Duration(w.hour)*time.Hour)) || got.Action != w.action || got.PrevQuantity != w.prevQty || got.Quantity != w.qty || got.Price != w.price {
 			t.Fatalf("swap 第 %d 条事件不符：got=%+v want=%+v", i, got, w)
 		}
-	}
-
-	emptyEvents, err := repo.ListReplayInstrumentEvents(ctx, "ev1", "ETH-USDT", "spot")
-	if err != nil || len(emptyEvents) != 0 {
-		t.Fatalf("未持有标的应返回空事件列表：got=%+v err=%v", emptyEvents, err)
 	}
 }
