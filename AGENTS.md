@@ -56,7 +56,12 @@ BEGIN
 END;
 ```
 
-**会话结束规范**
-- 每次会话结束时，将本次会话中**所有被修改、新增或删除**的文件提交至 Git
-- commit message 须简要描述本次会话的改动内容
-- 提交后执行 `git push`，同步至远程仓库
+**Git 分支、PR 与会话结束规范**
+- **禁止直推 `main`**：不得在 `main` 分支直接开发、提交或执行 `git push origin main`（除非用户明确指示）
+- **开分支开发**：开始修改代码或文档前，先基于最新 `origin/main` 切出独立工作分支；命名沿用仓库习惯：`feature/<short_topic>`（新功能/改造/文档）或 `bugfix/<short_topic>`（缺陷修复），使用小写与下划线
+- **会话结束提交流程**：
+  1. 将本次会话中**所有被修改、新增或删除**的文件提交到当前工作分支，commit message 简要描述本次改动内容
+  2. 推送工作分支至远程仓库（`git push -u origin <branch>`）
+  3. 使用 `gh pr create --base main` 创建指向 `main` 的 Pull Request，标题与说明清晰概括改动与验证结果
+  4. 等待 PR 的 GitHub CI 检查（含 `verify-pr`）全部通过后，再通过常规合并（`gh pr merge --merge --delete-branch`）合入 `main`；若用户只要求提 PR 或需人工评审，则停在 PR 创建完成并汇报链接
+  5. 合并完成后切回本地 `main` 并执行 `git pull --ff-only` 与远程保持同步
