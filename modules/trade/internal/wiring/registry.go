@@ -74,6 +74,8 @@ func RegisterCryptoExchanges(registry *execution.Registry) {
 		},
 	)
 	okxExchange := cryptoExchange(exchange.ExchangeOKX, okx.Inspect)
+	// OKX 统一账户整个账户一个适配器（一个余额接口、一条私有流，现货与永续共用）。
+	okxExchange.WholeAccount = func(exchange.AccountConfig) bool { return true }
 	registry.Register(
 		okxExchange,
 		func(config exchange.AccountConfig) (execution.PublicMarketData, error) {

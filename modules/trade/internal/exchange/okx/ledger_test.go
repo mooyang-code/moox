@@ -127,3 +127,35 @@ func TestBillsLedgerKeepsOnlyOwnMarketTradeBills(t *testing.T) {
 		t.Fatalf("entries = %+v", page.Entries)
 	}
 }
+
+func TestDualMarketBillsLedgerFiltersByQueryMarketAndStampsMarket(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		ok(w, `[{"billId":"4","instType":"OPTION","type":"2","ccy":"USDT","balChg":"-1","ts":"1700000000004"},
+			{"billId":"3","instType":"SPOT","type":"2","ccy":"BTC","balChg":"0.1","ts":"1700000000003"},
+			{"billId":"2","instType":"SWAP","type":"8","ccy":"USDT","balChg":"-0.2","ts":"1700000000002"},
+			{"billId":"1","instType":"","type":"1","ccy":"USDT","balChg":"100","ts":"1700000000001"}]`)
+	}))
+	defer server.Close()
+	now := time.Now()
+	adapter := wholeAccountAdapter(server.URL)
+
+	// 不指定 Market：返回 SPOT + SWAP + 账户级划转，过滤掉 OPTION。
+	all, err := adapter.ListLedger(context.Background(), exchange.LedgerQuery{Start: now.Add(-time.Hour), End: now, Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all.Entries) != 3 || all.Entries[0].ID != "3" || all.Entries[0].Market != exchange.MarketTypeSpot ||
+		all.Entries[1].ID != "2" || all.Entries[1].Market != exchange.MarketTypeSwap ||
+		all.Entries[2].Type != exchange.LedgerTransfer {
+		t.Fatalf("all entries = %+v", all.Entries)
+	}
+
+	// 指定 Market=swap：保留 SWAP + 账户级划转，过滤 SPOT。
+	onlySwap, err := adapter.ListLedger(context.Background(), exchange.LedgerQuery{Market: exchange.MarketTypeSwap, Start: now.Add(-time.Hour), End: now, Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(onlySwap.Entries) != 2 || onlySwap.Entries[0].ID != "2" || onlySwap.Entries[1].Type != exchange.LedgerTransfer {
+		t.Fatalf("swap entries = %+v", onlySwap.Entries)
+	}
+}

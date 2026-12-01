@@ -10,27 +10,40 @@ import (
 	"github.com/mooyang-code/moox/modules/trade/internal/execution"
 )
 
-func TestPrivateOrderProbeAcceptsEventBeforeWait(t *testing.T) {
+func TestPrivateOrderProbeAcceptsEventBeforeWaitAndSeparatesMarkets(t *testing.T) {
 	probe := newPrivateOrderProbe()
-	probe.observe("client-1")
+	probe.observeOrder(exchange.MarketTypeSpot, "client-1")
+	probe.observeFill(exchange.MarketTypeSwap, "client-2")
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	if err := probe.wait(ctx, "client-1"); err != nil {
+	if err := probe.waitOrder(ctx, exchange.MarketTypeSpot, "client-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := probe.waitFill(ctx, exchange.MarketTypeSwap, "client-2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := probe.waitOrder(ctx, exchange.MarketTypeSwap, "client-2"); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func TestPrivateOrderProbeWakesWaitingSubmit(t *testing.T) {
+func TestPrivateOrderProbeWakesWaitingSubmitAndTracksPeakStreams(t *testing.T) {
 	probe := newPrivateOrderProbe()
+	leave := probe.enterSubscribe()
+	if probe.subscribeCalls() != 1 || probe.peakActiveStreams() != 1 {
+		t.Fatalf("calls=%d peak=%d", probe.subscribeCalls(), probe.peakActiveStreams())
+	}
+	leave()
+
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	result := make(chan error, 1)
 	go func() {
-		result <- probe.wait(ctx, "client-2")
+		result <- probe.waitOrder(ctx, exchange.MarketTypeSwap, "client-2")
 	}()
 
-	probe.observe("client-2")
+	probe.observeOrder(exchange.MarketTypeSwap, "client-2")
 	if err := <-result; err != nil {
 		t.Fatal(err)
 	}
