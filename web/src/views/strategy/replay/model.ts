@@ -4,6 +4,8 @@ import { positionLabel, tasksText } from "@/views/strategy/market-mode";
 import { parsePoolSummary, type PoolPeriod } from "@/views/strategy/pool-model";
 import { formatInstant, msToWallClock, toInstantMs } from "@/utils/time-zone";
 
+const RETURN_FLAT_EPS = 1e-12;
+
 export interface ReplayMetrics {
   bars: number;
   ok_bars: number;
@@ -15,6 +17,20 @@ export interface ReplayMetrics {
   /** 区间不足一周或结果溢出时后端省略年化，这里为 null。 */
   annualized_return: number | null;
   max_drawdown: number;
+  annualized_volatility: number | null;
+  sharpe_ratio: number | null;
+  sortino_ratio: number | null;
+  calmar_ratio: number | null;
+  max_drawdown_peak_at: string;
+  max_drawdown_trough_at: string;
+  max_drawdown_recovered_at: string;
+  max_drawdown_bars: number;
+  max_drawdown_recovery_bars: number | null;
+  positive_bars: number;
+  negative_bars: number;
+  flat_bars: number;
+  bar_win_rate: number | null;
+  bar_payoff_ratio: number | null;
   average_turnover: number;
   average_holdings: number;
   total_fee: number;
@@ -26,6 +42,12 @@ export interface ReplayMetrics {
   last_bar_end: string;
   /** 权益首次不超过 0（模拟爆仓）的那一期的 bar_end；没有爆仓为空串。此后各期空仓。 */
   bankrupt_at: string;
+}
+
+function optionalFiniteNumber(value: unknown): number | null {
+  if (value === undefined || value === null || value === "") return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
 }
 
 /** 解析回放指标；任务未完成或指标缺失时返回 null。 */
@@ -42,9 +64,22 @@ export function parseMetrics(raw?: string): ReplayMetrics | null {
       initial_equity: Number(value.initial_equity ?? 1),
       final_equity: Number(value.final_equity ?? 1),
       total_return: Number(value.total_return ?? 0),
-      annualized_return:
-        value.annualized_return === undefined || value.annualized_return === null ? null : Number(value.annualized_return),
+      annualized_return: optionalFiniteNumber(value.annualized_return),
       max_drawdown: Number(value.max_drawdown ?? 0),
+      annualized_volatility: optionalFiniteNumber(value.annualized_volatility),
+      sharpe_ratio: optionalFiniteNumber(value.sharpe_ratio),
+      sortino_ratio: optionalFiniteNumber(value.sortino_ratio),
+      calmar_ratio: optionalFiniteNumber(value.calmar_ratio),
+      max_drawdown_peak_at: typeof value.max_drawdown_peak_at === "string" ? value.max_drawdown_peak_at : "",
+      max_drawdown_trough_at: typeof value.max_drawdown_trough_at === "string" ? value.max_drawdown_trough_at : "",
+      max_drawdown_recovered_at: typeof value.max_drawdown_recovered_at === "string" ? value.max_drawdown_recovered_at : "",
+      max_drawdown_bars: Number(value.max_drawdown_bars ?? 0),
+      max_drawdown_recovery_bars: optionalFiniteNumber(value.max_drawdown_recovery_bars),
+      positive_bars: Number(value.positive_bars ?? 0),
+      negative_bars: Number(value.negative_bars ?? 0),
+      flat_bars: Number(value.flat_bars ?? 0),
+      bar_win_rate: optionalFiniteNumber(value.bar_win_rate),
+      bar_payoff_ratio: optionalFiniteNumber(value.bar_payoff_ratio),
       average_turnover: Number(value.average_turnover ?? 0),
       average_holdings: Number(value.average_holdings ?? 0),
       total_fee: Number(value.total_fee ?? 0),
@@ -61,10 +96,336 @@ export function parseMetrics(raw?: string): ReplayMetrics | null {
   }
 }
 
+/** 最大回撤副行文案：展示峰值→谷底与恢复状态。 */
+export function drawdownSubtext(
+  metrics: Pick<ReplayMetrics, "max_drawdown" | "max_drawdown_bars" | "max_drawdown_recovery_bars">
+): string {
+  if (metrics.max_drawdown <= 0 || metrics.max_drawdown_bars <= 0) return "";
+  if (metrics.max_drawdown_recovery_bars !== null) {
+    return `峰值→谷底 ${metrics.max_drawdown_bars} 期，恢复 ${metrics.max_drawdown_recovery_bars} 期`;
+  }
+  return `峰值→谷底 ${metrics.max_drawdown_bars} 期，尚未恢复`;
+}
+
+/** 最大回撤时间区间悬停提示。 */
+export function drawdownTooltip(
+  metrics: Pick<ReplayMetrics, "max_drawdown_peak_at" | "max_drawdown_trough_at" | "max_drawdown_recovered_at">,
+  zone: string
+): string {
+  const parts: string[] = [];
+  if (metrics.max_drawdown_peak_at) parts.push(`峰值 ${formatInstant(metrics.max_drawdown_peak_at, zone)}`);
+  else if (metrics.max_drawdown_trough_at) parts.push("峰值 初始权益");
+  if (metrics.max_drawdown_trough_at) parts.push(`谷底 ${formatInstant(metrics.max_drawdown_trough_at, zone)}`);
+  if (metrics.max_drawdown_recovered_at) parts.push(`恢复 ${formatInstant(metrics.max_drawdown_recovered_at, zone)}`);
+  return parts.join(" · ");
+}
+
 export function equitySeries(bars: ReplayBar[]): { time: number; value: number }[] {
   return bars
     .map(bar => ({ time: toInstantMs(bar.bar_end_time) ?? NaN, value: bar.equity }))
     .filter(point => Number.isFinite(point.time) && Number.isFinite(point.value));
+}
+
+export interface ExposurePoint {
+  time: number;
+  series: string;
+  ratio: number;
+}
+
+function finiteOrZero(value: unknown): number {
+  const parsed = Number(value ?? 0);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+/** 构造权益与仓位/敞口率序列：现货/股票输出仓位利用率，含永续输出总敞口率与净敞口率。 */
+export function equityExposureSeries(
+  bars: ReplayBar[],
+  usesSwap: boolean
+): { equity: { time: number; value: number }[]; exposure: ExposurePoint[] } {
+  const equity: { time: number; value: number }[] = [];
+  const exposure: ExposurePoint[] = [];
+  for (const bar of bars) {
+    const time = toInstantMs(bar.bar_end_time);
+    if (time === null || !Number.isFinite(bar.equity)) continue;
+    equity.push({ time, value: bar.equity });
+    const spot = finiteOrZero(bar.spot_value);
+    const swapNet = finiteOrZero(bar.swap_value);
+    const swapGross = finiteOrZero(bar.swap_gross_value);
+    if (usesSwap) {
+      const grossRatio = bar.equity > 0 ? (spot + swapGross) / bar.equity : 0;
+      const netRatio = bar.equity > 0 ? (spot + swapNet) / bar.equity : 0;
+      exposure.push({ time, series: "总敞口率", ratio: grossRatio });
+      exposure.push({ time, series: "净敞口率", ratio: netRatio });
+    } else {
+      const utilRatio = bar.equity > 0 ? spot / bar.equity : 0;
+      exposure.push({ time, series: "仓位利用率", ratio: utilRatio });
+    }
+  }
+  return { equity, exposure };
+}
+
+export interface DrawdownPoint {
+  time: number;
+  /** 水下回撤比例（<= 0，例如 -0.15 表示回撤 15%）。 */
+  drawdown: number;
+  equity: number;
+  peak: number;
+}
+
+/** 按期末权益逐期推导水下回撤序列，峰值初始取 initialEquity（缺省取首根权益）。 */
+export function drawdownSeries(bars: ReplayBar[], initialEquity?: number): DrawdownPoint[] {
+  const points: DrawdownPoint[] = [];
+  let runningPeak = typeof initialEquity === "number" && Number.isFinite(initialEquity) && initialEquity > 0 ? initialEquity : 0;
+  for (const bar of bars) {
+    const time = toInstantMs(bar.bar_end_time);
+    if (time === null || !Number.isFinite(bar.equity)) continue;
+    if (runningPeak <= 0 && bar.equity > 0) runningPeak = bar.equity;
+    if (bar.equity > runningPeak) runningPeak = bar.equity;
+    const drawdown = runningPeak > 0 ? Math.min(0, (bar.equity - runningPeak) / runningPeak) : 0;
+    points.push({ time, drawdown, equity: bar.equity, peak: runningPeak });
+  }
+  return points;
+}
+
+export interface ReturnBin {
+  index: number;
+  start: number;
+  end: number;
+  mid: number;
+  count: number;
+  positive: boolean;
+}
+
+export interface ReturnDistribution {
+  totalBars: number;
+  usedBars: number;
+  positive: number;
+  negative: number;
+  flat: number;
+  mean: number | null;
+  stdDev: number | null;
+  skewness: number | null;
+  excessKurtosis: number | null;
+  bins: ReturnBin[];
+}
+
+/** 统计单期收益分布（等宽分箱、均值、标准差、偏度与超额峰度），支持过滤零收益/空仓期及按爆仓时刻截断后续空仓零收益期。 */
+export function returnDistribution(
+  bars: ReplayBar[],
+  options: { excludeFlat?: boolean; bankruptAt?: string } = {}
+): ReturnDistribution {
+  const bankruptMs = options.bankruptAt ? toInstantMs(options.bankruptAt) : null;
+  let totalBars = 0;
+  let positive = 0;
+  let negative = 0;
+  let flat = 0;
+  const samples: number[] = [];
+
+  let ascending = true;
+  let prevMs = Number.NEGATIVE_INFINITY;
+  for (const bar of bars) {
+    const ms = toInstantMs(bar.bar_end_time) ?? Number.POSITIVE_INFINITY;
+    if (ms < prevMs) {
+      ascending = false;
+      break;
+    }
+    prevMs = ms;
+  }
+  const ordered = ascending
+    ? bars
+    : [...bars].sort((a, b) => {
+        const ma = toInstantMs(a.bar_end_time);
+        const mb = toInstantMs(b.bar_end_time);
+        if (ma === mb) return 0;
+        if (ma === null) return 1;
+        if (mb === null) return -1;
+        return ma - mb;
+      });
+
+  let frozen = false;
+  for (const bar of ordered) {
+    if (frozen) break;
+    const barMs = toInstantMs(bar.bar_end_time);
+    if (bankruptMs !== null && barMs !== null && barMs > bankruptMs) {
+      frozen = true;
+      break;
+    }
+    if (Number.isFinite(bar.bar_return)) {
+      totalBars += 1;
+      const r = bar.bar_return;
+      if (r > RETURN_FLAT_EPS) {
+        positive += 1;
+        samples.push(r);
+      } else if (r < -RETURN_FLAT_EPS) {
+        negative += 1;
+        samples.push(r);
+      } else {
+        flat += 1;
+        if (!options.excludeFlat) samples.push(r);
+      }
+    }
+    if ((bankruptMs !== null && barMs !== null && barMs >= bankruptMs) || (Number.isFinite(bar.equity) && bar.equity <= 0)) {
+      frozen = true;
+    }
+  }
+
+  const n = samples.length;
+  if (n === 0) {
+    return {
+      totalBars,
+      usedBars: 0,
+      positive,
+      negative,
+      flat,
+      mean: null,
+      stdDev: null,
+      skewness: null,
+      excessKurtosis: null,
+      bins: []
+    };
+  }
+
+  let sum = 0;
+  let minVal = samples[0];
+  let maxVal = samples[0];
+  for (const r of samples) {
+    sum += r;
+    if (r < minVal) minVal = r;
+    if (r > maxVal) maxVal = r;
+  }
+  const mean = sum / n;
+
+  let m2 = 0;
+  let m3 = 0;
+  let m4 = 0;
+  for (const r of samples) {
+    const d = r - mean;
+    const d2 = d * d;
+    m2 += d2;
+    m3 += d2 * d;
+    m4 += d2 * d2;
+  }
+  const stdDev = n >= 2 ? Math.sqrt(Math.max(0, m2 / (n - 1))) : null;
+  const popSigma = Math.sqrt(Math.max(0, m2 / n));
+  const skewness = n >= 3 && popSigma > RETURN_FLAT_EPS ? m3 / n / (popSigma * popSigma * popSigma) : null;
+  const excessKurtosis = n >= 4 && popSigma > RETURN_FLAT_EPS ? m4 / n / (popSigma * popSigma * popSigma * popSigma) - 3 : null;
+
+  const bins: ReturnBin[] = [];
+  if (maxVal - minVal <= RETURN_FLAT_EPS) {
+    const half = Math.max(Math.abs(mean) * 0.05, 0.0005);
+    bins.push({
+      index: 0,
+      start: minVal - half,
+      end: maxVal + half,
+      mid: mean,
+      count: n,
+      positive: mean >= 0
+    });
+  } else {
+    const binCount = Math.max(12, Math.min(36, Math.round(Math.sqrt(n) * 2)));
+    const width = (maxVal - minVal) / binCount;
+    const counts = new Array<number>(binCount).fill(0);
+    for (const r of samples) {
+      const idx = Math.min(binCount - 1, Math.max(0, Math.floor((r - minVal) / width)));
+      counts[idx] += 1;
+    }
+    for (let i = 0; i < binCount; i += 1) {
+      const start = minVal + i * width;
+      const end = i === binCount - 1 ? maxVal : start + width;
+      const mid = (start + end) / 2;
+      bins.push({ index: i, start, end, mid, count: counts[i], positive: mid >= 0 });
+    }
+  }
+
+  return { totalBars, usedBars: n, positive, negative, flat, mean, stdDev, skewness, excessKurtosis, bins };
+}
+
+function csvCell(value: unknown, sanitizeFormula = false): string {
+  let text = value === undefined || value === null ? "" : String(value);
+  if (sanitizeFormula && /^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  if (/[",\r\n]/.test(text)) return `"${text.replace(/"/g, '""')}"`;
+  return text;
+}
+
+/** 生成 UTF-8 BOM 编码的回放周期摘要 CSV（基于已加载的 brief series）。 */
+export function buildReplaySeriesCsv(
+  bars: ReplayBar[],
+  options: { zone: string; usesSwap: boolean; initialEquity?: number }
+): string {
+  const headers = options.usesSwap
+    ? [
+        "K线结束时间",
+        "状态",
+        "跳过原因",
+        "权益",
+        "周期收益率(%)",
+        "水下回撤(%)",
+        "单边换手(%)",
+        "手续费",
+        "现货市值",
+        "永续净名义价值",
+        "永续总名义价值",
+        "总敞口率(%)",
+        "净敞口率(%)",
+        "持仓数",
+        "冻结数",
+        "未达成数",
+        "清算数"
+      ]
+    : [
+        "K线结束时间",
+        "状态",
+        "跳过原因",
+        "权益",
+        "周期收益率(%)",
+        "水下回撤(%)",
+        "单边换手(%)",
+        "手续费",
+        "现货市值",
+        "仓位利用率(%)",
+        "持仓数",
+        "冻结数",
+        "未达成数",
+        "清算数"
+      ];
+
+  let runningPeak =
+    typeof options.initialEquity === "number" && Number.isFinite(options.initialEquity) && options.initialEquity > 0
+      ? options.initialEquity
+      : 0;
+  const lines = [headers.map(h => csvCell(h)).join(",")];
+  for (const bar of bars) {
+    const eq = finiteOrZero(bar.equity);
+    if (runningPeak <= 0 && eq > 0) runningPeak = eq;
+    if (eq > runningPeak) runningPeak = eq;
+    const ddPct = runningPeak > 0 ? Math.min(0, (eq - runningPeak) / runningPeak) * 100 : 0;
+    const spot = finiteOrZero(bar.spot_value);
+    const swapNet = finiteOrZero(bar.swap_value);
+    const swapGross = finiteOrZero(bar.swap_gross_value);
+    const timeText = formatInstant(bar.bar_end_time, options.zone);
+    const baseLeft = [
+      csvCell(timeText),
+      csvCell(bar.status, true),
+      csvCell(bar.skip_reason, true),
+      csvCell(eq.toFixed(4)),
+      csvCell((finiteOrZero(bar.bar_return) * 100).toFixed(4)),
+      csvCell(ddPct.toFixed(4)),
+      csvCell((finiteOrZero(bar.turnover) * 100).toFixed(4)),
+      csvCell(finiteOrZero(bar.fee).toFixed(6)),
+      csvCell(spot.toFixed(4))
+    ];
+    const exposureCols = options.usesSwap
+      ? [
+          csvCell(swapNet.toFixed(4)),
+          csvCell(swapGross.toFixed(4)),
+          csvCell((eq > 0 ? ((spot + swapGross) / eq) * 100 : 0).toFixed(2)),
+          csvCell((eq > 0 ? ((spot + swapNet) / eq) * 100 : 0).toFixed(2))
+        ]
+      : [csvCell((eq > 0 ? (spot / eq) * 100 : 0).toFixed(2))];
+    const baseRight = [csvCell(bar.holdings), csvCell(bar.frozen), csvCell(bar.unfilled), csvCell(bar.liquidated)];
+    lines.push([...baseLeft, ...exposureCols, ...baseRight].join(","));
+  }
+  return `\uFEFF${lines.join("\r\n")}\r\n`;
 }
 
 export function replayStatusLabel(status: string): string {
@@ -155,13 +516,16 @@ export function replayFeeText(
   return replay.slippage_bps ? `${fee}，滑点 ${replay.slippage_bps} bps` : fee;
 }
 
-/** 一期理论账本里的一个持仓：id 是（标的|市场）键，label 是展示文本，市值对永续是带符号的名义价值。 */
+/** 一期理论账本里的一个持仓：id 是（标的|市场）键，label 是展示文本，市值对永续是带符号的名义价值，weight 是相对总权益权重。 */
 export interface ReplayPosition {
   id: string;
+  instrument_id: string;
+  market: string;
   label: string;
   quantity: number;
   last_price: number;
   value: number;
+  weight: number;
   frozen: boolean;
   missing_bars: number;
 }
@@ -170,6 +534,8 @@ export interface ReplayPosition {
 export interface ReplayBarDetail {
   cash: number;
   positions: ReplayPosition[];
+  /** 当前期持仓占比条的最大参考比例（至少为 1，杠杆仓位时自动放大避免进度条溢框）。 */
+  maxWeightScale: number;
   traded: number;
   fee: number;
   unfilled: string[];
@@ -196,24 +562,36 @@ export function parseBarDetail(bar: ReplayBar): ReplayBarDetail {
   const positions = parseObject(bar.positions_json);
   const summary = parseObject(bar.summary_json);
   const ledger = summary.ledger && typeof summary.ledger === "object" ? summary.ledger : {};
+  const equity = bar.equity > 0 ? bar.equity : 0;
   const items: ReplayPosition[] = Object.entries(
     positions.positions && typeof positions.positions === "object" ? positions.positions : {}
-  ).map(([id, value]: [string, any]) => ({
-    id,
-    label: positionLabel(id),
-    quantity: Number(value?.quantity ?? 0),
-    last_price: Number(value?.last_price ?? 0),
-    value: Number(value?.value ?? 0),
-    frozen: Boolean(value?.frozen),
-    missing_bars: Number(value?.missing_bars ?? 0)
-  }));
+  ).map(([id, value]: [string, any]) => {
+    const posValue = finiteOrZero(value?.value);
+    const sep = id.lastIndexOf("|");
+    const instrument_id = sep >= 0 ? id.slice(0, sep) : id;
+    const market = sep >= 0 ? id.slice(sep + 1) : "";
+    return {
+      id,
+      instrument_id,
+      market,
+      label: positionLabel(id),
+      quantity: finiteOrZero(value?.quantity),
+      last_price: finiteOrZero(value?.last_price),
+      value: posValue,
+      weight: equity > 0 ? posValue / equity : 0,
+      frozen: Boolean(value?.frozen),
+      missing_bars: finiteOrZero(value?.missing_bars)
+    };
+  });
   // 空头的市值为负：按绝对值排序，大的在前。
   items.sort((a, b) => Math.abs(b.value) - Math.abs(a.value) || a.id.localeCompare(b.id));
-  const equity = bar.equity > 0 ? bar.equity : 1;
+  const maxWeightScale = items.reduce((scale, item) => Math.max(scale, Math.abs(item.weight)), 1);
+  const cashDenom = equity > 0 ? equity : 1;
   const list = (value: unknown) => (Array.isArray(value) ? value.map(String) : []);
   return {
-    cash: Number(positions.cash ?? 0) / equity,
+    cash: Number(positions.cash ?? 0) / cashDenom,
     positions: items,
+    maxWeightScale,
     traded: Number(ledger.traded ?? 0),
     fee: Number(ledger.fee ?? 0),
     unfilled: list(ledger.unfilled).map(positionLabel),

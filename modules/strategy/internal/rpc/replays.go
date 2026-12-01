@@ -388,6 +388,77 @@ func (s *Service) ListReplayBars(ctx context.Context, req *strategypb.ListReplay
 	return &strategypb.ListReplayBarsRsp{RetInfo: success(), Bars: items, PageResult: pageResult(page, size, total)}, nil
 }
 
+func (s *Service) ListReplayInstrumentEvents(ctx context.Context, req *strategypb.ListReplayInstrumentEventsReq) (*strategypb.ListReplayInstrumentEventsRsp, error) {
+	if err := s.ready(); err != nil {
+		return &strategypb.ListReplayInstrumentEventsRsp{RetInfo: failure(err)}, nil
+	}
+	replay, err := s.scopedReplay(ctx, req.GetReplayId())
+	if err != nil {
+		return &strategypb.ListReplayInstrumentEventsRsp{RetInfo: replayLookupError(err)}, nil
+	}
+	instrumentID := strings.TrimSpace(req.GetInstrumentId())
+	if instrumentID == "" {
+		return &strategypb.ListReplayInstrumentEventsRsp{RetInfo: invalid(errors.New("instrument_id 不能为空"))}, nil
+	}
+	market, err := resolveReplayEventMarket(replay.Tasks, req.GetMarket())
+	if err != nil {
+		return &strategypb.ListReplayInstrumentEventsRsp{RetInfo: invalid(err)}, nil
+	}
+	freq := strings.ToLower(strings.TrimSpace(req.GetFrequency()))
+	if freq != "" {
+		if err := period.CheckCalendar(replay.Calendar, freq); err != nil {
+			return &strategypb.ListReplayInstrumentEventsRsp{RetInfo: invalid(fmt.Errorf("日历 %s 与周期 %s 的组合不受支持：%w", replay.Calendar, freq, err))}, nil
+		}
+	} else if parsed, parseErr := dsl.Parse([]byte(replay.DSLYaml)); parseErr == nil && strings.TrimSpace(parsed.Bar) != "" {
+		candidate := strings.ToLower(strings.TrimSpace(parsed.Bar))
+		if period.CheckCalendar(replay.Calendar, candidate) == nil {
+			freq = candidate
+		}
+	}
+	events, err := s.Store.ListReplayInstrumentEvents(ctx, replay.ReplayID, instrumentID, market)
+	if err != nil {
+		return &strategypb.ListReplayInstrumentEventsRsp{RetInfo: failure(err)}, nil
+	}
+	items := make([]*strategypb.ReplayInstrumentEvent, 0, len(events))
+	for _, ev := range events {
+		var barStart time.Time
+		if freq != "" {
+			if bounds, boundErr := period.FromBarEnd(replay.Calendar, freq, ev.BarEndTime); boundErr == nil {
+				barStart = bounds.StorageStart
+			}
+		}
+		items = append(items, replayInstrumentEventProto(ev, barStart))
+	}
+	return &strategypb.ListReplayInstrumentEventsRsp{RetInfo: success(), Events: items}, nil
+}
+
+// resolveReplayEventMarket 解析单标的信号查询的市场：显式给出时校验取值合法；省略时单市场回放自动取唯一主市场，
+// 多市场回放要求调用方明确指定市场以隔离同标的现货与永续持仓。
+func resolveReplayEventMarket(tasks map[string]store.ReplayTask, raw string) (string, error) {
+	market := strings.ToLower(strings.TrimSpace(raw))
+	if market != "" {
+		switch market {
+		case dsl.MarketSpot, dsl.MarketSwap, dsl.MarketEquity:
+			return market, nil
+		default:
+			return "", fmt.Errorf("market %q 无效：只能是 spot、swap 或 equity", raw)
+		}
+	}
+	var mainMarkets []string
+	for _, key := range []string{dsl.MarketSpot, dsl.MarketSwap, dsl.MarketEquity} {
+		if _, ok := tasks[key]; ok {
+			mainMarkets = append(mainMarkets, key)
+		}
+	}
+	if len(mainMarkets) == 1 {
+		return mainMarkets[0], nil
+	}
+	if len(mainMarkets) > 1 {
+		return "", fmt.Errorf("多市场回放（%s）查询单标的信号必须指定 market", strings.Join(mainMarkets, "、"))
+	}
+	return "", errors.New("缺少市场参数 market")
+}
+
 func (s *Service) CancelReplay(ctx context.Context, req *strategypb.CancelReplayReq) (*strategypb.CancelReplayRsp, error) {
 	if err := s.ready(); err != nil {
 		return &strategypb.CancelReplayRsp{RetInfo: failure(err)}, nil

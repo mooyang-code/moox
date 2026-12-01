@@ -1108,7 +1108,7 @@ portfolio: {max_missing: 0.2}
 
 ### 12.11 A 股：日线行业与财务选股，5m 主帧
 
-A 股日线可以带复权因子、申万行业、财务、换手率和股本字段（见[采集](模块/采集.md)第 4b 节）。这些列随日线因子任务进入结果数据集，策略写 `sources` 后用 `daily.列名` 读取。
+A 股日线可以带复权因子、申万行业、财务、换手率、股本、大盘资金流与宏观货币字段（见[采集](模块/采集.md)第 4b 节）。这些列随日线因子任务进入结果数据集，策略写 `sources` 后用 `daily.列名` 读取。
 
 先在日线因子任务里加两个因子（内置因子库 `stockcn_daily.yaml` 里已有，定义如下；因子表达式的写法见 `skills/moox/references/factor-dsl.md`）：
 
@@ -1160,6 +1160,21 @@ portfolio: {max_missing: 0.2}
   ```
 
   股本只有开通以后的值，市值和估值因子在那之前为空：`filter`、`score` 用到的列全为空的周期按缺数过多整期跳过，所以用到它们的策略只能从开通日起回放。筹码因子默认回看 210 个交易日，历史不够的周期同样没有值。偏离平均成本写 `daily.close / daily.chip_avg_cost - 1`。
+- **大盘资金流与宏观流动性择时（`scale`）**：内置因子库 `stockcn_daily.yaml` 另有宏观类 `cn_m1_m2_spread`（M1-M2 同比剪刀差）与市场资金类 `mkt_main_flow_ma`、`mkt_main_flow_ratio_ma`（大盘主力净流入/占比均值，默认 5 日），可在 `scale` 里按市场流动性与资金情绪给仓位打折：
+
+  ```yaml
+  rules:
+    - id: pick
+      type: rank
+      filter: "daily.roe_ttm > 0"
+      score: "rank(daily.roe_ttm) + rank(daily.mom_adj)"
+      select: {top: 20}
+      weight: {total: 1}
+      scale:
+        expr: "(daily.cn_m1_m2_spread > -2 ? 1 : 0.6) * (daily.mkt_main_flow_ratio_ma > -1.5 ? 1 : 0.7)"
+  ```
+
+  大盘资金流接口仅提供最近约 120 个交易日历史（上线初期引用 `mkt_*` 的策略只能回放该窗口扣除因子回看后的区间）；宏观货币供应量自 `2008-02-16` 起有值、按统计月次月 16 日生效。`scale` 引用的列缺数时持有标的按缺数出场，需要容忍偶发缺数可配合 `on_missing: {keep_bars: N}`。
 
 ## 13. 报错速查
 

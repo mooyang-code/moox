@@ -60,6 +60,8 @@ type StrategyMgrService interface {
 
 	ListReplayBars(ctx context.Context, req *ListReplayBarsReq) (*ListReplayBarsRsp, error)
 
+	ListReplayInstrumentEvents(ctx context.Context, req *ListReplayInstrumentEventsReq) (*ListReplayInstrumentEventsRsp, error)
+
 	CancelReplay(ctx context.Context, req *CancelReplayReq) (*CancelReplayRsp, error)
 
 	GetStrategyDisplaySettings(ctx context.Context, req *GetStrategyDisplaySettingsReq) (*GetStrategyDisplaySettingsRsp, error)
@@ -431,6 +433,24 @@ func StrategyMgrService_ListReplayBars_Handler(svr interface{}, ctx context.Cont
 	return rsp, nil
 }
 
+func StrategyMgrService_ListReplayInstrumentEvents_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &ListReplayInstrumentEventsReq{}
+	filters, err := f(req)
+	if err != nil {
+		return nil, err
+	}
+	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
+		return svr.(StrategyMgrService).ListReplayInstrumentEvents(ctx, reqbody.(*ListReplayInstrumentEventsReq))
+	}
+
+	var rsp interface{}
+	rsp, err = filters.Filter(ctx, req, handleFunc)
+	if err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
 func StrategyMgrService_CancelReplay_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &CancelReplayReq{}
 	filters, err := f(req)
@@ -607,6 +627,10 @@ var StrategyMgrServer_ServiceDesc = server.ServiceDesc{
 			Func: StrategyMgrService_ListReplayBars_Handler,
 		},
 		{
+			Name: "/trpc.moox.strategy.StrategyMgr/ListReplayInstrumentEvents",
+			Func: StrategyMgrService_ListReplayInstrumentEvents_Handler,
+		},
+		{
 			Name: "/trpc.moox.strategy.StrategyMgr/CancelReplay",
 			Func: StrategyMgrService_CancelReplay_Handler,
 		},
@@ -700,6 +724,9 @@ func (s *UnimplementedStrategyMgr) ListReplays(ctx context.Context, req *ListRep
 func (s *UnimplementedStrategyMgr) ListReplayBars(ctx context.Context, req *ListReplayBarsReq) (*ListReplayBarsRsp, error) {
 	return nil, errors.New("rpc ListReplayBars of service StrategyMgr is not implemented")
 }
+func (s *UnimplementedStrategyMgr) ListReplayInstrumentEvents(ctx context.Context, req *ListReplayInstrumentEventsReq) (*ListReplayInstrumentEventsRsp, error) {
+	return nil, errors.New("rpc ListReplayInstrumentEvents of service StrategyMgr is not implemented")
+}
 func (s *UnimplementedStrategyMgr) CancelReplay(ctx context.Context, req *CancelReplayReq) (*CancelReplayRsp, error) {
 	return nil, errors.New("rpc CancelReplay of service StrategyMgr is not implemented")
 }
@@ -767,6 +794,8 @@ type StrategyMgrClientProxy interface {
 	ListReplays(ctx context.Context, req *ListReplaysReq, opts ...client.Option) (rsp *ListReplaysRsp, err error)
 
 	ListReplayBars(ctx context.Context, req *ListReplayBarsReq, opts ...client.Option) (rsp *ListReplayBarsRsp, err error)
+
+	ListReplayInstrumentEvents(ctx context.Context, req *ListReplayInstrumentEventsReq, opts ...client.Option) (rsp *ListReplayInstrumentEventsRsp, err error)
 
 	CancelReplay(ctx context.Context, req *CancelReplayReq, opts ...client.Option) (rsp *CancelReplayRsp, err error)
 
@@ -1182,6 +1211,26 @@ func (c *StrategyMgrClientProxyImpl) ListReplayBars(ctx context.Context, req *Li
 	callopts = append(callopts, c.opts...)
 	callopts = append(callopts, opts...)
 	rsp := &ListReplayBarsRsp{}
+	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func (c *StrategyMgrClientProxyImpl) ListReplayInstrumentEvents(ctx context.Context, req *ListReplayInstrumentEventsReq, opts ...client.Option) (*ListReplayInstrumentEventsRsp, error) {
+	ctx, msg := codec.WithCloneMessage(ctx)
+	defer codec.PutBackMessage(msg)
+	msg.WithClientRPCName("/trpc.moox.strategy.StrategyMgr/ListReplayInstrumentEvents")
+	msg.WithCalleeServiceName(StrategyMgrServer_ServiceDesc.ServiceName)
+	msg.WithCalleeApp("moox")
+	msg.WithCalleeServer("strategy")
+	msg.WithCalleeService("StrategyMgr")
+	msg.WithCalleeMethod("ListReplayInstrumentEvents")
+	msg.WithSerializationType(codec.SerializationTypePB)
+	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
+	callopts = append(callopts, c.opts...)
+	callopts = append(callopts, opts...)
+	rsp := &ListReplayInstrumentEventsRsp{}
 	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
 		return nil, err
 	}

@@ -76,10 +76,10 @@ tasks:
   creator: moox-setup
   collect_params:
     frequency: 1d
-# 附加字段只能在建任务时选全，所以这个任务一次带齐复权、行业、财务、换手率、股本的全部字段；基础字段与 A 股默认输出一致。
+# 附加字段只能在建任务时选全，所以这个任务一次带齐复权、行业、财务、换手率、股本、大盘资金流与宏观货币的全部字段；基础字段与 A 股默认输出一致。
 - space_id: stockcn
   task_id: dasftksvjhj2jom4vhj0
-  task_name: A 股日线（复权、行业、财务、换手率、股本）
+  task_name: A 股日线（复权、行业、财务、换手率、股本、大盘资金流、宏观货币）
   data_type: kline
   tag_ids: [cn_hs300]
   enabled: false
@@ -93,6 +93,10 @@ tasks:
       adj_factor, sw_l1, sw_l2, sw_l3,
       fin_report_period, fin_total_revenue, fin_revenue, fin_operating_profit, fin_net_profit, fin_net_profit_parent, fin_eps_basic, fin_total_assets, fin_total_liabilities, fin_equity_parent, fin_operating_cash_flow,
       fin_total_revenue_ttm, fin_revenue_ttm, fin_operating_profit_ttm, fin_net_profit_ttm, fin_net_profit_parent_ttm, fin_eps_basic_ttm, fin_operating_cash_flow_ttm,
-      turnover_rate, total_shares, float_shares, dividend_per_share, is_st
+      turnover_rate, total_shares, float_shares, dividend_per_share, is_st,
+      mkt_main_net_inflow, mkt_main_net_inflow_ratio, mkt_super_large_net_inflow, mkt_super_large_net_inflow_ratio,
+      mkt_large_net_inflow, mkt_large_net_inflow_ratio, mkt_mid_net_inflow, mkt_mid_net_inflow_ratio,
+      mkt_retail_net_inflow, mkt_retail_net_inflow_ratio,
+      cn_money_report_month, cn_m2_supply, cn_m2_yoy, cn_m1_supply, cn_m1_yoy, cn_m0_supply, cn_m0_yoy
     ]
     frequency: 1d

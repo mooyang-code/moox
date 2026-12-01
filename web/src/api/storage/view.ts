@@ -95,3 +95,8 @@ export function getViewState(req: GetViewStateReq, options: CallOptions = {}) {
 export function isViewNotFoundError(error: unknown): boolean {
   return error instanceof RequestError && error.hasCode(10, "VIEW_NOT_FOUND");
 }
+
+/** 查询投影中存在 View 未建索引的列（ret_info.code 为 VIEW_COLUMN_NOT_FOUND）。 */
+export function isViewColumnNotFoundError(error: unknown): boolean {
+  return error instanceof RequestError && error.hasCode(12, "VIEW_COLUMN_NOT_FOUND");
+}

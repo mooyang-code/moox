@@ -85,15 +85,31 @@ func goldenDump(t *testing.T, scenario goldenScenario) map[string]any {
 	return map[string]any{"metrics": metrics, "bars": bars}
 }
 
-// goldenNormalize 抹平加市场维度后新增的字段与键后缀，使新旧输出可以直接比较。
+// goldenNormalize 抹平加市场维度与扩展绩效指标后新增的字段、说明与键后缀，使新旧输出可以直接比较。
 func goldenNormalize(value any) any {
 	switch typed := value.(type) {
 	case map[string]any:
 		out := make(map[string]any, len(typed))
 		for key, item := range typed {
 			switch key {
-			case "market", "instrument_id", "spot_value", "swap_value":
+			case "market", "instrument_id", "spot_value", "swap_value", "swap_gross_value",
+				"annualized_volatility", "sharpe_ratio", "sortino_ratio", "calmar_ratio",
+				"max_drawdown_peak_at", "max_drawdown_trough_at", "max_drawdown_recovered_at",
+				"max_drawdown_bars", "max_drawdown_recovery_bars",
+				"positive_bars", "negative_bars", "flat_bars", "bar_win_rate", "bar_payoff_ratio":
 				continue
+			case "limitations":
+				if list, ok := item.([]any); ok {
+					filtered := make([]any, 0, len(list))
+					for _, note := range list {
+						if text, ok := note.(string); ok && text == riskMetricsLimitation {
+							continue
+						}
+						filtered = append(filtered, goldenNormalize(note))
+					}
+					out[key] = filtered
+					continue
+				}
 			}
 			out[strings.TrimSuffix(key, "|spot")] = goldenNormalize(item)
 		}

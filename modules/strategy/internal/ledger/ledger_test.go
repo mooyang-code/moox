@@ -195,3 +195,24 @@ func TestZeroCashReportsZeroBuyScale(t *testing.T) {
 		t.Fatalf("JSON 应包含 buy_scale=0：%s err=%v", raw, err)
 	}
 }
+
+// 市场中性多空永续：净名义价值抵消为 0，总名义价值等于多空绝对值之和（2 倍权益）；skipped 期同样保留。
+func TestSwapGrossValueTracksLongShortExposure(t *testing.T) {
+	ledger := NewLedger(100, 0, 0, 3)
+	opened := ledger.Step(Step{
+		OK:      true,
+		Prices:  map[string]float64{"A|swap": 10, "B|swap": 20},
+		Targets: map[string]float64{"A|swap": 1, "B|swap": -1},
+	})
+	near(t, "现货市值", opened.SpotValue, 0)
+	near(t, "永续净名义价值", opened.SwapValue, 0)
+	near(t, "永续总名义价值", opened.SwapGrossValue, 2*opened.EquityAfter)
+
+	skipped := ledger.Step(Step{
+		OK:     false,
+		Prices: map[string]float64{"A|swap": 12, "B|swap": 20},
+	})
+	// A 涨 20% → 多头名义 120、空头名义 -100，净值 20，总名义 220。
+	near(t, "skipped 期永续净名义价值", skipped.SwapValue, 20)
+	near(t, "skipped 期永续总名义价值", skipped.SwapGrossValue, 220)
+}

@@ -10,24 +10,49 @@ import (
 	"github.com/mooyang-code/moox/modules/strategy/internal/period"
 )
 
+const (
+	// returnFlatEps 是区分正收益期、负收益期和平盘期的阈值，屏蔽浮点极小残差。
+	returnFlatEps = 1e-12
+	// zeroStdEps 是判定波动率/下行偏差退化为 0 的阈值，避免常收益序列因浮点误差放大出无意义的极高比率。
+	zeroStdEps = 1e-12
+	// drawdownEps 是判定有效回撤的最小阈值，避免浮点微扰产生伪回撤区间。
+	drawdownEps = 1e-12
+	// riskMetricsLimitation 说明风险调整指标与周期胜率/盈亏比的计算口径。
+	riskMetricsLimitation = "夏普与索提诺按无风险利率 0、逐期收益按全年 bar 数年化；胜率与盈亏比为逐期（bar）口径，非逐笔开平仓口径"
+)
+
 // Metrics 是回放的绩效与局限性说明，写入 metrics_json。
 type Metrics struct {
-	Bars             int            `json:"bars"`
-	OKBars           int            `json:"ok_bars"`
-	SkippedBars      int            `json:"skipped_bars"`
-	SkipReasons      map[string]int `json:"skip_reasons,omitempty"`
-	InitialEquity    float64        `json:"initial_equity"`
-	FinalEquity      float64        `json:"final_equity"`
-	TotalReturn      float64        `json:"total_return"`
-	AnnualizedReturn *float64       `json:"annualized_return,omitempty"`
-	MaxDrawdown      float64        `json:"max_drawdown"`
-	AverageTurnover  float64        `json:"average_turnover"`
-	AverageHoldings  float64        `json:"average_holdings"`
-	TotalFee         float64        `json:"total_fee"`
-	UnfilledBars     int            `json:"unfilled_bars"`
-	Liquidations     int            `json:"liquidations"`
-	FirstBarEnd      time.Time      `json:"first_bar_end,omitzero"`
-	LastBarEnd       time.Time      `json:"last_bar_end,omitzero"`
+	Bars                    int            `json:"bars"`
+	OKBars                  int            `json:"ok_bars"`
+	SkippedBars             int            `json:"skipped_bars"`
+	SkipReasons             map[string]int `json:"skip_reasons,omitempty"`
+	InitialEquity           float64        `json:"initial_equity"`
+	FinalEquity             float64        `json:"final_equity"`
+	TotalReturn             float64        `json:"total_return"`
+	AnnualizedReturn        *float64       `json:"annualized_return,omitempty"`
+	MaxDrawdown             float64        `json:"max_drawdown"`
+	AnnualizedVolatility    *float64       `json:"annualized_volatility,omitempty"`
+	SharpeRatio             *float64       `json:"sharpe_ratio,omitempty"`
+	SortinoRatio            *float64       `json:"sortino_ratio,omitempty"`
+	CalmarRatio             *float64       `json:"calmar_ratio,omitempty"`
+	MaxDrawdownPeakAt       time.Time      `json:"max_drawdown_peak_at,omitzero"`
+	MaxDrawdownTroughAt     time.Time      `json:"max_drawdown_trough_at,omitzero"`
+	MaxDrawdownRecoveredAt  time.Time      `json:"max_drawdown_recovered_at,omitzero"`
+	MaxDrawdownBars         int            `json:"max_drawdown_bars,omitempty"`
+	MaxDrawdownRecoveryBars *int           `json:"max_drawdown_recovery_bars,omitempty"`
+	PositiveBars            int            `json:"positive_bars"`
+	NegativeBars            int            `json:"negative_bars"`
+	FlatBars                int            `json:"flat_bars"`
+	BarWinRate              *float64       `json:"bar_win_rate,omitempty"`
+	BarPayoffRatio          *float64       `json:"bar_payoff_ratio,omitempty"`
+	AverageTurnover         float64        `json:"average_turnover"`
+	AverageHoldings         float64        `json:"average_holdings"`
+	TotalFee                float64        `json:"total_fee"`
+	UnfilledBars            int            `json:"unfilled_bars"`
+	Liquidations            int            `json:"liquidations"`
+	FirstBarEnd             time.Time      `json:"first_bar_end,omitzero"`
+	LastBarEnd              time.Time      `json:"last_bar_end,omitzero"`
 	// BankruptAt 是权益首次不超过 0（模拟爆仓）的那一期的 bar_end；没有爆仓时省略。此后各期空仓。
 	BankruptAt  time.Time         `json:"bankrupt_at,omitzero"`
 	Factors     map[string]string `json:"factors,omitempty"`
@@ -36,19 +61,38 @@ type Metrics struct {
 
 // accumulator 逐期累计绩效。
 type accumulator struct {
-	metrics      Metrics
-	peak         float64
-	turnoverSum  float64
-	holdingsSum  float64
-	periodsPerYr float64
-	minBars      int
+	metrics        Metrics
+	previousEquity float64
+	peak           float64
+	peakAt         time.Time
+	peakBar        int
+	maxDDPeak      float64
+	maxDDTroughBar int
+	maxDDRecovered bool
+	bankruptFrozen bool
+	returnCount    int
+	returnMean     float64
+	returnM2       float64
+	downsideSqSum  float64
+	positiveSum    float64
+	negativeSum    float64
+	turnoverSum    float64
+	holdingsSum    float64
+	periodsPerYr   float64
+	minBars        int
 	// notes 是按 key 区分的局限说明，noteOrder 是它们首次出现的顺序；finish 时接在固定的说明之后。
 	notes     map[string]string
 	noteOrder []string
 }
 
 func newAccumulator(initialEquity, periodsPerYear float64, minBars int) *accumulator {
-	return &accumulator{metrics: Metrics{InitialEquity: initialEquity, FinalEquity: initialEquity, SkipReasons: map[string]int{}}, peak: initialEquity, periodsPerYr: periodsPerYear, minBars: minBars}
+	return &accumulator{
+		metrics:        Metrics{InitialEquity: initialEquity, FinalEquity: initialEquity, SkipReasons: map[string]int{}},
+		previousEquity: initialEquity,
+		peak:           initialEquity,
+		periodsPerYr:   periodsPerYear,
+		minBars:        minBars,
+	}
 }
 
 // minAnnualizedSpan 是给出年化收益所需的最短区间：一周。
@@ -89,14 +133,67 @@ func (a *accumulator) add(barEnd time.Time, ok bool, reason string, outcome ledg
 	}
 	m.TotalFee += outcome.Fee
 	a.holdingsSum += float64(holdings)
+
+	prevEquity := a.previousEquity
+	a.previousEquity = outcome.EquityAfter
+	if !a.bankruptFrozen {
+		if prevEquity > 0 {
+			a.addReturnSample(outcome.EquityAfter/prevEquity - 1)
+		}
+		if outcome.Bankrupt || outcome.EquityAfter <= 0 {
+			// 爆仓或权益归零/转负当期的亏损样本纳入统计，此后各期空仓零收益不再喂入，避免稀释波动率与正负期占比。
+			a.bankruptFrozen = true
+		}
+	}
+
 	m.FinalEquity = outcome.EquityAfter
-	if outcome.EquityAfter > a.peak {
+	if m.MaxDrawdown > 0 && !a.maxDDRecovered && (a.maxDDPeak <= 0 || outcome.EquityAfter >= a.maxDDPeak*(1-drawdownEps)) {
+		a.maxDDRecovered = true
+		m.MaxDrawdownRecoveredAt = barEnd
+		bars := m.Bars - a.maxDDTroughBar
+		m.MaxDrawdownRecoveryBars = &bars
+	}
+	if outcome.EquityAfter >= a.peak {
 		a.peak = outcome.EquityAfter
+		a.peakAt = barEnd
+		a.peakBar = m.Bars
 	}
 	if a.peak > 0 {
-		if drawdown := 1 - outcome.EquityAfter/a.peak; drawdown > m.MaxDrawdown {
+		if drawdown := 1 - outcome.EquityAfter/a.peak; drawdown > m.MaxDrawdown && drawdown > drawdownEps {
 			m.MaxDrawdown = drawdown
+			a.maxDDPeak = a.peak
+			a.maxDDTroughBar = m.Bars
+			a.maxDDRecovered = false
+			m.MaxDrawdownPeakAt = a.peakAt
+			m.MaxDrawdownTroughAt = barEnd
+			m.MaxDrawdownBars = m.Bars - a.peakBar
+			m.MaxDrawdownRecoveredAt = time.Time{}
+			m.MaxDrawdownRecoveryBars = nil
 		}
+	}
+}
+
+func (a *accumulator) addReturnSample(barReturn float64) {
+	if math.IsNaN(barReturn) || math.IsInf(barReturn, 0) {
+		return
+	}
+	a.returnCount++
+	delta := barReturn - a.returnMean
+	a.returnMean += delta / float64(a.returnCount)
+	delta2 := barReturn - a.returnMean
+	a.returnM2 += delta * delta2
+	if barReturn < 0 {
+		a.downsideSqSum += barReturn * barReturn
+	}
+	switch {
+	case barReturn > returnFlatEps:
+		a.metrics.PositiveBars++
+		a.positiveSum += barReturn
+	case barReturn < -returnFlatEps:
+		a.metrics.NegativeBars++
+		a.negativeSum += barReturn
+	default:
+		a.metrics.FlatBars++
 	}
 }
 
@@ -126,6 +223,7 @@ func (a *accumulator) finish() Metrics {
 	if note := a.annualize(&m); note != "" {
 		m.Limitations = append(append([]string(nil), m.Limitations...), note)
 	}
+	a.computeRiskMetrics(&m)
 	if m.OKBars > 0 {
 		m.AverageTurnover = a.turnoverSum / float64(m.OKBars)
 	}
@@ -136,6 +234,53 @@ func (a *accumulator) finish() Metrics {
 		m.SkipReasons = nil
 	}
 	return m.rounded()
+}
+
+func (a *accumulator) computeRiskMetrics(m *Metrics) {
+	if active := m.PositiveBars + m.NegativeBars; active > 0 {
+		m.BarWinRate = finitePtr(float64(m.PositiveBars) / float64(active))
+	}
+	if m.NegativeBars > 0 {
+		avgNeg := math.Abs(a.negativeSum / float64(m.NegativeBars))
+		if avgNeg > 0 {
+			avgPos := 0.0
+			if m.PositiveBars > 0 {
+				avgPos = a.positiveSum / float64(m.PositiveBars)
+			}
+			m.BarPayoffRatio = finitePtr(avgPos / avgNeg)
+		}
+	}
+	if m.AnnualizedReturn != nil && m.MaxDrawdown > 0 {
+		m.CalmarRatio = finitePtr(*m.AnnualizedReturn / m.MaxDrawdown)
+	}
+	if m.Bars < a.minBars || a.periodsPerYr <= 0 || a.returnCount < 2 {
+		return
+	}
+	scale := math.Sqrt(a.periodsPerYr)
+	variance := a.returnM2 / float64(a.returnCount-1)
+	if variance < 0 {
+		variance = 0
+	}
+	stdDev := math.Sqrt(variance)
+	m.AnnualizedVolatility = finitePtr(stdDev * scale)
+
+	if a.bankruptFrozen || m.FinalEquity <= 0 {
+		return
+	}
+	if stdDev > zeroStdEps {
+		m.SharpeRatio = finitePtr((a.returnMean / stdDev) * scale)
+	}
+	downsideDev := math.Sqrt(a.downsideSqSum / float64(a.returnCount))
+	if downsideDev > zeroStdEps {
+		m.SortinoRatio = finitePtr((a.returnMean / downsideDev) * scale)
+	}
+}
+
+func finitePtr(value float64) *float64 {
+	if math.IsNaN(value) || math.IsInf(value, 0) {
+		return nil
+	}
+	return &value
 }
 
 // annualize 计算年化收益；不给出时返回说明原因的局限性条目。
@@ -197,6 +342,7 @@ func limitations(liquidateAfter int, usesTags, usesSwap bool, fundingColumn stri
 	case usesSwap:
 		notes = append(notes, "永续按收盘价逐期结算盈亏、不占用现金：未计资金费，不模拟强平与保证金率")
 	}
+	notes = append(notes, riskMetricsLimitation)
 	return notes
 }
 

@@ -239,6 +239,7 @@
         {"service":"trpc.moox.strategy.StrategyMgr","method":"GetStrategyInstance","component":"strategy","port":11430,"max_body_bytes":4194304,"timeout_ms":5000,"read_only":true,"callers":["console","moox-cli"]},
         {"service":"trpc.moox.strategy.StrategyMgr","method":"GetStrategyResult","component":"strategy","port":11430,"max_body_bytes":4194304,"timeout_ms":5000,"read_only":true,"callers":["console","moox-cli"]},
         {"service":"trpc.moox.strategy.StrategyMgr","method":"ListReplayBars","component":"strategy","port":11430,"max_body_bytes":4194304,"timeout_ms":5000,"read_only":true,"callers":["console","moox-cli"]},
+        {"service":"trpc.moox.strategy.StrategyMgr","method":"ListReplayInstrumentEvents","component":"strategy","port":11430,"max_body_bytes":4194304,"timeout_ms":5000,"read_only":true,"callers":["console","moox-cli"]},
         {"service":"trpc.moox.strategy.StrategyMgr","method":"ListReplays","component":"strategy","port":11430,"max_body_bytes":4194304,"timeout_ms":5000,"read_only":true,"callers":["console","moox-cli"]},
         {"service":"trpc.moox.strategy.StrategyMgr","method":"ListStrategies","component":"strategy","port":11430,"max_body_bytes":4194304,"timeout_ms":5000,"read_only":true,"callers":["console","moox-cli"]},
         {"service":"trpc.moox.strategy.StrategyMgr","method":"ListStrategyInstances","component":"strategy","port":11430,"max_body_bytes":4194304,"timeout_ms":5000,"read_only":true,"callers":["collector","console","moox-cli"]},

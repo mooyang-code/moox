@@ -1,6 +1,6 @@
 export type { Page, PageResult, TotalState } from "@/api/page";
 
-// 时刻字段（*_at、bar_end_time、valid_until、回放的起止与进度、首末根）在 JSON 里是 Unix 毫秒的数字字符串，"0" 表示没有；
+// 时刻字段（*_at、bar_end_time、bar_start_time、valid_until、回放的起止与进度、首末根）在 JSON 里是 Unix 毫秒的数字字符串，"0" 表示没有；
 // 读取一律经 utils/time-zone 的 toInstantMs / formatInstant，不要直接 Date.parse 或按真值判断有没有。
 
 /** 一个标的的目标权重。 */
@@ -183,14 +183,40 @@ export interface ReplayBar {
   equity: number;
   turnover: number;
   fee: number;
-  /** 期末现货类持仓的市值之和；永续持仓的净名义价值（多头为正、空头为负）。 */
+  /** 期末现货类持仓的市值之和；永续持仓的净名义价值（多头为正、空头为负）与总名义价值之和（绝对值相加）。 */
   spot_value: number;
   swap_value: number;
+  swap_gross_value: number;
   holdings: number;
   frozen: number;
   skip_reason: string;
   unfilled: number;
   liquidated: number;
+}
+
+/** 回放单标的仓位变动与缺价清算动作类型。 */
+export type ReplayInstrumentAction =
+  | "open_long"
+  | "add_long"
+  | "reduce_long"
+  | "close_long"
+  | "open_short"
+  | "add_short"
+  | "reduce_short"
+  | "close_short"
+  | "reverse_long_to_short"
+  | "reverse_short_to_long"
+  | "liquidated";
+
+/** 回放单标的在某个市场的一次仓位变动或缺价清算事件。 */
+export interface ReplayInstrumentEvent {
+  bar_end_time: string;
+  bar_start_time: string;
+  action: ReplayInstrumentAction | string;
+  prev_quantity: number;
+  quantity: number;
+  price: number;
+  value: number;
 }
 
 /** strategy_id、dsl_yaml、instance_id 三选一。 */

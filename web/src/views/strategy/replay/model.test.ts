@@ -1,11 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildReplaySeriesCsv,
+  drawdownSeries,
+  drawdownSubtext,
+  drawdownTooltip,
+  equityExposureSeries,
   equitySeries,
   equitySummary,
   replayRangeLabel,
   mergeBars,
   parseBarDetail,
   parseMetrics,
+  returnDistribution,
   replayFormFromReplay,
   replayMetricsLine,
   recentRange,
@@ -342,5 +348,308 @@ describe("策略池回放", () => {
     expect(replayFunding({ funding_column: "", dsl_yaml: "strategy_pool:\n  fees: {swap_bps: 5}\n" })).toBe("");
     expect(replayFunding({ funding_column: "", dsl_yaml: "name: [" })).toBe("");
     expect(replayFunding({ funding_column: "" } as never)).toBe("");
+  });
+
+  it("解析风险调整指标与最大回撤起止/恢复副行提示", () => {
+    const m = parseMetrics(
+      JSON.stringify({
+        bars: 20,
+        ok_bars: 18,
+        skipped_bars: 2,
+        initial_equity: 1,
+        final_equity: 1.2,
+        total_return: 0.2,
+        annualized_return: 0.8,
+        max_drawdown: 0.1,
+        annualized_volatility: 0.25,
+        sharpe_ratio: 1.85,
+        sortino_ratio: 2.4,
+        calmar_ratio: 8,
+        max_drawdown_peak_at: "2026-09-01T01:00:00Z",
+        max_drawdown_trough_at: "2026-09-01T04:00:00Z",
+        max_drawdown_recovered_at: "2026-09-01T08:00:00Z",
+        max_drawdown_bars: 3,
+        max_drawdown_recovery_bars: 4,
+        positive_bars: 11,
+        negative_bars: 7,
+        flat_bars: 2,
+        bar_win_rate: 0.6111,
+        bar_payoff_ratio: 1.32,
+        limitations: []
+      })
+    )!;
+    expect(m.sharpe_ratio).toBe(1.85);
+    expect(m.sortino_ratio).toBe(2.4);
+    expect(m.calmar_ratio).toBe(8);
+    expect(m.annualized_volatility).toBe(0.25);
+    expect(m.bar_win_rate).toBe(0.6111);
+    expect(m.bar_payoff_ratio).toBe(1.32);
+    expect(drawdownSubtext(m)).toBe("峰值→谷底 3 期，恢复 4 期");
+    expect(drawdownTooltip(m, "UTC")).toContain("峰值 2026-09-01 01:00:00 UTC");
+    expect(drawdownTooltip(m, "UTC")).toContain("恢复 2026-09-01 08:00:00 UTC");
+    expect(drawdownSubtext({ max_drawdown: 0.1, max_drawdown_bars: 5, max_drawdown_recovery_bars: null })).toBe(
+      "峰值→谷底 5 期，尚未恢复"
+    );
+    expect(drawdownSubtext({ max_drawdown: 0, max_drawdown_bars: 0, max_drawdown_recovery_bars: null })).toBe("");
+  });
+
+  it("构造权益与仓位/敞口序列、水下回撤、收益分布及持仓权重", () => {
+    const mk = (ts: string, equity: number, barReturn: number, spot: number, swap: number, swapGross: number) =>
+      ({
+        bar_end_time: ts,
+        status: "ok",
+        targets: [],
+        positions_json:
+          '{"cash":0.2,"positions":{"BTC|swap":{"quantity":1,"last_price":1,"value":1},"ETH|swap":{"quantity":-1,"last_price":1,"value":-1}}}',
+        summary_json: "{}",
+        params_json: "{}",
+        bar_return: barReturn,
+        equity,
+        turnover: 0.1,
+        fee: 0.001,
+        spot_value: spot,
+        swap_value: swap,
+        swap_gross_value: swapGross,
+        holdings: 2,
+        frozen: 0,
+        skip_reason: "",
+        unfilled: 0,
+        liquidated: 0
+      }) as never;
+
+    const sample = [
+      mk("2026-09-01T01:00:00Z", 1.0, 0.0, 0.5, 0, 2.0),
+      mk("2026-09-01T02:00:00Z", 1.2, 0.2, 0.6, 0.2, 2.4),
+      mk("2026-09-01T03:00:00Z", 0.9, -0.25, 0.45, -0.3, 1.8),
+      mk("2026-09-01T04:00:00Z", 1.08, 0.2, 0.54, 0, 2.16),
+      mk("2026-09-01T05:00:00Z", 1.08, 0.0, 0, 0, 0)
+    ];
+
+    const spotExp = equityExposureSeries(sample, false);
+    expect(spotExp.equity).toHaveLength(5);
+    expect(spotExp.exposure.map(p => [p.series, p.ratio])).toEqual([
+      ["仓位利用率", 0.5],
+      ["仓位利用率", 0.5],
+      ["仓位利用率", 0.5],
+      ["仓位利用率", 0.5],
+      ["仓位利用率", 0]
+    ]);
+
+    const swapExp = equityExposureSeries(sample, true);
+    // 首期：spot=0.5, swapGross=2.0, swapNet=0, eq=1.0 → 总敞口 2.5，净敞口 0.5。
+    expect(swapExp.exposure.slice(0, 2)).toMatchObject([
+      { series: "总敞口率", ratio: 2.5 },
+      { series: "净敞口率", ratio: 0.5 }
+    ]);
+
+    const dd = drawdownSeries(sample, 1.0);
+    expect(dd.map(p => Number(p.drawdown.toFixed(4)))).toEqual([0, 0, -0.25, -0.1, -0.1]);
+
+    const distAll = returnDistribution(sample, { excludeFlat: false });
+    expect(distAll).toMatchObject({ totalBars: 5, usedBars: 5, positive: 2, negative: 1, flat: 2 });
+    expect(distAll.bins.reduce((s, b) => s + b.count, 0)).toBe(5);
+    expect(distAll.stdDev).not.toBeNull();
+    expect(distAll.skewness).not.toBeNull();
+    expect(distAll.excessKurtosis).not.toBeNull();
+
+    const distNoFlat = returnDistribution(sample, { excludeFlat: true });
+    expect(distNoFlat).toMatchObject({ totalBars: 5, usedBars: 3, positive: 2, negative: 1, flat: 2 });
+    expect(distNoFlat.bins.reduce((s, b) => s + b.count, 0)).toBe(3);
+
+    const detail = parseBarDetail(sample[0]);
+    expect(detail.positions.map(p => [p.id, p.weight])).toEqual([
+      ["BTC|swap", 1],
+      ["ETH|swap", -1]
+    ]);
+    expect(detail.maxWeightScale).toBe(1);
+  });
+
+  it("导出带 UTF-8 BOM 的周期 CSV，含永续与现货列且防公式注入", () => {
+    const csv = buildReplaySeriesCsv(
+      [
+        {
+          bar_end_time: "2026-09-01T01:00:00Z",
+          status: "skipped",
+          targets: [],
+          positions_json: "{}",
+          summary_json: "{}",
+          params_json: "{}",
+          bar_return: -0.05,
+          equity: 0.95,
+          turnover: 0.12,
+          fee: 0.001,
+          spot_value: 0.2,
+          swap_value: -0.1,
+          swap_gross_value: 1.5,
+          holdings: 2,
+          frozen: 0,
+          skip_reason: "=SUM(A1)",
+          unfilled: 1,
+          liquidated: 0
+        }
+      ],
+      { zone: "UTC", usesSwap: true, initialEquity: 1 }
+    );
+    expect(csv.startsWith("\uFEFF")).toBe(true);
+    expect(csv).toContain("永续净名义价值,永续总名义价值,总敞口率(%),净敞口率(%)");
+    expect(csv).toContain("'=SUM(A1)");
+    expect(csv).toContain("1.5000");
+
+    // 现货/股票模式导出 14 列（不含永续列）并正确转义逗号、双引号与换行
+    const spotCsv = buildReplaySeriesCsv(
+      [
+        {
+          bar_end_time: "2026-09-01T01:00:00Z",
+          status: "skipped",
+          targets: [],
+          positions_json: "{}",
+          summary_json: "{}",
+          params_json: "{}",
+          bar_return: 0,
+          equity: 0,
+          turnover: 0,
+          fee: 0,
+          spot_value: 0,
+          swap_value: 0,
+          swap_gross_value: 0,
+          holdings: 0,
+          frozen: 0,
+          skip_reason: 'a, "b"\nc',
+          unfilled: 0,
+          liquidated: 0
+        }
+      ],
+      { zone: "UTC", usesSwap: false, initialEquity: 1 }
+    );
+    expect(spotCsv).toContain("现货市值,仓位利用率(%),持仓数");
+    expect(spotCsv).not.toContain("永续总名义价值");
+    expect(spotCsv).toContain('"a, ""b""\nc"');
+
+    // 边界：首根即回撤时 drawdownTooltip 补写“峰值 初始权益”；爆仓截断收益分布；equity<=0 与杠杆仓位 maxWeightScale>1
+    expect(
+      drawdownTooltip(
+        { max_drawdown_peak_at: "", max_drawdown_trough_at: "2026-09-01T01:00:00Z", max_drawdown_recovered_at: "" },
+        "UTC"
+      )
+    ).toBe("峰值 初始权益 · 谷底 2026-09-01 01:00:00 UTC");
+
+    const bankruptBars = [
+      {
+        bar_end_time: "2026-09-01T01:00:00Z",
+        status: "ok",
+        targets: [],
+        positions_json: '{"cash":0,"positions":{"BTC|swap":{"quantity":2,"last_price":1,"value":2}}}',
+        summary_json: "{}",
+        params_json: "{}",
+        bar_return: 0.1,
+        equity: 1,
+        turnover: 0,
+        fee: 0,
+        spot_value: 0,
+        swap_value: 2,
+        swap_gross_value: 2,
+        holdings: 1,
+        frozen: 0,
+        skip_reason: "",
+        unfilled: 0,
+        liquidated: 0
+      },
+      {
+        bar_end_time: "2026-09-01T02:00:00Z",
+        status: "ok",
+        targets: [],
+        positions_json: "{}",
+        summary_json: "{}",
+        params_json: "{}",
+        bar_return: -1,
+        equity: 0,
+        turnover: 0,
+        fee: 0,
+        spot_value: 0,
+        swap_value: 0,
+        swap_gross_value: 0,
+        holdings: 0,
+        frozen: 0,
+        skip_reason: "",
+        unfilled: 0,
+        liquidated: 0
+      },
+      {
+        bar_end_time: "2026-09-01T03:00:00Z",
+        status: "ok",
+        targets: [],
+        positions_json: "{}",
+        summary_json: "{}",
+        params_json: "{}",
+        bar_return: 0,
+        equity: 0,
+        turnover: 0,
+        fee: 0,
+        spot_value: 0,
+        swap_value: 0,
+        swap_gross_value: 0,
+        holdings: 0,
+        frozen: 0,
+        skip_reason: "",
+        unfilled: 0,
+        liquidated: 0
+      }
+    ];
+    expect(equityExposureSeries(bankruptBars, true).exposure[2]).toMatchObject({ series: "总敞口率", ratio: 0 });
+    expect(parseBarDetail(bankruptBars[0]).maxWeightScale).toBe(2);
+    expect(returnDistribution(bankruptBars, { bankruptAt: "2026-09-01T02:00:00Z" })).toMatchObject({
+      totalBars: 2,
+      usedBars: 2,
+      positive: 1,
+      negative: 1,
+      flat: 0
+    });
+    // 运行中爆仓或调仓扣费导致 equity <= 0（尚未写入 bankruptAt 或 bankruptAt 晚一期）：首期 equity <= 0 后立即冻结后续零收益样本
+    expect(returnDistribution(bankruptBars)).toMatchObject({
+      totalBars: 2,
+      usedBars: 2,
+      positive: 1,
+      negative: 1,
+      flat: 0
+    });
+    expect(returnDistribution(bankruptBars, { bankruptAt: "2026-09-01T03:00:00Z" })).toMatchObject({
+      totalBars: 2,
+      usedBars: 2,
+      positive: 1,
+      negative: 1,
+      flat: 0
+    });
+    // 非升序输入同样按时间顺序截断，避免较晚的零权益/爆仓期提前冻结较早的有效样本
+    const shuffled = [bankruptBars[2], bankruptBars[1], bankruptBars[0]];
+    expect(returnDistribution(shuffled)).toMatchObject({
+      totalBars: 2,
+      usedBars: 2,
+      positive: 1,
+      negative: 1,
+      flat: 0
+    });
+    expect(returnDistribution(shuffled, { bankruptAt: "2026-09-01T02:00:00Z" })).toMatchObject({
+      totalBars: 2,
+      usedBars: 2,
+      positive: 1,
+      negative: 1,
+      flat: 0
+    });
+    expect(returnDistribution(shuffled, { bankruptAt: "2026-09-01T03:00:00Z" })).toMatchObject({
+      totalBars: 2,
+      usedBars: 2,
+      positive: 1,
+      negative: 1,
+      flat: 0
+    });
+    // 归零当期 bar_return 非有限数时仍冻结后续空仓零收益期（对齐后端 metrics.go）
+    const nanBankruptBars = [bankruptBars[0], { ...bankruptBars[1], bar_return: Number.NaN }, bankruptBars[2]];
+    expect(returnDistribution(nanBankruptBars)).toMatchObject({
+      totalBars: 1,
+      usedBars: 1,
+      positive: 1,
+      negative: 0,
+      flat: 0
+    });
   });
 });

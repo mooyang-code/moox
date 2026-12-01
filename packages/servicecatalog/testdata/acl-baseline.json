@@ -3,9 +3,9 @@
   "summary": {
     "components": 16,
     "services": 23,
-    "methods": 289,
-    "read_only_methods": 132,
-    "retryable_methods": 135,
+    "methods": 290,
+    "read_only_methods": 133,
+    "retryable_methods": 136,
     "callers": 19,
     "principals": 1
   },
@@ -1564,6 +1564,12 @@
           "timeout_ms": 5000
         },
         {
+          "name": "ListReplayInstrumentEvents",
+          "read_only": true,
+          "retryable": true,
+          "timeout_ms": 5000
+        },
+        {
           "name": "ListReplays",
           "read_only": true,
           "retryable": true,
@@ -2114,6 +2120,7 @@
       "trpc.moox.strategy.StrategyMgr/GetStrategyInstance",
       "trpc.moox.strategy.StrategyMgr/GetStrategyResult",
       "trpc.moox.strategy.StrategyMgr/ListReplayBars",
+      "trpc.moox.strategy.StrategyMgr/ListReplayInstrumentEvents",
       "trpc.moox.strategy.StrategyMgr/ListReplays",
       "trpc.moox.strategy.StrategyMgr/ListStrategies",
       "trpc.moox.strategy.StrategyMgr/ListStrategyInstances",
@@ -2409,6 +2416,7 @@
       "trpc.moox.strategy.StrategyMgr/GetStrategyInstance",
       "trpc.moox.strategy.StrategyMgr/GetStrategyResult",
       "trpc.moox.strategy.StrategyMgr/ListReplayBars",
+      "trpc.moox.strategy.StrategyMgr/ListReplayInstrumentEvents",
       "trpc.moox.strategy.StrategyMgr/ListReplays",
       "trpc.moox.strategy.StrategyMgr/ListStrategies",
       "trpc.moox.strategy.StrategyMgr/ListStrategyInstances",

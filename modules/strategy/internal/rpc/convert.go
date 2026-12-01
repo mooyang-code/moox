@@ -98,7 +98,7 @@ func replayProto(value store.Replay) *strategypb.Replay {
 func replayBarProto(value store.ReplayBar) *strategypb.ReplayBar {
 	return &strategypb.ReplayBar{
 		BarEndTime: millis(value.BarEndTime), Status: value.Status, Targets: targetProtos(value.TargetsJSON), PositionsJson: string(value.PositionsJSON), SummaryJson: string(value.SummaryJSON), ParamsJson: string(value.ParamsJSON),
-		BarReturn: value.Return, Equity: value.Equity, Turnover: value.Turnover, Fee: value.Fee, SpotValue: value.SpotValue, SwapValue: value.SwapValue,
+		BarReturn: value.Return, Equity: value.Equity, Turnover: value.Turnover, Fee: value.Fee, SpotValue: value.SpotValue, SwapValue: value.SwapValue, SwapGrossValue: value.SwapGrossValue,
 		Holdings: int32(value.Holdings), Frozen: int32(value.Frozen), SkipReason: value.SkipReason, Unfilled: int32(value.Unfilled), Liquidated: int32(value.Liquidated),
 	}
 }
@@ -150,6 +150,19 @@ func dereference(value *string) string {
 		return ""
 	}
 	return *value
+}
+
+// replayInstrumentEventProto 把单标的仓位变动事件转为 RPC 消息。
+func replayInstrumentEventProto(ev store.ReplayInstrumentEvent, barStart time.Time) *strategypb.ReplayInstrumentEvent {
+	return &strategypb.ReplayInstrumentEvent{
+		BarEndTime:   millis(ev.BarEndTime),
+		BarStartTime: millis(barStart),
+		Action:       ev.Action,
+		PrevQuantity: ev.PrevQuantity,
+		Quantity:     ev.Quantity,
+		Price:        ev.Price,
+		Value:        ev.Value,
+	}
 }
 
 // millis 把时刻写成 RPC 里的 Unix 毫秒，零时间写 0。

@@ -691,7 +691,8 @@ func TestComputeSourceMatchesViewSourceOnMarkets(t *testing.T) {
 				require.Equal(t, string(want[i].PositionsJSON), string(got[i].PositionsJSON), "第 %d 期账本", i)
 				require.Equal(t, string(want[i].SummaryJSON), string(got[i].SummaryJSON), "第 %d 期摘要", i)
 				require.Equal(t, want[i].Equity, got[i].Equity, "第 %d 期权益", i)
-				require.Equal(t, want[i].SwapValue, got[i].SwapValue, "第 %d 期永续名义价值", i)
+				require.Equal(t, want[i].SwapValue, got[i].SwapValue, "第 %d 期永续净名义价值", i)
+				require.Equal(t, want[i].SwapGrossValue, got[i].SwapGrossValue, "第 %d 期永续总名义价值", i)
 			}
 		})
 	}

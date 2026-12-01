@@ -101,12 +101,14 @@
           "equity_before": 1,
           "fee": 0.0008,
           "spot_value": 0.666,
+          "swap_gross_value": 0.333,
           "swap_value": -0.333,
           "traded": 0.9991,
           "turnover": 0.4995
         },
         "skip_reason": ""
       },
+      "swap_gross_value": 0.333,
       "swap_value": -0.333,
       "targets": [
         {
@@ -229,12 +231,14 @@
           "equity_before": 1.0162,
           "fee": 0.0003,
           "spot_value": 0.6771,
+          "swap_gross_value": 0.3386,
           "swap_value": -0.3386,
           "traded": 0.6861,
           "turnover": 0.3376
         },
         "skip_reason": ""
       },
+      "swap_gross_value": 0.3386,
       "swap_value": -0.3386,
       "targets": [
         {
@@ -357,12 +361,14 @@
           "equity_before": 1.0228,
           "fee": 0,
           "spot_value": 0.6818,
+          "swap_gross_value": 0.3409,
           "swap_value": -0.3409,
           "traded": 0.0256,
           "turnover": 0.0125
         },
         "skip_reason": ""
       },
+      "swap_gross_value": 0.3409,
       "swap_value": -0.3409,
       "targets": [
         {
@@ -475,12 +481,14 @@
           "equity_before": 0.9415,
           "fee": 0.0011,
           "spot_value": 0.6269,
+          "swap_gross_value": 0,
           "swap_value": 0,
           "traded": 1.249,
           "turnover": 0.6633
         },
         "skip_reason": ""
       },
+      "swap_gross_value": 0,
       "swap_value": 0,
       "targets": [
         {
@@ -566,12 +574,14 @@
           "equity_before": 0.9188,
           "fee": 0.0006,
           "spot_value": 0,
+          "swap_gross_value": 0,
           "swap_value": 0,
           "traded": 0.6053,
           "turnover": 0.3294
         },
         "skip_reason": ""
       },
+      "swap_gross_value": 0,
       "swap_value": 0,
       "targets": [],
       "turnover": 0.3294,
@@ -649,12 +659,14 @@
           "equity_before": 0.9182,
           "fee": 0,
           "spot_value": 0,
+          "swap_gross_value": 0,
           "swap_value": 0,
           "traded": 0,
           "turnover": 0
         },
         "skip_reason": ""
       },
+      "swap_gross_value": 0,
       "swap_value": 0,
       "targets": [],
       "turnover": 0,
@@ -743,12 +755,14 @@
           "equity_before": 0.9182,
           "fee": 0.0002,
           "spot_value": 0,
+          "swap_gross_value": 0.459,
           "swap_value": -0.459,
           "traded": 0.459,
           "turnover": 0.2499
         },
         "skip_reason": ""
       },
+      "swap_gross_value": 0.459,
       "swap_value": -0.459,
       "targets": [
         {
@@ -843,12 +857,14 @@
           "equity_before": 0.9006,
           "fee": 0.0002,
           "spot_value": 0,
+          "swap_gross_value": 0.9004,
           "swap_value": -0.9004,
           "traded": 0.4241,
           "turnover": 0.2355
         },
         "skip_reason": ""
       },
+      "swap_gross_value": 0.9004,
       "swap_value": -0.9004,
       "targets": [
         {
@@ -953,12 +969,14 @@
           "equity_before": 0.8677,
           "fee": 0.0007,
           "spot_value": 0.4335,
+          "swap_gross_value": 0.4335,
           "swap_value": -0.4335,
           "traded": 0.9332,
           "turnover": 0.5377
         },
         "skip_reason": ""
       },
+      "swap_gross_value": 0.4335,
       "swap_value": -0.4335,
       "targets": [
         {
@@ -1047,12 +1065,14 @@
           "equity_before": 0.8557,
           "fee": 0.0007,
           "spot_value": 0,
+          "swap_gross_value": 0,
           "swap_value": 0,
           "traded": 0.8862,
           "turnover": 0.5178
         },
         "skip_reason": ""
       },
+      "swap_gross_value": 0,
       "swap_value": 0,
       "targets": [],
       "turnover": 0.5178,
@@ -1149,12 +1169,14 @@
           "equity_before": 0.8551,
           "fee": 0.0004,
           "spot_value": 0.4273,
+          "swap_gross_value": 0,
           "swap_value": 0,
           "traded": 0.4273,
           "turnover": 0.2499
         },
         "skip_reason": ""
       },
+      "swap_gross_value": 0,
       "swap_value": 0,
       "targets": [
         {
@@ -1272,12 +1294,14 @@
           "equity_before": 0.8645,
           "fee": 0.0002,
           "spot_value": 0.4321,
+          "swap_gross_value": 0.4321,
           "swap_value": -0.4321,
           "traded": 0.4381,
           "turnover": 0.2534
         },
         "skip_reason": ""
       },
+      "swap_gross_value": 0.4321,
       "swap_value": -0.4321,
       "targets": [
         {
@@ -1390,12 +1414,14 @@
           "equity_before": 0.8576,
           "fee": 0.0006,
           "spot_value": 0.8569,
+          "swap_gross_value": 0,
           "swap_value": 0,
           "traded": 0.8636,
           "turnover": 0.5035
         },
         "skip_reason": ""
       },
+      "swap_gross_value": 0,
       "swap_value": 0,
       "targets": [
         {
@@ -1506,12 +1532,14 @@
           "equity_before": 0.8016,
           "fee": 0.0007,
           "spot_value": 0.8008,
+          "swap_gross_value": 0,
           "swap_value": 0,
           "traded": 0.738,
           "turnover": 0.4603
         },
         "skip_reason": ""
       },
+      "swap_gross_value": 0,
       "swap_value": 0,
       "targets": [
         {
@@ -1600,12 +1628,14 @@
           "equity_before": 0.8261,
           "fee": 0.0008,
           "spot_value": 0,
+          "swap_gross_value": 0,
           "swap_value": 0,
           "traded": 0.8261,
           "turnover": 0.5
         },
         "skip_reason": ""
       },
+      "swap_gross_value": 0,
       "swap_value": 0,
       "targets": [],
       "turnover": 0.5,
@@ -1702,12 +1732,14 @@
           "equity_before": 0.8253,
           "fee": 0.0004,
           "spot_value": 0.4124,
+          "swap_gross_value": 0,
           "swap_value": 0,
           "traded": 0.4124,
           "turnover": 0.2499
         },
         "skip_reason": ""
       },
+      "swap_gross_value": 0,
       "swap_value": 0,
       "targets": [
         {
@@ -1825,12 +1857,14 @@
           "equity_before": 0.8343,
           "fee": 0.0002,
           "spot_value": 0.417,
+          "swap_gross_value": 0.417,
           "swap_value": -0.417,
           "traded": 0.4229,
           "turnover": 0.2535
         },
         "skip_reason": ""
       },
+      "swap_gross_value": 0.417,
       "swap_value": -0.417,
       "targets": [
         {
@@ -1943,12 +1977,14 @@
           "equity_before": 0.8275,
           "fee": 0.0006,
           "spot_value": 0.8269,
+          "swap_gross_value": 0,
           "swap_value": 0,
           "traded": 0.8334,
           "turnover": 0.5036
         },
         "skip_reason": ""
       },
+      "swap_gross_value": 0,
       "swap_value": 0,
       "targets": [
         {
@@ -2059,12 +2095,14 @@
           "equity_before": 0.7733,
           "fee": 0.0007,
           "spot_value": 0.7726,
+          "swap_gross_value": 0,
           "swap_value": 0,
           "traded": 0.7121,
           "turnover": 0.4604
         },
         "skip_reason": ""
       },
+      "swap_gross_value": 0,
       "swap_value": 0,
       "targets": [
         {
@@ -2153,12 +2191,14 @@
           "equity_before": 0.7453,
           "fee": 0.0007,
           "spot_value": 0,
+          "swap_gross_value": 0,
           "swap_value": 0,
           "traded": 0.7453,
           "turnover": 0.5
         },
         "skip_reason": ""
       },
+      "swap_gross_value": 0,
       "swap_value": 0,
       "targets": [],
       "turnover": 0.5,
@@ -2236,12 +2276,14 @@
           "equity_before": 0.7445,
           "fee": 0,
           "spot_value": 0,
+          "swap_gross_value": 0,
           "swap_value": 0,
           "traded": 0,
           "turnover": 0
         },
         "skip_reason": ""
       },
+      "swap_gross_value": 0,
       "swap_value": 0,
       "targets": [],
       "turnover": 0,
@@ -2330,12 +2372,14 @@
           "equity_before": 0.7445,
           "fee": 0.0002,
           "spot_value": 0,
+          "swap_gross_value": 0.3722,
           "swap_value": -0.3722,
           "traded": 0.3722,
           "turnover": 0.2499
         },
         "skip_reason": ""
       },
+      "swap_gross_value": 0.3722,
       "swap_value": -0.3722,
       "targets": [
         {
@@ -2430,12 +2474,14 @@
           "equity_before": 0.7303,
           "fee": 0.0002,
           "spot_value": 0,
+          "swap_gross_value": 0.7301,
           "swap_value": -0.7301,
           "traded": 0.3439,
           "turnover": 0.2355
         },
         "skip_reason": ""
       },
+      "swap_gross_value": 0.7301,
       "swap_value": -0.7301,
       "targets": [
         {
@@ -2540,12 +2586,14 @@
           "equity_before": 0.7036,
           "fee": 0.0006,
           "spot_value": 0.3515,
+          "swap_gross_value": 0.3515,
           "swap_value": -0.3515,
           "traded": 0.7567,
           "turnover": 0.5377
         },
         "skip_reason": ""
       },
+      "swap_gross_value": 0.3515,
       "swap_value": -0.3515,
       "targets": [
         {
@@ -2634,12 +2682,14 @@
           "equity_before": 0.6935,
           "fee": 0.0005,
           "spot_value": 0,
+          "swap_gross_value": 0,
           "swap_value": 0,
           "traded": 0.7182,
           "turnover": 0.5178
         },
         "skip_reason": ""
       },
+      "swap_gross_value": 0,
       "swap_value": 0,
       "targets": [],
       "turnover": 0.5178,
@@ -2736,12 +2786,14 @@
           "equity_before": 0.693,
           "fee": 0.0003,
           "spot_value": 0.3463,
+          "swap_gross_value": 0,
           "swap_value": 0,
           "traded": 0.3463,
           "turnover": 0.2499
         },
         "skip_reason": ""
       },
+      "swap_gross_value": 0,
       "swap_value": 0,
       "targets": [
         {
@@ -2859,12 +2911,14 @@
           "equity_before": 0.7004,
           "fee": 0.0002,
           "spot_value": 0.3501,
+          "swap_gross_value": 0.3501,
           "swap_value": -0.3501,
           "traded": 0.3552,
           "turnover": 0.2535
         },
         "skip_reason": ""
       },
+      "swap_gross_value": 0.3501,
       "swap_value": -0.3501,
       "targets": [
         {
@@ -2977,12 +3031,14 @@
           "equity_before": 0.6946,
           "fee": 0.0005,
           "spot_value": 0.6941,
+          "swap_gross_value": 0,
           "swap_value": 0,
           "traded": 0.6997,
           "turnover": 0.5037
         },
         "skip_reason": ""
       },
+      "swap_gross_value": 0,
       "swap_value": 0,
       "targets": [
         {
@@ -3093,12 +3149,14 @@
           "equity_before": 0.6489,
           "fee": 0.0006,
           "spot_value": 0.6483,
+          "swap_gross_value": 0,
           "swap_value": 0,
           "traded": 0.5978,
           "turnover": 0.4606
         },
         "skip_reason": ""
       },
+      "swap_gross_value": 0,
       "swap_value": 0,
       "targets": [
         {
@@ -3187,12 +3245,14 @@
           "equity_before": 0.6683,
           "fee": 0.0007,
           "spot_value": 0,
+          "swap_gross_value": 0,
           "swap_value": 0,
           "traded": 0.6683,
           "turnover": 0.5
         },
         "skip_reason": ""
       },
+      "swap_gross_value": 0,
       "swap_value": 0,
       "targets": [],
       "turnover": 0.5,
@@ -3208,12 +3268,15 @@
   "metrics": {
     "average_holdings": 1.5333,
     "average_turnover": 0.3609,
+    "bar_payoff_ratio": 0.6933,
+    "bar_win_rate": 0.25,
     "bars": 30,
     "factors": {
       "mom": "sha256:mom|fixed"
     },
     "final_equity": 0.6676,
     "first_bar_end": "2026-09-01T03:00:00Z",
+    "flat_bars": 2,
     "initial_equity": 1,
     "last_bar_end": "2026-09-02T08:00:00Z",
     "limitations": [
@@ -3223,12 +3286,18 @@
       "手续费只按实际成交额计；不含滑点与盘口冲击",
       "持有标的连续缺价 3 期后在 ok 期按最后价清算（研究假设）",
       "永续按收盘价逐期结算盈亏、不占用现金：未计资金费，不模拟强平与保证金率",
+      "夏普与索提诺按无风险利率 0、逐期收益按全年 bar 数年化；胜率与盈亏比为逐期（bar）口径，非逐笔开平仓口径",
       "策略池：成员按回放发起时固化的成员版本求值，成员账本是按收盘价成交的模拟曲线（费率用池 DSL 的 fees），只用来分配资金；池目标由池级账本按回放任务的费率承接",
       "区间不足一周，不给出年化收益"
     ],
     "liquidations": 0,
     "max_drawdown": 0.3661,
+    "max_drawdown_bars": 26,
+    "max_drawdown_peak_at": "2026-09-01T05:00:00Z",
+    "max_drawdown_trough_at": "2026-09-02T07:00:00Z",
+    "negative_bars": 21,
     "ok_bars": 30,
+    "positive_bars": 7,
     "skipped_bars": 0,
     "total_fee": 0.014,
     "total_return": -0.3324,

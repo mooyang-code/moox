@@ -38,6 +38,8 @@ const (
 	GroupIndustry    = "行业"
 	GroupAdjust      = "复权"
 	GroupDerivatives = "合约指标"
+	GroupMarketFlow  = "市场资金"
+	GroupMacro       = "宏观经济"
 )
 
 // FieldSpec 描述一个附加字段：采集任务可以在输出字段里选它，默认不选。

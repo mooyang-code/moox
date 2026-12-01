@@ -1,0 +1,13 @@
+provider:
+  id: eastmoney_fund_flow
+  market: stockcn
+  # 只提供日线的附加字段（沪深两市大盘五档资金流向），不取 K 线、不进路由配置。一次函数调用仅发 1 次请求并缓存供本批次全部标的复用。
+  enabled_feeds: []
+  hosts: [push2his.eastmoney.com]
+  rate_limit:
+    scope: egress_ip
+    requests_per_second: 1
+    burst: 1
+    max_concurrent: 1
+    cooldown: 1s
+    request_timeout: 10s

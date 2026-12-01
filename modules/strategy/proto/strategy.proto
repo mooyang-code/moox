@@ -6,7 +6,7 @@ import "moox_common.proto";
 
 option go_package = "github.com/mooyang-code/moox/modules/strategy/proto/strategygen;strategypb";
 
-// 时刻字段（*_at、bar_end_time、valid_until、回放的起止与进度、first_bar_end、last_bar_end）都是 int64 Unix 毫秒，0 表示没有。
+// 时刻字段（*_at、bar_end_time、bar_start_time、valid_until、回放的起止与进度、first_bar_end、last_bar_end）都是 int64 Unix 毫秒，0 表示没有。
 
 // Strategy 是一份策略定义：DSL 文本及其内容哈希。
 message Strategy {
@@ -136,6 +136,7 @@ message ReplayBar {
   double spot_value = 15;                // 期末现货类持仓的市值之和
   double swap_value = 16;                // 期末永续持仓的净名义价值（多头为正，空头为负）
   string params_json = 17;               // 这一期因子实际生效的、由回放逐期提交的可变成员参数（成员键 → 参数名 → {default, overrides}）；只有因子现算的调参策略有内容，其余为 {}；brief 时为 {}
+  double swap_gross_value = 18;          // 期末永续持仓的总名义价值之和（按绝对值相加，多空不抵消）
 }
 
 message CreateStrategyReq { Strategy strategy = 1; }
@@ -251,6 +252,23 @@ message ListReplaysReq { common.Page page = 1; }
 message ListReplaysRsp { common.RetInfo ret_info = 1; repeated Replay replays = 2; common.PageResult page_result = 3; }
 message ListReplayBarsReq { string replay_id = 1; common.Page page = 2; bool brief = 3; }  // brief 只返回曲线与摘要字段，不含目标、持仓与摘要 JSON
 message ListReplayBarsRsp { common.RetInfo ret_info = 1; repeated ReplayBar bars = 2; common.PageResult page_result = 3; }
+// ReplayInstrumentEvent 是单个标的在某个市场的一次仓位变动或缺价清算事件。
+message ReplayInstrumentEvent {
+  int64 bar_end_time = 1;                // 发生仓位变动或清算的周期结束时刻（Unix 毫秒）
+  int64 bar_start_time = 2;              // 对应 Storage K 线的起始时刻（Unix 毫秒；按回放日历与频率换算，无法换算时为 0）
+  string action = 3;                     // open_long | add_long | reduce_long | close_long | open_short | add_short | reduce_short | close_short | reverse_long_to_short | reverse_short_to_long | liquidated
+  double prev_quantity = 4;              // 变动前的持仓数量（多头为正、空头为负）
+  double quantity = 5;                   // 变动后的持仓数量（多头为正、空头为负；清仓或清算为 0）
+  double price = 6;                      // 估值参考价（优先取变动后持仓的 last_price，清仓或清算时取变动前估值价）
+  double value = 7;                      // 变动后的持仓市值或永续名义价值（空头为负；清仓或清算为 0）
+}
+message ListReplayInstrumentEventsReq {
+  string replay_id = 1;
+  string instrument_id = 2;              // 标的 ID（不含市场后缀）
+  string market = 3;                     // 可选：spot | swap | equity；单市场回放可省略，多市场回放必须指定以隔离现货与永续
+  string frequency = 4;                  // 可选：K 线周期（如 1d / 1h / 5m），传入或 DSL 声明 bar 时用于精确换算 bar_start_time
+}
+message ListReplayInstrumentEventsRsp { common.RetInfo ret_info = 1; repeated ReplayInstrumentEvent events = 2; }
 message CancelReplayReq { string replay_id = 1; }
 message CancelReplayRsp { common.RetInfo ret_info = 1; Replay replay = 2; }
 
@@ -287,6 +305,7 @@ service StrategyMgr {
   rpc GetReplay(GetReplayReq) returns (GetReplayRsp);
   rpc ListReplays(ListReplaysReq) returns (ListReplaysRsp);
   rpc ListReplayBars(ListReplayBarsReq) returns (ListReplayBarsRsp);
+  rpc ListReplayInstrumentEvents(ListReplayInstrumentEventsReq) returns (ListReplayInstrumentEventsRsp);
   rpc CancelReplay(CancelReplayReq) returns (CancelReplayRsp);
   rpc GetStrategyDisplaySettings(GetStrategyDisplaySettingsReq) returns (GetStrategyDisplaySettingsRsp);
   rpc SetStrategyDisplaySettings(SetStrategyDisplaySettingsReq) returns (SetStrategyDisplaySettingsRsp);

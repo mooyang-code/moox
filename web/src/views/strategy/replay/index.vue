@@ -64,6 +64,7 @@
                 </div>
               </div>
               <a-space wrap>
+                <a-button size="small" :disabled="!series.length" @click="exportSeriesCsv">导出周期 CSV</a-button>
                 <a-button size="small" :loading="rerunning" @click="rerunWithConfig">按此配置重新发起</a-button>
                 <a-button
                   v-if="(selected.status === 'queued' || selected.status === 'running') && selected.replay_id === selectedId"
@@ -120,32 +121,67 @@
             <a-alert v-else-if="awaitingShown" type="info" class="top-alert">已取消，正在等待写入截至取消时的部分指标……</a-alert>
             <div v-if="metrics" class="metrics">
               <div class="metric">
-                <span>累计收益</span
-                ><strong :class="metrics.total_return >= 0 ? 'up' : 'down'">{{ pct(metrics.total_return) }}</strong>
+                <span>累计收益</span>
+                <strong :class="metrics.total_return >= 0 ? 'up' : 'down'">{{ pct(metrics.total_return) }}</strong>
               </div>
               <div class="metric">
-                <span>年化</span
-                ><strong :title="metrics.annualized_return === null ? '区间不足一周或无法年化，见局限性' : undefined">{{
+                <span>年化收益</span>
+                <strong :title="metrics.annualized_return === null ? '区间不足一周或无法年化，见局限性' : undefined">{{
                   pct(metrics.annualized_return)
                 }}</strong>
               </div>
-              <div class="metric">
-                <span>最大回撤</span><strong class="down">{{ pct(metrics.max_drawdown) }}</strong>
+              <div class="metric" :title="drawdownTooltip(metrics, displayZone) || undefined">
+                <span>最大回撤</span>
+                <strong class="down">{{ pct(metrics.max_drawdown) }}</strong>
+                <small v-if="drawdownSubtext(metrics)" class="metric-sub">{{ drawdownSubtext(metrics) }}</small>
               </div>
               <div class="metric">
-                <span>平均单边换手</span><strong>{{ pct(metrics.average_turnover) }}</strong>
+                <span>年化波动率</span>
+                <strong :title="metrics.annualized_volatility === null ? '区间不足一周或有效样本不足' : undefined">{{
+                  pct(metrics.annualized_volatility)
+                }}</strong>
               </div>
               <div class="metric">
-                <span>平均持仓数</span><strong>{{ metrics.average_holdings.toFixed(2) }}</strong>
+                <span>夏普比率</span>
+                <strong :title="metrics.sharpe_ratio === null ? '区间不足一周、零波动或爆仓时省略' : undefined">{{
+                  ratio(metrics.sharpe_ratio)
+                }}</strong>
               </div>
               <div class="metric">
-                <span>周期（正常 / 跳过）</span><strong>{{ metrics.ok_bars }} / {{ metrics.skipped_bars }}</strong>
+                <span>索提诺比率</span>
+                <strong :title="metrics.sortino_ratio === null ? '区间不足一周、零亏损或爆仓时省略' : undefined">{{
+                  ratio(metrics.sortino_ratio)
+                }}</strong>
               </div>
               <div class="metric">
-                <span>总手续费</span><strong>{{ pct(metrics.total_fee / (metrics.initial_equity || 1)) }}</strong>
+                <span>卡玛比率</span>
+                <strong :title="metrics.calmar_ratio === null ? '无年化收益或零回撤时省略' : undefined">{{
+                  ratio(metrics.calmar_ratio)
+                }}</strong>
               </div>
               <div class="metric">
-                <span>目标未达成期数 / 清算次数</span><strong>{{ metrics.unfilled_bars }} / {{ metrics.liquidations }}</strong>
+                <span>周期胜率 / 盈亏比</span>
+                <strong>{{ pct(metrics.bar_win_rate) }} / {{ ratio(metrics.bar_payoff_ratio) }}</strong>
+                <small class="metric-sub">
+                  正 {{ metrics.positive_bars }} / 负 {{ metrics.negative_bars }} / 平 {{ metrics.flat_bars }}
+                </small>
+              </div>
+              <div class="metric">
+                <span>平均单边换手</span>
+                <strong>{{ pct(metrics.average_turnover) }}</strong>
+              </div>
+              <div class="metric">
+                <span>平均持仓数</span>
+                <strong>{{ metrics.average_holdings.toFixed(2) }}</strong>
+              </div>
+              <div class="metric">
+                <span>总手续费</span>
+                <strong>{{ pct(metrics.total_fee / (metrics.initial_equity || 1)) }}</strong>
+              </div>
+              <div class="metric">
+                <span>周期（正常 / 跳过）</span>
+                <strong>{{ metrics.ok_bars }} / {{ metrics.skipped_bars }}</strong>
+                <small class="metric-sub">未达成 {{ metrics.unfilled_bars }} / 清算 {{ metrics.liquidations }}</small>
               </div>
             </div>
             <a-alert v-if="metrics?.bankrupt_at" type="error" show-icon class="top-alert"
@@ -161,10 +197,14 @@
             <a-alert v-else-if="replayUsesSwap(selected)" type="warning" class="top-alert"
               >模拟曲线未计资金费与强平：永续按收盘价逐期结算盈亏，成交按收盘价、每期都调到目标，不模拟实盘的调仓阈值、最小下单额与拆单；它只用于比较策略，不代表实盘收益。</a-alert
             >
-            <div class="chart-wrap">
-              <div ref="chartContainer" class="chart" role="img" :aria-label="chartLabel" />
-              <a-empty v-if="!series.length" description="暂无周期记录" />
-            </div>
+            <ReplayCharts
+              :replay-id="selected.replay_id"
+              :bars="series"
+              :uses-swap="replayUsesSwap(selected)"
+              :zone="displayZone"
+              :initial-equity="metrics?.initial_equity"
+              :bankrupt-at="metrics?.bankrupt_at"
+            />
             <a-collapse v-if="metrics" :default-active-key="['limits']" class="limits">
               <a-collapse-item key="limits" header="局限性">
                 <ul>
@@ -197,7 +237,7 @@
               :data="tableRows"
               :loading="tableLoading"
               :pagination="tablePagination"
-              :scroll="{ x: 960 }"
+              :scroll="{ x: replayUsesSwap(selected) ? 1420 : 1000 }"
               :expandable="{ title: '明细', width: 60 }"
               @page-change="changeTablePage"
             >
@@ -209,6 +249,7 @@
                     >）·
                     <template v-if="replayUsesSwap(selected)"
                       >现货市值 {{ record.spot_value.toFixed(4) }} · 永续净名义价值 {{ record.swap_value.toFixed(4) }} ·
+                      永续总名义价值 {{ (record.swap_gross_value ?? 0).toFixed(4) }} ·
                     </template>
                     成交额 {{ barDetail(record).traded.toFixed(4) }} · 手续费 {{ barDetail(record).fee.toFixed(6) }}
                   </div>
@@ -229,7 +270,20 @@
                     row-key="id"
                   >
                     <template #columns>
-                      <a-table-column title="标的" data-index="label" />
+                      <a-table-column title="标的">
+                        <template #cell="{ record: position }">
+                          <button
+                            type="button"
+                            class="instrument-link"
+                            :class="{ 'is-loading': replayKline.isLoadingTarget(position.instrument_id, position.market) }"
+                            :aria-busy="replayKline.isLoadingTarget(position.instrument_id, position.market)"
+                            :title="`点击查看 ${position.label} K 线与买卖信号`"
+                            @click="replayKline.openInstrumentKline(position.instrument_id, position.market, record.bar_end_time)"
+                          >
+                            {{ position.label }}
+                          </button>
+                        </template>
+                      </a-table-column>
                       <a-table-column title="数量"
                         ><template #cell="{ record: position }">{{ position.quantity.toPrecision(6) }}</template></a-table-column
                       >
@@ -239,6 +293,24 @@
                       <a-table-column :title="replayUsesSwap(selected) ? '市值 / 名义价值' : '市值'"
                         ><template #cell="{ record: position }">{{ position.value.toFixed(4) }}</template></a-table-column
                       >
+                      <a-table-column title="仓位占比" :width="180">
+                        <template #cell="{ record: position }">
+                          <div class="weight-cell">
+                            <div class="weight-track">
+                              <div
+                                class="weight-fill"
+                                :class="position.weight >= 0 ? 'is-long' : 'is-short'"
+                                :style="{
+                                  width: `${Math.min(100, (Math.abs(position.weight) / barDetail(record).maxWeightScale) * 100)}%`
+                                }"
+                              />
+                            </div>
+                            <span class="weight-pct" :class="position.weight >= 0 ? 'up' : 'down'">{{
+                              signedPct(position.weight)
+                            }}</span>
+                          </div>
+                        </template>
+                      </a-table-column>
                       <a-table-column title="状态"
                         ><template #cell="{ record: position }">{{
                           position.frozen ? `冻结（连续缺价 ${position.missing_bars} 期）` : "可成交"
@@ -277,21 +349,41 @@
                 <a-table-column v-if="replayUsesSwap(selected)" title="永续净名义价值" :width="120"
                   ><template #cell="{ record }">{{ record.swap_value.toFixed(4) }}</template></a-table-column
                 >
+                <a-table-column v-if="replayUsesSwap(selected)" title="永续总名义价值" :width="120"
+                  ><template #cell="{ record }">{{ (record.swap_gross_value ?? 0).toFixed(4) }}</template></a-table-column
+                >
                 <a-table-column title="持仓（冻结）" :width="110"
                   ><template #cell="{ record }">{{ record.holdings }}（{{ record.frozen }}）</template></a-table-column
                 >
                 <a-table-column title="未达成 / 清算" :width="110"
                   ><template #cell="{ record }">{{ record.unfilled }} / {{ record.liquidated }}</template></a-table-column
                 >
-                <a-table-column title="目标"
-                  ><template #cell="{ record }"
-                    ><span class="targets">{{
-                      record.targets
-                        .map((target: InstrumentWeight) => `${target.instrument_id} ${percent(target.target_weight)}`)
-                        .join("、") || "-"
-                    }}</span></template
-                  ></a-table-column
-                >
+                <a-table-column title="目标">
+                  <template #cell="{ record }">
+                    <span v-if="record.targets.length" class="targets">
+                      <template v-for="(target, idx) in record.targets" :key="`${target.instrument_id}|${target.market}|${idx}`">
+                        <span v-if="idx > 0">、</span>
+                        <button
+                          type="button"
+                          class="instrument-link"
+                          :class="{ 'is-loading': replayKline.isLoadingTarget(target.instrument_id, target.market) }"
+                          :aria-busy="replayKline.isLoadingTarget(target.instrument_id, target.market)"
+                          :title="
+                            target.market
+                              ? `点击查看 ${target.instrument_id}（${marketLabel(target.market)}）K 线与买卖信号`
+                              : `点击查看 ${target.instrument_id} K 线与买卖信号`
+                          "
+                          @click="replayKline.openInstrumentKline(target.instrument_id, target.market, record.bar_end_time)"
+                        >
+                          {{ target.instrument_id
+                          }}{{ replayUsesSwap(selected) && target.market ? `（${marketLabel(target.market)}）` : "" }}
+                          {{ percent(target.target_weight) }}
+                        </button>
+                      </template>
+                    </span>
+                    <span v-else class="targets">-</span>
+                  </template>
+                </a-table-column>
               </template>
             </a-table>
           </template>
@@ -311,19 +403,31 @@
         @retry-strategies="loadStrategies"
         @retry-tasks="loadTasks"
       />
+      <KlineModal
+        v-model:visible="replayKline.visible.value"
+        :subject-id="replayKline.subjectId.value"
+        :subtitle="replayKline.subtitle.value"
+        :freq="replayKline.freq.value"
+        :records="replayKline.records.value"
+        :loading="replayKline.loading.value"
+        :zone="displayZone"
+        :markers="replayKline.markers.value"
+        :notice="replayKline.notice.value"
+        :focus-timestamp="replayKline.focusTimestamp.value"
+        :hide-limit-controls="true"
+      />
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { StaleSpaceRequestError } from "@/api/admin/stale-space";
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { Message, Modal } from "@arco-design/web-vue";
-import type VChart from "@visactor/vchart";
 import { useRoute, useRouter } from "vue-router";
 import { cancelReplay, getInstance, getReplay, listReplayBars, listReplays, startReplay } from "@/api/strategy";
 import type { PagedList } from "@/api/strategy";
-import type { InstrumentWeight, Replay, ReplayBar } from "@/api/strategy-types";
+import type { Replay, ReplayBar } from "@/api/strategy-types";
 import { reportError, serverNow } from "@/api/http";
 import { listAllFactorTasks } from "@/api/factor";
 import type { FactorTask } from "@/api/factor/types";
@@ -333,8 +437,11 @@ import { percent, shortHash, skipReasonLabel } from "@/views/strategy/model";
 import { sameQuery } from "@/views/strategy/query";
 import InfoTip from "@/components/info-tip/index.vue";
 import { STRATEGY_TASKS_ROUTE, definitionsLink, detailLink, normalizeTaskTab } from "@/views/strategy/links";
+import ReplayCharts from "@/views/strategy/replay/replay-charts.vue";
 import ReplayCreateDrawer from "@/views/strategy/replay/replay-create-drawer.vue";
-import { parseFactorTasks } from "@/views/strategy/market-mode";
+import { useReplayKline } from "@/views/strategy/replay/replay-kline";
+import KlineModal from "@/views/data/view-browse/kline-modal.vue";
+import { marketLabel, parseFactorTasks } from "@/views/strategy/market-mode";
 import {
   type ReplayFormState,
   replayFactorTasks,
@@ -345,12 +452,13 @@ import {
 import { buildReplayQuery, parseReplayQuery, type ReplayQueryState } from "@/views/strategy/replay/replay-query";
 import ReplayRecordList from "@/views/strategy/replay/replay-record-list.vue";
 import PoolDetail from "@/views/strategy/components/strategy-pool-detail.vue";
-import { formatInstant, msToWallClock, toInstantMs, zoneSuffix } from "@/utils/time-zone";
+import { formatInstant, toInstantMs } from "@/utils/time-zone";
 import { useDisplayZone } from "@/hooks/useDisplayZone";
 import { usePolling } from "@/hooks/usePolling";
 import {
-  equitySeries,
-  equitySummary,
+  buildReplaySeriesCsv,
+  drawdownSubtext,
+  drawdownTooltip,
   mergeBars,
   parseBarDetail,
   parseMetrics,
@@ -401,6 +509,12 @@ const tableLoading = ref(false);
 const selectedId = ref("");
 const selected = ref<Replay | null>(null);
 const detailLoading = ref(false);
+const replayKline = useReplayKline({
+  spaceId: () => spaceStore.selectedSpaceId,
+  selectedReplay: () => selected.value,
+  series: () => series.value,
+  knownTasks: () => tasks.value
+});
 const listLoading = ref(false);
 // readAt 是回放列表最近一次成功读取的时间（轮询也算）。
 const readAt = ref("");
@@ -422,7 +536,6 @@ const pollFailures = ref(0);
 // clock 随轮询更新，让“是否仍在等待”的判断按时间失效，而不依赖轮询里的副作用去清除。
 const awaitingMetrics = ref<{ replayId: string; until: number } | null>(null);
 const clock = ref(Date.now());
-const chartContainer = ref<HTMLElement>();
 const form = reactive<ReplayFormState>({
   source: "definition",
   strategy_id: String(route.query.strategy_id || ""),
@@ -437,13 +550,6 @@ const form = reactive<ReplayFormState>({
   funding_column: "",
   input: "view"
 });
-let chart: VChart | null = null;
-// 图表库体积很大（约 2MB）：第一次真正要画曲线时才加载，回放列表与创建表单不必等它。
-let chartLibrary: Promise<typeof import("@visactor/vchart")> | null = null;
-function loadChartLibrary() {
-  chartLibrary ??= import("@visactor/vchart");
-  return chartLibrary;
-}
 // generation 随空间切换递增：旧空间发出的请求返回后一律丢弃；selectRequest 让被新选择取代的详情请求作废。
 // listSeq 是列表请求的发出序号，listApplied 是已应用的最新序号：晚返回的旧请求（或旧页）不能覆盖新结果；
 // listLoadingSeq 只跟踪手动加载，决定加载状态何时结束；tableLoadingRequest 同样只跟踪表格的手动加载。
@@ -497,7 +603,6 @@ const awaitingShown = computed(() => {
       clock.value <= waiting.until
   );
 });
-const chartLabel = computed(() => equitySummary(series.value, displayZone.value));
 const detailCache = new WeakMap<ReplayBar, ReturnType<typeof parseBarDetail>>();
 
 /** 一期的持仓账本与摘要（完整记录才有），按记录缓存解析结果。 */
@@ -518,6 +623,35 @@ const tablePagination = computed(() => ({ current: tablePage.value, pageSize: ta
 
 function pct(value: number | null) {
   return value !== null && Number.isFinite(value) ? `${(value * 100).toFixed(2)}%` : "-";
+}
+
+function signedPct(value: number) {
+  if (!Number.isFinite(value)) return "-";
+  const sign = value > 0 ? "+" : "";
+  return `${sign}${(value * 100).toFixed(2)}%`;
+}
+
+function ratio(value: number | null) {
+  return value !== null && Number.isFinite(value) ? value.toFixed(2) : "-";
+}
+
+function exportSeriesCsv() {
+  const current = selected.value;
+  if (!current || !series.value.length) return;
+  const csv = buildReplaySeriesCsv(series.value, {
+    zone: displayZone.value,
+    usesSwap: replayUsesSwap(current),
+    initialEquity: metrics.value?.initial_equity
+  });
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `replay_${current.replay_id}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 /** 手动刷新顺带重读策略目录，别处新建的定义也能出现在发起回放的下拉里。 */
@@ -691,6 +825,7 @@ async function select(replayId: string, options: { observedCancel?: boolean; kee
   // 自动选择、发起后选择等没有经过 pick 的入口也要让 URL 指向当前对象（已指向时不动）。
   writeQuery({ replayId, barPage: page });
   // 立即清掉上一个回放的详情与错误：加载期间不能显示旧回放，取消等操作也不能作用在旧回放上。
+  replayKline.reset();
   tableLoadedPage = 0;
   selectedId.value = replayId;
   selected.value = null;
@@ -700,8 +835,6 @@ async function select(replayId: string, options: { observedCancel?: boolean; kee
   tableTotal.value = 0;
   tablePage.value = page;
   errors.table = "";
-  chart?.release();
-  chart = null;
   detailLoading.value = true;
   try {
     const replay = await getReplay(replayId);
@@ -714,7 +847,7 @@ async function select(replayId: string, options: { observedCancel?: boolean; kee
     pollFailures.value = 0;
     maybeAwaitMetrics(replay, Boolean(options.observedCancel));
     detailLoading.value = false;
-    await Promise.all([renderChart(true), loadTablePage(replayId, isCurrent)]);
+    await loadTablePage(replayId, isCurrent);
   } catch (err) {
     if (isCurrent()) errors.detail = `回放详情加载失败：${err instanceof Error ? err.message : "未知错误"}`;
   } finally {
@@ -770,7 +903,6 @@ async function refreshSelected() {
   selected.value = replay;
   if (all.length !== series.value.length) {
     series.value = all;
-    await renderChart(false);
   }
   maybeAwaitMetrics(replay, current.status === "queued" || current.status === "running");
   const lastPage = Math.max(1, Math.ceil(all.length / tablePageSize));
@@ -783,62 +915,6 @@ async function refreshSelected() {
     return;
   }
   await loadTablePage(replayId, isCurrent, true);
-}
-
-async function renderChart(rebuild: boolean) {
-  await nextTick();
-  const values = equitySeries(series.value);
-  if (!rebuild && chart) {
-    await chart.updateData("equity", values);
-    return;
-  }
-  chart?.release();
-  chart = null;
-  if (!chartContainer.value || !values.length) return;
-  const { default: ChartClass } = await loadChartLibrary();
-  // 加载期间可能已换了回放、已由另一次绘制建好图表或页面已卸载：以最新的序列与容器为准，不重复创建。
-  const latest = equitySeries(series.value);
-  if (chart || !chartContainer.value || !latest.length) return;
-  chart = new ChartClass(
-    {
-      type: "line",
-      data: [{ id: "equity", values: latest }],
-      xField: "time",
-      yField: "value",
-      axes: [
-        // VChart 的时间轴只认本地和 UTC：横轴用毫秒的线性轴，刻度和提示框按空间时区格式化，时区写在轴标题上。
-        // 不固定 min/max：运行中的回放轮询追加数据时横轴跟着延伸。
-        {
-          orient: "bottom",
-          type: "linear",
-          zero: false,
-          nice: false,
-          title: { visible: true, text: `时间（${zoneSuffix(latest[0].time, displayZone.value)}）` },
-          label: { formatMethod: (text: string | string[]) => msToWallClock(Number(text), displayZone.value, "minute").slice(5) }
-        },
-        { orient: "left", type: "linear", zero: false }
-      ],
-      line: { style: { lineWidth: 2 } },
-      point: { visible: false },
-      tooltip: {
-        mark: {
-          title: { value: (datum: any) => timeLabel(datum?.time) },
-          content: [{ key: "权益", value: (datum: any) => Number(datum?.value).toFixed(4) }]
-        },
-        dimension: {
-          title: { value: (datum: any) => timeLabel(datum?.time) },
-          content: [{ key: "权益", value: (datum: any) => Number(datum?.value).toFixed(4) }]
-        }
-      }
-    },
-    { dom: chartContainer.value }
-  );
-  chart.renderSync();
-}
-
-function timeLabel(time: unknown): string {
-  const value = typeof time === "number" ? time : Number(time);
-  return Number.isFinite(value) ? formatInstant(value, displayZone.value) : "";
 }
 
 async function start() {
@@ -1032,12 +1108,11 @@ watch(
 );
 
 onBeforeUnmount(() => {
-  // 作废进行中的请求：返回后不再翻页读取、不再渲染图表。
+  // 作废进行中的请求：返回后不再翻页读取。
+  replayKline.reset();
   generation += 1;
   selectRequest += 1;
   tableRequest += 1;
-  chart?.release();
-  chart = null;
 });
 </script>
 
@@ -1138,18 +1213,43 @@ onBeforeUnmount(() => {
   font-size: 16px;
   font-variant-numeric: tabular-nums;
 }
+.metric-sub {
+  color: var(--color-text-3);
+  font-size: 11px;
+  line-height: 1.3;
+}
 .up {
   color: rgb(var(--green-6));
 }
 .down {
   color: rgb(var(--red-6));
 }
-.chart-wrap {
-  margin-bottom: 12px;
+.weight-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
-.chart {
-  min-height: 260px;
-  width: 100%;
+.weight-track {
+  flex: 1;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--color-fill-3);
+  overflow: hidden;
+}
+.weight-fill {
+  height: 100%;
+  border-radius: 3px;
+}
+.weight-fill.is-long {
+  background: rgb(var(--green-6));
+}
+.weight-fill.is-short {
+  background: rgb(var(--red-6));
+}
+.weight-pct {
+  min-width: 68px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 .limits {
   margin-bottom: 12px;
@@ -1164,6 +1264,27 @@ onBeforeUnmount(() => {
 .targets {
   color: var(--color-text-2);
   font-size: 12px;
+}
+.instrument-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: rgb(var(--arcoblue-6));
+  font: inherit;
+  cursor: pointer;
+  text-decoration: none;
+}
+.instrument-link:hover {
+  text-decoration: underline;
+}
+.instrument-link.is-loading {
+  opacity: 0.65;
+  cursor: wait;
+}
+.instrument-link:focus-visible {
+  outline: 2px solid rgb(var(--arcoblue-6));
+  outline-offset: 2px;
+  border-radius: 2px;
 }
 .detail-loading {
   display: flex;
