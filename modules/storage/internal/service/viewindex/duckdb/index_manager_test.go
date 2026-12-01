@@ -646,44 +646,6 @@ func TestDuckDBStableTotalOrderAndPagination(t *testing.T) {
 	}
 }
 
-func TestDuckDBAfterCursorIncludesSeriesTag(t *testing.T) {
-	manager, err := OpenIndexManager(IndexManagerOptions{Root: filepath.Join(t.TempDir(), "duckdb")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer manager.Close()
-	schema := viewindex.ViewIndexSchema{
-		SpaceID: "s", DatasetID: "prices", ViewVersion: 1,
-		Engine: "duckdb", SchemaHash: "hash",
-	}
-	if err := manager.Prepare(context.Background(), "idx", schema); err != nil {
-		t.Fatal(err)
-	}
-	at := "2026-07-29T00:00:00Z"
-	if err := manager.Write(context.Background(), "idx", viewindex.ViewIndexWriteBatch{
-		RowWrites: []viewindex.RowWrite{
-			{Key: viewindex.RowKey{Key: duckRowKey("s", "prices", "BTC", "1m", at, "a")}},
-			{Key: viewindex.RowKey{Key: duckRowKey("s", "prices", "BTC", "1m", at, "b")}},
-		},
-		ViewRevision: 1, ViewSchemaHash: "hash", WriteMode: viewindex.LiveWrite,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	first, _, err := manager.Query(context.Background(), "idx", viewindex.QuerySpec{Limit: 1})
-	if err != nil || len(first) != 1 {
-		t.Fatalf("first=%v err=%v", first, err)
-	}
-	second, _, err := manager.Query(context.Background(), "idx", viewindex.QuerySpec{
-		AfterKey: first[0].GetKey(), Limit: 1,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := rowTags(second); !reflect.DeepEqual(got, []string{"b"}) {
-		t.Fatalf("cursor skipped same-timestamp tag: %v", got)
-	}
-}
-
 func TestResolveIncludedColumnsRequiresExactProjectedNames(t *testing.T) {
 	columns := map[string]pb.FieldValueType{
 		"close":     pb.FieldValueType_FIELD_VALUE_TYPE_DOUBLE,
@@ -1400,5 +1362,136 @@ func TestNormalizeColumnValueDropsMalformedJSONOnlyDuringBackfill(t *testing.T) 
 	}
 	if _, err := normalizeColumnValue(value, pb.FieldValueType_FIELD_VALUE_TYPE_JSON, viewindex.LiveWrite); err == nil {
 		t.Fatal("live malformed JSON should fail")
+	}
+}
+
+func TestDuckDBStatConcurrentWithWriteDoesNotConflict(t *testing.T) {
+	ctx := context.Background()
+	manager, err := OpenIndexManager(IndexManagerOptions{Root: filepath.Join(t.TempDir(), "duckdb")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Close()
+	schema := viewindex.ViewIndexSchema{
+		SpaceID: "s", DatasetID: "prices", ViewVersion: 1, Engine: "duckdb", SchemaHash: "hash",
+		Columns: []*viewindex.Column{{ColumnName: "close", ValueType: pb.FieldValueType_FIELD_VALUE_TYPE_DOUBLE}},
+	}
+	if err := manager.Prepare(ctx, "idx", schema); err != nil {
+		t.Fatal(err)
+	}
+	base := time.Date(2026, time.September, 1, 0, 0, 0, 0, time.UTC)
+	writeAt := func(minute int) error {
+		at := base.Add(time.Duration(minute) * time.Minute).Format(time.RFC3339Nano)
+		return manager.Write(ctx, "idx", viewindex.ViewIndexWriteBatch{
+			RowWrites: []viewindex.RowWrite{{
+				Key:    viewindex.RowKey{Key: duckRowKey("s", "prices", "BTC", "1m", at, "")},
+				Fields: []*pb.FieldValue{{FieldId: "close", Value: &pb.TypedValue{Value: &pb.TypedValue_DoubleValue{DoubleValue: float64(minute)}}}},
+			}},
+			ViewRevision: 1, ViewSchemaHash: "hash", WriteMode: viewindex.LiveWrite,
+		})
+	}
+	if err := writeAt(0); err != nil {
+		t.Fatal(err)
+	}
+
+	const writes = 40
+	const readers = 4
+	stopReaders := make(chan struct{})
+	errCh := make(chan error, readers+1)
+	var readerWG sync.WaitGroup
+	for r := 0; r < readers; r++ {
+		readerWG.Add(1)
+		go func() {
+			defer readerWG.Done()
+			for {
+				select {
+				case <-stopReaders:
+					return
+				default:
+				}
+				if _, err := manager.Stat(ctx, "idx"); err != nil {
+					errCh <- fmt.Errorf("concurrent Stat failed: %w", err)
+					return
+				}
+			}
+		}()
+	}
+
+	for i := 1; i <= writes; i++ {
+		if err := writeAt(i); err != nil {
+			close(stopReaders)
+			readerWG.Wait()
+			t.Fatalf("concurrent Write %d failed: %v", i, err)
+		}
+	}
+	close(stopReaders)
+	readerWG.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatal(err)
+	}
+
+	stats, err := manager.Stat(ctx, "idx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantFrom := canonicalCoverageTime(base)
+	wantTo := canonicalCoverageTime(base.Add(writes * time.Minute))
+	if stats.EntryCount != writes+1 || stats.IndexedFrom != wantFrom || stats.IndexedTo != wantTo {
+		t.Fatalf("final stats = count:%d %s..%s, want %d %s..%s", stats.EntryCount, stats.IndexedFrom, stats.IndexedTo, writes+1, wantFrom, wantTo)
+	}
+}
+
+func TestDuckDBStatMergesInMemoryWithoutWritingViewMeta(t *testing.T) {
+	ctx := context.Background()
+	manager, err := OpenIndexManager(IndexManagerOptions{Root: filepath.Join(t.TempDir(), "duckdb")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Close()
+	schema := viewindex.ViewIndexSchema{SpaceID: "s", DatasetID: "prices", ViewVersion: 1, Engine: "duckdb", SchemaHash: "hash"}
+	if err := manager.Prepare(ctx, "idx", schema); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Write(ctx, "idx", viewindex.ViewIndexWriteBatch{
+		RowWrites: []viewindex.RowWrite{
+			{Key: viewindex.RowKey{Key: duckRowKey("s", "prices", "BTC", "1m", "2026-07-20T00:00:00Z", "")}},
+			{Key: viewindex.RowKey{Key: duckRowKey("s", "prices", "BTC", "1m", "2026-07-20T00:05:00Z", "")}},
+		},
+		ViewRevision: 1, ViewSchemaHash: "hash", WriteMode: viewindex.LiveWrite,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// 清空 view_meta 边界模拟未落盘状态，验证 Stat 只在内存合并返回、不写回 view_meta。
+	db, _, _, _, err := manager.getIndex(ctx, "idx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE view_meta SET indexed_from = '', indexed_to = '' WHERE singleton = 1`); err != nil {
+		t.Fatal(err)
+	}
+	stats, err := manager.Stat(ctx, "idx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.IndexedFrom != "2026-07-20T00:00:00.000000000Z" || stats.IndexedTo != "2026-07-20T00:05:00.000000000Z" {
+		t.Fatalf("Stat merged bounds = %s..%s", stats.IndexedFrom, stats.IndexedTo)
+	}
+	meta, err := manager.StatMetadata(ctx, "idx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta.IndexedFrom != "" || meta.IndexedTo != "" {
+		t.Fatalf("Stat unexpectedly persisted bounds into view_meta: %s..%s", meta.IndexedFrom, meta.IndexedTo)
+	}
+}
+
+func TestDuckDBToTypedValueBytesRejectsNonBytesWithoutPanic(t *testing.T) {
+	if _, err := dbToTypedValue("not-bytes", pb.FieldValueType_FIELD_VALUE_TYPE_BYTES); err == nil {
+		t.Fatal("expected error for non-byte-slice value")
+	}
+	got, err := dbToTypedValue([]byte("abc"), pb.FieldValueType_FIELD_VALUE_TYPE_BYTES)
+	if err != nil || string(got.GetBytesValue()) != "abc" {
+		t.Fatalf("got=%v err=%v", got, err)
 	}
 }

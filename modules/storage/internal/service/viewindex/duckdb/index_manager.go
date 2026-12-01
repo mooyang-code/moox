@@ -808,63 +808,30 @@ func (m *IndexManager) Stat(ctx context.Context, id string) (viewindex.ViewIndex
 	if stats.Columns, err = decodeBuiltColumns(builtColumns); err != nil {
 		return viewindex.ViewIndexStats{}, err
 	}
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM view_rows`).Scan(&stats.EntryCount); err != nil {
-		return viewindex.ViewIndexStats{}, err
-	}
 	var from, to sql.NullTime
-	if err := db.QueryRowContext(ctx, `SELECT MIN(data_time), MAX(data_time) FROM view_rows`).Scan(&from, &to); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*), MIN(data_time), MAX(data_time) FROM view_rows`).Scan(&stats.EntryCount, &from, &to); err != nil {
 		return viewindex.ViewIndexStats{}, err
 	}
+	observedFrom, observedTo := "", ""
 	if from.Valid {
-		stats.IndexedFrom = canonicalCoverageTime(from.Time)
+		observedFrom = canonicalCoverageTime(from.Time)
 	}
 	if to.Valid {
-		stats.IndexedTo = canonicalCoverageTime(to.Time)
+		observedTo = canonicalCoverageTime(to.Time)
 	}
-	if stats.IndexedFrom != "" || stats.IndexedTo != "" {
-		mergedFrom, mergedTo, err := persistCoverageBounds(ctx, db, stats.IndexedFrom, stats.IndexedTo)
-		if err != nil {
-			return viewindex.ViewIndexStats{}, err
-		}
-		stats.IndexedFrom, stats.IndexedTo = mergedFrom, mergedTo
+	mergedFrom, mergedTo := mergeCoverageBounds(stats.IndexedFrom, stats.IndexedTo, observedFrom, observedTo)
+	// 覆盖起点只往外扩是为了不丢掉统计期间才写进来的更早的行；但定时删除最旧数据会让起点前移，
+	// 若 view_meta 读到的是删除前的旧值，以实际最早时间为下限，且 Stat 只在内存合并、不写回 view_meta。
+	if observedFrom != "" && mergedFrom != "" && beforeCanonicalTime(mergedFrom, observedFrom) {
+		mergedFrom = observedFrom
 	}
+	stats.IndexedFrom, stats.IndexedTo = mergedFrom, mergedTo
 	stats.Exists = true
 	stats.PhysicalBytes = uint64(fileInfo.Size())
 	if walInfo, walErr := os.Stat(path + ".wal"); walErr == nil {
 		stats.PhysicalBytes += uint64(walInfo.Size())
 	}
 	return stats, nil
-}
-
-func persistCoverageBounds(ctx context.Context, db *sql.DB, from, to string) (string, string, error) {
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return "", "", err
-	}
-	defer func() { _ = tx.Rollback() }()
-	var currentFrom, currentTo string
-	if err := tx.QueryRowContext(ctx, `SELECT indexed_from, indexed_to FROM view_meta WHERE singleton = 1`).Scan(&currentFrom, &currentTo); err != nil {
-		return "", "", err
-	}
-	mergedFrom, mergedTo := mergeCoverageBounds(currentFrom, currentTo, from, to)
-	// 覆盖起点只往外扩是为了不丢掉统计之后才写进来的更早的行；但定时删除最旧数据会让起点前移，
-	// 统计在删除前读到的最早时间不能把起点改回去，所以以本事务里重读的实际最早时间为下限。
-	var oldest sql.NullTime
-	if err := tx.QueryRowContext(ctx, `SELECT MIN(data_time) FROM view_rows`).Scan(&oldest); err != nil {
-		return "", "", err
-	}
-	if fresh := canonicalCoverageTime(oldest.Time); oldest.Valid && mergedFrom != "" && beforeCanonicalTime(mergedFrom, fresh) {
-		mergedFrom = fresh
-	}
-	if mergedFrom != canonicalizeCoverageTime(currentFrom) || mergedTo != canonicalizeCoverageTime(currentTo) {
-		if _, err := tx.ExecContext(ctx, `UPDATE view_meta SET indexed_from = ?, indexed_to = ? WHERE singleton = 1`, mergedFrom, mergedTo); err != nil {
-			return "", "", err
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return "", "", err
-	}
-	return mergedFrom, mergedTo, nil
 }
 
 func mergeCoverageBounds(currentFrom, currentTo, observedFrom, observedTo string) (string, string) {
@@ -930,18 +897,6 @@ func (m *IndexManager) StatMetadata(ctx context.Context, id string) (viewindex.V
 		stats.PhysicalBytes += uint64(walInfo.Size())
 	}
 	return stats, nil
-}
-
-func (m *IndexManager) Exists(_ context.Context, id string) (bool, error) {
-	path, err := m.path(id)
-	if err != nil {
-		return false, err
-	}
-	_, err = os.Stat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
-	return err == nil, err
 }
 
 func (m *IndexManager) Remove(_ context.Context, id string) error {
@@ -1371,7 +1326,11 @@ func dbToTypedValue(value any, valueType pb.FieldValueType) (*pb.TypedValue, err
 		}
 		return &pb.TypedValue{Value: &pb.TypedValue_TimeValue{TimeValue: value}}, nil
 	case pb.FieldValueType_FIELD_VALUE_TYPE_BYTES:
-		return &pb.TypedValue{Value: &pb.TypedValue_BytesValue{BytesValue: append([]byte(nil), value.([]byte)...)}}, nil
+		v, ok := value.([]byte)
+		if !ok {
+			return nil, fmt.Errorf("unexpected bytes type %T", value)
+		}
+		return &pb.TypedValue{Value: &pb.TypedValue_BytesValue{BytesValue: append([]byte(nil), v...)}}, nil
 	case pb.FieldValueType_FIELD_VALUE_TYPE_JSON:
 		// 查询时 JSON 列已 CAST 成文本（见 Query）；按 JSON 返回，调用方用 GetJsonValue 读（策略的 __params 就是这样读的）。
 		return &pb.TypedValue{Value: &pb.TypedValue_JsonValue{JsonValue: valueString(value)}}, nil
@@ -1436,33 +1395,6 @@ func buildWhere(spec viewindex.QuerySpec, columns map[string]pb.FieldValueType) 
 			args = append(args, when)
 		}
 	}
-	if after := spec.AfterKey; after != nil {
-		row := after.GetTimeSeries()
-		if row == nil {
-			return whereClause{}, nil, errors.New("duckdb cursor key must be time-series")
-		}
-		when, err := time.Parse(time.RFC3339Nano, row.GetDataTime())
-		if err != nil {
-			return whereClause{}, nil, err
-		}
-		if hasDataTimeFirstSort(spec.Sorts) {
-			parts = append(parts, "(data_time > ? OR (data_time = ? AND subject_id > ?) OR (data_time = ? AND subject_id = ? AND freq > ?) OR (data_time = ? AND subject_id = ? AND freq = ? AND series_tag > ?))")
-			args = append(args,
-				when,
-				when, row.GetSubjectId(),
-				when, row.GetSubjectId(), row.GetFrequency(),
-				when, row.GetSubjectId(), row.GetFrequency(), row.GetSeriesTag(),
-			)
-		} else {
-			parts = append(parts, "(subject_id > ? OR (subject_id = ? AND freq > ?) OR (subject_id = ? AND freq = ? AND data_time > ?) OR (subject_id = ? AND freq = ? AND data_time = ? AND series_tag > ?))")
-			args = append(args,
-				row.GetSubjectId(),
-				row.GetSubjectId(), row.GetFrequency(),
-				row.GetSubjectId(), row.GetFrequency(), when,
-				row.GetSubjectId(), row.GetFrequency(), when, row.GetSeriesTag(),
-			)
-		}
-	}
 	filter, filterArgs, err := filterSQL(spec.Groups, spec.GroupLogical, columns)
 	if err != nil {
 		return whereClause{}, nil, err
@@ -1475,10 +1407,6 @@ func buildWhere(spec viewindex.QuerySpec, columns map[string]pb.FieldValueType) 
 		return whereClause{}, args, nil
 	}
 	return whereClause{sql: " WHERE " + strings.Join(parts, " AND "), args: args}, args, nil
-}
-
-func hasDataTimeFirstSort(sorts []*pb.SortSpec) bool {
-	return len(sorts) > 0 && sorts[0] != nil && sorts[0].GetFieldName() == "data_time" && !sorts[0].GetDesc()
 }
 
 func filterSQL(groups []viewindex.FilterGroup, groupLogical pb.FilterLogical, columns map[string]pb.FieldValueType) (string, []any, error) {
@@ -1815,6 +1743,10 @@ func (m *IndexManager) FinishOldestRowsDelete(ctx context.Context, id string, ke
 	if oldest.Valid {
 		from = canonicalCoverageTime(oldest.Time)
 		if _, err := tx.ExecContext(ctx, `UPDATE view_meta SET indexed_from = ? WHERE singleton = 1`, from); err != nil {
+			return "", err
+		}
+	} else {
+		if _, err := tx.ExecContext(ctx, `UPDATE view_meta SET indexed_from = '', indexed_to = '' WHERE singleton = 1`); err != nil {
 			return "", err
 		}
 	}

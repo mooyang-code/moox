@@ -176,3 +176,56 @@ func TestInitSchemaUpgradesDatabaseWithoutRevisionObjects(t *testing.T) {
 		t.Fatalf("补建后的触发器应生效，实际修订号 %d", got)
 	}
 }
+
+// UpdateSubjectAttributes 幂等更新（属性与名称均未变化）与手动标签幂等快照不执行无意义 UPDATE，不递增 c_subjects_revision。
+func TestUpdateSubjectAttributesIdempotentDoesNotIncrementRevision(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t, ctx)
+	seedDatasetParents(t, ctx, store)
+	if _, err := store.UpsertSubject(ctx, &pb.Subject{SpaceId: "space", SubjectId: "BTC-USDT", Name: "BTC"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 首次写入新属性：updated=1，修订号递增。
+	revBefore := subjectsRevision(t, ctx, store)
+	updated, skipped, err := store.UpdateSubjectAttributes(ctx, "space", []*pb.SubjectAttributes{
+		{SubjectId: "BTC-USDT", Name: "Bitcoin", Attributes: map[string]string{"base": "BTC", "quote": "USDT"}},
+	})
+	if err != nil || updated != 1 || skipped != 0 {
+		t.Fatalf("first update = (%d, %d, %v), want (1, 0, nil)", updated, skipped, err)
+	}
+	revAfterFirst := subjectsRevision(t, ctx, store)
+	if revAfterFirst <= revBefore {
+		t.Fatalf("revision did not increment on change: %d -> %d", revBefore, revAfterFirst)
+	}
+
+	// 重复相同属性与名称（以及已有属性的子集）：应短路跳过，修订号不递增。
+	for _, items := range [][]*pb.SubjectAttributes{
+		{{SubjectId: "BTC-USDT", Name: "Bitcoin", Attributes: map[string]string{"base": "BTC", "quote": "USDT"}}},
+		{{SubjectId: "BTC-USDT", Attributes: map[string]string{"base": "BTC"}}},
+		{{SubjectId: "BTC-USDT", Name: "Bitcoin"}},
+	} {
+		updated, skipped, err = store.UpdateSubjectAttributes(ctx, "space", items)
+		if err != nil || updated != 0 || skipped != 1 {
+			t.Fatalf("idempotent update = (%d, %d, %v), want (0, 1, nil)", updated, skipped, err)
+		}
+		if got := subjectsRevision(t, ctx, store); got != revAfterFirst {
+			t.Fatalf("idempotent UpdateSubjectAttributes incremented revision: %d -> %d", revAfterFirst, got)
+		}
+	}
+
+	// 手动标签重复应用相同的活跃成员快照也不应递增修订号。
+	if _, err := store.UpsertTag(ctx, &pb.Tag{SpaceId: "space", TagId: "manual", TagName: "Manual", Mode: "manual"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AddTagMembers(ctx, "space", "manual", []string{"BTC-USDT"}); err != nil {
+		t.Fatal(err)
+	}
+	revBeforeSnap := subjectsRevision(t, ctx, store)
+	if _, err := store.ApplyTagSnapshot(ctx, "space", "manual", []*pb.TagSnapshotItem{{SubjectId: "BTC-USDT"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := subjectsRevision(t, ctx, store); got != revBeforeSnap {
+		t.Fatalf("idempotent manual ApplyTagSnapshot incremented revision: %d -> %d", revBeforeSnap, got)
+	}
+}
