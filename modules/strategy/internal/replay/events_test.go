@@ -10,6 +10,7 @@ import (
 	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
 	"github.com/mooyang-code/moox/modules/strategy/internal/engine"
 	"github.com/mooyang-code/moox/modules/strategy/internal/input"
+	"github.com/mooyang-code/moox/modules/strategy/internal/ledger"
 	"github.com/mooyang-code/moox/modules/strategy/internal/period"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
@@ -515,4 +516,115 @@ func TestReplayBarsEventsAndMetricsConsistency(t *testing.T) {
 			t.Fatalf("策略池前 2 根应落盘 3 条事件（A 开多、A 平多、B 开多），实际：%+v", events)
 		}
 	})
+}
+
+// 默认 InitialEquity=1 下高价标的占极小权重（数量在 5e-9 边界上下波动）时：
+// 不因先 8 位取整把真实微仓抹成 0 而漏事件或每根误报假平/开仓，且落库数量保持非零。
+func TestReplayHighPriceTinyWeightCrossingRoundingBoundary(t *testing.T) {
+	const tinyWeightDSL = `name: tiny_weight_high_price
+rules:
+  - id: r
+    type: rank
+    score: "mom"
+    select: {top: 1}
+    weight: {total: 0.0005}
+portfolio:
+  max_missing: 1
+`
+	ctx := context.Background()
+	repo := openStore(t)
+	// InitialEquity=1、weight=0.0005：
+	// hour 2: A=98000 (qty ≈ 5.102e-9 > 5e-9，8 位取整为 1e-8) -> 开多 A
+	// hour 3: A=102000 (qty ≈ 4.902e-9 < 5e-9，若先取整会被抹成 0) -> 仍持续持有 A，不得产生假平仓
+	// hour 4: A=98000 (mom=-4000 仍高于 B=-10000/C=-15000，qty ≈ 5.102e-9) -> 仍持续持有 A，不得产生假开仓
+	// hour 5: A=102000 (qty ≈ 4.902e-9 < 5e-9) -> 仍持续持有 A
+	// hour 6: B 大涨（mom=+140000）切换出场 -> A 在当期价 105000 平多，PrevQuantity 非零（且 < 5e-9）
+	prices := map[string]map[int]float64{
+		"A": {1: 90000, 2: 98000, 3: 102000, 4: 98000, 5: 102000, 6: 105000},
+		"B": {1: 100000, 2: 90000, 3: 80000, 4: 70000, 5: 60000, 6: 200000},
+		"C": {1: 100000, 2: 85000, 3: 70000, 4: 55000, 5: 40000, 6: 25000},
+	}
+	client := &fakeClient{
+		marketType: "spot",
+		priceFn: func(id string, hour int) float64 {
+			if v, ok := prices[id][hour]; ok {
+				return v
+			}
+			return 100
+		},
+	}
+	job := startReplay(t, repo, "tiny_high_price", tinyWeightDSL, 5)
+	// 不设 InitialEquity，显式覆盖生产默认 InitialEquity = 1 的路径
+	(&Runner{Store: repo, Client: client, ChunkBars: 5}).Execute(ctx, job)
+
+	done, err := repo.GetReplay(ctx, "tiny_high_price")
+	if err != nil || done.Status != store.ReplaySucceeded {
+		t.Fatalf("回放应成功：%+v err=%v", done, err)
+	}
+	aEvents, err := repo.ListReplayInstrumentEvents(ctx, "tiny_high_price", "A", "spot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(aEvents) != 2 {
+		t.Fatalf("高价小权重持仓跨越 5e-9 边界只应记开仓与平仓两条事件，实际 %d 条：%+v", len(aEvents), aEvents)
+	}
+	if aEvents[0].Action != store.EventOpenLong || !aEvents[0].BarEndTime.Equal(origin.Add(3*time.Hour)) || aEvents[0].Price != 98000 || aEvents[0].Quantity <= 0 {
+		t.Fatalf("A 开仓事件不符：%+v", aEvents[0])
+	}
+	if aEvents[1].Action != store.EventCloseLong || !aEvents[1].BarEndTime.Equal(origin.Add(7*time.Hour)) || aEvents[1].Price != 105000 || aEvents[1].PrevQuantity <= 0 || aEvents[1].PrevQuantity >= 5e-9 || aEvents[1].Quantity != 0 {
+		t.Fatalf("A 平仓事件不符（PrevQuantity 应保留小于 5e-9 的真实微仓而非 0，价格应取当期 105000）：%+v", aEvents[1])
+	}
+}
+
+// 直接测试 extractReplayEvents 的边界分支：
+// 1) 微小实仓 (< 5e-9) 保留原始非零数量；
+// 2) isLiquidated 且 prev==0、curr>0 时按 action=open_long 取 currPos.LastPrice 而非 prevPrice；
+// 3) 平仓无当期价时回退 prevPrice，有当期价时优先 prices[key]；
+// 4) 缺少市场后缀的键报错。
+func TestExtractReplayEventsEdgeBranches(t *testing.T) {
+	barEnd := origin.Add(time.Hour)
+
+	// 1. 微小实仓 (< 5e-9) 开仓与平仓不把数量抹成 0
+	tinyQty := 4.9e-9
+	openEvents, err := extractReplayEvents("r1", barEnd, nil, map[string]*ledger.Position{
+		"BTC-USDT|spot": {Quantity: tinyQty, LastPrice: 102000, Value: 0.0005},
+	}, map[string]float64{"BTC-USDT|spot": 102000}, nil)
+	if err != nil || len(openEvents) != 1 || openEvents[0].Action != store.EventOpenLong || openEvents[0].Quantity != tinyQty || openEvents[0].Price != 102000 {
+		t.Fatalf("微小实仓开仓事件不符：%+v err=%v", openEvents, err)
+	}
+	closeEvents, err := extractReplayEvents("r1", barEnd, map[string]prevPosition{
+		"BTC-USDT|spot": {quantity: tinyQty, lastPrice: 102000},
+	}, nil, map[string]float64{"BTC-USDT|spot": 105000}, nil)
+	if err != nil || len(closeEvents) != 1 || closeEvents[0].Action != store.EventCloseLong || closeEvents[0].PrevQuantity != tinyQty || closeEvents[0].Quantity != 0 || closeEvents[0].Price != 105000 || closeEvents[0].Value != 0 {
+		t.Fatalf("微小实仓平仓事件不符：%+v err=%v", closeEvents, err)
+	}
+
+	// 2. liquidatedKeys 含某键但 prev==0、curr>0 时，deriveInstrumentAction 判为 open_long，价格与市值必须取当期持仓
+	mixedEvents, err := extractReplayEvents("r1", barEnd, nil, map[string]*ledger.Position{
+		"ETH-USDT|swap": {Quantity: 2, LastPrice: 3000, Value: 6000},
+	}, map[string]float64{"ETH-USDT|swap": 3000}, []string{"ETH-USDT|swap"})
+	if err != nil || len(mixedEvents) != 1 || mixedEvents[0].Action != store.EventOpenLong || mixedEvents[0].Price != 3000 || mixedEvents[0].Value != 6000 {
+		t.Fatalf("prev==0 且 curr>0 时应按 open_long 取当期价与市值：%+v err=%v", mixedEvents, err)
+	}
+
+	// 3. 平仓当期缺价时回退 prevPrice；liquidated 强制取 prevPrice 且 value=0
+	fallbackClose, err := extractReplayEvents("r1", barEnd, map[string]prevPosition{
+		"SOL-USDT|spot": {quantity: 3, lastPrice: 180},
+	}, nil, map[string]float64{}, nil)
+	if err != nil || len(fallbackClose) != 1 || fallbackClose[0].Action != store.EventCloseLong || fallbackClose[0].Price != 180 || fallbackClose[0].Value != 0 {
+		t.Fatalf("平仓缺价应回退 prevPrice：%+v err=%v", fallbackClose, err)
+	}
+	liqEvents, err := extractReplayEvents("r1", barEnd, map[string]prevPosition{
+		"SOL-USDT|swap": {quantity: -4, lastPrice: 175},
+	}, nil, map[string]float64{"SOL-USDT|swap": 999}, []string{"SOL-USDT|swap"})
+	if err != nil || len(liqEvents) != 1 || liqEvents[0].Action != store.EventLiquidated || liqEvents[0].Price != 175 || liqEvents[0].Value != 0 {
+		t.Fatalf("清算事件应取 prevPrice 且 value=0：%+v err=%v", liqEvents, err)
+	}
+
+	// 4. 缺少市场后缀的键必须报错（不回退裸键）
+	if _, err := extractReplayEvents("r1", barEnd, nil, map[string]*ledger.Position{
+		"BTC-USDT": {Quantity: 1, LastPrice: 100, Value: 100},
+	}, map[string]float64{"BTC-USDT": 100}, nil); err == nil {
+		t.Fatal("缺少市场后缀的持仓键应报错")
+	}
 }
