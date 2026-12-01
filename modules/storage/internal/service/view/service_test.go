@@ -197,8 +197,28 @@ func TestServiceCloseStopsBackgroundBeforeClosingEngines(t *testing.T) {
 	svc.stopMaintainer = &backgroundStop{fn: func() { record("maintainer_stopped") }}
 	svc.stopMinuteTasks = &backgroundStop{fn: func() { record("minute_stopped") }}
 
+	// 并发与串行多次调用 Close：所有调用均等待后台停稳后再退出，且底层引擎仅关闭一次。
+	const callers = 4
+	start := make(chan struct{})
+	var closeWG sync.WaitGroup
+	closeErrs := make([]error, callers)
+	for i := 0; i < callers; i++ {
+		closeWG.Add(1)
+		go func(idx int) {
+			defer closeWG.Done()
+			<-start
+			closeErrs[idx] = svc.Close()
+		}(i)
+	}
+	close(start)
+	closeWG.Wait()
+	for i, err := range closeErrs {
+		if err != nil {
+			t.Fatalf("concurrent Close #%d: %v", i, err)
+		}
+	}
 	if err := svc.Close(); err != nil {
-		t.Fatalf("Close: %v", err)
+		t.Fatalf("serial second Close: %v", err)
 	}
 	if engine.closed.Load() != 1 {
 		t.Fatalf("engine close count = %d, want 1", engine.closed.Load())

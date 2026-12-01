@@ -1486,6 +1486,51 @@ func TestDuckDBStatMergesInMemoryWithoutWritingViewMeta(t *testing.T) {
 	}
 }
 
+func TestDuckDBStatReturnsEmptyBoundsWhenRowsEmptyDespiteStaleViewMeta(t *testing.T) {
+	ctx := context.Background()
+	manager, err := OpenIndexManager(IndexManagerOptions{Root: filepath.Join(t.TempDir(), "duckdb")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Close()
+	schema := viewindex.ViewIndexSchema{SpaceID: "s", DatasetID: "prices", ViewVersion: 1, Engine: "duckdb", SchemaHash: "hash"}
+	if err := manager.Prepare(ctx, "idx", schema); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Write(ctx, "idx", viewindex.ViewIndexWriteBatch{
+		RowWrites: []viewindex.RowWrite{
+			{Key: viewindex.RowKey{Key: duckRowKey("s", "prices", "BTC", "1m", "2026-07-20T00:00:00Z", "")}},
+			{Key: viewindex.RowKey{Key: duckRowKey("s", "prices", "BTC", "1m", "2026-07-20T00:05:00Z", "")}},
+		},
+		ViewRevision: 1, ViewSchemaHash: "hash", WriteMode: viewindex.LiveWrite,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// 模拟 DeleteOldestRows 删空到 FinishOldestRowsDelete 落盘之间：view_rows 已空而 view_meta 仍有旧边界。
+	db, _, _, _, err := manager.getIndex(ctx, "idx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `DELETE FROM view_rows`); err != nil {
+		t.Fatal(err)
+	}
+	stats, err := manager.Stat(ctx, "idx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.EntryCount != 0 || stats.IndexedFrom != "" || stats.IndexedTo != "" {
+		t.Fatalf("空表 Stat 应返回空边界，实际 count=%d bounds=%q..%q", stats.EntryCount, stats.IndexedFrom, stats.IndexedTo)
+	}
+	// Stat 保持完全只读，不修改 view_meta。
+	meta, err := manager.StatMetadata(ctx, "idx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta.IndexedFrom == "" || meta.IndexedTo == "" {
+		t.Fatalf("Stat 不应写回 view_meta，实际=%q..%q", meta.IndexedFrom, meta.IndexedTo)
+	}
+}
+
 func TestDuckDBToTypedValueBytesRejectsNonBytesWithoutPanic(t *testing.T) {
 	if _, err := dbToTypedValue("not-bytes", pb.FieldValueType_FIELD_VALUE_TYPE_BYTES); err == nil {
 		t.Fatal("expected error for non-byte-slice value")

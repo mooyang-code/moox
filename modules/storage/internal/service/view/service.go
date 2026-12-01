@@ -54,6 +54,8 @@ type Service struct {
 	stopFollow      *backgroundStop
 	stopMaintainer  *backgroundStop
 	stopMinuteTasks *backgroundStop
+	closeOnce       sync.Once
+	closeErr        error
 }
 
 type backgroundStop struct {
@@ -283,39 +285,43 @@ func New(root string) (*Service, error) {
 }
 
 // Close 停止 Follow、维护回填与每分钟定时任务，再关闭底层索引引擎（DuckDB 停用量日志协程并落盘关闭、Bleve 关闭句柄）。
+// 并发或重复调用均严格等待唯一一次停机流程完成，引擎只关闭一次。
 func (s *Service) Close() error {
 	if s == nil {
 		return nil
 	}
-	s.mu.Lock()
-	stops := []*backgroundStop{s.stopMinuteTasks, s.stopMaintainer, s.stopFollow}
-	s.stopMinuteTasks = nil
-	s.stopMaintainer = nil
-	s.stopFollow = nil
-	s.mu.Unlock()
+	s.closeOnce.Do(func() {
+		s.mu.Lock()
+		stops := []*backgroundStop{s.stopMinuteTasks, s.stopMaintainer, s.stopFollow}
+		s.stopMinuteTasks = nil
+		s.stopMaintainer = nil
+		s.stopFollow = nil
+		s.mu.Unlock()
 
-	var wg sync.WaitGroup
-	for _, stop := range stops {
-		if stop == nil {
-			continue
+		var wg sync.WaitGroup
+		for _, stop := range stops {
+			if stop == nil {
+				continue
+			}
+			wg.Add(1)
+			go func(stop *backgroundStop) {
+				defer wg.Done()
+				stop.stop()
+			}(stop)
 		}
-		wg.Add(1)
-		go func(stop *backgroundStop) {
-			defer wg.Done()
-			stop.stop()
-		}(stop)
-	}
-	wg.Wait()
+		wg.Wait()
 
-	var result error
-	for _, engine := range s.engines {
-		closer, ok := engine.(io.Closer)
-		if !ok {
-			continue
+		var result error
+		for _, engine := range s.engines {
+			closer, ok := engine.(io.Closer)
+			if !ok {
+				continue
+			}
+			result = errors.Join(result, closer.Close())
 		}
-		result = errors.Join(result, closer.Close())
-	}
-	return result
+		s.closeErr = result
+	})
+	return s.closeErr
 }
 
 // SetMetrics replaces the aggregate view metrics sink. It is intended for
