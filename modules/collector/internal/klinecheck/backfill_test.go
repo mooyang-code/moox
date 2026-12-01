@@ -823,6 +823,122 @@ func TestCatchupIncludesTheBarOpenAtPauseTime(t *testing.T) {
 	require.NotEmpty(t, state.JobID)
 }
 
+// 追赶区间超过 MaxCheckPoints 时，Catchup 用游标切成不超限的子窗口依次检查：
+// 前半段有缺口先补前半段，补完后跳过已无缺口的前半段继续检查并补齐后半段，最终整个区间追平。
+func TestCatchupOverLimitChecksBothHalvesAndCatchesUp(t *testing.T) {
+	t.Run("gaps_in_both_halves", func(t *testing.T) {
+		backfiller, _, rows, base := newBackfillFixture(t)
+		ctx := context.Background()
+		to := base.Add(time.Hour)
+		// 2 个标的 × 60 分钟 = 120 点，超过 60 点上限，触发子窗口切分。
+		backfiller.Checker.maxCheckPoints = 60
+		rows.mu.Lock()
+		rows.missing = map[string]map[int64]bool{
+			"BTC-USDT": {
+				base.Add(5 * time.Minute).Unix(): true,
+				base.Add(6 * time.Minute).Unix(): true,
+			},
+			"ETH-USDT": {
+				base.Add(45 * time.Minute).Unix(): true,
+				base.Add(46 * time.Minute).Unix(): true,
+			},
+		}
+		rows.mu.Unlock()
+
+		_, directErr := backfiller.Checker.Check(ctx, Request{SpaceID: "crypto", From: base, To: to})
+		require.ErrorIs(t, directErr, errTooManyChunks, "整段检查应触发点数上限")
+
+		first, err := backfiller.Catchup(ctx, "crypto", base, to)
+		require.NoError(t, err)
+		require.Equal(t, 2, first.Missing, "首轮先发现前半段 2 个缺口")
+		require.NotEmpty(t, first.JobID)
+		require.False(t, first.CaughtUp())
+		job1, _, err := backfiller.Store.GetJob(ctx, first.JobID)
+		require.NoError(t, err)
+		require.True(t, job1.To.Before(to), "首轮提交的是切分后的前半段子窗口")
+
+		step(t, backfiller, 3)
+
+		second, err := backfiller.Catchup(ctx, "crypto", base, to)
+		require.NoError(t, err)
+		require.Equal(t, 2, second.Missing, "前半段补完后应跳过前半段，继续发现后半段 2 个缺口")
+		require.NotEmpty(t, second.JobID)
+		require.NotEqual(t, first.JobID, second.JobID)
+		require.False(t, second.CaughtUp())
+		job2, _, err := backfiller.Store.GetJob(ctx, second.JobID)
+		require.NoError(t, err)
+		require.False(t, job2.From.Before(job1.To), "第二轮提交后半段子窗口")
+
+		step(t, backfiller, 3)
+
+		final, err := backfiller.Catchup(ctx, "crypto", base, to)
+		require.NoError(t, err)
+		require.True(t, final.CaughtUp(), "前后两段都补齐后整段追平")
+		require.Zero(t, final.Missing)
+		require.Empty(t, final.JobID)
+		require.Equal(t, 120, final.Expected, "整段 2 标的 × 60 分钟全部被检查")
+	})
+
+	t.Run("clean_front_half_advances_to_back_half_in_one_call", func(t *testing.T) {
+		backfiller, _, rows, base := newBackfillFixture(t)
+		ctx := context.Background()
+		to := base.Add(time.Hour)
+		backfiller.Checker.maxCheckPoints = 60
+		rows.mu.Lock()
+		rows.missing = map[string]map[int64]bool{
+			"BTC-USDT": {},
+			"ETH-USDT": {
+				base.Add(50 * time.Minute).Unix(): true,
+			},
+		}
+		rows.mu.Unlock()
+
+		state, err := backfiller.Catchup(ctx, "crypto", base, to)
+		require.NoError(t, err)
+		require.Equal(t, 1, state.Missing, "前半段无缺口时单次调用直接推进到后半段")
+		require.NotEmpty(t, state.JobID)
+		require.False(t, state.CaughtUp())
+
+		step(t, backfiller, 3)
+
+		final, err := backfiller.Catchup(ctx, "crypto", base, to)
+		require.NoError(t, err)
+		require.True(t, final.CaughtUp())
+		require.Equal(t, 120, final.Expected)
+	})
+}
+
+// workerGroup 支持并发 Add/Done 与 Wait/WaitContext 不竞争、不死锁。
+func TestWorkerGroupConcurrentAddAndWait(t *testing.T) {
+	var wg workerGroup
+	var runners sync.WaitGroup
+	for i := 0; i < 16; i++ {
+		runners.Add(1)
+		go func() {
+			defer runners.Done()
+			for j := 0; j < 20; j++ {
+				wg.Add(1)
+				go func() {
+					time.Sleep(time.Millisecond)
+					wg.Done()
+				}()
+			}
+		}()
+	}
+	waitDone := make(chan struct{})
+	go func() {
+		defer close(waitDone)
+		for i := 0; i < 10; i++ {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Millisecond)
+			_ = wg.WaitContext(ctx)
+			cancel()
+		}
+	}()
+	runners.Wait()
+	<-waitDone
+	wg.Wait()
+}
+
 // 并发上限：默认 5（与 SCF 补采函数的预留并发一致）；MaxInFlightFor 按空间覆盖（全部本地执行端的空间可以放大）。
 func TestMaxInFlightPerSpace(t *testing.T) {
 	b := &Backfiller{}

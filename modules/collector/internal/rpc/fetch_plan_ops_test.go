@@ -62,6 +62,9 @@ func TestReregisterFetchPlanClearsSnapshotsAndResetsBackfill(t *testing.T) {
 	require.NoError(t, db.Backfill().SetWatermark(ctx, "stockcn", "ds1", "1m", oldWatermark))
 	require.NoError(t, db.Backfill().CreateJob(ctx, store.BackfillJob{JobID: "job-crypto", SpaceID: "crypto", From: oldWatermark, To: oldWatermark.Add(time.Minute)}, []store.BackfillChunk{{DatasetID: "ds1", Frequency: "1m", SubjectID: "BTC", From: oldWatermark, To: oldWatermark.Add(time.Minute), ChunkID: "c1"}}))
 	require.NoError(t, db.Backfill().CreateJob(ctx, store.BackfillJob{JobID: "job-stockcn", SpaceID: "stockcn", From: oldWatermark, To: oldWatermark.Add(time.Minute)}, []store.BackfillChunk{{DatasetID: "ds1", Frequency: "1m", SubjectID: "600000", From: oldWatermark, To: oldWatermark.Add(time.Minute), ChunkID: "c2"}}))
+	require.NoError(t, db.Resample().AddSnapshot(ctx, store.ResampleSnapshot{SpaceID: "crypto", TaskID: "rs-1", EffectiveFrom: 100, SeriesHash: "rs-h1", Subjects: []string{"BTC-USDT"}}))
+	require.NoError(t, db.Resample().AddSnapshot(ctx, store.ResampleSnapshot{SpaceID: "crypto", TaskID: "rs-2", EffectiveFrom: 200, SeriesHash: "rs-h2", Subjects: []string{"ETH-USDT"}}))
+	require.NoError(t, db.Resample().AddSnapshot(ctx, store.ResampleSnapshot{SpaceID: "stockcn", TaskID: "rs-1", EffectiveFrom: 300, SeriesHash: "rs-other", Subjects: []string{"600000.SH"}}))
 
 	rsp, err := service.ReregisterFetchPlan(ctx, &pb.ReregisterFetchPlanReq{SpaceId: " crypto "})
 	require.NoError(t, err)
@@ -105,6 +108,16 @@ func TestReregisterFetchPlanClearsSnapshotsAndResetsBackfill(t *testing.T) {
 	timeline, err = db.SeriesTimeline().ListBySpace(ctx, "stockcn")
 	require.NoError(t, err)
 	require.Len(t, timeline, 1, "别的空间的时间线不动")
+
+	for _, taskID := range []string{"rs-1", "rs-2"} {
+		_, found, snapErr := db.Resample().SnapshotFor(ctx, "crypto", taskID, 1000)
+		require.NoError(t, snapErr)
+		require.False(t, found, "重新登记必须清理该空间在 t_collector_resample_snapshots 中的合成快照 %s", taskID)
+	}
+	otherSnap, found, snapErr := db.Resample().SnapshotFor(ctx, "stockcn", "rs-1", 1000)
+	require.NoError(t, snapErr)
+	require.True(t, found, "其他空间的合成快照不受影响")
+	require.Equal(t, "rs-other", otherSnap.SeriesHash)
 }
 
 // 重新登记之后、新快照登记之前，数据集在时间线上没有计划段，数据集健康里看不到它们；
@@ -152,6 +165,7 @@ func TestReregisterFetchPlanRefusesWithoutAppliedPlanOrWithAnOpenPlan(t *testing
 	require.Equal(t, pb.ErrorCode_NOT_FOUND, rsp.GetRetInfo().GetCode())
 
 	applied := applyPlan(t, db, "crypto", reregisterPlan)
+	require.NoError(t, db.Resample().AddSnapshot(ctx, store.ResampleSnapshot{SpaceID: "crypto", TaskID: "rs-keep", EffectiveFrom: 100, SeriesHash: "rs-keep", Subjects: []string{"BTC-USDT"}}))
 	_, err = db.FetchPlans().Create(ctx, "crypto", reregisterPlan, "{}")
 	require.NoError(t, err)
 	rsp, err = service.ReregisterFetchPlan(ctx, &pb.ReregisterFetchPlanReq{SpaceId: "crypto"})
@@ -164,6 +178,9 @@ func TestReregisterFetchPlanRefusesWithoutAppliedPlanOrWithAnOpenPlan(t *testing
 	require.NoError(t, err)
 	require.Equal(t, applied.ID, latest.ID)
 	require.Equal(t, "h1", content.Datasets["ds1|1m"].Hash, "拒绝时不改计划")
+	_, found, snapErr := db.Resample().SnapshotFor(ctx, "crypto", "rs-keep", 1000)
+	require.NoError(t, snapErr)
+	require.True(t, found, "拒绝时不清合成快照")
 }
 
 // 运行状态：数据集健康决定总体等级；计划下发失败是空间级的异常。

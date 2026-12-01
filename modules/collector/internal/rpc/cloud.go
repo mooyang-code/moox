@@ -2,7 +2,6 @@ package rpc
 
 import (
 	"context"
-	"errors"
 	"strings"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/cloud"
@@ -92,7 +91,7 @@ func (s *Service) saveCloudAccount(ctx context.Context, input *pb.CloudAccount, 
 		COSRegion: strings.TrimSpace(input.GetCosRegion()), COSBucket: strings.TrimSpace(input.GetCosBucket()),
 	}
 	if err := s.cloud.Accounts.Save(ctx, account); err != nil {
-		return nil, pb.ErrorCode_INVALID_PARAM, err.Error()
+		return nil, mapErrorCode(err), err.Error()
 	}
 	saved, err := s.cloud.Accounts.Get(ctx, accountID)
 	if err != nil || saved == nil {
@@ -110,17 +109,11 @@ func (s *Service) DeleteCloudAccount(ctx context.Context, req *pb.DeleteCloudAcc
 	if accountID == "" {
 		return &pb.DeleteCloudAccountRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "account_id 不能为空")}, nil
 	}
-	refuse := func(err error) *pb.DeleteCloudAccountRsp {
-		if errors.Is(err, cloud.ErrAccountInUse) {
-			return &pb.DeleteCloudAccountRsp{RetInfo: retErr(pb.ErrorCode_CONFLICT, err.Error())}
-		}
-		return &pb.DeleteCloudAccountRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, err.Error())}
-	}
 	if err := s.cloud.AccountInUse(ctx, accountID); err != nil {
-		return refuse(err), nil
+		return &pb.DeleteCloudAccountRsp{RetInfo: retErrFrom(err)}, nil
 	}
 	if err := s.cloud.Accounts.Delete(ctx, accountID); err != nil {
-		return refuse(err), nil
+		return &pb.DeleteCloudAccountRsp{RetInfo: retErrFrom(err)}, nil
 	}
 	return &pb.DeleteCloudAccountRsp{RetInfo: retOK()}, nil
 }
@@ -158,7 +151,7 @@ func (s *Service) InitPackageUpload(ctx context.Context, req *pb.InitPackageUplo
 		PackageName: req.GetPackageName(), Version: req.GetVersion(), Runtime: req.GetRuntime(), Filename: req.GetFilename(),
 	})
 	if err != nil {
-		return &pb.InitPackageUploadRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, err.Error())}, nil
+		return &pb.InitPackageUploadRsp{RetInfo: retErrFrom(err)}, nil
 	}
 	return &pb.InitPackageUploadRsp{RetInfo: retOK(), Package: functionPackageToPB(upload.Package), UploadUrl: upload.UploadURL, ExpiresAt: unixMillis(upload.ExpiresAt)}, nil
 }
@@ -173,7 +166,7 @@ func (s *Service) CompletePackageUpload(ctx context.Context, req *pb.CompletePac
 	}
 	pkg, err := s.cloud.Packages.CompleteUpload(ctx, strings.TrimSpace(req.GetPackageId()), req.GetFileSize(), req.GetFileMd5())
 	if err != nil {
-		return &pb.CompletePackageUploadRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, err.Error())}, nil
+		return &pb.CompletePackageUploadRsp{RetInfo: retErrFrom(err)}, nil
 	}
 	return &pb.CompletePackageUploadRsp{RetInfo: retOK(), Package: functionPackageToPB(pkg)}, nil
 }
@@ -203,7 +196,7 @@ func (s *Service) DeleteFunctionPackage(ctx context.Context, req *pb.DeleteFunct
 		return &pb.DeleteFunctionPackageRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "package_id 不能为空")}, nil
 	}
 	if err := s.cloud.Packages.Delete(ctx, strings.TrimSpace(req.GetPackageId())); err != nil {
-		return &pb.DeleteFunctionPackageRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, err.Error())}, nil
+		return &pb.DeleteFunctionPackageRsp{RetInfo: retErrFrom(err)}, nil
 	}
 	return &pb.DeleteFunctionPackageRsp{RetInfo: retOK()}, nil
 }
@@ -281,7 +274,7 @@ func (s *Service) DeleteCloudFunctions(ctx context.Context, req *pb.DeleteCloudF
 		Names: req.GetNames(), Prefix: req.GetPrefix(), Namespace: req.GetNamespace(), Region: req.GetRegion(), DryRun: req.GetDryRun(),
 	})
 	if err != nil {
-		return &pb.DeleteCloudFunctionsRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, err.Error())}, nil
+		return &pb.DeleteCloudFunctionsRsp{RetInfo: retErrFrom(err)}, nil
 	}
 	rsp := &pb.DeleteCloudFunctionsRsp{RetInfo: retOK()}
 	for _, result := range results {

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/collector/internal/domain"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -220,6 +221,20 @@ func (r *ResampleStateRepository) AddSnapshot(ctx context.Context, snapshot Resa
 	return r.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&row).Error
 }
 
+// DeleteSnapshotsBySpace 删除该空间全部合成目标快照：Storage 数据被清空后重新登记时调用，
+// 避免 EnsureSnapshot 见本地快照与当前标的集合一致而跳过向 Storage 重新登记。
+func (r *ResampleStateRepository) DeleteSnapshotsBySpace(ctx context.Context, spaceID string) (int64, error) {
+	if err := r.ready(); err != nil {
+		return 0, err
+	}
+	spaceID = strings.TrimSpace(spaceID)
+	if spaceID == "" {
+		return 0, fmt.Errorf("space_id is required")
+	}
+	result := r.db.WithContext(ctx).Where("c_space_id = ?", spaceID).Delete(&resampleSnapshotRow{})
+	return result.RowsAffected, result.Error
+}
+
 // CleanupSnapshots 清理早于 before 的已被替代的历史标的快照，每个任务至少保留 before 之前最新的一份基线快照，
 // 确保对 [before, +∞) 任意时刻的 SnapshotFor 查询结果不变。
 func (r *ResampleStateRepository) CleanupSnapshots(ctx context.Context, before time.Time) (int64, error) {
@@ -310,15 +325,26 @@ func (r *ResampleStateRepository) SubmitJob(ctx context.Context, job ResampleJob
 				if row.NextBucket != row.Start {
 					continue
 				}
+				// 合并后可能超过单作业上限（MaxResampleBackfillBuckets）时不再合并，否则拆分的大区间作业会被重新拼回超限单作业并在启动时失败。
+				if row.TotalBuckets >= domain.MaxResampleBackfillBuckets || job.TotalBuckets >= domain.MaxResampleBackfillBuckets ||
+					(row.TotalBuckets > 0 && job.TotalBuckets > 0 && row.TotalBuckets+job.TotalBuckets > domain.MaxResampleBackfillBuckets) {
+					continue
+				}
 				merged := row.job()
 				merged.Start, merged.NextBucket = minTime(merged.Start, job.Start), minTime(merged.Start, job.Start)
 				merged.End = maxTime(merged.End, job.End)
 				merged.NotBefore = maxTime(merged.NotBefore, job.NotBefore)
 				merged.Subjects = unionSubjects(merged.Subjects, job.Subjects)
 				subjects, _ := json.Marshal(merged.Subjects)
+				overlaps := row.Start < toUnixMilli(job.End) && row.End > toUnixMilli(job.Start)
+				mergedBuckets := 0
+				if !overlaps && row.TotalBuckets > 0 && job.TotalBuckets > 0 {
+					mergedBuckets = row.TotalBuckets + job.TotalBuckets
+				}
+				merged.TotalBuckets = mergedBuckets
 				if err := tx.Model(&resampleJobRow{}).Where("c_id = ?", row.ID).Updates(map[string]any{
 					"c_start": toUnixMilli(merged.Start), "c_next_bucket": toUnixMilli(merged.NextBucket), "c_end": toUnixMilli(merged.End), "c_not_before": toUnixMilli(merged.NotBefore),
-					"c_subjects": string(subjects), "c_total_buckets": 0, "c_mtime": nowUnixMilli(),
+					"c_subjects": string(subjects), "c_total_buckets": mergedBuckets, "c_mtime": nowUnixMilli(),
 				}).Error; err != nil {
 					return err
 				}
