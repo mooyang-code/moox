@@ -11,6 +11,7 @@ import (
 	"github.com/mooyang-code/moox/modules/factor/internal/domain"
 	"github.com/mooyang-code/moox/modules/factor/internal/periodclock"
 	"github.com/mooyang-code/moox/modules/factor/internal/store"
+	"github.com/mooyang-code/moox/packages/avoidwin"
 	"gorm.io/gorm"
 	"trpc.group/trpc-go/trpc-go/log"
 )
@@ -68,7 +69,8 @@ func NewService(db *store.Store, options ...Option) *Service {
 	return &Service{db: db, cfg: cfg}
 }
 
-func (s *Service) Submit(ctx context.Context, taskID string, memberKeys, subjects []string, jobID string, start, end time.Time) (store.RecalcJob, error) {
+// Submit 建补算作业。avoid 必填：要避让的策略频率（如 1m,5m）或 none，执行时据此避开策略收线时刻（packages/avoidwin）。
+func (s *Service) Submit(ctx context.Context, taskID string, memberKeys, subjects []string, jobID string, start, end time.Time, avoid string) (store.RecalcJob, error) {
 	if s == nil || s.db == nil {
 		return store.RecalcJob{}, errors.New("factor recalc store is required")
 	}
@@ -76,6 +78,10 @@ func (s *Service) Submit(ctx context.Context, taskID string, memberKeys, subject
 	taskID = strings.TrimSpace(taskID)
 	if jobID == "" || taskID == "" {
 		return store.RecalcJob{}, errors.New("job_id and task_id are required")
+	}
+	spec, err := avoidwin.Parse(avoid)
+	if err != nil {
+		return store.RecalcJob{}, err
 	}
 	set, err := s.db.GetTask(ctx, taskID)
 	if err != nil {
@@ -102,6 +108,7 @@ func (s *Service) Submit(ctx context.Context, taskID string, memberKeys, subject
 		JobID: jobID, TaskID: taskID,
 		Members: ids, Subjects: normalizedSubjects,
 		StartTime: start.Unix(), EndTime: end.Unix(), Status: store.RecalcStatusQueued,
+		Avoid: spec.String(),
 	})
 }
 

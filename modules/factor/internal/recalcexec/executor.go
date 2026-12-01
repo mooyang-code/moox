@@ -15,6 +15,7 @@ import (
 	"github.com/mooyang-code/moox/modules/factor/internal/periodclock"
 	"github.com/mooyang-code/moox/modules/factor/internal/pipeline"
 	"github.com/mooyang-code/moox/modules/factor/internal/storageio"
+	"github.com/mooyang-code/moox/packages/avoidwin"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -252,7 +253,7 @@ func (e *Executor) RunChunkWith(ctx context.Context, source SelectionSource, sta
 	if err != nil {
 		return pipeline.Outcome{}, err
 	}
-	unlock, err := e.lock(ctx, probe.Set, end)
+	unlock, _, err := e.lock(ctx, probe.Set, end)
 	if err != nil {
 		return pipeline.Outcome{}, err
 	}
@@ -320,11 +321,15 @@ func (e *Executor) runChunk(ctx context.Context, source SelectionSource, start, 
 	if err != nil {
 		return time.Time{}, pipeline.Outcome{}, false, err
 	}
-	unlock, err := e.lock(ctx, selection.Set, limit)
+	unlock, taskLocked, err := e.lock(ctx, selection.Set, limit)
 	if err != nil {
 		return time.Time{}, pipeline.Outcome{}, false, err
 	}
 	defer unlock()
+	if taskLocked {
+		// 持着任务锁时实时计算在等这把锁：不能再为避让策略收线时刻而等，否则正好拖住同任务的实时结果。
+		ctx = avoidwin.Without(ctx)
+	}
 	if err := ctx.Err(); err != nil {
 		return time.Time{}, pipeline.Outcome{}, false, err
 	}
@@ -455,29 +460,29 @@ func (e *Executor) chunkLimit(set domain.FactorTask, start, windowEnd time.Time)
 	return end, nil
 }
 
-// lock 按顺序取写结果要的锁。先取任务的补算锁：补算作业、缺口恢复、失效重算彼此串行，读了修正前数据的补算块不会盖掉失效重算刚写的新值。
+// lock 按顺序取写结果要的锁，taskLocked 报告是否取了任务锁。先取任务的补算锁：补算作业、缺口恢复、失效重算彼此串行，读了修正前数据的补算块不会盖掉失效重算刚写的新值。
 // 要写的周期（终点 end 之前）里最后一期晚于连续水位、或任务还没有水位时，再取任务锁与实时周期、追赶串行：它们只写水位之后的周期，
 // 可变成员 __params 的先读后写不能和它们交错。只写水位以内周期的运行不取任务锁，补算块算得再久也不挡实时。
-func (e *Executor) lock(ctx context.Context, set domain.FactorTask, end time.Time) (func(), error) {
+func (e *Executor) lock(ctx context.Context, set domain.FactorTask, end time.Time) (unlock func(), taskLocked bool, err error) {
 	if e.locks == nil {
-		return func() {}, nil
+		return func() {}, false, nil
 	}
 	unlockRecalc, err := e.locks.LockRecalcContext(ctx, set.TaskID)
 	if err != nil {
-		return nil, fmt.Errorf("取因子任务 %s 的补算锁：%w", set.TaskID, err)
+		return nil, false, fmt.Errorf("取因子任务 %s 的补算锁：%w", set.TaskID, err)
 	}
 	if e.withinWatermark(set, end) {
-		return unlockRecalc, nil
+		return unlockRecalc, false, nil
 	}
 	unlockTask, err := e.locks.LockContext(ctx, set.TaskID)
 	if err != nil {
 		unlockRecalc()
-		return nil, fmt.Errorf("取因子任务 %s 的任务锁：%w", set.TaskID, err)
+		return nil, false, fmt.Errorf("取因子任务 %s 的任务锁：%w", set.TaskID, err)
 	}
 	return func() {
 		unlockTask()
 		unlockRecalc()
-	}, nil
+	}, true, nil
 }
 
 // withinWatermark 报告终点 end 之前的最后一期是否不晚于任务的连续水位。水位只前进，这些周期实时与追赶都不会再写。

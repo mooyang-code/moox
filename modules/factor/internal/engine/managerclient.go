@@ -93,6 +93,8 @@ type PulledJob struct {
 	Set      domain.EngineTask
 	// DefaultFilled 是管理端已经记下的、按默认参数新补的期次（成员键 → 闭区间）：作业中途换引擎或重启后接着累计。
 	DefaultFilled map[string][]domain.TimeRange
+	// Avoid 是作业的避让频率（规范写法，none 或空表示不避让），执行时每批写入前避开策略收线时刻。
+	Avoid string
 }
 
 func (c *ManagerClient) PullRecalcJob(ctx context.Context) (PulledJob, bool, error) {
@@ -109,7 +111,7 @@ func (c *ManagerClient) PullRecalcJob(ctx context.Context) (PulledJob, bool, err
 		return PulledJob{}, false, fmt.Errorf("decode recalc job set: %w", err)
 	}
 	job := PulledJob{JobID: rsp.GetJob().GetJobId(), Subjects: rsp.GetJob().GetSubjects(), Set: set,
-		DefaultFilled: defaultFilledFromRanges(rsp.GetJob().GetDefaultFilled())}
+		DefaultFilled: defaultFilledFromRanges(rsp.GetJob().GetDefaultFilled()), Avoid: rsp.GetJob().GetAvoid()}
 	for _, field := range []struct {
 		name   string
 		value  string

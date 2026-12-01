@@ -19,10 +19,10 @@ func TestSubmitIsIdempotentByJobID(t *testing.T) {
 	svc := NewService(db, WithSubjectProvider(recalcSubjects{"BTC"}))
 	start := time.Date(2026, 10, 4, 0, 0, 0, 0, time.UTC)
 	end := start.Add(5 * time.Minute)
-	one, err := svc.Submit(context.Background(), "ftask_bars_1m", nil, nil, "job-1", start, end)
+	one, err := svc.Submit(context.Background(), "ftask_bars_1m", nil, nil, "job-1", start, end, "none")
 	require.NoError(t, err)
 	require.Equal(t, store.RecalcStatusQueued, one.Status)
-	two, err := svc.Submit(context.Background(), "ftask_bars_1m", nil, nil, "job-1", start, end)
+	two, err := svc.Submit(context.Background(), "ftask_bars_1m", nil, nil, "job-1", start, end, "none")
 	require.NoError(t, err)
 	require.Equal(t, one, two)
 }
@@ -36,18 +36,18 @@ func TestSubmitRetriesExistingJobIDDirectly(t *testing.T) {
 	svc := NewService(db, WithSubjectProvider(subjects))
 	start := time.Date(2026, 10, 4, 0, 0, 0, 0, time.UTC)
 	end := start.Add(5 * time.Minute)
-	queued, err := svc.Submit(context.Background(), "ftask_bars_1m", nil, nil, "stable-job", start, end)
+	queued, err := svc.Submit(context.Background(), "ftask_bars_1m", nil, nil, "stable-job", start, end, "none")
 	require.NoError(t, err)
 	require.Equal(t, []string{"close_factor"}, queued.Members)
 	require.Equal(t, []string{"BTC"}, queued.Subjects)
 
 	addRecalcMember(t, db, "ftask_bars_1m", testRecalcFactor("new_factor", domain.MemberStatusEnabled, 1))
 	subjects.values = []string{"BTC", "ETH"}
-	retried, err := svc.Submit(context.Background(), "ftask_bars_1m", nil, nil, "stable-job", start, end)
+	retried, err := svc.Submit(context.Background(), "ftask_bars_1m", nil, nil, "stable-job", start, end, "none")
 	require.NoError(t, err)
 	require.Equal(t, queued, retried)
 
-	sameAgain, err := svc.Submit(context.Background(), "ftask_bars_1m", []string{"close_factor"}, nil, "stable-job", start, end)
+	sameAgain, err := svc.Submit(context.Background(), "ftask_bars_1m", []string{"close_factor"}, nil, "stable-job", start, end, "none")
 	require.NoError(t, err)
 	require.Equal(t, queued, sameAgain)
 }
@@ -72,7 +72,7 @@ func TestRecalcUsesSelectedFactorsOnly(t *testing.T) {
 	)
 	svc := NewService(db, WithSubjectProvider(recalcSubjects{"BTC"}))
 	start := time.Date(2026, 10, 4, 0, 0, 0, 0, time.UTC)
-	job, err := svc.Submit(context.Background(), "ftask_bars_1m", []string{"two"}, nil, "req-1", start, start.Add(time.Minute))
+	job, err := svc.Submit(context.Background(), "ftask_bars_1m", []string{"two"}, nil, "req-1", start, start.Add(time.Minute), "none")
 	require.NoError(t, err)
 	require.Equal(t, []string{"two"}, job.Members)
 	require.Equal(t, []string{"BTC"}, job.Subjects)
@@ -127,7 +127,7 @@ func TestRecalcRejectsFactorThatIsNotAMember(t *testing.T) {
 	svc := NewService(db, WithSubjectProvider(recalcSubjects{"BTC"}))
 	start := time.Date(2026, 10, 4, 0, 0, 0, 0, time.UTC)
 
-	_, err := svc.Submit(context.Background(), "ftask_bars_1m", []string{"outsider"}, nil, "req-outsider", start, start.Add(time.Minute))
+	_, err := svc.Submit(context.Background(), "ftask_bars_1m", []string{"outsider"}, nil, "req-outsider", start, start.Add(time.Minute), "none")
 	require.ErrorContains(t, err, "不在因子任务里")
 }
 
@@ -140,7 +140,7 @@ func TestRecalcRejectsDisabledMember(t *testing.T) {
 	svc := NewService(db, WithSubjectProvider(recalcSubjects{"BTC"}))
 	start := time.Date(2026, 10, 4, 0, 0, 0, 0, time.UTC)
 
-	_, err := svc.Submit(context.Background(), "ftask_bars_1m", []string{"parked"}, nil, "req-parked", start, start.Add(time.Minute))
+	_, err := svc.Submit(context.Background(), "ftask_bars_1m", []string{"parked"}, nil, "req-parked", start, start.Add(time.Minute), "none")
 	require.ErrorContains(t, err, "not enabled")
 }
 
@@ -154,7 +154,7 @@ func TestRecalcDefaultsToAllEnabledMembers(t *testing.T) {
 	svc := NewService(db, WithSubjectProvider(recalcSubjects{"BTC"}))
 	start := time.Date(2026, 10, 4, 0, 0, 0, 0, time.UTC)
 
-	job, err := svc.Submit(context.Background(), "ftask_bars_1m", nil, nil, "req-default", start, start.Add(time.Minute))
+	job, err := svc.Submit(context.Background(), "ftask_bars_1m", nil, nil, "req-default", start, start.Add(time.Minute), "none")
 	require.NoError(t, err)
 	require.Equal(t, []string{"a_factor", "c_factor"}, job.Members)
 }

@@ -72,6 +72,7 @@ func recalcJobToPB(job store.RecalcJob) *factorpb.RecalcJob {
 		ProgressTime:  factorwire.FormatTime(unixTime(job.ProgressTime)),
 		Error:         job.Error,
 		DefaultFilled: defaultFilledToPB(job.DefaultFilled),
+		Avoid:         job.Avoid,
 		CreatedAt:     factorwire.Millis(job.CreatedAt),
 		UpdatedAt:     factorwire.Millis(job.UpdatedAt),
 	}

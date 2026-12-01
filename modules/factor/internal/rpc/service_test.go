@@ -228,6 +228,7 @@ func TestRecalcFactorsValidatesTimeRange(t *testing.T) {
 				StartTime: tt.start,
 				EndTime:   tt.end,
 				JobId:     "job-1",
+				Avoid:     "none",
 			})
 
 			require.NoError(t, err)
@@ -258,6 +259,7 @@ func TestRecalcFactorsSubmitsAlignedRange(t *testing.T) {
 		StartTime: "2026-10-04T10:00:00+00:00",
 		EndTime:   "2026-10-04T10:05:00Z",
 		JobId:     "job-1",
+		Avoid:     "1m",
 	})
 
 	require.NoError(t, err)
@@ -441,7 +443,7 @@ type recalcFake struct {
 	end         time.Time
 }
 
-func (f *recalcFake) Submit(_ context.Context, taskID string, factorIDs, subjects []string, jobID string, start, end time.Time) (store.RecalcJob, error) {
+func (f *recalcFake) Submit(_ context.Context, taskID string, factorIDs, subjects []string, jobID string, start, end time.Time, avoid string) (store.RecalcJob, error) {
 	f.submitCalls++
 	f.taskID, f.factorIDs, f.subjects, f.jobID, f.start, f.end = taskID, factorIDs, subjects, jobID, start, end
 	f.job = store.RecalcJob{JobID: jobID, TaskID: taskID, Members: factorIDs, Subjects: subjects, StartTime: start.Unix(), EndTime: end.Unix()}
@@ -535,4 +537,17 @@ func TestDeleteBoundTaskCheckOnlyChangesNothing(t *testing.T) {
 	require.Equal(t, commonpb.ErrorCode_SUCCESS, rsp.GetRetInfo().GetCode())
 	require.Equal(t, []string{"ftask_a@inst"}, fake.checkedBound)
 	require.Empty(t, fake.deletedBound)
+}
+
+func TestRecalcFactorsRequiresAvoid(t *testing.T) {
+	catalog := &catalogFake{set: domain.FactorTask{TaskID: "ftask_binance_kline_1m", SpaceID: "crypto", Freq: "1m", Status: domain.TaskStatusEnabled}}
+	recalc := &recalcFake{}
+	svc := NewService(catalog, recalc)
+	rsp, err := svc.RecalcFactors(context.Background(), &factorpb.RecalcFactorsReq{
+		TaskId: catalog.set.TaskID, StartTime: "2026-10-04T10:00:00Z", EndTime: "2026-10-04T10:05:00Z", JobId: "job-1",
+	})
+	require.NoError(t, err)
+	require.Equal(t, commonpb.ErrorCode_INVALID_PARAM, rsp.GetRetInfo().GetCode())
+	require.Contains(t, rsp.GetRetInfo().GetMsg(), "avoid")
+	require.Zero(t, recalc.submitCalls)
 }

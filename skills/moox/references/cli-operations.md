@@ -22,12 +22,28 @@ Factor 的实时入口是 durable `factor_collector_period_v1`。积压时查看
 来丢弃尚未处理的周期；恢复服务后由 JetStream 重投，历史修正通过显式 Recalc job 完成。
 
 ```bash
-./bin/moox-cli factor recalc submit --task-id ftask_spot_1m \
+./bin/moox-cli factor recalc submit --avoid auto --task-id ftask_spot_1m \
   --from 2026-10-04T00:00:00Z --to 2026-10-04T01:00:00Z
 ./bin/moox-cli factor recalc list --task-id ftask_spot_1m      # 查看作业
 ./bin/moox-cli factor recalc show --job-id <作业>
 ./bin/moox-cli factor recalc cancel --job-id <作业>
 ```
+
+### 补采、补算的避让
+
+补采（`collector kline backfill`）和补算（`factor recalc submit`）大批量写存储，会和实时链路抢写入与 CPU。两个命令都必须带 `--avoid`，
+执行时在正在运行的策略收线前后暂停：每个收线时刻前 5 秒到收线后 20 秒（策略频率 1m）或 60 秒（5m 及以上）；1h、1d 等频率按 30 分钟避让。
+
+1. 先看正在运行的策略：`moox-cli strategy instance list --space-id <空间>`，逐个空间看启用的实例（`resolved_json` 里的 `bar` 是频率）。
+   “正在运行”指已启用、且最近 4 天出过目标；新建实例在等上游补历史、一期都没出过时不算。
+2. 提交时写 `--avoid auto`：CLI 按上面的规则现查全部空间，把算出的频率（如 `1m,5m`）写进作业，并在 stderr 打出依据的实例；也可以手写频率列表，没有在运行的策略写 `none`（全速）。
+3. 作业的 `avoid` 字段（`backfill-status`、`factor recalc show`）可以核对。
+
+系统自建的作业：巡检补缺口、收市后整天重取、系统恢复追赶不避让（补的是策略要用的最新数据，或恢复期间策略也停着）；首次接入的补历史按正在运行的策略每分钟现算，
+系统初始化时没有策略在跑就全速补齐，之后启用的策略出了目标，下一分钟起开始避让；`setup start` 自动提交的补算按同一规则在提交时算一次。
+已知差别：补采只在认领分块前避让，已在执行的分块（云函数里几秒到几十秒）不打断，1m 策略下只能部分避开；补算只在写入前等待，读历史不避让；
+补算分块写到连续水位之后（持任务锁）时不等，免得拖住同任务的实时计算；补算在窗口里等待时仍占着补算锁和在途登记，
+同任务的缺口恢复会多等一个窗口，`system pause` 收敛因子引擎最长要等约 85 秒（引擎的收敛时限因此放到 2 分钟）。
 
 Recalc 范围为左闭右开，会按最多 2000 个完整周期分块执行；不给 `--job-id` 时命令自动生成（同一个作业重试要带同一个）。
 因子定义与因子任务解耦：`moox-cli factor create` 只创建定义，`factor member add` 才把它加入因子任务（默认 disabled，传 `--status enabled` 可一步加入并启用），

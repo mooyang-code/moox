@@ -1941,7 +1941,9 @@
       "trpc.moox.storage.PrimaryStore/ReadRows",
       "trpc.moox.storage.PrimaryStore/ReadTimeSeriesRows",
       "trpc.moox.storage.PrimaryStore/RegisterSeriesSnapshot",
-      "trpc.moox.storage.PrimaryStore/UpsertFields"
+      "trpc.moox.storage.PrimaryStore/UpsertFields",
+      "trpc.moox.strategy.StrategyMgr/ListStrategyInstances",
+      "trpc.moox.strategy.StrategyMgr/ListStrategyTargets"
     ],
     "collector-stream": [
       "trpc.moox.collector.StreamCollector/PullStreamPlan",

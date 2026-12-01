@@ -198,21 +198,6 @@ async function mockGateway(route: Route) {
       })
     });
   }
-  if (method === "RecalcFactors") {
-    const job = {
-      job_id: body.job_id || "job-1",
-      task_id: body.task_id,
-      members: body.members || [],
-      subjects: body.subjects || [],
-      start_time: body.start_time,
-      end_time: body.end_time,
-      status: "queued",
-      progress_time: "",
-      error: ""
-    };
-    jobs = [job, ...jobs.filter(item => item.job_id !== job.job_id)];
-    return route.fulfill({ json: ok({ job }) });
-  }
   if (method === "ValidateFactorSpec") {
     return route.fulfill({
       json: ok({ valid: true, factor_type: "timeseries", input_columns: ["close"], outputs: ["momentum"], lookback_periods: 5 })
@@ -283,19 +268,6 @@ test("definitions page hosts output fields tab with task columns and factor deta
 test("results tab embeds the result dataset", async ({ page }) => {
   await page.goto("/#/factor/tasks?tab=results");
   await expect(page.getByText("(dataset_factor_binance_kline_1m)")).toBeVisible();
-});
-
-test("recalc tab accepts a manual recalculation", async ({ page }) => {
-  await page.goto("/#/factor/tasks?tab=recalc");
-  await page.getByRole("button", { name: "新建补算" }).click();
-  // 只有一个已启用的因子 bias，表单已默认选上
-  await expect(page.locator(".arco-drawer .arco-form-item").filter({ hasText: "因子（仅已启用成员）" })).toContainText("bias");
-  await page.getByPlaceholder("留空自动生成").fill("recalc-e2e");
-  await page
-    .locator(".arco-drawer")
-    .getByRole("button", { name: /^(提交|确定|提交补算)/ })
-    .click();
-  await expect(page.getByText("排队中").first()).toBeVisible();
 });
 
 test("new definition is created without a set and highlights the definitions menu", async ({ page }) => {

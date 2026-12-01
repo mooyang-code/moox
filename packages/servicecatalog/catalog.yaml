@@ -666,6 +666,8 @@ components:
             read_only: true
           - name: ListStrategyInstances
             read_only: true
+            # Collector 每分钟读启用的实例与最近一期目标，算首次接入补历史要避让的策略收线时刻。
+            callers: [collector]
           - name: SetStrategyInstanceEnabled
           - name: ConfirmStrategyInstance
           # 删除实例要删因子任务和结果数据集，与策略服务端的超时（trpc_go.yaml 30 秒）一致。
@@ -677,6 +679,7 @@ components:
             read_only: true
           - name: ListStrategyTargets
             read_only: true
+            callers: [collector]
           - name: StartReplay
           - name: GetReplay
             read_only: true

@@ -716,7 +716,7 @@ func setupStartRecalc(ctx context.Context, client setupStartClient, spaceID stri
 			}
 			if err != nil {
 				// 补算提交不上（例如补齐区间里没有交易 K 线）不让 setup start 失败：前面的启用与示例都已做完，提示手工补算。
-				notes = append(notes, fmt.Sprintf("因子任务 %s 没能自动提交历史补算（%v），需要时手工执行 moox-cli factor recalc submit --space-id %s --task-id %s --from <补齐起点> --to <现在>", task.TaskID, err, spaceID, task.TaskID))
+				notes = append(notes, fmt.Sprintf("因子任务 %s 没能自动提交历史补算（%v），需要时手工执行 moox-cli factor recalc submit --avoid auto --space-id %s --task-id %s --from <补齐起点> --to <现在>", task.TaskID, err, spaceID, task.TaskID))
 				continue
 			}
 			submitted++
@@ -730,7 +730,7 @@ func setupStartRecalc(ctx context.Context, client setupStartClient, spaceID stri
 		}
 		if !now().Before(deadline) {
 			for _, task := range pending {
-				notes = append(notes, fmt.Sprintf("因子任务 %s 的源数据集 %s 等了 %s 还在补历史，补完后执行 moox-cli factor recalc submit --space-id %s --task-id %s --job-id setup-start-%s --from <补齐起点> --to <现在>（补齐起点看 moox-cli collector history-seed list --space-id %s）；或者补完后重跑 setup start",
+				notes = append(notes, fmt.Sprintf("因子任务 %s 的源数据集 %s 等了 %s 还在补历史，补完后执行 moox-cli factor recalc submit --avoid auto --space-id %s --task-id %s --job-id setup-start-%s --from <补齐起点> --to <现在>（补齐起点看 moox-cli collector history-seed list --space-id %s）；或者补完后重跑 setup start",
 					task.TaskID, task.SourceDatasetID, waitText(wait), spaceID, task.TaskID, task.TaskID, spaceID))
 			}
 			return "waiting", notes, nil
@@ -878,15 +878,20 @@ func (c gatewayStartClient) HistorySeeds(ctx context.Context, spaceID string) ([
 	return seeds, nil
 }
 
-// SubmitRecalc 提交因子任务的历史补算。
+// SubmitRecalc 提交因子任务的历史补算，按正在运行的策略避让（avoid=auto 的同一规则）：刚建的默认实例还在等补历史、
+// 一期都没出过，不算在运行，系统初始化时因此全速补算；已有策略在跑（比如给运行中的系统新接一个市场）时避开它们的收线时刻。
 func (c gatewayStartClient) SubmitRecalc(ctx context.Context, spaceID, taskID, jobID string, from, to time.Time) (string, error) {
-	request := map[string]any{"task_id": taskID, "job_id": jobID, "start_time": from.UTC().Format(time.RFC3339), "end_time": to.UTC().Format(time.RFC3339)}
+	avoid, _, err := runningAvoid(ctx, c.gateway, time.Now())
+	if err != nil {
+		return "", fmt.Errorf("计算补算要避让的策略：%w", err)
+	}
+	request := map[string]any{"task_id": taskID, "job_id": jobID, "start_time": from.UTC().Format(time.RFC3339), "end_time": to.UTC().Format(time.RFC3339), "avoid": avoid.String()}
 	var parsed struct {
 		Job struct {
 			Status string `json:"status"`
 		} `json:"job"`
 	}
-	err := c.call(ctx, spaceID, factorMgr, "RecalcFactors", request, &parsed)
+	err = c.call(ctx, spaceID, factorMgr, "RecalcFactors", request, &parsed)
 	return parsed.Job.Status, err
 }
 
