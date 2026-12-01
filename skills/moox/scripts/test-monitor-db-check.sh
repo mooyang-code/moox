@@ -42,6 +42,9 @@ def check(check_id, status, reason, alert="ok", triggered=None, failure=""):
 
 check("dataset:storage:firing:1m", "down", "数据落后 3 根", "firing", old_ms, "数据落后 3 根")
 check("dataset:storage:recovering:1m", "ok", "正常", "firing", old_ms, "数据落后 5 根")
+check("dataset:storage:nullts:1m", "down", "触发时间为空", "firing", None, "触发时间为空")
+check("dataset:storage:zerots:1m", "down", "触发时间为零", "firing", 0, "触发时间为零")
+check("dataset:storage:overflowts:1m", "down", "时间戳越界", "firing", 10**18, "时间戳越界")
 check("dataset:storage:other:1m", "ok", "正常")
 check("host:abcd:cpu", "ok", "CPU 使用率 20.0%")
 db.execute("INSERT INTO t_monitor_alert_events (c_event_id, c_space_id, c_check_id, c_title, c_severity, c_event_type, c_created_at) "
@@ -63,6 +66,9 @@ before="$(shasum "${DB}" | cut -d' ' -f1)"
 
 out="$("${SCRIPT}" --host ubuntu@control.example.com)" || fail "脚本执行失败：${out}"
 grep -q "crypto/dataset:storage:firing:1m \[critical\]" <<<"${out}" || fail "缺少未恢复告警：${out}"
+grep -q "crypto/dataset:storage:nullts:1m \[critical\] 触发于 -" <<<"${out}" || fail "NULL 触发时间应显示 -：${out}"
+grep -q "crypto/dataset:storage:zerots:1m \[critical\] 触发于 -" <<<"${out}" || fail "0 触发时间应显示 -：${out}"
+grep -q "crypto/dataset:storage:overflowts:1m \[critical\] 触发于 -" <<<"${out}" || fail "越界时间戳应容错显示 -：${out}"
 grep -q "最近一次检查：数据落后 3 根" <<<"${out}" || fail "缺少最近一次检查结果：${out}"
 grep -q "等待恢复确认（最近失败：数据落后 5 根）" <<<"${out}" || fail "恢复确认中的告警应显示最近失败：${out}"
 grep -q "crypto/dataset:storage:other:1m" <<<"${out}" && fail "没在告警的检查不该列出"
