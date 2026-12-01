@@ -44,6 +44,12 @@ type fakeManager struct {
 	completed         chan struct{}
 	pullGate          chan struct{} // 非空时 Pull 阻塞到它被关闭
 	pullEntered       chan struct{} // Pull 进入时发出信号
+	hbGate            chan struct{} // 非空时首次 Heartbeat 阻塞到它被关闭
+	hbEntered         chan struct{} // 首次 Heartbeat 进入时发出信号
+	hbInFlight        int
+	hbMaxInFlight     int
+	listFollowGate    chan struct{} // 非空时 ListFollowTasks 阻塞到它被关闭
+	listFollowEntered chan struct{} // ListFollowTasks 进入时发出信号
 }
 
 func newFakeManager() *fakeManager {
@@ -56,12 +62,39 @@ func newFakeManager() *fakeManager {
 
 func (f *fakeManager) Heartbeat(_ context.Context, req *archivepb.ArchiveWorkerHeartbeatReq) (*archivepb.ArchiveWorkerHeartbeatRsp, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
+	f.hbInFlight++
+	if f.hbInFlight > f.hbMaxInFlight {
+		f.hbMaxInFlight = f.hbInFlight
+	}
+	gate, entered := f.hbGate, f.hbEntered
+	f.hbGate, f.hbEntered = nil, nil
+	f.mu.Unlock()
+	if entered != nil {
+		close(entered)
+	}
+	if gate != nil {
+		<-gate
+	}
+	f.mu.Lock()
+	defer func() {
+		f.hbInFlight--
+		f.mu.Unlock()
+	}()
 	f.heartbeats = append(f.heartbeats, req)
 	return f.heartbeat, f.heartbeatErr
 }
 
 func (f *fakeManager) ListFollowTasks(_ context.Context, req *archivepb.ListFollowTasksReq) (*archivepb.ListFollowTasksRsp, error) {
+	f.mu.Lock()
+	gate, entered := f.listFollowGate, f.listFollowEntered
+	f.listFollowGate, f.listFollowEntered = nil, nil
+	f.mu.Unlock()
+	if entered != nil {
+		close(entered)
+	}
+	if gate != nil {
+		<-gate
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.listFollowReqs = append(f.listFollowReqs, req)
@@ -1143,6 +1176,203 @@ func TestFirstHeartbeatSetsJustStartedUntilFirstSuccess(t *testing.T) {
 	}
 	if h.mgr.heartbeats[2].GetJustStarted() {
 		t.Fatal("首次心跳成功后，后续心跳 just_started 必须为 false")
+	}
+}
+
+// 并发调用 heartbeatOnce（例如 heartbeatLoop 与 maintainOnce 同时触发）必须由 hbMu 串行化：
+// 任意时刻至多 1 个心跳在途，且首次成功后的第二次心跳必须携带 just_started=false。
+func TestConcurrentStartupHeartbeatsSerializeAndSendJustStartedOnce(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	hbGate := make(chan struct{})
+	hbEntered := make(chan struct{})
+	h.mgr.hbGate, h.mgr.hbEntered = hbGate, hbEntered
+
+	done1 := make(chan struct{})
+	go func() {
+		h.app.heartbeatOnce(ctx, false)
+		close(done1)
+	}()
+	<-hbEntered
+
+	done2 := make(chan struct{})
+	go func() {
+		h.app.heartbeatOnce(ctx, true)
+		close(done2)
+	}()
+	// 稍等片刻确认第二个心跳阻塞在 hbMu 上，不会与第一个心跳同时进入 RPC。
+	time.Sleep(25 * time.Millisecond)
+	h.mgr.mu.Lock()
+	inFlight := h.mgr.hbInFlight
+	h.mgr.mu.Unlock()
+	if inFlight != 1 {
+		t.Fatalf("同时在途心跳数 = %d, want 1", inFlight)
+	}
+
+	close(hbGate)
+	<-done1
+	<-done2
+
+	h.mgr.mu.Lock()
+	defer h.mgr.mu.Unlock()
+	if h.mgr.hbMaxInFlight != 1 {
+		t.Fatalf("hbMaxInFlight = %d, want 1", h.mgr.hbMaxInFlight)
+	}
+	if len(h.mgr.heartbeats) != 2 {
+		t.Fatalf("heartbeats = %d, want 2", len(h.mgr.heartbeats))
+	}
+	if !h.mgr.heartbeats[0].GetJustStarted() {
+		t.Fatal("第一个完成的心跳必须带 just_started=true")
+	}
+	if h.mgr.heartbeats[1].GetJustStarted() {
+		t.Fatal("第二个串行执行的心跳必须带 just_started=false，避免滞后误收回新运行")
+	}
+}
+
+// 维护对账必须清空陈旧 pendingFollow，并在维护期间拦截在途 ListFollowTasks 写入，
+// 防止维护退出后把已删除任务的旧跟随重新派发并重建回 staging.db。
+func TestMaintainClearsStalePendingFollowAndGuardsInFlightList(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.cfg.Pacing.MaxConcurrentRuns, h.cfg.Pacing.MaxStorageRuns = 1, 1
+	day := time.Date(2026, 10, 17, 0, 0, 0, 0, time.UTC)
+	h.src.rows = append(h.src.rows, staging.Row{SubjectID: "BTC", DataTime: day, Values: []any{1.0}})
+	h.app.heartbeatOnce(ctx, false)
+
+	// 场景 A：维护前 ds_deleted 滞留在 pendingFollow 中，维护对账删掉 ds_deleted 后，
+	// pendingFollow 必须清空，退出维护再触发调度不得派发 ds_deleted 或重建其暂存状态。
+	if err := h.store.BindTask(ctx, staging.Task{SpaceID: "crypto", DatasetID: "ds_keep", Purpose: "collect", DirName: "kline-keep"}, "t_keep"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.BindTask(ctx, staging.Task{SpaceID: "crypto", DatasetID: "ds_deleted", Purpose: "collect", DirName: "kline-del"}, "t_del"); err != nil {
+		t.Fatal(err)
+	}
+	gate := make(chan struct{})
+	h.src.readGate = gate
+	h.mgr.followTasks = []*archivepb.FollowTask{
+		followTask("ds_keep", func(s *archivepb.TaskSpec) {
+			s.TaskId = "t_keep"
+			s.DirName = "kline-keep"
+			s.BackfillFrom = day.Format(time.RFC3339)
+		}),
+		followTask("ds_deleted", func(s *archivepb.TaskSpec) {
+			s.TaskId = "t_del"
+			s.DirName = "kline-del"
+			s.BackfillFrom = day.Format(time.RFC3339)
+		}),
+	}
+	h.app.ScheduleOnce(ctx, true)
+	h.app.mu.Lock()
+	pendingBefore := len(h.app.pendingFollow)
+	h.app.mu.Unlock()
+	if pendingBefore != 1 {
+		t.Fatalf("pendingFollow before maintain = %d, want 1", pendingBefore)
+	}
+
+	// 放行 ds_keep 让其结束，但不触发下一次调度，使 ds_deleted 仍留在 pendingFollow 中。
+	close(gate)
+	deadline := time.Now().Add(5 * time.Second)
+	for h.app.Snapshot().Following > 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("ds_keep follow 没有结束")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	// mgr 任务列表已删除 ds_deleted，只保留 ds_keep。
+	h.mgr.mu.Lock()
+	h.mgr.heartbeat = &archivepb.ArchiveWorkerHeartbeatRsp{
+		Tasks: []*archivepb.TaskRef{{SpaceId: "crypto", DatasetId: "ds_keep", TaskId: "t_keep"}},
+	}
+	h.mgr.followTasks = []*archivepb.FollowTask{
+		followTask("ds_keep", func(s *archivepb.TaskSpec) {
+			s.TaskId = "t_keep"
+			s.DirName = "kline-keep"
+			s.BackfillFrom = day.Format(time.RFC3339)
+		}),
+	}
+	h.mgr.mu.Unlock()
+
+	h.app.maintainOnce(ctx)
+	h.app.mu.Lock()
+	pendingAfter := len(h.app.pendingFollow)
+	h.app.mu.Unlock()
+	if pendingAfter != 0 {
+		t.Fatalf("maintainOnce 后 pendingFollow = %d, want 0", pendingAfter)
+	}
+	if _, _, ok, err := h.store.TaskDir(ctx, "crypto", "ds_deleted"); err != nil || ok {
+		t.Fatalf("维护对账后 ds_deleted 应已被删除: ok=%v err=%v", ok, err)
+	}
+
+	// 维护退出后的空唤醒调度（followDue=false）不应派发旧的 ds_deleted，也不得将其重新写回 staging.db。
+	h.app.ScheduleOnce(ctx, false)
+	if h.app.Snapshot().Following != 0 {
+		t.Fatalf("维护后不应派发陈旧 pendingFollow: following=%d", h.app.Snapshot().Following)
+	}
+	if _, _, ok, err := h.store.TaskDir(ctx, "crypto", "ds_deleted"); err != nil || ok {
+		t.Fatalf("维护后调度不应把 ds_deleted 重新建回 staging.db: ok=%v err=%v", ok, err)
+	}
+
+	// 场景 B：ListFollowTasks 在途返回时 maintainOnce 已置 maintaining=true，
+	// ScheduleOnce 不得写入 pendingFollow，维护结束后 pendingFollow 仍为空。
+	listGate := make(chan struct{})
+	listEntered := make(chan struct{})
+	maintWaiting := make(chan struct{})
+	var maintWaitOnce sync.Once
+	schedDone := make(chan struct{})
+	origSleep := h.app.opts.Sleep
+	h.app.opts.Sleep = func(ctx context.Context, _ time.Duration) error {
+		maintWaitOnce.Do(func() { close(maintWaiting) })
+		select {
+		case <-schedDone:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	defer func() { h.app.opts.Sleep = origSleep }()
+
+	h.mgr.mu.Lock()
+	h.mgr.followTasks = []*archivepb.FollowTask{
+		followTask("ds_deleted", func(s *archivepb.TaskSpec) {
+			s.TaskId = "t_del"
+			s.DirName = "kline-del"
+			s.BackfillFrom = day.Format(time.RFC3339)
+		}),
+	}
+	h.mgr.listFollowGate, h.mgr.listFollowEntered = listGate, listEntered
+	h.mgr.mu.Unlock()
+
+	go func() {
+		h.app.ScheduleOnce(ctx, true)
+		close(schedDone)
+	}()
+	<-listEntered
+
+	maintDone := make(chan struct{})
+	go func() {
+		h.app.maintainOnce(ctx)
+		close(maintDone)
+	}()
+	<-maintWaiting
+
+	// 此时 maintainOnce 必然已置 maintaining=true 且正在等待 dispatching 结束；放行在途 ListFollowTasks。
+	close(listGate)
+	<-schedDone
+	<-maintDone
+
+	h.app.mu.Lock()
+	pendingAfterRace := len(h.app.pendingFollow)
+	h.app.mu.Unlock()
+	if pendingAfterRace != 0 {
+		t.Fatalf("维护期间在途 ListFollowTasks 返回后 pendingFollow = %d, want 0", pendingAfterRace)
+	}
+	h.app.ScheduleOnce(ctx, false)
+	if h.app.Snapshot().Following != 0 {
+		t.Fatalf("维护后不应派发维护期间被拦截的陈旧列表: following=%d", h.app.Snapshot().Following)
+	}
+	if _, _, ok, err := h.store.TaskDir(ctx, "crypto", "ds_deleted"); err != nil || ok {
+		t.Fatalf("维护后调度不应把 ds_deleted 重新建回 staging.db: ok=%v err=%v", ok, err)
 	}
 }
 
