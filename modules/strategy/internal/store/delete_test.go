@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 )
 
 // seedInstanceRows 给一个停用、没有会话的实例在每张带实例 ID 的表里各写一条记录，并写一条它的 View 的年龄探针记录。
@@ -16,7 +15,7 @@ func seedInstanceRows(t *testing.T, repo *Store, instanceID, taskID, datasetID s
 		t.Fatal(err)
 	}
 	sessionID, resultID, replayID := "sess_"+instanceID, "res_"+instanceID, "rep_"+instanceID
-	at := testNow.Format(time.RFC3339)
+	at := millis(testNow)
 	statements := []struct {
 		sql  string
 		args []any
@@ -201,7 +200,7 @@ func TestDeleteInstanceDeletesDetailRowsInBatches(t *testing.T) {
 	seedInstanceRows(t, repo, "inst_batch", "ftask_batch", "dataset_factor_batch")
 	seedInstanceRows(t, repo, "inst_keep", "ftask_keep", "dataset_factor_keep")
 
-	at := testNow.Format(time.RFC3339)
+	at := millis(testNow)
 	for i := 2; i <= 5; i++ {
 		resID := fmt.Sprintf("res_inst_batch_%d", i)
 		if err := repo.db.Exec(`INSERT INTO t_strategy_results (c_result_id, c_instance_id, c_session_id, c_bar_end_time, c_valid_until, c_status, c_input_json, c_targets_json, c_summary_json)

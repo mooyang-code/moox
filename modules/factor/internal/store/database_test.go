@@ -117,11 +117,13 @@ func TestFactorMtimeTriggersUpdateOnDirectSQL(t *testing.T) {
 		if tableAndKey.table == "t_factor_defs" {
 			touched = "c_name = c_name"
 		}
-		require.NoError(t, s.db.Exec("UPDATE "+tableAndKey.table+" SET c_mtime = '2000-01-01 00:00:00' WHERE "+keyColumn+" = ?", tableAndKey.key).Error)
+		const oldMillis int64 = 946684800000 // 2000-01-01T00:00:00Z
+		require.NoError(t, s.db.Exec("UPDATE "+tableAndKey.table+" SET c_mtime = ? WHERE "+keyColumn+" = ?", oldMillis, tableAndKey.key).Error)
 		require.NoError(t, s.db.Exec("UPDATE "+tableAndKey.table+" SET "+touched+" WHERE "+keyColumn+" = ?", tableAndKey.key).Error)
-		var updated string
+		var updated int64
 		require.NoError(t, s.db.Raw("SELECT c_mtime FROM "+tableAndKey.table+" WHERE "+keyColumn+" = ?", tableAndKey.key).Scan(&updated).Error)
-		require.NotEqual(t, "2000-01-01 00:00:00", updated)
+		require.Greater(t, updated, int64(1_000_000_000_000), "触发器回写的 c_mtime 必须是 Unix 毫秒量级")
+		require.NotEqual(t, oldMillis, updated)
 	}
 }
 

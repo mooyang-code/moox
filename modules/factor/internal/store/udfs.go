@@ -38,21 +38,21 @@ type UdfVersion struct {
 }
 
 type udfVersionRow struct {
-	Hash       string    `gorm:"column:c_hash"`
-	Name       string    `gorm:"column:c_name"`
-	Manifest   string    `gorm:"column:c_manifest"`
-	SourceRef  string    `gorm:"column:c_source_ref"`
-	SDKVersion string    `gorm:"column:c_sdk_version"`
-	Toolchain  string    `gorm:"column:c_toolchain"`
-	Report     string    `gorm:"column:c_report"`
-	CreatedAt  time.Time `gorm:"column:c_ctime"`
+	Hash       string `gorm:"column:c_hash"`
+	Name       string `gorm:"column:c_name"`
+	Manifest   string `gorm:"column:c_manifest"`
+	SourceRef  string `gorm:"column:c_source_ref"`
+	SDKVersion string `gorm:"column:c_sdk_version"`
+	Toolchain  string `gorm:"column:c_toolchain"`
+	Report     string `gorm:"column:c_report"`
+	CreatedAt  int64  `gorm:"column:c_ctime;autoCreateTime:milli"`
 }
 
 const udfVersionColumns = `c_hash, c_name, c_manifest, c_source_ref, c_sdk_version, c_toolchain, c_report, c_ctime`
 
 func (r udfVersionRow) version() UdfVersion {
 	return UdfVersion{Hash: r.Hash, Name: r.Name, Manifest: r.Manifest, SourceRef: r.SourceRef, SDKVersion: r.SDKVersion,
-		Toolchain: r.Toolchain, Report: r.Report, CreatedAt: r.CreatedAt}
+		Toolchain: r.Toolchain, Report: r.Report, CreatedAt: fromUnixMilli(r.CreatedAt)}
 }
 
 // PutUdfVersion 保存一个版本（未启用）：名称不存在时一并创建；同一哈希重复上传只更新说明与示例（c_manifest），
@@ -80,7 +80,7 @@ func (s *Store) PutUdfVersion(ctx context.Context, v UdfVersion) (created bool, 
 		return tx.Exec(`
 			INSERT INTO t_factor_udf_versions (c_hash, c_name, c_manifest, c_wasm, c_source_ref, c_sdk_version, c_toolchain, c_report, c_ctime)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, v.Hash, v.Name, v.Manifest, v.Wasm, v.SourceRef, v.SDKVersion, v.Toolchain, v.Report, time.Now().UTC()).Error
+		`, v.Hash, v.Name, v.Manifest, v.Wasm, v.SourceRef, v.SDKVersion, v.Toolchain, v.Report, nowUnixMilli()).Error
 	})
 	return created, err
 }
@@ -121,10 +121,10 @@ func (s *Store) GetUdf(ctx context.Context, name string) (UdfName, []UdfVersion,
 		return UdfName{}, nil, fmt.Errorf("factor database is not open")
 	}
 	var row struct {
-		Name       string    `gorm:"column:c_name"`
-		ActiveHash string    `gorm:"column:c_active_hash"`
-		CreatedAt  time.Time `gorm:"column:c_ctime"`
-		UpdatedAt  time.Time `gorm:"column:c_mtime"`
+		Name       string `gorm:"column:c_name"`
+		ActiveHash string `gorm:"column:c_active_hash"`
+		CreatedAt  int64  `gorm:"column:c_ctime;autoCreateTime:milli"`
+		UpdatedAt  int64  `gorm:"column:c_mtime;autoUpdateTime:milli"`
 	}
 	result := s.db.WithContext(ctx).Raw(`SELECT c_name, c_active_hash, c_ctime, c_mtime FROM t_factor_udfs WHERE c_name = ?`, name).Scan(&row)
 	if result.Error != nil {
@@ -141,7 +141,7 @@ func (s *Store) GetUdf(ctx context.Context, name string) (UdfName, []UdfVersion,
 	for i, r := range rows {
 		versions[i] = r.version()
 	}
-	return UdfName{Name: row.Name, ActiveHash: row.ActiveHash, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt}, versions, nil
+	return UdfName{Name: row.Name, ActiveHash: row.ActiveHash, CreatedAt: fromUnixMilli(row.CreatedAt), UpdatedAt: fromUnixMilli(row.UpdatedAt)}, versions, nil
 }
 
 // ListUdfs 按名称返回全部自定义算子。
@@ -150,17 +150,17 @@ func (s *Store) ListUdfs(ctx context.Context) ([]UdfName, error) {
 		return nil, fmt.Errorf("factor database is not open")
 	}
 	var rows []struct {
-		Name       string    `gorm:"column:c_name"`
-		ActiveHash string    `gorm:"column:c_active_hash"`
-		CreatedAt  time.Time `gorm:"column:c_ctime"`
-		UpdatedAt  time.Time `gorm:"column:c_mtime"`
+		Name       string `gorm:"column:c_name"`
+		ActiveHash string `gorm:"column:c_active_hash"`
+		CreatedAt  int64  `gorm:"column:c_ctime;autoCreateTime:milli"`
+		UpdatedAt  int64  `gorm:"column:c_mtime;autoUpdateTime:milli"`
 	}
 	if err := s.db.WithContext(ctx).Raw(`SELECT c_name, c_active_hash, c_ctime, c_mtime FROM t_factor_udfs ORDER BY c_name`).Scan(&rows).Error; err != nil {
 		return nil, err
 	}
 	out := make([]UdfName, len(rows))
 	for i, r := range rows {
-		out[i] = UdfName{Name: r.Name, ActiveHash: r.ActiveHash, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
+		out[i] = UdfName{Name: r.Name, ActiveHash: r.ActiveHash, CreatedAt: fromUnixMilli(r.CreatedAt), UpdatedAt: fromUnixMilli(r.UpdatedAt)}
 	}
 	return out, nil
 }
@@ -190,7 +190,7 @@ func (s *Store) SetActiveUdf(ctx context.Context, name, hash string) error {
 				return fmt.Errorf("%w: udf %q is referenced by factor definitions (%s); it cannot be cleared", ErrConflict, name, strings.Join(refs, ", "))
 			}
 		}
-		result := tx.Exec(`UPDATE t_factor_udfs SET c_active_hash = ?, c_mtime = ? WHERE c_name = ?`, hash, time.Now().UTC(), name)
+		result := tx.Exec(`UPDATE t_factor_udfs SET c_active_hash = ?, c_mtime = ? WHERE c_name = ?`, hash, nowUnixMilli(), name)
 		if result.Error != nil {
 			return result.Error
 		}
@@ -315,7 +315,7 @@ func (s *Store) EnabledUDFEnv(ctx context.Context) (factorexpr.UDFs, error) {
 func (s *Store) resolveDef(ctx context.Context, db *gorm.DB, row factorDefRow) (domain.FactorDef, error) {
 	def := domain.FactorDef{
 		FactorID: row.FactorID, Name: row.Name, CategoryID: row.CategoryID, Spec: row.Spec, SpecHash: row.SpecHash,
-		AllowPartialUniverse: row.AllowPartialUniverse != 0, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+		AllowPartialUniverse: row.AllowPartialUniverse != 0, CreatedAt: fromUnixMilli(row.CreatedAt), UpdatedAt: fromUnixMilli(row.UpdatedAt),
 	}
 	if names := domain.UDFNames(row.Spec); len(names) > 0 {
 		udfs, err := resolveUDFs(ctx, db, names, nil)

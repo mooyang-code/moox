@@ -5,21 +5,20 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/mooyang-code/moox/modules/factor/internal/domain"
 	"gorm.io/gorm"
 )
 
 type memberRow struct {
-	TaskID    string    `gorm:"column:c_task_id"`
-	MemberKey string    `gorm:"column:c_member_key"`
-	FactorID  string    `gorm:"column:c_factor_id"`
-	Kind      string    `gorm:"column:c_kind"`
-	Status    string    `gorm:"column:c_status"`
-	Params    string    `gorm:"column:c_params"`
-	CreatedAt time.Time `gorm:"column:c_ctime"`
-	UpdatedAt time.Time `gorm:"column:c_mtime"`
+	TaskID    string `gorm:"column:c_task_id"`
+	MemberKey string `gorm:"column:c_member_key"`
+	FactorID  string `gorm:"column:c_factor_id"`
+	Kind      string `gorm:"column:c_kind"`
+	Status    string `gorm:"column:c_status"`
+	Params    string `gorm:"column:c_params"`
+	CreatedAt int64  `gorm:"column:c_ctime;autoCreateTime:milli"`
+	UpdatedAt int64  `gorm:"column:c_mtime;autoUpdateTime:milli"`
 }
 
 func (r memberRow) domain() (domain.FactorTaskMember, error) {
@@ -29,7 +28,7 @@ func (r memberRow) domain() (domain.FactorTaskMember, error) {
 	}
 	return domain.FactorTaskMember{
 		TaskID: r.TaskID, MemberKey: r.MemberKey, FactorID: r.FactorID, Kind: r.Kind, Status: r.Status, Params: params,
-		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+		CreatedAt: fromUnixMilli(r.CreatedAt), UpdatedAt: fromUnixMilli(r.UpdatedAt),
 	}, nil
 }
 
@@ -65,8 +64,8 @@ type joinedMemberRow struct {
 	MemberKind      string       `gorm:"column:m_kind"`
 	MemberStatus    string       `gorm:"column:m_status"`
 	Params          string       `gorm:"column:m_params"`
-	MemberCreatedAt time.Time    `gorm:"column:m_ctime"`
-	MemberUpdatedAt time.Time    `gorm:"column:m_mtime"`
+	MemberCreatedAt int64        `gorm:"column:m_ctime"`
+	MemberUpdatedAt int64        `gorm:"column:m_mtime"`
 	Def             factorDefRow `gorm:"embedded"`
 }
 
@@ -98,7 +97,7 @@ func (s *Store) AddMember(ctx context.Context, taskID, memberKey, factorID, kind
 	if err != nil {
 		return domain.FactorTaskMember{}, err
 	}
-	now := time.Now().UTC()
+	now := nowUnixMilli()
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		for table, column := range map[string]struct{ name, value string }{
 			"t_factor_tasks": {"c_task_id", taskID}, "t_factor_defs": {"c_factor_id", factorID},
@@ -166,7 +165,7 @@ func (s *Store) SetMemberStatus(ctx context.Context, taskID, memberKey, expected
 	result := s.db.WithContext(ctx).Exec(`
 		UPDATE t_factor_task_members SET c_status = ?, c_mtime = ?
 		WHERE c_task_id = ? AND c_member_key = ? AND c_status = ?
-	`, status, time.Now().UTC(), taskID, memberKey, expectedStatus)
+	`, status, nowUnixMilli(), taskID, memberKey, expectedStatus)
 	if result.Error != nil {
 		return result.Error
 	}

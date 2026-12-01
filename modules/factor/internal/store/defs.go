@@ -4,21 +4,20 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/mooyang-code/moox/modules/factor/internal/domain"
 	"gorm.io/gorm"
 )
 
 type factorDefRow struct {
-	FactorID             string    `gorm:"column:c_factor_id"`
-	Name                 string    `gorm:"column:c_name"`
-	CategoryID           string    `gorm:"column:c_category_id"`
-	Spec                 string    `gorm:"column:c_spec"`
-	SpecHash             string    `gorm:"column:c_spec_hash"`
-	AllowPartialUniverse int       `gorm:"column:c_allow_partial_universe"`
-	CreatedAt            time.Time `gorm:"column:c_ctime"`
-	UpdatedAt            time.Time `gorm:"column:c_mtime"`
+	FactorID             string `gorm:"column:c_factor_id"`
+	Name                 string `gorm:"column:c_name"`
+	CategoryID           string `gorm:"column:c_category_id"`
+	Spec                 string `gorm:"column:c_spec"`
+	SpecHash             string `gorm:"column:c_spec_hash"`
+	AllowPartialUniverse int    `gorm:"column:c_allow_partial_universe"`
+	CreatedAt            int64  `gorm:"column:c_ctime;autoCreateTime:milli"`
+	UpdatedAt            int64  `gorm:"column:c_mtime;autoUpdateTime:milli"`
 }
 
 // CreateFactor creates a standalone definition.
@@ -38,7 +37,7 @@ func (s *Store) ImportCatalog(ctx context.Context, categories []domain.FactorCat
 		return fmt.Errorf("factor database is not open")
 	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		now := time.Now().UTC()
+		now := nowUnixMilli()
 		for _, category := range categories {
 			category.CategoryID = strings.TrimSpace(category.CategoryID)
 			category.Name = strings.TrimSpace(category.Name)
@@ -66,11 +65,11 @@ func insertFactor(tx *gorm.DB, def domain.FactorDef) error {
 	if def.FactorID == "" {
 		return fmt.Errorf("factor id is required")
 	}
-	now := time.Now().UTC()
-	if def.CreatedAt.IsZero() {
-		def.CreatedAt = now
+	now := nowUnixMilli()
+	createdAt := toUnixMilli(def.CreatedAt)
+	if createdAt == 0 {
+		createdAt = now
 	}
-	def.UpdatedAt = now
 	if def.CategoryID == "" {
 		def.CategoryID = domain.DefaultCategoryID
 	}
@@ -78,7 +77,7 @@ func insertFactor(tx *gorm.DB, def domain.FactorDef) error {
 		INSERT INTO t_factor_defs
 		(c_factor_id, c_name, c_category_id, c_spec, c_spec_hash, c_allow_partial_universe, c_ctime, c_mtime)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-	`, def.FactorID, def.Name, def.CategoryID, def.Spec, def.SpecHash, boolInt(def.AllowPartialUniverse), def.CreatedAt, def.UpdatedAt).Error
+	`, def.FactorID, def.Name, def.CategoryID, def.Spec, def.SpecHash, boolInt(def.AllowPartialUniverse), createdAt, now).Error
 	if err != nil {
 		if isUniqueConstraint(err) {
 			return fmt.Errorf("%w: factor id already exists", ErrConflict)
@@ -114,7 +113,7 @@ func (s *Store) UpdateFactor(ctx context.Context, def domain.FactorDef) error {
 		UPDATE t_factor_defs SET c_name = ?, c_category_id = COALESCE(NULLIF(?, ''), c_category_id), c_spec = ?, c_spec_hash = ?, c_allow_partial_universe = ?, c_mtime = ?
 		WHERE c_factor_id = ?
 		 AND NOT EXISTS (SELECT 1 FROM t_factor_task_members WHERE c_factor_id = ? AND c_status = ?)
-	`, def.Name, def.CategoryID, def.Spec, def.SpecHash, boolInt(def.AllowPartialUniverse), time.Now().UTC(), def.FactorID,
+	`, def.Name, def.CategoryID, def.Spec, def.SpecHash, boolInt(def.AllowPartialUniverse), nowUnixMilli(), def.FactorID,
 		def.FactorID, domain.MemberStatusEnabled)
 	if result.Error != nil {
 		if isForeignKeyConstraint(result.Error) {
@@ -182,7 +181,7 @@ func (s *Store) SetFactorCategory(ctx context.Context, factorID, categoryID stri
 		return fmt.Errorf("factor database is not open")
 	}
 	result := s.db.WithContext(ctx).Exec(`UPDATE t_factor_defs SET c_category_id = ?, c_mtime = ? WHERE c_factor_id = ?`,
-		strings.TrimSpace(categoryID), time.Now().UTC(), strings.TrimSpace(factorID))
+		strings.TrimSpace(categoryID), nowUnixMilli(), strings.TrimSpace(factorID))
 	if result.Error != nil {
 		if isForeignKeyConstraint(result.Error) {
 			return fmt.Errorf("%w: category %q does not exist", ErrConflict, categoryID)

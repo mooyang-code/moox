@@ -1,19 +1,21 @@
+-- 全部时间列统一存 Unix 毫秒整数（INTEGER）；可空时间列以 NULL 表示“尚未发生”。
+
 -- 策略定义：一份 DSL 文本，按内容哈希标识版本；软删除
 CREATE TABLE IF NOT EXISTS t_strategy_defs (
     c_strategy_id TEXT NOT NULL PRIMARY KEY,
     c_name TEXT NOT NULL,
     c_dsl_yaml TEXT NOT NULL,
     c_dsl_hash TEXT NOT NULL,
-    c_deleted_at DATETIME,
-    c_ctime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    c_mtime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    c_deleted_at INTEGER,
+    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
+    c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))
 );
 
 -- 出现过的每个 DSL 版本，按内容哈希去重，永久保留
 CREATE TABLE IF NOT EXISTS t_strategy_def_versions (
     c_dsl_hash TEXT NOT NULL PRIMARY KEY,
     c_dsl_yaml TEXT NOT NULL,
-    c_ctime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))
 );
 
 -- 实例：定义 + 因子任务（见 t_strategy_instance_tasks）+ 可选组合账户；启用时把解析结果固化在会话里（实例读当前会话，停用后读最近一次会话）。因子任务在创建时写定，不能修改；
@@ -26,11 +28,11 @@ CREATE TABLE IF NOT EXISTS t_strategy_instances (
     c_strategy_id TEXT NOT NULL,
     c_space_id TEXT NOT NULL,
     c_logical_account_id TEXT,
-    c_confirmed_at DATETIME,
+    c_confirmed_at INTEGER,
     c_session_id TEXT,
     c_health TEXT NOT NULL DEFAULT 'ok',
-    c_ctime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    c_mtime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
+    c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     CHECK (c_session_id IS NULL OR c_session_id <> ''),
     CHECK (c_confirmed_at IS NULL OR c_session_id IS NOT NULL),
     CHECK (c_health IN ('ok', 'degraded')),
@@ -70,8 +72,8 @@ CREATE TABLE IF NOT EXISTS t_strategy_sessions (
     c_members_json TEXT NOT NULL DEFAULT '',
     c_warmed_through INTEGER,
     c_started_at INTEGER NOT NULL,
-    c_ctime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    c_closed_at DATETIME,
+    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
+    c_closed_at INTEGER,
     CHECK (c_started_at > 0),
     UNIQUE (c_started_at),
     FOREIGN KEY (c_instance_id) REFERENCES t_strategy_instances (c_instance_id),
@@ -88,7 +90,7 @@ CREATE TABLE IF NOT EXISTS t_strategy_states (
     c_session_id TEXT NOT NULL,
     c_bar_end_time INTEGER NOT NULL,
     c_state_json TEXT NOT NULL,
-    c_mtime DATETIME NOT NULL,
+    c_mtime INTEGER NOT NULL,
     FOREIGN KEY (c_instance_id) REFERENCES t_strategy_instances (c_instance_id),
     FOREIGN KEY (c_session_id) REFERENCES t_strategy_sessions (c_session_id)
 );
@@ -110,9 +112,9 @@ CREATE TABLE IF NOT EXISTS t_strategy_results (
     c_event_data BLOB,
     c_publish_status TEXT NOT NULL DEFAULT 'none',
     c_next_params_json TEXT NOT NULL DEFAULT '',
-    c_params_delivered_at DATETIME,
+    c_params_delivered_at INTEGER,
     c_params_error TEXT NOT NULL DEFAULT '',
-    c_ctime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     CHECK (c_status IN ('ok', 'skipped')),
     CHECK (c_publish_status IN ('none', 'pending', 'sent', 'cancelled')),
     UNIQUE (c_instance_id, c_session_id, c_bar_end_time),
@@ -143,7 +145,7 @@ CREATE TABLE IF NOT EXISTS t_strategy_ready_events (
     c_bar_end_time INTEGER NOT NULL,
     c_event_id TEXT NOT NULL,
     c_event_bytes BLOB NOT NULL,
-    c_ctime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     PRIMARY KEY (c_instance_id, c_session_id, c_bar_end_time, c_dataset_id),
     FOREIGN KEY (c_session_id) REFERENCES t_strategy_sessions (c_session_id)
 );
@@ -163,7 +165,7 @@ CREATE TABLE IF NOT EXISTS t_strategy_result_items (
     c_weight TEXT,
     c_reason TEXT NOT NULL DEFAULT '',
     c_scale REAL,
-    c_ctime DATETIME NOT NULL,
+    c_ctime INTEGER NOT NULL,
     PRIMARY KEY (c_result_id, c_rule_id, c_instrument_id),
     FOREIGN KEY (c_result_id) REFERENCES t_strategy_results (c_result_id) ON DELETE CASCADE
 );
@@ -200,8 +202,8 @@ CREATE TABLE IF NOT EXISTS t_strategy_replays (
     c_progress_time INTEGER,
     c_metrics_json TEXT NOT NULL DEFAULT '{}',
     c_error TEXT NOT NULL DEFAULT '',
-    c_ctime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    c_mtime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
+    c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     CHECK (c_status IN ('queued', 'running', 'succeeded', 'failed', 'cancelled')),
     CHECK (c_input IN ('view', 'compute')),
     CHECK (c_spot_fee_bps >= 0 AND c_spot_fee_bps <= 1000),
@@ -263,7 +265,7 @@ CREATE TABLE IF NOT EXISTS t_strategy_age_passed (
     c_min_age_bars INTEGER NOT NULL,
     c_market TEXT NOT NULL,
     c_subject_id TEXT NOT NULL,
-    c_ctime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     PRIMARY KEY (c_space_id, c_dataset_id, c_index_id, c_min_age_bars, c_market, c_subject_id)
 );
 
@@ -272,7 +274,7 @@ CREATE TABLE IF NOT EXISTS t_strategy_age_passed (
 CREATE TABLE IF NOT EXISTS t_strategy_display_settings (
     c_instance_id TEXT NOT NULL PRIMARY KEY,
     c_hidden_json TEXT NOT NULL DEFAULT '{}',
-    c_ctime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    c_mtime DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
+    c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     FOREIGN KEY (c_instance_id) REFERENCES t_strategy_instances (c_instance_id) ON DELETE CASCADE
 );

@@ -54,9 +54,9 @@ func TestFactorSchemaContainsExpectedTables(t *testing.T) {
 
 func TestAllSQLUsesRepositoryTimeColumnConvention(t *testing.T) {
 	sql := AllSQL()
-	for _, forbidden := range []string{"c_create_time", "c_update_time"} {
+	for _, forbidden := range []string{"c_create_time", "c_update_time", "DATETIME", "CURRENT_TIMESTAMP"} {
 		if strings.Contains(sql, forbidden) {
-			t.Fatalf("AllSQL() must use c_ctime/c_mtime, found %q", forbidden)
+			t.Fatalf("AllSQL() must use Unix millisecond INTEGER c_ctime/c_mtime, found %q", forbidden)
 		}
 	}
 }
