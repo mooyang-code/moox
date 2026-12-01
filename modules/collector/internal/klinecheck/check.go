@@ -59,7 +59,16 @@ type Checker struct {
 	// Fields 是行情源目录里可用的附加字段：深度检查的必需字段不含它们（来源没有值时这一列本来就是空的）。
 	Fields marketdata.FieldOffers
 
-	timelines timelineCache
+	// maxCheckPoints 覆盖一次检查允许展开的（标的 × 时间点）上限；不大于 0 时使用 MaxCheckPoints（供单测构造超限场景）。
+	maxCheckPoints int
+	timelines      timelineCache
+}
+
+func (c *Checker) pointLimit() int64 {
+	if c != nil && c.maxCheckPoints > 0 {
+		return int64(c.maxCheckPoints)
+	}
+	return MaxCheckPoints
 }
 
 // Request 是一次检查的范围。From 含、To 不含（K 线开始时间）。
@@ -261,7 +270,8 @@ func (c *Checker) checkPoints(request Request, jobs []checkJob) error {
 		wall += int64(barCount(frequency, from, to)) * int64(len(item.subjects))
 		spans[span{key: item.key, from: from.Unix(), to: to.Unix()}] += int64(len(item.subjects))
 	}
-	if wall <= MaxCheckPoints {
+	limit := c.pointLimit()
+	if wall <= limit {
 		return nil
 	}
 	var points int64
@@ -277,8 +287,8 @@ func (c *Checker) checkPoints(request Request, jobs []checkJob) error {
 		}
 		points += int64(bars) * subjects
 	}
-	if points > MaxCheckPoints {
-		return fmt.Errorf("%w: the range covers about %d bars, above the limit %d; narrow the time range or the subject set", errTooManyChunks, points, MaxCheckPoints)
+	if points > limit {
+		return fmt.Errorf("%w: the range covers about %d bars, above the limit %d; narrow the time range or the subject set", errTooManyChunks, points, limit)
 	}
 	return nil
 }

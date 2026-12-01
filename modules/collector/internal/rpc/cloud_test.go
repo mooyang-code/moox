@@ -185,6 +185,19 @@ func TestListAndDeleteFunctionPackages(t *testing.T) {
 	removed, err := service.DeleteFunctionPackage(ctx, &pb.DeleteFunctionPackageReq{PackageId: "absent"})
 	require.NoError(t, err)
 	require.Equal(t, pb.ErrorCode_SUCCESS, removed.GetRetInfo().GetCode())
+
+	// 不存在的代码包调用 CompletePackageUpload 返回 NOT_FOUND（不再统一折成 INNER_ERR）。
+	completeMissing, err := service.CompletePackageUpload(ctx, &pb.CompletePackageUploadReq{PackageId: "absent", FileSize: 12, FileMd5: "abcd"})
+	require.NoError(t, err)
+	require.Equal(t, pb.ErrorCode_NOT_FOUND, completeMissing.GetRetInfo().GetCode())
+
+	// 数据库关闭时 Save 报错返回 INNER_ERR（不再折成 INVALID_PARAM）。
+	require.NoError(t, db.Close())
+	createFailed, err := service.CreateCloudAccount(ctx, &pb.CreateCloudAccountReq{
+		Account: &pb.CloudAccount{AccountId: "a2", Provider: "tencent", CredentialSecretId: "s"},
+	})
+	require.NoError(t, err)
+	require.Equal(t, pb.ErrorCode_INNER_ERR, createFailed.GetRetInfo().GetCode())
 }
 
 // 运行状态里的“云上状态”：读回成功时填存在、定时器、代码包与读回时间；读回出错时只填读回时间；只读了代码包时定时器算不一致。
