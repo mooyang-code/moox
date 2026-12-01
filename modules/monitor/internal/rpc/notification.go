@@ -48,7 +48,7 @@ func (s *Service) ExportNotificationChannels(ctx context.Context, _ *monitorpb.E
 			ChannelType: channel.ChannelType,
 			WebhookUrl:  channel.WebhookURL,
 			Secret:      channel.Secret,
-			CreatedAt:   millis(channel.CreatedAt),
+			CreatedAt:   channel.CreatedAt,
 		})
 	}
 	return &monitorpb.ExportNotificationChannelsRsp{RetInfo: success(), Channels: out}, nil
@@ -125,6 +125,6 @@ func (s *Service) DeleteNotificationChannel(ctx context.Context, req *monitorpb.
 func notificationChannelPB(channel domain.NotificationChannel) *monitorpb.NotificationChannel {
 	return &monitorpb.NotificationChannel{
 		ChannelId: channel.ChannelID, ChannelType: channel.ChannelType, WebhookUrl: channel.WebhookURL,
-		CreatedAt: millis(channel.CreatedAt), HasSecret: channel.Secret != "",
+		CreatedAt: channel.CreatedAt, HasSecret: channel.Secret != "",
 	}
 }

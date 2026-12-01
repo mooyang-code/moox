@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/monitor/internal/domain"
 	"gorm.io/gorm"
 )
 
@@ -58,10 +59,10 @@ func (r *MetricMessageStore) admitSamples(tx *gorm.DB, samples []Sample, now tim
 		return samples, nil, 0, 0, nil
 	}
 	// 空样本也要读真实的窗口计数：gauge 反映的是目录里的实际新增数，不能因为一份空快照被写成 0。
-	if err := tx.Model(&MetricSeries{}).Where("c_ctime >= ?", now.Add(-time.Hour)).Count(&hour).Error; err != nil {
+	if err := tx.Model(&MetricSeries{}).Where("c_ctime >= ?", domain.ToUnixMilli(now.Add(-time.Hour))).Count(&hour).Error; err != nil {
 		return nil, nil, 0, 0, err
 	}
-	if err := tx.Model(&MetricSeries{}).Where("c_ctime >= ?", now.Add(-24*time.Hour)).Count(&day).Error; err != nil {
+	if err := tx.Model(&MetricSeries{}).Where("c_ctime >= ?", domain.ToUnixMilli(now.Add(-24*time.Hour))).Count(&day).Error; err != nil {
 		return nil, nil, 0, 0, err
 	}
 	if len(samples) == 0 {
@@ -140,10 +141,10 @@ func (r *MetricMessageStore) SeriesLimitStatus(ctx context.Context, now time.Tim
 		return status, nil
 	}
 	db := r.db.WithContext(ctx)
-	if err := db.Model(&MetricSeries{}).Where("c_ctime >= ?", now.Add(-time.Hour)).Count(&status.HourCurrent).Error; err != nil {
+	if err := db.Model(&MetricSeries{}).Where("c_ctime >= ?", domain.ToUnixMilli(now.Add(-time.Hour))).Count(&status.HourCurrent).Error; err != nil {
 		return SeriesLimitStatus{}, err
 	}
-	if err := db.Model(&MetricSeries{}).Where("c_ctime >= ?", now.Add(-24*time.Hour)).Count(&status.DayCurrent).Error; err != nil {
+	if err := db.Model(&MetricSeries{}).Where("c_ctime >= ?", domain.ToUnixMilli(now.Add(-24*time.Hour))).Count(&status.DayCurrent).Error; err != nil {
 		return SeriesLimitStatus{}, err
 	}
 	status.Drops = r.diag.drops(now.Add(-time.Hour))

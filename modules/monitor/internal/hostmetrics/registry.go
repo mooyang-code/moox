@@ -7,18 +7,19 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/monitor/internal/domain"
 	"github.com/mooyang-code/moox/packages/servicecatalog"
 	"gorm.io/gorm"
 )
 
 type hostAgentRecord struct {
-	HostID      string    `gorm:"column:c_host_id;primaryKey"`
-	Hostname    string    `gorm:"column:c_hostname"`
-	BootID      string    `gorm:"column:c_boot_id"`
-	LastSeenAt  time.Time `gorm:"column:c_last_seen_at"`
-	LastEventID string    `gorm:"column:c_last_event_id"`
-	CreatedAt   time.Time `gorm:"column:c_ctime"`
-	UpdatedAt   time.Time `gorm:"column:c_mtime"`
+	HostID      string `gorm:"column:c_host_id;primaryKey"`
+	Hostname    string `gorm:"column:c_hostname"`
+	BootID      string `gorm:"column:c_boot_id"`
+	LastSeenAt  int64  `gorm:"column:c_last_seen_at"`
+	LastEventID string `gorm:"column:c_last_event_id"`
+	CreatedAt   int64  `gorm:"column:c_ctime;autoCreateTime:milli"`
+	UpdatedAt   int64  `gorm:"column:c_mtime;autoUpdateTime:milli"`
 }
 
 func (hostAgentRecord) TableName() string { return "t_monitor_host_agents" }
@@ -78,6 +79,7 @@ func (r *Registry) Observe(ctx context.Context, observation HostObservation) (Ob
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
+	occurredMs := domain.ToUnixMilli(observation.OccurredAt)
 	var result ObserveResult
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var current hostAgentRecord
@@ -85,7 +87,7 @@ func (r *Registry) Observe(ctx context.Context, observation HostObservation) (Ob
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			record := hostAgentRecord{
 				HostID: observation.HostID, Hostname: observation.Hostname,
-				BootID: observation.BootID, LastSeenAt: observation.OccurredAt,
+				BootID: observation.BootID, LastSeenAt: occurredMs,
 				LastEventID: observation.EventID,
 			}
 			if err := tx.Create(&record).Error; err != nil {
@@ -98,16 +100,16 @@ func (r *Registry) Observe(ctx context.Context, observation HostObservation) (Ob
 		if err != nil {
 			return err
 		}
-		if !observation.OccurredAt.After(current.LastSeenAt) {
-			result.Current = observation.OccurredAt.Equal(current.LastSeenAt) && observation.EventID == current.LastEventID
+		if occurredMs <= current.LastSeenAt {
+			result.Current = occurredMs == current.LastSeenAt && observation.EventID == current.LastEventID
 			return nil
 		}
 		update := tx.Model(&hostAgentRecord{}).
-			Where("c_host_id = ? AND c_last_seen_at < ?", observation.HostID, observation.OccurredAt).
+			Where("c_host_id = ? AND c_last_seen_at < ?", observation.HostID, occurredMs).
 			Updates(map[string]any{
 				"c_hostname": observation.Hostname, "c_boot_id": observation.BootID,
-				"c_last_seen_at": observation.OccurredAt, "c_last_event_id": observation.EventID,
-				"c_mtime": time.Now().UTC(),
+				"c_last_seen_at": occurredMs, "c_last_event_id": observation.EventID,
+				"c_mtime": domain.NowUnixMilli(),
 			})
 		if update.Error != nil {
 			return update.Error
@@ -136,14 +138,15 @@ func (r *Registry) List(ctx context.Context, now time.Time) ([]RegistryAgent, er
 	now = now.UTC()
 	out := make([]RegistryAgent, 0, len(records))
 	for _, record := range records {
-		stale := int64(now.Sub(record.LastSeenAt.UTC()) / time.Second)
+		lastSeen := domain.FromUnixMilli(record.LastSeenAt)
+		stale := int64(now.Sub(lastSeen) / time.Second)
 		if stale < 0 {
 			stale = 0
 		}
 		out = append(out, RegistryAgent{
 			HostID: record.HostID, Hostname: record.Hostname, BootID: record.BootID,
-			LastSeenAt: record.LastSeenAt.UTC(), LastEventID: record.LastEventID,
-			Reachable: now.Sub(record.LastSeenAt) <= DefaultHostStaleAfter, StaleSeconds: stale,
+			LastSeenAt: lastSeen, LastEventID: record.LastEventID,
+			Reachable: now.Sub(lastSeen) <= DefaultHostStaleAfter, StaleSeconds: stale,
 		})
 	}
 	return out, nil

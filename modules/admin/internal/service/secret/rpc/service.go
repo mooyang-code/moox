@@ -10,7 +10,6 @@ import (
 	"errors"
 	"reflect"
 	"strings"
-	"time"
 
 	"github.com/mooyang-code/moox/modules/admin/internal/service/auth"
 	"github.com/mooyang-code/moox/modules/admin/internal/service/secret/dao"
@@ -543,8 +542,8 @@ func secretModelToPB(s *model.Secret) *pb.Secret {
 		ExtraConfig: redactExtraConfig(s.ExtraConfig),
 		Status:      s.Status,
 		Creator:     s.Creator,
-		CreatedAt:   unixMilli(s.CreateTime),
-		UpdatedAt:   unixMilli(s.ModifyTime),
+		CreatedAt:   s.CreateTime,
+		UpdatedAt:   s.ModifyTime,
 	}
 }
 
@@ -601,14 +600,6 @@ func maskSecretValue(value string) string {
 		prefix, suffix = 4, 4
 	}
 	return string(runes[:prefix]) + strings.Repeat(maskChar, n-prefix-suffix) + string(runes[n-suffix:])
-}
-
-// unixMilli 把时刻换成 Unix 毫秒，零时间给 0。
-func unixMilli(t time.Time) int64 {
-	if t.IsZero() {
-		return 0
-	}
-	return t.UnixMilli()
 }
 
 const maskedExtraValue = "******"

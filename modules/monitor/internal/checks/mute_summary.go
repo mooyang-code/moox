@@ -106,12 +106,13 @@ func BuildMuteSummary(ctx context.Context, repositories *store.Repositories, sin
 			continue
 		}
 		key := event.SpaceID + "/" + event.CheckID
+		createdAt := domain.FromUnixMilli(event.CreatedAt)
 		item := byCheck[key]
 		if item == nil {
-			item = &mutedCheck{name: firstNonEmptyString(event.Title, event.CheckID), first: event.CreatedAt}
+			item = &mutedCheck{name: firstNonEmptyString(event.Title, event.CheckID), first: createdAt}
 			byCheck[key] = item
 		}
-		item.end = event.CreatedAt
+		item.end = createdAt
 		if event.EventType == domain.AlertEventTriggered {
 			item.triggers++
 		} else {

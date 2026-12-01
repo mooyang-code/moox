@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/monitor/internal/domain"
 	"gorm.io/gorm"
 )
 
@@ -13,9 +14,9 @@ import (
 type InventoryRepository struct{ store *Store }
 
 type inventoryRow struct {
-	ID        int       `gorm:"column:c_id;primaryKey"`
-	Snapshot  string    `gorm:"column:c_snapshot"`
-	FetchedAt time.Time `gorm:"column:c_fetched_at"`
+	ID        int    `gorm:"column:c_id;primaryKey"`
+	Snapshot  string `gorm:"column:c_snapshot"`
+	FetchedAt int64  `gorm:"column:c_fetched_at"`
 }
 
 func (inventoryRow) TableName() string { return "t_monitor_task_inventory" }
@@ -27,9 +28,10 @@ func NewInventoryRepository(store *Store) *InventoryRepository {
 
 // SaveInventory 覆盖保存清单。
 func (r *InventoryRepository) SaveInventory(ctx context.Context, snapshot []byte, fetchedAt time.Time) error {
+	nowMs := domain.NowUnixMilli()
 	_, err := WithDatabase(r.store, func(db *gorm.DB) error {
-		return db.WithContext(ctx).Exec(`INSERT INTO t_monitor_task_inventory (c_id, c_snapshot, c_fetched_at, c_mtime) VALUES (1, ?, ?, CURRENT_TIMESTAMP)
-			ON CONFLICT (c_id) DO UPDATE SET c_snapshot = excluded.c_snapshot, c_fetched_at = excluded.c_fetched_at, c_mtime = CURRENT_TIMESTAMP`, string(snapshot), fetchedAt.UTC()).Error
+		return db.WithContext(ctx).Exec(`INSERT INTO t_monitor_task_inventory (c_id, c_snapshot, c_fetched_at, c_mtime) VALUES (1, ?, ?, ?)
+			ON CONFLICT (c_id) DO UPDATE SET c_snapshot = excluded.c_snapshot, c_fetched_at = excluded.c_fetched_at, c_mtime = excluded.c_mtime`, string(snapshot), domain.ToUnixMilli(fetchedAt), nowMs).Error
 	})
 	return err
 }
@@ -46,7 +48,7 @@ func (r *InventoryRepository) LoadInventory(ctx context.Context) ([]byte, time.T
 		if err := db.WithContext(ctx).Take(&row).Error; err != nil {
 			return result{err: err}
 		}
-		return result{raw: []byte(row.Snapshot), fetchedAt: row.FetchedAt}
+		return result{raw: []byte(row.Snapshot), fetchedAt: domain.FromUnixMilli(row.FetchedAt)}
 	})
 	if err != nil {
 		return nil, time.Time{}, fmt.Errorf("load inventory: %w", err)

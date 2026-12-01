@@ -87,7 +87,7 @@ func (b Builder) buildServices(ctx context.Context, now time.Time, hosts []HostS
 	}
 	var unregistered []ServiceStatus
 	for _, row := range rows {
-		if registered[deploymentKey(row.NodeID, row.ServiceName)] || external[row.ServiceName] || row.IsStale || row.LastSeenAt.IsZero() {
+		if registered[deploymentKey(row.NodeID, row.ServiceName)] || external[row.ServiceName] || row.IsStale || row.LastSeenAt == 0 {
 			continue
 		}
 		item := withReporters(ServiceStatus{NodeID: row.NodeID, ServiceName: row.ServiceName, Source: SourceReporter}, []monmetrics.MetricService{row})
@@ -163,9 +163,10 @@ func withReporters(item ServiceStatus, rows []monmetrics.MetricService) ServiceS
 		if row.IsStale {
 			status = "stale"
 		}
-		item.Instances = append(item.Instances, ReporterInstance{InstanceID: row.InstanceID, BootID: row.BootID, Version: row.Version, Status: status, LastSeenAt: row.LastSeenAt.UTC()})
-		if row.LastSeenAt.After(item.LastSeenAt) {
-			item.InstanceID, item.LastSeenAt, item.ReporterStatus = row.InstanceID, row.LastSeenAt.UTC(), status
+		seenAt := domain.FromUnixMilli(row.LastSeenAt)
+		item.Instances = append(item.Instances, ReporterInstance{InstanceID: row.InstanceID, BootID: row.BootID, Version: row.Version, Status: status, LastSeenAt: seenAt})
+		if seenAt.After(item.LastSeenAt) {
+			item.InstanceID, item.LastSeenAt, item.ReporterStatus = row.InstanceID, seenAt, status
 			latest = &rows[i]
 		}
 	}

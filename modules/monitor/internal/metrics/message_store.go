@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/monitor/internal/domain"
 	"github.com/mooyang-code/moox/modules/monitor/internal/store"
 	"github.com/mooyang-code/moox/packages/events/eventpb"
 	metricspb "github.com/mooyang-code/moox/packages/metricspb"
@@ -69,7 +70,7 @@ func (r *MetricMessageStore) CommitIngest(ctx context.Context, msg *eventpb.Even
 	var dropped []droppedSeries
 	var hourNew, dayNew int64
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		row := &MetricIngestMessage{MessageID: msg.GetEventId(), ExpiresAt: expires}
+		row := &MetricIngestMessage{MessageID: msg.GetEventId(), ExpiresAt: domain.ToUnixMilli(expires)}
 		res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(row)
 		if res.Error != nil {
 			return res.Error
@@ -127,11 +128,12 @@ func upsertMetricService(tx *gorm.DB, report *metricspb.MetricReport, seenAt tim
 		return errors.New("producer.service_name is required")
 	}
 	readiness, reason := readinessOf(report.Ready, report.GetNotReadyReason())
+	seenMs := domain.ToUnixMilli(seenAt)
 	rows := []*MetricService{{
 		ServiceName: report.GetServiceName(), InstanceID: report.GetInstanceId(), BootID: report.GetBootId(),
-		NodeID: report.GetNodeId(), Version: report.GetServiceVersion(), LastSeenAt: seenAt,
+		NodeID: report.GetNodeId(), Version: report.GetServiceVersion(), LastSeenAt: seenMs,
 		Readiness: readiness, NotReadyReason: reason, LifecycleJSON: lifecycleJSON(report.GetLifecycle()),
-		CreatedAt: seenAt, UpdatedAt: seenAt,
+		CreatedAt: seenMs, UpdatedAt: seenMs,
 	}}
 	// 管理端代报的外部程序（因子引擎、归档 worker）各记一行：时间取管理端最近一次接受它心跳的时间，
 	// 主机留空，由概览按组件名对到它唯一的部署上。从没心跳过的不记，按“从未上报”处理。
@@ -143,12 +145,13 @@ func upsertMetricService(tx *gorm.DB, report *metricspb.MetricReport, seenAt tim
 		if heartbeat.After(seenAt) {
 			heartbeat = seenAt
 		}
+		heartbeatMs := domain.ToUnixMilli(heartbeat)
 		readiness, reason := readinessOf(delegated.Ready, delegated.GetNotReadyReason())
 		rows = append(rows, &MetricService{
 			ServiceName: delegated.GetServiceName(), InstanceID: delegated.GetInstanceId(), BootID: delegated.GetBootId(),
-			Version: delegated.GetServiceVersion(), LastSeenAt: heartbeat,
+			Version: delegated.GetServiceVersion(), LastSeenAt: heartbeatMs,
 			Readiness: readiness, NotReadyReason: reason, LifecycleJSON: lifecycleJSON(delegated.GetLifecycle()),
-			CreatedAt: heartbeat, UpdatedAt: heartbeat,
+			CreatedAt: heartbeatMs, UpdatedAt: heartbeatMs,
 		})
 	}
 	// 就绪与生命周期只跟着更新的上报走：重投递的旧上报不覆盖它们，也不让 last_seen 后退。
@@ -220,16 +223,16 @@ func upsertSamples(tx *gorm.DB, samples []Sample) error {
 	if len(samples) == 0 {
 		return nil
 	}
-	now := time.Now().UTC()
+	nowMs := domain.NowUnixMilli()
 	var plain, monotonic []MetricSeries
 	for _, sample := range samples {
-		observedAt := sample.ObservedAt.UTC()
+		observedMs := domain.ToUnixMilli(sample.ObservedAt)
 		row := MetricSeries{
 			SeriesID: sample.SeriesID, ServiceName: sample.ServiceName, InstanceID: sample.InstanceID,
-			MetricName: sample.MetricName, MetricType: sample.MetricType, LabelsJSON: sample.LabelsJSON, LastSeenAt: observedAt,
-			Value: sample.Value, ObservedAt: observedAt, IntervalSeconds: int(sample.Interval / time.Second),
+			MetricName: sample.MetricName, MetricType: sample.MetricType, LabelsJSON: sample.LabelsJSON, LastSeenAt: observedMs,
+			Value: sample.Value, ObservedAt: observedMs, IntervalSeconds: int(sample.Interval / time.Second),
 			MessageID: sample.MessageID,
-			CreatedAt: now, UpdatedAt: now,
+			CreatedAt: nowMs, UpdatedAt: nowMs,
 		}
 		if monotonicMetric(sample.MetricName) {
 			monotonic = append(monotonic, row)
@@ -255,7 +258,7 @@ func upsertSamples(tx *gorm.DB, samples []Sample) error {
 			"c_metric_type":  gorm.Expr("excluded.c_metric_type"),
 			"c_labels_json":  gorm.Expr("excluded.c_labels_json"),
 			"c_last_seen_at": gorm.Expr("MAX(t_monitor_metric_series.c_last_seen_at, excluded.c_last_seen_at)"),
-			"c_mtime":        gorm.Expr("CURRENT_TIMESTAMP"),
+			"c_mtime":        gorm.Expr("excluded.c_mtime"),
 		}
 		// 最新值的各列只在这次观测被采纳时才换（采纳条件在 SET 之前按旧值求值）。
 		for _, column := range []string{"c_value", "c_observed_at", "c_interval_seconds", "c_message_id"} {
@@ -312,10 +315,10 @@ func (r *MetricMessageStore) PruneRetiredSeries(ctx context.Context, now time.Ti
 	if len(registered) > maxRegisteredDeployments {
 		return 0, fmt.Errorf("registered metric deployments exceed limit %d", maxRegisteredDeployments)
 	}
-	cutoff := now.UTC().Add(-RetiredSeriesAfter)
+	cutoffMs := domain.ToUnixMilli(now.UTC().Add(-RetiredSeriesAfter))
 	var pruned int64
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		result := tx.Where("c_last_seen_at < ?", cutoff).Delete(&MetricSeries{})
+		result := tx.Where("c_last_seen_at < ?", cutoffMs).Delete(&MetricSeries{})
 		if result.Error != nil {
 			return result.Error
 		}
@@ -323,7 +326,7 @@ func (r *MetricMessageStore) PruneRetiredSeries(ctx context.Context, now time.Ti
 		if registered == nil {
 			return nil
 		}
-		retired := tx.Where("c_last_seen_at < ?", cutoff)
+		retired := tx.Where("c_last_seen_at < ?", cutoffMs)
 		if len(registered) > 0 {
 			pairs := make([][]any, 0, len(registered))
 			for _, deployment := range registered {
