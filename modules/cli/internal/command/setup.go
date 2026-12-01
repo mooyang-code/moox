@@ -19,7 +19,7 @@ import (
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/tlstrust"
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/topology"
 	setupvalidate "github.com/mooyang-code/moox/modules/cli/internal/setup/validate"
-	cloudtencent "github.com/mooyang-code/moox/packages/cloudprovider/tencent"
+	cloudtencent "github.com/mooyang-code/moox/modules/cli/internal/tencentcloud"
 	"github.com/spf13/cobra"
 )
 

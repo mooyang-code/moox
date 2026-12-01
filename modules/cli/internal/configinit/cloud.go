@@ -11,8 +11,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/cli/internal/tencentcloud"
 	"github.com/mooyang-code/moox/modules/cli/internal/tencenthost"
-	"github.com/mooyang-code/moox/packages/cloudprovider/tencent"
+	"github.com/mooyang-code/moox/packages/tencentenv"
 )
 
 // Keys 是用户填写的腾讯云访问密钥，只在内存里用于调用腾讯云接口。
@@ -68,7 +69,7 @@ type Cloud interface {
 type tencentCloud struct{}
 
 func (tencentCloud) Verify(ctx context.Context, keys Keys) (Account, error) {
-	validator, err := tencent.NewIdentityValidator(tencent.IdentityOptions{Credentials: tencent.Credentials{SecretID: keys.SecretID, SecretKey: keys.SecretKey}})
+	validator, err := tencentcloud.NewIdentityValidator(tencentcloud.IdentityOptions{Credentials: tencentcloud.Credentials{SecretID: keys.SecretID, SecretKey: keys.SecretKey}})
 	if err != nil {
 		return Account{}, err
 	}
@@ -77,21 +78,21 @@ func (tencentCloud) Verify(ctx context.Context, keys Keys) (Account, error) {
 		return Account{}, err
 	}
 	// 取不到 AppId（例如子用户没有 CAM 读权限）不算密钥验证失败：AppId 留空，A 股云函数计划不生成，以后手工补配。
-	appID, _ := tencent.GetUserAppID(ctx, tencent.IdentityOptions{Credentials: tencent.Credentials{SecretID: keys.SecretID, SecretKey: keys.SecretKey}})
+	appID, _ := tencentcloud.GetUserAppID(ctx, tencentcloud.IdentityOptions{Credentials: tencentcloud.Credentials{SecretID: keys.SecretID, SecretKey: keys.SecretKey}})
 	return Account{AccountID: identity.AccountID, AppID: appID}, nil
 }
 
 func (tencentCloud) Lookup(ctx context.Context, keys Keys, address string) (Instance, error) {
-	options := tencent.ClientOptions{SecretID: keys.SecretID, SecretKey: keys.SecretKey, Region: homeRegion}
-	network, err := tencent.NewNetworkClient(options)
+	options := tencentcloud.ClientOptions{SecretID: keys.SecretID, SecretKey: keys.SecretKey, Region: homeRegion}
+	network, err := tencentcloud.NewNetworkClient(options)
 	if err != nil {
 		return Instance{}, err
 	}
-	lighthouse, err := tencent.NewClient(options)
+	lighthouse, err := tencentcloud.NewClient(options)
 	if err != nil {
 		return Instance{}, err
 	}
-	found, err := (tencenthost.TencentCloud{Network: network, Lighthouse: lighthouse}).LookupHost(ctx, address, tencent.ProbeRegions(homeRegion))
+	found, err := (tencenthost.TencentCloud{Network: network, Lighthouse: lighthouse}).LookupHost(ctx, address, tencentcloud.ProbeRegions(homeRegion))
 	if errors.Is(err, tencenthost.ErrHostNotFound) {
 		return Instance{}, errNotInAccount
 	}
@@ -104,9 +105,9 @@ func (tencentCloud) Lookup(ctx context.Context, keys Keys, address string) (Inst
 // homeRegion 是识别时最先查的地域；找不到再依次查其余地域。
 const homeRegion = "ap-guangzhou"
 
-func describeInstance(found tencent.CloudInstance) Instance {
+func describeInstance(found tencentcloud.CloudInstance) Instance {
 	kind := "云服务器"
-	if found.Kind == tencent.KindLighthouse {
+	if found.Kind == tencentcloud.KindLighthouse {
 		kind = "轻量应用服务器"
 	}
 	instance := Instance{
@@ -122,7 +123,7 @@ func describeInstance(found tencent.CloudInstance) Instance {
 }
 
 func regionName(code string) string {
-	for _, region := range tencent.SCFRegions() {
+	for _, region := range tencentenv.SCFRegions() {
 		if region.Code == code {
 			return region.Name
 		}

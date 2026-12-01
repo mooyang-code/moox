@@ -8,7 +8,7 @@ import (
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange/stockfeed"
 	"github.com/mooyang-code/moox/modules/trade/internal/execution"
-	"github.com/mooyang-code/moox/packages/cnstock"
+	"github.com/mooyang-code/moox/packages/stockquote"
 	"github.com/stretchr/testify/require"
 )
 
@@ -81,8 +81,8 @@ func TestQuoteFreshOutsideSessionAcceptsCloseQuotes(t *testing.T) {
 
 func TestLoadInstrumentsUsesSeedUntilListLoads(t *testing.T) {
 	seedCalls := 0
-	market := newMarket(nil, func(context.Context) ([]cnstock.Stock, error) {
-		return []cnstock.Stock{{InstrumentID: "600519.XSHG"}, {InstrumentID: "688981.XSHG"}, {InstrumentID: "920045.XBSE"}}, nil
+	market := newMarket(nil, func(context.Context) ([]stockquote.Stock, error) {
+		return []stockquote.Stock{{InstrumentID: "600519.XSHG"}, {InstrumentID: "688981.XSHG"}, {InstrumentID: "920045.XBSE"}}, nil
 	}, func(context.Context) ([]exchange.Instrument, error) {
 		seedCalls++
 		return nil, nil

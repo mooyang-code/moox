@@ -12,7 +12,7 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/domain"
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
 	pb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
-	"github.com/mooyang-code/moox/packages/cnstock"
+	"github.com/mooyang-code/moox/packages/stockquote"
 )
 
 type fakeTagStore struct {
@@ -261,7 +261,7 @@ func TestSyncTagsReadsIndexSourceForIndexTags(t *testing.T) {
 // 东方财富主机冷却中：请求根本没发出去，同一次同步里不再整次重跑（全部标的与指数成分两条路径都一样）；
 // 其他错误照旧重试。错误经过各层 %w 包装后仍要能识别。
 func TestSyncTagsDoesNotRetryCoolingDown(t *testing.T) {
-	cooling := fmt.Errorf("对照交易所：读东方财富美股列表 m:105：%w", &cnstock.CoolingDownError{Host: "push2.eastmoney.com", Remaining: 9 * time.Minute})
+	cooling := fmt.Errorf("对照交易所：读东方财富美股列表 m:105：%w", &stockquote.CoolingDownError{Host: "push2.eastmoney.com", Remaining: 9 * time.Minute})
 	calls := 0
 	failing := countingLister{calls: &calls, err: cooling}
 	hs300 := autoTag("stockcn", "cn_hs300", "auto", "eastmoney", "equity")
@@ -384,7 +384,7 @@ func TestTagSyncFallsBackToSecondarySource(t *testing.T) {
 		return err
 	}
 
-	for _, primaryErr := range []error{errors.New("connection reset"), cnstock.ErrCoolingDown} {
+	for _, primaryErr := range []error{errors.New("connection reset"), stockquote.ErrCoolingDown} {
 		store := &fakeTagStore{applied: map[string]int{}, members: members}
 		if err := run(store, tag, primaryErr, nil); err != nil {
 			t.Fatalf("回落成功应按成功记录：%v", err)

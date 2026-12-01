@@ -20,10 +20,10 @@ import (
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
 	"github.com/mooyang-code/moox/modules/trade/internal/rpc"
 	tradepb "github.com/mooyang-code/moox/modules/trade/proto/tradegen"
-	"github.com/mooyang-code/moox/packages/cnstock"
 	"github.com/mooyang-code/moox/packages/events"
 	"github.com/mooyang-code/moox/packages/jetstream"
 	"github.com/mooyang-code/moox/packages/spacecontext"
+	"github.com/mooyang-code/moox/packages/stockquote"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 )
@@ -58,13 +58,13 @@ func TestHKPaperTargetToOrderFillPositionLedger(t *testing.T) {
 	clock := func() time.Time { return now }
 
 	// 行情与标的：腾讯快照的替身。00700 每手 100 股、00005 每手 400 股；09988 取不到每手股数，不进标的表。
-	quotes := func(_ context.Context, ids []string) (map[string]cnstock.Quote, error) {
-		all := map[string]cnstock.Quote{
+	quotes := func(_ context.Context, ids []string) (map[string]stockquote.Quote, error) {
+		all := map[string]stockquote.Quote{
 			"00700.XHKG": {InstrumentID: "00700.XHKG", Last: "376.000", PrevClose: "390.400", Bid: "375.800", Ask: "376.000", Time: now, LotSize: 100},
 			"00005.XHKG": {InstrumentID: "00005.XHKG", Last: "138.500", PrevClose: "140.500", Bid: "138.400", Ask: "138.500", Time: now, LotSize: 400},
 			"09988.XHKG": {InstrumentID: "09988.XHKG", Last: "85.450", PrevClose: "90.150", Bid: "85.400", Ask: "85.450", Time: now},
 		}
-		result := map[string]cnstock.Quote{}
+		result := map[string]stockquote.Quote{}
 		for _, id := range ids {
 			if quote, ok := all[id]; ok {
 				result[id] = quote
