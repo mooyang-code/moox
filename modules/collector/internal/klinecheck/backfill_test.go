@@ -182,6 +182,28 @@ func TestBackfillForceSplitsLongRangesAndRespectsInFlightLimit(t *testing.T) {
 	require.Equal(t, store.BackfillSucceeded, status.Job.Status)
 }
 
+// 推送采集上报缺失的一期：只补这个数据集这一期，作业记为自动补采；这一期没有缺口时不建作业。
+func TestSubmitPeriodGapCoversOnlyThatPeriod(t *testing.T) {
+	backfiller, _, _, base := newBackfillFixture(t)
+	ctx := context.Background()
+	period := base.Add(4 * time.Minute)
+	jobID, chunks, err := backfiller.SubmitPeriodGap(ctx, "crypto", "ds", "1m", period)
+	require.NoError(t, err)
+	require.NotEmpty(t, jobID)
+	require.Equal(t, 1, chunks)
+	status, err := backfiller.Status(ctx, jobID)
+	require.NoError(t, err)
+	require.Equal(t, store.BackfillSourceAuto, status.Job.Source)
+	require.Equal(t, "ds", status.Job.DatasetID)
+	require.True(t, status.Job.From.Equal(period))
+	require.True(t, status.Job.To.Equal(period.Add(time.Minute)))
+
+	none, count, err := backfiller.SubmitPeriodGap(ctx, "crypto", "ds", "1m", base.Add(20*time.Minute))
+	require.NoError(t, err)
+	require.Empty(t, none)
+	require.Zero(t, count)
+}
+
 // 普通补采可以补早于时间线起点（最早的计划生效点）的缺口（数据来自旧的采集方式或历史导入），分块完成后读回确认。
 func TestBackfillFillsAGapBeforeTheTimeline(t *testing.T) {
 	backfiller, invoker, rows, base := newBackfillFixture(t)

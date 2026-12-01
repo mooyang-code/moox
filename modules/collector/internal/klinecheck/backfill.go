@@ -327,6 +327,17 @@ func (b *Backfiller) Submit(ctx context.Context, request JobRequest, source stri
 	return b.submit(ctx, request, source, MaxChunksPerJob)
 }
 
+// SubmitPeriodGap 为推送采集上报缺失的一期建自动补采作业（只补这个数据集这一期，先查缺口，没有缺口不建）。
+// 自动扫描对未结束的同数据集自动作业会跳过，不会重复建；两边先后建出同一缺口的作业时写入是幂等的。
+func (b *Backfiller) SubmitPeriodGap(ctx context.Context, spaceID, datasetID, frequencyName string, period time.Time) (string, int, error) {
+	frequency, err := marketdata.ParseFrequency(frequencyName)
+	if err != nil {
+		return "", 0, err
+	}
+	request := JobRequest{SpaceID: spaceID, DatasetID: datasetID, From: period, To: frequency.BarEnd(period)}
+	return b.submit(ctx, request, store.BackfillSourceAuto, autoMaxChunks)
+}
+
 // errTooManyChunks 表示范围展开的分块数超过上限，调用方可缩小范围重试。
 var errTooManyChunks = fmt.Errorf("the range expands to too many chunks")
 

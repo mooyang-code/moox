@@ -67,3 +67,22 @@ func TestStreamPeriodsMissingAttention(t *testing.T) {
 	require.Equal(t, first, report(2), "期数增加 detail 不变")
 	require.Empty(t, report(0))
 }
+
+// 某一期没提交成功或缺了标的（疑似下架的不算）时立即回调补这一期；正常的期不回调。
+func TestStreamPeriodGapTriggersImmediateBackfill(t *testing.T) {
+	_, db := newReregisterFixture(t)
+	ctx := context.Background()
+	stream := NewStreamService(db, StreamSettings{}, nil, nil)
+	var calls []string
+	stream.SetPeriodGapHandler(func(spaceID, datasetID, frequency string, period time.Time) {
+		calls = append(calls, spaceID+"/"+datasetID+"/"+frequency+"/"+period.Format(time.RFC3339))
+	})
+	_, err := stream.ReportStreamPeriods(ctx, &pb.ReportStreamPeriodsReq{SpaceId: "Crypto", Periods: []*pb.StreamPeriodStat{
+		{Market: "spot", Frequency: "1m", DatasetId: "ds_ok", Period: 1796110380, Expected: 10, Arrived: 10, Committed: true},
+		{Market: "spot", Frequency: "1m", DatasetId: "ds_suspect", Period: 1796110380, Expected: 10, Arrived: 9, Missing: 1, Suspected: 1, Committed: true},
+		{Market: "spot", Frequency: "1m", DatasetId: "ds_failed", Period: 1796110380, Expected: 10, Arrived: 10, Missing: 10, Committed: false},
+		{Market: "swap", Frequency: "1m", DatasetId: "ds_partial", Period: 1796110380, Expected: 10, Arrived: 8, Missing: 2, Committed: true},
+	}})
+	require.NoError(t, err)
+	require.Equal(t, []string{"crypto/ds_failed/1m/2026-12-01T07:33:00Z", "crypto/ds_partial/1m/2026-12-01T07:33:00Z"}, calls)
+}
