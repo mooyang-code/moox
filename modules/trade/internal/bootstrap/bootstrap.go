@@ -10,6 +10,7 @@ import (
 
 	accountapp "github.com/mooyang-code/moox/modules/trade/internal/application/account"
 	"github.com/mooyang-code/moox/modules/trade/internal/application/accountsync"
+	cashflowapp "github.com/mooyang-code/moox/modules/trade/internal/application/cashflow"
 	delistapp "github.com/mooyang-code/moox/modules/trade/internal/application/delist"
 	equityapp "github.com/mooyang-code/moox/modules/trade/internal/application/equity"
 	"github.com/mooyang-code/moox/modules/trade/internal/application/fillreduce"
@@ -18,6 +19,7 @@ import (
 	"github.com/mooyang-code/moox/modules/trade/internal/application/marginmonitor"
 	operatorapp "github.com/mooyang-code/moox/modules/trade/internal/application/operator"
 	orderapp "github.com/mooyang-code/moox/modules/trade/internal/application/order"
+	performanceapp "github.com/mooyang-code/moox/modules/trade/internal/application/performance"
 	positionapp "github.com/mooyang-code/moox/modules/trade/internal/application/position"
 	targetapp "github.com/mooyang-code/moox/modules/trade/internal/application/target"
 	walletapp "github.com/mooyang-code/moox/modules/trade/internal/application/wallet"
@@ -493,11 +495,14 @@ func initialize(
 			})
 		})
 	}
+	cashflowService := &cashflowapp.Service{Store: tradeStore}
+	performanceService := &performanceapp.Service{Store: tradeStore}
 	rpc.RegisterAll(
 		serverInstance,
 		&rpc.AccountServer{Accounts: accounts, Sync: syncService, Store: tradeStore, AfterInspection: inspectionWorker.Handle},
 		&rpc.LogicalAccountServer{
 			LogicalAccounts: logicalAccounts,
+			Performance:     performanceService,
 			Store:           tradeStore,
 			Flatten: func(
 				callCtx context.Context,
@@ -555,6 +560,8 @@ func initialize(
 			MatcherReady:       paperMatcherWorker.Ready,
 			Adapters:           manager,
 			Delist:             delistService,
+			Cashflows:          cashflowService,
+			Performance:        performanceService,
 			Lifecycle:          life,
 			FlattenAccount: func(
 				callCtx context.Context, spaceID, actionID, tradingAccountID, reason string,

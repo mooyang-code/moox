@@ -160,6 +160,17 @@ message LogicalAccount {
   AccountEnvironment environment = 27;
   // 只读：启用成员的权益合计；还没有已同步权益的启用成员时未设置，用于区分“成员还没同步”与“权益为零”。
   optional string total_equity = 28;
+  // 只读：当前单位净值（剔除出入金后；尚无权益点时为空）。
+  optional string current_nav = 29;
+  // 只读：1 天、7 天、30 天、全部净值收益率（小数字符串，例如 0.05 表示 +5%）。
+  optional string return_1d = 30;
+  optional string return_7d = 31;
+  optional string return_30d = 32;
+  optional string return_all = 33;
+  // 只读：所属组合标签 ID 列表。
+  repeated string tag_ids = 34;
+  // 只读：待人工核对的现金流条数。
+  int32 pending_cashflow_count = 35;
 }
 
 // 组合账户的下单设置，数值用字符串；写入时的校验见 domain/ordersettings。
@@ -911,6 +922,11 @@ service TradeConsoleService {
   rpc ListDelists(ListDelistsReq) returns (ListDelistsRsp);
   rpc SummarizeAccountPnl(SummarizeAccountPnlReq) returns (SummarizeAccountPnlRsp);
   rpc ListOperatorActions(ListOperatorActionsReq) returns (ListOperatorActionsRsp);
+  // 组合绩效与现金流管理（一期 1A）。
+  rpc GetPortfolioPerformance(GetPortfolioPerformanceReq) returns (GetPortfolioPerformanceRsp);
+  rpc ListCashflows(ListCashflowsReq) returns (ListCashflowsRsp);
+  rpc CreateManualCashflow(CreateManualCashflowReq) returns (CreateManualCashflowRsp);
+  rpc UpdateCashflow(UpdateCashflowReq) returns (UpdateCashflowRsp);
   // GetLifecycle 读 Trade 模块的暂停与恢复追赶状态（设计 3.7，请求与响应见 moox_common.proto）。
   rpc GetLifecycle(common.GetLifecycleReq) returns (common.GetLifecycleRsp);
   // ControlLifecycle 暂停、恢复与放行 Trade：暂停要等在途的订单提交结束（最长 30 秒），不撤单、不平仓。
@@ -1121,4 +1137,146 @@ message ListOperatorActionsRsp {
   common.RetInfo ret_info = 1;
   repeated OperatorAction actions = 2;
   common.PageResult page_result = 3;
+}
+
+// ===== 组合绩效与现金流（一期 1A） =====
+
+message Cashflow {
+  string cashflow_id = 1;
+  string space_id = 2;
+  string logical_account_id = 3;
+  string trading_account_id = 4;
+  // MEMBER_JOIN、MEMBER_LEAVE、MEMBER_ENABLE、MEMBER_DISABLE、SETTINGS_ADJUST、MANUAL 等。
+  string cashflow_source = 5;
+  string asset = 6;
+  string amount = 7;
+  string value = 8;
+  // SETTLEMENT_PARITY、SNAPSHOT、EXCHANGE_KLINE、CURRENT_FALLBACK、MANUAL_INPUT。
+  string valuation_source = 9;
+  string exchange_ref_id = 10;
+  // 现金流发生时刻（Unix 毫秒）。
+  int64 occurred_at = 11;
+  // CONFIRMED、PENDING_REVIEW、IGNORED。
+  string status = 12;
+  string note = 13;
+  int64 created_at = 14;
+  int64 updated_at = 15;
+}
+
+message ListCashflowsReq {
+  string logical_account_id = 1;
+  string tag_id = 2;
+  // 可选状态筛选：CONFIRMED、PENDING_REVIEW、IGNORED；空表示全部。
+  string status = 3;
+  int64 start_time = 4;
+  int64 end_time = 5;
+  int32 limit = 6;
+}
+
+message ListCashflowsRsp {
+  common.RetInfo ret_info = 1;
+  repeated Cashflow cashflows = 2;
+}
+
+message CreateManualCashflowReq {
+  string logical_account_id = 1;
+  string trading_account_id = 2;
+  // 留空时默认取组合结算币。
+  string asset = 3;
+  // 留空且资产为结算币时默认等于 value；非结算币时必填且与 value 同号。
+  string amount = 4;
+  // 折算为结算币的带符号金额：转入为正，转出为负。
+  string value = 5;
+  // 现金流发生时刻（Unix 毫秒）；为 0 时默认取当前时间。
+  int64 occurred_at = 6;
+  string note = 7;
+}
+
+message CreateManualCashflowRsp {
+  common.RetInfo ret_info = 1;
+  Cashflow cashflow = 2;
+}
+
+message UpdateCashflowReq {
+  string cashflow_id = 1;
+  optional string status = 2;
+  optional string note = 3;
+}
+
+message UpdateCashflowRsp {
+  common.RetInfo ret_info = 1;
+  Cashflow cashflow = 2;
+}
+
+message PortfolioNavPoint {
+  int64 bucket_time = 1;
+  // 始终为结算币口径的绝对权益（即使 btc_denominated=true 也不改写为 BTC 数量）。
+  string equity = 2;
+  // 单位净值；btc_denominated=true 时为 BTC 本位单位净值。
+  string nav = 3;
+  bool basis_reset = 4;
+}
+
+message PortfolioDrawdownPoint {
+  int64 time = 1;
+  // 非正小数字符串，0 表示高点，-0.05 表示回撤 5%。
+  string drawdown = 2;
+}
+
+message PortfolioPeriodReturn {
+  // 1d、7d、30d、90d、all。
+  string period = 1;
+  optional string return_rate = 2;
+  // 剔除出入金后的结算币净盈亏；btc_denominated=true 时置空以避免与结算币金额混淆。
+  optional string net_pnl = 3;
+}
+
+message PortfolioMetrics {
+  string max_drawdown = 1;
+  string current_drawdown = 2;
+  int64 max_drawdown_peak_at = 3;
+  int64 max_drawdown_trough_at = 4;
+  int64 max_drawdown_recovered_at = 5;
+  int32 max_drawdown_days = 6;
+  optional int32 max_drawdown_recovery_days = 7;
+  optional string annualized_return = 8;
+  optional string annualized_volatility = 9;
+  optional string sharpe_ratio = 10;
+  optional string sortino_ratio = 11;
+  optional string calmar_ratio = 12;
+  int32 profit_days = 13;
+  int32 loss_days = 14;
+  int32 flat_days = 15;
+  optional string daily_win_rate = 16;
+  optional string daily_payoff_ratio = 17;
+  int32 trading_days = 18;
+  int32 daily_return_samples = 19;
+  string insufficient_sample_reason = 20;
+}
+
+message GetPortfolioPerformanceReq {
+  string logical_account_id = 1;
+  string tag_id = 2;
+  int64 start_time = 3;
+  int64 end_time = 4;
+  bool btc_denominated = 5;
+}
+
+message GetPortfolioPerformanceRsp {
+  common.RetInfo ret_info = 1;
+  string settlement_asset = 2;
+  AccountEnvironment environment = 3;
+  bool btc_denominated = 4;
+  // 始终为结算币口径的当前权益。
+  optional string current_equity = 5;
+  optional string current_nav = 6;
+  optional string window_return = 7;
+  // 窗口内剔除出入金后的结算币净盈亏；btc_denominated=true 时置空。
+  optional string window_net_pnl = 8;
+  repeated PortfolioNavPoint curve = 9;
+  repeated PortfolioPeriodReturn period_returns = 10;
+  PortfolioMetrics metrics = 11;
+  repeated PortfolioDrawdownPoint underwater = 12;
+  repeated Cashflow cashflows = 13;
+  int32 pending_cashflow_count = 14;
 }

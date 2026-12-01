@@ -14,8 +14,13 @@ const (
 	maxPageSize      = 1000
 )
 
-var canonicalUnsignedDecimalPattern = regexp.MustCompile(
-	`^(0|[1-9][0-9]*)(\.[0-9]+)?$`,
+var (
+	canonicalUnsignedDecimalPattern = regexp.MustCompile(
+		`^(0|[1-9][0-9]*)(\.[0-9]+)?$`,
+	)
+	canonicalSignedDecimalPattern = regexp.MustCompile(
+		`^-?(0|[1-9][0-9]*)(\.[0-9]+)?$`,
+	)
 )
 
 func (r *CreateTradingAccountReq) Validate() error {
@@ -707,4 +712,96 @@ func (r *ListOperatorActionsReq) Validate() error {
 		return err
 	}
 	return validatePage(r.Page)
+}
+
+const (
+	maxCashflowLimit    = 1000
+	maxCashflowAssetLen = 32
+	maxCashflowNoteLen  = 200
+)
+
+func isCanonicalSignedNonZeroDecimal(value string) bool {
+	if len(value) == 0 ||
+		len(value) > maxDecimalLength ||
+		!canonicalSignedDecimalPattern.MatchString(value) {
+		return false
+	}
+	number, ok := new(big.Rat).SetString(value)
+	return ok && number.Sign() != 0
+}
+
+func (r *GetPortfolioPerformanceReq) Validate() error {
+	if r == nil {
+		return fmt.Errorf("request is required")
+	}
+	hasLogical := strings.TrimSpace(r.LogicalAccountId) != ""
+	hasTag := strings.TrimSpace(r.TagId) != ""
+	if hasLogical == hasTag {
+		return fmt.Errorf("logical_account_id and tag_id must provide exactly one")
+	}
+	return validateTimeRange(r.StartTime, r.EndTime)
+}
+
+func (r *ListCashflowsReq) Validate() error {
+	if r == nil {
+		return fmt.Errorf("request is required")
+	}
+	hasLogical := strings.TrimSpace(r.LogicalAccountId) != ""
+	hasTag := strings.TrimSpace(r.TagId) != ""
+	if hasLogical == hasTag {
+		return fmt.Errorf("logical_account_id and tag_id must provide exactly one")
+	}
+	if r.Status != "" {
+		switch strings.TrimSpace(r.Status) {
+		case "CONFIRMED", "PENDING_REVIEW", "IGNORED":
+		default:
+			return fmt.Errorf("status is invalid")
+		}
+	}
+	if r.Limit < 0 || r.Limit > maxCashflowLimit {
+		return fmt.Errorf("limit must be between 0 and %d", maxCashflowLimit)
+	}
+	return validateTimeRange(r.StartTime, r.EndTime)
+}
+
+func (r *CreateManualCashflowReq) Validate() error {
+	if r == nil || strings.TrimSpace(r.LogicalAccountId) == "" {
+		return fmt.Errorf("logical_account_id is required")
+	}
+	if !isCanonicalSignedNonZeroDecimal(r.Value) {
+		return fmt.Errorf("value must be a canonical non-zero decimal")
+	}
+	if r.Amount != "" && !isCanonicalSignedNonZeroDecimal(r.Amount) {
+		return fmt.Errorf("amount must be a canonical non-zero decimal")
+	}
+	if len([]rune(strings.TrimSpace(r.Asset))) > maxCashflowAssetLen {
+		return fmt.Errorf("asset is too long")
+	}
+	if len([]rune(r.Note)) > maxCashflowNoteLen {
+		return fmt.Errorf("note is too long")
+	}
+	if r.OccurredAt < 0 {
+		return fmt.Errorf("occurred_at must not be negative")
+	}
+	return nil
+}
+
+func (r *UpdateCashflowReq) Validate() error {
+	if r == nil || strings.TrimSpace(r.CashflowId) == "" {
+		return fmt.Errorf("cashflow_id is required")
+	}
+	if r.Status == nil && r.Note == nil {
+		return fmt.Errorf("status or note is required")
+	}
+	if r.Status != nil {
+		switch strings.TrimSpace(*r.Status) {
+		case "CONFIRMED", "PENDING_REVIEW", "IGNORED":
+		default:
+			return fmt.Errorf("status is invalid")
+		}
+	}
+	if r.Note != nil && len([]rune(*r.Note)) > maxCashflowNoteLen {
+		return fmt.Errorf("note is too long")
+	}
+	return nil
 }

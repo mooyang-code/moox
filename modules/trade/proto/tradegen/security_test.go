@@ -27,6 +27,7 @@ func TestTradeRPCExposesOnlyApprovedServicesAndMethods(t *testing.T) {
 			"ListAccountLedger", "FlattenTradingAccount",
 			"UnblockInstrument", "ListBlockedInstruments", "ListInstrumentHolders",
 			"ListDelists", "SummarizeAccountPnl", "ListOperatorActions",
+			"GetPortfolioPerformance", "ListCashflows", "CreateManualCashflow", "UpdateCashflow",
 			"GetLifecycle", "ControlLifecycle",
 		},
 	}
@@ -259,6 +260,10 @@ func TestScopedRequestsRejectMissingIdentity(t *testing.T) {
 		&ListOrdersReq{},
 		&ListFillsReq{},
 		&ListPositionsReq{},
+		&GetPortfolioPerformanceReq{},
+		&ListCashflowsReq{},
+		&CreateManualCashflowReq{},
+		&UpdateCashflowReq{},
 	}
 	for _, request := range requests {
 		t.Run(reflect.TypeOf(request).Elem().Name(), func(t *testing.T) {
@@ -408,6 +413,81 @@ func TestLogicalOperationValidationRequiresActionAndReason(t *testing.T) {
 		LogicalAccountId: "logical-1",
 	}).Validate(); err == nil {
 		t.Fatal("flatten without reason was accepted")
+	}
+}
+
+func TestPortfolioPerformanceAndCashflowValidation(t *testing.T) {
+	// GetPortfolioPerformanceReq: logical_account_id 与 tag_id 互斥，时间范围不能负或反转。
+	if err := (&GetPortfolioPerformanceReq{LogicalAccountId: "la-1"}).Validate(); err != nil {
+		t.Fatalf("valid GetPortfolioPerformanceReq rejected: %v", err)
+	}
+	if err := (&GetPortfolioPerformanceReq{LogicalAccountId: "la-1", TagId: "tag-1"}).Validate(); err == nil {
+		t.Fatal("both logical_account_id and tag_id accepted")
+	}
+	if err := (&GetPortfolioPerformanceReq{LogicalAccountId: "la-1", StartTime: 100, EndTime: 50}).Validate(); err == nil {
+		t.Fatal("reversed time range accepted")
+	}
+	if err := (&GetPortfolioPerformanceReq{TagId: "tag-1", StartTime: -1}).Validate(); err == nil {
+		t.Fatal("negative start_time accepted")
+	}
+
+	// ListCashflowsReq: 互斥 ID、合法状态、limit 上限、时间范围。
+	if err := (&ListCashflowsReq{TagId: "tag-1", Status: "CONFIRMED", Limit: 100}).Validate(); err != nil {
+		t.Fatalf("valid ListCashflowsReq rejected: %v", err)
+	}
+	if err := (&ListCashflowsReq{LogicalAccountId: "la-1", TagId: "tag-1"}).Validate(); err == nil {
+		t.Fatal("ListCashflowsReq accepted both IDs")
+	}
+	if err := (&ListCashflowsReq{LogicalAccountId: "la-1", Status: "BAD"}).Validate(); err == nil {
+		t.Fatal("invalid status accepted")
+	}
+	if err := (&ListCashflowsReq{LogicalAccountId: "la-1", Limit: 1001}).Validate(); err == nil {
+		t.Fatal("oversized limit accepted")
+	}
+	if err := (&ListCashflowsReq{LogicalAccountId: "la-1", Limit: -1}).Validate(); err == nil {
+		t.Fatal("negative limit accepted")
+	}
+
+	// CreateManualCashflowReq: 带符号非零规范小数、长度与备注上限。
+	if err := (&CreateManualCashflowReq{
+		LogicalAccountId: "la-1", Asset: "BTC", Amount: "-0.5", Value: "-30000", OccurredAt: 1000, Note: "手工记录",
+	}).Validate(); err != nil {
+		t.Fatalf("valid CreateManualCashflowReq rejected: %v", err)
+	}
+	for _, badVal := range []string{"", "0", "-0", "0.00", "+10", "1e6", "NaN", " 10", strings.Repeat("9", 257)} {
+		if err := (&CreateManualCashflowReq{LogicalAccountId: "la-1", Value: badVal}).Validate(); err == nil {
+			t.Fatalf("invalid value %q accepted", badVal)
+		}
+	}
+	if err := (&CreateManualCashflowReq{LogicalAccountId: "la-1", Value: "100", Amount: "0"}).Validate(); err == nil {
+		t.Fatal("zero amount accepted")
+	}
+	if err := (&CreateManualCashflowReq{LogicalAccountId: "la-1", Value: "100", Asset: strings.Repeat("A", 33)}).Validate(); err == nil {
+		t.Fatal("oversized asset accepted")
+	}
+	if err := (&CreateManualCashflowReq{LogicalAccountId: "la-1", Value: "100", Note: strings.Repeat("注", 201)}).Validate(); err == nil {
+		t.Fatal("oversized note accepted")
+	}
+	if err := (&CreateManualCashflowReq{LogicalAccountId: "la-1", Value: "100", OccurredAt: -1}).Validate(); err == nil {
+		t.Fatal("negative occurred_at accepted")
+	}
+
+	// UpdateCashflowReq: 状态/备注至少其一、非法状态和超长备注被拒。
+	goodStatus := "IGNORED"
+	goodNote := "人工核对"
+	if err := (&UpdateCashflowReq{CashflowId: "cf-1", Status: &goodStatus, Note: &goodNote}).Validate(); err != nil {
+		t.Fatalf("valid UpdateCashflowReq rejected: %v", err)
+	}
+	if err := (&UpdateCashflowReq{CashflowId: "cf-1"}).Validate(); err == nil {
+		t.Fatal("empty UpdateCashflowReq accepted")
+	}
+	badStatus := "UNKNOWN"
+	if err := (&UpdateCashflowReq{CashflowId: "cf-1", Status: &badStatus}).Validate(); err == nil {
+		t.Fatal("invalid UpdateCashflowReq status accepted")
+	}
+	longNote := strings.Repeat("长", 201)
+	if err := (&UpdateCashflowReq{CashflowId: "cf-1", Note: &longNote}).Validate(); err == nil {
+		t.Fatal("oversized UpdateCashflowReq note accepted")
 	}
 }
 

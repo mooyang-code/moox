@@ -101,6 +101,14 @@ type TradeConsoleServiceService interface {
 	SummarizeAccountPnl(ctx context.Context, req *SummarizeAccountPnlReq) (*SummarizeAccountPnlRsp, error)
 
 	ListOperatorActions(ctx context.Context, req *ListOperatorActionsReq) (*ListOperatorActionsRsp, error)
+	// GetPortfolioPerformance 组合绩效与现金流管理（一期 1A）。
+	GetPortfolioPerformance(ctx context.Context, req *GetPortfolioPerformanceReq) (*GetPortfolioPerformanceRsp, error)
+
+	ListCashflows(ctx context.Context, req *ListCashflowsReq) (*ListCashflowsRsp, error)
+
+	CreateManualCashflow(ctx context.Context, req *CreateManualCashflowReq) (*CreateManualCashflowRsp, error)
+
+	UpdateCashflow(ctx context.Context, req *UpdateCashflowReq) (*UpdateCashflowRsp, error)
 	// GetLifecycle GetLifecycle 读 Trade 模块的暂停与恢复追赶状态（设计 3.7，请求与响应见 moox_common.proto）。
 	GetLifecycle(ctx context.Context, req *commonpb.GetLifecycleReq) (*commonpb.GetLifecycleRsp, error)
 	// ControlLifecycle ControlLifecycle 暂停、恢复与放行 Trade：暂停要等在途的订单提交结束（最长 30 秒），不撤单、不平仓。
@@ -845,6 +853,78 @@ func TradeConsoleServiceService_ListOperatorActions_Handler(svr interface{}, ctx
 	return rsp, nil
 }
 
+func TradeConsoleServiceService_GetPortfolioPerformance_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &GetPortfolioPerformanceReq{}
+	filters, err := f(req)
+	if err != nil {
+		return nil, err
+	}
+	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
+		return svr.(TradeConsoleServiceService).GetPortfolioPerformance(ctx, reqbody.(*GetPortfolioPerformanceReq))
+	}
+
+	var rsp interface{}
+	rsp, err = filters.Filter(ctx, req, handleFunc)
+	if err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func TradeConsoleServiceService_ListCashflows_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &ListCashflowsReq{}
+	filters, err := f(req)
+	if err != nil {
+		return nil, err
+	}
+	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
+		return svr.(TradeConsoleServiceService).ListCashflows(ctx, reqbody.(*ListCashflowsReq))
+	}
+
+	var rsp interface{}
+	rsp, err = filters.Filter(ctx, req, handleFunc)
+	if err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func TradeConsoleServiceService_CreateManualCashflow_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &CreateManualCashflowReq{}
+	filters, err := f(req)
+	if err != nil {
+		return nil, err
+	}
+	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
+		return svr.(TradeConsoleServiceService).CreateManualCashflow(ctx, reqbody.(*CreateManualCashflowReq))
+	}
+
+	var rsp interface{}
+	rsp, err = filters.Filter(ctx, req, handleFunc)
+	if err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func TradeConsoleServiceService_UpdateCashflow_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &UpdateCashflowReq{}
+	filters, err := f(req)
+	if err != nil {
+		return nil, err
+	}
+	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
+		return svr.(TradeConsoleServiceService).UpdateCashflow(ctx, reqbody.(*UpdateCashflowReq))
+	}
+
+	var rsp interface{}
+	rsp, err = filters.Filter(ctx, req, handleFunc)
+	if err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
 func TradeConsoleServiceService_GetLifecycle_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &commonpb.GetLifecycleReq{}
 	filters, err := f(req)
@@ -1051,6 +1131,22 @@ var TradeConsoleServiceServer_ServiceDesc = server.ServiceDesc{
 			Func: TradeConsoleServiceService_ListOperatorActions_Handler,
 		},
 		{
+			Name: "/trpc.moox.trade.TradeConsoleService/GetPortfolioPerformance",
+			Func: TradeConsoleServiceService_GetPortfolioPerformance_Handler,
+		},
+		{
+			Name: "/trpc.moox.trade.TradeConsoleService/ListCashflows",
+			Func: TradeConsoleServiceService_ListCashflows_Handler,
+		},
+		{
+			Name: "/trpc.moox.trade.TradeConsoleService/CreateManualCashflow",
+			Func: TradeConsoleServiceService_CreateManualCashflow_Handler,
+		},
+		{
+			Name: "/trpc.moox.trade.TradeConsoleService/UpdateCashflow",
+			Func: TradeConsoleServiceService_UpdateCashflow_Handler,
+		},
+		{
 			Name: "/trpc.moox.trade.TradeConsoleService/GetLifecycle",
 			Func: TradeConsoleServiceService_GetLifecycle_Handler,
 		},
@@ -1196,6 +1292,20 @@ func (s *UnimplementedTradeConsoleService) ListOperatorActions(ctx context.Conte
 	return nil, errors.New("rpc ListOperatorActions of service TradeConsoleService is not implemented")
 }
 
+// GetPortfolioPerformance 组合绩效与现金流管理（一期 1A）。
+func (s *UnimplementedTradeConsoleService) GetPortfolioPerformance(ctx context.Context, req *GetPortfolioPerformanceReq) (*GetPortfolioPerformanceRsp, error) {
+	return nil, errors.New("rpc GetPortfolioPerformance of service TradeConsoleService is not implemented")
+}
+func (s *UnimplementedTradeConsoleService) ListCashflows(ctx context.Context, req *ListCashflowsReq) (*ListCashflowsRsp, error) {
+	return nil, errors.New("rpc ListCashflows of service TradeConsoleService is not implemented")
+}
+func (s *UnimplementedTradeConsoleService) CreateManualCashflow(ctx context.Context, req *CreateManualCashflowReq) (*CreateManualCashflowRsp, error) {
+	return nil, errors.New("rpc CreateManualCashflow of service TradeConsoleService is not implemented")
+}
+func (s *UnimplementedTradeConsoleService) UpdateCashflow(ctx context.Context, req *UpdateCashflowReq) (*UpdateCashflowRsp, error) {
+	return nil, errors.New("rpc UpdateCashflow of service TradeConsoleService is not implemented")
+}
+
 // GetLifecycle GetLifecycle 读 Trade 模块的暂停与恢复追赶状态（设计 3.7，请求与响应见 moox_common.proto）。
 func (s *UnimplementedTradeConsoleService) GetLifecycle(ctx context.Context, req *commonpb.GetLifecycleReq) (*commonpb.GetLifecycleRsp, error) {
 	return nil, errors.New("rpc GetLifecycle of service TradeConsoleService is not implemented")
@@ -1295,6 +1405,14 @@ type TradeConsoleServiceClientProxy interface {
 	SummarizeAccountPnl(ctx context.Context, req *SummarizeAccountPnlReq, opts ...client.Option) (rsp *SummarizeAccountPnlRsp, err error)
 
 	ListOperatorActions(ctx context.Context, req *ListOperatorActionsReq, opts ...client.Option) (rsp *ListOperatorActionsRsp, err error)
+	// GetPortfolioPerformance 组合绩效与现金流管理（一期 1A）。
+	GetPortfolioPerformance(ctx context.Context, req *GetPortfolioPerformanceReq, opts ...client.Option) (rsp *GetPortfolioPerformanceRsp, err error)
+
+	ListCashflows(ctx context.Context, req *ListCashflowsReq, opts ...client.Option) (rsp *ListCashflowsRsp, err error)
+
+	CreateManualCashflow(ctx context.Context, req *CreateManualCashflowReq, opts ...client.Option) (rsp *CreateManualCashflowRsp, err error)
+
+	UpdateCashflow(ctx context.Context, req *UpdateCashflowReq, opts ...client.Option) (rsp *UpdateCashflowRsp, err error)
 	// GetLifecycle GetLifecycle 读 Trade 模块的暂停与恢复追赶状态（设计 3.7，请求与响应见 moox_common.proto）。
 	GetLifecycle(ctx context.Context, req *commonpb.GetLifecycleReq, opts ...client.Option) (rsp *commonpb.GetLifecycleRsp, err error)
 	// ControlLifecycle ControlLifecycle 暂停、恢复与放行 Trade：暂停要等在途的订单提交结束（最长 30 秒），不撤单、不平仓。
@@ -2124,6 +2242,86 @@ func (c *TradeConsoleServiceClientProxyImpl) ListOperatorActions(ctx context.Con
 	callopts = append(callopts, c.opts...)
 	callopts = append(callopts, opts...)
 	rsp := &ListOperatorActionsRsp{}
+	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func (c *TradeConsoleServiceClientProxyImpl) GetPortfolioPerformance(ctx context.Context, req *GetPortfolioPerformanceReq, opts ...client.Option) (*GetPortfolioPerformanceRsp, error) {
+	ctx, msg := codec.WithCloneMessage(ctx)
+	defer codec.PutBackMessage(msg)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/GetPortfolioPerformance")
+	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithCalleeApp("moox")
+	msg.WithCalleeServer("trade")
+	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeMethod("GetPortfolioPerformance")
+	msg.WithSerializationType(codec.SerializationTypePB)
+	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
+	callopts = append(callopts, c.opts...)
+	callopts = append(callopts, opts...)
+	rsp := &GetPortfolioPerformanceRsp{}
+	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func (c *TradeConsoleServiceClientProxyImpl) ListCashflows(ctx context.Context, req *ListCashflowsReq, opts ...client.Option) (*ListCashflowsRsp, error) {
+	ctx, msg := codec.WithCloneMessage(ctx)
+	defer codec.PutBackMessage(msg)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/ListCashflows")
+	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithCalleeApp("moox")
+	msg.WithCalleeServer("trade")
+	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeMethod("ListCashflows")
+	msg.WithSerializationType(codec.SerializationTypePB)
+	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
+	callopts = append(callopts, c.opts...)
+	callopts = append(callopts, opts...)
+	rsp := &ListCashflowsRsp{}
+	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func (c *TradeConsoleServiceClientProxyImpl) CreateManualCashflow(ctx context.Context, req *CreateManualCashflowReq, opts ...client.Option) (*CreateManualCashflowRsp, error) {
+	ctx, msg := codec.WithCloneMessage(ctx)
+	defer codec.PutBackMessage(msg)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/CreateManualCashflow")
+	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithCalleeApp("moox")
+	msg.WithCalleeServer("trade")
+	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeMethod("CreateManualCashflow")
+	msg.WithSerializationType(codec.SerializationTypePB)
+	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
+	callopts = append(callopts, c.opts...)
+	callopts = append(callopts, opts...)
+	rsp := &CreateManualCashflowRsp{}
+	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func (c *TradeConsoleServiceClientProxyImpl) UpdateCashflow(ctx context.Context, req *UpdateCashflowReq, opts ...client.Option) (*UpdateCashflowRsp, error) {
+	ctx, msg := codec.WithCloneMessage(ctx)
+	defer codec.PutBackMessage(msg)
+	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/UpdateCashflow")
+	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
+	msg.WithCalleeApp("moox")
+	msg.WithCalleeServer("trade")
+	msg.WithCalleeService("TradeConsoleService")
+	msg.WithCalleeMethod("UpdateCashflow")
+	msg.WithSerializationType(codec.SerializationTypePB)
+	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
+	callopts = append(callopts, c.opts...)
+	callopts = append(callopts, opts...)
+	rsp := &UpdateCashflowRsp{}
 	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
 		return nil, err
 	}

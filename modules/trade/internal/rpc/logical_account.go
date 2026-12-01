@@ -7,12 +7,14 @@ import (
 
 	gonanoid "github.com/matoous/go-nanoid/v2"
 	logicalapp "github.com/mooyang-code/moox/modules/trade/internal/application/logicalaccount"
+	performanceapp "github.com/mooyang-code/moox/modules/trade/internal/application/performance"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
 	tradepb "github.com/mooyang-code/moox/modules/trade/proto/tradegen"
 )
 
 type LogicalAccountServer struct {
 	LogicalAccounts *logicalapp.Service
+	Performance     *performanceapp.Service
 	Store           *store.Store
 	NewID           func() string
 	Now             func() time.Time
@@ -79,6 +81,11 @@ func (h *LogicalAccountServer) GetLogicalAccount(
 			return &tradepb.GetLogicalAccountRsp{RetInfo: errorInfo(summaryErr)}, nil
 		}
 		applyLogicalAccountSummary(pb, summaries[record.LogicalAccountID])
+		perfSummaries, perfErr := h.performanceService().BatchLogicalSummaries(ctx, spaceID, []string{record.LogicalAccountID})
+		if perfErr != nil {
+			return &tradepb.GetLogicalAccountRsp{RetInfo: errorInfo(perfErr)}, nil
+		}
+		applyLogicalAccountPerformance(pb, perfSummaries[record.LogicalAccountID])
 	}
 	return &tradepb.GetLogicalAccountRsp{
 		RetInfo:        errorInfo(err),
@@ -122,10 +129,15 @@ func (h *LogicalAccountServer) ListLogicalAccounts(
 	if summaryErr != nil {
 		return &tradepb.ListLogicalAccountsRsp{RetInfo: errorInfo(summaryErr)}, nil
 	}
+	perfSummaries, perfErr := h.performanceService().BatchLogicalSummaries(ctx, spaceID, ids)
+	if perfErr != nil {
+		return &tradepb.ListLogicalAccountsRsp{RetInfo: errorInfo(perfErr)}, nil
+	}
 	values := make([]*tradepb.LogicalAccount, 0, len(slice))
 	for _, record := range slice {
 		pb := h.logicalAccount(ctx, st, record)
 		applyLogicalAccountSummary(pb, summaries[record.LogicalAccountID])
+		applyLogicalAccountPerformance(pb, perfSummaries[record.LogicalAccountID])
 		values = append(values, pb)
 	}
 	return &tradepb.ListLogicalAccountsRsp{
@@ -380,6 +392,29 @@ func applyLogicalAccountSummary(pb *tradepb.LogicalAccount, summary store.Logica
 	pb.EquityChange_24H = summary.EquityChange24h
 	pb.EquityChangePct_24H = summary.EquityChangePct24h
 	pb.TotalEquity = summary.TotalEquity
+}
+
+func applyLogicalAccountPerformance(pb *tradepb.LogicalAccount, summary performanceapp.ListSummary) {
+	if pb == nil {
+		return
+	}
+	pb.CurrentNav = formatOptionalDecimal(summary.CurrentNAV, 6)
+	pb.Return_1D = formatOptionalDecimal(summary.Return1D, 8)
+	pb.Return_7D = formatOptionalDecimal(summary.Return7D, 8)
+	pb.Return_30D = formatOptionalDecimal(summary.Return30D, 8)
+	pb.ReturnAll = formatOptionalDecimal(summary.ReturnAll, 8)
+	pb.TagIds = summary.TagIDs
+	pb.PendingCashflowCount = summary.PendingCashflowCount
+}
+
+func (h *LogicalAccountServer) performanceService() *performanceapp.Service {
+	if h != nil && h.Performance != nil {
+		return h.Performance
+	}
+	if h == nil || h.Store == nil {
+		return nil
+	}
+	return &performanceapp.Service{Store: h.Store}
 }
 
 func (h *LogicalAccountServer) logicalAccountID() string {

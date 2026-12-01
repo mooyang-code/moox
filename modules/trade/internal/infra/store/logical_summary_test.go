@@ -370,4 +370,13 @@ func TestBatchLogicalAccountSummariesTotalEquity(t *testing.T) {
 	require.Equal(t, "0", *summaries["log-zero"].TotalEquity)
 	require.Nil(t, summaries["log-unsynced"].TotalEquity)
 	require.Nil(t, summaries["log-partial"].TotalEquity, "任一启用成员未同步时返回 nil，避免返回误导性的部分和")
+
+	// 补验证：存在保证金币固定值时，TotalEquity 须加上保证金币固定值（与权益点口径一致）。
+	require.NoError(t, st.Transaction(ctx, func(tx *Tx) error {
+		return tx.SetLogicalAccountFundSettings("s1", "log-sum", `{"margin_coins":{"BTC":"500","ETH":"300"}}`)
+	}))
+	withMargin, err := st.BatchLogicalAccountSummaries(ctx, "s1", []string{"log-sum"}, time.Now())
+	require.NoError(t, err)
+	require.NotNil(t, withMargin["log-sum"].TotalEquity)
+	require.Equal(t, "1000", *withMargin["log-sum"].TotalEquity)
 }
