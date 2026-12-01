@@ -176,9 +176,9 @@ func TestDefaultConfigUsesCentralEventBus(t *testing.T) {
 	}
 }
 
-func TestNewHandlerWithRegistrySupportsDedicatedSCFMetrics(t *testing.T) {
+func TestNewHandlerRegistersReportErrorMetricsWithoutLabels(t *testing.T) {
 	registry := prometheus.NewRegistry()
-	h, err := NewHandlerWithRegistry(validConfig("moox-collector-scf"), registry)
+	h, err := newHandler(validConfig("moox-monitor"), registry, registry)
 	require.NoError(t, err)
 	require.Same(t, registry, h.gatherer)
 	families, err := registry.Gather()

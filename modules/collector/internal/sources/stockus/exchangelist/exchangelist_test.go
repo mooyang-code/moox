@@ -334,7 +334,7 @@ func TestLookupRejectsRowsNotEqualToTotal(t *testing.T) {
 	require.ErrorContains(t, err, "m:105")
 	require.LessOrEqual(t, fake.count(), 3+1, "3 页读完后多读一页空页就结束")
 
-	// 自报的 total 为 0、行数是两个满页（200 行，第三页为空）：cnstock 的翻页规则放行（没有“不满一页”可拒），
+	// 自报的 total 为 0、行数是两个满页（200 行，第三页为空）：stockquote 的翻页规则放行（没有“不满一页”可拒），
 	// 只有 Lookup 自己的 total 检查能拦住；total 判断被去掉时这里会成功返回。
 	var twoPages []string
 	for i := range 200 {

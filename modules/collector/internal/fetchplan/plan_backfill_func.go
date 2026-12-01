@@ -13,7 +13,7 @@ import (
 
 	"github.com/mooyang-code/moox/modules/collector/internal/cloud"
 	"github.com/mooyang-code/moox/modules/collector/internal/marketfetch"
-	"github.com/mooyang-code/moox/packages/cloudprovider/tencent"
+	"github.com/mooyang-code/moox/packages/tencentenv"
 )
 
 // errBackfillFunctionPending 表示补采函数还在创建或升级：调用方稍后重试。
@@ -94,7 +94,7 @@ func (r *PlanReconciler) backfillSpec(ref cloud.FunctionRef, access map[string]s
 	if err := network.Check(); err != nil {
 		return cloud.FunctionSpec{}, fmt.Errorf("region %s: %w", ref.Region, err)
 	}
-	environment := map[string]string{"MOOX_MARKET_FETCH_MODE": "backfill", "MOOX_FETCH_TIMEOUT_SECONDS": strconv.Itoa(tencent.CollectorTimerTimeoutSeconds)}
+	environment := map[string]string{"MOOX_MARKET_FETCH_MODE": "backfill", "MOOX_FETCH_TIMEOUT_SECONDS": strconv.Itoa(tencentenv.CollectorTimerTimeoutSeconds)}
 	for _, key := range []string{"MOOX_ENTRY_ADDRESS", "MOOX_ENTRY_HOST", "MOOX_CALLER", "MOOX_CALLER_KEY_ID", "MOOX_CALLER_KEY"} {
 		if value, ok := access[key]; ok {
 			environment[key] = value
@@ -107,7 +107,7 @@ func (r *PlanReconciler) backfillSpec(ref cloud.FunctionRef, access map[string]s
 	}
 	memory := r.memoryMB()
 	return cloud.FunctionSpec{
-		Ref: ref, Environment: environment, MemoryMB: int64(memory), TimeoutS: tencent.CollectorTimerTimeoutSeconds,
+		Ref: ref, Environment: environment, MemoryMB: int64(memory), TimeoutS: tencentenv.CollectorTimerTimeoutSeconds,
 		VPCID: network.VPCID, SubnetID: network.SubnetID, ReservedMem: int64(r.BackfillReservedConcurrency() * memory),
 	}, nil
 }

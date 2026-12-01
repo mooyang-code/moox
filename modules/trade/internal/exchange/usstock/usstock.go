@@ -11,7 +11,7 @@ import (
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange/stockfeed"
-	"github.com/mooyang-code/moox/packages/cnstock"
+	"github.com/mooyang-code/moox/packages/stockquote"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -42,9 +42,9 @@ func NewMarket(client *http.Client, seed stockfeed.Seed) (*stockfeed.Market, err
 	if err != nil {
 		return nil, err
 	}
-	tencent := cnstock.TencentClient{HTTPClient: client}
+	tencent := stockquote.TencentClient{HTTPClient: client}
 	market := NewMarketFrom(tencent.SnapshotUS, tencent.USExchangeCodes, func(ctx context.Context) ([]string, error) {
-		return cnstock.SP500Constituents(ctx, client, "")
+		return stockquote.SP500Constituents(ctx, client, "")
 	}, seed)
 	market.RefreshLocation = newYork
 	return market, nil
@@ -53,7 +53,7 @@ func NewMarket(client *http.Client, seed stockfeed.Seed) (*stockfeed.Market, err
 // NewMarketFrom 用给定的快照、交易所后缀和成分来源构造美股公共行情（NewMarket 用腾讯和 datahub；测试换成替身）。
 //
 // 腾讯美股快照没有盘口（买一卖一为 0），按现价撮合；行情时间比请求时刻落后约 8～13 秒，超过撮合、估值的 10 秒上限，
-// 报价时间改按取到快照的时刻算（见 stockfeed.Market 的两个开关和 cnstock 的字段说明）。
+// 报价时间改按取到快照的时刻算（见 stockfeed.Market 的两个开关和 stockquote 的字段说明）。
 func NewMarketFrom(quotes stockfeed.QuoteSource, exchanges ExchangeSource, constituents ConstituentSource, seed stockfeed.Seed) *stockfeed.Market {
 	market := &stockfeed.Market{Exchange: exchange.ExchangeUSStock, Label: "美股", FillEmptyBook: true, QuoteTimeIsLastTrade: true, Quotes: quotes, Seed: seed}
 	market.List = func(ctx context.Context) ([]exchange.Instrument, error) {
@@ -88,7 +88,7 @@ func listInstruments(ctx context.Context, exchanges ExchangeSource, constituents
 	var missing []string
 	for _, code := range codes {
 		raw, found := resolved[code]
-		instrumentID, ok := cnstock.USInstrumentIDFromTencent(raw)
+		instrumentID, ok := stockquote.USInstrumentIDFromTencent(raw)
 		if !found || !ok {
 			missing = append(missing, code+"（腾讯："+raw+"）")
 			continue

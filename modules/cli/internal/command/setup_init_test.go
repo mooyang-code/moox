@@ -16,7 +16,8 @@ import (
 
 	"github.com/mooyang-code/moox/modules/cli/internal/rpcclient"
 	setupclient "github.com/mooyang-code/moox/modules/cli/internal/setup/client"
-	"github.com/mooyang-code/moox/packages/cloudprovider/tencent"
+	"github.com/mooyang-code/moox/packages/tencentcls"
+	"github.com/mooyang-code/moox/packages/tencentenv"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -325,12 +326,12 @@ func (f *fakeMonitorChannels) Forward(context.Context, string, string, int, []by
 func (f *fakeMonitorChannels) Close() error { return nil }
 
 func TestProvisionSetupCLSReportsReadyAndNeverBlocksInit(t *testing.T) {
-	ready := provisionSetupCLS(context.Background(), clsAccountSource{}, func(string, string) (tencent.CLSAPI, error) { return clsReadyAPI{}, nil }, "", 0)
+	ready := provisionSetupCLS(context.Background(), clsAccountSource{}, func(string, string) (tencentcls.API, error) { return clsReadyAPI{}, nil }, "", 0)
 	require.Equal(t, "ready", ready.Status)
 	require.Equal(t, "topic-1", ready.TopicID)
 	require.True(t, ready.IndexFieldsChanged)
 
-	failed := provisionSetupCLS(context.Background(), clsAccountSource{}, func(string, string) (tencent.CLSAPI, error) { return nil, errors.New("boom SecretKey=leak") }, "", 0)
+	failed := provisionSetupCLS(context.Background(), clsAccountSource{}, func(string, string) (tencentcls.API, error) { return nil, errors.New("boom SecretKey=leak") }, "", 0)
 	require.Equal(t, "failed", failed.Status)
 	require.NotContains(t, failed.Warning, "leak")
 }
@@ -349,19 +350,19 @@ type clsReadyAPI struct{}
 
 func (clsReadyAPI) GetService(context.Context) (bool, error)    { return true, nil }
 func (clsReadyAPI) OpenService(context.Context) (string, error) { return "", nil }
-func (clsReadyAPI) FindLogset(context.Context, string) (tencent.CLSLogset, bool, error) {
-	return tencent.CLSLogset{ID: "logset-1"}, true, nil
+func (clsReadyAPI) FindLogset(context.Context, string) (tencentcls.Logset, bool, error) {
+	return tencentcls.Logset{ID: "logset-1"}, true, nil
 }
-func (clsReadyAPI) CreateLogset(context.Context, string) (tencent.CLSLogset, string, error) {
-	return tencent.CLSLogset{}, "", nil
+func (clsReadyAPI) CreateLogset(context.Context, string) (tencentcls.Logset, string, error) {
+	return tencentcls.Logset{}, "", nil
 }
-func (clsReadyAPI) FindTopic(context.Context, string, string) (tencent.CLSTopic, bool, error) {
-	return tencent.CLSTopic{ID: "topic-1", LogsetID: "logset-1", IndexEnabled: true}, true, nil
+func (clsReadyAPI) FindTopic(context.Context, string, string) (tencentcls.Topic, bool, error) {
+	return tencentcls.Topic{ID: "topic-1", LogsetID: "logset-1", IndexEnabled: true}, true, nil
 }
-func (clsReadyAPI) CreateTopic(context.Context, tencent.CLSCreateTopicOptions) (tencent.CLSTopic, string, error) {
-	return tencent.CLSTopic{}, "", nil
+func (clsReadyAPI) CreateTopic(context.Context, tencentcls.CreateTopicOptions) (tencentcls.Topic, string, error) {
+	return tencentcls.Topic{}, "", nil
 }
 func (clsReadyAPI) CreateIndex(context.Context, string) (string, error) { return "", nil }
-func (clsReadyAPI) EnsureIndexFields(context.Context, string, []tencent.CLSIndexField) (bool, string, error) {
+func (clsReadyAPI) EnsureIndexFields(context.Context, string, []tencentenv.CLSIndexField) (bool, string, error) {
 	return true, "r", nil
 }

@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	cloudtencent "github.com/mooyang-code/moox/packages/cloudprovider/tencent"
+	cloudtencent "github.com/mooyang-code/moox/modules/cli/internal/tencentcloud"
 	"github.com/spf13/cobra"
 )
 

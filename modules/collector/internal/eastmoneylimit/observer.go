@@ -1,6 +1,6 @@
-// Package eastmoneylimit 把 packages/cnstock 里东方财富限流器的事件接到 Collector 的日志、指标和关注项。
+// Package eastmoneylimit 把 packages/stockquote 里东方财富限流器的事件接到 Collector 的日志、指标和关注项。
 //
-// 限流器本身（令牌桶、并发上限、按主机的冷却）在 packages/cnstock，那里不依赖日志与指标库；
+// 限流器本身（令牌桶、并发上限、按主机的冷却）在 packages/stockquote，那里不依赖日志与指标库；
 // 这里实现它的观察者：每个事件记一条日志，更新 moox_collector_eastmoney_* 指标；
 // 只有标的列表同步用到的两个主机（push2、push2test）都在冷却、同步真的做不了时，才上报关注项 eastmoney_cooling_down。
 // push2 单独冷却时 FetchClist 会回退到 push2test，同步照常，只记日志和指标，不告警。
@@ -12,7 +12,7 @@ import (
 	"sync"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/attention"
-	"github.com/mooyang-code/moox/packages/cnstock"
+	"github.com/mooyang-code/moox/packages/stockquote"
 	"github.com/prometheus/client_golang/prometheus"
 	"trpc.group/trpc-go/trpc-go/log"
 )
@@ -31,7 +31,7 @@ const (
 // attentionSource 是关注项合并时的来源名。
 const attentionSource = "eastmoney_limit"
 
-// Observer 实现 cnstock.LimitObserver：日志、指标与关注项。
+// Observer 实现 stockquote.LimitObserver：日志、指标与关注项。
 type Observer struct {
 	requests  *prometheus.CounterVec
 	rejected  *prometheus.CounterVec
@@ -93,21 +93,21 @@ func hostLabel(host string) string {
 }
 
 var reasonText = map[string]string{
-	cnstock.ReasonTransportFailure: "连续传输层失败",
-	cnstock.ReasonRateLimited:      "HTTP 429",
-	cnstock.ReasonForbidden:        "HTTP 403",
+	stockquote.ReasonTransportFailure: "连续传输层失败",
+	stockquote.ReasonRateLimited:      "HTTP 429",
+	stockquote.ReasonForbidden:        "HTTP 403",
 }
 
 // Observe 处理限流器的一个事件；并发安全、不阻塞。
-func (o *Observer) Observe(event cnstock.LimitEvent) {
+func (o *Observer) Observe(event stockquote.LimitEvent) {
 	host := hostLabel(event.Host)
 	switch event.Kind {
-	case cnstock.EventSent:
+	case stockquote.EventSent:
 		o.requests.WithLabelValues(host).Inc()
 		o.wait.WithLabelValues(host).Observe(event.Wait.Seconds())
-	case cnstock.EventRejected:
+	case stockquote.EventRejected:
 		o.rejected.WithLabelValues(host).Inc()
-	case cnstock.EventCooldownStarted:
+	case stockquote.EventCooldownStarted:
 		o.cooldowns.WithLabelValues(host).Inc()
 		o.cooling.WithLabelValues(host).Set(1)
 		reason := reasonText[event.Reason]
@@ -120,9 +120,9 @@ func (o *Observer) Observe(event cnstock.LimitEvent) {
 		}
 		log.Warnf("东方财富限流：%s 进入冷却 %s（第 %d 次，%s）；冷却期间不发请求，结束后放一个探测请求", event.Host, event.Cooldown, event.Level, detail)
 		o.setCooling(event.Host, true)
-	case cnstock.EventProbe:
+	case stockquote.EventProbe:
 		log.Infof("东方财富限流：%s 冷却结束，放出一个探测请求（冷却第 %d 次）", event.Host, event.Level)
-	case cnstock.EventRecovered:
+	case stockquote.EventRecovered:
 		o.cooling.WithLabelValues(host).Set(0)
 		log.Infof("东方财富限流：%s 探测成功，已恢复", event.Host)
 		o.setCooling(event.Host, false)

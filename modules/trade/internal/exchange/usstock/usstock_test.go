@@ -9,7 +9,7 @@ import (
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange/stockfeed"
 	"github.com/mooyang-code/moox/modules/trade/internal/execution"
-	"github.com/mooyang-code/moox/packages/cnstock"
+	"github.com/mooyang-code/moox/packages/stockquote"
 	"github.com/stretchr/testify/require"
 )
 
@@ -118,8 +118,8 @@ func TestListInstrumentsFailsWithoutAnyExchange(t *testing.T) {
 	require.ErrorIs(t, err, stockfeed.ErrListPending)
 	require.ErrorContains(t, err, "美股标的列表还没有加载完")
 
-	failing := NewMarketFrom(nil, nil, func(context.Context) ([]string, error) { return nil, cnstock.ErrTimeout }, nil)
-	require.True(t, errors.Is(failing.RefreshList(context.Background()), cnstock.ErrTimeout))
+	failing := NewMarketFrom(nil, nil, func(context.Context) ([]string, error) { return nil, stockquote.ErrTimeout }, nil)
+	require.True(t, errors.Is(failing.RefreshList(context.Background()), stockquote.ErrTimeout))
 }
 
 func TestMarketIsUSStockWithFilledBook(t *testing.T) {
@@ -138,14 +138,14 @@ func TestQuoteUsesFetchTimeAndLastPrice(t *testing.T) {
 	require.NoError(t, err)
 	exchanges := catalog{exchange.ExchangeUSStock: {Exchange: exchange.ExchangeUSStock, Session: session}}
 	now := nyt("2026-11-30 11:22:32")
-	quotes := func(_ context.Context, ids []string) (map[string]cnstock.Quote, error) {
-		result := map[string]cnstock.Quote{}
+	quotes := func(_ context.Context, ids []string) (map[string]stockquote.Quote, error) {
+		result := map[string]stockquote.Quote{}
 		for _, id := range ids {
 			switch id {
 			case "AAPL.XNAS":
-				result[id] = cnstock.Quote{InstrumentID: id, Last: "354.67", PrevClose: "358.54", Time: now.Add(-13 * time.Second)}
+				result[id] = stockquote.Quote{InstrumentID: id, Last: "354.67", PrevClose: "358.54", Time: now.Add(-13 * time.Second)}
 			case "IPFX.XNAS":
-				result[id] = cnstock.Quote{InstrumentID: id, Last: "10.15", PrevClose: "10.15", Time: nyt("2026-11-30 09:30:00"), Halted: true}
+				result[id] = stockquote.Quote{InstrumentID: id, Last: "10.15", PrevClose: "10.15", Time: nyt("2026-11-30 09:30:00"), Halted: true}
 			}
 		}
 		return result, nil
