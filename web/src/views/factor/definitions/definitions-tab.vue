@@ -28,12 +28,12 @@
             <a-option value="idle">未使用（{{ counts.idle }}）</a-option>
           </a-select>
         </div>
-        <a-button type="primary" :disabled="!spaceId" @click="commitSearch">
+        <a-button type="primary" @click="commitSearch">
           <template #icon><icon-search /></template>查询
         </a-button>
       </div>
       <div class="toolbar-actions">
-        <a-button type="primary" status="success" :disabled="!spaceId" @click="createFactor">
+        <a-button type="primary" status="success" @click="createFactor">
           <template #icon><icon-plus /></template>新建因子
         </a-button>
       </div>
@@ -357,12 +357,12 @@ watch(
 
 watch(
   () => props.spaceId,
-  next => {
+  () => {
     selectedKeys.value = [];
     pagination.current = 1;
     items.value = [];
     loadError.value = "";
-    if (next) void load();
+    void load();
   },
   { immediate: true }
 );

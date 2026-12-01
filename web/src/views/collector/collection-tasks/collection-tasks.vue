@@ -120,7 +120,7 @@
       </div>
     </a-spin>
 
-    <TaskEditorDrawer v-model:visible="editorVisible" :request="editorRequest" @saved="getTaskList" />
+    <TaskEditorDrawer v-model:visible="editorVisible" :request="editorRequest" @saved="refreshTasksAndCatalog" />
 
     <TaskDetailDrawer
       v-model:visible="detailVisible"
@@ -390,6 +390,10 @@ async function getTaskList() {
   }
 }
 
+async function refreshTasksAndCatalog() {
+  await Promise.all([getTaskList(), catalog.loadSourceTasks()]);
+}
+
 function search() {
   pagination.current = 1;
   syncListQuery();
@@ -446,7 +450,7 @@ async function handleEnableChange(record: CollectionTaskRecord, enabled: boolean
       });
     }
     Message.success("状态更新成功");
-    await getTaskList();
+    await refreshTasksAndCatalog();
   } catch (error) {
     Message.error(error instanceof Error ? error.message : "状态更新失败");
   } finally {
@@ -536,7 +540,7 @@ async function handleDeleteOk(): Promise<boolean> {
     });
     Message.success(deleteResultData.value ? "任务及结果数据已删除" : "任务已删除，结果数据已保留");
     deleteVisible.value = false;
-    await getTaskList();
+    await refreshTasksAndCatalog();
     return true;
   } catch (error) {
     Message.error(error instanceof Error ? error.message : "删除任务失败");

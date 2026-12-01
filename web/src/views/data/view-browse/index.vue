@@ -114,6 +114,7 @@ import { listAllDatasetColumns } from "@/api/storage/metadata";
 import {
   getViewState,
   isViewNotFoundError,
+  isViewNotReadyError,
   queryTimeSeriesRows,
   searchRecordRows,
   type GetViewStateRsp
@@ -219,13 +220,9 @@ const lastRowsReadAt = ref("");
 const queryError = ref("");
 const queryErrorIsPreparing = ref(false);
 const viewIndexPreparing = computed(() => queryErrorIsPreparing.value);
-function isViewIndexNotReadyError(value: string) {
-  return /view index .* is not prepared: view index not ready/i.test(value);
-}
-
 function viewQueryErrorMessage(error: unknown, fallback: string) {
   const message = error instanceof Error ? error.message : fallback;
-  queryErrorIsPreparing.value = isViewIndexNotReadyError(message);
+  queryErrorIsPreparing.value = isViewNotReadyError(error);
   return queryErrorIsPreparing.value ? "查询索引创建中，就绪后请刷新查看。" : message;
 }
 

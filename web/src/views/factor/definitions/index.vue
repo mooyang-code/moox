@@ -1,38 +1,36 @@
 <template>
   <div class="moox-page definitions-page">
     <div class="moox-inner definitions-inner">
-      <a-alert v-if="!spaceId" type="warning" show-icon>请先在顶部选择空间</a-alert>
-      <template v-else>
-        <PageTitleTabs :model-value="activeTab" :items="tabs" aria-label="因子定义" @change="onTabChange" />
-        <section class="definitions-content">
-          <keep-alive>
-            <DefinitionsTab
-              v-if="activeTab === 'definitions'"
-              :space-id="spaceId"
-              :categories="categories"
-              :tasks="store.tasks"
-              :task-label-of="store.taskLabel"
-              @categories-changed="loadCategories"
-              @tasks-changed="reloadTasks"
-              @open-detail="openDetail"
-              @open-task="openTask"
-            />
-            <OutputFieldsTab
-              v-else
-              :space-id="spaceId"
-              :tasks="store.tasks"
-              :tasks-ready="store.isLoadedFor(spaceId)"
-              :categories="categories"
-              :loading="store.loading"
-              :load-error="store.loadError"
-              :task-label-of="store.taskLabel"
-              @open-detail="openDetail"
-              @open-task="openTask"
-              @retry-tasks="retryTasks"
-            />
-          </keep-alive>
-        </section>
-      </template>
+      <PageTitleTabs :model-value="activeTab" :items="tabs" aria-label="因子定义" @change="onTabChange" />
+      <section class="definitions-content">
+        <keep-alive>
+          <DefinitionsTab
+            v-if="activeTab === 'definitions'"
+            :space-id="spaceId"
+            :categories="categories"
+            :tasks="store.tasks"
+            :task-label-of="store.taskLabel"
+            @categories-changed="loadCategories"
+            @tasks-changed="reloadTasks"
+            @open-detail="openDetail"
+            @open-task="openTask"
+          />
+          <OutputFieldsTab
+            v-else-if="spaceId"
+            :space-id="spaceId"
+            :tasks="store.tasks"
+            :tasks-ready="store.isLoadedFor(spaceId)"
+            :categories="categories"
+            :loading="store.loading"
+            :load-error="store.loadError"
+            :task-label-of="store.taskLabel"
+            @open-detail="openDetail"
+            @open-task="openTask"
+            @retry-tasks="retryTasks"
+          />
+        </keep-alive>
+        <a-alert v-if="activeTab === 'fields' && !spaceId" type="warning" show-icon>请先在顶部选择空间</a-alert>
+      </section>
 
       <FactorDetailDrawer
         :factor-id="detailId"
@@ -110,6 +108,7 @@ async function loadCategories() {
 }
 
 function reloadTasks() {
+  if (!spaceId.value) return;
   void store.reload({ silent: true });
 }
 
@@ -142,12 +141,11 @@ function retryTasks() {
   void store.reload({ silent: false });
 }
 
-// 切空间时加载分类，并清掉旧空间专属的 URL 筛选，保持当前页签。
+// 分类是全局的：无空间时照常加载；切空间时清掉旧空间专属的 URL 筛选，保持当前页签。
 watch(
   spaceId,
   (next, previous) => {
-    if (next) void loadCategories();
-    else categories.value = [];
+    if (previous === undefined) void loadCategories();
     if (!previous || next === previous || route.path !== "/factor/definitions") return;
     const query: Record<string, string> = activeTab.value === "fields" ? { tab: "fields" } : {};
     void router.replace({ path: route.path, query });

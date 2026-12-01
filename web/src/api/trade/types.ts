@@ -1,11 +1,7 @@
 import type { Page, PageResult } from "@/api/page";
+import type { RetInfo } from "@/api/ret-info";
 
-export type { Page, PageResult };
-
-export interface RetInfo {
-  code: number | string;
-  msg: string;
-}
+export type { Page, PageResult, RetInfo };
 
 /** 交易所：binance 币安、okx OKX、ashare A 股、hkex 港股、usstock 美股（接口里的小写文本） */
 export type Exchange = "binance" | "okx" | "ashare" | "hkex" | "usstock";

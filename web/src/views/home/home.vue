@@ -273,7 +273,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
 import { useRouter } from "vue-router";
 import { listActivityLogs, type ActivityLogItem } from "@/api/admin/activity";
 import { call } from "@/api/http";
-import { getCollectorStatus, type HistorySeed } from "@/api/collector/runtime-status";
+import { getCollectorStatus, listHistorySeeds, type HistorySeed } from "@/api/collector/runtime-status";
 import { listFactorTasks } from "@/api/factor";
 import type { FactorTaskInfo } from "@/api/factor/types";
 import { monitorApi, type HealthOverview } from "@/api/monitor";
@@ -360,7 +360,7 @@ const activityLoaded = ref(false);
 const liveErrors = reactive({ factor: "", strategy: "", activity: "" });
 const failedCount = computed(() => Object.values(liveErrors).filter(Boolean).length);
 const liveLoadGate = createLatestRequestGuard();
-// 各空间的历史补齐记录：逐个空间读取，读不到的空间不显示这一行，不影响首页其他内容。
+// 各空间的历史补齐记录：单次轻量查询全部空间，读不到时不显示这一行，不影响首页其他内容。
 const seedsBySpace = ref<Record<string, HistorySeed[]>>({});
 const seedLines = computed(() =>
   Object.entries(seedsBySpace.value).flatMap(([spaceId, seeds]) => {
@@ -594,14 +594,15 @@ async function loadLive() {
 }
 
 async function loadSeeds(isCurrent: () => boolean) {
-  const ids = new Set([...(spaceStore.spaces || []).map(item => item.space_id), selectedSpaceId.value].filter(Boolean));
-  const settled = await Promise.allSettled([...ids].map(id => getCollectorStatus(id, { spaceId: id })));
+  // 网关对 collector/ListHistorySeeds 在带当前 X-Space-Id 头且请求体 space_id 为空时直接放行并查全空间。
+  const rsp = await listHistorySeeds({});
   if (!isCurrent()) return;
   const next: Record<string, HistorySeed[]> = {};
-  [...ids].forEach((id, index) => {
-    const result = settled[index];
-    if (result.status === "fulfilled" && result.value.history_seeds?.length) next[id] = result.value.history_seeds;
-  });
+  for (const seed of rsp.seeds || []) {
+    const spaceId = seed.space_id || selectedSpaceId.value;
+    if (!spaceId) continue;
+    (next[spaceId] ??= []).push(seed);
+  }
   seedsBySpace.value = next;
 }
 
