@@ -58,7 +58,7 @@ func (s *Service) CreateTask(ctx context.Context, in domain.FactorTask) (domain.
 		return domain.FactorTask{}, errors.New("factor store and Storage metadata are required")
 	}
 	if strings.TrimSpace(in.Freq) == "" {
-		return domain.FactorTask{}, errors.New("freq is required")
+		return domain.FactorTask{}, domain.Invalid(errors.New("freq is required"))
 	}
 	in.SpaceID = strings.TrimSpace(in.SpaceID)
 	in.Name = strings.TrimSpace(in.Name)
@@ -82,14 +82,14 @@ func (s *Service) CreateTask(ctx context.Context, in domain.FactorTask) (domain.
 		in.Status = domain.TaskStatusPending
 	}
 	if in.Status != domain.TaskStatusPending {
-		return domain.FactorTask{}, errors.New("new factor tasks must start pending")
+		return domain.FactorTask{}, domain.Invalid(errors.New("new factor tasks must start pending"))
 	}
 	if err := domain.ValidateTask(in); err != nil {
-		return domain.FactorTask{}, err
+		return domain.FactorTask{}, domain.Invalid(err)
 	}
 	// 不支持的空间、空间的交易时段整除不了的频率在创建时就拒绝，避免出现永远无法启用的计算任务。
 	if _, err := periodclock.AxisFor(in.SpaceID, in.Freq); err != nil {
-		return domain.FactorTask{}, err
+		return domain.FactorTask{}, domain.Invalid(err)
 	}
 	unlock, err := s.locks.LockContext(ctx, in.TaskID)
 	if err != nil {
@@ -141,13 +141,13 @@ func (s *Service) SetTaskStatus(ctx context.Context, taskID, status string) (dom
 		return domain.FactorTask{}, err
 	}
 	if status != domain.TaskStatusEnabled && status != domain.TaskStatusDisabled {
-		return domain.FactorTask{}, fmt.Errorf("status must be %q or %q", domain.TaskStatusEnabled, domain.TaskStatusDisabled)
+		return domain.FactorTask{}, domain.Invalidf("status must be %q or %q", domain.TaskStatusEnabled, domain.TaskStatusDisabled)
 	}
 	if task.Status == status {
 		return task, nil
 	}
 	if task.Status == domain.TaskStatusPending {
-		return domain.FactorTask{}, errors.New("pending factor task cannot be toggled")
+		return domain.FactorTask{}, fmt.Errorf("%w: pending factor task cannot be toggled", store.ErrConflict)
 	}
 	if status == domain.TaskStatusEnabled {
 		enabled, err := s.db.ListMembers(ctx, task.TaskID, domain.MemberStatusEnabled)
@@ -177,7 +177,7 @@ func (s *Service) SetTaskStatus(ctx context.Context, taskID, status string) (dom
 func (s *Service) BindTask(ctx context.Context, taskID, instanceID string) (domain.FactorTask, error) {
 	taskID, instanceID = strings.TrimSpace(taskID), strings.TrimSpace(instanceID)
 	if taskID == "" || instanceID == "" {
-		return domain.FactorTask{}, errors.New("task_id and instance_id are required")
+		return domain.FactorTask{}, domain.Invalid(errors.New("task_id and instance_id are required"))
 	}
 	unlock, err := s.locks.LockContext(ctx, taskID)
 	if err != nil {
@@ -195,7 +195,7 @@ func (s *Service) BindTask(ctx context.Context, taskID, instanceID string) (doma
 		return domain.FactorTask{}, fmt.Errorf("%w: factor task %q is already bound to another strategy instance", store.ErrConflict, taskID)
 	}
 	if task.Status == domain.TaskStatusPending {
-		return domain.FactorTask{}, errors.New("factor task is not ready")
+		return domain.FactorTask{}, fmt.Errorf("%w: factor task is not ready", store.ErrConflict)
 	}
 	members, err := s.db.ListMembers(ctx, taskID, "")
 	if err != nil {
@@ -206,12 +206,12 @@ func (s *Service) BindTask(ctx context.Context, taskID, instanceID string) (doma
 		hasVar = hasVar || member.Kind == domain.MemberKindVar
 	}
 	if !hasVar {
-		return domain.FactorTask{}, fmt.Errorf("因子任务 %s 没有可变成员，不需要关联：只有声明了 factor_params 的实例才关联任务，其余实例直接读任务的列", taskID)
+		return domain.FactorTask{}, domain.Invalidf("因子任务 %s 没有可变成员，不需要关联：只有声明了 factor_params 的实例才关联任务，其余实例直接读任务的列", taskID)
 	}
 	return s.db.BindTask(ctx, taskID, instanceID)
 }
 
-// DeleteTask 删除没有成员、也没有关联策略实例的已停用任务。purge 为 true 时先删结果数据集、再删数据库记录；
+// DeleteTask 删除没有成员、没有活跃补算、也没有关联策略实例的已停用任务。purge 为 true 时先删结果数据集、再删数据库记录；
 // Storage 删除数据集对"已不存在"幂等，所以两步都可以重试，不需要持久化删除意图。
 func (s *Service) DeleteTask(ctx context.Context, taskID string, purge bool) error {
 	taskID = strings.TrimSpace(taskID)
@@ -228,14 +228,17 @@ func (s *Service) DeleteTask(ctx context.Context, taskID string, purge bool) err
 		return fmt.Errorf("%w: factor task %q is bound to strategy instance %q and cannot be deleted", store.ErrConflict, taskID, task.BoundInstanceID)
 	}
 	if task.Status != domain.TaskStatusDisabled {
-		return errors.New("factor task must be disabled before deletion")
+		return fmt.Errorf("%w: factor task must be disabled before deletion", store.ErrConflict)
+	}
+	if err := s.requireNoActiveRecalc(ctx, taskID); err != nil {
+		return err
 	}
 	memberCount, err := s.db.CountMembers(ctx, taskID)
 	if err != nil {
 		return err
 	}
 	if memberCount != 0 {
-		return errors.New("factor task must not contain members before deletion")
+		return fmt.Errorf("%w: factor task must not contain members before deletion", store.ErrConflict)
 	}
 	if purge {
 		if s.metadata == nil {
@@ -428,6 +431,11 @@ func requireBoundTo(task domain.FactorTask, instanceID string) error {
 	}
 }
 
+// GetTaskMeta 只读任务记录本身，不加载成员也不编译成员表达式。
+func (s *Service) GetTaskMeta(ctx context.Context, taskID string) (domain.FactorTask, error) {
+	return s.db.GetTask(ctx, taskID)
+}
+
 // GetTask returns a factor task with all of its members (any status) and their definitions.
 func (s *Service) GetTask(ctx context.Context, taskID string) (domain.FactorTask, []domain.TaskMember, error) {
 	set, err := s.db.GetTask(ctx, taskID)
@@ -456,7 +464,7 @@ func (s *Service) CreateFactor(ctx context.Context, in domain.FactorDef) (domain
 	}
 	factor, err := domain.NormalizeFactorDefinition(in)
 	if err != nil {
-		return domain.FactorDef{}, err
+		return domain.FactorDef{}, domain.Invalid(err)
 	}
 	unlock, err := s.locks.LockFactorContext(ctx, factor.FactorID)
 	if err != nil {
@@ -485,7 +493,7 @@ func (s *Service) UpdateFactor(ctx context.Context, in domain.FactorDef) (domain
 	}
 	factor, err := domain.NormalizeFactorDefinition(in)
 	if err != nil {
-		return domain.FactorDef{}, err
+		return domain.FactorDef{}, domain.Invalid(err)
 	}
 	unlockFactor, err := s.locks.LockFactorContext(ctx, factor.FactorID)
 	if err != nil {
@@ -537,7 +545,7 @@ func (s *Service) UpdateFactor(ctx context.Context, in domain.FactorDef) (domain
 			return domain.FactorDef{}, err
 		}
 		if err := domain.CheckMemberParams(factor, member.Params); err != nil {
-			return domain.FactorDef{}, fmt.Errorf("factor task %q member %q 的参数不再合法：%w", usage.TaskID, usage.MemberKey, err)
+			return domain.FactorDef{}, domain.Invalidf("factor task %q member %q 的参数不再合法：%w", usage.TaskID, usage.MemberKey, err)
 		}
 		if _, err := s.validateMembership(ctx, task, domain.MemberDef{Key: usage.MemberKey, Factor: factor, Kind: member.Kind, Params: member.Params}); err != nil {
 			return domain.FactorDef{}, fmt.Errorf("factor task %q member %q: %w", usage.TaskID, usage.MemberKey, err)
@@ -629,7 +637,7 @@ func (s *Service) AddTaskMember(ctx context.Context, taskID, factorID, kind stri
 		status = domain.MemberStatusDisabled
 	}
 	if status != domain.MemberStatusDisabled && status != domain.MemberStatusEnabled {
-		return domain.TaskMember{}, fmt.Errorf("成员状态 %q 不合法：只能是 %s 或 %s", status, domain.MemberStatusDisabled, domain.MemberStatusEnabled)
+		return domain.TaskMember{}, domain.Invalidf("成员状态 %q 不合法：只能是 %s 或 %s", status, domain.MemberStatusDisabled, domain.MemberStatusEnabled)
 	}
 	unlock, err := s.lockMemberContext(ctx, taskID, factorID)
 	if err != nil {
@@ -697,18 +705,18 @@ func (s *Service) AddTaskMember(ctx context.Context, taskID, factorID, kind stri
 // newMemberDef 按类型和参数构造成员：补全参数、推导成员键。
 func newMemberDef(factor domain.FactorDef, kind string, params map[string]float64) (domain.MemberDef, error) {
 	if kind != domain.MemberKindFixed && kind != domain.MemberKindVar {
-		return domain.MemberDef{}, fmt.Errorf("成员类型 %q 不合法：只能是 %s 或 %s", kind, domain.MemberKindFixed, domain.MemberKindVar)
+		return domain.MemberDef{}, domain.Invalidf("成员类型 %q 不合法：只能是 %s 或 %s", kind, domain.MemberKindFixed, domain.MemberKindVar)
 	}
 	full, err := domain.ResolveMemberParams(factor, params)
 	if err != nil {
-		return domain.MemberDef{}, err
+		return domain.MemberDef{}, domain.Invalid(err)
 	}
 	if kind == domain.MemberKindVar && len(full) == 0 {
-		return domain.MemberDef{}, fmt.Errorf("因子 %s 没有可调参数，不能作为可变成员", factor.FactorID)
+		return domain.MemberDef{}, domain.Invalidf("因子 %s 没有可调参数，不能作为可变成员", factor.FactorID)
 	}
 	key, err := domain.DeriveMemberKey(factor, kind, full)
 	if err != nil {
-		return domain.MemberDef{}, err
+		return domain.MemberDef{}, domain.Invalid(err)
 	}
 	return domain.MemberDef{Key: key, Factor: factor, Kind: kind, Params: full}, nil
 }
@@ -731,8 +739,8 @@ func (s *Service) checkReaddConsistent(ctx context.Context, task domain.FactorTa
 		}
 		if existing.Attributes["member_kind"] != want.Attributes["member_kind"] ||
 			existing.Attributes["factor_params"] != want.Attributes["factor_params"] {
-			return fmt.Errorf("结果列 %q 的旧元数据（member_kind=%q，factor_params=%q）与本次成员不一致，不能重新加入",
-				existing.ColumnName, existing.Attributes["member_kind"], existing.Attributes["factor_params"])
+			return fmt.Errorf("%w: 结果列 %q 的旧元数据（member_kind=%q，factor_params=%q）与本次成员不一致，不能重新加入",
+				store.ErrConflict, existing.ColumnName, existing.Attributes["member_kind"], existing.Attributes["factor_params"])
 		}
 	}
 	return nil
@@ -764,7 +772,7 @@ func (s *Service) SetTaskMemberStatus(ctx context.Context, taskID, memberKey, st
 		return domain.TaskMember{}, err
 	}
 	if status != domain.MemberStatusEnabled && status != domain.MemberStatusDisabled {
-		return domain.TaskMember{}, fmt.Errorf("status must be %q or %q", domain.MemberStatusEnabled, domain.MemberStatusDisabled)
+		return domain.TaskMember{}, domain.Invalidf("status must be %q or %q", domain.MemberStatusEnabled, domain.MemberStatusDisabled)
 	}
 	member, err := s.db.GetMember(ctx, taskID, memberKey)
 	if err != nil {
@@ -785,7 +793,7 @@ func (s *Service) SetTaskMemberStatus(ctx context.Context, taskID, memberKey, st
 		return s.reloadMember(ctx, taskID, memberKey, factor)
 	}
 	if task.Status == domain.TaskStatusPending {
-		return domain.TaskMember{}, errors.New("factor task is not ready")
+		return domain.TaskMember{}, fmt.Errorf("%w: factor task is not ready", store.ErrConflict)
 	}
 	// Definitions may have been edited and source columns may have changed while
 	// the member was disabled, so enabling repeats the full membership checks.
@@ -889,7 +897,7 @@ func (s *Service) validateMembership(ctx context.Context, set domain.FactorTask,
 		}
 	}
 	if err := domain.ValidateMembership(set, member, sourceColumns(columns), siblings, origins); err != nil {
-		return nil, err
+		return nil, domain.Invalid(err)
 	}
 	if err := s.checkReferenceSubjects(ctx, set, member); err != nil {
 		return nil, err
@@ -899,7 +907,7 @@ func (s *Service) validateMembership(ctx context.Context, set domain.FactorTask,
 
 func requireTaskOpen(task domain.FactorTask) error {
 	if task.Status == domain.TaskStatusPending {
-		return errors.New("factor task is not ready")
+		return fmt.Errorf("%w: factor task is not ready", store.ErrConflict)
 	}
 	return nil
 }
@@ -913,7 +921,7 @@ func (s *Service) markReady(taskID string, ready bool) {
 func sameTaskIdentity(existing, requested domain.FactorTask) error {
 	if existing.SpaceID != requested.SpaceID || existing.Name != requested.Name || existing.SourceDatasetID != requested.SourceDatasetID ||
 		existing.Freq != requested.Freq || existing.ResultDatasetID != requested.ResultDatasetID {
-		return fmt.Errorf("factor task %q conflicts with the requested identity", requested.TaskID)
+		return fmt.Errorf("%w: factor task %q conflicts with the requested identity", store.ErrConflict, requested.TaskID)
 	}
 	return nil
 }

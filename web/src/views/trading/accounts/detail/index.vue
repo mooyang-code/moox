@@ -514,14 +514,19 @@ async function loadFirst() {
   }
 }
 
-// 每 5 秒后台刷新（页面隐藏时暂停、不叠加）
-usePolling(() => reload(), 5000);
+// 每 5 秒后台刷新（页面隐藏时暂停、不叠加；组合不存在后停止轮询）
+usePolling(
+  () => reload(),
+  5000,
+  () => Boolean(logicalId.value) && !notFound.value
+);
 
 watch(
   logicalId,
   () => {
     reloads.invalidate();
     tracker.reset();
+    notFound.value = false;
     logical.value = null;
     target.value = null;
     targetLanes.value = [];

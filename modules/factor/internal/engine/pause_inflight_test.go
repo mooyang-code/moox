@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -250,4 +251,111 @@ func TestLifecycleStatusWithoutPause(t *testing.T) {
 	st := r.lifecycleStatus()
 	require.True(t, st.PausedSince.IsZero())
 	require.Equal(t, domain.EngineLifecycle{Stage: st.Stage}, st)
+}
+
+// 1D-7：补算分块正在避让窗口或分批写入中等待时触发模块暂停，暂停取消信号立即唤醒并中断分块，
+// 释放在途写计数让暂停快速收敛，作业以 queued 归还而不是标为 failed。
+func TestPauseCancelsInflightRecalcChunkAndQuiescesPromptly(t *testing.T) {
+	r, _ := newLifecycleRuntime(t)
+	startRunningModule(t, r)
+	ctx := context.Background()
+
+	client := &jobClientFake{job: testJob("BTC"), found: true}
+	entered := make(chan struct{})
+	var calls int
+	blockingRunner := runnerFunc(func(runCtx context.Context, _ pipeline.Plan) (pipeline.Outcome, error) {
+		calls++
+		close(entered)
+		<-runCtx.Done()
+		return pipeline.Outcome{}, runCtx.Err()
+	})
+	executor := recalcexec.NewExecutor(blockingRunner,
+		recalcexec.WithChunkPeriods(2),
+		recalcexec.WithWriteScope(func(ctx context.Context, taskID string) (func(), bool) {
+			return r.beginWrite(ctx, taskID, true, true)
+		}),
+		recalcexec.WithPauseSignal(r.pauseSig.signal),
+	)
+	loop := &recalcLoop{
+		client: client, executor: executor, source: &sourceFake{}, poll: time.Millisecond,
+		gateWait: 5 * time.Second, gateRetry: time.Millisecond,
+		pullAllowed: r.pullAllowed, moduleOpen: r.moduleRunning,
+		pulling: func() func() { return r.writes.enter("") },
+	}
+
+	type runOutcome struct {
+		found bool
+		err   error
+	}
+	runDone := make(chan runOutcome, 1)
+	go func() {
+		found, err := loop.RunOnce(ctx)
+		runDone <- runOutcome{found, err}
+	}()
+
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("等待补算分块开始执行超时")
+	}
+
+	started := time.Now()
+	state, err := r.life.Execute(ctx, lifecycle.Request{Command: lifecycle.CmdPause})
+	require.NoError(t, err)
+	require.Less(t, time.Since(started), 2*time.Second, "暂停应立即取消在途补算分块并收敛")
+	require.True(t, state.Quiesced(), "取消后在途写计数归零，暂停立即收敛")
+
+	got := <-runDone
+	require.NoError(t, got.err)
+	require.False(t, got.found)
+	require.Equal(t, 1, calls, "被暂停取消的分块不得重试")
+	statuses := reportedStatuses(client)
+	require.NotContains(t, statuses, jobStatusFailed, "暂停中断不能把补算作业标为 failed")
+	require.Equal(t, []string{jobStatusQueued}, statuses, "作业应归还为 queued 以便恢复后继续")
+}
+
+// 1D-7：高频并发暂停与恢复交错下，pauseSignal 在持锁期间读取最新生命周期阶段，
+// 结束后通道开关状态始终与 r.life.Stage() 严格一致，不会卡死在过期暂停态或漏取消。
+func TestPauseSignalStaysConsistentUnderConcurrentPauseResume(t *testing.T) {
+	r, _ := newLifecycleRuntime(t)
+	startRunningModule(t, r)
+	ctx := context.Background()
+
+	assertMatchesStage := func(label string) {
+		t.Helper()
+		wantPaused := r.life.Stage() == lifecycle.StagePaused
+		select {
+		case <-r.pauseSig.signal():
+			require.True(t, wantPaused, "%s：生命周期已非暂停（%s），但 pauseSig 仍处于关闭态", label, r.life.Stage())
+		default:
+			require.False(t, wantPaused, "%s：生命周期处于暂停，但 pauseSig 未关闭", label)
+		}
+	}
+
+	var wg sync.WaitGroup
+	for g := 0; g < 4; g++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := 0; i < 40; i++ {
+				if (id+i)%2 == 0 {
+					_, _ = r.life.Execute(ctx, lifecycle.Request{Command: lifecycle.CmdPause})
+				} else {
+					_, _ = r.life.Execute(ctx, lifecycle.Request{Command: lifecycle.CmdResume})
+				}
+				_ = r.pauseSig.signal()
+			}
+		}(g)
+	}
+	wg.Wait()
+	assertMatchesStage("并发暂停/恢复结束后")
+
+	// 显式收尾到暂停再恢复到运行，确认状态机与 pauseSig 仍能正常切换。
+	_, err := r.life.Execute(ctx, lifecycle.Request{Command: lifecycle.CmdPause})
+	require.NoError(t, err)
+	assertMatchesStage("显式暂停后")
+
+	_, err = r.life.Execute(ctx, lifecycle.Request{Command: lifecycle.CmdResume})
+	require.NoError(t, err)
+	assertMatchesStage("显式恢复后")
 }

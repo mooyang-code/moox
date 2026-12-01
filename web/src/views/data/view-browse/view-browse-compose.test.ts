@@ -15,6 +15,7 @@ vi.mock("@/api/storage/metadata", () => ({
 vi.mock("@/api/storage/view", () => ({
   getViewState: vi.fn().mockResolvedValue({ index_id: "index-a" }),
   isViewNotFoundError: () => false,
+  isViewNotReadyError: () => false,
   queryTimeSeriesRows: mocks.queryTimeSeries,
   searchRecordRows: vi.fn()
 }));

@@ -195,6 +195,7 @@ func (d *Data) loadLiveWindow(ctx context.Context, st *source, plan pipeline.Pla
 	view := st.window.Acquire(withHistory(subjects, plan.HistorySubjects), target.Unix())
 	for _, subject := range subjects {
 		if end, has := st.window.Latest(subject); has && end.After(target) {
+			view.Release()
 			return pipeline.DataResult{Failed: sortedKeys(failed)}, true, nil
 		}
 	}
@@ -218,6 +219,7 @@ func (d *Data) loadLiveWindow(ctx context.Context, st *source, plan pipeline.Pla
 	}
 	rows, err := d.rows(ctx, st, plan, onDisk, target, plan.TargetEnd)
 	if err != nil {
+		view.Release()
 		return pipeline.DataResult{}, false, err
 	}
 	for subject, frame := range hotFrames {

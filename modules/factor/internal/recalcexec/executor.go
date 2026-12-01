@@ -81,6 +81,7 @@ type config struct {
 	params       ParamReader
 	history      pipeline.HistorySource
 	begin        func(ctx context.Context, taskID string) (func(), bool)
+	pauseSignal  func() <-chan struct{}
 	chunkPeriods int
 	memoryBudget int64
 	chunkRetries int
@@ -106,6 +107,13 @@ func WithParamReader(reader ParamReader) Option { return func(cfg *config) { cfg
 func WithWriteScope(begin func(ctx context.Context, taskID string) (func(), bool)) Option {
 	return func(cfg *config) { cfg.begin = begin }
 }
+
+// WithPauseSignal 设置模块暂停时的取消信号来源：返回的通道在模块进入暂停时关闭，
+// 执行器据此派生可取消的分块上下文，让跨避让窗口或分批写入中的补算块立即停止并以 ErrGated 返回。
+func WithPauseSignal(signal func() <-chan struct{}) Option {
+	return func(cfg *config) { cfg.pauseSignal = signal }
+}
+
 func WithLocks(locks SetLocker) Option { return func(cfg *config) { cfg.locks = locks } }
 
 // WithWatermark 设置连续水位的来源：committed 返回任务已经连续算完的最后一期（轴上，引擎的 Continuity 给出）。
@@ -126,6 +134,7 @@ type Executor struct {
 	params       ParamReader
 	history      pipeline.HistorySource
 	begin        func(ctx context.Context, taskID string) (func(), bool)
+	pauseSignal  func() <-chan struct{}
 	runner       Runner
 	locks        SetLocker
 	committed    func(taskID string) (time.Time, bool)
@@ -149,7 +158,7 @@ func NewExecutor(runner Runner, options ...Option) *Executor {
 		cfg.chunkRetries = 1
 	}
 	return &Executor{
-		params: cfg.params, history: cfg.history, begin: cfg.begin, runner: runner, locks: cfg.locks, committed: cfg.committed,
+		params: cfg.params, history: cfg.history, begin: cfg.begin, pauseSignal: cfg.pauseSignal, runner: runner, locks: cfg.locks, committed: cfg.committed,
 		chunkPeriods: cfg.chunkPeriods, memoryBudget: cfg.memoryBudget, chunkRetries: cfg.chunkRetries, retryBackoff: cfg.retryBackoff,
 	}
 }
@@ -268,14 +277,17 @@ func (e *Executor) RunChunkWith(ctx context.Context, source SelectionSource, sta
 		return pipeline.Outcome{}, ErrGated
 	}
 	defer release()
-	selection, err := source(ctx)
+	chunkCtx, stopCancel := e.watchCancel(ctx)
+	defer stopCancel()
+	selection, err := source(chunkCtx)
 	if err != nil {
-		return pipeline.Outcome{}, err
+		return pipeline.Outcome{}, pauseOrErr(chunkCtx, err)
 	}
 	if len(selection.Subjects) == 0 {
 		return pipeline.Outcome{}, nil
 	}
-	outcome, runErr := e.runSegments(ctx, selection, start, end)
+	outcome, runErr := e.runSegments(chunkCtx, selection, start, end)
+	runErr = pauseOrErr(chunkCtx, runErr)
 	if after != nil {
 		after(selection, outcome, runErr)
 	}
@@ -339,11 +351,13 @@ func (e *Executor) runChunk(ctx context.Context, source SelectionSource, start, 
 		return time.Time{}, pipeline.Outcome{}, false, ErrGated
 	}
 	defer release()
+	chunkCtx, stopCancel := e.watchCancel(ctx)
+	defer stopCancel()
 	// The selection may have changed while waiting for the lock (a member was
 	// disabled or the job cancelled), so it is consulted again under the lock.
-	selection, err = source(ctx)
+	selection, err = source(chunkCtx)
 	if err != nil {
-		return time.Time{}, pipeline.Outcome{}, false, err
+		return time.Time{}, pipeline.Outcome{}, false, pauseOrErr(chunkCtx, err)
 	}
 	if len(selection.Subjects) == 0 {
 		return windowEnd, pipeline.Outcome{}, true, nil
@@ -355,9 +369,9 @@ func (e *Executor) runChunk(ctx context.Context, source SelectionSource, start, 
 	if err != nil {
 		return time.Time{}, pipeline.Outcome{}, false, err
 	}
-	history, err := e.historyFor(ctx, selection, start, chunkEnd)
+	history, err := e.historyFor(chunkCtx, selection, start, chunkEnd)
 	if err != nil {
-		return time.Time{}, pipeline.Outcome{}, false, err
+		return time.Time{}, pipeline.Outcome{}, false, pauseOrErr(chunkCtx, err)
 	}
 	if len(history) > 0 {
 		narrowed, err := e.chunkEnd(selection, start, chunkEnd, len(history))
@@ -366,8 +380,8 @@ func (e *Executor) runChunk(ctx context.Context, source SelectionSource, start, 
 		}
 		if narrowed.Before(chunkEnd) {
 			chunkEnd = narrowed
-			if history, err = e.historyFor(ctx, selection, start, chunkEnd); err != nil {
-				return time.Time{}, pipeline.Outcome{}, false, err
+			if history, err = e.historyFor(chunkCtx, selection, start, chunkEnd); err != nil {
+				return time.Time{}, pipeline.Outcome{}, false, pauseOrErr(chunkCtx, err)
 			}
 		}
 	}
@@ -376,16 +390,16 @@ func (e *Executor) runChunk(ctx context.Context, source SelectionSource, start, 
 	if err != nil {
 		return time.Time{}, pipeline.Outcome{}, false, err
 	}
-	base, err := e.readParams(ctx, selection, start, chunkEnd)
+	base, err := e.readParams(chunkCtx, selection, start, chunkEnd)
 	if err != nil {
-		return time.Time{}, pipeline.Outcome{}, false, err
+		return time.Time{}, pipeline.Outcome{}, false, pauseOrErr(chunkCtx, err)
 	}
 	segment := paramSegment(selection, base, start, chunkEnd, duration)
-	outcome, err := e.runner.Run(ctx, plan(selection, segment, start, history))
+	outcome, err := e.runner.Run(chunkCtx, plan(selection, segment, start, history))
 	if err == nil && e.params != nil {
 		outcome.DefaultFilled = filterDefaultFilled(selection, base, segment.defaultFilled, outcome.Items)
 	}
-	return segment.end, outcome, false, err
+	return segment.end, outcome, false, pauseOrErr(chunkCtx, err)
 }
 
 // enter 在写结果之前登记并检查门禁；未配置写门禁时直接放行。
@@ -394,6 +408,46 @@ func (e *Executor) enter(ctx context.Context, taskID string) (func(), bool) {
 		return func() {}, true
 	}
 	return e.begin(ctx, taskID)
+}
+
+// watchCancel 监听暂停信号，在模块进入暂停时以 ErrGated 取消分块上下文。
+func (e *Executor) watchCancel(ctx context.Context) (context.Context, func()) {
+	if e.pauseSignal == nil {
+		return ctx, func() {}
+	}
+	ch := e.pauseSignal()
+	if ch == nil {
+		return ctx, func() {}
+	}
+	select {
+	case <-ch:
+		cctx, cancel := context.WithCancelCause(ctx)
+		cancel(ErrGated)
+		return cctx, func() {}
+	default:
+	}
+	cctx, cancel := context.WithCancelCause(ctx)
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-ch:
+			cancel(ErrGated)
+		case <-done:
+		case <-ctx.Done():
+		}
+	}()
+	return cctx, func() {
+		close(done)
+		cancel(nil)
+	}
+}
+
+// pauseOrErr 当分块因暂停信号取消而失败时统一归为 ErrGated（不触发重试也不标为失败）。
+func pauseOrErr(ctx context.Context, err error) error {
+	if err != nil && errors.Is(context.Cause(ctx), ErrGated) {
+		return ErrGated
+	}
+	return err
 }
 
 // duration 是轴上的周期：补算的区间都在轴上，轴是连续的。

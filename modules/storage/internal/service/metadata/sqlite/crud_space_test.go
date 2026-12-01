@@ -2,6 +2,8 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"testing"
 	"time"
 
@@ -111,5 +113,28 @@ func TestDeleteSpaceCascadesRichMetadataGraph(t *testing.T) {
 	}
 	if keepRevAfter, err := store.SubjectsRevision(ctx, "keep"); err != nil || keepRevAfter != keepRevBefore {
 		t.Fatalf("keep revision changed after deleting target: %d -> %d (err=%v)", keepRevBefore, keepRevAfter, err)
+	}
+}
+
+func TestUpdateSpaceRejectsMissingSpaceWithoutCreatingIt(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t, ctx)
+
+	if _, err := store.UpdateSpace(ctx, &pb.Space{SpaceId: "missing", Name: "Missing"}); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("UpdateSpace missing err = %v, want sql.ErrNoRows", err)
+	}
+	if _, err := store.GetSpace(ctx, "missing"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("missing space was unexpectedly created: err=%v", err)
+	}
+
+	if _, err := store.CreateSpace(ctx, &pb.Space{SpaceId: "crypto", Name: "Crypto", Owner: "owner-a"}); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := store.UpdateSpace(ctx, &pb.Space{SpaceId: "crypto", Name: "Crypto V2", Owner: "owner-b", Status: "disabled"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.GetName() != "Crypto V2" || updated.GetOwner() != "owner-b" || updated.GetStatus() != "disabled" {
+		t.Fatalf("updated space = %+v", updated)
 	}
 }

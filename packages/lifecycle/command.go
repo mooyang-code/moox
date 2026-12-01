@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"time"
+
+	"trpc.group/trpc-go/trpc-go/log"
 )
 
 // quiesceTimeout 是暂停后等待在途操作结束的时限。
@@ -42,7 +44,7 @@ func (c *Controller) Execute(ctx context.Context, req Request) (State, error) {
 			state = c.State()
 		}
 	case CmdRelease:
-		return c.release(ctx)
+		state, err = c.release(ctx)
 	default:
 		return c.State(), fmt.Errorf("未知命令 %q", req.Command)
 	}
@@ -94,10 +96,13 @@ func (c *Controller) pause(req Request) (State, error) {
 		c.endCatchup()
 		c.set(StagePaused, reason, &changes)
 	}
-	_ = c.save()
+	saveErr := c.save()
 	state := c.state()
 	c.mu.Unlock()
 	c.notify(changes)
+	if saveErr != nil {
+		return state, fmt.Errorf("已暂停，但保存生命周期状态失败：%w", saveErr)
+	}
 	return state, nil
 }
 
@@ -112,25 +117,27 @@ func (c *Controller) quiesce(ctx context.Context, state State) (State, error) {
 		err := c.opts.Hooks.Quiesce(qctx)
 		cancel()
 		if err != nil {
-			return state, fmt.Errorf("已暂停，但在途操作没有结束：%w", err)
+			return state, &ErrInFlightPending{Err: err}
 		}
 	}
-	return c.markQuiesced(state), nil
+	return c.markQuiesced(state)
 }
 
 // markQuiesced 写入收敛时间并返回新状态。等待是针对 state 所属的那一轮暂停做的：期间恢复过、又暂停过（新的一轮有新的
 // 暂停详情）时不写，否则上一轮的等待结果会把还没收敛的下一轮误报为已收敛。
-func (c *Controller) markQuiesced(state State) State {
+func (c *Controller) markQuiesced(state State) (State, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	p := c.rec.Pause
 	// 轮次按暂停开始的时间与类型认定：同一轮暂停里原因被改写不算新一轮。
 	if c.rec.Stage != StagePaused || p == nil || state.Pause == nil || !p.Since.Equal(state.Pause.Since) || p.Kind != state.Pause.Kind {
-		return c.state()
+		return c.state(), nil
 	}
 	c.rec.QuiescedAt = c.opts.Now().UTC()
-	_ = c.save()
-	return c.state()
+	if err := c.save(); err != nil {
+		return c.state(), fmt.Errorf("已暂停，但保存生命周期状态失败：%w", err)
+	}
+	return c.state(), nil
 }
 
 func (c *Controller) resume(req Request) (State, error) {
@@ -143,10 +150,20 @@ func (c *Controller) resume(req Request) (State, error) {
 	var changes []change
 	if req.PauseKind == "" || c.rec.Pause == nil || c.rec.Pause.Kind == req.PauseKind {
 		// 只恢复指定类型的暂停：系统恢复不动手动暂停的模块。
+		prevRec := c.rec
+		prevCatchup := c.catchup
+		prevAutoRelease := c.autoRelease
 		c.autoRelease = !req.ManualRelease
 		c.catchup = nil
 		c.set(StageResuming, "恢复追赶", &changes)
-		_ = c.save()
+		if err := c.save(); err != nil {
+			c.rec = prevRec
+			c.catchup = prevCatchup
+			c.autoRelease = prevAutoRelease
+			state := c.state()
+			c.mu.Unlock()
+			return state, fmt.Errorf("保存生命周期状态失败：%w", err)
+		}
 	}
 	state := c.state()
 	c.mu.Unlock()
@@ -191,14 +208,28 @@ func (c *Controller) settle(ctx context.Context) {
 
 	c.mu.Lock()
 	var changes []change
+	var saveErr error
 	if c.rec.Stage == StageResuming && c.rec.Since.Equal(round) && c.rec.Pause == pause {
 		c.catchup = &cu
 		if c.autoRelease && cu.CaughtUp {
+			prevRec := c.rec
+			prevCatchup := c.catchup
+			prevAutoRelease := c.autoRelease
 			c.finishResume(&changes)
+			if err := c.save(); err != nil {
+				c.rec = prevRec
+				c.catchup = prevCatchup
+				c.autoRelease = prevAutoRelease
+				changes = nil
+				saveErr = err
+			}
 		}
-		_ = c.save()
 	}
 	c.mu.Unlock()
+	if saveErr != nil {
+		log.WarnContextf(ctx, "lifecycle: 自动放行保存状态失败，保持恢复追赶等待下轮重试 module=%s err=%v", c.opts.Module, saveErr)
+		return
+	}
 	c.notify(changes)
 }
 
@@ -225,9 +256,19 @@ func (c *Controller) release(ctx context.Context) (State, error) {
 	case c.catchup == nil || !c.catchup.CaughtUp:
 		return deny("尚未追平：" + catchupText(c.catchup))
 	}
+	prevRec := c.rec
+	prevCatchup := c.catchup
+	prevAutoRelease := c.autoRelease
 	var changes []change
 	c.finishResume(&changes)
-	_ = c.save()
+	if err := c.save(); err != nil {
+		c.rec = prevRec
+		c.catchup = prevCatchup
+		c.autoRelease = prevAutoRelease
+		state := c.state()
+		c.mu.Unlock()
+		return state, fmt.Errorf("保存生命周期状态失败：%w", err)
+	}
 	state := c.state()
 	c.mu.Unlock()
 	c.notify(changes)

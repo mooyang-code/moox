@@ -32,7 +32,7 @@ type Index struct {
 }
 
 type handle struct {
-	mu      sync.Mutex
+	mu      sync.RWMutex
 	index   blevelib.Index
 	columns map[string]pb.FieldValueType
 	meta    indexMeta
@@ -219,8 +219,8 @@ func (i *Index) Query(ctx context.Context, id string, spec viewindex.QuerySpec) 
 	if err != nil {
 		return nil, 0, err
 	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	h.mu.RLock()
+	defer h.mu.RUnlock()
 	query, err := buildQuery(spec, h.meta)
 	if err != nil {
 		return nil, 0, err
@@ -291,8 +291,8 @@ func (i *Index) Stat(ctx context.Context, id string) (viewindex.ViewIndexStats, 
 	if err != nil {
 		return viewindex.ViewIndexStats{}, err
 	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	h.mu.RLock()
+	defer h.mu.RUnlock()
 	count, err := h.index.DocCount()
 	if err != nil {
 		return viewindex.ViewIndexStats{}, err
@@ -321,8 +321,8 @@ func (i *Index) StatMetadata(ctx context.Context, id string) (viewindex.ViewInde
 	if err != nil {
 		return viewindex.ViewIndexStats{}, err
 	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	h.mu.RLock()
+	defer h.mu.RUnlock()
 	return h.meta.stats(), nil
 }
 
@@ -336,18 +336,6 @@ func halfPrepared(path string) bool {
 // stats 返回索引自身记录的契约与进度（不含行数）。
 func (m indexMeta) stats() viewindex.ViewIndexStats {
 	return viewindex.ViewIndexStats{Exists: true, DatasetID: m.DatasetID, DatasetCreatedAt: m.DatasetCreatedAt, Columns: viewindex.DecodeBuiltColumns(m.BuiltColumns), ViewVersion: m.ViewVersion, SchemaHash: m.SchemaHash, UpdatedAt: m.UpdatedAt, Follow: m.followState()}
-}
-
-func (i *Index) Exists(_ context.Context, id string) (bool, error) {
-	path, err := i.path(id)
-	if err != nil {
-		return false, err
-	}
-	_, err = os.Stat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
-	return err == nil, err
 }
 
 func (i *Index) Remove(_ context.Context, id string) error {
@@ -593,27 +581,6 @@ func documentRowFromBase(ctx context.Context, write viewindex.RowWrite, meta ind
 			doc[field.GetFieldId()] = value
 		}
 	}
-	for name, typed := range write.Attributes {
-		if _, ok := meta.Columns[name]; !ok {
-			return nil, fmt.Errorf("unknown view column %q", name)
-		}
-		if mode == viewindex.Backfill {
-			if _, exists := doc[name]; exists {
-				continue
-			}
-		}
-		value, err := typedValueToNative(typed)
-		if err != nil {
-			return nil, err
-		}
-		if value == nil {
-			delete(doc, name)
-			doc[nullMarker(name)] = "true"
-		} else {
-			delete(doc, nullMarker(name))
-			doc[name] = value
-		}
-	}
 	for name := range meta.Columns {
 		if _, ok := doc[name]; !ok {
 			doc[nullMarker(name)] = "true"
@@ -704,19 +671,6 @@ func buildQuery(spec viewindex.QuerySpec, meta indexMeta) (blevequery.Query, err
 		q := blevequery.NewTermRangeInclusiveQuery(nilIfEmpty(spec.VersionRange.GetStartVersion()), nilIfEmpty(spec.VersionRange.GetEndVersion()), boolPtr(true), boolPtr(true))
 		q.SetField("version")
 		parts = append(parts, q)
-	}
-	if after := spec.AfterKey; after != nil {
-		key := after.GetRecord()
-		if key == nil {
-			return nil, errors.New("bleve cursor key must be record")
-		}
-		idAfter := blevequery.NewTermRangeInclusiveQuery(key.GetRecordId(), "", boolPtr(false), boolPtr(true))
-		idAfter.SetField("record_id")
-		sameID := blevequery.NewTermQuery(key.GetRecordId())
-		sameID.SetField("record_id")
-		versionAfter := blevequery.NewTermRangeInclusiveQuery(key.GetVersion(), "", boolPtr(false), boolPtr(true))
-		versionAfter.SetField("version")
-		parts = append(parts, blevequery.NewDisjunctionQuery([]blevequery.Query{idAfter, blevequery.NewConjunctionQuery([]blevequery.Query{sameID, versionAfter})}))
 	}
 	filter, err := filterQuery(spec.Groups, spec.GroupLogical, meta.Columns)
 	if err != nil {
@@ -917,6 +871,17 @@ func nativeToTypedValue(value any, valueType pb.FieldValueType) (*pb.TypedValue,
 	case pb.FieldValueType_FIELD_VALUE_TYPE_TIME:
 		if v, ok := value.(time.Time); ok {
 			return &pb.TypedValue{Value: &pb.TypedValue_TimeValue{TimeValue: v.UTC().Format(time.RFC3339Nano)}}, nil
+		}
+	case pb.FieldValueType_FIELD_VALUE_TYPE_JSON:
+		return &pb.TypedValue{Value: &pb.TypedValue_JsonValue{JsonValue: fmt.Sprint(value)}}, nil
+	case pb.FieldValueType_FIELD_VALUE_TYPE_BYTES:
+		switch v := value.(type) {
+		case []byte:
+			return &pb.TypedValue{Value: &pb.TypedValue_BytesValue{BytesValue: append([]byte(nil), v...)}}, nil
+		case string:
+			return &pb.TypedValue{Value: &pb.TypedValue_BytesValue{BytesValue: []byte(v)}}, nil
+		default:
+			return &pb.TypedValue{Value: &pb.TypedValue_BytesValue{BytesValue: []byte(fmt.Sprint(value))}}, nil
 		}
 	}
 	return &pb.TypedValue{Value: &pb.TypedValue_StringValue{StringValue: fmt.Sprint(value)}}, nil

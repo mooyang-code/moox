@@ -71,59 +71,6 @@ func (c *MetricCatalog) ListServicesAt(ctx context.Context, spaceID string, offs
 	return rows, total, nil
 }
 
-// ListServicesForAt resolves only the finite Doctor selection. It must not page
-// through unrelated catalog rows and silently turn truncation into "missing".
-func (c *MetricCatalog) ListServicesForAt(ctx context.Context, serviceNames []string, nodeID string, limit int, now time.Time) ([]MetricService, error) {
-	if c == nil || c.messageStore == nil || c.messageStore.db == nil {
-		return nil, ErrMetricsStoreUnavailable
-	}
-	if len(serviceNames) == 0 {
-		return []MetricService{}, nil
-	}
-	if limit <= 0 {
-		return nil, fmt.Errorf("service limit must be positive")
-	}
-	nodeFilter := ""
-	countArgs := []any{serviceNames}
-	listArgs := []any{serviceNames}
-	if nodeID != "" {
-		nodeFilter = " AND c_node_id = ?"
-		countArgs = append(countArgs, nodeID)
-		listArgs = append(listArgs, nodeID)
-	}
-	rankedSQL := `WITH ranked_services AS (
-		SELECT *,
-			ROW_NUMBER() OVER (
-				PARTITION BY c_node_id, c_service_name, c_instance_id
-				ORDER BY c_last_seen_at DESC, c_id DESC
-			) AS logical_rank
-		FROM t_monitor_metric_services
-		WHERE c_service_name IN ?` + nodeFilter + `
-	)`
-	var total int64
-	countSQL := rankedSQL + ` SELECT COUNT(*) FROM ranked_services WHERE logical_rank = 1`
-	if err := c.messageStore.db.WithContext(ctx).Raw(countSQL, countArgs...).Scan(&total).Error; err != nil {
-		return nil, err
-	}
-	if total > int64(limit) {
-		return nil, fmt.Errorf("selected metric services exceed limit %d", limit)
-	}
-	var rows []MetricService
-	listSQL := rankedSQL + `
-		SELECT c_id, c_service_name, c_instance_id, c_boot_id, c_node_id, c_version,
-			c_last_seen_at, c_readiness, c_not_ready_reason, c_lifecycle_json, c_ctime, c_mtime
-		FROM ranked_services
-		WHERE logical_rank = 1
-		ORDER BY c_service_name ASC, c_instance_id ASC, c_node_id ASC
-		LIMIT ?`
-	listArgs = append(listArgs, limit)
-	if err := c.messageStore.db.WithContext(ctx).Raw(listSQL, listArgs...).Scan(&rows).Error; err != nil {
-		return nil, err
-	}
-	c.markServicesStaleAt(rows, now)
-	return rows, nil
-}
-
 // ReporterInstanceKey identifies one logical reporter process across boots.
 func ReporterInstanceKey(serviceName, instanceID string) string {
 	return strings.TrimSpace(serviceName) + "\x00" + strings.TrimSpace(instanceID)
@@ -330,36 +277,74 @@ func (c *MetricCatalog) ListSeries(ctx context.Context, serviceName, metricName,
 	return rows, total, nil
 }
 
-// ListFreshSeriesForInstanceAt returns only series still emitted by one
-// logical instance, so historical label identities cannot consume the limit.
-func (c *MetricCatalog) ListFreshSeriesForInstanceAt(
-	ctx context.Context,
-	instanceID string,
-	metricName string,
-	at time.Time,
-	limit int,
-) ([]MetricSeries, error) {
+// ListSeriesByPrefix 按服务名与指标名前缀批量查询序列（利用 (c_service_name, c_metric_name) 索引范围扫描），
+// 供健康概览一次取回同一生产者前缀下的全部数据集指标并在内存组装，消除逐条回查；超过 limit 条时报错。
+func (c *MetricCatalog) ListSeriesByPrefix(ctx context.Context, serviceName, metricPrefix string, limit int) ([]MetricSeries, error) {
 	if c == nil || c.messageStore == nil || c.messageStore.db == nil {
 		return nil, ErrMetricsStoreUnavailable
 	}
-	if limit <= 0 || limit > 500 {
+	if metricPrefix == "" {
+		return nil, fmt.Errorf("metric prefix must not be empty")
+	}
+	upper, ok := prefixUpperBound(metricPrefix)
+	if !ok {
+		return nil, fmt.Errorf("metric prefix %q cannot form range bound", metricPrefix)
+	}
+	if limit <= 0 {
 		limit = 500
 	}
-	cutoff := at.UTC().Add(-c.noDataAfter)
+	q := c.messageStore.db.WithContext(ctx).Model(&MetricSeries{}).
+		Where("c_metric_name >= ? AND c_metric_name < ?", metricPrefix, upper)
+	if serviceName != "" {
+		q = q.Where("c_service_name = ?", serviceName)
+	}
 	var rows []MetricSeries
-	err := c.messageStore.db.WithContext(ctx).
-		Where("c_instance_id = ? AND c_metric_name = ? AND c_last_seen_at >= ?",
-			instanceID, metricName, cutoff).
-		Order("c_series_id ASC").
-		Limit(limit + 1).
-		Find(&rows).Error
-	if err != nil {
+	if err := q.Order("c_metric_name ASC, c_series_id ASC").Limit(limit + 1).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	if len(rows) > limit {
-		return nil, fmt.Errorf("fresh metric series exceed limit %d", limit)
+		return nil, fmt.Errorf("指标前缀 %s 的序列超过上限 %d 条", metricPrefix, limit)
 	}
+	c.markSeriesStale(rows)
 	return rows, nil
+}
+
+// ListSeriesByNames 按服务名与有限指标名集合批量查询序列，超过 limit 条时报错。
+func (c *MetricCatalog) ListSeriesByNames(ctx context.Context, serviceName string, metricNames []string, limit int) ([]MetricSeries, error) {
+	if c == nil || c.messageStore == nil || c.messageStore.db == nil {
+		return nil, ErrMetricsStoreUnavailable
+	}
+	if len(metricNames) == 0 {
+		return []MetricSeries{}, nil
+	}
+	if limit <= 0 {
+		limit = 500
+	}
+	q := c.messageStore.db.WithContext(ctx).Model(&MetricSeries{}).
+		Where("c_metric_name IN ?", metricNames)
+	if serviceName != "" {
+		q = q.Where("c_service_name = ?", serviceName)
+	}
+	var rows []MetricSeries
+	if err := q.Order("c_metric_name ASC, c_series_id ASC").Limit(limit + 1).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	if len(rows) > limit {
+		return nil, fmt.Errorf("指定指标集合的序列超过上限 %d 条", limit)
+	}
+	c.markSeriesStale(rows)
+	return rows, nil
+}
+
+func prefixUpperBound(prefix string) (string, bool) {
+	raw := []byte(prefix)
+	for i := len(raw) - 1; i >= 0; i-- {
+		if raw[i] < 0xff {
+			raw[i]++
+			return string(raw[:i+1]), true
+		}
+	}
+	return "", false
 }
 
 // ListFreshSeriesByMetricAt 返回某个指标在 at 时仍未过期的全部序列（不限服务与实例），过期截止比无数据时限再多放 extra：
@@ -401,94 +386,6 @@ func (c *MetricCatalog) markSeriesStaleAt(rows []MetricSeries, now time.Time) {
 	}
 }
 
-func (c *MetricCatalog) FindSeries(ctx context.Context, seriesID, serviceName, metricName, labelsJSON string, limit int) ([]MetricSeries, error) {
-	return c.FindSeriesAt(ctx, seriesID, serviceName, metricName, labelsJSON, limit, time.Now().UTC())
-}
-
-func (c *MetricCatalog) FindSeriesAt(ctx context.Context, seriesID, serviceName, metricName, labelsJSON string, limit int, now time.Time) ([]MetricSeries, error) {
-	if limit <= 0 || limit > 500 {
-		limit = 500
-	}
-	q := c.messageStore.db.WithContext(ctx).Model(&MetricSeries{})
-	if seriesID != "" {
-		q = q.Where("c_series_id = ?", seriesID)
-	}
-	if serviceName != "" {
-		q = q.Where("c_service_name = ?", serviceName)
-	}
-	if metricName != "" {
-		q = q.Where("c_metric_name = ?", metricName)
-	}
-	if labelsJSON != "" {
-		q = q.Where("c_labels_json = ?", canonicalJSON(labelsJSON))
-	}
-	var rows []MetricSeries
-	if err := q.Order("c_series_id ASC").Limit(limit).Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	c.markSeriesStaleAt(rows, now)
-	return rows, nil
-}
-
-// FindMetricSeriesAfterAt 按 series_id 升序返回一个指标名下 series_id 大于 after 的一页序列（最多 500 条）。
-// 需要读完一个指标的全部序列时，用最后一条的 series_id 作为下一页的 after，直到返回不足一页。
-func (c *MetricCatalog) FindMetricSeriesAfterAt(ctx context.Context, metricName, after string, limit int, now time.Time) ([]MetricSeries, error) {
-	if c == nil || c.messageStore == nil || c.messageStore.db == nil {
-		return nil, ErrMetricsStoreUnavailable
-	}
-	if limit <= 0 || limit > 500 {
-		limit = 500
-	}
-	var rows []MetricSeries
-	err := c.messageStore.db.WithContext(ctx).Model(&MetricSeries{}).
-		Where("c_metric_name = ? AND c_series_id > ?", metricName, after).
-		Order("c_series_id ASC").Limit(limit).Find(&rows).Error
-	if err != nil {
-		return nil, err
-	}
-	c.markSeriesStaleAt(rows, now)
-	return rows, nil
-}
-
-// FindSeriesByMetricNamesAt applies the finite metric-family filter before the
-// result limit. Doctor uses this to avoid dynamic Dataset series crowding out
-// the small module-level contract.
-func (c *MetricCatalog) FindSeriesByMetricNamesAt(
-	ctx context.Context,
-	serviceName string,
-	instanceID string,
-	metricNames []string,
-	limit int,
-	now time.Time,
-) ([]MetricSeries, error) {
-	if c == nil || c.messageStore == nil || c.messageStore.db == nil {
-		return nil, ErrMetricsStoreUnavailable
-	}
-	if len(metricNames) == 0 {
-		return []MetricSeries{}, nil
-	}
-	if len(metricNames) > 16 {
-		return nil, fmt.Errorf("metric name selection exceeds limit 16")
-	}
-	if limit <= 0 || limit > 500 {
-		limit = 500
-	}
-	q := c.messageStore.db.WithContext(ctx).Model(&MetricSeries{}).
-		Where("c_metric_name IN ?", metricNames)
-	if serviceName != "" {
-		q = q.Where("c_service_name = ?", serviceName)
-	}
-	if instanceID != "" {
-		q = q.Where("c_instance_id = ?", instanceID)
-	}
-	var rows []MetricSeries
-	if err := q.Order("c_series_id ASC").Limit(limit).Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	c.markSeriesStaleAt(rows, now)
-	return rows, nil
-}
-
 func boundedPage(offset, limit int) (int, int) {
 	if offset < 0 {
 		offset = 0
@@ -501,6 +398,9 @@ func boundedPage(offset, limit int) (int, int) {
 	}
 	return offset, limit
 }
+
+// CanonicalLabels 将标签 JSON 规范化（键按字典序排列）以便内存索引匹配。
+func CanonicalLabels(raw string) string { return canonicalJSON(raw) }
 
 func canonicalJSON(raw string) string {
 	var v any

@@ -146,3 +146,69 @@ func TestRuntimeActivatesFundingOnlyWhenPlanSelectsIt(t *testing.T) {
 	time.Sleep(20 * time.Millisecond)
 	require.Equal(t, settled, source.count(), "计划里不再选资金费率后停用")
 }
+
+type blockingCommitter struct {
+	started   chan struct{}
+	release   chan struct{}
+	finished  chan struct{}
+	startOnce sync.Once
+	ctxErr    error
+}
+
+func (c *blockingCommitter) CommitPeriod(ctx context.Context, _ marketfetch.KlineBatch) (marketfetch.KlineCommitResult, error) {
+	c.startOnce.Do(func() { close(c.started) })
+	<-c.release
+	c.ctxErr = ctx.Err()
+	close(c.finished)
+	return marketfetch.KlineCommitResult{Rows: 1}, nil
+}
+
+// 停机取消 ctx 时，Runtime.Wait 必须等已在途的提交收尾后再返回（以便调用方在其后安全关闭 Gateway）。
+func TestRuntimeWaitDrainsInFlightCommit(t *testing.T) {
+	exchange := newFakeExchange(t)
+	committer := &blockingCommitter{
+		started:  make(chan struct{}),
+		release:  make(chan struct{}),
+		finished: make(chan struct{}),
+	}
+	period := time.Date(2026, 10, 21, 8, 0, 0, 0, time.UTC)
+	clock := stream.NewFakeClock(period.Add(time.Minute + 150*time.Millisecond))
+	runtime := stream.NewRuntime(stream.RuntimeConfig{
+		Clock:   clock,
+		SpaceID: "crypto", Providers: map[string]stream.Provider{"binance": exchangeProvider{url: exchange.url()}},
+		NewCommitter: func(marketfetch.PlanMarket) (stream.PeriodCommitter, error) { return committer, nil },
+		Manager:      stream.ManagerOptions{CheckInterval: 20 * time.Millisecond},
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	runtime.Start(ctx)
+	require.NoError(t, runtime.Apply([]stream.PlanItem{{Name: "stream-crypto-spot", Executor: marketfetch.PlanExecutorStreaming, Market: "spot", Plan: spotPlan(period.Add(-time.Hour), "BTC-USDT")}}))
+	require.Eventually(t, runtime.Ready, 3*time.Second, 10*time.Millisecond)
+
+	exchange.push("btcusdt@kline_1m", "BTCUSDT", period.UnixMilli())
+	select {
+	case <-committer.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("commit did not start")
+	}
+
+	cancel()
+	waitDone := make(chan struct{})
+	go func() {
+		runtime.Wait()
+		close(waitDone)
+	}()
+	select {
+	case <-waitDone:
+		t.Fatal("Runtime.Wait returned while commit was still in flight")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	close(committer.release)
+	select {
+	case <-waitDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Runtime.Wait did not finish after commit completed")
+	}
+	<-committer.finished
+	require.NoError(t, committer.ctxErr, "已在途提交应通过 WithoutCancel 在超时内收尾，而非被立即取消")
+}

@@ -116,6 +116,9 @@ func (q *CommitQueue) Pending() int {
 // 期间截止更早的任务（例如整点 1h 提交失败时到达的 1m）先执行，不会被长截止任务的重试占住。
 func (q *CommitQueue) Run(ctx context.Context) {
 	for {
+		if ctx.Err() != nil {
+			return
+		}
 		job, wakeAt := q.next(q.clock.Now())
 		if job == nil {
 			var timer Stopper
@@ -163,7 +166,7 @@ func (q *CommitQueue) attempt(ctx context.Context, job *commitJob) bool {
 	if q.Timeout > 0 && q.Timeout < timeout {
 		timeout = q.Timeout
 	}
-	attemptCtx, cancel := context.WithTimeout(ctx, timeout)
+	attemptCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	job.outcome.result, job.outcome.err = job.committer.CommitPeriod(attemptCtx, job.batch)
 	cancel()
 	if job.outcome.err == nil || ctx.Err() != nil {

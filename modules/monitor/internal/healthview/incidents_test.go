@@ -133,7 +133,7 @@ func TestIncidentsKeepFailedRecoveryNotificationInOneIncident(t *testing.T) {
 		seq++
 		require.NoError(t, repos.Checks.SaveRound(ctx, nil, nil, []domain.AlertEvent{{EventID: fmt.Sprintf("e%d", seq), SpaceID: "crypto", CheckID: check, Title: check, Severity: domain.SeverityCritical, EventType: eventType, Payload: "{}", CreatedAt: at}}))
 	}
-	retried, refailed := "market_fetch:scf_timer", "market_canary:btc"
+	retried, refailed := "market_fetch:scf_timer", "kline_freshness:crypto:ds:1m"
 	event(retried, domain.AlertEventTriggered, now.Add(-30*time.Minute))
 	event(retried, domain.AlertEventResolved, now.Add(-29*time.Minute))
 	event(retried, domain.AlertEventSendFailed, now.Add(-29*time.Minute))
@@ -142,7 +142,7 @@ func TestIncidentsKeepFailedRecoveryNotificationInOneIncident(t *testing.T) {
 	event(refailed, domain.AlertEventResolved, now.Add(-19*time.Minute))
 	event(refailed, domain.AlertEventSendFailed, now.Add(-19*time.Minute))
 	event(refailed, domain.AlertEventReminder, now.Add(-14*time.Minute))
-	seedFiring(t, repos, "crypto", refailed, "行情探针", domain.SeverityCritical, now.Add(-20*time.Minute), now)
+	seedFiring(t, repos, "crypto", refailed, "K 线结果", domain.SeverityCritical, now.Add(-20*time.Minute), now)
 
 	view, err := (Builder{Checks: repos.Checks, Alerts: repos.Alerts, Now: func() time.Time { return now }}).Build(ctx, "")
 	require.NoError(t, err)

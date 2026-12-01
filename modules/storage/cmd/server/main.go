@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	storagebootstrap "github.com/mooyang-code/moox/modules/storage/internal/bootstrap"
@@ -276,6 +277,15 @@ func runViewRole() error {
 	if err != nil {
 		return err
 	}
+	var closeViewOnce sync.Once
+	closeView := func() {
+		closeViewOnce.Do(func() {
+			if err := svc.Close(); err != nil {
+				tlog.Warnf("storage view 关闭失败：%v", err)
+			}
+		})
+	}
+	defer closeView()
 	svc.SetMetrics(observability.DefaultViewMetrics)
 	viewAttention, err := observability.NewViewAttention(prometheus.DefaultRegisterer)
 	if err != nil {
@@ -357,40 +367,31 @@ func runViewRole() error {
 		return err
 	}
 	defer eventClient.Close()
-	// 就绪事件用专用连接发布：发布超时（确认丢失）后只重连这条连接。
-	readyClient, err := eventClient.Fork(trpc.BackgroundContext(), "storage-view-ready")
-	if err != nil {
-		return fmt.Errorf("为 View 就绪事件发布器建立 EventBus 连接失败：%w", err)
-	}
-	defer readyClient.Close()
+	// 停机时先停 Follow、回填与定时任务并关闭 DuckDB/Bleve，再关闭 EventBus 连接。
+	defer closeView()
 	registry, err := events.DefaultRegistry()
 	if err != nil {
 		return err
 	}
-	readyPublisher, err := events.NewPublisher(readyClient, registry)
+	readyPublisher, err := events.NewPublisher(eventClient, registry)
 	if err != nil {
 		return err
 	}
 	// 每个已建好索引的 View 一个协程跟随 PrimaryStore 的变更日志；单次读取的超时由跟随器按等待时长另设。
-	stopFollowing, err := svc.StartFollowing(trpc.BackgroundContext(), viewservice.FollowOptions{
-		Changes: primaryProxy, Range: primaryProxy, Publisher: readyPublisher, Reconnect: readyClient.Reconnect,
-	})
-	if err != nil {
+	if _, err := svc.StartFollowing(trpc.BackgroundContext(), viewservice.FollowOptions{
+		Changes: primaryProxy, Range: primaryProxy, Publisher: readyPublisher, Reconnect: eventClient.Reconnect,
+	}); err != nil {
 		return err
 	}
-	defer stopFollowing()
 	if storageViewMaintenanceDisabled() {
 		// 运维主动暂停建索引时（Storage 主机过载），实时消费照常工作。
 		tlog.Warnf("storage view historical maintenance disabled by MOOX_STORAGE_VIEW_MAINTENANCE_DISABLED=1")
 	} else {
-		stopViewMaintainer, err := svc.StartViewMaintainerAsync(trpc.BackgroundContext(), maintenanceOptions)
-		if err != nil {
+		if _, err := svc.StartViewMaintainerAsync(trpc.BackgroundContext(), maintenanceOptions); err != nil {
 			return err
 		}
-		defer stopViewMaintainer()
 	}
-	stopMinuteTasks := svc.StartMinuteTasks(trpc.BackgroundContext(), viewservice.DeleteOldestOptions{BatchSize: viewSettings.DeleteOldestBatchSize})
-	defer stopMinuteTasks()
+	svc.StartMinuteTasks(trpc.BackgroundContext(), viewservice.DeleteOldestOptions{BatchSize: viewSettings.DeleteOldestBatchSize})
 	return <-serveErr
 }
 

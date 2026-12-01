@@ -46,12 +46,6 @@ func TestMonitorConfigDefaults(t *testing.T) {
 	if !cfg.Observability.Enabled || len(cfg.EventBus.URLs) == 0 {
 		t.Fatalf("observability/eventbus defaults = %+v %+v", cfg.Observability, cfg.EventBus)
 	}
-	if cfg.MarketCanary.ClosedBarMinCoverage != 0.99 {
-		t.Fatalf("closed bar minimum coverage = %v", cfg.MarketCanary.ClosedBarMinCoverage)
-	}
-	if cfg.MarketCanary.Enabled || len(cfg.MarketCanary.Subjects) != 0 {
-		t.Fatalf("market canary must come from deployment config, defaults = %+v", cfg.MarketCanary)
-	}
 }
 
 func TestMonitorConfigTRPCPort(t *testing.T) {
@@ -231,11 +225,8 @@ func TestMonitorAppConfigLoadsDynamicKlineFreshnessInventory(t *testing.T) {
 	if strings.Contains(string(raw), "view_binance_kline_1m") || strings.Contains(string(raw), "  rules:") {
 		t.Fatal("Monitor app config still pins a static K-line View")
 	}
-	if len(cfg.MarketCanary.Subjects) != 1 || cfg.MarketCanary.Subjects[0].Symbol != "BTC-USDT" {
-		t.Fatalf("market canary subjects = %+v", cfg.MarketCanary.Subjects)
-	}
-	if cfg.MarketCanary.Subjects[0].SeriesTag == nil || *cfg.MarketCanary.Subjects[0].SeriesTag != "venue:binance|market:spot|source:spot_http" {
-		t.Fatalf("loaded market canary series tag = %+v", cfg.MarketCanary.Subjects[0].SeriesTag)
+	if strings.Contains(string(raw), "dataset_id") || strings.Contains(string(raw), "market_canary") {
+		t.Fatal("Monitor app config must not hardcode dataset_id or market_canary")
 	}
 }
 
@@ -281,43 +272,9 @@ func TestMonitorConfigRejectsLegacyEventBusFields(t *testing.T) {
 	}
 }
 
-func TestMonitorConfigRequiresPresenceAwareMarketCanarySeriesTag(t *testing.T) {
-	cfg := Default()
-	cfg.Deployment.Enabled = false
-	cfg.MarketCanary.Enabled = true
-	cfg.MarketCanary.Subjects = []MarketCanarySubject{{SpaceID: "crypto", DatasetID: "dataset_task", Symbol: "BTC-USDT", Frequency: "1m"}}
-	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "requires series_tag") {
-		t.Fatalf("Validate() error = %v, want missing series_tag error", err)
-	}
-
-	empty := ""
-	cfg.MarketCanary.Subjects[0].SeriesTag = &empty
-	if err := cfg.Validate(); err != nil {
-		t.Fatalf("explicit default series tag must be valid: %v", err)
-	}
-}
-
-// A 股探针按内嵌交易日历与 barclock 校验周期：周期要整除每个交易时段，并且必须配置可用的 K 线来源。
-func TestMonitorConfigValidatesStockCNMarketCanaryFrequency(t *testing.T) {
-	tag := "default"
-	cfg := Default()
-	cfg.Deployment.Enabled = false
-	cfg.MarketCanary.Enabled = true
-	cfg.MarketCanary.Subjects = []MarketCanarySubject{{
-		SpaceID: "stockcn", DatasetID: "dataset_task", Symbol: "600000.XSHG", Frequency: "5m", SeriesTag: &tag,
-		EligibleKlineProviders: []string{"eastmoney", "tdx"},
-	}}
-	if err := cfg.Validate(); err != nil {
-		t.Fatalf("stockcn 5m 探针应当有效：%v", err)
-	}
-	cfg.MarketCanary.Subjects[0].Frequency = "45m"
-	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "不能按 45m 切分") {
-		t.Fatalf("Validate() error = %v, want 45m 不能整除交易时段", err)
-	}
-	cfg.MarketCanary.Subjects[0].Frequency = "5m"
-	cfg.MarketCanary.Subjects[0].EligibleKlineProviders = nil
-	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "eligible_kline_providers") {
-		t.Fatalf("Validate() error = %v, want eligible_kline_providers error", err)
+func TestMonitorConfigRejectsRemovedMarketCanary(t *testing.T) {
+	if _, err := Load(writeConfig(t, "market_canary:\n  enabled: true\n")); err == nil || !strings.Contains(err.Error(), "field market_canary not found") {
+		t.Fatalf("Load() error = %v, want removed market_canary rejection", err)
 	}
 }
 
@@ -365,16 +322,6 @@ func TestMonitorConfigRejectsUnknownKlineFields(t *testing.T) {
 		if _, err := Load(writeConfig(t, raw)); err == nil {
 			t.Fatalf("Load(%q) accepted unknown or removed kline freshness field", raw)
 		}
-	}
-}
-
-func TestMonitorConfigValidatesMarketCanaryCoverage(t *testing.T) {
-	cfg := Default()
-	cfg.Deployment.Enabled = false
-	cfg.MarketCanary.Enabled = true
-	cfg.MarketCanary.ClosedBarMinCoverage = 1.01
-	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "closed_bar_min_coverage") {
-		t.Fatalf("Validate() error = %v, want closed_bar_min_coverage error", err)
 	}
 }
 

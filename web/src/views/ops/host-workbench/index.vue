@@ -163,7 +163,7 @@ watch(
 );
 
 onBeforeUnmount(() => {
-  fileManagerRequest += 1;
+  closeFileManager();
 });
 </script>
 

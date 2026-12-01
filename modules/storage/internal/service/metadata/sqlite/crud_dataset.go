@@ -17,22 +17,13 @@ import (
 
 // rowScanner 抽象 sql.Row 和 sql.Rows 的扫描能力。
 
-// UpsertDataset 创建或更新数据集。新建的数据集直接启用，columns 与数据集在同一事务内写入；已存在时逐列更新。
+// UpsertDataset 创建或更新数据集。新建的数据集直接启用；无论新建还是更新，columns 都与数据集在同一事务内写入。
 func (s *Store) UpsertDataset(ctx context.Context, item *pb.Dataset, columns ...*pb.DatasetColumn) (*pb.Dataset, error) {
 	if item == nil {
 		return nil, storeerr.Invalidf("dataset is required")
 	}
 	if _, err := s.GetDataset(ctx, item.GetSpaceId(), item.GetDatasetId()); err == nil {
-		updated, err := s.UpdateDataset(ctx, item)
-		if err != nil {
-			return nil, err
-		}
-		for _, column := range columns {
-			if _, err := s.UpsertDatasetColumn(ctx, datasetColumnOf(updated, column)); err != nil {
-				return nil, err
-			}
-		}
-		return updated, nil
+		return s.updateDatasetWithColumns(ctx, item, columns...)
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
@@ -102,6 +93,10 @@ func (s *Store) CreateDataset(ctx context.Context, item *pb.Dataset, columns ...
 }
 
 func (s *Store) UpdateDataset(ctx context.Context, item *pb.Dataset) (*pb.Dataset, error) {
+	return s.updateDatasetWithColumns(ctx, item)
+}
+
+func (s *Store) updateDatasetWithColumns(ctx context.Context, item *pb.Dataset, columns ...*pb.DatasetColumn) (*pb.Dataset, error) {
 	if item == nil || strings.TrimSpace(item.GetSpaceId()) == "" || strings.TrimSpace(item.GetDatasetId()) == "" || strings.TrimSpace(item.GetName()) == "" {
 		return nil, storeerr.Invalidf("space_id, dataset_id and name are required")
 	}
@@ -194,6 +189,11 @@ func (s *Store) UpdateDataset(ctx context.Context, item *pb.Dataset) (*pb.Datase
 		return nil, err
 	} else if affected != 1 {
 		return nil, ErrRevisionConflict
+	}
+	for _, column := range columns {
+		if _, err := upsertDatasetColumnTx(ctx, tx, datasetColumnOf(item, column)); err != nil {
+			return nil, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err

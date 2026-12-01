@@ -4,13 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/mooyang-code/moox/packages/events/eventpb"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/domain"
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
+	"github.com/mooyang-code/moox/packages/barclock"
+	"github.com/mooyang-code/moox/packages/events/eventpb"
+	"github.com/rs/xid"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -163,8 +165,14 @@ type BackfillTrigger struct {
 	Now         func() time.Time
 }
 
-// OnBackfilled 处理一个补采完成事件；eventID 作为作业的 request_id，重复投递不会重复建作业。
+// OnBackfilled 处理一个补采完成事件；0 桶区间直接忽略返回 nil，超过 MaxJobBuckets 时按桶数切分为多作业，
+// 使用确定性 request_id（eventID + "#" + idx），重复投递不会重复建作业。
 func (t *BackfillTrigger) OnBackfilled(ctx context.Context, spaceID, eventID string, payload *eventpb.CollectorKlineBackfilled) error {
+	start := time.Unix(payload.GetStart(), 0).UTC()
+	end := time.Unix(payload.GetEnd(), 0).UTC()
+	if !end.After(start) {
+		return nil
+	}
 	tasks, err := t.Index.Match(ctx, spaceID, payload.GetDatasetId(), payload.GetFrequency())
 	if err != nil {
 		return err
@@ -175,17 +183,64 @@ func (t *BackfillTrigger) OnBackfilled(ctx context.Context, spaceID, eventID str
 	}
 	newID := t.NewID
 	if newID == nil {
-		newID = func() string { return fmt.Sprintf("rsj-%d", time.Now().UnixNano()) }
+		newID = func() string { return "rsj-" + xid.New().String() }
 	}
+	notBefore := time.UnixMilli(payload.GetConfirmedAt()).UTC().Add(t.SettleAfter)
 	var errs []error
 	for _, task := range tasks {
-		_, _, err := SubmitJob(ctx, t.State, task, SubmitJobRequest{
-			SpaceID: task.Spec.SpaceID, TaskID: task.Spec.TaskID, RequestID: eventID, Origin: store.ResampleOriginSourceBackfill,
-			Subjects: payload.GetSubjectIds(), Start: time.Unix(payload.GetStart(), 0).UTC(), End: time.Unix(payload.GetEnd(), 0).UTC(), NotBefore: time.UnixMilli(payload.GetConfirmedAt()).UTC().Add(t.SettleAfter),
-		}, newID, now)
-		if err != nil {
+		if err := t.submitTask(ctx, task, eventID, payload.GetSubjectIds(), start, end, notBefore, newID, now); err != nil {
 			errs = append(errs, fmt.Errorf("task %s: %w", task.Spec.TaskID, err))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func (t *BackfillTrigger) submitTask(ctx context.Context, task *Task, eventID string, subjects []string, start, end, notBefore time.Time, newID func() string, now time.Time) error {
+	if t.State == nil {
+		return errors.New("resample state repository is required")
+	}
+	if notBefore.IsZero() {
+		notBefore = now
+	}
+	buckets, err := task.Clock.Between(start, end, MaxJobBuckets+1)
+	if err != nil {
+		return err
+	}
+	if len(buckets) == 0 {
+		return nil
+	}
+	if len(buckets) <= MaxJobBuckets {
+		_, _, err := t.State.SubmitJob(ctx, store.ResampleJob{
+			JobID: newID(), SpaceID: task.Spec.SpaceID, TaskID: task.Spec.TaskID, RequestID: eventID, Origin: store.ResampleOriginSourceBackfill,
+			Subjects: subjects, Start: buckets[0].Start, End: buckets[len(buckets)-1].End, NotBefore: notBefore.UTC(), TotalBuckets: len(buckets),
+		})
+		return err
+	}
+	cursor := start
+	for idx := 0; cursor.Before(end); idx++ {
+		var chunk []barclock.Bucket
+		if idx == 0 {
+			chunk = buckets[:MaxJobBuckets]
+		} else {
+			chunk, err = task.Clock.Between(cursor, end, MaxJobBuckets)
+			if err != nil {
+				return err
+			}
+			if len(chunk) == 0 {
+				break
+			}
+		}
+		chunkStart, chunkEnd := chunk[0].Start, chunk[len(chunk)-1].End
+		if _, _, err := t.State.SubmitJob(ctx, store.ResampleJob{
+			JobID: newID(), SpaceID: task.Spec.SpaceID, TaskID: task.Spec.TaskID, RequestID: fmt.Sprintf("%s#%d", eventID, idx), Origin: store.ResampleOriginSourceBackfill,
+			Subjects: subjects, Start: chunkStart, End: chunkEnd, NotBefore: notBefore.UTC(), TotalBuckets: len(chunk), NoMerge: true,
+		}); err != nil {
+			return err
+		}
+		if !chunkEnd.After(cursor) {
+			break
+		}
+		cursor = chunkEnd
+	}
+	return nil
 }

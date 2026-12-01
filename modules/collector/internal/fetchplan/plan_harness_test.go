@@ -39,6 +39,8 @@ type memPlanStore struct {
 	// shadow 非空时，计划记录的每次写入都同样写进这个真实的 SQLite 计划库（时间线等价测试用）：
 	// 时间线行走的是生产的写入路径，与计划记录同一个事务。记录本身仍以内存里的为准。
 	shadow *store.FetchPlanRepository
+	// failApply 为 true 时拒绝把计划状态更新为 applied，模拟下发确认后落库生效前失败/崩溃。
+	failApply bool
 }
 
 func (s *memPlanStore) Open(_ context.Context, spaceID string) (*store.FetchPlanRecord, error) {
@@ -91,6 +93,9 @@ func (s *memPlanStore) Create(ctx context.Context, spaceID, plan, progress strin
 func (s *memPlanStore) Update(ctx context.Context, id int64, status, progress, lastError string, timeline ...store.SeriesTimelineEntry) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.failApply && status == store.FetchPlanApplied {
+		return errors.New("store apply failed")
+	}
 	record := s.records[id-1]
 	if s.shadow != nil {
 		if err := s.shadow.Update(ctx, id, status, progress, lastError, timeline...); err != nil {

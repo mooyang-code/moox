@@ -103,33 +103,94 @@ func TestSourceBackfillJobsMergeWhenOverlappingAndNotStarted(t *testing.T) {
 	repo := openResampleStore(t).Resample()
 	ctx := context.Background()
 	base := time.Date(2026, 10, 20, 0, 0, 0, 0, time.UTC)
-	submit := func(id, request string, start, end time.Time, subjects []string, notBefore time.Time) (ResampleJob, bool) {
-		job := ResampleJob{JobID: id, SpaceID: "crypto", TaskID: "task", RequestID: request, Origin: ResampleOriginSourceBackfill, Subjects: subjects, Start: start, End: end, NotBefore: notBefore}
+	submit := func(id, request string, start, end time.Time, buckets int, subjects []string, notBefore time.Time) (ResampleJob, bool) {
+		job := ResampleJob{JobID: id, SpaceID: "crypto", TaskID: "task", RequestID: request, Origin: ResampleOriginSourceBackfill, Subjects: subjects, Start: start, End: end, NotBefore: notBefore, TotalBuckets: buckets}
 		got, created, err := repo.SubmitJob(ctx, job)
 		require.NoError(t, err)
 		return got, created
 	}
-	first, created := submit("a", "r1", base, base.Add(time.Hour), []string{"A"}, base)
+	first, created := submit("a", "r1", base, base.Add(time.Hour), 4, []string{"A"}, base)
 	require.True(t, created)
-	merged, created := submit("b", "r2", base.Add(time.Hour), base.Add(2*time.Hour), []string{"B"}, base.Add(time.Minute))
+	merged, created := submit("b", "r2", base.Add(time.Hour), base.Add(2*time.Hour), 4, []string{"B"}, base.Add(time.Minute))
 	require.False(t, created, "相邻范围合并进已有排队作业")
 	require.Equal(t, first.JobID, merged.JobID)
 	require.Equal(t, base, merged.Start)
 	require.Equal(t, base.Add(2*time.Hour), merged.End)
+	require.Equal(t, 8, merged.TotalBuckets)
 	require.Equal(t, []string{"A", "B"}, merged.Subjects)
 	require.Equal(t, base.Add(time.Minute), merged.NotBefore, "最早开始时间取较晚的一个")
 
-	allSubjects, created := submit("c", "r3", base, base.Add(30*time.Minute), nil, base)
+	allSubjects, created := submit("c", "r3", base, base.Add(30*time.Minute), 2, nil, base)
 	require.False(t, created)
 	require.Empty(t, allSubjects.Subjects, "有一个是全部标的，并集仍是全部")
+	require.Zero(t, allSubjects.TotalBuckets, "重叠合并重置 c_total_buckets=0 交由启动时重算")
 
-	_, created = submit("d", "r4", base.Add(10*time.Hour), base.Add(11*time.Hour), []string{"A"}, base)
+	_, created = submit("d", "r4", base.Add(10*time.Hour), base.Add(11*time.Hour), 4, []string{"A"}, base)
 	require.True(t, created, "不相邻的范围单独成作业")
 
 	manual, created, err := repo.SubmitJob(ctx, resampleJob("e", "r5", base, base.Add(time.Hour)))
 	require.NoError(t, err)
 	require.True(t, created, "手动作业不合并")
 	require.Equal(t, ResampleOriginManual, manual.Origin)
+}
+
+// 重叠合并置 0 桶后再来相邻大作业不得绕过 10080 桶上限继续合并；未知桶数（<=0）与 NoMerge 作业同样不合并。
+func TestSourceBackfillMergeGuardRespectsMaxBucketsAfterOverlapAndNoMerge(t *testing.T) {
+	repo := openResampleStore(t).Resample()
+	ctx := context.Background()
+	base := time.Date(2026, 10, 20, 0, 0, 0, 0, time.UTC)
+	bucket := 15 * time.Minute
+
+	// 1. Job1（6000 桶 [0,6000)）+ 重叠 Job2（3000 桶 [5000,8000)）合并，合计 <= 10080，重叠合并将 c_total_buckets 置 0。
+	j1, created, err := repo.SubmitJob(ctx, ResampleJob{
+		JobID: "j1", SpaceID: "crypto", TaskID: "task", RequestID: "req-1", Origin: ResampleOriginSourceBackfill,
+		Start: base, End: base.Add(6000 * bucket), NotBefore: base, TotalBuckets: 6000,
+	})
+	require.NoError(t, err)
+	require.True(t, created)
+	j2, created, err := repo.SubmitJob(ctx, ResampleJob{
+		JobID: "j2", SpaceID: "crypto", TaskID: "task", RequestID: "req-2", Origin: ResampleOriginSourceBackfill,
+		Start: base.Add(5000 * bucket), End: base.Add(8000 * bucket), NotBefore: base, TotalBuckets: 3000,
+	})
+	require.NoError(t, err)
+	require.False(t, created)
+	require.Equal(t, j1.JobID, j2.JobID)
+	require.Zero(t, j2.TotalBuckets)
+
+	// 2. 紧接着相邻的 Job3（8000 桶 [8000,16000)）到来：因 j1 桶数已置 0 未知，必须拒绝合并，单独建单。
+	j3, created, err := repo.SubmitJob(ctx, ResampleJob{
+		JobID: "j3", SpaceID: "crypto", TaskID: "task", RequestID: "req-3", Origin: ResampleOriginSourceBackfill,
+		Start: base.Add(8000 * bucket), End: base.Add(16000 * bucket), NotBefore: base, TotalBuckets: 8000,
+	})
+	require.NoError(t, err)
+	require.True(t, created, "重叠合并置 0 桶后不得继续合并绕过 10080 上限")
+	require.Equal(t, "j3", j3.JobID)
+	require.Equal(t, 8000, j3.TotalBuckets)
+
+	// 3. 未知桶数（TotalBuckets=0）的新作业不合并进已有作业。
+	j4, created, err := repo.SubmitJob(ctx, ResampleJob{
+		JobID: "j4", SpaceID: "crypto", TaskID: "task", RequestID: "req-4", Origin: ResampleOriginSourceBackfill,
+		Start: base.Add(16000 * bucket), End: base.Add(16002 * bucket), NotBefore: base, TotalBuckets: 0,
+	})
+	require.NoError(t, err)
+	require.True(t, created)
+	require.Equal(t, "j4", j4.JobID)
+
+	// 4. NoMerge=true 即使相邻且总桶数远小于上限也不合并，保留自身 request_id。
+	small, created, err := repo.SubmitJob(ctx, ResampleJob{
+		JobID: "small", SpaceID: "crypto", TaskID: "task", RequestID: "req-small", Origin: ResampleOriginSourceBackfill,
+		Start: base.Add(20000 * bucket), End: base.Add(20002 * bucket), NotBefore: base, TotalBuckets: 2,
+	})
+	require.NoError(t, err)
+	require.True(t, created)
+	noMerge, created, err := repo.SubmitJob(ctx, ResampleJob{
+		JobID: "nomerge", SpaceID: "crypto", TaskID: "task", RequestID: "req-split#2", Origin: ResampleOriginSourceBackfill,
+		Start: base.Add(20002 * bucket), End: base.Add(20010 * bucket), NotBefore: base, TotalBuckets: 8, NoMerge: true,
+	})
+	require.NoError(t, err)
+	require.True(t, created)
+	require.NotEqual(t, small.JobID, noMerge.JobID)
+	require.Equal(t, "req-split#2", noMerge.RequestID)
 }
 
 func TestRunnableJobsOneRunningJobPerTaskRespectingNotBefore(t *testing.T) {

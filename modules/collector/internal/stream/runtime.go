@@ -51,6 +51,7 @@ type Runtime struct {
 	cfg     RuntimeConfig
 	queue   *CommitQueue
 	ctx     context.Context
+	wg      sync.WaitGroup
 	mu      sync.RWMutex
 	markets map[string]*marketRuntime
 	// funding 是当前启用了整点取数的资金费率缓存；fundingMissing 是选了资金费率但行情源不具备能力的计划项（只在变化时告警）。
@@ -83,8 +84,13 @@ func NewRuntime(cfg RuntimeConfig) *Runtime {
 // Start 启动提交队列与订阅刷新（每分钟按各份的生效时间重算订阅：移除的标的在它最后负责的周期提交之后才退订）。
 func (r *Runtime) Start(ctx context.Context) {
 	r.ctx = ctx
-	go r.queue.Run(ctx)
+	r.wg.Add(2)
 	go func() {
+		defer r.wg.Done()
+		r.queue.Run(ctx)
+	}()
+	go func() {
+		defer r.wg.Done()
 		ticker := time.NewTicker(10 * time.Second)
 		defer ticker.Stop()
 		for {
@@ -102,6 +108,9 @@ func (r *Runtime) Start(ctx context.Context) {
 		}
 	}()
 }
+
+// Wait 等待提交队列完成在途周期提交并等待各市场连接管理器关闭。
+func (r *Runtime) Wait() { r.wg.Wait() }
 
 // Apply 换成新的推送计划；不在计划里的市场在它的订阅全部不再需要后关闭。
 func (r *Runtime) Apply(items []PlanItem) error {

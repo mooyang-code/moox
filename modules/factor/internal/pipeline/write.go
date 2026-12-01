@@ -46,20 +46,25 @@ func (r *Runner) Write(ctx context.Context, plan Plan, target time.Time, rows []
 // writeBatch retries only transient failures. A permanent Storage rejection
 // (for example a column missing from the result dataset) would fail identically
 // on every attempt, so it is returned without the ErrInfra marker and the caller
-// does not redeliver the period indefinitely.
+// does not redeliver the period indefinitely. Context cancellation (e.g. pause
+// or shutdown) is also returned directly without ErrInfra so callers do not
+// enter retry backoff.
 func (r *Runner) writeBatch(ctx context.Context, plan Plan, batch []storageio.ResultRow, retries int) error {
 	var lastErr error
 	for attempt := 1; attempt <= retries; attempt++ {
 		if err := ctx.Err(); err != nil {
-			return fmt.Errorf("%w: %v", storageio.ErrInfra, err)
+			return err
 		}
 		// 补算带着避让规则（avoidwin.WithSpec）时，在策略收线前后的窗口里先等；实时计算的 ctx 里没有，不等。
 		if err := avoidwin.WaitContext(ctx); err != nil {
-			return fmt.Errorf("%w: %v", storageio.ErrInfra, err)
+			return err
 		}
 		lastErr = r.store.WriteRows(ctx, plan.Set.SpaceID, plan.Set.ResultDatasetID, batch)
 		if lastErr == nil {
 			return nil
+		}
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		if !errors.Is(lastErr, storageio.ErrInfra) {
 			return lastErr
@@ -71,7 +76,7 @@ func (r *Runner) writeBatch(ctx context.Context, plan Plan, batch []storageio.Re
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return fmt.Errorf("%w: %v", storageio.ErrInfra, ctx.Err())
+			return ctx.Err()
 		case <-timer.C:
 		}
 	}
