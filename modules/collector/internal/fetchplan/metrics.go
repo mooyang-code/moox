@@ -199,7 +199,7 @@ func (m *ControlMetrics) ClearAssignmentFailure(spaceID string) {
 // cloud 是调腾讯云失败，quota 是腾讯云的函数个数或命名空间配额超限。
 // coordinationFailureTexts 为每个原因给出告警文案，新增原因时一起加。
 var assignmentFailureReasons = []string{
-	"cloud", "quota", "environment", "rules", "store", "storage", "package", "dataset", "activity", "preflight", "capacity",
+	"cloud", "quota", "environment", "rules", "store", "storage", "package", "dataset", "preflight", "capacity",
 }
 
 func normalizeAssignmentFailureReason(reason string) string {

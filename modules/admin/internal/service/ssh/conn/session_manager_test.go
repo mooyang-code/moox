@@ -1,6 +1,7 @@
 package conn
 
 import (
+	"sync"
 	"testing"
 	"time"
 
@@ -87,4 +88,31 @@ func TestSessionManager_DeleteByHost_ClosesOnlyThatHost(t *testing.T) {
 	_, ok := mgr.Load("c")
 	assert.True(t, ok)
 	assert.Zero(t, mgr.DeleteByHost("storage"))
+}
+
+func TestSessionManager_ConcurrentDeleteAndConnAccess_NoRace(t *testing.T) {
+	mgr := NewSessionManager()
+	c := &SSHConn{SessionID: "race-1", Target: model.Target{HostID: "storage"}}
+	mgr.Store("race-1", c)
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			mgr.Delete("race-1")
+		}()
+	}
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = c.ResizeWindow(80, 24)
+			_ = c.GetSFTPClient()
+			c.Close()
+		}()
+	}
+	wg.Wait()
+	_, ok := mgr.Load("race-1")
+	assert.False(t, ok)
 }

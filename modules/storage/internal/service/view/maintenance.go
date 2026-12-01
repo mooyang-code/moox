@@ -89,7 +89,20 @@ func (s *Service) StartViewMaintainerAsync(ctx context.Context, opts Maintenance
 			}
 		}
 	}()
-	return func() { cancel(); <-done }, nil
+	var handle *backgroundStop
+	handle = &backgroundStop{fn: func() {
+		cancel()
+		<-done
+		s.mu.Lock()
+		if s.stopMaintainer == handle {
+			s.stopMaintainer = nil
+		}
+		s.mu.Unlock()
+	}}
+	s.mu.Lock()
+	s.stopMaintainer = handle
+	s.mu.Unlock()
+	return handle.stop, nil
 }
 
 func (s *Service) normalizeMaintenanceOptions(opts MaintenanceOptions) (MaintenanceOptions, error) {

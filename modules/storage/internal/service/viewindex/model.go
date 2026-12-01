@@ -33,9 +33,8 @@ func (m WriteMode) String() string {
 type RowKey struct{ Key *pb.RowKey }
 
 type RowWrite struct {
-	Key        RowKey
-	Fields     []*pb.FieldValue
-	Attributes map[string]*pb.TypedValue
+	Key    RowKey
+	Fields []*pb.FieldValue
 }
 
 type ViewIndexWriteBatch struct {
@@ -87,11 +86,6 @@ func (w RowWrite) Validate() error {
 	for _, f := range w.Fields {
 		if f == nil || f.GetFieldId() == "" {
 			return errors.New("field upsert requires field_id")
-		}
-	}
-	for name, value := range w.Attributes {
-		if name == "" || value == nil {
-			return errors.New("attribute upsert requires name and value")
 		}
 	}
 	return nil
@@ -238,7 +232,6 @@ type QuerySpec struct {
 	Sorts        []*pb.SortSpec
 	Order        pb.SortOrder
 	Includes     []string
-	AfterKey     *pb.RowKey
 	Offset       int
 	Limit        int
 	TotalMode    pb.TotalMode
@@ -334,13 +327,6 @@ func IsAppendOnlyViewColumns(active, desired []*Column) bool {
 // paths never cross this boundary.
 type ManagedIndexLister interface {
 	ListManagedIndexes(context.Context) ([]string, error)
-}
-
-// ExistenceChecker is the lightweight physical-index probe used by the live
-// event path. Stat may scan the whole index to calculate coverage and counts,
-// which is far too expensive to run before every row write.
-type ExistenceChecker interface {
-	Exists(context.Context, string) (bool, error)
 }
 
 // MetadataStatReader returns the persisted schema contract without scanning

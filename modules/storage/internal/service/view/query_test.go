@@ -30,21 +30,6 @@ type queryEngine struct {
 	writes    map[string]int
 }
 
-type existenceQueryEngine struct {
-	*queryEngine
-	exists      bool
-	existsErr   error
-	existsCalls int
-}
-
-func (e *existenceQueryEngine) Exists(ctx context.Context, _ string) (bool, error) {
-	if ctx != nil && ctx.Err() != nil {
-		return false, ctx.Err()
-	}
-	e.existsCalls++
-	return e.exists, e.existsErr
-}
-
 func (*queryEngine) Engine() string { return "query-test" }
 func (*queryEngine) Prepare(context.Context, string, viewindex.ViewIndexSchema) error {
 	return nil
@@ -113,7 +98,7 @@ func TestActiveViewDatasetFreshnessTracksSubjectsAndDoesNotRollback(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	engine := &existenceQueryEngine{queryEngine: &queryEngine{}, exists: true}
+	engine := &queryEngine{}
 	svc := queryTestService(engine, true)
 	svc.metrics = metrics
 	spec := freshnessSpec()
@@ -142,7 +127,7 @@ func TestViewDatasetFreshnessIgnoresMissingIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := queryTestService(&existenceQueryEngine{queryEngine: &queryEngine{}, exists: true}, true)
+	svc := queryTestService(&queryEngine{}, true)
 	svc.metrics = metrics
 	svc.observeViewWatermark(freshnessSpec(), []*pb.Row{viewFreshnessRow("", "1m", "venue:binance", "2026-09-08T10:05:00Z")})
 	assertNoViewSubjects(t, registry)
@@ -1164,5 +1149,79 @@ func TestSearchRecordRowsUsesInnerRecordRowKeysAndOmitsAttributes(t *testing.T) 
 	}
 	if len(rsp.GetRows()) != 1 || rsp.GetRows()[0].GetKey().GetRecord().GetRecordId() != "r1" || len(rsp.GetRows()[0].GetAttributes()) != 0 {
 		t.Fatalf("rows=%v", rsp.GetRows())
+	}
+}
+
+// QueryTimeSeriesRows 单页上限 20,000 行：超过上限（无论 limit 还是 page.size）均报 INVALID_PARAM，不静默截断。
+func TestQueryTimeSeriesRowsRejectsOverMaxRowsLimit(t *testing.T) {
+	engine := &queryEngine{stats: viewindex.ViewIndexStats{Exists: true}}
+	svc := queryTestService(engine, true)
+
+	for _, tc := range []struct {
+		name string
+		req  *pb.QueryTimeSeriesRowsReq
+	}{
+		{
+			name: "limit over 20000",
+			req: &pb.QueryTimeSeriesRowsReq{
+				SpaceId: "space", DatasetId: "market",
+				TimeRange: &pb.TimeRange{StartTime: "2026-01-01T00:00:00Z", EndTime: "2026-01-02T00:00:00Z"},
+				Limit:     maxTimeSeriesQueryRows + 1,
+			},
+		},
+		{
+			name: "page size over 20000",
+			req: &pb.QueryTimeSeriesRowsReq{
+				SpaceId: "space", DatasetId: "market",
+				TimeRange: &pb.TimeRange{StartTime: "2026-01-01T00:00:00Z", EndTime: "2026-01-02T00:00:00Z"},
+				Page:      &pb.Page{Page: 1, Size: maxTimeSeriesQueryRows + 1},
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rsp, err := svc.QueryTimeSeriesRows(context.Background(), tc.req)
+			if err != nil {
+				t.Fatalf("unexpected err: %v", err)
+			}
+			if rsp.GetRetInfo().GetCode() != pb.ErrorCode_INVALID_PARAM {
+				t.Fatalf("code=%v msg=%q, want INVALID_PARAM", rsp.GetRetInfo().GetCode(), rsp.GetRetInfo().GetMsg())
+			}
+			if engine.calls != 0 {
+				t.Fatalf("engine.Query should not be called when over limit, calls=%d", engine.calls)
+			}
+		})
+	}
+
+	// 恰好 20,000 行（limit 与 page.size 两种模式）应正常放行且不截断。
+	for _, tc := range []struct {
+		name string
+		req  *pb.QueryTimeSeriesRowsReq
+	}{
+		{
+			name: "limit exact 20000",
+			req: &pb.QueryTimeSeriesRowsReq{
+				SpaceId: "space", DatasetId: "market",
+				TimeRange: &pb.TimeRange{StartTime: "2026-01-01T00:00:00Z", EndTime: "2026-01-02T00:00:00Z"},
+				Limit:     maxTimeSeriesQueryRows,
+			},
+		},
+		{
+			name: "page size exact 20000",
+			req: &pb.QueryTimeSeriesRowsReq{
+				SpaceId: "space", DatasetId: "market",
+				TimeRange: &pb.TimeRange{StartTime: "2026-01-01T00:00:00Z", EndTime: "2026-01-02T00:00:00Z"},
+				Page:      &pb.Page{Page: 1, Size: maxTimeSeriesQueryRows},
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rsp, err := svc.QueryTimeSeriesRows(context.Background(), tc.req)
+			if err != nil || rsp.GetRetInfo().GetCode() != pb.ErrorCode_SUCCESS {
+				t.Fatalf("rsp=%v err=%v", rsp, err)
+			}
+			if engine.spec.Limit != maxTimeSeriesQueryRows {
+				t.Fatalf("spec.Limit=%d, want %d", engine.spec.Limit, maxTimeSeriesQueryRows)
+			}
+		})
 	}
 }

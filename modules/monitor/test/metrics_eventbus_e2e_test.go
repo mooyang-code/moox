@@ -122,7 +122,7 @@ func TestEventBusToMonitorHistoryFlow(t *testing.T) {
 	if err := jetstream.ApplyHandlerResult(ctx, deliveries[0], result); err != nil {
 		t.Fatal(err)
 	}
-	series, err := messageStore.ListSeries(ctx, "fixture-service", "moox_e2e_requests", 10)
+	series, _, err := metrics.NewCatalog(messageStore).ListSeries(ctx, "fixture-service", "moox_e2e_requests", "", 0, 10)
 	if err != nil {
 		t.Fatal(err)
 	}

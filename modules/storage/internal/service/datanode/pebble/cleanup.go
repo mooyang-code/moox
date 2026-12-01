@@ -10,6 +10,7 @@ import (
 	"time"
 
 	cpebble "github.com/cockroachdb/pebble"
+	"trpc.group/trpc-go/trpc-go/log"
 )
 
 // CleanupExpiredBuckets 删除一个数据集早于 beforeBucket 的时序行、历史行索引、周期账本与完成标记，返回删除的键范围数。
@@ -25,7 +26,12 @@ func (s *Store) CleanupExpiredBuckets(ctx context.Context, spaceID, datasetID st
 		return 0, invalid("before bucket is required")
 	}
 	s.datasetWriteMu.Lock()
-	defer s.datasetWriteMu.Unlock()
+	lockedAt := time.Now()
+	defer func() {
+		held := time.Since(lockedAt)
+		s.datasetWriteMu.Unlock()
+		log.Infof("storage pebble 清理过期桶持锁结束 space=%s dataset=%s 持锁=%s", spaceID, datasetID, held.Round(time.Millisecond))
+	}()
 	before := beforeBucket.UTC().Format(canonicalTimeLayout)
 	batch := s.db.NewBatch()
 	defer batch.Close()

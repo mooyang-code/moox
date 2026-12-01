@@ -216,7 +216,7 @@ func metricsObservabilityRoute(
 			return errors.New("metrics catalog is unavailable")
 		}
 		if message.GetSpaceId() != events.SystemSpaceID {
-			messageStore.RecordIngestRejected(moduleMetrics, metricReport.GetServiceName(), monmetrics.RejectSpace)
+			monmetrics.RecordIngestRejected(moduleMetrics, monmetrics.RejectSpace)
 			return observabilityconsumer.Permanent(fmt.Errorf("unsupported metric space %q", message.GetSpaceId()))
 		}
 		observed := time.UnixMilli(message.GetOccurredAt()).UTC()
@@ -225,7 +225,7 @@ func metricsObservabilityRoute(
 			MessageID: message.GetEventId(), ObservedAt: observed,
 		}, monmetrics.DefaultLimits())
 		if err != nil {
-			messageStore.RecordIngestRejected(moduleMetrics, metricReport.GetServiceName(), monmetrics.RejectReason(err))
+			monmetrics.RecordIngestRejected(moduleMetrics, monmetrics.RejectReason(err))
 			return observabilityconsumer.Permanent(err)
 		}
 		parsed := len(samples)

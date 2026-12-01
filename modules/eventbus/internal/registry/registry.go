@@ -209,13 +209,3 @@ func storedSubjectMessages(ctx context.Context, js nats.JetStreamContext, stream
 	}
 	return total, nil
 }
-
-type Topic struct {
-	Topic        string
-	Stream       string
-	EventName    string
-	EventVersion uint32
-	Payload      string
-	Enabled      bool
-	Owner        string
-}

@@ -1,5 +1,5 @@
 import { onUnmounted, ref } from "vue";
-import { getOperatorAction, getOrder, type OperatorAction, type Order } from "@/api/trade";
+import { getOperatorAction, getOrder, isTradeNotFound, type OperatorAction, type Order } from "@/api/trade";
 import { createLatestRequestGuard } from "@/utils/latest-request";
 
 const ORDER_FINAL_STATES = ["FILLED", "CANCELED", "PARTIALLY_CANCELED", "REJECTED", "EXPIRED"];
@@ -49,8 +49,12 @@ export function useActionTracker(options: ActionTrackerOptions) {
         onObserved?.(rsp.action);
         let orderId = submittedOrder.value?.order_id;
         if (rsp.action.result_json && isOrderAction) {
-          const progress = JSON.parse(rsp.action.result_json) as { order_id?: string };
-          orderId = progress.order_id || orderId;
+          try {
+            const progress = JSON.parse(rsp.action.result_json) as { order_id?: string };
+            orderId = progress.order_id || orderId;
+          } catch {
+            // result_json 非法时不阻断状态刷新与终态停止
+          }
         }
         if (orderId) {
           const orderRsp = await getOrder(orderId);
@@ -62,7 +66,10 @@ export function useActionTracker(options: ActionTrackerOptions) {
         const orderDone = !orderId || ORDER_FINAL_STATES.includes(submittedOrder.value?.state || "");
         if (rsp.action.status !== "RUNNING" && orderDone) stop();
       } catch (cause) {
-        if (request.isLatest()) error.value = cause instanceof Error ? cause.message : "查询暂不可用";
+        if (request.isLatest()) {
+          error.value = cause instanceof Error ? cause.message : "查询暂不可用";
+          if (isTradeNotFound(cause)) stop();
+        }
       } finally {
         busy = false;
       }

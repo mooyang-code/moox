@@ -203,6 +203,40 @@ func failure(err error) *commonpb.RetInfo {
 	return &commonpb.RetInfo{Code: commonpb.ErrorCode_INNER_ERR, Msg: publicMessage(err)}
 }
 
+// badRequestError 标记请求本身的问题（缺少空间或 ID、资源不在当前空间、业务输入校验不通过）。
+type badRequestError struct{ error }
+
+func (e *badRequestError) Unwrap() error { return e.error }
+
+// lookupError 把查找资源的错误映射为返回码：请求本身的问题 → INVALID_PARAM；
+// 记录不存在 → NOT_FOUND；其余（存储错误）→ INNER_ERR。
+func lookupError(err error) *commonpb.RetInfo {
+	var bad *badRequestError
+	if errors.As(err, &bad) {
+		return invalid(err)
+	}
+	return failure(err)
+}
+
+// writeError 把写库与校验错误映射为返回码：记录不存在 → NOT_FOUND；定义重复 → CONFLICT；
+// 显式标记的请求/业务校验拒绝 → INVALID_PARAM；其余（底层数据库错误、触发器中止、上下文取消/超时）→ INNER_ERR。
+func writeError(err error) *commonpb.RetInfo {
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return failure(err)
+	case errors.Is(err, store.ErrDefinitionExists):
+		return &commonpb.RetInfo{Code: commonpb.ErrorCode_CONFLICT, Msg: publicMessage(err)}
+	case errors.Is(err, store.ErrInvalid):
+		return invalid(err)
+	default:
+		var bad *badRequestError
+		if errors.As(err, &bad) {
+			return invalid(err)
+		}
+		return failure(err)
+	}
+}
+
 // publicMessage 是返回给接口调用方的错误信息：存储驱动、Storage/Factor 与 Trade 传输的原始错误只写日志。
 func publicMessage(err error) string {
 	message, _ := store.FriendlyMessage(err)
@@ -271,7 +305,7 @@ func (s *Service) CreateStrategy(ctx context.Context, req *strategypb.CreateStra
 		return &strategypb.CreateStrategyRsp{RetInfo: invalid(err)}, nil
 	}
 	if _, err := s.checkPool(ctx, strategy); err != nil {
-		return &strategypb.CreateStrategyRsp{RetInfo: invalid(err)}, nil
+		return &strategypb.CreateStrategyRsp{RetInfo: writeError(err)}, nil
 	}
 	id := strings.TrimSpace(req.GetStrategy().GetStrategyId())
 	if id == "" {
@@ -285,7 +319,7 @@ func (s *Service) CreateStrategy(ctx context.Context, req *strategypb.CreateStra
 		if errors.Is(err, store.ErrDefinitionExists) {
 			return &strategypb.CreateStrategyRsp{RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_CONFLICT, Msg: "策略定义 " + id + " 已存在"}}, nil
 		}
-		return &strategypb.CreateStrategyRsp{RetInfo: invalid(fmt.Errorf("创建策略定义失败：%w", err))}, nil
+		return &strategypb.CreateStrategyRsp{RetInfo: writeError(fmt.Errorf("创建策略定义失败：%w", err))}, nil
 	}
 	return &strategypb.CreateStrategyRsp{RetInfo: success(), Strategy: definitionProto(def)}, nil
 }
@@ -303,7 +337,7 @@ func (s *Service) UpdateStrategy(ctx context.Context, req *strategypb.UpdateStra
 		return &strategypb.UpdateStrategyRsp{RetInfo: invalid(err)}, nil
 	}
 	if _, err := s.checkPool(ctx, strategy); err != nil {
-		return &strategypb.UpdateStrategyRsp{RetInfo: invalid(err)}, nil
+		return &strategypb.UpdateStrategyRsp{RetInfo: writeError(err)}, nil
 	}
 	unlock, lockErr := s.lockStrategy(ctx, req.GetStrategyId())
 	if lockErr != nil {
@@ -312,10 +346,7 @@ func (s *Service) UpdateStrategy(ctx context.Context, req *strategypb.UpdateStra
 	defer unlock()
 	def := store.Definition{StrategyID: req.GetStrategyId(), Name: strategy.Name, DSLYaml: req.GetDslYaml(), DSLHash: hash, UpdatedAt: s.nowTime()}
 	if err := s.Store.UpdateDefinition(ctx, def); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return &strategypb.UpdateStrategyRsp{RetInfo: failure(err)}, nil
-		}
-		return &strategypb.UpdateStrategyRsp{RetInfo: invalid(err)}, nil
+		return &strategypb.UpdateStrategyRsp{RetInfo: writeError(err)}, nil
 	}
 	updated, err := s.Store.GetDefinition(ctx, req.GetStrategyId())
 	if err != nil {
@@ -374,10 +405,7 @@ func (s *Service) DeleteStrategy(ctx context.Context, req *strategypb.DeleteStra
 	}
 	defer unlock()
 	if err := s.Store.SoftDeleteDefinition(ctx, req.GetStrategyId(), s.nowTime()); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return &strategypb.DeleteStrategyRsp{RetInfo: failure(err)}, nil
-		}
-		return &strategypb.DeleteStrategyRsp{RetInfo: invalid(err)}, nil
+		return &strategypb.DeleteStrategyRsp{RetInfo: writeError(err)}, nil
 	}
 	return &strategypb.DeleteStrategyRsp{RetInfo: success()}, nil
 }
@@ -390,12 +418,15 @@ func (s *Service) poolMemberDefs(ctx context.Context, pool dsl.Strategy) ([]inpu
 	defs := make([]input.PoolMemberDef, 0, len(pool.Pool.Members))
 	for _, member := range pool.Pool.Members {
 		def, err := s.Store.GetDefinition(ctx, member.StrategyID)
-		if err != nil || def.DeletedAt != nil {
-			return nil, fmt.Errorf("成员 %s 引用的策略 %s 不存在", member.ID, member.StrategyID)
+		if errors.Is(err, store.ErrNotFound) || (err == nil && def.DeletedAt != nil) {
+			return nil, &badRequestError{fmt.Errorf("成员 %s 引用的策略 %s 不存在", member.ID, member.StrategyID)}
+		}
+		if err != nil {
+			return nil, err
 		}
 		strategy, err := dsl.Parse([]byte(def.DSLYaml))
 		if err != nil {
-			return nil, fmt.Errorf("成员 %s 引用的策略 %s 的 DSL 无效：%w", member.ID, member.StrategyID, err)
+			return nil, &badRequestError{fmt.Errorf("成员 %s 引用的策略 %s 的 DSL 无效：%w", member.ID, member.StrategyID, err)}
 		}
 		defs = append(defs, input.PoolMemberDef{ID: member.ID, StrategyID: member.StrategyID, DSLYaml: def.DSLYaml, DSLHash: def.DSLHash, Strategy: strategy})
 	}
@@ -414,7 +445,7 @@ func (s *Service) checkPool(ctx context.Context, strategy dsl.Strategy) ([]input
 		strategies[member.ID] = member.Strategy
 	}
 	if _, err := dsl.ValidatePoolMembers(strategy, strategies); err != nil {
-		return nil, err
+		return nil, &badRequestError{err}
 	}
 	return members, nil
 }

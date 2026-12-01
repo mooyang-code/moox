@@ -13,11 +13,11 @@ import (
 
 // ReportDatasetPeriodCompleted 追加写入方自己报告的周期完成（source=producer）；账本判定的完成由存储层在周期封口时生成。
 func (s *Service) ReportDatasetPeriodCompleted(ctx context.Context, req *pb.ReportDatasetPeriodCompletedReq) (*pb.ReportDatasetPeriodCompletedRsp, error) {
-	if err := validateMarkerScope(req.GetSpaceId(), req.GetMarker().GetDatasetId()); err != nil {
-		return &pb.ReportDatasetPeriodCompletedRsp{RetInfo: markerError(err)}, nil
+	if req == nil || req.GetSpaceId() == "" || req.GetMarker().GetDatasetId() == "" {
+		return &pb.ReportDatasetPeriodCompletedRsp{RetInfo: retinfo.Error(pb.ErrorCode_INVALID_PARAM, errors.New("space_id and dataset_id are required"))}, nil
 	}
 	if _, err := activeDataset(s.datasets.Snapshot(), req.GetSpaceId(), req.GetMarker().GetDatasetId()); err != nil {
-		return &pb.ReportDatasetPeriodCompletedRsp{RetInfo: markerError(err)}, nil
+		return &pb.ReportDatasetPeriodCompletedRsp{RetInfo: retinfo.FromError(err)}, nil
 	}
 	raw, _, err := pebble.BuildProducerPeriodCompletedMessage(req.GetSpaceId(), req.GetMarker())
 	if err != nil {
@@ -35,7 +35,7 @@ func (s *Service) GetDatasetPeriodCompleted(ctx context.Context, req *pb.GetData
 		return &pb.GetDatasetPeriodCompletedRsp{RetInfo: retinfo.Error(pb.ErrorCode_INVALID_PARAM, errors.New("space_id, dataset_id, cause_event_id and period_time are required"))}, nil
 	}
 	if _, err := activeDataset(s.datasets.Snapshot(), req.GetSpaceId(), req.GetDatasetId()); err != nil {
-		return &pb.GetDatasetPeriodCompletedRsp{RetInfo: markerError(err)}, nil
+		return &pb.GetDatasetPeriodCompletedRsp{RetInfo: retinfo.FromError(err)}, nil
 	}
 	message, found, err := s.store.GetDatasetPeriodCompletedMarker(ctx, req.GetSpaceId(), req.GetDatasetId(), req.GetCauseEventId(), req.GetPeriodTime())
 	if err != nil {
@@ -57,21 +57,4 @@ func (s *Service) GetDatasetPeriodCompleted(ctx context.Context, req *pb.GetData
 			CompletedAt: payload.GetCompletedAt(), DetailType: payload.GetDetailType(), Detail: append([]byte(nil), payload.GetDetail()...),
 		},
 	}, nil
-}
-
-func validateMarkerScope(spaceID, datasetID string) error {
-	if spaceID == "" || datasetID == "" {
-		return markerValidationError{errors.New("space_id and dataset_id are required")}
-	}
-	return nil
-}
-
-type markerValidationError struct{ error }
-
-func markerError(err error) *pb.RetInfo {
-	var validation markerValidationError
-	if errors.As(err, &validation) {
-		return retinfo.Error(pb.ErrorCode_INVALID_PARAM, validation)
-	}
-	return retinfo.Error(pb.ErrorCode_INNER_ERR, err)
 }

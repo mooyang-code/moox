@@ -8,6 +8,7 @@ package rpc
 import (
 	"encoding/json"
 	"fmt"
+	"mime"
 	"net/http"
 	"strconv"
 
@@ -112,7 +113,11 @@ func SftpDownloadHandler(svc ssh.Service) http.HandlerFunc {
 		}
 		defer file.Close()
 
-		w.Header().Set("Content-Disposition", "attachment; filename="+name)
+		disposition := mime.FormatMediaType("attachment", map[string]string{"filename": name})
+		if disposition == "" {
+			disposition = "attachment"
+		}
+		w.Header().Set("Content-Disposition", disposition)
 		w.Header().Set("Content-Type", "application/octet-stream")
 		w.Header().Set("Content-Length", fmt.Sprintf("%d", size))
 		w.WriteHeader(http.StatusOK)

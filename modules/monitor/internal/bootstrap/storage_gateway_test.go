@@ -44,7 +44,6 @@ import (
 type monitorGatewayWire struct {
 	storagepb.UnimplementedMetadata
 	collectorpb.UnimplementedCollectMgr
-	storagepb.UnimplementedPrimaryStore
 	directorypb.UnimplementedDirectory
 	mu        sync.Mutex
 	calls     int
@@ -102,13 +101,6 @@ func (w *monitorGatewayWire) GetDataset(ctx context.Context, req *storagepb.GetD
 	return &storagepb.GetDatasetRsp{RetInfo: &storagepb.RetInfo{Code: storagepb.ErrorCode_SUCCESS}, Dataset: &storagepb.Dataset{SpaceId: "crypto", DatasetId: req.GetDatasetId()}}, nil
 }
 
-func (w *monitorGatewayWire) ReadRows(ctx context.Context, req *storagepb.PrimaryReadRowsReq) (*storagepb.PrimaryReadRowsRsp, error) {
-	if err := w.verify(ctx, "trpc.moox.storage.PrimaryStore", "ReadRows", req); err != nil {
-		return nil, err
-	}
-	return &storagepb.PrimaryReadRowsRsp{RetInfo: &storagepb.RetInfo{Code: storagepb.ErrorCode_SUCCESS}}, nil
-}
-
 func (w *monitorGatewayWire) GetTaskResultInventory(ctx context.Context, req *collectorpb.GetTaskResultInventoryReq) (*collectorpb.GetTaskResultInventoryRsp, error) {
 	if err := w.verify(ctx, "trpc.moox.collector.CollectMgr", "GetTaskResultInventory", req); err != nil {
 		return nil, err
@@ -144,7 +136,7 @@ func TestMonitorStorageUsesDeploymentIdentityAndClosesOwnedClient(t *testing.T) 
 	catalog, err := servicecatalog.LoadEmbedded()
 	require.NoError(t, err)
 	servicePorts := map[int]bool{}
-	for _, path := range []string{"trpc.moox.storage.Metadata", "trpc.moox.storage.PrimaryStore", "trpc.moox.collector.CollectMgr", "trpc.moox.ops.SysDeploy"} {
+	for _, path := range []string{"trpc.moox.storage.Metadata", "trpc.moox.collector.CollectMgr", "trpc.moox.ops.SysDeploy"} {
 		spec, ok := catalog.Service(path)
 		require.True(t, ok, path)
 		servicePorts[spec.Port] = true
@@ -159,7 +151,6 @@ func TestMonitorStorageUsesDeploymentIdentityAndClosesOwnedClient(t *testing.T) 
 	collectorpb.RegisterCollectMgrService(svc, wire)
 	adminpb.RegisterSysDeployService(svc, &monitorSysDeployWire{wire: wire})
 	storagepb.RegisterMetadataService(svc, wire)
-	storagepb.RegisterPrimaryStoreService(svc, wire)
 	directorypb.RegisterDirectoryService(svc, wire)
 	go func() { _ = svc.Serve() }()
 	t.Cleanup(func() { _ = svc.Close(nil) })
@@ -175,9 +166,6 @@ func TestMonitorStorageUsesDeploymentIdentityAndClosesOwnedClient(t *testing.T) 
 	rsp, err := runtime.StorageGateway.GetDataset(t.Context(), &storagepb.GetDatasetReq{SpaceId: "crypto", DatasetId: "dataset_crypto_kline_1m"})
 	require.NoError(t, err)
 	require.Equal(t, "crypto", rsp.GetDataset().GetSpaceId())
-	rows, err := runtime.StorageGateway.ReadRows(t.Context(), &storagepb.PrimaryReadRowsReq{})
-	require.NoError(t, err)
-	require.Equal(t, storagepb.ErrorCode_SUCCESS, rows.GetRetInfo().GetCode())
 	inventory, err := kline.NewCollectorInventoryGatewayClient(runtime.Gateway)
 	require.NoError(t, err)
 	inventoryResponse, err := inventory.GetTaskResultInventory(t.Context(), &collectorpb.GetTaskResultInventoryReq{SpaceId: "crypto"})
@@ -198,7 +186,7 @@ func TestMonitorStorageUsesDeploymentIdentityAndClosesOwnedClient(t *testing.T) 
 	reads, calls, refreshes, statusChanges := wire.reads, wire.calls, wire.refreshes, wire.statusChanges
 	wire.mu.Unlock()
 	require.Equal(t, 2, reads)
-	require.Equal(t, 8, calls)
+	require.Equal(t, 7, calls)
 	require.Equal(t, 1, statusChanges)
 	require.GreaterOrEqual(t, refreshes, 2)
 	_, err = runtime.StorageGateway.GetDataset(t.Context(), &storagepb.GetDatasetReq{SpaceId: "crypto"}, client.WithTarget("ip://192.0.2.99:20200"))

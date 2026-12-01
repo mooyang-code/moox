@@ -28,23 +28,6 @@ eventbus:
   urls:
     - tls://203.0.113.11:4222
   credential_file: /data/moox/secrets/eventbus/monitor-observability.yaml
-market_canary:
-  enabled: true
-  freshness: 3m
-  return_threshold: 0.05
-  settle_delay: 5s
-  post_close_delay: 1m
-  calendar_warning_lead: 336h
-  closed_bar_count: 3
-  closed_bar_min_coverage: 0.99
-  subjects:
-    - space_id: crypto
-      # Result Dataset of the Binance spot 1m collection task (dataset_<task_id>).
-      dataset_id: dataset_dasftksvjhj2jom4vhd0
-      # Use a liquid, currently listed spot subject.
-      symbol: BTC-USDT
-      frequency: 1m
-      series_tag: venue:binance|market:spot|source:spot_http
 kline_freshness:
   evaluation_interval: 30s
   inventory_refresh_interval: 1m

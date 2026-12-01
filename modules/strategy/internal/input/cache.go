@@ -9,22 +9,36 @@ import (
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
 )
 
-// MetaCache 是进程级的标的元数据缓存：标的绑定、标签成员与标签详情只在 Storage 的标的修订号
-// （GetDataset 返回的 subjects_revision）变化时重读。行数据不缓存，周期对齐不受影响。
+// MetaCache 是进程级的标的元数据缓存：按空间分别记录 Storage 的标的修订号
+// （GetDataset 返回的 subjects_revision），仅在对应空间修订号变化时清空该空间的缓存。行数据不缓存，周期对齐不受影响。
 type MetaCache struct {
-	mu       sync.Mutex
-	space    string
-	revision uint64
-	known    bool
-	subjects map[string][]upstream.Subject
-	members  map[string][]upstream.TagMember
-	tags     map[string]upstream.TagInfo
+	mu     sync.Mutex
+	spaces map[string]*spaceMeta
 
 	// ages 缓存已证明“年龄足够”的标的：上市时间只会越来越久，探针通过一次后不必每期重查。
 	// 键是（View、min_age_bars、市场），槽里记着当时的活动索引，索引重建（换了活动索引）后自动作废。
 	ages map[string]*ageSlot
 	// Ages 非空时，年龄探针通过的标的会持久化，重启后第一期也不必重新探针；读写失败只影响缓存效果，不影响探针结果。
 	Ages AgeStore
+}
+
+// spaceMeta 保存单个空间在某一 subjects_revision 下的标的绑定、标签与标签成员缓存。
+type spaceMeta struct {
+	revision uint64
+	known    bool
+	subjects map[string][]upstream.Subject
+	members  map[string][]upstream.TagMember
+	tags     map[string]upstream.TagInfo
+}
+
+func newSpaceMeta(revision uint64, known bool) *spaceMeta {
+	return &spaceMeta{
+		revision: revision,
+		known:    known,
+		subjects: map[string][]upstream.Subject{},
+		members:  map[string][]upstream.TagMember{},
+		tags:     map[string]upstream.TagInfo{},
+	}
 }
 
 // ageSlot 是一个（View、min_age_bars、市场）下已证明年龄足够的标的，只对 indexID 这一代索引有效。
@@ -50,26 +64,32 @@ type AgeStore interface {
 
 // NewMetaCache 创建空缓存；Loader 不带缓存时每个事件使用一份新的，等同于事件内缓存。
 func NewMetaCache() *MetaCache {
-	m := &MetaCache{}
-	m.reset()
-	return m
+	return &MetaCache{spaces: map[string]*spaceMeta{}}
 }
 
-func (m *MetaCache) reset() {
-	m.subjects = map[string][]upstream.Subject{}
-	m.members = map[string][]upstream.TagMember{}
-	m.tags = map[string]upstream.TagInfo{}
+func (m *MetaCache) spaceLocked(spaceID string) *spaceMeta {
+	if m.spaces == nil {
+		m.spaces = map[string]*spaceMeta{}
+	}
+	sm := m.spaces[spaceID]
+	if sm == nil {
+		sm = newSpaceMeta(0, false)
+		m.spaces[spaceID] = sm
+	}
+	return sm
 }
 
-// sync 登记空间的修订号；与已缓存的不一致（或换了空间）时丢弃全部缓存。
+// sync 登记指定空间的修订号；仅在该空间的修订号与已缓存的不一致时清空该空间缓存，不影响其他空间。
 func (m *MetaCache) sync(spaceID string, revision uint64) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.known && m.space == spaceID && m.revision == revision {
+	if m.spaces == nil {
+		m.spaces = map[string]*spaceMeta{}
+	}
+	if sm := m.spaces[spaceID]; sm != nil && sm.known && sm.revision == revision {
 		return
 	}
-	m.reset()
-	m.space, m.revision, m.known = spaceID, revision, true
+	m.spaces[spaceID] = newSpaceMeta(revision, true)
 }
 
 // ForEvent 返回在一次事件内共享元数据读取的装配器：多个实例绑定同一 View 时，View、覆盖统计每个事件只读一次；
@@ -149,9 +169,9 @@ func (c *eventClient) ViewCoverage(ctx context.Context, spaceID string, view ups
 }
 
 func (c *eventClient) GetTag(ctx context.Context, spaceID, tagID string) (upstream.TagInfo, error) {
-	key := spaceID + "\x00" + tagID
 	c.meta.mu.Lock()
-	tag, ok := c.meta.tags[key]
+	sm := c.meta.spaceLocked(spaceID)
+	tag, ok := sm.tags[tagID]
 	c.meta.mu.Unlock()
 	if ok {
 		return tag, nil
@@ -161,7 +181,9 @@ func (c *eventClient) GetTag(ctx context.Context, spaceID, tagID string) (upstre
 		return upstream.TagInfo{}, err
 	}
 	c.meta.mu.Lock()
-	c.meta.tags[key] = tag
+	if c.meta.spaces[spaceID] == sm {
+		sm.tags[tagID] = tag
+	}
 	c.meta.mu.Unlock()
 	return tag, nil
 }
@@ -185,9 +207,9 @@ func (c *eventClient) GetView(ctx context.Context, spaceID, datasetID string) (u
 }
 
 func (c *eventClient) ListDatasetSubjects(ctx context.Context, spaceID, datasetID string) ([]upstream.Subject, error) {
-	key := spaceID + "\x00" + datasetID
 	c.meta.mu.Lock()
-	subjects, ok := c.meta.subjects[key]
+	sm := c.meta.spaceLocked(spaceID)
+	subjects, ok := sm.subjects[datasetID]
 	c.meta.mu.Unlock()
 	if !ok {
 		var err error
@@ -195,16 +217,18 @@ func (c *eventClient) ListDatasetSubjects(ctx context.Context, spaceID, datasetI
 			return nil, err
 		}
 		c.meta.mu.Lock()
-		c.meta.subjects[key] = subjects
+		if c.meta.spaces[spaceID] == sm {
+			sm.subjects[datasetID] = subjects
+		}
 		c.meta.mu.Unlock()
 	}
 	return append([]upstream.Subject(nil), subjects...), nil
 }
 
 func (c *eventClient) ListTagMembers(ctx context.Context, spaceID, tagID string) ([]upstream.TagMember, error) {
-	key := spaceID + "\x00" + tagID
 	c.meta.mu.Lock()
-	members, ok := c.meta.members[key]
+	sm := c.meta.spaceLocked(spaceID)
+	members, ok := sm.members[tagID]
 	c.meta.mu.Unlock()
 	if !ok {
 		var err error
@@ -212,7 +236,9 @@ func (c *eventClient) ListTagMembers(ctx context.Context, spaceID, tagID string)
 			return nil, err
 		}
 		c.meta.mu.Lock()
-		c.meta.members[key] = members
+		if c.meta.spaces[spaceID] == sm {
+			sm.members[tagID] = members
+		}
 		c.meta.mu.Unlock()
 	}
 	return append([]upstream.TagMember(nil), members...), nil

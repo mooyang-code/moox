@@ -49,15 +49,27 @@
 </template>
 
 <script setup lang="ts">
-import { nextTick, ref } from "vue";
+import { nextTick, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { storeToRefs } from "pinia";
 import { useRoutesConfigStore } from "@/store/modules/route-config";
+import { useSpaceStore } from "@/store/modules/space";
 import { useRoutingMethod } from "@/hooks/useRoutingMethod";
 import { useThemeConfig } from "@/store/modules/theme-config";
 const router = useRouter();
 const routerStore = useRoutesConfigStore();
+const spaceStore = useSpaceStore();
 const { tabsList, currentRoute } = storeToRefs(routerStore);
+
+// 切空间（A → B）时清理标签栏里所有空间内页面的非 tab 查询参数，避免切回标签页时带回旧空间的 ID。
+// 用 flush: "sync" 保证在 setSelectedSpace 后立刻 router.push 时，不会误清目标页新写入的参数。
+watch(
+  () => spaceStore.selectedSpaceId,
+  (next, previous) => {
+    if (previous && next && next !== previous) routerStore.clearSpaceTabQueries();
+  },
+  { flush: "sync" }
+);
 
 // 统一处理跳转
 const routerPush = (route: any) => {

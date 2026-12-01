@@ -241,8 +241,16 @@ func (s *Service) Update(
 	if err != nil {
 		return store.TradingAccountRecord{}, err
 	}
+	disabling := latest.Status == string(exchange.AccountStatusEnabled) &&
+		command.Status != nil && *command.Status != exchange.AccountStatusEnabled
 	applyUpdate(&latest, command)
 	if err := s.Store.Transaction(ctx, func(tx *store.Tx) error {
+		// 在写库事务内复查成员归属，避免与并发加成员交错绕过前置校验。
+		if disabling {
+			if err := rejectAccountInLogicalAccount(tx, latest.SpaceID, latest.TradingAccountID); err != nil {
+				return err
+			}
+		}
 		if err := tx.UpdateTradingAccountConfiguration(
 			latest.SpaceID,
 			latest.TradingAccountID,
@@ -399,6 +407,17 @@ func (s *Service) logicalAccountName(ctx context.Context, spaceID, tradingAccoun
 		return "", err
 	}
 	return logical.Name, nil
+}
+
+func rejectAccountInLogicalAccount(tx *store.Tx, spaceID, tradingAccountID string) error {
+	logical, _, err := tx.FindLogicalAccountMembership(spaceID, tradingAccountID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return fmt.Errorf("%w（组合账户 %s）", ErrAccountInLogicalAccount, logical.Name)
 }
 
 func (s *Service) setInspection(ctx context.Context, id, credentialSecretID string, mode exchange.AccountMode, inspectionJSON string) error {

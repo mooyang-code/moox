@@ -102,6 +102,9 @@ func (s *Submitter) RunOnce(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	if len(pending) < batch {
+		s.pruneRetries(pending)
+	}
 	for _, delivery := range pending {
 		if err := s.deliver(ctx, delivery); err != nil && s.OnError != nil {
 			s.OnError(delivery.ResultID, err)
@@ -233,6 +236,24 @@ func (s *Submitter) clear(resultID string) {
 	s.mu.Lock()
 	delete(s.retries, resultID)
 	s.mu.Unlock()
+}
+
+// pruneRetries 清理已不再出现在待投递列表里的退避状态（例如被更新一期结果替代或实例停用/删除后的遗留条目）。
+func (s *Submitter) pruneRetries(pending []store.ParamDelivery) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.retries) == 0 {
+		return
+	}
+	active := make(map[string]struct{}, len(pending))
+	for _, delivery := range pending {
+		active[delivery.ResultID] = struct{}{}
+	}
+	for id := range s.retries {
+		if _, ok := active[id]; !ok {
+			delete(s.retries, id)
+		}
+	}
 }
 
 // backoff 是第 attempts 次失败后的退避：1 秒起逐次翻倍，不超过上限。

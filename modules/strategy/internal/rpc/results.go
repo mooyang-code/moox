@@ -13,14 +13,17 @@ import (
 func (s *Service) scopedInstance(ctx context.Context, instanceID string) (store.Instance, error) {
 	scoped, err := requireSpaceID(ctx)
 	if err != nil {
-		return store.Instance{}, err
+		return store.Instance{}, &badRequestError{err}
+	}
+	if strings.TrimSpace(instanceID) == "" {
+		return store.Instance{}, &badRequestError{errors.New("instance_id 不能为空")}
 	}
 	instance, err := s.Store.GetInstance(ctx, instanceID)
 	if err != nil {
 		return store.Instance{}, err
 	}
 	if instance.SpaceID != scoped {
-		return store.Instance{}, errors.New("实例不在当前空间")
+		return store.Instance{}, &badRequestError{errors.New("实例不在当前空间")}
 	}
 	return instance, nil
 }
@@ -34,7 +37,7 @@ func (s *Service) ListStrategyResults(ctx context.Context, req *strategypb.ListS
 	}
 	instance, err := s.scopedInstance(ctx, req.GetInstanceId())
 	if err != nil {
-		return &strategypb.ListStrategyResultsRsp{RetInfo: invalid(err)}, nil
+		return &strategypb.ListStrategyResultsRsp{RetInfo: lookupError(err)}, nil
 	}
 	page, size := pageValues(req.GetPage())
 	results, total, err := s.Store.ListResults(ctx, instance.InstanceID, req.GetSessionId(), (page-1)*size, size)
@@ -60,7 +63,7 @@ func (s *Service) GetStrategyResult(ctx context.Context, req *strategypb.GetStra
 		return &strategypb.GetStrategyResultRsp{RetInfo: failure(err)}, nil
 	}
 	if _, err := s.scopedInstance(ctx, result.InstanceID); err != nil {
-		return &strategypb.GetStrategyResultRsp{RetInfo: invalid(err)}, nil
+		return &strategypb.GetStrategyResultRsp{RetInfo: lookupError(err)}, nil
 	}
 	items, err := s.Store.ListResultItems(ctx, result.ResultID)
 	if err != nil {
@@ -95,7 +98,7 @@ func (s *Service) ListStrategyTargets(ctx context.Context, req *strategypb.ListS
 	}
 	instance, err := s.scopedInstance(ctx, req.GetInstanceId())
 	if err != nil {
-		return &strategypb.ListStrategyTargetsRsp{RetInfo: invalid(err)}, nil
+		return &strategypb.ListStrategyTargetsRsp{RetInfo: lookupError(err)}, nil
 	}
 	if instance.SessionID == nil {
 		return &strategypb.ListStrategyTargetsRsp{RetInfo: success(), Targets: []*strategypb.InstrumentWeight{}}, nil

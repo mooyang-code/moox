@@ -70,12 +70,21 @@ func TestStrategyTaskRequirement(t *testing.T) {
 	if got := validate(mixed); !strings.Contains(strings.Join(got.GetProblems(), ""), "股票成员不能与现货、永续成员放在同一个池里") || len(got.GetTaskKeys()) != 0 || got.GetPoolAllocationMethod() != "fixed" {
 		t.Fatalf("混放股票成员：%+v", got)
 	}
-	if err := h.service.Store.SoftDeleteDefinition(h.ctx, "member_swap", h.now); err != nil {
+	// 仍被未删除策略池引用的成员定义不能删除；引用不存在成员的池在 ValidateStrategy 中记录问题。
+	if err := h.service.Store.SoftDeleteDefinition(h.ctx, "member_swap", h.now); err == nil || !strings.Contains(err.Error(), "pool_1") {
+		t.Fatalf("仍被策略池引用的成员不应允许删除：%v", err)
+	}
+	missingMember := strings.Replace(poolDefDSL, "member_swap", "member_missing", 1)
+	missingRsp, _ := h.service.ValidateStrategy(h.ctx, &strategypb.ValidateStrategyReq{DslYaml: missingMember})
+	if !strings.Contains(strings.Join(missingRsp.GetRequirement().GetProblems(), ""), "member_missing 不存在") {
+		t.Fatalf("成员定义不存在应记录问题：%+v", missingRsp.GetRequirement())
+	}
+	// 删除策略池后，成员定义即可正常软删除。
+	if err := h.service.Store.SoftDeleteDefinition(h.ctx, pool.GetStrategyId(), h.now); err != nil {
 		t.Fatal(err)
 	}
-	stored, _ = h.service.GetStrategy(h.ctx, &strategypb.GetStrategyReq{StrategyId: pool.GetStrategyId()})
-	if !strings.Contains(strings.Join(stored.GetRequirement().GetProblems(), ""), "member_swap 不存在") {
-		t.Fatalf("成员定义被删：%+v", stored.GetRequirement())
+	if err := h.service.Store.SoftDeleteDefinition(h.ctx, "member_swap", h.now); err != nil {
+		t.Fatalf("策略池已软删除，成员应允许删除：%v", err)
 	}
 }
 

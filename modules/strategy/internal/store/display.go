@@ -25,7 +25,7 @@ const (
 func normalizeDisplay(hidden DisplayHidden) (DisplayHidden, error) {
 	clean := func(name string, values []string) ([]string, error) {
 		if len(values) > maxDisplayItems {
-			return nil, fmt.Errorf("外显设置的 %s 最多 %d 项", name, maxDisplayItems)
+			return nil, invalidErrf("外显设置的 %s 最多 %d 项", name, maxDisplayItems)
 		}
 		seen := make(map[string]struct{}, len(values))
 		out := make([]string, 0, len(values))
@@ -35,7 +35,7 @@ func normalizeDisplay(hidden DisplayHidden) (DisplayHidden, error) {
 				continue
 			}
 			if len(value) > maxDisplayLength {
-				return nil, fmt.Errorf("外显设置的 %s 含过长的项", name)
+				return nil, invalidErrf("外显设置的 %s 含过长的项", name)
 			}
 			if _, dup := seen[value]; dup {
 				continue

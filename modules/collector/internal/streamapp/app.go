@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/dnscache"
@@ -28,6 +29,7 @@ type App struct {
 	Executor  *localexec.Executor
 	Scheduler *localexec.Scheduler
 	dns       *dnscache.Cache
+	wg        sync.WaitGroup
 }
 
 // New 打开网关客户端并装配运行时、同步代理与本地执行端（不启动）。
@@ -86,7 +88,9 @@ func (a *App) Start(ctx context.Context) {
 	if err := a.dns.Refresh(ctx); err != nil {
 		log.Warnf("collector-stream initial DNS refresh failed: %v", err)
 	}
+	a.wg.Add(3)
 	go func() {
+		defer a.wg.Done()
 		ticker := time.NewTicker(time.Minute)
 		defer ticker.Stop()
 		for {
@@ -103,8 +107,32 @@ func (a *App) Start(ctx context.Context) {
 		}
 	}()
 	a.Runtime.Start(ctx)
-	go a.Scheduler.Run(ctx)
-	go a.Agent.Run(ctx)
+	go func() {
+		defer a.wg.Done()
+		a.Scheduler.Run(ctx)
+	}()
+	go func() {
+		defer a.wg.Done()
+		a.Agent.Run(ctx)
+	}()
+}
+
+// Wait 等待 Agent.Run、Runtime、Scheduler 与后台 DNS 刷新收尾；在 Close 关闭 Gateway 之前调用。
+func (a *App) Wait(ctx context.Context) error {
+	done := make(chan struct{})
+	go func() {
+		a.wg.Wait()
+		if a.Runtime != nil {
+			a.Runtime.Wait()
+		}
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // Ready 表示已应用 Collector 要求的计划版本，且全部市场的连接都已订阅完成。

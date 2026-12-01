@@ -309,23 +309,31 @@ type SubmitJobRequest struct {
 	NotBefore time.Time
 }
 
+// ErrInvalidParam 表示提交历史合成作业的参数不合法（用于与数据库写入失败等内部错误区分）。
+var ErrInvalidParam = errors.New("参数无效")
+
+type invalidParamError struct{ msg string }
+
+func (e invalidParamError) Error() string { return e.msg }
+func (e invalidParamError) Unwrap() error { return ErrInvalidParam }
+
 // SubmitJob 校验并提交历史合成作业：范围按 UTC 向外对齐到目标桶，最多 MaxJobBuckets 个桶。已存在同 request_id 的作业时原样返回。
 func SubmitJob(ctx context.Context, state *store.ResampleStateRepository, task *Task, req SubmitJobRequest, newID func() string, now time.Time) (store.ResampleJob, bool, error) {
 	if state == nil {
 		return store.ResampleJob{}, false, errors.New("resample state repository is required")
 	}
 	if !req.End.After(req.Start) {
-		return store.ResampleJob{}, false, errors.New("end must be after start")
+		return store.ResampleJob{}, false, invalidParamError{msg: "end must be after start"}
 	}
 	aligned, err := task.Clock.Between(req.Start, req.End, MaxJobBuckets+1)
 	if err != nil {
 		return store.ResampleJob{}, false, err
 	}
 	if len(aligned) == 0 {
-		return store.ResampleJob{}, false, errors.New("the range contains no target bucket")
+		return store.ResampleJob{}, false, invalidParamError{msg: "the range contains no target bucket"}
 	}
 	if len(aligned) > MaxJobBuckets {
-		return store.ResampleJob{}, false, fmt.Errorf("the range covers more than %d target buckets", MaxJobBuckets)
+		return store.ResampleJob{}, false, invalidParamError{msg: fmt.Sprintf("the range covers more than %d target buckets", MaxJobBuckets)}
 	}
 	origin := req.Origin
 	if origin == "" {

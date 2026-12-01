@@ -15,7 +15,7 @@ import (
 )
 
 // StreamHeartbeatAttention 判断 collector-stream 心跳是否中断，上报关注项 stream_heartbeat_lost：
-// 空间里有启用的、采集方式为推送的 K 线任务，而该空间的心跳记录不存在或早于超时。心跳时刻在库里，Collector 重启后照样能判；
+// 空间里有启用的、由 collector-stream 负责的 K 线任务（stream 或 local），而该空间的心跳记录不存在或早于超时。心跳时刻在库里，Collector 重启后照样能判；
 // Collector 启动后一个超时之内不判断（collector-stream 可能还没来得及发心跳）。阈值是 stream.heartbeat_timeout_seconds。
 type StreamHeartbeatAttention struct {
 	persistence *store.Store
@@ -55,12 +55,12 @@ func (h *StreamHeartbeatAttention) lost(ctx context.Context, spaces []string) ([
 	var errs []error
 	for _, spaceID := range spaces {
 		spaceID = normalizeSpace(spaceID)
-		streaming, err := h.hasStreamingTask(ctx, spaceID)
+		needsStreamWorker, err := h.hasStreamWorkerTask(ctx, spaceID)
 		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		if !streaming {
+		if !needsStreamWorker {
 			continue
 		}
 		worker, err := h.persistence.StreamWorkers().Get(ctx, spaceID)
@@ -83,19 +83,19 @@ func (h *StreamHeartbeatAttention) lost(ctx context.Context, spaces []string) ([
 	}
 	sort.Strings(lost)
 	// 合成一条：对象按序在前、处理提示在后（多条会被重新排序）。
-	detail := strings.Join(lost, "；") + "。推送采集没有写入方，用 moox-cli setup logs --component collector-stream 查原因；" +
+	detail := strings.Join(lost, "；") + "。推送/本地采集（collector-stream）没有写入方，用 moox-cli setup logs --component collector-stream 查原因；" +
 		"配了云函数时也可用 moox-cli collector ingest-mode set --ingest scf 切回（心跳已超时，交接不等它确认）"
 	return []string{detail}, nil
 }
 
-// hasStreamingTask 报告空间里有没有启用的、采集方式为推送的 K 线任务。
-func (h *StreamHeartbeatAttention) hasStreamingTask(ctx context.Context, spaceID string) (bool, error) {
+// hasStreamWorkerTask 报告空间里有没有启用的、由 collector-stream 负责的 K 线任务（stream 或 local）。
+func (h *StreamHeartbeatAttention) hasStreamWorkerTask(ctx context.Context, spaceID string) (bool, error) {
 	tasks, err := h.persistence.Tasks().ListKline(ctx, spaceID, "")
 	if err != nil {
 		return false, err
 	}
 	for _, task := range tasks {
-		if task.Enabled && task.Ingest == domain.IngestStreaming {
+		if task.Enabled && task.Ingest != domain.IngestSCF {
 			return true, nil
 		}
 	}

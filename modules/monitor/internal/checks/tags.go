@@ -74,7 +74,7 @@ func tagStale(tag *storagepb.Tag, run *collectorpb.TagSyncStatus, now time.Time)
 	return now.Sub(lastRun) > time.Duration(tagStaleFactor)*period
 }
 
-// SubjectTagFacts 巡检所有空间的内置标签：与行情探针配在哪些空间无关，A 股、港股的内置标签同样要看。
+// SubjectTagFacts 巡检所有空间的内置标签（例如 crypto、A 股、港股、美股的种子标签）。
 // 非内置标签（经接口、管理台新建的）不巡检。Collector 的标签同步状态读不到时 available 为 false（标签检查保持原状态）：
 // Collector 暂时不可达（启动顺序、重启）时不能让每次重启推一对“恢复、重新触发”。
 func SubjectTagFacts(ctx context.Context, tags SubjectTagLister, tagRuns TagSyncStatusSource, now time.Time) ([]Fact, bool, error) {

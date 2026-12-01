@@ -19,6 +19,7 @@ import (
 	pb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
 	"github.com/mooyang-code/moox/packages/barclock"
 	"github.com/rs/xid"
+	"gorm.io/gorm"
 )
 
 // resampleSource 是由源采集任务推导出的合成源参数。
@@ -38,15 +39,21 @@ type resampleSource struct {
 func (s *Service) resampleSourceOf(ctx context.Context, spaceID, sourceTaskID string) (resampleSource, error) {
 	sourceTaskID = strings.TrimSpace(sourceTaskID)
 	if sourceTaskID == "" {
-		return resampleSource{}, errors.New("source_task_id is required")
+		return resampleSource{}, wrapRPCError(errInvalidParam, "source_task_id is required")
 	}
 	task, err := s.taskRepo.GetByTaskID(ctx, spaceID, sourceTaskID)
-	if err != nil || task == nil {
-		return resampleSource{}, fmt.Errorf("source task %q not found", sourceTaskID)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return resampleSource{}, wrapRPCError(errNotFound, "source task %q not found", sourceTaskID)
+		}
+		return resampleSource{}, fmt.Errorf("load source task %q: %w", sourceTaskID, err)
+	}
+	if task == nil {
+		return resampleSource{}, wrapRPCError(errNotFound, "source task %q not found", sourceTaskID)
 	}
 	params, err := domain.ParseCollectParams(task.CollectParams, task.DataType)
 	if err != nil {
-		return resampleSource{}, fmt.Errorf("source task %q has invalid params: %w", sourceTaskID, err)
+		return resampleSource{}, wrapRPCError(errInvalidParam, "source task %q has invalid params: %v", sourceTaskID, err)
 	}
 	ids := taskresult.PersistedResultIDs(task.TaskID, task.ResultDatasetID)
 	out := resampleSource{TaskID: task.TaskID, DatasetID: ids.DatasetID}
@@ -88,13 +95,13 @@ func (s *Service) resampleSourceOf(ctx context.Context, spaceID, sourceTaskID st
 			out.MarketType = marketType
 		}
 	default:
-		return resampleSource{}, fmt.Errorf("source task %q is %s, not a K-line task", sourceTaskID, task.DataType)
+		return resampleSource{}, wrapRPCError(errInvalidParam, "source task %q is %s, not a K-line task", sourceTaskID, task.DataType)
 	}
 	if strings.TrimSpace(out.Frequency) == "" {
-		return resampleSource{}, fmt.Errorf("source task %q has no frequency", sourceTaskID)
+		return resampleSource{}, wrapRPCError(errInvalidParam, "source task %q has no frequency", sourceTaskID)
 	}
 	if strings.TrimSpace(out.SeriesTag) == "" {
-		return resampleSource{}, fmt.Errorf("source task %q has no series tag", sourceTaskID)
+		return resampleSource{}, wrapRPCError(errInvalidParam, "source task %q has no series tag", sourceTaskID)
 	}
 	return out, nil
 }
@@ -124,20 +131,23 @@ func (s *Service) resolveKlineSourceSeriesTag(
 	}
 	tagIDs := normalizeTagIDs(task.TagIDs)
 	if len(tagIDs) == 0 {
-		return "", "", "", fmt.Errorf("source task %q has no tags", task.TaskID)
+		return "", "", "", wrapRPCError(errInvalidParam, "source task %q has no tags", task.TaskID)
 	}
 	for _, tagID := range tagIDs {
 		tag, tagErr := tagSource.GetTag(ctx, task.SpaceID, tagID)
-		if tagErr != nil || tag == nil {
-			return "", "", "", fmt.Errorf("load source tag %s: %v", tagID, tagErr)
+		if tagErr != nil {
+			return "", "", "", fmt.Errorf("load source tag %s: %w", tagID, tagErr)
+		}
+		if tag == nil {
+			return "", "", "", wrapRPCError(errNotFound, "source tag %s not found", tagID)
 		}
 		p, m := tagattr.Source(tag), tagattr.MarketType(tag)
 		candidate, tagErr := fetchplan.TaskSeriesTag(task.SpaceID, p, m, s.sourceIDResolver)
 		if tagErr != nil {
-			return "", "", "", fmt.Errorf("源任务 %q 的序列标签：%w", task.TaskID, tagErr)
+			return "", "", "", wrapRPCError(errInvalidParam, "源任务 %q 的序列标签：%v", task.TaskID, tagErr)
 		}
 		if seriesTag != "" && seriesTag != candidate {
-			return "", "", "", fmt.Errorf("源任务 %q 的标签写入不同的序列（%s、%s），合成只支持单一序列", task.TaskID, seriesTag, candidate)
+			return "", "", "", wrapRPCError(errInvalidParam, "源任务 %q 的标签写入不同的序列（%s、%s），合成只支持单一序列", task.TaskID, seriesTag, candidate)
 		}
 		seriesTag, provider, marketType = candidate, p, m
 	}
@@ -151,7 +161,7 @@ func (s *Service) seriesTagFromTimeline(ctx context.Context, spaceID, datasetID,
 	}
 	entries, err := s.persistence.SeriesTimeline().ListBySpace(ctx, spaceID)
 	if err != nil {
-		return "", nil
+		return "", err
 	}
 	// 按写入先后重放同一生效点（后写覆盖先写），取生效点最晚的一段。
 	byEffective := map[int64]store.SeriesTimelineEntry{}
@@ -188,7 +198,7 @@ func (s *Service) seriesTagFromTimeline(ctx context.Context, spaceID, datasetID,
 	}
 	if len(tags) > 1 {
 		sort.Strings(tags)
-		return "", fmt.Errorf("数据集包含多条序列标签（%s），合成只支持单一序列", strings.Join(tags, "、"))
+		return "", wrapRPCError(errInvalidParam, "数据集包含多条序列标签（%s），合成只支持单一序列", strings.Join(tags, "、"))
 	}
 	return tags[0], nil
 }
@@ -216,7 +226,7 @@ func (s *Service) deriveResampleSource(ctx context.Context, task *domain.Collect
 		return nil
 	}
 	if strings.TrimSpace(sourceTaskID) == strings.TrimSpace(task.TaskID) {
-		return errors.New("source_task_id must not be the task itself")
+		return wrapRPCError(errInvalidParam, "source_task_id must not be the task itself")
 	}
 	source, err := s.resampleSourceOf(ctx, task.SpaceID, sourceTaskID)
 	if err != nil {
@@ -241,7 +251,7 @@ func (s *Service) PreviewKlineResampleSource(ctx context.Context, req *pb.Previe
 	}
 	source, err := s.resampleSourceOf(ctx, req.GetSpaceId(), req.GetSourceTaskId())
 	if err != nil {
-		return &pb.PreviewKlineResampleSourceRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, err.Error())}, nil
+		return &pb.PreviewKlineResampleSourceRsp{RetInfo: retErrFrom(err)}, nil
 	}
 	rsp := &pb.PreviewKlineResampleSourceRsp{
 		RetInfo: retOK(), SourceDatasetId: source.DatasetID, SourceFrequency: source.Frequency, SourceSeriesTag: source.SeriesTag,
@@ -346,7 +356,13 @@ func (s *Service) SubmitKlineResampleJob(ctx context.Context, req *pb.SubmitKlin
 		return fail(pb.ErrorCode_INVALID_PARAM, "end must be RFC3339 or YYYY-MM-DD[ HH:MM[:SS]] in UTC")
 	}
 	collection, err := s.taskRepo.GetByTaskID(ctx, req.GetSpaceId(), req.GetTaskId())
-	if err != nil || collection == nil {
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return fail(pb.ErrorCode_NOT_FOUND, "task not found")
+		}
+		return &pb.SubmitKlineResampleJobRsp{RetInfo: retErrFrom(err)}, nil
+	}
+	if collection == nil {
 		return fail(pb.ErrorCode_NOT_FOUND, "task not found")
 	}
 	if !strings.EqualFold(collection.DataType, "kline_resample") {
@@ -366,7 +382,7 @@ func (s *Service) SubmitKlineResampleJob(ctx context.Context, req *pb.SubmitKlin
 	if s.datasetSrc != nil {
 		source, err = s.datasetSrc.GetDataset(ctx, req.GetSpaceId(), params.SourceDatasetID)
 		if err != nil {
-			return fail(pb.ErrorCode_NOT_FOUND, err.Error())
+			return &pb.SubmitKlineResampleJobRsp{RetInfo: retErrFrom(err)}, nil
 		}
 		if err := checkSourceRetention(source, start, time.Now().UTC()); err != nil {
 			return fail(pb.ErrorCode_INVALID_PARAM, err.Error())
@@ -381,7 +397,7 @@ func (s *Service) SubmitKlineResampleJob(ctx context.Context, req *pb.SubmitKlin
 		Origin: store.ResampleOriginManual, Subjects: req.GetSubjects(), Start: start, End: end,
 	}, func() string { return xid.New().String() }, time.Now().UTC())
 	if err != nil {
-		return fail(pb.ErrorCode_INVALID_PARAM, err.Error())
+		return &pb.SubmitKlineResampleJobRsp{RetInfo: retErrFrom(err)}, nil
 	}
 	return &pb.SubmitKlineResampleJobRsp{RetInfo: retOK(), Job: resampleJobToPB(job), Created: created}, nil
 }
@@ -415,7 +431,7 @@ func (s *Service) GetKlineResampleJob(ctx context.Context, req *pb.GetKlineResam
 		return &pb.GetKlineResampleJobRsp{RetInfo: retErr(pb.ErrorCode_NOT_FOUND, "job not found")}, nil
 	}
 	if err != nil {
-		return &pb.GetKlineResampleJobRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, err.Error())}, nil
+		return &pb.GetKlineResampleJobRsp{RetInfo: retErrFrom(err)}, nil
 	}
 	return &pb.GetKlineResampleJobRsp{RetInfo: retOK(), Job: resampleJobToPB(job)}, nil
 }
@@ -448,7 +464,7 @@ func (s *Service) CancelKlineResampleJob(ctx context.Context, req *pb.CancelKlin
 	case errors.Is(err, store.ErrResampleJobFinished):
 		return &pb.CancelKlineResampleJobRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "job is already finished"), Job: resampleJobToPB(job)}, nil
 	case err != nil:
-		return &pb.CancelKlineResampleJobRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, err.Error())}, nil
+		return &pb.CancelKlineResampleJobRsp{RetInfo: retErrFrom(err)}, nil
 	}
 	return &pb.CancelKlineResampleJobRsp{RetInfo: retOK(), Job: resampleJobToPB(job)}, nil
 }

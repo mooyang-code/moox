@@ -184,18 +184,24 @@ const handleWindowResize = () => {
 
 // ---------- Connection flow ----------
 
+let unmounted = false;
+
 const connectToHost = async (hostId: string) => {
   // Create session
   let sessionId: string;
   try {
     const sessionRes = await createSSHSession({ host_id: hostId });
     sessionId = sessionRes.session_id || "";
+    if (unmounted) {
+      if (sessionId) void disconnectSSHSession(sessionId).catch(() => undefined);
+      return;
+    }
     if (!sessionId) {
       Message.error("创建会话失败：无法获取 session_id");
       return;
     }
   } catch (err: any) {
-    Message.error("创建 SSH 会话失败：" + (err?.message || "未知错误"));
+    if (!unmounted) Message.error("创建 SSH 会话失败：" + (err?.message || "未知错误"));
     return;
   }
 
@@ -211,6 +217,10 @@ const connectToHost = async (hostId: string) => {
 
   // Wait for DOM to render
   await nextTick();
+  if (unmounted) {
+    if (!props.disconnectOnUnmount) void disconnectSSHSession(sessionId).catch(() => undefined);
+    return;
+  }
 
   // Initialize terminal
   initTerminal(tab);
@@ -244,6 +254,11 @@ const initTerminal = async (tab: TerminalTab) => {
   term.open(container);
 
   const hasLayout = await waitForTerminalLayout(container);
+  if (unmounted) {
+    term.dispose();
+    if (!props.disconnectOnUnmount) void disconnectSSHSession(tab.id).catch(() => undefined);
+    return;
+  }
   try {
     fitAddon.fit();
   } catch {
@@ -385,6 +400,7 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+  unmounted = true;
   window.removeEventListener("resize", handleWindowResize);
 
   if (resizeObserver) {
@@ -395,7 +411,7 @@ onUnmounted(() => {
   // Clean up all tabs (only close WebSocket and dispose terminal UI,
   // don't disconnect server sessions — they may be used by file manager)
   for (const tab of tabs.value) {
-    if (tab.ws && tab.ws.readyState === WebSocket.OPEN) {
+    if (tab.ws && (tab.ws.readyState === WebSocket.OPEN || tab.ws.readyState === WebSocket.CONNECTING)) {
       tab.ws.close();
     }
     if (tab.terminal) {

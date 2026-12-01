@@ -166,6 +166,7 @@
 <script setup lang="ts">
 import { createSubmitScope } from "@/utils/submit-scope";
 import { createLatestRequestGuard } from "@/utils/latest-request";
+import { reportError } from "@/api/http";
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { Message } from "@arco-design/web-vue";
 import { confirmRemoveMembers } from "./member-actions";
@@ -357,11 +358,16 @@ async function submitBatchAdd(): Promise<boolean> {
     return false;
   }
   const submission = batchScope.begin();
-  await addTagMembers(props.spaceId, selectedTagId.value, ids);
+  try {
+    await addTagMembers(props.spaceId, selectedTagId.value, ids);
+  } catch (error) {
+    if (submission.isCurrent()) reportError(error);
+    return false;
+  }
   Message.success(`已加入 ${ids.length} 个对象`);
   if (!submission.isCurrent()) return false;
   batchVisible.value = false;
-  await load();
+  await load().catch(reportError);
   return true;
 }
 
@@ -408,11 +414,16 @@ async function submitSelectedAdd(): Promise<boolean> {
     return false;
   }
   const submission = selectedAddScope.begin();
-  await addTagMembers(props.spaceId, selectedAddTagId.value, ids);
+  try {
+    await addTagMembers(props.spaceId, selectedAddTagId.value, ids);
+  } catch (error) {
+    if (submission.isCurrent()) reportError(error);
+    return false;
+  }
   Message.success("对象已加入标签");
   if (!submission.isCurrent()) return false;
   selectedAddVisible.value = false;
-  await load();
+  await load().catch(reportError);
   return true;
 }
 
@@ -452,11 +463,16 @@ async function submitSubject(): Promise<boolean> {
     return false;
   }
   const submission = subjectScope.begin();
-  await upsertSubject(toSubjectPayload(props.spaceId));
+  try {
+    await upsertSubject(toSubjectPayload(props.spaceId));
+  } catch (error) {
+    if (submission.isCurrent()) reportError(error);
+    return false;
+  }
   Message.success("数据对象已保存");
   if (!submission.isCurrent()) return false;
   subjectVisible.value = false;
-  await reload();
+  await reload().catch(reportError);
   return true;
 }
 

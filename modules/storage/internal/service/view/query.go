@@ -15,6 +15,9 @@ import (
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
+// maxTimeSeriesQueryRows 限制 QueryTimeSeriesRows 单次返回的最大行数：超限报 INVALID_PARAM，不静默截断。
+const maxTimeSeriesQueryRows = 20000
+
 // QueryTimeSeriesRows pushes the complete predicate, ordering, and pagination
 // into the DuckDB engine. The service only owns routing and response shaping.
 func (s *Service) QueryTimeSeriesRows(ctx context.Context, req *pb.QueryTimeSeriesRowsReq) (*pb.QueryTimeSeriesRowsRsp, error) {
@@ -23,6 +26,9 @@ func (s *Service) QueryTimeSeriesRows(ctx context.Context, req *pb.QueryTimeSeri
 	}
 	if len(req.GetSelectors()) == 0 && req.GetTimeRange() == nil && req.GetFilter() == nil {
 		return &pb.QueryTimeSeriesRowsRsp{RetInfo: retinfo.Error(pb.ErrorCode_INVALID_PARAM, errors.New("query predicate is required"))}, nil
+	}
+	if req.GetLimit() > maxTimeSeriesQueryRows || req.GetPage().GetSize() > maxTimeSeriesQueryRows {
+		return &pb.QueryTimeSeriesRowsRsp{RetInfo: retinfo.Error(pb.ErrorCode_INVALID_PARAM, fmt.Errorf("单页行数不能超过 %d", maxTimeSeriesQueryRows))}, nil
 	}
 	queryStarted := time.Now()
 	indexID, runtime := s.activeIndex(req.GetSpaceId(), req.GetDatasetId())

@@ -208,3 +208,27 @@ func TestDeleteOldestScheduleRunsAtSecondTenOfEvenMinutes(t *testing.T) {
 		t.Fatal("奇数分钟应跳过删除")
 	}
 }
+
+func TestRefreshCachedCoverageFromClearsBoundsWhenEmptied(t *testing.T) {
+	svc, engine := deleteOldestTestService(0)
+	rt := svc.runtimeOf(marketRef)
+	svc.cacheActiveIndexStats(rt, marketIndexID, viewindex.ViewIndexStats{
+		Exists:      true,
+		IndexedFrom: "2026-10-30T00:00:00.000000000Z",
+		IndexedTo:   "2026-10-30T01:00:00.000000000Z",
+	})
+	svc.refreshCachedCoverageFrom(deleteOldestTarget{
+		runtime: rt, indexID: marketIndexID, deleter: engine,
+	}, "", 10000)
+
+	stats, ok := cachedActiveIndexStats(rt, marketIndexID)
+	if !ok {
+		t.Fatal("expected cached stats")
+	}
+	if stats.IndexedFrom != "" || stats.IndexedTo != "" {
+		t.Fatalf("删空后缓存覆盖边界应置空，实际=%q..%q", stats.IndexedFrom, stats.IndexedTo)
+	}
+	if stats.RowsPerSeries != 10000 {
+		t.Fatalf("RowsPerSeries=%d, want 10000", stats.RowsPerSeries)
+	}
+}

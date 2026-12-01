@@ -22,7 +22,7 @@ func categoryToPB(category domain.FactorCategory) *factorpb.FactorCategory {
 func (s *Service) ListFactorCategories(ctx context.Context, _ *factorpb.ListFactorCategoriesReq) (*factorpb.ListFactorCategoriesRsp, error) {
 	categories, err := s.catalog.ListCategories(ctx)
 	if err != nil {
-		return &factorpb.ListFactorCategoriesRsp{RetInfo: inner(err)}, nil
+		return &factorpb.ListFactorCategoriesRsp{RetInfo: mapErr(err)}, nil
 	}
 	out := make([]*factorpb.FactorCategory, 0, len(categories))
 	for _, category := range categories {
@@ -42,7 +42,7 @@ func (s *Service) UpsertFactorCategory(ctx context.Context, req *factorpb.Upsert
 	}
 	category, err := s.catalog.UpsertCategory(ctx, in)
 	if err != nil {
-		return &factorpb.UpsertFactorCategoryRsp{RetInfo: inner(err)}, nil
+		return &factorpb.UpsertFactorCategoryRsp{RetInfo: mapErr(err)}, nil
 	}
 	return &factorpb.UpsertFactorCategoryRsp{RetInfo: success(), Category: categoryToPB(category)}, nil
 }
@@ -52,7 +52,7 @@ func (s *Service) DeleteFactorCategory(ctx context.Context, req *factorpb.Delete
 		return &factorpb.DeleteFactorCategoryRsp{RetInfo: invalid(errors.New("category_id is required"))}, nil
 	}
 	if err := s.catalog.DeleteCategory(ctx, req.GetCategoryId()); err != nil {
-		return &factorpb.DeleteFactorCategoryRsp{RetInfo: inner(err)}, nil
+		return &factorpb.DeleteFactorCategoryRsp{RetInfo: mapErr(err)}, nil
 	}
 	return &factorpb.DeleteFactorCategoryRsp{RetInfo: success()}, nil
 }
@@ -63,7 +63,7 @@ func (s *Service) SetFactorCategory(ctx context.Context, req *factorpb.SetFactor
 	}
 	factor, err := s.catalog.SetFactorCategory(ctx, req.GetFactorId(), req.GetCategoryId())
 	if err != nil {
-		return &factorpb.SetFactorCategoryRsp{RetInfo: inner(err)}, nil
+		return &factorpb.SetFactorCategoryRsp{RetInfo: mapErr(err)}, nil
 	}
 	return &factorpb.SetFactorCategoryRsp{RetInfo: success(), Factor: factorwire.DefToPB(factor)}, nil
 }
@@ -88,7 +88,7 @@ func (s *Service) SubmitFactorParams(ctx context.Context, req *factorpb.SubmitFa
 	}
 	results, err := s.catalog.SubmitParams(ctx, req.GetWriter(), req.GetTaskId(), time.Unix(req.GetPeriodTime(), 0).UTC(), req.GetRequestId(), submissions)
 	if err != nil {
-		return &factorpb.SubmitFactorParamsRsp{RetInfo: inner(err)}, nil
+		return &factorpb.SubmitFactorParamsRsp{RetInfo: mapErr(err)}, nil
 	}
 	out := make([]*factorpb.MemberSubmitResult, 0, len(results))
 	for _, result := range results {
@@ -103,11 +103,11 @@ func (s *Service) GetFactorParams(ctx context.Context, req *factorpb.GetFactorPa
 		return &factorpb.GetFactorParamsRsp{RetInfo: invalid(errors.New("task_id is required"))}, nil
 	}
 	if err := s.checkTaskSpace(ctx, req.GetTaskId()); err != nil {
-		return &factorpb.GetFactorParamsRsp{RetInfo: invalid(err)}, nil
+		return &factorpb.GetFactorParamsRsp{RetInfo: mapErr(err)}, nil
 	}
 	members, err := s.catalog.GetParams(ctx, req.GetTaskId())
 	if err != nil {
-		return &factorpb.GetFactorParamsRsp{RetInfo: inner(err)}, nil
+		return &factorpb.GetFactorParamsRsp{RetInfo: mapErr(err)}, nil
 	}
 	rsp := &factorpb.GetFactorParamsRsp{RetInfo: success()}
 	for _, member := range members {
