@@ -37,21 +37,21 @@
         @row-click="toggleDelist"
       >
         <template #columns>
-          <a-table-column title="标的" :width="200">
+          <a-table-column title="标的" :width="240">
             <template #cell="{ record }">
               <strong>{{ record.exchange_symbol }}</strong>
-              <span class="tx-muted"> {{ exchangeLabel(record.exchange) }} {{ marketLabel(record.market_type) }}</span>
+              <span class="tx-muted tx-unit">{{ exchangeLabel(record.exchange) }} {{ marketLabel(record.market_type) }}</span>
             </template>
           </a-table-column>
           <a-table-column title="范围" :width="90">
             <template #cell="{ record }">{{ scopeLabel(record.scope) }}</template>
           </a-table-column>
-          <a-table-column title="下架时间" :width="170">
+          <a-table-column title="下架时间" :width="190">
             <template #cell="{ record }">
               <span class="tx-nowrap"><TimeText :value="record.delist_at" zone="UTC" /></span>
             </template>
           </a-table-column>
-          <a-table-column title="状态" :width="200">
+          <a-table-column title="状态" :width="120">
             <template #cell="{ record }">
               <a-tag size="small" :color="delistStatusColor(record.status)">{{ delistStatusText(record.status) }}</a-tag>
             </template>
@@ -109,7 +109,7 @@ defineOptions({ name: "trading-blocked" });
 
 // 进行中的全部列出，另带最近结束的若干条
 const RECENT_LIMIT = 50;
-const DELIST_WIDTH = 40 + 200 + 90 + 170 + 200 + 170 + 320;
+const DELIST_WIDTH = 40 + 240 + 90 + 190 + 120 + 170 + 320;
 
 const router = useRouter();
 const spaceStore = useSpaceStore();
