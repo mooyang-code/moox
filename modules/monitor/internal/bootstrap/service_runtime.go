@@ -24,7 +24,6 @@ func registerMonitorService(s *server.Server, cfg *config.Config, runtime *Runti
 		return
 	}
 	monitorpb.RegisterMonitorMgrService(service, monitorrpc.New(runtime.Repositories, monitorrpc.Options{
-		InstanceID: cfg.Instance.InstanceID,
 		StartedAt:  runtime.StartedAt,
 		HostStore:  hostStore,
 		HealthView: health,
