@@ -7,7 +7,6 @@ import (
 	"time"
 
 	orderapp "github.com/mooyang-code/moox/modules/trade/internal/application/order"
-	operatordomain "github.com/mooyang-code/moox/modules/trade/internal/domain/operator"
 	orderdomain "github.com/mooyang-code/moox/modules/trade/internal/domain/order"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/tradingaccount"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
@@ -17,9 +16,9 @@ func submissionRecoveryError(result ManualOrderResult, err error) error {
 	if allSubmissionErrors(err, func(leaf error) bool {
 		switch leaf.(type) {
 		case manualFailureError:
-			return result.Action.Status == string(operatordomain.StatusFailed)
+			return result.Action.Status == store.ActionStatusFailed
 		case submissionDeferredError:
-			return result.Action.Status == string(operatordomain.StatusRunning)
+			return result.Action.Status == store.ActionStatusRunning
 		}
 		return false
 	}) {
@@ -154,7 +153,7 @@ func (s *Service) deferActionLock(ctx context.Context, action store.OperatorActi
 			return err
 		}
 		action = current
-		if current.Status != string(operatordomain.StatusRunning) {
+		if current.Status != store.ActionStatusRunning {
 			return nil
 		}
 		current.LastError = cause.Error()
@@ -168,7 +167,7 @@ func (s *Service) deferActionLock(ctx context.Context, action store.OperatorActi
 	if err != nil {
 		return action, errors.Join(cause, err)
 	}
-	if action.Status != string(operatordomain.StatusRunning) {
+	if action.Status != store.ActionStatusRunning {
 		return action, nil
 	}
 	return action, submissionDeferredError{cause: cause}

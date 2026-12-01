@@ -116,11 +116,11 @@ func absDecimal(raw string) shared.Decimal {
 // 以下 SQL 整条写成常量，不在调用处拼接或内联。
 const (
 	execClearFirstMatchPending = `UPDATE t_trade_orders
-		SET c_first_match_pending = 0, c_version = c_version + 1, c_mtime = CURRENT_TIMESTAMP
+		SET c_first_match_pending = 0, c_version = c_version + 1, c_mtime = ` + sqlUnixMilliNow + `
 		WHERE c_space_id = ? AND c_order_id = ? AND c_version = ? AND c_state = 'OPEN'`
 	execCancelPaperOrder = `UPDATE t_trade_orders
 		SET c_state = 'CANCELED', c_first_match_pending = 0, c_remaining_reserved_quantity = '0',
 			c_reject_code = ?, c_reject_reason = ?,
-			c_finished_at = ?, c_version = c_version + 1, c_mtime = CURRENT_TIMESTAMP
+			c_finished_at = ?, c_version = c_version + 1, c_mtime = ` + sqlUnixMilliNow + `
 		WHERE c_space_id = ? AND c_order_id = ? AND c_state = 'OPEN' AND c_version = ?`
 )

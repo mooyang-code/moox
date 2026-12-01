@@ -36,7 +36,7 @@ func TestNormalizeForMarkets(t *testing.T) {
 func TestAccountToPBCarriesMarketsWalletsAndAccountMode(t *testing.T) {
 	record := store.TradingAccountRecord{
 		TradingAccountID: "a1", SpaceID: "s", Markets: []string{"spot", "swap"}, ExecutionMode: "LIVE",
-		AccountMode: "BINANCE_STANDARD", InspectionJSON: `{"withdraw":false}`,
+		AccountMode: "BINANCE_STANDARD", InspectionJSON: `{"account_mode":"BINANCE_STANDARD","can_withdraw":false,"can_trade_spot":true,"available_markets":["spot"]}`,
 		Snapshot: store.TradingAccountSnapshot{
 			Balances:       []store.AssetBalance{{Wallet: "FUTURES", Asset: "USDT", Total: "5", Borrowed: "1"}},
 			ExchangeEquity: "6",
@@ -45,7 +45,11 @@ func TestAccountToPBCarriesMarketsWalletsAndAccountMode(t *testing.T) {
 	pb := accountToPB(record)
 	require.Equal(t, []string{"spot", "swap"}, pb.GetMarkets())
 	require.Equal(t, "BINANCE_STANDARD", pb.GetAccountMode())
-	require.JSONEq(t, `{"withdraw":false}`, pb.GetInspectionJson())
+	require.NotNil(t, pb.GetInspection())
+	require.Equal(t, "BINANCE_STANDARD", pb.GetInspection().GetAccountMode())
+	require.False(t, pb.GetInspection().GetCanWithdraw())
+	require.True(t, pb.GetInspection().GetCanTradeSpot())
+	require.Equal(t, []string{"spot"}, pb.GetInspection().GetAvailableMarkets())
 	require.Equal(t, "FUTURES", pb.GetSnapshot().GetBalances()[0].GetWallet())
 	require.Equal(t, "1", pb.GetSnapshot().GetBalances()[0].GetBorrowed())
 	require.Equal(t, "6", pb.GetSnapshot().GetExchangeEquity())

@@ -85,7 +85,8 @@ func TestReinspectTradingAccountWritesResultAndFollowsUp(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, tradepb.ErrorCode_SUCCESS, created.GetRetInfo().GetCode(), created.GetRetInfo().GetMsg())
 	require.Equal(t, "BINANCE_STANDARD", created.GetAccount().GetAccountMode(), "建账户时先检测，账户类型由检测写入")
-	require.NotEmpty(t, created.GetAccount().GetInspectionJson())
+	require.NotNil(t, created.GetAccount().GetInspection())
+	require.Equal(t, "BINANCE_STANDARD", created.GetAccount().GetInspection().GetAccountMode())
 
 	// 复查发现提现权限：写回结果并交给后续处理（暂停组合、告警）。
 	handler.Accounts.Inspector = inspectorStub{result: exchange.Inspection{

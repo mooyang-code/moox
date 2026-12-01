@@ -48,13 +48,8 @@ export function useActionTracker(options: ActionTrackerOptions) {
         if (changed) options.onChanged();
         onObserved?.(rsp.action);
         let orderId = submittedOrder.value?.order_id;
-        if (rsp.action.result_json && isOrderAction) {
-          try {
-            const progress = JSON.parse(rsp.action.result_json) as { order_id?: string };
-            orderId = progress.order_id || orderId;
-          } catch {
-            // result_json 非法时不阻断状态刷新与终态停止
-          }
+        if (isOrderAction && rsp.action.result?.order_id) {
+          orderId = rsp.action.result.order_id;
         }
         if (orderId) {
           const orderRsp = await getOrder(orderId);

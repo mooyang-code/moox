@@ -34,7 +34,7 @@ func TestManualPersistedFailureMapsToInvalidParam(t *testing.T) {
 			}
 			raw := `{"error_code":"` + code + `"}`
 			_, _, err := db.CreateOperatorAction(ctx, store.OperatorActionRecord{SpaceID: "space-1", ActionID: "action-1", LogicalAccountID: "logical-1", ActionType: "MANUAL_ORDER", Status: "FAILED", Reason: "manual intervention", LastError: "retained failure detail", ResultJSON: &raw,
-				RequestJSON: `{"logical_account_id":"logical-1","trading_account_id":"account-1","client_order_id":"client-1","instrument_id":"BTC-USDT-SPOT","order_type":"MARKET","side":"BUY","position_side":"NET","quantity":"1"}`})
+				RequestJSON: `{"logical_account_id":"logical-1","trading_account_id":"account-1","client_order_id":"client-1","instrument_id":"BTC-USDT-SPOT","order_type":"MARKET","side":"BUY","quantity":"1"}`})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -44,7 +44,7 @@ func TestManualPersistedFailureMapsToInvalidParam(t *testing.T) {
 				return result.Action, result.Order, err
 			}}
 			for attempt := 0; attempt < 2; attempt++ {
-				rsp, err := h.SubmitOrder(ctx, &tradepb.SubmitOrderReq{ActionId: "action-1", LogicalAccountId: "logical-1", TradingAccountId: "account-1", ClientOrderId: "client-1", InstrumentId: "BTC-USDT", OrderType: tradepb.OrderType_ORDER_TYPE_MARKET, Side: tradepb.OrderSide_ORDER_SIDE_BUY, PositionSide: tradepb.PositionSide_POSITION_SIDE_NET, Quantity: "1", Reason: "manual intervention"})
+				rsp, err := h.SubmitOrder(ctx, &tradepb.SubmitOrderReq{ActionId: "action-1", LogicalAccountId: "logical-1", TradingAccountId: "account-1", ClientOrderId: "client-1", InstrumentId: "BTC-USDT", OrderType: tradepb.OrderType_ORDER_TYPE_MARKET, Side: tradepb.OrderSide_ORDER_SIDE_BUY, Quantity: "1", Reason: "manual intervention"})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -75,7 +75,7 @@ func TestManualRunningDiagnosticDoesNotHideStorageFailure(t *testing.T) {
 		rsp, err := h.SubmitOrder(spacecontext.WithSpaceID(context.Background(), "space-1"), &tradepb.SubmitOrderReq{
 			ActionId: "action-1", LogicalAccountId: "logical-1", TradingAccountId: "account-1", ClientOrderId: "client-1", InstrumentId: "BTC-USDT",
 			OrderType: tradepb.OrderType_ORDER_TYPE_MARKET, Side: tradepb.OrderSide_ORDER_SIDE_BUY,
-			PositionSide: tradepb.PositionSide_POSITION_SIDE_NET, Quantity: "1", Reason: "manual intervention",
+			Quantity: "1", Reason: "manual intervention",
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -118,7 +118,6 @@ func TestOrderConversionPreservesOwnershipAndExecutionFields(t *testing.T) {
 	if converted.GetExchange() != "okx" ||
 		converted.GetMarketType() != "swap" ||
 		converted.GetOrderType() != tradepb.OrderType_ORDER_TYPE_MARKET ||
-		converted.GetPositionSide() != tradepb.PositionSide_POSITION_SIDE_NET ||
 		!converted.GetReducePositionOnly() ||
 		converted.GetOwnerType() != "TARGET" ||
 		converted.GetOwnerId() != "target-1" ||
@@ -152,10 +151,9 @@ func TestSubmitOrderUsesServerOwnedApplicationPath(t *testing.T) {
 		&tradepb.SubmitOrderReq{
 			ActionId: "action-1", LogicalAccountId: "logical-1", TradingAccountId: "account-1",
 			ClientOrderId: "client-1", InstrumentId: "BTC-USDT",
-			OrderType:    tradepb.OrderType_ORDER_TYPE_MARKET,
-			Side:         tradepb.OrderSide_ORDER_SIDE_BUY,
-			PositionSide: tradepb.PositionSide_POSITION_SIDE_NET,
-			Quantity:     "1", Reason: "manual intervention", DeadlineAt: 2000000000000,
+			OrderType: tradepb.OrderType_ORDER_TYPE_MARKET,
+			Side:      tradepb.OrderSide_ORDER_SIDE_BUY,
+			Quantity:  "1", Reason: "manual intervention", DeadlineAt: 2000000000000,
 		},
 	)
 	if err != nil {

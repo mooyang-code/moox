@@ -50,7 +50,7 @@ func (s *ConsoleServer) GetExecutionCapabilities(
 	if s.Store == nil {
 		return &tradepb.GetExecutionCapabilitiesRsp{RetInfo: errorInfo(errServiceUnavailable)}, nil
 	}
-	accountRecord, err := s.Store.GetTradingAccount(ctx, spaceID, req.GetTradingAccountId())
+	accountRecord, err := s.Store.ReadOnly().GetTradingAccount(ctx, spaceID, req.GetTradingAccountId())
 	if err != nil {
 		return &tradepb.GetExecutionCapabilitiesRsp{RetInfo: errorInfo(err)}, nil
 	}
@@ -93,11 +93,12 @@ func (s *ConsoleServer) ListTradableInstruments(
 	if s.Store == nil {
 		return &tradepb.ListTradableInstrumentsRsp{RetInfo: errorInfo(errServiceUnavailable)}, nil
 	}
-	account, err := s.Store.GetTradingAccount(ctx, spaceID, req.GetTradingAccountId())
+	st := s.Store.ReadOnly()
+	account, err := st.GetTradingAccount(ctx, spaceID, req.GetTradingAccountId())
 	if err != nil {
 		return &tradepb.ListTradableInstrumentsRsp{RetInfo: errorInfo(err)}, nil
 	}
-	records, err := s.Store.ListInstrumentsForAccount(ctx, account.TradingAccountID)
+	records, err := st.ListInstrumentsForAccount(ctx, account.TradingAccountID)
 	if err != nil {
 		return &tradepb.ListTradableInstrumentsRsp{RetInfo: errorInfo(err)}, nil
 	}

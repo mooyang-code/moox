@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { OperatorAction } from "@/api/trade";
+import type { OperatorAction, OperatorActionResult } from "@/api/trade";
 import {
   operatorActionHint,
   operatorActionTone,
@@ -7,13 +7,13 @@ import {
   operatorActionTypeText
 } from "./operator-actions-model";
 
-const action = (result_json: string): OperatorAction => ({
+const action = (result?: OperatorActionResult): OperatorAction => ({
   action_id: "a-1",
   logical_account_id: "l-1",
   action_type: "DELIST_FLATTEN",
   reason: "",
   status: "COMPLETED",
-  result_json,
+  result,
   last_error: "",
   created_at: "1",
   updated_at: "1"
@@ -35,16 +35,9 @@ describe("人工操作记录", () => {
   });
 
   it("结果里 unblocked 为真时提示“已解除禁止”，其余内容不展示", () => {
-    expect(operatorActionHint(action('{"unblocked":true,"accounts":[]}'))).toContain("解除禁止");
-    expect(operatorActionHint(action('{"unblocked":false}'))).toBe("");
-    expect(operatorActionHint(action('{"unblocked":"true"}'))).toBe("");
-    expect(operatorActionHint(action('{"accounts":[]}'))).toBe("");
-  });
-
-  it("结果为空、不是 JSON 或不是对象时没有提示，也不抛错", () => {
-    expect(operatorActionHint(action(""))).toBe("");
-    expect(operatorActionHint(action("not json"))).toBe("");
-    expect(operatorActionHint(action("null"))).toBe("");
-    expect(operatorActionHint(action("[true]"))).toBe("");
+    expect(operatorActionHint(action({ unblocked: true, account_statuses: [] }))).toContain("解除禁止");
+    expect(operatorActionHint(action({ unblocked: false }))).toBe("");
+    expect(operatorActionHint(action({ account_statuses: [] }))).toBe("");
+    expect(operatorActionHint(action(undefined))).toBe("");
   });
 });

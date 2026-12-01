@@ -11,7 +11,6 @@ import (
 
 	orderapp "github.com/mooyang-code/moox/modules/trade/internal/application/order"
 	targetapp "github.com/mooyang-code/moox/modules/trade/internal/application/target"
-	operatordomain "github.com/mooyang-code/moox/modules/trade/internal/domain/operator"
 	orderdomain "github.com/mooyang-code/moox/modules/trade/internal/domain/order"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/tradingaccount"
@@ -233,7 +232,7 @@ func (s *Service) placeOrder(
 		}
 		// 接管流程是同步提交：只是暂时没做完（行情、账户就绪等）的，动作仍在运行、由后台接着做，对调用方算受理成功。
 		// 直接下单本来就由后台提交，原样返回这次的原因。
-		if takeover && result.Action.Status == string(operatordomain.StatusRunning) && allSubmissionErrors(retErr, func(err error) bool {
+		if takeover && result.Action.Status == store.ActionStatusRunning && allSubmissionErrors(retErr, func(err error) bool {
 			_, deferred := err.(submissionDeferredError)
 			return deferred
 		}) {
@@ -250,15 +249,15 @@ func (s *Service) placeOrder(
 	expected := store.OperatorActionRecord{
 		SpaceID: command.SpaceID, ActionID: command.ActionID,
 		LogicalAccountID: command.LogicalAccountID,
-		ActionType:       string(operatordomain.ActionManualOrder), Reason: strings.TrimSpace(command.Reason),
-		RequestJSON: requestJSON, Status: string(operatordomain.StatusRunning),
+		ActionType:       store.ActionManualOrder, Reason: strings.TrimSpace(command.Reason),
+		RequestJSON: requestJSON, Status: store.ActionStatusRunning,
 	}
 	existing, found, err := s.existingAction(ctx, expected)
 	if err != nil {
 		return ManualOrderResult{}, err
 	}
 	if found {
-		if existing.Status != string(operatordomain.StatusRunning) {
+		if existing.Status != store.ActionStatusRunning {
 			return s.loadManualOrderResult(ctx, existing)
 		}
 		knownAction = existing
@@ -418,7 +417,7 @@ func (s *Service) createManualAction(
 	expected.CreatedAt = s.clock().UTC()
 	expected.UpdatedAt = expected.CreatedAt
 	if expected.Source == "" {
-		expected.Source = string(operatordomain.SourceUser)
+		expected.Source = store.ActionSourceUser
 	}
 	deadline := command.DeadlineAt
 	if deadline == 0 {
@@ -469,10 +468,10 @@ func (s *Service) ResumeOperatorAction(
 	ctx context.Context,
 	action store.OperatorActionRecord,
 ) error {
-	if action.Status != string(operatordomain.StatusRunning) {
+	if action.Status != store.ActionStatusRunning {
 		return nil
 	}
-	if action.ActionType == string(operatordomain.ActionManualOrder) {
+	if action.ActionType == store.ActionManualOrder {
 		command, err := manualOrderCommand(action)
 		if err != nil {
 			return err
@@ -484,14 +483,28 @@ func (s *Service) ResumeOperatorAction(
 		return err
 	}
 	switch action.ActionType {
-	case string(operatordomain.ActionFlatten), string(operatordomain.ActionReduce), string(operatordomain.ActionDelistFlatten):
+	case store.ActionFlatten:
 		command, err := decodeFlattenRequest(action)
 		if err != nil {
 			return err
 		}
 		result, err := s.FlattenLogicalAccount(ctx, command)
 		return submissionRecoveryError(ManualOrderResult{Action: result.Action}, err)
-	case string(operatordomain.ActionCancelOrder):
+	case store.ActionReduce:
+		command, err := decodeReduceRequest(action)
+		if err != nil {
+			return err
+		}
+		result, err := s.ReduceLogicalAccount(ctx, command)
+		return submissionRecoveryError(ManualOrderResult{Action: result.Action}, err)
+	case store.ActionDelistFlatten:
+		command, err := decodeDelistFlattenRequest(action)
+		if err != nil {
+			return err
+		}
+		result, err := s.DelistFlattenLogicalAccount(ctx, command)
+		return submissionRecoveryError(ManualOrderResult{Action: result.Action}, err)
+	case store.ActionCancelOrder:
 		var request cancelOrderRequest
 		if err := json.Unmarshal([]byte(action.RequestJSON), &request); err != nil {
 			return err
@@ -601,7 +614,7 @@ func (s *Service) recoverChild(ctx context.Context, action store.OperatorActionR
 			}
 		}
 	}()
-	if action.Status != string(operatordomain.StatusRunning) {
+	if action.Status != store.ActionStatusRunning {
 		result, err := s.loadManualOrderResult(ctx, action)
 		return result, true, err
 	}
@@ -769,7 +782,7 @@ func (s *Service) advanceManualChild(ctx context.Context, action store.OperatorA
 		return ManualOrderResult{Action: action, Order: child}, fmt.Errorf("invalid manual child state %q", child.State)
 	}
 	previousAction := action
-	action.Status = string(operatordomain.StatusCompleted)
+	action.Status = store.ActionStatusCompleted
 	action.LastError = ""
 	if err := s.saveManualProgress(ctx, &action, progress); err != nil {
 		return submissionIdentity(previousAction), errors.Join(callErr, err)
@@ -786,7 +799,7 @@ func (s *Service) deferManualAction(ctx context.Context, action store.OperatorAc
 	if err != nil {
 		return ManualOrderResult{}, err
 	}
-	action.Status = string(operatordomain.StatusRunning)
+	action.Status = store.ActionStatusRunning
 	action.LastError = cause.Error()
 	progress.Accounts = accounts
 	if err := s.saveManualProgress(ctx, &action, progress); err != nil {
@@ -862,11 +875,11 @@ func (s *Service) loadManualOrderResult(
 	invalidResult := func(detail string) (ManualOrderResult, error) {
 		return ManualOrderResult{Action: action}, fmt.Errorf("%w: %w: %s", ErrInvalidActionResult, store.ErrInvalidRecord, detail)
 	}
-	if action.Status != string(operatordomain.StatusRunning) && action.Status != string(operatordomain.StatusCompleted) && action.Status != string(operatordomain.StatusFailed) {
+	if action.Status != store.ActionStatusRunning && action.Status != store.ActionStatusCompleted && action.Status != store.ActionStatusFailed {
 		return invalidResult("unsupported manual action status")
 	}
 	if action.ResultJSON == nil {
-		if action.Status == string(operatordomain.StatusRunning) {
+		if action.Status == store.ActionStatusRunning {
 			return ManualOrderResult{Action: action}, nil
 		}
 		return invalidResult("terminal manual action has no result")
@@ -878,14 +891,14 @@ func (s *Service) loadManualOrderResult(
 	if result == nil {
 		return invalidResult("result is not an object")
 	}
-	if action.Status == string(operatordomain.StatusCompleted) && (strings.TrimSpace(result.OrderID) == "" || action.LastError != "") {
+	if action.Status == store.ActionStatusCompleted && (strings.TrimSpace(result.OrderID) == "" || action.LastError != "") {
 		return invalidResult("completed action requires child order and no error")
 	}
-	if action.Status == string(operatordomain.StatusFailed) && strings.TrimSpace(action.LastError) == "" {
+	if action.Status == store.ActionStatusFailed && strings.TrimSpace(action.LastError) == "" {
 		return invalidResult("failed action requires an error")
 	}
 	if result.OrderID == "" {
-		if action.Status == string(operatordomain.StatusRunning) {
+		if action.Status == store.ActionStatusRunning {
 			return ManualOrderResult{Action: action, Accounts: result.Accounts}, nil
 		}
 		if action.LastError != "" {
@@ -899,7 +912,7 @@ func (s *Service) loadManualOrderResult(
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return invalidResult("linked child order is missing")
 	}
-	if err == nil && action.Status == string(operatordomain.StatusFailed) && action.LastError != "" {
+	if err == nil && action.Status == store.ActionStatusFailed && action.LastError != "" {
 		err = manualPersistedError(action.LastError, result.ErrorCode)
 	}
 	return ManualOrderResult{
@@ -916,7 +929,7 @@ func (s *Service) failManualAction(
 	previousAction := action
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	action.Status = string(operatordomain.StatusFailed)
+	action.Status = store.ActionStatusFailed
 	action.LastError = cause.Error()
 	var progress manualOrderActionResult
 	if action.ResultJSON != nil {

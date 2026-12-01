@@ -14,12 +14,12 @@ func TestSubmitOrderPublicContract(t *testing.T) {
 		t.Fatal("ordinary SubmitOrder is missing from the console service")
 	}
 	fields := method.Input().Fields()
-	for _, name := range []protoreflect.Name{"logical_account_id", "action_id", "client_order_id", "trading_account_id", "position_side", "deadline_at"} {
+	for _, name := range []protoreflect.Name{"logical_account_id", "action_id", "client_order_id", "trading_account_id", "deadline_at"} {
 		if fields.ByName(name) == nil {
 			t.Errorf("SubmitOrder is missing %s", name)
 		}
 	}
-	for _, name := range []protoreflect.Name{"space_id", "owner", "owner_id", "owner_type", "instance_id", "session_id", "reduce_position_only", "reference_price"} {
+	for _, name := range []protoreflect.Name{"space_id", "owner", "owner_id", "owner_type", "instance_id", "session_id", "reduce_position_only", "reference_price", "position_side"} {
 		if fields.ByName(name) != nil {
 			t.Errorf("SubmitOrder exposes trusted field %s", name)
 		}
@@ -45,7 +45,6 @@ func TestSubmitOrderValidation(t *testing.T) {
 		{"negative_deadline", func(r *SubmitOrderReq) { r.DeadlineAt = -1 }, true},
 		{"invalid_quantity", func(r *SubmitOrderReq) { r.Quantity = "NaN" }, true},
 		{"invalid_side", func(r *SubmitOrderReq) { r.Side = OrderSide(99) }, true},
-		{"invalid_position", func(r *SubmitOrderReq) { r.PositionSide = PositionSide(99) }, true},
 		{"market_with_limit", func(r *SubmitOrderReq) { r.LimitPrice = proto.String("100") }, true},
 		{"limit_without_price", func(r *SubmitOrderReq) { r.OrderType = OrderType_ORDER_TYPE_LIMIT }, true},
 		{"limit", func(r *SubmitOrderReq) {

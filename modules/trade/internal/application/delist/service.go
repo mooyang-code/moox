@@ -102,7 +102,11 @@ func normalize(key Key) (Key, error) {
 
 // lookup 在标的表里按（交易所、市场、交易所代码）找标的，找不到说明 Trade 没有这个标的。
 func (s *Service) lookup(ctx context.Context, key Key) (store.InstrumentRecord, bool, error) {
-	record, err := s.Store.GetInstrument(ctx, key.Exchange, key.MarketType, key.ExchangeSymbol)
+	return lookupWith(ctx, s.Store, key)
+}
+
+func lookupWith(ctx context.Context, st *store.Store, key Key) (store.InstrumentRecord, bool, error) {
+	record, err := st.GetInstrument(ctx, key.Exchange, key.MarketType, key.ExchangeSymbol)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return store.InstrumentRecord{}, false, nil
 	}
@@ -227,12 +231,13 @@ func (s *Service) Holders(ctx context.Context, key Key, paperOnly bool) (Holders
 	if err != nil {
 		return HoldersResult{}, err
 	}
-	if _, known, lookupErr := s.lookup(ctx, key); lookupErr != nil {
+	st := s.Store.ReadOnly()
+	if _, known, lookupErr := lookupWith(ctx, st, key); lookupErr != nil {
 		return HoldersResult{}, lookupErr
 	} else if !known {
 		return HoldersResult{Holders: []Holder{}, InstrumentUnknown: true}, nil
 	}
-	accounts, err := s.Store.ListAllTradingAccounts(ctx)
+	accounts, err := st.ListAllTradingAccounts(ctx)
 	if err != nil {
 		return HoldersResult{}, err
 	}
@@ -244,7 +249,7 @@ func (s *Service) Holders(ctx context.Context, key Key, paperOnly bool) (Holders
 			!account.SupportsMarket(key.MarketType) {
 			continue
 		}
-		logical, _, membershipErr := s.Store.FindLogicalAccountMembership(ctx, account.SpaceID, account.TradingAccountID)
+		logical, _, membershipErr := st.FindLogicalAccountMembership(ctx, account.SpaceID, account.TradingAccountID)
 		if errors.Is(membershipErr, gorm.ErrRecordNotFound) {
 			continue
 		}
@@ -253,7 +258,7 @@ func (s *Service) Holders(ctx context.Context, key Key, paperOnly bool) (Holders
 			result.SkippedAccounts = append(result.SkippedAccounts, SkippedAccount{account.TradingAccountID, membershipErr.Error()})
 			continue
 		}
-		holder, found, note, holdErr := s.holderOf(ctx, account, logical, key)
+		holder, found, note, holdErr := s.holderOf(ctx, st, account, logical, key)
 		if holdErr != nil {
 			result.SkippedAccounts = append(result.SkippedAccounts, SkippedAccount{account.TradingAccountID, holdErr.Error()})
 			continue
@@ -270,8 +275,8 @@ func (s *Service) Holders(ctx context.Context, key Key, paperOnly bool) (Holders
 }
 
 // holderOf 判断一个账户是否持有这个标的。found 为假且 note 非空表示明确不算持有（带说明）。
-func (s *Service) holderOf(ctx context.Context, account store.TradingAccountRecord, logical store.LogicalAccountRecord, key Key) (holder Holder, found bool, note string, err error) {
-	instruments, err := s.Store.ListInstrumentsForAccount(ctx, account.TradingAccountID)
+func (s *Service) holderOf(ctx context.Context, st *store.Store, account store.TradingAccountRecord, logical store.LogicalAccountRecord, key Key) (holder Holder, found bool, note string, err error) {
+	instruments, err := st.ListInstrumentsForAccount(ctx, account.TradingAccountID)
 	if err != nil {
 		return Holder{}, false, "", err
 	}
@@ -292,7 +297,7 @@ func (s *Service) holderOf(ctx context.Context, account store.TradingAccountReco
 	}
 	holder = Holder{SpaceID: account.SpaceID, LogicalAccountID: logical.LogicalAccountID, TradingAccountID: account.TradingAccountID}
 	if exchange.RuleFor(key.MarketType).PositionFromBalance {
-		managed, err := s.Store.ManagedAssets(ctx, account.SpaceID, account.TradingAccountID)
+		managed, err := st.ManagedAssets(ctx, account.SpaceID, account.TradingAccountID)
 		if err != nil {
 			return Holder{}, false, "", err
 		}
@@ -327,7 +332,7 @@ func (s *Service) holderOf(ctx context.Context, account store.TradingAccountReco
 		holder.Quantity, holder.Dust = total.String(), exposure.SpotDust(total, price, *instrument)
 		return holder, true, "", nil
 	}
-	settings, err := s.Store.FundSettingsForAccount(ctx, account.SpaceID, account.TradingAccountID)
+	settings, err := st.FundSettingsForAccount(ctx, account.SpaceID, account.TradingAccountID)
 	if err != nil {
 		return Holder{}, false, "", err
 	}
@@ -335,7 +340,7 @@ func (s *Service) holderOf(ctx context.Context, account store.TradingAccountReco
 	if settings.IsArbitrageBase(instrument.BaseAsset) {
 		return Holder{}, false, "", nil
 	}
-	positions, err := s.Store.ListPositions(ctx, account.SpaceID, account.TradingAccountID, exchange.NewSymbolKey(key.MarketType, key.ExchangeSymbol))
+	positions, err := st.ListPositions(ctx, account.SpaceID, account.TradingAccountID, exchange.NewSymbolKey(key.MarketType, key.ExchangeSymbol))
 	if err != nil {
 		return Holder{}, false, "", err
 	}

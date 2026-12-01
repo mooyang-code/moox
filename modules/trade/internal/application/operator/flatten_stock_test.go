@@ -4,10 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"testing"
-	"time"
-
-	operatordomain "github.com/mooyang-code/moox/modules/trade/internal/domain/operator"
 	orderdomain "github.com/mooyang-code/moox/modules/trade/internal/domain/order"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
@@ -16,6 +12,8 @@ import (
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store/storetest"
 	"github.com/stretchr/testify/require"
+	"testing"
+	"time"
 )
 
 // stockFlattenFixture 把 account-a 改成 A 股模拟账户，持有 600519.XSHG（total 股，其中 available 股可卖）。
@@ -191,7 +189,7 @@ func TestFlattenStockHaltAndLimitDownAreRetryable(t *testing.T) {
 			fixture.prices.quote = tc.quote
 			account, status := flattenStockAction(t, fixture)
 			require.Empty(t, fixture.orders.specs)
-			require.Equal(t, string(operatordomain.StatusRunning), status, "可重试，不终结")
+			require.Equal(t, store.ActionStatusRunning, status, "可重试，不终结")
 			require.Len(t, account.Remaining, 1)
 			require.Equal(t, tc.reason, account.Remaining[0].Reason)
 		})
@@ -218,12 +216,12 @@ func TestFlattenStockRetriesAfterUnfilledIOC(t *testing.T) {
 		})
 	}
 	_, status := flattenStockAction(t, fixture)
-	require.NotEqual(t, string(operatordomain.StatusPartial), status)
+	require.NotEqual(t, store.ActionStatusPartial, status)
 	require.Len(t, fixture.orders.specs, 1)
 	require.Equal(t, flattenClientOrderIDForSpec("flatten-stock", "account-a",
 		exchange.NewSymbolKey(exchange.MarketTypeEquity, "600519.XSHG"), exchange.SideSell, shared.MustDecimal("100"), 2),
 		fixture.orders.specs[0].ClientOrderID)
 
-	history := delistHistory{unfilled: flattenMaxUnfilled}
+	history := flattenChildHistory{unfilled: flattenMaxUnfilled}
 	require.True(t, isFlattenFinal(checkStockFlattenAttempt(history, exchange.SideSell, Quote{Price: shared.MustDecimal("10")})))
 }
