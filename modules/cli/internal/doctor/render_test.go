@@ -6,12 +6,11 @@ import (
 	"testing"
 	"time"
 
-	core "github.com/mooyang-code/moox/packages/doctor"
 	"github.com/stretchr/testify/require"
 )
 
 func TestRenderAndWriteAtomic(t *testing.T) {
-	report := core.Report{SchemaVersion: core.ReportSchemaVersion, RunID: "run-1", Mode: core.ModeBootstrap, StartedAt: time.Now(), FinishedAt: time.Now(), Conclusion: core.ConclusionHealthy, Checks: []core.CheckResult{{ID: "bootstrap.release_contract", Status: core.StatusPass}}}
+	report := Report{SchemaVersion: ReportSchemaVersion, RunID: "run-1", StartedAt: time.Now(), FinishedAt: time.Now(), Conclusion: ConclusionHealthy, Checks: []CheckResult{{ID: "bootstrap.release_contract", Status: StatusPass}}}
 	for _, format := range []string{"json", "text", "markdown"} {
 		raw, err := Render(report, format)
 		require.NoError(t, err)

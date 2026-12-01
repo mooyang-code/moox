@@ -15,7 +15,6 @@ var embeddedReportSchema []byte
 type Report struct {
 	SchemaVersion       string        `json:"schema_version"`
 	RunID               string        `json:"run_id"`
-	Mode                Mode          `json:"mode"`
 	StartedAt           time.Time     `json:"started_at"`
 	FinishedAt          time.Time     `json:"finished_at"`
 	Conclusion          Conclusion    `json:"conclusion"`
@@ -47,9 +46,6 @@ func (r Report) Validate() error {
 	}
 	if r.RunID == "" {
 		return fmt.Errorf("report run_id is required")
-	}
-	if err := r.Mode.Validate(); err != nil {
-		return err
 	}
 	if err := r.Conclusion.Validate(); err != nil {
 		return err

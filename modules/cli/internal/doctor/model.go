@@ -16,21 +16,6 @@ const (
 	MaxReportBytes             = 2 * 1024 * 1024
 )
 
-type Mode string
-
-const (
-	ModeBootstrap Mode = "bootstrap"
-)
-
-func (m Mode) Validate() error {
-	switch m {
-	case ModeBootstrap:
-		return nil
-	default:
-		return fmt.Errorf("invalid doctor mode %q", m)
-	}
-}
-
 type CheckStatus string
 
 const (

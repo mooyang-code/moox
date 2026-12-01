@@ -14,13 +14,13 @@ import (
 	frequencypkg "github.com/mooyang-code/moox/packages/frequency"
 
 	"github.com/mooyang-code/moox/modules/monitor/internal/alerttext"
+	"github.com/mooyang-code/moox/modules/monitor/internal/config"
 	"github.com/mooyang-code/moox/modules/monitor/internal/domain"
 	"github.com/mooyang-code/moox/modules/monitor/internal/hostmetrics"
 	"github.com/mooyang-code/moox/modules/monitor/internal/kline"
 	"github.com/mooyang-code/moox/modules/monitor/internal/marketclock"
 	monmetrics "github.com/mooyang-code/moox/modules/monitor/internal/metrics"
 	"github.com/mooyang-code/moox/modules/monitor/internal/store"
-	"github.com/mooyang-code/moox/packages/report"
 )
 
 const (
@@ -126,7 +126,7 @@ type Builder struct {
 	Metrics  *monmetrics.QueryService
 	Hosts    *hostmetrics.Store
 	Topology *store.TopologyRepository
-	Policy   report.RealtimeTimeSeriesPolicy
+	Policy   config.RealtimeTimeSeriesPolicy
 	// Inventory 是采集任务清单，用来确定每个空间的市场交易日历（市场、日历、时区、交易时段）。
 	Inventory InventorySource
 	// Seeding 记下最近仍有数据集“待生效（上游历史补齐中）”的空间：补齐中与结束后一段时间内，storage-view 上报的
@@ -926,7 +926,7 @@ func factReporterStale(series monmetrics.MetricSeries, currentBoots map[string]s
 
 // datasetStatus 判定一个数据集的状态。新鲜度看“最新一根 K 线是否按时到达”：按市场交易日历算出此刻应已收线的最新一根（预期 K 线），
 // 还没到、并且生产者在收线超过允许迟到之后的上报里仍没有它，才判为过期；已经到了的根即使迟到，也只记下延迟，当前状态仍是正常。
-func datasetStatus(now time.Time, key datasetKey, value datasetValues, policy report.RealtimeTimeSeriesPolicy, clock spaceClock) DatasetFrequencyStatus {
+func datasetStatus(now time.Time, key datasetKey, value datasetValues, policy config.RealtimeTimeSeriesPolicy, clock spaceClock) DatasetFrequencyStatus {
 	item := DatasetFrequencyStatus{
 		Producer: key.producer, SpaceID: key.spaceID, DatasetID: key.datasetID, Freq: key.freq,
 		PrimaryDatasetID: key.primaryDatasetID,
@@ -1023,7 +1023,7 @@ func ownsExpectedDatasetInventory(producer string) bool {
 	return producer == "collector" || producer == "factor"
 }
 
-func datasetTolerances(key datasetKey, interval float64, policy report.RealtimeTimeSeriesPolicy) (time.Duration, time.Duration, time.Duration) {
+func datasetTolerances(key datasetKey, interval float64, policy config.RealtimeTimeSeriesPolicy) (time.Duration, time.Duration, time.Duration) {
 	runBase := time.Duration(interval * float64(time.Second))
 	defaults := policy.Defaults
 	var runLag, successLag time.Duration

@@ -18,7 +18,6 @@ import (
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/deploy"
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/deployscan"
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/topology"
-	core "github.com/mooyang-code/moox/packages/doctor"
 )
 
 // setupVerifyTimeout 是 setup install 里验收的时限；setupReadyTimeout 是统一等全部组件就绪的时限；
@@ -822,7 +821,7 @@ func defaultSetupDoctor(ctx context.Context, file string, snapshot *setupSnapsho
 		if !host.Enabled {
 			continue
 		}
-		err := runSetupDoctorHost(ctx, host.Name, setupDoctorTimeout, setupDoctorPoll, func(runCtx context.Context) (core.Report, error) {
+		err := runSetupDoctorHost(ctx, host.Name, setupDoctorTimeout, setupDoctorPoll, func(runCtx context.Context) (doctorcli.Report, error) {
 			return doctorcli.RunBootstrap(runCtx, doctorcli.BootstrapOptions{
 				NodeID:        host.Name,
 				LocalNodeID:   env.nodeID,
@@ -847,14 +846,14 @@ func defaultSetupDoctor(ctx context.Context, file string, snapshot *setupSnapsho
 
 // runSetupDoctorHost 运行单台主机的安装后自检：若全部通过直接返回 nil；若仅有 Monitor 侧检查未通过（等待首轮上报/拓扑同步），
 // 在 timeout 内按 poll 间隔重试；本机事实探测失败直接返回错误。
-func runSetupDoctorHost(ctx context.Context, hostID string, timeout, poll time.Duration, run func(context.Context) (core.Report, error)) error {
+func runSetupDoctorHost(ctx context.Context, hostID string, timeout, poll time.Duration, run func(context.Context) (doctorcli.Report, error)) error {
 	deadline := time.Now().Add(timeout)
 	for {
 		report, err := run(ctx)
 		if err != nil {
 			return fmt.Errorf("主机 %s 自检执行失败：%w（单独复查：moox-cli doctor bootstrap --node %s）", hostID, err, hostID)
 		}
-		if report.Conclusion == core.ConclusionHealthy {
+		if report.Conclusion == doctorcli.ConclusionHealthy {
 			return nil
 		}
 		localProblems, monitorProblems := classifyDoctorProblems(report)
@@ -870,9 +869,9 @@ func runSetupDoctorHost(ctx context.Context, hostID string, timeout, poll time.D
 	}
 }
 
-func classifyDoctorProblems(report core.Report) (localProblems, monitorProblems []string) {
+func classifyDoctorProblems(report doctorcli.Report) (localProblems, monitorProblems []string) {
 	for _, check := range report.Checks {
-		if check.Status == core.StatusPass || check.Status == core.StatusSkipped || check.Status == core.StatusBlocked {
+		if check.Status == doctorcli.StatusPass || check.Status == doctorcli.StatusSkipped || check.Status == doctorcli.StatusBlocked {
 			continue
 		}
 		detail := fmt.Sprintf("%s[%s]: %s", check.ID, check.Status, check.Summary)

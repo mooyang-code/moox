@@ -11,7 +11,6 @@ import (
 
 	"github.com/mooyang-code/moox/packages/barclock"
 	"github.com/mooyang-code/moox/packages/gatewayclient"
-	"github.com/mooyang-code/moox/packages/report"
 	"gopkg.in/yaml.v3"
 )
 
@@ -52,9 +51,9 @@ type DeploymentConfig struct {
 }
 
 type MetricsConfig struct {
-	Enabled         bool                            `yaml:"enabled"`
-	DatasetHealth   report.RealtimeTimeSeriesPolicy `yaml:"dataset_health"`
-	NoDataIntervals int                             `yaml:"no_data_intervals"`
+	Enabled         bool                     `yaml:"enabled"`
+	DatasetHealth   RealtimeTimeSeriesPolicy `yaml:"dataset_health"`
+	NoDataIntervals int                      `yaml:"no_data_intervals"`
 	// MaxNewSeriesPerHour / MaxNewSeriesPerDay 限制每小时、每天新建的指标序列数，超出的新序列被丢弃并告警；不写用默认值，负数表示不限。
 	// 现状目录约 500 条序列，全新启动时一小时内要建全，所以默认值留足余量，只拦标签失控这种成倍增长。
 	MaxNewSeriesPerHour int `yaml:"max_new_series_per_hour"`
@@ -131,7 +130,7 @@ func Default() *Config {
 			SpaceIDs: registeredMarketIDs(), EvaluationInterval: 30 * time.Second, InventoryRefreshInterval: time.Minute,
 			InventoryMaxEntries: 1000, MaxSubjectsPerAlert: 20,
 		},
-		Metrics: MetricsConfig{Enabled: true, DatasetHealth: report.DefaultRealtimeTimeSeriesPolicy(), NoDataIntervals: 2, MaxNewSeriesPerHour: 2000, MaxNewSeriesPerDay: 10000},
+		Metrics: MetricsConfig{Enabled: true, DatasetHealth: DefaultRealtimeTimeSeriesPolicy(), NoDataIntervals: 2, MaxNewSeriesPerHour: 2000, MaxNewSeriesPerDay: 10000},
 	}
 }
 

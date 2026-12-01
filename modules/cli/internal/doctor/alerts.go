@@ -8,7 +8,7 @@ import (
 	"time"
 
 	monitorpb "github.com/mooyang-code/moox/modules/monitor/proto/monitorgen"
-	core "github.com/mooyang-code/moox/packages/doctor"
+	"github.com/mooyang-code/moox/packages/report"
 )
 
 // 告警条目的来源。
@@ -44,11 +44,11 @@ type AlertItem struct {
 
 // AlertsReport 是 Monitor 健康概览里“需要处理”的部分：当前告警，以及不健康的数据集、业务检查、组件和主机。
 type AlertsReport struct {
-	GeneratedAt string          `json:"generated_at"`
-	Conclusion  core.Conclusion `json:"conclusion"`
-	SystemState string          `json:"system_health,omitempty"`
-	AlertCount  int32           `json:"alert_count"`
-	Items       []AlertItem     `json:"items"`
+	GeneratedAt string      `json:"generated_at"`
+	Conclusion  Conclusion  `json:"conclusion"`
+	SystemState string      `json:"system_health,omitempty"`
+	AlertCount  int32       `json:"alert_count"`
+	Items       []AlertItem `json:"items"`
 	// Notes 说明这份报告没有覆盖的部分，避免把“这里没有问题”当成“首页没有问题”。
 	Notes []string `json:"notes,omitempty"`
 }
@@ -78,9 +78,9 @@ func alertHint(texts ...string) string {
 	return ""
 }
 
-// statusSeverity 把健康状态映射为严重程度；复用 packages/doctor 与 Monitor 对齐的口径。
+// statusSeverity 把健康状态映射为严重程度；复用 packages/report 与 Monitor 对齐的口径。
 func statusSeverity(status string) string {
-	return core.HealthStatusSeverity(status)
+	return report.HealthStatusSeverity(status)
 }
 
 func alertSeverity(severity string) string {
@@ -121,15 +121,15 @@ func newDatasetAlertKey(spaceID, producer, datasetID, freq string) datasetAlertK
 
 // BuildAlertsReport 把健康概览整理成需要处理的问题清单。不读取任何配置或凭据，也不输出主机地址。
 func BuildAlertsReport(overview *monitorpb.HealthOverview) AlertsReport {
-	report := AlertsReport{Conclusion: core.ConclusionHealthy, Items: []AlertItem{}}
+	alerts := AlertsReport{Conclusion: ConclusionHealthy, Items: []AlertItem{}}
 	if overview == nil {
-		report.Conclusion = core.ConclusionInconclusive
-		report.Notes = append(report.Notes, "Monitor 没有返回健康概览")
-		return report
+		alerts.Conclusion = ConclusionInconclusive
+		alerts.Notes = append(alerts.Notes, "Monitor 没有返回健康概览")
+		return alerts
 	}
-	report.GeneratedAt = msText(overview.GetGeneratedAt())
-	report.SystemState = overview.GetSystem().GetHealth()
-	report.AlertCount = overview.GetSummary().GetAlertCount()
+	alerts.GeneratedAt = msText(overview.GetGeneratedAt())
+	alerts.SystemState = overview.GetSystem().GetHealth()
+	alerts.AlertCount = overview.GetSummary().GetAlertCount()
 
 	alerted := map[datasetAlertKey]bool{}
 	for _, alert := range overview.GetAlerts() {
@@ -137,7 +137,7 @@ func BuildAlertsReport(overview *monitorpb.HealthOverview) AlertsReport {
 		if alert.GetRecovering() {
 			reason += "（最近一次检查已通过，等待连续成功确认恢复）"
 		}
-		report.Items = append(report.Items, AlertItem{
+		alerts.Items = append(alerts.Items, AlertItem{
 			Source: AlertSourceAlert, Severity: alertSeverity(alert.GetSeverity()), Title: alert.GetTitle(), Reason: reason,
 			RawError: alert.GetRawError(), Since: msText(alert.GetTriggeredAt()), Object: objectLabel(alert.GetObject()),
 			Hint: alertHint(alert.GetReason(), alert.GetRawError()),
@@ -156,7 +156,7 @@ func BuildAlertsReport(overview *monitorpb.HealthOverview) AlertsReport {
 				severity = AlertSeverityInfo
 			}
 			title := fmt.Sprintf("[%s] %s · %s · %s", stage.GetName(), dataset.GetProducer(), dataset.GetDatasetId(), dataset.GetFrequency())
-			report.Items = append(report.Items, AlertItem{
+			alerts.Items = append(alerts.Items, AlertItem{
 				Source: AlertSourceDataset, Severity: severity, Title: title, Reason: dataset.GetReason(), RawError: dataset.GetRawError(),
 				Since: msText(dataset.GetLastReportedAt()), Object: dataset.GetSpaceId() + "/" + dataset.GetDatasetId() + "/" + dataset.GetFrequency(),
 				Hint: alertHint(dataset.GetReason(), dataset.GetRawError()),
@@ -169,7 +169,7 @@ func BuildAlertsReport(overview *monitorpb.HealthOverview) AlertsReport {
 			if title == "" {
 				title = check.GetKind() + " · " + check.GetModule()
 			}
-			report.Items = append(report.Items, AlertItem{
+			alerts.Items = append(alerts.Items, AlertItem{
 				Source: AlertSourceBusinessCheck, Severity: severity, Title: title, Reason: check.GetReason(), RawError: check.GetRawError(),
 				Since: msText(check.GetCheckedAt()), Object: check.GetCheckId(), Hint: alertHint(check.GetReason(), check.GetRawError()),
 			})
@@ -177,7 +177,7 @@ func BuildAlertsReport(overview *monitorpb.HealthOverview) AlertsReport {
 	}
 	for _, component := range overview.GetComponents() {
 		if severity := statusSeverity(component.GetStatus()); severity != "" {
-			report.Items = append(report.Items, AlertItem{
+			alerts.Items = append(alerts.Items, AlertItem{
 				Source: AlertSourceComponent, Severity: severity, Title: component.GetHostId() + " / " + component.GetComponentId(),
 				Reason: component.GetReason(), Since: msText(component.GetStatusSince()), Object: component.GetHostId() + "/" + component.GetComponentId(),
 				Hint: alertHint(component.GetReason()),
@@ -186,25 +186,25 @@ func BuildAlertsReport(overview *monitorpb.HealthOverview) AlertsReport {
 	}
 	for _, host := range overview.GetHosts() {
 		if severity := statusSeverity(host.GetStatus()); severity != "" {
-			report.Items = append(report.Items, AlertItem{
+			alerts.Items = append(alerts.Items, AlertItem{
 				Source: AlertSourceHost, Severity: severity, Title: "主机 " + host.GetHostId(), Reason: host.GetReason(),
 				Since: msText(host.GetLastReportedAt()), Object: host.GetHostId(), Hint: alertHint(host.GetReason()),
 			})
 		}
 	}
 
-	for _, item := range report.Items {
+	for _, item := range alerts.Items {
 		switch item.Severity {
 		case AlertSeverityCritical:
-			report.Conclusion = core.ConclusionUnhealthy
+			alerts.Conclusion = ConclusionUnhealthy
 		case AlertSeverityWarning:
-			if report.Conclusion != core.ConclusionUnhealthy {
-				report.Conclusion = core.ConclusionDegraded
+			if alerts.Conclusion != ConclusionUnhealthy {
+				alerts.Conclusion = ConclusionDegraded
 			}
 		}
 	}
-	report.Notes = append(report.Notes, "首页“需要处理”还包含策略实例与因子任务的问题，这两类用控制台对应页面或 moox-cli 的策略、因子命令查看。")
-	return report
+	alerts.Notes = append(alerts.Notes, "首页“需要处理”还包含策略实例与因子任务的问题，这两类用控制台对应页面或 moox-cli 的策略、因子命令查看。")
+	return alerts
 }
 
 // RenderAlerts 按格式输出告警报告：json（默认，给 Agent）、text、markdown。

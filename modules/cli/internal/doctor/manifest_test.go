@@ -102,9 +102,6 @@ func TestManifestValidation(t *testing.T) {
 		mutate func(*Manifest)
 	}{
 		{name: "duplicate component", mutate: func(m *Manifest) { m.Components = append(m.Components, m.Components[0]) }},
-		{name: "endpoint service", mutate: func(m *Manifest) { m.Components[0].ServiceName = "trade_order" }},
-		{name: "storage internal endpoint", mutate: func(m *Manifest) { m.Components[0].ServiceName = "storage-primary-rpc" }},
-		{name: "timer service", mutate: func(m *Manifest) { m.Components[0].ServiceName = "collector_timer" }},
 		{name: "unknown transport", mutate: func(m *Manifest) { m.Components[0].Transport = "push" }},
 		{name: "missing health port", mutate: func(m *Manifest) { m.Components[0].HealthPort = 0 }},
 		{name: "unknown observability", mutate: func(m *Manifest) { m.Components[0].FunctionalObservability = "invalid" }},

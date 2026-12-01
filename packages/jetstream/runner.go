@@ -18,12 +18,6 @@ const (
 	ACK HandlerDecision = iota + 1
 	RETRY
 	TERM
-
-	HandlerDecisionACK   = ACK
-	HandlerDecisionRETRY = RETRY
-	HandlerDecisionTERM  = TERM
-	HandlerDecisionRetry = RETRY
-	HandlerDecisionTerm  = TERM
 )
 
 // HandlerResult keeps domain processing separate from JetStream actions.

@@ -18,7 +18,6 @@ import (
 	"github.com/mooyang-code/moox/modules/monitor/internal/store"
 	"github.com/mooyang-code/moox/modules/monitor/schema"
 	"github.com/mooyang-code/moox/packages/gatewayclient"
-	"github.com/mooyang-code/moox/packages/report"
 	trpc "trpc.group/trpc-go/trpc-go"
 	"trpc.group/trpc-go/trpc-go/log"
 	"trpc.group/trpc-go/trpc-go/server"
@@ -206,7 +205,7 @@ func inventorySource(cache *kline.TaskResultInventoryCache) monitorobservability
 	return cache
 }
 
-func buildKlineFreshnessEvaluator(query *monmetrics.QueryService, cfg *config.Config, inventory *kline.TaskResultInventoryCache, policy report.RealtimeTimeSeriesPolicy) *kline.KlineFreshnessEvaluator {
+func buildKlineFreshnessEvaluator(query *monmetrics.QueryService, cfg *config.Config, inventory *kline.TaskResultInventoryCache, policy config.RealtimeTimeSeriesPolicy) *kline.KlineFreshnessEvaluator {
 	if query == nil || cfg == nil {
 		return nil
 	}
