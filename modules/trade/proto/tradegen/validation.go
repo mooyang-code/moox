@@ -13,8 +13,13 @@ const (
 	maxPageSize      = 1000
 )
 
-var canonicalUnsignedDecimalPattern = regexp.MustCompile(
-	`^(0|[1-9][0-9]*)(\.[0-9]+)?$`,
+var (
+	canonicalUnsignedDecimalPattern = regexp.MustCompile(
+		`^(0|[1-9][0-9]*)(\.[0-9]+)?$`,
+	)
+	canonicalSignedDecimalPattern = regexp.MustCompile(
+		`^-?(0|[1-9][0-9]*)(\.[0-9]+)?$`,
+	)
 )
 
 func (r *CreateTradingAccountReq) Validate() error {
@@ -659,4 +664,320 @@ func (r *ListOperatorActionsReq) Validate() error {
 		return err
 	}
 	return validatePage(r.Page)
+}
+
+const (
+	maxCashflowLimit    = 1000
+	maxCashflowAssetLen = 32
+	maxCashflowNoteLen  = 200
+)
+
+func isCanonicalSignedNonZeroDecimal(value string) bool {
+	if len(value) == 0 ||
+		len(value) > maxDecimalLength ||
+		!canonicalSignedDecimalPattern.MatchString(value) {
+		return false
+	}
+	number, ok := new(big.Rat).SetString(value)
+	return ok && number.Sign() != 0
+}
+
+func (r *GetPortfolioPerformanceReq) Validate() error {
+	if r == nil {
+		return fmt.Errorf("request is required")
+	}
+	hasLogical := strings.TrimSpace(r.LogicalAccountId) != ""
+	hasTag := strings.TrimSpace(r.TagId) != ""
+	if hasLogical == hasTag {
+		return fmt.Errorf("logical_account_id and tag_id must provide exactly one")
+	}
+	return validateTimeRange(r.StartTime, r.EndTime)
+}
+
+func (r *ListCashflowsReq) Validate() error {
+	if r == nil {
+		return fmt.Errorf("request is required")
+	}
+	hasLogical := strings.TrimSpace(r.LogicalAccountId) != ""
+	hasTag := strings.TrimSpace(r.TagId) != ""
+	if hasLogical == hasTag {
+		return fmt.Errorf("logical_account_id and tag_id must provide exactly one")
+	}
+	if r.Status != "" {
+		switch strings.TrimSpace(r.Status) {
+		case "CONFIRMED", "PENDING_REVIEW", "IGNORED":
+		default:
+			return fmt.Errorf("status is invalid")
+		}
+	}
+	if r.Limit < 0 || r.Limit > maxCashflowLimit {
+		return fmt.Errorf("limit must be between 0 and %d", maxCashflowLimit)
+	}
+	return validateTimeRange(r.StartTime, r.EndTime)
+}
+
+func (r *CreateManualCashflowReq) Validate() error {
+	if r == nil || strings.TrimSpace(r.LogicalAccountId) == "" {
+		return fmt.Errorf("logical_account_id is required")
+	}
+	if !isCanonicalSignedNonZeroDecimal(r.Value) {
+		return fmt.Errorf("value must be a canonical non-zero decimal")
+	}
+	if r.Amount != "" && !isCanonicalSignedNonZeroDecimal(r.Amount) {
+		return fmt.Errorf("amount must be a canonical non-zero decimal")
+	}
+	if len([]rune(r.Asset)) > maxCashflowAssetLen {
+		return fmt.Errorf("asset is too long")
+	}
+	if len([]rune(r.Note)) > maxCashflowNoteLen {
+		return fmt.Errorf("note is too long")
+	}
+	if r.OccurredAt < 0 {
+		return fmt.Errorf("occurred_at must not be negative")
+	}
+	return nil
+}
+
+func (r *UpdateCashflowReq) Validate() error {
+	if r == nil || strings.TrimSpace(r.CashflowId) == "" {
+		return fmt.Errorf("cashflow_id is required")
+	}
+	if r.Status == nil && r.Note == nil {
+		return fmt.Errorf("status or note is required")
+	}
+	if r.Status != nil {
+		switch strings.TrimSpace(*r.Status) {
+		case "CONFIRMED", "PENDING_REVIEW", "IGNORED":
+		default:
+			return fmt.Errorf("status is invalid")
+		}
+	}
+	if r.Note != nil && len([]rune(*r.Note)) > maxCashflowNoteLen {
+		return fmt.Errorf("note is too long")
+	}
+	return nil
+}
+
+const (
+	maxPortfolioTagNameLen = 64
+	maxPortfolioTagDescLen = 200
+	maxPortfolioTagColor   = 32
+	maxPortfolioTagMembers = 500
+)
+
+func validatePortfolioTagMeta(name, desc, color string) error {
+	trimmedName := strings.TrimSpace(name)
+	if trimmedName == "" {
+		return fmt.Errorf("name is required")
+	}
+	if len([]rune(name)) > maxPortfolioTagNameLen {
+		return fmt.Errorf("name is too long")
+	}
+	if len([]rune(desc)) > maxPortfolioTagDescLen {
+		return fmt.Errorf("description is too long")
+	}
+	if len([]rune(color)) > maxPortfolioTagColor {
+		return fmt.Errorf("color is too long")
+	}
+	return nil
+}
+
+func validatePortfolioTagMemberIDs(ids []string) error {
+	if len(ids) > maxPortfolioTagMembers {
+		return fmt.Errorf("logical_account_ids exceeds limit %d", maxPortfolioTagMembers)
+	}
+	for _, id := range ids {
+		if strings.TrimSpace(id) == "" {
+			return fmt.Errorf("logical_account_id must not be empty")
+		}
+	}
+	return nil
+}
+
+func (r *ListPortfolioTagsReq) Validate() error {
+	if r == nil {
+		return fmt.Errorf("request is required")
+	}
+	return nil
+}
+
+func (r *CreatePortfolioTagReq) Validate() error {
+	if r == nil {
+		return fmt.Errorf("request is required")
+	}
+	if err := validatePortfolioTagMeta(r.Name, r.Description, r.Color); err != nil {
+		return err
+	}
+	return validatePortfolioTagMemberIDs(r.LogicalAccountIds)
+}
+
+func (r *UpdatePortfolioTagReq) Validate() error {
+	if r == nil || strings.TrimSpace(r.TagId) == "" {
+		return fmt.Errorf("tag_id is required")
+	}
+	return validatePortfolioTagMeta(r.Name, r.Description, r.Color)
+}
+
+func (r *DeletePortfolioTagReq) Validate() error {
+	if r == nil || strings.TrimSpace(r.TagId) == "" {
+		return fmt.Errorf("tag_id is required")
+	}
+	return nil
+}
+
+func (r *SetPortfolioTagMembersReq) Validate() error {
+	if r == nil || strings.TrimSpace(r.TagId) == "" {
+		return fmt.Errorf("tag_id is required")
+	}
+	return validatePortfolioTagMemberIDs(r.LogicalAccountIds)
+}
+
+func (r *QueryCrossAccountExposureReq) Validate() error {
+	if r == nil {
+		return fmt.Errorf("request is required")
+	}
+	hasEnv := r.Environment != AccountEnvironment_ACCOUNT_ENVIRONMENT_UNSPECIFIED
+	hasTag := strings.TrimSpace(r.TagId) != ""
+	if hasEnv == hasTag {
+		return fmt.Errorf("environment and tag_id must provide exactly one")
+	}
+	if hasEnv && !validLogicalEnvironment(r.Environment) {
+		return fmt.Errorf("environment is invalid")
+	}
+	if len([]rune(r.SettlementAsset)) > maxCashflowAssetLen {
+		return fmt.Errorf("settlement_asset is too long")
+	}
+	return nil
+}
+
+const (
+	maxPnlWindowHours  = 720
+	maxAssetDetailDays = 90
+)
+
+func validateThreeWayPortfolioScope(logicalID, tagID string, env AccountEnvironment, settlementAsset string) error {
+	specified := 0
+	if strings.TrimSpace(logicalID) != "" {
+		specified++
+	}
+	if strings.TrimSpace(tagID) != "" {
+		specified++
+	}
+	hasEnv := env != AccountEnvironment_ACCOUNT_ENVIRONMENT_UNSPECIFIED
+	if hasEnv {
+		specified++
+	}
+	if specified != 1 {
+		return fmt.Errorf("logical_account_id, tag_id and environment must provide exactly one")
+	}
+	if hasEnv && !validLogicalEnvironment(env) {
+		return fmt.Errorf("environment is invalid")
+	}
+	if len([]rune(settlementAsset)) > maxCashflowAssetLen {
+		return fmt.Errorf("settlement_asset is too long")
+	}
+	return nil
+}
+
+func (r *QueryPositionPnlLeadersReq) Validate() error {
+	if r == nil {
+		return fmt.Errorf("request is required")
+	}
+	if err := validateThreeWayPortfolioScope(r.LogicalAccountId, r.TagId, r.Environment, r.SettlementAsset); err != nil {
+		return err
+	}
+	if r.WindowHours < 0 || r.WindowHours > maxPnlWindowHours {
+		return fmt.Errorf("window_hours must be between 0 and %d", maxPnlWindowHours)
+	}
+	return nil
+}
+
+func (r *GetPositionAssetDetailReq) Validate() error {
+	if r == nil {
+		return fmt.Errorf("request is required")
+	}
+	if strings.TrimSpace(r.Asset) == "" {
+		return fmt.Errorf("asset is required")
+	}
+	if len([]rune(r.Asset)) > maxCashflowAssetLen {
+		return fmt.Errorf("asset is too long")
+	}
+	if err := validateThreeWayPortfolioScope(r.LogicalAccountId, r.TagId, r.Environment, r.SettlementAsset); err != nil {
+		return err
+	}
+	if r.Days < 0 || r.Days > maxAssetDetailDays {
+		return fmt.Errorf("days must be between 0 and %d", maxAssetDetailDays)
+	}
+	return nil
+}
+
+const (
+	maxDigestScheduleIDLen = 64
+	maxDigestTimezoneLen   = 64
+	maxDigestScopeIDLen    = 128
+)
+
+func (r *ListDigestSchedulesReq) Validate() error {
+	if r == nil {
+		return fmt.Errorf("request is required")
+	}
+	return nil
+}
+
+func (r *UpsertDigestScheduleReq) Validate() error {
+	if r == nil {
+		return fmt.Errorf("request is required")
+	}
+	if len([]rune(r.ScheduleId)) > maxDigestScheduleIDLen {
+		return fmt.Errorf("schedule_id is too long")
+	}
+	if len([]rune(r.ScopeId)) > maxDigestScopeIDLen {
+		return fmt.Errorf("scope_id is too long")
+	}
+	scopeType := strings.TrimSpace(r.ScopeType)
+	scopeID := strings.TrimSpace(r.ScopeId)
+	if scopeID == "" {
+		return fmt.Errorf("scope_id is required")
+	}
+	switch scopeType {
+	case "SPACE":
+		switch strings.ToUpper(scopeID) {
+		case "PAPER", "TESTNET", "PRODUCTION":
+		default:
+			return fmt.Errorf("SPACE scope_id must be PAPER, TESTNET, or PRODUCTION")
+		}
+	case "LOGICAL_ACCOUNT", "TAG":
+	default:
+		return fmt.Errorf("scope_type is invalid")
+	}
+	if len([]rune(r.Timezone)) > maxDigestTimezoneLen {
+		return fmt.Errorf("timezone is too long")
+	}
+	if st := strings.TrimSpace(r.SendTime); st != "" {
+		if len(st) != 5 || st[2] != ':' ||
+			st[0] < '0' || st[0] > '9' || st[1] < '0' || st[1] > '9' ||
+			st[3] < '0' || st[3] > '9' || st[4] < '0' || st[4] > '9' {
+			return fmt.Errorf("send_time must be HH:MM")
+		}
+		h := int(st[0]-'0')*10 + int(st[1]-'0')
+		m := int(st[3]-'0')*10 + int(st[4]-'0')
+		if h > 23 || m > 59 {
+			return fmt.Errorf("send_time is invalid")
+		}
+	}
+	return nil
+}
+
+func (r *DeleteDigestScheduleReq) Validate() error {
+	if r == nil || strings.TrimSpace(r.ScheduleId) == "" {
+		return fmt.Errorf("schedule_id is required")
+	}
+	return nil
+}
+
+func (r *TriggerDigestNowReq) Validate() error {
+	if r == nil || strings.TrimSpace(r.ScheduleId) == "" {
+		return fmt.Errorf("schedule_id is required")
+	}
+	return nil
 }

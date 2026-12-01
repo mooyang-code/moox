@@ -238,7 +238,13 @@ components:
             idempotent: true
             operators: [moox-cli]
           - name: AddNotificationChannel
+          - name: UpdateNotificationChannel
           - name: DeleteNotificationChannel
+          # 仅允许 trade 服务发送资产日报到用途为 digest 或 all 的渠道，不写入检查和告警事件表。
+          - name: SendDigest
+            callers: [trade]
+            operators: []
+            timeout_ms: 15000
           - name: ListHostAgents
             read_only: true
           - name: QueryHostMetricHistory
@@ -992,6 +998,38 @@ components:
             timeout_ms: 15000
           - name: ListOperatorActions
             read_only: true
+          # 组合绩效与现金流管理（一期 1A）。
+          - name: GetPortfolioPerformance
+            read_only: true
+            timeout_ms: 15000
+          - name: ListCashflows
+            read_only: true
+          - name: CreateManualCashflow
+          - name: UpdateCashflow
+          # 组合标签与跨账户净敞口（一期 1A）。
+          - name: ListPortfolioTags
+            read_only: true
+          - name: CreatePortfolioTag
+          - name: UpdatePortfolioTag
+          - name: DeletePortfolioTag
+          - name: SetPortfolioTagMembers
+          - name: QueryCrossAccountExposure
+            read_only: true
+            timeout_ms: 10000
+          # 加密货币盈亏贡献榜与单标的 K 线复盘（一期 1A）。
+          - name: QueryPositionPnlLeaders
+            read_only: true
+            timeout_ms: 15000
+          - name: GetPositionAssetDetail
+            read_only: true
+            timeout_ms: 15000
+          # 资产日报计划管理与立即试发（一期 1A）。
+          - name: ListDigestSchedules
+            read_only: true
+          - name: UpsertDigestSchedule
+          - name: DeleteDigestSchedule
+          - name: TriggerDigestNow
+            timeout_ms: 25000
           # 模块生命周期：管理台与命令行都能读；暂停、恢复、放行只给命令行。暂停要等在途订单提交结束（最长 30 秒）。
           - name: GetLifecycle
             space_policy: global

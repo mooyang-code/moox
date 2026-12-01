@@ -1,5 +1,5 @@
 import { call } from "@/api/http";
-import type { ArrivalHistory, HealthOverview, LogBucket, LogRecord, NotificationChannel } from "./types";
+import type { ArrivalHistory, HealthOverview, LogBucket, LogRecord, NotificationChannel, NotificationPurpose } from "./types";
 
 const SERVICE = "monitor";
 
@@ -11,8 +11,11 @@ export const monitorApi = {
   listNotificationChannels() {
     return call<Record<string, never>, { channels?: NotificationChannel[] }>(SERVICE, "ListNotificationChannels", {});
   },
-  addNotificationChannel(req: { channel_type: string; webhook_url: string; secret?: string }) {
+  addNotificationChannel(req: { channel_type: string; webhook_url: string; secret?: string; purpose?: NotificationPurpose }) {
     return call<typeof req, { channel?: NotificationChannel }>(SERVICE, "AddNotificationChannel", req);
+  },
+  updateNotificationChannel(req: { channel_id: string; purpose: NotificationPurpose }) {
+    return call<typeof req, { channel?: NotificationChannel }>(SERVICE, "UpdateNotificationChannel", req);
   },
   deleteNotificationChannel(req: { channel_id: string }) {
     return call<typeof req, Record<string, never>>(SERVICE, "DeleteNotificationChannel", req);

@@ -34,7 +34,7 @@ func newMuteTestEnv(t *testing.T) (*lifecycle.Controller, *Runtime) {
 func TestMuteAlertsSilencesPushesUntilUnmuted(t *testing.T) {
 	_, runtime := newMuteTestEnv(t)
 	ctx := context.Background()
-	_, err := runtime.Repositories.Notifications.Add(ctx, "wecom", "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=abcd1234", "")
+	_, err := runtime.Repositories.Notifications.Add(ctx, "wecom", "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=abcd1234", "", "all")
 	require.NoError(t, err)
 	service := monitorrpc.New(runtime.Repositories, monitorrpc.Options{Lifecycle: runtime.life.Load})
 
@@ -83,7 +83,7 @@ func TestMuteAlertsSilencesPushesUntilUnmuted(t *testing.T) {
 func TestSystemPauseSilencesAlertsUntilResumed(t *testing.T) {
 	life, runtime := newMuteTestEnv(t)
 	ctx := context.Background()
-	_, err := runtime.Repositories.Notifications.Add(ctx, "wecom", "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=abcd1234", "")
+	_, err := runtime.Repositories.Notifications.Add(ctx, "wecom", "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=abcd1234", "", "all")
 	require.NoError(t, err)
 	sender, err := runtime.alertSender(ctx)
 	require.NoError(t, err)

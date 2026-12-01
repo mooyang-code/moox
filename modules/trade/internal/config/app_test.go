@@ -1,11 +1,13 @@
 package config
 
 import (
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestDefaultConfigContainsOnlyRuntimeInputs(t *testing.T) {
@@ -14,6 +16,54 @@ func TestDefaultConfigContainsOnlyRuntimeInputs(t *testing.T) {
 	assert.Equal(t, "./data/moox_trade.db", cfg.Database.Path)
 	assert.Equal(t, "trade", cfg.GatewayClient.Caller)
 	assert.True(t, cfg.EventBus.Enabled)
+	assert.Equal(t, 0.15, cfg.Portfolio.DrawdownWarningThreshold)
+	assert.Equal(t, 0.30, cfg.Portfolio.ConcentrationWarningThreshold)
+}
+
+func TestValidate_PortfolioThresholds(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		dd   float64
+		conc float64
+		ok   bool
+	}{
+		{"valid defaults", 0.15, 0.30, true},
+		{"valid upper bounds", 1.0, 10.0, true},
+		{"valid leveraged concentration", 0.50, 2.0, true},
+		{"zero drawdown", 0, 0.30, false},
+		{"negative drawdown", -0.1, 0.30, false},
+		{"drawdown over 1", 1.1, 0.30, false},
+		{"NaN drawdown", math.NaN(), 0.30, false},
+		{"Inf drawdown", math.Inf(1), 0.30, false},
+		{"zero concentration", 0.15, 0, false},
+		{"negative concentration", 0.15, -0.5, false},
+		{"concentration over 10", 0.15, 10.1, false},
+		{"NaN concentration", 0.15, math.NaN(), false},
+		{"Inf concentration", 0.15, math.Inf(1), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := DefaultConfig()
+			cfg.Database.Path = filepath.Join(t.TempDir(), "trade.db")
+			cfg.EventBus.Enabled = false
+			cfg.Portfolio.DrawdownWarningThreshold = tc.dd
+			cfg.Portfolio.ConcentrationWarningThreshold = tc.conc
+			err := cfg.Validate()
+			if tc.ok {
+				require.NoError(t, err)
+			} else {
+				require.Error(t, err)
+			}
+		})
+	}
+
+	// 局部覆盖 portfolio 字段时，未指定的另一阈值应保持默认值。
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("database:\n  path: "+filepath.Join(dir, "t.db")+"\neventbus:\n  enabled: false\nportfolio:\n  drawdown_warning_threshold: 0.25\n"), 0o644))
+	loaded, err := Load(path)
+	require.NoError(t, err)
+	assert.Equal(t, 0.25, loaded.Portfolio.DrawdownWarningThreshold)
+	assert.Equal(t, 0.30, loaded.Portfolio.ConcentrationWarningThreshold)
 }
 
 func TestLoad_FromValidYAML_ShouldApplyAndValidate(t *testing.T) {

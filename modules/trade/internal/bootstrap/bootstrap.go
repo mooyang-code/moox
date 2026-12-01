@@ -10,7 +10,9 @@ import (
 
 	accountapp "github.com/mooyang-code/moox/modules/trade/internal/application/account"
 	"github.com/mooyang-code/moox/modules/trade/internal/application/accountsync"
+	cashflowapp "github.com/mooyang-code/moox/modules/trade/internal/application/cashflow"
 	delistapp "github.com/mooyang-code/moox/modules/trade/internal/application/delist"
+	digestapp "github.com/mooyang-code/moox/modules/trade/internal/application/digest"
 	equityapp "github.com/mooyang-code/moox/modules/trade/internal/application/equity"
 	"github.com/mooyang-code/moox/modules/trade/internal/application/fillreduce"
 	"github.com/mooyang-code/moox/modules/trade/internal/application/fundmaint"
@@ -18,6 +20,8 @@ import (
 	"github.com/mooyang-code/moox/modules/trade/internal/application/marginmonitor"
 	operatorapp "github.com/mooyang-code/moox/modules/trade/internal/application/operator"
 	orderapp "github.com/mooyang-code/moox/modules/trade/internal/application/order"
+	performanceapp "github.com/mooyang-code/moox/modules/trade/internal/application/performance"
+	portfolioapp "github.com/mooyang-code/moox/modules/trade/internal/application/portfolio"
 	positionapp "github.com/mooyang-code/moox/modules/trade/internal/application/position"
 	targetapp "github.com/mooyang-code/moox/modules/trade/internal/application/target"
 	walletapp "github.com/mooyang-code/moox/modules/trade/internal/application/wallet"
@@ -27,8 +31,10 @@ import (
 	"github.com/mooyang-code/moox/modules/trade/internal/eventconsumer"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange/ashare"
+	"github.com/mooyang-code/moox/modules/trade/internal/exchange/binance"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange/hkex"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange/httpclient"
+	"github.com/mooyang-code/moox/modules/trade/internal/exchange/okx"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange/stockfeed"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange/usstock"
 	"github.com/mooyang-code/moox/modules/trade/internal/execution"
@@ -245,6 +251,7 @@ func initialize(
 	paperMatcher.WakeTarget = targetWorker.WakeTarget
 	logicalAccounts := &logicalapp.Service{
 		Store: tradeStore, Syncer: syncer,
+		Equity: equityService,
 		Prices: targetapp.ExchangePriceSource{Adapters: manager, Exchanges: registry},
 		// 关闭策略会话之后唤醒执行器，由过期路径撤掉这份目标的挂单。
 		WakeTarget: targetWorker.WakeTarget,
@@ -491,11 +498,36 @@ func initialize(
 			})
 		})
 	}
+	cashflowService := &cashflowapp.Service{Store: tradeStore}
+	publicKlines := portfolioapp.NewPublicKlineService(
+		binance.NewPublicKlineClient("", ""),
+		okx.NewPublicKlineClient(""),
+	)
+	performanceService := &performanceapp.Service{
+		Store:                    tradeStore,
+		BTCPrices:                publicKlines,
+		DrawdownWarningThreshold: cfg.Portfolio.DrawdownWarningThreshold,
+	}
+	positionQuery := &positionapp.Query{Store: tradeStore.ReadOnly(), Adapters: manager}
+	portfolioService := &portfolioapp.Service{
+		Store:                         tradeStore,
+		Positions:                     positionQuery,
+		Klines:                        publicKlines,
+		ConcentrationWarningThreshold: cfg.Portfolio.ConcentrationWarningThreshold,
+	}
+	digestService := &digestapp.Service{
+		Store:       tradeStore,
+		Performance: performanceService,
+		Portfolio:   portfolioService,
+		Monitor:     digestapp.NewGatewayMonitorClient(gateway),
+	}
+	runWorker(digestService.Run)
 	rpc.RegisterAll(
 		serverInstance,
 		&rpc.AccountServer{Accounts: accounts, Sync: syncService, Store: tradeStore, AfterInspection: inspectionWorker.Handle},
 		&rpc.LogicalAccountServer{
 			LogicalAccounts: logicalAccounts,
+			Performance:     performanceService,
 			Store:           tradeStore,
 			Flatten: func(
 				callCtx context.Context,
@@ -517,7 +549,7 @@ func initialize(
 		&rpc.ExecutionServer{
 			Store:     tradeStore,
 			Lanes:     targetExecutor.LaneStatuses,
-			Positions: &positionapp.Query{Store: tradeStore.ReadOnly(), Adapters: manager},
+			Positions: positionQuery,
 			Submit: func(callCtx context.Context, command rpc.SubmitOrderCommand) (store.OperatorActionRecord, store.OrderRecord, error) {
 				result, submitErr := operatorService.PlaceOrder(callCtx, operatorapp.ManualOrderCommand{
 					SpaceID: command.SpaceID, ActionID: command.ActionID, LogicalAccountID: command.LogicalAccountID,
@@ -553,6 +585,10 @@ func initialize(
 			MatcherReady:       paperMatcherWorker.Ready,
 			Adapters:           manager,
 			Delist:             delistService,
+			Cashflows:          cashflowService,
+			Performance:        performanceService,
+			Portfolio:          portfolioService,
+			Digest:             digestService,
 			Lifecycle:          life,
 			FlattenAccount: func(
 				callCtx context.Context, spaceID, actionID, tradingAccountID, reason string,

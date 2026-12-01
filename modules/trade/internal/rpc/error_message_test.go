@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	accountapp "github.com/mooyang-code/moox/modules/trade/internal/application/account"
+	equityapp "github.com/mooyang-code/moox/modules/trade/internal/application/equity"
 	operatorapp "github.com/mooyang-code/moox/modules/trade/internal/application/operator"
 	orderapp "github.com/mooyang-code/moox/modules/trade/internal/application/order"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/tradingaccount"
@@ -84,6 +85,7 @@ func TestErrorInfoKeepsUserFacingMessages(t *testing.T) {
 		{orderapp.ErrExternalConflict, tradepb.ErrorCode_CONFLICT},
 		{orderapp.ErrAutomationPaused, tradepb.ErrorCode_CONFLICT},
 		{orderapp.ErrAccountNotReady, tradepb.ErrorCode_CONFLICT},
+		{equityapp.ErrMemberValuationFailed, tradepb.ErrorCode_CONFLICT},
 		{operatorapp.ErrCancelUnconfirmed, tradepb.ErrorCode_CONFLICT},
 		{fmt.Errorf("%w：委托价 1", orderapp.ErrPriceLimit), tradepb.ErrorCode_INVALID_PARAM},
 		{accountapp.ErrPaperAccountImmutable, tradepb.ErrorCode_INVALID_PARAM},

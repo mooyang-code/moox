@@ -3,6 +3,7 @@ package command
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	monitorpb "github.com/mooyang-code/moox/modules/monitor/proto/monitorgen"
 	"github.com/mooyang-code/moox/packages/commonpb"
@@ -31,7 +32,13 @@ func checkSetupNotificationChannels(ctx context.Context, gateway gatewayclient.I
 	if err := invokeMonitor(ctx, gateway, "ListNotificationChannels", &monitorpb.ListNotificationChannelsReq{}, listed, listed.GetRetInfo); err != nil {
 		return nil, err
 	}
-	existing := len(listed.GetChannels())
+	// 只统计可接收故障告警的渠道（alert 或 all），排除仅收资产日报的 digest 渠道。
+	existing := 0
+	for _, ch := range listed.GetChannels() {
+		if !strings.EqualFold(strings.TrimSpace(ch.GetPurpose()), "digest") {
+			existing++
+		}
+	}
 	if existing > 0 {
 		return &setupNotificationSummary{Status: notificationConfigured, Existing: existing}, nil
 	}

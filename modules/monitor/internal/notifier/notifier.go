@@ -20,7 +20,7 @@ type Lister interface {
 	List(context.Context) ([]domain.NotificationChannel, error)
 }
 
-// Sender 返回发给全部渠道的发送器；没有渠道时返回 nil，调用方只记录告警、不推送。
+// Sender 返回发给接收故障告警的渠道（用途为 alert 或 all）的发送器；没有可用渠道时返回 nil，调用方只记录告警、不推送。
 func Sender(ctx context.Context, lister Lister) (notification.Sender, error) {
 	if lister == nil {
 		return nil, nil
@@ -29,13 +29,16 @@ func Sender(ctx context.Context, lister Lister) (notification.Sender, error) {
 	if err != nil {
 		return nil, fmt.Errorf("读取通知渠道失败：%w", err)
 	}
-	if len(channels) == 0 {
-		return nil, nil
-	}
 	out := make(fanout, 0, len(channels))
 	for _, channel := range channels {
+		if !channel.ReceivesAlert() {
+			continue
+		}
 		sender, err := notification.NewSender(notification.ChannelConfig{Type: notification.ChannelType(channel.ChannelType), WebhookURL: channel.WebhookURL, Secret: channel.Secret})
 		out = append(out, target{label: Label(channel), sender: sender, err: err})
+	}
+	if len(out) == 0 {
+		return nil, nil
 	}
 	return out, nil
 }

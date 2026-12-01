@@ -277,23 +277,38 @@
       </section>
     </div>
 
-    <a-modal v-model:visible="notificationVisible" title="消息通知设置" width="min(680px, 100vw)" :footer="false">
-      <p class="muted notification-intro">告警会同时发到下面每个渠道；全部删除后，告警只在这里记录，不再推送到站外。</p>
+    <a-modal v-model:visible="notificationVisible" title="消息通知设置" width="min(780px, 100vw)" :footer="false">
+      <p class="muted notification-intro">
+        按渠道用途分流推送：故障告警发往「仅告警 / 全部」渠道，资产日报发往「仅日报 / 全部」渠道；全部删除后不再推送到站外。
+      </p>
       <ul class="notification-list" aria-label="通知渠道">
         <li v-for="channel in channels" :key="channel.channel_id">
           <span class="notification-list__type">{{ channelName(channel.channel_type) }}</span>
           <span class="notification-list__url">{{ channel.webhook_url }}</span>
+          <a-select
+            :model-value="channel.purpose || 'all'"
+            size="mini"
+            class="notification-list__purpose"
+            aria-label="渠道用途"
+            :disabled="isChannelBusy(channel.channel_id)"
+            @update:model-value="(value: unknown) => changeChannelPurpose(channel, value as NotificationPurpose)"
+          >
+            <a-option value="all">全部</a-option>
+            <a-option value="alert">仅告警</a-option>
+            <a-option value="digest">仅日报</a-option>
+          </a-select>
           <span v-if="channel.has_secret" class="muted notification-list__secret">已设置密钥</span>
           <a-button
             size="mini"
             type="text"
             status="danger"
-            :loading="removing === channel.channel_id"
+            :disabled="isChannelBusy(channel.channel_id)"
+            :loading="removing.has(channel.channel_id || '')"
             @click="removeChannel(channel)"
             >删除</a-button
           >
         </li>
-        <li v-if="!channels.length" class="notification-list__empty muted">还没有通知渠道，告警不会推送到站外平台</li>
+        <li v-if="!channels.length" class="notification-list__empty muted">还没有通知渠道，告警与日报不会推送到站外平台</li>
       </ul>
       <section class="notification-add" aria-label="添加通知渠道">
         <h4>添加通知渠道</h4>
@@ -302,10 +317,15 @@
             ><a-option value="wecom">企业微信</a-option><a-option value="feishu">飞书</a-option
             ><a-option value="dingtalk">钉钉</a-option><a-option value="webhook">通用 Webhook</a-option></a-select
           >
+          <a-select v-model="draft.purpose" class="notification-add__purpose" aria-label="新增渠道用途">
+            <a-option value="all">全部</a-option>
+            <a-option value="alert">仅告警</a-option>
+            <a-option value="digest">仅日报</a-option>
+          </a-select>
           <a-input
             v-model="draft.webhook_url"
             aria-label="Webhook URL"
-            :placeholder="draft.channel_type === 'webhook' ? '接收告警的公网 HTTPS 地址' : '群机器人的 HTTPS Webhook URL'"
+            :placeholder="draft.channel_type === 'webhook' ? '接收推送的公网 HTTPS 地址' : '群机器人的 HTTPS Webhook URL'"
             allow-clear
             @press-enter="addChannel"
           />
@@ -377,7 +397,13 @@ import { isSystemSpace, useSpaceStore } from "@/store/modules/space";
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { Message, Modal } from "@arco-design/web-vue";
 import { useRoute, useRouter } from "vue-router";
-import { monitorApi, type HealthComponent, type HealthOverview, type NotificationChannel } from "@/api/monitor";
+import {
+  monitorApi,
+  type HealthComponent,
+  type HealthOverview,
+  type NotificationChannel,
+  type NotificationPurpose
+} from "@/api/monitor";
 import { listAllDatasets } from "@/api/storage/metadata";
 import { usePolling } from "@/hooks/usePolling";
 import { createLatestRequestGuard } from "@/utils/latest-request";
@@ -442,7 +468,12 @@ const detailVisible = ref(false);
 const selected = ref<HealthComponent | null>(null);
 const notificationVisible = ref(false);
 const channels = ref<NotificationChannel[]>([]);
-const draft = reactive({ channel_type: "wecom", webhook_url: "", secret: "" });
+const draft = reactive<{ channel_type: string; webhook_url: string; secret: string; purpose: NotificationPurpose }>({
+  channel_type: "wecom",
+  webhook_url: "",
+  secret: "",
+  purpose: "all"
+});
 // 飞书（签名校验）、钉钉（加签）、通用 Webhook（签名请求头）可以带密钥，企业微信没有；密钥只写不读，要改就删掉渠道重加。
 const draftSecretAllowed = computed(() => draft.channel_type !== "wecom");
 const draftSecretHint = computed(() => {
@@ -452,7 +483,17 @@ const draftSecretHint = computed(() => {
   return "推送的是固定格式的 JSON，地址必须是公网 HTTPS。填了密钥，请求会带 X-MooX-Timestamp 和 X-MooX-Signature 两个请求头，接收方可以据此校验来源。";
 });
 const adding = ref(false);
-const removing = ref("");
+const updatingPurpose = ref<Set<string>>(new Set());
+const removing = ref<Set<string>>(new Set());
+const isChannelBusy = (id: string | undefined) => Boolean(id && (updatingPurpose.value.has(id) || removing.value.has(id)));
+const setBusy = (bucket: typeof updatingPurpose, id: string, busy: boolean) => {
+  const next = new Set(bucket.value);
+  if (busy) next.add(id);
+  else next.delete(id);
+  bucket.value = next;
+};
+// 弹窗打开/关闭/卸载会话号：允许同一弹窗内多行渠道并发更新，同时在关闭、重开或卸载后忽略一切迟到响应。
+let notificationSession = 0;
 const refreshGuard = createLatestRequestGuard();
 
 const nowMs = computed(() => serverNow(overview.value, clockMs.value));
@@ -597,16 +638,18 @@ async function openNotification() {
     syncNotificationSummary();
     draft.webhook_url = "";
     draft.secret = "";
+    draft.purpose = "all";
     notificationVisible.value = true;
   } catch (err) {
     Message.error(err instanceof Error ? err.message : "通知渠道加载失败");
   }
 }
-// 页头的“告警推送”跟着弹窗里的增删即时更新，不等下一次刷新概览。
+// 页头的“告警推送”只统计接收故障告警的渠道（alert / all），与后端 GetHealthOverview 口径一致。
 function syncNotificationSummary() {
+  const alertChannels = channels.value.filter(channel => (channel.purpose || "all") !== "digest");
   overview.value.notification = {
-    channel_count: channels.value.length,
-    channel_types: channels.value.map(channel => channel.channel_type || "")
+    channel_count: alertChannels.length,
+    channel_types: alertChannels.map(channel => channel.channel_type || "")
   };
 }
 async function addChannel() {
@@ -615,6 +658,7 @@ async function addChannel() {
     Message.warning("请填写 Webhook URL");
     return;
   }
+  const session = notificationSession;
   const submission = notificationScope.begin();
   adding.value = true;
   try {
@@ -622,51 +666,101 @@ async function addChannel() {
     const rsp = await monitorApi.addNotificationChannel({
       channel_type: draft.channel_type,
       webhook_url: url,
+      purpose: draft.purpose,
       ...(secret ? { secret } : {})
     });
-    if (!submission.isCurrent()) return;
+    if (session !== notificationSession || !submission.isCurrent()) return;
     if (rsp.channel) channels.value = [...channels.value, rsp.channel];
     syncNotificationSummary();
     draft.webhook_url = "";
     draft.secret = "";
+    draft.purpose = "all";
     Message.success("已添加通知渠道");
   } catch (err) {
-    Message.error(err instanceof Error ? err.message : "添加通知渠道失败");
+    if (session === notificationSession && submission.isCurrent()) {
+      Message.error(err instanceof Error ? err.message : "添加通知渠道失败");
+    }
   } finally {
-    if (submission.isCurrent()) adding.value = false;
+    if (session === notificationSession && submission.isCurrent()) adding.value = false;
   }
 }
+async function changeChannelPurpose(channel: NotificationChannel, nextPurpose: NotificationPurpose) {
+  const id = channel.channel_id || "";
+  if (!id || (channel.purpose || "all") === nextPurpose || isChannelBusy(id)) return;
+  const session = notificationSession;
+  setBusy(updatingPurpose, id, true);
+  try {
+    const rsp = await monitorApi.updateNotificationChannel({ channel_id: id, purpose: nextPurpose });
+    if (session !== notificationSession) return;
+    const updated = rsp.channel || { ...channel, purpose: nextPurpose };
+    channels.value = channels.value.map(item => (item.channel_id === id ? updated : item));
+    syncNotificationSummary();
+    Message.success("已更新渠道用途");
+  } catch (err) {
+    if (session === notificationSession) {
+      Message.error(err instanceof Error ? err.message : "更新渠道用途失败");
+    }
+  } finally {
+    if (session === notificationSession) setBusy(updatingPurpose, id, false);
+  }
+}
+let activeDeleteModal: { close: () => void } | null = null;
+function closeDeleteModal() {
+  activeDeleteModal?.close();
+  activeDeleteModal = null;
+}
+
 function removeChannel(channel: NotificationChannel) {
+  if (isChannelBusy(channel.channel_id)) return;
+  const session = notificationSession;
   const last = channels.value.length === 1;
-  Modal.warning({
+  closeDeleteModal();
+  let handle: { close: () => void } | null = null;
+  handle = Modal.warning({
     title: "删除通知渠道",
     content: last
-      ? "这是最后一个渠道，删除后告警只在这里记录，不再推送到站外。是否继续？"
-      : `删除后不再向这个${channelName(channel.channel_type)}群推送告警，是否继续？`,
+      ? "这是最后一个渠道，删除后告警和日报都将不再推送到站外。是否继续？"
+      : `删除后不再向这个${channelName(channel.channel_type)}渠道推送消息，是否继续？`,
     hideCancel: false,
-    onOk: () => void deleteChannel(channel)
+    onClose: () => {
+      if (activeDeleteModal === handle) activeDeleteModal = null;
+    },
+    onOk: () => {
+      if (session !== notificationSession) return;
+      void deleteChannel(channel, session);
+    }
   });
+  activeDeleteModal = handle;
 }
-async function deleteChannel(channel: NotificationChannel) {
+async function deleteChannel(channel: NotificationChannel, session = notificationSession) {
   const id = channel.channel_id || "";
-  const submission = notificationScope.begin();
-  removing.value = id;
+  if (session !== notificationSession || !id || isChannelBusy(id)) return;
+  setBusy(removing, id, true);
   try {
     await monitorApi.deleteNotificationChannel({ channel_id: id });
-    if (!submission.isCurrent()) return;
+    if (session !== notificationSession) return;
     channels.value = channels.value.filter(item => item.channel_id !== id);
     syncNotificationSummary();
     Message.success("已删除通知渠道");
   } catch (err) {
-    Message.error(err instanceof Error ? err.message : "删除通知渠道失败");
+    if (session === notificationSession) {
+      Message.error(err instanceof Error ? err.message : "删除通知渠道失败");
+    }
   } finally {
-    if (submission.isCurrent()) removing.value = "";
+    if (session === notificationSession) setBusy(removing, id, false);
   }
 }
 
 // 提交作用域：弹窗关闭或重新打开后，迟到的响应不能再改动重新加载的渠道列表
 const notificationScope = createSubmitScope();
-watch(notificationVisible, () => notificationScope.invalidate());
+watch(notificationVisible, () => {
+  notificationSession += 1;
+  closeDeleteModal();
+  notificationScope.invalidate();
+  adding.value = false;
+  updatingPurpose.value = new Set();
+  removing.value = new Set();
+});
 
 // 编辑通知设置时暂停轮询，避免刷新打断表单。
 usePolling(
@@ -682,6 +776,9 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (clock !== undefined) window.clearInterval(clock);
   refreshGuard.invalidate();
+  notificationSession += 1;
+  closeDeleteModal();
+  notificationScope.invalidate();
 });
 
 // 告警对象属于别的空间时（例如别的空间的数据集），先切到那个空间再打开链接
@@ -948,8 +1045,8 @@ a {
 }
 .notification-list li {
   display: grid;
-  /* 平台、地址、（可选）已设置密钥、删除 */
-  grid-template-columns: 96px minmax(0, 1fr) auto auto;
+  /* 平台、地址、用途、（可选）已设置密钥、删除 */
+  grid-template-columns: 96px minmax(0, 1fr) 104px auto auto;
   align-items: center;
   gap: 10px;
   padding: 8px 10px;
@@ -969,6 +1066,9 @@ a {
   word-break: break-all;
   user-select: all;
 }
+.notification-list__purpose {
+  width: 104px;
+}
 .notification-add {
   margin-top: 16px;
 }
@@ -980,7 +1080,7 @@ a {
 }
 .notification-add__row {
   display: grid;
-  grid-template-columns: 136px minmax(0, 1fr) auto;
+  grid-template-columns: 136px 104px minmax(0, 1fr) auto;
   gap: 8px;
 }
 .notification-add__secret {
@@ -997,7 +1097,7 @@ a {
 }
 /* 没有设置密钥的行少一个单元格，删除按钮固定在最后一列，各行对齐 */
 .notification-list li > .arco-btn {
-  grid-column: 4;
+  grid-column: 5;
 }
 @media (max-width: 520px) {
   .notification-add__row {

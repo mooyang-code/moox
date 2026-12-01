@@ -352,10 +352,19 @@
 | `trade account update` | 修改交易账户：只改给出的字段（默认只预览，--yes 才执行） |
 | `trade action` | 查看一次操作的执行结果 |
 | `trade actions` | 列出组合的人工操作记录（人工单、撤单、清仓、减仓、下架清仓） |
+| `trade asset-detail` | 查询加密货币单标的近 N 天 1 小时公开 K 线、持仓成本线与成交打点 |
 | `trade blocked list` | 列出下架名单（全局，名单里的标的只减不增） |
 | `trade capabilities` | 查看交易账户的执行能力 |
+| `trade cashflow create` | 手工补录一笔组合现金流（正数转入、负数转出；默认只预览，--yes 才执行） |
+| `trade cashflow list` | 列出组合或标签的现金流记录 |
+| `trade cashflow update` | 确认、忽略或修改现金流备注（默认只预览，--yes 才执行） |
 | `trade delist list` | 列出下架记录（全局，按创建时间倒序）：状态、已规划轮次、各轮各组合的清仓动作 |
+| `trade digest delete` | 删除资产日报计划（默认只预览，--yes 才执行） |
+| `trade digest list` | 列出当前空间的资产日报计划 |
+| `trade digest trigger` | 立即试发一条资产日报（不修改当日定时发送标记） |
+| `trade digest upsert` | 新建或整条覆盖更新资产日报计划（需显式指定 --enabled 与 --redact-amount；默认只预览，--yes 才执行） |
 | `trade equity` | 查询权益曲线（跨度超过 2 天按 15 分钟、超过 30 天按小时降采样，最多 3000 点） |
+| `trade exposure` | 查询某环境或标签下跨组合的净敞口与集中度占比 |
 | `trade fills` | 列出成交 |
 | `trade holders` | 列出策略持有某个标的的执行账户（跨空间，全局；零头和模拟盘有标记） |
 | `trade inspect-credential` | 检测一把交易所密钥的账户类型和权限（只读，不落库，不下单） |
@@ -379,9 +388,16 @@
 | `trade order submit` | 人工下单（默认只预览，--yes 才执行；超时后先用 trade actions 或 trade order list 查是否已下，重试要用 --data 带上原 action_id 和 client_order_id） |
 | `trade paper close` | 关闭模拟账户（需先移出组合，仅限模拟盘账户，不可逆；默认只预览，--yes 才执行） |
 | `trade paper create` | 新建模拟账户（与实盘建户一致，需另行加入组合；默认只预览，--yes 才执行） |
+| `trade perf` | 查询组合或标签的单位净值曲线、多周期收益、回撤与绩效指标 |
 | `trade pnl` | 收益拆解：手续费、已实现盈亏（成交表汇总）与资金费（交易所流水，时间范围最长 90 天，取不全时标明截断） |
+| `trade pnl-leaders` | 查询加密货币持仓过去 X 小时估算盈亏贡献榜（盈利前十与亏损前十） |
 | `trade positions` | 列出持仓（统一含永续合约与现货/股票余额） |
 | `trade shadow list` | 列出试运行中的策略实例最近的影子目标（权重、换算出的数量，从新到旧） |
+| `trade tag create` | 新建组合标签（默认只预览，--yes 才执行） |
+| `trade tag delete` | 删除组合标签（默认只预览，--yes 才执行） |
+| `trade tag list` | 列出当前空间的组合标签及成员列表 |
+| `trade tag set-members` | 整体设置标签的成员组合（同环境且同结算币；默认只预览，--yes 才执行） |
+| `trade tag update` | 更新组合标签信息（默认只预览，--yes 才执行） |
 
 ## udf：自定义算子（wasm UDF）：new → build → publish → preview → activate
 

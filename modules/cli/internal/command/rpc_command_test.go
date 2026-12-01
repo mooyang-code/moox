@@ -121,6 +121,9 @@ func TestGatewayCallRefusesSecretPlaintextWithoutConnecting(t *testing.T) {
 		{"trpc.moox.ops.SecretMgr", "ImportSecrets"},
 		{"trpc.moox.ops.SecretMgr", "EnsureInitialSecret"},
 		{"trpc.moox.monitor.MonitorMgr", "ListNotificationChannels"},
+		{"trpc.moox.monitor.MonitorMgr", "AddNotificationChannel"},
+		{"trpc.moox.monitor.MonitorMgr", "UpdateNotificationChannel"},
+		{"trpc.moox.monitor.MonitorMgr", "DeleteNotificationChannel"},
 		{"trpc.moox.monitor.MonitorMgr", "ExportNotificationChannels"},
 		{"trpc.moox.monitor.MonitorMgr", "ImportNotificationChannels"},
 	} {
