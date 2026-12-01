@@ -194,21 +194,17 @@ export interface ReplayBar {
   liquidated: number;
 }
 
-/** 回放单标的仓位变动与缺价清算动作类型。 */
+/** 回放单标的仓位状态变化与缺价清算动作类型。 */
 export type ReplayInstrumentAction =
   | "open_long"
-  | "add_long"
-  | "reduce_long"
   | "close_long"
   | "open_short"
-  | "add_short"
-  | "reduce_short"
   | "close_short"
   | "reverse_long_to_short"
   | "reverse_short_to_long"
   | "liquidated";
 
-/** 回放单标的在某个市场的一次仓位变动或缺价清算事件。 */
+/** 回放单标的在某个市场的一次仓位状态变化或缺价清算事件。 */
 export interface ReplayInstrumentEvent {
   bar_end_time: string;
   bar_start_time: string;
