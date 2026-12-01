@@ -46,9 +46,10 @@ type Replay struct {
 	SessionID  *string
 	DSLYaml    string
 	// DSLHash 是被回放 DSL 的内容哈希（列表不带 DSL 全文时据此展示版本）。Calendar 是回放所用的日历
-	// （A 股日线的区间按上海日期解释，页面据此显示日期）。
+	// （A 股日线的区间按上海日期解释，页面据此显示日期）；Bar 是解析后的回放周期（如 1h、1d、5m）。
 	DSLHash  string
 	Calendar string
+	Bar      string
 	SpaceID  string
 	// Tasks 是各任务键（市场 spot、swap、equity；附加来源是 来源名:市场）读取的因子任务与结果 View。
 	Tasks map[string]ReplayTask
@@ -122,6 +123,7 @@ type replayRow struct {
 	DSLYaml       string         `gorm:"column:c_dsl_yaml"`
 	DSLHash       string         `gorm:"column:c_dsl_hash"`
 	Calendar      string         `gorm:"column:c_calendar"`
+	Bar           string         `gorm:"column:c_bar"`
 	SpaceID       string         `gorm:"column:c_space_id"`
 	TasksJSON     string         `gorm:"column:c_tasks_json"`
 	Input         string         `gorm:"column:c_input"`
@@ -143,7 +145,7 @@ type replayRow struct {
 
 func (r replayRow) replay() Replay {
 	replay := Replay{
-		ReplayID: r.ReplayID, StrategyID: nullableString(r.StrategyID), InstanceID: nullableString(r.InstanceID), SessionID: nullableString(r.SessionID), DSLYaml: r.DSLYaml, DSLHash: r.DSLHash, Calendar: r.Calendar, SpaceID: r.SpaceID, Input: r.Input,
+		ReplayID: r.ReplayID, StrategyID: nullableString(r.StrategyID), InstanceID: nullableString(r.InstanceID), SessionID: nullableString(r.SessionID), DSLYaml: r.DSLYaml, DSLHash: r.DSLHash, Calendar: r.Calendar, Bar: r.Bar, SpaceID: r.SpaceID, Input: r.Input,
 		StartTime: fromMillis(r.StartTime), EndTime: fromMillis(r.EndTime), SpotFeeBps: r.SpotFeeBps, SwapFeeBps: r.SwapFeeBps, SlippageBps: r.SlippageBps, FundingColumn: r.FundingColumn, MembersJSON: r.MembersJSON.String, Status: r.Status,
 		MetricsJSON: json.RawMessage(r.MetricsJSON), Error: r.Error, CreatedAt: r.CreatedAt.UTC(), UpdatedAt: r.UpdatedAt.UTC(),
 	}
@@ -164,18 +166,18 @@ func (r replayRow) replay() Replay {
 const (
 	// sqlInsertReplay 写入一条排队中的回放。
 	sqlInsertReplay = `
-	INSERT INTO t_strategy_replays (c_replay_id, c_strategy_id, c_instance_id, c_session_id, c_dsl_yaml, c_dsl_hash, c_calendar, c_space_id, c_tasks_json, c_input, c_start_time, c_end_time, c_spot_fee_bps, c_swap_fee_bps, c_slippage_bps, c_funding_column, c_members_json, c_factors_json, c_status, c_progress_time, c_metrics_json, c_error, c_ctime, c_mtime)
-	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', NULL, '{}', '', ?, ?)`
+	INSERT INTO t_strategy_replays (c_replay_id, c_strategy_id, c_instance_id, c_session_id, c_dsl_yaml, c_dsl_hash, c_calendar, c_bar, c_space_id, c_tasks_json, c_input, c_start_time, c_end_time, c_spot_fee_bps, c_swap_fee_bps, c_slippage_bps, c_funding_column, c_members_json, c_factors_json, c_status, c_progress_time, c_metrics_json, c_error, c_ctime, c_mtime)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', NULL, '{}', '', ?, ?)`
 	// sqlCountActiveReplays 统计空间内排队与运行中的回放。
 	sqlCountActiveReplays = `SELECT COUNT(*) FROM t_strategy_replays WHERE c_space_id = ? AND c_status IN ('queued', 'running')`
 	// sqlSelectReplayByID 按回放 ID 读取回放。
-	sqlSelectReplayByID = `SELECT c_replay_id, c_strategy_id, c_instance_id, c_session_id, c_dsl_yaml, c_dsl_hash, c_calendar, c_space_id, c_tasks_json, c_input, c_start_time, c_end_time, c_spot_fee_bps, c_swap_fee_bps, c_slippage_bps, c_funding_column, c_members_json, c_factors_json, c_status, c_progress_time, c_metrics_json, c_error, c_ctime, c_mtime FROM t_strategy_replays WHERE c_replay_id = ?`
+	sqlSelectReplayByID = `SELECT c_replay_id, c_strategy_id, c_instance_id, c_session_id, c_dsl_yaml, c_dsl_hash, c_calendar, c_bar, c_space_id, c_tasks_json, c_input, c_start_time, c_end_time, c_spot_fee_bps, c_swap_fee_bps, c_slippage_bps, c_funding_column, c_members_json, c_factors_json, c_status, c_progress_time, c_metrics_json, c_error, c_ctime, c_mtime FROM t_strategy_replays WHERE c_replay_id = ?`
 	// sqlCountReplaysOfSpace 统计空间内的全部回放。
 	sqlCountReplaysOfSpace = `SELECT COUNT(*) FROM t_strategy_replays WHERE c_space_id = ?`
 	// sqlListReplaysOfSpace 按创建时间倒序分页列出空间内的回放，不读取 DSL 全文与成员快照（c_dsl_yaml 返回空串，c_members_json 返回 NULL）。
-	sqlListReplaysOfSpace = `SELECT c_replay_id, c_strategy_id, c_instance_id, c_session_id, '' AS c_dsl_yaml, c_dsl_hash, c_calendar, c_space_id, c_tasks_json, c_input, c_start_time, c_end_time, c_spot_fee_bps, c_swap_fee_bps, c_slippage_bps, c_funding_column, NULL AS c_members_json, c_factors_json, c_status, c_progress_time, c_metrics_json, c_error, c_ctime, c_mtime FROM t_strategy_replays WHERE c_space_id = ? ORDER BY c_ctime DESC, c_replay_id LIMIT ? OFFSET ?`
+	sqlListReplaysOfSpace = `SELECT c_replay_id, c_strategy_id, c_instance_id, c_session_id, '' AS c_dsl_yaml, c_dsl_hash, c_calendar, c_bar, c_space_id, c_tasks_json, c_input, c_start_time, c_end_time, c_spot_fee_bps, c_swap_fee_bps, c_slippage_bps, c_funding_column, NULL AS c_members_json, c_factors_json, c_status, c_progress_time, c_metrics_json, c_error, c_ctime, c_mtime FROM t_strategy_replays WHERE c_space_id = ? ORDER BY c_ctime DESC, c_replay_id LIMIT ? OFFSET ?`
 	// sqlSelectNextQueuedReplay 读取最早的一条排队中的回放。
-	sqlSelectNextQueuedReplay = `SELECT c_replay_id, c_strategy_id, c_instance_id, c_session_id, c_dsl_yaml, c_dsl_hash, c_calendar, c_space_id, c_tasks_json, c_input, c_start_time, c_end_time, c_spot_fee_bps, c_swap_fee_bps, c_slippage_bps, c_funding_column, c_members_json, c_factors_json, c_status, c_progress_time, c_metrics_json, c_error, c_ctime, c_mtime FROM t_strategy_replays WHERE c_status = 'queued' ORDER BY c_ctime, c_replay_id LIMIT 1`
+	sqlSelectNextQueuedReplay = `SELECT c_replay_id, c_strategy_id, c_instance_id, c_session_id, c_dsl_yaml, c_dsl_hash, c_calendar, c_bar, c_space_id, c_tasks_json, c_input, c_start_time, c_end_time, c_spot_fee_bps, c_swap_fee_bps, c_slippage_bps, c_funding_column, c_members_json, c_factors_json, c_status, c_progress_time, c_metrics_json, c_error, c_ctime, c_mtime FROM t_strategy_replays WHERE c_status = 'queued' ORDER BY c_ctime, c_replay_id LIMIT 1`
 	// sqlClaimReplay 比较交换把排队中的回放改为运行中。
 	sqlClaimReplay = `UPDATE t_strategy_replays SET c_status = 'running', c_mtime = ? WHERE c_replay_id = ? AND c_status = 'queued'`
 	// sqlUpdateReplayProgress 推进运行中回放的进度。
@@ -196,20 +198,25 @@ const (
 	sqlInsertReplayBar = `
 		INSERT INTO t_strategy_replay_bars (c_replay_id, c_bar_end_time, c_status, c_targets_json, c_positions_json, c_summary_json, c_params_json, c_return, c_equity, c_turnover, c_fee, c_spot_value, c_swap_value, c_swap_gross_value, c_holdings, c_frozen, c_skip_reason, c_unfilled, c_liquidated)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+	// sqlInsertReplayEvent 写入一条回放单标的仓位状态变化或缺价清算事件。
+	sqlInsertReplayEvent = `
+		INSERT INTO t_strategy_replay_events (c_replay_id, c_market, c_instrument_id, c_bar_end_time, c_action, c_prev_qty, c_qty, c_price, c_value)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
 	// sqlCountReplayBars 统计回放的周期记录数。
 	sqlCountReplayBars = `SELECT COUNT(*) FROM t_strategy_replay_bars WHERE c_replay_id = ?`
 	// sqlListReplayBars 按周期顺序分页读取回放记录（含目标、持仓与摘要 JSON）。
 	sqlListReplayBars = `SELECT c_replay_id, c_bar_end_time, c_status, c_targets_json, c_positions_json, c_summary_json, c_params_json, c_return, c_equity, c_turnover, c_fee, c_spot_value, c_swap_value, c_swap_gross_value, c_holdings, c_frozen, c_skip_reason, c_unfilled, c_liquidated FROM t_strategy_replay_bars WHERE c_replay_id = ? ORDER BY c_bar_end_time LIMIT ? OFFSET ?`
 	// sqlListReplayBarsBrief 与 sqlListReplayBars 相同，只是目标、持仓与摘要 JSON 返回空值。
 	sqlListReplayBarsBrief = `SELECT c_replay_id, c_bar_end_time, c_status, '[]' AS c_targets_json, '{}' AS c_positions_json, '{}' AS c_summary_json, '{}' AS c_params_json, c_return, c_equity, c_turnover, c_fee, c_spot_value, c_swap_value, c_swap_gross_value, c_holdings, c_frozen, c_skip_reason, c_unfilled, c_liquidated FROM t_strategy_replay_bars WHERE c_replay_id = ? ORDER BY c_bar_end_time LIMIT ? OFFSET ?`
-	// sqlListReplayBarPositions 按周期顺序流式读取持仓与摘要 JSON，供单标的仓位变动与清算事件提取。
-	sqlListReplayBarPositions = `SELECT c_bar_end_time, c_positions_json, c_summary_json FROM t_strategy_replay_bars WHERE c_replay_id = ? ORDER BY c_bar_end_time`
+	// sqlListReplayInstrumentEvents 按主键前缀范围查询回放中单个标的在指定市场的仓位状态变化与清算事件。
+	sqlListReplayInstrumentEvents = `SELECT c_replay_id, c_market, c_instrument_id, c_bar_end_time, c_action, c_prev_qty, c_qty, c_price, c_value FROM t_strategy_replay_events WHERE c_replay_id = ? AND c_market = ? AND c_instrument_id = ? ORDER BY c_bar_end_time ASC`
 )
 
 // CreateReplay 登记一个 queued 的回放任务。
 func (s *Store) CreateReplay(ctx context.Context, replay Replay) error {
-	if strings.TrimSpace(replay.ReplayID) == "" || strings.TrimSpace(replay.SpaceID) == "" || strings.TrimSpace(replay.DSLYaml) == "" || strings.TrimSpace(replay.DSLHash) == "" || strings.TrimSpace(replay.Calendar) == "" {
-		return errors.New("回放缺少 replay_id、space_id、DSL 文本、版本哈希或日历")
+	bar := strings.ToLower(strings.TrimSpace(replay.Bar))
+	if strings.TrimSpace(replay.ReplayID) == "" || strings.TrimSpace(replay.SpaceID) == "" || strings.TrimSpace(replay.DSLYaml) == "" || strings.TrimSpace(replay.DSLHash) == "" || strings.TrimSpace(replay.Calendar) == "" || bar == "" {
+		return errors.New("回放缺少 replay_id、space_id、DSL 文本、版本哈希、日历或周期")
 	}
 	taskIDs := make(map[string]string, len(replay.Tasks))
 	for key, task := range replay.Tasks {
@@ -274,7 +281,7 @@ func (s *Store) CreateReplay(ctx context.Context, replay Replay) error {
 		if active >= MaxActiveReplays {
 			return fmt.Errorf("空间 %s 已有 %d 个排队或运行中的回放，请等它们完成或取消后再发起", replay.SpaceID, active)
 		}
-		return tx.Exec(sqlInsertReplay, replay.ReplayID, stringValue(replay.StrategyID), stringValue(replay.InstanceID), stringValue(replay.SessionID), replay.DSLYaml, replay.DSLHash, replay.Calendar, replay.SpaceID, string(tasksJSON), input, millis(replay.StartTime), millis(replay.EndTime), replay.SpotFeeBps, replay.SwapFeeBps, replay.SlippageBps, replay.FundingColumn, membersJSON, string(factorsJSON), now, now).Error
+		return tx.Exec(sqlInsertReplay, replay.ReplayID, stringValue(replay.StrategyID), stringValue(replay.InstanceID), stringValue(replay.SessionID), replay.DSLYaml, replay.DSLHash, replay.Calendar, bar, replay.SpaceID, string(tasksJSON), input, millis(replay.StartTime), millis(replay.EndTime), replay.SpotFeeBps, replay.SwapFeeBps, replay.SlippageBps, replay.FundingColumn, membersJSON, string(factorsJSON), now, now).Error
 	})
 }
 
@@ -351,15 +358,6 @@ func (s *Store) ClaimNextReplay(ctx context.Context, at time.Time) (Replay, bool
 		return nil
 	})
 	return claimed, found, err
-}
-
-// UpdateReplayProgress 推进回放进度。
-func (s *Store) UpdateReplayProgress(ctx context.Context, replayID string, progress, at time.Time) error {
-	now, err := requireTime(at)
-	if err != nil {
-		return err
-	}
-	return s.db.WithContext(ctx).Exec(sqlUpdateReplayProgress, millis(progress), now, replayID).Error
 }
 
 // FinishReplay 把运行中的回放置为终态（succeeded | failed）。
@@ -447,21 +445,77 @@ func (s *Store) MarkRunningReplaysInterrupted(ctx context.Context, at time.Time)
 	return result.RowsAffected, result.Error
 }
 
-// AppendReplayBar 写入一个周期的回放记录。
-func (s *Store) AppendReplayBar(ctx context.Context, bar ReplayBar) error {
-	if strings.TrimSpace(bar.ReplayID) == "" || bar.BarEndTime.IsZero() || strings.TrimSpace(bar.Status) == "" {
-		return errors.New("回放周期缺少 replay_id、bar_end_time 或状态")
+// AppendReplayChunk 在单次 SQLite 事务中写入一段回放周期与对应的单标的仓位状态变化事件，并推进 c_progress_time。
+// 事务内逐行执行 INSERT，不拼多值语句；bars 与 events 均为空时直接返回 nil。
+func (s *Store) AppendReplayChunk(ctx context.Context, replayID string, bars []ReplayBar, events []ReplayInstrumentEvent, at time.Time) error {
+	if len(bars) == 0 && len(events) == 0 {
+		return nil
 	}
-	params := bar.ParamsJSON
-	if len(params) == 0 {
-		params = json.RawMessage(`{}`)
+	replayID = strings.TrimSpace(replayID)
+	if replayID == "" {
+		return errors.New("回放分块缺少 replay_id")
 	}
-	for name, raw := range map[string]json.RawMessage{"targets_json": bar.TargetsJSON, "positions_json": bar.PositionsJSON, "summary_json": bar.SummaryJSON, "params_json": params} {
-		if !json.Valid(raw) {
-			return fmt.Errorf("回放周期的 %s 不是有效 JSON", name)
+	if len(bars) == 0 {
+		return errors.New("回放分块不能只写事件而不写周期记录")
+	}
+	now, err := requireTime(at)
+	if err != nil {
+		return err
+	}
+	preparedParams := make([]json.RawMessage, len(bars))
+	for i, bar := range bars {
+		if bar.ReplayID != "" && bar.ReplayID != replayID {
+			return fmt.Errorf("回放周期的 replay_id %q 与分块 %q 不一致", bar.ReplayID, replayID)
+		}
+		if bar.BarEndTime.IsZero() || strings.TrimSpace(bar.Status) == "" {
+			return errors.New("回放周期缺少 bar_end_time 或状态")
+		}
+		params := bar.ParamsJSON
+		if len(params) == 0 {
+			params = json.RawMessage(`{}`)
+		}
+		for name, raw := range map[string]json.RawMessage{"targets_json": bar.TargetsJSON, "positions_json": bar.PositionsJSON, "summary_json": bar.SummaryJSON, "params_json": params} {
+			if !json.Valid(raw) {
+				return fmt.Errorf("回放周期的 %s 不是有效 JSON", name)
+			}
+		}
+		preparedParams[i] = params
+	}
+	for _, ev := range events {
+		if ev.ReplayID != "" && ev.ReplayID != replayID {
+			return fmt.Errorf("回放事件的 replay_id %q 与分块 %q 不一致", ev.ReplayID, replayID)
+		}
+		if strings.TrimSpace(ev.Market) == "" || strings.TrimSpace(ev.InstrumentID) == "" || ev.BarEndTime.IsZero() {
+			return errors.New("回放事件缺少 market、instrument_id 或 bar_end_time")
+		}
+		if !validReplayEventAction(ev.Action) {
+			return fmt.Errorf("回放事件的 action %q 无效", ev.Action)
 		}
 	}
-	return s.db.WithContext(ctx).Exec(sqlInsertReplayBar, bar.ReplayID, millis(bar.BarEndTime), bar.Status, string(bar.TargetsJSON), string(bar.PositionsJSON), string(bar.SummaryJSON), string(params), bar.Return, bar.Equity, bar.Turnover, bar.Fee, bar.SpotValue, bar.SwapValue, bar.SwapGrossValue, bar.Holdings, bar.Frozen, bar.SkipReason, bar.Unfilled, bar.Liquidated).Error
+	progress := bars[len(bars)-1].BarEndTime
+	return s.transaction(ctx, func(tx *gorm.DB) error {
+		for i, bar := range bars {
+			if err := tx.Exec(
+				sqlInsertReplayBar,
+				replayID, millis(bar.BarEndTime), bar.Status,
+				string(bar.TargetsJSON), string(bar.PositionsJSON), string(bar.SummaryJSON), string(preparedParams[i]),
+				bar.Return, bar.Equity, bar.Turnover, bar.Fee, bar.SpotValue, bar.SwapValue, bar.SwapGrossValue,
+				bar.Holdings, bar.Frozen, bar.SkipReason, bar.Unfilled, bar.Liquidated,
+			).Error; err != nil {
+				return err
+			}
+		}
+		for _, ev := range events {
+			if err := tx.Exec(
+				sqlInsertReplayEvent,
+				replayID, strings.ToLower(strings.TrimSpace(ev.Market)), strings.TrimSpace(ev.InstrumentID),
+				millis(ev.BarEndTime), ev.Action, ev.PrevQuantity, ev.Quantity, ev.Price, ev.Value,
+			).Error; err != nil {
+				return err
+			}
+		}
+		return tx.Exec(sqlUpdateReplayProgress, millis(progress), now, replayID).Error
+	})
 }
 
 // ListReplayBars 按周期顺序分页读取回放记录。brief 为 true 时不读目标、持仓与摘要 JSON（返回空值），
@@ -515,26 +569,31 @@ func (s *Store) ListReplayBars(ctx context.Context, replayID string, offset, lim
 	return bars, total, nil
 }
 
-// 单标的回放信号动作类型。
+// 单标的回放信号动作类型（只记仓位状态变化与缺价清算，不记持仓期间的加减仓）。
 const (
 	EventOpenLong           = "open_long"
-	EventAddLong            = "add_long"
-	EventReduceLong         = "reduce_long"
 	EventCloseLong          = "close_long"
 	EventOpenShort          = "open_short"
-	EventAddShort           = "add_short"
-	EventReduceShort        = "reduce_short"
 	EventCloseShort         = "close_short"
 	EventReverseLongToShort = "reverse_long_to_short"
 	EventReverseShortToLong = "reverse_short_to_long"
 	EventLiquidated         = "liquidated"
 )
 
-// instrumentQtyEps 低于输出 8 位小数精度的粉尘阈值，避免浮点误差误判加减仓。
-const instrumentQtyEps = 1e-10
+func validReplayEventAction(action string) bool {
+	switch action {
+	case EventOpenLong, EventCloseLong, EventOpenShort, EventCloseShort, EventReverseLongToShort, EventReverseShortToLong, EventLiquidated:
+		return true
+	default:
+		return false
+	}
+}
 
-// ReplayInstrumentEvent 是单个标的在某个市场的一次仓位变动或缺价清算事件。
+// ReplayInstrumentEvent 是单个标的在某个市场的一次仓位状态变化或缺价清算事件。
 type ReplayInstrumentEvent struct {
+	ReplayID     string
+	Market       string
+	InstrumentID string
 	BarEndTime   time.Time
 	Action       string
 	PrevQuantity float64
@@ -543,169 +602,41 @@ type ReplayInstrumentEvent struct {
 	Value        float64
 }
 
-type replayPositionEntry struct {
-	Quantity  float64 `json:"quantity"`
-	LastPrice float64 `json:"last_price"`
-	Value     float64 `json:"value"`
-}
-
-type replayPositionsDoc struct {
-	Positions map[string]replayPositionEntry `json:"positions"`
-}
-
-type replaySummaryDoc struct {
-	Ledger struct {
-		Liquidated []string `json:"liquidated"`
-	} `json:"ledger"`
-}
-
-// ListReplayInstrumentEvents 流式扫描回放的全部周期，按 (instrumentID, market) 隔离提取仓位变动与缺价清算事件。
-// market 非空时仅匹配 "<instrumentID>|<market>"（非 swap 时兼容无市场后缀的旧/单市场键）；market 为空时匹配无市场后缀键。
+// ListReplayInstrumentEvents 按主键前缀范围查询回放中单个标的在指定市场的仓位状态变化与缺价清算事件。
 func (s *Store) ListReplayInstrumentEvents(ctx context.Context, replayID, instrumentID, market string) ([]ReplayInstrumentEvent, error) {
+	replayID = strings.TrimSpace(replayID)
 	instrumentID = strings.TrimSpace(instrumentID)
 	market = strings.ToLower(strings.TrimSpace(market))
-	if strings.TrimSpace(replayID) == "" || instrumentID == "" {
-		return nil, errors.New("replay_id 与 instrument_id 不能为空")
+	if replayID == "" || instrumentID == "" || market == "" {
+		return nil, errors.New("replay_id、instrument_id 与 market 不能为空")
 	}
-	rows, err := s.db.WithContext(ctx).Raw(sqlListReplayBarPositions, replayID).Rows()
-	if err != nil {
+	var rows []struct {
+		ReplayID     string  `gorm:"column:c_replay_id"`
+		Market       string  `gorm:"column:c_market"`
+		InstrumentID string  `gorm:"column:c_instrument_id"`
+		BarEndTime   int64   `gorm:"column:c_bar_end_time"`
+		Action       string  `gorm:"column:c_action"`
+		PrevQuantity float64 `gorm:"column:c_prev_qty"`
+		Quantity     float64 `gorm:"column:c_qty"`
+		Price        float64 `gorm:"column:c_price"`
+		Value        float64 `gorm:"column:c_value"`
+	}
+	if err := s.db.WithContext(ctx).Raw(sqlListReplayInstrumentEvents, replayID, market, instrumentID).Scan(&rows).Error; err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-
-	targetKey := instrumentID
-	if market != "" {
-		targetKey = instrumentID + "|" + market
-	}
-	allowBareKey := market != "swap"
-	canPreFilter := isASCIIUnescapedJSON(instrumentID)
-
-	events := make([]ReplayInstrumentEvent, 0)
-	var prevQty, prevPrice float64
-	for rows.Next() {
-		var (
-			barEndMs      int64
-			positionsJSON string
-			summaryJSON   string
-		)
-		if err := rows.Scan(&barEndMs, &positionsJSON, &summaryJSON); err != nil {
-			return nil, err
-		}
-		mayHavePos := !canPreFilter || strings.Contains(positionsJSON, instrumentID)
-		mayHaveLiq := prevQty != 0 && (!canPreFilter || strings.Contains(summaryJSON, instrumentID))
-		if prevQty == 0 && !mayHavePos {
-			continue
-		}
-
-		var currQty, currPrice, currValue float64
-		if mayHavePos {
-			var doc replayPositionsDoc
-			if err := json.Unmarshal([]byte(positionsJSON), &doc); err != nil {
-				return nil, fmt.Errorf("解析回放持仓 JSON 失败：%w", err)
-			}
-			entry, found := doc.Positions[targetKey]
-			if !found && allowBareKey && targetKey != instrumentID {
-				entry, found = doc.Positions[instrumentID]
-			}
-			if found && math.Abs(entry.Quantity) > instrumentQtyEps {
-				currQty = entry.Quantity
-				currPrice = entry.LastPrice
-				currValue = entry.Value
-			}
-		}
-
-		liquidated := false
-		if mayHaveLiq {
-			var doc replaySummaryDoc
-			if err := json.Unmarshal([]byte(summaryJSON), &doc); err != nil {
-				return nil, fmt.Errorf("解析回放摘要 JSON 失败：%w", err)
-			}
-			for _, key := range doc.Ledger.Liquidated {
-				if key == targetKey || (allowBareKey && key == instrumentID) {
-					liquidated = true
-					break
-				}
-			}
-		}
-
-		if action := deriveInstrumentAction(prevQty, currQty, liquidated); action != "" {
-			price := currPrice
-			if price <= 0 {
-				price = prevPrice
-			}
-			events = append(events, ReplayInstrumentEvent{
-				BarEndTime:   fromMillis(barEndMs),
-				Action:       action,
-				PrevQuantity: prevQty,
-				Quantity:     currQty,
-				Price:        price,
-				Value:        currValue,
-			})
-		}
-
-		prevQty = currQty
-		if currPrice > 0 {
-			prevPrice = currPrice
-		} else if currQty == 0 {
-			prevPrice = 0
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+	events := make([]ReplayInstrumentEvent, 0, len(rows))
+	for _, row := range rows {
+		events = append(events, ReplayInstrumentEvent{
+			ReplayID:     row.ReplayID,
+			Market:       row.Market,
+			InstrumentID: row.InstrumentID,
+			BarEndTime:   fromMillis(row.BarEndTime),
+			Action:       row.Action,
+			PrevQuantity: row.PrevQuantity,
+			Quantity:     row.Quantity,
+			Price:        row.Price,
+			Value:        row.Value,
+		})
 	}
 	return events, nil
-}
-
-func isASCIIUnescapedJSON(s string) bool {
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c < 0x20 || c > 0x7e || c == '"' || c == '\\' || c == '<' || c == '>' || c == '&' {
-			return false
-		}
-	}
-	return len(s) > 0
-}
-
-func deriveInstrumentAction(prevQty, currQty float64, liquidated bool) string {
-	if math.Abs(prevQty) <= instrumentQtyEps {
-		prevQty = 0
-	}
-	if math.Abs(currQty) <= instrumentQtyEps {
-		currQty = 0
-	}
-	if liquidated && prevQty != 0 {
-		return EventLiquidated
-	}
-	switch {
-	case prevQty == 0 && currQty > 0:
-		return EventOpenLong
-	case prevQty == 0 && currQty < 0:
-		return EventOpenShort
-	case prevQty > 0 && currQty == 0:
-		return EventCloseLong
-	case prevQty < 0 && currQty == 0:
-		return EventCloseShort
-	case prevQty > 0 && currQty < 0:
-		return EventReverseLongToShort
-	case prevQty < 0 && currQty > 0:
-		return EventReverseShortToLong
-	case prevQty > 0 && currQty > 0:
-		if math.Abs(currQty-prevQty) <= instrumentQtyEps {
-			return ""
-		}
-		if currQty > prevQty {
-			return EventAddLong
-		}
-		return EventReduceLong
-	case prevQty < 0 && currQty < 0:
-		if math.Abs(currQty-prevQty) <= instrumentQtyEps {
-			return ""
-		}
-		if currQty < prevQty {
-			return EventAddShort
-		}
-		return EventReduceShort
-	default:
-		return ""
-	}
 }

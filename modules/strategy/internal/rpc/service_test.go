@@ -503,15 +503,16 @@ func TestStrategyUnifiedPagination(t *testing.T) {
 	}
 	assertPage("ListReplays p2", repP2.GetPageResult(), 2, 2, 3, false)
 
+	barsToWrite := make([]store.ReplayBar, 0, 3)
 	for i := range 3 {
-		bar := store.ReplayBar{
+		barsToWrite = append(barsToWrite, store.ReplayBar{
 			ReplayID: replayID, BarEndTime: h.now.Add(time.Duration(i+1) * time.Hour), Status: store.StatusOK,
 			TargetsJSON: []byte(`[]`), PositionsJSON: []byte(`{}`), SummaryJSON: []byte(`{}`), ParamsJSON: []byte(`{}`), Equity: 1.0,
 			SwapValue: -0.2, SwapGrossValue: 1.6,
-		}
-		if err := h.service.Store.AppendReplayBar(h.ctx, bar); err != nil {
-			t.Fatal(err)
-		}
+		})
+	}
+	if err := h.service.Store.AppendReplayChunk(h.ctx, replayID, barsToWrite, nil, h.now); err != nil {
+		t.Fatal(err)
 	}
 	bp1, _ := h.service.ListReplayBars(h.ctx, &strategypb.ListReplayBarsReq{ReplayId: replayID, Page: &commonpb.Page{Page: 1, Size: 2}})
 	requireOK(t, int32(bp1.GetRetInfo().GetCode()), bp1.GetRetInfo().GetMsg())

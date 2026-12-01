@@ -199,7 +199,7 @@ func startComputeReplay(t *testing.T, repo *store.Store, client upstream.Client,
 	require.NoError(t, err)
 	resolved, _, err := input.Resolve(context.Background(), client, "crypto", []string{"ftask_a"}, strategy)
 	require.NoError(t, err)
-	job := store.Replay{ReplayID: id, DSLYaml: dslYaml, DSLHash: dsl.Hash([]byte(dslYaml)), Calendar: "crypto_24x7", SpaceID: "crypto", Input: store.ReplayInputCompute,
+	job := store.Replay{ReplayID: id, DSLYaml: dslYaml, DSLHash: dsl.Hash([]byte(dslYaml)), Calendar: resolved.Calendar, Bar: resolved.Bar, SpaceID: "crypto", Input: store.ReplayInputCompute,
 		Tasks: map[string]store.ReplayTask{"spot": {FactorTaskID: "ftask_a", DatasetID: "dataset_factor_a", ViewGeneration: "idx"}}, StartTime: origin.Add(2 * time.Hour), EndTime: origin.Add(time.Duration(2+hours) * time.Hour),
 		SpotFeeBps: 10, Factors: resolved.Factors, CreatedAt: origin}
 	require.NoError(t, repo.CreateReplay(context.Background(), job))
@@ -703,7 +703,7 @@ func TestCloseInterruptedSessionsBeforeMarkingInterrupted(t *testing.T) {
 	repo := openStore(t)
 	ctx := context.Background()
 	for i, item := range []struct{ id, input string }{{"c1", store.ReplayInputCompute}, {"v1", store.ReplayInputView}, {"c2", store.ReplayInputCompute}, {"c3", store.ReplayInputCompute}} {
-		require.NoError(t, repo.CreateReplay(ctx, store.Replay{ReplayID: item.id, DSLYaml: replayDSL, DSLHash: dsl.Hash([]byte(replayDSL)), Calendar: "crypto_24x7", SpaceID: "crypto", Input: item.input,
+		require.NoError(t, repo.CreateReplay(ctx, store.Replay{ReplayID: item.id, DSLYaml: replayDSL, DSLHash: dsl.Hash([]byte(replayDSL)), Calendar: "crypto_24x7", Bar: "1h", SpaceID: "crypto", Input: item.input,
 			Tasks: map[string]store.ReplayTask{"spot": spotTask}, StartTime: origin, EndTime: origin.Add(time.Hour), CreatedAt: origin.Add(time.Duration(i) * time.Second)}))
 	}
 	// 按登记先后认领：c1、v1、c2 运行中，c3 还在排队。

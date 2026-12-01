@@ -68,7 +68,7 @@ func TestReplayRunsOnHKIntradayData(t *testing.T) {
 	start := time.Date(2026, 12, 23, 0, 0, 0, 0, hk)
 	end := time.Date(2026, 12, 25, 0, 0, 0, 0, hk)
 	job := store.Replay{
-		ReplayID: "p1", DSLYaml: replayDSL, DSLHash: dsl.Hash([]byte(replayDSL)), Calendar: "hk_stock", SpaceID: "stockhk",
+		ReplayID: "p1", DSLYaml: replayDSL, DSLHash: dsl.Hash([]byte(replayDSL)), Calendar: "hk_stock", Bar: "5m", SpaceID: "stockhk",
 		Tasks:     map[string]store.ReplayTask{"equity": {FactorTaskID: "ftask_hk_5m", DatasetID: "dataset_factor_a", ViewGeneration: "idx"}},
 		StartTime: start, EndTime: end, Factors: pinnedFactors(t, replayDSL), CreatedAt: origin,
 	}
