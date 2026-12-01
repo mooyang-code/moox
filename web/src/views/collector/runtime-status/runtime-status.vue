@@ -166,8 +166,7 @@
                   >
                 </div>
                 <a-space class="detail-actions" wrap>
-                  <a-button size="mini" @click.stop="openRange('check', record.dataset_id)">检查缺口</a-button>
-                  <a-button size="mini" @click.stop="openRange('backfill', record.dataset_id)">补采</a-button>
+                  <a-button size="mini" @click.stop="openRange(record.dataset_id)">检查缺口</a-button>
                   <a-popconfirm
                     v-if="record.absent_bars"
                     content="清掉该数据集已确认的“行情源缺失”，之后用“检查缺口”或补采重新确认；适用于行情源后来补上了数据。确认清除？"
@@ -397,11 +396,9 @@
 
     <KlineRangeDialog
       v-model:visible="rangeVisible"
-      :mode="rangeMode"
       :space-id="selectedSpaceId || ''"
       :dataset-options="datasetOptions"
       :dataset-id="rangeDataset"
-      @submitted="onJobSubmitted"
     />
 
     <FunctionDetailDialog :fn="selectedFunction" :dataset-names="datasetNames" @close="selectedFunction = null" />
@@ -476,7 +473,6 @@ const functionFilters = ref({ keyword: "", region: "", market: "", abnormalOnly:
 const functionPage = ref(1);
 const functionPageSize = ref(20);
 const rangeVisible = ref(false);
-const rangeMode = ref<"check" | "backfill">("check");
 const rangeDataset = ref("");
 const logVisible = ref(false);
 const accountVisible = ref(false);
@@ -639,24 +635,18 @@ function showFunctionsOf(record: CollectorDatasetStatus) {
   document.querySelector(".function-section")?.scrollIntoView({ block: "nearest", behavior: "smooth" });
 }
 
-function openRange(mode: "check" | "backfill", datasetId = "") {
-  rangeMode.value = mode;
+function openRange(datasetId = "") {
   rangeDataset.value = datasetId;
   rangeVisible.value = true;
 }
 
-/** 打开补采 Tab；带上作业 ID 时直接展开它的详情。 */
-function goBackfills(jobId?: string) {
+/** 打开补采 Tab。 */
+function goBackfills() {
   // 别的页签的参数原样保留；补采自己的筛选从默认开始
   const others = Object.fromEntries(
     Object.entries(route.query).filter(([key]) => !["tab", "segment", "dataset", "job"].includes(key))
   );
-  void router.push({ path: "/collector/tasks", query: { ...others, tab: "backfills", ...(jobId ? { job: jobId } : {}) } });
-}
-
-function onJobSubmitted(jobId: string) {
-  void loadStatus();
-  goBackfills(jobId);
+  void router.push({ path: "/collector/tasks", query: { ...others, tab: "backfills" } });
 }
 
 async function onClearAbsences(record: CollectorDatasetStatus) {

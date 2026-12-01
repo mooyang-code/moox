@@ -39,8 +39,10 @@ type RecalcJob struct {
 	// DefaultFilled 是按默认参数新补的期次（成员键 → 闭区间 [起始秒, 结束秒] 列表，相邻期次已合并）：
 	// 原行不存在、或原行的 __params 里没有这个成员，只能用默认参数算出来，与当时的实时结果不保证一致。
 	DefaultFilled map[string][]TimeRange `json:"default_filled,omitempty"`
-	CreatedAt     time.Time              `json:"created_at"`
-	UpdatedAt     time.Time              `json:"updated_at"`
+	// Avoid 是避让频率的规范写法（packages/avoidwin），none 表示不避让。
+	Avoid     string    `json:"avoid"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // TimeRange 是 Unix 秒的闭区间。
@@ -78,7 +80,7 @@ func decodeDefaultFilled(raw string) (map[string][]TimeRange, error) {
 // order of recalcJobRow.
 const recalcJobColumns = `c_job_id, c_task_id, c_members_json, c_subjects_json,
 	 c_start_time, c_end_time, c_status, c_progress_time, c_error,
-	 c_default_filled_json, c_ctime, c_mtime`
+	 c_default_filled_json, c_avoid, c_ctime, c_mtime`
 
 type recalcJobRow struct {
 	JobID         string    `gorm:"column:c_job_id"`
@@ -91,6 +93,7 @@ type recalcJobRow struct {
 	ProgressTime  int64     `gorm:"column:c_progress_time"`
 	Error         string    `gorm:"column:c_error"`
 	DefaultFilled string    `gorm:"column:c_default_filled_json"`
+	Avoid         string    `gorm:"column:c_avoid"`
 	CreatedAt     time.Time `gorm:"column:c_ctime"`
 	UpdatedAt     time.Time `gorm:"column:c_mtime"`
 }
@@ -112,7 +115,7 @@ func (r recalcJobRow) job() (RecalcJob, error) {
 		JobID: r.JobID, TaskID: r.TaskID,
 		Members: members, Subjects: subjects,
 		StartTime: r.StartTime, EndTime: r.EndTime, Status: r.Status,
-		ProgressTime: r.ProgressTime, Error: r.Error, DefaultFilled: filled,
+		ProgressTime: r.ProgressTime, Error: r.Error, DefaultFilled: filled, Avoid: r.Avoid,
 		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 	}, nil
 }
@@ -169,11 +172,11 @@ func insertRecalcJob(tx *gorm.DB, job RecalcJob, membersJSON, subjectsJSON strin
 	result := tx.Exec(`
 		INSERT INTO t_factor_recalc_jobs
 		(c_job_id, c_task_id, c_members_json, c_subjects_json,
-		 c_start_time, c_end_time, c_status, c_progress_time, c_error, c_ctime, c_mtime)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 c_start_time, c_end_time, c_status, c_progress_time, c_error, c_avoid, c_ctime, c_mtime)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(c_job_id) DO NOTHING
 	`, job.JobID, job.TaskID, membersJSON, subjectsJSON,
-		job.StartTime, job.EndTime, job.Status, job.ProgressTime, job.Error, now, now)
+		job.StartTime, job.EndTime, job.Status, job.ProgressTime, job.Error, job.Avoid, now, now)
 	if result.Error != nil {
 		return RecalcJob{}, result.Error
 	}

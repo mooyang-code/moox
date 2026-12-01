@@ -29,11 +29,10 @@
                 <template #icon><icon-refresh /></template>
                 刷新
               </a-button>
-              <a-button type="primary" status="success" :disabled="!currentTask" @click="createVisible = true">
-                <template #icon><icon-plus /></template>
-                新建补算
-              </a-button>
             </a-space>
+          </div>
+          <div class="skill-hint">
+            新建补算请通过 moox skill 操作（会自动避开正在运行的策略的收线时刻）；这里可查看作业和取消。
           </div>
 
           <a-table
@@ -95,8 +94,6 @@
         </template>
       </template>
     </div>
-
-    <RecalcCreateDrawer v-model:visible="createVisible" :info="store.current" @submitted="onSubmitted" />
   </div>
 </template>
 
@@ -114,7 +111,6 @@ import InfoTip from "@/components/info-tip/index.vue";
 import TaskTabs from "@/views/factor/shared/task-tabs.vue";
 import { isActiveJob } from "@/views/factor/shared/status";
 import { useFactorScope } from "@/views/factor/shared/use-factor-scope";
-import RecalcCreateDrawer from "./recalc-create-drawer.vue";
 import { STATUS_SEGMENTS, jobDisplay, progressPercent, segmentStatuses, type StatusSegment } from "./recalc-model";
 import { useDisplayZone } from "@/hooks/useDisplayZone";
 
@@ -124,7 +120,7 @@ defineOptions({ name: "FactorRecalc" });
 
 const route = useRoute();
 const router = useRouter();
-const { store, spaceId, selectTask, navigate, reload } = useFactorScope({ requireTask: true, poll: false });
+const { store, spaceId, selectTask, reload } = useFactorScope({ requireTask: true, poll: false });
 
 const currentTask = computed<FactorTask | undefined>(() => store.current?.factor_task);
 const highlightJob = computed(() => {
@@ -134,7 +130,6 @@ const highlightJob = computed(() => {
 
 const jobs = ref<RecalcJob[]>([]);
 const loading = ref(false);
-const createVisible = ref(false);
 const segment = ref<StatusSegment>("all");
 const pagination = reactive(defaultPagination());
 const gate = createLatestRequestGuard();
@@ -217,13 +212,6 @@ async function cancel(job: RecalcJob) {
   }
 }
 
-async function onSubmitted(job: RecalcJob) {
-  segment.value = "all";
-  pagination.current = 1;
-  await navigate({ job: job.job_id });
-  await load();
-}
-
 function goTasks() {
   void router.push("/factor/tasks");
 }
@@ -286,5 +274,10 @@ watch(
 
 :deep(.recalc-row--highlight td) {
   background: var(--color-primary-light-1) !important;
+}
+.skill-hint {
+  margin-bottom: var(--moox-space-2);
+  color: var(--color-text-3);
+  font-size: 12px;
 }
 </style>

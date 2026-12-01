@@ -57,7 +57,7 @@
 | `collector ingest-mode get` | 查看各 K 线任务的采集方式、交接中的生效周期与 collector-stream 实例状态 |
 | `collector ingest-mode set` | 切换采集方式（按生效周期交接；不带 --dataset-id 表示空间全部 K 线任务） |
 | `collector kline absences-clear` | 清掉数据集已确认的“行情源缺失”（行情源后来补上数据时），之后的检查与补采重新判断这些 K 线 |
-| `collector kline backfill` | 补采缺失的 K 线（默认补检查出的缺口，--force 强制重拉整个范围） |
+| `collector kline backfill` | 补采缺失的 K 线（默认补检查出的缺口，--force 强制重拉整个范围；--avoid 必填，避开正在运行的策略收线时刻） |
 | `collector kline backfill-cancel` | 取消补采作业（运行中的分块等其结束） |
 | `collector kline backfill-list` | 列出空间最近的 K 线补采作业 |
 | `collector kline backfill-retry` | 重试已失败补采作业的失败分块 |
@@ -147,7 +147,7 @@
 | `factor recalc cancel` | 取消补算作业 |
 | `factor recalc list` | 列出补算作业 |
 | `factor recalc show` | 查看一个补算作业 |
-| `factor recalc submit` | 提交历史补算（时间左闭右开；不给 --job-id 时自动生成） |
+| `factor recalc submit` | 提交历史补算（时间左闭右开；不给 --job-id 时自动生成；--avoid 必填，避开正在运行的策略收线时刻） |
 | `factor show` | 查看一个因子定义 |
 | `factor status` | 因子运行状态（各任务的预热、排队、暂停与计算前检查；单个任务的检查看 factor task status） |
 | `factor task apply` | 按因子任务文件新建因子定义、任务与成员（只建不改；线上已有且内容不同时逐项列出差异，一项都不写） |

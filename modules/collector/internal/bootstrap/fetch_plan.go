@@ -25,7 +25,9 @@ import (
 	collectsvc "github.com/mooyang-code/moox/modules/collector/internal/rpc"
 	"github.com/mooyang-code/moox/modules/collector/internal/storageio"
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
+	"github.com/mooyang-code/moox/modules/collector/internal/strategyrpc"
 	storagepb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
+	"github.com/mooyang-code/moox/packages/avoidwin"
 	"github.com/mooyang-code/moox/packages/lifecycle"
 	"trpc.group/trpc-go/trpc-go/log"
 )
@@ -224,6 +226,12 @@ func registerFetchPlanManager(cfg *Config, dbm *store.Store, process *Runtime, r
 			reconcilers.Store(spaceID, reconciler)
 			return reconciler, nil
 		},
+	}
+	// 每分钟按各空间正在运行的策略算一次避让，首次接入的补历史（avoid=auto）据此避开策略收线时刻。
+	// 没有在运行的策略（系统初始化）就不避让、全速补齐；查询失败保留上一次的结果（初始为不避让）。
+	strategies := strategyrpc.New(process.gateway)
+	if !process.launch(func() { refreshRunningAvoid(process.ctx, strategies, managed, backfiller) }) {
+		return fmt.Errorf("collector runtime is closing")
 	}
 	backfills := newBackfillLoop(backfillLoopConfig{
 		Spaces:       managed,
@@ -437,6 +445,37 @@ func activeSpaceIDs(ctx context.Context, storage *storageio.Client) (map[string]
 		}
 		if !rsp.GetPageResult().GetHasMore() {
 			return active, nil
+		}
+	}
+}
+
+// refreshRunningAvoid 每分钟刷新一次补历史的避让，直到进程退出。
+func refreshRunningAvoid(ctx context.Context, strategies *strategyrpc.Client, managed func(context.Context) ([]string, error), backfiller *klinecheck.Backfiller) {
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	last := ""
+	for {
+		spaces, err := managed(ctx)
+		if err == nil {
+			callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			var spec avoidwin.Spec
+			spec, err = strategies.RunningAvoid(callCtx, spaces, time.Now())
+			cancel()
+			if err == nil {
+				backfiller.SetRunningAvoid(spec)
+				if spec.String() != last {
+					log.InfoContextf(ctx, "collector backfill running strategy avoid=%s", spec.String())
+					last = spec.String()
+				}
+			}
+		}
+		if err != nil && ctx.Err() == nil {
+			log.WarnContextf(ctx, "collector backfill running strategy avoid refresh failed: %v", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
 		}
 	}
 }

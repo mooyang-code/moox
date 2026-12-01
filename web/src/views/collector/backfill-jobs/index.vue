@@ -18,15 +18,14 @@
               <template #icon><icon-refresh /></template>
               刷新
             </a-button>
-            <a-button @click="openRange('check')">
+            <a-button @click="rangeVisible = true">
               <template #icon><icon-search /></template>
               检查缺口
             </a-button>
-            <a-button type="primary" status="success" @click="openRange('backfill')">
-              <template #icon><icon-plus /></template>
-              新建补采
-            </a-button>
           </a-space>
+        </div>
+        <div class="muted skill-hint">
+          新建补采请通过 moox skill 操作（会自动避开正在运行的策略的收线时刻）；这里可检查缺口、查看作业、取消和重试。
         </div>
 
         <a-table
@@ -110,11 +109,9 @@
 
     <KlineRangeDialog
       v-model:visible="rangeVisible"
-      :mode="rangeMode"
       :space-id="spaceId"
       :dataset-options="datasetOptions"
       :dataset-id="datasetId"
-      @submitted="onSubmitted"
     />
 
     <a-drawer :visible="Boolean(detail)" :width="760" :footer="false" unmount-on-close title="补采作业详情" @cancel="closeDetail">
@@ -244,7 +241,6 @@ const total = ref(0);
 const datasetOptions = ref<{ value: string; label: string }[]>([]);
 const detail = ref<{ job?: KlineBackfillJob; failed_chunks?: KlineBackfillChunk[] } | null>(null);
 const rangeVisible = ref(false);
-const rangeMode = ref<"check" | "backfill">("check");
 
 const failedRows = computed(() =>
   (detail.value?.failed_chunks || []).map((item, index) => ({
@@ -402,18 +398,6 @@ const retry = (job: KlineBackfillJob) =>
   act(job, () => retryKlineBackfill(spaceId.value, job.job_id || ""), "已重新排队失败分块");
 const cancel = (job: KlineBackfillJob) => act(job, () => cancelKlineBackfill(spaceId.value, job.job_id || ""), "已取消");
 
-function openRange(mode: "check" | "backfill") {
-  rangeMode.value = mode;
-  rangeVisible.value = true;
-}
-
-function onSubmitted(jobId: string) {
-  segment.value = "attention";
-  page.value = 1;
-  syncQuery({ job: jobId });
-  void load();
-}
-
 usePolling(
   () => load({ silent: true }),
   5000,
@@ -485,6 +469,9 @@ onBeforeUnmount(() => {
 }
 .seg-run {
   background: rgb(var(--arcoblue-6));
+}
+.skill-hint {
+  margin-bottom: var(--moox-space-2);
 }
 .muted {
   color: var(--color-text-3);

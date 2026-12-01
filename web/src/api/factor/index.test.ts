@@ -19,7 +19,6 @@ import {
   listAllFactorTasks,
   listFactors,
   listFactorTasks,
-  recalcFactors,
   removeFactorFromTask,
   setFactorCategory,
   setFactorMemberStatus,
@@ -192,15 +191,10 @@ describe("FactorMgr factor-set API", () => {
     expect(rsp.usages).toEqual([{ task_id: "set-1", status: "enabled" }]);
   });
 
-  it("sets factor-set status and submits/cancels set-scoped recalculation", async () => {
+  it("sets factor-set status and cancels recalculation", async () => {
     call.mockResolvedValueOnce({ ret_info: { code: 0, msg: "" }, factor_task: { task_id: "set-1", status: "disabled" } });
     await setFactorTaskStatus("set-1", "disabled");
     expect(call).toHaveBeenLastCalledWith("SetFactorTaskStatus", { task_id: "set-1", status: "disabled" });
-
-    const req = { task_id: "set-1", factor_ids: ["f1"], subjects: ["BTC-USDT"], start_time: "a", end_time: "b" };
-    call.mockResolvedValueOnce({ ret_info: { code: 0, msg: "" }, job: { job_id: "job-1" } });
-    await recalcFactors(req);
-    expect(call).toHaveBeenLastCalledWith("RecalcFactors", req);
 
     call.mockResolvedValueOnce({ ret_info: { code: 0, msg: "" }, job: { job_id: "job-1", status: "cancelled" } });
     await cancelRecalcJob("job-1");

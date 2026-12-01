@@ -168,6 +168,8 @@ message RecalcJob {
   // default_filled 是按默认参数新补的期次：原行不存在、或原行的 __params 里没有这个成员，只能用默认参数算出来，
   // 与当时的实时结果不保证一致。
   repeated MemberRanges default_filled = 14;
+  // avoid 是提交时给的避让频率（规范写法，none 表示不避让）。
+  string avoid = 15;
 }
 
 // TimeRange 是 Unix 秒的闭区间。
@@ -330,6 +332,9 @@ message RecalcFactorsReq {
   string start_time = 4;
   string end_time = 5;
   string job_id = 6;
+  // avoid 必填：要避让的正在运行的策略频率，逗号分隔（如 1m,5m），没有在运行的策略填 none。
+  // 执行时每批写入前避开这些频率的收线时刻（收线前 5 秒到收线后 20 秒或 60 秒，见 packages/avoidwin）。
+  string avoid = 7;
 }
 message RecalcFactorsRsp {
   common.RetInfo ret_info = 1;

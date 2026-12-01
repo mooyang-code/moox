@@ -139,6 +139,8 @@ CREATE TABLE IF NOT EXISTS t_collector_kline_backfill_jobs (
     c_from INTEGER NOT NULL,
     c_to INTEGER NOT NULL,
     c_advance_watermark INTEGER NOT NULL DEFAULT 0,
+    -- 避让频率：规范写法（如 1m,5m；none 不避让）、auto（按正在运行的策略现算）或空（豁免），见 packages/avoidwin
+    c_avoid TEXT NOT NULL DEFAULT '',
     c_status TEXT NOT NULL DEFAULT 'queued',
     c_last_error TEXT NOT NULL DEFAULT '',
     c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
