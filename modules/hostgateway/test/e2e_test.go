@@ -55,7 +55,7 @@ func TestRunOwnsTLSLocalDirectoryAndCompleteCache(t *testing.T) {
 	controlSocket, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	cfg.Control.Target = controlSocket.Addr().String()
-	raw := testsnapshot.New(t, "storage", "storage-primary", "monitor")
+	raw := testsnapshot.New(t, "storage", "storage-primary", "factor-mgr")
 	testsnapshot.Host(t, raw, "storage").ExternalEntry = true
 	testsnapshot.AddIdentity(raw, "scf-collector")
 	testsnapshot.Rehash(t, raw)
@@ -141,9 +141,9 @@ func TestRunOwnsTLSLocalDirectoryAndCompleteCache(t *testing.T) {
 	require.NoError(t, err)
 	_ = ready.Body.Close()
 	require.Equal(t, http.StatusOK, ready.StatusCode)
-	// 本机的调用方（storage 上的 monitor）从本机网关拿目录，目标服务就在本机：直连它的回环端口，不经网关。
+	// 本机的调用方（storage 上的 factor-mgr）从本机网关拿目录，目标服务就在本机：直连它的回环端口，不经网关，但仍按服务目录校验调用名单。
 	client, err := gatewayclient.New(gatewayclient.Config{Mode: gatewayclient.Internal, LocalHostID: "storage", LocalAddress: cfg.Server.LocalAddr, CAFile: cfg.TLS.CAFile,
-		Credentials: testsnapshot.Credential("monitor", "storage"), Serialization: codec.SerializationTypePB, Timeout: 3 * time.Second})
+		Credentials: testsnapshot.Credential("factor-mgr", "storage"), Serialization: codec.SerializationTypePB, Timeout: 3 * time.Second})
 	require.NoError(t, err)
 	defer client.Close()
 	require.Equal(t, []string{"storage"}, client.Directory().Services["trpc.moox.storage.PrimaryStore"], "客户端按内嵌目录把主机与部署展开")
@@ -152,16 +152,16 @@ func TestRunOwnsTLSLocalDirectoryAndCompleteCache(t *testing.T) {
 	require.NoError(t, client.Invoke(context.Background(), "trpc.moox.storage.PrimaryStore", "ReadTimeSeriesRows", wrapperspb.String("PB object"), object))
 	require.Equal(t, "PB object", object.Value)
 	require.EqualValues(t, 1, calls.Load())
-	// 直连不查方法名单：monitor 不在 RegisterSeriesSnapshot 的名单里，经网关会被拒（见下），同机直连照样到达服务。
-	headers, err := testrpc.Signed(testsnapshot.Credential("monitor", "storage"), "storage", "trpc.moox.storage.PrimaryStore", "RegisterSeriesSnapshot", nil)
+	// factor-mgr 不在 RegisterSeriesSnapshot 的名单里：经网关会被拒，同机直连同样在客户端被放行名单拒绝，不到达上游服务。
+	headers, err := testrpc.Signed(testsnapshot.Credential("factor-mgr", "storage"), "storage", "trpc.moox.storage.PrimaryStore", "RegisterSeriesSnapshot", nil)
 	require.NoError(t, err)
 	_, err = testrpc.Call(context.Background(), cfg.Server.LocalAddr, nil, "trpc.moox.storage.PrimaryStore", "RegisterSeriesSnapshot", codec.SerializationTypePB, nil, headers)
-	require.EqualValues(t, gatewayauth.RetRejected, errs.Code(err), "monitor 经网关调不了 RegisterSeriesSnapshot")
+	require.EqualValues(t, gatewayauth.RetRejected, errs.Code(err), "factor-mgr 经网关调不了 RegisterSeriesSnapshot")
 	require.EqualValues(t, 1, calls.Load())
 	object.Reset()
-	require.NoError(t, client.Invoke(context.Background(), "trpc.moox.storage.PrimaryStore", "RegisterSeriesSnapshot", wrapperspb.String("direct"), object))
-	require.Equal(t, "direct", object.Value)
-	require.EqualValues(t, 2, calls.Load())
+	err = client.Invoke(context.Background(), "trpc.moox.storage.PrimaryStore", "RegisterSeriesSnapshot", wrapperspb.String("direct"), object)
+	require.ErrorContains(t, err, "not allowed")
+	require.EqualValues(t, 1, calls.Load())
 	// 别的主机上的调用方（control 上的 collector）经网关：跨主机端口走 TLS，签名、防重放、调用名单都在网关上。
 	material, err := tlsconfig.Load("storage", cfg.TLS)
 	require.NoError(t, err)

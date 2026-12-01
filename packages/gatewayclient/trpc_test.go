@@ -246,9 +246,10 @@ func TestRealTRPCZstdCompressionKeepsSignedBodyAndShrinksWire(t *testing.T) {
 	require.Less(t, zstdWritten*5, plainWritten, "响应方向应随请求压缩类型一并压缩")
 }
 
-// 真实 tRPC 链路上的本机直连：请求原样到达本机服务，线上没有任何签名头、不压缩，只带调用元数据；
-// 调用方不在方法名单里也能调（本机服务自己的端口本来就对同机进程开放）。
+// 真实 tRPC 链路上的本机直连：先按服务目录校验放行名单（未放行的方法在客户端即被拒绝），
+// 已放行的方法原样到达本机服务，线上没有任何签名头、不压缩，只带调用元数据。
 func TestRealTRPCLocalDirectCallCarriesNoSignature(t *testing.T) {
+	const sysDeployService = "trpc.moox.ops.SysDeploy"
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	type received struct {
@@ -258,8 +259,8 @@ func TestRealTRPCLocalDirectCallCarriesNoSignature(t *testing.T) {
 	}
 	var mu sync.Mutex
 	var calls []received
-	svc := server.New(server.WithTransport(transport.NewServerTransport()), server.WithListener(listener), server.WithAddress(listener.Addr().String()), server.WithNetwork("tcp"), server.WithProtocol("trpc"), server.WithCurrentSerializationType(codec.SerializationTypeNoop), server.WithServiceName(secretService))
-	desc := &server.ServiceDesc{ServiceName: secretService, HandlerType: ((*interface{})(nil)), Methods: []server.Method{{Name: "*", Func: func(_ interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	svc := server.New(server.WithTransport(transport.NewServerTransport()), server.WithListener(listener), server.WithAddress(listener.Addr().String()), server.WithNetwork("tcp"), server.WithProtocol("trpc"), server.WithCurrentSerializationType(codec.SerializationTypeNoop), server.WithServiceName(sysDeployService))
+	desc := &server.ServiceDesc{ServiceName: sysDeployService, HandlerType: ((*interface{})(nil)), Methods: []server.Method{{Name: "*", Func: func(_ interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 		request := &codec.Body{}
 		filters, err := f(request)
 		if err != nil {
@@ -288,16 +289,28 @@ func TestRealTRPCLocalDirectCallCarriesNoSignature(t *testing.T) {
 	}))
 	c := newTestClient(t, internalConfig(t, &sourceStub{directory: testDirectory(t, "storage")}, "storage"))
 	require.False(t, c.catalog.Allowed("monitor", secretService, "UpdateSecret"))
+	require.False(t, c.catalog.Allowed("monitor", sysDeployService, "SyncTopology"))
+	require.True(t, c.catalog.Allowed("monitor", sysDeployService, "GetCatalog"))
+
 	body := []byte(`{"rows":"` + strings.Repeat("kline-row-0123456789,", 400) + `"}`)
 	ctx := WithCallMetadata(context.Background(), CallMetadata{SpaceID: "space-1", UserID: "user-1", TraceID: "trace-1"})
-	response, err := c.Forward(ctx, secretService, "UpdateSecret", codec.SerializationTypeJSON, body)
+
+	// 未放行调用即便同机也不得直连发送。
+	_, err = c.Forward(ctx, secretService, "UpdateSecret", codec.SerializationTypeJSON, body)
+	require.ErrorContains(t, err, "not allowed")
+	_, err = c.Forward(ctx, sysDeployService, "SyncTopology", codec.SerializationTypeJSON, body)
+	require.ErrorContains(t, err, "not allowed")
+	require.Empty(t, ports, "被拒绝的同机调用不得拨号")
+
+	// 已放行调用直连本机回环端口，不签名、不压缩，透传调用元数据。
+	response, err := c.Forward(ctx, sysDeployService, "GetCatalog", codec.SerializationTypeJSON, body)
 	require.NoError(t, err)
 	require.Equal(t, body, response)
-	require.Equal(t, []int{11108}, ports, "按服务目录里的服务端口取直连地址")
+	require.Equal(t, []int{11109}, ports, "按服务目录里的服务端口取直连地址")
 	mu.Lock()
 	defer mu.Unlock()
 	require.Len(t, calls, 1)
-	require.Equal(t, "/"+secretService+"/UpdateSecret", calls[0].rpc)
+	require.Equal(t, "/"+sysDeployService+"/GetCatalog", calls[0].rpc)
 	require.Empty(t, signatureHeaders(calls[0].headers), "本机直连的线上请求不带签名头")
 	require.Equal(t, "space-1", calls[0].headers.Get("X-Space-Id"))
 	require.Equal(t, "user-1", calls[0].headers.Get("X-User-Id"))

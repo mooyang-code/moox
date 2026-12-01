@@ -5,7 +5,6 @@
 version: 2
 identities:
   - id: scf-collector
-    external: true
 components:
   - id: host-gateway
     name: 主机网关
@@ -749,7 +748,7 @@ components:
             read_only: true
           - name: ListSubjects
             read_only: true
-            callers: [collector, strategy]
+            callers: [collector, collector-stream, strategy]
           - name: UpsertTag
           - name: GetTag
             read_only: true

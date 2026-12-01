@@ -7,7 +7,7 @@
 - `read_only`、`idempotent`、`timeout_ms`（覆盖服务级超时）写在方法上。
 - `callers` 是能调它的机器身份：组件 ID、`identities` 里的外部身份；`host-gateway` 指每台主机的网关，只用于 GatewayControl。省略表示没有机器能调。
 - `operators` 收窄人操作的 `console` 与 `moox-cli`：省略表示两者都能调，写 `[]` 表示都不能调，写其中一个表示只给它。
-- `identities` 列出外部身份（`external: true`），它们只能从入口主机网关的外部入口（`11004`）进来；因子引擎、归档 worker 是组件，不是外部身份。
+- `identities` 列出外部身份，它们只能从入口主机网关的外部入口（`11004`）进来；因子引擎、归档 worker 是组件，不是外部身份。
 
 `LoadEmbedded` / `Decode` 严格加载并校验目录。`ValidateTopology` 整体校验主机与部署的端口、范围、副本数、受保护组件和自动维护的主机组件，不修改输入。`Compile` 生成指定主机的 loopback 路由、全局服务目录和校验密钥的调用方范围，输出与输入顺序无关。
 

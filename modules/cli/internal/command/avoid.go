@@ -75,8 +75,8 @@ func runningAvoid(ctx context.Context, gateway rpcclient.GatewayForwarder, now t
 	for _, space := range spaces.Spaces {
 		var list struct {
 			Instances []struct {
-				InstanceID   string `json:"instance_id"`
-				ResolvedJSON string `json:"resolved_json"`
+				InstanceID string `json:"instance_id"`
+				Bar        string `json:"bar"`
 			} `json:"instances"`
 		}
 		if _, err := call(space.SpaceID, strategyMgr, "ListStrategyInstances", map[string]any{"space_id": space.SpaceID, "enabled": true, "page": map[string]any{"page": 1, "size": 500}}, &list); err != nil {
@@ -90,7 +90,7 @@ func runningAvoid(ctx context.Context, gateway rpcclient.GatewayForwarder, now t
 			if err != nil {
 				return avoidwin.Spec{}, nil, err
 			}
-			item := avoidwin.Instance{ID: instance.InstanceID, Bar: avoidwin.BarOf(instance.ResolvedJSON)}
+			item := avoidwin.Instance{ID: instance.InstanceID, Bar: strings.TrimSpace(instance.Bar)}
 			if ms, _ := strconv.ParseInt(strings.Trim(string(targets.BarEndTime), `"`), 10, 64); found && ms > 0 {
 				item.LastBarEnd = time.UnixMilli(ms)
 			}
