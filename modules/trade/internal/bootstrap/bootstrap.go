@@ -246,6 +246,7 @@ func initialize(
 	paperMatcher.WakeTarget = targetWorker.WakeTarget
 	logicalAccounts := &logicalapp.Service{
 		Store: tradeStore, Syncer: syncer,
+		Equity: equityService,
 		Prices: targetapp.ExchangePriceSource{Adapters: manager, Exchanges: registry},
 		// 关闭策略会话之后唤醒执行器，由过期路径撤掉这份目标的挂单。
 		WakeTarget: targetWorker.WakeTarget,

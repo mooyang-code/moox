@@ -55,6 +55,16 @@ func (tx *Tx) UpsertLogicalAccountEquityPoint(record EquityPointRecord) error {
 		record.AvailableFunds, record.UsedMargin, record.UnrealizedPnL, record.SourceTime).Error)
 }
 
+// ForceUpsertLogicalAccountEquityPoint 在组合锁与事务内无条件刷新当前分钟桶的组合权益点，
+// 用于成员变更和资金设置变更后立刻把桶内权益同步到变更后的受管权益（含无启用成员写 0），不受旧 c_source_time 拦截。
+func (tx *Tx) ForceUpsertLogicalAccountEquityPoint(record EquityPointRecord) error {
+	if record.SpaceID == "" || record.LogicalAccountID == "" || record.BucketTime <= 0 || record.SourceTime <= 0 {
+		return fmt.Errorf("%w: incomplete logical equity point", ErrInvalidRecord)
+	}
+	return writeError(tx.db.Exec(execForceUpsertLogicalAccountEquityPoint, record.SpaceID, record.LogicalAccountID, record.BucketTime, record.Equity,
+		record.AvailableFunds, record.UsedMargin, record.UnrealizedPnL, record.SourceTime).Error)
+}
+
 func (s *Store) ListAccountEquityPoints(ctx context.Context, spaceID, tradingAccountID string, fromBucket, toBucket int64) ([]EquityPointRecord, error) {
 	var rows []struct {
 		SpaceID          string  `gorm:"column:c_space_id"`
@@ -314,6 +324,17 @@ const (
 			c_source_time = excluded.c_source_time,
 			c_mtime = CURRENT_TIMESTAMP
 		WHERE excluded.c_source_time >= c_source_time`
+	execForceUpsertLogicalAccountEquityPoint = `INSERT INTO t_logical_account_equity_points (
+			c_space_id, c_logical_account_id, c_bucket_time, c_equity,
+			c_available_funds, c_used_margin, c_unrealized_pnl, c_source_time
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(c_space_id, c_logical_account_id, c_bucket_time) DO UPDATE SET
+			c_equity = excluded.c_equity,
+			c_available_funds = excluded.c_available_funds,
+			c_used_margin = excluded.c_used_margin,
+			c_unrealized_pnl = excluded.c_unrealized_pnl,
+			c_source_time = excluded.c_source_time,
+			c_mtime = CURRENT_TIMESTAMP`
 	// 按桶宽对 [lowerBound, upperBound) 内的历史净值点降采样：保留每桶最后一个点（也自然保留窗口内账户最新一点），分批删除其余点。
 	execDownsampleAccountEquityPoints = `DELETE FROM t_account_equity_points
 		WHERE rowid IN (
