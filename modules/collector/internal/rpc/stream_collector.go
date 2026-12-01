@@ -45,7 +45,10 @@ type StreamService struct {
 	attention *report.Attention
 	// systemPaused 判断系统生命周期是否处于非运行阶段（暂停或恢复追赶）；为真时下发空计划。
 	systemPaused func() bool
-	now          func() time.Time
+	// periodGap 在某一期没提交成功或缺了标的（不含疑似下架）时调用，立即补这一期（可为空）。
+	// 不等自动补采每 5 分钟一次的扫描：链路一时超时后，这一期在几秒内就由补采补齐。
+	periodGap func(spaceID, datasetID, frequency string, period time.Time)
+	now       func() time.Time
 
 	mu      sync.Mutex
 	recent  map[string][]*pb.StreamPeriodStat
@@ -76,6 +79,11 @@ func normalizeSpace(spaceID string) string { return strings.ToLower(strings.Trim
 
 // SetSystemPaused 注入系统生命周期暂停判断；暂停或恢复追赶期间对推送采集下发空计划。
 func (s *StreamService) SetSystemPaused(fn func() bool) { s.systemPaused = fn }
+
+// SetPeriodGapHandler 注入单期缺口的立即补采；回调必须很快返回（耗时的工作自己放到协程里）。
+func (s *StreamService) SetPeriodGapHandler(fn func(spaceID, datasetID, frequency string, period time.Time)) {
+	s.periodGap = fn
+}
 
 // planState 返回该空间此刻要求 collector-stream 应用的计划版本与各项。
 func (s *StreamService) planState(ctx context.Context, spaceID string) (int64, []fetchplan.StreamPlanItem, error) {
@@ -154,11 +162,13 @@ func (s *StreamService) ReportStreamPeriods(ctx context.Context, req *pb.ReportS
 	if spaceID == "" {
 		return &pb.ReportStreamPeriodsRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "space_id 必填")}, nil
 	}
+	var gaps []*pb.StreamPeriodStat
 	s.mu.Lock()
 	for _, period := range req.GetPeriods() {
 		key := strings.Join([]string{spaceID, period.GetMarket(), period.GetFrequency(), period.GetDatasetId()}, "|")
 		if period.GetMissing()-period.GetSuspected() > 0 || !period.GetCommitted() {
 			s.streaks[key]++
+			gaps = append(gaps, period)
 		} else {
 			s.streaks[key] = 0
 		}
@@ -179,6 +189,11 @@ func (s *StreamService) ReportStreamPeriods(ctx context.Context, req *pb.ReportS
 		markets[suspect.GetMarket()] = append(markets[suspect.GetMarket()], suspect.GetSubjectId()+"（"+suspect.GetReason()+"）")
 	}
 	s.mu.Unlock()
+	if s.periodGap != nil {
+		for _, period := range gaps {
+			s.periodGap(spaceID, period.GetDatasetId(), period.GetFrequency(), time.Unix(period.GetPeriod(), 0).UTC())
+		}
+	}
 	for market, subjects := range markets {
 		log.WarnContextf(ctx, "collector-stream suspects delisted subjects space=%s market=%s subjects=%s", spaceID, market, strings.Join(subjects, ","))
 		s.syncMarket(spaceID, market)

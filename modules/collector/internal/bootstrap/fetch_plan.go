@@ -276,6 +276,31 @@ func registerFetchPlanManager(cfg *Config, dbm *store.Store, process *Runtime, r
 			}
 		},
 	})
+	// 推送采集某一期没提交成功（例如到存储机的链路一时超时）时立即补这一期，不等自动补采每 5 分钟的扫描。
+	// 与补采循环同样的前提：系统在运行、空间没有手工暂停。
+	stream.SetPeriodGapHandler(func(spaceID, datasetID, frequency string, period time.Time) {
+		if life != nil && life.Stage() != lifecycle.StageRunning {
+			return
+		}
+		process.launch(func() {
+			ctx, cancel := context.WithTimeout(process.ctx, time.Minute)
+			defer cancel()
+			paused, err := dbm.FetchPlans().PausedSpaces(ctx)
+			if err != nil || paused[strings.ToLower(spaceID)] {
+				return
+			}
+			jobID, chunks, err := backfiller.SubmitPeriodGap(ctx, spaceID, datasetID, frequency, period)
+			if err != nil {
+				log.WarnContextf(ctx, "collector stream period gap backfill failed space=%s dataset=%s|%s period=%s: %v", spaceID, datasetID, frequency, period.Format(time.RFC3339), err)
+				return
+			}
+			if jobID == "" {
+				return
+			}
+			log.InfoContextf(ctx, "collector stream period gap backfill created space=%s dataset=%s|%s period=%s job=%s chunks=%d", spaceID, datasetID, frequency, period.Format(time.RFC3339), jobID, chunks)
+			backfills.Wake()
+		})
+	})
 	svc.SetFetchPlanControl(manager)
 	svc.SetSourceIDResolver(marketwiring.DefaultSourceID)
 	control.bind(dbm.FetchPlans(), backfiller, manager, managed, backfills.Wake)
