@@ -1,12 +1,13 @@
 # 系统初始化配置
 
-这个目录是发布包和 `moox-cli setup init --config-dir` 使用的版本化初始化种子，包含三个固定种子文件：
+这个目录是发布包和 `moox-cli setup init --config-dir` 使用的版本化初始化种子，包含四个固定种子文件：
 
 | 文件 | 消费方 | 内容 |
 | --- | --- | --- |
 | `metadata.yaml` | `moox-cli setup init` | 业务 Space、数据源、标签、数据集与列（Storage 元数据） |
 | `collection-tasks.yaml` | Collector | 默认采集任务（含合约 1m 合成 5m 的合成任务） |
 | `factor-tasks.yaml` | `moox-cli setup start` | 默认因子定义与因子任务 |
+| `strategy-examples.yaml` | `moox-cli setup start` | 各空间默认观察示例策略与挂默认模拟组合的示例种子 |
 
 `metadata.yaml` 的 Space 包含 `stockcn`、`stockhk`、`stockus` 和 `crypto`，都是业务空间；主机快照存在 Monitor 自己的库里，Storage 没有系统空间。
 

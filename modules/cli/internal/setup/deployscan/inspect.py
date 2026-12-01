@@ -1,5 +1,5 @@
 # 只读检测一台主机上的 MooX 部署：部署根、version.json、moox-* 用户单元、部署根里的进程、归档占用、
-# 磁盘、linger 与 journald。不建目录、不改文件。参数是一个 JSON：{"root": 部署根, "sizes": 是否统计目录大小}。
+# 磁盘、linger 与 journald。不建目录、不改文件。参数是一个 JSON：{"root": 部署根, "sizes": 是否统计目录大小, "data_layouts": 有状态组件布局清单}。
 import json, os, pwd, subprocess, sys
 
 def fail(message):
@@ -58,58 +58,33 @@ def nonempty_dir(path):
     except OSError:
         return False
 
-def inspect_data_formats(root):
-    def join(*parts):
-        return os.path.join(root, *parts)
-    sqlite_files = {
-        "admin": ("data", "admin", "admin.db"),
-        "monitor": ("data", "monitor", "monitor.db"),
-        "collector": ("data", "collector", "moox_collector.db"),
-        "factor-mgr": ("data", "factor-mgr", "factor.db"),
-        "archive-mgr": ("data", "archive-mgr", "archive.db"),
-        "strategy": ("data", "strategy", "strategy.sqlite"),
-        "trade": ("data", "trade", "moox_trade.db"),
-    }
+def match_check(root, check):
+    kind = check.get("kind")
+    parts = check.get("path") or []
+    target = os.path.join(root, *parts)
+    if kind == "nonempty_file":
+        return nonempty_file(target)
+    if kind == "regular_file":
+        return exists_regular(target)
+    if kind == "nonempty_dir":
+        return nonempty_dir(target)
+    fail("unsupported data check kind: %s" % kind)
+
+def inspect_data_formats(root, layouts):
     formats = {}
-    for cid, rel in sqlite_files.items():
+    for layout in layouts:
+        cid = layout["component"]
+        checks = layout.get("checks") or []
+        format_path = layout.get("format_path") or []
         formats[cid] = {
-            "has_data": nonempty_file(join(*rel)),
-            "format_text": read_text(join("data", cid, "data-format")),
+            "has_data": any(match_check(root, check) for check in checks),
+            "format_text": read_text(os.path.join(root, *format_path)) if format_path else "",
         }
-    formats["storage-primary"] = {
-        "has_data": (
-            nonempty_file(join("data", "storage-primary", "metadata", "storage_metadata.db"))
-            or exists_regular(join("data", "storage-primary", "pebble", "storage-primary", "CURRENT"))
-            or exists_regular(join("data", "storage-primary", "pebble", "CURRENT"))
-        ),
-        "format_text": read_text(join("data", "storage-primary", "data-format")),
-    }
-    formats["storage-view"] = {
-        "has_data": nonempty_dir(join("data", "storage-view", "view-indexes")),
-        "format_text": read_text(join("data", "storage-view", "data-format")),
-    }
-    formats["eventbus"] = {
-        "has_data": nonempty_dir(join("data", "eventbus", "jetstream")),
-        "format_text": read_text(join("data", "eventbus", "data-format")),
-    }
-    formats["factor-engine"] = {
-        "has_data": (
-            exists_regular(join("data", "factor-engine", "seriesstore", "CURRENT"))
-            or exists_regular(join("data", "factor-engine", "engine", "watermarks.json"))
-            or exists_regular(join("data", "factor-engine", "engine", "param_cache.json"))
-            or exists_regular(join("data", "factor-engine", "engine", "lifecycle.json"))
-            or nonempty_dir(join("data", "factor-engine", "gap"))
-        ),
-        "format_text": read_text(join("data", "factor-engine", "data-format")),
-    }
-    formats["archive-worker"] = {
-        "has_data": nonempty_file(join("archive", ".state", "staging.db")),
-        "format_text": read_text(join("archive", ".state", "data-format")),
-    }
     return formats
 
 request = json.loads(sys.argv[1])
 root, sizes = request.get("root"), bool(request.get("sizes"))
+data_layouts = request.get("data_layouts") or []
 if not valid_root(root):
     fail("deploy root must be a clean absolute path other than /")
 report = {"root": root, "root_exists": os.path.isdir(root), "entries": [], "installed": False, "install_complete": False, "version_text": "",
@@ -126,7 +101,7 @@ if report["root_exists"]:
     report["install_complete"] = exists_regular(os.path.join(root, "install-complete.json"))
     if sizes:
         report["archive_kb"] = size_kb(os.path.join(root, "archive"))
-    report["data_formats"] = inspect_data_formats(root)
+    report["data_formats"] = inspect_data_formats(root, data_layouts)
 probe = root
 while not os.path.isdir(probe) and probe != "/":
     probe = os.path.dirname(probe)

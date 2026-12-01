@@ -16,6 +16,9 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
+	"trpc.group/trpc-go/trpc-go/codec"
 )
 
 // rpcFakeGateway 记录最后一次 Forward 并返回预置响应。
@@ -47,8 +50,26 @@ func (g *rpcFakeGateway) Forward(_ context.Context, service, method string, _ in
 	}
 	return []byte(g.response), nil
 }
-func (g *rpcFakeGateway) Invoke(_ context.Context, _, method string, _, _ any) error {
+func (g *rpcFakeGateway) Invoke(ctx context.Context, service, method string, req, rsp any) error {
 	g.invokes = append(g.invokes, method)
+	if g.response == "" && len(g.responses) == 0 {
+		return nil
+	}
+	msg, ok := req.(proto.Message)
+	if !ok {
+		return nil
+	}
+	body, err := protojson.MarshalOptions{UseProtoNames: true}.Marshal(msg)
+	if err != nil {
+		return err
+	}
+	raw, err := g.Forward(ctx, service, method, codec.SerializationTypeJSON, body)
+	if err != nil {
+		return err
+	}
+	if out, ok := rsp.(proto.Message); ok && len(raw) > 0 {
+		return (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(raw, out)
+	}
 	return nil
 }
 func (g *rpcFakeGateway) Close() error { g.closed = true; return nil }

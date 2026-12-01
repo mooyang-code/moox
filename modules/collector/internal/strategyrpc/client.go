@@ -38,7 +38,7 @@ func (c *Client) RunningAvoid(ctx context.Context, spaces []string, now time.Tim
 		enabled := true
 		var list strategypb.ListStrategyInstancesRsp
 		if err := c.invoke(ctx, spaceID, "ListStrategyInstances", &strategypb.ListStrategyInstancesReq{
-			Page: &commonpb.Page{Page: 1, Size: pageSize}, SpaceId: spaceID, Enabled: &enabled,
+			Page: &commonpb.Page{Page: 1, Size: pageSize}, Enabled: &enabled,
 		}, &list, list.GetRetInfo); err != nil {
 			return avoidwin.Spec{}, fmt.Errorf("列出空间 %s 的策略实例：%w", spaceID, err)
 		}

@@ -8,6 +8,7 @@ import (
 
 	adminschema "github.com/mooyang-code/moox/modules/admin/schema"
 	archiveschema "github.com/mooyang-code/moox/modules/archive/schema"
+	"github.com/mooyang-code/moox/modules/cli/internal/setup/deployscan"
 	collectorschema "github.com/mooyang-code/moox/modules/collector/schema"
 	factorschema "github.com/mooyang-code/moox/modules/factor/schema"
 	monitorschema "github.com/mooyang-code/moox/modules/monitor/schema"
@@ -19,31 +20,14 @@ import (
 	"github.com/mooyang-code/moox/packages/sqlitedb"
 )
 
-// statefulComponents 按固定顺序列出全部 12 个需要参与数据格式比对的有状态组件。
-// host-gateway、host-agent、egress-proxy、collector-stream 无需要保留的持久化状态，不在此列。
-var statefulComponents = []string{
-	"admin",
-	"monitor",
-	"collector",
-	"factor-mgr",
-	"archive-mgr",
-	"strategy",
-	"trade",
-	"storage-primary",
-	"storage-view",
-	"eventbus",
-	"factor-engine",
-	"archive-worker",
-}
-
 // StatefulComponents 返回全部参与数据格式比对的有状态组件 ID 列表（副本）。
 func StatefulComponents() []string {
-	return slices.Clone(statefulComponents)
+	return deployscan.StatefulComponents()
 }
 
 // IsStateful 报告组件 ID 是否参与数据格式比对。
 func IsStateful(component string) bool {
-	return slices.Contains(statefulComponents, component)
+	return slices.Contains(deployscan.StatefulComponents(), component)
 }
 
 // Inputs 是计算全部有状态组件期望格式所需的全部输入（便于单测替换单项输入验证敏感度）。
@@ -102,7 +86,7 @@ func Expected() (map[string]pkgdataformat.Record, error) {
 // ExpectedWith 按指定输入计算全部 12 个有状态组件的期望数据格式记录，口径与各组件启动时落盘完全一致。
 func ExpectedWith(in Inputs) (map[string]pkgdataformat.Record, error) {
 	lifecycleVersion := strconv.Itoa(in.LifecycleStateVersion)
-	out := make(map[string]pkgdataformat.Record, len(statefulComponents))
+	out := make(map[string]pkgdataformat.Record, len(deployscan.StatefulComponents()))
 
 	addSQLite := func(component, schemaSQL string, withLifecycle bool) error {
 		var extra map[string]string

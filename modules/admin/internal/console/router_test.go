@@ -500,7 +500,7 @@ func TestConsolePropagatesBodyDeclaredSpaceToDownstream(t *testing.T) {
 		return []byte(`{}`), nil
 	})
 	rr := httptest.NewRecorder()
-	newTestRouter(t, store, nil, gateway).buildControlRouter().ServeHTTP(rr, browserRequest(t, current, "/api/admin/strategy/ListStrategyInstances", "", []byte(`{"space_id":"space-9"}`)))
+	newTestRouter(t, store, nil, gateway).buildControlRouter().ServeHTTP(rr, browserRequest(t, current, "/api/admin/collector/GetTaskList", "", []byte(`{"space_id":"space-9"}`)))
 	require.Equal(t, http.StatusOK, rr.Code)
 	require.Equal(t, "space-9", got.SpaceID)
 }

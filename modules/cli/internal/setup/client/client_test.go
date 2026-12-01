@@ -115,23 +115,35 @@ func TestApplyReportsKeptWhenConsoleSecretDiffers(t *testing.T) {
 	assert.Equal(t, []string{"tencent_cloud"}, result.Kept)
 }
 
-func TestApplyReturnsStableSecretFreeErrors(t *testing.T) {
-	for _, tt := range []struct {
-		name string
-		body string
-		want string
-	}{
-		{name: "unexpected remote text", body: `recognizable-secret-key`, want: "setup_response_invalid"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			forwarder := &fakeForwarder{handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				_, _ = io.WriteString(w, tt.body)
-			})}
-			_, err := New(forwarder).Apply(context.Background(), clientSecrets(t))
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), tt.want)
-			assert.NotContains(t, err.Error(), "recognizable-secret-key")
-			assert.NotContains(t, err.Error(), "recognizable-admin-password")
-		})
-	}
+func TestApplyPreservesUpstreamErrorsForDiagnosis(t *testing.T) {
+	t.Run("invalid response body", func(t *testing.T) {
+		forwarder := &fakeForwarder{handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, `not-json`)
+		})}
+		_, err := New(forwarder).Apply(context.Background(), clientSecrets(t))
+		require.ErrorContains(t, err, "setup_response_invalid")
+		require.ErrorContains(t, err, "EnsureInitialSecret")
+	})
+
+	t.Run("remote ret_info message preserved", func(t *testing.T) {
+		forwarder := &fakeForwarder{handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			response, _ := protojson.Marshal(&pb.EnsureInitialSecretRsp{
+				RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_INNER_ERR, Msg: "database is locked"},
+			})
+			_, _ = w.Write(response)
+		})}
+		_, err := New(forwarder).Apply(context.Background(), clientSecrets(t))
+		require.ErrorContains(t, err, "setup_remote_failed")
+		require.ErrorContains(t, err, "database is locked")
+	})
+
+	t.Run("transport error preserved", func(t *testing.T) {
+		forwarder := &fakeForwarder{handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = io.WriteString(w, "upstream gateway timeout")
+		})}
+		_, err := New(forwarder).Apply(context.Background(), clientSecrets(t))
+		require.ErrorContains(t, err, "setup_not_reachable")
+		require.ErrorContains(t, err, "upstream gateway timeout")
+	})
 }
