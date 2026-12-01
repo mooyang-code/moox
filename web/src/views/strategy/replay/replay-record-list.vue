@@ -5,7 +5,7 @@
   </a-empty>
   <a-list v-else :data="replays" :loading="loading" :bordered="false" size="small">
     <template #item="{ item }">
-      <a-list-item :class="{ active: item.replay_id === selectedId }">
+      <a-list-item class="replay-item" :class="{ active: item.replay_id === selectedId }">
         <button
           type="button"
           class="replay-row"
@@ -92,11 +92,21 @@ const emit = defineEmits<{ select: [string]; pageChange: [number]; create: [] }>
 }
 .replay-line {
   display: block;
+  overflow-wrap: anywhere;
 }
 .replay-pager {
   margin-top: 8px;
 }
-.active {
+/* 整条可点：悬停加底色；选中的一条加底色和左侧主色竖线，和右侧详情对应 */
+.replay-item {
+  border-left: 2px solid transparent;
+  transition: background-color 0.1s;
+}
+.replay-item:hover {
+  background: var(--color-fill-1);
+}
+.replay-item.active {
+  border-left-color: rgb(var(--primary-6));
   background: var(--color-fill-2);
 }
 .muted {
