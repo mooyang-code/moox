@@ -108,7 +108,7 @@ func RunBootstrap(ctx context.Context, options BootstrapOptions) (Report, error)
 		if options.MonitorClient == nil {
 			runner.overviewErr = fmt.Errorf("Monitor 客户端不可用")
 		} else {
-			// 自检只看系统与组件级健康（mooxsys）：避免新装时未启动业务空间的标的健康或尚未闭合首根 K 线的行情探针告警误伤安装自检；
+			// 自检只看系统与组件级健康（mooxsys）：避免新装时未启动业务空间的标的健康或尚未闭合首根 K 线的 K 线结果告警误伤安装自检；
 			// 业务空间的数据链路验证由后续的 setup verify 负责。
 			runner.overview, runner.overviewErr = options.MonitorClient.GetHealthOverview(ctx, events.SystemSpaceID)
 			if runner.overviewErr == nil && runner.overview == nil {

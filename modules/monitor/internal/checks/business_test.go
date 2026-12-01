@@ -990,18 +990,18 @@ func TestBusinessFreshnessSkipsKlineChecksWhileCollectorHalted(t *testing.T) {
 
 	for _, stage := range []string{"paused", "resuming"} {
 		report(stage)
-		services, err := builder.Services(t.Context(), now)
+		overview, err := builder.Build(t.Context(), "crypto")
 		require.NoError(t, err)
-		require.True(t, CollectorHalted(services), stage)
+		require.True(t, CollectorHalted(overview.Services), stage)
 		require.NoError(t, run(t.Context()))
 		_, judged := latestResult(t, repos, "crypto", id)
 		require.False(t, judged, "Collector %s 时不评估 K 线结果", stage)
 	}
 
 	report("running")
-	services, err := builder.Services(t.Context(), now)
+	overview, err := builder.Build(t.Context(), "crypto")
 	require.NoError(t, err)
-	require.False(t, CollectorHalted(services))
+	require.False(t, CollectorHalted(overview.Services))
 	require.NoError(t, run(t.Context()))
 	result, judged := latestResult(t, repos, "crypto", id)
 	require.True(t, judged)
