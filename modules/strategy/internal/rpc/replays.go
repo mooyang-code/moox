@@ -14,7 +14,6 @@ import (
 	"github.com/mooyang-code/moox/modules/strategy/internal/replay"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	strategypb "github.com/mooyang-code/moox/modules/strategy/proto/strategygen"
-	"github.com/mooyang-code/moox/packages/commonpb"
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/period"
 )
@@ -312,28 +311,13 @@ func (s *Service) scopedReplay(ctx context.Context, replayID string) (store.Repl
 	return replay, nil
 }
 
-// badRequestError 标记请求本身的问题（缺少空间或 ID、回放不在当前空间）。
-type badRequestError struct{ error }
-
-func (e *badRequestError) Unwrap() error { return e.error }
-
-// replayLookupError 把读取回放的错误映射为返回码：请求本身的问题 → 参数无效；回放不存在 → NOT_FOUND；
-// 其余（存储错误）→ 内部错误，而不是笼统地当作参数无效。
-func replayLookupError(err error) *commonpb.RetInfo {
-	var bad *badRequestError
-	if errors.As(err, &bad) {
-		return invalid(err)
-	}
-	return failure(err)
-}
-
 func (s *Service) GetReplay(ctx context.Context, req *strategypb.GetReplayReq) (*strategypb.GetReplayRsp, error) {
 	if err := s.ready(); err != nil {
 		return &strategypb.GetReplayRsp{RetInfo: failure(err)}, nil
 	}
 	replay, err := s.scopedReplay(ctx, req.GetReplayId())
 	if err != nil {
-		return &strategypb.GetReplayRsp{RetInfo: replayLookupError(err)}, nil
+		return &strategypb.GetReplayRsp{RetInfo: lookupError(err)}, nil
 	}
 	return &strategypb.GetReplayRsp{RetInfo: success(), Replay: replayProto(replay)}, nil
 }
@@ -365,7 +349,7 @@ func (s *Service) ListReplayBars(ctx context.Context, req *strategypb.ListReplay
 	}
 	replay, err := s.scopedReplay(ctx, req.GetReplayId())
 	if err != nil {
-		return &strategypb.ListReplayBarsRsp{RetInfo: replayLookupError(err)}, nil
+		return &strategypb.ListReplayBarsRsp{RetInfo: lookupError(err)}, nil
 	}
 	// 完整记录含目标与持仓 JSON，每页最多 100 根，避免报文超过网关的大小上限；brief 只有曲线与摘要字段，每页最多 5000 根。
 	page, size := pageValues(req.GetPage())
@@ -394,7 +378,7 @@ func (s *Service) ListReplayInstrumentEvents(ctx context.Context, req *strategyp
 	}
 	replay, err := s.scopedReplay(ctx, req.GetReplayId())
 	if err != nil {
-		return &strategypb.ListReplayInstrumentEventsRsp{RetInfo: replayLookupError(err)}, nil
+		return &strategypb.ListReplayInstrumentEventsRsp{RetInfo: lookupError(err)}, nil
 	}
 	instrumentID := strings.TrimSpace(req.GetInstrumentId())
 	if instrumentID == "" {
@@ -454,7 +438,7 @@ func (s *Service) CancelReplay(ctx context.Context, req *strategypb.CancelReplay
 	}
 	replay, err := s.scopedReplay(ctx, req.GetReplayId())
 	if err != nil {
-		return &strategypb.CancelReplayRsp{RetInfo: replayLookupError(err)}, nil
+		return &strategypb.CancelReplayRsp{RetInfo: lookupError(err)}, nil
 	}
 	if err := s.Store.CancelReplay(ctx, replay.ReplayID, s.nowTime()); err != nil {
 		if errors.Is(err, store.ErrNotFound) {

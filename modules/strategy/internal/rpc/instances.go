@@ -67,8 +67,11 @@ func (s *Service) CreateStrategyInstance(ctx context.Context, req *strategypb.Cr
 		return &strategypb.CreateStrategyInstanceRsp{RetInfo: failure(err)}, nil
 	}
 	def, err := s.Store.GetDefinition(ctx, instance.StrategyID)
-	if err != nil || def.DeletedAt != nil {
+	if errors.Is(err, store.ErrNotFound) || (err == nil && def.DeletedAt != nil) {
 		return &strategypb.CreateStrategyInstanceRsp{RetInfo: invalid(fmt.Errorf("策略定义 %s 不存在", instance.StrategyID))}, nil
+	}
+	if err != nil {
+		return &strategypb.CreateStrategyInstanceRsp{RetInfo: failure(err)}, nil
 	}
 	// 创建时就按任务源数据集核对“市场 → 任务”：调参的实例启用时会把任务永久占住，填错了实例启用不了又删不掉。
 	if s.Resolver == nil {
@@ -86,7 +89,7 @@ func (s *Service) CreateStrategyInstance(ctx context.Context, req *strategypb.Cr
 		if existing, getErr := s.Store.GetInstance(ctx, instanceID); getErr == nil {
 			return createRetryResponse(existing, instance, v.GetEnabled()), nil
 		}
-		return &strategypb.CreateStrategyInstanceRsp{RetInfo: invalid(fmt.Errorf("创建实例失败：%w", err))}, nil
+		return &strategypb.CreateStrategyInstanceRsp{RetInfo: writeError(fmt.Errorf("创建实例失败：%w", err))}, nil
 	}
 	// 创建已持久化；之后的启用失败也要返回实例身份，并在报错里说明“已创建但未启用”和下一步命令：
 	// 调用方（strategy instance create --enable）只看到一个失败，不说明的话会以为没建成、换个参数再 create 一次。
@@ -162,13 +165,15 @@ func (s *Service) UpdateStrategyInstance(ctx context.Context, req *strategypb.Up
 	if current.Enabled {
 		return &strategypb.UpdateStrategyInstanceRsp{RetInfo: invalid(errors.New("实例必须先停用才能修改"))}, nil
 	}
-	if def, err := s.Store.GetDefinition(ctx, updated.StrategyID); err != nil || def.DeletedAt != nil {
+	if def, err := s.Store.GetDefinition(ctx, updated.StrategyID); errors.Is(err, store.ErrNotFound) || (err == nil && def.DeletedAt != nil) {
 		return &strategypb.UpdateStrategyInstanceRsp{RetInfo: invalid(fmt.Errorf("策略定义 %s 不存在", updated.StrategyID))}, nil
+	} else if err != nil {
+		return &strategypb.UpdateStrategyInstanceRsp{RetInfo: failure(err)}, nil
 	}
 	updated.LogicalAccountID = optionalString(v.GetLogicalAccountId())
 	updated.UpdatedAt = s.nowTime()
 	if err := s.Store.UpdateInstance(ctx, updated); err != nil {
-		return &strategypb.UpdateStrategyInstanceRsp{RetInfo: invalid(err)}, nil
+		return &strategypb.UpdateStrategyInstanceRsp{RetInfo: writeError(err)}, nil
 	}
 	reloaded, err := s.Store.GetInstance(ctx, updated.InstanceID)
 	if err != nil {

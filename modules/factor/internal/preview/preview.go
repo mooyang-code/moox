@@ -148,10 +148,24 @@ func (s *Service) Preview(ctx context.Context, req Request) (Result, error) {
 	for _, column := range columns {
 		available[column] = true
 	}
+	readColumns := make([]string, 0, len(factor.InputColumns))
 	for _, column := range factor.InputColumns {
+		if column == domain.FilledColumn {
+			continue
+		}
 		if !available[column] {
 			return Result{}, fmt.Errorf("源数据集没有输入列 %s", column)
 		}
+		readColumns = append(readColumns, column)
+	}
+	// 只引用虚拟列（如 is_filled）时 Storage ReadWindow 仍需至少一个源列以读出时间轴。
+	if len(readColumns) == 0 {
+		if len(columns) == 0 {
+			return Result{}, errors.New("源数据集没有可读取的列")
+		}
+		sortedColumns := append([]string(nil), columns...)
+		sort.Strings(sortedColumns)
+		readColumns = []string{sortedColumns[0]}
 	}
 	universe, err := s.universe(ctx, set)
 	if err != nil {
@@ -195,10 +209,10 @@ func (s *Service) Preview(ctx context.Context, req Request) (Result, error) {
 	plan := pipeline.Plan{
 		Mode: pipeline.ModeRecalc, Set: set, Members: []domain.MemberDef{member}, Params: params,
 		TargetStart: end.Add(-time.Duration(periods) * duration), TargetEnd: end,
-		Expected: computed, Available: computed, CarryColumns: factor.InputColumns,
+		Expected: computed, Available: computed, CarryColumns: readColumns,
 	}
 	// 先按本期标的数做一次内存预检：本期标的就装不下时不必再探测历史标的。
-	if err := pipeline.CheckChunkMemory([]domain.MemberDef{member}, len(computed), periods, len(factor.InputColumns), MaxMemory); err != nil {
+	if err := pipeline.CheckChunkMemory([]domain.MemberDef{member}, len(computed), periods, len(readColumns), MaxMemory); err != nil {
 		return Result{}, fmt.Errorf("试算范围太大，请减少期数或标的：%w", err)
 	}
 	// observed：历史截面还要用源数据集登记过、但不在册的标的（含已下架的），口径见模块文档“试算是近似口径”。
@@ -217,7 +231,7 @@ func (s *Service) Preview(ctx context.Context, req Request) (Result, error) {
 		return Result{}, fmt.Errorf("截面因子试算最多支持 %d 个标的，任务有 %d 个、历史截面另有 %d 个", MaxUniverse, len(computed), len(history))
 	}
 	// 读取之前按标的数（含历史截面的标的）估算峰值内存，超限直接拒绝，避免长窗口 × 大全集的试算耗尽管理端内存。
-	if err := pipeline.CheckChunkMemory([]domain.MemberDef{member}, len(computed)+len(history), periods, len(factor.InputColumns), MaxMemory); err != nil {
+	if err := pipeline.CheckChunkMemory([]domain.MemberDef{member}, len(computed)+len(history), periods, len(readColumns), MaxMemory); err != nil {
 		return Result{}, fmt.Errorf("试算范围太大，请减少期数或标的：%w", err)
 	}
 	// 试算按标的选范围：读入之后把期望序列补成“标的 × 读到的 series_tag”。

@@ -24,6 +24,29 @@ var ErrNotFound = gorm.ErrRecordNotFound
 // ErrDefinitionExists 表示要新建的策略定义 ID 已被一个未删除的定义占用。
 var ErrDefinitionExists = errors.New("策略定义已存在")
 
+// ErrInvalid 表示写库前的业务校验或前置条件不满足（例如参数越界、定义仍被引用、实例未停用）。
+// RPC 层据此把它与底层 SQLite 故障区分开：前者返回 INVALID_PARAM，后者返回 INNER_ERR。
+var ErrInvalid = errors.New("请求参数或前置条件无效")
+
+type invalidError struct{ err error }
+
+func (e invalidError) Error() string { return e.err.Error() }
+func (e invalidError) Unwrap() error { return e.err }
+func (e invalidError) Is(target error) bool {
+	return target == ErrInvalid
+}
+
+func invalidErr(err error) error {
+	if err == nil || errors.Is(err, ErrInvalid) {
+		return err
+	}
+	return invalidError{err: err}
+}
+
+func invalidErrf(format string, args ...any) error {
+	return invalidError{err: fmt.Errorf(format, args...)}
+}
+
 // sqliteConstraint 是 SQLite 约束错误的主错误码。
 const sqliteConstraint = 19
 

@@ -222,3 +222,78 @@ func TestSourceWithPreviousBarKeepsAdjacentCheck(t *testing.T) {
 		t.Fatalf("第二根应照常求值（相邻记录可信）：%+v", result)
 	}
 }
+
+// 双市场附加来源的 sweepStale：对齐 bar 上 daily:spot 与 daily:swap 都缺失时，即便 daily:spot 尚未推进，
+// 只要 daily:swap 已经到达更晚一根日线，也不应因提前 break 而漏判 moved，必须把对齐 bar 补记为 skipped(market_missing) 且来源名不重复。
+func TestSourceSweepStaleDualMarketAdvancesWhenSecondMarketMoves(t *testing.T) {
+	dualSourceDSL := `name: dual_source_demo
+bar: 1h
+market: {select: both, prefer: swap}
+sources:
+  daily: {bar: 1d}
+rules:
+  - id: r
+    type: rank
+    filter: "daily.g > 0"
+    score: "m"
+    select: {top: 1}
+    weight: {total: 1}
+portfolio:
+  max_missing: 1
+`
+	const (
+		dailySpotView = "dataset_factor_d_spot"
+		dailySwapView = "dataset_factor_d_swap"
+	)
+	resolved := input.Resolved{
+		Market: dsl.Market{Select: dsl.MarketBoth, Prefer: dsl.MarketSwap},
+		Tasks: map[string]input.TaskBinding{
+			"spot": {FactorTaskID: "ftask_a", DatasetID: spotView},
+			"swap": {FactorTaskID: "ftask_b", DatasetID: swapView},
+		},
+		Bar:         "1h",
+		Calendar:    period.DefaultCalendar,
+		Columns:     map[string]input.ColumnBinding{"m": {Source: input.SourceFactor, Member: "f", FactorID: "f", DefinitionHash: "h1"}},
+		Factors:     map[string]string{"f": "h1|fixed"},
+		ViewColumns: []string{"close", "m"},
+		Sources: map[string]input.SourceBinding{
+			"daily": {
+				Bar:      "1d",
+				Calendar: period.DefaultCalendar,
+				Tasks: map[string]input.TaskBinding{
+					"spot": {FactorTaskID: "ftask_d_spot", DatasetID: dailySpotView},
+					"swap": {FactorTaskID: "ftask_d_swap", DatasetID: dailySwapView},
+				},
+				Columns:     map[string]input.ColumnBinding{"g": {Source: input.SourceFactor, Member: "g", FactorID: "g", DefinitionHash: "h2"}},
+				Factors:     map[string]string{"g": "h2|fixed"},
+				ViewColumns: []string{"close", "g"},
+			},
+		},
+	}
+	h := newHarnessWith(t, dualSourceDSL, nil, resolved)
+	h.frame(alignedBar, map[string]map[string]float64{"A": {"m": 3, "daily.g": 1}, "B": {"m": 1, "daily.g": 1}})
+
+	// 对齐 bar 上主帧双市场都到齐，但 daily:spot 与 daily:swap 均未到。
+	h.atBar(alignedBar)
+	expectAck(t, h.deliverView(spotView, alignedBar))
+	expectAck(t, h.deliverView(swapView, alignedBar))
+	h.noResultAt(alignedBar)
+
+	// 下一日线的 daily:swap 到达（barStart = bar0 + 24h，收盘时刻晚于 alignedBar），而 daily:spot 仍停滞；
+	// 随后下一根主帧仅单边 spot 到达（complete=false），触发 sweepStale 时全靠检测到 daily:swap 已推进来补记 alignedBar。
+	h.now = bar0.Add(48*time.Hour + time.Minute)
+	msg, payload := h.event(0, map[string]string{"g": "h2"}, "complete")
+	payload.DatasetId, payload.Frequency, payload.PeriodTime = dailySwapView, "1d", bar0.Add(24*time.Hour).Unix()
+	msg.EventId = "daily-swap-next"
+	expectAck(t, h.handler.Handle(context.Background(), msg, payload))
+	expectAck(t, h.deliverView(spotView, alignedBar+1))
+
+	skipped := h.resultAt(alignedBar)
+	if skipped.Status != store.StatusSkipped || skipped.SkipReason != store.SkipMarketMissing {
+		t.Fatalf("第二个市场附加来源推进后应把对齐 bar 补记为 market_missing：%+v", skipped)
+	}
+	detail := string(skipped.InputJSON)
+	if strings.Count(detail, "daily") != 1 || !strings.Contains(detail, "附加来源（daily）的数据未到") {
+		t.Fatalf("缺失来源说明应只出现一次 daily：%s", detail)
+	}
+}

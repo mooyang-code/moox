@@ -126,3 +126,24 @@ func TestObserverDoesNotTreatMarketFailedAsAccumulating(t *testing.T) {
 	require.Zero(t, counterByLabel(t, registry, "moox_strategy_dataset_runs_total", "partial"), "不归入积累中")
 	require.Zero(t, counterByLabel(t, registry, "moox_strategy_runs_total", "error"), "数据类原因，不计模块失败")
 }
+
+// 实例停用后刷新观察器时，同步清理 accumulatingSince 中的残留条目。
+func TestObserverClearsAccumulatingSinceWhenInstanceDisabled(t *testing.T) {
+	repo := openStore(t)
+	seedEnabled(t, repo, "i1", nil, resolvedJSON)
+	registry := prometheus.NewRegistry()
+	observer, err := newInstanceObserver(repo, registry, t.Logf)
+	require.NoError(t, err)
+	require.NoError(t, observer.refresh(context.Background()))
+	instance, err := repo.GetInstance(context.Background(), "i1")
+	require.NoError(t, err)
+	now := time.Date(2026, 10, 14, 12, 0, 0, 0, time.UTC)
+	observer.now = func() time.Time { return now }
+
+	observer.ObservePeriod(context.Background(), instance, "1h", now.Add(-time.Hour), now, store.StatusSkipped, "history_insufficient")
+	require.Contains(t, observer.accumulatingSince, "i1")
+
+	require.NoError(t, repo.DisableInstance(context.Background(), "i1", *instance.SessionID, now))
+	require.NoError(t, observer.refresh(context.Background()))
+	require.NotContains(t, observer.accumulatingSince, "i1", "停用实例后应清理 accumulatingSince")
+}
