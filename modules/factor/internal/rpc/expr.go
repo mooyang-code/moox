@@ -92,7 +92,7 @@ func (s *Service) PreviewFactor(ctx context.Context, req *factorpb.PreviewFactor
 		return &factorpb.PreviewFactorRsp{RetInfo: inner(errors.New("试算未启用"))}, nil
 	}
 	if err := s.checkTaskSpace(ctx, req.GetTaskId()); err != nil {
-		return &factorpb.PreviewFactorRsp{RetInfo: invalid(err)}, nil
+		return &factorpb.PreviewFactorRsp{RetInfo: mapErr(err)}, nil
 	}
 	udfs, err := s.draftUDFs(ctx, req.GetSpec(), req.GetUdfVersions())
 	if err != nil {
@@ -102,9 +102,9 @@ func (s *Service) PreviewFactor(ctx context.Context, req *factorpb.PreviewFactor
 	if err != nil {
 		return &factorpb.PreviewFactorRsp{RetInfo: invalid(fmt.Errorf("定义不合法：%w", err))}, nil
 	}
-	set, _, err := s.catalog.GetTask(ctx, req.GetTaskId())
+	set, err := s.catalog.GetTaskMeta(ctx, req.GetTaskId())
 	if err != nil {
-		return &factorpb.PreviewFactorRsp{RetInfo: invalid(err)}, nil
+		return &factorpb.PreviewFactorRsp{RetInfo: mapErr(err)}, nil
 	}
 	result, err := s.previewer.Preview(ctx, preview.Request{
 		Set: set, Factor: def, Subjects: factorwire.CloneStrings(req.GetSubjects()), Periods: int(req.GetPeriods()),

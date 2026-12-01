@@ -400,9 +400,6 @@ func (m *PlanManager) sync(ctx context.Context) {
 	if m.disabled == nil {
 		m.disabled = map[string]bool{}
 	}
-	for space := range wanted {
-		delete(m.disabled, space)
-	}
 	for space, worker := range m.workers {
 		select {
 		case <-worker.done:
@@ -419,6 +416,10 @@ func (m *PlanManager) sync(ctx context.Context) {
 			default:
 			}
 		}
+	}
+	// 必须在收割旧 worker 之后再清除 wanted 空间的 disabled 标记，避免刚恢复的空间被刚退出的旧停用 worker 重新标成 disabled。
+	for space := range wanted {
+		delete(m.disabled, space)
 	}
 	start := func(space string, stopping bool) {
 		if _, running := m.workers[space]; running {

@@ -17,6 +17,7 @@ import (
 	"github.com/mooyang-code/moox/packages/avoidwin"
 	"github.com/mooyang-code/moox/packages/commonpb"
 	"github.com/mooyang-code/moox/packages/factorexpr"
+	"github.com/mooyang-code/moox/packages/spacecontext"
 	"gorm.io/gorm"
 )
 
@@ -27,6 +28,7 @@ type CatalogAPI interface {
 	CreateTask(ctx context.Context, in domain.FactorTask) (domain.FactorTask, error)
 	SetTaskStatus(ctx context.Context, taskID, status string) (domain.FactorTask, error)
 	DeleteTask(ctx context.Context, taskID string, purge bool) error
+	GetTaskMeta(ctx context.Context, taskID string) (domain.FactorTask, error)
 	GetTask(ctx context.Context, taskID string) (domain.FactorTask, []domain.TaskMember, error)
 	ListTasks(ctx context.Context, spaceID string) ([]domain.FactorTask, error)
 	CreateFactor(ctx context.Context, in domain.FactorDef) (domain.FactorDef, error)
@@ -109,7 +111,7 @@ func (s *Service) CreateFactorTask(ctx context.Context, req *factorpb.CreateFact
 	if err != nil {
 		return &factorpb.CreateFactorTaskRsp{RetInfo: invalid(err)}, nil
 	}
-	if space, scoped, err := callerSpace(ctx); err != nil || scoped && in.SpaceID != space {
+	if space, scoped, err := spacecontext.CallerSpace(ctx); err != nil || scoped && in.SpaceID != space {
 		if err == nil {
 			err = fmt.Errorf("factor task space %q does not match the request space %q", in.SpaceID, space)
 		}
@@ -117,7 +119,7 @@ func (s *Service) CreateFactorTask(ctx context.Context, req *factorpb.CreateFact
 	}
 	set, err := s.catalog.CreateTask(ctx, in)
 	if err != nil {
-		return &factorpb.CreateFactorTaskRsp{RetInfo: inner(err)}, nil
+		return &factorpb.CreateFactorTaskRsp{RetInfo: mapErr(err)}, nil
 	}
 	return &factorpb.CreateFactorTaskRsp{RetInfo: success(), FactorTask: factorwire.SetToPB(set)}, nil
 }
@@ -127,7 +129,7 @@ func (s *Service) SetFactorTaskStatus(ctx context.Context, req *factorpb.SetFact
 		return &factorpb.SetFactorTaskStatusRsp{RetInfo: invalid(fmt.Errorf("task_id is required"))}, nil
 	}
 	if err := s.checkTaskSpace(ctx, req.GetTaskId()); err != nil {
-		return &factorpb.SetFactorTaskStatusRsp{RetInfo: invalid(err)}, nil
+		return &factorpb.SetFactorTaskStatusRsp{RetInfo: mapErr(err)}, nil
 	}
 	status := req.GetStatus()
 	if status != domain.TaskStatusEnabled && status != domain.TaskStatusDisabled {
@@ -135,7 +137,7 @@ func (s *Service) SetFactorTaskStatus(ctx context.Context, req *factorpb.SetFact
 	}
 	set, err := s.catalog.SetTaskStatus(ctx, req.GetTaskId(), status)
 	if err != nil {
-		return &factorpb.SetFactorTaskStatusRsp{RetInfo: inner(err)}, nil
+		return &factorpb.SetFactorTaskStatusRsp{RetInfo: mapErr(err)}, nil
 	}
 	return &factorpb.SetFactorTaskStatusRsp{RetInfo: success(), FactorTask: factorwire.SetToPB(set)}, nil
 }
@@ -145,11 +147,11 @@ func (s *Service) BindFactorTask(ctx context.Context, req *factorpb.BindFactorTa
 		return &factorpb.BindFactorTaskRsp{RetInfo: invalid(fmt.Errorf("task_id and instance_id are required"))}, nil
 	}
 	if err := s.checkTaskSpace(ctx, req.GetTaskId()); err != nil {
-		return &factorpb.BindFactorTaskRsp{RetInfo: invalid(err)}, nil
+		return &factorpb.BindFactorTaskRsp{RetInfo: mapErr(err)}, nil
 	}
 	task, err := s.catalog.BindTask(ctx, req.GetTaskId(), req.GetInstanceId())
 	if err != nil {
-		return &factorpb.BindFactorTaskRsp{RetInfo: inner(err)}, nil
+		return &factorpb.BindFactorTaskRsp{RetInfo: mapErr(err)}, nil
 	}
 	return &factorpb.BindFactorTaskRsp{RetInfo: success(), FactorTask: factorwire.SetToPB(task)}, nil
 }
@@ -159,10 +161,10 @@ func (s *Service) DeleteFactorTask(ctx context.Context, req *factorpb.DeleteFact
 		return &factorpb.DeleteFactorTaskRsp{RetInfo: invalid(fmt.Errorf("task_id is required"))}, nil
 	}
 	if err := s.checkTaskSpace(ctx, req.GetTaskId()); err != nil {
-		return &factorpb.DeleteFactorTaskRsp{RetInfo: invalid(err)}, nil
+		return &factorpb.DeleteFactorTaskRsp{RetInfo: mapErr(err)}, nil
 	}
 	if err := s.catalog.DeleteTask(ctx, req.GetTaskId(), req.GetPurge()); err != nil {
-		return &factorpb.DeleteFactorTaskRsp{RetInfo: inner(err)}, nil
+		return &factorpb.DeleteFactorTaskRsp{RetInfo: mapErr(err)}, nil
 	}
 	return &factorpb.DeleteFactorTaskRsp{RetInfo: success()}, nil
 }
@@ -173,13 +175,13 @@ func (s *Service) DeleteBoundTask(ctx context.Context, req *factorpb.DeleteBound
 		return &factorpb.DeleteBoundTaskRsp{RetInfo: invalid(fmt.Errorf("task_id 和 bound_instance_id 不能为空"))}, nil
 	}
 	// 空间核对要先读到任务：已经删掉的任务直接算成功。
-	if _, _, err := s.catalog.GetTask(ctx, req.GetTaskId()); errors.Is(err, gorm.ErrRecordNotFound) {
+	if _, err := s.catalog.GetTaskMeta(ctx, req.GetTaskId()); errors.Is(err, gorm.ErrRecordNotFound) {
 		return &factorpb.DeleteBoundTaskRsp{RetInfo: success()}, nil
 	} else if err != nil {
-		return &factorpb.DeleteBoundTaskRsp{RetInfo: inner(err)}, nil
+		return &factorpb.DeleteBoundTaskRsp{RetInfo: mapErr(err)}, nil
 	}
 	if err := s.checkTaskSpace(ctx, req.GetTaskId()); err != nil {
-		return &factorpb.DeleteBoundTaskRsp{RetInfo: invalid(err)}, nil
+		return &factorpb.DeleteBoundTaskRsp{RetInfo: mapErr(err)}, nil
 	}
 	run := s.catalog.DeleteBoundTask
 	if req.GetCheckOnly() {
@@ -189,7 +191,7 @@ func (s *Service) DeleteBoundTask(ctx context.Context, req *factorpb.DeleteBound
 		if errors.Is(err, store.ErrConflict) {
 			return &factorpb.DeleteBoundTaskRsp{RetInfo: invalid(err)}, nil
 		}
-		return &factorpb.DeleteBoundTaskRsp{RetInfo: inner(err)}, nil
+		return &factorpb.DeleteBoundTaskRsp{RetInfo: mapErr(err)}, nil
 	}
 	return &factorpb.DeleteBoundTaskRsp{RetInfo: success()}, nil
 }
@@ -204,10 +206,10 @@ func (s *Service) GetFactorTask(ctx context.Context, req *factorpb.GetFactorTask
 		return &factorpb.GetFactorTaskRsp{RetInfo: notFound(fmt.Errorf("因子任务 %s 不存在", strings.TrimSpace(req.GetTaskId())))}, nil
 	}
 	if err != nil {
-		return &factorpb.GetFactorTaskRsp{RetInfo: inner(err)}, nil
+		return &factorpb.GetFactorTaskRsp{RetInfo: mapErr(err)}, nil
 	}
 	if err := s.checkTaskSpace(ctx, req.GetTaskId()); err != nil {
-		return &factorpb.GetFactorTaskRsp{RetInfo: invalid(err)}, nil
+		return &factorpb.GetFactorTaskRsp{RetInfo: mapErr(err)}, nil
 	}
 	summary := s.latestRun(set.TaskID)
 	return &factorpb.GetFactorTaskRsp{
@@ -216,7 +218,7 @@ func (s *Service) GetFactorTask(ctx context.Context, req *factorpb.GetFactorTask
 }
 
 func (s *Service) ListFactorTasks(ctx context.Context, req *factorpb.ListFactorTasksReq) (*factorpb.ListFactorTasksRsp, error) {
-	headerSpace, scoped, scopeErr := callerSpace(ctx)
+	headerSpace, scoped, scopeErr := spacecontext.CallerSpace(ctx)
 	if scopeErr != nil {
 		return &factorpb.ListFactorTasksRsp{RetInfo: invalid(scopeErr)}, nil
 	}
@@ -233,7 +235,7 @@ func (s *Service) ListFactorTasks(ctx context.Context, req *factorpb.ListFactorT
 	}
 	sets, err := s.catalog.ListTasks(ctx, filterSpace)
 	if err != nil {
-		return &factorpb.ListFactorTasksRsp{RetInfo: inner(err)}, nil
+		return &factorpb.ListFactorTasksRsp{RetInfo: mapErr(err)}, nil
 	}
 	filtered := make([]domain.FactorTask, 0, len(sets))
 	for _, set := range sets {
@@ -250,7 +252,7 @@ func (s *Service) ListFactorTasks(ctx context.Context, req *factorpb.ListFactorT
 	for _, set := range items {
 		_, members, err := s.catalog.GetTask(ctx, set.TaskID)
 		if err != nil {
-			return &factorpb.ListFactorTasksRsp{RetInfo: inner(err)}, nil
+			return &factorpb.ListFactorTasksRsp{RetInfo: mapErr(err)}, nil
 		}
 		summary := s.latestRun(set.TaskID)
 		infos = append(infos, &factorpb.FactorTaskInfo{FactorTask: factorwire.SetToPB(set), Members: membersToPB(members), LastRun: taskRunSummaryToPBIfPresent(summary)})
@@ -271,7 +273,7 @@ func (s *Service) CreateFactor(ctx context.Context, req *factorpb.CreateFactorRe
 	}
 	created, err := s.catalog.CreateFactor(ctx, factor)
 	if err != nil {
-		return &factorpb.CreateFactorRsp{RetInfo: inner(err)}, nil
+		return &factorpb.CreateFactorRsp{RetInfo: mapErr(err)}, nil
 	}
 	return &factorpb.CreateFactorRsp{RetInfo: success(), Factor: factorwire.DefToPB(created)}, nil
 }
@@ -287,7 +289,7 @@ func (s *Service) ImportFactorCatalog(ctx context.Context, req *factorpb.ImportF
 	}
 	imported, err := s.catalog.ImportCatalog(ctx, files)
 	if err != nil {
-		return &factorpb.ImportFactorCatalogRsp{RetInfo: inner(err)}, nil
+		return &factorpb.ImportFactorCatalogRsp{RetInfo: mapErr(err)}, nil
 	}
 	out := make([]*factorpb.FactorDef, 0, len(imported))
 	for _, factor := range imported {
@@ -301,13 +303,13 @@ func (s *Service) PurgeResultDataset(ctx context.Context, req *factorpb.PurgeRes
 	if strings.TrimSpace(req.GetSpaceId()) == "" || strings.TrimSpace(req.GetDatasetId()) == "" {
 		return &factorpb.PurgeResultDatasetRsp{RetInfo: invalid(fmt.Errorf("space_id 和 dataset_id 不能为空"))}, nil
 	}
-	if space, scoped, err := callerSpace(ctx); err != nil {
+	if space, scoped, err := spacecontext.CallerSpace(ctx); err != nil {
 		return &factorpb.PurgeResultDatasetRsp{RetInfo: invalid(err)}, nil
 	} else if scoped && space != strings.TrimSpace(req.GetSpaceId()) {
 		return &factorpb.PurgeResultDatasetRsp{RetInfo: invalid(fmt.Errorf("数据集不属于空间 %q", space))}, nil
 	}
 	if err := s.catalog.PurgeResultDataset(ctx, req.GetSpaceId(), req.GetDatasetId()); err != nil {
-		return &factorpb.PurgeResultDatasetRsp{RetInfo: inner(err)}, nil
+		return &factorpb.PurgeResultDatasetRsp{RetInfo: mapErr(err)}, nil
 	}
 	return &factorpb.PurgeResultDatasetRsp{RetInfo: success()}, nil
 }
@@ -325,7 +327,7 @@ func (s *Service) UpdateFactor(ctx context.Context, req *factorpb.UpdateFactorRe
 	}
 	updated, err := s.catalog.UpdateFactor(ctx, factor)
 	if err != nil {
-		return &factorpb.UpdateFactorRsp{RetInfo: inner(err)}, nil
+		return &factorpb.UpdateFactorRsp{RetInfo: mapErr(err)}, nil
 	}
 	return &factorpb.UpdateFactorRsp{RetInfo: success(), Factor: factorwire.DefToPB(updated)}, nil
 }
@@ -335,7 +337,7 @@ func (s *Service) AddTaskMember(ctx context.Context, req *factorpb.AddTaskMember
 		return &factorpb.AddTaskMemberRsp{RetInfo: invalid(fmt.Errorf("task_id and factor_id are required"))}, nil
 	}
 	if err := s.checkTaskSpace(ctx, req.GetTaskId()); err != nil {
-		return &factorpb.AddTaskMemberRsp{RetInfo: invalid(err)}, nil
+		return &factorpb.AddTaskMemberRsp{RetInfo: mapErr(err)}, nil
 	}
 	status := strings.TrimSpace(req.GetStatus())
 	if status != "" && status != domain.MemberStatusDisabled && status != domain.MemberStatusEnabled {
@@ -343,7 +345,7 @@ func (s *Service) AddTaskMember(ctx context.Context, req *factorpb.AddTaskMember
 	}
 	member, err := s.catalog.AddTaskMember(ctx, req.GetTaskId(), req.GetFactorId(), req.GetKind(), factorwire.CloneParams(req.GetParams()), status)
 	if err != nil {
-		return &factorpb.AddTaskMemberRsp{RetInfo: inner(err)}, nil
+		return &factorpb.AddTaskMemberRsp{RetInfo: mapErr(err)}, nil
 	}
 	return &factorpb.AddTaskMemberRsp{RetInfo: success(), Member: memberToPB(member, false)}, nil
 }
@@ -353,10 +355,10 @@ func (s *Service) RemoveTaskMember(ctx context.Context, req *factorpb.RemoveTask
 		return &factorpb.RemoveTaskMemberRsp{RetInfo: invalid(fmt.Errorf("task_id and member_key are required"))}, nil
 	}
 	if err := s.checkTaskSpace(ctx, req.GetTaskId()); err != nil {
-		return &factorpb.RemoveTaskMemberRsp{RetInfo: invalid(err)}, nil
+		return &factorpb.RemoveTaskMemberRsp{RetInfo: mapErr(err)}, nil
 	}
 	if err := s.catalog.RemoveTaskMember(ctx, req.GetTaskId(), req.GetMemberKey()); err != nil {
-		return &factorpb.RemoveTaskMemberRsp{RetInfo: inner(err)}, nil
+		return &factorpb.RemoveTaskMemberRsp{RetInfo: mapErr(err)}, nil
 	}
 	return &factorpb.RemoveTaskMemberRsp{RetInfo: success()}, nil
 }
@@ -366,7 +368,7 @@ func (s *Service) SetTaskMemberStatus(ctx context.Context, req *factorpb.SetTask
 		return &factorpb.SetTaskMemberStatusRsp{RetInfo: invalid(fmt.Errorf("task_id and member_key are required"))}, nil
 	}
 	if err := s.checkTaskSpace(ctx, req.GetTaskId()); err != nil {
-		return &factorpb.SetTaskMemberStatusRsp{RetInfo: invalid(err)}, nil
+		return &factorpb.SetTaskMemberStatusRsp{RetInfo: mapErr(err)}, nil
 	}
 	status := req.GetStatus()
 	if status != domain.MemberStatusEnabled && status != domain.MemberStatusDisabled {
@@ -374,7 +376,7 @@ func (s *Service) SetTaskMemberStatus(ctx context.Context, req *factorpb.SetTask
 	}
 	member, err := s.catalog.SetTaskMemberStatus(ctx, req.GetTaskId(), req.GetMemberKey(), status)
 	if err != nil {
-		return &factorpb.SetTaskMemberStatusRsp{RetInfo: inner(err)}, nil
+		return &factorpb.SetTaskMemberStatusRsp{RetInfo: mapErr(err)}, nil
 	}
 	return &factorpb.SetTaskMemberStatusRsp{RetInfo: success(), Member: memberToPB(member, false)}, nil
 }
@@ -384,7 +386,7 @@ func (s *Service) DeleteFactor(ctx context.Context, req *factorpb.DeleteFactorRe
 		return &factorpb.DeleteFactorRsp{RetInfo: invalid(fmt.Errorf("factor_id is required"))}, nil
 	}
 	if err := s.catalog.DeleteFactor(ctx, req.GetFactorId()); err != nil {
-		return &factorpb.DeleteFactorRsp{RetInfo: inner(err)}, nil
+		return &factorpb.DeleteFactorRsp{RetInfo: mapErr(err)}, nil
 	}
 	return &factorpb.DeleteFactorRsp{RetInfo: success()}, nil
 }
@@ -395,11 +397,11 @@ func (s *Service) GetFactor(ctx context.Context, req *factorpb.GetFactorReq) (*f
 	}
 	info, err := s.catalog.GetFactor(ctx, req.GetFactorId())
 	if err != nil {
-		return &factorpb.GetFactorRsp{RetInfo: inner(err)}, nil
+		return &factorpb.GetFactorRsp{RetInfo: mapErr(err)}, nil
 	}
-	scoped, err := s.scopeUsages(ctx, info.Usages)
+	scoped, err := s.scopeUsages(ctx, info.Usages, map[string]string{})
 	if err != nil {
-		return &factorpb.GetFactorRsp{RetInfo: invalid(err)}, nil
+		return &factorpb.GetFactorRsp{RetInfo: mapErr(err)}, nil
 	}
 	// GetFactor is the one read that always carries the spec.
 	return &factorpb.GetFactorRsp{
@@ -415,20 +417,21 @@ func (s *Service) ListFactors(ctx context.Context, req *factorpb.ListFactorsReq)
 	}
 	if taskID != "" {
 		if err := s.checkTaskSpace(ctx, taskID); err != nil {
-			return &factorpb.ListFactorsRsp{RetInfo: invalid(err)}, nil
+			return &factorpb.ListFactorsRsp{RetInfo: mapErr(err)}, nil
 		}
 	}
 	factors, err := s.catalog.ListFactors(ctx, taskID, status)
 	if err != nil {
-		return &factorpb.ListFactorsRsp{RetInfo: inner(err)}, nil
+		return &factorpb.ListFactorsRsp{RetInfo: mapErr(err)}, nil
 	}
 	page, size := pageParams(pageFromFactorReq(req))
 	items, total := paginate(factors, page, size)
 	out := make([]*factorpb.FactorInfo, len(items))
+	taskSpaces := map[string]string{}
 	for i, info := range items {
-		scoped, err := s.scopeUsages(ctx, info.Usages)
+		scoped, err := s.scopeUsages(ctx, info.Usages, taskSpaces)
 		if err != nil {
-			return &factorpb.ListFactorsRsp{RetInfo: invalid(err)}, nil
+			return &factorpb.ListFactorsRsp{RetInfo: mapErr(err)}, nil
 		}
 		out[i] = &factorpb.FactorInfo{
 			Factor: factorDefToPBListed(info.Factor, includeSpec), Usages: usagesToPB(scoped.Usages),
@@ -443,7 +446,7 @@ func (s *Service) RecalcFactors(ctx context.Context, req *factorpb.RecalcFactors
 		return &factorpb.RecalcFactorsRsp{RetInfo: invalid(fmt.Errorf("task_id and job_id are required"))}, nil
 	}
 	if err := s.checkTaskSpace(ctx, req.GetTaskId()); err != nil {
-		return &factorpb.RecalcFactorsRsp{RetInfo: invalid(err)}, nil
+		return &factorpb.RecalcFactorsRsp{RetInfo: mapErr(err)}, nil
 	}
 	if _, err := avoidwin.Parse(req.GetAvoid()); err != nil {
 		return &factorpb.RecalcFactorsRsp{RetInfo: invalid(err)}, nil
@@ -459,9 +462,9 @@ func (s *Service) RecalcFactors(ctx context.Context, req *factorpb.RecalcFactors
 	if !end.After(start) {
 		return &factorpb.RecalcFactorsRsp{RetInfo: invalid(fmt.Errorf("end_time must be after start_time"))}, nil
 	}
-	set, _, err := s.catalog.GetTask(ctx, req.GetTaskId())
+	set, err := s.catalog.GetTaskMeta(ctx, req.GetTaskId())
 	if err != nil {
-		return &factorpb.RecalcFactorsRsp{RetInfo: inner(err)}, nil
+		return &factorpb.RecalcFactorsRsp{RetInfo: mapErr(err)}, nil
 	}
 	// 7×24 市场严格按周期对齐；有交易时段的市场把区间吸附到交易 K 线上（见 recalc.AlignRange）。
 	start, end, err = recalc.AlignRange(set.SpaceID, set.Freq, start, end)
@@ -470,7 +473,7 @@ func (s *Service) RecalcFactors(ctx context.Context, req *factorpb.RecalcFactors
 	}
 	job, err := s.recalc.Submit(ctx, req.GetTaskId(), factorwire.CloneStrings(req.GetMembers()), factorwire.CloneStrings(req.GetSubjects()), req.GetJobId(), start, end, req.GetAvoid())
 	if err != nil {
-		return &factorpb.RecalcFactorsRsp{RetInfo: inner(err)}, nil
+		return &factorpb.RecalcFactorsRsp{RetInfo: mapErr(err)}, nil
 	}
 	return &factorpb.RecalcFactorsRsp{RetInfo: success(), Job: recalcJobToPB(job)}, nil
 }
@@ -480,11 +483,11 @@ func (s *Service) ListRecalcJobs(ctx context.Context, req *factorpb.ListRecalcJo
 		return &factorpb.ListRecalcJobsRsp{RetInfo: invalid(fmt.Errorf("task_id is required"))}, nil
 	}
 	if err := s.checkTaskSpace(ctx, req.GetTaskId()); err != nil {
-		return &factorpb.ListRecalcJobsRsp{RetInfo: invalid(err)}, nil
+		return &factorpb.ListRecalcJobsRsp{RetInfo: mapErr(err)}, nil
 	}
 	jobs, err := s.recalc.List(ctx, req.GetTaskId(), factorwire.CloneStrings(req.GetStatuses()))
 	if err != nil {
-		return &factorpb.ListRecalcJobsRsp{RetInfo: inner(err)}, nil
+		return &factorpb.ListRecalcJobsRsp{RetInfo: mapErr(err)}, nil
 	}
 	page, size := pageParams(req.GetPage())
 	items, total := paginate(jobs, page, size)
@@ -500,11 +503,11 @@ func (s *Service) GetRecalcJob(ctx context.Context, req *factorpb.GetRecalcJobRe
 		return &factorpb.GetRecalcJobRsp{RetInfo: invalid(fmt.Errorf("job_id is required"))}, nil
 	}
 	if err := s.checkJobSpace(ctx, req.GetJobId()); err != nil {
-		return &factorpb.GetRecalcJobRsp{RetInfo: invalid(err)}, nil
+		return &factorpb.GetRecalcJobRsp{RetInfo: mapErr(err)}, nil
 	}
 	job, err := s.recalc.Get(ctx, req.GetJobId())
 	if err != nil {
-		return &factorpb.GetRecalcJobRsp{RetInfo: inner(err)}, nil
+		return &factorpb.GetRecalcJobRsp{RetInfo: mapErr(err)}, nil
 	}
 	return &factorpb.GetRecalcJobRsp{RetInfo: success(), Job: recalcJobToPB(job)}, nil
 }
@@ -514,11 +517,11 @@ func (s *Service) CancelRecalcJob(ctx context.Context, req *factorpb.CancelRecal
 		return &factorpb.CancelRecalcJobRsp{RetInfo: invalid(fmt.Errorf("job_id is required"))}, nil
 	}
 	if err := s.checkJobSpace(ctx, req.GetJobId()); err != nil {
-		return &factorpb.CancelRecalcJobRsp{RetInfo: invalid(err)}, nil
+		return &factorpb.CancelRecalcJobRsp{RetInfo: mapErr(err)}, nil
 	}
 	job, err := s.recalc.Cancel(ctx, req.GetJobId())
 	if err != nil {
-		return &factorpb.CancelRecalcJobRsp{RetInfo: inner(err)}, nil
+		return &factorpb.CancelRecalcJobRsp{RetInfo: mapErr(err)}, nil
 	}
 	return &factorpb.CancelRecalcJobRsp{RetInfo: success(), Job: recalcJobToPB(job)}, nil
 }
@@ -608,6 +611,26 @@ func notFound(err error) *commonpb.RetInfo {
 	return &commonpb.RetInfo{Code: commonpb.ErrorCode_NOT_FOUND, Msg: err.Error()}
 }
 
+func conflict(err error) *commonpb.RetInfo {
+	return &commonpb.RetInfo{Code: commonpb.ErrorCode_CONFLICT, Msg: err.Error()}
+}
+
 func inner(err error) *commonpb.RetInfo {
 	return &commonpb.RetInfo{Code: commonpb.ErrorCode_INNER_ERR, Msg: err.Error()}
+}
+
+// mapErr 统一把目录与补算错误映射为 RPC 错误码，区分不存在、冲突、参数无效与内部错误。
+func mapErr(err error) *commonpb.RetInfo {
+	var exprErr *factorexpr.Error
+	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		return notFound(err)
+	case errors.Is(err, store.ErrConflict):
+		return conflict(err)
+	case errors.Is(err, domain.ErrInvalid), errors.Is(err, catalog.ErrInvalidUdf),
+		errors.Is(err, spacecontext.ErrEmptySpace), errors.Is(err, spacecontext.ErrConflictingSpace), errors.As(err, &exprErr):
+		return invalid(err)
+	default:
+		return inner(err)
+	}
 }

@@ -9,7 +9,6 @@ import (
 
 	doctorcli "github.com/mooyang-code/moox/modules/cli/internal/doctor"
 	monitorpb "github.com/mooyang-code/moox/modules/monitor/proto/monitorgen"
-	core "github.com/mooyang-code/moox/packages/doctor"
 	"github.com/stretchr/testify/require"
 )
 
@@ -31,7 +30,7 @@ func (c e2eOverviewClient) GetHealthOverview(context.Context, string) (*monitorp
 
 func writeE2EVersion(t *testing.T, root string) {
 	t.Helper()
-	manifest, err := core.LoadEmbeddedManifest()
+	manifest, err := doctorcli.LoadEmbeddedManifest()
 	require.NoError(t, err)
 	raw := fmt.Sprintf(`{"version":"dev","commit":"dev","catalog_sha256":%q,"deployed_at":"2026-11-28T00:00:00Z","components":{}}`, manifest.Checksum)
 	require.NoError(t, os.WriteFile(filepath.Join(root, "version.json"), []byte(raw), 0o600))
@@ -65,14 +64,13 @@ func TestDoctorBootstrapCombinesLocalFactsAndMonitorOverview(t *testing.T) {
 		},
 	})
 	require.NoError(t, err)
-	require.Equal(t, core.ConclusionUnhealthy, report.Conclusion)
-	require.Equal(t, core.StatusPass, report.CheckByID("service.health:factor-mgr@node-a").Status)
-	require.Equal(t, core.StatusFail, report.CheckByID("monitor.component:factor-mgr@node-a").Status)
-	require.Equal(t, core.StatusPass, report.CheckByID("monitor.alerts:node-a").Status)
+	require.Equal(t, doctorcli.ConclusionUnhealthy, report.Conclusion)
+	require.Equal(t, doctorcli.StatusPass, report.CheckByID("service.health:factor-mgr@node-a").Status)
+	require.Equal(t, doctorcli.StatusFail, report.CheckByID("monitor.component:factor-mgr@node-a").Status)
+	require.Equal(t, doctorcli.StatusPass, report.CheckByID("monitor.alerts:node-a").Status)
 	raw, err := doctorcli.Render(report, "json")
 	require.NoError(t, err)
 	require.Contains(t, string(raw), `"schema_version": "doctor.moox.dev/v1"`)
-	require.Contains(t, string(raw), `"mode": "bootstrap"`)
 }
 
 func TestDoctorBootstrapReportsCriticalAlertsFromMonitorOverview(t *testing.T) {
@@ -101,7 +99,7 @@ func TestDoctorBootstrapReportsCriticalAlertsFromMonitorOverview(t *testing.T) {
 		MonitorClient: e2eOverviewClient{overview: overview},
 	})
 	require.NoError(t, err)
-	require.Equal(t, core.ConclusionUnhealthy, report.Conclusion)
-	require.Equal(t, core.StatusPass, report.CheckByID("monitor.component:factor-mgr@node-a").Status)
-	require.Equal(t, core.StatusFail, report.CheckByID("monitor.alerts:node-a").Status)
+	require.Equal(t, doctorcli.ConclusionUnhealthy, report.Conclusion)
+	require.Equal(t, doctorcli.StatusPass, report.CheckByID("monitor.component:factor-mgr@node-a").Status)
+	require.Equal(t, doctorcli.StatusFail, report.CheckByID("monitor.alerts:node-a").Status)
 }

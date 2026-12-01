@@ -65,7 +65,7 @@
               </div>
               <a-space wrap>
                 <a-button size="small" :disabled="!series.length" @click="exportSeriesCsv">导出周期 CSV</a-button>
-                <a-button size="small" :loading="rerunning" @click="rerunWithConfig">按此配置重新发起</a-button>
+                <a-button size="small" @click="rerunWithConfig">按此配置重新发起</a-button>
                 <a-button
                   v-if="(selected.status === 'queued' || selected.status === 'running') && selected.replay_id === selectedId"
                   class="cancel-replay"
@@ -452,6 +452,7 @@ import {
 import { buildReplayQuery, parseReplayQuery, type ReplayQueryState } from "@/views/strategy/replay/replay-query";
 import ReplayRecordList from "@/views/strategy/replay/replay-record-list.vue";
 import PoolDetail from "@/views/strategy/components/strategy-pool-detail.vue";
+import { saveBlob } from "@/utils/download";
 import { formatInstant, toInstantMs } from "@/utils/time-zone";
 import { useDisplayZone } from "@/hooks/useDisplayZone";
 import { usePolling } from "@/hooks/usePolling";
@@ -643,15 +644,7 @@ function exportSeriesCsv() {
     usesSwap: replayUsesSwap(current),
     initialEquity: metrics.value?.initial_equity
   });
-  const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `replay_${current.replay_id}.csv`;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  saveBlob(new Blob([csv], { type: "text/csv;charset=utf-8" }), `replay_${current.replay_id}.csv`);
 }
 
 /** 手动刷新顺带重读策略目录，别处新建的定义也能出现在发起回放的下拉里。 */
@@ -993,21 +986,18 @@ function openCreate() {
   if (!parsed.value.create) writeQuery({ create: true }, "push");
 }
 
-/** 按所选回放的配置重新发起：取回放详情里的 DSL、任务、区间和手续费，填进发起表单（DSL 用当时的原文）。 */
-const rerunning = ref(false);
-async function rerunWithConfig() {
-  const replayId = selected.value?.replay_id;
-  if (!replayId) return;
-  rerunning.value = true;
-  try {
-    const next = replayFormFromReplay(await getReplay(replayId));
-    Object.assign(form, { ...next, single_market: Object.keys(next.tasks).length === 1 ? Object.keys(next.tasks)[0] : "" });
-    openCreate();
-  } catch (err) {
-    Message.error(err instanceof Error ? err.message : "回放详情读取失败");
-  } finally {
-    rerunning.value = false;
-  }
+/** 按所选回放的配置重新发起：直接基于已加载的回放详情填充发起表单（DSL 用当时的原文），并显式清空实例来源。 */
+function rerunWithConfig() {
+  const current = selected.value;
+  if (!current || current.replay_id !== selectedId.value) return;
+  const next = replayFormFromReplay(current);
+  const taskMarkets = Object.keys(next.tasks);
+  Object.assign(form, {
+    ...next,
+    instance_strategy_id: "",
+    single_market: taskMarkets.length === 1 ? taskMarkets[0] : ""
+  });
+  openCreate();
 }
 /** 关闭创建抽屉：预填一并从 URL 清除（它们只表示创建来源，不表示分析对象）。 */
 function closeCreate() {

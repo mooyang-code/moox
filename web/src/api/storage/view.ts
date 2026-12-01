@@ -1,4 +1,5 @@
 import { call, RequestError, type CallOptions } from "@/api/http";
+import { ErrorCode } from "@/api/ret-info";
 import type {
   FilterSpec,
   Page,
@@ -93,10 +94,15 @@ export function getViewState(req: GetViewStateReq, options: CallOptions = {}) {
 
 /** storage-view 还没有这个数据集的查询索引（ret_info.code 为 VIEW_NOT_FOUND）。 */
 export function isViewNotFoundError(error: unknown): boolean {
-  return error instanceof RequestError && error.hasCode(10, "VIEW_NOT_FOUND");
+  return error instanceof RequestError && error.hasCode(ErrorCode.VIEW_NOT_FOUND, "VIEW_NOT_FOUND");
+}
+
+/** 查询视图尚未就绪（ret_info.code 为 VIEW_NOT_READY）。 */
+export function isViewNotReadyError(error: unknown): boolean {
+  return error instanceof RequestError && error.hasCode(ErrorCode.VIEW_NOT_READY, "VIEW_NOT_READY");
 }
 
 /** 查询投影中存在 View 未建索引的列（ret_info.code 为 VIEW_COLUMN_NOT_FOUND）。 */
 export function isViewColumnNotFoundError(error: unknown): boolean {
-  return error instanceof RequestError && error.hasCode(12, "VIEW_COLUMN_NOT_FOUND");
+  return error instanceof RequestError && error.hasCode(ErrorCode.VIEW_COLUMN_NOT_FOUND, "VIEW_COLUMN_NOT_FOUND");
 }

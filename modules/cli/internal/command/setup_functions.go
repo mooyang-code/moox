@@ -10,7 +10,8 @@ import (
 	"strings"
 	"sync"
 
-	cloudtencent "github.com/mooyang-code/moox/packages/cloudprovider/tencent"
+	cloudtencent "github.com/mooyang-code/moox/modules/cli/internal/tencentcloud"
+	"github.com/mooyang-code/moox/packages/tencentenv"
 )
 
 // fetchPlanFunctionPrefix 是采集计划云函数的名字前缀，和 Collector 的命名一致。
@@ -49,7 +50,7 @@ func defaultSetupRegionCloud(snapshot *setupSnapshot, region string) (setupFunct
 
 // listSetupPlanFunctions 遍历所有地域：关闭 [scf_plan] 时不知道函数在哪。读不了的地域要报出来，否则会漏删。
 func listSetupPlanFunctions(ctx context.Context, regionCloud func(string) (setupFunctionCloud, error)) ([]setupPlanFunction, []string, error) {
-	regions := cloudtencent.SCFRegions()
+	regions := tencentenv.SCFRegions()
 	found := make([][]setupPlanFunction, len(regions))
 	failed := make([]string, len(regions))
 	var workers sync.WaitGroup

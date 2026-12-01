@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
-	"github.com/mooyang-code/moox/packages/report"
 	"github.com/prometheus/client_golang/prometheus"
 	"gopkg.in/yaml.v3"
 )
@@ -49,12 +48,8 @@ func TestStockBasesAreLoadedFromStore(t *testing.T) {
 	}
 }
 
-// 期望间隔的两个系数与 Monitor 默认数据集健康策略及 app.yaml 一致。
+// 期望间隔的两个系数与 Monitor app.yaml 中的数据集健康策略默认阈值一致。
 func TestMissedIntervalsMatchHealthPolicy(t *testing.T) {
-	defaults := report.DefaultRealtimeTimeSeriesPolicy().Defaults
-	if defaults.RunMissedIntervals != runMissedIntervals || defaults.SuccessMissedIntervals != successMissedIntervals {
-		t.Fatalf("系数应与默认健康策略一致：run=%d/%d success=%d/%d", defaults.RunMissedIntervals, runMissedIntervals, defaults.SuccessMissedIntervals, successMissedIntervals)
-	}
 	_, file, _, _ := runtime.Caller(0)
 	raw, err := os.ReadFile(filepath.Join(filepath.Dir(file), "../../../../modules/monitor/config/app.yaml"))
 	if err != nil {
@@ -62,7 +57,12 @@ func TestMissedIntervalsMatchHealthPolicy(t *testing.T) {
 	}
 	var app struct {
 		Metrics struct {
-			DatasetHealth report.RealtimeTimeSeriesPolicy `yaml:"dataset_health"`
+			DatasetHealth struct {
+				Defaults struct {
+					RunMissedIntervals     int `yaml:"run_missed_intervals"`
+					SuccessMissedIntervals int `yaml:"success_missed_intervals"`
+				} `yaml:"defaults"`
+			} `yaml:"dataset_health"`
 		} `yaml:"metrics"`
 	}
 	if err := yaml.Unmarshal(raw, &app); err != nil {

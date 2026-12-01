@@ -37,8 +37,10 @@ func (s *Scheduler) Apply(items []stream.PlanItem) {
 	s.mu.Unlock()
 }
 
-// Run 每分钟收盘时刻对每个市场执行一次计划（到期的频率由计划按触发时间判断）。
+// Run 每分钟收盘时刻对每个市场执行一次计划（到期的频率由计划按触发时间判断）；退出前等待在途的本地拉取协程收尾。
 func (s *Scheduler) Run(ctx context.Context) {
+	var wg sync.WaitGroup
+	defer wg.Wait()
 	for {
 		now := time.Now()
 		next := now.Truncate(time.Minute).Add(time.Minute)
@@ -56,7 +58,12 @@ func (s *Scheduler) Run(ctx context.Context) {
 		}
 		s.mu.Unlock()
 		for market, plan := range plans {
-			go s.run(ctx, market, plan, next)
+			market, plan := market, plan
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				s.run(ctx, market, plan, next)
+			}()
 		}
 	}
 }

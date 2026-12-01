@@ -203,17 +203,24 @@ func TestSpotStaleBalanceDoesNotRestoreReady(t *testing.T) {
 	require.True(t, account.Ready)
 }
 
-// 轻量同步、对账成功后都唤醒目标收敛：被写入阻塞原因的标的要靠它重算。
+// 轻量同步、对账成功后都定向唤醒所属组合的目标收敛：被写入阻塞原因的标的要靠它重算。
 func TestEverySyncModeWakesTargets(t *testing.T) {
 	now := time.UnixMilli(100_000)
 	service, _, _ := lightSyncFixture(t, &now)
-	wakes := 0
-	service.Wake = func() { wakes++ }
+	var wakes []string
+	service.WakeTarget = func(spaceID, logicalAccountID string) {
+		wakes = append(wakes, spaceID+"/"+logicalAccountID)
+	}
 	for _, run := range []func(context.Context, string) (Result, error){
 		service.SyncAccountLight, service.SyncAccountReconcile, service.SyncAccount, service.SyncAccountFull,
 	} {
 		_, err := run(context.Background(), "account-1")
 		require.NoError(t, err)
 	}
-	require.Equal(t, 4, wakes)
+	require.Equal(t, []string{
+		"space-1/logical-1",
+		"space-1/logical-1",
+		"space-1/logical-1",
+		"space-1/logical-1",
+	}, wakes)
 }

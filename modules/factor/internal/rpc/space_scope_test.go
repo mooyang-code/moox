@@ -168,3 +168,40 @@ func TestOtherSpaceUsageCountsSeparateEnabled(t *testing.T) {
 	require.Equal(t, uint32(2), rsp.GetOtherSpaceUsageCount())
 	require.Equal(t, uint32(1), rsp.GetOtherSpaceEnabledCount())
 }
+
+// 1D-4：ListFactors 裁剪空间引用走轻量 GetTaskMeta，不再调用编译全成员的 GetTask，且单次请求内缓存同一任务的空间查询。
+func TestListFactorsUsesLightweightTaskMetaAndCachesPerRequest(t *testing.T) {
+	fake := &catalogFake{
+		sets: []domain.FactorTask{
+			{TaskID: "ftask_a", SpaceID: "crypto"},
+			{TaskID: "ftask_b", SpaceID: "stockcn"},
+		},
+		infos: []domain.FactorInfo{
+			{
+				Factor: domain.FactorDef{FactorID: "f1"},
+				Usages: []domain.FactorUsage{
+					{TaskID: "ftask_a", MemberKey: "f1", Status: domain.MemberStatusEnabled},
+					{TaskID: "ftask_b", MemberKey: "f1", Status: domain.MemberStatusEnabled},
+				},
+			},
+			{
+				Factor: domain.FactorDef{FactorID: "f2"},
+				Usages: []domain.FactorUsage{
+					{TaskID: "ftask_a", MemberKey: "f2", Status: domain.MemberStatusEnabled},
+					{TaskID: "ftask_b", MemberKey: "f2", Status: domain.MemberStatusDisabled},
+				},
+			},
+		},
+	}
+	svc := NewService(fake, &recalcFake{})
+	rsp, err := svc.ListFactors(spaceCtx("crypto"), &factorpb.ListFactorsReq{})
+	require.NoError(t, err)
+	require.Equal(t, commonpb.ErrorCode_SUCCESS, rsp.GetRetInfo().GetCode())
+	require.Len(t, rsp.GetFactors(), 2)
+	require.Zero(t, fake.getTaskCalls, "ListFactors 不能触发带成员编译的 GetTask")
+	require.Equal(t, 2, fake.getTaskMetaCalls, "2 个不同任务在单次 ListFactors 内各只查询 1 次")
+	require.Len(t, rsp.GetFactors()[0].GetUsages(), 1)
+	require.Equal(t, uint32(1), rsp.GetFactors()[0].GetOtherSpaceEnabledCount())
+	require.Equal(t, uint32(0), rsp.GetFactors()[1].GetOtherSpaceEnabledCount())
+	require.Equal(t, uint32(1), rsp.GetFactors()[1].GetOtherSpaceUsageCount())
+}

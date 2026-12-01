@@ -38,7 +38,9 @@ type SSHConn struct {
 	StartTime      time.Time `json:"start_time"`
 	ClientIP       string    `json:"client_ip"`
 
-	// 内部连接对象
+	// 内部连接对象（connMu 保护并发关闭与终端/窗口操作对 ws/sshSession/sftpClient/sshClient 的读写）
+	connMu     sync.Mutex
+	closed     bool
 	sshClient  *ssh.Client
 	sftpClient *sftp.Client
 	sshSession *ssh.Session
@@ -196,19 +198,29 @@ func (s *SSHConn) RunTerminal(stdout, stderr io.Writer, stdin io.Reader, w, h in
 		}
 	}()
 
+	s.connMu.Lock()
+	if s.closed {
+		s.connMu.Unlock()
+		return errors.New("SSH 会话已关闭")
+	}
 	s.ws = ws
+	sess := s.sshSession
+	s.connMu.Unlock()
+	if sess == nil {
+		return errors.New("SSH session 不存在")
+	}
 
-	s.sshSession.Stdout = stdout
-	s.sshSession.Stderr = stderr
-	s.sshSession.Stdin = &activeReader{reader: stdin, conn: s}
+	sess.Stdout = stdout
+	sess.Stderr = stderr
+	sess.Stdin = &activeReader{reader: stdin, conn: s}
 
 	modes := ssh.TerminalModes{}
-	if err := s.sshSession.RequestPty(ptyType, h, w, modes); err != nil {
+	if err := sess.RequestPty(ptyType, h, w, modes); err != nil {
 		log.Errorf("[SSH Conn] RequestPty 失败: %v", err)
 		return fmt.Errorf("RequestPty 失败: %w", err)
 	}
 
-	err := s.sshSession.Run(shell)
+	err := sess.Run(shell)
 	if err != nil {
 		log.Errorf("[SSH Conn] Run shell 失败: %v", err)
 		return fmt.Errorf("Run shell 失败: %w", err)
@@ -218,10 +230,13 @@ func (s *SSHConn) RunTerminal(stdout, stderr io.Writer, stdin io.Reader, w, h in
 
 // ResizeWindow 调整终端窗口大小
 func (s *SSHConn) ResizeWindow(w, h int) error {
-	if s.sshSession == nil {
+	s.connMu.Lock()
+	sess := s.sshSession
+	s.connMu.Unlock()
+	if sess == nil {
 		return fmt.Errorf("SSH session 不存在")
 	}
-	return s.sshSession.WindowChange(h, w)
+	return sess.WindowChange(h, w)
 }
 
 // LastActive 返回最近活跃时间。终端输入、SFTP 请求在各自 goroutine 里刷新，清理线程同时读取，必须加锁。
@@ -240,21 +255,35 @@ func (s *SSHConn) RefreshActiveTime() {
 
 // GetSFTPClient 获取 SFTP 客户端
 func (s *SSHConn) GetSFTPClient() *sftp.Client {
+	s.connMu.Lock()
+	defer s.connMu.Unlock()
 	return s.sftpClient
 }
 
 // Close 关闭所有连接
 func (s *SSHConn) Close() {
-	if s.ws != nil {
-		s.ws.Close()
+	s.connMu.Lock()
+	s.closed = true
+	ws := s.ws
+	s.ws = nil
+	sess := s.sshSession
+	s.sshSession = nil
+	sftpClient := s.sftpClient
+	s.sftpClient = nil
+	sshClient := s.sshClient
+	s.sshClient = nil
+	s.connMu.Unlock()
+
+	if ws != nil {
+		_ = ws.Close()
 	}
-	if s.sshSession != nil {
-		s.sshSession.Close()
+	if sess != nil {
+		_ = sess.Close()
 	}
-	if s.sftpClient != nil {
-		s.sftpClient.Close()
+	if sftpClient != nil {
+		_ = sftpClient.Close()
 	}
-	if s.sshClient != nil {
-		s.sshClient.Close()
+	if sshClient != nil {
+		_ = sshClient.Close()
 	}
 }

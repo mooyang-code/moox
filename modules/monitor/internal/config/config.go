@@ -9,10 +9,8 @@ import (
 	"strings"
 	"time"
 
-	watchdogpkg "github.com/mooyang-code/moox/modules/monitor/internal/watchdog"
 	"github.com/mooyang-code/moox/packages/barclock"
 	"github.com/mooyang-code/moox/packages/gatewayclient"
-	"github.com/mooyang-code/moox/packages/report"
 	"gopkg.in/yaml.v3"
 )
 
@@ -26,7 +24,6 @@ type Config struct {
 	Observability  ObservabilityConfig      `yaml:"observability"`
 	EventBus       EventBusConfig           `yaml:"eventbus"`
 	Metrics        MetricsConfig            `yaml:"metrics"`
-	MarketCanary   MarketCanaryConfig       `yaml:"market_canary"`
 	KlineFreshness KlineFreshnessConfig     `yaml:"kline_freshness"`
 }
 
@@ -54,9 +51,9 @@ type DeploymentConfig struct {
 }
 
 type MetricsConfig struct {
-	Enabled         bool                            `yaml:"enabled"`
-	DatasetHealth   report.RealtimeTimeSeriesPolicy `yaml:"dataset_health"`
-	NoDataIntervals int                             `yaml:"no_data_intervals"`
+	Enabled         bool                     `yaml:"enabled"`
+	DatasetHealth   RealtimeTimeSeriesPolicy `yaml:"dataset_health"`
+	NoDataIntervals int                      `yaml:"no_data_intervals"`
 	// MaxNewSeriesPerHour / MaxNewSeriesPerDay 限制每小时、每天新建的指标序列数，超出的新序列被丢弃并告警；不写用默认值，负数表示不限。
 	// 现状目录约 500 条序列，全新启动时一小时内要建全，所以默认值留足余量，只拦标签失控这种成倍增长。
 	MaxNewSeriesPerHour int `yaml:"max_new_series_per_hour"`
@@ -73,34 +70,12 @@ type EventBusConfig struct {
 	CredentialFile string   `yaml:"credential_file"`
 }
 
-type MarketCanaryConfig struct {
-	Enabled              bool                  `yaml:"enabled"`
-	Freshness            time.Duration         `yaml:"freshness"`
-	ReturnThreshold      float64               `yaml:"return_threshold"`
-	SettleDelay          time.Duration         `yaml:"settle_delay"`
-	PostCloseDelay       time.Duration         `yaml:"post_close_delay"`
-	CalendarWarningLead  time.Duration         `yaml:"calendar_warning_lead"`
-	ClosedBarCount       int                   `yaml:"closed_bar_count"`
-	ClosedBarMinCoverage float64               `yaml:"closed_bar_min_coverage"`
-	Subjects             []MarketCanarySubject `yaml:"subjects"`
-}
-
 type KlineFreshnessConfig struct {
 	SpaceIDs                 []string      `yaml:"space_ids"`
 	EvaluationInterval       time.Duration `yaml:"evaluation_interval"`
 	InventoryRefreshInterval time.Duration `yaml:"inventory_refresh_interval"`
 	InventoryMaxEntries      int           `yaml:"inventory_max_entries"`
 	MaxSubjectsPerAlert      int           `yaml:"max_subjects_per_alert"`
-}
-
-type MarketCanarySubject struct {
-	SpaceID                string   `yaml:"space_id"`
-	DatasetID              string   `yaml:"dataset_id"`
-	Symbol                 string   `yaml:"symbol"`
-	Frequency              string   `yaml:"frequency"`
-	SeriesTag              *string  `yaml:"series_tag"`
-	MarketID               string   `yaml:"market_id"`
-	EligibleKlineProviders []string `yaml:"eligible_kline_providers"`
 }
 
 func Load(path string) (*Config, error) {
@@ -151,14 +126,11 @@ func Default() *Config {
 		Deployment:    DeploymentConfig{Enabled: true},
 		Observability: ObservabilityConfig{Enabled: true, DeliverPolicy: "all"},
 		EventBus:      EventBusConfig{URLs: []string{"nats://127.0.0.1:4222"}},
-		// Canary subjects name concrete collection results, so they come only
-		// from deployment config; without subjects the canary stays disabled.
-		MarketCanary: MarketCanaryConfig{Freshness: 3 * time.Minute, ReturnThreshold: 0.05, SettleDelay: 5 * time.Second, PostCloseDelay: time.Minute, CalendarWarningLead: 14 * 24 * time.Hour, ClosedBarCount: 3, ClosedBarMinCoverage: 0.99},
 		KlineFreshness: KlineFreshnessConfig{
 			SpaceIDs: registeredMarketIDs(), EvaluationInterval: 30 * time.Second, InventoryRefreshInterval: time.Minute,
 			InventoryMaxEntries: 1000, MaxSubjectsPerAlert: 20,
 		},
-		Metrics: MetricsConfig{Enabled: true, DatasetHealth: report.DefaultRealtimeTimeSeriesPolicy(), NoDataIntervals: 2, MaxNewSeriesPerHour: 2000, MaxNewSeriesPerDay: 10000},
+		Metrics: MetricsConfig{Enabled: true, DatasetHealth: DefaultRealtimeTimeSeriesPolicy(), NoDataIntervals: 2, MaxNewSeriesPerHour: 2000, MaxNewSeriesPerDay: 10000},
 	}
 }
 
@@ -196,19 +168,6 @@ func (c *Config) applyDefaults() {
 	}
 	if len(c.EventBus.URLs) == 0 {
 		c.EventBus.URLs = defaults.EventBus.URLs
-	}
-	canaryDefaults := Default().MarketCanary
-	if c.MarketCanary.Freshness == 0 {
-		c.MarketCanary.Freshness = canaryDefaults.Freshness
-	}
-	if c.MarketCanary.ReturnThreshold == 0 {
-		c.MarketCanary.ReturnThreshold = canaryDefaults.ReturnThreshold
-	}
-	if c.MarketCanary.PostCloseDelay == 0 {
-		c.MarketCanary.PostCloseDelay = canaryDefaults.PostCloseDelay
-	}
-	if c.MarketCanary.ClosedBarMinCoverage == 0 {
-		c.MarketCanary.ClosedBarMinCoverage = canaryDefaults.ClosedBarMinCoverage
 	}
 	klineDefaults := Default().KlineFreshness
 	if c.KlineFreshness.EvaluationInterval == 0 {
@@ -277,32 +236,6 @@ func (c *Config) Validate() error {
 	}
 	if err := c.Metrics.DatasetHealth.Validate(); err != nil {
 		return err
-	}
-	if c.MarketCanary.Enabled {
-		if c.MarketCanary.Freshness <= 0 || c.MarketCanary.ReturnThreshold <= 0 || c.MarketCanary.SettleDelay < 0 || c.MarketCanary.PostCloseDelay < 0 || c.MarketCanary.CalendarWarningLead <= 0 || c.MarketCanary.ClosedBarCount <= 0 {
-			return fmt.Errorf("market_canary price threshold and freshness must be positive")
-		}
-		if c.MarketCanary.ClosedBarMinCoverage <= 0 || c.MarketCanary.ClosedBarMinCoverage > 1 {
-			return fmt.Errorf("market_canary.closed_bar_min_coverage must be in (0, 1]")
-		}
-		if len(c.MarketCanary.Subjects) == 0 || len(c.MarketCanary.Subjects) > 8 {
-			return fmt.Errorf("market_canary subjects must contain between 1 and 8 entries")
-		}
-		for _, subject := range c.MarketCanary.Subjects {
-			if strings.TrimSpace(subject.SpaceID) == "" || strings.TrimSpace(subject.DatasetID) == "" ||
-				strings.TrimSpace(subject.Symbol) == "" || strings.TrimSpace(subject.Frequency) == "" {
-				return fmt.Errorf("market_canary subject requires space_id, dataset_id, symbol, and frequency")
-			}
-			if subject.SeriesTag == nil {
-				return fmt.Errorf("market_canary subject requires series_tag (use an explicit empty value for the default series)")
-			}
-			if err := watchdogpkg.ValidateMarketCanary(watchdogpkg.MarketCanaryConfig{
-				SpaceID: subject.SpaceID, MarketID: subject.MarketID, Frequency: subject.Frequency,
-				EligibleKlineProviders: subject.EligibleKlineProviders,
-			}); err != nil {
-				return fmt.Errorf("market_canary 探针 %s/%s：%w", subject.SpaceID, subject.Symbol, err)
-			}
-		}
 	}
 	if c.GatewayClient.Caller != "monitor" {
 		return fmt.Errorf("gateway_client.caller must be monitor")

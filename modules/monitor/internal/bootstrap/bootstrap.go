@@ -18,7 +18,6 @@ import (
 	"github.com/mooyang-code/moox/modules/monitor/internal/store"
 	"github.com/mooyang-code/moox/modules/monitor/schema"
 	"github.com/mooyang-code/moox/packages/gatewayclient"
-	"github.com/mooyang-code/moox/packages/report"
 	trpc "trpc.group/trpc-go/trpc-go"
 	"trpc.group/trpc-go/trpc-go/log"
 	"trpc.group/trpc-go/trpc-go/server"
@@ -76,10 +75,9 @@ func Initialize(ctx context.Context, s *server.Server, configPath string) (*serv
 	hostStore := hostmetrics.NewStore(hostSamples)
 	hostStore.SetRegistry(hostRegistry)
 
-	var storageMetadata *monmetrics.StorageAdapter
+	storageMetadata := monmetrics.NewStorageAdapter(runtime.StorageGateway)
 	var metricsQuery *monmetrics.QueryService
 	if cfg.Metrics.Enabled {
-		storageMetadata = monmetrics.NewStorageAdapter(runtime.StorageGateway)
 		metricStores, err := store.WithDatabase(mgr, monmetrics.NewStores)
 		if err != nil {
 			_ = runtime.Close()
@@ -96,26 +94,17 @@ func Initialize(ctx context.Context, s *server.Server, configPath string) (*serv
 		_ = runtime.Close()
 		return nil, err
 	}
-	// 三个评估域（主机、探针、业务）共用一个推进器：在检查定时器的同一个 goroutine 里顺序执行，互不删除对方的检查。
+	// 三个评估域（主机、常驻巡检、业务）共用一个推进器：在检查定时器的同一个 goroutine 里顺序执行，互不删除对方的检查。
 	applier := &checks.Applier{Checks: runtime.Repositories.Checks, Sender: runtime.alertSender, KlineInterval: cfg.KlineFreshness.EvaluationInterval}
 	collectorStatus, err := kline.NewCollectorInventoryGatewayClient(runtime.Gateway)
 	if err != nil {
 		_ = runtime.Close()
 		return nil, err
 	}
-	// 行情探针先于业务评估执行，拿不到本轮概览：直接读各服务最近一次上报判断 Collector 是否暂停，读不到时照常跑探针。
-	canaryHalted := func(ctx context.Context) bool {
-		services, err := (monitorobservability.Builder{Metrics: metricsQuery, Topology: runtime.Repositories.Topology}).Services(ctx, time.Now().UTC())
-		return err == nil && checks.CollectorHalted(services)
-	}
-	marketCanary, err := buildMonitorMarketCanary(cfg, runtime, applier, storageMetadata, collectorStatus, canaryHalted)
+	inspection, err := buildMonitorInspection(applier, storageMetadata, collectorStatus)
 	if err != nil {
 		_ = runtime.Close()
 		return nil, err
-	}
-	if err := retireMarketCanaries(runtimeCtx, cfg, applier); err != nil {
-		_ = runtime.Close()
-		return nil, fmt.Errorf("retire market canary checks: %w", err)
 	}
 	monitorSyncFunc(runtimeCtx, s, cfg, runtime)
 	datasetHealthPolicy := cfg.Metrics.DatasetHealth
@@ -145,16 +134,16 @@ func Initialize(ctx context.Context, s *server.Server, configPath string) (*serv
 		Inventory: inventorySource(klineInventory),
 	}
 	businessFreshness := checks.NewBusinessReporter(factsBuilder, runtime.Repositories, applier, observation, cfg.KlineFreshness.EvaluationInterval, klineFreshness)
-	// 主机类检查在检查定时器每一轮的最前面执行（见 checkRound），先于行情探针和业务评估。
+	// 主机类检查在检查定时器每一轮的最前面执行（见 checkRound），先于常驻巡检和业务评估。
 	hostChecksRun := checks.NewHostReporter(factsBuilder, applier, observation)
 	runtime.businessEvaluation = businessFreshness != nil
-	watchdogRun := func(watchdogCtx context.Context) error {
-		var marketErr, freshnessErr error
-		if marketCanary != nil {
-			marketErr = marketCanary(watchdogCtx)
+	periodicChecksRun := func(checkCtx context.Context) error {
+		var inspectionErr, freshnessErr error
+		if inspection != nil {
+			inspectionErr = inspection(checkCtx)
 		}
 		if businessFreshness != nil {
-			if freshnessErr = businessFreshness(watchdogCtx); freshnessErr == nil {
+			if freshnessErr = businessFreshness(checkCtx); freshnessErr == nil {
 				runtime.businessEvaluatedAt.Store(time.Now().UnixNano())
 			}
 		}
@@ -162,7 +151,7 @@ func Initialize(ctx context.Context, s *server.Server, configPath string) (*serv
 		// completion event. Their health is derived from Storage/Dataset freshness
 		// and the Collector coordination checks, so an EventBus outage
 		// must not create a false "missing completion" alert.
-		return errors.Join(marketErr, freshnessErr)
+		return errors.Join(inspectionErr, freshnessErr)
 	}
 	health := &healthview.Builder{ComponentHealth: runtime.Repositories.ComponentHealth, Facts: &monitorobservability.Builder{Metrics: metricsQuery, Hosts: hostStore, Topology: runtime.Repositories.Topology, Policy: datasetHealthPolicy, Inventory: inventorySource(klineInventory), Seeding: seedingMemory}, Checks: runtime.Repositories.Checks, Alerts: runtime.Repositories.Alerts, Notifications: runtime.Repositories.Notifications}
 	registerMonitorService(s, cfg, runtime, hostStore, health)
@@ -171,7 +160,7 @@ func Initialize(ctx context.Context, s *server.Server, configPath string) (*serv
 		_ = runtime.Close()
 		return nil, err
 	}
-	if err := registerMonitorScheduleTimers(s, cfg, runtime, hostChecksRun, watchdogRun); err != nil {
+	if err := registerMonitorScheduleTimers(s, cfg, runtime, hostChecksRun, periodicChecksRun); err != nil {
 		_ = runtime.Close()
 		return nil, err
 	}
@@ -216,7 +205,7 @@ func inventorySource(cache *kline.TaskResultInventoryCache) monitorobservability
 	return cache
 }
 
-func buildKlineFreshnessEvaluator(query *monmetrics.QueryService, cfg *config.Config, inventory *kline.TaskResultInventoryCache, policy report.RealtimeTimeSeriesPolicy) *kline.KlineFreshnessEvaluator {
+func buildKlineFreshnessEvaluator(query *monmetrics.QueryService, cfg *config.Config, inventory *kline.TaskResultInventoryCache, policy config.RealtimeTimeSeriesPolicy) *kline.KlineFreshnessEvaluator {
 	if query == nil || cfg == nil {
 		return nil
 	}

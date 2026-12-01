@@ -85,8 +85,8 @@ func TestRestartKeepsTheConfirmedCron(t *testing.T) {
 		ResultDatasetID: "ds_spot_1m", CollectParams: `{"frequency":"1m"}`,
 	})
 	r.lastVerified = h.now
-	// 生效日志写不进去：计划下发完也留在未生效状态。
-	h.activity.failures = 1000
+	// 落库 applied 失败：计划下发完也留在未生效状态。
+	h.store.failApply = true
 	_ = h.reconcile(r)
 	open := h.open()
 	require.NotNil(t, open)
@@ -104,7 +104,7 @@ func TestRestartKeepsTheConfirmedCron(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, done)
 	require.Equal(t, transitionalCron, h.mustFunction(name).Timer.Cron, "重启不能把已确认的 cron 改回已生效计划的")
-	h.activity.failures = 0
+	h.store.failApply = false
 	planBaselineSettle(t, h, restarted)
 	require.Equal(t, content.Functions[name].Cron, h.mustFunction(name).Timer.Cron, "P 之后仍是每分钟")
 	require.Equal(t, transitionalCron, h.mustFunction(name).Timer.Cron)
@@ -236,8 +236,8 @@ func TestDeletedUntouchedFunctionIsRebuiltWhileAPlanIsOpen(t *testing.T) {
 	require.NoError(t, h.reconcile(r))
 	require.False(t, r.lastVerified.IsZero(), "读回过")
 
-	// 生效日志写不进去：计划下发完也留在未生效状态。
-	h.activity.failures = 1000
+	// 落库 applied 失败：计划下发完也留在未生效状态。
+	h.store.failApply = true
 	exclusions.items = []store.SubjectExclusion{{SpaceID: "crypto", SubjectID: "S000-USDT", MarketType: "spot"}}
 	_ = h.reconcile(r)
 	open := h.open()
@@ -380,8 +380,8 @@ func TestDeletingAStaleCopyKeepsTheConfirmationOfTheLiveFunction(t *testing.T) {
 	r := h.reconciler()
 	h.applyFirstPlan(r)
 	h.setSubjects(119)
-	// 生效日志写不进去：计划下发完也留在未生效状态。
-	h.activity.failures = 1000
+	// 落库 applied 失败：计划下发完也留在未生效状态。
+	h.store.failApply = true
 	_ = h.reconcile(r)
 	open := h.open()
 	require.NotNil(t, open)
@@ -425,8 +425,8 @@ func TestDeletedPushedFunctionIsRepushed(t *testing.T) {
 	h := newPlanHarness(t, 120)
 	r := h.reconciler()
 	h.applyFirstPlan(r)
-	// 生效日志写不进去：计划下发完也留在未生效状态。
-	h.activity.failures = 1000
+	// 落库 applied 失败：计划下发完也留在未生效状态。
+	h.store.failApply = true
 	h.setSubjects(119)
 	_ = h.reconcile(r)
 	open := h.open()
@@ -444,7 +444,7 @@ func TestDeletedPushedFunctionIsRepushed(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, after.Pushed[name], "去掉确认")
 
-	h.activity.failures = 0
+	h.store.failApply = false
 	require.NoError(t, h.reconcile(r))
 	require.Nil(t, h.open())
 	want, err := marketfetch.EncodePlan(h.appliedContent().Functions[name].Target)

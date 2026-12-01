@@ -3,6 +3,7 @@ package storagesource
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -205,9 +206,15 @@ func NewDatasetSource(metadata metadataClient) *DatasetSource {
 	return &DatasetSource{metadata: metadata}
 }
 
+// ErrNotFound 表示 Storage 返回资源不存在（DATASET_NOT_FOUND / NOT_FOUND）。
+var ErrNotFound = errors.New("storage resource not found")
+
 func ensureStorageOK(action string, ret *storagepb.RetInfo) error {
 	if ret == nil {
 		return fmt.Errorf("%s: empty ret_info", action)
+	}
+	if ret.GetCode() == storagepb.ErrorCode_DATASET_NOT_FOUND || ret.GetCode() == storagepb.ErrorCode_NOT_FOUND {
+		return fmt.Errorf("%w: %s: %s", ErrNotFound, action, ret.GetMsg())
 	}
 	if ret.GetCode() != storagepb.ErrorCode_SUCCESS {
 		return fmt.Errorf("%s: %s", action, ret.GetMsg())

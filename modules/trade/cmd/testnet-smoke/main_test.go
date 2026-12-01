@@ -14,6 +14,7 @@ import (
 	accountapp "github.com/mooyang-code/moox/modules/trade/internal/application/account"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
+	"github.com/mooyang-code/moox/modules/trade/internal/exchange/okx"
 	"github.com/mooyang-code/moox/modules/trade/internal/execution"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
 	"github.com/mooyang-code/moox/modules/trade/internal/wiring"
@@ -48,6 +49,8 @@ func TestParseOptionsPinsTestnetAndRejectsUnsupportedExchange(t *testing.T) {
 		[]string{
 			"--phase", "submit",
 			"--exchange", "okx",
+			"--market", "both",
+			"--exercise-fill",
 			"--secret-id", "secret-1",
 			"--database", filepath.Join(t.TempDir(), "trade.db"),
 			"--state", filepath.Join(t.TempDir(), "state.json"),
@@ -58,8 +61,43 @@ func TestParseOptionsPinsTestnetAndRejectsUnsupportedExchange(t *testing.T) {
 		t.Fatal(err)
 	}
 	if options.Exchange != exchange.ExchangeOKX ||
-		options.Environment != exchange.AccountEnvironmentTestnet {
+		options.Environment != exchange.AccountEnvironmentTestnet ||
+		options.MarketSelection != marketBoth ||
+		options.ExchangeSymbol != "BTC-USDT" ||
+		options.SwapExchangeSymbol != "BTC-USDT-SWAP" ||
+		!options.ExerciseFill ||
+		options.validatorMaxNotional().String() != "250" {
 		t.Fatalf("options = %+v", options)
+	}
+
+	// 币安测试网现货与合约是两套独立域名与密钥，submit/recover 不允许 --market both。
+	_, err = parseOptions(
+		[]string{
+			"--phase", "submit", "--exchange", "binance", "--market", "both",
+			"--secret-id", "secret-1",
+			"--database", filepath.Join(t.TempDir(), "trade.db"),
+			"--state", filepath.Join(t.TempDir(), "state.json"),
+		},
+		env,
+	)
+	if err == nil || !strings.Contains(err.Error(), "only supported on okx") {
+		t.Fatalf("binance both submit error = %v", err)
+	}
+
+	// 币安统一账户只读 facts 允许 PRODUCTION + --market both。
+	pm, err := parseOptions(
+		[]string{
+			"--phase", "facts", "--exchange", "binance",
+			"--environment", "PRODUCTION",
+			"--account-mode", "BINANCE_PORTFOLIO_MARGIN",
+			"--market", "both",
+			"--secret-id", "pm-secret",
+		},
+		nil,
+	)
+	if err != nil || pm.AccountMode != exchange.AccountModeBinancePortfolioMargin ||
+		pm.MarketSelection != marketBoth || pm.SwapExchangeSymbol != "BTCUSDT" {
+		t.Fatalf("pm facts options = %+v, err = %v", pm, err)
 	}
 }
 
@@ -81,6 +119,34 @@ func TestPlanPassiveBuyRoundsToRulesAndCapsExposure(t *testing.T) {
 	}
 	if shared.MustDecimal("100").Mul(plan.Quantity).Cmp(shared.MustDecimal("20")) > 0 {
 		t.Fatalf("plan notional exceeds cap: %+v", plan)
+	}
+}
+
+func TestPlanMarketBuyRespectsContractValueAndSafetyCap(t *testing.T) {
+	qty, err := planMarketBuy(
+		shared.MustDecimal("90000"),
+		shared.MustDecimal("0.01"),
+		shared.MustDecimal("0.01"),
+		shared.Zero(),
+		shared.MustDecimal("0.01"),
+		shared.MustDecimal("250"),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if qty.String() != "0.0001" {
+		t.Fatalf("qty = %s, want 0.0001", qty)
+	}
+	_, err = planMarketBuy(
+		shared.MustDecimal("90000"),
+		shared.MustDecimal("1"),
+		shared.MustDecimal("1"),
+		shared.Zero(),
+		shared.MustDecimal("0.01"),
+		shared.MustDecimal("250"),
+	)
+	if err == nil || !strings.Contains(err.Error(), "safety cap") {
+		t.Fatalf("expected safety cap error, got %v", err)
 	}
 }
 
@@ -114,20 +180,23 @@ func TestPlanPassiveBuyRejectsExchangeMinimumAboveSafetyCap(t *testing.T) {
 func TestSmokeStateRoundTripContainsNoCredentialMaterial(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.json")
 	state := smokeState{
-		Version:           1,
-		Exchange:          exchange.ExchangeBinance,
-		Environment:       exchange.AccountEnvironmentTestnet,
-		MarketType:        exchange.MarketTypeSpot,
-		SpaceID:           smokeSpaceID,
-		AccountID:         "testnet-binance",
-		LogicalAccountID:  "logical-binance",
-		InstrumentID:      "BTC-USDT",
-		ExchangeSymbol:    "BTCUSDT",
-		BaseAsset:         "BTC",
-		BaselineBaseTotal: "0",
-		ClientOrderID:     "cid",
-		OrderID:           "oid",
-		ExchangeOrderID:   "eid",
+		Version:          2,
+		Exchange:         exchange.ExchangeOKX,
+		Environment:      exchange.AccountEnvironmentTestnet,
+		MarketSelection:  marketBoth,
+		SpaceID:          smokeSpaceID,
+		AccountID:        "testnet-smoke-okx",
+		LogicalAccountID: "testnet-smoke-logical-okx",
+		Orders: []smokeOrderState{
+			{
+				MarketType: exchange.MarketTypeSpot, InstrumentID: "BTC-USDT", ExchangeSymbol: "BTC-USDT",
+				BaseAsset: "BTC", BaselineBaseTotal: "0", ClientOrderID: "cid-spot", OrderID: "oid-spot", ExchangeOrderID: "eid-spot",
+			},
+			{
+				MarketType: exchange.MarketTypeSwap, InstrumentID: "BTC-USDT-SWAP", ExchangeSymbol: "BTC-USDT-SWAP",
+				BaseAsset: "BTC", BaselineBaseTotal: "0", ClientOrderID: "cid-swap", OrderID: "oid-swap", ExchangeOrderID: "eid-swap",
+			},
+		},
 	}
 	if err := writeState(path, state); err != nil {
 		t.Fatal(err)
@@ -141,11 +210,11 @@ func TestSmokeStateRoundTripContainsNoCredentialMaterial(t *testing.T) {
 			t.Fatalf("state contains credential field %q: %s", forbidden, raw)
 		}
 	}
-	got, err := readState(path, exchange.ExchangeBinance, exchange.MarketTypeSpot)
+	got, err := readState(path, exchange.ExchangeOKX, marketBoth)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != state {
+	if got.Exchange != state.Exchange || got.MarketSelection != state.MarketSelection || !slices.Equal(got.Orders, state.Orders) {
 		t.Fatalf("state = %+v, want %+v", got, state)
 	}
 }
@@ -153,43 +222,42 @@ func TestSmokeStateRoundTripContainsNoCredentialMaterial(t *testing.T) {
 func TestReadStateRejectsProductionOrWrongExchange(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.json")
 	if err := os.WriteFile(path, []byte(`{
-		"version":1,
+		"version":2,
 		"exchange":"binance",
 		"environment":"PRODUCTION",
-		"space_id":"testnet-smoke",
+		"market_selection":"spot",
+		"space_id":"trade-testnet-smoke",
 		"account_id":"account",
 		"logical_account_id":"logical",
-		"instrument_id":"BTC-USDT",
-		"exchange_symbol":"BTCUSDT",
-		"base_asset":"BTC",
-		"baseline_base_total":"0",
-		"client_order_id":"cid",
-		"order_id":"oid",
-		"exchange_order_id":"eid"
+		"orders":[{
+			"market_type":"spot","instrument_id":"BTC-USDT","exchange_symbol":"BTCUSDT",
+			"base_asset":"BTC","baseline_base_total":"0","client_order_id":"cid","order_id":"oid","exchange_order_id":"eid"
+		}]
 	}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readState(path, exchange.ExchangeBinance, exchange.MarketTypeSpot); err == nil ||
+	if _, err := readState(path, exchange.ExchangeBinance, "spot"); err == nil ||
 		!strings.Contains(err.Error(), "TESTNET") {
 		t.Fatalf("readState() error = %v", err)
 	}
 
 	valid := smokeState{
-		Version: 1, Exchange: exchange.ExchangeBinance,
-		Environment: exchange.AccountEnvironmentTestnet, MarketType: exchange.MarketTypeSpot,
-		SpaceID: smokeSpaceID, AccountID: "account",
-		LogicalAccountID: "logical", InstrumentID: "BTC-USDT", ExchangeSymbol: "BTCUSDT",
-		BaseAsset: "BTC", BaselineBaseTotal: "0",
-		ClientOrderID: "cid", OrderID: "oid", ExchangeOrderID: "eid",
+		Version: 2, Exchange: exchange.ExchangeBinance,
+		Environment: exchange.AccountEnvironmentTestnet, MarketSelection: "spot",
+		SpaceID: smokeSpaceID, AccountID: "account", LogicalAccountID: "logical",
+		Orders: []smokeOrderState{{
+			MarketType: exchange.MarketTypeSpot, InstrumentID: "BTC-USDT", ExchangeSymbol: "BTCUSDT",
+			BaseAsset: "BTC", BaselineBaseTotal: "0", ClientOrderID: "cid", OrderID: "oid", ExchangeOrderID: "eid",
+		}},
 	}
 	if err := writeState(path, valid); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readState(path, exchange.ExchangeOKX, exchange.MarketTypeSpot); err == nil ||
+	if _, err := readState(path, exchange.ExchangeOKX, "spot"); err == nil ||
 		!strings.Contains(err.Error(), "exchange mismatch") {
 		t.Fatalf("readState() error = %v", err)
 	}
-	valid.BaselineBaseTotal = "not-a-decimal"
+	valid.Orders[0].BaselineBaseTotal = "not-a-decimal"
 	raw, err := json.Marshal(valid)
 	if err != nil {
 		t.Fatal(err)
@@ -197,7 +265,7 @@ func TestReadStateRejectsProductionOrWrongExchange(t *testing.T) {
 	if err := os.WriteFile(path, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readState(path, exchange.ExchangeBinance, exchange.MarketTypeSpot); err == nil ||
+	if _, err := readState(path, exchange.ExchangeBinance, "spot"); err == nil ||
 		!strings.Contains(err.Error(), "baseline") {
 		t.Fatalf("readState() error = %v", err)
 	}
@@ -212,7 +280,7 @@ func TestSeedSmokeStoreCreatesOnlyTestnetLiveSpotAccount(t *testing.T) {
 	defer database.Close()
 	options := smokeOptions{
 		Exchange: exchange.ExchangeBinance, Environment: exchange.AccountEnvironmentTestnet,
-		SecretID: "binance-testnet", ExchangeSymbol: "BTCUSDT", MarketType: exchange.MarketTypeSpot,
+		SecretID: "binance-testnet", ExchangeSymbol: "BTCUSDT", MarketType: exchange.MarketTypeSpot, MarketSelection: "spot",
 	}
 	identity, err := seedSmokeStore(ctx, database, options)
 	if err != nil {
@@ -253,9 +321,9 @@ func TestSeedSmokeStoreRejectsExistingNonTestnetAccount(t *testing.T) {
 	defer database.Close()
 	options := smokeOptions{
 		Exchange: exchange.ExchangeBinance, Environment: exchange.AccountEnvironmentTestnet,
-		SecretID: "binance-testnet", ExchangeSymbol: "BTCUSDT", MarketType: exchange.MarketTypeSpot,
+		SecretID: "binance-testnet", ExchangeSymbol: "BTCUSDT", MarketType: exchange.MarketTypeSpot, MarketSelection: "spot",
 	}
-	identity := smokeIdentityFor(options.Exchange, options.MarketType)
+	identity := smokeIdentityFor(options.Exchange, options.MarketSelection)
 	if err := database.Transaction(ctx, func(tx *store.Tx) error {
 		return tx.CreateTradingAccount(store.TradingAccountRecord{
 			SpaceID: smokeSpaceID, TradingAccountID: identity.AccountID,
@@ -272,7 +340,7 @@ func TestSeedSmokeStoreRejectsExistingNonTestnetAccount(t *testing.T) {
 	}
 }
 
-func TestSmokeWiringValidatesCredentialAndBindsViaRegistry(t *testing.T) {
+func TestSmokeWiringValidatesCredentialAndBindsOKXWholeAccount(t *testing.T) {
 	_, err := wiring.CredentialFromSecret(accountapp.ExchangeSecret{
 		SecretID: "s", Category: "exchange", Exchange: exchange.ExchangeOKX,
 		Status: "active", KeyID: "key", SecretValue: "secret",
@@ -285,7 +353,7 @@ func TestSmokeWiringValidatesCredentialAndBindsViaRegistry(t *testing.T) {
 	okxConfig := exchange.AccountConfig{
 		TradingAccountID: "testnet-smoke-okx",
 		Exchange:         exchange.ExchangeOKX,
-		Markets:          smokeMarkets(exchange.ExchangeOKX, exchange.MarketTypeSpot),
+		Markets:          smokeMarkets(exchange.ExchangeOKX, marketBoth),
 		ExecutionMode:    exchange.ExecutionModeLive,
 		AccountMode:      exchange.AccountMode(smokeAccountMode(exchange.ExchangeOKX)),
 		Environment:      exchange.AccountEnvironmentTestnet,
@@ -319,19 +387,18 @@ func TestSmokeWiringValidatesCredentialAndBindsViaRegistry(t *testing.T) {
 	if err != nil {
 		t.Fatalf("registry.Bind(OKX) error = %v", err)
 	}
-	if _, ok := adapter.(*execution.MultiMarket); !ok {
-		t.Fatalf("OKX 冒烟适配器应由注册表合成 MultiMarket，实际 %T", adapter)
+	if _, ok := adapter.(*okx.Adapter); !ok {
+		t.Fatalf("OKX 冒烟适配器应直接绑定单 WholeAccount *okx.Adapter，实际 %T", adapter)
+	}
+	if _, isMulti := adapter.(*execution.MultiMarket); isMulti {
+		t.Fatalf("OKX 冒烟适配器不能再经 MultiMarket 包装")
 	}
 }
 
 func TestValidateQueriedOrderRequiresStableClientAndExchangeIdentity(t *testing.T) {
-	state := smokeState{
-		Version: 1, Exchange: exchange.ExchangeBinance,
-		Environment: exchange.AccountEnvironmentTestnet, MarketType: exchange.MarketTypeSpot,
-		SpaceID: smokeSpaceID, AccountID: "account", LogicalAccountID: "logical",
-		InstrumentID: "BTC-USDT", ExchangeSymbol: "BTCUSDT", BaseAsset: "BTC", BaselineBaseTotal: "0",
-		ClientOrderID: "cid", OrderID: "oid",
-		ExchangeOrderID: "eid",
+	state := smokeOrderState{
+		MarketType: exchange.MarketTypeSpot, InstrumentID: "BTC-USDT", ExchangeSymbol: "BTCUSDT",
+		BaseAsset: "BTC", BaselineBaseTotal: "0", ClientOrderID: "cid", OrderID: "oid", ExchangeOrderID: "eid",
 	}
 	order := exchange.Order{Market: exchange.MarketTypeSwap,
 		ClientOrderID: "cid", ExchangeOrderID: "eid", ExchangeSymbol: "BTCUSDT",
@@ -359,6 +426,10 @@ func TestValidateQueriedOrderRequiresStableClientAndExchangeIdentity(t *testing.
 
 func TestShellHarnessSkipsNonzeroWithoutConfirmationOrBothSecrets(t *testing.T) {
 	script := filepath.Clean(filepath.Join("..", "..", "scripts", "testnet-smoke.sh"))
+	dummyConfig := filepath.Join(t.TempDir(), "app.yaml")
+	if err := os.WriteFile(dummyConfig, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for _, test := range []struct {
 		name string
 		env  []string
@@ -378,6 +449,12 @@ func TestShellHarnessSkipsNonzeroWithoutConfirmationOrBothSecrets(t *testing.T) 
 			"MOOX_BINANCE_TESTNET_SWAP_SECRET_ID=w", "MOOX_OKX_TESTNET_SECRET_ID=o",
 			"MOOX_TRADE_TESTNET_CONFIG=/nonexistent/moox-trade/config/app.yaml",
 		}},
+		{name: "precompiled binary not executable", env: []string{
+			"MOOX_TRADE_TESTNET_CONFIRM=YES", "MOOX_BINANCE_TESTNET_SECRET_ID=s",
+			"MOOX_BINANCE_TESTNET_SWAP_SECRET_ID=w", "MOOX_OKX_TESTNET_SECRET_ID=o",
+			"MOOX_TRADE_TESTNET_CONFIG=" + dummyConfig,
+			"MOOX_TRADE_TESTNET_BINARY=/nonexistent/testnet-smoke",
+		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			command := exec.Command("bash", script)
@@ -396,7 +473,7 @@ func TestShellHarnessSkipsNonzeroWithoutConfirmationOrBothSecrets(t *testing.T) 
 	}
 }
 
-func TestShellHarnessUsesSecretIDsAndTwoRestartPhases(t *testing.T) {
+func TestShellHarnessUsesSecretIDsWholeAccountOKXAndOptionalBinary(t *testing.T) {
 	path := filepath.Clean(filepath.Join("..", "..", "scripts", "testnet-smoke.sh"))
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -406,21 +483,25 @@ func TestShellHarnessUsesSecretIDsAndTwoRestartPhases(t *testing.T) {
 	for _, required := range []string{
 		"MOOX_BINANCE_TESTNET_SECRET_ID",
 		"MOOX_BINANCE_TESTNET_SWAP_SECRET_ID",
+		"MOOX_BINANCE_PM_SECRET_ID",
 		"MOOX_OKX_TESTNET_SECRET_ID",
+		"MOOX_OKX_TESTNET_EXERCISE_FILL",
 		"MOOX_TRADE_TESTNET_CONFIG",
+		"MOOX_TRADE_TESTNET_BINARY",
 		"MOOX_TRADE_TESTNET_SWAP_MAX_NOTIONAL",
 		"run_exchange binance spot",
 		"run_exchange binance swap",
-		"run_exchange okx spot",
-		"run_exchange okx swap",
-		"--market",
+		"BINANCE_PORTFOLIO_MARGIN",
+		"run_okx_whole_account",
+		"--market both",
+		"--swap-exchange-symbol",
+		"--exercise-fill",
 		"okx.db",
 		"--phase submit",
 		"--phase recover",
 		"BINANCE PASS submit/query/stream/sync/restart/cleanup",
 		"BINANCE SWAP PASS submit/query/stream/sync/restart/cleanup",
-		"OKX PASS submit/query/stream/sync/restart/cleanup",
-		"OKX SWAP PASS submit/query/stream/sync/restart/cleanup",
+		"OKX PASS whole-account/spot+swap/stream/fill/position/margin/restart/cleanup",
 	} {
 		if !strings.Contains(text, required) {
 			t.Errorf("script missing %q", required)
@@ -431,9 +512,11 @@ func TestShellHarnessUsesSecretIDsAndTwoRestartPhases(t *testing.T) {
 		"MOOX_TRADE_TESTNET_API_SECRET",
 		"MOOX_TRADE_TESTNET_ENDPOINT",
 		"MOOX_TRADE_TESTNET_OKX_SIMULATED",
+		"run_exchange okx spot",
+		"run_exchange okx swap",
 	} {
 		if strings.Contains(text, forbidden) {
-			t.Errorf("script retains unsafe legacy input %q", forbidden)
+			t.Errorf("script retains unsafe or obsolete pattern %q", forbidden)
 		}
 	}
 	if strings.Contains(text, "modules/trade/config/app.yaml\"") {
@@ -473,13 +556,13 @@ func TestParseOptionsDefaultsSymbolPerMarketAndRejectsStock(t *testing.T) {
 	for _, test := range []struct {
 		exchange, market, symbol string
 	}{
-		{"binance", "spot", "BTCUSDT"}, {"binance", "swap", "BTCUSDT"}, {"okx", "spot", "BTC-USDT"}, {"okx", "swap", "BTC-USDT-SWAP"},
+		{"binance", "spot", "BTCUSDT"}, {"binance", "swap", "BTCUSDT"}, {"okx", "spot", "BTC-USDT"}, {"okx", "swap", "BTC-USDT-SWAP"}, {"okx", "both", "BTC-USDT"},
 	} {
 		options, err := parseOptions(append([]string{"--exchange", test.exchange, "--market", test.market}, base...), env)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if options.ExchangeSymbol != test.symbol || string(options.MarketType) != test.market || options.Environment != exchange.AccountEnvironmentTestnet {
+		if options.ExchangeSymbol != test.symbol || options.MarketSelection != test.market || options.Environment != exchange.AccountEnvironmentTestnet {
 			t.Fatalf("%s %s：options = %+v", test.exchange, test.market, options)
 		}
 	}
@@ -496,9 +579,9 @@ func TestSeedSmokeStoreCreatesSeparateAccountPerMarket(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer database.Close()
-	seed := func(name exchange.Exchange, market exchange.MarketType, secret string) store.TradingAccountRecord {
+	seed := func(name exchange.Exchange, selection string, secret string) store.TradingAccountRecord {
 		identity, err := seedSmokeStore(ctx, database, smokeOptions{
-			Exchange: name, Environment: exchange.AccountEnvironmentTestnet, SecretID: secret, MarketType: market,
+			Exchange: name, Environment: exchange.AccountEnvironmentTestnet, SecretID: secret, MarketSelection: selection,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -509,17 +592,17 @@ func TestSeedSmokeStoreCreatesSeparateAccountPerMarket(t *testing.T) {
 		}
 		return account
 	}
-	spot := seed(exchange.ExchangeBinance, exchange.MarketTypeSpot, "binance-spot-testnet")
-	swap := seed(exchange.ExchangeBinance, exchange.MarketTypeSwap, "binance-swap-testnet")
-	okxSwap := seed(exchange.ExchangeOKX, exchange.MarketTypeSwap, "okx-demo")
-	if spot.TradingAccountID == swap.TradingAccountID || swap.TradingAccountID == okxSwap.TradingAccountID {
+	spot := seed(exchange.ExchangeBinance, "spot", "binance-spot-testnet")
+	swap := seed(exchange.ExchangeBinance, "swap", "binance-swap-testnet")
+	okxBoth := seed(exchange.ExchangeOKX, marketBoth, "okx-demo")
+	if spot.TradingAccountID == swap.TradingAccountID || swap.TradingAccountID == okxBoth.TradingAccountID {
 		t.Fatal("币安每个市场要有独立的账户")
 	}
-	// OKX 模拟盘一个账户同时开通两个市场：现货、永续两次演练用的是同一个账户。
-	okxSpot := seed(exchange.ExchangeOKX, exchange.MarketTypeSpot, "okx-demo")
-	if okxSpot.TradingAccountID != okxSwap.TradingAccountID || !slices.Equal(okxSwap.Markets, []string{"spot", "swap"}) ||
-		okxSwap.MarginMode != "CROSS" || okxSwap.LeverageSettings[store.DefaultLeverageKey] != "1" {
-		t.Fatalf("OKX 应是一个同时开通现货和永续的账户：%+v / %+v", okxSpot, okxSwap)
+	// OKX 模拟盘一个账户同时开通两个市场。
+	okxSpot := seed(exchange.ExchangeOKX, "spot", "okx-demo")
+	if okxSpot.TradingAccountID != okxBoth.TradingAccountID || !slices.Equal(okxBoth.Markets, []string{"spot", "swap"}) ||
+		okxBoth.MarginMode != "CROSS" || okxBoth.LeverageSettings[store.DefaultLeverageKey] != "1" {
+		t.Fatalf("OKX 应是一个同时开通现货和永续的账户：%+v / %+v", okxSpot, okxBoth)
 	}
 	if !slices.Equal(spot.Markets, []string{"spot"}) || spot.MarginMode != "" || spot.CredentialSecretID != "binance-spot-testnet" ||
 		spot.AccountMode != "BINANCE_STANDARD" {
@@ -529,12 +612,12 @@ func TestSeedSmokeStoreCreatesSeparateAccountPerMarket(t *testing.T) {
 		swap.LeverageSettings[store.DefaultLeverageKey] != "1" || swap.AccountMode != "BINANCE_STANDARD" {
 		t.Fatalf("合约账户 = %+v", swap)
 	}
-	if okxSwap.AccountMode != "OKX_UNIFIED" {
-		t.Fatalf("OKX 模拟盘账户类型 = %q", okxSwap.AccountMode)
+	if okxBoth.AccountMode != "OKX_UNIFIED" {
+		t.Fatalf("OKX 模拟盘账户类型 = %q", okxBoth.AccountMode)
 	}
 	// 同一把密钥再次进来不会改动已有账户的市场。
 	if _, err := seedSmokeStore(ctx, database, smokeOptions{
-		Exchange: exchange.ExchangeBinance, Environment: exchange.AccountEnvironmentTestnet, SecretID: "other", MarketType: exchange.MarketTypeSwap,
+		Exchange: exchange.ExchangeBinance, Environment: exchange.AccountEnvironmentTestnet, SecretID: "other", MarketSelection: "swap",
 	}); err == nil {
 		t.Fatal("已有冒烟账户换了密钥应被拒绝，不能悄悄改")
 	}
@@ -593,18 +676,21 @@ func TestPlanCleanupNeverTouchesOthersExposure(t *testing.T) {
 
 func TestSmokeStateIsBoundToMarket(t *testing.T) {
 	state := smokeState{
-		Version: 1, Exchange: exchange.ExchangeBinance, Environment: exchange.AccountEnvironmentTestnet, MarketType: exchange.MarketTypeSwap,
-		SpaceID: smokeSpaceID, AccountID: "a", LogicalAccountID: "l", InstrumentID: "BTC-USDT-SWAP", ExchangeSymbol: "BTCUSDT",
-		BaseAsset: "BTC", BaselineBaseTotal: "0", ClientOrderID: "c", OrderID: "o",
+		Version: 2, Exchange: exchange.ExchangeBinance, Environment: exchange.AccountEnvironmentTestnet, MarketSelection: "swap",
+		SpaceID: smokeSpaceID, AccountID: "a", LogicalAccountID: "l",
+		Orders: []smokeOrderState{{
+			MarketType: exchange.MarketTypeSwap, InstrumentID: "BTC-USDT-SWAP", ExchangeSymbol: "BTCUSDT",
+			BaseAsset: "BTC", BaselineBaseTotal: "0", ClientOrderID: "c", OrderID: "o",
+		}},
 	}
 	path := filepath.Join(t.TempDir(), "state.json")
 	if err := writeState(path, state); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readState(path, exchange.ExchangeBinance, exchange.MarketTypeSwap); err != nil {
+	if _, err := readState(path, exchange.ExchangeBinance, "swap"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readState(path, exchange.ExchangeBinance, exchange.MarketTypeSpot); err == nil ||
+	if _, err := readState(path, exchange.ExchangeBinance, "spot"); err == nil ||
 		!strings.Contains(err.Error(), "market mismatch") {
 		t.Fatalf("现货恢复阶段不能读合约的状态文件：%v", err)
 	}

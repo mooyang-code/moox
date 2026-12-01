@@ -77,11 +77,11 @@ func (s *Service) Submit(ctx context.Context, taskID string, memberKeys, subject
 	jobID = strings.TrimSpace(jobID)
 	taskID = strings.TrimSpace(taskID)
 	if jobID == "" || taskID == "" {
-		return store.RecalcJob{}, errors.New("job_id and task_id are required")
+		return store.RecalcJob{}, domain.Invalid(errors.New("job_id and task_id are required"))
 	}
 	spec, err := avoidwin.Parse(avoid)
 	if err != nil {
-		return store.RecalcJob{}, err
+		return store.RecalcJob{}, domain.Invalid(err)
 	}
 	set, err := s.db.GetTask(ctx, taskID)
 	if err != nil {
@@ -89,7 +89,7 @@ func (s *Service) Submit(ctx context.Context, taskID string, memberKeys, subject
 	}
 	start, end, err = AlignRange(set.SpaceID, set.Freq, start, end)
 	if err != nil {
-		return store.RecalcJob{}, err
+		return store.RecalcJob{}, domain.Invalid(err)
 	}
 	if existing, err := s.db.GetRecalcJob(ctx, jobID); err == nil {
 		return existing, nil
@@ -154,7 +154,7 @@ func (s *Service) selection(ctx context.Context, taskID string, memberKeys, subj
 		return domain.FactorTask{}, nil, nil, err
 	}
 	if set.Status != domain.TaskStatusEnabled {
-		return domain.FactorTask{}, nil, nil, fmt.Errorf("factor task %q is not enabled", set.TaskID)
+		return domain.FactorTask{}, nil, nil, fmt.Errorf("%w: factor task %q is not enabled", store.ErrConflict, set.TaskID)
 	}
 	members, err := s.db.ListMembers(ctx, set.TaskID, "")
 	if err != nil {
@@ -162,11 +162,11 @@ func (s *Service) selection(ctx context.Context, taskID string, memberKeys, subj
 	}
 	selected, err := domain.SelectEnabledMembers(members, memberKeys)
 	if err != nil {
-		return domain.FactorTask{}, nil, nil, err
+		return domain.FactorTask{}, nil, nil, domain.Invalid(err)
 	}
 	if len(subjects) > 0 {
 		if err := rejectObservedSubset(selected); err != nil {
-			return domain.FactorTask{}, nil, nil, err
+			return domain.FactorTask{}, nil, nil, domain.Invalid(err)
 		}
 	}
 	resolved, err := s.resolveSubjects(ctx, set, subjects)
@@ -204,7 +204,7 @@ func (s *Service) resolveSubjects(ctx context.Context, set domain.FactorTask, re
 	}
 	resolved, err := normalizeSubjects(requested)
 	if err != nil {
-		return nil, err
+		return nil, domain.Invalid(err)
 	}
 	if explicit {
 		inDataset := make(map[string]struct{}, len(all))
@@ -213,7 +213,7 @@ func (s *Service) resolveSubjects(ctx context.Context, set domain.FactorTask, re
 		}
 		for _, subject := range resolved {
 			if _, ok := inDataset[subject]; !ok {
-				return nil, fmt.Errorf("subject %q is not in source dataset %s", subject, set.SourceDatasetID)
+				return nil, domain.Invalidf("subject %q is not in source dataset %s", subject, set.SourceDatasetID)
 			}
 		}
 	}

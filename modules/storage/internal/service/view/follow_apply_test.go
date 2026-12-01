@@ -14,6 +14,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
+	"trpc.group/trpc-go/trpc-go/client"
 )
 
 func changeRange(subject, freq string, start, end time.Time) *pb.DatasetChangeRange {
@@ -198,4 +199,81 @@ func TestFollowReadyPublishErrors(t *testing.T) {
 	}
 	require.NoError(t, svc.publishFollowMarker(context.Background(), ref, &pb.DatasetChange{Sequence: 8, Marker: marker}), "确定性错误跳过这条标记")
 	require.Equal(t, 1, tooLarge.calls)
+}
+
+type batchCaptureEngine struct {
+	*queryEngine
+	batches []viewindex.ViewIndexWriteBatch
+	err     error
+}
+
+func (e *batchCaptureEngine) Write(_ context.Context, _ string, batch viewindex.ViewIndexWriteBatch) error {
+	e.batches = append(e.batches, batch)
+	return e.err
+}
+
+type hookRangeReader struct {
+	onRead func()
+	rows   []*pb.Row
+}
+
+func (r *hookRangeReader) ReadTimeSeriesRows(_ context.Context, _ *pb.ReadTimeSeriesRowsReq, _ ...client.Option) (*pb.ReadTimeSeriesRowsRsp, error) {
+	if r.onRead != nil {
+		r.onRead()
+	}
+	return &pb.ReadTimeSeriesRowsRsp{
+		RetInfo:    &pb.RetInfo{Code: pb.ErrorCode_SUCCESS},
+		Rows:       r.rows,
+		PageResult: &pb.PageResult{HasMore: false},
+	}, nil
+}
+
+// 抓数期间如果原地加列推进了 ViewVersion，writeFollowRows 仍把抓数时的 ViewVersion/SchemaHash 传给引擎，
+// 由引擎的版本冲突检查拒绝并让跟随器自然重试，避免用旧列集合覆盖新版本并推进游标。
+func TestApplyFollowRowsPassesFetchTimeViewVersionToWrite(t *testing.T) {
+	engine := &batchCaptureEngine{queryEngine: &queryEngine{}}
+	svc := newTestService(map[string]viewindex.Engine{"duckdb": engine})
+	spec := timeSeriesSpec("crypto", "kline", "1m", "close")
+	schemaV1 := viewindex.ViewIndexSchema{
+		SpaceID: "crypto", DatasetID: "kline", ViewVersion: 1, Engine: "duckdb",
+		Columns: spec.Columns, SchemaHash: "hash-v1",
+	}
+	rt := prepareActiveIndex(t, svc, spec, schemaV1)
+
+	t0 := time.Date(2026, time.September, 1, 0, 0, 0, 0, time.UTC)
+	rowKey := &pb.RowKey{
+		SpaceId: "crypto", DatasetId: "kline",
+		Kind: &pb.RowKey_TimeSeries{TimeSeries: &pb.TimeSeriesRowKey{
+			SubjectId: "BTC-USDT", Frequency: "1m", DataTime: t0.Format(time.RFC3339Nano),
+		}},
+	}
+	svc.primaryRange = &hookRangeReader{
+		onRead: func() {
+			// 模拟回读 Primary 期间原地加列推进了 runtime.schema 到 v2。
+			rt.mu.Lock()
+			rt.schema = viewindex.ViewIndexSchema{
+				SpaceID: "crypto", DatasetID: "kline", ViewVersion: 2, Engine: "duckdb",
+				Columns:    timeSeriesSpec("crypto", "kline", "1m", "close", "volume").Columns,
+				SchemaHash: "hash-v2",
+			}
+			rt.publishReadStateLocked()
+			rt.mu.Unlock()
+		},
+		rows: []*pb.Row{{
+			Key:    rowKey,
+			Fields: []*pb.FieldValue{{FieldId: "close", Value: &pb.TypedValue{Value: &pb.TypedValue_DoubleValue{DoubleValue: 100}}}},
+		}},
+	}
+
+	wrote, err := svc.applyFollowRows(
+		context.Background(),
+		spec.ref(),
+		[]*pb.DatasetChange{{Sequence: 10, Ranges: []*pb.DatasetChangeRange{changeRange("BTC-USDT", "1m", t0, t0)}}},
+		viewindex.ChangeCursor{StoreID: "store-1", Sequence: 10},
+	)
+	require.NoError(t, err)
+	require.True(t, wrote)
+	require.Len(t, engine.batches, 1)
+	require.Equal(t, uint64(1), engine.batches[0].ViewRevision, "应传抓数时的 ViewVersion 而非锁内的新版本")
+	require.Equal(t, "hash-v1", engine.batches[0].ViewSchemaHash, "应传抓数时的 SchemaHash")
 }

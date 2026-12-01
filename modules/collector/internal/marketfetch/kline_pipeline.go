@@ -228,11 +228,6 @@ func (p *KlinePipeline) Execute(ctx context.Context, req Request) (*BatchComplet
 				p.reportItemFailure(req, results[index], providerSymbol, selectedProvider, attempts, time.Since(fetchStarted), coverageStart, coverageEnd, err)
 				return
 			}
-			if err := bindKlineSource(fetched, selectedProvider, ""); err != nil {
-				item.CandidateIndex = nextCandidateIndex
-				results[index] = failureResult(item, domain.ItemOutcomeInvalid, "source_binding", err)
-				return
-			}
 			if len(fieldFetches) > 0 {
 				if fieldResult == nil {
 					fieldReq.Start, fieldReq.End = klineSpan(fetched)
@@ -555,25 +550,6 @@ func selectOutputFields(fields []*storagepb.FieldValue, selected []string, extra
 		}
 	}
 	return filtered
-}
-
-func bindKlineSource(rows []marketdata.NormalizedKline, providerID, sourceID string) error {
-	if strings.TrimSpace(sourceID) == "" {
-		return nil
-	}
-	providerID = strings.ToLower(strings.TrimSpace(providerID))
-	sourceID = strings.ToLower(strings.TrimSpace(sourceID))
-	for index := range rows {
-		if providerID != "" && !strings.EqualFold(strings.TrimSpace(rows[index].ProviderID), providerID) {
-			return fmt.Errorf("bar[%d] provider_id %q differs from bound provider %q", index, rows[index].ProviderID, providerID)
-		}
-		if strings.TrimSpace(rows[index].SourceID) == "" {
-			rows[index].SourceID = sourceID
-		} else if sourceID != "" && !strings.EqualFold(strings.TrimSpace(rows[index].SourceID), sourceID) {
-			return fmt.Errorf("bar[%d] source_id %q differs from bound source %q", index, rows[index].SourceID, sourceID)
-		}
-	}
-	return nil
 }
 
 func hasRowsWithinCoverage(rows []marketdata.NormalizedKline, start, end time.Time) bool {

@@ -293,7 +293,7 @@ export function buildTopology(input: TopologyInput): Topology {
 }
 
 function externalIdentities(catalog?: ComponentCatalog) {
-  return new Set((catalog?.identities || []).filter(item => item.external).map(item => item.id));
+  return new Set((catalog?.identities || []).map(item => item.id));
 }
 function collectExternals(catalog?: ComponentCatalog) {
   const componentIds = new Set((catalog?.components || []).map(item => item.id));

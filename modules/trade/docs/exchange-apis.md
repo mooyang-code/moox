@@ -16,7 +16,7 @@ REST/WebSocket 差异在各自适配器内完成，不进入应用层。本文�
 | 按 client order ID 查询 | origClientOrderId | clOrdId |
 | 撤单 / 查询未完成订单 | order/openOrders | cancel-order/orders-pending |
 | Account / Position / RecentFill 快照 | `/api/v3/account`、`/api/v3/myTrades`；SWAP 为 `/fapi/v3/account`、`/fapi/v3/positionRisk`、`/fapi/v1/userTrades` | `/api/v5/account/balance`、`/api/v5/account/positions`、`/api/v5/trade/fills-history` |
-| 私有订单与成交流 | SPOT 使用 WebSocket API `userDataStream.subscribe.signature`；SWAP 使用 `/fapi/v1/listenKey` 与私有流 | private `orders` channel |
+| 私有订单与成交流 | SPOT 使用 WebSocket API `userDataStream.subscribe.signature`；SWAP 使用 `/fapi/v1/listenKey` 与私有流 | 单条 `gorilla/websocket` 私有连接，订阅 `account`、`orders(SPOT/SWAP)`、`positions(SWAP)`，按 `(channel, instType)` 匹配确认 |
 
 ## 币安统一账户（组合保证金）
 

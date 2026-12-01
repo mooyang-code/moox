@@ -63,12 +63,6 @@ func (h *Handler) HandleRequest(ctx context.Context, raw json.RawMessage) (respo
 	if runtimeHandler == nil {
 		return failure("internal_error", "market fetch handler is not configured"), nil
 	}
-	invocationMetrics, metricsErr := marketfetch.NewInvocationMetrics(functionName, spaceID)
-	if metricsErr != nil {
-		log.WarnContextf(ctx, "market_data_metrics_setup_failed error=%v", metricsErr)
-	} else {
-		runtimeHandler.MetricsReporter = invocationMetrics.Reporter
-	}
 	if reporter := newItemReporter(ctx, functionName); reporter != nil {
 		runtimeHandler.Reporter = reporter
 	}
@@ -81,7 +75,7 @@ type Env struct {
 	FunctionName string
 	// RequestID 是运行时提供的请求 ID，事件没有带时使用。
 	RequestID string
-	// Handler 是已装配好的处理器（存储、指标、上报由入口决定）。
+	// Handler 是已装配好的处理器（存储、CLS 上报由入口决定）。
 	Handler *marketfetch.Handler
 	// AllowTimer 为真时接受定时器事件（只有云函数入口：计划在函数环境变量里）。
 	AllowTimer bool

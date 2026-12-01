@@ -90,7 +90,7 @@ type CallFailure struct {
 type endpoint struct {
 	address, target, caFile, serverName string
 	compress                            bool
-	// direct 表示目标服务在本机：直接连它的回环端口，不签名、不压缩，也不查方法名单。
+	// direct 表示目标服务在本机：直接连它的回环端口，不签名、不压缩，但仍按服务目录校验方法放行名单。
 	direct bool
 	// relay 非空时经 control 网关中转：address 是只在本进程内使用的合成地址，拨号时先连 control 再连目标。
 	relay *relayRoute
@@ -405,6 +405,9 @@ func (c *Client) Forward(ctx context.Context, service, method string, serializat
 		// 入口主机的网关替外部身份转发：能不能调看的是那个外部身份。
 		allowed = c.catalog.PrincipalAllowed(origin, service, method)
 	}
+	if !allowed {
+		return nil, fmt.Errorf("gateway caller is not allowed for this method")
+	}
 	spec, _ := c.catalog.Service(service)
 	limit := spec.MaxBodyBytes
 	if limit == 0 {
@@ -426,12 +429,9 @@ func (c *Client) Forward(ctx context.Context, service, method string, serializat
 		if err != nil {
 			return nil, err
 		}
-		// 目标在本机时直连服务的回环端口：不签名，也不查方法名单（同一台主机、同一个系统用户，本来就能连这些端口）。
+		// 目标在本机时直连服务的回环端口：不签名、不压缩（放行校验已在入口统一执行）。
 		headers := http.Header{}
 		if !ep.direct {
-			if !allowed {
-				return nil, fmt.Errorf("gateway caller is not allowed for this method")
-			}
 			if headers, err = gatewayauth.Sign(c.config.Credentials, gatewayauth.Request{TargetNode: ep.target, Callee: service, Func: method, Body: body}, time.Now()); err != nil {
 				return nil, err
 			}

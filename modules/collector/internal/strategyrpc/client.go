@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	strategypb "github.com/mooyang-code/moox/modules/strategy/proto/strategygen"
@@ -51,7 +52,7 @@ func (c *Client) RunningAvoid(ctx context.Context, spaces []string, now time.Tim
 			case err != nil && !errors.Is(err, errNotFound):
 				return avoidwin.Spec{}, fmt.Errorf("读取策略实例 %s 的目标：%w", instance.GetInstanceId(), err)
 			}
-			instances = append(instances, avoidwin.Instance{ID: instance.GetInstanceId(), Bar: avoidwin.BarOf(instance.GetResolvedJson()), LastBarEnd: lastBarEnd})
+			instances = append(instances, avoidwin.Instance{ID: instance.GetInstanceId(), Bar: strings.TrimSpace(instance.GetBar()), LastBarEnd: lastBarEnd})
 		}
 	}
 	return avoidwin.RunningSpec(instances, now)

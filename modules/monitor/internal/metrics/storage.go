@@ -24,28 +24,21 @@ type MetadataClient interface {
 	ListTags(context.Context, *storagepb.ListTagsReq, ...client.Option) (*storagepb.ListTagsRsp, error)
 }
 
-// StorageAdapter 只读 Storage 元数据：数据集的有效标的、展示名称和标签，带短期缓存。
+// StorageAdapter 只读 Storage 元数据：数据集的有效标的、展示名称、存活状态和标签，带短期缓存。
 type StorageAdapter struct {
 	metadata         MetadataClient
 	subjectMu        sync.Mutex
 	subjectRefreshMu sync.Mutex
 	subjects         map[string]cachedSubjectCatalog
-	nameMu           sync.Mutex
-	datasetInfos     map[string]cachedDatasetInfo
-	goneMu           sync.Mutex
-	datasetGone      map[string]cachedDatasetGone
+	datasetMu        sync.Mutex
+	datasets         map[string]cachedDataset
 }
 
-type cachedDatasetGone struct {
+// cachedDataset 合并缓存 GetDataset 返回的展示名称与存活状态（已删除或已停用）。
+type cachedDataset struct {
 	loadedAt time.Time
+	name     string
 	gone     bool
-}
-
-// cachedDatasetInfo 是数据集的展示名称和品种属性（market_type：spot、swap、equity……）。
-type cachedDatasetInfo struct {
-	loadedAt   time.Time
-	name       string
-	marketType string
 }
 
 const (
@@ -62,7 +55,7 @@ type cachedSubjectCatalog struct {
 }
 
 func NewStorageAdapter(metadata MetadataClient) *StorageAdapter {
-	return &StorageAdapter{metadata: metadata, subjects: make(map[string]cachedSubjectCatalog), datasetInfos: make(map[string]cachedDatasetInfo), datasetGone: make(map[string]cachedDatasetGone)}
+	return &StorageAdapter{metadata: metadata, subjects: make(map[string]cachedSubjectCatalog), datasets: make(map[string]cachedDataset)}
 }
 
 func isActive(status string) bool { return strings.EqualFold(strings.TrimSpace(status), "active") }
@@ -139,74 +132,60 @@ func (a *StorageAdapter) ListActiveDatasetSubjects(ctx context.Context, spaceID,
 // DatasetDisplayName returns the name people gave a dataset, such as
 // "现货小时K线", for alert text. It returns "" when the name is unknown.
 func (a *StorageAdapter) DatasetDisplayName(ctx context.Context, spaceID, datasetID string) string {
-	return a.datasetInfo(ctx, spaceID, datasetID).name
-}
-
-// DatasetMarketType 返回数据集的品种属性 market_type（小写）；没有这个属性或读不到时为空。
-func (a *StorageAdapter) DatasetMarketType(ctx context.Context, spaceID, datasetID string) string {
-	return a.datasetInfo(ctx, spaceID, datasetID).marketType
-}
-
-// datasetInfo 读数据集的名称和品种属性，缓存 datasetInfoTTL；读取失败时返回上一次读到的值（没有则为空）。
-func (a *StorageAdapter) datasetInfo(ctx context.Context, spaceID, datasetID string) cachedDatasetInfo {
-	if a == nil || a.metadata == nil || strings.TrimSpace(datasetID) == "" {
-		return cachedDatasetInfo{}
-	}
-	key := strings.TrimSpace(spaceID) + "\x00" + strings.TrimSpace(datasetID)
-	now := time.Now()
-	a.nameMu.Lock()
-	cached, ok := a.datasetInfos[key]
-	a.nameMu.Unlock()
-	if ok && now.Sub(cached.loadedAt) < datasetInfoTTL {
-		return cached
-	}
-	rsp, err := a.metadata.GetDataset(ctx, &storagepb.GetDatasetReq{SpaceId: spaceID, DatasetId: datasetID})
-	if err != nil || storageOK("get dataset", rsp.GetRetInfo()) != nil {
-		return cached
-	}
-	info := cachedDatasetInfo{
-		loadedAt: now, name: strings.TrimSpace(rsp.GetDataset().GetName()),
-		marketType: strings.ToLower(strings.TrimSpace(rsp.GetDataset().GetAttributes()["market_type"])),
-	}
-	a.nameMu.Lock()
-	a.datasetInfos[key] = info
-	a.nameMu.Unlock()
-	return info
+	return a.datasetMeta(ctx, spaceID, datasetID, datasetInfoTTL).name
 }
 
 // DatasetGone 报告数据集在 Storage 里已经不存在（被删除）或已停用：停用的数据集 Storage 不再导出它的视图水位，
 // 冻结的水位不能拿去判迟到。只有 Storage 明确回答“数据集不存在”或返回的状态是 disabled 才为真：
 // 读取失败、超时、没有配置元数据时都按“还在”处理，不会因为 Storage 暂时不可达就把数据集从监控里藏起来。结果缓存 datasetGoneTTL。
 func (a *StorageAdapter) DatasetGone(ctx context.Context, spaceID, datasetID string) bool {
+	return a.datasetMeta(ctx, spaceID, datasetID, datasetGoneTTL).gone
+}
+
+// datasetMeta 统一查询并缓存 GetDataset 结果，共享单份缓存以减少重复元数据 RPC：
+// 展示名称按 datasetInfoTTL 复用，存活状态按 datasetGoneTTL 刷新；网络异常时退回上次缓存（无缓存则按还在处理）。
+func (a *StorageAdapter) datasetMeta(ctx context.Context, spaceID, datasetID string, ttl time.Duration) cachedDataset {
 	if a == nil || a.metadata == nil || strings.TrimSpace(datasetID) == "" {
-		return false
+		return cachedDataset{}
 	}
 	key := strings.TrimSpace(spaceID) + "\x00" + strings.TrimSpace(datasetID)
 	now := time.Now()
-	a.goneMu.Lock()
-	cached, ok := a.datasetGone[key]
-	a.goneMu.Unlock()
-	if ok && now.Sub(cached.loadedAt) < datasetGoneTTL {
-		return cached.gone
+	a.datasetMu.Lock()
+	cached, ok := a.datasets[key]
+	a.datasetMu.Unlock()
+	if ok && now.Sub(cached.loadedAt) < ttl {
+		return cached
 	}
 	rsp, err := a.metadata.GetDataset(ctx, &storagepb.GetDatasetReq{SpaceId: spaceID, DatasetId: datasetID})
 	if err != nil || rsp == nil || rsp.GetRetInfo() == nil {
-		return cached.gone && ok
+		return cached
 	}
 	code := rsp.GetRetInfo().GetCode()
-	gone := code == commonpb.ErrorCode_NOT_FOUND || code == commonpb.ErrorCode_DATASET_NOT_FOUND ||
-		code == commonpb.ErrorCode_SUCCESS && rsp.GetDataset() != nil && rsp.GetDataset().GetStatus() == "disabled"
-	if !gone && code != commonpb.ErrorCode_SUCCESS {
-		return false // 其他错误：不能确定，按还在处理
+	switch code {
+	case commonpb.ErrorCode_NOT_FOUND, commonpb.ErrorCode_DATASET_NOT_FOUND:
+		entry := cachedDataset{loadedAt: now, name: cached.name, gone: true}
+		a.datasetMu.Lock()
+		a.datasets[key] = entry
+		a.datasetMu.Unlock()
+		return entry
+	case commonpb.ErrorCode_SUCCESS:
+		entry := cachedDataset{
+			loadedAt: now,
+			name:     strings.TrimSpace(rsp.GetDataset().GetName()),
+			gone:     rsp.GetDataset() != nil && rsp.GetDataset().GetStatus() == "disabled",
+		}
+		a.datasetMu.Lock()
+		a.datasets[key] = entry
+		a.datasetMu.Unlock()
+		return entry
+	default:
+		// 其他业务/内部错误：不能确定数据集已不存在，按还在处理，名称沿用上次读到的值。
+		return cachedDataset{name: cached.name, gone: false}
 	}
-	a.goneMu.Lock()
-	a.datasetGone[key] = cachedDatasetGone{loadedAt: now, gone: gone}
-	a.goneMu.Unlock()
-	return gone
 }
 
 // ListTags returns the tag definitions and live member counters used by the
-// market canary. Tags are deliberately read through Metadata rather than
+// subject tag inspection. Tags are deliberately read through Metadata rather than
 // inferred from collector configuration so Monitor observes the same state as
 // the collector and the management UI.
 func (a *StorageAdapter) ListTags(ctx context.Context, spaceID string) ([]*storagepb.Tag, error) {

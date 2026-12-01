@@ -446,15 +446,35 @@ func (s *Store) FindLogicalAccountMembership(
 	spaceID string,
 	tradingAccountID string,
 ) (LogicalAccountRecord, LogicalAccountMemberRecord, error) {
+	return findLogicalAccountMembership(s.db.WithContext(ctx), spaceID, tradingAccountID)
+}
+
+func (tx *Tx) FindLogicalAccountMembership(
+	spaceID string,
+	tradingAccountID string,
+) (LogicalAccountRecord, LogicalAccountMemberRecord, error) {
+	return findLogicalAccountMembership(tx.db, spaceID, tradingAccountID)
+}
+
+func findLogicalAccountMembership(
+	db *gorm.DB,
+	spaceID string,
+	tradingAccountID string,
+) (LogicalAccountRecord, LogicalAccountMemberRecord, error) {
 	var member logicalAccountMemberRow
-	err := s.db.WithContext(ctx).
+	err := db.
 		Where("c_space_id = ? AND c_trading_account_id = ?", spaceID, tradingAccountID).
 		Take(&member).Error
 	if err != nil {
 		return LogicalAccountRecord{}, LogicalAccountMemberRecord{}, err
 	}
-	account, err := s.GetLogicalAccount(ctx, spaceID, member.LogicalAccountID)
-	return account, logicalAccountMemberRecord(member), err
+	var account logicalAccountRow
+	if err := db.
+		Where("c_space_id = ? AND c_logical_account_id = ?", spaceID, member.LogicalAccountID).
+		Take(&account).Error; err != nil {
+		return LogicalAccountRecord{}, LogicalAccountMemberRecord{}, err
+	}
+	return logicalAccountRecord(account), logicalAccountMemberRecord(member), nil
 }
 
 func logicalAccountRecord(row logicalAccountRow) LogicalAccountRecord {

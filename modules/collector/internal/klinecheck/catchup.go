@@ -31,10 +31,14 @@ func (s CatchupState) CaughtUp() bool {
 	return s.Missing == 0 && s.ActiveJobs == 0 && !s.Truncated
 }
 
+// minCatchupWindow 是追赶子窗口因缺口过多或分块过多缩小时的时间下限（对应最小 K 线周期）。
+const minCatchupWindow = time.Minute
+
 // Catchup 评估空间在 [since, to) 内的补采进度：检查缺口，有缺口且没有未结束的追赶作业时提交一个 catchup 作业。
 // to 是**固定的追赶目标**（恢复开始的时刻）：恢复模式下实时采集仍然关闭，如果目标跟着当前时间走，
 // 补采的速度赶不上缺口增长的速度（每个标的至少一个分块，一个作业要跑十几分钟，这期间又多出新的缺口），永远追不平。
-// to 为零表示取当前时间。区间展开的分块太多时，把作业缩到最早的一个窗口，其余的后续评估再补。
+// to 为零表示取当前时间。整段 [since, to) 超过检查上限（MaxCheckPoints）或缺口数被截断时，
+// 在本函数内用游标切分为不超限的子窗口依次检查，跳过已无缺口的子窗口，最终追平全区间。
 func (b *Backfiller) Catchup(ctx context.Context, spaceID string, since, to time.Time) (CatchupState, error) {
 	if b == nil || b.Checker == nil || b.Store == nil {
 		return CatchupState{}, errors.New("backfiller is not initialized")
@@ -44,10 +48,6 @@ func (b *Backfiller) Catchup(ctx context.Context, spaceID string, since, to time
 	}
 	if !since.Before(to) {
 		return CatchupState{}, nil
-	}
-	result, err := b.Checker.Check(ctx, Request{SpaceID: spaceID, From: since, To: to, IncludeOpenBar: true})
-	if err != nil {
-		return CatchupState{}, fmt.Errorf("检查暂停区间的缺口：%w", err)
 	}
 	active, err := b.Store.ActiveJobs(ctx, spaceID)
 	if err != nil {
@@ -60,39 +60,120 @@ func (b *Backfiller) Catchup(ctx context.Context, spaceID string, since, to time
 			catchupActive++
 		}
 	}
-	state := CatchupState{Expected: result.Expected, Missing: result.Missing, Unfillable: result.Absent, ActiveJobs: catchupActive, Truncated: result.Truncated}
-	if result.Missing == 0 || catchupActive > 0 {
-		return state, nil
-	}
-	end := to
-	for {
-		jobID, _, err := b.submit(ctx, JobRequest{SpaceID: spaceID, From: since, To: end, IncludeOpenBar: true}, store.BackfillSourceCatchup, MaxChunksPerJob)
-		if errors.Is(err, errTooManyChunks) && end.Sub(since) > autoScanWindow {
-			// 缺口太多：缩短区间，只提交最早的一段，追赶是逐窗口推进的。
-			end = since.Add(end.Sub(since) / 2)
-			if end.Sub(since) < autoScanWindow {
-				end = since.Add(autoScanWindow)
-			}
+	state := CatchupState{ActiveJobs: catchupActive}
+	step := to.Sub(since)
+	for cursor := since; cursor.Before(to); {
+		if err := ctx.Err(); err != nil {
+			return state, err
+		}
+		winEnd := cursor.Add(step)
+		if winEnd.After(to) {
+			winEnd = to
+		}
+		// 只有首段（起点为 since）需要 IncludeOpenBar：后续子窗口以精确的上一窗口终点衔接，不会漏也不会重算。
+		includeOpen := cursor.Equal(since)
+		result, actualEnd, err := b.checkCatchupWindow(ctx, spaceID, cursor, winEnd, includeOpen)
+		if err != nil {
+			return state, fmt.Errorf("检查暂停区间的缺口：%w", err)
+		}
+		if actualEnd.Before(winEnd) {
+			step = actualEnd.Sub(cursor)
+		}
+		state.Expected += result.Expected
+		state.Missing += result.Missing
+		state.Unfillable += result.Absent
+		if result.Truncated {
+			state.Truncated = true
+		}
+		if result.Missing == 0 && !result.Truncated {
+			cursor = actualEnd
 			continue
 		}
+		if catchupActive > 0 {
+			return state, nil
+		}
+		jobID, checkedEnd, err := b.submitCatchupWindow(ctx, spaceID, cursor, actualEnd, includeOpen, result)
 		if err != nil {
 			return state, fmt.Errorf("提交暂停区间的补采作业：%w", err)
 		}
 		if jobID != "" {
 			state.JobID, state.ActiveJobs = jobID, 1
+			return state, nil
 		}
-		return state, nil
+		cursor = checkedEnd
+	}
+	return state, nil
+}
+
+// checkCatchupWindow 检查子窗口 [from, to)；超过 MaxCheckPoints 或缺口被截断时二分缩小右端点，返回实际检查完成的右端点。
+func (b *Backfiller) checkCatchupWindow(ctx context.Context, spaceID string, from, to time.Time, includeOpen bool) (*Result, time.Time, error) {
+	end := to
+	for {
+		result, err := b.Checker.Check(ctx, Request{SpaceID: spaceID, From: from, To: end, IncludeOpenBar: includeOpen})
+		if errors.Is(err, errTooManyChunks) {
+			if span := end.Sub(from); span > time.Second {
+				if next := from.Add(span / 2); next.After(from) {
+					end = next
+					continue
+				}
+			}
+			return nil, end, err
+		}
+		if err != nil {
+			return nil, end, err
+		}
+		if result.Truncated && end.Sub(from) > minCatchupWindow {
+			half := end.Sub(from) / 2
+			if half < minCatchupWindow {
+				half = minCatchupWindow
+			}
+			end = from.Add(half)
+			continue
+		}
+		return result, end, nil
+	}
+}
+
+// submitCatchupWindow 为已检出缺口的子窗口 [from, to) 创建追赶补采作业；分块数超过 MaxChunksPerJob 时二分缩窗重查后提交。
+// 返回新建作业 ID（若区间内缺口均无可补采任务则为空）以及本次实际覆盖的右端点。
+func (b *Backfiller) submitCatchupWindow(ctx context.Context, spaceID string, from, to time.Time, includeOpen bool, result *Result) (string, time.Time, error) {
+	end := to
+	current := result
+	for {
+		req := JobRequest{SpaceID: spaceID, From: from, To: end, IncludeOpenBar: includeOpen}
+		gaps, err := b.gapsWithTask(ctx, req, current.Gaps)
+		if err != nil {
+			return "", end, err
+		}
+		if len(gaps) == 0 {
+			return "", end, nil
+		}
+		job := store.BackfillJob{SpaceID: spaceID, Source: store.BackfillSourceCatchup, Kind: store.BackfillKindGap, From: from, To: end}
+		jobID, _, err := b.createJob(ctx, job, gaps, MaxChunksPerJob)
+		if errors.Is(err, errTooManyChunks) && end.Sub(from) > minCatchupWindow {
+			half := end.Sub(from) / 2
+			if half < minCatchupWindow {
+				half = minCatchupWindow
+			}
+			end = from.Add(half)
+			var checkErr error
+			current, end, checkErr = b.checkCatchupWindow(ctx, spaceID, from, end, includeOpen)
+			if checkErr != nil {
+				return "", end, checkErr
+			}
+			continue
+		}
+		if err != nil {
+			return "", end, err
+		}
+		return jobID, end, nil
 	}
 }
 
 // Quiesce 等待已认领、正在执行的补采分块结束（暂停之后不再认领新的分块）。
 func (b *Backfiller) Quiesce(ctx context.Context) error {
-	done := make(chan struct{})
-	go func() { b.workers.Wait(); close(done) }()
-	select {
-	case <-done:
-		return nil
-	case <-ctx.Done():
-		return fmt.Errorf("补采分块仍在执行：%w", ctx.Err())
+	if err := b.workers.WaitContext(ctx); err != nil {
+		return fmt.Errorf("补采分块仍在执行：%w", err)
 	}
+	return nil
 }

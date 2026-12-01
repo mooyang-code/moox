@@ -7,6 +7,7 @@ import (
 
 	accountapp "github.com/mooyang-code/moox/modules/trade/internal/application/account"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
+	"github.com/mooyang-code/moox/modules/trade/internal/exchange/okx"
 	"github.com/mooyang-code/moox/modules/trade/internal/execution"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
 	"github.com/stretchr/testify/require"
@@ -86,6 +87,19 @@ func TestRegisterCryptoExchangesValidatesCredentialsAndComposesMultiMarket(t *te
 		Environment: exchange.AccountEnvironmentTestnet, SettlementAsset: "USDT", MarginMode: exchange.MarginModeCross,
 	}, exchange.Credential{APIKey: "k", APISecret: "s", Passphrase: "p"})
 	require.NoError(t, err)
+	_, isOKX := adapter.(*okx.Adapter)
+	require.True(t, isOKX, "OKX 双市场应直接返回 WholeAccount 单适配器，实际 %T", adapter)
 	_, isMulti := adapter.(*execution.MultiMarket)
-	require.True(t, isMulti, "OKX 双市场应由注册表合成 MultiMarket")
+	require.False(t, isMulti, "OKX 不再经 MultiMarket 包装")
+
+	// 币安普通账户现货+合约仍由 MultiMarket 合成（阶段 T 保留 MultiMarket 给币安普通账户与模拟行情）。
+	binanceAdapter, err := registry.Bind(exchange.AccountConfig{
+		TradingAccountID: "acc-binance", Exchange: exchange.ExchangeBinance,
+		Markets:       []exchange.MarketType{exchange.MarketTypeSpot, exchange.MarketTypeSwap},
+		ExecutionMode: exchange.ExecutionModeLive, AccountMode: exchange.AccountModeBinanceStandard,
+		Environment: exchange.AccountEnvironmentProduction, SettlementAsset: "USDT", MarginMode: exchange.MarginModeCross,
+	}, exchange.Credential{APIKey: "k", APISecret: "s"})
+	require.NoError(t, err)
+	_, isBinanceMulti := binanceAdapter.(*execution.MultiMarket)
+	require.True(t, isBinanceMulti, "币安普通账户双市场仍应由 MultiMarket 合成，实际 %T", binanceAdapter)
 }

@@ -261,3 +261,44 @@ func TestSubmitterHonorsPauseAndDisable(t *testing.T) {
 		t.Fatalf("实例停用后不应投递：n=%d calls=%d err=%v", n, len(fake2.calls), err)
 	}
 }
+
+// 退避中的旧结果被新结果覆盖或实例停用后，下一轮 RunOnce 应清理 retries 中的遗留条目，避免内存持续增长。
+func TestSubmitterPrunesStaleRetries(t *testing.T) {
+	db, submitter, fake := harness(t)
+	fake.err = errors.New("dial tcp: connection refused")
+	if _, err := submitter.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := submitter.retries["r0"]; !ok {
+		t.Fatal("r0 失败后应进入 retries 退避表")
+	}
+
+	// 新结果 r1 覆盖 r0，并让下一轮投递成功：r0 不再在待送达列表里，应从 retries 清除。
+	commit(t, db, 1)
+	fake.err = nil
+	if _, err := submitter.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(submitter.retries) != 0 {
+		t.Fatalf("被覆盖的旧条目应从 retries 清理：%+v", submitter.retries)
+	}
+
+	// 新结果 r2 进入退避后，实例停用：下一轮空轮询同样应清理 r2 的退避记录。
+	commit(t, db, 2)
+	fake.err = errors.New("dial tcp: connection refused")
+	if _, err := submitter.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := submitter.retries["r2"]; !ok {
+		t.Fatal("r2 失败后应进入 retries 退避表")
+	}
+	if err := db.DisableInstance(context.Background(), "i1", "session-1", now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := submitter.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(submitter.retries) != 0 {
+		t.Fatalf("实例停用后遗留条目应从 retries 清理：%+v", submitter.retries)
+	}
+}

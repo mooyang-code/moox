@@ -12,7 +12,6 @@ import (
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange/httpclient"
-	"github.com/mooyang-code/moox/modules/trade/internal/execution"
 	"github.com/stretchr/testify/require"
 )
 
@@ -47,6 +46,15 @@ func spotAdapter(baseURL string) *Adapter {
 		TradingAccountID: "account-1", Exchange: exchange.ExchangeOKX,
 		Markets: []exchange.MarketType{exchange.MarketTypeSpot}, ExecutionMode: exchange.ExecutionModeLive,
 		SettlementAsset: "USDT",
+	}, exchange.Credential{APIKey: "key", APISecret: "secret", Passphrase: "pass"}, httpclient.New(baseURL))
+}
+
+func wholeAccountAdapter(baseURL string) *Adapter {
+	return newWithClient(exchange.AccountConfig{
+		TradingAccountID: "account-1", Exchange: exchange.ExchangeOKX,
+		Markets:       []exchange.MarketType{exchange.MarketTypeSpot, exchange.MarketTypeSwap},
+		ExecutionMode: exchange.ExecutionModeLive, AccountMode: exchange.AccountModeOKXUnified,
+		SettlementAsset: "USDT", MarginMode: exchange.MarginModeCross,
 	}, exchange.Credential{APIKey: "key", APISecret: "secret", Passphrase: "pass"}, httpclient.New(baseURL))
 }
 
@@ -131,10 +139,9 @@ func TestOfficialOrderDetailsListAndFillsParse(t *testing.T) {
 	require.NotEmpty(t, cursor)
 }
 
-// 余额：结算资产的数量取 cashBal（官方定义“Cash balance”，不含未实现盈亏），未实现盈亏取该币种的 upl
-// （官方定义“该币种所有保证金与衍生品持仓的未实现盈亏之和”）；账户级的 upl 是折算 USD 的全账户值，不用；
-// totalEq 是全币种折合 USD，只记入 ExchangeEquity 供展示核对。
-func TestOfficialBalanceSampleUsesCashBalanceAndPerCurrencyUnrealizedPnL(t *testing.T) {
+// 余额：结算资产的数量取 cashBal（官方定义“Cash balance”，不含未实现盈亏），未实现盈亏取该币种的 upl；
+// 有效保证金权益（ExchangeEquity）取折算后的 adjEq（55415.624719833286），绝不取未打折的 totalEq（55837.43556134779）。
+func TestOfficialBalanceSampleUsesCashBalanceAndAdjustedEquity(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		require.Equal(t, "/api/v5/account/balance", request.URL.Path)
 		ok(w, officialData(t, "account_balance.json", nil))
@@ -152,32 +159,58 @@ func TestOfficialBalanceSampleUsesCashBalanceAndPerCurrencyUnrealizedPnL(t *test
 	}
 	require.Equal(t, "4850.435693622894", usdt.Total.String(), "数量取 cashBal，不取含未实现盈亏的 eq（4992.89）")
 	require.Equal(t, "-7.545600000000006", snapshot.UnrealizedPnL.String(), "未实现盈亏取 USDT 明细的 upl，不取账户级 upl")
-	require.Equal(t, "55837.43556134779", snapshot.ExchangeEquity.String())
+	require.Equal(t, "55415.624719833286", snapshot.ExchangeEquity.String(), "必须用折算后的 adjEq，绝不能用未打折的 totalEq")
 	require.True(t, snapshot.Present.UnrealizedPnL)
+	require.True(t, snapshot.Present.MaintenanceMargin)
+	require.True(t, snapshot.MaintenanceMargin.IsZero())
+	require.True(t, snapshot.UniMMR.IsZero())
 }
 
-// 同一个 OKX 账户同时做现货和永续：两个适配器读到的是同一份账户余额（同一个钱包），合并后只计一次，
-// 权益和未实现盈亏不会翻倍。
-func TestOneOKXAccountWithBothMarketsCountsTheSharedWalletOnce(t *testing.T) {
+// 同一个 OKX WholeAccount 单适配器同时做现货和永续：
+// - 只调一次 /api/v5/account/balance，共用钱包不重复计入；
+// - LoadInstruments / ListOpenOrders / PlaceOrder / CancelOrder / ListPositionSnapshots 按市场正确路由。
+func TestOneOKXWholeAccountAdapterHandlesBothMarkets(t *testing.T) {
+	balanceCalls := 0
+	var placeBodies []map[string]string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		switch request.URL.Path {
 		case "/api/v5/account/balance":
+			balanceCalls++
 			ok(w, officialData(t, "account_balance.json", nil))
 		case "/api/v5/account/config":
-			ok(w, officialData(t, "account_config.json", func(row map[string]any) { row["posMode"] = "net_mode" }))
+			ok(w, officialData(t, "account_config.json", func(row map[string]any) {
+				row["posMode"] = "net_mode"
+				row["acctLv"] = "3"
+			}))
+		case "/api/v5/public/instruments":
+			if request.URL.Query().Get("instType") == "SPOT" {
+				ok(w, `[{"instId":"BTC-USDT","instType":"SPOT","baseCcy":"BTC","quoteCcy":"USDT","tickSz":"0.1","lotSz":"0.001","minSz":"0.001","state":"live"}]`)
+			} else {
+				ok(w, `[{"instId":"BTC-USDT-SWAP","instType":"SWAP","settleCcy":"USDT","tickSz":"0.1","lotSz":"1","minSz":"1","ctVal":"0.01","ctValCcy":"BTC","ctType":"linear","state":"live"}]`)
+			}
+		case "/api/v5/trade/orders-pending":
+			if request.URL.Query().Get("instType") == "SPOT" {
+				ok(w, `[{"instId":"BTC-USDT","ordId":"1","clOrdId":"spot-open","side":"buy","ordType":"limit","px":"50000","sz":"0.1","accFillSz":"0","state":"live","cTime":"1700000000000","uTime":"1700000000000"}]`)
+			} else {
+				ok(w, `[{"instId":"BTC-USDT-SWAP","ordId":"2","clOrdId":"swap-open","side":"sell","posSide":"net","ordType":"limit","px":"50000","sz":"2","accFillSz":"0","state":"live","cTime":"1700000000000","uTime":"1700000000000"}]`)
+			}
+		case "/api/v5/trade/order":
+			var body map[string]string
+			require.NoError(t, json.NewDecoder(request.Body).Decode(&body))
+			placeBodies = append(placeBodies, body)
+			ok(w, `[{"ordId":"99","clOrdId":"`+body["clOrdId"]+`","sCode":"0","sMsg":""}]`)
 		default:
 			t.Errorf("意外的路径 %s", request.URL.Path)
 		}
 	}))
 	defer server.Close()
-	multi, err := execution.NewMultiMarket(exchange.ExchangeOKX,
-		[]exchange.MarketType{exchange.MarketTypeSpot, exchange.MarketTypeSwap},
-		map[exchange.MarketType]execution.ExecutionAdapter{
-			exchange.MarketTypeSpot: spotAdapter(server.URL), exchange.MarketTypeSwap: swapAdapter(server.URL),
-		})
+
+	adapter := wholeAccountAdapter(server.URL)
+	ctx := context.Background()
+
+	snapshot, err := adapter.GetAccountSnapshot(ctx)
 	require.NoError(t, err)
-	snapshot, err := multi.GetAccountSnapshot(context.Background())
-	require.NoError(t, err)
+	require.Equal(t, 1, balanceCalls, "WholeAccount 单适配器只查一次余额接口")
 	require.Equal(t, "-7.545600000000006", snapshot.UnrealizedPnL.String(), "共用钱包只计一次，不翻倍")
 	usdtCount := 0
 	for _, balance := range snapshot.Balances {
@@ -186,6 +219,224 @@ func TestOneOKXAccountWithBothMarketsCountsTheSharedWalletOnce(t *testing.T) {
 		}
 	}
 	require.Equal(t, 1, usdtCount)
+
+	instruments, err := adapter.LoadInstruments(ctx)
+	require.NoError(t, err)
+	require.Len(t, instruments, 2)
+	require.Equal(t, exchange.MarketTypeSpot, instruments[0].MarketType)
+	require.Equal(t, exchange.MarketTypeSwap, instruments[1].MarketType)
+
+	open, err := adapter.ListOpenOrders(ctx)
+	require.NoError(t, err)
+	require.Len(t, open, 2)
+	require.Equal(t, exchange.MarketTypeSpot, open[0].Market)
+	require.Equal(t, "0.1", open[0].Quantity.String())
+	require.Equal(t, exchange.MarketTypeSwap, open[1].Market)
+	require.Equal(t, "0.02", open[1].Quantity.String(), "永续 2 张 × 0.01 = 0.02 BTC")
+
+	price := shared.MustDecimal("50000")
+	spotOrder, err := adapter.PlaceOrder(ctx, exchange.OrderRequest{
+		Market: exchange.MarketTypeSpot, ClientOrderID: "cspot1", ExchangeSymbol: "BTC-USDT",
+		OrderType: exchange.OrderTypeLimit, FillPolicy: exchange.FillPolicyGTC,
+		Side: exchange.SideBuy, Quantity: shared.MustDecimal("0.01"), LimitPrice: &price,
+	})
+	require.NoError(t, err)
+	require.Equal(t, exchange.MarketTypeSpot, spotOrder.Market)
+
+	swapOrder, err := adapter.PlaceOrder(ctx, exchange.OrderRequest{
+		Market: exchange.MarketTypeSwap, ClientOrderID: "cswap1", ExchangeSymbol: "BTC-USDT-SWAP",
+		OrderType: exchange.OrderTypeLimit, FillPolicy: exchange.FillPolicyGTC,
+		Side: exchange.SideBuy, PositionSide: exchange.PositionSideNet,
+		Quantity: shared.MustDecimal("0.02"), LimitPrice: &price,
+	})
+	require.NoError(t, err)
+	require.Equal(t, exchange.MarketTypeSwap, swapOrder.Market)
+
+	require.Len(t, placeBodies, 2)
+	require.Equal(t, "cash", placeBodies[0]["tdMode"])
+	require.Equal(t, "0.01", placeBodies[0]["sz"])
+	require.Equal(t, "cross", placeBodies[1]["tdMode"])
+	require.Equal(t, "net", placeBodies[1]["posSide"])
+	require.Equal(t, "2", placeBodies[1]["sz"], "永续 0.02 BTC / 0.01 = 2 张")
+}
+
+// 验证 OKX 三种支持永续的账户模式（acctLv=2 合约/单币种、acctLv=3 跨币种、acctLv=4 组合保证金）
+// 的保证金字段解析：绝不用未打折的 totalEq。
+func TestBalanceMarginFieldsAcrossAccountLevels(t *testing.T) {
+	tests := []struct {
+		name              string
+		acctLv            string
+		sampleFile        string
+		wantExchangeEq    string
+		wantUsedMargin    string
+		wantMaintMargin   string
+		wantUniMMR        string
+		undiscountedTotal string
+	}{
+		{
+			name:              "acctLv=2 合约/单币种保证金取 details[USDT] (eq-isoEq)",
+			acctLv:            "2",
+			sampleFile:        "account_balance_acct_lv2.json",
+			wantExchangeEq:    "4500", // eq 4800 - isoEq 300 = 4500，不含 50000 USD 的现货 BTC
+			wantUsedMargin:    "2600",
+			wantMaintMargin:   "3200",
+			wantUniMMR:        "1.35",
+			undiscountedTotal: "54800",
+		},
+		{
+			name:              "acctLv=3 跨币种保证金取顶层 adjEq/imr/mmr/mgnRatio",
+			acctLv:            "3",
+			sampleFile:        "account_balance_acct_lv3.json",
+			wantExchangeEq:    "4200", // 顶层 adjEq，绝不是 totalEq 9800
+			wantUsedMargin:    "2000",
+			wantMaintMargin:   "3000",
+			wantUniMMR:        "1.36",
+			undiscountedTotal: "9800",
+		},
+		{
+			name:              "acctLv=4 组合保证金取顶层 adjEq/imr/mmr/mgnRatio",
+			acctLv:            "4",
+			sampleFile:        "account_balance_acct_lv4.json",
+			wantExchangeEq:    "82000", // 顶层 adjEq，绝不是 totalEq 99000
+			wantUsedMargin:    "25000",
+			wantMaintMargin:   "60000",
+			wantUniMMR:        "1.32",
+			undiscountedTotal: "99000",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+				switch request.URL.Path {
+				case "/api/v5/account/config":
+					ok(w, `[{"acctLv":"`+tc.acctLv+`","posMode":"net_mode"}]`)
+				case "/api/v5/account/balance":
+					ok(w, officialData(t, tc.sampleFile, nil))
+				default:
+					t.Errorf("意外路径 %s", request.URL.Path)
+				}
+			}))
+			defer server.Close()
+
+			adapter := wholeAccountAdapter(server.URL)
+			snapshot, err := adapter.GetAccountSnapshot(context.Background())
+			require.NoError(t, err)
+			require.Equal(t, tc.wantExchangeEq, snapshot.ExchangeEquity.String())
+			require.NotEqual(t, tc.undiscountedTotal, snapshot.ExchangeEquity.String(), "分子绝不能用未打折的 totalEq")
+			require.Equal(t, tc.wantUsedMargin, snapshot.UsedMargin.String())
+			require.Equal(t, tc.wantMaintMargin, snapshot.MaintenanceMargin.String())
+			require.Equal(t, tc.wantUniMMR, snapshot.UniMMR.String())
+			require.True(t, snapshot.Present.UsedMargin)
+			require.True(t, snapshot.Present.MaintenanceMargin)
+
+			// 验证 WS account 推送在不先查 /api/v5/account/config 时也能按结构自动识别账户级 vs 币种级。
+			wsAdapter := wholeAccountAdapter("http://unused")
+			recorder := &accountRecorder{}
+			push := `{"arg":{"channel":"account"},"data":` + officialData(t, tc.sampleFile, nil) + `}`
+			require.NoError(t, wsAdapter.dispatchPrivate(context.Background(), []byte(push), recorder))
+			require.Len(t, recorder.accounts, 1)
+			pushed := recorder.accounts[0]
+			require.Equal(t, tc.wantExchangeEq, pushed.ExchangeEquity.String())
+			require.Equal(t, tc.wantMaintMargin, pushed.MaintenanceMargin.String())
+			require.Equal(t, tc.wantUniMMR, pushed.UniMMR.String())
+		})
+	}
+}
+
+// acctLv=2 增量推送只包含 BTC（不含结算币 USDT）时，不能清掉或覆盖已同步的保证金字段。
+func TestIncrementalPushWithoutSettlementOnAcctLv2PreservesMarginFields(t *testing.T) {
+	adapter := wholeAccountAdapter("http://unused")
+	adapter.acctLv = "2"
+	recorder := &accountRecorder{}
+	require.NoError(t, adapter.dispatchPrivate(context.Background(), []byte(`{
+		"arg":{"channel":"account"},
+		"data":[{"uTime":"1700000000000","totalEq":"50000","adjEq":"","imr":"","mmr":"","mgnRatio":"",
+			"details":[{"ccy":"BTC","eq":"1","cashBal":"1","availBal":"1","availEq":"1","frozenBal":"0"}]}]
+	}`), recorder))
+	require.Len(t, recorder.accounts, 1)
+	present := recorder.accounts[0].Present
+	require.False(t, present.MaintenanceMargin)
+	require.False(t, present.UsedMargin)
+	require.True(t, recorder.accounts[0].UniMMR.IsZero())
+	require.True(t, recorder.accounts[0].RequiresSync)
+}
+
+// 边界：acctLv=2 下 details 多币种顺序（BTC 排在 USDT 前面）与大小写不敏感（小写 usdt），
+// 以及穿仓负 mgnRatio / 负 adjEq / 负 eq-isoEq 与零持仓零 mmr/空串场景。
+func TestBalanceMarginEdgeCasesOrderCaseNegativeAndZero(t *testing.T) {
+	t.Run("acctLv=2 BTC 在前且小写 usdt 仍准确解析", func(t *testing.T) {
+		adapter := wholeAccountAdapter("http://unused")
+		adapter.acctLv = "2"
+		snap, err := adapter.balanceSnapshot(balanceEnvelope{
+			UTime: "1700000000000", TotalEq: "54800",
+			Details: []balanceDetail{
+				{Ccy: "BTC", Eq: "0.5", CashBal: "0.5", AvailBal: "0.5", AvailEq: "0.5", FrozenBal: "0"},
+				{Ccy: "ETH", Eq: "2", CashBal: "2", AvailBal: "2", AvailEq: "2", FrozenBal: "0"},
+				{Ccy: "usdt", Eq: "4800", IsoEq: "300", CashBal: "4900", AvailBal: "1900", AvailEq: "1900", FrozenBal: "2600", Imr: "2600", Mmr: "3200", MgnRatio: "1.35", Upl: "-100"},
+			},
+		})
+		require.NoError(t, err)
+		require.Equal(t, "4500", snap.ExchangeEquity.String())
+		require.Equal(t, "2600", snap.UsedMargin.String())
+		require.Equal(t, "3200", snap.MaintenanceMargin.String())
+		require.Equal(t, "1.35", snap.UniMMR.String())
+		require.True(t, snap.Present.MaintenanceMargin)
+		require.True(t, snap.Present.Equity)
+	})
+
+	t.Run("acctLv=2 穿仓负 mgnRatio 与负 eq-isoEq 保留负号", func(t *testing.T) {
+		adapter := wholeAccountAdapter("http://unused")
+		adapter.acctLv = "2"
+		snap, err := adapter.balanceSnapshot(balanceEnvelope{
+			UTime: "1700000000000", TotalEq: "50000",
+			Details: []balanceDetail{
+				{Ccy: "BTC", Eq: "0.5", CashBal: "0.5", AvailBal: "0.5", AvailEq: "0.5", FrozenBal: "0"},
+				{Ccy: "USDT", Eq: "-120", IsoEq: "30", CashBal: "0", AvailBal: "0", AvailEq: "0", FrozenBal: "0", Imr: "500", Mmr: "400", MgnRatio: "-0.375", Upl: "-120"},
+			},
+		})
+		require.NoError(t, err)
+		require.Equal(t, "-150", snap.ExchangeEquity.String())
+		require.Equal(t, "400", snap.MaintenanceMargin.String())
+		require.Equal(t, "-0.375", snap.UniMMR.String())
+	})
+
+	t.Run("acctLv=3/4 穿仓负 adjEq 与负 mgnRatio 保留负号", func(t *testing.T) {
+		for _, acctLv := range []string{"3", "4"} {
+			adapter := wholeAccountAdapter("http://unused")
+			adapter.acctLv = acctLv
+			snap, err := adapter.balanceSnapshot(balanceEnvelope{
+				UTime: "1700000000000", TotalEq: "1000", AdjEq: "-250.5", Imr: "800", Mmr: "500", MgnRatio: "-0.501",
+				Details: []balanceDetail{
+					{Ccy: "USDT", Eq: "-250.5", CashBal: "0", AvailBal: "0", AvailEq: "0", FrozenBal: "0", Upl: "-250.5"},
+				},
+			})
+			require.NoError(t, err, acctLv)
+			require.Equal(t, "-250.5", snap.ExchangeEquity.String(), acctLv)
+			require.Equal(t, "500", snap.MaintenanceMargin.String(), acctLv)
+			require.Equal(t, "-0.501", snap.UniMMR.String(), acctLv)
+		}
+	})
+
+	t.Run("零持仓零 mmr 与空串 mgnRatio 不产生虚假保证金率", func(t *testing.T) {
+		for _, acctLv := range []string{"2", "3", "4"} {
+			adapter := wholeAccountAdapter("http://unused")
+			adapter.acctLv = acctLv
+			env := balanceEnvelope{
+				UTime: "1700000000000", TotalEq: "10000",
+				Details: []balanceDetail{
+					{Ccy: "USDT", Eq: "10000", IsoEq: "0", CashBal: "10000", AvailBal: "10000", AvailEq: "10000", FrozenBal: "0", Imr: "", Mmr: "", MgnRatio: "", Upl: "0"},
+				},
+			}
+			if acctLv != "2" {
+				env.AdjEq, env.Imr, env.Mmr, env.MgnRatio = "9500", "0", "0", ""
+			}
+			snap, err := adapter.balanceSnapshot(env)
+			require.NoError(t, err, acctLv)
+			require.True(t, snap.MaintenanceMargin.IsZero(), acctLv)
+			require.True(t, snap.UniMMR.IsZero(), acctLv)
+		}
+	})
 }
 
 // 官方持仓样例是保证金（MARGIN）逐仓的，改成永续全仓后核对字段：pos、avgPx、markPx、lever、upl 的名字和含义。

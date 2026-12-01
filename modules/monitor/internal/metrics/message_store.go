@@ -445,22 +445,3 @@ func (r *MetricMessageStore) ListLatestByViewScopes(ctx context.Context, metricN
 	}
 	return rows, nil
 }
-
-func (r *MetricMessageStore) ListSeries(ctx context.Context, serviceName, metricName string, limit int) ([]MetricSeries, error) {
-	if limit <= 0 {
-		limit = 500
-	}
-	if limit > 500 {
-		limit = 500
-	}
-	var rows []MetricSeries
-	q := r.db.WithContext(ctx)
-	if serviceName != "" {
-		q = q.Where("c_service_name = ?", serviceName)
-	}
-	if metricName != "" {
-		q = q.Where("c_metric_name = ?", metricName)
-	}
-	err := q.Order("c_metric_name ASC,c_series_id ASC").Limit(limit).Find(&rows).Error
-	return rows, err
-}

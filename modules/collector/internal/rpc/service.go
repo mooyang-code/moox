@@ -10,18 +10,18 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"time"
 
-	"github.com/mooyang-code/moox/modules/collector/internal/marketfetch"
-	"github.com/mooyang-code/moox/modules/collector/internal/tagattr"
-
+	"github.com/mooyang-code/moox/modules/collector/internal/cloud"
 	"github.com/mooyang-code/moox/modules/collector/internal/domain"
+	"github.com/mooyang-code/moox/modules/collector/internal/fetchplan"
 	"github.com/mooyang-code/moox/modules/collector/internal/jobs"
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
+	"github.com/mooyang-code/moox/modules/collector/internal/marketfetch"
 	"github.com/mooyang-code/moox/modules/collector/internal/planner/storagesource"
 	"github.com/mooyang-code/moox/modules/collector/internal/planner/taskresult"
 	collectorresample "github.com/mooyang-code/moox/modules/collector/internal/resample"
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
+	"github.com/mooyang-code/moox/modules/collector/internal/tagattr"
 	pb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
 	storagepb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
 	frequencypkg "github.com/mooyang-code/moox/packages/frequency"
@@ -159,12 +159,61 @@ func New(persistence *store.Store, deps Dependencies) *Service {
 	}
 }
 
+var (
+	errInvalidParam = errors.New("invalid param")
+	errNotFound     = errors.New("not found")
+	errConflict     = errors.New("conflict")
+)
+
+type rpcTaggedError struct {
+	sentinel error
+	msg      string
+}
+
+func (e rpcTaggedError) Error() string { return e.msg }
+func (e rpcTaggedError) Unwrap() error { return e.sentinel }
+
+func wrapRPCError(sentinel error, format string, args ...any) error {
+	return rpcTaggedError{sentinel: sentinel, msg: fmt.Sprintf(format, args...)}
+}
+
 func retOK() *pb.RetInfo {
 	return &pb.RetInfo{Code: pb.ErrorCode_SUCCESS, Msg: "ok"}
 }
 
 func retErr(code pb.ErrorCode, msg string) *pb.RetInfo {
 	return &pb.RetInfo{Code: code, Msg: msg}
+}
+
+// mapErrorCode 统一把领域、存储与云端错误映射为 RPC 错误码，避免数据库或下游传输故障被折叠成 INVALID_PARAM 或 NOT_FOUND。
+func mapErrorCode(err error) pb.ErrorCode {
+	switch {
+	case err == nil:
+		return pb.ErrorCode_SUCCESS
+	case errors.Is(err, gorm.ErrRecordNotFound),
+		errors.Is(err, errNotFound),
+		errors.Is(err, store.ErrResampleJobNotFound),
+		errors.Is(err, storagesource.ErrNotFound),
+		errors.Is(err, cloud.ErrNotFound):
+		return pb.ErrorCode_NOT_FOUND
+	case errors.Is(err, errConflict),
+		errors.Is(err, cloud.ErrAccountInUse),
+		errors.Is(err, cloud.ErrConflict):
+		return pb.ErrorCode_CONFLICT
+	case errors.Is(err, errInvalidParam),
+		errors.Is(err, cloud.ErrInvalidParam),
+		errors.Is(err, fetchplan.ErrInvalidParam),
+		errors.Is(err, collectorresample.ErrInvalidParam),
+		errors.Is(err, store.ErrResampleJobFinished),
+		errors.Is(err, taskresult.ErrUnsupportedOutputFields):
+		return pb.ErrorCode_INVALID_PARAM
+	default:
+		return pb.ErrorCode_INNER_ERR
+	}
+}
+
+func retErrFrom(err error) *pb.RetInfo {
+	return retErr(mapErrorCode(err), err.Error())
 }
 
 func pageParams(page *pb.Page) (int, int) {
@@ -318,10 +367,9 @@ func (s *Service) CreateTask(ctx context.Context, req *pb.CreateTaskReq) (*pb.Cr
 	if req == nil || req.GetTask() == nil {
 		return &pb.CreateTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "task is required")}, nil
 	}
-	requestedTaskID := strings.TrimSpace(req.GetTask().GetTaskId())
 	task := fromPBTask(req.GetTask())
 	if err := s.deriveResampleSource(ctx, &task); err != nil {
-		return &pb.CreateTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, err.Error())}, nil
+		return &pb.CreateTaskRsp{RetInfo: retErrFrom(err)}, nil
 	}
 	task = normalizeCollectionTask(task)
 	if err := domain.ValidateCollectionTaskName(task.TaskName); err != nil {
@@ -355,11 +403,6 @@ func (s *Service) CreateTask(ctx context.Context, req *pb.CreateTaskReq) (*pb.Cr
 	// Hash the normalized, persisted definition so duplicate checks include the
 	// resolved tag range and canonical collector parameters.
 	task.DefinitionHash = CollectionTaskDefinitionHash(task)
-	if _, lookupErr := s.taskRepo.GetByTaskID(ctx, task.SpaceID, task.TaskID); lookupErr == nil {
-		return &pb.CreateTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, fmt.Sprintf("task %s already exists", task.TaskID))}, nil
-	} else if !errors.Is(lookupErr, gorm.ErrRecordNotFound) {
-		return &pb.CreateTaskRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, lookupErr.Error())}, nil
-	}
 	if _, lookupErr := s.taskRepo.GetByTaskName(ctx, task.SpaceID, task.TaskName); lookupErr == nil {
 		return &pb.CreateTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, fmt.Sprintf("task_name %q already exists in space %q", task.TaskName, task.SpaceID))}, nil
 	} else if !errors.Is(lookupErr, gorm.ErrRecordNotFound) {
@@ -369,15 +412,6 @@ func (s *Service) CreateTask(ctx context.Context, req *pb.CreateTaskReq) (*pb.Cr
 		return &pb.CreateTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, fmt.Sprintf("same tag, task type, frequency and parameters already exist in task %s", existing.TaskID))}, nil
 	} else if !errors.Is(lookupErr, gorm.ErrRecordNotFound) {
 		return &pb.CreateTaskRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, lookupErr.Error())}, nil
-	}
-	if requestedTaskID != "" && s.resultManager != nil {
-		inspection, inspectErr := s.resultManager.InspectIDs(ctx, task.SpaceID, task.TaskID, taskresult.IDs{DatasetID: task.ResultDatasetID})
-		if inspectErr != nil {
-			return &pb.CreateTaskRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, fmt.Sprintf("inspect retained task result before create: %v", inspectErr))}, nil
-		}
-		if inspection.Dataset != nil {
-			return &pb.CreateTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "task_id has retained result data; create the task with a new task_id")}, nil
-		}
 	}
 	resultConfig := req.GetResultConfig()
 	description := task.Description
@@ -413,14 +447,7 @@ func (s *Service) CreateTask(ctx context.Context, req *pb.CreateTaskReq) (*pb.Cr
 	}
 	if err := s.taskRepo.Create(ctx, task); err != nil {
 		log.ErrorContextf(ctx, "[Collector] create collection task failed: %v", err)
-		// A second process may still win the same task-id race. Preserve the
-		// winner's result resources; cleanup remains appropriate for a distinct
-		// conflict such as a duplicate task name.
-		preserveResult := false
-		if existing, lookupErr := s.taskRepo.GetByTaskID(ctx, task.SpaceID, task.TaskID); lookupErr == nil && existing != nil {
-			preserveResult = true
-		}
-		if cleanupResult != nil && !preserveResult {
+		if cleanupResult != nil {
 			if cleanupErr := cleanupResult(ctx); cleanupErr != nil {
 				log.ErrorContextf(ctx, "[Collector] cleanup uncommitted task result failed: %v", cleanupErr)
 				return &pb.CreateTaskRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, fmt.Sprintf("%v; result compensation failed: %v", err, cleanupErr))}, nil
@@ -476,7 +503,7 @@ func (s *Service) UpdateTask(ctx context.Context, req *pb.UpdateTaskReq) (*pb.Up
 	}
 	existing, err := s.taskRepo.GetByTaskID(ctx, spaceID, taskID)
 	if err != nil {
-		return &pb.UpdateTaskRsp{RetInfo: retErr(pb.ErrorCode_NOT_FOUND, err.Error())}, nil
+		return &pb.UpdateTaskRsp{RetInfo: retErrFrom(err)}, nil
 	}
 	// 采集方式不随修改任务变：切换要生成交接计划，只走专门的命令。请求里带回现值（例如原样回传的任务）照常放行。
 	if requested.Ingest != "" && requested.Ingest != existing.Ingest {
@@ -582,11 +609,7 @@ func (s *Service) UpdateTask(ctx context.Context, req *pb.UpdateTaskReq) (*pb.Up
 		}
 		// Provision task-owned result metadata before changing the active definition.
 		if err := s.resultManager.EnsureOutputFields(ctx, task.SpaceID, task.TaskID, task.ResultDatasetID, task.DataType, requestedParams.OutputFields); err != nil {
-			code := pb.ErrorCode_INNER_ERR
-			if errors.Is(err, taskresult.ErrUnsupportedOutputFields) {
-				code = pb.ErrorCode_INVALID_PARAM
-			}
-			return &pb.UpdateTaskRsp{RetInfo: retErr(code, err.Error())}, nil
+			return &pb.UpdateTaskRsp{RetInfo: retErrFrom(err)}, nil
 		}
 	}
 	updated, err := s.taskRepo.UpdateValidatedTaskByTaskID(ctx, spaceID, taskID, task)
@@ -598,21 +621,7 @@ func (s *Service) UpdateTask(ctx context.Context, req *pb.UpdateTaskReq) (*pb.Up
 		if duplicate, lookupErr := s.taskRepo.GetByDefinitionHash(ctx, spaceID, task.DefinitionHash); lookupErr == nil && duplicate != nil && duplicate.TaskID != existing.TaskID {
 			return &pb.UpdateTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, fmt.Sprintf("same tag, task type, frequency and parameters already exist in task %s", duplicate.TaskID))}, nil
 		}
-		return &pb.UpdateTaskRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, err.Error())}, nil
-	}
-	if s.resultManager != nil && !strings.EqualFold(strings.TrimSpace(task.DataType), "kline_resample") {
-		if err := s.resultManager.UpdateSubjectTags(ctx, task.SpaceID, task.ResultDatasetID, subjectTags); err != nil {
-			// The task row is the local source of truth. Restore it when the
-			// cross-service Dataset update fails so a retry cannot observe a task
-			// definition that points at an unapplied subject scope.
-			rollbackCtx, cancelRollback := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			defer cancelRollback()
-			if _, rollbackErr := s.taskRepo.UpdateValidatedTaskByTaskID(rollbackCtx, spaceID, taskID, *existing); rollbackErr != nil {
-				log.ErrorContextf(ctx, "[Collector] rollback collection task after Dataset tag update failure: %v", rollbackErr)
-				return &pb.UpdateTaskRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, fmt.Sprintf("%v; task rollback failed: %v", err, rollbackErr))}, nil
-			}
-			return &pb.UpdateTaskRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, err.Error())}, nil
-		}
+		return &pb.UpdateTaskRsp{RetInfo: retErrFrom(err)}, nil
 	}
 	s.refreshRealtimeInventory(ctx)
 	return &pb.UpdateTaskRsp{RetInfo: retOK(), Task: s.toPBTask(ctx, *updated)}, nil
@@ -657,7 +666,12 @@ func (s *Service) DeleteTask(ctx context.Context, req *pb.DeleteTaskReq) (*pb.De
 	defer unlockTask()
 	task, err := s.taskRepo.GetByTaskID(ctx, spaceID, taskID)
 	if err != nil {
-		return &pb.DeleteTaskRsp{RetInfo: retErr(pb.ErrorCode_NOT_FOUND, err.Error())}, nil
+		return &pb.DeleteTaskRsp{RetInfo: retErrFrom(err)}, nil
+	}
+	if dependents, err := s.activeDownstreamResampleTasks(ctx, spaceID, *task); err != nil {
+		return &pb.DeleteTaskRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, err.Error())}, nil
+	} else if len(dependents) > 0 {
+		return &pb.DeleteTaskRsp{RetInfo: retErr(pb.ErrorCode_CONFLICT, fmt.Sprintf("仍有启用的下游 K 线合成任务依赖该任务（%s），请先停用或删除下游合成任务", strings.Join(dependents, "、")))}, nil
 	}
 	var resultIDs taskresult.IDs
 	if req.GetDeleteResultData() {
@@ -681,10 +695,38 @@ func (s *Service) DeleteTask(ctx context.Context, req *pb.DeleteTaskReq) (*pb.De
 		}
 	}
 	if err := s.taskRepo.DeleteByTaskID(ctx, spaceID, taskID); err != nil {
-		return &pb.DeleteTaskRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, err.Error())}, nil
+		return &pb.DeleteTaskRsp{RetInfo: retErrFrom(err)}, nil
 	}
 	s.refreshRealtimeInventory(ctx)
 	return &pb.DeleteTaskRsp{RetInfo: retOK()}, nil
+}
+
+// activeDownstreamResampleTasks 返回同空间内仍处于启用状态且依赖 task（按 source_task_id 或 source_dataset_id）的下游 kline_resample 任务标识。
+func (s *Service) activeDownstreamResampleTasks(ctx context.Context, spaceID string, task domain.CollectionTask) ([]string, error) {
+	enabled, err := s.taskRepo.ListEnabled(ctx, spaceID)
+	if err != nil {
+		return nil, fmt.Errorf("检查下游合成任务失败：%w", err)
+	}
+	resultDatasetID := strings.TrimSpace(collectionTaskResultIDs(task).DatasetID)
+	var dependents []string
+	for _, candidate := range enabled {
+		if candidate.TaskID == task.TaskID || !strings.EqualFold(strings.TrimSpace(candidate.DataType), "kline_resample") {
+			continue
+		}
+		params, parseErr := domain.ParseCollectParams(candidate.CollectParams, candidate.DataType)
+		if parseErr != nil {
+			continue
+		}
+		if params.SourceTaskID == task.TaskID || (resultDatasetID != "" && params.SourceDatasetID == resultDatasetID) {
+			label := candidate.TaskID
+			if name := strings.TrimSpace(candidate.TaskName); name != "" && name != candidate.TaskID {
+				label = fmt.Sprintf("%s（%s）", name, candidate.TaskID)
+			}
+			dependents = append(dependents, label)
+		}
+	}
+	sort.Strings(dependents)
+	return dependents, nil
 }
 
 func (s *Service) refreshRealtimeInventory(ctx context.Context) {
@@ -771,7 +813,6 @@ func (s *Service) extraFieldOptions(dataType string) []*pb.ExtraFieldOption {
 
 func normalizeCollectionTask(task domain.CollectionTask) domain.CollectionTask {
 	task.SpaceID = strings.TrimSpace(task.SpaceID)
-	task.TaskID = strings.TrimSpace(task.TaskID)
 	// Task IDs are server identities; never accept a caller supplied format.
 	task.TaskID = xid.New().String()
 	task.TaskName = domain.NormalizeCollectionTaskName(task.TaskName)

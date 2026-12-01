@@ -39,17 +39,22 @@ let wrapper: VueWrapper;
 const reload = vi.fn(async () => undefined);
 const saved: FundSettings = { reserve_ratio: "0", bnb_discount: false, bnb_reserve_amount: "0", dust_convert_enabled: false };
 
-function mountTab(env: Environment, stored: Partial<FundSettings> = {}, binanceMode?: string) {
-  // 带 binanceMode 时组合里有一个币安实盘成员，账户类型为所给值
-  const members = binanceMode ? [{ trading_account_id: "t-1", enabled: true, priority: 1 }] : [];
+function mountTab(
+  env: Environment,
+  stored: Partial<FundSettings> = {},
+  accountMode?: string,
+  opts: { exchange?: string; markets?: string[] } = {}
+) {
+  // 带 accountMode 时组合里有一个实盘成员，交易所与市场可按需覆盖
+  const members = accountMode ? [{ trading_account_id: "t-1", enabled: true, priority: 1 }] : [];
   const account = {
     trading_account_id: "t-1",
-    name: "币安账户",
-    exchange: "binance",
-    markets: ["spot", "swap"],
+    name: opts.exchange === "okx" ? "OKX 账户" : "币安账户",
+    exchange: opts.exchange ?? "binance",
+    markets: opts.markets ?? ["spot", "swap"],
     execution_mode: 2,
     status: "ENABLED",
-    account_mode: binanceMode,
+    account_mode: accountMode,
     live: { environment: 2 }
   };
   const logical = ref({
@@ -66,7 +71,7 @@ function mountTab(env: Environment, stored: Partial<FundSettings> = {}, binanceM
       setup() {
         provide(detailContextKey, {
           logical: computed(() => logical.value),
-          accounts: computed(() => new Map(binanceMode ? [["t-1", account]] : [])),
+          accounts: computed(() => new Map(accountMode ? [["t-1", account]] : [])),
           allAccounts: ref([]),
           env: computed(() => env),
           strategy: ref(null),
@@ -205,5 +210,24 @@ describe("设置页资产日报读取失败防护", () => {
       .findAll("button")
       .find(btn => btn.text().includes("创建计划") || btn.text().includes("保存计划"));
     expect(createBtn?.attributes("disabled")).toBeDefined();
+  });
+});
+
+describe("设置页对纯 OKX 实盘组合开放保证金率监控", () => {
+  it("纯 OKX 生产实盘永续组合显示保证金率监控设置，同时隐藏仅币安生效的 BNB 与稳定币区块", async () => {
+    mountTab("prod", {}, "OKX_UNIFIED", { exchange: "okx", markets: ["spot", "swap"] });
+    await flushPromises();
+    expect(wrapper.text()).toContain("保证金率监控");
+    expect(wrapper.text()).toContain("统一账户触发阈值（uniMMR）");
+    expect(wrapper.text()).toContain("OKX 账户的维持保证金率（mgnRatio）");
+    expect(wrapper.text()).not.toContain("BNB 保留金额");
+    expect(wrapper.text()).not.toContain("稳定币保证金（币安统一账户）");
+  });
+
+  it("纯 OKX 仅现货生产实盘组合不显示保证金率监控表单", async () => {
+    mountTab("prod", {}, "OKX_UNIFIED", { exchange: "okx", markets: ["spot"] });
+    await flushPromises();
+    expect(wrapper.text()).not.toContain("统一账户触发阈值（uniMMR）");
+    expect(wrapper.text()).toContain("没有会被监控的实盘账户（币安或 OKX 生产实盘、已启用、开通了永续）");
   });
 });

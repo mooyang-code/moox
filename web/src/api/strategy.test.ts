@@ -263,7 +263,7 @@ describe("strategy API", () => {
     expect(page.page).toMatchObject({ page: 2, size: 2000, total: 1, has_more: false });
   });
 
-  it("reads replay instrument events with market and frequency parameters", async () => {
+  it("reads replay instrument events with market parameter", async () => {
     call.mockResolvedValueOnce({
       events: [
         {
@@ -279,14 +279,12 @@ describe("strategy API", () => {
     });
     const events = await listReplayInstrumentEvents("p1", {
       instrument_id: "BTC-USDT",
-      market: "swap",
-      frequency: "1h"
+      market: "swap"
     });
     expect(call).toHaveBeenLastCalledWith("strategy", "ListReplayInstrumentEvents", {
       replay_id: "p1",
       instrument_id: "BTC-USDT",
-      market: "swap",
-      frequency: "1h"
+      market: "swap"
     });
     expect(events).toEqual([
       {

@@ -8,7 +8,8 @@ import (
 
 	"github.com/mooyang-code/moox/modules/cli/internal/rpcclient"
 	collectorpb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
-	"github.com/mooyang-code/moox/packages/cloudprovider/tencent"
+	"github.com/mooyang-code/moox/packages/tencentcls"
+	"github.com/mooyang-code/moox/packages/tencentenv"
 )
 
 const (
@@ -25,7 +26,7 @@ type AccountSource interface {
 	GetSecretValue(context.Context, string) (*rpcclient.SecretMaterial, error)
 }
 
-type Factory func(secretID, secretKey string) (tencent.CLSAPI, error)
+type Factory func(secretID, secretKey string) (tencentcls.API, error)
 
 type Result struct {
 	AccountID     string `json:"account_id"`
@@ -78,9 +79,9 @@ func Provision(ctx context.Context, source AccountSource, factory Factory, cloud
 	if err != nil {
 		return Result{}, safeUpstreamError("create CLS client", err)
 	}
-	resources, err := tencent.BootstrapCLS(ctx, api, tencent.CLSBootstrapOptions{
+	resources, err := tencentcls.Bootstrap(ctx, api, tencentcls.BootstrapOptions{
 		LogsetName: LogsetName, TopicName: TopicName, RetentionDays: retentionDays, Partitions: Partitions,
-		IndexFields: tencent.MarketFetchLogIndexFields,
+		IndexFields: tencentenv.MarketFetchLogIndexFields,
 	})
 	if err != nil {
 		return Result{}, safeUpstreamError("prepare fixed CLS resources", err)

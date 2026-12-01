@@ -16,7 +16,7 @@
 //   - 没有对上的代码不在返回值里，由调用方决定怎么处理。
 //
 // 请求的节奏与上限（东方财富对本机出口 IP 做过限流，翻页必须有节制）：
-//   - 请求节奏由 packages/cnstock 的进程级限流器保证（所有 *.eastmoney.com 的请求合计每秒 2 个、顺序发出，
+//   - 请求节奏由 packages/stockquote 的进程级限流器保证（所有 *.eastmoney.com 的请求合计每秒 2 个、顺序发出，
 //     连续失败或 429、403 会让主机冷却，见 docs/模块/采集.md 6a），所以相邻两页之间默认不再额外等待；
 //     PageInterval 仍可设置（相邻两页含相邻两个市场之间最少间隔，默认 0），再叠加只会变慢；
 //   - 每个市场取到的行数必须等于接口自报的 total（total 为 0 也算失败），否则整次报错，不会悄悄跳过失败页；
@@ -30,7 +30,7 @@
 //   - ctx 取消或到期立即退出，错误里带 ctx 的错误；整个对照的时间预算由调用方通过 ctx 给定。
 //
 // 已知差别（不处理）：
-//   - 429 限流在这里只是带 cnstock 错误类别的普通错误，没有映射成 marketdata.ErrRateLimited。
+//   - 429 限流在这里只是带 stockquote 错误类别的普通错误，没有映射成 marketdata.ErrRateLimited。
 //   - 标签同步（subjectsync.TagRunner）遇到确定性失败（例如超过一成的成分对不上交易所，成分来源整份拒绝）也会整次重跑 3 遍，
 //     每遍重新翻一次三个市场的列表（约 140 页），重跑期间的请求量与失败原因无关。
 //   - 标签的 sync.cron 缺省是 0 * * * *（UTC，每小时一次）：美股标签的种子必须写成 sync.timezone
@@ -45,7 +45,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/markets/stockus"
-	"github.com/mooyang-code/moox/packages/cnstock"
+	"github.com/mooyang-code/moox/packages/stockquote"
 )
 
 const (
@@ -70,13 +70,13 @@ var markets = []market{
 
 // Config 是对照的请求参数，零值都有默认值。
 type Config struct {
-	// BaseURL 是 clist 的地址，默认东方财富主地址（超时或 5xx 时 cnstock 会改用备用地址）。
+	// BaseURL 是 clist 的地址，默认东方财富主地址（超时或 5xx 时 stockquote 会改用备用地址）。
 	// 只是第一个市场的起点：之后每个市场都从上一个市场实际用的地址起步。
 	BaseURL    string
 	HTTPClient *http.Client
 	// RequestTimeout 是单次 HTTP 请求的超时，默认 15 秒；只在没有传 HTTPClient 时用。
 	RequestTimeout time.Duration
-	// PageInterval 是相邻两页之间额外的最小间隔，默认 0：请求节奏由 cnstock 的进程级限流器保证（每秒 2 个、顺序发出），
+	// PageInterval 是相邻两页之间额外的最小间隔，默认 0：请求节奏由 stockquote 的进程级限流器保证（每秒 2 个、顺序发出），
 	// 再叠加间隔只会变慢。限流器只管 *.eastmoney.com，测试里换成本地服务时没有节奏，要自己设间隔；负数按 0 处理。
 	PageInterval time.Duration
 	// PageRetries 是单页失败后最多再试的次数，默认 2；负数表示不重试。
@@ -153,17 +153,17 @@ func Lookup(ctx context.Context, cfg Config, codes []string) (map[string]string,
 			return nil, fmt.Errorf("对照交易所：读 %s 之前已超时或取消：%w", m.filter, err)
 		}
 		rows := 0
-		result, err := cnstock.FetchClist(ctx, cnstock.ClistQuery{
+		result, err := stockquote.FetchClist(ctx, stockquote.ClistQuery{
 			BaseURL:      baseURL,
 			Filter:       m.filter,
-			PageSize:     cnstock.EastMoneyClistMaxPageSize,
+			PageSize:     stockquote.EastMoneyClistMaxPageSize,
 			HTTPClient:   cfg.HTTPClient,
 			PageInterval: cfg.PageInterval,
 			PageRetries:  cfg.PageRetries,
 			RetryBackoff: cfg.RetryBackoff,
 			MaxPages:     cfg.MaxPages,
 			Sleep:        cfg.Sleep,
-		}, func(item cnstock.ClistItem) error {
+		}, func(item stockquote.ClistItem) error {
 			rows++
 			if _, ok := wanted[item.Code]; ok {
 				if _, exists := found[item.Code]; !exists {

@@ -123,7 +123,10 @@ func (w *TargetWorker) Run(ctx context.Context) error {
 	if w == nil || w.Store == nil || w.Executor == nil {
 		return ErrTargetWorkerConfig
 	}
-	defer func() { w.setResult(context.Canceled) }()
+	defer func() {
+		w.stopRetryTimers()
+		w.setResult(context.Canceled)
+	}()
 	w.initWake()
 	interval := w.Interval
 	if interval <= 0 {
@@ -193,14 +196,14 @@ func (w *TargetWorker) Quiesce(ctx context.Context) error {
 }
 
 func (w *TargetWorker) runOnce(ctx context.Context) error {
-	return w.runStatuses(ctx, targetapp.StatusPending, targetapp.StatusConverging, targetapp.StatusBlocked, targetapp.StatusConverged)
+	return w.runStatuses(ctx, true, targetapp.StatusPending, targetapp.StatusConverging, targetapp.StatusBlocked, targetapp.StatusConverged)
 }
 
 func (w *TargetWorker) runActive(ctx context.Context) error {
-	return w.runStatuses(ctx, targetapp.StatusPending, targetapp.StatusConverging)
+	return w.runStatuses(ctx, false, targetapp.StatusPending, targetapp.StatusConverging)
 }
 
-func (w *TargetWorker) runStatuses(ctx context.Context, statuses ...string) error {
+func (w *TargetWorker) runStatuses(ctx context.Context, full bool, statuses ...string) error {
 	if !w.open() {
 		return nil
 	}
@@ -208,7 +211,7 @@ func (w *TargetWorker) runStatuses(ctx context.Context, statuses ...string) erro
 	if err != nil {
 		return err
 	}
-	return w.runRecords(ctx, records, true)
+	return w.runRecords(ctx, records, full)
 }
 
 func (w *TargetWorker) runTargets(ctx context.Context, keys []targetKey) error {
@@ -333,6 +336,16 @@ func (w *TargetWorker) scheduleRetry(spaceID, logicalAccountID string, after tim
 		w.WakeTarget(spaceID, logicalAccountID)
 	})
 	w.retryTimers[key] = timer
+}
+
+// stopRetryTimers 在 Run 退出时停掉并清空所有待触发的定时唤醒，避免残留定时器在退出后继续触发。
+func (w *TargetWorker) stopRetryTimers() {
+	w.retryMu.Lock()
+	defer w.retryMu.Unlock()
+	for key, timer := range w.retryTimers {
+		timer.Stop()
+		delete(w.retryTimers, key)
+	}
 }
 
 func (w *TargetWorker) observe(

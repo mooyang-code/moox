@@ -4,10 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
+	"sort"
 	"strings"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
 	"gorm.io/gorm"
 )
 
@@ -65,6 +66,8 @@ const (
 	sqlListLiveDefinitions = `SELECT c_strategy_id, c_name, c_dsl_yaml, c_dsl_hash, c_deleted_at, c_ctime, c_mtime FROM t_strategy_defs WHERE c_deleted_at IS NULL ORDER BY c_name, c_strategy_id`
 	// sqlCountInstancesOfDefinition 统计引用该定义的全部实例。
 	sqlCountInstancesOfDefinition = `SELECT COUNT(*) FROM t_strategy_instances WHERE c_strategy_id = ?`
+	// sqlListOtherLiveDefinitionYAMLs 列出其余未删除定义的 ID 与 DSL 文本，用于检查是否有策略池成员引用待删除策略。
+	sqlListOtherLiveDefinitionYAMLs = `SELECT c_strategy_id, c_dsl_yaml FROM t_strategy_defs WHERE c_deleted_at IS NULL AND c_strategy_id <> ?`
 	// sqlSoftDeleteDefinition 软删除未删除的定义。
 	sqlSoftDeleteDefinition = `UPDATE t_strategy_defs SET c_deleted_at = ?, c_mtime = ? WHERE c_strategy_id = ? AND c_deleted_at IS NULL`
 	// sqlSelectDefinitionVersion 按内容哈希读取 DSL 版本。
@@ -73,7 +76,7 @@ const (
 
 func validateDefinition(def Definition) error {
 	if strings.TrimSpace(def.StrategyID) == "" || strings.TrimSpace(def.Name) == "" || strings.TrimSpace(def.DSLYaml) == "" || strings.TrimSpace(def.DSLHash) == "" {
-		return errors.New("策略定义缺少 strategy_id、name、dsl_yaml 或 dsl_hash")
+		return invalidErr(errors.New("策略定义缺少 strategy_id、name、dsl_yaml 或 dsl_hash"))
 	}
 	return nil
 }
@@ -133,7 +136,7 @@ func (s *Store) UpdateDefinition(ctx context.Context, def Definition) error {
 			return err
 		}
 		if active > 0 {
-			return errors.New("策略定义正被启用中的实例引用，请先停用这些实例")
+			return invalidErr(errors.New("策略定义正被启用中的实例引用，请先停用这些实例"))
 		}
 		if err := ensureDefinitionVersion(tx, def.DSLHash, def.DSLYaml, now); err != nil {
 			return err
@@ -167,7 +170,7 @@ func (s *Store) ListDefinitions(ctx context.Context) ([]Definition, error) {
 	return defs, nil
 }
 
-// SoftDeleteDefinition 软删除定义；仍被实例引用时拒绝（实例不可删除，被引用的定义因此也不可删除）。
+// SoftDeleteDefinition 软删除定义；仍被实例或未删除的策略池成员引用时拒绝。
 func (s *Store) SoftDeleteDefinition(ctx context.Context, strategyID string, at time.Time) error {
 	now, err := requireTime(at)
 	if err != nil {
@@ -179,7 +182,31 @@ func (s *Store) SoftDeleteDefinition(ctx context.Context, strategyID string, at 
 			return err
 		}
 		if references > 0 {
-			return fmt.Errorf("策略定义仍被 %d 个实例引用，不能删除", references)
+			return invalidErrf("策略定义仍被 %d 个实例引用，不能删除", references)
+		}
+		var others []struct {
+			StrategyID string `gorm:"column:c_strategy_id"`
+			DSLYaml    string `gorm:"column:c_dsl_yaml"`
+		}
+		if err := tx.Raw(sqlListOtherLiveDefinitionYAMLs, strategyID).Scan(&others).Error; err != nil {
+			return err
+		}
+		var pools []string
+		for _, other := range others {
+			parsed, parseErr := dsl.Parse([]byte(other.DSLYaml))
+			if parseErr != nil || !parsed.IsPool() {
+				continue
+			}
+			for _, member := range parsed.Pool.Members {
+				if member.StrategyID == strategyID {
+					pools = append(pools, other.StrategyID)
+					break
+				}
+			}
+		}
+		if len(pools) > 0 {
+			sort.Strings(pools)
+			return invalidErrf("策略定义仍被策略池（%s）引用，不能删除", strings.Join(pools, "、"))
 		}
 		result := tx.Exec(sqlSoftDeleteDefinition, now, now, strategyID)
 		if result.Error != nil {

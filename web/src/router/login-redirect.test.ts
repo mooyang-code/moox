@@ -28,6 +28,7 @@ vi.mock("@/store/modules/user-info", async () => {
   };
 });
 import pinia from "@/store/index";
+import { currentlyRoute } from "@/router/route-output";
 import { useUserInfoStore } from "@/store/modules/user-info";
 import router from "./index";
 
@@ -40,6 +41,7 @@ beforeEach(async () => {
   const store = useUserInfoStore(pinia);
   store.account = { user: {} };
   await router.push("/login");
+  vi.mocked(currentlyRoute).mockClear();
 });
 
 describe("路由守卫按 GetUserInfo 判断登录", () => {
@@ -75,5 +77,28 @@ describe("路由守卫按 GetUserInfo 判断登录", () => {
     // 已登录时去登录页回首页
     expect(router.currentRoute.value.path).toBe("/home");
     expect(session.calls).toBe(1);
+  });
+
+  it("导航被后续守卫取消时不触发 currentlyRoute，标签高亮不跳到目标页", async () => {
+    await router.push("/home");
+    vi.mocked(currentlyRoute).mockClear();
+
+    const removeGuard = router.beforeEach(to => {
+      if (to.path === "/trading/accounts") return false;
+      return true;
+    });
+    try {
+      await router.push("/trading/accounts");
+      expect(router.currentRoute.value.path).toBe("/home");
+      expect(currentlyRoute).not.toHaveBeenCalled();
+
+      // 放行后的正常跳转在 afterEach 里更新高亮
+      await router.push("/strategy/tasks");
+      expect(router.currentRoute.value.path).toBe("/strategy/tasks");
+      expect(currentlyRoute).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(currentlyRoute).mock.calls[0][0]).toMatchObject({ path: "/strategy/tasks" });
+    } finally {
+      removeGuard();
+    }
   });
 });

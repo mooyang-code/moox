@@ -10,7 +10,6 @@ import (
 	"github.com/mooyang-code/moox/modules/monitor/internal/hostmetrics"
 	"github.com/mooyang-code/moox/modules/monitor/internal/observability"
 	pb "github.com/mooyang-code/moox/modules/monitor/proto/monitorgen"
-	"github.com/mooyang-code/moox/packages/doctor"
 	"github.com/mooyang-code/moox/packages/report"
 )
 
@@ -38,7 +37,7 @@ func alertObject(spaceID, checkID string) *pb.HealthObject {
 	if len(parts) == 2 && parts[0] == "module" {
 		for _, check := range report.BuiltInModuleHealthChecks() {
 			if check.ID == parts[1] {
-				object.ComponentId = doctor.ModuleComponent(check.Module)
+				object.ComponentId = report.ModuleComponent(check.Module)
 				break
 			}
 		}

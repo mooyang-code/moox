@@ -14,10 +14,6 @@ import (
 
 const testBootstrapEncryptionKey = "0123456789abcdef0123456789abcdef"
 
-func TestStartBackgroundWorkers_EmptyServices_ShouldPass(t *testing.T) {
-	require.NoError(t, startBackgroundWorkers(context.Background(), &Services{}))
-}
-
 func setupBootstrapTestDB(t *testing.T) *database.Manager {
 	t.Helper()
 	dbPath := filepath.Join(t.TempDir(), "admin.db")
@@ -55,18 +51,22 @@ func TestInitializeDatabase_ValidPath_ShouldOpenDB(t *testing.T) {
 }
 
 func TestStartBackgroundServices_FullFlow_ShouldPass(t *testing.T) {
-	mgr := setupBootstrapTestDB(t)
-
+	dbPath := filepath.Join(t.TempDir(), "admin.db")
 	cfg := &Config{
 		AdminNodeID:   "admin-node-test",
 		EncryptionKey: testBootstrapEncryptionKey,
 		App: &config.AppConfig{
-			Database: config.DatabaseConfig{Path: filepath.Join(t.TempDir(), "unused.db")},
+			Database: config.DatabaseConfig{Path: dbPath},
 		},
 	}
-	services, err := createCoreServices(context.Background(), mgr, cfg)
+	services, err := StartBackgroundServices(context.Background(), cfg)
 	require.NoError(t, err)
-	require.NoError(t, startBackgroundWorkers(context.Background(), services))
+	require.NotNil(t, services)
+	require.NotNil(t, services.DBManager)
+	require.NotNil(t, services.SSHService)
+	require.NotNil(t, services.SecretDAO)
+	require.NotNil(t, services.SysDeploy)
+	require.NotNil(t, services.ActivityLog)
 }
 
 var _ = sqlite.Open

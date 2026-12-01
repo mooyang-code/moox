@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => {
     setPriceVolumePrecision: vi.fn(),
     setBarSpace: vi.fn(),
     applyNewData: vi.fn(),
+    updateData: vi.fn(),
     createIndicator: vi.fn((_val: unknown, _stack?: boolean, paneOptions?: { id?: string }) =>
       paneOptions?.id ? paneOptions.id : `pane_${++paneSeq}`
     ),
@@ -119,6 +120,7 @@ describe("KlineModal 指标切换与生命周期", () => {
     mocks.chart.setPriceVolumePrecision.mockClear();
     mocks.chart.setBarSpace.mockClear();
     mocks.chart.applyNewData.mockClear();
+    mocks.chart.updateData.mockClear();
     mocks.chart.createIndicator.mockClear();
     mocks.chart.removeIndicator.mockClear();
     mocks.chart.createOverlay.mockClear();
@@ -151,8 +153,18 @@ describe("KlineModal 指标切换与生命周期", () => {
     expect(options.styles.indicator.bars[0].upColor).toContain("239, 83, 80");
     expect(options.styles.indicator.bars[0].downColor).toContain("38, 166, 154");
     expect(options.styles.indicator.tooltip.showRule).toBe("always");
-    expect(mocks.chart.setPriceVolumePrecision).toHaveBeenCalledWith(2, 2);
+    expect(mocks.chart.setPriceVolumePrecision).toHaveBeenCalledWith(2, 0);
     expect(mocks.chart.createIndicator).toHaveBeenCalledWith({ name: "VOL" }, false, { height: 112, minHeight: 84 });
+
+    // 高价币小额小数成交量按动态精度渲染，避免截断成 0.00
+    mocks.chart.setPriceVolumePrecision.mockClear();
+    mountModal({
+      visible: true,
+      subjectId: "BTC-USDT",
+      records: [{ timestamp: 1700000000000, open: 95000.1, high: 95200.5, low: 94900, close: 95100.25, volume: 0.0025 }]
+    });
+    await flushRender();
+    expect(mocks.chart.setPriceVolumePrecision).toHaveBeenCalledWith(2, 4);
   });
 
   it("实时切换主图与副图指标、超限时保留 Tooltip 并点击告警、同步高度与 resize", async () => {
@@ -258,16 +270,34 @@ describe("KlineModal 指标切换与生命周期", () => {
     await kdjChip.trigger("click");
     expect(mocks.chart.removeIndicator).toHaveBeenCalledWith(expectedKdjPaneId, "KDJ");
 
-    // 播放动画逐根 applyNewData，不破坏已挂指标
+    // 播放动画：首次起播用 applyNewData 重置到第 1 根，后续逐帧递增改用 updateData，暂停/继续不重绘全量
     mocks.chart.applyNewData.mockClear();
+    mocks.chart.updateData.mockClear();
     const playButton = wrapper.find(".kline-play-button");
     await playButton.trigger("click");
+    expect(mocks.chart.applyNewData).toHaveBeenCalledTimes(1);
     expect(mocks.chart.applyNewData).toHaveBeenLastCalledWith(sampleRecords.slice(0, 1));
+    expect(mocks.chart.updateData).not.toHaveBeenCalled();
+
     vi.advanceTimersByTime(320);
-    expect(mocks.chart.applyNewData).toHaveBeenLastCalledWith(sampleRecords.slice(0, 2));
+    expect(mocks.chart.applyNewData).toHaveBeenCalledTimes(1);
+    expect(mocks.chart.updateData).toHaveBeenCalledTimes(1);
+    expect(mocks.chart.updateData).toHaveBeenLastCalledWith(sampleRecords[1]);
+
+    // 暂停后不再推进；恢复播放直接从当前进度增量推进，不重新调 applyNewData
     await playButton.trigger("click");
     vi.advanceTimersByTime(640);
+    expect(mocks.chart.updateData).toHaveBeenCalledTimes(1);
+
+    await playButton.trigger("click");
+    expect(mocks.chart.applyNewData).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(320);
+    expect(mocks.chart.updateData).toHaveBeenCalledTimes(2);
+    expect(mocks.chart.updateData).toHaveBeenLastCalledWith(sampleRecords[2]);
+    // 已到末根后自动停止，再次点击重新从第 1 根起播
+    await playButton.trigger("click");
     expect(mocks.chart.applyNewData).toHaveBeenCalledTimes(2);
+    expect(mocks.chart.applyNewData).toHaveBeenLastCalledWith(sampleRecords.slice(0, 1));
   });
 
   it("弹窗在 nextTick 渲染完成前卸载时不会初始化孤儿图表", async () => {
@@ -339,13 +369,22 @@ describe("KlineModal 指标切换与生命周期", () => {
     await nextTick();
     expect((mocks.chart.createOverlay.mock.calls[0]?.[0] as unknown[]).length).toBe(1);
 
-    // 继续播放到第 3 根后两个信号都出现
+    // 继续播放到第 3 根：第 2 根无信号不重挂，第 3 根仅增量挂载当根新增的 1 个信号且不清旧 Overlay
+    mocks.chart.removeOverlay.mockClear();
+    mocks.chart.createOverlay.mockClear();
     await wrapper.find(".kline-play-button").trigger("click");
-    vi.advanceTimersByTime(640);
-    const lastOverlayBatch = mocks.chart.createOverlay.mock.calls[
-      mocks.chart.createOverlay.mock.calls.length - 1
-    ]?.[0] as unknown[];
-    expect(lastOverlayBatch.length).toBe(2);
+    vi.advanceTimersByTime(320);
+    expect(mocks.chart.updateData).toHaveBeenLastCalledWith(sampleRecords[1]);
+    expect(mocks.chart.createOverlay).not.toHaveBeenCalled();
+    expect(mocks.chart.removeOverlay).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(320);
+    expect(mocks.chart.updateData).toHaveBeenLastCalledWith(sampleRecords[2]);
+    expect(mocks.chart.removeOverlay).not.toHaveBeenCalled();
+    expect(mocks.chart.createOverlay).toHaveBeenCalledTimes(1);
+    const incrementalBatch = mocks.chart.createOverlay.mock.calls[0]?.[0] as Array<{ extendData?: { action?: string } }>;
+    expect(incrementalBatch).toHaveLength(1);
+    expect(incrementalBatch[0]?.extendData?.action).toBe("close_long");
 
     // 播放结束后关闭与重开信号开关正常恢复全部 2 个信号
     mocks.chart.removeOverlay.mockClear();
@@ -358,5 +397,39 @@ describe("KlineModal 指标切换与生命周期", () => {
     await wrapper.find(".kline-signal-toggle").trigger("click");
     await nextTick();
     expect((mocks.chart.createOverlay.mock.calls[0]?.[0] as unknown[]).length).toBe(2);
+  });
+
+  it("首根无信号、后续帧增量挂载信号后，播放中途关闭信号开关仍能正确移除已挂箭头", async () => {
+    vi.useFakeTimers();
+    const markers = [
+      {
+        timestamp: sampleRecords[1].timestamp,
+        label: "开多",
+        action: "open_long",
+        position: "below" as const,
+        color: "#ef5350",
+        value: sampleRecords[1].low
+      }
+    ];
+    const wrapper = mountModal({ visible: true, markers });
+    await flushRender();
+
+    // 起播重置到第 1 根（无信号 -> 清掉旧标记，当前已挂标记为空）
+    mocks.chart.removeOverlay.mockClear();
+    mocks.chart.createOverlay.mockClear();
+    await wrapper.find(".kline-play-button").trigger("click");
+    expect(mocks.chart.removeOverlay).toHaveBeenCalledWith({ groupId: "moox_replay_signals" });
+    expect(mocks.chart.createOverlay).not.toHaveBeenCalled();
+
+    // 推进到第 2 根：增量挂载第 2 根的开多信号
+    mocks.chart.removeOverlay.mockClear();
+    vi.advanceTimersByTime(320);
+    expect(mocks.chart.createOverlay).toHaveBeenCalledTimes(1);
+    expect((mocks.chart.createOverlay.mock.calls[0]?.[0] as unknown[]).length).toBe(1);
+
+    // 播放中途关闭信号开关：必须调用 removeOverlay 清除增量挂载的箭头
+    await wrapper.find(".kline-signal-toggle").trigger("click");
+    await nextTick();
+    expect(mocks.chart.removeOverlay).toHaveBeenCalledWith({ groupId: "moox_replay_signals" });
   });
 });

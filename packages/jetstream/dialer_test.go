@@ -4,17 +4,18 @@ import (
 	"errors"
 	"net"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
 
 type stubConn struct {
-	closed bool
+	closed atomic.Bool
 }
 
 func (c *stubConn) Read([]byte) (int, error)         { return 0, net.ErrClosed }
 func (c *stubConn) Write([]byte) (int, error)        { return 0, net.ErrClosed }
-func (c *stubConn) Close() error                     { c.closed = true; return nil }
+func (c *stubConn) Close() error                     { c.closed.Store(true); return nil }
 func (c *stubConn) LocalAddr() net.Addr              { return stubAddr{} }
 func (c *stubConn) RemoteAddr() net.Addr             { return stubAddr{} }
 func (c *stubConn) SetDeadline(time.Time) error      { return nil }
@@ -47,10 +48,10 @@ func TestTrackingDialerClosesPreviousConnection(t *testing.T) {
 	if err != nil || got != second {
 		t.Fatalf("second dial = %v, %v", got, err)
 	}
-	if !first.closed {
+	if !first.closed.Load() {
 		t.Fatal("previous NATS TCP connection was not closed before the next dial")
 	}
-	if second.closed {
+	if second.closed.Load() {
 		t.Fatal("current NATS TCP connection was closed")
 	}
 }
@@ -73,7 +74,7 @@ func TestTrackingDialerClosesPreviousWhenDialFails(t *testing.T) {
 	if _, err := dialer.Dial("tcp", "127.0.0.1:4222"); !errors.Is(err, net.ErrClosed) {
 		t.Fatalf("second dial error = %v, want net.ErrClosed", err)
 	}
-	if !first.closed {
+	if !first.closed.Load() {
 		t.Fatal("previous NATS TCP connection was not closed after a failed dial")
 	}
 }

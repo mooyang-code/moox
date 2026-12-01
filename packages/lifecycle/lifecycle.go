@@ -187,6 +187,30 @@ func (e *ErrNotAllowed) Error() string {
 	return fmt.Sprintf("模块处于 %s，不能执行 %s：%s", e.Stage, e.Command, e.Why)
 }
 
+// ErrInFlightPending 表示暂停门禁已经关闭，但在途操作尚未在时限内结束。
+type ErrInFlightPending struct {
+	Message string
+	Err     error
+}
+
+func (e *ErrInFlightPending) Error() string {
+	if e.Message != "" {
+		return e.Message
+	}
+	if e.Err == nil {
+		return "已暂停，但在途操作没有结束"
+	}
+	return fmt.Sprintf("已暂停，但在途操作没有结束：%v", e.Err)
+}
+
+func (e *ErrInFlightPending) Unwrap() error { return e.Err }
+
+// IsInFlightPending 报告错误是否为「暂停已生效，但在途操作尚未排空」。
+func IsInFlightPending(err error) bool {
+	var pending *ErrInFlightPending
+	return errors.As(err, &pending)
+}
+
 // New 创建控制器并读取持久化的状态。重启前在恢复追赶的模块回到暂停（暂停起点与暂停详情不变）。
 func New(opts Options) (*Controller, error) {
 	if opts.Module == "" {
@@ -227,7 +251,7 @@ func New(opts Options) (*Controller, error) {
 	return c, nil
 }
 
-func (c *Controller) save() error {
+func (c *Controller) save() (retErr error) {
 	if c.opts.StateFile == "" {
 		return nil
 	}
@@ -235,11 +259,35 @@ func (c *Controller) save() error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(c.opts.StateFile), 0o750); err != nil {
+	dir := filepath.Dir(c.opts.StateFile)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err
 	}
-	tmp := c.opts.StateFile + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+	f, err := os.CreateTemp(dir, filepath.Base(c.opts.StateFile)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	closed := false
+	defer func() {
+		if !closed {
+			_ = f.Close()
+		}
+		if retErr != nil {
+			_ = os.Remove(tmp)
+		}
+	}()
+	if err := f.Chmod(0o600); err != nil {
+		return err
+	}
+	if _, err := f.Write(raw); err != nil {
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		return err
+	}
+	closed = true
+	if err := f.Close(); err != nil {
 		return err
 	}
 	return os.Rename(tmp, c.opts.StateFile)

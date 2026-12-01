@@ -94,9 +94,6 @@ func isReservedIPv4(ip net.IP) bool {
 // IsPublicIP 报告 ip 是否是公网地址。
 func IsPublicIP(ip net.IP) bool { return Classify(ip) == Public }
 
-// IsPublicIPv4 报告 ip 是否是公网 IPv4 地址；IPv6 一律返回 false。
-func IsPublicIPv4(ip net.IP) bool { return ip.To4() != nil && Classify(ip) == Public }
-
 // Allowed 报告在 allowPrivate 的设置下，ip 是否可以拨号。
 func Allowed(ip net.IP, allowPrivate bool) bool {
 	switch Classify(ip) {

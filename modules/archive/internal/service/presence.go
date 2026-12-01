@@ -46,7 +46,7 @@ func (s *Service) DelegatedWorkerReport(ctx context.Context) (*metricspb.Delegat
 	}, nil
 }
 
-// ObjectStoreState 评估 worker 的对象存储可用状态（见 report.EvaluateObjectStore）。
+// ObjectStoreState 评估 worker 的对象存储可用状态（见 EvaluateObjectStore）。
 // worker 没有配置对象存储、或在线状态不新鲜（2 分钟内没有心跳）时 ok 为 false，不上报。
 func (s *Service) ObjectStoreState(ctx context.Context) (workerID string, state int, probeError string, ok bool, err error) {
 	worker, found, err := s.store.GetWorker(ctx)
@@ -59,7 +59,7 @@ func (s *Service) ObjectStoreState(ctx context.Context) (workerID string, state 
 		return "", 0, "", false, nil
 	}
 	// 不可用起点由 worker 按 Unix 毫秒上报，0 表示可用。
-	return worker.WorkerID, report.EvaluateObjectStore(timeOfMillis(info.GetUnavailableSince()), now), info.GetProbeError(), true, nil
+	return worker.WorkerID, EvaluateObjectStore(timeOfMillis(info.GetUnavailableSince()), now), info.GetProbeError(), true, nil
 }
 
 // FailingTasks 返回健康等级为异常（HealthError）的归档任务列表（"空间/数据集"，已排序），供关注项上报。

@@ -13,7 +13,7 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
 	"github.com/mooyang-code/moox/modules/collector/internal/sources/eastmoneykline"
 	commonsrc "github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn"
-	"github.com/mooyang-code/moox/packages/cnstock"
+	"github.com/mooyang-code/moox/packages/stockquote"
 )
 
 type Config struct {
@@ -41,7 +41,7 @@ type Provider struct {
 
 func New(cfg Config) *Provider {
 	if cfg.BaseURL == "" {
-		cfg.BaseURL = cnstock.EastMoneyPushBase
+		cfg.BaseURL = stockquote.EastMoneyPushBase
 	}
 	if strings.TrimSpace(cfg.SourceID) == "" {
 		cfg.SourceID = "stockcn_http"
@@ -125,7 +125,7 @@ func (p *Provider) FetchInstrumentSnapshot(ctx context.Context, req marketdata.I
 	if req.SnapshotAt.IsZero() {
 		fetchedAt = p.now().UTC()
 	}
-	snapshot, _, err := p.fetchClistSnapshot(ctx, cnstock.EastMoneyAllAShareFilter, p.InstrumentSpec().PageSize, fetchedAt)
+	snapshot, _, err := p.fetchClistSnapshot(ctx, stockquote.EastMoneyAllAShareFilter, p.InstrumentSpec().PageSize, fetchedAt)
 	return snapshot, err
 }
 
@@ -146,7 +146,7 @@ func (p *Provider) FetchIndexConstituents(ctx context.Context, indexCode string)
 	if !ok {
 		return marketdata.InstrumentSnapshot{}, fmt.Errorf("%w: 东方财富没有登记指数 %q 的成分板块", marketdata.ErrInvalidRequest, indexCode)
 	}
-	snapshot, total, err := p.fetchClistSnapshot(ctx, "b:"+board, cnstock.EastMoneyClistMaxPageSize, p.now().UTC())
+	snapshot, total, err := p.fetchClistSnapshot(ctx, "b:"+board, stockquote.EastMoneyClistMaxPageSize, p.now().UTC())
 	if err != nil {
 		return marketdata.InstrumentSnapshot{}, fmt.Errorf("指数 %s 成分股：%w", indexCode, err)
 	}
@@ -157,12 +157,12 @@ func (p *Provider) FetchIndexConstituents(ctx context.Context, indexCode string)
 }
 
 // fetchClistSnapshot 按筛选条件 fs 翻页取完整的标的列表，返回快照与接口自报的总数（没报时为 0）。
-// 翻页、主备地址切换和完整性校验在 packages/cnstock，这里只把每一条换成采集的标的并映射错误类型。
+// 翻页、主备地址切换和完整性校验在 packages/stockquote，这里只把每一条换成采集的标的并映射错误类型。
 func (p *Provider) fetchClistSnapshot(ctx context.Context, fs string, pageSize int, fetchedAt time.Time) (marketdata.InstrumentSnapshot, int, error) {
 	builder := commonsrc.NewInstrumentSnapshotBuilder(p.Descriptor().ID, "stockcn", fetchedAt)
-	result, err := cnstock.FetchClist(ctx, cnstock.ClistQuery{
+	result, err := stockquote.FetchClist(ctx, stockquote.ClistQuery{
 		BaseURL: p.baseURL, Filter: fs, PageSize: pageSize, HTTPClient: p.client,
-	}, func(item cnstock.ClistItem) error {
+	}, func(item stockquote.ClistItem) error {
 		instrument, err := commonsrc.InstrumentFromFields(item.Code, item.Symbol, clistExchange(item), item.Name, item.Status)
 		if err != nil {
 			return err
@@ -181,7 +181,7 @@ func (p *Provider) fetchClistSnapshot(ctx context.Context, fs string, pageSize i
 
 // clistExchange 返回 clist 条目的交易所：东方财富把北交所和深交所一样记成市场 0（secid 也是 0.代码），
 // 北交所代码（4、8、9 开头）按代码认成 XBSE，否则会被判成“不属于深交所”、整份快照失败。
-func clistExchange(item cnstock.ClistItem) string {
+func clistExchange(item stockquote.ClistItem) string {
 	if strings.TrimSpace(item.Market) == "0" {
 		if id, err := commonsrc.SubjectID(item.Code); err == nil && strings.HasSuffix(id, ".XBSE") {
 			return "XBSE"
@@ -190,17 +190,17 @@ func clistExchange(item cnstock.ClistItem) string {
 	return item.Market
 }
 
-// collectorError 把 cnstock 的错误类别映射回采集的错误类型；采集自己产生的错误（标的转换失败等）原样返回。
+// collectorError 把 stockquote 的错误类别映射回采集的错误类型；采集自己产生的错误（标的转换失败等）原样返回。
 func collectorError(err error) error {
-	var statusErr *cnstock.HTTPStatusError
+	var statusErr *stockquote.HTTPStatusError
 	switch {
 	case errors.As(err, &statusErr):
 		return fmt.Errorf("%w: status=%d", marketdata.ErrHTTPStatus, statusErr.Status)
-	case errors.Is(err, cnstock.ErrRateLimited):
+	case errors.Is(err, stockquote.ErrRateLimited):
 		return marketdata.ErrRateLimited
-	case errors.Is(err, cnstock.ErrTimeout):
+	case errors.Is(err, stockquote.ErrTimeout):
 		return fmt.Errorf("%w: %v", marketdata.ErrTimeout, err)
-	case errors.Is(err, cnstock.ErrProtocol):
+	case errors.Is(err, stockquote.ErrProtocol):
 		return fmt.Errorf("%w: %v", marketdata.ErrProtocol, err)
 	}
 	return err

@@ -151,11 +151,3 @@ func (r *MetricMessageStore) SeriesLimitStatus(ctx context.Context, now time.Tim
 	status.NearLimit = nearLimit(status.HourCurrent, status.HourMax) || nearLimit(status.DayCurrent, status.DayMax)
 	return status, nil
 }
-
-// IngestRejects 返回各服务最近被拒收的快照及原因。
-func (r *MetricMessageStore) IngestRejects() []IngestReject {
-	if r == nil {
-		return nil
-	}
-	return r.diag.rejects()
-}

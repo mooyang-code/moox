@@ -258,3 +258,58 @@ func TestAgeProbePersistsAcrossRestart(t *testing.T) {
 		t.Fatalf("重启后应从持久化读回，不再探针：%d", probes())
 	}
 }
+
+// 多空间共用同一个 MetaCache：按 spaceID 独立维护修订号与缓存，切换空间或另一个空间修订号变化不会清空本空间缓存。
+func TestMetaCacheIsolatesRevisionsBySpace(t *testing.T) {
+	fake := newFakeClient("spot")
+	dsCrypto := fake.datasets["dataset_factor_1h"]
+	dsCrypto.SubjectsRevision = 10
+	fake.datasets["dataset_factor_1h"] = dsCrypto
+	dsStock := dsCrypto
+	dsStock.DatasetID = "dataset_stock_1d"
+	dsStock.SubjectsRevision = 20
+	fake.datasets["dataset_stock_1d"] = dsStock
+	fake.subjects["dataset_stock_1d"] = []upstream.Subject{subject("000001.SZ", true)}
+	fake.tags["cn_main"] = []string{"000001.SZ"}
+	fake.tagMarkets["cn_main"] = "equity"
+
+	client := &datasetCountingClient{countingClient: &countingClient{fakeClient: fake}}
+	loader := Loader{Client: client, Meta: NewMetaCache()}
+	read := func(spaceID, datasetID, tagID string) {
+		t.Helper()
+		event := loader.ForEvent()
+		revalidator := event.Client.(interface {
+			Revalidate(ctx context.Context, spaceID, datasetID string) error
+		})
+		if err := revalidator.Revalidate(context.Background(), spaceID, datasetID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := event.Client.ListDatasetSubjects(context.Background(), spaceID, datasetID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := event.Client.ListTagMembers(context.Background(), spaceID, tagID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := event.Client.GetTag(context.Background(), spaceID, tagID); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 交替读取两个空间各两轮：每个空间只读一次上游元数据，不互相清空。
+	for i := 0; i < 2; i++ {
+		read("crypto", "dataset_factor_1h", "majors")
+		read("stockcn", "dataset_stock_1d", "cn_main")
+	}
+	if client.subjects != 2 || client.members != 2 || client.tags != 2 {
+		t.Fatalf("两空间交替读取不应互相清空缓存：subjects=%d members=%d tags=%d", client.subjects, client.members, client.tags)
+	}
+
+	// 只递增 stockcn 的修订号：stockcn 重读，crypto 仍命中缓存。
+	dsStock.SubjectsRevision = 21
+	fake.datasets["dataset_stock_1d"] = dsStock
+	read("stockcn", "dataset_stock_1d", "cn_main")
+	read("crypto", "dataset_factor_1h", "majors")
+	if client.subjects != 3 || client.members != 3 || client.tags != 3 {
+		t.Fatalf("仅修订号变化的空间应重读：subjects=%d members=%d tags=%d", client.subjects, client.members, client.tags)
+	}
+}

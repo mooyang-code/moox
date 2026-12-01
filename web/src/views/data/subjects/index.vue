@@ -5,10 +5,8 @@
       <template v-else>
         <PageTitleTabs :model-value="activeTab" :items="tabs" aria-label="数据对象" @change="onTabChange" />
         <section class="subjects-content">
-          <keep-alive>
-            <TagsTab v-if="activeTab === 'tags'" :space-id="selectedSpaceId" @openMembers="openMembers" />
-            <MembersTab v-else :space-id="selectedSpaceId" :initial-tag-id="selectedTagId" @tag-change="openMembers" />
-          </keep-alive>
+          <TagsTab v-if="activeTab === 'tags'" :space-id="selectedSpaceId" @openMembers="openMembers" />
+          <MembersTab v-else :space-id="selectedSpaceId" :initial-tag-id="selectedTagId" @tag-change="openMembers" />
         </section>
       </template>
     </div>

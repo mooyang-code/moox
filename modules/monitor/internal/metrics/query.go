@@ -51,13 +51,6 @@ func (q *QueryService) SetNoDataAfter(d time.Duration) {
 	}
 }
 
-func (q *QueryService) Latest(ctx context.Context, seriesID string) (*MetricSeries, error) {
-	if q == nil || q.messageStore == nil {
-		return nil, ErrMetricsStoreUnavailable
-	}
-	return q.messageStore.GetLatest(ctx, seriesID)
-}
-
 func (q *QueryService) ListLatestByMetricNames(ctx context.Context, names []string, limit int) ([]MetricSeries, error) {
 	if q == nil || q.messageStore == nil {
 		return nil, ErrMetricsStoreUnavailable
@@ -90,14 +83,6 @@ func (q *QueryService) DatasetDisplayName(ctx context.Context, spaceID, datasetI
 	return q.storage.DatasetDisplayName(ctx, spaceID, datasetID)
 }
 
-// DatasetMarketType 返回数据集的品种属性（spot、swap、equity……）；没有配置元数据或读不到时为空。
-func (q *QueryService) DatasetMarketType(ctx context.Context, spaceID, datasetID string) string {
-	if q == nil || q.storage == nil {
-		return ""
-	}
-	return q.storage.DatasetMarketType(ctx, spaceID, datasetID)
-}
-
 // ListFactorResultDatasets 列出源数据集 + 周期上的全部因子任务；没有配置元数据时没有任务。
 func (q *QueryService) ListFactorResultDatasets(ctx context.Context, spaceID, sourceDatasetID, freq string) ([]FactorResultDataset, error) {
 	if q == nil || q.storage == nil {
@@ -120,12 +105,4 @@ func (q *QueryService) SeriesLimitStatus(ctx context.Context, now time.Time) (Se
 		return SeriesLimitStatus{}, ErrMetricsStoreUnavailable
 	}
 	return q.messageStore.SeriesLimitStatus(ctx, now)
-}
-
-// IngestRejects 返回各服务最近被拒收的快照及原因，供 Doctor 诊断。
-func (q *QueryService) IngestRejects() []IngestReject {
-	if q == nil {
-		return nil
-	}
-	return q.messageStore.IngestRejects()
 }

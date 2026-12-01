@@ -1,4 +1,4 @@
-import { METHOD_SPACE_POLICIES, SERVICE_SPACE_POLICIES } from "virtual:space-policy";
+import { METHOD_SPACE_POLICIES, READ_ONLY_METHODS, SERVICE_SPACE_POLICIES } from "virtual:space-policy";
 import { onSpaceGenerationChange, readSelectedSpaceId, selectedSpaceGeneration } from "./space-header";
 import { StaleSpaceRequestError } from "./stale-space";
 
@@ -70,8 +70,17 @@ async function ensureSpaceSelected(): Promise<void> {
   await spaceInitInflight;
 }
 
-/** 只读调用：方法名以查询类动词开头。写入类调用的响应必须交给调用方，不能丢。 */
-const READ_METHOD = /\/(Get|List|Query|Search|Check|Describe|Count|Validate|Preview|Export)[A-Za-z0-9]*$/;
+/** 只读调用表（构建时由 packages/servicecatalog/catalog.yaml 的 read_only 生成）；写入类调用的响应必须交给调用方，不能丢。 */
+const readOnlyMethodSet = new Set<string>(
+  Object.entries(READ_ONLY_METHODS).flatMap(([service, methods]) => methods.map(method => `${service}/${method}`))
+);
+
+export function isReadOnlyUrl(url: string | undefined): boolean {
+  const match = ADMIN_API_PATH.exec(url || "");
+  if (!match) return false;
+  const [, service, method] = match;
+  return readOnlyMethodSet.has(`${service}/${method}`);
+}
 
 interface SpaceReadHandle {
   controller: AbortController;
@@ -124,7 +133,7 @@ export async function runWithSpaceContext<T>(
     await ensureSpaceSelected();
   }
   const spaceId = readSelectedSpaceId();
-  if (!spaceId || !READ_METHOD.test(url)) {
+  if (!spaceId || !isReadOnlyUrl(url)) {
     return run({ spaceId: spaceId || undefined, signal: userSignal });
   }
 

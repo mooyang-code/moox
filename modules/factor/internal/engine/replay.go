@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/mooyang-code/moox/modules/factor/internal/domain"
@@ -132,7 +133,7 @@ type replaySession struct {
 	mu       sync.Mutex
 	closed   bool // 已关闭（预算已归还）：此后取得会话指针的请求不能再执行
 	cache    map[int64]*replayPeriod
-	lastUsed time.Time
+	lastUsed atomic.Int64 // UnixNano；原子读写让 Sweep 无需持会话锁
 	// applied 是各期实际生效的、由请求带来（或沿用上一期请求）的成员参数快照，键是期次的 Unix 秒：
 	// 某期请求里的成员参数不合法时沿用上一期实际用的，而不是让回放整个失败。只留最近几期。
 	applied map[int64]map[string]domain.ParamSnapshot
@@ -367,8 +368,9 @@ func (m *replayManager) Open(ctx context.Context, req ReplayOpenRequest) (Replay
 		id: req.ReplayID, set: set, src: src, axis: axis, step: step, from: from, to: to, start: start,
 		subjects: subjects, history: history, lookback: lookback, columns: columns, view: view,
 		earliest: earliest, release: release,
-		cache: map[int64]*replayPeriod{}, applied: map[int64]map[string]domain.ParamSnapshot{}, lastUsed: m.deps.Now(),
+		cache: map[int64]*replayPeriod{}, applied: map[int64]map[string]domain.ParamSnapshot{},
 	}
+	session.lastUsed.Store(m.deps.Now().UnixNano())
 	cleanup = nil
 	m.mu.Lock()
 	m.sessions[req.ReplayID] = session
@@ -488,7 +490,7 @@ func (m *replayManager) Step(ctx context.Context, req ReplayStepRequest) (Replay
 	if s.closed {
 		return ReplayStepResponse{}, replayFail(commonpb.ErrorCode_NOT_FOUND, "回放会话 %s 已关闭，请重新建立会话", req.ReplayID)
 	}
-	s.lastUsed = m.deps.Now()
+	s.lastUsed.Store(m.deps.Now().UnixNano())
 	started := time.Now()
 	var rsp ReplayStepResponse
 	size := 0
@@ -823,13 +825,11 @@ func (m *replayManager) closeSession(id string) bool {
 
 // Sweep 关闭长时间没有请求的会话（调用方异常退出后不会来关）。
 func (m *replayManager) Sweep() int {
+	now := m.deps.Now()
 	m.mu.Lock()
 	var stale []string
 	for id, s := range m.sessions {
-		s.mu.Lock()
-		idle := m.deps.Now().Sub(s.lastUsed)
-		s.mu.Unlock()
-		if idle > replayIdleTimeout {
+		if now.Sub(time.Unix(0, s.lastUsed.Load())) > replayIdleTimeout {
 			stale = append(stale, id)
 		}
 	}

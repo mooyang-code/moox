@@ -37,16 +37,14 @@ func (c Catalog) method(servicePath, method string) (Method, bool) {
 
 // ExternalIdentity 报告 id 是否是 identities 里的外部身份。
 func (c Catalog) ExternalIdentity(id string) bool {
-	return slices.ContainsFunc(c.Identities, func(identity Identity) bool { return identity.External && identity.ID == id })
+	return slices.ContainsFunc(c.Identities, func(identity Identity) bool { return identity.ID == id })
 }
 
 // ExternalIdentities 按目录顺序返回全部外部身份。
 func (c Catalog) ExternalIdentities() []string {
-	ids := []string{}
+	ids := make([]string, 0, len(c.Identities))
 	for _, identity := range c.Identities {
-		if identity.External {
-			ids = append(ids, identity.ID)
-		}
+		ids = append(ids, identity.ID)
 	}
 	return ids
 }

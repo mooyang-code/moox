@@ -51,10 +51,6 @@ func StartBackgroundServices(ctx context.Context, cfg *Config) (*Services, error
 		return nil, err
 	}
 
-	if err := startBackgroundWorkers(ctx, services); err != nil {
-		return nil, err
-	}
-
 	log.Info("后台服务启动完成")
 	return services, nil
 }
@@ -103,12 +99,4 @@ func createCoreServices(ctx context.Context, dbManager *database.Manager, cfg *C
 		SysDeploy:   sysDeployService,
 		ActivityLog: activitylog.NewService(db),
 	}, nil
-}
-
-func startBackgroundWorkers(ctx context.Context, services *Services) error {
-	log.Info("[Bootstrap] 正在启动后台服务...")
-	_ = ctx
-	_ = services
-	log.Info("[Bootstrap] 所有后台服务已启动")
-	return nil
 }

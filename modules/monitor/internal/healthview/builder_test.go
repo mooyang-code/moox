@@ -207,3 +207,45 @@ func TestAttentionAlertObjectCarriesAttentionKind(t *testing.T) {
 	require.Equal(t, "valuation_degraded", alertObject("mooxsys", "attention:trade:valuation_degraded").AttentionKind)
 	require.Empty(t, alertObject("crypto", "module:delist_readonly_key_missing").AttentionKind)
 }
+
+func TestCalendarExpiryBusinessCheckProjectsWarningAsDegradedAndExpiredAsDown(t *testing.T) {
+	manager, err := store.Open(filepath.Join(t.TempDir(), "monitor.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, manager.Close()) })
+	require.NoError(t, manager.ApplySchema(schema.SQL()))
+	repos := manager.Repositories()
+	now := time.Date(2027, 11, 15, 0, 0, 0, 0, time.UTC)
+	require.NoError(t, repos.Checks.SaveRound(t.Context(), []domain.Check{
+		{
+			SpaceID: "mooxsys", CheckID: "calendar_expiry:stockcn", Name: "交易日历 · A 股（cn_stock）",
+			Severity: domain.SeverityWarning, Status: domain.CheckStatusDown,
+			Reason:    "内嵌交易日历将在 46 天后到期（最后覆盖 2027-12-31），请尽快更新日历表",
+			CheckedAt: now, AlertStatus: domain.AlertStatusFiring, TriggeredAt: &now, CreatedAt: now,
+		},
+		{
+			SpaceID: "mooxsys", CheckID: "calendar_expiry:stockus", Name: "交易日历 · 美股（us_stock）",
+			Severity: domain.SeverityCritical, Status: domain.CheckStatusDown,
+			Reason:    "内嵌交易日历已过期（最后覆盖 2027-12-31），请立即更新日历表",
+			CheckedAt: now, AlertStatus: domain.AlertStatusFiring, TriggeredAt: &now, CreatedAt: now,
+		},
+	}, nil, nil))
+	view, err := (Builder{Checks: repos.Checks, Alerts: repos.Alerts, Now: func() time.Time { return now }}).Build(t.Context(), "")
+	require.NoError(t, err)
+	statuses := map[string]string{}
+	for _, item := range view.BusinessChecks {
+		require.Equal(t, "calendar_expiry", item.Kind)
+		statuses[item.CheckId] = item.Status
+	}
+	require.Equal(t, map[string]string{
+		"calendar_expiry:stockcn": "degraded",
+		"calendar_expiry:stockus": "down",
+	}, statuses)
+	severities := map[string]string{}
+	for _, alert := range view.Alerts {
+		severities[alert.Id] = alert.Severity
+	}
+	require.Equal(t, map[string]string{
+		"mooxsys/calendar_expiry:stockcn": "warning",
+		"mooxsys/calendar_expiry:stockus": "critical",
+	}, severities)
+}

@@ -86,8 +86,26 @@ func (s *Service) StartFollowing(ctx context.Context, opts FollowOptions) (func(
 	if err != nil {
 		return nil, err
 	}
+	var handle *backgroundStop
+	handle = &backgroundStop{fn: func() {
+		s.metrics.SetFollowing(false)
+		s.metrics.SetFollowLagSource(nil)
+		s.metrics.SetAttentionSource("view_follow", nil)
+		manager.Close()
+		s.mu.Lock()
+		if s.follow == manager {
+			s.follow = nil
+			s.readyPublisher = nil
+			s.readyReconnect = nil
+		}
+		if s.stopFollow == handle {
+			s.stopFollow = nil
+		}
+		s.mu.Unlock()
+	}}
 	s.mu.Lock()
 	s.follow = manager
+	s.stopFollow = handle
 	s.primaryRange = opts.Range
 	s.readyPublisher = opts.Publisher
 	s.readyReconnect = opts.Reconnect
@@ -109,19 +127,7 @@ func (s *Service) StartFollowing(ctx context.Context, opts FollowOptions) (func(
 	for _, ref := range refs {
 		s.ensureFollower(ref)
 	}
-	return func() {
-		s.metrics.SetFollowing(false)
-		s.metrics.SetFollowLagSource(nil)
-		s.metrics.SetAttentionSource("view_follow", nil)
-		manager.Close()
-		s.mu.Lock()
-		if s.follow == manager {
-			s.follow = nil
-			s.readyPublisher = nil
-			s.readyReconnect = nil
-		}
-		s.mu.Unlock()
-	}, nil
+	return handle.stop, nil
 }
 
 func (s *Service) followManager() *follow.Manager {
@@ -231,7 +237,7 @@ type followRead struct {
 }
 
 // applyFollowRows 按一组连续行变更回读 Primary 的整行写入索引。行变更只记“哪些行被写过”，值以 Primary 为准；
-// 回读放在运行时锁之外，只有写入索引时才持锁，并在锁内取当前的列契约（期间可能原地加了列）。
+// 回读放在运行时锁之外，写入时沿用回读时的列契约（ViewVersion / SchemaHash），期间若原地加了列，引擎返回版本冲突，由跟随器自然重试。
 func (s *Service) applyFollowRows(ctx context.Context, ref datasetRef, changes []*pb.DatasetChange, cursor viewindex.ChangeCursor) (bool, error) {
 	applyStart := time.Now()
 	runtime, err := s.followRuntime(ref)
@@ -246,7 +252,8 @@ func (s *Service) applyFollowRows(ctx context.Context, ref datasetRef, changes [
 		return false, fmt.Errorf("View %s/%s 没有活动索引", ref.spaceID, ref.datasetID)
 	}
 	spec := state.spec
-	fields := columnNames(state.schema.Columns)
+	fetchSchema := state.schema
+	fields := columnNames(fetchSchema.Columns)
 	if len(fields) == 0 {
 		return false, nil
 	}
@@ -260,7 +267,7 @@ func (s *Service) applyFollowRows(ctx context.Context, ref datasetRef, changes [
 		if withCursor {
 			at = &cursor
 		}
-		wrote, err := s.writeFollowRows(ctx, runtime, runtime.indexID, pending, at)
+		wrote, err := s.writeFollowRows(ctx, runtime, runtime.indexID, fetchSchema, pending, at)
 		if err != nil {
 			return err
 		}
@@ -305,7 +312,8 @@ func (s *Service) applyFollowRows(ctx context.Context, ref datasetRef, changes [
 }
 
 // writeFollowRows 持有运行时锁写入一批行；cursor 非空时与这批行同一次提交落盘。行全部过期时不写，返回假。
-func (s *Service) writeFollowRows(ctx context.Context, runtime *viewRuntime, indexID string, writes []viewindex.RowWrite, cursor *viewindex.ChangeCursor) (bool, error) {
+// 写入使用抓数时的 fetchSchema（ViewVersion / SchemaHash），期间若原地加了列，引擎会报版本冲突让跟随器重试。
+func (s *Service) writeFollowRows(ctx context.Context, runtime *viewRuntime, indexID string, fetchSchema viewindex.ViewIndexSchema, writes []viewindex.RowWrite, cursor *viewindex.ChangeCursor) (bool, error) {
 	runtime.mu.Lock()
 	defer runtime.mu.Unlock()
 	if !runtime.phase.isActive() || runtime.indexID != indexID {
@@ -315,14 +323,13 @@ func (s *Service) writeFollowRows(ctx context.Context, runtime *viewRuntime, ind
 	if len(kept) == 0 {
 		return false, nil
 	}
-	schema := runtime.schema
 	writeCtx, cancel, err := liveIndexWriteContext(ctx)
 	if err != nil {
 		return false, err
 	}
 	defer cancel()
 	if err := s.writeIndex(writeCtx, runtime, viewindex.ViewIndexWriteBatch{
-		RowWrites: kept, ViewRevision: schema.ViewVersion, ViewSchemaHash: schema.SchemaHash, WriteMode: viewindex.LiveWrite, Cursor: cursor,
+		RowWrites: kept, ViewRevision: fetchSchema.ViewVersion, ViewSchemaHash: fetchSchema.SchemaHash, WriteMode: viewindex.LiveWrite, Cursor: cursor,
 	}); err != nil {
 		log.Errorf("storage view 索引写入失败 space=%s dataset=%s index=%s: %v", runtime.ref.spaceID, runtime.ref.datasetID, indexID, err)
 		return false, err

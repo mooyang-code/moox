@@ -9,7 +9,6 @@ import (
 	"github.com/mooyang-code/moox/modules/monitor/internal/alerttext"
 	"github.com/mooyang-code/moox/modules/monitor/internal/domain"
 	monmetrics "github.com/mooyang-code/moox/modules/monitor/internal/metrics"
-	"github.com/mooyang-code/moox/packages/doctor"
 	"github.com/mooyang-code/moox/packages/events"
 	"github.com/mooyang-code/moox/packages/report"
 )
@@ -39,12 +38,12 @@ func moduleHealthItems(ctx context.Context, query *monmetrics.QueryService, heal
 		if err != nil {
 			return nil, err
 		}
-		verdict := doctor.EvaluateModuleRunHealth(doctor.ModuleRunSignals{
+		verdict := report.EvaluateModuleRunHealth(report.ModuleRunSignals{
 			LastSuccess: lastSuccess,
 			LastError:   lastError,
 			MaxLag:      check.MaxLag,
 		}, now)
-		if verdict.Status == doctor.StatusSkipped {
+		if verdict.Status == report.ModuleRunStatusSkipped {
 			continue
 		}
 		name := moduleHealthNames[check.ID]
@@ -56,13 +55,13 @@ func moduleHealthItems(ctx context.Context, query *monmetrics.QueryService, heal
 			Status: domain.CheckStatusOK, Reason: "最近一次运行成功",
 		}
 		switch verdict.Reason {
-		case doctor.ModuleRunIdleAfterError:
+		case report.ModuleRunIdleAfterError:
 			item.Reason = fmt.Sprintf("最近一次运行失败（%s）之后已 %s没有新的运行，按闲置处理",
 				alerttext.Time(lastError), alerttext.Duration(now.Sub(lastError)))
-		case doctor.ModuleRunNeverSucceeded:
+		case report.ModuleRunNeverSucceeded:
 			item.Status = domain.CheckStatusDown
 			item.Reason = fmt.Sprintf("最近一次运行失败（%s），且从未成功过", alerttext.Time(lastError))
-		case doctor.ModuleRunFailingOverMaxLag:
+		case report.ModuleRunFailingOverMaxLag:
 			item.Status = domain.CheckStatusDown
 			item.Reason = fmt.Sprintf("最近一次运行失败（%s），已 %s没有成功运行（上次成功 %s）",
 				alerttext.Time(lastError), alerttext.Duration(now.Sub(lastSuccess)), alerttext.Time(lastSuccess))
@@ -84,11 +83,10 @@ func latestModuleTime(ctx context.Context, query *monmetrics.QueryService, metri
 		if json.Unmarshal([]byte(item.LabelsJSON), &labels) != nil || labels["health_check"] != healthCheck {
 			continue
 		}
-		value, err := query.Latest(ctx, item.SeriesID)
-		if err != nil || value.Value <= 0 {
+		if item.Value <= 0 {
 			continue
 		}
-		if at := time.Unix(int64(value.Value), 0).UTC(); at.After(latest) {
+		if at := time.Unix(int64(item.Value), 0).UTC(); at.After(latest) {
 			latest = at
 		}
 	}

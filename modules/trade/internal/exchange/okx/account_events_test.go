@@ -11,14 +11,38 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gorilla/websocket"
 	"github.com/mooyang-code/moox/modules/trade/internal/application/fillreduce"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange/httpclient"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
 	"github.com/stretchr/testify/require"
-	"golang.org/x/net/websocket"
 )
+
+var testWSUpgrader = websocket.Upgrader{
+	CheckOrigin: func(*http.Request) bool { return true },
+}
+
+func newTestWSServer(t *testing.T, fn func(*websocket.Conn)) (*httptest.Server, *websocket.Conn) {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := testWSUpgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		fn(conn)
+	}))
+	endpoint := "ws" + strings.TrimPrefix(server.URL, "http")
+	conn, _, err := websocket.DefaultDialer.Dial(endpoint, http.Header{"Origin": []string{"http://localhost"}})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_ = conn.Close()
+		server.Close()
+	})
+	return server, conn
+}
 
 func TestOrdersChannelFeeCompletenessAndRESTParity(t *testing.T) {
 	for _, tc := range []struct {
@@ -47,7 +71,7 @@ func TestOrdersChannelFeeCompletenessAndRESTParity(t *testing.T) {
 			defer server.Close()
 			adapter := newWithClient(exchange.AccountConfig{TradingAccountID: "account-1", Markets: []exchange.MarketType{exchange.MarketTypeSpot}, SettlementAsset: "USDT"}, exchange.Credential{}, httpclient.New(server.URL))
 			h := &handler{}
-			err := adapter.dispatchPrivate(context.Background(), []byte(`{"arg":{"channel":"orders"},"data":[`+row+`]}`), h)
+			err := adapter.dispatchPrivate(context.Background(), []byte(`{"arg":{"channel":"orders","instType":"SPOT"},"data":[`+row+`]}`), h)
 			fills, _, restErr := adapter.ListRecentFills(context.Background(), exchange.NewSymbolKey(exchange.MarketTypeSpot, "BTC-USDT"), "")
 			if tc.invalid {
 				require.Error(t, err)
@@ -124,7 +148,7 @@ func TestFillRejectsMissingExecutionTimeInsteadOfUsingGeneratedTime(t *testing.T
 	a := New(exchange.AccountConfig{Markets: []exchange.MarketType{exchange.MarketTypeSpot}}, exchange.Credential{})
 	for _, raw := range []string{"", "invalid", "0", "-1"} {
 		t.Run(raw, func(t *testing.T) {
-			_, err := a.fill(fillPayload{InstID: "BTC-USDT", FillSz: "1", FillPx: "100", Fee: "0", FeeCcy: "USDT", Ts: "1700000000000", FillTime: raw})
+			_, err := a.fill(exchange.MarketTypeSpot, fillPayload{InstID: "BTC-USDT", FillSz: "1", FillPx: "100", Fee: "0", FeeCcy: "USDT", Ts: "1700000000000", FillTime: raw})
 			require.ErrorContains(t, err, "fill execution time is required")
 		})
 	}
@@ -136,7 +160,7 @@ func TestOrdersChannelUsesPerFillFee(t *testing.T) {
 	h := &handler{}
 	for i := 1; i <= 2; i++ {
 		err := adapter.dispatchPrivate(context.Background(), []byte(fmt.Sprintf(`{
-			"arg":{"channel":"orders"},"data":[{
+			"arg":{"channel":"orders","instType":"SWAP"},"data":[{
 			"instId":"BTC-USDT-SWAP","ordId":"42","clOrdId":"cid",
 			"side":"sell","posSide":"net","ordType":"market","sz":"5",
 			"accFillSz":"%d","avgPx":"100","state":"partially_filled",
@@ -163,7 +187,7 @@ func TestOrdersChannelMultipleFillsPersistIndependentFees(t *testing.T) {
 	h := &handler{}
 	for i := 1; i <= 2; i++ {
 		require.NoError(t, adapter.dispatchPrivate(context.Background(), []byte(fmt.Sprintf(`{
-		"arg":{"channel":"orders"},"data":[{"instId":"BTC-USDT","ordId":"42","clOrdId":"cid",
+		"arg":{"channel":"orders","instType":"SPOT"},"data":[{"instId":"BTC-USDT","ordId":"42","clOrdId":"cid",
 		"side":"buy","ordType":"market","sz":"2","accFillSz":"%d","avgPx":"100","state":"partially_filled",
 		"tradeId":"%d","fillSz":"1","fillPx":"100","fee":"-0.0%d","feeCcy":"USDT",
 		"fillFee":"-0.01","fillFeeCcy":"USDT","fillTime":"170000000000%d"}]}`, i, i, i, i)), h))
@@ -218,7 +242,7 @@ func TestDispatchPrivateConvertsSwapFill(t *testing.T) {
 	adapter.instruments[exchange.SymbolKey{Market: exchange.MarketTypeSwap, Symbol: "BTC-USDT-SWAP"}] = testInstrument()
 	handler := &handler{}
 	err := adapter.dispatchPrivate(context.Background(), []byte(`{
-		"arg":{"channel":"orders"},
+		"arg":{"channel":"orders","instType":"SWAP"},
 		"data":[{
 			"instId":"BTC-USDT-SWAP","ordId":"42","clOrdId":"cid",
 			"side":"sell","posSide":"net","ordType":"market","sz":"5",
@@ -248,7 +272,7 @@ func TestDispatchPrivateSkipsInstrumentsOutsideLoadedTable(t *testing.T) {
 	adapter.instruments[exchange.SymbolKey{Market: exchange.MarketTypeSwap, Symbol: "BTC-USDT-SWAP"}] = testInstrument()
 	handler := &handler{}
 	require.NoError(t, adapter.dispatchPrivate(context.Background(), []byte(`{
-		"arg":{"channel":"orders"},
+		"arg":{"channel":"orders","instType":"SWAP"},
 		"data":[{
 			"instId":"BTC-USDC-SWAP","ordId":"42","clOrdId":"manual",
 			"side":"buy","posSide":"net","ordType":"ioc","sz":"5",
@@ -258,7 +282,7 @@ func TestDispatchPrivateSkipsInstrumentsOutsideLoadedTable(t *testing.T) {
 		}]
 	}`), handler))
 	require.NoError(t, adapter.dispatchPrivate(context.Background(), []byte(`{
-		"arg":{"channel":"positions"},
+		"arg":{"channel":"positions","instType":"SWAP"},
 		"data":[{"instId":"BTC-USDC-SWAP","posSide":"net","pos":"2","avgPx":"100","mgnMode":"cross","uTime":"1700000000000"}]
 	}`), handler))
 	require.Empty(t, handler.orders)
@@ -266,146 +290,209 @@ func TestDispatchPrivateSkipsInstrumentsOutsideLoadedTable(t *testing.T) {
 	require.Empty(t, handler.positions)
 }
 
-func TestPrivateChannelsExcludeSpotPositions(t *testing.T) {
+func TestDispatchPrivateDualMarketRoutesOrdersByInstType(t *testing.T) {
+	adapter := New(exchange.AccountConfig{
+		TradingAccountID: "account-1",
+		Exchange:         exchange.ExchangeOKX,
+		Markets:          []exchange.MarketType{exchange.MarketTypeSpot, exchange.MarketTypeSwap},
+		SettlementAsset:  "USDT",
+		MarginMode:       exchange.MarginModeCross,
+	}, exchange.Credential{})
+	adapter.instruments[exchange.SymbolKey{Market: exchange.MarketTypeSwap, Symbol: "BTC-USDT-SWAP"}] = testInstrument()
+	h := &handler{}
+
+	// 现货订单：不换算合约张数，Market = spot。
+	require.NoError(t, adapter.dispatchPrivate(context.Background(), []byte(`{
+		"arg":{"channel":"orders","instType":"SPOT"},
+		"data":[{
+			"instType":"SPOT","instId":"BTC-USDT","ordId":"101","clOrdId":"spot-1",
+			"side":"buy","ordType":"limit","px":"50000","sz":"0.5","accFillSz":"0.2",
+			"avgPx":"50000","state":"partially_filled","tradeId":"t1","fillSz":"0.2",
+			"fillPx":"50000","fillFee":"-0.0002","fillFeeCcy":"BTC","execType":"M","fillTime":"1700000000000"
+		}]
+	}`), h))
+	// 永续订单：换算合约张数（ctVal=0.01），Market = swap。
+	require.NoError(t, adapter.dispatchPrivate(context.Background(), []byte(`{
+		"arg":{"channel":"orders","instType":"SWAP"},
+		"data":[{
+			"instType":"SWAP","instId":"BTC-USDT-SWAP","ordId":"102","clOrdId":"swap-1",
+			"side":"sell","posSide":"net","ordType":"market","sz":"5","accFillSz":"2",
+			"avgPx":"50000","state":"partially_filled","tradeId":"t2","fillSz":"2",
+			"fillPx":"50000","fillFee":"-0.01","fillFeeCcy":"USDT","execType":"T","fillTime":"1700000000001"
+		}]
+	}`), h))
+	// 其他不托管的 instType（如 MARGIN）安静忽略，不报错不断流。
+	require.NoError(t, adapter.dispatchPrivate(context.Background(), []byte(`{
+		"arg":{"channel":"orders","instType":"MARGIN"},
+		"data":[{"instType":"MARGIN","instId":"BTC-USDT","ordId":"103","clOrdId":"m-1","side":"buy","ordType":"limit","sz":"1","state":"live"}]
+	}`), h))
+
+	require.Len(t, h.orders, 2)
+	require.Equal(t, exchange.MarketTypeSpot, h.orders[0].Market)
+	require.Equal(t, "0.5", h.orders[0].Quantity.String())
+	require.Equal(t, exchange.MarketTypeSwap, h.orders[1].Market)
+	require.Equal(t, "0.05", h.orders[1].Quantity.String())
+	require.Len(t, h.fills, 2)
+	require.Equal(t, exchange.MarketTypeSpot, h.fills[0].Market)
+	require.Equal(t, "0.2", h.fills[0].Quantity.String())
+	require.Equal(t, exchange.MarketTypeSwap, h.fills[1].Market)
+	require.Equal(t, "0.02", h.fills[1].Quantity.String())
+
+	// 多市场适配器上缺少 instType 必须报错，不能猜市场。
+	err := adapter.dispatchPrivate(context.Background(), []byte(`{
+		"arg":{"channel":"orders"},
+		"data":[{"instId":"BTC-USDT","ordId":"104","clOrdId":"bad","side":"buy","ordType":"limit","sz":"1","state":"live"}]
+	}`), h)
+	require.ErrorContains(t, err, "missing instType")
+}
+
+func TestPrivateChannelsExcludeSpotPositionsAndSupportDualMarket(t *testing.T) {
 	spot := New(exchange.AccountConfig{Markets: []exchange.MarketType{exchange.MarketTypeSpot}}, exchange.Credential{})
 	channels := spot.privateChannels()
-	if len(channels) != 2 || channels[0]["channel"] != "orders" ||
-		channels[1]["channel"] != "account" {
-		t.Fatalf("SPOT channels = %+v", channels)
-	}
+	require.Len(t, channels, 2)
+	require.Equal(t, "orders", channels[0]["channel"])
+	require.Equal(t, "SPOT", channels[0]["instType"])
+	require.Equal(t, "account", channels[1]["channel"])
+
 	swap := New(exchange.AccountConfig{Markets: []exchange.MarketType{exchange.MarketTypeSwap}}, exchange.Credential{})
 	channels = swap.privateChannels()
-	if len(channels) != 3 || channels[2]["channel"] != "positions" ||
-		channels[2]["instType"] != "SWAP" {
-		t.Fatalf("SWAP channels = %+v", channels)
-	}
+	require.Len(t, channels, 3)
+	require.Equal(t, "orders", channels[0]["channel"])
+	require.Equal(t, "SWAP", channels[0]["instType"])
+	require.Equal(t, "account", channels[1]["channel"])
+	require.Equal(t, "positions", channels[2]["channel"])
+	require.Equal(t, "SWAP", channels[2]["instType"])
+
+	both := New(exchange.AccountConfig{Markets: []exchange.MarketType{exchange.MarketTypeSpot, exchange.MarketTypeSwap}}, exchange.Credential{})
+	channels = both.privateChannels()
+	require.Len(t, channels, 4)
+	require.Equal(t, "orders", channels[0]["channel"])
+	require.Equal(t, "SPOT", channels[0]["instType"])
+	require.Equal(t, "orders", channels[1]["channel"])
+	require.Equal(t, "SWAP", channels[1]["instType"])
+	require.Equal(t, "account", channels[2]["channel"])
+	require.Equal(t, "positions", channels[3]["channel"])
+	require.Equal(t, "SWAP", channels[3]["instType"])
 }
 
 func TestExpectSubscribeAcknowledgementsWaitsForEveryChannel(t *testing.T) {
 	channels := []map[string]string{
-		{"channel": "orders"},
+		{"channel": "orders", "instType": "SWAP"},
 		{"channel": "account"},
-		{"channel": "positions"},
+		{"channel": "positions", "instType": "SWAP"},
 	}
-	server := httptest.NewServer(websocket.Handler(func(connection *websocket.Conn) {
-		for _, channel := range []string{"account", "positions", "orders"} {
-			_ = websocket.JSON.Send(connection, map[string]any{
+	_, connection := newTestWSServer(t, func(conn *websocket.Conn) {
+		for _, arg := range []map[string]string{
+			{"channel": "account"},
+			{"channel": "positions", "instType": "SWAP"},
+			{"channel": "orders", "instType": "SWAP"},
+		} {
+			_ = conn.WriteJSON(map[string]any{"event": "subscribe", "arg": arg})
+		}
+		_, _, _ = conn.ReadMessage()
+	})
+	_, err := expectOKXSubscribeAcks(connection, channels)
+	require.NoError(t, err)
+}
+
+// 阶段 T1 关键护栏：单条 WS 同时订 orders(SPOT) 与 orders(SWAP) 时按 (channel, instType) 匹配确认，
+// 第二个 orders 确认不能被误判为重复；但真正的重复 (orders, SPOT) 仍必须拒绝。
+func TestExpectSubscribeAcknowledgementsDistinguishesDualMarketOrdersByInstType(t *testing.T) {
+	both := New(exchange.AccountConfig{
+		Markets: []exchange.MarketType{exchange.MarketTypeSpot, exchange.MarketTypeSwap},
+	}, exchange.Credential{})
+	channels := both.privateChannels()
+
+	_, connection := newTestWSServer(t, func(conn *websocket.Conn) {
+		for _, arg := range []map[string]string{
+			{"channel": "orders", "instType": "SWAP"},
+			{"channel": "account"},
+			{"channel": "orders", "instType": "SPOT"},
+			{"channel": "positions", "instType": "SWAP"},
+		} {
+			_ = conn.WriteJSON(map[string]any{"event": "subscribe", "arg": arg})
+		}
+		_, _, _ = conn.ReadMessage()
+	})
+	buffered, err := expectOKXSubscribeAcks(connection, channels)
+	require.NoError(t, err)
+	require.Empty(t, buffered)
+
+	// 重复推送两个 orders(SPOT) 确认仍必须失败。
+	_, dupConn := newTestWSServer(t, func(conn *websocket.Conn) {
+		for range 2 {
+			_ = conn.WriteJSON(map[string]any{
 				"event": "subscribe",
-				"arg":   map[string]string{"channel": channel},
+				"arg":   map[string]string{"channel": "orders", "instType": "SPOT"},
 			})
 		}
-	}))
-	defer server.Close()
-	config, err := websocket.NewConfig(
-		"ws"+strings.TrimPrefix(server.URL, "http"),
-		"http://localhost",
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	connection, err := websocket.DialConfig(config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer connection.Close()
-	if _, err := expectOKXSubscribeAcks(connection, channels); err != nil {
-		t.Fatal(err)
-	}
+		_, _, _ = conn.ReadMessage()
+	})
+	_, err = expectOKXSubscribeAcks(dupConn, channels)
+	require.ErrorContains(t, err, "unexpected or duplicate")
 }
 
 func TestExpectSubscribeAcknowledgementsRejectsDuplicate(t *testing.T) {
-	server := httptest.NewServer(websocket.Handler(func(connection *websocket.Conn) {
+	_, connection := newTestWSServer(t, func(conn *websocket.Conn) {
 		for range 2 {
-			_ = websocket.JSON.Send(connection, map[string]any{
+			_ = conn.WriteJSON(map[string]any{
 				"event": "subscribe",
-				"arg":   map[string]string{"channel": "orders"},
+				"arg":   map[string]string{"channel": "orders", "instType": "SPOT"},
 			})
 		}
-	}))
-	defer server.Close()
-	config, err := websocket.NewConfig(
-		"ws"+strings.TrimPrefix(server.URL, "http"),
-		"http://localhost",
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	connection, err := websocket.DialConfig(config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer connection.Close()
-	_, err = expectOKXSubscribeAcks(connection, []map[string]string{
-		{"channel": "orders"},
+		_, _, _ = conn.ReadMessage()
+	})
+	_, err := expectOKXSubscribeAcks(connection, []map[string]string{
+		{"channel": "orders", "instType": "SPOT"},
 		{"channel": "account"},
 	})
-	if err == nil {
-		t.Fatal("duplicate acknowledgement was accepted")
-	}
+	require.Error(t, err, "duplicate acknowledgement was accepted")
 }
 
 func TestExpectSubscribeAcknowledgementsBuffersInterleavedData(t *testing.T) {
-	server := httptest.NewServer(websocket.Handler(func(connection *websocket.Conn) {
-		_ = websocket.JSON.Send(connection, map[string]any{
+	_, connection := newTestWSServer(t, func(conn *websocket.Conn) {
+		_ = conn.WriteJSON(map[string]any{
 			"event": "subscribe",
-			"arg":   map[string]string{"channel": "orders"},
+			"arg":   map[string]string{"channel": "orders", "instType": "SPOT"},
 		})
-		_ = websocket.JSON.Send(connection, map[string]any{
+		_ = conn.WriteJSON(map[string]any{
 			"arg":  map[string]string{"channel": "account"},
 			"data": []map[string]any{{"uTime": "1", "details": []any{}}},
 		})
-		_ = websocket.JSON.Send(connection, map[string]any{
+		_ = conn.WriteJSON(map[string]any{
 			"event": "subscribe",
 			"arg":   map[string]string{"channel": "account"},
 		})
-	}))
-	defer server.Close()
-	config, err := websocket.NewConfig(
-		"ws"+strings.TrimPrefix(server.URL, "http"),
-		"http://localhost",
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	connection, err := websocket.DialConfig(config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer connection.Close()
+		_, _, _ = conn.ReadMessage()
+	})
 	buffered, err := expectOKXSubscribeAcks(connection, []map[string]string{
-		{"channel": "orders"},
+		{"channel": "orders", "instType": "SPOT"},
 		{"channel": "account"},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(buffered) != 1 ||
-		!strings.Contains(string(buffered[0]), `"channel":"account"`) {
-		t.Fatalf("buffered = %s", buffered)
-	}
+	require.NoError(t, err)
+	require.Len(t, buffered, 1)
+	require.Contains(t, string(buffered[0]), `"channel":"account"`)
 }
 
-// subscribeAcksFrom 让测试服务端按顺序推送 frames，返回 expectOKXSubscribeAcks 对 orders、account 两个频道的结果。
+// subscribeAcksFrom 让测试服务端按顺序推送 frames，返回 expectOKXSubscribeAcks 对 orders(SPOT)、account 两个频道的结果。
 func subscribeAcksFrom(t *testing.T, frames ...string) ([][]byte, error) {
 	t.Helper()
-	server := httptest.NewServer(websocket.Handler(func(connection *websocket.Conn) {
+	_, connection := newTestWSServer(t, func(conn *websocket.Conn) {
 		for _, frame := range frames {
-			_ = websocket.Message.Send(connection, frame)
+			_ = conn.WriteMessage(websocket.TextMessage, []byte(frame))
 		}
-	}))
-	defer server.Close()
-	config, err := websocket.NewConfig("ws"+strings.TrimPrefix(server.URL, "http"), "http://localhost")
-	require.NoError(t, err)
-	connection, err := websocket.DialConfig(config)
-	require.NoError(t, err)
-	defer connection.Close()
-	return expectOKXSubscribeAcks(connection, []map[string]string{{"channel": "orders"}, {"channel": "account"}})
+		_, _, _ = conn.ReadMessage()
+	})
+	return expectOKXSubscribeAcks(connection, []map[string]string{
+		{"channel": "orders", "instType": "SPOT"},
+		{"channel": "account"},
+	})
 }
 
 // OKX 订阅私有频道后会推 channel-conn-count 通知，夹在各频道确认之间时握手不能失败。
 func TestExpectSubscribeAcknowledgementsSkipsChannelConnCount(t *testing.T) {
 	buffered, err := subscribeAcksFrom(t,
-		`{"event":"subscribe","arg":{"channel":"orders"},"connId":"a4d3ae55"}`,
+		`{"event":"subscribe","arg":{"channel":"orders","instType":"SPOT"},"connId":"a4d3ae55"}`,
 		`{"event":"channel-conn-count","channel":"orders","connCount":"2","connId":"a4d3ae55"}`,
 		`{"event":"subscribe","arg":{"channel":"account"},"connId":"a4d3ae55"}`,
 	)
@@ -415,7 +502,7 @@ func TestExpectSubscribeAcknowledgementsSkipsChannelConnCount(t *testing.T) {
 
 func TestExpectSubscribeAcknowledgementsFailsOnErrorEvents(t *testing.T) {
 	_, err := subscribeAcksFrom(t,
-		`{"event":"subscribe","arg":{"channel":"orders"}}`,
+		`{"event":"subscribe","arg":{"channel":"orders","instType":"SPOT"}}`,
 		`{"event":"error","code":"60012","msg":"Invalid request: {\"op\": \"subscribe\"}","connId":"a4d3ae55"}`,
 	)
 	require.Error(t, err)
@@ -442,33 +529,116 @@ func TestDispatchPrivateEndsSessionOnChannelConnCountError(t *testing.T) {
 	require.Contains(t, err.Error(), "channel-conn-count-error")
 }
 
-func TestReceivePrivateMessageRequiresPongAfterIdle(t *testing.T) {
-	server := httptest.NewServer(websocket.Handler(func(connection *websocket.Conn) {
-		var payload string
-		_ = websocket.Message.Receive(connection, &payload)
-		time.Sleep(100 * time.Millisecond)
-	}))
-	defer server.Close()
-	config, err := websocket.NewConfig(
-		"ws"+strings.TrimPrefix(server.URL, "http"),
-		"http://localhost",
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	connection, err := websocket.DialConfig(config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer connection.Close()
+func TestReceivePrivateLoopRequiresPongAfterIdle(t *testing.T) {
+	pingReceived := make(chan string, 1)
+	_, connection := newTestWSServer(t, func(conn *websocket.Conn) {
+		_, payload, err := conn.ReadMessage()
+		if err == nil {
+			pingReceived <- string(payload)
+		}
+		time.Sleep(150 * time.Millisecond)
+	})
 	previousIdle, previousPong := privateIdleTimeout, privatePongTimeout
-	privateIdleTimeout, privatePongTimeout = 20*time.Millisecond, 20*time.Millisecond
+	privateIdleTimeout, privatePongTimeout = 20*time.Millisecond, 25*time.Millisecond
 	defer func() { privateIdleTimeout, privatePongTimeout = previousIdle, previousPong }()
-	err = New(exchange.AccountConfig{}, exchange.Credential{}).
-		receivePrivateMessage(context.Background(), connection, &handler{})
-	if !exchange.IsKind(err, exchange.ErrorTransportUnknown) {
-		t.Fatalf("error = %v", err)
+	err := New(exchange.AccountConfig{}, exchange.Credential{}).
+		receivePrivateLoop(context.Background(), connection, &handler{})
+	require.True(t, exchange.IsKind(err, exchange.ErrorTransportUnknown), "error = %v", err)
+	select {
+	case got := <-pingReceived:
+		require.Equal(t, "ping", got)
+	case <-time.After(time.Second):
+		t.Fatal("expected idle ping")
 	}
+}
+
+// 验证 gorilla/websocket 在连续多轮空闲 ping/pong 心跳后仍能正常继续接收业务帧（不因读超时污染连接）。
+func TestReceivePrivateLoopSurvivesIdlePingPongAndDeliversOrders(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	_, connection := newTestWSServer(t, func(conn *websocket.Conn) {
+		// 连续处理两次空闲 ping 并回复 pong，随后推送一条现货订单帧。
+		for range 2 {
+			_, payload, err := conn.ReadMessage()
+			if err != nil || string(payload) != "ping" {
+				return
+			}
+			_ = conn.WriteMessage(websocket.TextMessage, []byte("pong"))
+		}
+		_ = conn.WriteMessage(websocket.TextMessage, []byte(`{
+			"arg":{"channel":"orders","instType":"SPOT"},
+			"data":[{"instType":"SPOT","instId":"BTC-USDT","ordId":"9","clOrdId":"after-pong",
+				"side":"buy","ordType":"limit","px":"100","sz":"1","accFillSz":"0","state":"live"}]
+		}`))
+		_, _, _ = conn.ReadMessage()
+	})
+	previousIdle, previousPong := privateIdleTimeout, privatePongTimeout
+	privateIdleTimeout, privatePongTimeout = 20*time.Millisecond, 100*time.Millisecond
+	defer func() { privateIdleTimeout, privatePongTimeout = previousIdle, previousPong }()
+
+	adapter := New(exchange.AccountConfig{
+		Markets:         []exchange.MarketType{exchange.MarketTypeSpot, exchange.MarketTypeSwap},
+		SettlementAsset: "USDT",
+	}, exchange.Credential{})
+	rec := &handler{}
+	cancelOnOrder := &cancelAfterOrderHandler{handler: rec, cancel: cancel}
+	err := adapter.receivePrivateLoop(ctx, connection, cancelOnOrder)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Len(t, rec.orders, 1)
+	require.Equal(t, "after-pong", rec.orders[0].ClientOrderID)
+	require.Equal(t, exchange.MarketTypeSpot, rec.orders[0].Market)
+}
+
+type cancelAfterOrderHandler struct {
+	*handler
+	cancel context.CancelFunc
+}
+
+func (h *cancelAfterOrderHandler) OnOrder(ctx context.Context, value exchange.Order) error {
+	_ = h.handler.OnOrder(ctx, value)
+	h.cancel()
+	return nil
+}
+
+func TestPrivateHandshakeDualMarketWholeAccountOverGorillaWS(t *testing.T) {
+	var subscribedArgs []map[string]string
+	_, connection := newTestWSServer(t, func(conn *websocket.Conn) {
+		var login map[string]any
+		if err := conn.ReadJSON(&login); err != nil {
+			return
+		}
+		if login["op"] != "login" {
+			return
+		}
+		_ = conn.WriteJSON(map[string]any{"event": "login", "code": "0", "msg": ""})
+
+		var sub struct {
+			Op   string              `json:"op"`
+			Args []map[string]string `json:"args"`
+		}
+		if err := conn.ReadJSON(&sub); err != nil {
+			return
+		}
+		subscribedArgs = sub.Args
+		for _, arg := range sub.Args {
+			reply := map[string]string{"channel": arg["channel"]}
+			if arg["instType"] != "" {
+				reply["instType"] = arg["instType"]
+			}
+			_ = conn.WriteJSON(map[string]any{"event": "subscribe", "arg": reply})
+		}
+		_, _, _ = conn.ReadMessage()
+	})
+
+	adapter := New(exchange.AccountConfig{
+		Exchange:        exchange.ExchangeOKX,
+		Markets:         []exchange.MarketType{exchange.MarketTypeSpot, exchange.MarketTypeSwap},
+		SettlementAsset: "USDT",
+	}, exchange.Credential{APIKey: "k", APISecret: "s", Passphrase: "p"})
+	buffered, err := adapter.privateHandshake(connection)
+	require.NoError(t, err)
+	require.Empty(t, buffered)
+	require.Len(t, subscribedArgs, 4)
 }
 
 func TestDispatchPrivateIgnoresSubscriptionAcknowledgement(t *testing.T) {
@@ -486,7 +656,7 @@ func TestDispatchPrivateRejectsMalformedPositionDecimal(t *testing.T) {
 	adapter := swapAdapter("http://unused")
 	adapter.instruments[exchange.SymbolKey{Market: exchange.MarketTypeSwap, Symbol: "BTC-USDT-SWAP"}] = testInstrument()
 	err := adapter.dispatchPrivate(context.Background(), []byte(`{
-		"arg":{"channel":"positions"},
+		"arg":{"channel":"positions","instType":"SWAP"},
 		"data":[{"instId":"BTC-USDT-SWAP","posSide":"net","mgnMode":"cross","pos":"1",
 			"avgPx":"not-a-number"}]
 	}`), &handler{})
@@ -500,7 +670,7 @@ func TestDispatchPrivatePositionRequiresCrossAndUsesIMR(t *testing.T) {
 	adapter.instruments[exchange.SymbolKey{Market: exchange.MarketTypeSwap, Symbol: "BTC-USDT-SWAP"}] = testInstrument()
 	recording := &handler{}
 	err := adapter.dispatchPrivate(context.Background(), []byte(`{
-		"arg":{"channel":"positions"},
+		"arg":{"channel":"positions","instType":"SWAP"},
 		"data":[{"instId":"BTC-USDT-SWAP","posSide":"net","mgnMode":"cross",
 			"pos":"2","avgPx":"100","markPx":"101","lever":"5",
 			"imr":"4","margin":"","liqPx":"50","upl":"1","realizedPnl":"2",
@@ -517,7 +687,7 @@ func TestDispatchPrivatePositionRequiresCrossAndUsesIMR(t *testing.T) {
 	// 逐仓持仓不报错：标记为逐仓（不换算张数，标的也可以不在本地标的表里），没有仓位的逐仓行忽略。
 	isolated := &handler{}
 	err = adapter.dispatchPrivate(context.Background(), []byte(`{
-		"arg":{"channel":"positions"},
+		"arg":{"channel":"positions","instType":"SWAP"},
 		"data":[{"instId":"ETH-USDT-SWAP","posSide":"net","mgnMode":"isolated","pos":"2"},
 			{"instId":"SOL-USDT-SWAP","posSide":"net","mgnMode":"isolated","pos":"0"}]
 	}`), isolated)
@@ -549,21 +719,14 @@ func TestPrivateHandshakeTimesOutWhenServerNeverAcknowledges(t *testing.T) {
 	defer func() { privateHandshakeTimeout = previous }()
 	release := make(chan struct{})
 	defer close(release)
-	server := httptest.NewServer(websocket.Handler(func(connection *websocket.Conn) {
-		var ignored []byte
-		_ = websocket.Message.Receive(connection, &ignored)
+	_, connection := newTestWSServer(t, func(conn *websocket.Conn) {
+		_, _, _ = conn.ReadMessage()
 		<-release
-	}))
-	defer server.Close()
-	config, err := websocket.NewConfig("ws"+strings.TrimPrefix(server.URL, "http"), "http://localhost")
-	require.NoError(t, err)
-	connection, err := websocket.DialConfig(config)
-	require.NoError(t, err)
-	defer connection.Close()
+	})
 
 	adapter := New(exchange.AccountConfig{Markets: []exchange.MarketType{exchange.MarketTypeSpot}}, exchange.Credential{})
 	started := time.Now()
-	_, err = adapter.privateHandshake(connection)
+	_, err := adapter.privateHandshake(connection)
 	require.Error(t, err)
 	require.True(t, exchange.IsKind(err, exchange.ErrorTransportUnknown), "error = %v", err)
 	require.Less(t, time.Since(started), 2*time.Second)

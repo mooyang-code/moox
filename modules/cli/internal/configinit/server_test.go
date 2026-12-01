@@ -27,6 +27,23 @@ type outcome struct {
 	err    error
 }
 
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 type harness struct {
 	t      *testing.T
 	keys   *configcrypt.MemoryStore
@@ -36,13 +53,13 @@ type harness struct {
 	host   string // 127.0.0.1:port
 	output string
 	done   chan outcome
-	notice *bytes.Buffer
+	notice *syncBuffer
 	cancel context.CancelFunc
 }
 
 func start(t *testing.T, timeout time.Duration) *harness {
 	t.Helper()
-	h := &harness{t: t, output: filepath.Join(t.TempDir(), "moox.toml"), done: make(chan outcome, 1), notice: &bytes.Buffer{},
+	h := &harness{t: t, output: filepath.Join(t.TempDir(), "moox.toml"), done: make(chan outcome, 1), notice: &syncBuffer{},
 		keys: &configcrypt.MemoryStore{}, cloud: newFakeCloud(), prober: &fakeProber{report: linuxReport()}}
 	urls := make(chan string, 1)
 	ctx, cancel := context.WithCancel(context.Background())

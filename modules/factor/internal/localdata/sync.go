@@ -148,7 +148,8 @@ func (d *Data) WriteLocal(ctx context.Context, src seriesstore.Source, writes []
 }
 
 // BackfillTask 把任务源数据每个标的的本地历史从 Storage 补到最多 bars 根（只补本地最早一根之前、Storage 保留期内的部分）。
-// 不碰窗口：由引擎停止时的命令行使用。subjects 为空表示本地有数据的全部标的。
+// 在线引擎（数据源已登记）持数据源锁与变更跟进、实时读取串行，先等热路径落盘完成并在写入后重载受影响标的的窗口；
+// 离线命令行（数据源未登记）直接写本地存储。subjects 为空表示本地有数据的全部标的。
 func (d *Data) BackfillTask(ctx context.Context, set domain.EngineTask, subjects []string, bars int, progress func(done, total int)) (int, error) {
 	src := sourceOf(set.Set)
 	columns, err := d.cfg.Storage.ListColumns(ctx, src.SpaceID, src.DatasetID)
@@ -156,12 +157,37 @@ func (d *Data) BackfillTask(ctx context.Context, set domain.EngineTask, subjects
 		return 0, fmt.Errorf("读取源数据集字段：%w", err)
 	}
 	spec := seriessync.Spec{Source: src, Fields: seriessync.FieldsFromColumns(columns), Lookback: d.lookbackFor(src, set.Members)}
+	var st *source
+	for {
+		st = d.lookup(src)
+		if st == nil {
+			break
+		}
+		d.lockSource(st, "补历史")
+		if st.dropped {
+			st.mu.Unlock()
+			continue
+		}
+		defer st.mu.Unlock()
+		d.settleFlush(st)
+		break
+	}
 	if len(subjects) == 0 {
 		if subjects, err = d.cfg.Store.Subjects(src); err != nil {
 			return 0, err
 		}
 	}
 	written, err := d.syncer.Backfill(ctx, spec, subjects, bars, progress)
+	if st != nil && st.window != nil {
+		for subject, r := range written {
+			if r.Changed.Empty() {
+				continue
+			}
+			if reloadErr := st.window.Reload(ctx, d.cfg.Store, subject); reloadErr != nil {
+				return len(written), errors.Join(err, reloadErr)
+			}
+		}
+	}
 	return len(written), err
 }
 

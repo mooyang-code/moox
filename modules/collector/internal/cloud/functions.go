@@ -10,7 +10,7 @@ import (
 
 	"github.com/mooyang-code/moox/modules/collector/internal/cloud/tencentscf"
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
-	"github.com/mooyang-code/moox/packages/cloudprovider/tencent"
+	"github.com/mooyang-code/moox/packages/tencentenv"
 	tcerrors "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/errors"
 	"trpc.group/trpc-go/trpc-go/log"
 )
@@ -658,7 +658,7 @@ func (f *TencentFunctions) applyCLS(ctx context.Context, s session, name string,
 	if !f.cls.Apply(ctx, s.account.AccountID, s.credential, candidate) {
 		return
 	}
-	if err := tencent.ValidateSCFEnvironment(candidate); err != nil {
+	if err := tencentenv.ValidateSCFEnvironment(candidate); err != nil {
 		log.WarnContextf(ctx, "[Collector-Cloud] 云函数 %s 补上 CLS 环境后超长，不补: %v", name, err)
 		return
 	}
@@ -695,8 +695,8 @@ func validateSpec(spec FunctionSpec) error {
 	if err := validatePackage(spec.Package); err != nil {
 		return err
 	}
-	if spec.TimeoutS != tencent.CollectorTimerTimeoutSeconds || spec.Environment[timeoutKey] != fmt.Sprint(tencent.CollectorTimerTimeoutSeconds) {
-		return fmt.Errorf("云函数 %s 的超时与环境里的 %s 都必须是 %d 秒", spec.Ref.Name, timeoutKey, tencent.CollectorTimerTimeoutSeconds)
+	if spec.TimeoutS != tencentenv.CollectorTimerTimeoutSeconds || spec.Environment[timeoutKey] != fmt.Sprint(tencentenv.CollectorTimerTimeoutSeconds) {
+		return fmt.Errorf("云函数 %s 的超时与环境里的 %s 都必须是 %d 秒", spec.Ref.Name, timeoutKey, tencentenv.CollectorTimerTimeoutSeconds)
 	}
 	if spec.MemoryMB <= 0 {
 		return fmt.Errorf("云函数 %s 没有指定内存", spec.Ref.Name)

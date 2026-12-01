@@ -13,7 +13,7 @@ import (
 	setupclient "github.com/mooyang-code/moox/modules/cli/internal/setup/client"
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/tlstrust"
 	collectorpb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
-	"github.com/mooyang-code/moox/packages/cloudprovider/tencent"
+	"github.com/mooyang-code/moox/packages/tencentcls"
 	"github.com/spf13/cobra"
 )
 
@@ -291,8 +291,8 @@ func defaultSetupProvisionCLS(ctx context.Context, snapshot *setupSnapshot) (*se
 	return provisionSetupCLS(ctx, client, defaultCLSFactory, snapshot.Manifest.SCFCloudAccount().AccountID, snapshot.Manifest.Logging.RetentionDays), nil
 }
 
-func defaultCLSFactory(secretID, secretKey string) (tencent.CLSAPI, error) {
-	return tencent.NewCLSSDKAPI(tencent.CLSSDKOptions{SecretID: secretID, SecretKey: secretKey, Region: clsprepare.Region, Endpoint: "cls.tencentcloudapi.com"})
+func defaultCLSFactory(secretID, secretKey string) (tencentcls.API, error) {
+	return tencentcls.NewSDKAPI(tencentcls.SDKOptions{SecretID: secretID, SecretKey: secretKey, Region: clsprepare.Region, Endpoint: "cls.tencentcloudapi.com"})
 }
 
 func provisionSetupCLS(ctx context.Context, source clsprepare.AccountSource, factory clsprepare.Factory, accountID string, retentionDays int64) *setupCLSSummary {
