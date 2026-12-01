@@ -934,6 +934,9 @@ service TradeConsoleService {
   rpc DeletePortfolioTag(DeletePortfolioTagReq) returns (DeletePortfolioTagRsp);
   rpc SetPortfolioTagMembers(SetPortfolioTagMembersReq) returns (SetPortfolioTagMembersRsp);
   rpc QueryCrossAccountExposure(QueryCrossAccountExposureReq) returns (QueryCrossAccountExposureRsp);
+  // 加密货币盈亏贡献榜与单标的 K 线复盘（一期 1A，仅加密货币空间）。
+  rpc QueryPositionPnlLeaders(QueryPositionPnlLeadersReq) returns (QueryPositionPnlLeadersRsp);
+  rpc GetPositionAssetDetail(GetPositionAssetDetailReq) returns (GetPositionAssetDetailRsp);
   // GetLifecycle 读 Trade 模块的暂停与恢复追赶状态（设计 3.7，请求与响应见 moox_common.proto）。
   rpc GetLifecycle(common.GetLifecycleReq) returns (common.GetLifecycleRsp);
   // ControlLifecycle 暂停、恢复与放行 Trade：暂停要等在途的订单提交结束（最长 30 秒），不撤单、不平仓。
@@ -1395,4 +1398,117 @@ message QueryCrossAccountExposureRsp {
   bool total_equity_incomplete = 6;
   string concentration_threshold = 7;
   repeated CrossAccountExposureItem items = 8;
+}
+
+// ===== 加密货币盈亏贡献榜与 K 线持仓复盘（一期 1A，仅加密货币空间） =====
+
+message PositionPnlLeader {
+  string asset = 1;
+  string signed_quantity = 2;
+  string current_price = 3;
+  string past_price = 4;
+  string price_change_pct = 5;
+  string current_notional = 6;
+  string estimated_pnl = 7;
+  int32 logical_account_count = 8;
+  repeated string logical_account_ids = 9;
+}
+
+message QueryPositionPnlLeadersReq {
+  // logical_account_id、tag_id、environment 三选一。
+  string logical_account_id = 1;
+  string tag_id = 2;
+  AccountEnvironment environment = 3;
+  // 按 environment 查询且存在多种结算币时用于过滤。
+  string settlement_asset = 4;
+  // 估算回看小时数，默认 24，范围 1～720。
+  int32 window_hours = 5;
+}
+
+message QueryPositionPnlLeadersRsp {
+  common.RetInfo ret_info = 1;
+  AccountEnvironment environment = 2;
+  string settlement_asset = 3;
+  int32 window_hours = 4;
+  int64 as_of = 5;
+  // 估算口径说明：“按当前持仓估算，不含窗口内已平掉的部分”。
+  string note = 6;
+  repeated PositionPnlLeader gainers = 7;
+  repeated PositionPnlLeader losers = 8;
+  // 因公开 K 线暂不可用而跳过的标的列表。
+  repeated string skipped_assets = 9;
+}
+
+message PublicKline {
+  int64 open_time = 1;
+  int64 close_time = 2;
+  string open = 3;
+  string high = 4;
+  string low = 5;
+  string close = 6;
+  string volume = 7;
+}
+
+message AssetLogicalHolding {
+  string logical_account_id = 1;
+  string logical_account_name = 2;
+  string trading_account_id = 3;
+  string trading_account_name = 4;
+  string exchange = 5;
+  ExecutionMode execution_mode = 6;
+  string market_type = 7;
+  string instrument_id = 8;
+  string signed_quantity = 9;
+  optional string mark_price = 10;
+  optional string market_value = 11;
+  // 仅永续合约与模拟盘返回成本价（show_cost_line=true）；实盘现货不返回。
+  optional string entry_price = 12;
+  bool show_cost_line = 13;
+  optional string unrealized_pnl = 14;
+}
+
+message AssetFillMarker {
+  string fill_id = 1;
+  string order_id = 2;
+  string logical_account_id = 3;
+  string logical_account_name = 4;
+  string trading_account_id = 5;
+  string market_type = 6;
+  string instrument_id = 7;
+  OrderSide side = 8;
+  string price = 9;
+  string quantity = 10;
+  string fee = 11;
+  string fee_asset = 12;
+  string realized_pnl = 13;
+  int64 traded_at = 14;
+}
+
+message GetPositionAssetDetailReq {
+  string asset = 1;
+  // logical_account_id、tag_id、environment 三选一。
+  string logical_account_id = 2;
+  string tag_id = 3;
+  AccountEnvironment environment = 4;
+  string settlement_asset = 5;
+  // 拉取近 N 天 1 小时 K 线与成交点，默认 7，范围 1～90。
+  int32 days = 6;
+}
+
+message GetPositionAssetDetailRsp {
+  common.RetInfo ret_info = 1;
+  string asset = 2;
+  string settlement_asset = 3;
+  string kline_symbol = 4;
+  string kline_market_type = 5;
+  int64 start_time = 6;
+  int64 end_time = 7;
+  repeated PublicKline klines = 8;
+  repeated AssetLogicalHolding holdings = 9;
+  repeated AssetFillMarker fills = 10;
+  bool fills_truncated = 11;
+  // 模拟盘成交明细保留边界（Unix 毫秒）；0 表示无模拟盘截断边界。
+  int64 fill_retention_boundary_at = 12;
+  int32 fill_retention_days = 13;
+  string fill_retention_note = 14;
 }

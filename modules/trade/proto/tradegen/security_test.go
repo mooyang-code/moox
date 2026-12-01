@@ -30,6 +30,7 @@ func TestTradeRPCExposesOnlyApprovedServicesAndMethods(t *testing.T) {
 			"GetPortfolioPerformance", "ListCashflows", "CreateManualCashflow", "UpdateCashflow",
 			"ListPortfolioTags", "CreatePortfolioTag", "UpdatePortfolioTag", "DeletePortfolioTag",
 			"SetPortfolioTagMembers", "QueryCrossAccountExposure",
+			"QueryPositionPnlLeaders", "GetPositionAssetDetail",
 			"GetLifecycle", "ControlLifecycle",
 		},
 	}
@@ -271,6 +272,8 @@ func TestScopedRequestsRejectMissingIdentity(t *testing.T) {
 		&DeletePortfolioTagReq{},
 		&SetPortfolioTagMembersReq{},
 		&QueryCrossAccountExposureReq{},
+		&QueryPositionPnlLeadersReq{},
+		&GetPositionAssetDetailReq{},
 	}
 	for _, request := range requests {
 		t.Run(reflect.TypeOf(request).Elem().Name(), func(t *testing.T) {
@@ -533,6 +536,32 @@ func TestPortfolioPerformanceAndCashflowValidation(t *testing.T) {
 	}
 	if err := (&QueryCrossAccountExposureReq{Environment: AccountEnvironment(99)}).Validate(); err == nil {
 		t.Fatal("unknown environment accepted")
+	}
+
+	// PnL leaders & asset detail validations.
+	if err := (&QueryPositionPnlLeadersReq{LogicalAccountId: "la-1", WindowHours: 24}).Validate(); err != nil {
+		t.Fatalf("valid QueryPositionPnlLeadersReq rejected: %v", err)
+	}
+	if err := (&QueryPositionPnlLeadersReq{LogicalAccountId: "la-1", TagId: "tag-1"}).Validate(); err == nil {
+		t.Fatal("multiple scopes accepted in QueryPositionPnlLeadersReq")
+	}
+	if err := (&QueryPositionPnlLeadersReq{LogicalAccountId: "la-1", WindowHours: 721}).Validate(); err == nil {
+		t.Fatal("oversized window_hours accepted")
+	}
+	if err := (&QueryPositionPnlLeadersReq{LogicalAccountId: "la-1", WindowHours: -1}).Validate(); err == nil {
+		t.Fatal("negative window_hours accepted")
+	}
+	if err := (&GetPositionAssetDetailReq{Asset: "BTC", TagId: "tag-1", Days: 7}).Validate(); err != nil {
+		t.Fatalf("valid GetPositionAssetDetailReq rejected: %v", err)
+	}
+	if err := (&GetPositionAssetDetailReq{TagId: "tag-1"}).Validate(); err == nil {
+		t.Fatal("empty asset accepted in GetPositionAssetDetailReq")
+	}
+	if err := (&GetPositionAssetDetailReq{Asset: "BTC", LogicalAccountId: "la-1", Days: 91}).Validate(); err == nil {
+		t.Fatal("oversized days accepted in GetPositionAssetDetailReq")
+	}
+	if err := (&GetPositionAssetDetailReq{Asset: "BTC", LogicalAccountId: "la-1", Days: -1}).Validate(); err == nil {
+		t.Fatal("negative days accepted in GetPositionAssetDetailReq")
 	}
 }
 

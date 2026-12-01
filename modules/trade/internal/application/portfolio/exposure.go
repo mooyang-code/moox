@@ -51,76 +51,114 @@ type CrossAccountExposureResult struct {
 	Items                  []AssetExposure
 }
 
-// QueryCrossAccountExposure 按设计文档 5.1 节跨组合汇总启用成员的受管现货/股票余额与合约持仓，
-// 多为正、空为负，按基础标的归并并标记净敞口占总权益比例超过阈值的标的（四个空间通用）。
-// 口径与 equity.Service 受管权益一致：排除结算币现金、稳定币保证金、BNB 保留、保证金币与非受管持币，并扣减统一账户借币。
-func (s *Service) QueryCrossAccountExposure(
+type resolvedPortfolioScope struct {
+	logicals    []store.LogicalAccountRecord
+	logicalByID map[string]store.LogicalAccountRecord
+	logicalIDs  []string
+	environment string
+	settlement  string
+}
+
+type managedPositionLeg struct {
+	logical        store.LogicalAccountRecord
+	tradingAccount store.TradingAccountRecord
+	hasTradingAcct bool
+	pos            position.Position
+	asset          string
+	signedQty      shared.Decimal
+	markPrice      shared.Decimal
+	hasMarkPrice   bool
+}
+
+// resolvePortfolioScope 解析组合查询范围：
+// allowLogical 为 false 时仅接受 Environment / TagID 二选一；为 true 时接受 LogicalAccountID / TagID / Environment 三选一。
+func resolvePortfolioScope(
 	ctx context.Context,
-	q CrossAccountExposureQuery,
-) (CrossAccountExposureResult, error) {
-	if s == nil || s.Store == nil {
-		return CrossAccountExposureResult{}, ErrServiceConfig
-	}
-	spaceID := strings.TrimSpace(q.SpaceID)
-	env := strings.ToUpper(strings.TrimSpace(q.Environment))
-	tagID := strings.TrimSpace(q.TagID)
-	settlementFilter := strings.ToUpper(strings.TrimSpace(q.SettlementAsset))
+	ro *store.Store,
+	spaceID string,
+	logicalID string,
+	tagID string,
+	env string,
+	settlementFilter string,
+	allowLogical bool,
+) (resolvedPortfolioScope, error) {
+	spaceID = strings.TrimSpace(spaceID)
+	logicalID = strings.TrimSpace(logicalID)
+	tagID = strings.TrimSpace(tagID)
+	env = strings.ToUpper(strings.TrimSpace(env))
+	settlementFilter = strings.ToUpper(strings.TrimSpace(settlementFilter))
 	if spaceID == "" {
-		return CrossAccountExposureResult{}, fmt.Errorf("%w: space_id 不能为空", store.ErrInvalidRecord)
+		return resolvedPortfolioScope{}, fmt.Errorf("%w: space_id 不能为空", store.ErrInvalidRecord)
 	}
-	if (env == "") == (tagID == "") {
-		return CrossAccountExposureResult{}, fmt.Errorf("%w: environment 与 tag_id 必须二选一", store.ErrInvalidRecord)
+	if !allowLogical {
+		if (env == "") == (tagID == "") {
+			return resolvedPortfolioScope{}, fmt.Errorf("%w: environment 与 tag_id 必须二选一", store.ErrInvalidRecord)
+		}
+	} else {
+		specified := 0
+		if logicalID != "" {
+			specified++
+		}
+		if tagID != "" {
+			specified++
+		}
+		if env != "" {
+			specified++
+		}
+		if specified != 1 {
+			return resolvedPortfolioScope{}, fmt.Errorf("%w: logical_account_id、tag_id 与 environment 必须三选一", store.ErrInvalidRecord)
+		}
 	}
 	if env != "" && !validEnvironment(env) {
-		return CrossAccountExposureResult{}, fmt.Errorf("%w: 无效的账户环境 %q", store.ErrInvalidRecord, q.Environment)
+		return resolvedPortfolioScope{}, fmt.Errorf("%w: 无效的账户环境 %q", store.ErrInvalidRecord, env)
 	}
-
-	threshold := s.concentrationThreshold()
-	ro := s.Store.ReadOnly()
 
 	var (
 		logicals      []store.LogicalAccountRecord
 		resolvedEnv   string
 		resolvedAsset string
 	)
-	if tagID != "" {
+	switch {
+	case logicalID != "":
+		la, err := ro.GetLogicalAccount(ctx, spaceID, logicalID)
+		if err != nil {
+			return resolvedPortfolioScope{}, err
+		}
+		logicals = []store.LogicalAccountRecord{la}
+		resolvedEnv = la.Environment
+		resolvedAsset = strings.ToUpper(strings.TrimSpace(la.SettlementAsset))
+	case tagID != "":
 		if _, err := ro.GetPortfolioTag(ctx, spaceID, tagID); err != nil {
-			return CrossAccountExposureResult{}, err
+			return resolvedPortfolioScope{}, err
 		}
 		memberIDs, err := ro.ListPortfolioTagMembers(ctx, spaceID, tagID)
 		if err != nil {
-			return CrossAccountExposureResult{}, err
+			return resolvedPortfolioScope{}, err
 		}
-		if len(memberIDs) == 0 {
-			return CrossAccountExposureResult{
-				SpaceID:                spaceID,
-				TotalEquity:            shared.Zero(),
-				ConcentrationThreshold: threshold,
-				Items:                  []AssetExposure{},
-			}, nil
-		}
-		allLogicals, err := ro.ListLogicalAccounts(ctx, spaceID)
-		if err != nil {
-			return CrossAccountExposureResult{}, err
-		}
-		memberSet := make(map[string]struct{}, len(memberIDs))
-		for _, id := range memberIDs {
-			memberSet[id] = struct{}{}
-		}
-		for _, la := range allLogicals {
-			if _, ok := memberSet[la.LogicalAccountID]; ok {
-				logicals = append(logicals, la)
+		if len(memberIDs) > 0 {
+			allLogicals, err := ro.ListLogicalAccounts(ctx, spaceID)
+			if err != nil {
+				return resolvedPortfolioScope{}, err
+			}
+			memberSet := make(map[string]struct{}, len(memberIDs))
+			for _, id := range memberIDs {
+				memberSet[id] = struct{}{}
+			}
+			for _, la := range allLogicals {
+				if _, ok := memberSet[la.LogicalAccountID]; ok {
+					logicals = append(logicals, la)
+				}
+			}
+			if len(logicals) > 0 {
+				resolvedEnv = logicals[0].Environment
+				resolvedAsset = strings.ToUpper(strings.TrimSpace(logicals[0].SettlementAsset))
 			}
 		}
-		if len(logicals) > 0 {
-			resolvedEnv = logicals[0].Environment
-			resolvedAsset = strings.ToUpper(strings.TrimSpace(logicals[0].SettlementAsset))
-		}
-	} else {
+	default:
 		resolvedEnv = env
 		allLogicals, err := ro.ListLogicalAccounts(ctx, spaceID)
 		if err != nil {
-			return CrossAccountExposureResult{}, err
+			return resolvedPortfolioScope{}, err
 		}
 		for _, la := range allLogicals {
 			if la.Environment != env {
@@ -132,32 +170,26 @@ func (s *Service) QueryCrossAccountExposure(
 			logicals = append(logicals, la)
 		}
 		if len(logicals) == 0 {
-			return CrossAccountExposureResult{
-				SpaceID:                spaceID,
-				Environment:            resolvedEnv,
-				SettlementAsset:        settlementFilter,
-				TotalEquity:            shared.Zero(),
-				ConcentrationThreshold: threshold,
-				Items:                  []AssetExposure{},
-			}, nil
-		}
-		assetSet := make(map[string]struct{}, 2)
-		for _, la := range logicals {
-			assetSet[strings.ToUpper(strings.TrimSpace(la.SettlementAsset))] = struct{}{}
-		}
-		if len(assetSet) > 1 {
-			assets := make([]string, 0, len(assetSet))
-			for a := range assetSet {
-				assets = append(assets, a)
+			resolvedAsset = settlementFilter
+		} else {
+			assetSet := make(map[string]struct{}, 2)
+			for _, la := range logicals {
+				assetSet[strings.ToUpper(strings.TrimSpace(la.SettlementAsset))] = struct{}{}
 			}
-			slices.Sort(assets)
-			return CrossAccountExposureResult{}, fmt.Errorf(
-				"%w: 该环境下存在多种结算资产（%s），请指定 settlement_asset 或按标签查询",
-				store.ErrInvalidRecord,
-				strings.Join(assets, "/"),
-			)
+			if len(assetSet) > 1 {
+				assets := make([]string, 0, len(assetSet))
+				for a := range assetSet {
+					assets = append(assets, a)
+				}
+				slices.Sort(assets)
+				return resolvedPortfolioScope{}, fmt.Errorf(
+					"%w: 该环境下存在多种结算资产（%s），请指定 settlement_asset 或按标签查询",
+					store.ErrInvalidRecord,
+					strings.Join(assets, "/"),
+				)
+			}
+			resolvedAsset = strings.ToUpper(strings.TrimSpace(logicals[0].SettlementAsset))
 		}
-		resolvedAsset = strings.ToUpper(strings.TrimSpace(logicals[0].SettlementAsset))
 	}
 
 	logicalByID := make(map[string]store.LogicalAccountRecord, len(logicals))
@@ -167,15 +199,36 @@ func (s *Service) QueryCrossAccountExposure(
 		logicalIDs = append(logicalIDs, la.LogicalAccountID)
 	}
 	slices.Sort(logicalIDs)
+	return resolvedPortfolioScope{
+		logicals:    logicals,
+		logicalByID: logicalByID,
+		logicalIDs:  logicalIDs,
+		environment: resolvedEnv,
+		settlement:  resolvedAsset,
+	}, nil
+}
 
-	equitySummaries, accountsByID, err := ro.BatchLogicalAccountEquities(ctx, spaceID, logicalIDs)
-	if err != nil {
-		return CrossAccountExposureResult{}, err
+// collectManagedPositionLegs 按与 equity.Service 完全一致的受管口径收集范围内启用成员的现货/股票余额与合约持仓腿，
+// 排除结算币现金、稳定币保证金、BNB 保留、保证金币、非受管持币与停用成员，并扣减统一账户借币。
+func (s *Service) collectManagedPositionLegs(
+	ctx context.Context,
+	ro *store.Store,
+	spaceID string,
+	scope resolvedPortfolioScope,
+) (shared.Decimal, bool, map[string]store.TradingAccountRecord, []managedPositionLeg, error) {
+	zero := shared.Zero()
+	if len(scope.logicalIDs) == 0 {
+		return zero, false, map[string]store.TradingAccountRecord{}, nil, nil
 	}
-	totalEquity := shared.Zero()
+
+	equitySummaries, accountsByID, err := ro.BatchLogicalAccountEquities(ctx, spaceID, scope.logicalIDs)
+	if err != nil {
+		return zero, false, nil, nil, err
+	}
+	totalEquity := zero
 	totalEquityIncomplete := false
-	enabledMembersByLogical := make(map[string]map[string]struct{}, len(logicalIDs))
-	for _, id := range logicalIDs {
+	enabledMembersByLogical := make(map[string]map[string]struct{}, len(scope.logicalIDs))
+	for _, id := range scope.logicalIDs {
 		summary := equitySummaries[id]
 		if len(summary.EnabledMemberIDs) > 0 {
 			mset := make(map[string]struct{}, len(summary.EnabledMemberIDs))
@@ -191,48 +244,19 @@ func (s *Service) QueryCrossAccountExposure(
 				continue
 			}
 		}
-		// 仅当组合存在启用成员却尚未同步出有效总权益时标记分母不完整；无启用成员的空组合权益本就是 0。
 		if len(summary.EnabledMemberIDs) > 0 {
 			totalEquityIncomplete = true
 		}
 	}
 
 	posLister := s.positionLister()
-	type accumulator struct {
-		asset               string
-		signedQty           shared.Decimal
-		netNotional         shared.Decimal
-		grossNotional       shared.Decimal
-		longNotional        shared.Decimal
-		shortNotional       shared.Decimal
-		logicalSet          map[string]struct{}
-		valuationIncomplete bool
-	}
-	byAsset := make(map[string]*accumulator)
-	zero := shared.Zero()
+	legs := make([]managedPositionLeg, 0)
 
-	ensureAcc := func(asset string) *accumulator {
-		acc := byAsset[asset]
-		if acc == nil {
-			acc = &accumulator{
-				asset:         asset,
-				signedQty:     zero,
-				netNotional:   zero,
-				grossNotional: zero,
-				longNotional:  zero,
-				shortNotional: zero,
-				logicalSet:    make(map[string]struct{}),
-			}
-			byAsset[asset] = acc
-		}
-		return acc
-	}
-
-	for _, id := range logicalIDs {
-		la := logicalByID[id]
+	for _, id := range scope.logicalIDs {
+		la := scope.logicalByID[id]
 		settings, settingsErr := ro.ResolveFundSettings(la)
 		if settingsErr != nil {
-			return CrossAccountExposureResult{}, settingsErr
+			return zero, false, nil, nil, settingsErr
 		}
 		enabledSet := enabledMembersByLogical[id]
 		managedCache := make(map[string]map[string]struct{})
@@ -283,11 +307,10 @@ func (s *Service) QueryCrossAccountExposure(
 			LogicalAccountID: id,
 		})
 		if listErr != nil {
-			return CrossAccountExposureResult{}, listErr
+			return zero, false, nil, nil, listErr
 		}
 
 		for _, pos := range positions {
-			// 与受管总权益分母保持同一成员集合：停用成员持仓不混入跨组合净敞口。
 			if pos.TradingAccountID != "" {
 				if _, enabled := enabledSet[pos.TradingAccountID]; !enabled {
 					continue
@@ -300,8 +323,6 @@ func (s *Service) QueryCrossAccountExposure(
 			case strings.TrimSpace(pos.InstrumentID) != "":
 				asset = strings.ToUpper(strings.TrimSpace(exchange.CoinOf(pos.InstrumentID)))
 			case isBalance && pos.TradingAccountID != "" && rawAsset != "":
-				// 余额类持仓缺失本结算币现货标的时（如标的已下架但仍是受管资产或套利底仓），
-				// 回退按基础资产名继续走受管校验与借币扣减，避免漏腿或借币兜底叠加错算方向。
 				asset = rawAsset
 			default:
 				continue
@@ -309,10 +330,9 @@ func (s *Service) QueryCrossAccountExposure(
 			if rawAsset == "" {
 				rawAsset = asset
 			}
-			if asset == "" || strings.EqualFold(asset, resolvedAsset) || strings.EqualFold(rawAsset, resolvedAsset) {
+			if asset == "" || strings.EqualFold(asset, scope.settlement) || strings.EqualFold(rawAsset, scope.settlement) {
 				continue
 			}
-			// 多稳定币保证金视同结算币现金，不作为方向性敞口。
 			if isStablecoinMargin(settings, asset, rawAsset) {
 				continue
 			}
@@ -322,11 +342,10 @@ func (s *Service) QueryCrossAccountExposure(
 				continue
 			}
 
-			// 余额类市场（现货/股票）严格对齐 equity.Service 受管口径，并扣减统一账户借币（Total - Borrowed）。
 			if isBalance && pos.TradingAccountID != "" {
 				managed, mErr := managedForAccount(pos.TradingAccountID)
 				if mErr != nil {
-					return CrossAccountExposureResult{}, mErr
+					return zero, false, nil, nil, mErr
 				}
 				_, isManaged := managed[rawAsset]
 				if !isManaged {
@@ -350,27 +369,22 @@ func (s *Service) QueryCrossAccountExposure(
 				}
 			}
 
-			acc := ensureAcc(asset)
-			acc.signedQty = acc.signedQty.Add(qty)
-			acc.logicalSet[id] = struct{}{}
-
+			acct, hasAcct := accountsByID[pos.TradingAccountID]
 			mark, markErr := shared.ParseDecimal(pos.MarkPrice)
-			if markErr != nil || mark.Cmp(zero) <= 0 {
-				acc.valuationIncomplete = true
-				continue
-			}
-			signedNotional := qty.Mul(mark)
-			absNotional := signedNotional.Abs()
-			acc.netNotional = acc.netNotional.Add(signedNotional)
-			acc.grossNotional = acc.grossNotional.Add(absNotional)
-			if signedNotional.IsNegative() {
-				acc.shortNotional = acc.shortNotional.Add(absNotional)
-			} else {
-				acc.longNotional = acc.longNotional.Add(absNotional)
-			}
+			hasMark := markErr == nil && mark.Cmp(zero) > 0
+			legs = append(legs, managedPositionLeg{
+				logical:        la,
+				tradingAccount: acct,
+				hasTradingAcct: hasAcct,
+				pos:            pos,
+				asset:          asset,
+				signedQty:      qty,
+				markPrice:      mark,
+				hasMarkPrice:   hasMark,
+			})
 		}
 
-		// 兜底处理统一账户纯借币空头（Total == 0 且 Borrowed > 0，position.Query 跳过了 Total==0 的余额行）。
+		// 兜底处理统一账户纯借币空头（Total == 0 且 Borrowed > 0）。
 		for taID := range enabledSet {
 			acct, ok := accountsByID[taID]
 			if !ok || !acct.HasBalanceMarket() {
@@ -382,28 +396,121 @@ func (s *Service) QueryCrossAccountExposure(
 			}
 			managed, mErr := managedForAccount(taID)
 			if mErr != nil {
-				return CrossAccountExposureResult{}, mErr
+				return zero, false, nil, nil, mErr
 			}
 			for rawAsset, borrowed := range borrowedMap {
 				if borrowed.Cmp(zero) <= 0 || borrowedApplied[taID][rawAsset] {
 					continue
 				}
-				if strings.EqualFold(rawAsset, resolvedAsset) || isStablecoinMargin(settings, rawAsset, rawAsset) {
+				if strings.EqualFold(rawAsset, scope.settlement) || isStablecoinMargin(settings, rawAsset, rawAsset) {
 					continue
 				}
 				_, isManaged := managed[rawAsset]
 				if !isManaged && !settings.IsArbitrageBase(rawAsset) {
 					continue
 				}
-				acc := ensureAcc(rawAsset)
-				acc.signedQty = acc.signedQty.Sub(borrowed)
-				acc.logicalSet[id] = struct{}{}
-				acc.valuationIncomplete = true
+				market := string(exchange.MarketTypeSpot)
+				for _, m := range acct.Markets {
+					if exchange.RuleFor(m).PositionFromBalance {
+						market = m
+						break
+					}
+				}
+				legs = append(legs, managedPositionLeg{
+					logical:        la,
+					tradingAccount: acct,
+					hasTradingAcct: true,
+					pos: position.Position{
+						MarketType:       market,
+						TradingAccountID: taID,
+						Asset:            rawAsset,
+						SignedQuantity:   zero.Sub(borrowed).String(),
+					},
+					asset:        rawAsset,
+					signedQty:    zero.Sub(borrowed),
+					hasMarkPrice: false,
+				})
 			}
 		}
 	}
 
-	// 按 6 位小数规整阈值，与 RPC 对外展示精度严格一致，消除极端小数下的展示与判定偏差。
+	return totalEquity, totalEquityIncomplete, accountsByID, legs, nil
+}
+
+// QueryCrossAccountExposure 按设计文档 5.1 节跨组合汇总启用成员的受管现货/股票余额与合约持仓，
+// 多为正、空为负，按基础标的归并并标记净敞口占总权益比例超过阈值的标的（四个空间通用）。
+func (s *Service) QueryCrossAccountExposure(
+	ctx context.Context,
+	q CrossAccountExposureQuery,
+) (CrossAccountExposureResult, error) {
+	if s == nil || s.Store == nil {
+		return CrossAccountExposureResult{}, ErrServiceConfig
+	}
+	threshold := s.concentrationThreshold()
+	ro := s.Store.ReadOnly()
+	scope, err := resolvePortfolioScope(ctx, ro, q.SpaceID, "", q.TagID, q.Environment, q.SettlementAsset, false)
+	if err != nil {
+		return CrossAccountExposureResult{}, err
+	}
+	if len(scope.logicalIDs) == 0 {
+		return CrossAccountExposureResult{
+			SpaceID:                strings.TrimSpace(q.SpaceID),
+			Environment:            scope.environment,
+			SettlementAsset:        scope.settlement,
+			TotalEquity:            shared.Zero(),
+			ConcentrationThreshold: threshold,
+			Items:                  []AssetExposure{},
+		}, nil
+	}
+
+	totalEquity, totalEquityIncomplete, _, legs, err := s.collectManagedPositionLegs(ctx, ro, strings.TrimSpace(q.SpaceID), scope)
+	if err != nil {
+		return CrossAccountExposureResult{}, err
+	}
+
+	type accumulator struct {
+		asset               string
+		signedQty           shared.Decimal
+		netNotional         shared.Decimal
+		grossNotional       shared.Decimal
+		longNotional        shared.Decimal
+		shortNotional       shared.Decimal
+		logicalSet          map[string]struct{}
+		valuationIncomplete bool
+	}
+	byAsset := make(map[string]*accumulator)
+	zero := shared.Zero()
+	for _, leg := range legs {
+		acc := byAsset[leg.asset]
+		if acc == nil {
+			acc = &accumulator{
+				asset:         leg.asset,
+				signedQty:     zero,
+				netNotional:   zero,
+				grossNotional: zero,
+				longNotional:  zero,
+				shortNotional: zero,
+				logicalSet:    make(map[string]struct{}),
+			}
+			byAsset[leg.asset] = acc
+		}
+		acc.signedQty = acc.signedQty.Add(leg.signedQty)
+		acc.logicalSet[leg.logical.LogicalAccountID] = struct{}{}
+		if !leg.hasMarkPrice {
+			acc.valuationIncomplete = true
+			continue
+		}
+		signedNotional := leg.signedQty.Mul(leg.markPrice)
+		absNotional := signedNotional.Abs()
+		acc.netNotional = acc.netNotional.Add(signedNotional)
+		acc.grossNotional = acc.grossNotional.Add(absNotional)
+		if signedNotional.IsNegative() {
+			acc.shortNotional = acc.shortNotional.Add(absNotional)
+		} else {
+			acc.longNotional = acc.longNotional.Add(absNotional)
+		}
+	}
+
 	rawThresholdDec, err := shared.ParseDecimal(strconv.FormatFloat(threshold, 'f', -1, 64))
 	if err != nil {
 		return CrossAccountExposureResult{}, err
@@ -428,7 +535,6 @@ func (s *Service) QueryCrossAccountExposure(
 			LogicalAccountIDs:   ids,
 			ValuationIncomplete: acc.valuationIncomplete,
 		}
-		// 仅当分母总权益完整为正且该标的全部腿均取到有效报价时才计算占比与超阈值标记，避免残缺数据误报。
 		if !totalEquityIncomplete && !acc.valuationIncomplete && totalEquity.Cmp(zero) > 0 {
 			ratio := performanceapp.RoundHalfUp(acc.netNotional.Div(totalEquity), 8)
 			item.EquityRatio = &ratio
@@ -437,7 +543,6 @@ func (s *Service) QueryCrossAccountExposure(
 		items = append(items, item)
 	}
 
-	// 按净敞口绝对值降序，其次按总名义敞口降序，最后按标的升序稳定排列。
 	slices.SortFunc(items, func(a, b AssetExposure) int {
 		if c := b.NetNotional.Abs().Cmp(a.NetNotional.Abs()); c != 0 {
 			return c
@@ -449,10 +554,10 @@ func (s *Service) QueryCrossAccountExposure(
 	})
 
 	return CrossAccountExposureResult{
-		SpaceID:                spaceID,
-		Environment:            resolvedEnv,
-		SettlementAsset:        resolvedAsset,
-		LogicalAccountCount:    int32(len(logicalIDs)),
+		SpaceID:                strings.TrimSpace(q.SpaceID),
+		Environment:            scope.environment,
+		SettlementAsset:        scope.settlement,
+		LogicalAccountCount:    int32(len(scope.logicalIDs)),
 		TotalEquity:            totalEquity,
 		TotalEquityIncomplete:  totalEquityIncomplete,
 		ConcentrationThreshold: threshold,

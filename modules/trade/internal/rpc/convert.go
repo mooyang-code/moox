@@ -81,6 +81,7 @@ func errorInfo(err error) *tradepb.RetInfo {
 		errors.Is(err, performanceapp.ErrServiceConfig),
 		errors.Is(err, performanceapp.ErrBTCPricesUnavailable),
 		errors.Is(err, portfolioapp.ErrServiceConfig),
+		errors.Is(err, portfolioapp.ErrPublicKlineUnavailable),
 		errors.Is(err, store.ErrFundSettingsUnreadable),
 		errors.Is(err, cashflowapp.ErrServiceConfig),
 		errors.Is(err, errServiceUnavailable),

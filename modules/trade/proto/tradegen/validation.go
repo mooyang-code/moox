@@ -897,3 +897,64 @@ func (r *QueryCrossAccountExposureReq) Validate() error {
 	}
 	return nil
 }
+
+const (
+	maxPnlWindowHours  = 720
+	maxAssetDetailDays = 90
+)
+
+func validateThreeWayPortfolioScope(logicalID, tagID string, env AccountEnvironment, settlementAsset string) error {
+	specified := 0
+	if strings.TrimSpace(logicalID) != "" {
+		specified++
+	}
+	if strings.TrimSpace(tagID) != "" {
+		specified++
+	}
+	hasEnv := env != AccountEnvironment_ACCOUNT_ENVIRONMENT_UNSPECIFIED
+	if hasEnv {
+		specified++
+	}
+	if specified != 1 {
+		return fmt.Errorf("logical_account_id, tag_id and environment must provide exactly one")
+	}
+	if hasEnv && !validLogicalEnvironment(env) {
+		return fmt.Errorf("environment is invalid")
+	}
+	if len([]rune(settlementAsset)) > maxCashflowAssetLen {
+		return fmt.Errorf("settlement_asset is too long")
+	}
+	return nil
+}
+
+func (r *QueryPositionPnlLeadersReq) Validate() error {
+	if r == nil {
+		return fmt.Errorf("request is required")
+	}
+	if err := validateThreeWayPortfolioScope(r.LogicalAccountId, r.TagId, r.Environment, r.SettlementAsset); err != nil {
+		return err
+	}
+	if r.WindowHours < 0 || r.WindowHours > maxPnlWindowHours {
+		return fmt.Errorf("window_hours must be between 0 and %d", maxPnlWindowHours)
+	}
+	return nil
+}
+
+func (r *GetPositionAssetDetailReq) Validate() error {
+	if r == nil {
+		return fmt.Errorf("request is required")
+	}
+	if strings.TrimSpace(r.Asset) == "" {
+		return fmt.Errorf("asset is required")
+	}
+	if len([]rune(r.Asset)) > maxCashflowAssetLen {
+		return fmt.Errorf("asset is too long")
+	}
+	if err := validateThreeWayPortfolioScope(r.LogicalAccountId, r.TagId, r.Environment, r.SettlementAsset); err != nil {
+		return err
+	}
+	if r.Days < 0 || r.Days > maxAssetDetailDays {
+		return fmt.Errorf("days must be between 0 and %d", maxAssetDetailDays)
+	}
+	return nil
+}
