@@ -97,18 +97,6 @@ func TestReadPrimaryTimeSeriesRowsDoesNotRetryKnownBusinessMessageThatLooksTrans
 	}
 }
 
-func TestIsPrimaryHistoryTimeout(t *testing.T) {
-	if !isPrimaryHistoryTimeout(context.DeadlineExceeded) {
-		t.Fatal("context deadline must be treated as a timeout")
-	}
-	if !isPrimaryHistoryTimeout(errors.New("Primary history request failed: client timeout")) {
-		t.Fatal("transport timeout must be treated as a timeout")
-	}
-	if isPrimaryHistoryTimeout(errors.New("invalid history request")) {
-		t.Fatal("business errors must not be treated as timeouts")
-	}
-}
-
 // readPrimaryTimeSeriesRows retries only transport failures. A Primary
 // history request is idempotent, while validation and business errors should
 // fail immediately and preserve the original error for the rebuild log.

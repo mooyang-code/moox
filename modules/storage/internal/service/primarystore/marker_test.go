@@ -105,3 +105,59 @@ func TestDatasetPeriodCompletedMarkerRejectsInvalidMarkersWithoutEvent(t *testin
 		})
 	}
 }
+
+// 数据集不存在返回 NOT_FOUND、已停用返回 INVALID_PARAM、元数据快照未就绪返回 INNER_ERR。
+func TestDatasetPeriodCompletedMarkerMapsDatasetErrorsViaRetInfo(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t)
+	datasets := newTestDatasetCache(t, []*pb.Dataset{
+		{SpaceId: "quant", DatasetId: "disabled", Status: "disabled"},
+	}, nil)
+	service, err := New(Options{Store: store, Datasets: datasets})
+	require.NoError(t, err)
+
+	validMarker := func(datasetID string) *pb.DatasetPeriodCompletedMarker {
+		return &pb.DatasetPeriodCompletedMarker{
+			DatasetId: datasetID, Frequency: "1m", PeriodTime: 1786032000,
+			Status: "complete", UniverseSubjectIds: []string{"ETH"},
+			CauseEventId: "source-ready", CompletedAt: time.Unix(1786032001, 0).UnixMilli(),
+		}
+	}
+
+	reportMissing, err := service.ReportDatasetPeriodCompleted(ctx, &pb.ReportDatasetPeriodCompletedReq{SpaceId: "quant", Marker: validMarker("missing")})
+	require.NoError(t, err)
+	require.Equal(t, pb.ErrorCode_NOT_FOUND, reportMissing.GetRetInfo().GetCode())
+
+	getMissing, err := service.GetDatasetPeriodCompleted(ctx, &pb.GetDatasetPeriodCompletedReq{
+		SpaceId: "quant", DatasetId: "missing", CauseEventId: "source-ready", PeriodTime: 1786032000,
+	})
+	require.NoError(t, err)
+	require.Equal(t, pb.ErrorCode_NOT_FOUND, getMissing.GetRetInfo().GetCode())
+
+	reportDisabled, err := service.ReportDatasetPeriodCompleted(ctx, &pb.ReportDatasetPeriodCompletedReq{SpaceId: "quant", Marker: validMarker("disabled")})
+	require.NoError(t, err)
+	require.Equal(t, pb.ErrorCode_INVALID_PARAM, reportDisabled.GetRetInfo().GetCode())
+
+	getDisabled, err := service.GetDatasetPeriodCompleted(ctx, &pb.GetDatasetPeriodCompletedReq{
+		SpaceId: "quant", DatasetId: "disabled", CauseEventId: "source-ready", PeriodTime: 1786032000,
+	})
+	require.NoError(t, err)
+	require.Equal(t, pb.ErrorCode_INVALID_PARAM, getDisabled.GetRetInfo().GetCode())
+
+	reportEmpty, err := service.ReportDatasetPeriodCompleted(ctx, &pb.ReportDatasetPeriodCompletedReq{SpaceId: "", Marker: validMarker("missing")})
+	require.NoError(t, err)
+	require.Equal(t, pb.ErrorCode_INVALID_PARAM, reportEmpty.GetRetInfo().GetCode())
+
+	// 快照未初始化时归为内部错误（可重试）。
+	noSnapSvc, err := New(Options{Store: store})
+	require.NoError(t, err)
+	reportNoSnap, err := noSnapSvc.ReportDatasetPeriodCompleted(ctx, &pb.ReportDatasetPeriodCompletedReq{SpaceId: "quant", Marker: validMarker("missing")})
+	require.NoError(t, err)
+	require.Equal(t, pb.ErrorCode_INNER_ERR, reportNoSnap.GetRetInfo().GetCode())
+
+	getNoSnap, err := noSnapSvc.GetDatasetPeriodCompleted(ctx, &pb.GetDatasetPeriodCompletedReq{
+		SpaceId: "quant", DatasetId: "missing", CauseEventId: "source-ready", PeriodTime: 1786032000,
+	})
+	require.NoError(t, err)
+	require.Equal(t, pb.ErrorCode_INNER_ERR, getNoSnap.GetRetInfo().GetCode())
+}

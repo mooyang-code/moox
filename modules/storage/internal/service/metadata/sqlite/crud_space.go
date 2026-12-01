@@ -62,6 +62,37 @@ func (s *Store) CreateSpace(ctx context.Context, item *pb.Space) (*pb.Space, err
 	return item, nil
 }
 
+// UpdateSpace 更新已存在的空间；空间不存在时返回 sql.ErrNoRows，不新建空间。
+func (s *Store) UpdateSpace(ctx context.Context, item *pb.Space) (*pb.Space, error) {
+	if item == nil || item.GetSpaceId() == "" || item.GetName() == "" {
+		return nil, storeerr.Invalidf("space_id and name are required")
+	}
+	item.Status = defaultStatus(item.GetStatus())
+	raw, err := marshal(item)
+	if err != nil {
+		return nil, err
+	}
+	result, err := s.db.ExecContext(ctx, `
+		UPDATE t_spaces SET
+			c_name = ?,
+			c_owner = ?,
+			c_status = ?,
+			c_item_json = ?
+		WHERE c_space_id = ?
+	`, item.GetName(), item.GetOwner(), item.GetStatus(), raw, item.GetSpaceId())
+	if err != nil {
+		return nil, err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return nil, err
+	}
+	if affected == 0 {
+		return nil, sql.ErrNoRows
+	}
+	return s.GetSpace(ctx, item.GetSpaceId())
+}
+
 func (s *Store) GetSpace(ctx context.Context, spaceID string) (*pb.Space, error) {
 	return scanMessageWithSQLTimestamps(s.queryDB(ctx).QueryRowContext(ctx, `SELECT c_item_json, c_ctime, c_mtime FROM t_spaces WHERE c_space_id = ?`, spaceID), func() *pb.Space { return &pb.Space{} })
 }
