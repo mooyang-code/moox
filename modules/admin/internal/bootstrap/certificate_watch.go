@@ -92,7 +92,7 @@ func (w certificateWatch) Validate(ctx context.Context) error {
 			return err
 		}
 		for _, cert := range certificates {
-			log.InfoContextf(ctx, "certificate_watch name=%s sha256=%x not_after=%s", name, sha256.Sum256(cert.Raw), cert.NotAfter.UTC().Format(time.RFC3339))
+			log.DebugContextf(ctx, "certificate_watch name=%s sha256=%x not_after=%s", name, sha256.Sum256(cert.Raw), cert.NotAfter.UTC().Format(time.RFC3339))
 			if !cert.NotAfter.After(now.Add(certificateExpiryWarning)) {
 				warnings = append(warnings, certificateFinding{name, "expires at " + cert.NotAfter.UTC().Format(time.RFC3339)})
 			}
@@ -164,7 +164,7 @@ func (w certificateWatch) Validate(ctx context.Context) error {
 	if len(failures) != 0 {
 		return fmt.Errorf("certificate watch found %d invalid or unavailable public certificates/inventories", len(failures))
 	}
-	log.InfoContextf(ctx, "certificate_watch completed expiry_warnings=%d", len(warnings))
+	log.DebugContextf(ctx, "certificate_watch completed expiry_warnings=%d", len(warnings))
 	return ctx.Err()
 }
 

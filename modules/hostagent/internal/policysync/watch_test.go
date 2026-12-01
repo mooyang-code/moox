@@ -3,6 +3,7 @@ package policysync
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -10,6 +11,7 @@ import (
 
 	monitorpb "github.com/mooyang-code/moox/modules/monitor/proto/monitorgen"
 	"github.com/mooyang-code/moox/packages/commonpb"
+	"github.com/mooyang-code/moox/packages/hostpolicy"
 	"github.com/mooyang-code/moox/packages/notification"
 	"github.com/stretchr/testify/require"
 )
@@ -165,4 +167,74 @@ func TestSyncerLocalWriteFailureIsNotUnreachable(t *testing.T) {
 	}
 	require.Empty(t, h.sent)
 	require.Equal(t, startedMs, h.watch.lastStart)
+}
+
+type funcSender func(context.Context, notification.Message) error
+
+func (f funcSender) Send(ctx context.Context, message notification.Message) error {
+	return f(ctx, message)
+}
+
+// sendToPolicyChannels 必须遍历全部渠道发送，不能在首个渠道成功后提前返回；至少一个渠道送达即返回 nil，全失败返回错误并脱敏 URL。
+func TestSendToPolicyChannelsDeliversToAllChannels(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "host-policy.json")
+	channels := []hostpolicy.Channel{
+		{Type: "wecom", WebhookURL: "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=k1"},
+		{Type: "feishu", WebhookURL: "https://open.feishu.cn/open-apis/bot/v2/hook/k2", Secret: "sec-2"},
+		{Type: "webhook", WebhookURL: "https://alerts.example.com/hook/k3"},
+	}
+	require.NoError(t, hostpolicy.Write(path, hostpolicy.Policy{
+		Version:              1,
+		FetchedAt:            time.Now().UTC(),
+		NotificationChannels: channels,
+	}))
+	msg := notification.Message{Title: "控制机不可达", Body: "连续 3 次失败"}
+
+	// 1. 全部渠道成功：3 个渠道全部收到消息，绝不在首个成功后提前返回。
+	var delivered []string
+	err := sendToPolicyChannels(context.Background(), path, msg, func(cfg notification.ChannelConfig) (notification.Sender, error) {
+		return funcSender(func(_ context.Context, m notification.Message) error {
+			require.Equal(t, msg.Title, m.Title)
+			delivered = append(delivered, string(cfg.Type))
+			return nil
+		}), nil
+	}, nil)
+	require.NoError(t, err)
+	require.Equal(t, []string{"wecom", "feishu", "webhook"}, delivered)
+
+	// 2. 部分渠道失败：仍继续发给剩余渠道，至少一个送达即返回 nil，并记录脱敏日志。
+	delivered = nil
+	var logs []string
+	err = sendToPolicyChannels(context.Background(), path, msg, func(cfg notification.ChannelConfig) (notification.Sender, error) {
+		return funcSender(func(context.Context, notification.Message) error {
+			if cfg.Type == notification.ChannelTypeFeishu {
+				return fmt.Errorf("post %s: 500", cfg.WebhookURL)
+			}
+			delivered = append(delivered, string(cfg.Type))
+			return nil
+		}), nil
+	}, func(format string, args ...any) {
+		logs = append(logs, fmt.Sprintf(format, args...))
+	})
+	require.NoError(t, err)
+	require.Equal(t, []string{"wecom", "webhook"}, delivered)
+	require.Len(t, logs, 1)
+	require.Contains(t, logs[0], "2/3")
+	require.Contains(t, logs[0], "<webhook>")
+	require.NotContains(t, logs[0], "hook/k2")
+
+	// 3. 全部渠道失败：遍历全部渠道后返回聚合错误，且脱敏 WebhookURL。
+	var attempted []string
+	err = sendToPolicyChannels(context.Background(), path, msg, func(cfg notification.ChannelConfig) (notification.Sender, error) {
+		return funcSender(func(context.Context, notification.Message) error {
+			attempted = append(attempted, string(cfg.Type))
+			return fmt.Errorf("failed %s", cfg.WebhookURL)
+		}), nil
+	}, nil)
+	require.Error(t, err)
+	require.Equal(t, []string{"wecom", "feishu", "webhook"}, attempted)
+	require.Contains(t, err.Error(), "全部渠道推送失败")
+	require.NotContains(t, err.Error(), "key=k1")
+	require.NotContains(t, err.Error(), "hook/k2")
+	require.NotContains(t, err.Error(), "hook/k3")
 }

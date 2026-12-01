@@ -9,13 +9,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/admin/internal/idgen"
+	gonanoid "github.com/matoous/go-nanoid/v2"
 	"github.com/mooyang-code/moox/modules/admin/internal/service/ssh/conn"
 	"github.com/mooyang-code/moox/modules/admin/internal/service/ssh/dao"
 	"github.com/pkg/sftp"
 
 	"trpc.group/trpc-go/trpc-go/log"
 )
+
+const sessionIDAlphabet = "0123456789abcdefghijklmnopqrstuvwxyz"
 
 // ServiceImpl SSH 服务实现
 type ServiceImpl struct {
@@ -45,7 +47,10 @@ func (s *ServiceImpl) CreateSession(ctx context.Context, hostID, clientIP, userI
 		return "", err
 	}
 
-	sessionID := idgen.GenerateID(16)
+	sessionID, err := gonanoid.Generate(sessionIDAlphabet, 16)
+	if err != nil {
+		return "", fmt.Errorf("生成会话 ID 失败: %w", err)
+	}
 	sshConn := &conn.SSHConn{
 		Target:    target,
 		HostKeys:  s.hosts,
