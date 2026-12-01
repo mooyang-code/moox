@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
-	"github.com/mooyang-code/moox/packages/cnstock"
 	"github.com/mooyang-code/moox/packages/events"
+	"github.com/mooyang-code/moox/packages/stockquote"
 )
 
 // 股票的三个市场都用腾讯实时快照第 40 个字段判定（A 股、美股：S 停牌，D、C 退市；港股：非空即停牌）。
@@ -19,11 +19,11 @@ const (
 	MarketUS = "us"
 )
 
-// tencentSnapshot 是 cnstock.TencentClient 用到的三个方法，便于测试替换。
+// tencentSnapshot 是 stockquote.TencentClient 用到的三个方法，便于测试替换。
 type tencentSnapshot interface {
-	Snapshot(context.Context, []string) (map[string]cnstock.Quote, error)
-	SnapshotHK(context.Context, []string) (map[string]cnstock.Quote, error)
-	StatusUS(context.Context, []string) (map[string]cnstock.Quote, error)
+	Snapshot(context.Context, []string) (map[string]stockquote.Quote, error)
+	SnapshotHK(context.Context, []string) (map[string]stockquote.Quote, error)
+	StatusUS(context.Context, []string) (map[string]stockquote.Quote, error)
 }
 
 // TencentSource 按腾讯快照判定股票的交易状态。每批 60 只单独请求：某一批失败只丢这一批（保留原值），不影响其他批。
@@ -35,9 +35,9 @@ type TencentSource struct {
 func (s TencentSource) Check(ctx context.Context, subjects []string) (map[string]string, error) {
 	out := make(map[string]string, len(subjects))
 	var failures error
-	for start := 0; start < len(subjects); start += cnstock.TencentBatchLimit {
-		batch := subjects[start:min(start+cnstock.TencentBatchLimit, len(subjects))]
-		var quotes map[string]cnstock.Quote
+	for start := 0; start < len(subjects); start += stockquote.TencentBatchLimit {
+		batch := subjects[start:min(start+stockquote.TencentBatchLimit, len(subjects))]
+		var quotes map[string]stockquote.Quote
 		var err error
 		switch s.Market {
 		case MarketCN:

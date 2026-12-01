@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
+	cloudtencent "github.com/mooyang-code/moox/modules/cli/internal/tencentcloud"
 	"github.com/mooyang-code/moox/modules/cli/internal/tencenthost"
-	cloudtencent "github.com/mooyang-code/moox/packages/cloudprovider/tencent"
 	"github.com/spf13/cobra"
 )
 

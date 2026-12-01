@@ -19,7 +19,7 @@ import (
 
 	"github.com/mooyang-code/moox/modules/collector/internal/httpclient"
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
-	"github.com/mooyang-code/moox/packages/cnstock"
+	"github.com/mooyang-code/moox/packages/stockquote"
 )
 
 const (
@@ -211,7 +211,7 @@ func (c *Client) get(ctx context.Context, pathAndQuery string) ([]byte, error) {
 		finish(nil, err)
 		return nil, err
 	}
-	httpReq.Header.Set("User-Agent", cnstock.BrowserUserAgent)
+	httpReq.Header.Set("User-Agent", stockquote.BrowserUserAgent)
 	httpReq.Header.Set("Accept", "*/*")
 	httpReq.Header.Set("Referer", "https://quote.eastmoney.com/")
 	resp, err := c.cfg.HTTPClient.Do(httpReq)

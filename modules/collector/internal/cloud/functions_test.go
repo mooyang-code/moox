@@ -12,7 +12,7 @@ import (
 
 	"github.com/mooyang-code/moox/modules/collector/internal/cloud/tencentscf"
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
-	"github.com/mooyang-code/moox/packages/cloudprovider/tencent"
+	"github.com/mooyang-code/moox/packages/tencentenv"
 	"github.com/stretchr/testify/require"
 	tcerrors "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/errors"
 )
@@ -614,11 +614,11 @@ func TestApplyCLSSkipsInjectionThatWouldOverflowTheEnvironmentLimit(t *testing.T
 	require.Equal(t, strings.Repeat("v", 40), environment["MOOX_CLS_ENABLED"])
 	require.Equal(t, s.credential, recorder.credential)
 
-	full := map[string]string{"MOOX_SPACE_ID": "crypto", "FILLER": strings.Repeat("x", tencent.SCFEnvironmentLimitBytes-150)}
+	full := map[string]string{"MOOX_SPACE_ID": "crypto", "FILLER": strings.Repeat("x", tencentenv.SCFEnvironmentLimitBytes-150)}
 	functions.applyCLS(ctx, s, "fn", full)
 	require.Len(t, full, 2)
 	require.NotContains(t, full, "MOOX_CLS_ENABLED")
-	require.NoError(t, tencent.ValidateSCFEnvironment(full), "原环境保持合法")
+	require.NoError(t, tencentenv.ValidateSCFEnvironment(full), "原环境保持合法")
 
 	untouched := map[string]string{}
 	(&TencentFunctions{}).applyCLS(ctx, s, "fn", untouched)

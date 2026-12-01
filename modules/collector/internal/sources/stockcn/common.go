@@ -8,13 +8,13 @@ import (
 
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
 	"github.com/mooyang-code/moox/modules/collector/internal/markets"
-	"github.com/mooyang-code/moox/packages/cnstock"
+	"github.com/mooyang-code/moox/packages/stockquote"
 )
 
 var shanghaiLocation = mustLoadLocation("Asia/Shanghai")
 
 func SubjectID(code string) (string, error) {
-	subjectID, err := cnstock.InstrumentID(code)
+	subjectID, err := stockquote.InstrumentID(code)
 	if err != nil {
 		return "", fmt.Errorf("%w: %v", marketdata.ErrUnsupportedSymbol, err)
 	}
@@ -22,7 +22,7 @@ func SubjectID(code string) (string, error) {
 }
 
 func ProviderSymbol(subjectID string) (string, error) {
-	symbol, err := cnstock.TencentSymbol(subjectID)
+	symbol, err := stockquote.TencentSymbol(subjectID)
 	if err != nil {
 		return "", fmt.Errorf("%w: %v", marketdata.ErrUnsupportedSymbol, err)
 	}
@@ -30,7 +30,7 @@ func ProviderSymbol(subjectID string) (string, error) {
 }
 
 func DecodeProviderSymbol(symbol string) (string, error) {
-	subjectID, err := cnstock.FromTencentSymbol(symbol)
+	subjectID, err := stockquote.FromTencentSymbol(symbol)
 	if err != nil {
 		return "", fmt.Errorf("%w: %v", marketdata.ErrUnsupportedSymbol, err)
 	}
@@ -49,11 +49,11 @@ func SubjectIDWithExchange(code, exchange string) (string, error) {
 }
 
 func EastMoneySecID(subjectID string) (string, error) {
-	code, exchange, err := cnstock.SplitInstrumentID(subjectID)
+	code, exchange, err := stockquote.SplitInstrumentID(subjectID)
 	if err != nil {
 		return "", fmt.Errorf("%w: %v", marketdata.ErrUnsupportedSymbol, err)
 	}
-	if exchange == cnstock.ExchangeShanghai {
+	if exchange == stockquote.ExchangeShanghai {
 		return "1." + code, nil
 	}
 	return "0." + code, nil

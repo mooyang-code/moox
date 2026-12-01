@@ -9,7 +9,7 @@ import (
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange/stockfeed"
 	"github.com/mooyang-code/moox/modules/trade/internal/execution"
-	"github.com/mooyang-code/moox/packages/cnstock"
+	"github.com/mooyang-code/moox/packages/stockquote"
 	"github.com/stretchr/testify/require"
 )
 
@@ -83,9 +83,9 @@ func (c catalog) Descriptor(name exchange.Exchange) (execution.ExchangeDescripto
 func TestListInstrumentsUsesLotSizeFromSnapshot(t *testing.T) {
 	now := hkt("2026-11-17 08:30:00")
 	var asked []string
-	quotes := func(_ context.Context, ids []string) (map[string]cnstock.Quote, error) {
+	quotes := func(_ context.Context, ids []string) (map[string]stockquote.Quote, error) {
 		asked = ids
-		return map[string]cnstock.Quote{
+		return map[string]stockquote.Quote{
 			"00700.XHKG": {InstrumentID: "00700.XHKG", Last: "376.000", LotSize: 100},
 			"00005.XHKG": {InstrumentID: "00005.XHKG", Last: "138.500", LotSize: 400},
 			"09988.XHKG": {InstrumentID: "09988.XHKG", Last: "85.450"}, // 没有每手股数
@@ -131,8 +131,8 @@ func TestListInstrumentsUsesLotSizeFromSnapshot(t *testing.T) {
 // 一只都取不到每手股数时刷新失败，沿用已有列表；成分接口失败同样不替换。
 func TestListInstrumentsFailsWithoutAnyLotSize(t *testing.T) {
 	market := NewMarketFrom(
-		func(context.Context, []string) (map[string]cnstock.Quote, error) {
-			return map[string]cnstock.Quote{}, nil
+		func(context.Context, []string) (map[string]stockquote.Quote, error) {
+			return map[string]stockquote.Quote{}, nil
 		},
 		func(context.Context) ([]string, error) { return []string{"00700.XHKG"}, nil }, nil)
 	require.ErrorContains(t, market.RefreshList(context.Background()), "没有一只标的取得到每手股数")
@@ -140,8 +140,8 @@ func TestListInstrumentsFailsWithoutAnyLotSize(t *testing.T) {
 	require.ErrorIs(t, err, stockfeed.ErrListPending)
 	require.ErrorContains(t, err, "港股标的列表还没有加载完")
 
-	failing := NewMarketFrom(nil, func(context.Context) ([]string, error) { return nil, cnstock.ErrTimeout }, nil)
-	require.True(t, errors.Is(failing.RefreshList(context.Background()), cnstock.ErrTimeout))
+	failing := NewMarketFrom(nil, func(context.Context) ([]string, error) { return nil, stockquote.ErrTimeout }, nil)
+	require.True(t, errors.Is(failing.RefreshList(context.Background()), stockquote.ErrTimeout))
 }
 
 func TestMarketIsHKEXWithFilledBook(t *testing.T) {
@@ -159,16 +159,16 @@ func TestQuoteTimeIsFetchTimeNotLastTrade(t *testing.T) {
 	require.NoError(t, err)
 	exchanges := catalog{exchange.ExchangeHKEX: {Exchange: exchange.ExchangeHKEX, Session: session}}
 	var now time.Time
-	quotes := func(_ context.Context, ids []string) (map[string]cnstock.Quote, error) {
-		result := map[string]cnstock.Quote{}
+	quotes := func(_ context.Context, ids []string) (map[string]stockquote.Quote, error) {
+		result := map[string]stockquote.Quote{}
 		for _, id := range ids {
 			switch id {
 			case "00027.XHKG":
 				// 最后一笔成交在 5 分钟前，盘口字段等于现价。
-				result[id] = cnstock.Quote{InstrumentID: id, Last: "33.660", PrevClose: "33.440", Bid: "33.660", Ask: "33.660",
+				result[id] = stockquote.Quote{InstrumentID: id, Last: "33.660", PrevClose: "33.440", Bid: "33.660", Ask: "33.660",
 					Time: now.Add(-5 * time.Minute)}
 			case "00204.XHKG":
-				result[id] = cnstock.Quote{InstrumentID: id, Last: "0.320", PrevClose: "0.320", Time: now.Add(-48 * time.Hour), Halted: true}
+				result[id] = stockquote.Quote{InstrumentID: id, Last: "0.320", PrevClose: "0.320", Time: now.Add(-48 * time.Hour), Halted: true}
 			}
 		}
 		return result, nil

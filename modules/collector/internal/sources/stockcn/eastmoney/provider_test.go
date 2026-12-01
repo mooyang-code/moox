@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
-	"github.com/mooyang-code/moox/packages/cnstock"
+	"github.com/mooyang-code/moox/packages/stockquote"
 	"github.com/stretchr/testify/require"
 )
 
@@ -179,7 +179,7 @@ func TestFetchKlines1dDropsTheUnfinishedDay(t *testing.T) {
 func TestFetchInstrumentSnapshotPaginatesSuccessfullyAndCountsExchanges(t *testing.T) {
 	client := newFixtureClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		require.Equal(t, "/api/qt/clist/get", r.URL.Path)
-		require.Equal(t, cnstock.EastMoneyAllAShareFilter, r.URL.Query().Get("fs"))
+		require.Equal(t, stockquote.EastMoneyAllAShareFilter, r.URL.Query().Get("fs"))
 		switch r.URL.Query().Get("pn") {
 		case "1":
 			_, _ = w.Write([]byte(`{

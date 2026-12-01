@@ -9,7 +9,7 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/marketfetch"
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
 	pb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
-	"github.com/mooyang-code/moox/packages/cloudprovider/tencent"
+	"github.com/mooyang-code/moox/packages/tencentenv"
 )
 
 // CloudDeps 是云账号、代码包、云函数相关方法用到的能力（Collector 直接调腾讯云，见 internal/cloud）。
@@ -120,8 +120,8 @@ func (s *Service) DeleteCloudAccount(ctx context.Context, req *pb.DeleteCloudAcc
 
 // ListCloudRegions 返回腾讯云函数可用的地域。
 func (s *Service) ListCloudRegions(context.Context, *pb.ListCloudRegionsReq) (*pb.ListCloudRegionsRsp, error) {
-	regions := make([]*pb.CloudRegion, 0, len(tencent.SCFRegions()))
-	for _, region := range tencent.SCFRegions() {
+	regions := make([]*pb.CloudRegion, 0, len(tencentenv.SCFRegions()))
+	for _, region := range tencentenv.SCFRegions() {
 		regions = append(regions, &pb.CloudRegion{Code: region.Code, Name: region.Name, Tag: region.Tag, MaxInstances: 128, MaxNamespacesPerRegion: 32, MaxFunctionsPerNamespace: 1024})
 	}
 	return &pb.ListCloudRegionsRsp{RetInfo: retOK(), Regions: regions}, nil

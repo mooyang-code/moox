@@ -9,7 +9,7 @@ import (
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange/stockfeed"
-	"github.com/mooyang-code/moox/packages/cnstock"
+	"github.com/mooyang-code/moox/packages/stockquote"
 )
 
 // SettlementAsset 是 A 股的计价和结算资产。
@@ -22,12 +22,12 @@ var (
 )
 
 // stockList 读完整的 A 股标的列表（东方财富）。
-type stockList func(context.Context) ([]cnstock.Stock, error)
+type stockList func(context.Context) ([]stockquote.Stock, error)
 
 // NewMarket 用腾讯快照和东方财富列表构造 A 股公共行情；client 为空时用各自的默认超时。
 func NewMarket(client *http.Client, seed stockfeed.Seed) *stockfeed.Market {
-	tencent := cnstock.TencentClient{HTTPClient: client}
-	return newMarket(tencent.Snapshot, func(ctx context.Context) ([]cnstock.Stock, error) { return cnstock.ListAllStocks(ctx, client) }, seed)
+	tencent := stockquote.TencentClient{HTTPClient: client}
+	return newMarket(tencent.Snapshot, func(ctx context.Context) ([]stockquote.Stock, error) { return stockquote.ListAllStocks(ctx, client) }, seed)
 }
 
 func newMarket(quotes stockfeed.QuoteSource, list stockList, seed stockfeed.Seed) *stockfeed.Market {
@@ -58,11 +58,11 @@ func newMarket(quotes stockfeed.QuoteSource, list stockList, seed stockfeed.Seed
 // 价格步长 0.01 元；价格笼子的比例部分是基准价 ±2%，“10 个最小价位”在场所规则里（exchange.ExchangeRule.PriceCageTicks）。
 // 停牌不写进标的状态（停牌持仓仍要算进组合），只在报价上标记。
 func stockInstrument(instrumentID string, at time.Time) (exchange.Instrument, error) {
-	board, err := cnstock.BoardOf(instrumentID)
+	board, err := stockquote.BoardOf(instrumentID)
 	if err != nil {
 		return exchange.Instrument{}, err
 	}
-	lot := cnstock.LotRuleFor(board)
+	lot := stockquote.LotRuleFor(board)
 	return exchange.Instrument{
 		Exchange: exchange.ExchangeAShare, MarketType: exchange.MarketTypeEquity,
 		ExchangeSymbol: instrumentID, InstrumentID: instrumentID,

@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -457,6 +458,7 @@ type planHarness struct {
 	symbols   *planSymbolsStub
 	tasks     *planTasksStub
 	now       time.Time
+	cloudNow  atomic.Int64
 }
 
 func newPlanHarness(t *testing.T, subjectCount int) *planHarness {
@@ -464,7 +466,8 @@ func newPlanHarness(t *testing.T, subjectCount int) *planHarness {
 		t: t, store: &memPlanStore{}, registrar: &fakeRegistrar{}, activity: &fakeActivity{}, lateness: &fakeLateness{},
 		symbols: &planSymbolsStub{}, now: time.Date(2026, 10, 12, 8, 30, 20, 0, time.UTC), scf: cloudtest.NewSCF(),
 	}
-	h.cloud = newTestCloud(t, h.scf, func() time.Time { return h.now })
+	h.cloudNow.Store(h.now.UnixNano())
+	h.cloud = newTestCloud(t, h.scf, func() time.Time { return time.Unix(0, h.cloudNow.Load()).UTC() })
 	h.registrar.clock = func() time.Time { return h.now }
 	h.setSubjects(subjectCount)
 	h.tasks = &planTasksStub{tasks: []domain.CollectionTask{{
@@ -496,9 +499,16 @@ func (h *planHarness) buildReconciler() *PlanReconciler {
 			BaseEnvironment: map[string]string{"MOOX_SPACE_ID": "crypto"}},
 		Groups: &GroupBuilder{Tasks: h.tasks, Symbols: h.symbols},
 		Store:  h.store, Storage: h.registrar, Cloud: h.cloud, Entry: testSCFEntryEnvironment, Lateness: h.lateness, Activity: h.activity,
-		Now:       func() time.Time { return h.now },
+		Now: func() time.Time {
+			h.cloudNow.Store(h.now.UnixNano())
+			return h.now
+		},
 		opWaitMax: 5 * time.Second,
-		sleep:     func(_ context.Context, d time.Duration) error { h.now = h.now.Add(d); return nil },
+		sleep: func(_ context.Context, d time.Duration) error {
+			h.now = h.now.Add(d)
+			h.cloudNow.Store(h.now.UnixNano())
+			return nil
+		},
 	}
 }
 

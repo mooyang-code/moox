@@ -13,8 +13,8 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
 	"github.com/mooyang-code/moox/modules/collector/internal/model"
 	storagepb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
-	"github.com/mooyang-code/moox/packages/cloudprovider/tencent"
 	"github.com/mooyang-code/moox/packages/gatewayclient"
+	"github.com/mooyang-code/moox/packages/tencentenv"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -36,24 +36,16 @@ type Handler struct {
 	PlanPeriodValid func(market PlanMarket, frequency string, period time.Time) bool
 	Reporter        ItemReporter
 	CLSReserve      time.Duration
-	MetricsReporter MetricsReporter
 }
 
 // PipelineFactory 装一条 K 线流水线。来源按路由分配的（市场，品种）按 frequency 取路由的候选链，不看 provider、limits；
 // 其余的用 provider 指定的那一个数据源（source_id 取行情源目录里登记的），limits 非空时按它设置数据源限流与熔断阈值。
 type PipelineFactory func(storage Storage, marketID string, instrumentType marketdata.InstrumentType, frequency, provider string, limits *FeedLimits) (*KlinePipeline, error)
 
-// MetricsReporter is the common one-shot observability sink used by long-lived
-// Collector and short-lived SCF runtimes. It is intentionally optional: market
-// writes must not fail just because the monitoring bus is unavailable.
-type MetricsReporter interface {
-	Handle(context.Context) error
-}
-
 const (
 	defaultStorageTimeout      = 5 * time.Second
 	instrumentNamesReadTimeout = 250 * time.Millisecond
-	metricsResponseReserve     = 750 * time.Millisecond
+	minCLSResponseReserve      = 750 * time.Millisecond
 )
 
 func NewHandler() *Handler { return &Handler{} }
@@ -147,7 +139,7 @@ func (h *Handler) handleWithFunctionName(ctx context.Context, event model.CloudF
 	}
 	defer closeGateway()
 	ctx = gatewayclient.WithCallMetadata(ctx, gatewayclient.CallMetadata{SpaceID: req.SpaceID, TraceID: req.RequestID})
-	defer h.reportMetrics(ctx)
+	defer h.flushCLS(ctx)
 	return invocationHandler.handleRequest(ctx, req)
 }
 
@@ -213,18 +205,16 @@ func (h *Handler) handleRequest(ctx context.Context, req Request) (*model.Respon
 	return &model.Response{Success: status == "succeeded" || status == "partial_failed", Message: status, Data: payload, RequestID: req.RequestID, Timestamp: time.Now().UTC()}, nil
 }
 
-// reportMetrics 在调用结束前发出两类观测数据：CLS 失败明细与指标。两者共享同一个上报预算（CLSReserve，至少 750ms，
-// 且不超过距函数截止时间的剩余时间），CLS 先占约六成、指标用剩下的，所以慢上报不会吃掉函数返回需要的时间。
-func (h *Handler) reportMetrics(parent context.Context) {
-	if h == nil || (h.Reporter == nil && h.MetricsReporter == nil) {
+// flushCLS 在调用结束前把本次调用积累的失败明细与批次摘要发往 CLS。
+// 预算为 CLSReserve（至少 750ms），且不超过“函数截止时间减返回余量”，所以慢上报不会吃掉函数返回需要的时间。
+func (h *Handler) flushCLS(parent context.Context) {
+	if h == nil || h.Reporter == nil {
 		return
 	}
 	reserve := h.CLSReserve
-	if reserve < metricsResponseReserve {
-		reserve = metricsResponseReserve
+	if reserve < minCLSResponseReserve {
+		reserve = minCLSResponseReserve
 	}
-	// 两类上报共用同一个绝对截止时间：不超过预算，也不超过“函数截止时间减返回余量”——
-	// 慢上报不能把已经成功写入的调用拖到平台超时。余量不足就直接跳过上报。
 	end := time.Now().Add(reserve)
 	if deadline, ok := parent.Deadline(); ok {
 		if latest := deadline.Add(-reportReturnMargin); latest.Before(end) {
@@ -235,26 +225,7 @@ func (h *Handler) reportMetrics(parent context.Context) {
 	if total <= 0 {
 		return
 	}
-	if h.Reporter != nil {
-		share := total
-		if h.MetricsReporter != nil {
-			share = total * 3 / 5
-		}
-		h.flushReports(parent, min(share, clsFlushTimeout))
-	}
-	if h.MetricsReporter == nil {
-		return
-	}
-	timeout := time.Duration(envInt("MOOX_METRICS_REPORT_TIMEOUT_MS", int(reserve/time.Millisecond))) * time.Millisecond
-	timeout = min(timeout, time.Until(end))
-	if timeout <= 0 {
-		return
-	}
-	ctx, cancel := context.WithTimeout(parent, timeout)
-	defer cancel()
-	if err := h.MetricsReporter.Handle(ctx); err != nil {
-		log.WarnContextf(parent, "market_fetch_metrics_report_failed: %v", err)
-	}
+	h.flushReports(parent, min(total, clsFlushTimeout))
 }
 
 // flushReports 把本次调用积累的失败明细与批次摘要一次性发往 CLS：同步、有界（budget），失败只记日志，不影响采集结果。
@@ -352,20 +323,20 @@ func (s *reservedDeadlineStorage) storageContext() (context.Context, context.Can
 	return context.WithDeadline(parent, deadline)
 }
 
-// storageCommitReserve 给 Storage 写入保留完整的配置超时，再加上上报（CLS 与指标）的预算：
+// storageCommitReserve 给 Storage 写入保留完整的配置超时，再加上 CLS 上报的预算：
 // Storage 经 SCF -> 网关 -> Storage Primary，不能与上报共用一个超时。
 func storageCommitReserve(storage, cls time.Duration) time.Duration {
 	if storage <= 0 {
 		storage = defaultStorageTimeout
 	}
-	if cls < metricsResponseReserve {
-		cls = metricsResponseReserve
+	if cls < minCLSResponseReserve {
+		cls = minCLSResponseReserve
 	}
 	return storage + cls
 }
 
 func executionContext(parent context.Context) (context.Context, context.CancelFunc) {
-	seconds := envInt("MOOX_FETCH_TIMEOUT_SECONDS", tencent.CollectorTimerTimeoutSeconds)
+	seconds := envInt("MOOX_FETCH_TIMEOUT_SECONDS", tencentenv.CollectorTimerTimeoutSeconds)
 	budget := time.Duration(seconds) * time.Second
 	if deadline, ok := parent.Deadline(); ok {
 		remaining := time.Until(deadline)
