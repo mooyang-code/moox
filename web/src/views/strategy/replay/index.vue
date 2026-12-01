@@ -138,7 +138,7 @@
                 <span>平均持仓数</span><strong>{{ metrics.average_holdings.toFixed(2) }}</strong>
               </div>
               <div class="metric">
-                <span>周期（ok / 跳过）</span><strong>{{ metrics.ok_bars }} / {{ metrics.skipped_bars }}</strong>
+                <span>周期（正常 / 跳过）</span><strong>{{ metrics.ok_bars }} / {{ metrics.skipped_bars }}</strong>
               </div>
               <div class="metric">
                 <span>总手续费</span><strong>{{ pct(metrics.total_fee / (metrics.initial_equity || 1)) }}</strong>

@@ -236,6 +236,8 @@ function changeList(key: string | number) {
 }
 
 function onRowClick(record: ComboRow, event: Event) {
+  // 选中文字（复制组合编号）时不当作点击
+  if (window.getSelection()?.toString()) return;
   if ((event.target as HTMLElement).closest(".arco-link, a, button")) return;
   // 详情地址带着当前环境：没有成员的实盘组合在测试账户、实盘账户两个菜单都列出，详情按进来的菜单显示环境
   void router.push(logicalDetailPath(env.value, record.key));
