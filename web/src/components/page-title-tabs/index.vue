@@ -1,5 +1,5 @@
 <template>
-  <div class="page-title-tabs" role="tablist" :aria-label="props.ariaLabel">
+  <div class="page-title-tabs" :class="{ 'is-small': props.size === 'small' }" role="tablist" :aria-label="props.ariaLabel">
     <button
       v-for="item in props.items"
       :key="item.key"
@@ -26,9 +26,12 @@ const props = withDefaults(
     modelValue: string;
     items: readonly PageTitleTab[];
     ariaLabel?: string;
+    /** medium：页面标题页签；small：弹窗、抽屉、面板里的页签，字号更小。 */
+    size?: "medium" | "small";
   }>(),
   {
-    ariaLabel: "页面视图"
+    ariaLabel: "页面视图",
+    size: "medium"
   }
 );
 
@@ -83,5 +86,21 @@ function selectTab(key: string) {
   background: rgb(var(--primary-6));
   border-radius: 3px;
   content: "";
+}
+
+/* 弹窗、抽屉、面板里用：同样的灰字、选中黑字加主色下划线，只是字号和间距小一档 */
+.page-title-tabs.is-small {
+  gap: var(--moox-space-5);
+  min-height: 0;
+}
+
+.is-small .page-title-tab {
+  font-size: 15px;
+  line-height: 22px;
+}
+
+.is-small .page-title-tab.active::after {
+  height: 2px;
+  border-radius: 2px;
 }
 </style>

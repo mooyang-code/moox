@@ -32,8 +32,6 @@ const stubs = {
       '<select :value="modelValue" @change="$emit(\'update:modelValue\', $event.target.value)"><option value="" /><slot /></select>'
   },
   "a-option": { props: ["value"], template: '<option :value="value"><slot /></option>' },
-  "a-tabs": true,
-  "a-tab-pane": true,
   "a-space": true,
   "a-tag": true,
   ResultItems: true,
@@ -108,8 +106,6 @@ describe("strategy trial panel", () => {
     });
     const shown = {
       ...stubs,
-      "a-tabs": { template: "<div><slot /></div>" },
-      "a-tab-pane": { template: "<div><slot /></div>" },
       "a-tag": { template: "<span><slot /></span>" },
       "a-space": { template: "<div><slot /></div>" }
     };
