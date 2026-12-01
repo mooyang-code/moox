@@ -17,8 +17,9 @@
       <a-alert v-if="pollFailures >= 3" type="warning" show-icon class="top-alert"
         >后台暂时无法访问，页面上的回放状态可能不是最新；恢复后会自动刷新。</a-alert
       >
-      <a-grid :cols="{ xs: 1, md: 3 }" :col-gap="20" :row-gap="16">
-        <a-grid-item>
+      <!-- 左侧回放记录固定窄列、单独滚动，右侧详情占满剩余宽度 -->
+      <div class="replay-layout">
+        <aside class="replay-side">
           <a-alert v-if="errors.list" type="error" show-icon class="top-alert"
             >{{ errors.list }}<template #action><a-button size="small" @click="loadReplays">重试</a-button></template></a-alert
           >
@@ -34,8 +35,8 @@
             @page-change="changeReplayPage"
             @create="openCreate"
           />
-        </a-grid-item>
-        <a-grid-item :span="{ xs: 1, md: 2 }">
+        </aside>
+        <section class="replay-main">
           <a-alert v-if="errors.detail" type="error" show-icon class="top-alert"
             >{{ errors.detail
             }}<template #action
@@ -294,8 +295,8 @@
               </template>
             </a-table>
           </template>
-        </a-grid-item>
-      </a-grid>
+        </section>
+      </div>
       <!-- form 是页面持有的 reactive 草稿：只单向传入，子组件就地修改字段，不整体替换（const 不能被 v-model 赋值）。 -->
       <ReplayCreateDrawer
         :model-value="form"
@@ -1047,6 +1048,21 @@ onBeforeUnmount(() => {
   color: var(--color-text-3);
   font-size: 12px;
 }
+.replay-layout {
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr);
+  align-items: start;
+  gap: 20px;
+}
+.replay-side {
+  position: sticky;
+  top: 0;
+  max-height: calc(100vh - 200px);
+  overflow-y: auto;
+}
+.replay-main {
+  min-width: 0;
+}
 .top-alert {
   margin-bottom: var(--moox-space-2);
 }
@@ -1166,6 +1182,13 @@ onBeforeUnmount(() => {
   font-size: 12px;
 }
 @media (max-width: 900px) {
+  .replay-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .replay-side {
+    position: static;
+    max-height: none;
+  }
   .metrics {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
