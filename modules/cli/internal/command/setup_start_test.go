@@ -20,6 +20,7 @@ import (
 	"github.com/mooyang-code/moox/packages/gatewayclient"
 	"github.com/mooyang-code/moox/packages/storagepolicy"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 )
 
@@ -77,11 +78,11 @@ func (f *fakeStartClient) ConfirmInstance(_ context.Context, _, instanceID strin
 func (f *fakeStartClient) HistorySeeds(context.Context, string) ([]*collectorpb.HistorySeed, error) {
 	seeds := make([]*collectorpb.HistorySeed, len(f.seeds))
 	for i, seed := range f.seeds {
-		cloned := *seed
+		cloned := proto.Clone(seed).(*collectorpb.HistorySeed)
 		if f.seedRuns > 0 {
 			cloned.Status = "running"
 		}
-		seeds[i] = &cloned
+		seeds[i] = cloned
 	}
 	if f.seedRuns > 0 {
 		f.seedRuns--

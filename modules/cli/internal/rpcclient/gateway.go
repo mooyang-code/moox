@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/mooyang-code/moox/packages/commonpb"
 	"github.com/mooyang-code/moox/packages/gatewayclient"
@@ -32,10 +33,11 @@ type RetError struct {
 }
 
 func (e *RetError) Error() string {
-	if e.Msg == "" {
+	msg := strings.TrimSpace(e.Msg)
+	if msg == "" {
 		return fmt.Sprintf("%s: %s (code %d)", e.Method, e.Code.String(), e.Code)
 	}
-	return fmt.Sprintf("%s: %s (code %d)", e.Method, e.Msg, e.Code)
+	return fmt.Sprintf("%s: %s (code %d)", e.Method, msg, e.Code)
 }
 
 // HasRetCode 判断 err（含包装链）是否为指定业务错误码的 RetError。
@@ -48,6 +50,9 @@ func HasRetCode(err error, code commonpb.ErrorCode) bool {
 func InvokeChecked(ctx context.Context, gw gatewayclient.Invoker, service, method string, req proto.Message, rsp ProtoResponse) error {
 	if gw == nil {
 		return fmt.Errorf("%s requires the operator's SSH gateway client", service)
+	}
+	if rsp == nil || !rsp.ProtoReflect().IsValid() {
+		return fmt.Errorf("%s: response message is nil", method)
 	}
 	if err := gw.Invoke(ctx, service, method, req, rsp); err != nil {
 		return fmt.Errorf("%s: %w", method, err)
