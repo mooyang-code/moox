@@ -61,14 +61,11 @@ func (s *FeishuSender) Send(ctx context.Context, message Message) error {
 	}
 	request := struct {
 		// 启用签名校验时带上秒级时间戳与签名；飞书要求时间戳与当前时间相差不超过 1 小时。
-		Timestamp string `json:"timestamp,omitempty"`
-		Sign      string `json:"sign,omitempty"`
-		MsgType   string `json:"msg_type"`
-		Content   struct {
-			Text string `json:"text"`
-		} `json:"content"`
-	}{MsgType: "text"}
-	request.Content.Text = renderText(message)
+		Timestamp string     `json:"timestamp,omitempty"`
+		Sign      string     `json:"sign,omitempty"`
+		MsgType   string     `json:"msg_type"`
+		Card      feishuCard `json:"card"`
+	}{MsgType: "interactive", Card: renderFeishuCard(message)}
 	if s.secret != "" {
 		request.Timestamp = strconv.FormatInt(s.now().Unix(), 10)
 		request.Sign = feishuSign(request.Timestamp, s.secret)
@@ -123,19 +120,46 @@ func feishuSign(timestamp, secret string) string {
 	return base64.StdEncoding.EncodeToString(mac.Sum(nil))
 }
 
-func renderText(message Message) string {
-	text := "[" + localizedSeverity(message.Severity) + "]"
-	if message.HideSeverity {
-		text = ""
+// feishuCard 是飞书消息卡片（卡片 JSON 1.0）。纯文本消息不能着色，所以改发卡片：标题栏用模板色区分状态，
+// 正文用 plain_text，不会把告警原因里的 *、_ 等字符当成 markdown 解析。
+type feishuCard struct {
+	Config struct {
+		WideScreenMode bool `json:"wide_screen_mode"`
+	} `json:"config"`
+	Header   feishuCardHeader `json:"header"`
+	Elements []feishuCardDiv  `json:"elements"`
+}
+
+type feishuCardHeader struct {
+	Title    feishuCardText `json:"title"`
+	Template string         `json:"template,omitempty"`
+}
+
+type feishuCardDiv struct {
+	Tag  string         `json:"tag"`
+	Text feishuCardText `json:"text"`
+}
+
+type feishuCardText struct {
+	Tag     string `json:"tag"`
+	Content string `json:"content"`
+}
+
+// renderFeishuCard 的标题栏是“[级别] 标题”，模板色已恢复绿、严重红、警告黄，其余用默认色；正文依次是正文、标签和告警标识。
+func renderFeishuCard(message Message) feishuCard {
+	title := message.Title
+	if !message.HideSeverity {
+		title = strings.TrimSpace("[" + localizedSeverity(message.Severity) + "] " + message.Title)
 	}
-	if message.Title != "" {
-		if text != "" {
-			text += " "
-		}
-		text += message.Title
+	if title == "" {
+		title = "MooX"
 	}
+	var card feishuCard
+	card.Config.WideScreenMode = true
+	card.Header = feishuCardHeader{Title: feishuCardText{Tag: "plain_text", Content: title}, Template: feishuTemplate(messageTone(message))}
+	var lines []string
 	if message.Body != "" {
-		text += "\n" + message.Body
+		lines = append(lines, message.Body)
 	}
 	if len(message.Labels) > 0 {
 		keys := make([]string, 0, len(message.Labels))
@@ -147,10 +171,27 @@ func renderText(message Message) string {
 		for _, key := range keys {
 			labels = append(labels, key+"="+message.Labels[key])
 		}
-		text += "\n" + strings.Join(labels, ", ")
+		lines = append(lines, strings.Join(labels, ", "))
 	}
 	if message.Key != "" {
-		text += "\n告警标识: " + message.Key
+		lines = append(lines, "告警标识: "+message.Key)
 	}
-	return text
+	card.Elements = []feishuCardDiv{}
+	if len(lines) > 0 {
+		card.Elements = append(card.Elements, feishuCardDiv{Tag: "div", Text: feishuCardText{Tag: "plain_text", Content: strings.Join(lines, "\n")}})
+	}
+	return card
+}
+
+func feishuTemplate(t tone) string {
+	switch t {
+	case toneResolved:
+		return "green"
+	case toneCritical:
+		return "red"
+	case toneWarning:
+		return "yellow"
+	default:
+		return ""
+	}
 }

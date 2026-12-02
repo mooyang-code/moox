@@ -124,9 +124,17 @@ func dingTalkTitle(message Message) string {
 
 // renderDingTalkMarkdown 排版与企业微信一致。钉钉的 markdown 里单个换行不换行，行与行之间用空行隔开。
 func renderDingTalkMarkdown(message Message) string {
-	lines := []string{"**" + dingTalkTitle(message) + "**"}
+	color := dingTalkColor(messageTone(message))
+	heading := dingTalkKeyword
+	if !message.HideSeverity {
+		heading += " " + color("["+localizedSeverity(message.Severity)+"]")
+	}
+	if message.Title != "" {
+		heading += " " + message.Title
+	}
+	lines := []string{"**" + heading + "**"}
 	if message.Body != "" {
-		lines = append(lines, strings.Split(message.Body, "\n")...)
+		lines = append(lines, strings.Split(colorStatus(message.Body, color), "\n")...)
 	}
 	keys := make([]string, 0, len(message.Labels))
 	for key := range message.Labels {
@@ -140,6 +148,25 @@ func renderDingTalkMarkdown(message Message) string {
 		lines = append(lines, "告警标识："+message.Key)
 	}
 	return strings.Join(lines, "\n\n")
+}
+
+// dingTalkColor 返回钉钉 markdown 的着色函数：已恢复绿、严重红、警告黄。只用于正文，markdown.title 是通知预览用的纯文本。
+func dingTalkColor(t tone) func(string) string {
+	code := ""
+	switch t {
+	case toneResolved:
+		code = "#52C41A"
+	case toneCritical:
+		code = "#F5222D"
+	case toneWarning:
+		code = "#FAAD14"
+	}
+	return func(text string) string {
+		if code == "" {
+			return text
+		}
+		return "<font color=" + code + ">" + text + "</font>"
+	}
 }
 
 func truncateRunes(value string, limit int) string {
