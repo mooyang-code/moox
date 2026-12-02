@@ -5,6 +5,8 @@ import { computed, defineComponent, h, provide, reactive, ref } from "vue";
 import type { LogicalAccount } from "@/api/trade";
 
 const mocks = vi.hoisted(() => ({ listOrders: vi.fn(), getOrder: vi.fn() }));
+// 列表本身的查询；页签上方汇总“挂单中”“被拒”各发一次只取总数的查询（每页 1 条），断言时排除
+const listCalls = () => mocks.listOrders.mock.calls.filter(call => call[0]?.page?.size !== 1);
 const nav = vi.hoisted(() => ({
   route: { query: {} as Record<string, unknown> },
   replace: vi.fn()
@@ -64,19 +66,19 @@ describe("订单筛选写在地址里", () => {
 
   it("进入页签时按地址里的筛选查询", async () => {
     mocks.listOrders.mockReset().mockResolvedValue({ ret_info: { code: 0, msg: "" }, orders: [] });
-    nav.route = reactive({ query: { tab: "orders", orange: "30d", ostate: "FILLED", oowner: "SYSTEM" } });
+    nav.route = reactive({ query: { tab: "orders", trange: "30d", ostate: "FILLED", oowner: "SYSTEM" } });
     mountTab();
     await flushPromises();
-    expect(mocks.listOrders.mock.calls[0][0]).toMatchObject({ state: "FILLED", owner_type: "SYSTEM" });
-    expect(mocks.listOrders.mock.calls[0][0].start_time).toBeDefined();
+    expect(listCalls()[0][0]).toMatchObject({ state: "FILLED", owner_type: "SYSTEM" });
+    expect(listCalls()[0][0].start_time).toBeDefined();
   });
 
   it("地址里的市场读回成数字，永续不会被重置成现货", async () => {
     mocks.listOrders.mockReset().mockResolvedValue({ ret_info: { code: 0, msg: "" }, orders: [] });
-    nav.route = reactive({ query: { tab: "orders", osymbol: "BTC", omarket: "swap" } });
+    nav.route = reactive({ query: { tab: "orders", tsymbol: "BTC", tmarket: "swap" } });
     mountTab(["spot", "swap"]);
     await flushPromises();
-    expect(mocks.listOrders.mock.calls[0][0].instrument_id).toBe("BTC-USDT-SWAP");
+    expect(listCalls()[0][0].instrument_id).toBe("BTC-USDT-SWAP");
   });
 
   it("查询时把非默认的筛选写回地址，默认值不写", async () => {
@@ -89,7 +91,7 @@ describe("订单筛选写在地址里", () => {
     tab.symbol = "BTC";
     tab.search();
     expect(nav.replace).toHaveBeenLastCalledWith({
-      query: expect.objectContaining({ tab: "orders", ostate: "FILLED", osymbol: "BTC", orange: undefined })
+      query: expect.objectContaining({ tab: "orders", ostate: "FILLED", tsymbol: "BTC", trange: undefined })
     });
   });
 });
@@ -120,20 +122,20 @@ describe("订单页的来源筛选", () => {
       { global: { plugins: [ArcoVue] } }
     );
     await flushPromises();
-    expect(mocks.listOrders.mock.calls[0][0].owner_type).toBeUndefined();
+    expect(listCalls()[0][0].owner_type).toBeUndefined();
 
     const tab = wrapper.findComponent(OrdersTab).vm as unknown as { ownerType: string | undefined; search(): void };
     tab.ownerType = "SYSTEM";
     tab.search();
     await flushPromises();
-    expect(mocks.listOrders).toHaveBeenLastCalledWith(
+    expect(listCalls().at(-1)?.[0]).toEqual(
       expect.objectContaining({ logical_account_id: "l-1", owner_type: "SYSTEM", page: { page: 1, size: 20 } })
     );
 
     tab.ownerType = "";
     tab.search();
     await flushPromises();
-    expect(mocks.listOrders.mock.lastCall?.[0].owner_type).toBeUndefined();
+    expect(listCalls().at(-1)?.[0].owner_type).toBeUndefined();
   });
 });
 
@@ -159,11 +161,11 @@ describe("未完成订单的后台刷新", () => {
     nav.route = reactive({ query: { tab: "orders" } });
     const tab = mountTab();
     await flushPromises();
-    expect(mocks.listOrders).toHaveBeenCalledTimes(1);
+    expect(listCalls()).toHaveLength(1);
 
     mocks.listOrders.mockRejectedValue(new Error("网络错误"));
     await vi.advanceTimersByTimeAsync(5000);
-    expect(mocks.listOrders).toHaveBeenCalledTimes(2);
+    expect(listCalls()).toHaveLength(2);
     expect(tab.orders).toHaveLength(1);
     expect(tab.error).toBe("");
   });
@@ -179,8 +181,8 @@ describe("未完成订单的后台刷新", () => {
     await flushPromises();
     tab.symbol = "E";
     await vi.advanceTimersByTimeAsync(5000);
-    expect(mocks.listOrders).toHaveBeenCalledTimes(2);
-    expect(mocks.listOrders.mock.lastCall?.[0].instrument_id).toBeUndefined();
+    expect(listCalls()).toHaveLength(2);
+    expect(listCalls().at(-1)?.[0].instrument_id).toBeUndefined();
   });
 
   it("抽屉里的订单离开列表后单独读一次，不退回打开时的状态", async () => {
@@ -228,6 +230,6 @@ describe("未完成订单的后台刷新", () => {
     mountTab();
     await flushPromises();
     await vi.advanceTimersByTimeAsync(10000);
-    expect(mocks.listOrders).toHaveBeenCalledTimes(1);
+    expect(listCalls()).toHaveLength(1);
   });
 });

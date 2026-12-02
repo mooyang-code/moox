@@ -1,5 +1,18 @@
 <template>
-  <a-form :model="model" layout="vertical" class="order-settings-form">
+  <a-form
+    :model="model"
+    layout="horizontal"
+    label-align="left"
+    :label-col-props="{ flex: '160px' }"
+    :wrapper-col-props="{ flex: '1' }"
+    class="order-settings-form"
+  >
+    <p v-if="!props.error" class="changed">
+      <template v-if="changedFields.length"
+        >与默认不同：<b>{{ changedFields.join("、") }}</b></template
+      >
+      <template v-else>全部为默认值</template>
+    </p>
     <section class="settings-group">
       <h4>调仓</h4>
       <a-form-item label="调仓阈值模式">
@@ -77,9 +90,11 @@
     <a-alert v-if="props.error" type="error" class="settings-error">
       已保存的下单设置读不出来（{{ props.error }}），先修好再保存，否则会覆盖原来的设置。
     </a-alert>
-    <a-space>
-      <a-button type="primary" :loading="saving" :disabled="!!props.error" @click="submit">保存下单设置</a-button>
-      <a-button @click="restore">还原</a-button>
+    <a-space v-if="!embedded || props.error">
+      <template v-if="!embedded">
+        <a-button type="primary" :loading="saving" :disabled="!!props.error" @click="submit">保存下单设置</a-button>
+        <a-button @click="restore">还原</a-button>
+      </template>
       <a-popconfirm v-if="props.error" content="按默认值重置会丢掉原来保存的全部下单设置，确认重置？" @ok="resetToDefault">
         <a-button status="danger">按默认值重置</a-button>
       </a-popconfirm>
@@ -112,8 +127,10 @@ const props = defineProps<{
   settlementAsset?: string;
   /** A 股组合（只开通股票）：最小下单额只有一项 */
   stockOnly?: boolean;
+  /** 嵌在设置页里时不显示自己的保存、还原按钮，由页面统一的保存条调用 submit */
+  embedded?: boolean;
 }>();
-const emit = defineEmits<{ save: [settings: OrderSettings]; refresh: [] }>();
+const emit = defineEmits<{ save: [settings: OrderSettings]; refresh: []; dirty: [value: boolean] }>();
 
 // A 股组合只有一组上限（走 hourly_cap_spot），标的写股票代码
 const capMarkets = computed(() =>
@@ -147,11 +164,47 @@ function restore() {
   emit("refresh");
 }
 
-function submit() {
+/** 校验通过时发出 save 并返回 true；页面统一的保存条用返回值判断这一段有没有提交。 */
+function submit(): boolean {
+  // 已保存的设置读不出来时表单里是默认值，不能拿它覆盖原设置；出路只有“按默认值重置”
+  if (props.error) return false;
   formError.value = validateOrderSettingsModel(model, props.stockOnly);
-  if (formError.value) return;
+  if (formError.value) return false;
   emit("save", buildOrderSettingsRequest(model));
+  return true;
 }
+
+// 有没有没保存的改动：和已保存的设置比较（详情页轮询换来的同内容对象不算改动）
+const dirty = computed(() => !props.error && JSON.stringify(model) !== JSON.stringify(orderSettingsToModel(props.settings)));
+watch(dirty, value => emit("dirty", value), { immediate: true });
+
+// 已保存的设置里与默认值不同的项，写在表单最上面
+const FIELD_LABELS: Partial<Record<keyof ReturnType<typeof orderSettingsToModel>, string>> = {
+  rebalance_threshold_mode: "调仓阈值模式",
+  rebalance_threshold_ratio: "调仓阈值比例",
+  min_notional_spot: "最小下单额",
+  min_notional_swap: "合约最小下单额",
+  hourly_cap_spot: "每小时上限",
+  hourly_cap_swap: "合约每小时上限",
+  max_child_notional: "单笔上限",
+  randomize_split: "拆单随机化",
+  batch_interval_seconds: "批间隔",
+  order_mode: "下单方式",
+  slippage_step: "滑点",
+  slippage_max: "滑点上限",
+  max_attempts: "最多尝试次数",
+  resting_ratio: "挂单比例",
+  resting_ttl_seconds: "挂单寿命"
+};
+const changedFields = computed(() => {
+  const saved = orderSettingsToModel(props.settings);
+  const defaults = orderSettingsToModel(defaultOrderSettings());
+  return (Object.keys(FIELD_LABELS) as (keyof typeof saved)[])
+    .filter(key => JSON.stringify(saved[key]) !== JSON.stringify(defaults[key]))
+    .map(key => FIELD_LABELS[key]!);
+});
+
+defineExpose({ submit, reset });
 </script>
 
 <style scoped lang="scss">
@@ -187,5 +240,30 @@ function submit() {
 
 .settings-error {
   margin-bottom: 12px;
+}
+
+/* 一项一行：名称在左，输入框只有内容那么宽，说明写在输入框下面 */
+:deep(.arco-form-item) {
+  margin-bottom: 12px;
+}
+
+:deep(.arco-input-wrapper),
+:deep(.arco-input-number) {
+  max-width: 220px;
+}
+
+:deep(.arco-select-view-single) {
+  max-width: 420px;
+}
+
+.changed {
+  margin: 0 0 14px;
+  color: var(--color-text-3);
+  font-size: 12px;
+}
+
+.changed b {
+  color: rgb(var(--orange-6));
+  font-weight: 400;
 }
 </style>

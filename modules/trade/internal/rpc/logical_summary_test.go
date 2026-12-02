@@ -115,10 +115,9 @@ func TestListLogicalAccountsIncludesAggregatedPositionCountAnd24hChange(t *testi
 	require.Equal(t, int32(2), item.GetPositionCount(), "ETH 现货 + BTC 永续 = 2 个持仓标的")
 	require.NotNil(t, item.TotalEquity)
 	require.Equal(t, "1200", item.GetTotalEquity())
-	require.NotNil(t, item.EquityChange_24H)
-	require.Equal(t, "200", item.GetEquityChange_24H())
-	require.NotNil(t, item.EquityChangePct_24H)
-	require.Equal(t, "0.2", item.GetEquityChangePct_24H())
+	// 列表带最近的收盘净值走势与当前回撤（没有出入金记录时首点口径重置，以首日收盘为起点）。
+	require.NotEmpty(t, item.GetNavSparkline())
+	require.NotNil(t, item.CurrentDrawdown)
 
 	// 仍在组合中的模拟盘账户不能直接关闭。
 	blocked, err := accountSrv.UpdateTradingAccount(ctx, &tradepb.UpdateTradingAccountReq{

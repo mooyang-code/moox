@@ -77,7 +77,7 @@ func (h *LogicalAccountServer) GetLogicalAccount(
 	)
 	pb := h.logicalAccount(ctx, st, record)
 	if err == nil && pb != nil {
-		summaries, summaryErr := st.BatchLogicalAccountSummaries(ctx, spaceID, []string{record.LogicalAccountID}, h.now())
+		summaries, summaryErr := st.BatchLogicalAccountSummaries(ctx, spaceID, []string{record.LogicalAccountID})
 		if summaryErr != nil {
 			return &tradepb.GetLogicalAccountRsp{RetInfo: errorInfo(summaryErr)}, nil
 		}
@@ -128,7 +128,7 @@ func (h *LogicalAccountServer) ListLogicalAccounts(
 	for index, record := range slice {
 		ids[index] = record.LogicalAccountID
 	}
-	summaries, summaryErr := st.BatchLogicalAccountSummaries(ctx, spaceID, ids, h.now())
+	summaries, summaryErr := st.BatchLogicalAccountSummaries(ctx, spaceID, ids)
 	if summaryErr != nil {
 		return &tradepb.ListLogicalAccountsRsp{RetInfo: errorInfo(summaryErr)}, nil
 	}
@@ -407,8 +407,6 @@ func applyLogicalAccountSummary(pb *tradepb.LogicalAccount, summary store.Logica
 		return
 	}
 	pb.PositionCount = summary.PositionCount
-	pb.EquityChange_24H = summary.EquityChange24h
-	pb.EquityChangePct_24H = summary.EquityChangePct24h
 	pb.TotalEquity = summary.TotalEquity
 }
 
@@ -423,6 +421,14 @@ func applyLogicalAccountPerformance(pb *tradepb.LogicalAccount, summary performa
 	pb.ReturnAll = formatOptionalDecimal(summary.ReturnAll, 8)
 	pb.TagIds = summary.TagIDs
 	pb.PendingCashflowCount = summary.PendingCashflowCount
+	pb.NavSparkline = make([]string, 0, len(summary.NavSparkline))
+	for _, v := range summary.NavSparkline {
+		pb.NavSparkline = append(pb.NavSparkline, formatFloat(v, 6))
+	}
+	if summary.CurrentDrawdown != nil {
+		value := formatFloat(*summary.CurrentDrawdown, 6)
+		pb.CurrentDrawdown = &value
+	}
 }
 
 func (h *LogicalAccountServer) performanceService() *performanceapp.Service {

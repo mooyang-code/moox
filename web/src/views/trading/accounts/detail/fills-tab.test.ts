@@ -62,7 +62,7 @@ describe("成交筛选写在地址里", () => {
 
   it("进入页签时按地址里的筛选查询，永续市场读回成数字", async () => {
     mocks.listFills.mockReset().mockResolvedValue({ ret_info: { code: 0, msg: "" }, fills: [] });
-    nav.route = reactive({ query: { tab: "fills", frange: "30d", fsymbol: "BTC", fmarket: "swap" } });
+    nav.route = reactive({ query: { tab: "fills", trange: "30d", tsymbol: "BTC", tmarket: "swap" } });
     mountTab(["spot", "swap"]);
     await flushPromises();
     const req = mocks.listFills.mock.calls[0][0];
@@ -77,10 +77,10 @@ describe("成交筛选写在地址里", () => {
     const tab = mountTab();
     await flushPromises();
     tab.symbol = "BTC";
-    expect(nav.replace).not.toHaveBeenCalledWith({ query: expect.objectContaining({ fsymbol: "BTC" }) });
+    expect(nav.replace).not.toHaveBeenCalledWith({ query: expect.objectContaining({ tsymbol: "BTC" }) });
     tab.search();
     expect(nav.replace).toHaveBeenLastCalledWith({
-      query: expect.objectContaining({ tab: "fills", fsymbol: "BTC", frange: undefined, faccount: undefined })
+      query: expect.objectContaining({ tab: "fills", tsymbol: "BTC", trange: undefined, taccount: undefined })
     });
     await flushPromises();
     expect(mocks.listFills.mock.lastCall?.[0].instrument_id).toBe("BTC-USDT-SPOT");

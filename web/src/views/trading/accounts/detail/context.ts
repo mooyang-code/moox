@@ -1,5 +1,12 @@
 import type { ComputedRef, InjectionKey, Ref } from "vue";
-import type { LogicalAccount, LogicalAccountTarget, Order, OrderSide, TradingAccount } from "@/api/trade";
+import type {
+  GetPortfolioPerformanceRsp,
+  LogicalAccount,
+  LogicalAccountTarget,
+  Order,
+  OrderSide,
+  TradingAccount
+} from "@/api/trade";
 import type { Environment } from "@/components/trade-confirm/environment";
 import type { PositionSnapshot } from "../shared/position-snapshot";
 import type { StrategyLink } from "../shared/strategy-link";
@@ -24,6 +31,9 @@ export interface DetailContext {
   snapshot: Ref<PositionSnapshot>;
   coinRows: ComputedRef<CoinRow[]>;
   strategy: Ref<StrategyLink | null>;
+  /** 成立以来、结算币口径的净值、多周期收益与回撤（页头和概览右栏共用）；打开组合和数据变化后重读，不跟 5 秒轮询 */
+  performance: Ref<GetPortfolioPerformanceRsp | null>;
+  performanceError: Ref<string>;
   tracker: ActionTracker;
   /** 订单、成交、操作记录的刷新计数：撤单、下单成功后加一，页签据此重新读取 */
   dataVersion: Ref<number>;

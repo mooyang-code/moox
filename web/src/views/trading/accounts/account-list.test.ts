@@ -6,7 +6,15 @@ import {
   type PortfolioTag,
   type TradingAccount
 } from "@/api/trade/types";
-import { accountMapOf, comboRows, executionRows, filterComboRowsByTag, tagsForEnvironment } from "./account-list";
+import {
+  accountMapOf,
+  comboRows,
+  envSummaryGroups,
+  executionRows,
+  filterComboRowsByTag,
+  tagsForEnvironment,
+  type ComboRow
+} from "./account-list";
 
 const account = (id: string, extra: Partial<TradingAccount> = {}) =>
   ({
@@ -150,5 +158,16 @@ describe("账户列表模型", () => {
     ];
     expect(tagsForEnvironment(tags, "paper", true).map(t => t.tag_id)).toEqual(["t1", "t_empty"]);
     expect(tagsForEnvironment(tags, "paper", false).map(t => t.tag_id)).toEqual(["t1"]);
+  });
+});
+
+describe("环境合计", () => {
+  it("按结算币分组加总权益，还没有权益的组合不计入、单独计数", () => {
+    const row = (asset: string, equity: number | null) => ({ settlementAsset: asset, equity }) as ComboRow;
+    expect(envSummaryGroups([row("USDT", 100), row("USDT", null), row("USDT", 50), row("USDC", 10)])).toEqual([
+      { settlementAsset: "USDC", count: 1, equity: 10, missing: 0 },
+      { settlementAsset: "USDT", count: 3, equity: 150, missing: 1 }
+    ]);
+    expect(envSummaryGroups([row("USDT", null)])).toEqual([{ settlementAsset: "USDT", count: 1, equity: null, missing: 1 }]);
   });
 });

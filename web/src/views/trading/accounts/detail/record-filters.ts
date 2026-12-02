@@ -12,12 +12,13 @@ function marketFromQuery(value: unknown): MarketType | undefined {
 }
 
 /**
- * 订单、成交两个页签共用的筛选：时间范围、执行账户、市场、标的。
+ * 订单、成交共用的筛选：时间范围、执行账户、市场、标的。
  * 筛选条件写在地址里（键名 = prefix + range/account/symbol/market），切换页签回来、刷新页面后仍保持；
+ * 订单和成交用同一个前缀，在“交易记录”里切换两种记录时筛选条件保留。
  * 页签自己的筛选（订单的状态、来源）经 extraQuery 一起写进地址。
  */
 export function useRecordFilters(options: {
-  /** 地址栏键名前缀，两个页签不能相同 */
+  /** 地址栏键名前缀；用同一前缀的记录共享这几项筛选 */
   prefix: string;
   /** 页签自己的筛选写进地址的部分，值为空串或 undefined 时不写 */
   extraQuery?: () => Record<string, string | undefined>;

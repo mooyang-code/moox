@@ -146,20 +146,14 @@ func TestBatchLogicalAccountSummariesAndListOrdersForLaneOwnerFilter(t *testing.
 		return nil
 	}))
 
-	summaries, err := st.BatchLogicalAccountSummaries(ctx, "s1", []string{"log-1", "log-2"}, now)
+	summaries, err := st.BatchLogicalAccountSummaries(ctx, "s1", []string{"log-1", "log-2"})
 	require.NoError(t, err)
 	require.Equal(t, int32(3), summaries["log-1"].PositionCount)
 	require.NotNil(t, summaries["log-1"].TotalEquity)
 	require.Equal(t, "1150", *summaries["log-1"].TotalEquity)
-	require.NotNil(t, summaries["log-1"].EquityChange24h)
-	require.Equal(t, "150", *summaries["log-1"].EquityChange24h)
-	require.NotNil(t, summaries["log-1"].EquityChangePct24h)
-	require.Equal(t, "0.15", *summaries["log-1"].EquityChangePct24h)
 
 	require.Equal(t, int32(0), summaries["log-2"].PositionCount)
 	require.Nil(t, summaries["log-2"].TotalEquity)
-	require.Nil(t, summaries["log-2"].EquityChange24h)
-	require.Nil(t, summaries["log-2"].EquityChangePct24h)
 
 	key := exchange.NewSymbolKey(exchange.MarketTypeSpot, "BTCUSDT")
 	all, err := st.ListOrdersForLane(ctx, "s1", "acc-1", key, "", "")
@@ -177,8 +171,6 @@ func TestBatchLogicalAccountSummariesTestnetFallsBackToProduction(t *testing.T) 
 	st, err := Open(filepath.Join(t.TempDir(), "trade.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = st.Close() })
-
-	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 
 	require.NoError(t, st.Transaction(ctx, func(tx *Tx) error {
 		// 账户 1：币安 TESTNET 现货，表里只有 PRODUCTION 标的，应自动回退到 PRODUCTION 统计 ETH。
@@ -264,7 +256,7 @@ func TestBatchLogicalAccountSummariesTestnetFallsBackToProduction(t *testing.T) 
 		return nil
 	}))
 
-	summaries, err := st.BatchLogicalAccountSummaries(ctx, "s1", []string{"log-fb", "log-native"}, now)
+	summaries, err := st.BatchLogicalAccountSummaries(ctx, "s1", []string{"log-fb", "log-native"})
 	require.NoError(t, err)
 	require.Equal(t, int32(1), summaries["log-fb"].PositionCount, "TESTNET 无标的表时应回退 PRODUCTION 统计到 ETH")
 	require.Equal(t, int32(1), summaries["log-native"].PositionCount, "TESTNET 已有标的表时仅使用 TESTNET 标的（只计 BTC）")
@@ -362,7 +354,7 @@ func TestBatchLogicalAccountSummariesTotalEquity(t *testing.T) {
 		return nil
 	}))
 
-	summaries, err := st.BatchLogicalAccountSummaries(ctx, "s1", []string{"log-sum", "log-zero", "log-unsynced", "log-partial"}, time.Now())
+	summaries, err := st.BatchLogicalAccountSummaries(ctx, "s1", []string{"log-sum", "log-zero", "log-unsynced", "log-partial"})
 	require.NoError(t, err)
 	require.NotNil(t, summaries["log-sum"].TotalEquity)
 	require.Equal(t, "200", *summaries["log-sum"].TotalEquity)
@@ -375,7 +367,7 @@ func TestBatchLogicalAccountSummariesTotalEquity(t *testing.T) {
 	require.NoError(t, st.Transaction(ctx, func(tx *Tx) error {
 		return tx.SetLogicalAccountFundSettings("s1", "log-sum", `{"margin_coins":{"BTC":"500","ETH":"300"}}`)
 	}))
-	withMargin, err := st.BatchLogicalAccountSummaries(ctx, "s1", []string{"log-sum"}, time.Now())
+	withMargin, err := st.BatchLogicalAccountSummaries(ctx, "s1", []string{"log-sum"})
 	require.NoError(t, err)
 	require.NotNil(t, withMargin["log-sum"].TotalEquity)
 	require.Equal(t, "1000", *withMargin["log-sum"].TotalEquity)

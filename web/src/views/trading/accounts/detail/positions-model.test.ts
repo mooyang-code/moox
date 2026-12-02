@@ -4,6 +4,8 @@ import { decimalAdd, decimalSub } from "../shared/order-rules";
 import {
   buildCoinRows,
   filterCoinRows,
+  gapLines,
+  positionSummary,
   hasSpotSide,
   hasSwapSide,
   largestHolder,
@@ -495,5 +497,64 @@ describe("市值、开仓均价、未实现盈亏", () => {
     });
     expect(hasSpotSide(withSpot)).toBe(true);
     expect(hasSwapSide(withSpot)).toBe(false);
+  });
+});
+
+describe("差额金额与持仓汇总", () => {
+  it("空头目标：实际没有仓位时写还差卖，金额按永续标记价折算", () => {
+    const [row] = buildCoinRows({
+      targets: [{ instrument_id: "SOL-USDT-SWAP", quantity: "-30" }],
+      blocked: [],
+      lanes: [lane("SOL-USDT-SWAP", 1)],
+      swapPositions: [],
+      spotHoldings: [],
+      converged: false,
+      hasTarget: true
+    });
+    const withMark = { ...row, markSwap: 150 };
+    expect(gapLines(withMark)).toEqual([{ market: "swap", side: "sell", quantity: 30, amount: 4500, off: true }]);
+    // 取不到标记价时只给数量
+    expect(gapLines(row)[0].amount).toBeNull();
+  });
+
+  it("现货与永续都有时各列一行，到位的市场不列", () => {
+    const [row] = buildCoinRows({
+      targets: [
+        { instrument_id: "BTC-USDT-SPOT", quantity: "1" },
+        { instrument_id: "BTC-USDT-SWAP", quantity: "0.5" }
+      ],
+      blocked: [],
+      lanes: [lane("BTC-USDT-SPOT", 2), lane("BTC-USDT-SWAP", 1)],
+      swapPositions: [swap("BTC-USDT-SWAP", "0.2")],
+      spotHoldings: [spot("BTC", "1")],
+      converged: false,
+      hasTarget: true
+    });
+    const lines = gapLines({ ...row, markSpot: 60000, markSwap: 60000 });
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({ market: "swap", side: "buy", off: true });
+    expect(lines[0].quantity).toBeCloseTo(0.3);
+    expect(lines[0].amount).toBeCloseTo(18000);
+  });
+
+  it("汇总：现货算多头，永续按方向分多空，只把未到位且会下单的差额计入还差金额", () => {
+    const rows = buildCoinRows({
+      targets: [{ instrument_id: "ETH-USDT-SWAP", quantity: "2" }],
+      blocked: [],
+      lanes: [lane("ETH-USDT-SWAP", 1)],
+      swapPositions: [swap("ETH-USDT-SWAP", "1"), swap("DOGE-USDT-SWAP", "-100")],
+      spotHoldings: [spot("BTC", "0.5")],
+      converged: false,
+      hasTarget: true
+    }).map(row => ({
+      ...row,
+      markSpot: row.coin === "BTC" ? 60000 : 0,
+      markSwap: row.coin === "ETH" ? 3000 : row.coin === "DOGE" ? 0.2 : 0
+    }));
+    const summary = positionSummary(rows);
+    expect(summary.holding).toBe(3);
+    expect(summary.longNotional).toBeCloseTo(30000 + 3000);
+    expect(summary.shortNotional).toBeCloseTo(20);
+    expect(summary.offAmount).toBeCloseTo(3000);
   });
 });

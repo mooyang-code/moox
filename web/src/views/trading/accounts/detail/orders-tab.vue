@@ -20,6 +20,23 @@
         </a-select>
       </template>
     </RecordToolbar>
+    <dl class="tx-facts tx-num">
+      <div>
+        <dt>订单</dt>
+        <dd>{{ total }}<small>单</small></dd>
+      </div>
+      <div>
+        <dt>挂单中</dt>
+        <dd>{{ openCount ?? "—" }}</dd>
+      </div>
+      <div>
+        <dt>被拒</dt>
+        <dd :class="rejectedCount ? 'tx-neg' : ''">
+          {{ rejectedCount ?? "—"
+          }}<small v-if="rejectedCount && state !== 'REJECTED'"><a-link @click="onlyRejected">只看被拒</a-link></small>
+        </dd>
+      </div>
+    </dl>
     <a-alert v-if="error" type="error" class="alert">{{ error }}</a-alert>
     <a-table
       :bordered="{ cell: true }"
@@ -141,14 +158,14 @@ const { logical, dataVersion, openCancel } = inject(detailContextKey)!;
 const { width: viewportWidth } = useWindowSize();
 const isNarrow = computed(() => viewportWidth.value < 768);
 
-// 筛选条件写在地址里（o 开头），切换页签回来、刷新页面后仍保持；时间范围、账户、市场、标的见 useRecordFilters
+// 订单自己的筛选写在地址里（o 开头）；时间范围、账户、市场、标的与成交共用（t 开头），见 useRecordFilters
 const route = useRoute();
 const queryText = (key: string) => (typeof route.query[key] === "string" ? (route.query[key] as string) : undefined);
 const state = ref<string | undefined>(queryText("ostate"));
 const ownerType = ref<string | undefined>(queryText("oowner"));
 const { range, accountId, symbol, market, page, memberOptions, accountName, marketOptions, stockOnly, queryParams, search } =
   useRecordFilters({
-    prefix: "o",
+    prefix: "t",
     extraQuery: () => ({ ostate: state.value, oowner: ownerType.value }),
     reload: () => void load()
   });
@@ -160,6 +177,25 @@ const error = ref("");
 const drawerVisible = ref(false);
 const drawerOrder = ref<Order | null>(null);
 const requests = createLatestRequestGuard();
+// 汇总：同样的时间、账户、标的筛选下，挂单中和被拒各有多少单（只取总数）；读不到时显示“—”
+const openCount = ref<number | null>(null);
+const rejectedCount = ref<number | null>(null);
+const countRequests = createLatestRequestGuard();
+async function loadCounts() {
+  const request = countRequests.begin();
+  const base = { ...queryParams(), owner_type: ownerType.value || undefined, page: { page: 1, size: 1 } };
+  const [open, rejected] = await Promise.allSettled([
+    listOrders({ ...base, only_open: true }),
+    listOrders({ ...base, state: "REJECTED" })
+  ]);
+  if (!request.isLatest()) return;
+  openCount.value = open.status === "fulfilled" ? (open.value.page_result?.total ?? 0) : null;
+  rejectedCount.value = rejected.status === "fulfilled" ? (rejected.value.page_result?.total ?? 0) : null;
+}
+function onlyRejected() {
+  state.value = "REJECTED";
+  search();
+}
 
 /** background：有未完成订单时每 5 秒的后台刷新，不转加载态、不弹提示，失败时保留上次的列表。 */
 async function load(background = false) {
@@ -168,6 +204,8 @@ async function load(background = false) {
     loading.value = true;
     error.value = "";
   }
+  // 后台刷新时也更新挂单中、被拒的数（两个只取总数的请求）
+  void loadCounts();
   try {
     const rsp = await listOrders({
       ...queryParams(),
