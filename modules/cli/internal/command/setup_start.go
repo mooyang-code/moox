@@ -58,6 +58,8 @@ type paperAccount struct {
 	// MakerFeeRate、TakerFeeRate 是模拟账户的费率；股票场所的佣金取 taker 费率（A 股最低 5 元、港股最低 3 港元、美股最低 1 美元由场所规则加）。
 	MakerFeeRate string `yaml:"maker_fee_rate"`
 	TakerFeeRate string `yaml:"taker_fee_rate"`
+	// Leverage 是永续账户的默认杠杆（可不写，为 1 倍）；股票账户不能写。
+	Leverage string `yaml:"leverage"`
 }
 
 // strategyExamplesSeed 是 config/setup/strategy-examples.yaml 解析后的空间索引。
@@ -1067,6 +1069,7 @@ func (c gatewayStartClient) CreatePaperAccount(ctx context.Context, spaceID stri
 			MakerFeeRate:   account.MakerFeeRate,
 			TakerFeeRate:   account.TakerFeeRate,
 			SlippageBps:    "1",
+			Leverage:       account.Leverage,
 		},
 	}
 	if paper.Market == "swap" {

@@ -160,6 +160,38 @@ func TestCreatePaperNormalizesMarketsAndRejectsUnsupportedSets(t *testing.T) {
 	require.ErrorContains(t, err, "SWAP 账户结算资产必须为 USDT")
 }
 
+// 模拟账户的默认杠杆在建户时写定：开通永续时可以设 1～20 倍，不填为 1 倍；没开通永续时不能设。
+func TestCreatePaperLeverage(t *testing.T) {
+	ctx := context.Background()
+	db, err := store.Open(filepath.Join(t.TempDir(), "trade.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	s := Service{Store: db}
+
+	command := paperCommand("swap-2x")
+	command.Markets = []exchange.MarketType{exchange.MarketTypeSwap}
+	command.Leverage = shared.MustDecimal("2")
+	created, err := s.CreatePaperAccount(ctx, command)
+	require.NoError(t, err)
+	require.Equal(t, "2", created.LeverageSettings[store.DefaultLeverageKey])
+	stored, err := db.GetTradingAccountByID(ctx, created.TradingAccountID)
+	require.NoError(t, err)
+	require.Equal(t, "2", stored.LeverageSettings[store.DefaultLeverageKey], "落库的默认杠杆就是建户时给的")
+
+	for name, raw := range map[string]string{"小于 1": "0.5", "超过 20": "21", "负数": "-2"} {
+		command := paperCommand("swap-bad-" + raw)
+		command.Markets = []exchange.MarketType{exchange.MarketTypeSwap}
+		command.Leverage = shared.MustDecimal(raw)
+		_, err := s.CreatePaperAccount(ctx, command)
+		require.ErrorIs(t, err, tradingaccount.ErrInvalidAccount, name)
+	}
+	spot := paperCommand("spot-2x")
+	spot.Leverage = shared.MustDecimal("2")
+	_, err = s.CreatePaperAccount(ctx, spot)
+	require.ErrorIs(t, err, tradingaccount.ErrInvalidAccount)
+	require.ErrorContains(t, err, "没有开通永续")
+}
+
 func TestCreatePaperRejectsSlippageAtOrAbove10000(t *testing.T) {
 	ctx := context.Background()
 	db, err := store.Open(filepath.Join(t.TempDir(), "trade.db"))

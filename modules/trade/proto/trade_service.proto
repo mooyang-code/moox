@@ -85,6 +85,9 @@ message PaperConfig {
   // 已结束订单与成交保留的天数：0 表示不清理，1～365 天，默认 5。所有模拟账户都按它清理；
   // 收益拆解的手续费、已实现盈亏和笔数另有小时汇总，不受清理影响。
   optional int32 order_retention_days = 5;
+  // 开通永续时账户的默认杠杆，只在建户时生效（建后不能改，账户上的 leverage_settings["*"] 就是它）；
+  // 不填为 1 倍，范围 1～20。没开通永续时不能填。
+  string leverage = 6;
 }
 
 message TradingAccount {
