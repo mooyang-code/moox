@@ -27,6 +27,9 @@ func messageTone(message Message) tone {
 	}
 }
 
+// colorCriticalHex 是企业微信、钉钉里严重告警的红色。
+const colorCriticalHex = "#F5222D"
+
 // statusPrefix 是正文首行状态的写法，例如“状态：已恢复（持续了 5 分钟）”。
 const statusPrefix = "状态："
 

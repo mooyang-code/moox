@@ -190,14 +190,16 @@ func renderMarkdown(message Message) string {
 	return content.String()
 }
 
-// weComColor 返回企业微信 markdown 的着色函数。企业微信只有 info（绿）、comment（灰）、warning（橙红）三种颜色，
-// 没有黄色：严重和警告都用 warning，靠“[严重]”“[警告]”文字区分。
+// weComColor 返回企业微信 markdown 的着色函数：已恢复用内置的 info（绿），警告用内置的 warning（显示为橙黄），
+// 严重用十六进制红色。文档只列了 info、comment、warning，但实测十六进制颜色同样生效（2026-12-01）。
 func weComColor(t tone) func(string) string {
 	name := ""
 	switch t {
 	case toneResolved:
 		name = "info"
-	case toneCritical, toneWarning:
+	case toneCritical:
+		name = colorCriticalHex
+	case toneWarning:
 		name = "warning"
 	}
 	return func(text string) string {
