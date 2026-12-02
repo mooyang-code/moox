@@ -1,5 +1,18 @@
 <template>
-  <a-form :model="model" layout="vertical" class="fund-settings-form">
+  <a-form
+    :model="model"
+    layout="horizontal"
+    label-align="left"
+    :label-col-props="{ flex: '160px' }"
+    :wrapper-col-props="{ flex: '1' }"
+    class="fund-settings-form"
+  >
+    <p v-if="!props.error" class="changed">
+      <template v-if="changedFields.length"
+        >与默认不同：<b>{{ changedFields.join("、") }}</b></template
+      >
+      <template v-else>全部为默认值</template>
+    </p>
     <section class="settings-group">
       <h4>资金预留</h4>
       <a-form-item label="资金预留比例" extra="换算目标时从权益里扣掉的比例，0.05 表示 5%">
@@ -104,9 +117,11 @@
     <a-alert v-if="props.error" type="error" class="settings-error">
       已保存的资金设置读不出来（{{ props.error }}），先修好再保存，否则会覆盖原来的设置。
     </a-alert>
-    <a-space>
-      <a-button type="primary" :loading="saving" :disabled="!!props.error" @click="submit">保存资金设置</a-button>
-      <a-button @click="restore">还原</a-button>
+    <a-space v-if="!embedded || props.error">
+      <template v-if="!embedded">
+        <a-button type="primary" :loading="saving" :disabled="!!props.error" @click="submit">保存资金设置</a-button>
+        <a-button @click="restore">还原</a-button>
+      </template>
       <a-popconfirm
         v-if="props.error"
         content="按默认值重置会丢掉原来保存的全部资金设置（包括稳定币保证金、保证金币、底仓、保证金率监控），确认重置？"
@@ -159,8 +174,10 @@ const props = defineProps<{
   standardAccount?: boolean;
   /** 组合的运行方式（LogicalAccount.control_mode）：自主下单（2）和策略驱动触发保证金率监控后的处理不同，说明分开写 */
   controlMode?: ControlMode;
+  /** 嵌在设置页里时不显示自己的保存、还原按钮，由页面统一的保存条调用 submit */
+  embedded?: boolean;
 }>();
-const emit = defineEmits<{ save: [settings: FundSettings]; refresh: [] }>();
+const emit = defineEmits<{ save: [settings: FundSettings]; refresh: []; dirty: [value: boolean] }>();
 
 const scope = computed(() => ({
   paper: props.paper,
@@ -198,12 +215,45 @@ function restore() {
   emit("refresh");
 }
 
-function submit() {
+/** 校验通过时发出 save 并返回 true；页面统一的保存条用返回值判断这一段有没有提交。 */
+function submit(): boolean {
+  // 已保存的设置读不出来时表单里是默认值，不能拿它覆盖原设置；出路只有“按默认值重置”
+  if (props.error) return false;
   formError.value = validateFundSettingsModel(model, scope.value);
-  if (formError.value) return;
+  if (formError.value) return false;
   // 监控区块不显示时，这四项沿用库里已存的值，不能被默认值重置
   emit("save", buildFundSettingsRequest(withStoredMarginMonitor(model, props.settings, scope.value), scope.value));
+  return true;
 }
+
+// 有没有没保存的改动：和已保存的设置比较（详情页轮询换来的同内容对象不算改动）
+const dirty = computed(() => !props.error && JSON.stringify(model) !== JSON.stringify(fundSettingsToModel(props.settings)));
+watch(dirty, value => emit("dirty", value), { immediate: true });
+
+// 已保存的设置里与默认值不同的项，写在表单最上面
+const FIELD_LABELS: Partial<Record<keyof ReturnType<typeof fundSettingsToModel>, string>> = {
+  reserve_ratio: "资金预留比例",
+  bnb_discount: "BNB 抵扣",
+  bnb_reserve_amount: "BNB 保留金额",
+  dust_convert_enabled: "小额兑换",
+  dust_convert_interval_days: "兑换间隔",
+  stablecoin_margin: "稳定币保证金",
+  margin_coins: "保证金币",
+  arbitrage_base_assets: "套利底仓",
+  margin_monitor_disabled: "关闭保证金率监控",
+  margin_ratio_threshold: "普通账户触发阈值",
+  unified_mmr_threshold: "统一账户触发阈值",
+  margin_reduce_ratio: "触发后减仓比例"
+};
+const changedFields = computed(() => {
+  const saved = fundSettingsToModel(props.settings);
+  const defaults = fundSettingsToModel(defaultFundSettings());
+  return (Object.keys(FIELD_LABELS) as (keyof typeof saved)[])
+    .filter(key => JSON.stringify(saved[key]) !== JSON.stringify(defaults[key]))
+    .map(key => FIELD_LABELS[key]!);
+});
+
+defineExpose({ submit, reset });
 </script>
 
 <style scoped lang="scss">
@@ -230,5 +280,30 @@ function submit() {
 
 .settings-error {
   margin-bottom: 12px;
+}
+
+/* 一项一行：名称在左，输入框只有内容那么宽，说明写在输入框下面 */
+:deep(.arco-form-item) {
+  margin-bottom: 12px;
+}
+
+:deep(.arco-input-wrapper),
+:deep(.arco-input-number) {
+  max-width: 220px;
+}
+
+:deep(.arco-select-view-single) {
+  max-width: 420px;
+}
+
+.changed {
+  margin: 0 0 14px;
+  color: var(--color-text-3);
+  font-size: 12px;
+}
+
+.changed b {
+  color: rgb(var(--orange-6));
+  font-weight: 400;
 }
 </style>

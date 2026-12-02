@@ -1,21 +1,20 @@
 <template>
   <div class="overview">
-    <div class="column">
-      <SectionBlock title="组合绩效">
-        <template #sub>{{ logical.settlement_asset }}，剔除出入金后的单位净值与日频绩效</template>
+    <div class="top">
+      <SectionBlock title="净值与回撤">
+        <template #sub>已剔除出入金</template>
         <template #extra><a-link @click="goCashflows">出入金记录</a-link></template>
         <EquityCurve
           :logical-account-id="logical.logical_account_id"
           :is-crypto="cryptoMode"
           :settlement-asset="logical.settlement_asset"
           :data-version="dataVersion"
-          @open-cashflows="goCashflows"
         />
       </SectionBlock>
-      <PnlBreakdown />
+      <PerformanceSummary />
     </div>
 
-    <div class="column">
+    <div class="bottom">
       <SectionBlock title="策略目标">
         <template #extra>
           <a-link v-if="logical.control_mode === ControlMode.STRATEGY && target" @click="goPositions">看未到位的标的</a-link>
@@ -77,6 +76,7 @@
         <p v-if="!members.length" class="placeholder">组合里还没有执行账户。</p>
       </SectionBlock>
 
+      <PnlBreakdown />
       <OperatorActions />
     </div>
   </div>
@@ -95,6 +95,7 @@ import SectionBlock from "../shared/section-block.vue";
 import StatusMark from "../shared/status-mark.vue";
 import { detailContextKey } from "./context";
 import OperatorActions from "./operator-actions.vue";
+import PerformanceSummary from "./performance-summary.vue";
 import PnlBreakdown from "./pnl-breakdown.vue";
 import { targetCoinCount } from "./positions-model";
 import { formatInstant } from "@/utils/time-zone";
@@ -163,14 +164,22 @@ function goCashflows() {
 <style scoped>
 .overview {
   display: grid;
-  grid-template-columns: minmax(0, 1.7fr) minmax(280px, 1fr);
+  gap: var(--moox-space-3);
+}
+
+/* 上面净值图占主宽、收益与指标在右；下面策略目标、执行账户、收益拆解、人工操作四块按宽度自动排列 */
+.top {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr);
   gap: var(--moox-space-3);
   align-items: start;
 }
 
-.column {
+.bottom {
   display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
   gap: var(--moox-space-3);
+  align-items: start;
 }
 
 .placeholder {
@@ -206,7 +215,7 @@ function goCashflows() {
 }
 
 @media (max-width: 900px) {
-  .overview {
+  .top {
     grid-template-columns: minmax(0, 1fr);
   }
 }

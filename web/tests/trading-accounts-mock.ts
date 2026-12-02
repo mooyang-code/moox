@@ -91,13 +91,13 @@ const logicals = [
     members: [{ trading_account_id: "ta-paper-1", enabled: true, priority: 1 }],
     position_count: 2,
     total_equity: "100850.12",
-    equity_change_24h: "850.12",
-    equity_change_pct_24h: "0.0085012",
     current_nav: "1.008501",
     return_1d: "0.0085012",
     return_7d: "0.021",
     return_30d: "0.045",
     return_all: "0.045",
+    nav_sparkline: ["0.962", "0.971", "0.968", "0.979", "0.985", "0.981", "0.99", "0.996", "1.002", "1.008501"],
+    current_drawdown: "0.0123",
     tag_ids: ["tag-trend"],
     pending_cashflow_count: 0
   },
@@ -368,7 +368,39 @@ async function gateway(route: Route) {
         })
       });
     case "ListCashflows":
-      return route.fulfill({ json: ok({ cashflows: [] }) });
+      return route.fulfill({
+        json: ok({
+          cashflows: [
+            {
+              cashflow_id: "cf-pending",
+              space_id: "space-1",
+              logical_account_id: "la-paper-1",
+              cashflow_source: "JUMP_SUSPECT",
+              asset: "USDT",
+              amount: "5000",
+              value: "5000",
+              valuation_source: "SNAPSHOT",
+              occurred_at: String(Date.now() - 3_600_000),
+              status: "PENDING_REVIEW",
+              note: ""
+            },
+            {
+              cashflow_id: "cf-join",
+              space_id: "space-1",
+              logical_account_id: "la-paper-1",
+              trading_account_id: "ta-paper-1",
+              cashflow_source: "MEMBER_JOIN",
+              asset: "USDT",
+              amount: "100000",
+              value: "100000",
+              valuation_source: "SNAPSHOT",
+              occurred_at: String(Date.now() - 86_400_000),
+              status: "CONFIRMED",
+              note: ""
+            }
+          ]
+        })
+      });
     case "ListDigestSchedules":
       return route.fulfill({ json: ok({ schedules: [] }) });
     case "QueryCrossAccountExposure":

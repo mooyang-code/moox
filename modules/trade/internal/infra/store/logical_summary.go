@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"strings"
-	"time"
 
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
@@ -131,22 +130,19 @@ func (s *Store) BatchLogicalAccountEquities(
 	return result, accounts, nil
 }
 
-// LogicalAccountSummary 是组合账户列表与详情直接携带的聚合摘要：持仓标的数、成员权益合计与近 24 小时净值变化。
+// LogicalAccountSummary 是组合账户列表与详情直接携带的聚合摘要：持仓标的数与成员权益合计。
 type LogicalAccountSummary struct {
 	PositionCount int32
 	// TotalEquity 是启用成员的权益合计；没有启用成员，或存在任一启用成员尚未同步有效权益时为 nil，以区分“还没同步”与“权益为零”。
-	TotalEquity        *string
-	EquityChange24h    *string
-	EquityChangePct24h *string
+	TotalEquity *string
 }
 
 // BatchLogicalAccountSummaries 批量计算一组组合账户的持仓标的数（去重后的基础资产/股票代码数，
-// 现货/股票余额与永续持仓口径一致，不发外部交易所请求）、启用成员权益合计，以及 [now-24h, now] 窗口内的净值绝对变化与涨跌幅。
+// 现货/股票余额与永续持仓口径一致，不发外部交易所请求）与启用成员权益合计。
 func (s *Store) BatchLogicalAccountSummaries(
 	ctx context.Context,
 	spaceID string,
 	logicalIDs []string,
-	now time.Time,
 ) (map[string]LogicalAccountSummary, error) {
 	result := make(map[string]LogicalAccountSummary, len(logicalIDs))
 	if len(logicalIDs) == 0 {
@@ -154,9 +150,6 @@ func (s *Store) BatchLogicalAccountSummaries(
 	}
 	for _, id := range logicalIDs {
 		result[id] = LogicalAccountSummary{}
-	}
-	if now.IsZero() {
-		now = time.Now().UTC()
 	}
 
 	counts, equities, err := s.batchLogicalMemberStats(ctx, spaceID, logicalIDs)
@@ -174,16 +167,6 @@ func (s *Store) BatchLogicalAccountSummaries(
 		result[id] = summary
 	}
 
-	changes, err := s.batchLogicalEquityChange24h(ctx, spaceID, logicalIDs, now.Add(-24*time.Hour).UnixMilli(), now.UnixMilli())
-	if err != nil {
-		return nil, err
-	}
-	for id, change := range changes {
-		summary := result[id]
-		summary.EquityChange24h = change.change
-		summary.EquityChangePct24h = change.pct
-		result[id] = summary
-	}
 	return result, nil
 }
 
@@ -422,79 +405,3 @@ func (s *Store) batchLogicalMemberStats(
 	}
 	return counts, equities, nil
 }
-
-type equityChangeResult struct {
-	change *string
-	pct    *string
-}
-
-func (s *Store) batchLogicalEquityChange24h(
-	ctx context.Context,
-	spaceID string,
-	logicalIDs []string,
-	fromMS, toMS int64,
-) (map[string]equityChangeResult, error) {
-	var rows []struct {
-		LogicalAccountID string `gorm:"column:c_logical_account_id"`
-		Equity           string `gorm:"column:c_equity"`
-		RNAsc            int    `gorm:"column:rn_asc"`
-		RNDesc           int    `gorm:"column:rn_desc"`
-	}
-	if err := s.db.WithContext(ctx).Raw(sqlBatchLogicalEquityEndpoints, spaceID, logicalIDs, fromMS, toMS).Scan(&rows).Error; err != nil {
-		return nil, err
-	}
-	type pair struct {
-		first    shared.Decimal
-		hasFirst bool
-		last     shared.Decimal
-		hasLast  bool
-	}
-	pairs := make(map[string]*pair, len(logicalIDs))
-	for _, row := range rows {
-		val, err := shared.ParseDecimal(row.Equity)
-		if err != nil {
-			continue
-		}
-		p := pairs[row.LogicalAccountID]
-		if p == nil {
-			p = &pair{}
-			pairs[row.LogicalAccountID] = p
-		}
-		if row.RNAsc == 1 {
-			p.first, p.hasFirst = val, true
-		}
-		if row.RNDesc == 1 {
-			p.last, p.hasLast = val, true
-		}
-	}
-	result := make(map[string]equityChangeResult, len(pairs))
-	for logicalID, p := range pairs {
-		if !p.hasFirst || !p.hasLast {
-			continue
-		}
-		delta := p.last.Sub(p.first)
-		changeStr := delta.String()
-		item := equityChangeResult{change: &changeStr}
-		if !p.first.IsZero() {
-			pctStr := delta.Div(p.first).RoundDown(8).String()
-			item.pct = &pctStr
-		}
-		result[logicalID] = item
-	}
-	return result, nil
-}
-
-const sqlBatchLogicalEquityEndpoints = `
-	WITH ranged AS (
-		SELECT c_logical_account_id,
-			c_equity,
-			ROW_NUMBER() OVER (PARTITION BY c_logical_account_id ORDER BY c_bucket_time ASC) AS rn_asc,
-			ROW_NUMBER() OVER (PARTITION BY c_logical_account_id ORDER BY c_bucket_time DESC) AS rn_desc,
-			COUNT(*) OVER (PARTITION BY c_logical_account_id) AS cnt
-		FROM t_logical_account_equity_points
-		WHERE c_space_id = ? AND c_logical_account_id IN ? AND c_bucket_time >= ? AND c_bucket_time <= ?
-	)
-	SELECT c_logical_account_id, c_equity, rn_asc, rn_desc
-	FROM ranged
-	WHERE cnt >= 2 AND (rn_asc = 1 OR rn_desc = 1)
-`

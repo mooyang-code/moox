@@ -371,3 +371,68 @@ export function hasSwapSide(rows: readonly CoinRow[]): boolean {
 export function cleanNumber(value: number): number {
   return Number(value.toPrecision(8));
 }
+
+/** 差额的一行：某个市场还差买或卖多少（数量与按标记价折算的金额）。 */
+export interface GapLine {
+  market: "spot" | "swap";
+  /** 还差买（实际少于目标）或还差卖 */
+  side: "buy" | "sell";
+  quantity: number;
+  /** 按标记价折算的金额；取不到标记价时为空 */
+  amount: number | null;
+  /** 后端说执行器还会对这个市场下单（未到位）；为假时只是零头或不下单的差额 */
+  off: boolean;
+}
+
+/** 每个市场与目标的差额，按金额写“还差买/还差卖”；保持当前持仓、没有差额的市场不列。 */
+export function gapLines(row: CoinRow): GapLine[] {
+  const lines: GapLine[] = [];
+  const items = [
+    { market: "spot" as const, deviation: row.deviationSpot, mark: row.markSpot, off: row.offSpot },
+    { market: "swap" as const, deviation: row.deviationSwap, mark: row.markSwap, off: row.offSwap }
+  ];
+  for (const item of items) {
+    if (item.deviation === null) continue;
+    const quantity = Math.abs(cleanNumber(item.deviation));
+    if (quantity === 0) continue;
+    lines.push({
+      market: item.market,
+      side: item.deviation < 0 ? "buy" : "sell",
+      quantity,
+      amount: item.mark > 0 ? quantity * item.mark : null,
+      off: item.off
+    });
+  }
+  return lines;
+}
+
+/** 持仓页顶部的一行汇总：持仓币数、多头与空头名义（现货算多头，永续按方向），未到位个数与还差的金额。 */
+export interface PositionSummary {
+  holding: number;
+  longNotional: number;
+  shortNotional: number;
+  off: number;
+  offAmount: number;
+}
+
+export function positionSummary(rows: readonly CoinRow[]): PositionSummary {
+  let longNotional = 0;
+  let shortNotional = 0;
+  let holding = 0;
+  let off = 0;
+  let offAmount = 0;
+  for (const row of rows) {
+    if (row.actualSpot !== 0 || row.actualSwap !== 0) holding += 1;
+    if (row.markSpot > 0) longNotional += Math.abs(row.actualSpot) * row.markSpot;
+    if (row.markSwap > 0) {
+      const swap = row.actualSwap * row.markSwap;
+      if (swap > 0) longNotional += swap;
+      else shortNotional += -swap;
+    }
+    if (row.state !== "ok") {
+      off += 1;
+      for (const line of gapLines(row)) if (line.off && line.amount !== null) offAmount += line.amount;
+    }
+  }
+  return { holding, longNotional, shortNotional, off, offAmount };
+}

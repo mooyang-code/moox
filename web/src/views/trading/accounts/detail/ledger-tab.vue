@@ -21,6 +21,24 @@
       </a-select>
       <a-button :loading="loading" @click="load">查询</a-button>
     </div>
+    <!-- 合计只在取全了时间范围内的全部记录时显示；只取到一部分时不算合计 -->
+    <dl v-if="!unsupported && !error && !hasMore && entries.length" class="tx-facts tx-num">
+      <div v-for="item in ledgerTotals" :key="item.label">
+        <dt>{{ item.label }}</dt>
+        <dd>
+          <template v-if="item.amounts.length">
+            <span v-for="(amount, idx) in item.amounts" :key="amount.asset" :class="item.colored ? pnlClass(amount.value) : ''"
+              >{{ idx ? " · " : "" }}{{ fmtSigned(amount.value) }}<small>{{ amount.asset }}</small></span
+            >
+          </template>
+          <template v-else>—</template>
+        </dd>
+      </div>
+      <div>
+        <dt>记录</dt>
+        <dd>{{ entries.length }}<small>条</small></dd>
+      </div>
+    </dl>
     <a-alert v-if="unsupported" type="info" class="alert">
       这个账户的交易所没有资金流水接口，不显示资金流水。订单和成交照常可查。
     </a-alert>
@@ -69,7 +87,7 @@
 <script setup lang="ts">
 import { computed, inject, ref, watch } from "vue";
 import { ExecutionMode, getExecutionCapabilities, listAccountLedger, type LedgerEntry, type MarketType } from "@/api/trade";
-import { fmtSigned } from "../shared/format";
+import { fmtSigned, pnlClass } from "../shared/format";
 import {
   amountClass,
   defaultLedgerMarket,
@@ -182,6 +200,24 @@ watch(
     void load();
   },
   { immediate: true }
+);
+
+/** 按类型、资产合计金额（资金费、手续费、已实现盈亏），给上方的一行汇总用。 */
+const LEDGER_TOTAL_TYPES = [
+  { type: "FUNDING_FEE", label: "资金费", colored: true },
+  { type: "FEE", label: "手续费", colored: false },
+  { type: "REALIZED_PNL", label: "已实现盈亏", colored: true }
+] as const;
+const ledgerTotals = computed(() =>
+  LEDGER_TOTAL_TYPES.map(item => {
+    const byAsset = new Map<string, number>();
+    for (const entry of entries.value) {
+      if (entry.type !== item.type) continue;
+      const value = Number(entry.amount);
+      if (Number.isFinite(value)) byAsset.set(entry.asset, (byAsset.get(entry.asset) ?? 0) + value);
+    }
+    return { ...item, amounts: [...byAsset.entries()].map(([asset, value]) => ({ asset, value })) };
+  })
 );
 </script>
 

@@ -3,24 +3,14 @@ import { logicalInEnvironment, type Environment } from "@/components/trade-confi
 import { tagsForEnvironment } from "./account-list";
 import { parseOptionalNumber, periodReturnOf } from "./shared/performance-model";
 
-export const TAG_COLOR_PRESETS = [
-  "#165dff",
-  "#00b42a",
-  "#ff7d00",
-  "#722ed1",
-  "#0fc6c2",
-  "#f53f3f",
-  "#eb2f96",
-  "#86909c"
-] as const;
-
 export interface CompareTargetOption {
   key: string;
   kind: "tag" | "logical";
   id: string;
   label: string;
   sub: string;
-  color?: string;
+  /** 当前单位净值：组合取列表接口返回的值；标签没有现成的值，为空 */
+  nav: number | null;
 }
 
 export function buildCompareTargetOptions(
@@ -36,9 +26,9 @@ export function buildCompareTargetOptions(
       key: `tag:${tag.tag_id}`,
       kind: "tag",
       id: tag.tag_id,
-      label: `[标签] ${tag.name}`,
-      sub: `${count} 个组合 · ${tag.settlement_asset || "—"}`,
-      color: tag.color || undefined
+      label: tag.name,
+      sub: `${count} 个组合`,
+      nav: null
     });
   }
   for (const logical of logicals) {
@@ -48,7 +38,8 @@ export function buildCompareTargetOptions(
       kind: "logical",
       id: logical.logical_account_id,
       label: logical.name,
-      sub: logical.settlement_asset
+      sub: logical.settlement_asset,
+      nav: parseOptionalNumber(logical.current_nav)
     });
   }
   return options;

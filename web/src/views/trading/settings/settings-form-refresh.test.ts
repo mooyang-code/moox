@@ -52,3 +52,34 @@ describe("设置表单被轮询刷新时", () => {
     expect(input.value).toBe("0.4");
   });
 });
+
+// 嵌在设置页里由统一保存条提交：已保存的设置读不出来时表单里是默认值，不能拿它覆盖原设置
+describe("设置读不出来时统一保存条不能提交", () => {
+  it("下单设置：带 error 时不算有改动，submit 不发出 save", async () => {
+    const wrapper = mount(OrderSettingsForm, {
+      props: { settings: undefined, error: "解析失败", embedded: true },
+      global: { plugins: [ArcoVue] }
+    });
+    const vm = wrapper.vm as unknown as { submit(): boolean };
+    await wrapper.find("input").setValue("0.2");
+    expect(vm.submit()).toBe(false);
+    expect(wrapper.emitted("save")).toBeUndefined();
+    expect(wrapper.emitted("dirty")?.at(-1)).toEqual([false]);
+  });
+
+  it("资金设置：带 error 时 submit 不发出 save；没有 error 时正常提交", async () => {
+    const broken = mount(FundSettingsForm, {
+      props: { settings: undefined, error: "解析失败", embedded: true, paper: true },
+      global: { plugins: [ArcoVue] }
+    });
+    expect((broken.vm as unknown as { submit(): boolean }).submit()).toBe(false);
+    expect(broken.emitted("save")).toBeUndefined();
+
+    const ok = mount(FundSettingsForm, {
+      props: { settings: defaultFundSettings(), embedded: true, paper: true },
+      global: { plugins: [ArcoVue] }
+    });
+    expect((ok.vm as unknown as { submit(): boolean }).submit()).toBe(true);
+    expect(ok.emitted("save")).toHaveLength(1);
+  });
+});

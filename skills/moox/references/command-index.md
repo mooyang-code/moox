@@ -388,7 +388,7 @@
 | `trade order submit` | 人工下单（默认只预览，--yes 才执行；超时后先用 trade actions 或 trade order list 查是否已下，重试要用 --data 带上原 action_id 和 client_order_id） |
 | `trade paper close` | 关闭模拟账户（需先移出组合，仅限模拟盘账户，不可逆；默认只预览，--yes 才执行） |
 | `trade paper create` | 新建模拟账户（与实盘建户一致，需另行加入组合；默认只预览，--yes 才执行） |
-| `trade perf` | 查询组合或标签的单位净值曲线、多周期收益、回撤与绩效指标 |
+| `trade perf` | 查询组合、标签或某个环境全部组合的单位净值曲线、多周期收益、回撤与绩效指标 |
 | `trade pnl` | 收益拆解：手续费、已实现盈亏（成交表汇总）与资金费（交易所流水，时间范围最长 90 天，取不全时标明截断） |
 | `trade pnl-leaders` | 查询加密货币持仓过去 X 小时估算盈亏贡献榜（盈利前十与亏损前十） |
 | `trade positions` | 列出持仓（统一含永续合约与现货/股票余额） |

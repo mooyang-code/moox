@@ -67,6 +67,10 @@ export interface ComboRow {
   return7d: number | null;
   return30d: number | null;
   returnAll: number | null;
+  /** 最近 30 个交易日的收盘单位净值，画走势小图 */
+  navSparkline: number[];
+  /** 距历史高点的当前回撤（非负） */
+  currentDrawdown: number | null;
   tagIds: string[];
   pendingCashflowCount: number;
   positionCount: number;
@@ -106,6 +110,8 @@ export function comboRows(
         return7d: optionalNumber(logical.return_7d),
         return30d: optionalNumber(logical.return_30d),
         returnAll: optionalNumber(logical.return_all),
+        navSparkline: (logical.nav_sparkline || []).map(Number).filter(Number.isFinite),
+        currentDrawdown: optionalNumber(logical.current_drawdown),
         tagIds: [...(logical.tag_ids || [])],
         pendingCashflowCount: logical.pending_cashflow_count ?? 0,
         positionCount: logical.position_count ?? 0,
@@ -131,4 +137,26 @@ export function tagsForEnvironment(tags: readonly PortfolioTag[], env: Environme
     }
     return tag.environment === targetEnv;
   });
+}
+
+/** 列表顶部的环境合计：按结算币分组的权益合计；还没有权益的组合（没有成员、还没同步）不计入，单独计数。 */
+export interface EnvSummaryGroup {
+  settlementAsset: string;
+  count: number;
+  equity: number | null;
+  /** 没有计入合计的组合个数 */
+  missing: number;
+}
+
+export function envSummaryGroups(rows: readonly ComboRow[]): EnvSummaryGroup[] {
+  const groups = new Map<string, EnvSummaryGroup>();
+  for (const row of rows) {
+    const asset = row.settlementAsset || "";
+    const group = groups.get(asset) ?? { settlementAsset: asset, count: 0, equity: null, missing: 0 };
+    group.count += 1;
+    if (row.equity === null) group.missing += 1;
+    else group.equity = (group.equity ?? 0) + row.equity;
+    groups.set(asset, group);
+  }
+  return [...groups.values()].sort((a, b) => a.settlementAsset.localeCompare(b.settlementAsset));
 }
