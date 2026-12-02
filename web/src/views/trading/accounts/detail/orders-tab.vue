@@ -203,8 +203,9 @@ async function load(background = false) {
   if (!background) {
     loading.value = true;
     error.value = "";
-    void loadCounts();
   }
+  // 后台刷新时也更新挂单中、被拒的数（两个只取总数的请求）
+  void loadCounts();
   try {
     const rsp = await listOrders({
       ...queryParams(),

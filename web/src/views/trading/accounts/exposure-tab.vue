@@ -109,12 +109,12 @@
                     class="bar-limit"
                   />
                   <rect
-                    v-if="barOf(record.equity_ratio)"
-                    :x="barOf(record.equity_ratio)!.x"
+                    v-if="barOf(record.equity_ratio, record.net_notional)"
+                    :x="barOf(record.equity_ratio, record.net_notional)!.x"
                     y="4"
-                    :width="barOf(record.equity_ratio)!.width"
+                    :width="barOf(record.equity_ratio, record.net_notional)!.width"
                     height="8"
-                    :class="barOf(record.equity_ratio)!.long ? 'bar-long' : 'bar-short'"
+                    :class="barOf(record.equity_ratio, record.net_notional)!.long ? 'bar-long' : 'bar-short'"
                   />
                   <line :x1="BAR_HALF" :x2="BAR_HALF" y1="0" y2="16" class="bar-axis" />
                 </svg>
@@ -262,8 +262,14 @@ const barScale = computed(() => exposureBarScale(exposureItems.value, threshold.
 const thresholdOffset = computed(() =>
   threshold.value && threshold.value > 0 ? Math.min(threshold.value / barScale.value, 1) * BAR_HALF : null
 );
-function barOf(ratio: string | undefined) {
-  return exposureBarGeometry(parseOptionalNumber(ratio), barScale.value, BAR_HALF);
+const maxNet = computed(() =>
+  Math.max(0, ...exposureItems.value.map(item => Math.abs(parseOptionalNumber(item.net_notional) ?? 0)))
+);
+function barOf(ratio: string | undefined, net?: string) {
+  const value = parseOptionalNumber(ratio);
+  if (value !== null) return exposureBarGeometry(value, barScale.value, BAR_HALF);
+  const netValue = parseOptionalNumber(net);
+  return netValue !== null && maxNet.value > 0 ? exposureBarGeometry(netValue / maxNet.value, 1, BAR_HALF) : null;
 }
 const leaderSides = computed(() => [
   { title: "盈利", rows: leaders.value?.gainers || [] },

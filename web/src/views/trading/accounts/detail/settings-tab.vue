@@ -279,8 +279,13 @@ const hasStandardAccount = computed(() =>
 const candidates = computed(() => eligibleAccounts(allAccounts.value, allLogicals.value, logical.value));
 /** 保存条：有改动的段各自校验、各自提交；资金设置关闭保证金率监控时仍会单独弹确认。 */
 function saveAll() {
-  if (orderDirty.value) orderForm.value?.submit();
-  if (fundDirty.value) fundForm.value?.submit();
+  const failed: { label: string; id: string }[] = [];
+  if (orderDirty.value && orderForm.value?.submit() === false) failed.push({ label: "下单设置", id: "settings-order" });
+  if (fundDirty.value && fundForm.value?.submit() === false) failed.push({ label: "资金设置", id: "settings-fund" });
+  if (!failed.length) return;
+  // 校验没通过的段没有提交：提示并滚到那一段，原因写在那一段底部
+  Message.warning(`${failed.map(item => item.label).join("、")}有错误，没有提交`);
+  document.getElementById(failed[0].id)?.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 function restoreAll() {
   orderForm.value?.reset();
