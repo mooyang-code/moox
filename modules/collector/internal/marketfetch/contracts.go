@@ -139,6 +139,9 @@ func (r *Request) validate() error {
 				return fmt.Errorf("targets[%d].output_fields_json is invalid: %w", i, err)
 			}
 		}
+		if _, err := domain.ValidateNoticeGroups(r.Targets[i].NoticeGroups); err != nil {
+			return fmt.Errorf("targets[%d].notice_groups is invalid: %w", i, err)
+		}
 	}
 	if r.DatasetID == "" {
 		r.DatasetID = r.Targets[0].DatasetID
@@ -230,6 +233,9 @@ func (r *Request) validate() error {
 		}
 		if item.CandidateIndex < 0 {
 			return fmt.Errorf("items[%d] candidate_index must not be negative", index)
+		}
+		if _, err := domain.ValidateNoticeGroups(item.NoticeGroups); err != nil {
+			return fmt.Errorf("items[%d] notice_groups is invalid: %w", index, err)
 		}
 		if isHistoricalBatchKind(r.BatchKind) {
 			if strings.TrimSpace(item.StartTime) == "" || item.BarLimit <= 0 || item.BarLimit > 1000 {

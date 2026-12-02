@@ -231,6 +231,30 @@ describe("mergeFieldCatalog", () => {
           provider_name: "东方财富大盘资金流",
           value_type: "double",
           fill: "prev"
+        },
+        {
+          field_id: "ff_net",
+          display_name: "资金净流入额",
+          group: "个股资金",
+          market_id: "stockcn",
+          instrument_type: "equity",
+          frequencies: ["1d"],
+          provider_id: "sina_money_flow",
+          provider_name: "新浪个股资金流",
+          value_type: "double",
+          fill: "zero"
+        },
+        {
+          field_id: "notice_count",
+          display_name: "公告条数",
+          group: "公司公告",
+          market_id: "stockcn",
+          instrument_type: "equity",
+          frequencies: ["1d"],
+          provider_id: "cninfo_notice",
+          provider_name: "巨潮公告（新浪备源）",
+          value_type: "int",
+          fill: "zero"
         }
       ],
       datasetBundles: [{ dataset: financialRecordDataset, columns: recordColumns }]
@@ -244,6 +268,8 @@ describe("mergeFieldCatalog", () => {
       "财务数据",
       "市场资金",
       "宏观经济",
+      "个股资金",
+      "公司公告",
       "标识信息",
       UNGROUPED_LABEL
     ]);

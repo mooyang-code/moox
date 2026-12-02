@@ -207,7 +207,8 @@ func (p *KlinePipeline) Execute(ctx context.Context, req Request) (*BatchComplet
 			fieldReq := marketdata.FieldRequest{
 				MarketID: marketdata.MarketID(marketID), InstrumentType: instrumentType, SubjectID: item.SubjectID, ProviderSymbol: providerSymbol,
 				Frequency: req.Frequency, Start: coverageStart, End: coverageEnd,
-				Realtime: req.BatchKind == "" || req.BatchKind == domain.BatchKindRealtime,
+				Realtime:     req.BatchKind == "" || req.BatchKind == domain.BatchKindRealtime,
+				NoticeGroups: selectedNoticeGroups(req, item),
 			}
 			var fieldResult func() fieldOutcome
 			if len(fieldFetches) > 0 && !coverageStart.IsZero() && !coverageEnd.IsZero() {

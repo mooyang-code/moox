@@ -1,0 +1,14 @@
+provider:
+  id: cninfo_notice
+  market: stockcn
+  # 只提供日线的附加字段（公告条数与最多 4 组关键词命中数），主源巨潮资讯、备源新浪公告页，不取 K 线、不进路由配置。
+  enabled_feeds: []
+  hosts: [www.cninfo.com.cn, vip.stock.finance.sina.com.cn]
+  rate_limit:
+    scope: egress_ip
+    # 2026-12-02 实测：巨潮单次查询均耗 0.15s，并发 8 时偶有轻微抖动（31/32），收紧至 15 req/s、并发 4 并支持主源失败回落新浪备源。
+    requests_per_second: 15
+    burst: 6
+    max_concurrent: 4
+    cooldown: 1s
+    request_timeout: 10s

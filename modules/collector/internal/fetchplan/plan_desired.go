@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/collector/internal/domain"
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
 	"github.com/mooyang-code/moox/modules/collector/internal/marketfetch"
 	"github.com/mooyang-code/moox/packages/seriesset"
@@ -70,12 +71,13 @@ type PlanOptions struct {
 
 // PlanDatasetState 是一个结果数据集在某一时刻的状态：标的集合 hash 与总数等。
 type PlanDatasetState struct {
-	DatasetID    string   `json:"dataset_id"`
-	Frequency    string   `json:"frequency"`
-	Hash         string   `json:"hash"`
-	Count        uint32   `json:"count"`
-	LatenessS    int      `json:"lateness_s"`
-	OutputFields []string `json:"output_fields,omitempty"`
+	DatasetID    string     `json:"dataset_id"`
+	Frequency    string     `json:"frequency"`
+	Hash         string     `json:"hash"`
+	Count        uint32     `json:"count"`
+	LatenessS    int        `json:"lateness_s"`
+	OutputFields []string   `json:"output_fields,omitempty"`
+	NoticeGroups [][]string `json:"notice_groups,omitempty"`
 	// Ingest 是数据集所在的执行端（scf、stream、local）。
 	Ingest string `json:"ingest"`
 	// Stopped 表示已生效状态里这个数据集的头份是停止份（不再采集，生效点还没到）；期望状态里总是 false。
@@ -181,7 +183,8 @@ func BuildDesiredState(opts PlanOptions, groups []TaskGroup, previous map[string
 		latenessS := opts.latenessFor(group, executor)
 		if dataset == nil {
 			dataset = &DesiredDataset{PlanDatasetState: PlanDatasetState{DatasetID: group.DatasetID, Frequency: group.Frequency,
-				LatenessS: latenessS, OutputFields: normalizeOutputFields(group.OutputFields), Ingest: executor}}
+				LatenessS: latenessS, OutputFields: normalizeOutputFields(group.OutputFields),
+				NoticeGroups: domain.CloneNoticeGroups(group.NoticeGroups), Ingest: executor}}
 			state.Datasets[datasetKey] = dataset
 			subjectSets[datasetKey] = map[string]struct{}{}
 			datasetMarket[datasetKey] = key
@@ -282,7 +285,8 @@ func BuildDesiredState(opts PlanOptions, groups []TaskGroup, previous map[string
 				}
 				plan.Datasets = append(plan.Datasets, marketfetch.PlanDataset{
 					DatasetID: dataset.DatasetID, Frequency: dataset.Frequency, LatenessS: dataset.LatenessS, OutputFields: dataset.OutputFields,
-					Copies: []marketfetch.PlanCopy{{Hash: dataset.Hash, Count: dataset.Count, Subjects: items}},
+					NoticeGroups: domain.CloneNoticeGroups(dataset.NoticeGroups),
+					Copies:       []marketfetch.PlanCopy{{Hash: dataset.Hash, Count: dataset.Count, Subjects: items}},
 				})
 			}
 			return plan
