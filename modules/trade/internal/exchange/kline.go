@@ -9,6 +9,9 @@ import (
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 )
 
+// PublicKlinePageTimeout 是公开 K 线单页请求的超时；一次查询翻多页时每页单独计，整次查询的总上限由调用方的 ctx 决定。
+const PublicKlinePageTimeout = 4 * time.Second
+
 // Kline 表示单根公开 K 线（OHLCV，OpenTime/CloseTime 均为 Unix 毫秒）。
 type Kline struct {
 	OpenTime  int64

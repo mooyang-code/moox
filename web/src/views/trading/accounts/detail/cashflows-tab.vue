@@ -93,6 +93,15 @@
                 确认
               </a-button>
               <a-button
+                v-if="record.status === 'IGNORED'"
+                size="mini"
+                type="text"
+                :loading="updatingIds.has(record.cashflow_id)"
+                @click="requestStatusChange(record, 'CONFIRMED')"
+              >
+                恢复
+              </a-button>
+              <a-button
                 v-if="record.status === 'PENDING_REVIEW' || record.status === 'CONFIRMED'"
                 size="mini"
                 type="text"
@@ -140,7 +149,7 @@
             <a-option v-for="member in memberOptions" :key="member.id" :value="member.id">{{ member.label }}</a-option>
           </a-select>
         </a-form-item>
-        <a-form-item label="发生时间" extra="留空默认取当前时间">
+        <a-form-item label="发生时间" extra="留空默认取当前时间；补录 7 天以前的记录时，那段权益点已经变稀，净值是近似值">
           <ZonedDatePicker v-model="draft.occurredAt" :zone="displayZone" show-time placeholder="默认当前时间" />
         </a-form-item>
         <a-form-item label="备注">
@@ -326,13 +335,13 @@ async function submitCreate(): Promise<boolean> {
 function requestStatusChange(row: Cashflow, nextStatus: CashflowStatus) {
   if (updatingIds.value.has(row.cashflow_id)) return;
   const session = tabSession;
-  // 已确认记录改为已忽略不可恢复，必须二次确认。
+  // 已确认记录改为已忽略会改变净值，二次确认；之后可以在列表里恢复为已确认。
   if (row.status === "CONFIRMED" && nextStatus === "IGNORED") {
     closeConfirmModal();
     let handle: { close: () => void } | null = null;
     handle = Modal.warning({
       title: "忽略已确认的出入金记录",
-      content: `忽略后该笔 ${fmtSigned(row.value)} ${logical.value.settlement_asset} 现金流将不再参与净值递推，且不可恢复为已确认状态（若误操作需重新手工补录）。是否继续？`,
+      content: `忽略后该笔 ${fmtSigned(row.value)} ${logical.value.settlement_asset} 现金流将不再参与净值递推，之后可以在列表里恢复为已确认。是否继续？`,
       hideCancel: false,
       onClose: () => {
         if (activeConfirmModal === handle) activeConfirmModal = null;
@@ -354,7 +363,7 @@ async function changeStatus(row: Cashflow, nextStatus: CashflowStatus, session =
   try {
     await updateCashflow({ cashflow_id: row.cashflow_id, status: nextStatus });
     if (session !== tabSession) return;
-    Message.success(nextStatus === "CONFIRMED" ? "已确认出入金记录" : "已忽略该记录");
+    Message.success(nextStatus === "CONFIRMED" ? "已确认出入金记录，计入净值" : "已忽略该记录");
     if (bumpDataVersion) bumpDataVersion();
     else await load();
     void reload().catch(() => undefined);

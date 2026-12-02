@@ -175,6 +175,8 @@ func (s *Service) EvaluateAccounts(
 
 	ro := s.Store.ReadOnly()
 	var mergedPoints []EquitySample
+	// memberLastBucket 只在多个组合合并时使用：每个成员最后一个权益点的分钟桶。
+	var memberLastBucket map[string]int64
 	switch len(memberIDs) {
 	case 0:
 	case 1:
@@ -189,8 +191,14 @@ func (s *Service) EvaluateAccounts(
 			return Result{}, err
 		}
 		converted := make(map[string][]EquitySample, len(batchPts))
+		memberLastBucket = make(map[string]int64, len(batchPts))
 		for id, pts := range batchPts {
 			converted[id] = toEquitySamples(pts)
+			for _, pt := range converted[id] {
+				if pt.BucketTime > memberLastBucket[id] {
+					memberLastBucket[id] = pt.BucketTime
+				}
+			}
 		}
 		mergedPoints = MergeMemberSeries(converted)
 	}
@@ -207,6 +215,18 @@ func (s *Service) EvaluateAccounts(
 	confirmedCFs, err := ro.ListConfirmedCashflows(ctx, spaceID, memberIDs)
 	if err != nil {
 		return Result{}, err
+	}
+	if memberLastBucket != nil {
+		// 合并后的时间轴由仍在更新的成员推进。某个成员停止更新（未就绪）后才发生的现金流还没有反映在它的权益里，
+		// 先不计入，等它有了新的权益点再算；否则标签净值会出现假跳变。没有任何权益点的成员同理。
+		kept := confirmedCFs[:0:0]
+		for _, cf := range confirmedCFs {
+			last, ok := memberLastBucket[cf.LogicalAccountID]
+			if ok && cf.OccurredAt < last+minuteBucketMS {
+				kept = append(kept, cf)
+			}
+		}
+		confirmedCFs = kept
 	}
 	cfSamples := toCashflowSamples(confirmedCFs)
 
@@ -231,19 +251,23 @@ func (s *Service) EvaluateAccounts(
 		if s.BTCPrices == nil {
 			return Result{}, fmt.Errorf("%w: BTC 历史行情源未配置", ErrBTCPricesUnavailable)
 		}
-		// 向前多取 24 小时，确保首点能对齐到不晚于首点的最近一根 K 线。
-		priceStart := fullSeries[0].BucketTime - int64(24*time.Hour/time.Millisecond)
-		if priceStart < 0 {
-			priceStart = 0
-		}
-		prices, priceErr := s.BTCPrices.BTCPrices(ctx, priceStart, fullSeries[len(fullSeries)-1].BucketTime)
-		if priceErr != nil {
-			log.Warnf("拉取 BTC 历史 K 线失败：%v", priceErr)
-			return Result{}, fmt.Errorf("%w: 获取 BTC 历史 K 线失败", ErrBTCPricesUnavailable)
-		}
-		fullSeries, err = ApplyBTCDenomination(fullSeries, prices)
-		if err != nil {
-			return Result{}, err
+		// 只换算建仓点之后的部分，BTC 价格以建仓时刻为基准；建仓之前（权益为 0）的点净值保持 1。
+		if start := inceptionIndex(fullSeries); start >= 0 {
+			// 向前多取 24 小时，确保建仓点能对齐到不晚于它的最近一个价格。
+			priceStart := fullSeries[start].BucketTime - int64(24*time.Hour/time.Millisecond)
+			if priceStart < 0 {
+				priceStart = 0
+			}
+			prices, priceErr := s.BTCPrices.BTCPrices(ctx, priceStart, fullSeries[len(fullSeries)-1].BucketTime)
+			if priceErr != nil {
+				log.Warnf("拉取 BTC 历史 K 线失败：%v", priceErr)
+				return Result{}, fmt.Errorf("%w: 获取 BTC 历史 K 线失败", ErrBTCPricesUnavailable)
+			}
+			converted, convErr := ApplyBTCDenomination(fullSeries[start:], prices)
+			if convErr != nil {
+				return Result{}, convErr
+			}
+			fullSeries = append(append([]NAVPoint(nil), fullSeries[:start]...), converted...)
 		}
 	}
 
@@ -304,8 +328,17 @@ func (s *Service) EvaluateAccounts(
 		}
 	}
 
-	dailyPoints, periodsPerYear := DailyClosePoints(windowSeries, spaceID)
-	metrics, underwater := ComputeMetrics(dailyPoints, periodsPerYear)
+	// 指标与“是否超阈值”固定按全历史计算，时间范围只决定曲线、窗口收益和水下回撤图展示哪一段：
+	// 按窗口算的话“当前回撤”只相对窗口内的高点，会比距历史高点的回撤小，也和日报对不上。
+	metrics, fullUnderwater := InceptionMetrics(fullSeries, spaceID)
+	underwater := make([]perfmetrics.DrawdownPoint, 0, len(fullUnderwater))
+	for _, p := range fullUnderwater {
+		at := p.Time.UnixMilli()
+		if (startTime > 0 && at < startTime) || (endTime > 0 && at > endTime) {
+			continue
+		}
+		underwater = append(underwater, p)
+	}
 
 	var curve []NAVPoint
 	if len(windowSeries) > 0 {
@@ -335,10 +368,35 @@ func (s *Service) EvaluateAccounts(
 	}, nil
 }
 
-// BatchLogicalSummaries 批量计算组合列表所需的轻量化指标（当前净值、1d/7d/30d/all 收益率、所属标签与待核对现金流条数），
-// 不计算回撤与比率类指标，且全程经只读连接池批量查询，避免 N+1。
-func (s *Service) BatchLogicalSummaries(ctx context.Context, spaceID string, logicalIDs []string) (map[string]ListSummary, error) {
+// BatchLogicalLabels 只取各组合所属标签与待核对现金流条数（两条索引查询），不读权益点、不算净值。
+// 组合详情每 5 秒轮询一次，用这个；净值与多周期收益只在列表和绩效接口里算。
+func (s *Service) BatchLogicalLabels(ctx context.Context, spaceID string, logicalIDs []string) (map[string]ListSummary, error) {
 	result := make(map[string]ListSummary, len(logicalIDs))
+	if s == nil || s.Store == nil || len(logicalIDs) == 0 {
+		return result, nil
+	}
+	ro := s.Store.ReadOnly()
+	tagsByID, err := ro.ListTagIDsByLogicalAccounts(ctx, spaceID, logicalIDs)
+	if err != nil {
+		return nil, err
+	}
+	pendingByID, err := ro.CountPendingCashflowsByLogicalAccounts(ctx, spaceID, logicalIDs)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range logicalIDs {
+		result[id] = ListSummary{TagIDs: tagsByID[id], PendingCashflowCount: int32(pendingByID[id])}
+	}
+	return result, nil
+}
+
+// BatchLogicalSummaries 批量计算组合列表所需的摘要（当前净值、1d/7d/30d/all 收益率、所属标签与待核对现金流条数），
+// 不计算回撤与比率类指标，全程走只读连接。每个组合都要读全部权益点并递推一遍，只给列表用。
+func (s *Service) BatchLogicalSummaries(ctx context.Context, spaceID string, logicalIDs []string) (map[string]ListSummary, error) {
+	result, err := s.BatchLogicalLabels(ctx, spaceID, logicalIDs)
+	if err != nil {
+		return nil, err
+	}
 	if s == nil || s.Store == nil || len(logicalIDs) == 0 {
 		return result, nil
 	}
@@ -362,20 +420,9 @@ func (s *Service) BatchLogicalSummaries(ctx context.Context, spaceID string, log
 			Value:      val,
 		})
 	}
-	tagsByID, err := ro.ListTagIDsByLogicalAccounts(ctx, spaceID, logicalIDs)
-	if err != nil {
-		return nil, err
-	}
-	pendingByID, err := ro.CountPendingCashflowsByLogicalAccounts(ctx, spaceID, logicalIDs)
-	if err != nil {
-		return nil, err
-	}
 
 	for _, id := range logicalIDs {
-		item := ListSummary{
-			TagIDs:               tagsByID[id],
-			PendingCashflowCount: int32(pendingByID[id]),
-		}
+		item := result[id]
 		series := ComputeNAVSeries(toEquitySamples(ptsByID[id]), cfsByID[id])
 		if len(series) > 0 {
 			nav := series[len(series)-1].NAV

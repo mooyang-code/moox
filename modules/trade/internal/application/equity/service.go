@@ -29,7 +29,7 @@ type memberValuationError struct {
 }
 
 func (e *memberValuationError) Error() string {
-	return fmt.Sprintf("成员 %s 受管资产估值失败，请稍后重试", e.label)
+	return fmt.Sprintf("成员 %s 的受管现货暂时无法估值，请先让该账户恢复同步就绪后再试", e.label)
 }
 
 func (e *memberValuationError) Unwrap() []error {

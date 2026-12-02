@@ -41,10 +41,11 @@
               <span class="tx-muted">{{ record.description || "—" }}</span>
             </template>
           </a-table-column>
-          <a-table-column title="操作" :width="130">
+          <a-table-column title="操作" :width="180">
             <template #cell="{ record }">
               <a-space :size="0">
                 <a-button size="mini" type="text" @click="openEditTag(record)">编辑</a-button>
+                <a-button size="mini" type="text" @click="digestTag = record">日报</a-button>
                 <a-button
                   size="mini"
                   type="text"
@@ -64,14 +65,18 @@
 
     <!-- 多标签 / 多组合对比区块 -->
     <SectionBlock title="绩效对比">
-      <template #sub>多选标签或组合，在同一坐标系下对比单位净值、累计收益率或水下回撤</template>
+      <template #sub>
+        最多选 8
+        个标签或组合，在同一坐标系下对比单位净值、累计收益率或水下回撤；累计收益率以各自在所选范围内的第一个点为起点，指标按成立以来计算
+      </template>
       <div class="compare-toolbar">
         <a-select
           v-model="selectedKeys"
           multiple
           allow-clear
+          :limit="8"
           :max-tag-count="4"
-          placeholder="选择要对比的标签或组合"
+          placeholder="选择要对比的标签或组合（最多 8 个）"
           class="target-select"
           @change="loadComparison"
         >
@@ -241,6 +246,19 @@
         <a-alert v-if="homogeneityWarning" type="error" :show-icon="false">{{ homogeneityWarning }}</a-alert>
       </a-form>
     </a-modal>
+
+    <!-- 标签的资产日报计划 -->
+    <a-modal
+      :visible="Boolean(digestTag)"
+      :title="`标签「${digestTag?.name ?? ''}」的资产日报`"
+      width="min(640px, 100vw)"
+      :footer="false"
+      unmount-on-close
+      @cancel="digestTag = null"
+    >
+      <p class="tx-muted digest-hint">每天按时区推送该标签下各组合合计的净值、收益率、回撤与集中度摘要</p>
+      <DigestSchedulePanel v-if="digestTag" scope-type="TAG" :scope-id="digestTag.tag_id" scope-label="该标签" />
+    </a-modal>
   </div>
 </template>
 
@@ -277,6 +295,7 @@ import {
   type ComparisonSeriesInput,
   type PerfRange
 } from "./shared/performance-model";
+import DigestSchedulePanel from "./shared/digest-schedule-panel.vue";
 import SectionBlock from "./shared/section-block.vue";
 import {
   TAG_COLOR_PRESETS,
@@ -327,6 +346,8 @@ function setTagDeleting(tagId: string, busy: boolean) {
   else next.delete(tagId);
   deletingTagIds.value = next;
 }
+// 正在设置资产日报的标签；为空时弹窗关闭。
+const digestTag = ref<PortfolioTag | null>(null);
 const tagForm = reactive({
   name: "",
   description: "",
@@ -431,7 +452,7 @@ function confirmDeleteTag(tag: PortfolioTag) {
   let handle: { close: () => void } | null = null;
   handle = Modal.warning({
     title: `删除标签「${tag.name}」`,
-    content: "删除标签不会影响成员组合本身及其历史数据，但该标签关联的资产日报计划将无法继续汇总。是否继续？",
+    content: "删除标签不会影响成员组合本身及其历史数据；该标签的资产日报计划会一并删除。是否继续？",
     hideCancel: false,
     onClose: () => {
       if (activeConfirmModal === handle) activeConfirmModal = null;
@@ -485,7 +506,7 @@ const chartSpec = computed(() => {
     color: option.color,
     perf
   }));
-  return buildComparisonChartSpec(inputs, view.value, displayZone.value);
+  return buildComparisonChartSpec(inputs, view.value, displayZone.value, range.value === "all");
 });
 
 const hasChartData = computed(() => chartSpec.value !== null);
@@ -565,6 +586,7 @@ watch(
   () => props.env,
   () => {
     tabSession += 1;
+    digestTag.value = null;
     closeConfirmModal();
     deletingTagIds.value = new Set();
     hasInitializedSelection.value = false;
@@ -631,6 +653,11 @@ onBeforeUnmount(() => {
 .target-select {
   min-width: 260px;
   flex: 1 1 280px;
+}
+
+.digest-hint {
+  margin: 0 0 12px;
+  font-size: 12px;
 }
 
 .option-row {

@@ -303,7 +303,10 @@ func TestNotificationPurposeRoutingSyncHostAgentBackupRestoreAndSendDigest(t *te
 	require.False(t, digestRsp.GetResults()[1].GetSuccess())
 	require.Contains(t, digestRsp.GetResults()[1].GetErrorMessage(), "HTTP 500")
 	require.NotEmpty(t, deliveredMsgs)
-	require.Equal(t, "crypto", deliveredMsgs[0].Labels["space"])
+	// 日报不是告警：不带标签和告警标识，也不显示级别前缀。
+	require.Empty(t, deliveredMsgs[0].Labels)
+	require.Empty(t, deliveredMsgs[0].Key)
+	require.True(t, deliveredMsgs[0].HideSeverity)
 
 	checkCount, err := db.Repositories().Checks.Count(t.Context())
 	require.NoError(t, err)

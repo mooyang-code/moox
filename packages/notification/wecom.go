@@ -164,7 +164,11 @@ func validateWebhookURL(rawURL string, allowHTTP bool) error {
 func renderMarkdown(message Message) string {
 	var content strings.Builder
 	if message.Title != "" {
-		fmt.Fprintf(&content, "**[%s] %s**", localizedSeverity(message.Severity), message.Title)
+		if message.HideSeverity {
+			fmt.Fprintf(&content, "**%s**", message.Title)
+		} else {
+			fmt.Fprintf(&content, "**[%s] %s**", localizedSeverity(message.Severity), message.Title)
+		}
 	}
 	if message.Body != "" {
 		appendLine(&content, message.Body)
