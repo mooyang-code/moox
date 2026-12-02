@@ -301,11 +301,13 @@ func TestPaperCorporateActionsHaltedExDivAndLaggedSinaNeverDoubleAdjust(t *testi
 	require.Equal(t, 0, adjusted)
 	require.False(t, adapter.corporateActions.closeAlerted)
 
-	// 次日 12-03：002129 复牌（Halted=false），完成一次性调整 1000 -> 2000；
+	// 次日 12-03：002129 复牌（Halted=false），基准大盘股 601398 已更新到 12-02 证实新浪日线未整体滞后，
+	// 因此完成 002129 一次性调整 1000 -> 2000；
 	// 301688 若新浪日线滞后仍返回 2026-12-01（< 上次已调日期 2026-12-02），严禁再次翻倍！
 	now = beijingTime("2026-12-03 09:20:00")
 	market.snapshots["002129.XSHE"] = execution.CorporateActionSnapshot{PrevClose: shared.MustDecimal("10.00"), QuoteTime: beijingTime("2026-12-03 09:15:00"), Halted: false}
 	market.snapshots["301688.XSHE"] = execution.CorporateActionSnapshot{PrevClose: shared.MustDecimal("20.00"), QuoteTime: beijingTime("2026-12-03 09:15:00"), Halted: false}
+	market.prevCloses["601398.XSHG"] = execution.PrevDailyClose{TradeDate: "2026-12-02", Price: shared.MustDecimal("6.10")}
 	adjusted, err = adapter.AdjustCorporateActions(context.Background())
 	require.NoError(t, err)
 	require.Equal(t, 1, adjusted, "12-03 仅一次性调整复牌的 002129，滞后的 301688 绝不重复翻倍")
@@ -590,4 +592,76 @@ func TestPaperCorporateActionsSkipsNonTradingDayAndEarlyMorning(t *testing.T) {
 	}
 	require.Zero(t, market.snapCalls)
 	require.Zero(t, market.prevCalls)
+}
+
+// 回归对抗审查 M1：新浪日线整体滞后（缺少上一交易日 T-1，仅返回 T-2）时，
+// 从未除权的正常持仓股绝不能因昨日正常涨跌被误判为除权或停牌复牌而错误增减股数；
+// 而若大盘基准股已更新到 T-1，则单只停牌复牌股仍能正常完成调整。
+func TestPaperCorporateActionsGlobalSinaLagNeverMisadjustsNormalStock(t *testing.T) {
+	buyAt := beijingTime("2026-11-28 10:00:00")
+	db, account := seedASharePaperAccount(t, map[string]struct {
+		qty   string
+		price string
+		at    time.Time
+	}{
+		"600519.XSHG": {qty: "1000", price: "1500", at: buyAt}, // 正常股从未除权：11-30 收 1500，12-01 涨至 1530，12-02 无除权
+	})
+
+	now := beijingTime("2026-12-02 09:18:00")
+	market := &fakeCorporateActionMarket{
+		snapshots: map[string]execution.CorporateActionSnapshot{
+			"600519.XSHG": {PrevClose: shared.MustDecimal("1530.00"), QuoteTime: beijingTime("2026-12-02 09:15:00")},
+		},
+		prevCloses: map[string]execution.PrevDailyClose{
+			// 新浪整体滞后：持仓股与基准股 601398 均停在 2026-11-30（早于上一交易日 2026-12-01）。
+			"600519.XSHG": {TradeDate: "2026-11-30", Price: shared.MustDecimal("1500.00")},
+			"601398.XSHG": {TradeDate: "2026-11-30", Price: shared.MustDecimal("6.00")},
+		},
+	}
+
+	adapter := &Adapter{Account: account, Store: db, MarketData: market, Now: func() time.Time { return now }}
+	adjusted, err := adapter.AdjustCorporateActions(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, 0, adjusted, "新浪整体滞后时绝不误调正常股")
+	require.Contains(t, adapter.corporateActions.pending, "600519.XSHG")
+
+	bal, err := db.GetPaperBalanceSnapshot(context.Background(), account.SpaceID, account.TradingAccountID)
+	require.NoError(t, err)
+	require.Equal(t, "1000", bal.Totals["600519.XSHG"].String())
+
+	// 新浪补上 12-01 收盘 1530.00 后，下一轮确认无除权并清空 pending。
+	now = beijingTime("2026-12-02 09:20:00")
+	market.prevCloses["600519.XSHG"] = execution.PrevDailyClose{TradeDate: "2026-12-01", Price: shared.MustDecimal("1530.00")}
+	adjusted, err = adapter.AdjustCorporateActions(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, 0, adjusted)
+	require.Empty(t, adapter.corporateActions.pending)
+	bal, err = db.GetPaperBalanceSnapshot(context.Background(), account.SpaceID, account.TradingAccountID)
+	require.NoError(t, err)
+	require.Equal(t, "1000", bal.Totals["600519.XSHG"].String())
+
+	// 反例对照：仅持有 1 只停牌复牌股，基准股 601398 已更新到 2026-12-01 -> 确认新浪未滞后，正常完成调整。
+	db2, account2 := seedASharePaperAccount(t, map[string]struct {
+		qty   string
+		price string
+		at    time.Time
+	}{
+		"000001.XSHE": {qty: "1000", price: "12.5", at: beijingTime("2026-10-08 10:00:00")},
+	})
+	market2 := &fakeCorporateActionMarket{
+		snapshots: map[string]execution.CorporateActionSnapshot{
+			"000001.XSHE": {PrevClose: shared.MustDecimal("10.00"), QuoteTime: beijingTime("2026-12-02 09:15:00")},
+		},
+		prevCloses: map[string]execution.PrevDailyClose{
+			"000001.XSHE": {TradeDate: "2026-10-08", Price: shared.MustDecimal("12.50")},
+			"601398.XSHG": {TradeDate: "2026-12-01", Price: shared.MustDecimal("6.05")},
+		},
+	}
+	adapter2 := &Adapter{Account: account2, Store: db2, MarketData: market2, Now: func() time.Time { return now }}
+	adjusted, err = adapter2.AdjustCorporateActions(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, 1, adjusted)
+	bal2, err := db2.GetPaperBalanceSnapshot(context.Background(), account2.SpaceID, account2.TradingAccountID)
+	require.NoError(t, err)
+	require.Equal(t, "1250", bal2.Totals["000001.XSHE"].String())
 }

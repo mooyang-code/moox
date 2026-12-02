@@ -31,6 +31,8 @@ var (
 	corporateActionThreshold = shared.MustDecimal("0.005")
 	// shanghaiZone 是北京时间（无夏令时）。
 	shanghaiZone = time.FixedZone("CST", 8*3600)
+	// corporateActionBellwethers 用于按需探测新浪日线是否已更新至上一交易日（仅当持仓标的全都早于上一交易日时调用）。
+	corporateActionBellwethers = []string{"601398.XSHG", "600519.XSHG"}
 )
 
 // corporateActionStore 是执行模拟盘除权除息调整要用的事实存储（*store.Store 实现）。
@@ -47,12 +49,13 @@ type accountLocker interface {
 
 // corporateActionProgress 记录当前上海交易日在内存里的检查进度（重启后从 t_paper_corporate_actions 恢复已调记录）。
 type corporateActionProgress struct {
-	mu           sync.Mutex
-	date         string
-	checked      map[string]struct{}
-	pending      map[string]string
-	closeAlerted bool
-	calAlerted   bool
+	mu                  sync.Mutex
+	date                string
+	checked             map[string]struct{}
+	pending             map[string]string
+	sinaSyncedToPrevDay bool
+	closeAlerted        bool
+	calAlerted          bool
 }
 
 func (p *corporateActionProgress) resetForDate(today string) {
@@ -62,6 +65,7 @@ func (p *corporateActionProgress) resetForDate(today string) {
 	p.date = today
 	p.checked = make(map[string]struct{})
 	p.pending = make(map[string]string)
+	p.sinaSyncedToPrevDay = false
 	p.closeAlerted = false
 	p.calAlerted = false
 }
@@ -92,7 +96,7 @@ func (a *Adapter) AdjustCorporateActions(ctx context.Context) (int, error) {
 	today := local.Format("2006-01-02")
 	progress.resetForDate(today)
 
-	tradingDay, calErr := isCNTradingDay(local)
+	tradingDay, expectedPrevDay, calErr := cnTradingDayAndPrev(local)
 	if calErr != nil {
 		if !progress.calAlerted {
 			progress.calAlerted = true
@@ -200,25 +204,56 @@ func (a *Adapter) AdjustCorporateActions(ctx context.Context) (int, error) {
 		ready = append(ready, readyItem{instrumentID: instrumentID, snapshot: quoteSnap})
 	}
 
-	// 阶段 2：对快照已切到今天且未停牌的标的查上一交易日不复权收盘价并执行原子调整。
-	adjusted := 0
+	// 阶段 2：先批量拉取上一交易日不复权收盘价并确认新浪日线是否已更新到上一交易日，再逐只判定与原子调整。
+	type prevItem struct {
+		instrumentID string
+		snapshot     execution.CorporateActionSnapshot
+		prevClose    execution.PrevDailyClose
+	}
+	fetched := make([]prevItem, 0, len(ready))
 	for _, item := range ready {
+		if err := ctx.Err(); err != nil {
+			progress.pending = nextPending
+			return 0, err
+		}
+		prevClose, prevErr := source.GetPrevTradingDayClose(ctx, item.instrumentID, today)
+		if prevErr != nil {
+			recordPending(item.instrumentID, fmt.Sprintf("取上一交易日收盘价失败: %v", prevErr), false)
+			continue
+		}
+		if expectedPrevDay != "" && prevClose.TradeDate >= expectedPrevDay {
+			progress.sinaSyncedToPrevDay = true
+		}
+		fetched = append(fetched, prevItem{instrumentID: item.instrumentID, snapshot: item.snapshot, prevClose: prevClose})
+	}
+
+	adjusted := 0
+	bellwetherProbed := false
+	for _, item := range fetched {
 		if err := ctx.Err(); err != nil {
 			progress.pending = nextPending
 			return adjusted, err
 		}
 		instrumentID := item.instrumentID
 		quoteSnap := item.snapshot
+		prevClose := item.prevClose
 
-		prevClose, prevErr := source.GetPrevTradingDayClose(ctx, instrumentID, today)
-		if prevErr != nil {
-			recordPending(instrumentID, fmt.Sprintf("取上一交易日收盘价失败: %v", prevErr), false)
-			continue
-		}
 		// 防跨日重复调整：若新浪日线滞后，返回的仍是上次除权之前的旧日线，绝不重复按旧前收计算。
 		if lastDate := lastDates[instrumentID]; lastDate != "" && prevClose.TradeDate < lastDate {
 			recordPending(instrumentID, fmt.Sprintf("前收盘价日期 %s 早于上次已调日期 %s，等待日线更新", prevClose.TradeDate, lastDate), false)
 			continue
+		}
+		// 防新浪日线整体滞后误调从未除权的正常股票：若 P0 早于上一交易日，必须确认基准大盘股已更新到上一交易日，
+		// 才能认定为停牌复牌股并放行；否则视为新浪日线滞后，延后重试（同轮内只探测一次基准股）。
+		if expectedPrevDay != "" && prevClose.TradeDate < expectedPrevDay {
+			if !progress.sinaSyncedToPrevDay && !bellwetherProbed {
+				bellwetherProbed = true
+				ensureSinaSyncedToPrevDay(ctx, source, progress, today, expectedPrevDay, instrumentID)
+			}
+			if !progress.sinaSyncedToPrevDay {
+				recordPending(instrumentID, fmt.Sprintf("新浪日线尚未更新到上一交易日 %s（返回 %s），等待日线更新", expectedPrevDay, prevClose.TradeDate), false)
+				continue
+			}
 		}
 		diff := prevClose.Price.Sub(quoteSnap.PrevClose).Abs()
 		if diff.Cmp(corporateActionThreshold) <= 0 {
@@ -251,6 +286,23 @@ func (a *Adapter) AdjustCorporateActions(ctx context.Context) (int, error) {
 	return adjusted, nil
 }
 
+func ensureSinaSyncedToPrevDay(ctx context.Context, source execution.CorporateActionSource, progress *corporateActionProgress, today, expectedPrevDay, skipSymbol string) bool {
+	if expectedPrevDay == "" || progress.sinaSyncedToPrevDay {
+		return true
+	}
+	for _, bellwether := range corporateActionBellwethers {
+		if bellwether == skipSymbol {
+			continue
+		}
+		probe, err := source.GetPrevTradingDayClose(ctx, bellwether, today)
+		if err == nil && probe.TradeDate >= expectedPrevDay {
+			progress.sinaSyncedToPrevDay = true
+			return true
+		}
+	}
+	return false
+}
+
 func (a *Adapter) applyCorporateActionLocked(ctx context.Context, facts corporateActionStore, req store.PaperCorporateActionApply) (store.PaperCorporateActionRecord, bool, error) {
 	if locker, ok := a.Store.(accountLocker); ok {
 		unlock, err := locker.LockTradingAccountContext(ctx, a.Account.TradingAccountID)
@@ -266,23 +318,30 @@ func (a *Adapter) applyCorporateActionLocked(ctx context.Context, facts corporat
 	return rec, applied, nil
 }
 
-func isCNTradingDay(local time.Time) (bool, error) {
+func cnTradingDayAndPrev(local time.Time) (bool, string, error) {
 	cal, err := marketcalendar.Load("cn_stock")
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	civil, err := marketcalendar.NewCivilDate(local.Year(), local.Month(), local.Day())
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	status, err := cal.Status(civil)
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	if status == marketcalendar.OutOfCoverage {
-		return false, fmt.Errorf("cn_stock 日历未覆盖 %s", local.Format("2006-01-02"))
+		return false, "", fmt.Errorf("cn_stock 日历未覆盖 %s", local.Format("2006-01-02"))
 	}
-	return status == marketcalendar.TradingDay, nil
+	if status != marketcalendar.TradingDay {
+		return false, "", nil
+	}
+	prev, prevErr := cal.PrevTradingDay(civil)
+	if prevErr != nil {
+		return true, "", nil
+	}
+	return true, prev.String(), nil
 }
 
 func formatPendingReasons(pending map[string]string) string {
