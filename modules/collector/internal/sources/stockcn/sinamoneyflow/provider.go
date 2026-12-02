@@ -112,6 +112,7 @@ func (p *Provider) FetchFields(ctx context.Context, req marketdata.FieldRequest)
 	num := p.initialNum(start, req.End.UTC(), req.Realtime)
 	values := make(map[time.Time]map[string]marketdata.FieldValue)
 	var prevOldest time.Time
+	var newest time.Time
 	upgraded := false
 	for page := 1; page <= p.maxPages; page++ {
 		endpoint := fmt.Sprintf("%s/quotes_service/api/json_v2.php/MoneyFlow.ssl_qsfx_lscjfb?page=%d&num=%d&sort=opendate&asc=0&daima=%s",
@@ -134,6 +135,9 @@ func (p *Provider) FetchFields(ctx context.Context, req marketdata.FieldRequest)
 		for _, row := range rows {
 			if oldest.IsZero() || row.day.Before(oldest) {
 				oldest = row.day
+			}
+			if newest.IsZero() || row.day.After(newest) {
+				newest = row.day
 			}
 			if !row.day.Before(start) && row.day.Before(req.End) {
 				values[row.day] = map[string]marketdata.FieldValue{
@@ -166,6 +170,9 @@ func (p *Provider) FetchFields(ctx context.Context, req marketdata.FieldRequest)
 		prevOldest = oldest
 	}
 	if len(values) == 0 {
+		if req.Realtime && !newest.IsZero() && newest.Before(start) {
+			return nil, fmt.Errorf("新浪个股资金流数据还停在 %s，没有更新到 %s", newest.Format("2006-01-02"), start.Format("2006-01-02"))
+		}
 		return nil, nil
 	}
 	return values, nil

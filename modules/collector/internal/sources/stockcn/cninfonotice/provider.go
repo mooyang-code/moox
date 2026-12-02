@@ -271,72 +271,99 @@ func (p *Provider) fetchPrimary(ctx context.Context, symbol, code string, window
 	if strings.HasPrefix(symbol, "sh") {
 		column = "sse"
 	}
-	seDate := windowStart.String() + "~" + windowEnd.String()
 	seenIDs := make(map[string]struct{})
 	var items []noticeItem
-	for page := 1; page <= p.maxPages; page++ {
-		form := url.Values{
-			"pageNum":   {strconv.Itoa(page)},
-			"pageSize":  {strconv.Itoa(defaultPageSize)},
-			"column":    {column},
-			"tabName":   {"fulltext"},
-			"stock":     {code + "," + orgID},
-			"seDate":    {seDate},
-			"isHLtitle": {"false"},
-		}
-		body, found, reqErr := p.cninfoHTTP.PostForm(ctx, p.cninfoBaseURL+"/new/hisAnnouncement/query", form)
-		if reqErr != nil {
-			return nil, true, fmt.Errorf("查询巨潮公告第 %d 页：%w", page, reqErr)
-		}
-		if !found {
-			return nil, true, fmt.Errorf("查询巨潮公告第 %d 页：%w: status=404", page, marketdata.ErrHTTPStatus)
-		}
-		resp, parseErr := parseCNINFOQueryResp(body)
-		if parseErr != nil {
-			return nil, true, fmt.Errorf("%w: 解析巨潮公告第 %d 页：%v", marketdata.ErrProtocol, page, parseErr)
-		}
-		if len(resp.Announcements) == 0 {
-			if resp.HasMore {
-				return nil, true, fmt.Errorf("%w: 巨潮公告第 %d 页返回空列表但 hasMore=true", marketdata.ErrProtocol, page)
+	for _, seg := range splitAnnualNoticeWindows(windowStart, windowEnd) {
+		seDate := seg[0].String() + "~" + seg[1].String()
+		for page := 1; page <= p.maxPages; page++ {
+			form := url.Values{
+				"pageNum":   {strconv.Itoa(page)},
+				"pageSize":  {strconv.Itoa(defaultPageSize)},
+				"column":    {column},
+				"tabName":   {"fulltext"},
+				"stock":     {code + "," + orgID},
+				"seDate":    {seDate},
+				"isHLtitle": {"false"},
 			}
-			if page == 1 && *resp.TotalAnnouncement > 0 {
-				return nil, true, fmt.Errorf("%w: 巨潮公告第 1 页 totalAnnouncement=%d 但 announcements 为空", marketdata.ErrProtocol, *resp.TotalAnnouncement)
+			body, found, reqErr := p.cninfoHTTP.PostForm(ctx, p.cninfoBaseURL+"/new/hisAnnouncement/query", form)
+			if reqErr != nil {
+				return nil, true, fmt.Errorf("查询巨潮公告 %s 第 %d 页：%w", seDate, page, reqErr)
 			}
-			break
-		}
-		newCount := 0
-		for _, ann := range resp.Announcements {
-			if ann.AnnouncementID != "" {
-				if _, dup := seenIDs[ann.AnnouncementID]; dup {
+			if !found {
+				return nil, true, fmt.Errorf("查询巨潮公告 %s 第 %d 页：%w: status=404", seDate, page, marketdata.ErrHTTPStatus)
+			}
+			resp, parseErr := parseCNINFOQueryResp(body)
+			if parseErr != nil {
+				return nil, true, fmt.Errorf("%w: 解析巨潮公告 %s 第 %d 页：%v", marketdata.ErrProtocol, seDate, page, parseErr)
+			}
+			if len(resp.Announcements) == 0 {
+				if resp.HasMore {
+					return nil, true, fmt.Errorf("%w: 巨潮公告 %s 第 %d 页返回空列表但 hasMore=true", marketdata.ErrProtocol, seDate, page)
+				}
+				if page == 1 && *resp.TotalAnnouncement > 0 {
+					return nil, true, fmt.Errorf("%w: 巨潮公告 %s 第 1 页 totalAnnouncement=%d 但 announcements 为空", marketdata.ErrProtocol, seDate, *resp.TotalAnnouncement)
+				}
+				break
+			}
+			newCount := 0
+			for _, ann := range resp.Announcements {
+				if ann.AnnouncementID != "" {
+					if _, dup := seenIDs[ann.AnnouncementID]; dup {
+						continue
+					}
+					seenIDs[ann.AnnouncementID] = struct{}{}
+				}
+				newCount++
+				if ann.AnnouncementTime <= 0 {
+					return nil, true, fmt.Errorf("%w: 巨潮公告时间 %d 无效", marketdata.ErrProtocol, ann.AnnouncementTime)
+				}
+				t := time.UnixMilli(ann.AnnouncementTime).In(shanghaiLoc)
+				date, dateErr := marketcalendar.NewCivilDate(t.Year(), t.Month(), t.Day())
+				if dateErr != nil {
+					return nil, true, fmt.Errorf("%w: 巨潮公告时间 %d 无效", marketdata.ErrProtocol, ann.AnnouncementTime)
+				}
+				if date.Before(windowStart) || date.After(windowEnd) {
 					continue
 				}
-				seenIDs[ann.AnnouncementID] = struct{}{}
+				items = append(items, noticeItem{date: date, title: cleanNoticeTitle(ann.AnnouncementTitle)})
 			}
-			newCount++
-			if ann.AnnouncementTime <= 0 {
-				return nil, true, fmt.Errorf("%w: 巨潮公告时间 %d 无效", marketdata.ErrProtocol, ann.AnnouncementTime)
+			if !resp.HasMore {
+				break
 			}
-			t := time.UnixMilli(ann.AnnouncementTime).In(shanghaiLoc)
-			date, dateErr := marketcalendar.NewCivilDate(t.Year(), t.Month(), t.Day())
-			if dateErr != nil {
-				return nil, true, fmt.Errorf("%w: 巨潮公告时间 %d 无效", marketdata.ErrProtocol, ann.AnnouncementTime)
+			if newCount == 0 {
+				return nil, true, fmt.Errorf("%w: 巨潮公告 %s 第 %d 页翻页未推进（全部重复）", marketdata.ErrProtocol, seDate, page)
 			}
-			if date.Before(windowStart) || date.After(windowEnd) {
-				continue
+			if page == p.maxPages {
+				return nil, true, fmt.Errorf("%w: 巨潮公告 %s 翻页超过上限 %d 页", marketdata.ErrProtocol, seDate, p.maxPages)
 			}
-			items = append(items, noticeItem{date: date, title: cleanNoticeTitle(ann.AnnouncementTitle)})
-		}
-		if !resp.HasMore {
-			break
-		}
-		if newCount == 0 {
-			return nil, true, fmt.Errorf("%w: 巨潮公告第 %d 页翻页未推进（全部重复）", marketdata.ErrProtocol, page)
-		}
-		if page == p.maxPages {
-			return nil, true, fmt.Errorf("%w: 巨潮公告翻页超过上限 %d 页", marketdata.ErrProtocol, p.maxPages)
 		}
 	}
 	return items, true, nil
+}
+
+// splitAnnualNoticeWindows 将跨多年的查询窗口按自然年拆成互不重叠的子区间，
+// 避免 4～5 年历史补齐分块在高公告频率标的（如大行、券商）上触顶单次 50 页（1500 条）翻页上限及上游深翻页限制；
+// 单日实时与同年区间保持单一窗口不变。
+func splitAnnualNoticeWindows(start, end marketcalendar.CivilDate) [][2]marketcalendar.CivilDate {
+	if start.After(end) {
+		return nil
+	}
+	if start.Year() == end.Year() {
+		return [][2]marketcalendar.CivilDate{{start, end}}
+	}
+	out := make([][2]marketcalendar.CivilDate, 0, end.Year()-start.Year()+1)
+	for year := start.Year(); year <= end.Year(); year++ {
+		segStart := start
+		if year > start.Year() {
+			segStart, _ = marketcalendar.NewCivilDate(year, time.January, 1)
+		}
+		segEnd := end
+		if year < end.Year() {
+			segEnd, _ = marketcalendar.NewCivilDate(year, time.December, 31)
+		}
+		out = append(out, [2]marketcalendar.CivilDate{segStart, segEnd})
+	}
+	return out
 }
 
 type cninfoAnnouncement struct {
