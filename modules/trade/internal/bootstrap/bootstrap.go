@@ -114,7 +114,7 @@ func initialize(
 			return instruments, nil
 		}
 	}
-	usMarket, err := usstock.NewMarket(nil, stockSeed(exchange.ExchangeUSStock))
+	usMarket, err := usstock.NewMarket(nil, usstock.StorageMembers(gateway), stockSeed(exchange.ExchangeUSStock))
 	if err != nil {
 		return nil, fmt.Errorf("美股行情：%w", err)
 	}

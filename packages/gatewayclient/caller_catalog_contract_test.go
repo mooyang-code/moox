@@ -212,6 +212,9 @@ func TestInternalGatewayCallersAreAllowedInCatalog(t *testing.T) {
 		"modules/trade/internal/application/digest/client.go": {
 			caller: "trade",
 		},
+		"modules/trade/internal/exchange/usstock/members.go": {
+			caller: "trade",
+		},
 		"modules/trade/internal/secretclient/client.go": {
 			caller:        "trade",
 			wrapperFunc:   "post",

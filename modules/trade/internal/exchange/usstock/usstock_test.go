@@ -66,32 +66,26 @@ func TestSessionFollowsUSHoursAndHalfDays(t *testing.T) {
 	require.Equal(t, stockfeed.ReasonCalendarExpired, reason)
 }
 
-// 标的表：标普 500 成分按腾讯后缀换成 MIC，再并上库里已有的；对不上交易所的成分不收录，库里已有的旧成分照旧保留。
-func TestListInstrumentsMapsExchangeSuffix(t *testing.T) {
-	now := nyt("2026-11-30 08:30:00")
-	var asked []string
-	exchanges := func(_ context.Context, codes []string) (map[string]string, error) {
-		asked = codes
-		return map[string]string{"AAPL": "AAPL.OQ", "BRK.B": "BRK.B.N", "CBOE": "CBOE.AM", "ODD": "ODD.XX"}, nil
+// 标的表：us_spx 启用成员原样做标的 ID（交易所以采集为准），再并上库里已有的；换了交易所的旧 ID 照旧保留，能卖出旧持仓。
+func TestListInstrumentsUsesTagMembers(t *testing.T) {
+	now := nyt("2026-12-02 08:30:00")
+	members := func(context.Context) ([]string, error) {
+		return []string{"AAPL.XNAS", "BRK.B.XNYS", "CBOE.XASE", "GM.XNYS", "AAPL.XNAS"}, nil
 	}
-	constituents := func(context.Context) ([]string, error) {
-		return []string{"AAPL", "BRK.B", "CBOE", "ODD", "GONE"}, nil
-	}
-	old := stockInstrument("OLD.XNYS", nyt("2026-11-01 08:30:00"))
+	old := stockInstrument("GM.XNAS", nyt("2026-11-30 08:30:00"))
 	seed := func(context.Context) ([]exchange.Instrument, error) {
-		return []exchange.Instrument{old, stockInstrument("AAPL.XNAS", nyt("2026-11-01 08:30:00"))}, nil
+		return []exchange.Instrument{old, stockInstrument("AAPL.XNAS", nyt("2026-11-30 08:30:00"))}, nil
 	}
-	market := NewMarketFrom(nil, exchanges, constituents, seed)
+	market := NewMarketFrom(nil, members, seed)
 	market.Now = func() time.Time { return now }
 	require.NoError(t, market.RefreshList(context.Background()))
-	require.Equal(t, []string{"AAPL", "BRK.B", "CBOE", "ODD", "GONE"}, asked)
 	instruments, err := market.LoadInstruments(context.Background())
 	require.NoError(t, err)
 	byID := map[string]exchange.Instrument{}
 	for _, instrument := range instruments {
 		byID[instrument.InstrumentID] = instrument
 	}
-	require.Len(t, byID, 4, "ODD 后缀不认识、GONE 腾讯不认识：都不收录")
+	require.Len(t, byID, 5)
 	aapl := byID["AAPL.XNAS"]
 	require.Equal(t, exchange.ExchangeUSStock, aapl.Exchange)
 	require.Equal(t, exchange.MarketTypeEquity, aapl.MarketType)
@@ -102,28 +96,30 @@ func TestListInstrumentsMapsExchangeSuffix(t *testing.T) {
 	require.Equal(t, "1", aapl.MinExchangeQuantity.String())
 	require.Equal(t, "0.01", aapl.PriceTick.String())
 	require.True(t, aapl.MaxBuyPriceRatio.IsZero() && aapl.MinSellPriceRatio.IsZero(), "美股没有涨跌停")
-	require.Equal(t, now, aapl.ExchangeUpdatedAt, "成分里的用新取的规则")
+	require.Equal(t, now, aapl.ExchangeUpdatedAt, "成员里的用新取的规则")
 	require.Contains(t, byID, "BRK.B.XNYS")
 	require.Contains(t, byID, "CBOE.XASE")
-	require.Equal(t, old, byID["OLD.XNYS"], "被调出指数的旧成分照旧保留")
+	require.Contains(t, byID, "GM.XNYS", "转板后的新 ID 能下单")
+	require.Equal(t, old, byID["GM.XNAS"], "转板前的旧 ID 照旧保留")
 }
 
-// 一只都对不上时刷新失败，沿用已有列表；成分接口失败同样不替换。
-func TestListInstrumentsFailsWithoutAnyExchange(t *testing.T) {
-	market := NewMarketFrom(nil,
-		func(context.Context, []string) (map[string]string, error) { return map[string]string{}, nil },
-		func(context.Context) ([]string, error) { return []string{"AAPL"}, nil }, nil)
-	require.ErrorContains(t, market.RefreshList(context.Background()), "没有一只成分对得上交易所")
-	_, err := market.LoadInstruments(context.Background())
+// 没有启用成员、成员格式不对、读取失败时刷新失败，沿用已有列表（第一次就失败时报“还没有加载完”）。
+func TestListInstrumentsFailsWithoutMembers(t *testing.T) {
+	empty := NewMarketFrom(nil, func(context.Context) ([]string, error) { return nil, nil }, nil)
+	require.ErrorContains(t, empty.RefreshList(context.Background()), "标签 us_spx 没有启用成员")
+	_, err := empty.LoadInstruments(context.Background())
 	require.ErrorIs(t, err, stockfeed.ErrListPending)
 	require.ErrorContains(t, err, "美股标的列表还没有加载完")
 
-	failing := NewMarketFrom(nil, nil, func(context.Context) ([]string, error) { return nil, stockquote.ErrTimeout }, nil)
+	bad := NewMarketFrom(nil, func(context.Context) ([]string, error) { return []string{"AAPL"}, nil }, nil)
+	require.ErrorContains(t, bad.RefreshList(context.Background()), "不是“代码.交易所”格式")
+
+	failing := NewMarketFrom(nil, func(context.Context) ([]string, error) { return nil, stockquote.ErrTimeout }, nil)
 	require.True(t, errors.Is(failing.RefreshList(context.Background()), stockquote.ErrTimeout))
 }
 
 func TestMarketIsUSStockWithFilledBook(t *testing.T) {
-	market, err := NewMarket(nil, nil)
+	market, err := NewMarket(nil, nil, nil)
 	require.NoError(t, err)
 	require.Equal(t, exchange.ExchangeUSStock, market.Exchange)
 	require.True(t, market.FillEmptyBook)
@@ -150,7 +146,7 @@ func TestQuoteUsesFetchTimeAndLastPrice(t *testing.T) {
 		}
 		return result, nil
 	}
-	market := NewMarketFrom(quotes, nil, nil, nil)
+	market := NewMarketFrom(quotes, nil, nil)
 	market.Now = func() time.Time { return now }
 	quote, err := market.GetQuote(context.Background(), exchange.NewSymbolKey(exchange.MarketTypeEquity, "AAPL.XNAS"))
 	require.NoError(t, err)
