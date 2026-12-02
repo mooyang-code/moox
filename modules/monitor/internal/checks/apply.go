@@ -135,7 +135,7 @@ func (a *Applier) send(ctx context.Context, sends []pending) {
 		if err == nil {
 			err = sender.Send(ctx, notification.Message{
 				Key: item.event.SpaceID + "/" + item.event.CheckID, Severity: notificationSeverity(item.event.EventType, item.event.Severity),
-				Title: item.event.Title, Body: item.event.Message,
+				Title: item.event.Title, Body: item.event.Message, Resolved: item.event.EventType == domain.AlertEventResolved,
 			})
 			if err != nil {
 				err = fmt.Errorf("send alert notification: %w", err)

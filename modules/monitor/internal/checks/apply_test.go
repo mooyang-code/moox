@@ -88,6 +88,8 @@ func (f *applyFixture) fire(checkID string) {
 func TestApplyRemovesFreezesAndKeepsOtherDomains(t *testing.T) {
 	f := newApplyFixture(t)
 	f.fire("dataset:storage:a:1m")
+	require.Len(t, f.sender.sent, 1)
+	require.False(t, f.sender.sent[0].Resolved, "新告警不是恢复通知")
 	require.NoError(t, f.apply(Round{Domain: DomainHost, Facts: []Fact{{SpaceID: "s", CheckID: "host:control:presence", Name: "主机", Status: domain.CheckStatusOK}}}))
 	require.NoError(t, f.apply(Round{Domain: DomainBusiness, Facts: []Fact{failing("dataset:storage:a:1m"), failing("kline_freshness:s:a:1m"), failing("reporter:control:collector")}}))
 
@@ -107,6 +109,7 @@ func TestApplyRemovesFreezesAndKeepsOtherDomains(t *testing.T) {
 	require.JSONEq(t, `{"reason":"已停用或移除，不再检查"}`, events[0].Payload)
 	require.Len(t, f.sender.sent, 1)
 	require.Equal(t, notification.SeverityInfo, f.sender.sent[0].Severity)
+	require.True(t, f.sender.sent[0].Resolved, "恢复推送要标记 Resolved，渠道据此显示绿色")
 }
 
 // 推送全部失败：触发的置空 c_notified_at，下一轮按提醒重发；恢复的改回告警中，下一次达到阈值时重发。

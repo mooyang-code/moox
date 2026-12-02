@@ -60,7 +60,7 @@ func TestDingTalkSenderSignsAndSendsMarkdown(t *testing.T) {
 	markdown, _ := gotBody["markdown"].(map[string]any)
 	title, _ := markdown["title"].(string)
 	text, _ := markdown["text"].(string)
-	if gotBody["msgtype"] != "markdown" || !strings.HasPrefix(title, "MooX [严重] ") || !strings.HasPrefix(text, "**MooX [严重] storage-primary 不可用**") {
+	if gotBody["msgtype"] != "markdown" || !strings.HasPrefix(title, "MooX [严重] ") || !strings.HasPrefix(text, "**MooX <font color=#F5222D>[严重]</font> storage-primary 不可用**") {
 		t.Fatalf("payload = %v", gotBody)
 	}
 	for _, want := range []string{"第一行\n\n第二行", "> host: storage", "告警标识：deployment:storage:storage-primary"} {
