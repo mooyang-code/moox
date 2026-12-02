@@ -30,7 +30,7 @@ eventbus:
   fetch_max_wait: 10s
 
 # 表达式执行器：workers 是一次程序执行的并行度（默认 min(4, 核数)）；
-# max_memory 是一个计算分块估算峰值内存的上限（默认 4GiB；默认因子 EMA 回看 5 万根，500 多个标的一期约需 1.1GB）。
+# max_memory 是一个计算分块估算峰值内存的上限（默认 4GiB；固定成员按实际参数算回看，例如 ema(span=20, warmup=50000) 回看 5 万根时 500 多个标的一期约需 1.1GB）。
 compute:
   workers: 4
   max_memory: 4GiB
@@ -40,11 +40,11 @@ seriesstore:
   dir: ./data/seriesstore
   block_cache: 512MiB           # Pebble 块缓存，计入进程内存预算
 
-# 内存列式滑动窗口：每个数据源一份，保留任务内最大回看根数。max_memory 是所有窗口常驻内存的上限，
+# 内存列式滑动窗口：每个数据源一份，长度取登记在数据源上的各任务成员回看的最大值（固定成员按自己的参数）。max_memory 是所有窗口常驻内存的上限，
 # 新启用的任务会超出时拒绝启用；0 表示不限制。moox-factor-engine tune 按本机内存给出建议值，线上要调就写进 moox.toml 的 [overrides]。
 window:
-  lookback: 50000               # 7×24 市场的回看数量 N：任务内因子的回看都不能超过它（默认因子 EMA 最长 49995 根）
-  session_lookback: 5000        # 有交易时段的市场（A 股等）的回看数量 N，要小于数据集保留期内的交易根数
+  lookback: 50000               # 7×24 市场的回看上限 N：任务内成员的回看都不能超过它；只是上限，窗口不按它备数据
+  session_lookback: 5000        # 有交易时段的市场（A 股等）的回看上限 N，要小于数据集保留期内的交易根数
   max_memory: 0
   headroom: 0                   # 每个序列数组的余量根数，0 取窗口长度的 1/4（至少 16）
 

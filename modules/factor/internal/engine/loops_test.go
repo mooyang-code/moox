@@ -359,7 +359,7 @@ func TestRecalcLoopExtendsLocalHistoryBeforeRunning(t *testing.T) {
 
 	require.NoError(t, err)
 	require.True(t, found)
-	require.Equal(t, 100+maxLookbackOf(client.job.Set)+1, gotBars)
+	require.Equal(t, 100+domain.MaxLookback(client.job.Set.Members)+1, gotBars)
 	require.Equal(t, []string{"BTC"}, gotSubjects)
 	require.Len(t, runner.plans, 3)
 

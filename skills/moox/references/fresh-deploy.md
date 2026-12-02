@@ -101,7 +101,7 @@ $CLI setup install --file ./moox.toml --source-dir $WT --binary-dir $WT/bin-linu
 - 交易所密钥与告警渠道：若没有从 `moox.backup` 恢复，安装完成后由用户在管理台「系统设置 › 密钥管理」（`/#/settings/secrets`）与「资源与运维 › 监控告警」（`/#/ops/monitor`）录入。Trade 装好后对非只读交易所密钥可在管理台点「测试连接」或执行：
   `$CLI trade inspect-credential --exchange binance --environment ACCOUNT_ENVIRONMENT_PRODUCTION --credential-secret-id <密钥 ID>`
   （OKX 用 `okx`，测试网用 `ACCOUNT_ENVIRONMENT_TESTNET`，密钥 ID 可经 `$CLI secret list` 查到），看 `blockers` 有无阻断项；`检测没有完成` 只是交易所接口暂时不可用，稍后重试。
-- 因子引擎的窗口与内存：模板默认回看 50000 根、计算内存 4GiB、进程预算不限。要调就在因子机上运行 `/data/moox/bin/moox-factor-engine tune --config /data/moox/config/factor-engine/engine.yaml` 看建议值，
+- 因子引擎的窗口与内存：模板默认回看上限 50000 根（窗口实际按成员回看推导）、计算内存 4GiB、进程预算不限。要调就在因子机上运行 `/data/moox/bin/moox-factor-engine tune --config /data/moox/config/factor-engine/engine.yaml` 看建议值，
   写进 `moox.toml` 的 `[overrides."factor-engine"."engine.yaml"]`，再 `$CLI setup deploy $SRC --host factor --component factor-engine`。不要直接改目标机上的配置文件，下次部署会被覆盖。
 
 ### 信任 MooX CA（用户自己做）

@@ -50,15 +50,14 @@ func TestBackfillTaskSerializesWithFollowAndPreservesHistoryRevision(t *testing.
 	hs := &hookedStorage{fakeStorage: base}
 
 	data := New(Config{
-		Store:    st,
-		Storage:  hs,
-		Now:      func() time.Time { return at(10) },
-		Lookback: func(seriesstore.Source) int { return 5 },
+		Store:   st,
+		Storage: hs,
+		Now:     func() time.Time { return at(10) },
 	})
 	set := domain.EngineTask{
 		Set: domain.FactorTask{TaskID: "ftask_a", SpaceID: "crypto", SourceDatasetID: "spot", Freq: "1m"},
 		Members: domain.AsMembers(
-			domain.MustDefinition("ma", "ma", "output: ts_mean(close, 3)\n"),
+			domain.MustDefinition("ma", "ma", "output: ts_mean(close, 5)\n"),
 		),
 	}
 	// Prepare 只拉最近 5 根 [t5, t10)，本地 Earliest=t5, Latest=t9。
@@ -141,17 +140,16 @@ func TestBackfillTaskReloadsLoadedWindow(t *testing.T) {
 	t.Cleanup(func() { _ = st.Close() })
 
 	storage := newFakeStorage()
-	// 先只在 Storage 放 t5..t9，让 Prepare 把本地和窗口拉到 5 根（窗口容量 Lookback=10）。
+	// 先只在 Storage 放 t5..t9，让 Prepare 把本地和窗口拉到 5 根（窗口容量为成员回看 10）。
 	storage.put("BTC", 100, 5, 6, 7, 8, 9)
 	data := New(Config{
-		Store:    st,
-		Storage:  storage,
-		Now:      func() time.Time { return at(10) },
-		Lookback: func(seriesstore.Source) int { return 10 },
+		Store:   st,
+		Storage: storage,
+		Now:     func() time.Time { return at(10) },
 	})
 	set := domain.EngineTask{
 		Set:     domain.FactorTask{TaskID: "ftask_a", SpaceID: "crypto", SourceDatasetID: "spot", Freq: "1m"},
-		Members: domain.AsMembers(domain.MustDefinition("ma", "ma", "output: ts_mean(close, 3)\n")),
+		Members: domain.AsMembers(domain.MustDefinition("ma", "ma", "output: ts_mean(close, 10)\n")),
 	}
 	require.NoError(t, data.Prepare(ctx, set, []string{"BTC"}))
 

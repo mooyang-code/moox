@@ -58,8 +58,6 @@ fixed,1,2026-10-01T00:14:00Z,age_bars,A,venue:binance,,,15
 fixed,1,2026-10-01T00:14:00Z,age_bars,B,venue:binance,,,15
 fixed,1,2026-10-01T00:14:00Z,factor,A,venue:binance,pmean__4,pmean__4,112.5
 fixed,1,2026-10-01T00:14:00Z,factor,B,venue:binance,pmean__4,pmean__4,112.5
-fixed,1,2026-10-01T00:14:00Z,factor_prev,A,venue:binance,pmean__4,pmean__4,111.5
-fixed,1,2026-10-01T00:14:00Z,factor_prev,B,venue:binance,pmean__4,pmean__4,111.5
 fixed,1,2026-10-01T00:14:00Z,param,A,venue:binance,pmean__4,window,4
 fixed,1,2026-10-01T00:14:00Z,param,B,venue:binance,pmean__4,window,4
 fixed,1,2026-10-01T00:14:00Z,state.definition_hash,,,pmean__4,,sha256:2584fefef9ea51f1e27aee067967698340cce8289e740b9fe6c800f5c065536b

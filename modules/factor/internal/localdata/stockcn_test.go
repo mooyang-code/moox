@@ -147,8 +147,8 @@ func TestStockCN5mAcrossBreaks(t *testing.T) {
 	}
 }
 
-// 新建的 A 股数据集：本地只有开盘第一根，也就是 Storage 的首根。N 不超过 7200h 保留期内的交易根数（约 205 个交易日 × 48）时
-// 按新上市豁免通过覆盖检查；N=5 万远超保留期容量，首根可能是被截断的，仍然列为不足。
+// 新建的 A 股数据集：本地只有开盘第一根，也就是 Storage 的首根。窗口回看不超过 7200h 保留期内的交易根数（约 205 个交易日 × 48）时
+// 按新上市豁免通过覆盖检查；回看 5 万远超保留期容量，首根可能是被截断的，仍然列为不足。窗口回看取成员的回看。
 func TestStockCNCoverageExemptsNewDatasetWithinRetention(t *testing.T) {
 	for _, c := range []struct {
 		lookback int
@@ -162,13 +162,11 @@ func TestStockCNCoverageExemptsNewDatasetWithinRetention(t *testing.T) {
 		raw.rows["600519.XSHG"] = []bar{{at: cstTime(t, "2026-11-05 09:30"), close: 1465, volume: 10, tag: plainTag}}
 		storage := storageio.NewAxis(stockBackend{fakeStorage: raw})
 		now := cstTime(t, "2026-11-05 09:36")
-		lookback := c.lookback
-		data := New(Config{Store: store, Storage: storage, Admit: memadmit.New(0), Now: func() time.Time { return now },
-			Lookback: func(seriesstore.Source) int { return lookback }})
+		data := New(Config{Store: store, Storage: storage, Admit: memadmit.New(0), Now: func() time.Time { return now }})
 		set := domain.EngineTask{
 			Set: domain.FactorTask{TaskID: "cn5m", SpaceID: "stockcn", SourceDatasetID: "stock_bars", Freq: "5m",
 				ResultDatasetID: "factor_stock", Status: domain.TaskStatusEnabled},
-			Members: domain.AsMembers(domain.MustDefinition("ma", "ma", "output: ts_mean(close, 10)\n")),
+			Members: domain.AsMembers(meanN(c.lookback)),
 		}
 		require.NoError(t, data.Prepare(context.Background(), set, []string{"600519.XSHG"}))
 		short, err := data.Coverage(context.Background(), seriesstore.Source{SpaceID: "stockcn", DatasetID: "stock_bars", Freq: "5m"})

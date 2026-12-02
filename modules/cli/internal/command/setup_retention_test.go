@@ -9,13 +9,13 @@ import (
 )
 
 func lookbackPlan(spaceID, freq string, window int) setupFactorPlan {
-	// 回看按参数上限推导：上限就是 window。
+	// 定义的回看按参数上限推导，上限就是 window；固定成员按自己的参数，这里也取 window。
 	spec := "params:\n  window: {type: int, min: 2, max: " + strconv.Itoa(window) + ", default: 2}\noutput: close / ts_mean(close, window)\n"
 	taskID := "ftask_prices_" + freq
 	return setupFactorPlan{
 		Tasks: []setupFactorTask{{
 			TaskID: taskID, Name: "行情因子", SpaceID: spaceID, SourceDatasetID: "dataset_prices", Freq: freq,
-			Members: []setupFactorMember{{FactorID: "bias", Kind: "fixed", Status: "enabled"}},
+			Members: []setupFactorMember{{FactorID: "bias", Kind: "fixed", Params: map[string]float64{"window": float64(window)}, Status: "enabled"}},
 		}},
 		Definitions: []setupFactorDefinition{{FactorID: "bias", Name: "bias", Spec: spec}},
 	}
@@ -66,4 +66,19 @@ func TestFactorRetentionFindingsDisabledMembersAndInvalidSpecAreIgnored(t *testi
 	errs, warnings = factorRetentionFindings(policy, plan)
 	require.Empty(t, errs)
 	require.Empty(t, warnings)
+}
+
+// 固定成员按自己的参数核对保留期，可变成员按定义的最坏情况：默认参数的固定成员回看 2 根，100h 装得下；可变成员按 200 根，装不下。
+func TestFactorRetentionFindingsUsesFixedMemberParams(t *testing.T) {
+	policy := storagepolicy.Default()
+	policy.Retention.Spaces = map[string]map[string]string{"crypto": {"1h": "100h"}}
+	plan := lookbackPlan("crypto", "1h", 200)
+	plan.Tasks[0].Members[0].Params = nil
+	errs, _ := factorRetentionFindings(policy, plan)
+	require.Empty(t, errs)
+
+	plan.Tasks[0].Members[0].Kind = "var"
+	errs, _ = factorRetentionFindings(policy, plan)
+	require.Len(t, errs, 1)
+	require.Contains(t, errs[0], "回看 200 根")
 }

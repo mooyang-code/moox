@@ -260,7 +260,8 @@ func (r *Runner) run(ctx context.Context, plan Plan, members []domain.MemberDef,
 	if plan.Mode == ModeRecalc {
 		first = plan.TargetStart.UTC()
 	}
-	window, err := r.clock.Window(first, plan.Set.Freq, max(1, program.Lookback))
+	// 网格按本次要备的回看建，不按程序合并的最坏回看：执行器按实际参数确定每个节点的需求区间（固定成员按自己的参数）。
+	window, err := r.clock.Window(first, plan.Set.Freq, planLookback(plan.Members, plan.Params))
 	if err != nil {
 		return nil, computeGrid{}, err
 	}

@@ -212,3 +212,19 @@ func validFactor(t *testing.T) FactorDef {
 	t.Helper()
 	return compiledFactor(t, "close_mean", "output: close")
 }
+
+func TestMemberLookbackUsesFixedParams(t *testing.T) {
+	ema := compiledFactor(t, "ema", "params:\n  span: {type: int, min: 2, max: 4825, default: 20}\n  warmup: {type: int, min: 0, max: 50000, default: 0}\noutput: ema(close, span, warmup)\n")
+	require.Equal(t, 50000, ema.LookbackPeriods)
+	// 固定成员按自己的参数备数据，可变成员的参数逐期变化，仍按最坏情况。
+	require.Equal(t, 208, fixedMember(t, ema, map[string]float64{"span": 20, "warmup": 0}).Lookback())
+	require.Equal(t, 30000, fixedMember(t, ema, map[string]float64{"span": 20, "warmup": 30000}).Lookback())
+	require.Equal(t, 50000, varMember(t, ema).Lookback())
+	// 没有编译结果时退回定义的回看。
+	require.Equal(t, 7, MemberDef{Kind: MemberKindFixed, Factor: FactorDef{LookbackPeriods: 7}}.Lookback())
+
+	ma := compiledFactor(t, "ma", "params: {n: {type: int, min: 2, max: 120, default: 20}}\noutput: ts_mean(close, n)\n")
+	members := []MemberDef{fixedMember(t, ema, map[string]float64{"span": 20}), fixedMember(t, ma, map[string]float64{"n": 60})}
+	require.Equal(t, 208, MaxLookback(members))
+	require.Equal(t, 1, MaxLookback(nil))
+}
