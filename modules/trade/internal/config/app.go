@@ -163,7 +163,7 @@ func (c *AppConfig) Validate() error {
 	return nil
 }
 
-// OpenGateway creates the process client used by Admin secret reads.
+// OpenGateway 创建进程级网关客户端：读交易所密钥（SecretMgr）、发资产日报（MonitorMgr）、读美股标签成员（Storage Metadata）。
 func (c *AppConfig) OpenGateway(onRefreshError func(error)) (*gatewayclient.Client, error) {
 	if c == nil || c.sourcePath == "" {
 		return nil, fmt.Errorf("trade gateway client requires a loaded module configuration")

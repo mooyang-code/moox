@@ -69,7 +69,7 @@ func TestUSPaperTargetToOrderFillPositionLedger(t *testing.T) {
 	clock := func() time.Time { return now }
 
 	// 行情与标的：腾讯快照的替身，买一卖一为空（腾讯美股没有盘口），行情时间落后 13 秒（按取价时刻算，不判过期）。
-	// NVR 一股 7000 多美元，10 万美元的 5% 买不起一股；ODD 腾讯不认识，不进标的表。
+	// NVR 一股 7000 多美元，10 万美元的 5% 买不起一股；ODD 不在标签成员里，不进标的表。
 	quotes := func(_ context.Context, ids []string) (map[string]stockquote.Quote, error) {
 		all := map[string]stockquote.Quote{
 			"AAPL.XNAS": {InstrumentID: "AAPL.XNAS", Last: "354.67", PrevClose: "358.54", Time: now.Add(-13 * time.Second)},
@@ -84,10 +84,7 @@ func TestUSPaperTargetToOrderFillPositionLedger(t *testing.T) {
 		return result, nil
 	}
 	market := usstock.NewMarketFrom(quotes,
-		func(context.Context, []string) (map[string]string, error) {
-			return map[string]string{"AAPL": "AAPL.OQ", "NVR": "NVR.N"}, nil
-		},
-		func(context.Context) ([]string, error) { return []string{"AAPL", "NVR", "ODD"}, nil }, nil)
+		func(context.Context) ([]string, error) { return []string{"AAPL.XNAS", "NVR.XNYS"}, nil }, nil)
 	market.Now = clock
 	require.NoError(t, market.RefreshList(ctx))
 
@@ -151,7 +148,7 @@ func TestUSPaperTargetToOrderFillPositionLedger(t *testing.T) {
 	// 标的入库（生产里由会话启动时写入）。
 	instruments, err := market.LoadInstruments(ctx)
 	require.NoError(t, err)
-	require.Len(t, instruments, 2, "ODD 对不上交易所，不收录")
+	require.Len(t, instruments, 2, "ODD 不在标签成员里，不收录")
 	require.NoError(t, db.Transaction(ctx, func(tx *store.Tx) error {
 		for _, instrument := range instruments {
 			if err := tx.UpsertInstrument(store.InstrumentRecord{
@@ -232,7 +229,7 @@ func TestUSPaperTargetToOrderFillPositionLedger(t *testing.T) {
 	unknown := eventconsumer.HandleTarget(ctx, usTargetDelivery(t, now, logicalID, "target-unknown", 1, map[string]string{"ODD.XNAS": "0.1"}), options)
 	require.NotEqual(t, jetstream.ACK, unknown.Decision)
 	require.ErrorContains(t, unknown.Err, "没有启用的成员支持标的 ODD.XNAS")
-	require.ErrorContains(t, unknown.Err, "美股模拟盘只收录标普 500 成分")
+	require.ErrorContains(t, unknown.Err, usstock.InstrumentScope)
 
 	// 策略目标：AAPL 占权益 10%、NVR 占 5%。权益 10 万美元：AAPL 现价 354.67 → 28.19 股，向下取整到 28 股；
 	// NVR 5000 美元买不起一股（7012.5），不下单。

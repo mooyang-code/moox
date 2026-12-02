@@ -2,8 +2,6 @@ package stockquote
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -104,71 +102,22 @@ func TestSnapshotUSFromSample(t *testing.T) {
 	}
 }
 
-// 交易所后缀：第 2 个字段的后缀换成 MIC；代码对不上的行不收。
-func TestUSExchangeCodesFromSample(t *testing.T) {
+// 同一代码的新旧标的 ID（转板前后）只请求一次腾讯代码，两个 ID 都回填同一行报价。
+func TestSnapshotUSSharesQuoteAcrossExchanges(t *testing.T) {
 	body, err := os.ReadFile("testdata/tencent_us_20261130.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
 	var requested []string
 	server := usSampleServer(t, body, &requested)
-	got, err := TencentClient{BaseURL: server.URL}.USExchangeCodes(context.Background(), []string{"AAPL", "brk.b", "CBOE", "ZZZZQ"})
+	got, err := TencentClient{BaseURL: server.URL}.SnapshotUS(context.Background(), []string{"AAPL.XNAS", "AAPL.XNYS"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{"AAPL": "AAPL.OQ", "BRK.B": "BRK.B.N", "CBOE": "CBOE.AM"}
-	if len(got) != len(want) {
-		t.Fatalf("got %v", got)
+	if len(requested) != 1 || requested[0] != "usAAPL" {
+		t.Fatalf("请求 %v", requested)
 	}
-	for code, raw := range want {
-		if got[code] != raw {
-			t.Fatalf("%s → %q，应为 %q", code, got[code], raw)
-		}
-	}
-	for raw, id := range map[string]string{"AAPL.OQ": "AAPL.XNAS", "BRK.B.N": "BRK.B.XNYS", "CBOE.AM": "CBOE.XASE"} {
-		if got, ok := USInstrumentIDFromTencent(raw); !ok || got != id {
-			t.Fatalf("%s → %q %v", raw, got, ok)
-		}
-	}
-	for _, raw := range []string{"AAPL", "AAPL.XX", ".OQ", ""} {
-		if _, ok := USInstrumentIDFromTencent(raw); ok {
-			t.Fatalf("%q 应换不了", raw)
-		}
-	}
-}
-
-func sp500CSV(codes ...string) []byte {
-	var b strings.Builder
-	b.WriteString("Symbol,Security,GICS Sector\n")
-	for _, code := range codes {
-		b.WriteString(code + ",Name,Sector\n")
-	}
-	return []byte(b.String())
-}
-
-func manyCodes(n int) []string {
-	codes := make([]string, n)
-	for i := range codes {
-		codes[i] = fmt.Sprintf("C%03d", i)
-	}
-	return codes
-}
-
-// 成分名单：按表头找 Symbol 列；行数不在 495～515、代码重复或不合法都整份拒绝。
-func TestParseSP500CSV(t *testing.T) {
-	codes := append(manyCodes(500), "BRK.B", "BF.B", "AAPL")
-	got, err := ParseSP500CSV(sp500CSV(codes...))
-	if err != nil || len(got) != 503 || got[500] != "BRK.B" {
-		t.Fatalf("got %d %v", len(got), err)
-	}
-	for name, body := range map[string][]byte{
-		"太少":  sp500CSV(manyCodes(10)...),
-		"重复":  sp500CSV(append(manyCodes(500), "C001")...),
-		"不合法": sp500CSV(append(manyCodes(500), "brk-b")...),
-		"没有列": []byte("Ticker\nAAPL\n"),
-	} {
-		if _, err := ParseSP500CSV(body); !errors.Is(err, ErrProtocol) {
-			t.Fatalf("%s：应报 ErrProtocol，得到 %v", name, err)
-		}
+	if got["AAPL.XNAS"].Last != "354.00" || got["AAPL.XNYS"].Last != "354.00" || got["AAPL.XNYS"].InstrumentID != "AAPL.XNYS" {
+		t.Fatalf("got %+v", got)
 	}
 }

@@ -83,7 +83,7 @@ func TestExchangeCredentialPropagatesSingleSecretReadError(t *testing.T) {
 // builtinMarkets 是三个股票场所的公共行情（不联网，只用来注册）。
 func builtinMarkets(t *testing.T) wiring.StockMarkets {
 	t.Helper()
-	us, err := usstock.NewMarket(nil, nil)
+	us, err := usstock.NewMarket(nil, nil, nil)
 	require.NoError(t, err)
 	return wiring.StockMarkets{AShare: ashare.NewMarket(nil, nil), HKEX: hkex.NewMarket(nil, nil), USStock: us}
 }
@@ -212,7 +212,7 @@ func TestRegisterBuiltinsUSStock(t *testing.T) {
 	require.True(t, ok)
 	require.NotNil(t, descriptor.Session)
 	require.Contains(t, descriptor.SessionHours, "09:30-16:00")
-	require.Contains(t, execution.InstrumentScope(registry, "usstock"), "标普 500 成分")
+	require.Contains(t, execution.InstrumentScope(registry, "usstock"), "us_spx")
 }
 
 func TestBinanceLiveProductionRequiresInspectedAccountMode(t *testing.T) {
