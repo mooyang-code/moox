@@ -18,6 +18,8 @@ const (
 	reasonLimitUp   = "涨停"
 	reasonLimitDown = "跌停"
 	reasonT1        = "当日买入，次日可卖"
+	// reasonAwaitT1Proceeds 是买单资金不足、而同一账户要卖的股票因 T+1 当天卖不出时的顺延原因。
+	reasonAwaitT1Proceeds = "资金要等 T+1 卖出回款"
 )
 
 // deferralReason 返回这一笔动作因为市场规则只能顺延的原因；能下单时返回空串。

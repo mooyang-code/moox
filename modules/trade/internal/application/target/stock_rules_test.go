@@ -526,3 +526,42 @@ func TestPseudoMarketAttemptsSkipOutOfSessionCancel(t *testing.T) {
 	}
 	require.Equal(t, 1, pseudoMarketAttempts(children))
 }
+
+// 要卖的股票只因 T+1 卖不出、没有回款，同一账户买新股票资金不足：买单也按顺延记，目标收敛，不报持续阻塞。
+func TestStockBuyAwaitingT1ProceedsIsDeferred(t *testing.T) {
+	fixture := newStockFixture(t)
+	fixture.orders.capacities = map[string]shared.Decimal{"stock-a": shared.Zero()}
+	fixture.holding(t, "600519.XSHG", "300", "0")
+	fixture.target(t,
+		store.InstrumentQuantity{InstrumentID: "600519.XSHG", Quantity: "0"},
+		store.InstrumentQuantity{InstrumentID: "688981.XSHG", Quantity: "1000"},
+	)
+
+	result, current := fixture.converge(t)
+
+	require.Equal(t, StatusConverged, result.Status)
+	require.Empty(t, fixture.orders.specs)
+	require.Len(t, current.BlockedTargets, 2)
+	reasons := map[string]string{}
+	for _, item := range current.BlockedTargets {
+		require.True(t, item.Deferred, "顺延不算阻塞")
+		require.Equal(t, store.BlockedReasonMarketDeferred, item.ReasonCode)
+		reasons[item.InstrumentID] = item.Reason
+	}
+	require.Equal(t, reasonT1, reasons["600519.XSHG"])
+	require.Equal(t, reasonAwaitT1Proceeds, reasons["688981.XSHG"])
+}
+
+// 没有因 T+1 顺延的卖单时，资金不足照常是真实阻塞。
+func TestStockBuyInsufficientFundsWithoutT1IsBlocked(t *testing.T) {
+	fixture := newStockFixture(t)
+	fixture.orders.capacities = map[string]shared.Decimal{"stock-a": shared.Zero()}
+	fixture.target(t, store.InstrumentQuantity{InstrumentID: "688981.XSHG", Quantity: "1000"})
+
+	result, current := fixture.converge(t)
+
+	require.Equal(t, StatusBlocked, result.Status)
+	require.Len(t, current.BlockedTargets, 1)
+	require.False(t, current.BlockedTargets[0].Deferred)
+	require.Equal(t, store.BlockedReasonInsufficientFunds, current.BlockedTargets[0].ReasonCode)
+}

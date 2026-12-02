@@ -40,6 +40,9 @@ type stageRun struct {
 	// 这些账户不归集，否则刚划进现货钱包的资金又被划回合约钱包，剩下的买单再也买不了。
 	// 因为被拒单、反向次数超限等非资金原因被挡的买单不算：资金用不上，应该照常归集。
 	openBuyAccounts map[string]struct{}
+	// t1Selling 是本轮有卖单只因 T+1 顺延的执行账户：卖不出就没有回款，这些账户的买单资金不足是 T+1 的连带结果，
+	// 次日卖出回款后自然能买，按顺延记，不算阻塞。
+	t1Selling map[string]struct{}
 }
 
 // holdCollect 记下现货买单（阶段 5）里还在等资金的账户。
@@ -547,6 +550,12 @@ func (e *Executor) runStages(
 			}
 			if placement.deferReason != "" {
 				// 停牌、涨跌停、T+1：这个标的在本阶段视为已处理，原因写进 blocked_targets，不算阻塞；目标有效期内过一会儿再看一次。
+				if placement.deferReason == reasonT1 {
+					if run.t1Selling == nil {
+						run.t1Selling = map[string]struct{}{}
+					}
+					run.t1Selling[action.member.account.TradingAccountID] = struct{}{}
+				}
 				run.marketDeferred = true
 				run.holdCollect(stage, action)
 				run.deferredItems = append(run.deferredItems, store.BlockedTarget{
@@ -589,6 +598,19 @@ func (e *Executor) runStages(
 				continue
 			}
 			if placement.belowConfiguredMin {
+				continue
+			}
+			if _, waiting := run.t1Selling[action.member.account.TradingAccountID]; waiting &&
+				stage == stageSpotBuy && placement.reasonCode == store.BlockedReasonInsufficientFunds {
+				// 同一账户的卖单因 T+1 顺延、卖不出没有回款：买单的资金不足按顺延记，不触发“目标持续阻塞”。
+				run.marketDeferred = true
+				run.deferredItems = append(run.deferredItems, store.BlockedTarget{
+					InstrumentID: instrumentID,
+					Quantity:     action.blockedQuantity(),
+					Reason:       reasonAwaitT1Proceeds,
+					ReasonCode:   store.BlockedReasonMarketDeferred,
+					Deferred:     true,
+				})
 				continue
 			}
 			if placement.reason != "" {
