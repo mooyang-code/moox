@@ -21,7 +21,8 @@ const (
 	liveKlineCacheTTL           = time.Minute
 	historicalKlineCacheTTL     = 30 * time.Minute
 	btcDailySwitchSpanMS        = int64(30 * 24 * time.Hour / time.Millisecond)
-	defaultPerSourceTimeout     = 7 * time.Second
+	// 单个行情源一次多页拉取的总上限；每一页另有 exchange.PublicKlinePageTimeout 的单页超时。
+	defaultPerSourceTimeout = 12 * time.Second
 )
 
 // ErrPublicKlineUnavailable 表示公开 K 线行情源未配置或上游交易所不可用。
@@ -260,37 +261,83 @@ func (s *PublicKlineService) runInflightFetch(
 	klines, fetchErr = s.fetchWithFallback(normalized)
 }
 
-// BTCPrices 实现 performance.BTCPriceSource：跨度 <= 30 天拉 1h K 线，超过 30 天拉 1d K 线。
+// BTCPrices 实现 performance.BTCPriceSource，返回按时间升序的 BTC/USDT 价格点。
+// 跨度不超过 30 天用 1 小时线；超过 30 天时全程用日线，最近 30 天再换成 1 小时线，近期窗口保持小时精度。
+// 每根 K 线的收盘价记在它的收盘时刻（不是开盘时刻），调用方按“不晚于某时刻的最近价格”取价时不会用到未来的价格。
 func (s *PublicKlineService) BTCPrices(ctx context.Context, startMS, endMS int64) ([]performanceapp.BTCPricePoint, error) {
 	if s == nil || (s.Binance == nil && s.OKX == nil) {
 		return nil, fmt.Errorf("%w: 未配置公开 K 线客户端", ErrPublicKlineUnavailable)
 	}
-	interval := "1h"
-	if endMS > startMS && endMS-startMS > btcDailySwitchSpanMS {
-		interval = "1d"
+	const (
+		hourMS = int64(time.Hour / time.Millisecond)
+		dayMS  = 24 * hourMS
+	)
+	nowMS := s.now().UnixMilli()
+	fetch := func(interval string, intervalMS, from int64) ([]performanceapp.BTCPricePoint, error) {
+		klines, err := s.FetchKlines(ctx, exchange.KlineQuery{
+			MarketType: exchange.MarketTypeSpot,
+			Symbol:     "BTCUSDT",
+			Interval:   interval,
+			StartTime:  from,
+			EndTime:    endMS,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return btcPricePoints(klines, intervalMS, endMS, nowMS), nil
 	}
-	klines, err := s.FetchKlines(ctx, exchange.KlineQuery{
-		MarketType: exchange.MarketTypeSpot,
-		Symbol:     "BTCUSDT",
-		Interval:   interval,
-		StartTime:  startMS,
-		EndTime:    endMS,
-	})
+	if endMS <= startMS || endMS-startMS <= btcDailySwitchSpanMS {
+		return fetch("1h", hourMS, startMS)
+	}
+	daily, err := fetch("1d", dayMS, startMS)
 	if err != nil {
 		return nil, err
 	}
-	points := make([]performanceapp.BTCPricePoint, 0, len(klines))
-	for _, k := range klines {
-		closeVal, parseErr := strconv.ParseFloat(strings.TrimSpace(k.Close), 64)
-		if parseErr != nil || closeVal <= 0 || math.IsNaN(closeVal) || math.IsInf(closeVal, 0) {
+	hourly, hourlyErr := fetch("1h", hourMS, endMS-btcDailySwitchSpanMS)
+	if hourlyErr != nil || len(hourly) == 0 {
+		// 近期小时线取不到时退回全程日线，精度下降但仍可用。
+		return daily, nil
+	}
+	merged := make([]performanceapp.BTCPricePoint, 0, len(daily)+len(hourly))
+	for _, p := range daily {
+		if p.Time < hourly[0].Time {
+			merged = append(merged, p)
+		}
+	}
+	return append(merged, hourly...), nil
+}
+
+// btcPricePoints 把 K 线转成价格点：最前面是（首根开盘时刻，首根开盘价），之后每根是（收盘时刻，收盘价）。
+// 还没收盘的最后一根，交易所给的收盘价其实是当前价，时间记为 endMS 与当前时间中较早的一个。
+func btcPricePoints(klines []exchange.Kline, intervalMS, endMS, nowMS int64) []performanceapp.BTCPricePoint {
+	parse := func(raw string) (float64, bool) {
+		v, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
+		if err != nil || v <= 0 || math.IsNaN(v) || math.IsInf(v, 0) {
+			return 0, false
+		}
+		return v, true
+	}
+	points := make([]performanceapp.BTCPricePoint, 0, len(klines)+1)
+	for i, k := range klines {
+		if i == 0 {
+			if open, ok := parse(k.Open); ok {
+				points = append(points, performanceapp.BTCPricePoint{Time: k.OpenTime, Close: open})
+			}
+		}
+		closeVal, ok := parse(k.Close)
+		if !ok {
 			continue
 		}
-		points = append(points, performanceapp.BTCPricePoint{
-			Time:  k.OpenTime,
-			Close: closeVal,
-		})
+		at := k.OpenTime + intervalMS
+		if at > nowMS {
+			at = min(endMS, nowMS)
+			if at <= k.OpenTime {
+				continue
+			}
+		}
+		points = append(points, performanceapp.BTCPricePoint{Time: at, Close: closeVal})
 	}
-	return points, nil
+	return points
 }
 
 func (s *PublicKlineService) fetchWithFallback(q exchange.KlineQuery) ([]exchange.Kline, error) {

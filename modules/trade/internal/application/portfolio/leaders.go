@@ -152,6 +152,13 @@ func (s *Service) QueryPositionPnlLeaders(
 		}
 	}
 
+	// 测试网的标记价与正式环境的公开 K 线不是同一个市场，不能相减：测试网组合的现价也取公开 K 线，两端同源。
+	if strings.EqualFold(scope.environment, string(exchange.AccountEnvironmentTestnet)) {
+		for _, a := range byAsset {
+			a.hasCurPrice = false
+		}
+	}
+
 	quoteAsset := scope.settlement
 	if quoteAsset == "" {
 		quoteAsset = "USDT"

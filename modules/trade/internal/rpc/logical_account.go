@@ -10,6 +10,7 @@ import (
 	performanceapp "github.com/mooyang-code/moox/modules/trade/internal/application/performance"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
 	tradepb "github.com/mooyang-code/moox/modules/trade/proto/tradegen"
+	"trpc.group/trpc-go/trpc-go/log"
 )
 
 type LogicalAccountServer struct {
@@ -81,11 +82,13 @@ func (h *LogicalAccountServer) GetLogicalAccount(
 			return &tradepb.GetLogicalAccountRsp{RetInfo: errorInfo(summaryErr)}, nil
 		}
 		applyLogicalAccountSummary(pb, summaries[record.LogicalAccountID])
-		perfSummaries, perfErr := h.performanceService().BatchLogicalSummaries(ctx, spaceID, []string{record.LogicalAccountID})
-		if perfErr != nil {
-			return &tradepb.GetLogicalAccountRsp{RetInfo: errorInfo(perfErr)}, nil
+		// 详情只带所属标签与待核对现金流条数：这个接口被详情页每 5 秒轮询，Strategy 绑定实例时也调用，
+		// 不在这里读全部权益点算净值（净值与多周期收益看列表和 GetPortfolioPerformance）。取不到时留空，不让主接口失败。
+		labels, labelErr := h.performanceService().BatchLogicalLabels(ctx, spaceID, []string{record.LogicalAccountID})
+		if labelErr != nil {
+			log.WarnContextf(ctx, "组合 %s 的标签与待核对现金流条数读取失败：%v", record.LogicalAccountID, labelErr)
 		}
-		applyLogicalAccountPerformance(pb, perfSummaries[record.LogicalAccountID])
+		applyLogicalAccountPerformance(pb, labels[record.LogicalAccountID])
 	}
 	return &tradepb.GetLogicalAccountRsp{
 		RetInfo:        errorInfo(err),
@@ -129,9 +132,10 @@ func (h *LogicalAccountServer) ListLogicalAccounts(
 	if summaryErr != nil {
 		return &tradepb.ListLogicalAccountsRsp{RetInfo: errorInfo(summaryErr)}, nil
 	}
+	// 净值摘要算不出来时这几列留空，列表照常返回。
 	perfSummaries, perfErr := h.performanceService().BatchLogicalSummaries(ctx, spaceID, ids)
 	if perfErr != nil {
-		return &tradepb.ListLogicalAccountsRsp{RetInfo: errorInfo(perfErr)}, nil
+		log.WarnContextf(ctx, "组合列表的净值摘要计算失败：%v", perfErr)
 	}
 	membersByLogical, membersErr := st.BatchListLogicalAccountMembers(ctx, spaceID, ids)
 	if membersErr != nil {

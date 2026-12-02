@@ -117,10 +117,15 @@ export interface PerfMarkerDatum {
   summary: string;
 }
 
-/** 将后端净值点转换为指定曲线视图（单位净值 / 累计收益率 / 绝对权益）的有序序列。 */
+/**
+ * 将后端净值点转换为指定曲线视图（单位净值 / 累计收益率 / 绝对权益）的有序序列。
+ * fromInception 为真表示曲线从组合成立起（时间范围选“全部”）：累计收益率以净值 1 为基准，终点与“成立以来”一致；
+ * 首个有效点是口径重置时没有可信的初始净值，仍以该点为基准。其余范围以窗口内第一个点为基准。
+ */
 export function buildCurveSeries(
   curve: readonly PortfolioNavPoint[] | undefined,
-  view: Exclude<PerfView, "drawdown">
+  view: Exclude<PerfView, "drawdown">,
+  fromInception = false
 ): PerfCurveDatum[] {
   if (!curve?.length) return [];
   const sorted = [...curve]
@@ -134,7 +139,8 @@ export function buildCurveSeries(
     .sort((a, b) => a.time - b.time);
 
   if (!sorted.length) return [];
-  const baseNav = sorted.find(item => item.nav > 0)?.nav ?? 1;
+  const first = sorted.find(item => item.nav > 0);
+  const baseNav = fromInception && first && !first.basisReset ? 1 : (first?.nav ?? 1);
   return sorted.map(item => ({
     time: item.time,
     nav: item.nav,
@@ -268,7 +274,8 @@ export function buildPerfChartSpec(
   perf: GetPortfolioPerformanceRsp,
   view: PerfView,
   zone: string,
-  settlementAsset = ""
+  settlementAsset = "",
+  fromInception = false
 ): Record<string, unknown> | null {
   const unit = settlementAsset || perf.settlement_asset || "";
   if (view === "drawdown") {
@@ -331,7 +338,7 @@ export function buildPerfChartSpec(
     };
   }
 
-  const rawSeries = buildCurveSeries(perf.curve, view);
+  const rawSeries = buildCurveSeries(perf.curve, view, fromInception);
   if (!rawSeries.length) return null;
   const markers = buildCurveMarkers(rawSeries, perf.cashflows, unit);
 
@@ -485,21 +492,35 @@ interface CompareRowDatum {
 export function buildComparisonChartSpec(
   items: readonly ComparisonSeriesInput[],
   view: CompareView,
-  zone: string
+  zone: string,
+  fromInception = false
 ): Record<string, unknown> | null {
   const rows: CompareRowDatum[] = [];
   const domainIds: string[] = [];
   const rangeColors: string[] = [];
   const labelById = new Map<string, string>();
+  // 标签自选的颜色可能彼此相同，也可能和组合按序号取的色板色相同：已被占用时顺延取色板里下一个没用过的。
+  const usedColors = new Set<string>();
+  const pickColor = (preferred: string | undefined, idx: number): string => {
+    const wanted = (preferred || COMPARE_PALETTE[idx % COMPARE_PALETTE.length]).toLowerCase();
+    if (!usedColors.has(wanted)) {
+      usedColors.add(wanted);
+      return wanted;
+    }
+    const free = COMPARE_PALETTE.find(color => !usedColors.has(color));
+    const picked = free ?? wanted;
+    usedColors.add(picked);
+    return picked;
+  };
 
   items.forEach((item, idx) => {
     const points =
       view === "drawdown"
         ? buildDrawdownSeries(item.perf.underwater).map(p => ({ time: p.time, value: p.drawdown }))
-        : buildCurveSeries(item.perf.curve, view).map(p => ({ time: p.time, value: p.value }));
+        : buildCurveSeries(item.perf.curve, view, fromInception).map(p => ({ time: p.time, value: p.value }));
     if (!points.length) return;
     domainIds.push(item.id);
-    rangeColors.push(item.color || COMPARE_PALETTE[idx % COMPARE_PALETTE.length]);
+    rangeColors.push(pickColor(item.color, idx));
     labelById.set(item.id, item.label);
     const single = points.length === 1;
     for (const point of points) {

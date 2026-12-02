@@ -194,7 +194,7 @@ func (s *Service) SendDigest(ctx context.Context, req *monitorpb.SendDigestReq) 
 		return &monitorpb.SendDigestRsp{RetInfo: inner(err)}, nil
 	}
 	if len(channels) == 0 {
-		log.WarnContextf(ctx, "资产日报（space=%s title=%q）没有用途为 digest 或 all 的通知渠道，本次未投递", spaceID, title)
+		// 没有收日报的渠道是配置状态，调用方（Trade）会记一次原因；这里不打日志，否则它每分钟重试就每分钟一条。
 		return &monitorpb.SendDigestRsp{RetInfo: success()}, nil
 	}
 
@@ -202,16 +202,12 @@ func (s *Service) SendDigest(ctx context.Context, req *monitorpb.SendDigestReq) 
 	if factory == nil {
 		factory = notification.NewSender
 	}
-	labels := map[string]string{"type": "digest"}
-	if spaceID != "" {
-		labels["space"] = spaceID
-	}
+	// 日报不是告警：不带标签和告警标识，也不显示级别前缀。
 	msg := notification.Message{
-		Key:      "portfolio_digest:" + spaceID,
-		Severity: notification.SeverityInfo,
-		Title:    title,
-		Body:     body,
-		Labels:   labels,
+		Severity:     notification.SeverityInfo,
+		Title:        title,
+		Body:         body,
+		HideSeverity: true,
 	}
 
 	// 并发向各日报渠道推送并按原下标回写，避免单渠道慢超时拖垮总 RPC 超时导致已送达渠道被重复重试。

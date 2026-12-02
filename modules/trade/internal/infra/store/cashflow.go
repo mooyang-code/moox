@@ -156,7 +156,7 @@ func ValidCashflowStatus(status string) bool {
 }
 
 // CanTransitionCashflowStatus 判断现金流状态流转是否合法：
-// 保持原状态、待核对→确认/忽略、已确认→忽略允许，其余拒绝。
+// 保持原状态、待核对→确认/忽略、已确认↔已忽略允许，其余拒绝。已忽略可以改回已确认：误点忽略后要能恢复，否则净值从那一点起口径重置。
 func CanTransitionCashflowStatus(from, to string) bool {
 	if !ValidCashflowStatus(from) || !ValidCashflowStatus(to) {
 		return false
@@ -169,6 +169,8 @@ func CanTransitionCashflowStatus(from, to string) bool {
 		return to == CashflowStatusConfirmed || to == CashflowStatusIgnored
 	case CashflowStatusConfirmed:
 		return to == CashflowStatusIgnored
+	case CashflowStatusIgnored:
+		return to == CashflowStatusConfirmed
 	default:
 		return false
 	}

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	performanceapp "github.com/mooyang-code/moox/modules/trade/internal/application/performance"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
 	"github.com/stretchr/testify/require"
@@ -98,20 +99,52 @@ func TestPublicKlineService_CacheCoalescingFallbackEvictionAndBTCPrices(t *testi
 	require.Equal(t, beforeCalls+1, binanceCalls.Load(), "并发相同请求应合并为 1 次上游调用")
 	require.LessOrEqual(t, len(svc.cache), 2, "缓存条目不得超过 MaxEntries")
 
-	// 4. BTCPrices：短于 30 天用 1h，超过 30 天切 1d。
+	// 4. BTCPrices：短于 30 天用 1h；超过 30 天全程 1d，最近 30 天再换成 1h。
+	// 收盘价记在收盘时刻，最前面补首根的开盘价，取“不晚于某时刻的最近价格”时不会用到未来价格。
 	var seenIntervals []string
+	dayMS := 24 * hourMS
 	btcSvc := NewPublicKlineService(funcKlineClient{fn: func(_ context.Context, q exchange.KlineQuery) ([]exchange.Kline, error) {
 		seenIntervals = append(seenIntervals, q.Interval)
-		return []exchange.Kline{{OpenTime: q.StartTime, CloseTime: q.StartTime + hourMS - 1, Close: "60000"}}, nil
+		width := hourMS
+		if q.Interval == "1d" {
+			width = dayMS
+		}
+		return []exchange.Kline{
+			{OpenTime: q.StartTime, Open: "59000", Close: "60000"},
+			{OpenTime: q.StartTime + width, Open: "60000", Close: "61000"},
+		}, nil
 	}}, nil)
-	ptsShort, err := btcSvc.BTCPrices(context.Background(), base.UnixMilli(), base.Add(10*24*time.Hour).UnixMilli())
+	btcSvc.Now = func() time.Time { return base.Add(400 * 24 * time.Hour) }
+	shortStart := base.UnixMilli()
+	ptsShort, err := btcSvc.BTCPrices(context.Background(), shortStart, base.Add(10*24*time.Hour).UnixMilli())
 	require.NoError(t, err)
-	require.Len(t, ptsShort, 1)
-	require.Equal(t, 60000.0, ptsShort[0].Close)
+	require.Equal(t, []performanceapp.BTCPricePoint{
+		{Time: shortStart, Close: 59000},
+		{Time: shortStart + hourMS, Close: 60000},
+		{Time: shortStart + 2*hourMS, Close: 61000},
+	}, ptsShort)
 
-	_, err = btcSvc.BTCPrices(context.Background(), base.UnixMilli(), base.Add(45*24*time.Hour).UnixMilli())
+	longEnd := base.Add(45 * 24 * time.Hour).UnixMilli()
+	ptsLong, err := btcSvc.BTCPrices(context.Background(), shortStart, longEnd)
 	require.NoError(t, err)
-	require.Equal(t, []string{"1h", "1d"}, seenIntervals)
+	require.Equal(t, []string{"1h", "1d", "1h"}, seenIntervals)
+	hourlyStart := longEnd - 30*dayMS
+	require.Equal(t, []performanceapp.BTCPricePoint{
+		{Time: shortStart, Close: 59000},
+		{Time: shortStart + dayMS, Close: 60000},
+		{Time: shortStart + 2*dayMS, Close: 61000},
+		{Time: hourlyStart, Close: 59000},
+		{Time: hourlyStart + hourMS, Close: 60000},
+		{Time: hourlyStart + 2*hourMS, Close: 61000},
+	}, ptsLong)
+
+	// 还没收盘的最后一根：收盘价是当前价，时间记为查询结束时刻与当前时间中较早的一个。
+	liveNow := base.Add(90 * time.Minute)
+	btcSvc.Now = func() time.Time { return liveNow }
+	ptsLive, err := btcSvc.BTCPrices(context.Background(), shortStart, liveNow.UnixMilli())
+	require.NoError(t, err)
+	require.Equal(t, liveNow.UnixMilli(), ptsLive[len(ptsLive)-1].Time)
+	require.Equal(t, 61000.0, ptsLive[len(ptsLive)-1].Close)
 
 	// 5. 拒绝负时间与反转时间范围，不得静默篡改入缓存。
 	_, err = svc.FetchKlines(context.Background(), exchange.KlineQuery{Symbol: "BTCUSDT", Interval: "1h", StartTime: -1})

@@ -143,7 +143,7 @@ func TestCashflowServiceCreateListAndUpdate(t *testing.T) {
 	_, err = svc.Update(ctx, UpdateCommand{SpaceID: "crypto", CashflowID: cf1.CashflowID})
 	require.ErrorIs(t, err, store.ErrInvalidRecord)
 
-	// 仅改备注；CONFIRMED -> PENDING_REVIEW 拒绝；CONFIRMED -> IGNORED 允许；IGNORED -> CONFIRMED 拒绝；PENDING_REVIEW -> CONFIRMED / IGNORED 允许。
+	// 仅改备注；CONFIRMED -> PENDING_REVIEW 拒绝；CONFIRMED -> IGNORED 允许；IGNORED -> CONFIRMED 允许；PENDING_REVIEW -> CONFIRMED / IGNORED 允许。
 	ignored := store.CashflowStatusIgnored
 	confirmed := store.CashflowStatusConfirmed
 	pending := store.CashflowStatusPendingReview
@@ -162,8 +162,9 @@ func TestCashflowServiceCreateListAndUpdate(t *testing.T) {
 	require.Equal(t, store.CashflowStatusIgnored, updated.Status)
 	require.Equal(t, "录入错误已忽略", updated.Note)
 
-	_, err = svc.Update(ctx, UpdateCommand{SpaceID: "crypto", CashflowID: cf1.CashflowID, Status: &confirmed})
-	require.ErrorIs(t, err, store.ErrInvalidRecord)
+	restored, err := svc.Update(ctx, UpdateCommand{SpaceID: "crypto", CashflowID: cf1.CashflowID, Status: &confirmed})
+	require.NoError(t, err)
+	require.Equal(t, store.CashflowStatusConfirmed, restored.Status)
 
 	// 写入两条待核对现金流，分别确认和忽略。
 	require.NoError(t, s.Transaction(ctx, func(tx *store.Tx) error {
