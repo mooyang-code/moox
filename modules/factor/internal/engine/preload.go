@@ -108,7 +108,7 @@ func (p *preloader) upToDate(set domain.EngineTask) bool {
 		state.seeding = true
 		p.prepared[set.Set.TaskID] = state
 	}
-	return ok && state.lookback >= maxLookbackOf(set) && state.scope == scopeOf(set) && !(state.seeding && !set.SourceSeeding)
+	return ok && state.lookback >= domain.MaxLookback(set.Members) && state.scope == scopeOf(set) && !(state.seeding && !set.SourceSeeding)
 }
 
 // seedReleased 报告任务的源数据集是否刚从历史补齐放行（预载时还在补齐中、现在已结束），重新预载成功之前一直为真：
@@ -169,7 +169,7 @@ func (p *preloader) unmark(taskID string) {
 
 func (p *preloader) markPrepared(set domain.EngineTask, subjects []string) {
 	p.mu.Lock()
-	p.prepared[set.Set.TaskID] = preparedState{set: set.Set, lookback: maxLookbackOf(set), scope: scopeOf(set), subjects: subjectsSig(subjects), seeding: set.SourceSeeding}
+	p.prepared[set.Set.TaskID] = preparedState{set: set.Set, lookback: domain.MaxLookback(set.Members), scope: scopeOf(set), subjects: subjectsSig(subjects), seeding: set.SourceSeeding}
 	p.mu.Unlock()
 }
 
@@ -277,14 +277,6 @@ func (p *preloader) Run(ctx context.Context) {
 	}
 }
 
-func maxLookbackOf(set domain.EngineTask) int {
-	n := 1
-	for _, member := range set.Members {
-		n = max(n, member.Factor.LookbackPeriods)
-	}
-	return n
-}
-
 // once 为目录里还没预载（或回看变长了）的因子任务预载数据。已经预载好的任务每轮只是一次内存比对。
 func (p *preloader) once(ctx context.Context) {
 	if p.active != nil && !p.active() {
@@ -342,6 +334,6 @@ func (p *preloader) prepare(ctx context.Context, set domain.EngineTask) ([]strin
 	if err := p.data.Prepare(ctx, set, subjects); err != nil {
 		return nil, fmt.Errorf("预载任务 %s：%w", set.Set.TaskID, err)
 	}
-	log.InfoContextf(ctx, "factor_preload_done task_id=%s subjects=%d lookback=%d duration=%s", set.Set.TaskID, len(subjects), maxLookbackOf(set), time.Since(started).Round(time.Millisecond))
+	log.InfoContextf(ctx, "factor_preload_done task_id=%s subjects=%d lookback=%d duration=%s", set.Set.TaskID, len(subjects), domain.MaxLookback(set.Members), time.Since(started).Round(time.Millisecond))
 	return subjects, nil
 }

@@ -3,6 +3,7 @@ package localdata
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 	"sync"
 	"testing"
@@ -237,6 +238,11 @@ func mean3() domain.FactorDef {
 	return domain.MustDefinition("mean", "mean", "output: ts_mean(close, 3)\n")
 }
 
+// meanN 返回回看为 n 根的因子：窗口长度取成员的最大回看，测试要多大的窗口就给多长的回看。
+func meanN(n int) domain.FactorDef {
+	return domain.MustDefinition("mean", "mean", fmt.Sprintf("output: ts_mean(close, %d)\n", n))
+}
+
 func (fx *fixture) result(subject string, m int) storageio.ResultRow {
 	fx.st.mu.Lock()
 	defer fx.st.mu.Unlock()
@@ -452,6 +458,26 @@ func TestPrepareRejectsWindowOverMemoryLimit(t *testing.T) {
 	require.Equal(t, pipeline.WarmupWarming, fx.data.WindowStatuses()[0].State, "没有就绪")
 }
 
+// 同一数据源上新加的任务回看更长、把窗口拉长后超出 window.max_memory：只拒绝这个任务，原来的任务照常计算。
+func TestLongerTaskOverMemoryLimitDoesNotStallOthers(t *testing.T) {
+	fx := newFixture(t, mean3())
+	fx.st.put("BTC", 100, minutesBetween(0, 10)...)
+	require.NoError(t, fx.data.Prepare(context.Background(), fx.set, []string{"BTC"}))
+	src := seriesstore.Source{SpaceID: "crypto", DatasetID: "spot", Freq: "1m"}
+	require.Equal(t, "complete", fx.live(t, at(9), []string{"BTC"}).Status)
+
+	// 窗口上限只够 3 根的窗口：回看 8 根的新任务超限。
+	fx.data.cfg.WindowMax = fx.data.windowBytesExcept(seriesstore.Source{}) + 1
+	long := fx.set
+	long.Set.TaskID = "ftask_long"
+	long.Members = domain.AsMembers(meanN(8))
+	require.ErrorContains(t, fx.data.Prepare(context.Background(), long, []string{"BTC"}), "window.max_memory")
+
+	require.NoError(t, fx.data.Blocked(src), "原来的任务的数据源仍然就绪")
+	require.Equal(t, 3, fx.data.st(src).win.Load().Lookback(), "窗口没有被拉长")
+	require.NoError(t, fx.data.Prepare(context.Background(), fx.set, []string{"BTC"}), "被拒绝的任务已撤掉登记，原来的任务重新准备不受它影响")
+}
+
 // 导入写本地：数据源已准备好时窗口随之更新。
 func TestWriteLocalReloadsWindow(t *testing.T) {
 	fx := newFixture(t, mean3())
@@ -531,12 +557,11 @@ func TestPrepareBackfillsShortSubjectsAndCoverageAllowsNewListings(t *testing.T)
 	require.Equal(t, at(7), n.Earliest, "新上市的标的 Storage 里也只有这些，没有可补的")
 }
 
-// 回看数量 N 超过数据集保留期能容纳的根数时，Storage 的首根可能是被保留期截断的，新上市豁免不成立（设计 6.2）。
+// 窗口回看超过数据集保留期能容纳的根数时，Storage 的首根可能是被保留期截断的，新上市豁免不成立（设计 6.2）。
 func TestCoverageDoesNotExemptWhenLookbackExceedsRetention(t *testing.T) {
 	fx := newFixture(t, mean3())
 	fx.st.retention = "1h" // 1m 频率下只能容纳 60 根
-	fx.data.cfg.Lookback = func(seriesstore.Source) int { return 100 }
-	fx.set.Members = domain.AsMembers(mean3())
+	fx.set.Members = domain.AsMembers(meanN(100))
 	fx.st.put("NEW", 100, 7, 8, 9)
 	require.NoError(t, fx.data.Prepare(context.Background(), fx.set, []string{"NEW"}))
 	src := seriesstore.Source{SpaceID: "crypto", DatasetID: "spot", Freq: "1m"}

@@ -259,7 +259,7 @@ func (m *replayManager) Open(ctx context.Context, req ReplayOpenRequest) (Replay
 	if fromErr != nil || toErr != nil || !from.Before(to) {
 		return ReplayOpenResponse{}, replayFail(commonpb.ErrorCode_INVALID_PARAM, "回放区间 [%s, %s) 必须按 %s 对齐且 from 早于 to", req.From, req.To, set.Set.Freq)
 	}
-	lookback := maxLookbackOf(set)
+	lookback := domain.MaxLookback(set.Members)
 	start := from.Add(-time.Duration(lookback-1+req.ExtraPeriods) * step)
 	last := to.Add(-step)
 	src := seriesstore.Source{SpaceID: set.Set.SpaceID, DatasetID: set.Set.SourceDatasetID, Freq: set.Set.Freq}

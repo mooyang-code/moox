@@ -34,7 +34,7 @@ func (d *Data) Prepare(ctx context.Context, set domain.EngineTask, subjects []st
 	if len(fields) == 0 {
 		return fmt.Errorf("源数据集 %s/%s 没有可用的字段", src.SpaceID, src.DatasetID)
 	}
-	setLookback := d.lookbackFor(src, set.Members)
+	setLookback := domain.MaxLookback(set.Members)
 	// 回看超限只拒绝这个任务：在登记之前检查，并撤掉它原有的登记（定义改长的情况），不动数据源共用的就绪状态。
 	if err := d.LookbackError(set); err != nil {
 		d.ReleaseTask(set.Set)
@@ -64,9 +64,13 @@ func (d *Data) Prepare(ctx context.Context, set domain.EngineTask, subjects []st
 	// 登记本任务，再按全部登记任务的标的并集与最大回看准备数据源。
 	st.regsMu.Lock()
 	st.regs[set.Set.TaskID] = setReg{lookback: setLookback, subjects: append([]string(nil), subjects...), observed: observedMembers(set.Members)}
-	lookback, union, observed := 1, map[string]struct{}{}, false
-	for _, reg := range st.regs {
+	// others 是其余登记任务的最大回看：本任务把窗口拉长后超出内存上限时，只拒绝本任务（见下面的 refuse）。
+	lookback, others, union, observed := 1, 1, map[string]struct{}{}, false
+	for taskID, reg := range st.regs {
 		lookback = max(lookback, reg.lookback)
+		if taskID != set.Set.TaskID {
+			others = max(others, reg.lookback)
+		}
 		observed = observed || reg.observed
 		for _, subject := range reg.subjects {
 			union[subject] = struct{}{}
@@ -116,19 +120,29 @@ func (d *Data) Prepare(ctx context.Context, set domain.EngineTask, subjects []st
 			return err
 		}
 	}
-	// 窗口内存超出上限或进程预算：拒绝启用并给出明确原因，不让窗口把计算挤出内存。
+	// 窗口内存超出上限或进程预算：拒绝启用并给出明确原因，不让窗口把计算挤出内存。窗口长度随成员回看变化：
+	// 是本任务的回看把窗口拉长才超限时，只拒绝本任务、撤掉它的登记，已有窗口照常就绪（与回看超过上限 N 一致），
+	// 否则同一数据源上原本在算的任务会被一起停掉。
+	refuse := func(err error) error {
+		if setLookback > others && st.win.Load() != nil {
+			st.regsMu.Lock()
+			delete(st.regs, set.Set.TaskID)
+			st.regsMu.Unlock()
+			st.spec.Lookback = others
+			return err
+		}
+		st.ready.Store(false)
+		st.setBlocked(err)
+		return st.blocked
+	}
 	need := serieswindow.BytesPerSeries(lookback, d.cfg.Headroom, len(numeric)) * int64(max(len(subjects)+len(history), 1))
 	if d.cfg.WindowMax > 0 {
 		if total := d.windowBytesExcept(src) + need; total > d.cfg.WindowMax {
-			st.ready.Store(false)
-			st.setBlocked(fmt.Errorf("窗口内存估算 %d 字节，加上其他数据源共 %d 字节，超过 window.max_memory（%d 字节）", need, total, d.cfg.WindowMax))
-			return st.blocked
+			return refuse(fmt.Errorf("窗口内存估算 %d 字节，加上其他数据源共 %d 字节，超过 window.max_memory（%d 字节）", need, total, d.cfg.WindowMax))
 		}
 	}
 	if d.cfg.Admit != nil && !d.cfg.Admit.CanResident("window:"+src.String(), need) {
-		st.ready.Store(false)
-		st.setBlocked(fmt.Errorf("窗口内存估算 %d 字节，加上其他常驻内存超过进程内存预算 memory.total_budget", need))
-		return st.blocked
+		return refuse(fmt.Errorf("窗口内存估算 %d 字节，加上其他常驻内存超过进程内存预算 memory.total_budget", need))
 	}
 
 	// 基线必须在读数据之前取：之后从这个位点继续读变更，取位点与读数据之间的写入不会被漏掉。
@@ -325,14 +339,17 @@ func withHistory(subjects, history []string) []string {
 	return append(append([]string(nil), subjects...), history...)
 }
 
-// factorsOverLookback 返回回看超过 N 的成员（没有则为 nil）。
+// factorsOverLookback 返回回看超过上限 N 的成员（没有则为 nil）；N 为 0 表示不限制。
 func factorsOverLookback(members []domain.MemberDef, n int) *LookbackExceededError {
+	if n <= 0 {
+		return nil
+	}
 	var names []string
 	most := 0
 	for _, member := range members {
-		if member.Factor.LookbackPeriods > n {
+		if lookback := member.Lookback(); lookback > n {
 			names = append(names, member.Key)
-			most = max(most, member.Factor.LookbackPeriods)
+			most = max(most, lookback)
 		}
 	}
 	if len(names) == 0 {
@@ -342,10 +359,10 @@ func factorsOverLookback(members []domain.MemberDef, n int) *LookbackExceededErr
 	return &LookbackExceededError{N: n, Factors: names, Max: most}
 }
 
-// LookbackError 报告任务里有没有因子的回看超过数据源的回看数量 N（设计 8.1）。只看这个任务：
+// LookbackError 报告任务里有没有成员的回看超过数据源的回看上限 N（设计 8.1）。只看这个任务：
 // 同一数据源上的其他任务照常计算，引擎按任务把它排除出追赶并给出“回看数量”检查项。
 func (d *Data) LookbackError(set domain.EngineTask) error {
-	if over := factorsOverLookback(set.Members, d.lookbackFor(sourceOf(set.Set), set.Members)); over != nil {
+	if over := factorsOverLookback(set.Members, d.lookbackLimit(sourceOf(set.Set))); over != nil {
 		return over
 	}
 	return nil

@@ -140,6 +140,25 @@ type MemberDef struct {
 // IsVar 报告成员是否是可变成员。
 func (m MemberDef) IsVar() bool { return m.Kind == MemberKindVar }
 
+// Lookback 返回成员计算需要的回看根数。固定成员的参数不变，按它自己的参数推导（ema(span=20) 只要 208 根，
+// 而定义按 warmup 上限要 50000 根）；可变成员的参数逐期变化，按定义的最坏情况。没有编译结果时用定义的回看。
+func (m MemberDef) Lookback() int {
+	compiled := m.Factor.Compiled()
+	if m.IsVar() || compiled == nil {
+		return m.Factor.LookbackPeriods
+	}
+	return compiled.LookbackWith(m.Params)
+}
+
+// MaxLookback 返回一组成员的最大回看，至少为 1。
+func MaxLookback(members []MemberDef) int {
+	n := 1
+	for _, member := range members {
+		n = max(n, member.Lookback())
+	}
+	return n
+}
+
 // OutputColumns 返回成员在结果数据集里的全部输出列名，与 Factor.Outputs 一一对应。
 // 成员键和输出名在加成员时已校验过；无法推导（只会出现在没有校验的测试数据里）时返回 nil。
 func (m MemberDef) OutputColumns() []string {

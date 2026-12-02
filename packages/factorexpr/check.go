@@ -463,6 +463,35 @@ func (f *Factor) Defaults() map[string]float64 {
 	return values
 }
 
+// LookbackWith 返回参数取一组固定值时的回看：没有给出的参数用默认值。参数固定不变时（固定成员）按它备数据即可，
+// 不必按声明范围的最坏情况（Lookback）；执行器本来就按实际参数确定每个节点的需求区间。
+func (f *Factor) LookbackWith(values map[string]float64) int {
+	memo := map[*Node]int{}
+	var walk func(*Node) int
+	walk = func(node *Node) int {
+		if n, ok := memo[node]; ok {
+			return n
+		}
+		// 列、常量与参数是叶子，回看与参数无关。
+		n := node.Lookback
+		if node.Function != nil {
+			child := 0
+			for _, arg := range node.Args {
+				child = max(child, walk(arg))
+			}
+			ints, _ := node.Bind(values)
+			n = child + node.Function.Back(ints)
+		}
+		memo[node] = n
+		return n
+	}
+	lookback := 1
+	for _, output := range f.Outputs {
+		lookback = max(lookback, walk(output.Root))
+	}
+	return lookback
+}
+
 // CheckParams 检查一组参数取值（一个标的的完整取值）：每个参数都有、合法，且满足算子的联合约束（例如 sma 的 m < n）。
 func (f *Factor) CheckParams(values map[string]float64) error {
 	for name := range values {

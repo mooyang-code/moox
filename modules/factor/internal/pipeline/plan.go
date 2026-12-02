@@ -42,17 +42,13 @@ func BuildLivePlan(clock periodclock.Clock, input LiveInput) (Plan, error) {
 		return Plan{}, err
 	}
 	members := make([]domain.MemberDef, 0, len(input.Members))
-	maxLookback := 1
 	for _, member := range input.Members {
 		member.Factor.InputColumns = append([]string(nil), member.Factor.InputColumns...)
 		member.Factor.Outputs = append([]string(nil), member.Factor.Outputs...)
 		members = append(members, member)
-		if member.Factor.LookbackPeriods > maxLookback {
-			maxLookback = member.Factor.LookbackPeriods
-		}
 	}
 	sort.Slice(members, func(i, j int) bool { return members[i].Key < members[j].Key })
-	window, err := clock.Window(target, input.Set.Freq, maxLookback)
+	window, err := clock.Window(target, input.Set.Freq, planLookback(members, input.Params))
 	if err != nil {
 		return Plan{}, err
 	}
@@ -65,6 +61,20 @@ func BuildLivePlan(clock periodclock.Clock, input LiveInput) (Plan, error) {
 		CarryColumns: uniqueSorted(input.CarryColumns), WriteCarry: true,
 		Budget: input.Budget,
 	}, nil
+}
+
+// planLookback 返回一次计算要备的回看根数：成员回看的最大值（固定成员按自己的参数）。本次快照给了参数的成员
+// 按定义的最坏情况：可变成员本来如此；试算把请求参数作为快照传给固定成员，参数可能比成员自己的长。
+func planLookback(members []domain.MemberDef, params map[string]domain.ParamSnapshot) int {
+	n := 1
+	for _, member := range members {
+		if snapshot, ok := params[member.Key]; ok && snapshot != nil {
+			n = max(n, member.Factor.LookbackPeriods)
+			continue
+		}
+		n = max(n, member.Lookback())
+	}
+	return n
 }
 
 func intersectLists(left, right []string) []string {

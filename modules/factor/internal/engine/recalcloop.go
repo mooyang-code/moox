@@ -378,7 +378,7 @@ func (l *recalcLoop) extendHistory(ctx context.Context, job *PulledJob, axis per
 	if err != nil {
 		return
 	}
-	bars := int(end.Sub(job.Window.Start)/axis.Step()) + maxLookbackOf(job.Set) + 1
+	bars := int(end.Sub(job.Window.Start)/axis.Step()) + domain.MaxLookback(job.Set.Members) + 1
 	if bars < 1 {
 		return
 	}

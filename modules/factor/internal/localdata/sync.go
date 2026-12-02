@@ -115,7 +115,7 @@ func (d *Data) ReconcileTask(ctx context.Context, set domain.EngineTask, subject
 	if err != nil {
 		return seriessync.ReconcileResult{}, fmt.Errorf("读取源数据集字段：%w", err)
 	}
-	spec := seriessync.Spec{Source: src, Fields: seriessync.FieldsFromColumns(columns), Lookback: d.lookbackFor(src, set.Members)}
+	spec := seriessync.Spec{Source: src, Fields: seriessync.FieldsFromColumns(columns), Lookback: domain.MaxLookback(set.Members)}
 	return d.syncer.Reconcile(ctx, spec, subjects, progress)
 }
 
@@ -156,7 +156,7 @@ func (d *Data) BackfillTask(ctx context.Context, set domain.EngineTask, subjects
 	if err != nil {
 		return 0, fmt.Errorf("读取源数据集字段：%w", err)
 	}
-	spec := seriessync.Spec{Source: src, Fields: seriessync.FieldsFromColumns(columns), Lookback: d.lookbackFor(src, set.Members)}
+	spec := seriessync.Spec{Source: src, Fields: seriessync.FieldsFromColumns(columns), Lookback: domain.MaxLookback(set.Members)}
 	var st *source
 	for {
 		st = d.lookup(src)
