@@ -4,33 +4,17 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
+	"github.com/mooyang-code/moox/modules/collector/internal/markets"
 )
 
-// alignUp 返回不早于 t 的第一个 K 线开始时间；月线对齐到 UTC 月初。
-func alignUp(frequency marketdata.Frequency, t time.Time) time.Time {
-	t = t.UTC()
-	if frequency.Duration() > 0 {
-		// 与 alignDown 一致用 Truncate 对齐（周线落在周一）。
-		start := t.Truncate(frequency.Duration())
-		if start.Before(t) {
-			start = start.Add(frequency.Duration())
-		}
-		return start
-	}
-	start := time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, time.UTC)
-	if start.Before(t) {
-		start = start.AddDate(0, 1, 0)
-	}
-	return start
+// alignUp 返回不早于 t 的第一个 K 线开始时间；交易时段市场的日内频率按交易时钟对齐，日线及以上与连续交易市场保持 UTC 对齐。
+func alignUp(spaceID string, frequency marketdata.Frequency, t time.Time) time.Time {
+	return markets.AlignUp(spaceID, frequency, t)
 }
 
-// alignDown 返回不晚于 t 的最近一个 K 线开始时间。
-func alignDown(frequency marketdata.Frequency, t time.Time) time.Time {
-	t = t.UTC()
-	if frequency.Duration() > 0 {
-		return t.Truncate(frequency.Duration())
-	}
-	return time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, time.UTC)
+// alignDown 返回不晚于 t 的最近一个 K 线边界；交易时段市场的日内频率按交易时钟对齐，日线及以上与连续交易市场保持 UTC 对齐。
+func alignDown(spaceID string, frequency marketdata.Frequency, t time.Time) time.Time {
+	return markets.AlignDown(spaceID, frequency, t)
 }
 
 // barCount 返回 [from, to) 内的 K 线根数；月线按日历逐月计数。

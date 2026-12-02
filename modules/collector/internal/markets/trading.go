@@ -94,6 +94,159 @@ func TradingBar(marketID, frequency string, barStart time.Time) (bool, error) {
 	return len(buckets) == 1 && buckets[0].Key.Equal(barStart.UTC()), nil
 }
 
+// IsSessionMarket 判断 marketID 是否是已登记的交易时段市场（如 stockcn、stockhk、stockus）。
+func IsSessionMarket(marketID string) bool {
+	market, err := barclock.MarketFor(marketID)
+	return err == nil && market.Alignment == barclock.AlignmentSession
+}
+
+// SessionIntradayClock 返回交易时段市场在日内频率（< 24h）下的分桶时钟。
+// 连续交易市场（crypto）、日线及以上周期（>= 24h，含月线）或未登记市场返回 (nil, false, nil)。
+// 已登记的交易时段市场若该日内周期无法构成有效时钟（如不能整除交易时段）返回错误。
+func SessionIntradayClock(marketID string, frequency marketdata.Frequency) (barclock.Clock, bool, error) {
+	step := frequency.Duration()
+	if step <= 0 || step >= 24*time.Hour {
+		return nil, false, nil
+	}
+	market, err := barclock.MarketFor(marketID)
+	if err != nil || market.Alignment != barclock.AlignmentSession {
+		return nil, false, nil
+	}
+	clock, err := Clock(marketID, string(frequency))
+	if err != nil {
+		return nil, false, err
+	}
+	return clock, true, nil
+}
+
+// AlignUp 返回不早于 t 的第一个 K 线开始时间。
+// 交易时段市场的日内频率按交易时钟取首个 Start >= t 的交易桶起点（超出日历覆盖期时退回 UTC 向上对齐）；
+// 日线及以上周期与连续交易市场保持 UTC 对齐不变。
+func AlignUp(marketID string, frequency marketdata.Frequency, t time.Time) time.Time {
+	t = t.UTC()
+	if clock, ok, err := SessionIntradayClock(marketID, frequency); err == nil && ok {
+		if b, in, err := clock.BucketAt(t); err == nil && in {
+			if !b.Start.Before(t) {
+				return b.Start.UTC()
+			}
+			if next, err := clock.Next(b); err == nil {
+				return next.Start.UTC()
+			}
+		} else if err == nil {
+			// 正向查首个不早于 t 的交易桶：避免在日历 valid_from 首日开盘前回溯触发 ErrOutOfCoverage。
+			if buckets, err := clock.Between(t, t.Add(40*24*time.Hour), 1); err == nil && len(buckets) > 0 {
+				return buckets[0].Start.UTC()
+			}
+		}
+	}
+	return utcAlignUp(frequency, t)
+}
+
+// AlignDown 返回不晚于 t 的最近一个 K 线边界。
+// 交易时段市场的日内频率：t 落在交易桶内时返回该桶开盘时刻；落在休市/午休区间时返回 max(最近已收盘桶收盘时刻, UTC 向下截断)，
+// 既保证刚收盘的一根立即进入扫描窗口，又让水位在休市与长假期间平滑推进。日线及以上与连续交易市场保持 UTC 对齐不变。
+func AlignDown(marketID string, frequency marketdata.Frequency, t time.Time) time.Time {
+	t = t.UTC()
+	utcDown := utcAlignDown(frequency, t)
+	if clock, ok, err := SessionIntradayClock(marketID, frequency); err == nil && ok {
+		if b, in, err := clock.BucketAt(t); err == nil && in {
+			return b.Start.UTC()
+		} else if err == nil {
+			if latest, err := clock.LatestClosed(t); err == nil {
+				end := latest.End.UTC()
+				if end.After(utcDown) {
+					return end
+				}
+				return utcDown
+			}
+		}
+	}
+	return utcDown
+}
+
+// LastBarCloseBefore 返回严格早于 boundary 开始（即 Start < boundary）的最后一根交易桶的收盘时刻；
+// 仅用于交易时段市场的日内频率，超出日历覆盖期或非交易时段日内频率时 ok 为假。
+func LastBarCloseBefore(marketID string, frequency marketdata.Frequency, boundary time.Time) (time.Time, bool) {
+	boundary = boundary.UTC()
+	clock, ok, err := SessionIntradayClock(marketID, frequency)
+	if err != nil || !ok {
+		return time.Time{}, false
+	}
+	if b, in, err := clock.BucketAt(boundary); err == nil && in && b.Start.Before(boundary) {
+		return b.End.UTC(), true
+	} else if err != nil {
+		return time.Time{}, false
+	}
+	latest, err := clock.LatestClosed(boundary)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return latest.End.UTC(), true
+}
+
+// SessionIntradayBars 枚举 [from, to) 内（按桶开盘时刻 Start 判定：from <= Start < to）该交易时段时钟的全部交易桶起点。
+func SessionIntradayBars(clock barclock.Clock, from, to time.Time) ([]time.Time, error) {
+	from, to = from.UTC(), to.UTC()
+	if !from.Before(to) {
+		return nil, nil
+	}
+	const windowSpan = 365 * 24 * time.Hour
+	const batchLimit = 200_000
+	var out []time.Time
+	for cursor := from; cursor.Before(to); {
+		end := cursor.Add(windowSpan)
+		if end.After(to) {
+			end = to
+		}
+		buckets, err := clock.Between(cursor, end, batchLimit)
+		if err != nil {
+			return nil, err
+		}
+		for _, b := range buckets {
+			if !b.Start.Before(from) && b.Start.Before(to) {
+				if len(out) == 0 || b.Start.After(out[len(out)-1]) {
+					out = append(out, b.Start.UTC())
+				}
+			}
+		}
+		if len(buckets) == batchLimit {
+			next := buckets[len(buckets)-1].End
+			if !next.After(cursor) {
+				break
+			}
+			cursor = next
+			continue
+		}
+		cursor = end
+	}
+	return out, nil
+}
+
+func utcAlignUp(frequency marketdata.Frequency, t time.Time) time.Time {
+	t = t.UTC()
+	if step := frequency.Duration(); step > 0 {
+		// 与 frequencyDue、klinecheck.alignUp 一致用 Truncate（以零时刻为基准）对齐，周线落在周一。
+		start := t.Truncate(step)
+		if start.Before(t) {
+			start = start.Add(step)
+		}
+		return start
+	}
+	first := time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, time.UTC)
+	if first.Before(t) {
+		first = first.AddDate(0, 1, 0)
+	}
+	return first
+}
+
+func utcAlignDown(frequency marketdata.Frequency, t time.Time) time.Time {
+	t = t.UTC()
+	if step := frequency.Duration(); step > 0 {
+		return t.Truncate(step)
+	}
+	return time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, time.UTC)
+}
+
 // CheckCalendarHorizon 检查市场交易日历的覆盖期：已用完返回 ErrCalendarExpired，剩余不足 minDays 天返回
 // ErrCalendarExpiringSoon；没有交易日历的市场（连续交易）总是通过，未登记的市场报错。
 func CheckCalendarHorizon(marketID string, now time.Time, minDays int) error {

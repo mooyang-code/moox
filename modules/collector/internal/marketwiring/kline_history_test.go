@@ -21,6 +21,8 @@ func TestKlineLookbackFollowsCatalogAndRoutes(t *testing.T) {
 		{marketfetch.PlanMarket{MarketID: "stockhk", InstrumentType: "equity", MarketType: "equity", Provider: "tencent", SourceID: "tencent"}, "5m", 28 * day, true},
 		// A 股 5m：通达信 365 天、东方财富 30 天、新浪 20 天、腾讯 5 天，取 365 天。
 		{marketfetch.PlanMarket{MarketID: "stockcn", InstrumentType: "equity", MarketType: "equity"}, "5m", 365 * day, true},
+		// A 股 1h：通达信 365 天、东方财富 30 天，取 365 天。
+		{marketfetch.PlanMarket{MarketID: "stockcn", InstrumentType: "equity", MarketType: "equity"}, "1h", 365 * day, true},
 		// A 股 1d：东方财富日线按日期区间取、声明任意区间，不限（通达信只有 10 年）。
 		{marketfetch.PlanMarket{MarketID: "stockcn", InstrumentType: "equity", MarketType: "equity"}, "1d", 0, false},
 		// 美股 CNBC、币安支持任意区间。

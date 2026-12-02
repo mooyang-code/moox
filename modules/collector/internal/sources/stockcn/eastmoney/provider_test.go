@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
+	"github.com/mooyang-code/moox/packages/barclock"
 	"github.com/mooyang-code/moox/packages/stockquote"
 	"github.com/stretchr/testify/require"
 )
@@ -103,12 +104,55 @@ func TestFetchKlinesRejectsUndeclaredFrequency(t *testing.T) {
 	require.ErrorIs(t, err, marketdata.ErrUnsupportedFrequency)
 }
 
+// testdata/kline_1h_600519.json 是 2026-12-02 实际请求 push2his.eastmoney.com klt=60&fqt=0 的原始返回（128 根，32 个交易日）。
+func TestFetchKlines1hParsesRecordedResponse(t *testing.T) {
+	body, err := os.ReadFile(filepath.Join("testdata", "kline_1h_600519.json"))
+	require.NoError(t, err)
+	client := newFixtureClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, "push2his.eastmoney.com", r.URL.Host)
+		require.Equal(t, "1.600519", r.URL.Query().Get("secid"))
+		require.Equal(t, "60", r.URL.Query().Get("klt"))
+		require.Equal(t, "0", r.URL.Query().Get("fqt"))
+		_, _ = w.Write(body)
+	}))
+	now := cst("2026-12-02", "18:00")
+	provider := New(Config{HTTPClient: client, Now: func() time.Time { return now }})
+	rows, err := provider.FetchKlines(context.Background(), marketdata.KlineRequest{
+		SubjectID: "600519.XSHG", ProviderSymbol: "sh600519", Frequency: "1h", Limit: 128,
+		StartTime: cst("2026-10-20", "09:30"), EndTime: cst("2026-12-02", "15:00"), Now: now, RequestID: "req-1h",
+	})
+	require.NoError(t, err)
+	require.Len(t, rows, 128)
+
+	// 核对最后一天 2026-12-02 的 4 根与交易时钟桶完全一致，午休不出根。
+	clock, err := barclock.ClockFor("stockcn", time.Hour)
+	require.NoError(t, err)
+	wantBuckets, err := clock.Between(cst("2026-12-02", "09:30"), cst("2026-12-02", "15:00"), 10)
+	require.NoError(t, err)
+	require.Len(t, wantBuckets, 4)
+
+	dayRows := rows[len(rows)-4:]
+	for i, row := range dayRows {
+		require.Equal(t, wantBuckets[i].Start, row.BarStart)
+		require.Equal(t, wantBuckets[i].End, row.BarEnd)
+		require.NoError(t, marketdata.ValidateNormalizedKline(row))
+	}
+	require.Equal(t, time.Date(2026, 12, 2, 1, 30, 0, 0, time.UTC), dayRows[0].BarStart)
+	require.Equal(t, time.Date(2026, 12, 2, 2, 30, 0, 0, time.UTC), dayRows[1].BarStart)
+	require.Equal(t, time.Date(2026, 12, 2, 5, 0, 0, 0, time.UTC), dayRows[2].BarStart)
+	require.Equal(t, time.Date(2026, 12, 2, 6, 0, 0, 0, time.UTC), dayRows[3].BarStart)
+	require.Equal(t, 1274400.0, dayRows[0].Volume, "12744 手 × 100 = 1274400 股")
+	require.Equal(t, 1470.58, dayRows[0].Open)
+	require.Equal(t, 1481.78, dayRows[3].Close)
+}
+
 func TestKlineSpecDeclaresHistoryPerFrequency(t *testing.T) {
 	spec := New(Config{}).KlineSpec()
-	require.Equal(t, []string{"1m", "5m", "1d"}, spec.Frequencies)
+	require.Equal(t, []string{"1m", "5m", "1h", "1d"}, spec.Frequencies)
 	require.Equal(t, marketdata.TimestampModeClose, spec.TimestampMode)
 	require.Equal(t, 24*time.Hour, spec.HistoryFor("1m").MaxLookback)
 	require.Equal(t, 30*24*time.Hour, spec.HistoryFor("5m").MaxLookback)
+	require.Equal(t, 30*24*time.Hour, spec.HistoryFor("1h").MaxLookback)
 	require.True(t, spec.HistoryFor("1d").SupportsArbitraryRange, "日线按日期区间取，能取到上市首日")
 	require.NoError(t, spec.HistoryFor("1d").ValidateStart(time.Date(2026, 11, 11, 0, 0, 0, 0, time.UTC), time.Date(2024, 1, 2, 0, 0, 0, 0, time.UTC)))
 }

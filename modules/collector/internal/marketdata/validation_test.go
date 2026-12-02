@@ -68,6 +68,36 @@ func TestValidateNormalizedKlineAcceptsCryptoHourBar(t *testing.T) {
 	require.NoError(t, ValidateNormalizedKline(kline))
 }
 
+func TestValidateNormalizedKlineAcceptsSessionHalfHourHourBar(t *testing.T) {
+	for _, start := range []time.Time{
+		time.Date(2026, 12, 2, 1, 30, 0, 0, time.UTC), // A 股上午第一根 09:30-10:30
+		time.Date(2026, 12, 2, 2, 30, 0, 0, time.UTC), // A 股上午第二根 10:30-11:30
+		time.Date(2026, 12, 2, 5, 0, 0, 0, time.UTC),  // A 股下午第一根 13:00-14:00
+		time.Date(2026, 12, 2, 6, 0, 0, 0, time.UTC),  // A 股下午第二根 14:00-15:00
+	} {
+		kline := NormalizedKline{
+			SubjectID: "600519.XSHG", ProviderID: "tdx", ProviderSymbol: "sh600519",
+			Frequency: "1h", BarStart: start, BarEnd: start.Add(time.Hour),
+			Open: 1470, High: 1480, Low: 1465, Close: 1475, Volume: 1000, Amount: 1475000,
+			ProviderTimestamp: start.Add(time.Hour), FetchedAt: start.Add(2 * time.Hour), RequestID: "req-cn-1h",
+		}
+		require.NoError(t, ValidateNormalizedKline(kline), start.Format(time.RFC3339))
+	}
+	for _, bad := range []time.Time{
+		time.Date(2026, 12, 2, 1, 15, 0, 0, time.UTC),
+		time.Date(2026, 12, 2, 1, 5, 0, 0, time.UTC),
+		time.Date(2026, 12, 2, 1, 30, 1, 0, time.UTC),
+	} {
+		kline := NormalizedKline{
+			SubjectID: "600519.XSHG", ProviderID: "tdx", ProviderSymbol: "sh600519",
+			Frequency: "1h", BarStart: bad, BarEnd: bad.Add(time.Hour),
+			Open: 1470, High: 1480, Low: 1465, Close: 1475, Volume: 1000, Amount: 1475000,
+			ProviderTimestamp: bad.Add(time.Hour), FetchedAt: bad.Add(2 * time.Hour), RequestID: "req-bad-1h",
+		}
+		assert.Error(t, ValidateNormalizedKline(kline), bad.Format(time.RFC3339))
+	}
+}
+
 func TestInstrumentSnapshotValidationRequiresCompleteSnapshot(t *testing.T) {
 	now := time.Date(2026, 8, 29, 2, 0, 0, 0, time.UTC)
 	valid := InstrumentSnapshot{

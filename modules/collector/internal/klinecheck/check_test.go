@@ -329,8 +329,8 @@ func TestMonthlyBarsUseCalendarArithmetic(t *testing.T) {
 	month, err := marketdata.ParseFrequency("1M")
 	require.NoError(t, err)
 	from := time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC)
-	require.Equal(t, time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC), alignUp(month, from))
-	require.Equal(t, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), alignDown(month, from))
+	require.Equal(t, time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC), alignUp("crypto", month, from))
+	require.Equal(t, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), alignDown("crypto", month, from))
 	require.Equal(t, 3, barCount(month, time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)))
 	parts := splitGap(Gap{From: time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC), To: time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)}, month)
 	require.Len(t, parts, 1)
@@ -341,10 +341,10 @@ func TestWeeklyBarsAlignOnMonday(t *testing.T) {
 	require.NoError(t, err)
 	// 2026-10-14 是周三；周线 K 线开始于周一 00:00 UTC。
 	at := time.Date(2026, 10, 14, 12, 0, 0, 0, time.UTC)
-	require.Equal(t, time.Date(2026, 10, 12, 0, 0, 0, 0, time.UTC), alignDown(week, at))
-	require.Equal(t, time.Date(2026, 10, 19, 0, 0, 0, 0, time.UTC), alignUp(week, at))
+	require.Equal(t, time.Date(2026, 10, 12, 0, 0, 0, 0, time.UTC), alignDown("crypto", week, at))
+	require.Equal(t, time.Date(2026, 10, 19, 0, 0, 0, 0, time.UTC), alignUp("crypto", week, at))
 	monday := time.Date(2026, 10, 12, 0, 0, 0, 0, time.UTC)
-	require.Equal(t, monday, alignUp(week, monday))
+	require.Equal(t, monday, alignUp("crypto", week, monday))
 }
 
 // 深度检查的必需字段不含附加字段：来源没有值时这一列本来就是空的，不能把这些行算成缺失。

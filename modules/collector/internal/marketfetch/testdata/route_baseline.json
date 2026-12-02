@@ -1546,8 +1546,7 @@
       "subjects": 38,
       "plan_sha256": "80041239f8875e5419dbc26b43007c3beb4e90a7d19959ae5bf75dd7c842bb17",
       "requests": [
-        "1d provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=38 first=600000.XSHG deadline=2026-11-11T00:01:30Z sha=b64e083a12b561300e41598962b9a45f576dd410ada750c224ddb190d6d3d06a",
-        "5m provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=38 first=600000.XSHG deadline=2026-11-11T00:01:30Z sha=3e5530ba2fa731fa3a31c4ff9dda6a8bdb17c41e8e3c5cfc6aa87e4f6984c8dc"
+        "1d provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=38 first=600000.XSHG deadline=2026-11-11T00:01:30Z sha=b64e083a12b561300e41598962b9a45f576dd410ada750c224ddb190d6d3d06a"
       ]
     },
     "moox-fetch-plan-stockcn-equity-nanjing-001": {
@@ -1573,8 +1572,7 @@
       "subjects": 38,
       "plan_sha256": "cdb9f60867d28f904f7a2795b885edb328fa3e24eaaa2ff714cf71edbb537b50",
       "requests": [
-        "1d provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=38 first=600038.XSHG deadline=2026-11-11T00:01:30Z sha=2b4ae0ac4fdd49723f0de593e880a4f0654e7477f2716331e41562272752d9a1",
-        "5m provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=38 first=600038.XSHG deadline=2026-11-11T00:01:30Z sha=3257d87fdd0e76236ee61667c34886b2da415384f2fe06cc3c12eac2e3f91736"
+        "1d provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=38 first=600038.XSHG deadline=2026-11-11T00:01:30Z sha=2b4ae0ac4fdd49723f0de593e880a4f0654e7477f2716331e41562272752d9a1"
       ]
     },
     "moox-fetch-plan-stockcn-equity-nanjing-002": {
@@ -1600,8 +1598,7 @@
       "subjects": 38,
       "plan_sha256": "ec3ed6f5c9b7f588ce2934ceab03effeaa2d62b4c52764b6f98dcc3d1d9f80c9",
       "requests": [
-        "1d provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=38 first=600076.XSHG deadline=2026-11-11T00:01:30Z sha=b3420e11b673c423862690a820b16b567771898e0e79edfcc93eba4d0ab3e2ea",
-        "5m provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=38 first=600076.XSHG deadline=2026-11-11T00:01:30Z sha=bb85461363d8f85df9ca2f39b56d00c530c2ebea7fc7ead054d15ee4c6ecacaf"
+        "1d provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=38 first=600076.XSHG deadline=2026-11-11T00:01:30Z sha=b3420e11b673c423862690a820b16b567771898e0e79edfcc93eba4d0ab3e2ea"
       ]
     },
     "moox-fetch-plan-stockcn-equity-nanjing-003": {
@@ -1627,8 +1624,7 @@
       "subjects": 38,
       "plan_sha256": "e341bd33a356cf8b931cdc3c43fd67822a74170b34e339e20dd13c16aec2386f",
       "requests": [
-        "1d provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=38 first=600114.XSHG deadline=2026-11-11T00:01:30Z sha=5a125b9e84de576ace1ad2f9c2b58c20cbe2ce72b76a3f007dbd1a9712bb853c",
-        "5m provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=38 first=600114.XSHG deadline=2026-11-11T00:01:30Z sha=702f5e5a332aca4c7f510e7085f667ab64574bab9c1ca8075c790ca52a26a424"
+        "1d provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=38 first=600114.XSHG deadline=2026-11-11T00:01:30Z sha=5a125b9e84de576ace1ad2f9c2b58c20cbe2ce72b76a3f007dbd1a9712bb853c"
       ]
     },
     "moox-fetch-plan-stockcn-equity-nanjing-004": {
@@ -1654,8 +1650,7 @@
       "subjects": 38,
       "plan_sha256": "104db4482087d37e69536f9c77dd6aca7f7ae04671ffffc7f129cbdfdb351f30",
       "requests": [
-        "1d provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=38 first=600152.XSHG deadline=2026-11-11T00:01:30Z sha=7249a087d31e46c4dcab41ab6ec0ab558fc87ba55cbd8c36d446281c909f3a38",
-        "5m provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=38 first=600152.XSHG deadline=2026-11-11T00:01:30Z sha=a87eb6e7e7943f39d09604e2568884a447ba7aaa3dad84c2dadd30b28fa7ffa7"
+        "1d provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=38 first=600152.XSHG deadline=2026-11-11T00:01:30Z sha=7249a087d31e46c4dcab41ab6ec0ab558fc87ba55cbd8c36d446281c909f3a38"
       ]
     },
     "moox-fetch-plan-stockcn-equity-nanjing-005": {
@@ -1681,8 +1676,7 @@
       "subjects": 38,
       "plan_sha256": "b46770a8d7c5f7749101bb273b208f13e97ff20afe3356a4a5be8bd97bc6d099",
       "requests": [
-        "1d provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=38 first=600190.XSHG deadline=2026-11-11T00:01:30Z sha=5eb41aacf3797f0878385207d2e9dd93ee0564b120e81dd5a3f06dbe9e98fd52",
-        "5m provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=38 first=600190.XSHG deadline=2026-11-11T00:01:30Z sha=5edf94329c71cd19ab33a11cfb3f5afca84127e4be02a0917ee97fd85548de9a"
+        "1d provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=38 first=600190.XSHG deadline=2026-11-11T00:01:30Z sha=5eb41aacf3797f0878385207d2e9dd93ee0564b120e81dd5a3f06dbe9e98fd52"
       ]
     },
     "moox-fetch-plan-stockcn-equity-nanjing-006": {
@@ -1708,8 +1702,7 @@
       "subjects": 38,
       "plan_sha256": "9e471c2993014bbd771de41645fbecc597e06c8d79a326ba3aa982672089f633",
       "requests": [
-        "1d provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=38 first=600228.XSHG deadline=2026-11-11T00:01:30Z sha=4dcf56d3ef332d6d3a083127c5baa906562df33c22dc2e7b379a266874769183",
-        "5m provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=38 first=600228.XSHG deadline=2026-11-11T00:01:30Z sha=b2f12c97ef25b1590a2bb675f88d86e1ffd303d0b3af3d43b6c289e4d76f07aa"
+        "1d provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=38 first=600228.XSHG deadline=2026-11-11T00:01:30Z sha=4dcf56d3ef332d6d3a083127c5baa906562df33c22dc2e7b379a266874769183"
       ]
     },
     "moox-fetch-plan-stockcn-equity-nanjing-007": {
@@ -1735,8 +1728,7 @@
       "subjects": 34,
       "plan_sha256": "7a47e42445da9dd2fe609abaecf5aad8c9cb2dc15d547c2e485920b5771da367",
       "requests": [
-        "1d provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=34 first=600266.XSHG deadline=2026-11-11T00:01:30Z sha=b52d60fd337237d6f65c9304ad387c0228f4a11922333fefc3c53c824d7b974d",
-        "5m provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=34 first=600266.XSHG deadline=2026-11-11T00:01:30Z sha=3e4054183e0ac9ce6a7df67d2d6afbb6ef281fa22b04b583bc0d9b126db284a2"
+        "1d provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=34 first=600266.XSHG deadline=2026-11-11T00:01:30Z sha=b52d60fd337237d6f65c9304ad387c0228f4a11922333fefc3c53c824d7b974d"
       ]
     },
     "moox-fetch-plan-stockcn-index-nanjing-000": {
@@ -1761,9 +1753,7 @@
       },
       "subjects": 1,
       "plan_sha256": "8713505ae6afb78c59e6f239c20ef88ed7aef49a162ee8dede21b5bb20901545",
-      "requests": [
-        "5m provider=\"eastmoney\" source=\"index_http\" market=stockcn instrument=index market_type=index items=1 first=000300.XSHG deadline=2026-11-11T00:01:30Z sha=482b571f6059e1fee8393e776925a7bfab885c7961ad93f8ec91c45c297d4ded"
-      ]
+      "requests": []
     },
     "moox-fetch-plan-stockcn-index-nanjing-001": {
       "region": "ap-nanjing",
@@ -1787,9 +1777,7 @@
       },
       "subjects": 1,
       "plan_sha256": "c27fe38df9aa427c2db5070f56da9db227b9e4d15866ee3c8e62417f1e75ef6f",
-      "requests": [
-        "5m provider=\"eastmoney\" source=\"index_http\" market=stockcn instrument=index market_type=index items=1 first=000905.XSHG deadline=2026-11-11T00:01:30Z sha=1656aa8f7e542093e8c74f942ab1310751af404534fa724a7ef9e8299749ea02"
-      ]
+      "requests": []
     },
     "moox-fetch-plan-stockcn-index-nanjing-002": {
       "region": "ap-nanjing",
@@ -1813,9 +1801,7 @@
       },
       "subjects": 1,
       "plan_sha256": "c928dae393400194b87674b3a3ee2a3e79bfaa06b1e65c39ffbf614375a04940",
-      "requests": [
-        "5m provider=\"eastmoney\" source=\"index_http\" market=stockcn instrument=index market_type=index items=1 first=399006.XSHE deadline=2026-11-11T00:01:30Z sha=1805f156c8ec7d27680b7f8cf20e4b879131604987a0800b9ceaf1d42279146c"
-      ]
+      "requests": []
     }
   }
 }

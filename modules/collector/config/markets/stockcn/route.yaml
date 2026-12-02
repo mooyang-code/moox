@@ -35,6 +35,14 @@ klines:
       - {id: eastmoney, source_id: stockcn_http, weight: 2, role: primary}
       - {id: sina, source_id: stockcn_minute_http, weight: 1, role: fallback}
       - {id: tencent, source_id: stockcn_http, weight: 1, role: fallback}
+  # 1h：键是开盘时刻（按交易时段分桶：上午 01:30Z/02:30Z，下午 05:00Z/06:00Z，一天 4 根、午休不出根），都不复权，成交量单位都是股。
+  # 2026-12-02 实测 000001、600519 共 128 根：东方财富 60 分钟线与通达信逐根高度一致（000001 价格 0 差异、量误差 <0.23%；600519 量误差 <0.39%）。
+  # - tdx：TCP，60m 实测可回溯 1972 根（约 2 年），声明回看 365 天，作主源。
+  # - eastmoney：push2his klt=60，成交量单位手×100，有成交额，实测回溯上限 128 根（约 32 交易日），保守声明 30 天，作备源。
+  - frequency: 1h
+    providers:
+      - {id: tdx, source_id: normal_7709, weight: 1, role: primary}
+      - {id: eastmoney, source_id: stockcn_http, weight: 1, role: fallback}
   # 1d：键是交易日期的 UTC 零点，都不复权，成交量单位都是股。交易日 D 的日线在 D+1 日 00:00 UTC（北京时间 08:00）到期并采集。
   # 2026-11-11 实测 600519、000001、300750 同 10 个交易日：开高低收逐根相同；东方财富的成交量以手为单位（×100 换成股），
   # 与通达信差在 100 股以内；通达信的成交额是 float32（末位有误差）。
