@@ -60,6 +60,7 @@
   <!-- 新建 / 编辑标签 -->
   <a-modal
     v-model:visible="formVisible"
+    unmount-on-close
     :title="editingTag ? '编辑标签' : '新建标签'"
     :ok-loading="saving"
     :ok-button-props="{ disabled: !tagForm.name.trim() || Boolean(duplicateNameWarning) || Boolean(homogeneityWarning) }"

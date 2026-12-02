@@ -40,6 +40,7 @@ function setKind(value: string) {
 <style scoped>
 .trades {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--moox-space-3);
 }
 
