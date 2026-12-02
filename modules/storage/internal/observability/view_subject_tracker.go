@@ -23,6 +23,9 @@ const (
 	// View's latest bar before it counts as lagging: a generic tolerance that
 	// does not depend on what the data is.
 	viewSubjectLagTolerance = 5 * time.Minute
+	// viewTrackingStartSlack 与 3 根 K 线一起，是“实时写入”的判定窗口：View 还没开始跟踪时，只有数据时间离现在不超过
+	// 3 根 K 线加这段余量的写入才开始跟踪（日线次日早上才写，也在窗口内）。
+	viewTrackingStartSlack = time.Hour
 )
 
 // ViewDatasetObservation identifies the data watermark observed after a View
@@ -46,9 +49,8 @@ type viewSubjectScope struct {
 
 type viewSubjectState struct {
 	bar time.Duration
-	// trackedSince is the View's first observed bar in this process. Until
-	// the View moves a bar past it, a subject not seen yet may simply not have
-	// written since the restart.
+	// trackedSince 是本进程里这个 View 第一根实时写入的时刻（见 observe）。View 前进到它之后，
+	// 还没出现的标的才算没有数据；在那之前，没出现的标的可能只是重启后还没写过。
 	trackedSince int64
 	latest       int64
 	// series 记录每条序列（标的加 series_tag）最新输出的一根。同一标的可能有
@@ -78,6 +80,8 @@ type viewSubjectTracker struct {
 	// limitReported 表示这次超限已经返回过 ErrViewSeriesLimit：之后新序列静默丢弃，
 	// 调用方不会每次写入、每条序列都打一条日志；retain 释放额度回到上限以下后重新计。
 	limitReported bool
+	// now 是墙钟，测试可以替换。
+	now func() time.Time
 
 	latestDesc         *prometheus.Desc
 	trackedSinceDesc   *prometheus.Desc
@@ -91,6 +95,7 @@ func newViewSubjectTracker() *viewSubjectTracker {
 	return &viewSubjectTracker{
 		scopes: make(map[viewSubjectScope]*viewSubjectState),
 		limit:  maxViewSeriesObservations,
+		now:    time.Now,
 		latestDesc: prometheus.NewDesc("moox_storage_view_output_latest_data_time_seconds",
 			"Latest output bar committed to an active View by any subject.", labels, nil),
 		trackedSinceDesc: prometheus.NewDesc("moox_storage_view_output_tracked_since_data_time_seconds",
@@ -114,6 +119,12 @@ func (t *viewSubjectTracker) observe(observation ViewDatasetObservation) error {
 	defer t.mu.Unlock()
 	state := t.scopes[scope]
 	if state == nil {
+		// View 只从实时写入开始跟踪：重启后先到的补历史、补采是几天、几个月前的旧行，用它们开始跟踪，
+		// 跟踪起点就落在过去，下一批旧行一写就算“View 已前进”，重启前写好、重启后还没再写的标的全被当成没有数据
+		// （12-02 美股补历史中途重启，67 个标的误报到开盘）。旧行不丢数据，只是不进这张跟踪表。
+		if dataTime < t.now().Add(-3*bar-viewTrackingStartSlack).Unix() {
+			return nil
+		}
 		state = &viewSubjectState{bar: bar, trackedSince: dataTime, series: make(map[viewSeries]int64), subjects: make(map[string]int)}
 		t.scopes[scope] = state
 	}

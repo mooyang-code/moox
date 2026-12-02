@@ -103,21 +103,24 @@ func TestActiveViewDatasetFreshnessTracksSubjectsAndDoesNotRollback(t *testing.T
 	svc.metrics = metrics
 	spec := freshnessSpec()
 
-	newer := "2026-09-08T10:05:00Z"
+	// 跟踪表只从实时写入开始（离现在 3 根 K 线加 1 小时以内），时刻按现在往前取。
+	base := time.Now().UTC().Truncate(time.Minute)
+	at := func(minutes int) string { return base.Add(time.Duration(minutes) * time.Minute).Format(time.RFC3339) }
+	newer := at(0)
 	rows := []*pb.Row{
-		viewFreshnessRow("BTC-USDT", "1m", "venue:binance", "2026-09-08T10:04:00Z"),
+		viewFreshnessRow("BTC-USDT", "1m", "venue:binance", at(-1)),
 		viewFreshnessRow("BTC-USDT", "1m", "venue:binance", newer),
-		viewFreshnessRow("SOL-USDT", "1m", "venue:binance", "2026-09-08T09:50:00Z"),
+		viewFreshnessRow("SOL-USDT", "1m", "venue:binance", at(-15)),
 		viewFreshnessRow("ETH-USDT", "5m", "", newer),
 	}
 	svc.observeViewWatermark(spec, rows)
 	// SOL trails the View's latest 1m bar by more than one bar plus the lag
 	// tolerance; BTC is current.
-	assertViewSubjects(t, registry, "1m", 2, map[string]string{"SOL-USDT": "2026-09-08T09:50:00Z"})
+	assertViewSubjects(t, registry, "1m", 2, map[string]string{"SOL-USDT": at(-15)})
 	assertViewSubjects(t, registry, "5m", 1, map[string]string{})
 
-	svc.observeViewWatermark(spec, []*pb.Row{viewFreshnessRow("BTC-USDT", "1m", "venue:binance", "2026-09-08T10:03:00Z")})
-	assertViewSubjects(t, registry, "1m", 2, map[string]string{"SOL-USDT": "2026-09-08T09:50:00Z"})
+	svc.observeViewWatermark(spec, []*pb.Row{viewFreshnessRow("BTC-USDT", "1m", "venue:binance", at(-2))})
+	assertViewSubjects(t, registry, "1m", 2, map[string]string{"SOL-USDT": at(-15)})
 }
 
 // 没有标的的行不计入。
@@ -129,7 +132,7 @@ func TestViewDatasetFreshnessIgnoresMissingIdentity(t *testing.T) {
 	}
 	svc := queryTestService(&queryEngine{}, true)
 	svc.metrics = metrics
-	svc.observeViewWatermark(freshnessSpec(), []*pb.Row{viewFreshnessRow("", "1m", "venue:binance", "2026-09-08T10:05:00Z")})
+	svc.observeViewWatermark(freshnessSpec(), []*pb.Row{viewFreshnessRow("", "1m", "venue:binance", time.Now().UTC().Format(time.RFC3339))})
 	assertNoViewSubjects(t, registry)
 }
 

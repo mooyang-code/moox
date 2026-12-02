@@ -16,6 +16,7 @@ func TestViewSubjectTrackerFlagsLaggingMarketOfUnifiedDataset(t *testing.T) {
 	metrics, err := NewViewMetrics(registry)
 	require.NoError(t, err)
 	latest := time.Date(2026, 9, 8, 10, 0, 0, 0, time.UTC)
+	metrics.viewSubjects.now = func() time.Time { return latest }
 	observe := func(subject, tag string, at time.Time) {
 		require.NoError(t, metrics.ObserveViewDatasetOutput(ViewDatasetObservation{
 			SpaceID: "crypto", DatasetID: "unified", SubjectID: subject, Frequency: "1m", SeriesTag: tag, DataTime: at,
@@ -42,6 +43,7 @@ func TestViewSubjectTrackerFlagsLaggingMarketOfUnifiedDataset(t *testing.T) {
 func TestViewSubjectTrackerBudgetCountsSeries(t *testing.T) {
 	tracker := newViewSubjectTracker()
 	at := time.Date(2026, 9, 8, 10, 0, 0, 0, time.UTC)
+	tracker.now = func() time.Time { return at }
 	observe := func(subject, tag string) error {
 		return tracker.observe(ViewDatasetObservation{SpaceID: "s", DatasetID: "d", SubjectID: subject, Frequency: "1m", SeriesTag: tag, DataTime: at})
 	}
@@ -59,6 +61,7 @@ func TestViewSubjectTrackerLimitIsReportedOnce(t *testing.T) {
 	require.Equal(t, maxViewSeriesObservations, tracker.limit)
 	tracker.limit = 2
 	at := time.Date(2026, 9, 8, 10, 0, 0, 0, time.UTC)
+	tracker.now = func() time.Time { return at }
 	observe := func(view, subject, tag string, dataTime time.Time) error {
 		return tracker.observe(ViewDatasetObservation{SpaceID: "s", DatasetID: view, SubjectID: subject, Frequency: "1m", SeriesTag: tag, DataTime: dataTime})
 	}
@@ -78,4 +81,27 @@ func TestViewSubjectTrackerLimitIsReportedOnce(t *testing.T) {
 	require.NoError(t, observe("v2", "B", "swap", at))
 	require.ErrorIs(t, observe("v2", "C", "spot", at), ErrViewSeriesLimit)
 	require.NoError(t, observe("v2", "D", "spot", at))
+}
+
+// 重启后先到的补历史、补采旧行不开始跟踪（否则跟踪起点落在过去，重启前写好的标的都算没有数据）；
+// 实时写入开始跟踪之后，旧行照常更新各自标的。
+func TestViewSubjectTrackerStartsOnlyFromRecentWrites(t *testing.T) {
+	tracker := newViewSubjectTracker()
+	now := time.Date(2026, 12, 2, 8, 0, 0, 0, time.UTC)
+	tracker.now = func() time.Time { return now }
+	observe := func(subject string, at time.Time) {
+		require.NoError(t, tracker.observe(ViewDatasetObservation{SpaceID: "s", DatasetID: "d", SubjectID: subject, Frequency: "5m", DataTime: at}))
+	}
+	// 5m 的窗口是 3 根加 1 小时：1 小时 15 分以前的旧行不开始跟踪。
+	observe("ADSK", now.Add(-130*24*time.Hour))
+	observe("CAT", now.Add(-time.Hour-16*time.Minute))
+	require.Empty(t, tracker.scopes)
+	require.Zero(t, tracker.observed)
+
+	observe("AAPL", now.Add(-time.Hour-15*time.Minute))
+	state := tracker.scopes[viewSubjectScope{spaceID: "s", datasetID: "d", freq: "5m"}]
+	require.NotNil(t, state)
+	require.Equal(t, now.Add(-time.Hour-15*time.Minute).Unix(), state.trackedSince)
+	observe("ADSK", now.Add(-130*24*time.Hour))
+	require.Len(t, state.subjects, 2, "开始跟踪之后旧行照常记")
 }
