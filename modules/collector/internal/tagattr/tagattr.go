@@ -23,6 +23,8 @@ const (
 	// 备用来源须与主来源同一口径；结果只加不减，当前成员一个都不移出（见 subjectsync.TagRunner.fallbackSnapshot）。
 	// 只对全部标的的标签有意义，指数成分标签不用。
 	KeySyncFallbackSource = "sync.fallback_source"
+	// KeySyncBoards 是同步 A 股标签快照时按板块筛选的列表（逗号分隔的板块名，如 sh_main,sz_main,chinext,star）；不写表示全部。
+	KeySyncBoards = "sync.boards"
 	// KeySyncCron 是标的同步的 cron 表达式；KeySyncTimezone 是它的时区。
 	KeySyncCron     = "sync.cron"
 	KeySyncTimezone = "sync.timezone"
@@ -51,6 +53,27 @@ func IndexSource(tag *storagepb.Tag) string {
 
 // FallbackSource 返回全部标的快照的备用来源（小写）；未配置时为空。
 func FallbackSource(tag *storagepb.Tag) string { return lower(tag, KeySyncFallbackSource) }
+
+// Boards 返回标签配置的板块筛选列表（小写、去重、保序）；未配置时返回 nil。
+// 逗号之间的空段会保留为空串，由调用方按非法配置拒绝，避免静默漏写。
+func Boards(tag *storagepb.Tag) []string {
+	raw := strings.TrimSpace(tag.GetAttributes()[KeySyncBoards])
+	if raw == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	seen := make(map[string]bool, len(parts))
+	for _, part := range parts {
+		board := strings.ToLower(strings.TrimSpace(part))
+		if seen[board] {
+			continue
+		}
+		seen[board] = true
+		out = append(out, board)
+	}
+	return out
+}
 
 // Index 返回标签要同步成分股的指数代码；未配置时为空（同步数据源的全部标的）。
 func Index(tag *storagepb.Tag) string { return strings.TrimSpace(tag.GetAttributes()[KeySyncIndex]) }

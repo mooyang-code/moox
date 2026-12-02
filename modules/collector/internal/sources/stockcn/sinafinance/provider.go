@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -19,8 +20,14 @@ import (
 // FieldReportPeriod 是这根 K 线上用的财务报告期（yyyymmdd）。
 const FieldReportPeriod = "fin_report_period"
 
-// ttmSuffix 是滚动十二个月值的字段后缀。
-const ttmSuffix = "_ttm"
+// 累计值科目派生口径的字段后缀。
+const (
+	ttmSuffix      = "_ttm"        // 滚动十二个月值
+	qSuffix        = "_q"          // 单季值
+	qYoYSuffix     = "_q_yoy"      // 单季同比
+	qYoYPrevSuffix = "_q_yoy_prev" // 上一报告期单季同比
+	ttmYoYSuffix   = "_ttm_yoy"    // 滚动十二个月同比
+)
 
 // metric 是一个财务科目字段。不同行业的报表模板里同一科目的代码不同，Codes 按顺序取第一个有值的。
 type metric struct {
@@ -29,13 +36,12 @@ type metric struct {
 	// Table 是科目所在的报表：lrb 利润表、fzb 资产负债表、llb 现金流量表。
 	Table string
 	Codes []string
-	// Flow 表示年初至今的累计值（利润表、现金流量表），另出滚动十二个月值。
+	// Flow 表示年初至今的累计值（利润表、现金流量表），另出滚动十二个月、单季、单季同比、上一期单季同比与滚动十二个月同比。
 	Flow bool
 }
 
-// metrics 是第一批财务字段。科目代码取自 2026-11-11 的实际响应：一般工商业（贵州茅台、宁德时代）、
-// 银行（平安银行、工商银行、招商银行）、保险（中国平安、中国人寿）、券商（中信证券）。
-// 金融类公司没有“营业总收入”，留空。
+// metrics 是财务科目表。科目代码取自一般工商业、银行、保险、券商四类报表模板的实际响应。
+// 某个科目在公司所属行业模板中不存在时留空。
 var metrics = []metric{
 	{ID: "fin_total_revenue", Name: "营业总收入", Table: "lrb", Codes: []string{"BIZTOTINCO"}, Flow: true},
 	{ID: "fin_revenue", Name: "营业收入", Table: "lrb", Codes: []string{"BIZINCO"}, Flow: true},
@@ -47,12 +53,28 @@ var metrics = []metric{
 	{ID: "fin_total_liabilities", Name: "负债合计", Table: "fzb", Codes: []string{"TOTLIAB"}},
 	{ID: "fin_equity_parent", Name: "归母股东权益", Table: "fzb", Codes: []string{"PARESHARRIGH", "PARECOMPTOTEQUI", "PARECOMPSHARRIGHT"}},
 	{ID: "fin_operating_cash_flow", Name: "经营活动现金流量净额", Table: "llb", Codes: []string{"MANANETR"}, Flow: true},
+	{ID: "fin_capex", Name: "购建固定资产、无形资产和其他长期资产支付的现金", Table: "llb", Codes: []string{"ACQUASSETCASH"}, Flow: true},
+	{ID: "fin_financing_cash_flow", Name: "筹资活动现金流量净额", Table: "llb", Codes: []string{"FINNETCFLOW"}, Flow: true},
+	{ID: "fin_cash_from_sales", Name: "销售商品、提供劳务收到的现金", Table: "llb", Codes: []string{"LABORGETCASH"}, Flow: true},
+	{ID: "fin_cash_paid_goods", Name: "购买商品、接受劳务支付的现金", Table: "llb", Codes: []string{"LABOPAYC"}, Flow: true},
+	{ID: "fin_cash", Name: "货币资金", Table: "fzb", Codes: []string{"CURFDS", "CASHANDDEPOCENB"}},
+	{ID: "fin_short_borrowings", Name: "短期借款", Table: "fzb", Codes: []string{"SHORTTERMBORR"}},
+	{ID: "fin_long_borrowings", Name: "长期借款", Table: "fzb", Codes: []string{"LONGBORR"}},
+	{ID: "fin_bonds_payable", Name: "应付债券", Table: "fzb", Codes: []string{"BDSPAYA"}},
+	{ID: "fin_lease_liabilities", Name: "租赁负债", Table: "fzb", Codes: []string{"LEASELIAB"}},
+	{ID: "fin_noncurrent_due_1y", Name: "一年内到期的非流动负债", Table: "fzb", Codes: []string{"DUENONCLIAB"}},
+	{ID: "fin_minority_equity", Name: "少数股东权益", Table: "fzb", Codes: []string{"MINYSHARRIGH"}},
+	{ID: "fin_current_assets", Name: "流动资产合计", Table: "fzb", Codes: []string{"TOTCURRASSET"}},
+	{ID: "fin_current_liabilities", Name: "流动负债合计", Table: "fzb", Codes: []string{"TOTALCURRLIAB"}},
+	{ID: "fin_fixed_assets", Name: "固定资产", Table: "fzb", Codes: []string{"FIXEDASSECLEATOT", "FIXEDASSETOT", "FIXEDASSENET"}},
+	{ID: "fin_preferred_stock", Name: "优先股", Table: "fzb", Codes: []string{"PREST"}},
 }
 
 var tables = []string{"lrb", "fzb", "llb"}
 
-// basePeriods 是不管区间多长都要多取的期数：滚动值最远用到往前第 5 期。
-const basePeriods = 6
+// basePeriods 是不管区间多长都要多取的期数：滚动十二个月同比从本期到两年前同期含本期共占 9 期，
+// 另留 3 期余量（覆盖年报与一季报同日披露当天两期均未生效的 2 期，以及月份边界向上取整余量 1 期）。
+const basePeriods = 12
 
 type Config struct {
 	BaseURL    string
@@ -90,9 +112,21 @@ func (p *Provider) FieldSpecs() []marketdata.FieldSpec {
 	for _, item := range metrics {
 		specs = append(specs, spec(item.ID, item.Name, marketdata.FieldTypeDouble))
 	}
-	for _, item := range metrics {
-		if item.Flow {
-			specs = append(specs, spec(item.ID+ttmSuffix, item.Name+"（滚动十二个月）", marketdata.FieldTypeDouble))
+	derived := []struct {
+		suffix string
+		label  string
+	}{
+		{ttmSuffix, "（滚动十二个月）"},
+		{qSuffix, "（单季）"},
+		{qYoYSuffix, "（单季同比）"},
+		{qYoYPrevSuffix, "（上一期单季同比）"},
+		{ttmYoYSuffix, "（滚动十二个月同比）"},
+	}
+	for _, d := range derived {
+		for _, item := range metrics {
+			if item.Flow {
+				specs = append(specs, spec(item.ID+d.suffix, item.Name+d.label, marketdata.FieldTypeDouble))
+			}
 		}
 	}
 	return specs
@@ -139,8 +173,8 @@ func (p *Provider) FetchFields(ctx context.Context, req marketdata.FieldRequest)
 	return values, nil
 }
 
-// periodCount 是一次请求要取的期数：接口只能从最新一期往回取，所以取“区间起点到现在跨的季度数 + 6”。
-// 实时批次的起点就是最近一个交易日，取 6 期。2026-11-11 实测一次取 40 期也能返回，不翻页。
+// periodCount 是一次请求要取的期数：接口只能从最新一期往回取，所以取“区间起点到现在跨的季度数 + 12”。
+// 实时批次的起点就是最近一个交易日，取 12 期。2026-11-11 实测一次取 40 期也能返回，不翻页。
 func periodCount(start, now time.Time) int {
 	start, now = start.UTC(), now.UTC()
 	months := (now.Year()-start.Year())*12 + int(now.Month()) - int(start.Month())
@@ -266,6 +300,128 @@ func effective(item *report, date int) bool {
 	return item != nil && item.disclosed > 0 && date > item.disclosed
 }
 
+// isQuarterEnd 判断报告期是否为标准季度末（0331、0630、0930、1231）。
+func isQuarterEnd(period int) bool {
+	switch period % 10000 {
+	case 331, 630, 930, 1231:
+		return true
+	default:
+		return false
+	}
+}
+
+// prevQuarter 返回标准季度报告期往前推一个季度的报告期（一季报往前是上年年报）。
+func prevQuarter(period int) (int, bool) {
+	year := period / 10000
+	switch period % 10000 {
+	case 331:
+		return (year-1)*10000 + 1231, true
+	case 630:
+		return year*10000 + 331, true
+	case 930:
+		return year*10000 + 630, true
+	case 1231:
+		return year*10000 + 930, true
+	default:
+		return 0, false
+	}
+}
+
+// ttmValue 计算指定报告期在 date 这天的滚动十二个月值：
+// 本期累计 + 上年年报 − 上年同期累计；本期是年报时就是年报值。用到的各期须已生效且有该科目。
+func ttmValue(reports map[int]*report, period, date int, fieldID string) (float64, bool) {
+	if !isQuarterEnd(period) {
+		return 0, false
+	}
+	cur := reports[period]
+	if !effective(cur, date) {
+		return 0, false
+	}
+	curVal, ok := cur.values[fieldID]
+	if !ok {
+		return 0, false
+	}
+	if period%10000 == 1231 {
+		return curVal, true
+	}
+	lastAnnual := reports[(period/10000-1)*10000+1231]
+	lastSame := reports[period-10000]
+	if !effective(lastAnnual, date) || !effective(lastSame, date) {
+		return 0, false
+	}
+	yearVal, hasYear := lastAnnual.values[fieldID]
+	sameVal, hasSame := lastSame.values[fieldID]
+	if !hasYear || !hasSame {
+		return 0, false
+	}
+	return curVal + yearVal - sameVal, true
+}
+
+// singleQuarterValue 计算指定报告期在 date 这天的单季值：
+// 一季报就是累计值，其余季度为本期累计 − 上一季累计。用到的各期须已生效且有该科目。
+func singleQuarterValue(reports map[int]*report, period, date int, fieldID string) (float64, bool) {
+	cur := reports[period]
+	if !effective(cur, date) {
+		return 0, false
+	}
+	curVal, ok := cur.values[fieldID]
+	if !ok {
+		return 0, false
+	}
+	switch period % 10000 {
+	case 331:
+		return curVal, true
+	case 630, 930, 1231:
+		prevPeriod, _ := prevQuarter(period)
+		prev := reports[prevPeriod]
+		if !effective(prev, date) {
+			return 0, false
+		}
+		prevVal, hasPrev := prev.values[fieldID]
+		if !hasPrev {
+			return 0, false
+		}
+		return curVal - prevVal, true
+	default:
+		return 0, false
+	}
+}
+
+func yoyRatio(cur, base float64) (float64, bool) {
+	if base <= 0 {
+		return 0, false
+	}
+	ratio := cur/base - 1
+	if math.IsNaN(ratio) || math.IsInf(ratio, 0) {
+		return 0, false
+	}
+	return ratio, true
+}
+
+func singleQuarterYoY(reports map[int]*report, period, date int, fieldID string) (float64, bool) {
+	curQ, ok := singleQuarterValue(reports, period, date, fieldID)
+	if !ok {
+		return 0, false
+	}
+	lastQ, ok := singleQuarterValue(reports, period-10000, date, fieldID)
+	if !ok {
+		return 0, false
+	}
+	return yoyRatio(curQ, lastQ)
+}
+
+func ttmYoY(reports map[int]*report, period, date int, fieldID string) (float64, bool) {
+	curTTM, ok := ttmValue(reports, period, date, fieldID)
+	if !ok {
+		return 0, false
+	}
+	lastTTM, ok := ttmValue(reports, period-10000, date, fieldID)
+	if !ok {
+		return 0, false
+	}
+	return yoyRatio(curTTM, lastTTM)
+}
+
 // fieldsOn 返回 date 这个交易日上的财务字段：取已生效的报告期里最大的一期
 // （年报与一季报常在同一天生效，按生效日排序分不出先后）。没有已生效的报告期时返回 nil。
 func fieldsOn(reports map[int]*report, date int) map[string]marketdata.FieldValue {
@@ -279,30 +435,30 @@ func fieldsOn(reports map[int]*report, date int) map[string]marketdata.FieldValu
 		return nil
 	}
 	row := map[string]marketdata.FieldValue{FieldReportPeriod: marketdata.IntField(int64(current.period))}
-	// 滚动十二个月 = 本期累计 + 上年年报 − 上年同期累计；本期是年报时就是年报值。三项都要已生效且有这个科目。
-	annual := current.period%10000 == 1231
-	lastAnnual := reports[(current.period/10000-1)*10000+1231]
-	lastSame := reports[current.period-10000]
+	prevPeriod, hasPrevPeriod := prevQuarter(current.period)
 	for _, field := range metrics {
-		value, ok := current.values[field.ID]
-		if !ok {
-			continue
+		if value, ok := current.values[field.ID]; ok {
+			row[field.ID] = marketdata.DoubleField(value)
 		}
-		row[field.ID] = marketdata.DoubleField(value)
 		if !field.Flow {
 			continue
 		}
-		if annual {
-			row[field.ID+ttmSuffix] = marketdata.DoubleField(value)
-			continue
+		if v, ok := ttmValue(reports, current.period, date, field.ID); ok {
+			row[field.ID+ttmSuffix] = marketdata.DoubleField(v)
 		}
-		if !effective(lastAnnual, date) || !effective(lastSame, date) {
-			continue
+		if v, ok := singleQuarterValue(reports, current.period, date, field.ID); ok {
+			row[field.ID+qSuffix] = marketdata.DoubleField(v)
 		}
-		yearValue, hasYear := lastAnnual.values[field.ID]
-		sameValue, hasSame := lastSame.values[field.ID]
-		if hasYear && hasSame {
-			row[field.ID+ttmSuffix] = marketdata.DoubleField(value + yearValue - sameValue)
+		if v, ok := singleQuarterYoY(reports, current.period, date, field.ID); ok {
+			row[field.ID+qYoYSuffix] = marketdata.DoubleField(v)
+		}
+		if hasPrevPeriod {
+			if v, ok := singleQuarterYoY(reports, prevPeriod, date, field.ID); ok {
+				row[field.ID+qYoYPrevSuffix] = marketdata.DoubleField(v)
+			}
+		}
+		if v, ok := ttmYoY(reports, current.period, date, field.ID); ok {
+			row[field.ID+ttmYoYSuffix] = marketdata.DoubleField(v)
 		}
 	}
 	return row

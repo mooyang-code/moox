@@ -28,4 +28,11 @@ func TestAccessorsNormalizeAndDefault(t *testing.T) {
 	require.Empty(t, MarketType(empty))
 	require.Equal(t, DefaultCron, Cron(empty))
 	require.Empty(t, Source(nil), "nil 标签不 panic")
+	require.Nil(t, Boards(nil))
+	require.Nil(t, Boards(empty))
+	require.Nil(t, Boards(&storagepb.Tag{Attributes: map[string]string{KeySyncBoards: "   "}}))
+	require.Equal(t, []string{"sh_main", "sz_main", "chinext", "star"},
+		Boards(&storagepb.Tag{Attributes: map[string]string{KeySyncBoards: " SH_MAIN , sz_main, chinext , star, sh_main "}}))
+	require.Equal(t, []string{"sh_main", ""},
+		Boards(&storagepb.Tag{Attributes: map[string]string{KeySyncBoards: "sh_main,"}}))
 }

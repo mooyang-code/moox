@@ -56,7 +56,7 @@ func TestStockFieldSourcesComeFromTheSourceCatalog(t *testing.T) {
 
 	offers := FieldOffers()
 	specs := offers.Specs("stockcn")
-	require.Len(t, specs, 44)
+	require.Len(t, specs, 107)
 	for _, spec := range specs {
 		require.Equal(t, []string{"1d"}, spec.Frequencies, spec.ID)
 		// 换手率在停牌日补出的行上是 0，其余字段沿用前值。
@@ -67,7 +67,10 @@ func TestStockFieldSourcesComeFromTheSourceCatalog(t *testing.T) {
 		require.Equal(t, want, spec.Fill, spec.ID)
 	}
 	for id, provider := range map[string]string{
-		"adj_factor": "sina_hfq", "sw_l1": "swsresearch", "sw_l3": "swsresearch", "fin_report_period": "sina_finance", "fin_net_profit_parent_ttm": "sina_finance",
+		"adj_factor": "sina_hfq", "sw_l1": "swsresearch", "sw_l3": "swsresearch",
+		"fin_report_period": "sina_finance", "fin_net_profit_parent_ttm": "sina_finance",
+		"fin_capex": "sina_finance", "fin_capex_q": "sina_finance", "fin_capex_q_yoy_prev": "sina_finance",
+		"fin_net_profit_parent_ttm_yoy": "sina_finance", "fin_preferred_stock": "sina_finance",
 		"turnover_rate": "eastmoney_turnover", "total_shares": "eastmoney_select", "float_shares": "eastmoney_select", "dividend_per_share": "eastmoney_select", "is_st": "eastmoney_select",
 		"mkt_main_net_inflow": "eastmoney_fund_flow", "mkt_main_net_inflow_ratio": "eastmoney_fund_flow", "mkt_retail_net_inflow_ratio": "eastmoney_fund_flow",
 		"cn_money_report_month": "eastmoney_macro_money", "cn_m2_yoy": "eastmoney_macro_money", "cn_m1_yoy": "eastmoney_macro_money", "cn_m0_yoy": "eastmoney_macro_money",
