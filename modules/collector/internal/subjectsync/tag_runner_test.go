@@ -11,6 +11,7 @@ import (
 
 	"github.com/mooyang-code/moox/modules/collector/internal/domain"
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
+	"github.com/mooyang-code/moox/modules/collector/internal/tagattr"
 	pb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
 	"github.com/mooyang-code/moox/packages/stockquote"
 )
@@ -410,5 +411,150 @@ func TestTagSyncFallsBackToSecondarySource(t *testing.T) {
 	store = &fakeTagStore{applied: map[string]int{}, members: members}
 	if err := run(store, plain, errors.New("connection reset"), nil); err == nil || store.lastItems["cn_a_share"] != nil {
 		t.Fatalf("没配备用来源时按失败处理：err=%v applied=%v", err, store.lastItems)
+	}
+}
+
+func TestTagSyncFiltersByBoards(t *testing.T) {
+	all := []marketdata.Instrument{
+		{SubjectID: "600519.XSHG"}, // sh_main
+		{SubjectID: "603288.XSHG"}, // sh_main
+		{SubjectID: "000001.XSHE"}, // sz_main
+		{SubjectID: "002594.XSHE"}, // sz_main
+		{SubjectID: "300750.XSHE"}, // chinext
+		{SubjectID: "302001.XSHE"}, // chinext
+		{SubjectID: "688981.XSHG"}, // star
+		{SubjectID: "920045.XBSE"}, // bse
+		{SubjectID: "430047.XBSE"}, // bse
+	}
+	runWith := func(boards string) ([]string, error) {
+		tag := autoTag("stockcn", "cn_a_sh_sz", "auto", "eastmoney", "equity")
+		if boards != "" {
+			tag.Attributes[tagattr.KeySyncBoards] = boards
+		}
+		store := &fakeTagStore{applied: map[string]int{}}
+		listers := Listers{
+			{MarketID: "stockcn", Source: "eastmoney", InstrumentType: "equity"}: fakeSubjectLister{items: all},
+		}
+		runner := &TagRunner{Store: store, Runs: newFakeRunStore(), Listers: listers, FetchTimeout: time.Second, RetryDelays: []time.Duration{}}
+		_, err := runner.runTag(context.Background(), tag, time.Now())
+		got := append([]string(nil), store.lastItems["cn_a_sh_sz"]...)
+		sort.Strings(got)
+		return got, err
+	}
+
+	// 不写 sync.boards 时成员不变。
+	got, err := runWith("")
+	if err != nil || len(got) != len(all) {
+		t.Fatalf("不写 sync.boards 应保留全部 %d 只：got=%d err=%v", len(all), len(got), err)
+	}
+
+	// 五个板块各自单独筛选。
+	for board, want := range map[string]string{
+		"sh_main": "600519.XSHG,603288.XSHG",
+		"sz_main": "000001.XSHE,002594.XSHE",
+		"chinext": "300750.XSHE,302001.XSHE",
+		"star":    "688981.XSHG",
+		"bse":     "430047.XBSE,920045.XBSE",
+	} {
+		got, err := runWith(board)
+		if err != nil || strings.Join(got, ",") != want {
+			t.Fatalf("sync.boards=%s got=%v err=%v want=%s", board, got, err, want)
+		}
+	}
+
+	// 沪深两市不含北交所（cn_a_sh_sz），同时覆盖大小写、空白、重复值规范化。
+	got, err = runWith(" SH_MAIN , sz_main, chinext , star, sh_main ")
+	if err != nil || strings.Join(got, ",") != "000001.XSHE,002594.XSHE,300750.XSHE,302001.XSHE,600519.XSHG,603288.XSHG,688981.XSHG" {
+		t.Fatalf("cn_a_sh_sz 过滤结果不对：got=%v err=%v", got, err)
+	}
+
+	// 非空快照经 sync.boards 过滤后为空（主来源路径）必须报错且不写入，防止误清空标签。
+	{
+		tag := autoTag("stockcn", "cn_bse_only", "auto", "eastmoney", "equity")
+		tag.Attributes[tagattr.KeySyncBoards] = "bse"
+		store := &fakeTagStore{applied: map[string]int{}}
+		listers := Listers{
+			{MarketID: "stockcn", Source: "eastmoney", InstrumentType: "equity"}: fakeSubjectLister{items: []marketdata.Instrument{{SubjectID: "600519.XSHG"}}},
+		}
+		runner := &TagRunner{Store: store, Runs: newFakeRunStore(), Listers: listers, FetchTimeout: time.Second, RetryDelays: []time.Duration{}}
+		if _, err := runner.runTag(context.Background(), tag, time.Now()); err == nil || len(store.applied) != 0 {
+			t.Fatalf("主来源过滤为空应失败且不写入：err=%v applied=%v", err, store.applied)
+		}
+	}
+
+	// 指数标签带 sync.boards 时同样生效。
+	{
+		tag := autoTag("stockcn", "cn_hs300_star", "auto", "eastmoney", "equity")
+		tag.Attributes[tagattr.KeySyncIndex] = "000300"
+		tag.Attributes[tagattr.KeySyncBoards] = "star"
+		store := &fakeTagStore{applied: map[string]int{}}
+		idxListers := IndexListers{
+			{MarketID: "stockcn", Source: "eastmoney", Index: "000300"}: fakeSubjectLister{items: all},
+		}
+		runner := &TagRunner{Store: store, Runs: newFakeRunStore(), IndexListers: idxListers, FetchTimeout: time.Second, RetryDelays: []time.Duration{}}
+		if _, err := runner.runTag(context.Background(), tag, time.Now()); err != nil {
+			t.Fatalf("指数标签按板块筛选失败：%v", err)
+		}
+		if got := strings.Join(store.lastItems["cn_hs300_star"], ","); got != "688981.XSHG" {
+			t.Fatalf("指数标签按板块筛选结果 = %s", got)
+		}
+	}
+
+	// 非法板块名直接拒绝且不发请求。
+	for _, bad := range []string{"sh_main,unknown", "sh_main,", "invalid"} {
+		tag := autoTag("stockcn", "cn_a_sh_sz", "auto", "eastmoney", "equity")
+		tag.Attributes[tagattr.KeySyncBoards] = bad
+		calls := 0
+		store := &fakeTagStore{applied: map[string]int{}}
+		listers := Listers{
+			{MarketID: "stockcn", Source: "eastmoney", InstrumentType: "equity"}: countingLister{calls: &calls},
+		}
+		runner := &TagRunner{Store: store, Runs: newFakeRunStore(), Listers: listers, FetchTimeout: time.Second, RetryDelays: []time.Duration{}}
+		if _, err := runner.runTag(context.Background(), tag, time.Now()); err == nil || calls != 0 || len(store.applied) != 0 {
+			t.Fatalf("非法 sync.boards=%q 应直接失败且不发请求：err=%v calls=%d applied=%v", bad, err, calls, store.applied)
+		}
+	}
+
+	// 备用来源回落同样按 sync.boards 过滤，不把北交所（含旧成员与新标的）漏进 cn_a_sh_sz。
+	tag := autoTag("stockcn", "cn_a_sh_sz", "auto", "eastmoney", "equity")
+	tag.Attributes[tagattr.KeySyncFallbackSource] = "sina"
+	tag.Attributes[tagattr.KeySyncBoards] = "sh_main,sz_main,chinext,star"
+	store := &fakeTagStore{
+		applied: map[string]int{},
+		members: map[string][]*pb.TagMember{"cn_a_sh_sz": {member("000001.XSHE", "trading"), member("430047.XBSE", "trading")}},
+	}
+	listers := Listers{
+		{MarketID: "stockcn", Source: "eastmoney", InstrumentType: "equity"}: countingLister{calls: new(int), err: errors.New("reset")},
+		{MarketID: "stockcn", Source: "sina", InstrumentType: "equity"}: fakeSubjectLister{items: []marketdata.Instrument{
+			{SubjectID: "000001.XSHE"}, {SubjectID: "600519.XSHG"}, {SubjectID: "920045.XBSE"},
+		}},
+	}
+	runner := &TagRunner{Store: store, Runs: newFakeRunStore(), Listers: listers, FetchTimeout: time.Second, RetryDelays: []time.Duration{}}
+	if _, err := runner.runTag(context.Background(), tag, time.Now()); err != nil {
+		t.Fatalf("回落过滤失败：%v", err)
+	}
+	got = append([]string(nil), store.lastItems["cn_a_sh_sz"]...)
+	sort.Strings(got)
+	if strings.Join(got, ",") != "000001.XSHE,600519.XSHG" {
+		t.Fatalf("回落过滤结果 = %v", got)
+	}
+
+	// 备用来源回落过滤为空时同样按失败处理且不写入，保留原成员。
+	{
+		emptyFallbackStore := &fakeTagStore{
+			applied: map[string]int{},
+			members: map[string][]*pb.TagMember{"cn_bse_only": {member("920045.XBSE", "trading")}},
+		}
+		fbTag := autoTag("stockcn", "cn_bse_only", "auto", "eastmoney", "equity")
+		fbTag.Attributes[tagattr.KeySyncFallbackSource] = "sina"
+		fbTag.Attributes[tagattr.KeySyncBoards] = "bse"
+		fbListers := Listers{
+			{MarketID: "stockcn", Source: "eastmoney", InstrumentType: "equity"}: countingLister{calls: new(int), err: errors.New("reset")},
+			{MarketID: "stockcn", Source: "sina", InstrumentType: "equity"}:      fakeSubjectLister{items: []marketdata.Instrument{{SubjectID: "600519.XSHG"}}},
+		}
+		fbRunner := &TagRunner{Store: emptyFallbackStore, Runs: newFakeRunStore(), Listers: fbListers, FetchTimeout: time.Second, RetryDelays: []time.Duration{}}
+		if _, err := fbRunner.runTag(context.Background(), fbTag, time.Now()); err == nil || len(emptyFallbackStore.applied) != 0 {
+			t.Fatalf("回落过滤为空应失败且不写入：err=%v applied=%v", err, emptyFallbackStore.applied)
+		}
 	}
 }

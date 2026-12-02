@@ -34,6 +34,21 @@ func TestDefaultSetupBundleDefinesBusinessSpaces(t *testing.T) {
 	require.Equal(t, "Asia/Shanghai", byID["stockcn"].Timezone)
 	require.Equal(t, "crypto", byID["crypto"].Market)
 	require.Equal(t, "UTC", byID["crypto"].Timezone)
+
+	tagsByID := make(map[string]seedTag, len(seed.Tags))
+	for _, tag := range seed.Tags {
+		tagsByID[tag.SpaceID+"/"+tag.TagID] = tag
+	}
+	shSz, ok := tagsByID["stockcn/cn_a_sh_sz"]
+	require.True(t, ok, "种子缺少内置标签 stockcn/cn_a_sh_sz")
+	require.Equal(t, "auto", shSz.Mode)
+	require.True(t, shSz.Builtin)
+	require.Equal(t, "equity", shSz.Attributes["market_type"])
+	require.Equal(t, "eastmoney", shSz.Attributes["sync.source"])
+	require.Equal(t, "sina", shSz.Attributes["sync.fallback_source"])
+	require.Equal(t, "sh_main,sz_main,chinext,star", shSz.Attributes["sync.boards"])
+	require.Equal(t, "Asia/Shanghai", shSz.Attributes["sync.timezone"])
+	require.NotEmpty(t, shSz.Attributes["sync.cron"])
 }
 
 func TestDefaultSetupBundleDefinesCompleteDatasets(t *testing.T) {
