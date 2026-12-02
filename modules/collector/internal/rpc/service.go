@@ -60,6 +60,7 @@ type Service struct {
 	inventory           RealtimeInventory
 	resultManager       *taskresult.Manager
 	createTaskMu        ctxMutex
+	noticeGroupsMu      ctxMutex
 	taskMutationLocks   keyedTaskLocker
 	subjectSyncer       SubjectSyncer
 	tradingStatus       TradingStatusRunner
@@ -413,6 +414,9 @@ func (s *Service) CreateTask(ctx context.Context, req *pb.CreateTaskReq) (*pb.Cr
 	} else if !errors.Is(lookupErr, gorm.ErrRecordNotFound) {
 		return &pb.CreateTaskRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, lookupErr.Error())}, nil
 	}
+	if err := s.validateNoticeGroupsUnique(ctx, task.SpaceID, "", params); err != nil {
+		return &pb.CreateTaskRsp{RetInfo: retErrFrom(err)}, nil
+	}
 	resultConfig := req.GetResultConfig()
 	description := task.Description
 	if strings.TrimSpace(resultConfig.GetDescription()) != "" {
@@ -445,7 +449,20 @@ func (s *Service) CreateTask(ctx context.Context, req *pb.CreateTaskReq) (*pb.Cr
 		}
 		return &pb.CreateTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, err.Error())}, nil
 	}
-	if err := s.taskRepo.Create(ctx, task); err != nil {
+	createTask := func() error {
+		if params.HasNoticeGroups() {
+			unlockNotice, noticeLockErr := s.noticeGroupsMu.lock(ctx)
+			if noticeLockErr != nil {
+				return fmt.Errorf("等待公告关键词校验锁失败：%w", noticeLockErr)
+			}
+			defer unlockNotice()
+			if err := s.validateNoticeGroupsUnique(ctx, task.SpaceID, "", params); err != nil {
+				return err
+			}
+		}
+		return s.taskRepo.Create(ctx, task)
+	}
+	if err := createTask(); err != nil {
 		log.ErrorContextf(ctx, "[Collector] create collection task failed: %v", err)
 		if cleanupResult != nil {
 			if cleanupErr := cleanupResult(ctx); cleanupErr != nil {
@@ -456,7 +473,7 @@ func (s *Service) CreateTask(ctx context.Context, req *pb.CreateTaskReq) (*pb.Cr
 		if existing, lookupErr := s.taskRepo.GetByTaskName(ctx, task.SpaceID, task.TaskName); lookupErr == nil && existing != nil && existing.TaskID != task.TaskID {
 			return &pb.CreateTaskRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, fmt.Sprintf("task_name %q already exists in space %q", task.TaskName, task.SpaceID))}, nil
 		}
-		return &pb.CreateTaskRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, err.Error())}, nil
+		return &pb.CreateTaskRsp{RetInfo: retErrFrom(err)}, nil
 	}
 	s.refreshRealtimeInventory(ctx)
 	return &pb.CreateTaskRsp{RetInfo: retOK(), TaskId: task.TaskID}, nil
@@ -601,6 +618,9 @@ func (s *Service) UpdateTask(ctx context.Context, req *pb.UpdateTaskReq) (*pb.Up
 	} else if !errors.Is(lookupErr, gorm.ErrRecordNotFound) {
 		return &pb.UpdateTaskRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, lookupErr.Error())}, nil
 	}
+	if err := s.validateNoticeGroupsUnique(ctx, task.SpaceID, task.TaskID, requestedParams); err != nil {
+		return &pb.UpdateTaskRsp{RetInfo: retErrFrom(err)}, nil
+	}
 	// 合成任务的目标数据集及列（含可选列的 Required=false 语义）由 resample Preparer/Catalog 异步维护，
 	// 这里只对直接采集任务同步结果数据集列，避免未就绪时阻断合法缩减输出字段或覆写可选列的 Required 标记。
 	if outputFieldsChanged && !strings.EqualFold(strings.TrimSpace(task.DataType), "kline_resample") {
@@ -612,7 +632,20 @@ func (s *Service) UpdateTask(ctx context.Context, req *pb.UpdateTaskReq) (*pb.Up
 			return &pb.UpdateTaskRsp{RetInfo: retErrFrom(err)}, nil
 		}
 	}
-	updated, err := s.taskRepo.UpdateValidatedTaskByTaskID(ctx, spaceID, taskID, task)
+	updateTask := func() (*domain.CollectionTask, error) {
+		if requestedParams.HasNoticeGroups() {
+			unlockNotice, noticeLockErr := s.noticeGroupsMu.lock(ctx)
+			if noticeLockErr != nil {
+				return nil, fmt.Errorf("等待公告关键词校验锁失败：%w", noticeLockErr)
+			}
+			defer unlockNotice()
+			if err := s.validateNoticeGroupsUnique(ctx, task.SpaceID, task.TaskID, requestedParams); err != nil {
+				return nil, err
+			}
+		}
+		return s.taskRepo.UpdateValidatedTaskByTaskID(ctx, spaceID, taskID, task)
+	}
+	updated, err := updateTask()
 	if err != nil {
 		log.ErrorContextf(ctx, "[Collector] update collection task failed: %v", err)
 		if named, lookupErr := s.taskRepo.GetByTaskName(ctx, spaceID, task.TaskName); lookupErr == nil && named != nil && named.TaskID != existing.TaskID {
@@ -1138,10 +1171,11 @@ func validateCollectionTaskUpdate(existing, desired domain.CollectionTask) error
 	// persisted, but not the provider request or the task's series scope.
 	existingParams.OutputFields = nil
 	desiredParams.OutputFields = nil
-	// 每函数标的数与允许迟到是可变的运维属性，不属于任务的序列范围。
+	// 每函数标的数、允许迟到与公告关键词分组是可变的运维/筛选属性，不属于任务的序列范围。
 	for _, params := range []*domain.CollectParams{existingParams, desiredParams} {
 		params.SymbolsPerFunction = 0
 		params.AllowedLatenessSeconds = 0
+		params.NoticeGroups = nil
 	}
 	existingCanonical, err := existingParams.CanonicalJSON()
 	if err != nil {
@@ -1153,6 +1187,30 @@ func validateCollectionTaskUpdate(existing, desired domain.CollectionTask) error
 	}
 	if existingCanonical != desiredCanonical {
 		return fmt.Errorf("task collect_params cannot change; create a new task")
+	}
+	return nil
+}
+
+// validateNoticeGroupsUnique 校验同一空间内最多只有一条任务配置了 notice_groups（包含停用任务，避免后续启用冲突）。
+func (s *Service) validateNoticeGroupsUnique(ctx context.Context, spaceID, excludeTaskID string, params *domain.CollectParams) error {
+	if !params.HasNoticeGroups() {
+		return nil
+	}
+	tasks, err := s.taskRepo.ListKlineResultTasks(ctx, spaceID, store.MaxEnabledTasks)
+	if err != nil {
+		return fmt.Errorf("检查空间 %s 的公告关键词任务失败：%w", spaceID, err)
+	}
+	for _, other := range tasks {
+		if other.TaskID == excludeTaskID || !strings.EqualFold(strings.TrimSpace(other.DataType), domain.DataTypeKline) {
+			continue
+		}
+		otherParams, parseErr := domain.ParseCollectParams(other.CollectParams, other.DataType)
+		if parseErr != nil {
+			continue
+		}
+		if otherParams.HasNoticeGroups() {
+			return wrapRPCError(errInvalidParam, "空间 %s 已有任务 %s（%s）配置了 notice_groups，同一空间只允许一条任务带公告关键词", spaceID, other.TaskID, other.TaskName)
+		}
 	}
 	return nil
 }

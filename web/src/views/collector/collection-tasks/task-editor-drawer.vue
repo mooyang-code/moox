@@ -733,8 +733,8 @@ async function loadTaskSubjectTags(record: CollectionTaskRecord) {
   }
 }
 
-// 表单不编辑的几项（每函数标的数、允许迟到）原样带回，否则整体替换会把它们丢掉。
-const PRESERVED_TASK_PARAM_KEYS = ["symbols_per_function", "allowed_lateness_seconds"];
+// 表单不编辑的几项（每函数标的数、允许迟到、公告关键词分组）原样带回，否则整体替换会把它们丢掉。
+const PRESERVED_TASK_PARAM_KEYS = ["symbols_per_function", "allowed_lateness_seconds", "notice_groups"];
 
 function buildCollectionTaskParamsForUpdate(input: CollectionTaskInput) {
   const original = editingRecord.value?.collect_params ?? {};

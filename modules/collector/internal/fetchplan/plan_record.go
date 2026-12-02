@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/collector/internal/domain"
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
 	"github.com/mooyang-code/moox/modules/collector/internal/marketfetch"
 	"github.com/mooyang-code/moox/packages/seriesset"
@@ -628,7 +629,9 @@ func (c *FetchPlanContent) composeTarget(function *PlanFunctionChange) *marketfe
 		}
 		out.Datasets = append(out.Datasets, marketfetch.PlanDataset{
 			DatasetID: meta.DatasetID, Frequency: meta.Frequency, LatenessS: meta.LatenessS,
-			OutputFields: append([]string(nil), meta.OutputFields...), Copies: copies,
+			OutputFields: append([]string(nil), meta.OutputFields...),
+			NoticeGroups: domain.CloneNoticeGroups(meta.NoticeGroups),
+			Copies:       copies,
 		})
 	}
 	if len(out.Datasets) == 0 {
@@ -652,6 +655,8 @@ func (c *FetchPlanContent) Applied() (map[string]*PlanFunction, map[string]*Plan
 			continue
 		}
 		clone := *dataset
+		clone.OutputFields = append([]string(nil), dataset.OutputFields...)
+		clone.NoticeGroups = domain.CloneNoticeGroups(dataset.NoticeGroups)
 		clone.Copies = append([]DatasetCopy(nil), dataset.Copies...)
 		clone.Stopped = clone.Head().Stop
 		datasets[key] = &clone
