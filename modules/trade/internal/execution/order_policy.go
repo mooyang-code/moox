@@ -160,8 +160,11 @@ func QuoteWithinAge(quote MarketQuote, now time.Time, maxAge time.Duration) bool
 	if maxAge <= 0 {
 		return !quote.SourceTime.After(now)
 	}
+	// 调用方常常先取 now 再去取价，取价时间（不走缓存时就是收到响应的时刻）会比 now 晚一个请求的耗时。
+	// 晚出的部分不超过 maxAge 都算新鲜；只拒绝明显错误的未来时间。OKX 取价每次都走单标的接口，
+	// 之前按“晚于 now 即过期”判断，模拟盘的 OKX 账户一笔单都下不出去。
 	age := now.Sub(quote.SourceTime)
-	return age >= 0 && age <= maxAge
+	return age >= -maxAge && age <= maxAge
 }
 
 // LiveOrderPolicy 是实盘适配器的标准策略实现。
