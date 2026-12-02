@@ -1021,9 +1021,10 @@ components:
           - name: QueryPositionPnlLeaders
             read_only: true
             timeout_ms: 15000
+          # 长窗口复盘要翻多页 K 线，主源超时后还要留出回退备源的时间。
           - name: GetPositionAssetDetail
             read_only: true
-            timeout_ms: 15000
+            timeout_ms: 25000
           # 资产日报计划管理与立即试发（一期 1A）。
           - name: ListDigestSchedules
             read_only: true

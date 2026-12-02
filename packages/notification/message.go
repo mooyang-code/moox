@@ -27,6 +27,8 @@ type Message struct {
 	Title    string
 	Body     string
 	Labels   map[string]string
+	// HideSeverity 为真时标题前不加“[提示]”这类级别前缀：用于资产日报等不是告警的消息。
+	HideSeverity bool
 }
 
 func (m Message) validate() error {

@@ -188,14 +188,18 @@ func TestCashflowCRUDStatusTransitionsAndQueries(t *testing.T) {
 		_, err = tx.UpdateCashflow("crypto", "cf-2", &pendingStatus, nil)
 		require.ErrorIs(t, err, ErrInvalidRecord)
 
-		// CONFIRMED -> IGNORED 允许；IGNORED 不能回退为 CONFIRMED 或 PENDING_REVIEW。
+		// CONFIRMED -> IGNORED 允许；IGNORED 不能回到 PENDING_REVIEW，但可以改回 CONFIRMED（误点忽略后要能恢复）。
 		updated, err = tx.UpdateCashflow("crypto", "cf-2", &ignoredStatus, nil)
 		require.NoError(t, err)
 		require.Equal(t, CashflowStatusIgnored, updated.Status)
-		_, err = tx.UpdateCashflow("crypto", "cf-2", &confirmedStatus, nil)
-		require.ErrorIs(t, err, ErrInvalidRecord)
 		_, err = tx.UpdateCashflow("crypto", "cf-2", &pendingStatus, nil)
 		require.ErrorIs(t, err, ErrInvalidRecord)
+		updated, err = tx.UpdateCashflow("crypto", "cf-2", &confirmedStatus, nil)
+		require.NoError(t, err)
+		require.Equal(t, CashflowStatusConfirmed, updated.Status)
+		updated, err = tx.UpdateCashflow("crypto", "cf-2", &ignoredStatus, nil)
+		require.NoError(t, err)
+		require.Equal(t, CashflowStatusIgnored, updated.Status)
 
 		// 仅改备注允许。
 		note2 := "误报已忽略"

@@ -98,6 +98,18 @@ func (s *Service) UpsertSchedule(ctx context.Context, cmd UpsertScheduleCommand)
 			return upsertErr
 		}
 		saved = rec
+		// 保存时已经过了当天的发送时刻，就从明天开始发：新建、换范围、重新启用、把时刻改早都不会在一分钟内补发一份。
+		// 想马上看效果用立即试发；Trade 重启后的当天补发不走这里，不受影响。
+		if today, passed := sendTimePassed(rec, s.now()); passed && rec.LastSentDate < today {
+			if markErr := tx.MarkDigestScheduleSent(rec.SpaceID, rec.ScheduleID, today); markErr != nil {
+				return markErr
+			}
+			refreshed, getErr := tx.GetDigestSchedule(rec.SpaceID, rec.ScheduleID)
+			if getErr != nil {
+				return getErr
+			}
+			saved = refreshed
+		}
 		return nil
 	})
 	if err != nil {
@@ -177,4 +189,17 @@ func summarizeChannelFailures(results []ChannelDeliveryResult) string {
 		return "全部日报渠道推送失败"
 	}
 	return strings.Join(parts, "；")
+}
+
+// sendTimePassed 按计划的时区判断现在是否已过当天的发送时刻，同时返回当地的今天日期。计划停用或时区无效时返回 false。
+func sendTimePassed(sched store.DigestScheduleRecord, now time.Time) (string, bool) {
+	if !sched.Enabled {
+		return "", false
+	}
+	loc, err := time.LoadLocation(strings.TrimSpace(sched.Timezone))
+	if err != nil {
+		return "", false
+	}
+	localNow := now.In(loc)
+	return localNow.Format("2006-01-02"), localNow.Format("15:04") >= sched.SendTime
 }

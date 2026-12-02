@@ -116,8 +116,42 @@ func marketCalendarPolicy(spaceID string) (*time.Location, marketcalendar.Tradin
 	return loc, cal, true, StockPeriodsPerYear
 }
 
-// ComputeMetrics 基于交易日收盘净值序列计算设计文档 2.4 节的全部绩效指标与水下回撤序列。
+// ComputeMetrics 基于交易日收盘净值序列计算设计文档 2.4 节的全部绩效指标与水下回撤序列，以序列第一个点为起点。
 func ComputeMetrics(dailyPoints []perfmetrics.Point, periodsPerYear float64) (Metrics, []perfmetrics.DrawdownPoint) {
+	return computeMetrics(dailyPoints, len(dailyPoints), periodsPerYear)
+}
+
+// InceptionMetrics 按全历史计算绩效指标：从首个有份额的点（建仓点）起取交易日收盘净值；
+// 建仓点有完整的初始入账（不是口径重置）时，以（建仓时刻，净值 1）为起点，建仓首日的盈亏才会进回撤、日收益和年化。
+// 建仓点是口径重置时没有可信的初始净值，退回以首日收盘为起点。合成的起点不计入交易日数，也不出现在水下回撤序列里。
+func InceptionMetrics(series []NAVPoint, spaceID string) (Metrics, []perfmetrics.DrawdownPoint) {
+	start := inceptionIndex(series)
+	if start < 0 {
+		daily, periodsPerYear := DailyClosePoints(nil, spaceID)
+		return ComputeMetrics(daily, periodsPerYear)
+	}
+	daily, periodsPerYear := DailyClosePoints(series[start:], spaceID)
+	if series[start].Reset || len(daily) == 0 {
+		return ComputeMetrics(daily, periodsPerYear)
+	}
+	withBase := make([]perfmetrics.Point, 0, len(daily)+1)
+	withBase = append(withBase, perfmetrics.Point{Time: time.UnixMilli(series[start].BucketTime).UTC(), Value: 1})
+	withBase = append(withBase, daily...)
+	m, underwater := computeMetrics(withBase, len(daily), periodsPerYear)
+	return m, underwater[1:]
+}
+
+// inceptionIndex 返回首个有份额的点的下标；没有时返回 -1。
+func inceptionIndex(series []NAVPoint) int {
+	for i := range series {
+		if series[i].Shares.Cmp(decimalZero) > 0 {
+			return i
+		}
+	}
+	return -1
+}
+
+func computeMetrics(dailyPoints []perfmetrics.Point, tradingDays int, periodsPerYear float64) (Metrics, []perfmetrics.DrawdownPoint) {
 	dd, underwater := perfmetrics.ComputeDrawdown(dailyPoints)
 	dailyReturns := perfmetrics.PointReturns(dailyPoints)
 
@@ -125,7 +159,7 @@ func ComputeMetrics(dailyPoints []perfmetrics.Point, periodsPerYear float64) (Me
 		MaxDrawdown:        dd.MaxDrawdown,
 		CurrentDrawdown:    dd.CurrentDrawdown,
 		MaxDrawdownDays:    int32(dd.DurationPeriods),
-		TradingDays:        int32(len(dailyPoints)),
+		TradingDays:        int32(tradingDays),
 		DailyReturnSamples: int32(len(dailyReturns)),
 	}
 	if !dd.PeakAt.IsZero() {

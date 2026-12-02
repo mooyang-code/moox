@@ -162,4 +162,35 @@ describe("performance-model", () => {
     expect(fmtDrawdown("0.0001")).toBe("-0.01%");
     expect(drawdownClass("0.0001")).toBe("tx-neg");
   });
+  it("uses NAV 1 as the return baseline only when the curve starts at inception and the first point is not a basis reset", () => {
+    const curve = [
+      { bucket_time: String(t0), equity: "1020", nav: "1.02", basis_reset: false },
+      { bucket_time: String(t0 + 60_000), equity: "1122", nav: "1.122", basis_reset: false }
+    ];
+    // 窗口内：以第一个点为起点
+    expect(buildCurveSeries(curve, "return").map(p => p.value)).toEqual([0, expect.closeTo(0.1, 10)]);
+    // 成立以来：以净值 1 为起点，终点与“成立以来”收益一致
+    expect(buildCurveSeries(curve, "return", true).map(p => p.value)).toEqual([
+      expect.closeTo(0.02, 10),
+      expect.closeTo(0.122, 10)
+    ]);
+    // 首个点是口径重置时没有可信的初始净值，仍以该点为起点
+    const resetCurve = [{ ...curve[0], basis_reset: true }, curve[1]];
+    expect(buildCurveSeries(resetCurve, "return", true)[0].value).toBe(0);
+  });
+
+  it("gives every comparison series a distinct color when tags share a color or collide with the palette", () => {
+    const spec = buildComparisonChartSpec(
+      [
+        { id: "tag:a", label: "标签甲", color: "#165DFF", perf: samplePerf },
+        { id: "tag:b", label: "标签乙", color: "#165dff", perf: samplePerf },
+        { id: "logical:l1", label: "组合一", perf: samplePerf }
+      ],
+      "nav",
+      "UTC"
+    ) as Record<string, any>;
+    const colors = spec.color.range as string[];
+    expect(colors[0]).toBe("#165dff");
+    expect(new Set(colors).size).toBe(3);
+  });
 });
