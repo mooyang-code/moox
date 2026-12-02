@@ -14,7 +14,9 @@ import (
 	"github.com/mooyang-code/moox/modules/strategy/internal/input"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	"github.com/mooyang-code/moox/modules/strategy/internal/tradeowner"
+	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
 	strategypb "github.com/mooyang-code/moox/modules/strategy/proto/strategygen"
+	tradepb "github.com/mooyang-code/moox/modules/trade/proto/tradegen"
 	"github.com/mooyang-code/moox/packages/commonpb"
 	"github.com/mooyang-code/moox/packages/lifecycle"
 	"github.com/mooyang-code/moox/packages/spacecontext"
@@ -235,6 +237,50 @@ func writeError(err error) *commonpb.RetInfo {
 		}
 		return failure(err)
 	}
+}
+
+// internalError 标记本服务自身的故障（读写本地库失败、依赖没有接线）：与请求内容无关，不能按参数错误返回。
+type internalError struct{ error }
+
+func (e *internalError) Unwrap() error { return e.error }
+
+// internalErr 给本地库等内部调用的错误打上内部故障标记；nil 原样返回。库层显式标记的业务拒绝（store.ErrInvalid）
+// 仍由 operationError 按参数错误返回。
+func internalErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &internalError{err}
+}
+
+// operationError 给启用、停用这类既查本地库又调上游的操作分类。其中的业务拒绝大多是不带标记的普通错误，所以反过来只认故障：
+// 上下文取消或超时、记录不存在、标了 internalError 的本地故障、与 Storage/Factor/Trade 通信失败、上游自己报内部错误
+// → 按 failure 返回（NOT_FOUND 或 INNER_ERR）；其余（含显式标记的请求与业务校验拒绝、上游明确的业务拒绝）→ INVALID_PARAM。
+func operationError(err error) *commonpb.RetInfo {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return failure(err)
+	}
+	var bad *badRequestError
+	if errors.As(err, &bad) || errors.Is(err, store.ErrInvalid) {
+		return invalid(err)
+	}
+	var (
+		internal       *internalError
+		upstreamDown   *upstream.TransportError
+		tradeDown      *tradeowner.TransportError
+		upstreamFailed *upstream.ServiceError
+		tradeFailed    *tradeowner.ResponseError
+	)
+	switch {
+	case errors.Is(err, store.ErrNotFound),
+		errors.As(err, &internal),
+		errors.As(err, &upstreamDown),
+		errors.As(err, &tradeDown),
+		errors.As(err, &upstreamFailed) && upstreamFailed.Code == commonpb.ErrorCode_INNER_ERR,
+		errors.As(err, &tradeFailed) && tradeFailed.Code == tradepb.ErrorCode_INNER_ERR:
+		return failure(err)
+	}
+	return invalid(err)
 }
 
 // publicMessage 是返回给接口调用方的错误信息：存储驱动、Storage/Factor 与 Trade 传输的原始错误只写日志。

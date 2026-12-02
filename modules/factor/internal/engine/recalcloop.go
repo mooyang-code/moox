@@ -69,8 +69,10 @@ type recalcLoop struct {
 	catchUp func(ctx context.Context, set domain.EngineTask, subjects []string, end time.Time) (int, error)
 	// now 取当前时间（测试可替换）。
 	now func() time.Time
+	// preloaded 报告任务是否已经预载就绪（本地源数据已登记、窗口已载入）；为空时不等。补历史、追最新之前先等它，见 waitPreloaded。
+	preloaded func(taskID string) bool
 	// gateWait、gateRetry：任务还没放行（刚建立、窗口还在载入、检查还没通过）时任务会被门禁挡住；等放行的最长时间与重试间隔，
-	// 为 0 时取默认值（5 分钟、10 秒）。等不到就归还作业，下一轮重新领取。
+	// 为 0 时取默认值（5 分钟、10 秒）。等预载就绪与等放行合计不超过 gateWait；等不到就归还作业，下一轮重新领取。
 	gateWait, gateRetry time.Duration
 }
 
@@ -231,6 +233,12 @@ func (l *recalcLoop) runJob(ctx context.Context, job *PulledJob, axis periodcloc
 		}
 		defer release()
 	}
+	// 先等任务预载就绪，再补本地历史、追最新（各一次）：预载之前本地还没有这个数据源，这两步什么都补不到。
+	// 期限与后面等放行共用一个，合计不超过 gateWait。
+	deadline, retry := l.gateWindow()
+	if err := l.waitPreloaded(ctx, set.Set.TaskID, deadline, retry); err != nil {
+		return err
+	}
 	l.extendHistory(ctx, job, axis)
 	l.catchUpLatest(ctx, job)
 	// 避让正在运行的策略收线时刻：结果分批写入前按它等待（pipeline.Runner.writeBatch）；持任务锁的分块会去掉它（见 recalcexec）。
@@ -294,12 +302,11 @@ func (l *recalcLoop) runJob(ctx context.Context, job *PulledJob, axis periodcloc
 		}
 		return recalcexec.Selection{Set: set.Set, Members: set.Members, Subjects: subjects, Columns: columns}, nil
 	}
-	return l.runWhenOpen(ctx, func() error { return l.executor.Run(ctx, job.Window, source, report) })
+	return l.runWhenOpen(ctx, deadline, retry, func() error { return l.executor.Run(ctx, job.Window, source, report) })
 }
 
-// runWhenOpen 执行补算；被门禁挡住（任务刚建立、窗口还在载入、检查还没通过）时在限定时间内重试，等任务放行后继续，
-// 超时仍被挡住就按原样返回 ErrGated（任务被暂停等情况：不报失败，由调用方归还作业）。
-func (l *recalcLoop) runWhenOpen(ctx context.Context, run func() error) error {
+// gateWindow 给出一个作业等预载就绪、等放行共用的期限与重试间隔。
+func (l *recalcLoop) gateWindow() (time.Time, time.Duration) {
 	wait, retry := l.gateWait, l.gateRetry
 	if wait <= 0 {
 		wait = defaultGateWait
@@ -307,7 +314,36 @@ func (l *recalcLoop) runWhenOpen(ctx context.Context, run func() error) error {
 	if retry <= 0 {
 		retry = defaultGateRetry
 	}
-	deadline := time.Now().Add(wait)
+	return time.Now().Add(wait), retry
+}
+
+// waitPreloaded 等任务预载就绪。领取作业时任务可能刚建立（新数据集的第一个因子任务建完立刻提交初始回填），预载还没轮到它：
+// 本地没有这个数据源，补历史逐标的跳过、追最新直接返回，之后预载只载入日常回看根数，早于回看的周期全部按失败跳过而作业仍标成功；
+// 数据源未登记时本地同步还会走不加锁的路径，与随后的预载并发。所以就绪之前不补历史也不计算。
+// 模块暂停时立刻放弃，到期限仍未就绪也放弃：都返回 ErrGated，由调用方归还作业，下一轮重新领取。
+func (l *recalcLoop) waitPreloaded(ctx context.Context, taskID string, deadline time.Time, retry time.Duration) error {
+	if l.preloaded == nil {
+		return nil
+	}
+	for !l.preloaded(taskID) {
+		if l.moduleOpen != nil && !l.moduleOpen() {
+			return recalcexec.ErrGated
+		}
+		if !time.Now().Before(deadline) {
+			return recalcexec.ErrGated
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(retry):
+		}
+	}
+	return nil
+}
+
+// runWhenOpen 执行补算；被门禁挡住（任务刚建立、检查还没通过）时在期限内重试，等任务放行后继续，
+// 到期限仍被挡住就按原样返回 ErrGated（任务被暂停等情况：不报失败，由调用方归还作业）。
+func (l *recalcLoop) runWhenOpen(ctx context.Context, deadline time.Time, retry time.Duration, run func() error) error {
 	for {
 		err := run()
 		if !errors.Is(err, recalcexec.ErrGated) || !time.Now().Before(deadline) {
@@ -328,6 +364,7 @@ func (l *recalcLoop) runWhenOpen(ctx context.Context, run func() error) error {
 // extendHistory 补算只读本地时序存储：补算区间（加回看）早于本地最早数据时，那些周期所有标的都“没有行”，整段按失败计算，
 // 任务还会标成功。例如新建私有因子任务时的初始回填（几千根）远早于只预载了回看根数的本地数据。读之前先把本地历史从 Storage 补到
 // 覆盖 [区间起点 − 回看, 现在]；Storage 保留期内没有那么早的数据时有多少补多少，补不上的周期照旧按失败记录。
+// 补历史以本地已有的数据为起点往前补，本地还没有这个数据源时逐标的跳过，所以调用方要先等任务预载就绪（waitPreloaded）。
 // 补历史失败不终止任务（只有已有的本地数据可算），记日志。
 func (l *recalcLoop) extendHistory(ctx context.Context, job *PulledJob, axis periodclock.Axis) {
 	if l.history == nil {

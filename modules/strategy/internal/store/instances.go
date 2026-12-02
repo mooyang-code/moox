@@ -454,7 +454,7 @@ func (s *Store) DisableInstance(ctx context.Context, instanceID, sessionID strin
 			return err
 		}
 		if !current.SessionID.Valid || current.SessionID.String != sessionID {
-			return errConfirmSessionChanged
+			return invalidErr(errConfirmSessionChanged)
 		}
 		if err := tx.Exec(sqlDisableInstance, nowMs, instanceID, sessionID).Error; err != nil {
 			return err

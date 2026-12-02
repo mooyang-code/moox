@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -115,13 +114,13 @@ func (s *Store) EnableInstance(ctx context.Context, session Session, dslYaml str
 	return s.transaction(ctx, func(tx *gorm.DB) error {
 		current, err := readInstance(tx, session.InstanceID)
 		if errors.Is(err, ErrNotFound) {
-			return fmt.Errorf("实例 %s 不存在，不能启用", session.InstanceID)
+			return invalidErrf("实例 %s 不存在，不能启用", session.InstanceID)
 		}
 		if err != nil {
 			return err
 		}
 		if current.SessionID.Valid {
-			return errors.New("实例已处于启用状态")
+			return invalidErr(errors.New("实例已处于启用状态"))
 		}
 		var definitionHash string
 		if err := tx.Raw(sqlSelectLiveDefinitionHash, current.StrategyID).Scan(&definitionHash).Error; err != nil {
@@ -132,7 +131,7 @@ func (s *Store) EnableInstance(ctx context.Context, session Session, dslYaml str
 			return err
 		}
 		if definitionHash != session.DSLHash || !SameTasks(SessionTasks([]byte(resolved)), tasks) {
-			return errors.New("实例在启用期间被修改，请重新启用")
+			return invalidErr(errors.New("实例在启用期间被修改，请重新启用"))
 		}
 		if err := ensureDefinitionVersion(tx, session.DSLHash, dslYaml, now); err != nil {
 			return err
@@ -149,7 +148,7 @@ func (s *Store) EnableInstance(ctx context.Context, session Session, dslYaml str
 			return enabled.Error
 		}
 		if enabled.RowsAffected != 1 {
-			return errors.New("实例在启用期间被修改，请重新启用")
+			return invalidErr(errors.New("实例在启用期间被修改，请重新启用"))
 		}
 		return nil
 	})

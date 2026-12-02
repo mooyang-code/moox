@@ -151,6 +151,13 @@ func TestCreatePaperNormalizesMarketsAndRejectsUnsupportedSets(t *testing.T) {
 	require.Equal(t, "CROSS", result.MarginMode)
 	require.Equal(t, "1", result.LeverageSettings[store.DefaultLeverageKey])
 	require.Equal(t, "UNIFIED", result.Snapshot.Balances[0].Wallet)
+
+	command = paperCommand("swap-usdc")
+	command.Markets = []exchange.MarketType{exchange.MarketTypeSwap}
+	command.SettlementAsset = "USDC"
+	_, err = s.CreatePaperAccount(ctx, command)
+	require.ErrorIs(t, err, tradingaccount.ErrInvalidAccount)
+	require.ErrorContains(t, err, "SWAP 账户结算资产必须为 USDT")
 }
 
 func TestCreatePaperRejectsSlippageAtOrAbove10000(t *testing.T) {

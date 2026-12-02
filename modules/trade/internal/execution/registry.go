@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/mooyang-code/moox/modules/trade/internal/domain/tradingaccount"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 )
 
@@ -252,8 +253,5 @@ func validateBinding(config exchange.AccountConfig) error {
 	if config.MarginMode != exchange.MarginModeCross {
 		return fmt.Errorf("execution: SWAP account requires CROSS margin mode")
 	}
-	if !strings.EqualFold(strings.TrimSpace(config.SettlementAsset), "USDT") {
-		return fmt.Errorf("execution: SWAP account requires USDT settlement")
-	}
-	return nil
+	return tradingaccount.ValidateSwapSettlementAsset(true, config.SettlementAsset)
 }

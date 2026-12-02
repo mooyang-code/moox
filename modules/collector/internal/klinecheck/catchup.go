@@ -11,6 +11,7 @@ import (
 
 // 暂停恢复后的追赶（设计 2.2）：对暂停区间 [since, 现在) 补采全部数据集。
 // 追平的判定：区间内没有缺口（确认行情源缺失的周期已扣除，按「不可补」另外统计），并且没有未结束的恢复追赶（catchup）作业。
+// 采集任务已删除的数据集不参与检查：时间线里它们停采之前的历史段仍在，缺口却没有任务可补，算进来会永远追不平。
 
 // CatchupState 是一次追赶评估的结果。
 type CatchupState struct {
@@ -105,11 +106,23 @@ func (b *Backfiller) Catchup(ctx context.Context, spaceID string, since, to time
 	return state, nil
 }
 
+// hasTask 报告数据集是否仍有采集任务（补采的来源、参数取当前任务，任务删除后不能补采）。
+// 查询出错时原样返回错误，由调用方下一轮重试，不把查不到当成任务已删除。
+func (b *Backfiller) hasTask(spaceID string) func(ctx context.Context, datasetID, frequency string) (bool, error) {
+	return func(ctx context.Context, datasetID, frequency string) (bool, error) {
+		if b.Routes == nil {
+			return false, errors.New("backfill routes are not configured")
+		}
+		_, exists, err := b.Routes.BackfillRoute(ctx, spaceID, datasetID, frequency)
+		return exists, err
+	}
+}
+
 // checkCatchupWindow 检查子窗口 [from, to)；超过 MaxCheckPoints 或缺口被截断时二分缩小右端点，返回实际检查完成的右端点。
 func (b *Backfiller) checkCatchupWindow(ctx context.Context, spaceID string, from, to time.Time, includeOpen bool) (*Result, time.Time, error) {
 	end := to
 	for {
-		result, err := b.Checker.Check(ctx, Request{SpaceID: spaceID, From: from, To: end, IncludeOpenBar: includeOpen})
+		result, err := b.Checker.Check(ctx, Request{SpaceID: spaceID, From: from, To: end, IncludeOpenBar: includeOpen, Include: b.hasTask(spaceID)})
 		if errors.Is(err, errTooManyChunks) {
 			if span := end.Sub(from); span > time.Second {
 				if next := from.Add(span / 2); next.After(from) {

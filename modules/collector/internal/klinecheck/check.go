@@ -95,6 +95,9 @@ type Request struct {
 	// 缺口里没有已存在的 K 线，所以 Gap.Missing 就是这一段应有的根数，补采按它（而不是按墙上时间）计 BarLimit。
 	MergeSessions bool
 	MaxGapBars    int
+	// Include 非空时只检查它返回 true 的数据集，其余数据集整个跳过（不读行，也不计入应有、缺失根数）。
+	// 恢复追赶用它跳过采集任务已删除的数据集：时间线里它们停采之前的历史段仍在，缺口却没有任务可补。
+	Include func(ctx context.Context, datasetID, frequency string) (bool, error)
 }
 
 // Gap 是一段连续缺失的 K 线：[From, To) 内按频率共缺 Missing 根。
@@ -155,9 +158,18 @@ func (c *Checker) Check(ctx context.Context, request Request) (*Result, error) {
 	}
 	sort.Strings(keys)
 	for _, key := range keys {
-		datasetID, _, _ := strings.Cut(key, "|")
+		datasetID, frequency, _ := strings.Cut(key, "|")
 		if request.DatasetID != "" && request.DatasetID != datasetID {
 			continue
+		}
+		if request.Include != nil {
+			ok, err := request.Include(ctx, datasetID, frequency)
+			if err != nil {
+				return nil, err
+			}
+			if !ok {
+				continue
+			}
 		}
 		for _, segment := range timeline[key] {
 			var selected []string
