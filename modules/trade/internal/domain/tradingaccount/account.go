@@ -76,6 +76,23 @@ func ValidatePaperParams(initialBalance, makerFeeRate, takerFeeRate, slippageBPS
 	return nil
 }
 
+// MaxPaperLeverage 是模拟账户默认杠杆的上限，与下单校验的杠杆上限一致。
+var MaxPaperLeverage = shared.MustDecimal("20")
+
+// ValidatePaperLeverage 校验模拟账户建户时的默认杠杆：没开通永续时只能不填（零），开通了在 1～20 之间。
+func ValidatePaperLeverage(hasLeverage bool, leverage shared.Decimal) error {
+	if leverage.IsZero() {
+		return nil
+	}
+	if !hasLeverage {
+		return InvalidAccount("没有开通永续的模拟账户不能设杠杆")
+	}
+	if leverage.Cmp(shared.MustDecimal("1")) < 0 || leverage.Cmp(MaxPaperLeverage) > 0 {
+		return InvalidAccount("模拟账户的杠杆要在 1～20 倍之间")
+	}
+	return nil
+}
+
 // ValidateLeverageRules 校验保证金模式与杠杆设置是否与已开通市场一致。
 func ValidateLeverageRules(hasLeverage bool, marginMode exchange.MarginMode, leverages map[string]string) error {
 	if !hasLeverage {

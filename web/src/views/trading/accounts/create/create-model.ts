@@ -31,6 +31,8 @@ export interface CreateForm {
   makerFeeRate: string;
   takerFeeRate: string;
   slippageBps: string;
+  /** 模拟盘开通永续时的默认杠杆，1～20，建后不能改 */
+  leverage: string;
   /** 订单保留天数，0 表示不清理 */
   orderRetentionDays: string;
   /** 费率被手工改过后，换市场不再覆盖 */
@@ -159,6 +161,7 @@ export function createDefaultForm(kind: Environment = "paper"): CreateForm {
     makerFeeRate: fees.maker,
     takerFeeRate: fees.taker,
     slippageBps: "0",
+    leverage: "1",
     orderRetentionDays: String(DEFAULT_ORDER_RETENTION_DAYS),
     feesEdited: false,
     join: "new",
@@ -232,6 +235,10 @@ export function validateStep(form: CreateForm, step: number): string {
         if (!nonNegativeDecimal.test(value.trim())) return "费率和滑点必须是非负数字";
       }
       if (Number(form.slippageBps) >= 10000) return "滑点必须小于 10000 基点";
+      if (form.markets.includes("swap")) {
+        const leverage = Number(form.leverage.trim());
+        if (!nonNegativeDecimal.test(form.leverage.trim()) || leverage < 1 || leverage > 20) return "杠杆要在 1～20 倍之间";
+      }
       const retention = orderRetentionError(form.orderRetentionDays);
       if (retention) return retention;
     }
@@ -256,6 +263,8 @@ export function buildPaperRequest(form: CreateForm): CreateTradingAccountReq & {
       maker_fee_rate: stockExchangeOf(form) ? form.takerFeeRate.trim() : form.makerFeeRate.trim(),
       taker_fee_rate: form.takerFeeRate.trim(),
       slippage_bps: form.slippageBps.trim(),
+      // 只有开通永续时才有杠杆
+      ...(swap ? { leverage: form.leverage.trim() } : {}),
       order_retention_days: Number(form.orderRetentionDays.trim())
     }
   };

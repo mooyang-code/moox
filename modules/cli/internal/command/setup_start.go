@@ -42,16 +42,24 @@ type spaceExample struct {
 // Trade 的账户与组合 ID 由服务端生成，按名称识别，重复运行复用已有的；实例用固定 ID。
 type paperExample struct {
 	spaceExample    `yaml:",inline"`
-	AccountName     string `yaml:"account_name"`
 	LogicalName     string `yaml:"logical_name"`
-	Exchange        string `yaml:"exchange"`
 	SettlementAsset string `yaml:"settlement_asset"`
-	InitialBalance  string `yaml:"initial_balance"`
+	// ReserveRatio 是新建组合时设的资金预留比例；组合已存在时不改用户后来调过的设置。
+	ReserveRatio string `yaml:"reserve_ratio"`
+	// Accounts 是组合的子账户，按列表顺序设成员优先级 1、2……（加仓先用优先级高的，资金用完才用下一个）。
+	Accounts []paperAccount `yaml:"accounts"`
+}
+
+// paperAccount 是示例组合里的一个模拟执行账户；市场与结算币取所在示例的。
+type paperAccount struct {
+	Name           string `yaml:"name"`
+	Exchange       string `yaml:"exchange"`
+	InitialBalance string `yaml:"initial_balance"`
 	// MakerFeeRate、TakerFeeRate 是模拟账户的费率；股票场所的佣金取 taker 费率（A 股最低 5 元、港股最低 3 港元、美股最低 1 美元由场所规则加）。
 	MakerFeeRate string `yaml:"maker_fee_rate"`
 	TakerFeeRate string `yaml:"taker_fee_rate"`
-	// ReserveRatio 是新建组合时设的资金预留比例；组合已存在时不改用户后来调过的设置。
-	ReserveRatio string `yaml:"reserve_ratio"`
+	// Leverage 是永续账户的默认杠杆（可不写，为 1 倍）；股票账户不能写。
+	Leverage string `yaml:"leverage"`
 }
 
 // strategyExamplesSeed 是 config/setup/strategy-examples.yaml 解析后的空间索引。
@@ -94,18 +102,34 @@ func loadStrategyExamples(path string) (strategyExamplesSeed, error) {
 			return strategyExamplesSeed{}, err
 		}
 		for field, value := range map[string]string{
-			"account_name":     item.AccountName,
 			"logical_name":     item.LogicalName,
-			"exchange":         item.Exchange,
 			"settlement_asset": item.SettlementAsset,
-			"initial_balance":  item.InitialBalance,
-			"maker_fee_rate":   item.MakerFeeRate,
-			"taker_fee_rate":   item.TakerFeeRate,
 			"reserve_ratio":    item.ReserveRatio,
 		} {
 			if strings.TrimSpace(value) == "" {
 				return strategyExamplesSeed{}, fmt.Errorf("strategy examples paper[%s] 缺少 %s", item.SpaceID, field)
 			}
+		}
+		if len(item.Accounts) == 0 {
+			return strategyExamplesSeed{}, fmt.Errorf("strategy examples paper[%s] 缺少 accounts", item.SpaceID)
+		}
+		names := map[string]bool{}
+		for i, account := range item.Accounts {
+			for field, value := range map[string]string{
+				"name":            account.Name,
+				"exchange":        account.Exchange,
+				"initial_balance": account.InitialBalance,
+				"maker_fee_rate":  account.MakerFeeRate,
+				"taker_fee_rate":  account.TakerFeeRate,
+			} {
+				if strings.TrimSpace(value) == "" {
+					return strategyExamplesSeed{}, fmt.Errorf("strategy examples paper[%s].accounts[%d] 缺少 %s", item.SpaceID, i, field)
+				}
+			}
+			if names[account.Name] {
+				return strategyExamplesSeed{}, fmt.Errorf("strategy examples paper[%s] 子账户名 %q 重复", item.SpaceID, account.Name)
+			}
+			names[account.Name] = true
 		}
 		if _, exists := seed.Paper[item.SpaceID]; exists {
 			return strategyExamplesSeed{}, fmt.Errorf("strategy examples paper 重复声明 space_id %q", item.SpaceID)
@@ -180,10 +204,11 @@ type setupStartClient interface {
 	// DatasetReady 返回数据集能否给因子任务当源（合成结果要等合成任务准备好）。
 	DatasetReady(ctx context.Context, spaceID, datasetID string) (bool, error)
 	TradingAccounts(ctx context.Context, spaceID string) ([]*tradepb.TradingAccount, error)
-	CreatePaperAccount(ctx context.Context, spaceID string, paper paperExample) (string, error)
+	CreatePaperAccount(ctx context.Context, spaceID string, paper paperExample, account paperAccount) (string, error)
 	LogicalAccounts(ctx context.Context, spaceID string) ([]*tradepb.LogicalAccount, error)
 	CreatePaperLogical(ctx context.Context, spaceID, name, settlementAsset string) (string, error)
-	AddLogicalMember(ctx context.Context, spaceID, logicalID, accountID string) error
+	// AddLogicalMember 以启用状态加入成员，priority 从 1 起，越小越先用。
+	AddLogicalMember(ctx context.Context, spaceID, logicalID, accountID string, priority int32) error
 	SetReserveRatio(ctx context.Context, spaceID, logicalID, ratio string) error
 	// ResumeLogical 恢复组合的自动执行：Trade 新建的组合默认暂停。
 	ResumeLogical(ctx context.Context, spaceID, logicalID string) error
@@ -376,8 +401,7 @@ func runSetupStartSteps(ctx context.Context, deps setupDeps, client setupStartCl
 	}
 	portfolio, err := setupStartPaperPortfolio(ctx, client, spaceID, paper, poll)
 	if errors.Is(err, errPaperAccountNameTaken) {
-		return setupStartObservation(ctx, client, repository, spaceID, paper, summary,
-			fmt.Sprintf("交易账户名“%s”已被一个不是启用中模拟账户的账户占用（账户名在空间内唯一，关闭的账户也占名）", paper.AccountName))
+		return setupStartObservation(ctx, client, repository, spaceID, paper, summary, err.Error())
 	}
 	if err != nil {
 		return summary, err
@@ -434,26 +458,32 @@ type setupStartPortfolio struct {
 	Paused   bool
 }
 
-// setupStartPaperPortfolio 准备示例用的模拟账户与组合：按名称复用已有的启用中的模拟账户与组合，缺什么建什么；
-// 资金预留与恢复自动执行只在新建组合时做，不覆盖用户后来的修改。
+// setupStartPaperPortfolio 准备示例用的模拟账户与组合：按名称复用已有的启用中的模拟账户与组合，缺什么建什么，
+// 子账户按种子里的顺序设优先级；资金预留与恢复自动执行只在新建组合时做，不覆盖用户后来的修改。
 func setupStartPaperPortfolio(ctx context.Context, client setupStartClient, spaceID string, paper paperExample, poll time.Duration) (setupStartPortfolio, error) {
 	accounts, err := client.TradingAccounts(ctx, spaceID)
 	if err != nil {
 		return setupStartPortfolio{}, err
 	}
-	accountID := ""
-	for _, account := range accounts {
-		if account.GetName() != paper.AccountName {
+	// 先查完所有名字再建：有一个名字被占就整个按观察实例建，不留下建了一半的账户。
+	accountIDs := make([]string, len(paper.Accounts))
+	for i, want := range paper.Accounts {
+		for _, account := range accounts {
+			if account.GetName() != want.Name {
+				continue
+			}
+			if account.GetPaper() == nil || account.GetStatus() != "ENABLED" {
+				return setupStartPortfolio{}, fmt.Errorf("%w：交易账户名“%s”已被一个不是启用中模拟账户的账户占用（账户名在空间内唯一，关闭的账户也占名）", errPaperAccountNameTaken, want.Name)
+			}
+			accountIDs[i] = account.GetTradingAccountId()
+			break
+		}
+	}
+	for i, want := range paper.Accounts {
+		if accountIDs[i] != "" {
 			continue
 		}
-		if account.GetPaper() == nil || account.GetStatus() != "ENABLED" {
-			return setupStartPortfolio{}, errPaperAccountNameTaken
-		}
-		accountID = account.GetTradingAccountId()
-		break
-	}
-	if accountID == "" {
-		if accountID, err = client.CreatePaperAccount(ctx, spaceID, paper); err != nil {
+		if accountIDs[i], err = client.CreatePaperAccount(ctx, spaceID, paper, want); err != nil {
 			return setupStartPortfolio{}, err
 		}
 	}
@@ -480,8 +510,11 @@ func setupStartPaperPortfolio(ctx context.Context, client setupStartClient, spac
 		logical = &tradepb.LogicalAccount{LogicalAccountId: id}
 		created = true
 	}
-	if !slices.ContainsFunc(logical.GetMembers(), func(member *tradepb.LogicalAccountMember) bool { return member.GetTradingAccountId() == accountID }) {
-		if err := setupStartAddMember(ctx, client, spaceID, logical.GetLogicalAccountId(), accountID, poll, setupStartMemberWait); err != nil {
+	for i, accountID := range accountIDs {
+		if slices.ContainsFunc(logical.GetMembers(), func(member *tradepb.LogicalAccountMember) bool { return member.GetTradingAccountId() == accountID }) {
+			continue
+		}
+		if err := setupStartAddMember(ctx, client, spaceID, logical.GetLogicalAccountId(), accountID, int32(i+1), poll, setupStartMemberWait); err != nil {
 			return setupStartPortfolio{}, err
 		}
 	}
@@ -491,7 +524,10 @@ func setupStartPaperPortfolio(ctx context.Context, client setupStartClient, spac
 			return setupStartPortfolio{}, err
 		}
 	}
-	paperAccounts := map[string]bool{accountID: true}
+	paperAccounts := map[string]bool{}
+	for _, id := range accountIDs {
+		paperAccounts[id] = true
+	}
 	for _, account := range accounts {
 		paperAccounts[account.GetTradingAccountId()] = account.GetPaper() != nil && account.GetStatus() == "ENABLED"
 	}
@@ -503,10 +539,10 @@ func setupStartPaperPortfolio(ctx context.Context, client setupStartClient, spac
 }
 
 // setupStartAddMember 把账户加进组合；新账户的交易会话还没启动（TRADE_SESSION_NOT_READY）时稍后重试，其他错误原样返回。
-func setupStartAddMember(ctx context.Context, client setupStartClient, spaceID, logicalID, accountID string, poll, wait time.Duration) error {
+func setupStartAddMember(ctx context.Context, client setupStartClient, spaceID, logicalID, accountID string, priority int32, poll, wait time.Duration) error {
 	deadline := time.Now().Add(wait)
 	for {
-		err := client.AddLogicalMember(ctx, spaceID, logicalID, accountID)
+		err := client.AddLogicalMember(ctx, spaceID, logicalID, accountID, priority)
 		if err == nil || !rpcclient.HasRetCode(err, commonpb.ErrorCode_TRADE_SESSION_NOT_READY) || !time.Now().Before(deadline) {
 			return err
 		}
@@ -1022,17 +1058,18 @@ func (c gatewayStartClient) TradingAccounts(ctx context.Context, spaceID string)
 	return rsp.GetAccounts(), err
 }
 
-func (c gatewayStartClient) CreatePaperAccount(ctx context.Context, spaceID string, paper paperExample) (string, error) {
+func (c gatewayStartClient) CreatePaperAccount(ctx context.Context, spaceID string, paper paperExample, account paperAccount) (string, error) {
 	req := &tradepb.CreateTradingAccountReq{
-		Name:            paper.AccountName,
-		Exchange:        paper.Exchange,
+		Name:            account.Name,
+		Exchange:        account.Exchange,
 		Markets:         []string{paper.Market},
 		SettlementAsset: paper.SettlementAsset,
 		Paper: &tradepb.PaperConfig{
-			InitialBalance: paper.InitialBalance,
-			MakerFeeRate:   paper.MakerFeeRate,
-			TakerFeeRate:   paper.TakerFeeRate,
+			InitialBalance: account.InitialBalance,
+			MakerFeeRate:   account.MakerFeeRate,
+			TakerFeeRate:   account.TakerFeeRate,
 			SlippageBps:    "1",
+			Leverage:       account.Leverage,
 		},
 	}
 	if paper.Market == "swap" {
@@ -1070,12 +1107,12 @@ func (c gatewayStartClient) CreatePaperLogical(ctx context.Context, spaceID, nam
 	return id, err
 }
 
-func (c gatewayStartClient) AddLogicalMember(ctx context.Context, spaceID, logicalID, accountID string) error {
+func (c gatewayStartClient) AddLogicalMember(ctx context.Context, spaceID, logicalID, accountID string, priority int32) error {
 	return c.admin(spaceID).InvokeChecked(ctx, tradeConsole, "AddLogicalAccountMember", &tradepb.AddLogicalAccountMemberReq{
 		LogicalAccountId: logicalID,
 		TradingAccountId: accountID,
 		Enabled:          true,
-		Priority:         1,
+		Priority:         priority,
 	}, &tradepb.AddLogicalAccountMemberRsp{})
 }
 

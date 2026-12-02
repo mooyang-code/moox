@@ -102,6 +102,7 @@ func init() {
 				{Name: "maker-fee-rate", Field: "paper.maker_fee_rate", Kind: rpcString, Default: "0.0002", Usage: "挂单费率"},
 				{Name: "taker-fee-rate", Field: "paper.taker_fee_rate", Kind: rpcString, Default: "0.0005", Usage: "吃单费率"},
 				{Name: "slippage-bps", Field: "paper.slippage_bps", Kind: rpcString, Default: "1", Usage: "滑点（基点）"},
+				strFlag("leverage", "paper.leverage", "开通永续时的默认杠杆（1～20，不写为 1 倍，建后不能改）"),
 				intFlag("order-retention-days", "paper.order_retention_days", "订单与成交明细保留天数（0 不清理，默认 5）")}},
 		rpcSpec{Path: []string{"trade", "paper", "close"}, Destructive: true, Short: "关闭模拟账户（需先移出组合，仅限模拟盘账户，不可逆；默认只预览，--yes 才执行）", Service: tradeConsole, Method: "UpdateTradingAccount", Fixed: map[string]any{"status": "DISABLED"}, Flags: []rpcFlag{accountID}, Merge: requirePaperTradingAccount},
 

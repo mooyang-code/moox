@@ -110,6 +110,10 @@ func (h *AccountServer) createPaperAccount(
 	if err != nil {
 		return &tradepb.CreateTradingAccountRsp{RetInfo: invalidInfo(err)}, nil
 	}
+	leverage, err := parse(paperCfg.GetLeverage())
+	if err != nil {
+		return &tradepb.CreateTradingAccountRsp{RetInfo: invalidInfo(err)}, nil
+	}
 	created, err := h.Accounts.CreatePaperAccount(ctx, accountapp.CreatePaperCommand{
 		SpaceID:            spaceID,
 		AccountName:        strings.TrimSpace(req.GetName()),
@@ -121,6 +125,7 @@ func (h *AccountServer) createPaperAccount(
 		MakerFeeRate:       maker,
 		TakerFeeRate:       taker,
 		SlippageBPS:        slippage,
+		Leverage:           leverage,
 		OrderRetentionDays: optionalInt(paperCfg.OrderRetentionDays),
 	})
 	return &tradepb.CreateTradingAccountRsp{RetInfo: errorInfo(err), Account: accountToPB(created)}, nil

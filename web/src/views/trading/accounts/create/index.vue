@@ -99,6 +99,12 @@
           <a-form-item label="订单保留天数" :extra="orderRetentionHint"
             ><a-input v-model="form.orderRetentionDays"
           /></a-form-item>
+          <a-form-item
+            v-if="form.markets.includes('swap')"
+            label="永续杠杆（倍）"
+            extra="1～20 倍，所有合约共用，建后不能改。组合有多个子账户时，杠杆决定一个账户能接多少仓位"
+            ><a-input v-model="form.leverage"
+          /></a-form-item>
         </div>
         <div v-if="stockExchange" class="row">
           <a-form-item label="佣金"><a-input v-model="form.takerFeeRate" @input="form.feesEdited = true" /></a-form-item>
