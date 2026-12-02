@@ -402,10 +402,11 @@ func (s *ExchangeSession) runPaper(ctx context.Context) error {
 	if interval <= 0 {
 		interval = 30 * time.Second
 	}
-	// 资金费在单独的协程里结算：停机后的补算要连续请求交易所，不能拖住就绪判断和同步；会话结束前等它退出。
+	// 资金费与 A 股除权除息在单独的协程里运行：停机补算与行情拉取不能拖住就绪判断和同步；会话结束前等它们退出。
 	fundingCtx, stopFunding := context.WithCancel(ctx)
 	var fundingDone sync.WaitGroup
 	fundingDone.Go(func() { s.runPaperFunding(fundingCtx) })
+	fundingDone.Go(func() { s.runPaperCorporateActions(fundingCtx) })
 	defer fundingDone.Wait()
 	defer stopFunding()
 	// 在检查初始状态之前完成订阅，避免订阅窗口内丢失状态变更唤醒。
@@ -506,9 +507,47 @@ func CombineStateSubscriptions(subs ...func() (<-chan struct{}, func())) func() 
 // paperFundingInterval 是模拟盘会话检查资金费的间隔（测试里调短）。
 var paperFundingInterval = paper.FundingCheckInterval
 
+// paperCorporateActionInterval 是模拟盘会话检查 A 股除权除息的间隔（测试里调短）。
+var paperCorporateActionInterval = paper.CorporateActionCheckInterval
+
 // paperFundingSettler 是能结算永续资金费的模拟盘适配器（paper.Adapter 实现）。
 type paperFundingSettler interface {
 	SettleFunding(context.Context) (int, error)
+}
+
+// paperCorporateActionAdjuster 是能处理 A 股模拟盘除权除息的适配器（paper.Adapter 实现）。
+type paperCorporateActionAdjuster interface {
+	AdjustCorporateActions(context.Context) (int, error)
+}
+
+// runPaperCorporateActions 启动时先检查一次，之后每分钟检查一次；
+// 发生持仓调整后立即触发一次账户同步，确保盘中兜底调整时持仓投影即时刷新。
+func (s *ExchangeSession) runPaperCorporateActions(ctx context.Context) {
+	adjuster, ok := s.Adapter.(paperCorporateActionAdjuster)
+	if !ok {
+		return
+	}
+	ticker := time.NewTicker(paperCorporateActionInterval)
+	defer ticker.Stop()
+	for {
+		count, err := adjuster.AdjustCorporateActions(ctx)
+		if err != nil && ctx.Err() == nil {
+			log.WarnContextf(ctx, "模拟盘除权除息检查失败，稍后重试：account=%s err=%v", s.Account.TradingAccountID, err)
+		}
+		if count > 0 {
+			log.InfoContextf(ctx, "模拟盘除权除息已调整并立即同步账户：account=%s count=%d", s.Account.TradingAccountID, count)
+			if s.Sync != nil {
+				if _, syncErr := s.Sync.SyncAccount(ctx, s.Account.TradingAccountID); syncErr != nil && ctx.Err() == nil {
+					log.WarnContextf(ctx, "模拟盘除权除息后立即同步账户失败，等待下轮同步：account=%s err=%v", s.Account.TradingAccountID, syncErr)
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
 }
 
 // runPaperFunding 启动时先结算一次（补算停机期间的结算点），之后每分钟检查一次。
