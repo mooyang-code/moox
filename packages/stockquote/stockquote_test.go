@@ -59,6 +59,46 @@ func TestBoardAndLotRules(t *testing.T) {
 	}
 }
 
+func TestAShareBoardOf(t *testing.T) {
+	cases := map[string]string{
+		"600519.XSHG": AShareBoardSHMain,
+		"601398.XSHG": AShareBoardSHMain,
+		"603288.XSHG": AShareBoardSHMain,
+		"605111.XSHG": AShareBoardSHMain,
+		"000001.XSHE": AShareBoardSZMain,
+		"001979.XSHE": AShareBoardSZMain,
+		"002594.XSHE": AShareBoardSZMain,
+		"003816.XSHE": AShareBoardSZMain,
+		"300750.XSHE": AShareBoardChiNext,
+		"301080.XSHE": AShareBoardChiNext,
+		"302001.XSHE": AShareBoardChiNext,
+		"688981.XSHG": AShareBoardSTAR,
+		"689009.XSHG": AShareBoardSTAR,
+		"430047.XBSE": AShareBoardBSE,
+		"830799.XBSE": AShareBoardBSE,
+		"920045.XBSE": AShareBoardBSE,
+	}
+	for instrumentID, want := range cases {
+		got, err := AShareBoardOf(instrumentID)
+		if err != nil || got != want {
+			t.Fatalf("AShareBoardOf(%s) = %q, %v; want %q", instrumentID, got, err, want)
+		}
+		if !ValidAShareBoard(got) {
+			t.Fatalf("ValidAShareBoard(%q) should be true", got)
+		}
+	}
+	for _, bad := range []string{"", "600519", "000001.XSHG", "BTCUSDT"} {
+		if _, err := AShareBoardOf(bad); !errors.Is(err, ErrInvalidCode) {
+			t.Fatalf("AShareBoardOf(%q) should fail with ErrInvalidCode, got %v", bad, err)
+		}
+	}
+	for _, invalidBoard := range []string{"", "main", "SH_MAIN", "unknown"} {
+		if ValidAShareBoard(invalidBoard) {
+			t.Fatalf("ValidAShareBoard(%q) should be false", invalidBoard)
+		}
+	}
+}
+
 func loadSample(t *testing.T, name string) map[string]Quote {
 	t.Helper()
 	body, err := os.ReadFile("testdata/" + name)

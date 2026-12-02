@@ -102,9 +102,10 @@ func TestRecentReportsTakeEffectAfterRealDisclosureDate(t *testing.T) {
 	assertRolling(t, row, "fin_net_profit_parent_ttm", 64467425981.95+82320067101.68-64626746712.18)
 	assertRolling(t, row, "fin_eps_basic_ttm", 51.53+65.66-51.53)
 	assertRolling(t, row, "fin_operating_cash_flow_ttm", 84058979832.29+61522204989.35-38196802155.27)
-	assert.Len(t, row, 18, "报告期、10 个科目、7 个滚动值")
-	for _, id := range []string{"fin_total_assets_ttm", "fin_total_liabilities_ttm", "fin_equity_parent_ttm"} {
-		assert.NotContains(t, row, id, "时点科目没有滚动值")
+	// 报告期、原样例里的 11 个科目（原 10 个加资产负债表里已保留的少数股东权益）、7 个累计科目的 5 种派生口径（_ttm、_q、_q_yoy、_q_yoy_prev、_ttm_yoy）。
+	assert.Len(t, row, 1+11+7*5, "报告期、11 个科目、7 个累计科目 × 5 种派生口径")
+	for _, id := range []string{"fin_total_assets_ttm", "fin_total_liabilities_ttm", "fin_equity_parent_ttm", "fin_total_assets_q"} {
+		assert.NotContains(t, row, id, "时点科目没有派生口径")
 	}
 
 	// 本期是年报时滚动值就是年报值。
@@ -187,7 +188,11 @@ func TestFinancialCompaniesParse(t *testing.T) {
 			assert.Equal(t, marketdata.DoubleField(tc.cash), row["fin_operating_cash_flow"])
 			assert.Contains(t, row, "fin_net_profit_parent_ttm")
 			assert.Contains(t, row, "fin_eps_basic_ttm")
-			assert.Len(t, row, 16)
+			assert.Contains(t, row, "fin_net_profit_parent_q")
+			assert.Contains(t, row, "fin_net_profit_parent_q_yoy")
+			// 6 期样例缺少 2024 年同期，故 _ttm_yoy 为空、_q_yoy_prev（2026Q2 vs 2025Q2 需要 2025Q1，已缺失）也为空。
+			assert.NotContains(t, row, "fin_net_profit_parent_ttm_yoy")
+			assert.NotContains(t, row, "fin_net_profit_parent_q_yoy_prev")
 		})
 	}
 }
@@ -230,7 +235,7 @@ func TestUnknownOrUnsupportedStockHasNoValue(t *testing.T) {
 	assert.Len(t, handler.requests, 3, "不支持的标的不发请求")
 }
 
-// 实时取 6 期；补采取“区间起点到现在跨的季度数 + 6”期，一次请求不翻页；请求带 Accept-Encoding: gzip。
+// 实时取 12 期；补采取“区间起点到现在跨的季度数 + 12”期，一次请求不翻页；请求带 Accept-Encoding: gzip。
 func TestRequestAsksForEnoughPeriodsInOnePage(t *testing.T) {
 	handler := &recorded{}
 	provider := newProvider(t, handler)
@@ -246,23 +251,25 @@ func TestRequestAsksForEnoughPeriodsInOnePage(t *testing.T) {
 		assert.Equal(t, "1", query.Get("page"))
 		assert.Equal(t, "gzip", req.Header.Get("Accept-Encoding"))
 		if index < 3 {
-			assert.Equal(t, "6", query.Get("num"), "实时")
+			assert.Equal(t, "12", query.Get("num"), "实时")
 		} else {
-			assert.Equal(t, "10", query.Get("num"), "补一年")
+			assert.Equal(t, "16", query.Get("num"), "补一年")
 		}
 	}
-	assert.Equal(t, 6, periodCount(time.Time{}, day("2026-11-11")))
-	assert.Equal(t, 6, periodCount(day("2026-12-01"), day("2026-11-11")))
-	assert.Equal(t, 7, periodCount(day("2026-10-31"), day("2026-11-11")))
-	assert.Equal(t, 26, periodCount(day("2021-11-11"), day("2026-11-11")))
+	assert.Equal(t, 12, periodCount(time.Time{}, day("2026-11-11")))
+	assert.Equal(t, 12, periodCount(day("2026-12-01"), day("2026-11-11")))
+	assert.Equal(t, 13, periodCount(day("2026-10-31"), day("2026-11-11")))
+	assert.Equal(t, 32, periodCount(day("2021-11-11"), day("2026-11-11")))
 }
 
 func TestFieldSpecs(t *testing.T) {
 	specs := New(Config{}).FieldSpecs()
-	require.Len(t, specs, 18)
-	ids := make([]string, 0, len(specs))
+	// 1 报告期 + 25 原科目 + 11 累计科目 × 5 种派生口径 = 81。
+	require.Len(t, specs, 81)
+	seen := make(map[string]bool, len(specs))
 	for _, spec := range specs {
-		ids = append(ids, spec.ID)
+		assert.False(t, seen[spec.ID], "重复字段 %s", spec.ID)
+		seen[spec.ID] = true
 		assert.Equal(t, "prev", spec.Fill, spec.ID)
 		assert.Equal(t, []string{"1d"}, spec.Frequencies, spec.ID)
 		if spec.ID == FieldReportPeriod {
@@ -271,12 +278,207 @@ func TestFieldSpecs(t *testing.T) {
 			assert.Equal(t, marketdata.FieldTypeDouble, spec.Type, spec.ID)
 		}
 	}
-	assert.Equal(t, []string{
-		"fin_report_period",
-		"fin_total_revenue", "fin_revenue", "fin_operating_profit", "fin_net_profit", "fin_net_profit_parent", "fin_eps_basic",
-		"fin_total_assets", "fin_total_liabilities", "fin_equity_parent", "fin_operating_cash_flow",
-		"fin_total_revenue_ttm", "fin_revenue_ttm", "fin_operating_profit_ttm", "fin_net_profit_ttm", "fin_net_profit_parent_ttm", "fin_eps_basic_ttm",
-		"fin_operating_cash_flow_ttm",
-	}, ids)
+	for _, id := range []string{
+		"fin_capex", "fin_capex_ttm", "fin_capex_q", "fin_capex_q_yoy", "fin_capex_q_yoy_prev", "fin_capex_ttm_yoy",
+		"fin_financing_cash_flow_q", "fin_cash_from_sales_q_yoy", "fin_cash_paid_goods_ttm_yoy",
+		"fin_cash", "fin_short_borrowings", "fin_long_borrowings", "fin_bonds_payable",
+		"fin_lease_liabilities", "fin_noncurrent_due_1y", "fin_minority_equity",
+		"fin_current_assets", "fin_current_liabilities", "fin_fixed_assets", "fin_preferred_stock",
+	} {
+		assert.True(t, seen[id], "缺少字段 %s", id)
+	}
+	// 时点科目（含优先股）不应有派生口径。
+	for _, id := range []string{"fin_cash_q", "fin_cash_ttm", "fin_preferred_stock_ttm", "fin_preferred_stock_q"} {
+		assert.False(t, seen[id], "时点科目不应有 %s", id)
+	}
 	require.NoError(t, New(Config{}).Descriptor().Validate())
+}
+
+// 0.3 录制样例覆盖四类行业模板的 15 个新增科目（一般工商业、银行含优先股、保险、券商）。
+func TestNew15FieldsAcrossIndustryTemplates(t *testing.T) {
+	provider := newProvider(t, &recorded{})
+
+	t.Run("一般工商业（宁德时代）", func(t *testing.T) {
+		row := fetch(t, provider, "300750.XSHE", "2026-11-02", "2026-11-03")[day("2026-11-02")]
+		assert.EqualValues(t, 20260930, period(row))
+		assert.Equal(t, marketdata.DoubleField(42167472000), row["fin_capex"])
+		assert.Equal(t, marketdata.DoubleField(35239952000), row["fin_financing_cash_flow"])
+		assert.Equal(t, marketdata.DoubleField(407231456000), row["fin_cash_from_sales"])
+		assert.Equal(t, marketdata.DoubleField(296207196000), row["fin_cash_paid_goods"])
+		assert.Equal(t, marketdata.DoubleField(369813786000), row["fin_cash"])
+		assert.Equal(t, marketdata.DoubleField(39897579000), row["fin_short_borrowings"])
+		assert.Equal(t, marketdata.DoubleField(76354823000), row["fin_long_borrowings"])
+		assert.Equal(t, marketdata.DoubleField(52737747000), row["fin_bonds_payable"])
+		assert.Equal(t, marketdata.DoubleField(4064886000), row["fin_lease_liabilities"])
+		assert.Equal(t, marketdata.DoubleField(16871100000), row["fin_noncurrent_due_1y"])
+		assert.Equal(t, marketdata.DoubleField(36335776000), row["fin_minority_equity"])
+		assert.Equal(t, marketdata.DoubleField(767131309000), row["fin_current_assets"])
+		assert.Equal(t, marketdata.DoubleField(489179703000), row["fin_current_liabilities"])
+		assert.Equal(t, marketdata.DoubleField(184125947000), row["fin_fixed_assets"])
+		assert.NotContains(t, row, "fin_preferred_stock")
+		// 10 期样例具备 8 期以上历史，派生口径齐全。
+		assert.Contains(t, row, "fin_capex_ttm")
+		assert.Contains(t, row, "fin_capex_q")
+		assert.Contains(t, row, "fin_capex_q_yoy")
+		assert.Contains(t, row, "fin_capex_q_yoy_prev")
+		assert.Contains(t, row, "fin_capex_ttm_yoy")
+	})
+
+	t.Run("银行含优先股（工商银行）", func(t *testing.T) {
+		row := fetch(t, provider, "601398.XSHG", "2026-11-02", "2026-11-03")[day("2026-11-02")]
+		assert.EqualValues(t, 20260930, period(row))
+		assert.Equal(t, marketdata.DoubleField(3491400000000), row["fin_cash"], "银行取 CASHANDDEPOCENB")
+		assert.Equal(t, marketdata.DoubleField(3007994000000), row["fin_bonds_payable"])
+		assert.Equal(t, marketdata.DoubleField(29433000000), row["fin_minority_equity"])
+		assert.Equal(t, marketdata.DoubleField(288593000000), row["fin_fixed_assets"], "银行取 FIXEDASSETOT")
+		assert.Equal(t, marketdata.DoubleField(114927000000), row["fin_preferred_stock"], "优先股 PREST")
+		assert.Equal(t, marketdata.DoubleField(30409000000), row["fin_capex"])
+		assert.Equal(t, marketdata.DoubleField(636990000000), row["fin_financing_cash_flow"])
+		for _, missing := range []string{"fin_cash_from_sales", "fin_cash_paid_goods", "fin_short_borrowings", "fin_long_borrowings", "fin_noncurrent_due_1y", "fin_current_assets", "fin_current_liabilities"} {
+			assert.NotContains(t, row, missing, "银行无此科目 %s", missing)
+		}
+	})
+
+	t.Run("保险（中国人寿）", func(t *testing.T) {
+		row := fetch(t, provider, "601628.XSHG", "2026-11-02", "2026-11-03")[day("2026-11-02")]
+		assert.Equal(t, marketdata.DoubleField(121512000000), row["fin_cash"])
+		assert.Equal(t, marketdata.DoubleField(7000000), row["fin_short_borrowings"])
+		assert.Equal(t, marketdata.DoubleField(92000000), row["fin_long_borrowings"])
+		assert.Equal(t, marketdata.DoubleField(35007000000), row["fin_bonds_payable"])
+		assert.Equal(t, marketdata.DoubleField(1383000000), row["fin_lease_liabilities"])
+		assert.Equal(t, marketdata.DoubleField(14076000000), row["fin_minority_equity"])
+		assert.Equal(t, marketdata.DoubleField(51028000000), row["fin_fixed_assets"])
+		assert.Equal(t, marketdata.DoubleField(4329000000), row["fin_capex"])
+		assert.Equal(t, marketdata.DoubleField(-149147000000), row["fin_financing_cash_flow"])
+		assert.NotContains(t, row, "fin_current_assets")
+		assert.NotContains(t, row, "fin_current_liabilities")
+	})
+
+	t.Run("券商（国泰海通）", func(t *testing.T) {
+		row := fetch(t, provider, "601211.XSHG", "2026-11-02", "2026-11-03")[day("2026-11-02")]
+		assert.Equal(t, marketdata.DoubleField(556875041472), row["fin_cash"])
+		assert.Equal(t, marketdata.DoubleField(55265448550), row["fin_short_borrowings"])
+		assert.Equal(t, marketdata.DoubleField(36611698825), row["fin_long_borrowings"])
+		assert.Equal(t, marketdata.DoubleField(323237930165), row["fin_bonds_payable"])
+		assert.Equal(t, marketdata.DoubleField(1757908984), row["fin_lease_liabilities"])
+		assert.Equal(t, marketdata.DoubleField(14829109087), row["fin_minority_equity"])
+		assert.Equal(t, marketdata.DoubleField(18822875675), row["fin_fixed_assets"])
+		assert.Equal(t, marketdata.DoubleField(1291956646), row["fin_capex"])
+		assert.Equal(t, marketdata.DoubleField(52687131413), row["fin_financing_cash_flow"])
+		assert.NotContains(t, row, "fin_cash_from_sales")
+		assert.NotContains(t, row, "fin_noncurrent_due_1y")
+	})
+}
+
+// 覆盖 D5 派生口径的全部边界：一季报、年报、年报与一季报同日生效时上一期取年报、上年同期缺失、分母 <= 0、某期未生效、非季度末。
+func TestDerivedMetricsEdgeCases(t *testing.T) {
+	mk := func(p, disclosed int, rev, prof float64) *report {
+		return &report{period: p, disclosed: disclosed, values: map[string]float64{
+			"fin_revenue":           rev,
+			"fin_net_profit_parent": prof,
+		}}
+	}
+	// 构造 2023Q1～2025Q1 共 9 期报表，其中 2024 年报与 2025 一季报同在 2025-04-30 生效（同日披露 2025-04-29）。
+	reports := map[int]*report{
+		20230331: mk(20230331, 20230428, 100, 10),
+		20230630: mk(20230630, 20230828, 220, 25),
+		20230930: mk(20230930, 20231028, 350, 40),
+		20231231: mk(20231231, 20240420, 500, 30), // 2023Q4 单季利润 = 30 - 40 = -10（负分母场景）
+		20240331: mk(20240331, 20240428, 120, 0),  // 2024Q1 单季利润 = 0（零分母场景）
+		20240630: mk(20240630, 20240828, 260, 20),
+		20240930: mk(20240930, 20241028, 420, 50),
+		20241231: mk(20241231, 20250429, 600, 80), // 2024Q4 单季收入 = 600-420=180, 单季利润 = 80-50=30
+		20250331: mk(20250331, 20250429, 150, 15), // 与 2024 年报同日披露
+	}
+
+	// 1. 年报与一季报同日生效（2025-04-30 起）：current 为 20250331，上一报告期应是 20241231（年报 Q4）而非 20240930。
+	row := fieldsOn(reports, 20250430)
+	require.NotNil(t, row)
+	assert.EqualValues(t, 20250331, period(row))
+	// 2025Q1 单季收入就是累计值 150；同比 = 150/120 - 1 = 0.25。
+	assert.InDelta(t, 150, row["fin_revenue_q"].Double, 1e-9)
+	assert.InDelta(t, 150.0/120.0-1, row["fin_revenue_q_yoy"].Double, 1e-9)
+	// 上一期 2024Q4 单季收入 = 180，2023Q4 单季收入 = 500 - 350 = 150 -> _q_yoy_prev = 180/150 - 1 = 0.20。
+	assert.InDelta(t, 180.0/150.0-1, row["fin_revenue_q_yoy_prev"].Double, 1e-9)
+	// TTM(2025Q1) = 150 + 600 - 120 = 630; TTM(2024Q1) = 120 + 500 - 100 = 520 -> _ttm_yoy = 630/520 - 1。
+	assert.InDelta(t, 630, row["fin_revenue_ttm"].Double, 1e-9)
+	assert.InDelta(t, 630.0/520.0-1, row["fin_revenue_ttm_yoy"].Double, 1e-9)
+
+	// 分母 <= 0：2024Q1 利润为 0 -> 2025Q1 _q_yoy 留空；2023Q4 利润为 -10 -> 2024Q4 _q_yoy（即 2025Q1 的 _q_yoy_prev）留空。
+	assert.InDelta(t, 15, row["fin_net_profit_parent_q"].Double, 1e-9)
+	assert.NotContains(t, row, "fin_net_profit_parent_q_yoy", "上年同期单季为 0 时同比留空")
+	assert.NotContains(t, row, "fin_net_profit_parent_q_yoy_prev", "上一期上年同期单季 < 0 时同比留空")
+	// TTM(2025Q1) 利润 = 15 + 80 - 0 = 95; TTM(2024Q1) 利润 = 0 + 30 - 10 = 20 > 0 -> _ttm_yoy = 95/20 - 1 = 3.75。
+	assert.InDelta(t, 95.0/20.0-1, row["fin_net_profit_parent_ttm_yoy"].Double, 1e-9)
+
+	// 2. 年报单独生效时（2024-04-21，2024Q1 尚未披露，2023 年报已披露）：
+	// 2023 年报单季收入 = 500 - 350 = 150；缺 2022 年同期，故 _q_yoy、_q_yoy_prev、_ttm_yoy 留空。
+	annualRow := fieldsOn(reports, 20240421)
+	assert.EqualValues(t, 20231231, period(annualRow))
+	assert.InDelta(t, 150, annualRow["fin_revenue_q"].Double, 1e-9)
+	assert.InDelta(t, 500, annualRow["fin_revenue_ttm"].Double, 1e-9)
+	assert.NotContains(t, annualRow, "fin_revenue_q_yoy")
+	assert.NotContains(t, annualRow, "fin_revenue_q_yoy_prev")
+	assert.NotContains(t, annualRow, "fin_revenue_ttm_yoy")
+
+	// 3. 某期未生效：若 20241231 推迟到 2025-05-05 披露，在 2025-04-30 当天 20250331 已生效但 20241231 未生效，
+	// 依赖 20241231 的 _ttm、_ttm_yoy、_q_yoy_prev 必须留空，不依赖它的 _q 与 _q_yoy 仍正常出值。
+	delayed := map[int]*report{}
+	for k, v := range reports {
+		cp := *v
+		delayed[k] = &cp
+	}
+	delayed[20241231].disclosed = 20250505
+	delayedRow := fieldsOn(delayed, 20250430)
+	assert.EqualValues(t, 20250331, period(delayedRow))
+	assert.InDelta(t, 150, delayedRow["fin_revenue_q"].Double, 1e-9)
+	assert.InDelta(t, 150.0/120.0-1, delayedRow["fin_revenue_q_yoy"].Double, 1e-9)
+	assert.NotContains(t, delayedRow, "fin_revenue_ttm")
+	assert.NotContains(t, delayedRow, "fin_revenue_ttm_yoy")
+	assert.NotContains(t, delayedRow, "fin_revenue_q_yoy_prev")
+
+	// 4. 分子为负、分母为正时应正常算出负同比。
+	negCur := map[int]*report{
+		20240331: mk(20240331, 20240420, 100, 20),
+		20250331: mk(20250331, 20250420, 100, -10),
+	}
+	negRow := fieldsOn(negCur, 20250421)
+	assert.InDelta(t, -10.0/20.0-1, negRow["fin_net_profit_parent_q_yoy"].Double, 1e-9)
+
+	// 5. 非季度末报告期不输出派生口径。
+	odd := map[int]*report{20250531: mk(20250531, 20250601, 100, 10)}
+	oddRow := fieldsOn(odd, 20250602)
+	assert.Equal(t, marketdata.DoubleField(100), oddRow["fin_revenue"])
+	assert.NotContains(t, oddRow, "fin_revenue_q")
+	assert.NotContains(t, oddRow, "fin_revenue_ttm")
+
+	// 6. _ttm_yoy 分母 <= 0 时留空（上年同期 TTM 亏损或为 0）。
+	negBaseTTM := map[int]*report{
+		20231231: mk(20231231, 20240420, 500, -30),
+		20241231: mk(20241231, 20250420, 600, 50),
+	}
+	negTTMRow := fieldsOn(negBaseTTM, 20250421)
+	assert.InDelta(t, 50, negTTMRow["fin_net_profit_parent_ttm"].Double, 1e-9)
+	assert.NotContains(t, negTTMRow, "fin_net_profit_parent_ttm_yoy", "上年同期 TTM <= 0 时 _ttm_yoy 留空")
+
+	// 7. 年报与一季报同日披露当天（4 月 28 日，两期均未生效），实时请求 12 期（2026Q1～2023Q2）仍能为 2025Q3 算出 _ttm_yoy（需用到第 11 期 2023Q3）。
+	sameDayReports := map[int]*report{
+		20230630: mk(20230630, 20230828, 200, 20),
+		20230930: mk(20230930, 20231028, 320, 32),
+		20231231: mk(20231231, 20240420, 460, 46),
+		20240331: mk(20240331, 20240428, 110, 11),
+		20240630: mk(20240630, 20240828, 230, 23),
+		20240930: mk(20240930, 20241028, 360, 36),
+		20241231: mk(20241231, 20250420, 510, 51),
+		20250331: mk(20250331, 20250428, 125, 12),
+		20250630: mk(20250630, 20250828, 260, 26),
+		20250930: mk(20250930, 20251028, 410, 41),
+		20251231: mk(20251231, 20260428, 580, 58), // 与 2026Q1 同日披露，当天未生效
+		20260331: mk(20260331, 20260428, 140, 14), // 当天未生效
+	}
+	assert.Len(t, sameDayReports, periodCount(day("2026-04-28"), day("2026-04-29")))
+	disclosureDayRow := fieldsOn(sameDayReports, 20260428)
+	assert.EqualValues(t, 20250930, period(disclosureDayRow))
+	// TTM(2025Q3)=410+510-360=560; TTM(2024Q3)=360+460-320=500 -> 560/500 - 1 = 0.12
+	assert.InDelta(t, 560.0/500.0-1, disclosureDayRow["fin_revenue_ttm_yoy"].Double, 1e-9)
 }
