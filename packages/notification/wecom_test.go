@@ -208,7 +208,7 @@ func validMessage() Message {
 
 func TestRenderMarkdownUsesChineseSeverity(t *testing.T) {
 	content := renderMarkdown(Message{Severity: SeverityCritical, Title: "服务异常", Body: "健康检查失败"})
-	if !strings.Contains(content, "**[严重] 服务异常**") {
+	if !strings.Contains(content, `**<font color="#F5222D">[严重]</font> 服务异常**`) {
 		t.Fatalf("renderMarkdown() = %q", content)
 	}
 }

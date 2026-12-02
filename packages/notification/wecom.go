@@ -162,16 +162,17 @@ func validateWebhookURL(rawURL string, allowHTTP bool) error {
 }
 
 func renderMarkdown(message Message) string {
+	color := weComColor(messageTone(message))
 	var content strings.Builder
 	if message.Title != "" {
 		if message.HideSeverity {
 			fmt.Fprintf(&content, "**%s**", message.Title)
 		} else {
-			fmt.Fprintf(&content, "**[%s] %s**", localizedSeverity(message.Severity), message.Title)
+			fmt.Fprintf(&content, "**%s %s**", color("["+localizedSeverity(message.Severity)+"]"), message.Title)
 		}
 	}
 	if message.Body != "" {
-		appendLine(&content, message.Body)
+		appendLine(&content, colorStatus(message.Body, color))
 	}
 	keys := make([]string, 0, len(message.Labels))
 	for key := range message.Labels {
@@ -187,6 +188,26 @@ func renderMarkdown(message Message) string {
 		appendLine(&content, `<font color="comment">告警标识：`+message.Key+`</font>`)
 	}
 	return content.String()
+}
+
+// weComColor 返回企业微信 markdown 的着色函数：已恢复用内置的 info（绿），警告用内置的 warning（显示为橙黄），
+// 严重用十六进制红色。文档只列了 info、comment、warning，但实测十六进制颜色同样生效（2026-12-01）。
+func weComColor(t tone) func(string) string {
+	name := ""
+	switch t {
+	case toneResolved:
+		name = "info"
+	case toneCritical:
+		name = colorCriticalHex
+	case toneWarning:
+		name = "warning"
+	}
+	return func(text string) string {
+		if name == "" {
+			return text
+		}
+		return `<font color="` + name + `">` + text + `</font>`
+	}
 }
 
 func localizedSeverity(severity Severity) string {
