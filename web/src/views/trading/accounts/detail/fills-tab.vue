@@ -13,6 +13,23 @@
     >
       <span class="tx-muted hint">点一行看所属订单</span>
     </RecordToolbar>
+    <dl class="tx-facts tx-num">
+      <div>
+        <dt>成交</dt>
+        <dd>{{ total }}<small>笔</small></dd>
+      </div>
+      <div v-for="row in summaryRows" :key="row.key">
+        <dt>{{ row.label }}</dt>
+        <dd>
+          <template v-if="row.amounts.length">
+            <span v-for="(item, idx) in row.amounts" :key="item.asset" :class="item.tone"
+              >{{ idx ? " · " : "" }}{{ item.text }}<small>{{ item.asset }}</small></span
+            >
+          </template>
+          <template v-else>{{ row.empty }}</template>
+        </dd>
+      </div>
+    </dl>
     <a-alert v-if="error" type="error" class="alert">{{ error }}</a-alert>
     <a-table
       :bordered="{ cell: true }"
@@ -83,16 +100,17 @@
 </template>
 
 <script setup lang="ts">
-import { inject, ref, watch } from "vue";
+import { computed, inject, ref, watch } from "vue";
 import { Message } from "@arco-design/web-vue";
-import { OrderSide, getOrder, listFills } from "@/api/trade";
-import type { Fill, Order } from "@/api/trade";
+import { OrderSide, getOrder, listFills, summarizeAccountPnl } from "@/api/trade";
+import type { Fill, Order, SummarizeAccountPnlRsp } from "@/api/trade";
 import { createLatestRequestGuard } from "@/utils/latest-request";
 import { fmtMoney, fmtQty, fmtSigned, pnlClass } from "../shared/format";
 import { instrumentName, marketLabel } from "../shared/markets";
 import SectionBlock from "../shared/section-block.vue";
 import { detailContextKey } from "./context";
 import OrderDetailDrawer from "./order-detail-drawer.vue";
+import { buildPnlView } from "./pnl-model";
 import RecordToolbar from "./record-toolbar.vue";
 import { useRecordFilters } from "./record-filters";
 import { formatInstant } from "@/utils/time-zone";
@@ -113,6 +131,28 @@ const error = ref("");
 const drawerVisible = ref(false);
 const drawerOrder = ref<Order | null>(null);
 const requests = createLatestRequestGuard();
+// 汇总：手续费与已实现盈亏按时间范围和执行账户统计（不按标的筛选）
+const summary = ref<SummarizeAccountPnlRsp | null>(null);
+const summaryRequests = createLatestRequestGuard();
+const summaryRows = computed(() =>
+  summary.value ? buildPnlView(summary.value, displayZone.value).rows.filter(row => row.key !== "funding") : []
+);
+async function loadSummary() {
+  const request = summaryRequests.begin();
+  const params = queryParams();
+  try {
+    const rsp = await summarizeAccountPnl({
+      ...(params.trading_account_id
+        ? { trading_account_id: params.trading_account_id }
+        : { logical_account_id: params.logical_account_id }),
+      start_time: params.start_time,
+      end_time: params.end_time
+    });
+    if (request.isLatest()) summary.value = rsp;
+  } catch {
+    if (request.isLatest()) summary.value = null;
+  }
+}
 // 连续点几行时只认最后一次：先点的订单后到，不能盖掉后点的
 const orderRequests = createLatestRequestGuard();
 
@@ -120,6 +160,7 @@ async function load() {
   const request = requests.begin();
   loading.value = true;
   error.value = "";
+  void loadSummary();
   try {
     const rsp = await listFills({ ...queryParams(), page: { page: page.value, size: pageSize } });
     if (!request.isLatest()) return;

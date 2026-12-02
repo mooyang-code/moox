@@ -61,3 +61,42 @@
 .tx-unit {
   margin-left: 4px;
 }
+
+/* 记录页上方的一行汇总：竖线分隔的普通数字，不加边框卡片 */
+.tx-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 0;
+  margin: 0;
+  padding: 4px 16px 12px;
+}
+
+.tx-facts > div {
+  min-width: 0;
+  padding: 0 20px;
+  border-left: 1px solid var(--color-border-2);
+}
+
+.tx-facts > div:first-child {
+  padding-left: 0;
+  border-left: 0;
+}
+
+.tx-facts dt {
+  color: var(--color-text-3);
+  font-size: 12px;
+}
+
+.tx-facts dd {
+  margin: 2px 0 0;
+  font-size: 16px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.tx-facts dd small {
+  margin-left: 4px;
+  color: var(--color-text-3);
+  font-size: 12px;
+  font-weight: 400;
+}
