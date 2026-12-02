@@ -133,7 +133,7 @@ func (f *seriesFollower) recomputeTask(ctx context.Context, taskID string, pendi
 	if err != nil {
 		return err
 	}
-	lookback := maxLookbackOf(set)
+	lookback := domain.MaxLookback(set.Members)
 	cross := false
 	for _, member := range set.Members {
 		cross = cross || member.Factor.FactorType == domain.FactorTypeCrossSection

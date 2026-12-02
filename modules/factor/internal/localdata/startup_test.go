@@ -84,25 +84,24 @@ func TestPrepareRejectsFactorLookbackBeyondN(t *testing.T) {
 	require.NoError(t, fx.data.Prepare(context.Background(), fx.set, []string{"BTC"}))
 }
 
-// 窗口长度就是 N，而不是任务里因子的最大回看。
-func TestWindowLengthIsConfiguredLookback(t *testing.T) {
+// 窗口长度是任务里成员的最大回看，N 只是上限：不按 N 备数据。
+func TestWindowLengthIsMemberLookback(t *testing.T) {
 	fx := newFixture(t, mean3())
 	fx.data.cfg.Lookback = func(seriesstore.Source) int { return 8 }
 	fx.st.put("BTC", 100, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9)
 	require.NoError(t, fx.data.Prepare(context.Background(), fx.set, []string{"BTC"}))
 	window := fx.data.st(startupSrc).win.Load()
 	require.NotNil(t, window)
-	require.Equal(t, 8, window.Lookback())
+	require.Equal(t, 3, window.Lookback())
 	b, ok, err := fx.data.Store().Bounds(startupSrc, "BTC")
 	require.NoError(t, err)
 	require.True(t, ok)
-	require.Equal(t, at(2), b.Earliest, "新标的一次性拉取 N=8 根")
+	require.Equal(t, at(7), b.Earliest, "新标的一次性拉取成员回看的 3 根，不是上限 N=8")
 }
 
 // 标的被移出任务：重新准备后窗口释放它们，变更跟进也不再处理它们的修正（设计 6.2，决定 18）。
 func TestRemovedSubjectsLeaveWindowAndFollow(t *testing.T) {
-	fx := newFixture(t, mean3())
-	fx.data.cfg.Lookback = func(seriesstore.Source) int { return 10 }
+	fx := newFixture(t, meanN(10))
 	fx.st.put("A", 100, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9)
 	fx.st.put("B", 100, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9)
 	require.NoError(t, fx.data.Prepare(context.Background(), fx.set, []string{"A", "B"}))
@@ -131,8 +130,7 @@ func TestLongGapThreshold(t *testing.T) {
 
 // 标的被移出任务期间 Storage 里的修正不会被跟进；重新加入时要先把本地保有的历史与 Storage 对账（审查意见 3）。
 func TestReaddedSubjectIsResynced(t *testing.T) {
-	fx := newFixture(t, mean3())
-	fx.data.cfg.Lookback = func(seriesstore.Source) int { return 10 }
+	fx := newFixture(t, meanN(10))
 	fx.st.put("A", 100, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9)
 	fx.st.put("B", 100, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9)
 	require.NoError(t, fx.data.Prepare(context.Background(), fx.set, []string{"A", "B"}))

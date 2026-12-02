@@ -69,3 +69,32 @@ func TestFactorLookbackIsMaxOverOutputs(t *testing.T) {
 		t.Fatalf("per-output lookback = %d, %d", factor.Outputs[0].Root.Lookback, factor.Outputs[1].Root.Lookback)
 	}
 }
+
+func TestLookbackWithFixedParams(t *testing.T) {
+	const ema = "params:\n  span: {type: int, min: 2, max: 4825, default: 20}\n  warmup: {type: int, min: 0, max: 50000, default: 0}\noutput: ema(close, span, warmup)\n"
+	const rsi = "params: {window: {type: int, min: 2, max: 120, default: 14}}\nlet:\n  d: delta(close, 1)\n  gain: where(d > 0, d, 0)\noutput: 100 * sma(gain, window, 1) / sma(abs(d), window, 1)\n"
+	cases := []struct {
+		name   string
+		spec   string
+		values map[string]float64
+		want   int
+	}{
+		{"ema 默认参数", ema, map[string]float64{"span": 20, "warmup": 0}, 208},
+		{"ema 显式预热", ema, map[string]float64{"span": 20, "warmup": 50000}, 50000},
+		{"缺省参数取默认值", ema, nil, 208},
+		{"rsi 共享 let 节点", rsi, map[string]float64{"window": 14}, 281},
+		{"没有参数的因子", "output: ts_mean(close, 20)\n", nil, 20},
+	}
+	for _, tc := range cases {
+		f, err := Compile(tc.spec)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if got := f.LookbackWith(tc.values); got != tc.want {
+			t.Errorf("%s: LookbackWith = %d, want %d", tc.name, got, tc.want)
+		}
+		if got := f.LookbackWith(tc.values); got > f.Lookback {
+			t.Errorf("%s: LookbackWith = %d 超过最坏情况 %d", tc.name, got, f.Lookback)
+		}
+	}
+}

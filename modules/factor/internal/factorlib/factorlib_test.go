@@ -39,6 +39,22 @@ func TestRepositoryLibrariesCompile(t *testing.T) {
 			want, ok := lookbacks[entry.FactorID]
 			require.True(t, ok, "%s 里有意外的因子 %s", dir, entry.FactorID)
 			require.Equal(t, want, def.LookbackPeriods, "%s/%s 的回看", dir, entry.FactorID)
+			// 固定参数的回看：参数取声明范围的各个端点组合时，最大值就是定义的最坏情况回看，且从不超过它。
+			compiled := def.Compiled()
+			require.NotNil(t, compiled)
+			worst := 0
+			for mask := 0; mask < 1<<len(compiled.Params); mask++ {
+				values := map[string]float64{}
+				for bit, param := range compiled.Params {
+					values[param.Name] = param.Min
+					if mask&(1<<bit) != 0 {
+						values[param.Name] = param.Max
+					}
+				}
+				worst = max(worst, compiled.LookbackWith(values))
+			}
+			require.Equal(t, def.LookbackPeriods, worst, "%s/%s 端点组合的最大回看", dir, entry.FactorID)
+			require.LessOrEqual(t, compiled.LookbackWith(nil), def.LookbackPeriods, "%s/%s 默认参数的回看", dir, entry.FactorID)
 		}
 	}
 }

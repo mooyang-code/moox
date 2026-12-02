@@ -12,19 +12,20 @@ import (
 
 // 保留期与因子回看根数是关联的配置：因子引擎启动、预载、补算时要从 Storage 读回「最大回看根数」那么多历史，
 // 数据集的保留期（moox.toml 的 [storage_retention]）装不下，历史就读不全，因子要么算不出来、要么窗口里缺根。
-// 导入因子任务（setup start / factor task apply）时在这里核对：保留期必须大于这个集合里启用因子的最大回看根数。
+// 导入因子任务（setup start / factor task apply）时在这里核对：保留期必须大于这个集合里启用成员的最大回看根数。
+// 与引擎一致：固定成员按自己的参数推导回看，可变成员的参数逐期变化，按定义的最坏情况。
 // 按自然时间估算：交易时段市场实际根数更少，配置时自行留余量。
 
 // factorRetentionFindings 返回因子回看根数超过保留期的错误与提醒。
 func factorRetentionFindings(policy storagepolicy.Policy, plan setupFactorPlan) (errs, warnings []string) {
-	lookbacks := map[string]int{} // factor_id → 回看根数
+	compiled := map[string]*factorexpr.Factor{} // factor_id → 编译结果
 	for _, def := range plan.Definitions {
-		compiled, err := factorexpr.Compile(def.Spec)
+		factor, err := factorexpr.Compile(def.Spec)
 		if err != nil {
 			// 表达式本身不合法由因子导入时校验并报错，这里不重复。
 			continue
 		}
-		lookbacks[def.FactorID] = compiled.Lookback
+		compiled[def.FactorID] = factor
 	}
 	type worst struct {
 		factor   string
@@ -38,9 +39,13 @@ func factorRetentionFindings(policy storagepolicy.Policy, plan setupFactorPlan) 
 			if member.Status != "enabled" {
 				continue
 			}
-			lookback, ok := lookbacks[member.FactorID]
+			factor, ok := compiled[member.FactorID]
 			if !ok {
 				continue
+			}
+			lookback := factor.Lookback
+			if member.Kind != "var" {
+				lookback = factor.LookbackWith(member.Params)
 			}
 			if current, seen := byTask[task.TaskID]; !seen || lookback > current.lookback {
 				byTask[task.TaskID] = worst{factor: member.FactorID, lookback: lookback}

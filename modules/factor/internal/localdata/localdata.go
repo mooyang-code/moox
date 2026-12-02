@@ -46,8 +46,8 @@ type Config struct {
 	BatchSubjects int
 	// Headroom 是窗口数组余量的根数；0 取默认。
 	Headroom int
-	// Lookback 返回数据源的回看数量 N（设计 8.1，决定 23）：窗口长度、本地要保有的根数、因子回看的上限。
-	// 为 nil 或返回非正数时取任务内各因子的最大回看。
+	// Lookback 返回数据源的回看上限 N（设计 8.1）：任务里成员的回看都不能超过它。窗口长度与本地要保有的根数
+	// 不取 N，而是取登记在数据源上的各任务成员的最大回看（固定成员按自己的参数推导）。为 nil 或返回非正数时不限制。
 	Lookback func(src seriesstore.Source) int
 	// LockWaitWarn 是实时同步等数据源锁的告警阈值（设计 4.1），0 取 1 秒。
 	LockWaitWarn time.Duration
@@ -77,7 +77,7 @@ func (e *NoDataError) Error() string {
 	return fmt.Sprintf("%d 个标的在本地和 Storage 都没有数据（例如 %s）：请导入历史数据，或把它们从源数据集的标签里移除", len(e.Subjects), strings.Join(shown, "、"))
 }
 
-// LookbackExceededError 表示任务里有因子的回看超过了数据源的回看数量 N。
+// LookbackExceededError 表示任务里有成员的回看超过了数据源的回看上限 N。
 type LookbackExceededError struct {
 	N       int
 	Factors []string
@@ -85,7 +85,7 @@ type LookbackExceededError struct {
 }
 
 func (e *LookbackExceededError) Error() string {
-	return fmt.Sprintf("因子 %s 的回看（最长 %d 根）超过数据源的回看数量 N=%d：请调大 engine.yaml 的回看数量（7×24 市场 window.lookback，有交易时段的市场 window.session_lookback，或按数据源的 window.lookback_overrides），或缩短因子的回看", strings.Join(e.Factors, "、"), e.Max, e.N)
+	return fmt.Sprintf("因子 %s 的回看（最长 %d 根）超过数据源的回看上限 N=%d：请调大 engine.yaml 的回看上限（7×24 市场 window.lookback，有交易时段的市场 window.session_lookback，或按数据源的 window.lookback_overrides），或缩短因子的回看", strings.Join(e.Factors, "、"), e.Max, e.N)
 }
 
 // Data 是数据层。
@@ -200,22 +200,12 @@ func (st *source) registered() ([]string, map[string]setReg) {
 	return ids, regs
 }
 
-func maxLookback(members []domain.MemberDef) int {
-	n := 1
-	for _, member := range members {
-		n = max(n, member.Factor.LookbackPeriods)
-	}
-	return n
-}
-
-// lookbackFor 返回数据源的回看数量 N（决定 23）；没有配置时取成员的最大回看。
-func (d *Data) lookbackFor(src seriesstore.Source, members []domain.MemberDef) int {
+// lookbackLimit 返回数据源的回看上限 N；没有配置时为 0，表示不限制。
+func (d *Data) lookbackLimit(src seriesstore.Source) int {
 	if d.cfg.Lookback != nil {
-		if n := d.cfg.Lookback(src); n > 0 {
-			return n
-		}
+		return max(d.cfg.Lookback(src), 0)
 	}
-	return maxLookback(members)
+	return 0
 }
 
 // ReleaseTask 取消任务在数据源上的登记（任务离开目录、改绑到别的数据源时）。数据源还有其他任务登记时，窗口下次准备时
