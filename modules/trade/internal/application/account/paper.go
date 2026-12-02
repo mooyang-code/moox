@@ -27,6 +27,8 @@ type CreatePaperCommand struct {
 	MakerFeeRate    shared.Decimal
 	TakerFeeRate    shared.Decimal
 	SlippageBPS     shared.Decimal
+	// Leverage 是开通永续时的默认杠杆，零表示 1 倍；建后不能改。
+	Leverage shared.Decimal
 	// OrderRetentionDays 是订单保留天数（0 表示不清理）；nil 时取默认 5 天。
 	OrderRetentionDays *int
 }
@@ -81,13 +83,19 @@ func (s *Service) CreatePaperAccount(ctx context.Context, command CreatePaperCom
 	if err := tradingaccount.ValidateLeverageRules(hasLeverage, command.MarginMode, nil); err != nil {
 		return store.TradingAccountRecord{}, err
 	}
+	if err := tradingaccount.ValidatePaperLeverage(hasLeverage, command.Leverage); err != nil {
+		return store.TradingAccountRecord{}, err
+	}
 	if err := tradingaccount.ValidatePaperParams(command.InitialBalance, command.MakerFeeRate, command.TakerFeeRate, command.SlippageBPS, retentionDays); err != nil {
 		return store.TradingAccountRecord{}, err
 	}
 	leverageSettings := store.LeverageSettings{}
 	if hasLeverage {
-		// 模拟盘建户表单不提供单标的杠杆，持久化默认 1x 保证预留、撮合与成交入账口径一致。
+		// 模拟盘只有账户默认杠杆（不填为 1 倍），没有单标的杠杆；建户时写定、之后不改，保证预留、撮合与成交入账口径一致。
 		leverageSettings[store.DefaultLeverageKey] = "1"
+		if !command.Leverage.IsZero() {
+			leverageSettings[store.DefaultLeverageKey] = command.Leverage.String()
+		}
 	}
 	accountID := s.newID()
 	account := store.TradingAccountRecord{

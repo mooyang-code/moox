@@ -124,6 +124,8 @@ export interface PaperConfig {
   slippage_bps: string;
   /** 已结束订单与成交保留的天数，0 表示不清理；所有模拟账户都按它清理 */
   order_retention_days?: number;
+  /** 开通永续时的默认杠杆（1～20），只在建户时生效，不填为 1 倍 */
+  leverage?: string;
 }
 
 export interface LogicalAccountMember {

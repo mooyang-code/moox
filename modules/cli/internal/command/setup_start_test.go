@@ -62,7 +62,7 @@ type fakeStartClient struct {
 	// confirmed 记下确认下单的实例；confirmErr 非空时确认返回它。
 	confirmed  []string
 	confirmErr error
-	// paperAccounts 记下新建模拟账户的参数：名称|交易所|市场|结算币种|初始资金|taker 费率；logicalAssets 记下新建组合的结算币种。
+	// paperAccounts 记下新建模拟账户的参数：名称|交易所|市场|结算币种|初始资金|taker 费率|杠杆；logicalAssets 记下新建组合的结算币种。
 	paperAccounts []string
 	logicalAssets []string
 }
@@ -168,7 +168,7 @@ func (f *fakeStartClient) CreatePaperAccount(_ context.Context, _ string, paper 
 		Status:           "ENABLED",
 		ExecutionConfig:  &tradepb.TradingAccount_Paper{Paper: &tradepb.PaperConfig{}},
 	})
-	f.paperAccounts = append(f.paperAccounts, strings.Join([]string{account.Name, account.Exchange, paper.Market, paper.SettlementAsset, account.InitialBalance, account.TakerFeeRate}, "|"))
+	f.paperAccounts = append(f.paperAccounts, strings.Join([]string{account.Name, account.Exchange, paper.Market, paper.SettlementAsset, account.InitialBalance, account.TakerFeeRate, account.Leverage}, "|"))
 	f.accountsCreated++
 	return id, nil
 }
@@ -467,7 +467,7 @@ func paperStartFixture(t *testing.T, trade bool) (setupDeps, *setupSnapshot, str
 	return deps, snapshot, repository
 }
 
-// 部署了 Trade：建币安、OKX 两个模拟账户、组合（设资金预留）、按顺序设优先级的成员，挂组合的实例；再跑一遍全部复用，不重复创建。
+// 部署了 Trade：建 OKX、币安两个 2 倍杠杆的模拟账户、组合（设资金预留）、按顺序设优先级的成员，挂组合的实例；再跑一遍全部复用，不重复创建。
 func TestSetupStartCreatesPaperExampleOnce(t *testing.T) {
 	deps, snapshot, repository := paperStartFixture(t, true)
 	client := startClient()
@@ -493,8 +493,8 @@ func TestSetupStartCreatesPaperExampleOnce(t *testing.T) {
 	require.Equal(t, []string{paper.InstanceID}, client.confirmed, "组合里只有模拟账户，新建后直接确认下单")
 	require.Contains(t, strings.Join(summary.Notes, "\n"), "已确认按目标在模拟账户里下单")
 	require.Equal(t, []string{
-		"默认币安合约模拟账户|binance|swap|USDT|50000|0.0005",
-		"默认OKX合约模拟账户|okx|swap|USDT|50000|0.0005",
+		"默认OKX合约模拟账户|okx|swap|USDT|50000|0.0005|2",
+		"默认币安合约模拟账户|binance|swap|USDT|50000|0.0005|2",
 	}, client.paperAccounts)
 	require.Equal(t, []string{"USDT"}, client.logicalAssets)
 
@@ -645,7 +645,7 @@ func TestSetupStartStockPaperExamplesUseTheirOwnMarket(t *testing.T) {
 	require.True(t, portfolio.AllPaper)
 	require.False(t, portfolio.Paused, "新建的组合已恢复自动执行")
 	logicalID := portfolio.ID
-	require.Equal(t, []string{"默认A股模拟账户|ashare|equity|CNY|10000000|0.00025"}, client.paperAccounts)
+	require.Equal(t, []string{"默认A股模拟账户|ashare|equity|CNY|10000000|0.00025|"}, client.paperAccounts)
 	require.Equal(t, []string{"CNY"}, client.logicalAssets)
 	require.Equal(t, []string{logicalID + "=0.02"}, client.reserve)
 }
@@ -847,12 +847,13 @@ func TestGatewayStartClientTypedCalls(t *testing.T) {
 	id, err := client.CreatePaperAccount(context.Background(), "crypto", crypto, crypto.Accounts[1])
 	require.NoError(t, err)
 	require.Equal(t, "acct_1", id)
-	require.Equal(t, []string{"默认OKX合约模拟账户", "okx", "50000"}, []string{createdAccounts[0].GetName(), createdAccounts[0].GetExchange(), createdAccounts[0].GetPaper().GetInitialBalance()})
+	require.Equal(t, []string{"默认币安合约模拟账户", "binance", "50000", "2"}, []string{createdAccounts[0].GetName(), createdAccounts[0].GetExchange(), createdAccounts[0].GetPaper().GetInitialBalance(), createdAccounts[0].GetPaper().GetLeverage()})
 	_, err = client.CreatePaperAccount(context.Background(), "stockcn", stockcn, stockcn.Accounts[0])
 	require.NoError(t, err)
 	require.Len(t, createdAccounts, 2)
 	require.Equal(t, "CROSS", createdAccounts[0].GetMarginMode(), "永续模拟账户带 CROSS 保证金模式")
 	require.Empty(t, createdAccounts[1].GetMarginMode(), "股票模拟账户不设保证金模式")
+	require.Empty(t, createdAccounts[1].GetPaper().GetLeverage(), "股票模拟账户不设杠杆")
 	require.Equal(t, "1", createdAccounts[0].GetPaper().GetSlippageBps())
 
 	logicalID, err := client.CreatePaperLogical(context.Background(), "crypto", "默认合约模拟组合", "USDT")
