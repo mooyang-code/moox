@@ -31,6 +31,7 @@ func TestViewMetricsSummarizeSubjectsPerView(t *testing.T) {
 	metrics, err := NewViewMetrics(registry)
 	require.NoError(t, err)
 	latest := time.Date(2026, 9, 8, 10, 0, 0, 0, time.UTC)
+	metrics.viewSubjects.now = func() time.Time { return latest }
 	observe := func(subject string, at time.Time) {
 		require.NoError(t, metrics.ObserveViewDatasetOutput(ViewDatasetObservation{
 			SpaceID: "crypto", DatasetID: "market-prices", SubjectID: subject, Frequency: "1m", DataTime: at,
@@ -201,6 +202,7 @@ func TestRetainViewsDropsSeriesOfInactiveViews(t *testing.T) {
 	metrics, err := NewViewMetrics(registry)
 	require.NoError(t, err)
 	at := time.Date(2026, 10, 24, 1, 0, 0, 0, time.UTC)
+	metrics.viewSubjects.now = func() time.Time { return at }
 	for _, view := range []string{"view_keep", "view_gone"} {
 		metrics.ObserveViewOutputWatermark("crypto", "dataset_"+view, "1m", at)
 		require.NoError(t, metrics.ObserveViewDatasetOutput(ViewDatasetObservation{
