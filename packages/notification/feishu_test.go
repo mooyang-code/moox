@@ -22,13 +22,20 @@ func TestFeishuSenderSendsInteractiveMessage(t *testing.T) {
 		if _, signed := payload["sign"]; signed || payload["timestamp"] != nil {
 			t.Fatalf("没有配置密钥时不应带签名字段：%v", payload)
 		}
-		if payload["msg_type"] != "text" {
-			t.Fatalf("msg_type = %v, want text", payload["msg_type"])
+		if payload["msg_type"] != "interactive" {
+			t.Fatalf("msg_type = %v, want interactive", payload["msg_type"])
 		}
-		content := payload["content"].(map[string]any)
-		text, _ := content["text"].(string)
-		if !strings.Contains(text, "告警标识: test-key") || !strings.Contains(text, "host_id=control") || !strings.Contains(text, "[严重]") {
-			t.Fatalf("text lost notification metadata: %q", text)
+		card := payload["card"].(map[string]any)
+		header := card["header"].(map[string]any)
+		title := header["title"].(map[string]any)
+		if header["template"] != "red" || title["content"] != "[严重] 测试" {
+			t.Fatalf("header = %v", header)
+		}
+		div := card["elements"].([]any)[0].(map[string]any)
+		text := div["text"].(map[string]any)
+		content, _ := text["content"].(string)
+		if text["tag"] != "plain_text" || !strings.Contains(content, "告警标识: test-key") || !strings.Contains(content, "host_id=control") {
+			t.Fatalf("card lost notification metadata: %v", div)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"code":0,"msg":"ok"}`))
@@ -69,7 +76,7 @@ func TestFeishuSenderSignsRequestWhenSecretIsSet(t *testing.T) {
 	if payload["timestamp"] != "1599360473" || payload["sign"] != want {
 		t.Fatalf("timestamp = %v, sign = %v, want sign %q", payload["timestamp"], payload["sign"], want)
 	}
-	if payload["msg_type"] != "text" {
+	if payload["msg_type"] != "interactive" {
 		t.Fatalf("payload = %v", payload)
 	}
 }
