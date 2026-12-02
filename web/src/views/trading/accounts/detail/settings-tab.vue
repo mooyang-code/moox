@@ -1,84 +1,11 @@
 <template>
   <div class="settings">
-    <!-- 这一页很长：左侧列出各段，点一下滚到对应位置 -->
-    <nav class="settings-nav" aria-label="设置分段">
-      <a-link v-for="item in sections" :key="item.id" @click="scrollTo(item.id)">{{ item.label }}</a-link>
-    </nav>
-    <div class="settings-body">
-      <SectionBlock id="settings-members" title="成员" flush>
-        <template #sub>
-          账户本身的名称、密钥、杠杆在「执行账户」页签里改<template
-            v-if="logical.control_mode === ControlMode.STRATEGY && !membersEditable"
-            >；增删成员、改优先级和启用状态前，要先暂停自动执行</template
-          >
-        </template>
-        <template #extra>
-          <a-tooltip content="先暂停自动执行" :disabled="membersEditable">
-            <a-button type="primary" status="success" size="small" :disabled="!membersEditable" @click="memberDialog?.openAdd()"
-              >添加执行账户</a-button
-            >
-          </a-tooltip>
-        </template>
-        <a-table
-          :bordered="{ cell: true }"
-          row-key="trading_account_id"
-          size="small"
-          :data="rows"
-          :pagination="false"
-          :scroll="{ x: MEMBERS_WIDTH }"
-        >
-          <template #columns>
-            <a-table-column title="执行账户" :width="220">
-              <template #cell="{ record }">
-                <a-link @click="openAccount(record.account)">{{ record.account.name }}</a-link>
-                <div class="tx-muted tx-mono">{{ record.account.trading_account_id }}</div>
-              </template>
-            </a-table-column>
-            <a-table-column title="交易所 · 市场" :width="190">
-              <template #cell="{ record }"
-                ><span class="tx-nowrap"
-                  >{{ exchangeLabel(record.account.exchange) }} · {{ marketsText(record.account.markets) }}</span
-                ></template
-              >
-            </a-table-column>
-            <a-table-column title="优先级" :width="80" align="right">
-              <template #cell="{ record }">{{ record.priority }}</template>
-            </a-table-column>
-            <a-table-column title="启用" :width="70">
-              <template #cell="{ record }">{{ record.enabled ? "是" : "否" }}</template>
-            </a-table-column>
-            <a-table-column title="操作" :width="120" :fixed="isNarrow ? undefined : 'right'">
-              <template #cell="{ record }">
-                <a-space :size="0">
-                  <a-tooltip content="先暂停自动执行" :disabled="membersEditable">
-                    <a-button
-                      size="mini"
-                      type="text"
-                      :disabled="!membersEditable"
-                      @click="memberDialog?.openEdit(record, record.account.name)"
-                      >编辑</a-button
-                    >
-                  </a-tooltip>
-                  <a-tooltip content="先暂停自动执行" :disabled="membersEditable">
-                    <a-button
-                      size="mini"
-                      type="text"
-                      status="danger"
-                      :disabled="!membersEditable"
-                      @click="openRemove(record.account)"
-                      >移出</a-button
-                    >
-                  </a-tooltip>
-                </a-space>
-              </template>
-            </a-table-column>
-          </template>
-          <template #empty>组合里还没有执行账户</template>
-        </a-table>
-      </SectionBlock>
-
+    <!-- 左边是常改的下单和资金设置，右边是不常动的成员、标签、日报和组合信息 -->
+    <div class="main">
       <SectionBlock id="settings-order" title="下单设置">
         <OrderSettingsForm
+          ref="orderForm"
+          embedded
           :settings="settingsOf.order_settings"
           :error="settingsOf.order_settings_error"
           :settlement-asset="logical.settlement_asset"
@@ -86,11 +13,14 @@
           :saving="savingOrder"
           @save="saveOrderSettings"
           @refresh="reload"
+          @dirty="(value: boolean) => (orderDirty = value)"
         />
       </SectionBlock>
 
       <SectionBlock id="settings-fund" title="资金设置">
         <FundSettingsForm
+          ref="fundForm"
+          embedded
           :settings="settingsOf.fund_settings"
           :error="settingsOf.fund_settings_error"
           :paper="logical.execution_mode === ExecutionMode.PAPER"
@@ -103,13 +33,53 @@
           :saving="savingFund"
           @save="saveFundSettings"
           @refresh="reload"
+          @dirty="(value: boolean) => (fundDirty = value)"
         />
+      </SectionBlock>
+    </div>
+
+    <div class="side">
+      <SectionBlock id="settings-members" title="成员" flush>
+        <template #sub>{{ rows.length }} 个执行账户</template>
+        <template #extra>
+          <a-tooltip content="先暂停自动执行" :disabled="membersEditable">
+            <a-link :disabled="!membersEditable" @click="memberDialog?.openAdd()">添加</a-link>
+          </a-tooltip>
+        </template>
+        <div v-for="record in rows" :key="record.trading_account_id" class="member">
+          <div class="member-main">
+            <a-link class="member-name" @click="openAccount(record.account)">{{ record.account.name }}</a-link>
+            <div class="tx-muted">
+              {{ exchangeLabel(record.account.exchange) }} · {{ marketsText(record.account.markets) }} · 优先级
+              {{ record.priority }} · {{ record.enabled ? "启用" : "停用" }}
+            </div>
+          </div>
+          <a-space :size="0">
+            <a-tooltip content="先暂停自动执行" :disabled="membersEditable">
+              <a-button
+                size="mini"
+                type="text"
+                :disabled="!membersEditable"
+                @click="memberDialog?.openEdit(record, record.account.name)"
+                >编辑</a-button
+              >
+            </a-tooltip>
+            <a-tooltip content="先暂停自动执行" :disabled="membersEditable">
+              <a-button size="mini" type="text" status="danger" :disabled="!membersEditable" @click="openRemove(record.account)"
+                >移出</a-button
+              >
+            </a-tooltip>
+          </a-space>
+        </div>
+        <p v-if="!rows.length" class="tx-muted side-note">组合里还没有执行账户</p>
+        <p v-if="logical.control_mode === ControlMode.STRATEGY && !membersEditable" class="tx-muted side-note">
+          增删成员、改优先级和启用状态前，要先暂停自动执行。账户本身的名称、密钥、杠杆在「执行账户」页签里改。
+        </p>
       </SectionBlock>
 
       <SectionBlock id="settings-tags" title="所属标签">
-        <template #sub>把当前组合归入一个或多个组合标签，便于在「标签对比」与「净敞口」里聚合分析</template>
         <template #extra>
-          <a-link @click="openTagCompare">去管理全部标签</a-link>
+          <a-link @click="openTagCompare">管理标签</a-link>
         </template>
         <a-alert v-if="tagsError" type="warning" class="settings-alert" :show-icon="false">
           标签读取失败（{{ tagsError }}），为防覆盖现有绑定已禁止保存。
@@ -124,50 +94,61 @@
             allow-clear
             :loading="loadingTags"
             :disabled="Boolean(tagsError) || savingTags"
-            placeholder="选择要绑定的标签（仅列出同环境同结算币或空标签）"
+            placeholder="选择标签（只列出同环境、同结算币的标签）"
             class="tags-select"
           >
             <a-option v-for="tag in availableTags" :key="tag.tag_id" :value="tag.tag_id" :label="tag.name">
-              <span class="tag-option">
-                <i class="tag-dot" :style="{ background: tag.color || '#165dff' }" />
-                <span>{{ tag.name }}</span>
-                <span class="tx-muted">（{{ tag.logical_account_ids?.length || 0 }} 个组合）</span>
-              </span>
+              {{ tag.name }}<span class="tx-muted">（{{ tag.logical_account_ids?.length || 0 }} 个组合）</span>
             </a-option>
           </a-select>
           <a-button
-            type="primary"
             size="small"
             :loading="savingTags"
             :disabled="Boolean(tagsError) || loadingTags || !tagsDirty"
             @click="saveTags"
           >
-            保存标签绑定
+            保存
           </a-button>
         </div>
         <p v-if="!loadingTags && !tagsError && !availableTags.length" class="tx-muted settings-note">
-          当前空间还没有可绑定的兼容标签，可前往「标签对比」页签新建。
+          还没有可以加入的标签，可以在「管理标签」里新建。
         </p>
       </SectionBlock>
 
       <SectionBlock id="settings-digest" title="资产日报">
-        <template #sub>每天按时区推送本组合的净值、收益率、回撤与集中度摘要至监控里用途为「仅日报 / 全部」的通知渠道</template>
+        <template #sub>每天推送本组合的净值、收益与回撤摘要</template>
         <DigestSchedulePanel scope-type="LOGICAL_ACCOUNT" :scope-id="logical.logical_account_id" scope-label="本组合" />
       </SectionBlock>
 
-      <SectionBlock id="settings-combo" title="组合设置">
-        <a-form :model="{}" layout="vertical" class="combo-form">
-          <a-form-item label="名称"><a-input v-model="comboName" :max-length="64" /></a-form-item>
-          <a-form-item label="运行方式" extra="创建后不能改">
-            <a-input :model-value="logical.control_mode === ControlMode.STRATEGY ? '策略驱动' : '自主下单'" disabled />
-          </a-form-item>
-          <a-form-item label="关联策略" extra="在策略管理里绑定或换绑">
-            <a-input :model-value="strategy ? `${strategy.name}（实例 ${strategy.instanceId}）` : '无'" disabled />
-          </a-form-item>
-          <a-form-item label="结算资产"><a-input :model-value="logical.settlement_asset" disabled /></a-form-item>
-        </a-form>
-        <a-button type="primary" size="small" :loading="renaming" :disabled="!nameDirty" @click="renameCombo">保存</a-button>
+      <SectionBlock id="settings-combo" title="组合">
+        <div class="combo-name">
+          <a-input v-model="comboName" :max-length="64" size="small" aria-label="组合名称" />
+          <a-button size="small" :loading="renaming" :disabled="!nameDirty" @click="renameCombo">改名</a-button>
+        </div>
+        <dl class="combo-kv">
+          <dt>运行方式</dt>
+          <dd>
+            {{ logical.control_mode === ControlMode.STRATEGY ? "策略驱动" : "自主下单"
+            }}<span class="tx-muted">，创建后不能改</span>
+          </dd>
+          <dt>关联策略</dt>
+          <dd>
+            {{ strategy ? `${strategy.name}（实例 ${strategy.instanceId}）` : "无"
+            }}<span class="tx-muted">，在策略管理里换绑</span>
+          </dd>
+          <dt>结算资产</dt>
+          <dd>{{ logical.settlement_asset }}</dd>
+        </dl>
       </SectionBlock>
+    </div>
+
+    <!-- 整页一个保存条：下单设置和资金设置各自提交、各自报告结果 -->
+    <div v-if="orderDirty || fundDirty" class="save-bar">
+      <span>有改动没保存：{{ [orderDirty ? "下单设置" : "", fundDirty ? "资金设置" : ""].filter(Boolean).join("、") }}</span>
+      <a-space>
+        <a-button size="small" @click="restoreAll">还原</a-button>
+        <a-button type="primary" size="small" :loading="savingOrder || savingFund" @click="saveAll">保存</a-button>
+      </a-space>
     </div>
 
     <MemberDialog ref="memberDialog" :logical="logical" :candidates="candidates" :env="env" @saved="onMemberSaved" />
@@ -213,7 +194,6 @@
 </template>
 
 <script setup lang="ts">
-import { useWindowSize } from "@vueuse/core";
 import { computed, inject, onBeforeUnmount, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { Message } from "@arco-design/web-vue";
@@ -252,13 +232,12 @@ import MemberDialog from "./member-dialog.vue";
 const router = useRouter();
 const { logical, accounts, allAccounts, env, strategy, snapshot, membersEditable, reload, bumpDataVersion } =
   inject(detailContextKey)!;
-// 窄屏时右侧操作列不固定，不然会盖住数据列
-const { width: viewportWidth } = useWindowSize();
-const isNarrow = computed(() => viewportWidth.value < 768);
 
-// 各列宽度之和：窄屏时横向滚动，不折行
-const MEMBERS_WIDTH = 220 + 190 + 80 + 70 + 120;
 const memberDialog = ref<InstanceType<typeof MemberDialog>>();
+const orderForm = ref<InstanceType<typeof OrderSettingsForm>>();
+const fundForm = ref<InstanceType<typeof FundSettingsForm>>();
+const orderDirty = ref(false);
+const fundDirty = ref(false);
 const allLogicals = ref<LogicalAccount[]>([]);
 const comboName = ref(logical.value.name);
 const renaming = ref(false);
@@ -298,17 +277,15 @@ const hasStandardAccount = computed(() =>
   rows.value.some(item => item.account.exchange === "binance" && item.account.account_mode === "BINANCE_STANDARD")
 );
 const candidates = computed(() => eligibleAccounts(allAccounts.value, allLogicals.value, logical.value));
-// 左侧分段导航：关闭模拟账户与停用实盘账户统一在「执行账户」页签（需先移出组合）
-const sections = computed(() => [
-  { id: "settings-members", label: "成员" },
-  { id: "settings-order", label: "下单设置" },
-  { id: "settings-fund", label: "资金设置" },
-  { id: "settings-tags", label: "所属标签" },
-  { id: "settings-digest", label: "资产日报" },
-  { id: "settings-combo", label: "组合设置" }
-]);
-function scrollTo(id: string) {
-  document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+/** 保存条：有改动的段各自校验、各自提交；资金设置关闭保证金率监控时仍会单独弹确认。 */
+function saveAll() {
+  if (orderDirty.value) orderForm.value?.submit();
+  if (fundDirty.value) fundForm.value?.submit();
+}
+function restoreAll() {
+  orderForm.value?.reset();
+  fundForm.value?.reset();
+  void reload();
 }
 const nameDirty = computed(() => comboName.value.trim() !== "" && comboName.value.trim() !== logical.value.name);
 
@@ -533,42 +510,84 @@ async function renameCombo() {
 <style scoped>
 .settings {
   display: grid;
-  grid-template-columns: 120px minmax(0, 1fr);
-  align-items: start;
-  gap: var(--moox-space-4);
-}
-
-.settings-nav {
-  position: sticky;
-  top: var(--moox-space-3);
-  display: grid;
-  gap: var(--moox-space-2);
-  justify-items: start;
-}
-
-.settings-body {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 360px);
   gap: var(--moox-space-3);
+  align-items: start;
 }
 
-/* 窄屏：导航横排放在最上面 */
-@media (max-width: 900px) {
+.main,
+.side {
+  display: grid;
+  gap: var(--moox-space-3);
+  min-width: 0;
+}
+
+@media (max-width: 1000px) {
   .settings {
     grid-template-columns: minmax(0, 1fr);
   }
-
-  .settings-nav {
-    position: static;
-    display: flex;
-    flex-wrap: wrap;
-  }
 }
 
-.combo-form {
+.member {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--color-border-1);
+  font-size: 12px;
+}
+
+.member-main {
+  min-width: 0;
+}
+
+.member-name {
+  padding: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.side-note {
+  margin: 10px 16px;
+  font-size: 12px;
+}
+
+.combo-name {
+  display: flex;
+  gap: 8px;
+}
+
+.combo-kv {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-  column-gap: var(--moox-space-6);
+  grid-template-columns: auto 1fr;
+  gap: 6px 12px;
+  margin: 12px 0 0;
+  font-size: 13px;
+}
+
+.combo-kv dt {
+  color: var(--color-text-3);
+}
+
+.combo-kv dd {
+  margin: 0;
+}
+
+.save-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  grid-column: 1 / -1;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 16px;
+  border: 1px solid rgb(var(--orange-3));
+  border-radius: 4px;
+  background: rgb(var(--orange-1));
 }
 
 .dialog-text {
@@ -585,21 +604,8 @@ async function renameCombo() {
 }
 
 .tags-select {
-  min-width: 260px;
-  flex: 1 1 320px;
-}
-
-.tag-option {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.tag-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  flex: none;
+  flex: 1 1 200px;
+  min-width: 200px;
 }
 
 .settings-note {
