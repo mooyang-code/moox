@@ -464,3 +464,70 @@ func TestPaginationCapTruncationAndCancelIsolation(t *testing.T) {
 		}
 	})
 }
+
+// 回归对抗审查 M2：跨多年历史补齐分块（如 4.1 年）按自然年拆分 seDate 顺序拉取并合并去重，
+// 每自然年独立适用 maxPages，使高公告频率标的在长区间补历史时不再触顶总翻页上限。
+func TestPrimarySplitsMultiYearBackfillIntoAnnualWindows(t *testing.T) {
+	stockList := loadFixture(t, "cninfo_szse_stock.json")
+	var seenRanges []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/new/data/szse_stock.json":
+			_, _ = w.Write(stockList)
+		case "/new/hisAnnouncement/query":
+			seDate := r.FormValue("seDate")
+			pageNum := r.FormValue("pageNum")
+			if pageNum == "1" {
+				seenRanges = append(seenRanges, seDate)
+			}
+			// 模拟每自然年各有 2 页（总计 6 页 > MaxPages=2），若不按年拆窗必触顶失败。
+			year := seDate[:4]
+			dayStr := year + "-06-15"
+			if year == "2024" {
+				dayStr = "2024-06-14" // 周五交易日
+			} else if year == "2025" {
+				dayStr = "2025-06-16" // 周一交易日
+			} else {
+				dayStr = "2026-06-15" // 周一交易日
+			}
+			hasMore := pageNum == "1"
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"totalAnnouncement": 2,
+				"hasMore":           hasMore,
+				"announcements": []map[string]any{
+					{
+						"announcementId":    year + "-p" + pageNum,
+						"announcementTitle": "关于利润分配的公告-" + year + "-" + pageNum,
+						"announcementTime":  shanghaiMillis(t, dayStr),
+					},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	p := New(Config{CNINFOBaseURL: srv.URL, SinaBaseURL: srv.URL, MaxPages: 2})
+	got, err := p.FetchFields(context.Background(), marketdata.FieldRequest{
+		SubjectID:    "600519.XSHG",
+		Frequency:    "1d",
+		Start:        time.Date(2024, 3, 1, 0, 0, 0, 0, time.UTC),
+		End:          time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC),
+		NoticeGroups: [][]string{{"利润分配"}},
+	})
+	require.NoError(t, err)
+	require.Equal(t, []string{
+		"2024-03-01~2024-12-31",
+		"2025-01-01~2025-12-31",
+		"2026-01-01~2026-06-30",
+	}, seenRanges)
+	for _, day := range []time.Time{
+		time.Date(2024, 6, 14, 0, 0, 0, 0, time.UTC),
+		time.Date(2025, 6, 16, 0, 0, 0, 0, time.UTC),
+		time.Date(2026, 6, 15, 0, 0, 0, 0, time.UTC),
+	} {
+		require.Equal(t, int64(2), got[day][FieldNoticeCount].Int, day)
+		require.Equal(t, int64(2), got[day][FieldNoticeG1].Int, day)
+	}
+}

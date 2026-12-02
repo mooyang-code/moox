@@ -263,3 +263,33 @@ func TestMoneyFlowPaginationStagnationAndCapError(t *testing.T) {
 	})
 	require.ErrorIs(t, err, marketdata.ErrProtocol)
 }
+
+// 回归对抗审查 M3：实时采集时新浪资金流已有历史但尚未更新到目标交易日，必须返回普通错误阻断写入缺列行；
+// 非实时补采及完全无记录的新股/退市股仍返回 nil, nil。
+func TestRealtimeLaggedMoneyFlowReturnsErrorInsteadOfSilentEmpty(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`[
+			{"opendate":"2026-12-01","netamount":"20","r0_net":"20","r1_net":"0","r2_net":"0","r3_net":"0"}
+		]`))
+	}))
+	defer srv.Close()
+
+	p := New(Config{BaseURL: srv.URL, Now: func() time.Time { return time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC) }})
+	start := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
+	end := time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)
+
+	// 实时批次：滞后停在 12-01，必须报普通错误（非 ErrNoClosedBar）阻止写入空列行。
+	_, err := p.FetchFields(context.Background(), marketdata.FieldRequest{
+		SubjectID: "600519.XSHG", Start: start, End: end, Realtime: true,
+	})
+	require.Error(t, err)
+	require.NotErrorIs(t, err, marketdata.ErrNoClosedBar)
+	require.Contains(t, err.Error(), "还停在 2026-12-01")
+
+	// 非实时补采批次：保持返回 nil, nil（历史缺失或停牌区间不阻断）。
+	got, err := p.FetchFields(context.Background(), marketdata.FieldRequest{
+		SubjectID: "600519.XSHG", Start: start, End: end, Realtime: false,
+	})
+	require.NoError(t, err)
+	require.Nil(t, got)
+}
