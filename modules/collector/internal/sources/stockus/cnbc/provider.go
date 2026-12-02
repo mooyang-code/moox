@@ -45,7 +45,8 @@ const (
 	// Host 是 K 线接口的主机。
 	Host        = "ts-api.cnbc.com"
 	defaultBase = "https://" + Host
-	// barsPath 后面接 /{代码}/1M/{开始}/{结束}/unadjusted/EST5EDT.json，开始、结束是纽约时间 yyyyMMddHHmmss，两端都含。
+	// barsPath 后面接 /{代码}/1M/{开始}/{结束}/unadjusted/EST5EDT.json，开始、结束是纽约时间 yyyyMMddHHmmss，含开始、不含结束
+	// （2026-12-02 实测：AAPL 10:40～10:44 只返回到 10:43，10:40～10:45 才含 10:44）。
 	// 用 unadjusted：与 adjusted 实测返回相同（2026-11-24 核对 KO、AAPL 一年前的日线，含分红日），写明不复权免得口径随上游变。
 	barsPath = "/harmony/app/bars"
 	// userAgent 必须是浏览器的写法，否则 Akamai 返回 403 Access Denied（2026-11-23 实测）。
@@ -238,13 +239,12 @@ func validSymbol(symbol string) bool {
 	return true
 }
 
-// fetchMinutes 请求一只标的在 [start, end)（UTC，按开始时刻）内的 1M。接口的终点含当分钟，所以终点写 end 前一分钟。
+// fetchMinutes 请求一只标的在 [start, end)（UTC，按开始时刻）内的 1M。接口的区间也是含开始、不含结束，终点直接写 end。
 func (p *Provider) fetchMinutes(ctx context.Context, symbol string, start, end time.Time) ([]minuteBar, error) {
-	last := end.Add(-time.Minute)
-	if last.Before(start) {
+	if !start.Before(end) {
 		return nil, nil
 	}
-	path := barsPath + "/" + url.PathEscape(symbol) + "/1M/" + start.In(newYork).Format("20060102150405") + "/" + last.In(newYork).Format("20060102150405") + "/unadjusted/EST5EDT.json"
+	path := barsPath + "/" + url.PathEscape(symbol) + "/1M/" + start.In(newYork).Format("20060102150405") + "/" + end.In(newYork).Format("20060102150405") + "/unadjusted/EST5EDT.json"
 	ctx, finish := httpclient.TraceRequest(ctx, Host)
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, p.baseURL+path, nil)
 	if err != nil {
@@ -275,7 +275,7 @@ func (p *Provider) fetchMinutes(ctx context.Context, symbol string, start, end t
 	if err != nil {
 		return nil, err
 	}
-	// 接口按纽约时间的分钟取，两端都含；这里按请求区间再裁一次，分窗请求时窗口边界不会重复。
+	// 接口按纽约时间的分钟取；这里按请求区间再裁一次，上游口径变了也不会多出区间外的分钟。
 	kept := minutes[:0]
 	for _, minute := range minutes {
 		if !minute.Start.Before(start) && minute.Start.Before(end) {
