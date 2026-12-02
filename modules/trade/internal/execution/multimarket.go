@@ -456,11 +456,12 @@ func (m *MultiMarket) ListFundingRates(ctx context.Context, start, end time.Time
 }
 
 var (
-	_ PublicMarketData  = (*MultiMarketData)(nil)
-	_ ExchangeIdentity  = (*MultiMarketData)(nil)
-	_ QuotePrefetcher   = (*MultiMarketData)(nil)
-	_ FundingRateSource = (*MultiMarketData)(nil)
-	_ CapabilityProbe   = (*MultiMarketData)(nil)
+	_ PublicMarketData      = (*MultiMarketData)(nil)
+	_ ExchangeIdentity      = (*MultiMarketData)(nil)
+	_ QuotePrefetcher       = (*MultiMarketData)(nil)
+	_ FundingRateSource     = (*MultiMarketData)(nil)
+	_ CorporateActionSource = (*MultiMarketData)(nil)
+	_ CapabilityProbe       = (*MultiMarketData)(nil)
 )
 
 // MultiMarketData 把多个单市场公共行情源按市场路由合成一个公共行情源（供开通多市场的模拟账户使用）。
@@ -537,10 +538,14 @@ func (m *MultiMarketData) PrefetchQuotes(ctx context.Context, keys []exchange.Sy
 }
 
 func (m *MultiMarketData) Supports(capability string) bool {
-	if capability == CapabilityFundingRates {
+	switch capability {
+	case CapabilityFundingRates:
 		return Supports(m.sources[exchange.MarketTypeSwap], CapabilityFundingRates)
+	case CapabilityCorporateAction:
+		return Supports(m.sources[exchange.MarketTypeEquity], CapabilityCorporateAction)
+	default:
+		return false
 	}
-	return false
 }
 
 func (m *MultiMarketData) ListFundingRates(ctx context.Context, start, end time.Time, symbols []string) ([]exchange.FundingRate, error) {
@@ -549,4 +554,20 @@ func (m *MultiMarketData) ListFundingRates(ctx context.Context, start, end time.
 		return nil, &exchange.Error{Kind: exchange.ErrorRejected, Err: fmt.Errorf("账户的永续市场不支持资金费率查询")}
 	}
 	return source.ListFundingRates(ctx, start, end, symbols)
+}
+
+func (m *MultiMarketData) GetCorporateActionSnapshot(ctx context.Context, key exchange.SymbolKey) (CorporateActionSnapshot, error) {
+	source := CorporateActionsOf(m.sources[exchange.MarketTypeEquity])
+	if source == nil {
+		return CorporateActionSnapshot{}, &exchange.Error{Kind: exchange.ErrorRejected, Err: fmt.Errorf("账户的股票市场不支持除权除息行情查询")}
+	}
+	return source.GetCorporateActionSnapshot(ctx, key)
+}
+
+func (m *MultiMarketData) GetPrevTradingDayClose(ctx context.Context, instrumentID string, todayDate string) (PrevDailyClose, error) {
+	source := CorporateActionsOf(m.sources[exchange.MarketTypeEquity])
+	if source == nil {
+		return PrevDailyClose{}, &exchange.Error{Kind: exchange.ErrorRejected, Err: fmt.Errorf("账户的股票市场不支持除权除息行情查询")}
+	}
+	return source.GetPrevTradingDayClose(ctx, instrumentID, todayDate)
 }

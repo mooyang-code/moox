@@ -10,12 +10,13 @@ import (
 
 // 可选能力的名字，配合 CapabilityProbe 与 Supports 使用。
 const (
-	CapabilityTransfer      = "transfer"
-	CapabilityFeeDiscount   = "fee_discount"
-	CapabilityDust          = "dust"
-	CapabilityAccountEvents = "account_events"
-	CapabilityFundingRates  = "funding_rates"
-	CapabilityLedger        = "ledger"
+	CapabilityTransfer        = "transfer"
+	CapabilityFeeDiscount     = "fee_discount"
+	CapabilityDust            = "dust"
+	CapabilityAccountEvents   = "account_events"
+	CapabilityFundingRates    = "funding_rates"
+	CapabilityLedger          = "ledger"
+	CapabilityCorporateAction = "corporate_action"
 )
 
 // CapabilityProbe 由实现了某个可选能力接口、但只在部分市场或运行条件下可用的适配器实现：
@@ -48,6 +49,9 @@ func implementsCapability(adapter any, capability string) bool {
 		return ok
 	case CapabilityLedger:
 		_, ok := adapter.(LedgerSource)
+		return ok
+	case CapabilityCorporateAction:
+		_, ok := adapter.(CorporateActionSource)
 		return ok
 	default:
 		return false
