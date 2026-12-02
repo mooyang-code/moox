@@ -157,7 +157,7 @@ func dingTalkColor(t tone) func(string) string {
 	case toneResolved:
 		code = "#52C41A"
 	case toneCritical:
-		code = "#F5222D"
+		code = colorCriticalHex
 	case toneWarning:
 		code = "#FAAD14"
 	}

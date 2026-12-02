@@ -31,7 +31,7 @@ var toneCases = []struct {
 	{
 		name:           "严重",
 		message:        Message{Key: "s/c", Severity: SeverityCritical, Title: "存储不可用", Body: "状态：新告警\n问题：连接失败"},
-		weCom:          "**<font color=\"warning\">[严重]</font> 存储不可用**\n状态：<font color=\"warning\">新告警</font>\n问题：连接失败\n<font color=\"comment\">告警标识：s/c</font>",
+		weCom:          "**<font color=\"#F5222D\">[严重]</font> 存储不可用**\n状态：<font color=\"#F5222D\">新告警</font>\n问题：连接失败\n<font color=\"comment\">告警标识：s/c</font>",
 		ding:           "**MooX <font color=#F5222D>[严重]</font> 存储不可用**\n\n状态：<font color=#F5222D>新告警</font>\n\n问题：连接失败\n\n告警标识：s/c",
 		feishuTemplate: "red",
 		feishuTitle:    "[严重] 存储不可用",
