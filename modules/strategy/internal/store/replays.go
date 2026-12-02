@@ -279,7 +279,7 @@ func (s *Store) CreateReplay(ctx context.Context, replay Replay) error {
 			return err
 		}
 		if active >= MaxActiveReplays {
-			return fmt.Errorf("空间 %s 已有 %d 个排队或运行中的回放，请等它们完成或取消后再发起", replay.SpaceID, active)
+			return invalidErrf("空间 %s 已有 %d 个排队或运行中的回放，请等它们完成或取消后再发起", replay.SpaceID, active)
 		}
 		nowMs := millis(now)
 		return tx.Exec(sqlInsertReplay, replay.ReplayID, stringValue(replay.StrategyID), stringValue(replay.InstanceID), stringValue(replay.SessionID), replay.DSLYaml, replay.DSLHash, replay.Calendar, bar, replay.SpaceID, string(tasksJSON), input, millis(replay.StartTime), millis(replay.EndTime), replay.SpotFeeBps, replay.SwapFeeBps, replay.SlippageBps, replay.FundingColumn, membersJSON, string(factorsJSON), nowMs, nowMs).Error

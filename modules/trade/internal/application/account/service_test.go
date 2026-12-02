@@ -743,3 +743,39 @@ func TestUpdateDisableAndAddMemberConcurrentNeverBypassMembershipCheck(t *testin
 		}
 	}
 }
+
+// 实盘永续账户的结算资产只能是 USDT：建户时拒绝且不落库，现货账户不受这条限制。
+func TestCreateRejectsLiveSwapAccountWithNonUSDTSettlement(t *testing.T) {
+	db := openTestAccountStore(t)
+	service := Service{Store: db, Secrets: &fakeSecrets{secret: validSecret()}, Inspector: okInspector}
+
+	value := validSwapAccount()
+	setLive(&value, exchange.AccountEnvironmentTestnet, "secret-1")
+	value.SettlementAsset = "USDC"
+	_, err := service.Create(context.Background(), value)
+	require.ErrorIs(t, err, tradingaccount.ErrInvalidAccount)
+	require.ErrorContains(t, err, "SWAP 账户结算资产必须为 USDT")
+	require.Zero(t, accountCount(t, db))
+
+	spot := validAccount()
+	spot.SettlementAsset = "USDC"
+	require.NoError(t, spot.Validate())
+}
+
+// 实盘永续账户改结算资产：改成 USDC 被拒，库里仍是 USDT。
+func TestUpdateRejectsLiveSwapAccountChangingSettlementToNonUSDT(t *testing.T) {
+	db := openTestAccountStore(t)
+	value := validSwapAccount()
+	setLive(&value, exchange.AccountEnvironmentTestnet, "secret-1")
+	seedAccount(t, db, value)
+	service := Service{Store: db, Secrets: &fakeSecrets{secret: validSecret()}, Inspector: okInspector}
+
+	asset := "USDC"
+	_, err := service.Update(context.Background(), UpdateCommand{
+		TradingAccountID: value.TradingAccountID, SettlementAsset: &asset,
+	})
+	require.ErrorIs(t, err, tradingaccount.ErrInvalidAccount)
+	stored, err := db.GetTradingAccount(context.Background(), value.SpaceID, value.TradingAccountID)
+	require.NoError(t, err)
+	require.Equal(t, "USDT", stored.SettlementAsset)
+}

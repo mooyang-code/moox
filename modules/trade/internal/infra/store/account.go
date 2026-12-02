@@ -412,7 +412,7 @@ func (r TradingAccountRecord) InspectionBlockers() []exchange.InspectionFinding 
 	return inspection.BlockersFor(r.MarketTypes())
 }
 
-// Validate 校验执行账户的字段完整性、市场规范、实盘/模拟盘配置与杠杆约束。
+// Validate 校验执行账户的字段完整性、市场规范、实盘/模拟盘配置、SWAP 结算资产与杠杆约束。
 func (r TradingAccountRecord) Validate() error {
 	exch := exchange.Exchange(r.Exchange)
 	execMode := exchange.ExecutionMode(r.ExecutionMode)
@@ -455,6 +455,9 @@ func (r TradingAccountRecord) Validate() error {
 		if err := tradingaccount.ValidatePaperParams(initial, maker, taker, slippage, r.PaperConfig.OrderRetentionDays); err != nil {
 			return err
 		}
+	}
+	if err := tradingaccount.ValidateSwapSettlementAsset(r.HasLeverageMarket(), r.SettlementAsset); err != nil {
+		return err
 	}
 	return tradingaccount.ValidateLeverageRules(r.HasLeverageMarket(), exchange.MarginMode(r.MarginMode), r.LeverageSettings)
 }
