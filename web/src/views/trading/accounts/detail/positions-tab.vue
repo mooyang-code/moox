@@ -96,6 +96,7 @@
         <a-table-column v-if="logical.control_mode === ControlMode.STRATEGY" title="目标" :width="120" align="right">
           <template #cell="{ record }">
             <span class="tx-num">{{ targetCellText(record) }}</span>
+            <div v-if="targetSplitText(record)" class="sub tx-muted tx-num">{{ targetSplitText(record) }}</div>
           </template>
         </a-table-column>
         <a-table-column v-if="logical.control_mode === ControlMode.STRATEGY" title="差额" :width="190" align="right">
@@ -117,6 +118,11 @@
                   {{ line.amount !== null ? fmtMoney(line.amount) : fmtQtyShort(line.quantity) }}
                   <div class="sub tx-muted">{{ fmtQtyShort(line.quantity) }} {{ record.coin }}</div>
                 </div>
+              </template>
+              <!-- 后端判未到位、但差额合计为 0 或目标是保持（例如两个成员一多一空）：写出哪个市场未到位，不能写成已到位 -->
+              <template v-else-if="record.state === 'off'">
+                <div v-if="record.offSpot" class="tx-warn">{{ spotTitle }} 未到位</div>
+                <div v-if="record.offSwap" class="tx-warn">永续 未到位</div>
               </template>
               <span v-else-if="record.targetSpot?.hold || record.targetSwap?.hold" class="tx-muted">保持</span>
               <span v-else class="tx-muted">已到位</span>
@@ -286,13 +292,18 @@ function splitText(row: CoinRow) {
   if (row.spotBalance > Math.abs(row.actualSpot) + 1e-12) parts.push(`现货钱包共 ${fmtQtyShort(row.spotBalance)}`);
   return parts.join(" · ");
 }
-/** 目标数量：同样把现货与永续合在一起写，保持当前持仓的写“保持”。 */
+/** 目标数量：同样把现货与永续合在一起写；两侧都有目标时在下面拆开，“保持”只标在对应那一侧。 */
 function targetCellText(row: CoinRow) {
   const cells = [row.targetSpot, row.targetSwap].filter((cell): cell is NonNullable<typeof cell> => Boolean(cell));
   if (!cells.length) return "—";
-  if (cells.some(cell => cell.hold)) return "保持";
-  const total = cells.reduce((sum, cell) => sum + (cell.quantity ?? 0), 0);
-  return directed(total);
+  if (cells.length === 1) return cells[0].hold ? "保持" : directed(cells[0].quantity ?? 0);
+  if (cells.some(cell => cell.hold)) return "见下";
+  return directed(cells.reduce((sum, cell) => sum + (cell.quantity ?? 0), 0));
+}
+function targetSplitText(row: CoinRow) {
+  if (!row.targetSpot || !row.targetSwap) return "";
+  const side = (cell: NonNullable<CoinRow["targetSpot"]>) => (cell.hold ? "保持" : directed(cell.quantity ?? 0));
+  return `${spotTitle.value} ${side(row.targetSpot)} · 永续 ${side(row.targetSwap)}`;
 }
 /** 默认的执行账户：启用并开通了标的所在市场的成员里，这个市场持仓最大的；都没有持仓时取第一个。 */
 function memberFor(row: CoinRow, hint: OrderHint): string | undefined {

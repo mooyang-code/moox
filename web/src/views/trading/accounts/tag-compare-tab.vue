@@ -26,8 +26,8 @@
                 {{ option.label }}
                 <span class="tx-muted picker-sub">{{ option.sub }}</span>
               </span>
-              <span class="tx-num" :class="pnlClass(option.nav === null ? null : option.nav - 1)">{{
-                fmtNav(option.nav, 3)
+              <span class="tx-num" :class="pnlClass(navOf(option) === null ? null : navOf(option)! - 1)">{{
+                fmtNav(navOf(option), 3)
               }}</span>
             </label>
           </template>
@@ -87,6 +87,7 @@
             <thead>
               <tr>
                 <th>风险</th>
+                <th class="r">当前净值</th>
                 <th class="r">当前回撤</th>
                 <th class="r">最大回撤</th>
                 <th class="r">年化收益</th>
@@ -96,6 +97,7 @@
             <tbody>
               <tr v-for="row in metricRows" :key="row.key">
                 <td><i class="dot" :style="{ background: colorOf(row.key) }" />{{ row.label }}</td>
+                <td class="r">{{ fmtNav(row.currentNav) }}</td>
                 <td class="r" :class="drawdownClass(row.currentDrawdown)">
                   {{ fmtDrawdown(row.currentDrawdown) }}<span v-if="row.drawdownExceeded" class="warn-mark">超提醒线</span>
                 </td>
@@ -186,6 +188,13 @@ let renderSeq = 0;
 // 颜色按勾选顺序分配，曲线、勾选列表和对照表用同一种颜色
 const colors = computed(() => comparisonColors(selectedKeys.value));
 const colorOf = (key: string) => colors.value.get(key);
+// 勾选列表里的净值：组合用列表接口带的值；标签没有现成的值，勾选读到绩效后用读到的当前净值
+function navOf(option: (typeof compareOptions.value)[number]): number | null {
+  if (option.nav !== null) return option.nav;
+  const loaded = loadedResults.value.find(item => item.option.key === option.key);
+  const nav = Number(loaded?.perf.current_nav);
+  return loaded && loaded.perf.current_nav !== undefined && Number.isFinite(nav) ? nav : null;
+}
 
 const chartTitle = computed(() => (view.value === "nav" ? "单位净值" : view.value === "drawdown" ? "水下回撤" : "累计收益率"));
 const chartSub = computed(() =>
