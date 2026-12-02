@@ -580,6 +580,12 @@ watch(
   { immediate: true }
 );
 watch([logicalId, dataVersion], () => void loadPerformance(), { immediate: true });
+// 页面一直开着时，净值和收益每分钟跟着重算一次（权益数字仍是 5 秒刷新）
+usePolling(
+  () => loadPerformance(),
+  60_000,
+  () => Boolean(logicalId.value) && !notFound.value
+);
 // 订单、成交、资金流水原来各是一个页签：旧链接换到交易记录里对应的那种记录
 watch(
   () => route.query.tab,

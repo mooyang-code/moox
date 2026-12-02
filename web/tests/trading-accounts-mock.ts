@@ -96,6 +96,8 @@ const logicals = [
     return_7d: "0.021",
     return_30d: "0.045",
     return_all: "0.045",
+    nav_sparkline: ["0.962", "0.971", "0.968", "0.979", "0.985", "0.981", "0.99", "0.996", "1.002", "1.008501"],
+    current_drawdown: "0.0123",
     tag_ids: ["tag-trend"],
     pending_cashflow_count: 0
   },

@@ -39,6 +39,11 @@ const COMPARE_PALETTE = ["#165dff", "#00b42a", "#ff7d00", "#722ed1", "#0fc6c2", 
 
 const MINUTE_BUCKET_MS = 60_000;
 
+/** 对比图按勾选顺序给每个对象分配颜色，最多 8 个互不重复。 */
+export function comparisonColors(keys: readonly string[]): Map<string, string> {
+  return new Map(keys.map((key, idx) => [key, COMPARE_PALETTE[idx % COMPARE_PALETTE.length]]));
+}
+
 export function periodLabel(period: string): string {
   return PERIOD_LABELS[period] || period;
 }
