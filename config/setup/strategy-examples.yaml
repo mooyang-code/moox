@@ -1,6 +1,8 @@
 # setup start 给各空间创建的默认示例策略与模拟组合种子。
 # observation：不挂账户的观察示例（只计算不下单），没有登记的空间不建观察示例。
 # paper：挂默认模拟组合的示例；部署了 Trade 时建模拟账户与组合并直接确认下单（只有模拟账户，不碰实盘），没部署 Trade 时按观察实例建。
+# accounts 是组合的子账户（执行账户），按列表顺序设成员优先级 1、2……：加仓先用优先级高的账户，资金用完才用下一个。
+# crypto 的默认组合放币安、OKX 两个合约模拟账户各 5 万 USDT，用来展示一个组合跨两家交易所；股票空间各一个子账户。
 # 股票资金按整手算：每只 2.45%～2.5% 时，资金太少会有一手都买不起的标的（茅台一手约 15 万）；
 # 美股 10 万美元：每只约 2450 美元，买不起一股的高价股（NVR、BKNG、AZO 等）不买。
 # 股票场所的佣金取 taker_fee_rate（A 股最低 5 元、港股最低 3 港元、美股最低 1 美元由场所规则加）。
@@ -19,53 +21,62 @@ paper:
     market: swap
     factor_task: ftask_swap_5m
     dsl: examples/strategies/dual_ma_swap_5m.yaml
-    account_name: 默认合约模拟账户
     logical_name: 默认合约模拟组合
-    exchange: binance
     settlement_asset: USDT
-    initial_balance: "100000"
-    maker_fee_rate: "0.0002"
-    taker_fee_rate: "0.0005"
     reserve_ratio: "0.05"
+    accounts:
+      - name: 默认币安合约模拟账户
+        exchange: binance
+        initial_balance: "50000"
+        maker_fee_rate: "0.0002"
+        taker_fee_rate: "0.0005"
+      - name: 默认OKX合约模拟账户
+        exchange: okx
+        initial_balance: "50000"
+        maker_fee_rate: "0.0002"
+        taker_fee_rate: "0.0005"
   - space_id: stockcn
     strategy_id: default_dual_ma_cn_5m
     instance_id: default_dual_ma_cn_5m
     market: equity
     factor_task: ftask_cn_5m
     dsl: examples/strategies/dual_ma_cn_5m.yaml
-    account_name: 默认A股模拟账户
     logical_name: 默认A股模拟组合
-    exchange: ashare
     settlement_asset: CNY
-    initial_balance: "10000000"
-    maker_fee_rate: "0.00025"
-    taker_fee_rate: "0.00025"
     reserve_ratio: "0.02"
+    accounts:
+      - name: 默认A股模拟账户
+        exchange: ashare
+        initial_balance: "10000000"
+        maker_fee_rate: "0.00025"
+        taker_fee_rate: "0.00025"
   - space_id: stockhk
     strategy_id: default_dual_ma_hk_5m
     instance_id: default_dual_ma_hk_5m
     market: equity
     factor_task: ftask_hk_5m
     dsl: examples/strategies/dual_ma_hk_5m.yaml
-    account_name: 默认港股模拟账户
     logical_name: 默认港股模拟组合
-    exchange: hkex
     settlement_asset: HKD
-    initial_balance: "10000000"
-    maker_fee_rate: "0.0003"
-    taker_fee_rate: "0.0003"
     reserve_ratio: "0.02"
+    accounts:
+      - name: 默认港股模拟账户
+        exchange: hkex
+        initial_balance: "10000000"
+        maker_fee_rate: "0.0003"
+        taker_fee_rate: "0.0003"
   - space_id: stockus
     strategy_id: default_dual_ma_us_5m
     instance_id: default_dual_ma_us_5m
     market: equity
     factor_task: ftask_us_5m
     dsl: examples/strategies/dual_ma_us_5m.yaml
-    account_name: 默认美股模拟账户
     logical_name: 默认美股模拟组合
-    exchange: usstock
     settlement_asset: USD
-    initial_balance: "100000"
-    maker_fee_rate: "0.0001"
-    taker_fee_rate: "0.0001"
     reserve_ratio: "0.02"
+    accounts:
+      - name: 默认美股模拟账户
+        exchange: usstock
+        initial_balance: "100000"
+        maker_fee_rate: "0.0001"
+        taker_fee_rate: "0.0001"
