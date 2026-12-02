@@ -61,50 +61,49 @@
           </a-space>
         </div>
 
-        <div class="strip">
+        <dl class="facts">
           <div>
-            <div class="k">权益</div>
-            <div class="v tx-num">
+            <dt>权益</dt>
+            <dd class="tx-num">
               {{ fmtMoney(totalEquity) }}<small v-if="totalEquity !== null">{{ logical.settlement_asset }}</small>
-            </div>
-            <div class="d">同步于 <TimeText :value="latestSync" :zone="displayZone" precision="minute" /></div>
-            <!-- 还没读到权益（新建账户首次同步前）时显示“—”，不能按 0 算成 −100% -->
-            <div v-if="initialBalance" class="d tx-num">
-              较初始 {{ fmtMoney(initialBalance, 0) }}：{{ equityChange === null ? "—" : fmtSigned(equityChange) }}（{{
-                equityChange === null ? "—" : fmtPercent(equityChange / initialBalance)
-              }}）
-            </div>
+            </dd>
           </div>
           <div>
-            <div class="k">近 24 小时</div>
-            <div class="v tx-num" :class="pnlClass(dayChange?.amount)">
-              {{ dayChange ? fmtSigned(dayChange.amount) : "—" }}
-            </div>
-            <div class="d">{{ dayChange?.ratio != null ? fmtPercent(dayChange.ratio) : "权益变化，按资金曲线" }}</div>
+            <dt>单位净值</dt>
+            <dd class="tx-num">{{ fmtNav(performance?.current_nav) }}</dd>
+          </div>
+          <div v-for="item in headerPeriods" :key="item.period">
+            <dt>{{ item.label }}</dt>
+            <dd class="tx-num" :class="pnlClass(item.rate)">
+              {{ fmtPercentText(item.rate)
+              }}<small v-if="item.pnl !== undefined" :class="pnlClass(item.pnl)">{{ fmtSigned(item.pnl) }}</small>
+            </dd>
           </div>
           <div>
-            <div class="k">可用资金</div>
-            <div class="v tx-num">{{ fmtMoney(totals.available) }}</div>
-            <div class="d">可用于新开仓</div>
+            <dt>当前回撤</dt>
+            <dd class="tx-num" :class="drawdownClass(performance?.metrics?.current_drawdown)">
+              {{ fmtDrawdown(performance?.metrics?.current_drawdown) }}
+            </dd>
+            <div class="facts-sub tx-num">最大 {{ fmtDrawdown(performance?.metrics?.max_drawdown) }}</div>
           </div>
-          <div v-if="logical.markets?.includes('swap')">
-            <div class="k">保证金占用</div>
-            <div class="v tx-num">{{ fmtMoney(totals.margin) }}</div>
-            <div class="d">占权益 {{ totalEquity ? fmtPercent(totals.margin / totalEquity, 1).replace("+", "") : "—" }}</div>
-          </div>
-          <div v-if="logical.markets?.includes('swap')">
-            <div class="k">未实现盈亏</div>
-            <div class="v tx-num" :class="pnlClass(totals.unrealizedPnl)">{{ fmtSigned(totals.unrealizedPnl) }}</div>
-            <div class="d">永续按标记价</div>
-          </div>
-          <div>
-            <div class="k">{{ logical.control_mode === ControlMode.STRATEGY ? "持仓 / 目标" : "持仓" }}</div>
-            <div class="v tx-num">
-              {{ snapshotCount }}<small v-if="logical.control_mode === ControlMode.STRATEGY">/ {{ targetCoins }}</small>
-            </div>
-            <div v-if="logical.control_mode === ControlMode.STRATEGY" class="d">{{ offText }}</div>
-            <div v-else-if="positionTotalText" class="d">{{ positionTotalText }}</div>
-          </div>
+        </dl>
+        <div class="run-line tx-num">
+          <span>可用资金 {{ fmtMoney(totals.available) }}</span>
+          <template v-if="logical.markets?.includes('swap')">
+            <span
+              >保证金占用 {{ fmtMoney(totals.margin) }}（占权益
+              {{ totalEquity ? fmtPercent(totals.margin / totalEquity, 1).replace("+", "") : "—" }}）</span
+            >
+            <span
+              >未实现盈亏 <b :class="pnlClass(totals.unrealizedPnl)">{{ fmtSigned(totals.unrealizedPnl) }}</b></span
+            >
+          </template>
+          <span v-if="logical.control_mode === ControlMode.STRATEGY"
+            >持仓 {{ snapshotCount }} / 目标 {{ targetCoins }}（{{ offText }}）</span
+          >
+          <span v-else>持仓 {{ snapshotCount }}{{ positionTotalText ? `（${positionTotalText}）` : "" }}</span>
+          <span>同步于 <TimeText :value="latestSync" :zone="displayZone" precision="minute" /></span>
+          <span v-if="performanceError" class="tx-neg">净值读取失败：{{ performanceError }}</span>
         </div>
 
         <div class="banners">
@@ -173,9 +172,7 @@
 
         <OverviewTab v-if="tab === 'overview'" />
         <PositionsTab v-else-if="tab === 'positions'" />
-        <OrdersTab v-else-if="tab === 'orders'" />
-        <FillsTab v-else-if="tab === 'fills'" />
-        <LedgerTab v-else-if="tab === 'ledger'" />
+        <TradesTab v-else-if="tab === 'trades'" />
         <CashflowsTab v-else-if="tab === 'cashflows'" />
         <SettingsTab v-else />
 
@@ -199,7 +196,7 @@
           :submit="submitPause"
         >
           <p class="dialog-text">
-            暂停后不再按策略目标下单。已经提交的订单不会自动撤销，需要的话到「订单」里撤。策略照常给出目标，恢复后从当时最新的目标继续调整。
+            暂停后不再按策略目标下单。已经提交的订单不会自动撤销，需要的话到「交易记录」的订单里撤。策略照常给出目标，恢复后从当时最新的目标继续调整。
           </p>
         </ConfirmDialog>
 
@@ -304,6 +301,7 @@ import {
   flattenLogicalAccount,
   flattenTradingAccount,
   getLogicalAccount,
+  getPortfolioPerformance,
   isTradeNotFound,
   getLogicalAccountTarget,
   listOperatorActions,
@@ -315,7 +313,14 @@ import {
   resumeLogicalAccount,
   syncTradingAccount
 } from "@/api/trade";
-import type { LogicalAccount, LogicalAccountTarget, Order, TargetLane, TradingAccount } from "@/api/trade";
+import type {
+  GetPortfolioPerformanceRsp,
+  LogicalAccount,
+  LogicalAccountTarget,
+  Order,
+  TargetLane,
+  TradingAccount
+} from "@/api/trade";
 import { accountMapOf } from "../account-list";
 import ConfirmDialog from "@/components/trade-confirm/confirm-dialog.vue";
 import { strategyInstanceDetailLink } from "@/router/links";
@@ -327,6 +332,7 @@ import {
   logicalEnvironment
 } from "@/components/trade-confirm/environment";
 import { fmtMoney, fmtPercent, fmtQty, fmtSigned, pnlClass } from "../shared/format";
+import { drawdownClass, fmtDrawdown, fmtNav, fmtPercentText, periodReturnOf } from "../shared/performance-model";
 import { instrumentName, isStockLogical, marketLabel, marketsTotalText } from "../shared/markets";
 import { loadPositionSnapshot, positionCount, type PositionSnapshot } from "../shared/position-snapshot";
 import { loadStrategyLinks, type StrategyLink } from "../shared/strategy-link";
@@ -334,27 +340,23 @@ import { useActionTracker } from "./action-tracker";
 import { detailContextKey, type OrderPrefill } from "./context";
 import {
   detailTabs,
-  equityChangeOf,
   flattenPreview,
   isFlattenRunning,
-  logicalDayChange,
+  legacyTradeKind,
   logicalEquity,
   memberTotals,
-  paperInitialBalance,
   runningAction,
   tabFromQuery,
   targetExpired
 } from "./detail-model";
 import { operatorActionTypeText } from "./operator-actions-model";
 import CashflowsTab from "./cashflows-tab.vue";
-import FillsTab from "./fills-tab.vue";
-import LedgerTab from "./ledger-tab.vue";
 import OrderDialog from "./order-dialog.vue";
-import OrdersTab from "./orders-tab.vue";
 import OverviewTab from "./overview-tab.vue";
 import PositionsTab from "./positions-tab.vue";
 import { buildCoinRows, targetCoinCount } from "./positions-model";
 import SettingsTab from "./settings-tab.vue";
+import TradesTab from "./trades-tab.vue";
 import { formatInstant } from "@/utils/time-zone";
 import { useDisplayZone } from "@/hooks/useDisplayZone";
 
@@ -398,10 +400,7 @@ const enabledAccounts = computed(() =>
     .filter((item): item is TradingAccount => Boolean(item))
 );
 const totalEquity = computed(() => logicalEquity(logical.value));
-const dayChange = computed(() => logicalDayChange(logical.value));
 const totals = computed(() => memberTotals(enabledAccounts.value));
-const initialBalance = computed(() => paperInitialBalance(enabledAccounts.value));
-const equityChange = computed(() => equityChangeOf(totalEquity.value, initialBalance.value));
 const latestSync = computed(() => Math.max(0, ...enabledAccounts.value.map(item => Number(item.last_sync_at) || 0)));
 const exchangesText = computed(() => {
   const names = [...new Set(enabledAccounts.value.map(item => exchangeLabel(item.exchange)))];
@@ -436,6 +435,39 @@ const offText = computed(() => {
 });
 const membersEditable = computed(
   () => logical.value?.control_mode === ControlMode.MANUAL || logical.value?.automation_state === "PAUSED"
+);
+
+// 页头与概览右栏的净值、多周期收益和回撤：成立以来、结算币口径，不跟 5 秒轮询，只在打开组合和数据变化（出入金、成员、设置、操作）后重读。
+const performance = ref<GetPortfolioPerformanceRsp | null>(null);
+const performanceError = ref("");
+const performanceRequests = createLatestRequestGuard();
+async function loadPerformance() {
+  const id = logicalId.value;
+  if (!id) return;
+  const request = performanceRequests.begin();
+  try {
+    const rsp = await getPortfolioPerformance({ logical_account_id: id });
+    if (!request.isLatest() || id !== logicalId.value) return;
+    performance.value = rsp;
+    performanceError.value = "";
+  } catch (cause) {
+    if (!request.isLatest() || id !== logicalId.value) return;
+    performanceError.value = cause instanceof Error ? cause.message : "请稍后重试";
+  }
+}
+const HEADER_PERIODS = [
+  { period: "1d", label: "近 1 天" },
+  { period: "7d", label: "近 7 天" },
+  { period: "30d", label: "近 30 天" },
+  { period: "all", label: "成立以来" }
+] as const;
+const headerPeriods = computed(() =>
+  HEADER_PERIODS.map(item => {
+    const row = periodReturnOf(performance.value?.period_returns, item.period);
+    // 只在近 1 天旁边写金额，其余周期看收益率
+    const pnl = item.period === "1d" && row?.net_pnl ? row.net_pnl : undefined;
+    return { ...item, rate: row?.return_rate, pnl };
+  })
 );
 
 const tracker = useActionTracker({
@@ -540,12 +572,26 @@ watch(
     targetLanes.value = [];
     strategy.value = null;
     snapshot.value = { swapPositions: [], spotHoldings: [] };
+    performanceRequests.invalidate();
+    performance.value = null;
+    performanceError.value = "";
     void loadFirst();
+  },
+  { immediate: true }
+);
+watch([logicalId, dataVersion], () => void loadPerformance(), { immediate: true });
+// 订单、成交、资金流水原来各是一个页签：旧链接换到交易记录里对应的那种记录
+watch(
+  () => route.query.tab,
+  value => {
+    const kind = legacyTradeKind(value);
+    if (kind) void router.replace({ query: { ...route.query, tab: "trades", kind: kind === "orders" ? undefined : kind } });
   },
   { immediate: true }
 );
 onBeforeUnmount(() => {
   reloads.invalidate();
+  performanceRequests.invalidate();
 });
 
 function setTab(key: string) {
@@ -691,6 +737,8 @@ provide(detailContextKey, {
   snapshot,
   coinRows,
   strategy,
+  performance,
+  performanceError,
   tracker,
   dataVersion,
   membersEditable,
@@ -741,51 +789,69 @@ provide(detailContextKey, {
   font-size: 13px;
 }
 
-.strip {
+.facts {
   display: flex;
   flex-wrap: wrap;
-  margin: var(--moox-space-3) 0;
-  border-top: 1px solid var(--color-border-2);
-  border-bottom: 1px solid var(--color-border-2);
+  gap: 12px 0;
+  margin: var(--moox-space-4) 0 var(--moox-space-2);
 }
 
-.strip > div {
-  min-width: 140px;
-  flex: 1 1 140px;
-  padding: 12px 16px;
-  border-right: 1px solid var(--color-border-2);
+.facts > div {
+  min-width: 0;
+  padding: 0 24px;
+  border-left: 1px solid var(--color-border-2);
 }
 
-.strip > div:last-child {
-  border-right: 0;
+.facts > div:first-child {
+  padding-left: 0;
+  border-left: 0;
 }
 
-.strip .k {
+.facts dt {
   color: var(--color-text-3);
   font-size: 12px;
 }
 
-.strip .v {
-  font-size: 18px;
+.facts dd {
+  margin: 2px 0 0;
+  font-size: 20px;
   font-weight: 600;
-  line-height: 26px;
+  line-height: 28px;
   white-space: nowrap;
 }
 
-.strip .v small {
+.facts dd small {
   margin-left: 4px;
   color: var(--color-text-3);
   font-size: 12px;
   font-weight: 400;
 }
 
-.action-gap {
-  margin: 0 4px;
+.facts dd small.tx-pos,
+.facts dd small.tx-neg {
+  color: inherit;
 }
 
-.strip .d {
+.facts-sub {
   color: var(--color-text-3);
   font-size: 12px;
+}
+
+.run-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-bottom: var(--moox-space-3);
+  color: var(--color-text-3);
+  font-size: 12px;
+}
+
+.run-line b {
+  font-weight: 400;
+}
+
+.action-gap {
+  margin: 0 4px;
 }
 
 .banners {

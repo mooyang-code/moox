@@ -28,6 +28,9 @@ type BTCPriceSource interface {
 
 const DefaultDrawdownWarningThreshold = 0.15
 
+// sparklineDays 是列表走势小图取的交易日个数。
+const sparklineDays = 30
+
 // Service 提供组合与标签的净值绩效查询和列表摘要批量计算（全部走只读连接池）。
 type Service struct {
 	Store                    *store.Store
@@ -48,9 +51,12 @@ type Query struct {
 	SpaceID          string
 	LogicalAccountID string
 	TagID            string
-	StartTime        int64
-	EndTime          int64
-	BTCDenominated   bool
+	// Environment 非空时汇总这个环境里结算币为 SettlementAsset 的全部组合（环境里只有一种结算币时 SettlementAsset 可以为空）。
+	Environment     string
+	SettlementAsset string
+	StartTime       int64
+	EndTime         int64
+	BTCDenominated  bool
 }
 
 // Result 是单个组合或标签的完整绩效查询结果。
@@ -81,6 +87,10 @@ type ListSummary struct {
 	ReturnAll            *shared.Decimal
 	TagIDs               []string
 	PendingCashflowCount int32
+	// NavSparkline 是最近 30 个交易日的收盘单位净值（升序），列表画走势小图用。
+	NavSparkline []float64
+	// CurrentDrawdown 是距成立以来历史高点的当前回撤（非负），与 GetPerformance 的指标同一口径。
+	CurrentDrawdown *float64
 }
 
 // GetPerformance 查询单个组合账户或标签的净值曲线、多周期收益、日频绩效指标、水下回撤与窗口现金流。
@@ -91,11 +101,18 @@ func (s *Service) GetPerformance(ctx context.Context, q Query) (Result, error) {
 	spaceID := strings.TrimSpace(q.SpaceID)
 	logicalID := strings.TrimSpace(q.LogicalAccountID)
 	tagID := strings.TrimSpace(q.TagID)
+	envScope := strings.ToUpper(strings.TrimSpace(q.Environment))
 	if spaceID == "" {
 		return Result{}, fmt.Errorf("%w: space_id 不能为空", store.ErrInvalidRecord)
 	}
-	if (logicalID == "") == (tagID == "") {
-		return Result{}, fmt.Errorf("%w: logical_account_id 与 tag_id 必须二选一", store.ErrInvalidRecord)
+	scopes := 0
+	for _, v := range []string{logicalID, tagID, envScope} {
+		if v != "" {
+			scopes++
+		}
+	}
+	if scopes != 1 {
+		return Result{}, fmt.Errorf("%w: logical_account_id、tag_id 与 environment 必须三选一", store.ErrInvalidRecord)
 	}
 	if q.StartTime < 0 || q.EndTime < 0 {
 		return Result{}, fmt.Errorf("%w: 时间范围不能为负", store.ErrInvalidRecord)
@@ -114,7 +131,14 @@ func (s *Service) GetPerformance(ctx context.Context, q Query) (Result, error) {
 		environment     string
 	)
 
-	if logicalID != "" {
+	switch {
+	case envScope != "":
+		ids, asset, err := environmentMembers(ctx, ro, spaceID, envScope, q.SettlementAsset)
+		if err != nil {
+			return Result{}, err
+		}
+		memberIDs, settlementAsset, environment = ids, asset, envScope
+	case logicalID != "":
 		logical, err := ro.GetLogicalAccount(ctx, spaceID, logicalID)
 		if err != nil {
 			return Result{}, err
@@ -122,7 +146,7 @@ func (s *Service) GetPerformance(ctx context.Context, q Query) (Result, error) {
 		settlementAsset = logical.SettlementAsset
 		environment = logical.Environment
 		memberIDs = []string{logicalID}
-	} else {
+	default:
 		if _, err := ro.GetPortfolioTag(ctx, spaceID, tagID); err != nil {
 			return Result{}, err
 		}
@@ -142,6 +166,38 @@ func (s *Service) GetPerformance(ctx context.Context, q Query) (Result, error) {
 	}
 
 	return s.EvaluateAccounts(ctx, spaceID, memberIDs, environment, settlementAsset, q.StartTime, q.EndTime, q.BTCDenominated)
+}
+
+// environmentMembers 列出某个环境里结算币为 settlementAsset 的全部组合；settlementAsset 为空且环境里只有一种结算币时取那一种。
+func environmentMembers(ctx context.Context, ro *store.Store, spaceID, environment, settlementAsset string) ([]string, string, error) {
+	all, err := ro.ListLogicalAccounts(ctx, spaceID)
+	if err != nil {
+		return nil, "", err
+	}
+	byAsset := make(map[string][]string)
+	for _, la := range all {
+		if !strings.EqualFold(la.Environment, environment) {
+			continue
+		}
+		asset := strings.ToUpper(strings.TrimSpace(la.SettlementAsset))
+		byAsset[asset] = append(byAsset[asset], la.LogicalAccountID)
+	}
+	asset := strings.ToUpper(strings.TrimSpace(settlementAsset))
+	if asset == "" {
+		switch len(byAsset) {
+		case 0:
+			return nil, "", nil
+		case 1:
+			for only := range byAsset {
+				asset = only
+			}
+		default:
+			return nil, "", fmt.Errorf("%w: 这个环境里有多种结算币，请指定 settlement_asset", store.ErrInvalidRecord)
+		}
+	}
+	ids := byAsset[asset]
+	slices.Sort(ids)
+	return ids, asset, nil
 }
 
 // EvaluateAccounts 对同环境、同结算币的一组组合账户计算聚合净值曲线、多周期收益、日频指标与当前回撤，
@@ -427,6 +483,19 @@ func (s *Service) BatchLogicalSummaries(ctx context.Context, spaceID string, log
 		if len(series) > 0 {
 			nav := series[len(series)-1].NAV
 			item.CurrentNAV = &nav
+			if start := inceptionIndex(series); start >= 0 {
+				metrics, _ := InceptionMetrics(series, spaceID)
+				drawdown := metrics.CurrentDrawdown
+				item.CurrentDrawdown = &drawdown
+				daily, _ := DailyClosePoints(series[start:], spaceID)
+				if len(daily) > sparklineDays {
+					daily = daily[len(daily)-sparklineDays:]
+				}
+				item.NavSparkline = make([]float64, 0, len(daily))
+				for _, p := range daily {
+					item.NavSparkline = append(item.NavSparkline, p.Value)
+				}
+			}
 			for _, pr := range ComputePeriodReturns(series) {
 				switch pr.Period {
 				case "1d":

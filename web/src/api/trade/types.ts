@@ -154,10 +154,6 @@ export interface LogicalAccount {
   position_count?: number;
   /** 启用成员的快照总权益合计，无快照时为空 */
   total_equity?: string;
-  /** 近 24 小时权益绝对变化，历史点不足时为空 */
-  equity_change_24h?: string;
-  /** 近 24 小时权益变化比例（如 0.05 表示 +5%），历史点不足或起点为 0 时为空 */
-  equity_change_pct_24h?: string;
   /** 当前单位净值（剔除出入金后；尚无权益点时为空） */
   current_nav?: string;
   /** 1 天、7 天、30 天、全部净值收益率（小数字符串，如 0.05 表示 +5%） */
@@ -169,6 +165,10 @@ export interface LogicalAccount {
   tag_ids?: string[];
   /** 待人工核对的现金流条数 */
   pending_cashflow_count?: number;
+  /** 最近 30 个交易日的收盘单位净值（升序，最后一个是当前净值）；只在列表接口里返回 */
+  nav_sparkline?: string[];
+  /** 距成立以来历史高点的当前回撤（非负小数，0.12 表示回撤 12%）；只在列表接口里返回 */
+  current_drawdown?: string;
 }
 
 export interface Order {
@@ -703,11 +703,16 @@ export interface PortfolioMetrics {
 }
 
 export interface GetPortfolioPerformanceReq {
+  /** logical_account_id、tag_id、environment 三选一 */
   logical_account_id?: string;
   tag_id?: string;
   start_time?: string;
   end_time?: string;
   btc_denominated?: boolean;
+  /** 按环境汇总同一结算币的全部组合 */
+  environment?: AccountEnvironment;
+  /** 按环境汇总时的结算币；环境里只有一种结算币时可以不填 */
+  settlement_asset?: string;
 }
 
 export interface GetPortfolioPerformanceRsp {

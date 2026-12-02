@@ -4,17 +4,34 @@ import type { PositionSnapshot } from "../shared/position-snapshot";
 export const detailTabs = [
   { key: "overview", label: "概览" },
   { key: "positions", label: "持仓与目标" },
-  { key: "orders", label: "订单" },
-  { key: "fills", label: "成交" },
-  { key: "ledger", label: "资金流水" },
+  { key: "trades", label: "交易记录" },
   { key: "cashflows", label: "出入金" },
   { key: "settings", label: "成员与设置" }
 ] as const;
 
 export type DetailTab = (typeof detailTabs)[number]["key"];
 
+/** 交易记录页签里的三种记录：订单、成交、资金流水。 */
+export const tradeKinds = [
+  { key: "orders", label: "订单" },
+  { key: "fills", label: "成交" },
+  { key: "ledger", label: "资金流水" }
+] as const;
+
+export type TradeKind = (typeof tradeKinds)[number]["key"];
+
+/** 订单、成交、资金流水原来各是一个页签，旧链接（?tab=orders 等）落到交易记录里对应的那种记录。 */
+export function legacyTradeKind(value: unknown): TradeKind | null {
+  return tradeKinds.find(item => item.key === value)?.key ?? null;
+}
+
 export function tabFromQuery(value: unknown): DetailTab {
+  if (legacyTradeKind(value)) return "trades";
   return detailTabs.find(item => item.key === value)?.key ?? "overview";
+}
+
+export function tradeKindFromQuery(value: unknown): TradeKind {
+  return legacyTradeKind(value) ?? "orders";
 }
 
 function num(value: string | undefined): number {
@@ -33,20 +50,6 @@ export function logicalEquity(logical: Pick<LogicalAccount, "total_equity"> | nu
   return optionalNum(logical?.total_equity);
 }
 
-export interface DayChangeSummary {
-  amount: number;
-  ratio: number | null;
-}
-
-/** 近 24 小时权益变化：直接读后端汇总的 equity_change_24h 与 equity_change_pct_24h。 */
-export function logicalDayChange(
-  logical: Pick<LogicalAccount, "equity_change_24h" | "equity_change_pct_24h"> | null | undefined
-): DayChangeSummary | null {
-  const amount = optionalNum(logical?.equity_change_24h);
-  if (amount === null) return null;
-  return { amount, ratio: optionalNum(logical?.equity_change_pct_24h) };
-}
-
 export interface MemberTotals {
   available: number | null;
   margin: number;
@@ -62,17 +65,6 @@ export function memberTotals(accounts: readonly TradingAccount[]): MemberTotals 
     margin: withSnapshot.reduce((sum, item) => sum + num(item.snapshot?.used_margin), 0),
     unrealizedPnl: withSnapshot.reduce((sum, item) => sum + num(item.snapshot?.unrealized_pnl), 0)
   };
-}
-
-/** 模拟盘的初始资金合计，较初始资金的盈亏用它算。 */
-export function paperInitialBalance(accounts: readonly TradingAccount[]): number | null {
-  const paper = accounts.filter(item => item.paper);
-  return paper.length ? paper.reduce((sum, item) => sum + num(item.paper?.initial_balance), 0) : null;
-}
-
-/** 较初始资金的变化：还没读到权益（首次同步前）时为 null，不能把权益当 0 算成 −100%。 */
-export function equityChangeOf(equity: number | null, initial: number | null): number | null {
-  return equity === null || !initial ? null : equity - initial;
 }
 
 /** 清仓预览：要平掉的持仓个数和价值（永续取标记价，现货取估值）。accountId 为空表示整个组合。 */
