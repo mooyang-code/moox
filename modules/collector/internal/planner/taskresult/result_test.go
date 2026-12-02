@@ -478,6 +478,37 @@ func TestEnsureRejectsUnregisteredMarket(t *testing.T) {
 }
 
 // 覆盖范围只取已建好的索引：索引还在建时退回属性；storage-view 报别的错照常返回错误，不当成覆盖范围未知。
+func TestStockCN1hEnsureCreatesAdjFactorColumnAndSessionAttrs(t *testing.T) {
+	fake := newResultMetadataFake()
+	manager := NewManagerWithAPI(fake)
+	adjSpec := marketdata.FieldSpec{ID: "adj_factor", Name: "复权因子", Group: marketdata.GroupAdjust, Type: marketdata.FieldTypeDouble, Fill: "prev", Frequencies: []string{"1d", "1h"}}
+	manager.SetFieldOffers(marketdata.FieldOffers{{MarketID: "stockcn", Instrument: "equity", ProviderID: "sinahfq", Spec: adjSpec}})
+
+	ids, err := manager.Ensure(context.Background(), "stockcn", "task-cn-1h", "kline", "equity", Config{
+		Name:         "A 股 1h 含复权因子",
+		Frequency:    "1h",
+		SubjectTags:  []string{"cn_hs300"},
+		OutputFields: []string{"open", "high", "low", "close", "volume", "amount", "adj_factor"},
+	})
+	require.NoError(t, err)
+	ds := fake.datasets[ids.DatasetID]
+	require.NotNil(t, ds)
+	require.Equal(t, "1h", ds.GetFrequency())
+	require.Equal(t, "session", ds.GetAlignment())
+	require.Equal(t, "cn_stock", ds.GetAttributes()["calendar"])
+
+	var adjCol *storagepb.DatasetColumn
+	for _, col := range fake.columns {
+		if col.GetColumnName() == "adj_factor" {
+			adjCol = col
+		}
+	}
+	require.NotNil(t, adjCol, "A 股 1h 结果数据集必须建出 adj_factor 列")
+	require.Equal(t, storagepb.FieldValueType_FIELD_VALUE_TYPE_DOUBLE, adjCol.GetValueType())
+	require.Equal(t, "prev", adjCol.GetAttributes()["fill"])
+}
+
+// 覆盖范围只取已建好的索引：索引还在建时退回属性；storage-view 报别的错照常返回错误，不当成覆盖范围未知。
 func TestInspectCoverageComesFromBuiltViewIndex(t *testing.T) {
 	fake := newResultMetadataFake()
 	ids := ResultIDs("task-coverage")

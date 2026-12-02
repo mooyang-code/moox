@@ -86,12 +86,14 @@ func (p *Provider) KlineSpec() marketdata.KlineSpec {
 		// 时间标签是 K 线的收盘时刻（2026-11-04 实测：1m 首根 09:31、5m 首根 09:35，末根 11:30、15:00，
 		// 午后首根 13:01 / 13:05），首根含 09:25 开盘集合竞价的成交。
 		TimestampMode: marketdata.TimestampModeClose,
-		// 1m 只能取到当天：保持 24 小时。5m 实测能取到约 1500 根（约 31 个交易日），保守声明 30 个自然日。
+		// 1m 只能取到当天：保持 24 小时。5m 实测能取到约 1500 根（约 31 个交易日），1h（klt=60）实测上限 128 根（约 32 个交易日），
+		// 均保守声明 30 个自然日。
 		// 日线（klt=101）带 beg、end 时返回区间内的全部交易日、不受 lmt 限制，能取到上市首日（2026-11-11 实测
 		// 600519 取 2018-01-01～2026-10-31 一次返回 2140 根；300750 从 2018-06-11 上市首日起）：声明任意区间。
 		History: marketdata.KlineHistoryCapability{MaxLookback: 24 * time.Hour},
 		HistoryByFrequency: map[string]marketdata.KlineHistoryCapability{
 			"5m": {MaxLookback: 30 * 24 * time.Hour},
+			"1h": {MaxLookback: 30 * 24 * time.Hour},
 			"1d": {SupportsArbitraryRange: true},
 		},
 		RateLimit: p.rateLimit,
@@ -214,7 +216,7 @@ const (
 )
 
 // klineFrequencies 是 A 股支持的 K 线周期。
-var klineFrequencies = []string{"1m", "5m", "1d"}
+var klineFrequencies = []string{"1m", "5m", "1h", "1d"}
 
 // klineLocation 是 K 线时间标签的时区。
 var klineLocation = mustLoadLocation("Asia/Shanghai")

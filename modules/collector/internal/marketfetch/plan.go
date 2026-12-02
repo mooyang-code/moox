@@ -14,6 +14,7 @@ import (
 
 	"github.com/mooyang-code/moox/modules/collector/internal/domain"
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
+	"github.com/mooyang-code/moox/modules/collector/internal/markets"
 	"github.com/mooyang-code/moox/packages/wirecompress"
 )
 
@@ -304,7 +305,20 @@ type PlannedRequest struct {
 }
 
 // frequencyDue 判断触发时刻是否是该频率的 K 线边界，并返回刚收盘那根 K 线的开始时间。
-func frequencyDue(frequency marketdata.Frequency, scheduled time.Time) (time.Time, bool) {
+// 有交易时段的市场的日内频率按交易时钟判断（例如 A 股 1h 在 02:30Z、03:30Z、06:00Z、07:00Z 到期）；
+// 日线及以上周期与连续交易市场（crypto）保持 UTC 边界不变。
+func frequencyDue(marketID string, frequency marketdata.Frequency, scheduled time.Time) (time.Time, bool) {
+	clock, ok, err := markets.SessionIntradayClock(marketID, frequency)
+	if err != nil {
+		return time.Time{}, false
+	}
+	if ok {
+		latest, err := clock.LatestClosed(scheduled)
+		if err != nil || !latest.End.Equal(scheduled) {
+			return time.Time{}, false
+		}
+		return latest.Start.UTC(), true
+	}
 	if frequency.Duration() == 0 {
 		// 月线：每月 1 日 00:00 UTC。
 		if scheduled.Day() != 1 || scheduled.Hour() != 0 || scheduled.Minute() != 0 {
@@ -350,7 +364,7 @@ func (p *Plan) BuildRequests(spaceID, functionName, requestID string, scheduled 
 		if err != nil {
 			return nil, err
 		}
-		period, due := frequencyDue(frequency, scheduled)
+		period, due := frequencyDue(p.Market.MarketID, frequency, scheduled)
 		if !due {
 			continue
 		}

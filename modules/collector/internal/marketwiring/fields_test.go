@@ -41,7 +41,7 @@ func TestFundingRateFieldComesFromTheSourceCatalog(t *testing.T) {
 	require.Equal(t, []string{"funding_rate"}, spotPipeline.ExtraFieldIDs, "现货管线没有来源，选了资金费率按配置错误处理")
 }
 
-// A 股股票的附加字段来自九个只提供字段的来源（复权、行业、财务、换手率、股本、大盘资金流、宏观货币、个股资金流、公司公告），全部只适用于日线；它们的运行参数能从数据源配置文件加载。
+// A 股股票的附加字段来自九个只提供字段的来源（复权、行业、财务、换手率、股本、大盘资金流、宏观货币、个股资金流、公司公告），除 adj_factor 同时适用于 1d 与 1h 外其余只适用于日线；它们的运行参数能从数据源配置文件加载。
 func TestStockFieldSourcesComeFromTheSourceCatalog(t *testing.T) {
 	sources, err := FieldSources("stockcn", marketdata.InstrumentEquity)
 	require.NoError(t, err)
@@ -66,7 +66,11 @@ func TestStockFieldSourcesComeFromTheSourceCatalog(t *testing.T) {
 		"notice_count": true, "notice_g1": true, "notice_g2": true, "notice_g3": true, "notice_g4": true,
 	}
 	for _, spec := range specs {
-		require.Equal(t, []string{"1d"}, spec.Frequencies, spec.ID)
+		wantFreqs := []string{"1d"}
+		if spec.ID == "adj_factor" {
+			wantFreqs = []string{"1d", "1h"}
+		}
+		require.Equal(t, wantFreqs, spec.Frequencies, spec.ID)
 		// 换手率、个股资金流与公告计数在停牌日补出的行上是 0，其余字段沿用前值。
 		want := "prev"
 		if zeroFill[spec.ID] {

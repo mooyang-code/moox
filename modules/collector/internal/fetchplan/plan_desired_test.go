@@ -308,7 +308,7 @@ func TestNextBoundaryAlignsWithKlineGrid(t *testing.T) {
 		if err != nil {
 			t.Fatalf("parse %s: %v", tc.frequency, err)
 		}
-		got := nextBoundary(frequency, tc.at)
+		got := nextBoundary("crypto", frequency, tc.at)
 		if !got.Equal(tc.want) || got.Location() != time.UTC {
 			t.Fatalf("%s at %s: got %s want %s", tc.frequency, tc.at, got, tc.want)
 		}
@@ -319,7 +319,7 @@ func TestNextBoundaryAlignsWithKlineGrid(t *testing.T) {
 			}
 		}
 	}
-	if weekday := nextBoundary(marketdata.FrequencyWeek, time.Date(2026, 10, 16, 0, 0, 0, 0, time.UTC)).Weekday(); weekday != time.Monday {
+	if weekday := nextBoundary("crypto", marketdata.FrequencyWeek, time.Date(2026, 10, 16, 0, 0, 0, 0, time.UTC)).Weekday(); weekday != time.Monday {
 		t.Fatalf("1w boundary weekday=%s", weekday)
 	}
 }

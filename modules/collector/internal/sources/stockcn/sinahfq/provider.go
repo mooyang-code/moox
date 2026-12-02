@@ -1,4 +1,4 @@
-// Package sinahfq 从新浪取 A 股的后复权因子，作为日线的附加字段 adj_factor。
+// Package sinahfq 从新浪取 A 股的后复权因子，作为日线与小时线的附加字段 adj_factor。
 package sinahfq
 
 import (
@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
+	"github.com/mooyang-code/moox/modules/collector/internal/markets"
 	commonsrc "github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn"
 )
 
@@ -44,7 +45,7 @@ func (p *Provider) Descriptor() marketdata.ProviderDescriptor {
 
 // FieldSpecs：后复权因子一旦写下就不再变（前复权每次除权都会改写全部历史），前复权价由因子表达式算。
 func (p *Provider) FieldSpecs() []marketdata.FieldSpec {
-	return []marketdata.FieldSpec{{ID: FieldAdjFactor, Name: "后复权因子", Group: marketdata.GroupAdjust, Type: marketdata.FieldTypeDouble, Fill: "prev", Frequencies: []string{"1d"}}}
+	return []marketdata.FieldSpec{{ID: FieldAdjFactor, Name: "后复权因子", Group: marketdata.GroupAdjust, Type: marketdata.FieldTypeDouble, Fill: "prev", Frequencies: []string{"1d", "1h"}}}
 }
 
 type factor struct {
@@ -52,8 +53,17 @@ type factor struct {
 	value float64
 }
 
-// FetchFields 给每个交易日写“除权日期不晚于这一天的最后一条”的后复权因子。来源没有这只股票时不出值。
+// FetchFields 给每根 K 线写“除权日期不晚于所属上海交易日的最后一条”的后复权因子。
+// 日线键为交易日 UTC 零点；1h 键为交易时钟各小时桶开盘时刻，按所属上海交易日映射取值。来源没有这只股票时不出值。
 func (p *Provider) FetchFields(ctx context.Context, req marketdata.FieldRequest) (map[time.Time]map[string]marketdata.FieldValue, error) {
+	freq := marketdata.FrequencyDay
+	if raw := strings.TrimSpace(req.Frequency); raw != "" {
+		parsed, err := marketdata.ParseFrequency(raw)
+		if err != nil || (parsed != marketdata.FrequencyDay && parsed != marketdata.FrequencyHour) {
+			return nil, fmt.Errorf("%w: sina_hfq 不支持 %s", marketdata.ErrUnsupportedFrequency, req.Frequency)
+		}
+		freq = parsed
+	}
 	symbol, ok := commonsrc.FieldSymbol(req.SubjectID)
 	if !ok {
 		return nil, nil
@@ -69,13 +79,40 @@ func (p *Provider) FetchFields(ctx context.Context, req marketdata.FieldRequest)
 	if err != nil {
 		return nil, fmt.Errorf("%w: 解析 %s 复权因子：%v", marketdata.ErrProtocol, symbol, err)
 	}
-	values := make(map[time.Time]map[string]marketdata.FieldValue)
-	for _, day := range commonsrc.DayKeys(req.Start, req.End) {
-		date := commonsrc.DateInt(day)
+	lookup := func(date int) (float64, bool) {
 		// 第一条除权日期晚于这一天的位置，前一条就是要用的。
 		index := sort.Search(len(factors), func(i int) bool { return factors[i].date > date })
-		if index > 0 {
-			values[day] = map[string]marketdata.FieldValue{FieldAdjFactor: marketdata.DoubleField(factors[index-1].value)}
+		if index == 0 {
+			return 0, false
+		}
+		return factors[index-1].value, true
+	}
+	values := make(map[time.Time]map[string]marketdata.FieldValue)
+	if freq == marketdata.FrequencyHour {
+		clock, err := markets.Clock("stockcn", string(freq))
+		if err != nil {
+			return nil, fmt.Errorf("构造 stockcn 1h 时钟：%w", err)
+		}
+		location, err := markets.Location("stockcn")
+		if err != nil {
+			return nil, fmt.Errorf("加载 stockcn 时区：%w", err)
+		}
+		bars, err := markets.SessionIntradayBars(clock, req.Start, req.End)
+		if err != nil {
+			return nil, fmt.Errorf("枚举 stockcn 1h 桶：%w", err)
+		}
+		for _, barStart := range bars {
+			local := barStart.In(location)
+			date := local.Year()*10000 + int(local.Month())*100 + local.Day()
+			if value, ok := lookup(date); ok {
+				values[barStart] = map[string]marketdata.FieldValue{FieldAdjFactor: marketdata.DoubleField(value)}
+			}
+		}
+		return values, nil
+	}
+	for _, day := range commonsrc.DayKeys(req.Start, req.End) {
+		if value, ok := lookup(commonsrc.DateInt(day)); ok {
+			values[day] = map[string]marketdata.FieldValue{FieldAdjFactor: marketdata.DoubleField(value)}
 		}
 	}
 	return values, nil
