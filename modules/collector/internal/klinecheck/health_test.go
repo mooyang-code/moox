@@ -94,7 +94,7 @@ func TestAutoScanOverlapDoesNotTriggerCatchUp(t *testing.T) {
 	ctx := context.Background()
 	repo := backfiller.Store.(*store.BackfillRepository)
 	now := backfiller.now()
-	due := alignDown(marketdataMinute, now.Add(-15*time.Second-time.Minute))
+	due := alignDown("crypto", marketdataMinute, now.Add(-15*time.Second-time.Minute))
 	// 水位落后正好一个窗口：from = 水位 - 重叠，to = due，二者相差窗口 + 重叠。
 	require.NoError(t, repo.SetWatermark(ctx, "crypto", "ds", "1m", due.Add(-autoScanWindow)))
 	require.NoError(t, backfiller.AutoScan(ctx, "crypto"))

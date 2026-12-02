@@ -1,7 +1,7 @@
 provider:
   id: sina_hfq
   market: stockcn
-  # 只提供日线的附加字段（后复权因子），不取 K 线、不进路由配置。
+  # 提供日线（1d）与小时线（1h）的附加字段（后复权因子），不取 K 线、不进路由配置。
   enabled_feeds: []
   hosts: [finance.sina.com.cn]
   rate_limit:

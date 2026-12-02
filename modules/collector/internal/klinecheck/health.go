@@ -121,7 +121,7 @@ func Health(ctx context.Context, source TimelineSource, repo HealthStore, spaceI
 		if baseline.IsZero() {
 			baseline = health.EffectiveFrom
 		}
-		expected := alignUp(frequency, baseline).Add(2*frequency.NominalDuration() + time.Duration(last.LatenessS)*time.Second)
+		expected := alignUp(spaceID, frequency, baseline).Add(2*frequency.NominalDuration() + time.Duration(last.LatenessS)*time.Second)
 		health.InspectLag = max(now.Sub(expected), 0)
 		if stat := gaps[key]; stat != nil {
 			health.GapBars, health.GapSubjects = stat.bars, len(stat.subjects)

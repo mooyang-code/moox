@@ -11,6 +11,7 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/domain"
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
 	"github.com/mooyang-code/moox/modules/collector/internal/marketfetch"
+	"github.com/mooyang-code/moox/modules/collector/internal/markets"
 	"github.com/mooyang-code/moox/packages/seriesset"
 )
 
@@ -165,21 +166,20 @@ func mustJSON(value any) string {
 }
 
 // nextBoundary 返回不早于 at 的第一个 K 线边界（开始时间）。
-func nextBoundary(frequency marketdata.Frequency, at time.Time) time.Time {
-	at = at.UTC()
-	if step := frequency.Duration(); step > 0 {
-		// 与 frequencyDue、klinecheck.alignUp 一致用 Truncate（以零时刻为基准）对齐，周线落在周一；Unix 取模会落在周四。
-		start := at.Truncate(step)
-		if start.Before(at) {
-			start = start.Add(step)
+// 有交易时段的市场的日内频率按交易时钟取首个交易桶起点；日线及以上周期与连续交易市场（crypto）保持 UTC 对齐不变。
+func nextBoundary(marketID string, frequency marketdata.Frequency, at time.Time) time.Time {
+	return markets.AlignUp(marketID, frequency, at)
+}
+
+func datasetMarketID(key string, previous, desired map[string]*PlanFunction) string {
+	for _, functions := range []map[string]*PlanFunction{desired, previous} {
+		for _, function := range functions {
+			if function != nil && function.Plan != nil && findPlanDataset(function.Plan, key) != nil {
+				return function.Plan.Market.MarketID
+			}
 		}
-		return start
 	}
-	first := time.Date(at.Year(), at.Month(), 1, 0, 0, 0, 0, time.UTC)
-	if first.Before(at) {
-		first = first.AddDate(0, 1, 0)
-	}
-	return first
+	return ""
 }
 
 // planLeadTimeWithCreate 是计划里包含需要新建的函数时 P 的最短提前量：创建 VPC 函数要几十秒到数分钟。
@@ -417,7 +417,8 @@ func decideDataset(key string, prev *PlanDataset, want *DesiredDataset, previous
 	}
 
 	// 第 3 步：查表。
-	pNew := nextBoundary(frequency, now.Add(timing.Lead)).Unix()
+	marketID := datasetMarketID(key, previous, desired)
+	pNew := nextBoundary(marketID, frequency, now.Add(timing.Lead)).Unix()
 	q := max(pNew, out.TimelineFrom)
 	switch {
 	case same:

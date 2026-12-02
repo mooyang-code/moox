@@ -58,6 +58,7 @@ func NewHTTPClient(timeout time.Duration) *http.Client {
 var klt = map[marketdata.Frequency]string{
 	marketdata.FrequencyMinute: "1",
 	marketdata.Frequency5Min:   "5",
+	marketdata.FrequencyHour:   "60",
 	marketdata.FrequencyDay:    "101",
 }
 

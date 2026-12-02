@@ -10,6 +10,7 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/domain"
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
 	"github.com/mooyang-code/moox/modules/collector/internal/marketfetch"
+	"github.com/mooyang-code/moox/modules/collector/internal/markets"
 	"github.com/mooyang-code/moox/packages/seriesset"
 )
 
@@ -505,6 +506,9 @@ func planCron(plan *marketfetch.Plan) string {
 			return "0 * * * * * *"
 		}
 		return fmt.Sprintf("0 */%d * * * * *", minutes)
+	case minStep < 24*time.Hour && markets.IsSessionMarket(plan.Market.MarketID):
+		// 有交易时段的市场（如 A 股 1h 在 10:30、11:30 半点收盘）最短日内周期 >= 1h 时每 30 分钟触发。
+		return "0 */30 * * * * *"
 	default:
 		return "0 0 * * * * *"
 	}

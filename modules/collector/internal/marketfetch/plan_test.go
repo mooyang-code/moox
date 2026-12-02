@@ -157,10 +157,10 @@ func TestFrequencyDueWeeklyUsesMonday(t *testing.T) {
 	week, err := marketdata.ParseFrequency("1w")
 	require.NoError(t, err)
 	monday := time.Date(2026, 10, 12, 0, 0, 0, 0, time.UTC)
-	start, due := frequencyDue(week, monday)
+	start, due := frequencyDue("crypto", week, monday)
 	require.True(t, due)
 	require.Equal(t, monday.AddDate(0, 0, -7), start)
-	_, due = frequencyDue(week, time.Date(2026, 10, 15, 0, 0, 0, 0, time.UTC)) // 周四
+	_, due = frequencyDue("crypto", week, time.Date(2026, 10, 15, 0, 0, 0, 0, time.UTC)) // 周四
 	require.False(t, due)
 }
 

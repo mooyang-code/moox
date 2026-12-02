@@ -319,10 +319,7 @@ func (r *PlanReconciler) applyHandoffLateness(ctx context.Context, open *store.F
 			continue
 		}
 		start := time.Unix(dataset.Copies[1].From, 0).UTC()
-		deadline := start.Add(time.Minute)
-		if frequency, err := marketdata.ParseFrequency(dataset.Frequency); err == nil {
-			deadline = nextBoundary(frequency, start.Add(time.Second))
-		}
+		deadline := handoffLatenessDeadline(dataset.Frequency, start)
 		items = append(items, pending{key: key, due: start.Add(time.Duration(dataset.Copies[0].LatenessS)*time.Second + copyWindowMargin), deadline: deadline})
 	}
 	sort.Slice(items, func(i, j int) bool {
@@ -355,6 +352,16 @@ func (r *PlanReconciler) applyHandoffLateness(ctx context.Context, open *store.F
 		done[item.key] = true
 	}
 	return done, firstErr
+}
+
+// handoffLatenessDeadline 返回交接新执行端首个周期的收盘建立时刻（start 对应周期的 BarEnd），
+// 而不是下一根交易桶的开盘时刻（跨午休或跨收盘时会偏晚）。
+func handoffLatenessDeadline(rawFrequency string, start time.Time) time.Time {
+	start = start.UTC()
+	if frequency, err := marketdata.ParseFrequency(rawFrequency); err == nil {
+		return frequency.BarEnd(start)
+	}
+	return start.Add(time.Minute)
 }
 
 // excludeSubjects 从采集组里去掉排除的标的；标的全被排除的组不再采集。

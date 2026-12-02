@@ -10,6 +10,7 @@ import (
 
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
 	"github.com/mooyang-code/moox/modules/collector/internal/marketfetch"
+	"github.com/mooyang-code/moox/modules/collector/internal/markets"
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
 	"github.com/mooyang-code/moox/packages/avoidwin"
 	"golang.org/x/time/rate"
@@ -116,7 +117,7 @@ func (b *Backfiller) seedWindowStart(ctx context.Context, market marketfetch.Pla
 	if !bounded {
 		return time.Time{}, false
 	}
-	return alignUp(frequency, b.now().Add(-lookback+seedWindowMargin)), true
+	return alignUp(market.MarketID, frequency, b.now().Add(-lookback+seedWindowMargin)), true
 }
 
 // seedSlots 是补齐分块在空间里的认领上限（调用补采函数前另按函数占名额，见 runChunk）。
@@ -231,7 +232,7 @@ func (b *Backfiller) beginSeed(ctx context.Context, spaceID, datasetID, frequenc
 	b.clearPrepareFailures(seedKey(spaceID, datasetID, frequencyName))
 	now := b.now()
 	seed := store.HistorySeed{SpaceID: spaceID, DatasetID: datasetID, Frequency: frequencyName, Status: store.SeedPreparing, EffectiveFrom: effective, StartedAt: now}
-	seed.TargetFrom = alignUp(frequency, effective.Add(-depth))
+	seed.TargetFrom = alignUp(spaceID, frequency, effective.Add(-depth))
 	if depth <= 0 || !seed.TargetFrom.Before(effective) {
 		seed.Status, seed.Note, seed.TargetFrom = store.SeedDone, "保留期或行情源不允许补更早的历史", effective
 		seed.FinishedAt = &now
@@ -242,7 +243,7 @@ func (b *Backfiller) beginSeed(ctx context.Context, spaceID, datasetID, frequenc
 	}
 	// 第一行时间线在 Storage 确认登记时写，生效点还在未来（提前量几分钟）：记录先建好、下游先不生效，
 	// 作业等到可以拼的时刻再拼（见 seedReadyAt，没到时由 advanceSeeds 接着做）。
-	if !now.Before(seedReadyAt(frequency, effective, first)) {
+	if !now.Before(seedReadyAt(spaceID, frequency, effective, first)) {
 		b.prepareAsync(spaceID, seed, first)
 	}
 	return nil
@@ -251,8 +252,11 @@ func (b *Backfiller) beginSeed(ctx context.Context, spaceID, datasetID, frequenc
 // seedReadyAt 是可以拼补齐作业的时刻：生效点之前最后一根 K 线过了截止时间（收盘 + 计划段的 lateness）。
 // 补齐范围是 [目标起点, 生效点)，实时采集从生效点起；早于这个时刻拼，检查按截止时间把最后一根当作还没到期排除，
 // 补齐止于它之前，这一根两边都不管、巡检也不看（2026-11-25 港股 lateness 90 秒，06:50 生效、06:50:10 拼作业，06:45 那根全缺）。
-func seedReadyAt(frequency marketdata.Frequency, effective time.Time, first Segment) time.Time {
-	return alignUp(frequency, effective).Add(time.Duration(first.LatenessS) * time.Second)
+func seedReadyAt(spaceID string, frequency marketdata.Frequency, effective time.Time, first Segment) time.Time {
+	if closeAt, ok := markets.LastBarCloseBefore(spaceID, frequency, effective); ok {
+		return closeAt.Add(time.Duration(first.LatenessS) * time.Second)
+	}
+	return alignUp(spaceID, frequency, effective).Add(time.Duration(first.LatenessS) * time.Second)
 }
 
 // prepareAsync 在后台拼补齐作业；同一个补齐在本进程里只拼一份。
@@ -479,7 +483,7 @@ func (b *Backfiller) advanceSeeds(ctx context.Context, spaceID string) error {
 			b.mu.Lock()
 			busy := b.seedPreparing[key]
 			b.mu.Unlock()
-			if busy || now.Before(seed.EffectiveFrom) {
+			if busy {
 				continue
 			}
 			first, ok, err := b.firstSegment(ctx, spaceID, seed)
@@ -501,7 +505,7 @@ func (b *Backfiller) advanceSeeds(ctx context.Context, spaceID string) error {
 			if err != nil {
 				return err
 			}
-			if !now.Before(seedReadyAt(frequency, seed.EffectiveFrom, first)) {
+			if !now.Before(seedReadyAt(spaceID, frequency, seed.EffectiveFrom, first)) {
 				b.prepareAsync(spaceID, seed, first)
 			}
 		case store.SeedRunning:

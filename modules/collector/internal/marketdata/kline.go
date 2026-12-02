@@ -56,7 +56,10 @@ func ValidateNormalizedKline(kline NormalizedKline) error {
 	} else if duration <= 0 {
 		return fmt.Errorf("%w: frequency %q has no duration", ErrUnsupportedFrequency, frequency)
 	}
-	if frequency != FrequencyMonth && !isUTCBucket(kline.BarStart, duration) {
+	if frequency != FrequencyMonth && !isValidBarStart(kline.BarStart, duration) {
+		if duration > 30*time.Minute && duration < 24*time.Hour {
+			return fmt.Errorf("bar_start must be aligned to %s bucket", frequency)
+		}
 		return fmt.Errorf("bar_start must be a UTC %s bucket", frequency)
 	}
 	if !kline.BarEnd.Equal(frequency.BarEnd(kline.BarStart)) {
@@ -101,6 +104,16 @@ func ValidateNormalizedKline(kline NormalizedKline) error {
 
 func isFinite(value float64) bool {
 	return !math.IsNaN(value) && !math.IsInf(value, 0)
+}
+
+// isValidBarStart 检查 K 线开始时间是否落在合法的分桶边界上：
+// 日线及以上（>= 24h）与短日内周期（<= 30m）要求精确的 UTC 桶边界；
+// 大于 30 分钟的日内周期（如 1h）允许半点对齐，以覆盖有交易时段市场（如 A 股上午 09:30/10:30 即 01:30Z/02:30Z）按交易时钟切出的小时线。
+func isValidBarStart(value time.Time, duration time.Duration) bool {
+	if duration > 30*time.Minute && duration < 24*time.Hour {
+		return isUTCBucket(value, 30*time.Minute)
+	}
+	return isUTCBucket(value, duration)
 }
 
 func isUTCBucket(value time.Time, duration time.Duration) bool {

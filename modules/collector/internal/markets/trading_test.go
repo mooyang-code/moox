@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
 	"github.com/mooyang-code/moox/packages/barclock"
 	"github.com/stretchr/testify/require"
 )
@@ -159,4 +160,63 @@ func TestTradingBarStockCN1dUsesDateKeys(t *testing.T) {
 		require.NoError(t, err, tc.note)
 		require.Equal(t, tc.want, got, tc.note)
 	}
+}
+
+// 交易时段日内频率的 AlignUp/AlignDown/LastBarCloseBefore/SessionIntradayBars 边界测试：
+// 覆盖开盘前、日历首日（valid_from）开盘前、交易时段内、午休、收盘后、周末、国庆长假、跨年、港股半日市与美股夏冬令时切换。
+func TestSessionIntradayAlignAndBounds(t *testing.T) {
+	// 1. AlignUp 边界（含日历首日 valid_from 开盘前正向定位，不触发 ErrOutOfCoverage 回退）。
+	alignUpCases := []struct {
+		name   string
+		market string
+		freq   marketdata.Frequency
+		at     time.Time
+		want   time.Time
+	}{
+		{"A股1h开盘前", "stockcn", marketdata.FrequencyHour, cst("2026-10-12", "09:15"), cst("2026-10-12", "09:30")},
+		{"A股1h桶起点本身", "stockcn", marketdata.FrequencyHour, cst("2026-10-12", "09:30"), cst("2026-10-12", "09:30")},
+		{"A股1h桶内推到下一根", "stockcn", marketdata.FrequencyHour, cst("2026-10-12", "09:31"), cst("2026-10-12", "10:30")},
+		{"A股1h午休推到13:00", "stockcn", marketdata.FrequencyHour, cst("2026-10-12", "12:00"), cst("2026-10-12", "13:00")},
+		{"A股1h收盘后推到次日09:30", "stockcn", marketdata.FrequencyHour, cst("2026-10-12", "15:05"), cst("2026-10-13", "09:30")},
+		{"A股1h国庆长假推到节后首日", "stockcn", marketdata.FrequencyHour, cst("2026-10-01", "10:00"), cst("2026-10-08", "09:30")},
+		{"A股1h跨年周末推到2027首交易日", "stockcn", marketdata.FrequencyHour, cst("2026-12-31", "15:05"), cst("2027-01-04", "09:30")},
+		{"美股5m日历首日valid_from开盘前正向命中", "stockus", marketdata.Frequency5Min, time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC), time.Date(2026, 1, 2, 14, 30, 0, 0, time.UTC)},
+		{"港股5m日历首日valid_from开盘前正向命中", "stockhk", marketdata.Frequency5Min, time.Date(2026, 1, 2, 1, 0, 0, 0, time.UTC), time.Date(2026, 1, 2, 1, 30, 0, 0, time.UTC)},
+		{"港股5m圣诞前夕半日市下午休市推到节后", "stockhk", marketdata.Frequency5Min, cst("2026-12-24", "12:05"), cst("2026-12-28", "09:30")},
+		{"美股5m冬令时切换后开盘14:30Z", "stockus", marketdata.Frequency5Min, time.Date(2026, 11, 2, 14, 0, 0, 0, time.UTC), time.Date(2026, 11, 2, 14, 30, 0, 0, time.UTC)},
+		{"美股5m夏令时切换后开盘13:30Z", "stockus", marketdata.Frequency5Min, time.Date(2026, 3, 9, 13, 0, 0, 0, time.UTC), time.Date(2026, 3, 9, 13, 30, 0, 0, time.UTC)},
+	}
+	for _, tc := range alignUpCases {
+		require.Equal(t, tc.want, AlignUp(tc.market, tc.freq, tc.at), tc.name)
+	}
+
+	// 2. AlignDown 边界：桶内取桶起点；午休/收盘后/周末取 max(最近收盘时刻, UTC向下截断)。
+	require.Equal(t, cst("2026-10-12", "09:30"), AlignDown("stockcn", marketdata.FrequencyHour, cst("2026-10-12", "10:15")))
+	require.Equal(t, cst("2026-10-12", "11:30"), AlignDown("stockcn", marketdata.FrequencyHour, cst("2026-10-12", "11:45")), "刚午休时覆盖上午最后一根 10:30-11:30")
+	require.Equal(t, cst("2026-10-12", "12:00"), AlignDown("stockcn", marketdata.FrequencyHour, cst("2026-10-12", "12:30")), "午休后半段水位平滑推进到 UTC 整点")
+	require.Equal(t, cst("2026-10-12", "15:00"), AlignDown("stockcn", marketdata.FrequencyHour, cst("2026-10-12", "15:10")), "收盘后覆盖最后一根 14:00-15:00")
+
+	// 3. LastBarCloseBefore 边界：开盘前返回前一交易日收盘 15:00；午休后返回上午收盘 11:30；桶内返回该桶收盘。
+	prevClose, ok := LastBarCloseBefore("stockcn", marketdata.FrequencyHour, cst("2026-10-12", "09:30"))
+	require.True(t, ok)
+	require.Equal(t, cst("2026-10-09", "15:00"), prevClose, "周一开盘前上一根是周五 14:00-15:00")
+
+	morningClose, ok := LastBarCloseBefore("stockcn", marketdata.FrequencyHour, cst("2026-10-12", "13:00"))
+	require.True(t, ok)
+	require.Equal(t, cst("2026-10-12", "11:30"), morningClose)
+
+	inBarClose, ok := LastBarCloseBefore("stockcn", marketdata.FrequencyHour, cst("2026-10-12", "10:00"))
+	require.True(t, ok)
+	require.Equal(t, cst("2026-10-12", "10:30"), inBarClose)
+
+	_, ok = LastBarCloseBefore("crypto", marketdata.FrequencyHour, cst("2026-10-12", "10:00"))
+	require.False(t, ok, "连续交易市场不走交易时段分支")
+
+	// 4. SessionIntradayBars 跨港股半日市（2026-12-24 只有上午 09:30-12:00 共 30 根 5m）。
+	hkClock, ok, err := SessionIntradayClock("stockhk", marketdata.Frequency5Min)
+	require.NoError(t, err)
+	require.True(t, ok)
+	halfDayBars, err := SessionIntradayBars(hkClock, time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC))
+	require.NoError(t, err)
+	require.Len(t, halfDayBars, 30)
 }

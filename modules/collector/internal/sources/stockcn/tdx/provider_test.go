@@ -270,6 +270,40 @@ func TestNormalizeBarsDailyUsesDateKeys(t *testing.T) {
 	require.Equal(t, 2303784.0, rows[0].Volume)
 }
 
+// 1h 归一化：A 股一天 4 根（10:30/11:30/14:00/15:00 标签换为 01:30Z/02:30Z/05:00Z/06:00Z），均通过统一校验；
+// 午休期间 11:30 被标成 13:00 的特例同样归到上午末根 02:30Z。
+func TestNormalizeBars1hFollowsSessionClock(t *testing.T) {
+	bars := []tdxwire.Bar{
+		{Time: cst("2026-12-02", "10:30"), Open: 1470.58, High: 1476.80, Low: 1462.00, Close: 1470.05, Volume: 1274400, Amount: 1870761013},
+		{Time: cst("2026-12-02", "11:30"), Open: 1470.05, High: 1494.74, Low: 1469.32, Close: 1486.07, Volume: 1098400, Amount: 1631894766},
+		{Time: cst("2026-12-02", "14:00"), Open: 1485.20, High: 1494.57, Low: 1481.45, Close: 1489.06, Volume: 842700, Amount: 1254019814},
+		{Time: cst("2026-12-02", "15:00"), Open: 1488.74, High: 1490.96, Low: 1481.78, Close: 1481.78, Volume: 769000, Amount: 1143251609},
+	}
+	fetchedAt := cst("2026-12-02", "16:00").UTC()
+	rows, err := normalizeBars("600519.XSHG", "sh600519", "1h", bars, fetchedAt, "cn-1h")
+	require.NoError(t, err)
+	require.Len(t, rows, 4)
+	wantStarts := []time.Time{
+		time.Date(2026, 12, 2, 1, 30, 0, 0, time.UTC),
+		time.Date(2026, 12, 2, 2, 30, 0, 0, time.UTC),
+		time.Date(2026, 12, 2, 5, 0, 0, 0, time.UTC),
+		time.Date(2026, 12, 2, 6, 0, 0, 0, time.UTC),
+	}
+	for i, row := range rows {
+		require.Equal(t, wantStarts[i], row.BarStart)
+		require.Equal(t, wantStarts[i].Add(time.Hour), row.BarEnd)
+		require.NoError(t, marketdata.ValidateNormalizedKline(row))
+	}
+
+	// 午休期间服务端把 11:30 标为 13:00 时，也归到 10:30-11:30（02:30Z）这一根。
+	lunchRows, err := normalizeBars("600519.XSHG", "sh600519", "1h", []tdxwire.Bar{
+		{Time: cst("2026-12-02", "13:00"), Open: 1470.05, High: 1494.74, Low: 1469.32, Close: 1486.07, Volume: 1098400, Amount: 1631894766},
+	}, cst("2026-12-02", "12:00").UTC(), "cn-1h-lunch")
+	require.NoError(t, err)
+	require.Len(t, lunchRows, 1)
+	require.Equal(t, time.Date(2026, 12, 2, 2, 30, 0, 0, time.UTC), lunchRows[0].BarStart)
+}
+
 // 2026-11-11 从 shtdx.gtjas.com:7709 实际取回的 600519 日线（category 4，2025-11-03～2025-11-14 共 10 个交易日），
 // 与同一时刻东方财富 klt=101 的原始返回（eastmoney/testdata/kline_1d_600519_20251103_20251115.json）逐根比对：
 // 键与开高低收完全相同；东方财富的成交量以手为单位，换成股后与通达信差在 100 股以内；成交额只差通达信 float32 的精度。
