@@ -80,6 +80,8 @@ type Adapter struct {
 	lastPrices map[string]execution.LastPrice
 	// funding 是资金费结算的内存进度。
 	funding fundingProgress
+	// corporateActions 是 A 股模拟盘除权除息检查的内存进度（按上海交易日重置，持久化幂等靠 t_paper_corporate_actions）。
+	corporateActions corporateActionProgress
 }
 
 // blockedSetSource 是能读下架名单的事实存储（*store.Store 实现）；测试替身没有实现时当作名单为空。

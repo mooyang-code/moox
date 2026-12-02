@@ -33,6 +33,9 @@ type ListSource func(context.Context) ([]exchange.Instrument, error)
 // QuoteSource 取一批股票的实时快照（按标的 ID 索引）。
 type QuoteSource func(context.Context, []string) (map[string]stockquote.Quote, error)
 
+// PrevDailyCloseSource 取一只股票在上海日期严格早于 todayDate（YYYY-MM-DD）的最后一根不复权日线收盘价。
+type PrevDailyCloseSource func(ctx context.Context, instrumentID string, todayDate string) (stockquote.DailyClose, error)
+
 // Seed 在标的列表第一次加载完之前，读库里已有的标的；进程重启后会话不必等标的列表。
 type Seed func(context.Context) ([]exchange.Instrument, error)
 
@@ -52,6 +55,7 @@ type Market struct {
 	// （2026-11-18 盘中实测）。A 股的同名字段随快照每 3 秒刷新，不能开。
 	QuoteTimeIsLastTrade bool
 	Quotes               QuoteSource
+	PrevDailyClose       PrevDailyCloseSource
 	List                 ListSource
 	Seed                 Seed
 	Now                  func() time.Time
@@ -310,21 +314,66 @@ func (m *Market) GetReferencePrice(ctx context.Context, key exchange.SymbolKey) 
 	return exchange.ReferencePrice{Price: quote.Last, UpdatedAt: quote.SourceTime}, nil
 }
 
+// GetCorporateActionSnapshot 返回原始快照里的昨收价（交易所除权参考价）、原始行情时间（不用取价时刻覆盖）与停牌/退市状态。
+func (m *Market) GetCorporateActionSnapshot(ctx context.Context, key exchange.SymbolKey) (execution.CorporateActionSnapshot, error) {
+	cached, err := m.snapshot(ctx, key)
+	if err != nil {
+		return execution.CorporateActionSnapshot{}, err
+	}
+	if cached.quote.PrevClose == "" {
+		return execution.CorporateActionSnapshot{}, fmt.Errorf("%s行情 %s 没有昨收价", m.Label, key.Symbol)
+	}
+	prevClose, err := shared.ParseDecimal(cached.quote.PrevClose)
+	if err != nil || prevClose.Cmp(shared.Zero()) <= 0 {
+		return execution.CorporateActionSnapshot{}, fmt.Errorf("%s行情 %s 的昨收价 %q 不合法", m.Label, key.Symbol, cached.quote.PrevClose)
+	}
+	return execution.CorporateActionSnapshot{
+		PrevClose: prevClose,
+		QuoteTime: cached.quote.Time.UTC(),
+		Halted:    cached.quote.Halted || cached.quote.Delisted,
+	}, nil
+}
+
+// GetPrevTradingDayClose 返回上海日期严格早于 todayDate（YYYY-MM-DD）的最后一根不复权日线收盘价与交易日期。
+func (m *Market) GetPrevTradingDayClose(ctx context.Context, instrumentID string, todayDate string) (execution.PrevDailyClose, error) {
+	if m.PrevDailyClose == nil {
+		return execution.PrevDailyClose{}, &exchange.Error{Kind: exchange.ErrorRejected, Err: fmt.Errorf("%s不支持上一交易日收盘价查询", m.Label)}
+	}
+	daily, err := m.PrevDailyClose(ctx, instrumentID, todayDate)
+	if err != nil {
+		return execution.PrevDailyClose{}, err
+	}
+	price, err := shared.ParseDecimal(daily.Close)
+	if err != nil || price.Cmp(shared.Zero()) <= 0 {
+		return execution.PrevDailyClose{}, fmt.Errorf("%s上一交易日收盘价 %q 不合法", instrumentID, daily.Close)
+	}
+	return execution.PrevDailyClose{
+		TradeDate: daily.TradeDate,
+		Price:     price,
+	}, nil
+}
+
 // Adapter 是一个股票场所绑定的公共行情适配器：行情、参考价、标的都来自共用的 Market，只实现公共行情接口。
 type Adapter struct {
 	market *Market
 }
 
 var (
-	_ execution.PublicMarketData = (*Adapter)(nil)
-	_ execution.ExchangeIdentity = (*Adapter)(nil)
-	_ execution.QuotePrefetcher  = (*Adapter)(nil)
+	_ execution.PublicMarketData      = (*Adapter)(nil)
+	_ execution.ExchangeIdentity      = (*Adapter)(nil)
+	_ execution.QuotePrefetcher       = (*Adapter)(nil)
+	_ execution.CorporateActionSource = (*Adapter)(nil)
+	_ execution.CapabilityProbe       = (*Adapter)(nil)
 )
 
 // NewAdapter 返回绑定到共用行情的适配器。
 func NewAdapter(market *Market) *Adapter { return &Adapter{market: market} }
 
 func (a *Adapter) Exchange() exchange.Exchange { return a.market.Exchange }
+
+func (a *Adapter) Supports(capability string) bool {
+	return capability == execution.CapabilityCorporateAction && a.market.PrevDailyClose != nil
+}
 
 func (a *Adapter) LoadInstruments(ctx context.Context) ([]exchange.Instrument, error) {
 	return a.market.LoadInstruments(ctx)
@@ -340,4 +389,12 @@ func (a *Adapter) GetReferencePrice(ctx context.Context, key exchange.SymbolKey)
 
 func (a *Adapter) PrefetchQuotes(ctx context.Context, keys []exchange.SymbolKey) error {
 	return a.market.PrefetchQuotes(ctx, keys)
+}
+
+func (a *Adapter) GetCorporateActionSnapshot(ctx context.Context, key exchange.SymbolKey) (execution.CorporateActionSnapshot, error) {
+	return a.market.GetCorporateActionSnapshot(ctx, key)
+}
+
+func (a *Adapter) GetPrevTradingDayClose(ctx context.Context, instrumentID string, todayDate string) (execution.PrevDailyClose, error) {
+	return a.market.GetPrevTradingDayClose(ctx, instrumentID, todayDate)
 }

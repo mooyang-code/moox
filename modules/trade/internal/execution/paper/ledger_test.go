@@ -176,3 +176,54 @@ func TestPaperLedgerCutsAtTheLaterOldestWhenBothAreTruncated(t *testing.T) {
 		}
 	}
 }
+
+type ledgerFillsAndCorporateActions struct {
+	ledgerFills
+	actions []store.PaperCorporateActionRecord
+}
+
+func (s *ledgerFillsAndCorporateActions) ListPaperCorporateActions(_ context.Context, _, _ string, start, end int64, limit int) ([]store.PaperCorporateActionRecord, int64, error) {
+	var matched []store.PaperCorporateActionRecord
+	for _, action := range s.actions {
+		if action.AdjustedAt >= start && action.AdjustedAt <= end {
+			matched = append(matched, action)
+		}
+	}
+	total := int64(len(matched))
+	if len(matched) > limit {
+		matched = matched[:limit]
+	}
+	return matched, total, nil
+}
+
+// 成交与除权除息两路合并分页：当除权除息那一路被截断时按较晚的 cutoff 截断，翻页不会漏掉中间记录。
+func TestPaperLedgerMergesFillsAndCorporateActionsWithCutoff(t *testing.T) {
+	facts := &ledgerFillsAndCorporateActions{
+		ledgerFills: ledgerFills{fills: []store.FillRecord{
+			{FillID: "f2", ExchangeTradeID: "t2", MarketType: "equity", ExchangeSymbol: "002653.XSHE", Fee: "5", FeeAsset: "CNY", SettlementAsset: "CNY", RealizedPnL: "0", TradedAt: 3_500},
+			{FillID: "f1", ExchangeTradeID: "t1", MarketType: "equity", ExchangeSymbol: "002653.XSHE", Fee: "5", FeeAsset: "CNY", SettlementAsset: "CNY", RealizedPnL: "0", TradedAt: 1_500},
+		}},
+		actions: []store.PaperCorporateActionRecord{
+			{InstrumentID: "002653.XSHE", TradeDate: "2026-12-03", PrevClose: "60.26", ExRefPrice: "59.73", BeforeQuantity: "1000", AfterQuantity: "1008", AdjustedAt: 4_000},
+			{InstrumentID: "301688.XSHE", TradeDate: "2026-12-02", PrevClose: "40.00", ExRefPrice: "20.00", BeforeQuantity: "500", AfterQuantity: "1000", AdjustedAt: 3_000},
+			{InstrumentID: "601091.XSHG", TradeDate: "2026-12-01", PrevClose: "17.73", ExRefPrice: "17.69", BeforeQuantity: "1000", AfterQuantity: "1002", AdjustedAt: 2_000},
+		},
+	}
+	adapter := &Adapter{Account: store.TradingAccountRecord{SpaceID: "stockcn", TradingAccountID: "paper-cn-1"}, Store: facts}
+	page, err := adapter.ListLedger(context.Background(), exchange.LedgerQuery{
+		Market: exchange.MarketTypeEquity, Start: time.UnixMilli(0), End: time.UnixMilli(10_000), Limit: 2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !page.HasMore || len(page.Entries) != 2 {
+		t.Fatalf("page = %+v", page)
+	}
+	// actions 取了 [4000, 3000]（被截断，cutoff=3000）；fills 取了 [3500, 1500]；合并后保留 >= 3000 按倒序取前 2 条：4000(除权)、3500(手续费)。
+	if page.Entries[0].Time.UnixMilli() != 4_000 || page.Entries[0].Type != exchange.LedgerOther || page.Entries[0].ExchangeType != "CORPORATE_ACTION" {
+		t.Fatalf("entry[0] = %+v", page.Entries[0])
+	}
+	if page.Entries[1].Time.UnixMilli() != 3_500 || page.Entries[1].Type != exchange.LedgerFee {
+		t.Fatalf("entry[1] = %+v", page.Entries[1])
+	}
+}

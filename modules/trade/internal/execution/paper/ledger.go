@@ -22,9 +22,15 @@ type fundingLedgerStore interface {
 	ListPaperFundingFees(ctx context.Context, spaceID, tradingAccountID string, start, end int64, limit int) ([]store.PaperFundingFeeRecord, int64, error)
 }
 
+// corporateActionLedgerStore 是能读模拟盘除权除息调整记录的事实存储（*store.Store 实现）。
+type corporateActionLedgerStore interface {
+	ListPaperCorporateActions(ctx context.Context, spaceID, tradingAccountID string, start, end int64, limit int) ([]store.PaperCorporateActionRecord, int64, error)
+}
+
 // ListLedger 返回 [Start, End] 内最新的至多 Limit 条流水，按时间倒序。每笔成交至多生成手续费和已实现盈亏两条，
-// 每条资金费记录生成一条资金费；每条都带所属市场（现货、永续同名标的靠它区分）。查现货时没有资金费。
-// 成交和资金费各取至多 Limit 条再合并：哪一路没取完，就只保留不早于这一路已取到的最老时间的流水，翻页时不会漏掉中间的记录。
+// 每条资金费记录生成一条资金费，每条除权除息调整生成一条 OTHER（CORPORATE_ACTION）流水；每条都带所属市场
+// （现货、永续同名标的靠它区分）。查现货/股票时没有资金费，查永续时没有除权除息调整。
+// 成交、资金费与除权除息各取至多 Limit 条再合并：哪一路没取完，就只保留不早于这一路已取到的最老时间的流水，翻页时不会漏掉中间的记录。
 func (a *Adapter) ListLedger(ctx context.Context, query exchange.LedgerQuery) (exchange.LedgerPage, error) {
 	if a == nil || a.Store == nil {
 		return exchange.LedgerPage{}, errors.New("paper adapter: store is not configured")
@@ -86,6 +92,25 @@ func (a *Adapter) ListLedger(ctx context.Context, query exchange.LedgerQuery) (e
 			entries = append(entries, entry)
 		}
 	}
+	if source, ok := facts.(corporateActionLedgerStore); ok && (query.Market == exchange.MarketTypeUnspecified || query.Market == exchange.MarketTypeEquity) {
+		actions, actionTotal, err := source.ListPaperCorporateActions(ctx, a.Account.SpaceID, a.Account.TradingAccountID, query.Start.UnixMilli(), query.End.UnixMilli(), query.Limit)
+		if err != nil {
+			return exchange.LedgerPage{}, err
+		}
+		if actionTotal > int64(len(actions)) && len(actions) > 0 {
+			truncated = true
+			if oldest := time.UnixMilli(actions[len(actions)-1].AdjustedAt).UTC(); oldest.After(cutoff) {
+				cutoff = oldest
+			}
+		}
+		for _, action := range actions {
+			entry, err := corporateActionLedgerEntry(action)
+			if err != nil {
+				return exchange.LedgerPage{}, err
+			}
+			entries = append(entries, entry)
+		}
+	}
 	if !cutoff.IsZero() {
 		kept := entries[:0]
 		for _, entry := range entries {
@@ -114,5 +139,28 @@ func fundingLedgerEntry(fee store.PaperFundingFeeRecord) (exchange.LedgerEntry, 
 		Time: time.UnixMilli(fee.SettledAt).UTC(), Type: exchange.LedgerFundingFee, ExchangeType: "PAPER_FUNDING_FEE",
 		Asset: fee.Asset, Amount: amount, Market: exchange.MarketTypeSwap, ExchangeSymbol: fee.ExchangeSymbol,
 		Info: fmt.Sprintf("费率 %s，标记价格 %s，持仓 %s", fee.FundingRate, fee.MarkPrice, fee.Quantity),
+	}, nil
+}
+
+// corporateActionLedgerEntry 把一条模拟盘除权除息记录换成流水（类型 OTHER、exchange_type 记 CORPORATE_ACTION，不改协议）。
+func corporateActionLedgerEntry(rec store.PaperCorporateActionRecord) (exchange.LedgerEntry, error) {
+	before, err := shared.ParseDecimal(rec.BeforeQuantity)
+	if err != nil {
+		return exchange.LedgerEntry{}, fmt.Errorf("%w: paper corporate action before_quantity", store.ErrInvalidRecord)
+	}
+	after, err := shared.ParseDecimal(rec.AfterQuantity)
+	if err != nil {
+		return exchange.LedgerEntry{}, fmt.Errorf("%w: paper corporate action after_quantity", store.ErrInvalidRecord)
+	}
+	return exchange.LedgerEntry{
+		ID:             fmt.Sprintf("corporate_action:%s:%s", rec.InstrumentID, rec.TradeDate),
+		Time:           time.UnixMilli(rec.AdjustedAt).UTC(),
+		Type:           exchange.LedgerOther,
+		ExchangeType:   "CORPORATE_ACTION",
+		Asset:          rec.InstrumentID,
+		Amount:         after.Sub(before),
+		Market:         exchange.MarketTypeEquity,
+		ExchangeSymbol: rec.InstrumentID,
+		Info:           fmt.Sprintf("除权除息调整（%s）：前收 %s → 除权参考价 %s，持仓 %s → %s", rec.TradeDate, rec.PrevClose, rec.ExRefPrice, rec.BeforeQuantity, rec.AfterQuantity),
 	}, nil
 }
