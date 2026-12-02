@@ -159,7 +159,7 @@
     "series_tag": "",
     "settle_delay_ms": 800,
     "breaker_threshold": 6,
-    "field_sources": 7,
+    "field_sources": 9,
     "extra_field_ids": [
       "adj_factor",
       "sw_l1",
@@ -268,7 +268,17 @@
       "cn_m1_supply",
       "cn_m1_yoy",
       "cn_m0_supply",
-      "cn_m0_yoy"
+      "cn_m0_yoy",
+      "ff_net",
+      "ff_r0_net",
+      "ff_r1_net",
+      "ff_r2_net",
+      "ff_r3_net",
+      "notice_count",
+      "notice_g1",
+      "notice_g2",
+      "notice_g3",
+      "notice_g4"
     ],
     "sources": {
       "eastmoney": {
@@ -312,7 +322,7 @@
     "series_tag": "",
     "settle_delay_ms": 800,
     "breaker_threshold": 12,
-    "field_sources": 7,
+    "field_sources": 9,
     "extra_field_ids": [
       "adj_factor",
       "sw_l1",
@@ -421,7 +431,17 @@
       "cn_m1_supply",
       "cn_m1_yoy",
       "cn_m0_supply",
-      "cn_m0_yoy"
+      "cn_m0_yoy",
+      "ff_net",
+      "ff_r0_net",
+      "ff_r1_net",
+      "ff_r2_net",
+      "ff_r3_net",
+      "notice_count",
+      "notice_g1",
+      "notice_g2",
+      "notice_g3",
+      "notice_g4"
     ],
     "sources": {
       "eastmoney": {
@@ -487,7 +507,7 @@
     "series_tag": "",
     "settle_delay_ms": 800,
     "breaker_threshold": 12,
-    "field_sources": 7,
+    "field_sources": 9,
     "extra_field_ids": [
       "adj_factor",
       "sw_l1",
@@ -596,7 +616,17 @@
       "cn_m1_supply",
       "cn_m1_yoy",
       "cn_m0_supply",
-      "cn_m0_yoy"
+      "cn_m0_yoy",
+      "ff_net",
+      "ff_r0_net",
+      "ff_r1_net",
+      "ff_r2_net",
+      "ff_r3_net",
+      "notice_count",
+      "notice_g1",
+      "notice_g2",
+      "notice_g3",
+      "notice_g4"
     ],
     "sources": {
       "eastmoney": {

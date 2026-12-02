@@ -10,6 +10,13 @@ import (
 	"strings"
 )
 
+const (
+	// MaxNoticeGroups 是采集任务可配置的公告关键词分组上限（按序对应 notice_g1～notice_g4）。
+	MaxNoticeGroups = 4
+	// MaxNoticeGroupsJSONBytes 是 notice_groups 规范序列化后的字节上限（受云函数 4096 字节环境变量约束）。
+	MaxNoticeGroupsJSONBytes = 400
+)
+
 // CollectParams 描述一条采集或合成任务的持久化参数。
 // 任务与标签、结果数据集的关联保存在独立列与关联表中，不重复写进这里。
 type CollectParams struct {
@@ -26,6 +33,8 @@ type CollectParams struct {
 	SymbolsPerFunction int `json:"symbols_per_function,omitempty"`
 	// AllowedLatenessSeconds 是结果数据集的允许迟到时间；0 表示使用市场 market.yaml 里的默认值。
 	AllowedLatenessSeconds int `json:"allowed_lateness_seconds,omitempty"`
+	// NoticeGroups 是公告关键词分组（最多 4 组，按序对应 notice_g1～notice_g4）；同空间最多一条任务配置。
+	NoticeGroups [][]string `json:"notice_groups,omitempty"`
 }
 
 // ParseCollectParams 解析并规范化任务参数 JSON；未知字段与不匹配的字段组合直接报错。
@@ -46,6 +55,11 @@ func ParseCollectParams(raw string, dataType string) (*CollectParams, error) {
 	if err := validateCollectParamsShape(raw, dataType); err != nil {
 		return nil, err
 	}
+	normalizedGroups, err := ValidateNoticeGroups(params.NoticeGroups)
+	if err != nil {
+		return nil, fmt.Errorf("parse collect params: %w", err)
+	}
+	params.NoticeGroups = normalizedGroups
 	params.Normalize(dataType)
 	if err := params.validatePlanOptions(); err != nil {
 		return nil, err
@@ -86,7 +100,7 @@ func validateCollectParamsShape(raw string, dataType string) error {
 		return nil
 	}
 	resample := strings.EqualFold(strings.TrimSpace(dataType), "kline_resample")
-	standardOnly := []string{"frequency"}
+	standardOnly := []string{"frequency", "notice_groups"}
 	resampleOnly := []string{"source_task_id", "source_dataset_id", "source_frequency", "source_series_tag", "target_frequency"}
 	for _, key := range standardOnly {
 		if _, exists := values[key]; exists && resample {
@@ -151,4 +165,60 @@ func normalizeOutputFields(fields []string) []string {
 		fields[i] = strings.ToLower(strings.TrimSpace(fields[i]))
 	}
 	return normalizeUniqueSorted(fields)
+}
+
+// HasNoticeGroups 判断采集参数是否配置了公告关键词分组。
+func (p *CollectParams) HasNoticeGroups() bool {
+	return p != nil && len(p.NoticeGroups) > 0
+}
+
+// ValidateNoticeGroups 校验并规范化公告关键词分组：最多 4 组、每组至少 1 个非空关键词、规范序列化后不超过 400 字节。
+// 保留分组顺序（对应 notice_g1～notice_g4），组内去重并保序。空输入返回 nil, nil。
+func ValidateNoticeGroups(groups [][]string) ([][]string, error) {
+	if len(groups) == 0 {
+		return nil, nil
+	}
+	if len(groups) > MaxNoticeGroups {
+		return nil, fmt.Errorf("notice_groups 最多配置 %d 组，当前 %d 组", MaxNoticeGroups, len(groups))
+	}
+	normalized := make([][]string, len(groups))
+	for i, group := range groups {
+		if len(group) == 0 {
+			return nil, fmt.Errorf("notice_groups 第 %d 组不能为空", i+1)
+		}
+		seen := make(map[string]struct{}, len(group))
+		clean := make([]string, 0, len(group))
+		for _, keyword := range group {
+			keyword = strings.TrimSpace(keyword)
+			if keyword == "" {
+				return nil, fmt.Errorf("notice_groups 第 %d 组包含空关键词", i+1)
+			}
+			if _, dup := seen[keyword]; dup {
+				continue
+			}
+			seen[keyword] = struct{}{}
+			clean = append(clean, keyword)
+		}
+		normalized[i] = clean
+	}
+	encoded, err := json.Marshal(normalized)
+	if err != nil {
+		return nil, fmt.Errorf("marshal notice_groups: %w", err)
+	}
+	if len(encoded) > MaxNoticeGroupsJSONBytes {
+		return nil, fmt.Errorf("notice_groups 序列化后为 %d 字节，超过上限 %d 字节", len(encoded), MaxNoticeGroupsJSONBytes)
+	}
+	return normalized, nil
+}
+
+// CloneNoticeGroups 深拷贝公告关键词分组，空输入返回 nil。
+func CloneNoticeGroups(groups [][]string) [][]string {
+	if len(groups) == 0 {
+		return nil
+	}
+	cloned := make([][]string, len(groups))
+	for i, group := range groups {
+		cloned[i] = append([]string(nil), group...)
+	}
+	return cloned
 }

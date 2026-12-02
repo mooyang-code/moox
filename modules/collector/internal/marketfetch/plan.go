@@ -103,6 +103,7 @@ type PlanDataset struct {
 	Frequency    string     `json:"frequency"`
 	LatenessS    int        `json:"lateness_s"`
 	OutputFields []string   `json:"output_fields,omitempty"`
+	NoticeGroups [][]string `json:"notice_groups,omitempty"`
 	Copies       []PlanCopy `json:"copies"`
 }
 
@@ -205,6 +206,7 @@ func (p *Plan) Validate() error {
 		return fmt.Errorf("unsupported plan executor %q", p.Executor)
 	}
 	seen := make(map[string]struct{}, len(p.Datasets))
+	var noticeWindows []noticeGroupWindow
 	for index, dataset := range p.Datasets {
 		if strings.TrimSpace(dataset.DatasetID) == "" {
 			return fmt.Errorf("plan datasets[%d].dataset_id is required", index)
@@ -212,6 +214,9 @@ func (p *Plan) Validate() error {
 		frequency, err := marketdata.ParseFrequency(dataset.Frequency)
 		if err != nil || string(frequency) != dataset.Frequency {
 			return fmt.Errorf("plan datasets[%d].frequency must be canonical", index)
+		}
+		if _, err := domain.ValidateNoticeGroups(dataset.NoticeGroups); err != nil {
+			return fmt.Errorf("plan datasets[%d].notice_groups: %w", index, err)
 		}
 		identity := dataset.DatasetID + "\x00" + dataset.Frequency
 		if _, dup := seen[identity]; dup {
@@ -249,8 +254,32 @@ func (p *Plan) Validate() error {
 				subjects[subject.ID] = struct{}{}
 			}
 		}
+		if len(dataset.NoticeGroups) > 0 {
+			win := noticeGroupWindow{datasetID: dataset.DatasetID, start: dataset.Copies[0].From}
+			if len(dataset.Copies) == 2 && len(dataset.Copies[1].Subjects) == 0 {
+				win.hasEnd = true
+				win.end = dataset.Copies[1].From
+			}
+			for _, other := range noticeWindows {
+				if noticeWindowsOverlap(win, other) {
+					return fmt.Errorf("plan datasets[%d].notice_groups: active window overlaps with dataset %s; at most one active dataset per plan may carry notice_groups", index, other.datasetID)
+				}
+			}
+			noticeWindows = append(noticeWindows, win)
+		}
 	}
 	return nil
+}
+
+type noticeGroupWindow struct {
+	datasetID string
+	start     int64
+	end       int64
+	hasEnd    bool
+}
+
+func noticeWindowsOverlap(a, b noticeGroupWindow) bool {
+	return (!a.hasEnd || b.start < a.end) && (!b.hasEnd || a.start < b.end)
 }
 
 // SelectCopy 返回目标周期应使用的那份：生效起点 ≤ 周期且起点最晚；没有则返回 false。
@@ -341,6 +370,7 @@ func (p *Plan) buildFrequencyRequest(spaceID, functionName, requestID, frequency
 	periodText := period.UTC().Format(time.RFC3339Nano)
 	var targets []domain.WriteTarget
 	subjects := make(map[string]struct{})
+	subjectNoticeGroups := make(map[string][][]string)
 	lateness := 0
 	firstDataset := ""
 	for _, dataset := range p.Datasets {
@@ -367,10 +397,14 @@ func (p *Plan) buildFrequencyRequest(spaceID, functionName, requestID, frequency
 		}
 		for _, subject := range selected.Subjects {
 			subjects[subject.ID] = struct{}{}
+			if len(dataset.NoticeGroups) > 0 {
+				subjectNoticeGroups[subject.ID] = dataset.NoticeGroups
+			}
 			instanceID := planInstanceID(frequencyName, subject.ID)
 			targets = append(targets, domain.WriteTarget{
 				ID: dataset.DatasetID + "|" + frequencyName + "|" + subject.ID, SpaceID: spaceID, InstanceID: instanceID, TaskID: dataset.DatasetID,
-				DatasetID: dataset.DatasetID, OutputFields: outputFields, SeriesIndex: subject.Index, SeriesHash: selected.Hash, ExpectedCount: selected.Count,
+				DatasetID: dataset.DatasetID, OutputFields: outputFields, NoticeGroups: domain.CloneNoticeGroups(dataset.NoticeGroups),
+				SeriesIndex: subject.Index, SeriesHash: selected.Hash, ExpectedCount: selected.Count,
 				Frequency: frequencyName, TargetDataTime: periodText,
 			})
 		}
@@ -390,6 +424,7 @@ func (p *Plan) buildFrequencyRequest(spaceID, functionName, requestID, frequency
 			InstanceID: planInstanceID(frequencyName, id), SubjectID: id, TargetDataTime: periodText, BarLimit: 1,
 			Provider: provider, SourceID: sourceID, MarketID: p.Market.MarketID,
 			InstrumentType: p.Market.InstrumentType, MarketType: p.Market.MarketType, DataType: "kline", DatasetID: firstDataset, Frequency: frequencyName,
+			NoticeGroups: domain.CloneNoticeGroups(subjectNoticeGroups[id]),
 		})
 	}
 	sort.Slice(targets, func(i, j int) bool { return targets[i].ID < targets[j].ID })

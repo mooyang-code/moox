@@ -221,6 +221,17 @@ func fieldFailure(item domain.CollectionItem, fieldID string, cause error) domai
 	return failureResult(item, domain.ItemOutcomeProviderError, fieldID, fmt.Errorf("附加字段 %s 取数失败：%w", fieldID, cause))
 }
 
+// selectedNoticeGroups 返回这一项携带的公告关键词分组（写入目标优先，其次取数项本身）。
+// 同一空间最多只有一条任务带公告关键词，因此同一项下至多一个目标带非空分组。
+func selectedNoticeGroups(req Request, item domain.CollectionItem) [][]string {
+	for _, target := range itemTargets(req, item) {
+		if len(target.NoticeGroups) > 0 {
+			return domain.CloneNoticeGroups(target.NoticeGroups)
+		}
+	}
+	return domain.CloneNoticeGroups(item.NoticeGroups)
+}
+
 // targetOutputFields 返回写入目标的输出字段：目标自己给出的优先，否则用取数项的。
 func targetOutputFields(item domain.CollectionItem, target domain.WriteTarget) []string {
 	if target.OutputFields != "" {

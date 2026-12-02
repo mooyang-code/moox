@@ -1,0 +1,418 @@
+// Package cninfonotice 从巨潮资讯公告查询接口取 A 股上市公司公告标题（主源失败时回落新浪公告列表页），
+// 按任务参数传入的最多 4 组关键词计数，输出固定的 5 个日线附加字段（notice_count、notice_g1～notice_g4）。
+//
+// 归属规则：按内嵌 A 股交易日历，公告披露日期落在 (上一个交易日, T] 的计入交易日 T，
+// 周末与节假日披露的公告自动归入之后第一个交易日；标题原文不落库。
+package cninfonotice
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html"
+	"net/http"
+	"net/url"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
+	commonsrc "github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn"
+	"github.com/mooyang-code/moox/packages/marketcalendar"
+	"github.com/mooyang-code/moox/packages/stockquote"
+)
+
+const (
+	FieldNoticeCount = "notice_count"
+	FieldNoticeG1    = "notice_g1"
+	FieldNoticeG2    = "notice_g2"
+	FieldNoticeG3    = "notice_g3"
+	FieldNoticeG4    = "notice_g4"
+
+	defaultPageSize = 30
+	defaultMaxPages = 50
+)
+
+var (
+	shanghaiLoc     = mustLoadShanghai()
+	htmlTagStripper = regexp.MustCompile(`<[^>]+>`)
+)
+
+func mustLoadShanghai() *time.Location {
+	loc, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		return time.FixedZone("CST", 8*3600)
+	}
+	return loc
+}
+
+type Config struct {
+	CNINFOBaseURL string
+	SinaBaseURL   string
+	HTTPClient    *http.Client
+	RateLimit     marketdata.RateLimitPolicy
+	MaxPages      int
+}
+
+type Provider struct {
+	cninfoBaseURL string
+	sinaBaseURL   string
+	cninfoHTTP    *commonsrc.FieldHTTP
+	sinaHTTP      *commonsrc.FieldHTTP
+	maxPages      int
+
+	// 巨潮股票列表对照每个实例只拉取一次；单标的 ctx 取消不污染缓存。
+	orgMu     sync.Mutex
+	orgLoaded bool
+	orgByCode map[string]string
+	orgErr    error
+}
+
+func New(cfg Config) *Provider {
+	if cfg.CNINFOBaseURL == "" {
+		cfg.CNINFOBaseURL = "https://www.cninfo.com.cn"
+	}
+	if cfg.SinaBaseURL == "" {
+		cfg.SinaBaseURL = "https://vip.stock.finance.sina.com.cn"
+	}
+	fallback := marketdata.RateLimitPolicy{RequestsPerSecond: 15, Burst: 6, MaxConcurrent: 4, Cooldown: time.Second, RequestTimeout: 10 * time.Second}
+	cninfoHeaders := map[string]string{
+		"User-Agent": stockquote.BrowserUserAgent,
+		"Referer":    "https://www.cninfo.com.cn/new/commonUrl/pageOfSearch?url=disclosure/list/search",
+		"Accept":     "application/json, text/plain, */*",
+	}
+	maxPages := cfg.MaxPages
+	if maxPages <= 0 {
+		maxPages = defaultMaxPages
+	}
+	return &Provider{
+		cninfoBaseURL: strings.TrimRight(cfg.CNINFOBaseURL, "/"),
+		sinaBaseURL:   strings.TrimRight(cfg.SinaBaseURL, "/"),
+		cninfoHTTP:    commonsrc.NewFieldHTTP(cfg.HTTPClient, cfg.RateLimit, fallback, 8<<20).WithHeaders(cninfoHeaders),
+		sinaHTTP:      commonsrc.NewFieldHTTP(cfg.HTTPClient, cfg.RateLimit, fallback, 4<<20).WithHeaders(commonsrc.SinaHeaders()),
+		maxPages:      maxPages,
+	}
+}
+
+func (p *Provider) Descriptor() marketdata.ProviderDescriptor {
+	return marketdata.ProviderDescriptor{
+		ID:              "cninfo_notice",
+		SourceID:        "notice_http",
+		DisplayName:     "巨潮公告（新浪备源）",
+		Hosts:           []string{"www.cninfo.com.cn", "vip.stock.finance.sina.com.cn"},
+		ProtocolVariant: "http",
+		Transport:       "https",
+		Port:            443,
+	}
+}
+
+// FieldSpecs：公告条数与命中数为当日离散计数，停牌日补出的行填 0（fill=zero）。
+func (p *Provider) FieldSpecs() []marketdata.FieldSpec {
+	spec := func(id, name string) marketdata.FieldSpec {
+		return marketdata.FieldSpec{ID: id, Name: name, Group: marketdata.GroupNotice, Type: marketdata.FieldTypeInt, Fill: "zero", Frequencies: []string{"1d"}}
+	}
+	return []marketdata.FieldSpec{
+		spec(FieldNoticeCount, "公告条数"),
+		spec(FieldNoticeG1, "公告分组1命中数"),
+		spec(FieldNoticeG2, "公告分组2命中数"),
+		spec(FieldNoticeG3, "公告分组3命中数"),
+		spec(FieldNoticeG4, "公告分组4命中数"),
+	}
+}
+
+type tradingDaySlot struct {
+	date   marketcalendar.CivilDate
+	barKey time.Time
+}
+
+type noticeItem struct {
+	date  marketcalendar.CivilDate
+	title string
+}
+
+// FetchFields 返回 [Start, End) 内各交易日的公告条数与关键词分组命中数。
+// 北交所、无交易日或巨潮对照表确认不存在的股票返回 nil, nil；主源失败时自动回落新浪公告列表页。
+func (p *Provider) FetchFields(ctx context.Context, req marketdata.FieldRequest) (map[time.Time]map[string]marketdata.FieldValue, error) {
+	symbol, ok := commonsrc.FieldSymbol(req.SubjectID)
+	if !ok || !req.End.After(req.Start) {
+		return nil, nil
+	}
+	slots, windowStart, windowEnd, err := noticeWindow(req.Start, req.End)
+	if err != nil {
+		return nil, fmt.Errorf("计算 %s 公告日期区间：%w", req.SubjectID, err)
+	}
+	if len(slots) == 0 {
+		return nil, nil
+	}
+	code := symbol[2:]
+	items, stockKnown, primaryErr := p.fetchPrimary(ctx, symbol, code, windowStart, windowEnd)
+	if primaryErr == nil {
+		if !stockKnown {
+			// 对照表已成功加载但查无此股：按“来源没有这只股票”处理，不报错、不回落。
+			return nil, nil
+		}
+		return aggregateNotices(slots, items, req.NoticeGroups), nil
+	}
+	if ctx.Err() != nil {
+		return nil, fmt.Errorf("取 %s 公告：%w", req.SubjectID, primaryErr)
+	}
+	// 主源失败时回落新浪公告列表页。
+	fallbackItems, fallbackErr := p.fetchSinaFallback(ctx, code, windowStart, windowEnd)
+	if fallbackErr != nil {
+		return nil, fmt.Errorf("取 %s 公告失败（主源：%w；备源：%w）", req.SubjectID, primaryErr, fallbackErr)
+	}
+	return aggregateNotices(slots, fallbackItems, req.NoticeGroups), nil
+}
+
+// noticeWindow 按内嵌 cn_stock 交易日历计算 [start, end) 内的交易日列表及对应的公告披露窗口 [windowStart, windowEnd]。
+// 第一个交易日 T0 吸收 (prev(T0), T0] 内的公告，因此 windowStart = prev(T0) + 1 天、windowEnd = 最后一个交易日。
+func noticeWindow(start, end time.Time) (slots []tradingDaySlot, windowStart, windowEnd marketcalendar.CivilDate, err error) {
+	cal, err := marketcalendar.Load("cn_stock")
+	if err != nil {
+		return nil, marketcalendar.CivilDate{}, marketcalendar.CivilDate{}, err
+	}
+	for _, day := range commonsrc.DayKeys(start, end) {
+		cd, dateErr := marketcalendar.NewCivilDate(day.Year(), day.Month(), day.Day())
+		if dateErr != nil {
+			return nil, marketcalendar.CivilDate{}, marketcalendar.CivilDate{}, dateErr
+		}
+		status, statusErr := cal.Status(cd)
+		if statusErr != nil {
+			return nil, marketcalendar.CivilDate{}, marketcalendar.CivilDate{}, statusErr
+		}
+		if status == marketcalendar.TradingDay {
+			slots = append(slots, tradingDaySlot{date: cd, barKey: day})
+		}
+	}
+	if len(slots) == 0 {
+		return nil, marketcalendar.CivilDate{}, marketcalendar.CivilDate{}, nil
+	}
+	prevDay, prevErr := cal.PrevTradingDay(slots[0].date)
+	if prevErr != nil {
+		if errors.Is(prevErr, marketcalendar.ErrNoPreviousTradingDay) {
+			windowStart = slots[0].date
+		} else {
+			return nil, marketcalendar.CivilDate{}, marketcalendar.CivilDate{}, prevErr
+		}
+	} else {
+		next := time.Date(prevDay.Year(), prevDay.Month(), prevDay.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, 1)
+		windowStart, err = marketcalendar.NewCivilDate(next.Year(), next.Month(), next.Day())
+		if err != nil {
+			return nil, marketcalendar.CivilDate{}, marketcalendar.CivilDate{}, err
+		}
+	}
+	windowEnd = slots[len(slots)-1].date
+	return slots, windowStart, windowEnd, nil
+}
+
+func (p *Provider) loadOrgIDs(ctx context.Context) (map[string]string, error) {
+	p.orgMu.Lock()
+	defer p.orgMu.Unlock()
+	if p.orgLoaded {
+		return p.orgByCode, p.orgErr
+	}
+	mapping, err := p.downloadOrgIDs(ctx)
+	if err != nil && ctx.Err() != nil {
+		// 单标的上下文已撤销，不把取消错误缓存给后续标的。
+		return nil, err
+	}
+	p.orgLoaded, p.orgByCode, p.orgErr = true, mapping, err
+	return mapping, err
+}
+
+func (p *Provider) downloadOrgIDs(ctx context.Context) (map[string]string, error) {
+	body, found, err := p.cninfoHTTP.Get(ctx, p.cninfoBaseURL+"/new/data/szse_stock.json")
+	if err != nil {
+		return nil, fmt.Errorf("拉取巨潮股票对照表：%w", err)
+	}
+	if !found {
+		return nil, fmt.Errorf("拉取巨潮股票对照表：%w: status=404", marketdata.ErrHTTPStatus)
+	}
+	var payload struct {
+		StockList []struct {
+			Code  string `json:"code"`
+			OrgID string `json:"orgId"`
+		} `json:"stockList"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return nil, fmt.Errorf("%w: 解析巨潮股票对照表：%v", marketdata.ErrProtocol, err)
+	}
+	if len(payload.StockList) == 0 {
+		return nil, fmt.Errorf("%w: 巨潮股票对照表为空", marketdata.ErrProtocol)
+	}
+	mapping := make(map[string]string, len(payload.StockList))
+	for _, entry := range payload.StockList {
+		code := strings.TrimSpace(entry.Code)
+		orgID := strings.TrimSpace(entry.OrgID)
+		if code != "" && orgID != "" {
+			mapping[code] = orgID
+		}
+	}
+	if len(mapping) == 0 {
+		return nil, fmt.Errorf("%w: 巨潮股票对照表没有有效代码映射", marketdata.ErrProtocol)
+	}
+	return mapping, nil
+}
+
+func (p *Provider) fetchPrimary(ctx context.Context, symbol, code string, windowStart, windowEnd marketcalendar.CivilDate) ([]noticeItem, bool, error) {
+	orgByCode, err := p.loadOrgIDs(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	orgID, ok := orgByCode[code]
+	if !ok {
+		return nil, false, nil
+	}
+	column := "szse"
+	if strings.HasPrefix(symbol, "sh") {
+		column = "sse"
+	}
+	seDate := windowStart.String() + "~" + windowEnd.String()
+	seenIDs := make(map[string]struct{})
+	var items []noticeItem
+	for page := 1; page <= p.maxPages; page++ {
+		form := url.Values{
+			"pageNum":   {strconv.Itoa(page)},
+			"pageSize":  {strconv.Itoa(defaultPageSize)},
+			"column":    {column},
+			"tabName":   {"fulltext"},
+			"stock":     {code + "," + orgID},
+			"seDate":    {seDate},
+			"isHLtitle": {"false"},
+		}
+		body, found, reqErr := p.cninfoHTTP.PostForm(ctx, p.cninfoBaseURL+"/new/hisAnnouncement/query", form)
+		if reqErr != nil {
+			return nil, true, fmt.Errorf("查询巨潮公告第 %d 页：%w", page, reqErr)
+		}
+		if !found {
+			return nil, true, fmt.Errorf("查询巨潮公告第 %d 页：%w: status=404", page, marketdata.ErrHTTPStatus)
+		}
+		resp, parseErr := parseCNINFOQueryResp(body)
+		if parseErr != nil {
+			return nil, true, fmt.Errorf("%w: 解析巨潮公告第 %d 页：%v", marketdata.ErrProtocol, page, parseErr)
+		}
+		if len(resp.Announcements) == 0 {
+			if resp.HasMore {
+				return nil, true, fmt.Errorf("%w: 巨潮公告第 %d 页返回空列表但 hasMore=true", marketdata.ErrProtocol, page)
+			}
+			if page == 1 && *resp.TotalAnnouncement > 0 {
+				return nil, true, fmt.Errorf("%w: 巨潮公告第 1 页 totalAnnouncement=%d 但 announcements 为空", marketdata.ErrProtocol, *resp.TotalAnnouncement)
+			}
+			break
+		}
+		newCount := 0
+		for _, ann := range resp.Announcements {
+			if ann.AnnouncementID != "" {
+				if _, dup := seenIDs[ann.AnnouncementID]; dup {
+					continue
+				}
+				seenIDs[ann.AnnouncementID] = struct{}{}
+			}
+			newCount++
+			if ann.AnnouncementTime <= 0 {
+				return nil, true, fmt.Errorf("%w: 巨潮公告时间 %d 无效", marketdata.ErrProtocol, ann.AnnouncementTime)
+			}
+			t := time.UnixMilli(ann.AnnouncementTime).In(shanghaiLoc)
+			date, dateErr := marketcalendar.NewCivilDate(t.Year(), t.Month(), t.Day())
+			if dateErr != nil {
+				return nil, true, fmt.Errorf("%w: 巨潮公告时间 %d 无效", marketdata.ErrProtocol, ann.AnnouncementTime)
+			}
+			if date.Before(windowStart) || date.After(windowEnd) {
+				continue
+			}
+			items = append(items, noticeItem{date: date, title: cleanNoticeTitle(ann.AnnouncementTitle)})
+		}
+		if !resp.HasMore {
+			break
+		}
+		if newCount == 0 {
+			return nil, true, fmt.Errorf("%w: 巨潮公告第 %d 页翻页未推进（全部重复）", marketdata.ErrProtocol, page)
+		}
+		if page == p.maxPages {
+			return nil, true, fmt.Errorf("%w: 巨潮公告翻页超过上限 %d 页", marketdata.ErrProtocol, p.maxPages)
+		}
+	}
+	return items, true, nil
+}
+
+type cninfoAnnouncement struct {
+	AnnouncementID    string `json:"announcementId"`
+	AnnouncementTitle string `json:"announcementTitle"`
+	AnnouncementTime  int64  `json:"announcementTime"`
+}
+
+type cninfoQueryResp struct {
+	TotalAnnouncement *int                 `json:"totalAnnouncement"`
+	HasMore           bool                 `json:"hasMore"`
+	Announcements     []cninfoAnnouncement `json:"announcements"`
+}
+
+func parseCNINFOQueryResp(body []byte) (cninfoQueryResp, error) {
+	var resp cninfoQueryResp
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return cninfoQueryResp{}, err
+	}
+	if resp.TotalAnnouncement == nil {
+		return cninfoQueryResp{}, fmt.Errorf("缺少 totalAnnouncement 字段")
+	}
+	if *resp.TotalAnnouncement < 0 {
+		return cninfoQueryResp{}, fmt.Errorf("totalAnnouncement=%d 非法", *resp.TotalAnnouncement)
+	}
+	return resp, nil
+}
+
+func cleanNoticeTitle(raw string) string {
+	stripped := htmlTagStripper.ReplaceAllString(raw, "")
+	return strings.TrimSpace(html.UnescapeString(stripped))
+}
+
+func aggregateNotices(slots []tradingDaySlot, items []noticeItem, noticeGroups [][]string) map[time.Time]map[string]marketdata.FieldValue {
+	groupCount := min(len(noticeGroups), 4)
+	lowerGroups := make([][]string, groupCount)
+	for g := 0; g < groupCount; g++ {
+		for _, kw := range noticeGroups[g] {
+			kw = strings.ToLower(strings.TrimSpace(kw))
+			if kw != "" {
+				lowerGroups[g] = append(lowerGroups[g], kw)
+			}
+		}
+	}
+	counts := make([][5]int64, len(slots))
+	for _, item := range items {
+		// slots 覆盖 [firstT, lastT] 全部连续交易日；找到首个满足 T >= item.date 的交易日，即对应 (prev(T), T]。
+		idx := sort.Search(len(slots), func(i int) bool {
+			return !slots[i].date.Before(item.date)
+		})
+		if idx >= len(slots) {
+			continue
+		}
+		counts[idx][0]++
+		if groupCount == 0 {
+			continue
+		}
+		lowerTitle := strings.ToLower(item.title)
+		for g := 0; g < groupCount; g++ {
+			for _, kw := range lowerGroups[g] {
+				if strings.Contains(lowerTitle, kw) {
+					counts[idx][1+g]++
+					break
+				}
+			}
+		}
+	}
+	out := make(map[time.Time]map[string]marketdata.FieldValue, len(slots))
+	for i, slot := range slots {
+		out[slot.barKey] = map[string]marketdata.FieldValue{
+			FieldNoticeCount: marketdata.IntField(counts[i][0]),
+			FieldNoticeG1:    marketdata.IntField(counts[i][1]),
+			FieldNoticeG2:    marketdata.IntField(counts[i][2]),
+			FieldNoticeG3:    marketdata.IntField(counts[i][3]),
+			FieldNoticeG4:    marketdata.IntField(counts[i][4]),
+		}
+	}
+	return out
+}

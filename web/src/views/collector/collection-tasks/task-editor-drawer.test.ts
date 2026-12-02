@@ -175,4 +175,25 @@ describe("TaskEditorDrawer 重采样输出字段校验", () => {
     expect(mocks.UpdateTask).toHaveBeenCalledTimes(1);
     wrapper.unmount();
   });
+
+  it("编辑普通 K 线任务时会原样保留 notice_groups，不被表单整体替换清空", async () => {
+    const klineTask = {
+      ...makeResampleTask(["close"]),
+      data_type: "kline",
+      tag_ids: ["cn_a_sh_sz"],
+      collect_params: {
+        frequency: "1d",
+        output_fields: ["close"],
+        notice_groups: [["处罚", "立案"], ["回购"]]
+      }
+    };
+    const wrapper = await mountEditor({ mode: "edit", record: klineTask });
+
+    await clickSave(wrapper);
+
+    expect(mocks.messageError).not.toHaveBeenCalled();
+    expect(mocks.UpdateTask).toHaveBeenCalledTimes(1);
+    expect(mocks.UpdateTask.mock.calls[0][0].task.collect_params.notice_groups).toEqual([["处罚", "立案"], ["回购"]]);
+    wrapper.unmount();
+  });
 });

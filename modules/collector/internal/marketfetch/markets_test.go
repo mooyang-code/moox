@@ -40,7 +40,7 @@ func TestMarketFilesAreEmbedded(t *testing.T) {
 	providers, err := LoadSourceRuntimes(route)
 	require.NoError(t, err)
 	require.Contains(t, providers, "tdx")
-	for _, source := range []string{"sina_hfq", "swsresearch", "sina_finance", "eastmoney_turnover", "eastmoney_select", "eastmoney_fund_flow", "eastmoney_macro_money"} {
+	for _, source := range []string{"sina_hfq", "swsresearch", "sina_finance", "eastmoney_turnover", "eastmoney_select", "eastmoney_fund_flow", "eastmoney_macro_money", "sina_money_flow", "cninfo_notice"} {
 		_, found, err := LoadSourceRuntime(StockCNSpaceID, source)
 		require.NoError(t, err, source)
 		require.True(t, found, source)

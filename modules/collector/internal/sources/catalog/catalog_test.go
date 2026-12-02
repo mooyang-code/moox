@@ -30,7 +30,8 @@ func TestEveryFieldSpecHasDisplayNameAndGroup(t *testing.T) {
 	groups := map[string]bool{
 		marketdata.GroupTrading: true, marketdata.GroupFinance: true, marketdata.GroupIndustry: true,
 		marketdata.GroupAdjust: true, marketdata.GroupDerivatives: true,
-		marketdata.GroupMarketFlow: true, marketdata.GroupMacro: true,
+		marketdata.GroupMarketFlow: true, marketdata.GroupStockFlow: true,
+		marketdata.GroupMacro: true, marketdata.GroupNotice: true,
 	}
 	offers := FieldOffers()
 	require.NotEmpty(t, offers)
