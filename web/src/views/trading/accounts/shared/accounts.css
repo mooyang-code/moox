@@ -100,3 +100,9 @@
   font-size: 12px;
   font-weight: 400;
 }
+
+.tx-facts > .facts-note {
+  align-self: flex-end;
+  border-left: 0;
+  font-size: 12px;
+}

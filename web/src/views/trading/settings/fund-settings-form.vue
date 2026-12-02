@@ -217,6 +217,8 @@ function restore() {
 
 /** 校验通过时发出 save 并返回 true；页面统一的保存条用返回值判断这一段有没有提交。 */
 function submit(): boolean {
+  // 已保存的设置读不出来时表单里是默认值，不能拿它覆盖原设置；出路只有“按默认值重置”
+  if (props.error) return false;
   formError.value = validateFundSettingsModel(model, scope.value);
   if (formError.value) return false;
   // 监控区块不显示时，这四项沿用库里已存的值，不能被默认值重置
@@ -225,7 +227,7 @@ function submit(): boolean {
 }
 
 // 有没有没保存的改动：和已保存的设置比较（详情页轮询换来的同内容对象不算改动）
-const dirty = computed(() => JSON.stringify(model) !== JSON.stringify(fundSettingsToModel(props.settings)));
+const dirty = computed(() => !props.error && JSON.stringify(model) !== JSON.stringify(fundSettingsToModel(props.settings)));
 watch(dirty, value => emit("dirty", value), { immediate: true });
 
 // 已保存的设置里与默认值不同的项，写在表单最上面

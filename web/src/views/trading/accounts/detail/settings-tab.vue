@@ -474,7 +474,7 @@ async function saveTags() {
 }
 
 function openTagCompare() {
-  void router.push({ path: environmentMenus[env.value].path, query: { list: "tags" } });
+  void router.push({ path: environmentMenus[env.value].path, query: { manage: "tags" } });
 }
 
 watch(

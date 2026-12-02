@@ -170,6 +170,8 @@ const pickerGroups = computed(() => [
 
 const selectedKeys = ref<string[]>([]);
 const hasInitializedSelection = ref(false);
+// 已经应用过的聚焦标签：父页面重读带来新的选项时不再重复勾上
+let appliedFocusTagId = "";
 const view = ref<CompareView>("return");
 const range = ref<PerfRange>("90d");
 const btcDenominated = ref(false);
@@ -296,9 +298,10 @@ watch(
   ([options, focusTagId]) => {
     const valid = new Set(options.map(item => item.key));
     let next = selectedKeys.value.filter(key => valid.has(key));
-    const focusKey = focusTagId ? `tag:${focusTagId}` : "";
-    if (focusKey && valid.has(focusKey) && !next.includes(focusKey)) {
-      next = [focusKey, ...next].slice(0, MAX_TARGETS);
+    const focusKey = focusTagId && focusTagId !== appliedFocusTagId ? `tag:${focusTagId}` : "";
+    if (focusKey && valid.has(focusKey)) {
+      appliedFocusTagId = focusTagId!;
+      if (!next.includes(focusKey)) next = [focusKey, ...next].slice(0, MAX_TARGETS);
       hasInitializedSelection.value = true;
     }
     // 第一次有可选项时默认选前 3 个；用户自己清空后不再自动选

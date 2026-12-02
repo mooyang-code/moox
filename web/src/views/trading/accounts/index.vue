@@ -110,7 +110,8 @@
                 </a-tooltip>
                 <span v-else>没有执行账户</span>
                 <a-link v-if="strategyOf(record)" @click.stop="openStrategy(strategyOf(record)!.instanceId)">
-                  {{ strategyOf(record)!.name }}{{ strategyOf(record)!.enabled ? "" : "（实例已停用）" }}
+                  {{ strategyOf(record)!.name }}{{ strategyOf(record)!.enabled ? "" : "（实例已停用）"
+                  }}{{ strategyOf(record)!.health === "degraded" ? "（降级）" : "" }}
                 </a-link>
                 <span v-else>{{
                   record.logical.control_mode === ControlMode.MANUAL
@@ -267,6 +268,16 @@ const list = computed<ListTab>(() => {
 const focusAccountId = computed(() => (typeof route.query.account === "string" ? route.query.account : ""));
 const focusTagId = computed(() => (typeof route.query.tag === "string" ? route.query.tag : ""));
 const tagDialogVisible = ref(false);
+// 从组合详情的“管理标签”过来时带 ?manage=tags：打开管理弹窗，并把参数从地址里去掉
+watch(
+  () => route.query.manage,
+  value => {
+    if (value !== "tags") return;
+    tagDialogVisible.value = true;
+    void router.replace({ query: { ...route.query, manage: undefined } });
+  },
+  { immediate: true }
+);
 const currentDesc = computed(() => environmentTabs.find(item => item.key === env.value)?.desc ?? "");
 const listDesc = computed(() => `${currentDesc.value}策略按组合账户下目标，组合里的执行账户负责下单。`);
 const logicals = ref<LogicalAccount[]>([]);
