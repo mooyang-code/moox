@@ -102,9 +102,9 @@ import { useDisplayZone } from "@/hooks/useDisplayZone";
 const displayZone = useDisplayZone();
 const { logical, dataVersion } = inject(detailContextKey)!;
 
-// 筛选条件写在地址里（f 开头），切换页签回来、刷新页面后仍保持；时间范围、账户、市场、标的见 useRecordFilters
+// 时间范围、账户、市场、标的与订单共用（t 开头），在交易记录里切换两种记录时保留，见 useRecordFilters
 const { range, accountId, symbol, market, page, memberOptions, accountName, marketOptions, stockOnly, queryParams, search } =
-  useRecordFilters({ prefix: "f", reload: () => void load() });
+  useRecordFilters({ prefix: "t", reload: () => void load() });
 const pageSize = 20;
 const total = ref(0);
 const fills = ref<Fill[]>([]);

@@ -141,14 +141,14 @@ const { logical, dataVersion, openCancel } = inject(detailContextKey)!;
 const { width: viewportWidth } = useWindowSize();
 const isNarrow = computed(() => viewportWidth.value < 768);
 
-// 筛选条件写在地址里（o 开头），切换页签回来、刷新页面后仍保持；时间范围、账户、市场、标的见 useRecordFilters
+// 订单自己的筛选写在地址里（o 开头）；时间范围、账户、市场、标的与成交共用（t 开头），见 useRecordFilters
 const route = useRoute();
 const queryText = (key: string) => (typeof route.query[key] === "string" ? (route.query[key] as string) : undefined);
 const state = ref<string | undefined>(queryText("ostate"));
 const ownerType = ref<string | undefined>(queryText("oowner"));
 const { range, accountId, symbol, market, page, memberOptions, accountName, marketOptions, stockOnly, queryParams, search } =
   useRecordFilters({
-    prefix: "o",
+    prefix: "t",
     extraQuery: () => ({ ostate: state.value, oowner: ownerType.value }),
     reload: () => void load()
   });

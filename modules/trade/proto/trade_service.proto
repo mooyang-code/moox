@@ -148,9 +148,6 @@ message LogicalAccount {
   string fund_settings_error = 23;
   // 只读：当前持仓标的数（启用成员的永续持仓与现货/股票余额按币去重汇总）。
   int32 position_count = 24;
-  // 只读：近 24 小时净值绝对变化与变化比例（小数字符串，例如 0.05 表示 +5%）；窗口内不足两个采样点时为空。
-  optional string equity_change_24h = 25;
-  optional string equity_change_pct_24h = 26;
   // 组合所属环境（PAPER / TESTNET / PRODUCTION），创建时定下。
   AccountEnvironment environment = 27;
   // 只读：启用成员的权益合计；还没有已同步权益的启用成员时未设置，用于区分“成员还没同步”与“权益为零”。
@@ -166,6 +163,10 @@ message LogicalAccount {
   repeated string tag_ids = 34;
   // 只读：待人工核对的现金流条数。
   int32 pending_cashflow_count = 35;
+  // 只读：最近 30 个交易日的收盘单位净值（时间升序，最后一个是当前净值），列表画走势小图用；只在 ListLogicalAccounts 里返回。
+  repeated string nav_sparkline = 36;
+  // 只读：距成立以来历史高点的当前回撤（非负小数，0.12 表示回撤 12%），与绩效接口同一口径；只在 ListLogicalAccounts 里返回。
+  optional string current_drawdown = 37;
 }
 
 // 组合账户的下单设置，数值用字符串；写入时的校验见 domain/ordersettings。
@@ -1287,11 +1288,15 @@ message PortfolioMetrics {
 }
 
 message GetPortfolioPerformanceReq {
+  // logical_account_id、tag_id、environment 三选一：单个组合、一个标签、或某个环境里同一结算币的全部组合。
   string logical_account_id = 1;
   string tag_id = 2;
   int64 start_time = 3;
   int64 end_time = 4;
   bool btc_denominated = 5;
+  AccountEnvironment environment = 6;
+  // 按环境汇总时的结算币；环境里只有一种结算币时可以不填。
+  string settlement_asset = 7;
 }
 
 message GetPortfolioPerformanceRsp {

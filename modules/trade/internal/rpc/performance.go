@@ -35,6 +35,8 @@ func (s *ConsoleServer) GetPortfolioPerformance(
 		StartTime:        req.GetStartTime(),
 		EndTime:          req.GetEndTime(),
 		BTCDenominated:   req.GetBtcDenominated(),
+		Environment:      string(environmentFromPB(req.GetEnvironment())),
+		SettlementAsset:  req.GetSettlementAsset(),
 	})
 	if err != nil {
 		return &tradepb.GetPortfolioPerformanceRsp{RetInfo: errorInfo(err)}, nil

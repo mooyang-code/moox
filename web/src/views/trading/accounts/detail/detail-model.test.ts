@@ -1,17 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { LogicalAccountTarget, OperatorAction, Position, TradingAccount } from "@/api/trade";
 import {
-  equityChangeOf,
   flattenPreview,
   isFlattenRunning,
-  logicalDayChange,
   logicalEquity,
   memberTotals,
   orderStateTone,
-  paperInitialBalance,
   runningAction,
   tabFromQuery,
-  targetExpired
+  targetExpired,
+  tradeKindFromQuery
 } from "./detail-model";
 
 const account = (equity: string, extra: Partial<TradingAccount["snapshot"]> = {}) =>
@@ -26,17 +24,23 @@ describe("详情页模型", () => {
     expect(tabFromQuery(undefined)).toBe("overview");
   });
 
-  it("组合总权益与近 24 小时变化直接读后端汇总，区分未同步与零值", () => {
+  it("订单、成交、资金流水合进交易记录，旧链接落到对应的记录", () => {
+    expect(tabFromQuery("trades")).toBe("trades");
+    expect(tabFromQuery("orders")).toBe("trades");
+    expect(tabFromQuery("fills")).toBe("trades");
+    expect(tabFromQuery("ledger")).toBe("trades");
+    expect(tradeKindFromQuery("fills")).toBe("fills");
+    expect(tradeKindFromQuery("ledger")).toBe("ledger");
+    expect(tradeKindFromQuery(undefined)).toBe("orders");
+    expect(tradeKindFromQuery("nope")).toBe("orders");
+  });
+
+  it("组合总权益直接读后端汇总，区分未同步与零值", () => {
     expect(logicalEquity(null)).toBeNull();
     expect(logicalEquity({ total_equity: undefined })).toBeNull();
     expect(logicalEquity({ total_equity: "" })).toBeNull();
     expect(logicalEquity({ total_equity: "0" })).toBe(0);
     expect(logicalEquity({ total_equity: "150.5" })).toBe(150.5);
-
-    expect(logicalDayChange(null)).toBeNull();
-    expect(logicalDayChange({ equity_change_24h: undefined })).toBeNull();
-    expect(logicalDayChange({ equity_change_24h: "-10", equity_change_pct_24h: "-0.1" })).toEqual({ amount: -10, ratio: -0.1 });
-    expect(logicalDayChange({ equity_change_24h: "5", equity_change_pct_24h: "" })).toEqual({ amount: 5, ratio: null });
   });
 
   it("成员可用资金与保证金合计；没有快照时可用资金为空", () => {
@@ -48,8 +52,6 @@ describe("详情页模型", () => {
     expect(memberTotals([{} as TradingAccount]).available).toBeNull();
     expect(memberTotals([account("", { available_funds: "" })]).available).toBeNull();
     expect(memberTotals([account("0", { available_funds: "0" })]).available).toBe(0);
-    expect(paperInitialBalance([{ paper: { initial_balance: "1000" } } as TradingAccount])).toBe(1000);
-    expect(paperInitialBalance([{} as TradingAccount])).toBeNull();
   });
 
   it("清仓预览按执行账户限定范围，永续取标记价、现货取估值", () => {
@@ -81,14 +83,6 @@ describe("详情页模型", () => {
     expect(isFlattenRunning(action("FLATTEN", "COMPLETED"))).toBe(false);
     expect(isFlattenRunning(action("MANUAL_ORDER", "RUNNING"))).toBe(false);
     expect(isFlattenRunning(null)).toBe(false);
-  });
-});
-
-describe("较初始资金的变化", () => {
-  it("还没读到权益时为空，不算成 −100%", () => {
-    expect(equityChangeOf(null, 1000)).toBeNull();
-    expect(equityChangeOf(1100, 1000)).toBe(100);
-    expect(equityChangeOf(1100, null)).toBeNull();
   });
 });
 

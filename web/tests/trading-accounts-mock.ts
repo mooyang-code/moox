@@ -91,8 +91,6 @@ const logicals = [
     members: [{ trading_account_id: "ta-paper-1", enabled: true, priority: 1 }],
     position_count: 2,
     total_equity: "100850.12",
-    equity_change_24h: "850.12",
-    equity_change_pct_24h: "0.0085012",
     current_nav: "1.008501",
     return_1d: "0.0085012",
     return_7d: "0.021",
