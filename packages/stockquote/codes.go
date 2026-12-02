@@ -93,28 +93,71 @@ func FromTencentSymbol(symbol string) (string, error) {
 	return instrumentID, nil
 }
 
+// AShareBoard 名称：细分五个 A 股板块（区分沪市主板与深市主板），用于标签属性 sync.boards 筛选与涨跌幅等规则。
+const (
+	AShareBoardSHMain  = "sh_main" // 沪市主板（600/601/603/605 等，不含科创板）
+	AShareBoardSZMain  = "sz_main" // 深市主板（000/001/002/003 等，不含创业板）
+	AShareBoardChiNext = "chinext" // 创业板（30 开头）
+	AShareBoardSTAR    = "star"    // 科创板（688/689）
+	AShareBoardBSE     = "bse"     // 北交所（4/8/9 开头）
+)
+
+// ValidAShareBoard 报告 name 是否为已定义的五个 A 股板块名之一。
+func ValidAShareBoard(name string) bool {
+	switch name {
+	case AShareBoardSHMain, AShareBoardSZMain, AShareBoardChiNext, AShareBoardSTAR, AShareBoardBSE:
+		return true
+	default:
+		return false
+	}
+}
+
+// AShareBoardOf 按标的 ID（如 600519.XSHG）的代码前缀判断所属的五个 A 股板块之一。
+func AShareBoardOf(instrumentID string) (string, error) {
+	code, exchange, err := SplitInstrumentID(instrumentID)
+	if err != nil {
+		return "", err
+	}
+	switch exchange {
+	case ExchangeBeijing:
+		return AShareBoardBSE, nil
+	case ExchangeShanghai:
+		if strings.HasPrefix(code, "688") || strings.HasPrefix(code, "689") {
+			return AShareBoardSTAR, nil
+		}
+		return AShareBoardSHMain, nil
+	case ExchangeShenzhen:
+		if strings.HasPrefix(code, "30") {
+			return AShareBoardChiNext, nil
+		}
+		return AShareBoardSZMain, nil
+	default:
+		return "", fmt.Errorf("%w：未知交易所 %s", ErrInvalidCode, exchange)
+	}
+}
+
 // Board 是板块，决定整手规则。
 type Board string
 
 const (
 	BoardMain    Board = "MAIN"    // 沪深主板
-	BoardChiNext Board = "CHINEXT" // 创业板（300、301）
+	BoardChiNext Board = "CHINEXT" // 创业板（30 开头）
 	BoardSTAR    Board = "STAR"    // 科创板（688、689）
 	BoardBeijing Board = "BEIJING" // 北交所
 )
 
 // BoardOf 按代码前缀判断板块。
 func BoardOf(instrumentID string) (Board, error) {
-	code, exchange, err := SplitInstrumentID(instrumentID)
+	board, err := AShareBoardOf(instrumentID)
 	if err != nil {
 		return "", err
 	}
-	switch {
-	case exchange == ExchangeBeijing:
+	switch board {
+	case AShareBoardBSE:
 		return BoardBeijing, nil
-	case strings.HasPrefix(code, "688") || strings.HasPrefix(code, "689"):
+	case AShareBoardSTAR:
 		return BoardSTAR, nil
-	case strings.HasPrefix(code, "300") || strings.HasPrefix(code, "301"):
+	case AShareBoardChiNext:
 		return BoardChiNext, nil
 	default:
 		return BoardMain, nil

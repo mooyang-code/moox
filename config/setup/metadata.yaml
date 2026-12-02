@@ -130,6 +130,19 @@ tags:
     sync.cron: "23 * * * *"
     sync.timezone: Asia/Shanghai
 - space_id: stockcn
+  tag_id: cn_a_sh_sz
+  tag_name: 沪深全部股票
+  description: 沪深两市全部股票（含主板、创业板、科创板，不含北交所）
+  mode: auto
+  builtin: true
+  attributes:
+    market_type: equity
+    sync.source: eastmoney
+    sync.fallback_source: sina
+    sync.boards: sh_main,sz_main,chinext,star
+    sync.cron: "27 * * * *"
+    sync.timezone: Asia/Shanghai
+- space_id: stockcn
   tag_id: cn_hs300
   tag_name: 沪深300
   description: 沪深300指数成分股，每天开盘前按东方财富成分板块同步

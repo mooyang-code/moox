@@ -154,6 +154,15 @@ func (r *TagRunner) record(ctx context.Context, tag *pb.Tag, runAt time.Time, ru
 }
 
 func (r *TagRunner) runTag(ctx context.Context, tag *pb.Tag, runAt time.Time) (int, error) {
+	boardFilter, err := parseBoardFilter(tag)
+	if err != nil {
+		log.WarnContextf(ctx, "tag %s/%s run failed: %v", tag.GetSpaceId(), tag.GetTagId(), err)
+		if r.Metrics != nil {
+			r.Metrics.observeTagFailure(tag)
+		}
+		r.record(ctx, tag, runAt, err)
+		return 0, err
+	}
 	timeout := r.FetchTimeout
 	if timeout <= 0 {
 		timeout = 2 * time.Minute
@@ -173,11 +182,16 @@ func (r *TagRunner) runTag(ctx context.Context, tag *pb.Tag, runAt time.Time) (i
 		}
 		instruments, err = r.fetchSnapshot(fetchCtx, tag)
 	}
+	usedFallback := false
 	if err != nil && tagattr.FallbackSource(tag) != "" && tagattr.Index(tag) == "" {
-		instruments, err = r.fallbackSnapshot(ctx, tag, timeout, err)
+		instruments, err = r.fallbackSnapshot(ctx, tag, timeout, boardFilter, err)
+		usedFallback = true
 	}
 	subjects := 0
 	var items []*pb.TagSnapshotItem
+	if err == nil && !usedFallback {
+		instruments, err = applyBoardFilter(tag, boardFilter, instruments)
+	}
 	if err == nil {
 		instruments, err = r.keepTradable(ctx, tag, instruments)
 	}
@@ -202,6 +216,44 @@ func (r *TagRunner) runTag(ctx context.Context, tag *pb.Tag, runAt time.Time) (i
 		r.Metrics.observeTagSuccess(tag, runAt)
 	}
 	return subjects, nil
+}
+
+// parseBoardFilter 校验标签的 sync.boards 属性并返回允许的板块集合；未配置时返回 nil。
+func parseBoardFilter(tag *pb.Tag) (map[string]bool, error) {
+	boards := tagattr.Boards(tag)
+	if len(boards) == 0 {
+		return nil, nil
+	}
+	allowed := make(map[string]bool, len(boards))
+	for _, board := range boards {
+		if !stockquote.ValidAShareBoard(board) {
+			return nil, fmt.Errorf("tag %s/%s sync.boards contains unsupported board %q", tag.GetSpaceId(), tag.GetTagId(), board)
+		}
+		allowed[board] = true
+	}
+	return allowed, nil
+}
+
+// applyBoardFilter 按允许的板块集合筛选 A 股标的；allowed 为空时原样返回。
+// 筛选后把非空快照过滤为空时返回错误，避免错误配置清空标签成员。
+func applyBoardFilter(tag *pb.Tag, allowed map[string]bool, instruments []marketdata.Instrument) ([]marketdata.Instrument, error) {
+	if len(allowed) == 0 {
+		return instruments, nil
+	}
+	kept := make([]marketdata.Instrument, 0, len(instruments))
+	for _, item := range instruments {
+		board, err := stockquote.AShareBoardOf(item.SubjectID)
+		if err != nil {
+			continue
+		}
+		if allowed[board] {
+			kept = append(kept, item)
+		}
+	}
+	if len(instruments) > 0 && len(kept) == 0 {
+		return nil, fmt.Errorf("tag %s/%s sync.boards %q matched 0 of %d instruments", tag.GetSpaceId(), tag.GetTagId(), tag.GetAttributes()[tagattr.KeySyncBoards], len(instruments))
+	}
+	return kept, nil
 }
 
 // keepTradable 处理带交易所原始交易状态的快照（币安）。交易所长期保留已下架的交易对（现货 3751 个里正常交易的只有 1376 个），
@@ -248,7 +300,7 @@ func (r *TagRunner) keepTradable(ctx context.Context, tag *pb.Tag, instruments [
 // fallbackSnapshot 在主来源重试后仍失败时改用 sync.fallback_source 取一次全部标的，超时预算与主来源分开。结果只加不减：
 // 备用来源的全部标的，加上当前全部 active 成员（备用来源须与主来源同一口径，例如东方财富全部 A 股与新浪 hs_a）。备用来源少的标的（东方财富独有的退市旧代码、
 // 新浪还没收录的新股）不会因此移出，等主来源恢复再按它的完整快照增减。备用来源也失败、或读成员失败时返回两边的错误，成员不变。
-func (r *TagRunner) fallbackSnapshot(ctx context.Context, tag *pb.Tag, timeout time.Duration, primaryErr error) ([]marketdata.Instrument, error) {
+func (r *TagRunner) fallbackSnapshot(ctx context.Context, tag *pb.Tag, timeout time.Duration, boardFilter map[string]bool, primaryErr error) ([]marketdata.Instrument, error) {
 	source := tagattr.FallbackSource(tag)
 	log.WarnContextf(ctx, "tag %s/%s primary source %s failed, falling back to %s: %v", tag.GetSpaceId(), tag.GetTagId(), tagattr.Source(tag), source, primaryErr)
 	fetchCtx, cancel := context.WithTimeout(ctx, timeout)
@@ -256,6 +308,12 @@ func (r *TagRunner) fallbackSnapshot(ctx context.Context, tag *pb.Tag, timeout t
 	items, err := FetchSnapshot(fetchCtx, r.Listers, tag.GetSpaceId(), []string{source}, tagattr.MarketType(tag))
 	if err != nil {
 		return nil, fmt.Errorf("%w; fallback %s: %v", primaryErr, source, err)
+	}
+	if len(boardFilter) > 0 {
+		items, err = applyBoardFilter(tag, boardFilter, items)
+		if err != nil {
+			return nil, fmt.Errorf("%w; fallback %s: %v", primaryErr, source, err)
+		}
 	}
 	members, err := r.Store.ListTagMembers(ctx, tag.GetSpaceId(), tag.GetTagId(), "active")
 	if err != nil {
@@ -265,11 +323,18 @@ func (r *TagRunner) fallbackSnapshot(ctx context.Context, tag *pb.Tag, timeout t
 	out := make([]marketdata.Instrument, 0, len(members))
 	for _, member := range members {
 		id := member.GetSubject().GetSubjectId()
-		if id != "" && !seen[id] {
-			seen[id] = true
-			// 已有标的的名称与属性 Storage 不会改，这里只需要代码。
-			out = append(out, marketdata.Instrument{SubjectID: id, Name: member.GetSubject().GetName()})
+		if id == "" || seen[id] {
+			continue
 		}
+		if len(boardFilter) > 0 {
+			board, boardErr := stockquote.AShareBoardOf(id)
+			if boardErr != nil || !boardFilter[board] {
+				continue
+			}
+		}
+		seen[id] = true
+		// 已有标的的名称与属性 Storage 不会改，这里只需要代码。
+		out = append(out, marketdata.Instrument{SubjectID: id, Name: member.GetSubject().GetName()})
 	}
 	added := 0
 	for _, item := range items {
