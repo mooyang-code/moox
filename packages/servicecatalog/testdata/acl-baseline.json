@@ -2640,7 +2640,8 @@
     ],
     "trade": [
       "trpc.moox.monitor.MonitorMgr/SendDigest",
-      "trpc.moox.ops.SecretMgr/GetExchangeCredential"
+      "trpc.moox.ops.SecretMgr/GetExchangeCredential",
+      "trpc.moox.storage.Metadata/ListTagMembers"
     ]
   },
   "principals": {

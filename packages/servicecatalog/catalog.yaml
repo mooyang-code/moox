@@ -763,9 +763,10 @@ components:
             read_only: true
             callers: [collector, monitor]
           - name: DeleteTag
+          # Trade 读美股标签 us_spx 的成员做美股模拟盘的标的表（交易所以采集为准）。
           - name: ListTagMembers
             read_only: true
-            callers: [collector, strategy]
+            callers: [collector, strategy, trade]
           - name: AddTagMembers
           - name: RemoveTagMembers
           - name: SetTagMemberStatus

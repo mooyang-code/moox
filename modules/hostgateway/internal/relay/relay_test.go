@@ -190,7 +190,7 @@ func TestRelayOpenStreamAllowlistAndReplay(t *testing.T) {
 
 	_, err = h.open("collector", 22)
 	require.ErrorContains(t, err, "not allowed")
-	_, err = h.open("trade", servicecatalog.HostGatewayRemotePort)
+	_, err = h.open("host-agent", servicecatalog.HostGatewayRemotePort)
 	require.ErrorContains(t, err, "not allowed")
 	view := h.state.Load()
 	_, ok := view.Relay("home")
