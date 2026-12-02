@@ -181,6 +181,7 @@
       </a-table>
       <CreateAccount ref="createDialog" :logicals="logicals" @created="onCreated" />
       <TagManageDialog
+        v-if="tagDialogVisible"
         v-model:visible="tagDialogVisible"
         :env="env"
         :tags="tags"

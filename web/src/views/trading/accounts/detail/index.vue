@@ -172,7 +172,9 @@
 
         <OverviewTab v-if="tab === 'overview'" />
         <PositionsTab v-else-if="tab === 'positions'" />
-        <TradesTab v-else-if="tab === 'trades'" />
+        <!-- 旧链接（?tab=orders 等）先换成 tab=trades 再挂载，避免子页签写地址时把跳转顶掉 -->
+        <TradesTab v-else-if="tab === 'trades' && !legacyTab" />
+        <a-spin v-else-if="tab === 'trades'" class="loading" />
         <CashflowsTab v-else-if="tab === 'cashflows'" />
         <SettingsTab v-else />
 
@@ -586,6 +588,7 @@ usePolling(
   60_000,
   () => Boolean(logicalId.value) && !notFound.value
 );
+const legacyTab = computed(() => legacyTradeKind(route.query.tab) !== null);
 // 订单、成交、资金流水原来各是一个页签：旧链接换到交易记录里对应的那种记录
 watch(
   () => route.query.tab,
