@@ -184,6 +184,18 @@ describe("新建账户", () => {
     expect(buildPaperRequest({ ...spotForm, orderRetentionDays: " 0 " }).paper.order_retention_days).toBe(0);
   });
 
+  it("模拟盘永续杠杆：默认 1 倍、只在开通永续时发送、范围 1～20", () => {
+    const form = { ...createDefaultForm(), name: "a", markets: ["swap"] as 2[] };
+    expect(buildPaperRequest(form).paper.leverage).toBe("1");
+    expect(buildPaperRequest({ ...form, leverage: " 2 " }).paper.leverage).toBe("2");
+    expect(buildPaperRequest({ ...form, markets: ["spot"] as 1[], leverage: "2" }).paper).not.toHaveProperty("leverage");
+    for (const bad of ["0.5", "21", "", "x"]) {
+      expect(validateStep({ ...form, leverage: bad }, 2)).toBe("杠杆要在 1～20 倍之间");
+    }
+    expect(validateStep({ ...form, leverage: "20" }, 2)).toBe("");
+    expect(validateStep({ ...form, markets: ["spot"] as 1[], leverage: "x" }, 2)).toBe("");
+  });
+
   it("实盘请求带环境和密钥", () => {
     const form = { ...createDefaultForm("prod"), name: "k", secretId: "sec-1", markets: ["swap"] as 2[] };
     expect(buildLiveRequest(form)).toMatchObject({
