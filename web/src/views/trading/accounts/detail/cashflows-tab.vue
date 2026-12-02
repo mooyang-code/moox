@@ -1,8 +1,6 @@
 <template>
   <SectionBlock title="出入金记录" flush>
-    <template #sub>
-      已确认的记录会参与单位净值份额递推，避免成员变动、资金设置调整或外部出入金造成净值跳变；操作后将刷新概览净值曲线
-    </template>
+    <template #sub>已确认的记录会从单位净值里剔除，不算成盈亏</template>
     <template #extra>
       <a-space>
         <a-button size="small" :loading="loading" @click="load">刷新</a-button>
@@ -10,61 +8,85 @@
       </a-space>
     </template>
 
+    <!-- 待核对的记录单独放在最上面，一条一行，直接选“是出入金”还是“是盈亏” -->
+    <div v-if="pendingRows.length" class="pending">
+      <div class="pending-title">待核对 {{ pendingRows.length }} 条</div>
+      <div v-for="row in pendingRows" :key="row.cashflow_id" class="pending-row">
+        <div class="pending-text">
+          <span class="tx-num">{{ formatInstant(row.occurred_at, displayZone) }}</span>
+          权益变化
+          <strong class="tx-num" :class="pnlClass(row.value)">{{ fmtSigned(row.value) }} {{ logical.settlement_asset }}</strong>
+          <span class="tx-muted">，{{ row.note || "交易所流水里没有对应的充值、提现或划转" }}</span>
+        </div>
+        <a-space :size="8">
+          <a-button
+            size="small"
+            type="primary"
+            :loading="updatingIds.has(row.cashflow_id)"
+            @click="requestStatusChange(row, 'CONFIRMED')"
+            >这是出入金</a-button
+          >
+          <a-button size="small" :disabled="updatingIds.has(row.cashflow_id)" @click="requestStatusChange(row, 'IGNORED')"
+            >这是盈亏</a-button
+          >
+        </a-space>
+      </div>
+      <div class="tx-muted pending-hint">
+        选“这是出入金”会把这笔金额从净值里剔除；选“这是盈亏”则计入收益。之后都可以在下表里改回来。
+      </div>
+    </div>
+
     <div class="toolbar">
-      <a-radio-group v-model="statusFilter" type="button" size="small" @change="load">
-        <a-radio value="">全部</a-radio>
-        <a-radio value="CONFIRMED">已确认</a-radio>
-        <a-radio value="PENDING_REVIEW">待核对</a-radio>
-        <a-radio value="IGNORED">已忽略</a-radio>
+      <a-radio-group v-model="statusFilter" type="button" size="small">
+        <a-radio value="">全部 {{ cashflows.length }}</a-radio>
+        <a-radio value="CONFIRMED">已确认 {{ countOf("CONFIRMED") }}</a-radio>
+        <a-radio value="PENDING_REVIEW">待核对 {{ countOf("PENDING_REVIEW") }}</a-radio>
+        <a-radio value="IGNORED">已忽略 {{ countOf("IGNORED") }}</a-radio>
       </a-radio-group>
-      <span class="tx-muted count">共 {{ cashflows.length }} 条</span>
     </div>
 
     <a-alert v-if="error" type="error" class="alert" :show-icon="false">{{ error }}</a-alert>
 
     <a-table
-      :bordered="{ cell: true }"
+      :bordered="false"
       size="small"
       row-key="cashflow_id"
-      :data="cashflows"
+      :data="visibleRows"
       :loading="loading"
-      :pagination="{ pageSize: 20, showTotal: true }"
-      :scroll="{ x: 1020 }"
+      :pagination="visibleRows.length > 20 ? { pageSize: 20, showTotal: true } : false"
+      :scroll="{ x: 820 }"
     >
       <template #columns>
-        <a-table-column title="发生时间" :width="180">
+        <a-table-column :title="`时间（${zoneLabel}）`" :width="170">
           <template #cell="{ record }">
-            <span class="tx-muted tx-nowrap">{{ formatInstant(record.occurred_at, displayZone) }}</span>
+            <span class="tx-num tx-nowrap">{{ shortTime(record.occurred_at) }}</span>
           </template>
         </a-table-column>
-        <a-table-column title="来源" :width="125">
+        <a-table-column title="来源">
           <template #cell="{ record }">
             {{ cashflowSourceLabels[record.cashflow_source] || record.cashflow_source }}
+            <div
+              v-if="detailText(record)"
+              class="sub"
+              :class="record.valuation_source === 'CURRENT_FALLBACK' ? 'tx-warn' : 'tx-muted'"
+            >
+              {{ detailText(record) }}
+            </div>
           </template>
         </a-table-column>
-        <a-table-column title="执行账户" :width="140">
+        <a-table-column title="执行账户" :width="150">
           <template #cell="{ record }">
             <span v-if="record.trading_account_id">
               {{ accounts.get(record.trading_account_id)?.name || record.trading_account_id }}
             </span>
-            <span v-else class="tx-muted">组合级</span>
+            <span v-else class="tx-muted">—</span>
           </template>
         </a-table-column>
-        <a-table-column title="资产 / 数量" :width="140" align="right">
+        <a-table-column :title="`金额（${logical.settlement_asset}）`" :width="140" align="right">
           <template #cell="{ record }">
-            <span class="tx-num">{{ fmtQtyShort(record.amount) }} {{ record.asset }}</span>
-          </template>
-        </a-table-column>
-        <a-table-column :title="`折算金额（${logical.settlement_asset}）`" :width="150" align="right">
-          <template #cell="{ record }">
-            <span class="tx-num" :class="pnlClass(record.value)">{{ fmtSigned(record.value) }}</span>
-          </template>
-        </a-table-column>
-        <a-table-column title="折算方式" :width="130">
-          <template #cell="{ record }">
-            <span :class="record.valuation_source === 'CURRENT_FALLBACK' ? 'tx-st tx-st--warn' : 'tx-muted'">
-              {{ valuationSourceLabels[record.valuation_source] || record.valuation_source }}
-            </span>
+            <span class="tx-num" :class="record.status === 'IGNORED' ? 'tx-muted' : pnlClass(record.value)">{{
+              fmtSigned(record.value)
+            }}</span>
           </template>
         </a-table-column>
         <a-table-column title="状态" :width="90">
@@ -74,19 +96,13 @@
             </StatusMark>
           </template>
         </a-table-column>
-        <a-table-column title="备注">
-          <template #cell="{ record }">
-            <span class="note-text">{{ record.note || "—" }}</span>
-          </template>
-        </a-table-column>
-        <a-table-column title="操作" :width="170" fixed="right">
+        <a-table-column title="操作" :width="170" align="right">
           <template #cell="{ record }">
             <a-space :size="0">
               <a-button
                 v-if="record.status === 'PENDING_REVIEW'"
                 size="mini"
                 type="text"
-                status="success"
                 :loading="updatingIds.has(record.cashflow_id)"
                 @click="requestStatusChange(record, 'CONFIRMED')"
               >
@@ -105,20 +121,19 @@
                 v-if="record.status === 'PENDING_REVIEW' || record.status === 'CONFIRMED'"
                 size="mini"
                 type="text"
-                status="warning"
                 :loading="updatingIds.has(record.cashflow_id)"
                 @click="requestStatusChange(record, 'IGNORED')"
               >
                 忽略
               </a-button>
               <a-button size="mini" type="text" :disabled="updatingIds.has(record.cashflow_id)" @click="openEditNote(record)">
-                改备注
+                备注
               </a-button>
             </a-space>
           </template>
         </a-table-column>
       </template>
-      <template #empty>当前筛选条件下没有出入金记录</template>
+      <template #empty>没有出入金记录</template>
     </a-table>
 
     <!-- 手工补录弹窗 -->
@@ -185,7 +200,7 @@ import {
 import ZonedDatePicker from "@/components/zoned-date-picker/zoned-date-picker.vue";
 import { useDisplayZone } from "@/hooks/useDisplayZone";
 import { createSubmitScope } from "@/utils/submit-scope";
-import { formatInstant } from "@/utils/time-zone";
+import { formatInstant, msToWallClock, zoneSuffix } from "@/utils/time-zone";
 import { fmtQtyShort, fmtSigned, pnlClass } from "../shared/format";
 import SectionBlock from "../shared/section-block.vue";
 import StatusMark from "../shared/status-mark.vue";
@@ -223,6 +238,32 @@ const memberOptions = computed(() =>
     .map(member => ({ id: member.trading_account_id, label: accounts.value.get(member.trading_account_id)!.name }))
 );
 
+const pendingRows = computed(() => cashflows.value.filter(row => row.status === "PENDING_REVIEW"));
+const visibleRows = computed(() =>
+  statusFilter.value ? cashflows.value.filter(row => row.status === statusFilter.value) : cashflows.value
+);
+function countOf(status: CashflowStatus) {
+  return cashflows.value.filter(row => row.status === status).length;
+}
+// 时间列只写日期和时刻，时区写在列头
+const zoneLabel = computed(() => zoneSuffix(Date.now(), displayZone.value));
+function shortTime(value: string) {
+  const ms = Number(value);
+  return Number.isFinite(ms) && ms > 0 ? msToWallClock(ms, displayZone.value) : "—";
+}
+/** 来源下面的一行小字：非结算币写原始数量和折算方式，再加备注。 */
+function detailText(row: Cashflow) {
+  const parts: string[] = [];
+  if (row.asset && row.asset.toUpperCase() !== logical.value.settlement_asset.toUpperCase()) {
+    parts.push(`${fmtQtyShort(row.amount)} ${row.asset}`);
+  }
+  if (row.valuation_source && row.valuation_source !== "SETTLEMENT_PARITY" && row.valuation_source !== "SNAPSHOT") {
+    parts.push(valuationSourceLabels[row.valuation_source] || row.valuation_source);
+  }
+  if (row.note) parts.push(`备注：${row.note}`);
+  return parts.join(" · ");
+}
+
 function statusTone(status: string): "ok" | "warn" | "" {
   if (status === "CONFIRMED") return "ok";
   if (status === "PENDING_REVIEW") return "warn";
@@ -234,11 +275,8 @@ async function load() {
   loading.value = true;
   error.value = "";
   try {
-    const rsp = await listCashflows({
-      logical_account_id: logical.value.logical_account_id,
-      ...(statusFilter.value ? { status: statusFilter.value } : {}),
-      limit: 500
-    });
+    // 一次取全部状态，状态筛选在页面上做：待核对的记录始终显示在最上面
+    const rsp = await listCashflows({ logical_account_id: logical.value.logical_account_id, limit: 500 });
     if (seq !== reqSeq) return;
     cashflows.value = rsp.cashflows || [];
   } catch (cause) {
@@ -431,16 +469,47 @@ onBeforeUnmount(() => {
   padding: 12px 16px;
 }
 
-.count {
+.pending {
+  display: grid;
+  gap: 8px;
+  margin: 12px 16px 0;
+  padding: 10px 14px;
+  border-radius: 4px;
+  background: rgb(var(--orange-1));
+}
+
+.pending-title {
+  font-weight: 600;
+}
+
+.pending-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  font-size: 13px;
+}
+
+.pending-text {
+  min-width: 0;
+  flex: 1 1 360px;
+}
+
+.pending-hint {
   font-size: 12px;
+}
+
+.sub {
+  font-size: 12px;
+}
+
+.tx-warn {
+  color: rgb(var(--orange-6));
 }
 
 .alert {
   width: auto;
   margin: 0 16px 12px;
-}
-
-.note-text {
-  word-break: break-word;
 }
 </style>
