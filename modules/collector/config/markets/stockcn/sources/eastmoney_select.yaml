@@ -1,12 +1,14 @@
 provider:
   id: eastmoney_select
   market: stockcn
-  # 只提供日线的附加字段（股本、每股股利、是否 ST），不取 K 线、不进路由配置。每只股票一次请求，只有当前这一天的值。
+  # 只提供日线的附加字段（股本、每股股利、是否 ST、涨跌幅限制比例），不取 K 线、不进路由配置。
+  # 实时批次向东方财富选股器取当日值；其余批次（补历史、补采、强制重拉）改向新浪股本变动历史页取总股本与流通股本。
   enabled_feeds: []
-  hosts: [data.eastmoney.com]
+  hosts: [data.eastmoney.com, vip.stock.finance.sina.com.cn]
   rate_limit:
     scope: egress_ip
-    # 2026-11-12 国内实测：单次 0.24 秒；八个函数共用一个出口、并发 64 时 640 次全部成功，没有限频，最慢 6.5 秒。
+    # 2026-11-12 国内实测（东财）：单次 0.24 秒；八个函数共用一个出口、并发 64 时 640 次全部成功，没有限频，最慢 6.5 秒。
+    # 2026-12-02 实测（新浪股本变动历史页）：单页约 0.22 秒。
     requests_per_second: 50
     burst: 20
     max_concurrent: 16
