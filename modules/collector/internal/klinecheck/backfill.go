@@ -15,6 +15,7 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/domain"
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
 	"github.com/mooyang-code/moox/modules/collector/internal/marketfetch"
+	"github.com/mooyang-code/moox/modules/collector/internal/markets"
 	"github.com/mooyang-code/moox/modules/collector/internal/model"
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
 	"github.com/mooyang-code/moox/packages/avoidwin"
@@ -1189,11 +1190,34 @@ func (b *Backfiller) chunkBars(spaceID string, chunk store.BackfillChunk) int {
 		return 0
 	}
 	wall := barCount(frequency, chunk.From, chunk.To)
-	if b.Checker == nil || b.Checker.Calendar == nil || frequency.Duration() <= 0 || frequency.Duration() >= 24*time.Hour {
+	if frequency.Duration() <= 0 || frequency.Duration() >= 24*time.Hour {
+		return wall
+	}
+	if clock, ok, err := markets.SessionIntradayClock(spaceID, frequency); err == nil && ok {
+		candidates, err := markets.SessionIntradayBars(clock, chunk.From, chunk.To)
+		if err != nil {
+			return wall
+		}
+		if b.Checker == nil || b.Checker.Calendar == nil {
+			return len(candidates)
+		}
+		count := 0
+		for _, t := range candidates {
+			trading, err := b.Checker.Calendar(spaceID, chunk.Frequency, t)
+			if err != nil {
+				return wall
+			}
+			if trading {
+				count++
+			}
+		}
+		return count
+	}
+	if b.Checker == nil || b.Checker.Calendar == nil {
 		return wall
 	}
 	count := 0
-	for t := alignUp(frequency, chunk.From); t.Before(chunk.To); t = frequency.BarEnd(t) {
+	for t := alignUp(spaceID, frequency, chunk.From); t.Before(chunk.To); t = frequency.BarEnd(t) {
 		trading, err := b.Checker.Calendar(spaceID, chunk.Frequency, t)
 		if err != nil {
 			return wall
@@ -1290,7 +1314,7 @@ func (b *Backfiller) AutoScan(ctx context.Context, spaceID string) error {
 			continue
 		}
 		lateness := time.Duration(segments[len(segments)-1].LatenessS) * time.Second
-		to := alignDown(frequency, now.Add(-lateness-frequency.NominalDuration()))
+		to := alignDown(spaceID, frequency, now.Add(-lateness-frequency.NominalDuration()))
 		watermark, err := b.Store.Watermark(ctx, spaceID, datasetID, frequencyName)
 		if err != nil {
 			return err
@@ -1318,7 +1342,7 @@ func (b *Backfiller) AutoScan(ctx context.Context, spaceID string) error {
 			if submitErr == nil || !errors.Is(submitErr, errTooManyChunks) || windowTo.Sub(from) <= 10*time.Minute {
 				break
 			}
-			windowTo = alignDown(frequency, from.Add(windowTo.Sub(from)/2))
+			windowTo = alignDown(spaceID, frequency, from.Add(windowTo.Sub(from)/2))
 			if !windowTo.After(from) {
 				break
 			}

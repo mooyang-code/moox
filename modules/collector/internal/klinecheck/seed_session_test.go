@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/collector/internal/markets"
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
 	"github.com/mooyang-code/moox/modules/collector/schema"
 	storagepb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
@@ -17,14 +18,12 @@ import (
 	"trpc.group/trpc-go/trpc-go/client"
 )
 
-// aShareCalendar 是 A 股交易时段的 5m 日历：周一到周五北京时间 09:30～11:30、13:00～15:00（按 UTC 写死，与进程时区无关），一天 48 根。
-func aShareCalendar(_, _ string, at time.Time) (bool, error) {
-	at = at.UTC()
-	if at.Weekday() == time.Saturday || at.Weekday() == time.Sunday {
-		return false, nil
+// aShareCalendar 是 A 股交易时段的 5m 日历（直接复用真实交易时钟）。
+func aShareCalendar(spaceID, frequency string, at time.Time) (bool, error) {
+	if spaceID == "" {
+		spaceID = "stockcn"
 	}
-	minute := at.Hour()*60 + at.Minute()
-	return (minute >= 90 && minute < 210) || (minute >= 300 && minute < 420), nil
+	return markets.TradingBar(spaceID, frequency, at)
 }
 
 // staticTimeline 是固定的时间线行。
@@ -119,10 +118,10 @@ func aShareSeedFixture(t *testing.T, count int, empty ...string) (*Backfiller, *
 
 // A 股按交易时段（含午休）数根数：批大小与检查的预检同一套数法，按全天 24 小时数会超上限的批次也能过预检。
 func TestSeedBatchesPassTheCheckLimitOnTradingSessions(t *testing.T) {
-	b, _, effective := aShareSeedFixture(t, 400, "S000.XSHG", "S300.XSHG")
+	b, _, effective := aShareSeedFixture(t, 400, "S000.XSHG", "S350.XSHG")
 	ctx := context.Background()
 	frequency := mustFrequency(t, "5m")
-	from := alignUp(frequency, effective.Add(-300*24*time.Hour))
+	from := alignUp("stockcn", frequency, effective.Add(-300*24*time.Hour))
 	bars, _, err := b.Checker.tradingBars("stockcn", frequency, "5m", from, effective)
 	require.NoError(t, err)
 	batch := seedBatchSize(500, bars, bars/MaxChunkBars+2)

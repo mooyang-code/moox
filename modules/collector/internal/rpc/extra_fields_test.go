@@ -2,6 +2,7 @@ package rpc
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"testing"
 
@@ -57,6 +58,38 @@ func TestValidateCollectionTaskTagRoutesExtraFields(t *testing.T) {
 	require.ErrorContains(t, service.validateCollectionTaskTagRoutes(context.Background(), domain.CollectionTask{SpaceID: "crypto", DataType: "kline_resample",
 		CollectParams: `{"source_dataset_id":"a","source_frequency":"1m","target_frequency":"1h","source_series_tag":"venue:binance","output_fields":["close","basis"]}`}),
 		"重采样不能合成附加字段 basis")
+}
+
+// A 股 1h 任务可以选 adj_factor，但不能选仅支持 1d 的行业字段；同时接受 1h 频率本身。
+func TestValidateStockCN1hTaskAcceptsAdjFactorAndRejectsDailyOnlyField(t *testing.T) {
+	tags := map[string]*storagepb.Tag{
+		"cn_hs300": {TagId: "cn_hs300", Attributes: map[string]string{"sync.source": "eastmoney", "market_type": "equity"}},
+	}
+	offers := marketdata.FieldOffers{
+		{MarketID: "stockcn", Instrument: "equity", ProviderID: "sinahfq", ProviderName: "新浪后复权",
+			Spec: marketdata.FieldSpec{ID: "adj_factor", Name: "复权因子", Group: marketdata.GroupAdjust, Type: marketdata.FieldTypeDouble, Fill: "prev", Frequencies: []string{"1d", "1h"}}},
+		{MarketID: "stockcn", Instrument: "equity", ProviderID: "swindustry", ProviderName: "申万行业",
+			Spec: marketdata.FieldSpec{ID: "sw_l1", Name: "申万一级行业", Group: marketdata.GroupIndustry, Type: marketdata.FieldTypeInt, Fill: "prev", Frequencies: []string{"1d"}}},
+	}
+	service := &Service{
+		datasetSrc:  tagValidationSource{tags: tags},
+		fieldOffers: offers,
+		checkKlineFrequency: func(marketID, marketType, providerID, frequency string) error {
+			if marketID == "stockcn" && marketType == "equity" && (frequency == "1m" || frequency == "5m" || frequency == "1h" || frequency == "1d") {
+				return nil
+			}
+			return fmt.Errorf("%s/%s 不支持 %s", marketID, marketType, frequency)
+		},
+	}
+	validate := func(frequency, fields string) error {
+		return service.validateCollectionTaskTagRoutes(context.Background(), domain.CollectionTask{
+			SpaceID: "stockcn", DataType: "kline", TagIDs: []string{"cn_hs300"},
+			CollectParams: `{"frequency":"` + frequency + `","output_fields":[` + fields + `]}`,
+		})
+	}
+	require.NoError(t, validate("1h", `"open","high","low","close","volume","amount","adj_factor"`))
+	require.ErrorContains(t, validate("1h", `"close","adj_factor","sw_l1"`), "输出字段 sw_l1 只支持 1d 频率")
+	require.Error(t, validate("15m", `"close"`), "未路由的 15m 应被频率校验拒绝")
 }
 
 // 改任务只能减少输出字段：新增基础字段或附加字段都拒绝，提示新建任务。

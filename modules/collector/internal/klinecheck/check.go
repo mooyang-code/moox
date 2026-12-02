@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
+	"github.com/mooyang-code/moox/modules/collector/internal/markets"
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
 	storagepb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
 	"trpc.group/trpc-go/trpc-go/client"
@@ -268,7 +269,7 @@ func (c *Checker) checkPoints(request Request, jobs []checkJob) error {
 		}
 		from, to := request.From.UTC(), request.To.UTC()
 		if request.IncludeOpenBar {
-			from = alignDown(frequency, from)
+			from = alignDown(request.SpaceID, frequency, from)
 		}
 		if from.Unix() < item.segment.From {
 			from = time.Unix(item.segment.From, 0).UTC()
@@ -276,7 +277,7 @@ func (c *Checker) checkPoints(request Request, jobs []checkJob) error {
 		if item.segment.To > 0 && to.Unix() > item.segment.To {
 			to = time.Unix(item.segment.To, 0).UTC()
 		}
-		if from = alignUp(frequency, from); !to.After(from) {
+		if from = alignUp(request.SpaceID, frequency, from); !to.After(from) {
 			continue
 		}
 		wall += int64(barCount(frequency, from, to)) * int64(len(item.subjects))
@@ -369,8 +370,40 @@ func firstPresent(bars []time.Time, present map[int64]bool) int {
 // expectedBars 返回区间内已过截止时间、应当存在的 K 线开始时间。
 func (c *Checker) expectedBars(spaceID string, frequency marketdata.Frequency, frequencyName string, from, to time.Time, lateness time.Duration) ([]time.Time, error) {
 	now := c.now()
+	if clock, ok, err := markets.SessionIntradayClock(spaceID, frequency); err != nil {
+		return nil, fmt.Errorf("trading clock %s %s: %w", spaceID, frequencyName, err)
+	} else if ok {
+		limitTo := to.UTC()
+		if latestStart := now.Add(-lateness - frequency.Duration()).Add(time.Nanosecond); latestStart.Before(limitTo) {
+			limitTo = latestStart
+		}
+		if !from.UTC().Before(limitTo) {
+			return nil, nil
+		}
+		candidates, err := markets.SessionIntradayBars(clock, from, limitTo)
+		if err != nil {
+			return nil, fmt.Errorf("trading calendar %s %s: %w", spaceID, frequencyName, err)
+		}
+		var bars []time.Time
+		for _, t := range candidates {
+			if frequency.BarEnd(t).Add(lateness).After(now) {
+				break
+			}
+			if c.Calendar != nil {
+				trading, err := c.Calendar(spaceID, frequencyName, t)
+				if err != nil {
+					return nil, fmt.Errorf("trading calendar at %s: %w", t.Format(time.RFC3339), err)
+				}
+				if !trading {
+					continue
+				}
+			}
+			bars = append(bars, t)
+		}
+		return bars, nil
+	}
 	var bars []time.Time
-	for t := alignUp(frequency, from); t.Before(to); t = frequency.BarEnd(t) {
+	for t := alignUp(spaceID, frequency, from); t.Before(to); t = frequency.BarEnd(t) {
 		if frequency.BarEnd(t).Add(lateness).After(now) {
 			break
 		}
@@ -393,7 +426,32 @@ func (c *Checker) expectedBars(spaceID string, frequency marketdata.Frequency, f
 // 按全天 24 小时数，A 股 5m 一天 288 根、实际只有 48 根，批次会永远过不了预检。
 func (c *Checker) tradingBars(spaceID string, frequency marketdata.Frequency, frequencyName string, from, to time.Time) (bars, sessions int, err error) {
 	var last time.Time
-	for t := alignUp(frequency, from); t.Before(to); t = frequency.BarEnd(t) {
+	if clock, ok, err := markets.SessionIntradayClock(spaceID, frequency); err != nil {
+		return 0, 0, fmt.Errorf("trading clock %s %s: %w", spaceID, frequencyName, err)
+	} else if ok {
+		candidates, err := markets.SessionIntradayBars(clock, from, to)
+		if err != nil {
+			return 0, 0, fmt.Errorf("trading calendar %s %s: %w", spaceID, frequencyName, err)
+		}
+		for _, t := range candidates {
+			if c.Calendar != nil {
+				trading, err := c.Calendar(spaceID, frequencyName, t)
+				if err != nil {
+					return 0, 0, fmt.Errorf("trading calendar at %s: %w", t.Format(time.RFC3339), err)
+				}
+				if !trading {
+					continue
+				}
+			}
+			if bars == 0 || !t.Equal(frequency.BarEnd(last)) {
+				sessions++
+			}
+			bars++
+			last = t
+		}
+		return bars, sessions, nil
+	}
+	for t := alignUp(spaceID, frequency, from); t.Before(to); t = frequency.BarEnd(t) {
 		if c.Calendar != nil {
 			trading, err := c.Calendar(spaceID, frequencyName, t)
 			if err != nil {
@@ -421,7 +479,7 @@ func (c *Checker) checkSubjects(ctx context.Context, request Request, datasetID,
 	}
 	from, to := request.From.UTC(), request.To.UTC()
 	if request.IncludeOpenBar {
-		from = alignDown(frequency, from)
+		from = alignDown(request.SpaceID, frequency, from)
 	}
 	if from.Unix() < segment.From {
 		from = time.Unix(segment.From, 0).UTC()

@@ -108,7 +108,7 @@ func TestPlanRouteBaseline(t *testing.T) {
 		{Provider: "binance", SourceID: "swap_http", MarketType: "swap", MarketID: "crypto", InstrumentType: "swap", DatasetID: "ds_swap_1m", Frequency: "1m", Subjects: pairs},
 		{Provider: "binance", SourceID: "swap_http", MarketType: "swap", MarketID: "crypto", InstrumentType: "swap", DatasetID: "ds_swap_1h", Frequency: "1h", Subjects: pairs[:3]},
 	}
-	// 2026-11-11 00:00 UTC：1m、5m、1h、1d 同时到期。
+	// 2026-11-11 00:00 UTC（北京时间 08:00）：crypto 1m/1h 与 A 股 1d 到期；A 股 5m 此时处于休市不再触发。
 	scheduled := time.Date(2026, 11, 11, 0, 0, 0, 0, time.UTC)
 	for _, item := range []struct {
 		options PlanOptions
