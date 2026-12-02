@@ -118,7 +118,9 @@ func (c *PublicKlineClient) FetchKlines(ctx context.Context, q exchange.KlineQue
 		if remaining < pageLimit {
 			pageLimit = remaining
 		}
-		batch, fetchErr := c.fetchPage(ctx, path, instID, bar, afterCursor, pageLimit, intervalMS)
+		pageCtx, cancelPage := context.WithTimeout(ctx, exchange.PublicKlinePageTimeout)
+		batch, fetchErr := c.fetchPage(pageCtx, path, instID, bar, afterCursor, pageLimit, intervalMS)
+		cancelPage()
 		if fetchErr != nil {
 			return nil, fetchErr
 		}

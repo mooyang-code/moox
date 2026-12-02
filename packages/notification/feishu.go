@@ -125,8 +125,14 @@ func feishuSign(timestamp, secret string) string {
 
 func renderText(message Message) string {
 	text := "[" + localizedSeverity(message.Severity) + "]"
+	if message.HideSeverity {
+		text = ""
+	}
 	if message.Title != "" {
-		text += " " + message.Title
+		if text != "" {
+			text += " "
+		}
+		text += message.Title
 	}
 	if message.Body != "" {
 		text += "\n" + message.Body

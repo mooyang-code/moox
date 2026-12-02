@@ -111,7 +111,11 @@ func dingTalkSign(timestamp, secret string) string {
 }
 
 func dingTalkTitle(message Message) string {
-	title := dingTalkKeyword + " [" + localizedSeverity(message.Severity) + "]"
+	// 关键词始终保留：钉钉机器人按它放行消息。
+	title := dingTalkKeyword
+	if !message.HideSeverity {
+		title += " [" + localizedSeverity(message.Severity) + "]"
+	}
 	if message.Title != "" {
 		title += " " + message.Title
 	}

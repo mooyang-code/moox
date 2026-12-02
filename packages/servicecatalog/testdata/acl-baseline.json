@@ -1772,7 +1772,7 @@
           "name": "GetPositionAssetDetail",
           "read_only": true,
           "retryable": true,
-          "timeout_ms": 15000
+          "timeout_ms": 25000
         },
         {
           "name": "GetTradingAccount",

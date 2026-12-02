@@ -64,7 +64,7 @@ func (s *Service) RunTick(ctx context.Context) error {
 func (s *Service) processSchedule(ctx context.Context, sched store.DigestScheduleRecord, now time.Time) {
 	loc, err := time.LoadLocation(strings.TrimSpace(sched.Timezone))
 	if err != nil {
-		s.recordError(ctx, sched.SpaceID, sched.ScheduleID, "无效的时区配置："+sched.Timezone)
+		s.recordError(ctx, sched, "资产日报计划配置有误", "无效的时区配置："+sched.Timezone)
 		return
 	}
 	localNow := now.In(loc)
@@ -88,8 +88,7 @@ func (s *Service) processSchedule(ctx context.Context, sched store.DigestSchedul
 		if ctx.Err() != nil {
 			return
 		}
-		log.WarnContextf(ctx, "生成资产日报失败（space=%s schedule=%s）：%v", sched.SpaceID, sched.ScheduleID, buildErr)
-		s.recordError(ctx, sched.SpaceID, sched.ScheduleID, buildErr.Error())
+		s.recordError(ctx, sched, "生成资产日报失败", buildErr.Error())
 		return
 	}
 
@@ -98,18 +97,15 @@ func (s *Service) processSchedule(ctx context.Context, sched store.DigestSchedul
 		if ctx.Err() != nil {
 			return
 		}
-		log.WarnContextf(ctx, "发送资产日报失败（space=%s schedule=%s）：%v", sched.SpaceID, sched.ScheduleID, sendErr)
-		s.recordError(ctx, sched.SpaceID, sched.ScheduleID, sendErr.Error())
+		s.recordError(ctx, sched, "发送资产日报失败", sendErr.Error())
 		return
 	}
 	if delivery.Attempted == 0 {
-		s.recordError(ctx, sched.SpaceID, sched.ScheduleID, ErrNoDigestChannels.Error())
+		s.recordError(ctx, sched, "资产日报没有可用渠道", ErrNoDigestChannels.Error())
 		return
 	}
 	if delivery.Succeeded == 0 {
-		errText := summarizeChannelFailures(delivery.Results)
-		log.WarnContextf(ctx, "资产日报全部渠道投递失败（space=%s schedule=%s）：%s", sched.SpaceID, sched.ScheduleID, errText)
-		s.recordError(ctx, sched.SpaceID, sched.ScheduleID, errText)
+		s.recordError(ctx, sched, "资产日报全部渠道投递失败", summarizeChannelFailures(delivery.Results))
 		return
 	}
 	if delivery.Succeeded < delivery.Attempted {
@@ -125,14 +121,20 @@ func (s *Service) processSchedule(ctx context.Context, sched store.DigestSchedul
 	}
 }
 
-func (s *Service) recordError(ctx context.Context, spaceID, scheduleID, rawErr string) {
+// recordError 记下这次失败的原因并打一条警告。失败的计划当天每分钟重试一次，原因与上次相同时不再写库、不再打日志：
+// 没有日报渠道、Monitor 长时间不可达这类状态会持续很久，不能每分钟刷一条。
+func (s *Service) recordError(ctx context.Context, sched store.DigestScheduleRecord, what, rawErr string) {
 	msg := strings.TrimSpace(rawErr)
 	if utf8.RuneCountInString(msg) > maxStoredDigestErrRune {
 		msg = string([]rune(msg)[:maxStoredDigestErrRune])
 	}
+	if msg == sched.LastError {
+		return
+	}
+	log.WarnContextf(ctx, "%s（space=%s schedule=%s）：%s", what, sched.SpaceID, sched.ScheduleID, msg)
 	if err := s.Store.Transaction(ctx, func(tx *store.Tx) error {
-		return tx.MarkDigestScheduleError(spaceID, scheduleID, msg)
+		return tx.MarkDigestScheduleError(sched.SpaceID, sched.ScheduleID, msg)
 	}); err != nil {
-		log.WarnContextf(ctx, "写入资产日报失败原因失败（space=%s schedule=%s）：%v", spaceID, scheduleID, err)
+		log.WarnContextf(ctx, "写入资产日报失败原因失败（space=%s schedule=%s）：%v", sched.SpaceID, sched.ScheduleID, err)
 	}
 }

@@ -55,11 +55,11 @@
         </div>
       </div>
 
-      <!-- 绩效指标区（克制数字区块，基于窗口内日收盘点计算） -->
+      <!-- 绩效指标区（克制数字区块，按成立以来的日收盘点计算，不随时间范围变化） -->
       <div v-if="metrics" class="perf-section">
         <div class="perf-section__title">
           <span>绩效指标</span>
-          <small class="tx-muted">共 {{ metrics.trading_days ?? 0 }} 个交易日（按日收盘点计算）</small>
+          <small class="tx-muted">成立以来共 {{ metrics.trading_days ?? 0 }} 个交易日（按日收盘点计算，不随时间范围变化）</small>
         </div>
 
         <a-alert v-if="metrics.insufficient_sample_reason" type="info" class="sample-alert" :show-icon="false">
@@ -116,7 +116,8 @@
       </div>
 
       <p class="perf-footnote tx-muted">
-        口径说明：单位净值按分钟权益桶递推并剔除已确认出入金，窗口净盈亏不含出入金变动；绩效比率与水下回撤基于交易日收盘点计算。
+        口径说明：单位净值按分钟权益桶递推并剔除已确认出入金，窗口净盈亏不含出入金变动；绩效指标、当前回撤与是否超阈值按成立以来的交易日收盘点计算，水下回撤相对历史高点。
+        出入金按分钟归桶，同一分钟内的行情变化忽略；补录 7 天以前的出入金时，那段净值是近似值。
       </p>
     </template>
   </div>
@@ -181,12 +182,12 @@ const pendingCashflows = computed(() => perf.value?.pending_cashflow_count ?? 0)
 const hasChartData = computed(() => {
   if (!perf.value) return false;
   if (view.value === "drawdown") return buildDrawdownSeries(perf.value.underwater).length > 0;
-  return buildCurveSeries(perf.value.curve, view.value).length > 0;
+  return buildCurveSeries(perf.value.curve, view.value, range.value === "all").length > 0;
 });
 
 const markerCount = computed(() => {
   if (!perf.value || view.value === "drawdown") return 0;
-  const series = buildCurveSeries(perf.value.curve, view.value);
+  const series = buildCurveSeries(perf.value.curve, view.value, range.value === "all");
   return buildCurveMarkers(series, perf.value.cashflows, unit.value).length;
 });
 
@@ -217,7 +218,7 @@ function disposeChart() {
 async function renderChart() {
   disposeChart();
   if (loading.value || error.value || !perf.value) return;
-  const spec = buildPerfChartSpec(perf.value, view.value, displayZone.value, unit.value);
+  const spec = buildPerfChartSpec(perf.value, view.value, displayZone.value, unit.value, range.value === "all");
   if (!spec) return;
   const seq = renderSeq;
   await nextTick();

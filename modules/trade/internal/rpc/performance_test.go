@@ -104,12 +104,12 @@ func TestPortfolioPerformanceAndCashflowRPCs(t *testing.T) {
 	require.Equal(t, "0.1", la.GetReturn_1D())
 	require.Equal(t, []string{"tag-1"}, la.GetTagIds())
 
-	// 4. GetLogicalAccount 同样携带新增绩效摘要字段。
+	// 4. GetLogicalAccount 只带所属标签与待核对现金流条数，不读权益点算净值（详情页每 5 秒轮询这个接口）。
 	gotLA, err := console.GetLogicalAccount(ctx, &tradepb.GetLogicalAccountReq{LogicalAccountId: "la-1"})
 	require.NoError(t, err)
 	require.Equal(t, tradepb.ErrorCode_SUCCESS, gotLA.GetRetInfo().GetCode())
-	require.Equal(t, "1.21", gotLA.GetLogicalAccount().GetCurrentNav())
-	require.Equal(t, "0.21", gotLA.GetLogicalAccount().GetReturnAll())
+	require.Nil(t, gotLA.GetLogicalAccount().CurrentNav)
+	require.Nil(t, gotLA.GetLogicalAccount().ReturnAll)
 	require.Equal(t, []string{"tag-1"}, gotLA.GetLogicalAccount().GetTagIds())
 
 	// 5. BTCPrices 未配置时请求 btc_denominated=true 返回明确中文说明，不得退化成内部错误兜底文案。

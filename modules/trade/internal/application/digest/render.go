@@ -55,8 +55,8 @@ func (s *Service) BuildDigest(
 	spaceLabel := spaceDisplayName(spaceID)
 	title = truncateRunes(fmt.Sprintf("MooX 资产日报｜%s·%s（%s）", spaceLabel, scopeLabel, dateStr), digestMaxTitleRunes)
 
+	// 正文不重复标题：各渠道渲染时会把标题放在最前面。
 	var b strings.Builder
-	fmt.Fprintf(&b, "**%s**\n", title)
 	fmt.Fprintf(&b, "- 统计时间：%s（%s）\n", now.In(loc).Format("2006-01-02 15:04"), loc.String())
 	if sched.RedactAmount {
 		b.WriteString("- 口径说明：已开启金额脱敏，仅展示收益率、回撤与占比\n")

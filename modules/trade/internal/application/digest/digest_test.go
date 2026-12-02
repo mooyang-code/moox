@@ -383,3 +383,81 @@ func TestGatewayMonitorClientSendDigestRoundTrip(t *testing.T) {
 	_, err = failClient.SendDigest(ctx, "crypto", "", "正文")
 	require.ErrorContains(t, err, "日报标题不能为空")
 }
+
+// 保存计划时已过当天发送时刻：从明天开始发，不会在一分钟内补发一份；持续失败时同样的原因只记一次。
+func TestDigestScheduleSavedAfterSendTimeStartsTomorrowAndErrorDedup(t *testing.T) {
+	ctx := context.Background()
+	s := openDigestTestStore(t)
+	shanghai, err := time.LoadLocation("Asia/Shanghai")
+	require.NoError(t, err)
+	require.NoError(t, s.Transaction(ctx, func(tx *store.Tx) error {
+		return tx.CreateLogicalAccount(store.LogicalAccountRecord{
+			SpaceID: "crypto", LogicalAccountID: "la-1", Name: "组合A",
+			Environment: "PAPER", SettlementAsset: "USDT", PauseReason: "测试",
+		})
+	}))
+
+	curTime := time.Date(2026, 11, 20, 20, 0, 0, 0, shanghai)
+	noChannels := true
+	monitorStub := &stubMonitorSender{fn: func(_ context.Context, _, _, _ string) (DeliveryResult, error) {
+		if noChannels {
+			return DeliveryResult{}, nil
+		}
+		return DeliveryResult{Attempted: 1, Succeeded: 1, Results: []ChannelDeliveryResult{{ChannelID: "c1", Success: true}}}, nil
+	}}
+	svc := &Service{
+		Store:       s,
+		Performance: &performanceapp.Service{Store: s},
+		Portfolio:   &portfolioapp.Service{Store: s, Positions: stubPositions{}},
+		Monitor:     monitorStub,
+		Now:         func() time.Time { return curTime },
+	}
+
+	// 20:00 新建一条 08:00 的计划：今天记为已发，不补发。
+	sched, err := svc.UpsertSchedule(ctx, UpsertScheduleCommand{
+		SpaceID: "crypto", ScopeType: store.DigestScopeLogicalAccount, ScopeID: "la-1",
+		Enabled: true, Timezone: "Asia/Shanghai", SendTime: "08:00",
+	})
+	require.NoError(t, err)
+	require.Equal(t, "2026-11-20", sched.LastSentDate)
+	require.NoError(t, svc.RunTick(ctx))
+	require.Zero(t, monitorStub.calls)
+
+	// 停用的计划保存时不动发送日期；之后在发送时刻之后重新启用，同样从明天开始。
+	curTime = time.Date(2026, 11, 21, 7, 0, 0, 0, shanghai)
+	sched, err = svc.UpsertSchedule(ctx, UpsertScheduleCommand{
+		SpaceID: "crypto", ScheduleID: sched.ScheduleID, ScopeType: store.DigestScopeLogicalAccount, ScopeID: "la-1",
+		Enabled: false, Timezone: "Asia/Shanghai", SendTime: "08:00",
+	})
+	require.NoError(t, err)
+	require.Equal(t, "2026-11-20", sched.LastSentDate)
+	curTime = time.Date(2026, 11, 21, 9, 0, 0, 0, shanghai)
+	sched, err = svc.UpsertSchedule(ctx, UpsertScheduleCommand{
+		SpaceID: "crypto", ScheduleID: sched.ScheduleID, ScopeType: store.DigestScopeLogicalAccount, ScopeID: "la-1",
+		Enabled: true, Timezone: "Asia/Shanghai", SendTime: "08:00",
+	})
+	require.NoError(t, err)
+	require.Equal(t, "2026-11-21", sched.LastSentDate)
+
+	// 第三天 08:00 没有日报渠道：每分钟都会重试，但同样的原因只写一次库。
+	curTime = time.Date(2026, 11, 22, 8, 0, 0, 0, shanghai)
+	require.NoError(t, svc.RunTick(ctx))
+	first, err := s.ReadOnly().GetDigestSchedule(ctx, "crypto", sched.ScheduleID)
+	require.NoError(t, err)
+	require.Equal(t, ErrNoDigestChannels.Error(), first.LastError)
+	curTime = time.Date(2026, 11, 22, 8, 1, 0, 0, shanghai)
+	require.NoError(t, svc.RunTick(ctx))
+	second, err := s.ReadOnly().GetDigestSchedule(ctx, "crypto", sched.ScheduleID)
+	require.NoError(t, err)
+	require.Equal(t, 2, monitorStub.calls)
+	require.Equal(t, first.UpdatedAt, second.UpdatedAt)
+
+	// 渠道配好后当天照常发出。
+	noChannels = false
+	curTime = time.Date(2026, 11, 22, 8, 2, 0, 0, shanghai)
+	require.NoError(t, svc.RunTick(ctx))
+	sent, err := s.ReadOnly().GetDigestSchedule(ctx, "crypto", sched.ScheduleID)
+	require.NoError(t, err)
+	require.Equal(t, "2026-11-22", sent.LastSentDate)
+	require.Empty(t, sent.LastError)
+}

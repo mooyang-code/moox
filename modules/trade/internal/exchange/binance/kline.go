@@ -122,11 +122,13 @@ func (c *PublicKlineClient) FetchKlines(ctx context.Context, q exchange.KlineQue
 			params.Set("endTime", strconv.FormatInt(endCursor, 10))
 		}
 
-		raw, reqErr := client.Do(ctx, &httpclient.Request{
+		pageCtx, cancelPage := context.WithTimeout(ctx, exchange.PublicKlinePageTimeout)
+		raw, reqErr := client.Do(pageCtx, &httpclient.Request{
 			Method: http.MethodGet,
 			Path:   path,
 			Query:  params,
 		})
+		cancelPage()
 		if reqErr != nil {
 			return nil, classifyAPIError(reqErr, raw)
 		}
