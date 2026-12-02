@@ -1,16 +1,16 @@
 # 打开 A 股日线附加数据（复权、申万行业、财务、换手率、股本、大盘资金流、宏观货币）
 
-A 股日线任务可以在每根日线上带七组附加字段，共 107 个：后复权因子（`adj_factor`）、申万行业（`sw_l1`、`sw_l2`、`sw_l3`）、财务（`fin_` 开头的 81 个字段：报告期、25 个原科目及 11 个累计值科目的 `_ttm`、`_q`、`_q_yoy`、`_q_yoy_prev`、`_ttm_yoy` 派生口径）、换手率（`turnover_rate`，百分比）、股本（`total_shares`、`float_shares`、`dividend_per_share`、`is_st`）、大盘资金流（`mkt_` 开头的 10 个沪深两市五档资金流字段）与宏观货币（`cn_money_report_month` 与 `cn_m2/m1/m0` 余额及同比共 7 个字段）。
+A 股日线任务可以在每根日线上带七组附加字段，共 108 个：后复权因子（`adj_factor`）、申万行业（`sw_l1`、`sw_l2`、`sw_l3`）、财务（`fin_` 开头的 81 个字段：报告期、25 个原科目及 11 个累计值科目的 `_ttm`、`_q`、`_q_yoy`、`_q_yoy_prev`、`_ttm_yoy` 派生口径）、换手率（`turnover_rate`，百分比）、股本与涨跌幅限制（`total_shares`、`float_shares`、`dividend_per_share`、`is_st`、`limit_pct`）、大盘资金流（`mkt_` 开头的 10 个沪深两市五档资金流字段）与宏观货币（`cn_money_report_month` 与 `cn_m2/m1/m0` 余额及同比共 7 个字段）。
 它们是日线数据集里的列，经日线因子任务进入因子结果，日内策略写 `sources` 后用 `daily.列名` 读取。
 字段含义、取值口径和限制见 [`docs/模块/采集.md`](../../../docs/模块/采集.md) 第 4a、4b 节。
 
 动手前先跟用户说清这几件事：
 
-- **输出字段只能在建任务时选全。** 任务建好后只能减少输出字段，不能新增；要加字段只能新建采集任务和对应的因子任务。当前目录可选 107 个附加字段，内置任务 `dasftksvjhj2jom4vhj0` 暂保留首批 44 个附加字段共 66 列（不含新增财务科目与派生口径，需使用新字段时按 2b 自建任务显式选全）。
+- **输出字段只能在建任务时选全。** 任务建好后只能减少输出字段，不能新增；要加字段只能新建采集任务和对应的因子任务。当前目录可选 108 个附加字段，内置任务 `dasftksvjhj2jom4vhj0` 暂保留首批 44 个附加字段共 66 列（不含新增财务科目、派生口径与 `limit_pct`，需使用新字段时按 2b 自建任务显式选全）。
 - **两条内置日线任务，按需要选。** “A 股日线（复权、行业、财务、换手率、股本、大盘资金流、宏观货币）”（`dasftksvjhj2jom4vhj0`）带首批 44 个附加字段，任一附加来源当天报错，这只股票当天整行不写；“A 股 K 线 1d”（`dasftksvjhj2jom4vhi0`）只有行情，不受附加来源影响。只要日线行情时用后者，下面的命令把任务 ID 换掉即可。两条都默认停用，`setup start` 不会启用它们。
 - **日线在北京时间次日 08:00 才采集。** 交易日 D 的日线在 D+1 日 08:00 到。用它做来源的日内策略，D 日 15:00 收盘那一根的结果在次日开盘前给出。
-- **内置任务只覆盖沪深 300（标签 `cn_hs300`）。** 自建日线任务（2b）可以绑别的 A 股股票标签，例如 `cn_a_sh_sz`（沪深两市全部股票，不含北交所，经 `sync.boards: sh_main,sz_main,chinext,star` 筛选）或 `cn_a_share`（沪深北全部股票），建任务时不按标签限制附加字段。七组附加字段只对沪深两个交易所的股票取数；北交所股票照常有日线行情，这些列为空，用到它们的市值、估值、筹码、大盘资金流与宏观因子也为空。
-- **各附加来源历史覆盖不同。** 换手率有完整历史；宏观货币自 `2008-02-16` 起有值（按统计月次月 16 日保守生效）；大盘资金流仅提供最近约 120 个交易日（约半年，更早日期留空）；股本、每股股利、是否 ST 来自只有当日值的接口，补历史时这些列是空的（只有最近一个交易日可能写上），所以市值、市盈率这类因子只能从开通日起用（平日某天没采到，内置的市值、估值因子会沿用最近 20 个交易日里的值）。
+- **内置任务只覆盖沪深 300（标签 `cn_hs300`）。** 自建日线任务（2b）可以绑别的 A 股股票标签，例如 `cn_a_sh_sz`（沪深两市全部股票，不含北交所，经 `sync.boards: sh_main,sz_main,chinext,star` 筛选）或 `cn_a_share`（沪深北全部股票），建任务时不按标签限制附加字段。除 `limit_pct` 外，附加字段只对沪深两个交易所的股票取数；北交所股票照常有日线行情与 `limit_pct`（0.3），其余附加列为空，用到它们的市值、估值、筹码、大盘资金流与宏观因子也为空。
+- **各附加来源历史覆盖不同。** 换手率有完整历史；总股本与流通股本在补历史与补采时自动切到新浪股本变动历史页（`TotalStock`/`LiuTongA`），可补上市以来的历史股本（`dividend_per_share` 与 `is_st` 补历史仍为空）；`limit_pct` 对区间内每天都算出值，但补历史时拿不到历史 ST 状态一律按非 ST 计，且不判断新股上市初期无涨跌幅限制的那几天（涨停价在因子里用 `round((delay(close * adj_factor, 1) / adj_factor) * (1 + limit_pct) * 100) / 100` 计算，与收盘价比较留 `0.005` 余量）；宏观货币自 `2008-02-16` 起有值（按统计月次月 16 日保守生效）；大盘资金流仅提供最近约 120 个交易日（约半年，更早日期留空）。
 - **沪深 300 里没有 ST 股**，`is_st` 在这个股票池里基本恒为 0。
 
 全部命令在产物包目录（或源码仓库根目录）执行，默认读当前目录的 `moox.toml`。`--space-id` 在多数规格命令里默认值是 `crypto`（但 `collector status`、`collector fetch-plan show|pause|resume|reregister`、`collector kline`、`collector resample`、`collector subjects exclude|unexclude|exclusions`、`collector history-seed skip`、`collector task create/delete` 以及 `archive tasks|partitions` 等没有默认值，必须写），下面带这个参数的命令（`collector`、`factor`、`strategy`）都要写 `--space-id stockcn`；`metadata apply`（用 `--spaces`）、`host`、`setup restart` 没有这个参数。
@@ -28,7 +28,7 @@ A 股日线任务可以在每根日线上带七组附加字段，共 107 个：�
 ./bin/moox-cli collector data-type list
 ```
 
-输出中 `data_type=kline` 的 `extra_fields` 里 `market_id=stockcn`、`frequencies` 含 `1d` 的条目应有 `adj_factor`、`sw_l1`～`sw_l3`、`fin_*`、`turnover_rate`、`total_shares`、`float_shares`、`dividend_per_share`、`is_st`、`mkt_*`（10 项）与 `cn_*`（7 项），每个都带 `display_name` 与 `group`（含“市场资金”“宏观经济”分组）。结果数据集建列时 Collector 把显示名与分组写在列上，管理台按列自己的显示名与分组展示。
+输出中 `data_type=kline` 的 `extra_fields` 里 `market_id=stockcn`、`frequencies` 含 `1d` 的条目应有 `adj_factor`、`sw_l1`～`sw_l3`、`fin_*`、`turnover_rate`、`total_shares`、`float_shares`、`dividend_per_share`、`is_st`、`limit_pct`、`mkt_*`（10 项）与 `cn_*`（7 项），每个都带 `display_name` 与 `group`（含“市场资金”“宏观经济”分组）。结果数据集建列时 Collector 把显示名与分组写在列上，管理台按列自己的显示名与分组展示。
 
 ## 2. 打开采集任务
 
@@ -196,7 +196,7 @@ output: fin_net_profit_parent_ttm / fin_equity_parent
 | `mkt_main_flow_ma` | 大盘主力净流入均值（元，参数 `window` 2～60 默认 5，推导回看 64） | `mkt_main_net_inflow` |
 | `mkt_main_flow_ratio_ma` | 大盘主力净流入占比均值（%，参数 `window` 2～60 默认 5，推导回看 64） | `mkt_main_net_inflow_ratio` |
 
-- 市值和估值因子的股本取最近 20 个交易日里最后一个有值的；开通以前没有股本，这些因子为空。亏损股的市盈率、净资产为负的市净率是负数，排序前按需要先过滤（例如 `filter: "daily.pe_ttm > 0"`）。分母为 0 或为空时因子值为空。
+- 市值和估值因子的股本取最近 20 个交易日里最后一个有值的（总股本与流通股本在补历史时走新浪股本变动历史页，可回溯历史；`dividend_per_share` 只有当日值，故 `dv_ratio` 仅开通后有值）。亏损股的市盈率、净资产为负的市净率是负数，排序前按需要先过滤（例如 `filter: "daily.pe_ttm > 0"`）。分母为 0 或为空时因子值为空。
 - 估值是用新浪财报自己算的，财报按披露日的下一个交易日生效，和行情软件上的数值会有小差异。
 - 筹码因子的参数 `window` 默认 210、范围 20～500：用最近 `window` 个交易日的开高低收与换手率推算，上市不满 `window` 个交易日的股票没有值；没有复权因子的少数标的一直为空。某天没采到换手率时按当天没有换手算。平均成本在除权日会和收盘价同比例跳变，`daily.close / daily.chip_avg_cost` 不受影响。算法见 `docs/模块/因子.md` 第 6 节。
 - 宏观与市场资金因子：`cn_m1_m2_spread` 用 `ts_last_valid(..., 30)` 兜底偶发缺值；`mkt_main_flow_ma` 与 `mkt_main_flow_ratio_ma` 先用 `ts_last_valid(..., 5)` 兜底连续不超过 4 个交易日的偶发缺值再求均值（不用 `fill_nan(..., 0)`，因此约 120 个交易日窗口之前的空白历史保持为空）。策略用 `scale` 引用时，窗口外为空会按缺数出场，上线初期回放需限定在大盘资金流有值的最近 3～5 个月内。
@@ -249,7 +249,7 @@ portfolio: {max_missing: 0.2}
 - 用 `moox-cli data kline get`（[`data-query.md`](data-query.md)）查询 A 股日线时：若同时启用了纯日线与带附加字段两条 1d 任务，直接传 `--dataset-id` 区分（要看附加字段则显式加上 `--columns`）。
 - `kline check --deep` 不检查附加字段（它们允许为空）。要看附加字段有没有值，在管理台数据页打开带附加字段那条任务的结果数据集取几行看（或用 `moox-cli data kline get --space-id stockcn --dataset-id <结果数据集ID> --interval 1d --symbol <标的> --columns open,close,adj_factor,sw_l1,turnover_rate`）：抽一只近期除过权的股票看 `adj_factor` 在除权日变化；抽一只银行股，`fin_total_revenue` 为空是正常的。
 - 管理台“数据采集 › 数据源”页下方的“附加字段来源”应列出复权因子、申万行业、财务报表、换手率、股本与股利、大盘资金流、货币供应量七个来源和它们的字段。
-- 换手率、股本、大盘资金流、宏观货币：在管理台数据页取最近一个交易日的几行，`turnover_rate` 与行情软件的换手率一致，`total_shares × close` 与总市值一致（股本只在“接口标注的交易日”那一行有值，补出来的历史行为空是正常的）；`mkt_main_net_inflow` 与东方财富大盘资金流向逐日核对；跨 15 日/16 日边界核对 `cn_money_report_month`、`cn_m1_yoy`、`cn_m2_yoy` 在 16 日准确切换。
+- 换手率、股本与涨跌幅限制、大盘资金流、宏观货币：在管理台数据页取最近一个交易日的几行，`turnover_rate` 与行情软件的换手率一致，`total_shares × close` 与总市值一致（补出来的历史里 `total_shares`、`float_shares` 与按非 ST 计的 `limit_pct` 均有值，`dividend_per_share`、`is_st` 留空）；`mkt_main_net_inflow` 与东方财富大盘资金流向逐日核对；跨 15 日/16 日边界核对 `cn_money_report_month`、`cn_m1_yoy`、`cn_m2_yoy` 在 16 日准确切换。
 
 ## 常见问题
 
@@ -263,6 +263,6 @@ portfolio: {max_missing: 0.2}
 | 启用或停用日线任务后几分钟了 `collector fetch-plan show` 还是未生效 | 计划在等下发确认（云函数操作慢、失败），或数据集在等旧份过窗口 | 看 `collector status` 的等待原因与失败原因 |
 | 申万行业全部失败，日志里有证书校验错误 | 申万网站换了证书链，内嵌的中间证书不再适用 | 需要更新程序里内嵌的证书，向用户说明后停下，不要关闭校验 |
 | 某只股票 `sw_l1` 一直为空 | 申万文件里没有它的记录（新股等） | 正常；策略里按缺数处理 |
-| 补出来的历史里 `total_shares` 等股本列全是空的 | 股本来源只有当日值，没有历史 | 正常；市值、估值因子从开通日起才有值 |
+| 补出来的历史里 `dividend_per_share`、`is_st` 为空 | 东方财富选股器只有当日值，补历史分支只从新浪补总股本与流通股本 | 正常；历史 `total_shares`、`float_shares` 与 `limit_pct`（按非 ST）均有值 |
 | 筹码因子最近一段才有值 | 默认回看 210 个交易日，源数据的历史不够 | 把日线和换手率的历史补够（第 3 节），再 `factor recalc submit` |
 | 15:00 那一根策略结果到第二天早上才出 | 日线次日 08:00 才采集 | 设计如此 |

@@ -1,8 +1,9 @@
-// Package eastmoneyselect 从东方财富的选股器接口取 A 股的股本、每股股利和是否 ST，作为日线的附加字段。
+// Package eastmoneyselect 提供 A 股的股本、每股股利、是否 ST 和涨跌幅限制比例，作为日线的附加字段。
 //
-// 接口只有当前这一天的值，没有历史。接口里的价格、市值、市盈率、股息率都按盘中实时价计算，而标注的交易日
-// （MAX_TRADE_DATE）在盘中还是上一个交易日，所以这里只取和价格无关的量：股本、每股股利（股息率 × 最新价，
-// 两个值来自同一条响应，价格的影响相互抵消）、名称里的 ST 标记。市值和估值由因子用收盘价计算。
+// 实时批次（FieldRequest.Realtime=true）向东方财富选股器取当日值（价格、市值、市盈率、股息率按盘中实时价计算，
+// 这里只取和价格无关的股本、每股股利与 ST 标记）；其余批次（首次接入补历史、补采、强制重拉）改向新浪股本变动历史页
+// 取总股本（TotalStock）与流通股本（LiuTongA），每股股利与是否 ST 补历史时留空。
+// 涨跌幅限制比例（limit_pct）按板块与当日是否 ST 对区间内每个交易日算出值，不依赖当日值接口有没有返回。
 package eastmoneyselect
 
 import (
@@ -18,6 +19,7 @@ import (
 
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
 	commonsrc "github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn"
+	"github.com/mooyang-code/moox/packages/stockquote"
 )
 
 const (
@@ -25,31 +27,57 @@ const (
 	FieldFloatShares      = "float_shares"
 	FieldDividendPerShare = "dividend_per_share"
 	FieldIsST             = "is_st"
+	FieldLimitPct         = "limit_pct"
 )
 
 type Config struct {
-	BaseURL    string
-	HTTPClient *http.Client
-	RateLimit  marketdata.RateLimitPolicy
+	BaseURL     string
+	SinaBaseURL string
+	HTTPClient  *http.Client
+	RateLimit   marketdata.RateLimitPolicy
 }
 
 type Provider struct {
-	baseURL string
-	http    *commonsrc.FieldHTTP
+	baseURL     string
+	sinaBaseURL string
+	http        *commonsrc.FieldHTTP
+	sinaHTTP    *commonsrc.FieldHTTP
 }
 
 func New(cfg Config) *Provider {
 	if cfg.BaseURL == "" {
 		cfg.BaseURL = "https://data.eastmoney.com"
 	}
+	if cfg.SinaBaseURL == "" {
+		cfg.SinaBaseURL = defaultSinaBaseURL
+	}
 	// 2026-11-12 国内实测：单次 0.24 秒；八个函数共用一个出口、并发 64 时最慢 6.5 秒，所以单次超时取 10 秒。
 	fallback := marketdata.RateLimitPolicy{RequestsPerSecond: 50, Burst: 20, MaxConcurrent: 16, Cooldown: time.Second, RequestTimeout: 10 * time.Second}
 	client := commonsrc.NewFieldHTTP(cfg.HTTPClient, cfg.RateLimit, fallback, 1<<20).WithHeaders(commonsrc.EastMoneyHeaders())
-	return &Provider{baseURL: strings.TrimRight(cfg.BaseURL, "/"), http: client}
+	sinaHeaders := map[string]string{
+		"User-Agent": stockquote.BrowserUserAgent,
+		"Referer":    "https://vip.stock.finance.sina.com.cn/",
+		"Accept":     "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+	}
+	sinaHTTP := commonsrc.NewFieldHTTP(cfg.HTTPClient, cfg.RateLimit, fallback, 4<<20).WithHeaders(sinaHeaders)
+	return &Provider{
+		baseURL:     strings.TrimRight(cfg.BaseURL, "/"),
+		sinaBaseURL: strings.TrimRight(cfg.SinaBaseURL, "/"),
+		http:        client,
+		sinaHTTP:    sinaHTTP,
+	}
 }
 
 func (p *Provider) Descriptor() marketdata.ProviderDescriptor {
-	return marketdata.ProviderDescriptor{ID: "eastmoney_select", SourceID: "select_http", DisplayName: "东方财富选股器", Hosts: []string{"data.eastmoney.com"}, ProtocolVariant: "http", Transport: "https", Port: 443}
+	return marketdata.ProviderDescriptor{
+		ID:              "eastmoney_select",
+		SourceID:        "select_http",
+		DisplayName:     "东方财富选股器",
+		Hosts:           []string{"data.eastmoney.com", "vip.stock.finance.sina.com.cn"},
+		ProtocolVariant: "http",
+		Transport:       "https",
+		Port:            443,
+	}
 }
 
 func (p *Provider) FieldSpecs() []marketdata.FieldSpec {
@@ -59,6 +87,7 @@ func (p *Provider) FieldSpecs() []marketdata.FieldSpec {
 		{ID: FieldFloatShares, Name: "流通股本", Group: marketdata.GroupTrading, Type: marketdata.FieldTypeDouble, Fill: "prev", Frequencies: daily},
 		{ID: FieldDividendPerShare, Name: "每股股利", Group: marketdata.GroupTrading, Type: marketdata.FieldTypeDouble, Fill: "prev", Frequencies: daily},
 		{ID: FieldIsST, Name: "是否 ST", Group: marketdata.GroupTrading, Type: marketdata.FieldTypeInt, Fill: "prev", Frequencies: daily},
+		{ID: FieldLimitPct, Name: "涨跌幅限制比例", Group: marketdata.GroupTrading, Type: marketdata.FieldTypeDouble, Fill: "prev", Frequencies: daily},
 	}
 }
 
@@ -85,15 +114,100 @@ func (n *number) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
-// FetchFields 取这只股票当前的一条记录，按接口标注的交易日与请求区间 [Start, End) 的关系处理：
-// 落在区间内，写到那一个交易日上；晚于区间（补历史、隔天补采），没有值；早于区间起点，接口还没更新到这一天，返回错误：
-// 这次不写出一行空值。实时采集没有当天的重试，下一次是隔天的自动补采，那时接口多半已经是下一个交易日，这一天的股本补不回来。
-// 返回的记录不是请求的这只股票时按协议错误处理（接口不认筛选条件时会返回别的股票）。
+// limitPctFor 按板块与当日是否 ST 返回 A 股常规涨跌幅限制比例：
+// 北交所 0.3，创业板与科创板 0.2（ST 仍为 0.2），沪深主板正常 0.1、ST 为 0.05。
+func limitPctFor(board string, isST bool) float64 {
+	switch board {
+	case stockquote.AShareBoardBSE:
+		return 0.3
+	case stockquote.AShareBoardChiNext, stockquote.AShareBoardSTAR:
+		return 0.2
+	default:
+		if isST {
+			return 0.05
+		}
+		return 0.1
+	}
+}
+
+func wantsField(fields []string, id string) bool {
+	if len(fields) == 0 {
+		return true
+	}
+	for _, field := range fields {
+		if strings.EqualFold(strings.TrimSpace(field), id) {
+			return true
+		}
+	}
+	return false
+}
+
+// FetchFields 按 FieldRequest.Realtime 分两条路：
+//   - 实时批次（Realtime=true）：向东方财富选股器取当日值（股本、每股股利、是否 ST），并结合是否 ST 填 limit_pct；
+//   - 其余批次（补历史、补采、强制重拉）：向新浪股本变动历史页取总股本（TotalStock）与流通股本（LiuTongA），
+//     区间内每个交易日取变动日期不晚于它的最近一条；每股股利与是否 ST 留空；limit_pct 按非 ST 对每天算出值。
+//
+// 无论哪条路，区间内每个交易日都算出 limit_pct，不依赖当日值接口有没有返回（含北交所 0.3）。
 func (p *Provider) FetchFields(ctx context.Context, req marketdata.FieldRequest) (map[time.Time]map[string]marketdata.FieldValue, error) {
-	symbol, ok := commonsrc.FieldSymbol(req.SubjectID)
-	if !ok || !req.End.After(req.Start) {
+	if !req.End.After(req.Start) {
 		return nil, nil
 	}
+	board, err := stockquote.AShareBoardOf(req.SubjectID)
+	if err != nil {
+		return nil, nil
+	}
+	days := commonsrc.DayKeys(req.Start, req.End)
+	if len(days) == 0 {
+		return nil, nil
+	}
+	wantTotal := wantsField(req.Fields, FieldTotalShares)
+	wantFloat := wantsField(req.Fields, FieldFloatShares)
+	wantDiv := wantsField(req.Fields, FieldDividendPerShare)
+	wantST := wantsField(req.Fields, FieldIsST)
+	wantLimit := wantsField(req.Fields, FieldLimitPct)
+
+	result := make(map[time.Time]map[string]marketdata.FieldValue, len(days))
+	setValue := func(day time.Time, id string, value marketdata.FieldValue) {
+		row := result[day]
+		if row == nil {
+			row = make(map[string]marketdata.FieldValue)
+			result[day] = row
+		}
+		row[id] = value
+	}
+	fillDefaultLimit := func() {
+		if !wantLimit {
+			return
+		}
+		pct := marketdata.DoubleField(limitPctFor(board, false))
+		for _, day := range days {
+			setValue(day, FieldLimitPct, pct)
+		}
+	}
+
+	// 北交所不支持东财选股器与新浪股本历史页，不发请求；但 limit_pct 仍按板块给出 0.3。
+	symbol, ok := commonsrc.FieldSymbol(req.SubjectID)
+	if !ok {
+		fillDefaultLimit()
+		if len(result) == 0 {
+			return nil, nil
+		}
+		return result, nil
+	}
+
+	if !req.Realtime {
+		return p.fetchHistorical(ctx, symbol[2:], board, days, wantTotal, wantFloat, wantLimit)
+	}
+
+	needEastMoney := wantTotal || wantFloat || wantDiv || wantST || (wantLimit && (board == stockquote.AShareBoardSHMain || board == stockquote.AShareBoardSZMain))
+	if !needEastMoney {
+		fillDefaultLimit()
+		if len(result) == 0 {
+			return nil, nil
+		}
+		return result, nil
+	}
+
 	query := url.Values{
 		"sty":    {"SECURITY_CODE,SECURITY_NAME_ABBR,NEW_PRICE,TOTAL_SHARES,FREE_SHARES,ZXGXL,MAX_TRADE_DATE"},
 		"filter": {`(SECURITY_CODE="` + symbol[2:] + `")`},
@@ -112,7 +226,11 @@ func (p *Provider) FetchFields(ctx context.Context, req marketdata.FieldRequest)
 		return nil, fmt.Errorf("%w: 解析 %s 股本：%v", marketdata.ErrProtocol, req.SubjectID, err)
 	}
 	if item == nil {
-		return nil, nil
+		fillDefaultLimit()
+		if len(result) == 0 {
+			return nil, nil
+		}
+		return result, nil
 	}
 	if strings.TrimSpace(item.Code) != symbol[2:] {
 		return nil, fmt.Errorf("%w: 查 %s 返回的是 %q 的记录", marketdata.ErrProtocol, req.SubjectID, item.Code)
@@ -122,33 +240,88 @@ func (p *Provider) FetchFields(ctx context.Context, req marketdata.FieldRequest)
 		return nil, fmt.Errorf("%w: %s 的交易日期 %q 无效", marketdata.ErrProtocol, req.SubjectID, item.TradeDate)
 	}
 	if day.Before(req.Start.UTC().Truncate(24 * time.Hour)) {
-		// 普通错误，不用 ErrNoClosedBar：补采把那个错误当成“行情源确认没有这根 K 线”，会把这一天整行记成已确认缺失、不再补。
+		// 普通错误，不用 ErrNoClosedBar：避免上游当作“行情源确认没有这根 K 线”记成已确认缺失。
 		return nil, fmt.Errorf("选股器的数据还停在 %s，没有更新到 %s", day.Format("2006-01-02"), req.Start.UTC().Format("2006-01-02"))
 	}
+	fillDefaultLimit()
 	if !day.Before(req.End) {
-		return nil, nil
+		if len(result) == 0 {
+			return nil, nil
+		}
+		return result, nil
 	}
-	values := map[string]marketdata.FieldValue{}
-	if item.TotalShares.ok && item.TotalShares.value > 0 {
-		values[FieldTotalShares] = marketdata.DoubleField(item.TotalShares.value)
+	if wantTotal && item.TotalShares.ok && item.TotalShares.value > 0 {
+		setValue(day, FieldTotalShares, marketdata.DoubleField(item.TotalShares.value))
 	}
-	if item.FloatShares.ok && item.FloatShares.value > 0 {
-		values[FieldFloatShares] = marketdata.DoubleField(item.FloatShares.value)
+	if wantFloat && item.FloatShares.ok && item.FloatShares.value > 0 {
+		setValue(day, FieldFloatShares, marketdata.DoubleField(item.FloatShares.value))
 	}
-	if item.Yield.ok && item.Yield.value >= 0 && item.Price.ok && item.Price.value > 0 {
-		values[FieldDividendPerShare] = marketdata.DoubleField(item.Yield.value / 100 * item.Price.value)
+	if wantDiv && item.Yield.ok && item.Yield.value >= 0 && item.Price.ok && item.Price.value > 0 {
+		setValue(day, FieldDividendPerShare, marketdata.DoubleField(item.Yield.value/100*item.Price.value))
 	}
 	if name := strings.TrimSpace(item.Name); name != "" {
-		st := int64(0)
-		if strings.Contains(strings.ToUpper(name), "ST") {
-			st = 1
+		isST := strings.Contains(strings.ToUpper(name), "ST")
+		if wantST {
+			st := int64(0)
+			if isST {
+				st = 1
+			}
+			setValue(day, FieldIsST, marketdata.IntField(st))
 		}
-		values[FieldIsST] = marketdata.IntField(st)
+		if wantLimit && isST {
+			setValue(day, FieldLimitPct, marketdata.DoubleField(limitPctFor(board, true)))
+		}
 	}
-	if len(values) == 0 {
+	if len(result) == 0 {
 		return nil, nil
 	}
-	return map[time.Time]map[string]marketdata.FieldValue{day: values}, nil
+	return result, nil
+}
+
+func (p *Provider) fetchHistorical(ctx context.Context, code, board string, days []time.Time, wantTotal, wantFloat, wantLimit bool) (map[time.Time]map[string]marketdata.FieldValue, error) {
+	var (
+		totalChanges []shareChange
+		floatChanges []shareChange
+		err          error
+	)
+	if wantTotal {
+		totalChanges, err = p.fetchSinaShareHistory(ctx, code, sinaStockTypeTotal)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if wantFloat {
+		floatChanges, err = p.fetchSinaShareHistory(ctx, code, sinaStockTypeFloat)
+		if err != nil {
+			return nil, err
+		}
+	}
+	result := make(map[time.Time]map[string]marketdata.FieldValue, len(days))
+	defaultLimit := marketdata.DoubleField(limitPctFor(board, false))
+	for _, day := range days {
+		date := commonsrc.DateInt(day)
+		row := make(map[string]marketdata.FieldValue, 3)
+		if wantTotal {
+			if val, ok := shareOn(totalChanges, date); ok {
+				row[FieldTotalShares] = marketdata.DoubleField(val)
+			}
+		}
+		if wantFloat {
+			if val, ok := shareOn(floatChanges, date); ok {
+				row[FieldFloatShares] = marketdata.DoubleField(val)
+			}
+		}
+		if wantLimit {
+			row[FieldLimitPct] = defaultLimit
+		}
+		if len(row) > 0 {
+			result[day] = row
+		}
+	}
+	if len(result) == 0 {
+		return nil, nil
+	}
+	return result, nil
 }
 
 // parseRecord 解析选股器响应里的第一条记录；查不到这只股票（data 为空）返回 nil。success 不为 true 是结构性错误。
