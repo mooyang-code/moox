@@ -36,6 +36,8 @@ type usRefetchCase struct {
 	bars int
 	// closeBar 是收盘那一根的开始时刻（UTC，Storage 里的行键），lastMinute 是它最后一根 1M 的 tradeTime（纽约时间）。
 	closeBar, lastMinute string
+	// requestEnd 是发给 CNBC 的区间终点：接口不含终点，写收市时刻才包含最后一根 1M。
+	requestEnd string
 	// closeAt 是收市时刻（UTC）；重取那一轮在它之后 20 分钟。
 	closeAt time.Time
 }
@@ -44,18 +46,18 @@ func usRefetchCases() []usRefetchCase {
 	return []usRefetchCase{
 		{
 			name: "冬令时周三", days: []usDay{{"2026-11-10", "16:00"}, {"2026-11-11", "16:00"}, {"2026-11-12", "16:00"}},
-			day: "2026-11-11", bars: 78, closeBar: "2026-11-11T20:55:00Z", lastMinute: "20261111155900",
+			day: "2026-11-11", bars: 78, closeBar: "2026-11-11T20:55:00Z", lastMinute: "20261111155900", requestEnd: "20261111160000",
 			closeAt: time.Date(2026, 11, 11, 21, 0, 0, 0, time.UTC),
 		},
 		{
 			name: "夏令时周四", days: []usDay{{"2026-10-28", "16:00"}, {"2026-10-29", "16:00"}, {"2026-10-30", "16:00"}},
-			day: "2026-10-29", bars: 78, closeBar: "2026-10-29T19:55:00Z", lastMinute: "20261029155900",
+			day: "2026-10-29", bars: 78, closeBar: "2026-10-29T19:55:00Z", lastMinute: "20261029155900", requestEnd: "20261029160000",
 			closeAt: time.Date(2026, 10, 29, 20, 0, 0, 0, time.UTC),
 		},
 		{
 			// 感恩节次日 13:00 收市：42 根，末根是 12:55；前一天（11-26）全天休市，后一个交易日是周一。
 			name: "半日市", days: []usDay{{"2026-11-25", "16:00"}, {"2026-11-27", "13:00"}, {"2026-11-30", "16:00"}},
-			day: "2026-11-27", bars: 42, closeBar: "2026-11-27T17:55:00Z", lastMinute: "20261127125900",
+			day: "2026-11-27", bars: 42, closeBar: "2026-11-27T17:55:00Z", lastMinute: "20261127125900", requestEnd: "20261127130000",
 			closeAt: time.Date(2026, 11, 27, 18, 0, 0, 0, time.UTC),
 		},
 	}
@@ -211,8 +213,8 @@ func TestStockUSRefetchAfterCloseOverwritesTheCloseBar(t *testing.T) {
 			require.Equal(t, store.BackfillSucceeded, status.Job.Status, "%+v", status.Failed)
 			require.Equal(t, 1, h.invoker.calls-callsBefore, "每只标的整天 1 次函数调用")
 			require.Equal(t, 1, len(h.server.requested())-requestsBefore, "整天 1 次请求")
-			// 重取范围是纽约当天零点到次日零点，分块收窄到当天的交易时段（09:30 到收盘那根结束）；接口两端都含，终点写收盘那根的最后一分钟。
-			require.Equal(t, usBarsPrefix+"AAPL/1M/"+tc.day[:4]+tc.day[5:7]+tc.day[8:]+"093000/"+tc.lastMinute+"/unadjusted/EST5EDT.json", h.lastPath(), "发给 CNBC 的区间")
+			// 重取范围是纽约当天零点到次日零点，分块收窄到当天的交易时段（09:30 到收盘那根结束）；接口含开始、不含结束，终点写收市时刻。
+			require.Equal(t, usBarsPrefix+"AAPL/1M/"+tc.day[:4]+tc.day[5:7]+tc.day[8:]+"093000/"+tc.requestEnd+"/unadjusted/EST5EDT.json", h.lastPath(), "发给 CNBC 的区间")
 
 			// 第 3 步：只有收盘那根的行情值变了；前后交易日与盘前盘后的 1M 没有写进来。
 			after := h.storage.snapshot()
