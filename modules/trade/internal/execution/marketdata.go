@@ -63,3 +63,30 @@ func FundingRatesOf(adapter any) FundingRateSource {
 	}
 	return adapter.(FundingRateSource)
 }
+
+// CorporateActionSnapshot 是行情快照里用于模拟盘除权除息检查的昨收价（除权参考价）、原始快照时间与停牌/退市状态。
+type CorporateActionSnapshot struct {
+	PrevClose shared.Decimal
+	QuoteTime time.Time
+	Halted    bool
+}
+
+// PrevDailyClose 是上海日期严格早于当日的最后一根不复权日线收盘价及其交易日期（YYYY-MM-DD）。
+type PrevDailyClose struct {
+	TradeDate string
+	Price     shared.Decimal
+}
+
+// CorporateActionSource 是支持模拟盘除权除息检查的公共行情能力（仅 A 股实现）。
+type CorporateActionSource interface {
+	GetCorporateActionSnapshot(ctx context.Context, key exchange.SymbolKey) (CorporateActionSnapshot, error)
+	GetPrevTradingDayClose(ctx context.Context, instrumentID string, todayDate string) (PrevDailyClose, error)
+}
+
+// CorporateActionsOf 返回适配器真实具备的除权除息行情来源：未实现或 CapabilityProbe 报告不支持时返回 nil。
+func CorporateActionsOf(adapter any) CorporateActionSource {
+	if !Supports(adapter, CapabilityCorporateAction) {
+		return nil
+	}
+	return adapter.(CorporateActionSource)
+}

@@ -24,10 +24,13 @@ var (
 // stockList 读完整的 A 股标的列表（东方财富）。
 type stockList func(context.Context) ([]stockquote.Stock, error)
 
-// NewMarket 用腾讯快照和东方财富列表构造 A 股公共行情；client 为空时用各自的默认超时。
+// NewMarket 用腾讯快照、新浪不复权日线和东方财富列表构造 A 股公共行情；client 为空时用各自的默认超时。
 func NewMarket(client *http.Client, seed stockfeed.Seed) *stockfeed.Market {
 	tencent := stockquote.TencentClient{HTTPClient: client}
-	return newMarket(tencent.Snapshot, func(ctx context.Context) ([]stockquote.Stock, error) { return stockquote.ListAllStocks(ctx, client) }, seed)
+	sinaDaily := stockquote.SinaDailyClient{HTTPClient: client}
+	market := newMarket(tencent.Snapshot, func(ctx context.Context) ([]stockquote.Stock, error) { return stockquote.ListAllStocks(ctx, client) }, seed)
+	market.PrevDailyClose = sinaDaily.PrevTradingDayClose
+	return market
 }
 
 func newMarket(quotes stockfeed.QuoteSource, list stockList, seed stockfeed.Seed) *stockfeed.Market {
