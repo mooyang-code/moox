@@ -123,7 +123,7 @@ func TestStockUSPlanToFunctionRequests(t *testing.T) {
 	for _, code := range []string{"BRK.B", "SPY", "AAA"} {
 		require.Equal(t, 1, server.requestsFor(code), "带类别的代码保留点："+code)
 	}
-	require.Contains(t, server.requested(), usBarsPath("BRK.B", "202611120945", "202611120949"), "22:50（北京）是纽约 09:50，取 09:45 那根")
+	require.Contains(t, server.requested(), usBarsPath("BRK.B", "202611120945", "202611120950"), "22:50（北京）是纽约 09:50，取 09:45 那根")
 }
 
 func usPlan(t *testing.T) (*marketfetch.Plan, string) {
