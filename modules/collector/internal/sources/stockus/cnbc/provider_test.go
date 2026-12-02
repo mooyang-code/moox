@@ -27,7 +27,7 @@ type fakeBar struct {
 	TradeTime string `json:"tradeTime"`
 }
 
-// fakeServer 按请求的开始、结束（纽约时间，两端都含）从给定的 1M 里截取返回，并记下每次请求的路径与 User-Agent。
+// fakeServer 按请求的开始、结束（纽约时间，含开始、不含结束，与 CNBC 一致）从给定的 1M 里截取返回，并记下每次请求的路径与 User-Agent。
 type fakeServer struct {
 	mu       sync.Mutex
 	bars     []fakeBar
@@ -56,7 +56,7 @@ func (f *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	from, to := parts[2], parts[3]
 	var picked []fakeBar
 	for _, bar := range f.bars {
-		if bar.TradeTime >= from && bar.TradeTime <= to {
+		if bar.TradeTime >= from && bar.TradeTime < to {
 			picked = append(picked, bar)
 		}
 	}
@@ -123,7 +123,7 @@ func TestFetchKlinesWholeDayWinter(t *testing.T) {
 		require.Equal(t, row.BarStart, row.ProviderTimestamp)
 	}
 	require.Equal(t, 1, server.requests)
-	require.Equal(t, barsPath+"/AAPL/1M/20261123000000/20261123205900/unadjusted/EST5EDT.json", server.paths[0], "纽约时间；终点不超过 now，接口终点含当分钟所以写终点前一分钟")
+	require.Equal(t, barsPath+"/AAPL/1M/20261123000000/20261123210000/unadjusted/EST5EDT.json", server.paths[0], "纽约时间；终点不超过 now，接口不含终点所以直接写终点")
 	require.True(t, strings.HasPrefix(server.agents[0], "Mozilla/5.0"), "必须带浏览器 User-Agent")
 }
 
@@ -147,7 +147,9 @@ func TestFetchKlinesRealtimeTarget(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	require.Equal(t, target, rows[0].BarStart)
-	require.Equal(t, barsPath+"/AAPL/1M/20261123100000/20261123100400/unadjusted/EST5EDT.json", server.paths[0])
+	// 收盘取最后一分钟 10:04 的收盘：CNBC 不含区间终点，终点写成 10:04 会丢掉这一分钟（2026-12-02 线上每根都少了最后 1 分钟）。
+	require.Equal(t, 348.5593, rows[0].Close)
+	require.Equal(t, barsPath+"/AAPL/1M/20261123100000/20261123100500/unadjusted/EST5EDT.json", server.paths[0])
 
 	early := newTestProvider(t, server, target.Add(4*time.Minute))
 	_, err = early.FetchKlines(context.Background(), request(target, target.Add(5*time.Minute)))
@@ -207,7 +209,7 @@ func TestFetchKlinesLatestAndWindows(t *testing.T) {
 	server.paths = nil
 	_, err = late.FetchKlines(context.Background(), request(utc(t, "2026-11-23T05:00:00Z"), utc(t, "2026-11-24T05:00:00Z")))
 	require.NoError(t, err)
-	require.Equal(t, barsPath+"/AAPL/1M/20261123000000/20261123161800/unadjusted/EST5EDT.json", server.paths[0])
+	require.Equal(t, barsPath+"/AAPL/1M/20261123000000/20261123161900/unadjusted/EST5EDT.json", server.paths[0])
 
 	// 历史补齐的合并分块（约 20 个自然日）一次请求取完：限速配置的超时管整次取数，分窗多一段就多一个来回。
 	server.paths = nil
@@ -216,7 +218,7 @@ func TestFetchKlinesLatestAndWindows(t *testing.T) {
 	rows, err = provider.FetchKlines(context.Background(), block)
 	require.NoError(t, err)
 	require.Len(t, rows, 78)
-	require.Equal(t, []string{barsPath + "/AAPL/1M/20261104000000/20261123205900/unadjusted/EST5EDT.json"}, server.paths, "20 天一次请求，终点不超过 now")
+	require.Equal(t, []string{barsPath + "/AAPL/1M/20261104000000/20261123210000/unadjusted/EST5EDT.json"}, server.paths, "20 天一次请求，终点不超过 now")
 
 	// 超过 31 天才分段。
 	server.paths = nil
@@ -224,8 +226,8 @@ func TestFetchKlinesLatestAndWindows(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, rows, 78)
 	require.Equal(t, []string{
-		barsPath + "/AAPL/1M/20261015000000/20261114225900/unadjusted/EST5EDT.json",
-		barsPath + "/AAPL/1M/20261114230000/20261123205900/unadjusted/EST5EDT.json",
+		barsPath + "/AAPL/1M/20261015000000/20261114230000/unadjusted/EST5EDT.json",
+		barsPath + "/AAPL/1M/20261114230000/20261123210000/unadjusted/EST5EDT.json",
 	}, server.paths)
 }
 
@@ -267,7 +269,7 @@ func TestFetchKlinesDottedSymbol(t *testing.T) {
 	rows, err := provider.FetchKlines(context.Background(), req)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
-	require.Equal(t, barsPath+"/BRK.B/1M/20261123100000/20261123100400/unadjusted/EST5EDT.json", server.paths[0])
+	require.Equal(t, barsPath+"/BRK.B/1M/20261123100000/20261123100500/unadjusted/EST5EDT.json", server.paths[0])
 }
 
 func TestParseMinutesRejectsBadPayload(t *testing.T) {

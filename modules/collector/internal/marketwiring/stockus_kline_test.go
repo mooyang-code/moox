@@ -23,7 +23,7 @@ import (
 )
 
 // 美股股票的 K 线按路由装配：候选链只有 CNBC，source_id、限速来自路由与数据源配置文件，结算延迟 5 秒。
-// 假的 CNBC 服务按请求路径里的开始、结束（纽约时间，两端都含）截取 1M 返回：内容是 2026-11-23（冬令时）、2026-10-20（夏令时）
+// 假的 CNBC 服务按请求路径里的开始、结束（纽约时间，含开始、不含结束，与 CNBC 一致）截取 1M 返回：内容是 2026-11-23（冬令时）、2026-10-20（夏令时）
 // AAPL 整天的实测返回（截进 sources/stockus/cnbc/testdata），或按交易日合成的 1M；其余都是真实装配：行情源目录、标的规则、路由文件、流水线。
 
 const usDataset = "dataset_stockus_equity_kline_5m"
@@ -48,7 +48,7 @@ func nyTime(value string) time.Time {
 	return parsed.UTC()
 }
 
-// usBarsPath 是取 code 在纽约时间 [from, to]（两端都含，"yyyyMMddHHmm"）内 1M 的请求路径。
+// usBarsPath 是取 code 在纽约时间 [from, to)（含开始、不含结束，"yyyyMMddHHmm"）内 1M 的请求路径。
 func usBarsPath(code, from, to string) string {
 	return usBarsPrefix + code + "/1M/" + from + "00/" + to + "00/unadjusted/EST5EDT.json"
 }
@@ -100,7 +100,7 @@ func usSessionMinutes(days ...usDay) []usMinute {
 	return minutes
 }
 
-// usCNBCServer 是假的 CNBC 1M 接口：按请求路径里的代码取 minutes 给出的 1M，再按开始、结束（纽约时间，两端都含）截取返回，
+// usCNBCServer 是假的 CNBC 1M 接口：按请求路径里的代码取 minutes 给出的 1M，再按开始、结束（纽约时间，含开始、不含结束）截取返回，
 // 并记下每次请求的路径。minutes 每次请求都调用，可以随时间返回不同的内容。
 type usCNBCServer struct {
 	t       *testing.T
@@ -129,7 +129,7 @@ func (s *usCNBCServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	code, from, to := parts[0], parts[2], parts[3]
 	picked := []usMinute{}
 	for _, minute := range s.minutes(code) {
-		if minute.TradeTime >= from && minute.TradeTime <= to {
+		if minute.TradeTime >= from && minute.TradeTime < to {
 			picked = append(picked, minute)
 		}
 	}
@@ -286,19 +286,19 @@ func TestStockUSScheduledRequestWritesTheTargetBar(t *testing.T) {
 		amount float64
 	}{
 		{
-			name: "冬令时首根", file: "aapl_1m_20261123.json", target: "2026-11-23 09:30", from: "202611230930", to: "202611230934",
+			name: "冬令时首根", file: "aapl_1m_20261123.json", target: "2026-11-23 09:30", from: "202611230930", to: "202611230935",
 			dataTime: "2026-11-23T14:30:00Z", want: [5]float64{347.82, 349.76, 347.01, 347.79, 2147640}, amount: 748029888.33,
 		},
 		{
-			name: "冬令时末根", file: "aapl_1m_20261123.json", target: "2026-11-23 15:55", from: "202611231555", to: "202611231559",
+			name: "冬令时末根", file: "aapl_1m_20261123.json", target: "2026-11-23 15:55", from: "202611231555", to: "202611231600",
 			dataTime: "2026-11-23T20:55:00Z", want: [5]float64{349.66, 349.7, 348.67, 349.1, 2377531}, amount: 830172640.935,
 		},
 		{
-			name: "夏令时首根", file: "aapl_1m_20261020.json", target: "2026-10-20 09:30", from: "202610200930", to: "202610200934",
+			name: "夏令时首根", file: "aapl_1m_20261020.json", target: "2026-10-20 09:30", from: "202610200930", to: "202610200935",
 			dataTime: "2026-10-20T13:30:00Z", want: [5]float64{339.86, 342.66, 338.7, 342.32, 1638703}, amount: 558640276.506725,
 		},
 		{
-			name: "夏令时末根", file: "aapl_1m_20261020.json", target: "2026-10-20 15:55", from: "202610201555", to: "202610201559",
+			name: "夏令时末根", file: "aapl_1m_20261020.json", target: "2026-10-20 15:55", from: "202610201555", to: "202610201600",
 			dataTime: "2026-10-20T19:55:00Z", want: [5]float64{339.49, 339.58, 339.2, 339.47, 816539}, amount: 277126794.29105,
 		},
 	} {
@@ -396,38 +396,38 @@ func TestStockUSBackfillWritesOnlyTheRange(t *testing.T) {
 		{
 			name: "冬令时整天（实测）", minutes: recorded("aapl_1m_20261123.json"), start: "2026-11-23 09:30", end: "2026-11-23 16:00", now: nyTime("2026-11-23 20:00"),
 			count: 78, first: "2026-11-23T14:30:00Z", last: "2026-11-23T20:55:00Z",
-			paths: []string{usBarsPath("AAPL", "202611230930", "202611231559")},
+			paths: []string{usBarsPath("AAPL", "202611230930", "202611231600")},
 		},
 		{
 			name: "夏令时整天（实测），区间是纽约零点到次日零点", minutes: recorded("aapl_1m_20261020.json"), start: "2026-10-20 00:00", end: "2026-10-21 00:00", now: nyTime("2026-10-21 08:00"),
 			count: 78, first: "2026-10-20T13:30:00Z", last: "2026-10-20T19:55:00Z",
-			paths: []string{usBarsPath("AAPL", "202610200000", "202610202359")},
+			paths: []string{usBarsPath("AAPL", "202610200000", "202610210000")},
 		},
 		{
 			name: "盘中一段（实测）", minutes: recorded("aapl_1m_20261123.json"), start: "2026-11-23 10:00", end: "2026-11-23 11:00", now: nyTime("2026-11-23 20:00"),
 			count: 12, first: "2026-11-23T15:00:00Z", last: "2026-11-23T15:55:00Z",
-			paths: []string{usBarsPath("AAPL", "202611231000", "202611231059")},
+			paths: []string{usBarsPath("AAPL", "202611231000", "202611231100")},
 		},
 		{
 			name: "跨周末：周五、周一两个冬令时交易日", minutes: weeks, start: "2026-11-06 09:30", end: "2026-11-09 16:00", now: nyTime("2026-11-10 20:00"),
 			count: 156, first: "2026-11-06T14:30:00Z", last: "2026-11-09T20:55:00Z",
-			paths: []string{usBarsPath("AAPL", "202611060930", "202611091559")},
+			paths: []string{usBarsPath("AAPL", "202611060930", "202611091600")},
 		},
 		{
 			name: "跨周末：周一首根", minutes: weeks, start: "2026-11-09 09:30", end: "2026-11-09 09:35", now: nyTime("2026-11-10 20:00"),
 			count: 1, first: "2026-11-09T14:30:00Z", last: "2026-11-09T14:30:00Z",
-			paths: []string{usBarsPath("AAPL", "202611090930", "202611090934")},
+			paths: []string{usBarsPath("AAPL", "202611090930", "202611090935")},
 		},
 		{
 			name: "跨夏令时结束：10-30（夏令时）与 11-02（冬令时），路径按纽约时间写", minutes: weeks, start: "2026-10-30 09:30", end: "2026-11-02 16:00", now: nyTime("2026-11-10 20:00"),
 			count: 156, first: "2026-10-30T13:30:00Z", last: "2026-11-02T20:55:00Z",
-			paths: []string{usBarsPath("AAPL", "202610300930", "202611021559")},
+			paths: []string{usBarsPath("AAPL", "202610300930", "202611021600")},
 		},
 		{
 			// 历史补齐跨交易日合并的分块：限速配置的超时管整次取数，一块一次请求取完，不分窗多跑来回。
 			name: "合并分块（13 个自然日、跨夏令时结束）一次请求", minutes: weeks, start: "2026-10-29 00:00", end: "2026-11-11 00:00", now: nyTime("2026-11-11 08:00"),
 			count: 9 * 78, first: "2026-10-29T13:30:00Z", last: "2026-11-10T20:55:00Z",
-			paths: []string{usBarsPath("AAPL", "202610290000", "202611102359")},
+			paths: []string{usBarsPath("AAPL", "202610290000", "202611110000")},
 		},
 		{
 			name: "超过 31 天分几次请求，段与段之间不重复", minutes: weeks, start: "2026-10-01 00:00", end: "2026-11-11 00:00", now: nyTime("2026-11-11 08:00"),
@@ -435,8 +435,8 @@ func TestStockUSBackfillWritesOnlyTheRange(t *testing.T) {
 			// 每段 31 天，按绝对时长切：10-01 零点（夏令时）加 31 天是 11-01 零点（夏令时在当天 2 点才结束）；
 			// 最后一段到区间终点（11-11 零点，冬令时）前一分钟。
 			paths: []string{
-				usBarsPath("AAPL", "202610010000", "202610312359"),
-				usBarsPath("AAPL", "202611010000", "202611102359"),
+				usBarsPath("AAPL", "202610010000", "202611010000"),
+				usBarsPath("AAPL", "202611010000", "202611110000"),
 			},
 		},
 	} {
@@ -477,7 +477,7 @@ func TestStockUSHalfDayWritesFortyTwoBars(t *testing.T) {
 	payload, err := pipeline.Execute(context.Background(), usBackfillRequest("AAPL.XNAS", nyTime("2026-11-27 00:00"), nyTime("2026-11-28 00:00")))
 	require.NoError(t, err)
 	require.Equal(t, "succeeded", payload.Status, payload.ErrorSummary)
-	require.Equal(t, []string{usBarsPath("AAPL", "202611270000", "202611271309")}, server.requested(), "终点不超过当前时刻")
+	require.Equal(t, []string{usBarsPath("AAPL", "202611270000", "202611271310")}, server.requested(), "终点不超过当前时刻")
 	require.Len(t, storage.rows, 42)
 	require.Equal(t, "2026-11-27T14:30:00Z", storage.rows[0].GetKey().GetTimeSeries().GetDataTime())
 	require.Equal(t, "2026-11-27T17:55:00Z", storage.rows[41].GetKey().GetTimeSeries().GetDataTime(), "12:55 那根是当天最后一根")
@@ -505,7 +505,7 @@ func TestStockUSRequestsUseExchangeAndDottedCode(t *testing.T) {
 			payload, err := pipeline.Execute(context.Background(), usRealtimeRequest(tc.subject, target))
 			require.NoError(t, err)
 			require.Equal(t, "succeeded", payload.Status, payload.ErrorSummary)
-			require.Equal(t, []string{usBarsPath(tc.symbol, "202611120945", "202611120949")}, server.requested())
+			require.Equal(t, []string{usBarsPath(tc.symbol, "202611120945", "202611120950")}, server.requested())
 			require.Len(t, storage.committed, 1)
 			key := storage.committed[0].GetRow().GetKey().GetTimeSeries()
 			require.Equal(t, tc.subject, key.GetSubjectId())
