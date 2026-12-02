@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/factor/internal/domain"
+	"github.com/mooyang-code/moox/modules/factor/internal/periodclock"
 	"github.com/mooyang-code/moox/modules/factor/internal/pipeline"
 	"github.com/mooyang-code/moox/modules/factor/internal/recalcexec"
 	"github.com/stretchr/testify/require"
@@ -407,6 +408,100 @@ func TestRecalcLoopWaitsForTheLifecycleGateToOpen(t *testing.T) {
 	require.False(t, found)
 	require.Empty(t, runner2.plans)
 	require.Equal(t, []string{jobStatusQueued}, reportedStatuses(client2), "被门禁挡住只归还作业，不报失败")
+}
+
+// preloadLoop 建一个带假的补历史、追最新的补算循环：steps 按发生顺序记下这两步与每个分块。
+func preloadLoop(client *jobClientFake, steps *[]string) *recalcLoop {
+	runner := runnerFunc(func(context.Context, pipeline.Plan) (pipeline.Outcome, error) {
+		*steps = append(*steps, "chunk")
+		return pipeline.Outcome{Status: "complete"}, nil
+	})
+	return &recalcLoop{client: client, executor: recalcexec.NewExecutor(runner, recalcexec.WithChunkPeriods(2)),
+		source: &sourceFake{}, poll: time.Millisecond, gateWait: 5 * time.Second, gateRetry: time.Millisecond,
+		history: func(context.Context, domain.EngineTask, []string, int) error {
+			*steps = append(*steps, "history")
+			return nil
+		},
+		catchUp: func(context.Context, domain.EngineTask, []string, time.Time) (int, error) {
+			*steps = append(*steps, "catchup")
+			return 0, nil
+		}}
+}
+
+// 任务预载就绪之前不补历史、不追最新；就绪后各做一次，然后才执行分块。
+func TestRecalcLoopWaitsForPreloadBeforeExtendingHistory(t *testing.T) {
+	client := &jobClientFake{job: testJob("BTC"), found: true}
+	var steps []string
+	loop := preloadLoop(client, &steps)
+	var asked []string
+	loop.preloaded = func(taskID string) bool {
+		asked = append(asked, taskID)
+		require.Empty(t, steps, "就绪之前不补历史、不追最新、不计算")
+		return len(asked) > 3
+	}
+
+	found, err := loop.RunOnce(context.Background())
+
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, []string{"ftask_a", "ftask_a", "ftask_a", "ftask_a"}, asked, "按作业的任务 ID 查预载，就绪后不再查")
+	require.Equal(t, []string{"history", "catchup", "chunk", "chunk", "chunk"}, steps)
+	require.Equal(t, jobStatusSucceeded, client.reports[len(client.reports)-1].status)
+}
+
+// 到期限预载仍未就绪：归还作业，不补历史、不计算、不报失败。
+func TestRecalcLoopGivesTheJobBackWhenPreloadNeverGetsReady(t *testing.T) {
+	client := &jobClientFake{job: testJob("BTC"), found: true}
+	var steps []string
+	loop := preloadLoop(client, &steps)
+	loop.gateWait, loop.gateRetry = 20*time.Millisecond, 2*time.Millisecond
+	loop.preloaded = func(string) bool { return false }
+
+	err := loop.runJob(context.Background(), &client.job, periodclock.Axis{}, new(time.Time))
+	require.ErrorIs(t, err, recalcexec.ErrGated)
+
+	found, err := loop.RunOnce(context.Background())
+
+	require.NoError(t, err)
+	require.False(t, found, "按没有任务处理，等一个轮询间隔再领取")
+	require.Empty(t, steps)
+	require.Equal(t, []string{jobStatusQueued}, reportedStatuses(client))
+}
+
+// 等预载期间模块暂停：立刻放弃并归还作业，不等到期限。
+func TestRecalcLoopStopsWaitingForPreloadWhenTheModulePauses(t *testing.T) {
+	client := &jobClientFake{job: testJob("BTC"), found: true}
+	var steps []string
+	loop := preloadLoop(client, &steps)
+	loop.gateWait = time.Minute
+	var asked int
+	loop.preloaded = func(string) bool { asked++; return false }
+	loop.moduleOpen = func() bool { return asked < 3 }
+
+	started := time.Now()
+	err := loop.runJob(context.Background(), &client.job, periodclock.Axis{}, new(time.Time))
+
+	require.ErrorIs(t, err, recalcexec.ErrGated)
+	require.Less(t, time.Since(started), 5*time.Second, "不等到期限")
+	require.Equal(t, 3, asked)
+	require.Empty(t, steps)
+}
+
+// 等预载用掉的时间算在同一个期限里：之后等放行不再另起一个 gateWait。
+func TestRecalcLoopSharesOneDeadlineBetweenPreloadAndGate(t *testing.T) {
+	client := &jobClientFake{job: testJob("BTC"), found: true}
+	blocked := recalcexec.NewExecutor(&planRecorder{}, recalcexec.WithWriteScope(func(context.Context, string) (func(), bool) { return nil, false }))
+	loop := &recalcLoop{client: client, executor: blocked, source: &sourceFake{}, poll: time.Millisecond,
+		gateWait: time.Second, gateRetry: 5 * time.Millisecond}
+	started := time.Now()
+	loop.preloaded = func(string) bool { return time.Since(started) > 600*time.Millisecond }
+
+	found, err := loop.RunOnce(context.Background())
+
+	require.NoError(t, err)
+	require.False(t, found)
+	require.Less(t, time.Since(started), 1500*time.Millisecond, "合计不超过一个 gateWait：各等各的至少要 1.6 秒")
+	require.Equal(t, []string{jobStatusQueued}, reportedStatuses(client))
 }
 
 // 停止时正在上报的分块因上下文取消而失败：仍按引擎停止处理，归还作业。

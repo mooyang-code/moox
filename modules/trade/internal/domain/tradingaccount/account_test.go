@@ -66,3 +66,25 @@ func TestValidatePaperParamsAndLeverageRules(t *testing.T) {
 		t.Fatalf("合法永续杠杆被拒：%v", err)
 	}
 }
+
+func TestValidateSwapSettlementAsset(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		hasLeverage bool
+		asset       string
+		wantErr     bool
+	}{
+		{"永续加 USDT 通过", true, "USDT", false},
+		{"永续加小写 usdt 通过", true, "usdt", false},
+		{"永续加带空白的 USDT 通过", true, " Usdt ", false},
+		{"永续加 USDC 拒绝", true, "USDC", true},
+		{"永续加空结算资产拒绝", true, "", true},
+		{"只有现货的 USDC 不受限", false, "USDC", false},
+		{"股票的 CNY 不受限", false, "CNY", false},
+	} {
+		err := ValidateSwapSettlementAsset(tc.hasLeverage, tc.asset)
+		if tc.wantErr != errors.Is(err, ErrInvalidAccount) {
+			t.Errorf("%s: err = %v，wantErr = %v", tc.name, err, tc.wantErr)
+		}
+	}
+}

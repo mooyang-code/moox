@@ -39,7 +39,7 @@ func (s *Service) StartReplay(ctx context.Context, req *strategypb.StartReplayRe
 	}
 	source, err := s.replaySource(ctx, scoped, req)
 	if err != nil {
-		return &strategypb.StartReplayRsp{RetInfo: invalid(err)}, nil
+		return &strategypb.StartReplayRsp{RetInfo: lookupError(err)}, nil
 	}
 	// 从实例发起时，没给 factor_tasks 就读实例关联的任务，给了就必须与实例一致；其余来源必须自己给出。
 	requested := req.GetFactorTasks()
@@ -179,7 +179,7 @@ func (s *Service) StartReplay(ctx context.Context, req *strategypb.StartReplayRe
 	}
 	replay := store.Replay{ReplayID: replayID, StrategyID: source.strategyID, InstanceID: source.instanceID, SessionID: source.sessionID, DSLYaml: source.dslYaml, DSLHash: dsl.Hash([]byte(source.dslYaml)), Calendar: resolved.Calendar, Bar: resolved.Bar, SpaceID: scoped, Tasks: replayTasks, Input: inputSource, StartTime: start, EndTime: end, SpotFeeBps: req.GetSpotFeeBps(), SwapFeeBps: req.GetSwapFeeBps(), SlippageBps: req.GetSlippageBps(), FundingColumn: fundingColumn, MembersJSON: membersJSON, Factors: resolved.Factors, CreatedAt: s.nowTime()}
 	if err := s.Store.CreateReplay(ctx, replay); err != nil {
-		return &strategypb.StartReplayRsp{RetInfo: invalid(err)}, nil
+		return &strategypb.StartReplayRsp{RetInfo: writeError(err)}, nil
 	}
 	if s.Replays != nil {
 		s.Replays.Wake()
@@ -233,6 +233,7 @@ type replayInput struct {
 
 // replaySource 按 strategy_id、dsl_yaml、instance_id 三选一确定被回放的 DSL 文本：定义当前的版本、给定文本，
 // 或实例当前会话（停用时为最近一次会话）固化的版本——后者与实例在跑或最后在跑的策略一致。
+// 请求本身的问题标成 badRequestError，读库故障原样返回，由调用方用 lookupError 映射。
 func (s *Service) replaySource(ctx context.Context, scoped string, req *strategypb.StartReplayReq) (replayInput, error) {
 	strategyID := strings.TrimSpace(req.GetStrategyId())
 	instanceID := strings.TrimSpace(req.GetInstanceId())
@@ -244,19 +245,25 @@ func (s *Service) replaySource(ctx context.Context, scoped string, req *strategy
 		}
 	}
 	if given != 1 {
-		return replayInput{}, errors.New("strategy_id、dsl_yaml、instance_id 必须且只能给出其一")
+		return replayInput{}, &badRequestError{errors.New("strategy_id、dsl_yaml、instance_id 必须且只能给出其一")}
 	}
 	switch {
 	case strategyID != "":
 		def, err := s.Store.GetDefinition(ctx, strategyID)
-		if err != nil || def.DeletedAt != nil {
-			return replayInput{}, fmt.Errorf("策略定义 %s 不存在", strategyID)
+		if errors.Is(err, store.ErrNotFound) || (err == nil && def.DeletedAt != nil) {
+			return replayInput{}, &badRequestError{fmt.Errorf("策略定义 %s 不存在", strategyID)}
+		}
+		if err != nil {
+			return replayInput{}, err
 		}
 		return replayInput{dslYaml: def.DSLYaml, strategyID: &def.StrategyID}, nil
 	case instanceID != "":
 		instance, err := s.Store.GetInstance(ctx, instanceID)
-		if err != nil || instance.SpaceID != scoped {
-			return replayInput{}, fmt.Errorf("实例 %s 不存在或不在当前空间", instanceID)
+		if errors.Is(err, store.ErrNotFound) || (err == nil && instance.SpaceID != scoped) {
+			return replayInput{}, &badRequestError{fmt.Errorf("实例 %s 不存在或不在当前空间", instanceID)}
+		}
+		if err != nil {
+			return replayInput{}, err
 		}
 		sessionID := ""
 		if instance.SessionID != nil {
@@ -265,7 +272,7 @@ func (s *Service) replaySource(ctx context.Context, scoped string, req *strategy
 			sessionID = sessions[0].SessionID
 		}
 		if sessionID == "" {
-			return replayInput{}, fmt.Errorf("实例 %s 还没有启用过，没有可回放的会话版本", instanceID)
+			return replayInput{}, &badRequestError{fmt.Errorf("实例 %s 还没有启用过，没有可回放的会话版本", instanceID)}
 		}
 		session, err := s.Store.GetSession(ctx, sessionID)
 		if err != nil {
