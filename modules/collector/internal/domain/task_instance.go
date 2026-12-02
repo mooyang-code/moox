@@ -28,6 +28,7 @@ type WriteTarget struct {
 	TaskID         string     `json:"task_id"`
 	DatasetID      string     `json:"dataset_id"`
 	OutputFields   string     `json:"output_fields_json,omitempty"`
+	NoticeGroups   [][]string `json:"notice_groups,omitempty"`
 	SeriesIndex    uint32     `json:"series_index"`
 	SeriesHash     string     `json:"series_hash"`
 	ExpectedCount  uint32     `json:"expected_count"`

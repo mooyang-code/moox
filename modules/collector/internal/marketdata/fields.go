@@ -39,7 +39,9 @@ const (
 	GroupAdjust      = "复权"
 	GroupDerivatives = "合约指标"
 	GroupMarketFlow  = "市场资金"
+	GroupStockFlow   = "个股资金"
 	GroupMacro       = "宏观经济"
+	GroupNotice      = "公司公告"
 )
 
 // FieldSpec 描述一个附加字段：采集任务可以在输出字段里选它，默认不选。
@@ -87,6 +89,8 @@ type FieldRequest struct {
 	End   time.Time
 	// Realtime 表示来自实时批次：来源可以读进程内缓存，限速时排在补采前面。
 	Realtime bool
+	// NoticeGroups 是公告关键词分组（最多 4 组，按序对应 notice_g1～notice_g4），来自采集任务参数。
+	NoticeGroups [][]string
 }
 
 // FieldSource 是能给 K 线补充附加字段的来源才实现的可选能力。

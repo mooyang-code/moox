@@ -37,6 +37,7 @@ github.com/mooyang-code/moox/modules/collector/internal/sources/binance/client
 github.com/mooyang-code/moox/modules/collector/proto/collectorgen
 github.com/mooyang-code/moox/modules/collector/internal/stream
 github.com/mooyang-code/moox/modules/collector/internal/sources/binance
+github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn/cninfonotice
 github.com/mooyang-code/moox/modules/collector/internal/sources/eastmoneykline
 github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn/eastmoney
 github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn/eastmoneyfundflow
@@ -46,6 +47,7 @@ github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn/eastmone
 github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn/sina
 github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn/sinafinance
 github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn/sinahfq
+github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn/sinamoneyflow
 github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn/swsresearch
 github.com/mooyang-code/moox/modules/collector/internal/tdx
 github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn/tdx

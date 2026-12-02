@@ -45,6 +45,8 @@ type CollectionItem struct {
 	// OutputFields limits the fields persisted for each fetched row. An empty
 	// list writes every normalized field.
 	OutputFields []string `json:"output_fields,omitempty"`
+	// NoticeGroups 是公告关键词分组（最多 4 组），沿与 OutputFields 相同的链路透传到公告附加字段来源。
+	NoticeGroups [][]string `json:"notice_groups,omitempty"`
 }
 
 type ItemResult struct {

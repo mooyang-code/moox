@@ -41,7 +41,7 @@ func TestFundingRateFieldComesFromTheSourceCatalog(t *testing.T) {
 	require.Equal(t, []string{"funding_rate"}, spotPipeline.ExtraFieldIDs, "现货管线没有来源，选了资金费率按配置错误处理")
 }
 
-// A 股股票的附加字段来自七个只提供字段的来源（复权、行业、财务、换手率、股本、大盘资金流、宏观货币），全部只适用于日线；它们的运行参数能从数据源配置文件加载。
+// A 股股票的附加字段来自九个只提供字段的来源（复权、行业、财务、换手率、股本、大盘资金流、宏观货币、个股资金流、公司公告），全部只适用于日线；它们的运行参数能从数据源配置文件加载。
 func TestStockFieldSourcesComeFromTheSourceCatalog(t *testing.T) {
 	sources, err := FieldSources("stockcn", marketdata.InstrumentEquity)
 	require.NoError(t, err)
@@ -52,16 +52,24 @@ func TestStockFieldSourcesComeFromTheSourceCatalog(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, found, "%s 要有数据源配置文件", source.Descriptor().ID)
 	}
-	require.Equal(t, []string{"sina_hfq", "swsresearch", "sina_finance", "eastmoney_turnover", "eastmoney_select", "eastmoney_fund_flow", "eastmoney_macro_money"}, providers)
+	require.Equal(t, []string{
+		"sina_hfq", "swsresearch", "sina_finance", "eastmoney_turnover", "eastmoney_select",
+		"eastmoney_fund_flow", "eastmoney_macro_money", "sina_money_flow", "cninfo_notice",
+	}, providers)
 
 	offers := FieldOffers()
 	specs := offers.Specs("stockcn")
-	require.Len(t, specs, 108)
+	require.Len(t, specs, 118)
+	zeroFill := map[string]bool{
+		"turnover_rate": true,
+		"ff_net":        true, "ff_r0_net": true, "ff_r1_net": true, "ff_r2_net": true, "ff_r3_net": true,
+		"notice_count": true, "notice_g1": true, "notice_g2": true, "notice_g3": true, "notice_g4": true,
+	}
 	for _, spec := range specs {
 		require.Equal(t, []string{"1d"}, spec.Frequencies, spec.ID)
-		// 换手率在停牌日补出的行上是 0，其余字段沿用前值。
+		// 换手率、个股资金流与公告计数在停牌日补出的行上是 0，其余字段沿用前值。
 		want := "prev"
-		if spec.ID == "turnover_rate" {
+		if zeroFill[spec.ID] {
 			want = "zero"
 		}
 		require.Equal(t, want, spec.Fill, spec.ID)
@@ -74,6 +82,8 @@ func TestStockFieldSourcesComeFromTheSourceCatalog(t *testing.T) {
 		"turnover_rate": "eastmoney_turnover", "total_shares": "eastmoney_select", "float_shares": "eastmoney_select", "dividend_per_share": "eastmoney_select", "is_st": "eastmoney_select", "limit_pct": "eastmoney_select",
 		"mkt_main_net_inflow": "eastmoney_fund_flow", "mkt_main_net_inflow_ratio": "eastmoney_fund_flow", "mkt_retail_net_inflow_ratio": "eastmoney_fund_flow",
 		"cn_money_report_month": "eastmoney_macro_money", "cn_m2_yoy": "eastmoney_macro_money", "cn_m1_yoy": "eastmoney_macro_money", "cn_m0_yoy": "eastmoney_macro_money",
+		"ff_net": "sina_money_flow", "ff_r0_net": "sina_money_flow", "ff_r3_net": "sina_money_flow",
+		"notice_count": "cninfo_notice", "notice_g1": "cninfo_notice", "notice_g4": "cninfo_notice",
 	} {
 		offer, ok := offers.Find("stockcn", "equity", id)
 		require.True(t, ok, id)

@@ -862,10 +862,17 @@ func chunkRequest(spaceID, functionName string, plan *marketfetch.Plan, chunk st
 		return marketfetch.Request{}, fmt.Errorf("chunk spans %d bars", bars)
 	}
 	var outputFields string
+	var noticeGroups [][]string
 	for _, dataset := range plan.Datasets {
-		if marketfetch.PlanDatasetKeyOf(dataset) == DatasetKey(chunk.DatasetID, chunk.Frequency) && len(dataset.OutputFields) > 0 {
+		if marketfetch.PlanDatasetKeyOf(dataset) != DatasetKey(chunk.DatasetID, chunk.Frequency) {
+			continue
+		}
+		if len(dataset.OutputFields) > 0 {
 			raw, _ := json.Marshal(dataset.OutputFields)
 			outputFields = string(raw)
+		}
+		if len(dataset.NoticeGroups) > 0 {
+			noticeGroups = domain.CloneNoticeGroups(dataset.NoticeGroups)
 		}
 	}
 	instanceID := "backfill|" + chunk.Frequency + "|" + chunk.SubjectID
@@ -882,10 +889,11 @@ func chunkRequest(spaceID, functionName string, plan *marketfetch.Plan, chunk st
 		StartTime: chunk.From.UTC().Format(time.RFC3339), EndTime: chunk.To.UTC().Format(time.RFC3339), BarLimit: bars,
 		Provider: provider, SourceID: sourceID, MarketID: plan.Market.MarketID, InstrumentType: plan.Market.InstrumentType,
 		MarketType: plan.Market.MarketType, DataType: "kline", DatasetID: chunk.DatasetID, Frequency: chunk.Frequency,
+		NoticeGroups: domain.CloneNoticeGroups(noticeGroups),
 	}
 	target := domain.WriteTarget{
 		ID: chunk.DatasetID + "|" + chunk.Frequency + "|" + chunk.SubjectID, SpaceID: spaceID, InstanceID: instanceID, TaskID: chunk.DatasetID,
-		DatasetID: chunk.DatasetID, OutputFields: outputFields, Frequency: chunk.Frequency,
+		DatasetID: chunk.DatasetID, OutputFields: outputFields, NoticeGroups: domain.CloneNoticeGroups(noticeGroups), Frequency: chunk.Frequency,
 	}
 	return marketfetch.Request{
 		BatchID: chunk.ChunkID, BatchKind: domain.BatchKindBackfill, SpaceID: spaceID, MarketID: plan.Market.MarketID, InstrumentType: plan.Market.InstrumentType,

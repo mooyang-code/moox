@@ -126,9 +126,18 @@ func (r *GroupBuilder) groups(ctx context.Context, spaceID string) ([]TaskGroup,
 // 切换采集方式只改任务，不能因为元数据读不到就按旧方式生成计划、把交接推迟。
 func (r *GroupBuilder) cachedGroups(task domain.CollectionTask) []TaskGroup {
 	previous := r.lastGroups[task.TaskID]
+	var noticeGroups [][]string
+	hasParsedParams := false
+	if parsed, err := domain.ParseCollectParams(task.CollectParams, task.DataType); err == nil {
+		noticeGroups = domain.CloneNoticeGroups(parsed.NoticeGroups)
+		hasParsedParams = true
+	}
 	groups := make([]TaskGroup, len(previous))
 	for i, group := range previous {
 		group.Ingest = task.Ingest
+		if hasParsedParams {
+			group.NoticeGroups = domain.CloneNoticeGroups(noticeGroups)
+		}
 		groups[i] = group
 	}
 	return groups
@@ -217,7 +226,8 @@ func (r *GroupBuilder) taskGroupsForRoute(ctx context.Context, task domain.Colle
 		Provider: provider, MarketType: marketType, MarketID: marketID, InstrumentType: instrumentType,
 		SourceID: sourceID, DatasetID: datasetID,
 		Frequency: params.Frequency, OutputFields: append([]string(nil), params.OutputFields...),
-		Subjects: symbolIDs, Pairs: pairs,
+		NoticeGroups: domain.CloneNoticeGroups(params.NoticeGroups),
+		Subjects:     symbolIDs, Pairs: pairs,
 		SymbolsPerFunction: params.SymbolsPerFunction, AllowedLatenessSeconds: params.AllowedLatenessSeconds,
 		Ingest: task.Ingest,
 	}}, nil
@@ -287,6 +297,7 @@ func (r *BackfillRoutes) BackfillRoute(ctx context.Context, spaceID, datasetID, 
 		}
 		return &marketfetch.Plan{V: 1, Executor: executor, Market: market, Fetch: options.planFetch(sample), Datasets: []marketfetch.PlanDataset{{
 			DatasetID: datasetID, Frequency: frequency, OutputFields: normalizeOutputFields(params.OutputFields),
+			NoticeGroups: domain.CloneNoticeGroups(params.NoticeGroups),
 		}}}, true, nil
 	}
 	return nil, false, nil
@@ -316,6 +327,9 @@ func mergeGroups(groups []TaskGroup) []TaskGroup {
 		current.SourceID, current.SeriesTag = group.SourceID, group.SeriesTag
 		current.DatasetID, current.Frequency = group.DatasetID, group.Frequency
 		current.OutputFields = append([]string(nil), group.OutputFields...)
+		if len(group.NoticeGroups) > 0 {
+			current.NoticeGroups = domain.CloneNoticeGroups(group.NoticeGroups)
+		}
 		current.Subjects = append(current.Subjects, group.Subjects...)
 		current.SymbolsPerFunction = minPositive(current.SymbolsPerFunction, group.SymbolsPerFunction)
 		current.AllowedLatenessSeconds = minPositive(current.AllowedLatenessSeconds, group.AllowedLatenessSeconds)

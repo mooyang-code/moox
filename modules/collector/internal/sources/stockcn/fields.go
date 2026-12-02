@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
@@ -70,7 +72,16 @@ func (h *FieldHTTP) WithHeaders(headers map[string]string) *FieldHTTP {
 
 // Get 发一次 GET。404 时 found 为 false（来源没有这个标的）；其他非 2xx、超时、响应体不完整都返回错误。
 // Go 的 HTTP 客户端默认带 Accept-Encoding: gzip 并自动解压，这里不手工设置。
-func (h *FieldHTTP) Get(ctx context.Context, url string) (body []byte, found bool, err error) {
+func (h *FieldHTTP) Get(ctx context.Context, rawURL string) (body []byte, found bool, err error) {
+	return h.do(ctx, http.MethodGet, rawURL, "", "")
+}
+
+// PostForm 发一次 application/x-www-form-urlencoded POST；状态码、超时与大小上限处理与 Get 一致。
+func (h *FieldHTTP) PostForm(ctx context.Context, rawURL string, form url.Values) (body []byte, found bool, err error) {
+	return h.do(ctx, http.MethodPost, rawURL, "application/x-www-form-urlencoded; charset=UTF-8", form.Encode())
+}
+
+func (h *FieldHTTP) do(ctx context.Context, method, rawURL, contentType, payload string) (body []byte, found bool, err error) {
 	if err := h.limiter.Wait(ctx); err != nil {
 		return nil, false, fmt.Errorf("%w: 等待限速：%v", marketdata.ErrTimeout, err)
 	}
@@ -85,13 +96,20 @@ func (h *FieldHTTP) Get(ctx context.Context, url string) (body []byte, found boo
 		ctx, cancel = context.WithTimeout(ctx, h.timeout)
 		defer cancel()
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	var bodyReader io.Reader
+	if payload != "" {
+		bodyReader = strings.NewReader(payload)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, rawURL, bodyReader)
 	if err != nil {
 		return nil, false, err
 	}
 	req.Header.Set("User-Agent", "moox-collector/1.0")
 	for name, value := range h.headers {
 		req.Header.Set(name, value)
+	}
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
 	}
 	resp, err := h.client.Do(req)
 	if err != nil {
@@ -122,4 +140,9 @@ func (h *FieldHTTP) Get(ctx context.Context, url string) (body []byte, found boo
 // EastMoneyHeaders 是东方财富接口要的请求头：它只对浏览器的 User-Agent 和来自行情页的 Referer 稳定返回数据。
 func EastMoneyHeaders() map[string]string {
 	return map[string]string{"User-Agent": stockquote.BrowserUserAgent, "Referer": "https://quote.eastmoney.com/", "Accept": "*/*"}
+}
+
+// SinaHeaders 是新浪财经接口用的浏览器请求头。
+func SinaHeaders() map[string]string {
+	return map[string]string{"User-Agent": stockquote.BrowserUserAgent, "Referer": "https://vip.stock.finance.sina.com.cn/", "Accept": "*/*"}
 }
