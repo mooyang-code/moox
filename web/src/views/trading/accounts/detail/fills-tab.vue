@@ -15,8 +15,8 @@
     </RecordToolbar>
     <dl class="tx-facts tx-num">
       <div>
-        <dt>成交</dt>
-        <dd>{{ total }}<small>笔</small></dd>
+        <dt>{{ summaryLabel }}成交</dt>
+        <dd>{{ summary ? Number(summary.fill_count) || 0 : "—" }}<small>笔</small></dd>
       </div>
       <div v-for="row in summaryRows" :key="row.key">
         <dt>{{ row.label }}</dt>
@@ -29,6 +29,7 @@
           <template v-else>{{ row.empty }}</template>
         </dd>
       </div>
+      <div v-if="summaryNote" class="facts-note tx-muted">{{ summaryNote }}</div>
     </dl>
     <a-alert v-if="error" type="error" class="alert">{{ error }}</a-alert>
     <a-table
@@ -131,7 +132,12 @@ const error = ref("");
 const drawerVisible = ref(false);
 const drawerOrder = ref<Order | null>(null);
 const requests = createLatestRequestGuard();
-// 汇总：手续费与已实现盈亏按时间范围和执行账户统计（不按标的筛选）
+// 汇总：成交笔数、手续费与已实现盈亏按时间范围和执行账户统计（不按标的筛选）；时间范围选“全部”时接口只算近 7 天
+const summaryLabel = computed(() => (range.value === "all" ? "近 7 天" : ""));
+const summaryNote = computed(() => (appliedFilterHasInstrument() ? "汇总不按币和市场筛选" : ""));
+function appliedFilterHasInstrument() {
+  return Boolean(queryParams().instrument_id);
+}
 const summary = ref<SummarizeAccountPnlRsp | null>(null);
 const summaryRequests = createLatestRequestGuard();
 const summaryRows = computed(() =>

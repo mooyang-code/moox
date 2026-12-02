@@ -276,8 +276,15 @@ function holdingText(row: CoinRow) {
 /** 现货、永续都有时，在合计下面拆开写；股票写可卖数量。 */
 function splitText(row: CoinRow) {
   if (row.stock) return row.actualSpot ? `可卖 ${fmtQtyShort(row.sellable)}` : "";
-  if (row.actualSpot === 0 || row.actualSwap === 0) return "";
-  return `${spotTitle.value} ${fmtQtyShort(cleanNumber(row.actualSpot))} · 永续 ${row.actualSwap > 0 ? "多" : "空"} ${fmtQtyShort(cleanNumber(Math.abs(row.actualSwap)))}`;
+  const parts: string[] = [];
+  if (row.actualSpot !== 0 && row.actualSwap !== 0) {
+    parts.push(
+      `${spotTitle.value} ${fmtQtyShort(cleanNumber(row.actualSpot))} · 永续 ${row.actualSwap > 0 ? "多" : "空"} ${fmtQtyShort(cleanNumber(Math.abs(row.actualSwap)))}`
+    );
+  }
+  // 现货钱包里这个币比受管数量多（有自己放进去的币）：写出钱包合计，受管之外的部分组合不动
+  if (row.spotBalance > Math.abs(row.actualSpot) + 1e-12) parts.push(`现货钱包共 ${fmtQtyShort(row.spotBalance)}`);
+  return parts.join(" · ");
 }
 /** 目标数量：同样把现货与永续合在一起写，保持当前持仓的写“保持”。 */
 function targetCellText(row: CoinRow) {
