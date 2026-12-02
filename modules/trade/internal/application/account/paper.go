@@ -75,9 +75,6 @@ func (s *Service) CreatePaperAccount(ctx context.Context, command CreatePaperCom
 	hasLeverage := slices.ContainsFunc(markets, func(market exchange.MarketType) bool {
 		return exchange.RuleFor(market).Leverage
 	})
-	if hasLeverage && command.SettlementAsset != "USDT" {
-		return store.TradingAccountRecord{}, fmt.Errorf("%w: SWAP 账户结算资产必须为 USDT", tradingaccount.ErrInvalidAccount)
-	}
 	if hasLeverage && command.MarginMode == exchange.MarginModeUnspecified {
 		command.MarginMode = exchange.MarginModeCross
 	}

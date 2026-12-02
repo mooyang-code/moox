@@ -33,7 +33,7 @@ func (s *Service) validate(ctx context.Context, req *strategypb.ValidateStrategy
 	rsp := &strategypb.ValidateStrategyRsp{RetInfo: success(), Diagnostics: []string{}}
 	members, err := s.checkPool(ctx, strategy)
 	if err != nil {
-		return &strategypb.ValidateStrategyRsp{RetInfo: invalid(err), Diagnostics: []string{publicMessage(err)}}
+		return &strategypb.ValidateStrategyRsp{RetInfo: lookupError(err), Diagnostics: []string{publicMessage(err)}}
 	}
 	if len(req.GetFactorTasks()) == 0 {
 		return rsp

@@ -778,6 +778,72 @@ func TestCatchupWithoutGapsIsImmediatelyCaughtUp(t *testing.T) {
 	require.Positive(t, state.Expected)
 }
 
+// 暂停区间里采集任务已删除的数据集留下的缺口补不了：追赶不检查这些数据集，不为它建作业，不阻塞恢复。
+func TestCatchupSkipsDatasetsWithoutATask(t *testing.T) {
+	ctx := context.Background()
+	db, err := store.Open(&store.Options{Path: filepath.Join(t.TempDir(), "collector.db")})
+	require.NoError(t, err)
+	require.NoError(t, db.ApplySchema(schema.AllSQL()))
+	t.Cleanup(func() { _ = db.Close() })
+
+	const slot = 5 * time.Minute
+	now := time.Now().UTC().Add(slot).Truncate(slot).Add(3 * time.Minute)
+	base := now.Add(-48*time.Hour - 3*time.Minute)
+	to := base.Add(time.Hour)
+	options := fetchplan.PlanOptions{SpaceID: "crypto", Markets: map[string][]string{"spot": {"ap-nanjing"}}, DefaultLatenessS: 15, Fetch: marketfetch.PlanFetch{Concurrency: 5}}
+	desired, err := fetchplan.BuildDesiredState(options, []fetchplan.TaskGroup{
+		{Provider: "binance", SourceID: "binance", MarketType: "spot", MarketID: "crypto", InstrumentType: "spot", DatasetID: "ds_gone", Frequency: "1m", Subjects: []string{"BTC-USDT"}},
+		{Provider: "binance", SourceID: "binance", MarketType: "spot", MarketID: "crypto", InstrumentType: "spot", DatasetID: "ds_live", Frequency: "1m", Subjects: []string{"ETH-USDT"}},
+	}, nil)
+	require.NoError(t, err)
+	content, _, _, err := fetchplan.BuildPlanContent(nil, nil, desired, fetchplan.PlanTiming{Now: base})
+	require.NoError(t, err)
+	raw, err := json.Marshal(content)
+	require.NoError(t, err)
+	record, err := db.FetchPlans().Create(ctx, "crypto", string(raw), "{}")
+	require.NoError(t, err)
+	require.NoError(t, db.FetchPlans().Update(ctx, record.ID, store.FetchPlanApplied, "{}", "", appliedTimeline("crypto", string(raw))...))
+
+	// ds_gone（BTC-USDT）缺 3 根，ds_live（ETH-USDT）缺 1 根。
+	rows := &fakeRows{missing: map[string]map[int64]bool{
+		"BTC-USDT": {base.Add(3 * time.Minute).Unix(): true, base.Add(4 * time.Minute).Unix(): true, base.Add(5 * time.Minute).Unix(): true},
+		"ETH-USDT": {base.Add(10 * time.Minute).Unix(): true},
+	}}
+	checker := &Checker{Timeline: db.SeriesTimeline(), Rows: rows, Absences: db.Backfill(), Now: func() time.Time { return now }}
+	backfiller := &Backfiller{
+		Checker: checker, Store: db.Backfill(), Routes: fakeRoutes{gone: map[string]bool{"ds_gone": true}}, Invoker: &healingInvoker{rows: rows}, BaseCtx: ctx,
+		Now: func() time.Time { return now }, Functions: func(string) FunctionProvider { return fakeFunctions{} },
+	}
+
+	state, err := backfiller.Catchup(ctx, "crypto", base, to)
+	require.NoError(t, err)
+	require.Equal(t, 1, state.Missing, "只有仍有任务的数据集的缺口算待补")
+	require.Zero(t, state.Unfillable, "任务已删除的数据集不参与检查，也不算进不可补")
+	require.NotEmpty(t, state.JobID)
+	_, chunks, err := backfiller.Store.GetJob(ctx, state.JobID)
+	require.NoError(t, err)
+	require.NotEmpty(t, chunks)
+	for _, chunk := range chunks {
+		require.Equal(t, "ds_live", chunk.DatasetID, "不为任务已删除的数据集建分块")
+	}
+
+	step(t, backfiller, 3)
+	final, err := backfiller.Catchup(ctx, "crypto", base, to)
+	require.NoError(t, err)
+	require.Zero(t, final.Missing)
+	require.True(t, final.CaughtUp(), "可补的补齐后追平，不被补不了的缺口卡住")
+
+	// 区间内只剩任务已删除的数据集的缺口：不建作业，直接追平。
+	rows.mu.Lock()
+	rows.missing["BTC-USDT"][base.Add(20*time.Minute).Unix()] = true
+	rows.mu.Unlock()
+	only, err := backfiller.Catchup(ctx, "crypto", base, to)
+	require.NoError(t, err)
+	require.Empty(t, only.JobID)
+	require.Zero(t, only.Missing)
+	require.True(t, only.CaughtUp())
+}
+
 func TestBackfillerQuiesceWaitsForRunningChunks(t *testing.T) {
 	backfiller, _, _, _ := newBackfillFixture(t)
 	require.NoError(t, backfiller.Quiesce(context.Background()), "没有分块在执行")

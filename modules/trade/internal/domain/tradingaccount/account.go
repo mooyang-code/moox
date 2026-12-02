@@ -96,6 +96,18 @@ func ValidateLeverageRules(hasLeverage bool, marginMode exchange.MarginMode, lev
 	return nil
 }
 
+// SwapSettlementAsset 是开通 SWAP 的账户唯一支持的结算资产：币安、OKX 的适配器只加载 USDT 本位永续。
+const SwapSettlementAsset = "USDT"
+
+// ValidateSwapSettlementAsset 校验开通 SWAP 的账户结算资产必须是 USDT（不区分大小写，忽略首尾空白）；
+// 没有开通 SWAP 的账户不受限，结算资产由场所自己的规则校验。
+func ValidateSwapSettlementAsset(hasLeverage bool, settlementAsset string) error {
+	if hasLeverage && !strings.EqualFold(strings.TrimSpace(settlementAsset), SwapSettlementAsset) {
+		return InvalidAccount("SWAP 账户结算资产必须为 USDT")
+	}
+	return nil
+}
+
 // SharesFundsAcrossMarkets 报告各市场是否共用一个资金池：币安统一账户、OKX 统一账户和模拟盘都是，
 // 现货买入和合约保证金花同一份结算币；币安普通账户的现货、合约钱包各用各的。
 // 余额里的钱包标签（统一账户现货在 MARGIN、合约在 UNIFIED）只用于展示和对账，不决定资金池。

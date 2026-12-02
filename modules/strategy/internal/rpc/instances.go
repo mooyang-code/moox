@@ -75,15 +75,15 @@ func (s *Service) CreateStrategyInstance(ctx context.Context, req *strategypb.Cr
 	}
 	// 创建时就按任务源数据集核对“市场 → 任务”：调参的实例启用时会把任务永久占住，填错了实例启用不了又删不掉。
 	if s.Resolver == nil {
-		return &strategypb.CreateStrategyInstanceRsp{RetInfo: invalid(errDependenciesUnavailable)}, nil
+		return &strategypb.CreateStrategyInstanceRsp{RetInfo: failure(errDependenciesUnavailable)}, nil
 	}
 	if err := input.CheckRegisteredMarkets(ctx, factorTasks, func(ctx context.Context, taskID string) (string, error) {
 		return s.Resolver.TaskMarket(ctx, scoped, taskID)
 	}); err != nil {
-		return &strategypb.CreateStrategyInstanceRsp{RetInfo: invalid(err)}, nil
+		return &strategypb.CreateStrategyInstanceRsp{RetInfo: operationError(err)}, nil
 	}
 	if v.GetEnabled() && instance.LogicalAccountID != nil && s.Trade == nil {
-		return &strategypb.CreateStrategyInstanceRsp{RetInfo: invalid(errors.New("未接线 Trade，不能启用绑定账户的实例"))}, nil
+		return &strategypb.CreateStrategyInstanceRsp{RetInfo: failure(errors.New("未接线 Trade，不能启用绑定账户的实例"))}, nil
 	}
 	if err := s.Store.CreateInstance(ctx, instance); err != nil {
 		if existing, getErr := s.Store.GetInstance(ctx, instanceID); getErr == nil {
@@ -97,11 +97,11 @@ func (s *Service) CreateStrategyInstance(ctx context.Context, req *strategypb.Cr
 		current, getErr := s.Store.GetInstance(ctx, instanceID)
 		if getErr != nil {
 			return &strategypb.CreateStrategyInstanceRsp{
-				RetInfo:  invalid(fmt.Errorf("实例 %q 已创建但未启用，而且读不出它的状态；不要再次 create，先 moox-cli strategy instance show 查看，再用 moox-cli strategy instance enable --instance-id %s 启用：%w", instanceID, instanceID, errors.Join(err, fmt.Errorf("读取已创建的实例：%w", getErr)))),
+				RetInfo:  failure(fmt.Errorf("实例 %q 已创建但未启用，而且读不出它的状态；不要再次 create，先 moox-cli strategy instance show 查看，再用 moox-cli strategy instance enable --instance-id %s 启用：%w", instanceID, instanceID, errors.Join(err, fmt.Errorf("读取已创建的实例：%w", getErr)))),
 				Instance: &strategypb.StrategyInstance{InstanceId: instanceID, StrategyId: instance.StrategyID, StrategyName: def.Name, SpaceId: instance.SpaceID, FactorTasks: instance.FactorTasks},
 			}
 		}
-		return &strategypb.CreateStrategyInstanceRsp{RetInfo: invalid(fmt.Errorf("实例 %q 已创建但未启用（启用失败）：%w。不要再次 create；修好原因后用 moox-cli strategy instance enable --instance-id %s 启用，不要了就用 strategy instance delete 删除", instanceID, err, instanceID)), Instance: instanceProto(current)}
+		return &strategypb.CreateStrategyInstanceRsp{RetInfo: operationError(fmt.Errorf("实例 %q 已创建但未启用（启用失败）：%w。不要再次 create；修好原因后用 moox-cli strategy instance enable --instance-id %s 启用，不要了就用 strategy instance delete 删除", instanceID, err, instanceID)), Instance: instanceProto(current)}
 	}
 	if v.GetEnabled() {
 		if _, err := s.enable(ctx, instance); err != nil {
@@ -110,7 +110,15 @@ func (s *Service) CreateStrategyInstance(ctx context.Context, req *strategypb.Cr
 	}
 	created, err := s.Store.GetInstance(ctx, instanceID)
 	if err != nil {
-		return createdFailure(err), nil
+		// 创建（以及请求了的启用）都已完成，只是读不回最新状态：这是本地库故障，不是“启用失败”。
+		done := "已创建"
+		if v.GetEnabled() {
+			done = "已创建并启用"
+		}
+		return &strategypb.CreateStrategyInstanceRsp{
+			RetInfo:  failure(fmt.Errorf("实例 %q %s，但读不出它的状态；不要再次 create，用 moox-cli strategy instance show 查看：%w", instanceID, done, err)),
+			Instance: &strategypb.StrategyInstance{InstanceId: instanceID, StrategyId: instance.StrategyID, StrategyName: def.Name, SpaceId: instance.SpaceID, FactorTasks: instance.FactorTasks},
+		}, nil
 	}
 	return &strategypb.CreateStrategyInstanceRsp{RetInfo: success(), Instance: instanceProto(created)}, nil
 }
@@ -266,13 +274,13 @@ func (s *Service) SetStrategyInstanceEnabled(ctx context.Context, req *strategyp
 		}
 		enabled, err := s.enable(ctx, instance)
 		if err != nil {
-			return &strategypb.SetStrategyInstanceEnabledRsp{RetInfo: invalid(err), Instance: instanceProto(enabled)}, nil
+			return &strategypb.SetStrategyInstanceEnabledRsp{RetInfo: operationError(err), Instance: instanceProto(enabled)}, nil
 		}
 		return &strategypb.SetStrategyInstanceEnabledRsp{RetInfo: success(), Instance: instanceProto(enabled)}, nil
 	}
 	disabled, err := s.disable(ctx, instance)
 	if err != nil {
-		return &strategypb.SetStrategyInstanceEnabledRsp{RetInfo: invalid(err), Instance: instanceProto(disabled)}, nil
+		return &strategypb.SetStrategyInstanceEnabledRsp{RetInfo: operationError(err), Instance: instanceProto(disabled)}, nil
 	}
 	return &strategypb.SetStrategyInstanceEnabledRsp{RetInfo: success(), Instance: instanceProto(disabled)}, nil
 }
@@ -289,18 +297,21 @@ func (s *Service) enable(ctx context.Context, instance store.Instance) (store.In
 	}
 	if instance.LogicalAccountID != nil {
 		if s.Trade == nil {
-			return instance, errors.New("未接线 Trade，不能启用绑定账户的实例")
+			return instance, internalErr(errors.New("未接线 Trade，不能启用绑定账户的实例"))
 		}
 		// 同一空间的组合账户只能由一个启用实例持有（唯一索引兜底）：在解析与联系 Trade 之前检查。
 		if holder, err := s.accountHolder(ctx, instance); err != nil {
-			return instance, err
+			return instance, internalErr(err)
 		} else if holder != "" {
 			return instance, fmt.Errorf("组合账户 %s 已被启用实例 %s 绑定，请先停用该实例", *instance.LogicalAccountID, holder)
 		}
 	}
 	definition, err := s.Store.GetDefinition(ctx, instance.StrategyID)
-	if err != nil || definition.DeletedAt != nil {
-		return instance, fmt.Errorf("策略定义 %s 不存在", instance.StrategyID)
+	if errors.Is(err, store.ErrNotFound) || (err == nil && definition.DeletedAt != nil) {
+		return instance, &badRequestError{fmt.Errorf("策略定义 %s 不存在", instance.StrategyID)}
+	}
+	if err != nil {
+		return instance, internalErr(err)
 	}
 	if err := s.checkTasksExist(ctx, instance); err != nil {
 		return reload(), err
@@ -310,14 +321,15 @@ func (s *Service) enable(ctx context.Context, instance store.Instance) (store.In
 		return reload(), err
 	}
 	if s.Resolver == nil {
-		return reload(), errors.New("Storage 与 Factor 依赖未配置，不能启用实例")
+		return reload(), internalErr(errors.New("Storage 与 Factor 依赖未配置，不能启用实例"))
 	}
 	var resolved input.Resolved
 	membersJSON := ""
 	if strategy.IsPool() {
 		members, err := s.checkPool(ctx, strategy)
 		if err != nil {
-			return reload(), err
+			// 成员不存在、不能进池已标成请求问题；其余是读定义时的库故障。
+			return reload(), internalErr(err)
 		}
 		pooled, err := s.Resolver.ResolvePoolInstance(ctx, instance.InstanceID, instance.SpaceID, instance.FactorTasks, strategy, members)
 		if err != nil {
@@ -355,10 +367,10 @@ func (s *Service) enable(ctx context.Context, instance store.Instance) (store.In
 	}
 	sessionID, err := store.NewID()
 	if err != nil {
-		return reload(), err
+		return reload(), internalErr(err)
 	}
 	if err := s.Store.EnableInstance(ctx, store.Session{SessionID: sessionID, InstanceID: instance.InstanceID, DSLHash: definition.DSLHash, ResolvedJSON: string(resolvedJSON), MembersJSON: membersJSON, CreatedAt: s.nowTime()}, definition.DSLYaml); err != nil {
-		return reload(), err
+		return reload(), internalErr(err)
 	}
 	if membersJSON != "" && s.Warmer != nil {
 		s.Warmer.Start(ctx, instance.InstanceID, sessionID)
@@ -435,20 +447,20 @@ func (s *Service) disable(ctx context.Context, instance store.Instance) (store.I
 			sessionID = *instance.SessionID
 		}
 		if err := s.Store.DisableInstance(ctx, instance.InstanceID, sessionID, s.nowTime()); err != nil {
-			return reload(), err
+			return reload(), internalErr(err)
 		}
 		if s.Warmer != nil {
 			s.Warmer.Stop(instance.InstanceID)
 		}
 		closed, err := s.Store.GetSession(ctx, sessionID)
 		if err != nil {
-			return reload(), fmt.Errorf("实例已停用，但读取会话失败、没有通知 Trade 关闭会话：%w；再点一次停用重试", err)
+			return reload(), fmt.Errorf("实例已停用，但读取会话失败、没有通知 Trade 关闭会话：%w；再点一次停用重试", internalErr(err))
 		}
 		session, found = closed, closed.LogicalAccountID != nil
 	} else {
 		latest, ok, err := s.Store.LatestAccountSession(ctx, instance.InstanceID)
 		if err != nil {
-			return reload(), fmt.Errorf("读取实例最近一次挂账户的会话失败：%w", err)
+			return reload(), fmt.Errorf("读取实例最近一次挂账户的会话失败：%w", internalErr(err))
 		}
 		session, found = latest, ok
 	}
@@ -467,7 +479,7 @@ func (s *Service) closeTradeSession(ctx context.Context, spaceID string, session
 		return nil
 	}
 	if s.Trade == nil {
-		return errors.New("未接线 Trade")
+		return internalErr(errors.New("未接线 Trade"))
 	}
 	return s.Trade.CloseSession(ctx, spaceID, *session.LogicalAccountID, session.InstanceID, session.SessionID, session.StartedAt)
 }
