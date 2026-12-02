@@ -368,7 +368,39 @@ async function gateway(route: Route) {
         })
       });
     case "ListCashflows":
-      return route.fulfill({ json: ok({ cashflows: [] }) });
+      return route.fulfill({
+        json: ok({
+          cashflows: [
+            {
+              cashflow_id: "cf-pending",
+              space_id: "space-1",
+              logical_account_id: "la-paper-1",
+              cashflow_source: "JUMP_SUSPECT",
+              asset: "USDT",
+              amount: "5000",
+              value: "5000",
+              valuation_source: "SNAPSHOT",
+              occurred_at: String(Date.now() - 3_600_000),
+              status: "PENDING_REVIEW",
+              note: ""
+            },
+            {
+              cashflow_id: "cf-join",
+              space_id: "space-1",
+              logical_account_id: "la-paper-1",
+              trading_account_id: "ta-paper-1",
+              cashflow_source: "MEMBER_JOIN",
+              asset: "USDT",
+              amount: "100000",
+              value: "100000",
+              valuation_source: "SNAPSHOT",
+              occurred_at: String(Date.now() - 86_400_000),
+              status: "CONFIRMED",
+              note: ""
+            }
+          ]
+        })
+      });
     case "ListDigestSchedules":
       return route.fulfill({ json: ok({ schedules: [] }) });
     case "QueryCrossAccountExposure":
