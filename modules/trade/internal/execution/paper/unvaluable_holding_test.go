@@ -120,6 +120,9 @@ func TestPaperSnapshotDegradesUnvaluableHoldingsAndSpotSellSkipsSnapshot(t *test
 	snapshot, err = paperAdapter.GetAccountSnapshot(context.Background())
 	require.NoError(t, err)
 	require.Equal(t, "1114", snapshot.Equity.String())
+	for _, detail := range telemetry.Recent(telemetry.AttentionValuationDegraded, now, time.Minute) {
+		require.NotContains(t, detail, "BTC", "暂时取价失败、用最后已知价顶上时只记日志，不发关注项")
+	}
 
 	// 最后已知价超过保留时间：不再沿用，照旧报错。
 	later := now.Add(execution.LastPriceMaxAge + time.Second)
