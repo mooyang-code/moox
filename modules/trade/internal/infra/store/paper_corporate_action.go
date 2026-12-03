@@ -294,9 +294,12 @@ func (tx *Tx) scaleTargetsForPaperCorporateAction(req PaperCorporateActionApply,
 			continue
 		}
 		// 参考价按标的存证据对象（交易代码、取价账户、报价时间等），只替换其中的 price，其余字段原样保留。
+		// 目标历史解析不了时跳过这个目标、不放大：不能因为目标的记录有问题把这只股票的持仓调整一起回滚。
 		var prices map[string]map[string]json.RawMessage
-		if err := json.Unmarshal([]byte(histories[0].ReferencePricesJSON), &prices); err != nil {
-			return fmt.Errorf("%w: 目标 %s 的参考价：%v", ErrInvalidRecord, row.TargetID, err)
+		var historyTargets []InstrumentQuantity
+		if json.Unmarshal([]byte(histories[0].ReferencePricesJSON), &prices) != nil ||
+			json.Unmarshal([]byte(histories[0].QuantityTargetsJSON), &historyTargets) != nil {
+			continue
 		}
 		evidence := prices[req.InstrumentID]
 		var priceText string
@@ -327,10 +330,6 @@ func (tx *Tx) scaleTargetsForPaperCorporateAction(req PaperCorporateActionApply,
 		pricesJSON, err := json.Marshal(prices)
 		if err != nil {
 			return err
-		}
-		var historyTargets []InstrumentQuantity
-		if err := json.Unmarshal([]byte(histories[0].QuantityTargetsJSON), &historyTargets); err != nil {
-			return fmt.Errorf("%w: 目标 %s 的历史数量：%v", ErrInvalidRecord, row.TargetID, err)
 		}
 		for i := range historyTargets {
 			if historyTargets[i].InstrumentID == req.InstrumentID && !historyTargets[i].Hold {
