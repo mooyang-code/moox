@@ -142,6 +142,8 @@ func (p *Provider) FetchKlines(ctx context.Context, req marketdata.KlineRequest)
 		return nil, err
 	}
 	var rows []marketdata.NormalizedKline
+	// fromNewest 表示第一次窗口取回为空、已改为从最新一根取起（见 windowShift）。
+	fromNewest := false
 	for attempt := 0; ; attempt++ {
 		bars, err := p.fetchRange(ctx, market, code, category, offset, count)
 		if err != nil {
@@ -165,10 +167,12 @@ func (p *Provider) FetchKlines(ctx context.Context, req marketdata.KlineRequest)
 			return nil, fmt.Errorf("%w: %s 的取数窗口修正 %d 次后仍早于区间终点 %s", marketdata.ErrHistoryCoverage, providerSymbol, attempt, req.EndTime.UTC().Format(time.RFC3339))
 		}
 		// 区间之后停过牌：标的自己的根数比市场少，窗口整体偏旧 shift 根。往新的方向挪 shift 根，最旧一端不动。
+		fromNewest = fromNewest || len(rows) == 0
 		next := max(offset-shift, 0)
 		offset, count = next, count+(offset-next)
 	}
-	if len(rows) == 0 {
+	// 从最新一根取起拿到的是这只股票的全部历史；最旧一根都不早于区间终点，说明区间整段在它上市之前，行情源确实没有。
+	if len(rows) == 0 || (fromNewest && !rows[0].BarStart.Before(req.EndTime)) {
 		return nil, marketdata.ErrNoClosedBar
 	}
 	return rows, nil
