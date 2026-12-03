@@ -3,6 +3,7 @@ package tdx
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -142,6 +143,8 @@ func (p *Provider) FetchKlines(ctx context.Context, req marketdata.KlineRequest)
 		return nil, err
 	}
 	var rows []marketdata.NormalizedKline
+	// fromNewest 表示第一次窗口取回为空、已改为从最新一根取起（见 windowShift）。
+	fromNewest := false
 	for attempt := 0; ; attempt++ {
 		bars, err := p.fetchRange(ctx, market, code, category, offset, count)
 		if err != nil {
@@ -165,10 +168,15 @@ func (p *Provider) FetchKlines(ctx context.Context, req marketdata.KlineRequest)
 			return nil, fmt.Errorf("%w: %s 的取数窗口修正 %d 次后仍早于区间终点 %s", marketdata.ErrHistoryCoverage, providerSymbol, attempt, req.EndTime.UTC().Format(time.RFC3339))
 		}
 		// 区间之后停过牌：标的自己的根数比市场少，窗口整体偏旧 shift 根。往新的方向挪 shift 根，最旧一端不动。
+		fromNewest = fromNewest || len(rows) == 0
 		next := max(offset-shift, 0)
 		offset, count = next, count+(offset-next)
 	}
-	if len(rows) == 0 {
+	// 从最新一根取起拿到的是这只股票的全部历史；其中没有一根落在区间内（区间整段在上市之前、或整段在停牌里），行情源确实没有。
+	inRange := func(row marketdata.NormalizedKline) bool {
+		return !row.BarStart.Before(req.StartTime) && row.BarStart.Before(req.EndTime)
+	}
+	if len(rows) == 0 || (fromNewest && !slices.ContainsFunc(rows, inRange)) {
 		return nil, marketdata.ErrNoClosedBar
 	}
 	return rows, nil
@@ -242,9 +250,16 @@ const maxWindowShiftRetries = 3
 // 正在形成的那根时就是这样，不必重取）；更旧时偏旧的根数 = 区间内最后一根的序号 − 实际最新一根的序号。
 // offset 为 0（已经从最新取起）时不判断：标的从区间末尾一直停牌到现在，区间之后本来就没有 K 线。
 // 最新一根不在交易桶上（换算不出序号）时也不判断，交给写入边界过滤。
+//
+// 取回为空时返回 offset（改为从最新一根取起）：偏移超过了标的自己的总根数（例如新股上市不久就长期停牌，停牌的根数多于
+// 区间终点前它已有的根数），窗口整体落在它的历史之前。不能直接报“没有已收盘的 K 线”，补采会把它当成行情源确认没有、
+// 记成永久缺失。真没有数据的标的（已退市等）多取的页数有限：1h 一年约 2 页，日线本来就从最新取起，5m 只有沪深 300。
 func windowShift(req marketdata.KlineRequest, offset int, rows []marketdata.NormalizedKline) (int, error) {
-	if offset == 0 || len(rows) == 0 || req.EndTime.IsZero() {
+	if offset == 0 || req.EndTime.IsZero() {
 		return 0, nil
+	}
+	if len(rows) == 0 {
+		return offset, nil
 	}
 	newest := rows[len(rows)-1].BarStart
 	if !newest.Before(req.EndTime) {

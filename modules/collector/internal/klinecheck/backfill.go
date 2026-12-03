@@ -44,7 +44,7 @@ const (
 	// 下一轮重复同样的大扫描。
 	autoScanWindow = time.Hour
 	// autoMaxChunks 是一次自动补采作业的分块上限，必须大于最大数据集的标的数：同一根 K 线整体缺失时缺口集中在一个时刻，
-	// 对半缩小时间窗口分不开，上限小于标的数会让这个数据集的自动补采永久卡在这一根（全市场 A 股约 5200 只）。
+	// 对半缩小时间窗口分不开，上限小于标的数会让这个数据集的自动补采永久卡在这一根（全市场 A 股约 5900 只）。
 	autoMaxChunks     = MaxChunksPerJob
 	maxChunkAttempts  = 5
 	chunkInvokeLimit  = 90 * time.Second

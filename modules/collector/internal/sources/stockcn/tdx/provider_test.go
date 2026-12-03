@@ -507,6 +507,69 @@ func TestFetchKlinesIntradayCorrectsWindowAfterLaterSuspension(t *testing.T) {
 	}
 }
 
+// 新股上市一周后长期停牌：按市场交易序号算出的偏移超过它自己的总根数，第一次取回为空。
+// 要改为从最新一根取起把上市首周取全，不能报“没有已收盘的 K 线”（补采会记成行情源确认没有）；
+// 真没有数据的标的（已退市）、区间整段在上市之前的分块，多取几页后仍报“没有已收盘的 K 线”。
+func TestFetchKlinesIntradayRefetchesFromNewestWhenWindowIsEmpty(t *testing.T) {
+	now := cst("2026-12-03", "16:00")
+	// 起点取上市首根的开始时刻：管线的覆盖校验要求最旧一根不晚于起点。
+	start, end := cst("2026-08-03", "09:30").UTC(), cst("2026-08-08", "00:00").UTC()
+	for _, tc := range []struct {
+		frequency string
+		category  tdxwire.KlineCategory
+		perDay    int
+	}{
+		{"5m", tdxwire.Category5Min, 48},
+		{"1h", tdxwire.Category60Min, 4},
+	} {
+		request := marketdata.KlineRequest{
+			SubjectID: "688999.XSHG", ProviderSymbol: "sh688999", ExchangeID: "XSHG", Frequency: tc.frequency, RequestID: "listed-then-suspended",
+			Limit: 5 * tc.perDay, StartTime: start, EndTime: end,
+		}
+		server := newFakeServerFor(t, tc.frequency, tc.category, cst("2026-08-03", "09:30").UTC(), now.UTC())
+		kept := server.bars[:0]
+		for _, bar := range server.bars {
+			if date := bar.Time.Format(time.DateOnly); date < "2026-08-10" || date > "2026-09-30" {
+				kept = append(kept, bar)
+			}
+		}
+		server.bars = kept
+		provider := New(Config{Now: func() time.Time { return now }, MaxBarsPerRequest: 800})
+		provider.fetchPage = server.page
+		rows, err := provider.FetchKlines(context.Background(), request)
+		require.NoError(t, err, tc.frequency)
+		inRange := 0
+		for _, row := range rows {
+			if !row.BarStart.Before(start) && row.BarStart.Before(end) {
+				inRange++
+			}
+		}
+		require.Equal(t, 5*tc.perDay, inRange, "%s：上市首周 5 个交易日都要取全", tc.frequency)
+		require.Equal(t, start, rows[0].BarStart, "%s：最旧一根就是上市首根，覆盖校验能过", tc.frequency)
+		require.Zero(t, server.requests[len(server.requests)-1][0], "%s：最后一次从最新一根取起：%v", tc.frequency, server.requests)
+
+		// 10-08 才上市：08-03～08-08 整段在上市之前，从最新取起后最旧一根也晚于区间终点，仍是行情源确实没有。
+		listedLater := newFakeServerFor(t, tc.frequency, tc.category, cst("2026-10-08", "09:30").UTC(), now.UTC())
+		provider.fetchPage = listedLater.page
+		_, err = provider.FetchKlines(context.Background(), request)
+		require.ErrorIs(t, err, marketdata.ErrNoClosedBar, "%s：上市前的分块记行情源没有：%v", tc.frequency, listedLater.requests)
+
+		// 上市一周后停牌、一直停到现在：区间落在停牌期内，全部历史里没有一根在区间内，同样是行情源确实没有。
+		stillSuspended := newFakeServerFor(t, tc.frequency, tc.category, cst("2026-08-03", "09:30").UTC(), cst("2026-08-08", "00:00").UTC())
+		provider.fetchPage = stillSuspended.page
+		inSuspension := request
+		inSuspension.StartTime, inSuspension.EndTime = cst("2026-08-17", "09:30").UTC(), cst("2026-08-22", "00:00").UTC()
+		_, err = provider.FetchKlines(context.Background(), inSuspension)
+		require.ErrorIs(t, err, marketdata.ErrNoClosedBar, "%s：整段停牌的分块记行情源没有：%v", tc.frequency, stillSuspended.requests)
+
+		delisted := &fakeServer{category: tc.category}
+		provider.fetchPage = delisted.page
+		_, err = provider.FetchKlines(context.Background(), request)
+		require.ErrorIs(t, err, marketdata.ErrNoClosedBar, tc.frequency)
+		require.Less(t, len(delisted.requests), 10, "%s：没有数据时多取的页数有限：%v", tc.frequency, delisted.requests)
+	}
+}
+
 // 盘中服务端还没生成正在形成的那根：窗口最新一根正好是区间内最后一根，区间已经取全，不能为此多取一次。
 func TestFetchKlinesIntradayNoRefetchWhenFormingBarMissing(t *testing.T) {
 	now := cst("2026-11-04", "10:05").Add(500 * time.Millisecond)
