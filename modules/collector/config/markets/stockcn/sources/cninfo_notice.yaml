@@ -11,4 +11,5 @@ provider:
     burst: 6
     max_concurrent: 4
     cooldown: 1s
-    request_timeout: 10s
+    # 单次超时 3 秒（实测均值 0.15 秒）：主源变慢时要尽快回落新浪；10 秒时 4 个并发名额 50 秒只能走完约 20 只，其余卡到批次截止整行不写。
+    request_timeout: 3s

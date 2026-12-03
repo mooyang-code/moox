@@ -531,3 +531,43 @@ func TestPrimarySplitsMultiYearBackfillIntoAnnualWindows(t *testing.T) {
 		require.Equal(t, int64(2), got[day][FieldNoticeG1].Int, day)
 	}
 }
+
+// 巨潮查询接口整体失败时：连续失败 primaryFailureLimit 次后，本实例后面的股票不再试主源、直接走新浪，
+// 避免每只都先等满超时、实时批次只能走完一半。
+func TestPrimaryIsSkippedAfterConsecutiveFailures(t *testing.T) {
+	stockList := loadFixture(t, "cninfo_szse_stock.json")
+	sinaPage := loadFixture(t, "sina_bulletin_600519.html")
+	var queries int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/new/data/szse_stock.json":
+			_, _ = w.Write(stockList)
+		case "/new/hisAnnouncement/query":
+			queries++
+			w.WriteHeader(http.StatusBadGateway)
+		case "/corp/go.php/vCB_AllBulletin/stockid/600519.phtml":
+			_, _ = w.Write(sinaPage)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	p := New(Config{CNINFOBaseURL: srv.URL, SinaBaseURL: srv.URL})
+	fetch := func() {
+		t.Helper()
+		_, err := p.FetchFields(context.Background(), marketdata.FieldRequest{
+			SubjectID: "600519.XSHG", Frequency: "1d",
+			Start: time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC), End: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
+		})
+		require.NoError(t, err, "主源失败时由新浪备源取到")
+	}
+	for range primaryFailureLimit {
+		fetch()
+	}
+	require.Positive(t, queries)
+	before := queries
+	fetch()
+	fetch()
+	require.Equal(t, before, queries, "连续失败到上限后不再请求巨潮查询接口")
+}
