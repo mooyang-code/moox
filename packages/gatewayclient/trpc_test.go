@@ -191,6 +191,7 @@ func TestRealTRPCTLSRejectsWrongCAAndHostAfterSuccessfulCall(t *testing.T) {
 }
 
 // byteCountingConn 统计经过连接的字节数，用于确认压缩确实缩小了线上流量。
+// 读方向在 Read 返回后累加即可：服务端要读完、验完请求才会回写响应，客户端收到响应时请求字节已计入。
 type byteCountingConn struct {
 	net.Conn
 	read, written *atomic.Int64
@@ -202,10 +203,10 @@ func (c *byteCountingConn) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// Write 先计数再写：客户端可能在本函数返回前就收完响应并读取计数，写后再累加会偶发读到 0。
 func (c *byteCountingConn) Write(p []byte) (int, error) {
-	n, err := c.Conn.Write(p)
-	c.written.Add(int64(n))
-	return n, err
+	c.written.Add(int64(len(p)))
+	return c.Conn.Write(p)
 }
 
 type byteCountingListener struct {
