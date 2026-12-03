@@ -3,6 +3,7 @@ package tdx
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -171,8 +172,11 @@ func (p *Provider) FetchKlines(ctx context.Context, req marketdata.KlineRequest)
 		next := max(offset-shift, 0)
 		offset, count = next, count+(offset-next)
 	}
-	// 从最新一根取起拿到的是这只股票的全部历史；最旧一根都不早于区间终点，说明区间整段在它上市之前，行情源确实没有。
-	if len(rows) == 0 || (fromNewest && !rows[0].BarStart.Before(req.EndTime)) {
+	// 从最新一根取起拿到的是这只股票的全部历史；其中没有一根落在区间内（区间整段在上市之前、或整段在停牌里），行情源确实没有。
+	inRange := func(row marketdata.NormalizedKline) bool {
+		return !row.BarStart.Before(req.StartTime) && row.BarStart.Before(req.EndTime)
+	}
+	if len(rows) == 0 || (fromNewest && !slices.ContainsFunc(rows, inRange)) {
 		return nil, marketdata.ErrNoClosedBar
 	}
 	return rows, nil
