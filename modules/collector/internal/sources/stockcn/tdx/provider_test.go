@@ -467,3 +467,57 @@ func TestKlineSpecDeclaresDailyLookbackBeyondOneYear(t *testing.T) {
 	require.Equal(t, 365*24*time.Hour, spec.HistoryFor("5m").MaxLookback)
 	require.Equal(t, 90*24*time.Hour, spec.HistoryFor("1m").MaxLookback)
 }
+
+// 标的在补采区间之后停牌 5 个交易日：服务端少了这几天的日内 K 线，按市场交易序号算出的窗口会整体偏旧。
+// 取数要发现并修正，区间内的根要取全；不能写入前半段报成功（之后会被补采记成“行情源没有”）。
+func TestFetchKlinesIntradayCorrectsWindowAfterLaterSuspension(t *testing.T) {
+	now := cst("2026-12-03", "16:00")
+	for _, tc := range []struct {
+		frequency string
+		category  tdxwire.KlineCategory
+		perDay    int
+	}{
+		{"5m", tdxwire.Category5Min, 48},
+		{"1h", tdxwire.Category60Min, 4},
+	} {
+		server := newFakeServerFor(t, tc.frequency, tc.category, cst("2026-08-03", "09:30").UTC(), now.UTC())
+		kept := server.bars[:0]
+		for _, bar := range server.bars {
+			if date := bar.Time.Format(time.DateOnly); date < "2026-10-12" || date > "2026-10-16" {
+				kept = append(kept, bar)
+			}
+		}
+		server.bars = kept
+		provider := New(Config{Now: func() time.Time { return now }, MaxBarsPerRequest: 800})
+		provider.fetchPage = server.page
+		start, end := cst("2026-08-03", "00:00").UTC(), cst("2026-08-15", "00:00").UTC()
+		rows, err := provider.FetchKlines(context.Background(), marketdata.KlineRequest{
+			SubjectID: "600519.XSHG", ProviderSymbol: "sh600519", ExchangeID: "XSHG", Frequency: tc.frequency, RequestID: "suspended",
+			Limit: 10 * tc.perDay, StartTime: start, EndTime: end,
+		})
+		require.NoError(t, err, tc.frequency)
+		inRange := 0
+		for _, row := range rows {
+			if !row.BarStart.Before(start) && row.BarStart.Before(end) {
+				inRange++
+			}
+		}
+		require.Equal(t, 10*tc.perDay, inRange, "%s：区间内 10 个交易日都要取全", tc.frequency)
+		require.Len(t, server.requests, 2, "%s：修正一次就够：%v", tc.frequency, server.requests)
+	}
+}
+
+// 盘中服务端还没生成正在形成的那根：窗口最新一根正好是区间内最后一根，区间已经取全，不能为此多取一次。
+func TestFetchKlinesIntradayNoRefetchWhenFormingBarMissing(t *testing.T) {
+	now := cst("2026-11-04", "10:05").Add(500 * time.Millisecond)
+	server := newFakeServer(t, cst("2026-11-03", "09:30").UTC(), cst("2026-11-04", "10:05").UTC())
+	provider := New(Config{Now: func() time.Time { return now }})
+	provider.fetchPage = server.page
+	rows, err := provider.FetchKlines(context.Background(), marketdata.KlineRequest{
+		SubjectID: "600519.XSHG", ProviderSymbol: "sh600519", ExchangeID: "XSHG", Frequency: "5m", RequestID: "forming",
+		Limit: 1, StartTime: cst("2026-11-04", "09:55").UTC(), EndTime: cst("2026-11-04", "10:00").UTC(),
+	})
+	require.NoError(t, err)
+	require.Len(t, server.requests, 1, "%v", server.requests)
+	require.Equal(t, cst("2026-11-04", "09:55").UTC(), rows[len(rows)-1].BarStart)
+}

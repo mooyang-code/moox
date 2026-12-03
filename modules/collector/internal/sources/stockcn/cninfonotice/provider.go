@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
@@ -70,7 +71,17 @@ type Provider struct {
 	orgLoaded bool
 	orgByCode map[string]string
 	orgErr    error
+
+	// primaryFailures 是巨潮查询连续失败的次数（成功一次清零）。到 primaryFailureLimit 后本实例后面的股票直接走新浪：
+	// 巨潮整体无响应时每只都先等满超时再回落，60 秒的实时批次只能走完一半，其余整行不写。
+	primaryFailures atomic.Int32
 }
+
+// primaryFailureLimit 是巨潮查询连续失败多少次后本实例不再试主源。
+const primaryFailureLimit = 3
+
+// errPrimarySkipped 表示巨潮已连续失败、本实例不再试主源，直接走新浪备源。
+var errPrimarySkipped = errors.New("巨潮已连续失败，本实例直接用新浪备源")
 
 func New(cfg Config) *Provider {
 	if cfg.CNINFOBaseURL == "" {
@@ -79,7 +90,7 @@ func New(cfg Config) *Provider {
 	if cfg.SinaBaseURL == "" {
 		cfg.SinaBaseURL = "https://vip.stock.finance.sina.com.cn"
 	}
-	fallback := marketdata.RateLimitPolicy{RequestsPerSecond: 15, Burst: 6, MaxConcurrent: 4, Cooldown: time.Second, RequestTimeout: 10 * time.Second}
+	fallback := marketdata.RateLimitPolicy{RequestsPerSecond: 15, Burst: 6, MaxConcurrent: 4, Cooldown: time.Second, RequestTimeout: 3 * time.Second}
 	cninfoHeaders := map[string]string{
 		"User-Agent": stockquote.BrowserUserAgent,
 		"Referer":    "https://www.cninfo.com.cn/new/commonUrl/pageOfSearch?url=disclosure/list/search",
@@ -149,16 +160,25 @@ func (p *Provider) FetchFields(ctx context.Context, req marketdata.FieldRequest)
 		return nil, nil
 	}
 	code := symbol[2:]
-	items, stockKnown, primaryErr := p.fetchPrimary(ctx, symbol, code, windowStart, windowEnd)
-	if primaryErr == nil {
-		if !stockKnown {
-			// 对照表已成功加载但查无此股：按“来源没有这只股票”处理，不报错、不回落。
-			return nil, nil
+	primaryErr := errPrimarySkipped
+	if p.primaryFailures.Load() < primaryFailureLimit {
+		var (
+			items      []noticeItem
+			stockKnown bool
+		)
+		items, stockKnown, primaryErr = p.fetchPrimary(ctx, symbol, code, windowStart, windowEnd)
+		if primaryErr == nil {
+			p.primaryFailures.Store(0)
+			if !stockKnown {
+				// 对照表已成功加载但查无此股：按“来源没有这只股票”处理，不报错、不回落。
+				return nil, nil
+			}
+			return aggregateNotices(slots, items, req.NoticeGroups), nil
 		}
-		return aggregateNotices(slots, items, req.NoticeGroups), nil
-	}
-	if ctx.Err() != nil {
-		return nil, fmt.Errorf("取 %s 公告：%w", req.SubjectID, primaryErr)
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("取 %s 公告：%w", req.SubjectID, primaryErr)
+		}
+		p.primaryFailures.Add(1)
 	}
 	// 主源失败时回落新浪公告列表页。
 	fallbackItems, fallbackErr := p.fetchSinaFallback(ctx, code, windowStart, windowEnd)
@@ -220,6 +240,8 @@ func (p *Provider) loadOrgIDs(ctx context.Context) (map[string]string, error) {
 		// 单标的上下文已撤销，不把取消错误缓存给后续标的。
 		return nil, err
 	}
+	// 其余失败缓存到实例结束：巨潮不可用时后续股票立即走新浪备源，不再每只各等一次超时（实时批次只有不到 60 秒）。
+	// 代价是补采函数的实例一次瞬时失败后，本实例后面的分块都走较慢的新浪备源（结果口径一致）。
 	p.orgLoaded, p.orgByCode, p.orgErr = true, mapping, err
 	return mapping, err
 }

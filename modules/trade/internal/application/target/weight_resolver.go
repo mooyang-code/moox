@@ -76,11 +76,6 @@ var ErrPermanent = errors.New("permanent target weight request")
 var (
 	defaultMaxSingleWeight = shared.MustDecimal("10")
 	defaultMaxGrossWeight  = shared.MustDecimal("20")
-	// Logical targets are expressed in base units, before the executor fans
-	// them out to exchange-specific child orders. Keep a exchange-independent finite
-	// precision for the persisted snapshot; child orders apply each exchange's
-	// own quantity step later.
-	logicalTargetQuantityStep = shared.MustDecimal("0.000000000000000001")
 )
 
 // heldConversion 是全部标的都保持时的换算结果：不换算任何数量，不带权益和报价。
@@ -230,7 +225,7 @@ func (r *WeightResolver) Resolve(ctx context.Context, request *eventpb.LogicalAc
 		// executor creates child orders; quantizing here would let the first
 		// member's step silently erase a quantity that another member can fill.
 		negative := quantity.IsNegative()
-		quantity = shared.FloorToStep(quantity.Abs(), logicalTargetQuantityStep)
+		quantity = shared.FloorToStep(quantity.Abs(), store.LogicalTargetQuantityStep)
 		if negative {
 			quantity = quantity.Neg()
 		}

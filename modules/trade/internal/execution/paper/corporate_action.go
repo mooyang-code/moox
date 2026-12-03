@@ -20,8 +20,10 @@ import (
 const (
 	// CorporateActionCheckInterval 是模拟盘会话检查 A 股除权除息的间隔。
 	CorporateActionCheckInterval = time.Minute
-	// corporateActionWindowStart 是每个交易日开始轮询快照切换的北京时间（08:30）。
-	corporateActionWindowStart = 8*time.Hour + 30*time.Minute
+	// corporateActionWindowStart 是每个交易日开始检查除权除息的北京时间（09:15，集合竞价开始），也是快照可采信的最早时间：
+	// 腾讯快照切日的过程没有实测过，时间可能先翻到今天、昨收价还没换成除权参考价，此时差值为 0 会被记成当日已检查、漏调且补不回来。
+	// 集合竞价开始后的快照一定是当天的；目标 09:30 才放行，从 09:15 起检查不耽误开盘。
+	corporateActionWindowStart = 9*time.Hour + 15*time.Minute
 	// corporateActionWindowEnd 是每个交易日停止除权除息检查的北京时间（15:00 收盘）。
 	corporateActionWindowEnd = 15 * time.Hour
 )
@@ -70,13 +72,14 @@ func (p *corporateActionProgress) resetForDate(today string) {
 	p.calAlerted = false
 }
 
-// AdjustCorporateActions 在 A 股交易日盘前（08:30 起、快照日期切到当天后）检查模拟账户开盘前过夜持仓的除权除息，
+// AdjustCorporateActions 在 A 股交易日盘前（09:15 起、只采信时间不早于当天 09:15 的快照）检查模拟账户开盘前过夜持仓的除权除息，
 // 若盘前未取到快照或前收则在 15:00 收盘前每轮重试；收盘仍未取到时当日告警一次后不再调整。
 //
 // 两阶段拉取：先批量预取腾讯快照并立即从 2 秒热缓存读出全部候选标的的快照（跳过停牌/退市与尚未切日的标的），
 // 再逐只向新浪请求前收盘价 P0，避免串行请求新浪导致快照缓存过期；
 // 同时核对 P0 对应的日线交易日不早于该标的最近一次已调交易日，防止停牌间隙或日线接口滞后引发跨日重复调整。
-// 写库阶段持有账户锁并在单事务内同步更新 t_paper_corporate_actions、t_paper_asset_balances 与 t_account_instrument_summaries（总成本不动）。
+// 写库阶段持有账户锁并在单事务内同步更新 t_paper_corporate_actions、t_paper_asset_balances 与 t_account_instrument_summaries（总成本不动），
+// 并把所属组合当前未过期目标里这只标的的目标数量同步乘以 P0/P1（同一组合多个子账户只乘一次，见 store.ApplyPaperCorporateAction）。
 func (a *Adapter) AdjustCorporateActions(ctx context.Context) (int, error) {
 	if a == nil || a.Account.Exchange != string(exchange.ExchangeAShare) ||
 		a.Account.ExecutionMode != string(exchange.ExecutionModePaper) || !a.Account.HasBalanceMarket() {
@@ -196,9 +199,14 @@ func (a *Adapter) AdjustCorporateActions(ctx context.Context) (int, error) {
 		if quoteSnap.Halted {
 			continue
 		}
-		snapDate := quoteSnap.QuoteTime.In(shanghaiZone).Format("2006-01-02")
-		if snapDate != today {
+		snapLocal := quoteSnap.QuoteTime.In(shanghaiZone)
+		if snapDate := snapLocal.Format("2006-01-02"); snapDate != today {
 			recordPending(instrumentID, fmt.Sprintf("快照日期为 %s，尚未切到 %s", snapDate, today), false)
+			continue
+		}
+		// 日期已是今天但早于 09:15 的快照，昨收价可能还没换成除权参考价：与尚未切日一样延后重试，不记已检查。
+		if snapLocal.Before(dayStart.Add(corporateActionWindowStart)) {
+			recordPending(instrumentID, fmt.Sprintf("快照时间 %s 早于 09:15，昨收价可能尚未换成除权参考价", snapLocal.Format("15:04:05")), false)
 			continue
 		}
 		ready = append(ready, readyItem{instrumentID: instrumentID, snapshot: quoteSnap})

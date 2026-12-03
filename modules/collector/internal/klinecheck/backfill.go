@@ -42,8 +42,10 @@ const (
 	// autoScanWindow 是一次扫描单个数据集的最大跨度（落后时分多次追赶）：窗口过大（例如 24 小时的 1 分钟线约
 	// 70 万行）会在公网链路上持续数分钟占满带宽，拖慢同一时段的策略与事件投递，读超时又使水位无法推进、
 	// 下一轮重复同样的大扫描。
-	autoScanWindow    = time.Hour
-	autoMaxChunks     = 2000
+	autoScanWindow = time.Hour
+	// autoMaxChunks 是一次自动补采作业的分块上限，必须大于最大数据集的标的数：同一根 K 线整体缺失时缺口集中在一个时刻，
+	// 对半缩小时间窗口分不开，上限小于标的数会让这个数据集的自动补采永久卡在这一根（全市场 A 股约 5200 只）。
+	autoMaxChunks     = MaxChunksPerJob
 	maxChunkAttempts  = 5
 	chunkInvokeLimit  = 90 * time.Second
 	chunkSafetyMargin = 30 * time.Second

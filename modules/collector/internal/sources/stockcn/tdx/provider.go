@@ -141,16 +141,32 @@ func (p *Provider) FetchKlines(ctx context.Context, req marketdata.KlineRequest)
 	if err != nil {
 		return nil, err
 	}
-	bars, err := p.fetchRange(ctx, market, code, category, offset, count)
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
+	var rows []marketdata.NormalizedKline
+	for attempt := 0; ; attempt++ {
+		bars, err := p.fetchRange(ctx, market, code, category, offset, count)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			return nil, fmt.Errorf("%w: fetch %s: %v", marketdata.ErrProtocol, providerSymbol, err)
 		}
-		return nil, fmt.Errorf("%w: fetch %s: %v", marketdata.ErrProtocol, providerSymbol, err)
-	}
-	rows, err := normalizeBars(req.SubjectID, providerSymbol, req.Frequency, bars, now, req.RequestID)
-	if err != nil {
-		return nil, err
+		if rows, err = normalizeBars(req.SubjectID, providerSymbol, req.Frequency, bars, now, req.RequestID); err != nil {
+			return nil, err
+		}
+		shift, err := windowShift(req, offset, rows)
+		if err != nil {
+			return nil, err
+		}
+		if shift == 0 {
+			break
+		}
+		if attempt == maxWindowShiftRetries {
+			// 报覆盖错误让这一块失败（管线会换备源），不能当成成功写入半段、再被补采记成“行情源没有”。
+			return nil, fmt.Errorf("%w: %s 的取数窗口修正 %d 次后仍早于区间终点 %s", marketdata.ErrHistoryCoverage, providerSymbol, attempt, req.EndTime.UTC().Format(time.RFC3339))
+		}
+		// 区间之后停过牌：标的自己的根数比市场少，窗口整体偏旧 shift 根。往新的方向挪 shift 根，最旧一端不动。
+		next := max(offset-shift, 0)
+		offset, count = next, count+(offset-next)
 	}
 	if len(rows) == 0 {
 		return nil, marketdata.ErrNoClosedBar
@@ -166,7 +182,7 @@ func (p *Provider) FetchKlines(ctx context.Context, req marketdata.KlineRequest)
 // 日线不按区间终点算偏移：固定从最新一根取起，一直取到区间起点，多出来的较新部分由管线按 [start, end) 截掉。
 // 停牌的标的缺少中间的 K 线，市场的交易日数不少于标的自身的根数，这样取的窗口一定覆盖到起点；
 // 若按终点算偏移，区间之后停过牌时窗口会整体偏旧、缺末尾几根且不报错。周线、月线只取最新 Limit 根。
-// 日内仍按交易序号算偏移，停牌造成的偏差由覆盖校验报错。
+// 日内仍按交易序号算偏移（一年的 5m 有一万多根，不能每次都从最新取起）；区间之后停过牌造成的偏旧由 windowShift 发现、修正后重取。
 func barWindow(req marketdata.KlineRequest, now time.Time) (int, int, error) {
 	frequency, _ := req.FrequencyValue()
 	if req.StartTime.IsZero() || frequency.Duration() <= 0 || frequency.Duration() > 24*time.Hour {
@@ -213,6 +229,47 @@ func barWindow(req marketdata.KlineRequest, now time.Time) (int, int, error) {
 	}
 	offset := max(newest-end-1, 0)
 	return int(offset), int(newest-offset-start) + 1, nil
+}
+
+// maxWindowShiftRetries 是日内窗口偏旧时修正重取的次数上限：一次修正通常就够，区间之后停牌分散在多处时可能要多一两次。
+const maxWindowShiftRetries = 3
+
+// windowShift 返回日内取数窗口比应有位置偏旧了几根（按市场交易序号），0 表示区间末尾已取到。
+//
+// barWindow 按市场交易序号算偏移：offset > 0 时，窗口最新一根应当是区间之后的第一根（多取的那一根）。
+// 标的在区间之后停过牌时，它自己的根数比市场少，同样的偏移落到更旧的位置：窗口最新一根落在区间内，区间末尾缺根，
+// 而覆盖校验只看最旧一根，照样通过。只要窗口最新一根不早于区间内最后一根，区间就取全了（服务端恰好还没生成
+// 正在形成的那根时就是这样，不必重取）；更旧时偏旧的根数 = 区间内最后一根的序号 − 实际最新一根的序号。
+// offset 为 0（已经从最新取起）时不判断：标的从区间末尾一直停牌到现在，区间之后本来就没有 K 线。
+// 最新一根不在交易桶上（换算不出序号）时也不判断，交给写入边界过滤。
+func windowShift(req marketdata.KlineRequest, offset int, rows []marketdata.NormalizedKline) (int, error) {
+	if offset == 0 || len(rows) == 0 || req.EndTime.IsZero() {
+		return 0, nil
+	}
+	newest := rows[len(rows)-1].BarStart
+	if !newest.Before(req.EndTime) {
+		return 0, nil
+	}
+	clock, err := markets.Clock(stockCNMarket, req.Frequency)
+	if err != nil {
+		return 0, fmt.Errorf("%w: %v", marketdata.ErrUnsupportedFrequency, err)
+	}
+	last, err := clock.LatestClosed(req.EndTime)
+	if err != nil {
+		return 0, err
+	}
+	want, err := clock.Ordinal(last)
+	if err != nil {
+		return 0, err
+	}
+	got, err := clock.Ordinal(barclock.Bucket{Key: newest})
+	if err != nil {
+		return 0, nil
+	}
+	if shift := want - got; shift > 0 {
+		return int(shift), nil
+	}
+	return 0, nil
 }
 
 // fetchRange 从偏移 offset 起往前取 count 根，超过单页上限时分页，按时间升序返回。
