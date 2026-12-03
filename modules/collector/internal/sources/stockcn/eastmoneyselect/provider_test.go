@@ -100,14 +100,14 @@ func TestRealtimeFailsWhenSourceNotUpdatedYet(t *testing.T) {
 	assert.NotContains(t, err.Error(), marketdata.ErrNoClosedBar.Error())
 }
 
-// 录制的 *ST西发（深市主板 ST）：名称带 ST，is_st=1，limit_pct=0.05。
+// 录制的 *ST西发（深市主板 ST）：名称带 ST，is_st=1；主板 ST 自 2026-07-06 起涨跌幅限制 0.1。
 func TestRealtimeMarksSTStocksAndLimitPct(t *testing.T) {
 	provider := serveFile(t, "select_st_000752.json", nil)
 	values, err := provider.FetchFields(context.Background(), realtimeRequest("000752.XSHE", "2026-11-11", "2026-11-12"))
 	require.NoError(t, err)
 	got := values[day("2026-11-11")]
 	assert.Equal(t, marketdata.IntField(1), got[FieldIsST])
-	assert.Equal(t, marketdata.DoubleField(0.05), got[FieldLimitPct], "主板 ST 涨跌幅限制 0.05")
+	assert.Equal(t, marketdata.DoubleField(0.1), got[FieldLimitPct], "主板 ST 涨跌幅限制 0.1")
 	assert.Equal(t, marketdata.DoubleField(0), got[FieldDividendPerShare])
 	assert.Equal(t, marketdata.DoubleField(263758491), got[FieldTotalShares])
 
@@ -319,52 +319,21 @@ func TestHistoricalFetchOnlyRequestsNeededPages(t *testing.T) {
 	}, bseVals)
 }
 
-// 实时路径仅选 limit_pct 的各分支：创业板/科创板不发请求直接给 0.2；主板需查东财判断 ST（不返回未选字段）。
+// 实时路径仅选 limit_pct：各板块都按板块直接给出，不发请求、不带出未选字段；主板 ST 自 2026-07-06 起与主板一样是 0.1。
 func TestRealtimeLimitPctOnlyBranches(t *testing.T) {
 	calls := 0
-	var respBody []byte
 	provider := serve(t, func(w http.ResponseWriter, _ *http.Request) {
 		calls++
-		_, _ = w.Write(respBody)
+		_, _ = w.Write([]byte(`{"result":{"data":[]},"success":true}`))
 	})
-
-	// 创业板与科创板仅选 limit_pct：零请求，直接返回 0.2。
-	for _, subject := range []string{"300750.XSHE", "688981.XSHG"} {
+	for subject, want := range map[string]float64{"300750.XSHE": 0.2, "688981.XSHG": 0.2, "000752.XSHE": 0.1, "600519.XSHG": 0.1} {
 		values, err := provider.FetchFields(context.Background(), realtimeRequest(subject, "2026-11-11", "2026-11-12", FieldLimitPct))
 		require.NoError(t, err)
 		assert.Equal(t, map[time.Time]map[string]marketdata.FieldValue{
-			day("2026-11-11"): {FieldLimitPct: marketdata.DoubleField(0.2)},
-		}, values)
+			day("2026-11-11"): {FieldLimitPct: marketdata.DoubleField(want)},
+		}, values, subject)
 	}
-	assert.Zero(t, calls, "创业板与科创板仅选 limit_pct 时不发 HTTP 请求")
-
-	// 沪深主板仅选 limit_pct：ST 返回 0.05，非 ST 返回 0.1，且不带出未选字段。
-	respBody = []byte(`{"result":{"data":[{"SECURITY_CODE":"000752","SECURITY_NAME_ABBR":"*ST西发","TOTAL_SHARES":100,"MAX_TRADE_DATE":"2026-11-11"}]},"success":true}`)
-	values, err := provider.FetchFields(context.Background(), realtimeRequest("000752.XSHE", "2026-11-11", "2026-11-12", FieldLimitPct))
-	require.NoError(t, err)
-	assert.Equal(t, map[time.Time]map[string]marketdata.FieldValue{
-		day("2026-11-11"): {FieldLimitPct: marketdata.DoubleField(0.05)},
-	}, values)
-
-	// 主板仅选 limit_pct 且接口未收录（item==nil）或标注日晚于区间：仍返回 0.1。
-	respBody = []byte(`{"result":{"data":[]},"success":true}`)
-	values, err = provider.FetchFields(context.Background(), realtimeRequest("600519.XSHG", "2026-11-11", "2026-11-12", FieldLimitPct))
-	require.NoError(t, err)
-	assert.Equal(t, map[time.Time]map[string]marketdata.FieldValue{
-		day("2026-11-11"): {FieldLimitPct: marketdata.DoubleField(0.1)},
-	}, values)
-
-	respBody = []byte(`{"result":{"data":[{"SECURITY_CODE":"600519","SECURITY_NAME_ABBR":"贵州茅台","MAX_TRADE_DATE":"2026-11-12"}]},"success":true}`)
-	values, err = provider.FetchFields(context.Background(), realtimeRequest("600519.XSHG", "2026-11-11", "2026-11-12", FieldLimitPct))
-	require.NoError(t, err)
-	assert.Equal(t, map[time.Time]map[string]marketdata.FieldValue{
-		day("2026-11-11"): {FieldLimitPct: marketdata.DoubleField(0.1)},
-	}, values)
-
-	// 主板仅选 limit_pct 且选股器尚未更新到当日（day < req.Start）：报错等待重试，避免漏判新 ST。
-	respBody = []byte(`{"result":{"data":[{"SECURITY_CODE":"600519","SECURITY_NAME_ABBR":"贵州茅台","MAX_TRADE_DATE":"2026-11-10"}]},"success":true}`)
-	_, err = provider.FetchFields(context.Background(), realtimeRequest("600519.XSHG", "2026-11-11", "2026-11-12", FieldLimitPct))
-	require.Error(t, err)
+	assert.Zero(t, calls, "仅选 limit_pct 时不发 HTTP 请求")
 }
 
 // 新浪页面严格解析：未知股票空表不报错（仅出 limit_pct）；缺表、主表/子表未闭合、子表间截断、列数错、日期/股数非法或 HTTP 404/500 一律整只报错。

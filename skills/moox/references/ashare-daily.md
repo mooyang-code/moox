@@ -10,7 +10,7 @@ A 股日线任务可以在每根日线上带九组附加字段，共 118 个：�
 - **三条内置手动任务，按需要选。** “A 股日线（全量附加字段）”（`dasftksvjhj2jom4vhj0`）带全部 118 个附加字段，任一附加来源当天报错，这只股票当天整行不写；“A 股 K 线 1d”（`dasftksvjhj2jom4vhi0`）只有日线行情，不受附加来源影响；“A 股 K 线 1h（含复权因子）”（`dasftksvjhj2jom4vhn0`）直采 1h（通达信主源回看 365 天，东方财富备源回看 30 天，按交易时钟每天 4 根 `09:30`/`10:30`/`13:00`/`14:00`）并携带 `adj_factor`（适用频率 `1d`、`1h`），因子任务可直接写 `close * adj_factor`。三条都默认停用，`setup start` 不会启用它们。
 - **日线在北京时间次日 08:00 才采集。** 交易日 D 的日线在 D+1 日 08:00 到。用它做来源的日内策略，D 日 15:00 收盘那一根的结果在次日开盘前给出。
 - **内置任务只覆盖沪深 300（标签 `cn_hs300`）。** 自建日线任务（2b）可以绑别的 A 股股票标签，例如 `cn_a_sh_sz`（沪深两市全部股票，不含北交所，经 `sync.boards: sh_main,sz_main,chinext,star` 筛选）或 `cn_a_share`（沪深北全部股票），建任务时不按标签限制附加字段。除 `limit_pct` 外，附加字段只对沪深两个交易所的股票取数；北交所股票照常有日线行情与 `limit_pct`（0.3），其余附加列为空，用到它们的市值、估值、筹码、大盘资金流与宏观因子也为空。
-- **各附加来源历史覆盖与限制不同。** 换手率有完整历史；总股本与流通股本在补历史与补采时自动切到新浪股本变动历史页（`TotalStock`/`LiuTongA`），可补上市以来的历史股本（`dividend_per_share` 与 `is_st` 补历史仍为空）；`limit_pct` 对区间内每天都算出值，但补历史时拿不到历史 ST 状态一律按非 ST 计，且不判断新股上市初期无涨跌幅限制的那几天（涨停价在因子里用 `round((delay(close * adj_factor, 1) / adj_factor) * (1 + limit_pct) * 100) / 100` 计算，与收盘价比较留 `0.005` 余量）；宏观货币自 `2008-02-16` 起有值（按统计月次月 16 日保守生效）；大盘资金流仅提供最近约 120 个交易日（约半年，更早日期留空）；个股资金流来自新浪，回溯约 6 年；公司公告关键词写在任务的 `collect_params.notice_groups`（最多 4 组、序列化 ≤ 400 字节、同空间仅允许一条任务配置，`UpdateTask` 允许修改并自动触发采集计划重推），改关键词后旧历史不会自动重算需对需要的区间执行 `kline backfill --force` 强制重拉，且个股停牌期间的公告会丢。
+- **各附加来源历史覆盖与限制不同。** 换手率有完整历史；总股本与流通股本在补历史与补采时自动切到新浪股本变动历史页（`TotalStock`/`LiuTongA`），可补上市以来的历史股本（`dividend_per_share` 与 `is_st` 补历史仍为空）；`limit_pct` 对区间内每天都算出值，只按板块给出（主板风险警示股票自 2026-07-06 起也是 10%，此前主板 ST 的 5% 不还原），且不判断新股上市初期无涨跌幅限制的那几天（涨停价在因子里用 `round((delay(close * adj_factor, 1) / adj_factor) * (1 + limit_pct) * 100) / 100` 计算，与收盘价比较留 `0.005` 余量）；宏观货币自 `2008-02-16` 起有值（按统计月次月 16 日保守生效）；大盘资金流仅提供最近约 120 个交易日（约半年，更早日期留空）；个股资金流来自新浪，回溯约 6 年；公司公告关键词写在任务的 `collect_params.notice_groups`（最多 4 组、序列化 ≤ 400 字节、同空间仅允许一条任务配置，`UpdateTask` 允许修改并自动触发采集计划重推），改关键词后旧历史不会自动重算需对需要的区间执行 `kline backfill --force` 强制重拉，且个股停牌期间的公告会丢。
 - **沪深 300 里没有 ST 股**，`is_st` 在这个股票池里基本恒为 0。
 
 全部命令在产物包目录（或源码仓库根目录）执行，默认读当前目录的 `moox.toml`。`--space-id` 在多数规格命令里默认值是 `crypto`（但 `collector status`、`collector fetch-plan show|pause|resume|reregister`、`collector kline`、`collector resample`、`collector subjects exclude|unexclude|exclusions`、`collector history-seed skip`、`collector task create/delete` 以及 `archive tasks|partitions` 等没有默认值，必须写），下面带这个参数的命令（`collector`、`factor`、`strategy`）都要写 `--space-id stockcn`；`metadata apply`（用 `--spaces`）、`host`、`setup restart` 没有这个参数。
@@ -249,7 +249,7 @@ portfolio: {max_missing: 0.2}
 - 用 `moox-cli data kline get`（[`data-query.md`](data-query.md)）查询 A 股日线时：若同时启用了纯日线与带附加字段两条 1d 任务，直接传 `--dataset-id` 区分（要看附加字段则显式加上 `--columns`）。
 - `kline check --deep` 不检查附加字段（它们允许为空）。要看附加字段有没有值，在管理台数据页打开带附加字段那条任务的结果数据集取几行看（或用 `moox-cli data kline get --space-id stockcn --dataset-id <结果数据集ID> --interval 1d --symbol <标的> --columns open,close,adj_factor,sw_l1,turnover_rate`）：抽一只近期除过权的股票看 `adj_factor` 在除权日变化；抽一只银行股，`fin_total_revenue` 为空是正常的。
 - 管理台“数据采集 › 数据源”页下方的“附加字段来源”应列出复权因子、申万行业、财务报表、换手率、股本与股利、大盘资金流、货币供应量、个股资金流、公司公告九个来源和它们的字段。
-- 换手率、股本与涨跌幅限制、大盘资金流、宏观货币、个股资金流、公司公告：在管理台数据页取最近一个交易日的几行，`turnover_rate` 与行情软件的换手率一致，`total_shares × close` 与总市值一致（补出来的历史里 `total_shares`、`float_shares` 与按非 ST 计的 `limit_pct` 均有值，`dividend_per_share`、`is_st` 留空）；`mkt_main_net_inflow` 与东方财富大盘资金流向逐日核对；跨 15 日/16 日边界核对 `cn_money_report_month`、`cn_m1_yoy`、`cn_m2_yoy` 在 16 日准确切换；`ff_net` 与 `ff_r0_net`～`ff_r3_net` 之和一致；`notice_count` 与 `notice_g1`～`notice_g4` 与巨潮公告标题一致。
+- 换手率、股本与涨跌幅限制、大盘资金流、宏观货币、个股资金流、公司公告：在管理台数据页取最近一个交易日的几行，`turnover_rate` 与行情软件的换手率一致，`total_shares × close` 与总市值一致（补出来的历史里 `total_shares`、`float_shares` 与按板块给出的 `limit_pct` 均有值，`dividend_per_share`、`is_st` 留空）；`mkt_main_net_inflow` 与东方财富大盘资金流向逐日核对；跨 15 日/16 日边界核对 `cn_money_report_month`、`cn_m1_yoy`、`cn_m2_yoy` 在 16 日准确切换；`ff_net` 与 `ff_r0_net`～`ff_r3_net` 之和一致；`notice_count` 与 `notice_g1`～`notice_g4` 与巨潮公告标题一致。
 
 ## 常见问题
 
@@ -263,6 +263,6 @@ portfolio: {max_missing: 0.2}
 | 启用或停用日线任务后几分钟了 `collector fetch-plan show` 还是未生效 | 计划在等下发确认（云函数操作慢、失败），或数据集在等旧份过窗口 | 看 `collector status` 的等待原因与失败原因 |
 | 申万行业全部失败，日志里有证书校验错误 | 申万网站换了证书链，内嵌的中间证书不再适用 | 需要更新程序里内嵌的证书，向用户说明后停下，不要关闭校验 |
 | 某只股票 `sw_l1` 一直为空 | 申万文件里没有它的记录（新股等） | 正常；策略里按缺数处理 |
-| 补出来的历史里 `dividend_per_share`、`is_st` 为空 | 东方财富选股器只有当日值，补历史分支只从新浪补总股本与流通股本 | 正常；历史 `total_shares`、`float_shares` 与 `limit_pct`（按非 ST）均有值 |
+| 补出来的历史里 `dividend_per_share`、`is_st` 为空 | 东方财富选股器只有当日值，补历史分支只从新浪补总股本与流通股本 | 正常；历史 `total_shares`、`float_shares` 与 `limit_pct`（按板块）均有值 |
 | 筹码因子最近一段才有值 | 默认回看 210 个交易日，源数据的历史不够 | 把日线和换手率的历史补够（第 3 节），再 `factor recalc submit` |
 | 15:00 那一根策略结果到第二天早上才出 | 日线次日 08:00 才采集 | 设计如此 |

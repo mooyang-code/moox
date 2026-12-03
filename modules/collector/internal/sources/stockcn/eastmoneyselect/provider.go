@@ -3,7 +3,7 @@
 // 实时批次（FieldRequest.Realtime=true）向东方财富选股器取当日值（价格、市值、市盈率、股息率按盘中实时价计算，
 // 这里只取和价格无关的股本、每股股利与 ST 标记）；其余批次（首次接入补历史、补采、强制重拉）改向新浪股本变动历史页
 // 取总股本（TotalStock）与流通股本（LiuTongA），每股股利与是否 ST 补历史时留空。
-// 涨跌幅限制比例（limit_pct）按板块与当日是否 ST 对区间内每个交易日算出值，不依赖当日值接口有没有返回。
+// 涨跌幅限制比例（limit_pct）按板块对区间内每个交易日算出值，不依赖当日值接口有没有返回。
 package eastmoneyselect
 
 import (
@@ -114,18 +114,16 @@ func (n *number) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
-// limitPctFor 按板块与当日是否 ST 返回 A 股常规涨跌幅限制比例：
-// 北交所 0.3，创业板与科创板 0.2（ST 仍为 0.2），沪深主板正常 0.1、ST 为 0.05。
-func limitPctFor(board string, isST bool) float64 {
+// limitPctFor 按板块返回 A 股常规涨跌幅限制比例：北交所 0.3，创业板与科创板 0.2，沪深主板 0.1。
+// 是否 ST 不影响：沪深交易所修订的交易规则自 2026-07-06 起把主板风险警示股票的涨跌幅由 5% 调为 10%，
+// 创业板、科创板的 ST 本来就与非 ST 相同。2026-07-06 之前主板 ST 的 0.05 不还原（补历史本来也拿不到当日是否 ST）。
+func limitPctFor(board string) float64 {
 	switch board {
 	case stockquote.AShareBoardBSE:
 		return 0.3
 	case stockquote.AShareBoardChiNext, stockquote.AShareBoardSTAR:
 		return 0.2
 	default:
-		if isST {
-			return 0.05
-		}
 		return 0.1
 	}
 }
@@ -143,11 +141,11 @@ func wantsField(fields []string, id string) bool {
 }
 
 // FetchFields 按 FieldRequest.Realtime 分两条路：
-//   - 实时批次（Realtime=true）：向东方财富选股器取当日值（股本、每股股利、是否 ST），并结合是否 ST 填 limit_pct；
+//   - 实时批次（Realtime=true）：向东方财富选股器取当日值（股本、每股股利、是否 ST）；
 //   - 其余批次（补历史、补采、强制重拉）：向新浪股本变动历史页取总股本（TotalStock）与流通股本（LiuTongA），
-//     区间内每个交易日取变动日期不晚于它的最近一条；每股股利与是否 ST 留空；limit_pct 按非 ST 对每天算出值。
+//     区间内每个交易日取变动日期不晚于它的最近一条；每股股利与是否 ST 留空。
 //
-// 无论哪条路，区间内每个交易日都算出 limit_pct，不依赖当日值接口有没有返回（含北交所 0.3）。
+// 无论哪条路，区间内每个交易日都按板块算出 limit_pct，不发请求、不依赖当日值接口有没有返回（含北交所 0.3）。
 func (p *Provider) FetchFields(ctx context.Context, req marketdata.FieldRequest) (map[time.Time]map[string]marketdata.FieldValue, error) {
 	if !req.End.After(req.Start) {
 		return nil, nil
@@ -179,7 +177,7 @@ func (p *Provider) FetchFields(ctx context.Context, req marketdata.FieldRequest)
 		if !wantLimit {
 			return
 		}
-		pct := marketdata.DoubleField(limitPctFor(board, false))
+		pct := marketdata.DoubleField(limitPctFor(board))
 		for _, day := range days {
 			setValue(day, FieldLimitPct, pct)
 		}
@@ -199,7 +197,7 @@ func (p *Provider) FetchFields(ctx context.Context, req marketdata.FieldRequest)
 		return p.fetchHistorical(ctx, symbol[2:], board, days, wantTotal, wantFloat, wantLimit)
 	}
 
-	needEastMoney := wantTotal || wantFloat || wantDiv || wantST || (wantLimit && (board == stockquote.AShareBoardSHMain || board == stockquote.AShareBoardSZMain))
+	needEastMoney := wantTotal || wantFloat || wantDiv || wantST
 	if !needEastMoney {
 		fillDefaultLimit()
 		if len(result) == 0 {
@@ -259,18 +257,12 @@ func (p *Provider) FetchFields(ctx context.Context, req marketdata.FieldRequest)
 	if wantDiv && item.Yield.ok && item.Yield.value >= 0 && item.Price.ok && item.Price.value > 0 {
 		setValue(day, FieldDividendPerShare, marketdata.DoubleField(item.Yield.value/100*item.Price.value))
 	}
-	if name := strings.TrimSpace(item.Name); name != "" {
-		isST := strings.Contains(strings.ToUpper(name), "ST")
-		if wantST {
-			st := int64(0)
-			if isST {
-				st = 1
-			}
-			setValue(day, FieldIsST, marketdata.IntField(st))
+	if name := strings.TrimSpace(item.Name); name != "" && wantST {
+		st := int64(0)
+		if strings.Contains(strings.ToUpper(name), "ST") {
+			st = 1
 		}
-		if wantLimit && isST {
-			setValue(day, FieldLimitPct, marketdata.DoubleField(limitPctFor(board, true)))
-		}
+		setValue(day, FieldIsST, marketdata.IntField(st))
 	}
 	if len(result) == 0 {
 		return nil, nil
@@ -297,7 +289,7 @@ func (p *Provider) fetchHistorical(ctx context.Context, code, board string, days
 		}
 	}
 	result := make(map[time.Time]map[string]marketdata.FieldValue, len(days))
-	defaultLimit := marketdata.DoubleField(limitPctFor(board, false))
+	defaultLimit := marketdata.DoubleField(limitPctFor(board))
 	for _, day := range days {
 		date := commonsrc.DateInt(day)
 		row := make(map[string]marketdata.FieldValue, 3)
