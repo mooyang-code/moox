@@ -294,7 +294,9 @@ func (a *Adapter) degradedPrice(
 	if err != nil {
 		return shared.Zero(), err
 	}
-	telemetry.Note(telemetry.AttentionValuationDegraded, account.Name+"："+asset+" 取不到价，权益"+value.How, a.now())
+	if !value.Transient {
+		telemetry.Note(telemetry.AttentionValuationDegraded, account.Name+"："+asset+" 取不到价，权益"+value.How, a.now())
+	}
 	return value.Price, nil
 }
 
