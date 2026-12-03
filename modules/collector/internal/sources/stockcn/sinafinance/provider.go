@@ -164,6 +164,7 @@ func (p *Provider) FetchFields(ctx context.Context, req marketdata.FieldRequest)
 			return nil, fmt.Errorf("%w: 解析 %s 财务报表 %s：%v", marketdata.ErrProtocol, symbol, table, err)
 		}
 	}
+	capAnnualByNextQ1(reports)
 	values := make(map[time.Time]map[string]marketdata.FieldValue)
 	for _, day := range commonsrc.DayKeys(req.Start, req.End) {
 		if row := fieldsOn(reports, commonsrc.DateInt(day)); row != nil {
@@ -268,6 +269,22 @@ func mergeTable(reports map[int]*report, table string, body []byte) error {
 		}
 	}
 	return nil
+}
+
+// capAnnualByNextQ1 在三张表合并之后，把每份年报的披露日再与次年一季报的披露日取较早者。
+// 较早年份的年报三张表都会被下一份年报当作对比数重新列示，只剩法定截止日（次年 4-30）；次年一季报的资产负债表却常常保留着
+// 首次披露日（例如 4 月中旬）。不收紧的话，补历史时一季报披露后到 4-30 之间当期是一季报、上年年报却还没生效，
+// 滚动值、上一期单季同比都算不出来，和当时实时采到的对不上。交易所要求年报不晚于一季报披露，所以这样不会用到未来数据。
+func capAnnualByNextQ1(reports map[int]*report) {
+	for period, annual := range reports {
+		if period%10000 != 1231 {
+			continue
+		}
+		q1 := reports[(period/10000+1)*10000+331]
+		if q1 != nil && q1.disclosed > 0 && (annual.disclosed == 0 || q1.disclosed < annual.disclosed) {
+			annual.disclosed = q1.disclosed
+		}
+	}
 }
 
 func parseDate(text string) (int, error) {
