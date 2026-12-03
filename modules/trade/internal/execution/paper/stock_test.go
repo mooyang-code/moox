@@ -223,6 +223,11 @@ func TestDegradedLastPriceFollowsSession(t *testing.T) {
 		fresh(beijingTime("2026-11-07 03:00:00")), nil, context.DeadlineExceeded)
 	require.NoError(t, err)
 	require.Equal(t, "10", value.Price.String())
+	require.True(t, value.Transient, "仍在交易、暂时取价失败时用最后已知价顶上，不发关注项")
+	halted, err := execution.DegradedPrice(context.Background(), execution.ValuationNotTrading, last,
+		fresh(beijingTime("2026-11-07 03:00:00")), nil, context.DeadlineExceeded)
+	require.NoError(t, err)
+	require.False(t, halted.Transient, "停止交易照旧发关注项")
 	_, err = execution.DegradedPrice(context.Background(), execution.ValuationQuoteFailed, last,
 		fresh(beijingTime("2026-11-09 10:00:00")), nil, context.DeadlineExceeded)
 	require.ErrorIs(t, err, context.DeadlineExceeded)

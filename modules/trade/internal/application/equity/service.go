@@ -244,8 +244,12 @@ func (s *Service) lastPrice(accountID, asset string) execution.LastPrice {
 }
 
 // noteDegraded 记一条估值降级的关注项并限频写日志。关注项标签只带账户和资产，不带数量和价格（带变化的数字会让指标序列不断增长）。
-func (s *Service) noteDegraded(ctx context.Context, account store.TradingAccountRecord, asset, reason, how string) {
-	telemetry.Note(telemetry.AttentionValuationDegraded, account.Name+"："+strings.ToUpper(asset)+" 取不到价，权益"+how, s.now())
+// 暂时取价失败、用最后已知价顶上的（value.Transient）只写日志。
+func (s *Service) noteDegraded(ctx context.Context, account store.TradingAccountRecord, asset, reason string, value execution.DegradedValue) {
+	how := value.How
+	if !value.Transient {
+		telemetry.Note(telemetry.AttentionValuationDegraded, account.Name+"："+strings.ToUpper(asset)+" 取不到价，权益"+how, s.now())
+	}
 	s.warnMu.Lock()
 	if s.degradedWarned == nil {
 		s.degradedWarned = make(map[string]int64)
@@ -700,7 +704,7 @@ func (s *Service) degradedPrice(
 	if err != nil {
 		return shared.Zero(), 0, err
 	}
-	s.noteDegraded(ctx, account, asset, reason, value.How)
+	s.noteDegraded(ctx, account, asset, reason, value)
 	return value.Price, 0, nil
 }
 
