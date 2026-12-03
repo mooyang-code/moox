@@ -554,6 +554,14 @@ func TestFetchKlinesIntradayRefetchesFromNewestWhenWindowIsEmpty(t *testing.T) {
 		_, err = provider.FetchKlines(context.Background(), request)
 		require.ErrorIs(t, err, marketdata.ErrNoClosedBar, "%s：上市前的分块记行情源没有：%v", tc.frequency, listedLater.requests)
 
+		// 上市一周后停牌、一直停到现在：区间落在停牌期内，全部历史里没有一根在区间内，同样是行情源确实没有。
+		stillSuspended := newFakeServerFor(t, tc.frequency, tc.category, cst("2026-08-03", "09:30").UTC(), cst("2026-08-08", "00:00").UTC())
+		provider.fetchPage = stillSuspended.page
+		inSuspension := request
+		inSuspension.StartTime, inSuspension.EndTime = cst("2026-08-17", "09:30").UTC(), cst("2026-08-22", "00:00").UTC()
+		_, err = provider.FetchKlines(context.Background(), inSuspension)
+		require.ErrorIs(t, err, marketdata.ErrNoClosedBar, "%s：整段停牌的分块记行情源没有：%v", tc.frequency, stillSuspended.requests)
+
 		delisted := &fakeServer{category: tc.category}
 		provider.fetchPage = delisted.page
 		_, err = provider.FetchKlines(context.Background(), request)
