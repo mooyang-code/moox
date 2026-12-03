@@ -2,6 +2,7 @@ package paper
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -67,13 +68,22 @@ func seedASharePaperAccount(t *testing.T, holdings map[string]struct {
 	db, err := store.Open(filepath.Join(t.TempDir(), "trade.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	return db, addASharePaperAccount(t, db, "paper-cn-1", holdings)
+}
 
+// addASharePaperAccount 在 stockcn 空间建一个 A 股模拟账户，并按 holdings 用一笔买入成交建好每只股票的持仓。
+func addASharePaperAccount(t *testing.T, db *store.Store, accountID string, holdings map[string]struct {
+	qty   string
+	price string
+	at    time.Time
+}) store.TradingAccountRecord {
+	t.Helper()
 	account := store.TradingAccountRecord{
-		SpaceID: "stockcn", TradingAccountID: "paper-cn-1", Name: "A 股模拟盘", Exchange: "ashare",
+		SpaceID: "stockcn", TradingAccountID: accountID, Name: "A 股模拟盘 " + accountID, Exchange: "ashare",
 		Markets: []string{"equity"}, ExecutionMode: "PAPER", Environment: "PRODUCTION",
 		SettlementAsset: "CNY", Status: "ENABLED",
 		PaperConfig: &store.PaperAccountConfigRecord{
-			SpaceID: "stockcn", TradingAccountID: "paper-cn-1",
+			SpaceID: "stockcn", TradingAccountID: accountID,
 			InitialBalance: "10000000", MakerFeeRate: "0.00025", TakerFeeRate: "0.00025", SlippageBPS: "0",
 		},
 	}
@@ -90,11 +100,12 @@ func seedASharePaperAccount(t *testing.T, holdings map[string]struct {
 			}); err != nil {
 				return err
 			}
-			orderID := "ord-" + symbol
+			id := accountID + "-" + symbol
+			orderID := "ord-" + id
 			limitPrice := hold.price
 			if err := tx.CreateOrder(store.OrderRecord{
 				SpaceID: account.SpaceID, TradingAccountID: account.TradingAccountID,
-				OrderID: orderID, ClientOrderID: "cli-" + symbol, ExchangeOrderID: "ex-" + symbol,
+				OrderID: orderID, ClientOrderID: "cli-" + id, ExchangeOrderID: "ex-" + id,
 				MarketType: "equity", InstrumentID: symbol, ExchangeSymbol: symbol,
 				Side: "BUY", OrderType: "LIMIT", TimeInForce: "IOC", LimitPrice: &limitPrice,
 				Quantity: hold.qty, ReferencePrice: hold.price, State: "FILLED",
@@ -104,8 +115,8 @@ func seedASharePaperAccount(t *testing.T, holdings map[string]struct {
 			}
 			if _, err := tx.InsertFill(store.FillRecord{
 				SpaceID: account.SpaceID, TradingAccountID: account.TradingAccountID,
-				FillID: "fill-" + symbol, OrderID: orderID, ExchangeOrderID: "ex-" + symbol,
-				ExchangeTradeID: "tr-" + symbol, MarketType: "equity", InstrumentID: symbol,
+				FillID: "fill-" + id, OrderID: orderID, ExchangeOrderID: "ex-" + id,
+				ExchangeTradeID: "tr-" + id, MarketType: "equity", InstrumentID: symbol,
 				ExchangeSymbol: symbol, Side: "BUY", Quantity: hold.qty, Price: hold.price,
 				Fee: "0", FeeAsset: "CNY", RealizedPnL: "0", SettlementAsset: "CNY",
 				TradedAt: hold.at.UnixMilli(),
@@ -115,7 +126,7 @@ func seedASharePaperAccount(t *testing.T, holdings map[string]struct {
 		}
 		return nil
 	}))
-	return db, account
+	return account
 }
 
 func appendEquityFill(t *testing.T, db *store.Store, account store.TradingAccountRecord, id, symbol, side, qty, price string, at time.Time) {
@@ -465,7 +476,7 @@ func TestPaperCorporateActionsStaleSnapshotRetryAndCloseAlert(t *testing.T) {
 		"301080.XSHE": {qty: "1000", price: "79", at: buyAt},
 	})
 
-	now := beijingTime("2026-12-02 09:10:00")
+	now := beijingTime("2026-12-02 09:15:30")
 	market := &fakeCorporateActionMarket{
 		snapshots: map[string]execution.CorporateActionSnapshot{
 			"002653.XSHE": {PrevClose: shared.MustDecimal("60.26"), QuoteTime: beijingTime("2026-12-01 15:00:00")},
@@ -570,7 +581,7 @@ func TestPaperCorporateActionsEndToEndWithRecordedFeedsPostOpenAndSuspendedResum
 	require.Equal(t, "1250", bal.Totals["000001.XSHE"].String(), "停牌复牌取停牌前 12.500，1000 -> 1250")
 }
 
-// 非交易日、开盘前窗口之前（<08:30）均不发任何行情请求。
+// 非交易日、开盘前窗口之前（<09:15）均不发任何行情请求。
 func TestPaperCorporateActionsSkipsNonTradingDayAndEarlyMorning(t *testing.T) {
 	db, account := seedASharePaperAccount(t, map[string]struct {
 		qty   string
@@ -584,6 +595,7 @@ func TestPaperCorporateActionsSkipsNonTradingDayAndEarlyMorning(t *testing.T) {
 		beijingTime("2026-10-10 09:20:00"),
 		beijingTime("2026-10-01 09:20:00"),
 		beijingTime("2026-10-12 08:20:00"),
+		beijingTime("2026-10-12 09:14:59"),
 	} {
 		adapter := &Adapter{Account: account, Store: db, MarketData: market, Now: func() time.Time { return ts }}
 		adjusted, err := adapter.AdjustCorporateActions(context.Background())
@@ -664,4 +676,248 @@ func TestPaperCorporateActionsGlobalSinaLagNeverMisadjustsNormalStock(t *testing
 	bal2, err := db2.GetPaperBalanceSnapshot(context.Background(), account2.SpaceID, account2.TradingAccountID)
 	require.NoError(t, err)
 	require.Equal(t, "1250", bal2.Totals["000001.XSHE"].String())
+}
+
+// 回归审查第 6 条：快照日期已是今天但时间早于 09:15（昨收价可能还没换成除权参考价）时不采信：
+// 不调整、不记已检查、不请求新浪，记为等待；09:15 之后的快照到来时照常完成调整。
+func TestPaperCorporateActionsIgnoresSnapshotBeforeAuctionStart(t *testing.T) {
+	db, account := seedASharePaperAccount(t, map[string]struct {
+		qty   string
+		price string
+		at    time.Time
+	}{
+		"301688.XSHE": {qty: "500", price: "40", at: beijingTime("2026-12-01 10:00:00")},
+	})
+	now := beijingTime("2026-12-02 09:16:00")
+	market := &fakeCorporateActionMarket{
+		snapshots: map[string]execution.CorporateActionSnapshot{
+			// 时间已翻到今天，昨收价仍是除权前的 40.00。
+			"301688.XSHE": {PrevClose: shared.MustDecimal("40.00"), QuoteTime: beijingTime("2026-12-02 09:10:00")},
+		},
+		prevCloses: map[string]execution.PrevDailyClose{
+			"301688.XSHE": {TradeDate: "2026-12-01", Price: shared.MustDecimal("40.00")},
+		},
+	}
+	adapter := &Adapter{Account: account, Store: db, MarketData: market, Now: func() time.Time { return now }}
+	adjusted, err := adapter.AdjustCorporateActions(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, 0, adjusted)
+	require.Zero(t, market.prevCalls, "早于 09:15 的快照不进入取前收盘价阶段")
+	require.Contains(t, adapter.corporateActions.pending, "301688.XSHE")
+	require.NotContains(t, adapter.corporateActions.checked, "301688.XSHE", "不能记成当日已检查")
+
+	now = beijingTime("2026-12-02 09:17:00")
+	market.snapshots["301688.XSHE"] = execution.CorporateActionSnapshot{PrevClose: shared.MustDecimal("20.00"), QuoteTime: beijingTime("2026-12-02 09:15:05")}
+	adjusted, err = adapter.AdjustCorporateActions(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, 1, adjusted)
+	require.Empty(t, adapter.corporateActions.pending)
+	bal, err := db.GetPaperBalanceSnapshot(context.Background(), account.SpaceID, account.TradingAccountID)
+	require.NoError(t, err)
+	require.Equal(t, "1000", bal.Totals["301688.XSHE"].String())
+}
+
+// seedCorporateActionTarget 建 stockcn 空间的策略组合 logical-cn，把 accountIDs 都加为成员，
+// 再按生产路径（AcceptLogicalAccountTargetWithHistoryLocked）写入一份当前目标与目标历史。
+// refPrices 是换算参考价，形状与生产一致：按标的存参考价证据对象。
+func seedCorporateActionTarget(t *testing.T, db *store.Store, accountIDs []string, targets []store.InstrumentQuantity, refPrices map[string]string) {
+	t.Helper()
+	ctx := context.Background()
+	require.NoError(t, db.Transaction(ctx, func(tx *store.Tx) error {
+		if err := tx.CreateLogicalAccount(store.LogicalAccountRecord{
+			SpaceID: "stockcn", LogicalAccountID: "logical-cn", Name: "A 股组合",
+			Environment: "PAPER", SettlementAsset: "CNY", PauseReason: "configure",
+		}); err != nil {
+			return err
+		}
+		for i, accountID := range accountIDs {
+			if err := tx.PutLogicalAccountMember(store.LogicalAccountMemberRecord{
+				SpaceID: "stockcn", LogicalAccountID: "logical-cn", TradingAccountID: accountID, Enabled: true, Priority: i + 1,
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+	evidence := make(map[string]map[string]any, len(refPrices))
+	for instrumentID, price := range refPrices {
+		evidence[instrumentID] = map[string]any{
+			"instrument_id": instrumentID, "trading_account_id": accountIDs[0], "exchange_symbol": instrumentID,
+			"price": price, "updated_at": beijingTime("2026-12-01 15:00:00").UnixMilli(),
+		}
+	}
+	pricesJSON, err := json.Marshal(evidence)
+	require.NoError(t, err)
+	quantitiesJSON, err := json.Marshal(targets)
+	require.NoError(t, err)
+	barEnd := beijingTime("2026-12-02 08:00:00").UnixMilli()
+	// 接收时按真实时钟判断有效期，除权按假时钟（2026-12-02），有效期要同时晚于两者。
+	validUntil := time.Now().Add(24 * time.Hour).UnixMilli()
+	_, accepted, err := db.AcceptLogicalAccountTargetWithHistoryLocked(ctx, store.TargetHistoryRecord{
+		SpaceID: "stockcn", TargetID: "target-1", LogicalAccountID: "logical-cn",
+		InstanceID: "instance-1", SessionID: "session-1", SessionStartedAt: 1_000, StrategyID: "strategy-1",
+		BarEndTime: barEnd, ValidUntil: validUntil, RequestHash: "hash-1", SignalTime: barEnd,
+		WeightsJSON: "[]", Equity: "1000000", EquitySourceTime: barEnd,
+		ReferencePricesJSON: string(pricesJSON), QuantityTargetsJSON: string(quantitiesJSON),
+		RecordedAt: beijingTime("2026-12-02 08:05:00").UnixMilli(),
+	})
+	require.NoError(t, err)
+	require.True(t, accepted)
+}
+
+// currentTargetQuantities 读回当前目标，按标的返回数量（保持标的记为 "hold"）。
+func currentTargetQuantities(t *testing.T, db *store.Store) map[string]string {
+	t.Helper()
+	target, err := db.GetLogicalAccountTarget(context.Background(), "stockcn", "logical-cn")
+	require.NoError(t, err)
+	out := make(map[string]string, len(target.Targets))
+	for _, item := range target.Targets {
+		if item.Hold {
+			out[item.InstrumentID] = "hold"
+			continue
+		}
+		out[item.InstrumentID] = item.Quantity
+	}
+	return out
+}
+
+// historyReferenceAndQuantities 读回目标历史里各标的的参考价证据与数量。
+func historyReferenceAndQuantities(t *testing.T, db *store.Store) (map[string]map[string]any, map[string]string) {
+	t.Helper()
+	history, err := db.GetAcceptedTargetHistory(context.Background(), "stockcn", "target-1")
+	require.NoError(t, err)
+	var prices map[string]map[string]any
+	require.NoError(t, json.Unmarshal([]byte(history.ReferencePricesJSON), &prices))
+	var targets []store.InstrumentQuantity
+	require.NoError(t, json.Unmarshal([]byte(history.QuantityTargetsJSON), &targets))
+	quantities := make(map[string]string, len(targets))
+	for _, item := range targets {
+		quantities[item.InstrumentID] = item.Quantity
+	}
+	return prices, quantities
+}
+
+// 回归审查第 5 条（修法甲）：除权日前按 P0 换算的目标在持仓调整的同一事务里按 P0/P1 放大，避免 09:30 放行后卖掉送转股；
+// 同一组合两个子账户都持有这只股票时各调一次持仓，但目标只放大一次（参考价改成 P1 后第二个子账户不再乘）；
+// 保持标的、数量为 0 的标的、没有除权的标的都不动；现金分红按精确比例放大并按组合目标精度向下取整。
+func TestPaperCorporateActionsScalesTargetOnceAcrossMembers(t *testing.T) {
+	buyAt := beijingTime("2026-12-01 10:00:00")
+	db, first := seedASharePaperAccount(t, map[string]struct {
+		qty   string
+		price string
+		at    time.Time
+	}{
+		"301688.XSHE": {qty: "500", price: "40", at: buyAt},    // 10 送转 10：40.00 -> 20.00
+		"002653.XSHE": {qty: "1000", price: "60", at: buyAt},   // 现金分红：60.26 -> 59.73
+		"600519.XSHG": {qty: "100", price: "1500", at: buyAt},  // 2 送 1 但目标是保持
+		"000001.XSHE": {qty: "1000", price: "12.5", at: buyAt}, // 10 送转 10 但目标数量为 0
+	})
+	second := addASharePaperAccount(t, db, "paper-cn-2", map[string]struct {
+		qty   string
+		price string
+		at    time.Time
+	}{
+		"301688.XSHE": {qty: "1000", price: "40", at: buyAt},
+	})
+	seedCorporateActionTarget(t, db, []string{first.TradingAccountID, second.TradingAccountID}, []store.InstrumentQuantity{
+		{InstrumentID: "000001.XSHE", Quantity: "0"},
+		{InstrumentID: "002653.XSHE", Quantity: "1000"},
+		{InstrumentID: "301688.XSHE", Quantity: "1500"},
+		{InstrumentID: "600380.XSHG", Quantity: "700"},
+		{InstrumentID: "600519.XSHG", Hold: true},
+	}, map[string]string{
+		"000001.XSHE": "12.5", "002653.XSHE": "60.26", "301688.XSHE": "40", "600380.XSHG": "9.8",
+	})
+
+	now := beijingTime("2026-12-02 09:18:00")
+	quoteTime := beijingTime("2026-12-02 09:15:03")
+	market := &fakeCorporateActionMarket{
+		snapshots: map[string]execution.CorporateActionSnapshot{
+			"301688.XSHE": {PrevClose: shared.MustDecimal("20.00"), QuoteTime: quoteTime},
+			"002653.XSHE": {PrevClose: shared.MustDecimal("59.73"), QuoteTime: quoteTime},
+			"600519.XSHG": {PrevClose: shared.MustDecimal("1000.00"), QuoteTime: quoteTime},
+			"000001.XSHE": {PrevClose: shared.MustDecimal("6.25"), QuoteTime: quoteTime},
+		},
+		prevCloses: map[string]execution.PrevDailyClose{
+			"301688.XSHE": {TradeDate: "2026-12-01", Price: shared.MustDecimal("40.00")},
+			"002653.XSHE": {TradeDate: "2026-12-01", Price: shared.MustDecimal("60.26")},
+			"600519.XSHG": {TradeDate: "2026-12-01", Price: shared.MustDecimal("1500.00")},
+			"000001.XSHE": {TradeDate: "2026-12-01", Price: shared.MustDecimal("12.50")},
+		},
+	}
+
+	firstAdapter := &Adapter{Account: first, Store: db, MarketData: market, Now: func() time.Time { return now }}
+	adjusted, err := firstAdapter.AdjustCorporateActions(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, 4, adjusted)
+
+	dividendScaled := shared.FloorToStep(shared.MustDecimal("1000").Mul(shared.MustDecimal("60.26")).Div(shared.MustDecimal("59.73")), store.LogicalTargetQuantityStep)
+	want := map[string]string{
+		"000001.XSHE": "0",
+		"002653.XSHE": dividendScaled.String(),
+		"301688.XSHE": "3000",
+		"600380.XSHG": "700",
+		"600519.XSHG": "hold",
+	}
+	require.Equal(t, want, currentTargetQuantities(t, db))
+	require.Equal(t, "1008.873263016909425749", dividendScaled.String(), "现金分红按 P0/P1 精确放大，按组合目标精度向下取整")
+
+	prices, historyQuantities := historyReferenceAndQuantities(t, db)
+	require.Equal(t, "20", prices["301688.XSHE"]["price"], "放大后参考价改成除权参考价 P1")
+	require.Equal(t, "59.73", prices["002653.XSHE"]["price"])
+	require.Equal(t, "12.5", prices["000001.XSHE"]["price"], "数量为 0 的标的不动")
+	require.Equal(t, "9.8", prices["600380.XSHG"]["price"])
+	require.Equal(t, "paper-cn-1", prices["301688.XSHE"]["trading_account_id"], "证据的其他字段原样保留")
+	require.Equal(t, float64(beijingTime("2026-12-01 15:00:00").UnixMilli()), prices["301688.XSHE"]["updated_at"])
+	require.Equal(t, "3000", historyQuantities["301688.XSHE"], "历史里的数量与当前目标同步放大")
+	require.Equal(t, dividendScaled.String(), historyQuantities["002653.XSHE"])
+	require.Equal(t, "700", historyQuantities["600380.XSHG"])
+
+	// 第二个子账户也持有 301688：持仓照常调整，目标不再放大。
+	secondAdapter := &Adapter{Account: second, Store: db, MarketData: market, Now: func() time.Time { return now }}
+	adjusted, err = secondAdapter.AdjustCorporateActions(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, 1, adjusted)
+	bal, err := db.GetPaperBalanceSnapshot(context.Background(), second.SpaceID, second.TradingAccountID)
+	require.NoError(t, err)
+	require.Equal(t, "2000", bal.Totals["301688.XSHE"].String())
+	require.Equal(t, want, currentTargetQuantities(t, db), "同一组合第二个子账户除权时目标只放大一次")
+	prices, historyQuantities = historyReferenceAndQuantities(t, db)
+	require.Equal(t, "20", prices["301688.XSHE"]["price"])
+	require.Equal(t, "3000", historyQuantities["301688.XSHE"])
+}
+
+// 回归审查第 5 条：目标换算时已是除权后价格（参考价就是 P1）时，除权调整持仓但不放大目标。
+func TestPaperCorporateActionsKeepsTargetConvertedAtExRefPrice(t *testing.T) {
+	db, account := seedASharePaperAccount(t, map[string]struct {
+		qty   string
+		price string
+		at    time.Time
+	}{
+		"301688.XSHE": {qty: "500", price: "40", at: beijingTime("2026-12-01 10:00:00")},
+	})
+	seedCorporateActionTarget(t, db, []string{account.TradingAccountID}, []store.InstrumentQuantity{
+		{InstrumentID: "301688.XSHE", Quantity: "1000"},
+	}, map[string]string{"301688.XSHE": "20"})
+
+	now := beijingTime("2026-12-02 09:18:00")
+	market := &fakeCorporateActionMarket{
+		snapshots: map[string]execution.CorporateActionSnapshot{
+			"301688.XSHE": {PrevClose: shared.MustDecimal("20.00"), QuoteTime: beijingTime("2026-12-02 09:15:03")},
+		},
+		prevCloses: map[string]execution.PrevDailyClose{
+			"301688.XSHE": {TradeDate: "2026-12-01", Price: shared.MustDecimal("40.00")},
+		},
+	}
+	adapter := &Adapter{Account: account, Store: db, MarketData: market, Now: func() time.Time { return now }}
+	adjusted, err := adapter.AdjustCorporateActions(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, 1, adjusted)
+	bal, err := db.GetPaperBalanceSnapshot(context.Background(), account.SpaceID, account.TradingAccountID)
+	require.NoError(t, err)
+	require.Equal(t, "1000", bal.Totals["301688.XSHE"].String())
+	require.Equal(t, map[string]string{"301688.XSHE": "1000"}, currentTargetQuantities(t, db))
+	prices, historyQuantities := historyReferenceAndQuantities(t, db)
+	require.Equal(t, "20", prices["301688.XSHE"]["price"])
+	require.Equal(t, "1000", historyQuantities["301688.XSHE"])
 }

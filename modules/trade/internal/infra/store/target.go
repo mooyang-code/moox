@@ -17,6 +17,10 @@ import (
 	"gorm.io/gorm"
 )
 
+// LogicalTargetQuantityStep 是组合目标数量的落库精度（基础单位，与场所无关）：权重换算成数量、除权除息放大目标数量都按它向下取整；
+// 各场所自己的数量步长只在执行器拆子单时再套用，这里按某个成员的步长取整会把另一个成员下得了的数量悄悄抹掉。
+var LogicalTargetQuantityStep = shared.MustDecimal("0.000000000000000001")
+
 // InstrumentQuantity 是一个标的的目标数量。
 type InstrumentQuantity struct {
 	InstrumentID string `json:"instrument_id"`

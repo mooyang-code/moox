@@ -23,8 +23,9 @@ const (
 	subjectsPerRead = 50
 	// subjectsPerCount 是一次计数合并的标的数：计数只回传每个标的一个数字，批次可以比读行大得多（Storage 上限 2000）。
 	subjectsPerCount = 500
-	// MaxGaps 是一次检查返回的缺口数上限；超过时标记 Truncated。
-	MaxGaps = 5000
+	// MaxGaps 是一次检查返回的缺口数上限；超过时标记 Truncated。必须大于最大数据集的标的数：同一根 K 线整体缺失时
+	// 缺口集中在一个时刻，缩小时间窗口也分不开，截断会让自动补采与收市后整天重取一直失败（全市场 A 股约 5200 只）。
+	MaxGaps = 20000
 	// MaxCheckPoints 是一次检查或补采允许展开的（标的 × 时间点）总数上限，防止一次请求占满内存。
 	MaxCheckPoints = 3_000_000
 )
