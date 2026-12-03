@@ -61,7 +61,7 @@ func TestMarketConfig(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "HKD", config.Currency)
 	require.Equal(t, "hkd", config.AmountUnit())
-	require.Equal(t, 90, config.AllowedLatenessSeconds)
+	require.Equal(t, 30, config.AllowedLatenessSeconds)
 	require.Equal(t, "default", config.SeriesTag)
 	require.True(t, config.RealtimeBatchNoCap)
 	require.Equal(t, markets.SubjectEgressDirect, config.SubjectEgress)
