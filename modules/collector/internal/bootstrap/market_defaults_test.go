@@ -44,7 +44,7 @@ func TestDefaultIngestComesFromMarketFiles(t *testing.T) {
 
 // 允许迟到时间：crypto 15 秒、stockcn 90 秒；未登记的空间报错，不再给 60 秒的默认值。
 func TestDefaultLatenessSecondsComesFromMarketFiles(t *testing.T) {
-	for space, want := range map[string]int{"crypto": 15, "stockcn": 90, "stockhk": 90, "stockus": 30} {
+	for space, want := range map[string]int{"crypto": 15, "stockcn": 90, "stockhk": 30, "stockus": 30} {
 		got, err := defaultLatenessSeconds(space)
 		require.NoError(t, err)
 		require.Equal(t, want, got, space)
