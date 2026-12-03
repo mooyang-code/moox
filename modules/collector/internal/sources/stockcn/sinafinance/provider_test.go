@@ -2,6 +2,8 @@ package sinafinance
 
 import (
 	"context"
+	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -162,6 +164,37 @@ func TestAnnualReportTakesEffectNoLaterThanNextQ1(t *testing.T) {
 	assert.InDelta(t, 150+500-100, row["fin_revenue_ttm"].Double, 1e-9)
 	assert.InDelta(t, 150, row["fin_revenue_q"].Double, 1e-9)
 	assert.EqualValues(t, 20240930, period(fieldsOn(synthetic, 20250415)), "一季报披露日当天两期都还没生效")
+}
+
+// 走 FetchFields 的端到端版本：宁德时代的录制响应里补一期 2024 年一季报（照抄 2025 年一季报的数值，披露日 2024-04-20），
+// 一季报的滚动值 = 2025 一季报 + 2024 年报 − 2024 一季报 = 2024 年报值。4-16 与 5-06 应当一样有值。
+func TestFetchFieldsUsesAnnualReportBeforeStatutoryDeadline(t *testing.T) {
+	bodies := map[string][]byte{}
+	for _, table := range tables {
+		raw, err := os.ReadFile("testdata/sz300750_" + table + ".json")
+		require.NoError(t, err)
+		var payload map[string]any
+		require.NoError(t, json.Unmarshal(raw, &payload))
+		list := payload["result"].(map[string]any)["data"].(map[string]any)["report_list"].(map[string]any)
+		q1 := maps.Clone(list["20250331"].(map[string]any))
+		q1["publish_date"] = "20240420"
+		list["20240331"] = q1
+		bodies[table], err = json.Marshal(payload)
+		require.NoError(t, err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		_, _ = w.Write(bodies[req.URL.Query().Get("source")])
+	}))
+	t.Cleanup(server.Close)
+	provider := New(Config{BaseURL: server.URL, Now: func() time.Time { return day("2026-11-11") }})
+
+	values := fetch(t, provider, "300750.XSHE", "2025-04-15", "2025-05-07")
+	assert.EqualValues(t, 20240930, period(values[day("2025-04-15")]), "一季报披露日当天还是上一期")
+	early, late := values[day("2025-04-16")], values[day("2025-05-06")]
+	assert.EqualValues(t, 20250331, period(early))
+	require.Contains(t, early, "fin_revenue_ttm", "一季报披露后、4-30 之前上年年报也已生效")
+	assert.Equal(t, late["fin_revenue_ttm"], early["fin_revenue_ttm"])
+	assert.Equal(t, late["fin_net_profit_parent_ttm"], early["fin_net_profit_parent_ttm"])
 }
 
 func TestDisclosureDateIsEarliestAcrossTablesCappedByDeadline(t *testing.T) {
