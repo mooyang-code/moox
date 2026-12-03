@@ -2,6 +2,8 @@ package sinafinance
 
 import (
 	"context"
+	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -127,6 +129,72 @@ func TestOlderReportsTakeEffectAfterStatutoryDeadline(t *testing.T) {
 	// 一季报的滚动值用到 2024 年年报：它已按截止日生效，而不是等到 2026-04-17。
 	assertRolling(t, row, "fin_total_revenue_ttm", 51443450583.77+174144069958.24997-46484738134.23)
 	assertRolling(t, row, "fin_eps_basic_ttm", 21.38+68.64-19.16)
+}
+
+// 宁德时代：2024 年年报三张表都被重新列示成 2026-03-10，只剩截止日 2025-04-30；2025 年一季报资产负债表保留首次披露日 2025-04-15。
+// 年报不晚于一季报披露，所以年报从一季报的披露日起算，补历史时 4-16～4-30 也能用上年年报。
+func TestAnnualReportTakesEffectNoLaterThanNextQ1(t *testing.T) {
+	reports := map[int]*report{}
+	for _, table := range tables {
+		body, err := os.ReadFile("testdata/sz300750_" + table + ".json")
+		require.NoError(t, err)
+		require.NoError(t, mergeTable(reports, table, body))
+	}
+	require.Equal(t, 20250430, reports[20241231].disclosed, "只合并三张表时年报按截止日")
+	require.Equal(t, 20250415, reports[20250331].disclosed)
+	capAnnualByNextQ1(reports)
+	assert.Equal(t, 20250415, reports[20241231].disclosed, "年报收紧到次年一季报的披露日")
+	assert.Equal(t, 20260310, reports[20251231].disclosed, "年报本身更早时不动")
+	assert.Equal(t, 20240727, reports[20240630].disclosed, "非年报不动")
+
+	// 端到端：一季报披露后的下一个交易日，当期是一季报，滚动值用上 2024 年年报。
+	mk := func(p, disclosed int, rev float64) *report {
+		return &report{period: p, disclosed: disclosed, values: map[string]float64{"fin_revenue": rev}}
+	}
+	synthetic := map[int]*report{
+		20240331: mk(20240331, 20240420, 100),
+		20240930: mk(20240930, 20241020, 350),
+		20241231: mk(20241231, statutoryDeadline(20241231), 500),
+		20250331: mk(20250331, 20250415, 150),
+	}
+	assert.NotContains(t, fieldsOn(synthetic, 20250416), "fin_revenue_ttm", "不收紧时 4-16 的年报还没生效")
+	capAnnualByNextQ1(synthetic)
+	row := fieldsOn(synthetic, 20250416)
+	assert.EqualValues(t, 20250331, period(row))
+	assert.InDelta(t, 150+500-100, row["fin_revenue_ttm"].Double, 1e-9)
+	assert.InDelta(t, 150, row["fin_revenue_q"].Double, 1e-9)
+	assert.EqualValues(t, 20240930, period(fieldsOn(synthetic, 20250415)), "一季报披露日当天两期都还没生效")
+}
+
+// 走 FetchFields 的端到端版本：宁德时代的录制响应里补一期 2024 年一季报（照抄 2025 年一季报的数值，披露日 2024-04-20），
+// 一季报的滚动值 = 2025 一季报 + 2024 年报 − 2024 一季报 = 2024 年报值。4-16 与 5-06 应当一样有值。
+func TestFetchFieldsUsesAnnualReportBeforeStatutoryDeadline(t *testing.T) {
+	bodies := map[string][]byte{}
+	for _, table := range tables {
+		raw, err := os.ReadFile("testdata/sz300750_" + table + ".json")
+		require.NoError(t, err)
+		var payload map[string]any
+		require.NoError(t, json.Unmarshal(raw, &payload))
+		list := payload["result"].(map[string]any)["data"].(map[string]any)["report_list"].(map[string]any)
+		q1 := maps.Clone(list["20250331"].(map[string]any))
+		q1["publish_date"] = "20240420"
+		list["20240331"] = q1
+		bodies[table], err = json.Marshal(payload)
+		require.NoError(t, err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		_, _ = w.Write(bodies[req.URL.Query().Get("source")])
+	}))
+	t.Cleanup(server.Close)
+	provider := New(Config{BaseURL: server.URL, Now: func() time.Time { return day("2026-11-11") }})
+
+	values := fetch(t, provider, "300750.XSHE", "2025-04-15", "2025-05-07")
+	assert.EqualValues(t, 20240930, period(values[day("2025-04-15")]), "一季报披露日当天还是上一期")
+	early, late := values[day("2025-04-16")], values[day("2025-05-06")]
+	assert.EqualValues(t, 20250331, period(early))
+	require.Contains(t, early, "fin_revenue_ttm", "一季报披露后、4-30 之前上年年报也已生效")
+	assert.Equal(t, late["fin_revenue_ttm"], early["fin_revenue_ttm"])
+	assert.Equal(t, late["fin_net_profit_parent_ttm"], early["fin_net_profit_parent_ttm"])
 }
 
 func TestDisclosureDateIsEarliestAcrossTablesCappedByDeadline(t *testing.T) {
