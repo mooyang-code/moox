@@ -141,7 +141,7 @@
   "symbols_per_function": 25,
   "auto_size": null,
   "egress_balance": null,
-  "default_lateness_s": 90,
+  "default_lateness_s": 30,
   "market_lateness_s": {},
   "fetch": {
    "concurrency": 50,
@@ -163,7 +163,7 @@
       "frequency": "5m",
       "hash": "c1dff4e27d56818be5f1d40fd31fdc79327c530ace96da055ba4fabaf0ad1d7e",
       "count": 95,
-      "lateness_s": 90,
+      "lateness_s": 30,
       "ingest": "scf"
      }
     },
@@ -172,25 +172,25 @@
       "region": "ap-nanjing",
       "executor": "scf",
       "cron": "0 */5 * * * * *",
-      "plan": "KLUv/WMBAFhNgAMFCgASjikgUEksAGCAA7fTDWzi7ic2UwjVcVQoTfYpfW51WREASgMP8iAP8qjMzMzMTNtp+7/t277t/7Zv+7Z/5htsGcXSQmlSmZ62LUAwUBBw22a73l8zbEqDqimqbq9g65qTupWJLffg04NW71BXMW4U+laugvDd3Uw1WQpJtB4oGpJtGLhK4jAHdaB40CAAldgDY3Bi24RjgEDYpbA4xonQRXSghnEQbhM2RfzKi4ctIRCOGFvE/ykGweKO4w8rD5NtDrFvWIONO46bD4PdPI5cbb7QYqfAZY+jypMAw6YhZGMdKCcUv2WUm5QiRcX3IqLw/QgRgnF/f8rbh1AhH8tSgNjzYgkgGo8OCshRHEQt+cGCXz6IifoAlWEfuIr9gDaY2s4+iLtlezD4wMWrPaA7oQfiax7EBjsCZBMHytwGBA=="
+      "plan": "KLUv/WMBAFhNgAMFCgASjikgUEksAGCAA7fTDWzi7ic2UwjVcVQoTfYpfW51WREASgMP8iAP8qjMzMzMTNtp+7/t277t/7Zv+7Z/5htsGcXSQmlSmZ62LUAwUBBw22a73l8zbEqDqimqbq9g65qTupWJLffg04NW71BXMW4U+laugvDd3Uk1WQpJtB4oGpJtGLhK4jAHdaB40CAAldgDY3Bi24RjgEDYpbA4xonQRXSghnEQbhM2RfzKi4ctIRCOGFvE/ykGweKO4w8rD5NtDrFvWIONO46bD4PdPI5cbb7QYqfAZY+jypMAw6YhZGMdKCcUv2WUm5QiRcX3IqLw/QgRgnF/f8rbh1AhH8tSgNjzYgkgGo8OCshRHEQt+cGCXz6IifoAlWEfuIr9gDaY2s4+iLtlezD4wMWrPaA7oQfiax7EBjsCZBMHytwGBA=="
      },
      "moox-fetch-plan-stockhk-equity-nanjing-001": {
       "region": "ap-nanjing",
       "executor": "scf",
       "cron": "0 */5 * * * * *",
-      "plan": "KLUv/WMBAFhNigMdCQDiDCgeYEnrAHqB1jYaNodaIWrWRghrIHqhtIRWbIIqCFIYi7EYi7F4svJWqTktoz1Ij3qu8lapOS2jPUiPeiLlrfpkpgDBQEFAOpnp303bSreQ5XYhzLla8mcrEbM+yJs1p6i53KaOH1GqErc+v841ZZrOfCSFAyYXBhqOV5575IjvsIWBB4oB2MQfniHC9YlogED4pJCwF6Fj0BRGeRHBPuEDSfxK3f+WEAhn9HdLDIg7+tcT15uPLZMbPZKTAHmzfy2hoJzRr7YYEBGL/1DWOhZ5xhUWIuH3QXh2HyJBIh8qBrCkr1iCkedGByLmKIINLflBxC8foER94MqwD2jFfiA2GGZnH6DdIj0YfFDi1R4sO6EH8TUPUIMdgbOJA2W0AwI="
+      "plan": "KLUv/WMBAFhNigMdCQDiDCgeYEnrAHqB1jYaNodaIWrWRghrIHpidiZXbIIqCFIYi7EYi7Go7KQ8IW/EvXxWj6rkpDwhb8S9fFaPqtykPPnJTAGCgYIAdDJTvTdtK91CluOFdOdqSD1buc38rHLWnG5zyU1dP5I0oW5+np1ryjS3+0gKB8wuDDQcrzz3yBHfgQsDDxQDwIk/PEOE6xPRAIHwSSFhL0LHoCmM8iKCfcIHSfxK3f+WEAhn9HdLDIg7+tcT15uPLZMbPZKTAHmzfy2hoJzRr7YYEBGL/1DWOhZ5xhUWIuH3QXh2HyJBIh8qBrCkr1iCkedGByLmKIINLflBxC8foER94MqwD2jFfiA2GGZnH6DdIj0YfFDi1R4sO6EH8TUPUIMdgbOJA2W0AwI="
      },
      "moox-fetch-plan-stockhk-equity-nanjing-002": {
       "region": "ap-nanjing",
       "executor": "scf",
       "cron": "0 */5 * * * * *",
-      "plan": "KLUv/WMBAFhNigMFCQDyDCgeYEnrAHqB1jYaNodaIWrWRghrIHpidiZXbIIqCFIYi7EYi7FwL5/Voyo9KU/IG3Evn9WTSFWipDwhb8S9fPZ0ZgoQDBQEaGemem/aVrqFLMcL6c7VkHq2cpv5WeWsOd3mkpu6fiRpQt38PDvXlGmq7iMpHDC7MNBwvPLcI0d8By4MPFAMACf+8AwRrk9EAwTCJ4WEvQgdg6YwyosI9gkfR+zhhhBMCFETA6XlQSsEIm0wJlDrzmX/SGVHArlnccXFcycE4Hs6OmCEsBfPHQGAO/hpiQDIahD5/08ZJtRHyEdcCgQixRIUbkUHEuUoOqAlP7i+fABjfZAY9gGk94PYYLazD85ukQeDD45Xe4Cd0INe8wANdgTZxIEydEA="
+      "plan": "KLUv/WMBAFhNigMFCQDyDCgeYEnrAHqB1jYaNodaIWrWRghrIHpidiZXbIIqCFIYi7EYi7FwL5/Voyo9KU/IG3Evn9WTSFWipDwhb8S9fPZ0ZgoQDBQEaGemem/aVrqFLMcL6c7VkHq2cpv5WeWsOd3mkpu6fiRpQt38PDvXlGlu95EUDphdGGg4XnnukSO+AxcGHigGgBN/eIYI1yeiAQLhk0LCXoSOQVMY5UUE+4QPR+zhhhBMCFETA6XlQSsEIm0wJlDrzmX/SGVHArlnccXFcycE4Hs6OmCEsBfPHQGAO/hpiQDIahD5/08ZJtRHyEdcCgQixRIUbkUHEuUoOqAlP7i+fABjfZAY9gGk94PYYLazD85ukQeDD45Xe4Cd0INe8wANdgTZxIEydEA="
      },
      "moox-fetch-plan-stockhk-equity-nanjing-003": {
       "region": "ap-nanjing",
       "executor": "scf",
       "cron": "0 */5 * * * * *",
-      "plan": "KLUv/WMBAFhNAwOdCACijCcecDd14FPfhBEUMQjekEVs1zmuAwQTSktohQbZ//9Cy7Ecy7Esoz1Ij3q68lapOS2jPUiPeirlrbozsw1jMAQTMCBAAJA6M/27aVvpVrLcroQ5V0v+bCVi1gd5s+YUNZfb1PEnSlXi1ufXuaZM05kRpYDAZMPAA/KJ5z5B4kOsYWBBwhB28Yh3iHD9IhoUBq8UFPYidAwawyReVLA/+D7sUCOCIlIzpeVBWwhKxpR+I2udZf6R2o4M6s7Gi5fPvRCQl+n8Ri11irwHeotz2D5PP6/Ix98IgM/FEihkRQeIchQd0JIfUF8+yFgfKIZ9oPR+sBuM7OwDslvkweAD4tUetBN64Gse2GBHMJs4UEYGBA=="
+      "plan": "KLUv/WMBAFhNAwOdCACijCcecDd14FPfhBEUMYic7EVs1zmuAwQjZie7RNfs/58hy7Ecy7Esoz1Ij65carVKzWkZ7UF6dKVSq1V3ZrZhDIZgAgYECABSZ+bydupYPkvYL0uYk7m0vLFE3Pqg1c29Ive5Tp89UaoSuz6+/06bJmJGlAICkw0DD4gn3nuCxIdYw8CChCHswhHvECHzRTQoDFwpKO1F+A0awyReVDQ/8D7sUCOCIlIzpeVBWwhKxpR+I2udZf6R2o4M6s7Gi5fPvRCQl+n8Ri11irwHeotz2D5PP6/Ix98IgM/FEihkRQeIchQd0JIfUF8+yFgfKIZ9oPR+sBuM7OwDslvkweAD4tUetBN64Gse2GBHMJs4UEYGBA=="
      }
     }
    }
