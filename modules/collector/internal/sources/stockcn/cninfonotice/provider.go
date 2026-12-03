@@ -240,8 +240,8 @@ func (p *Provider) loadOrgIDs(ctx context.Context) (map[string]string, error) {
 		// 单标的上下文已撤销，不把取消错误缓存给后续标的。
 		return nil, err
 	}
-	// 其余失败缓存到实例结束：巨潮不可用时后续股票立即走新浪备源，不再每只各等一次超时（实时批次只有不到 60 秒）。
-	// 代价是补采函数的实例一次瞬时失败后，本实例后面的分块都走较慢的新浪备源（结果口径一致）。
+	// 其余失败缓存到本实例结束：巨潮不可用时后续股票立即走新浪备源，不再每只各等一次超时（实时批次只有不到 60 秒）。
+	// 来源随每次调用（一个采集批次或一个补采分块）新建，下一次调用会重新下载对照表、重新试巨潮。
 	p.orgLoaded, p.orgByCode, p.orgErr = true, mapping, err
 	return mapping, err
 }
