@@ -59,6 +59,10 @@ func (p LastPrice) usable(fresh func(time.Time) bool) bool {
 type DegradedValue struct {
 	Price shared.Decimal
 	How   string
+	// Transient 为真表示标的仍在交易、只是这次取价失败，用不超龄的最后已知价顶上：权益几乎不受影响，
+	// 调用方只记日志、不发关注项。A 股腾讯快照偶尔晚到 10 秒以上，按严重关注项上报一天要误报好几次
+	// （2026-12-02～03 实测 5 次，每次 4 分钟后自动恢复）。持续取不到价时最后已知价超龄，照旧报错。
+	Transient bool
 }
 
 // LastFillPrice 返回这个资产在本账户最近一笔成交的价格；没有成交时 found 为假。
@@ -76,7 +80,7 @@ func DegradedPrice(
 	cause error,
 ) (DegradedValue, error) {
 	if last.usable(fresh) {
-		return DegradedValue{Price: last.Price, How: "按最后已知价计"}, nil
+		return DegradedValue{Price: last.Price, How: "按最后已知价计", Transient: failure == ValuationQuoteFailed}, nil
 	}
 	if failure.ZeroAllowed() {
 		return DegradedValue{Price: shared.Zero(), How: "按 0 计"}, nil
