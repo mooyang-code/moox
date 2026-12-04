@@ -94,12 +94,12 @@ func (m *SessionManager) Count() int {
 	return count
 }
 
-// StartCleanupTimer 启动定时清理不活跃会话；每次清理是一轮，各有一个追踪号
-func (m *SessionManager) StartCleanupTimer(interval, maxIdle time.Duration) {
+// StartCleanupTimer 启动定时清理不活跃会话；每次清理是一轮，从 base 起步各设一个追踪号
+func (m *SessionManager) StartCleanupTimer(base context.Context, interval, maxIdle time.Duration) {
 	go func() {
 		for {
 			time.Sleep(interval)
-			m.cleanInactiveSessions(tracecontext.Start(context.Background(), ""), maxIdle)
+			m.cleanInactiveSessions(tracecontext.Start(base, ""), maxIdle)
 		}
 	}()
 }
