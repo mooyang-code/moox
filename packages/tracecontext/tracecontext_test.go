@@ -157,6 +157,19 @@ func TestStartDropsBaseMessageAndKeepsCancellation(t *testing.T) {
 	}
 }
 
+// 键或值为空的字段、与 trace_id 同名的字段不加。
+func TestStartSkipsEmptyAndReservedFields(t *testing.T) {
+	logs := observe(t)
+	log.InfoContextf(Start(context.Background(), "kept", "event_id", "", "", "x", Field, "other", "result_id", "r-1"), "处理")
+	entry := logs.All()[0]
+	if got := fieldValues(entry, Field); len(got) != 1 || got[0] != "kept" {
+		t.Fatalf("trace_id 字段 = %v", got)
+	}
+	if len(entry.Context) != 2 || len(fieldValues(entry, "result_id")) != 1 {
+		t.Fatalf("字段 = %v，要只有 trace_id 与 result_id", entry.Context)
+	}
+}
+
 func TestStartReplacesInvalidID(t *testing.T) {
 	if got := FromContext(Start(context.Background(), "a b")); !newID.MatchString(got) {
 		t.Fatalf("不合格的号应换成新号，得到 %q", got)

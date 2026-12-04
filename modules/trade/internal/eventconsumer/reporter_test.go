@@ -174,7 +174,7 @@ func TestRunTargetReportsBusinessDecisionAfterTransportAction(t *testing.T) {
 	require.NoError(t, tradeStore.DBForTest().Exec("UPDATE t_logical_accounts SET c_control_mode = 'MANUAL', c_pause_source = '', c_pause_reason = '', c_margin_reduce_state = ''").Error)
 	delivery := logicalTargetDelivery(t, now, "report-rejected-target", "runner-1", "logical-1", nil)
 	before := targetReportMetric(t, "TERM", "authorization_conflict", "success")
-	_, err = client.PublishRaw(ctx, delivery.Subject, delivery.RawMessageID, delivery.RawData, delivery.ContentType)
+	_, err = client.PublishRaw(ctx, delivery.Subject, delivery.RawMessageID, delivery.TraceID, delivery.RawData, delivery.ContentType)
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
 		info, lookupErr := js.ConsumerInfo(events.LogicalAccountTargetWeightRequested.Stream(), options.ConsumerName)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"github.com/nats-io/nats.go"
 	trpc "trpc.group/trpc-go/trpc-go"
 )
@@ -24,6 +25,8 @@ type Delivery struct {
 	RawData      []byte
 	RawMessageID string
 	ContentType  string
+	// TraceID 取自消息头 X-Trace-Id（发布方写的事件信封追踪号），可能为空或不合格；Runner 用它给这条消息建上下文。
+	TraceID string
 
 	msg        *nats.Msg
 	ackFn      func(context.Context) error
@@ -121,6 +124,7 @@ func rawDeliveryFromMessage(msg *nats.Msg, stream, consumer string, maxPayload i
 		RawData:      append([]byte(nil), msg.Data...),
 		RawMessageID: msg.Header.Get(nats.MsgIdHdr),
 		ContentType:  msg.Header.Get("Content-Type"),
+		TraceID:      msg.Header.Get(tracecontext.Header),
 		msg:          msg,
 	}
 	if delivery.RawMessageID == "" {

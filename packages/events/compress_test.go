@@ -14,12 +14,12 @@ import (
 )
 
 type captureClient struct {
-	subject, contentType string
-	body                 []byte
+	subject, traceID, contentType string
+	body                          []byte
 }
 
-func (c *captureClient) PublishRaw(_ context.Context, subject, _ string, body []byte, contentType string) (*jetstream.PublishAck, error) {
-	c.subject, c.contentType, c.body = subject, contentType, append([]byte(nil), body...)
+func (c *captureClient) PublishRaw(_ context.Context, subject, _, traceID string, body []byte, contentType string) (*jetstream.PublishAck, error) {
+	c.subject, c.traceID, c.contentType, c.body = subject, traceID, contentType, append([]byte(nil), body...)
 	return &jetstream.PublishAck{}, nil
 }
 
