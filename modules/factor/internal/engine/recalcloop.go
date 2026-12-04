@@ -12,6 +12,7 @@ import (
 	"github.com/mooyang-code/moox/modules/factor/internal/recalcexec"
 	"github.com/mooyang-code/moox/modules/factor/internal/seriesstore"
 	"github.com/mooyang-code/moox/packages/avoidwin"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -416,11 +417,13 @@ func setSubjects(ctx context.Context, source SourceDataset, set domain.EngineTas
 	return subjects, nil
 }
 
+// Run 逐个领取并执行重算作业：一次领取（领到时连同执行这个作业）是一轮，各有一个追踪号。
 func (l *recalcLoop) Run(ctx context.Context) {
 	for ctx.Err() == nil {
-		found, err := l.RunOnce(ctx)
+		roundCtx := tracecontext.Start(ctx, "")
+		found, err := l.RunOnce(roundCtx)
 		if err != nil && ctx.Err() == nil {
-			log.WarnContextf(ctx, "factor_recalc_pull_failed error=%v", err)
+			log.WarnContextf(roundCtx, "factor_recalc_pull_failed error=%v", err)
 		}
 		if found {
 			continue

@@ -13,6 +13,7 @@ import (
 
 	"github.com/mooyang-code/moox/modules/factor/internal/domain"
 	"github.com/mooyang-code/moox/modules/factor/internal/localdata"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -267,7 +268,7 @@ func (p *preloader) Run(ctx context.Context) {
 	ticker := time.NewTicker(preloadInterval)
 	defer ticker.Stop()
 	for {
-		p.once(ctx)
+		p.once(tracecontext.Start(ctx, ""))
 		select {
 		case <-ctx.Done():
 			return

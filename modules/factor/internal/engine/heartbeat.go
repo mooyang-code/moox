@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/factor/internal/domain"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -60,7 +61,8 @@ type heartbeater struct {
 	lease    *leaseState
 	status   func() domain.EngineStatus
 	interval time.Duration
-	onChange func()
+	// onChange 在租约冲突状态变化时调用，ctx 是这次心跳的上下文（带这一轮的追踪号）。
+	onChange func(context.Context)
 	now      func() time.Time
 	// wake 让心跳循环不等定时器立刻发一次（容量 1，多次唤醒合并）：每算完一期就唤醒，
 	// 因子管理服务和 Monitor 因此约 1 秒内知道这一期的完成时刻，而不是最多等 10 秒的心跳间隔。
@@ -86,7 +88,7 @@ func (h *heartbeater) BeatOnce(ctx context.Context) error {
 		log.WarnContextf(ctx, "factor_engine_heartbeat_failed error=%v", err)
 	}
 	if h.lease.Conflict() != before && h.onChange != nil {
-		h.onChange()
+		h.onChange(ctx)
 	}
 	return err
 }
@@ -101,7 +103,7 @@ func (h *heartbeater) Run(ctx context.Context) {
 		case <-ticker.C:
 		case <-h.wake:
 		}
-		beatCtx, cancel := context.WithTimeout(ctx, h.interval)
+		beatCtx, cancel := context.WithTimeout(tracecontext.Start(ctx, ""), h.interval)
 		_ = h.BeatOnce(beatCtx)
 		cancel()
 	}

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/factor/internal/periodclock"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -32,7 +33,8 @@ func (r *Runtime) runCatchup(ctx context.Context) {
 				behind = append(behind, state.TaskID)
 			}
 		}
-		advanceAll(ctx, behind, r.cfg.Pipeline.PeriodBudgetMax, consumer.Advance)
+		// 一次追赶是一轮：按任务并发的推进共用这一轮的号。
+		advanceAll(tracecontext.Start(ctx, ""), behind, r.cfg.Pipeline.PeriodBudgetMax, consumer.Advance)
 	}
 }
 
