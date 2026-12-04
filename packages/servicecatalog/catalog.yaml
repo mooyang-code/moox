@@ -1106,9 +1106,10 @@ components:
     name: 数据归档执行器
     binary: moox-archive-worker
     scope: any
-    args: ["-config={config}/app.yaml"]
+    args: ["-config={config}/app.yaml", "-conf={config}/trpc_go.yaml"]
     config_files:
       - from: modules/archive/config/worker/app.yaml
+      - from: modules/archive/config/worker/trpc_go.yaml
     after: [host-gateway, archive-mgr]
     external_program: true
     health:

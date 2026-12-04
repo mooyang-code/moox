@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mooyang-code/moox/packages/buildinfo"
 	"github.com/mooyang-code/moox/packages/events"
 	"github.com/mooyang-code/moox/packages/report/logsink"
 )
@@ -38,11 +39,6 @@ type Config struct {
 	MaxLabelValueBytes   int
 }
 
-// BuildVersion 是构建时写进二进制的版本号：scripts/build/build.sh 用
-// -ldflags "-X github.com/mooyang-code/moox/packages/report.BuildVersion=vX.Y.Z" 注入。各组件上报的版本取自这里
-// （环境变量 MOOX_VERSION 优先）：tRPC 服务的 main 包里没有 Version 变量，只注入 main.Version 时它们一律上报 dev。
-var BuildVersion string
-
 func DefaultConfig(module, serviceName string) Config {
 	c := Config{
 		Module:               module,
@@ -50,7 +46,7 @@ func DefaultConfig(module, serviceName string) Config {
 		InstanceID:           firstEnv("MOOX_INSTANCE_ID"),
 		NodeID:               firstEnv("MOOX_NODE_ID"),
 		BootID:               processBootID(),
-		Version:              firstEnv("MOOX_VERSION", "MOOX_SERVICE_VERSION"),
+		Version:              buildinfo.Current(),
 		EventBusURL:          firstEnv("MOOX_METRICS_EVENTBUS_URL", "MOOX_EVENTBUS_URL", "NATS_URL"),
 		CredentialFile:       firstEnv("MOOX_METRICS_EVENTBUS_CREDENTIAL_FILE"),
 		SpaceID:              DefaultSpace,
@@ -73,12 +69,6 @@ func DefaultConfig(module, serviceName string) Config {
 	}
 	if c.SpaceID == "" {
 		c.SpaceID = DefaultSpace
-	}
-	if c.Version == "" {
-		c.Version = BuildVersion
-	}
-	if c.Version == "" {
-		c.Version = "dev"
 	}
 	return c
 }

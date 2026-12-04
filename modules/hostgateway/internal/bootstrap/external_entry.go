@@ -3,7 +3,6 @@ package bootstrap
 import (
 	"context"
 	"errors"
-	"log"
 	"time"
 
 	"github.com/mooyang-code/moox/modules/hostgateway/internal/config"
@@ -11,6 +10,7 @@ import (
 	"github.com/mooyang-code/moox/packages/gatewayauth"
 	"github.com/mooyang-code/moox/packages/gatewayclient"
 	"github.com/prometheus/client_golang/prometheus"
+	"trpc.group/trpc-go/trpc-go/log"
 )
 
 // snapshotDirectory 让进程内的网关客户端直接用本进程已经校验过的快照当目录，不必再连本机的 11002。
@@ -36,14 +36,14 @@ func openEntryForwarder(cfg config.Config, credentials gatewayauth.Credentials, 
 		// 整分钟突发：几十个采集函数在一两秒内同时写入。对每台目标主机保持 32 条连接常驻（预热），
 		// 请求路径上不再现建跨地域的 TLS 连接，空闲上限 64 留出余量。
 		Pool:           gatewayclient.PoolConfig{MinIdle: 32, MaxIdle: 64},
-		OnRefreshError: func(err error) { log.Printf("host gateway external entry directory refresh failed: %v", err) },
+		OnRefreshError: func(err error) { log.Warnf("host gateway external entry directory refresh failed: %v", err) },
 	})
 	if err != nil {
 		return nil, err
 	}
 	// 跨主机转发失败的原因（建连失败、超时、对端重置）是丢整批采集的直接线索，失败本身不频繁，逐次记录。
 	client.SetCallFailureObserver(func(f gatewayclient.CallFailure) {
-		log.Printf("host gateway external entry forward failed service=%s method=%s target=%s attempt=%d connect_failed=%t retrying=%t remaining=%s err=%v",
+		log.Warnf("host gateway external entry forward failed service=%s method=%s target=%s attempt=%d connect_failed=%t retrying=%t remaining=%s err=%v",
 			f.Service, f.Method, f.Target, f.Attempt, f.ConnectFailed, f.Retrying, f.Remaining.Round(time.Millisecond), f.Err)
 	})
 	if err := prometheus.DefaultRegisterer.Register(poolStatsCollector{stats: client.PoolStats}); err != nil {

@@ -25,7 +25,7 @@ var BuildTime, GitCommit string
 const memoryLimit = 512 << 20
 
 func init() {
-	// 接管默认日志的装配，加上 logsink 的输出；logcenter 自己的日志经它写本地存储，不发 CLS。
+	// 接管默认日志的装配，加上 logsink 的输出；logcenter 不引入 logship，自己的日志经它直接写本地存储，不走网络。
 	logsink.InstallDefaultFactory()
 }
 

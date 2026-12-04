@@ -44,7 +44,7 @@ var MarketFetchLogIndexFields = []CLSIndexField{
 // ServiceLogTopicName 是各服务日志（Info 及以上）上报的日志主题，和云函数采集日志的 moox-application 分开。
 const ServiceLogTopicName = "moox-service"
 
-// ServiceLogIndexFields 是服务日志的键值索引字段，由 packages/clsreporter/logcls 写入；增删字段时两处一起改。
+// ServiceLogIndexFields 是服务日志的键值索引字段（服务日志已改为上报日志中心，这一组随后删除）。
 var ServiceLogIndexFields = []CLSIndexField{
 	{Key: "level"}, {Key: "component"}, {Key: "host"}, {Key: "instance"}, {Key: "boot_id"},
 	{Key: "caller"}, {Key: "event"}, {Key: "message"}, {Key: "service_name"},
