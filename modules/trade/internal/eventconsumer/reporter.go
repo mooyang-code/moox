@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/mooyang-code/moox/packages/events/eventpb"
 	"strings"
 	"time"
 	"unicode"
@@ -15,9 +14,9 @@ import (
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
 	"github.com/mooyang-code/moox/modules/trade/internal/telemetry"
 	"github.com/mooyang-code/moox/packages/events"
+	"github.com/mooyang-code/moox/packages/events/eventpb"
 	"github.com/mooyang-code/moox/packages/jetstream"
 	"gorm.io/gorm"
-	trpc "trpc.group/trpc-go/trpc-go"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -57,9 +56,7 @@ type targetActionReport struct {
 	InstanceID      string `json:"instance_id,omitempty"`
 	SessionID       string `json:"session_id,omitempty"`
 	// Shadow 为真表示这是试运行中的策略实例发来的影子目标。
-	Shadow      bool   `json:"shadow,omitempty"`
-	TraceID     string `json:"trace_id,omitempty"`
-	TraceSource string `json:"trace_source,omitempty"`
+	Shadow bool `json:"shadow,omitempty"`
 }
 
 // attentionCode 判断拒绝是否需要人看。过期、被新目标取代是正常情况，页面也能看到。
@@ -78,7 +75,7 @@ type targetActionReporter struct {
 }
 
 func (r targetActionReporter) ReportAction(ctx context.Context, delivery *jetstream.Delivery, result jetstream.HandlerResult, actionErr error) {
-	report := makeTargetActionReport(ctx, delivery, result, actionErr)
+	report := makeTargetActionReport(delivery, result, actionErr)
 	telemetry.TargetDeliveryActions.WithLabelValues(report.Decision, report.ErrorCode, report.ActionResult).Inc()
 	if report.Decision == "TERM" && attentionCode(report.ErrorCode) {
 		detail := report.ErrorCode
@@ -100,17 +97,12 @@ func (r targetActionReporter) ReportAction(ctx context.Context, delivery *jetstr
 	}
 }
 
-func makeTargetActionReport(ctx context.Context, delivery *jetstream.Delivery, result jetstream.HandlerResult, actionErr error) targetActionReport {
+// makeTargetActionReport 只取经过校验、有长度上限的标识；追踪号不进报告，日志按上下文带 trace_id（Runner 给每条消息设的号）。
+func makeTargetActionReport(delivery *jetstream.Delivery, result jetstream.HandlerResult, actionErr error) targetActionReport {
 	report := targetActionReport{Decision: targetDecisionName(result.Decision), ErrorCode: targetErrorCode(result), ActionResult: "success"}
 	if actionErr != nil {
 		report.ActionResult = "failed"
 		report.ActionErrorCode = transportErrorCode(actionErr)
-	}
-	if ctx != nil {
-		report.TraceID = reportIdentifier(string(trpc.Message(ctx).ServerMetaData()["trace_id"]))
-		if report.TraceID != "" {
-			report.TraceSource = "rpc_metadata"
-		}
 	}
 	if delivery == nil {
 		return report
@@ -127,13 +119,6 @@ func makeTargetActionReport(ctx context.Context, delivery *jetstream.Delivery, r
 		return report
 	}
 	report.EventID, report.SpaceID = reportIdentifier(message.GetEventId()), reportIdentifier(message.GetSpaceId())
-	if report.TraceID == "" {
-		// Governed events do not carry an upstream span context. Use a stable
-		// event-local correlation trace, explicitly not a distributed RPC trace.
-		digest := sha256.Sum256([]byte(message.GetEventId()))
-		report.TraceID = fmt.Sprintf("%x", digest[:16])
-		report.TraceSource = "event_id"
-	}
 	if err != nil {
 		return report
 	}

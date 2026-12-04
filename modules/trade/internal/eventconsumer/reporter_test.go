@@ -12,12 +12,13 @@ import (
 	"github.com/mooyang-code/moox/packages/events"
 	"github.com/mooyang-code/moox/packages/events/eventpb"
 	"github.com/mooyang-code/moox/packages/jetstream"
+	"github.com/mooyang-code/moox/packages/tracecontext"
+	"github.com/mooyang-code/moox/packages/tracecontext/tracetest"
 	natsserver "github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
-	"trpc.group/trpc-go/trpc-go/codec"
 )
 
 func TestTargetActionReportSeparatesBusinessAndTransportOutcomes(t *testing.T) {
@@ -39,7 +40,7 @@ func TestTargetActionReportSeparatesBusinessAndTransportOutcomes(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, actionErr := range []error{nil, errors.New("signed_url=secret")} {
-				report := makeTargetActionReport(context.Background(), nil, tc.result, actionErr)
+				report := makeTargetActionReport(nil, tc.result, actionErr)
 				require.Equal(t, tc.code, report.ErrorCode)
 				require.Equal(t, tc.decision, report.Decision)
 				if actionErr == nil {
@@ -58,14 +59,11 @@ func TestTargetActionReportSeparatesBusinessAndTransportOutcomes(t *testing.T) {
 }
 
 func TestTargetActionReportUsesOnlyValidatedBoundedIdentity(t *testing.T) {
-	ctx, msg := codec.WithNewMessage(context.Background())
-	msg.WithServerMetaData(codec.MetaData{"trace_id": []byte("trace-1")})
 	delivery := logicalTargetDelivery(t, time.Now().UTC(), "target-report", "instance-report", "logical-report", nil)
 	delivery.Stream = strings.Repeat("x", 300)
 	delivery.Consumer = "consumer\n\"unsafe"
 	delivery.StreamSeq, delivery.DeliveryCount = 32, 2
-	report := makeTargetActionReport(ctx, delivery, targetRejection("authorization_conflict", nil), nil)
-	require.Equal(t, "trace-1", report.TraceID)
+	report := makeTargetActionReport(delivery, targetRejection("authorization_conflict", nil), nil)
 	require.Equal(t, "target-report", report.TargetID)
 	require.Equal(t, "instance-report", report.InstanceID)
 	require.Equal(t, "session-1", report.SessionID)
@@ -76,26 +74,32 @@ func TestTargetActionReportUsesOnlyValidatedBoundedIdentity(t *testing.T) {
 	require.Equal(t, uint64(32), report.StreamSequence)
 	require.Equal(t, uint64(2), report.DeliveryCount)
 	delivery.DecodeError = errors.New("credential=secret")
-	report = makeTargetActionReport(context.Background(), delivery, targetRejection("invalid_event", delivery.DecodeError), nil)
+	report = makeTargetActionReport(delivery, targetRejection("invalid_event", delivery.DecodeError), nil)
 	require.Empty(t, report.TargetID)
 	require.Empty(t, report.EventID)
 	require.Empty(t, report.InstanceID)
 	delivery.DecodeError = nil
 	delivery.RawData = []byte("credential=secret")
-	report = makeTargetActionReport(context.Background(), delivery, targetRejection("invalid_event", nil), nil)
+	report = makeTargetActionReport(delivery, targetRejection("invalid_event", nil), nil)
 	require.Empty(t, report.EventID)
 	raw, err := json.Marshal(report)
 	require.NoError(t, err)
 	require.NotContains(t, string(raw), "secret")
 }
 
-func TestTargetReportEventLocalTraceAndUnicodeIdentity(t *testing.T) {
+// 报告里没有追踪号：投递日志的 trace_id 取 Runner 给这条消息建的上下文。
+func TestTargetDeliveryLogTakesTraceFromContext(t *testing.T) {
+	logs := tracetest.Observe(t)
 	delivery := logicalTargetDelivery(t, time.Now().UTC(), "target-trace", "instance-trace", "logical-trace", nil)
-	report := makeTargetActionReport(context.Background(), delivery, jetstream.HandlerResult{Decision: jetstream.ACK}, nil)
-	require.Len(t, report.TraceID, 32)
-	require.Equal(t, "event_id", report.TraceSource)
-	replayed := makeTargetActionReport(context.Background(), delivery, jetstream.HandlerResult{Decision: jetstream.ACK}, nil)
-	require.Equal(t, report.TraceID, replayed.TraceID)
+	ctx := tracecontext.Start(context.Background(), "strategy-round-1", "event_id", delivery.RawMessageID)
+	targetActionReporter{}.ReportAction(ctx, delivery, jetstream.HandlerResult{Decision: jetstream.ACK}, nil)
+	entries := logs.FilterMessageSnippet("trade target delivery").All()
+	require.Len(t, entries, 1)
+	require.Equal(t, []string{"strategy-round-1"}, tracetest.Values(entries[0], tracecontext.Field))
+	require.NotContains(t, entries[0].Message, "trace_id", "报告本身不再带追踪号")
+}
+
+func TestTargetReportUnicodeIdentity(t *testing.T) {
 	require.Equal(t, "账户甲", reportIdentifier("账户甲"))
 	require.NotEqual(t, reportIdentifier("账户甲"), reportIdentifier("账户乙"))
 	require.NotEqual(t, reportIdentifier(strings.Repeat("x", 200)+"a"), reportIdentifier(strings.Repeat("x", 200)+"b"))
@@ -124,11 +128,9 @@ func TestHandleTargetClassifiesInvalidBusinessContract(t *testing.T) {
 	require.ErrorAs(t, result.Err, &validation)
 	for _, decodeErr := range []error{nil, validation} {
 		delivery.DecodeError = decodeErr
-		report := makeTargetActionReport(context.Background(), delivery, result, nil)
+		report := makeTargetActionReport(delivery, result, nil)
 		require.Equal(t, message.GetEventId(), report.EventID)
 		require.Equal(t, message.GetSpaceId(), report.SpaceID)
-		require.Len(t, report.TraceID, 32)
-		require.Equal(t, "event_id", report.TraceSource)
 		require.Empty(t, report.TargetID)
 		require.Empty(t, report.LogicalAccount)
 		require.Empty(t, report.InstanceID)
