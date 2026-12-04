@@ -613,7 +613,7 @@ members:
 3. **补算**：启用不会自动补算；需要历史因子值时提交补算，在「因子任务」页或 `moox-cli factor recalc list|show` 看任务从排队到完成。
 4. **生产数值复核**：取一段时间的源 K 线和结果列，本地 `eval` 后与生产结果比较。须保证输入、成员参数、截面全集与预热长度一致；有填充或历史修正时，原始 Storage 导出不一定等于生产当时的本地窗口。
    时序因子取一两个标的即可；**截面因子必须导出该因子任务在这段时间的全部标的**（不带 `--subject`，或逐个导出后合并），否则本地排名、标准化的样本不同，
-   结果必然对不上。源数据要比比较区间提前至少“因子回看”个周期，比较时用 `--start`、`--end` 只比较目标区间：
+   结果必然对不上。源数据要比比较区间提前至少“因子回看”个周期，比较时用 `--start`、`--end` 只比较目标区间。用了 relaxed 窗口（`*_relaxed`、`ema_relaxed`）的因子，值取决于数据从哪一根开始，源数据要从引擎本地的起点（Storage 里该标的的第一根）导出，只提前“回看”根数不够；多成员、全部标的的批量做法见 [strategy-migration.md](strategy-migration.md) 第 9.3 节：
 
    ```bash
    moox-cli data rows export --file ./moox.toml --space-id crypto --dataset-id <源数据集> --subject BTC-USDT --frequency 1m \
