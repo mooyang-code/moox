@@ -217,28 +217,6 @@ func (i *Ingester) Submit(ctx context.Context, req *logshippb.IngestReq) (Result
 	return Result{Accepted: len(rows), Dropped: dropped}, nil
 }
 
-// Append 写入本进程自己的日志（logcenter 的 logsink 接收方），不去重，落盘后返回。records 的校验与 Submit 相同。
-func (i *Ingester) Append(ctx context.Context, component, host, boot string, records []*logshippb.LogRecord) (Result, error) {
-	stream := component + "@" + host
-	rows, dropped := i.convert(stream, boot, records)
-	i.mu.Lock()
-	if i.closed {
-		i.mu.Unlock()
-		return Result{}, ErrClosed
-	}
-	if i.opts.Rejecting != nil && i.opts.Rejecting() {
-		i.mu.Unlock()
-		droppedTotal.WithLabelValues("rejected").Add(float64(len(rows)))
-		return Result{Dropped: dropped}, storage.ErrRejected
-	}
-	g := i.appendLocked(rows)
-	i.mu.Unlock()
-	if err := wait(ctx, g); err != nil {
-		return Result{Dropped: dropped}, err
-	}
-	return Result{Accepted: len(rows), Dropped: dropped}, nil
-}
-
 // appendLocked 把行放进当前缓冲，返回这一代的落盘；缓冲满了通知落盘协程立即落盘。
 func (i *Ingester) appendLocked(rows []storage.Row) *flushGen {
 	i.rows = append(i.rows, rows...)

@@ -160,6 +160,9 @@ type Client struct {
 	onFailure   atomic.Pointer[func(CallFailure)]
 }
 
+// ErrNoDeployment 表示服务目录里这个服务没有启用的部署（还没部署好或正在调整），调用方可以稍后重试。
+var ErrNoDeployment = errors.New("service has no enabled deployment")
+
 var hostID = regexp.MustCompile(`^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$`)
 
 func New(config Config) (*Client, error) {
@@ -526,7 +529,7 @@ func (c *Client) endpoint(ctx context.Context, service, previous string) (endpoi
 	c.mu.RUnlock()
 	hosts := slices.Clone(directory.Services[service])
 	if len(hosts) == 0 {
-		return endpoint{}, fmt.Errorf("service has no enabled deployment")
+		return endpoint{}, ErrNoDeployment
 	}
 	slices.Sort(hosts)
 	if want := CallMetadataFromContext(ctx).HostID; want != "" {

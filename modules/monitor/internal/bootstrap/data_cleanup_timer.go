@@ -16,6 +16,12 @@ import (
 
 const monitorDataCleanupTimerService = "trpc.moox.monitor.data_cleanup.timer"
 
+// 重要日志按日志时间保留 30 天，并且最多保留这么多行（这张表已没有写入方，随查询端一起删除）。
+const (
+	logRecordRetention = 30 * 24 * time.Hour
+	logRecordMaxRows   = 200000
+)
+
 type monitorDataCleanupOps struct {
 	// retention 是告警事件的保留期（scheduler.alert_event_retention_days）。
 	retention    time.Duration

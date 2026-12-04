@@ -106,6 +106,26 @@ func TestProcessIngestQueryCrashRestart(t *testing.T) {
 		})
 		return err == nil && rsp.GetRetInfo().GetCode() == commonpb.ErrorCode_SUCCESS && len(rsp.GetRows()) > 0
 	}, 15*time.Second, 500*time.Millisecond)
+	// 按事件名能查到自己的 process_started（执行计划 3.10）：带版本字段，流是部署注入的组件与主机。
+	var started []*logcenterpb.LogRow
+	require.Eventually(t, func() bool {
+		rsp, err := lc.Query(ctx, &logcenterpb.QueryReq{
+			StartAt: start, EndAt: time.Now().Add(time.Minute).UnixMilli(),
+			Filter: &logcenterpb.Filter{Components: []string{"logcenter"}, Event: "process_started"},
+		})
+		if err != nil || rsp.GetRetInfo().GetCode() != commonpb.ErrorCode_SUCCESS {
+			return false
+		}
+		started = rsp.GetRows()
+		return len(started) > 0
+	}, 15*time.Second, 500*time.Millisecond)
+	for _, row := range started {
+		require.Equal(t, "process_started", row.GetEvent())
+		require.Equal(t, "info", row.GetLevel())
+		require.Equal(t, "e2e-host", row.GetHost())
+		require.NotEmpty(t, row.GetFields()["version"])
+		require.Contains(t, row.GetMessage(), "logcenter 启动（版本 "+row.GetFields()["version"]+"，启动号 "+row.GetBoot()+"）")
+	}
 
 	// 5. 正常退出：退出码 0。
 	require.NoError(t, proc.Process.Signal(syscall.SIGTERM))

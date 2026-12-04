@@ -1,6 +1,7 @@
 package rpc
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -18,11 +19,13 @@ func TestRegister_InvalidInputs_ShouldReturnError(t *testing.T) {
 }
 
 func TestRegister_ConfiguredService_ShouldSucceed(t *testing.T) {
-	wd, err := os.Getwd()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "config", "trpc_go.yaml"))
 	require.NoError(t, err)
-	configDir := filepath.Join(wd, "..", "..", "config")
-	require.NoError(t, os.Chdir(configDir))
-	t.Cleanup(func() { _ = os.Chdir(wd) })
+	// 复制一份到临时目录、文件日志改写到那里，不在源码目录里留下 logs/。
+	dir := t.TempDir()
+	raw = bytes.ReplaceAll(raw, []byte("log_path: ./logs"), []byte("log_path: "+dir))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "trpc_go.yaml"), raw, 0o600))
+	t.Chdir(dir)
 
 	require.NoError(t, Register(trpc.NewServer(), &app.Agent{}))
 }

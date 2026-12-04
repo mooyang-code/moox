@@ -6,7 +6,6 @@ import (
 	"crypto/tls"
 	"errors"
 	"io"
-	"log"
 	"net"
 	"sort"
 	"sync"
@@ -16,6 +15,7 @@ import (
 	"github.com/mooyang-code/moox/modules/hostgateway/internal/snapshot"
 	"github.com/mooyang-code/moox/packages/gatewayauth"
 	protocol "github.com/mooyang-code/moox/packages/gatewayclient/relay"
+	"trpc.group/trpc-go/trpc-go/log"
 )
 
 // replayGuard 是进程内的防重放检查（gatewayauth.Replay），与 RPC 入口共用一份。
@@ -87,7 +87,7 @@ func NewServer(options ServerOptions) (*Server, error) {
 		options.Now = time.Now
 	}
 	if options.Warn == nil {
-		options.Warn = func(s string) { log.Print(s) }
+		options.Warn = func(s string) { log.Warn(s) }
 	}
 	options.Limits = options.Limits.withDefaults()
 	return &Server{options: options, hosts: map[string]*hostRecord{}}, nil

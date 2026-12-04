@@ -3,13 +3,11 @@ package eventconsumer
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/mooyang-code/moox/packages/events"
 	"github.com/mooyang-code/moox/packages/events/eventpb"
 	"github.com/mooyang-code/moox/packages/jetstream"
@@ -21,36 +19,25 @@ import (
 )
 
 func TestUnifiedObservabilityConsumerRoutesAllEvents(t *testing.T) {
-	var metricCalls, logCalls atomic.Int32
+	var metricCalls atomic.Int32
 	ctx, consumer, publisher, js := newObservabilityFixture(t, Routes{
 		Metrics: func(context.Context, *eventpb.EventMessage, *metricspb.MetricReport) error {
 			metricCalls.Add(1)
 			return nil
 		},
-		Logs: func(context.Context, *eventpb.EventMessage, *metricspb.LogReport) error {
-			logCalls.Add(1)
-			return nil
-		},
 	})
-	publishAllObservabilityEvents(t, ctx, publisher)
+	publishMetric(t, ctx, publisher, "metric-route")
 
-	seen := map[string]bool{}
-	for len(seen) < 2 {
-		delivery := fetchDelivery(t, ctx, consumer)
-		result := consumer.Handle(ctx, delivery)
-		if result.Decision != jetstream.ACK {
-			t.Fatalf("Handle(%s) = %v, %v", delivery.Subject, result.Decision, result.Err)
-		}
-		if err := jetstream.ApplyHandlerResult(ctx, delivery, result); err != nil {
-			t.Fatal(err)
-		}
-		seen[routeFromSubject(delivery.Subject)] = true
+	delivery := fetchDelivery(t, ctx, consumer)
+	result := consumer.Handle(ctx, delivery)
+	if result.Decision != jetstream.ACK {
+		t.Fatalf("Handle(%s) = %v, %v", delivery.Subject, result.Decision, result.Err)
 	}
-	if len(seen) != 2 {
-		t.Fatalf("routes = %v", seen)
+	if err := jetstream.ApplyHandlerResult(ctx, delivery, result); err != nil {
+		t.Fatal(err)
 	}
-	if metricCalls.Load() != 1 || logCalls.Load() != 1 {
-		t.Fatalf("route calls metrics=%d logs=%d", metricCalls.Load(), logCalls.Load())
+	if metricCalls.Load() != 1 {
+		t.Fatalf("route calls metrics=%d", metricCalls.Load())
 	}
 	info, err := js.ConsumerInfo(events.StreamObservability, DefaultConsumer)
 	if err != nil {
@@ -217,18 +204,6 @@ func noopRoutes() Routes {
 	}
 }
 
-func publishAllObservabilityEvents(t *testing.T, ctx context.Context, publisher *events.Publisher) {
-	t.Helper()
-	publishMetric(t, ctx, publisher, "metric-route")
-	_, err := publisher.Publish(ctx, events.ObservabilityLogReported, &metricspb.LogReport{
-		ServiceName: "trade", InstanceId: "trade@overseas", NodeId: "overseas", BootId: "boot-1",
-		Records: []*metricspb.LogRecord{{Sequence: 1, LoggedAt: time.Now().UnixMilli(), Level: "error", Message: "下单失败"}},
-	}, events.PublishOptions{EventID: uuid.Must(uuid.NewV7()).String(), OccurredAt: time.Now().UTC(), SpaceID: "mooxsys", SubjectID: "trade/trade@overseas"})
-	if err != nil {
-		t.Fatal(err)
-	}
-}
-
 func publishMetric(t *testing.T, ctx context.Context, publisher *events.Publisher, eventID string) {
 	t.Helper()
 	_, err := publisher.Publish(ctx, events.ObservabilityMetricsSnapshotReported, &metricspb.MetricReport{
@@ -271,73 +246,4 @@ func fetchDelivery(t *testing.T, ctx context.Context, consumer *Consumer) *jetst
 	}
 	t.Fatal("delivery unavailable")
 	return nil
-}
-
-func routeFromSubject(subject string) string {
-	switch {
-	case contains(subject, ".metrics."):
-		return "metrics"
-	case contains(subject, ".log."):
-		return "logs"
-	default:
-		return fmt.Sprintf("unknown:%s", subject)
-	}
-}
-
-func contains(value, fragment string) bool {
-	for i := 0; i+len(fragment) <= len(value); i++ {
-		if value[i:i+len(fragment)] == fragment {
-			return true
-		}
-	}
-	return false
-}
-
-// 重要日志事件经真实的 EventBus 到达消费者后交给 Logs 路由；路由报错时不确认（稍后重投），没有配置 Logs 路由时直接确认。
-func TestObservabilityConsumerRoutesLogReports(t *testing.T) {
-	var received []*metricspb.LogReport
-	var fail atomic.Bool
-	routes := noopRoutes()
-	routes.Logs = func(_ context.Context, _ *eventpb.EventMessage, report *metricspb.LogReport) error {
-		if fail.Load() {
-			return errors.New("database is locked")
-		}
-		received = append(received, report)
-		return nil
-	}
-	ctx, consumer, publisher, _ := newObservabilityFixture(t, routes)
-	publish := func(eventID string, sequence uint64) {
-		t.Helper()
-		_, err := publisher.Publish(ctx, events.ObservabilityLogReported, &metricspb.LogReport{
-			ServiceName: "trade", InstanceId: "trade@overseas", NodeId: "overseas", BootId: "boot-1",
-			Records: []*metricspb.LogRecord{{Sequence: sequence, LoggedAt: time.Now().UnixMilli(), Level: "error", Message: "下单失败", Caller: "order/submit.go:88"}},
-		}, events.PublishOptions{EventID: eventID, OccurredAt: time.Now().UTC(), SpaceID: "mooxsys", SubjectID: "trade/trade@overseas"})
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	publish("boot-1-log-00000000000000000001", 1)
-	delivery := fetchDelivery(t, ctx, consumer)
-	if result := consumer.Handle(ctx, delivery); result.Decision != jetstream.ACK {
-		t.Fatalf("Handle = %v, %v", result.Decision, result.Err)
-	} else if err := jetstream.ApplyHandlerResult(ctx, delivery, result); err != nil {
-		t.Fatal(err)
-	}
-	if len(received) != 1 || received[0].GetBootId() != "boot-1" || received[0].GetRecords()[0].GetMessage() != "下单失败" {
-		t.Fatalf("received = %v", received)
-	}
-
-	fail.Store(true)
-	publish("boot-1-log-00000000000000000002", 2)
-	delivery = fetchDelivery(t, ctx, consumer)
-	if result := consumer.Handle(ctx, delivery); result.Decision != jetstream.RETRY || result.Err == nil {
-		t.Fatalf("写库失败时应稍后重投：%v, %v", result.Decision, result.Err)
-	}
-
-	// 没有配置 Logs 路由的消费者（例如只关心指标的测试装配）收到日志事件时确认掉，不当成未知事件拒收。
-	plain := &Consumer{registry: consumer.registry, routes: noopRoutes()}
-	if result := plain.Handle(ctx, delivery); result.Decision != jetstream.ACK {
-		t.Fatalf("没有 Logs 路由时应确认：%v, %v", result.Decision, result.Err)
-	}
 }

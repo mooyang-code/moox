@@ -102,8 +102,7 @@ func TestRunOwnsTLSLocalDirectoryAndCompleteCache(t *testing.T) {
 		t.Setenv(key, value)
 	}
 	oldPath := trpc.ServerConfigPath
-	trpc.ServerConfigPath, err = filepath.Abs("../config/trpc_go.yaml")
-	require.NoError(t, err)
+	trpc.ServerConfigPath = gatewayTRPCConfig(t)
 	t.Cleanup(func() { trpc.ServerConfigPath = oldPath })
 	configFile := filepath.Join(t.TempDir(), "app.yaml")
 	encoded, err := hostgatewayconfig.Encode(cfg)
@@ -234,6 +233,18 @@ func TestRunOwnsTLSLocalDirectoryAndCompleteCache(t *testing.T) {
 			t.Fatal("pull with applied hash missing")
 		}
 	}
+}
+
+// gatewayTRPCConfig 复制一份网关的 tRPC 配置，文件日志改写到临时目录，不在源码目录里留下 logs/。
+func gatewayTRPCConfig(t *testing.T) string {
+	t.Helper()
+	raw, err := os.ReadFile("../config/trpc_go.yaml")
+	require.NoError(t, err)
+	dir := t.TempDir()
+	require.Equal(t, 1, bytes.Count(raw, []byte("log_path: ./logs")), "网关的 tRPC 配置应有一处文件日志")
+	path := filepath.Join(dir, "trpc_go.yaml")
+	require.NoError(t, os.WriteFile(path, bytes.Replace(raw, []byte("log_path: ./logs"), []byte("log_path: "+dir), 1), 0o600))
+	return path
 }
 
 // Each gateway owns a process because tRPC startup initializes global state.
