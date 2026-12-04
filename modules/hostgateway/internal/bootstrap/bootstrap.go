@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"net"
 	"net/http"
 	"strconv"
@@ -28,6 +27,7 @@ import (
 	"github.com/mooyang-code/moox/packages/healthz"
 	"github.com/mooyang-code/moox/packages/servicecatalog"
 	trpc "trpc.group/trpc-go/trpc-go"
+	"trpc.group/trpc-go/trpc-go/log"
 )
 
 type snapshotStore interface {
@@ -67,7 +67,7 @@ func New(options Options) *Runtime {
 		options.Now = time.Now
 	}
 	if options.Warn == nil {
-		options.Warn = func(s string) { log.Print(s) }
+		options.Warn = func(s string) { log.Warn(s) }
 	}
 	if options.Health == nil {
 		options.Health = health.NewState()
@@ -340,7 +340,7 @@ func startRelayClient(ctx context.Context, cfg config.Config, material *tlsconfi
 			defer ticker.Stop()
 			for {
 				if active() {
-					log.Print("host gateway relay unavailable: host_id=" + cfg.Host.ID + ": " + tlsErr.Error())
+					log.Warn("host gateway relay unavailable: host_id=" + cfg.Host.ID + ": " + tlsErr.Error())
 				}
 				select {
 				case <-ctx.Done():
@@ -355,7 +355,7 @@ func startRelayClient(ctx context.Context, cfg config.Config, material *tlsconfi
 		HostID: cfg.Host.ID, ControlHost: cfg.Control.HostID, Target: cfg.Control.Target, TLS: tlsConfig, Credentials: credentials,
 		Active:  active,
 		Allowed: relayLocalPorts(catalog, remotePort),
-		Warn:    func(s string) { log.Print(s) },
+		Warn:    func(s string) { log.Warn(s) },
 	})
 	if err != nil {
 		return err

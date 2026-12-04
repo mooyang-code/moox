@@ -1,12 +1,16 @@
 package bootstrap
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/logcenter/internal/ingest"
+	"github.com/mooyang-code/moox/modules/logcenter/internal/storage"
 	"github.com/mooyang-code/moox/packages/dataformat"
 	"github.com/mooyang-code/moox/packages/report/logsink"
 	"github.com/stretchr/testify/require"
@@ -69,19 +73,37 @@ func TestOpenRejectsIncompatibleFormat(t *testing.T) {
 	require.NoError(t, err, "格式不符时不能先动数据目录")
 }
 
-func TestSelfRecord(t *testing.T) {
-	at := time.UnixMilli(1_796_256_000_123)
-	rec := selfRecord(&logsink.Record{
-		Time: at, Level: "dpanic", Message: "m", Caller: "x/y.go:1", Event: "process_started",
-		Fields: map[string]string{"trace_id": "abc", "level": "shadow", "symbol": "BTC"},
-	})
-	require.Equal(t, at.UnixMilli(), rec.GetLoggedAt())
-	require.Equal(t, "fatal", rec.GetLevel())
-	require.Equal(t, "abc", rec.GetTraceId())
-	require.Equal(t, "process_started", rec.GetEvent())
-	require.Equal(t, map[string]string{"symbol": "BTC"}, rec.GetFields())
+// 本地写入的错误按设计 5.3 分类：正在停止、等落盘超时重发；批次不合法、盘满拒收丢掉这一批。
+func TestClassifySelfSubmit(t *testing.T) {
+	require.NoError(t, classifySelfSubmit(nil))
+	for _, err := range []error{ingest.ErrClosed, context.DeadlineExceeded, context.Canceled} {
+		require.True(t, logsink.IsTemporary(classifySelfSubmit(err)), "%v 应重发", err)
+	}
+	for _, err := range []error{fmt.Errorf("%w：batch_seq 从 1 起", ingest.ErrInvalid), storage.ErrRejected} {
+		got := classifySelfSubmit(err)
+		require.ErrorIs(t, got, err)
+		require.False(t, logsink.IsTemporary(got), "%v 应丢掉这一批", err)
+	}
+}
 
-	require.Equal(t, "fatal", selfRecord(&logsink.Record{Level: "panic"}).GetLevel())
-	require.Equal(t, "warn", selfRecord(&logsink.Record{Level: "warn"}).GetLevel())
-	require.Nil(t, selfRecord(&logsink.Record{Level: "debug"}))
+// logsink 写出前去掉的内置列名与写入校验的一致：两边任何一边多一个，都会有整行被丢掉或字段被白白去掉。
+func TestReservedFieldKeysMatchIngest(t *testing.T) {
+	columns := []string{storage.ColTime, storage.ColStreamName, storage.ColSeq, storage.ColMsg, storage.ColLevel,
+		storage.ColCaller, storage.ColEvent, storage.ColBoot, storage.ColTraceID}
+	require.ElementsMatch(t, columns, logsink.ReservedFieldKeys)
+	for _, key := range logsink.ReservedFieldKeys {
+		require.True(t, ingest.ReservedKey(key), key)
+	}
+	require.False(t, ingest.ReservedKey("symbol"))
+}
+
+func TestSelfIdentity(t *testing.T) {
+	t.Setenv("MOOX_SERVICE_NAME", "logcenter")
+	t.Setenv("MOOX_NODE_ID", "control")
+	require.Equal(t, logsink.Identity{Component: "logcenter", Host: "control"}, selfIdentity())
+	t.Setenv("MOOX_SERVICE_NAME", "")
+	t.Setenv("MOOX_NODE_ID", "")
+	identity := selfIdentity()
+	require.Equal(t, Component, identity.Component)
+	require.NotEmpty(t, identity.Host)
 }

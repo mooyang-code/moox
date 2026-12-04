@@ -276,7 +276,7 @@ func (sr *sampleReader) parseLine(line string, ts, raw int64) *sampleRecord {
 			kept := map[string]string{}
 			for k, v := range fields {
 				switch k {
-				case "service_name": // 第三阶段删掉 InstallServiceName 后就没有这个字段了
+				case "service_name": // 线上样本里每行都带的服务名字段，现在的组件已不再写它，回放时丢掉
 				case "moox_event":
 					rec.Event = v
 					kept[k] = v

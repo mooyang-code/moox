@@ -12,10 +12,10 @@ import (
 	"github.com/mooyang-code/moox/modules/egressproxy/internal/config"
 	"github.com/mooyang-code/moox/modules/egressproxy/internal/proxy"
 	egresspb "github.com/mooyang-code/moox/modules/egressproxy/proto/egressgen"
-	_ "github.com/mooyang-code/moox/packages/clsreporter/logcls"
 	"github.com/mooyang-code/moox/packages/healthz"
-	"github.com/mooyang-code/moox/packages/healthz/trpclog"
 	_ "github.com/mooyang-code/moox/packages/healthz/trpcrecovery"
+	// 装配 moox 日志输出：Info 及以上的日志发往日志中心。
+	_ "github.com/mooyang-code/moox/packages/logship"
 	"github.com/mooyang-code/moox/packages/report"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	trpc "trpc.group/trpc-go/trpc-go"
@@ -30,7 +30,6 @@ func main() {
 	framework := flag.String("conf", "config/trpc_go.yaml", "tRPC framework configuration")
 	flag.Parse()
 	trpc.ServerConfigPath = *framework
-	trpclog.InstallServiceName("egress-proxy")
 	cfg, err := config.Load(*path)
 	if err != nil {
 		log.Fatal(err)

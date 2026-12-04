@@ -294,7 +294,7 @@ func newSetupLogsCommand(deps setupDeps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "logs",
 		Short: "只读查看组件在主机上的日志：先看文件日志（logs/<组件>/），没有再看 journald 里这个服务的输出",
-		Long: `文件日志是 tRPC 的框架与业务日志（按大小轮转，单个 50MB、保留 5 份）。标准输出与标准错误（崩溃信息、启动失败的原因）在 journald 里，
+		Long: `文件日志是 tRPC 的框架与业务日志（按大小轮转，单个 50MB、保留 10 份、最多 3 天）。标准输出与标准错误（崩溃信息、启动失败的原因）在 journald 里，
 用 --journal 直接看。不写 --component 时看这台主机上的全部组件。`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
