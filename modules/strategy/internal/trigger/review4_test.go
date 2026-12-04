@@ -36,7 +36,7 @@ func TestHandleLogsUnmappablePeriods(t *testing.T) {
 	h := newHarness(t, rankDSL, nil)
 	h.rebindStock()
 	var logs []string
-	h.handler.Logf = func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) }
+	h.handler.Logf = func(_ context.Context, format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) }
 	deliver := func(day time.Time) error {
 		message := &eventpb.EventMessage{EventId: "event-" + day.Format("0102"), EventName: "event.storage.view.data_ready", SpaceId: "space"}
 		payload := &eventpb.ViewDataReady{DatasetId: "dataset_factor_a", Frequency: "1d", PeriodTime: day.Unix(), Status: "complete", UniverseSubjectIds: []string{"A"}}

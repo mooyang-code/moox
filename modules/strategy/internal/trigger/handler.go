@@ -17,6 +17,8 @@ import (
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	"github.com/mooyang-code/moox/packages/events"
 	"github.com/mooyang-code/moox/packages/events/eventpb"
+	"trpc.group/trpc-go/trpc-go/codec"
+	"trpc.group/trpc-go/trpc-go/log"
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/period"
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
@@ -79,7 +81,8 @@ type Handler struct {
 	Now           func() time.Time
 	AttemptBudget int
 	Observer      Observer
-	Logf          func(format string, args ...any)
+	// Logf 写求值日志（生产用 log.InfoContextf）：ctx 是这条消息的处理上下文，日志带追踪号与 event_id，结果落库之后的再带 result_id。
+	Logf func(ctx context.Context, format string, args ...any)
 	// Gate 非空时按实例的生命周期决定本期怎么处理；为空等同于一直 ModeLive。
 	Gate func(instanceID string) Mode
 	// ReleasedAt 非空时返回实例最近一次放行的时间：BarEnd 不晚于它的周期（放行之前收盘的）只记录、不求值，
@@ -251,7 +254,7 @@ func (h *Handler) process(ctx context.Context, loader Loader, instance store.Ins
 	// 会话的绑定快照无法解析：不知道日历与周期，写不出正确的跳过记录，只记日志与计数。
 	if rt == nil || rt.resolved.Bar == "" {
 		if h.firstDrop(message.GetEventId(), instance.InstanceID) {
-			h.logf("实例 %s 的绑定快照无法解析，本期丢弃：%v", instance.InstanceID, rtErr)
+			h.logf(ctx, "实例 %s 的绑定快照无法解析，本期丢弃：%v", instance.InstanceID, rtErr)
 			h.observe(ctx, instance, strings.ToLower(payload.GetFrequency()), time.Time{}, time.Time{}, store.StatusSkipped, upstream.SkipConfigError)
 		}
 		return nil
@@ -281,7 +284,7 @@ func (h *Handler) process(ctx context.Context, loader Loader, instance store.Ins
 	}
 	if !bound {
 		if h.firstDrop(message.GetEventId(), instance.InstanceID) {
-			h.logf("实例 %s 的绑定里没有 View %s，本期丢弃", instance.InstanceID, payload.GetDatasetId())
+			h.logf(ctx, "实例 %s 的绑定里没有 View %s，本期丢弃", instance.InstanceID, payload.GetDatasetId())
 			h.observe(ctx, instance, bar, time.Time{}, time.Time{}, store.StatusSkipped, upstream.SkipConfigError)
 		}
 		return nil
@@ -291,7 +294,7 @@ func (h *Handler) process(ctx context.Context, loader Loader, instance store.Ins
 	boundary, err := period.FromStorageStart(calendar, bar, periodTime)
 	if err != nil {
 		if h.firstDrop(message.GetEventId(), instance.InstanceID) {
-			h.logf("实例 %s 无法确定周期边界（%s/%s），本期丢弃：%v", instance.InstanceID, calendar, bar, err)
+			h.logf(ctx, "实例 %s 无法确定周期边界（%s/%s），本期丢弃：%v", instance.InstanceID, calendar, bar, err)
 			h.observe(ctx, instance, bar, time.Time{}, time.Time{}, store.StatusSkipped, upstream.SkipConfigError)
 		}
 		return nil
@@ -299,7 +302,7 @@ func (h *Handler) process(ctx context.Context, loader Loader, instance store.Ins
 	validUntil, err := advance(calendar, bar, boundary.BarEnd, ValidBars)
 	if err != nil {
 		if h.firstDrop(message.GetEventId(), instance.InstanceID) {
-			h.logf("实例 %s 周期 %s 无法推算有效期（%s/%s），本期丢弃：%v", instance.InstanceID, period.BarEndLabel(calendar, bar, boundary.BarEnd), calendar, bar, err)
+			h.logf(ctx, "实例 %s 周期 %s 无法推算有效期（%s/%s），本期丢弃：%v", instance.InstanceID, period.BarEndLabel(calendar, bar, boundary.BarEnd), calendar, bar, err)
 			h.observe(ctx, instance, bar, boundary.StorageStart, boundary.BarEnd, store.StatusSkipped, upstream.SkipConfigError)
 		}
 		return nil
@@ -417,7 +420,7 @@ func (h *Handler) process(ctx context.Context, loader Loader, instance store.Ins
 			return h.commitSkipped(ctx, p, upstream.SkipConfigError, err.Error())
 		}
 		commitStart := h.now()
-		next, paramsErr := h.nextParams(p, *decision, loaded)
+		next, paramsErr := h.nextParams(ctx, p, *decision, loaded)
 		if paramsErr != nil {
 			return h.commitSkipped(ctx, p, upstream.SkipConfigError, paramsErr.Error())
 		}
@@ -427,7 +430,7 @@ func (h *Handler) process(ctx context.Context, loader Loader, instance store.Ins
 		switch {
 		case err == nil:
 			if created {
-				h.logTiming(p, payload, decision.Status, loaded.Steps)
+				h.logTiming(withResultID(ctx, result.ResultID), p, payload, decision.Status, loaded.Steps)
 				h.observe(ctx, instance, bar, boundary.StorageStart, boundary.BarEnd, decision.Status, decision.SkipReason)
 				h.updateHealth(ctx, instance.InstanceID, rt.sessionID, decision.Status, decision.SkipReason, degradedMembers(*decision))
 			}
@@ -455,13 +458,13 @@ func (h *Handler) process(ctx context.Context, loader Loader, instance store.Ins
 		case errors.Is(err, store.ErrResultOlder):
 			return h.commitSkipped(ctx, p, store.SkipOutOfOrder, "提交时已有更新的周期")
 		case errors.Is(err, store.ErrResultInstanceNotActive):
-			h.logf("实例 %s 在求值期间被停用，周期 %s 不再记录", instance.InstanceID, boundary.BarEnd.Format(time.RFC3339))
+			h.logf(ctx, "实例 %s 在求值期间被停用，周期 %s 不再记录", instance.InstanceID, boundary.BarEnd.Format(time.RFC3339))
 			return nil
 		default:
 			if store.IsPermanentWriteError(err) {
 				// 结果本身无法写入（校验失败或违反表约束），重投也不会成功：记一条不带明细的 skipped(config_error) 后 ACK，
 				// 不能让这条消息无限重投并压住同一消费者上的其他事件。
-				h.logf("实例 %s 周期 %s 的结果无法写入：%v", instance.InstanceID, boundary.BarEnd.Format(time.RFC3339), err)
+				h.logf(ctx, "实例 %s 周期 %s 的结果无法写入：%v", instance.InstanceID, boundary.BarEnd.Format(time.RFC3339), err)
 				return h.commitSkipped(ctx, p, upstream.SkipConfigError, "结果无法写入存储（确定性错误，详见策略模块日志）")
 			}
 			return fmt.Errorf("写入结果：%w", err)
@@ -540,7 +543,7 @@ func (h *Handler) previousState(ctx context.Context, p *periodContext) (engine.S
 	if err == nil {
 		return previous, true, nil
 	}
-	h.logf("实例 %s 的规则状态（推进到 %s）无法解析：%v", p.instance.InstanceID, row.BarEndTime.Format(time.RFC3339), err)
+	h.logf(ctx, "实例 %s 的规则状态（推进到 %s）无法解析：%v", p.instance.InstanceID, row.BarEndTime.Format(time.RFC3339), err)
 	if rt.pool != nil {
 		return engine.State{}, false, h.commitSkipped(ctx, p, upstream.SkipConfigError, "策略池的规则状态无法解析（记录已损坏），请停用后重新启用实例（会重新预热）")
 	}
@@ -572,7 +575,7 @@ func (h *Handler) withReads(ctx context.Context, p *periodContext, key string, r
 		}
 		h.attempts[key]++
 		// 记录里只保存不含服务地址的概述，原始错误写日志。
-		h.logf("实例 %s 周期 %s 读取输入失败（第 %d 次）：%v；原始错误：%v", p.instance.InstanceID, p.boundary.BarEnd.Format(time.RFC3339), h.attempts[key], err, upstream.RawCause(err))
+		h.logf(ctx, "实例 %s 周期 %s 读取输入失败（第 %d 次）：%v；原始错误：%v", p.instance.InstanceID, p.boundary.BarEnd.Format(time.RFC3339), h.attempts[key], err, upstream.RawCause(err))
 		if h.attempts[key] >= h.budget() {
 			delete(h.attempts, key)
 			h.exhausted[key] = err.Error()
@@ -713,7 +716,7 @@ func (h *Handler) commitSkippedResult(ctx context.Context, p *periodContext, res
 		if store.IsPermanentWriteError(err) {
 			// 连兜底的 skipped 也写不进去：重投不会成功，记错误日志并计入模块健康失败后确认，不能无限重投。
 			if h.firstDrop(p.eventID, p.instance.InstanceID) {
-				h.logf("实例 %s 周期 %s 的 skipped(%s) 记录无法写入，放弃本期：%v", p.instance.InstanceID, p.boundary.BarEnd.Format(time.RFC3339), reason, err)
+				h.logf(ctx, "实例 %s 周期 %s 的 skipped(%s) 记录无法写入，放弃本期：%v", p.instance.InstanceID, p.boundary.BarEnd.Format(time.RFC3339), reason, err)
 				h.observe(ctx, p.instance, p.input.Bar, p.boundary.StorageStart, p.boundary.BarEnd, store.StatusSkipped, upstream.SkipConfigError)
 			}
 			return nil
@@ -723,7 +726,7 @@ func (h *Handler) commitSkippedResult(ctx context.Context, p *periodContext, res
 	if created {
 		h.observe(ctx, p.instance, p.input.Bar, p.boundary.StorageStart, p.boundary.BarEnd, store.StatusSkipped, reason)
 		h.updateHealth(ctx, p.instance.InstanceID, p.runtime.sessionID, store.StatusSkipped, reason, nil)
-		h.logf("实例 %s 周期 %s 跳过（%s）：%s", p.instance.InstanceID, p.boundary.BarEnd.Format(time.RFC3339), reason, detail)
+		h.logf(withResultID(ctx, result.ResultID), "实例 %s 周期 %s 跳过（%s）：%s", p.instance.InstanceID, p.boundary.BarEnd.Format(time.RFC3339), reason, detail)
 	}
 	return nil
 }
@@ -759,7 +762,7 @@ func (h *Handler) observe(ctx context.Context, instance store.Instance, bar stri
 
 // logTiming 记录一期的分段耗时。“就绪等待”是 View 数据就绪到本实例开始处理（含排队与事件投递），
 // “K 线至就绪”是 K 线结束到 View 数据就绪（上游因子计算、写入与 View 刷新）。
-func (h *Handler) logTiming(p *periodContext, payload *eventpb.ViewDataReady, status string, steps []input.Step) {
+func (h *Handler) logTiming(ctx context.Context, p *periodContext, payload *eventpb.ViewDataReady, status string, steps []input.Step) {
 	var wait, upstream time.Duration
 	if ready := payload.GetReadyAt(); ready > 0 {
 		readyAt := time.UnixMilli(ready)
@@ -770,7 +773,7 @@ func (h *Handler) logTiming(p *periodContext, payload *eventpb.ViewDataReady, st
 	for _, step := range steps {
 		detail = append(detail, fmt.Sprintf("%s %s", step.Name, step.Took.Round(time.Millisecond)))
 	}
-	h.logf("实例 %s 周期 %s %s 耗时：K线至就绪=%s 就绪等待=%s 读取=%s（%s） 求值=%s（上期结果 %s，状态解析 %s，规则 %s） 提交=%s 本期处理=%s 总计=%s",
+	h.logf(ctx, "实例 %s 周期 %s %s 耗时：K线至就绪=%s 就绪等待=%s 读取=%s（%s） 求值=%s（上期结果 %s，状态解析 %s，规则 %s） 提交=%s 本期处理=%s 总计=%s",
 		p.instance.InstanceID, p.boundary.BarEnd.Format(time.RFC3339), status,
 		upstream.Round(time.Millisecond), wait.Round(time.Millisecond), p.timing.load.Round(time.Millisecond), strings.Join(detail, "，"),
 		p.timing.eval.Round(time.Millisecond), p.timing.evalLatest.Round(time.Millisecond), p.timing.evalDecode.Round(time.Millisecond),
@@ -792,10 +795,21 @@ func (h *Handler) budget() int {
 	return DefaultAttemptBudget
 }
 
-func (h *Handler) logf(format string, args ...any) {
+func (h *Handler) logf(ctx context.Context, format string, args ...any) {
 	if h.Logf != nil {
-		h.Logf(format, args...)
+		h.Logf(ctx, format, args...)
 	}
+}
+
+// withResultID 给结果落库之后的日志加上 result_id 字段：克隆这条消息、换上加了字段的 logger，不改原来那条消息的 logger。
+func withResultID(ctx context.Context, resultID string) context.Context {
+	ctx, msg := codec.WithCloneMessage(ctx)
+	logger, ok := msg.Logger().(log.Logger)
+	if !ok || logger == nil {
+		logger = log.GetDefaultLogger()
+	}
+	msg.WithLogger(logger.With(log.Field{Key: "result_id", Value: resultID}))
+	return ctx
 }
 
 // eventUniverse 返回事件的标的名单。ViewDataReady 总是携带名单，protobuf 解码会把空列表变成 nil，
