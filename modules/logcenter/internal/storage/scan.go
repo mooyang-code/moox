@@ -139,6 +139,10 @@ func blockMayMatch(pt *part, bh *blockHeader, conds []Cond, condHashes [][]uint6
 		if len(c.Tokens) == 0 {
 			continue
 		}
+		switch c.Column {
+		case ColTime, ColStreamName, ColSeq:
+			continue // 这几列不在块头的列表里，不能按它们跳块
+		}
 		ch := bh.column(c.Column)
 		if ch == nil {
 			return false, nil

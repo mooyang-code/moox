@@ -3,6 +3,7 @@ package storage
 import (
 	"cmp"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -74,6 +75,7 @@ type Storage struct {
 	flushBytes atomic.Int64
 	mergeBytes atomic.Int64
 	merges     atomic.Int64
+	delSeq     atomic.Uint64 // removeDirs 在 tmp/ 里取名用
 
 	testHook func(step string) error
 }
@@ -174,7 +176,7 @@ func (s *Storage) load() error {
 	for _, f := range all {
 		if sources[f.p.name+"/"+filepath.Base(f.dir)] {
 			// 合并后的新 part 已经改名进来，来源却没来得及删：删掉来源，免得查询读到重复行
-			if err := os.RemoveAll(f.dir); err != nil {
+			if err := s.removeDirs(f.dir); err != nil {
 				return err
 			}
 			continue
@@ -236,15 +238,6 @@ func (s *Storage) Write(rows []Row) error {
 	if len(rows) == 0 {
 		return nil
 	}
-	s.mu.Lock()
-	closed, rejecting := s.closed, s.rejecting
-	s.mu.Unlock()
-	if closed {
-		return ErrClosed
-	}
-	if rejecting {
-		return ErrRejected
-	}
 	slices.SortFunc(rows, func(a, b Row) int {
 		if c := cmp.Compare(dayNumber(a.Time), dayNumber(b.Time)); c != 0 {
 			return c
@@ -256,6 +249,16 @@ func (s *Storage) Write(rows []Row) error {
 	})
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	// 拿到 writeMu 之后再看：Close 置 closed 后才去拿 writeMu，这样不会在 Close 关完 part 之后再写出一个没人关的 part
+	s.mu.Lock()
+	closed, rejecting := s.closed, s.rejecting
+	s.mu.Unlock()
+	if closed {
+		return ErrClosed
+	}
+	if rejecting {
+		return ErrRejected
+	}
 	for start := 0; start < len(rows); {
 		day := dayNumber(rows[start].Time)
 		end := start + 1
@@ -300,7 +303,7 @@ func (s *Storage) writeDay(day int64, rows []Row) error {
 		return err
 	}
 	s.mu.Lock()
-	p.parts = append(p.parts, pt)
+	insertPartLocked(p, pt)
 	s.mu.Unlock()
 	s.flushBytes.Add(pt.size)
 	s.triggerMerge()
@@ -319,6 +322,47 @@ func (s *Storage) hook(step string) error {
 		return nil
 	}
 	return s.testHook(step)
+}
+
+// insertPartLocked 按编号把 pt 插进 p.parts。落盘先分到编号、后插入，期间合并可能已插入编号更大的 part，
+// 所以不能直接追加到末尾。
+func insertPartLocked(p *partition, pt *part) {
+	i, _ := slices.BinarySearchFunc(p.parts, pt.id, func(a *part, id uint64) int { return cmp.Compare(a.id, id) })
+	p.parts = slices.Insert(p.parts, i, pt)
+}
+
+// removeDirs 删除 partitions/ 下的 part 目录或分区目录：先逐个改名进 tmp/（同一文件系统，改名是原子的），
+// fsync 原父目录，再删。进程停在删除中途时，残骸只留在 tmp/，下次 Open 会清空；
+// 不会在 partitions/ 下留下缺文件的 part 而让 Open 失败。已经不在的目录跳过。
+func (s *Storage) removeDirs(dirs ...string) error {
+	var errs error
+	var moved []string
+	parents := map[string]bool{}
+	for _, dir := range dirs {
+		dst := filepath.Join(s.root, tmpDir, fmt.Sprintf("del-%d-%s", s.delSeq.Add(1), filepath.Base(dir)))
+		if err := os.Rename(dir, dst); err != nil {
+			if !errors.Is(err, os.ErrNotExist) {
+				errs = errors.Join(errs, err)
+			}
+			continue
+		}
+		moved = append(moved, dst)
+		parents[filepath.Dir(dir)] = true
+	}
+	if !s.opts.NoSync {
+		for parent := range parents {
+			if err := syncPath(parent); err != nil && !errors.Is(err, os.ErrNotExist) {
+				errs = errors.Join(errs, err)
+			}
+		}
+	}
+	if err := s.hook("remove-after-rename"); err != nil {
+		return errors.Join(errs, err)
+	}
+	for _, dst := range moved {
+		errs = errors.Join(errs, os.RemoveAll(dst))
+	}
+	return errs
 }
 
 // publish 把临时目录里写好的 part 改名进分区的 parts/，fsync 父目录，再打开它。

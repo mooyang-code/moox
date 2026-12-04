@@ -5,7 +5,6 @@ import (
 	"container/heap"
 	"errors"
 	"maps"
-	"os"
 	"path/filepath"
 	"slices"
 	"time"
@@ -200,7 +199,7 @@ func (s *Storage) runMerge(task *mergeTask) (err error) {
 	pt, _, _, err := s.publish(tmp, task.p, id)
 	if err != nil {
 		// 改名之后出的错：删掉新 part，来源保持原样
-		os.RemoveAll(filepath.Join(task.p.dir, partsDir, partName(id)))
+		s.removeDirs(filepath.Join(task.p.dir, partsDir, partName(id)))
 		return err
 	}
 	info.Rows = pt.meta.Rows
@@ -216,17 +215,17 @@ func (s *Storage) runMerge(task *mergeTask) (err error) {
 	if !ok {
 		// 合并期间分区被保留期或磁盘上限删掉了
 		pt.decRef()
-		os.RemoveAll(pt.dir)
+		s.removeDirs(pt.dir)
 		return nil
 	}
 	s.mergeBytes.Add(pt.size)
 	s.merges.Add(1)
 
-	var rmErr error
-	for _, old := range task.parts {
-		rmErr = errors.Join(rmErr, os.RemoveAll(old.dir))
+	dirs := make([]string, len(task.parts))
+	for i, old := range task.parts {
+		dirs[i] = old.dir
 	}
-	return rmErr
+	return s.removeDirs(dirs...)
 }
 
 // replacePartsLocked 把分区 p 里的来源 part 换成合并出的新 part，并放掉活跃列表对来源的引用。

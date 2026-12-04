@@ -1,9 +1,7 @@
 package storage
 
 import (
-	"errors"
 	"maps"
-	"os"
 	"slices"
 )
 
@@ -60,10 +58,11 @@ func (s *Storage) Maintain() error {
 	s.mu.Unlock()
 	s.triggerMerge()
 
-	var err error
-	for _, p := range dropped {
-		err = errors.Join(err, os.RemoveAll(p.dir))
+	dirs := make([]string, len(dropped))
+	for i, p := range dropped {
+		dirs[i] = p.dir
 	}
+	err := s.removeDirs(dirs...)
 	if err != nil {
 		s.mu.Lock()
 		s.lastErr = err
