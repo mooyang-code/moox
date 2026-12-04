@@ -53,3 +53,40 @@ func TestRequiredTurnoverDropsStaleBaseline(t *testing.T) {
 		t.Fatalf("required = %v, want 300", required)
 	}
 }
+
+func TestCarriedOverTargetChangeCountsAtTheOpen(t *testing.T) {
+	// A 股：前一天 14:55 的目标 1 股，15:00 加到 3 股、有效到次日 09:40；次日 09:31 看最近 1 小时，开盘成交对应的是 15:00 那次变化。
+	const minute = int64(60_000)
+	day1 := int64(1_000_000_000)
+	day2Open := day1 + 18*60*minute
+	history := []store.TargetHistoryRecord{
+		{RecordedAt: day1, BarEndTime: day1, ValidUntil: day1 + 10*minute,
+			QuantityTargetsJSON: `[{"instrument_id":"A","quantity":"1"}]`, ReferencePricesJSON: `{"A":{"price":"100"}}`},
+		{RecordedAt: day1 + 5*minute, BarEndTime: day1 + 5*minute, ValidUntil: day2Open + 10*minute,
+			QuantityTargetsJSON: `[{"instrument_id":"A","quantity":"3"}]`, ReferencePricesJSON: `{"A":{"price":"100"}}`},
+	}
+	since := day2Open + minute - 60*minute
+	window := history[1:] // 窗口查询只带回窗口前最近的一条作基准
+	required, err := requiredTurnover(window, since)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if required != 0 {
+		t.Fatalf("只拿跨夜目标当基准时所需成交额应为 0（误报的原因），得到 %v", required)
+	}
+	start, ok := carriedOverStart(window, since)
+	if !ok || start != history[1].RecordedAt-1 {
+		t.Fatalf("跨夜目标的有效期跨进窗口，起点应前移到它之前：start=%d ok=%v", start, ok)
+	}
+	required, err = requiredTurnover(history, start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if math.Abs(required-200) > 1e-9 { // 1→3 股 × 100
+		t.Fatalf("required = %v, want 200", required)
+	}
+	// 基准的有效期在窗口开始前已结束（连续交易的市场）：不前移。
+	if _, ok := carriedOverStart(history[:1], day1+20*minute); ok {
+		t.Fatal("有效期没跨进窗口时不应前移")
+	}
+}
