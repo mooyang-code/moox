@@ -1,11 +1,14 @@
 package command
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"sync"
 
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"github.com/spf13/cobra"
 )
 
@@ -72,15 +75,26 @@ func Execute() {
 
 	// 先执行命令解析，这样可以检查是否使用了--version标志
 	mountCommands(rootCmd)
-	err := rootCmd.Execute()
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		var coded interface{ ExitCode() int }
-		if errors.As(err, &coded) {
-			os.Exit(coded.ExitCode())
-		}
-		os.Exit(1)
+	if code := execute(rootCmd, os.Stderr); code != 0 {
+		os.Exit(code)
 	}
+}
+
+// execute 给这条命令生成一个追踪号放进上下文（命令经 cmd.Context() 发出的调用都带着它），返回进程退出码；
+// 出错时先打印错误，再打印“追踪号：…”，用 moox-cli logs query --trace 按它查经过的各组件的日志。
+func execute(root *cobra.Command, stderr io.Writer) int {
+	ctx := tracecontext.Start(context.Background(), "")
+	err := root.ExecuteContext(ctx)
+	if err == nil {
+		return 0
+	}
+	fmt.Fprintln(stderr, err)
+	fmt.Fprintf(stderr, "追踪号：%s\n", tracecontext.FromContext(ctx))
+	var coded interface{ ExitCode() int }
+	if errors.As(err, &coded) {
+		return coded.ExitCode()
+	}
+	return 1
 }
 
 func init() {

@@ -87,7 +87,7 @@ func TestWriteForwardResponseKeepsSmallOrUnsupportedResponsesPlain(t *testing.T)
 
 func TestWriteForwardError_ShouldWriteRetInfo(t *testing.T) {
 	rr := httptest.NewRecorder()
-	writeForwardError(context.Background(), rr, errs.New(10001, "forward failed"), map[string]string{"origin": "https://app.example.com"})
+	writeForwardError(context.Background(), rr, errs.New(10001, "forward failed"))
 	assert.Equal(t, http.StatusOK, rr.Code)
 	assert.Contains(t, rr.Body.String(), "ret_info")
 	assert.Equal(t, "10001", rr.Header().Get("trpc-ret"))

@@ -19,6 +19,7 @@ import (
 	pb "github.com/mooyang-code/moox/modules/admin/proto/admingen"
 	"github.com/mooyang-code/moox/packages/gatewayclient"
 	"github.com/mooyang-code/moox/packages/servicecatalog"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"github.com/stretchr/testify/require"
 	"trpc.group/trpc-go/trpc-go"
 	"trpc.group/trpc-go/trpc-go/codec"
@@ -72,7 +73,8 @@ func TestConsoleNamesResolveToCatalogAndPreserveExactJSON(t *testing.T) {
 				require.Equal(t, codec.SerializationTypeJSON, serialization)
 				// 请求体已声明空间，不需要回填，Storage 与其他服务一样原样转发；纯全局方法不向下游透传空间元数据。
 				require.Equal(t, body, raw)
-				require.Equal(t, gatewayclient.CallMetadata{SpaceID: tc.wantSpace, UserID: "u1", TraceID: "trace-1"}, gatewayclient.CallMetadataFromContext(ctx))
+				require.Equal(t, gatewayclient.CallMetadata{SpaceID: tc.wantSpace, UserID: "u1"}, gatewayclient.CallMetadataFromContext(ctx))
+				require.Equal(t, "trace-1", tracecontext.FromContext(ctx), "浏览器带的合格追踪号沿用到下游")
 				return response, nil
 			})
 			router := newTestRouter(t, store, nil, gateway).buildControlRouter()
@@ -83,9 +85,63 @@ func TestConsoleNamesResolveToCatalogAndPreserveExactJSON(t *testing.T) {
 			router.ServeHTTP(rr, r)
 			require.Equal(t, http.StatusOK, rr.Code)
 			require.Equal(t, response, rr.Body.Bytes())
+			require.Equal(t, "trace-1", rr.Header().Get(tracecontext.Header))
 			require.Equal(t, 1, calls)
 		})
 	}
+}
+
+// 每个响应都带追踪号：成功、提前返回的出错（没登录、不认识的方法、限流前的参数错误）、转发出错都一样；
+// 浏览器没带或带了不合格的号时生成新号，转发给下游的就是响应头里的那个号。
+func TestConsoleResponsesAlwaysCarryTraceID(t *testing.T) {
+	store, current := setupSessionTest(t)
+	newID := regexp.MustCompile(`^[0-9a-f]{16}$`)
+	var forwarded string
+	var forwardErr error
+	gateway := forwardFunc(func(ctx context.Context, _, _ string, _ int, _ []byte) ([]byte, error) {
+		forwarded = tracecontext.FromContext(ctx)
+		return []byte(`{}`), forwardErr
+	})
+	router := newTestRouter(t, store, nil, gateway).buildControlRouter()
+	serve := func(r *http.Request) *httptest.ResponseRecorder {
+		rr := httptest.NewRecorder()
+		router.ServeHTTP(rr, r)
+		return rr
+	}
+
+	// 成功：没带号就生成，下游拿到的与响应头一致；带了不合格的号也换新号。
+	for _, sent := range []string{"", "bad id"} {
+		forwarded = ""
+		r := browserRequest(t, current, "/api/admin/monitor/GetHealthOverview", "", []byte(`{}`))
+		if sent != "" {
+			r.Header.Set(tracecontext.Header, sent)
+		}
+		rr := serve(r)
+		require.Equal(t, http.StatusOK, rr.Code)
+		got := rr.Header().Get(tracecontext.Header)
+		require.Regexp(t, newID, got)
+		require.Equal(t, got, forwarded)
+	}
+
+	// 提前返回的出错：没登录、不在目录里的方法。
+	for _, r := range []*http.Request{
+		browserRequest(t, auth.Session{}, "/api/admin/monitor/GetHealthOverview", "", []byte(`{}`)),
+		browserRequest(t, current, "/api/admin/monitor/NoSuchMethod", "", []byte(`{}`)),
+	} {
+		r.Header.Set(tracecontext.Header, "early-1")
+		rr := serve(r)
+		require.NotEqual(t, http.StatusOK, rr.Code)
+		require.Equal(t, "early-1", rr.Header().Get(tracecontext.Header), "提前返回 %s 也带追踪号", r.URL.Path)
+	}
+
+	// 转发出错：仍是 HTTP 200 + ret_info，带同一个号。
+	forwardErr = errors.New("下游失败")
+	r := browserRequest(t, current, "/api/admin/monitor/GetHealthOverview", "", []byte(`{}`))
+	r.Header.Set(tracecontext.Header, "forward-1")
+	rr := serve(r)
+	require.NotEmpty(t, rr.Header().Get("trpc-ret"))
+	require.Equal(t, "forward-1", rr.Header().Get(tracecontext.Header))
+	require.Equal(t, "forward-1", forwarded)
 }
 
 func TestConsoleRejectsMachineMethodsAndNonCatalogAliasesBeforeDispatch(t *testing.T) {
