@@ -235,3 +235,34 @@ func TestPreferRegion(t *testing.T) {
 	require.Equal(t, []string{"c", "a"}, preferRegion([]string{"c", "a"}, ""))
 	require.Equal(t, []string{"c", "a"}, preferRegion([]string{"c", "a"}, "x"))
 }
+
+// 强制重拉：市场的补采地域连续断连冷却后，其余分块换到市场的其他地域补完；补缺口仍只用补采地域。
+func TestForcedChunksFailOverToAnotherRegionWhileBackfillRegionIsCooling(t *testing.T) {
+	b, healing, _, base := newBackfillFixture(t)
+	b.MaxInFlight = 1
+	provider := &regionFunctions{regions: []string{"ap-shanghai", "ap-nanjing"}}
+	b.Functions = func(string) FunctionProvider { return provider }
+	var mu sync.Mutex
+	used := map[string]int{}
+	b.Invoker = &funcInvoker{fn: func(ctx context.Context, spaceID, functionName string, event map[string]any) (marketfetch.InvocationResult, error) {
+		mu.Lock()
+		used[functionName]++
+		mu.Unlock()
+		if strings.HasSuffix(functionName, "ap-nanjing") {
+			return marketfetch.InvocationResult{Result: map[string]any{"success": false, "data": map[string]any{"items": []any{map[string]any{"outcome": "network_error"}}}}}, nil
+		}
+		return healing.Invoke(ctx, spaceID, functionName, event)
+	}}
+	ctx := context.Background()
+	jobID, chunks, err := b.Submit(ctx, JobRequest{SpaceID: "crypto", From: base, To: base.Add(5000 * time.Minute), Force: true}, "manual")
+	require.NoError(t, err)
+	require.Greater(t, chunks, functionCooldownTrigger, "分块要多于触发冷却的块数，才有分块轮到其他地域")
+	step(t, b, 12)
+	status, err := b.Status(ctx, jobID)
+	require.NoError(t, err)
+	require.Equal(t, store.BackfillSucceeded, status.Job.Status, "补采地域冷却后其余分块在其他地域补完")
+	mu.Lock()
+	defer mu.Unlock()
+	require.Equal(t, functionCooldownTrigger, used["moox-fetch-plan-backfill-crypto-spot-ap-nanjing"], "补采地域撞 3 块后冷却，不再调用")
+	require.Positive(t, used["moox-fetch-plan-backfill-crypto-spot-ap-shanghai"])
+}

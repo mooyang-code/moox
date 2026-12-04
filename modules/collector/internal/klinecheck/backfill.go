@@ -1001,7 +1001,9 @@ func (b *Backfiller) runChunk(ctx context.Context, spaceID string, chunk store.B
 		// 平台对超过函数预留并发的同步调用直接拒绝（concurrency exceeded reserved quota），不排队：同一个补采函数上的分块
 		// （补齐、补缺口、强制重拉）共用一个进程内计数，补齐最多占到预留并发 − 1，给实时缺口的补采留名额（2026-11-25 美股补齐
 		// 占满南京补采函数的 5 个并发，补缺口的分块全部被拒）。补齐按分块号轮流的起点依次找没满、建得出来的地域，
-		// 其余分块只用市场的补采地域；都满了或都建不出来就退回，下一轮再来。
+		// 补缺口只用市场的补采地域；强制重拉先用它，它冷却或名额满时依次换到市场的其他地域（与补齐同一组）：
+		// 行情源可能只拒某个地域的出口（2026-12-04 东方财富连续断开南京补采函数，港股收市后整天重取两天一块没跑成）。
+		// 都满了或都建不出来就退回，下一轮再来。
 		regions := seedRegions
 		if len(regions) == 0 {
 			region, ok := provider.BackfillRegion(plan.Market.MarketType)
@@ -1010,6 +1012,13 @@ func (b *Backfiller) runChunk(ctx context.Context, spaceID string, chunk store.B
 				return
 			}
 			regions = []string{region}
+			if force {
+				for _, other := range b.seedRegions(provider, spaceID, plan.Market.MarketType) {
+					if other != region {
+						regions = append(regions, other)
+					}
+				}
+			}
 		}
 		limit := b.functionLimit(spaceID)
 		if seed {
