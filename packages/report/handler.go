@@ -14,6 +14,7 @@ import (
 	"github.com/mooyang-code/moox/packages/events"
 	"github.com/mooyang-code/moox/packages/jetstream"
 	"github.com/mooyang-code/moox/packages/metricspb"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"github.com/prometheus/client_golang/prometheus"
 	io_prometheus_client "github.com/prometheus/client_model/go"
 	"github.com/prometheus/common/expfmt"
@@ -108,12 +109,12 @@ func (h *Handler) fillReport(ctx context.Context, report *metricspb.MetricReport
 const runTimeout = 10 * time.Second
 
 // Run 每个上报周期上报一次，直到 ctx 结束；给没有 tRPC 定时服务的进程（collector-stream、egress-proxy）用。
-// 启动时先报一次；失败由 Handle 记日志，下一周期重试。
+// 启动时先报一次；失败由 Handle 记日志，下一周期重试。每次上报是一轮，各有一个追踪号。
 func (h *Handler) Run(ctx context.Context) {
 	ticker := time.NewTicker(h.cfg.Interval)
 	defer ticker.Stop()
 	for {
-		callCtx, cancel := context.WithTimeout(ctx, runTimeout)
+		callCtx, cancel := context.WithTimeout(tracecontext.Start(ctx, ""), runTimeout)
 		_ = h.Handle(callCtx)
 		cancel()
 		select {
@@ -175,10 +176,11 @@ func (h *Handler) requestFlush() {
 	after(flushDelay, h.flush)
 }
 
+// flush 是一次补报，一轮一个追踪号（由 AfterFunc 触发，不经定时服务的过滤器）。
 func (h *Handler) flush() {
 	// 先清标记再上报：上报期间又有水位前进时会再安排一次，不会漏掉。
 	h.flushPending.Store(false)
-	ctx, cancel := context.WithTimeout(trpc.BackgroundContext(), flushTimeout)
+	ctx, cancel := context.WithTimeout(tracecontext.Start(trpc.BackgroundContext(), ""), flushTimeout)
 	defer cancel()
 	if err := h.Handle(ctx); errors.Is(err, ErrInFlight) {
 		// 定时上报正在进行，它的快照可能是在这次水位前进之前采集的：稍后再补一次。

@@ -21,6 +21,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/mooyang-code/moox/packages/tracecontext"
 )
 
 // StateFileName 是 SQLite 模块在数据目录下持久化生命周期状态的默认文件名。
@@ -384,6 +386,7 @@ func (c *Controller) Refresh(ctx context.Context) {
 }
 
 // Run 先按载入的状态通知一次模块（见 Hooks.OnChange），再按 interval 周期调用 Refresh，直到 ctx 结束。
+// 每次 Refresh 是一轮，各有一个追踪号。
 func (c *Controller) Run(ctx context.Context, interval time.Duration) {
 	c.mu.Lock()
 	restored := c.rec
@@ -391,7 +394,7 @@ func (c *Controller) Run(ctx context.Context, interval time.Duration) {
 	if restored.Stage != StageRunning && c.opts.Hooks.OnChange != nil {
 		c.opts.Hooks.OnChange("", restored.Stage, restored.Reason)
 	}
-	c.Refresh(ctx)
+	c.Refresh(tracecontext.Start(ctx, ""))
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -399,7 +402,7 @@ func (c *Controller) Run(ctx context.Context, interval time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			c.Refresh(ctx)
+			c.Refresh(tracecontext.Start(ctx, ""))
 		}
 	}
 }
