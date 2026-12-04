@@ -70,7 +70,6 @@ func initializeDatabase(dbCfg *config.DatabaseConfig) (*database.Manager, error)
 
 func createCoreServices(ctx context.Context, dbManager *database.Manager, cfg *Config) (*Services, error) {
 	log.Info("[Bootstrap] 正在创建核心服务...")
-	_ = ctx
 
 	encryptionKey := strings.TrimSpace(cfg.EncryptionKey)
 	if encryptionKey == "" {
@@ -85,7 +84,7 @@ func createCoreServices(ctx context.Context, dbManager *database.Manager, cfg *C
 	db := dbManager.GetDB()
 
 	log.Info("[Bootstrap] 正在创建 SSH 服务...")
-	sshService := ssh.NewService(sshdao.NewHostDAO(db, encryptionKey))
+	sshService := ssh.NewService(ctx, sshdao.NewHostDAO(db, encryptionKey))
 	sysDeployService.SetSessionCloser(sshService)
 
 	log.Info("[Bootstrap] 正在创建秘钥管理服务...")

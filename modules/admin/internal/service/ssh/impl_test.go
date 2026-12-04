@@ -21,7 +21,7 @@ func setupSSHTestDB(t *testing.T) *gorm.DB {
 }
 
 func newTestSSHService(t *testing.T) *ServiceImpl {
-	return NewService(dao.NewHostDAO(setupSSHTestDB(t), "0123456789abcdef0123456789abcdef"))
+	return NewService(t.Context(), dao.NewHostDAO(setupSSHTestDB(t), "0123456789abcdef0123456789abcdef"))
 }
 
 func TestServiceImpl_CreateSession_UnregisteredHost_ShouldFail(t *testing.T) {
