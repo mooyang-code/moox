@@ -70,7 +70,6 @@ github.com/mooyang-code/moox/packages/buildinfo
 github.com/mooyang-code/moox/packages/logship/logshippb
 github.com/mooyang-code/moox/packages/report/logsink
 github.com/mooyang-code/moox/packages/healthz
-github.com/mooyang-code/moox/packages/healthz/trpclog
 github.com/mooyang-code/moox/packages/healthz/trpcrecovery
 github.com/mooyang-code/moox/packages/logship
 github.com/mooyang-code/moox/packages/events/eventpb

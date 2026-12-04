@@ -29,7 +29,6 @@ import (
 	// 注册与 catalog.yaml max_body_bytes(32 MiB) 对齐的 tRPC 帧上限（64 MiB）及有界 zstd 字典压缩。
 	_ "github.com/mooyang-code/moox/packages/gatewayauth/nativewire"
 	"github.com/mooyang-code/moox/packages/healthz"
-	"github.com/mooyang-code/moox/packages/healthz/trpclog"
 	_ "github.com/mooyang-code/moox/packages/healthz/trpcrecovery"
 	"github.com/mooyang-code/moox/packages/jetstream"
 	// 装配 moox 日志输出：Info 及以上的日志发往日志中心。
@@ -148,8 +147,6 @@ func runPrimaryRole() error {
 	}
 	defer stopRelay()
 	s := trpc.NewServer()
-	// 要在 NewServer 之后装：NewServer 读配置时会换掉默认的日志对象。
-	trpclog.InstallServiceName("storage")
 	if listener := s.Service("trpc.moox.storage.PrimaryStore.trpc"); listener != nil {
 		pb.RegisterPrimaryStoreService(listener, svc)
 	}
@@ -337,8 +334,6 @@ func runViewRole() error {
 	}
 	// 先绑定监听再恢复已建的索引：部署大时恢复要一段时间，进程先可达，存活检查能看到它。
 	s := trpc.NewServer()
-	// 要在 NewServer 之后装：NewServer 读配置时会换掉默认的日志对象。
-	trpclog.InstallServiceName("storage")
 	listener := s.Service("trpc.moox.storage.DataView.trpc")
 	if listener == nil {
 		return errors.New("DataView 监听没有配置")
