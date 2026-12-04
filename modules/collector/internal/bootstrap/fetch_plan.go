@@ -29,6 +29,7 @@ import (
 	storagepb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
 	"github.com/mooyang-code/moox/packages/avoidwin"
 	"github.com/mooyang-code/moox/packages/lifecycle"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -259,9 +260,11 @@ func registerFetchPlanManager(cfg *Config, dbm *store.Store, process *Runtime, r
 			if _, running := autoScans.LoadOrStore(spaceID, struct{}{}); running {
 				return
 			}
+			// 扫描活得比这一轮久：取消跟着进程，追踪号跟着这一轮。
+			traceID := tracecontext.FromContext(ctx)
 			if !process.launch(func() {
 				defer autoScans.Delete(spaceID)
-				scanCtx, cancel := context.WithTimeout(process.ctx, 15*time.Minute)
+				scanCtx, cancel := context.WithTimeout(tracecontext.Start(process.ctx, traceID), 15*time.Minute)
 				defer cancel()
 				if err := backfiller.AutoScan(scanCtx, spaceID); err != nil {
 					log.WarnContextf(scanCtx, "collector auto backfill scan failed space=%s: %v", spaceID, err)
@@ -317,8 +320,9 @@ func registerFetchPlanManager(cfg *Config, dbm *store.Store, process *Runtime, r
 			case <-process.ctx.Done():
 				return
 			case <-ticker.C:
-				if err := heartbeat.Refresh(process.ctx, control.managed(process.ctx)); err != nil {
-					log.WarnContextf(process.ctx, "collector-stream 心跳关注项未刷新: %v", err)
+				roundCtx := tracecontext.Start(process.ctx, "")
+				if err := heartbeat.Refresh(roundCtx, control.managed(roundCtx)); err != nil {
+					log.WarnContextf(roundCtx, "collector-stream 心跳关注项未刷新: %v", err)
 				}
 			}
 		}
@@ -422,14 +426,15 @@ func runPackageCleanup(ctx context.Context, packages *cloud.Packages) {
 			return
 		case <-timer.C:
 		}
-		cleanupCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+		roundCtx := tracecontext.Start(ctx, "")
+		cleanupCtx, cancel := context.WithTimeout(roundCtx, 10*time.Minute)
 		result, err := packages.Cleanup(cleanupCtx)
 		cancel()
 		switch {
 		case err != nil:
-			log.WarnContextf(ctx, "collector code package cleanup failed: %v", err)
+			log.WarnContextf(roundCtx, "collector code package cleanup failed: %v", err)
 		case len(result.Deleted) > 0 || len(result.Failed) > 0:
-			log.InfoContextf(ctx, "collector code package cleanup deleted=%s failed=%s", strings.Join(result.Deleted, ","), strings.Join(result.Failed, "; "))
+			log.InfoContextf(roundCtx, "collector code package cleanup deleted=%s failed=%s", strings.Join(result.Deleted, ","), strings.Join(result.Failed, "; "))
 		}
 		timer.Reset(packageCleanupInterval)
 	}
@@ -480,22 +485,23 @@ func refreshRunningAvoid(ctx context.Context, strategies *strategyrpc.Client, ma
 	defer ticker.Stop()
 	last := ""
 	for {
-		spaces, err := managed(ctx)
+		roundCtx := tracecontext.Start(ctx, "")
+		spaces, err := managed(roundCtx)
 		if err == nil {
-			callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			callCtx, cancel := context.WithTimeout(roundCtx, 30*time.Second)
 			var spec avoidwin.Spec
 			spec, err = strategies.RunningAvoid(callCtx, spaces, time.Now())
 			cancel()
 			if err == nil {
 				backfiller.SetRunningAvoid(spec)
 				if spec.String() != last {
-					log.InfoContextf(ctx, "collector backfill running strategy avoid=%s", spec.String())
+					log.InfoContextf(roundCtx, "collector backfill running strategy avoid=%s", spec.String())
 					last = spec.String()
 				}
 			}
 		}
 		if err != nil && ctx.Err() == nil {
-			log.WarnContextf(ctx, "collector backfill running strategy avoid refresh failed: %v", err)
+			log.WarnContextf(roundCtx, "collector backfill running strategy avoid refresh failed: %v", err)
 		}
 		select {
 		case <-ctx.Done():
