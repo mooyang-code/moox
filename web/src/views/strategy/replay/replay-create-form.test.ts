@@ -1,16 +1,27 @@
-import { flushPromises, mount } from "@vue/test-utils";
+import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import ArcoVue from "@arco-design/web-vue";
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { reactive } from "vue";
 import type { ReplayFormState } from "./replay-form-model";
 import ReplayCreateForm from "./replay-create-form.vue";
 import { registerFixtureDefinitions } from "../../../../tests/strategy-requirement";
 
+const mounted: VueWrapper[] = [];
+
 // 挂载前把表单的定义列表登记给要求的模拟（页面按定义 ID 向后端读要求）
 function mountWithDefinitions(options: { props: { strategies: unknown }; global?: Record<string, unknown> }) {
   registerFixtureDefinitions(options.props.strategies as { strategy_id: string; dsl_yaml?: string }[]);
-  return mount(ReplayCreateForm, options as never);
+  const wrapper = mount(ReplayCreateForm, options as never);
+  mounted.push(wrapper as VueWrapper);
+  return wrapper;
 }
+
+// 每个用例结束卸载表单（清掉 Arco 组件里的定时器），文件结束前再等一会儿让剩下的回调跑完：
+// 否则 jsdom 环境销毁后定时器还会触发、读 window._location 报未处理的错误，整次测试失败（2026-12-04 CI 机器负载高时出现）。
+afterEach(() => {
+  mounted.splice(0).forEach(wrapper => wrapper.unmount());
+});
+afterAll(() => new Promise(resolve => setTimeout(resolve, 100)));
 
 Object.defineProperty(window, "matchMedia", {
   writable: true,
