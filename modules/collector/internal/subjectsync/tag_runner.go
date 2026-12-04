@@ -264,7 +264,7 @@ func applyBoardFilter(tag *pb.Tag, allowed map[string]bool, instruments []market
 
 // applyExclusions 按 sync.exclude_categories（数据源产品分类）与 sync.exclude_bases（基础币）剔除快照里的标的，按基础币匹配。
 // 原框架类的加密策略在加载数据时就整行去掉股票代币、稳定币；在标签层剔除后它们不再采集、不进因子截面。
-// 取分类失败、配置有空段、或把非空快照过滤为空时按同步失败处理、成员不变：宁可不同步，也不能让该剔除的标的进来。
+// 取分类失败、某个分类在产品列表里一个基础币都没有、配置有空段、或把非空快照过滤为空时按同步失败处理、成员不变：宁可不同步，也不能让该剔除的标的进来。
 func (r *TagRunner) applyExclusions(ctx context.Context, tag *pb.Tag, instruments []marketdata.Instrument, timeout time.Duration) ([]marketdata.Instrument, error) {
 	categories, bases := tagattr.ExcludeCategories(tag), tagattr.ExcludeBases(tag)
 	if len(categories) == 0 && len(bases) == 0 {
@@ -290,11 +290,20 @@ func (r *TagRunner) applyExclusions(ctx context.Context, tag *pb.Tag, instrument
 		if err != nil {
 			return nil, fmt.Errorf("tag %s/%s product categories: %w", tag.GetSpaceId(), tag.GetTagId(), err)
 		}
+		matched := make(map[string]bool, len(categories))
 		for base, tags := range byBase {
 			for _, category := range tags {
 				if slices.Contains(categories, category) {
 					excluded[base] = true
+					matched[category] = true
 				}
+			}
+		}
+		// 配置的分类在产品列表里一个基础币都没有：多半是数据源改了标签名、或按地区返回了不同列表。按失败处理，
+		// 否则该剔除的标的会被悄悄加回来。
+		for _, category := range categories {
+			if !matched[category] {
+				return nil, fmt.Errorf("tag %s/%s: product category %q matched no base asset", tag.GetSpaceId(), tag.GetTagId(), category)
 			}
 		}
 	}
