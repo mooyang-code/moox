@@ -95,7 +95,8 @@ export function reportError(error: unknown, fallback = "请求失败") {
   const text = error instanceof Error && error.message ? error.message : String(error || fallback);
   const traceId = error instanceof RequestError ? error.traceId : undefined;
   if (traceId) {
-    const href = hashHref(opsLogTracePath(traceId, Date.now()));
+    // 用服务端的现在：日志时间是服务端时钟，浏览器时钟偏了会让前后 1 小时的窗口错开。
+    const href = hashHref(opsLogTracePath(traceId, serverNow() ?? Date.now()));
     Message.error({
       content: () => h("span", [text, "（追踪号 ", h("a", { href, title: "在日志检索里按追踪号查" }, traceId), "）"]),
       duration: TRACE_MESSAGE_DURATION_MS,
