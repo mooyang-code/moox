@@ -1,7 +1,9 @@
 // Package rpc 实现 trpc.moox.logcenter.LogCenter：Ingest 收上报的日志，Query、Hits 给管理台与 moox-cli 检索。
 //
 // 错误的约定（日志中心设计 5.3）：和这一批本身有关的错误（参数不合法、磁盘超上限拒收）放在 ret_info 里，
-// 上报端丢掉这一批并计数；进程正在退出、请求的时限已到这类“暂时不收”的情况返回 tRPC 错误，上报端按通道问题重发。
+// 上报端丢掉这一批并计数；进程正在退出、落盘失败（进程随即退出由 systemd 重启）、请求的时限已到这类“暂时不收”的
+// 情况返回 tRPC 框架错误（服务不存在、超时），上报端按通道问题重发。普通 error 会被 tRPC 编成业务错误，上报端会丢掉这一批，
+// 所以 Ingest 不原样返回任何 error。
 package rpc
 
 import (
@@ -44,9 +46,12 @@ func (s *Service) Ingest(ctx context.Context, req *logshippb.IngestReq) (*logshi
 		rsp.RetInfo = &commonpb.RetInfo{Code: commonpb.ErrorCode_LOG_STORAGE_FULL, Msg: "日志中心磁盘超过上限，暂停写入"}
 	case errors.Is(err, ingest.ErrClosed):
 		return nil, errs.NewFrameError(errs.RetServerNoService, "日志中心正在退出")
-	default:
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		// 请求的时限已到：这一批已进缓冲、仍会落盘，上报端重发时按重复处理并拿到落盘结果。
-		return nil, err
+		return nil, errs.NewFrameError(errs.RetServerTimeout, "日志中心落盘等待超时")
+	default:
+		// 落盘失败：进程随即退出，由 systemd 重启；这一批没有落盘，上报端重发。
+		return nil, errs.NewFrameError(errs.RetServerNoService, "日志落盘失败，日志中心正在重启")
 	}
 	return rsp, nil
 }
