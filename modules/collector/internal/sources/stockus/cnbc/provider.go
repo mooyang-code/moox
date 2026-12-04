@@ -285,12 +285,19 @@ func (p *Provider) fetchMinutes(ctx context.Context, symbol string, start, end t
 	return kept, nil
 }
 
+// securityMasterNotFound 是 CNBC 对不认得的代码（已退市）返回的错误说明里的固定片段。
+const securityMasterNotFound = "Security Master not found"
+
 // parseMinutes 解析 1M 的返回：{"barData":{"priceBars":[{"open":"347.56","high":…,"low":…,"close":…,"volume":1225445,
 // "tradeTime":"20261123093000","tradeTimeinMills":"1795962600000"},…]}}。tradeTime 是纽约时间的开始时刻。
 // 区间内没有成交时 priceBars 为空或没有这个字段；行必须按时刻严格递增。
+// 退市的代码 CNBC 不再认得，返回 {"status":"ERROR","statusMessage":"… Security Master not found"}（2026-12-03 AES 退市后实测，
+// 往日区间也一样）：按区间内没有数据处理，补采两次缺的一样后记为行情源没有，巡检不会卡在这段上。其余错误仍算协议错误。
 func parseMinutes(body []byte, symbol string) ([]minuteBar, error) {
 	var payload struct {
-		BarData *struct {
+		Status        string `json:"status"`
+		StatusMessage string `json:"statusMessage"`
+		BarData       *struct {
 			PriceBars []struct {
 				Open      string          `json:"open"`
 				High      string          `json:"high"`
@@ -306,6 +313,9 @@ func parseMinutes(body []byte, symbol string) ([]minuteBar, error) {
 	decoder.UseNumber()
 	if err := decoder.Decode(&payload); err != nil {
 		return nil, fmt.Errorf("%w: CNBC %s 的返回不是 JSON：%v", marketdata.ErrProtocol, symbol, err)
+	}
+	if payload.BarData == nil && strings.EqualFold(payload.Status, "ERROR") && strings.Contains(payload.StatusMessage, securityMasterNotFound) {
+		return nil, nil
 	}
 	if payload.BarData == nil {
 		return nil, fmt.Errorf("%w: CNBC %s 的返回没有 barData", marketdata.ErrProtocol, symbol)
