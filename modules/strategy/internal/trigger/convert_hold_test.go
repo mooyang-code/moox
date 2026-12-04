@@ -1,8 +1,8 @@
 package trigger
 
 import (
+	"context"
 	"encoding/json"
-	"github.com/mooyang-code/moox/packages/events/eventpb"
 	"testing"
 	"time"
 
@@ -10,6 +10,8 @@ import (
 	"github.com/mooyang-code/moox/modules/strategy/internal/quant"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	"github.com/mooyang-code/moox/packages/events"
+	"github.com/mooyang-code/moox/packages/events/eventpb"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 )
 
 // 保持标记要贯穿 targets_json 与发往 Trade 的目标事件，Trade 才不会把保持标的当作目标权重去调仓。
@@ -33,7 +35,7 @@ func TestHoldFlagReachesTargetsJSONAndTradeEvent(t *testing.T) {
 	now := time.Date(2026, 10, 14, 6, 0, 0, 0, time.UTC)
 	instance := store.Instance{InstanceID: "i1", StrategyID: "s1", SpaceID: "crypto", LogicalAccountID: &account}
 	result := store.Result{ResultID: "r1", InstanceID: "i1", SessionID: "sess", BarEndTime: now, ValidUntil: now.Add(time.Hour), CreatedAt: now}
-	data, err := MarshalTargetEvent(instance, result, 1_000, items, false)
+	data, err := MarshalTargetEvent(tracecontext.Start(context.Background(), "ready-evt-1"), instance, result, 1_000, items, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,6 +46,9 @@ func TestHoldFlagReachesTargetsJSONAndTradeEvent(t *testing.T) {
 	message, err := registry.UnmarshalMessage(data)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if message.GetTraceId() != "ready-evt-1" {
+		t.Fatalf("目标事件应带这次处理的追踪号：%q", message.GetTraceId())
 	}
 	subject, err := registry.SubjectForMessage(message)
 	if err != nil {
@@ -75,7 +80,7 @@ func TestSpotAndSwapTargetsOfSameInstrumentReachTradeEvent(t *testing.T) {
 	now := time.Date(2026, 11, 5, 6, 0, 0, 0, time.UTC)
 	instance := store.Instance{InstanceID: "i1", StrategyID: "s1", SpaceID: "crypto", LogicalAccountID: &account}
 	result := store.Result{ResultID: "r1", InstanceID: "i1", SessionID: "sess", BarEndTime: now, ValidUntil: now.Add(time.Hour), CreatedAt: now}
-	data, err := MarshalTargetEvent(instance, result, 1_000, items, false)
+	data, err := MarshalTargetEvent(context.Background(), instance, result, 1_000, items, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,12 +106,12 @@ func TestSpotAndSwapTargetsOfSameInstrumentReachTradeEvent(t *testing.T) {
 	}
 	// 同一（标的, 市场）重复仍拒绝；股票映射为 STOCK，未知市场无法生成事件。
 	dup := []TargetJSON{{InstrumentID: "BTC-USDT", Market: "spot", TargetWeight: "0.1"}, {InstrumentID: "BTC-USDT", Market: "spot", TargetWeight: "0.2"}}
-	if data, err = MarshalTargetEvent(instance, result, 1_000, dup, false); err == nil {
+	if data, err = MarshalTargetEvent(context.Background(), instance, result, 1_000, dup, false); err == nil {
 		if _, err = registry.UnmarshalMessage(data); err == nil {
 			t.Fatal("同一（标的, 市场）重复应被事件契约拒绝")
 		}
 	}
-	if _, err := MarshalTargetEvent(instance, result, 1_000, []TargetJSON{{InstrumentID: "A", Market: "option", TargetWeight: "1"}}, false); err == nil {
+	if _, err := MarshalTargetEvent(context.Background(), instance, result, 1_000, []TargetJSON{{InstrumentID: "A", Market: "option", TargetWeight: "1"}}, false); err == nil {
 		t.Fatal("未知市场应报错")
 	}
 }

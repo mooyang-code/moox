@@ -503,7 +503,7 @@ func TestGoldenLedgerMarkerSizeLimit(t *testing.T) {
 		require.NoError(t, store.Close())
 
 		now := goldenPeriod.Add(goldenDeadline)
-		smallRaw, _, err := BuildLedgerPeriodCompletedMessage(goldenSpace, &LedgerPeriodCompleted{
+		smallRaw, _, err := BuildLedgerPeriodCompletedMessage(goldenSpace, "", &LedgerPeriodCompleted{
 			DatasetID: "small", Frequency: goldenFreq, PeriodTime: goldenPeriod.Unix(), Status: "degraded", SnapshotRef: small.SeriesHash,
 			UniverseSubjectIDs: []string{"BTC-USDT"}, FailedSubjects: []string{"BTC-USDT"},
 			CompletedAt: now.UnixMilli(),
@@ -626,7 +626,7 @@ func TestGoldenProducerMarkers(t *testing.T) {
 			store := newGoldenStore(t, newGoldenClock(goldenPeriod))
 			eventIDs := make([]string, len(tc.reports))
 			for i, item := range tc.reports {
-				raw, wantID, err := BuildProducerPeriodCompletedMessage(goldenSpace, item.marker)
+				raw, wantID, err := BuildProducerPeriodCompletedMessage(goldenSpace, "", item.marker)
 				require.NoError(t, err)
 				eventID, err := store.AppendDatasetMarker(ctx, raw)
 				if item.wantErr {
@@ -649,7 +649,7 @@ func TestGoldenProducerMarkers(t *testing.T) {
 					continue
 				}
 				require.True(t, found, "lookup %s/%d", item.cause, item.periodTime)
-				want, _, err := BuildProducerPeriodCompletedMessage(goldenSpace, tc.reports[item.wantReport].marker)
+				want, _, err := BuildProducerPeriodCompletedMessage(goldenSpace, "", tc.reports[item.wantReport].marker)
 				require.NoError(t, err)
 				wantMessage := &eventpb.EventMessage{}
 				require.NoError(t, proto.Unmarshal(want, wantMessage))
@@ -673,7 +673,7 @@ func TestGoldenDeleteDatasetClearsLedgerAndMarkers(t *testing.T) {
 		require.NoError(t, err)
 		marker := goldenProducerMarker("source-ready", goldenPeriod.Unix(), "complete")
 		marker.DatasetId = dataset
-		raw, _, err := BuildProducerPeriodCompletedMessage(goldenSpace, marker)
+		raw, _, err := BuildProducerPeriodCompletedMessage(goldenSpace, "", marker)
 		require.NoError(t, err)
 		_, err = store.AppendDatasetMarker(ctx, raw)
 		require.NoError(t, err)
@@ -714,7 +714,7 @@ func TestGoldenDeleteDatasetClearsLedgerAndMarkers(t *testing.T) {
 	require.NoError(t, store.UpsertFields(ctx, goldenSpace, "delete-me", []*pb.Row{record}))
 	marker := goldenProducerMarker("source-ready", goldenPeriod.Unix(), "degraded")
 	marker.DatasetId = "delete-me"
-	raw, _, err := BuildProducerPeriodCompletedMessage(goldenSpace, marker)
+	raw, _, err := BuildProducerPeriodCompletedMessage(goldenSpace, "", marker)
 	require.NoError(t, err)
 	_, err = store.AppendDatasetMarker(ctx, raw)
 	require.NoError(t, err)
