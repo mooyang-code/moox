@@ -37,6 +37,18 @@ func (c *traceCommitter) snapshot() ([]string, []string) {
 	return append([]string(nil), c.batches...), append([]string(nil), c.traces...)
 }
 
+// hasActiveTimer 报告假时钟里是否有还没触发、也没停掉的定时器。
+func (c *FakeClock) hasActiveTimer() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, timer := range c.timers {
+		if !timer.stopped {
+			return true
+		}
+	}
+	return false
+}
+
 // 提交队列一个作业一轮：同一作业失败后的重试沿用它的号，下一个作业换新号。
 func TestCommitQueueKeepsTracePerJobAcrossRetries(t *testing.T) {
 	clock := NewFakeClock(closeAt)
@@ -50,8 +62,15 @@ func TestCommitQueueKeepsTracePerJobAcrossRetries(t *testing.T) {
 	require.Eventually(t, func() bool { batches, _ := committer.snapshot(); return len(batches) == 1 }, time.Second, time.Millisecond)
 	queue.submit(&commitJob{committer: committer, batch: marketfetch.KlineBatch{BatchID: "1m"}, deadline: closeAt.Add(5 * time.Second), step: time.Minute, done: func(commitOutcome) { done <- "1m" }})
 	require.Equal(t, "1m", <-done)
+	// 等队列登记好重试定时器再推进：推进若发生在登记之前，定时器落在推进后的当前时刻，假时钟不会再触发它。
+	require.Eventually(t, func() bool { return clock.hasActiveTimer() }, time.Second, time.Millisecond)
 	clock.Advance(commitRetryInterval)
-	require.Equal(t, "1h", <-done)
+	select {
+	case got := <-done:
+		require.Equal(t, "1h", got)
+	case <-time.After(5 * time.Second):
+		t.Fatal("重试的 1h 作业 5 秒内没有完成")
+	}
 
 	batches, traces := committer.snapshot()
 	require.Equal(t, []string{"1h", "1m", "1h"}, batches)
