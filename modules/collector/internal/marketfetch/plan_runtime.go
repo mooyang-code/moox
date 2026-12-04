@@ -12,6 +12,7 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
 	"github.com/mooyang-code/moox/modules/collector/internal/model"
 	"github.com/mooyang-code/moox/packages/gatewayclient"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -60,6 +61,10 @@ func (h *Handler) RunPlan(ctx context.Context, plan *Plan, run PlanRun) (*model.
 	requestID, functionName, scheduled, entry := run.RequestID, run.FunctionName, run.Scheduled, run.Entry
 	respond := func(success bool, message string, results []PlanRunResult) (*model.Response, error) {
 		return &model.Response{Success: success, Message: message, Data: results, RequestID: requestID, Timestamp: time.Now().UTC()}, nil
+	}
+	if tracecontext.FromContext(ctx) == "" {
+		// 追踪号：上下文已有就沿用（本地执行端已用同一个 RequestID 设过）；云函数入口没有，用触发的 RequestID。
+		ctx = tracecontext.Start(ctx, requestID)
 	}
 	spaceID := h.spaceID()
 	if spaceID == "" {
@@ -116,7 +121,7 @@ func (h *Handler) RunPlan(ctx context.Context, plan *Plan, run PlanRun) (*model.
 			return respond(false, ctx.Err().Error(), nil)
 		}
 	}
-	ctx = gatewayclient.WithCallMetadata(ctx, gatewayclient.CallMetadata{SpaceID: spaceID, TraceID: requestID})
+	ctx = gatewayclient.WithCallMetadata(ctx, gatewayclient.CallMetadata{SpaceID: spaceID})
 	results := make([]PlanRunResult, 0, len(planned))
 	allSucceeded := true
 	for _, item := range planned {

@@ -15,6 +15,7 @@ import (
 	storagepb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
 	"github.com/mooyang-code/moox/packages/gatewayclient"
 	"github.com/mooyang-code/moox/packages/tencentenv"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -138,7 +139,11 @@ func (h *Handler) handleWithFunctionName(ctx context.Context, event model.CloudF
 		return nil, err
 	}
 	defer closeGateway()
-	ctx = gatewayclient.WithCallMetadata(ctx, gatewayclient.CallMetadata{SpaceID: req.SpaceID, TraceID: req.RequestID})
+	if tracecontext.FromContext(ctx) == "" {
+		// 追踪号：上下文已有就沿用；否则用请求的 request_id（补采时是块 ID），请求没带时 Execute 已换成事件的、再退到运行时的 RequestId。
+		ctx = tracecontext.Start(ctx, req.RequestID)
+	}
+	ctx = gatewayclient.WithCallMetadata(ctx, gatewayclient.CallMetadata{SpaceID: req.SpaceID})
 	defer h.flushCLS(ctx)
 	return invocationHandler.handleRequest(ctx, req)
 }

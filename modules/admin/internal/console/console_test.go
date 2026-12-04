@@ -48,7 +48,7 @@ func TestReadRequestBody_ReturnsExactBodyAndIgnoresQuery(t *testing.T) {
 	assert.JSONEq(t, `{"foo":"body"}`, string(body))
 }
 
-// 透传给下游的请求头只有 trace、压缩与空间；用户、令牌、来源 IP 一律不从请求头取。
+// 透传给下游的请求头只有压缩与空间（追踪号由处理函数第一步放进上下文）；用户、令牌、来源 IP 一律不从请求头取。
 func TestExtractGatewayHeaders_ShouldCollectHeaders(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/", nil)
 	req.Header.Set("X-Access-Token", "token-1")
@@ -59,7 +59,7 @@ func TestExtractGatewayHeaders_ShouldCollectHeaders(t *testing.T) {
 	req.Header.Set("X-Space-Id", "space-1")
 
 	headers := extractGatewayHeaders(req)
-	assert.Equal(t, map[string]string{"trace_id": "trace-1", "accept_encoding": "gzip", "space_id": "space-1"}, headers)
+	assert.Equal(t, map[string]string{"accept_encoding": "gzip", "space_id": "space-1"}, headers)
 }
 
 func TestHandleGatewayRequest_InvalidParams_ShouldReturnBadRequest(t *testing.T) {
