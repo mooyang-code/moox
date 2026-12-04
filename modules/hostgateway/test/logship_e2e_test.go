@@ -239,8 +239,7 @@ func serveLocalGatewayControl(t *testing.T, raw *pb.HostGatewaySnapshot) string 
 // startGatewayProcess 在子进程里跑网关（TestGatewayProcess），等本机目录可取后返回；测试结束时关 stdin 让它正常退出。
 func startGatewayProcess(t *testing.T, cfg hostgatewayconfig.Config, nodeID string) {
 	t.Helper()
-	trpcConfig, err := filepath.Abs("../config/trpc_go.yaml")
-	require.NoError(t, err)
+	trpcConfig := gatewayTRPCConfig(t)
 	configFile := filepath.Join(t.TempDir(), "app.yaml")
 	encoded, err := hostgatewayconfig.Encode(cfg)
 	require.NoError(t, err)

@@ -36,3 +36,16 @@ plugins:
       port: 12945
       path: /metrics
       enablepush: false
+  log:
+    default:
+      - writer: file
+        level: info
+        writer_config:
+          # 框架日志按大小轮转：单个文件 50MB、保留 5 份、最多 7 天。标准输出与标准错误（崩溃信息、数据库日志）交给 journald。
+          log_path: ./logs
+          filename: trpc.log
+          roll_type: size
+          max_age: 7
+          max_size: 50
+          max_backups: 5
+          compress: false

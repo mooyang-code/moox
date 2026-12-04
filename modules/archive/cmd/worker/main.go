@@ -31,6 +31,7 @@ import (
 	// 装配 moox 日志输出：Info 及以上的日志发往日志中心。
 	_ "github.com/mooyang-code/moox/packages/logship"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	trpc "trpc.group/trpc-go/trpc-go"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -66,14 +67,37 @@ func run(args []string) error {
 	}
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	configPath := fs.String("config", "config/app.yaml", "archive worker config")
+	frameworkPath := fs.String("conf", "config/trpc_go.yaml", "tRPC 框架配置（只用其中的日志插件）")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	closePlugins, err := setupLogging(*frameworkPath)
+	if err != nil {
+		return err
+	}
+	// worker 不起 tRPC 服务，没有框架自带的退出刷新：先把日志发完，再关插件。
+	defer func() {
+		log.Sync()
+		_ = closePlugins()
+	}()
 	cfg, err := config.Load(*configPath)
 	if err != nil {
 		return err
 	}
 	return serve(context.Background(), cfg)
+}
+
+// setupLogging 按框架配置装配日志插件：文件输出，另由 logship 发往日志中心。只在 serve 里调用，离线子命令不装配。
+func setupLogging(path string) (func() error, error) {
+	cfg, err := trpc.LoadConfig(path)
+	if err != nil {
+		return nil, fmt.Errorf("读 tRPC 框架配置 %s：%w", path, err)
+	}
+	closePlugins, err := trpc.SetupPlugins(cfg.Plugins)
+	if err != nil {
+		return nil, fmt.Errorf("装配日志插件：%w", err)
+	}
+	return closePlugins, nil
 }
 
 // serve 运行 worker 直到收到退出信号，或 parent 结束。
