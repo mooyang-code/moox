@@ -157,7 +157,7 @@ const (
 	ErrorCode_VIEW_NOT_READY ErrorCode = 11
 	// VIEW_COLUMN_NOT_FOUND 表示查询视图列不存在或无法解析。
 	ErrorCode_VIEW_COLUMN_NOT_FOUND ErrorCode = 12
-	// QUERY_SHAPE_UNSUPPORTED 表示不支持当前查询形态。
+	// QUERY_SHAPE_UNSUPPORTED 表示不支持当前查询形态；日志中心的查询超时、结果太大也用它，提示缩小时间范围或加条件。
 	ErrorCode_QUERY_SHAPE_UNSUPPORTED ErrorCode = 13
 	// CONFLICT 表示资源状态或版本已发生并发冲突。
 	ErrorCode_CONFLICT ErrorCode = 14
