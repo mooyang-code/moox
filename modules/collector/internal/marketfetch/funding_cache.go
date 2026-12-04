@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -276,8 +277,10 @@ func (c *FundingCache) startFetch(hour time.Time, slot *fundingHour) {
 	go c.fetch(hour, slot)
 }
 
+// fetch 取一个小时槽，一次取数一轮、一个追踪号（由 AfterFunc 链触发，没有上游上下文）。
 func (c *FundingCache) fetch(hour time.Time, slot *fundingHour) {
-	ctx, cancel := context.WithTimeout(marketdata.WithRealtimeFunding(context.Background()), fundingFetchTimeout)
+	roundCtx := tracecontext.Start(context.Background(), "")
+	ctx, cancel := context.WithTimeout(marketdata.WithRealtimeFunding(roundCtx), fundingFetchTimeout)
 	rates, err := c.source.FundingRates(ctx, "", hour, hour.Add(fundingSlotSpan))
 	cancel()
 	c.mu.Lock()
@@ -286,7 +289,7 @@ func (c *FundingCache) fetch(hour time.Time, slot *fundingHour) {
 		slot.failures++
 		needed := len(slot.liveWaiters()) > 0 || (!slot.ready && c.active && !hour.Before(c.clock.Now().Add(-c.maxStep-fundingSlotSpan)))
 		retry := min(fundingRetryBase<<min(slot.failures-1, 8), fundingRetryMax)
-		log.Warnf("资金费率小时槽取数失败 hour=%s failures=%d retry=%t: %v", hour.UTC().Format(time.RFC3339), slot.failures, needed && !slot.ready, err)
+		log.WarnContextf(roundCtx, "资金费率小时槽取数失败 hour=%s failures=%d retry=%t: %v", hour.UTC().Format(time.RFC3339), slot.failures, needed && !slot.ready, err)
 		if needed && !slot.ready && !slot.scheduled {
 			slot.scheduled = true
 			c.clock.AfterFunc(retry, func() {
