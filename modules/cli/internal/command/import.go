@@ -53,7 +53,7 @@ var importCmd = &cobra.Command{
 
 文件必须带数据集的全部字段和时间列（可选 series_tag 列），时间按 UTC 解析；文件名（去掉 .csv 或 .csv.gz）即标的 ID。
 本地存储按频率网格保证连续：序列内部缺周期时默认拒绝，加 --allow-missing 把缺的周期写成带标记的填充行。
-写 Storage 与写因子机本地存储都经过操作员 SSH 网关（同 moox-cli storage 的其他命令）：因子机本地存储经因子引擎
+写 Storage 与写因子机本地存储都经过操作员 SSH 网关：因子机本地存储经因子引擎
 trpc.moox.factor.EngineControl 的 WriteSeries 写入，因子机只能出站时由网关经 control 中转，不需要手工建隧道。
 一批（--batch-rows）编码后不能超过 4 MiB，默认一万行远在这之内；超了会提示减小 --batch-rows。
 

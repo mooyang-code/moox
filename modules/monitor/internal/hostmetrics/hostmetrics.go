@@ -205,8 +205,8 @@ func (s *Store) Persist(ctx context.Context, report Report) error {
 	if !current {
 		return nil
 	}
-	// 顺序：登记最近一次上报（上面）→ 更新最新快照 → 写本地历史。历史写失败只让这条消息重投，
-	// 在线判断与阈值检查用的是登记时间和最新快照，不受影响。
+	// 顺序：登记最近一次上报（上面）→ 更新最新快照 → 写本地历史。历史写失败时这份快照不会重发（SyncHostAgent 只记日志，
+	// HostAgent 下一分钟带新快照），历史里少这一个点；在线判断与阈值检查用的是登记时间和最新快照，不受影响。
 	view := AgentView{
 		HostID: hostID, Hostname: metric.GetHostname(), BootID: metric.GetBootId(),
 		LastSeenAt: occurredAt, Reachable: true,

@@ -183,7 +183,7 @@
 <script setup lang="ts">
 import InfoTip from "@/components/info-tip/index.vue";
 import TimeText from "@/components/time-text/index.vue";
-import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { Message } from "@arco-design/web-vue";
 import { storeToRefs } from "pinia";
@@ -301,13 +301,11 @@ function reload() {
   return load();
 }
 
-// 本页签自己的参数；别的页签的参数原样保留。页面在页签容器的 keep-alive 里，不可见时不写 URL。
+// 本页签自己的参数；别的页签的参数原样保留。页签容器不用 keep-alive：切走即卸载，切回来重新挂载时从 URL 读回筛选。
 const OWN_KEYS = ["segment", "dataset", "job"];
-let pageActive = true;
 
 /** 筛选写回 URL，刷新或分享链接后保持同一视图。 */
 function syncQuery(extra: Record<string, string | undefined> = {}) {
-  if (!pageActive) return;
   const others = Object.fromEntries(Object.entries(route.query).filter(([key]) => key !== "tab" && !OWN_KEYS.includes(key)));
   void router.replace({
     path: "/collector/tasks",
@@ -334,29 +332,11 @@ function readQuery(): boolean {
 watch(
   () => [route.query.tab, route.query.segment, route.query.dataset],
   () => {
-    if (!pageActive || route.query.tab !== "backfills" || !readQuery()) return;
+    if (route.query.tab !== "backfills" || !readQuery()) return;
     page.value = 1;
     void load();
   }
 );
-// 首次挂载时的激活跳过：初始状态已由 setup 和首次加载处理；之后每次切回来按 URL 同步。
-let activatedOnce = false;
-onActivated(() => {
-  pageActive = true;
-  if (!activatedOnce) {
-    activatedOnce = true;
-    return;
-  }
-  if (OWN_KEYS.some(key => route.query[key] !== undefined)) {
-    if (readQuery()) {
-      page.value = 1;
-      void load();
-    }
-  } else syncQuery();
-});
-onDeactivated(() => {
-  pageActive = false;
-});
 
 function onFilterChange() {
   page.value = 1;

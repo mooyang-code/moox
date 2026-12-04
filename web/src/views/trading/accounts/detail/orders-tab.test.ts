@@ -66,7 +66,7 @@ describe("订单筛选写在地址里", () => {
 
   it("进入页签时按地址里的筛选查询", async () => {
     mocks.listOrders.mockReset().mockResolvedValue({ ret_info: { code: 0, msg: "" }, orders: [] });
-    nav.route = reactive({ query: { tab: "orders", trange: "30d", ostate: "FILLED", oowner: "SYSTEM" } });
+    nav.route = reactive({ query: { tab: "trades", trange: "30d", ostate: "FILLED", oowner: "SYSTEM" } });
     mountTab();
     await flushPromises();
     expect(listCalls()[0][0]).toMatchObject({ state: "FILLED", owner_type: "SYSTEM" });
@@ -75,7 +75,7 @@ describe("订单筛选写在地址里", () => {
 
   it("地址里的市场读回成数字，永续不会被重置成现货", async () => {
     mocks.listOrders.mockReset().mockResolvedValue({ ret_info: { code: 0, msg: "" }, orders: [] });
-    nav.route = reactive({ query: { tab: "orders", tsymbol: "BTC", tmarket: "swap" } });
+    nav.route = reactive({ query: { tab: "trades", tsymbol: "BTC", tmarket: "swap" } });
     mountTab(["spot", "swap"]);
     await flushPromises();
     expect(listCalls()[0][0].instrument_id).toBe("BTC-USDT-SWAP");
@@ -84,14 +84,14 @@ describe("订单筛选写在地址里", () => {
   it("查询时把非默认的筛选写回地址，默认值不写", async () => {
     mocks.listOrders.mockReset().mockResolvedValue({ ret_info: { code: 0, msg: "" }, orders: [] });
     nav.replace.mockReset();
-    nav.route = reactive({ query: { tab: "orders" } });
+    nav.route = reactive({ query: { tab: "trades" } });
     const tab = mountTab();
     await flushPromises();
     tab.state = "FILLED";
     tab.symbol = "BTC";
     tab.search();
     expect(nav.replace).toHaveBeenLastCalledWith({
-      query: expect.objectContaining({ tab: "orders", ostate: "FILLED", tsymbol: "BTC", trange: undefined })
+      query: expect.objectContaining({ tab: "trades", ostate: "FILLED", tsymbol: "BTC", trange: undefined })
     });
   });
 });
@@ -158,7 +158,7 @@ describe("未完成订单的后台刷新", () => {
     });
     const open = order("OPEN");
     mocks.listOrders.mockReset().mockResolvedValue({ ret_info: { code: 0, msg: "" }, orders: [open] });
-    nav.route = reactive({ query: { tab: "orders" } });
+    nav.route = reactive({ query: { tab: "trades" } });
     const tab = mountTab();
     await flushPromises();
     expect(listCalls()).toHaveLength(1);
@@ -176,7 +176,7 @@ describe("未完成订单的后台刷新", () => {
       ret_info: { code: 0, msg: "" },
       orders: [{ order_id: "o-1", state: "OPEN", instrument_id: "BTC-USDT-SPOT", quantity: "1", submitted_at: "1700000000000" }]
     });
-    nav.route = reactive({ query: { tab: "orders" } });
+    nav.route = reactive({ query: { tab: "trades" } });
     const tab = mountTab();
     await flushPromises();
     tab.symbol = "E";
@@ -190,7 +190,7 @@ describe("未完成订单的后台刷新", () => {
     const row = { order_id: "o-1", state: "OPEN", instrument_id: "BTC-USDT-SPOT", quantity: "1", submitted_at: "1700000000000" };
     mocks.listOrders.mockReset().mockResolvedValue({ ret_info: { code: 0, msg: "" }, orders: [row] });
     mocks.getOrder.mockReset().mockResolvedValue({ ret_info: { code: 0, msg: "" }, order: { ...row, state: "FILLED" } });
-    nav.route = reactive({ query: { tab: "orders", ostate: "OPEN" } });
+    nav.route = reactive({ query: { tab: "trades", ostate: "OPEN" } });
     const tab = mountTab();
     await flushPromises();
     tab.openDrawer(row);
@@ -214,7 +214,7 @@ describe("未完成订单的后台刷新", () => {
         }
       ]
     });
-    nav.route = reactive({ query: { tab: "orders" } });
+    nav.route = reactive({ query: { tab: "trades" } });
     mountTab();
     await flushPromises();
     expect(wrapper.find("tbody td").text()).toContain("2023-11-1");
@@ -226,7 +226,7 @@ describe("未完成订单的后台刷新", () => {
       ret_info: { code: 0, msg: "" },
       orders: [{ order_id: "o-1", state: "FILLED", instrument_id: "BTC-USDT-SPOT", quantity: "1", submitted_at: "1700000000000" }]
     });
-    nav.route = reactive({ query: { tab: "orders" } });
+    nav.route = reactive({ query: { tab: "trades" } });
     mountTab();
     await flushPromises();
     await vi.advanceTimersByTimeAsync(10000);
