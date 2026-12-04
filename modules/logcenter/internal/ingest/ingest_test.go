@@ -276,7 +276,7 @@ func TestCloseFlushesAndStops(t *testing.T) {
 	i := New(opts)
 	ch := make(chan error, 1)
 	go func() {
-		_, err := i.Append(context.Background(), "logcenter", "control", "boot", []*logshippb.LogRecord{record("自己的日志")})
+		_, err := i.Submit(context.Background(), batch("boot", 1, record("自己的日志")))
 		ch <- err
 	}()
 	waitBuffered(t, i, 1)

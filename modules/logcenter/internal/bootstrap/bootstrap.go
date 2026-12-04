@@ -19,6 +19,7 @@ import (
 	"github.com/mooyang-code/moox/packages/dataformat"
 	"github.com/mooyang-code/moox/packages/healthz"
 	"github.com/mooyang-code/moox/packages/report"
+	"github.com/mooyang-code/moox/packages/report/logsink"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	trpc "trpc.group/trpc-go/trpc-go"
@@ -124,6 +125,8 @@ func Run(ctx context.Context, cfg Config, build BuildInfo) (err error) {
 	drain := &healthz.DrainGate{}
 	// 先建 tRPC 服务：它按 trpc_go.yaml 装配日志（含 logsink 的输出）与 Prometheus 插件，之后的日志才进文件。
 	server := trpc.NewServer(trpcserver.WithFilter(drain.Filter()))
+	// 日志装配好了：先写 process_started，它和打开存储之前的日志在 logsink 队列里等着，接上本地写入后写进存储。
+	logsink.ProcessStarted(Component)
 	app, err := Open(cfg)
 	if err != nil {
 		return err

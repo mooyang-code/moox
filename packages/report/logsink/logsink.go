@@ -1,13 +1,17 @@
-// Package logsink 是 tRPC 日志的一个输出（名字是 moox），和文件输出并存：
+// Package logsink 是 tRPC 日志的一个输出（名字是 moox），和文件输出并存：Info 及以上的日志排进内存队列，
+// 由一个后台协程攒批发给日志中心（logcenter 的 Ingest，日志中心设计 5.2、5.3）。Debug 只留本地文件。
 //
-//   - Error 及以上级别的日志，以及用 Important 写出的关键事件，交给“重要日志”的接收方（各服务是经 EventBus 发给 Monitor，
-//     Monitor 自己是直接写库）。
-//   - 不低于设定级别（默认 warn）的日志和全部关键事件交给 CLS 的发送方（没有配置 CLS 时这一路关闭）。
+//   - 写日志的调用只做不阻塞的入队：先过每进程限速（平均每秒 1000 条、可突发 1 万条），再按级别进两个有上限的队列之一
+//     （Warn 及以上和关键事件进高优先队列，2048 条；Info 进普通队列，8192 条）。超速或队列满了就丢弃并计数。
+//     每条记录入队时取一个启动号内递增的序号。
+//   - 后台协程先取高优先队列，攒满 5000 条、编码前约 1MB 或第一条进批之后 2 秒就发；同一时间只有一批在发。
+//     每批带启动号内递增的批次序号。通道问题（发送方用 Temporary 标出）按 1、2、4…最多 30 秒的间隔原样重发
+//     （批次序号与内容都不变，logcenter 据此去重），其他错误丢弃这一批并计数。
+//   - 发送方由 Attach 接上：各组件经 packages/logship 接网关客户端，logcenter 自己接本地写入。接上之前的日志在队列里等着。
 //
-// 两路各有一个有上限的队列，写日志的调用只做一次不阻塞的入队，网络都在后台协程里；队列满了就丢并计数。
-// 本包内部出错时不能再调 tRPC 日志（失败日志会重新进队列），只计数。
+// 本包和发送方都不能再写 tRPC 日志（会重新进队列）；发送失败只计数，并每分钟最多往标准错误写一行。
 //
-// 用法：服务的 main 空白引入 clsreporter/logcls（它调用 InstallDefaultFactory）。之后进程按 trpc_go.yaml 装配默认日志时，
+// 用法：组件的 main 空白引入 packages/logship（它调用 InstallDefaultFactory）。之后进程按 trpc_go.yaml 装配默认日志时，
 // 本包会在配置的输出之外自动加上 moox 这一项，不需要改配置文件：线上的配置文件不随二进制更新，
 // 要是靠配置开启，换二进制不改配置就不生效，改了配置再回滚二进制又会因为不认识这个输出而起不来。
 // 没有调用 InstallDefaultFactory 的进程，本包什么都不做。
@@ -17,6 +21,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"strings"
@@ -25,9 +30,12 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/mooyang-code/moox/packages/buildinfo"
+	"github.com/mooyang-code/moox/packages/logship/logshippb"
 	"github.com/prometheus/client_golang/prometheus"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
+	"golang.org/x/time/rate"
 	"trpc.group/trpc-go/trpc-go/log"
 	"trpc.group/trpc-go/trpc-go/plugin"
 )
@@ -35,81 +43,95 @@ import (
 const (
 	// WriterName 是 trpc_go.yaml 里这个输出的名字。
 	WriterName = "moox"
-	// EventField 是关键事件名所在的日志字段；带这个字段的日志不论级别都算重要日志。
+	// EventField 是关键事件名所在的日志字段；带这个字段的日志不论级别都进高优先队列。
 	EventField = "moox_event"
+	// TraceIDField 是追踪号所在的日志字段：单独成列，不占其余字段的名额。
+	TraceIDField = "trace_id"
 
-	// 一条记录的上限，与 packages/events 对日志事件的校验一致（那边按字节数拒收，这里按同样的上限截断）。
+	// 一条记录的上限（设计 5.2），与 logcenter 写入校验的上限相同；超出的按这里截断或丢掉。
 	maxMessageBytes    = 4096
+	maxCallerBytes     = 1024
+	maxEventBytes      = 128
+	maxTraceIDBytes    = 256
 	maxFields          = 32
 	maxFieldKeyBytes   = 128
 	maxFieldValueBytes = 1024
 
-	importantQueueSize = 256
-	importantBatchSize = 50
-	importantInterval  = time.Second
-	importantTimeout   = 5 * time.Second
+	highQueueSize   = 2048
+	normalQueueSize = 8192
+	rateLimit       = 1000
+	rateBurst       = 10000
 
-	shipQueueSize = 4096
-	shipBatchSize = 500
-	shipInterval  = 2 * time.Second
-	shipTimeout   = 5 * time.Second
+	batchRecords = 5000
+	// batchBytes 是一批编码前的估算大小上限；请求体上限 4MB，压缩前 1MB 留足余量。
+	batchBytes = 1 << 20
+	batchWait  = 2 * time.Second
+	retryMin   = time.Second
+	retryMax   = 30 * time.Second
 
-	// 同一个代码位置每分钟最多有这么多条进“重要日志”，多出来的只计数，下一分钟的第一条带上被合并的条数。
-	// 循环报错时库里不会被刷满，完整的记录在 CLS 和本机文件里。
-	callerLimitPerMinute = 10
-	callerLimitWindow    = time.Minute
-	maxTrackedCallers    = 1024
-
-	// flushTimeout 是进程退出时等队列发完的最长时间。
-	flushTimeout = 2 * time.Second
+	// flushTimeout 是进程退出（Sync）与 Fatal 时等队列发完的最长时间：logcenter 落盘后才回成功，在途一批最长要等约 1 秒。
+	flushTimeout = 5 * time.Second
 	// failureReportInterval 是把发送失败写到标准错误的最小间隔。
 	failureReportInterval = time.Minute
 )
 
-// Record 是一条日志。
-type Record struct {
-	// Sequence 只有重要日志才有：一次进程启动内递增，接收方用“启动号 + 序号”去重。
-	Sequence uint64
-	Time     time.Time
-	Level    string
-	// Event 是关键事件的名称；普通日志为空。
-	Event   string
-	Message string
-	// Caller 是打日志的代码位置（包/文件:行号）。
-	Caller string
-	Fields map[string]string
-	// MergedCount 大于 0 表示在这条之前，同一代码位置另有这么多条因为太密没有进重要日志。
-	MergedCount uint32
-}
+// ReservedFieldKeys 是 logcenter 的内置列名，与 logcenter 的写入校验一致（logcenter 的测试会核对）。
+// 其余字段不能用这些键（logcenter 会把整行丢掉），本包写出前去掉；其中 trace_id 先被提出来单独成列。
+var ReservedFieldKeys = []string{"_time", "_stream", "_seq", "_msg", "level", "caller", "event", "boot", TraceIDField}
 
-// Identity 说明日志来自哪个进程。
+var reservedFieldKeys = func() map[string]bool {
+	keys := make(map[string]bool, len(ReservedFieldKeys))
+	for _, key := range ReservedFieldKeys {
+		keys[key] = true
+	}
+	return keys
+}()
+
+// Identity 说明日志来自哪里：组件 + 主机是一条流（实例 <组件>@<主机>）。启动号取 ProcessBootID。
 type Identity struct {
-	ServiceName string
-	InstanceID  string
-	NodeID      string
-	BootID      string
+	Component string
+	Host      string
 }
 
-// Deliver 把一批日志交给接收方。返回错误时这一批被丢弃并计数，不重试。
-type Deliver func(ctx context.Context, identity Identity, records []Record) error
+// Send 把一批日志交给日志中心，收下（含被判为重发）时返回 nil。返回的错误经 Temporary 包过的是通道问题，
+// 这一批过一会儿原样重发；其他错误说明这一批本身有问题，丢弃并计数。Send 里不能写 tRPC 日志。
+type Send func(ctx context.Context, req *logshippb.IngestReq) error
+
+type temporaryError struct{ err error }
+
+func (e temporaryError) Error() string { return e.err.Error() }
+func (e temporaryError) Unwrap() error { return e.err }
+
+// Temporary 把 err 标成通道问题（暂时连不上或对方暂时不收），这一批会原样重发。err 为 nil 时返回 nil。
+func Temporary(err error) error {
+	if err == nil {
+		return nil
+	}
+	return temporaryError{err: err}
+}
+
+// IsTemporary 报告 err 是否被 Temporary 标成了通道问题。
+func IsTemporary(err error) bool {
+	var temporary temporaryError
+	return errors.As(err, &temporary)
+}
 
 var (
-	recordsTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+	recordsTotal = prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "moox_logsink_records_total",
-		Help: "Log records handed to the important-log target (path=important) or the CLS shipper (path=cls).",
-	}, []string{"path"})
+		Help: "Log records accepted by the log center.",
+	})
 	droppedTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "moox_logsink_dropped_total",
-		Help: "Log records dropped because the queue was full (reason=queue_full) or delivery failed (reason=deliver_failed).",
-	}, []string{"path", "reason"})
-	mergedTotal = prometheus.NewCounter(prometheus.CounterOpts{
-		Name: "moox_logsink_merged_total",
-		Help: "Important log records merged away because one code location logged more than the per-minute limit.",
-	})
+		Help: "Log records dropped: reason=queue_full (queue full), rate_limited (over the per-process rate), rejected (the log center refused the batch).",
+	}, []string{"reason"})
 )
 
 func init() {
-	prometheus.MustRegister(recordsTotal, droppedTotal, mergedTotal)
+	prometheus.MustRegister(recordsTotal, droppedTotal)
+	for _, reason := range []string{"queue_full", "rate_limited", "rejected"} {
+		droppedTotal.WithLabelValues(reason)
+	}
 	log.RegisterWriter(WriterName, writerFactory{})
 }
 
@@ -129,7 +151,8 @@ type defaultFactory struct{}
 
 func (defaultFactory) Type() string { return logPluginType }
 
-// Setup 与 tRPC 自带的日志装配器做同样的事（按配置建输出、注册日志对象），只多加一项输出。
+// Setup 与 tRPC 自带的日志装配器做同样的事（按配置建输出、注册日志对象），只多加一项输出；
+// 注册好默认日志之后再执行 OnSetup 登记的函数，它们写的日志才会进本输出。
 func (defaultFactory) Setup(name string, decoder plugin.Decoder) error {
 	if decoder == nil {
 		return errors.New("log config decoder empty")
@@ -158,6 +181,9 @@ func (defaultFactory) Setup(name string, decoder plugin.Decoder) error {
 		return errors.New("new zap logger fail")
 	}
 	log.Register(name, logger)
+	if name == defaultLoggerName && current.Load() != nil {
+		runSetupHooks()
+	}
 	return nil
 }
 
@@ -166,7 +192,7 @@ var current atomic.Pointer[sink]
 
 type writerFactory struct{}
 
-func (writerFactory) Type() string { return "log" }
+func (writerFactory) Type() string { return logPluginType }
 
 func (writerFactory) Setup(_ string, decoder plugin.Decoder) error {
 	output, ok := decoder.(*log.Decoder)
@@ -185,12 +211,11 @@ func (writerFactory) Setup(_ string, decoder plugin.Decoder) error {
 	}
 	s := current.Load()
 	if s == nil {
-		s = newSink(time.Now)
-		if !current.CompareAndSwap(nil, s) {
-			s = current.Load()
+		s = newSink()
+		if current.CompareAndSwap(nil, s) {
+			go s.run()
 		} else {
-			s.start()
-			runSetupHooks()
+			s = current.Load()
 		}
 	}
 	output.Core, output.ZapLevel = &core{sink: s, level: level}, level
@@ -202,8 +227,8 @@ var (
 	setupHooks   []func()
 )
 
-// OnSetup 登记一个在本输出装配好之后执行的函数（只执行一次）。日志插件在读配置时才装配，早于它的 init 里没法直接调用 SetShipper，
-// CLS 的接入（clsreporter/logcls）用它推迟到装配之后。
+// OnSetup 登记一个在默认日志装配好之后执行的函数（只执行一次，要先调用 InstallDefaultFactory）。
+// 日志插件在读配置时才装配，早于它的 init 里写的日志进不了本输出；logship 用它推迟写 process_started 与接发送方。
 func OnSetup(hook func()) {
 	if hook == nil {
 		return
@@ -223,37 +248,21 @@ func runSetupHooks() {
 	}
 }
 
-// Attach 设置重要日志的接收方。一个进程只认第一次：Monitor 先接上“直接写自己的库”，之后 report.NewHandler 的接入就不再生效。
-// 进程没有装配这个输出时什么都不做。返回这次是否生效。
-func Attach(identity Identity, deliver Deliver) bool {
+// Attach 接上发送方，之后队列里的日志开始发送。一个进程只认第一次；进程没有装配这个输出时什么都不做。返回这次是否生效。
+func Attach(identity Identity, send Send) bool {
 	s := current.Load()
-	if s == nil || deliver == nil {
+	if s == nil || send == nil {
 		return false
 	}
-	return s.important.attach(identity, deliver)
+	return s.attach(identity, send)
 }
 
-// SetShipper 设置 CLS 一路的发送方：不低于 minLevel 的日志，以及不论级别的关键事件。同样只认第一次。
-func SetShipper(identity Identity, minLevel zapcore.Level, deliver Deliver) bool {
-	s := current.Load()
-	if s == nil || deliver == nil {
-		return false
-	}
-	if !s.ship.attach(identity, deliver) {
-		return false
-	}
-	s.shipMinLevel.Store(int32(minLevel))
-	return true
-}
-
-// Enabled 报告本进程是否装配了这个输出。
-func Enabled() bool { return current.Load() != nil }
-
-// Important 写一条关键事件：按 Info 级别写出并带上事件名，和 Error 一样进重要日志。
-// event 用小写加下划线的短名字，例如 process_started、lifecycle_paused。
-func Important(_ context.Context, event, format string, args ...any) {
-	// 直接调用取出的日志对象，调用层数与 log.Infof 相同，记下的代码位置是 Important 的调用处。
-	log.GetDefaultLogger().With(log.Field{Key: EventField, Value: event}).Infof(format, args...)
+// ProcessStarted 写关键事件 process_started（服务名、版本、启动号；版本取 packages/buildinfo）。
+// 每个进程在默认日志装配好之后写一次：各组件由 logship 在 OnSetup 里写，logcenter 在自己的 main 里写。
+func ProcessStarted(service string) {
+	version, boot := buildinfo.Current(), ProcessBootID()
+	log.GetDefaultLogger().With(log.Field{Key: EventField, Value: "process_started"}, log.Field{Key: "version", Value: version}).
+		Infof("%s 启动（版本 %s，启动号 %s）", service, version, boot)
 }
 
 // Audit 把一条生命周期审计记录（暂停、恢复等，形如 "lifecycle_pause module=monitor ..."）写成关键事件，
@@ -266,132 +275,234 @@ func Audit(record string) {
 	log.GetDefaultLogger().With(log.Field{Key: EventField, Value: name}).Info(record)
 }
 
-// lane 是一路队列：有上限的缓冲、一个后台协程、一个接收方。
-type lane struct {
-	path     string
-	queue    chan Record
-	batch    int
-	interval time.Duration
-	timeout  time.Duration
+type sink struct {
+	high    chan *logshippb.LogRecord
+	normal  chan *logshippb.LogRecord
+	limiter *rate.Limiter
+	// seq 是记录在本次启动内的序号，入队时取。
+	seq atomic.Uint64
 
-	mu       sync.Mutex
+	attachMu sync.Mutex
+	// attached 在接上发送方后关闭；identity、boot、send 在关闭之前写好，之后只读。
+	attached chan struct{}
 	identity Identity
-	deliver  Deliver
-	attached atomic.Bool
-	// lastFailureReport 是上一次把发送失败写到标准错误的时刻（纳秒）。
-	lastFailureReport atomic.Int64
+	boot     string
+	send     Send
 
-	flush chan chan struct{}
+	// flushReq 收刷新请求：后台协程把队列发空（或放弃）后关闭请求里的通道。
+	flushReq chan chan struct{}
+
+	// 以下参数测试里会改小。
+	batchRecords int
+	batchBytes   int
+	batchWait    time.Duration
+	retryMin     time.Duration
+	retryMax     time.Duration
+	flushTimeout time.Duration
+	// after 是重发前的等待，测试里替换以记下间隔。
+	after func(time.Duration) <-chan time.Time
+
+	// 以下只在后台协程里用。
+	stderr     io.Writer
+	lastReport time.Time
 }
 
-func newLane(path string, size, batch int, interval, timeout time.Duration) *lane {
-	return &lane{path: path, queue: make(chan Record, size), batch: batch, interval: interval, timeout: timeout, flush: make(chan chan struct{})}
+func newSink() *sink {
+	return &sink{
+		high:         make(chan *logshippb.LogRecord, highQueueSize),
+		normal:       make(chan *logshippb.LogRecord, normalQueueSize),
+		limiter:      rate.NewLimiter(rateLimit, rateBurst),
+		attached:     make(chan struct{}),
+		flushReq:     make(chan chan struct{}),
+		batchRecords: batchRecords,
+		batchBytes:   batchBytes,
+		batchWait:    batchWait,
+		retryMin:     retryMin,
+		retryMax:     retryMax,
+		flushTimeout: flushTimeout,
+		after:        time.After,
+		stderr:       os.Stderr,
+	}
 }
 
-func (l *lane) attach(identity Identity, deliver Deliver) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.deliver != nil {
+func (s *sink) attach(identity Identity, send Send) bool {
+	s.attachMu.Lock()
+	defer s.attachMu.Unlock()
+	if s.send != nil {
 		return false
 	}
-	l.identity, l.deliver = identity, deliver
-	l.attached.Store(true)
+	s.identity, s.boot, s.send = identity, ProcessBootID(), send
+	close(s.attached)
 	return true
 }
 
-// reportFailure 把发送失败写到标准错误，每分钟最多一行。这里不能用 tRPC 日志（会重新进队列）；
-// 标准错误进 journald（journalctl --user -u moox-<组件>），配置错了（密钥、主题、权限）时至少在那里看得到。
-func (l *lane) reportFailure(err error, count int) {
-	now := time.Now()
-	if last := l.lastFailureReport.Load(); last != 0 && now.UnixNano()-last < int64(failureReportInterval) {
+// write 处理一条日志。在写日志的调用里执行，只做内存操作，不阻塞。
+func (s *sink) write(entry zapcore.Entry, fields []zapcore.Field) {
+	if entry.Level < zapcore.InfoLevel {
 		return
 	}
-	l.lastFailureReport.Store(now.UnixNano())
-	fmt.Fprintf(os.Stderr, "%s logsink: %s 一路发送失败，丢弃 %d 条：%v\n", now.Format(time.RFC3339), l.path, count, err)
-}
-
-// offer 不阻塞地入队；队列满了就丢并计数。
-func (l *lane) offer(record Record) {
+	if !s.limiter.Allow() {
+		droppedTotal.WithLabelValues("rate_limited").Inc()
+		return
+	}
+	record := buildRecord(entry, fields)
+	record.Seq = s.seq.Add(1)
+	queue := s.normal
+	if entry.Level >= zapcore.WarnLevel || record.GetEvent() != "" {
+		queue = s.high
+	}
 	select {
-	case l.queue <- record:
+	case queue <- record:
 	default:
-		droppedTotal.WithLabelValues(l.path, "queue_full").Inc()
+		droppedTotal.WithLabelValues("queue_full").Inc()
 	}
 }
 
-// run 攒批发送。还没有接收方时不取队列里的东西：启动早期的日志先留在队列里，接上之后再发。
-func (l *lane) run() {
-	ticker := time.NewTicker(l.interval)
-	defer ticker.Stop()
-	pending := make([]Record, 0, l.batch)
-	send := func() {
-		if len(pending) == 0 {
-			return
-		}
-		l.mu.Lock()
-		identity, deliver := l.identity, l.deliver
-		l.mu.Unlock()
-		ctx, cancel := context.WithTimeout(context.Background(), l.timeout)
-		err := deliver(ctx, identity, pending)
-		cancel()
-		if err != nil {
-			droppedTotal.WithLabelValues(l.path, "deliver_failed").Add(float64(len(pending)))
-			l.reportFailure(err, len(pending))
-		} else {
-			recordsTotal.WithLabelValues(l.path).Add(float64(len(pending)))
-		}
-		pending = make([]Record, 0, l.batch)
-	}
-	// drain 把队列里现有的全部取出并发送。
-	drain := func() {
-		for {
+// run 是唯一的发送协程：攒一批、发完（或丢掉）再攒下一批，所以同一时间只有一批在发。
+func (s *sink) run() {
+	// 接上发送方之前不取队列，日志先留在队列里；这期间的刷新请求立即答复（没有发送方，等也发不出去）。
+	var waiters []chan struct{}
+	for waiting := true; waiting; {
+		select {
+		case <-s.attached:
+			waiting = false
+		case done := <-s.flushReq:
 			select {
-			case record := <-l.queue:
-				pending = append(pending, record)
-				if len(pending) >= l.batch {
-					send()
-				}
+			case <-s.attached: // 刚好已经接上：照常发完再答复
+				waiters, waiting = append(waiters, done), false
 			default:
-				send()
-				return
-			}
-		}
-	}
-	for {
-		if !l.attached.Load() {
-			select {
-			case <-ticker.C:
-			case done := <-l.flush:
-				// 可能刚好在等待期间接上了接收方：接上了就把攒着的发出去。
-				if l.attached.Load() {
-					drain()
-				}
 				close(done)
 			}
+		}
+	}
+	var batchSeq uint64
+	for {
+		records := s.collect(&waiters)
+		if len(records) == 0 {
+			// 有人在等刷新而队列已空：答复。
+			for _, done := range waiters {
+				close(done)
+			}
+			waiters = nil
 			continue
 		}
-		select {
-		case record := <-l.queue:
-			pending = append(pending, record)
-			if len(pending) >= l.batch {
-				send()
-			}
-		case <-ticker.C:
-			send()
-		case done := <-l.flush:
-			drain()
-			close(done)
-		}
+		batchSeq++
+		s.deliver(&logshippb.IngestReq{
+			Component: s.identity.Component,
+			Host:      s.identity.Host,
+			Boot:      s.boot,
+			BatchSeq:  batchSeq,
+			Records:   records,
+		}, &waiters)
 	}
 }
 
-// flushNow 让后台协程把队列里现有的发完，最多等到 deadline。
-func (l *lane) flushNow(deadline time.Time) {
-	done := make(chan struct{})
-	timer := time.NewTimer(time.Until(deadline))
-	defer timer.Stop()
+// take 不阻塞地取一条，先取高优先队列。
+func (s *sink) take() *logshippb.LogRecord {
 	select {
-	case l.flush <- done:
+	case record := <-s.high:
+		return record
+	default:
+	}
+	select {
+	case record := <-s.normal:
+		return record
+	default:
+	}
+	return nil
+}
+
+// collect 攒一批：满 batchRecords 条、估算满 batchBytes 或第一条进批之后 batchWait 就返回。
+// 有刷新请求在等时不再等新日志，队列里有多少取多少（可能一条也没有）。
+func (s *sink) collect(waiters *[]chan struct{}) []*logshippb.LogRecord {
+	var (
+		records []*logshippb.LogRecord
+		size    int
+		timer   *time.Timer
+		timeout <-chan time.Time
+	)
+	defer func() {
+		if timer != nil {
+			timer.Stop()
+		}
+	}()
+	add := func(record *logshippb.LogRecord) {
+		records = append(records, record)
+		size += recordBytes(record)
+	}
+	for len(records) < s.batchRecords && size < s.batchBytes {
+		if record := s.take(); record != nil {
+			add(record)
+			continue
+		}
+		if len(*waiters) > 0 {
+			return records
+		}
+		if len(records) > 0 && timer == nil {
+			timer = time.NewTimer(s.batchWait)
+			timeout = timer.C
+		}
+		select {
+		case record := <-s.high:
+			add(record)
+		case record := <-s.normal:
+			add(record)
+		case done := <-s.flushReq:
+			*waiters = append(*waiters, done)
+		case <-timeout: // 还没有记录时为 nil，不会触发
+			return records
+		}
+	}
+	return records
+}
+
+// deliver 发一批：通道问题按 retryMin 起翻倍、最多 retryMax 的间隔原样重发，直到收下或遇到这一批本身的问题。
+// 日常发送不自己设截止时间，按服务目录里 Ingest 的超时。等待重发期间收到的刷新请求记下，队列发空后再答复。
+func (s *sink) deliver(req *logshippb.IngestReq, waiters *[]chan struct{}) {
+	backoff := s.retryMin
+	for {
+		err := s.send(context.Background(), req)
+		if err == nil {
+			recordsTotal.Add(float64(len(req.GetRecords())))
+			return
+		}
+		if !IsTemporary(err) {
+			droppedTotal.WithLabelValues("rejected").Add(float64(len(req.GetRecords())))
+			s.reportFailure("日志中心不收第 %d 批，丢弃 %d 条：%v", req.GetBatchSeq(), len(req.GetRecords()), err)
+			return
+		}
+		s.reportFailure("发往日志中心失败，%s 后重发第 %d 批（%d 条）：%v", backoff, req.GetBatchSeq(), len(req.GetRecords()), err)
+		wait := s.after(backoff)
+		for waiting := true; waiting; {
+			select {
+			case <-wait:
+				waiting = false
+			case done := <-s.flushReq:
+				*waiters = append(*waiters, done)
+			}
+		}
+		backoff = min(backoff*2, s.retryMax)
+	}
+}
+
+// reportFailure 把发送失败写到标准错误，每分钟最多一行。这里不能用 tRPC 日志（会重新进队列）；
+// 标准错误进 journald（journalctl --user -u moox-<组件>），日志中心长时间连不上时至少在那里看得到。
+func (s *sink) reportFailure(format string, args ...any) {
+	now := time.Now()
+	if !s.lastReport.IsZero() && now.Sub(s.lastReport) < failureReportInterval {
+		return
+	}
+	s.lastReport = now
+	fmt.Fprintf(s.stderr, "%s logsink: %s\n", now.Format(time.RFC3339), fmt.Sprintf(format, args...))
+}
+
+// flush 让后台协程把队列里现有的发完，最多等 flushTimeout。还没接上发送方时立即返回。
+func (s *sink) flush() {
+	timer := time.NewTimer(s.flushTimeout)
+	defer timer.Stop()
+	done := make(chan struct{})
+	select {
+	case s.flushReq <- done:
 	case <-timer.C:
 		return
 	}
@@ -401,141 +512,37 @@ func (l *lane) flushNow(deadline time.Time) {
 	}
 }
 
-type callerWindow struct {
-	start  time.Time
-	count  int
-	merged uint32
+// recordBytes 估算一条记录编码前的字节数，用于按 1MB 攒批。
+func recordBytes(r *logshippb.LogRecord) int {
+	n := 32 + len(r.GetLevel()) + len(r.GetMessage()) + len(r.GetCaller()) + len(r.GetEvent()) + len(r.GetTraceId())
+	for key, value := range r.GetFields() {
+		n += 8 + len(key) + len(value)
+	}
+	return n
 }
 
-type sink struct {
-	now       func() time.Time
-	important *lane
-	ship      *lane
-	// shipMinLevel 是发往 CLS 的最低级别（zapcore.Level）。
-	shipMinLevel atomic.Int32
-	sequence     atomic.Uint64
-
-	mu      sync.Mutex
-	callers map[string]*callerWindow
-}
-
-func newSink(now func() time.Time) *sink {
-	return &sink{
-		now:       now,
-		important: newLane("important", importantQueueSize, importantBatchSize, importantInterval, importantTimeout),
-		ship:      newLane("cls", shipQueueSize, shipBatchSize, shipInterval, shipTimeout),
-		callers:   map[string]*callerWindow{},
+// levelName 把 zap 的级别换成上报的级别：dpanic、panic 记为 fatal。
+func levelName(level zapcore.Level) string {
+	switch {
+	case level >= zapcore.DPanicLevel:
+		return "fatal"
+	case level >= zapcore.ErrorLevel:
+		return "error"
+	case level >= zapcore.WarnLevel:
+		return "warn"
+	default:
+		return "info"
 	}
 }
 
-func (s *sink) start() {
-	go s.important.run()
-	go s.ship.run()
-}
-
-// write 处理一条日志。在写日志的调用里执行，只做内存操作。
-func (s *sink) write(entry zapcore.Entry, fields []zapcore.Field, event bool) {
-	important, shipping := s.routes(entry.Level, event)
-	if !shipping && !important {
-		return
+func buildRecord(entry zapcore.Entry, fields []zapcore.Field) *logshippb.LogRecord {
+	at := entry.Time
+	if at.IsZero() {
+		at = time.Now()
 	}
-	record := buildRecord(entry, fields)
-	if shipping {
-		s.ship.offer(record)
-	}
-	if !important {
-		return
-	}
-	// 关键事件（暂停、恢复等）本来就少，而且同一类事件都从同一行代码写出，不做同位置的限流；只限制普通的错误日志。
-	if record.Event == "" {
-		merged, ok := s.admit(record.Caller, record.Time)
-		if !ok {
-			mergedTotal.Inc()
-			return
-		}
-		record.MergedCount = merged
-	}
-	record.Sequence = s.sequence.Add(1)
-	s.important.offer(record)
-}
-
-// routes 判断一条日志的去处：是否进重要日志，是否发往 CLS。
-// 关键事件不论级别两路都去：CLS 的最低级别默认是 warn，进程启动、暂停恢复这些 Info 级的事件仍然要有。
-func (s *sink) routes(level zapcore.Level, event bool) (important, shipping bool) {
-	important = level >= zapcore.ErrorLevel || event
-	shipping = s.ship.attached.Load() && (event || level >= zapcore.Level(s.shipMinLevel.Load()))
-	return important, shipping
-}
-
-// wants 报告这条日志有没有去处。
-func (s *sink) wants(level zapcore.Level, event bool) bool {
-	important, shipping := s.routes(level, event)
-	return important || shipping
-}
-
-// admit 做同一代码位置的限流：返回这条是否放行，以及放行时要带上的“此前被合并的条数”。
-func (s *sink) admit(caller string, at time.Time) (uint32, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	window := s.callers[caller]
-	if window == nil {
-		if len(s.callers) >= maxTrackedCallers {
-			// 位置太多时丢掉已经过期的窗口；都没过期就整体重来，宁可多放行几条，也不让这张表无限增长。
-			for key, item := range s.callers {
-				if at.Sub(item.start) >= callerLimitWindow && item.merged == 0 {
-					delete(s.callers, key)
-				}
-			}
-			if len(s.callers) >= maxTrackedCallers {
-				s.callers = map[string]*callerWindow{}
-			}
-		}
-		window = &callerWindow{start: at}
-		s.callers[caller] = window
-	}
-	var merged uint32
-	if at.Sub(window.start) >= callerLimitWindow {
-		merged = window.merged
-		window.start, window.count, window.merged = at, 0, 0
-	}
-	if window.count >= callerLimitPerMinute {
-		window.merged++
-		return 0, false
-	}
-	window.count++
-	return merged, true
-}
-
-func (s *sink) flush() {
-	deadline := time.Now().Add(flushTimeout)
-	var wait sync.WaitGroup
-	for _, l := range []*lane{s.important, s.ship} {
-		wait.Add(1)
-		go func(l *lane) {
-			defer wait.Done()
-			l.flushNow(deadline)
-		}(l)
-	}
-	wait.Wait()
-}
-
-// hasEvent 报告这条日志是不是关键事件（带事件名字段）。
-func hasEvent(fields []zapcore.Field) bool {
-	for i := range fields {
-		if fields[i].Key == EventField {
-			return true
-		}
-	}
-	return false
-}
-
-func buildRecord(entry zapcore.Entry, fields []zapcore.Field) Record {
-	record := Record{Time: entry.Time, Level: entry.Level.String(), Message: truncate(entry.Message, maxMessageBytes)}
-	if record.Time.IsZero() {
-		record.Time = time.Now()
-	}
+	record := &logshippb.LogRecord{LoggedAt: at.UnixMilli(), Level: levelName(entry.Level), Message: truncate(entry.Message, maxMessageBytes)}
 	if entry.Caller.Defined {
-		record.Caller = entry.Caller.TrimmedPath()
+		record.Caller = truncate(entry.Caller.TrimmedPath(), maxCallerBytes)
 	}
 	if len(fields) == 0 {
 		return record
@@ -549,17 +556,23 @@ func buildRecord(entry zapcore.Entry, fields []zapcore.Field) Record {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-	record.Fields = make(map[string]string, len(keys))
 	for _, key := range keys {
 		value := fmt.Sprint(encoder.Fields[key])
-		if key == EventField {
-			record.Event = truncate(value, maxFieldKeyBytes)
-			continue
+		switch {
+		case key == EventField:
+			record.Event = truncate(value, maxEventBytes)
+		case key == TraceIDField:
+			// 截断后的追踪号查不到对应的链路，超长的整个不要。
+			if len(value) <= maxTraceIDBytes {
+				record.TraceId = strings.ToValidUTF8(value, "?")
+			}
+		case key == "" || reservedFieldKeys[key] || len(record.Fields) == maxFields:
+		default:
+			if record.Fields == nil {
+				record.Fields = make(map[string]string, min(len(keys), maxFields))
+			}
+			record.Fields[truncate(key, maxFieldKeyBytes)] = truncate(value, maxFieldValueBytes)
 		}
-		if len(record.Fields) == maxFields {
-			continue
-		}
-		record.Fields[truncate(key, maxFieldKeyBytes)] = truncate(value, maxFieldValueBytes)
 	}
 	return record
 }
@@ -600,9 +613,7 @@ func (c *core) Check(entry zapcore.Entry, checked *zapcore.CheckedEntry) *zapcor
 }
 
 func (c *core) Write(entry zapcore.Entry, fields []zapcore.Field) error {
-	// 先判断这条日志有没有去处，没有就直接返回：绝大多数是 Info，不值得为它们拼字段、做编码。
-	event := hasEvent(c.fields) || hasEvent(fields)
-	if !c.sink.wants(entry.Level, event) {
+	if entry.Level < zapcore.InfoLevel {
 		return nil
 	}
 	all := fields
@@ -610,15 +621,15 @@ func (c *core) Write(entry zapcore.Entry, fields []zapcore.Field) error {
 		all = make([]zapcore.Field, 0, len(c.fields)+len(fields))
 		all = append(append(all, c.fields...), fields...)
 	}
-	c.sink.write(entry, all, event)
-	// 高于 Error 的级别（Fatal、Panic）写完之后进程就退出了：先把队列发出去，否则最想留下的那一条和它前面攒着的都会丢。
+	c.sink.write(entry, all)
+	// 高于 Error 的级别（DPanic、Panic、Fatal）写完之后进程多半就退出了：先把队列发出去，否则最想留下的那一条和它前面攒着的都会丢。
 	if entry.Level > zapcore.ErrorLevel {
 		c.sink.flush()
 	}
 	return nil
 }
 
-// Sync 在进程退出时由 tRPC 调用：最多等 2 秒，把两路队列里剩下的发出去。
+// Sync 在进程退出时由 tRPC 调用：最多等 5 秒，把队列里剩下的发出去。
 func (c *core) Sync() error {
 	c.sink.flush()
 	return nil

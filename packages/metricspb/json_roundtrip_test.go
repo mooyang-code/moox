@@ -12,7 +12,7 @@ import (
 	"github.com/mooyang-code/moox/packages/commonpb"
 )
 
-// 上报里的时刻（暂停开始、追赶起点、代报心跳、日志时刻）都是 Unix 毫秒；经 JSON 往返不变，JSON 里是数字字符串。
+// 上报里的时刻（暂停开始、追赶起点、代报心跳）都是 Unix 毫秒；经 JSON 往返不变，JSON 里是数字字符串。
 func TestMetricsTRPCJSONRoundTrip(t *testing.T) {
 	const at = int64(1700000000123)
 	lifecycle := &ModuleLifecycle{Stage: "resuming", PauseKind: "system", PausedSince: at, Catchup: &commonpb.CatchupProgress{Since: at, Target: "2026-08-07T00:00:00Z", Done: 1, Total: 2}}
@@ -22,8 +22,6 @@ func TestMetricsTRPCJSONRoundTrip(t *testing.T) {
 	}, new(MetricReport), map[string]int64{
 		"lifecycle.paused_since": at, "lifecycle.catchup.since": at, "delegated.0.last_heartbeat_at": at + 1000, "delegated.0.lifecycle.paused_since": at,
 	})
-	assertTRPCJSONRoundTrip(t, &LogReport{ServiceName: "s", InstanceId: "i", BootId: "b", Records: []*LogRecord{{Sequence: 1, LoggedAt: at, Level: "error"}}},
-		new(LogReport), map[string]int64{"records.0.logged_at": at, "records.0.sequence": 1})
 }
 
 // assertTRPCJSONRoundTrip 用服务端实际使用的 JSON 序列化（trpc-go 注册的 SerializationTypeJSON，即 protojson）编码再解码：

@@ -24,15 +24,15 @@ import (
 	primarystore "github.com/mooyang-code/moox/modules/storage/internal/service/primarystore"
 	viewservice "github.com/mooyang-code/moox/modules/storage/internal/service/view"
 	pb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
-	_ "github.com/mooyang-code/moox/packages/clsreporter/logcls"
 	"github.com/mooyang-code/moox/packages/dataformat"
 	"github.com/mooyang-code/moox/packages/events"
 	// 注册与 catalog.yaml max_body_bytes(32 MiB) 对齐的 tRPC 帧上限（64 MiB）及有界 zstd 字典压缩。
 	_ "github.com/mooyang-code/moox/packages/gatewayauth/nativewire"
 	"github.com/mooyang-code/moox/packages/healthz"
-	"github.com/mooyang-code/moox/packages/healthz/trpclog"
 	_ "github.com/mooyang-code/moox/packages/healthz/trpcrecovery"
 	"github.com/mooyang-code/moox/packages/jetstream"
+	// 装配 moox 日志输出：Info 及以上的日志发往日志中心。
+	_ "github.com/mooyang-code/moox/packages/logship"
 	"github.com/mooyang-code/moox/packages/storagepolicy"
 	"github.com/prometheus/client_golang/prometheus"
 	_ "trpc.group/trpc-go/trpc-database/timer"
@@ -57,7 +57,7 @@ func main() {
 		err = fmt.Errorf("未知的 Storage 角色 %q，只支持 primary 和 view", os.Getenv("MOOX_STORAGE_ROLE"))
 	}
 	if err != nil {
-		// Fatalf 写完会先把日志队列发出去再退出，这最后一条错误才进得了重要日志。
+		// Fatalf 写完会先把日志队列发给日志中心再退出，这最后一条错误才进得了日志中心。
 		tlog.Fatalf("storage exited: %v", err)
 	}
 }
@@ -147,8 +147,6 @@ func runPrimaryRole() error {
 	}
 	defer stopRelay()
 	s := trpc.NewServer()
-	// 要在 NewServer 之后装：NewServer 读配置时会换掉默认的日志对象。
-	trpclog.InstallServiceName("storage")
 	if listener := s.Service("trpc.moox.storage.PrimaryStore.trpc"); listener != nil {
 		pb.RegisterPrimaryStoreService(listener, svc)
 	}
@@ -336,8 +334,6 @@ func runViewRole() error {
 	}
 	// 先绑定监听再恢复已建的索引：部署大时恢复要一段时间，进程先可达，存活检查能看到它。
 	s := trpc.NewServer()
-	// 要在 NewServer 之后装：NewServer 读配置时会换掉默认的日志对象。
-	trpclog.InstallServiceName("storage")
 	listener := s.Service("trpc.moox.storage.DataView.trpc")
 	if listener == nil {
 		return errors.New("DataView 监听没有配置")

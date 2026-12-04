@@ -167,6 +167,10 @@ func (r *renderer) component(component servicecatalog.Component, unitTemplate *t
 		"MOOX_NODE_ID":      r.Host.Name,
 		"MOOX_SERVICE_NAME": id,
 		"MOOX_INSTANCE_ID":  id + "@" + r.Host.Name,
+		// logship 建网关客户端用（日志中心设计 5.4）：每个组件都以自己的组件 ID、用本机的主机签名私钥、连本机主机网关。
+		"MOOX_HOST_KEY_FILE":         r.layout.Secret("host.key"),
+		"MOOX_CA_FILE":               r.layout.Secret("moox-ca.crt"),
+		"MOOX_GATEWAY_LOCAL_ADDRESS": localGatewayAddress,
 	}
 	if err := r.eventBus(component, environment); err != nil {
 		return err
