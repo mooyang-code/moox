@@ -133,7 +133,7 @@ type Hooks struct {
 	// Catchup 报告恢复追赶的进度；since 是最早一次暂停的时间。为 nil 表示没有数据需要追赶，恢复后立即视为追平。
 	// 钩子应只写历史数据，不下单、不发目标；放行前要再核的条件（例如模块就绪）也由它报告。
 	Catchup func(ctx context.Context, since time.Time) (Catchup, error)
-	// Quiesce 在暂停之后调用（门禁已经关闭）：等在途的写操作结束（例如 Trade 已提交的订单请求）。
+	// Quiesce 在暂停之后调用（阶段已是暂停，模块不再开始新的写操作）：等在途的写操作结束（例如 Trade 已提交的订单请求）。
 	// 返回错误表示在途操作没有在时限内结束；模块仍然是暂停，调用方可以稍后再确认。为 nil 表示没有需要等待的在途操作。
 	Quiesce func(ctx context.Context) error
 	// OnChange 在状态变化后调用（日志、指标、把暂停落到模块自己的开关上），可为 nil；不在持有控制器锁时调用。
@@ -187,7 +187,7 @@ func (e *ErrNotAllowed) Error() string {
 	return fmt.Sprintf("模块处于 %s，不能执行 %s：%s", e.Stage, e.Command, e.Why)
 }
 
-// ErrInFlightPending 表示暂停门禁已经关闭，但在途操作尚未在时限内结束。
+// ErrInFlightPending 表示已经切到暂停，但在途操作尚未在时限内结束。
 type ErrInFlightPending struct {
 	Message string
 	Err     error
@@ -362,10 +362,10 @@ func (c *Controller) Stage() Stage {
 	return c.rec.Stage
 }
 
-// Running 报告模块是否在运行：处理实时周期、领取后台作业之前用它做门禁。
+// Running 报告模块是否在运行：处理实时周期、领取后台作业之前先用它判断，不在运行就不做。
 func (c *Controller) Running() bool { return c.Stage() == StageRunning }
 
-// Halted 报告模块是否被有意停下（暂停或恢复追赶）：下单、接收目标、修改接口、定时任务用它做门禁。
+// Halted 报告模块是否被有意停下（暂停或恢复追赶）：下单、接收目标、修改接口、定时任务执行前先用它判断，停下时不执行。
 func (c *Controller) Halted() bool { return c.Stage() != StageRunning }
 
 // ReleasedAt 返回最近一次放行的时间（没有放行过为零）。

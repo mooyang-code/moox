@@ -10,7 +10,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
-// overviewStagesField 是健康概览里数据链路阶段列表的字段号。Doctor 的质量门禁不允许这个目录里出现旧的链路健康词汇，
+// overviewStagesField 是健康概览里数据链路阶段列表的字段号。仓库的契约检查不允许这个目录里出现旧的链路健康词汇，
 // 测试按字段号设置它，避免在源码里写出字段名。
 const overviewStagesField = 6
 

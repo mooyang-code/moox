@@ -57,9 +57,9 @@ type recalcLoop struct {
 	prepare func(ctx context.Context, set domain.EngineTask) (release func(), err error)
 	// pullAllowed 非空时，模块级生命周期放行才领取作业（暂停、恢复追赶期间不领取，也不续跑）。
 	pullAllowed func() bool
-	// pulling 登记在途的领取请求：暂停的等待收敛要等它返回；领取回来的作业写分块时被门禁挡住，随即归还。
+	// pulling 登记在途的领取请求：暂停的等待收敛要等它返回；领取回来的作业写分块时若已不允许写，随即归还。
 	pulling func() func()
-	// moduleOpen 报告模块级生命周期是否放行；为空时视为一直放行。runWhenOpen 据此区分“任务刚建立、门禁稍后放行”（可以等）
+	// moduleOpen 报告模块级生命周期是否放行；为空时视为一直放行。runWhenOpen 据此区分“任务刚建立、稍后才允许写”（可以等）
 	// 与“模块暂停了”（立刻放弃作业）。
 	moduleOpen func() bool
 	// history 在补算前把本地时序存储的历史延长到能覆盖补算区间加回看（可为 nil：只读已有的本地数据）。
@@ -71,8 +71,8 @@ type recalcLoop struct {
 	now func() time.Time
 	// preloaded 报告任务是否已经预载就绪（本地源数据已登记、窗口已载入）；为空时不等。补历史、追最新之前先等它，见 waitPreloaded。
 	preloaded func(taskID string) bool
-	// gateWait、gateRetry：任务还没放行（刚建立、窗口还在载入、检查还没通过）时任务会被门禁挡住；等放行的最长时间与重试间隔，
-	// 为 0 时取默认值（5 分钟、10 秒）。等预载就绪与等放行合计不超过 gateWait；等不到就归还作业，下一轮重新领取。
+	// gateWait、gateRetry：任务还没就绪（刚建立、窗口还在载入、检查还没通过）时不允许写结果；等待允许写的最长时间与重试间隔，
+	// 为 0 时取默认值（5 分钟、10 秒）。等预载就绪与等待允许写合计不超过 gateWait；等不到就归还作业，下一轮重新领取。
 	gateWait, gateRetry time.Duration
 }
 
@@ -89,7 +89,7 @@ func (l *recalcLoop) RunOnce(ctx context.Context) (bool, error) {
 	if l.active != nil && !l.active() {
 		return false, nil
 	}
-	// 先登记领取在途、再检查模块门禁：登记之后门禁才关闭的，暂停的收敛会等这次领取返回；已经关闭的不领取。
+	// 先登记领取在途、再检查模块是否允许领取（pullAllowed）：登记之后才暂停的，暂停的收敛会等这次领取返回；已经不允许的就不领取。
 	done := func() {}
 	if l.pulling != nil {
 		done = l.pulling()
@@ -99,7 +99,7 @@ func (l *recalcLoop) RunOnce(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 	job, found, err := l.client.PullRecalcJob(ctx)
-	// 领取返回就注销在途登记：作业此后的写入由分块各自登记并检查门禁。
+	// 领取返回就注销在途登记：作业此后的写入由分块各自登记并检查是否允许写。
 	done()
 	if err != nil || !found {
 		return false, err
@@ -288,7 +288,7 @@ func (l *recalcLoop) runJob(ctx context.Context, job *PulledJob, axis periodcloc
 	}
 	source := func(ctx context.Context) (recalcexec.Selection, error) {
 		// 领取之后的准备（备模块、补历史、分块重试的等待）不在在途登记里，期间模块可能已经暂停、收敛并进入恢复追赶；
-		// 恢复追赶的门禁会放行分块，所以这里按领取的条件再查一次：模块没有放行就不续跑，由调用方归还作业。
+		// 恢复追赶期间 catchupGate 允许写分块，所以这里按领取的条件再查一次：不满足领取条件就不续跑，由调用方归还作业。
 		if l.pullAllowed != nil && !l.pullAllowed() {
 			return recalcexec.Selection{}, recalcexec.ErrGated
 		}
@@ -341,8 +341,8 @@ func (l *recalcLoop) waitPreloaded(ctx context.Context, taskID string, deadline 
 	return nil
 }
 
-// runWhenOpen 执行补算；被门禁挡住（任务刚建立、检查还没通过）时在期限内重试，等任务放行后继续，
-// 到期限仍被挡住就按原样返回 ErrGated（任务被暂停等情况：不报失败，由调用方归还作业）。
+// runWhenOpen 执行补算；不允许写（任务刚建立、检查还没通过）时在期限内重试，等允许后继续，
+// 到期限仍不允许就按原样返回 ErrGated（任务被暂停等情况：不报失败，由调用方归还作业）。
 func (l *recalcLoop) runWhenOpen(ctx context.Context, deadline time.Time, retry time.Duration, run func() error) error {
 	for {
 		err := run()

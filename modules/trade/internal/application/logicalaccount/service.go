@@ -1232,7 +1232,7 @@ func (s *Service) writeStructuralCashflowAndPoint(
 		sourceTime = afterVal.SourceTime
 	default:
 		// 存在未启用/未就绪/未同步或降级估值的成员时，写入明确过期的正时间戳 1：
-		// 既保证绩效曲线当前桶同步更新，又绝不会绕过 ResolveLogicalAccountEquity 的 90 秒新鲜度门禁。
+		// 既保证绩效曲线当前桶同步更新，又绝不会绕过 ResolveLogicalAccountEquity 的 90 秒新鲜度检查。
 		sourceTime = 1
 	}
 	var pnlPtr *string

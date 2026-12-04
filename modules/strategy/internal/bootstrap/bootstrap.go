@@ -116,7 +116,7 @@ func Initialize(ctx context.Context, s *server.Server, cfg Config) (*server.Serv
 	seedingTracker := seeding.New(seeding.GatewayLister{Gateway: gateway, Timeout: seedingListTimeout}, log.Warnf)
 	observer.SetSeeding(seedingTracker.Bound)
 
-	// 进程在预热中途重启：会话里还没有预热结果的池实例重新开始预热（带着沿用状态的从状态之后接着推进，否则从头；先于开始消费事件，门禁立刻拦住它们的事件）。
+	// 进程在预热中途重启：会话里还没有预热结果的池实例重新开始预热（带着沿用状态的从状态之后接着推进，否则从头；先于开始消费事件，这样它们的事件一到就按 ModeWait 稍后重投）。
 	if err := warm.Resume(ctx); err != nil {
 		return nil, nil, fmt.Errorf("恢复策略池预热失败：%w", err)
 	}
@@ -228,7 +228,7 @@ const (
 	factorTaskReadyStep = 3 * time.Second
 )
 
-// paramSubmitAllowed 把触发门禁转成参数提交的门禁：模块暂停时不提交（ModeOff），模块自检没通过、策略池预热中也不提交（ModeWait），其余模式照常。
+// paramSubmitAllowed 按触发时的处理模式（triggerGate）决定能否提交参数：模块暂停时不提交（ModeOff），模块自检没通过、策略池预热中也不提交（ModeWait），其余模式照常。
 func paramSubmitAllowed(gate func(string) trigger.Mode) func(string) bool {
 	return func(instanceID string) bool {
 		mode := gate(instanceID)

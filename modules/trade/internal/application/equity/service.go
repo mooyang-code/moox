@@ -326,7 +326,7 @@ type LogicalValuation struct {
 	UnrealizedPnL  *shared.Decimal
 	SourceTime     int64
 	// TradableFresh 仅在存在启用成员且所有成员均已启用、就绪、估值无降级且拥有正的确认快照时间时为 true；
-	// 否则调用方写结构性刷新权益点时不得写入新鲜 SourceTime，以免绕过 ResolveLogicalAccountEquity 的 90 秒安全门禁。
+	// 否则调用方写结构性刷新权益点时不得写入新鲜 SourceTime，以免绕过 ResolveLogicalAccountEquity 的 90 秒新鲜度检查。
 	TradableFresh bool
 }
 

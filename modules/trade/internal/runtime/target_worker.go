@@ -38,7 +38,7 @@ type TargetWorker struct {
 	Now             func() time.Time
 	ConvergeTimeout time.Duration
 	Metrics         TargetRunMetrics
-	// Gate 非空时是生命周期门禁：返回 false（系统或手动暂停、恢复追赶）时不再收敛任何目标，
+	// Gate 非空时收敛前先调用它判断是否暂停：返回 false（系统或手动暂停、恢复追赶）时不再收敛任何目标，
 	// 已经提交的订单请求照常结束，由 Quiesce 等待。暂停不撤单、不平仓，未收敛的目标保持原状。
 	Gate func() bool
 	// inflight 是正在收敛（可能正在向交易所提交订单）的目标数。
@@ -175,10 +175,10 @@ func (w *TargetWorker) setResult(err error) {
 	}
 }
 
-// open 报告生命周期门禁是否放行。
+// open 报告是否可以收敛目标（Gate 为空或返回 true）。
 func (w *TargetWorker) open() bool { return w.Gate == nil || w.Gate() }
 
-// Quiesce 等待在途的收敛（订单提交）结束；门禁关闭之后调用，才能确认没有订单还在路上。
+// Quiesce 等待在途的收敛（订单提交）结束；在 Gate 开始返回 false 之后调用，才能确认没有订单还在路上。
 func (w *TargetWorker) Quiesce(ctx context.Context) error {
 	if w == nil {
 		return nil

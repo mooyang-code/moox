@@ -161,7 +161,7 @@ func TestReportRejectsEngineThatIsNotRegistered(t *testing.T) {
 	require.Equal(t, job.JobID, again.JobID)
 }
 
-// 引擎归还作业（被门禁挡住、引擎停止）后，作业回到待领取并保留进度，下一次领取可以重新拿到。
+// 引擎归还作业（暂时不允许写、引擎停止）后，作业回到待领取并保留进度，下一次领取可以重新拿到。
 func TestReleasedJobIsPullableAgain(t *testing.T) {
 	hub, db, _ := newTestHub(t)
 	seedTask(t, db, "task_a", map[string]string{"bias": domain.MemberStatusEnabled})
@@ -189,7 +189,7 @@ func TestReleasedJobIsPullableAgain(t *testing.T) {
 	require.Equal(t, int64(300), again.ProgressTime, "从已上报的进度续跑")
 }
 
-// 被门禁挡住而归还的作业排到后面：下一次领取拿到别的作业，不会每轮都抢在前面；归还不清掉已记下的降级说明。
+// 因暂时不允许写而归还的作业排到后面：下一次领取拿到别的作业，不会每轮都抢在前面；归还不清掉已记下的降级说明。
 func TestReleasedJobGoesBehindOtherPullableJobs(t *testing.T) {
 	hub, db, clock := newTestHub(t)
 	for _, taskID := range []string{"task_a", "task_b"} {

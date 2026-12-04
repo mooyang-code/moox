@@ -29,7 +29,7 @@ func runCargoEnv(dir string, out io.Writer, env []string, args ...string) error 
 	cmd.Dir = dir
 	// 去掉会改变构建结果或产物位置的继承环境：产物目录固定在工作区的 target，rustflags 只用 build 自己编码的那一份，
 	// profile、目标、wrapper、clippy 配置目录与 RUSTC_BOOTSTRAP 都不继承。工作区自己的 .cargo/config.toml 无法这样隔离：
-	// 本地构建是便利性的门禁而不是对使用者本人的安全边界，服务端对 wasm 的模块检查与一致性复核才是真正的闸门。
+	// 本地构建的检查只为方便使用者提前发现问题，不是对使用者本人的安全边界；能否上线以服务端对 wasm 的模块检查与一致性复核为准。
 	base := make([]string, 0, len(os.Environ()))
 	for _, kv := range os.Environ() {
 		name := strings.SplitN(kv, "=", 2)[0]
@@ -364,7 +364,7 @@ func gitState(dir string) (remote, commit string, dirty bool, err error) {
 	return sanitizeRemote(remote), commit, status != "", nil
 }
 
-// runUdfBuild 在本地跑完全部门禁并打包：源码检查 → clippy（-D warnings）→ 原生测试 → 编译 wasm（锁定工具链、路径重映射）→
+// runUdfBuild 在本地跑完全部检查并打包：源码检查 → clippy（-D warnings）→ 原生测试 → 编译 wasm（锁定工具链、路径重映射）→
 // 模块检查 → 一致性测试 → 合成 manifest → 打包 dist/<名称>-<sha256>.udfpkg。
 func runUdfBuild(ctx context.Context, out io.Writer, opts udfBuildOptions) (*udfBuildReport, error) {
 	root, err := filepath.Abs(opts.Dir)

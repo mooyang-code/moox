@@ -20,7 +20,7 @@ import (
 const (
 	// DefaultStreamHeartbeatTimeout 是 collector-stream 心跳的超时：超过视为离线（用于运行状态、心跳中断关注项与切换前检查）。
 	DefaultStreamHeartbeatTimeout = 180 * time.Second
-	// DefaultStreamCommitReserveMS 是下发给周期闸门的提交预留。
+	// DefaultStreamCommitReserveMS 是下发给 collector-stream 的提交预留（按周期提交 K 线时预留的时间）。
 	DefaultStreamCommitReserveMS = 1000
 	recentStreamPeriods          = 60
 )

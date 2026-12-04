@@ -139,7 +139,7 @@ func TestCatchupSyncFailureIsReportedAndRetried(t *testing.T) {
 	require.Nil(t, r2.catchups.get("ftask_a", since), "失败后丢弃，下一次评估重新同步")
 }
 
-// 生命周期整体：暂停 → 恢复进入追赶（追赶门禁放行、实时门禁关闭；没追平的任务挡住模块放行）→ 追平后放行回到运行。
+// 生命周期整体：暂停 → 恢复进入追赶（允许追赶写入、不允许实时计算；没追平的任务挡住模块放行）→ 追平后放行回到运行。
 func TestEngineResumeCatchesUpThroughLifecycle(t *testing.T) {
 	r, _ := newCatchupRuntime(t)
 	ctx := context.Background()
@@ -188,7 +188,7 @@ func TestTasksFailingChecksDoNotBlockTheModuleRelease(t *testing.T) {
 	close(release)
 	require.Eventually(t, func() bool { return r.life.Settled(ctx).CaughtUp() }, 15*time.Second, 10*time.Millisecond)
 	require.True(t, r.preload.Ready("ftask_a"), "追赶载入了窗口")
-	require.True(t, r.catchupGate("ftask_a"), "载入后立即重查，追赶门禁放行")
+	require.True(t, r.catchupGate("ftask_a"), "载入后立即重查，允许追赶写入")
 	require.False(t, r.catchupGate("ftask_b"), "不参与追赶的任务不做追赶写")
 	_, err = r.life.Execute(ctx, lifecycle.Request{Command: lifecycle.CmdRelease})
 	require.NoError(t, err)

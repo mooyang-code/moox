@@ -4,10 +4,10 @@
 // 命令行中途断开、笔记本关机，再执行一次就按各模块当前状态继续。
 //
 //	暂停：下游到上游逐个暂停（先停会下单的，再停会产生数据的），每个模块等到真正停下（在途操作结束）再停下一个；
-//	恢复：先「追赶」后「放行」，中间有一道栅栏——
+//	恢复：先「追赶」后「放行」，两步之间要等全部模块追平——
 //	      追赶：按依赖让各模块进入恢复追赶（采集补采完，因子才同步；策略与 Trade 一开始就进入追赶：
 //	            策略在追赶中只记录周期、不发目标，因子补算暂停区间时发出的完成事件它都能记下，不必再等下一根实时 bar），
-//	      栅栏：所有模块都追平（caught_up）之前谁也不放行；
+//	      等待：所有模块都追平（caught_up）之前谁也不放行；
 //	      放行：按上游到下游放行（Trade 先于策略，保证策略放行后的第一批目标有地方接收）。
 package sysctl
 
@@ -45,10 +45,10 @@ var startDeps = map[string][]string{
 // releaseOrder 是放行顺序：上游到下游，Trade 先于策略。
 var releaseOrder = []string{Collector, FactorEngine, Trade, Strategy}
 
-// selfReleasing 报告模块追平后是否自己放行，不等栅栏。采集只拉取和写入行情，没有下单、发目标、发告警这类副作用，
+// selfReleasing 报告模块追平后是否自己放行，不等其他模块追平。采集只拉取和写入行情，没有下单、发目标、发告警这类副作用，
 // 而它的追赶目标是固定的（恢复开始的时刻）：实时采集在放行前保持关闭，如果等所有模块追平再放行，
 // 这段等待期间的行情又成了新缺口，下游的追赶目标会一直被推远。所以采集补齐暂停区间就恢复实时采集，
-// 等待栅栏的是有副作用的模块（因子发布结果、Trade 与策略下单）。
+// 要等全部模块追平才放行的是有副作用的模块（因子发布结果、Trade 与策略下单）。
 func selfReleasing(name string) bool { return name == Collector }
 
 // Lifecycle 是一个模块的生命周期接口：经网关调用模块服务的 GetLifecycle、ControlLifecycle（*lifecycle.Remote 实现）。
@@ -176,11 +176,11 @@ func (o *Orchestrator) Pause(ctx context.Context, reason string) (PauseResult, e
 		case err == nil:
 		case lifecycle.IsInFlightPending(err) && m.Name == Strategy:
 			// 策略的在途操作是还没发布到 EventBus 的目标：不拦住的话，Trade 接着暂停，这些目标就再也送不出去。
-			// 门禁已经关闭，策略保持暂停；停在这里，等目标发完后重新执行（暂停幂等）。
+			// 策略已经切到暂停（不再求值、不再产生新目标），保持暂停；停在这里，等目标发完后重新执行（暂停幂等）。
 			result.Paused = append(result.Paused, m.Name)
 			return result, fmt.Errorf("暂停 %s：%w", m.Name, err)
 		case lifecycle.IsInFlightPending(err):
-			// 门禁已经关闭，只是在途操作还没结束：提示，继续停上游（上游停了不会再有新的数据进来）。
+			// 模块已经切到暂停，只是在途操作还没结束：提示，继续停上游（上游停了不会再有新的数据进来）。
 			result.Warnings = append(result.Warnings, fmt.Sprintf("%s：%v", m.Name, err))
 		default:
 			return result, fmt.Errorf("暂停 %s：%w", m.Name, err)
@@ -294,7 +294,7 @@ func (o *Orchestrator) Resume(ctx context.Context, opts ResumeOptions) (ResumeRe
 		}
 	}
 
-	// 栅栏之后：放行。超时且没有选择部分放行时，什么都不放行。
+	// 全部追平之后：放行。超时且没有选择部分放行时，什么都不放行。
 	if result.TimedOut && !opts.ReleasePartial {
 		return o.partial(result, states, mods), nil
 	}

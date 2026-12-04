@@ -187,7 +187,7 @@ func TestGatherContractReasonSkipsWholePeriod(t *testing.T) {
 	}
 }
 
-// 门禁返回等待时：事件返回重投，不确认；到达记录照写，这样先到的一半不会丢。
+// Gate 返回 ModeWait 时：事件返回重投，不确认；到达记录照写，这样先到的一半不会丢。
 func TestGatherWaitModeKeepsArrivalRecord(t *testing.T) {
 	h := newDualHarness(t)
 	h.handler.Gate = func(string) Mode { return ModeWait }
@@ -217,7 +217,7 @@ func TestGatherWaitModeKeepsArrivalRecord(t *testing.T) {
 
 func jsonUnmarshal(raw []byte, out any) error { return json.Unmarshal(raw, out) }
 
-// 门禁等待期间第 1、2 期的事件都已记下；放行后先重投第 2 期：第 1 期两个 View 都到齐了，只是还没求值，
+// ModeWait 期间第 1、2 期的事件都已记下；回到 ModeLive 后先重投第 2 期：第 1 期两个 View 都到齐了，只是还没求值，
 // 必须先按 bar 顺序求值，不能被补记成 market_missing。
 func TestGatherProcessesCompletePendingPeriodsBeforeLaterOne(t *testing.T) {
 	h := newDualHarness(t)

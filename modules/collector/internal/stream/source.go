@@ -1,4 +1,4 @@
-// Package stream 是与交易所无关的 WS K 线接收框架：连接管理、订阅、周期闸门、提交、计划同步与观测。
+// Package stream 是与交易所无关的 WS K 线接收框架：连接管理、订阅、按周期收齐定稿（Gate）、提交、计划同步与观测。
 // 交易所只实现 Source（协议），新增数据源不改这里的代码。
 package stream
 
@@ -113,7 +113,7 @@ const (
 	EventError
 )
 
-// Event 是解码后的一条消息。只有 KlineFinal 进周期闸门。
+// Event 是解码后的一条消息。只有 KlineFinal 交给 Gate 按周期收齐。
 type Event struct {
 	Kind EventKind
 	// Symbol 是订阅符号（大写），与 Source.Stream 的入参一致。

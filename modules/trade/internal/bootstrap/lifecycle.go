@@ -18,10 +18,10 @@ import (
 
 const lifecycleRefreshEvery = 30 * time.Second
 
-// lifecycleGate 把生命周期门禁交给工人和事件消费者：门禁先建好分发出去，控制器在第一个工人启动之前绑定，
-// 所以工人的第一轮就能看到暂停状态；只有绑定之前（装配期间）才放行。
+// lifecycleGate 把暂停判断（Open）交给工人和事件消费者：它先建好分发出去，控制器在第一个工人启动之前绑定，
+// 所以工人的第一轮就能看到暂停状态；只有绑定之前（装配期间）Open 一律返回 true。
 //
-// 门禁只看模块是否被有意停下（暂停、恢复追赶）：就绪检查的抖动（单个账户会话断开、EventBus 短暂不可用）不应该让执行和目标接收停掉。
+// Open 只看模块是否被有意停下（暂停、恢复追赶）：就绪检查的抖动（单个账户会话断开、EventBus 短暂不可用）不应该让执行和目标接收停掉。
 type lifecycleGate struct {
 	life atomic.Pointer[lifecycle.Controller]
 }
