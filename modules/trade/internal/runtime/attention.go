@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"strconv"
 	"time"
@@ -146,7 +147,7 @@ func (w *AttentionWorker) Scan(ctx context.Context) error {
 		}
 		for _, logical := range logicals {
 			if err := w.scanLogicalAccount(ctx, logical, now, items, blocked); err != nil {
-				scanErrors = append(scanErrors, err)
+				scanErrors = append(scanErrors, fmt.Errorf("组合 %s：%w", logical.LogicalAccountID, err))
 			}
 		}
 	}
@@ -190,8 +191,17 @@ func (w *AttentionWorker) scanLogicalAccount(
 	} else if logical.Pause().Margin() {
 		items[telemetry.AttentionMarginRatioLow] = append(items[telemetry.AttentionMarginRatioLow], logical.Name+"："+store.MarginAttentionDetail(logical.MarginReduceState))
 	}
+	members, err := w.Store.ListLogicalAccountMembers(ctx, logical.SpaceID, logical.LogicalAccountID, false)
+	if err != nil {
+		return err
+	}
+	// 没有启用成员的组合（成员全部移出或停用，例如停用的旧组合）不会再下单，留在目标表里的最后一份目标也不会再执行：
+	// 换手、阻塞、连续过期都不用看。策略还在给它发目标时换算会失败，由 target_rejected 报出来。
+	if len(members) == 0 {
+		return nil
+	}
 	// 换手检查出错只记日志，不能挡住后面的过期、被挡检查。
-	if high, err := w.turnoverHigh(ctx, logical, now); err != nil {
+	if high, err := w.turnoverHigh(ctx, logical, members, now); err != nil {
 		log.WarnContextf(ctx, "交易关注项：组合 %s 换手检查失败：%v", logical.LogicalAccountID, err)
 	} else if high {
 		items[telemetry.AttentionTurnoverHigh] = append(items[telemetry.AttentionTurnoverHigh], logical.Name+"：1 小时目标成交额超过目标变化所需的 1.5 倍")
@@ -310,11 +320,12 @@ func (w *AttentionWorker) countExpired(
 // turnoverHigh 判断组合账户 1 小时内目标子单的成交额是否明显超过目标变化所需的成交额，用来发现重复下单。
 // 所需成交额 = 相邻两个目标之间每条标的 |新数量 − 旧数量| × 参考价之和；窗口内第一个目标和窗口前最后一个比。
 // 没收敛完就过期的目标只会让实际成交额偏小，不会误报。
-func (w *AttentionWorker) turnoverHigh(ctx context.Context, logical store.LogicalAccountRecord, now time.Time) (bool, error) {
-	members, err := w.Store.ListLogicalAccountMembers(ctx, logical.SpaceID, logical.LogicalAccountID, false)
-	if err != nil {
-		return false, err
-	}
+func (w *AttentionWorker) turnoverHigh(
+	ctx context.Context,
+	logical store.LogicalAccountRecord,
+	members []store.LogicalAccountMemberRecord,
+	now time.Time,
+) (bool, error) {
 	// 1 小时内暂停或恢复过（清仓、人工下单都会暂停）：恢复后执行器会把持仓拉回目标，
 	// 这部分成交没有对应的目标变化，这一小时不判断。组合账户只在暂停、恢复、改名、改设置、关闭会话时更新。
 	if !logical.UpdatedAt.IsZero() && now.Sub(logical.UpdatedAt) < time.Hour {
