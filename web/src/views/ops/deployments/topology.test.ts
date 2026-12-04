@@ -76,7 +76,7 @@ const hosts: DeploymentHost[] = [
   { host_id: "factor", address: "198.51.100.20", region: "lan", status: "enabled", reachability: "outbound" }
 ];
 const layout: Record<string, string[]> = {
-  control: ["admin", "eventbus", "monitor", "collector", "factor-mgr", "strategy"],
+  control: ["admin", "eventbus", "monitor", "logcenter", "collector", "factor-mgr", "strategy"],
   storage: ["storage-primary", "storage-view", "archive-worker"],
   overseas: ["trade", "egress-proxy", "collector-stream"],
   factor: ["factor-engine"]
