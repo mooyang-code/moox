@@ -172,7 +172,7 @@ func TestSubmitterRetriesTransientWithBackoff(t *testing.T) {
 	db, submitter, fake := harness(t)
 	fake.err = errors.New("dial tcp: connection refused")
 	var reported int
-	submitter.OnError = func(string, error) { reported++ }
+	submitter.OnError = func(context.Context, string, error) { reported++ }
 	if _, err := submitter.RunOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
