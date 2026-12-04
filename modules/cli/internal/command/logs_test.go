@@ -213,6 +213,68 @@ func TestLogsQueryDefaultsToTheLastHourNewestFirst(t *testing.T) {
 	assert.Equal(t, end.UnixMilli(), req.GetEndAt())
 }
 
+// 翻页：第一次按 --since 查，之后把输出的 start、end 原样传回 --start、--end。两次运行之间隔多久都是同一个范围，
+// 毫秒不丢，翻完与范围内的行逐一相同，范围外的（更早的、之后新到的）一行也不带。
+func TestLogsQueryPagesWithTheEchoedRange(t *testing.T) {
+	start := time.Date(2026, 12, 4, 9, 0, 0, 437_000_000, time.UTC)
+	now := start.Add(time.Hour)
+	gateway := &logsFakeGateway{}
+	var want []string
+	for i := -2; i < 30; i++ {
+		at := start.Add(time.Duration(i) * 150 * time.Second)
+		seq := uint64(i + 10)
+		row := &logcenterpb.LogRow{LoggedAt: at.UnixMilli(), Seq: seq, Cursor: logsCursor(at.UnixMilli(), seq)}
+		gateway.rows = append(gateway.rows, logsFakeRow{row: row})
+		if !at.Before(start) && at.Before(now) {
+			want = append(want, row.GetCursor())
+		}
+	}
+	slices.Reverse(want)
+	useLogsGateway(t, gateway, now)
+	clock := now
+	logsTime.now = func() time.Time { return clock }
+
+	type page struct {
+		Start      string    `json:"start"`
+		End        string    `json:"end"`
+		Rows       []logsRow `json:"rows"`
+		NextCursor string    `json:"next_cursor"`
+		HasMore    bool      `json:"has_more"`
+	}
+	read := func(args ...string) page {
+		t.Helper()
+		out, err := runLogsCommand(t, append([]string{"query", "--limit", "5"}, args...)...)
+		require.NoError(t, err)
+		var p page
+		require.NoError(t, json.Unmarshal([]byte(out), &p))
+		return p
+	}
+	p := read()
+	assert.Equal(t, "2026-12-04T09:00:00.437Z", p.Start)
+	assert.Equal(t, "2026-12-04T10:00:00.437Z", p.End)
+	var got []string
+	for {
+		for _, row := range p.Rows {
+			got = append(got, row.Cursor)
+		}
+		if !p.HasMore {
+			break
+		}
+		// 两次运行之间隔了 10 分钟，又有新日志进来，范围也不动
+		clock = clock.Add(10 * time.Minute)
+		next := read("--start", p.Start, "--end", p.End, "--cursor", p.NextCursor)
+		assert.Equal(t, p.Start, next.Start)
+		assert.Equal(t, p.End, next.End)
+		p = next
+	}
+	assert.Equal(t, want, got)
+	require.Len(t, gateway.queries, 5)
+	for _, q := range gateway.queries {
+		assert.Equal(t, start.UnixMilli(), q.GetStartAt())
+		assert.Equal(t, now.UnixMilli(), q.GetEndAt())
+	}
+}
+
 func TestLogsCommandsRejectBadFlagsBeforeConnecting(t *testing.T) {
 	gateway := &logsFakeGateway{}
 	useLogsGateway(t, gateway, time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC))
@@ -227,6 +289,10 @@ func TestLogsCommandsRejectBadFlagsBeforeConnecting(t *testing.T) {
 		{[]string{"query", "--start", "2026-12-04T09:00", "--end", "2026-12-04T08:00"}, "终点要晚于起点"},
 		{[]string{"query", "--start", "昨天"}, "--start 需要 RFC3339 时间"},
 		{[]string{"query", "--since", "0s"}, "--since 要大于 0"},
+		// 翻页要固定范围：--since（含默认的 1h）按每次运行的时刻算，会移动
+		{[]string{"query", "--cursor", "c1"}, "--cursor 不能和 --since 一起用"},
+		{[]string{"query", "--cursor", "c1", "--since", "2h"}, "--cursor 不能和 --since 一起用"},
+		{[]string{"query", "--cursor", "c1", "--end", "2026-12-04T08:00"}, "--cursor 不能和 --since 一起用"},
 		{[]string{"hits", "--since", "1h", "--start", "2026-12-04"}, "--since 与 --start 只能给一个"},
 		{[]string{"tail", "--since", "-1m"}, "--since 要大于 0"},
 		{[]string{"tail", "--field", "x"}, "要写成 键=值"},
@@ -273,11 +339,15 @@ func TestLogsHitsPrintsBuckets(t *testing.T) {
 	assert.Equal(t, now.UnixMilli(), gateway.hits.GetEndAt())
 	assert.True(t, proto.Equal(&logcenterpb.Filter{Components: []string{"trade"}, Important: true}, gateway.hits.GetFilter()))
 	var printed struct {
+		Start   string           `json:"start"`
+		End     string           `json:"end"`
 		Step    int64            `json:"step"`
 		Total   int              `json:"total"`
 		Buckets []map[string]any `json:"buckets"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(out), &printed))
+	assert.Equal(t, "2026-12-04T09:00:00.000Z", printed.Start)
+	assert.Equal(t, "2026-12-04T10:00:00.000Z", printed.End)
 	assert.Equal(t, int64(60_000), printed.Step)
 	assert.Equal(t, 5, printed.Total)
 	require.Len(t, printed.Buckets, 1)
