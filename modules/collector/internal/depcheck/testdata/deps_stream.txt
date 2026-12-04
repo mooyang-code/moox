@@ -11,6 +11,7 @@ github.com/mooyang-code/moox/packages/gatewayauth/nativewire
 github.com/mooyang-code/moox/packages/gatewayclient/directorypb
 github.com/mooyang-code/moox/packages/gatewayclient/relay
 github.com/mooyang-code/moox/packages/servicecatalog
+github.com/mooyang-code/moox/packages/tracecontext
 github.com/mooyang-code/moox/packages/gatewayclient
 github.com/mooyang-code/moox/packages/security/domainpolicy
 github.com/mooyang-code/moox/modules/collector/internal/httpclient
@@ -71,7 +72,6 @@ github.com/mooyang-code/moox/packages/logship/logshippb
 github.com/mooyang-code/moox/packages/report/logsink
 github.com/mooyang-code/moox/packages/healthz
 github.com/mooyang-code/moox/packages/healthz/trpcrecovery
-github.com/mooyang-code/moox/packages/tracecontext
 github.com/mooyang-code/moox/packages/logship
 github.com/mooyang-code/moox/packages/events/eventpb
 github.com/mooyang-code/moox/packages/jetstream

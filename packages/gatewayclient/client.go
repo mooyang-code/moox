@@ -25,6 +25,7 @@ import (
 	_ "github.com/mooyang-code/moox/packages/gatewayauth/nativewire"
 	"github.com/mooyang-code/moox/packages/gatewayclient/relay"
 	"github.com/mooyang-code/moox/packages/servicecatalog"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"trpc.group/trpc-go/trpc-go/codec"
 	"trpc.group/trpc-go/trpc-go/errs"
 )
@@ -443,8 +444,13 @@ func (c *Client) Forward(ctx context.Context, service, method string, serializat
 			}
 		}
 		metadata := CallMetadataFromContext(ctx)
+		traceID := metadata.TraceID
+		if traceID == "" {
+			// 没显式填追踪号时用上下文里这次请求、这一轮的号（过滤器 tracectx 或 tracecontext.Start 放进去的）。
+			traceID = tracecontext.FromContext(ctx)
+		}
 		for name, value := range map[string]string{
-			"X-Space-Id": metadata.SpaceID, "X-User-Id": metadata.UserID, "X-Trace-Id": metadata.TraceID,
+			"X-Space-Id": metadata.SpaceID, "X-User-Id": metadata.UserID, tracecontext.Header: traceID,
 		} {
 			if value != "" {
 				headers.Set(name, value)
