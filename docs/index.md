@@ -26,7 +26,7 @@ features:
   - title: 行情采集
     details: Collector 下发采集计划，执行端通过 WS 推送或 SCF Timer 拉取收盘 K 线并提交到 Storage，缺口由检查与补采修复。
   - title: 字段级事实存储
-    details: storage-primary 以 Pebble 保存字段级事实并记录变更日志；DuckDB / Bleve View 跟随变更日志，是可重建的查询索引。
+    details: storage-primary 以 Pebble 保存字段级事实并记录变更日志；DuckDB / Bleve View 是跟随变更日志更新的派生查询索引。
   - title: 因子与策略
     details: 表达式因子按采集周期增量计算并写回 Storage；策略用声明式 DSL 产出组合账户的目标权重。
   - title: 交易执行
@@ -34,5 +34,5 @@ features:
   - title: 事件驱动
     details: 内嵌 NATS JetStream 的 EventBus 连接各模块，事件由统一注册表声明，消费者自己拥有 Consumer。
   - title: 监控与运维
-    details: Monitor 汇总进程、主机、数据新鲜度与行情健康，告警推送到企业微信、飞书、钉钉或通用 Webhook；moox-cli 负责部署与诊断。
+    details: Monitor 汇总组件、主机、数据新鲜度与业务关注项，告警推送到企业微信、飞书、钉钉或通用 Webhook；moox-cli 负责部署与诊断。
 ---
