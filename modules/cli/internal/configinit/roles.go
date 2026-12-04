@@ -69,7 +69,7 @@ var roleCatalog = []Role{
 	},
 	{
 		Key: RoleControl, Title: "管理台服务器", exampleHost: "control",
-		Purpose:   "运行管理台和调度服务，资源要求不高。",
+		Purpose:   "运行管理台、调度服务和日志中心，资源要求不高。",
 		Specs:     []string{"4 核 · 4 GB · 40 GB"},
 		Machine:   "轻量应用服务器",
 		Recommend: Recommend{CPU: 4, MemoryGB: 4, DiskGB: 40},
