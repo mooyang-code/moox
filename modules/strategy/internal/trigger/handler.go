@@ -412,7 +412,7 @@ func (h *Handler) process(ctx context.Context, loader Loader, instance store.Ins
 		if !validUntil.After(h.now()) {
 			return h.commitStateOnly(ctx, p, *decision, loaded, store.SkipExpired, "求值完成时有效期已过")
 		}
-		result, items, state, err := h.buildResult(p, *decision, loaded)
+		result, items, state, err := h.buildResult(ctx, p, *decision, loaded)
 		if err != nil {
 			return h.commitSkipped(ctx, p, upstream.SkipConfigError, err.Error())
 		}
@@ -619,7 +619,7 @@ func (h *Handler) commitStateOnly(ctx context.Context, p *periodContext, decisio
 		return h.commitSkipped(ctx, p, reason, detail)
 	}
 	decision.Status, decision.SkipReason, decision.Targets = engine.StatusSkipped, reason, nil
-	result, _, state, err := h.buildResult(p, decision, loaded)
+	result, _, state, err := h.buildResult(ctx, p, decision, loaded)
 	if err != nil {
 		return h.commitSkipped(ctx, p, upstream.SkipConfigError, err.Error())
 	}
@@ -632,7 +632,7 @@ func (h *Handler) commitStateOnly(ctx context.Context, p *periodContext, decisio
 }
 
 // buildResult 把决策转成存储行与求值之后的规则状态（随结果同事务写进实例的状态行）；ok 且绑定账户的结果携带目标事件。
-func (h *Handler) buildResult(p *periodContext, decision engine.Decision, loaded input.Loaded) (store.Result, []store.ResultItem, json.RawMessage, error) {
+func (h *Handler) buildResult(ctx context.Context, p *periodContext, decision engine.Decision, loaded input.Loaded) (store.Result, []store.ResultItem, json.RawMessage, error) {
 	resultID, err := store.NewID()
 	if err != nil {
 		return store.Result{}, nil, nil, err
@@ -662,7 +662,7 @@ func (h *Handler) buildResult(p *periodContext, decision engine.Decision, loaded
 		InputJSON: inputJSON, TargetsJSON: targetsJSON, SummaryJSON: summary, PublishStatus: store.PublishNone, CreatedAt: now,
 	}
 	if decision.Status == engine.StatusOK && p.instance.LogicalAccountID != nil {
-		event, err := MarshalTargetEvent(p.instance, result, p.runtime.sessionStartedAt, targets, p.shadow)
+		event, err := MarshalTargetEvent(ctx, p.instance, result, p.runtime.sessionStartedAt, targets, p.shadow)
 		if err != nil {
 			return store.Result{}, nil, nil, err
 		}

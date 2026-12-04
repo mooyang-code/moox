@@ -3,11 +3,12 @@ package primarystore
 import (
 	"context"
 	"errors"
-	"github.com/mooyang-code/moox/packages/events/eventpb"
 
 	"github.com/mooyang-code/moox/modules/storage/internal/retinfo"
 	"github.com/mooyang-code/moox/modules/storage/internal/service/datanode/pebble"
 	pb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
+	"github.com/mooyang-code/moox/packages/events/eventpb"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -19,7 +20,7 @@ func (s *Service) ReportDatasetPeriodCompleted(ctx context.Context, req *pb.Repo
 	if _, err := activeDataset(s.datasets.Snapshot(), req.GetSpaceId(), req.GetMarker().GetDatasetId()); err != nil {
 		return &pb.ReportDatasetPeriodCompletedRsp{RetInfo: retinfo.FromError(err)}, nil
 	}
-	raw, _, err := pebble.BuildProducerPeriodCompletedMessage(req.GetSpaceId(), req.GetMarker())
+	raw, _, err := pebble.BuildProducerPeriodCompletedMessage(req.GetSpaceId(), tracecontext.FromContext(ctx), req.GetMarker())
 	if err != nil {
 		return &pb.ReportDatasetPeriodCompletedRsp{RetInfo: retinfo.FromError(err)}, nil
 	}

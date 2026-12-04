@@ -15,6 +15,7 @@ import (
 	pb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
 	"github.com/mooyang-code/moox/packages/events/eventpb"
 	frequencypkg "github.com/mooyang-code/moox/packages/frequency"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"google.golang.org/protobuf/proto"
 
 	"trpc.group/trpc-go/trpc-go/log"
@@ -159,7 +160,7 @@ func (s *Store) validatePeriodUniverseSize(exp DatasetPeriodExpectation) error {
 	if s.maxEventBytes <= 0 {
 		return nil
 	}
-	// 最坏情况：每个标的都失败，按标的的全集与失败名单各一份。
+	// 最坏情况：每个标的都失败，按标的的全集与失败名单各一份；追踪号按最长的 256 字节算。
 	universe, _ := periodMarkerSubjects(exp, nil)
 	completed := &LedgerPeriodCompleted{
 		DatasetID: exp.DatasetID, Frequency: exp.Frequency, PeriodTime: exp.PeriodTime,
@@ -167,7 +168,7 @@ func (s *Store) validatePeriodUniverseSize(exp DatasetPeriodExpectation) error {
 		UniverseSubjectIDs: universe, FailedSubjects: append([]string(nil), universe...),
 		CompletedAt: time.Date(9999, time.December, 31, 23, 59, 59, 999999999, time.UTC).UnixMilli(),
 	}
-	raw, _, err := BuildLedgerPeriodCompletedMessage(exp.SpaceID, completed)
+	raw, _, err := BuildLedgerPeriodCompletedMessage(exp.SpaceID, strings.Repeat("f", tracecontext.MaxLength), completed)
 	if err != nil {
 		return err
 	}
@@ -309,7 +310,7 @@ func (s *Store) finalizePeriodLocked(ctx context.Context, exp DatasetPeriodExpec
 		return record, nil
 	}
 	universe, failed := periodMarkerSubjects(exp, record.Success)
-	raw, _, err := BuildLedgerPeriodCompletedMessage(exp.SpaceID, &LedgerPeriodCompleted{
+	raw, _, err := BuildLedgerPeriodCompletedMessage(exp.SpaceID, tracecontext.FromContext(ctx), &LedgerPeriodCompleted{
 		DatasetID: exp.DatasetID, Frequency: exp.Frequency, PeriodTime: exp.PeriodTime,
 		Status: terminal, SnapshotRef: record.SeriesHash,
 		UniverseSubjectIDs: universe, FailedSubjects: failed, CompletedAt: now.UTC().UnixMilli(),
