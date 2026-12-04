@@ -196,7 +196,7 @@ enabled = true
 # [scf_plan.spaces.markets]
 # equity = ["ap-nanjing"]
 
-# 美股：标普 500 或纳斯达克 100 成分股 5m K 线（东方财富），与 A 股、港股共用南京的 [scf_plan.regions.ap-nanjing]。
+# 美股：标普 500 或纳斯达克 100 成分股 5m K 线（CNBC），与 A 股、港股共用南京的 [scf_plan.regions.ap-nanjing]。
 # 命名空间默认 moox-stockus-plan，代码包默认共用 moox-collector-plan；固定每函数 50 只标的（标普 500 共 11 个函数），
 # 每 5 分钟触发一次，盘前、收市后、非交易日（含半日市 13:00 之后）函数直接返回不采集。
 # [[scf_plan.spaces]]

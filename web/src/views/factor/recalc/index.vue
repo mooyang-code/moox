@@ -22,7 +22,7 @@
               <a-radio-group v-model="segment" type="button" aria-label="补算状态筛选" @change="onSegmentChange">
                 <a-radio v-for="item in STATUS_SEGMENTS" :key="item.key" :value="item.key">{{ item.label }}</a-radio>
               </a-radio-group>
-              <InfoTip text="启用因子不会回填历史，启用后需要在这里手动补算；有进行中的任务时每 3 秒自动刷新。" />
+              <InfoTip text="启用因子不会回填历史，要补历史时通过 moox skill 新建补算；有进行中的作业时每 3 秒自动刷新。" />
             </span>
             <a-space wrap>
               <a-button :loading="loading" @click="refresh">

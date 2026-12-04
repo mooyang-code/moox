@@ -181,7 +181,7 @@ describe("Trade public API", () => {
     });
   });
 
-  it("覆盖一期 1A 新增的绩效、现金流、标签、敞口、复盘与资产日报全部 16 个 RPC 封装及标签字典", async () => {
+  it("覆盖绩效、现金流、标签、敞口、复盘与资产日报全部 16 个 RPC 封装及标签字典", async () => {
     await trade.getPortfolioPerformance({ logical_account_id: "la-1", btc_denominated: true });
     expect(call).toHaveBeenLastCalledWith("trade", "GetPortfolioPerformance", {
       logical_account_id: "la-1",

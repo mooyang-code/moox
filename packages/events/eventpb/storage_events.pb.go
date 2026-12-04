@@ -21,7 +21,7 @@ const (
 )
 
 // DatasetPeriodCompleted 表示数据集的某一期已经完成。source 只描述“这一期是怎么判定完成的”，不是业务分类：
-//   - ledger：DataNode 按登记的序列快照与截止时间判定（采集、重采样走序列账本）；
+//   - ledger：存储主服务按登记的序列快照与截止时间判定（采集、重采样走序列账本）；
 //   - producer：写入方自己报告（例如因子）。
 //
 // complete 表示每个标的都成功；degraded 保留完整标的清单并记录失败。
@@ -178,7 +178,7 @@ type ViewDataReady struct {
 	PeriodTime int64  `protobuf:"varint,8,opt,name=period_time,json=periodTime,proto3" json:"period_time,omitempty"`
 	// failed_subjects 原样取自周期完成事件的 failed_subjects；complete 时为空，degraded 时可以为空（写入方整期降级但说不出具体标的）。
 	FailedSubjects []string `protobuf:"bytes,9,rep,name=failed_subjects,json=failedSubjects,proto3" json:"failed_subjects,omitempty"`
-	// ready_at 是查询索引就绪的时刻（Unix 毫秒）。
+	// ready_at 取周期完成事件的发生时刻（Unix 毫秒），不是查询索引处理完这一期的时刻。
 	ReadyAt int64 `protobuf:"varint,11,opt,name=ready_at,json=readyAt,proto3" json:"ready_at,omitempty"`
 	// 周期完成时复制冻结的标的全集，消费方不用再订阅一次完成事件就能锁定同一批成员。
 	UniverseSubjectIds []string `protobuf:"bytes,12,rep,name=universe_subject_ids,json=universeSubjectIds,proto3" json:"universe_subject_ids,omitempty"`

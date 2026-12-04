@@ -101,7 +101,7 @@ type TradeConsoleServiceService interface {
 	SummarizeAccountPnl(ctx context.Context, req *SummarizeAccountPnlReq) (*SummarizeAccountPnlRsp, error)
 
 	ListOperatorActions(ctx context.Context, req *ListOperatorActionsReq) (*ListOperatorActionsRsp, error)
-	// GetPortfolioPerformance 组合绩效与现金流管理（一期 1A）。
+	// GetPortfolioPerformance 组合绩效与现金流管理。
 	GetPortfolioPerformance(ctx context.Context, req *GetPortfolioPerformanceReq) (*GetPortfolioPerformanceRsp, error)
 
 	ListCashflows(ctx context.Context, req *ListCashflowsReq) (*ListCashflowsRsp, error)
@@ -109,7 +109,7 @@ type TradeConsoleServiceService interface {
 	CreateManualCashflow(ctx context.Context, req *CreateManualCashflowReq) (*CreateManualCashflowRsp, error)
 
 	UpdateCashflow(ctx context.Context, req *UpdateCashflowReq) (*UpdateCashflowRsp, error)
-	// ListPortfolioTags 组合标签与跨账户净敞口（一期 1A）。
+	// ListPortfolioTags 组合标签与跨账户净敞口。
 	ListPortfolioTags(ctx context.Context, req *ListPortfolioTagsReq) (*ListPortfolioTagsRsp, error)
 
 	CreatePortfolioTag(ctx context.Context, req *CreatePortfolioTagReq) (*CreatePortfolioTagRsp, error)
@@ -121,11 +121,11 @@ type TradeConsoleServiceService interface {
 	SetPortfolioTagMembers(ctx context.Context, req *SetPortfolioTagMembersReq) (*SetPortfolioTagMembersRsp, error)
 
 	QueryCrossAccountExposure(ctx context.Context, req *QueryCrossAccountExposureReq) (*QueryCrossAccountExposureRsp, error)
-	// QueryPositionPnlLeaders 加密货币盈亏贡献榜与单标的 K 线复盘（一期 1A，仅加密货币空间）。
+	// QueryPositionPnlLeaders 加密货币盈亏贡献榜与单标的 K 线复盘（仅加密货币空间）。
 	QueryPositionPnlLeaders(ctx context.Context, req *QueryPositionPnlLeadersReq) (*QueryPositionPnlLeadersRsp, error)
 
 	GetPositionAssetDetail(ctx context.Context, req *GetPositionAssetDetailReq) (*GetPositionAssetDetailRsp, error)
-	// ListDigestSchedules 资产日报计划管理与立即试发（一期 1A）。
+	// ListDigestSchedules 资产日报计划管理与立即试发。
 	ListDigestSchedules(ctx context.Context, req *ListDigestSchedulesReq) (*ListDigestSchedulesRsp, error)
 
 	UpsertDigestSchedule(ctx context.Context, req *UpsertDigestScheduleReq) (*UpsertDigestScheduleRsp, error)
@@ -1580,7 +1580,7 @@ func (s *UnimplementedTradeConsoleService) ListOperatorActions(ctx context.Conte
 	return nil, errors.New("rpc ListOperatorActions of service TradeConsoleService is not implemented")
 }
 
-// GetPortfolioPerformance 组合绩效与现金流管理（一期 1A）。
+// GetPortfolioPerformance 组合绩效与现金流管理。
 func (s *UnimplementedTradeConsoleService) GetPortfolioPerformance(ctx context.Context, req *GetPortfolioPerformanceReq) (*GetPortfolioPerformanceRsp, error) {
 	return nil, errors.New("rpc GetPortfolioPerformance of service TradeConsoleService is not implemented")
 }
@@ -1594,7 +1594,7 @@ func (s *UnimplementedTradeConsoleService) UpdateCashflow(ctx context.Context, r
 	return nil, errors.New("rpc UpdateCashflow of service TradeConsoleService is not implemented")
 }
 
-// ListPortfolioTags 组合标签与跨账户净敞口（一期 1A）。
+// ListPortfolioTags 组合标签与跨账户净敞口。
 func (s *UnimplementedTradeConsoleService) ListPortfolioTags(ctx context.Context, req *ListPortfolioTagsReq) (*ListPortfolioTagsRsp, error) {
 	return nil, errors.New("rpc ListPortfolioTags of service TradeConsoleService is not implemented")
 }
@@ -1614,7 +1614,7 @@ func (s *UnimplementedTradeConsoleService) QueryCrossAccountExposure(ctx context
 	return nil, errors.New("rpc QueryCrossAccountExposure of service TradeConsoleService is not implemented")
 }
 
-// QueryPositionPnlLeaders 加密货币盈亏贡献榜与单标的 K 线复盘（一期 1A，仅加密货币空间）。
+// QueryPositionPnlLeaders 加密货币盈亏贡献榜与单标的 K 线复盘（仅加密货币空间）。
 func (s *UnimplementedTradeConsoleService) QueryPositionPnlLeaders(ctx context.Context, req *QueryPositionPnlLeadersReq) (*QueryPositionPnlLeadersRsp, error) {
 	return nil, errors.New("rpc QueryPositionPnlLeaders of service TradeConsoleService is not implemented")
 }
@@ -1622,7 +1622,7 @@ func (s *UnimplementedTradeConsoleService) GetPositionAssetDetail(ctx context.Co
 	return nil, errors.New("rpc GetPositionAssetDetail of service TradeConsoleService is not implemented")
 }
 
-// ListDigestSchedules 资产日报计划管理与立即试发（一期 1A）。
+// ListDigestSchedules 资产日报计划管理与立即试发。
 func (s *UnimplementedTradeConsoleService) ListDigestSchedules(ctx context.Context, req *ListDigestSchedulesReq) (*ListDigestSchedulesRsp, error) {
 	return nil, errors.New("rpc ListDigestSchedules of service TradeConsoleService is not implemented")
 }
@@ -1735,7 +1735,7 @@ type TradeConsoleServiceClientProxy interface {
 	SummarizeAccountPnl(ctx context.Context, req *SummarizeAccountPnlReq, opts ...client.Option) (rsp *SummarizeAccountPnlRsp, err error)
 
 	ListOperatorActions(ctx context.Context, req *ListOperatorActionsReq, opts ...client.Option) (rsp *ListOperatorActionsRsp, err error)
-	// GetPortfolioPerformance 组合绩效与现金流管理（一期 1A）。
+	// GetPortfolioPerformance 组合绩效与现金流管理。
 	GetPortfolioPerformance(ctx context.Context, req *GetPortfolioPerformanceReq, opts ...client.Option) (rsp *GetPortfolioPerformanceRsp, err error)
 
 	ListCashflows(ctx context.Context, req *ListCashflowsReq, opts ...client.Option) (rsp *ListCashflowsRsp, err error)
@@ -1743,7 +1743,7 @@ type TradeConsoleServiceClientProxy interface {
 	CreateManualCashflow(ctx context.Context, req *CreateManualCashflowReq, opts ...client.Option) (rsp *CreateManualCashflowRsp, err error)
 
 	UpdateCashflow(ctx context.Context, req *UpdateCashflowReq, opts ...client.Option) (rsp *UpdateCashflowRsp, err error)
-	// ListPortfolioTags 组合标签与跨账户净敞口（一期 1A）。
+	// ListPortfolioTags 组合标签与跨账户净敞口。
 	ListPortfolioTags(ctx context.Context, req *ListPortfolioTagsReq, opts ...client.Option) (rsp *ListPortfolioTagsRsp, err error)
 
 	CreatePortfolioTag(ctx context.Context, req *CreatePortfolioTagReq, opts ...client.Option) (rsp *CreatePortfolioTagRsp, err error)
@@ -1755,11 +1755,11 @@ type TradeConsoleServiceClientProxy interface {
 	SetPortfolioTagMembers(ctx context.Context, req *SetPortfolioTagMembersReq, opts ...client.Option) (rsp *SetPortfolioTagMembersRsp, err error)
 
 	QueryCrossAccountExposure(ctx context.Context, req *QueryCrossAccountExposureReq, opts ...client.Option) (rsp *QueryCrossAccountExposureRsp, err error)
-	// QueryPositionPnlLeaders 加密货币盈亏贡献榜与单标的 K 线复盘（一期 1A，仅加密货币空间）。
+	// QueryPositionPnlLeaders 加密货币盈亏贡献榜与单标的 K 线复盘（仅加密货币空间）。
 	QueryPositionPnlLeaders(ctx context.Context, req *QueryPositionPnlLeadersReq, opts ...client.Option) (rsp *QueryPositionPnlLeadersRsp, err error)
 
 	GetPositionAssetDetail(ctx context.Context, req *GetPositionAssetDetailReq, opts ...client.Option) (rsp *GetPositionAssetDetailRsp, err error)
-	// ListDigestSchedules 资产日报计划管理与立即试发（一期 1A）。
+	// ListDigestSchedules 资产日报计划管理与立即试发。
 	ListDigestSchedules(ctx context.Context, req *ListDigestSchedulesReq, opts ...client.Option) (rsp *ListDigestSchedulesRsp, err error)
 
 	UpsertDigestSchedule(ctx context.Context, req *UpsertDigestScheduleReq, opts ...client.Option) (rsp *UpsertDigestScheduleRsp, err error)

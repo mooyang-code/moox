@@ -83,7 +83,7 @@
 import { collectionTaskResultLabel } from "@/views/collector/collection-tasks/collection-task-params";
 import { useDisplayZone } from "@/hooks/useDisplayZone";
 import { formatInstant } from "@/utils/time-zone";
-import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { Message } from "@arco-design/web-vue";
 import { RequestError } from "@/api/http";
 import { AuthSessionExpiredError } from "@/api/admin/auth-errors";
@@ -126,7 +126,7 @@ const activeTaskId = ref(queryTaskId(route.query.resultTask));
 const TASK_PAGE_SIZE = 100;
 let loadSequence = 0;
 let detailSequence = 0;
-let pageActive = true;
+let unmounted = false;
 
 const permanentTaskDetailErrorCodes = new Set<unknown>([2, 3, 5, "2", "3", "5", "NO_AUTH", "NO_PERMISSION", "NOT_FOUND"]);
 class TaskDetailIdentityError extends Error {}
@@ -313,8 +313,8 @@ function otherTabsQuery() {
 }
 
 async function keepResultSelection(taskId: string) {
-  // 页面被缓存（停用）后，在途请求返回也不能再把路由写回结果页。
-  if (!pageActive) return;
+  // 切到别的页签（页面卸载）后，在途请求返回也不能再把路由写回结果页。
+  if (unmounted) return;
   const requestedTaskId = queryTaskId(route.query.resultTask);
   if (requestedTaskId === taskId && route.query.tab === "results") return;
   await router.replace({ path: "/collector/tasks", query: { ...otherTabsQuery(), ...buildResultsQuery(taskId) } });
@@ -366,16 +366,8 @@ onMounted(() => {
   void load();
 });
 
-onActivated(() => {
-  pageActive = true;
-});
-
-onDeactivated(() => {
-  pageActive = false;
-});
-
 onBeforeUnmount(() => {
-  pageActive = false;
+  unmounted = true;
   loadSequence += 1;
   detailSequence += 1;
 });

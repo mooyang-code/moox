@@ -675,7 +675,7 @@ components:
             callers: [collector]
           - name: SetStrategyInstanceEnabled
           - name: ConfirmStrategyInstance
-          # 删除实例要删因子任务和结果数据集，与策略服务端的超时（trpc_go.yaml 30 秒）一致。
+          # 删除实例要删因子任务和结果数据集，比默认的 5 秒久：给 30 秒，在 StrategyMgr 服务端时限（trpc_go.yaml 60 秒）之内。
           - name: DeleteStrategyInstance
             timeout_ms: 30000
           - name: ListStrategyResults
@@ -999,7 +999,7 @@ components:
             timeout_ms: 15000
           - name: ListOperatorActions
             read_only: true
-          # 组合绩效与现金流管理（一期 1A）。
+          # 组合绩效与现金流管理。
           - name: GetPortfolioPerformance
             read_only: true
             timeout_ms: 15000
@@ -1007,7 +1007,7 @@ components:
             read_only: true
           - name: CreateManualCashflow
           - name: UpdateCashflow
-          # 组合标签与跨账户净敞口（一期 1A）。
+          # 组合标签与跨账户净敞口。
           - name: ListPortfolioTags
             read_only: true
           - name: CreatePortfolioTag
@@ -1017,7 +1017,7 @@ components:
           - name: QueryCrossAccountExposure
             read_only: true
             timeout_ms: 10000
-          # 加密货币盈亏贡献榜与单标的 K 线复盘（一期 1A）。
+          # 加密货币盈亏贡献榜与单标的 K 线复盘。
           - name: QueryPositionPnlLeaders
             read_only: true
             timeout_ms: 15000
@@ -1025,7 +1025,7 @@ components:
           - name: GetPositionAssetDetail
             read_only: true
             timeout_ms: 25000
-          # 资产日报计划管理与立即试发（一期 1A）。
+          # 资产日报计划管理与立即试发。
           - name: ListDigestSchedules
             read_only: true
           - name: UpsertDigestSchedule

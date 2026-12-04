@@ -24,11 +24,10 @@ describe("详情页模型", () => {
     expect(tabFromQuery(undefined)).toBe("overview");
   });
 
-  it("订单、成交、资金流水合进交易记录，旧链接落到对应的记录", () => {
+  it("订单、成交、资金流水在交易记录页签里按 kind 切换，缺省看订单", () => {
     expect(tabFromQuery("trades")).toBe("trades");
-    expect(tabFromQuery("orders")).toBe("trades");
-    expect(tabFromQuery("fills")).toBe("trades");
-    expect(tabFromQuery("ledger")).toBe("trades");
+    expect(tabFromQuery("orders")).toBe("overview");
+    expect(tradeKindFromQuery("orders")).toBe("orders");
     expect(tradeKindFromQuery("fills")).toBe("fills");
     expect(tradeKindFromQuery("ledger")).toBe("ledger");
     expect(tradeKindFromQuery(undefined)).toBe("orders");

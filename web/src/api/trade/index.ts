@@ -293,7 +293,7 @@ export function listOperatorActions(req: ListOperatorActionsReq) {
   );
 }
 
-// ===== 组合绩效与现金流（一期 1A） =====
+// ===== 组合绩效与现金流 =====
 
 export function getPortfolioPerformance(req: GetPortfolioPerformanceReq) {
   return call<GetPortfolioPerformanceReq, GetPortfolioPerformanceRsp>("trade", "GetPortfolioPerformance", req);
