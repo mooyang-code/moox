@@ -5,6 +5,8 @@ import (
 
 	"github.com/mooyang-code/moox/modules/admin/internal/service/gatewaycontrol"
 	_ "github.com/mooyang-code/moox/packages/healthz/trpcrecovery"
+	// 装配 moox 日志输出：Info 及以上的日志发往日志中心。
+	_ "github.com/mooyang-code/moox/packages/logship"
 	_ "trpc.group/trpc-go/trpc-filter/recovery"
 	_ "trpc.group/trpc-go/trpc-filter/validation"
 	trpc "trpc.group/trpc-go/trpc-go"

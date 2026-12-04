@@ -28,6 +28,8 @@ import (
 	"github.com/mooyang-code/moox/modules/archive/internal/worker/source"
 	"github.com/mooyang-code/moox/modules/archive/internal/worker/staging"
 	"github.com/mooyang-code/moox/packages/healthz"
+	// 装配 moox 日志输出：Info 及以上的日志发往日志中心。
+	_ "github.com/mooyang-code/moox/packages/logship"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"trpc.group/trpc-go/trpc-go/log"
 )

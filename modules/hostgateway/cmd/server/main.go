@@ -8,6 +8,8 @@ import (
 
 	"github.com/mooyang-code/moox/modules/hostgateway/internal/bootstrap"
 	"github.com/mooyang-code/moox/modules/hostgateway/internal/config"
+	// 装配 moox 日志输出：Info 及以上的日志发往日志中心。
+	_ "github.com/mooyang-code/moox/packages/logship"
 	trpc "trpc.group/trpc-go/trpc-go"
 )
 
