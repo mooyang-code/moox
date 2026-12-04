@@ -164,6 +164,34 @@ func TestRenderedConfigsUseAbsolutePaths(t *testing.T) {
 	}
 }
 
+// 主机网关、主机采集器、因子引擎与归档 worker 原来没有文件日志（日志中心设计 3.3）：都要渲染出带文件输出的 tRPC 配置。
+// 上面那段遍历在文件不存在时跳过，这里逐个点名。
+func TestRenderedTRPCConfigsHaveFileLogs(t *testing.T) {
+	cfg := exampleConfig(t, "")
+	seen := map[string]bool{}
+	for _, host := range cfg.Hosts() {
+		output, components := renderHost(t, cfg, host.Name)
+		for _, id := range components {
+			switch id {
+			case "host-gateway", "host-agent", "factor-engine", "archive-worker":
+			default:
+				continue
+			}
+			seen[id] = true
+			raw, ok := output.Files[path.Join("config", id, "trpc_go.yaml")]
+			require.True(t, ok, "%s@%s 没有渲染 trpc_go.yaml", id, host.Name)
+			document, err := parseYAML(raw.Data)
+			require.NoError(t, err)
+			writers := logWriters(document)
+			require.NotEmpty(t, writers, "%s@%s 的 trpc_go.yaml 没有文件日志", id, host.Name)
+			require.Equal(t, "/data/moox/logs/"+id, member(writers[0], "log_path").Value, id)
+		}
+	}
+	for _, id := range []string{"host-gateway", "host-agent", "factor-engine", "archive-worker"} {
+		require.True(t, seen[id], "示例配置没有覆盖组件 %s", id)
+	}
+}
+
 // 因子引擎按配置文件所在目录解析相对路径，而 config/<组件> 每次部署整目录替换：引擎配置里的每个路径项
 // （modules/factor/internal/engine/config.go 的 resolvePaths 列出的八项，加上网关密钥）都要渲染出来，并且落在数据目录或秘密目录。
 // 模板里不写的项会用引擎的相对默认值，上面“没有相对路径”的检查看不到它，所以这里逐项点名。

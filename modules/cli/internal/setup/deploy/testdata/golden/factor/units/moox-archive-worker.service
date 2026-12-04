@@ -11,7 +11,7 @@ Type=simple
 WorkingDirectory=/data/moox/data/archive-worker
 EnvironmentFile=/data/moox/secrets/env/archive-worker.env
 UnsetEnvironment=HTTP_PROXY HTTPS_PROXY http_proxy https_proxy
-ExecStart=/data/moox/bin/moox-archive-worker -config=/data/moox/config/archive-worker/app.yaml
+ExecStart=/data/moox/bin/moox-archive-worker -config=/data/moox/config/archive-worker/app.yaml -conf=/data/moox/config/archive-worker/trpc_go.yaml
 Restart=always
 RestartSec=5
 TimeoutStopSec=120
