@@ -393,7 +393,7 @@ func (r *renderer) configFile(component servicecatalog.Component, name string, r
 			}
 			set("scf_entry.caller", "scf-collector")
 			set("scf_entry.key_file", layout.Secret("scf-collector.key"))
-		case "collector-stream":
+		case "collector-stream", "logcenter":
 			set("data_dir", data)
 		case "factor-engine":
 			set("engine.id", id+"@"+r.Host.Name)

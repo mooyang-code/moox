@@ -1,0 +1,15 @@
+# 日志中心的业务配置（日志中心设计 6.1）。部署渲染把 data_dir 改成 <部署根>/data/logcenter；
+# 其余是拍板的默认值，需要手工调整时用 moox.toml 的 [overrides."logcenter"."app.yaml"]。
+data_dir: /data/moox/data/logcenter
+# 保留天数：每小时检查时删早于“今天 − 保留天数”的分区。
+retention_days: 7
+# 磁盘上限（字节，2GiB）：超过时从最旧一天删起；只剩今天仍超上限时暂停写入，直到下一次检查。
+max_disk_bytes: 2147483648
+# 落盘间隔：每隔这么久（或缓冲满 8MB）落盘一次，落盘之后才给上报端回成功；最多 5s。
+flush_interval: 1s
+# 单个查询的时限，含排队等待。
+query_timeout: 30s
+# 单个查询暂存结果的内存上限（字节，64MiB）。
+query_memory_bytes: 67108864
+# 同时执行的查询数，其余排队。
+max_concurrent_queries: 4
