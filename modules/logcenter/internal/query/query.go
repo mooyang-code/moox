@@ -289,7 +289,7 @@ func better(k, o key, asc bool) bool {
 
 // Query 按条件取一页（设计 6.4）：按方向排序，从游标之后取最多 limit 行且编码后不超过 3MB。
 // 按 UTC 日从近到远（倒序）或从远到近（正序）扫描，攒够一页（多取一行判断后面还有没有）就不再看更远的日子。
-// 时间范围截到保留期起点与“现在 + 1 天”之间，截完为空时返回空页（没有行、没有游标），LogsQL 文本用截后的范围。
+// 时间范围截到保留期起点与“现在 + 1 天”之间，截完为空时返回空页（没有行，游标原样带回），LogsQL 文本用截后的范围。
 func (e *Engine) Query(ctx context.Context, req Request) (Page, error) {
 	limit := req.Limit
 	if limit <= 0 {
@@ -309,7 +309,7 @@ func (e *Engine) Query(ctx context.Context, req Request) (Page, error) {
 		return Page{}, err
 	}
 	if c.empty() {
-		return Page{LogsQL: c.tree.logsql()}, nil
+		return Page{LogsQL: c.tree.logsql(), Next: req.Cursor}, nil
 	}
 	page, err := e.query(ctx, &c, req, limit, after)
 	return page, finish(err)

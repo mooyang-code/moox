@@ -482,8 +482,9 @@ func TestQueryClampsRange(t *testing.T) {
 
 	// 整段早于保留期：空页、空结果，不报错。
 	start, end := lo-2*dayMillis, lo-dayMillis
-	page, err := e.Query(ctx, Request{Start: start, End: end, Cursor: encodeCursor(key{time: start + 1, stream: "a@b", boot: "b", seq: 1})})
-	if err != nil || len(page.Rows) != 0 || page.HasMore || page.Next != "" {
+	cursor := encodeCursor(key{time: start + 1, stream: "a@b", boot: "b", seq: 1})
+	page, err := e.Query(ctx, Request{Start: start, End: end, Cursor: cursor})
+	if err != nil || len(page.Rows) != 0 || page.HasMore || page.Next != cursor {
 		t.Fatalf("早于保留期的 Query：%+v，%v", page, err)
 	}
 	if want := "_time:[" + formatTime(lo) + ", " + formatTime(lo) + ")"; page.LogsQL != want {
