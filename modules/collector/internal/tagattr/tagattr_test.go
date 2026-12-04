@@ -35,4 +35,9 @@ func TestAccessorsNormalizeAndDefault(t *testing.T) {
 		Boards(&storagepb.Tag{Attributes: map[string]string{KeySyncBoards: " SH_MAIN , sz_main, chinext , star, sh_main "}}))
 	require.Equal(t, []string{"sh_main", ""},
 		Boards(&storagepb.Tag{Attributes: map[string]string{KeySyncBoards: "sh_main,"}}))
+	require.Nil(t, ExcludeCategories(empty))
+	require.Nil(t, ExcludeBases(empty))
+	excl := &storagepb.Tag{Attributes: map[string]string{KeySyncExcludeCategories: " bStocks, StableCoin ,bstocks", KeySyncExcludeBases: "eur, PAXG,Eur"}}
+	require.Equal(t, []string{"bstocks", "stablecoin"}, ExcludeCategories(excl))
+	require.Equal(t, []string{"EUR", "PAXG"}, ExcludeBases(excl))
 }
