@@ -76,7 +76,7 @@ func TestSelfRecord(t *testing.T) {
 		Fields: map[string]string{"trace_id": "abc", "level": "shadow", "symbol": "BTC"},
 	})
 	require.Equal(t, at.UnixMilli(), rec.GetLoggedAt())
-	require.Equal(t, "error", rec.GetLevel())
+	require.Equal(t, "fatal", rec.GetLevel())
 	require.Equal(t, "abc", rec.GetTraceId())
 	require.Equal(t, "process_started", rec.GetEvent())
 	require.Equal(t, map[string]string{"symbol": "BTC"}, rec.GetFields())

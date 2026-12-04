@@ -52,14 +52,12 @@ func attachSelfLog(ingester *ingest.Ingester) bool {
 	})
 }
 
-// selfRecord 把 logsink 的记录转成上报格式：dpanic 记为 error、panic 记为 fatal；trace_id 字段单独成列；
+// selfRecord 把 logsink 的记录转成上报格式：dpanic、panic 记为 fatal（设计 5.2）；trace_id 字段单独成列；
 // 与内置列重名的其余字段丢掉（否则整行会被写入校验丢弃）。
 func selfRecord(r *logsink.Record) *logshippb.LogRecord {
 	level := r.Level
 	switch level {
-	case "dpanic":
-		level = "error"
-	case "panic":
+	case "dpanic", "panic":
 		level = "fatal"
 	case "debug":
 		return nil

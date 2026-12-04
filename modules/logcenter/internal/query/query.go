@@ -350,6 +350,8 @@ func (e *Engine) query(ctx context.Context, c *compiled, req Request, limit int,
 				memory -= rowMemory(&h.rows[0])
 				heap.Pop(h)
 			}
+			// 进堆的键也要复制启动号：块解码出的字符串共用整列的内存。
+			k.boot = strings.Clone(k.boot)
 			row := materialize(b, i, k)
 			memory += rowMemory(&row)
 			if memory > e.opts.MemoryBytes {
@@ -404,9 +406,10 @@ func (e *Engine) query(ctx context.Context, c *compiled, req Request, limit int,
 }
 
 // materialize 把块里第 i 行转成结果行，字符串都复制一份：块解码出的字符串共用整列的内存，留着会把整块留在内存里。
+// 启动号用 k.boot（调用方已复制）。
 func materialize(b *storage.BlockRows, i int, k key) Row {
 	component, host, _ := strings.Cut(b.Stream, "@")
-	row := Row{Time: k.time, Component: component, Host: host, Boot: strings.Clone(k.boot), Seq: k.seq, stream: b.Stream}
+	row := Row{Time: k.time, Component: component, Host: host, Boot: k.boot, Seq: k.seq, stream: b.Stream}
 	for _, name := range b.Columns() {
 		v := b.Value(name, i)
 		if v == "" {

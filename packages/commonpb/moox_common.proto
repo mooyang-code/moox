@@ -86,7 +86,7 @@ enum ErrorCode {
   VIEW_NOT_READY = 11;
   // VIEW_COLUMN_NOT_FOUND 表示查询视图列不存在或无法解析。
   VIEW_COLUMN_NOT_FOUND = 12;
-  // QUERY_SHAPE_UNSUPPORTED 表示不支持当前查询形态。
+  // QUERY_SHAPE_UNSUPPORTED 表示不支持当前查询形态；日志中心的查询超时、结果太大也用它，提示缩小时间范围或加条件。
   QUERY_SHAPE_UNSUPPORTED = 13;
   // CONFLICT 表示资源状态或版本已发生并发冲突。
   CONFLICT = 14;
