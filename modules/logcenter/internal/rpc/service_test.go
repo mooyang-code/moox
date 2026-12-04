@@ -2,6 +2,8 @@ package rpc
 
 import (
 	"context"
+	"errors"
+	"io"
 	"testing"
 	"time"
 
@@ -117,6 +119,51 @@ func TestIngestErrors(t *testing.T) {
 	_, err = e.svc.Ingest(ctx, batch(2, now))
 	require.Error(t, err)
 	require.EqualValues(t, errs.RetServerNoService, errs.Code(err))
+	require.Equal(t, errs.ErrorTypeFramework, frameType(err))
+}
+
+// 落盘失败、请求时限已到都返回 tRPC 框架错误（不是业务错误），上报端按通道问题重发，不会丢掉这一批。
+func TestIngestChannelErrors(t *testing.T) {
+	now := time.Now()
+	failed := make(chan int, 1)
+	failing := ingest.New(ingest.Options{
+		Write:          func([]storage.Row) error { return errors.New("disk I/O error") },
+		MaxBufferBytes: 1, // 每批进缓冲就立即落盘
+		Exit:           func(code int) { failed <- code },
+		Stderr:         io.Discard,
+	})
+	t.Cleanup(failing.Close)
+	_, err := New(failing, nil).Ingest(context.Background(), batch(1, now))
+	require.Error(t, err)
+	require.EqualValues(t, errs.RetServerNoService, errs.Code(err))
+	require.Equal(t, errs.ErrorTypeFramework, frameType(err))
+	require.Equal(t, 1, <-failed)
+
+	slow := ingest.New(ingest.Options{Write: func([]storage.Row) error { return nil }, FlushInterval: time.Hour})
+	t.Cleanup(slow.Close)
+	expired, cancelExpired := context.WithTimeout(context.Background(), 0)
+	defer cancelExpired()
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, ctx := range []context.Context{expired, canceled} {
+		_, err := New(slow, nil).Ingest(ctx, batch(1, now))
+		require.Error(t, err)
+		require.EqualValues(t, errs.RetServerTimeout, errs.Code(err))
+		require.Equal(t, errs.ErrorTypeFramework, frameType(err))
+	}
+}
+
+// 查询范围的上界（现在 + FutureHorizon）要宽于写入对未来时间的容忍，否则刚写入的行会被截掉。
+func TestQueryHorizonCoversIngestWindow(t *testing.T) {
+	require.Less(t, ingest.FutureWindow, query.FutureHorizon)
+}
+
+func frameType(err error) int {
+	var e *errs.Error
+	if errors.As(err, &e) {
+		return e.Type
+	}
+	return -1
 }
 
 func TestQueryErrors(t *testing.T) {
