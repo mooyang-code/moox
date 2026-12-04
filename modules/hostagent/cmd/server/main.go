@@ -13,7 +13,6 @@ import (
 	"github.com/mooyang-code/moox/modules/hostagent/internal/rpc"
 	monitorpb "github.com/mooyang-code/moox/modules/monitor/proto/monitorgen"
 	"github.com/mooyang-code/moox/packages/gatewayclient"
-	"github.com/mooyang-code/moox/packages/healthz/trpclog"
 	_ "github.com/mooyang-code/moox/packages/healthz/trpcrecovery"
 	// 装配 moox 日志输出：Info 及以上的日志发往日志中心。
 	_ "github.com/mooyang-code/moox/packages/logship"
@@ -34,7 +33,6 @@ func main() {
 	configPath := flag.String("config", "config/app.yaml", "host-agent 业务配置")
 	ctx := trpc.BackgroundContext()
 	s := trpc.NewServer()
-	trpclog.InstallServiceName("hostagent")
 	cfg, err := config.Load(*configPath)
 	if err != nil {
 		log.Errorf("host-agent config failed: %v", err)

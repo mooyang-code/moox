@@ -19,7 +19,6 @@ import (
 
 	"github.com/mooyang-code/moox/modules/factor/internal/engine"
 	"github.com/mooyang-code/moox/modules/factor/internal/gapledger"
-	"github.com/mooyang-code/moox/packages/healthz/trpclog"
 	_ "github.com/mooyang-code/moox/packages/healthz/trpcrecovery"
 	// 装配 moox 日志输出：Info 及以上的日志发往日志中心。
 	_ "github.com/mooyang-code/moox/packages/logship"
@@ -82,7 +81,6 @@ func serve(ctx context.Context, args []string) (err error) {
 	}
 	trpc.ServerConfigPath = *framework
 	s := trpc.NewServer()
-	trpclog.InstallServiceName("factor-engine")
 	runCtx, cancel := context.WithCancel(trpc.BackgroundContext())
 	defer cancel()
 	runtime, err := engine.Initialize(runCtx, s, cfg, Version)

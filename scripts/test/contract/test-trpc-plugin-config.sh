@@ -80,8 +80,6 @@ for module in "${modules[@]}"; do
 	if grep -rn 'writer: moox' "modules/${module}/config" >/dev/null 2>&1; then
 		fail "modules/${module}/config must not list writer: moox; the sink is installed in code"
 	fi
-	require_text "${main}" 'packages/healthz/trpclog' "missing CLS service identity helper for ${module}"
-	require_text "${main}" "InstallServiceName(\"${module}\")" "missing CLS service identity installation for ${module}"
 
 	for config in "${configs[@]}"; do
 		[[ -f "${config}" ]] || fail "missing tRPC config for ${module}"

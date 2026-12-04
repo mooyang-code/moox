@@ -4,7 +4,6 @@ import (
 	"flag"
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/bootstrap"
-	"github.com/mooyang-code/moox/packages/healthz/trpclog"
 	_ "github.com/mooyang-code/moox/packages/healthz/trpcrecovery"
 	// 装配 moox 日志输出：Info 及以上的日志发往日志中心。
 	_ "github.com/mooyang-code/moox/packages/logship"
@@ -20,7 +19,6 @@ func main() {
 	configPath := flag.String("config", "config/app.yaml", "strategy 业务配置")
 	ctx := trpc.BackgroundContext()
 	s := trpc.NewServer()
-	trpclog.InstallServiceName("strategy")
 	cfg, err := bootstrap.Load(*configPath)
 	if err != nil {
 		log.Fatalf("加载策略配置失败：%v", err)
