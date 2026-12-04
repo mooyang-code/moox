@@ -186,7 +186,7 @@ func readBlockRows(pt *part, bh *blockHeader, columns []string, st *ScanStats) (
 	b := &BlockRows{Stream: bh.stream, Times: times, cols: map[string]*column{}}
 	for _, name := range columns {
 		switch name {
-		case ColTime, ColStream:
+		case ColTime, ColStreamName:
 			continue
 		case ColSeq:
 			if b.seqs, err = pt.readSeqs(bh); err != nil {
