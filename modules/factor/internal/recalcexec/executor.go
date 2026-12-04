@@ -67,7 +67,7 @@ const defaultChunkPeriods = 2000
 // maxChunkRetryBackoff 是同一个补算分块两次重试之间等待的上限。
 const maxChunkRetryBackoff = 2 * time.Minute
 
-// ErrGated 表示任务被生命周期门禁挡住（暂停、恢复追赶……），这一块没有运行；调用方不应把它当作失败。
+// ErrGated 表示生命周期状态不允许这个任务写结果（暂停、恢复追赶……），这一块没有运行；调用方不应把它当作失败。
 var ErrGated = errors.New("factor task is gated by lifecycle")
 
 // ParamReader 读取已有结果行的 __params：补算按它还原每一期每个标的当时用的可变成员参数（设计 7.4）。__params 只记可变成员，
@@ -101,7 +101,7 @@ func WithMemoryBudget(budget int64) Option { return func(cfg *config) { cfg.memo
 // WithParamReader 设置已有行 __params 的读取方；没有设置时所有期次都按成员自己的参数计算，也不记录按默认参数新补的期次。
 func WithParamReader(reader ParamReader) Option { return func(cfg *config) { cfg.params = reader } }
 
-// WithWriteScope 设置写结果的登记式门禁：每个分块真正写结果之前（已取得 lock 要的锁）先登记在途、再检查门禁，
+// WithWriteScope 设置写结果前的登记与检查：每个分块真正写结果之前（已取得 lock 要的锁）先登记在途、再检查是否允许写，
 // 不允许写时返回 false（执行器以 ErrGated 返回），允许时返回的函数在这次写结果的操作结束后注销登记。
 // 暂停的等待收敛据此知道还有写操作在途。
 func WithWriteScope(begin func(ctx context.Context, taskID string) (func(), bool)) Option {
@@ -270,8 +270,8 @@ func (e *Executor) RunChunkWith(ctx context.Context, source SelectionSource, sta
 	if err := ctx.Err(); err != nil {
 		return pipeline.Outcome{}, err
 	}
-	// 先登记在途并检查门禁，再读取任务的定义与标的：读取之后才暂停的，暂停会等这次写入结束；
-	// 读取在门禁检查之前发生的话，暂停、切换版本、恢复都可能夹在读取与写入之间，写出用旧定义算的结果。
+	// 先登记在途并检查是否允许写，再读取任务的定义与标的：读取之后才暂停的，暂停会等这次写入结束；
+	// 读取在这次检查之前发生的话，暂停、切换版本、恢复都可能夹在读取与写入之间，写出用旧定义算的结果。
 	release, ok := e.enter(ctx, probe.Set.TaskID)
 	if !ok {
 		return pipeline.Outcome{}, ErrGated
@@ -345,7 +345,7 @@ func (e *Executor) runChunk(ctx context.Context, source SelectionSource, start, 
 	if err := ctx.Err(); err != nil {
 		return time.Time{}, pipeline.Outcome{}, false, err
 	}
-	// 先登记在途并检查门禁，再读取定义与标的（理由同 Run）。
+	// 先登记在途并检查是否允许写，再读取定义与标的（理由同 Run）。
 	release, ok := e.enter(ctx, selection.Set.TaskID)
 	if !ok {
 		return time.Time{}, pipeline.Outcome{}, false, ErrGated
@@ -402,7 +402,7 @@ func (e *Executor) runChunk(ctx context.Context, source SelectionSource, start, 
 	return segment.end, outcome, false, pauseOrErr(chunkCtx, err)
 }
 
-// enter 在写结果之前登记并检查门禁；未配置写门禁时直接放行。
+// enter 在写结果之前登记并检查是否允许写；没有设置 WithWriteScope 时一律允许。
 func (e *Executor) enter(ctx context.Context, taskID string) (func(), bool) {
 	if e.begin == nil {
 		return func() {}, true

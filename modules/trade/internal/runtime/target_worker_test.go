@@ -419,7 +419,7 @@ func TestTargetWorkerAccountErrorIsDiagnosticAndRecovers(t *testing.T) {
 	require.Empty(t, worker.Snapshot().TargetErrors)
 }
 
-// 生命周期门禁关闭（暂停）时目标不再收敛，不触碰存储；放开后恢复收敛。
+// Gate 返回 false（暂停）时目标不再收敛，不触碰存储；重新返回 true 后恢复收敛。
 func TestTargetWorkerGateClosedDoesNotConverge(t *testing.T) {
 	targets := &logicalTargetStoreStub{records: []store.LogicalAccountTargetRecord{
 		{SpaceID: "space-1", LogicalAccountID: "logical-1", Status: targetapp.StatusPending},

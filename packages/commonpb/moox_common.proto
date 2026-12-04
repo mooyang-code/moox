@@ -160,7 +160,7 @@ message LifecycleSnapshot {
 // GetLifecycleReq 读模块的生命周期状态。
 message GetLifecycleReq {
   // refresh_catchup 为真时先推进一次恢复追赶（重读追赶进度，追平且设为自动放行的模块就此放行），返回的进度是最新的；
-  // 为假时只读当前状态，不推进（追赶进度是最近一次推进的结果）。系统级恢复的栅栏读进度时为真。
+  // 为假时只读当前状态，不推进（追赶进度是最近一次推进的结果）。系统级恢复轮询各模块追赶进度时为真。
   bool refresh_catchup = 1;
 }
 

@@ -267,7 +267,7 @@ func TestWarmUpWritesStateAndReleasesTheGate(t *testing.T) {
 	if err != nil || !poolState.Started || len(poolState.Series["a"]) != 6 || poolState.LastBarIndex == 0 {
 		t.Fatalf("预热状态要带成员净值序列（窗口 5 + 1 期）：%+v %v", poolState, err)
 	}
-	eventually(t, "门禁放行", func() bool { return h.manager.Blocked("i1") == "" })
+	eventually(t, "预热完成、不再拦住实例", func() bool { return h.manager.Blocked("i1") == "" })
 }
 
 func TestWarmUpBlocksUntilDoneAndStopCancels(t *testing.T) {

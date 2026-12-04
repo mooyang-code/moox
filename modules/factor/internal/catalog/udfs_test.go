@@ -39,7 +39,7 @@ func udfFixtures(t *testing.T, name string) factorudf.FixtureSet {
 	return set
 }
 
-// udfPackage 用本地门禁同样的流程（加载、检查、一致性测试）打出一个 .udfpkg。
+// udfPackage 按 udf build 本地检查同样的流程（加载、检查、一致性测试）打出一个 .udfpkg。
 func udfPackage(t *testing.T, name string) []byte {
 	t.Helper()
 	rt, err := factorudf.NewRuntime(context.Background(), factorudf.Options{})

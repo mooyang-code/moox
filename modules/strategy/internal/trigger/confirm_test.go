@@ -8,7 +8,7 @@ import (
 )
 
 // 本文件验证实盘还是影子看实例的确认列（批 4 T4、H7）：挂了账户、还没确认实盘的实例只发影子目标，确认后的下一期就是正式目标；
-// 停用再启用回到试运行。门禁（模块状态）只决定求不求值，不决定实盘还是影子。
+// 停用再启用回到试运行。处理模式（Gate 按模块状态给出）只决定求不求值，不决定实盘还是影子。
 
 // rankRows 是两个标的的一期因子值。
 var rankRows = map[string]map[string]float64{"A": {"m": 2}, "B": {"m": 1}}
@@ -38,7 +38,7 @@ func (h *harness) shadowAt(n int) bool {
 	return shadowFlagOf(h.t, result)
 }
 
-// 挂账户未确认只发影子：试运行期间每一期都带影子标记，门禁放行（运行阶段）也不例外；确认之后下一期是正式目标。
+// 挂账户未确认只发影子：试运行期间每一期都带影子标记，ModeLive（运行阶段）也不例外；确认之后下一期是正式目标。
 func TestTrialInstanceSendsOnlyShadowTargetsUntilConfirmed(t *testing.T) {
 	account := "acct-1"
 	h := newHarness(t, rankDSL, &account)

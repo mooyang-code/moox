@@ -136,7 +136,7 @@ func TestReenabledPoolContinuesFromCarriedState(t *testing.T) {
 	if read == 0 {
 		t.Fatal("接着推进应读取漏掉的那几根")
 	}
-	eventually(t, "门禁放行", func() bool { return h.manager.Blocked("i1") == "" })
+	eventually(t, "预热完成、不再拦住实例", func() bool { return h.manager.Blocked("i1") == "" })
 }
 
 // 重新启用时还没有新收盘的期：不读历史、不推进，状态原样沿用，预热终点就是状态所在的那一期。

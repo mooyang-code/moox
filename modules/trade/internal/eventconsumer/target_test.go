@@ -642,7 +642,7 @@ func logicalTargetDeliveryWithTimes(
 	}
 }
 
-// Trade 暂停（生命周期门禁关闭）时，真实目标不被接收、也不被销毁：延迟重投，放开后照常接收。
+// Trade 暂停时，真实目标不被接收、也不被销毁：延迟重投，恢复后照常接收。
 // 暂停前已经发布、暂停期间才送到的目标因此不会被静默终止。
 func TestHandleTargetHoldsTargetsWhileIntakeClosed(t *testing.T) {
 	tradeStore := openTargetStore(t)

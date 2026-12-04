@@ -120,7 +120,7 @@ func refreshUntilReady(ctx context.Context, check *moduleCheck, every, window ti
 // lifecycleDeps 是生命周期钩子依赖的模块状态。
 type lifecycleDeps struct {
 	db *store.Store
-	// handler 在生命周期之后才创建（它的门禁依赖控制器），创建后绑定；追赶进度从它读取。
+	// handler 在生命周期之后才创建（它的 Gate 依赖控制器），创建后绑定；追赶进度从它读取。
 	handler *atomic.Pointer[trigger.Handler]
 	// warm 是策略池的预热状态；为空表示没有预热（测试）。
 	warm warmState
@@ -157,7 +157,7 @@ func newLifecycle(dbPath string, deps lifecycleDeps) (*lifecycle.Controller, err
 const quiesceStep = 200 * time.Millisecond
 
 // quiesce 等策略真正停下：正在求值的那一期结束，并且已经落库的目标都发布到了 EventBus（outbox 排空）。
-// 门禁关闭之后不会再有新的目标；这里等的是门禁关闭之前已经产生、还留在 outbox 里的那些。
+// 暂停之后处理模式是 ModeOff，不会再有新的目标；这里等的是暂停之前已经产生、还留在 outbox 里的那些。
 // 目标没有发到 EventBus 就停下，下游（Trade）暂停后它们再也送不出去，所以超时必须报出来，由系统暂停编排器拦住后续的暂停。
 func (d lifecycleDeps) quiesce(ctx context.Context) error {
 	if d.handler != nil {

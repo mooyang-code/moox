@@ -18,7 +18,7 @@ type Budget interface {
 	Release(bytes int64)
 }
 
-// unlimitedBudget 不限制（只用于没有配置预算的场景，例如本地门禁）。
+// unlimitedBudget 不限制（只用于没有配置预算的场景，例如本地构建检查）。
 type unlimitedBudget struct{}
 
 func (unlimitedBudget) Acquire(int64) error { return nil }

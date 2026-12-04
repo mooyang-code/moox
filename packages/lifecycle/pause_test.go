@@ -207,7 +207,7 @@ func TestPauseCallsQuiesceAfterGateCloses(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "已暂停，但在途操作没有结束")
 	require.Equal(t, StagePaused, state.Stage)
-	require.Equal(t, StagePaused, stageSeen, "调用 Quiesce 时门禁已经关闭")
+	require.Equal(t, StagePaused, stageSeen, "调用 Quiesce 时已经切到暂停")
 	require.True(t, c.Halted())
 }
 
@@ -336,7 +336,7 @@ func assertNoTempFiles(t *testing.T, dir string) {
 	}
 }
 
-// 暂停方向写盘失败：不回滚，保持内存暂停并通知模块关门禁，同时返回错误（且不是 in_flight_pending），不遗留临时文件。
+// 暂停方向写盘失败：不回滚，保持内存暂停并通知模块进入暂停，同时返回错误（且不是 in_flight_pending），不遗留临时文件。
 func TestPauseSaveFailureKeepsPausedAndReturnsError(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "lifecycle.json")
@@ -351,7 +351,7 @@ func TestPauseSaveFailureKeepsPausedAndReturnsError(t *testing.T) {
 	require.Equal(t, StagePaused, c.Stage(), "内存保持暂停，不回滚")
 	require.True(t, c.Halted())
 	require.True(t, state.QuiescedAt.IsZero())
-	require.Equal(t, []string{"running>paused"}, f.changes, "必须通知模块关门禁")
+	require.Equal(t, []string{"running>paused"}, f.changes, "必须通知模块进入暂停")
 	assertNoTempFiles(t, dir)
 }
 

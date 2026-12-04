@@ -60,7 +60,7 @@ func (h *jobHeap) Pop() any {
 }
 
 // CommitQueue 串行执行周期提交：截止早的先发（整点 1m 自然排在 1h 之前），失败按间隔重试到截止前。
-// 闸门不阻塞在网络上，只把任务放进队列。
+// Gate 不阻塞在网络上，只把任务放进队列。
 type CommitQueue struct {
 	clock Clock
 	mu    sync.Mutex

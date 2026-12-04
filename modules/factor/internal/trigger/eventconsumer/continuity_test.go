@@ -369,7 +369,7 @@ func TestContinuityNoteAbsentConcurrentWithAdvance(t *testing.T) {
 	require.Equal(t, minuteAt(20), h.state().CommittedThrough)
 }
 
-// 实时门禁关闭（恢复追赶、暂停）时：只有追赶门禁放行，连续水位才会追赶；两个门禁都关则不动。
+// 不允许实时计算（恢复追赶、暂停）时：只有允许追赶写入，连续水位才会追赶；两者都不允许则不动。
 func TestAdvanceFollowsCatchupGateWhenRealtimeGateClosed(t *testing.T) {
 	h := newContinuityHarness(t)
 	universe := subjectsN(20)
@@ -392,11 +392,11 @@ func TestAdvanceFollowsCatchupGateWhenRealtimeGateClosed(t *testing.T) {
 	require.NoError(t, h.cont.NoteTarget(h.taskID, minuteAt(4)))
 
 	require.NoError(t, h.handler.Advance(context.Background(), h.taskID))
-	require.Len(t, h.runner.plans, computed, "两个门禁都关：不追赶")
+	require.Len(t, h.runner.plans, computed, "实时与追赶都不允许：不追赶")
 
 	catchup = true
 	require.NoError(t, h.handler.Advance(context.Background(), h.taskID))
-	require.Greater(t, len(h.runner.plans), computed, "追赶门禁放行：只靠追赶补算历史周期")
+	require.Greater(t, len(h.runner.plans), computed, "允许追赶写入：只靠追赶补算历史周期")
 	require.Equal(t, minuteAt(4), h.state().CommittedThrough)
 }
 

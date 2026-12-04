@@ -444,7 +444,7 @@ func TestRunChunkWithSkipsWhenSelectionBecomesEmpty(t *testing.T) {
 	require.False(t, afterCalled)
 }
 
-// 生命周期门禁关闭时，补算、缺口恢复、失效重算都不写结果，并以 ErrGated 返回而不是失败。
+// 生命周期状态不允许写时，补算、缺口恢复、失效重算都不写结果，并以 ErrGated 返回而不是失败。
 func TestExecutorGateStopsWritesBeforeRunner(t *testing.T) {
 	runner := &recordingRunner{}
 	open := false
@@ -459,7 +459,7 @@ func TestExecutorGateStopsWritesBeforeRunner(t *testing.T) {
 
 	err := executor.Run(context.Background(), testWindow(4), fixedSource(executorSelection("BTC")), recordProgress(&records, 0))
 	require.ErrorIs(t, err, ErrGated)
-	require.Empty(t, runner.snapshot(), "门禁关闭时 runner 一次都不会被调用")
+	require.Empty(t, runner.snapshot(), "不允许写时 runner 一次都不会被调用")
 	require.Empty(t, records, "没有分块完成，不上报进度")
 
 	_, err = executor.RunChunkWith(context.Background(), fixedSource(executorSelection("BTC")),
@@ -469,7 +469,7 @@ func TestExecutorGateStopsWritesBeforeRunner(t *testing.T) {
 
 	open = true
 	require.NoError(t, executor.Run(context.Background(), testWindow(4), fixedSource(executorSelection("BTC")), recordProgress(&records, 0)))
-	require.Len(t, runner.snapshot(), 2, "门禁放开后正常运行")
+	require.Len(t, runner.snapshot(), 2, "允许写之后正常运行")
 }
 
 type pauseTestRunner func(ctx context.Context, plan pipeline.Plan) (pipeline.Outcome, error)

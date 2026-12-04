@@ -241,7 +241,7 @@ func initialize(
 		Prices:    targetapp.ExchangePriceSource{Adapters: manager, Exchanges: registry},
 		Equity:    equityService,
 	}
-	// 工人先拿到门禁，生命周期控制器在第一个工人启动之前建好并绑定（见 runWorker 之前）。
+	// 工人先拿到暂停判断（lifecycleGate.Open），生命周期控制器在第一个工人启动之前建好并绑定（见 runWorker 之前）。
 	lifeGate := &lifecycleGate{}
 	targetWorker := &traderuntime.TargetWorker{
 		Store: tradeStore, Executor: targetExecutor, Interval: time.Second,
@@ -270,7 +270,7 @@ func initialize(
 		Syncer: syncer,
 		Prices: targetapp.ExchangePriceSource{Adapters: manager, Exchanges: registry},
 	}
-	// 保证金率监控：每分钟检查一次实盘账户；它复用资金维护的定时任务外壳（定时、门禁、超时一样）。
+	// 保证金率监控：每分钟检查一次实盘账户；它复用资金维护的定时任务外壳（定时、暂停时跳过、超时一样）。
 	marginService := &marginmonitor.Service{
 		Store: tradeStore,
 		Reduce: func(
@@ -414,7 +414,7 @@ func initialize(
 		}
 	}
 
-	// 就绪判定和生命周期控制器在第一个工人启动之前建好并绑定到门禁：暂停状态下重启时，
+	// 就绪判定和生命周期控制器在第一个工人启动之前建好并绑定到 lifecycleGate：暂停状态下重启时，
 	// 后台循环的第一轮就要看到“已暂停”。就绪判定里存的只是函数引用，用到时才求值，所以这里就能建；
 	// 控制器构造时只读状态文件、不调用任何钩子，健康检查注册和 Recover、Run 仍留在后面。
 	readiness := newReadiness(
@@ -627,7 +627,7 @@ func initialize(
 // sessionCloseInterval 是收盘撤单的扫描间隔：没有要撤的单时每轮只读一次各股票账户的在途订单。
 const sessionCloseInterval = 30 * time.Second
 
-// runSessionClose 定时跑收盘撤单；生命周期门禁关着（暂停、恢复追赶）时跳过这一轮。
+// runSessionClose 定时跑收盘撤单；模块暂停或恢复追赶中（gate 返回 false）时跳过这一轮。
 func runSessionClose(ctx context.Context, closer *orderapp.SessionCloser, gate func() bool) error {
 	ticker := time.NewTicker(sessionCloseInterval)
 	defer ticker.Stop()
@@ -762,7 +762,7 @@ func newReadiness(
 }
 
 // registerHealth 注册健康检查，把就绪判断与生命周期接到指标上报，并启动生命周期的定时刷新（生命周期的接口在 TradeConsoleService 上）。
-// 控制器和就绪判定已在第一个工人启动之前建好、绑定到门禁。
+// 控制器和就绪判定已在第一个工人启动之前建好、绑定到 lifecycleGate。
 func registerHealth(
 	runtimeCtx context.Context,
 	serverInstance *server.Server,

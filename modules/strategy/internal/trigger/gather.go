@@ -290,7 +290,7 @@ func (h *Handler) putArrival(ctx context.Context, instance store.Instance, sessi
 	return nil
 }
 
-// recordArrival 在门禁返回等待时把到达的事件记下（尽力而为，失败只记日志；事件本身会重投）。
+// recordArrival 在本期暂不处理、事件等待重投时把到达的事件记下（尽力而为，失败只记日志；事件本身会重投）。
 func (h *Handler) recordArrival(ctx context.Context, instance store.Instance, rt *runtime, message *eventpb.EventMessage, payload *eventpb.ViewDataReady, periodTime time.Time) {
 	if rt == nil || rt.sessionID == "" || (!rt.resolved.Gathers() && rt.pool == nil) || rt.resolved.Calendar == "" {
 		return
@@ -303,7 +303,7 @@ func (h *Handler) recordArrival(ctx context.Context, instance store.Instance, rt
 		return
 	}
 	if err := h.putArrival(ctx, instance, rt.sessionID, barEnd, message.GetEventId(), payload); err != nil {
-		h.logf("实例 %s 门禁等待期间记录到达事件失败：%v", instance.InstanceID, err)
+		h.logf("实例 %s 等待重投期间记录到达事件失败：%v", instance.InstanceID, err)
 	}
 }
 

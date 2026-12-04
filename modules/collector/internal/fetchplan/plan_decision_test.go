@@ -472,7 +472,7 @@ func TestPlanSequencesKeepTimelineMonotonicAndStorageConsistent(t *testing.T) {
 	}
 }
 
-// 原地替换在 collector-stream 上自然生效：闸门在收盘时才为那一期 SelectCopy，换计划后替换生效点那一期用的是新份。
+// 原地替换在 collector-stream 上自然生效：它在收盘时才为那一期 SelectCopy，换计划后替换生效点那一期用的是新份。
 func TestStreamPlanAfterReplaceSelectsTheNewCopy(t *testing.T) {
 	h := newIngestHarness(t, ingestStream, "1h")
 	h.settle(true)

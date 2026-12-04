@@ -100,7 +100,7 @@ type Handler struct {
 }
 
 // WaitIdle 等正在处理的事件（Handle 持锁期间）结束；没有在处理的事件时立即返回。
-// 暂停门禁关闭之后用它确认不会再有新的目标落库：之后到达的事件只记录周期、不求值。
+// 暂停生效（Gate 返回 ModeOff）之后用它确认不会再有新的目标落库：之后到达的事件不再求值。
 func (h *Handler) WaitIdle(ctx context.Context) error {
 	idle := make(chan struct{})
 	go func() {
@@ -239,7 +239,7 @@ func (h *Handler) process(ctx context.Context, loader Loader, instance store.Ins
 	periodTime := time.Unix(payload.GetPeriodTime(), 0).UTC()
 	rt, rtErr := h.runtimeFor(ctx, instance)
 	if mode == ModeWait {
-		// 门禁等待：事件返回重投，不确认；绑定多个 View 的实例仍把这条事件幂等记下，这样不会出现
+		// ModeWait：事件返回重投，不确认；绑定多个 View 的实例仍把这条事件幂等记下，这样不会出现
 		// “最后一个到达的事件在等待中被确认掉，这一期再也不求值”。
 		h.recordArrival(ctx, instance, rt, message, payload, periodTime)
 		return ErrModuleNotReady
@@ -261,7 +261,7 @@ func (h *Handler) process(ctx context.Context, loader Loader, instance store.Ins
 			return err
 		}
 		if rt.pool.warmedThrough.IsZero() {
-			// 策略池预热还没完成：事件稍后重投（正常由门禁拦住，这里是兜底），到达记录照写：预热完成后按 bar 顺序补处理，
+			// 策略池预热还没完成：事件稍后重投（正常 Gate 已返回 ModeWait，这里是兜底），到达记录照写：预热完成后按 bar 顺序补处理，
 			// 不会因为重投退避的先后变成乱序。
 			h.recordArrival(ctx, instance, rt, message, payload, time.Unix(payload.GetPeriodTime(), 0).UTC())
 			if h.EnsureWarm != nil {
@@ -330,7 +330,7 @@ func (h *Handler) process(ctx context.Context, loader Loader, instance store.Ins
 		return h.commitSkipped(ctx, p, store.SkipOutOfOrder, fmt.Sprintf("已处理到 %s", period.BarEndLabel(calendar, bar, latest.BarEndTime)))
 	}
 	if rt.resolved.Gathers() || rt.pool != nil {
-		// 更早的期各 View 都已记下、只是还没求值（例如门禁等待期间都被记下，放行后先重投了较晚的一期；策略池预热期间到达的事件）：
+		// 更早的期各 View 都已记下、只是还没求值（例如 ModeWait 期间都被记下，回到 ModeLive 后先重投了较晚的一期；策略池预热期间到达的事件）：
 		// 按 bar 顺序先把它们求值，再处理当期。
 		if err := h.processPending(ctx, loader, instance, rt, processedThrough(rt, latest, hasLatest), boundary.BarEnd); err != nil {
 			return err

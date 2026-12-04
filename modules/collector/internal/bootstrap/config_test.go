@@ -535,7 +535,7 @@ func TestPerMarketFetchYAMLIsStrictlyParsed(t *testing.T) {
 }
 
 // 暂停要等在途补采分块结束、SCF 定时器停用确认（最长 collectorQuiesceTimeout）：ControlLifecycle 在 CollectMgr 上，
-// 它的服务端请求时限必须大于收敛时限，否则线上会出现「已暂停，但在途操作没有结束」（请求先被截断，门禁已关、确认没做完）。
+// 它的服务端请求时限必须大于收敛时限，否则线上会出现「已暂停，但在途操作没有结束」（请求先被截断，模块已切到暂停、确认没做完）。
 // 路由超时与服务端超时的对齐由 servicecatalog 的 TestLifecycleMethodsAndTimeoutsCoverQuiesce 核对。
 func TestCollectMgrRequestTimeoutCoversPauseQuiesce(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "config", "trpc_go.yaml"))
