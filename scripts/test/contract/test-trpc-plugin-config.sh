@@ -33,10 +33,16 @@ assert_loopback_server_services() {
 	' "${config}" || fail "non-timer server listener is not loopback-only: ${config}"
 }
 
-# Linux 下 tRPC 对 tcp+trpc 服务默认启用 tnet，其空闲定时器会把每 30～60 秒才复用一次的连接提前关掉，
-# 调用方随后读到 ReadFrame EOF（171）。所有 tcp+trpc 服务端必须显式声明 transport: go-net；
-# 检查用 tRPC 自己的配置加载，按框架默认值和 server 级继承判断最终生效的传输层。
-(cd packages/healthz && go run ./cmd/trpctransportcheck ../../modules) || fail "tcp+trpc server must declare transport: go-net"
+# 用 tRPC 自己的配置加载遍历全部配置（含子目录与 trpc_go.*.yaml），按框架默认值和 server 级继承判断最终生效的值：
+# 1. Linux 下 tRPC 对 tcp+trpc 服务默认启用 tnet，其空闲定时器会把每 30～60 秒才复用一次的连接提前关掉，
+#    调用方随后读到 ReadFrame EOF（171）。所有 tcp+trpc 服务端必须显式声明 transport: go-net。
+# 2. server.filter 非空的配置都必须列上追踪号过滤器 tracectx（日志中心设计 5.7）。
+(cd packages/healthz && go run ./cmd/trpcconfigcheck ../../modules) || fail "tcp+trpc 服务端必须声明 transport: go-net，server.filter 非空时必须列上 tracectx"
+
+# tracectx 由 packages/tracecontext 在 init 里注册：配置里写了、进程没注册会在启动时 panic。
+# 常驻组件经 logship 引入它（check-logship.sh 检查每个 main 都引入 logship）；logcenter 不引入 logship，自己引入。
+require_text packages/logship/logship.go '_ "github.com/mooyang-code/moox/packages/tracecontext"' "logship 必须空白引入 tracecontext 以注册 tracectx 过滤器"
+require_text modules/logcenter/cmd/logcenter/main.go '_ "github.com/mooyang-code/moox/packages/tracecontext"' "logcenter 必须空白引入 tracecontext 以注册 tracectx 过滤器"
 
 modules=(admin collector eventbus factor hostagent monitor storage strategy trade)
 validation_modules=(admin collector eventbus factor hostagent monitor storage strategy trade)

@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -32,7 +33,8 @@ type catalogSyncer struct {
 	cache    *CatalogCache
 	interval time.Duration
 	offset   time.Duration
-	onChange func()
+	// onChange 在因子任务集合变化时调用，ctx 是这次同步的上下文（带这一轮的追踪号）。
+	onChange func(context.Context)
 	now      func() time.Time
 	// prepare 在新快照应用之前调用：把快照引用的自定义算子模块备齐（拉取、校验、编译）。返回错误时不应用快照、不记下快照哈希，
 	// 下次同步会重新取得。applied 在每次同步成功之后调用（释放同步登记，卸载不再引用的模块）。都可为 nil。
@@ -87,7 +89,7 @@ func (s *catalogSyncer) SyncOnce(ctx context.Context) error {
 			s.okAt = began
 			s.mu.Unlock()
 			if changed && s.onChange != nil {
-				s.onChange()
+				s.onChange(ctx)
 			}
 			return nil
 		}
@@ -110,7 +112,7 @@ func (s *catalogSyncer) Run(ctx context.Context) {
 		case <-s.kick:
 			timer.Stop()
 		}
-		syncCtx, cancel := context.WithTimeout(ctx, s.interval)
+		syncCtx, cancel := context.WithTimeout(tracecontext.Start(ctx, ""), s.interval)
 		_ = s.SyncOnce(syncCtx)
 		cancel()
 	}

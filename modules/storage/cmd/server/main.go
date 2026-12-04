@@ -34,6 +34,7 @@ import (
 	// 装配 moox 日志输出：Info 及以上的日志发往日志中心。
 	_ "github.com/mooyang-code/moox/packages/logship"
 	"github.com/mooyang-code/moox/packages/storagepolicy"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"github.com/prometheus/client_golang/prometheus"
 	_ "trpc.group/trpc-go/trpc-database/timer"
 	_ "trpc.group/trpc-go/trpc-filter/recovery"
@@ -175,12 +176,14 @@ type bucketCleaner interface {
 	ChangeLogRetention() time.Duration
 }
 
+// runCleanupLoop 启动时清理一次，之后每隔 interval 清理一次；每次清理是一轮，各有一个追踪号。
 func runCleanupLoop(ctx context.Context, cleanup datasetCleanup, interval time.Duration) {
 	if interval <= 0 {
 		interval = time.Hour
 	}
-	if err := cleanup.run(ctx, time.Now().UTC()); err != nil {
-		tlog.Errorf("storage cleanup initial run failed: %v", err)
+	roundCtx := tracecontext.Start(ctx, "")
+	if err := cleanup.run(roundCtx, time.Now().UTC()); err != nil {
+		tlog.ErrorContextf(roundCtx, "storage cleanup initial run failed: %v", err)
 	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -189,8 +192,9 @@ func runCleanupLoop(ctx context.Context, cleanup datasetCleanup, interval time.D
 		case <-ctx.Done():
 			return
 		case now := <-ticker.C:
-			if err := cleanup.run(ctx, now.UTC()); err != nil {
-				tlog.Errorf("storage cleanup run failed: %v", err)
+			roundCtx := tracecontext.Start(ctx, "")
+			if err := cleanup.run(roundCtx, now.UTC()); err != nil {
+				tlog.ErrorContextf(roundCtx, "storage cleanup run failed: %v", err)
 			}
 		}
 	}
@@ -249,7 +253,7 @@ func (c datasetCleanup) cleanupDataset(ctx context.Context, dataset *pb.Dataset,
 	}
 	elapsed := time.Since(started)
 	c.metrics.ObserveCleanup(dataset.GetSpaceId(), dataset.GetDatasetId(), cutoff, elapsed, deleted)
-	tlog.Infof("storage cleanup space=%s dataset=%s freq=%s retention=%s cutoff=%s deleted_ranges=%d elapsed=%s",
+	tlog.InfoContextf(ctx, "storage cleanup space=%s dataset=%s freq=%s retention=%s cutoff=%s deleted_ranges=%d elapsed=%s",
 		dataset.GetSpaceId(), dataset.GetDatasetId(), dataset.GetFrequency(), period, cutoff.Format(time.RFC3339), deleted, elapsed.Round(time.Millisecond))
 	return nil
 }

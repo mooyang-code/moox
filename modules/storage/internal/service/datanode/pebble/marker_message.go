@@ -28,8 +28,9 @@ type LedgerPeriodCompleted struct {
 	CompletedAt int64
 }
 
-// BuildLedgerPeriodCompletedMessage 把账本的判定结果构造成 DatasetPeriodCompleted（source=ledger）事件。
-func BuildLedgerPeriodCompletedMessage(spaceID string, completed *LedgerPeriodCompleted) ([]byte, string, error) {
+// BuildLedgerPeriodCompletedMessage 把账本的判定结果构造成 DatasetPeriodCompleted（source=ledger）事件；
+// traceID 写进信封（封口这次请求、这一轮的追踪号，可以为空），不参与事件 ID。
+func BuildLedgerPeriodCompletedMessage(spaceID, traceID string, completed *LedgerPeriodCompleted) ([]byte, string, error) {
 	if completed == nil {
 		return nil, "", invalid("ledger period completion is required")
 	}
@@ -46,12 +47,12 @@ func BuildLedgerPeriodCompletedMessage(spaceID string, completed *LedgerPeriodCo
 	}
 	payloadHash := sha256.Sum256(encodedPayload)
 	eventID := stableMarkerID("period-completed", "ledger", spaceID, payload.GetDatasetId(), payload.GetFrequency(), strconv.FormatInt(payload.GetPeriodTime(), 10), hex.EncodeToString(payloadHash[:16]))
-	return buildMarkerMessage(events.DatasetPeriodCompleted, eventID, spaceID, payload.GetDatasetId(), time.UnixMilli(payload.GetCompletedAt()), payload)
+	return buildMarkerMessage(events.DatasetPeriodCompleted, eventID, spaceID, traceID, payload.GetDatasetId(), time.UnixMilli(payload.GetCompletedAt()), payload)
 }
 
 // BuildProducerPeriodCompletedMessage 把写入方报告的周期完成构造成 DatasetPeriodCompleted（source=producer）事件；
-// 明细（detail）是不透明字节，原样带入事件。
-func BuildProducerPeriodCompletedMessage(spaceID string, marker *pb.DatasetPeriodCompletedMarker) ([]byte, string, error) {
+// 明细（detail）是不透明字节，原样带入事件；traceID 写进信封（报告这次请求的追踪号，可以为空），不参与事件 ID。
+func BuildProducerPeriodCompletedMessage(spaceID, traceID string, marker *pb.DatasetPeriodCompletedMarker) ([]byte, string, error) {
 	if marker == nil {
 		return nil, "", invalid("dataset period marker is required")
 	}
@@ -64,16 +65,16 @@ func BuildProducerPeriodCompletedMessage(spaceID string, marker *pb.DatasetPerio
 		DetailType: marker.GetDetailType(), Detail: append([]byte(nil), marker.GetDetail()...),
 	}
 	eventID := stableMarkerID("producer-period", spaceID, payload.GetDatasetId(), payload.GetCauseEventId(), strconv.FormatInt(payload.GetPeriodTime(), 10))
-	return buildMarkerMessage(events.DatasetPeriodCompleted, eventID, spaceID, payload.GetDatasetId(), time.UnixMilli(payload.GetCompletedAt()), payload)
+	return buildMarkerMessage(events.DatasetPeriodCompleted, eventID, spaceID, traceID, payload.GetDatasetId(), time.UnixMilli(payload.GetCompletedAt()), payload)
 }
 
-func buildMarkerMessage(event events.Event, eventID, spaceID, subjectID string, occurredAt time.Time, payload proto.Message) ([]byte, string, error) {
+func buildMarkerMessage(event events.Event, eventID, spaceID, traceID, subjectID string, occurredAt time.Time, payload proto.Message) ([]byte, string, error) {
 	registry, err := events.DefaultRegistry()
 	if err != nil {
 		return nil, "", err
 	}
 	encoded, err := registry.Encode(event, payload, events.PublishOptions{
-		EventID: eventID, OccurredAt: occurredAt.UTC(), SpaceID: spaceID, SubjectID: subjectID,
+		EventID: eventID, OccurredAt: occurredAt.UTC(), SpaceID: spaceID, SubjectID: subjectID, TraceID: traceID,
 	})
 	if err != nil {
 		// 编码时的事件契约校验（全集必填、series_tag 非空等）不通过是请求本身的问题，重试也不会通过：标成无效请求。

@@ -5,6 +5,7 @@ global:
 server:
   filter:
     - recovery
+    - tracectx
     - prometheus
   timeout: 120000
   admin:

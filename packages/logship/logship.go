@@ -7,6 +7,8 @@
 // 建不成（本机网关还没起来等）每 5 秒重试，绝不让进程启动失败；在此之前的日志在 logsink 队列里等着。
 // 部署环境变量不全（本机直接运行等）时只往标准错误写一行，日志只留本机文件。
 //
+// 引入本包同时注册服务端过滤器 tracectx（packages/tracecontext），scripts/check/check-logship.sh 由此间接保证每个组件都注册了它。
+//
 // 发送路径不写 tRPC 日志（会重新进队列）：网关客户端不设目录刷新与调用失败的回调，失败只往标准错误写，每分钟最多一行。
 package logship
 
@@ -26,6 +28,8 @@ import (
 	"github.com/mooyang-code/moox/packages/gatewayclient"
 	"github.com/mooyang-code/moox/packages/logship/logshippb"
 	"github.com/mooyang-code/moox/packages/report/logsink"
+	// 注册服务端过滤器 tracectx：各组件的 trpc_go.yaml 都列着它，没注册的话进程启动时 panic。
+	_ "github.com/mooyang-code/moox/packages/tracecontext"
 	"trpc.group/trpc-go/trpc-go/codec"
 	"trpc.group/trpc-go/trpc-go/errs"
 	trpcpb "trpc.group/trpc/trpc-protocol/pb/go/trpc"

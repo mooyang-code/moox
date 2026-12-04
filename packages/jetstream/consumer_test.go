@@ -68,7 +68,7 @@ func TestReconnectKeepsDurableConsumerBindable(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer oldConsumer.Close()
-	if _, err := client.PublishRaw(context.Background(), "moox.test.reconnect", "reconnect-1", []byte("payload"), "application/octet-stream"); err != nil {
+	if _, err := client.PublishRaw(context.Background(), "moox.test.reconnect", "reconnect-1", "", []byte("payload"), "application/octet-stream"); err != nil {
 		t.Fatal(err)
 	}
 	if err := client.Reconnect(context.Background()); err != nil {
@@ -141,7 +141,7 @@ func TestConsumerRemainsUsableAfterSetupContextIsCanceled(t *testing.T) {
 	defer consumer.Close()
 	cancelSetup()
 
-	if _, err := client.PublishRaw(context.Background(), "moox.test.context", "context-1", []byte("payload"), "application/octet-stream"); err != nil {
+	if _, err := client.PublishRaw(context.Background(), "moox.test.context", "context-1", "", []byte("payload"), "application/octet-stream"); err != nil {
 		t.Fatal(err)
 	}
 	deliveries, err := consumer.Fetch(context.Background(), 1)
@@ -176,7 +176,7 @@ func TestNewConsumerSupportsMultipleFilterSubjects(t *testing.T) {
 		t.Fatalf("filter subjects = %v, want %v", info.Config.FilterSubjects, wantFilters)
 	}
 	for i, subject := range []string{"moox.test.alpha.one", "moox.test.ignored.one", "moox.test.beta.one"} {
-		if _, err := client.PublishRaw(context.Background(), subject, fmt.Sprintf("message-%d", i), []byte(subject), "application/octet-stream"); err != nil {
+		if _, err := client.PublishRaw(context.Background(), subject, fmt.Sprintf("message-%d", i), "", []byte(subject), "application/octet-stream"); err != nil {
 			t.Fatal(err)
 		}
 	}

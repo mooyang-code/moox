@@ -35,6 +35,7 @@ import (
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/period"
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 )
 
 const (
@@ -104,7 +105,7 @@ func Initialize(ctx context.Context, s *server.Server, cfg Config) (*server.Serv
 		return nil
 	})
 	service.Warmer = warm
-	runner := &replay.Runner{Store: db, Client: replayClient, Engine: engineClient, ChunkBars: cfg.Replay.ChunkBars, MissingPriceLiquidateBars: cfg.Replay.MissingPriceLiquidateBars, Logf: log.Infof}
+	runner := &replay.Runner{Store: db, Client: replayClient, Engine: engineClient, ChunkBars: cfg.Replay.ChunkBars, MissingPriceLiquidateBars: cfg.Replay.MissingPriceLiquidateBars, Logf: log.InfoContextf}
 	service.Replays = runner
 
 	observer, err := newInstanceObserver(db, prometheus.DefaultRegisterer, log.Warnf)
@@ -113,7 +114,7 @@ func Initialize(ctx context.Context, s *server.Server, cfg Config) (*server.Serv
 	}
 	observer.SetStaleAlertPeriods(cfg.Params.StaleAlertPeriods)
 	// 首次历史补齐：每分钟向 Collector 取一次补齐中的数据集，用于把补齐中的实例在监控期望里置“暂停（历史补齐中）”。
-	seedingTracker := seeding.New(seeding.GatewayLister{Gateway: gateway, Timeout: seedingListTimeout}, log.Warnf)
+	seedingTracker := seeding.New(seeding.GatewayLister{Gateway: gateway, Timeout: seedingListTimeout}, log.WarnContextf)
 	observer.SetSeeding(seedingTracker.Bound)
 
 	// 进程在预热中途重启：会话里还没有预热结果的池实例重新开始预热（带着沿用状态的从状态之后接着推进，否则从头；先于开始消费事件，这样它们的事件一到就按 ModeWait 稍后重投）。
@@ -139,7 +140,7 @@ func Initialize(ctx context.Context, s *server.Server, cfg Config) (*server.Serv
 	if inputClient != nil {
 		meta := input.NewMetaCache()
 		meta.Ages = db
-		handler := &trigger.Handler{Store: db, Loader: input.Loader{Client: inputClient, Meta: meta}, AttemptBudget: cfg.Evaluation.AttemptBudget, Observer: observer, Logf: log.Infof, Gate: triggerGate(life, ready, warm), ReleasedAt: releasedAt(life), EnsureWarm: warm.Ensure}
+		handler := &trigger.Handler{Store: db, Loader: input.Loader{Client: inputClient, Meta: meta}, AttemptBudget: cfg.Evaluation.AttemptBudget, Observer: observer, Logf: log.InfoContextf, Gate: triggerGate(life, ready, warm), ReleasedAt: releasedAt(life), EnsureWarm: warm.Ensure}
 		handlerRef.Store(handler)
 		// EventBus 暂不可用时消费者在后台重试连接，进程照常启动（未就绪），与出站投递的容错一致。
 		connect := func(ctx context.Context) (*jetstream.Client, error) {
@@ -166,7 +167,9 @@ func Initialize(ctx context.Context, s *server.Server, cfg Config) (*server.Serv
 	})
 	loops.Add(6)
 	submitter := &paramsubmit.Submitter{Store: db, Factors: live, Allowed: paramSubmitAllowed(triggerGate(life, ready, warm)), OnResult: observer.ParamSubmitted,
-		OnError: func(requestID string, err error) { log.Warnf("因子参数提交 %s 未完成：%v", requestID, err) }}
+		OnError: func(ctx context.Context, requestID string, err error) {
+			log.WarnContextf(ctx, "因子参数提交 %s 未完成：%v", requestID, err)
+		}}
 	go func() {
 		defer loops.Done()
 		submitter.Run(background)
@@ -240,26 +243,28 @@ func retentionLoop(ctx context.Context, repo *store.Store, cfg RetentionConfig) 
 	ticker := time.NewTicker(retentionInterval)
 	defer ticker.Stop()
 	for {
+		// 每次清理是一轮，各有一个追踪号。
+		roundCtx := tracecontext.Start(ctx, "")
 		now := time.Now().UTC()
-		if deleted, err := repo.DeleteResultItemsBefore(ctx, now.AddDate(0, 0, -cfg.ResultItemsDays)); err != nil {
-			log.Warnf("清理过期解释明细失败：%v", err)
+		if deleted, err := repo.DeleteResultItemsBefore(roundCtx, now.AddDate(0, 0, -cfg.ResultItemsDays)); err != nil {
+			log.WarnContextf(roundCtx, "清理过期解释明细失败：%v", err)
 		} else if deleted > 0 {
-			log.Infof("已清理 %d 条过期解释明细", deleted)
+			log.InfoContextf(roundCtx, "已清理 %d 条过期解释明细", deleted)
 		}
-		if deleted, err := repo.DeleteReadyEventsBefore(ctx, now.AddDate(0, 0, -cfg.ReadyEventsDays)); err != nil {
-			log.Warnf("清理过期就绪事件记录失败：%v", err)
+		if deleted, err := repo.DeleteReadyEventsBefore(roundCtx, now.AddDate(0, 0, -cfg.ReadyEventsDays)); err != nil {
+			log.WarnContextf(roundCtx, "清理过期就绪事件记录失败：%v", err)
 		} else if deleted > 0 {
-			log.Infof("已清理 %d 条过期就绪事件记录", deleted)
+			log.InfoContextf(roundCtx, "已清理 %d 条过期就绪事件记录", deleted)
 		}
-		if deleted, err := repo.DeleteReplaysBefore(ctx, now.AddDate(0, 0, -cfg.ReplaysDays)); err != nil {
-			log.Warnf("清理过期回放失败：%v", err)
+		if deleted, err := repo.DeleteReplaysBefore(roundCtx, now.AddDate(0, 0, -cfg.ReplaysDays)); err != nil {
+			log.WarnContextf(roundCtx, "清理过期回放失败：%v", err)
 		} else if deleted > 0 {
-			log.Infof("已清理 %d 个过期回放", deleted)
+			log.InfoContextf(roundCtx, "已清理 %d 个过期回放", deleted)
 		}
-		if deleted, err := repo.DeleteReplaysBeyond(ctx, cfg.ReplaysMax); err != nil {
-			log.Warnf("清理超出个数的回放失败：%v", err)
+		if deleted, err := repo.DeleteReplaysBeyond(roundCtx, cfg.ReplaysMax); err != nil {
+			log.WarnContextf(roundCtx, "清理超出个数的回放失败：%v", err)
 		} else if deleted > 0 {
-			log.Infof("已清理 %d 个超出保留个数的回放", deleted)
+			log.InfoContextf(roundCtx, "已清理 %d 个超出保留个数的回放", deleted)
 		}
 		select {
 		case <-ctx.Done():
@@ -340,7 +345,7 @@ func newEventBusRuntime(repo *store.Store, cfg Config) (*strategyoutbox.Runtime,
 			return strategyoutbox.ValidateJetStreamPublisher(ctx, client, cfg.InstanceID)
 		},
 		RelayInterval: cfg.EventBus.RelayInterval, ReconnectInterval: cfg.EventBus.ReconnectInterval, BatchSize: cfg.EventBus.RelayBatchSize,
-		PublishTimeout: cfg.EventBus.PublishTimeout, Logf: log.Warnf,
+		PublishTimeout: cfg.EventBus.PublishTimeout, Logf: log.WarnContextf,
 	})
 }
 

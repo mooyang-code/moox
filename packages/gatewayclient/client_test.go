@@ -19,6 +19,7 @@ import (
 	"github.com/mooyang-code/moox/packages/gatewayauth"
 	"github.com/mooyang-code/moox/packages/gatewayauth/authtest"
 	"github.com/mooyang-code/moox/packages/servicecatalog"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/emptypb"
 	"trpc.group/trpc-go/trpc-go/codec"
@@ -222,6 +223,28 @@ func TestInternalSelectsLocalOtherwiseTLSWithPrivateCA(t *testing.T) {
 }
 
 // 目标服务部署在本机时直连它的回环端口：不签名、不压缩，但仍按服务目录校验方法放行名单；跨主机仍要签名并查名单。
+// 调用元数据没填追踪号时，请求头 X-Trace-Id 用上下文里的号；显式填了的优先。
+func TestTraceIDHeaderFallsBackToContext(t *testing.T) {
+	const sysDeployService = "trpc.moox.ops.SysDeploy"
+	c := newTestClient(t, internalConfig(t, &sourceStub{directory: testDirectory(t, "b", "a")}, "b"))
+	var seen []string
+	c.invoke = func(_ context.Context, _ endpoint, _, _ string, _ int, raw []byte, headers http.Header) ([]byte, error) {
+		seen = append(seen, headers.Get(tracecontext.Header))
+		return raw, nil
+	}
+	traced := tracecontext.Start(context.Background(), "round-1")
+	for _, ctx := range []context.Context{
+		traced,
+		WithCallMetadata(traced, CallMetadata{SpaceID: "space-1"}),
+		WithCallMetadata(traced, CallMetadata{TraceID: "explicit-1"}),
+		context.Background(),
+	} {
+		_, err := c.Forward(ctx, sysDeployService, "GetCatalog", codec.SerializationTypeJSON, []byte(`{}`))
+		require.NoError(t, err)
+	}
+	require.Equal(t, []string{"round-1", "round-1", "explicit-1", ""}, seen)
+}
+
 func TestLocalServiceIsCalledDirectlyWithoutSignature(t *testing.T) {
 	const sysDeployService = "trpc.moox.ops.SysDeploy"
 	source := &sourceStub{directory: testDirectory(t, "b", "a")}

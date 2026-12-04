@@ -16,6 +16,7 @@ import (
 	"github.com/mooyang-code/moox/modules/trade/internal/execution"
 	"github.com/mooyang-code/moox/modules/trade/internal/execution/paper"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 )
 
 // ErrSessionConfig 是交易账户没有可用的会话（新建账户要等运行时的周期检查才建起来）；RPC 返回 TRADE_SESSION_NOT_READY。
@@ -241,12 +242,13 @@ func (s *ExchangeSession) Run(ctx context.Context) error {
 	defer instrumentTicker.Stop()
 	light := newLightSyncSchedule()
 	defer light.stop()
+	// 会话建立与断开属于会话的生命周期，不设号；下面对账、轻量同步、刷新标的各算一轮，各有一个追踪号。
 	for {
 		select {
 		case <-ctx.Done():
 			return s.disconnect(context.Background(), ctx.Err())
 		case <-instrumentTicker.C:
-			s.refreshInstruments(ctx)
+			s.refreshInstruments(tracecontext.Start(ctx, ""))
 		case err := <-streamDone:
 			return s.disconnect(context.Background(), err)
 		case <-ticker.C:
@@ -254,12 +256,13 @@ func (s *ExchangeSession) Run(ctx context.Context) error {
 			if s.rateUsage() > reconcileUsageLimit {
 				continue
 			}
+			roundCtx := tracecontext.Start(ctx, "")
 			// 同步失败时账户已记录错误并保持未就绪，下一轮重试；只有私有流结束才重启会话。
 			s.opMu.Lock()
-			_, err := s.Sync.SyncAccountReconcile(ctx, s.Account.TradingAccountID)
+			_, err := s.Sync.SyncAccountReconcile(roundCtx, s.Account.TradingAccountID)
 			s.opMu.Unlock()
 			if err != nil && ctx.Err() == nil {
-				log.WarnContextf(ctx, "对账同步失败，下一轮重试：account=%s err=%v", s.Account.TradingAccountID, err)
+				log.WarnContextf(roundCtx, "对账同步失败，下一轮重试：account=%s err=%v", s.Account.TradingAccountID, err)
 			}
 			if err, ended := privateStreamError(disconnected, streamDone); ended {
 				return s.disconnect(context.Background(), err)
@@ -269,7 +272,7 @@ func (s *ExchangeSession) Run(ctx context.Context) error {
 			light.request()
 		case <-light.channel():
 			s.opMu.Lock()
-			result, err := s.Sync.SyncAccountLight(ctx, s.Account.TradingAccountID)
+			result, err := s.Sync.SyncAccountLight(tracecontext.Start(ctx, ""), s.Account.TradingAccountID)
 			s.opMu.Unlock()
 			light.done(err == nil && !result.BalancePending)
 			if err, ended := privateStreamError(disconnected, streamDone); ended {
@@ -381,7 +384,7 @@ func (s *ExchangeSession) runPaper(ctx context.Context) error {
 		return s.disconnect(ctx, err)
 	}
 	s.recoverPaperAccountAfterSync(generation, orders)
-	setReady := func(ready bool) error {
+	setReady := func(ctx context.Context, ready bool) error {
 		var cause error
 		if !ready && s.PaperAccountState != nil {
 			state := s.PaperAccountState(s.Account.TradingAccountID)
@@ -422,14 +425,16 @@ func (s *ExchangeSession) runPaper(ctx context.Context) error {
 	defer refresh.Stop()
 	instrumentTicker := time.NewTicker(instrumentRefreshInterval)
 	defer instrumentTicker.Stop()
+	// 会话建立属于会话的生命周期，不设号；下面就绪变化、刷新标的、同步各算一轮，各有一个追踪号。
 	for {
 		matcherReady := s.PaperMatcherReady != nil && s.PaperMatcherReady()
 		if s.PaperAccountState != nil {
 			matcherReady = matcherReady && s.PaperAccountState(s.Account.TradingAccountID).Ready
 		}
 		if matcherReady != s.ready.Load() {
-			if err := setReady(matcherReady); err != nil {
-				return s.disconnect(ctx, err)
+			roundCtx := tracecontext.Start(ctx, "")
+			if err := setReady(roundCtx, matcherReady); err != nil {
+				return s.disconnect(roundCtx, err)
 			}
 		}
 		select {
@@ -438,15 +443,16 @@ func (s *ExchangeSession) runPaper(ctx context.Context) error {
 			return ctx.Err()
 		case <-stateEvents:
 		case <-instrumentTicker.C:
-			s.refreshInstruments(ctx)
+			s.refreshInstruments(tracecontext.Start(ctx, ""))
 		case <-refresh.C:
+			roundCtx := tracecontext.Start(ctx, "")
 			generation := s.paperAccountGeneration()
-			if _, err := s.Sync.SyncAccount(ctx, s.Account.TradingAccountID); err != nil {
-				return s.disconnect(ctx, err)
+			if _, err := s.Sync.SyncAccount(roundCtx, s.Account.TradingAccountID); err != nil {
+				return s.disconnect(roundCtx, err)
 			}
-			orders, err := s.Adapter.ListOpenOrders(ctx)
+			orders, err := s.Adapter.ListOpenOrders(roundCtx)
 			if err != nil {
-				return s.disconnect(ctx, err)
+				return s.disconnect(roundCtx, err)
 			}
 			s.recoverPaperAccountAfterSync(generation, orders)
 		}
@@ -530,15 +536,17 @@ func (s *ExchangeSession) runPaperCorporateActions(ctx context.Context) {
 	ticker := time.NewTicker(paperCorporateActionInterval)
 	defer ticker.Stop()
 	for {
-		count, err := adjuster.AdjustCorporateActions(ctx)
+		// 每次检查是一轮，各有一个追踪号。
+		roundCtx := tracecontext.Start(ctx, "")
+		count, err := adjuster.AdjustCorporateActions(roundCtx)
 		if err != nil && ctx.Err() == nil {
-			log.WarnContextf(ctx, "模拟盘除权除息检查失败，稍后重试：account=%s err=%v", s.Account.TradingAccountID, err)
+			log.WarnContextf(roundCtx, "模拟盘除权除息检查失败，稍后重试：account=%s err=%v", s.Account.TradingAccountID, err)
 		}
 		if count > 0 {
-			log.InfoContextf(ctx, "模拟盘除权除息已调整并立即同步账户：account=%s count=%d", s.Account.TradingAccountID, count)
+			log.InfoContextf(roundCtx, "模拟盘除权除息已调整并立即同步账户：account=%s count=%d", s.Account.TradingAccountID, count)
 			if s.Sync != nil {
-				if _, syncErr := s.Sync.SyncAccount(ctx, s.Account.TradingAccountID); syncErr != nil && ctx.Err() == nil {
-					log.WarnContextf(ctx, "模拟盘除权除息后立即同步账户失败，等待下轮同步：account=%s err=%v", s.Account.TradingAccountID, syncErr)
+				if _, syncErr := s.Sync.SyncAccount(roundCtx, s.Account.TradingAccountID); syncErr != nil && ctx.Err() == nil {
+					log.WarnContextf(roundCtx, "模拟盘除权除息后立即同步账户失败，等待下轮同步：account=%s err=%v", s.Account.TradingAccountID, syncErr)
 				}
 			}
 		}
@@ -560,12 +568,14 @@ func (s *ExchangeSession) runPaperFunding(ctx context.Context) {
 	ticker := time.NewTicker(paperFundingInterval)
 	defer ticker.Stop()
 	for {
-		count, err := settler.SettleFunding(ctx)
+		// 每次结算是一轮，各有一个追踪号。
+		roundCtx := tracecontext.Start(ctx, "")
+		count, err := settler.SettleFunding(roundCtx)
 		switch {
 		case err != nil && ctx.Err() == nil:
-			log.WarnContextf(ctx, "模拟盘资金费结算失败，稍后重试：account=%s err=%v", s.Account.TradingAccountID, err)
+			log.WarnContextf(roundCtx, "模拟盘资金费结算失败，稍后重试：account=%s err=%v", s.Account.TradingAccountID, err)
 		case count > 0:
-			log.InfoContextf(ctx, "模拟盘资金费已结算：account=%s count=%d", s.Account.TradingAccountID, count)
+			log.InfoContextf(roundCtx, "模拟盘资金费已结算：account=%s count=%d", s.Account.TradingAccountID, count)
 		}
 		select {
 		case <-ctx.Done():
@@ -598,16 +608,18 @@ func (s *ExchangeSession) runPolling(ctx context.Context) error {
 	defer ticker.Stop()
 	instrumentTicker := time.NewTicker(instrumentRefreshInterval)
 	defer instrumentTicker.Stop()
+	// 刷新标的、同步各算一轮，各有一个追踪号。
 	for {
 		select {
 		case <-ctx.Done():
 			return s.disconnect(context.Background(), ctx.Err())
 		case <-instrumentTicker.C:
-			s.refreshInstruments(ctx)
+			s.refreshInstruments(tracecontext.Start(ctx, ""))
 		case <-ticker.C:
+			roundCtx := tracecontext.Start(ctx, "")
 			// 失败时账户已记录错误并保持未就绪，下一轮重试。
-			if _, err := s.Sync.SyncAccount(ctx, s.Account.TradingAccountID); err != nil && ctx.Err() == nil {
-				log.WarnContextf(ctx, "账户同步失败，下一轮重试：account=%s err=%v", s.Account.TradingAccountID, err)
+			if _, err := s.Sync.SyncAccount(roundCtx, s.Account.TradingAccountID); err != nil && ctx.Err() == nil {
+				log.WarnContextf(roundCtx, "账户同步失败，下一轮重试：account=%s err=%v", s.Account.TradingAccountID, err)
 			}
 		}
 	}

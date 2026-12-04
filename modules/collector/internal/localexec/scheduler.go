@@ -8,6 +8,7 @@ import (
 
 	"github.com/mooyang-code/moox/modules/collector/internal/marketfetch"
 	"github.com/mooyang-code/moox/modules/collector/internal/stream"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -68,15 +69,18 @@ func (s *Scheduler) Run(ctx context.Context) {
 	}
 }
 
+// run 是一个市场的一次拉取，一轮一个追踪号：号就是拼出的 RequestID。
 func (s *Scheduler) run(ctx context.Context, market string, plan *marketfetch.Plan, scheduled time.Time) {
+	requestID := FunctionName(s.executor.spaceID) + "-" + market + "-" + scheduled.UTC().Format("200601021504")
+	ctx = tracecontext.Start(ctx, requestID)
 	response, err := s.executor.RunPlan(ctx, plan, marketfetch.PlanRun{
-		RequestID:    FunctionName(s.executor.spaceID) + "-" + market + "-" + scheduled.UTC().Format("200601021504"),
+		RequestID:    requestID,
 		FunctionName: FunctionName(s.executor.spaceID) + "-" + market, Scheduled: scheduled, Entry: time.Now(),
 	})
 	switch {
 	case err != nil:
-		log.Warnf("local executor pull market=%s scheduled=%s failed: %v", market, scheduled.Format(time.RFC3339), err)
+		log.WarnContextf(ctx, "local executor pull market=%s scheduled=%s failed: %v", market, scheduled.Format(time.RFC3339), err)
 	case response != nil && !response.Success:
-		log.Warnf("local executor pull market=%s scheduled=%s: %s", market, scheduled.Format(time.RFC3339), response.Message)
+		log.WarnContextf(ctx, "local executor pull market=%s scheduled=%s: %s", market, scheduled.Format(time.RFC3339), response.Message)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"github.com/nats-io/nats.go"
 	trpc "trpc.group/trpc-go/trpc-go"
 )
@@ -19,14 +20,16 @@ type PublishAck struct {
 // ProbePublishPermission is reserved for deployment tooling that verifies a
 // credential cannot publish to an exact NATS API subject.
 func (c *Client) ProbePublishPermission(ctx context.Context, subject, probeID string) error {
-	_, err := c.PublishRaw(ctx, subject, probeID, []byte("{}"), "application/json")
+	_, err := c.PublishRaw(ctx, subject, probeID, "", []byte("{}"), "application/json")
 	return err
 }
 
 // PublishRaw publishes a caller-owned protobuf envelope without making the
 // transport package depend on a business event schema. packages/events uses
 // this boundary for EventMessage; business modules must not call it directly.
-func (c *Client) PublishRaw(ctx context.Context, subject, messageID string, payload []byte, contentType string) (*PublishAck, error) {
+//
+// traceID 是事件信封里的追踪号，写进消息头 X-Trace-Id（为空或不合格时不写），消费方不解信封就能取到。
+func (c *Client) PublishRaw(ctx context.Context, subject, messageID, traceID string, payload []byte, contentType string) (*PublishAck, error) {
 	if ctx == nil {
 		ctx = trpc.BackgroundContext()
 	}
@@ -60,6 +63,9 @@ func (c *Client) PublishRaw(ctx context.Context, subject, messageID string, payl
 	natsMsg := &nats.Msg{Subject: subject, Header: nats.Header{}, Data: append([]byte(nil), payload...)}
 	natsMsg.Header.Set(nats.MsgIdHdr, messageID)
 	natsMsg.Header.Set("Content-Type", contentType)
+	if tracecontext.Valid(traceID) {
+		natsMsg.Header.Set(tracecontext.Header, traceID)
+	}
 	ack, err := js.PublishMsg(natsMsg, nats.Context(ctx))
 	if err != nil {
 		if errors.Is(ctx.Err(), context.Canceled) {

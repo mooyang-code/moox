@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/packages/lifecycle"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -99,13 +100,15 @@ func (l *backfillLoop) stopAll() {
 	l.mu.Unlock()
 }
 
+// sync 是一轮：启停各空间的协程。这一轮的调用与日志用本轮的追踪号，空间协程仍从长期上下文派生（它们每一步各设一个号）。
 func (l *backfillLoop) sync(ctx context.Context, wakeExisting bool) {
 	if l.cfg.Spaces == nil {
 		return
 	}
-	spaces, err := l.cfg.Spaces(ctx)
+	roundCtx := tracecontext.Start(ctx, "")
+	spaces, err := l.cfg.Spaces(roundCtx)
 	if err != nil {
-		log.WarnContextf(ctx, "collector backfill loop list managed spaces failed: %v", err)
+		log.WarnContextf(roundCtx, "collector backfill loop list managed spaces failed: %v", err)
 		return
 	}
 	wanted := make(map[string]struct{}, len(spaces))
@@ -154,7 +157,7 @@ func (l *backfillLoop) runSpace(ctx context.Context, spaceID string, worker *bac
 			timer.Stop()
 		case <-timer.C:
 		}
-		l.step(ctx, spaceID)
+		l.step(tracecontext.Start(ctx, ""), spaceID)
 	}
 }
 

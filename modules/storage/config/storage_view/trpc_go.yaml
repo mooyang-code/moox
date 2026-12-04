@@ -5,6 +5,7 @@ global:
 server:
   filter:
     - recovery
+    - tracectx
     - validation
     - prometheus
   # History backfills may temporarily contend with PrimaryStore reads. Keep

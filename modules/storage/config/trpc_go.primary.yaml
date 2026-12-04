@@ -5,6 +5,7 @@ global:
 server:
   filter:
     - recovery
+    - tracectx
     - validation
     - prometheus
   # History backfill requests are key-only and bounded by the configured

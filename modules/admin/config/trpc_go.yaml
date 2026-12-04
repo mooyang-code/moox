@@ -5,6 +5,7 @@ global:
 server:
   filter:
     - recovery
+    - tracectx
     - validation
     - prometheus
   # 各 RPC 服务的默认时限上限，与网关路由允许的最长超时（960 秒）一致。

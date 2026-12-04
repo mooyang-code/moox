@@ -4,6 +4,7 @@ global:
 server:
   filter:
     - recovery
+    - tracectx
     - validation
     - prometheus
   timeout: 5000

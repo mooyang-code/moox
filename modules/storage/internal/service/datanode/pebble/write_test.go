@@ -86,7 +86,7 @@ func TestUpsertFieldsThenMarkerOrdering(t *testing.T) {
 		DatasetId: "factor_result", Frequency: "1m", PeriodTime: 1,
 		Status: "complete", CauseEventId: "trigger-1", CompletedAt: time.Now().UnixMilli(),
 	}
-	message, _, err := BuildProducerPeriodCompletedMessage("space", marker)
+	message, _, err := BuildProducerPeriodCompletedMessage("space", "", marker)
 	if err != nil {
 		t.Fatal(err)
 	}

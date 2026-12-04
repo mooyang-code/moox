@@ -10,6 +10,7 @@ import (
 
 	"github.com/mooyang-code/moox/modules/collector/internal/cloud"
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -375,16 +376,19 @@ func (m *PlanManager) Run(ctx context.Context) {
 	}
 }
 
+// sync 是一轮：求运行中的空间并启停各空间的对账协程。这一轮的调用与日志用本轮的追踪号，
+// 对账协程仍从长期上下文派生（它们每一轮各设一个号）。
 func (m *PlanManager) sync(ctx context.Context) {
-	spaces, err := m.Spaces(ctx)
+	roundCtx := tracecontext.Start(ctx, "")
+	spaces, err := m.Spaces(roundCtx)
 	if err != nil {
-		log.WarnContextf(ctx, "collector fetch plan space list failed: %v", err)
+		log.WarnContextf(roundCtx, "collector fetch plan space list failed: %v", err)
 		return
 	}
 	var configured []string
 	if m.Configured != nil {
-		if configured, err = m.Configured(ctx); err != nil {
-			log.WarnContextf(ctx, "collector fetch plan managed spaces failed: %v", err)
+		if configured, err = m.Configured(roundCtx); err != nil {
+			log.WarnContextf(roundCtx, "collector fetch plan managed spaces failed: %v", err)
 			return
 		}
 	}
@@ -427,7 +431,7 @@ func (m *PlanManager) sync(ctx context.Context) {
 		}
 		reconciler, err := m.Factory(space)
 		if err != nil {
-			log.WarnContextf(ctx, "collector fetch plan reconciler for space %s is unavailable: %v", space, err)
+			log.WarnContextf(roundCtx, "collector fetch plan reconciler for space %s is unavailable: %v", space, err)
 			return
 		}
 		workerCtx, cancel := context.WithCancel(ctx)
@@ -477,16 +481,17 @@ func (m *PlanManager) runSpace(ctx context.Context, space string, reconciler *Pl
 			}
 		case <-timer.C:
 		}
-		tickCtx, cancel := context.WithTimeout(ctx, m.timeout())
+		roundCtx := tracecontext.Start(ctx, "")
+		tickCtx, cancel := context.WithTimeout(roundCtx, m.timeout())
 		if stopping {
 			done, err := reconciler.DisableAll(tickCtx)
 			cancel()
 			if err != nil {
-				log.WarnContextf(ctx, "collector fetch plan disabling space=%s failed: %v", space, err)
+				log.WarnContextf(roundCtx, "collector fetch plan disabling space=%s failed: %v", space, err)
 				continue
 			}
 			if done {
-				log.InfoContextf(ctx, "collector fetch plan space stopped space=%s", space)
+				log.InfoContextf(roundCtx, "collector fetch plan space stopped space=%s", space)
 				worker.disabled = true
 				return
 			}
@@ -496,18 +501,18 @@ func (m *PlanManager) runSpace(ctx context.Context, space string, reconciler *Pl
 			done, err := reconciler.EnableAll(tickCtx)
 			if errors.Is(err, errCodeUpgradePending) {
 				// 函数代码还没升级完：对账会把新环境和定时器启用推下去，旧代码读不了新环境，本轮整体跳过。
-				log.WarnContextf(ctx, "collector fetch plan waiting for function code upgrade space=%s: %v", space, err)
+				log.WarnContextf(roundCtx, "collector fetch plan waiting for function code upgrade space=%s: %v", space, err)
 				cancel()
 				continue
 			}
 			if err != nil {
-				log.WarnContextf(ctx, "collector fetch plan enabling timers space=%s failed: %v", space, err)
+				log.WarnContextf(roundCtx, "collector fetch plan enabling timers space=%s failed: %v", space, err)
 			} else if done {
 				enabling = false
 			}
 		}
 		if err := reconciler.Reconcile(tickCtx); err != nil {
-			log.WarnContextf(ctx, "collector fetch plan reconciliation failed space=%s: %v", space, err)
+			log.WarnContextf(roundCtx, "collector fetch plan reconciliation failed space=%s: %v", space, err)
 		}
 		cancel()
 	}
