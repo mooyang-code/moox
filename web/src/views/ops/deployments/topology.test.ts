@@ -131,6 +131,25 @@ describe("service topology", () => {
     expect(edges.some(item => item.from === item.to)).toBe(false);
   });
 
+  it("files every component's log shipping to the log center under monitoring, not business calls", () => {
+    const { edges } = build();
+    const logCenter = key("control", "logcenter");
+    const into = edges.filter(item => item.to === logCenter);
+    // 上报方遍布各台主机（含各主机的网关），都是监控巡检
+    expect(edge(edges, key("storage", "storage-primary"), logCenter)).toMatchObject({ category: "monitor", route: "cross" });
+    expect(edge(edges, key("overseas", "host-gateway"), logCenter)).toMatchObject({ category: "monitor", route: "cross" });
+    expect(edge(edges, key("control", "collector"), logCenter)).toMatchObject({ category: "monitor", route: "local" });
+    expect(into.filter(item => item.category === "business")).toEqual([]);
+    // 管理台与命令行的检索仍是运维管控
+    expect(edges.find(item => item.from === "ext:console" && item.to === logCenter)).toMatchObject({
+      category: "ops",
+      services: ["trpc.moox.logcenter.LogCenter"]
+    });
+    expect(edges.find(item => item.from === "ext:moox-cli" && item.to === logCenter)?.category).toBe("ops");
+    // 别的服务仍按调用方判定
+    expect(edge(edges, key("control", "collector"), key("storage", "storage-primary"))?.category).toBe("business");
+  });
+
   it("links external identities and console callers as external sources", () => {
     const topology = build();
     const ids = topology.nodes.filter(node => node.kind === "external").map(node => node.id);

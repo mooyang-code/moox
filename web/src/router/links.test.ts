@@ -13,6 +13,7 @@ import {
   opsDeploymentsPath,
   opsHostsPath,
   opsLogsPath,
+  opsLogTracePath,
   opsMonitorPath,
   settingsSecretsPath,
   settingsSpacesPath,
@@ -56,6 +57,10 @@ describe("跨模块跳转链接", () => {
       "/ops/deployments?tab=services&host_id=h1&component_id=c1"
     );
     expect(opsLogsPath("activity")).toBe("/ops/logs?tab=activity");
+    expect(opsLogsPath("search")).toBe("/ops/logs?tab=search");
+    expect(hashHref(opsLogTracePath("a1b2|c 3", 1764842400000.5))).toBe(
+      "#/ops/logs?tab=search&trace=a1b2%7Cc+3&at=1764842400000"
+    );
     expect(settingsSpacesPath()).toBe("/settings/spaces");
     expect(settingsSecretsPath()).toBe("/settings/secrets");
   });
