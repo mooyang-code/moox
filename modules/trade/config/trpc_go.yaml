@@ -5,6 +5,7 @@ global: #全局配置
 server:
   filter:
     - recovery
+    - tracectx
     - validation
     - spacectx
     - prometheus

@@ -84,3 +84,27 @@ func TestCheckRejectsEmptyRoot(t *testing.T) {
 		t.Fatal("没有任何配置时应报错，避免路径写错导致检查形同虚设")
 	}
 }
+
+// server.filter 非空的配置都要列上 tracectx：块写法与 [a, b] 写法都按 tRPC 加载后的结果判断，没有过滤器列表的不查。
+func TestCheckRequiresTraceFilter(t *testing.T) {
+	root := t.TempDir()
+	service := `  service:
+    - name: trpc.test.Service
+      ip: 127.0.0.1
+      port: 1
+      transport: go-net
+`
+	writeConfig(t, root, "listed", "server:\n  filter: [recovery, tracectx]\n"+service)
+	writeConfig(t, root, "block", "server:\n  filter:\n    - recovery\n    - validation\n"+service)
+	writeConfig(t, root, "inline", "server:\n  filter: [recovery]\n"+service)
+	writeConfig(t, root, "none", "server:\n"+service)
+
+	findings, err := check(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(findings, "\n")
+	if len(findings) != 2 || !strings.Contains(got, "block") || !strings.Contains(got, "inline") || !strings.Contains(got, "tracectx") {
+		t.Fatalf("应只报告 block 与 inline 缺少 tracectx，实际：\n%s", got)
+	}
+}
