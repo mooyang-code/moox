@@ -344,11 +344,28 @@ func (w *AttentionWorker) turnoverHigh(ctx context.Context, logical store.Logica
 	if err != nil {
 		return false, err
 	}
-	required, err := requiredTurnover(targets, since)
+	targetSince := since
+	if start, ok := carriedOverStart(targets, since); ok {
+		targetSince = start
+		if targets, err = w.Store.ListAcceptedTargetHistorySince(ctx, logical.SpaceID, logical.LogicalAccountID, targetSince); err != nil {
+			return false, err
+		}
+	}
+	required, err := requiredTurnover(targets, targetSince)
 	if err != nil {
 		return false, err
 	}
 	return actual > required*turnoverRatioLimit+equity*turnoverSlackRatio, nil
+}
+
+// carriedOverStart 判断窗口前最后一个目标的有效期是否跨进了窗口：A 股、港股收盘后的目标留到次日开盘才执行，
+// 开盘时的成交对应的是这个目标带来的变化，只拿它当基准时所需成交额为 0，每个交易日开盘都误报（2026-12-03、12-04 的 09:31）。
+// 跨进时返回把比较起点前移到它之前的时刻，让它相对前一个目标的变化也计入。
+func carriedOverStart(targets []store.TargetHistoryRecord, since int64) (int64, bool) {
+	if len(targets) == 0 || targets[0].RecordedAt > since || targets[0].ValidUntil <= since {
+		return 0, false
+	}
+	return targets[0].RecordedAt - 1, true
 }
 
 // requiredTurnover 累加相邻目标之间的数量变化额。保持（Hold）的标的沿用上一个已知数量。
