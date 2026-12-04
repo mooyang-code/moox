@@ -86,6 +86,10 @@ func evaluateRank(rule *dsl.CompiledRule, frame Frame, sets ruleSets, previous R
 	}
 	result := ruleResult{weights: map[string]quant.Decimal{}}
 	explain := newExplanation(rule.Rule.ID, tolerance)
+	// 超过 max_age_bars 的持有标的不再入选；还留在延续批次里的，配权时明细改记为延续持有（原因保留 aged_out_max）。
+	for _, id := range sortedSet(sets.retired) {
+		explain.items[id] = sets.retiredItem(rule.Rule.ID, id)
+	}
 	// 止损先于选币（设计 4.3）：本期触发与冷却中的标的不能入选；holding 规则在 evaluateHolding 里按批次成员判断。
 	stops := newStopTracker(rule, frame, previous)
 	entries := make(map[string]StopEntry)
@@ -433,8 +437,12 @@ func evaluateHolding(rule *dsl.CompiledRule, frame Frame, sets ruleSets, previou
 	for _, id := range sets.available {
 		availableSet[id] = struct{}{}
 	}
-	// 冻结成员的基准权重继续留在延续批次里。
+	// 冻结成员的基准权重继续留在延续批次里。超过 max_age_bars 的成员也留到该批次重建：年龄只在建仓时判断（它们不在 ordered 里，
+	// 重建的批次不会再选中）。
 	for id := range sets.frozen {
+		availableSet[id] = struct{}{}
+	}
+	for id := range sets.retired {
 		availableSet[id] = struct{}{}
 	}
 	previousByOffset := make(map[int]HoldingBatch, len(previous.Batches))
