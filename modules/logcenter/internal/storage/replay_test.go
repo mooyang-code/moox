@@ -974,7 +974,8 @@ func replayC(t *testing.T, env replayEnv, root string, w io.Writer) {
 		for _, p := range s.Stats().Partitions {
 			hs.peak = max(hs.peak, p.Parts)
 		}
-		if (ts+1000-dayStart)%3600_000 == 0 {
+		// 跨进第二天的那次每小时检查留到循环之后显式做：在这里做会把当天整体合成掉，“零点合成之前”的扫描就量不到多 part 的形态
+		if (ts+1000-dayStart)%3600_000 == 0 && ts+1000 < dayStart+dayMillis {
 			if err := s.Maintain(); err != nil {
 				t.Fatal(err)
 			}
@@ -1008,6 +1009,7 @@ func replayC(t *testing.T, env replayEnv, root string, w io.Writer) {
 	if err := s.WaitMerges(); err != nil {
 		t.Fatal(err)
 	}
+	midnightDur := time.Since(midnight)
 	ss := s.Stats()
 	runBenchScans(t, w, s, dayStart, scans, "零点合成之后（1 个 part）的单日扫描：")
 
@@ -1119,7 +1121,7 @@ func replayC(t *testing.T, env replayEnv, root string, w io.Writer) {
 	fmt.Fprintf(w, "| 零点前分区 part 数 → 合成后 | %d → %d | 合成后 1 个 |\n", dayParts, ss.Partitions[0].Parts)
 	fmt.Fprintf(w, "| 合成后 part 总字节、压缩比（去掉 service_name 的口径） | %.2f MB，%.2f 倍 | ≥ 5 倍 |\n", mb(ss.Size), float64(st.noSvcBytes)/float64(ss.Size))
 	fmt.Fprintf(w, "| 进程 RSS 峰值（全程） | %.1f MiB | — |\n\n", mib(rssPeak()))
-	fmt.Fprintf(w, "回放用时 %s（%d 条记录），零点合成用时 %s。\n\n", replayElapsed.Round(time.Second), st.records, time.Since(midnight).Round(time.Millisecond))
+	fmt.Fprintf(w, "回放用时 %s（%d 条记录），零点合成用时 %s。\n\n", replayElapsed.Round(time.Second), st.records, midnightDur.Round(time.Millisecond))
 }
 
 func mb(n int64) float64  { return float64(n) / 1e6 }
