@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -212,6 +213,40 @@ func TestRenderedFactorEngineConfigSetsEveryPath(t *testing.T) {
 			require.NotNil(t, node, "engine.yaml 没有渲染 %s", key)
 		}
 		require.True(t, strings.HasPrefix(node.Value, prefix), "%s = %q，应在 %s 下", key, node.Value, prefix)
+	}
+}
+
+// 每个组件（含主机网关、主机采集器、外部程序与 logcenter）的环境文件都带上 logship 建网关客户端要的变量（日志中心设计 5.4）。
+// 调用方名取 MOOX_SERVICE_NAME、签名主机取 MOOX_NODE_ID：任一与组件 ID、主机不符，这个组件的日志都发不出去
+// （不在调用方名单里被丢、验签被拒一直重发，或建不成客户端），而且每分钟只有一行标准错误，所以逐个核对。
+func TestRenderWritesLogshipEnvironmentForEveryComponent(t *testing.T) {
+	cfg := exampleConfig(t, "")
+	catalog, err := servicecatalog.LoadEmbedded()
+	require.NoError(t, err)
+	seen := map[string]bool{}
+	for _, host := range cfg.Hosts() {
+		output, components := renderHost(t, cfg, host.Name)
+		for _, id := range components {
+			seen[id] = true
+			raw, ok := output.Files[path.Join("secrets", "env", id+".env")]
+			require.True(t, ok, "%s@%s 没有环境文件", id, host.Name)
+			values := map[string]string{}
+			for _, line := range strings.Split(strings.TrimSpace(string(raw.Data)), "\n") {
+				key, value, ok := strings.Cut(line, "=")
+				require.True(t, ok, line)
+				unquoted, err := strconv.Unquote(value)
+				require.NoError(t, err, line)
+				values[key] = unquoted
+			}
+			require.Equal(t, id, values["MOOX_SERVICE_NAME"], "%s@%s", id, host.Name)
+			require.Equal(t, host.Name, values["MOOX_NODE_ID"], "%s@%s", id, host.Name)
+			require.Equal(t, "/data/moox/secrets/host.key", values["MOOX_HOST_KEY_FILE"], "%s@%s", id, host.Name)
+			require.Equal(t, "/data/moox/secrets/moox-ca.crt", values["MOOX_CA_FILE"], "%s@%s", id, host.Name)
+			require.Equal(t, "127.0.0.1:11002", values["MOOX_GATEWAY_LOCAL_ADDRESS"], "%s@%s", id, host.Name)
+		}
+	}
+	for _, component := range catalog.Components {
+		require.True(t, seen[component.ID], "示例配置没有覆盖组件 %s", component.ID)
 	}
 }
 
