@@ -20,6 +20,7 @@ import (
 	"github.com/mooyang-code/moox/packages/healthz"
 	"github.com/mooyang-code/moox/packages/report"
 	"github.com/mooyang-code/moox/packages/report/logsink"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	trpc "trpc.group/trpc-go/trpc-go"
@@ -72,7 +73,7 @@ func Open(cfg Config) (*App, error) {
 		return nil, fmt.Errorf("打开日志存储 %s 失败：%w", cfg.DataDir, err)
 	}
 	a := &App{Store: store, stop: make(chan struct{})}
-	a.maintain()
+	a.maintain(tracecontext.Start(context.Background(), ""))
 	a.Ingester = ingest.New(ingest.Options{
 		Write:         store.Write,
 		Rejecting:     a.rejecting.Load,
@@ -90,9 +91,10 @@ func Open(cfg Config) (*App, error) {
 }
 
 // maintain 做一次每小时检查，并记下此后是否拒收（拒收状态只在检查时变化）。检查不在写入路径上，出错可以写日志。
-func (a *App) maintain() {
+// 每次检查是一轮，ctx 带这一轮的追踪号。
+func (a *App) maintain(ctx context.Context) {
 	if err := a.Store.Maintain(); err != nil {
-		log.Warnf("日志存储每小时检查出错（下一次检查时重试）：%v", err)
+		log.WarnContextf(ctx, "日志存储每小时检查出错（下一次检查时重试）：%v", err)
 	}
 	a.rejecting.Store(a.Store.Stats().Rejecting)
 }
@@ -104,7 +106,7 @@ func (a *App) maintainLoop() {
 	for {
 		select {
 		case <-ticker.C:
-			a.maintain()
+			a.maintain(tracecontext.Start(context.Background(), ""))
 		case <-a.stop:
 			return
 		}
