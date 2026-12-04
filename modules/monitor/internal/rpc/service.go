@@ -34,7 +34,6 @@ type Options struct {
 type Service struct {
 	alerts              *store.AlertRepository
 	notifications       *store.NotificationRepository
-	logs                *store.LogRecordRepository
 	startedAt           time.Time
 	hostStore           *hostmetrics.Store
 	healthView          *healthview.Builder
@@ -51,7 +50,6 @@ func New(repos *store.Repositories, opts Options) *Service {
 	return &Service{
 		alerts:              repos.Alerts,
 		notifications:       repos.Notifications,
-		logs:                repos.Logs,
 		startedAt:           opts.StartedAt,
 		hostStore:           opts.HostStore,
 		healthView:          opts.HealthView,

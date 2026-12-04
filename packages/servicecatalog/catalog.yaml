@@ -250,8 +250,6 @@ components:
             read_only: true
           - name: QueryPipelineArrivalHistory
             read_only: true
-          - name: QueryLogRecords
-            read_only: true
           - name: SyncHostAgent
             # 带着主机快照写入 Monitor 并拉回告警渠道；按上报 ID 去重，重发安全。
             idempotent: true

@@ -58,9 +58,6 @@ func TestMonitorTRPCJSONRoundTrip(t *testing.T) {
 		Series: []*ArrivalHistorySeries{{Stage: "storage", Points: []*ArrivalHistoryPoint{{CloseAt: at + 2}}}},
 	}, new(QueryPipelineArrivalHistoryRsp), map[string]int64{"start_at": at, "end_at": at + 1, "series.0.points.0.close_at": at + 2}, map[string]string{"day": "2023-11-14"})
 	assertTRPCJSONRoundTrip(t, &GetAlertMuteRsp{State: &AlertMuteState{Muted: true, Since: at, ExpiresAt: at + 1}}, new(GetAlertMuteRsp), map[string]int64{"state.since": at, "state.expires_at": at + 1}, nil)
-	assertTRPCJSONRoundTrip(t, &QueryLogRecordsReq{StartAt: at, EndAt: at + 1}, new(QueryLogRecordsReq), map[string]int64{"start_at": at, "end_at": at + 1}, nil)
-	assertTRPCJSONRoundTrip(t, &QueryLogRecordsRsp{Records: []*LogRecord{{Id: 1, LoggedAt: at}}, Buckets: []*LogBucket{{StartAt: at + 1}}},
-		new(QueryLogRecordsRsp), map[string]int64{"records.0.logged_at": at, "buckets.0.start_at": at + 1}, nil)
 }
 
 // assertTRPCJSONRoundTrip 用服务端实际使用的 JSON 序列化（trpc-go 注册的 SerializationTypeJSON，即 protojson）编码再解码：
