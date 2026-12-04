@@ -18,8 +18,11 @@ type Cond struct {
 type ScanRequest struct {
 	Start, End int64    // 时间范围 [Start, End)，Unix 毫秒
 	Streams    []string // 只看这些流；为空表示全部
-	Conds      []Cond   // 块级跳过条件，全部满足才读这一块
-	Columns    []string // 回调里要读的列（_time 总会读；_stream 不用列出）
+	// StreamMatch 不为空时只看它返回真的流（与 Streams 同时生效）；按组件、主机过滤时用，调用方不必先列出全部流名。
+	StreamMatch func(stream string) bool
+	Conds       []Cond   // 块级跳过条件，全部满足才读这一块
+	Columns     []string // 回调里要读的列（_time 总会读；_stream 不用列出）
+	AllColumns  bool     // 读块里的全部列（含 _seq），用于输出整行；回调里用 BlockRows.Columns 列出列名
 }
 
 // ScanStats 是一次扫描读了多少、跳过多少。
@@ -39,7 +42,11 @@ type BlockRows struct {
 	Times  []int64
 	seqs   []uint64
 	cols   map[string]*column
+	names  []string // 解码了的文本列名，按名字排序
 }
+
+// Columns 返回解码了的文本列名（不含 _time、_seq），按名字排序。值为空的行在 Value 里返回空字符串。
+func (b *BlockRows) Columns() []string { return b.names }
 
 // Len 返回块的行数。
 func (b *BlockRows) Len() int { return len(b.Times) }
@@ -80,7 +87,8 @@ func (s *Storage) Scan(ctx context.Context, req ScanRequest, fn func(b *BlockRow
 		for bi := range pt.blocks {
 			bh := &pt.blocks[bi]
 			st.Blocks++
-			if (len(streams) > 0 && !streams[bh.stream]) || bh.maxTime < req.Start || bh.minTime >= req.End {
+			if (len(streams) > 0 && !streams[bh.stream]) || (req.StreamMatch != nil && !req.StreamMatch(bh.stream)) ||
+				bh.maxTime < req.Start || bh.minTime >= req.End {
 				st.SkippedByRange++
 				continue
 			}
@@ -95,7 +103,7 @@ func (s *Storage) Scan(ctx context.Context, req ScanRequest, fn func(b *BlockRow
 			if err := ctx.Err(); err != nil {
 				return st, err
 			}
-			b, err := readBlockRows(pt, bh, req.Columns, &st)
+			b, err := readBlockRows(pt, bh, req, &st)
 			if err != nil {
 				return st, err
 			}
@@ -181,18 +189,29 @@ func valueHasTokens(v string, tokens []string) bool {
 	return true
 }
 
-func readBlockRows(pt *part, bh *blockHeader, columns []string, st *ScanStats) (*BlockRows, error) {
+func readBlockRows(pt *part, bh *blockHeader, req ScanRequest, st *ScanStats) (*BlockRows, error) {
 	times, err := pt.readTimes(bh)
 	if err != nil {
 		return nil, err
 	}
 	st.ColumnsRead++
 	b := &BlockRows{Stream: bh.stream, Times: times, cols: map[string]*column{}}
+	columns := req.Columns
+	if req.AllColumns {
+		columns = make([]string, 0, len(bh.cols)+1)
+		columns = append(columns, ColSeq)
+		for i := range bh.cols {
+			columns = append(columns, bh.cols[i].name)
+		}
+	}
 	for _, name := range columns {
 		switch name {
 		case ColTime, ColStreamName:
 			continue
 		case ColSeq:
+			if b.seqs != nil {
+				continue
+			}
 			if b.seqs, err = pt.readSeqs(bh); err != nil {
 				return nil, err
 			}
@@ -209,6 +228,8 @@ func readBlockRows(pt *part, bh *blockHeader, columns []string, st *ScanStats) (
 		}
 		st.ColumnsRead++
 		b.cols[name] = c
+		b.names = append(b.names, name)
 	}
+	slices.Sort(b.names)
 	return b, nil
 }
