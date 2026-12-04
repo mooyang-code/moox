@@ -481,7 +481,7 @@ python3 "$SKILL_ROOT/scripts/factor_py_check.py" run-python --factor-file "$W/zf
 ```
 
 截面因子用 `--type cross_section`（旧契约：一次拿到全部标的，多一列 `subject_id`）。
-`eval` 共用表达式编译器与执行器，但不模拟生产的本地填充、任务生命周期、连续水位和截面全集门禁。生产里严格截面因子（`allow_partial_universe: false`）遇到本期可用标的不全会整因子跳过；截面主验收要求每个时刻全部标的齐全。
+`eval` 共用表达式编译器与执行器，但不模拟生产的本地填充、任务生命周期、连续水位和截面标的齐全检查。生产里严格截面因子（`allow_partial_universe: false`）遇到本期可用标的不全会整因子跳过；截面主验收要求每个时刻全部标的齐全。
 
 ### 7.6 比较
 

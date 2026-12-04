@@ -7225,7 +7225,7 @@ type StreamHeartbeatRsp struct {
 	PlanId int64 `protobuf:"varint,2,opt,name=plan_id,json=planId,proto3" json:"plan_id,omitempty"`
 	// Unix 毫秒。
 	ServerTime int64 `protobuf:"varint,4,opt,name=server_time,json=serverTime,proto3" json:"server_time,omitempty"`
-	// commit_reserve_ms 是周期闸门当前的提交预留：配置变化不改计划版本，随心跳下发，已有闸门从下一个周期起使用。
+	// commit_reserve_ms 是推送采集按周期提交 K 线时当前的提交预留：配置变化不改计划版本，随心跳下发，已在运行的数据集从下一个周期起使用。
 	CommitReserveMs int32 `protobuf:"varint,5,opt,name=commit_reserve_ms,json=commitReserveMs,proto3" json:"commit_reserve_ms,omitempty"`
 }
 
@@ -7425,7 +7425,7 @@ type PullStreamPlanRsp struct {
 	RetInfo *commonpb.RetInfo `protobuf:"bytes,1,opt,name=ret_info,json=retInfo,proto3" json:"ret_info,omitempty"`
 	PlanId  int64             `protobuf:"varint,2,opt,name=plan_id,json=planId,proto3" json:"plan_id,omitempty"`
 	Items   []*StreamPlanItem `protobuf:"bytes,4,rep,name=items,proto3" json:"items,omitempty"`
-	// commit_reserve_ms 是周期闸门的提交预留：最晚开始提交 = 收盘 + 截止 − 预留。
+	// commit_reserve_ms 是推送采集按周期提交 K 线时的提交预留：最晚开始提交 = 收盘 + 截止 − 预留。
 	CommitReserveMs int32 `protobuf:"varint,5,opt,name=commit_reserve_ms,json=commitReserveMs,proto3" json:"commit_reserve_ms,omitempty"`
 }
 

@@ -146,7 +146,7 @@ type StreamConfig struct {
 	HeartbeatTimeoutSeconds int `yaml:"heartbeat_timeout_seconds"`
 	// LatenessS 是推送方式按频率的截止默认值（任务显式指定的以任务为准）。
 	LatenessS map[string]int `yaml:"lateness_s"`
-	// CommitReserveMS 是周期闸门的提交预留：最晚开始提交 = 收盘 + 截止 − 预留，要容得下同一截止的全部数据集串行提交完。
+	// CommitReserveMS 是推送采集按周期提交 K 线时的提交预留：最晚开始提交 = 收盘 + 截止 − 预留，要容得下同一截止的全部数据集串行提交完。
 	CommitReserveMS int `yaml:"commit_reserve_ms"`
 }
 

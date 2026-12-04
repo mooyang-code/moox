@@ -212,7 +212,7 @@ func libraryInputs(b *testing.B, sets int) []factorexpr.ProgramInput {
 	return inputs
 }
 
-// 因子动态调参执行计划阶段 2 的闸门：100 个集合 × 11 个因子全用默认参数，运行时去重后的实时一期耗时
+// 因子动态调参执行计划阶段 2 的验收标准：100 个集合 × 11 个因子全用默认参数，运行时去重后的实时一期耗时
 // 不超过单集合（BenchmarkLive11）的 1.5 倍；每个集合参数各不相同时作为对照。
 func BenchmarkLive100SetsDefaults(b *testing.B) {
 	program, err := factorexpr.NewProgram(libraryInputs(b, 100))

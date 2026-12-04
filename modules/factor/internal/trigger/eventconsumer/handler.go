@@ -24,8 +24,8 @@ type HandlerConfig struct {
 	ReadColumnTimeout time.Duration
 	// Continuity 是必填的连续水位推进器。
 	Continuity *Continuity
-	// Begin 是登记式写门禁：先登记在途、再检查门禁，允许时返回的函数在写操作结束后注销。
-	// live 为真表示实时事件（只看实时门禁），否则表示追赶推进（实时门禁或追赶门禁放行都可以）。未设置时一律放行。
+	// Begin 在写结果前先登记在途、再检查是否允许写，允许时返回的函数在写操作结束后注销。
+	// live 为真表示实时事件（只看是否允许实时计算），否则表示追赶推进（允许实时计算或允许追赶写入都可以）。未设置时一律允许。
 	Begin func(ctx context.Context, taskID string, live bool) (func(), bool)
 	// NoteWhenClosed 非空且返回 true 时，不计算的实时事件仍记下追赶目标（模块在运行、只是任务还没就绪，例如窗口载入中）：
 	// 就绪后追赶循环直接补算，不必等下一条实时事件。模块暂停时返回 false，目标由恢复追赶显式建立。
@@ -49,7 +49,7 @@ type Handler struct {
 	params         trigger.ParamSelector
 }
 
-// enter 在写结果之前登记并检查门禁；未设置 begin 时直接放行。
+// enter 在写结果之前登记并检查是否允许写；未设置 begin 时一律允许。
 func (h *Handler) enter(ctx context.Context, taskID string, live bool) (func(), bool) {
 	if h.begin == nil {
 		return func() {}, true
@@ -63,7 +63,7 @@ func (h *Handler) Advance(ctx context.Context, taskID string) error {
 		return nil
 	}
 	_, err := h.runners.Do(ctx, taskID, func(runnerCtx context.Context) (pipeline.Outcome, error) {
-		// 排队期间可能已经暂停：真正执行前登记并检查门禁。
+		// 排队期间可能已经暂停：真正执行前登记并检查是否允许写。
 		release, ok := h.enter(runnerCtx, taskID, false)
 		if !ok {
 			return pipeline.Outcome{}, nil

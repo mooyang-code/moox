@@ -18,7 +18,7 @@ type PeriodicWorker struct {
 	Task func(ctx context.Context) error
 	// Interval 是定时运行间隔，默认 1 小时。
 	Interval time.Duration
-	// Gate 非空时是生命周期门禁：返回 false（系统或手动暂停、恢复追赶）时不运行。
+	// Gate 非空时每次运行前先调用它判断是否暂停：返回 false（系统或手动暂停、恢复追赶）时不运行。
 	Gate func() bool
 	// RunTimeout 是一次运行的最长时间，默认 5 分钟。
 	RunTimeout time.Duration

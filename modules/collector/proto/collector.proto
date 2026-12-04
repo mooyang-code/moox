@@ -875,7 +875,7 @@ message StreamHeartbeatRsp {
   int64 plan_id = 2;
   // Unix 毫秒。
   int64 server_time = 4;
-  // commit_reserve_ms 是周期闸门当前的提交预留：配置变化不改计划版本，随心跳下发，已有闸门从下一个周期起使用。
+  // commit_reserve_ms 是推送采集按周期提交 K 线时当前的提交预留：配置变化不改计划版本，随心跳下发，已在运行的数据集从下一个周期起使用。
   int32 commit_reserve_ms = 5;
 }
 
@@ -897,7 +897,7 @@ message PullStreamPlanRsp {
   common.RetInfo ret_info = 1;
   int64 plan_id = 2;
   repeated StreamPlanItem items = 4;
-  // commit_reserve_ms 是周期闸门的提交预留：最晚开始提交 = 收盘 + 截止 − 预留。
+  // commit_reserve_ms 是推送采集按周期提交 K 线时的提交预留：最晚开始提交 = 收盘 + 截止 − 预留。
   int32 commit_reserve_ms = 5;
 }
 

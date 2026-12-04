@@ -30,7 +30,7 @@ func shadowFlagOf(t *testing.T, result store.Result) bool {
 	return payload.(*eventpb.LogicalAccountTargetWeightRequested).GetShadow()
 }
 
-// 门禁关闭：不求值、不留记录、不读输入；门禁放行：求值，已确认实盘的实例发正式目标。
+// ModeOff：不求值、不留记录、不读输入；ModeLive：求值，已确认实盘的实例发正式目标。
 func TestHandleGateModes(t *testing.T) {
 	account := "acct-1"
 	h := newHarness(t, rankDSL, &account)
@@ -44,7 +44,7 @@ func TestHandleGateModes(t *testing.T) {
 	expectAck(t, h.deliver(1))
 	h.noResultAt(1)
 	if h.loader.calls != 0 {
-		t.Fatalf("门禁关闭时不应读取输入：%d", h.loader.calls)
+		t.Fatalf("ModeOff 时不应读取输入：%d", h.loader.calls)
 	}
 
 	mode = ModeLive

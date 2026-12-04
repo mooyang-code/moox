@@ -21,7 +21,7 @@ const (
 	KlineOriginBackfill  = "backfill"
 )
 
-// KlineBatch 是与采集方式无关的 K 线批次：推送（周期闸门）、SCF 拉取、本地拉取、补采都只产出它，经 KlineCommitter 写 Storage。
+// KlineBatch 是与采集方式无关的 K 线批次：推送（按周期收齐后提交）、SCF 拉取、本地拉取、补采都只产出它，经 KlineCommitter 写 Storage。
 // 周期提交时 Dataset 只带该周期生效的那一份（期望标的、序号、hash）。
 type KlineBatch struct {
 	SpaceID string
@@ -127,7 +127,7 @@ func (c *KlineCommitter) periodRows(batch KlineBatch) (Request, []*storagepb.Row
 		if rowErr != nil {
 			return req, nil, result, fmt.Errorf("subject %s: %w", subject, rowErr)
 		}
-		// 推送路径只有资金费率一种附加字段，由周期闸门在提交前填好；缺了不能写出缺列的行。
+		// 推送路径只有资金费率一种附加字段，由 collector-stream 按周期提交前填好；缺了不能写出缺列的行。
 		if _, ok := bar.Extra[domain.FieldFundingRate]; !ok && domain.HasOutputField(dataset.OutputFields, domain.FieldFundingRate) {
 			return req, nil, result, fmt.Errorf("标的 %s 缺资金费率，不能提交", subject)
 		}

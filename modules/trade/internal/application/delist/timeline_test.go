@@ -257,7 +257,7 @@ func TestTimelinePlansOnlyTheLatestDueRound(t *testing.T) {
 	f := newTimelineFixture(t)
 	f.hold("logical-paper")
 	id := f.intake("evt-1", store.DelistScopeAll, delistAt, f.now).DelistID
-	// [T−24h, T−2h) 期间被门禁挡住（没有推进），T−1h 恢复。
+	// [T−24h, T−2h) 期间定时推进被暂停挡住（没有运行），T−1h 恢复。
 	f.run(delistAt.Add(-time.Hour))
 	require.Equal(t, 2, f.record(id).PlannedRound)
 	rows := f.flattens(id)
@@ -378,7 +378,7 @@ func TestDrillEndsByRemovingItsPaperOnlyBlock(t *testing.T) {
 	require.Equal(t, store.DelistScopeAll, g.blocked()[0].Scope)
 }
 
-// 12：收到事件不受暂停影响（暂停只挡定时推进，由定时任务外壳的门禁实现）；13：乱序的旧事件在记录结束后才到，不新建记录、不写名单。
+// 12：收到事件不受暂停影响（暂停只挡定时推进，由定时任务外壳在运行前判断是否暂停）；13：乱序的旧事件在记录结束后才到，不新建记录、不写名单。
 func TestStaleEventAfterTheRecordEndedIsIgnored(t *testing.T) {
 	f := newTimelineFixture(t)
 	occurred := f.now

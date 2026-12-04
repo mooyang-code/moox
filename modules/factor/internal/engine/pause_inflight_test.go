@@ -75,7 +75,7 @@ func TestPausedModuleRejectsWritesAndLeases(t *testing.T) {
 	require.Zero(t, client.pulled, "暂停期间不领取补算")
 }
 
-// 模块暂停时补算作业立刻放弃并归还，不占着作业等门禁重开（放行后重新领取）；任务级的门禁等待仍然保留。
+// 模块暂停时补算作业立刻放弃并归还，不占着作业等恢复（放行后重新领取）；任务未就绪时的等待重试仍然保留。
 func TestRecalcJobIsAbandonedWhenTheModulePauses(t *testing.T) {
 	r, _ := newLifecycleRuntime(t)
 	startRunningModule(t, r)
@@ -90,13 +90,13 @@ func TestRecalcJobIsAbandonedWhenTheModulePauses(t *testing.T) {
 		gateWait: 5 * time.Second, gateRetry: time.Millisecond,
 		pullAllowed: r.pullAllowed, moduleOpen: r.moduleRunning, pulling: func() func() { return r.writes.enter("") }}
 
-	// 第一块跑完后暂停模块，再下一块被门禁挡住；作业不能等到“门禁重开”。
+	// 第一块跑完后暂停模块，下一块不允许写；作业不能一直等到模块恢复。
 	var chunks int
 	pauseDone := make(chan struct{})
 	loop.executor = recalcexec.NewExecutor(&hookRunner{inner: runner, after: func() {
 		chunks++
 		if chunks == 1 {
-			// 暂停命令要等这一块的在途登记结束才返回，所以放在后台，只等它先把门禁关上。
+			// 暂停命令要等这一块的在途登记结束才返回，所以放在后台，只等它先切到暂停。
 			go func() {
 				defer close(pauseDone)
 				_, _ = r.life.Execute(ctx, lifecycle.Request{Command: lifecycle.CmdPause})
@@ -111,8 +111,8 @@ func TestRecalcJobIsAbandonedWhenTheModulePauses(t *testing.T) {
 	started := time.Now()
 	found, err := loop.RunOnce(ctx)
 	require.NoError(t, err)
-	require.False(t, found, "被门禁挡住按没有任务处理")
-	require.Less(t, time.Since(started), 2*time.Second, "不等待门禁重开")
+	require.False(t, found, "不允许写时按没有任务处理")
+	require.Less(t, time.Since(started), 2*time.Second, "不等待模块恢复")
 	require.Len(t, runner.plans, 1, "暂停之后没有再写任何分块")
 	require.NotContains(t, reportedStatuses(client), jobStatusFailed)
 	statuses := reportedStatuses(client)
@@ -120,7 +120,7 @@ func TestRecalcJobIsAbandonedWhenTheModulePauses(t *testing.T) {
 	<-pauseDone // 暂停命令还会写生命周期状态文件：等它结束，临时目录才能干净清理
 }
 
-// 暂停前领取的作业还在补历史（不在在途登记里）时模块暂停、收敛、恢复进入追赶：追赶门禁放行分块，
+// 暂停前领取的作业还在补历史（不在在途登记里）时模块暂停、收敛、恢复进入追赶：catchupGate 允许写分块，
 // 但恢复追赶期间不续跑补算作业，补历史结束后作业直接归还，一个分块都不写。
 func TestJobPulledBeforePauseDoesNotContinueDuringCatchup(t *testing.T) {
 	r, _ := newLifecycleRuntime(t)
@@ -156,7 +156,7 @@ func TestJobPulledBeforePauseDoesNotContinueDuringCatchup(t *testing.T) {
 	require.True(t, state.Quiesced(), "补历史不在在途登记里，暂停立即收敛")
 	_, err = r.life.Execute(ctx, lifecycle.Request{Command: lifecycle.CmdResume, ManualRelease: true})
 	require.NoError(t, err)
-	require.True(t, r.catchupGate("ftask_a"), "追赶门禁放行分块")
+	require.True(t, r.catchupGate("ftask_a"), "恢复追赶期间允许写分块")
 	require.False(t, r.pullAllowed())
 
 	started := time.Now()
@@ -164,7 +164,7 @@ func TestJobPulledBeforePauseDoesNotContinueDuringCatchup(t *testing.T) {
 	got := <-result
 	require.NoError(t, got.err)
 	require.False(t, got.found)
-	require.Less(t, time.Since(started), 2*time.Second, "不等门禁重开")
+	require.Less(t, time.Since(started), 2*time.Second, "不等模块回到运行")
 	require.Empty(t, runner.plans, "恢复追赶期间不续跑暂停前领取的作业")
 	require.Equal(t, []string{jobStatusQueued}, reportedStatuses(client), "作业被归还")
 }

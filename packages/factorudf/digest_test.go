@@ -14,7 +14,7 @@ import (
 var updateDigests = flag.Bool("update-digests", false, "重写 testdata/digests.json")
 
 // 示例模块的一致性测试输出摘要固定在 testdata/digests.json 里。摘要只取决于模块的行为，不取决于 wasm 的字节：
-// CI（amd64）与开发机（arm64）都与同一份预期值比较，跨架构的确定性因此成为回归门禁；
+// CI（amd64）与开发机（arm64）都与同一份预期值比较，跨架构的确定性因此纳入回归检查；
 // 重新构建示例（make udf-testdata）后行为不变，摘要也不变，行为变了才需要有意识地用 -update-digests 更新。
 func TestPinnedConformanceDigests(t *testing.T) {
 	path := filepath.Join("testdata", "digests.json")

@@ -106,7 +106,7 @@ func (c *Controller) pause(req Request) (State, error) {
 	return state, nil
 }
 
-// quiesce 在门禁关闭之后等在途操作结束，成功才写入收敛时间。
+// quiesce 在模块切到暂停（不再开始新的操作）之后等在途操作结束，成功才写入收敛时间。
 func (c *Controller) quiesce(ctx context.Context, state State) (State, error) {
 	if c.opts.Hooks.Quiesce != nil {
 		timeout := c.opts.QuiesceTimeout

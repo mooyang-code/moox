@@ -27,7 +27,7 @@ func TestPeriodicWorkerRunsAtStartAndOnWake(t *testing.T) {
 	require.ErrorIs(t, <-done, context.Canceled)
 }
 
-// 生命周期门禁关闭（系统或手动暂停、恢复追赶、重置）时不运行。
+// Gate 返回 false（系统或手动暂停、恢复追赶、重置）时不运行。
 func TestPeriodicWorkerHonoursTheLifecycleGate(t *testing.T) {
 	var runs atomic.Int32
 	var open atomic.Bool
@@ -41,7 +41,7 @@ func TestPeriodicWorkerHonoursTheLifecycleGate(t *testing.T) {
 	go func() { done <- worker.Run(ctx) }()
 	worker.Wake()
 	time.Sleep(50 * time.Millisecond)
-	require.Zero(t, runs.Load(), "门禁关闭时启动和唤醒都不运行")
+	require.Zero(t, runs.Load(), "Gate 返回 false 时启动和唤醒都不运行")
 	open.Store(true)
 	worker.Wake()
 	require.Eventually(t, func() bool { return runs.Load() == 1 }, 2*time.Second, 5*time.Millisecond)
