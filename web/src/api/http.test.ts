@@ -156,6 +156,8 @@ describe("追踪号", () => {
     const error = await call("trade", "SubmitOrder", {}).catch(cause => cause);
     expect(error).toBeInstanceOf(RequestError);
     expect(error.traceId).toBe("9f3c1a7e5b2d4c60");
+    // 浏览器时钟慢了 30 秒：链接里的时刻按服务端的现在
+    recordServerDate("Fri, 04 Dec 2026 08:00:30 GMT");
     reportError(error);
     expect(messageError).toHaveBeenCalledOnce();
     const config = messageError.mock.calls[0][0];
@@ -163,7 +165,7 @@ describe("追踪号", () => {
     const { text, link } = shown(config);
     expect(text).toBe("下单被拒（追踪号 ）");
     expect(link?.children).toBe("9f3c1a7e5b2d4c60");
-    expect(link?.props?.href).toBe(`#/ops/logs?tab=search&trace=9f3c1a7e5b2d4c60&at=${Date.parse("2026-12-04T08:00:00Z")}`);
+    expect(link?.props?.href).toBe(`#/ops/logs?tab=search&trace=9f3c1a7e5b2d4c60&at=${Date.parse("2026-12-04T08:00:30Z")}`);
   });
 
   it("HTTP 失败与框架错误也带号；没有收到响应（断网）时没有号，提示只是文字", async () => {

@@ -45,8 +45,9 @@ export interface LogRow {
   level?: string;
   component?: string;
   host?: string;
-  /** 上报进程的启动号与启动号内的序号（uint64，数字字符串）。 */
+  /** 上报进程的启动号（字符串）。 */
   boot?: string;
+  /** 启动号内的序号（uint64，数字字符串）。 */
   seq?: string;
   trace_id?: string;
   caller?: string;
