@@ -17,7 +17,7 @@ func (s *Service) extendViewSchemasRound(ctx context.Context) {
 	}
 	specs, err := listViewSpecs(ctx, metadata)
 	if err != nil {
-		log.Errorf("storage view 检查加列时读取数据集失败：%v", err)
+		log.ErrorContextf(ctx, "storage view 检查加列时读取数据集失败：%v", err)
 		return
 	}
 	for _, spec := range specs {
@@ -29,9 +29,9 @@ func (s *Service) extendViewSchemasRound(ctx context.Context) {
 		}
 		revision, err := s.extendViewSchema(ctx, spec)
 		if err != nil {
-			log.Errorf("storage view 加列失败 space=%s dataset=%s：%v", spec.SpaceID, spec.DatasetID, err)
+			log.ErrorContextf(ctx, "storage view 加列失败 space=%s dataset=%s：%v", spec.SpaceID, spec.DatasetID, err)
 		} else if revision > 0 {
-			log.Infof("storage view 加列完成 space=%s dataset=%s 修订号=%d", spec.SpaceID, spec.DatasetID, revision)
+			log.InfoContextf(ctx, "storage view 加列完成 space=%s dataset=%s 修订号=%d", spec.SpaceID, spec.DatasetID, revision)
 		}
 	}
 }
