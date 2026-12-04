@@ -20,6 +20,7 @@ MODULES=(
   modules/factor
   modules/hostagent
   modules/hostgateway
+  modules/logcenter
   modules/monitor
   modules/storage
   modules/strategy
