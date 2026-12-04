@@ -5,7 +5,7 @@ global:
 server:
   # 停止时等待已接纳的请求完成（毫秒），小于运行器的 2 分钟停止预算。
   max_close_wait_time: 100000
-  filter: [recovery]
+  filter: [recovery, tracectx]
   timeout: 120000
   service:
     - name: trpc.moox.egress.Proxy

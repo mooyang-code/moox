@@ -5,6 +5,7 @@ global: #全局配置
 server:
   filter:
     - recovery
+    - tracectx
     - validation
     - prometheus
   timeout: 5000
