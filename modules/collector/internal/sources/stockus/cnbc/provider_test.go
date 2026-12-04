@@ -276,6 +276,7 @@ func TestParseMinutesRejectsBadPayload(t *testing.T) {
 	for name, body := range map[string]string{
 		"不是 JSON":    `<html>`,
 		"没有 barData": `{"requestDetails":{}}`,
+		"其他错误":       `{"status":"ERROR","statusMessage":"Error in getting bars for symbol: AAPL and barType: ONE_MIN Internal error"}`,
 		"时刻不递增":      `{"barData":{"priceBars":[{"open":"1","high":"1","low":"1","close":"1","volume":1,"tradeTime":"20261123100100"},{"open":"1","high":"1","low":"1","close":"1","volume":1,"tradeTime":"20261123100000"}]}}`,
 		"价格不对":       `{"barData":{"priceBars":[{"open":"","high":"1","low":"1","close":"1","volume":1,"tradeTime":"20261123100000"}]}}`,
 	} {
@@ -284,6 +285,10 @@ func TestParseMinutesRejectsBadPayload(t *testing.T) {
 	}
 	minutes, err := parseMinutes([]byte(`{"barData":{"symbol":"AAPL"}}`), "AAPL")
 	require.NoError(t, err, "区间内没有成交时没有 priceBars")
+	require.Empty(t, minutes)
+	// 退市的代码 CNBC 不再认得：按区间内没有数据处理（2026-12-03 AES 的原文）。
+	minutes, err = parseMinutes([]byte(`{"requestDetails":{"symbol":"AES","startTime":"20261203093000","endTime":"20261203094000","adjusted":"UNADJUSTED"},"status":"ERROR","statusMessage":"Error in getting bars for symbol: AES and barType: ONE_MIN Security Master not found"}`), "AES")
+	require.NoError(t, err)
 	require.Empty(t, minutes)
 }
 
