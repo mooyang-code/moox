@@ -12,7 +12,6 @@ import (
 
 	"github.com/mooyang-code/moox/modules/collector/internal/streamapp"
 	collectorpb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
-	_ "github.com/mooyang-code/moox/packages/clsreporter/logcls"
 	"github.com/mooyang-code/moox/packages/healthz"
 	"github.com/mooyang-code/moox/packages/healthz/trpclog"
 	_ "github.com/mooyang-code/moox/packages/healthz/trpcrecovery"

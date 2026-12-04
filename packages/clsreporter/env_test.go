@@ -18,27 +18,22 @@ func TestConfigFromEnv(t *testing.T) {
 	require.ErrorContains(t, err, "MOOX_CLS_TOPIC_ID")
 }
 
-func TestConfigFromEnvWithPrefixReportsMatchingErrorPrefix(t *testing.T) {
+// 报错里点名的是缺少或写错的那个 MOOX_CLS_* 变量。
+func TestConfigFromEnvReportsInvalidVariables(t *testing.T) {
 	values := map[string]string{
-		"MOOX_LOG_CLS_ENABLED":    "true",
-		"MOOX_LOG_CLS_ENDPOINT":   "ap-guangzhou.cls.tencentyun.com",
-		"MOOX_LOG_CLS_SECRET_ID":  "id",
-		"MOOX_LOG_CLS_SECRET_KEY": "key",
+		"MOOX_CLS_ENABLED":    "true",
+		"MOOX_CLS_ENDPOINT":   "ap-guangzhou.cls.tencentyun.com",
+		"MOOX_CLS_TOPIC_ID":   "topic",
+		"MOOX_CLS_SECRET_ID":  "id",
+		"MOOX_CLS_SECRET_KEY": "key",
+		"MOOX_CLS_TIMEOUT_MS": "not-a-number",
 	}
-	_, _, err := ConfigFromEnvWithPrefix("MOOX_LOG_CLS_", func(key string) string { return values[key] })
-	require.ErrorContains(t, err, "MOOX_LOG_CLS_TOPIC_ID")
-	require.NotContains(t, err.Error(), "MOOX_CLS_")
+	_, _, err := ConfigFromEnv(func(key string) string { return values[key] })
+	require.ErrorContains(t, err, "MOOX_CLS_TIMEOUT_MS")
 
-	values["MOOX_LOG_CLS_TOPIC_ID"] = "topic"
-	values["MOOX_LOG_CLS_TIMEOUT_MS"] = "not-a-number"
-	_, _, err = ConfigFromEnvWithPrefix("MOOX_LOG_CLS_", func(key string) string { return values[key] })
-	require.ErrorContains(t, err, "MOOX_LOG_CLS_TIMEOUT_MS")
-	require.NotContains(t, err.Error(), "MOOX_CLS_")
-
-	values["MOOX_LOG_CLS_TIMEOUT_MS"] = "50"
-	_, _, err = ConfigFromEnvWithPrefix("MOOX_LOG_CLS_", func(key string) string { return values[key] })
-	require.ErrorContains(t, err, "MOOX_LOG_CLS_TIMEOUT_MS")
-	require.NotContains(t, err.Error(), "MOOX_CLS_")
+	values["MOOX_CLS_TIMEOUT_MS"] = "50"
+	_, _, err = ConfigFromEnv(func(key string) string { return values[key] })
+	require.ErrorContains(t, err, "MOOX_CLS_TIMEOUT_MS")
 }
 
 func TestConfigFromEnvDisabled(t *testing.T) {
