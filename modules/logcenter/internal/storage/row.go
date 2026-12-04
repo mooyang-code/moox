@@ -7,15 +7,15 @@ import (
 
 // 内置列名，与 LogsQL 的特殊字段同名（设计 6.5）。Row.Fields 里的键不能与它们重名，由写入方（阶段 2 的校验）保证。
 const (
-	ColTime    = "_time"
-	ColStream  = "_stream"
-	ColSeq     = "_seq"
-	ColMsg     = "_msg"
-	ColLevel   = "level"
-	ColCaller  = "caller"
-	ColEvent   = "event"
-	ColBoot    = "boot"
-	ColTraceID = "trace_id"
+	ColTime       = "_time"
+	ColStreamName = "_stream"
+	ColSeq        = "_seq"
+	ColMsg        = "_msg"
+	ColLevel      = "level"
+	ColCaller     = "caller"
+	ColEvent      = "event"
+	ColBoot       = "boot"
+	ColTraceID    = "trace_id"
 )
 
 // Field 是一个其余字段。值为空的字段等同于没有这个字段（与 VictoriaLogs 相同），存储时丢弃。
