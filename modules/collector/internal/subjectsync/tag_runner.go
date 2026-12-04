@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -37,6 +38,8 @@ type TagRunner struct {
 	Listers Listers
 	// IndexListers 用于带 sync.index 的标签：同步指数成分股。
 	IndexListers IndexListers
+	// Categories 按数据源（sync.source）给出基础币的产品分类，用于带 sync.exclude_categories 的标签。
+	Categories   CategoryListers
 	FetchTimeout time.Duration
 	Now          func() time.Time
 	Metrics      *Metrics
@@ -193,6 +196,9 @@ func (r *TagRunner) runTag(ctx context.Context, tag *pb.Tag, runAt time.Time) (i
 		instruments, err = applyBoardFilter(tag, boardFilter, instruments)
 	}
 	if err == nil {
+		instruments, err = r.applyExclusions(ctx, tag, instruments, timeout)
+	}
+	if err == nil {
 		instruments, err = r.keepTradable(ctx, tag, instruments)
 	}
 	if err == nil {
@@ -252,6 +258,57 @@ func applyBoardFilter(tag *pb.Tag, allowed map[string]bool, instruments []market
 	}
 	if len(instruments) > 0 && len(kept) == 0 {
 		return nil, fmt.Errorf("tag %s/%s sync.boards %q matched 0 of %d instruments", tag.GetSpaceId(), tag.GetTagId(), tag.GetAttributes()[tagattr.KeySyncBoards], len(instruments))
+	}
+	return kept, nil
+}
+
+// applyExclusions 按 sync.exclude_categories（数据源产品分类）与 sync.exclude_bases（基础币）剔除快照里的标的，按基础币匹配。
+// 原框架类的加密策略在加载数据时就整行去掉股票代币、稳定币；在标签层剔除后它们不再采集、不进因子截面。
+// 取分类失败、配置有空段、或把非空快照过滤为空时按同步失败处理、成员不变：宁可不同步，也不能让该剔除的标的进来。
+func (r *TagRunner) applyExclusions(ctx context.Context, tag *pb.Tag, instruments []marketdata.Instrument, timeout time.Duration) ([]marketdata.Instrument, error) {
+	categories, bases := tagattr.ExcludeCategories(tag), tagattr.ExcludeBases(tag)
+	if len(categories) == 0 && len(bases) == 0 {
+		return instruments, nil
+	}
+	if slices.Contains(categories, "") || slices.Contains(bases, "") {
+		return nil, fmt.Errorf("tag %s/%s %s or %s has an empty item", tag.GetSpaceId(), tag.GetTagId(), tagattr.KeySyncExcludeCategories, tagattr.KeySyncExcludeBases)
+	}
+	excluded := make(map[string]bool, len(bases))
+	for _, base := range bases {
+		excluded[base] = true
+	}
+	if len(categories) > 0 {
+		source := tagattr.Source(tag)
+		lister := r.Categories[source]
+		if lister == nil {
+			return nil, fmt.Errorf("tag %s/%s: source %s does not provide product categories for %s", tag.GetSpaceId(), tag.GetTagId(), source, tagattr.KeySyncExcludeCategories)
+		}
+		// 超时预算单独算：快照可能已经重试或回落用掉了大半。
+		categoryCtx, cancel := context.WithTimeout(ctx, timeout)
+		byBase, err := lister.BaseCategories(categoryCtx)
+		cancel()
+		if err != nil {
+			return nil, fmt.Errorf("tag %s/%s product categories: %w", tag.GetSpaceId(), tag.GetTagId(), err)
+		}
+		for base, tags := range byBase {
+			for _, category := range tags {
+				if slices.Contains(categories, category) {
+					excluded[base] = true
+				}
+			}
+		}
+	}
+	kept := make([]marketdata.Instrument, 0, len(instruments))
+	for _, item := range instruments {
+		if !excluded[strings.ToUpper(strings.TrimSpace(item.BaseAsset))] {
+			kept = append(kept, item)
+		}
+	}
+	if len(instruments) > 0 && len(kept) == 0 {
+		return nil, fmt.Errorf("tag %s/%s exclusions removed all %d instruments", tag.GetSpaceId(), tag.GetTagId(), len(instruments))
+	}
+	if removed := len(instruments) - len(kept); removed > 0 {
+		log.InfoContextf(ctx, "tag %s/%s excluded %d instruments by category or base", tag.GetSpaceId(), tag.GetTagId(), removed)
 	}
 	return kept, nil
 }

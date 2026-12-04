@@ -97,7 +97,7 @@ tags:
 - space_id: crypto
   tag_id: binance_spot
   tag_name: 币安现货
-  description: 币安现货全部标的
+  description: 币安现货全部标的（不含股票代币与稳定币）
   mode: auto
   builtin: true
   attributes:
@@ -105,10 +105,12 @@ tags:
     sync.source: binance
     sync.cron: "13 * * * *"
     sync.timezone: UTC
+    sync.exclude_categories: bStocks,stablecoin
+    sync.exclude_bases: EUR,PAXG
 - space_id: crypto
   tag_id: binance_swap
   tag_name: 币安永续
-  description: 币安 U 本位永续全部标的
+  description: 币安 U 本位永续全部标的（不含稳定币）
   mode: auto
   builtin: true
   attributes:
@@ -116,6 +118,8 @@ tags:
     sync.source: binance
     sync.cron: "17 * * * *"
     sync.timezone: UTC
+    sync.exclude_categories: bStocks,stablecoin
+    sync.exclude_bases: EUR,PAXG
 - space_id: stockcn
   tag_id: cn_a_share
   tag_name: A股全部股票
