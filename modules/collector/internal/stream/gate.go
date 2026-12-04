@@ -42,7 +42,7 @@ type PeriodStat struct {
 	Err             string
 }
 
-// GateConfig 是一个（数据集, 频率）闸门的依赖。
+// GateConfig 是 Gate 的依赖，一个 Gate 负责一个（数据集, 频率）。
 type GateConfig struct {
 	SpaceID       string
 	Market        marketfetch.PlanMarket
@@ -101,8 +101,8 @@ type periodSlot struct {
 	fundingGaveUp bool
 }
 
-// Gate 是周期闸门：按周期收集定稿、去重，到齐即提交，到最晚提交时刻 D 提交已到的，提交后截止前到的增量再提交。
-// 每个闸门一个协程，独占自己的状态，不加锁；外部只通过 post 投递。
+// Gate 按周期收集一个（数据集, 频率）的定稿 K 线：去重，到齐即提交，到最晚提交时刻 D 提交已到的，提交后截止前到的增量再提交。
+// 每个 Gate 一个协程，独占自己的状态，不加锁；外部只通过 post 投递。
 type Gate struct {
 	cfg  GateConfig
 	step time.Duration
@@ -114,7 +114,7 @@ type Gate struct {
 	closeTimer Stopper
 }
 
-// NewGate 构造闸门；Start 之后才处理消息。
+// NewGate 构造 Gate；Start 之后才处理消息。
 func NewGate(cfg GateConfig) (*Gate, error) {
 	step := cfg.Frequency.Duration()
 	if step <= 0 {
@@ -131,7 +131,7 @@ func NewGate(cfg GateConfig) (*Gate, error) {
 
 func (g *Gate) post(f func()) { g.in <- f }
 
-// Start 启动闸门协程，并安排第一个收盘时刻。
+// Start 启动 Gate 的协程，并安排第一个收盘时刻。
 func (g *Gate) Start(ctx context.Context) {
 	go func() {
 		for {
@@ -149,7 +149,7 @@ func (g *Gate) Start(ctx context.Context) {
 	g.post(g.scheduleClose)
 }
 
-// Sync 等闸门处理完此前投递的全部消息（测试与关闭时使用）。
+// Sync 等 Gate 处理完此前投递的全部消息（测试与关闭时使用）。
 func (g *Gate) Sync() {
 	done := make(chan struct{})
 	g.post(func() { close(done) })
@@ -157,7 +157,7 @@ func (g *Gate) Sync() {
 }
 
 // SetPlan 换成新的计划：已建立的周期不受影响，之后建立的周期按各自生效的那份判断期望标的。
-// dataset 为空表示该数据集已不在计划里，闸门只处理完已建立的周期。
+// dataset 为空表示该数据集已不在计划里，Gate 只处理完已建立的周期。
 func (g *Gate) SetPlan(plan *marketfetch.Plan, dataset *marketfetch.PlanDataset) {
 	g.post(func() { g.plan, g.dataset = plan, dataset })
 }
@@ -178,7 +178,7 @@ func (g *Gate) Offer(event Event) {
 	g.post(func() { g.onFinal(event, received) })
 }
 
-// Idle 判断闸门没有计划也没有待处理的周期（可以停掉）。
+// Idle 判断 Gate 没有计划也没有待处理的周期（可以停掉）。
 func (g *Gate) Idle() bool {
 	result := make(chan bool, 1)
 	g.post(func() { result <- g.dataset == nil && len(g.pending) == 0 })
@@ -336,7 +336,7 @@ func (g *Gate) commit(slot *periodSlot) {
 }
 
 // fundingReady 判断这一期能否提交：不需要资金费，或缓存里本根覆盖的小时槽都已就绪。
-// 没就绪时这次提交先挂起，缓存就绪后经 post 回到闸门协程再提交（闸门不阻塞）；到 D 仍没有就放弃这一期，交给缺口补采。
+// 没就绪时这次提交先挂起，缓存就绪后经 post 回到 Gate 的协程再提交（Gate 不阻塞）；到 D 仍没有就放弃这一期，交给缺口补采。
 func (g *Gate) fundingReady(slot *periodSlot) bool {
 	if !slot.wantsFunding {
 		return true
@@ -371,7 +371,7 @@ func (g *Gate) fundingReady(slot *periodSlot) bool {
 	return false
 }
 
-// onFundingReady 在缓存就绪后回到闸门协程：有挂起的提交就补上。
+// onFundingReady 在缓存就绪后回到 Gate 的协程：有挂起的提交就补上。
 func (g *Gate) onFundingReady(slot *periodSlot) {
 	slot.fundingWait, slot.fundingCancel = false, nil
 	if !slot.commitWanted || slot.fundingGaveUp {

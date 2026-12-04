@@ -207,13 +207,13 @@ func TestHandlerGateClosedAcksWithoutComputing(t *testing.T) {
 
 	result := handler.Handle(context.Background(), collectorDelivery(t, "event-gate-1"))
 	require.Equal(t, jetstream.ACK, result.Decision)
-	require.Empty(t, runner.plans, "门禁关闭时不计算")
+	require.Empty(t, runner.plans, "不允许写时不计算")
 	require.Zero(t, released)
 
 	open = true
 	result = handler.Handle(context.Background(), collectorDelivery(t, "event-gate-2"))
 	require.Equal(t, jetstream.ACK, result.Decision)
-	require.NotEmpty(t, runner.plans, "门禁打开后正常计算")
+	require.NotEmpty(t, runner.plans, "允许写之后正常计算")
 	require.Equal(t, 1, released, "计算结束后注销在途登记")
 }
 

@@ -254,7 +254,7 @@ func TestCancelWhileWaitingForLocksDoesNotLeak(t *testing.T) {
 	}
 }
 
-// 门禁挡住（暂停、恢复追赶）时返回 ErrGated，补算锁与任务锁都已释放。
+// 不允许写（暂停、恢复追赶）时返回 ErrGated，补算锁与任务锁都已释放。
 func TestGatedChunkReleasesLocks(t *testing.T) {
 	locks := setlock.New()
 	window := testWindow(2)

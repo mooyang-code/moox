@@ -21,7 +21,7 @@ type moduleAPI struct {
 	name string
 	// callErr 让对这个模块的调用在网关上失败（模块不可达），请求不会到达模块。
 	callErr error
-	// quiesceErr 让暂停之后的收敛失败：门禁已经关闭，模块回答“已暂停，但在途操作没有结束”。
+	// quiesceErr 让暂停之后的收敛失败：模块已经切到暂停，回答“已暂停，但在途操作没有结束”。
 	quiesceErr error
 }
 
@@ -163,7 +163,7 @@ func TestPauseStopsAtFailureAndWarnsOnLingeringWork(t *testing.T) {
 }
 
 // 策略的在途操作（目标还没发布到 EventBus）没结束：停在策略这一步，Trade 及更上游都不暂停；
-// 策略自己已经暂停（门禁关闭），目标发完后重新执行即可。
+// 策略自己已经切到暂停（不再产生新目标），目标发完后重新执行即可。
 func TestPauseStopsAtStrategyWhenItsTargetsAreNotPublished(t *testing.T) {
 	f := newFixture(t, all...)
 	f.apis[Strategy].quiesceErr = errors.New("还有 2 个目标没有发布到 EventBus")
@@ -211,9 +211,9 @@ func TestResumeWaitsForUpstreamAndReleasesBehindABarrier(t *testing.T) {
 	require.Less(t, f.index("trade:resume"), f.index("factor-engine:resume"), "Trade 一开始就追赶")
 	require.Less(t, f.index("collector:resume"), f.index("factor-engine:resume"))
 	require.Less(t, f.index("strategy:resume"), f.index("factor-engine:resume"), "策略一开始就追赶")
-	// 采集没有副作用，补齐暂停区间就自己放行（恢复实时采集），不发 release，也不等栅栏。
+	// 采集没有副作用，补齐暂停区间就自己放行（恢复实时采集），不发 release，也不等其他模块追平。
 	require.Equal(t, -1, f.index("collector:release"), "采集自行放行")
-	// 栅栏：所有有副作用的模块都 resume 并追平之后才有 release，release 之间按顺序。
+	// 等全部追平：所有有副作用的模块都 resume 并追平之后才有 release，release 之间按顺序。
 	lastResume := max(f.index("factor-engine:resume"), f.index("strategy:resume"), f.index("trade:resume"))
 	require.Greater(t, f.index("factor-engine:release"), lastResume)
 	require.Less(t, f.index("factor-engine:release"), f.index("trade:release"))
@@ -256,7 +256,7 @@ func TestCollectorReleasesItselfWithoutWaitingForTheBarrier(t *testing.T) {
 	require.Contains(t, result.Pending, Trade)
 	snap := f.apis[Collector].c.State()
 	require.Equal(t, lifecycle.StageRunning, snap.Stage)
-	require.Equal(t, -1, f.index("collector:release"), "不是栅栏放行的")
+	require.Equal(t, -1, f.index("collector:release"), "采集自己放行，不是等全部追平后发 release")
 	trade := f.apis[Trade].c.State()
 	require.Equal(t, lifecycle.StageResuming, trade.Stage)
 }

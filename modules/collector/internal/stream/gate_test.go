@@ -80,7 +80,7 @@ func newGateHarness(t *testing.T, start time.Time, frequency marketdata.Frequenc
 	return &gateHarness{t: t, clock: clock, gate: gate, committer: committer, stats: stats}
 }
 
-// advance 按 100 毫秒小步推进：闸门在自己的协程里建立定时器，每步之后等它处理完。
+// advance 按 100 毫秒小步推进：Gate 在自己的协程里建立定时器，每步之后等它处理完。
 func (h *gateHarness) advance(d time.Duration) {
 	for d > 0 {
 		step := min(d, 100*time.Millisecond)
@@ -190,7 +190,7 @@ func TestGateZeroArrivalDoesNotCommitAndDeduplicates(t *testing.T) {
 	require.Equal(t, 1, stat.Unplanned)
 }
 
-// 计划切换：每一期按自己生效的那份判断期望标的（P 之前的新标的不进闸门）。
+// 计划切换：每一期按自己生效的那份判断期望标的（P 之前的新标的不计入这一期、不提交）。
 func TestGateUsesTheCopyEffectiveForEachPeriod(t *testing.T) {
 	p := closeAt
 	plan, dataset := testStreamPlan("1m", 5, copyOf(p.Add(-time.Hour), "BTC-USDT", "ETH-USDT"), copyOf(p, "BTC-USDT", "SOL-USDT"))
@@ -324,7 +324,7 @@ func TestCommitQueueRetryDoesNotHoldBackAnEarlierDeadline(t *testing.T) {
 	require.Eventually(t, func() bool { committer.mu.Lock(); defer committer.mu.Unlock(); return len(committer.order) == 3 }, time.Second, time.Millisecond)
 }
 
-// 提交预留随心跳更新：已有闸门之后建立的周期按新值提前提交（预留 3 秒：D = 收盘 + 5 − 3）。
+// 提交预留随心跳更新：已有 Gate 之后建立的周期按新值提前提交（预留 3 秒：D = 收盘 + 5 − 3）。
 func TestGateUsesAnUpdatedCommitReserveForLaterPeriods(t *testing.T) {
 	period := closeAt.Add(-time.Minute)
 	plan, dataset := testStreamPlan("1m", 5, copyOf(period.Add(-time.Hour), "BTC-USDT", "ETH-USDT"))

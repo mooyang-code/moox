@@ -34,9 +34,9 @@ type ConsumerConfig struct {
 	ReadColumnTimeout  time.Duration
 	// Continuity 是必填的连续水位推进器。
 	Continuity *Continuity
-	// NoteWhenClosed 非空且返回 true 时，被门禁挡住的实时事件仍记下追赶目标（见 HandlerConfig.NoteWhenClosed）。
+	// NoteWhenClosed 非空且返回 true 时，不允许计算的实时事件仍记下追赶目标（见 HandlerConfig.NoteWhenClosed）。
 	NoteWhenClosed func(taskID string) bool
-	// Begin 非空时是登记式写门禁（见 HandlerConfig.Begin）。
+	// Begin 非空时在写结果前登记在途并检查是否允许写（见 HandlerConfig.Begin）。
 	Begin func(ctx context.Context, taskID string, live bool) (func(), bool)
 	// Params 非空时在开算每一期之前取参；为空时全部按成员自己的参数计算。
 	Params trigger.ParamSelector

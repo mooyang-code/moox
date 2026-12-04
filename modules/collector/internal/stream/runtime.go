@@ -46,7 +46,7 @@ type RuntimeConfig struct {
 	FundingFor func(marketfetch.PlanMarket) *marketfetch.FundingCache
 }
 
-// Runtime 按计划为每个市场维护来源、连接与各（数据集, 频率）的闸门；所有闸门共用一个串行提交队列。
+// Runtime 按计划为每个市场维护来源、连接与各（数据集, 频率）的 Gate；所有 Gate 共用一个串行提交队列。
 type Runtime struct {
 	cfg     RuntimeConfig
 	queue   *CommitQueue
@@ -290,7 +290,7 @@ func subscribeSymbol(plan *marketfetch.Plan, subjectID string) string {
 	return providerSymbol(plan.Market, subjectID)
 }
 
-// setPlan 更新各闸门：新数据集建闸门，已有的换计划，计划里没有的数据集让闸门只处理完已建立的周期。
+// setPlan 更新各 Gate：新数据集新建 Gate，已有的换计划，计划里没有的数据集让它的 Gate 只处理完已建立的周期。
 func (m *marketRuntime) setPlan(r *Runtime, plan *marketfetch.Plan) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -338,7 +338,7 @@ func (m *marketRuntime) setPlan(r *Runtime, plan *marketfetch.Plan) {
 	m.tracker.setPlan(plan)
 }
 
-// SetCommitReserve 更新提交预留（随计划与心跳下发）：新建的闸门与已有闸门之后建立的周期都用新值。
+// SetCommitReserve 更新提交预留（随计划与心跳下发）：新建的 Gate 与已有 Gate 之后建立的周期都用新值。
 func (r *Runtime) SetCommitReserve(reserve time.Duration) {
 	if reserve <= 0 {
 		return
@@ -379,7 +379,7 @@ func (r *Runtime) refreshAll() {
 }
 
 // desiredStreams 计算此刻需要的订阅：每个数据集取"最近收盘那一期生效的份"与之后生效的各份里的标的。
-// 新增的标的拿到计划就订阅（P 之前的定稿不进闸门）；移除的标的等它最后负责的那一期过去之后才退订。
+// 新增的标的拿到计划就订阅（P 之前的定稿不计入、不提交）；移除的标的等它最后负责的那一期过去之后才退订。
 func (m *marketRuntime) desiredStreams(now time.Time) map[string][]string {
 	m.mu.RLock()
 	plan := m.plan

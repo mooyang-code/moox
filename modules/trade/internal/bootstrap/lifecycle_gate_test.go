@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// 状态文件里是暂停：重启后控制器一建好并绑定，门禁就是关的，工人第一轮不会在暂停状态下执行。
+// 状态文件里是暂停：重启后控制器一建好并绑定，Open 就返回 false，工人第一轮不会在暂停状态下执行。
 func TestGateIsClosedAfterBindWhenStateFileSaysPaused(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "trade.db")
 	ctx := context.Background()
@@ -33,10 +33,10 @@ func TestGateIsClosedAfterBindWhenStateFileSaysPaused(t *testing.T) {
 	after, err := newLifecycle(dbPath, quiesce, catchup)
 	require.NoError(t, err)
 	gate.Bind(after)
-	require.False(t, gate.Open(), "状态文件为暂停：绑定后门禁关闭")
+	require.False(t, gate.Open(), "状态文件为暂停：绑定后 Open 返回 false")
 }
 
-// 控制器和门禁绑定必须在第一个工人启动之前完成，否则暂停状态下重启的第一轮会按“放行”执行。
+// 控制器绑定到 lifecycleGate 必须在第一个工人启动之前完成，否则暂停状态下重启的第一轮会按“没有暂停”执行。
 func TestLifecycleIsBoundBeforeTheFirstWorkerStarts(t *testing.T) {
 	source, err := os.ReadFile("bootstrap.go")
 	require.NoError(t, err)

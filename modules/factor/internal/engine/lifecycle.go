@@ -99,10 +99,10 @@ func (r *Runtime) taskReady(taskID string) bool {
 	return ok && domain.TaskChecksPassed(checks)
 }
 
-// gate 是实时周期处理前的门禁：模块在运行、任务检查通过才计算。
+// gate 判断能否处理实时周期：模块在运行、任务检查通过才计算。
 func (r *Runtime) gate(taskID string) bool { return r.life.Running() && r.taskReady(taskID) }
 
-// catchupGate 是恢复追赶的门禁：只写历史数据（连续水位追赶、历史周期补算），只在模块恢复追赶中、任务检查通过时放行。
+// catchupGate 判断能否做恢复追赶的写入：只写历史数据（连续水位追赶、历史周期补算），只在模块恢复追赶中、任务检查通过时允许。
 // 除此之外还要满足追赶前置条件：本次恢复之后至少成功同步过一次目录（见 catchupPrecondition），否则可能先用暂停前的旧目录写出结果。
 func (r *Runtime) catchupGate(taskID string) bool {
 	return r.life.Stage() == lifecycle.StageResuming && r.taskReady(taskID) && r.catchupPrecondition(taskID) == ""
@@ -242,8 +242,8 @@ func (r *Runtime) modulesFailed(set domain.EngineTask) bool {
 	return false
 }
 
-// beginWrite 是写结果操作的登记式门禁：先登记在途，再检查门禁，不允许就立刻注销并拒绝。live 表示实时门禁放行，
-// catchup 表示恢复追赶的门禁放行。暂停先关门禁、再等登记的在途操作结束，所以暂停收敛之后不会再有结果写出。
+// beginWrite 在写结果之前先登记在途，再检查是否允许写，不允许就立刻注销并拒绝。live 为真时 gate 允许即可写，
+// catchup 为真时 catchupGate 允许即可写。暂停先切换状态（此后检查一律不通过）、再等登记的在途操作结束，所以暂停收敛之后不会再有结果写出。
 func (r *Runtime) beginWrite(_ context.Context, taskID string, live, catchup bool) (func(), bool) {
 	release := r.writes.enter(taskID)
 	if allowed := (live && r.gate(taskID)) || (catchup && r.catchupGate(taskID)); !allowed {
@@ -263,7 +263,7 @@ func (r *Runtime) syncPauseSignal(fallback bool) {
 	})
 }
 
-// quiesce 是生命周期的 Quiesce 钩子：门禁已经关闭，先触发补算取消信号再等在途的写结果操作结束。
+// quiesce 是生命周期的 Quiesce 钩子：模块已经切到暂停、不再允许新的写入，先触发补算取消信号再等在途的写结果操作结束。
 func (r *Runtime) quiesce(ctx context.Context) error {
 	r.syncPauseSignal(true)
 	return r.writes.wait(ctx, "")
@@ -274,13 +274,13 @@ func (r *Runtime) pullAllowed() bool {
 	return (r.life == nil || r.life.Running()) && r.catalog.Loaded()
 }
 
-// moduleRunning 报告模块是否在运行（补算等待门禁时据此区分“任务刚建立”与“模块暂停了”）。
+// moduleRunning 报告模块是否在运行（补算暂时不允许写、等待重试时据此区分“任务刚建立”与“模块暂停了”）。
 func (r *Runtime) moduleRunning() bool { return r.life == nil || r.life.Running() }
 
-// preloadBlocked 是预载循环的门禁：模块暂停、恢复追赶期间预载循环不把数据拉回本地。
+// preloadBlocked 报告预载循环是否要停下：模块暂停、恢复追赶期间预载循环不把数据拉回本地。
 func (r *Runtime) preloadBlocked() bool { return r.life != nil && r.life.Halted() }
 
-// newGatedPreloader 建预载器并接上生命周期门禁：模块暂停、恢复追赶期间预载循环不运行，不会自己把数据拉回本地。
+// newGatedPreloader 建预载器并接上生命周期状态（preloadBlocked）：模块暂停、恢复追赶期间预载循环不运行，不会自己把数据拉回本地。
 // 任务预载完成时立即重查这个任务，载入后马上开始计算，不用等下一轮检查。Initialize 与测试共用这一个构造函数。
 func (r *Runtime) newGatedPreloader(source SourceDataset, data preloadData, onReady func(string)) *preloader {
 	p := newPreloader(r.catalog, source, data, r.active, func(taskID string) {

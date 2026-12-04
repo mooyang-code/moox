@@ -210,7 +210,7 @@ func (m *Manager) run(ctx context.Context, instanceID string, entry *job) {
 	}
 }
 
-// finish 把预热任务标为完成：状态从内存里清掉，门禁放行。
+// finish 把预热任务标为完成：状态从内存里清掉，实例不再因预热被拦住。
 func (m *Manager) finish(instanceID string, entry *job) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -234,7 +234,7 @@ func (m *Manager) fail(ctx context.Context, instanceID string, entry *job, err e
 }
 
 // recordFailure 把预热失败写成一条 skipped(pool_warmup_failed) 结果：原因在输入摘要的说明里，实例的历史结果里能看到，
-// 不用去翻日志（门禁此后返回 ModeOff，事件会被直接确认掉，不会再有别的记录）。
+// 不用去翻日志（此后处理模式是 ModeOff，事件会被直接确认掉，不会再有别的记录）。
 func (m *Manager) recordFailure(ctx context.Context, instanceID, sessionID string, cause error) error {
 	session, err := m.Store.GetSession(ctx, sessionID)
 	if err != nil {

@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// fundingClock 让资金费缓存与闸门共用同一个假时钟。
+// fundingClock 让资金费缓存与 Gate 共用同一个假时钟。
 type fundingClock struct{ clock *FakeClock }
 
 func (c fundingClock) Now() time.Time { return c.clock.Now() }
@@ -61,7 +61,7 @@ func newFundingGateHarness(t *testing.T, source *gateFundingSource) (*gateHarnes
 	return newFundingGateHarnessAt(t, source, marketdata.FrequencyHour, hourClose, true)
 }
 
-// newFundingGateHarnessAt 建一个选了资金费率的闸门，时钟停在收盘时刻；withCache 为假表示行情源没有资金费率能力。
+// newFundingGateHarnessAt 建一个选了资金费率的 Gate，时钟停在收盘时刻；withCache 为假表示行情源没有资金费率能力。
 func newFundingGateHarnessAt(t *testing.T, source *gateFundingSource, frequency marketdata.Frequency, closeTime time.Time, withCache bool) (*gateHarness, *marketfetch.FundingCache, time.Time) {
 	t.Helper()
 	period := closeTime.Add(-frequency.Duration())
@@ -109,7 +109,7 @@ func TestGateFundingReadyCommitsImmediately(t *testing.T) {
 	require.Equal(t, 0.0, fundingOf(t, calls[0].Bars[1]))
 }
 
-// 缓存晚到：先挂起（闸门照常处理消息、不阻塞），就绪后回到闸门协程再提交。
+// 缓存晚到：先挂起（Gate 照常处理消息、不阻塞），就绪后回到 Gate 的协程再提交。
 func TestGateFundingLateCacheDefersThenCommits(t *testing.T) {
 	source := &gateFundingSource{release: make(chan struct{}), rates: []marketdata.FundingRate{{ProviderSymbol: "ETHUSDT", FundingTime: hourClose.Add(-time.Hour), Rate: -0.0002}}}
 	h, _, period := newFundingGateHarness(t, source)

@@ -60,7 +60,7 @@ func (lifecycleSourceFake) ListDatasetSubjects(context.Context, string, string) 
 }
 
 // newLifecycleRuntime 建一个只有生命周期、任务检查与预载的运行时，目录里是一个有成员的任务 ftask_a。
-// 预载器用 newGatedPreloader 建：Initialize 用的是同一个构造函数（门禁与“载入后立即重查”都接在里面）；
+// 预载器用 newGatedPreloader 建：Initialize 用的是同一个构造函数（暂停时停下预载与“载入后立即重查”都接在里面）；
 // Initialize 本身要 tRPC 服务、网关与 EventBus，这里不走它。
 func newLifecycleRuntime(t *testing.T, tasks ...domain.EngineTask) (*Runtime, *preloadDataFake) {
 	t.Helper()

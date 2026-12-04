@@ -787,7 +787,7 @@ type GetLifecycleReq struct {
 	unknownFields protoimpl.UnknownFields
 
 	// refresh_catchup 为真时先推进一次恢复追赶（重读追赶进度，追平且设为自动放行的模块就此放行），返回的进度是最新的；
-	// 为假时只读当前状态，不推进（追赶进度是最近一次推进的结果）。系统级恢复的栅栏读进度时为真。
+	// 为假时只读当前状态，不推进（追赶进度是最近一次推进的结果）。系统级恢复轮询各模块追赶进度时为真。
 	RefreshCatchup bool `protobuf:"varint,1,opt,name=refresh_catchup,json=refreshCatchup,proto3" json:"refresh_catchup,omitempty"`
 }
 

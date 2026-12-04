@@ -136,7 +136,7 @@ func TestControlLifecycleReturnCodes(t *testing.T) {
 	require.Equal(t, commonpb.ErrorCode_INNER_ERR, rsp.GetRetInfo().GetCode())
 	require.True(t, rsp.GetInFlightPending(), "仅排空未完成时 in_flight_pending 为真")
 	require.Contains(t, rsp.GetRetInfo().GetMsg(), "已暂停，但在途操作没有结束")
-	require.Equal(t, "paused", rsp.GetLifecycle().GetStage(), "门禁已经关闭")
+	require.Equal(t, "paused", rsp.GetLifecycle().GetStage(), "已经切到暂停")
 
 	// Remote.Exec 把 in_flight_pending 还原为 *ErrInFlightPending，且不重复拼接前缀。
 	remote := &Remote{Gateway: &controllerInvoker{c: slow, service: "trpc.moox.trade.TradeConsoleService"}, Service: "trpc.moox.trade.TradeConsoleService"}

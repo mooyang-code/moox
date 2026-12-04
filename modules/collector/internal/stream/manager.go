@@ -86,7 +86,7 @@ type connSlot struct {
 	retired    bool
 }
 
-// NewConnManager 构造连接管理器；onEvent 在连接的读协程里调用，必须很快返回（只投递到闸门通道）。
+// NewConnManager 构造连接管理器；onEvent 在连接的读协程里调用，必须很快返回（只投递到 Gate 的消息通道）。
 func NewConnManager(source Source, onEvent func(Event), opts ManagerOptions) *ConnManager {
 	if opts.RotateLead <= 0 {
 		opts.RotateLead = defaultRotateLead
@@ -373,7 +373,7 @@ func (m *ConnManager) serve(ctx context.Context, slot *connSlot, conn *Conn) {
 	}
 }
 
-// rotate 新建一条连接、订阅同一组流、收到消息后再替换旧连接；轮换期间两条连接的事件都交给闸门，由闸门去重。
+// rotate 新建一条连接、订阅同一组流、收到消息后再替换旧连接；轮换期间两条连接的事件都交给 Gate，由 Gate 去重。
 func (m *ConnManager) rotate(ctx context.Context, slot *connSlot) *Conn {
 	next, err := m.dial(ctx, slot)
 	if err != nil {

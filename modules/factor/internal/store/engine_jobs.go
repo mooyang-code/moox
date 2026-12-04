@@ -12,7 +12,7 @@ import (
 // PullRecalcJob 给登记的引擎领取一个补算作业（调用方已确认它是登记的引擎进程），同时只有一条作业处于运行中：
 //   - 有运行中的作业就原样返回它：引擎重启、管理端重启后，或上一次上报失败放弃了作业，都从已上报的进度续跑；
 //   - 运行中的作业属于 skipTasks（结果数据集还没就绪）时把它退回待领取，再按下一条处理，不让它挡住别的作业；
-//   - 没有运行中的作业，才把一条待领取的作业置为运行中（按 c_mtime 排序：归还会更新 c_mtime，被门禁挡住而归还的作业排到后面，
+//   - 没有运行中的作业，才把一条待领取的作业置为运行中（按 c_mtime 排序：归还会更新 c_mtime，因暂时不允许写而归还的作业排到后面，
 //     不会每轮都抢在别的作业前）；skipTasks 里任务的作业留到之后再领。
 //
 // 补算按整窗口读取源数据，同时跑多个会把 Storage 打满（2026-10-14 两个 1h 因子任务同时回填把存储进程打到 330% CPU），
@@ -79,7 +79,7 @@ func (s *Store) PullRecalcJob(ctx context.Context, now time.Time, skipTasks map[
 // ReportRecalcProgress 记录引擎上报的一个分块（调用方已确认它是登记的引擎进程）。已取消或已结束的作业原样返回，引擎据此停下；
 // 作业不在运行中或进度倒退是 ErrConflict。
 // defaultFilled 是引擎到目前为止累计的「按默认参数新补的期次」；nil 表示这次没有变化，非 nil 时整体替换。
-// status 为 queued 表示引擎归还作业（被门禁挡住、引擎停止）：作业回到待领取，进度保持管理端已记下的值。
+// status 为 queued 表示引擎归还作业（引擎暂时不允许写、引擎停止）：作业回到待领取，进度保持管理端已记下的值。
 func (s *Store) ReportRecalcProgress(ctx context.Context, jobID string, progress int64, status, errText string, defaultFilled map[string][]TimeRange, now time.Time) (RecalcJob, error) {
 	if s == nil || s.db == nil {
 		return RecalcJob{}, fmt.Errorf("factor database is not open")

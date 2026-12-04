@@ -372,7 +372,7 @@ func TestRecalcLoopExtendsLocalHistoryBeforeRunning(t *testing.T) {
 	require.Equal(t, jobStatusSucceeded, failing.reports[len(failing.reports)-1].status)
 }
 
-// 任务刚建立、检查还没通过时任务会被门禁挡住：在限定时间内重试，放行后继续跑完，
+// 任务刚建立、检查还没通过时不允许写结果：在限定时间内重试，允许后继续跑完，
 // 一直挡住时归还作业（回到待领取，不等作业租约过期），不报失败。
 func TestRecalcLoopWaitsForTheLifecycleGateToOpen(t *testing.T) {
 	var attempts int
@@ -407,7 +407,7 @@ func TestRecalcLoopWaitsForTheLifecycleGateToOpen(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, found)
 	require.Empty(t, runner2.plans)
-	require.Equal(t, []string{jobStatusQueued}, reportedStatuses(client2), "被门禁挡住只归还作业，不报失败")
+	require.Equal(t, []string{jobStatusQueued}, reportedStatuses(client2), "不允许写时只归还作业，不报失败")
 }
 
 // preloadLoop 建一个带假的补历史、追最新的补算循环：steps 按发生顺序记下这两步与每个分块。
@@ -612,7 +612,7 @@ func TestRecalcLoopKeepsOriginalProgressBeforeFirstChunkOnSessionCalendar(t *tes
 	require.Equal(t, jobStatusFailed, prepClient.reports[0].status)
 	require.True(t, start.Equal(prepClient.reports[0].progress))
 
-	// 3. 首块前被门禁挡住归还（giveBack）：原样回传 start。
+	// 3. 首块前不允许写而归还（giveBack）：原样回传 start。
 	gatedClient := &jobClientFake{job: newStockJob(), found: true}
 	gatedExec := recalcexec.NewExecutor(&planRecorder{}, recalcexec.WithWriteScope(func(context.Context, string) (func(), bool) { return nil, false }))
 	gatedLoop := &recalcLoop{client: gatedClient, executor: gatedExec, source: &sourceFake{}, poll: time.Millisecond, gateWait: 10 * time.Millisecond, gateRetry: 2 * time.Millisecond}

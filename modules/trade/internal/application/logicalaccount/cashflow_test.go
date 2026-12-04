@@ -274,7 +274,7 @@ func TestStructuralRefreshDoesNotForgeFreshnessAndRollsBackOnFailure(t *testing.
 	eqSvc := &equityapp.Service{Store: s, Now: nowFn}
 	svc := &Service{Store: s, Syncer: noopAccountSyncer{}, Equity: eqSvc, Now: nowFn}
 
-	// 1. 组合含未就绪成员 ta-unready：修改保证金币设置会写现金流并刷新权益点，但 SourceTime 必须为过期值 1，不能绕过 ResolveLogicalAccountEquity 90s 门禁。
+	// 1. 组合含未就绪成员 ta-unready：修改保证金币设置会写现金流并刷新权益点，但 SourceTime 必须为过期值 1，不能绕过 ResolveLogicalAccountEquity 的 90 秒新鲜度检查。
 	_, err = svc.UpdateFundSettings(ctx, "crypto", "la-1", fundsettings.Document{
 		MarginCoins: map[string]string{"BTC": "1000"},
 	})

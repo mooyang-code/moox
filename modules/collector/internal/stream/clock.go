@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// Clock 是闸门与连接管理使用的时钟；生产用本机时钟（单调时钟计时），测试注入假时钟。
+// Clock 是 Gate 与连接管理使用的时钟；生产用本机时钟（单调时钟计时），测试注入假时钟。
 type Clock interface {
 	Now() time.Time
 	AfterFunc(d time.Duration, f func()) Stopper

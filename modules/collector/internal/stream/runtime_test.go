@@ -48,7 +48,7 @@ func spotPlan(from time.Time, subjects ...string) *marketfetch.Plan {
 		Datasets: []marketfetch.PlanDataset{{DatasetID: "bars_1m", Frequency: "1m", LatenessS: 5, Copies: []marketfetch.PlanCopy{{From: from.Unix(), Hash: "h", Count: uint32(len(subjects)), Subjects: items}}}}}
 }
 
-// 运行时按计划订阅、把收盘定稿交给闸门，到齐即提交。
+// 运行时按计划订阅、把收盘定稿交给 Gate，到齐即提交。
 func TestRuntimeSubscribesAndCommitsAPlannedPeriod(t *testing.T) {
 	exchange := newFakeExchange(t)
 	committer := &memoryCommitter{}
