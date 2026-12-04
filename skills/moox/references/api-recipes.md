@@ -64,6 +64,8 @@
 # 日志：最近 1 小时的错误与关键事件；按管理台报错里的追踪号查一次调用经过的日志；持续看某个组件的新日志
 ./bin/moox-cli logs query --important --component trade --since 1h
 ./bin/moox-cli logs query --trace <追踪号> --since 2h --order asc
+# 一页没看完（has_more 为 true）时接着翻：start、end、next_cursor 取上一次的输出，不能再用 --since
+./bin/moox-cli logs query --trace <追踪号> --order asc --start <start> --end <end> --cursor <next_cursor>
 ./bin/moox-cli logs tail --component storage-primary --level warn,error,fatal
 
 # 破坏性：先预览，给用户确认后再加 --yes

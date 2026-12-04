@@ -115,11 +115,15 @@ func newLogsQueryCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "query",
 		Short: "按条件查日志：默认最近 1 小时、新的在前，输出 JSON；结果里的 next_cursor 传给 --cursor 接着翻页",
-		Long: `按条件查日志中心里的日志，调用 LogCenter.Query，输出 JSON（logsql、rows、next_cursor、has_more）。
+		Long: `按条件查日志中心里的日志，调用 LogCenter.Query，输出 JSON（start、end、logsql、rows、next_cursor、has_more）。
 
 条件之间是 AND，--component、--host、--level 可重复或逗号分隔（同一项里是 OR）。
 时间范围：--since（默认 1h）或 --start/--end（RFC3339，或 UTC 的 2026-12-04、2026-12-04T08:00 简写），--end 默认现在。
-按追踪号查：moox-cli logs query --trace <追踪号> --since 2h --order asc（报错里的“追踪号：…”）。`,
+输出里的 start、end 是这次实际用的范围（UTC，到毫秒）。
+翻页：has_more 为真时，把上一次输出的 start、end 原样传给 --start/--end，next_cursor 传给 --cursor，其余条件不变；
+--cursor 不能和 --since 一起用（--since 按每次运行的时刻算，范围会移动，翻页会漏行）。
+按追踪号查：moox-cli logs query --trace <追踪号> --since 2h --order asc（报错里的“追踪号：…”），
+接着翻页：moox-cli logs query --trace <追踪号> --order asc --start <start> --end <end> --cursor <next_cursor>。`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			flags.SinceSet = cmd.Flags().Changed("since")
@@ -130,7 +134,7 @@ func newLogsQueryCommand() *cobra.Command {
 	addLogsRangeFlags(cmd, &flags.logsRangeFlags)
 	cmd.Flags().Uint32Var(&flags.Limit, "limit", 100, "最多返回多少行（最多 1000）")
 	cmd.Flags().StringVar(&flags.Order, "order", "desc", "方向：desc 新的在前，asc 旧的在前（按追踪号查时用）")
-	cmd.Flags().StringVar(&flags.Cursor, "cursor", "", "上一次结果的 next_cursor（或某一行的 cursor）：从它之后接着取")
+	cmd.Flags().StringVar(&flags.Cursor, "cursor", "", "上一次结果的 next_cursor（或某一行的 cursor）：从它之后接着取；要配 --start/--end（取上一次输出里的 start、end）")
 	return cmd
 }
 
@@ -163,7 +167,7 @@ func newLogsHitsCommand() *cobra.Command {
 		Use:   "hits",
 		Short: "按时间分桶统计各级别的日志条数（约 60 个桶，管理台的柱状图），输出 JSON",
 		Long: `按条件统计日志中心里的日志条数，调用 LogCenter.Hits：时间范围自动分成约 60 个桶，每桶按级别计数。
-条件与时间范围参数同 logs query。`,
+条件与时间范围参数同 logs query，输出里的 start、end 是这次实际用的范围。`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			flags.SinceSet = cmd.Flags().Changed("since")
@@ -311,6 +315,7 @@ func logsRowOf(row *logcenterpb.LogRow) logsRow {
 	}
 }
 
+// logsTimeText 把毫秒时刻写成 UTC 的 RFC3339（到毫秒）；输出里的 start、end 可以原样传回 --start、--end。
 func logsTimeText(ms int64) string {
 	return time.UnixMilli(ms).UTC().Format("2006-01-02T15:04:05.000Z07:00")
 }
@@ -332,6 +337,12 @@ func runLogsQuery(ctx context.Context, out io.Writer, flags logsQueryFlags, now 
 	if order != "desc" && order != "asc" {
 		return fmt.Errorf("--order 只能是 desc 或 asc，收到 %q", flags.Order)
 	}
+	cursor := strings.TrimSpace(flags.Cursor)
+	if cursor != "" && flags.Start == "" {
+		// --since（含没写 --start 时默认的 1h）按每次运行的时刻算：两次运行之间范围往后移，正序会跳过游标到新起点之间的行，
+		// 倒序翻到底时最旧的一段会消失。
+		return errors.New("--cursor 不能和 --since 一起用（含默认的 --since 1h）：请把上一次输出里的 start、end 原样传给 --start、--end")
+	}
 	start, end, err := flags.window(now)
 	if err != nil {
 		return err
@@ -342,7 +353,7 @@ func runLogsQuery(ctx context.Context, out io.Writer, flags logsQueryFlags, now 
 	}
 	defer gateway.Close()
 	rsp, err := logsQuery(ctx, gateway, &logcenterpb.QueryReq{
-		StartAt: start, EndAt: end, Filter: filter, Limit: flags.Limit, Cursor: strings.TrimSpace(flags.Cursor), Order: order,
+		StartAt: start, EndAt: end, Filter: filter, Limit: flags.Limit, Cursor: cursor, Order: order,
 	})
 	if err != nil {
 		return err
@@ -352,6 +363,8 @@ func runLogsQuery(ctx context.Context, out io.Writer, flags logsQueryFlags, now 
 		rows = append(rows, logsRowOf(row))
 	}
 	return printJSON(out, map[string]any{
+		"start":       logsTimeText(start),
+		"end":         logsTimeText(end),
 		"logsql":      rsp.GetLogsql(),
 		"rows":        rows,
 		"next_cursor": rsp.GetNextCursor(),
@@ -384,7 +397,10 @@ func runLogsHits(ctx context.Context, out io.Writer, flags logsHitsFlags, now ti
 			"info": bucket.GetInfo(), "warn": bucket.GetWarn(), "error": bucket.GetError(), "fatal": bucket.GetFatal(), "total": bucket.GetTotal(),
 		})
 	}
-	return printJSON(out, map[string]any{"logsql": rsp.GetLogsql(), "step": rsp.GetStep(), "total": rsp.GetTotal(), "buckets": buckets})
+	return printJSON(out, map[string]any{
+		"start": logsTimeText(start), "end": logsTimeText(end),
+		"logsql": rsp.GetLogsql(), "step": rsp.GetStep(), "total": rsp.GetTotal(), "buckets": buckets,
+	})
 }
 
 // runLogsTail 先打印最近的几行，之后按游标正序轮询：每一轮取 [上次最新一行, 现在 − logsTailLag) 里游标之后的行，
