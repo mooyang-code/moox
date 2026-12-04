@@ -9,6 +9,7 @@ import (
 
 	"github.com/mooyang-code/moox/modules/storage/internal/service/viewindex"
 	pb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"trpc.group/trpc-go/trpc-go/client"
 
 	"trpc.group/trpc-go/trpc-go/log"
@@ -54,21 +55,24 @@ func (f *follower) stop() {
 	<-f.done
 }
 
+// run 一步一步跟随变更日志：每一步（读一页变更、应用、发布完成标记）是一轮，各有一个追踪号，
+// 这一步发布的就绪事件带它（汇聚点开新号）。
 func (f *follower) run() {
 	defer close(f.done)
 	defer f.persistOnExit()
 	retry := retryMin
 	for f.ctx.Err() == nil {
-		err := f.step()
+		ctx := tracecontext.Start(f.ctx, "")
+		err := f.step(ctx)
 		if err == nil {
 			retry = retryMin
-			f.resolved()
+			f.resolved(ctx)
 			continue
 		}
 		if f.ctx.Err() != nil {
 			return
 		}
-		f.failed(err)
+		f.failed(ctx, err)
 		timer := time.NewTimer(retry)
 		select {
 		case <-f.ctx.Done():
@@ -80,45 +84,45 @@ func (f *follower) run() {
 	}
 }
 
-// step 做一轮：必要时载入进度或重建，按间隔落盘游标，读一页变更并应用。
-func (f *follower) step() error {
+// step 做一轮：必要时载入进度或重建，按间隔落盘游标，读一页变更并应用。ctx 是这一步的上下文。
+func (f *follower) step(ctx context.Context) error {
 	if !f.isLoaded() {
-		state, err := f.target.LoadState(f.ctx)
+		state, err := f.target.LoadState(ctx)
 		if err != nil {
 			return fmt.Errorf("读取索引里的跟随进度：%w", err)
 		}
 		if state.Cursor.StoreID == "" {
-			log.Warnf("storage view %s/%s 的索引没有跟随进度，重建索引", f.key.SpaceID, f.key.DatasetID)
-			return f.rebuild()
+			log.WarnContextf(ctx, "storage view %s/%s 的索引没有跟随进度，重建索引", f.key.SpaceID, f.key.DatasetID)
+			return f.rebuild(ctx)
 		}
 		f.setLoaded(state, true)
-		log.Infof("storage view %s/%s 开始跟随变更日志：游标=%d 建成序号=%d", f.key.SpaceID, f.key.DatasetID, state.Cursor.Sequence, state.BuiltSequence)
+		log.InfoContextf(ctx, "storage view %s/%s 开始跟随变更日志：游标=%d 建成序号=%d", f.key.SpaceID, f.key.DatasetID, state.Cursor.Sequence, state.BuiltSequence)
 	}
-	f.maybePersist()
-	rsp, err := f.read()
+	f.maybePersist(ctx)
+	rsp, err := f.read(ctx)
 	if err != nil {
 		return err
 	}
 	if rsp.GetGap() {
-		log.Warnf("storage view %s/%s 跟随变更日志断档（游标 %d 早于日志保留起点，或存储已重建），重建索引", f.key.SpaceID, f.key.DatasetID, f.status().State.Cursor.Sequence)
-		return f.rebuild()
+		log.WarnContextf(ctx, "storage view %s/%s 跟随变更日志断档（游标 %d 早于日志保留起点，或存储已重建），重建索引", f.key.SpaceID, f.key.DatasetID, f.status().State.Cursor.Sequence)
+		return f.rebuild(ctx)
 	}
-	return f.apply(rsp)
+	return f.apply(ctx, rsp)
 }
 
-func (f *follower) rebuild() error {
-	state, err := f.target.Rebuild(f.ctx)
+func (f *follower) rebuild(ctx context.Context) error {
+	state, err := f.target.Rebuild(ctx)
 	if err != nil {
 		return fmt.Errorf("重建索引：%w", err)
 	}
 	f.setLoaded(state, true)
-	log.Infof("storage view %s/%s 索引已重建：从序号 %d 继续跟随，建成序号=%d", f.key.SpaceID, f.key.DatasetID, state.Cursor.Sequence, state.BuiltSequence)
+	log.InfoContextf(ctx, "storage view %s/%s 索引已重建：从序号 %d 继续跟随，建成序号=%d", f.key.SpaceID, f.key.DatasetID, state.Cursor.Sequence, state.BuiltSequence)
 	return nil
 }
 
-func (f *follower) read() (*pb.ReadDatasetChangesRsp, error) {
+func (f *follower) read(ctx context.Context) (*pb.ReadDatasetChangesRsp, error) {
 	wait := f.m.opts.Wait
-	ctx, cancel := context.WithTimeout(f.ctx, wait+readTimeoutMargin)
+	ctx, cancel := context.WithTimeout(ctx, wait+readTimeoutMargin)
 	defer cancel()
 	f.mu.Lock()
 	cursor := toPB(f.state.Cursor)
@@ -138,7 +142,7 @@ func (f *follower) read() (*pb.ReadDatasetChangesRsp, error) {
 }
 
 // apply 按序应用一页变更：连续的行条目合成一组回读写入，完成标记逐条发布。任何一步失败都停在那里，下一轮从游标重读。
-func (f *follower) apply(rsp *pb.ReadDatasetChangesRsp) error {
+func (f *follower) apply(ctx context.Context, rsp *pb.ReadDatasetChangesRsp) error {
 	next := toCursor(rsp.GetNextCursor())
 	changes := rsp.GetChanges()
 	built := f.status().State.BuiltSequence
@@ -147,11 +151,11 @@ func (f *follower) apply(rsp *pb.ReadDatasetChangesRsp) error {
 		if len(change.GetMarker()) > 0 {
 			// 建成前（不大于 H_done）的完成标记只推进游标：建索引期间的周期完成不补发就绪事件。
 			if change.GetSequence() > built {
-				if err := f.target.PublishMarker(f.ctx, change); err != nil {
+				if err := f.target.PublishMarker(ctx, change); err != nil {
 					return fmt.Errorf("发布序号 %d 的完成标记：%w", change.GetSequence(), err)
 				}
 			} else {
-				log.Infof("storage view %s/%s 跳过建索引期间的完成标记 序号=%d 建成序号=%d", f.key.SpaceID, f.key.DatasetID, change.GetSequence(), built)
+				log.InfoContextf(ctx, "storage view %s/%s 跳过建索引期间的完成标记 序号=%d 建成序号=%d", f.key.SpaceID, f.key.DatasetID, change.GetSequence(), built)
 			}
 			f.advance(viewindex.ChangeCursor{StoreID: next.StoreID, Sequence: change.GetSequence()}, false)
 			i++
@@ -166,7 +170,7 @@ func (f *follower) apply(rsp *pb.ReadDatasetChangesRsp) error {
 			// 这组之后本页没有本数据集的条目：游标直接记到已扫描的位置。
 			cursor = next
 		}
-		persisted, err := f.target.ApplyRows(f.ctx, changes[i:j], cursor)
+		persisted, err := f.target.ApplyRows(ctx, changes[i:j], cursor)
 		if err != nil {
 			return fmt.Errorf("应用序号 %d～%d 的行变更：%w", changes[i].GetSequence(), changes[j-1].GetSequence(), err)
 		}
@@ -204,7 +208,7 @@ func (f *follower) advance(cursor viewindex.ChangeCursor, persisted bool) {
 }
 
 // maybePersist 按间隔把只扫描、没有写入的前进落盘，并顺带刷新日志头部（算落后条数用）。
-func (f *follower) maybePersist() {
+func (f *follower) maybePersist(ctx context.Context) {
 	f.mu.Lock()
 	due := time.Since(f.lastPersist) >= f.m.opts.PersistInterval
 	if due {
@@ -214,13 +218,13 @@ func (f *follower) maybePersist() {
 	if !due {
 		return
 	}
-	if head, err := f.m.readHead(f.ctx, f.key); err == nil {
+	if head, err := f.m.readHead(ctx, f.key); err == nil {
 		f.mu.Lock()
 		f.head = max(f.head, head.Sequence)
 		f.mu.Unlock()
 	}
-	if err := f.persist(f.ctx); err != nil {
-		log.Warnf("storage view %s/%s 落盘跟随进度失败，下一轮再试：%v", f.key.SpaceID, f.key.DatasetID, err)
+	if err := f.persist(ctx); err != nil {
+		log.WarnContextf(ctx, "storage view %s/%s 落盘跟随进度失败，下一轮再试：%v", f.key.SpaceID, f.key.DatasetID, err)
 	}
 }
 
@@ -352,7 +356,7 @@ func (f *follower) waitScanned(ctx context.Context, target viewindex.ChangeCurso
 }
 
 // failed 记一次失败：同样的错误连续出现只记第一次。
-func (f *follower) failed(err error) {
+func (f *follower) failed(ctx context.Context, err error) {
 	message := err.Error()
 	f.mu.Lock()
 	repeated := f.lastError == message
@@ -360,16 +364,16 @@ func (f *follower) failed(err error) {
 	f.caughtUp = false
 	f.mu.Unlock()
 	if !repeated && !errors.Is(err, context.Canceled) {
-		log.Errorf("storage view %s/%s 跟随变更日志失败，稍后重试：%v", f.key.SpaceID, f.key.DatasetID, err)
+		log.ErrorContextf(ctx, "storage view %s/%s 跟随变更日志失败，稍后重试：%v", f.key.SpaceID, f.key.DatasetID, err)
 	}
 }
 
-func (f *follower) resolved() {
+func (f *follower) resolved(ctx context.Context) {
 	f.mu.Lock()
 	had := f.lastError != ""
 	f.lastError = ""
 	f.mu.Unlock()
 	if had {
-		log.Infof("storage view %s/%s 跟随变更日志已恢复", f.key.SpaceID, f.key.DatasetID)
+		log.InfoContextf(ctx, "storage view %s/%s 跟随变更日志已恢复", f.key.SpaceID, f.key.DatasetID)
 	}
 }

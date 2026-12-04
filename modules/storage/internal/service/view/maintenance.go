@@ -13,6 +13,7 @@ import (
 	"github.com/mooyang-code/moox/modules/storage/internal/service/viewindex"
 	pb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
 	"github.com/mooyang-code/moox/packages/storagepolicy"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"trpc.group/trpc-go/trpc-go/client"
 
 	"trpc.group/trpc-go/trpc-go/log"
@@ -71,10 +72,12 @@ func (s *Service) StartViewMaintainerAsync(ctx context.Context, opts Maintenance
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+		// 每次维护是一轮，各有一个追踪号。
 		run := func() {
+			roundCtx := tracecontext.Start(loopCtx, "")
 			// 停服时上下文被取消，这一轮没做完不算错误；逐个 View 的失败已经各记了一条，这里的汇总只按警告记。
-			if err := s.maintainOnce(loopCtx, opts); err != nil && loopCtx.Err() == nil {
-				log.Warnf("storage view maintenance failed: %v", err)
+			if err := s.maintainOnce(roundCtx, opts); err != nil && loopCtx.Err() == nil {
+				log.WarnContextf(roundCtx, "storage view maintenance failed: %v", err)
 			}
 		}
 		run()
@@ -298,7 +301,7 @@ func (s *Service) maintainOnce(ctx context.Context, opts MaintenanceOptions) err
 		}
 		if err := s.maintainView(ctx, opts, spec); err != nil {
 			if ctx.Err() == nil {
-				log.Errorf("storage view maintenance %s/%s failed: %v", spec.SpaceID, spec.DatasetID, err)
+				log.ErrorContextf(ctx, "storage view maintenance %s/%s failed: %v", spec.SpaceID, spec.DatasetID, err)
 			}
 			if firstErr == nil {
 				firstErr = err
@@ -330,9 +333,9 @@ func (s *Service) detachInactiveViews(ctx context.Context, active map[observabil
 		_, stillExists := existing[runtime.ref]
 		s.detachView(ctx, runtime, !stillExists)
 		if stillExists {
-			log.Infof("storage view 数据集已停用，View 摘掉、索引保留 space=%s dataset=%s", runtime.ref.spaceID, runtime.ref.datasetID)
+			log.InfoContextf(ctx, "storage view 数据集已停用，View 摘掉、索引保留 space=%s dataset=%s", runtime.ref.spaceID, runtime.ref.datasetID)
 		} else {
-			log.Infof("storage view 数据集已删除，View 摘掉并删除索引 space=%s dataset=%s", runtime.ref.spaceID, runtime.ref.datasetID)
+			log.InfoContextf(ctx, "storage view 数据集已删除，View 摘掉并删除索引 space=%s dataset=%s", runtime.ref.spaceID, runtime.ref.datasetID)
 		}
 	}
 }
@@ -396,7 +399,7 @@ func (s *Service) maintainView(ctx context.Context, opts MaintenanceOptions, spe
 				stats = fullStats
 				metadataOnly = false
 			} else if fullErr != nil {
-				log.Warnf("storage view coverage refresh deferred space=%s dataset=%s: %v", spec.SpaceID, spec.DatasetID, fullErr)
+				log.WarnContextf(ctx, "storage view coverage refresh deferred space=%s dataset=%s: %v", spec.SpaceID, spec.DatasetID, fullErr)
 			}
 		}
 	}

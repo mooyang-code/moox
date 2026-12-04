@@ -385,6 +385,7 @@ func (s *Store) finalizePeriod(ctx context.Context, key []byte, now time.Time) (
 
 // startPeriodFinalizer 每秒扫一遍未完成的周期并判定。启动后第一遍和之后每小时一遍扫全部记录（补判定停机期间到期、
 // 或连续判定失败落出窗口的周期），其余每遍每个（数据集、频率）只扫最近一段：等待中的周期截止时间不晚于收盘后 24 小时。
+// 每一遍是一轮，各有一个追踪号：这一轮判定出的完成标记带它（汇聚点开新号）。
 func (s *Store) startPeriodFinalizer() {
 	if s == nil || s.backgroundCtx == nil {
 		return
@@ -399,8 +400,9 @@ func (s *Store) startPeriodFinalizer() {
 			case <-s.backgroundCtx.Done():
 				return
 			case <-ticker.C:
-				if _, err := s.finalizeDuePeriods(s.backgroundCtx, s.periodNow().UTC(), tick%periodFullScanTicks != 0); err != nil {
-					s.logPeriodFinalizeError(err)
+				roundCtx := tracecontext.Start(s.backgroundCtx, "")
+				if _, err := s.finalizeDuePeriods(roundCtx, s.periodNow().UTC(), tick%periodFullScanTicks != 0); err != nil {
+					s.logPeriodFinalizeError(roundCtx, err)
 				} else {
 					s.clearPeriodFinalizeError()
 				}
@@ -409,7 +411,7 @@ func (s *Store) startPeriodFinalizer() {
 	}()
 }
 
-func (s *Store) logPeriodFinalizeError(err error) {
+func (s *Store) logPeriodFinalizeError(ctx context.Context, err error) {
 	if err == nil {
 		return
 	}
@@ -420,7 +422,7 @@ func (s *Store) logPeriodFinalizeError(err error) {
 		return
 	}
 	s.periodFinalizeLastError = message
-	log.Errorf("storage 周期截止判定失败: %v", err)
+	log.ErrorContextf(ctx, "storage 周期截止判定失败: %v", err)
 }
 
 func (s *Store) clearPeriodFinalizeError() {
