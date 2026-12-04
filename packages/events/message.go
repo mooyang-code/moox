@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/packages/events/eventpb"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -16,6 +17,9 @@ type PublishOptions struct {
 	OccurredAt time.Time
 	SpaceID    string
 	SubjectID  string
+	// TraceID 写进信封的 trace_id，不合格的号直接丢掉（不报错）。Publish 在它为空时取 tracecontext.FromContext(ctx)；
+	// 先存后发的 outbox 用 MarshalMessage，由调用方填这次请求、这一轮的号。
+	TraceID string
 }
 
 type EncodedEvent struct {
@@ -125,6 +129,9 @@ func (r *Registry) Encode(event Event, payload proto.Message, opts PublishOption
 		SpaceId:      opts.SpaceID,
 		SubjectId:    opts.SubjectID,
 		OccurredAt:   opts.OccurredAt.UnixMilli(),
+	}
+	if tracecontext.Valid(opts.TraceID) {
+		message.TraceId = opts.TraceID
 	}
 	if err := registered.Validate(message, payload); err != nil {
 		return EncodedEvent{}, fmt.Errorf("validate %s payload: %w", eventKey(event), err)

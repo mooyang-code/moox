@@ -41,7 +41,7 @@ func TestRunTargetRetryDoesNotHoldBackOtherAccounts(t *testing.T) {
 		[]*eventpb.InstrumentWeightTarget{{InstrumentId: "BTC-USDT-SPOT", MarketType: "spot", TargetWeight: "1"}})
 	normal := logicalTargetDelivery(t, now, "target-normal", "runner-1", "logical-1", nil)
 	for _, delivery := range []*jetstream.Delivery{stuck, normal} {
-		_, err = client.PublishRaw(ctx, delivery.Subject, delivery.RawMessageID, delivery.RawData, delivery.ContentType)
+		_, err = client.PublishRaw(ctx, delivery.Subject, delivery.RawMessageID, delivery.TraceID, delivery.RawData, delivery.ContentType)
 		require.NoError(t, err)
 	}
 
@@ -95,7 +95,7 @@ func TestRunTargetSlowRetriesDoNotStarveOtherAccounts(t *testing.T) {
 		logicalTargetDelivery(t, now, "target-normal", "runner-1", "logical-1", nil),
 	}
 	for _, delivery := range deliveries {
-		_, err = client.PublishRaw(ctx, delivery.Subject, delivery.RawMessageID, delivery.RawData, delivery.ContentType)
+		_, err = client.PublishRaw(ctx, delivery.Subject, delivery.RawMessageID, delivery.TraceID, delivery.RawData, delivery.ContentType)
 		require.NoError(t, err)
 	}
 

@@ -65,7 +65,8 @@ func FromContext(ctx context.Context) string {
 	return id
 }
 
-// Start 建一个带追踪号的上下文：id 不合格（含为空）时生成新号；fields 是追加到日志的键值对（键、值、键、值…）。
+// Start 建一个带追踪号的上下文：id 不合格（含为空）时生成新号；fields 是追加到日志的键值对（键、值、键、值…），
+// 键或值为空的一对、键为 trace_id 的一对不加。
 //
 // 新上下文保留 base 的取消、截止时间与上下文值，但用一条新的 tRPC 消息（codec.WithNewMessage）：
 // 不带 base 消息里的 logger 与元数据，所以 base 带不带号都不会叠出多个 trace_id 字段，
@@ -82,7 +83,7 @@ func Start(base context.Context, id string, fields ...string) context.Context {
 	logFields := make([]log.Field, 0, 1+len(fields)/2)
 	logFields = append(logFields, log.Field{Key: Field, Value: id})
 	for i := 0; i+1 < len(fields); i += 2 {
-		if fields[i] != "" && fields[i] != Field {
+		if fields[i] != "" && fields[i+1] != "" && fields[i] != Field {
 			logFields = append(logFields, log.Field{Key: fields[i], Value: fields[i+1]})
 		}
 	}
