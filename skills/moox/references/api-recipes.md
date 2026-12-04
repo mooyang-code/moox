@@ -36,6 +36,7 @@
 | 资源与运维 › 监控告警 | 总览、到达历史、主机资源、重要日志、告警屏蔽 | `monitor health|arrival|hosts|host-metrics|logs|mute|unmute|mute-status`、`doctor alerts`、`eventbus overview|streams|consumers|consumer|events` |
 | 资源与运维 › 主机工作台、服务管理 | 查询、诊断与重启；增删启停只走 setup | `host list|deployments|routes|catalog|diagnostics|reboot`、`host agent status|run-once --host`、`setup hosts|deploy …`（启停与移除改 `moox.toml` 后部署） |
 | 资源与运维 › 日志中心（“活动日志”页签） | 活动日志 | `activity list` |
+| 资源与运维 › 日志中心（“日志检索”页签） | 按条件查日志、持续看新日志、按级别分桶计数、按追踪号查 | `logs query|tail|hits`（日志中心不可用时 `setup logs`） |
 
 常用写法：
 
@@ -59,6 +60,11 @@
 # 若新账户会话尚未完成首次同步，add-member 会被拒绝；先执行 trade account sync 或稍后重试：
 ./bin/moox-cli trade account sync --account-id <账户ID>
 ./bin/moox-cli trade logical add-member --logical-account-id <组合ID> --account-id <账户ID> --enabled --priority 1 --yes
+
+# 日志：最近 1 小时的错误与关键事件；按管理台报错里的追踪号查一次调用经过的日志；持续看某个组件的新日志
+./bin/moox-cli logs query --important --component trade --since 1h
+./bin/moox-cli logs query --trace <追踪号> --since 2h --order asc
+./bin/moox-cli logs tail --component storage-primary --level warn,error,fatal
 
 # 破坏性：先预览，给用户确认后再加 --yes
 ./bin/moox-cli factor task delete --task-id <任务>

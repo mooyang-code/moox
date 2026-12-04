@@ -96,7 +96,7 @@ export interface LogForm {
   fields: string;
 }
 
-/** 打开页面时的条件：“只看错误与关键事件”默认打开，替代原来的“重要日志”。 */
+/** 打开页面时的条件：默认只看错误与关键事件。 */
 export function defaultForm(): LogForm {
   return { components: [], hosts: [], levels: [], important: true, keyword: "", caller: "", event: "", traceId: "", fields: "" };
 }
