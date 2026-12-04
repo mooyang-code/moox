@@ -279,37 +279,6 @@ export interface NotificationChannel {
   purpose?: NotificationPurpose;
 }
 
-/** 一条重要日志：某个服务的 Error 及以上级别日志，或它显式标出的关键事件。 */
-export interface LogRecord {
-  /** 随写入递增；int64，JSON 里可能是字符串。 */
-  id?: number | string;
-  host_id?: string;
-  component?: string;
-  instance_id?: string;
-  /** info（关键事件）、error、fatal 等。 */
-  level?: string;
-  /** 关键事件的名称；普通的错误日志为空。 */
-  event?: string;
-  message?: string;
-  /** 打日志的代码位置（包/文件:行号）。 */
-  caller?: string;
-  fields?: Record<string, string>;
-  /** 大于 0 表示在这条之前，同一代码位置另有这么多条日志因为太密被合并掉了。 */
-  merged_count?: number | string;
-  /** 日志时刻（毫秒）。 */
-  logged_at?: string;
-}
-
-/** 一个小时里的重要日志条数。 */
-export interface LogBucket {
-  /** 这个小时的起点（毫秒）。 */
-  start_at?: string;
-  /** Error 及以上的条数。 */
-  errors?: number;
-  /** 其余的（关键事件）。 */
-  events?: number;
-}
-
 /** 数据链路逐根到达历史的一个点：收线时刻（毫秒）、到达延迟、与上一条记录之间跳过的根数。 */
 export interface ArrivalHistoryPoint {
   close_at?: string;

@@ -149,9 +149,14 @@ export function opsDeploymentsPath(
   });
 }
 
-/** 日志中心页（活动日志 / 重要日志）。 */
-export function opsLogsPath(tab?: "activity" | "important"): string {
+/** 日志中心页（活动日志 / 日志检索）。 */
+export function opsLogsPath(tab?: "activity" | "search"): string {
   return withQuery("/ops/logs", { tab });
+}
+
+/** 日志检索按追踪号查：时间范围取 atMs（毫秒）前后各 1 小时，按时间正序。 */
+export function opsLogTracePath(traceId: string, atMs: number): string {
+  return withQuery("/ops/logs", { tab: "search", trace: traceId, at: String(Math.trunc(atMs)) });
 }
 
 /** 空间管理页。 */
