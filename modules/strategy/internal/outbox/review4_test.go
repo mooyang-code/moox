@@ -81,7 +81,7 @@ func TestRuntimeLogsIssuesOnceAndRecovery(t *testing.T) {
 			}
 			return newRuntimeTestClient(), nil
 		},
-		Logf: func(format string, args ...any) {
+		Logf: func(_ context.Context, format string, args ...any) {
 			mu.Lock()
 			defer mu.Unlock()
 			logs = append(logs, fmt.Sprintf(format, args...))

@@ -24,6 +24,7 @@ import (
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/period"
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 )
 
 const (
@@ -48,7 +49,8 @@ type Runner struct {
 	MaxBars                   int
 	InitialEquity             float64
 	Now                       func() time.Time
-	Logf                      func(format string, args ...any)
+	// Logf 写回放日志（生产用 log.InfoContextf）：ctx 是这个回放的上下文，日志带它的追踪号。
+	Logf func(ctx context.Context, format string, args ...any)
 	// FinishRetryDelay 是终态写入失败后的初始重试间隔；零值取默认值。
 	FinishRetryDelay time.Duration
 
@@ -91,18 +93,19 @@ func (r *Runner) Run(ctx context.Context) {
 	}
 }
 
-// drain 依次执行全部 pending 回放。
+// drain 依次执行全部 pending 回放：一个回放是一轮，各有一个追踪号。
 func (r *Runner) drain(ctx context.Context) {
 	for ctx.Err() == nil {
-		job, found, err := r.Store.ClaimNextReplay(ctx, r.now())
+		jobCtx := tracecontext.Start(ctx, "")
+		job, found, err := r.Store.ClaimNextReplay(jobCtx, r.now())
 		if err != nil {
-			r.logf("认领回放失败：%v", err)
+			r.logf(jobCtx, "认领回放失败：%v", err)
 			return
 		}
 		if !found {
 			return
 		}
-		r.Execute(ctx, job)
+		r.Execute(jobCtx, job)
 	}
 }
 
@@ -111,9 +114,9 @@ func (r *Runner) drain(ctx context.Context) {
 func (r *Runner) Execute(ctx context.Context, job store.Replay) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			r.logf("回放 %s 执行异常：%v", job.ReplayID, recovered)
+			r.logf(ctx, "回放 %s 执行异常：%v", job.ReplayID, recovered)
 			if err := r.finish(ctx, job.ReplayID, store.ReplayFailed, nil, "回放执行异常，请查看策略模块日志"); err != nil && !errors.Is(err, store.ErrNotFound) {
-				r.logf("写入回放 %s 的终态失败：%v", job.ReplayID, err)
+				r.logf(ctx, "写入回放 %s 的终态失败：%v", job.ReplayID, err)
 			}
 		}
 	}()
@@ -123,14 +126,14 @@ func (r *Runner) Execute(ctx context.Context, job store.Replay) {
 	}
 	raw, marshalErr := json.Marshal(metrics)
 	if marshalErr != nil {
-		r.logf("回放 %s 的指标无法编码：%v", job.ReplayID, marshalErr)
+		r.logf(ctx, "回放 %s 的指标无法编码：%v", job.ReplayID, marshalErr)
 		raw = []byte(`{}`)
 	}
 	if errors.Is(err, errCancelled) {
-		r.logf("回放 %s 已取消", job.ReplayID)
+		r.logf(ctx, "回放 %s 已取消", job.ReplayID)
 		if metrics.Bars > 0 {
 			if recordErr := r.recordCancelledMetrics(ctx, job.ReplayID, raw); recordErr != nil {
-				r.logf("写入回放 %s 取消前的指标失败：%v", job.ReplayID, recordErr)
+				r.logf(ctx, "写入回放 %s 取消前的指标失败：%v", job.ReplayID, recordErr)
 			}
 		}
 		return
@@ -143,20 +146,20 @@ func (r *Runner) Execute(ctx context.Context, job store.Replay) {
 			friendly = fmt.Sprintf("View %s 已不存在，回放无法继续", strings.Join(replayDatasetIDs(job), "、"))
 		}
 		status, message = store.ReplayFailed, friendly
-		r.logf("回放 %s 失败：%v；原始错误：%v", job.ReplayID, err, upstream.RawCause(err))
+		r.logf(ctx, "回放 %s 失败：%v；原始错误：%v", job.ReplayID, err, upstream.RawCause(err))
 	}
 	finishErr := r.finish(ctx, job.ReplayID, status, raw, message)
 	if errors.Is(finishErr, store.ErrNotFound) {
 		// 结束前任务已被取消（取消落在最后一次状态检查之后，或取消后读取又失败）：保留已算出的部分指标。
 		if current, err := r.Store.ReplayStatus(ctx, job.ReplayID); err == nil && current == store.ReplayCancelled && metrics.Bars > 0 {
 			if recordErr := r.recordCancelledMetrics(ctx, job.ReplayID, raw); recordErr != nil {
-				r.logf("写入回放 %s 取消前的指标失败：%v", job.ReplayID, recordErr)
+				r.logf(ctx, "写入回放 %s 取消前的指标失败：%v", job.ReplayID, recordErr)
 			}
 		}
 		return
 	}
 	if finishErr != nil {
-		r.logf("写入回放 %s 的终态失败：%v", job.ReplayID, finishErr)
+		r.logf(ctx, "写入回放 %s 的终态失败：%v", job.ReplayID, finishErr)
 	}
 }
 
@@ -190,7 +193,7 @@ func (r *Runner) retryWrite(ctx context.Context, replayID, what string, write fu
 		if err == nil || errors.Is(err, store.ErrNotFound) || store.IsPermanentWriteError(err) {
 			return err
 		}
-		r.logf("写入回放 %s 的%s失败（第 %d 次），稍后重试：%v", replayID, what, attempt, err)
+		r.logf(ctx, "写入回放 %s 的%s失败（第 %d 次），稍后重试：%v", replayID, what, attempt, err)
 		select {
 		case <-ctx.Done():
 			return err
@@ -397,7 +400,7 @@ func (r *Runner) replay(ctx context.Context, job store.Replay) (Metrics, error) 
 	tuned := compute && len(program.Params) > 0
 	exitWith := func(err error) (Metrics, error) {
 		if flushErr := book.flush(ctx); flushErr != nil {
-			r.logf("回放 %s 退出前落盘已算出的周期失败：%v", job.ReplayID, flushErr)
+			r.logf(ctx, "回放 %s 退出前落盘已算出的周期失败：%v", job.ReplayID, flushErr)
 		}
 		return acc.finish(), err
 	}
@@ -429,7 +432,7 @@ func (r *Runner) replay(ctx context.Context, job store.Replay) (Metrics, error) 
 			// 引擎拒绝的参数（这一期沿用上一期生效的）写进这一期的说明与日志：持续被拒时结果看起来有效、其实没有调参。
 			if rejected := source.Rejected(key); len(rejected) > 0 {
 				decision.Summary.Notes = append(decision.Summary.Notes, rejected...)
-				r.logf("回放 %s 周期 %s：%s", job.ReplayID, bar.BarEnd.UTC().Format(time.RFC3339), strings.Join(rejected, "；"))
+				r.logf(ctx, "回放 %s 周期 %s：%s", job.ReplayID, bar.BarEnd.UTC().Format(time.RFC3339), strings.Join(rejected, "；"))
 			}
 			if err := book.settle(bar, decision, barPrices(replayMarkets, segments, key), barFunding(replayMarkets, segments, key, job.FundingColumn), source.Applied(key)); err != nil {
 				return exitWith(err)
@@ -848,7 +851,7 @@ func (r *Runner) recheckView(ctx context.Context, job store.Replay, taskKey stri
 		return upstream.ViewInfo{}, time.Time{}, fmt.Errorf("View %s %s%s：%w；请重新发起回放", task.DatasetID, when, changed, err)
 	}
 	if view.Generation != task.ViewGeneration {
-		r.logf("回放 %s：View %s %s重建了索引（→ %s），按新索引复查区间通过", job.ReplayID, task.DatasetID, when, view.Generation)
+		r.logf(ctx, "回放 %s：View %s %s重建了索引（→ %s），按新索引复查区间通过", job.ReplayID, task.DatasetID, when, view.Generation)
 	}
 	return view, newEnd, nil
 }
@@ -1200,8 +1203,8 @@ func (r *Runner) initialEquity() float64 {
 	return 1
 }
 
-func (r *Runner) logf(format string, args ...any) {
+func (r *Runner) logf(ctx context.Context, format string, args ...any) {
 	if r.Logf != nil {
-		r.Logf(format, args...)
+		r.Logf(ctx, format, args...)
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/mooyang-code/moox/modules/strategy/internal/warmup"
 	"github.com/mooyang-code/moox/packages/lifecycle"
 	"github.com/mooyang-code/moox/packages/report/logsink"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -60,7 +61,7 @@ func (m *moduleCheck) Refresh(ctx context.Context) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.ok != (reason == "") {
-		log.Infof("strategy_module_check_changed ready=%t reason=%s", reason == "", reason)
+		log.InfoContextf(ctx, "strategy_module_check_changed ready=%t reason=%s", reason == "", reason)
 	}
 	m.ok, m.reason = reason == "", reason
 }
@@ -85,9 +86,9 @@ func (m *moduleCheck) Reason() string {
 	return m.reason
 }
 
-// runModuleCheck 启动后先快速检查（见 refreshUntilReady），之后按常规周期刷新，直到 ctx 结束。
+// runModuleCheck 启动后先快速检查（见 refreshUntilReady），之后按常规周期刷新，直到 ctx 结束。每次检查是一轮，各有一个追踪号。
 func runModuleCheck(ctx context.Context, check *moduleCheck) {
-	check.Refresh(ctx)
+	check.Refresh(tracecontext.Start(ctx, ""))
 	refreshUntilReady(ctx, check, lifecycleStartupRefreshEvery, lifecycleStartupWindow)
 	ticker := time.NewTicker(lifecycleRefreshEvery)
 	defer ticker.Stop()
@@ -96,7 +97,7 @@ func runModuleCheck(ctx context.Context, check *moduleCheck) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			check.Refresh(ctx)
+			check.Refresh(tracecontext.Start(ctx, ""))
 		}
 	}
 }
@@ -113,7 +114,7 @@ func refreshUntilReady(ctx context.Context, check *moduleCheck, every, window ti
 			return
 		case <-timer.C:
 		}
-		check.Refresh(ctx)
+		check.Refresh(tracecontext.Start(ctx, ""))
 	}
 }
 
