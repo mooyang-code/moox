@@ -24,7 +24,6 @@ import (
 	primarystore "github.com/mooyang-code/moox/modules/storage/internal/service/primarystore"
 	viewservice "github.com/mooyang-code/moox/modules/storage/internal/service/view"
 	pb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
-	_ "github.com/mooyang-code/moox/packages/clsreporter/logcls"
 	"github.com/mooyang-code/moox/packages/dataformat"
 	"github.com/mooyang-code/moox/packages/events"
 	// 注册与 catalog.yaml max_body_bytes(32 MiB) 对齐的 tRPC 帧上限（64 MiB）及有界 zstd 字典压缩。
@@ -57,7 +56,7 @@ func main() {
 		err = fmt.Errorf("未知的 Storage 角色 %q，只支持 primary 和 view", os.Getenv("MOOX_STORAGE_ROLE"))
 	}
 	if err != nil {
-		// Fatalf 写完会先把日志队列发出去再退出，这最后一条错误才进得了重要日志。
+		// Fatalf 写完会先把日志队列发给日志中心再退出，这最后一条错误才进得了日志中心。
 		tlog.Fatalf("storage exited: %v", err)
 	}
 }

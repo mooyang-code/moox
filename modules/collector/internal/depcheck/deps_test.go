@@ -14,7 +14,6 @@ import (
 	_ "github.com/mooyang-code/moox/modules/collector/internal/serverless/market_data"
 	_ "github.com/mooyang-code/moox/modules/collector/internal/streamapp"
 	_ "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
-	_ "github.com/mooyang-code/moox/packages/clsreporter/logcls"
 	_ "github.com/mooyang-code/moox/packages/healthz"
 	_ "github.com/mooyang-code/moox/packages/healthz/trpclog"
 	_ "github.com/mooyang-code/moox/packages/healthz/trpcrecovery"

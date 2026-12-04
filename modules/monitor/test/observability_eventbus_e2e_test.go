@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
 	observabilityconsumer "github.com/mooyang-code/moox/modules/monitor/internal/observability/eventconsumer"
 	"github.com/mooyang-code/moox/packages/events"
 	"github.com/mooyang-code/moox/packages/events/eventpb"
@@ -38,7 +37,7 @@ func TestUnifiedObservabilityDurableFailureAndRestartFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var metricCalls, logCalls, retryCalls int
+	var metricCalls, retryCalls int
 	routes := observabilityconsumer.Routes{
 		Metrics: func(_ context.Context, message *eventpb.EventMessage, _ *metricspb.MetricReport) error {
 			metricCalls++
@@ -48,10 +47,6 @@ func TestUnifiedObservabilityDurableFailureAndRestartFlow(t *testing.T) {
 					return errors.New("temporary metrics store outage")
 				}
 			}
-			return nil
-		},
-		Logs: func(context.Context, *eventpb.EventMessage, *metricspb.LogReport) error {
-			logCalls++
 			return nil
 		},
 	}
@@ -66,28 +61,16 @@ func TestUnifiedObservabilityDurableFailureAndRestartFlow(t *testing.T) {
 
 	publishObservabilityMetric(t, ctx, publisher, "metrics-deduplicated")
 	publishObservabilityMetric(t, ctx, publisher, "metrics-deduplicated")
-	if _, err := publisher.Publish(ctx, events.ObservabilityLogReported, &metricspb.LogReport{
-		ServiceName: "trade", InstanceId: "trade@overseas", NodeId: "overseas", BootId: "boot-1",
-		Records: []*metricspb.LogRecord{{Sequence: 1, LoggedAt: time.Now().UnixMilli(), Level: "error", Message: "下单失败"}},
-	}, events.PublishOptions{
-		EventID: uuid.Must(uuid.NewV7()).String(), OccurredAt: time.Now().UTC(),
-		SpaceID: "mooxsys", SubjectID: "trade/trade@overseas",
-	}); err != nil {
+	delivery := fetchObservabilityDelivery(t, ctx, consumer)
+	result := consumer.Handle(ctx, delivery)
+	if result.Decision != jetstream.ACK {
+		t.Fatalf("initial route decision=%v err=%v", result.Decision, result.Err)
+	}
+	if err := jetstream.ApplyHandlerResult(ctx, delivery, result); err != nil {
 		t.Fatal(err)
 	}
-
-	for range 2 {
-		delivery := fetchObservabilityDelivery(t, ctx, consumer)
-		result := consumer.Handle(ctx, delivery)
-		if result.Decision != jetstream.ACK {
-			t.Fatalf("initial route decision=%v err=%v", result.Decision, result.Err)
-		}
-		if err := jetstream.ApplyHandlerResult(ctx, delivery, result); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if metricCalls != 1 || logCalls != 1 {
-		t.Fatalf("deduplicated route calls metrics=%d logs=%d", metricCalls, logCalls)
+	if metricCalls != 1 {
+		t.Fatalf("deduplicated route calls metrics=%d", metricCalls)
 	}
 
 	publishObservabilityMetric(t, ctx, publisher, "metrics-retry")

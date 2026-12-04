@@ -11,7 +11,6 @@ import (
 	_ "trpc.group/trpc-go/trpc-metrics-prometheus"
 
 	"github.com/mooyang-code/moox/modules/admin/internal/bootstrap"
-	_ "github.com/mooyang-code/moox/packages/clsreporter/logcls"
 	"github.com/mooyang-code/moox/packages/healthz/trpclog"
 	"trpc.group/trpc-go/trpc-go/log"
 )

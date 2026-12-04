@@ -26,14 +26,14 @@ func TestConsumerEventFilterCoversTheWholeFamily(t *testing.T) {
 	if StrategyViewReadyConsumer.WithName("").Name() != StrategyViewReadyConsumer.Name() {
 		t.Fatalf("empty WithName changed name")
 	}
-	// 多事件消费者使用 FilterSubjects。
-	multiCfg := ConsumerConfig{Consumer: MonitorObservabilityConsumer}
+	// 多事件消费者使用 FilterSubjects（同一 Stream 的两个事件）。
+	multiCfg := ConsumerConfig{Consumer: DurableConsumer{name: "multi", events: []Event{DatasetPeriodCompleted, ViewDataReady}}}
 	multiFilters, err := consumerEventFilters(registry, multiCfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	multiTransport := jetstreamConsumerConfig(multiCfg, multiFilters)
-	if multiTransport.Stream != StreamObservability || multiTransport.FilterSubject != "" || len(multiTransport.FilterSubjects) != 2 {
+	if multiTransport.Stream != StreamStorage || multiTransport.FilterSubject != "" || len(multiTransport.FilterSubjects) != 2 {
 		t.Fatalf("multiTransport = %+v", multiTransport)
 	}
 	if _, err := consumerEventFilters(registry, ConsumerConfig{}); err == nil {

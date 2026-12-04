@@ -10,7 +10,6 @@ import (
 
 	"github.com/mooyang-code/moox/modules/archive/internal/bootstrap"
 	"github.com/mooyang-code/moox/modules/archive/internal/config"
-	_ "github.com/mooyang-code/moox/packages/clsreporter/logcls"
 	"github.com/mooyang-code/moox/packages/healthz/trpclog"
 	_ "github.com/mooyang-code/moox/packages/healthz/trpcrecovery"
 	_ "trpc.group/trpc-go/trpc-filter/recovery"
@@ -30,7 +29,7 @@ func main() {
 		return
 	}
 	if err := run(); err != nil {
-		// Fatalf 写完会先把日志队列发出去再退出，这最后一条错误才进得了重要日志。
+		// Fatalf 写完会先把日志队列发给日志中心再退出，这最后一条错误才进得了日志中心。
 		log.Fatalf("archive-mgr exited: %v", err)
 	}
 }
