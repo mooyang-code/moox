@@ -160,6 +160,12 @@ func evaluateHold(rule *dsl.CompiledRule, frame Frame, sets ruleSets, previous R
 			exit(id)
 			continue
 		}
+		// 超过 max_age_bars：不再算新标的，出场。
+		if _, gone := sets.retired[id]; gone {
+			exit(id)
+			explain.items[id] = sets.retiredItem(rule.Rule.ID, id)
+			continue
+		}
 		// 止损每根都判，与其他原因同根成立时按止损记（冷却按 stop.cooldown_bars）。
 		if entry, ok := previous.Entries[id]; ok && stops != nil {
 			updated, hit := stops.check(id, entry)
