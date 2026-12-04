@@ -25,6 +25,11 @@ const (
 	KeySyncFallbackSource = "sync.fallback_source"
 	// KeySyncBoards 是同步 A 股标签快照时按板块筛选的列表（逗号分隔的板块名，如 sh_main,sz_main,chinext,star）；不写表示全部。
 	KeySyncBoards = "sync.boards"
+	// KeySyncExcludeCategories 是同步快照时要剔除的数据源产品分类（逗号分隔，如币安产品列表的 bStocks、stablecoin）；
+	// 按标的的基础币匹配，不写表示不按分类剔除。配置了它的标签每次同步都要先取到分类，取不到按同步失败处理、成员不变。
+	KeySyncExcludeCategories = "sync.exclude_categories"
+	// KeySyncExcludeBases 是同步快照时要剔除的基础币（逗号分隔，如 EUR,PAXG），补数据源分类没有覆盖到的。
+	KeySyncExcludeBases = "sync.exclude_bases"
 	// KeySyncCron 是标的同步的 cron 表达式；KeySyncTimezone 是它的时区。
 	KeySyncCron     = "sync.cron"
 	KeySyncTimezone = "sync.timezone"
@@ -56,8 +61,21 @@ func FallbackSource(tag *storagepb.Tag) string { return lower(tag, KeySyncFallba
 
 // Boards 返回标签配置的板块筛选列表（小写、去重、保序）；未配置时返回 nil。
 // 逗号之间的空段会保留为空串，由调用方按非法配置拒绝，避免静默漏写。
-func Boards(tag *storagepb.Tag) []string {
-	raw := strings.TrimSpace(tag.GetAttributes()[KeySyncBoards])
+func Boards(tag *storagepb.Tag) []string { return list(tag, KeySyncBoards, strings.ToLower) }
+
+// ExcludeCategories 返回要剔除的产品分类（小写、去重、保序）；未配置时返回 nil。空段保留为空串，由调用方拒绝。
+func ExcludeCategories(tag *storagepb.Tag) []string {
+	return list(tag, KeySyncExcludeCategories, strings.ToLower)
+}
+
+// ExcludeBases 返回要剔除的基础币（大写、去重、保序）；未配置时返回 nil。空段保留为空串，由调用方拒绝。
+func ExcludeBases(tag *storagepb.Tag) []string {
+	return list(tag, KeySyncExcludeBases, strings.ToUpper)
+}
+
+// list 读逗号分隔的属性：每段去空白后按 normalize 归一、去重、保序；未配置时返回 nil。
+func list(tag *storagepb.Tag, key string, normalize func(string) string) []string {
+	raw := strings.TrimSpace(tag.GetAttributes()[key])
 	if raw == "" {
 		return nil
 	}
@@ -65,12 +83,12 @@ func Boards(tag *storagepb.Tag) []string {
 	out := make([]string, 0, len(parts))
 	seen := make(map[string]bool, len(parts))
 	for _, part := range parts {
-		board := strings.ToLower(strings.TrimSpace(part))
-		if seen[board] {
+		value := normalize(strings.TrimSpace(part))
+		if seen[value] {
 			continue
 		}
-		seen[board] = true
-		out = append(out, board)
+		seen[value] = true
+		out = append(out, value)
 	}
 	return out
 }

@@ -25,6 +25,14 @@ type ListerKey struct {
 
 type Listers map[ListerKey]Lister
 
+// CategoryLister 给出数据源对基础币的产品分类：基础币（大写）→ 分类（小写）。
+type CategoryLister interface {
+	BaseCategories(context.Context) (map[string][]string, error)
+}
+
+// CategoryListers 的键是数据源（标签的 sync.source）。
+type CategoryListers map[string]CategoryLister
+
 // IndexListerKey 定位一个市场里某个数据源上某个指数的成分股列表。
 type IndexListerKey struct {
 	MarketID string
