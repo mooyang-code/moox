@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"reflect"
 	"slices"
@@ -19,9 +20,13 @@ import (
 // 2026-12-03 00:00:00 UTC
 const testDay = int64(1_796_256_000_000)
 
+// testNow 是存储的假时钟：测试数据（testDay 前一天到后两天）与随机的查询范围（最晚到 testDay 后三天）
+// 都落在“保留期起点”到“现在 + 1 天”之间，不会被截掉。
+const testNow = testDay + 2*dayMillis + 12*3600_000
+
 func openStore(t *testing.T) *storage.Storage {
 	t.Helper()
-	s, err := storage.Open(t.TempDir(), storage.Options{NoSync: true, Now: func() time.Time { return time.UnixMilli(testDay + 12*3600_000) }})
+	s, err := storage.Open(t.TempDir(), storage.Options{NoSync: true, Now: func() time.Time { return time.UnixMilli(testNow) }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -427,6 +432,72 @@ func TestQueryInvalid(t *testing.T) {
 }
 
 func encodeCursorRaw(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
+
+// 时间范围截到“保留期起点”到“现在 + 1 天”之间：误传的微秒时间戳、MaxInt64 都快速返回，Hits 的桶数有上界；
+// 整段早于保留期时返回空页、空结果，不报错；LogsQL 文本用截后的范围。
+func TestQueryClampsRange(t *testing.T) {
+	s := openStore(t)
+	rows := genRows(rand.New(rand.NewPCG(7, 7)), 2000)
+	writeRows(t, s, rows, 3)
+	e := New(s, Options{})
+	ctx := context.Background()
+	lo, hi := s.RetainedFrom(time.UnixMilli(testNow)), testNow+FutureHorizon.Milliseconds()
+	if lo != testDay-5*dayMillis {
+		t.Fatalf("保留期起点：%d", lo)
+	}
+	for name, r := range map[string][2]int64{
+		"结束时间误传成微秒":     {testDay - dayMillis, testNow * 1000},
+		"结束时间 MaxInt64": {1, math.MaxInt64},
+		"开始时间也是微秒":      {testDay * 1000, math.MaxInt64},
+	} {
+		began := time.Now()
+		h, err := e.Hits(ctx, r[0], r[1], Filter{})
+		if err != nil {
+			t.Fatalf("%s：%v", name, err)
+		}
+		if len(h.Buckets) > hitBuckets {
+			t.Fatalf("%s：桶数 %d", name, len(h.Buckets))
+		}
+		start, end := min(max(r[0], lo), hi), min(max(r[1], lo), hi)
+		want := 0
+		for _, row := range rows {
+			if row.Time >= start && row.Time < end {
+				want++
+			}
+		}
+		if h.Total != want {
+			t.Fatalf("%s：Hits 合计 %d，期望 %d", name, h.Total, want)
+		}
+		if !strings.HasPrefix(h.LogsQL, "_time:["+formatTime(start)+", "+formatTime(end)+")") {
+			t.Fatalf("%s：LogsQL 没有用截后的范围：%s", name, h.LogsQL)
+		}
+		all, _ := fetchAll(t, e, Request{Start: r[0], End: r[1], Limit: 1000})
+		if len(all) != want {
+			t.Fatalf("%s：Query 翻完 %d 行，期望 %d", name, len(all), want)
+		}
+		if took := time.Since(began); took > 5*time.Second {
+			t.Fatalf("%s：耗时 %s", name, took)
+		}
+	}
+
+	// 整段早于保留期：空页、空结果，不报错。
+	start, end := lo-2*dayMillis, lo-dayMillis
+	page, err := e.Query(ctx, Request{Start: start, End: end, Cursor: encodeCursor(key{time: start + 1, stream: "a@b", boot: "b", seq: 1})})
+	if err != nil || len(page.Rows) != 0 || page.HasMore || page.Next != "" {
+		t.Fatalf("早于保留期的 Query：%+v，%v", page, err)
+	}
+	if want := "_time:[" + formatTime(lo) + ", " + formatTime(lo) + ")"; page.LogsQL != want {
+		t.Fatalf("LogsQL：%s", page.LogsQL)
+	}
+	h, err := e.Hits(ctx, start, end, Filter{Levels: []string{"error"}})
+	if err != nil || len(h.Buckets) != 0 || h.Total != 0 || h.LogsQL == "" {
+		t.Fatalf("早于保留期的 Hits：%+v，%v", h, err)
+	}
+	// 范围为空也照样校验条件。
+	if _, err := e.Query(ctx, Request{Start: start, End: end, Filter: Filter{Levels: []string{"debug"}}}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("范围为空时的不合法条件：%v", err)
+	}
+}
 
 // 规范化的 LogsQL 文本（设计 6.5 的对应表）。
 func TestLogsQL(t *testing.T) {

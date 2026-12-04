@@ -204,12 +204,16 @@ func quoteField(name string) string {
 	return quote(name)
 }
 
-// compiled 是编译好的条件：过滤树、按块跳过的条件、流过滤。
+// compiled 是编译好的条件：时间范围、过滤树、按块跳过的条件、流过滤。
 type compiled struct {
-	tree    andNode
-	conds   []storage.Cond
-	streams *streamNode
+	start, end int64
+	tree       andNode
+	conds      []storage.Cond
+	streams    *streamNode
 }
+
+// empty 报告时间范围是否为空（截到存储里可能有数据的范围之后）。
+func (c *compiled) empty() bool { return c.start >= c.end }
 
 // 不能作为字段条件的内置列：时间与流有专门的条件，序号不是文本列。
 var reservedFieldKeys = []string{storage.ColTime, storage.ColStreamName, storage.ColSeq}
@@ -218,7 +222,7 @@ var reservedFieldKeys = []string{storage.ColTime, storage.ColStreamName, storage
 // 精确值用它的分词结果（值相等则分词结果相同）；子串只用两个以上相邻汉字的两字组合（子串两端不一定落在词的边界上，
 // 分词结果不能用，汉字也不能用 Tokens 取整串）；OR 之下的条件不用。
 func compile(start, end int64, f Filter) (compiled, error) {
-	var c compiled
+	c := compiled{start: start, end: end}
 	c.tree.children = append(c.tree.children, timeNode{start: start, end: end})
 	// 多选项排好序，规范化的 LogsQL 文本才与选择的先后无关。
 	components, hosts := cleanList(f.Components), cleanList(f.Hosts)
