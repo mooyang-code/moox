@@ -29,6 +29,9 @@ const (
 	// hitBuckets 是 Hits 大约分的桶数。
 	hitBuckets = 60
 	dayMillis  = 24 * 3600 * 1000
+	// FutureHorizon 是查询时间范围上界比“现在”最多晚多少：写入只收晚于现在 10 分钟以内的行（ingest.FutureWindow），
+	// 再晚不会有数据。
+	FutureHorizon = 24 * time.Hour
 )
 
 var (
@@ -163,14 +166,22 @@ func decodeCursor(s string) (key, error) {
 	return key{time: t, seq: seq, stream: parts[2], boot: parts[3]}, nil
 }
 
-// prepare 校验时间范围、编译条件，取一个执行名额并设好时限。返回的 release 要在结束时调用。
+// prepare 校验时间范围、编译条件，取一个执行名额并设好时限。返回的 finish 要在结束时调用。
+// 时间范围先截到存储里可能有数据的范围：保留期起点（与每小时检查删分区的口径一致）到“现在 + 1 天”，
+// 误传的范围（微秒时间戳、MaxInt64）不会按跨度分配桶或逐日空转。截完为空时 c.empty() 为真，不取名额，finish 为空。
 func (e *Engine) prepare(ctx context.Context, method string, start, end int64, f Filter) (compiled, context.Context, func(error) error, error) {
 	if start <= 0 || end <= 0 || start >= end {
 		return compiled{}, nil, nil, fmt.Errorf("%w：时间范围必填，且开始早于结束", ErrInvalid)
 	}
+	now := e.store.Now()
+	lo, hi := e.store.RetainedFrom(now), now.UnixMilli()+FutureHorizon.Milliseconds()
+	start, end = min(max(start, lo), hi), min(max(end, lo), hi)
 	c, err := compile(start, end, f)
 	if err != nil {
 		return compiled{}, nil, nil, fmt.Errorf("%w：%v", ErrInvalid, err)
+	}
+	if c.empty() {
+		return c, ctx, nil, nil
 	}
 	began := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, e.opts.Timeout)
@@ -278,13 +289,13 @@ func better(k, o key, asc bool) bool {
 
 // Query 按条件取一页（设计 6.4）：按方向排序，从游标之后取最多 limit 行且编码后不超过 3MB。
 // 按 UTC 日从近到远（倒序）或从远到近（正序）扫描，攒够一页（多取一行判断后面还有没有）就不再看更远的日子。
+// 时间范围截到保留期起点与“现在 + 1 天”之间，截完为空时返回空页（没有行、没有游标），LogsQL 文本用截后的范围。
 func (e *Engine) Query(ctx context.Context, req Request) (Page, error) {
 	limit := req.Limit
 	if limit <= 0 {
 		limit = DefaultLimit
 	}
 	limit = min(limit, MaxLimit)
-	start, end := req.Start, req.End
 	var after *key
 	if req.Cursor != "" {
 		k, err := decodeCursor(req.Cursor)
@@ -293,9 +304,12 @@ func (e *Engine) Query(ctx context.Context, req Request) (Page, error) {
 		}
 		after = &k
 	}
-	c, ctx, finish, err := e.prepare(ctx, "query", start, end, req.Filter)
+	c, ctx, finish, err := e.prepare(ctx, "query", req.Start, req.End, req.Filter)
 	if err != nil {
 		return Page{}, err
+	}
+	if c.empty() {
+		return Page{LogsQL: c.tree.logsql()}, nil
 	}
 	page, err := e.query(ctx, &c, req, limit, after)
 	return page, finish(err)
@@ -303,7 +317,7 @@ func (e *Engine) Query(ctx context.Context, req Request) (Page, error) {
 
 func (e *Engine) query(ctx context.Context, c *compiled, req Request, limit int, after *key) (Page, error) {
 	page := Page{LogsQL: c.tree.logsql(), Next: req.Cursor}
-	start, end := req.Start, req.End
+	start, end := c.start, c.end
 	if after != nil {
 		// 游标所在的那一毫秒还要看：同一毫秒里排在游标之后的行
 		if req.Asc {
@@ -486,16 +500,21 @@ func bucketLayout(start, end int64) (step, first int64, n int) {
 }
 
 // Hits 按同一组条件统计 [start, end) 里各时间桶、各级别的条数（设计 6.6）。各桶之和等于同条件 Query 翻完的总行数。
+// 范围同 Query 截到保留期起点与“现在 + 1 天”之间，截完为空时返回空结果（没有桶）。
 func (e *Engine) Hits(ctx context.Context, start, end int64, f Filter) (Hits, error) {
 	c, ctx, finish, err := e.prepare(ctx, "hits", start, end, f)
 	if err != nil {
 		return Hits{}, err
 	}
-	hits, err := e.hits(ctx, &c, start, end)
+	if c.empty() {
+		return Hits{LogsQL: c.tree.logsql()}, nil
+	}
+	hits, err := e.hits(ctx, &c)
 	return hits, finish(err)
 }
 
-func (e *Engine) hits(ctx context.Context, c *compiled, start, end int64) (Hits, error) {
+func (e *Engine) hits(ctx context.Context, c *compiled) (Hits, error) {
+	start, end := c.start, c.end
 	step, first, n := bucketLayout(start, end)
 	out := Hits{Step: step, Buckets: make([]Bucket, n), LogsQL: c.tree.logsql()}
 	for i := range out.Buckets {
