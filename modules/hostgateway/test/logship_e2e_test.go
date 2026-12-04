@@ -1,3 +1,5 @@
+//go:build logship_e2e
+
 package test
 
 import (
@@ -44,6 +46,9 @@ const logCenterService = "trpc.moox.logcenter.LogCenter"
 //  2. 本机回环直连：控制机上的组件直连 11460，不经网关；用真实返回的错误核对分类（连不上、服务不存在、超时重发，ret_info 丢弃）。
 //  3. 跨主机：存储机上的 host-gateway（作为 Ingest 调用方的规则放宽）签名后经控制机网关的 11003 转发，网关验签后转给 11460；
 //     下游的框架错误经网关后码不变，仍判为通道问题。
+//
+// 固定端口会和同模块别的包（controlplane 的测试也监听 11112）并行时冲突，所以带 logship_e2e 构建标签，
+// 普通 go test ./... 不跑，由 make test-e2e-gates（scripts/test/gates/run-e2e-gates.sh）单独运行。
 func TestLogshipReachesLogCenterThroughGateway(t *testing.T) {
 	ca := testcert.New(t, nil)
 	raw := testsnapshot.New(t, "control") // 全部组件（含 logcenter、trade）部署在控制机上

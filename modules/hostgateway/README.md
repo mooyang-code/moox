@@ -9,6 +9,12 @@
 go test -count=1 ./modules/hostgateway/...
 ```
 
+日志上报的端到端测试（`test/logship_e2e_test.go`）占固定端口 `127.0.0.1:11003/11112/11460`，带 `logship_e2e` 构建标签，普通 `go test` 不跑，由 `make test-e2e-gates` 运行：
+
+```bash
+go test -count=1 -tags logship_e2e -run '^TestLogshipReachesLogCenterThroughGateway$' ./modules/hostgateway/test
+```
+
 ## 配置
 
 `config/app.yaml` 使用 `packages/servicecatalog/hostgatewayconfig` 的共享配置结构；`config/trpc_go.yaml` 配置刷新与指标定时器。`app.yaml` 由部署按拓扑渲染；MooX CA 根证书、主机证书和主机签名私钥来自控制机签发的身份包，运行端只读取已有身份文件。
