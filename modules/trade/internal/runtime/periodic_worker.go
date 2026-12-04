@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -56,7 +57,7 @@ func (w *PeriodicWorker) WakeOnce(key string) {
 
 var errPeriodicWorkerConfig = errors.New("trade runtime: PeriodicWorker is not configured")
 
-// Run 启动时先运行一次，之后每个间隔和每次唤醒各运行一次，直到 ctx 结束。
+// Run 启动时先运行一次，之后每个间隔和每次唤醒各运行一次，直到 ctx 结束。每次运行是一轮，各有一个追踪号。
 func (w *PeriodicWorker) Run(ctx context.Context) error {
 	if w == nil || w.Task == nil {
 		return errPeriodicWorkerConfig
@@ -68,15 +69,15 @@ func (w *PeriodicWorker) Run(ctx context.Context) error {
 	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
-	w.runOnce(ctx)
+	w.runOnce(tracecontext.Start(ctx, ""))
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
-			w.runOnce(ctx)
+			w.runOnce(tracecontext.Start(ctx, ""))
 		case <-w.wake:
-			w.runOnce(ctx)
+			w.runOnce(tracecontext.Start(ctx, ""))
 		}
 	}
 }
@@ -96,6 +97,6 @@ func (w *PeriodicWorker) runOnce(ctx context.Context) {
 		if name == "" {
 			name = "定时任务"
 		}
-		log.Warnf("交易关注项：%s有失败，下次再试：%v", name, err)
+		log.WarnContextf(ctx, "交易关注项：%s有失败，下次再试：%v", name, err)
 	}
 }
