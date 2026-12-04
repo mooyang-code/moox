@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"sync/atomic"
 	"time"
+
+	"github.com/mooyang-code/moox/packages/dataformat"
 )
 
 // part 目录里的文件（设计 6.3）。
@@ -19,7 +21,8 @@ const (
 	columnsFile = "columns.bin"
 	bloomsFile  = "blooms.bin"
 
-	formatVersion = 1
+	// formatVersion 是 part 的格式版本，与部署预检比对的 data-format 用同一个常量。
+	formatVersion = dataformat.LogCenterStorageVersion
 )
 
 // partMeta 是 meta.json 的内容。
