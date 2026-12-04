@@ -6,38 +6,14 @@ import (
 	"testing"
 
 	"github.com/mooyang-code/moox/packages/tracecontext"
-	"go.uber.org/zap"
-	"go.uber.org/zap/zapcore"
-	"go.uber.org/zap/zaptest/observer"
+	"github.com/mooyang-code/moox/packages/tracecontext/tracetest"
 	"trpc.group/trpc-go/trpc-go/log"
-	"trpc.group/trpc-go/trpc-go/plugin"
 )
-
-// observerWriter 把 zap 观察器的 core 交给 tRPC 的默认 logger，测试里检查日志字段。
-type observerWriter struct{ core zapcore.Core }
-
-func (observerWriter) Type() string { return "log" }
-
-func (w observerWriter) Setup(_ string, decoder plugin.Decoder) error {
-	output := decoder.(*log.Decoder)
-	output.Core, output.ZapLevel = w.core, zap.NewAtomicLevelAt(zapcore.DebugLevel)
-	return nil
-}
-
-func observeLogs(t *testing.T) *observer.ObservedLogs {
-	t.Helper()
-	core, logs := observer.New(zapcore.DebugLevel)
-	log.RegisterWriter("jetstream_observer", observerWriter{core: core})
-	previous := log.GetDefaultLogger()
-	log.SetLogger(log.NewZapLog(log.Config{{Writer: "jetstream_observer"}}))
-	t.Cleanup(func() { log.SetLogger(previous) })
-	return logs
-}
 
 // 每条消息在自己的追踪号下处理：号取消息头（没有就生成），日志另带 event_id；
 // 处理函数与 ActionReporter 拿到同一个号，批内被连带退回、没进处理函数的消息也用它自己的号上报。
 func TestRunnerHandlesEachDeliveryUnderItsTraceID(t *testing.T) {
-	logs := observeLogs(t)
+	logs := tracetest.Observe(t)
 	var actions []string
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

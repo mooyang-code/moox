@@ -7,49 +7,13 @@ import (
 	"testing"
 	"time"
 
-	"go.uber.org/zap"
-	"go.uber.org/zap/zapcore"
-	"go.uber.org/zap/zaptest/observer"
+	"github.com/mooyang-code/moox/packages/tracecontext/tracetest"
 	"trpc.group/trpc-go/trpc-go/codec"
 	"trpc.group/trpc-go/trpc-go/filter"
 	"trpc.group/trpc-go/trpc-go/log"
-	"trpc.group/trpc-go/trpc-go/plugin"
 )
 
 var newID = regexp.MustCompile(`^[0-9a-f]{16}$`)
-
-// observerWriter 是测试用的日志输出：把 zap 观察器的 core 交给 tRPC 的默认 logger。
-type observerWriter struct{ core zapcore.Core }
-
-func (observerWriter) Type() string { return "log" }
-
-func (w observerWriter) Setup(_ string, decoder plugin.Decoder) error {
-	output := decoder.(*log.Decoder)
-	output.Core, output.ZapLevel = w.core, zap.NewAtomicLevelAt(zapcore.DebugLevel)
-	return nil
-}
-
-// observe 把默认 logger 换成观察器，测试结束时换回来。
-func observe(t *testing.T) *observer.ObservedLogs {
-	t.Helper()
-	core, logs := observer.New(zapcore.DebugLevel)
-	log.RegisterWriter("tracecontext_observer", observerWriter{core: core})
-	previous := log.GetDefaultLogger()
-	log.SetLogger(log.NewZapLog(log.Config{{Writer: "tracecontext_observer"}}))
-	t.Cleanup(func() { log.SetLogger(previous) })
-	return logs
-}
-
-// fieldValues 返回一条日志里某个键的全部取值（同名字段出现几次就有几个）。
-func fieldValues(entry observer.LoggedEntry, key string) []string {
-	var values []string
-	for _, field := range entry.Context {
-		if field.Key == key {
-			values = append(values, field.String)
-		}
-	}
-	return values
-}
 
 func requestContext(t *testing.T, metadata codec.MetaData) context.Context {
 	t.Helper()
@@ -96,7 +60,7 @@ func TestFilterRegistered(t *testing.T) {
 
 // 在已带号的上下文（Start 建的，或经过滤器的请求）上再调 Start，输出只有一个 trace_id 字段，就是新的号。
 func TestStartOnTracedContextLogsOneTraceID(t *testing.T) {
-	logs := observe(t)
+	logs := tracetest.Observe(t)
 	first := Start(context.Background(), "first")
 	second := Start(first, "second", "event_id", "event-1")
 	log.InfoContextf(second, "处理")
@@ -107,13 +71,13 @@ func TestStartOnTracedContextLogsOneTraceID(t *testing.T) {
 	if len(entries) != 2 {
 		t.Fatalf("日志条数 = %d，要 2", len(entries))
 	}
-	if got := fieldValues(entries[0], Field); len(got) != 1 || got[0] != "second" {
+	if got := tracetest.Values(entries[0], Field); len(got) != 1 || got[0] != "second" {
 		t.Fatalf("trace_id 字段 = %v，要只有一个 second", got)
 	}
-	if got := fieldValues(entries[0], "event_id"); len(got) != 1 || got[0] != "event-1" {
+	if got := tracetest.Values(entries[0], "event_id"); len(got) != 1 || got[0] != "event-1" {
 		t.Fatalf("event_id 字段 = %v", got)
 	}
-	if got := fieldValues(entries[1], Field); len(got) != 1 || !newID.MatchString(got[0]) {
+	if got := tracetest.Values(entries[1], Field); len(got) != 1 || !newID.MatchString(got[0]) {
 		t.Fatalf("trace_id 字段 = %v，要只有一个新号", got)
 	}
 	if FromContext(second) != "second" || FromContext(first) != "first" {
@@ -159,13 +123,13 @@ func TestStartDropsBaseMessageAndKeepsCancellation(t *testing.T) {
 
 // 键或值为空的字段、与 trace_id 同名的字段不加。
 func TestStartSkipsEmptyAndReservedFields(t *testing.T) {
-	logs := observe(t)
+	logs := tracetest.Observe(t)
 	log.InfoContextf(Start(context.Background(), "kept", "event_id", "", "", "x", Field, "other", "result_id", "r-1"), "处理")
 	entry := logs.All()[0]
-	if got := fieldValues(entry, Field); len(got) != 1 || got[0] != "kept" {
+	if got := tracetest.Values(entry, Field); len(got) != 1 || got[0] != "kept" {
 		t.Fatalf("trace_id 字段 = %v", got)
 	}
-	if len(entry.Context) != 2 || len(fieldValues(entry, "result_id")) != 1 {
+	if len(entry.Context) != 2 || len(tracetest.Values(entry, "result_id")) != 1 {
 		t.Fatalf("字段 = %v，要只有 trace_id 与 result_id", entry.Context)
 	}
 }
@@ -181,7 +145,7 @@ func TestStartReplacesInvalidID(t *testing.T) {
 
 // 过滤器：上下文里已有号就沿用、什么都不加；元数据的键名不区分大小写；不合格或没有就生成。
 func TestFilter(t *testing.T) {
-	logs := observe(t)
+	logs := tracetest.Observe(t)
 
 	traced := Start(context.Background(), "kept")
 	got := runFilter(t, traced)
@@ -197,7 +161,7 @@ func TestFilter(t *testing.T) {
 		log.InfoContextf(got, "请求")
 	}
 	for _, entry := range logs.All() {
-		if values := fieldValues(entry, Field); len(values) != 1 || values[0] != "bf|job|ds|1m|BTC|1" {
+		if values := tracetest.Values(entry, Field); len(values) != 1 || values[0] != "bf|job|ds|1m|BTC|1" {
 			t.Fatalf("日志的 trace_id 字段 = %v", values)
 		}
 	}
