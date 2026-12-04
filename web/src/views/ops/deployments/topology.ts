@@ -27,6 +27,7 @@ const LAYER_OF: Record<string, TopologyLayer> = {
   admin: "control",
   monitor: "control",
   eventbus: "control",
+  logcenter: "control",
   collector: "business",
   "collector-stream": "business",
   "factor-mgr": "business",

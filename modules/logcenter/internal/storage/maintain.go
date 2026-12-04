@@ -3,7 +3,17 @@ package storage
 import (
 	"maps"
 	"slices"
+	"time"
 )
+
+// Now 是存储的时钟（Options.Now），决定“今天”。
+func (s *Storage) Now() time.Time { return s.opts.Now() }
+
+// RetainedFrom 返回 now 时保留期的起点（Unix 毫秒）：“今天 − 保留天数”那天的 UTC 0 点。
+// 每小时检查删的就是早于它的分区；查询按它截掉时间范围的下界。
+func (s *Storage) RetainedFrom(now time.Time) int64 {
+	return (dayNumber(now.UnixMilli()) - int64(s.opts.RetentionDays)) * dayMillis
+}
 
 // Maintain 是每小时一次的检查（设计 6.3），由调用方按时调用（阶段 2 的服务进程每小时一次，测试与回放按假时钟）：
 //   - 删早于“今天 − 保留天数”的分区；
@@ -14,7 +24,8 @@ func (s *Storage) Maintain() error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 
-	today := dayNumber(s.opts.Now().UnixMilli())
+	now := s.opts.Now()
+	today, oldest := dayNumber(now.UnixMilli()), dayNumber(s.RetainedFrom(now))
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -40,7 +51,7 @@ func (s *Storage) Maintain() error {
 	for _, day := range slices.Sorted(maps.Keys(s.partitions)) {
 		p := s.partitions[day]
 		switch {
-		case day < today-int64(s.opts.RetentionDays):
+		case day < oldest:
 			drop(p)
 			total -= sizes[day]
 		case total > s.opts.MaxDiskBytes && day < today:

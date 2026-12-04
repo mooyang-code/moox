@@ -148,3 +148,52 @@ func TestScanStopsAndCancels(t *testing.T) {
 		t.Fatal("取消后应返回错误")
 	}
 }
+
+// AllColumns 读出整行（含其余字段），StreamMatch 只留下指定的流，并按流跳过块。
+func TestScanAllColumnsAndStreamMatch(t *testing.T) {
+	rng := rand.New(rand.NewPCG(21, 22))
+	s := openTest(t, t.TempDir(), Options{NoSync: true})
+	streams := []string{"a@h1", "b@h2", "c@h3"}
+	rows := randomRows(rng, 3000, streams, testDay)
+	if err := s.Write(slices.Clone(rows)); err != nil {
+		t.Fatal(err)
+	}
+	var got []Row
+	st, err := s.Scan(context.Background(), ScanRequest{
+		Start: testDay, End: testDay + 3_600_000, AllColumns: true,
+		StreamMatch: func(stream string) bool { return stream != "b@h2" },
+	}, func(b *BlockRows, i int) bool {
+		r := Row{Stream: b.Stream, Time: b.Times[i], Seq: b.Seq(i)}
+		for _, name := range b.Columns() {
+			v := b.Value(name, i)
+			switch name {
+			case ColMsg:
+				r.Msg = v
+			case ColLevel:
+				r.Level = v
+			case ColCaller:
+				r.Caller = v
+			case ColEvent:
+				r.Event = v
+			case ColBoot:
+				r.Boot = v
+			case ColTraceID:
+				r.TraceID = v
+			default:
+				if v != "" {
+					r.Fields = append(r.Fields, Field{Key: name, Value: v})
+				}
+			}
+		}
+		got = append(got, r)
+		return true
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := slices.DeleteFunc(slices.Clone(rows), func(r Row) bool { return r.Stream == "b@h2" })
+	assertSameRows(t, normalizeRows(got), normalizeRows(want))
+	if st.SkippedByRange == 0 {
+		t.Fatalf("没有按流跳过块：%+v", st)
+	}
+}

@@ -59,7 +59,7 @@ func operators(ids ...string) *[]string { return &ids }
 
 func TestEmbeddedCatalogDefinesEveryComponent(t *testing.T) {
 	c := mustCatalog(t)
-	want := map[string]int{"host-gateway": 11012, "host-agent": 11425, "admin": 11010, "eventbus": 11419, "monitor": 11409, "collector": 11412, "factor-mgr": 11414, "archive-mgr": 11416, "strategy": 11431, "storage-primary": 20210, "storage-view": 20211, "egress-proxy": 11441, "trade": 11210, "collector-stream": 11451, "factor-engine": 11417, "archive-worker": 11418}
+	want := map[string]int{"host-gateway": 11012, "host-agent": 11425, "admin": 11010, "eventbus": 11419, "monitor": 11409, "collector": 11412, "factor-mgr": 11414, "archive-mgr": 11416, "strategy": 11431, "storage-primary": 20210, "storage-view": 20211, "egress-proxy": 11441, "trade": 11210, "collector-stream": 11451, "factor-engine": 11417, "archive-worker": 11418, "logcenter": 11461}
 	if len(c.Components) != len(want) {
 		t.Fatalf("components = %d", len(c.Components))
 	}
@@ -146,6 +146,7 @@ func TestCatalogRejectsInvalidDefinitions(t *testing.T) {
 		{"identity shares a regular component ID", func(c *Catalog) { c.Identities = append(c.Identities, Identity{ID: "monitor"}) }},
 		{"identity uses an operator ID", func(c *Catalog) { c.Identities = append(c.Identities, Identity{ID: "moox-cli"}) }},
 		{"host gateway on business service", func(c *Catalog) { methodPtr(c, cloud, "GetTaskList").Callers = []string{"host-gateway"} }},
+		{"host gateway on log queries", func(c *Catalog) { methodPtr(c, LogCenterPath, "Query").Callers = []string{"host-gateway"} }},
 		{"invalid doctor transport", func(c *Catalog) { c.Components[0].Doctor.Transport = "push" }},
 		{"identity shares an external program ID", func(c *Catalog) { c.Identities = append(c.Identities, Identity{ID: "factor-engine"}) }},
 		{"external program declares a port", func(c *Catalog) { componentPtr(c, "archive-worker").Ports = []int{11999} }},
@@ -282,6 +283,11 @@ func TestACLSeparatesConsoleMachinesAndExternalPrincipals(t *testing.T) {
 		{"access", "trpc.moox.storage.PrimaryStore", "ReadTimeSeriesRows", false},
 		{"host-gateway", GatewayControlPath, "PullSnapshot", true},
 		{"host-gateway", "trpc.moox.storage.PrimaryStore", "ReadTimeSeriesRows", false},
+		{"host-gateway", LogCenterPath, "Ingest", true},
+		{"host-gateway", LogCenterPath, "Query", false},
+		{"console", LogCenterPath, "Query", true},
+		{"console", LogCenterPath, "Ingest", false},
+		{"trade", LogCenterPath, "Ingest", true},
 		{"host-gateway@control", GatewayControlPath, "PullSnapshot", false},
 		{"host-gateway@*", GatewayControlPath, "PullSnapshot", false},
 		{"host-gateway@../escape", GatewayControlPath, "PullSnapshot", false},
@@ -473,8 +479,8 @@ func TestFactorInternalStorageMethodsHaveCompleteAndBoundedACL(t *testing.T) {
 func TestExternalProgramComponents(t *testing.T) {
 	c := mustCatalog(t)
 	want := map[string]map[string][]string{
-		"factor-engine":  {"trpc.moox.storage.PrimaryStore": {"ReadTimeSeriesRows", "ReadDatasetChanges", "UpsertFields", "ReportDatasetPeriodCompleted", "GetDatasetPeriodCompleted"}, "trpc.moox.storage.Metadata": {"GetDataset", "ListDatasetColumns", "ListDatasetSubjects"}, "trpc.moox.factor.FactorEngine": {"SyncEngineCatalog", "EngineHeartbeat", "PullRecalcJob", "ReportRecalcProgress", "GetTaskParams", "GetUdfModule"}},
-		"archive-worker": {"trpc.moox.storage.PrimaryStore": {"ReadTimeSeriesRows", "ReadDatasetChanges"}, "trpc.moox.storage.Metadata": {"ListDatasetColumns"}, "trpc.moox.archive.ArchiveWorker": {"ArchiveWorkerHeartbeat", "ListFollowTasks", "ReportFollowResult", "PullArchiveRun", "ReportArchiveRunProgress", "CompleteArchiveRun"}},
+		"factor-engine":  {"trpc.moox.storage.PrimaryStore": {"ReadTimeSeriesRows", "ReadDatasetChanges", "UpsertFields", "ReportDatasetPeriodCompleted", "GetDatasetPeriodCompleted"}, "trpc.moox.storage.Metadata": {"GetDataset", "ListDatasetColumns", "ListDatasetSubjects"}, "trpc.moox.factor.FactorEngine": {"SyncEngineCatalog", "EngineHeartbeat", "PullRecalcJob", "ReportRecalcProgress", "GetTaskParams", "GetUdfModule"}, LogCenterPath: {"Ingest"}},
+		"archive-worker": {"trpc.moox.storage.PrimaryStore": {"ReadTimeSeriesRows", "ReadDatasetChanges"}, "trpc.moox.storage.Metadata": {"ListDatasetColumns"}, "trpc.moox.archive.ArchiveWorker": {"ArchiveWorkerHeartbeat", "ListFollowTasks", "ReportFollowResult", "PullArchiveRun", "ReportArchiveRunProgress", "CompleteArchiveRun"}, LogCenterPath: {"Ingest"}},
 	}
 	for _, id := range []string{"factor-engine", "archive-worker"} {
 		component, ok := c.Component(id)

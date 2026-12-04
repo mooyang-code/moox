@@ -249,7 +249,7 @@ ssh = { port = 22, username = "builder", private_key_file = "~/.ssh/moox_ed25519
 
 # host-gateway 与 host-agent 由代码为每台部署主机自动补齐，无需手工列出。
 [deployments]
-control = ["admin", "monitor", "collector", "factor-mgr", "archive-mgr", "strategy"]
+control = ["admin", "monitor", "collector", "factor-mgr", "archive-mgr", "strategy", "logcenter"]
 # eventbus 可以放在任意一台直达主机上；放在存储机上时 Storage 的周期完成与就绪事件走回环。
 # 客户端与它同机时连回环地址，否则连它所在主机的对外地址。
 storage = ["storage-primary", "storage-view", "eventbus"]

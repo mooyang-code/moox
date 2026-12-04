@@ -1122,3 +1122,54 @@ components:
     doctor:
       transport: delegated
       functional_observability: not_applicable
+  - id: logcenter
+    name: 日志中心
+    binary: moox-logcenter
+    scope: control
+    args: ["-config={config}/app.yaml", "-conf={config}/trpc_go.yaml"]
+    config_files:
+      - from: modules/logcenter/config/app.yaml
+      - from: modules/logcenter/config/trpc_go.yaml
+    after: [host-gateway]
+    health:
+      port: 11461
+    services:
+      - path: trpc.moox.logcenter.LogCenter
+        port: 11460
+        console_name: logcenter
+        space_policy: global
+        methods:
+          # 全部常驻组件经 logship 上报自己的日志（host-gateway 也是调用方）；批次带“启动号 + 批次序号”，重发安全。
+          - name: Ingest
+            idempotent: true
+            timeout_ms: 10000
+            callers:
+              - host-gateway
+              - host-agent
+              - admin
+              - eventbus
+              - monitor
+              - collector
+              - collector-stream
+              - factor-mgr
+              - archive-mgr
+              - strategy
+              - storage-primary
+              - storage-view
+              - egress-proxy
+              - trade
+              - factor-engine
+              - archive-worker
+            operators: []
+          # 查询的时限是 30 秒（含排队），这里留出余量。
+          - name: Query
+            read_only: true
+            timeout_ms: 35000
+            operators: [console, moox-cli]
+          - name: Hits
+            read_only: true
+            timeout_ms: 35000
+            operators: [console, moox-cli]
+    doctor:
+      transport: reporter
+      functional_observability: not_applicable
