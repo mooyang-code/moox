@@ -26,7 +26,7 @@ func (f fakeCategories) BaseCategories(context.Context) (map[string][]string, er
 }
 
 // 按产品分类与基础币剔除：股票代币、稳定币、补充的基础币都不进快照；没有配置剔除的标签不取分类。
-// 取分类失败、来源不提供分类、配置有空段、把快照剔空时都按失败处理，成员不变。
+// 取分类失败、配置的分类在产品列表里一个都没有、来源不提供分类、配置有空段、把快照剔空时都按失败处理，成员不变。
 func TestTagSyncExcludesCategoriesAndBases(t *testing.T) {
 	items := []marketdata.Instrument{
 		{SubjectID: "BTC-USDT", BaseAsset: "BTC"},
@@ -89,6 +89,7 @@ func TestTagSyncExcludesCategoriesAndBases(t *testing.T) {
 		"取分类失败":   {tagWith(excludeBoth), fakeCategories{err: errors.New("timeout")}, items},
 		"来源不提供分类": {tagWith(excludeBoth), nil, items},
 		"配置有空段":   {tagWith(map[string]string{tagattr.KeySyncExcludeBases: "PAXG,"}), nil, items},
+		"分类整体缺失":  {tagWith(excludeBoth), fakeCategories{byBase: map[string][]string{"AAPLB": {"bstocks"}}}, items},
 		"把快照剔空":   {tagWith(excludeBoth), fakeCategories{byBase: categories}, items[1:3]},
 	}
 	for name, tc := range failures {
