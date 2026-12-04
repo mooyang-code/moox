@@ -77,6 +77,39 @@ secret_key = "sk-example"
 	require.Equal(t, "sk-example", secretKey, "--reveal 才明文")
 }
 
+// 升级说明依赖这一点：旧版本加密的秘密文件里还有已删除的 CLS 写入段，严格解析拒绝它，
+// config get --reveal 不做严格校验，仍能取出管理员与腾讯云密钥，供用户照示例重写。
+func TestGetConfigRevealsSecretsFileWithRemovedSections(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, topology.SecretsFileName)
+	plain := `[admin]
+username = "admin"
+password = "Adm1n-P@ss"
+
+[tencent_cloud]
+secret_id = "AKIDexample"
+secret_key = "sk-example"
+
+[logging.cls]
+writer_secret_id = "writer-id"
+writer_secret_key = "writer-key"
+`
+	keys := &configcrypt.MemoryStore{}
+	sealed, err := configcrypt.Encrypt([]byte(plain), keys)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, sealed, 0o600))
+
+	_, err = topology.ParseSecrets([]byte(plain))
+	require.Error(t, err, "严格解析拒绝已删除的段")
+
+	admin, err := GetConfig(path, "admin", true, keys)
+	require.NoError(t, err)
+	require.Equal(t, map[string]any{"username": "admin", "password": "Adm1n-P@ss"}, admin)
+	cloud, err := GetConfig(path, "tencent_cloud", true, keys)
+	require.NoError(t, err)
+	require.Equal(t, map[string]any{"secret_id": "AKIDexample", "secret_key": "sk-example"}, cloud)
+}
+
 // config 各命令读秘密文件用 CLI 同一套校验：符号链接、不属于本人的文件都拒绝。
 func TestConfigCommandsRefuseSymlinkedOrForeignSecretsFiles(t *testing.T) {
 	configPath, secretsPath, keys := pairFixture(t)
