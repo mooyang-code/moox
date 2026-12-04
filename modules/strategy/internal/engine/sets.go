@@ -14,9 +14,12 @@ type ruleSets struct {
 	agedOut  map[string]struct{}
 	// agedOutReason 是 agedOut 里不按 min_age_bars 剔除的标的的明细原因（见 Frame.AgedOutReasons）。
 	agedOutReason map[string]string
-	available     []string
-	missing       map[string]string
-	frozen        map[string]struct{}
+	// retired 是 agedOut 里上期还持有、本期已超过 max_age_bars 的标的：不再入选；分批持有的延续批次保留到该批次重建
+	// （见 evaluateHolding），每根重选的规则本期出场。明细由规则求值给出，sets.items 不重复记。
+	retired   map[string]struct{}
+	available []string
+	missing   map[string]string
+	frozen    map[string]struct{}
 	// holdReason 是冻结标的的明细原因（prev_hold、market_hold、suspended_hold 或 missing_kept，见 frozenSet）。
 	holdReason map[string]string
 	// waived 表示规则本期不守门（永续整体不可用时的空头规则，见 waivesShortGuard）：规则只保持冻结的持仓，holding 规则不重建批次。
@@ -35,21 +38,25 @@ func (s ruleSets) frozenExcept(reason string) map[string]struct{} {
 }
 
 // partitionRule 按规则引用的列划分可用与缺数：行不存在、所需列为空、或该列上游对该标的失败，都算缺数。
-// 年龄剔除只拦住新进入的标的：规则上期已持有的标的在建仓时已经满足 min_age_bars，不会因为探针窗口内恰好
-// 缺数（历史数据缺口）被当作新上市剔除。持有的标的只检查 heldColumns 给出的列（见 freeze.go）。
+// min_age_bars 与 age_markets 的年龄剔除只拦住新进入的标的：规则上期已持有的标的在建仓时已经满足 min_age_bars，不会因为探针窗口内
+// 恰好缺数（历史数据缺口）被当作新上市剔除。max_age_bars 不同：持有的标的变老之后同样剔除，记入 retired（只做新标的的规则才不会
+// 把老标的一直续下去）。持有的标的只检查 heldColumns 给出的列（见 freeze.go）。
 func partitionRule(rule *dsl.CompiledRule, frame Frame, held []string, frozen map[string]struct{}, holdReasons map[string]string) ruleSets {
-	sets := ruleSets{agedOut: make(map[string]struct{}), missing: make(map[string]string), frozen: make(map[string]struct{}), holdReason: holdReasons}
+	sets := ruleSets{agedOut: make(map[string]struct{}), retired: make(map[string]struct{}), missing: make(map[string]string), frozen: make(map[string]struct{}), holdReason: holdReasons}
 	heldSet := make(map[string]struct{}, len(held))
 	for _, id := range held {
 		heldSet[id] = struct{}{}
 	}
+	sets.agedOutReason = frame.AgedOutReasons[rule.Rule.ID]
 	for _, id := range frame.AgedOut[rule.Rule.ID] {
 		if _, isHeld := heldSet[id]; isHeld {
-			continue
+			if sets.agedOutReason[id] != ReasonAgedOutMax {
+				continue
+			}
+			sets.retired[id] = struct{}{}
 		}
 		sets.agedOut[id] = struct{}{}
 	}
-	sets.agedOutReason = frame.AgedOutReasons[rule.Rule.ID]
 	expected := append([]string(nil), frame.Expected[rule.Rule.ID]...)
 	sort.Strings(expected)
 	sets.expected = expected
@@ -106,6 +113,9 @@ const (
 func (s ruleSets) items(ruleID string) []Item {
 	items := make([]Item, 0, len(s.agedOut)+len(s.missing)+len(s.frozen))
 	for _, id := range s.expected {
+		if _, gone := s.retired[id]; gone {
+			continue
+		}
 		if _, aged := s.agedOut[id]; aged {
 			reason := "min_age_bars"
 			if special, ok := s.agedOutReason[id]; ok {
@@ -131,11 +141,19 @@ func (s ruleSets) items(ruleID string) []Item {
 
 // unevaluated 为整期守门跳过时尚未求值的可用标的生成明细，使每条规则的解释仍覆盖全部 E(r)。
 func (s ruleSets) unevaluated(ruleID string) []Item {
-	items := make([]Item, 0, len(s.available))
+	items := make([]Item, 0, len(s.available)+len(s.retired))
 	for _, id := range s.available {
 		items = append(items, Item{RuleID: ruleID, InstrumentID: id, Stage: StageIdle, Reason: reasonPeriodSkipped})
 	}
+	for _, id := range sortedSet(s.retired) {
+		items = append(items, s.retiredItem(ruleID, id))
+	}
 	return items
+}
+
+// retiredItem 是 retired 标的的明细：已超过 max_age_bars，不再算新标的。
+func (s ruleSets) retiredItem(ruleID, id string) Item {
+	return Item{RuleID: ruleID, InstrumentID: id, Stage: StageAgedOut, Reason: ReasonAgedOutMax}
 }
 
 // notExpected 为上期持有、本期已不在预期集合中的标的生成 dropped 明细（例如退市或移出标签）。
