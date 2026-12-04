@@ -169,7 +169,7 @@
 import { RequestError, reportError } from "@/api/http";
 import { buildResultsQuery } from "@/views/collector/task-results/task-results-model";
 import ArchiveCoverageText from "@/views/archive/shared/archive-coverage-text.vue";
-import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { Message, Modal } from "@arco-design/web-vue";
 import { DeleteTask, DisableTask, GetTaskDetail, GetTaskList, UpdateTask } from "@/api/collector";
@@ -245,10 +245,9 @@ function clearFilters() {
 }
 
 // ---- URL 状态 ----
-// 本页签自己的参数：筛选、页码、打开的详情（detail，和因子页同名）。和别的页签共用同一个 query，只改自己的键；
-// 页面在页签容器的 keep-alive 里，不可见时不写 URL，重新可见时按 URL 同步（URL 里没有就把内存状态写回去）。
+// 本页签自己的参数：筛选、页码、打开的详情（detail，和因子页同名）。和别的页签共用同一个 query，只改自己的键。
+// 页签容器不用 keep-alive：切到别的页签即卸载，切回来重新挂载时从 URL 读回筛选与页码。
 const OWN_KEYS = ["keyword", "dataType", "enabled", "page", "detail"];
-let pageActive = true;
 
 function ownQuery(): Record<string, string> {
   const query: Record<string, string> = {};
@@ -261,7 +260,6 @@ function ownQuery(): Record<string, string> {
 }
 
 function syncListQuery() {
-  if (!pageActive) return;
   const others = Object.fromEntries(Object.entries(route.query).filter(([key]) => !OWN_KEYS.includes(key)));
   const next = { ...others, ...ownQuery() };
   const current = Object.fromEntries(Object.entries(route.query).map(([key, value]) => [key, queryText(value)]));
@@ -303,31 +301,11 @@ const onTasksTab = () => !route.query.tab || route.query.tab === "tasks";
 watch(
   () => route.query,
   () => {
-    if (!pageActive || !onTasksTab()) return;
+    if (!onTasksTab()) return;
     if (readListQuery()) void getTaskList();
     syncDetailFromQuery();
   }
 );
-
-// 首次挂载在页签容器的 keep-alive 里也会触发一次激活：初始状态已由 setup 和首次加载处理，这里跳过，
-// 免得带 ?detail= 进来时列表还没回来就多取一次详情。之后每次切回来按 URL 同步，URL 里没有就写回。
-let activatedOnce = false;
-onActivated(() => {
-  pageActive = true;
-  if (!activatedOnce) {
-    activatedOnce = true;
-    return;
-  }
-  if (OWN_KEYS.some(key => route.query[key] !== undefined)) {
-    if (readListQuery()) void getTaskList();
-    syncDetailFromQuery();
-  } else {
-    syncListQuery();
-  }
-});
-onDeactivated(() => {
-  pageActive = false;
-});
 
 const paginationConfig = computed(() => ({
   current: pagination.current,
@@ -382,7 +360,7 @@ async function getTaskList() {
     if (generation !== taskListGeneration) return;
     taskList.value = (response.tasks || []).map(normalizeCollectionTask);
     pagination.total = Number(response.page_result?.total ?? taskList.value.length);
-    if (pageActive && onTasksTab()) syncDetailFromQuery();
+    if (onTasksTab()) syncDetailFromQuery();
   } catch (error) {
     Message.error(error instanceof Error ? error.message : "获取任务列表失败");
   } finally {

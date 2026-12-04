@@ -20,18 +20,13 @@ export const tradeKinds = [
 
 export type TradeKind = (typeof tradeKinds)[number]["key"];
 
-/** 订单、成交、资金流水原来各是一个页签，旧链接（?tab=orders 等）落到交易记录里对应的那种记录。 */
-export function legacyTradeKind(value: unknown): TradeKind | null {
-  return tradeKinds.find(item => item.key === value)?.key ?? null;
-}
-
 export function tabFromQuery(value: unknown): DetailTab {
-  if (legacyTradeKind(value)) return "trades";
   return detailTabs.find(item => item.key === value)?.key ?? "overview";
 }
 
+/** 交易记录页签里 `?kind=` 选的记录种类：缺省或不认识的值看订单。 */
 export function tradeKindFromQuery(value: unknown): TradeKind {
-  return legacyTradeKind(value) ?? "orders";
+  return tradeKinds.find(item => item.key === value)?.key ?? "orders";
 }
 
 function num(value: string | undefined): number {

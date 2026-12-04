@@ -104,7 +104,7 @@ func TestUdfActivatePrintsImpactsAndPrerequisites(t *testing.T) {
 	}
 }
 
-// 没有引用方的切换（首次启用）：提示不需要恢复引擎；有引用方时才提示恢复。
+// 没有引用方的切换（首次启用）：提示不需要其他操作；有引用方时提示重新启用成员并补算。切换不暂停引擎，两种都不提恢复引擎。
 func TestUdfActivateFollowUpDependsOnImpacts(t *testing.T) {
 	run := func(rsp *factorpb.ActivateUdfRsp) string {
 		useUdfGateway(t, &udfFakeGateway{rsp: rsp})
@@ -113,11 +113,14 @@ func TestUdfActivateFollowUpDependsOnImpacts(t *testing.T) {
 		return out.String()
 	}
 	first := run(&factorpb.ActivateUdfRsp{RetInfo: udfOK(), Name: "ts_mean_udf", NewHash: testHash, Applied: true})
-	assert.Contains(t, first, "不需要恢复引擎")
+	assert.Contains(t, first, "不需要其他操作")
+	assert.NotContains(t, first, "factor member enable")
 	assert.NotContains(t, first, "lifecycle resume")
 	switched := run(&factorpb.ActivateUdfRsp{RetInfo: udfOK(), Name: "ts_mean_udf", OldHash: "aa", NewHash: testHash, Applied: true,
 		Impacts: []*factorpb.UdfImpact{{FactorId: "f1"}}})
-	assert.Contains(t, switched, "lifecycle resume")
+	assert.Contains(t, switched, "factor member enable")
+	assert.Contains(t, switched, "factor recalc submit")
+	assert.NotContains(t, switched, "lifecycle resume")
 }
 
 // 前提不满足时服务端返回 CONFLICT 并带着完整的检查结果：命令照样打印检查结果，再返回错误。

@@ -606,7 +606,7 @@ export interface ListOperatorActionsReq {
   page?: Page;
 }
 
-// ===== 组合绩效与现金流（一期 1A） =====
+// ===== 组合绩效与现金流 =====
 
 export type CashflowStatus = "CONFIRMED" | "PENDING_REVIEW" | "IGNORED";
 
