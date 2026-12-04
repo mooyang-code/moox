@@ -201,6 +201,14 @@
 | `lifecycle resume` | 恢复：先追赶暂停期间的周期，追平后放行 |
 | `lifecycle status` | 查看生命周期状态 |
 
+## logs：日志中心：按条件检索各组件上报的日志（调用 LogCenter，只读；日志中心不可用时用 setup logs）
+
+| 命令 | 说明 |
+| --- | --- |
+| `logs hits` | 按时间分桶统计各级别的日志条数（约 60 个桶，管理台的柱状图），输出 JSON |
+| `logs query` | 按条件查日志：默认最近 1 小时、新的在前，输出 JSON；结果里的 next_cursor 传给 --cursor 接着翻页 |
+| `logs tail` | 持续输出新日志：先打印最近的 --limit 行，之后每 2 秒按游标取一次，每行一个 JSON 对象，Ctrl-C 结束 |
+
 ## metadata：存储元数据管理工具
 
 | 命令 | 说明 |

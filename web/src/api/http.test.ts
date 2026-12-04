@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { VNode } from "vue";
 import { AuthSessionExpiredError } from "./admin/auth-errors";
 import { setSessionExpiredListener } from "./admin/session-expiry";
 import { setSelectedSpaceIdCache } from "./admin/space-header";
@@ -130,6 +131,67 @@ describe("reportError", () => {
     reportError(new StaleSpaceRequestError());
     expect(messageError).toHaveBeenCalledOnce();
     expect(messageError).toHaveBeenCalledWith("节点下仍有服务实例");
+  });
+});
+
+describe("追踪号", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-04T08:00:00Z"));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  /** 提示里的文字与链接：渲染函数返回 span，子节点是 [文字, "（追踪号 ", a, "）"]。 */
+  function shown(config: { content: () => VNode }) {
+    const children = config.content().children as Array<string | VNode>;
+    const link = children.find((child): child is VNode => typeof child === "object");
+    return { text: children.filter(child => typeof child === "string").join(""), link };
+  }
+
+  it("业务失败带上响应头里的号，提示里显示它并链接到日志检索按号查", async () => {
+    transport.post.mockResolvedValueOnce({
+      data: { ret_info: { code: 13, msg: "下单被拒" } },
+      headers: { "x-trace-id": "9f3c1a7e5b2d4c60" }
+    });
+    const error = await call("trade", "SubmitOrder", {}).catch(cause => cause);
+    expect(error).toBeInstanceOf(RequestError);
+    expect(error.traceId).toBe("9f3c1a7e5b2d4c60");
+    // 浏览器时钟慢了 30 秒：链接里的时刻按服务端的现在
+    recordServerDate("Fri, 04 Dec 2026 08:00:30 GMT");
+    reportError(error);
+    expect(messageError).toHaveBeenCalledOnce();
+    const config = messageError.mock.calls[0][0];
+    expect(config).toMatchObject({ closable: true });
+    const { text, link } = shown(config);
+    expect(text).toBe("下单被拒（追踪号 ）");
+    expect(link?.children).toBe("9f3c1a7e5b2d4c60");
+    expect(link?.props?.href).toBe(`#/ops/logs?tab=search&trace=9f3c1a7e5b2d4c60&at=${Date.parse("2026-12-04T08:00:30Z")}`);
+  });
+
+  it("HTTP 失败与框架错误也带号；没有收到响应（断网）时没有号，提示只是文字", async () => {
+    transport.post.mockRejectedValueOnce({
+      response: { status: 500, data: { ret_info: { code: 1, msg: "内部错误" } }, headers: { "x-trace-id": "a1" } }
+    });
+    expect((await call("strategy", "ListStrategies", {}).catch(cause => cause)).traceId).toBe("a1");
+    transport.post.mockResolvedValueOnce({
+      data: {},
+      headers: { "trpc-ret": "21", "trpc-func-ret": "超时", "x-trace-id": "b2" }
+    });
+    expect((await call("collector", "GetTaskDetail", {}).catch(cause => cause)).traceId).toBe("b2");
+
+    transport.post.mockRejectedValueOnce({ code: "ERR_NETWORK", message: "Network Error" });
+    const network = await call("trade", "SubmitOrder", {}).catch(cause => cause);
+    expect(network).toBeInstanceOf(RequestError);
+    expect(network.traceId).toBeUndefined();
+    reportError(network);
+    expect(messageError).toHaveBeenCalledWith(NETWORK_ERROR_MESSAGE);
+
+    // 响应头里的号为空也按没有处理
+    transport.post.mockResolvedValueOnce({ data: { ret_info: { code: 13, msg: "失败" } }, headers: { "x-trace-id": " " } });
+    const blank = await call("trade", "SubmitOrder", {}).catch(cause => cause);
+    expect(blank.traceId).toBeUndefined();
+    reportError(blank);
+    expect(messageError).toHaveBeenLastCalledWith("失败");
   });
 });
 

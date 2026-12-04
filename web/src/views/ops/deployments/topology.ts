@@ -263,12 +263,14 @@ export function buildTopology(input: TopologyInput): Topology {
   for (const component of components) {
     for (const service of component.services || []) {
       const targets = placed.get(component.id) || [];
-      const callers = [...new Set((service.methods || []).flatMap(methodCallerIds))];
-      for (const caller of callers) {
-        const sources = sourcesOf(caller, placed, nodeById);
-        const category = categoryOf(caller, componentIds.has(caller));
-        const via = external.has(caller) ? "经入口主机网关的外部入口 :11004 进入" : viaOf(caller);
-        for (const target of targets) for (const source of sources) link(source, target, category, service.path, via);
+      // 类别按“调用方 + 方法”判定：同一个服务里不同方法的调用可能分属不同类别（如日志中心的上报与检索）。
+      for (const method of service.methods || []) {
+        for (const caller of methodCallerIds(method)) {
+          const sources = sourcesOf(caller, placed, nodeById);
+          const category = categoryOf(caller, componentIds.has(caller), service.path, method.name);
+          const via = external.has(caller) ? "经入口主机网关的外部入口 :11004 进入" : viaOf(caller);
+          for (const target of targets) for (const source of sources) link(source, target, category, service.path, via);
+        }
       }
     }
   }
@@ -316,8 +318,10 @@ function rank(order: string[], id: string) {
 function sourcesOf(caller: string, placed: Map<string, TopologyNode[]>, nodeById: Map<string, TopologyNode>) {
   return placed.get(caller) || [nodeById.get(`ext:${caller}`)].filter(isNode);
 }
-function categoryOf(caller: string, isComponent: boolean): EdgeCategory {
-  if (caller === "monitor") return "monitor";
+// 全部常驻组件都调日志中心的 Ingest 上报自己的日志，按调用方算成“业务调用”会让图上布满这些线，归到监控巡检。
+const MONITOR_METHODS = new Set(["trpc.moox.logcenter.LogCenter/Ingest"]);
+function categoryOf(caller: string, isComponent: boolean, servicePath: string, method: string): EdgeCategory {
+  if (caller === "monitor" || MONITOR_METHODS.has(`${servicePath}/${method}`)) return "monitor";
   if (caller === "console" || caller === "moox-cli" || caller === "host-gateway") return "ops";
   return isComponent ? "business" : "entry";
 }
