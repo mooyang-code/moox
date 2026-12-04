@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -200,4 +201,109 @@ func TestAttentionReportsDelistConsumerDownAfterGrace(t *testing.T) {
 	items, err = (&AttentionWorker{}).delistFailed(context.Background(), since.Add(time.Hour))
 	require.NoError(t, err)
 	require.Empty(t, items)
+}
+
+func openAttentionStore(t *testing.T) *store.Store {
+	t.Helper()
+	tradeStore, err := store.Open(filepath.Join(t.TempDir(), "trade.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = tradeStore.Close() })
+	return tradeStore
+}
+
+// seedExpiredTarget 按线上停用旧组合的走法造数据：建执行账户和策略组合、挂上成员、接受一份目标后置为过期，
+// 最后人工暂停组合（移出成员要先暂停）。fundSettings 为空时取默认设置。
+func seedExpiredTarget(t *testing.T, tradeStore *store.Store, logicalAccountID, name, tradingAccountID, fundSettings string) {
+	t.Helper()
+	ctx := context.Background()
+	now := time.Now().UTC()
+	require.NoError(t, tradeStore.Transaction(ctx, func(tx *store.Tx) error {
+		if err := tx.CreateTradingAccount(store.TradingAccountRecord{
+			SpaceID: "space-1", TradingAccountID: tradingAccountID, Name: tradingAccountID, Exchange: "binance", Markets: []string{"swap"},
+			ExecutionMode: "PAPER", Environment: "PAPER", SettlementAsset: "USDT", MarginMode: "CROSS", Status: "ENABLED", Ready: true,
+		}); err != nil {
+			return err
+		}
+		if err := tx.CreateLogicalAccount(store.LogicalAccountRecord{
+			SpaceID: "space-1", LogicalAccountID: logicalAccountID, Name: name, Environment: "PAPER",
+			SettlementAsset: "USDT", FundSettingsJSON: fundSettings, PauseReason: "配置中",
+		}); err != nil {
+			return err
+		}
+		if err := tx.PutLogicalAccountMember(store.LogicalAccountMemberRecord{
+			SpaceID: "space-1", LogicalAccountID: logicalAccountID, TradingAccountID: tradingAccountID, Enabled: true, Priority: 1,
+		}); err != nil {
+			return err
+		}
+		if err := tx.ResumeLogicalAccount("space-1", logicalAccountID); err != nil {
+			return err
+		}
+		_, _, err := tx.AcceptLogicalAccountTarget(store.LogicalAccountTargetRecord{
+			SpaceID: "space-1", LogicalAccountID: logicalAccountID, TargetID: logicalAccountID + "-target",
+			InstanceID: "instance-1", SessionID: "session-1", SessionStartedAt: 1_000, StrategyID: "strategy-1",
+			BarEndTime: now.Add(-time.Minute).UnixMilli(), ValidUntil: now.Add(9 * time.Minute).UnixMilli(),
+			Targets: []store.InstrumentQuantity{}, Status: targetapp.StatusPending, AcceptedAt: now.UnixMilli(),
+		})
+		return err
+	}))
+	target, err := tradeStore.GetLogicalAccountTarget(ctx, "space-1", logicalAccountID)
+	require.NoError(t, err)
+	target.Status = targetapp.StatusExpired
+	updated, err := tradeStore.UpdateLogicalAccountTargetState(ctx, target)
+	require.NoError(t, err)
+	require.True(t, updated)
+	require.NoError(t, tradeStore.Transaction(ctx, func(tx *store.Tx) error {
+		return tx.PauseLogicalAccount("space-1", logicalAccountID, store.UserPause("停用"))
+	}))
+}
+
+// 成员全部移出的组合不会再下单，留下的最后一份目标也不再执行：不看换手、阻塞和连续过期，也不算扫描出错。
+// 线上 12-02 停用的旧默认组合就是这样（暂停、移出成员，过期目标留在目标表里），之前每 30 秒报一次
+// “logical account has no enabled members”。
+func TestAttentionSkipsTargetChecksOfLogicalAccountWithoutMembers(t *testing.T) {
+	ctx := context.Background()
+	tradeStore := openAttentionStore(t)
+	seedExpiredTarget(t, tradeStore, "retired", "已停用的组合", "account-1", "")
+	require.NoError(t, tradeStore.Transaction(ctx, func(tx *store.Tx) error {
+		return tx.DeleteLogicalAccountMember("space-1", "retired", "account-1")
+	}))
+	logical, err := tradeStore.GetLogicalAccount(ctx, "space-1", "retired")
+	require.NoError(t, err)
+	worker := &AttentionWorker{Store: tradeStore, Executor: &targetapp.Executor{Store: tradeStore}}
+	for range 2 {
+		items := map[string][]string{}
+		require.NoError(t, worker.scanLogicalAccount(ctx, logical, time.Now().UTC(), items, map[string]time.Time{}))
+		require.Empty(t, items[telemetry.AttentionTargetExpired])
+	}
+}
+
+// 一个组合扫描出错只记下错误（带上组合 ID），其余组合照常扫描、照常上报；没有成员的组合不算出错。
+// 组合按名字顺序扫描，出错的和没有成员的都排在要上报的组合前面。
+func TestAttentionScanKeepsGoingPastAFailingLogicalAccount(t *testing.T) {
+	ctx := context.Background()
+	tradeStore := openAttentionStore(t)
+	// 稳定币保证金的格式不对：确定不了排除哪些资产，执行器读成员时报错。
+	seedExpiredTarget(t, tradeStore, "broken", "A 资金设置写坏的组合", "account-1", `{"stablecoin_margin":1}`)
+	seedExpiredTarget(t, tradeStore, "retired", "B 已停用的组合", "account-2", "")
+	require.NoError(t, tradeStore.Transaction(ctx, func(tx *store.Tx) error {
+		if err := tx.DeleteLogicalAccountMember("space-1", "retired", "account-2"); err != nil {
+			return err
+		}
+		if err := tx.CreateLogicalAccount(store.LogicalAccountRecord{
+			SpaceID: "space-1", LogicalAccountID: "paused", Name: "C 自动暂停的组合", Environment: "PAPER",
+			SettlementAsset: "USDT", PauseReason: "配置中",
+		}); err != nil {
+			return err
+		}
+		return tx.PauseLogicalAccount("space-1", "paused", store.SystemPause("发现外部订单"))
+	}))
+	t.Cleanup(func() { telemetry.Attention.Set("runtime", nil) })
+	worker := &AttentionWorker{Store: tradeStore, Executor: &targetapp.Executor{Store: tradeStore}}
+
+	err := worker.Scan(ctx)
+	require.ErrorIs(t, err, store.ErrFundSettingsUnreadable)
+	require.True(t, strings.HasPrefix(err.Error(), "组合 broken："), "错误要带上出错的组合：%v", err)
+	require.NotContains(t, err.Error(), "retired")
+	require.NotContains(t, err.Error(), "no enabled members")
+	require.Contains(t, telemetry.Attention.Active()[telemetry.AttentionAutoPaused], "C 自动暂停的组合")
 }
