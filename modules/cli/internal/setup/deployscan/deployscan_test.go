@@ -453,7 +453,7 @@ func TestInspectScriptReportsAllStatefulDataFormats(t *testing.T) {
 		"data/storage-primary/metadata", "data/storage-primary/pebble/storage-primary",
 		"data/storage-view/view-indexes", "data/eventbus/jetstream",
 		"data/factor-engine/seriesstore", "data/factor-engine/engine", "data/factor-engine/gap", "data/factor-engine/udf",
-		"archive/.state",
+		"archive/.state", "data/logcenter/partitions",
 	} {
 		require.NoError(t, os.MkdirAll(filepath.Join(env.root, dir), 0o700))
 	}
@@ -466,7 +466,7 @@ func TestInspectScriptReportsAllStatefulDataFormats(t *testing.T) {
 	require.NoError(t, err)
 	var emptyResult inspectResult
 	require.NoError(t, decode(out, &emptyResult))
-	require.Len(t, emptyResult.DataFormats, 12)
+	require.Len(t, emptyResult.DataFormats, 13)
 	for cid, entry := range emptyResult.DataFormats {
 		require.False(t, entry.HasData, "组件 %s 尚无有效数据时应为 false", cid)
 		require.Empty(t, entry.FormatText, "组件 %s 尚未写格式文件时应为空", cid)
@@ -491,12 +491,14 @@ func TestInspectScriptReportsAllStatefulDataFormats(t *testing.T) {
 	writeFile("data/factor-engine/data-format", `{"component":"factor-engine"}`)
 	writeFile("archive/.state/staging.db", "staging-bytes")
 	writeFile("archive/.state/data-format", `{"component":"archive-worker"}`)
+	writeFile("data/logcenter/partitions/20261204/parts/0000000000000001/meta.json", "{}")
+	writeFile("data/logcenter/data-format", `{"component":"logcenter"}`)
 
 	out, err = env.run(t, inspectScript, inspectRequest(env.root, false))
 	require.NoError(t, err)
 	var populated inspectResult
 	require.NoError(t, decode(out, &populated))
-	for _, cid := range []string{"admin", "storage-primary", "storage-view", "eventbus", "factor-engine", "archive-worker"} {
+	for _, cid := range []string{"admin", "storage-primary", "storage-view", "eventbus", "factor-engine", "archive-worker", "logcenter"} {
 		entry := populated.DataFormats[cid]
 		require.True(t, entry.HasData, "组件 %s 应判为已有数据", cid)
 		require.Contains(t, entry.FormatText, cid, "组件 %s 应带回 data-format 原文", cid)

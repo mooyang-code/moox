@@ -128,6 +128,7 @@ case "${TARGET_MODULE}" in
     build_go modules/hostgateway ./cmd/cli moox-host-gateway-cli 0
     build_go modules/eventbus ./cmd/server moox-eventbus 0
     build_go modules/egressproxy ./cmd/server moox-egress-proxy 0
+    build_go modules/logcenter ./cmd/logcenter moox-logcenter 0
     build_go modules/collector ./cmd/server moox-collector 0
     build_go modules/collector ./cmd/cli moox-collector-cli 0
     build_go modules/collector ./cmd/stream moox-collector-stream 0
@@ -161,6 +162,9 @@ case "${TARGET_MODULE}" in
     ;;
   egress-proxy)
     build_go modules/egressproxy ./cmd/server moox-egress-proxy 0
+    ;;
+  logcenter)
+    build_go modules/logcenter ./cmd/logcenter moox-logcenter 0
     ;;
   collector)
     build_go modules/collector ./cmd/server moox-collector 0

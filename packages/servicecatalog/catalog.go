@@ -26,6 +26,7 @@ const (
 	SpacePolicyOptional       = "space_optional"
 	SpacePolicyRequired       = "space_required"
 	GatewayControlPath        = "trpc.moox.admin.GatewayControl"
+	LogCenterPath             = "trpc.moox.logcenter.LogCenter"
 	DefaultTimeoutMS    int64 = 5000
 	DefaultMaxBodyBytes int64 = 4 << 20
 )

@@ -18,7 +18,7 @@
 | 主机 | 组件（`--component` 的取值，二进制一般是 `moox-<组件>`） |
 | --- | --- |
 | 每台主机 | `host-gateway` `host-agent`（自动带上，不写在 `[deployments]` 里） |
-| 控制机 | `admin` `monitor` `collector` `factor-mgr` `archive-mgr` `strategy` |
+| 控制机 | `admin` `monitor` `collector` `factor-mgr` `archive-mgr` `strategy` `logcenter` |
 | 存储机 | `storage-primary` `storage-view`（各一份二进制）`eventbus` |
 | 海外机 | `trade` `egress-proxy` `collector-stream` |
 | 因子机 | `factor-engine` `archive-worker` |

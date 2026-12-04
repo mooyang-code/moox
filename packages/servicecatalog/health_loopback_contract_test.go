@@ -43,6 +43,7 @@ var healthListeners = map[string][]healthListener{
 	"trade":            {{kind: "trpc", file: "modules/trade/config/trpc_go.yaml"}},
 	"factor-engine":    {{kind: "trpc", file: "modules/factor/config/trpc_go.engine.yaml"}},
 	"archive-worker":   {{kind: "key", file: "modules/archive/config/worker/app.yaml", key: "health.addr"}},
+	"logcenter":        {{kind: "trpc", file: "modules/logcenter/config/trpc_go.yaml"}},
 }
 
 func repoFile(t *testing.T, name string) []byte {

@@ -93,4 +93,8 @@ var consoleOnly = map[string]string{
 
 	"trpc.moox.trade.TradeConsoleService/ResolveWalletTransfer": walletTransferReason,
 	"trpc.moox.trade.TradeConsoleService/UnblockInstrument":     "解除下架禁止请用户在管理台“交易管理 › 下架名单”里查看与解除（会一并取消进行中的下架处理）：解除后策略会恢复买入，Agent 不代用户解除",
+
+	// 日志中心第一期：命令到阶段 6 才做。
+	"trpc.moox.logcenter.LogCenter/Query": "阶段 6 补命令",
+	"trpc.moox.logcenter.LogCenter/Hits":  "阶段 6 补命令",
 }

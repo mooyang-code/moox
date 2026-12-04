@@ -47,6 +47,7 @@ type Inputs struct {
 	StorageViewIndexVersion    int
 	FactorEngineStateVersion   int
 	LifecycleStateVersion      int
+	LogCenterStorageVersion    int
 }
 
 // DefaultInputs 从当前代码内嵌的 schema、事件注册表与版本常量构造期望格式输入。
@@ -71,10 +72,11 @@ func DefaultInputs() (Inputs, error) {
 		StorageViewIndexVersion:    pkgdataformat.StorageViewIndexVersion,
 		FactorEngineStateVersion:   pkgdataformat.FactorEngineStateVersion,
 		LifecycleStateVersion:      pkgdataformat.LifecycleStateVersion,
+		LogCenterStorageVersion:    pkgdataformat.LogCenterStorageVersion,
 	}, nil
 }
 
-// Expected 计算当前版本全部 12 个有状态组件的期望数据格式记录。
+// Expected 计算当前版本全部 13 个有状态组件的期望数据格式记录。
 func Expected() (map[string]pkgdataformat.Record, error) {
 	in, err := DefaultInputs()
 	if err != nil {
@@ -83,7 +85,7 @@ func Expected() (map[string]pkgdataformat.Record, error) {
 	return ExpectedWith(in)
 }
 
-// ExpectedWith 按指定输入计算全部 12 个有状态组件的期望数据格式记录，口径与各组件启动时落盘完全一致。
+// ExpectedWith 按指定输入计算全部 13 个有状态组件的期望数据格式记录，口径与各组件启动时落盘完全一致。
 func ExpectedWith(in Inputs) (map[string]pkgdataformat.Record, error) {
 	lifecycleVersion := strconv.Itoa(in.LifecycleStateVersion)
 	out := make(map[string]pkgdataformat.Record, len(deployscan.StatefulComponents()))
@@ -169,6 +171,14 @@ func ExpectedWith(in Inputs) (map[string]pkgdataformat.Record, error) {
 		return nil, fmt.Errorf("计算组件 archive-worker 期望格式失败：%w", err)
 	}
 	out["archive-worker"] = workerRec
+
+	logcenterRec, err := pkgdataformat.Build("logcenter", map[string]string{
+		pkgdataformat.PartLogCenterStorage: strconv.Itoa(in.LogCenterStorageVersion),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("计算组件 logcenter 期望格式失败：%w", err)
+	}
+	out["logcenter"] = logcenterRec
 
 	return out, nil
 }
