@@ -1,4 +1,4 @@
-import type { LogFilter, LogHitsRsp, LogLevel, LogRow } from "@/api/logcenter";
+import type { LogFilter, LogHitsReq, LogHitsRsp, LogLevel, LogOrder, LogQueryReq, LogRow } from "@/api/logcenter";
 import { toInstantMs } from "@/utils/time-zone";
 
 // 日志检索页的纯逻辑：条件拼装、时间窗口、柱状图、翻页与实时追加。页面只管请求和展示，这里的函数都可以单测。
@@ -79,6 +79,21 @@ export function aroundWindow(at: string | number | undefined, minutes: number): 
   const ms = toInstantMs(at);
   if (ms === null) return null;
   return { startMs: ms - minutes * MINUTE_MS, endMs: ms + minutes * MINUTE_MS + 1 };
+}
+
+/** 窗口换成接口的时间范围（毫秒数字字符串）。 */
+export function spanOf(window: LogWindow): { start_at: string; end_at: string } {
+  return { start_at: String(window.startMs), end_at: String(window.endMs) };
+}
+
+/** 一次查询同时发出的 Query 与 Hits：条件和时间范围用同一份，柱状图和列表对得上。 */
+export function searchRequests(
+  filter: LogFilter,
+  window: LogWindow,
+  order: LogOrder,
+  limit: number
+): { query: LogQueryReq; hits: LogHitsReq } {
+  return { query: { ...spanOf(window), filter, limit, order }, hits: { ...spanOf(window), filter } };
 }
 
 // ---------- 条件 ----------
@@ -200,6 +215,15 @@ export function appendPage(rows: LogRow[], page: LogRow[] | undefined): LogRow[]
 }
 
 /**
+ * “加载更多”返回的一页接到列表底部。requestedAfter 是发请求时最后一行的游标：返回前底部变过（实时模式丢了底部的行）时
+ * 返回 null，这一页作废，因为它接在已经丢掉的那一行之后，接上去中间会少一段；再点一次按新的底部取。
+ */
+export function appendAfter(rows: LogRow[], requestedAfter: string, page: LogRow[] | undefined): LogRow[] | null {
+  if (rows[rows.length - 1]?.cursor !== requestedAfter) return null;
+  return appendPage(rows, page);
+}
+
+/**
  * 实时模式取到的行（按时间正序）倒过来插到顶部，按游标去重；超过 max 时丢掉底部最旧的，trimmed 表示丢过。
  */
 export function prependLive(
@@ -216,6 +240,14 @@ export function prependLive(
   }
   const merged = [...fresh.reverse(), ...rows];
   return merged.length > max ? { rows: merged.slice(0, max), trimmed: true } : { rows: merged, trimmed: false };
+}
+
+/**
+ * 实时请求成功后把列表的窗口终点推到这次请求的终点。列表里的行因此都落在窗口内：丢过底部的行之后，
+ * “加载更早”从底部接着倒序取时，服务端不会把范围截在打开实时那一刻的旧终点上，跳过旧终点到底部之间的行。
+ */
+export function extendWindow(window: LogWindow, endMs: number): LogWindow {
+  return endMs > window.endMs ? { startMs: window.startMs, endMs } : window;
 }
 
 /**
