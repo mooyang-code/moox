@@ -102,6 +102,8 @@ enum ErrorCode {
   TRADE_SESSION_NOT_READY = 19;
   // TRADE_ADOPTION_REQUIRED 表示执行账户上已有持仓或挂单，加入组合需要确认接管这些已有仓位。
   TRADE_ADOPTION_REQUIRED = 20;
+  // LOG_STORAGE_FULL 表示日志中心只剩当天的数据仍超过磁盘上限，暂停接收写入；上报端丢弃这一批并计数，不重发。
+  LOG_STORAGE_FULL = 21;
 }
 
 // ---- 模块级生命周期（批 4 设计 3.7）
