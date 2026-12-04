@@ -88,8 +88,6 @@ func TestParseRejectsMisplacedSecretsAndUnknownKeys(t *testing.T) {
 	}{
 		"[admin]":         {"[admin]\nusername = \"admin\"\n" + validConfig, []string{"[admin]", SecretsFileName}},
 		"[tencent_cloud]": {"[tencent_cloud]\nsecret_id = \"x\"\n" + validConfig, []string{"[tencent_cloud]", SecretsFileName}},
-		"CLS 写入密钥 ID":     {validConfig + "\n[logging.cls]\nwriter_secret_id = \"x\"\n", []string{"logging.cls.writer_secret_id", SecretsFileName}},
-		"CLS 写入密钥 Key":    {validConfig + "\n[logging.cls]\nwriter_secret_key = \"x\"\n", []string{"logging.cls.writer_secret_key", SecretsFileName}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := Parse([]byte(tc.body))
@@ -126,7 +124,6 @@ func TestParseValidatesTopology(t *testing.T) {
 		"只能出站的主机开外部入口":   {strings.Replace(validConfig, `region = "ap-nanjing"`, "reachability = \"outbound\"\nexternal_entry = true", 1), "external_entry"},
 		"主机级组件":          {strings.Replace(validConfig, `"eventbus"`, `"eventbus", "host-gateway"`, 1), "由系统自动部署"},
 		"部署根是相对路径":       {"[paths]\ndeploy_root = \"data\"\n" + validConfig, "paths.deploy_root"},
-		"CLS 缺主题":        {validConfig + "\n[logging.cls]\nenabled = true\nendpoint = \"ap-guangzhou.cls.tencentcs.com\"\n", "logging.cls.topic_id"},
 		"Collector 维护":   {validConfig + "\n[collector_retention]\nmaintenance_offset = \"2m\"\n", "maintenance_offset"},
 		"停用不在部署里的组件":     {validConfig + "\n[deployments_disabled]\ncontrol = [\"collector\"]\n", "deployments_disabled"},
 		"停用受保护组件":        {validConfig + "\n[deployments_disabled]\ncontrol = [\"admin\"]\n", "deployments"},
@@ -219,13 +216,31 @@ func TestParseSecretsRules(t *testing.T) {
 	require.ErrorContains(t, err, "第 3 行")
 	assert.NotContains(t, err.Error(), "super-secret-value")
 
-	secrets, err := ParseSecrets([]byte(validSecrets))
+	_, err = ParseSecrets([]byte(validSecrets))
 	require.NoError(t, err)
-	cfg, err := Parse([]byte(validConfig + "\n[logging.cls]\nenabled = true\nendpoint = \"ap-guangzhou.cls.tencentcs.com\"\ntopic_id = \"topic\"\n"))
+}
+
+// 服务日志上报 CLS 已删除：moox.toml 里的 [logging.cls]、秘密文件里的 [logging] 与 [logging.cls] 都被拒绝，
+// 报错指明是哪一段，不带任何值；moox.toml 的 [logging] retention_days 保留。
+func TestRemovedLoggingSectionsAreRejectedBySection(t *testing.T) {
+	_, err := Parse([]byte(validConfig + "\n[logging]\nretention_days = 7\n\n[logging.cls]\nenabled = false\nendpoint = \"cls-endpoint-value\"\n"))
+	require.ErrorContains(t, err, "moox.toml 里的 [logging.cls]")
+	assert.NotContains(t, err.Error(), "cls-endpoint-value")
+	cfg, err := Parse([]byte(validConfig + "\n[logging]\nretention_days = 7\n"))
 	require.NoError(t, err)
-	require.ErrorContains(t, secrets.CheckFor(&cfg), "writer_secret_id")
-	secrets.Logging.CLS = CLSWriter{WriterSecretID: "id", WriterSecretKey: "key"}
-	require.NoError(t, secrets.CheckFor(&cfg))
+	assert.Equal(t, int64(7), cfg.Logging.RetentionDays)
+
+	for body, section := range map[string]string{
+		validSecrets + "\n[logging.cls]\nwriter_secret_id = \"writer-id-value\"\nwriter_secret_key = \"writer-key-value\"\n": "[logging.cls]",
+		validSecrets + "\n[logging]\n": "[logging]",
+		validSecrets + "\n[logging]\n[logging.cls]\nwriter_secret_id = \"writer-id-value\"\n": "[logging]",
+	} {
+		_, err := ParseSecrets([]byte(body))
+		require.ErrorContains(t, err, SecretsFileName+" 里的 "+section, body)
+		assert.NotContains(t, err.Error(), "writer-id-value")
+		assert.NotContains(t, err.Error(), "writer-key-value")
+		assert.NotContains(t, err.Error(), "写在 moox.toml 里", "不要提示挪到 moox.toml")
+	}
 }
 
 // memoryKeys 是测试用的固定密钥。

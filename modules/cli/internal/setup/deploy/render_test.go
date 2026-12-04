@@ -64,7 +64,6 @@ func renderHost(t *testing.T, cfg *topology.Config, host string) (Output, []stri
 	output, err := Render(Request{
 		Config: cfg, Catalog: catalog, Host: cfg.HostByID(host), Components: components, HostComponents: components,
 		ReadSource: readRepository, Identity: fakeIdentity(t, cfg, catalog, host, components),
-		CLS: topology.CLSWriter{WriterSecretID: "cls-id", WriterSecretKey: "cls-key"},
 	})
 	require.NoError(t, err)
 	return output, components
@@ -253,17 +252,14 @@ func TestRenderWritesLogshipEnvironmentForEveryComponent(t *testing.T) {
 
 func TestRenderWritesIdentityAndRuntimeEnvironment(t *testing.T) {
 	cfg := exampleConfig(t, "")
-	cfg.Logging.CLS = topology.LoggingCLS{Enabled: true, Endpoint: "ap-nanjing.cls.tencentcs.com", TopicID: "topic-1", MinLevel: "warn"}
 	output, _ := renderHost(t, cfg, "control")
 	collector := string(output.Files["secrets/env/collector.env"].Data)
 	require.Contains(t, collector, `MOOX_INSTANCE_ID="collector@control"`)
 	require.Contains(t, collector, `MOOX_NODE_ID="control"`)
 	require.Contains(t, collector, `MOOX_EVENTBUS_URL="tls://203.0.113.11:4222"`, "EventBus 不在控制机上，连它所在主机的对外地址")
-	require.Contains(t, collector, `MOOX_LOG_CLS_SECRET_KEY="cls-key"`)
+	require.Contains(t, collector, `MOOX_CLS_RETENTION_DAYS="2"`, "云函数采集日志主题的保留天数来自 [logging] retention_days")
 	require.NotContains(t, collector, "MOOX_BOOT_ID", "启动标识由进程自己生成")
 	require.NotContains(t, collector, "MOOX_BINARY_SHA256", "二进制摘要由进程启动时自己算")
-	// host-agent 没有声明 cls 凭据，拿不到写入密钥。
-	require.NotContains(t, string(output.Files["secrets/env/host-agent.env"].Data), "MOOX_LOG_CLS")
 	// 环境文件与全部秘密文件都是 0600。
 	for name, file := range output.Files {
 		require.Equal(t, os.FileMode(0o600), file.Mode, name)
@@ -456,23 +452,9 @@ func TestStatusAndVersionChange(t *testing.T) {
 }
 
 func TestPreflightRenderChecksAllHostsAndRejectsObsoleteOverrides(t *testing.T) {
-	secrets, err := topology.ParseSecrets([]byte(`[admin]
-username = "admin"
-password = "admin-test-password"
-
-[tencent_cloud]
-secret_id = "AKID-test-secret"
-secret_key = "cloud-test-secret"
-
-[logging.cls]
-writer_secret_id = "cls-id"
-writer_secret_key = "cls-key"
-`))
-	require.NoError(t, err)
-
 	// 示例拓扑与带外部对象存储配置的拓扑均可通过预检试渲染。
 	cfg := exampleConfig(t, "\n[archive_object_store]\nendpoint = \"cos.ap-nanjing.myqcloud.com\"\nregion = \"ap-nanjing\"\nbucket = \"moox-archive-1250000000\"\nurl_style = \"virtual\"\nsecret_id = \"archive-cos\"\n")
-	require.NoError(t, PreflightRender(cfg, &secrets, repositoryRoot))
+	require.NoError(t, PreflightRender(cfg, repositoryRoot))
 
 	// 旧键路径在预检阶段即报错，不必等到清空主机后部署才暴露。
 	cases := map[string]string{
@@ -485,7 +467,7 @@ writer_secret_key = "cls-key"
 	for name, extra := range cases {
 		t.Run(name, func(t *testing.T) {
 			badCfg := exampleConfig(t, extra)
-			err := PreflightRender(badCfg, &secrets, repositoryRoot)
+			err := PreflightRender(badCfg, repositoryRoot)
 			require.ErrorContains(t, err, "config_invalid")
 		})
 	}

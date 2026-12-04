@@ -19,7 +19,7 @@ type ConfigPair struct {
 	Secrets     topology.Secrets
 }
 
-// parsePair 用 CLI 自己的严格解码与校验解析两份配置，并核对两份之间的关联。
+// parsePair 用 CLI 自己的严格解码与校验解析两份配置。
 func parsePair(config, secrets []byte) (ConfigPair, error) {
 	cfg, err := topology.Parse(config)
 	if err != nil {
@@ -28,9 +28,6 @@ func parsePair(config, secrets []byte) (ConfigPair, error) {
 	sec, err := topology.ParseSecrets(secrets)
 	if err != nil {
 		return ConfigPair{}, fmt.Errorf("moox.secrets.toml 校验没有通过：%w", err)
-	}
-	if err := sec.CheckFor(&cfg); err != nil {
-		return ConfigPair{}, err
 	}
 	return ConfigPair{ConfigText: config, SecretsText: secrets, Config: cfg, Secrets: sec}, nil
 }

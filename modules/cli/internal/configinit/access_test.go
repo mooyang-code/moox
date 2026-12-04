@@ -54,10 +54,6 @@ password = "Adm1n-P@ss"
 [tencent_cloud]
 secret_id = "AKIDexample"
 secret_key = "sk-example"
-
-[logging.cls]
-writer_secret_id = "AKIDwriter"
-writer_secret_key = "sk-writer"
 `
 	require.NoError(t, os.WriteFile(path, []byte(plain), 0o600))
 	keys := &configcrypt.MemoryStore{}
@@ -66,19 +62,19 @@ writer_secret_key = "sk-writer"
 	require.NoError(t, err)
 	encoded, err := json.Marshal(whole)
 	require.NoError(t, err)
-	for _, secret := range []string{"Adm1n-P@ss", "AKIDexample", "sk-example", "AKIDwriter", "sk-writer"} {
+	for _, secret := range []string{"Adm1n-P@ss", "AKIDexample", "sk-example"} {
 		require.NotContains(t, string(encoded), secret)
 	}
 	admin, err := GetConfig(path, "admin", false, keys)
 	require.NoError(t, err)
 	require.Equal(t, map[string]any{"username": "admin", "password": MaskedValue}, admin)
-	cls, err := GetConfig(path, "logging.cls", false, keys)
+	cloud, err := GetConfig(path, "tencent_cloud", false, keys)
 	require.NoError(t, err)
-	require.Equal(t, map[string]any{"writer_secret_id": MaskedValue, "writer_secret_key": MaskedValue}, cls)
+	require.Equal(t, map[string]any{"secret_id": MaskedValue, "secret_key": MaskedValue}, cloud)
 
-	writerKey, err := GetConfig(path, "logging.cls.writer_secret_key", true, keys)
+	secretKey, err := GetConfig(path, "tencent_cloud.secret_key", true, keys)
 	require.NoError(t, err)
-	require.Equal(t, "sk-writer", writerKey, "--reveal 才明文")
+	require.Equal(t, "sk-example", secretKey, "--reveal 才明文")
 }
 
 // config 各命令读秘密文件用 CLI 同一套校验：符号链接、不属于本人的文件都拒绝。
@@ -161,7 +157,7 @@ func TestSetConfigEditsOneLineAndKeepsEverythingElse(t *testing.T) {
 
 func TestSetConfigTypesAndRefusals(t *testing.T) {
 	configPath, secretsPath, keys := pairFixture(t)
-	_, err := SetConfig(configPath, "logging.cls.enabled", "false", false, keys, nil)
+	_, err := SetConfig(configPath, "logging.retention_days", "3", false, keys, nil)
 	require.NoError(t, err)
 	_, err = SetConfig(configPath, "logging.nope", "1", false, keys, nil)
 	require.ErrorContains(t, err, "只改已有的键")
