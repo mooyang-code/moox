@@ -287,6 +287,39 @@ func TestChunkNarrowsToMemoryBudget(t *testing.T) {
 	require.Empty(t, storage.readRequests)
 }
 
+// 失效重算与跳过恢复（RunChunkWith）给的显式区间也按内存预算收窄成多块，同一次调用里算完，after 只调用一次；
+// 1 个周期也超限时以资源错误失败，不读取。
+func TestRunChunkWithNarrowsToMemoryBudget(t *testing.T) {
+	start := time.Date(2026, 10, 4, 0, 10, 0, 0, time.UTC)
+	selection := pipelineSelection(testRecalcFactor("mean", domain.MemberStatusEnabled, 3))
+	full, err := pipeline.EstimateChunkMemory(selection.Members, len(selection.Subjects), 6, len(selection.Columns))
+	require.NoError(t, err)
+	fit, err := pipeline.MaxPeriodsWithin(selection.Members, len(selection.Subjects), len(selection.Columns), 6, full.Total()/2)
+	require.NoError(t, err)
+	require.Less(t, fit, 6)
+
+	storage := &recalcPipelineStore{}
+	runner := pipeline.NewRunner(storage, pipeline.NewStorageData(storage), periodclock.Continuous{}, pipeline.Config{ComputeWorkers: 1})
+	executor := NewExecutor(runner, WithChunkPeriods(6), WithMemoryBudget(full.Total()/2))
+	afterCalls := 0
+	_, err = executor.RunChunkWith(context.Background(), fixedSource(selection), start, start.Add(6*time.Minute),
+		func(_ Selection, _ pipeline.Outcome, runErr error) {
+			afterCalls++
+			require.NoError(t, runErr)
+		})
+	require.NoError(t, err)
+	require.Equal(t, 1, afterCalls)
+	require.Greater(t, len(storage.readRequests), 1, "显式区间被收窄成多块")
+	require.Equal(t, start.Add(time.Duration(fit)*time.Minute), storage.readRequests[0].End)
+	require.Len(t, storage.written, 6)
+
+	tiny := NewExecutor(runner, WithMemoryBudget(64))
+	storage.readRequests = nil
+	_, err = tiny.RunChunkWith(context.Background(), fixedSource(selection), start, start.Add(time.Minute), nil)
+	require.ErrorIs(t, err, pipeline.ErrMemoryBudget)
+	require.Empty(t, storage.readRequests)
+}
+
 func TestChunkReadRangeIncludesLookback(t *testing.T) {
 	start := time.Date(2026, 10, 4, 0, 10, 0, 0, time.UTC)
 	storage := &recalcPipelineStore{}
