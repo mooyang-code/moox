@@ -238,12 +238,13 @@ import {
   RANGE_OPTIONS,
   TRACE_MINUTES,
   aroundWindow,
-  appendPage,
+  appendAfter,
   barTotal,
   barsPeak,
   blankForm,
   buildFilter,
   defaultForm,
+  extendWindow,
   fieldEntries,
   firstLine,
   hitBars,
@@ -252,6 +253,8 @@ import {
   liveRange,
   prependLive,
   rangeWindow,
+  searchRequests,
+  spanOf,
   streamLabel,
   type LogBar,
   type LogForm,
@@ -319,10 +322,6 @@ function nowMs() {
   return serverNow() ?? Date.now();
 }
 
-function spanOf(window: LogWindow) {
-  return { start_at: String(window.startMs), end_at: String(window.endMs) };
-}
-
 async function search() {
   const built = buildFilter(form);
   if (built.error) {
@@ -344,10 +343,8 @@ async function search() {
   const current = ++generation;
   loading.value = true;
   try {
-    const [page, hits] = await Promise.all([
-      logCenterApi.query({ ...spanOf(window), filter: next.filter, limit: PAGE_SIZE, order: next.order }),
-      logCenterApi.hits({ ...spanOf(window), filter: next.filter })
-    ]);
+    const requests = searchRequests(next.filter, window, next.order, PAGE_SIZE);
+    const [page, hits] = await Promise.all([logCenterApi.query(requests.query), logCenterApi.hits(requests.hits)]);
     if (current !== generation) return;
     // 查询成功才换条件：失败时列表还是旧的，“加载更多”要继续用旧条件。
     shown.value = next;
@@ -364,7 +361,10 @@ async function search() {
   }
 }
 
-/** 列表底部接着取：游标用最后一行的（实时模式丢过底部的行也接得上）。 */
+/**
+ * 列表底部接着取：游标用最后一行的。窗口终点随实时请求往后推（extendWindow），实时模式丢过底部的行之后也接得上；
+ * 等结果期间实时模式又丢了底部的行时这页作废（appendAfter），再点一次按新的底部取。
+ */
 async function loadMore() {
   const view = shown.value;
   const last = rows.value[rows.value.length - 1];
@@ -380,7 +380,9 @@ async function loadMore() {
       cursor: last.cursor
     });
     if (current !== generation) return;
-    rows.value = appendPage(rows.value, page.rows);
+    const merged = appendAfter(rows.value, last.cursor, page.rows);
+    if (!merged) return;
+    rows.value = merged;
     hasMore.value = page.has_more === true;
     error.value = "";
   } catch (err) {
@@ -409,6 +411,8 @@ async function pollLive() {
     if (current !== generation || !live.value) return;
     const merged = prependLive(rows.value, page.rows);
     rows.value = merged.rows;
+    // 列表的行都在这次请求的终点之前：窗口终点跟着推过去，“加载更早”才不会被截在旧终点上。
+    shown.value = { ...view, window: extendWindow(view.window, span.endMs) };
     if (merged.trimmed) hasMore.value = true;
     error.value = "";
   } catch (err) {

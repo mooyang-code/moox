@@ -1,14 +1,16 @@
 import { describe, expect, it } from "vitest";
-import type { LogRow } from "@/api/logcenter";
+import type { LogQueryReq, LogQueryRsp, LogRow } from "@/api/logcenter";
 import {
   LIVE_LAG_MS,
   aroundWindow,
+  appendAfter,
   appendPage,
   barTotal,
   barsPeak,
   blankForm,
   buildFilter,
   defaultForm,
+  extendWindow,
   fieldEntries,
   firstLine,
   hitBars,
@@ -18,6 +20,8 @@ import {
   parseFields,
   prependLive,
   rangeWindow,
+  searchRequests,
+  spanOf,
   streamLabel
 } from "./logs-model";
 
@@ -87,6 +91,20 @@ describe("条件拼装", () => {
     expect(parseFields("account").error).toBe("字段条件“account”要写成 键=值");
     expect(buildFilter({ ...defaultForm(), fields: "=1" }).error).toBe("字段条件“=1”要写成 键=值");
   });
+
+  it("同一次查询的 Query 与 Hits 用同一份条件和时间范围", () => {
+    const { filter } = buildFilter({
+      ...defaultForm(),
+      components: ["trade"],
+      traceId: "9f3c1a7e5b2d4c60",
+      fields: "account=a1"
+    });
+    const window = { startMs: Date.parse("2026-12-04T09:00:00Z"), endMs: Date.parse("2026-12-04T10:00:00Z") };
+    const { query, hits } = searchRequests(filter, window, "asc", 100);
+    expect(query).toEqual({ ...spanOf(window), filter, limit: 100, order: "asc" });
+    expect(query.start_at).toBe(ms("2026-12-04T09:00:00Z"));
+    expect(hits).toEqual({ start_at: query.start_at, end_at: query.end_at, filter: query.filter });
+  });
 });
 
 describe("时间窗口与柱状图", () => {
@@ -151,6 +169,76 @@ describe("游标翻页与实时追加", () => {
     const result = prependLive([row("c2"), row("c1")], [row("c3"), row("c4")], 3);
     expect(result.rows.map(item => item.cursor)).toEqual(["c4", "c3", "c2"]);
     expect(result.trimmed).toBe(true);
+  });
+
+  /**
+   * 按日志中心的游标规则取一页的替身：范围 [start_at, end_at) 内、游标之后（倒序是更早、正序是更晚）的行。
+   * 每个时刻一行，游标写成 c<时刻>。
+   */
+  function fakeQuery(times: number[], req: LogQueryReq): LogQueryRsp {
+    const asc = req.order === "asc";
+    const after = req.cursor ? Number(req.cursor.slice(1)) : undefined;
+    const hit = times
+      .filter(t => t >= Number(req.start_at) && t < Number(req.end_at))
+      .filter(t => after === undefined || (asc ? t > after : t < after))
+      .sort((a, b) => (asc ? a - b : b - a));
+    const limit = req.limit ?? 100;
+    return { rows: hit.slice(0, limit).map(t => row(`c${t}`, String(t))), has_more: hit.length > limit };
+  }
+  const cursors = (rows: LogRow[]) => rows.map(item => item.cursor);
+  const descending = (from: number, to: number) => Array.from({ length: from - to + 1 }, (_, i) => `c${from - i}`);
+
+  /** 一直点“加载更早”直到没有更多，每次接在当时的底部之后。 */
+  function loadAll(times: number[], rows: LogRow[], window: { startMs: number; endMs: number }): LogRow[] {
+    for (let more = true; more; ) {
+      const last = rows[rows.length - 1].cursor!;
+      const page = fakeQuery(times, { ...spanOf(window), order: "desc", limit: 5, cursor: last });
+      rows = appendAfter(rows, last, page.rows)!;
+      more = page.has_more === true;
+    }
+    return rows;
+  }
+
+  it("实时丢过底部的行之后，“加载更早”从底部接着取，前后不漏", () => {
+    const times = Array.from({ length: 200 }, (_, t) => t);
+    // 打开实时时查的第一页：窗口 [0, 100)，新的在前
+    let window = { startMs: 0, endMs: 100 };
+    const first = fakeQuery(times, { ...spanOf(window), order: "desc", limit: 5 });
+    let rows = first.rows!;
+    expect(cursors(rows)).toEqual(descending(99, 95));
+    // 实时取到 100～149，列表上限 10 行，底部丢到只剩 149～140
+    const span = liveRange(rows[0], window.startMs, 150 + LIVE_LAG_MS)!;
+    expect(span).toEqual({ startMs: 99, endMs: 150 });
+    const live = fakeQuery(times, { ...spanOf(span), order: "asc", limit: 1000, cursor: rows[0].cursor });
+    const merged = prependLive(rows, live.rows, 10);
+    expect(merged.trimmed).toBe(true);
+    rows = merged.rows;
+    expect(cursors(rows)).toEqual(descending(149, 140));
+    // 窗口终点不推的话，倒序接着取会被截在 100 之前，100～139 再也取不回来
+    expect(cursors(fakeQuery(times, { ...spanOf(window), order: "desc", limit: 5, cursor: "c140" }).rows!)[0]).toBe("c99");
+    window = extendWindow(window, span.endMs);
+    expect(window).toEqual({ startMs: 0, endMs: 150 });
+    expect(cursors(loadAll(times, rows, window))).toEqual(descending(149, 0));
+  });
+
+  it("“加载更早”等结果时实时又丢了底部的行：这一页作废，按新的底部再取不漏", () => {
+    const times = Array.from({ length: 200 }, (_, t) => t);
+    const window = { startMs: 0, endMs: 160 };
+    let rows = fakeQuery(times, { ...spanOf(window), order: "desc", limit: 10, cursor: "c150" }).rows!;
+    expect(cursors(rows)).toEqual(descending(149, 140));
+    // 发出“加载更早”，返回之前实时插入两行、底部丢掉 c141、c140
+    const requestedAfter = rows[rows.length - 1].cursor!;
+    const page = fakeQuery(times, { ...spanOf(window), order: "desc", limit: 5, cursor: requestedAfter });
+    rows = prependLive(rows, [row("c150", "150"), row("c151", "151")], 10).rows;
+    expect(appendAfter(rows, requestedAfter, page.rows)).toBeNull();
+    expect(cursors(loadAll(times, rows, window))).toEqual(descending(151, 0));
+    // 底部没变时就是普通的接下一页
+    expect(cursors(appendAfter([row("c3"), row("c2")], "c2", [row("c1")])!)).toEqual(["c3", "c2", "c1"]);
+  });
+
+  it("窗口终点只往后推，不往回缩", () => {
+    expect(extendWindow({ startMs: 0, endMs: 100 }, 150)).toEqual({ startMs: 0, endMs: 150 });
+    expect(extendWindow({ startMs: 0, endMs: 100 }, 90)).toEqual({ startMs: 0, endMs: 100 });
   });
 
   it("实时请求从最新一行起，到现在减去等待时间为止；范围为空时不请求", () => {
