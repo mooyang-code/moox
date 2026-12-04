@@ -28,7 +28,8 @@ export const ErrorCode = {
   DIMENSION_VALUE_INVALID: 17,
   SUBJECT_NOT_IN_DATASET: 18,
   TRADE_SESSION_NOT_READY: 19,
-  TRADE_ADOPTION_REQUIRED: 20
+  TRADE_ADOPTION_REQUIRED: 20,
+  LOG_STORAGE_FULL: 21
 } as const;
 
 export type ErrorCodeValue = (typeof ErrorCode)[keyof typeof ErrorCode];
