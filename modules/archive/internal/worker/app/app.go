@@ -22,6 +22,7 @@ import (
 	"github.com/mooyang-code/moox/modules/archive/internal/worker/staging"
 	archivepb "github.com/mooyang-code/moox/modules/archive/proto/archivegen"
 	storagepb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -157,6 +158,7 @@ func (a *App) Start() error {
 }
 
 // Run 运行主循环，直到 ctx 结束；退出时取消进行中的运行与跟随并等待它们收尾。
+// 心跳、探测、调度、维护的每一轮各有一个追踪号；派发出去的运行与跟随沿用派发那一轮的号。
 func (a *App) Run(ctx context.Context) error {
 	if err := a.Start(); err != nil {
 		return err
@@ -167,7 +169,7 @@ func (a *App) Run(ctx context.Context) error {
 		go func() {
 			defer loops.Done()
 			for {
-				fn(ctx)
+				fn(tracecontext.Start(ctx, ""))
 				if a.opts.Sleep(ctx, interval()) != nil {
 					return
 				}
@@ -297,7 +299,7 @@ func (a *App) probeOnce(ctx context.Context) {
 		return
 	}
 	if a.probeError == "" {
-		log.Warnf("archive worker object store unavailable: %v", err)
+		log.WarnContextf(ctx, "archive worker object store unavailable: %v", err)
 	}
 	a.probeError = objectstore.ErrorText(err)
 	if a.unavailableSince.IsZero() {
@@ -318,7 +320,7 @@ func (a *App) heartbeatOnce(ctx context.Context, includeTasks bool) map[string]s
 		a.diskTotal, a.diskUsed, a.diskFree = total, used, free
 		a.diskInsufficient = int64(free) < int64(cfg.Worker.MinFreeBytes)
 	} else {
-		log.Warnf("archive worker read disk usage of %s: %v", cfg.Worker.RootDir, derr)
+		log.WarnContextf(ctx, "archive worker read disk usage of %s: %v", cfg.Worker.RootDir, derr)
 	}
 	total, used, free = a.diskTotal, a.diskUsed, a.diskFree
 	maintaining := a.maintaining
@@ -341,7 +343,7 @@ func (a *App) heartbeatOnce(ctx context.Context, includeTasks bool) map[string]s
 	if err != nil {
 		a.lastError = err.Error()
 		a.mu.Unlock()
-		log.Warnf("archive worker heartbeat failed: %v", err)
+		log.WarnContextf(ctx, "archive worker heartbeat failed: %v", err)
 		return nil
 	}
 	firstOK := a.lastHeartbeatOK.IsZero()
@@ -393,12 +395,12 @@ func (a *App) scheduleLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-a.slotFreed:
-			a.ScheduleOnce(ctx, false)
+			a.ScheduleOnce(tracecontext.Start(ctx, ""), false)
 		case <-pullTimer.C:
-			a.ScheduleOnce(ctx, false)
+			a.ScheduleOnce(tracecontext.Start(ctx, ""), false)
 			pullTimer.Reset(pullInterval)
 		case <-followTimer.C:
-			a.ScheduleOnce(ctx, true)
+			a.ScheduleOnce(tracecontext.Start(ctx, ""), true)
 			followTimer.Reset(a.untilNextFollow())
 		}
 	}
@@ -417,7 +419,7 @@ func (a *App) untilNextFollow() time.Duration {
 func (a *App) syncedTaskRefs(ctx context.Context) []*archivepb.TaskRef {
 	synced, err := a.opts.Staging.SyncedTasks(ctx)
 	if err != nil {
-		log.Warnf("archive worker list synced tasks failed: %v", err)
+		log.WarnContextf(ctx, "archive worker list synced tasks failed: %v", err)
 	}
 	refs := make([]*archivepb.TaskRef, 0, len(synced))
 	for _, t := range synced {
@@ -478,11 +480,12 @@ func (a *App) ScheduleOnce(ctx context.Context, followDue bool) {
 	})
 	cancel()
 	if pullErr != nil {
-		log.Warnf("archive worker pull failed: %v", pullErr)
+		log.WarnContextf(ctx, "archive worker pull failed: %v", pullErr)
 	} else if len(pullRsp.GetRuns()) > 0 {
 		a.mu.Lock()
 		runs := make([]*activeRun, 0, len(pullRsp.GetRuns()))
 		for _, assignment := range pullRsp.GetRuns() {
+			// 运行沿用这一轮的追踪号：本轮上下文没有自己的取消，取消仍跟着调度循环的上下文。
 			runCtx, runCancel := context.WithCancel(ctx)
 			run := &activeRun{assignment: assignment, cancel: runCancel, ctx: runCtx}
 			if assignment.GetKind() == "import" {
@@ -519,7 +522,7 @@ func (a *App) ScheduleOnce(ctx context.Context, followDue bool) {
 		listRsp, listErr := a.opts.Manager.ListFollowTasks(listCtx, &archivepb.ListFollowTasksReq{SyncedTasks: refs})
 		listCancel()
 		if listErr != nil {
-			log.Warnf("archive worker list follow tasks failed: %v", listErr)
+			log.WarnContextf(ctx, "archive worker list follow tasks failed: %v", listErr)
 		} else {
 			tasks := append([]*archivepb.FollowTask(nil), listRsp.GetTasks()...)
 			// 按上次本地跟随的开始时刻从早到晚排，未跟随过的排最前，防止长重读任务饿死其余短任务。
@@ -565,7 +568,7 @@ func (a *App) ScheduleOnce(ctx context.Context, followDue bool) {
 				remaining = append(remaining, a.pendingFollow[i:]...)
 				break
 			}
-			followCtx, followCancel := context.WithCancel(ctx)
+			followCtx, followCancel := context.WithCancel(ctx) // 同上，跟随沿用这一轮的追踪号
 			f := &activeFollow{task: task, cancel: followCancel, ctx: followCtx}
 			a.following[key] = f
 			a.lastFollowStart[key] = a.opts.Now().UTC()
@@ -671,7 +674,7 @@ func (a *App) executeFollow(ctx context.Context, f *activeFollow) {
 	if confirmed && len(reported) > 0 {
 		// mgr 确认登记之后才清除待上报标记；上报失败时分区留在待上报里，下一轮跟随会再带上。
 		if err := a.opts.Staging.MarkReported(context.WithoutCancel(ctx), spec.GetSpaceId(), spec.GetDatasetId(), reported); err != nil {
-			log.Warnf("archive worker mark reported follow=%s/%s: %v", spec.GetSpaceId(), spec.GetDatasetId(), err)
+			log.WarnContextf(ctx, "archive worker mark reported follow=%s/%s: %v", spec.GetSpaceId(), spec.GetDatasetId(), err)
 		}
 	}
 }
@@ -725,7 +728,7 @@ func (a *App) execute(ctx context.Context, run *activeRun) {
 		cancel()
 		switch {
 		case err != nil:
-			log.Warnf("archive worker progress report failed run=%s: %v", assignment.GetRunId(), err)
+			log.WarnContextf(ctx, "archive worker progress report failed run=%s: %v", assignment.GetRunId(), err)
 		case rsp.GetCancelled():
 			run.stop.Store(true)
 			run.cancel()
@@ -806,7 +809,7 @@ func (a *App) execute(ctx context.Context, run *activeRun) {
 	if confirmed && len(reported) > 0 {
 		// mgr 确认登记之后才清除待上报标记；上报失败时分区留在待上报里，下一次运行或跟随会再带上。
 		if err := a.opts.Staging.MarkReported(context.WithoutCancel(ctx), spec.GetSpaceId(), spec.GetDatasetId(), reported); err != nil {
-			log.Warnf("archive worker mark reported run=%s: %v", assignment.GetRunId(), err)
+			log.WarnContextf(ctx, "archive worker mark reported run=%s: %v", assignment.GetRunId(), err)
 		}
 	}
 }
@@ -880,10 +883,10 @@ func (a *App) reportWithRetry(ctx context.Context, label string, send func(conte
 			return true
 		}
 		if errors.Is(err, manager.ErrConflict) || errors.Is(err, manager.ErrNotFound) {
-			log.Warnf("archive worker %s rejected: %v", label, err)
+			log.WarnContextf(ctx, "archive worker %s rejected: %v", label, err)
 			return false
 		}
-		log.Warnf("archive worker %s failed attempt=%d: %v", label, attempt+1, err)
+		log.WarnContextf(ctx, "archive worker %s failed attempt=%d: %v", label, attempt+1, err)
 		if ctx.Err() != nil && attempt >= 1 {
 			return false
 		}
@@ -894,7 +897,7 @@ func (a *App) reportWithRetry(ctx context.Context, label string, send func(conte
 			}
 		}
 	}
-	log.Errorf("archive worker gave up %s; partitions stay pending for the next round", label)
+	log.ErrorContextf(ctx, "archive worker gave up %s; partitions stay pending for the next round", label)
 	return false
 }
 
@@ -905,7 +908,7 @@ func (a *App) maintenanceLoop(ctx context.Context) {
 		if a.opts.Sleep(ctx, a.untilMaintenance()) != nil {
 			return
 		}
-		a.maintainOnce(ctx)
+		a.maintainOnce(tracecontext.Start(ctx, ""))
 	}
 }
 
@@ -940,7 +943,7 @@ func (a *App) maintainOnce(ctx context.Context) {
 	deadline := a.opts.Now().Add(maintenanceWait)
 	for a.busy() {
 		if a.opts.Now().After(deadline) || ctx.Err() != nil {
-			log.Warnf("archive worker maintenance skipped: runs or follows are still active")
+			log.WarnContextf(ctx, "archive worker maintenance skipped: runs or follows are still active")
 			return
 		}
 		if a.opts.Sleep(ctx, 10*time.Second) != nil {
@@ -953,15 +956,15 @@ func (a *App) maintainOnce(ctx context.Context) {
 	a.mu.Unlock()
 	// 用这次心跳自己的结果：缓存的旧列表可能早已过时；只在对账时请求任务列表，常规 10s 心跳不查任务表。
 	if keep := a.heartbeatOnce(ctx, true); keep == nil {
-		log.Warnf("archive worker maintenance: 没有拿到当前任务列表，跳过对账")
+		log.WarnContextf(ctx, "archive worker maintenance: 没有拿到当前任务列表，跳过对账")
 	} else if dropped, err := a.opts.Staging.Reconcile(ctx, keep); err != nil {
-		log.Warnf("archive worker reconcile staging: %v", err)
+		log.WarnContextf(ctx, "archive worker reconcile staging: %v", err)
 	} else if len(dropped) > 0 {
-		log.Infof("archive worker dropped staging state of deleted tasks: %v", dropped)
+		log.InfoContextf(ctx, "archive worker dropped staging state of deleted tasks: %v", dropped)
 	}
 	a.checkRemote(ctx)
 	if err := a.opts.Staging.Maintain(ctx); err != nil {
-		log.Warnf("archive worker staging maintenance: %v", err)
+		log.WarnContextf(ctx, "archive worker staging maintenance: %v", err)
 	}
 }
 

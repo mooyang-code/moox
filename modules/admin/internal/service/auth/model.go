@@ -41,5 +41,4 @@ const (
 	CtxUserID    = "X-User-ID"
 	CtxUsername  = "X-User-Name"
 	CtxSessionID = "X-Session-ID"
-	CtxTraceID   = "X-Trace-ID"
 )

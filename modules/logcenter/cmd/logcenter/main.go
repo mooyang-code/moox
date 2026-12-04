@@ -12,6 +12,8 @@ import (
 	"github.com/mooyang-code/moox/modules/logcenter/internal/bootstrap"
 	_ "github.com/mooyang-code/moox/packages/healthz/trpcrecovery"
 	"github.com/mooyang-code/moox/packages/report/logsink"
+	// logcenter 不引入 logship，自己注册服务端过滤器 tracectx（trpc_go.yaml 列着它）。
+	_ "github.com/mooyang-code/moox/packages/tracecontext"
 	_ "trpc.group/trpc-go/trpc-filter/recovery"
 	trpc "trpc.group/trpc-go/trpc-go"
 	_ "trpc.group/trpc-go/trpc-metrics-prometheus"

@@ -91,7 +91,7 @@ func TestExternalStrategyCommitPublishesLogicalAccountTarget(t *testing.T) {
 	require.Equal(t, "127.0.0.1", tradeURL.Hostname())
 	require.NoError(t, requireTradeAccountReady(ctx, string(endpoint), "space-e2e", logical))
 
-	handler := &trigger.Handler{Store: repo, Loader: externalInput{}, Now: func() time.Time { return now }, Logf: t.Logf}
+	handler := &trigger.Handler{Store: repo, Loader: externalInput{}, Now: func() time.Time { return now }, Logf: func(_ context.Context, format string, args ...any) { t.Logf(format, args...) }}
 	message := &eventpb.EventMessage{EventId: "external-ready", EventName: "event.storage.view.data_ready", SpaceId: "space-e2e"}
 	detailType, detail, err := readiness.EncodeDetail([]*factorpb.FactorPeriodState{{MemberKey: "bias", MemberKind: "fixed", FactorId: "bias", Status: "complete", DefinitionHash: "sha256:bias"}})
 	if err != nil {

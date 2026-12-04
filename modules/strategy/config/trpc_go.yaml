@@ -5,6 +5,7 @@ global:
 server:
   filter:
     - recovery
+    - tracectx
     - validation
     - spacectx
     - prometheus

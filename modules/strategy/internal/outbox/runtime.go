@@ -7,6 +7,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/mooyang-code/moox/packages/tracecontext"
 )
 
 type Connector func(context.Context) (JetStreamClient, error)
@@ -22,7 +24,8 @@ type RuntimeConfig struct {
 	// PublishTimeout 是单次发布等待确认的上限；0 表示 DefaultPublishTimeout。
 	PublishTimeout time.Duration
 	// Logf 记录连接、探针与投递的异常；同一条错误连续出现只记一次，恢复后再记一条。
-	Logf func(format string, args ...any)
+	// ctx 是这一轮的上下文（生产用 log.WarnContextf，日志带这一轮的追踪号）。
+	Logf func(ctx context.Context, format string, args ...any)
 }
 
 type Runtime struct {
@@ -68,18 +71,20 @@ func (r *Runtime) Start(parent context.Context) error {
 	return nil
 }
 
+// run 一轮做一次连接检查、探测与发布，每轮一个追踪号：发出的交易目标带信封里生成时的号，本轮的号只在投递自己的日志里。
 func (r *Runtime) run(ctx context.Context) {
 	defer close(r.done)
 	for {
 		if ctx.Err() != nil {
 			return
 		}
+		roundCtx := tracecontext.Start(ctx, "")
 		client := r.currentClient()
 		if client == nil || !client.Ready() {
 			r.dropClient(client)
-			connected, err := r.cfg.Connector(ctx)
+			connected, err := r.cfg.Connector(roundCtx)
 			if err != nil {
-				r.issue("策略出站连接 EventBus 失败，稍后重试：%v", err)
+				r.issue(roundCtx, "策略出站连接 EventBus 失败，稍后重试：%v", err)
 				if !waitFor(ctx, r.cfg.ReconnectInterval) {
 					return
 				}
@@ -89,8 +94,8 @@ func (r *Runtime) run(ctx context.Context) {
 			client = connected
 		}
 		if !r.isValidated() {
-			if err := r.cfg.Probe(ctx, client); err != nil {
-				r.issue("策略出站的发布探针失败，稍后重试：%v", err)
+			if err := r.cfg.Probe(roundCtx, client); err != nil {
+				r.issue(roundCtx, "策略出站的发布探针失败，稍后重试：%v", err)
 				r.dropClient(client)
 				if !waitFor(ctx, r.cfg.ReconnectInterval) {
 					return
@@ -108,11 +113,11 @@ func (r *Runtime) run(ctx context.Context) {
 			continue
 		}
 		relay := &Relay{Store: r.cfg.Store, Publisher: &JetStreamPublisher{Publisher: eventPublisher, InstanceID: r.cfg.InstanceID, Timeout: r.cfg.PublishTimeout}}
-		if err := relay.PublishPending(ctx, r.cfg.BatchSize); err != nil {
+		if err := relay.PublishPending(roundCtx, r.cfg.BatchSize); err != nil {
 			var publishFailure *PublishFailure
 			if errors.As(err, &publishFailure) {
 				r.failingSince.CompareAndSwap(0, time.Now().UnixNano())
-				r.issue("策略目标事件发布失败，断开重连：%v", err)
+				r.issue(roundCtx, "策略目标事件发布失败，断开重连：%v", err)
 				r.dropClient(client)
 				if !waitFor(ctx, r.cfg.ReconnectInterval) {
 					return
@@ -120,14 +125,14 @@ func (r *Runtime) run(ctx context.Context) {
 				continue
 			}
 			// 永久失败的结果已被取消（目标不会到达 Trade），存储错误则保持连接等下一轮重试：都要留下记录。
-			r.issue("策略目标投递异常：%v", err)
+			r.issue(roundCtx, "策略目标投递异常：%v", err)
 			if !waitFor(ctx, r.cfg.RelayInterval) {
 				return
 			}
 			continue
 		}
 		r.failingSince.Store(0)
-		r.recovered()
+		r.recovered(roundCtx)
 		if !waitFor(ctx, r.cfg.RelayInterval) {
 			return
 		}
@@ -135,25 +140,25 @@ func (r *Runtime) run(ctx context.Context) {
 }
 
 // issue 记录一条投递异常；与上一条相同则不重复记录。
-func (r *Runtime) issue(format string, args ...any) {
+func (r *Runtime) issue(ctx context.Context, format string, args ...any) {
 	message := fmt.Sprintf(format, args...)
 	r.mu.Lock()
 	repeated := message == r.lastIssue
 	r.lastIssue = message
 	r.mu.Unlock()
 	if !repeated && r.cfg.Logf != nil {
-		r.cfg.Logf("%s", message)
+		r.cfg.Logf(ctx, "%s", message)
 	}
 }
 
 // recovered 在一轮投递正常完成后记录恢复。
-func (r *Runtime) recovered() {
+func (r *Runtime) recovered(ctx context.Context) {
 	r.mu.Lock()
 	had := r.lastIssue != ""
 	r.lastIssue = ""
 	r.mu.Unlock()
 	if had && r.cfg.Logf != nil {
-		r.cfg.Logf("策略目标投递已恢复")
+		r.cfg.Logf(ctx, "策略目标投递已恢复")
 	}
 }
 

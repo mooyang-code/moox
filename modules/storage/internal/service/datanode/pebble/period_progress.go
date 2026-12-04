@@ -15,6 +15,7 @@ import (
 	pb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
 	"github.com/mooyang-code/moox/packages/events/eventpb"
 	frequencypkg "github.com/mooyang-code/moox/packages/frequency"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"google.golang.org/protobuf/proto"
 
 	"trpc.group/trpc-go/trpc-go/log"
@@ -159,7 +160,7 @@ func (s *Store) validatePeriodUniverseSize(exp DatasetPeriodExpectation) error {
 	if s.maxEventBytes <= 0 {
 		return nil
 	}
-	// 最坏情况：每个标的都失败，按标的的全集与失败名单各一份。
+	// 最坏情况：每个标的都失败，按标的的全集与失败名单各一份；追踪号按最长的 256 字节算。
 	universe, _ := periodMarkerSubjects(exp, nil)
 	completed := &LedgerPeriodCompleted{
 		DatasetID: exp.DatasetID, Frequency: exp.Frequency, PeriodTime: exp.PeriodTime,
@@ -167,7 +168,7 @@ func (s *Store) validatePeriodUniverseSize(exp DatasetPeriodExpectation) error {
 		UniverseSubjectIDs: universe, FailedSubjects: append([]string(nil), universe...),
 		CompletedAt: time.Date(9999, time.December, 31, 23, 59, 59, 999999999, time.UTC).UnixMilli(),
 	}
-	raw, _, err := BuildLedgerPeriodCompletedMessage(exp.SpaceID, completed)
+	raw, _, err := BuildLedgerPeriodCompletedMessage(exp.SpaceID, strings.Repeat("f", tracecontext.MaxLength), completed)
 	if err != nil {
 		return err
 	}
@@ -309,7 +310,7 @@ func (s *Store) finalizePeriodLocked(ctx context.Context, exp DatasetPeriodExpec
 		return record, nil
 	}
 	universe, failed := periodMarkerSubjects(exp, record.Success)
-	raw, _, err := BuildLedgerPeriodCompletedMessage(exp.SpaceID, &LedgerPeriodCompleted{
+	raw, _, err := BuildLedgerPeriodCompletedMessage(exp.SpaceID, tracecontext.FromContext(ctx), &LedgerPeriodCompleted{
 		DatasetID: exp.DatasetID, Frequency: exp.Frequency, PeriodTime: exp.PeriodTime,
 		Status: terminal, SnapshotRef: record.SeriesHash,
 		UniverseSubjectIDs: universe, FailedSubjects: failed, CompletedAt: now.UTC().UnixMilli(),
@@ -384,6 +385,7 @@ func (s *Store) finalizePeriod(ctx context.Context, key []byte, now time.Time) (
 
 // startPeriodFinalizer 每秒扫一遍未完成的周期并判定。启动后第一遍和之后每小时一遍扫全部记录（补判定停机期间到期、
 // 或连续判定失败落出窗口的周期），其余每遍每个（数据集、频率）只扫最近一段：等待中的周期截止时间不晚于收盘后 24 小时。
+// 每一遍是一轮，各有一个追踪号：这一轮判定出的完成标记带它（汇聚点开新号）。
 func (s *Store) startPeriodFinalizer() {
 	if s == nil || s.backgroundCtx == nil {
 		return
@@ -398,8 +400,9 @@ func (s *Store) startPeriodFinalizer() {
 			case <-s.backgroundCtx.Done():
 				return
 			case <-ticker.C:
-				if _, err := s.finalizeDuePeriods(s.backgroundCtx, s.periodNow().UTC(), tick%periodFullScanTicks != 0); err != nil {
-					s.logPeriodFinalizeError(err)
+				roundCtx := tracecontext.Start(s.backgroundCtx, "")
+				if _, err := s.finalizeDuePeriods(roundCtx, s.periodNow().UTC(), tick%periodFullScanTicks != 0); err != nil {
+					s.logPeriodFinalizeError(roundCtx, err)
 				} else {
 					s.clearPeriodFinalizeError()
 				}
@@ -408,7 +411,7 @@ func (s *Store) startPeriodFinalizer() {
 	}()
 }
 
-func (s *Store) logPeriodFinalizeError(err error) {
+func (s *Store) logPeriodFinalizeError(ctx context.Context, err error) {
 	if err == nil {
 		return
 	}
@@ -419,7 +422,7 @@ func (s *Store) logPeriodFinalizeError(err error) {
 		return
 	}
 	s.periodFinalizeLastError = message
-	log.Errorf("storage 周期截止判定失败: %v", err)
+	log.ErrorContextf(ctx, "storage 周期截止判定失败: %v", err)
 }
 
 func (s *Store) clearPeriodFinalizeError() {

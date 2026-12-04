@@ -1,9 +1,11 @@
 package conn
 
 import (
+	"context"
 	"sync"
 	"time"
 
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -92,28 +94,28 @@ func (m *SessionManager) Count() int {
 	return count
 }
 
-// StartCleanupTimer 启动定时清理不活跃会话
-func (m *SessionManager) StartCleanupTimer(interval, maxIdle time.Duration) {
+// StartCleanupTimer 启动定时清理不活跃会话；每次清理是一轮，从 base 起步各设一个追踪号
+func (m *SessionManager) StartCleanupTimer(base context.Context, interval, maxIdle time.Duration) {
 	go func() {
 		for {
 			time.Sleep(interval)
-			m.cleanInactiveSessions(maxIdle)
+			m.cleanInactiveSessions(tracecontext.Start(base, ""), maxIdle)
 		}
 	}()
 }
 
 // cleanInactiveSessions 清理不活跃会话
-func (m *SessionManager) cleanInactiveSessions(maxIdle time.Duration) {
+func (m *SessionManager) cleanInactiveSessions(ctx context.Context, maxIdle time.Duration) {
 	defer func() {
 		if err := recover(); err != nil {
-			log.Errorf("[SessionManager] cleanInactiveSessions panic: %v", err)
+			log.ErrorContextf(ctx, "[SessionManager] cleanInactiveSessions panic: %v", err)
 		}
 	}()
 
 	now := time.Now()
 	m.Range(func(sessionID string, conn *SSHConn) bool {
 		if last := conn.LastActive(); last.Add(maxIdle).Before(now) {
-			log.Infof("[SessionManager] 清理不活跃会话: %s (最后活跃: %s)", sessionID, last.Format("2006-01-02 15:04:05"))
+			log.InfoContextf(ctx, "[SessionManager] 清理不活跃会话: %s (最后活跃: %s)", sessionID, last.Format("2006-01-02 15:04:05"))
 			m.Delete(sessionID)
 		}
 		return true

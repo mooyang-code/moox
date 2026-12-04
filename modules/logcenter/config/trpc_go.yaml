@@ -7,6 +7,7 @@ server:
   max_close_wait_time: 35000
   filter:
     - recovery
+    - tracectx
     - prometheus
   timeout: 35000
   service:

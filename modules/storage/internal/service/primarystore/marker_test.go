@@ -7,11 +7,13 @@ import (
 
 	pb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
 	"github.com/mooyang-code/moox/packages/events"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 )
 
-// 写入方报告的周期完成：明细是不透明字节，Storage 按字节原样保存、查询和发布，不解析；重报幂等，内容不同报冲突。
+// 写入方报告的周期完成：明细是不透明字节，Storage 按字节原样保存、查询和发布，不解析；重报幂等（追踪号不同也一样），内容不同报冲突。
+// 事件信封带第一次报告那次请求的追踪号。
 func TestDatasetPeriodCompletedMarkerRoundTripPreservesOpaqueDetail(t *testing.T) {
 	ctx := context.Background()
 	store := openTestStore(t)
@@ -31,8 +33,8 @@ func TestDatasetPeriodCompletedMarkerRoundTripPreservesOpaqueDetail(t *testing.T
 	err = store.UpsertFields(ctx, "quant", "result", []*pb.Row{row})
 	require.NoError(t, err)
 	var eventID string
-	for attempt := 0; attempt < 2; attempt++ {
-		appended, err := service.ReportDatasetPeriodCompleted(ctx, &pb.ReportDatasetPeriodCompletedReq{SpaceId: "quant", Marker: marker})
+	for attempt, traceID := range []string{"report-1", "report-2"} {
+		appended, err := service.ReportDatasetPeriodCompleted(tracecontext.Start(ctx, traceID), &pb.ReportDatasetPeriodCompletedReq{SpaceId: "quant", Marker: marker})
 		require.NoError(t, err)
 		require.Equal(t, pb.ErrorCode_SUCCESS, appended.GetRetInfo().GetCode(), "ret_info=%v", appended.GetRetInfo())
 		if attempt == 0 {
@@ -56,8 +58,9 @@ func TestDatasetPeriodCompletedMarkerRoundTripPreservesOpaqueDetail(t *testing.T
 	require.NoError(t, err)
 	subject, err := registry.RenderSubject(events.DatasetPeriodCompleted, "quant", "result")
 	require.NoError(t, err)
-	_, payload, err := events.DecodeDatasetPeriodCompleted(registry, prepared, subject, eventID)
+	message, payload, err := events.DecodeDatasetPeriodCompleted(registry, prepared, subject, eventID)
 	require.NoError(t, err)
+	require.Equal(t, "report-1", message.GetTraceId())
 	require.Equal(t, "producer", payload.GetSource())
 	require.Equal(t, marker.GetFailedSubjects(), payload.GetFailedSubjects())
 	require.Equal(t, marker.GetDetail(), payload.GetDetail(), "明细字节原样进入事件")

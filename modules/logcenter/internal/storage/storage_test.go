@@ -158,7 +158,7 @@ func TestWriteInterrupted(t *testing.T) {
 			case len(first):
 				assertSameRows(t, got, want)
 			case len(first) + len(second):
-				// 改名之后中断：这一批已经在盘上（没有确认，上报端会重发，属于已知差别第 4 条的情形）
+				// 改名之后中断：这一批已经在盘上（没有确认，上报端会重发，属于已知差别第 3 条的情形）
 				assertSameRows(t, got, normalizeRows(append(first, second...)))
 			default:
 				t.Fatalf("重开后有 %d 行，既不是 %d 也不是 %d", len(got), len(first), len(first)+len(second))

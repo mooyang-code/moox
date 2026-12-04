@@ -34,6 +34,7 @@ import (
 	"github.com/mooyang-code/moox/packages/gatewayclient"
 	"github.com/mooyang-code/moox/packages/healthz"
 	"github.com/mooyang-code/moox/packages/lifecycle"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"trpc.group/trpc-go/trpc-go/log"
@@ -240,7 +241,7 @@ func Initialize(ctx context.Context, s *server.Server, cfg *Config, version stri
 	syncCtx, cancelSync := context.WithTimeout(appCtx, cfg.Manager.Timeout)
 	_ = r.syncer.SyncOnce(syncCtx)
 	cancelSync()
-	r.reconcileConsumer()
+	r.reconcileConsumer(appCtx)
 
 	executor := recalcexec.NewExecutor(r.runner,
 		recalcexec.WithChunkPeriods(cfg.Recalc.ChunkPeriods), recalcexec.WithLocks(r.locks),
@@ -473,11 +474,10 @@ func (r *Runtime) cleanupDeletedTask(taskID string) {
 	}
 }
 
-// reconcileConsumer starts the period consumer when the engine becomes active,
-// stops it on a lease conflict and refreshes its set filters otherwise. While
-// active it also kicks the preloader, so a new lease holder or a newly enabled
-// set starts loading its window before its first live period.
-func (r *Runtime) reconcileConsumer() {
+// reconcileConsumer 按引擎是否在运行启停事件消费者：变为运行时启动，租约冲突时停掉，其余情况刷新集合过滤；
+// 运行期间还会触发预载，让新的租约持有者或新启用的集合在第一个实时周期之前开始加载窗口。
+// ctx 只用来写日志（带调用方那一轮的追踪号）：新建的消费者活得比这一轮久，仍用长期上下文。
+func (r *Runtime) reconcileConsumer(ctx context.Context) {
 	r.reconcileMu.Lock()
 	defer r.reconcileMu.Unlock()
 	if r.active() {
@@ -499,23 +499,23 @@ func (r *Runtime) reconcileConsumer() {
 			Params: r.params,
 		}, r.catalog, &observedStore{Store: r.storage, health: r.monitor}, r.runner, r.locks)
 		if err != nil {
-			log.ErrorContextf(context.Background(), "factor_engine_consumer_start_failed error=%v", err)
+			log.ErrorContextf(ctx, "factor_engine_consumer_start_failed error=%v", err)
 			return
 		}
 		r.setConsumer(consumer)
-		log.InfoContextf(context.Background(), "factor_engine_consumer_started filters=%v", consumer.CurrentFilterSubjects())
+		log.InfoContextf(ctx, "factor_engine_consumer_started filters=%v", consumer.CurrentFilterSubjects())
 	case !r.active() && current != nil:
 		r.setConsumer(nil)
 		if err := current.Close(); err != nil {
-			log.ErrorContextf(context.Background(), "factor_engine_consumer_stop_failed error=%v", err)
+			log.ErrorContextf(ctx, "factor_engine_consumer_stop_failed error=%v", err)
 		}
-		log.WarnContextf(context.Background(), "factor_engine_consumer_stopped lease_conflict=%t", r.lease.Conflict())
+		log.WarnContextf(ctx, "factor_engine_consumer_stopped lease_conflict=%t", r.lease.Conflict())
 	case current != nil:
 		current.SetsChanged()
 	}
 }
 
-// superviseConsumer retries a consumer start that failed (EventBus down).
+// superviseConsumer 在启动消费者失败（EventBus 不可用）后定时重试。每次重试是一轮，各有一个追踪号。
 func (r *Runtime) superviseConsumer(ctx context.Context) {
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
@@ -525,7 +525,7 @@ func (r *Runtime) superviseConsumer(ctx context.Context) {
 			return
 		case <-ticker.C:
 			if r.currentConsumer() == nil && r.active() {
-				r.reconcileConsumer()
+				r.reconcileConsumer(tracecontext.Start(ctx, ""))
 			}
 		}
 	}

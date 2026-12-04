@@ -14,6 +14,7 @@ import (
 	"github.com/mooyang-code/moox/modules/factor/internal/pipeline"
 	"github.com/mooyang-code/moox/modules/factor/internal/recalcexec"
 	"github.com/mooyang-code/moox/modules/factor/internal/storageio"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -108,7 +109,7 @@ func (g *gapFiller) Run(ctx context.Context) {
 		case <-ticker.C:
 		case <-g.kick:
 		}
-		g.tick(ctx)
+		g.tick(tracecontext.Start(ctx, ""))
 	}
 }
 

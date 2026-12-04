@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/mooyang-code/moox/packages/events/eventpb"
 	"net/http"
 	"net/url"
 	"os"
@@ -16,6 +15,8 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
 	"github.com/mooyang-code/moox/modules/collector/schema"
 	"github.com/mooyang-code/moox/packages/events"
+	"github.com/mooyang-code/moox/packages/events/eventpb"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -134,7 +135,7 @@ func newRegistrar(t *testing.T, db *store.Store) (*Registrar, *int) {
 }
 
 func TestRegisterPublishesEachNoticeOnlyOnce(t *testing.T) {
-	ctx := context.Background()
+	ctx := tracecontext.Start(context.Background(), "detect-round-1")
 	db := openStore(t)
 	registrar, wakes := newRegistrar(t, db)
 	notice := Notice{Exchange: "binance", Market: events.DelistMarketSpot, Symbol: "FOOUSDT", DelistAt: time.UnixMilli(1793865600000).UTC(), Source: events.DelistSourceBinanceSpotSchedule}
@@ -154,6 +155,7 @@ func TestRegisterPublishesEachNoticeOnlyOnce(t *testing.T) {
 	require.Equal(t, events.SystemSpaceID, message.GetSpaceId())
 	require.Equal(t, "binance:spot:FOOUSDT", message.GetSubjectId())
 	require.Equal(t, eventID, message.GetEventId())
+	require.Equal(t, "detect-round-1", message.GetTraceId(), "outbox 里存的是登记时这一轮的追踪号")
 	event, err := registry.ValidateMessage(message)
 	require.NoError(t, err)
 	require.Equal(t, events.InstrumentDelistScheduled.Name(), event.Name())
@@ -162,10 +164,10 @@ func TestRegisterPublishesEachNoticeOnlyOnce(t *testing.T) {
 	require.Equal(t, events.DelistScopeAll, payload.GetScope())
 	require.Equal(t, notice.DelistAt, time.UnixMilli(payload.GetDelistAt()).UTC())
 
-	// 同一条（来源换了也一样）再次被报告：只更新最后报告时间，不再发布。
+	// 同一条（来源换了也一样）再次被报告：只更新最后报告时间，不再发布；换了一轮、追踪号不同也一样。
 	again := notice
 	again.Source = events.DelistSourceManual
-	created, _, err = registrar.Register(ctx, again)
+	created, _, err = registrar.Register(tracecontext.Start(ctx, "detect-round-2"), again)
 	require.NoError(t, err)
 	require.False(t, created)
 	pending, err = db.Resample().PendingEvents(ctx, 10)

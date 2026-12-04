@@ -19,6 +19,7 @@ import (
 	"github.com/mooyang-code/moox/packages/factorudf"
 	"github.com/mooyang-code/moox/packages/gatewayclient"
 	"github.com/mooyang-code/moox/packages/healthz"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"trpc.group/trpc-go/trpc-go/log"
 	"trpc.group/trpc-go/trpc-go/server"
@@ -264,8 +265,9 @@ func startCatalogReconciler(ctx context.Context, service *catalog.Service, inter
 			case <-reconcileCtx.Done():
 				return
 			case <-ticker.C:
-				if err := service.Reconcile(reconcileCtx); err != nil && reconcileCtx.Err() == nil {
-					log.ErrorContextf(reconcileCtx, "factor catalog reconciliation failed: %v", err)
+				roundCtx := tracecontext.Start(reconcileCtx, "")
+				if err := service.Reconcile(roundCtx); err != nil && reconcileCtx.Err() == nil {
+					log.ErrorContextf(roundCtx, "factor catalog reconciliation failed: %v", err)
 				}
 			}
 		}
@@ -283,14 +285,16 @@ func startRecalcJobPruner(ctx context.Context, db *store.Store, interval, retent
 	}
 	pruneCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
+	// 每次清理是一轮，各有一个追踪号。
 	pruneOnce := func() {
-		deleted, err := db.PruneRecalcJobs(pruneCtx, time.Now().UTC(), retention, keepPerTask)
+		roundCtx := tracecontext.Start(pruneCtx, "")
+		deleted, err := db.PruneRecalcJobs(roundCtx, time.Now().UTC(), retention, keepPerTask)
 		if err != nil && pruneCtx.Err() == nil {
-			log.WarnContextf(pruneCtx, "factor_recalc_jobs_periodic_prune_failed error=%v", err)
+			log.WarnContextf(roundCtx, "factor_recalc_jobs_periodic_prune_failed error=%v", err)
 			return
 		}
 		if deleted > 0 {
-			log.InfoContextf(pruneCtx, "factor_recalc_jobs_pruned deleted=%d", deleted)
+			log.InfoContextf(roundCtx, "factor_recalc_jobs_pruned deleted=%d", deleted)
 		}
 	}
 	go func() {

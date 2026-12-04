@@ -17,9 +17,6 @@ const minGzipForwardResponseBytes = 1024
 // writeForwardResponse 写入透传成功响应（原样返回 JSON body）。
 func writeForwardResponse(w http.ResponseWriter, respBody []byte, headers map[string]string) {
 	w.Header().Set("Content-Type", "application/json")
-	if traceID := headers["trace_id"]; traceID != "" {
-		w.Header().Set("X-Trace-Id", traceID)
-	}
 	if shouldGzipForwardResponse(respBody, headers["accept_encoding"]) {
 		w.Header().Set("Content-Encoding", "gzip")
 		addVaryHeader(w, "Accept-Encoding")
@@ -67,11 +64,8 @@ func addVaryHeader(w http.ResponseWriter, value string) {
 // writeForwardError 把 trpc 框架错误转写为前端可读的响应。
 // 与 trpc-go 有协议 http 服务端错误协议一致：HTTP 200 + trpc-ret(框架码) + trpc-func-ret(业务码)，
 // 同时写入与业务错误同结构的 JSON body（ret_info），避免前端拿到空 body 无法识别错误。
-func writeForwardError(ctx context.Context, w http.ResponseWriter, err error, headers map[string]string) {
+func writeForwardError(ctx context.Context, w http.ResponseWriter, err error) {
 	w.Header().Set("Content-Type", "application/json")
-	if traceID := headers["trace_id"]; traceID != "" {
-		w.Header().Set("X-Trace-Id", traceID)
-	}
 	code := errs.Code(err)
 	msg := errs.Msg(err)
 	w.Header().Set("trpc-ret", strconv.Itoa(int(code)))

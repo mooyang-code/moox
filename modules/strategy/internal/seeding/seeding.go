@@ -13,6 +13,7 @@ import (
 	collectorpb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
 	"github.com/mooyang-code/moox/modules/strategy/internal/input"
 	"github.com/mooyang-code/moox/packages/gatewayclient"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 )
 
 // collectorService 是 Collector 管理服务；ListHistorySeeds 在服务目录里已允许 strategy 调用。
@@ -53,14 +54,14 @@ func (g GatewayLister) ListHistorySeeds(ctx context.Context, request *collectorp
 // Tracker 保存最近一次取到的补齐中数据集。零值不可用，用 New 构造；nil 的 Tracker 视为没有补齐。
 type Tracker struct {
 	lister Lister
-	logf   func(format string, args ...any)
+	logf   func(ctx context.Context, format string, args ...any)
 
 	mu      sync.RWMutex
 	running map[string]struct{}
 }
 
-// New 构造 Tracker；logf 为空时不记日志。
-func New(lister Lister, logf func(format string, args ...any)) *Tracker {
+// New 构造 Tracker；logf 为空时不记日志（生产用 log.WarnContextf，日志带这一轮的追踪号）。
+func New(lister Lister, logf func(ctx context.Context, format string, args ...any)) *Tracker {
 	return &Tracker{lister: lister, logf: logf, running: map[string]struct{}{}}
 }
 
@@ -92,7 +93,7 @@ func (t *Tracker) Refresh(ctx context.Context) error {
 	return nil
 }
 
-// Run 按间隔刷新直到 ctx 结束；启动时先取一次。取不到只记日志，沿用上一次。
+// Run 按间隔刷新直到 ctx 结束；启动时先取一次。取不到只记日志，沿用上一次。每次刷新是一轮，各有一个追踪号。
 func (t *Tracker) Run(ctx context.Context, every time.Duration) {
 	if t == nil {
 		return
@@ -103,8 +104,9 @@ func (t *Tracker) Run(ctx context.Context, every time.Duration) {
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
 	for {
-		if err := t.Refresh(ctx); err != nil && ctx.Err() == nil && t.logf != nil {
-			t.logf("历史补齐状态未刷新，沿用上一次：%v", err)
+		roundCtx := tracecontext.Start(ctx, "")
+		if err := t.Refresh(roundCtx); err != nil && ctx.Err() == nil && t.logf != nil {
+			t.logf(roundCtx, "历史补齐状态未刷新，沿用上一次：%v", err)
 		}
 		select {
 		case <-ctx.Done():

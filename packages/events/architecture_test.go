@@ -15,8 +15,8 @@ func TestEventContractArchitecture(t *testing.T) {
 	if err := registry.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if got := (&eventpb.EventMessage{}).ProtoReflect().Descriptor().Fields().Len(); got != 7 {
-		t.Fatalf("EventMessage fields = %d, want 7", got)
+	if got := (&eventpb.EventMessage{}).ProtoReflect().Descriptor().Fields().Len(); got != 8 {
+		t.Fatalf("EventMessage fields = %d, want 8", got)
 	}
 	typ := reflect.TypeOf(Event{})
 	for i := 0; i < typ.NumField(); i++ {

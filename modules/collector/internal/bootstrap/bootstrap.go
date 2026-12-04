@@ -29,6 +29,7 @@ import (
 	"github.com/mooyang-code/moox/packages/lifecycle"
 	"github.com/mooyang-code/moox/packages/report"
 	"github.com/mooyang-code/moox/packages/stockquote"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"trpc.group/trpc-go/trpc-database/timer"
@@ -451,9 +452,11 @@ func registerCollectorBackground(ctx context.Context, s *server.Server, cfg *Con
 				log.WarnContextf(ctx, "collector kline resample timer tick skipped because the previous tick is still running")
 				return nil
 			}
+			// 合成在进程上下文里异步执行：取消跟着进程，追踪号跟着这次定时触发。
+			traceID := tracecontext.FromContext(ctx)
 			process.launch(func() {
 				defer resampleTickRunning.Store(false)
-				resample.tick(process.ctx)
+				resample.tick(tracecontext.Start(process.ctx, traceID))
 			})
 			return nil
 		})

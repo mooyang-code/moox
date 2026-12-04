@@ -10,6 +10,7 @@ import (
 
 	targetapp "github.com/mooyang-code/moox/modules/trade/internal/application/target"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"gorm.io/gorm"
 )
 
@@ -134,19 +135,20 @@ func (w *TargetWorker) Run(ctx context.Context) error {
 	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
-	w.setResult(w.runOnce(ctx))
+	// 全量、只算活跃、指定目标各算一轮，各有一个追踪号。
+	w.setResult(w.runOnce(tracecontext.Start(ctx, "")))
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-w.wake:
-			w.setResult(w.runOnce(ctx))
+			w.setResult(w.runOnce(tracecontext.Start(ctx, "")))
 		case <-ticker.C:
 			// 已阻塞、已收敛的目标不随定时器重算：每次重算都可能请求报价，账户事实变化时由 wake 触发。
-			w.setResult(w.runActive(ctx))
+			w.setResult(w.runActive(tracecontext.Start(ctx, "")))
 		case <-w.targetWake:
 			// Only a full scan can establish that an earlier shared failure recovered.
-			if err := w.runTargets(ctx, w.takeTargets()); err != nil {
+			if err := w.runTargets(tracecontext.Start(ctx, ""), w.takeTargets()); err != nil {
 				w.setResult(err)
 			}
 		}
