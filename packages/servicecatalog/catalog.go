@@ -76,7 +76,7 @@ type Component struct {
 	After []string `yaml:"after,omitempty" json:"after,omitempty"`
 	// StopTimeoutSec 是停止的最长等待（TimeoutStopSec），省略为 DefaultStopTimeoutSec。
 	StopTimeoutSec int `yaml:"stop_timeout_sec,omitempty" json:"stop_timeout_sec,omitempty"`
-	// Credentials 是部署要给它的凭据：eventbus:<角色> 是 EventBus 角色文件；cls 是服务日志上报 CLS 的写入密钥。
+	// Credentials 是部署要给它的凭据：只有 eventbus:<角色>，即 EventBus 角色文件。
 	// 除 host-agent（不连 EventBus）外，每个组件还隐含一个 eventbus:metrics-publisher（上报指标）。
 	Credentials []string `yaml:"credentials,omitempty" json:"credentials,omitempty"`
 }
@@ -127,9 +127,6 @@ func (c Component) EventBusRoles() []string {
 	sort.Strings(roles)
 	return slices.Compact(roles)
 }
-
-// HasCredential 报告组件是否声明了某项凭据（例如 cls）。
-func (c Component) HasCredential(name string) bool { return slices.Contains(c.Credentials, name) }
 
 // RelayHTTP 是可经中转连接的本机 HTTP 端口与允许打开它的内置调用方。
 type RelayHTTP struct {

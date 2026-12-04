@@ -42,8 +42,8 @@ python3 skills/moox/scripts/cls_search.py \
 
 python3 skills/moox/scripts/cls_search.py \
   --topic <TOPIC_ID> --query '*' --since 1h --all \
-  --fields service_name,Msg,Level,Time --format raw --quiet
+  --fields log_type,function,dataset_id,outcome,error --format raw --quiet
 ```
 
 `--format json` 保留完整响应及 `RequestId`；`--format raw` 每行输出一条解析后的 JSON 记录。
-先检查原始日志和 Topic 索引，再添加 `service_name` 等字段条件；索引缺失、请求失败和零条结果应分别记录。
+先检查原始日志和 Topic 索引，再添加 `log_type` 等字段条件；索引缺失、请求失败和零条结果应分别记录。

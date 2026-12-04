@@ -262,7 +262,7 @@ func fillSetupDep[T any](field *T, fallback T) {
 	}
 }
 
-// loadSetupSnapshot 读 moox.toml 与同目录的 moox.secrets.toml，并核对两份文件之间的关联。
+// loadSetupSnapshot 读 moox.toml 与同目录的 moox.secrets.toml。
 func loadSetupSnapshot(path string) (*setupSnapshot, error) {
 	cfg, err := topology.Load(path)
 	if err != nil {
@@ -270,9 +270,6 @@ func loadSetupSnapshot(path string) (*setupSnapshot, error) {
 	}
 	secrets, err := topology.LoadSecrets(cfg.Path())
 	if err != nil {
-		return nil, err
-	}
-	if err := secrets.CheckFor(cfg); err != nil {
 		return nil, err
 	}
 	return &setupSnapshot{Manifest: cfg, Secrets: secrets}, nil
@@ -331,7 +328,7 @@ func defaultSetupPreflightRender(snapshot *setupSnapshot, sourceRoot string) err
 	if snapshot == nil || snapshot.Manifest == nil {
 		return fmt.Errorf("缺少拓扑配置")
 	}
-	return deploy.PreflightRender(snapshot.Manifest, snapshot.Secrets, sourceRoot)
+	return deploy.PreflightRender(snapshot.Manifest, sourceRoot)
 }
 
 func defaultSetupValidate(ctx context.Context, snapshot *setupSnapshot) (setupvalidate.Result, error) {

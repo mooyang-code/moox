@@ -11,14 +11,12 @@ import (
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/configcrypt"
 )
 
-// Secrets 是 moox.secrets.toml 的内容：部署阶段所需的初始秘密（管理员、云账号与 CLS 写入密钥）。
-// setup init 只把腾讯云密钥写入管理台（固定 ID tencent-default，只建不改，之后以管理台为准）；
-// CLS 写入密钥不进管理台，每次部署从这里读出来渲染进各组件的环境文件。
+// Secrets 是 moox.secrets.toml 的内容：部署阶段所需的初始秘密（管理员与云账号）。
+// setup init 只把腾讯云密钥写入管理台（固定 ID tencent-default，只建不改，之后以管理台为准）。
 // 交易所密钥与告警通知渠道不在这里配置，在安装完成后到管理台页面录入。
 type Secrets struct {
-	Admin        Admin          `toml:"admin"`
-	TencentCloud TencentCloud   `toml:"tencent_cloud"`
-	Logging      SecretsLogging `toml:"logging"`
+	Admin        Admin        `toml:"admin"`
+	TencentCloud TencentCloud `toml:"tencent_cloud"`
 }
 
 // Admin 是 [admin]：管理台的管理员账号。
@@ -46,17 +44,6 @@ func (a *Admin) Validate() error {
 type TencentCloud struct {
 	SecretID  string `toml:"secret_id"`
 	SecretKey string `toml:"secret_key"`
-}
-
-// SecretsLogging 是秘密文件里的 [logging]，只有 CLS 的写入密钥。
-type SecretsLogging struct {
-	CLS CLSWriter `toml:"cls"`
-}
-
-// CLSWriter 是只有服务日志主题上传权限的子账号密钥：它会下发到每台主机，不要填云账号的管理密钥。
-type CLSWriter struct {
-	WriterSecretID  string `toml:"writer_secret_id"`
-	WriterSecretKey string `toml:"writer_secret_key"`
 }
 
 // LoadSecrets 读取 moox.toml 同目录的 moox.secrets.toml：要求 0600、属于当前用户；加密保存的用本机密钥解开。
@@ -91,7 +78,7 @@ func ParseSecrets(plain []byte) (Secrets, error) {
 		return Secrets{}, decodeError(SecretsFileName, err)
 	}
 	if keys := md.Undecoded(); len(keys) != 0 {
-		return Secrets{}, fmt.Errorf("config_invalid: %s 里有不认识的键 %s（拓扑与部署参数写在 moox.toml 里）", SecretsFileName, keys[0].String())
+		return Secrets{}, undecodedSecretsError(keys)
 	}
 	if err := secrets.validate(); err != nil {
 		return Secrets{}, err
@@ -110,20 +97,22 @@ func (s *Secrets) validate() error {
 	if s.TencentCloud.SecretKey == "" {
 		return errors.New("config_invalid: tencent_cloud.secret_key is required")
 	}
-	s.Logging.CLS.WriterSecretID = strings.TrimSpace(s.Logging.CLS.WriterSecretID)
-	s.Logging.CLS.WriterSecretKey = strings.TrimSpace(s.Logging.CLS.WriterSecretKey)
 	return nil
 }
 
-// CheckFor 核对两份文件之间的关联：moox.toml 打开了 CLS 上报时，秘密文件里要有写入密钥。
-func (s *Secrets) CheckFor(cfg *Config) error {
-	if cfg == nil || !cfg.Logging.CLS.Enabled {
-		return nil
+// undecodedSecretsError 报第一个不认识的键。[logging]（原来只放服务日志上报 CLS 的写入密钥）单独指明是哪一段：
+// 服务日志改为上报日志中心后，秘密文件里已经没有这一段。
+func undecodedSecretsError(keys []toml.Key) error {
+	for _, key := range keys {
+		if key[0] == "logging" {
+			section := "[logging]"
+			if len(key) > 1 && key[1] == "cls" {
+				section = "[logging.cls]"
+			}
+			return fmt.Errorf("config_invalid: %s 里的 %s 已经不用了（服务日志改为上报日志中心，不再需要 CLS 写入密钥）：删掉 [logging] 与 [logging.cls] 两段", SecretsFileName, section)
+		}
 	}
-	if s.Logging.CLS.WriterSecretID == "" || s.Logging.CLS.WriterSecretKey == "" {
-		return errors.New("config_invalid: moox.toml 打开了 logging.cls.enabled，moox.secrets.toml 的 [logging.cls] 要填 writer_secret_id 与 writer_secret_key")
-	}
-	return nil
+	return fmt.Errorf("config_invalid: %s 里有不认识的键 %s（拓扑与部署参数写在 moox.toml 里）", SecretsFileName, keys[0].String())
 }
 
 // Clear 清掉内存里的秘密值，用完就调。
@@ -133,5 +122,4 @@ func (s *Secrets) Clear() {
 	}
 	s.Admin.Password = ""
 	s.TencentCloud = TencentCloud{}
-	s.Logging.CLS = CLSWriter{}
 }

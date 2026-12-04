@@ -137,12 +137,12 @@ func TestServersOutsideTheAccountAreRejected(t *testing.T) {
 func TestRenderKeepsTheExampleDefaultsAndComments(t *testing.T) {
 	_, rendered := renderPair(t, sampleRequest(), nil)
 	text, secrets := string(rendered.Config), string(rendered.Secrets)
-	for _, want := range []string{"[storage_retention]", "[egress_proxy]", "# View 只按根数保留", "[logging.cls]", "# 手工调过的组件配置"} {
+	for _, want := range []string{"[storage_retention]", "[egress_proxy]", "# View 只按根数保留", "[logging]", "# 手工调过的组件配置"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("moox.toml 应保留示例里的 %q", want)
 		}
 	}
-	for _, want := range []string{"# 腾讯云账号的管理密钥", "[logging.cls]"} {
+	for _, want := range []string{"# 腾讯云账号的管理密钥", "[tencent_cloud]"} {
 		if !strings.Contains(secrets, want) {
 			t.Fatalf("moox.secrets.toml 应保留示例里的 %q", want)
 		}
