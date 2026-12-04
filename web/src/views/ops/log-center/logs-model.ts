@@ -1,24 +1,26 @@
-import type { LogBucket, LogRecord } from "@/api/monitor";
+import type { LogFilter, LogHitsRsp, LogLevel, LogRow } from "@/api/logcenter";
 import { toInstantMs } from "@/utils/time-zone";
 
-/** 级别的中文：关键事件按 info 级写出，单独叫“事件”。 */
-export function levelLabel(record: LogRecord): string {
-  if (record.event && levelTone(record) !== "error") return "事件";
-  const names: Record<string, string> = {
-    error: "错误",
-    fatal: "致命",
-    panic: "致命",
-    dpanic: "致命",
-    warn: "警告",
-    info: "信息",
-    debug: "调试"
-  };
-  return names[record.level ?? ""] ?? record.level ?? "--";
+// 日志检索页的纯逻辑：条件拼装、时间窗口、柱状图、翻页与实时追加。页面只管请求和展示，这里的函数都可以单测。
+
+// ---------- 级别与展示 ----------
+
+export const LEVEL_OPTIONS: { value: LogLevel; label: string }[] = [
+  { value: "fatal", label: "致命" },
+  { value: "error", label: "错误" },
+  { value: "warn", label: "警告" },
+  { value: "info", label: "信息" }
+];
+
+/** 级别的中文；不认识的原样显示。 */
+export function levelLabel(level?: string): string {
+  return LEVEL_OPTIONS.find(item => item.value === level)?.label ?? (level || "--");
 }
 
-/** 级别的颜色：错误和致命标红，其余不强调。 */
-export function levelTone(record: LogRecord): "error" | "event" {
-  return ["error", "fatal", "panic", "dpanic"].includes(record.level ?? "") ? "error" : "event";
+/** 级别的文字颜色：错误和致命标红，警告标橙，其余不强调。 */
+export function levelTone(level?: string): "error" | "warn" | "info" {
+  if (level === "error" || level === "fatal") return "error";
+  return level === "warn" ? "warn" : "info";
 }
 
 /** 正文的第一行（列表里只显示一行，完整内容在详情里）。 */
@@ -26,23 +28,36 @@ export function firstLine(message?: string): string {
   return (message ?? "").split("\n", 1)[0];
 }
 
-/** 被合并掉的条数；接口里的 int32 可能是数字或字符串。 */
-export function mergedCount(record: LogRecord): number {
-  const value = Number(record.merged_count ?? 0);
-  return Number.isFinite(value) && value > 0 ? value : 0;
-}
-
 /** 字段按键名排序，便于对比两条日志。 */
-export function fieldEntries(record: LogRecord): Array<[string, string]> {
-  return Object.entries(record.fields ?? {}).sort(([a], [b]) => a.localeCompare(b));
+export function fieldEntries(row: LogRow): Array<[string, string]> {
+  return Object.entries(row.fields ?? {}).sort(([a], [b]) => a.localeCompare(b));
 }
 
-// ---------- 时间范围与分布 ----------
+/** 流：组件@主机。 */
+export function streamLabel(row: LogRow): string {
+  return `${row.component || "--"}@${row.host || "--"}`;
+}
 
-export type LogRange = "24h" | "7d" | "30d";
+// ---------- 时间范围 ----------
 
-const HOUR_MS = 3_600_000;
-const RANGE_HOURS: Record<LogRange, number> = { "24h": 24, "7d": 7 * 24, "30d": 30 * 24 };
+export type LogRange = "15m" | "1h" | "6h" | "1d" | "7d";
+
+const MINUTE_MS = 60_000;
+const RANGE_MS: Record<LogRange, number> = {
+  "15m": 15 * MINUTE_MS,
+  "1h": 60 * MINUTE_MS,
+  "6h": 6 * 60 * MINUTE_MS,
+  "1d": 24 * 60 * MINUTE_MS,
+  "7d": 7 * 24 * 60 * MINUTE_MS
+};
+
+export const RANGE_OPTIONS: { value: LogRange; label: string }[] = [
+  { value: "15m", label: "最近 15 分钟" },
+  { value: "1h", label: "最近 1 小时" },
+  { value: "6h", label: "最近 6 小时" },
+  { value: "1d", label: "最近 1 天" },
+  { value: "7d", label: "最近 7 天" }
+];
 
 /** 一段时间窗口（毫秒，含起点、不含终点）。 */
 export interface LogWindow {
@@ -50,53 +65,165 @@ export interface LogWindow {
   endMs: number;
 }
 
-/** 预设范围对应的窗口：终点取下一个整点，起点往前推这么多小时，柱子正好落在整点上。 */
-export function rangeWindow(range: LogRange, nowMs: number): LogWindow {
-  const endMs = Math.floor(nowMs / HOUR_MS) * HOUR_MS + HOUR_MS;
-  return { startMs: endMs - RANGE_HOURS[range] * HOUR_MS, endMs };
+/** 预设范围对应的窗口：到 endMs（不含）为止往前推这么长。 */
+export function rangeWindow(range: LogRange, endMs: number): LogWindow {
+  return { startMs: endMs - RANGE_MS[range], endMs };
 }
 
-/** 某条日志（logged_at 是毫秒数字字符串）前后各 minutes 分钟的窗口；时间无效时为 null。 */
-export function aroundWindow(loggedAt: string | undefined, minutes = 5): LogWindow | null {
-  const at = toInstantMs(loggedAt);
-  if (at === null) return null;
-  return { startMs: at - minutes * 60_000, endMs: at + minutes * 60_000 + 1 };
+/** “前后日志”看同一条流前后各 1 分钟；按追踪号查看前后各 1 小时。 */
+export const CONTEXT_MINUTES = 1;
+export const TRACE_MINUTES = 60;
+
+/** 某个时刻前后各 minutes 分钟的窗口，这一刻本身在窗口内；时间无效时为 null。 */
+export function aroundWindow(at: string | number | undefined, minutes: number): LogWindow | null {
+  const ms = toInstantMs(at);
+  if (ms === null) return null;
+  return { startMs: ms - minutes * MINUTE_MS, endMs: ms + minutes * MINUTE_MS + 1 };
 }
 
+// ---------- 条件 ----------
+
+/** 条件表单。字段等于写成空白分隔的“键=值”，值里不能有空白。 */
+export interface LogForm {
+  components: string[];
+  hosts: string[];
+  levels: LogLevel[];
+  important: boolean;
+  keyword: string;
+  caller: string;
+  event: string;
+  traceId: string;
+  fields: string;
+}
+
+/** 打开页面时的条件：“只看错误与关键事件”默认打开，替代原来的“重要日志”。 */
+export function defaultForm(): LogForm {
+  return { components: [], hosts: [], levels: [], important: true, keyword: "", caller: "", event: "", traceId: "", fields: "" };
+}
+
+/** 只看一条流或一个追踪号时用的空条件：关掉“只看错误与关键事件”，免得把上下文筛掉。 */
+export function blankForm(): LogForm {
+  return { ...defaultForm(), important: false };
+}
+
+/** 解析“键=值 键=值”。键不能为空；同一个键写两次以后一次为准。 */
+export function parseFields(text: string): { fields: Record<string, string>; error?: string } {
+  const fields: Record<string, string> = {};
+  for (const item of text.split(/\s+/).filter(Boolean)) {
+    const at = item.indexOf("=");
+    if (at <= 0) return { fields: {}, error: `字段条件“${item}”要写成 键=值` };
+    fields[item.slice(0, at)] = item.slice(at + 1);
+  }
+  return { fields };
+}
+
+/** 表单换成接口的结构化条件：去掉首尾空白，空的条件不带。 */
+export function buildFilter(form: LogForm): { filter: LogFilter; error?: string } {
+  const parsed = parseFields(form.fields);
+  if (parsed.error) return { filter: {}, error: parsed.error };
+  const filter: LogFilter = {};
+  const list = (values: string[]) => [...new Set(values.map(value => value.trim()).filter(Boolean))];
+  const components = list(form.components);
+  const hosts = list(form.hosts);
+  if (components.length) filter.components = components;
+  if (hosts.length) filter.hosts = hosts;
+  if (form.levels.length) filter.levels = [...new Set(form.levels)];
+  if (form.important) filter.important = true;
+  const text: Array<[keyof LogFilter, string]> = [
+    ["keyword", form.keyword],
+    ["caller", form.caller],
+    ["event", form.event],
+    ["trace_id", form.traceId]
+  ];
+  for (const [key, value] of text) if (value.trim()) (filter as Record<string, unknown>)[key] = value.trim();
+  if (Object.keys(parsed.fields).length) filter.fields = parsed.fields;
+  return { filter };
+}
+
+// ---------- 柱状图 ----------
+
+/** 一根柱子：error 含 fatal。 */
 export interface LogBar extends LogWindow {
-  errors: number;
-  events: number;
+  error: number;
+  warn: number;
+  info: number;
 }
 
-/**
- * 把按小时的条数归并成柱子：窗口不超过 2 天时每小时一根，不超过 7 天时每 6 小时一根，更长时每天一根（按 UTC 对齐）。
- * 没有记录的时段也占一根（高度为 0），时间轴才连续。窗口不足一小时（看某条日志的前后）时不画。
- */
-export function logBars(buckets: LogBucket[] | undefined, window: LogWindow): LogBar[] {
-  const span = window.endMs - window.startMs;
-  if (span < HOUR_MS) return [];
-  const stepMs = (span <= 48 * HOUR_MS ? 1 : span <= 7 * 24 * HOUR_MS ? 6 : 24) * HOUR_MS;
-  const first = Math.floor(window.startMs / stepMs) * stepMs;
+/** 把 Hits 的桶换成柱子，首尾两根裁到窗口内：点柱子时查的就是柱子统计的那一段。 */
+export function hitBars(rsp: LogHitsRsp | undefined, window: LogWindow): LogBar[] {
+  const step = Number(rsp?.step ?? 0);
+  if (!(step > 0)) return [];
   const bars: LogBar[] = [];
-  // 首尾两根按窗口裁掉多出来的部分：点它们时查的就是柱子统计的那一段，时间轴两端也正好是窗口的起止。
-  for (let startMs = first; startMs < window.endMs; startMs += stepMs)
-    bars.push({
-      startMs: Math.max(startMs, window.startMs),
-      endMs: Math.min(startMs + stepMs, window.endMs),
-      errors: 0,
-      events: 0
-    });
-  for (const bucket of buckets ?? []) {
+  for (const bucket of rsp?.buckets ?? []) {
     const at = toInstantMs(bucket.start_at);
-    const bar = at !== null ? bars[Math.floor((at - first) / stepMs)] : undefined;
-    if (!bar) continue;
-    bar.errors += Number(bucket.errors ?? 0) || 0;
-    bar.events += Number(bucket.events ?? 0) || 0;
+    if (at === null) continue;
+    const startMs = Math.max(at, window.startMs);
+    const endMs = Math.min(at + step, window.endMs);
+    if (startMs >= endMs) continue;
+    bars.push({
+      startMs,
+      endMs,
+      error: count(bucket.error) + count(bucket.fatal),
+      warn: count(bucket.warn),
+      info: count(bucket.info)
+    });
   }
   return bars;
 }
 
+function count(value: number | string | undefined): number {
+  const n = Number(value ?? 0);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+export function barTotal(bar: LogBar): number {
+  return bar.error + bar.warn + bar.info;
+}
+
 /** 柱子里最大的条数（至少为 1，免得除以 0）。 */
 export function barsPeak(bars: LogBar[]): number {
-  return Math.max(1, ...bars.map(bar => bar.errors + bar.events));
+  return Math.max(1, ...bars.map(barTotal));
+}
+
+// ---------- 翻页与实时 ----------
+
+/** 列表最多保留的行数：实时模式一直往顶部追加，超出时从底部丢掉最旧的。 */
+export const MAX_ROWS = 2000;
+
+/** 实时模式只取这么久以前的日志：各组件攒批最长 2 秒、日志中心每秒落盘，给晚到的留出时间，免得游标越过它们。 */
+export const LIVE_LAG_MS = 5_000;
+
+/** 列表底部接上下一页，按游标去重。 */
+export function appendPage(rows: LogRow[], page: LogRow[] | undefined): LogRow[] {
+  const seen = new Set(rows.map(row => row.cursor));
+  return [...rows, ...(page ?? []).filter(row => !seen.has(row.cursor))];
+}
+
+/**
+ * 实时模式取到的行（按时间正序）倒过来插到顶部，按游标去重；超过 max 时丢掉底部最旧的，trimmed 表示丢过。
+ */
+export function prependLive(
+  rows: LogRow[],
+  incoming: LogRow[] | undefined,
+  max = MAX_ROWS
+): { rows: LogRow[]; trimmed: boolean } {
+  const seen = new Set(rows.map(row => row.cursor));
+  const fresh: LogRow[] = [];
+  for (const row of incoming ?? []) {
+    if (seen.has(row.cursor)) continue;
+    seen.add(row.cursor);
+    fresh.push(row);
+  }
+  const merged = [...fresh.reverse(), ...rows];
+  return merged.length > max ? { rows: merged.slice(0, max), trimmed: true } : { rows: merged, trimmed: false };
+}
+
+/**
+ * 实时模式下一次请求的范围：从列表最新一行（它的游标之后）或窗口起点开始，到 nowMs − LIVE_LAG_MS 为止；
+ * 范围为空（最新一行比这还新）时返回 null，这一轮不请求。
+ */
+export function liveRange(newest: LogRow | undefined, windowStartMs: number, nowMs: number): LogWindow | null {
+  const startMs = toInstantMs(newest?.logged_at) ?? windowStartMs;
+  const endMs = nowMs - LIVE_LAG_MS;
+  return endMs > startMs ? { startMs, endMs } : null;
 }

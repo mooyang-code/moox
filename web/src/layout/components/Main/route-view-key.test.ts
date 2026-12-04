@@ -27,7 +27,7 @@ describe("routeViewKey", () => {
 
 describe("spaceSwitchNavigation", () => {
   it("全局页切空间不导航", () => {
-    expect(spaceSwitchNavigation({ path: "/ops/logs", query: { tab: "important" }, meta: { scope: "global" } })).toBeNull();
+    expect(spaceSwitchNavigation({ path: "/ops/logs", query: { tab: "search" }, meta: { scope: "global" } })).toBeNull();
   });
 
   it("带 spaceRedirect 的空间内详情页切空间跳回列表", () => {
