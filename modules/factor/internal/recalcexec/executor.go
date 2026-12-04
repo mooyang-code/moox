@@ -204,7 +204,9 @@ func (e *Executor) Run(ctx context.Context, window Window, source SelectionSourc
 	}
 }
 
-// runSegments 把 [start, end) 按参数段依次计算，合并各段的结果。
+// runSegments 把 [start, end) 按参数段依次计算，合并各段的结果。每段还按内存预算收窄（与补算作业的分块同一口径）：
+// 调用方给的显式区间按配置的块长切分，成员多、标的多的任务一块可能超出预算，不收窄就整块被内存预检拒绝、每轮重试都失败
+// （2026-12-04 现货 1h 任务 68 个成员，失效重算 500 期估算 4.5GB，超过 4GiB 上限）。
 func (e *Executor) runSegments(ctx context.Context, selection Selection, start, end time.Time) (pipeline.Outcome, error) {
 	duration, err := e.duration(selection.Set)
 	if err != nil {
@@ -220,7 +222,12 @@ func (e *Executor) runSegments(ctx context.Context, selection Selection, start, 
 	}
 	var merged pipeline.Outcome
 	for at := start; at.Before(end); {
-		segment := paramSegment(selection, base, at, end, duration)
+		// observed 成员的历史截面标的按整个区间列出，比子区间的多或相等，按它估算只会更保守。
+		pieceEnd, err := e.chunkEnd(selection, at, end, len(history))
+		if err != nil {
+			return merged, err
+		}
+		segment := paramSegment(selection, base, at, pieceEnd, duration)
 		outcome, err := e.runner.Run(ctx, plan(selection, segment, at, history))
 		if err == nil && e.params != nil {
 			outcome.DefaultFilled = filterDefaultFilled(selection, base, segment.defaultFilled, outcome.Items)
