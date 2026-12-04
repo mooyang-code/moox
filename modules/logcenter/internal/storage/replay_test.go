@@ -1085,7 +1085,7 @@ func replayC(t *testing.T, env replayEnv, root string, w io.Writer) {
 		mergeTotal += bytes
 		fmt.Fprintf(w, "| %s | %d | %.2f | %s | %s | %.1f MiB |\n", name, len(g), mb(bytes), ms(quantile(durs, 50)), ms(quantile(durs, 100)), mib(rss))
 	}
-	fmt.Fprintf(w, "\n较大的合并（第 3 代起与整天合成）：\n\n| 结束时间 | 类型 | 来源数 | 行数 | 读 MB | 写 MB | 耗时 | 期间 RSS 峰值 |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n")
+	fmt.Fprintf(w, "\n较大的合并（第 2 代起与整天合成）：\n\n| 结束时间 | 类型 | 来源数 | 行数 | 读 MB | 写 MB | 耗时 | 期间 RSS 峰值 |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n")
 	var biggest, full *mergeRecord // 当天最大的一次按代合并（来源代最高、写得最多的那次）与零点整天合成
 	for i := range all {
 		m := &all[i]
@@ -1094,7 +1094,7 @@ func replayC(t *testing.T, env replayEnv, root string, w io.Writer) {
 		} else if biggest == nil || m.FromGen > biggest.FromGen || (m.FromGen == biggest.FromGen && m.WriteBytes > biggest.WriteBytes) {
 			biggest = m
 		}
-		if m.FromGen < 3 && !m.Full {
+		if m.FromGen < 2 && !m.Full {
 			continue
 		}
 		kind := fmt.Sprintf("%d → %d", m.FromGen, m.Gen)
