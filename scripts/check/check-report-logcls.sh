@@ -9,11 +9,12 @@ cd "${ROOT}"
 REPORT='github.com/mooyang-code/moox/packages/report'
 LOGCLS='github.com/mooyang-code/moox/packages/clsreporter/logcls'
 
-# 例外：这些 main 只借用 report 的类型或单独上报，不是常驻组件。
+# 例外：这些 main 只借用 report 的类型或单独上报，不是常驻组件；logcenter 自己的日志直接写本地存储，不发 CLS。
 #   moox-cli：命令行工具；trade testnet-smoke：一次性冒烟工具。
 EXEMPT=(
     'github.com/mooyang-code/moox/modules/cli/cmd/moox-cli'
     'github.com/mooyang-code/moox/modules/trade/cmd/testnet-smoke'
+    'github.com/mooyang-code/moox/modules/logcenter/cmd/logcenter'
 )
 
 patterns=()
