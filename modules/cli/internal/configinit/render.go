@@ -62,15 +62,10 @@ func Render(ctx context.Context, request *Request, env Environment) (Rendered, e
 	}
 	out := Rendered{Config: []byte(strings.Join(lines, "\n")), Secrets: []byte(strings.Join(secrets, "\n"))}
 	// 校验错误只提到字段名和规则，不含值；仍然只返回错误文本，不返回渲染结果。
-	cfg, err := topology.Parse(out.Config)
-	if err != nil {
+	if _, err := topology.Parse(out.Config); err != nil {
 		return Rendered{}, err
 	}
-	parsed, err := topology.ParseSecrets(out.Secrets)
-	if err != nil {
-		return Rendered{}, err
-	}
-	if err := parsed.CheckFor(&cfg); err != nil {
+	if _, err := topology.ParseSecrets(out.Secrets); err != nil {
 		return Rendered{}, err
 	}
 	return out, nil

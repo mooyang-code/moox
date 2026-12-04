@@ -566,7 +566,7 @@ func TestDeployFieldsOrderAndCredentials(t *testing.T) {
 		t.Fatal("seaweedfs component must be removed")
 	}
 	collector, _ := c.Component("collector")
-	if !slices.Equal(collector.EventBusRoles(), []string{"collector-eventbus", "metrics-publisher"}) || !collector.HasCredential("cls") {
+	if !slices.Equal(collector.EventBusRoles(), []string{"collector-eventbus", "metrics-publisher"}) {
 		t.Fatalf("collector credentials = %v", collector.Credentials)
 	}
 	agent, _ := c.Component("host-agent")

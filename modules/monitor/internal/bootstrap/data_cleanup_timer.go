@@ -16,12 +16,6 @@ import (
 
 const monitorDataCleanupTimerService = "trpc.moox.monitor.data_cleanup.timer"
 
-// 重要日志按日志时间保留 30 天，并且最多保留这么多行（这张表已没有写入方，随查询端一起删除）。
-const (
-	logRecordRetention = 30 * 24 * time.Hour
-	logRecordMaxRows   = 200000
-)
-
 type monitorDataCleanupOps struct {
 	// retention 是告警事件的保留期（scheduler.alert_event_retention_days）。
 	retention    time.Duration
@@ -31,8 +25,6 @@ type monitorDataCleanupOps struct {
 	pruneSeries  func(context.Context, time.Time) error
 	// pruneArrivals 按 monmetrics.BarArrivalRetention 清理数据链路逐根到达记录（按到达时间）。
 	pruneArrivals func(context.Context, time.Time) error
-	// pruneLogs 清理重要日志：超过保留期的，以及超出行数上限的最旧记录。
-	pruneLogs func(context.Context, time.Time) error
 	// pruneHostSamples 按 hostmetrics.SampleRetention 清理主机快照历史（按采样时间）。
 	pruneHostSamples func(context.Context, time.Time) error
 }
@@ -62,11 +54,6 @@ func runMonitorDataCleanup(ctx context.Context, ops monitorDataCleanupOps) error
 	if ops.pruneArrivals != nil {
 		if err := ops.pruneArrivals(ctx, now.Add(-monmetrics.BarArrivalRetention)); err != nil {
 			errs = append(errs, fmt.Errorf("prune bar arrivals: %w", err))
-		}
-	}
-	if ops.pruneLogs != nil {
-		if err := ops.pruneLogs(ctx, now); err != nil {
-			errs = append(errs, fmt.Errorf("prune log records: %w", err))
 		}
 	}
 	if ops.pruneHostSamples != nil {
@@ -107,12 +94,6 @@ func buildMonitorDataCleanupOps(cfg *config.Config, runtime *Runtime) monitorDat
 	if runtime != nil && runtime.Store != nil && runtime.Repositories != nil && ops.retention > 0 {
 		ops.deleteAlerts = func(ctx context.Context, cutoff time.Time) error {
 			_, err := runtime.Repositories.Alerts.DeleteEventsOlderThan(ctx, cutoff)
-			return err
-		}
-	}
-	if runtime != nil && runtime.Repositories != nil && runtime.Repositories.Logs != nil {
-		ops.pruneLogs = func(ctx context.Context, now time.Time) error {
-			_, err := runtime.Repositories.Logs.Prune(ctx, now.Add(-logRecordRetention), logRecordMaxRows)
 			return err
 		}
 	}

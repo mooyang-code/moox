@@ -60,8 +60,6 @@ type Request struct {
 	// ReadSource 读仓库（或产物包快照）里的一个文件，路径相对仓库根。
 	ReadSource func(name string) ([]byte, error)
 	Identity   Identity
-	// CLS 是服务日志上报的写入密钥，只在 moox.toml 打开了 logging.cls 时使用。
-	CLS topology.CLSWriter
 	// ObjectStoreEnv 是归档 worker 使用外部对象存储时的凭据文件内容；未配 [archive_object_store] 时为空。
 	ObjectStoreEnv []byte
 }
@@ -284,13 +282,6 @@ func primaryRole(component servicecatalog.Component) string {
 // environment 写组件的环境变量（EventBus 相关的已由 eventBus 写好）。
 func (r *renderer) environment(component servicecatalog.Component, values map[string]string) {
 	id, layout := component.ID, r.layout
-	// 服务日志上报 CLS：只给声明了 cls 凭据的组件。变量名用 MOOX_LOG_CLS_ 前缀，和 Collector 开通采集日志用的 MOOX_CLS_* 分开。
-	if cls := r.Config.Logging.CLS; cls.Enabled && component.HasCredential("cls") {
-		values["MOOX_LOG_CLS_ENABLED"] = "true"
-		values["MOOX_LOG_CLS_ENDPOINT"], values["MOOX_LOG_CLS_TOPIC_ID"] = cls.Endpoint, cls.TopicID
-		values["MOOX_LOG_CLS_SECRET_ID"], values["MOOX_LOG_CLS_SECRET_KEY"] = r.CLS.WriterSecretID, r.CLS.WriterSecretKey
-		values["MOOX_LOG_CLS_MIN_LEVEL"], values["MOOX_LOG_CLS_SOURCE"] = cls.MinLevel, r.Host.Name
-	}
 	switch id {
 	case "admin":
 		values["MOOX_ADMIN_NODE_ID"] = r.Host.Name
@@ -570,7 +561,7 @@ func encodeEnvironment(values map[string]string) ([]byte, error) {
 
 // PreflightRender 在不动任何主机之前对 moox.toml 里的全部主机、全部组件做一次纯试渲染（含 [overrides] 应用），
 // 提前拦截模板缺失或 [overrides] 里已改名/不存在的键路径，避免清空主机之后才报 config_invalid。
-func PreflightRender(cfg *topology.Config, secrets *topology.Secrets, sourceRoot string) error {
+func PreflightRender(cfg *topology.Config, sourceRoot string) error {
 	if cfg == nil || strings.TrimSpace(sourceRoot) == "" {
 		return errors.New("配置试渲染需要拓扑配置与源码或产物包目录")
 	}
@@ -616,12 +607,6 @@ func PreflightRender(cfg *topology.Config, secrets *topology.Secrets, sourceRoot
 			HostComponents: components,
 			ReadSource:     readSource,
 			Identity:       identity,
-		}
-		if cfg.Logging.CLS.Enabled {
-			if secrets == nil {
-				return errors.New("config_invalid: moox.toml 打开了 logging.cls.enabled，部署要读 moox.secrets.toml 里的写入密钥")
-			}
-			request.CLS = secrets.Logging.CLS
 		}
 		if slices.Contains(components, "archive-worker") && cfg.ArchiveObjectStore != nil {
 			request.ObjectStoreEnv = []byte("PREFLIGHT=1\n")

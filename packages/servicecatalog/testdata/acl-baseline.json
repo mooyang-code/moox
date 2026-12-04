@@ -3,9 +3,9 @@
   "summary": {
     "components": 17,
     "services": 24,
-    "methods": 311,
-    "read_only_methods": 142,
-    "retryable_methods": 146,
+    "methods": 310,
+    "read_only_methods": 141,
+    "retryable_methods": 145,
     "callers": 20,
     "principals": 1
   },
@@ -1013,12 +1013,6 @@
         },
         {
           "name": "QueryHostMetricHistory",
-          "read_only": true,
-          "retryable": true,
-          "timeout_ms": 5000
-        },
-        {
-          "name": "QueryLogRecords",
           "read_only": true,
           "retryable": true,
           "timeout_ms": 5000
@@ -2195,7 +2189,6 @@
       "trpc.moox.monitor.MonitorMgr/ListHostAgents",
       "trpc.moox.monitor.MonitorMgr/ListNotificationChannels",
       "trpc.moox.monitor.MonitorMgr/QueryHostMetricHistory",
-      "trpc.moox.monitor.MonitorMgr/QueryLogRecords",
       "trpc.moox.monitor.MonitorMgr/QueryPipelineArrivalHistory",
       "trpc.moox.monitor.MonitorMgr/UpdateNotificationChannel",
       "trpc.moox.ops.SecretMgr/CreateSecret",
@@ -2514,7 +2507,6 @@
       "trpc.moox.monitor.MonitorMgr/ListNotificationChannels",
       "trpc.moox.monitor.MonitorMgr/MuteAlerts",
       "trpc.moox.monitor.MonitorMgr/QueryHostMetricHistory",
-      "trpc.moox.monitor.MonitorMgr/QueryLogRecords",
       "trpc.moox.monitor.MonitorMgr/QueryPipelineArrivalHistory",
       "trpc.moox.monitor.MonitorMgr/UnmuteAlerts",
       "trpc.moox.monitor.MonitorMgr/UpdateNotificationChannel",

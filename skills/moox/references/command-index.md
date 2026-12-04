@@ -249,7 +249,6 @@
 | `monitor health` | 健康总览：各模块、数据新鲜度与待处理项（排障先看 doctor alerts） |
 | `monitor host-metrics` | 主机资源指标的历史曲线 |
 | `monitor hosts` | 列出各主机最近一次资源上报（每台主机一行） |
-| `monitor logs` | 重要日志：各服务的 Error 及以上日志和关键事件，新的在前（普通日志在 CLS 里查） |
 | `monitor mute` | 屏蔽告警推送一段时间（到期自动恢复，最长 24 小时） |
 | `monitor mute-status` | 查看告警屏蔽状态 |
 | `monitor unmute` | 提前结束告警屏蔽，并补发一条汇总 |

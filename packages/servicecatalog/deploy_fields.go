@@ -62,7 +62,7 @@ func (c Catalog) validateDeployFields(ids map[string]bool) error {
 		credentials := map[string]bool{}
 		for _, credential := range component.Credentials {
 			role, isRole := strings.CutPrefix(credential, "eventbus:")
-			if credentials[credential] || credential != "cls" && (!isRole || !identifier.MatchString(role) || role == "metrics-publisher") {
+			if credentials[credential] || !isRole || !identifier.MatchString(role) || role == "metrics-publisher" {
 				return fmt.Errorf("%s has an invalid or duplicate credential %q", where, credential)
 			}
 			credentials[credential] = true

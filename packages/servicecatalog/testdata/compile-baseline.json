@@ -208,7 +208,6 @@
         {"service":"trpc.moox.monitor.MonitorMgr","method":"ListNotificationChannels","component":"monitor","port":11410,"max_body_bytes":4194304,"timeout_ms":5000,"read_only":true,"callers":["console","moox-cli"]},
         {"service":"trpc.moox.monitor.MonitorMgr","method":"MuteAlerts","component":"monitor","port":11410,"max_body_bytes":4194304,"timeout_ms":5000,"read_only":false,"callers":["moox-cli"]},
         {"service":"trpc.moox.monitor.MonitorMgr","method":"QueryHostMetricHistory","component":"monitor","port":11410,"max_body_bytes":4194304,"timeout_ms":5000,"read_only":true,"callers":["console","moox-cli"]},
-        {"service":"trpc.moox.monitor.MonitorMgr","method":"QueryLogRecords","component":"monitor","port":11410,"max_body_bytes":4194304,"timeout_ms":5000,"read_only":true,"callers":["console","moox-cli"]},
         {"service":"trpc.moox.monitor.MonitorMgr","method":"QueryPipelineArrivalHistory","component":"monitor","port":11410,"max_body_bytes":4194304,"timeout_ms":5000,"read_only":true,"callers":["console","moox-cli"]},
         {"service":"trpc.moox.monitor.MonitorMgr","method":"SendDigest","component":"monitor","port":11410,"max_body_bytes":4194304,"timeout_ms":15000,"read_only":false,"callers":["trade"]},
         {"service":"trpc.moox.monitor.MonitorMgr","method":"SyncHostAgent","component":"monitor","port":11410,"max_body_bytes":4194304,"timeout_ms":5000,"read_only":false,"callers":["host-agent"]},
