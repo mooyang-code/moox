@@ -40,7 +40,7 @@ func HealthCheckIDsForModule(module string) []string {
 // 取 1 小时而不是 MaxLag：每小时跑一次、次次失败的模块要一直判失败，不能在两次运行之间恢复又失败。
 const ModuleIdleAfter = time.Hour
 
-// ModuleRunStatus 是模块运行健康判定的状态值（Monitor 与 Doctor 共用）。
+// ModuleRunStatus 是模块运行健康判定的状态值。
 type ModuleRunStatus string
 
 const (
@@ -49,7 +49,7 @@ const (
 	ModuleRunStatusSkipped ModuleRunStatus = "SKIPPED"
 )
 
-// ModuleRunSignals 是模块运行健康检查的共享输入（Monitor 与 Doctor 共用同一套判定口径）。
+// ModuleRunSignals 是模块运行健康判定的输入。
 type ModuleRunSignals struct {
 	LastSuccess time.Time
 	LastError   time.Time
@@ -71,7 +71,7 @@ type ModuleRunVerdict struct {
 	Reason string
 }
 
-// EvaluateModuleRunHealth 是 Monitor 业务检查与 Doctor 诊断共用的模块运行健康判定口径：
+// EvaluateModuleRunHealth 是模块运行健康的判定口径，只由 Monitor 的业务检查计算（moox-cli doctor 只读 Monitor 的结论）：
 //   - 从未上报过成功或失败：ModuleRunStatusSkipped（no_run）；
 //   - 最近一次运行失败（LastError > LastSuccess）且距上次成功已超过 MaxLag：
 //     若距最近一次失败也已超过 max(MaxLag, ModuleIdleAfter)，按闲置判 ModuleRunStatusPass（idle_after_error）；
@@ -111,7 +111,7 @@ func ModuleComponent(module string) string {
 	return module
 }
 
-// HealthStatusSeverity 是 Monitor 概览与 Doctor 告警清单共用的状态严重程度映射：
+// HealthStatusSeverity 是 moox-cli doctor 告警清单用的状态严重程度映射：
 // healthy/ok/disabled/unchecked 返回空（非问题），down/stale/firing 返回 "critical"，其余异常状态返回 "warning"。
 func HealthStatusSeverity(status string) string {
 	switch status {
@@ -124,7 +124,7 @@ func HealthStatusSeverity(status string) string {
 	}
 }
 
-// HealthStatusRank 返回规范健康状态的严重程度排序权重（越大越严重），供概览与诊断聚合共用。
+// HealthStatusRank 返回规范健康状态的严重程度排序权重（越大越严重），Monitor 汇总健康视图时用它取最严重的状态。
 func HealthStatusRank(status string) int {
 	switch status {
 	case "down":

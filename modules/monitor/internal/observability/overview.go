@@ -305,8 +305,8 @@ func seriesQuota(current, max int64) string {
 	return fmt.Sprintf("%d/%d", current, max)
 }
 
-// buildStorageOutboxHealth detects an interrupted Primary-to-View delivery
-// path before a Dataset output watermark has had time to become stale.
+// HostFacts 只组装主机类检查要用的事实：部署拓扑、各主机采集器的登记与最新快照、组件上报。
+// 都在 Monitor 本地库里，不读 Storage，业务评估失败时主机类检查照常进行。
 func (b Builder) HostFacts(ctx context.Context) (Overview, error) {
 	now := time.Now().UTC()
 	if b.Now != nil {

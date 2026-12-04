@@ -943,22 +943,22 @@ service TradeConsoleService {
   rpc ListDelists(ListDelistsReq) returns (ListDelistsRsp);
   rpc SummarizeAccountPnl(SummarizeAccountPnlReq) returns (SummarizeAccountPnlRsp);
   rpc ListOperatorActions(ListOperatorActionsReq) returns (ListOperatorActionsRsp);
-  // 组合绩效与现金流管理（一期 1A）。
+  // 组合绩效与现金流管理。
   rpc GetPortfolioPerformance(GetPortfolioPerformanceReq) returns (GetPortfolioPerformanceRsp);
   rpc ListCashflows(ListCashflowsReq) returns (ListCashflowsRsp);
   rpc CreateManualCashflow(CreateManualCashflowReq) returns (CreateManualCashflowRsp);
   rpc UpdateCashflow(UpdateCashflowReq) returns (UpdateCashflowRsp);
-  // 组合标签与跨账户净敞口（一期 1A）。
+  // 组合标签与跨账户净敞口。
   rpc ListPortfolioTags(ListPortfolioTagsReq) returns (ListPortfolioTagsRsp);
   rpc CreatePortfolioTag(CreatePortfolioTagReq) returns (CreatePortfolioTagRsp);
   rpc UpdatePortfolioTag(UpdatePortfolioTagReq) returns (UpdatePortfolioTagRsp);
   rpc DeletePortfolioTag(DeletePortfolioTagReq) returns (DeletePortfolioTagRsp);
   rpc SetPortfolioTagMembers(SetPortfolioTagMembersReq) returns (SetPortfolioTagMembersRsp);
   rpc QueryCrossAccountExposure(QueryCrossAccountExposureReq) returns (QueryCrossAccountExposureRsp);
-  // 加密货币盈亏贡献榜与单标的 K 线复盘（一期 1A，仅加密货币空间）。
+  // 加密货币盈亏贡献榜与单标的 K 线复盘（仅加密货币空间）。
   rpc QueryPositionPnlLeaders(QueryPositionPnlLeadersReq) returns (QueryPositionPnlLeadersRsp);
   rpc GetPositionAssetDetail(GetPositionAssetDetailReq) returns (GetPositionAssetDetailRsp);
-  // 资产日报计划管理与立即试发（一期 1A）。
+  // 资产日报计划管理与立即试发。
   rpc ListDigestSchedules(ListDigestSchedulesReq) returns (ListDigestSchedulesRsp);
   rpc UpsertDigestSchedule(UpsertDigestScheduleReq) returns (UpsertDigestScheduleRsp);
   rpc DeleteDigestSchedule(DeleteDigestScheduleReq) returns (DeleteDigestScheduleRsp);
@@ -1175,7 +1175,7 @@ message ListOperatorActionsRsp {
   common.PageResult page_result = 3;
 }
 
-// ===== 组合绩效与现金流（一期 1A） =====
+// ===== 组合绩效与现金流 =====
 
 message Cashflow {
   string cashflow_id = 1;
@@ -1324,7 +1324,7 @@ message GetPortfolioPerformanceRsp {
   bool drawdown_exceeds_threshold = 16;
 }
 
-// ===== 组合标签与跨账户净敞口（一期 1A） =====
+// ===== 组合标签与跨账户净敞口 =====
 
 message PortfolioTag {
   string tag_id = 1;
@@ -1430,7 +1430,7 @@ message QueryCrossAccountExposureRsp {
   repeated CrossAccountExposureItem items = 8;
 }
 
-// ===== 加密货币盈亏贡献榜与 K 线持仓复盘（一期 1A，仅加密货币空间） =====
+// ===== 加密货币盈亏贡献榜与 K 线持仓复盘（仅加密货币空间） =====
 
 message PositionPnlLeader {
   string asset = 1;

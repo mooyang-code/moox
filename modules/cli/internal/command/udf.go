@@ -193,9 +193,9 @@ func runUdfActivate(ctx context.Context, out io.Writer, opts udfActivateOptions)
 	}
 	switch {
 	case rsp.GetApplied() && len(rsp.GetImpacts()) == 0:
-		fmt.Fprintf(out, "\n已切换 %s：%s → %s。没有因子定义引用它，不需要恢复引擎。\n", name, orEmpty(rsp.GetOldHash()), rsp.GetNewHash())
+		fmt.Fprintf(out, "\n已切换 %s：%s → %s。没有因子定义引用它，不需要其他操作。\n", name, orEmpty(rsp.GetOldHash()), rsp.GetNewHash())
 	case rsp.GetApplied():
-		fmt.Fprintf(out, "\n已切换 %s：%s → %s。\n后续：恢复因子引擎模块（moox-cli lifecycle resume），等追赶完成放行；受影响的策略实例会进入 factor_changed，需要重新启用。\n",
+		fmt.Fprintf(out, "\n已切换 %s：%s → %s。\n后续：用 moox-cli factor member enable 重新启用切换前停用的成员，停用期间没有产出的周期用 moox-cli factor recalc submit 按新版本补算；受影响的策略实例会进入 factor_changed，需要重新启用。\n",
 			name, orEmpty(rsp.GetOldHash()), rsp.GetNewHash())
 	case rsp.GetDryRun():
 		fmt.Fprintln(out, "\n（预览：没有修改任何东西；确认后加 --yes）")
@@ -344,7 +344,7 @@ func newUdfCommands() *cobra.Command {
 
 	var buildOpts udfBuildOptions
 	buildCmd := &cobra.Command{
-		Use: "build [<名称>]", Short: "本地门禁并打包", Args: cobra.MaximumNArgs(1),
+		Use: "build [<名称>]", Short: "本地检查、测试并打包", Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 1 {
 				buildOpts.Name = args[0]

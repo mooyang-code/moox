@@ -413,7 +413,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { usePolling } from "@/hooks/usePolling";
 import { Message } from "@arco-design/web-vue";
@@ -532,7 +532,6 @@ watch(functionArea, (area, previous) => {
   if (previous) functionResize?.unobserve(previous);
   if (area) functionResize?.observe(area);
 });
-onActivated(() => void nextTick(fitFunctionPageSize));
 onBeforeUnmount(() => functionResize?.disconnect());
 
 const streamConnRows = computed(() =>

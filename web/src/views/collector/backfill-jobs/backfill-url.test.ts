@@ -1,6 +1,6 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import ArcoVue from "@arco-design/web-vue";
-import { defineComponent, h, KeepAlive, reactive, ref } from "vue";
+import { reactive } from "vue";
 import { describe, expect, it, vi } from "vitest";
 
 const ctx = vi.hoisted(() => ({
@@ -31,16 +31,14 @@ Object.defineProperty(window, "matchMedia", {
   value: vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }))
 });
 
-// 和真实的页签容器一样放在 keep-alive 里；show 置 false 等于切到别的页签。
-const show = ref(true);
-const Other = defineComponent({ setup: () => () => h("div") });
-const Host = defineComponent({ setup: () => () => h(KeepAlive, null, [show.value ? h(BackfillJobs) : h(Other)]) });
+// 页签容器不用 keep-alive：切到别的页签就是卸载，切回来是重新挂载。
+const mountPage = () => mount(BackfillJobs, { global: { plugins: [ArcoVue], stubs: { KlineRangeDialog: true } } });
 
 describe("补采页的 URL 状态", () => {
   it("URL 带 segment、dataset 时按它筛选，URL 变了跟着变", async () => {
     ctx.route = reactive({ query: { tab: "backfills", segment: "manual", dataset: "ds_1m" } });
     ctx.replace.mockReset();
-    const wrapper = mount(Host, { global: { plugins: [ArcoVue], stubs: { KlineRangeDialog: true } } });
+    const wrapper = mountPage();
     await flushPromises();
     expect(api.listKlineBackfills).toHaveBeenLastCalledWith("crypto", { dataset_id: "ds_1m", source: "manual" }, 1, 20);
 
@@ -48,16 +46,15 @@ describe("补采页的 URL 状态", () => {
     await flushPromises();
     expect(api.listKlineBackfills).toHaveBeenLastCalledWith("crypto", { source: "auto" }, 1, 20);
 
-    // 切走期间 URL 换了筛选：失活时不跟随，切回来按 URL 重读
-    show.value = false;
-    await flushPromises();
+    // 切走即卸载：切走期间 URL 换了筛选不跟随，切回来重新挂载时按 URL 读
+    wrapper.unmount();
     api.listKlineBackfills.mockClear();
     ctx.route.query = { tab: "backfills", segment: "manual" };
     await flushPromises();
     expect(api.listKlineBackfills).not.toHaveBeenCalled();
-    show.value = true;
+    const again = mountPage();
     await flushPromises();
     expect(api.listKlineBackfills).toHaveBeenLastCalledWith("crypto", { source: "manual" }, 1, 20);
-    wrapper.unmount();
+    again.unmount();
   });
 });
