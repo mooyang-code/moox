@@ -9,6 +9,7 @@ import (
 	accountapp "github.com/mooyang-code/moox/modules/trade/internal/application/account"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"gorm.io/gorm"
 	"trpc.group/trpc-go/trpc-go/log"
 )
@@ -55,8 +56,10 @@ func (w *InspectionWorker) Run(ctx context.Context) error {
 			return ctx.Err()
 		case <-ticker.C:
 		}
-		if err := w.CheckAll(ctx); err != nil && ctx.Err() == nil {
-			log.ErrorContextf(ctx, "交易账户密钥复查失败：%v", err)
+		// 每次复查是一轮，各有一个追踪号。
+		roundCtx := tracecontext.Start(ctx, "")
+		if err := w.CheckAll(roundCtx); err != nil && ctx.Err() == nil {
+			log.ErrorContextf(roundCtx, "交易账户密钥复查失败：%v", err)
 		}
 	}
 }

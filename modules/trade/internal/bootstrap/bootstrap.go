@@ -50,6 +50,7 @@ import (
 	"github.com/mooyang-code/moox/packages/jetstream"
 	"github.com/mooyang-code/moox/packages/lifecycle"
 	"github.com/mooyang-code/moox/packages/report"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"github.com/prometheus/client_golang/prometheus"
 	"trpc.group/trpc-go/trpc-database/timer"
 	"trpc.group/trpc-go/trpc-go/log"
@@ -633,9 +634,11 @@ func runSessionClose(ctx context.Context, closer *orderapp.SessionCloser, gate f
 	defer ticker.Stop()
 	for {
 		if gate == nil || gate() {
-			runCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+			// 每次收盘处理是一轮，各有一个追踪号。
+			roundCtx := tracecontext.Start(ctx, "")
+			runCtx, cancel := context.WithTimeout(roundCtx, 2*time.Minute)
 			if err := closer.Run(runCtx); err != nil && ctx.Err() == nil {
-				log.WarnContextf(ctx, "收盘撤单没有完成，下一轮重试：%v", err)
+				log.WarnContextf(roundCtx, "收盘撤单没有完成，下一轮重试：%v", err)
 			}
 			cancel()
 		}
