@@ -159,7 +159,8 @@ func TestRenderedConfigsUseAbsolutePaths(t *testing.T) {
 			for _, writer := range logWriters(document) {
 				require.Equal(t, "/data/moox/logs/"+id, member(writer, "log_path").Value, id)
 				require.Equal(t, "50", member(writer, "max_size").Value, "%s 的文件日志单个 50MiB", id)
-				require.Equal(t, "5", member(writer, "max_backups").Value, "%s 的文件日志保留 5 份", id)
+				require.Equal(t, "10", member(writer, "max_backups").Value, "%s 的文件日志保留 10 份", id)
+				require.Equal(t, "3", member(writer, "max_age").Value, "%s 的文件日志最多留 3 天", id)
 			}
 		}
 	}
