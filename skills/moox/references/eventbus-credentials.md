@@ -49,7 +49,7 @@ broker 的用户表只随 `eventbus` 组件下发（`export-clients --server`）
 | 程序 | 副本 | 同步方式 |
 |---|---|---|
 | EventBus 自己 | EventBus 所在主机的 `users.yaml`、`internal-admin.yaml`，以及这台主机的主机证书 | `setup deploy --host <EventBus 所在主机>` |
-| 控制机、存储机、海外机上的服务 | 各自的 `<角色>.yaml` 与人人都有的 `metrics-publisher.yaml` | 每台主机 `setup deploy --host <主机>` |
+| 控制机、存储机、交易机上的服务 | 各自的 `<角色>.yaml` 与人人都有的 `metrics-publisher.yaml` | 每台主机 `setup deploy --host <主机>` |
 | 因子引擎 | 因子机的 `factor-eventbus.yaml` | `setup deploy --host <因子机>` |
 
 `setup deploy` 每次都重新导出并写入凭据：凭据变了的组件会被重启，没变的不动。只部署个别组件（`--component`）时只更新这些组件的角色文件。

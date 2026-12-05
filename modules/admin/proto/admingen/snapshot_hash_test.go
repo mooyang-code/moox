@@ -38,14 +38,14 @@ func TestSnapshotHashCoversHostsDeploymentsAndKeysWithoutMutatingInput(t *testin
 		// 换公钥、主机地址或可达性变了、主机或部署启停、增删部署或身份，都要换哈希：网关与客户端据此重新取。
 		"host key":         func(m *HostGatewaySnapshot) { m.Hosts[0].SignPublicKey[0] ^= 1 },
 		"host key removed": func(m *HostGatewaySnapshot) { m.Hosts[0].SignPublicKey = nil },
-		"host id":          func(m *HostGatewaySnapshot) { m.Hosts[1].HostId = "overseas" },
+		"host id":          func(m *HostGatewaySnapshot) { m.Hosts[1].HostId = "trading" },
 		"address":          func(m *HostGatewaySnapshot) { m.Hosts[1].Address = "192.0.2.3" },
 		"private address":  func(m *HostGatewaySnapshot) { m.Hosts[1].PrivateAddress = "10.0.0.3" },
 		"reachability":     func(m *HostGatewaySnapshot) { m.Hosts[1].Reachability = "outbound" },
 		"host disabled":    func(m *HostGatewaySnapshot) { m.Hosts[1].Enabled = false },
 		"external entry":   func(m *HostGatewaySnapshot) { m.Hosts[1].ExternalEntry = true },
 		"host added": func(m *HostGatewaySnapshot) {
-			m.Hosts = append(m.Hosts, &SnapshotHost{HostId: "overseas", Address: "192.0.2.4"})
+			m.Hosts = append(m.Hosts, &SnapshotHost{HostId: "trading", Address: "192.0.2.4"})
 		},
 		"deployment stopped": func(m *HostGatewaySnapshot) { m.Deployments[1].Enabled = false },
 		"deployment moved":   func(m *HostGatewaySnapshot) { m.Deployments[1].HostId = "control" },

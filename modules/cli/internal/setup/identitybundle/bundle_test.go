@@ -155,7 +155,7 @@ func TestFetchReturnsVerifiedHostMaterial(t *testing.T) {
 // 清单与期望的主机、CA、部署对不上，或带了不该有的文件，一律拒绝。
 func TestFetchRejectsWrongTopologyTrustAndInventory(t *testing.T) {
 	for name, mutate := range map[string]func(*fixture){
-		"别的主机":                     func(f *fixture) { f.options.HostID = "overseas" },
+		"别的主机":                     func(f *fixture) { f.options.HostID = "trading" },
 		"别的控制机":                    func(f *fixture) { f.options.ControlHostID = "other" },
 		"别的 CA":                    func(f *fixture) { f.options.ExpectedCA = strings.Repeat("b", 64) },
 		"没固定 CA":                   func(f *fixture) { f.options.ExpectedCA = "" },
@@ -188,7 +188,7 @@ func TestFetchRejectsInvalidContents(t *testing.T) {
 		"主机私钥不是合法种子":  func(_ *testing.T, f *fixture) { f.files[hostbundle.HostKeyFile] = []byte("not-a-key\n") },
 		"scf 私钥对不上公钥": func(_ *testing.T, f *fixture) { f.files[hostbundle.SCFCollectorKeyFile] = keyFile("another") },
 		"证书是给别的主机的": func(t *testing.T, f *fixture) {
-			f.leaf.Subject.CommonName, f.leaf.DNSNames = "overseas", []string{"overseas"}
+			f.leaf.Subject.CommonName, f.leaf.DNSNames = "trading", []string{"trading"}
 			f.signLeaf(t)
 		},
 		"证书多了地址": func(t *testing.T, f *fixture) {

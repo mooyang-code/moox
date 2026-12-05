@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/mooyang-code/moox/packages/servicecatalog"
+	"github.com/mooyang-code/moox/packages/tencentenv"
 )
 
 // Request 是录入页提交的内容。其中的密码和密钥只用来渲染 moox.secrets.toml，不写日志、不回显、不出现在错误信息里。
@@ -17,12 +18,12 @@ type Request struct {
 		Password string `json:"password"`
 	} `json:"admin"`
 	Tencent Keys `json:"tencent"`
-	// Servers 按用途收集服务器；海外服务器和因子机可选（nil 表示不配置）。
+	// Servers 按用途收集服务器；交易服务器和因子机可选（nil 表示不配置）。
 	Servers struct {
-		Storage  *Server    `json:"storage"`
-		Control  *Server    `json:"control"`
-		Overseas *Server    `json:"overseas"`
-		Factor   *SSHTarget `json:"factor"`
+		Storage *Server    `json:"storage"`
+		Control *Server    `json:"control"`
+		Trading *Server    `json:"trading"`
+		Factor  *SSHTarget `json:"factor"`
 	} `json:"servers"`
 
 	// 以下由 normalize 算出，供渲染使用。
@@ -125,7 +126,7 @@ func (r *Request) buildTopology(ctx context.Context, env Environment) error {
 	for _, item := range []struct {
 		key    string
 		server *Server
-	}{{RoleStorage, r.Servers.Storage}, {RoleOverseas, r.Servers.Overseas}, {RoleControl, r.Servers.Control}} {
+	}{{RoleStorage, r.Servers.Storage}, {RoleTrading, r.Servers.Trading}, {RoleControl, r.Servers.Control}} {
 		role := roleByKey(roles, item.key)
 		if item.server == nil {
 			if role.Optional {
@@ -183,6 +184,13 @@ func (r *Request) buildTopology(ctx context.Context, env Environment) error {
 			return fmt.Errorf("%s和%s的 IP 相同，这两类服务器需要分开", other, titles[i])
 		}
 		addresses[host.Address] = titles[i]
+	}
+	// 交易机上的 collector-stream、出口代理要直连币安、OKX（topology.Parse 也会拦，这里先给出页面能看懂的说明）。
+	trading := roleByKey(roles, RoleTrading)
+	for _, host := range r.hosts {
+		if host.ID == trading.hostID && tencentenv.IsMainlandRegion(host.Region) {
+			return fmt.Errorf("%s要直连币安、OKX，必须放在中国大陆以外（建议中国香港）；这台服务器在%s", trading.Title, tencentenv.RegionName(host.Region))
+		}
 	}
 	return nil
 }

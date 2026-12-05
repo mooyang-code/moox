@@ -17,9 +17,9 @@ import (
 // pipeRows 是管道测试的数据：testDay 起每分钟一行，共 9 行。
 //
 //	i  流                  级别   fetch_ms  消息
-//	0  trade@overseas      info   100       order filled
-//	1  trade@overseas      error  250       order rejected
-//	2  trade@overseas      info   （没有）  heartbeat
+//	0  trade@trading      info   100       order filled
+//	1  trade@trading      error  250       order rejected
+//	2  trade@trading      info   （没有）  heartbeat
 //	3  admin@control       warn   30        slow request
 //	4  admin@control       info   abc       request done
 //	5  admin@control       error  1000      request failed
@@ -28,9 +28,9 @@ import (
 //	8  collector@control   warn   5         fetch slow
 func pipeRows() []storage.Row {
 	specs := []struct{ stream, level, fetch, msg string }{
-		{"trade@overseas", "info", "100", "order filled"},
-		{"trade@overseas", "error", "250", "order rejected"},
-		{"trade@overseas", "info", "", "heartbeat"},
+		{"trade@trading", "info", "100", "order filled"},
+		{"trade@trading", "error", "250", "order rejected"},
+		{"trade@trading", "info", "", "heartbeat"},
 		{"admin@control", "warn", "30", "slow request"},
 		{"admin@control", "info", "abc", "request done"},
 		{"admin@control", "error", "1000", "request failed"},
@@ -93,7 +93,7 @@ func TestStatsPipes(t *testing.T) {
 		{"* | stats by (_time:1h offset 30m) count() as n", []string{"_time", "n"}, [][]string{{"2026-12-02T23:30:00Z", "9"}}},
 		{"* | stats by (_stream, level) count() as n | filter level:=error", []string{"_stream", "level", "n"}, [][]string{
 			{`{component="admin",host="control"}`, "error", "1"},
-			{`{component="trade",host="overseas"}`, "error", "1"},
+			{`{component="trade",host="trading"}`, "error", "1"},
 		}},
 		{"host:=control | stats by (host) count() as n", []string{"host", "n"}, [][]string{{"control", "6"}}},
 		{"nosuchword | stats count() as n, sum(fetch_ms) as s", []string{"n", "s"}, [][]string{{"0", "NaN"}}},
@@ -267,7 +267,7 @@ func TestFacets(t *testing.T) {
 	}
 	want := map[string][]FacetValue{
 		"component": {{"admin", 3}, {"collector", 3}, {"trade", 3}},
-		"host":      {{"control", 6}, {"overseas", 3}},
+		"host":      {{"control", 6}, {"trading", 3}},
 		"level":     {{"info", 5}, {"error", 2}, {"warn", 2}},
 		"caller":    {},
 		"event":     {},

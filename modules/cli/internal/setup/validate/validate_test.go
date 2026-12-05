@@ -53,13 +53,13 @@ func validationSnapshot(t *testing.T) *topology.Config {
 address = "eventbus.example.test"
 ssh = { port = 22, username = "ubuntu" }
 
-[hosts.overseas]
+[hosts.trading]
 address = "192.0.2.11"
 ssh = { port = 22, username = "ubuntu" }
 
 [deployments]
 control = ["admin", "eventbus", "collector", "factor-mgr", "archive-mgr", "storage-primary"]
-overseas = []
+trading = []
 `))
 	require.NoError(t, err)
 	return &cfg
@@ -76,11 +76,11 @@ func TestRunChecksIdentityThenHosts(t *testing.T) {
 		{Name: "config", Status: "valid"},
 		{Name: "tencent_cloud", Status: "valid"},
 		{Name: "host:control", Status: "valid"},
-		{Name: "host:overseas", Status: "valid"},
+		{Name: "host:trading", Status: "valid"},
 	}, result.Checks)
 	assert.Equal(t, 1, identity.calls)
 	// checkHosts 并发检查各主机，仅保证 result.Checks 输出顺序与拓扑一致，SSH 调用到达顺序不固定。
-	assert.ElementsMatch(t, []string{"control", "overseas"}, sshChecker.calls)
+	assert.ElementsMatch(t, []string{"control", "trading"}, sshChecker.calls)
 }
 
 func TestRunStopsBeforeSSHWhenIdentityFails(t *testing.T) {
@@ -102,7 +102,7 @@ func TestRunPreservesHostOrderAndRedactsErrors(t *testing.T) {
 	snapshot := validationSnapshot(t)
 	identity := &fakeIdentity{}
 	sshChecker := &fakeSSHChecker{errs: map[string]error{
-		"overseas": fmt.Errorf("recognizable-compute-password"),
+		"trading": fmt.Errorf("recognizable-compute-password"),
 	}}
 
 	result, err := Run(context.Background(), snapshot, Dependencies{Identity: identity, SSH: sshChecker})
@@ -111,7 +111,7 @@ func TestRunPreservesHostOrderAndRedactsErrors(t *testing.T) {
 		{Name: "config", Status: "valid"},
 		{Name: "tencent_cloud", Status: "valid"},
 		{Name: "host:control", Status: "valid"},
-		{Name: "host:overseas", Status: "invalid", Code: "ssh_validation_failed"},
+		{Name: "host:trading", Status: "invalid", Code: "ssh_validation_failed"},
 	}, result.Checks)
 	assert.NotContains(t, err.Error(), "recognizable-compute-password")
 }
@@ -122,17 +122,17 @@ func TestRunSkipsDisabledHosts(t *testing.T) {
 address = "eventbus.example.test"
 ssh = { port = 22, username = "ubuntu" }
 
-[hosts.overseas]
+[hosts.trading]
 address = "192.0.2.11"
 enabled = false
 ssh = { port = 22, username = "ubuntu" }
 
 [deployments]
 control = ["admin", "eventbus", "collector", "factor-mgr", "archive-mgr", "storage-primary"]
-overseas = []
+trading = []
 `))
 	require.NoError(t, err)
-	sshChecker := &fakeSSHChecker{errs: map[string]error{"overseas": fmt.Errorf("unreachable")}}
+	sshChecker := &fakeSSHChecker{errs: map[string]error{"trading": fmt.Errorf("unreachable")}}
 	_, err = Run(context.Background(), &cfg, Dependencies{Identity: &fakeIdentity{}, SSH: sshChecker})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"control"}, sshChecker.calls)

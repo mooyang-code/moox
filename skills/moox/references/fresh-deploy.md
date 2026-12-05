@@ -22,7 +22,7 @@
 ## 1. 清空前核对
 
 1. Trade 只有纸面账户：`moox-cli trade account list`、`trade order list --only-open` 看有没有实盘账户、持仓和未完成订单；有就停下来问用户。
-2. 四台主机（control、storage、overseas、factor）`setup validate` 都通过；控制机磁盘小，先确认有余量（部署盘可用空间不足 2 GB 时 `setup validate` 的 `warnings` 会提醒）。
+2. 四台主机（control、storage、trading、factor）`setup validate` 都通过；控制机磁盘小，先确认有余量（部署盘可用空间不足 2 GB 时 `setup validate` 的 `warnings` 会提醒）。
 3. 记下要保留的东西：因子机 `/data/moox/import`（历史导入包，重新下载很贵，清空前挪到 `~/moox-import-keep`）。其余数据按用户说法全部删除。
 4. 全部非系统密钥与告警渠道会在 `setup wipe` / `setup install --wipe` 清空前自动加密备份到同目录的 `moox.backup`（交易账户与组合账户不纳入备份），并在重装控制机 Admin 起来后先覆盖导入密钥（确保后续部署 `archive-worker` 等组件时能从 Admin 读到对象存储密钥）、全部组件就绪后再导入告警渠道并清除待导入标记；也可以提前跑一次 `moox-cli setup backup` 做手动备份。
 5. 手工调过的组件配置应该已经写在 `moox.toml` 的 `[overrides]` 里（重装自动带上，`setup install` 预检会先对全部主机和组件试渲染一次，键路径写错时在清空主机之前即拒绝）；没写进去的手工改动清空后会丢，汇报时一并说明。保留期以 `[storage_retention]` 为准。
@@ -85,7 +85,7 @@ $CLI setup install --file ./moox.toml --source-dir $WT --binary-dir $WT/bin-linu
 | 4 | `setup deploy --host storage` | Storage、EventBus，存储机的网关同时开外部入口（11004）；Storage 主库启动前自动初始化元数据库 |
 | 5 | `setup init --stage storage` | 业务空间、默认云账号密钥（`tencent-default`）、元数据。Collector 启动时要核对内置任务的元数据，所以排在控制机其余组件之前 |
 | 6 | `setup deploy --host control` | 控制机其余组件（Monitor、Collector、因子管理、归档管理、策略） |
-| 7 | `setup deploy --host overseas`，再 `--host factor` | 海外机（Trade、出口代理、collector-stream，网关开外部入口）；因子机（因子引擎、归档 worker）排最后 |
+| 7 | `setup deploy --host trading`，再 `--host factor` | 交易机（Trade、出口代理、collector-stream，网关开外部入口）；因子机（因子引擎、归档 worker）排最后 |
 | 8 | 等全部组件就绪 | 各台的本机 `/readyz`，最长 5 分钟 |
 | 9 | 自动导入待恢复的告警渠道备份 | 若本机存在带“卸载后待导入”标记的 `moox.backup`，在完整初始化前按地址幂等覆盖导入告警渠道（`MonitorMgr.ImportNotificationChannels`），两部分都完成后清掉待导入标记；无备份则跳过并提示 |
 | 10 | `setup init` | 默认云账号密钥（只建不改）、告警渠道只读检查（为空时提醒）、云账户、云函数代码包、登录校验、输出管理台入口地址（这些要等 Collector、Monitor 起来） |
@@ -116,8 +116,8 @@ sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keyc
 
 ### `setup start` 的已知限制
 
-`setup start` 会逐项导入 `config/setup/factor-tasks.yaml` 里这个空间的因子任务；**任一任务的源数据集不存在就整体失败**，后面的任务不会建。默认有四个因子任务：crypto 的 `ftask_spot_1m`、`ftask_swap_1m`、A 股的 `ftask_cn_5m` 与港股的 `ftask_hk_5m`（源数据集都由 Collector 的默认采集任务创建）；没有因子机时跳过因子；crypto 要海外机，没有海外机时 `setup start --space-id crypto` 本来就不能运行。
-全新安装时 Collector 可能比海外机的出口代理先起来，首轮标签巡检里 crypto 标签同步失败（要到下一次 `sync.cron` 才重试）；`setup start` 启用任务被拒时会立即同步任务绑定的标签，巡检占着同步锁时排队等，最多 5 分钟（实测首轮巡检约 2.5 分钟），所以不用手工同步。
+`setup start` 会逐项导入 `config/setup/factor-tasks.yaml` 里这个空间的因子任务；**任一任务的源数据集不存在就整体失败**，后面的任务不会建。默认有四个因子任务：crypto 的 `ftask_spot_1m`、`ftask_swap_1m`、A 股的 `ftask_cn_5m` 与港股的 `ftask_hk_5m`（源数据集都由 Collector 的默认采集任务创建）；没有因子机时跳过因子；crypto 要交易机，没有交易机时 `setup start --space-id crypto` 本来就不能运行。
+全新安装时 Collector 可能比交易机的出口代理先起来，首轮标签巡检里 crypto 标签同步失败（要到下一次 `sync.cron` 才重试）；`setup start` 启用任务被拒时会立即同步任务绑定的标签，巡检占着同步锁时排队等，最多 5 分钟（实测首轮巡检约 2.5 分钟），所以不用手工同步。
 导入中断（成员加进去了、还没启用）后重跑 `setup start` 会接着启用。已知差别：它分不清“导入中断”和“人工停用”，在管理台手工停用的默认因子成员，重跑 `setup start` 后会被重新启用，要停用的重跑后再停一次；手动的 `factor task apply --file` 不会替你启用线上停用的成员，仍按差异报出来。
 **股票空间（stockcn、stockhk、stockus）最后一步补算因子历史**：因子任务只从就绪后的第一根实时 K 线起连续计算，补进来的历史不会自动算（休市日装好的任务一期都不算，结果视图也接不上）。`setup start` 在创建示例之后等这些任务的源数据集补完历史（最多 1 小时，补历史记录 3 分钟内没出现就当作不补），给每个任务提交一次补算，覆盖 `[补齐起点, 现在)`，作业 ID 是 `setup-start-<任务>`，30 天内重跑不会重复提交（已完结的补算作业保留 30 天）；同 ID 的作业已经失败或取消（例如写 Storage 超时）时，依次改用 `setup-start-<任务>-r1`…`-r5` 再交，停在第一个没失败的作业上（重跑仍不重复提交）；补齐记录为 `failed`（历史没补）的不提交；提交失败（例如补齐区间里没有交易 K 线）只写进提示、不让 `setup start` 失败；输出里 `recalc` 为 `submitted`。时限内没补完时 `recalc` 为 `waiting`，提示里给出补算命令，补完后执行或重跑 `setup start`。crypto 不补：7×24 实时从装好起就连续，一年的 1m 补算量也太大。源数据集是合成结果的因子任务（例如读合约 1m 合成 5m 的 `ftask_swap_5m`）随合成的源一起算“补历史中”：上游 1m 补历史期间它和模拟盘示例显示“待生效”、不计算，补完后重新预载再开始。已知差别：预载时 Storage 里还没有数据、之后才补上的标的（例如补历史有分块失败、后来重试补上），因子引擎不会自己拉，补算里这些标的会失败（作业 `degraded`），重启 factor-engine 后再提交一次补算（换一个作业 ID）。
 自己的因子任务文件里指向自定义数据集的任务（例如手工建的 5m 采集任务的数据集）在全新系统里没有源数据；建好对应采集任务后再 `factor task apply --file` 导入。
@@ -141,7 +141,7 @@ sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keyc
 
 ### A 股空间（stockcn）
 
-`config init` 第一步验证密钥时同时取到账号 AppId，识别服务器时拿到它们的 VPC、子网与私网 IP，据此自动生成 `[scf_plan]`：配了海外机且存储机开着外部入口时默认生成 crypto 的首尔（`ap-seoul`）、东京（`ap-tokyo`）公网地域（经公网直写存储机 11004 加速首次接入历史补齐，`setup firewall` 自动放行 11004）；同时为 stockcn 生成 VPC 云函数计划，函数入口优先选存储服务器所在地域（函数与 Storage 同地域，写入全程走内网），存储服务器不可用时退而选其他开了外部入口（`external_entry = true`）且有可用 VPC 的主机（如海外服务器）（云账号引用 Admin 里的 `tencent-default`，代码包桶 `moox-scf-<管理台地域>-<AppId>` 首次上传时自动创建）；没有任何可用入口主机时不生成 stockcn、要手工补（入口主机要有可绑定的 VPC、所在地域支持云函数、同地域的其他主机在同一个 VPC），子用户没有 CAM 读权限取不到 AppId 时整个 `[scf_plan]` 都不生成（页面会提示）。只有生成 stockcn VPC 计划时才给入口主机写 `private_address`。`setup init` 据此登记云账号。
+`config init` 第一步验证密钥时同时取到账号 AppId，识别服务器时拿到它们的 VPC、子网与私网 IP，据此自动生成 `[scf_plan]`：配了交易机且存储机开着外部入口时默认生成 crypto 的首尔（`ap-seoul`）、东京（`ap-tokyo`）公网地域（经公网直写存储机 11004 加速首次接入历史补齐，`setup firewall` 自动放行 11004）；同时为 stockcn 生成 VPC 云函数计划，函数入口优先选存储服务器所在地域（函数与 Storage 同地域，写入全程走内网），存储服务器不可用时退而选其他开了外部入口（`external_entry = true`）且有可用 VPC 的主机（如交易服务器）（云账号引用 Admin 里的 `tencent-default`，代码包桶 `moox-scf-<管理台地域>-<AppId>` 首次上传时自动创建）；没有任何可用入口主机时不生成 stockcn、要手工补（入口主机要有可绑定的 VPC、所在地域支持云函数、同地域的其他主机在同一个 VPC），子用户没有 CAM 读权限取不到 AppId 时整个 `[scf_plan]` 都不生成（页面会提示）。只有生成 stockcn VPC 计划时才给入口主机写 `private_address`。`setup init` 据此登记云账号。
 
 `setup start --space-id stockcn` 的前提是 `[scf_plan]` 打开并配了 stockcn（见 `moox.toml.example`：`[[scf_plan.spaces]] space_id = "stockcn"`，`markets.equity` 写入口主机所在地域，优先存储机所在地域，该地域要有写了 `external_entry = true`、配了 `private_address` 的主机）。它依次：
 
@@ -189,7 +189,7 @@ A 股按交易时段推进：每个交易日 48 期（09:30～11:25、13:00～14
 
 ## 6. 验收
 
-1. 四台主机的组件都在运行：`$CLI setup status --file ./moox.toml` 里每台 `installed: true`、各组件 `state: active`；再逐台 `$CLI doctor bootstrap --file ./moox.toml --node <主机>`（`control`、`storage`、`overseas`、`factor`）做安装后自检，核对本机探查（服务目录摘要、身份、`/healthz`、目录权限、systemd 自启、`/readyz`）和 Monitor 的上报、就绪与严重告警结论（均应通过）。没开 linger 的主机在 `setup install` 预检的 `manual_steps` 里就会列出。
+1. 四台主机的组件都在运行：`$CLI setup status --file ./moox.toml` 里每台 `installed: true`、各组件 `state: active`；再逐台 `$CLI doctor bootstrap --file ./moox.toml --node <主机>`（`control`、`storage`、`trading`、`factor`）做安装后自检，核对本机探查（服务目录摘要、身份、`/healthz`、目录权限、systemd 自启、`/readyz`）和 Monitor 的上报、就绪与严重告警结论（均应通过）。没开 linger 的主机在 `setup install` 预检的 `manual_steps` 里就会列出。
 2. `moox-cli doctor alerts --file ./moox.toml`：新对象会先有“尚未上报 / 尚无成功运行”，等一个周期；1h 数据集要等第一个整点之后。长时间不消的告警按提示排查。
 3. 一条链路至少跑通一期：`moox-cli collector status --space-id crypto`（各数据集 `level: ok`）→ 因子引擎的输出（`$CLI setup logs --host factor --component factor-engine --journal --grep factor_period_done`）里 `factor_period_done ... status=complete rows=<标的数>`
    （`status=degraded rows=0` 说明有问题，常见是 `factor_memory_budget_exceeded`，看内存配置）。
@@ -280,10 +280,10 @@ A 股按交易时段推进：每个交易日 48 期（09:30～11:25、13:00～14
 21. **归属（测试网或模拟盘账户，先问用户）**：
     - 启用挂了这个组合账户的实例：确认之前 `$CLI trade shadow list --instance-id <实例>` 里有影子目标、没有订单；`$CLI strategy instance confirm --instance-id <实例>` 预览拿到会话号，再 `$CLI strategy instance confirm --instance-id <实例> --session-id <会话> --yes`（或管理台实例列表的“确认实盘”）之后，`$CLI trade logical target --logical-account-id <组合>` 里是这个实例的会话，Trade 下单。
     - 停用：几秒内这份目标变为过期、目标挂单被撤（挑一份已收敛并带挂单的目标验证，`trade order list --logical-account-id <组合> --owner-type TARGET --only-open` 变空），持仓不动。
-    - 停用后把同一会话更晚的一份目标事件重放进 `MOOX_TRADE`：Trade 日志（`$CLI setup logs --host overseas --component trade --lines 2000`）里这条投递的 `error_code` 是 `superseded`，没有新订单。
+    - 停用后把同一会话更晚的一份目标事件重放进 `MOOX_TRADE`：Trade 日志（`$CLI setup logs --host trading --component trade --lines 2000`）里这条投递的 `error_code` 是 `superseded`，没有新订单。
       仓库里没有重放单个事件的命令，做不了就在汇报里写明没有线上验证，这一条由 Trade 的单测与本机 e2e（`scripts/test/e2e/test-strategy-trade-event-e2e.sh`）覆盖。
     - 再启用：新会话的第一份目标被接受。
-    - 停掉 Trade（`$CLI setup stop --host overseas --component trade --yes`）后停用：实例显示已停用，并提示“Trade 未确认”；恢复 Trade（`$CLI setup start-component --host overseas --component trade --yes`）后再执行一次 `strategy instance disable`，目标变为过期。
+    - 停掉 Trade（`$CLI setup stop --host trading --component trade --yes`）后停用：实例显示已停用，并提示“Trade 未确认”；恢复 Trade（`$CLI setup start-component --host trading --component trade --yes`）后再执行一次 `strategy instance disable`，目标变为过期。
     - 停用后把实例改到另一个组合账户（`strategy instance update`），再执行一次 `disable`，关闭仍落在原组合上（原组合的目标过期，新组合没有变化）。
     - 管理台的组合账户详情页能看到关联的实例；`$CLI trade logical show --logical-account-id <组合>` 的输出里没有归属相关的字段（归属只记在 Strategy）。
 22. **因子侧**：新建因子任务后几分钟内 `$CLI factor task status --task-id <任务>` 显示计算中（检查全部通过）；第 17 步已看过 `t_factor_member_params`；
@@ -295,28 +295,28 @@ A 股按交易时段推进：每个交易日 48 期（09:30～11:25、13:00～14
     systemctl --user list-units 'moox-*' --no-legend     # 只有这台主机该有的组件，全部 active
     cat /data/moox/version.json                          # 版本与提交是这次的，四台一致
     ls /data/moox                                        # bin config secrets data logs version.json（因子机另有 archive）
-    ss -ltn | grep -v 127.0.0.1                          # control: 9527 11003；storage: 11003 11004 4222；overseas: 11003 11004；factor: 只有 11003
+    ss -ltn | grep -v 127.0.0.1                          # control: 9527 11003；storage: 11003 11004 4222；trading: 11003 11004；factor: 只有 11003
     ls /data/moox/secrets                                # storage、factor 上只有本机密钥、主机证书、根证书、EventBus 角色文件（及本机的对象存储凭据）
     ```
 25. **管理台登录**（用户在浏览器里做）：装根证书后打开 `https://<控制机>:9527` 没有证书警告；登录响应带 `Set-Cookie`，有 HttpOnly、Secure、SameSite=Strict；接口响应带 gzip。
     打开控制机终端、下载一个归档分区都成功。重启 Admin 之后要重新登录（会话只在进程内存里）。
-26. **跨主机与出站主机**：`$CLI trade account list`、`$CLI data kline get …` 成功（经控制机到海外机、存储机）；
+26. **跨主机与出站主机**：`$CLI trade account list`、`$CLI data kline get …` 成功（经控制机到交易机、存储机）；
     `$CLI host agent status --host factor`、`$CLI lifecycle status --module factor-engine` 成功（经控制机中转）。
 27. **外部入口**：`setup start --space-id stockcn` 之后等一期，A 股云函数以 `scf-collector` 身份经外部入口 11004 写入成功（第 6 步）。
 28. **隔离**：仓库里没有在真机上发伪造请求的命令，这一条由 `make test-e2e-gates` 的主机网关联调覆盖（场景 `external-entry-local-and-cross-host-forward-acl-and-origin-caller-rules`）。
-    要在真机上做时，在因子机上用本机主机密钥对海外机 `11003` 发 Trade 下单请求，四次都应被拒：以 `factor-engine` 身份，被调用名单拒绝；
+    要在真机上做时，在因子机上用本机主机密钥对交易机 `11003` 发 Trade 下单请求，四次都应被拒：以 `factor-engine` 身份，被调用名单拒绝；
     以 `host-gateway` 身份带 `X-Moox-Origin-Caller: moox-cli` 或 `scf-collector`，原因都是 `origin_host`（先判签名主机，因子机不是入口主机）；
     在存储机上以 `host-gateway` 身份带 `X-Moox-Origin-Caller: moox-cli`，原因是 `origin_identity`。原因看目标主机网关 `/metrics` 的 `moox_gateway_external_denials_total{reason=…}`。
 29. **系统暂停与恢复**（先问用户）：`$CLI system pause --yes`，等过一个 1m 周期，`$CLI system resume`：采集、因子、策略依次追平后放行（耗时随暂停时长与补采量而定；因子追赶可能要等一次缺口巡检，巡检每 5 分钟一轮），期间没有下单，“K 线结果”不出新告警；首页依次显示全部暂停、恢复追赶、正常。
 30. **健康上报与直推**（在测试窗口内做，先问用户；每一项做完恢复再做下一项）：
-    - 停掉海外机的 `egress-proxy` 两分钟（`setup stop` / `setup start-component`）：Monitor 报“停止上报”，恢复后自动消除。
+    - 停掉交易机的 `egress-proxy` 两分钟（`setup stop` / `setup start-component`）：Monitor 报“停止上报”，恢复后自动消除。
     - 停掉存储机的 `eventbus` 五分钟：只收到一条“观测输入中断”，没有逐个组件的“停止上报”（K 线确实停产，“K 线结果”可能另有告警）。
     - 停掉控制机的 `host-gateway` 五分钟：其他三台各推一条“控制机或 Monitor 不可达”，恢复后各推一条恢复。
     - 十分钟内重启 `monitor` 三次（`setup restart`）：其他三台各推一条“Monitor 反复重启”。
 31. **因子引擎重启与本地写入**：`$CLI setup restart --host factor --component factor-engine --yes` 后 `$CLI factor task status`，载入期间显示未通过的检查项，之后自动开始计算；
     `$CLI import --pack <导入包> --target factor --dry-run` 通过，再实际导入一个小包（经引擎的入站服务）。`$CLI storage repair-view …` 的预览里停启 storage-view 用的是 systemd。
 32. **升级与重跑**：
-    - 改一行日志后重新构建，`$CLI setup deploy $SRC --host overseas --component trade`：只重启 Trade，`version.json` 更新，数据目录没动。
+    - 改一行日志后重新构建，`$CLI setup deploy $SRC --host trading --component trade`：只重启 Trade，`version.json` 更新，数据目录没动。
     - 给某个服务加一个方法后只部署该组件：这台主机的 `host-gateway` 被一起升级并重启。
     - 在已装好系统上执行 `$CLI setup install $SRC --keep --yes`（不需要 `--space-id`）：不报错，只重启有变化的组件，不重跑初始化和 `setup start`，操作电脑的 `~/.config/moox/moox-cli.key` 没有变，控制机完成标记 `install-complete.json` 保留；不带 `--keep` / `--wipe` 直接 `--yes` 应被拒绝（`install_choice_required`）。
     - 在控制机第一次装完、存储机装到一半时中断安装（状态 `incomplete`），带 `--keep --yes` 重跑 `setup install` 能接着装完并写出完成标记。

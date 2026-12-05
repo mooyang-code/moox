@@ -56,8 +56,8 @@ func historySeedOptions(cfg *Config, datasets datasetReader, reconcilers *fetchp
 		return depth, nil
 	}
 	options.Lookback = marketwiring.KlineLookback
-	// 只用写入直达存储机的地域：入口路由的主机就是 scf_entry 的主机（存储机）。crypto 的地域常配在香港、入口是海外机，
-	// 补齐几千万行经海外机转发会挤掉实时采集，这样的地域不算，crypto 补齐走本地执行端并受更严的限速。
+	// 只用写入直达存储机的地域：入口路由的主机就是 scf_entry 的主机（存储机）。crypto 的地域常配在香港、入口是交易机，
+	// 补齐几千万行经交易机转发会挤掉实时采集，这样的地域不算，crypto 补齐走本地执行端并受更严的限速。
 	options.Regions = func(spaceID, marketType string) []string {
 		reconciler := reconcilers.Get(spaceID)
 		if reconciler == nil {

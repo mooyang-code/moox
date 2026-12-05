@@ -6,14 +6,14 @@ Admin 的主机表（`t_hosts`）是主机的唯一登记处：地址、可达�
 
 ## 命名
 
-主机 ID 用英文短名、按角色命名，配固定中文名；同一角色有多台时才加序号（`overseas-2` → “海外机 2”）。
+主机 ID 用英文短名、按角色命名，配固定中文名；同一角色有多台时才加序号（`trading-2` → “交易机 2”）。
 沟通和文档统一写“中文名（英文 ID）”。
 
 | 主机 ID | 中文名 | 运行 |
 | --- | --- | --- |
 | `control` | 控制机 | Admin、Monitor、Collector（含云函数管理）、因子管理、归档管理、策略、控制台 |
 | `storage` | 存储机 | Storage primary/view、EventBus；网关开外部入口（`external_entry = true`） |
-| `overseas` | 海外机 | Trade、EgressProxy、Collector Stream；网关开外部入口 |
+| `trading` | 交易机 | Trade、EgressProxy、Collector Stream；网关开外部入口 |
 | `factor` | 因子机 | 因子引擎、归档 Worker（Linux，可以是内网机器） |
 
 `moox.toml` 里 `[hosts.<ID>]` 写 `label`（不写时按 ID 生成）、`address`、`region`、`ssh = { port, username }`，可选 `enabled = false` 停用这台主机；

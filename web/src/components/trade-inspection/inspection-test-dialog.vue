@@ -10,7 +10,7 @@
     @close="emit('update:visible', false)"
   >
     <a-alert type="info" class="dialog-alert">
-      只读检测：用这把密钥查询账户类型和权限，不会下单，也不会保存。交易所密钥通常绑定了海外机的 IP，检测由海外机上的 Trade
+      只读检测：用这把密钥查询账户类型和权限，不会下单，也不会保存。交易所密钥通常绑定了交易机的 IP，检测由交易机上的 Trade
       服务发起。
     </a-alert>
     <a-form :model="form" auto-label-width>

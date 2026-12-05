@@ -72,13 +72,13 @@ const catalog: ComponentCatalog = {
 const hosts: DeploymentHost[] = [
   { host_id: "storage", address: "203.0.113.11", region: "ap-nanjing", status: "enabled" },
   { host_id: "control", address: "203.0.113.10", region: "ap-guangzhou", status: "enabled" },
-  { host_id: "overseas", address: "203.0.113.12", region: "ap-hongkong", status: "enabled", reachability: "outbound" },
+  { host_id: "trading", address: "203.0.113.12", region: "ap-hongkong", status: "enabled", reachability: "outbound" },
   { host_id: "factor", address: "198.51.100.20", region: "lan", status: "enabled", reachability: "outbound" }
 ];
 const layout: Record<string, string[]> = {
   control: ["admin", "eventbus", "monitor", "logcenter", "collector", "factor-mgr", "strategy"],
   storage: ["storage-primary", "storage-view", "archive-worker"],
-  overseas: ["trade", "egress-proxy", "collector-stream"],
+  trading: ["trade", "egress-proxy", "collector-stream"],
   factor: ["factor-engine"]
 };
 const deployments: ComponentDeployment[] = hosts.flatMap(host =>
@@ -100,7 +100,7 @@ function edge(edges: TopologyEdge[], from: string, to: string) {
 describe("service topology", () => {
   it("puts the control host first and aligns every layer across host columns", () => {
     const topology = build();
-    expect(topology.hosts.map(item => item.host.host_id)).toEqual(["control", "storage", "overseas", "factor"]);
+    expect(topology.hosts.map(item => item.host.host_id)).toEqual(["control", "storage", "trading", "factor"]);
     expect(topology.bands.map(item => item.layer)).toEqual(["control", "business", "storage", "infra"]);
     const infra = topology.bands.find(item => item.layer === "infra")!;
     const gateways = topology.nodes.filter(node => node.componentId === "host-gateway");
@@ -122,7 +122,7 @@ describe("service topology", () => {
     const collectorToPrimary = edge(edges, key("control", "collector"), key("storage", "storage-primary"));
     expect(collectorToPrimary).toMatchObject({ category: "business", route: "cross" });
     expect(collectorToPrimary?.services).toEqual(["trpc.moox.storage.Metadata", "trpc.moox.storage.PrimaryStore"]);
-    expect(edge(edges, key("control", "strategy"), key("overseas", "trade"))).toMatchObject({ route: "relay" });
+    expect(edge(edges, key("control", "strategy"), key("trading", "trade"))).toMatchObject({ route: "relay" });
     expect(edge(edges, key("control", "collector"), key("control", "admin"))).toMatchObject({ route: "local" });
     expect(edge(edges, key("control", "monitor"), key("control", "admin"))).toMatchObject({ category: "monitor" });
     // 每台主机网关以 host-gateway 的身份（用本机的主机密钥签名）拉取 Admin 快照。
@@ -137,7 +137,7 @@ describe("service topology", () => {
     const into = edges.filter(item => item.to === logCenter);
     // 上报方遍布各台主机（含各主机的网关），都是监控巡检
     expect(edge(edges, key("storage", "storage-primary"), logCenter)).toMatchObject({ category: "monitor", route: "cross" });
-    expect(edge(edges, key("overseas", "host-gateway"), logCenter)).toMatchObject({ category: "monitor", route: "cross" });
+    expect(edge(edges, key("trading", "host-gateway"), logCenter)).toMatchObject({ category: "monitor", route: "cross" });
     expect(edge(edges, key("control", "collector"), logCenter)).toMatchObject({ category: "monitor", route: "local" });
     expect(into.filter(item => item.category === "business")).toEqual([]);
     // 管理台与命令行的检索仍是运维管控
@@ -180,7 +180,7 @@ describe("service topology", () => {
     expect(build(disabled).nodes.some(node => node.id === key("control", "strategy"))).toBe(false);
     const shown = build(disabled, true);
     expect(shown.nodes.find(node => node.id === key("control", "strategy"))?.status).toBe("disabled");
-    const near = neighborhood(build().edges, key("overseas", "trade"));
+    const near = neighborhood(build().edges, key("trading", "trade"));
     expect(near.nodes.has(key("control", "strategy"))).toBe(true);
     expect(near.nodes.has(key("storage", "storage-view"))).toBe(false);
   });
@@ -195,13 +195,13 @@ describe("service topology", () => {
       // 每台主机都有 host-gateway，取与存储主服务同主机的那一台（它开外部入口）。
       ["ext:scf-collector", key("storage", "host-gateway")],
       [key("storage", "host-gateway"), key("storage", "storage-primary")],
-      ["ext:market", key("overseas", "collector-stream")],
-      [key("overseas", "collector-stream"), key("storage", "storage-primary")],
+      ["ext:market", key("trading", "collector-stream")],
+      [key("trading", "collector-stream"), key("storage", "storage-primary")],
       [key("storage", "storage-primary"), key("storage", "storage-view")],
       [key("storage", "storage-primary"), key("factor", "factor-engine")],
       [key("factor", "factor-engine"), key("storage", "storage-primary")],
       [key("storage", "storage-view"), key("control", "strategy")],
-      [key("control", "strategy"), key("overseas", "trade")]
+      [key("control", "strategy"), key("trading", "trade")]
     ]);
     const withoutStream = build(deployments.filter(item => item.component_id !== "collector-stream"));
     const steps = buildDataFlow(withoutStream);

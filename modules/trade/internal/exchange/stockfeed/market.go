@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	// quoteReuse 是同一标的快照的复用时间：海外机带宽小，不轮询全市场，2 秒内重复取价用缓存。
+	// quoteReuse 是同一标的快照的复用时间：交易机带宽小，不轮询全市场，2 秒内重复取价用缓存。
 	quoteReuse = 2 * time.Second
 	// listRefreshAt 是每天刷新标的列表的当地时刻（开盘前，时区见 Market.RefreshLocation）；listRetry 是刷新失败后的重试间隔。
 	listRefreshAt = 8*time.Hour + 30*time.Minute

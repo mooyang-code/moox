@@ -114,9 +114,9 @@ func TestCriticalAlertLinesCountEachComponentOnce(t *testing.T) {
 		{Source: doctorcli.AlertSourceAlert, Severity: doctorcli.AlertSeverityCritical, Object: "component/storage/host-agent", Title: "健康检查超时"},
 		{Source: doctorcli.AlertSourceComponent, Severity: doctorcli.AlertSeverityCritical, Object: "storage/host-agent", Title: "storage / host-agent"},
 		{Source: doctorcli.AlertSourceComponent, Severity: doctorcli.AlertSeverityWarning, Object: "storage/storage-view", Title: "storage / storage-view"},
-		{Source: doctorcli.AlertSourceHost, Severity: doctorcli.AlertSeverityCritical, Object: "overseas", Title: "主机 overseas"},
+		{Source: doctorcli.AlertSourceHost, Severity: doctorcli.AlertSeverityCritical, Object: "trading", Title: "主机 trading"},
 	})
-	require.Equal(t, []string{"storage/host-agent storage / host-agent", "overseas 主机 overseas"}, lines)
+	require.Equal(t, []string{"storage/host-agent storage / host-agent", "trading 主机 trading"}, lines)
 }
 
 // 组件状态项不是 critical 时，它的 critical 告警（例如 reporter: 停止上报）不能被去重丢掉。

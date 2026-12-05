@@ -29,7 +29,7 @@ func (f remoteFunc) Forward(ctx context.Context, service, method string, seriali
 }
 
 // entryFixture 是存储机的网关：本机部署 storage-primary，登记成外部入口，外部身份都登记了公钥；
-// 另有一台也是外部入口的海外机，和不是入口的控制机。
+// 另有一台也是外部入口的交易机，和不是入口的控制机。
 func entryFixture(t *testing.T, forwarder Forwarder, remote RemoteForwarder) (*Proxy, *snapshot.State, *prometheus.Registry) {
 	t.Helper()
 	return entryFixtureWith(t, forwarder, remote, "storage-primary")
@@ -40,7 +40,7 @@ func entryFixtureWith(t *testing.T, forwarder Forwarder, remote RemoteForwarder,
 	t.Helper()
 	raw := testsnapshot.New(t, "storage", components...)
 	testsnapshot.Host(t, raw, "storage").ExternalEntry = true
-	testsnapshot.AddHost(t, raw, "overseas", "192.0.2.3", true)
+	testsnapshot.AddHost(t, raw, "trading", "192.0.2.3", true)
 	for _, identity := range externalIdentities {
 		testsnapshot.AddIdentity(raw, identity)
 	}
@@ -220,14 +220,14 @@ func TestOriginCallerHeaderRequiresEntryHostExternalIdentityAndListedMethod(t *t
 		seen = metadata
 		return body, nil
 	}), nil)
-	entryGateway := testsnapshot.Credential("host-gateway", "overseas")
+	entryGateway := testsnapshot.Credential("host-gateway", "trading")
 	forwarded := func(credentials gatewayauth.Credentials, origin, method string) error {
 		headers := sign(t, credentials, primary, method, nil)
 		headers.Set(gatewayauth.HeaderOriginCaller, origin)
 		_, err := call(p, false, primary, method, nil, headers)
 		return err
 	}
-	// 正向：海外机（外部入口）的网关替 scf-collector 转一次写入。
+	// 正向：交易机（外部入口）的网关替 scf-collector 转一次写入。
 	require.NoError(t, forwarded(entryGateway, "scf-collector", "CommitTimeSeriesBatch"))
 	require.EqualValues(t, 1, calls.Load())
 	_, leaked := seen[gatewayauth.HeaderOriginCaller]
@@ -252,7 +252,7 @@ func TestOriginCallerHeaderRequiresEntryHostExternalIdentityAndListedMethod(t *t
 
 	// 入口主机被停用后，它转过来的请求不再认。
 	raw := state.Load().Proto()
-	testsnapshot.Host(t, raw, "overseas").Enabled = false
+	testsnapshot.Host(t, raw, "trading").Enabled = false
 	applySnapshot(t, state, raw)
 	requireRejected(t, forwarded(entryGateway, "scf-collector", "CommitTimeSeriesBatch"), "停用的入口主机")
 }
