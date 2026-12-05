@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/logcenter/internal/query/logsql"
 	"github.com/mooyang-code/moox/modules/logcenter/internal/storage"
 )
 
@@ -274,5 +276,30 @@ func TestFacets(t *testing.T) {
 	}
 	if _, err := e.Facets(context.Background(), testDay, testDay+1, Filter{Levels: []string{"error"}}, "error"); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("结构化条件与 LogsQL 同时给出：%v", err)
+	}
+}
+
+// quantile 每组最多留 1 万个样本（蓄水池抽样，与 VictoriaLogs 相同）：超过时结果是近似值，0 与 1 分位仍是精确的最小、最大值。
+func TestQuantileSampling(t *testing.T) {
+	tbl := newTable([]string{"v"})
+	row := &tableRow{t: tbl}
+	state := func(phi float64) funcState {
+		return newFuncState(&logsql.StatsFunc{Name: "quantile", Fields: []string{"v"}, Phi: phi})
+	}
+	median, lo, hi := state(0.5), state(0), state(1)
+	const n = 50000
+	mem := 0
+	for i := range n {
+		row.row = []string{strconv.Itoa((i * 7919) % n)}
+		mem = median.update(row)
+		lo.update(row)
+		hi.update(row)
+	}
+	if got := len(median.(*quantileState).samples); got != maxQuantileSamples {
+		t.Fatalf("样本数 %d", got)
+	}
+	m, _ := strconv.Atoi(median.result())
+	if m < n/2-n/20 || m > n/2+n/20 || lo.result() != "0" || hi.result() != strconv.Itoa(n-1) {
+		t.Fatalf("中位数 %d、最小 %s、最大 %s（最后一次更新新增内存 %d）", m, lo.result(), hi.result(), mem)
 	}
 }
