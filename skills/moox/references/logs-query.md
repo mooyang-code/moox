@@ -31,7 +31,7 @@ LogsQL 是 VictoriaLogs v1.55.0 LogsQL 的子集，下面没列的写法会报�
 | --- | --- |
 | 时间 | `_time:5m`（最近 5 分钟）、`_time:1h30m`、`_time:[2026-12-04T08:00:00Z, 2026-12-04T09:00:00Z)`、`_time:2026-12-04`；不带时区的按控制机本地时区 |
 | 流 | `{component="storage-view", host="storage"}`、`{component in ("trade", "strategy")}`、`{component not_in ("logcenter")}`、`{component=~"storage.*"}`、`{host!="overseas"}`、`{host!~"stor.*"}`、`_stream:{host="control"}` |
-| 消息 | 词 `timeout`、短语 `"fetch failed"`、前缀 `time*`、子串 `*超时*`、正则 `~"timeout\|refused"`、不分大小写 `i(timeout)`、`i(time*)`、整条等于 `="fetch ok"`、整条前缀 `="fetch"*` |
+| 消息 | 词 `timeout`、短语 `"fetch failed"`、前缀 `time*`、子串 `*超时*`、正则 `~"conn.*refused"`、不分大小写 `i(timeout)`、`i(time*)`、整条等于 `="fetch ok"`、整条前缀 `="fetch"*` |
 | 字段 | `level:error`（词）、`level:=error`（整值等于）、`level:in(error, fatal)`、`fetch_ms:>1000`、`fetch_ms:<=200`、`fetch_ms:range[1000, 5000]`、`event:""`（为空）、`event:*`（非空）、`caller:~"view/.*"`、`caller:view*` |
 | 逻辑 | `level:error AND (*超时* OR timeout)`、`NOT level:info`、`-level:info`、`!level:info`（空格等于 AND；# 到行尾是注释） |
 | 管道 | `fields _time, _msg`（别名 keep）、`sort by (_time desc) limit 20`（别名 order）、`limit 10`（别名 head）、`offset 10`（别名 skip）、`filter level:error`（别名 where，可省略关键字）、`top 5 by (caller)`、`uniq by (component, host) with hits limit 50`、`stats count()` |
@@ -59,8 +59,14 @@ LogsQL 是 VictoriaLogs v1.55.0 LogsQL 的子集，下面没列的写法会报�
 | `_msg` | 消息；很多消息以一个英文标识开头（如 `market_data_scf_panic`、`collector_lifecycle_changed from=… to=…`），可以按这个词查 |
 | `caller` | 调用位置，形如 `view/follow_apply.go:308` |
 | `event` | 关键事件名，没有事件的记录为空 |
-| `trace_id` | 追踪号：一次请求、一条事件的处理、一轮后台循环一个号，经网关与 EventBus 传给下游；云函数是这次调用的请求 ID，补采是块 ID（形如 `bf\|<任务>\|<数据集>\|<周期>\|<标的>\|<秒>`，查时要加双引号） |
+| `trace_id` | 追踪号：一次请求、一条事件的处理、一轮后台循环一个号，经网关与 EventBus 传给下游；云函数是这次调用的请求 ID，补采是块 ID（格式见表下方，查时要加双引号） |
 | `boot` | 上报进程的启动号：进程重启后换新号 |
+
+补采的块 ID 用竖线分隔各段，按它查追踪号时整段加双引号：
+
+```text
+bf|<任务>|<数据集>|<周期>|<标的>|<秒>
+```
 
 - **组件**（`component`）：`admin`、`monitor`、`eventbus`、`collector`、`collector-stream`、`factor-mgr`、`factor-engine`、`strategy`、`trade`、`storage-primary`、`storage-view`、`archive-mgr`、`archive-worker`、`egress-proxy`、`host-gateway`、`host-agent`、`logcenter`，采集云函数是 `scf-collector`（第 4 节）。主机是 `moox.toml` 里的主机 ID。
 - **关键事件**（`event`）：`process_started`（进程启动，字段 `version`，消息“<组件> 启动（版本 …，启动号 …）”）；`lifecycle_pause`、`lifecycle_resume`、`lifecycle_release`（模块暂停、恢复、放行，消息里带 `module=… kind=… by=… reason=…`）。
@@ -84,7 +90,7 @@ LogsQL 是 VictoriaLogs v1.55.0 LogsQL 的子集，下面没列的写法会报�
 - **公共字段**（除 `cold_start` 外）：`log_type`、`function`（函数名）、`batch_kind`（`realtime` 定时采集，`backfill` 补采）、`dataset_id`、`frequency`（如 `1m`、`5m`）。空值的字段不写。
 - 以 `_ms` 结尾的都是毫秒数；`since_close_*` 是相对 K 线收盘时刻的偏移（取数开始、取数结束、写入完成），只在有收盘时刻的批次里有。冷启动的 `region` 取运行时的 `TENCENTCLOUD_REGION`，取不到时不写。
 - `outcome`：`success`、`http_429`、`http_5xx`、`network_error`、`storage_error`、`provider_error`、`invalid_request`。
-- `error_type`：取数出错时与 `outcome` 相同（`http_429`、`network_error` 等）；其余是出错的环节：`symbol`（标的代码）、`source_binding`（没分到来源）、`period_identity`、`normalize`、`coverage`（数据不全）、`output_fields`、`storage`（写入）、`deadline_exhausted`（时间用完），附加字段取数失败时是附加字段 ID。
+- `error_type`：取数出错时与 `outcome` 相同（`http_429`、`network_error` 等）；附加字段取不到时是附加字段 ID。其余环节的失败（标的代码、来源分配、规范化、数据不全、写入、时间用完等）不单独写失败项记录，只计入批次摘要的 `failed`，按 `log_type:=market_fetch_batch failed:>0` 查。
 - 偏慢单项只记取数超过 1 秒或重试过的，每批最多 8 条（最慢的优先）。`attempt_trace` 逐次列出“域名:阶段:原因或状态码:耗时:new 或 reused<空闲毫秒>”，用分号分隔，每次后接 `|` 明细（`dns`、`c` 建连、`t` TLS、`w` 写完请求、`f` 首字节、`ip`、`pop`、`cache`、`skew`、`body`）。
 - 合成文本形如 `phase_max=dns=12,connect=80,tls=95,ttfb=300`、`fail=timeout=3,reset=1,in_connect=2,on_reused=1,p50_ms=900,max_ms=3000`、`http=requests=…,attempts=…,retried=…,conn_new=…,conn_reused=…`、`runtime=proc_age_ms=…,invocation_seq=…,goroutines_max=…`，其中各项按词匹配，如 `fail:timeout` 选出有超时失败的批次。
 - panic 会出现两次：带调用栈的 Error 记录随这一批发出，外层打的 `market_data_scf_panic` 随下一次调用发出。

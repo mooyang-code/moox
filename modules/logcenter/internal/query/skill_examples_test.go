@@ -93,9 +93,9 @@ func skillRows() []storage.Row {
 					"log_type", "market_fetch_item_failure", "subject_id", "ETH-USDT", "symbol", "ETHUSDT", "provider", "okx", "outcome", "network_error",
 					"error_type", "network_error", "error", "dial tcp: i/o timeout", "attempts", "3", "fetch_ms", "3100",
 					"window_start", "2026-12-05T09:00:00Z", "window_end", "2026-12-05T09:01:00Z"}, common...)...)
-				add(stream, "warn", "", "", req, "取数失败 SOL-USDT（symbol，尝试 1 次）：provider symbol is required", append([]string{
+				add(stream, "warn", "", "", req, "取数失败 SOL-USDT（invalid_request，尝试 1 次）：provider symbol is required", append([]string{
 					"log_type", "market_fetch_item_failure", "subject_id", "SOL-USDT", "provider", "okx", "outcome", "invalid_request",
-					"error_type", "symbol", "error", "provider symbol is required", "attempts", "1"}, common...)...)
+					"error_type", "invalid_request", "error", "provider symbol is required", "attempts", "1"}, common...)...)
 			}
 			add(stream, "info", "", "", req, "取数偏慢 BTC-USDT：4200ms，尝试 2 次，HTTP 请求 2 次", append([]string{
 				"log_type", "market_fetch_item_slow", "subject_id", "BTC-USDT", "symbol", "BTCUSDT", "provider", "binance",
@@ -181,10 +181,14 @@ func skillExamples(t *testing.T) []skillExample {
 				out = append(out, skillExample{kind: m[1], text: m[2], line: i + 1})
 			}
 		case fence == "" && strings.HasPrefix(section, "## 2.") && strings.HasPrefix(line, "| ") && !strings.HasPrefix(line, "| 类别") && !strings.HasPrefix(line, "| ---"):
-			cells := strings.Split(strings.ReplaceAll(line, `\|`, "\x00"), "|")
+			// 表格里的代码不能写 \|：Agent 读到的是原文，会把反斜杠一起照抄进查询
+			if strings.Contains(line, `\|`) {
+				t.Fatalf("第 %d 行：第 2 节表格的写法里不能含 \\|，挪到表格下方的代码块里", i+1)
+			}
+			cells := strings.Split(line, "|")
 			category, body := strings.TrimSpace(cells[1]), cells[2]
 			for _, m := range skillCodeSpanRe.FindAllStringSubmatch(body, -1) {
-				span := strings.ReplaceAll(m[1], "\x00", "|")
+				span := m[1]
 				switch {
 				case category == "管道":
 					span = "* | " + span
