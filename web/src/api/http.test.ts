@@ -148,7 +148,7 @@ describe("追踪号", () => {
     return { text: children.filter(child => typeof child === "string").join(""), link };
   }
 
-  it("业务失败带上响应头里的号，提示里显示它并链接到日志检索按号查", async () => {
+  it("业务失败带上响应头里的号，提示里显示它并链接到程序日志按号查", async () => {
     transport.post.mockResolvedValueOnce({
       data: { ret_info: { code: 13, msg: "下单被拒" } },
       headers: { "x-trace-id": "9f3c1a7e5b2d4c60" }

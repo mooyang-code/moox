@@ -1,7 +1,7 @@
 import type { LogFilter, LogHitsReq, LogHitsRsp, LogLevel, LogOrder, LogQueryReq, LogRow } from "@/api/logcenter";
 import { toInstantMs } from "@/utils/time-zone";
 
-// 日志检索页的纯逻辑：条件拼装、时间窗口、柱状图、翻页与实时追加。页面只管请求和展示，这里的函数都可以单测。
+// 程序日志页签的纯逻辑：条件拼装、时间窗口、柱状图、翻页与实时追加。页面只管请求和展示，这里的函数都可以单测。
 
 // ---------- 级别与展示 ----------
 

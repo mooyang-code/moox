@@ -18,7 +18,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// 日志检索命令（日志中心设计 8.2）：logs query、logs tail、logs hits 调日志中心的 Query、Hits，
+// 程序日志命令（日志中心设计 8.2）：logs query、logs tail、logs hits 调日志中心的 Query、Hits，
 // 条件参数与结构化条件一一对应，默认输出 JSON。logcenter 不可用时用 setup logs 直接读主机上的文件与 journald。
 
 const logCenterSvc = "trpc.moox.logcenter.LogCenter"

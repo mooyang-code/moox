@@ -27,11 +27,11 @@ type activityListFlags struct {
 
 var activityListFlagsValue activityListFlags
 
-var activityCmd = &cobra.Command{Use: "activity", Short: "全局活动日志"}
+var activityCmd = &cobra.Command{Use: "activity", Short: "系统动态（采集标的变更、计划生效、登录等）"}
 
 var activityListCmd = &cobra.Command{
 	Use:   "list",
-	Short: "查看活动日志（如采集标的变更），按时间倒序",
+	Short: "查看系统动态（如采集标的变更），按时间倒序",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		return runActivityList(cmd.Context(), cmd.OutOrStdout(), activityListFlagsValue)

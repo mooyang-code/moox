@@ -6,11 +6,11 @@
 说明里写“默认只预览，--yes 才执行”的是破坏性命令：不带 `--yes` 只输出将要发出的请求，把预览给用户确认后再加 `--yes`。
 用法速查与场景见 [`modules.md`](modules.md)，管理台页面到命令的对照见 [`api-recipes.md`](api-recipes.md)。
 
-## activity：全局活动日志
+## activity：系统动态（采集标的变更、计划生效、登录等）
 
 | 命令 | 说明 |
 | --- | --- |
-| `activity list` | 查看活动日志（如采集标的变更），按时间倒序 |
+| `activity list` | 查看系统动态（如采集标的变更），按时间倒序 |
 
 ## archive：数据归档：任务、运行与分区（调用 ArchiveMgr）
 
