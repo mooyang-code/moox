@@ -14,12 +14,12 @@ import (
 
 // streamParts 是流名“组件@主机”拆开的结果与 _stream 字段的文本。
 type streamParts struct {
-	name, component, host, text string
+	component, host, text string
 }
 
 func splitStream(name string) streamParts {
 	component, host, _ := strings.Cut(name, "@")
-	return streamParts{name: name, component: component, host: host, text: streamText(component, host)}
+	return streamParts{component: component, host: host, text: streamText(component, host)}
 }
 
 // streamText 是 _stream 字段的值，与 VictoriaLogs 以 component、host 为流字段时的写法相同：{component="x",host="y"}。

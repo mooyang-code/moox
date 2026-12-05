@@ -34,6 +34,17 @@ type lexer struct {
 	now int64
 	// depth 是当前括号与 NOT 的嵌套层数，超过 maxNestingDepth 报错，免得深嵌套把栈撑爆
 	depth int
+	// regexpBytes 是已解析的正则合计字节数，超过 MaxRegexpBytes 报错
+	regexpBytes int
+}
+
+// addRegexp 记下一个正则的长度；一条查询里的正则合计超过 MaxRegexpBytes 时报错。
+func (lex *lexer) addRegexp(expr string) error {
+	lex.regexpBytes += len(expr)
+	if lex.regexpBytes > MaxRegexpBytes {
+		return fmt.Errorf("正则合计太长（至少 %d 字节），一条查询里的正则合计最多 %d 字节", lex.regexpBytes, MaxRegexpBytes)
+	}
+	return nil
 }
 
 func newLexer(s string, now int64) *lexer {
@@ -284,14 +295,6 @@ again:
 // quoteTokenIfNeeded 在 s 不是普通词、或是保留字、管道名、统计函数名、数学函数名时加双引号。
 func quoteTokenIfNeeded(s string) string {
 	if !needQuoteToken(s) {
-		return s
-	}
-	return strconv.Quote(s)
-}
-
-// quoteStringTokenIfNeeded 同 quoteTokenIfNeeded，另外给以数字开头的串加引号（比较、区间里与数值区分）。
-func quoteStringTokenIfNeeded(s string) string {
-	if !isNumberPrefix(s) && !needQuoteToken(s) {
 		return s
 	}
 	return strconv.Quote(s)

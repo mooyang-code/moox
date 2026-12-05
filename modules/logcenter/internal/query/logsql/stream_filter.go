@@ -5,7 +5,10 @@
 
 package logsql
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 func parseStreamFilter(lex *lexer) (*Stream, error) {
 	if !lex.isKeyword("{") {
@@ -64,7 +67,8 @@ func parseStreamTagFilter(lex *lexer) (TagFilter, error) {
 	if !lex.isKeyword("=", "!=", "=~", "!~", "in", "not_in") {
 		return TagFilter{}, fmt.Errorf("流过滤里 %q 之后的 %q 不支持；只支持 =、!=、=~、!~、in、not_in", tagName, lex.token)
 	}
-	op := lex.token
+	// 关键字不分大小写（isKeyword 也是），后面按小写比较
+	op := strings.ToLower(lex.token)
 	lex.nextToken()
 
 	var values []string
@@ -86,6 +90,11 @@ func parseStreamTagFilter(lex *lexer) (TagFilter, error) {
 			return TagFilter{}, fmt.Errorf("无法读取流过滤里 %q 的取值：%w", tagName, err)
 		}
 		values = []string{v}
+	}
+	if op == "=~" || op == "!~" {
+		if err := lex.addRegexp(values[0]); err != nil {
+			return TagFilter{}, err
+		}
 	}
 	t, err := NewTagFilter(tagName, op, values)
 	if err != nil {

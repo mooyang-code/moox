@@ -104,6 +104,23 @@ func compile(start, end, nowMs int64, cond condition) (*compiled, error) {
 
 // compileFilter 把结构化条件编译成过滤树（设计 6.5 的对应表）。
 func compileFilter(start, end int64, f Filter) (*logsql.And, error) {
+	// 各列表的个数上限：去重与取列按个数的平方算，写满 4MB 包体的请求要算一两分钟
+	if max(len(f.Components), len(f.Hosts), len(f.Levels), len(f.Fields)) > logsql.MaxListFields {
+		return nil, fmt.Errorf("组件、主机、级别、字段条件各最多 %d 项", logsql.MaxListFields)
+	}
+	// 各项文本合计的长度上限，与 LogsQL 相同：分词与哈希按长度分配内存，其中分词在取名额之前
+	total := len(f.Keyword) + len(f.Caller) + len(f.Event) + len(f.TraceID)
+	for _, list := range [][]string{f.Components, f.Hosts, f.Levels} {
+		for _, v := range list {
+			total += len(v)
+		}
+	}
+	for k, v := range f.Fields {
+		total += len(k) + len(v)
+	}
+	if total > logsql.MaxQueryBytes {
+		return nil, fmt.Errorf("结构化条件的文本合计太长（%d 字节），最多 %d 字节", total, logsql.MaxQueryBytes)
+	}
 	tree := &logsql.And{}
 	add := func(n logsql.Filter) { tree.Filters = append(tree.Filters, n) }
 	add(&logsql.Time{Start: start, End: end})

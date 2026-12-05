@@ -198,7 +198,7 @@ prefix:
 		return err
 	}
 	for i < len(pipes) {
-		if i, err = applyPipe(&res, pipes, i, asc, mem); err != nil {
+		if i, err = applyPipe(ctx, &res, pipes, i, asc, mem); err != nil {
 			return err
 		}
 		if err = ctx.Err(); err != nil {
@@ -284,8 +284,9 @@ func rowWindowAt(pipes []logsql.Pipe, i int) (skip, take, next int) {
 	for ; i < len(pipes); i++ {
 		switch p := pipes[i].(type) {
 		case *logsql.LimitPipe:
-			if take < 0 || int(min(p.N, MaxLimit+1)) < take {
-				take = int(min(p.N, MaxLimit+1))
+			// 这里不截到 MaxLimit+1：后面还可能有 offset，先截会把窗口算小；上限由 collectWindow 负责
+			if n := int(min(p.N, 1<<40)); take < 0 || n < take {
+				take = n
 			}
 		case *logsql.OffsetPipe:
 			n := int(min(p.N, 1<<40))
@@ -509,7 +510,7 @@ func (e *Engine) sortScan(ctx context.Context, c *compiled, rs *rowScan, proj pr
 						return true
 					}
 					// 与入堆时的记账对称：行本身加排序键
-					memory -= rowMemory(&h.rows[0]) + int64(len(h.vals[0]))*64
+					memory -= rowMemory(&h.rows[0]) + sortKeysMemory(h.vals[0])
 					heap.Pop(h)
 				}
 				vals := slices.Clone(scratch)
@@ -518,7 +519,7 @@ func (e *Engine) sortScan(ctx context.Context, c *compiled, rs *rowScan, proj pr
 				}
 				k0.boot = strings.Clone(k0.boot)
 				row := materialize(b, i, k0)
-				memory += rowMemory(&row) + int64(len(vals))*64
+				memory += rowMemory(&row) + sortKeysMemory(vals)
 				if memory > e.opts.MemoryBytes {
 					failure = ErrTooLarge
 					return false
@@ -545,16 +546,29 @@ func (e *Engine) sortScan(ctx context.Context, c *compiled, rs *rowScan, proj pr
 }
 
 // applyPipe 在内存里执行 pipes[i]，返回下一个管道的位置。
-func applyPipe(res *result, pipes []logsql.Pipe, i int, asc bool, mem *budget) (int, error) {
+func applyPipe(ctx context.Context, res *result, pipes []logsql.Pipe, i int, asc bool, mem *budget) (int, error) {
 	switch p := pipes[i].(type) {
 	case *logsql.FieldsPipe:
 		if res.table != nil {
+			if err := mem.add(len(res.table.rows) * len(p.Fields) * 16); err != nil {
+				return i, err
+			}
 			res.table = res.table.selectColumns(p.Fields)
 		} else {
 			res.proj = res.proj.narrow(p.Fields)
 		}
 	case *logsql.FilterPipe:
-		res.keep(func(r logsql.Row) bool { return p.Filter.Match(r) })
+		// 逐行看时限：慢正则在结果行上逐行匹配时也要能停下
+		var err error
+		res.keep(func(r logsql.Row) bool {
+			if err == nil {
+				err = ctx.Err()
+			}
+			return err != nil || p.Filter.Match(r)
+		})
+		if err != nil {
+			return i, err
+		}
 	case *logsql.LimitPipe:
 		res.window(0, int(min(p.N, 1<<40)))
 	case *logsql.OffsetPipe:
@@ -564,6 +578,13 @@ func applyPipe(res *result, pipes []logsql.Pipe, i int, asc bool, mem *budget) (
 		if err != nil {
 			return next, err
 		}
+		n := len(res.rows)
+		if res.table != nil {
+			n = len(res.table.rows)
+		}
+		if err := mem.add(n * len(p.By) * 64); err != nil {
+			return next, err
+		}
 		res.sort(p, asc)
 		res.window(w.offset, w.limit)
 		return next, nil
@@ -571,7 +592,9 @@ func applyPipe(res *result, pipes []logsql.Pipe, i int, asc bool, mem *budget) (
 		agg := newAggregator(p, mem)
 		var err error
 		res.each(func(r logsql.Row) bool {
-			err = agg.update(r)
+			if err = ctx.Err(); err == nil {
+				err = agg.update(r)
+			}
 			return err == nil
 		})
 		if err != nil {
@@ -735,4 +758,13 @@ func output(res *result, page *Page) error {
 	}
 	page.Rows = res.rows
 	return nil
+}
+
+// sortKeysMemory 估算一行的排序键占用的内存：每个键 64 字节，加上各自复制出来的字符串。
+func sortKeysMemory(vals []value) int64 {
+	n := int64(len(vals)) * 64
+	for i := range vals {
+		n += int64(len(vals[i].s))
+	}
+	return n
 }

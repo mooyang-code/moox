@@ -79,8 +79,10 @@ func TestScanMatchesBruteForce(t *testing.T) {
 		end := start + rng.Int64N(6*3600_000)
 		var want []string
 		var only []string
+		var match func(string) bool
 		if rng.IntN(2) == 0 {
 			only = []string{streams[rng.IntN(len(streams))]}
+			match = func(s string) bool { return s == only[0] }
 		}
 		for i := range all {
 			r := &all[i]
@@ -90,7 +92,7 @@ func TestScanMatchesBruteForce(t *testing.T) {
 			want = append(want, rowKey(r.Stream, r.Time, r.Seq))
 		}
 		var got []string
-		st, err := s.Scan(context.Background(), ScanRequest{Start: start, End: end, Streams: only, Conds: c.conds, Columns: []string{ColSeq, c.col}},
+		st, err := s.Scan(context.Background(), ScanRequest{Start: start, End: end, StreamMatch: match, Conds: c.conds, Columns: []string{ColSeq, c.col}},
 			func(b *BlockRows, i int) bool {
 				if c.accept(b.Value(c.col, i)) {
 					got = append(got, rowKey(b.Stream, b.Times[i], b.Seq(i)))

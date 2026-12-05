@@ -42,7 +42,7 @@ type LogRecord struct {
 	// seq 是这条记录在一次进程启动内的序号，每条都有，递增。
 	Seq uint64 `protobuf:"varint,7,opt,name=seq,proto3" json:"seq,omitempty"`
 	// fields 是其余字段：最多 32 个，键最多 128 字节、值最多 1KB；键不能与内置列（_time、_stream、_seq、_msg、
-	// level、caller、event、boot、trace_id）同名。
+	// level、caller、event、boot、trace_id）或虚拟字段（component、host）同名。
 	Fields map[string]string `protobuf:"bytes,8,rep,name=fields,proto3" json:"fields,omitempty" protobuf_key:"bytes,1,opt,name=key,proto3" protobuf_val:"bytes,2,opt,name=value,proto3"`
 }
 
