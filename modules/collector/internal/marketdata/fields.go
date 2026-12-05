@@ -82,7 +82,7 @@ type FieldRequest struct {
 	// ProviderSymbol 是这个标的在 K 线行情源上的代码。
 	ProviderSymbol string
 	Frequency      string
-	// Fields 是本次要取的字段 ID（这个来源提供、且被写入目标选中的）。
+	// Fields 是本次要取的字段 ID（这个来源提供、且被写入目标选中的，或选中的派生字段要用的输入）。
 	Fields []string
 	// Start、End 是要写的 K 线覆盖的时间范围：[最早一根的开始, 最晚一根的收盘)。
 	Start time.Time
@@ -102,6 +102,15 @@ type FieldSource interface {
 	// FetchFields 返回 [Start, End) 内各根 K 线上各字段的值，键是 K 线的开始时刻。每个值都是这根 K 线收盘时已经能知道的最新值。
 	// 来源确实没有值的根、字段不出现在结果里（照常写行，这一列留空）；取数失败返回错误，不能返回部分结果。
 	FetchFields(ctx context.Context, req FieldRequest) (map[time.Time]map[string]FieldValue, error)
+}
+
+// FieldDeriver 是 FieldSource 的可选能力：来源的某些字段不单独取数，而是用这一根 K 线与本来源取到的其他字段算出
+// （例如 A 股换手率 = 成交量 ÷ 流通股本）。管线向来源取输入字段（没被选中的输入算完即丢、不写），取完 K 线后逐根算。
+type FieldDeriver interface {
+	// DerivedFrom 返回算出 field 要向本来源取的字段；field 不是派生字段时返回空。
+	DerivedFrom(field string) []string
+	// DeriveField 用这一根 K 线与这一根上取到的附加字段算出 field；算不出时返回 false，这一列留空。
+	DeriveField(field string, bar NormalizedKline, values map[string]FieldValue) (FieldValue, bool)
 }
 
 // FieldOffer 是目录里一个来源在某个（市场, 品种）下提供的一个附加字段。
