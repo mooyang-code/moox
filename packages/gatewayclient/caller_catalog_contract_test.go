@@ -64,6 +64,9 @@ func TestInternalGatewayCallersAreAllowedInCatalog(t *testing.T) {
 		// SCF 云函数调用器（非 gatewayclient.Invoker）
 		"modules/collector/internal/fetchplan/plan_cloud.go": true,
 		"modules/collector/internal/klinecheck/backfill.go":  true,
+		// 云函数以外部身份 scf-collector 调日志中心的 Ingest：外部身份不走这里的内部调用方核对，
+		// 由 servicecatalog 的 catalog_test.go（scf-collector 能调的方法表）核对。
+		"modules/collector/internal/serverless/market_data/runlog.go": true,
 	}
 
 	// logship 由全部常驻组件空白引入（scripts/check/check-logship.sh 检查），调用方随所在组件变化：

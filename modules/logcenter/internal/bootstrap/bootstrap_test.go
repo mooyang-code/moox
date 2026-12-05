@@ -89,7 +89,7 @@ func TestClassifySelfSubmit(t *testing.T) {
 // logsink 写出前去掉的内置列名与写入校验的一致：两边任何一边多一个，都会有整行被丢掉或字段被白白去掉。
 func TestReservedFieldKeysMatchIngest(t *testing.T) {
 	columns := []string{storage.ColTime, storage.ColStreamName, storage.ColSeq, storage.ColMsg, storage.ColLevel,
-		storage.ColCaller, storage.ColEvent, storage.ColBoot, storage.ColTraceID}
+		storage.ColCaller, storage.ColEvent, storage.ColBoot, storage.ColTraceID, "component", "host"}
 	require.ElementsMatch(t, columns, logsink.ReservedFieldKeys)
 	for _, key := range logsink.ReservedFieldKeys {
 		require.True(t, ingest.ReservedKey(key), key)

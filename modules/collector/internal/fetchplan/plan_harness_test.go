@@ -326,24 +326,7 @@ func (testCredentials) Resolve(_ context.Context, account store.CloudAccount) (c
 	return cloud.Credential{AccountID: account.AccountID, SecretID: "fake-secret-id", SecretKey: "fake-secret-key"}, nil
 }
 
-// testCLS 补齐日志服务（CLS）的上报环境，值是固定的假值。
-type testCLS struct{}
-
-func (testCLS) Apply(_ context.Context, _ string, _ cloud.Credential, environment map[string]string) bool {
-	changed := false
-	for key, value := range map[string]string{
-		"MOOX_CLS_ENABLED": "true", "MOOX_CLS_ENDPOINT": "ap-guangzhou.cls.tencentcs.com", "MOOX_CLS_TOPIC_ID": "fake-topic",
-		"MOOX_CLS_TIMEOUT_MS": "3000", "MOOX_CLS_SECRET_ID": "fake-cls-secret-id", "MOOX_CLS_SECRET_KEY": "fake-cls-secret-key",
-	} {
-		if environment[key] != value {
-			environment[key] = value
-			changed = true
-		}
-	}
-	return changed
-}
-
-// newTestCloud 用临时库（登记云账号 acct）、假密钥、假 CLS 构造接在 scf 上的云端；clock 给操作记录打时间。
+// newTestCloud 用临时库（登记云账号 acct）、假密钥构造接在 scf 上的云端；clock 给操作记录打时间。
 func newTestCloud(t *testing.T, scf *cloudtest.SCF, clock func() time.Time) *testCloud {
 	t.Helper()
 	db, err := store.Open(&store.Options{Path: filepath.Join(t.TempDir(), "collector.db")})
@@ -352,7 +335,7 @@ func newTestCloud(t *testing.T, scf *cloudtest.SCF, clock func() time.Time) *tes
 	t.Cleanup(func() { _ = db.Close() })
 	require.NoError(t, db.CloudAccounts().Upsert(context.Background(), store.CloudAccount{AccountID: testAccount, Provider: "tencent", CredentialSecretID: "fake-secret", COSRegion: "ap-guangzhou", COSBucket: "fake-bucket"}))
 	client := cloudtest.NewScripted(scf)
-	functions := cloud.NewFunctionsWithClient(db, testCredentials{}, testCLS{}, func(cloud.Credential) cloud.SCFClient { return client })
+	functions := cloud.NewFunctionsWithClient(db, testCredentials{}, func(cloud.Credential) cloud.SCFClient { return client })
 	return &testCloud{TencentFunctions: functions, scf: scf, client: client, clock: clock, packages: []cloud.Package{testPackage("pkg")}}
 }
 

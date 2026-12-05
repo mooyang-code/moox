@@ -41,7 +41,7 @@ type KlinePipeline struct {
 	// SettleDelay 是结算延迟（路由文件的 settle_delay_ms）：实时批只写“收盘时刻 + 结算延迟”已经过去的 K 线。
 	SettleDelay time.Duration
 	Now         func() time.Time
-	// Reporter 非空时，把失败项明细与批次摘要上报 CLS；FunctionName 是上报用的函数名。
+	// Reporter 非空时，把失败项、批次摘要、慢项与提交记成运行记录（发往日志中心）；FunctionName 是记录里的函数名。
 	Reporter     ItemReporter
 	FunctionName string
 	// Fields 是这条管线的（市场, 品种）下提供附加字段的来源，与 K 线的来源分配无关；只在写入目标选了它们的字段时取数。
@@ -301,7 +301,7 @@ func (p *KlinePipeline) Execute(ctx context.Context, req Request) (*BatchComplet
 		}()
 	}
 	wg.Wait()
-	probeFields := probe.finish()
+	probed := probe.finish()
 	if deadline, ok := ctx.Deadline(); ok {
 		failed := 0
 		for _, result := range results {
@@ -309,8 +309,8 @@ func (p *KlinePipeline) Execute(ctx context.Context, req Request) (*BatchComplet
 				failed++
 			}
 		}
-		log.WarnContextf(ctx, "market_fetch_pipeline_fetched frequency=%s items=%d failed=%d fetch_ms=%d window_left_ms=%d", req.Frequency, len(req.Items), failed, time.Since(started).Milliseconds(), time.Until(deadline).Milliseconds())
-		p.reportBatch(req, len(req.Items), failed, time.Since(started), time.Until(deadline), batchTimingFields(timings, started, time.Now(), closeAt), probeFields, runtimeFields(req, started))
+		log.InfoContextf(ctx, "market_fetch_pipeline_fetched frequency=%s items=%d failed=%d fetch_ms=%d window_left_ms=%d", req.Frequency, len(req.Items), failed, time.Since(started).Milliseconds(), time.Until(deadline).Milliseconds())
+		p.reportBatch(req, len(req.Items), failed, time.Since(started), time.Until(deadline), batchTimingFields(timings, started, time.Now(), closeAt), runtimeFields(req, started, probed))
 		p.reportSlowItems(req, timings, closeAt)
 	}
 	sort.Slice(rows, func(i, j int) bool {

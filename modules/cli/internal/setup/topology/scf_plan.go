@@ -87,7 +87,7 @@ var scfPlanNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 // SCFCloudAccount 返回 SCF 使用的云账号。
 func (c *Config) SCFCloudAccount() SCFCloudAccountConfig { return c.SCFPlan.CloudAccount }
 
-// SCFEnabled 表示是否启用 SCF 采集：云账号登记与日志服务开通共用。
+// SCFEnabled 表示是否启用 SCF 采集：云账号登记用它。
 func (c *Config) SCFEnabled() bool { return c.SCFPlan.Enabled }
 
 // Normalize 去掉首尾空白、小写化地域与空间，并补上缺省的代码包名、命名空间、内存与每函数标的数。

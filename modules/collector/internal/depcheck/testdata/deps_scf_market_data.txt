@@ -23,7 +23,7 @@ github.com/mooyang-code/moox/modules/collector/internal/storageio
 github.com/mooyang-code/moox/packages/seriesset
 github.com/mooyang-code/moox/modules/collector/internal/marketstorage
 github.com/mooyang-code/moox/modules/collector/internal/model
-github.com/mooyang-code/moox/packages/clsreporter
+github.com/mooyang-code/moox/packages/logship/logshippb
 github.com/mooyang-code/moox/packages/tencentenv
 github.com/mooyang-code/moox/modules/collector/internal/marketfetch
 github.com/mooyang-code/moox/modules/collector/internal/sources/crypto
@@ -62,5 +62,7 @@ github.com/mooyang-code/moox/modules/collector/internal/sources/catalog
 github.com/mooyang-code/moox/modules/collector/internal/tagattr
 github.com/mooyang-code/moox/modules/collector/internal/subjectsync
 github.com/mooyang-code/moox/modules/collector/internal/marketwiring
+github.com/mooyang-code/moox/packages/buildinfo
+github.com/mooyang-code/moox/packages/report/logsink
 github.com/mooyang-code/moox/modules/collector/internal/serverless/market_data
 github.com/mooyang-code/moox/modules/collector/cmd/scf/market_data

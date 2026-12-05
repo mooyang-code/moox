@@ -1,12 +1,10 @@
-// Package query 是日志中心的查询（设计 6.4）：结构化条件编译成过滤树，按时间范围扫描存储，
-// 按（时间、流、启动号、序号）排序与游标翻页，以及按时间分桶的级别计数（Hits）。
-//
-// 内部查询是“过滤树 + 管道列表”：第一期的管道只有 limit 与排序方向，第二期的 LogsQL 编译成同样的结构。
+// Package query 是日志中心的查询（设计 6.4、6.5）：结构化条件或 LogsQL 编译成“过滤树 + 管道列表”，按时间范围扫描存储；
+// 纯过滤的查询按（时间、流、启动号、序号）排序与游标翻页，带管道的查询一次返回（见 pipeline.go）；
+// 另有按时间分桶的级别计数（Hits）与各字段的常见取值（Facets）。
 package query
 
 import (
 	"cmp"
-	"container/heap"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -16,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/logcenter/internal/query/logsql"
 	"github.com/mooyang-code/moox/modules/logcenter/internal/storage"
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -46,7 +45,7 @@ var (
 var (
 	durationSeconds = prometheus.NewHistogramVec(prometheus.HistogramOpts{
 		Name:    "moox_logcenter_query_duration_seconds",
-		Help:    "Query and Hits execution time, including the wait for a query slot.",
+		Help:    "Query, Hits and Facets execution time, including the wait for a query slot.",
 		Buckets: []float64{0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30},
 	}, []string{"method"})
 	failuresTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -87,12 +86,13 @@ func New(store *storage.Storage, opts Options) *Engine {
 	return &Engine{store: store, opts: opts, slots: make(chan struct{}, opts.MaxConcurrent)}
 }
 
-// Request 是一次 Query。
+// Request 是一次 Query。Filter 与 LogsQL 二选一，都没有就查全部。
 type Request struct {
 	Start, End int64 // [Start, End)，Unix 毫秒
 	Filter     Filter
-	Limit      int    // 0 取默认 100，最多 1000
-	Cursor     string // 从这个游标之后接着取
+	LogsQL     string
+	Limit      int    // 0 取默认 100，最多 1000；带管道的查询不用
+	Cursor     string // 从这个游标之后接着取；带管道的查询不翻页，不能带
 	Asc        bool   // 正序；默认倒序（新的在前）
 }
 
@@ -113,11 +113,13 @@ type Row struct {
 	stream    string
 }
 
-// Page 是一页结果。
+// Page 是一页结果。带管道的查询一次返回：行结果在 Rows（不带游标），统计结果在 Columns 与 Table（值都是文本）。
 type Page struct {
 	Rows    []Row
 	Next    string // 最后一行的游标；没有行时是请求的游标
 	HasMore bool
+	Columns []string
+	Table   [][]string
 	LogsQL  string
 	Stats   storage.ScanStats // 各次扫描的合计（测试与排查用）
 }
@@ -166,19 +168,27 @@ func decodeCursor(s string) (key, error) {
 	return key{time: t, seq: seq, stream: parts[2], boot: parts[3]}, nil
 }
 
+// condition 是一次查询的条件：结构化条件或 LogsQL 文本（二选一）。
+type condition struct {
+	filter Filter
+	logsql string
+	// pipes 为假时只用 LogsQL 的过滤部分（Hits、Facets）。
+	pipes bool
+}
+
 // prepare 校验时间范围、编译条件，取一个执行名额并设好时限。返回的 finish 要在结束时调用。
 // 时间范围先截到存储里可能有数据的范围：保留期起点（与每小时检查删分区的口径一致）到“现在 + 1 天”，
 // 误传的范围（微秒时间戳、MaxInt64）不会按跨度分配桶或逐日空转。截完为空时 c.empty() 为真，不取名额，finish 为空。
-func (e *Engine) prepare(ctx context.Context, method string, start, end int64, f Filter) (compiled, context.Context, func(error) error, error) {
+func (e *Engine) prepare(ctx context.Context, method string, start, end int64, cond condition) (*compiled, context.Context, func(error) error, error) {
 	if start <= 0 || end <= 0 || start >= end {
-		return compiled{}, nil, nil, fmt.Errorf("%w：时间范围必填，且开始早于结束", ErrInvalid)
+		return nil, nil, nil, fmt.Errorf("%w：时间范围必填，且开始早于结束", ErrInvalid)
 	}
 	now := e.store.Now()
 	lo, hi := e.store.RetainedFrom(now), now.UnixMilli()+FutureHorizon.Milliseconds()
 	start, end = min(max(start, lo), hi), min(max(end, lo), hi)
-	c, err := compile(start, end, f)
+	c, err := compile(start, end, now.UnixMilli(), cond)
 	if err != nil {
-		return compiled{}, nil, nil, fmt.Errorf("%w：%v", ErrInvalid, err)
+		return nil, nil, nil, fmt.Errorf("%w：%v", ErrInvalid, err)
 	}
 	if c.empty() {
 		return c, ctx, nil, nil
@@ -190,7 +200,7 @@ func (e *Engine) prepare(ctx context.Context, method string, start, end int64, f
 	case <-ctx.Done():
 		cancel()
 		failuresTotal.WithLabelValues(method, "timeout").Inc()
-		return compiled{}, nil, nil, e.timeoutError()
+		return nil, nil, nil, e.timeoutError()
 	}
 	finish := func(err error) error {
 		<-e.slots
@@ -216,11 +226,7 @@ func (e *Engine) timeoutError() error {
 
 // scanRequest 是一天之内的扫描：时间范围、流过滤、按块跳过的条件。
 func (c *compiled) scanRequest(start, end int64) storage.ScanRequest {
-	req := storage.ScanRequest{Start: start, End: end, Conds: c.conds}
-	if c.streams != nil {
-		req.StreamMatch = c.streams.accept
-	}
-	return req
+	return storage.ScanRequest{Start: start, End: end, Conds: c.conds, StreamMatch: c.streamMatch()}
 }
 
 // days 把 [start, end) 按 UTC 日切开，asc 为假时从新到旧。
@@ -287,10 +293,14 @@ func better(k, o key, asc bool) bool {
 	return c > 0
 }
 
-// Query 按条件取一页（设计 6.4）：按方向排序，从游标之后取最多 limit 行且编码后不超过 3MB。
+// Query 按条件查询（设计 6.4）。纯过滤（可以带 fields）的查询按方向排序，从游标之后取最多 limit 行且编码后不超过 3MB：
 // 按 UTC 日从近到远（倒序）或从远到近（正序）扫描，攒够一页（多取一行判断后面还有没有）就不再看更远的日子。
-// 时间范围截到保留期起点与“现在 + 1 天”之间，截完为空时返回空页（没有行，游标原样带回），LogsQL 文本用截后的范围。
+// 带其他管道的查询不翻页，整个结果一次返回（见 runPipes）。
+// 时间范围截到保留期起点与“现在 + 1 天”之间，截完为空时没有行（游标原样带回）。
 func (e *Engine) Query(ctx context.Context, req Request) (Page, error) {
+	if req.LogsQL != "" && !isZeroFilter(req.Filter) {
+		return Page{}, fmt.Errorf("%w：结构化条件与 LogsQL 只能二选一", ErrInvalid)
+	}
 	limit := req.Limit
 	if limit <= 0 {
 		limit = DefaultLimit
@@ -304,94 +314,56 @@ func (e *Engine) Query(ctx context.Context, req Request) (Page, error) {
 		}
 		after = &k
 	}
-	c, ctx, finish, err := e.prepare(ctx, "query", req.Start, req.End, req.Filter)
+	c, ctx, finish, err := e.prepare(ctx, "query", req.Start, req.End, condition{filter: req.Filter, logsql: req.LogsQL, pipes: true})
 	if err != nil {
 		return Page{}, err
 	}
-	if c.empty() {
-		return Page{LogsQL: c.tree.logsql(), Next: req.Cursor}, nil
+	paging := c.paging
+	if !paging && req.Cursor != "" {
+		if finish != nil {
+			finish(nil)
+		}
+		return Page{}, fmt.Errorf("%w：带管道的查询不翻页，不能带游标", ErrInvalid)
 	}
-	page, err := e.query(ctx, &c, req, limit, after)
-	return page, finish(err)
+	page := Page{LogsQL: c.text, Next: req.Cursor}
+	if !paging {
+		page.Next = ""
+		err = e.runPipes(ctx, c, req.Asc, &page)
+	} else if !c.empty() {
+		err = e.query(ctx, c, req.Asc, limit, after, &page)
+	}
+	if finish != nil {
+		err = finish(err)
+	}
+	if err != nil {
+		return Page{}, err
+	}
+	return page, nil
 }
 
-func (e *Engine) query(ctx context.Context, c *compiled, req Request, limit int, after *key) (Page, error) {
-	page := Page{LogsQL: c.tree.logsql(), Next: req.Cursor}
-	start, end := c.start, c.end
-	if after != nil {
-		// 游标所在的那一毫秒还要看：同一毫秒里排在游标之后的行
-		if req.Asc {
-			start = max(start, after.time)
-		} else {
-			end = min(end, after.time+1)
-		}
+// query 取纯过滤查询的一页；有 fields 管道时只读投影里的列，结果行只留投影里的内容（行标识照旧）。
+func (e *Engine) query(ctx context.Context, c *compiled, asc bool, limit int, after *key, page *Page) error {
+	var proj projection
+	for _, p := range c.pipes {
+		proj = proj.narrow(p.(*logsql.FieldsPipe).Fields)
 	}
-	h := &resultHeap{asc: req.Asc}
-	var memory int64
-	var failure error
-	for _, span := range days(start, end, req.Asc) {
-		if span[0] >= span[1] {
-			continue
-		}
-		scan := c.scanRequest(span[0], span[1])
-		scan.AllColumns = true
-		st, err := e.store.Scan(ctx, scan, func(b *storage.BlockRows, i int) bool {
-			if !c.tree.match(b, i) {
-				return true
-			}
-			k := key{time: b.Times[i], stream: b.Stream, boot: b.Value(storage.ColBoot, i), seq: b.Seq(i)}
-			if after != nil && !better(*after, k, req.Asc) { // 只要排在游标之后的
-				return true
-			}
-			if h.Len() == limit+1 {
-				if !better(k, h.keys[0], req.Asc) {
-					return true
-				}
-				memory -= rowMemory(&h.rows[0])
-				heap.Pop(h)
-			}
-			// 进堆的键也要复制启动号：块解码出的字符串共用整列的内存。
-			k.boot = strings.Clone(k.boot)
-			row := materialize(b, i, k)
-			memory += rowMemory(&row)
-			if memory > e.opts.MemoryBytes {
-				failure = ErrTooLarge
-				return false
-			}
-			heap.Push(h, heapItem{row, k})
-			return true
-		})
-		addStats(&page.Stats, st)
-		if err == nil {
-			err = failure
-		}
-		if err == nil {
-			err = ctx.Err()
-		}
-		if err != nil {
-			return Page{}, err
-		}
-		if h.Len() == limit+1 {
-			break // 更远的日子里的行都排在这些行之后
-		}
+	rs := &rowScan{all: proj == nil}
+	if proj != nil {
+		rs.columns = projectionColumns(proj, c.columns(nil))
 	}
-	order := make([]int, h.Len())
-	for i := range order {
-		order[i] = i
+	h, err := e.collect(ctx, c, rs, asc, after, limit+1, page)
+	if err != nil {
+		return err
 	}
-	slices.SortFunc(order, func(a, b int) int {
-		if better(h.keys[a], h.keys[b], req.Asc) {
-			return -1
-		}
-		return 1
-	})
-	if len(order) > limit {
-		order, page.HasMore = order[:limit], true
+	rows, keys := h.ordered()
+	if len(rows) > limit {
+		rows, page.HasMore = rows[:limit], true
 	}
 	size := 0
-	for n, idx := range order {
-		row := h.rows[idx]
-		row.Cursor = encodeCursor(h.keys[idx])
+	for n := range rows {
+		row := rows[n]
+		projectRow(&row, proj)
+		row.Cursor = encodeCursor(keys[n])
 		size += rowWireSize(&row)
 		if n > 0 && size > MaxPageBytes {
 			page.HasMore = true
@@ -402,7 +374,7 @@ func (e *Engine) query(ctx context.Context, c *compiled, req Request, limit int,
 	if len(page.Rows) > 0 {
 		page.Next = page.Rows[len(page.Rows)-1].Cursor
 	}
-	return page, nil
+	return nil
 }
 
 // materialize 把块里第 i 行转成结果行，字符串都复制一份：块解码出的字符串共用整列的内存，留着会把整块留在内存里。
@@ -502,33 +474,38 @@ func bucketLayout(start, end int64) (step, first int64, n int) {
 	return step, first, n
 }
 
-// Hits 按同一组条件统计 [start, end) 里各时间桶、各级别的条数（设计 6.6）。各桶之和等于同条件 Query 翻完的总行数。
+// Hits 按同一组条件统计 [start, end) 里各时间桶、各级别的条数（设计 6.6）。f 与 logsqlText 二选一，LogsQL 只用过滤部分。
+// 各桶之和等于同条件、不带管道的 Query 翻完的总行数。
 // 范围同 Query 截到保留期起点与“现在 + 1 天”之间，截完为空时返回空结果（没有桶）。
-func (e *Engine) Hits(ctx context.Context, start, end int64, f Filter) (Hits, error) {
-	c, ctx, finish, err := e.prepare(ctx, "hits", start, end, f)
+func (e *Engine) Hits(ctx context.Context, start, end int64, f Filter, logsqlText string) (Hits, error) {
+	if logsqlText != "" && !isZeroFilter(f) {
+		return Hits{}, fmt.Errorf("%w：结构化条件与 LogsQL 只能二选一", ErrInvalid)
+	}
+	c, ctx, finish, err := e.prepare(ctx, "hits", start, end, condition{filter: f, logsql: logsqlText})
 	if err != nil {
 		return Hits{}, err
 	}
 	if c.empty() {
-		return Hits{LogsQL: c.tree.logsql()}, nil
+		return Hits{LogsQL: c.text}, nil
 	}
-	hits, err := e.hits(ctx, &c)
+	hits, err := e.hits(ctx, c)
 	return hits, finish(err)
 }
 
 func (e *Engine) hits(ctx context.Context, c *compiled) (Hits, error) {
 	start, end := c.start, c.end
 	step, first, n := bucketLayout(start, end)
-	out := Hits{Step: step, Buckets: make([]Bucket, n), LogsQL: c.tree.logsql()}
+	out := Hits{Step: step, Buckets: make([]Bucket, n), LogsQL: c.text}
 	for i := range out.Buckets {
 		out.Buckets[i].Start = first + int64(i)*step
 	}
-	columns := c.tree.columns([]string{storage.ColLevel})
+	columns := c.columns([]string{storage.ColLevel})
+	var r blockRow
 	for _, span := range days(start, end, true) {
 		scan := c.scanRequest(span[0], span[1])
 		scan.Columns = columns
 		st, err := e.store.Scan(ctx, scan, func(b *storage.BlockRows, i int) bool {
-			if !c.tree.match(b, i) {
+			if r.set(b, i); !c.tree.Match(&r) {
 				return true
 			}
 			bucket := &out.Buckets[(b.Times[i]-first)/step]

@@ -26,14 +26,20 @@ export interface LogFilter {
   fields?: Record<string, string>;
 }
 
-export interface LogQueryReq {
+/** 一次查询的条件：结构化条件 filter 与 LogsQL 文本 logsql 二选一，两个都给会被拒，都不给查全部。 */
+export interface LogCondition {
+  filter?: LogFilter;
+  /** LogsQL（日志中心设计 6.5）；_time 只能在请求的时间范围里再收窄。 */
+  logsql?: string;
+}
+
+export interface LogQueryReq extends LogCondition {
   /** 时间范围 [start_at, end_at)，Unix 毫秒的数字字符串，必填。 */
   start_at: string;
   end_at: string;
-  filter?: LogFilter;
-  /** 每页最多的行数：默认 100，最多 1000。 */
+  /** 每页最多的行数：默认 100，最多 1000；带管道的查询不用。 */
   limit?: number;
-  /** 上一页的 next_cursor 或某一行的 cursor：从它之后接着取。 */
+  /** 上一页的 next_cursor 或某一行的 cursor：从它之后接着取；带管道的查询不能带。 */
   cursor?: string;
   order?: LogOrder;
 }
@@ -55,24 +61,35 @@ export interface LogRow {
   message?: string;
   /** 其余字段。 */
   fields?: Record<string, string>;
-  /** 指向这一行，唯一确定一行；作为请求的 cursor 时从它之后接着取。 */
+  /** 指向这一行，唯一确定一行；作为请求的 cursor 时从它之后接着取。带管道的查询结果没有。 */
   cursor?: string;
 }
 
-export interface LogQueryRsp {
-  rows?: LogRow[];
-  /** 本页最后一行的游标；本页没有行时原样返回请求的 cursor。 */
-  next_cursor?: string;
-  /** 同一方向上还有更多的行。 */
-  has_more?: boolean;
-  /** 条件对应的规范化 LogsQL 文本。 */
-  logsql?: string;
+/** 统计结果表的一行：值都是文本，与 columns 一一对应。 */
+export interface LogTableRow {
+  values?: string[];
 }
 
-export interface LogHitsReq {
+/**
+ * 纯过滤（可以带 fields 管道）的查询是一页结果，按游标翻页；带其他管道的查询一次返回全部结果：
+ * 行结果在 rows（不带游标），统计结果（stats、top、uniq）在 columns 与 table。
+ */
+export interface LogQueryRsp {
+  rows?: LogRow[];
+  /** 本页最后一行的游标；本页没有行时原样返回请求的 cursor；带管道的查询为空。 */
+  next_cursor?: string;
+  /** 同一方向上还有更多的行；带管道的查询总为假。 */
+  has_more?: boolean;
+  /** 条件对应的规范化 LogsQL 文本：结构化条件编译出的文本以时间范围 _time:[…) 开头，LogsQL 输入不加时间范围。 */
+  logsql?: string;
+  /** 统计结果表的列名。 */
+  columns?: string[];
+  table?: LogTableRow[];
+}
+
+export interface LogHitsReq extends LogCondition {
   start_at: string;
   end_at: string;
-  filter?: LogFilter;
 }
 
 /** [start_at, start_at + step) 里各级别的条数。 */
@@ -92,5 +109,29 @@ export interface LogHitsRsp {
   step?: string;
   buckets?: LogHitBucket[];
   total?: number;
+  logsql?: string;
+}
+
+/** 条件与时间范围同 Hits（LogsQL 只用过滤部分）。 */
+export interface LogFacetsReq extends LogCondition {
+  start_at: string;
+  end_at: string;
+}
+
+export interface LogFacetValue {
+  value?: string;
+  /** 条数（uint64，数字字符串）。 */
+  hits?: string;
+}
+
+/** 一个字段出现最多的取值（最多 10 个）：条数多的在前，空值不算。 */
+export interface LogFacet {
+  /** component、host、level、caller、event。 */
+  field?: string;
+  values?: LogFacetValue[];
+}
+
+export interface LogFacetsRsp {
+  facets?: LogFacet[];
   logsql?: string;
 }

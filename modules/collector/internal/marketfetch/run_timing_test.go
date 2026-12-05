@@ -34,16 +34,10 @@ func TestBatchTimingFieldsSummarizeStagesAndRetries(t *testing.T) {
 	require.Equal(t, "4000", fields["item_max_ms"])
 	require.Equal(t, "300", fields["item_p50_ms"])
 	require.Equal(t, "50", fields["queue_max_ms"])
-	require.Equal(t, "3", fields["attempts_total"])
-	require.Equal(t, "1", fields["retried"])
-	require.Equal(t, "3", fields["http_requests"])
-	require.Equal(t, "2", fields["conn_new"])
-	require.Equal(t, "1", fields["conn_reused"])
-	require.Equal(t, "5", fields["dns_max_ms"])
-	require.Equal(t, "400", fields["connect_max_ms"])
-	require.Equal(t, "700", fields["tls_max_ms"])
-	require.Equal(t, "2500", fields["ttfb_max_ms"])
-	require.NotContains(t, fields, "fail_total", "没有失败尝试时不上报失败计数")
+	require.Equal(t, "requests=3,attempts=3,retried=1,conn_new=2,conn_reused=1", fields["http"])
+	require.Equal(t, "dns=5,connect=400,tls=700,ttfb=2500", fields["phase_max"])
+	require.Equal(t, "0", fields["fail_total"])
+	require.NotContains(t, fields, "fail", "没有失败尝试时不带失败分类")
 
 	// 失败尝试按原因、阶段与是否复用连接计数。
 	items[1].HTTP.Attempts = []httpclient.TraceAttempt{
@@ -53,12 +47,7 @@ func TestBatchTimingFieldsSummarizeStagesAndRetries(t *testing.T) {
 	}
 	fields = batchTimingFields(items, closeAt, closeAt, closeAt)
 	require.Equal(t, "2", fields["fail_total"])
-	require.Equal(t, "1", fields["fail_timeout"])
-	require.Equal(t, "1", fields["fail_dial"])
-	require.Equal(t, "1", fields["fail_in_wait_response"])
-	require.Equal(t, "1", fields["fail_in_connect_phase"])
-	require.Equal(t, "1", fields["fail_on_reused_conn"])
-	require.Equal(t, "1200", fields["fail_ms_max"])
+	require.Equal(t, "timeout=1,dial=1,in_connect=1,in_wait_response=1,on_reused=1,p50_ms=800,max_ms=1200", fields["fail"])
 }
 
 func TestReportSlowItemsPicksSlowestAndRetriedWithinTheCap(t *testing.T) {
@@ -149,8 +138,7 @@ func TestKlinePipelineReportsStageTimingsAndCommit(t *testing.T) {
 	batch := byType["market_fetch_batch"]
 	require.NotNil(t, batch)
 	require.Contains(t, batch, "item_p50_ms")
-	require.Equal(t, "1", batch["attempts_total"])
-	require.Equal(t, "0", batch["retried"])
+	require.Contains(t, batch["http"], "attempts=1,retried=0")
 	commit := byType["market_fetch_commit"]
 	require.NotNil(t, commit)
 	require.Equal(t, "1", commit["rows"])
@@ -176,23 +164,18 @@ func TestReportSlowItemsCarriesAttemptTrace(t *testing.T) {
 func TestSchedProbeAndRuntimeFields(t *testing.T) {
 	probe := startSchedProbe()
 	time.Sleep(60 * time.Millisecond)
-	fields := probe.finish()
-	lag, err := strconv.Atoi(fields["sched_lag_max_ms"])
-	require.NoError(t, err)
-	require.GreaterOrEqual(t, lag, 0)
-	goroutines, err := strconv.Atoi(fields["goroutines_max"])
-	require.NoError(t, err)
-	require.Positive(t, goroutines)
+	probed := probe.finish()
+	require.GreaterOrEqual(t, probed.maxLag, time.Duration(0))
+	require.Positive(t, probed.goroutines)
 
 	entry := time.Now()
 	started := entry.Add(2400 * time.Millisecond)
-	runtime := runtimeFields(Request{TimerLateMS: 900, EntryAt: entry}, started)
+	runtime := runtimeFields(Request{TimerLateMS: 900, EntryAt: entry}, started, probeResult{maxLag: 7 * time.Millisecond, goroutines: 9})
 	require.Equal(t, "900", runtime["timer_late_ms"])
 	require.Equal(t, "2400", runtime["entry_to_start_ms"])
-	require.Contains(t, runtime, "proc_age_ms")
-	require.Contains(t, runtime, "invocation_seq")
-	require.Contains(t, runtime, "num_cpu")
+	require.Equal(t, "7", runtime["sched_lag_max_ms"])
+	require.Regexp(t, `^proc_age_ms=-?\d+,invocation_seq=\d+,goroutines_max=9$`, runtime["runtime"])
 	// 非定时触发的请求没有这几项。
-	require.NotContains(t, runtimeFields(Request{}, started), "timer_late_ms")
-	require.NotContains(t, runtimeFields(Request{}, started), "entry_to_start_ms")
+	require.NotContains(t, runtimeFields(Request{}, started, probed), "timer_late_ms")
+	require.NotContains(t, runtimeFields(Request{}, started, probed), "entry_to_start_ms")
 }

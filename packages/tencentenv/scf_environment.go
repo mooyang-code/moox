@@ -1,3 +1,5 @@
+// Package tencentenv 提供纯标准库的腾讯云 SCF 环境变量校验与地域清单，
+// 供 Collector 与命令行工具共用，不引入任何云 SDK 依赖。
 package tencentenv
 
 import (
@@ -89,7 +91,7 @@ func ValidateSCFEnvironment(values map[string]string) error {
 }
 
 // ValidateCollectorMarketFetchEnvironment 校验采集函数的完整环境，定时采集函数（带采集计划）与补采函数用同一份规则，
-// 建函数与改环境（以云上环境为底合并后）都走它。函数经外部入口访问 Storage，诊断写 CLS，不连接 EventBus，
+// 建函数与改环境（以云上环境为底合并后）都走它。函数经外部入口访问 Storage、上报日志中心，不连接 EventBus，
 // 所以环境里不得出现任何 EventBus 变量。
 func ValidateCollectorMarketFetchEnvironment(values map[string]string) error {
 	for key := range values {
@@ -100,22 +102,13 @@ func ValidateCollectorMarketFetchEnvironment(values map[string]string) error {
 	if err := ValidateSCFEnvironment(values); err != nil {
 		return err
 	}
-	for _, key := range []string{
-		"MOOX_SPACE_ID", "MOOX_CODE_PACKAGE_ID",
-		"MOOX_CLS_ENABLED", "MOOX_CLS_ENDPOINT", "MOOX_CLS_TOPIC_ID", "MOOX_CLS_TIMEOUT_MS", "MOOX_CLS_SECRET_ID", "MOOX_CLS_SECRET_KEY",
-	} {
+	for _, key := range []string{"MOOX_SPACE_ID", "MOOX_CODE_PACKAGE_ID"} {
 		if strings.TrimSpace(values[key]) == "" {
 			return fmt.Errorf("collector market-fetch environment requires %s", key)
 		}
 	}
 	if err := ValidateCollectorEntryEnvironment(values); err != nil {
 		return err
-	}
-	if enabled, err := strconv.ParseBool(values["MOOX_CLS_ENABLED"]); err != nil || !enabled {
-		return fmt.Errorf("collector market-fetch environment requires MOOX_CLS_ENABLED=true")
-	}
-	if timeout, err := strconv.Atoi(values["MOOX_CLS_TIMEOUT_MS"]); err != nil || timeout <= 0 {
-		return fmt.Errorf("collector market-fetch environment has invalid MOOX_CLS_TIMEOUT_MS")
 	}
 	if len(values[collectorPlanEnvironmentKey]) > 64<<10 {
 		return fmt.Errorf("collector market-fetch environment value exceeds 64 KiB")

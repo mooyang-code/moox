@@ -1,5 +1,5 @@
 import { call } from "@/api/http";
-import type { LogHitsReq, LogHitsRsp, LogQueryReq, LogQueryRsp } from "./types";
+import type { LogFacetsReq, LogFacetsRsp, LogHitsReq, LogHitsRsp, LogQueryReq, LogQueryRsp } from "./types";
 
 const SERVICE = "logcenter";
 
@@ -7,13 +7,17 @@ const SERVICE = "logcenter";
 const TIMEOUT_MS = 40_000;
 
 export const logCenterApi = {
-  /** 按条件取一页日志，按（时间、流、启动号、序号）排序。 */
+  /** 按条件取日志：纯过滤的查询按（时间、流、启动号、序号）排序、按游标翻页；带管道的 LogsQL 一次返回行结果或统计结果表。 */
   query(req: LogQueryReq) {
     return call<LogQueryReq, LogQueryRsp>(SERVICE, "Query", req, { timeout: TIMEOUT_MS });
   },
-  /** 同一组条件按时间自动分桶（约 60 个），每桶按级别计数。 */
+  /** 同一组条件按时间自动分桶（约 60 个），每桶按级别计数；LogsQL 只用过滤部分。 */
   hits(req: LogHitsReq) {
     return call<LogHitsReq, LogHitsRsp>(SERVICE, "Hits", req, { timeout: TIMEOUT_MS });
+  },
+  /** 同一组条件下组件、主机、级别、调用位置、事件名各自最常见的 10 个取值与条数；LogsQL 只用过滤部分。 */
+  facets(req: LogFacetsReq) {
+    return call<LogFacetsReq, LogFacetsRsp>(SERVICE, "Facets", req, { timeout: TIMEOUT_MS });
   }
 };
 

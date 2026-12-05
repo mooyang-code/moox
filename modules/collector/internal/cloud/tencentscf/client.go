@@ -126,10 +126,9 @@ type UpdateFunctionConfigurationRequest struct {
 	// the function's VPC binding. Omitting VpcConfig otherwise keeps
 	// the current SCF network unchanged for ordinary environment updates.
 	ClearVPC bool
-	// ClearNativeCLS explicitly sends empty CLS ids during an update, removing
-	// any historical SCF-native log destination. MooX uses the shared tRPC CLS
-	// writer instead.
-	ClearNativeCLS bool
+	// DisableNativeLogs 关掉腾讯云自带的函数日志投递：把投递目标的日志集、主题置空并设 IgnoreSysLog。
+	// 函数日志经入口网关报日志中心，不需要云上的投递（它会自动建日志集与主题并计费）。
+	DisableNativeLogs bool
 }
 
 type UpdateFunctionConfigurationResponse struct {
@@ -499,12 +498,10 @@ func (c *Client) UpdateFunctionConfiguration(ctx context.Context, req UpdateFunc
 	} else if strings.TrimSpace(req.VpcID) != "" || strings.TrimSpace(req.SubnetID) != "" {
 		request.VpcConfig = &scf.VpcConfig{VpcId: common.StringPtr(strings.TrimSpace(req.VpcID)), SubnetId: common.StringPtr(strings.TrimSpace(req.SubnetID))}
 	}
-	if req.ClearNativeCLS {
+	if req.DisableNativeLogs {
+		// 只把两个 ID 置空会落到默认投递（自动建 SCF_logset/SCF_logtopic），IgnoreSysLog 才真正关掉它。
 		request.ClsLogsetId = common.StringPtr("")
 		request.ClsTopicId = common.StringPtr("")
-		// Leaving both CLS IDs unset selects SCF's default delivery, which
-		// auto-creates SCF_logset/SCF_logtopic resources. IgnoreSysLog is the
-		// provider switch that actually disables that native path.
 		request.IgnoreSysLog = common.BoolPtr(true)
 	}
 	var response *scf.UpdateFunctionConfigurationResponse
@@ -605,8 +602,7 @@ func buildCreateFunctionRequest(req CreateFunctionRequest) *scf.CreateFunctionRe
 	if len(req.Environment) > 0 {
 		request.Environment = &scf.Environment{Variables: environmentVariables(req.Environment)}
 	}
-	// Disable SCF's creation-time default delivery. The application writer is
-	// explicitly configured in trpc_go.yaml instead.
+	// 建函数时不开腾讯云自带的日志投递（函数日志经入口网关报日志中心）。
 	request.AutoCreateClsTopic = common.StringPtr("FALSE")
 	request.AutoDeployClsTopicIndex = common.StringPtr("FALSE")
 	if req.Type != "" {

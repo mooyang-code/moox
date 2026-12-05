@@ -257,7 +257,7 @@ func TestRenderWritesIdentityAndRuntimeEnvironment(t *testing.T) {
 	require.Contains(t, collector, `MOOX_INSTANCE_ID="collector@control"`)
 	require.Contains(t, collector, `MOOX_NODE_ID="control"`)
 	require.Contains(t, collector, `MOOX_EVENTBUS_URL="tls://203.0.113.11:4222"`, "EventBus 不在控制机上，连它所在主机的对外地址")
-	require.Contains(t, collector, `MOOX_CLS_RETENTION_DAYS="2"`, "云函数采集日志主题的保留天数来自 [logging] retention_days")
+	require.NotContains(t, collector, "MOOX_CLS_", "云函数日志改报日志中心，不再下发腾讯云日志服务的参数")
 	require.NotContains(t, collector, "MOOX_BOOT_ID", "启动标识由进程自己生成")
 	require.NotContains(t, collector, "MOOX_BINARY_SHA256", "二进制摘要由进程启动时自己算")
 	// 环境文件与全部秘密文件都是 0600。

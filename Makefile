@@ -140,7 +140,7 @@ verify-ci-web: test-web check-format check-lint
 verify: verify-ci-core verify-ci-contracts verify-ci-storage test verify-ci-web
 
 verify-custom-setup:
-	go test -count=1 ./packages/tencentenv/... ./packages/tencentcls/... ./modules/cli/internal/tencentcloud/...
+	go test -count=1 ./packages/tencentenv/... ./modules/cli/internal/tencentcloud/...
 	(cd modules/admin && go test -count=1 ./internal/service/secret/... ./internal/bootstrap ./schema && go test -count=1 ./test -run Setup)
 	(cd modules/cli && go test -count=1 ./internal/setup/... ./internal/command && go test -count=1 ./test -run Setup)
 	bash skills/moox/scripts/test-private-network-contract.sh
@@ -161,7 +161,6 @@ test-skill-contracts:
 	bash skills/moox/scripts/test-factor-convert-contract.sh
 	bash skills/moox/scripts/test-strategy-check-contract.sh
 	bash skills/moox/scripts/test-monitor-db-check.sh
-	bash skills/moox/scripts/test-cls-query.sh
 
 test-script-e2e:
 	@set -e; for script in scripts/test/e2e/*.sh; do bash "$$script"; done

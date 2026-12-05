@@ -77,7 +77,7 @@ secret_key = "sk-example"
 	require.Equal(t, "sk-example", secretKey, "--reveal 才明文")
 }
 
-// 升级说明依赖这一点：旧版本加密的秘密文件里还有已删除的 CLS 写入段，严格解析拒绝它，
+// 升级说明依赖这一点：旧版本加密的秘密文件里还有已删除的 [logging] 段，严格解析拒绝它，
 // config get --reveal 不做严格校验，仍能取出管理员与腾讯云密钥，供用户照示例重写。
 func TestGetConfigRevealsSecretsFileWithRemovedSections(t *testing.T) {
 	dir := t.TempDir()
@@ -190,9 +190,9 @@ func TestSetConfigEditsOneLineAndKeepsEverythingElse(t *testing.T) {
 
 func TestSetConfigTypesAndRefusals(t *testing.T) {
 	configPath, secretsPath, keys := pairFixture(t)
-	_, err := SetConfig(configPath, "logging.retention_days", "3", false, keys, nil)
+	_, err := SetConfig(configPath, "collector_retention.max_rows_per_pass", "3", false, keys, nil)
 	require.NoError(t, err)
-	_, err = SetConfig(configPath, "logging.nope", "1", false, keys, nil)
+	_, err = SetConfig(configPath, "collector_retention.nope", "1", false, keys, nil)
 	require.ErrorContains(t, err, "只改已有的键")
 	_, err = SetConfig(configPath, "nope.x", "1", false, keys, nil)
 	require.ErrorContains(t, err, "只改已有的表")

@@ -39,7 +39,7 @@ mkdir -p "$(dirname "${OUT}")"
 STAGE="$(mktemp -d "${TMPDIR:-/tmp}/moox-skill-stage.XXXXXX")"
 mkdir -p "${STAGE}/moox"
 cp -R "${SKILL_DIR}/." "${STAGE}/moox/"
-# 隐藏文件与密钥类文件不进分发包：本地调试用的 .env（例如 references/cls-query.md 让用户保存的 CLS 云凭据）、.ssh、*.key/*.pem。
+# 隐藏文件与密钥类文件不进分发包：本地调试用的 .env、.ssh、*.key/*.pem。
 find "${STAGE}/moox" -mindepth 1 \( -name '.*' -o -name '*.env' -o -name '*.key' -o -name '*.pem' \) -prune -exec rm -rf {} +
 
 ARCHIVE_TMP="$(mktemp "${OUT}.tmp.XXXXXX")"

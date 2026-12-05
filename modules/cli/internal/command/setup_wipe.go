@@ -32,7 +32,7 @@ func newSetupWipeCommand(deps setupDeps) *cobra.Command {
 不带 --yes 只预览（包含将备份的密钥与告警渠道条数）；执行要带 --yes --expect <预览里的 digest>，范围变了会拒绝。
 本机已有“卸载后待导入”备份、控制机又没装好（没装完或已清空）时沿用这份备份，不重新导出；控制机仍是装好的状态时，这个标记按过期处理，照常重新导出并覆盖它。带 --no-backup 卸载时，本机已有的备份同样会打上待导入标记，下次重装自动导入。
 云函数默认不清理（--clean-functions 才清）；不在 moox.toml 里的主机也不清理。中途失败后再运行一次会接着清。
-预览的 left_behind 列出卸载不会动的东西（防火墙规则、日志服务、SSH 密钥、本机配置与备份文件等）。卸载后要重新安装用 setup install。`,
+预览的 left_behind 列出卸载不会动的东西（防火墙规则、SSH 密钥、本机配置与备份文件等）。卸载后要重新安装用 setup install。`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if yes && expect == "" {
@@ -121,7 +121,6 @@ func wipeLeftBehind(manifest *topology.Config, cleanFunctions bool) []string {
 	left := []string{
 		"各主机的部署根目录本身（" + manifest.Paths.DeployRoot + "，已清空）与部署用户的 linger 设置",
 		"setup firewall 在腾讯云加的端口放行规则（轻量应用服务器的防火墙、CVM 的安全组）",
-		"腾讯云日志服务（CLS）里 setup init 开通的日志集与日志主题",
 		"这台电脑的 MooX SSH 密钥（~/.ssh/moox_ed25519）和各主机 authorized_keys 里它的公钥",
 		"这台电脑上的 moox.toml、moox.secrets.toml、解密密钥与备份文件 moox.backup",
 		"系统钥匙串里已信任的管理台根证书（setup trust-browser 或手工信任的）",

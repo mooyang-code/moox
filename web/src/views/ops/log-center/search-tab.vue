@@ -22,7 +22,7 @@
             <a-option value="asc">旧的在前</a-option>
           </a-select>
         </div>
-        <label class="logs-switch">
+        <label v-if="mode === 'form'" class="logs-switch">
           <a-switch v-model="form.important" size="small" @change="search" />
           只看错误与关键事件
         </label>
@@ -34,7 +34,7 @@
         <a-button @click="reset">重置</a-button>
         <a-button type="primary" html-type="submit" :loading="loading">查询</a-button>
       </div>
-      <div class="logs-conditions">
+      <div v-if="mode === 'form'" class="logs-conditions">
         <a-select
           v-model="form.components"
           multiple
@@ -68,94 +68,141 @@
         <a-input v-model="form.traceId" aria-label="追踪号" placeholder="追踪号" allow-clear />
         <a-input v-model="form.fields" aria-label="字段等于" placeholder="字段等于：键=值，多个用空格分开" allow-clear />
       </div>
+      <!-- 回车查询，Shift+回车换行 -->
+      <div v-else class="logs-editor" @keydown.enter.exact.prevent="search">
+        <a-textarea
+          v-model="logsqlText"
+          aria-label="LogsQL"
+          :auto-size="{ minRows: 2, maxRows: 8 }"
+          placeholder="例如 level:error -component:=storage-view，或 * | stats by (component, level) count() as n | sort by (n desc) limit 20"
+        />
+        <p class="logs-note">
+          {{ editorNote }}
+        </p>
+      </div>
     </form>
 
-    <p v-if="logsql" class="logs-logsql">
-      <span class="muted">LogsQL</span>
-      <code>{{ logsql }}</code>
+    <p v-if="mode === 'form' && formLogsql" class="logs-logsql">
+      <span class="muted">等价 LogsQL</span>
+      <button type="button" class="logs-logsql__text" title="点一下切到 LogsQL 模式继续改" @click="switchToLogsql">
+        {{ formLogsql }}
+      </button>
     </p>
     <a-alert v-if="error" type="error" class="logs-error">{{ error }}</a-alert>
 
-    <section v-if="bars.length" class="logs-chart" aria-label="按时间的分布">
-      <div class="logs-chart__bars">
-        <button
-          v-for="bar in bars"
-          :key="bar.startMs"
-          type="button"
-          class="logs-bar"
-          :disabled="!barTotal(bar)"
-          :title="barTitle(bar)"
-          :aria-label="barTitle(bar)"
-          @click="pickBar(bar)"
-        >
-          <span class="logs-bar__info" :style="{ height: barHeight(bar.info) }" />
-          <span class="logs-bar__warn" :style="{ height: barHeight(bar.warn) }" />
-          <span class="logs-bar__error" :style="{ height: barHeight(bar.error) }" />
-        </button>
-      </div>
-      <div class="logs-chart__axis">
-        <span>{{ formatMs(bars[0].startMs) }}</span>
-        <span class="logs-chart__legend">
-          共 {{ hitsTotal }} 条：<i class="is-error" />错误 {{ totals.error }} <i class="is-warn" />警告 {{ totals.warn }}
-          <i class="is-info" />信息 {{ totals.info }}；点一根柱子只看那段时间
-        </span>
-        <span>{{ formatMs(bars[bars.length - 1].endMs) }}</span>
-      </div>
-    </section>
+    <div class="logs-body">
+      <FacetsPanel
+        class="logs-side"
+        :groups="facets"
+        :loading="facetsLoading"
+        :error="facetsError"
+        @add="addFacet"
+        @exclude="excludeFacet"
+      />
+      <div class="logs-main">
+        <section v-if="bars.length" class="logs-chart" aria-label="按时间的分布">
+          <!-- 图例单独占一行放在柱子上方，坐标轴只放首尾时刻：主栏多窄都不会互相压住 -->
+          <p class="logs-chart__legend">
+            共 {{ hitsTotal }} 条：<i class="is-error" />错误 {{ totals.error }} <i class="is-warn" />警告 {{ totals.warn }}
+            <i class="is-info" />信息 {{ totals.info }}<span class="muted">；点一根柱子只看那段时间</span>
+          </p>
+          <div class="logs-chart__bars">
+            <button
+              v-for="bar in bars"
+              :key="bar.startMs"
+              type="button"
+              class="logs-bar"
+              :disabled="!barTotal(bar)"
+              :title="barTitle(bar)"
+              :aria-label="barTitle(bar)"
+              @click="pickBar(bar)"
+            >
+              <span class="logs-bar__info" :style="{ height: barHeight(bar.info) }" />
+              <span class="logs-bar__warn" :style="{ height: barHeight(bar.warn) }" />
+              <span class="logs-bar__error" :style="{ height: barHeight(bar.error) }" />
+            </button>
+          </div>
+          <div class="logs-chart__axis">
+            <span>{{ formatMs(bars[0].startMs) }}</span>
+            <span>{{ formatMs(bars[bars.length - 1].endMs) }}</span>
+          </div>
+        </section>
 
-    <p v-if="live" class="logs-live">
-      实时：每 2 秒把新日志追加到顶部（只取 5 秒以前的，给各组件上报留出时间）；柱状图不随之更新。
-    </p>
+        <p v-if="live" class="logs-note">
+          实时：每 2 秒把新日志追加到顶部（只取 5 秒以前的，给各组件上报留出时间）；柱状图不随之更新。
+        </p>
+        <p v-if="shown && !shown.paged" class="logs-note">
+          {{ pipedNote }}
+        </p>
 
-    <div class="logs-table-wrap">
-      <table class="logs-table" aria-label="日志">
-        <colgroup>
-          <col style="width: 190px" />
-          <col style="width: 56px" />
-          <col style="width: 200px" />
-          <col />
-          <col style="width: 220px" />
-        </colgroup>
-        <thead>
-          <tr>
-            <th>时间</th>
-            <th>级别</th>
-            <th>组件@主机</th>
-            <th>消息</th>
-            <th>调用位置</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr
-            v-for="row in rows"
-            :key="row.cursor"
-            class="logs-row"
-            :class="{ 'is-focus': !!focusCursor && row.cursor === focusCursor }"
-            tabindex="0"
-            @click="open(row)"
-            @keydown.enter="open(row)"
-          >
-            <td>{{ formatInstant(row.logged_at, displayZone) }}</td>
-            <td>
-              <span class="logs-level" :class="`is-${levelTone(row.level)}`">{{ levelLabel(row.level) }}</span>
-            </td>
-            <td class="logs-ellipsis">{{ streamLabel(row) }}</td>
-            <td class="logs-ellipsis">
-              <span v-if="row.event" class="logs-event">{{ row.event }}</span>
-              {{ firstLine(row.message) }}
-            </td>
-            <td class="logs-ellipsis logs-mono">{{ row.caller || "--" }}</td>
-          </tr>
-          <tr v-if="!rows.length">
-            <td colspan="5" class="logs-empty">{{ loading ? "加载中…" : "没有符合条件的日志" }}</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-    <div v-if="hasMore" class="logs-more">
-      <a-button :loading="loadingMore" @click="loadMore">{{
-        shown?.order === "asc" ? "加载更晚的日志" : "加载更早的日志"
-      }}</a-button>
+        <div v-if="stats.columns.length" class="logs-table-wrap">
+          <table class="logs-table logs-stats" aria-label="统计结果">
+            <thead>
+              <tr>
+                <th v-for="(column, index) in stats.columns" :key="index">{{ column }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="(values, index) in stats.rows" :key="index">
+                <td v-for="(value, col) in values" :key="col">{{ value }}</td>
+              </tr>
+              <tr v-if="!stats.rows.length">
+                <td :colspan="stats.columns.length" class="logs-empty">没有结果</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div v-else class="logs-table-wrap">
+          <table class="logs-table" aria-label="日志">
+            <colgroup>
+              <col style="width: 190px" />
+              <col style="width: 56px" />
+              <col style="width: 200px" />
+              <col />
+              <col style="width: 220px" />
+            </colgroup>
+            <thead>
+              <tr>
+                <th>时间</th>
+                <th>级别</th>
+                <th>组件@主机</th>
+                <th>消息</th>
+                <th>调用位置</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr
+                v-for="(row, index) in rows"
+                :key="row.cursor || index"
+                class="logs-row"
+                :class="{ 'is-focus': !!focusCursor && row.cursor === focusCursor }"
+                tabindex="0"
+                @click="open(row)"
+                @keydown.enter="open(row)"
+              >
+                <td>{{ formatInstant(row.logged_at, displayZone) }}</td>
+                <td>
+                  <span class="logs-level" :class="`is-${levelTone(row.level)}`">{{ levelLabel(row.level) }}</span>
+                </td>
+                <td class="logs-ellipsis">{{ streamLabel(row) }}</td>
+                <td class="logs-ellipsis">
+                  <span v-if="row.event" class="logs-event">{{ row.event }}</span>
+                  {{ rowSummary(row) }}
+                </td>
+                <td class="logs-ellipsis logs-mono">{{ row.caller || "--" }}</td>
+              </tr>
+              <tr v-if="!rows.length">
+                <td colspan="5" class="logs-empty">{{ loading ? "加载中…" : "没有符合条件的日志" }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div v-if="hasMore" class="logs-more">
+          <a-button :loading="loadingMore" @click="loadMore">{{
+            shown?.order === "asc" ? "加载更晚的日志" : "加载更早的日志"
+          }}</a-button>
+        </div>
+      </div>
     </div>
 
     <a-drawer v-model:visible="detailVisible" title="日志详情" width="min(760px, 100vw)" :footer="false">
@@ -226,11 +273,12 @@ import { computed, onMounted, reactive, ref, shallowRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { listAllDeployments } from "@/api/admin/sysdeploy";
 import { errorMessage, serverNow } from "@/api/http";
-import { logCenterApi, type LogFilter, type LogOrder, type LogRow } from "@/api/logcenter";
+import { logCenterApi, type LogCondition, type LogFacetsReq, type LogOrder, type LogRow } from "@/api/logcenter";
 import ZonedRangePicker from "@/components/zoned-date-picker/zoned-range-picker.vue";
 import { useDisplayZone } from "@/hooks/useDisplayZone";
 import { usePolling } from "@/hooks/usePolling";
 import { formatInstant } from "@/utils/time-zone";
+import FacetsPanel from "./facets-panel.vue";
 import {
   CONTEXT_MINUTES,
   LEVEL_OPTIONS,
@@ -239,25 +287,35 @@ import {
   TRACE_MINUTES,
   aroundWindow,
   appendAfter,
+  appendClause,
+  applyFacetToForm,
   barTotal,
   barsPeak,
   blankForm,
-  buildFilter,
   defaultForm,
   extendWindow,
+  facetClause,
+  facetGroups,
   fieldEntries,
-  firstLine,
   hitBars,
+  isPagedLogsQL,
   levelLabel,
   levelTone,
   liveRange,
   prependLive,
   rangeWindow,
+  rowSummary,
+  searchCondition,
   searchRequests,
   spanOf,
+  statsTable,
   streamLabel,
+  stripTimeRange,
+  type FacetField,
+  type FacetGroup,
   type LogBar,
   type LogForm,
+  type LogMode,
   type LogRange,
   type LogWindow
 } from "./logs-model";
@@ -273,12 +331,17 @@ const router = useRouter();
 
 /** 列表当前对应的条件（上一次成功的查询）：“加载更多”和实时追加都沿用它，表单里改了但还没查询的内容不参与。 */
 interface Shown {
-  filter: LogFilter;
+  /** 结构化条件或 LogsQL，二选一。 */
+  condition: LogCondition;
   window: LogWindow;
   order: LogOrder;
   custom: boolean;
+  /** 按游标翻页（纯过滤）；带管道的查询一次返回全部结果，不能“加载更多”和实时追加。 */
+  paged: boolean;
 }
 
+const mode = ref<LogMode>("form");
+const logsqlText = ref("");
 const form = reactive<LogForm>(defaultForm());
 const range = ref<LogRange | "custom">("1h");
 const customWindow = ref<[number, number] | null>(null);
@@ -287,10 +350,15 @@ const live = ref(false);
 
 const shown = shallowRef<Shown | null>(null);
 const rows = ref<LogRow[]>([]);
+const stats = shallowRef<{ columns: string[]; rows: string[][] }>({ columns: [], rows: [] });
 const hasMore = ref(false);
 const bars = ref<LogBar[]>([]);
 const hitsTotal = ref(0);
-const logsql = ref("");
+// 条件模式下列表对应的 LogsQL（去掉时间范围）：点一下带着它切到 LogsQL 模式。
+const formLogsql = ref("");
+const facets = shallowRef<FacetGroup[]>([]);
+const facetsLoading = ref(false);
+const facetsError = ref("");
 const loading = ref(false);
 const loadingMore = ref(false);
 const error = ref("");
@@ -302,8 +370,18 @@ const hostOptions = ref<string[]>([]);
 // 每次查询递增：较早发出的请求晚到时不覆盖新的结果。
 let generation = 0;
 
-const liveHint = "实时模式只用于预设时间范围、新的在前";
-const liveAvailable = computed(() => range.value !== "custom" && order.value === "desc");
+// 说明文字放在脚本里：写在模板里换行会在中文中间多出空格。
+const editorNote =
+  "时间范围用上面的选择，LogsQL 里的 _time 只能再收窄；带 fields 以外的管道时一次返回全部结果、不翻页，" +
+  "柱状图与左侧字段只按过滤部分统计。回到条件表单点“重置”。";
+const pipedNote = computed(() => {
+  const size = stats.value.columns.length ? `${stats.value.rows.length} 组` : `${rows.value.length} 行`;
+  return `带管道的查询一次返回全部结果（${size}），不翻页；柱状图与左侧字段按过滤部分统计。`;
+});
+const liveHint = "实时模式只用于预设时间范围、新的在前、不带管道（fields 除外）的查询";
+const liveAvailable = computed(
+  () => range.value !== "custom" && order.value === "desc" && (mode.value === "form" || isPagedLogsQL(logsqlText.value))
+);
 const peak = computed(() => barsPeak(bars.value));
 const totals = computed(() =>
   bars.value.reduce((sum, bar) => ({ error: sum.error + bar.error, warn: sum.warn + bar.warn, info: sum.info + bar.info }), {
@@ -323,7 +401,7 @@ function nowMs() {
 }
 
 async function search() {
-  const built = buildFilter(form);
+  const built = searchCondition(mode.value, form, logsqlText.value);
   if (built.error) {
     error.value = built.error;
     return;
@@ -339,18 +417,27 @@ async function search() {
     // 实时模式下预设范围也只到 LIVE_LAG_MS 之前，和之后按游标追加的范围接得上。
     window = rangeWindow(range.value, nowMs() - (live.value ? LIVE_LAG_MS : 0));
   }
-  const next: Shown = { filter: built.filter, window, order: order.value, custom: range.value === "custom" };
+  const next: Shown = {
+    condition: built.condition,
+    window,
+    order: order.value,
+    custom: range.value === "custom",
+    paged: built.paged
+  };
   const current = ++generation;
   loading.value = true;
   try {
-    const requests = searchRequests(next.filter, window, next.order, PAGE_SIZE);
+    const requests = searchRequests(next.condition, window, next.order, PAGE_SIZE);
+    // 字段侧栏单独取：它失败或慢不影响列表。
+    void loadFacets(current, requests.facets);
     const [page, hits] = await Promise.all([logCenterApi.query(requests.query), logCenterApi.hits(requests.hits)]);
     if (current !== generation) return;
     // 查询成功才换条件：失败时列表还是旧的，“加载更多”要继续用旧条件。
     shown.value = next;
     rows.value = page.rows ?? [];
-    hasMore.value = page.has_more === true;
-    logsql.value = page.logsql ?? "";
+    stats.value = statsTable(page);
+    hasMore.value = next.paged && page.has_more === true;
+    formLogsql.value = next.condition.filter ? stripTimeRange(page.logsql ?? "") : "";
     bars.value = hitBars(hits, window);
     hitsTotal.value = Number(hits.total ?? 0) || 0;
     error.value = "";
@@ -361,6 +448,23 @@ async function search() {
   }
 }
 
+/** 字段侧栏：只认最新一次查询的结果；失败时侧栏显示原因，列表照常。 */
+async function loadFacets(current: number, req: LogFacetsReq) {
+  facetsLoading.value = true;
+  try {
+    const rsp = await logCenterApi.facets(req);
+    if (current !== generation) return;
+    facets.value = facetGroups(rsp);
+    facetsError.value = "";
+  } catch (err) {
+    if (current !== generation) return;
+    facets.value = [];
+    facetsError.value = errorMessage(err, "字段取值统计失败");
+  } finally {
+    if (current === generation) facetsLoading.value = false;
+  }
+}
+
 /**
  * 列表底部接着取：游标用最后一行的。窗口终点随实时请求往后推（extendWindow），实时模式丢过底部的行之后也接得上；
  * 等结果期间实时模式又丢了底部的行时这页作废（appendAfter），再点一次按新的底部取。
@@ -368,13 +472,13 @@ async function search() {
 async function loadMore() {
   const view = shown.value;
   const last = rows.value[rows.value.length - 1];
-  if (!view || !last?.cursor || loading.value || loadingMore.value) return;
+  if (!view?.paged || !last?.cursor || loading.value || loadingMore.value) return;
   const current = generation;
   loadingMore.value = true;
   try {
     const page = await logCenterApi.query({
       ...spanOf(view.window),
-      filter: view.filter,
+      ...view.condition,
       limit: PAGE_SIZE,
       order: view.order,
       cursor: last.cursor
@@ -395,7 +499,7 @@ async function loadMore() {
 /** 实时模式：从列表最上面一行的游标起按时间正序取更新的日志，倒过来插到顶部。 */
 async function pollLive() {
   const view = shown.value;
-  if (!view) return;
+  if (!view?.paged) return;
   const newest = rows.value[0];
   const span = liveRange(newest, view.window.startMs, nowMs());
   if (!span) return;
@@ -403,7 +507,7 @@ async function pollLive() {
   try {
     const page = await logCenterApi.query({
       ...spanOf(span),
-      filter: view.filter,
+      ...view.condition,
       limit: LIVE_PAGE_SIZE,
       order: "asc",
       cursor: newest?.cursor
@@ -423,8 +527,28 @@ async function pollLive() {
 usePolling(
   pollLive,
   LIVE_INTERVAL_MS,
-  () => live.value && liveAvailable.value && shown.value?.order === "desc" && !loading.value
+  () => live.value && liveAvailable.value && shown.value?.order === "desc" && shown.value.paged && !loading.value
 );
+
+/** 带着列表对应的条件切到 LogsQL 模式继续改：文本与列表等价，不用重新查询。 */
+function switchToLogsql() {
+  logsqlText.value = formLogsql.value;
+  mode.value = "logsql";
+}
+
+/** 侧栏“加为条件”：条件模式填进对应的表单项，LogsQL 模式追加 字段:="值"；随即查询。 */
+function addFacet(field: FacetField, value: string) {
+  if (mode.value === "form") Object.assign(form, applyFacetToForm(form, field, value));
+  else logsqlText.value = appendClause(logsqlText.value, facetClause(field, value, false));
+  void search();
+}
+
+/** 侧栏“排除”：结构化条件没有否定，条件模式先带着列表对应的文本切到 LogsQL 模式，再追加 -字段:="值"；随即查询。 */
+function excludeFacet(field: FacetField, value: string) {
+  if (mode.value === "form") switchToLogsql();
+  logsqlText.value = appendClause(logsqlText.value, facetClause(field, value, true));
+  void search();
+}
 
 function onRangeChange() {
   if (range.value !== "custom") {
@@ -453,8 +577,9 @@ function pickBar(bar: LogBar) {
   void search();
 }
 
-/** 换成只看某个窗口、按时间正序；用于“前后日志”和按追踪号查。 */
+/** 换成只看某个窗口、按时间正序；用于“前后日志”和按追踪号查。条件写在表单里，所以回到条件模式。 */
 function focusWindow(next: Partial<LogForm>, window: LogWindow, focus = "") {
+  mode.value = "form";
   Object.assign(form, blankForm(), next);
   range.value = "custom";
   customWindow.value = [window.startMs, window.endMs];
@@ -478,7 +603,10 @@ function showTrace(traceId: string, at: string | number | undefined, focus = "")
   focusWindow({ traceId }, window, focus);
 }
 
+/** 回到条件模式的默认条件。 */
 function reset() {
+  mode.value = "form";
+  logsqlText.value = "";
   Object.assign(form, defaultForm());
   range.value = "1h";
   customWindow.value = null;
@@ -594,20 +722,67 @@ onMounted(() => {
 }
 .logs-logsql {
   display: flex;
+  align-items: baseline;
   gap: 8px;
   margin: 0 0 12px;
   font-size: 12px;
 }
-.logs-logsql code {
+.logs-logsql .muted {
+  flex: 0 0 auto;
+}
+.logs-logsql__text {
   min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
   color: var(--color-text-2);
+  text-align: left;
   word-break: break-all;
+  cursor: pointer;
+}
+.logs-logsql__text:hover,
+.logs-logsql__text:focus-visible {
+  color: rgb(var(--primary-6));
+  text-decoration: underline;
+  outline: none;
+}
+.logs-editor :deep(textarea) {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 13px;
+}
+.logs-editor .logs-note {
+  margin: 6px 0 0;
 }
 .logs-error {
   margin-bottom: 12px;
 }
-.logs-live {
+.logs-body {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.logs-main {
+  min-width: 0;
+}
+/* 侧栏占掉的宽度会让列表（最小 900 像素）出现横向滚动：窗口 1400 像素以下侧栏挪到列表上方，几个字段横排，限高滚动 */
+@media (max-width: 1400px) {
+  .logs-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .logs-body .logs-side {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+    gap: 12px 20px;
+    max-height: 240px;
+    overflow-y: auto;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--color-border-2);
+  }
+}
+.logs-note {
   margin: 0 0 8px;
   font-size: 12px;
   color: var(--color-text-3);
@@ -675,6 +850,11 @@ onMounted(() => {
   font-size: 12px;
   color: var(--color-text-3);
 }
+.logs-chart__legend {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--color-text-2);
+}
 .logs-chart__legend i {
   display: inline-block;
   width: 8px;
@@ -713,6 +893,14 @@ onMounted(() => {
   color: var(--color-text-2);
   font-weight: 500;
   background: var(--color-fill-1);
+}
+.logs-stats {
+  min-width: 0;
+  table-layout: auto;
+  font-variant-numeric: tabular-nums;
+}
+.logs-stats td {
+  word-break: break-all;
 }
 .logs-row {
   cursor: pointer;

@@ -42,7 +42,7 @@ unzip -Z1 "${package_path}" >"${listing_path}"
 default_dir="${TMP_ROOT}/default-out"
 (
   cd "${TMP_ROOT}"
-  PATH="${FAKE_BIN}:${PATH}" SCF_ENTRYPOINT="market_data" MOOX_CLS_SECRET_KEY="test-cls-secret" MOOX_EVENTBUS_NATS_PASSWORD="test-eventbus-password" VERSION="contract-test" OUT_DIR="${default_dir}" \
+  PATH="${FAKE_BIN}:${PATH}" SCF_ENTRYPOINT="market_data" MOOX_CALLER_KEY="test-caller-key" MOOX_EVENTBUS_NATS_PASSWORD="test-eventbus-password" VERSION="contract-test" OUT_DIR="${default_dir}" \
     bash "${ROOT}/scripts/build/build-collector-scf-package.sh"
 )
 default_package_path="${default_dir}/collector-scf-contract-test.zip"
@@ -53,7 +53,7 @@ unzip -Z1 "${default_package_path}" >"${default_listing_path}"
   cat "${default_listing_path}" >&2
   exit 1
 }
-! unzip -p "${default_package_path}" | grep -Eq 'test-cls-secret|test-eventbus-password'
+! unzip -p "${default_package_path}" | grep -Eq 'test-caller-key|test-eventbus-password'
 
 if PATH="${FAKE_BIN}:${PATH}" SCF_ENTRYPOINT="invalid" OUT_PATH="${TMP_ROOT}/bad-entry.zip" \
   bash "${ROOT}/scripts/build/build-collector-scf-package.sh"; then

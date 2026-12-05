@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -14,9 +15,9 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/model"
 	storagepb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
 	"github.com/mooyang-code/moox/packages/gatewayclient"
+	"github.com/mooyang-code/moox/packages/logship/logshippb"
 	"github.com/mooyang-code/moox/packages/tencentenv"
 	"github.com/mooyang-code/moox/packages/tracecontext"
-	"trpc.group/trpc-go/trpc-go/log"
 )
 
 // Handler is the short-lived SCF action handler. Dependencies are built per
@@ -35,8 +36,18 @@ type Handler struct {
 	Now     func() time.Time
 	// PlanPeriodValid 判断采集计划里某个频率的目标周期是否需要执行（交易时段市场跳过非交易桶）；nil 表示总是执行。
 	PlanPeriodValid func(market PlanMarket, frequency string, period time.Time) bool
-	Reporter        ItemReporter
-	CLSReserve      time.Duration
+	// Reporter 收这次调用的运行记录，调用结束前发往日志中心；只有云函数入口装。
+	Reporter ItemReporter
+	// LogReserve 是从工作截止时间里给日志发送预留的时间，不足 minLogResponseReserve 时按它算。
+	LogReserve time.Duration
+	// NewGateway 建这次调用到外部入口的网关客户端（Storage 写入与日志发送共用）；为空时按 SCF 环境建。测试注入替身。
+	NewGateway func() (Gateway, error)
+}
+
+// Gateway 是一次调用用的入口网关客户端（*gatewayclient.Client）。
+type Gateway interface {
+	gatewayclient.Invoker
+	Close() error
 }
 
 // PipelineFactory 装一条 K 线流水线。来源按路由分配的（市场，品种）按 frequency 取路由的候选链，不看 provider、limits；
@@ -46,7 +57,7 @@ type PipelineFactory func(storage Storage, marketID string, instrumentType marke
 const (
 	defaultStorageTimeout      = 5 * time.Second
 	instrumentNamesReadTimeout = 250 * time.Millisecond
-	minCLSResponseReserve      = 750 * time.Millisecond
+	minLogResponseReserve      = 750 * time.Millisecond
 )
 
 func NewHandler() *Handler { return &Handler{} }
@@ -59,20 +70,25 @@ func (h *Handler) spaceID() string {
 	return strings.TrimSpace(os.Getenv("MOOX_SPACE_ID"))
 }
 
-// prepareInvocation 为这次调用建立一条到外部入口的连接给 Storage 适配器使用；注入的适配器由调用方负责。
-func (h *Handler) prepareInvocation() (*Handler, func(), error) {
+// prepareInvocation 为这次调用建立一条到外部入口的连接，给 Storage 适配器与日志发送使用，返回它与关闭函数。
+// 注入了 Storage 适配器时不建连接（返回的网关为空，由调用方负责）。不在冷启动时建长期客户端：实例冻结期间连接容易失效。
+func (h *Handler) prepareInvocation() (*Handler, gatewayclient.Invoker, func(), error) {
 	invocation := *h
 	if invocation.NewStorage != nil {
-		return &invocation, func() {}, nil
+		return &invocation, nil, func() {}, nil
 	}
-	gateway, err := newSCFEntryClient()
+	newGateway := h.NewGateway
+	if newGateway == nil {
+		newGateway = func() (Gateway, error) { return newSCFEntryClient() }
+	}
+	gateway, err := newGateway()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	invocation.NewStorage = func() (Storage, error) {
 		return NewMarketStorage(gateway)
 	}
-	return &invocation, func() { _ = gateway.Close() }, nil
+	return &invocation, gateway, func() { _ = gateway.Close() }, nil
 }
 
 // MarketFetchEvent 构造调用行情函数的事件（手动与补采调用使用）。
@@ -134,17 +150,18 @@ func (h *Handler) handleWithFunctionName(ctx context.Context, event model.CloudF
 	if req.Concurrency == 0 {
 		req.Concurrency = DefaultConcurrency
 	}
-	invocationHandler, closeGateway, err := h.prepareInvocation()
+	invocationHandler, gateway, closeGateway, err := h.prepareInvocation()
 	if err != nil {
 		return nil, err
 	}
+	// 关闭客户端的 defer 写在发送日志的 defer 之前：后者先执行，发送时客户端还在。
 	defer closeGateway()
 	if tracecontext.FromContext(ctx) == "" {
 		// 追踪号：上下文已有就沿用；否则用请求的 request_id（补采时是块 ID），请求没带时 Execute 已换成事件的、再退到运行时的 RequestId。
 		ctx = tracecontext.Start(ctx, req.RequestID)
 	}
+	defer h.sendLogsOnReturn(ctx, gateway)()
 	ctx = gatewayclient.WithCallMetadata(ctx, gatewayclient.CallMetadata{SpaceID: req.SpaceID})
-	defer h.flushCLS(ctx)
 	return invocationHandler.handleRequest(ctx, req)
 }
 
@@ -162,7 +179,7 @@ func (h *Handler) handleRequest(ctx context.Context, req Request) (*model.Respon
 	if req.FetchLimits != nil && req.FetchLimits.StorageTimeoutMS > 0 {
 		storageTimeout = time.Duration(req.FetchLimits.StorageTimeoutMS) * time.Millisecond
 	}
-	commitReserve := storageCommitReserve(storageTimeout, h.CLSReserve)
+	commitReserve := storageCommitReserve(storageTimeout, h.LogReserve)
 	writeCtx, writeCancel := contextWithReserve(budgetCtx, commitReserve-storageTimeout)
 	defer writeCancel()
 	storage = &reservedDeadlineStorage{Storage: storage, parent: writeCtx, timeout: storageTimeout}
@@ -210,46 +227,62 @@ func (h *Handler) handleRequest(ctx context.Context, req Request) (*model.Respon
 	return &model.Response{Success: status == "succeeded" || status == "partial_failed", Message: status, Data: payload, RequestID: req.RequestID, Timestamp: time.Now().UTC()}, nil
 }
 
-// flushCLS 在调用结束前把本次调用积累的失败明细与批次摘要发往 CLS。
-// 预算为 CLSReserve（至少 750ms），且不超过“函数截止时间减返回余量”，所以慢上报不会吃掉函数返回需要的时间。
-func (h *Handler) flushCLS(parent context.Context) {
+// sendLogsOnReturn 返回调用结束时用 defer 执行的函数：把这次调用攒下的运行记录发往日志中心（panic 时同样执行）。
+// 发生 panic 时先 recover，把 panic 写成一条带调用栈的 Error 记录放进这一批，发送之后再重新 panic，交给外层照常转成失败响应；
+// 否则 panic 那一行要到外层 recover 时才打，这一批已经发走了。没有装 Reporter（本地执行端）时什么都不做，panic 照常往外传。
+// recover 必须由 defer 直接调用的函数调用，所以这里返回闭包，写法是 defer h.sendLogsOnReturn(ctx, gateway)()。
+func (h *Handler) sendLogsOnReturn(ctx context.Context, invoker gatewayclient.Invoker) func() {
+	return func() {
+		if h == nil || h.Reporter == nil {
+			return
+		}
+		recovered := recover()
+		if recovered != nil {
+			h.Reporter.Report(&logshippb.LogRecord{
+				LoggedAt: time.Now().UnixMilli(), Level: "error", TraceId: tracecontext.FromContext(ctx),
+				Message: fmt.Sprintf("market_data_scf_panic error=%v stack=%s", recovered, debug.Stack()),
+			})
+		}
+		h.flushLogs(ctx, invoker)
+		if recovered != nil {
+			panic(recovered)
+		}
+	}
+}
+
+// flushLogs 把攒下的运行记录发往日志中心：同步、有界，失败只往标准输出写一行，不重试、不影响采集结果。
+// 时限为 LogReserve（至少 750ms）与 logFlushTimeout 中较小的一个，且在函数截止时间之前留出返回余量，所以慢发送不会吃掉函数返回需要的时间。
+// 剩余时间不够时不发，记录留在实例的缓冲里，下一次调用一起发。
+// 发送路径不能写 tRPC 日志：Warn 及以上会回到同一个缓冲里。
+func (h *Handler) flushLogs(parent context.Context, invoker gatewayclient.Invoker) {
 	if h == nil || h.Reporter == nil {
 		return
 	}
-	reserve := h.CLSReserve
-	if reserve < minCLSResponseReserve {
-		reserve = minCLSResponseReserve
-	}
+	reserve := max(h.LogReserve, minLogResponseReserve)
 	end := time.Now().Add(reserve)
 	if deadline, ok := parent.Deadline(); ok {
 		if latest := deadline.Add(-reportReturnMargin); latest.Before(end) {
 			end = latest
 		}
 	}
-	total := time.Until(end)
-	if total <= 0 {
-		return
-	}
-	h.flushReports(parent, min(total, clsFlushTimeout))
-}
-
-// flushReports 把本次调用积累的失败明细与批次摘要一次性发往 CLS：同步、有界（budget），失败只记日志，不影响采集结果。
-func (h *Handler) flushReports(parent context.Context, budget time.Duration) {
-	if h == nil || h.Reporter == nil || budget <= 0 {
+	budget := min(time.Until(end), logFlushTimeout)
+	if budget <= 0 {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), budget)
 	defer cancel()
-	if err := h.Reporter.Flush(ctx); err != nil {
-		log.WarnContextf(parent, "market_fetch_cls_report_failed: %v", err)
+	// logcenter 是全局服务：不带这次调用的空间头。
+	ctx = gatewayclient.WithCallMetadata(ctx, gatewayclient.CallMetadata{})
+	if err := h.Reporter.Flush(ctx, invoker); err != nil {
+		fmt.Fprintf(os.Stdout, "%s market_fetch_log_flush_failed: %v\n", time.Now().UTC().Format(time.RFC3339), err)
 	}
 }
 
-// reportReturnMargin 是上报结束到函数截止时间之间必须留出的返回余量。
+// reportReturnMargin 是日志发送结束到函数截止时间之间必须留出的返回余量。
 const reportReturnMargin = 200 * time.Millisecond
 
-// clsFlushTimeout 是 CLS 单次上报的时间上限。
-const clsFlushTimeout = 1500 * time.Millisecond
+// logFlushTimeout 是一次日志发送的时间上限。
+const logFlushTimeout = 1500 * time.Millisecond
 
 func contextWithReserve(parent context.Context, reserve time.Duration) (context.Context, context.CancelFunc) {
 	if reserve <= 0 {
@@ -328,16 +361,13 @@ func (s *reservedDeadlineStorage) storageContext() (context.Context, context.Can
 	return context.WithDeadline(parent, deadline)
 }
 
-// storageCommitReserve 给 Storage 写入保留完整的配置超时，再加上 CLS 上报的预算：
-// Storage 经 SCF -> 网关 -> Storage Primary，不能与上报共用一个超时。
-func storageCommitReserve(storage, cls time.Duration) time.Duration {
+// storageCommitReserve 给 Storage 写入保留完整的配置超时，再加上日志发送的预留：
+// Storage 经 SCF -> 网关 -> Storage Primary，不能与日志发送共用一个超时。
+func storageCommitReserve(storage, logs time.Duration) time.Duration {
 	if storage <= 0 {
 		storage = defaultStorageTimeout
 	}
-	if cls < minCLSResponseReserve {
-		cls = minCLSResponseReserve
-	}
-	return storage + cls
+	return storage + max(logs, minLogResponseReserve)
 }
 
 func executionContext(parent context.Context) (context.Context, context.CancelFunc) {
