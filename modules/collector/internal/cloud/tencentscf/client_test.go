@@ -84,7 +84,7 @@ func TestBuildCreateFunctionRequestUsesCOSPackage(t *testing.T) {
 		t.Fatalf("env value = %q", got)
 	}
 	if req.ClsLogsetId != nil || req.ClsTopicId != nil {
-		t.Fatalf("native CLS must not be configured: %q/%q", deref(req.ClsLogsetId), deref(req.ClsTopicId))
+		t.Fatalf("不应配置腾讯云原生日志投递：%q/%q", deref(req.ClsLogsetId), deref(req.ClsTopicId))
 	}
 	if got := deref(req.AutoCreateClsTopic); got != "FALSE" {
 		t.Fatalf("AutoCreateClsTopic = %q, want FALSE", got)

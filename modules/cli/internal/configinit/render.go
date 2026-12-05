@@ -46,12 +46,9 @@ func Render(ctx context.Context, request *Request, env Environment) (Rendered, e
 			return Rendered{}, err
 		}
 	}
-	lines, err := setKey(strings.Split(exampleTemplate, "\n"), "logging", "retention_days", strconv.FormatInt(request.Logging.RetentionDays, 10))
-	if err != nil {
-		return Rendered{}, err
-	}
 	plan := renderSCFPlan(request)
-	if lines, err = replaceTopology(lines, renderTopology(request)); err != nil {
+	lines, err := replaceTopology(strings.Split(exampleTemplate, "\n"), renderTopology(request))
+	if err != nil {
 		return Rendered{}, err
 	}
 	if plan != nil {

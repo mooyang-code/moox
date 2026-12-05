@@ -102,7 +102,7 @@ components:
             read_only: true
           - name: GetSecret
             read_only: true
-          # 只留给 moox-cli 在进程内读取明文（如 setup、cls 命令）；业务组件各自走专用方法。
+          # 只留给 moox-cli 在进程内读取明文（如 setup 命令）；业务组件各自走专用方法。
           - name: GetSecretValue
             read_only: true
             operators: [moox-cli]

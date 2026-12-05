@@ -8,15 +8,11 @@ import (
 	"fmt"
 	"testing"
 
-	adminpb "github.com/mooyang-code/moox/modules/admin/proto/admingen"
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/topology"
-	collectorpb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
 	monitorpb "github.com/mooyang-code/moox/modules/monitor/proto/monitorgen"
 	"github.com/mooyang-code/moox/packages/commonpb"
 
 	setupclient "github.com/mooyang-code/moox/modules/cli/internal/setup/client"
-	"github.com/mooyang-code/moox/packages/tencentcls"
-	"github.com/mooyang-code/moox/packages/tencentenv"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -323,48 +319,6 @@ func (f *fakeMonitorChannels) Forward(context.Context, string, string, int, []by
 }
 
 func (f *fakeMonitorChannels) Close() error { return nil }
-
-func TestProvisionSetupCLSReportsReadyAndNeverBlocksInit(t *testing.T) {
-	ready := provisionSetupCLS(context.Background(), clsAccountSource{}, func(string, string) (tencentcls.API, error) { return clsReadyAPI{}, nil }, "", 0)
-	require.Equal(t, "ready", ready.Status)
-	require.Equal(t, "topic-1", ready.TopicID)
-	require.True(t, ready.IndexFieldsChanged)
-
-	failed := provisionSetupCLS(context.Background(), clsAccountSource{}, func(string, string) (tencentcls.API, error) { return nil, errors.New("CLS API timeout") }, "", 0)
-	require.Equal(t, "failed", failed.Status)
-	require.Contains(t, failed.Warning, "CLS API timeout")
-}
-
-type clsAccountSource struct{}
-
-func (clsAccountSource) ListCloudAccounts(context.Context, string) ([]*collectorpb.CloudAccount, error) {
-	return []*collectorpb.CloudAccount{{AccountId: "a", Provider: "tencent", CredentialSecretId: "s"}}, nil
-}
-
-func (clsAccountSource) GetSecretValue(context.Context, string) (*adminpb.SecretMaterial, error) {
-	return &adminpb.SecretMaterial{Category: "cloud", Provider: "tencent", Status: "active", KeyId: "id", SecretValue: "key"}, nil
-}
-
-type clsReadyAPI struct{}
-
-func (clsReadyAPI) GetService(context.Context) (bool, error)    { return true, nil }
-func (clsReadyAPI) OpenService(context.Context) (string, error) { return "", nil }
-func (clsReadyAPI) FindLogset(context.Context, string) (tencentcls.Logset, bool, error) {
-	return tencentcls.Logset{ID: "logset-1"}, true, nil
-}
-func (clsReadyAPI) CreateLogset(context.Context, string) (tencentcls.Logset, string, error) {
-	return tencentcls.Logset{}, "", nil
-}
-func (clsReadyAPI) FindTopic(context.Context, string, string) (tencentcls.Topic, bool, error) {
-	return tencentcls.Topic{ID: "topic-1", LogsetID: "logset-1", IndexEnabled: true}, true, nil
-}
-func (clsReadyAPI) CreateTopic(context.Context, tencentcls.CreateTopicOptions) (tencentcls.Topic, string, error) {
-	return tencentcls.Topic{}, "", nil
-}
-func (clsReadyAPI) CreateIndex(context.Context, string) (string, error) { return "", nil }
-func (clsReadyAPI) EnsureIndexFields(context.Context, string, []tencentenv.CLSIndexField) (bool, string, error) {
-	return true, "r", nil
-}
 
 type fakeMonitorChannelsWithPurposes struct {
 	purposes []string

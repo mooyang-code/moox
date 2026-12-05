@@ -80,7 +80,7 @@ type FunctionSpec struct {
 	Ref FunctionRef
 	// Package 是函数应跑的代码包（可用的那一份），它的 ID 写进环境的 MOOX_CODE_PACKAGE_ID。
 	Package Package
-	// Environment 是期望的环境：基础项与受管项。CLS 上报项由 Ensure 补齐，代码包 ID 由 Ensure 写入。
+	// Environment 是期望的环境：基础项与受管项。代码包 ID 由 Ensure 写入。
 	Environment map[string]string
 	MemoryMB    int64
 	TimeoutS    int64
@@ -183,24 +183,18 @@ type SCFClient interface {
 	ListFunctionInventory(context.Context, string) ([]tencentscf.DiscoveryFunction, error)
 }
 
-// CLSEnvironment 把 CLS 上报环境补进函数环境，返回是否有改动；实现保证失败时不阻断调用方（*CLSProvisioner 实现）。
-type CLSEnvironment interface {
-	Apply(ctx context.Context, accountID string, credential Credential, environment map[string]string) bool
-}
-
 // TencentFunctions 是 Functions 的腾讯云实现。
 type TencentFunctions struct {
 	accounts    *store.CloudAccountRepository
 	credentials CredentialResolver
-	cls         CLSEnvironment
 	newClient   func(Credential) SCFClient
 	now         func() time.Time
 }
 
-// NewFunctions 构造腾讯云函数操作。cls 为 nil 时不补 CLS 上报环境（这时定时采集函数的环境校验会因缺 CLS 项而拒绝）。
-func NewFunctions(db *store.Store, credentials CredentialResolver, cls CLSEnvironment) *TencentFunctions {
+// NewFunctions 构造腾讯云函数操作。
+func NewFunctions(db *store.Store, credentials CredentialResolver) *TencentFunctions {
 	return &TencentFunctions{
-		accounts: db.CloudAccounts(), credentials: credentials, cls: cls, now: time.Now,
+		accounts: db.CloudAccounts(), credentials: credentials, now: time.Now,
 		newClient: func(credential Credential) SCFClient {
 			return tencentscf.New(credential.AccountID, credential.SecretID, credential.SecretKey)
 		},
@@ -208,8 +202,8 @@ func NewFunctions(db *store.Store, credentials CredentialResolver, cls CLSEnviro
 }
 
 // NewFunctionsWithClient 与 NewFunctions 相同，只是腾讯云客户端由 newClient 构造（测试里换成假腾讯云）。
-func NewFunctionsWithClient(db *store.Store, credentials CredentialResolver, cls CLSEnvironment, newClient func(Credential) SCFClient) *TencentFunctions {
-	functions := NewFunctions(db, credentials, cls)
+func NewFunctionsWithClient(db *store.Store, credentials CredentialResolver, newClient func(Credential) SCFClient) *TencentFunctions {
+	functions := NewFunctions(db, credentials)
 	functions.newClient = newClient
 	return functions
 }
@@ -346,7 +340,6 @@ func (f *TencentFunctions) ensureOnce(ctx context.Context, s session, spec Funct
 		}
 	}
 	environment := mergeEnvironment(base, desired)
-	f.applyCLS(ctx, s, name, environment)
 	if err := validateEnvironment(environment); err != nil {
 		return fmt.Errorf("云函数 %s 的环境不合规: %w", name, err)
 	}
@@ -392,8 +385,8 @@ func (f *TencentFunctions) ensureOnce(ctx context.Context, s session, spec Funct
 	if fullConfig := configDiffers(info, spec); repairUpdate || codeReplaced || fullConfig || !environmentMatches(info.Environment, environment) {
 		request := tencentscf.UpdateFunctionConfigurationRequest{
 			FunctionRef: ref, Environment: environment, Timeout: spec.TimeoutS,
-			// 只在紧跟换代码的这次清掉腾讯云自带的日志投递（Collector 用自己的 CLS 写入）。
-			ClearNativeCLS: codeReplaced,
+			// 只在紧跟换代码的这次关掉腾讯云自带的日志投递（函数日志经入口网关报日志中心）。
+			DisableNativeLogs: codeReplaced,
 		}
 		if fullConfig {
 			request.MemorySize, request.MaxInstanceConcurrency, request.PublicNetStatus = spec.MemoryMB, functionMaxConcurrency, functionPublicNet
@@ -503,7 +496,7 @@ func (f *TencentFunctions) UpgradeCode(ctx context.Context, ref FunctionRef, pkg
 		if _, err := waitActive(ctx, s.client, scfRef, nil); err != nil {
 			return err
 		}
-		if _, err := s.client.UpdateFunctionConfiguration(ctx, tencentscf.UpdateFunctionConfigurationRequest{FunctionRef: scfRef, Environment: environment, ClearNativeCLS: true}); err != nil {
+		if _, err := s.client.UpdateFunctionConfiguration(ctx, tencentscf.UpdateFunctionConfigurationRequest{FunctionRef: scfRef, Environment: environment, DisableNativeLogs: true}); err != nil {
 			return fmt.Errorf("云函数 %s 写入新代码包 ID 失败: %w", ref.Name, err)
 		}
 		if _, err := waitActive(ctx, s.client, scfRef, nil); err != nil {
@@ -644,27 +637,6 @@ func (f *TencentFunctions) List(ctx context.Context, accountID, region, prefix s
 		}
 	}
 	return refs, nil
-}
-
-// applyCLS 在环境里补齐 CLS 上报项。尽力而为：开通失败、补齐后超长都只记日志，环境保持原样。
-func (f *TencentFunctions) applyCLS(ctx context.Context, s session, name string, environment map[string]string) {
-	if f.cls == nil {
-		return
-	}
-	candidate := make(map[string]string, len(environment))
-	for key, value := range environment {
-		candidate[key] = value
-	}
-	if !f.cls.Apply(ctx, s.account.AccountID, s.credential, candidate) {
-		return
-	}
-	if err := tencentenv.ValidateSCFEnvironment(candidate); err != nil {
-		log.WarnContextf(ctx, "[Collector-Cloud] 云函数 %s 补上 CLS 环境后超长，不补: %v", name, err)
-		return
-	}
-	for key, value := range candidate {
-		environment[key] = value
-	}
 }
 
 func validateRef(ref FunctionRef) error {

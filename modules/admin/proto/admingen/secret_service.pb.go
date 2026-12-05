@@ -418,7 +418,7 @@ func (x *GetSecretRsp) GetSecret() *Secret {
 	return nil
 }
 
-// GetSecretValue 仅留给 moox-cli 在进程内读取明文 secret_value（如 setup、cls 命令）；
+// GetSecretValue 仅留给 moox-cli 在进程内读取明文 secret_value（如 setup 命令）；
 // 业务组件各自使用专用方法。管理台 /api/admin 路径不得调用此接口。
 type GetSecretValueReq struct {
 	state         protoimpl.MessageState

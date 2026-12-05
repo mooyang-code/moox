@@ -26,7 +26,7 @@ type BuildSCFPackageResult struct {
 
 // BuildSCFPackage 打出仅含单一 Linux ELF 可执行文件 main 的 SCF 代码包 zip。
 // 各市场的 market.yaml、route.yaml、数据源运行参数（含 binance.yaml）和交易日历均内嵌在二进制内，
-// 不随包分发任何外部配置文件；CLS 与网关凭据由云函数环境变量注入。
+// 不随包分发任何外部配置文件；网关凭据由云函数环境变量注入。
 func BuildSCFPackage(opts BuildSCFPackageOptions) (*BuildSCFPackageResult, error) {
 	if opts.BinaryPath == "" {
 		return nil, fmt.Errorf("binary path is required")

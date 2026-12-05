@@ -73,9 +73,9 @@ func registerFetchPlanManager(cfg *Config, dbm *store.Store, process *Runtime, r
 	if err := tencentscf.ConfigureRateLimits(cfg.Cloud.TencentSCF.APIRateLimits); err != nil {
 		return fmt.Errorf("cloud.tencent_scf.api_rate_limits: %w", err)
 	}
-	// 腾讯云直接在 Collector 里调：云账号密钥经网关读 Admin 的 GetCloudCredential，创建或更新采集函数时补齐 CLS 上报环境。
+	// 腾讯云直接在 Collector 里调：云账号密钥经网关读 Admin 的 GetCloudCredential。
 	credentials := &cloud.GatewayCredentials{Gateway: process.gateway}
-	functions := cloud.NewFunctions(dbm, credentials, cloud.NewCLSProvisioner(cfg.Cloud.CLS, nil))
+	functions := cloud.NewFunctions(dbm, credentials)
 	packages := cloud.NewPackages(dbm, credentials, cfg.SCFPlan.CloudAccountID)
 	backend := cloudBackend{TencentFunctions: functions, packages: packages}
 	source := storagesource.NewDatasetSource(storageio.NewGatewayClient(process.gateway))

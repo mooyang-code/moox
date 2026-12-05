@@ -32,7 +32,7 @@ CLI 使用清单中的操作员 SSH 网关身份。`probe-egress` 经 Collector 
 先用少量标的的独立采集任务验收，每期保留：
 
 1. `fetch-plan show` 的计划状态、数据集 hash、函数分配和 Timer 读回。
-2. SCF CLS 的 `market_fetch_batch`、失败项、写入耗时与请求 ID。
+2. 日志中心里 `scf-collector` 的 `market_fetch_batch`、失败项、写入耗时与请求 ID（`moox-cli logs query --component scf-collector`）。
 3. Storage Primary 的实际行、周期提交回执，以及 `DatasetPeriodCompleted` 的 complete/degraded 标记；整期零提交不会产生周期标记。
 4. View 中同一标的、频率、`series_tag` 的最新已收盘 `data_time`。
 5. `collector kline check` 和自动补采作业的缺口、分块状态；Monitor 的数据集健康。

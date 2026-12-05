@@ -6,7 +6,7 @@ MooX collector 的云函数没有按 Timer 运行，或者没有把 K 线数据�
 
 1. Collector（每个空间一个对账器）计算采集计划，在 Storage 登记序列快照，并把计划写进每个函数的 SCF 环境（`MOOX_*` 变量）。函数的 Timer 触发器保持启用。
 2. 每次 Timer 触发时，函数根据计划和事件时间得出要处理的（数据集，标的），并发请求各数据源，然后以 `scf-collector` 外部身份经入口主机网关的外部入口（`11004`）写入：`CommitTimeSeriesBatch`（补采的行用 `UpsertFields`）。入口地址和入口主机 ID（`MOOX_ENTRY_ADDRESS`、`MOOX_ENTRY_HOST`）由部署清单推导。
-3. 默认的计划 / 补采路径不调用 Collector，也不需要 EventBus；显式配置的指标 Reporter 可以向 EventBus 发布。数据源请求可以在单次调用的时间预算内重试或切换端点。最终失败记到 CLS（`market_fetch_item_failure`、`market_fetch_batch`）；剩下的缺口由 Collector 通过补采修复，不会重新下发旧的补全批次。
+3. 默认的计划 / 补采路径不调用 Collector，也不需要 EventBus；显式配置的指标 Reporter 可以向 EventBus 发布。数据源请求可以在单次调用的时间预算内重试或切换端点。最终失败随这次调用的日志报给日志中心（组件 `scf-collector`，`log_type` 为 `market_fetch_item_failure`、`market_fetch_batch` 等）；剩下的缺口由 Collector 通过补采修复，不会重新下发旧的补全批次。
 4. 缺口用 `moox-cli collector kline check` 查找，用 `kline backfill` 或 Collector 的自动补采修复。
 5. Storage 在一个周期收到第一笔有效提交时才创建该周期，预期的序列全部到齐就立刻标记完成，到截止时间还没到齐则按 degraded 结束；完成时发布 `DatasetPeriodCompleted`（`source=ledger`）。一笔提交都没有的周期没有账本记录，也没有完成事件。Crypto 默认走 `stream`（经 collector-stream 的 WS 推送）；只有实际分配给 SCF 的数据集才用这套 Timer 流程。
 
@@ -17,7 +17,7 @@ MooX collector 的云函数没有按 Timer 运行，或者没有把 K 线数据�
 - 函数名、命名空间、地域和 Timer cron（`moox-cli collector function list`）。
 - 云账号 ID、COS 桶 / 地域、代码包 ID 和版本。
 - 空间、采集任务 ID、结果 Dataset / View、频率，以及出问题的周期时间。
-- CLS topic ID，以及出问题的那次 Timer 触发前后的一小段时间范围（CLS 时间戳单位是毫秒）。
+- 出问题的那次 Timer 触发前后的一小段时间范围，以及函数的请求 ID（日志中心里的追踪号）。
 
 不要把 SecretKey、服务鉴权密钥、SSH 密码或签名请求头贴进笔记或最终回答。
 
@@ -59,9 +59,18 @@ rg -n "fetch plan|backfill|Collector-Cloud|Collector-TencentSCF" /data/moox/logs
 - 对腾讯云的写操作只在 Collector 内部进行（`internal/cloud`，每个函数同一时间只有一个操作）；没有单独的 CloudFunction 进程、任务表或发布租约可查。
 - 已生效的计划（`fetch-plan`）列出了预期的数据集，并且没有 `last_error`。
 
-## CLS 日志排查
+## 云函数日志排查
 
-有 `cls-query` skill 时用它。先查一次 Timer 触发，再放宽范围。
+云函数每次调用在提交之后、返回之前给日志中心发一批：组件 `scf-collector`，主机是空间 ID，追踪号是请求 ID（补采是块 ID），
+记录类型在字段 `log_type`（`cold_start`、`market_fetch_batch`、`market_fetch_item_failure`、`market_fetch_item_slow`、`market_fetch_commit`），
+函数里 Warn 以上的程序日志也在同一批。字段见 `docs/模块/日志中心.md` 的“云函数日志”一节。先查一次 Timer 触发，再放宽范围：
+
+```bash
+moox-cli logs query --component scf-collector --host crypto --field log_type=market_fetch_batch --since 30m
+moox-cli logs query --component scf-collector --trace <请求 ID> --order asc --since 2h
+```
+
+日志是尽力而为的：发送失败或日志中心不可用时这一批直接丢掉，查不到不等于函数没跑，要和 `collector function list`、计划执行记录对照。
 
 | 现象 | 问题所在 |
 | --- | --- |

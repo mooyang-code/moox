@@ -1,6 +1,6 @@
 ---
 name: moox
-description: 凡是与 MooX 量化系统（MooX quant system）有关的事都用这个 skill：用发布产物安装和部署（安装, 新安装, 部署, 初始化, 免密登录, moox-cli config init, setup install/validate/deploy/init/status/logs, 检测是否已部署）；对生产主机做升级、保留数据更新、备份、卸载或回滚（发布, 上线, 升级, 覆盖更新, 保留数据, 卸载, 回滚, setup install --keep, setup install --wipe, setup backup, setup wipe, setup deploy, service catalog rollout, 全新部署, 清空重装）；通过 moox-cli 和 gateway call 做日常管理（采集任务, 补采, K线合成, 标的排除, 存储 View 修复, 因子任务与补算, 策略定义与实例, 回放, 归档, 系统暂停与恢复, 空间, 主机登记）。还包括：查询 MooX采集数据（如 BTC-USDT 等加密货币行情查询 crypto market queries、K-line/K线行情查询 K-line queries），因子表达式 DSL（因子表达式, 因子 DSL, Python 因子转换, wasm UDF 自定义算子），策略 DSL（策略 DSL, rank 规则, ValidateStrategy, 策略迁移, 选币策略），首页“需要处理”/监控告警排查（moox-cli doctor alerts, monitor-db-check），Linux Host Agent 监控，EventBus 凭据（EventBus credentials）, EventBus rotate, Authorization Violation, FIN-WAIT-2, certificate signature failure, View 水位追赶（View watermark catch-up）, repair-view, Factor 周期诊断与补算（Recalc），腾讯云防火墙，CLS 日志查询，CCN/云联网, SCF 公网, SCF VPC, 内网组网, private-network, MOOX_ENTRY_ADDRESS, 外部入口, external_entry，控制面维护，以及覆盖管理台的 moox-cli 命令集（空间, 元数据, 采集任务, 云函数, 因子, 策略, EventBus, 主机与部署, 交易查询与写操作, host exec, 命令覆盖）。
+description: 凡是与 MooX 量化系统（MooX quant system）有关的事都用这个 skill：用发布产物安装和部署（安装, 新安装, 部署, 初始化, 免密登录, moox-cli config init, setup install/validate/deploy/init/status/logs, 检测是否已部署）；对生产主机做升级、保留数据更新、备份、卸载或回滚（发布, 上线, 升级, 覆盖更新, 保留数据, 卸载, 回滚, setup install --keep, setup install --wipe, setup backup, setup wipe, setup deploy, service catalog rollout, 全新部署, 清空重装）；通过 moox-cli 和 gateway call 做日常管理（采集任务, 补采, K线合成, 标的排除, 存储 View 修复, 因子任务与补算, 策略定义与实例, 回放, 归档, 系统暂停与恢复, 空间, 主机登记）。还包括：查询 MooX采集数据（如 BTC-USDT 等加密货币行情查询 crypto market queries、K-line/K线行情查询 K-line queries），因子表达式 DSL（因子表达式, 因子 DSL, Python 因子转换, wasm UDF 自定义算子），策略 DSL（策略 DSL, rank 规则, ValidateStrategy, 策略迁移, 选币策略），首页“需要处理”/监控告警排查（moox-cli doctor alerts, monitor-db-check），Linux Host Agent 监控，EventBus 凭据（EventBus credentials）, EventBus rotate, Authorization Violation, FIN-WAIT-2, certificate signature failure, View 水位追赶（View watermark catch-up）, repair-view, Factor 周期诊断与补算（Recalc），腾讯云防火墙，云函数采集日志查询，CCN/云联网, SCF 公网, SCF VPC, 内网组网, private-network, MOOX_ENTRY_ADDRESS, 外部入口, external_entry，控制面维护，以及覆盖管理台的 moox-cli 命令集（空间, 元数据, 采集任务, 云函数, 因子, 策略, EventBus, 主机与部署, 交易查询与写操作, host exec, 命令覆盖）。
 ---
 
 # MooX
@@ -44,7 +44,6 @@ MooX 是自托管、单用户的量化系统：行情采集 → 数据存储 →
 | Storage 职责、保留期与内存 | [`references/storage.md`](references/storage.md)、[`references/protocol.md`](references/protocol.md) |
 | EventBus 凭据与轮换 | [`references/eventbus-credentials.md`](references/eventbus-credentials.md) |
 | 主机资源监控（Host Agent） | [`references/host-agent.md`](references/host-agent.md) |
-| 查询腾讯云 CLS 日志 | [`references/cls-query.md`](references/cls-query.md)、[`references/cls-api.md`](references/cls-api.md) |
 | 从源码构建（维护者） | [`references/build.md`](references/build.md) |
 
 ## 命令行约定
@@ -90,11 +89,12 @@ SCF 函数运行在各地域的 VPC 里，只经同地域入口主机网关的�
 `[scf_plan]` 里的每个地域都要有一台配置了 `region`、`private_address` 并写了 `external_entry = true` 的主机；不要创建云联网（CCN）；函数需要访问公网行情源时保持 `public_net_status=ENABLE`。
 配置规则与验收证据见 [`references/private-network.md`](references/private-network.md)。
 
-### 腾讯云 CLS 日志
+### 云函数采集日志
 
-CLS 里只有云函数采集日志（失败明细、批次摘要等）；各服务自己的日志在日志中心，用 `logs query` 查。
-查询、核对 CLS 日志用 `skills/moox/scripts/cls_search.py`（[`references/cls-query.md`](references/cls-query.md)）。先用 `--query '*'` 和较窄的时间范围看原始记录，
-确认 `log_type` 等字段建了索引再按它过滤。汇报 Topic、时间范围、条数、RequestId，不打印 CLS 凭据；缺 SDK 时安装 `tencentcloud-sdk-python-cls`。
+云函数的日志（冷启动、批次摘要、失败项、慢项、提交与函数里的 Warn 以上日志）也在日志中心，组件 `scf-collector`、主机为空间 ID，
+记录类型在字段 `log_type` 里，追踪号是这次调用的请求 ID（补采是块 ID）。例如
+`logs query --component scf-collector --host crypto --field log_type=market_fetch_item_failure --since 1h`；
+各类记录的字段见 `docs/模块/日志中心.md` 的“云函数日志”一节。每次调用尽力发一批，发不出去就丢，条数不能当调用次数用。
 
 ## 开发者（在源码仓库里工作时）
 

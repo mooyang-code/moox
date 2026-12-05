@@ -20,7 +20,7 @@ import (
 //
 // 金样是直接调 CloudFunction 录的，环境里的采集计划是手写的占位（{"v":1,"plan":"transition"} 之类）；对账器下发的是真实计划。
 // 所以比对前把由计划决定的三项（采集计划、分配哈希、标的数）换成占位，描述里的函数名、定时器的 cron 也换成占位，
-// 其余（基础项、外部入口、CLS、代码包、配置、异步重试、预留并发、定时器的开关与 Qualifier、Message、命名空间）逐项相等。
+// 其余（基础项、外部入口、代码包、配置、异步重试、预留并发、定时器的开关与 Qualifier、Message、命名空间）逐项相等。
 // 允许的差别只有两处：环境里没有 MOOX_CREATE_RESERVATION_ID（预留机制已删除）；建函数这条路径结束时定时器是启用的——
 // 旧对账器在同一轮里紧跟建函数下发运行配置启用定时器（见 plan_dispatch.golden.json 里同一时刻的 create 与 runtime_config），
 // 新实现把两步合成一次 Ensure。
@@ -179,13 +179,12 @@ func TestReconcilerPathsMatchTheCloudBaseline(t *testing.T) {
 	require.Nil(t, h.open())
 	h.scf.ResetWrites()
 
-	// 路径二：改环境与配置。云上的函数是日志服务开通之前建的（没有 CLS 项），还留着已废弃的受管键和一项人工加的键，
-	// 超时被改成了 30 秒；调用方密钥轮换后，下一次读回发现外部入口不一致，按已生效计划重推。
+	// 路径二：改环境与配置。云上的函数还留着日志改报日志中心之前的 MOOX_CLS_* 上报键、已废弃的受管键和一项人工加的键，
+	// 超时被改成了 30 秒；调用方密钥轮换后，下一次读回发现外部入口不一致，按已生效计划重推。写入后 MOOX_CLS_* 都没有了。
 	h.scf.Mutate(scfRefIn(name, "ap-singapore", "moox-collector"), func(function *cloudtest.Function) {
-		for key := range function.Info.Environment {
-			if strings.HasPrefix(key, "MOOX_CLS_") {
-				delete(function.Info.Environment, key)
-			}
+		// 云函数日志改报日志中心之前下发的 7 个上报键：写入时要删掉（removedEnvironmentKeys）。
+		for _, key := range []string{"MOOX_CLS_ENABLED", "MOOX_CLS_ENDPOINT", "MOOX_CLS_LOGSET_ID", "MOOX_CLS_TOPIC_ID", "MOOX_CLS_SECRET_ID", "MOOX_CLS_SECRET_KEY", "MOOX_CLS_TIMEOUT_MS"} {
+			function.Info.Environment[key] = "legacy"
 		}
 		function.Info.Environment["MOOX_MARKET_FETCH_DNS_ROUTES_JSON"] = `{"retired":true}`
 		function.Info.Environment["MOOX_MARKET_FETCH_DNS_HASH"] = "retired-hash"
@@ -207,14 +206,7 @@ func TestReconcilerPathsMatchTheCloudBaseline(t *testing.T) {
 	h.waitOps(r)
 	compare("upgrade_code", h, key, "moox-collector_v2", nil)
 
-	// 路径四：停用定时器（暂停）。云上的函数又没有 CLS 项了：停用只改定时器，不碰环境。
-	h.scf.Mutate(scfRefIn(name, "ap-singapore", "moox-collector"), func(function *cloudtest.Function) {
-		for key := range function.Info.Environment {
-			if strings.HasPrefix(key, "MOOX_CLS_") {
-				delete(function.Info.Environment, key)
-			}
-		}
-	})
+	// 路径四：停用定时器（暂停）。停用只改定时器，不碰环境。
 	done, err := r.DisableAll(context.Background())
 	require.NoError(t, err)
 	require.True(t, done)

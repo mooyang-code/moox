@@ -58,7 +58,6 @@ func TestParseRepositoryExample(t *testing.T) {
 		assert.Equal(t, host.ID == "storage" || host.ID == "overseas", host.ExternalEntry, host.ID)
 	}
 	assert.Empty(t, cfg.Overrides)
-	assert.Equal(t, int64(DefaultLogRetentionDays), cfg.Logging.RetentionDays)
 }
 
 func TestParseDefaultsAndHostProjection(t *testing.T) {
@@ -220,23 +219,25 @@ func TestParseSecretsRules(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// 服务日志上报 CLS 已删除：moox.toml 里的 [logging.cls]、秘密文件里的 [logging] 与 [logging.cls] 都被拒绝，
-// 报错指明是哪一段，不带任何值；moox.toml 的 [logging] retention_days 保留。
+// 腾讯云日志服务已不再使用：moox.toml 与秘密文件里的 [logging]（含 [logging.cls]）都被拒绝，
+// 报错指明是哪一段，不带任何值。
 func TestRemovedLoggingSectionsAreRejectedBySection(t *testing.T) {
-	_, err := Parse([]byte(validConfig + "\n[logging]\nretention_days = 7\n\n[logging.cls]\nenabled = false\nendpoint = \"cls-endpoint-value\"\n"))
-	require.ErrorContains(t, err, "moox.toml 里的 [logging.cls]")
-	assert.NotContains(t, err.Error(), "cls-endpoint-value")
-	cfg, err := Parse([]byte(validConfig + "\n[logging]\nretention_days = 7\n"))
-	require.NoError(t, err)
-	assert.Equal(t, int64(7), cfg.Logging.RetentionDays)
+	for _, body := range []string{
+		validConfig + "\n[logging]\nretention_days = 7\n",
+		validConfig + "\n[logging]\nretention_days = 7\n\n[logging.cls]\nenabled = false\nendpoint = \"endpoint-value\"\n",
+	} {
+		_, err := Parse([]byte(body))
+		require.ErrorContains(t, err, "moox.toml 里的 [logging] 已经不用了", body)
+		assert.NotContains(t, err.Error(), "endpoint-value")
+	}
 
-	for body, section := range map[string]string{
-		validSecrets + "\n[logging.cls]\nwriter_secret_id = \"writer-id-value\"\nwriter_secret_key = \"writer-key-value\"\n": "[logging.cls]",
-		validSecrets + "\n[logging]\n": "[logging]",
-		validSecrets + "\n[logging]\n[logging.cls]\nwriter_secret_id = \"writer-id-value\"\n": "[logging]",
+	for _, body := range []string{
+		validSecrets + "\n[logging.cls]\nwriter_secret_id = \"writer-id-value\"\nwriter_secret_key = \"writer-key-value\"\n",
+		validSecrets + "\n[logging]\n",
+		validSecrets + "\n[logging]\n[logging.cls]\nwriter_secret_id = \"writer-id-value\"\n",
 	} {
 		_, err := ParseSecrets([]byte(body))
-		require.ErrorContains(t, err, SecretsFileName+" 里的 "+section, body)
+		require.ErrorContains(t, err, SecretsFileName+" 里的 [logging] 已经不用了", body)
 		assert.NotContains(t, err.Error(), "writer-id-value")
 		assert.NotContains(t, err.Error(), "writer-key-value")
 		assert.NotContains(t, err.Error(), "写在 moox.toml 里", "不要提示挪到 moox.toml")
