@@ -32,6 +32,8 @@ type lexer struct {
 	isSkippedSpace bool
 	// now 是解析时的“现在”（Unix 毫秒），用于 _time:5m 这类相对时间
 	now int64
+	// depth 是当前括号与 NOT 的嵌套层数，超过 maxNestingDepth 报错，免得深嵌套把栈撑爆
+	depth int
 }
 
 func newLexer(s string, now int64) *lexer {

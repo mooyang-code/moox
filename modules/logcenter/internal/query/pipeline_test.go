@@ -234,6 +234,11 @@ func TestPipeLimits(t *testing.T) {
 			t.Fatalf("%q 超内存：%v", text, err)
 		}
 	}
+	// 正序扫描时按时间倒序取前几行，几乎每行都替换堆顶；出堆要把入堆时记的账全部减回，
+	// 否则 1 万行就会把 64KiB 的上限记满
+	if err := query(small, "* | sort by (_time desc) limit 1"); err != nil {
+		t.Fatalf("倒序取 1 行不应超内存：%v", err)
+	}
 	slow := New(s, Options{Timeout: time.Nanosecond})
 	if err := query(slow, "* | stats by (k) count()"); !errors.Is(err, ErrTimeout) || !strings.HasPrefix(err.Error(), "查询超时，请缩小时间范围或加条件") {
 		t.Fatalf("超时：%v", err)
