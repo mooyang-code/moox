@@ -14,7 +14,6 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn/eastmoneyfundflow"
 	"github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn/eastmoneymacro"
 	"github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn/eastmoneyselect"
-	"github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn/eastmoneyturnover"
 	"github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn/sina"
 	"github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn/sinafinance"
 	"github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn/sinahfq"
@@ -102,7 +101,7 @@ func build() *marketdata.Catalog {
 			}
 			return tdx.New(tdx.Config{Host: host, Port: port, Timeout: s.RateLimit.RequestTimeout, RateLimit: s.RateLimit, MaxBarsPerRequest: s.MaxBarsPerRequest}), nil
 		}),
-		// A 股日线的附加字段来源（复权、行业、财务、换手率、股本、大盘资金流、宏观货币、个股资金流、公司公告）：不取 K 线、不进路由配置，限速参数来自各自的数据源配置文件。
+		// A 股日线的附加字段来源（复权、行业、财务、股本与换手率、大盘资金流、宏观货币、个股资金流、公司公告）：不取 K 线、不进路由配置，限速参数来自各自的数据源配置文件。
 		entry(stockcn, marketdata.InstrumentEquity, "sina_hfq", "hfq_http", func(deps marketdata.Deps) (marketdata.MarketProvider, error) {
 			return sinahfq.New(sinahfq.Config{RateLimit: deps.Settings.RateLimit}), nil
 		}),
@@ -111,9 +110,6 @@ func build() *marketdata.Catalog {
 		}),
 		entry(stockcn, marketdata.InstrumentEquity, "sina_finance", "finance_http", func(deps marketdata.Deps) (marketdata.MarketProvider, error) {
 			return sinafinance.New(sinafinance.Config{RateLimit: deps.Settings.RateLimit}), nil
-		}),
-		entry(stockcn, marketdata.InstrumentEquity, "eastmoney_turnover", "turnover_http", func(deps marketdata.Deps) (marketdata.MarketProvider, error) {
-			return eastmoneyturnover.New(eastmoneyturnover.Config{RateLimit: deps.Settings.RateLimit}), nil
 		}),
 		entry(stockcn, marketdata.InstrumentEquity, "eastmoney_select", "select_http", func(deps marketdata.Deps) (marketdata.MarketProvider, error) {
 			return eastmoneyselect.New(eastmoneyselect.Config{RateLimit: deps.Settings.RateLimit}), nil

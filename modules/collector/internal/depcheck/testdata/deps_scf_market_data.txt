@@ -44,7 +44,6 @@ github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn/eastmone
 github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn/eastmoneyfundflow
 github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn/eastmoneymacro
 github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn/eastmoneyselect
-github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn/eastmoneyturnover
 github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn/sina
 github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn/sinafinance
 github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn/sinahfq
