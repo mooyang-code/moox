@@ -235,6 +235,7 @@ func (p *KlinePipeline) Execute(ctx context.Context, req Request) (*BatchComplet
 					fieldResult = startFields(fieldCtx, fieldReq, fieldFetches)
 				}
 				outcome := fieldResult()
+				deriveFields(fetched, outcome.values, fieldFetches)
 				fillExtraFields(fetched, outcome.values)
 				maps.Copy(failedFields, outcome.failed)
 			}
@@ -286,6 +287,7 @@ func (p *KlinePipeline) Execute(ctx context.Context, req Request) (*BatchComplet
 				// 只让选了没取到的附加字段的目标的这一项失败，其他目标照常写入。
 				fieldID, cause := failedField(slices.Collect(maps.Keys(failedFields)), failedFields)
 				results[index] = fieldFailure(item, fieldID, cause)
+				p.reportItemFailure(req, results[index], providerSymbol, selectedProvider, attempts, time.Since(fetchStarted), coverageStart, coverageEnd, cause)
 				for position := range failedTargets {
 					failedTargets[position].ErrorSummary = results[index].ErrorSummary
 				}

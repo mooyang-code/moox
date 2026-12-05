@@ -1,9 +1,13 @@
-// Package eastmoneyselect 提供 A 股的股本、每股股利、是否 ST 和涨跌幅限制比例，作为日线的附加字段。
+// Package eastmoneyselect 提供 A 股的股本、换手率、每股股利、是否 ST 和涨跌幅限制比例，作为日线的附加字段。
 //
 // 实时批次（FieldRequest.Realtime=true）向东方财富选股器取当日值（价格、市值、市盈率、股息率按盘中实时价计算，
 // 这里只取和价格无关的股本、每股股利与 ST 标记）；其余批次（首次接入补历史、补采、强制重拉）改向新浪股本变动历史页
 // 取总股本（TotalStock）与流通股本（LiuTongA），每股股利与是否 ST 补历史时留空。
 // 涨跌幅限制比例（limit_pct）按板块对区间内每个交易日算出值，不依赖当日值接口有没有返回。
+//
+// 换手率（turnover_rate）不单独取数：用这一根日线的成交量（股）除以流通股本再乘 100（单位百分比）。实时批次的流通股本
+// 来自选股器，与东方财富自己给的换手率口径相同；补历史用新浪的流通股本，个别股票与东方财富的流通股本口径不同（例如宁德时代
+// 新浪多算约 3.5%），换手率随之偏小，与 float_shares 列本来的差别一致。
 package eastmoneyselect
 
 import (
@@ -28,6 +32,8 @@ const (
 	FieldDividendPerShare = "dividend_per_share"
 	FieldIsST             = "is_st"
 	FieldLimitPct         = "limit_pct"
+	// FieldTurnoverRate 是换手率，单位是百分比（0.90 表示 0.90%），分母是流通股本。
+	FieldTurnoverRate = "turnover_rate"
 )
 
 type Config struct {
@@ -88,7 +94,29 @@ func (p *Provider) FieldSpecs() []marketdata.FieldSpec {
 		{ID: FieldDividendPerShare, Name: "每股股利", Group: marketdata.GroupTrading, Type: marketdata.FieldTypeDouble, Fill: "prev", Frequencies: daily},
 		{ID: FieldIsST, Name: "是否 ST", Group: marketdata.GroupTrading, Type: marketdata.FieldTypeInt, Fill: "prev", Frequencies: daily},
 		{ID: FieldLimitPct, Name: "涨跌幅限制比例", Group: marketdata.GroupTrading, Type: marketdata.FieldTypeDouble, Fill: "prev", Frequencies: daily},
+		{ID: FieldTurnoverRate, Name: "换手率", Group: marketdata.GroupTrading, Type: marketdata.FieldTypeDouble, Fill: "zero", Frequencies: daily},
 	}
+}
+
+// DerivedFrom 实现 marketdata.FieldDeriver：换手率由流通股本算出。
+func (p *Provider) DerivedFrom(field string) []string {
+	if strings.EqualFold(strings.TrimSpace(field), FieldTurnoverRate) {
+		return []string{FieldFloatShares}
+	}
+	return nil
+}
+
+// DeriveField 实现 marketdata.FieldDeriver：换手率 = 成交量（股）÷ 流通股本 × 100。
+// 没有流通股本、流通股本不是正数或成交量无效时不出值。
+func (p *Provider) DeriveField(field string, bar marketdata.NormalizedKline, values map[string]marketdata.FieldValue) (marketdata.FieldValue, bool) {
+	if !strings.EqualFold(strings.TrimSpace(field), FieldTurnoverRate) {
+		return marketdata.FieldValue{}, false
+	}
+	floatShares, ok := values[FieldFloatShares]
+	if !ok || !(floatShares.Double > 0) || bar.Volume < 0 || math.IsNaN(bar.Volume) || math.IsInf(bar.Volume, 0) {
+		return marketdata.FieldValue{}, false
+	}
+	return marketdata.DoubleField(bar.Volume / floatShares.Double * 100), true
 }
 
 type record struct {
