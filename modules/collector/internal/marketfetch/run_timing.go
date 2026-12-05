@@ -1,6 +1,7 @@
 package marketfetch
 
 import (
+	"fmt"
 	"sort"
 	"strconv"
 	"strings"
@@ -8,22 +9,24 @@ import (
 
 	"github.com/mooyang-code/moox/modules/collector/internal/domain"
 	"github.com/mooyang-code/moox/modules/collector/internal/httpclient"
-	"github.com/mooyang-code/moox/packages/clsreporter"
 )
 
 // 取数阶段耗时上报：整点前后行情源响应变慢时，批次摘要只能看到“整批取数用了几秒”，看不出慢在排队、DNS、建连、
 // TLS 握手还是行情源的首字节，也看不出有没有重试。这里把每个取数项的阶段耗时汇总进批次摘要，并把偏慢或重试过的
 // 单项（每批最多 maxSlowItemReports 条）单独上报，量级与失败明细同级，不逐项上报正常请求。
+//
+// 批次摘要里常做统计的耗时是独立的数值字段（便于求分位数），不常用的合成成文本字段（phase_max、fail、http），
+// 这样一条摘要的字段数在日志中心每条 32 个的上限之内。
 const (
-	clsLogTypeItemSlow = "market_fetch_item_slow"
-	clsLogTypeCommit   = "market_fetch_commit"
+	runLogTypeItemSlow = "market_fetch_item_slow"
+	runLogTypeCommit   = "market_fetch_commit"
 
 	// slowItemThreshold 是单项取数耗时的上报下限；重试过（尝试次数或 HTTP 请求数大于 1）的项不论快慢都上报。
 	slowItemThreshold = time.Second
 	// maxSlowItemReports 限制每个批次上报的偏慢单项条数，取最慢的几条。
 	maxSlowItemReports = 8
-	// clsTraceLimit 是逐次请求记录（attempt_trace）的长度上限；每次请求带阶段耗时与响应头线索，比错误全文长。
-	clsTraceLimit = 1600
+	// runTraceLimit 是逐次请求记录（attempt_trace）的长度上限，在日志中心字段值 1KB 的上限之内。
+	runTraceLimit = 1000
 )
 
 // itemTiming 是一个取数项的阶段耗时。
@@ -42,6 +45,12 @@ type itemTiming struct {
 	HTTP      httpclient.TraceSnapshot
 }
 
+// failureGroups 与 failurePhases 是合成字段 fail 里计数的顺序。
+var (
+	failureGroups = []string{"timeout", "reset", "tls", "dial", "status", "other"}
+	failurePhases = []string{"connect", "wait_response", "io"}
+)
+
 // batchTimingFields 把整批取数项的阶段耗时汇总成批次摘要的附加字段。
 func batchTimingFields(items []itemTiming, batchStart, fetchEnd, closeAt time.Time) map[string]string {
 	fields := map[string]string{}
@@ -51,6 +60,7 @@ func batchTimingFields(items []itemTiming, batchStart, fetchEnd, closeAt time.Ti
 	}
 	var fetch, queue, connect, tlsMs, dns, ttfb, failMs []int64
 	fails := map[string]int{}
+	failTotal, onReused := 0, 0
 	attempts, retried, requests, newConns, reusedConns := 0, 0, 0, 0, 0
 	for _, item := range items {
 		if !item.Recorded {
@@ -75,11 +85,11 @@ func batchTimingFields(items []itemTiming, batchStart, fetchEnd, closeAt time.Ti
 			if attempt.Kind == "" {
 				continue
 			}
-			fails["fail_total"]++
-			fails["fail_"+failureGroup(attempt.Kind)]++
-			fails["fail_in_"+failurePhaseGroup(attempt.Phase)]++
+			failTotal++
+			fails[failureGroup(attempt.Kind)]++
+			fails["in_"+failurePhaseGroup(attempt.Phase)]++
 			if attempt.Reused {
-				fails["fail_on_reused_conn"]++
+				onReused++
 			}
 			failMs = append(failMs, attempt.Ms)
 		}
@@ -92,28 +102,35 @@ func batchTimingFields(items []itemTiming, batchStart, fetchEnd, closeAt time.Ti
 	set("item_p90_ms", percentile(fetch, 90))
 	set("item_max_ms", percentile(fetch, 100))
 	set("queue_max_ms", percentile(queue, 100))
-	set("dns_max_ms", percentile(dns, 100))
 	set("connect_p90_ms", percentile(connect, 90))
-	set("connect_max_ms", percentile(connect, 100))
 	set("tls_p90_ms", percentile(tlsMs, 90))
-	set("tls_max_ms", percentile(tlsMs, 100))
+	phaseMax := fmt.Sprintf("dns=%d,connect=%d,tls=%d", percentile(dns, 100), percentile(connect, 100), percentile(tlsMs, 100))
 	if len(ttfb) > 0 {
 		set("ttfb_p50_ms", percentile(ttfb, 50))
 		set("ttfb_p90_ms", percentile(ttfb, 90))
-		set("ttfb_max_ms", percentile(ttfb, 100))
+		phaseMax += fmt.Sprintf(",ttfb=%d", percentile(ttfb, 100))
 	}
-	for key, count := range fails {
-		set(key, int64(count))
+	fields["phase_max"] = phaseMax
+	set("fail_total", int64(failTotal))
+	if failTotal > 0 {
+		var parts []string
+		for _, group := range failureGroups {
+			if n := fails[group]; n > 0 {
+				parts = append(parts, fmt.Sprintf("%s=%d", group, n))
+			}
+		}
+		for _, phase := range failurePhases {
+			if n := fails["in_"+phase]; n > 0 {
+				parts = append(parts, fmt.Sprintf("in_%s=%d", phase, n))
+			}
+		}
+		if onReused > 0 {
+			parts = append(parts, fmt.Sprintf("on_reused=%d", onReused))
+		}
+		parts = append(parts, fmt.Sprintf("p50_ms=%d,max_ms=%d", percentile(failMs, 50), percentile(failMs, 100)))
+		fields["fail"] = strings.Join(parts, ",")
 	}
-	if len(failMs) > 0 {
-		set("fail_ms_p50", percentile(failMs, 50))
-		set("fail_ms_max", percentile(failMs, 100))
-	}
-	set("attempts_total", int64(attempts))
-	set("retried", int64(retried))
-	set("http_requests", int64(requests))
-	set("conn_new", int64(newConns))
-	set("conn_reused", int64(reusedConns))
+	fields["http"] = fmt.Sprintf("requests=%d,attempts=%d,retried=%d,conn_new=%d,conn_reused=%d", requests, attempts, retried, newConns, reusedConns)
 	return fields
 }
 
@@ -133,15 +150,15 @@ func failureGroup(kind string) string {
 	}
 }
 
-// failurePhaseGroup 把失败所处阶段归并成：建立连接前（dns、connect、tls、get_conn）、等响应（已写出请求没有首字节）、读响应与写请求。
+// failurePhaseGroup 把失败所处阶段归并成：建立连接（dns、connect、tls、get_conn）、等响应（已写出请求没有首字节）、读响应与写请求。
 func failurePhaseGroup(phase string) string {
 	switch phase {
 	case "dns", "connect", "tls", "get_conn":
-		return "connect_phase"
+		return "connect"
 	case "wait_response":
 		return "wait_response"
 	default:
-		return "io_phase"
+		return "io"
 	}
 }
 
@@ -179,8 +196,6 @@ func (p *KlinePipeline) reportSlowItems(req Request, items []itemTiming, closeAt
 	}
 	for _, item := range picked {
 		fields := map[string]string{
-			"log_type": clsLogTypeItemSlow, "space_id": firstNonEmptyString(p.SpaceID, req.SpaceID), "function": p.FunctionName,
-			"batch_kind": string(req.BatchKind), "request_id": req.RequestID, "dataset_id": req.DatasetID, "frequency": req.Frequency,
 			"subject_id": item.Subject, "symbol": item.Symbol, "provider": item.Provider, "outcome": string(item.Outcome),
 			"fetch_ms": strconv.FormatInt(item.Fetch.Milliseconds(), 10), "queue_ms": strconv.FormatInt(item.Queue.Milliseconds(), 10),
 			"attempts": strconv.Itoa(item.Attempts), "http_requests": strconv.Itoa(item.HTTP.Requests),
@@ -191,30 +206,31 @@ func (p *KlinePipeline) reportSlowItems(req Request, items []itemTiming, closeAt
 		}
 		// 逐次请求的结果：失败的那一次停在哪个阶段、为什么失败、复用连接是否已空闲很久。
 		if trace := httpclient.AttemptsText(item.HTTP.Attempts); trace != "" {
-			fields["attempt_trace"] = truncateString(trace, clsTraceLimit)
+			fields["attempt_trace"] = truncateString(trace, runTraceLimit)
 		}
 		if !closeAt.IsZero() {
 			fields["since_close_start_ms"] = strconv.FormatInt(item.StartedAt.Sub(closeAt).Milliseconds(), 10)
 		}
-		p.Reporter.Report(clsreporter.Entry{Fields: fields})
+		p.Reporter.Report(p.runRecord("info", runLogTypeItemSlow,
+			fmt.Sprintf("取数偏慢 %s：%dms，尝试 %d 次，HTTP 请求 %d 次", item.Subject, item.Fetch.Milliseconds(), item.Attempts, item.HTTP.Requests), req, fields))
 	}
 }
 
-// reportCommit 上报批次写入 Storage 的耗时与完成时刻（相对收盘）。取数结束到写入完成之间的时间都算在这里。
+// reportCommit 上报批次写入 Storage 的耗时与完成时刻（相对收盘）。取数结束到写入完成之间的时间都算在这里；写入出错时记为 warn。
 func (p *KlinePipeline) reportCommit(req Request, rows int, datasets int, commit time.Duration, done, closeAt time.Time, writeErr error) {
 	if p == nil || p.Reporter == nil {
 		return
 	}
 	fields := map[string]string{
-		"log_type": clsLogTypeCommit, "space_id": firstNonEmptyString(p.SpaceID, req.SpaceID), "function": p.FunctionName,
-		"batch_kind": string(req.BatchKind), "request_id": req.RequestID, "dataset_id": req.DatasetID, "frequency": req.Frequency,
 		"rows": strconv.Itoa(rows), "datasets": strconv.Itoa(datasets), "commit_ms": strconv.FormatInt(commit.Milliseconds(), 10),
 	}
 	if !closeAt.IsZero() {
 		fields["since_close_done_ms"] = strconv.FormatInt(done.Sub(closeAt).Milliseconds(), 10)
 	}
+	level, message := "info", fmt.Sprintf("写入 %d 行（%d 个数据集），用时 %dms", rows, datasets, commit.Milliseconds())
 	if writeErr != nil {
-		fields["error"] = truncateString(writeErr.Error(), clsErrorLimit)
+		fields["error"] = truncateString(writeErr.Error(), runErrorLimit)
+		level, message = "warn", message+"，出错："+fields["error"]
 	}
-	p.Reporter.Report(clsreporter.Entry{Fields: fields})
+	p.Reporter.Report(p.runRecord(level, runLogTypeCommit, message, req, fields))
 }

@@ -10,7 +10,8 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/domain"
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
 	storagepb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
-	"github.com/mooyang-code/moox/packages/clsreporter"
+	"github.com/mooyang-code/moox/packages/gatewayclient"
+	"github.com/mooyang-code/moox/packages/logship/logshippb"
 )
 
 const (
@@ -272,9 +273,11 @@ type periodStorage interface {
 	CommitTimeSeriesBatch(context.Context, *storagepb.DatasetPeriodExpectation, []*storagepb.TimeSeriesBatchRow) error
 }
 
-// ItemReporter receives final per-item outcomes from the common invocation
-// handler. It is deliberately small so CLS remains an optional boundary.
+// ItemReporter 收这次调用的运行记录（批次摘要、失败项、慢项、提交，以及 panic 那一条），调用结束前由 Flush 一次发往日志中心。
+// 只有云函数入口装（serverless/market_data 的实例级缓冲），collector-stream 与本地执行端不装。
 type ItemReporter interface {
-	Report(clsreporter.Entry)
-	Flush(context.Context) error
+	// Report 收一条记录，可以并发调用（取数协程各自上报失败项）。
+	Report(*logshippb.LogRecord)
+	// Flush 经这次调用的入口网关客户端把攒下的记录发出去（一次 Ingest）；invoker 为空时不发、记录留到下一次。
+	Flush(ctx context.Context, invoker gatewayclient.Invoker) error
 }

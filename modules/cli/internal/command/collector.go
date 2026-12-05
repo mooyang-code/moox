@@ -121,7 +121,7 @@ func buildCollectorLinuxBinary(ctx context.Context, collectorRoot, outPath, vers
 		}
 		return os.WriteFile(outPath, raw, 0o755)
 	}
-	cmd := exec.CommandContext(ctx, "go", "build", "-trimpath", "-ldflags", fmt.Sprintf("-s -w -X main.Version=%s", version), "-o", outPath, "./cmd/scf/"+entrypoint)
+	cmd := exec.CommandContext(ctx, "go", "build", "-trimpath", "-ldflags", fmt.Sprintf("-s -w -X github.com/mooyang-code/moox/packages/buildinfo.Version=%s", version), "-o", outPath, "./cmd/scf/"+entrypoint)
 	cmd.Dir = collectorRoot
 	cmd.Env = append(os.Environ(), "GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0")
 	output, err := cmd.CombinedOutput()

@@ -78,25 +78,28 @@ func TestExecutionBinaryDependenciesMatchBaseline(t *testing.T) {
 	}
 }
 
-// controlPlanePackages 是执行面程序的依赖里不得出现的包：Collector 的库与 SQLite 驱动、控制面（含调腾讯云的 cloud/tencentcls 包与控制面 SDK）、
-// Admin 的协议和客户端。数据面写日志的 github.com/tencentcloud/tencentcloud-cls-sdk-go 不在此列。
+// controlPlanePackages 是执行面程序的依赖里不得出现的包：Collector 的库与 SQLite 驱动、控制面（含调腾讯云的 cloud 包与控制面 SDK）、
+// Admin 的协议和客户端。
 var controlPlanePackages = []string{
 	"/modules/collector/internal/store", "/modules/collector/internal/fetchplan",
 	"/modules/collector/internal/egressbalance", "/modules/collector/internal/cloud",
-	"/modules/admin/", "/packages/tencentcls", "github.com/tencentcloud/tencentcloud-sdk-go/",
+	"/modules/admin/", "github.com/tencentcloud/tencentcloud-sdk-go/",
 	"gorm.io/", "sqlite",
 }
 
-// scfForbiddenPackages 是云函数入口额外不得出现的包：
-// 控制面腾讯云 SDK（如 tencentcloud-sdk-go/tencentcloud/cls/v20201016）以及 EventBus / NATS 客户端与常驻指标上报包
-// （SCF 环境禁止任何 EventBus 变量，写日志只保留数据面 tencentcloud-cls-sdk-go）。
+// scfForbiddenPackages 是云函数入口额外不得出现的包（按子串比对）：控制面腾讯云 SDK、EventBus / NATS 客户端（SCF 环境禁止任何 EventBus 变量）。
 var scfForbiddenPackages = []string{
 	"github.com/tencentcloud/tencentcloud-sdk-go/",
 	"github.com/nats-io/nats.go",
-	"/packages/tencentcls",
-	"/packages/report",
 	"/packages/jetstream",
 	"/packages/events",
+}
+
+// scfForbiddenExact 是云函数入口不得出现、按完整导入路径比对的包：常驻指标上报包本身，与装配常驻组件日志插件的 logship。
+// 子包 packages/report/logsink 允许：云函数借用其中的日志记录转换，日志经入口网关报日志中心（serverless/market_data 的 runlog.go）。
+var scfForbiddenExact = []string{
+	repositoryPrefix + "packages/report",
+	repositoryPrefix + "packages/logship",
 }
 
 // 云函数程序与 collector-stream 不带 store、SQLite 驱动、控制面 SDK 与 Admin 的协议；
@@ -113,6 +116,11 @@ func TestExecutionBinariesExcludeControlPlane(t *testing.T) {
 			if name == "scf_market_data" {
 				for _, forbidden := range scfForbiddenPackages {
 					if strings.Contains(dependency, forbidden) {
+						t.Errorf("%s 依赖了云函数入口不该带的 %s", target, dependency)
+					}
+				}
+				for _, forbidden := range scfForbiddenExact {
+					if dependency == forbidden {
 						t.Errorf("%s 依赖了云函数入口不该带的 %s", target, dependency)
 					}
 				}
