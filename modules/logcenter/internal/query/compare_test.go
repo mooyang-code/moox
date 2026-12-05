@@ -2,6 +2,9 @@ package query
 
 import "testing"
 
+// lessString 是 compareValues 的字符串版。
+func lessString(a, b string) bool { return compareValues(parseValue(a), parseValue(b)) < 0 }
+
 // 取值比较的规则同 VictoriaLogs 的 lessString：整数、时间、数值各自按值比，其余按自然序。
 func TestLessString(t *testing.T) {
 	less := [][2]string{

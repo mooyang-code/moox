@@ -202,7 +202,13 @@ func (e *Engine) prepare(ctx context.Context, method string, start, end int64, c
 		failuresTotal.WithLabelValues(method, "timeout").Inc()
 		return nil, nil, nil, e.timeoutError()
 	}
+	// finish 可以重复调用，只有第一次生效：调用方 defer finish(nil) 兜底，查询中途 panic 时名额也会归还
+	released := false
 	finish := func(err error) error {
+		if released {
+			return err
+		}
+		released = true
 		<-e.slots
 		cancel()
 		durationSeconds.WithLabelValues(method).Observe(time.Since(began).Seconds())
@@ -317,6 +323,9 @@ func (e *Engine) Query(ctx context.Context, req Request) (Page, error) {
 	c, ctx, finish, err := e.prepare(ctx, "query", req.Start, req.End, condition{filter: req.Filter, logsql: req.LogsQL, pipes: true})
 	if err != nil {
 		return Page{}, err
+	}
+	if finish != nil {
+		defer finish(nil)
 	}
 	paging := c.paging
 	if !paging && req.Cursor != "" {
@@ -484,6 +493,9 @@ func (e *Engine) Hits(ctx context.Context, start, end int64, f Filter, logsqlTex
 	c, ctx, finish, err := e.prepare(ctx, "hits", start, end, condition{filter: f, logsql: logsqlText})
 	if err != nil {
 		return Hits{}, err
+	}
+	if finish != nil {
+		defer finish(nil)
 	}
 	if c.empty() {
 		return Hits{LogsQL: c.text}, nil

@@ -15,7 +15,10 @@ import (
 const (
 	blockMaxRows  = 8192    // 一个块最多的行数
 	blockMaxBytes = 4 << 20 // 一个块编码前最多的字节数
-	dictMaxValues = 256     // 块内取值不超过这么多个时用字典
+	// 一个块最多的“不同字段键数 × 行数”。编码时每个键分配一列行数长的数组，
+	// 组件若把变量当字段键，不按格数切块会让内存按键数 × 行数涨到几 GB。
+	blockMaxCells = 1 << 20
+	dictMaxValues = 256 // 块内取值不超过这么多个时用字典
 	dictMaxBytes  = 16 << 10
 	zstdLevel     = zstd.SpeedDefault
 )
