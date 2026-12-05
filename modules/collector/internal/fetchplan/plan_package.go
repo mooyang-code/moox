@@ -115,8 +115,8 @@ func (r *PlanReconciler) packageError() error {
 	return cause
 }
 
-// packageGate 在没有可用代码包时判断对账能否继续。云上已经有这个空间的计划函数时，它们要升级到最新的代码包，
-// 继续下发新环境会让旧代码读不了，所以仍然拦住；一个函数也没有（例如数据集全部是推送）就放行。
+// packageGate 在没有可用代码包时判断对账能否继续。云上已经有这个空间的定时函数时，它们要升级到最新的代码包，
+// 继续下发新环境会让旧代码读不了，所以仍然拦住；一个也没有（例如数据集全部是推送，只有补采函数）就放行。
 func (r *PlanReconciler) packageGate(ctx context.Context) error {
 	if strings.TrimSpace(r.Deploy.PackageName) == "" || strings.TrimSpace(r.Deploy.CloudAccountID) == "" || strings.TrimSpace(r.packageID()) != "" {
 		return nil
@@ -127,7 +127,7 @@ func (r *PlanReconciler) packageGate(ctx context.Context) error {
 			return r.fail("cloud", fmt.Errorf("cannot tell whether cloud functions need the missing code package: %w", err))
 		}
 		for _, ref := range refs {
-			if r.ownsRef(ref) {
+			if r.ownsRef(ref) && !isBackfillFunctionName(ref.Name) {
 				return r.fail("package", r.packageError())
 			}
 		}

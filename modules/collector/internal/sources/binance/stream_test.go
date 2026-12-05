@@ -102,7 +102,7 @@ func TestStreamDecodeControlAndStatusMessages(t *testing.T) {
 	require.Equal(t, []stream.Event{{Kind: stream.EventControl, ID: 3}}, events)
 	events, err = swap.Decode(fixture(t, "subscribe_error.json"), time.Now())
 	require.NoError(t, err)
-	require.Equal(t, stream.EventControl, events[0].Kind)
+	require.Equal(t, stream.EventError, events[0].Kind, "带请求号的错误回执按请求失败处理，不记为被拒")
 	require.Equal(t, 4, events[0].ID)
 	require.Contains(t, events[0].Err, "Invalid request")
 	events, err = swap.Decode(fixture(t, "swap_contract_info.json"), time.Now())

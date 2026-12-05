@@ -55,6 +55,30 @@ func TestParseSubjectKeepsExchangeSymbolForm(t *testing.T) {
 	}
 }
 
+// ProviderCode 按数据源给出交易所的写法：币安 BTCUSDT；OKX 现货 BTC-USDT、永续 BTC-USDT-SWAP；没有规则的数据源报错。
+func TestProviderCodeFollowsTheSource(t *testing.T) {
+	rules := Rules{}
+	for _, tc := range []struct {
+		provider   string
+		instrument marketdata.InstrumentType
+		subjectID  string
+		want       string
+	}{
+		{"binance", marketdata.InstrumentSpot, "BTC-USDT", "BTCUSDT"},
+		{"binance", marketdata.InstrumentSwap, "BTC-USDT-SWAP", "BTCUSDT"},
+		{"okx", marketdata.InstrumentSpot, "btc-usdt", "BTC-USDT"},
+		{" OKX ", marketdata.InstrumentSwap, "ETH-USDT", "ETH-USDT-SWAP"},
+	} {
+		got, err := rules.ProviderCode(tc.provider, tc.instrument, tc.subjectID)
+		require.NoError(t, err, tc.provider)
+		require.Equal(t, tc.want, got, "%s %s", tc.provider, tc.instrument)
+	}
+	_, err := rules.ProviderCode("gate", marketdata.InstrumentSpot, "BTC-USDT")
+	require.ErrorIs(t, err, marketdata.ErrUnsupportedSymbol)
+	_, err = rules.ProviderCode("okx", marketdata.InstrumentSpot, "BTC-USDT-SWAP")
+	require.Error(t, err, "后缀与品种不符")
+}
+
 func TestSubjectAttributes(t *testing.T) {
 	rules := Rules{}
 	require.Equal(t,

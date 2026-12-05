@@ -226,7 +226,7 @@
           </div>
           <a-table row-key="key" size="mini" :data="streamConnRows" :pagination="false" :bordered="{ cell: true }">
             <template #columns>
-              <a-table-column title="市场" data-index="market" :width="90" />
+              <a-table-column title="市场" data-index="market" :width="130" />
               <a-table-column title="频率" data-index="frequency" :width="70" />
               <a-table-column title="流数" data-index="streams" :width="70" align="right" />
               <a-table-column title="已订阅" :width="80" align="center">

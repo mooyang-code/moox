@@ -19,14 +19,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// fakeExchange 是按币安组合流协议应答的本地 WS 服务：订阅回执、可拒绝的流、服务端 ping、推送与断线。
+// fakeExchange 是按币安组合流协议应答的本地 WS 服务：订阅回执、可拒绝的流（配合 rejectingSource）、服务端 ping、推送与断线。
 type fakeExchange struct {
 	t      *testing.T
 	server *httptest.Server
 	mu     sync.Mutex
 	conns  map[*websocket.Conn]map[string]bool
 	reject map[string]bool
-	// transient 是请求里带这个流时、还要回几次“请求过于频繁”（配合 transientSource 当成暂时性错误）。
+	// transient 是请求里带这个流时、还要回几次“请求过于频繁”（币安解码成带请求号的错误事件）。
 	transient map[string]int
 	requests  []string
 	opened    atomic.Int32
@@ -154,7 +154,7 @@ func startManager(t *testing.T, exchange *fakeExchange, opts stream.ManagerOptio
 	source, err := binance.NewStreamSource("spot", binance.StreamConfig{SpotEndpoints: []string{exchange.url()}, MessagesPerSecond: 50})
 	require.NoError(t, err)
 	sink := &eventSink{}
-	manager := stream.NewConnManager(source, sink.add, opts)
+	manager := stream.NewConnManager(rejectingSource{source}, sink.add, opts)
 	ctx, cancel := context.WithCancel(context.Background())
 	manager.Start(ctx)
 	t.Cleanup(func() { cancel(); manager.Close() })
@@ -242,29 +242,25 @@ func TestConnManagerRetriesRejectedStreamsOnlyOnReconnect(t *testing.T) {
 	require.Eventually(t, func() bool { return exchange.push("xrpusdt@kline_1m", "XRPUSDT", 0) == 1 }, 3*time.Second, 20*time.Millisecond)
 }
 
-// transientSource 把“请求过于频繁”的回执当成带请求号的暂时性错误（EventError），其余照币安的解码。
-type transientSource struct{ stream.Source }
+// rejectingSource 把“Invalid request”的错误回执当成交易所永久拒绝这个流（回执 EventControl 带 Err，例如 OKX 的标的不存在），
+// 其余照币安的解码：币安带请求号的错误回执都按请求失败处理，测试用它模拟会拒绝单个流的交易所。
+type rejectingSource struct{ stream.Source }
 
-func (s transientSource) Decode(raw []byte, receivedAt time.Time) ([]stream.Event, error) {
+func (s rejectingSource) Decode(raw []byte, receivedAt time.Time) ([]stream.Event, error) {
 	events, err := s.Source.Decode(raw, receivedAt)
 	for i := range events {
-		if events[i].Kind == stream.EventControl && strings.Contains(events[i].Err, "Too many requests") {
-			events[i].Kind = stream.EventError
+		if events[i].Kind == stream.EventError && events[i].ID > 0 && strings.Contains(events[i].Err, "Invalid request") {
+			events[i].Kind = stream.EventControl
 		}
 	}
 	return events, err
 }
 
-// 带请求号的暂时性错误：这次订阅算失败，关掉连接按退避重连、整条重订；流不记为被拒。
+// 带请求号的错误回执（币安的“请求过于频繁”）：这次订阅算失败，关掉连接按退避重连、整条重订；流不记为被拒。
 func TestConnManagerReconnectsOnATransientRequestError(t *testing.T) {
 	exchange := newFakeExchange(t)
 	exchange.transient["btcusdt@kline_1m"] = 1
-	source, err := binance.NewStreamSource("spot", binance.StreamConfig{SpotEndpoints: []string{exchange.url()}, MessagesPerSecond: 50})
-	require.NoError(t, err)
-	manager := stream.NewConnManager(transientSource{source}, func(stream.Event) {}, stream.ManagerOptions{CheckInterval: 20 * time.Millisecond})
-	ctx, cancel := context.WithCancel(context.Background())
-	manager.Start(ctx)
-	t.Cleanup(func() { cancel(); manager.Close() })
+	manager, _ := startManager(t, exchange, stream.ManagerOptions{CheckInterval: 20 * time.Millisecond})
 	manager.Apply(map[string][]string{"1m": {"btcusdt@kline_1m"}})
 	require.Eventually(t, func() bool { return exchange.opened.Load() == 2 && manager.Ready() }, 5*time.Second, 10*time.Millisecond, "第一次订阅失败，重连后订上")
 	require.Zero(t, manager.Status()[0].Rejected, "暂时性错误不记为被拒")

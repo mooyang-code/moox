@@ -19,12 +19,12 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 )
 
-// testFieldOffers：funding_rate 只有永续有来源；basis 现货和永续都有来源，只支持 1h。
+// testFieldOffers：funding_rate 只有币安永续有来源（K 线来源提供的字段，只给币安的任务）；basis 现货和永续都有来源，只支持 1h。
 func testFieldOffers() marketdata.FieldOffers {
 	funding := marketdata.FieldSpec{ID: "funding_rate", Name: "资金费率", Group: marketdata.GroupDerivatives, Type: marketdata.FieldTypeDouble, Fill: "zero", Frequencies: []string{"1h", "1d"}}
 	basis := marketdata.FieldSpec{ID: "basis", Name: "基差", Group: marketdata.GroupDerivatives, Type: marketdata.FieldTypeDouble, Fill: "prev", Frequencies: []string{"1h"}}
 	return marketdata.FieldOffers{
-		{MarketID: "crypto", Instrument: "swap", ProviderID: "binance", ProviderName: "Binance", Spec: funding},
+		{MarketID: "crypto", Instrument: "swap", ProviderID: "binance", ProviderName: "Binance", Spec: funding, KlineSource: true},
 		{MarketID: "crypto", Instrument: "spot", ProviderID: "fake_basis", ProviderName: "模拟基差", Spec: basis},
 		{MarketID: "crypto", Instrument: "swap", ProviderID: "fake_basis", ProviderName: "模拟基差", Spec: basis},
 	}
@@ -35,6 +35,7 @@ func TestValidateCollectionTaskTagRoutesExtraFields(t *testing.T) {
 	tags := map[string]*storagepb.Tag{
 		"binance_spot": {TagId: "binance_spot", Attributes: map[string]string{"sync.source": "binance", "market_type": "spot"}},
 		"binance_swap": {TagId: "binance_swap", Attributes: map[string]string{"sync.source": "binance", "market_type": "swap"}},
+		"okx_swap":     {TagId: "okx_swap", Attributes: map[string]string{"sync.source": "okx", "market_type": "swap"}},
 	}
 	service := &Service{datasetSrc: tagValidationSource{tags: tags}, fieldOffers: testFieldOffers()}
 	validate := func(frequency, fields string, tagIDs ...string) error {
@@ -48,6 +49,9 @@ func TestValidateCollectionTaskTagRoutesExtraFields(t *testing.T) {
 	require.ErrorContains(t, validate("1m", `"close","funding_rate"`, "binance_swap"), "输出字段 funding_rate 只支持 1h、1d 频率")
 	// 标签的市场下没有来源。
 	require.ErrorContains(t, validate("1h", `"close","basis","funding_rate"`, "binance_spot"), "输出字段 funding_rate 在标签 binance_spot 的市场 spot（数据源 binance）下没有来源")
+	// 币安提供的资金费率只给币安的任务：OKX 永续选不了；不是 K 线来源提供的字段（basis）不限数据源。
+	require.ErrorContains(t, validate("1h", `"close","funding_rate"`, "okx_swap"), "输出字段 funding_rate 在标签 okx_swap 的市场 swap（数据源 okx）下没有来源")
+	require.NoError(t, validate("1h", `"close","basis"`, "okx_swap"))
 	// 不是附加字段的输出字段不受这条规则约束。
 	require.NoError(t, validate("1m", `"close","volume"`, "binance_spot"))
 
@@ -58,6 +62,15 @@ func TestValidateCollectionTaskTagRoutesExtraFields(t *testing.T) {
 	require.ErrorContains(t, service.validateCollectionTaskTagRoutes(context.Background(), domain.CollectionTask{SpaceID: "crypto", DataType: "kline_resample",
 		CollectParams: `{"source_dataset_id":"a","source_frequency":"1m","target_frequency":"1h","source_series_tag":"venue:binance","output_fields":["close","basis"]}`}),
 		"重采样不能合成附加字段 basis")
+
+	// 云函数名按任务的空间、数据源与品种校验长度，超长时拒绝建任务。
+	var checked []string
+	service.checkFunctionNames = func(spaceID, provider, marketType string) error {
+		checked = []string{spaceID, provider, marketType}
+		return fmt.Errorf("云函数名超长")
+	}
+	require.EqualError(t, validate("1h", `"close"`, "okx_swap"), "云函数名超长")
+	require.Equal(t, []string{"crypto", "okx", "swap"}, checked)
 }
 
 // A 股 1h 任务可以选 adj_factor，但不能选仅支持 1d 的行业字段；同时接受 1h 频率本身。

@@ -92,7 +92,7 @@ func (r *PlanReconciler) upgradeLaggingFunctions(ctx context.Context) error {
 	return nil
 }
 
-// timerFunctionRefs 返回已生效计划与未生效计划里的全部定时函数在云上的位置。
+// timerFunctionRefs 返回已生效计划与未生效计划里的全部定时函数在云上的位置（退役项不算，同 plannedNames）。
 func (r *PlanReconciler) timerFunctionRefs(ctx context.Context) (map[string]cloud.FunctionRef, error) {
 	refs := map[string]cloud.FunctionRef{}
 	for _, load := range []func(context.Context, string) (*store.FetchPlanRecord, error){r.Store.LatestApplied, r.Store.Open} {
@@ -108,7 +108,7 @@ func (r *PlanReconciler) timerFunctionRefs(ctx context.Context) (map[string]clou
 			return nil, err
 		}
 		for name, function := range content.Functions {
-			if function.IsSCF() {
+			if function.Target != nil && function.IsSCF() {
 				refs[name] = r.functionRef(name, function.Region)
 			}
 		}
