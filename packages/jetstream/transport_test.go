@@ -19,15 +19,22 @@ func TestPublishRawAndFetchLeavesBusinessDecodingToCaller(t *testing.T) {
 	ensureTestStream(t, client, "TEST", "moox.test.>")
 	consumer := newTestConsumer(t, client, "raw", time.Second)
 	defer consumer.Close()
-	if _, err := client.PublishRaw(context.Background(), "moox.test.raw.v1", "raw-1", []byte("not decoded here"), "application/vnd.moox.event+protobuf"); err != nil {
+	if _, err := client.PublishRaw(context.Background(), "moox.test.raw.v1", "raw-1", "trace-1", []byte("not decoded here"), "application/vnd.moox.event+protobuf"); err != nil {
 		t.Fatal(err)
 	}
 	delivery := fetchOne(t, consumer)
-	if string(delivery.RawData) != "not decoded here" || delivery.RawMessageID != "raw-1" {
+	if string(delivery.RawData) != "not decoded here" || delivery.RawMessageID != "raw-1" || delivery.TraceID != "trace-1" {
 		t.Fatalf("raw delivery = %+v", delivery)
 	}
 	if err := delivery.Ack(context.Background()); err != nil {
 		t.Fatal(err)
+	}
+	// 不合格的追踪号不写消息头。
+	if _, err := client.PublishRaw(context.Background(), "moox.test.raw.v1", "raw-2", "bad id", []byte("x"), "application/octet-stream"); err != nil {
+		t.Fatal(err)
+	}
+	if delivery := fetchOne(t, consumer); delivery.TraceID != "" {
+		t.Fatalf("不合格的号不应写进消息头：%q", delivery.TraceID)
 	}
 }
 
@@ -37,11 +44,11 @@ func TestPublishRawDuplicateUsesNATSMessageID(t *testing.T) {
 	client := connectTestClient(t, url)
 	defer client.Close()
 	ensureTestStream(t, client, "TEST", "moox.test.>")
-	first, err := client.PublishRaw(context.Background(), "moox.test.raw.v1", "same", []byte("body"), "application/octet-stream")
+	first, err := client.PublishRaw(context.Background(), "moox.test.raw.v1", "same", "", []byte("body"), "application/octet-stream")
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := client.PublishRaw(context.Background(), "moox.test.raw.v1", "same", []byte("body"), "application/octet-stream")
+	second, err := client.PublishRaw(context.Background(), "moox.test.raw.v1", "same", "", []byte("body"), "application/octet-stream")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -76,7 +76,7 @@ const hosts: DeploymentHost[] = [
   { host_id: "factor", address: "198.51.100.20", region: "lan", status: "enabled", reachability: "outbound" }
 ];
 const layout: Record<string, string[]> = {
-  control: ["admin", "eventbus", "monitor", "collector", "factor-mgr", "strategy"],
+  control: ["admin", "eventbus", "monitor", "logcenter", "collector", "factor-mgr", "strategy"],
   storage: ["storage-primary", "storage-view", "archive-worker"],
   overseas: ["trade", "egress-proxy", "collector-stream"],
   factor: ["factor-engine"]
@@ -129,6 +129,25 @@ describe("service topology", () => {
     for (const host of hosts)
       expect(edge(edges, key(host.host_id, "host-gateway"), key("control", "admin"))).toMatchObject({ category: "ops" });
     expect(edges.some(item => item.from === item.to)).toBe(false);
+  });
+
+  it("files every component's log shipping to the log center under monitoring, not business calls", () => {
+    const { edges } = build();
+    const logCenter = key("control", "logcenter");
+    const into = edges.filter(item => item.to === logCenter);
+    // 上报方遍布各台主机（含各主机的网关），都是监控巡检
+    expect(edge(edges, key("storage", "storage-primary"), logCenter)).toMatchObject({ category: "monitor", route: "cross" });
+    expect(edge(edges, key("overseas", "host-gateway"), logCenter)).toMatchObject({ category: "monitor", route: "cross" });
+    expect(edge(edges, key("control", "collector"), logCenter)).toMatchObject({ category: "monitor", route: "local" });
+    expect(into.filter(item => item.category === "business")).toEqual([]);
+    // 管理台与命令行的检索仍是运维管控
+    expect(edges.find(item => item.from === "ext:console" && item.to === logCenter)).toMatchObject({
+      category: "ops",
+      services: ["trpc.moox.logcenter.LogCenter"]
+    });
+    expect(edges.find(item => item.from === "ext:moox-cli" && item.to === logCenter)?.category).toBe("ops");
+    // 别的服务仍按调用方判定
+    expect(edge(edges, key("control", "collector"), key("storage", "storage-primary"))?.category).toBe("business");
   });
 
   it("links external identities and console callers as external sources", () => {

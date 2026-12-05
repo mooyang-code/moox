@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -63,7 +64,6 @@ func renderHost(t *testing.T, cfg *topology.Config, host string) (Output, []stri
 	output, err := Render(Request{
 		Config: cfg, Catalog: catalog, Host: cfg.HostByID(host), Components: components, HostComponents: components,
 		ReadSource: readRepository, Identity: fakeIdentity(t, cfg, catalog, host, components),
-		CLS: topology.CLSWriter{WriterSecretID: "cls-id", WriterSecretKey: "cls-key"},
 	})
 	require.NoError(t, err)
 	return output, components
@@ -158,9 +158,38 @@ func TestRenderedConfigsUseAbsolutePaths(t *testing.T) {
 			for _, writer := range logWriters(document) {
 				require.Equal(t, "/data/moox/logs/"+id, member(writer, "log_path").Value, id)
 				require.Equal(t, "50", member(writer, "max_size").Value, "%s 的文件日志单个 50MiB", id)
-				require.Equal(t, "5", member(writer, "max_backups").Value, "%s 的文件日志保留 5 份", id)
+				require.Equal(t, "10", member(writer, "max_backups").Value, "%s 的文件日志保留 10 份", id)
+				require.Equal(t, "3", member(writer, "max_age").Value, "%s 的文件日志最多留 3 天", id)
 			}
 		}
+	}
+}
+
+// 主机网关、主机采集器、因子引擎与归档 worker 原来没有文件日志（日志中心设计 3.3）：都要渲染出带文件输出的 tRPC 配置。
+// 上面那段遍历在文件不存在时跳过，这里逐个点名。
+func TestRenderedTRPCConfigsHaveFileLogs(t *testing.T) {
+	cfg := exampleConfig(t, "")
+	seen := map[string]bool{}
+	for _, host := range cfg.Hosts() {
+		output, components := renderHost(t, cfg, host.Name)
+		for _, id := range components {
+			switch id {
+			case "host-gateway", "host-agent", "factor-engine", "archive-worker":
+			default:
+				continue
+			}
+			seen[id] = true
+			raw, ok := output.Files[path.Join("config", id, "trpc_go.yaml")]
+			require.True(t, ok, "%s@%s 没有渲染 trpc_go.yaml", id, host.Name)
+			document, err := parseYAML(raw.Data)
+			require.NoError(t, err)
+			writers := logWriters(document)
+			require.NotEmpty(t, writers, "%s@%s 的 trpc_go.yaml 没有文件日志", id, host.Name)
+			require.Equal(t, "/data/moox/logs/"+id, member(writers[0], "log_path").Value, id)
+		}
+	}
+	for _, id := range []string{"host-gateway", "host-agent", "factor-engine", "archive-worker"} {
+		require.True(t, seen[id], "示例配置没有覆盖组件 %s", id)
 	}
 }
 
@@ -187,19 +216,50 @@ func TestRenderedFactorEngineConfigSetsEveryPath(t *testing.T) {
 	}
 }
 
+// 每个组件（含主机网关、主机采集器、外部程序与 logcenter）的环境文件都带上 logship 建网关客户端要的变量（日志中心设计 5.4）。
+// 调用方名取 MOOX_SERVICE_NAME、签名主机取 MOOX_NODE_ID：任一与组件 ID、主机不符，这个组件的日志都发不出去
+// （不在调用方名单里被丢、验签被拒一直重发，或建不成客户端），而且每分钟只有一行标准错误，所以逐个核对。
+func TestRenderWritesLogshipEnvironmentForEveryComponent(t *testing.T) {
+	cfg := exampleConfig(t, "")
+	catalog, err := servicecatalog.LoadEmbedded()
+	require.NoError(t, err)
+	seen := map[string]bool{}
+	for _, host := range cfg.Hosts() {
+		output, components := renderHost(t, cfg, host.Name)
+		for _, id := range components {
+			seen[id] = true
+			raw, ok := output.Files[path.Join("secrets", "env", id+".env")]
+			require.True(t, ok, "%s@%s 没有环境文件", id, host.Name)
+			values := map[string]string{}
+			for _, line := range strings.Split(strings.TrimSpace(string(raw.Data)), "\n") {
+				key, value, ok := strings.Cut(line, "=")
+				require.True(t, ok, line)
+				unquoted, err := strconv.Unquote(value)
+				require.NoError(t, err, line)
+				values[key] = unquoted
+			}
+			require.Equal(t, id, values["MOOX_SERVICE_NAME"], "%s@%s", id, host.Name)
+			require.Equal(t, host.Name, values["MOOX_NODE_ID"], "%s@%s", id, host.Name)
+			require.Equal(t, "/data/moox/secrets/host.key", values["MOOX_HOST_KEY_FILE"], "%s@%s", id, host.Name)
+			require.Equal(t, "/data/moox/secrets/moox-ca.crt", values["MOOX_CA_FILE"], "%s@%s", id, host.Name)
+			require.Equal(t, "127.0.0.1:11002", values["MOOX_GATEWAY_LOCAL_ADDRESS"], "%s@%s", id, host.Name)
+		}
+	}
+	for _, component := range catalog.Components {
+		require.True(t, seen[component.ID], "示例配置没有覆盖组件 %s", component.ID)
+	}
+}
+
 func TestRenderWritesIdentityAndRuntimeEnvironment(t *testing.T) {
 	cfg := exampleConfig(t, "")
-	cfg.Logging.CLS = topology.LoggingCLS{Enabled: true, Endpoint: "ap-nanjing.cls.tencentcs.com", TopicID: "topic-1", MinLevel: "warn"}
 	output, _ := renderHost(t, cfg, "control")
 	collector := string(output.Files["secrets/env/collector.env"].Data)
 	require.Contains(t, collector, `MOOX_INSTANCE_ID="collector@control"`)
 	require.Contains(t, collector, `MOOX_NODE_ID="control"`)
 	require.Contains(t, collector, `MOOX_EVENTBUS_URL="tls://203.0.113.11:4222"`, "EventBus 不在控制机上，连它所在主机的对外地址")
-	require.Contains(t, collector, `MOOX_LOG_CLS_SECRET_KEY="cls-key"`)
+	require.Contains(t, collector, `MOOX_CLS_RETENTION_DAYS="2"`, "云函数采集日志主题的保留天数来自 [logging] retention_days")
 	require.NotContains(t, collector, "MOOX_BOOT_ID", "启动标识由进程自己生成")
 	require.NotContains(t, collector, "MOOX_BINARY_SHA256", "二进制摘要由进程启动时自己算")
-	// host-agent 没有声明 cls 凭据，拿不到写入密钥。
-	require.NotContains(t, string(output.Files["secrets/env/host-agent.env"].Data), "MOOX_LOG_CLS")
 	// 环境文件与全部秘密文件都是 0600。
 	for name, file := range output.Files {
 		require.Equal(t, os.FileMode(0o600), file.Mode, name)
@@ -392,23 +452,9 @@ func TestStatusAndVersionChange(t *testing.T) {
 }
 
 func TestPreflightRenderChecksAllHostsAndRejectsObsoleteOverrides(t *testing.T) {
-	secrets, err := topology.ParseSecrets([]byte(`[admin]
-username = "admin"
-password = "admin-test-password"
-
-[tencent_cloud]
-secret_id = "AKID-test-secret"
-secret_key = "cloud-test-secret"
-
-[logging.cls]
-writer_secret_id = "cls-id"
-writer_secret_key = "cls-key"
-`))
-	require.NoError(t, err)
-
 	// 示例拓扑与带外部对象存储配置的拓扑均可通过预检试渲染。
 	cfg := exampleConfig(t, "\n[archive_object_store]\nendpoint = \"cos.ap-nanjing.myqcloud.com\"\nregion = \"ap-nanjing\"\nbucket = \"moox-archive-1250000000\"\nurl_style = \"virtual\"\nsecret_id = \"archive-cos\"\n")
-	require.NoError(t, PreflightRender(cfg, &secrets, repositoryRoot))
+	require.NoError(t, PreflightRender(cfg, repositoryRoot))
 
 	// 旧键路径在预检阶段即报错，不必等到清空主机后部署才暴露。
 	cases := map[string]string{
@@ -421,7 +467,7 @@ writer_secret_key = "cls-key"
 	for name, extra := range cases {
 		t.Run(name, func(t *testing.T) {
 			badCfg := exampleConfig(t, extra)
-			err := PreflightRender(badCfg, &secrets, repositoryRoot)
+			err := PreflightRender(badCfg, repositoryRoot)
 			require.ErrorContains(t, err, "config_invalid")
 		})
 	}

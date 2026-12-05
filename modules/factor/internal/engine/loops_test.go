@@ -34,7 +34,7 @@ func TestHeartbeatLeaseConflictStopsAndRecovers(t *testing.T) {
 	}}
 	beat := &heartbeater{client: client, lease: lease, status: func() domain.EngineStatus {
 		return domain.EngineStatus{CatalogHash: "hash-1", ComputeWorkers: 8}
-	}, onChange: func() { changes++ }, now: time.Now}
+	}, onChange: func(context.Context) { changes++ }, now: time.Now}
 
 	require.NoError(t, beat.BeatOnce(context.Background()))
 	require.False(t, lease.Conflict())

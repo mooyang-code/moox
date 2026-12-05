@@ -32,11 +32,11 @@ func (s *Service) publishFollowMarker(ctx context.Context, ref datasetRef, chang
 	message := &eventpb.EventMessage{}
 	payload := &eventpb.DatasetPeriodCompleted{}
 	if err := proto.Unmarshal(change.GetMarker(), message); err != nil {
-		log.Errorf("storage view 跳过无法解析的完成标记 view=%s/%s 序号=%d：%v", ref.spaceID, ref.datasetID, change.GetSequence(), err)
+		log.ErrorContextf(ctx, "storage view 跳过无法解析的完成标记 view=%s/%s 序号=%d：%v", ref.spaceID, ref.datasetID, change.GetSequence(), err)
 		return nil
 	}
 	if err := proto.Unmarshal(message.GetPayload(), payload); err != nil {
-		log.Errorf("storage view 跳过无法解析的完成标记 view=%s/%s 序号=%d 事件=%s：%v", ref.spaceID, ref.datasetID, change.GetSequence(), message.GetEventId(), err)
+		log.ErrorContextf(ctx, "storage view 跳过无法解析的完成标记 view=%s/%s 序号=%d 事件=%s：%v", ref.spaceID, ref.datasetID, change.GetSequence(), message.GetEventId(), err)
 		return nil
 	}
 	runtime := s.runtimeOf(ref)
@@ -45,7 +45,7 @@ func (s *Service) publishFollowMarker(ctx context.Context, ref datasetRef, chang
 	}
 	ready, eventID, ok := followReadyEvent(ref, message, payload)
 	if !ok {
-		log.Errorf("storage view 跳过来源不认识的完成标记 view=%s/%s 序号=%d 来源=%q", ref.spaceID, ref.datasetID, change.GetSequence(), payload.GetSource())
+		log.ErrorContextf(ctx, "storage view 跳过来源不认识的完成标记 view=%s/%s 序号=%d 来源=%q", ref.spaceID, ref.datasetID, change.GetSequence(), payload.GetSource())
 		return nil
 	}
 	opts := events.PublishOptions{EventID: eventID, OccurredAt: time.UnixMilli(ready.GetReadyAt()).UTC(), SpaceID: ref.spaceID, SubjectID: ref.datasetID}
@@ -55,7 +55,7 @@ func (s *Service) publishFollowMarker(ctx context.Context, ref datasetRef, chang
 		return err
 	}
 	if _, err := registry.Encode(events.ViewDataReady, ready, opts); err != nil {
-		log.Errorf("storage view 跳过无法通过契约校验的就绪事件 %s（%s/%s 第 %d 期）：%v", eventID, ref.spaceID, ref.datasetID, payload.GetPeriodTime(), err)
+		log.ErrorContextf(ctx, "storage view 跳过无法通过契约校验的就绪事件 %s（%s/%s 第 %d 期）：%v", eventID, ref.spaceID, ref.datasetID, payload.GetPeriodTime(), err)
 		return nil
 	}
 	publishStart := time.Now()
@@ -68,7 +68,7 @@ func (s *Service) publishFollowMarker(ctx context.Context, ref datasetRef, chang
 		}
 		s.metrics.ObserveReadyPublishRetry(ref.spaceID, ref.datasetID, "view_data_ready")
 		if permanentReadyPublishError(err) {
-			log.Errorf("storage view 跳过无法发布的就绪事件 %s（%s/%s 第 %d 期）：%v", eventID, ref.spaceID, ref.datasetID, payload.GetPeriodTime(), err)
+			log.ErrorContextf(ctx, "storage view 跳过无法发布的就绪事件 %s（%s/%s 第 %d 期）：%v", eventID, ref.spaceID, ref.datasetID, payload.GetPeriodTime(), err)
 			return nil
 		}
 		if errors.Is(err, jetstream.ErrPublishTimeout) || errors.Is(err, jetstream.ErrConnection) || errors.Is(err, jetstream.ErrClosed) {
@@ -80,7 +80,7 @@ func (s *Service) publishFollowMarker(ctx context.Context, ref datasetRef, chang
 	if ms := change.GetCreatedAt(); ms > 0 {
 		sinceCommit = time.Since(time.UnixMilli(ms))
 	}
-	log.Infof("storage view 周期就绪 view=%s/%s 来源=%s 期=%d 标记提交到发布=%s 发布=%s",
+	log.InfoContextf(ctx, "storage view 周期就绪 view=%s/%s 来源=%s 期=%d 标记提交到发布=%s 发布=%s",
 		ref.spaceID, ref.datasetID, payload.GetSource(), payload.GetPeriodTime(), sinceCommit.Round(time.Millisecond), time.Since(publishStart).Round(time.Millisecond))
 	return nil
 }

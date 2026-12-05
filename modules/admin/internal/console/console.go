@@ -11,6 +11,7 @@ import (
 	"github.com/mooyang-code/moox/modules/admin/internal/service/auth"
 	"github.com/mooyang-code/moox/packages/gatewayclient"
 	"github.com/mooyang-code/moox/packages/servicecatalog"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"trpc.group/trpc-go/trpc-go"
 	"trpc.group/trpc-go/trpc-go/codec"
 	"trpc.group/trpc-go/trpc-go/log"
@@ -77,8 +78,11 @@ func (hr *HTTPRouter) buildControlRouter() *mux.Router {
 }
 
 func (hr *HTTPRouter) handleConsoleRequest(w http.ResponseWriter, r *http.Request) {
-	ctx, message := codec.WithCloneMessage(r.Context())
-	defer codec.PutBackMessage(message)
+	// 第一步定下这次请求的追踪号（浏览器带了合格的号就沿用），先写进响应头：之后不管哪一步提前返回都带着它。
+	// 号放在上下文里，网关客户端与本机分派（再过一遍过滤器 tracectx 时沿用）都从上下文取。
+	ctx := tracecontext.Start(r.Context(), r.Header.Get(tracecontext.Header))
+	defer codec.PutBackMessage(codec.Message(ctx))
+	w.Header().Set(tracecontext.Header, tracecontext.FromContext(ctx))
 	r = r.WithContext(ctx)
 
 	// 解析请求参数
@@ -137,7 +141,7 @@ func (hr *HTTPRouter) handleConsoleRequest(w http.ResponseWriter, r *http.Reques
 	}
 
 	ctx = gatewayclient.WithCallMetadata(ctx, gatewayclient.CallMetadata{
-		SpaceID: headers["space_id"], UserID: headers["user_id"], TraceID: headers["trace_id"],
+		SpaceID: headers["space_id"], UserID: headers["user_id"],
 	})
 	if rawRoute {
 		if !rawAndServe(ctx, w, r, serviceID, method) {
@@ -168,7 +172,7 @@ func (hr *HTTPRouter) handleConsoleRequest(w http.ResponseWriter, r *http.Reques
 	if headers["space_id"] != authorizedSpace {
 		headers["space_id"] = authorizedSpace
 		ctx = gatewayclient.WithCallMetadata(ctx, gatewayclient.CallMetadata{
-			SpaceID: authorizedSpace, UserID: headers["user_id"], TraceID: headers["trace_id"],
+			SpaceID: authorizedSpace, UserID: headers["user_id"],
 		})
 	}
 	var target RPCForwarder = hr.gateway
@@ -176,7 +180,7 @@ func (hr *HTTPRouter) handleConsoleRequest(w http.ResponseWriter, r *http.Reques
 	for _, service := range admin.Services {
 		if service.Path == spec.Path {
 			if hr.local == nil {
-				writeForwardError(ctx, w, errors.New("local Admin dispatcher is unavailable"), headers)
+				writeForwardError(ctx, w, errors.New("local Admin dispatcher is unavailable"))
 				return
 			}
 			target = hr.local
@@ -184,7 +188,7 @@ func (hr *HTTPRouter) handleConsoleRequest(w http.ResponseWriter, r *http.Reques
 		}
 	}
 	if target == nil {
-		writeForwardError(ctx, w, errors.New("console gateway is unavailable"), headers)
+		writeForwardError(ctx, w, errors.New("console gateway is unavailable"))
 		return
 	}
 	if serviceID == "storage" && injectSpace {
@@ -206,7 +210,7 @@ func (hr *HTTPRouter) handleConsoleRequest(w http.ResponseWriter, r *http.Reques
 		clearSessionCookie(w)
 	}
 	if err != nil {
-		writeForwardError(ctx, w, err, headers)
+		writeForwardError(ctx, w, err)
 		return
 	}
 	if login != nil && login.Issued != nil {
@@ -275,9 +279,6 @@ func readRequestBody(r *http.Request) ([]byte, error) {
 // extractGatewayHeaders 取透传给下游与写响应要用的请求头。用户与会话只来自 Cookie，请求头里的一概不认。
 func extractGatewayHeaders(r *http.Request) map[string]string {
 	headers := make(map[string]string)
-	if traceID := r.Header.Get("X-Trace-Id"); traceID != "" {
-		headers["trace_id"] = traceID
-	}
 	if acceptEncoding := r.Header.Get("Accept-Encoding"); acceptEncoding != "" {
 		headers["accept_encoding"] = acceptEncoding
 	}

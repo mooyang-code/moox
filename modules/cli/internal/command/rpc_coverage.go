@@ -37,6 +37,9 @@ var handWrittenCoverage = map[string]string{
 	"trpc.moox.strategy.StrategyMgr/GetLifecycle":      "lifecycle status",
 	"trpc.moox.trade.TradeConsoleService/GetLifecycle": "lifecycle status",
 
+	"trpc.moox.logcenter.LogCenter/Query": "logs query",
+	"trpc.moox.logcenter.LogCenter/Hits":  "logs hits",
+
 	"trpc.moox.storage.Metadata/AddTagMembers":    "metadata tag members",
 	"trpc.moox.storage.Metadata/RemoveTagMembers": "metadata tag members",
 	"trpc.moox.storage.PrimaryStore/UpsertFields": "import",

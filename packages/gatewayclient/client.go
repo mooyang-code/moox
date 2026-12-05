@@ -25,6 +25,7 @@ import (
 	_ "github.com/mooyang-code/moox/packages/gatewayauth/nativewire"
 	"github.com/mooyang-code/moox/packages/gatewayclient/relay"
 	"github.com/mooyang-code/moox/packages/servicecatalog"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"trpc.group/trpc-go/trpc-go/codec"
 	"trpc.group/trpc-go/trpc-go/errs"
 )
@@ -159,6 +160,9 @@ type Client struct {
 	closed      atomic.Bool
 	onFailure   atomic.Pointer[func(CallFailure)]
 }
+
+// ErrNoDeployment 表示服务目录里这个服务没有启用的部署（还没部署好或正在调整），调用方可以稍后重试。
+var ErrNoDeployment = errors.New("service has no enabled deployment")
 
 var hostID = regexp.MustCompile(`^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$`)
 
@@ -440,8 +444,13 @@ func (c *Client) Forward(ctx context.Context, service, method string, serializat
 			}
 		}
 		metadata := CallMetadataFromContext(ctx)
+		traceID := metadata.TraceID
+		if traceID == "" {
+			// 没显式填追踪号时用上下文里这次请求、这一轮的号（过滤器 tracectx 或 tracecontext.Start 放进去的）。
+			traceID = tracecontext.FromContext(ctx)
+		}
 		for name, value := range map[string]string{
-			"X-Space-Id": metadata.SpaceID, "X-User-Id": metadata.UserID, "X-Trace-Id": metadata.TraceID,
+			"X-Space-Id": metadata.SpaceID, "X-User-Id": metadata.UserID, tracecontext.Header: traceID,
 		} {
 			if value != "" {
 				headers.Set(name, value)
@@ -526,7 +535,7 @@ func (c *Client) endpoint(ctx context.Context, service, previous string) (endpoi
 	c.mu.RUnlock()
 	hosts := slices.Clone(directory.Services[service])
 	if len(hosts) == 0 {
-		return endpoint{}, fmt.Errorf("service has no enabled deployment")
+		return endpoint{}, ErrNoDeployment
 	}
 	slices.Sort(hosts)
 	if want := CallMetadataFromContext(ctx).HostID; want != "" {

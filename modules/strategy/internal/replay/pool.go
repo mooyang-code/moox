@@ -274,7 +274,10 @@ func RunPool(ctx context.Context, run PoolRun) (PoolRunResult, error) {
 		return PoolRunResult{}, errors.New("策略池的成员与程序不一致")
 	}
 	shared := &sharedReads{Client: run.Client}
-	runner := &Runner{Client: shared, Now: run.Now, Logf: run.Logf}
+	runner := &Runner{Client: shared, Now: run.Now}
+	if run.Logf != nil {
+		runner.Logf = func(_ context.Context, format string, args ...any) { run.Logf(format, args...) }
+	}
 	resolved := run.Resolved
 	views, subjects, err := loadMarketViews(ctx, shared, run.SpaceID, resolved)
 	if err != nil {
@@ -397,7 +400,7 @@ func (r *Runner) replayPool(ctx context.Context, job store.Replay, strategy dsl.
 	book := r.newBook(job, resolved, acc)
 	exitWith := func(err error) (Metrics, error) {
 		if flushErr := book.flush(ctx); flushErr != nil {
-			r.logf("回放 %s 退出前落盘已算出的周期失败：%v", job.ReplayID, flushErr)
+			r.logf(ctx, "回放 %s 退出前落盘已算出的周期失败：%v", job.ReplayID, flushErr)
 		}
 		return acc.finish(), err
 	}

@@ -141,7 +141,7 @@ func decodeError(name string, err error) error {
 	return fmt.Errorf("config_invalid: %s 的值类型不对或不是合法的 TOML", name)
 }
 
-// undecodedError 先找放错文件的秘密段，指明是哪一段、该放到哪里；都不是时报第一个不认识的键。
+// undecodedError 先找放错文件的秘密段与已经删除的段，指明是哪一段、该怎么改；都不是时报第一个不认识的键。
 func undecodedError(keys []toml.Key) error {
 	for _, key := range keys {
 		if message := removedInConfig(key); message != "" {
@@ -160,18 +160,13 @@ func removedInConfig(key toml.Key) string {
 	if len(key) == 0 {
 		return ""
 	}
-	at := func(i int) string {
-		if i < len(key) {
-			return key[i]
-		}
-		return ""
-	}
 	switch key[0] {
 	case "admin", "tencent_cloud":
 		return fmt.Sprintf("moox.toml 里出现了 %s：它是秘密，要写在同目录的 %s 里（moox.toml 只放拓扑与部署参数）", secretSections[key[0]], SecretsFileName)
 	case "logging":
-		if at(1) == "cls" && (at(2) == "writer_secret_id" || at(2) == "writer_secret_key") {
-			return "logging.cls." + at(2) + " 是秘密，要写在同目录的 " + SecretsFileName + " 的 [logging.cls] 里"
+		// [logging.cls] 原来配服务日志上报 CLS：服务日志改为上报日志中心后整段删除，单独指明是哪一段。
+		if len(key) > 1 && key[1] == "cls" {
+			return "moox.toml 里的 [logging.cls] 已经不用了（服务日志改为上报日志中心，不再上报 CLS）：删掉这一段，[logging] 的 retention_days 保留"
 		}
 	}
 	return ""

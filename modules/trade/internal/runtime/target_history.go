@@ -44,7 +44,7 @@ func (p *TargetHistoryPruner) RunAll(ctx context.Context) error {
 		return p.Store.DeleteTargetHistoryBefore(ctx, before, limit)
 	})
 	if deleted > 0 {
-		log.Infof("交易：清理有效期截止超过 7 天的目标历史 %d 条", deleted)
+		log.InfoContextf(ctx, "交易：清理有效期截止超过 7 天的目标历史 %d 条", deleted)
 	}
 	return err
 }

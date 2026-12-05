@@ -5,6 +5,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/mooyang-code/moox/packages/tracecontext"
 )
 
 type MatcherScanner interface{ Scan(context.Context) error }
@@ -98,14 +100,15 @@ func (w *PaperMatcherWorker) Run(ctx context.Context) error {
 	defer w.setReady(false)
 	ticker := time.NewTicker(w.Interval)
 	defer ticker.Stop()
+	// 每次扫描是一轮，各有一个追踪号。
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
-			w.scan(ctx)
+			w.scan(tracecontext.Start(ctx, ""))
 		case <-w.wake:
-			w.scan(ctx)
+			w.scan(tracecontext.Start(ctx, ""))
 		}
 	}
 }

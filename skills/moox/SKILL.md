@@ -60,7 +60,7 @@ MooX 是自托管、单用户的量化系统：行情采集 → 数据存储 →
 
 ## 几条容易踩的规则
 
-- **排查顺序固定**：先看 CLI 给出的错误码和原因，查 [`references/install.md`](references/install.md) 的常见问题；再用 `setup logs --host <主机> --component <组件>` 看日志（只读，不用再次授权）；还看不清就停下，向用户说清停在哪一步、已确认的事实和不确定的地方。不把产物包源码当主要排查手段，路线走不通时不要自己绕路。
+- **排查顺序固定**：先看 CLI 给出的错误码和原因，查 [`references/install.md`](references/install.md) 的常见问题；再用 `logs query --component <组件> --important` 在日志中心看错误与关键事件（`--since` 默认 1 小时，按需放宽）；日志中心还没装好、查不到或要看崩溃输出时，用 `setup logs --host <主机> --component <组件>` 看主机上的文件日志与 journald（都是只读，不用再次授权）；还看不清就停下，向用户说清停在哪一步、已确认的事实和不确定的地方。不把产物包源码当主要排查手段，路线走不通时不要自己绕路。
 - **重试**：重试前先说明这次改变了什么；什么都没变就不重试。只有 `ssh_disconnected` 可以直接用同样的参数重跑。
 - **下结论要有证据**：没看到错误码或日志，不说“产物有问题”，不建议回退版本，不把资源不足、端口竞态这类猜测写成结论。
 - **不手工处理进程**：不 `kill`、不上机 `stop`，也不用重启机器解决部署问题，这些都绕过了维护锁和身份核对。端口被占时按占用者处理：非 MooX 程序问用户；装过的机器让用户通过 `setup install` 预检选保留数据（`--keep`）或全部覆盖（`--wipe`），或单独卸载（`setup wipe`）；失败尝试的残留由 CLI 自动清理。
@@ -92,8 +92,9 @@ SCF 函数运行在各地域的 VPC 里，只经同地域入口主机网关的�
 
 ### 腾讯云 CLS 日志
 
+CLS 里只有云函数采集日志（失败明细、批次摘要等）；各服务自己的日志在日志中心，用 `logs query` 查。
 查询、核对 CLS 日志用 `skills/moox/scripts/cls_search.py`（[`references/cls-query.md`](references/cls-query.md)）。先用 `--query '*'` 和较窄的时间范围看原始记录，
-确认 `service_name` 字段建了索引再按它过滤。汇报 Topic、时间范围、条数、RequestId，不打印 CLS 凭据；缺 SDK 时安装 `tencentcloud-sdk-python-cls`。
+确认 `log_type` 等字段建了索引再按它过滤。汇报 Topic、时间范围、条数、RequestId，不打印 CLS 凭据；缺 SDK 时安装 `tencentcloud-sdk-python-cls`。
 
 ## 开发者（在源码仓库里工作时）
 

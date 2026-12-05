@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"github.com/mooyang-code/moox/packages/events/eventpb"
 	"sort"
 	"strconv"
 	"strings"
@@ -15,6 +14,8 @@ import (
 
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
 	"github.com/mooyang-code/moox/packages/events"
+	"github.com/mooyang-code/moox/packages/events/eventpb"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -155,7 +156,7 @@ func (p *NoticePublisher) sealGroup(ctx context.Context, group *noticeGroup) err
 		return err
 	}
 	raw, err := p.Registry.MarshalMessage(events.CollectorKlineBackfilled, payload, events.PublishOptions{
-		EventID: id, OccurredAt: now, SpaceID: group.spaceID, SubjectID: group.datasetID,
+		EventID: id, OccurredAt: now, SpaceID: group.spaceID, SubjectID: group.datasetID, TraceID: tracecontext.FromContext(ctx),
 	})
 	if err != nil {
 		return fmt.Errorf("encode backfilled event: %w", err)

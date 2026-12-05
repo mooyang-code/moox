@@ -7,12 +7,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/mooyang-code/moox/packages/events/eventpb"
 	"strings"
 	"time"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
 	"github.com/mooyang-code/moox/packages/events"
+	"github.com/mooyang-code/moox/packages/events/eventpb"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 )
 
 // Notice 是一条下架通知。
@@ -94,7 +95,7 @@ func (r *Registrar) Register(ctx context.Context, notice Notice) (created bool, 
 		raw, err := r.Registry.MarshalMessage(events.InstrumentDelistScheduled, &eventpb.InstrumentDelistScheduled{
 			Exchange: notice.Exchange, Market: notice.Market, ExchangeSymbol: notice.Symbol, DelistAt: delistAt.UnixMilli(),
 			Source: notice.Source, FirstSeenAt: now.UnixMilli(), Scope: notice.Scope,
-		}, events.PublishOptions{EventID: eventID, OccurredAt: now, SpaceID: events.SystemSpaceID, SubjectID: subject})
+		}, events.PublishOptions{EventID: eventID, OccurredAt: now, SpaceID: events.SystemSpaceID, SubjectID: subject, TraceID: tracecontext.FromContext(ctx)})
 		if err != nil {
 			return store.OutboxEvent{}, fmt.Errorf("生成下架事件失败: %w", err)
 		}

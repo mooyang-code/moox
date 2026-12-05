@@ -43,7 +43,7 @@ func sqliteLayout(component, dbFile string) StatefulComponentLayout {
 	}
 }
 
-// statefulComponentLayouts 按固定顺序列出全部 12 个有状态组件的持久化布局清单。
+// statefulComponentLayouts 按固定顺序列出全部 13 个有状态组件的持久化布局清单。
 // host-gateway、host-agent、egress-proxy、collector-stream 无需要保留的持久化状态，不在此列。
 var statefulComponentLayouts = []StatefulComponentLayout{
 	sqliteLayout("admin", "admin.db"),
@@ -94,6 +94,13 @@ var statefulComponentLayouts = []StatefulComponentLayout{
 			{Kind: "nonempty_file", Path: []string{"archive", ".state", "staging.db"}},
 		},
 	},
+	{
+		Component:  "logcenter",
+		FormatPath: []string{"data", "logcenter", pkgdataformat.FileName},
+		Checks: []DataPathCheck{
+			{Kind: "nonempty_dir", Path: []string{"data", "logcenter", "partitions"}},
+		},
+	},
 }
 
 // StatefulLayouts 返回全部有状态组件的布局清单副本（供 inspect.py 等消费）。
@@ -114,7 +121,7 @@ func StatefulLayouts() []StatefulComponentLayout {
 	return out
 }
 
-// StatefulComponents 返回全部 12 个参与数据格式比对的有状态组件 ID 列表（副本）。
+// StatefulComponents 返回全部 13 个参与数据格式比对的有状态组件 ID 列表（副本）。
 func StatefulComponents() []string {
 	out := make([]string, len(statefulComponentLayouts))
 	for i, item := range statefulComponentLayouts {

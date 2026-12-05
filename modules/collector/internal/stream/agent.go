@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -71,24 +72,24 @@ func (a *Agent) Applied() PlanVersion {
 	return a.applied
 }
 
-// Run 运行到 ctx 结束。
+// Run 运行到 ctx 结束。心跳、定时上报、唤醒上报与退出前的上报各算一轮，各有一个追踪号。
 func (a *Agent) Run(ctx context.Context) {
 	heartbeat := time.NewTicker(heartbeatInterval)
 	report := time.NewTicker(reportInterval)
 	defer heartbeat.Stop()
 	defer report.Stop()
-	a.beat(ctx)
+	a.beat(tracecontext.Start(ctx, ""))
 	for {
 		select {
 		case <-ctx.Done():
-			a.flush(context.WithoutCancel(ctx))
+			a.flush(tracecontext.Start(context.WithoutCancel(ctx), ""))
 			return
 		case <-heartbeat.C:
-			a.beat(ctx)
+			a.beat(tracecontext.Start(ctx, ""))
 		case <-report.C:
-			a.flush(ctx)
+			a.flush(tracecontext.Start(ctx, ""))
 		case <-a.wake:
-			a.flush(ctx)
+			a.flush(tracecontext.Start(ctx, ""))
 		}
 	}
 }
@@ -98,7 +99,7 @@ func (a *Agent) beat(ctx context.Context) {
 	defer cancel()
 	latest, err := a.Client.Heartbeat(callCtx, a.Applied(), a.Runtime.Status())
 	if err != nil {
-		log.Warnf("collector-stream heartbeat failed: %v", err)
+		log.WarnContextf(ctx, "collector-stream heartbeat failed: %v", err)
 		return
 	}
 	// 提交预留随心跳下发：配置变化不改计划版本，也要让已有的 Gate 用上新值。
@@ -114,13 +115,13 @@ func (a *Agent) beat(ctx context.Context) {
 	version, items, reserve, err := a.Client.Pull(pullCtx)
 	cancelPull()
 	if err != nil {
-		log.Warnf("collector-stream pull plan failed: %v", err)
+		log.WarnContextf(ctx, "collector-stream pull plan failed: %v", err)
 		return
 	}
 	a.Runtime.SetCommitReserve(reserve)
 	if err := a.Runtime.Apply(items); err != nil {
 		// 有市场起不来：不确认这个版本，下一次心跳重试。
-		log.Errorf("collector-stream apply plan %d failed: %v", version.ID, err)
+		log.ErrorContextf(ctx, "collector-stream apply plan %d failed: %v", version.ID, err)
 		return
 	}
 	if a.Local != nil {
@@ -129,7 +130,7 @@ func (a *Agent) beat(ctx context.Context) {
 	a.mu.Lock()
 	a.applied = version
 	a.mu.Unlock()
-	log.Infof("collector-stream applied plan %d items=%d", version.ID, len(items))
+	log.InfoContextf(ctx, "collector-stream applied plan %d items=%d", version.ID, len(items))
 	// 立即回报，Collector 看到确认才算下发完成。
 	confirmCtx, cancelConfirm := context.WithTimeout(ctx, 5*time.Second)
 	defer cancelConfirm()
@@ -151,7 +152,7 @@ func (a *Agent) flush(ctx context.Context) {
 	callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if err := a.Client.Report(callCtx, stats, suspects); err != nil {
-		log.Warnf("collector-stream report failed: %v", err)
+		log.WarnContextf(ctx, "collector-stream report failed: %v", err)
 		a.mu.Lock()
 		// 失败时放回，下次再报；统计有上限，疑似下架不丢。
 		a.stats = append(stats[max(0, len(stats)+len(a.stats)-maxBufferedStats):], a.stats...)

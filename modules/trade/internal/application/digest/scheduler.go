@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -28,8 +29,10 @@ func (s *Service) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
-			if err := s.RunTick(ctx); err != nil && ctx.Err() == nil {
-				log.WarnContextf(ctx, "资产日报巡检失败：%v", err)
+			// 每次巡检是一轮，各有一个追踪号。
+			roundCtx := tracecontext.Start(ctx, "")
+			if err := s.RunTick(roundCtx); err != nil && ctx.Err() == nil {
+				log.WarnContextf(roundCtx, "资产日报巡检失败：%v", err)
 			}
 		}
 	}

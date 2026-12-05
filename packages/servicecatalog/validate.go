@@ -190,7 +190,7 @@ func (c Catalog) validateIdentities(components map[string]bool) (map[string]bool
 }
 
 // validateMethodCallers 校验方法的 callers 与 operators。callers 只能是组件或 identities 里的身份，不重复；
-// 人操作的 console、moox-cli 只能写在 operators 里；host-gateway 只用于 GatewayControl。
+// 人操作的 console、moox-cli 只能写在 operators 里；host-gateway 只用于 GatewayControl 与上报日志的 LogCenter.Ingest。
 func validateMethodCallers(servicePath string, method Method, ids, identities map[string]bool) error {
 	seen := map[string]bool{}
 	for _, caller := range method.Callers {
@@ -200,8 +200,8 @@ func validateMethodCallers(servicePath string, method Method, ids, identities ma
 		seen[caller] = true
 		switch {
 		case caller == hostGatewayCaller:
-			if servicePath != GatewayControlPath {
-				return fmt.Errorf("host-gateway callers are restricted to GatewayControl")
+			if servicePath != GatewayControlPath && (servicePath != LogCenterPath || method.Name != "Ingest") {
+				return fmt.Errorf("host-gateway callers are restricted to GatewayControl and LogCenter.Ingest")
 			}
 		case caller == OperatorConsole || caller == OperatorMooxCLI:
 			return fmt.Errorf("service %q method %q lists %q in callers; use operators", servicePath, method.Name, caller)

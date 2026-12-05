@@ -13,6 +13,7 @@ import (
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
 	"github.com/mooyang-code/moox/modules/trade/internal/telemetry"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"gorm.io/gorm"
 	"trpc.group/trpc-go/trpc-go/log"
 )
@@ -61,8 +62,10 @@ func (w *AttentionWorker) Run(ctx context.Context) error {
 	ticker := time.NewTicker(attentionInterval)
 	defer ticker.Stop()
 	for {
-		if err := w.Scan(ctx); err != nil && ctx.Err() == nil {
-			log.ErrorContextf(ctx, "交易关注项扫描失败：%v", err)
+		// 每次扫描是一轮，各有一个追踪号。
+		roundCtx := tracecontext.Start(ctx, "")
+		if err := w.Scan(roundCtx); err != nil && ctx.Err() == nil {
+			log.ErrorContextf(roundCtx, "交易关注项扫描失败：%v", err)
 		}
 		select {
 		case <-ctx.Done():

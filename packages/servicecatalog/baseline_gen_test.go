@@ -165,12 +165,15 @@ func TestGenerateACLBaseline(t *testing.T) {
 	}
 }
 
-// compileBaselineTopology 是编译基线的固定拓扑：routes_test.go 的三主机拓扑，再加上已有测试里放过的 control 上的 archive-mgr
-// 与只能出站的因子机（因子引擎、归档 worker）。三主机拓扑没有出站主机，中转许可是空的，也缺这三个组件的路由，所以补上。
+// compileBaselineTopology 是编译基线的固定拓扑：routes_test.go 的三主机拓扑，再加上已有测试里放过的 control 上的 archive-mgr、
+// 默认部署在 control 的日志中心，与只能出站的因子机（因子引擎、归档 worker）。三主机拓扑没有出站主机，中转许可是空的，
+// 也缺这几个组件的路由，所以补上。
 func compileBaselineTopology() Topology {
 	t := productionTopology()
 	t.Hosts = append(t.Hosts, Host{ID: "factor", Address: "192.168.0.103", Status: Enabled, Reachability: ReachabilityOutbound})
-	t.Deployments = append(t.Deployments, Deployment{HostID: "control", ComponentID: "archive-mgr", Status: Enabled})
+	for _, id := range []string{"archive-mgr", "logcenter"} {
+		t.Deployments = append(t.Deployments, Deployment{HostID: "control", ComponentID: id, Status: Enabled})
+	}
 	for _, id := range []string{"host-gateway", "host-agent", "factor-engine", "archive-worker"} {
 		t.Deployments = append(t.Deployments, Deployment{HostID: "factor", ComponentID: id, Status: Enabled})
 	}

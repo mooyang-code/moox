@@ -66,8 +66,20 @@ func TestInternalGatewayCallersAreAllowedInCatalog(t *testing.T) {
 		"modules/collector/internal/klinecheck/backfill.go":  true,
 	}
 
+	// logship 由全部常驻组件空白引入（scripts/check/check-logship.sh 检查），调用方随所在组件变化：
+	// 除 logcenter 外的全部组件（logcenter 自己的日志直接写本地存储，不引入 logship）。
+	var logshipCallers []string
+	for _, component := range catalog.Components {
+		if component.ID != "logcenter" {
+			logshipCallers = append(logshipCallers, component.ID)
+		}
+	}
+
 	// 每个内部调用文件的提取规则：文件内直接调 gateway.Invoke / Forward 或经本地辅助函数调 Invoke / Forward。
 	specs := map[string]gatewayCallSiteSpec{
+		"packages/logship/logship.go": {
+			methodCallers: map[string][]string{"Ingest": logshipCallers},
+		},
 		"modules/archive/internal/bootstrap/datasets.go": {
 			caller: "archive-mgr",
 		},
@@ -322,6 +334,13 @@ func TestInternalGatewayCallersAreAllowedInCatalog(t *testing.T) {
 	for _, caller := range expectedInternalCallers {
 		require.Greater(t, seenCallers[caller], 0, "未枚举到内部组件 %q 的任何 gatewayclient 调用", caller)
 	}
+	// 全部常驻组件（含 host-gateway、host-agent）都在 LogCenter.Ingest 的调用方里，logcenter 自己不在（设计 5.6）。
+	require.Contains(t, logshipCallers, "host-gateway")
+	require.Contains(t, logshipCallers, "host-agent")
+	for _, caller := range logshipCallers {
+		require.True(t, catalog.Allowed(caller, "trpc.moox.logcenter.LogCenter", "Ingest"), "常驻组件 %q 不在 Ingest 的调用方里", caller)
+	}
+	require.False(t, catalog.Allowed("logcenter", "trpc.moox.logcenter.LogCenter", "Ingest"))
 }
 
 func fileHasGatewayInvokeOrForward(file *ast.File) bool {

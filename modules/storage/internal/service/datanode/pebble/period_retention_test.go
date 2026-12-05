@@ -27,7 +27,7 @@ func TestCleanupExpiredBucketsRemovesLedgerAndMarkersBeforeCutoff(t *testing.T) 
 		result, err := store.CommitTimeSeriesBatch(ctx, commit, []TimeSeriesBatchItem{{SeriesIndex: 0, Row: goldenRow(goldenSpace, goldenDataset, goldenFreq, series[0], period, 1)}})
 		require.NoError(t, err)
 		require.Equal(t, "complete", result.Status)
-		raw, _, err := BuildProducerPeriodCompletedMessage(goldenSpace, &pb.DatasetPeriodCompletedMarker{
+		raw, _, err := BuildProducerPeriodCompletedMessage(goldenSpace, "", &pb.DatasetPeriodCompletedMarker{
 			DatasetId: goldenDataset, Frequency: goldenFreq, PeriodTime: period.Unix(), Status: "complete",
 			UniverseSubjectIds: []string{"BTC-USDT"},
 			CauseEventId:       "source-ready", CompletedAt: period.Add(time.Minute).UnixMilli(),

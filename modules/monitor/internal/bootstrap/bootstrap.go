@@ -45,8 +45,6 @@ func Initialize(ctx context.Context, s *server.Server, configPath string) (*serv
 		log.ErrorContextf(ctx, "初始化 monitor schema 失败: %v", err)
 		return nil, err
 	}
-	// Monitor 自己的重要日志直接写库，不绕 EventBus；要赶在创建指标上报之前接上（先接入者生效）。
-	attachOwnLogs(mgr.Repositories().Logs)
 	runtimeCtx, cancelRuntime := context.WithCancel(ctx)
 	runtime := &Runtime{StartedAt: time.Now(), cancel: cancelRuntime, Store: mgr, Repositories: mgr.Repositories()}
 	runtime.Gateway, err = cfg.OpenGateway(func(err error) { log.WarnContextf(ctx, "monitor gateway directory refresh: %v", err) })

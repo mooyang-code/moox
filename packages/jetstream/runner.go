@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"github.com/nats-io/nats.go"
 	trpc "trpc.group/trpc-go/trpc-go"
 )
@@ -170,7 +171,7 @@ func (r *Runner) handleSequentialBatch(ctx context.Context, deliveries []*Delive
 	for index, delivery := range deliveries {
 		if ctx.Err() != nil {
 			for _, pending := range deliveries[index:] {
-				r.releaseOnStop(ctx, pending, HandlerResult{})
+				r.releaseOnStop(deliveryContext(ctx, pending), pending, HandlerResult{})
 			}
 			return batchErr
 		}
@@ -193,8 +194,9 @@ func (r *Runner) handleSequentialBatch(ctx context.Context, deliveries []*Delive
 			// these delayed deliveries, so ordered domains must reject stale work.
 			for _, pending := range deliveries[index+1:] {
 				pendingResult := HandlerResult{Decision: RETRY, Delay: result.Delay}
-				pendingActionErr := ApplyHandlerResult(ctx, pending, pendingResult)
-				r.reportAction(ctx, pending, pendingResult, pendingActionErr)
+				pendingCtx := deliveryContext(ctx, pending)
+				pendingActionErr := ApplyHandlerResult(pendingCtx, pending, pendingResult)
+				r.reportAction(pendingCtx, pending, pendingResult, pendingActionErr)
 				if pendingActionErr != nil {
 					batchErr = errors.Join(batchErr, fmt.Errorf("apply pending handler result: %w", pendingActionErr))
 				}
@@ -302,6 +304,7 @@ func (r *Runner) runConcurrent(ctx context.Context) error {
 }
 
 func (r *Runner) handle(ctx context.Context, delivery *Delivery) (HandlerResult, error, error) {
+	ctx = deliveryContext(ctx, delivery)
 	stopHeartbeat := make(chan struct{})
 	heartbeatErrs := make(chan error, 1)
 	var heartbeatWG sync.WaitGroup
@@ -339,6 +342,15 @@ heartbeatDone:
 		actionErr = fmt.Errorf("apply handler result: %w", actionErr)
 	}
 	return result, inProgressErr, actionErr
+}
+
+// deliveryContext 给一条消息的处理建上下文（tracecontext.Start）：追踪号用消息头里的号，没有或不合格就生成，
+// 日志另带 event_id（消息 ID 就是事件 ID）。处理函数、确认动作与 ActionReporter 用的是同一个上下文，日志里是同一个号。
+func deliveryContext(ctx context.Context, delivery *Delivery) context.Context {
+	if delivery == nil {
+		return tracecontext.Start(ctx, "")
+	}
+	return tracecontext.Start(ctx, delivery.TraceID, "event_id", delivery.RawMessageID)
 }
 
 // releaseOnStop settles a delivery the stopping runner did not finish: it is

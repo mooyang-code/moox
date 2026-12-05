@@ -130,23 +130,10 @@ func (e *EgressProxy) Validate() error {
 	return nil
 }
 
-// Logging 是 [logging]：服务日志的去向。重要日志（Error 及以上、关键事件）总是发给 Monitor，不需要配置。
-// 上报腾讯云日志服务用的写入密钥是秘密，在 moox.secrets.toml 的 [logging.cls] 里。
+// Logging 是 [logging]：腾讯云日志服务里采集日志的保留天数。各服务自己的日志上报日志中心（logcenter），不在这里配置。
 type Logging struct {
 	// RetentionDays 是腾讯云日志服务里日志保留的天数（初始化时建的采集日志主题用它），默认 2；1～3600，3640 表示永久。
-	RetentionDays int64      `toml:"retention_days"`
-	CLS           LoggingCLS `toml:"cls"`
-}
-
-// LoggingCLS 是 [logging.cls]：把各服务警告及以上的日志和关键事件上报到腾讯云日志服务。
-type LoggingCLS struct {
-	Enabled bool `toml:"enabled"`
-	// Endpoint 是日志服务的上报域名，例如 ap-guangzhou.cls.tencentcs.com。
-	Endpoint string `toml:"endpoint"`
-	// TopicID 是日志主题 moox-service 的 ID。
-	TopicID string `toml:"topic_id"`
-	// MinLevel 是上报的最低级别：info、warn（默认）、error。
-	MinLevel string `toml:"min_level"`
+	RetentionDays int64 `toml:"retention_days"`
 }
 
 func (l *Logging) validate() error {
@@ -155,26 +142,6 @@ func (l *Logging) validate() error {
 	}
 	if l.RetentionDays < 1 || (l.RetentionDays > 3600 && l.RetentionDays != 3640) {
 		return errors.New("config_invalid: logging.retention_days must be 1..3600, or 3640 for permanent")
-	}
-	c := &l.CLS
-	c.Endpoint, c.TopicID = strings.TrimSpace(c.Endpoint), strings.TrimSpace(c.TopicID)
-	c.MinLevel = strings.ToLower(strings.TrimSpace(c.MinLevel))
-	if c.MinLevel == "" {
-		c.MinLevel = "warn"
-	}
-	if !slices.Contains([]string{"info", "warn", "error"}, c.MinLevel) {
-		return errors.New("config_invalid: logging.cls.min_level must be info, warn or error")
-	}
-	if !c.Enabled {
-		return nil
-	}
-	for name, value := range map[string]string{"endpoint": c.Endpoint, "topic_id": c.TopicID} {
-		if value == "" {
-			return fmt.Errorf("config_invalid: logging.cls.%s is required when logging.cls.enabled is true", name)
-		}
-	}
-	if strings.Contains(c.Endpoint, "/") || strings.ContainsAny(c.Endpoint, " \t") {
-		return errors.New("config_invalid: logging.cls.endpoint 只填域名，例如 ap-guangzhou.cls.tencentcs.com")
 	}
 	return nil
 }

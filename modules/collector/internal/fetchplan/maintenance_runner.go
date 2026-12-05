@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -90,7 +91,7 @@ func (r *MaintenanceRunner) run(ctx context.Context) {
 
 func (r *MaintenanceRunner) runPass(ctx context.Context) {
 	start := time.Now()
-	passCtx, cancel := context.WithTimeout(ctx, r.timeout)
+	passCtx, cancel := context.WithTimeout(tracecontext.Start(ctx, ""), r.timeout)
 	defer cancel()
 	err := r.pass(passCtx)
 	if err == nil {

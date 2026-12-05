@@ -48,7 +48,7 @@ type Dial func(context.Context, topology.Host) (setupssh.Client, error)
 // Options 是一次部署的参数。
 type Options struct {
 	Config *topology.Config
-	// Secrets 只在两处用到：控制机部署时的初始管理员，以及打开了 logging.cls 时的写入密钥。
+	// Secrets 只用于控制机部署时建初始管理员。
 	Secrets *topology.Secrets
 	// HostID 是要部署的主机；Components 为空表示这台主机上的全部组件。
 	HostID     string
@@ -229,12 +229,6 @@ func Deploy(ctx context.Context, options Options) (Result, error) {
 		return Deploy(ctx, options)
 	}
 	request := Request{Config: cfg, Catalog: catalog, Host: host, Components: selected, HostComponents: hostComponents, ReadSource: options.readSource, Identity: identity}
-	if cfg.Logging.CLS.Enabled {
-		if options.Secrets == nil {
-			return result, errors.New("config_invalid: moox.toml 打开了 logging.cls.enabled，部署要读 moox.secrets.toml 里的写入密钥")
-		}
-		request.CLS = options.Secrets.Logging.CLS
-	}
 	if slices.Contains(selected, "archive-worker") && cfg.ArchiveObjectStore != nil {
 		if options.ObjectStoreSecret == nil {
 			return result, errors.New("归档 worker 用外部对象存储时，部署要能从 Admin 读它的密钥")

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	pb "github.com/mooyang-code/moox/modules/admin/proto/admingen"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 )
@@ -95,6 +96,10 @@ func (c *publicConsole) post(ctx context.Context, route string, request, respons
 	}
 	httpRequest.Header.Set("Content-Type", "application/json")
 	httpRequest.Header.Set("Origin", c.base)
+	// 带上这条命令的追踪号：校验登录失败时 CLI 打印的号能在 Admin 的日志里查到
+	if id := tracecontext.FromContext(ctx); id != "" {
+		httpRequest.Header.Set(tracecontext.Header, id)
+	}
 	if c.session != nil {
 		httpRequest.AddCookie(c.session)
 	}

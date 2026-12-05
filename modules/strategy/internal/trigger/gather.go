@@ -164,7 +164,7 @@ func (h *Handler) gather(ctx context.Context, p *periodContext, payload *eventpb
 		recordKey = dsl.TaskKey(source, recordKey)
 		event := &eventpb.ViewDataReady{}
 		if err := proto.Unmarshal(record.Payload, event); err != nil {
-			h.logf("实例 %s 的到达记录 %s 无法解析：%v", p.instance.InstanceID, record.DatasetID, err)
+			h.logf(ctx, "实例 %s 的到达记录 %s 无法解析：%v", p.instance.InstanceID, record.DatasetID, err)
 			return nil, false, fmt.Errorf("解析 View %s 的到达记录：%w", record.DatasetID, err)
 		}
 		events[recordKey] = event
@@ -207,7 +207,7 @@ func (h *Handler) sourceArrival(ctx context.Context, loader Loader, instance sto
 	barEnd, err := h.arrivalBarEnd(rt, payload.GetDatasetId(), periodTime)
 	if err != nil {
 		if h.firstDrop(message.GetEventId(), instance.InstanceID) {
-			h.logf("实例 %s 的来源 %s 的事件（period_time %s）无法对应到主帧的周期，本期丢弃：%v", instance.InstanceID, name, periodTime.Format(time.RFC3339), err)
+			h.logf(ctx, "实例 %s 的来源 %s 的事件（period_time %s）无法对应到主帧的周期，本期丢弃：%v", instance.InstanceID, name, periodTime.Format(time.RFC3339), err)
 		}
 		return nil
 	}
@@ -303,7 +303,7 @@ func (h *Handler) recordArrival(ctx context.Context, instance store.Instance, rt
 		return
 	}
 	if err := h.putArrival(ctx, instance, rt.sessionID, barEnd, message.GetEventId(), payload); err != nil {
-		h.logf("实例 %s 等待重投期间记录到达事件失败：%v", instance.InstanceID, err)
+		h.logf(ctx, "实例 %s 等待重投期间记录到达事件失败：%v", instance.InstanceID, err)
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"github.com/mooyang-code/moox/modules/storage/internal/observability"
 	"github.com/mooyang-code/moox/modules/storage/internal/service/datanode/pebble"
 	"github.com/mooyang-code/moox/packages/jetstream"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 
 	"trpc.group/trpc-go/trpc-go/log"
 )
@@ -105,9 +106,11 @@ func (r *Relay) Start(ctx context.Context) {
 			ticker := time.NewTicker(r.options.PollInterval)
 			defer ticker.Stop()
 			for {
-				err := r.flush(ctx)
+				// 一次发布是一轮：转发自己的日志带这一轮的号，发出的完成标记带信封里生成时的号。
+				roundCtx := tracecontext.Start(ctx, "")
+				err := r.flush(roundCtx)
 				if err != nil {
-					r.report(err)
+					r.report(roundCtx, err)
 				}
 				if err == nil && r.hasMore {
 					// 积压超过一页：连续转发，仍响应停止。
@@ -135,7 +138,7 @@ func (r *Relay) Start(ctx context.Context) {
 	})
 }
 
-func (r *Relay) report(err error) {
+func (r *Relay) report(ctx context.Context, err error) {
 	if err == nil {
 		return
 	}
@@ -145,10 +148,10 @@ func (r *Relay) report(err error) {
 	}
 	// 偶发失败按警告记，连续失败到需要重连时升为错误；积压由 moox_storage_outbox_oldest_age_seconds 的检查告警。
 	if r.publishFailures >= r.options.ReconnectAfterFailures {
-		log.Errorf("storage 完成事件转发连续失败 %d 次: %v", r.publishFailures, err)
+		log.ErrorContextf(ctx, "storage 完成事件转发连续失败 %d 次: %v", r.publishFailures, err)
 		return
 	}
-	log.Warnf("storage 完成事件转发失败: %v", err)
+	log.WarnContextf(ctx, "storage 完成事件转发失败: %v", err)
 }
 
 func (r *Relay) Close() {
@@ -181,7 +184,7 @@ func (r *Relay) flush(ctx context.Context) error {
 	}
 	if page.Skipped {
 		// 转发停了超过变更日志保留期：中间的完成标记已随日志删除，发不出去了，从最早还在的条目接着发。
-		log.Errorf("storage 完成事件转发的游标 %d 已落在变更日志保留期之外，跳到最早可用的条目；被清理掉的周期完成事件没有转发", r.cursor)
+		log.ErrorContextf(ctx, "storage 完成事件转发的游标 %d 已落在变更日志保留期之外，跳到最早可用的条目；被清理掉的周期完成事件没有转发", r.cursor)
 	}
 	published := 0
 	for i, marker := range page.Markers {
@@ -213,7 +216,7 @@ func (r *Relay) relayMarker(ctx context.Context, marker pebble.MarkerChange) (bo
 	publishable, err := r.store.MarkerPublishable(marker.Data)
 	if errors.Is(err, pebble.ErrInvalidMarker) {
 		// 永远发不出去：记错误后跳过，继续转发其后的事件。
-		log.Errorf("storage 完成事件转发跳过变更序号 %d 的标记：%v", marker.Sequence, err)
+		log.ErrorContextf(ctx, "storage 完成事件转发跳过变更序号 %d 的标记：%v", marker.Sequence, err)
 		r.metrics.IncOutboxPublishError()
 		return false, nil
 	}
@@ -274,12 +277,12 @@ func (r *Relay) reconnectPublisher(ctx context.Context) {
 	defer cancel()
 	if err := reconnecter.Reconnect(reconnectCtx); err != nil {
 		r.metrics.ObserveOutboxReconnect(false)
-		r.report(fmt.Errorf("reconnect storage eventbus publisher: %w", err))
+		r.report(ctx, fmt.Errorf("reconnect storage eventbus publisher: %w", err))
 		return
 	}
 	if health, ok := r.publisher.(PublisherHealth); ok && !health.Ready() {
 		r.metrics.ObserveOutboxReconnect(false)
-		r.report(errors.New("reconnect storage eventbus publisher: replacement connection is not ready"))
+		r.report(ctx, errors.New("reconnect storage eventbus publisher: replacement connection is not ready"))
 		return
 	}
 	r.metrics.ObserveOutboxReconnect(true)

@@ -1,12 +1,12 @@
 {
   "note": "批 4 T0 记下的服务目录访问控制基线：callers 是 Allowed(调用方, 服务, 方法) 为真的“服务/方法”集合，principals 是 PrincipalAllowed 为真的集合；host-gateway 是每台主机的网关（签名主机另由签名头给出）。改服务目录后重新生成并人工看差异，访问控制不得变宽。",
   "summary": {
-    "components": 16,
-    "services": 23,
-    "methods": 308,
-    "read_only_methods": 140,
-    "retryable_methods": 143,
-    "callers": 19,
+    "components": 17,
+    "services": 24,
+    "methods": 310,
+    "read_only_methods": 141,
+    "retryable_methods": 145,
+    "callers": 20,
     "principals": 1
   },
   "services": [
@@ -928,6 +928,31 @@
       ]
     },
     {
+      "path": "trpc.moox.logcenter.LogCenter",
+      "component": "logcenter",
+      "console_name": "logcenter",
+      "methods": [
+        {
+          "name": "Hits",
+          "read_only": true,
+          "retryable": true,
+          "timeout_ms": 35000
+        },
+        {
+          "name": "Ingest",
+          "read_only": false,
+          "retryable": true,
+          "timeout_ms": 10000
+        },
+        {
+          "name": "Query",
+          "read_only": true,
+          "retryable": true,
+          "timeout_ms": 35000
+        }
+      ]
+    },
+    {
       "path": "trpc.moox.monitor.MonitorMgr",
       "component": "monitor",
       "console_name": "monitor",
@@ -988,12 +1013,6 @@
         },
         {
           "name": "QueryHostMetricHistory",
-          "read_only": true,
-          "retryable": true,
-          "timeout_ms": 5000
-        },
-        {
-          "name": "QueryLogRecords",
           "read_only": true,
           "retryable": true,
           "timeout_ms": 5000
@@ -2012,8 +2031,11 @@
     }
   ],
   "callers": {
-    "admin": [],
+    "admin": [
+      "trpc.moox.logcenter.LogCenter/Ingest"
+    ],
     "archive-mgr": [
+      "trpc.moox.logcenter.LogCenter/Ingest",
       "trpc.moox.storage.Metadata/GetDataset",
       "trpc.moox.storage.Metadata/GetSpace",
       "trpc.moox.storage.Metadata/ListDatasets"
@@ -2025,6 +2047,7 @@
       "trpc.moox.archive.ArchiveWorker/PullArchiveRun",
       "trpc.moox.archive.ArchiveWorker/ReportArchiveRunProgress",
       "trpc.moox.archive.ArchiveWorker/ReportFollowResult",
+      "trpc.moox.logcenter.LogCenter/Ingest",
       "trpc.moox.storage.Metadata/ListDatasetColumns",
       "trpc.moox.storage.PrimaryStore/ReadDatasetChanges",
       "trpc.moox.storage.PrimaryStore/ReadTimeSeriesRows"
@@ -2033,6 +2056,7 @@
       "trpc.moox.admin.ActivityLog/AppendActivityLogs",
       "trpc.moox.collector.MarketFetchExecutor/Invoke",
       "trpc.moox.egress.Proxy/Do",
+      "trpc.moox.logcenter.LogCenter/Ingest",
       "trpc.moox.ops.SecretMgr/GetCloudCredential",
       "trpc.moox.ops.SecretMgr/GetReadonlyExchangeKey",
       "trpc.moox.storage.DataView/GetViewState",
@@ -2063,6 +2087,7 @@
       "trpc.moox.collector.StreamCollector/PullStreamPlan",
       "trpc.moox.collector.StreamCollector/ReportStreamPeriods",
       "trpc.moox.collector.StreamCollector/StreamHeartbeat",
+      "trpc.moox.logcenter.LogCenter/Ingest",
       "trpc.moox.storage.Metadata/ListSubjects",
       "trpc.moox.storage.PrimaryStore/CommitTimeSeriesBatch",
       "trpc.moox.storage.PrimaryStore/UpsertFields"
@@ -2155,6 +2180,8 @@
       "trpc.moox.infra.Auth/GetUserInfo",
       "trpc.moox.infra.Auth/Login",
       "trpc.moox.infra.Auth/Logout",
+      "trpc.moox.logcenter.LogCenter/Hits",
+      "trpc.moox.logcenter.LogCenter/Query",
       "trpc.moox.monitor.MonitorMgr/AddNotificationChannel",
       "trpc.moox.monitor.MonitorMgr/DeleteNotificationChannel",
       "trpc.moox.monitor.MonitorMgr/GetAlertMute",
@@ -2162,7 +2189,6 @@
       "trpc.moox.monitor.MonitorMgr/ListHostAgents",
       "trpc.moox.monitor.MonitorMgr/ListNotificationChannels",
       "trpc.moox.monitor.MonitorMgr/QueryHostMetricHistory",
-      "trpc.moox.monitor.MonitorMgr/QueryLogRecords",
       "trpc.moox.monitor.MonitorMgr/QueryPipelineArrivalHistory",
       "trpc.moox.monitor.MonitorMgr/UpdateNotificationChannel",
       "trpc.moox.ops.SecretMgr/CreateSecret",
@@ -2300,8 +2326,12 @@
       "trpc.moox.trade.TradeConsoleService/UpdateTradingAccount",
       "trpc.moox.trade.TradeConsoleService/UpsertDigestSchedule"
     ],
-    "egress-proxy": [],
-    "eventbus": [],
+    "egress-proxy": [
+      "trpc.moox.logcenter.LogCenter/Ingest"
+    ],
+    "eventbus": [
+      "trpc.moox.logcenter.LogCenter/Ingest"
+    ],
     "factor-engine": [
       "trpc.moox.factor.FactorEngine/EngineHeartbeat",
       "trpc.moox.factor.FactorEngine/GetTaskParams",
@@ -2309,6 +2339,7 @@
       "trpc.moox.factor.FactorEngine/PullRecalcJob",
       "trpc.moox.factor.FactorEngine/ReportRecalcProgress",
       "trpc.moox.factor.FactorEngine/SyncEngineCatalog",
+      "trpc.moox.logcenter.LogCenter/Ingest",
       "trpc.moox.storage.Metadata/GetDataset",
       "trpc.moox.storage.Metadata/ListDatasetColumns",
       "trpc.moox.storage.Metadata/ListDatasetSubjects",
@@ -2320,6 +2351,7 @@
     ],
     "factor-mgr": [
       "trpc.moox.collector.CollectMgr/ListHistorySeeds",
+      "trpc.moox.logcenter.LogCenter/Ingest",
       "trpc.moox.storage.Metadata/DeleteDataset",
       "trpc.moox.storage.Metadata/GetDataset",
       "trpc.moox.storage.Metadata/ListDatasetColumns",
@@ -2331,14 +2363,18 @@
       "trpc.moox.storage.PrimaryStore/UpsertFields"
     ],
     "host-agent": [
+      "trpc.moox.logcenter.LogCenter/Ingest",
       "trpc.moox.monitor.MonitorMgr/SyncHostAgent"
     ],
     "host-gateway": [
-      "trpc.moox.admin.GatewayControl/PullSnapshot"
+      "trpc.moox.admin.GatewayControl/PullSnapshot",
+      "trpc.moox.logcenter.LogCenter/Ingest"
     ],
+    "logcenter": [],
     "monitor": [
       "trpc.moox.collector.CollectMgr/GetTaskResultInventory",
       "trpc.moox.collector.CollectMgr/ListTagSyncStatus",
+      "trpc.moox.logcenter.LogCenter/Ingest",
       "trpc.moox.ops.SysDeploy/GetCatalog",
       "trpc.moox.ops.SysDeploy/ListDeployments",
       "trpc.moox.ops.SysDeploy/ListHosts",
@@ -2459,6 +2495,8 @@
       "trpc.moox.factor.FactorMgr/ValidateFactorSpec",
       "trpc.moox.hostagent.HostAgentMgr/GetStatus",
       "trpc.moox.hostagent.HostAgentMgr/RunOnce",
+      "trpc.moox.logcenter.LogCenter/Hits",
+      "trpc.moox.logcenter.LogCenter/Query",
       "trpc.moox.monitor.MonitorMgr/AddNotificationChannel",
       "trpc.moox.monitor.MonitorMgr/DeleteNotificationChannel",
       "trpc.moox.monitor.MonitorMgr/ExportNotificationChannels",
@@ -2469,7 +2507,6 @@
       "trpc.moox.monitor.MonitorMgr/ListNotificationChannels",
       "trpc.moox.monitor.MonitorMgr/MuteAlerts",
       "trpc.moox.monitor.MonitorMgr/QueryHostMetricHistory",
-      "trpc.moox.monitor.MonitorMgr/QueryLogRecords",
       "trpc.moox.monitor.MonitorMgr/QueryPipelineArrivalHistory",
       "trpc.moox.monitor.MonitorMgr/UnmuteAlerts",
       "trpc.moox.monitor.MonitorMgr/UpdateNotificationChannel",
@@ -2614,8 +2651,12 @@
       "trpc.moox.trade.TradeConsoleService/UpsertDigestSchedule"
     ],
     "scf-collector": [],
-    "storage-primary": [],
-    "storage-view": [],
+    "storage-primary": [
+      "trpc.moox.logcenter.LogCenter/Ingest"
+    ],
+    "storage-view": [
+      "trpc.moox.logcenter.LogCenter/Ingest"
+    ],
     "strategy": [
       "trpc.moox.collector.CollectMgr/ListHistorySeeds",
       "trpc.moox.factor.EngineControl/CloseReplay",
@@ -2627,6 +2668,7 @@
       "trpc.moox.factor.FactorMgr/GetFactorTask",
       "trpc.moox.factor.FactorMgr/ListFactorTasks",
       "trpc.moox.factor.FactorMgr/SubmitFactorParams",
+      "trpc.moox.logcenter.LogCenter/Ingest",
       "trpc.moox.storage.DataView/GetViewState",
       "trpc.moox.storage.DataView/QueryTimeSeriesRows",
       "trpc.moox.storage.Metadata/GetDataset",
@@ -2639,6 +2681,7 @@
       "trpc.moox.trade.TradeConsoleService/GetLogicalAccount"
     ],
     "trade": [
+      "trpc.moox.logcenter.LogCenter/Ingest",
       "trpc.moox.monitor.MonitorMgr/SendDigest",
       "trpc.moox.ops.SecretMgr/GetExchangeCredential",
       "trpc.moox.storage.Metadata/ListTagMembers"

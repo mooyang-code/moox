@@ -12,6 +12,7 @@ import (
 	cpebble "github.com/cockroachdb/pebble"
 	pb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
 	"github.com/mooyang-code/moox/packages/events/eventpb"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -149,7 +150,7 @@ func TestChangeLogOrdersRowsMarkersAndRecords(t *testing.T) {
 	require.NoError(t, err)
 	marker := goldenProducerMarker("source-ready", goldenPeriod.Unix(), "complete")
 	marker.DatasetId = goldenDataset
-	raw, _, err := BuildProducerPeriodCompletedMessage(goldenSpace, marker)
+	raw, _, err := BuildProducerPeriodCompletedMessage(goldenSpace, "", marker)
 	require.NoError(t, err)
 	_, err = store.AppendDatasetMarker(ctx, raw)
 	require.NoError(t, err)
@@ -175,7 +176,7 @@ func TestChangeLogOrdersRowsMarkersAndRecords(t *testing.T) {
 }
 
 // 两个标记写入点都进日志，转发协程读到的就是条目内嵌的那条消息；截止判定的降级也进日志。
-// 内容相同的重报不多记一条，同步点不进日志。
+// 内容相同的重报不多记一条，同步点不进日志。账本判定的标记带截止扫描这一轮的追踪号，写入方的标记带报告时的号。
 func TestChangeLogRecordsBothMarkerWriters(t *testing.T) {
 	ctx := context.Background()
 	clock := newGoldenClock(goldenPeriod.Add(61 * time.Second))
@@ -186,13 +187,14 @@ func TestChangeLogRecordsBothMarkerWriters(t *testing.T) {
 	require.NoError(t, err)
 	// 截止扫描判定降级（账本写入点）。
 	clock.set(goldenPeriod.Add(goldenDeadline))
-	require.NoError(t, goldenFinalize(t, store, clock.now()))
+	_, err = store.finalizeDuePeriods(tracecontext.Start(ctx, "finalize-round-1"), clock.now(), false)
+	require.NoError(t, err)
 	require.Equal(t, "degraded", goldenPeriodStatus(t, store, goldenSpace, goldenDataset, goldenFreq, goldenPeriod.Unix()))
 
 	// 写入方上报（第二个写入点），重报一次。
 	marker := goldenProducerMarker("source-ready", goldenPeriod.Unix(), "complete")
 	marker.DatasetId = goldenDataset
-	raw, _, err := BuildProducerPeriodCompletedMessage(goldenSpace, marker)
+	raw, _, err := BuildProducerPeriodCompletedMessage(goldenSpace, "report-1", marker)
 	require.NoError(t, err)
 	for i := 0; i < 2; i++ {
 		_, err = store.AppendDatasetMarker(ctx, raw)
@@ -204,9 +206,10 @@ func TestChangeLogRecordsBothMarkerWriters(t *testing.T) {
 	require.NotEmpty(t, changes[0].GetRanges())
 	relayed := goldenMarkers(t, store, goldenSpace, goldenDataset)
 	require.Len(t, relayed, 2)
-	for i, want := range []string{"ledger", "producer"} {
+	for i, want := range []struct{ source, trace string }{{"ledger", "finalize-round-1"}, {"producer", "report-1"}} {
 		message, payload := markerPayload(t, changes[i+1])
-		require.Equal(t, want, payload.GetSource())
+		require.Equal(t, want.source, payload.GetSource())
+		require.Equal(t, want.trace, message.GetTraceId())
 		require.Equal(t, goldenSpace, changes[i+1].GetSpaceId())
 		require.Equal(t, goldenDataset, changes[i+1].GetDatasetId())
 		wantRaw, err := proto.Marshal(relayed[i].message)
@@ -343,7 +346,7 @@ func TestReadDatasetChangesWaitReturnsAfterCommit(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	marker := goldenProducerMarker("source-ready", goldenPeriod.Unix(), "complete")
 	marker.DatasetId = "d"
-	raw, _, err := BuildProducerPeriodCompletedMessage("s", marker)
+	raw, _, err := BuildProducerPeriodCompletedMessage("s", "", marker)
 	require.NoError(t, err)
 	_, err = s.AppendDatasetMarker(ctx, raw)
 	require.NoError(t, err)
@@ -519,7 +522,7 @@ func TestChangeLogConcurrentWritersKeepSequenceAndOrder(t *testing.T) {
 		for i := 0; i < 5; i++ {
 			marker := goldenProducerMarker(fmt.Sprintf("cause-%d", i), goldenPeriod.Unix(), "complete")
 			marker.DatasetId = "plain"
-			raw, _, err := BuildProducerPeriodCompletedMessage(goldenSpace, marker)
+			raw, _, err := BuildProducerPeriodCompletedMessage(goldenSpace, "", marker)
 			if assert.NoError(t, err) {
 				_, err = store.AppendDatasetMarker(ctx, raw)
 				assert.NoError(t, err)

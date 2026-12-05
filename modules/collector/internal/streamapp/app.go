@@ -16,6 +16,7 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/sources/catalog"
 	"github.com/mooyang-code/moox/modules/collector/internal/stream"
 	"github.com/mooyang-code/moox/packages/gatewayclient"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"github.com/prometheus/client_golang/prometheus"
 	"trpc.group/trpc-go/trpc-go/log"
 )
@@ -99,8 +100,9 @@ func (a *App) Start(ctx context.Context) {
 				return
 			case now := <-ticker.C:
 				if a.dns.Due(now) {
-					if err := a.dns.Refresh(ctx); err != nil {
-						log.Warnf("collector-stream DNS refresh failed: %v", err)
+					roundCtx := tracecontext.Start(ctx, "")
+					if err := a.dns.Refresh(roundCtx); err != nil {
+						log.WarnContextf(roundCtx, "collector-stream DNS refresh failed: %v", err)
 					}
 				}
 			}

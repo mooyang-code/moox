@@ -165,22 +165,4 @@ func TestMonitorSchemaMillisTimestampsAndRangeQueries(t *testing.T) {
 	require.Equal(t, "ev-2", sinceEvents[0].EventID)
 	require.Equal(t, "ev-3", sinceEvents[1].EventID)
 	require.GreaterOrEqual(t, sinceEvents[0].CreatedAt, minUnixMilli)
-
-	logs := []domain.LogRecord{
-		{RecordKey: "inst|b1|1", HostID: "h1", Component: "collector", InstanceID: "inst", Level: "error", Message: "m1", LoggedAt: base.Add(-time.Hour).UnixMilli()},
-		{RecordKey: "inst|b1|2", HostID: "h1", Component: "collector", InstanceID: "inst", Level: "error", Message: "m2", LoggedAt: base.Add(5 * time.Minute).UnixMilli()},
-		{RecordKey: "inst|b1|3", HostID: "h1", Component: "collector", InstanceID: "inst", Level: "error", Message: "m3", LoggedAt: base.Add(2 * time.Hour).UnixMilli()},
-	}
-	_, err = repos.Logs.InsertBatch(t.Context(), logs)
-	require.NoError(t, err)
-	gotLogs, err := repos.Logs.Query(t.Context(), store.LogRecordFilter{
-		Start: base,
-		End:   base.Add(30 * time.Minute),
-		Limit: 10,
-	})
-	require.NoError(t, err)
-	require.Len(t, gotLogs, 1)
-	require.Equal(t, "inst|b1|2", gotLogs[0].RecordKey)
-	require.GreaterOrEqual(t, gotLogs[0].LoggedAt, minUnixMilli)
-	require.GreaterOrEqual(t, gotLogs[0].CreatedAt, minUnixMilli)
 }

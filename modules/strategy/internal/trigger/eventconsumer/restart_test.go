@@ -138,7 +138,7 @@ func TestConsumerRecoversAfterEventBusRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer publisher.Close()
-	if _, err := publisher.PublishRaw(ctx, encoded.Subject, "ready-after-restart", body, events.ContentType); err != nil {
+	if _, err := publisher.PublishRaw(ctx, encoded.Subject, "ready-after-restart", "", body, events.ContentType); err != nil {
 		t.Fatal(err)
 	}
 	monitor, err := nats.Connect(srv.ClientURL())

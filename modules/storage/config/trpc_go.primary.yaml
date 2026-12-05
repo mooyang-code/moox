@@ -5,6 +5,7 @@ global:
 server:
   filter:
     - recovery
+    - tracectx
     - validation
     - prometheus
   # History backfill requests are key-only and bounded by the configured
@@ -55,7 +56,7 @@ plugins:
           log_path: ./logs
           filename: trpc.log
           roll_type: size
-          max_age: 7
+          max_age: 3
           max_size: 50
-          max_backups: 5
+          max_backups: 10
           compress: false

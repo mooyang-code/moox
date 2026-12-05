@@ -33,9 +33,10 @@
 | 策略管理 | 定义、实例、结果、回放 | `strategy list|show|validate|create|update|delete`、`strategy instance list|show|create|update|enable|disable|confirm|delete`、`strategy result list|show`、`strategy target list`、`strategy replay start|list|show|bars|events|cancel`、`strategy display get|set` |
 | 交易管理 | 账户、组合、订单、成交、持仓、权益、收益拆解、操作记录、下架名单与持有者；写操作默认只预览 | `trade account list|show|create|update|leverage|sync|reinspect|flatten`、`trade logical list|show|target|create|update|order-settings|fund-settings|add-member|remove-member|pause|resume|flatten`、`trade order list|show|submit|cancel`、`trade paper create|close`、`trade fills|positions|holdings|equity|ledger|instruments|capabilities|inspect-credential|action|actions|pnl|holders`、`trade shadow list`、`trade blocked list`、`trade delist list` |
 | 数据归档 | 归档任务、运行、分区、历史导入 | `archive overview`、`archive tasks list|prepare|create|update|run|backfill|delete|clear-unrecoverable`、`archive runs list|get|cancel`、`archive partitions list|get`、`import --target archive` |
-| 资源与运维 › 监控告警 | 总览、到达历史、主机资源、重要日志、告警屏蔽 | `monitor health|arrival|hosts|host-metrics|logs|mute|unmute|mute-status`、`doctor alerts`、`eventbus overview|streams|consumers|consumer|events` |
+| 资源与运维 › 监控告警 | 总览、到达历史、主机资源、告警屏蔽 | `monitor health|arrival|hosts|host-metrics|mute|unmute|mute-status`、`doctor alerts`、`eventbus overview|streams|consumers|consumer|events` |
 | 资源与运维 › 主机工作台、服务管理 | 查询、诊断与重启；增删启停只走 setup | `host list|deployments|routes|catalog|diagnostics|reboot`、`host agent status|run-once --host`、`setup hosts|deploy …`（启停与移除改 `moox.toml` 后部署） |
 | 资源与运维 › 日志中心（“活动日志”页签） | 活动日志 | `activity list` |
+| 资源与运维 › 日志中心（“日志检索”页签） | 按条件查日志、持续看新日志、按级别分桶计数、按追踪号查 | `logs query|tail|hits`（日志中心不可用时 `setup logs`） |
 
 常用写法：
 
@@ -59,6 +60,13 @@
 # 若新账户会话尚未完成首次同步，add-member 会被拒绝；先执行 trade account sync 或稍后重试：
 ./bin/moox-cli trade account sync --account-id <账户ID>
 ./bin/moox-cli trade logical add-member --logical-account-id <组合ID> --account-id <账户ID> --enabled --priority 1 --yes
+
+# 日志：最近 1 小时的错误与关键事件；按管理台报错里的追踪号查一次调用经过的日志；持续看某个组件的新日志
+./bin/moox-cli logs query --important --component trade --since 1h
+./bin/moox-cli logs query --trace <追踪号> --since 2h --order asc
+# 一页没看完（has_more 为 true）时接着翻：start、end、next_cursor 取上一次的输出，不能再用 --since
+./bin/moox-cli logs query --trace <追踪号> --order asc --start <start> --end <end> --cursor <next_cursor>
+./bin/moox-cli logs tail --component storage-primary --level warn,error,fatal
 
 # 破坏性：先预览，给用户确认后再加 --yes
 ./bin/moox-cli factor task delete --task-id <任务>
