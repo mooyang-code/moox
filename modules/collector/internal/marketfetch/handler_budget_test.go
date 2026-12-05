@@ -57,7 +57,7 @@ func (s *deadlineRecordingStorage) UpsertFields(ctx context.Context, _ []*storag
 	return ctx.Err()
 }
 
-func TestContextWithReserveEndsFetchBeforeStorageAndCLSWindow(t *testing.T) {
+func TestContextWithReserveEndsFetchBeforeStorageAndLogWindow(t *testing.T) {
 	parent, parentCancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer parentCancel()
 	work, workCancel := contextWithReserve(parent, 180*time.Millisecond)
