@@ -971,6 +971,12 @@ func TestCreateTaskIngestDefaultsToTheMarketValue(t *testing.T) {
 	_, metadata, rsp = create(t, "kline", "", map[string]any{"ingest": "stream", "executor": "scf"})
 	require.Equal(t, pb.ErrorCode_INVALID_PARAM, rsp.GetRetInfo().GetCode(), "“推送加云函数补采”无法表达")
 	require.Empty(t, metadata.datasets)
+
+	// 推送切不出周线的周期：按默认值（stream）建周线任务被拒，否则整个空间的采集计划都算不出来。
+	_, metadata, rsp = create(t, "kline", "", map[string]any{"frequency": "1w"})
+	require.Equal(t, pb.ErrorCode_INVALID_PARAM, rsp.GetRetInfo().GetCode(), rsp.GetRetInfo().GetMsg())
+	require.Contains(t, rsp.GetRetInfo().GetMsg(), "不能用推送采集")
+	require.Empty(t, metadata.datasets)
 }
 
 // 合成任务在 waiting_view（目标数据集尚未建立）与 ready（已由 resample Catalog 建列）状态下缩减 output_fields，

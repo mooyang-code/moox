@@ -271,7 +271,11 @@ describe("云上状态", () => {
 
   it("计划外函数的删除命令可以直接复制执行，带命名空间与地域，不连同在用的同名函数一起删", () => {
     expect(
-      unplannedDeleteCommand("crypto", { name: "moox-crypto-binance-spot-tokyo-009", namespace: "moox-crypto-plan-2", region: "ap-tokyo" })
+      unplannedDeleteCommand("crypto", {
+        name: "moox-crypto-binance-spot-tokyo-009",
+        namespace: "moox-crypto-plan-2",
+        region: "ap-tokyo"
+      })
     ).toBe(
       "moox-cli collector function delete --space-id crypto --name moox-crypto-binance-spot-tokyo-009 --namespace moox-crypto-plan-2 --region ap-tokyo"
     );

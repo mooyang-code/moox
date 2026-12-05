@@ -1000,6 +1000,21 @@ func equalStringSlices(left, right []string) bool {
 	return true
 }
 
+// checkStreamFrequency 拒绝推送方式下推送切不出周期的频率（周线、月线）：这样的任务一旦入库，整个空间的采集计划都算不出来。
+func checkStreamFrequency(ingest, frequency string) error {
+	if ingest != domain.IngestStreaming {
+		return nil
+	}
+	freq, err := marketdata.ParseFrequency(frequency)
+	if err != nil {
+		return fmt.Errorf("invalid collect_params: %w", err)
+	}
+	if !marketdata.SupportsStream(freq) {
+		return fmt.Errorf("频率 %s 不能用推送采集（推送最长到 1d），要用 local 或 scf", frequency)
+	}
+	return nil
+}
+
 func validateCollectionTask(task domain.CollectionTask) error {
 	if strings.TrimSpace(task.TaskID) == "" {
 		return fmt.Errorf("task_id is required")
@@ -1029,6 +1044,9 @@ func validateCollectionTask(task domain.CollectionTask) error {
 	case "kline":
 		if err := params.ValidateKline(); err != nil {
 			return fmt.Errorf("invalid collect_params: %w", err)
+		}
+		if err := checkStreamFrequency(task.Ingest, params.Frequency); err != nil {
+			return err
 		}
 	case "kline_resample":
 		if err := collectorresample.ValidateTaskParamsBasic(params, collectionTaskResultIDs(task).DatasetID); err != nil {

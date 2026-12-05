@@ -455,7 +455,7 @@ func TestDesiredStateRejectsOneDatasetFedByTwoMarkets(t *testing.T) {
 	require.ErrorContains(t, err, "fed by two markets")
 }
 
-// 升级时推送项改名（stream-crypto-spot → stream-crypto-binance-spot，项的市场字段从品种改成市场键）：已生效计划里是旧名字，
+// 升级时推送项改名（stream-crypto-spot → stream-crypto-binance-spot，项的市场字段从旧的五段串改成市场键）：已生效计划里是旧名字，
 // 新代码算出的期望状态是新名字。交接期间新旧两项同时下发（collector-stream 按项名各起一套），但每个数据集在任何一期只有一项在采：
 // 旧项采到交接点、交接点起是新项；收敛后数据集只在新名字的项上。
 func TestRenamedStreamItemHandsOverWithoutOverlap(t *testing.T) {
@@ -463,7 +463,7 @@ func TestRenamedStreamItemHandsOverWithoutOverlap(t *testing.T) {
 	h.settle(true)
 	h.store.mu.Lock()
 	for _, record := range h.store.records {
-		record.Plan = strings.NewReplacer(`"`+streamItem+`"`, `"stream-crypto-spot"`, `"market":"binance-spot"`, `"market":"spot"`).Replace(record.Plan)
+		record.Plan = strings.NewReplacer(`"`+streamItem+`"`, `"stream-crypto-spot"`, `"market":"binance-spot"`, `"market":"binance/spot_http/spot/crypto/spot"`).Replace(record.Plan)
 	}
 	h.store.mu.Unlock()
 	require.Contains(t, h.applied().Functions, "stream-crypto-spot", "已生效计划改成了旧名字")
