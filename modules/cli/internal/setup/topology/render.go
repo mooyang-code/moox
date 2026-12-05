@@ -79,7 +79,7 @@ func RenderCollectorRuntimeConfig(cfg *Config, existing []byte) ([]byte, error) 
 }
 
 // renderSCFPlanBlocks 渲染 Timer 采集计划的 Collector 配置：scf_regions（地域网络：vpc 或 public）、scf_markets（空间与市场的运行地域）、
-// scf_plan（云账号、代码包名称、命名空间、各地域外部入口的地址：vpc 地域是私网地址，public 地域是公网地址）。未启用时三块一并移除：这只关掉云函数，推送采集不受影响。
+// scf_plan（云账号、代码包名称、各地域外部入口的地址：vpc 地域是私网地址，public 地域是公网地址；命名空间固定为 moox-<空间>-plan，不渲染）。未启用时三块一并移除：这只关掉云函数，推送采集不受影响。
 // 代码包只写名称：Collector 总是使用该名称的最新可用版本，上传新版本后不需要改配置或重启。
 func renderSCFPlanBlocks(cfg *Config, rendered []byte) ([]byte, error) {
 	plan := cfg.SCFPlan
@@ -112,7 +112,7 @@ func renderSCFPlanBlocks(cfg *Config, rendered []byte) ([]byte, error) {
 	spaces := map[string]map[string]any{}
 	for _, space := range plan.Spaces {
 		markets[space.SpaceID] = space.Markets
-		override := map[string]any{"namespace": space.Namespace}
+		override := map[string]any{}
 		if space.SymbolsPerFunction > 0 {
 			override["symbols_per_function"] = space.SymbolsPerFunction
 		}

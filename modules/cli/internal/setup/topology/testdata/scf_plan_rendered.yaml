@@ -40,10 +40,8 @@ scf_plan:
       entry_address: 2.2.2.2:11004
       entry_host: storage
   spaces:
-    crypto:
-      namespace: moox-crypto-plan
-    stockcn:
-      namespace: moox-stockcn-plan
+    crypto: {}
+    stockcn: {}
 collector_retention:
   maintenance_interval: 1m
   maintenance_offset: 35s

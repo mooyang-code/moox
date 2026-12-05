@@ -260,7 +260,7 @@ func TestNewFunctionIsCreatedWithItsTarget(t *testing.T) {
 	require.True(t, h.timerEnabled(created))
 }
 
-// 暂停期间的补采函数：空间处于系统暂停、正在恢复追赶，补采函数的就绪缓存是空的，EnsureBackfillFunction 能把函数建出来；
+// 暂停期间的补采函数：空间处于系统暂停、正在恢复追赶，补采函数的就绪缓存是空的，EnsureBackfillFunctionIn 能把函数建出来；
 // 同时 RPC 删除也能执行。
 func TestBackfillFunctionAndDeletionStillWorkWhileTheSpaceIsPaused(t *testing.T) {
 	h := newPlanHarness(t, 60)
@@ -271,7 +271,7 @@ func TestBackfillFunctionAndDeletionStillWorkWhileTheSpaceIsPaused(t *testing.T)
 	require.True(t, done)
 	require.True(t, r.pausing.Load())
 
-	name, err := r.EnsureBackfillFunction(context.Background(), "spot")
+	name, err := r.EnsureBackfillFunctionIn(context.Background(), testSpotMarket, "ap-nanjing")
 	require.NoError(t, err)
 	function := h.mustFunction(name)
 	require.Nil(t, function.Timer)
@@ -372,12 +372,11 @@ func TestResumeUpgradesBeforeEnablingTimersAndKeepsFailedUpgradesDisabled(t *tes
 	}
 }
 
-// 计划外函数：符合本空间命名格式、不在计划里的两个函数（一个在第二片命名空间）在读回时被停掉定时器，都没被删，
-// ListCloudFunctions 标成计划外；属于另一个已配置空间 crypto-x 的函数没被碰。
+// 计划外函数：本空间命名空间（含分片）里不在计划里的函数（包括旧格式名字）在读回时被停掉定时器，都没被删，
+// ListCloudFunctions 标成计划外；空间 crypto-x 命名空间里的函数、别的命名空间里名字像本空间的函数都没被碰。
 func TestUnplannedFunctionsAreStoppedButNotDeleted(t *testing.T) {
 	h := newPlanHarness(t, 60)
 	r := h.reconciler()
-	r.OtherSpaces = map[string]map[string][]string{"crypto-x": {"spot": {"ap-nanjing"}}}
 	h.applyFirstPlan(r)
 	enabledTimer := func() *tencentscf.TimerTriggerInfo {
 		return &tencentscf.TimerTriggerInfo{Name: "moox-market-fetch-timer", Type: "timer", Cron: "0 * * * * * *", Enabled: true, AvailableStatus: "Available", Qualifier: "$LATEST", Message: "market_fetch_timer_v1"}
@@ -385,23 +384,27 @@ func TestUnplannedFunctionsAreStoppedButNotDeleted(t *testing.T) {
 	seed := func(ref tencentscf.FunctionRef) {
 		h.scf.Seed(ref, &cloudtest.Function{Info: tencentscf.FunctionInfo{Status: "Active", Environment: map[string]string{"MOOX_CODE_PACKAGE_ID": "pkg-old"}}, Timer: enabledTimer()})
 	}
-	orphan := scfRefIn(PlanFunctionName("crypto", "spot", "ap-nanjing", 7), "ap-nanjing", "default")
-	shard := scfRefIn(PlanFunctionName("crypto", "spot", "ap-nanjing", 50), "ap-nanjing", "default-2")
-	other := scfRefIn(PlanFunctionName("crypto-x", "spot", "ap-nanjing", 0), "ap-nanjing", "default")
-	for _, ref := range []tencentscf.FunctionRef{orphan, shard, other} {
+	orphan := scfRefIn(PlanFunctionName("crypto", "binance-spot", "ap-nanjing", 7), "ap-nanjing", testNamespace)
+	shard := scfRefIn(PlanFunctionName("crypto", "binance-spot", "ap-nanjing", 50), "ap-nanjing", testNamespace+"-2")
+	legacy := scfRefIn("moox-fetch-plan-crypto-spot-nanjing-000", "ap-nanjing", testNamespace)
+	other := scfRefIn(PlanFunctionName("crypto-x", "binance-spot", "ap-nanjing", 0), "ap-nanjing", "moox-crypto-x-plan")
+	foreign := scfRefIn(PlanFunctionName("crypto", "binance-spot", "ap-nanjing", 8), "ap-nanjing", "default")
+	for _, ref := range []tencentscf.FunctionRef{orphan, shard, legacy, other, foreign} {
 		seed(ref)
 	}
 	h.now = h.now.Add(2 * time.Hour)
 	require.NoError(t, h.reconcile(r))
 	h.waitOps(r)
-	for _, ref := range []tencentscf.FunctionRef{orphan, shard} {
+	for _, ref := range []tencentscf.FunctionRef{orphan, shard, legacy} {
 		function, ok := h.scf.Lookup(ref)
 		require.True(t, ok, "计划外的函数不删除：%s", ref.FunctionName)
 		require.False(t, function.Timer.Enabled, "计划外的函数定时器被停用：%s", ref.FunctionName)
 	}
-	function, ok := h.scf.Lookup(other)
-	require.True(t, ok)
-	require.True(t, function.Timer.Enabled, "另一个空间的函数不能碰")
+	for _, ref := range []tencentscf.FunctionRef{other, foreign} {
+		function, ok := h.scf.Lookup(ref)
+		require.True(t, ok)
+		require.True(t, function.Timer.Enabled, "不在本空间命名空间里的函数不能碰：%s/%s", ref.Namespace, ref.FunctionName)
+	}
 
 	views, err := r.ListCloudFunctions(context.Background())
 	require.NoError(t, err)
@@ -411,7 +414,7 @@ func TestUnplannedFunctionsAreStoppedButNotDeleted(t *testing.T) {
 			unplanned[view.Name] = true
 		}
 	}
-	require.Equal(t, map[string]bool{orphan.FunctionName: true, shard.FunctionName: true}, unplanned)
+	require.Equal(t, map[string]bool{orphan.FunctionName: true, shard.FunctionName: true, legacy.FunctionName: true}, unplanned)
 }
 
 // RPC 删除：删掉一个计划内的函数后，下一轮立即读回并重建，不用等一小时。
@@ -423,7 +426,7 @@ func TestDeletedPlannedFunctionIsRebuiltOnTheNextRound(t *testing.T) {
 	require.NoError(t, h.reconcile(r))
 	require.False(t, r.lastVerified.IsZero(), "读回过")
 	victim := h.cloudTimers()[0]
-	results, err := r.DeleteCloudFunctions(context.Background(), DeleteCloudFunctionsRequest{Prefix: r.fleetPrefix() + "spot-nanjing-000"})
+	results, err := r.DeleteCloudFunctions(context.Background(), DeleteCloudFunctionsRequest{Prefix: PlanFunctionName("crypto", "binance-spot", "ap-nanjing", 0)})
 	require.NoError(t, err)
 	require.Len(t, results, 1)
 	require.True(t, results[0].Done)

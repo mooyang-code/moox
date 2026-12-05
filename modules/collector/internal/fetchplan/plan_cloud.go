@@ -88,7 +88,25 @@ func (r *PlanReconciler) confirmedTargets(ctx context.Context) (map[string]funct
 
 // functionRef 返回定时函数在云上的位置。
 func (r *PlanReconciler) functionRef(name, region string) cloud.FunctionRef {
-	return cloud.FunctionRef{AccountID: r.Deploy.CloudAccountID, Region: region, Namespace: r.Deploy.NamespaceFor(name), Name: name}
+	return cloud.FunctionRef{AccountID: r.Deploy.CloudAccountID, Region: region, Namespace: r.namespaceFor(name), Name: name}
+}
+
+// namespaceFor 返回函数所在的命名空间：本空间的 moox-<空间>-plan，每个命名空间最多 NamespaceCapacity 个函数，
+// 按函数名末尾的序号分片，之后依次加 -2、-3……；补采函数名末尾不是序号，总在第一片。
+func (r *PlanReconciler) namespaceFor(functionName string) string {
+	base := tencentenv.PlanNamespace(r.SpaceID)
+	capacity := r.Deploy.NamespaceCapacity
+	if capacity <= 0 {
+		return base
+	}
+	index := 0
+	if cut := strings.LastIndex(functionName, "-"); cut >= 0 {
+		index, _ = strconv.Atoi(functionName[cut+1:])
+	}
+	if shard := index / capacity; shard > 0 {
+		return fmt.Sprintf("%s-%d", base, shard+1)
+	}
+	return base
 }
 
 // desiredSpec 是一个定时函数期望内容的唯一出处：环境（基础项加受管项）、内存、超时、VPC（public 地域为空）、定时器。
@@ -314,77 +332,12 @@ func managedDrift(environment, want map[string]string) bool {
 	return false
 }
 
-// ----- 计划外的同前缀函数 -----
+// ----- 计划外的函数 -----
 
-// ownsFunctionName 判断函数名符合本空间 PlanFunctionName 的完整格式（前缀、本空间配置里的某个市场、该市场的某个地域、三位以上序号），
-// 并且不属于其他已配置空间按同样规则能生成的名字（空间 crypto 与 crypto-x 的前缀会互相误中）。
-func (r *PlanReconciler) ownsFunctionName(name string) bool {
-	if !matchesFleetName(r.SpaceID, r.Options.Markets, name) {
-		return false
-	}
-	for space, markets := range r.OtherSpaces {
-		if !strings.EqualFold(space, r.SpaceID) && matchesFleetName(space, markets, name) {
-			return false
-		}
-	}
-	return true
-}
-
-// ownsBackfillName 判断函数名是本空间配置里某个市场、某个地域的补采函数名，并且不是其他已配置空间的补采函数名。
-func (r *PlanReconciler) ownsBackfillName(name string) bool {
-	if !matchesBackfillName(r.SpaceID, r.Options.Markets, name) && !r.isConfiguredBackfillName(name) {
-		return false
-	}
-	for space, markets := range r.OtherSpaces {
-		if !strings.EqualFold(space, r.SpaceID) && matchesBackfillName(space, markets, name) {
-			return false
-		}
-	}
-	return true
-}
-
-func matchesBackfillName(spaceID string, markets map[string][]string, name string) bool {
-	for market, regions := range markets {
-		for _, region := range regions {
-			if BackfillFunctionName(spaceID, market, region) == name {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// isConfiguredBackfillName 判断 name 是不是本空间某个市场在 backfill_region 里的补采函数名。
-func (r *PlanReconciler) isConfiguredBackfillName(name string) bool {
-	if r.Options.BackfillRegion == "" {
-		return false
-	}
-	for market := range r.Options.Markets {
-		if BackfillFunctionName(r.SpaceID, market, r.Options.BackfillRegion) == name {
-			return true
-		}
-	}
-	return false
-}
-
-// matchesFleetName 判断 name 是不是 PlanFunctionName(spaceID, 某个市场, 该市场的某个地域, 某个序号)。
-func matchesFleetName(spaceID string, markets map[string][]string, name string) bool {
-	cut := strings.LastIndex(name, "-")
-	if cut < 0 || len(name)-cut-1 < 3 {
-		return false
-	}
-	index, err := strconv.Atoi(name[cut+1:])
-	if err != nil || index < 0 {
-		return false
-	}
-	for market, regions := range markets {
-		for _, region := range regions {
-			if PlanFunctionName(spaceID, market, region, index) == name {
-				return true
-			}
-		}
-	}
-	return false
+// ownsRef 判断云上一个函数是不是本空间的：归属只看命名空间，moox-<空间>-plan 及其分片只由 Collector 为本空间建，
+// 里面的函数都归本空间（不按函数名猜）。
+func (r *PlanReconciler) ownsRef(ref cloud.FunctionRef) bool {
+	return tencentenv.IsSpacePlanNamespace(r.SpaceID, ref.Namespace)
 }
 
 // planRegions 返回本空间配置涉及的全部地域（各市场的地域，加上补采函数的地域）。
@@ -408,9 +361,10 @@ func (r *PlanReconciler) planRegions() []string {
 }
 
 // plannedNames 返回本空间计划里应有的全部云函数（键是 refKey：地域/命名空间/函数名）：已生效计划、未生效计划里的定时函数，
-// 以及各市场的补采函数。同名函数在别的命名空间里的副本（例如命名空间配置改过之后留下的）不算计划内。
+// 以及这两份计划里各行情市场（含推送、本地执行的市场）在补采地域的补采函数。
 func (r *PlanReconciler) plannedNames(ctx context.Context) (map[string]cloud.FunctionRef, error) {
 	names := map[string]cloud.FunctionRef{}
+	marketKeys := map[string]struct{}{}
 	for _, load := range []func(context.Context, string) (*store.FetchPlanRecord, error){r.Store.LatestApplied, r.Store.Open} {
 		record, err := load(ctx, r.SpaceID)
 		if err != nil {
@@ -428,37 +382,36 @@ func (r *PlanReconciler) plannedNames(ctx context.Context) (map[string]cloud.Fun
 				ref := r.functionRef(name, function.Region)
 				names[refKey(ref)] = ref
 			}
+			marketKeys[function.Market] = struct{}{}
 		}
 	}
-	for market := range r.Options.Markets {
-		for _, region := range r.BackfillRegions(market) {
-			ref := r.backfillRef(market, region)
+	for key := range marketKeys {
+		_, marketType, ok := marketfetch.ParseMarketKey(key)
+		if !ok {
+			continue
+		}
+		for _, region := range r.BackfillRegions(marketType) {
+			ref := r.backfillRef(key, region)
 			names[refKey(ref)] = ref
 		}
 	}
 	return names, nil
 }
 
-// scanUnplanned 列出本空间各地域（全部命名空间，含分片命名空间）的采集函数与补采函数，返回符合本空间命名格式、
-// 又不在计划里的那些（包括命名空间或补采地域改过之后留下的旧副本）。
+// scanUnplanned 列出本空间各地域、本空间命名空间（含分片）里的函数，返回不在计划里的那些
+// （改名、退役或补采地域改过之后留下的旧函数）。
 func (r *PlanReconciler) scanUnplanned(ctx context.Context, planned map[string]cloud.FunctionRef) ([]cloud.FunctionRef, error) {
 	if strings.TrimSpace(r.Deploy.CloudAccountID) == "" {
 		return nil, nil
 	}
-	// 每个地域只列一次（List 每次都要清点整个地域），再按两个前缀分别筛：补采函数有自己的前缀，
-	// 命名空间或市场的第一个地域改过之后留下的旧副本也要看得见、删得到。
-	fleet, backfill := r.fleetPrefix(), r.backfillPrefix()
 	var out []cloud.FunctionRef
 	for _, region := range r.planRegions() {
-		refs, err := r.Cloud.List(ctx, r.Deploy.CloudAccountID, region, "moox-fetch"+marketfetch.PlanFleetMarker)
+		refs, err := r.Cloud.List(ctx, r.Deploy.CloudAccountID, region, tencentenv.FunctionNamePrefix)
 		if err != nil {
 			return nil, err
 		}
 		for _, ref := range refs {
-			if !strings.HasPrefix(ref.Name, fleet) && !strings.HasPrefix(ref.Name, backfill) {
-				continue
-			}
-			if _, ok := planned[refKey(ref)]; ok || !r.ownsFunctionName(ref.Name) && !r.ownsBackfillName(ref.Name) {
+			if _, ok := planned[refKey(ref)]; ok || !r.ownsRef(ref) {
 				continue
 			}
 			out = append(out, ref)
@@ -487,7 +440,7 @@ type CloudFunctionView struct {
 	Namespace string
 	// Kind 是 timer（定时采集函数）或 backfill（补采函数）。
 	Kind string
-	// Unplanned 表示符合本空间命名格式、但不在计划里（定时器已被停用，等人工删除）。
+	// Unplanned 表示在本空间的命名空间里、但不在计划里（定时器已被停用，等人工删除）。
 	Unplanned bool
 	// ExpectedCron 为空表示定时器应当停用；ExpectedAssignmentHash 是期望的分配哈希；ExpectedPackageID 是最新的可用代码包。
 	ExpectedCron           string
@@ -502,7 +455,7 @@ type CloudFunctionView struct {
 	EnvironmentMatches bool
 }
 
-// ListCloudFunctions 读回本空间计划里的全部函数（定时函数与补采函数）和计划外的同前缀函数，返回期望与实际的对照。
+// ListCloudFunctions 读回本空间计划里的全部函数（定时函数与补采函数）和本空间命名空间里的计划外函数，返回期望与实际的对照。
 // 读回结果同时刷新内存里的缓存（运行状态页的“云上状态”一列读它）。
 func (r *PlanReconciler) ListCloudFunctions(ctx context.Context) ([]CloudFunctionView, error) {
 	r.refreshPackageIfAvailable(ctx)
@@ -547,7 +500,7 @@ func (r *PlanReconciler) ListCloudFunctions(ctx context.Context) ([]CloudFunctio
 	}
 	for _, ref := range unplanned {
 		kind := "timer"
-		if strings.HasPrefix(ref.Name, r.backfillPrefix()) {
+		if strings.HasSuffix(ref.Name, "-"+backfillNameSuffix) {
 			kind = "backfill"
 		}
 		view := CloudFunctionView{Name: ref.Name, Region: ref.Region, Namespace: ref.Namespace, Kind: kind, Unplanned: true, ExpectedPackageID: pkg, Operation: running[refKey(ref)]}
@@ -593,13 +546,10 @@ type FunctionDeletion struct {
 	Error string
 }
 
-// belongs 判断云上一个函数是不是本空间的：在计划里（按地域、命名空间、函数名），或者函数名符合本空间的命名格式
-// （ownsFunctionName：排除其他已配置空间按同样规则能生成的名字），或者是本空间某个市场的补采函数（ownsBackfillName）。
+// belongs 判断云上一个函数是不是本空间的：在计划里（按地域、命名空间、函数名），或者在本空间的命名空间里。
 func (r *PlanReconciler) belongs(ref cloud.FunctionRef, planned map[string]cloud.FunctionRef) bool {
-	if _, ok := planned[refKey(ref)]; ok || r.ownsFunctionName(ref.Name) {
-		return true
-	}
-	return r.ownsBackfillName(ref.Name)
+	_, ok := planned[refKey(ref)]
+	return ok || r.ownsRef(ref)
 }
 
 // ErrInvalidParam 表示云函数运维请求参数不合法（用于区分云端调用或数据库内部错误）。
@@ -621,9 +571,8 @@ type DeleteCloudFunctionsRequest struct {
 }
 
 // DeleteCloudFunctions 按名字或前缀删除本空间的云函数（经操作表）。计划里的函数删掉后，下一轮对账立即读回并重建。
-// prefix 必须以本空间的函数名前缀（moox-fetch-plan-<空间>- 或补采函数前缀）开头。预览（DryRun）与实际删除用同一段匹配，
-// 预览列出的就是实际会删的。只删本空间的函数（见 belongs）：前缀相同的别的空间（例如 crypto 与 crypto-x）的函数不碰，
-// 按名字点到别的空间的函数直接拒绝。
+// 预览（DryRun）与实际删除用同一段匹配，预览列出的就是实际会删的。只删本空间的函数（见 belongs）：别的空间命名空间里
+// 前缀相同的函数不碰，按名字点到别的空间的函数直接拒绝。
 func (r *PlanReconciler) DeleteCloudFunctions(ctx context.Context, req DeleteCloudFunctionsRequest) ([]FunctionDeletion, error) {
 	prefix := strings.TrimSpace(req.Prefix)
 	namespace, region := strings.TrimSpace(req.Namespace), strings.ToLower(strings.TrimSpace(req.Region))
@@ -635,9 +584,6 @@ func (r *PlanReconciler) DeleteCloudFunctions(ctx context.Context, req DeleteClo
 	}
 	if len(wanted) == 0 && prefix == "" {
 		return nil, invalidParamError{msg: "要写明函数名或前缀"}
-	}
-	if prefix != "" && !strings.HasPrefix(prefix, r.fleetPrefix()) && !strings.HasPrefix(prefix, r.backfillPrefix()) {
-		return nil, invalidParamError{msg: fmt.Sprintf("前缀 %q 不是本空间的函数名前缀（%s 或 %s）", prefix, r.fleetPrefix(), r.backfillPrefix())}
 	}
 	regions := r.planRegions()
 	if region != "" {
@@ -656,7 +602,7 @@ func (r *PlanReconciler) DeleteCloudFunctions(ctx context.Context, req DeleteClo
 	for _, region := range regions {
 		listPrefix := prefix
 		if listPrefix == "" {
-			listPrefix = "moox-fetch"
+			listPrefix = tencentenv.FunctionNamePrefix
 		}
 		listed, err := r.Cloud.List(ctx, r.Deploy.CloudAccountID, region, listPrefix)
 		if err != nil {
@@ -670,7 +616,7 @@ func (r *PlanReconciler) DeleteCloudFunctions(ctx context.Context, req DeleteClo
 			if !r.belongs(ref, planned) {
 				if prefix == "" {
 					results = append(results, FunctionDeletion{Name: ref.Name, Region: ref.Region, Namespace: ref.Namespace,
-						Error: fmt.Sprintf("函数 %s 不属于空间 %s（不在它的计划里，也不符合它的命名格式），不删；要删就用它所属空间的命令", ref.Name, r.SpaceID)})
+						Error: fmt.Sprintf("函数 %s 不属于空间 %s（不在它的计划里，也不在它的命名空间里），不删；要删就用它所属空间的命令", ref.Name, r.SpaceID)})
 				}
 				continue
 			}

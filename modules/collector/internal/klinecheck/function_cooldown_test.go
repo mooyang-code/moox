@@ -36,7 +36,7 @@ func TestFunctionCooldownStateMachine(t *testing.T) {
 	clock := &testClock{now: time.Date(2026, 11, 30, 8, 0, 0, 0, time.UTC)}
 	b := &Backfiller{Now: clock.Now}
 	ctx := context.Background()
-	key := functionKey("stockhk", "equity", "ap-nanjing")
+	key := functionKey("stockhk", "eastmoney-equity", "ap-nanjing")
 
 	gate := func() (int, bool) {
 		limit, cooling, _ := b.functionGate(key, 4)
@@ -58,6 +58,9 @@ func TestFunctionCooldownStateMachine(t *testing.T) {
 	limit, cooling = gate()
 	require.Zero(t, limit, "连续 3 次断连进入冷却")
 	require.True(t, cooling)
+	otherLimit, otherCooling, _ := b.functionGate(functionKey("stockhk", "tencent-equity", "ap-nanjing"), 4)
+	require.Equal(t, 4, otherLimit, "同品种同地域的另一家数据源是另一个补采函数，不受这家冷却影响")
+	require.False(t, otherCooling)
 	_, _, until := b.functionGate(key, 4)
 	require.Equal(t, clock.Now().Add(functionCooldownInitial), until)
 
@@ -178,7 +181,7 @@ func TestSeedPausesWhileFunctionIsCooling(t *testing.T) {
 func TestGapChunksIgnoreFunctionCooldown(t *testing.T) {
 	b, invoker, _, base := newBackfillFixture(t)
 	ctx := context.Background()
-	key := functionKey("crypto", "spot", "ap-nanjing")
+	key := functionKey("crypto", "binance-spot", "ap-nanjing")
 	for range functionCooldownTrigger {
 		b.noteFunctionOutcome(ctx, key, true)
 	}
@@ -210,7 +213,7 @@ func TestSeedFailsOverToAnotherRegionWhilePreferredIsCooling(t *testing.T) {
 		mu.Lock()
 		used[functionName]++
 		mu.Unlock()
-		if strings.HasSuffix(functionName, "ap-nanjing") {
+		if strings.Contains(functionName, "-ap-nanjing-") {
 			return marketfetch.InvocationResult{Result: map[string]any{"success": false, "data": map[string]any{"items": []any{map[string]any{"outcome": "network_error"}}}}}, nil
 		}
 		return healing.Invoke(ctx, spaceID, functionName, event)
@@ -225,8 +228,8 @@ func TestSeedFailsOverToAnotherRegionWhilePreferredIsCooling(t *testing.T) {
 	require.Empty(t, rows.missing["BTC-USDT"], "缺口已补上")
 	mu.Lock()
 	defer mu.Unlock()
-	require.Equal(t, functionCooldownTrigger, used["moox-fetch-plan-backfill-crypto-spot-ap-nanjing"], "首选地域撞 3 块后冷却，不再调用")
-	require.Positive(t, used["moox-fetch-plan-backfill-crypto-spot-ap-shanghai"], "其余分块转到其他地域")
+	require.Equal(t, functionCooldownTrigger, used["moox-crypto-binance-spot-ap-nanjing-backfill"], "首选地域撞 3 块后冷却，不再调用")
+	require.Positive(t, used["moox-crypto-binance-spot-ap-shanghai-backfill"], "其余分块转到其他地域")
 }
 
 // 首选地域挪到最前，其余保持原顺序。
@@ -248,7 +251,7 @@ func TestForcedChunksFailOverToAnotherRegionWhileBackfillRegionIsCooling(t *test
 		mu.Lock()
 		used[functionName]++
 		mu.Unlock()
-		if strings.HasSuffix(functionName, "ap-nanjing") {
+		if strings.Contains(functionName, "-ap-nanjing-") {
 			return marketfetch.InvocationResult{Result: map[string]any{"success": false, "data": map[string]any{"items": []any{map[string]any{"outcome": "network_error"}}}}}, nil
 		}
 		return healing.Invoke(ctx, spaceID, functionName, event)
@@ -263,6 +266,6 @@ func TestForcedChunksFailOverToAnotherRegionWhileBackfillRegionIsCooling(t *test
 	require.Equal(t, store.BackfillSucceeded, status.Job.Status, "补采地域冷却后其余分块在其他地域补完")
 	mu.Lock()
 	defer mu.Unlock()
-	require.Equal(t, functionCooldownTrigger, used["moox-fetch-plan-backfill-crypto-spot-ap-nanjing"], "补采地域撞 3 块后冷却，不再调用")
-	require.Positive(t, used["moox-fetch-plan-backfill-crypto-spot-ap-shanghai"])
+	require.Equal(t, functionCooldownTrigger, used["moox-crypto-binance-spot-ap-nanjing-backfill"], "补采地域撞 3 块后冷却，不再调用")
+	require.Positive(t, used["moox-crypto-binance-spot-ap-shanghai-backfill"])
 }

@@ -24,8 +24,9 @@ trading_status:
   - {market_type: swap, source: binance, cron: "25 * * * *", timezone: UTC}
 # 采集计划的默认参数，moox.toml 的 [scf_plan] 里同名项优先。
 scf_plan:
-  # 币安 REST 要到收盘后才返回定稿值（合约约 8 秒、现货约 3 秒），所以按品种推迟取数；
-  # 合约 8 秒起取数，再加整点可能的停顿，SCF 模式下合约数据集的截止放宽到 20 秒。
+  # 键是行情市场键 <数据源>-<品种>（也可以只写品种，同品种各家共用），查找顺序 市场键 → 品种 → 空间 → 全局。
+  # 币安 REST 要到收盘后才返回定稿值（合约约 8 秒、现货约 3 秒），所以币安按品种推迟取数；
+  # 合约 8 秒起取数，再加整点可能的停顿，SCF 模式下币安合约数据集的截止放宽到 20 秒。
   markets:
-    spot: {fetch: {not_before_ms: 3000}}
-    swap: {fetch: {not_before_ms: 8000}, lateness_s: 20}
+    binance-spot: {fetch: {not_before_ms: 3000}}
+    binance-swap: {fetch: {not_before_ms: 8000}, lateness_s: 20}

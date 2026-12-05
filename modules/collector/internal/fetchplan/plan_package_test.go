@@ -39,10 +39,10 @@ func TestStreamOnlyPlanKeepsApplyingChangesAfterARestartWithoutAPackage(t *testi
 	require.Len(t, plan.Datasets[0].Copies[0].Subjects, 61)
 }
 
-// seedSpaceFunction 在云上放一个名字符合本空间前缀的函数。
-func seedSpaceFunction(h *planHarness, r *PlanReconciler, status string) {
-	name := r.fleetPrefix() + "spot-nanjing-001"
-	h.scf.Seed(tencentscf.FunctionRef{Region: "ap-nanjing", Namespace: "default", FunctionName: name}, &cloudtest.Function{
+// seedSpaceFunction 在本空间的命名空间里放一个函数。
+func seedSpaceFunction(h *planHarness, _ *PlanReconciler, status string) {
+	name := PlanFunctionName("crypto", "binance-spot", "ap-nanjing", 1)
+	h.scf.Seed(tencentscf.FunctionRef{Region: "ap-nanjing", Namespace: testNamespace, FunctionName: name}, &cloudtest.Function{
 		Info: tencentscf.FunctionInfo{Status: status, Environment: map[string]string{"MOOX_CODE_PACKAGE_ID": "pkg-old"}},
 	})
 }

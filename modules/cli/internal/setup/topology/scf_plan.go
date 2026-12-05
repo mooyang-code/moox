@@ -67,10 +67,8 @@ const (
 type SCFPlanSpace struct {
 	SpaceID string `toml:"space_id"`
 	// Markets 是市场（spot、swap、equity……）到运行地域的映射。
-	Markets map[string][]string `toml:"markets"`
-	// Namespace 是函数所在命名空间，默认 moox-<space>-plan。
-	Namespace          string `toml:"namespace"`
-	SymbolsPerFunction int    `toml:"symbols_per_function"`
+	Markets            map[string][]string `toml:"markets"`
+	SymbolsPerFunction int                 `toml:"symbols_per_function"`
 	// BackfillRegion 是补采函数所在的地域，不写时用各市场的第一个地域。写了要在 [scf_plan.regions] 里配好它的网络。
 	BackfillRegion string `toml:"backfill_region"`
 }
@@ -125,11 +123,7 @@ func (p *SCFPlan) Normalize() {
 			markets[strings.ToLower(strings.TrimSpace(market))] = normalized
 		}
 		space.Markets = markets
-		space.Namespace = strings.TrimSpace(space.Namespace)
 		space.BackfillRegion = strings.ToLower(strings.TrimSpace(space.BackfillRegion))
-		if space.Namespace == "" && space.SpaceID != "" {
-			space.Namespace = "moox-" + space.SpaceID + "-plan"
-		}
 	}
 	if p.MemoryMB == 0 {
 		p.MemoryMB = defaultSCFPlanMemoryMB

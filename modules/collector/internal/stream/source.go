@@ -106,10 +106,11 @@ type EventKind int
 const (
 	EventKlineUpdate EventKind = iota + 1
 	EventKlineFinal
-	// EventControl 是订阅回执等控制消息：ID 是请求号，Err 非空表示该请求被拒绝。
+	// EventControl 是订阅回执等控制消息：ID 是请求号，Err 非空表示交易所拒绝了这个请求里的流（永久性的，例如标的不存在）。
 	EventControl
 	// EventStatus 是标的状态变化（例如合约下架），Trading 为假表示已不在交易。
 	EventStatus
+	// EventError 是错误消息：ID 非零时是这个请求号的请求失败（暂时性错误，连接随后重建并整条重订），为零时只记日志。
 	EventError
 )
 

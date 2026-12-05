@@ -12,6 +12,7 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/marketfetch"
 	"github.com/mooyang-code/moox/modules/collector/internal/markets"
 	"github.com/mooyang-code/moox/packages/seriesset"
+	"github.com/mooyang-code/moox/packages/tencentenv"
 )
 
 // DefaultSymbolsPerFunction 是每个定时函数默认负责的标的数（现货与合约相同）。
@@ -56,9 +57,10 @@ type PlanOptions struct {
 	BackfillReservedConcurrency int
 	SymbolsPerFunction          int
 	Fetch                       marketfetch.PlanFetch
-	// MarketFetch 是按市场类型（小写）覆盖的拉取参数，没有的市场用 Fetch。
+	// MarketFetch 是按市场键 <数据源>-<品种> 或品种（小写）覆盖的拉取参数（已按 市场键 → 品种 → 空间 逐级合并好），
+	// 先找市场键、再找品种，都没有的用 Fetch。
 	MarketFetch map[string]marketfetch.PlanFetch
-	// DefaultLatenessS 是任务没有指定允许迟到时间时的空间默认值；MarketLatenessS 按市场类型覆盖（拉取模式）。
+	// DefaultLatenessS 是任务没有指定允许迟到时间时的空间默认值；MarketLatenessS 按市场键或品种覆盖（拉取模式），先找市场键。
 	DefaultLatenessS int
 	MarketLatenessS  map[string]int
 	// StreamLatenessS 是推送方式按频率的截止默认值。
@@ -117,17 +119,24 @@ type DesiredState struct {
 	Functions map[string]*PlanFunction
 }
 
+// planMarketKey 是任务组所属的行情市场键 <数据源>-<品种>：行情源目录里（数据源，品种）唯一确定来源与品种，
+// 计划按它分组，计划项名与云函数名也由它生成。
 func planMarketKey(group TaskGroup) string {
-	return strings.Join([]string{group.Provider, group.SourceID, group.MarketType, group.MarketID, group.InstrumentType}, "/")
+	return marketfetch.MarketKey(group.Provider, group.MarketType)
 }
 
 var planNameSanitizer = strings.NewReplacer("_", "", " ", "", ".", "")
 
-// PlanFunctionName 返回第 index 个函数的名称，名称含 PlanFleetMarker。
-func PlanFunctionName(spaceID, marketType, region string, index int) string {
-	region = strings.TrimPrefix(strings.ToLower(region), "ap-")
-	return fmt.Sprintf("moox-fetch%s%s-%s-%s-%03d", marketfetch.PlanFleetMarker, planNameSanitizer.Replace(strings.ToLower(spaceID)),
-		planNameSanitizer.Replace(strings.ToLower(marketType)), planNameSanitizer.Replace(region), index)
+// PlanFunctionName 返回市场第 index 个定时函数的名称：moox-<空间>-<数据源>-<品种>-<地域>-<序号>，如 moox-crypto-okx-swap-seoul-000。
+// 序号在一个市场的整组函数里统一编号，地域按序号轮流；命名空间按末尾序号分片（NamespaceFor）。
+func PlanFunctionName(spaceID, marketKey, region string, index int) string {
+	return fmt.Sprintf("%s%s-%03d", tencentenv.FunctionNamePrefix, planFunctionStem(spaceID, marketKey, region), index)
+}
+
+// planFunctionStem 是两种云函数名共用的中段 <空间>-<数据源>-<品种>-<地域>；地域只去掉 ap-。
+func planFunctionStem(spaceID, marketKey, region string) string {
+	region = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(region)), "ap-")
+	return planNameSanitizer.Replace(strings.ToLower(spaceID)) + "-" + planNameSanitizer.Replace(strings.ToLower(marketKey)) + "-" + planNameSanitizer.Replace(region)
 }
 
 // BuildDesiredState 由合并后的任务组算出期望状态。previous 是已生效状态里的各函数，
@@ -213,14 +222,7 @@ func BuildDesiredState(opts PlanOptions, groups []TaskGroup, previous map[string
 		}
 	}
 	marketKeys := make([]string, 0, len(markets))
-	marketTypes := map[string]string{}
-	for key, info := range markets {
-		// 函数名只含空间、市场类型与地域；同一空间里市场类型相同的不同数据源会让函数名冲突。
-		marketType := strings.ToLower(info.sample.MarketType)
-		if other, clash := marketTypes[marketType]; clash {
-			return nil, fmt.Errorf("market type %s is used by more than one market (%s and %s)", marketType, other, key)
-		}
-		marketTypes[marketType] = key
+	for key := range markets {
 		marketKeys = append(marketKeys, key)
 	}
 	sort.Strings(marketKeys)
@@ -310,7 +312,7 @@ func BuildDesiredState(opts PlanOptions, groups []TaskGroup, previous map[string
 				}
 			}
 			if executor != marketfetch.PlanExecutorSCF {
-				name := PlanItemName(executor, spaceID, info.sample.MarketType)
+				name := PlanItemName(executor, spaceID, key)
 				plan := newPlan(executor, universe, datasetKeys)
 				if len(plan.Datasets) > 0 {
 					state.Functions[name] = &PlanFunction{Name: name, Market: key, Executor: executor, Plan: plan}
@@ -333,7 +335,7 @@ func BuildDesiredState(opts PlanOptions, groups []TaskGroup, previous map[string
 			regionOf := make(map[string]string, fleet)
 			for i := range names {
 				region := regions[i%len(regions)]
-				names[i] = PlanFunctionName(spaceID, info.sample.MarketType, region, i)
+				names[i] = PlanFunctionName(spaceID, key, region, i)
 				regionOf[names[i]] = region
 			}
 			assigned := stableAssign(universe, names, size, previousAssignment(previous, key))
@@ -355,9 +357,9 @@ func BuildDesiredState(opts PlanOptions, groups []TaskGroup, previous map[string
 	return state, nil
 }
 
-// PlanItemName 返回推送或本地执行端在计划里的项名，例如 stream-crypto-swap。
-func PlanItemName(executor, spaceID, marketType string) string {
-	return fmt.Sprintf("%s-%s-%s", executor, planNameSanitizer.Replace(strings.ToLower(spaceID)), planNameSanitizer.Replace(strings.ToLower(marketType)))
+// PlanItemName 返回推送或本地执行端在计划里的项名 <执行端>-<空间>-<市场键>，例如 stream-crypto-okx-swap。
+func PlanItemName(executor, spaceID, marketKey string) string {
+	return fmt.Sprintf("%s-%s-%s", executor, planNameSanitizer.Replace(strings.ToLower(spaceID)), planNameSanitizer.Replace(strings.ToLower(marketKey)))
 }
 
 // ingestOf 返回任务组的采集方式（也就是计划里的执行端），空视为 scf。
@@ -369,15 +371,19 @@ func ingestOf(group TaskGroup) string {
 }
 
 // latenessFor 是数据集截止时间的唯一计算入口：任务值 → 当前采集方式的默认值（推送按频率 1m 5 秒、1h 8 秒；
-// 拉取按市场覆盖或空间默认，crypto 现货 15 秒、合约 20 秒）。计划内容与 Storage 属性都只用它。
+// 拉取按市场键、品种的覆盖或空间默认，crypto 币安合约 20 秒）。计划内容与 Storage 属性都只用它。
 func (o PlanOptions) latenessFor(group TaskGroup, ingest string) int {
 	if group.AllowedLatenessSeconds > 0 {
 		return group.AllowedLatenessSeconds
 	}
+	key := marketfetch.MarketKey(group.Provider, group.MarketType)
 	lateness := 0
-	if ingest == marketfetch.PlanExecutorStreaming {
+	switch {
+	case ingest == marketfetch.PlanExecutorStreaming:
 		lateness = o.StreamLatenessS[group.Frequency]
-	} else {
+	case o.MarketLatenessS[key] > 0:
+		lateness = o.MarketLatenessS[key]
+	default:
 		lateness = o.MarketLatenessS[strings.ToLower(group.MarketType)]
 	}
 	if lateness <= 0 {
@@ -391,7 +397,7 @@ func (o PlanOptions) latenessFor(group TaskGroup, ingest string) int {
 
 // planFetch 返回写进计划的拉取参数：按市场取值后，再按源配置推导（如果配置了）。
 func (o PlanOptions) planFetch(sample TaskGroup) marketfetch.PlanFetch {
-	fetch := o.fetchFor(sample.MarketType)
+	fetch := o.fetchFor(sample.Provider, sample.MarketType)
 	if o.DeriveFetch != nil {
 		fetch = o.DeriveFetch(sample, fetch)
 	}
@@ -414,8 +420,11 @@ func checkSettleDelay(sample TaskGroup, fetch marketfetch.PlanFetch) error {
 		sample.MarketID, sample.InstrumentType, fetch.NotBeforeMS, settleMS)
 }
 
-// fetchFor 返回某市场类型的拉取参数：有按市场的覆盖就用覆盖，否则用空间值。
-func (o PlanOptions) fetchFor(marketType string) marketfetch.PlanFetch {
+// fetchFor 返回某行情市场的拉取参数：有按市场键的覆盖就用它，其次按品种，否则用空间值。
+func (o PlanOptions) fetchFor(provider, marketType string) marketfetch.PlanFetch {
+	if fetch, ok := o.MarketFetch[marketfetch.MarketKey(provider, marketType)]; ok {
+		return fetch
+	}
 	if fetch, ok := o.MarketFetch[strings.ToLower(marketType)]; ok {
 		return fetch
 	}

@@ -48,11 +48,13 @@ type RuntimeConfig struct {
 
 // Runtime 按计划为每个市场维护来源、连接与各（数据集, 频率）的 Gate；所有 Gate 共用一个串行提交队列。
 type Runtime struct {
-	cfg     RuntimeConfig
-	queue   *CommitQueue
-	ctx     context.Context
-	wg      sync.WaitGroup
-	mu      sync.RWMutex
+	cfg   RuntimeConfig
+	queue *CommitQueue
+	ctx   context.Context
+	wg    sync.WaitGroup
+	mu    sync.RWMutex
+	// markets 按计划项名字区分：一般一个市场键一项；计划项改名交接期间（例如项名格式变了）同一个市场键会有新旧两项，
+	// 旧项采到交接点、新项从交接点起采，各自一套连接与提交，不能合成一个。
 	markets map[string]*marketRuntime
 	// funding 是当前启用了整点取数的资金费率缓存；fundingMissing 是选了资金费率但行情源不具备能力的计划项（只在变化时告警）。
 	funding        map[*marketfetch.FundingCache]bool
@@ -60,6 +62,7 @@ type Runtime struct {
 }
 
 type marketRuntime struct {
+	// name 是计划项名字（运行时内部的键，用于日志）；对外的上报、指标与连接状态用 market.Key()。
 	name      string
 	market    marketfetch.PlanMarket
 	source    Source
@@ -112,7 +115,7 @@ func (r *Runtime) Start(ctx context.Context) {
 // Wait 等待提交队列完成在途周期提交并等待各市场连接管理器关闭。
 func (r *Runtime) Wait() { r.wg.Wait() }
 
-// Apply 换成新的推送计划；不在计划里的市场在它的订阅全部不再需要后关闭。
+// Apply 换成新的推送计划；不在计划里的计划项在它的订阅全部不再需要后关闭。
 func (r *Runtime) Apply(items []PlanItem) error {
 	r.applyFunding(items)
 	wanted := map[string]PlanItem{}
@@ -120,7 +123,7 @@ func (r *Runtime) Apply(items []PlanItem) error {
 		if item.Executor != marketfetch.PlanExecutorStreaming || item.Plan == nil {
 			continue
 		}
-		wanted[strings.ToLower(item.Plan.Market.MarketType)] = item
+		wanted[item.Name] = item
 	}
 	r.mu.Lock()
 	var firstErr error
@@ -223,9 +226,10 @@ func (r *Runtime) newMarket(name string, plan *marketfetch.Plan) (*marketRuntime
 		return nil, err
 	}
 	market := &marketRuntime{name: name, market: plan.Market, source: source, committer: committer, gates: map[string]*Gate{}, byFreq: map[string][]*Gate{}}
-	market.tracker = newDelistTracker(name, r.cfg.Suspect)
+	key := plan.Market.Key()
+	market.tracker = newDelistTracker(key, r.cfg.Suspect)
 	options := r.cfg.Manager
-	options.OnReconnect = func(group string) { r.cfg.Metrics.observeReconnect(name, group) }
+	options.OnReconnect = func(group string) { r.cfg.Metrics.observeReconnect(key, group) }
 	market.manager = NewConnManager(source, market.onEvent, options)
 	market.manager.Start(r.ctx)
 	return market, nil
@@ -374,7 +378,7 @@ func (r *Runtime) refreshAll() {
 	for _, market := range markets {
 		desired := market.desiredStreams(now)
 		market.manager.Apply(desired)
-		r.cfg.Metrics.observeConns(market.name, market.manager.Status())
+		r.cfg.Metrics.observeConns(market.market.Key(), market.manager.Status())
 	}
 }
 
@@ -429,13 +433,13 @@ func (m *marketRuntime) desiredStreams(now time.Time) map[string][]string {
 	return result
 }
 
-// MarketStatus 是一个市场的连接状态。
+// MarketStatus 是一个计划项的连接状态，Market 是它的市场键。
 type MarketStatus struct {
 	Market string
 	Conns  []ConnStatus
 }
 
-// Status 返回各市场的连接状态。
+// Status 返回各计划项的连接状态（按项名排序）。
 func (r *Runtime) Status() []MarketStatus {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -446,7 +450,7 @@ func (r *Runtime) Status() []MarketStatus {
 	sort.Strings(names)
 	result := make([]MarketStatus, 0, len(names))
 	for _, name := range names {
-		result = append(result, MarketStatus{Market: name, Conns: r.markets[name].manager.Status()})
+		result = append(result, MarketStatus{Market: r.markets[name].market.Key(), Conns: r.markets[name].manager.Status()})
 	}
 	return result
 }

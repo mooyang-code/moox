@@ -122,7 +122,7 @@ func (s BinanceSource) Check(ctx context.Context, subjects []string) (map[string
 		}
 		status := strings.ToUpper(item.TradingStatus)
 		switch {
-		case status == marketdata.BinanceTrading:
+		case status == marketdata.InstrumentTrading:
 			out[id] = Trading
 		case s.MarketType == "swap" && binanceSwapDelisted[status]:
 			out[id] = Delisted

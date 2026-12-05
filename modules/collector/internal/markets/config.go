@@ -61,7 +61,8 @@ type Config struct {
 	SCFPlan yaml.Node `yaml:"scf_plan"`
 }
 
-// TradingStatusJob 是一个市场类型的交易状态检测：来源 tencent（股票）或 binance（crypto），按 cron 在 timezone 里触发。
+// TradingStatusJob 是一个市场类型的交易状态检测：来源 tencent（股票，检测这个品种的全部标签）或交易所 binance（crypto，
+// 只检测 sync.source 是这家交易所的标签），按 cron 在 timezone 里触发。
 type TradingStatusJob struct {
 	MarketType string `yaml:"market_type"`
 	Source     string `yaml:"source"`

@@ -26,13 +26,15 @@ var ErrBusy = errors.New("subject sync is already running")
 type Filter struct {
 	SpaceID string
 	TagID   string
-	// MarketType 只选该市场的标签（推送侧发现疑似下架时按市场同步）。
+	// MarketType、Source 只选该品种、该来源（sync.source）的标签（推送侧发现疑似下架时按行情市场同步）。
 	MarketType string
+	Source     string
 }
 
 func (f Filter) matchTag(tag *pb.Tag) bool {
 	return tag != nil && (f.SpaceID == "" || f.SpaceID == tag.GetSpaceId()) && (f.TagID == "" || f.TagID == tag.GetTagId()) &&
-		(f.MarketType == "" || strings.EqualFold(f.MarketType, tagattr.MarketType(tag)))
+		(f.MarketType == "" || strings.EqualFold(f.MarketType, tagattr.MarketType(tag))) &&
+		(f.Source == "" || strings.EqualFold(f.Source, tagattr.Source(tag)))
 }
 
 // TagResult is the outcome for one tag.

@@ -23,12 +23,14 @@ var errBackfillFunctionPending = errors.New("补采函数还在创建或升级")
 // 可用 scf_plan.backfill_reserved_concurrency 调大（历史补齐的并发是 地域数 ×（它 − 1），留 1 个给实时缺口的补采；账号的预留并发总额不够时不要调大，建函数会报配额超限）。
 const DefaultBackfillReservedConcurrency = 5
 
-// BackfillFunctionName 返回某市场、地域的补采函数名，名称含 PlanFleetMarker。
-func BackfillFunctionName(spaceID, marketType, region string) string {
-	region = strings.TrimPrefix(strings.ToLower(region), "ap-")
-	return fmt.Sprintf("moox-fetch%sbackfill-%s-%s-%s", marketfetch.PlanFleetMarker, planNameSanitizer.Replace(strings.ToLower(spaceID)),
-		planNameSanitizer.Replace(strings.ToLower(marketType)), planNameSanitizer.Replace(region))
+// BackfillFunctionName 返回某行情市场（市场键）在某地域的补采函数名：moox-<空间>-<数据源>-<品种>-<地域>-backfill。
+// 每家数据源各有自己的补采函数，补采名额与冷却按函数计，一家被某地域出口拒绝不影响另一家。
+func BackfillFunctionName(spaceID, marketKey, region string) string {
+	return tencentenv.FunctionNamePrefix + planFunctionStem(spaceID, marketKey, region) + "-" + backfillNameSuffix
 }
+
+// backfillNameSuffix 是补采函数名的末段（定时函数名的末段是序号）。
+const backfillNameSuffix = "backfill"
 
 // BackfillRegion 返回某市场补采函数所在的地域：配置了 backfill_region 就用它（与定时函数分开地域，补采重发不占定时函数
 // 那批出口地址），否则是市场白名单中的第一个地域。
@@ -43,18 +45,23 @@ func (r *PlanReconciler) BackfillRegion(marketType string) (string, bool) {
 	return regions[0], true
 }
 
+// BackfillRegions 返回某市场补采函数可用的全部地域，见 PlanOptions.BackfillRegions。
+func (r *PlanReconciler) BackfillRegions(marketType string) []string {
+	return r.Options.BackfillRegions(marketType)
+}
+
 // BackfillRegions 返回某市场补采函数可用的全部地域（升序去重）；市场没有配云函数地域时为空。
 // 平时的补采（补缺口、强制重拉）只用 BackfillRegion 一个地域；历史补齐把分块按这些地域轮流派发，出口地址分散，
 // 按出口 IP 限频的行情源能分摊开，某个地域的出口被行情源拒绝（补采函数冷却）时分块转到其他地域接着补。
 // 配了 backfill_region 时它也在其中：2026-11-30 港股补历史只在南京，东方财富拒绝南京出口后整段补不下去。
-func (r *PlanReconciler) BackfillRegions(marketType string) []string {
-	listed := r.Options.Markets[strings.ToLower(marketType)]
+func (o PlanOptions) BackfillRegions(marketType string) []string {
+	listed := o.Markets[strings.ToLower(marketType)]
 	if len(listed) == 0 {
 		return nil
 	}
 	seen := map[string]struct{}{}
 	var regions []string
-	for _, region := range append([]string{r.Options.BackfillRegion}, listed...) {
+	for _, region := range append([]string{o.BackfillRegion}, listed...) {
 		if region == "" {
 			continue
 		}
@@ -67,6 +74,23 @@ func (r *PlanReconciler) BackfillRegions(marketType string) []string {
 	return regions
 }
 
+// MaxFunctionNameLength 是腾讯云函数名的长度上限（2～60 个字符，见官方 CreateFunction 文档）。
+const MaxFunctionNameLength = 60
+
+// CheckFunctionNames 检查某行情市场在本空间会建出的云函数名不超过腾讯云的上限（建任务时调用，不在计划生成里拒绝）。
+// 补采函数名比同地域的定时函数名长（末段 backfill 对三位序号），补采地域又包含定时函数的全部地域，所以只算补采函数名；
+// 品种没配云函数地域时不建函数，不检查。
+func (o PlanOptions) CheckFunctionNames(provider, marketType string) error {
+	key := marketfetch.MarketKey(provider, marketType)
+	for _, region := range o.BackfillRegions(marketType) {
+		if name := BackfillFunctionName(o.SpaceID, key, region); len(name) > MaxFunctionNameLength {
+			return fmt.Errorf("数据源 %s 的 %s 在地域 %s 的云函数名 %s 有 %d 个字符，超过腾讯云的上限 %d 个字符，建不出来；请换用更短的空间 ID",
+				provider, marketType, region, name, len(name), MaxFunctionNameLength)
+		}
+	}
+	return nil
+}
+
 // BackfillReservedConcurrency 是本空间补采函数的最大并发实例数。
 func (r *PlanReconciler) BackfillReservedConcurrency() int {
 	if r.Options.BackfillReservedConcurrency > 0 {
@@ -75,14 +99,9 @@ func (r *PlanReconciler) BackfillReservedConcurrency() int {
 	return DefaultBackfillReservedConcurrency
 }
 
-// backfillPrefix 是本空间补采函数的名字前缀。
-func (r *PlanReconciler) backfillPrefix() string {
-	return fmt.Sprintf("moox-fetch%sbackfill-%s-", marketfetch.PlanFleetMarker, planNameSanitizer.Replace(strings.ToLower(r.SpaceID)))
-}
-
-// backfillRef 返回某市场补采函数在云上的位置（补采函数不分片，在配置的命名空间里）。
-func (r *PlanReconciler) backfillRef(marketType, region string) cloud.FunctionRef {
-	return cloud.FunctionRef{AccountID: r.Deploy.CloudAccountID, Region: region, Namespace: r.Deploy.Namespace, Name: BackfillFunctionName(r.SpaceID, marketType, region)}
+// backfillRef 返回某行情市场补采函数在云上的位置（补采函数不分片，在本空间的命名空间里）。
+func (r *PlanReconciler) backfillRef(marketKey, region string) cloud.FunctionRef {
+	return cloud.FunctionRef{AccountID: r.Deploy.CloudAccountID, Region: region, Namespace: tencentenv.PlanNamespace(r.SpaceID), Name: BackfillFunctionName(r.SpaceID, marketKey, region)}
 }
 
 // backfillSpec 是补采函数的期望内容：不带定时器与采集计划，同步调用，预留并发份内存硬性限制并发实例数。
@@ -112,22 +131,14 @@ func (r *PlanReconciler) backfillSpec(ref cloud.FunctionRef, access map[string]s
 	}, nil
 }
 
-// EnsureBackfillFunction 保证该市场的补采函数就绪（与定时函数同一代码包，不带定时器），返回函数名。
+// EnsureBackfillFunctionIn 保证计划市场在指定地域的补采函数就绪（与定时函数同一代码包，不带定时器），返回函数名；
+// 地域必须是该品种的 BackfillRegions 之一（历史补齐按地域轮流派发分块）。
 // 就绪缓存里已有它、并且代码包与外部入口指纹（外部入口与调用方身份）都没变就直接返回；否则没有操作在跑就起一个 Ensure，
 // 本次调用等一会儿，做完了就返回函数名，还在做就返回“仍在创建”（errBackfillFunctionPending），调用方下一轮再试。
 // 补采函数没有定时器，暂停期间照常创建（恢复追赶时系统暂停还开着，补采却要跑）。
-func (r *PlanReconciler) EnsureBackfillFunction(ctx context.Context, marketType string) (string, error) {
-	region, ok := r.BackfillRegion(marketType)
-	if !ok {
-		return "", fmt.Errorf("no SCF region is configured for market %s", marketType)
-	}
-	return r.EnsureBackfillFunctionIn(ctx, marketType, region)
-}
-
-// EnsureBackfillFunctionIn 保证该市场在指定地域的补采函数就绪，地域必须是 BackfillRegions 之一（历史补齐按地域轮流派发分块）。
-func (r *PlanReconciler) EnsureBackfillFunctionIn(ctx context.Context, marketType, region string) (string, error) {
-	if !slices.Contains(r.BackfillRegions(marketType), region) {
-		return "", fmt.Errorf("region %s is not a backfill region of market %s", region, marketType)
+func (r *PlanReconciler) EnsureBackfillFunctionIn(ctx context.Context, market marketfetch.PlanMarket, region string) (string, error) {
+	if !slices.Contains(r.BackfillRegions(market.MarketType), region) {
+		return "", fmt.Errorf("region %s is not a backfill region of market %s", region, market.MarketType)
 	}
 	if err := r.refreshPackage(ctx); err != nil {
 		return "", err
@@ -139,7 +150,7 @@ func (r *PlanReconciler) EnsureBackfillFunctionIn(ctx context.Context, marketTyp
 	if err != nil {
 		return "", err
 	}
-	ref := r.backfillRef(marketType, region)
+	ref := r.backfillRef(market.Key(), region)
 	name := ref.Name
 	fingerprint := backfillEntryFingerprint(access)
 	key := opKeyBackfill + "|" + fingerprint

@@ -160,3 +160,15 @@ func TestRunDueAttributesUsesTriggerTimeCapturedBeforeWaitingForLock(t *testing.
 		t.Fatalf("attribute calls = %d, want 1: 持锁跨过计划分钟不能漏跑", attributes.calls)
 	}
 }
+
+// 疑似下架按市场键触发的同步只碰这家数据源的标签：同品种别家的标签不动；不写来源时同品种的标签都算。
+func TestFilterSourceSelectsTagsOfThatSource(t *testing.T) {
+	binanceSpot, okxSpot := autoTag("crypto", "binance_spot", "auto", "binance", "spot"), autoTag("crypto", "okx_spot", "auto", "okx", "spot")
+	bySource := Filter{SpaceID: "crypto", MarketType: "spot", Source: "binance"}
+	if !bySource.matchTag(binanceSpot) || bySource.matchTag(okxSpot) {
+		t.Fatal("按来源筛选时只选这家数据源的标签")
+	}
+	if !(Filter{SpaceID: "crypto", MarketType: "spot"}).matchTag(okxSpot) {
+		t.Fatal("不写来源时同品种的标签都算")
+	}
+}

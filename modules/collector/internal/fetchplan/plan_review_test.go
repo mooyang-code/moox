@@ -31,7 +31,7 @@ func TestDeleteCloudFunctionsRefusesFunctionsOfAnotherSpace(t *testing.T) {
 	h := newPlanHarness(t, 60)
 	r := h.reconciler()
 	h.applyFirstPlan(r)
-	stockcn := scfRefIn(PlanFunctionName("stockcn", "equity", "ap-nanjing", 0), "ap-nanjing", "default")
+	stockcn := scfRefIn(PlanFunctionName("stockcn", "eastmoney-equity", "ap-nanjing", 0), "ap-nanjing", "moox-stockcn-plan")
 	h.scf.Seed(stockcn, activeTimerFunction("pkg"))
 
 	results, err := r.DeleteCloudFunctions(context.Background(), DeleteCloudFunctionsRequest{Names: []string{stockcn.FunctionName}})
@@ -44,17 +44,17 @@ func TestDeleteCloudFunctionsRefusesFunctionsOfAnotherSpace(t *testing.T) {
 	require.Zero(t, h.cloud.countOps("delete", ""))
 }
 
-// B1：crypto 按前缀删，不碰前缀相同的 crypto-x 的函数。
+// B1：crypto 按前缀删，不碰前缀相同、在 crypto-x 命名空间里的函数。
 func TestDeleteCloudFunctionsByPrefixKeepsTheOtherSpaceWithTheSamePrefix(t *testing.T) {
 	h := newPlanHarness(t, 60)
 	r := h.reconciler()
-	r.OtherSpaces = map[string]map[string][]string{"crypto-x": {"spot": {"ap-nanjing"}}}
 	h.applyFirstPlan(r)
-	other := scfRefIn(PlanFunctionName("crypto-x", "spot", "ap-nanjing", 0), "ap-nanjing", "default")
+	other := scfRefIn(PlanFunctionName("crypto-x", "binance-spot", "ap-nanjing", 0), "ap-nanjing", "moox-crypto-x-plan")
 	h.scf.Seed(other, activeTimerFunction("pkg"))
-	require.True(t, strings.HasPrefix(other.FunctionName, r.fleetPrefix()), "前缀确实相同")
+	prefix := "moox-crypto-"
+	require.True(t, strings.HasPrefix(other.FunctionName, prefix), "前缀确实相同")
 
-	results, err := r.DeleteCloudFunctions(context.Background(), DeleteCloudFunctionsRequest{Prefix: r.fleetPrefix()})
+	results, err := r.DeleteCloudFunctions(context.Background(), DeleteCloudFunctionsRequest{Prefix: prefix})
 	require.NoError(t, err)
 	require.Len(t, results, 2, "只删本空间的两个函数")
 	for _, result := range results {
@@ -146,7 +146,7 @@ func TestUnplannedTimerStopFailureIsReported(t *testing.T) {
 	r := h.reconciler()
 	h.applyFirstPlan(r)
 	metrics := roundMetrics(h, r)
-	orphan := scfRefIn(PlanFunctionName("crypto", "spot", "ap-nanjing", 7), "ap-nanjing", "default")
+	orphan := scfRefIn(PlanFunctionName("crypto", "binance-spot", "ap-nanjing", 7), "ap-nanjing", testNamespace)
 	h.scf.Seed(orphan, activeTimerFunction("pkg"))
 	h.cloud.client.BeforeWrite = func(request string, ref tencentscf.FunctionRef) error {
 		if request == "EnsureTimerTrigger" && ref.FunctionName == orphan.FunctionName {
@@ -164,13 +164,13 @@ func TestUnplannedTimerStopFailureIsReported(t *testing.T) {
 	require.True(t, function.Timer.Enabled)
 }
 
-// M3：命名空间配置改过之后，旧命名空间里的同名副本算计划外：定时器被停用、不删；在用的函数不受影响。
-func TestStaleCopyInAnOldNamespaceIsStoppedWithoutTouchingTheLiveFunction(t *testing.T) {
+// M3：分片规则变过之后（例如每片容量改小），本空间另一片命名空间里留下的同名副本算计划外：定时器被停用、不删；在用的函数不受影响。
+func TestStaleCopyInAnotherShardIsStoppedWithoutTouchingTheLiveFunction(t *testing.T) {
 	h := newPlanHarness(t, 60)
 	r := h.reconciler()
 	h.applyFirstPlan(r)
 	name := h.cloudTimers()[0]
-	copyRef := scfRefIn(name, "ap-nanjing", "old-namespace")
+	copyRef := scfRefIn(name, "ap-nanjing", staleShard)
 	h.scf.Seed(copyRef, activeTimerFunction("pkg-old"))
 	live := h.cloud.countOps("ensure", name) + h.cloud.countOps("timer", name)
 
@@ -179,7 +179,7 @@ func TestStaleCopyInAnOldNamespaceIsStoppedWithoutTouchingTheLiveFunction(t *tes
 	h.waitOps(r)
 	copyFunction, exists := h.scf.Lookup(copyRef)
 	require.True(t, exists, "副本不删")
-	require.False(t, copyFunction.Timer.Enabled, "旧命名空间里的副本被停用")
+	require.False(t, copyFunction.Timer.Enabled, "另一片里的副本被停用")
 	require.True(t, h.timerEnabled(name), "在用的函数不受影响")
 	require.Equal(t, live+1, h.cloud.countOps("ensure", name)+h.cloud.countOps("timer", name), "只有停副本这一次操作")
 
@@ -191,7 +191,7 @@ func TestStaleCopyInAnOldNamespaceIsStoppedWithoutTouchingTheLiveFunction(t *tes
 			continue
 		}
 		found++
-		require.Equal(t, view.Namespace == "old-namespace", view.Unplanned, view.Namespace)
+		require.Equal(t, view.Namespace == staleShard, view.Unplanned, view.Namespace)
 		require.True(t, view.Readback.Exists)
 	}
 	require.Equal(t, 2, found, "两份各有自己的一项与读回")
@@ -200,17 +200,17 @@ func TestStaleCopyInAnOldNamespaceIsStoppedWithoutTouchingTheLiveFunction(t *tes
 	require.Equal(t, "pkg", readback.PackageID, "副本的读回不覆盖在用函数的")
 }
 
-// M4：RPC 删掉补采函数后，下一次 EnsureBackfillFunction 重建它（就绪缓存随删除作废）。
+// M4：RPC 删掉补采函数后，下一次 EnsureBackfillFunctionIn 重建它（就绪缓存随删除作废）。
 func TestDeletedBackfillFunctionIsRebuiltOnTheNextUse(t *testing.T) {
 	h := newPlanHarness(t, 60)
 	r := h.reconciler()
-	name, err := r.EnsureBackfillFunction(context.Background(), "spot")
+	name, err := r.EnsureBackfillFunctionIn(context.Background(), testSpotMarket, "ap-nanjing")
 	require.NoError(t, err)
 	results, err := r.DeleteCloudFunctions(context.Background(), DeleteCloudFunctionsRequest{Names: []string{name}})
 	require.NoError(t, err)
 	require.Len(t, results, 1)
 	require.True(t, results[0].Done, results[0].Error)
-	_, err = r.EnsureBackfillFunction(context.Background(), "spot")
+	_, err = r.EnsureBackfillFunctionIn(context.Background(), testSpotMarket, "ap-nanjing")
 	require.NoError(t, err)
 	require.Equal(t, 2, h.cloud.client.Count("CreateFunction"))
 	require.Equal(t, "backfill", h.mustFunction(name).Info.Environment["MOOX_MARKET_FETCH_MODE"])
@@ -324,17 +324,16 @@ func TestClosingAlsoStopsReplacedReconcilers(t *testing.T) {
 	require.ErrorIs(t, op.err, context.Canceled)
 }
 
-// 小项：缺代码包时只看本空间的函数，前缀相同的 crypto-x 的函数不挡住 crypto。
+// 小项：缺代码包时只看本空间命名空间里的函数，名字前缀相同的 crypto-x 的函数不挡住 crypto。
 func TestMissingPackageIgnoresFunctionsOfAnotherSpaceWithTheSamePrefix(t *testing.T) {
 	h := newPlanHarness(t, 60)
 	h.tasks.tasks = nil
 	h.cloud.setPackages()
-	other := scfRefIn(PlanFunctionName("crypto-x", "spot", "ap-nanjing", 0), "ap-nanjing", "default")
+	other := scfRefIn(PlanFunctionName("crypto-x", "binance-spot", "ap-nanjing", 0), "ap-nanjing", "moox-crypto-x-plan")
 	h.scf.Seed(other, activeTimerFunction("pkg"))
 	r := h.reconciler()
-	r.OtherSpaces = map[string]map[string][]string{"crypto-x": {"spot": {"ap-nanjing"}}}
 	require.NoError(t, r.packageGate(context.Background()))
-	h.scf.Seed(scfRefIn(PlanFunctionName("crypto", "spot", "ap-nanjing", 0), "ap-nanjing", "default"), activeTimerFunction("pkg"))
+	h.scf.Seed(scfRefIn(PlanFunctionName("crypto", "binance-spot", "ap-nanjing", 0), "ap-nanjing", testNamespace), activeTimerFunction("pkg"))
 	require.ErrorIs(t, r.packageGate(context.Background()), errNoCodePackage, "本空间的函数在云上时照样挡住")
 }
 
@@ -342,7 +341,7 @@ func TestMissingPackageIgnoresFunctionsOfAnotherSpaceWithTheSamePrefix(t *testin
 func TestUnplannedFunctionsAreStoppedEvenWithoutAppliedCloudFunctions(t *testing.T) {
 	h := newPlanHarness(t, 60)
 	r := h.reconciler()
-	orphan := scfRefIn(PlanFunctionName("crypto", "spot", "ap-nanjing", 3), "ap-nanjing", "default")
+	orphan := scfRefIn(PlanFunctionName("crypto", "binance-spot", "ap-nanjing", 3), "ap-nanjing", "moox-crypto-plan")
 	h.scf.Seed(orphan, activeTimerFunction("pkg"))
 	require.NoError(t, r.verifyFleet(context.Background(), nil))
 	h.waitOps(r)
@@ -351,14 +350,17 @@ func TestUnplannedFunctionsAreStoppedEvenWithoutAppliedCloudFunctions(t *testing
 	require.False(t, function.Timer.Enabled)
 }
 
-// T5～T7 审查小项：计划外扫描每个地域只清点一次，采集函数与补采函数按各自前缀从同一份清单里筛。
+// T5～T7 审查小项：计划外扫描每个地域只清点一次，本空间命名空间里不在计划中的采集函数与补采函数都从同一份清单里筛出；
+// 别的空间、别的命名空间里的函数不算。
 func TestUnplannedScanListsEachRegionOnce(t *testing.T) {
 	h := newPlanHarness(t, 60)
 	r := h.reconciler()
-	orphan := scfRefIn(PlanFunctionName("crypto", "spot", "ap-nanjing", 3), "ap-nanjing", "default")
+	orphan := scfRefIn(PlanFunctionName("crypto", "binance-spot", "ap-nanjing", 3), "ap-nanjing", testNamespace)
 	h.scf.Seed(orphan, activeTimerFunction("pkg"))
-	staleBackfill := scfRefIn(BackfillFunctionName("crypto", "spot", "ap-nanjing"), "ap-nanjing", "old-namespace")
+	staleBackfill := scfRefIn(BackfillFunctionName("crypto", "binance-spot", "ap-nanjing"), "ap-nanjing", staleShard)
 	h.scf.Seed(staleBackfill, activeTimerFunction("pkg"))
+	h.scf.Seed(scfRefIn(PlanFunctionName("crypto-x", "binance-spot", "ap-nanjing", 3), "ap-nanjing", "moox-crypto-x-plan"), activeTimerFunction("pkg"))
+	h.scf.Seed(scfRefIn(PlanFunctionName("crypto", "binance-spot", "ap-nanjing", 4), "ap-nanjing", "default"), activeTimerFunction("pkg"))
 	before := h.scf.InventoryCalls()
 
 	refs, err := r.scanUnplanned(context.Background(), nil)
@@ -368,12 +370,21 @@ func TestUnplannedScanListsEachRegionOnce(t *testing.T) {
 	for _, ref := range refs {
 		names[ref.Name] = true
 	}
-	require.True(t, names[orphan.FunctionName], "采集函数")
-	require.True(t, names[staleBackfill.FunctionName], "补采函数")
-	require.Len(t, refs, 2)
+	require.Equal(t, map[string]bool{orphan.FunctionName: true, staleBackfill.FunctionName: true}, names)
+
+	// 计划外函数的种类按名字末尾的 -backfill 认。
+	views, err := r.ListCloudFunctions(context.Background())
+	require.NoError(t, err)
+	kinds := map[string]string{}
+	for _, view := range views {
+		if view.Unplanned {
+			kinds[view.Name] = view.Kind
+		}
+	}
+	require.Equal(t, map[string]string{orphan.FunctionName: "timer", staleBackfill.FunctionName: "backfill"}, kinds)
 }
 
-// T5～T7 审查小项：命名空间改过之后，只删旧命名空间里的同名副本时，在用的那一份还在：
+// T5～T7 审查小项：只删本空间另一片命名空间里的同名旧副本时，在用的那一份还在：
 // 下一轮不去掉它的确认，也不再推一次。
 func TestDeletingAStaleCopyKeepsTheConfirmationOfTheLiveFunction(t *testing.T) {
 	h := newPlanHarness(t, 120)
@@ -397,15 +408,15 @@ func TestDeletingAStaleCopyKeepsTheConfirmationOfTheLiveFunction(t *testing.T) {
 	}
 	require.NotEmpty(t, victim, "有已确认下发的函数")
 	live := scfRef(victim)
-	legacy := scfRefIn(victim, live.Region, "legacy")
+	legacy := scfRefIn(victim, live.Region, staleShard)
 	h.scf.Seed(legacy, activeTimerFunction("pkg-old"))
 	ensures := h.cloud.countOps("ensure", victim)
 
-	results, err := r.DeleteCloudFunctions(context.Background(), DeleteCloudFunctionsRequest{Names: []string{victim}, Namespace: "legacy", Region: live.Region})
+	results, err := r.DeleteCloudFunctions(context.Background(), DeleteCloudFunctionsRequest{Names: []string{victim}, Namespace: staleShard, Region: live.Region})
 	require.NoError(t, err)
 	require.Len(t, results, 1)
 	require.True(t, results[0].Done, results[0].Error)
-	require.Equal(t, "legacy", results[0].Namespace)
+	require.Equal(t, staleShard, results[0].Namespace)
 
 	h.now = h.now.Add(20 * time.Second)
 	_ = h.reconcile(r)
@@ -457,7 +468,7 @@ func TestAlreadyStoppedUnplannedFunctionIsLeftAlone(t *testing.T) {
 	h := newPlanHarness(t, 60)
 	r := h.reconciler()
 	h.applyFirstPlan(r)
-	orphan := scfRefIn(PlanFunctionName("crypto", "spot", "ap-nanjing", 7), "ap-nanjing", "default")
+	orphan := scfRefIn(PlanFunctionName("crypto", "binance-spot", "ap-nanjing", 7), "ap-nanjing", testNamespace)
 	stopped := activeTimerFunction("pkg")
 	stopped.Timer.Enabled = false
 	h.scf.Seed(orphan, stopped)
@@ -467,21 +478,21 @@ func TestAlreadyStoppedUnplannedFunctionIsLeftAlone(t *testing.T) {
 	require.Zero(t, h.cloud.countOps("timer", orphan.FunctionName), "已经停用的不再发停用")
 }
 
-// T6：同名函数在旧命名空间里留下的副本是计划外函数；按名字删时两份都删，结果按命名空间区分；删掉后不再列为计划外。
+// T6：同名函数在本空间另一片命名空间里留下的副本是计划外函数；按名字删时两份都删，结果按命名空间区分；删掉后不再列为计划外。
 func TestDeleteByNameReportsTheNamespaceOfEachCopy(t *testing.T) {
 	h := newPlanHarness(t, 60)
 	r := h.reconciler()
 	h.applyFirstPlan(r)
 	name := h.cloudTimers()[0]
 	planned := scfRef(name)
-	legacy := scfRefIn(name, planned.Region, "legacy")
+	legacy := scfRefIn(name, planned.Region, staleShard)
 	h.scf.Seed(legacy, activeTimerFunction("pkg-old"))
 	h.now = h.now.Add(2 * time.Hour)
 	require.NoError(t, h.reconcile(r))
 	h.waitOps(r)
 	unplanned := r.UnplannedFunctions()
 	require.Len(t, unplanned, 1)
-	require.Equal(t, "legacy", unplanned[0].Namespace)
+	require.Equal(t, staleShard, unplanned[0].Namespace)
 	require.Equal(t, name, unplanned[0].Name)
 
 	results, err := r.DeleteCloudFunctions(context.Background(), DeleteCloudFunctionsRequest{Names: []string{name}})
@@ -492,18 +503,18 @@ func TestDeleteByNameReportsTheNamespaceOfEachCopy(t *testing.T) {
 		require.True(t, result.Done, result.Namespace)
 		namespaces[result.Namespace] = true
 	}
-	require.Equal(t, map[string]bool{"default": true, "legacy": true}, namespaces)
+	require.Equal(t, map[string]bool{testNamespace: true, staleShard: true}, namespaces)
 	require.Empty(t, r.UnplannedFunctions(), "删掉的副本不再列为计划外")
 }
 
-// T6 复审：补采函数在旧命名空间里的副本，读回时列为计划外（种类 backfill）；预览与实际删除用同一段匹配，预览列出的就是实际删掉的，预览不删。
+// T6 复审：补采函数在本空间另一片命名空间里的副本，读回时列为计划外（种类 backfill）；预览与实际删除用同一段匹配，预览列出的就是实际删掉的，预览不删。
 func TestDeleteDryRunListsExactlyWhatIsDeletedIncludingBackfillCopies(t *testing.T) {
 	h := newPlanHarness(t, 60)
 	r := h.reconciler()
 	h.applyFirstPlan(r)
-	backfill := BackfillFunctionName("crypto", "spot", "ap-nanjing")
-	current := scfRefIn(backfill, "ap-nanjing", "default")
-	legacy := scfRefIn(backfill, "ap-nanjing", "legacy")
+	backfill := BackfillFunctionName("crypto", "binance-spot", "ap-nanjing")
+	current := scfRefIn(backfill, "ap-nanjing", testNamespace)
+	legacy := scfRefIn(backfill, "ap-nanjing", staleShard)
 	h.scf.Seed(current, &cloudtest.Function{Info: tencentscf.FunctionInfo{Status: "Active"}})
 	h.scf.Seed(legacy, &cloudtest.Function{Info: tencentscf.FunctionInfo{Status: "Active"}})
 
@@ -516,10 +527,10 @@ func TestDeleteDryRunListsExactlyWhatIsDeletedIncludingBackfillCopies(t *testing
 		}
 	}
 	require.Len(t, unplanned, 1, "补采函数的旧副本看得见")
-	require.Equal(t, "legacy", unplanned[0].Namespace)
+	require.Equal(t, staleShard, unplanned[0].Namespace)
 	require.Equal(t, "backfill", unplanned[0].Kind)
 
-	request := DeleteCloudFunctionsRequest{Prefix: r.backfillPrefix(), DryRun: true}
+	request := DeleteCloudFunctionsRequest{Prefix: backfill, DryRun: true}
 	preview, err := r.DeleteCloudFunctions(context.Background(), request)
 	require.NoError(t, err)
 	require.Len(t, preview, 2)
@@ -540,34 +551,32 @@ func TestDeleteDryRunListsExactlyWhatIsDeletedIncludingBackfillCopies(t *testing
 		require.Equal(t, preview[i].Namespace, result.Namespace)
 	}
 
-	_, err = r.DeleteCloudFunctions(context.Background(), DeleteCloudFunctionsRequest{Prefix: "moox-fetch-plan-", DryRun: true})
-	require.ErrorContains(t, err, "不是本空间的函数名前缀", "无效前缀在预览时就拒绝")
 	_, err = r.DeleteCloudFunctions(context.Background(), DeleteCloudFunctionsRequest{Names: []string{backfill}, Region: "ap-tokyo", DryRun: true})
 	require.ErrorContains(t, err, "不在空间 crypto")
 }
 
-// T6 复审：同名函数在旧命名空间里的副本与配置命名空间里在用的函数，按 --namespace 删只删副本，在用的不动。
+// T6 复审：同名函数在本空间另一片命名空间里的副本与在用的函数，按 --namespace 删只删副本，在用的不动。
 func TestDeleteByNamespaceKeepsTheFunctionInUse(t *testing.T) {
 	h := newPlanHarness(t, 60)
 	r := h.reconciler()
 	h.applyFirstPlan(r)
 	name := h.cloudTimers()[0]
 	planned := scfRef(name)
-	legacy := scfRefIn(name, planned.Region, "legacy")
+	legacy := scfRefIn(name, planned.Region, staleShard)
 	h.scf.Seed(legacy, activeTimerFunction("pkg-old"))
 
-	request := DeleteCloudFunctionsRequest{Names: []string{name}, Namespace: "legacy", Region: planned.Region, DryRun: true}
+	request := DeleteCloudFunctionsRequest{Names: []string{name}, Namespace: staleShard, Region: planned.Region, DryRun: true}
 	preview, err := r.DeleteCloudFunctions(context.Background(), request)
 	require.NoError(t, err)
 	require.Len(t, preview, 1)
-	require.Equal(t, "legacy", preview[0].Namespace)
+	require.Equal(t, staleShard, preview[0].Namespace)
 
 	request.DryRun = false
 	results, err := r.DeleteCloudFunctions(context.Background(), request)
 	require.NoError(t, err)
 	require.Len(t, results, 1)
 	require.True(t, results[0].Done)
-	require.Equal(t, "legacy", results[0].Namespace)
+	require.Equal(t, staleShard, results[0].Namespace)
 	_, exists := h.scf.Lookup(legacy)
 	require.False(t, exists, "旧副本删掉了")
 	require.True(t, h.timerEnabled(name), "在用的函数还在、定时器开着")
@@ -584,16 +593,13 @@ func TestDeleteByNamespaceKeepsTheFunctionInUse(t *testing.T) {
 func TestBackfillRegionOverride(t *testing.T) {
 	h := newPlanHarness(t, 60)
 	r := h.reconciler()
-	market := ""
-	for name := range r.Options.Markets {
-		market = name
-	}
-	first, ok := r.BackfillRegion(market)
+	h.applyFirstPlan(r)
+	first, ok := r.BackfillRegion("spot")
 	require.True(t, ok)
-	require.Equal(t, r.Options.Markets[market][0], first)
+	require.Equal(t, r.Options.Markets["spot"][0], first)
 
 	r.Options.BackfillRegion = "ap-guangzhou"
-	region, ok := r.BackfillRegion(market)
+	region, ok := r.BackfillRegion("spot")
 	require.True(t, ok)
 	require.Equal(t, "ap-guangzhou", region)
 	_, ok = r.BackfillRegion("no-such-market")
@@ -602,8 +608,8 @@ func TestBackfillRegionOverride(t *testing.T) {
 	require.Contains(t, r.planRegions(), first)
 	planned, err := r.plannedNames(context.Background())
 	require.NoError(t, err)
-	require.Contains(t, planned, refKey(r.backfillRef(market, "ap-guangzhou")))
-	require.Contains(t, planned, refKey(r.backfillRef(market, first)), "历史补齐也派到市场地域")
-	require.True(t, r.ownsBackfillName(BackfillFunctionName(r.SpaceID, market, "ap-guangzhou")))
-	require.True(t, r.ownsBackfillName(BackfillFunctionName(r.SpaceID, market, first)))
+	key := testSpotMarket.Key()
+	require.Contains(t, planned, refKey(r.backfillRef(key, "ap-guangzhou")))
+	require.Contains(t, planned, refKey(r.backfillRef(key, first)), "历史补齐也派到市场地域")
+	require.NotContains(t, planned, refKey(r.backfillRef(marketfetch.MarketKey("binance", "swap"), "ap-hongkong")), "计划里没有的市场键没有补采函数")
 }

@@ -3,6 +3,7 @@ package fetchplan
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -104,8 +105,8 @@ const (
 	ingestStream = marketfetch.PlanExecutorStreaming
 	ingestSCF    = marketfetch.PlanExecutorSCF
 	ingestLocal  = marketfetch.PlanExecutorLocal
-	streamItem   = "stream-crypto-spot"
-	localItem    = "local-crypto-spot"
+	streamItem   = "stream-crypto-binance-spot"
+	localItem    = "local-crypto-binance-spot"
 )
 
 // 新部署：默认 stream 的数据集直接进推送项，截止直接是 1m 5 秒、1h 8 秒，不经过交接。
@@ -452,4 +453,70 @@ func TestDesiredStateRejectsOneDatasetFedByTwoMarkets(t *testing.T) {
 	_, err := BuildDesiredState(PlanOptions{SpaceID: "crypto", Markets: map[string][]string{"spot": {"ap-hongkong"}, "swap": {"ap-hongkong"}}, Fetch: marketfetch.PlanFetch{Concurrency: 1}, DefaultLatenessS: 15},
 		[]TaskGroup{group, other}, nil)
 	require.ErrorContains(t, err, "fed by two markets")
+}
+
+// 升级时推送项改名（stream-crypto-spot → stream-crypto-binance-spot，项的市场字段从品种改成市场键）：已生效计划里是旧名字，
+// 新代码算出的期望状态是新名字。交接期间新旧两项同时下发（collector-stream 按项名各起一套），但每个数据集在任何一期只有一项在采：
+// 旧项采到交接点、交接点起是新项；收敛后数据集只在新名字的项上。
+func TestRenamedStreamItemHandsOverWithoutOverlap(t *testing.T) {
+	h := newIngestHarness(t, ingestStream, "1m", "1h")
+	h.settle(true)
+	h.store.mu.Lock()
+	for _, record := range h.store.records {
+		record.Plan = strings.NewReplacer(`"`+streamItem+`"`, `"stream-crypto-spot"`, `"market":"binance-spot"`, `"market":"spot"`).Replace(record.Plan)
+	}
+	h.store.mu.Unlock()
+	require.Contains(t, h.applied().Functions, "stream-crypto-spot", "已生效计划改成了旧名字")
+	h.r = h.newReconciler()
+
+	both := false
+	for i := 0; i < 2000; i++ {
+		require.NoError(t, h.reconcile(h.r))
+		open := h.open()
+		applied, err := h.store.LatestApplied(context.Background(), "crypto")
+		require.NoError(t, err)
+		_, items, err := StreamPlanState(open, applied, false)
+		require.NoError(t, err)
+		both = both || len(items) == 2
+		// 每个数据集在各份的生效时刻都只有一项的那一份带标的。
+		for _, item := range items {
+			for _, dataset := range item.Plan.Datasets {
+				for _, copy := range dataset.Copies {
+					at := time.Unix(copy.From, 0)
+					var writers []string
+					for _, other := range items {
+						for _, candidate := range other.Plan.Datasets {
+							if selected, ok := candidate.SelectCopy(at); candidate.DatasetID == dataset.DatasetID && ok && len(selected.Subjects) > 0 {
+								writers = append(writers, other.Name)
+							}
+						}
+					}
+					require.Len(t, writers, 1, "数据集 %s 在 %s 的采集方：%v", dataset.DatasetID, at.UTC().Format(time.RFC3339), writers)
+				}
+			}
+		}
+		if open != nil {
+			progress, err := decodeFetchPlanProgress(open.Progress)
+			require.NoError(t, err)
+			if progress.StreamPushed {
+				h.workers.apply(open.ID)
+			}
+		} else if h.converged() {
+			break
+		}
+		h.now = h.now.Add(20 * time.Second)
+	}
+	require.True(t, both, "交接期间新旧两项同时下发")
+	require.Nil(t, h.open(), "交接收敛")
+	// 旧项只在让它退役的那份计划里留有记录（没有 Target），不再下发。
+	applied, err := h.store.LatestApplied(context.Background(), "crypto")
+	require.NoError(t, err)
+	_, items, err := StreamPlanState(nil, applied, false)
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	require.Equal(t, streamItem, items[0].Name)
+	require.Equal(t, "binance-spot", items[0].Market)
+	item := h.applied().Functions[streamItem]
+	require.NotNil(t, item)
+	require.Len(t, item.Target.Datasets, 2)
 }

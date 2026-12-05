@@ -66,67 +66,67 @@
      }
     },
     "functions": {
-     "moox-fetch-plan-stockcn-equity-nanjing-000": {
+     "moox-stockcn-eastmoney-equity-nanjing-000": {
       "region": "ap-nanjing",
       "executor": "scf",
       "cron": "0 */5 * * * * *",
       "plan": "KLUv/WMBAFhNDApNCwAizysfYAnbAHizTfqKawHv55JuYgkXf6mnTclN6UFJlPsuCA0GlyjzrqoxmYiXT4TOYd5VNSYT8fB4ROgc5l1VYzLv/u/9EDqHeVfVmEzEuxUYICgI+P/vn4qX8X7O/KNVr0EMUmzG06dLR3jTHUbyFFL3RJXqyHT4+5/e6gQGULS1sOQ4UuqMlQzlHAolMTrBEI0Yja09TIZeLGnK0QztYFHolRASawoiKcWhSLC2pF7obujxhgISSCARBwISYHAQBsEgKtqxzkmQtqRGYZ89A3hUs1mBs2AWRL7+EIT24say5XxEdAVf/puLj4enXPBpxYWrESSwCiRKQgtziLYVTDPmIJbj6PBAav/ey2HzJiA7SSBbC8zZf5PMSrQ3cPsAwrrZB/DK95mkwlfAQLegDEgr8qDiX3orHWg0oR8c9K7ZB0Tzg0Hu2w+oENPVPph2l+INPhioPUj96UHKPAhc4QgCSxxEogEB"
      },
-     "moox-fetch-plan-stockcn-equity-nanjing-001": {
+     "moox-stockcn-eastmoney-equity-nanjing-001": {
       "region": "ap-nanjing",
       "executor": "scf",
       "cron": "0 */5 * * * * *",
       "plan": "KLUv/WMBAFhNIArVCgDiTiseYAnbAYBV2PA6jQrUdxMGaEeHRaFPdpPd0OECAEBdDQaX7K5qJuKd9b97N/OuaibinbHxv3s3865qJuKd7b97N/Ouaibinem/wABBQYCnmbFZnubGM7duO9BBrIj+Imq8NXPGkGZz3kje+XOWePIcabyNzW4voQQFUKy0qOSwP+eMZAzFD4WSGCihEAgxlkp8mAwoqWQpB2JYB4sCSgbBqKUgjFIcioRai0ELKG7oIYcSSCgBjAMSCCEMwzEkK4MdkyBtSY3CPnsGgnzT2mVasKGjQGeURBHzZdnSH4A6pmJkKcJ6Fz+kGrqWkXkUwrc3d+QFsv5G/0Pc6SOMiavjhGFHHN0n+eEZU0PMpwPE73/n/1sDHWSEEr4CFg0KyuBUkQfI//Jb6YDJCf3goFfNPgiaH7Rk6/1ACjFe7QN0d3G5wQcItQfhPz1ImQfpKxxBlMRBJB0Q"
      },
-     "moox-fetch-plan-stockcn-equity-nanjing-002": {
+     "moox-stockcn-eastmoney-equity-nanjing-002": {
       "region": "ap-nanjing",
       "executor": "scf",
       "cron": "0 */5 * * * * *",
       "plan": "KLUv/WMBAFhNPAodCwAizysfYAnbAHizTfqKawHv05JuYgkXf6lPSaFN6UFJlPsuCA0Gl5xMxLvfr5t5V/UcYzIRf7/+1828q3qOMZmId+9u5l3Vc4zJRLw7dzPvCgwQFATo/tc/0+rinb/7QyWlBjF9UC3eOTp0ZBUdL5KXOt0TU6YjEe/1v3NLJTCAoq2FJcc7pTMWMhQ+FEpiqARDKMRobOlhMqjFkqYciqEdLApqIQTEmoJASnEoEqwtSC2obfgSCCEMgjEcn2gdmyBtSY3CPnsGkLSzAQragsGOAv0QkPi7tNxwrhvzjy0RaoWEVW8dLSZCW9Aw3AdZOGyC+z3pnpWSAljtiMKHDIpOcv7KuWLpJe1a8OFOWDTAUJD3+w11+2KWtNfHvRfJHFr4CoRMRUEZOFqRBxTfi7iVDpBqQj9w0IOafbCg+UFYAmY/cCEGr/bBsruwcoMPkKg9cM+nB7TMA7GvcATxljjwoQwI"
      },
-     "moox-fetch-plan-stockcn-equity-nanjing-003": {
+     "moox-stockcn-eastmoney-equity-nanjing-003": {
       "region": "ap-nanjing",
       "executor": "scf",
       "cron": "0 */5 * * * * *",
       "plan": "KLUv/WMBAFhNbAqtCgDiTiseYAnbAYBV2PA6jQrUZxMGaEeHRaFPdtPd0OECAEBdDQaX6J2pezfzrqoxmYh3Zty7mXdVjclEvLN072beVTUmE/HO0NC9m3lXVWCAoCDA3JmtWSJexrM2Zjse/RrEuOIzntq5YwjvuWYkDzk6S0SJjjzNtmanlz5BARQrLSo5zBE6Ix1D6UOhJMYnFOIRY6m0h8nwSSVLOZ5hHSwKnw7CUUtBHKU4FAm1lvMLH23oEYcAEkpiBBIIIQyCMRTGax0TkbakRmGfPQOoFLSpAnNJWEWZ/hyc9vze8gjkJx+nroQHZaeD3xANCP0PS6YZ5oSR+NEtlS7I/3gh1SCNj7yPM1JlyIHD2QMX5Q824ANKhN3jUOErAKKioAxCK/KA4l9yKx1MNaEfHPSq2QdG8wNYjtkPzBCD1T6QdheUG3wgUXug7tMDlXmgvsIR6JY48EkDAg=="
      },
-     "moox-fetch-plan-stockcn-equity-nanjing-004": {
+     "moox-stockcn-eastmoney-equity-nanjing-004": {
       "region": "ap-nanjing",
       "executor": "scf",
       "cron": "0 */5 * * * * *",
       "plan": "KLUv/WMBAFhNbAq1CgDiTiseYAnbAYBV2PA6jQrUZxMGaEeHRaFvdpPd0OECAEBdDQaXrHHvZt5VzUS8MzfGvZt5VzUT8c7aGPdu5l3VTMQ7Y2Nj3LuZd1UzUWCAoCAA98zYLFFz45lbtx2PnhVRs/iNt3buGNJ8zhvJQwadJaJERx5vY7PbS5+gAIqVFpUcZhA6Ix1D8UOhJMYnFOIRY6nEh8nwSSVLOZ5hHSwKnw7CUUtBHKU4FAm1lvMLH27oEYcAEgoCBwISyCAMBDIQBKwdU5CmpEZhnz0DqBSkDYa5PGxCzf4oOJk8OPoBok+l3/jNEKgIVWdk5ImJF3bNEmryQt9l5MvsmeBNkoXspYXN7doeSv20gUV98+JfCJgPRIOUuqaqr0BiWEEZkCry4PYE3isdJDmhHxz0rNkHQPMDllC+H0QhBnL7YHJc8Df4YKL2YNSnB0PmwXKFI1iXOMBMAwI="
      },
-     "moox-fetch-plan-stockcn-equity-nanjing-005": {
+     "moox-stockcn-eastmoney-equity-nanjing-005": {
       "region": "ap-nanjing",
       "executor": "scf",
       "cron": "0 */5 * * * * *",
       "plan": "KLUv/WMBAFhNbAqtCgAiDywfYAnbAHizTfqKawHv55JuYgkXf6mnTclNQsDLVPsdEA0GT5R5V9WYTMT/8BChc5h3VY3JRPzvd4TOYd5VNSYT8cc7ROgc5l1VYzIRf4EBgoKAQ7/bu1S8jL9zzHe06jWIQYrNeL30dAhv+mEkr5D6JapUR6bDt3fXr05gAEVbC0uOQ0rdWMlQzqFQEqMTDNGI0djaYzL0YklTjmZoB4tCr4SQWFMQSSkORYK1JfVCB2zoIYcAEiWggwESyCAMg1EMhYsdkyBtSY3CPnsGqBSkkQJzYWVHme5cOJnmvWWsOaQrXObhSFP1PkZTHbhqgF4A35QDbjpC2QQsPiXQ51OcziAbaOkV/Z6bAX9C/d6is1G6psRXwKJIQRmQVuSB4r30VjpIckI/OOhRsw+A8gOdTL4fRCFmsn2g7i77G3ygUHuA5tMDIPMAcIUjQJQ4wKADAg=="
      },
-     "moox-fetch-plan-stockcn-equity-nanjing-006": {
+     "moox-stockcn-eastmoney-equity-nanjing-006": {
       "region": "ap-nanjing",
       "executor": "scf",
       "cron": "0 */5 * * * * *",
       "plan": "KLUv/WMBAFhNbArFCgDiTiseYAnbAYBV2PA6jQrUdxMGaEeHRaFPdpPd0OECAEBdDQaX7K5qJuKdsfG/ezfzrmom4p3tv3s3865qJuKd6b97N/OuaibineW/wABBQYAjmrFZnubGM7duO9BBrIj+Imq8NXPGkGZz3kje+XOWePIcabyNzW4voQQFUKy0qOSwP+eMZAzFD4WSGCihEAgxlkp8mAwoqWQpB2JYB4sCSgbBqKUgjFIcioRai0ELKG7oEYcAEkoQRhIIIQyDQRAGjB2TIG1JjcI+ewaoFLSpAnNhbUeB/iicdubecpY7xDnaOYEWLOVmHKE0qBqnTmIxvJSFZXSFbgxXq4PLxxepg9iiCa7QEEy7fvH3Xo0ewJ+CvznIELgRocJXwKBuQRmEVuSB4r38VjpIckI/OOhZsw+A5gcGIWY/iEIMVvtg2l1QbvDBQu3B+E8PVubB+gpHsDtxEJkGBA=="
      },
-     "moox-fetch-plan-stockcn-equity-nanjing-007": {
+     "moox-stockcn-eastmoney-equity-nanjing-007": {
       "region": "ap-nanjing",
       "executor": "scf",
       "cron": "0 */5 * * * * *",
       "plan": "KLUv/WMBAFhNhAl9CgAyzikeYAnbAYBV2PA6jQrUZxMGaEeHRaFPdtPd0OECAEBdDQaXqHcz76oak4l4Z+7ezbyrakwm4p21ezfzrqoxmYh3xu7dzAIDBAUBu2i2Zol4Gc/amO149GsQ44rPeGrnjiG855qRPOToLBElOvI025qdXvoEBVCstKjkMEfojHQMpQ+FkhifUIhHjKXSHibDJ5Us5XiGdbAofDoIRy0FcZTiUCTUWs4vfGboAYcAEgoChwIS6CAQxEEYBUslE5GopEZhnz0DNETSaoVVJISiU7cIMZDLhl7h5EPhxv6qBGtrqhAz/YOJp3uNi9T8lXYHoNc/DlZtaufdNFNoNTdSr+xphKD8p7RLDXzAGLgQDiV8BZJYC8qAVJEH3f8CqnQQ+4R+cNC7Zh+45gePBLMfnCGmGPuAclwqb/ABQe2Bmk8PVOaB+gpHIJU48EkDAg=="
      },
-     "moox-fetch-plan-stockcn-index-nanjing-000": {
+     "moox-stockcn-eastmoney-index-nanjing-000": {
       "region": "ap-nanjing",
       "executor": "scf",
       "cron": "0 */5 * * * * *",
       "plan": "KLUv/WMBAFhNBAEdBgACSR0cYIkVgO3gC1WvmuxyQTY6LEqb3UxY9AapgiCFAU/yJE8iGBAKgP/4fwRSl+yVWjXSTcvXSEoVa2dl/La9vVQuWustk5Gh9n3ENmnSr/yqKlAhBWQUbl7zosTnUBpHgt1jIlzscHMGxw7sRdgMFkjRvIhg7HAZ7HBCkRiKujW/fbZLMFfgHAVwsEsmOKJfBw9a0VDoKcBs+YB6Y3QPCnyQlFnOB9VyifAB8Vw8cw+UVT1wVHpQPg8irCOgiYMGe0A="
      },
-     "moox-fetch-plan-stockcn-index-nanjing-001": {
+     "moox-stockcn-eastmoney-index-nanjing-001": {
       "region": "ap-nanjing",
       "executor": "scf",
       "cron": "0 */5 * * * * *",
       "plan": "KLUv/WMBAFhNBAEVBgACCR0bcIkb8OJgajRQKrmZ5nliMgAshTb4Jxf3/88QT/IkTyIYEAoARUbEI5C65Kv0+0g5LchGWt1e6NqOi59fbTJSClemI2MZH1Fz0qSoEllVcYsUjlG8ae+L8hpDaRwJZ415TrnjixlYH7o99+0KpGjaQ7Q7HhnscEKRGIq6NaB9tkswV+AcBXCwSyY4ol8HD1rRUOgpwGz5gHpjdA8KfJCUWc4H1XKJ8AHxXDxzD5RVPXBUelA+DyKsI6CJgwZ7QA=="
      },
-     "moox-fetch-plan-stockcn-index-nanjing-002": {
+     "moox-stockcn-eastmoney-index-nanjing-002": {
       "region": "ap-nanjing",
       "executor": "scf",
       "cron": "0 */5 * * * * *",
@@ -168,25 +168,25 @@
      }
     },
     "functions": {
-     "moox-fetch-plan-stockhk-equity-nanjing-000": {
+     "moox-stockhk-eastmoney-equity-nanjing-000": {
       "region": "ap-nanjing",
       "executor": "scf",
       "cron": "0 */5 * * * * *",
       "plan": "KLUv/WMBAFhNgAMFCgASjikgUEksAGCAA7fTDWzi7ic2UwjVcVQoTfYpfW51WREASgMP8iAP8qjMzMzMTNtp+7/t277t/7Zv+7Z/5htsGcXSQmlSmZ62LUAwUBBw22a73l8zbEqDqimqbq9g65qTupWJLffg04NW71BXMW4U+laugvDd3Uk1WQpJtB4oGpJtGLhK4jAHdaB40CAAldgDY3Bi24RjgEDYpbA4xonQRXSghnEQbhM2RfzKi4ctIRCOGFvE/ykGweKO4w8rD5NtDrFvWIONO46bD4PdPI5cbb7QYqfAZY+jypMAw6YhZGMdKCcUv2WUm5QiRcX3IqLw/QgRgnF/f8rbh1AhH8tSgNjzYgkgGo8OCshRHEQt+cGCXz6IifoAlWEfuIr9gDaY2s4+iLtlezD4wMWrPaA7oQfiax7EBjsCZBMHytwGBA=="
      },
-     "moox-fetch-plan-stockhk-equity-nanjing-001": {
+     "moox-stockhk-eastmoney-equity-nanjing-001": {
       "region": "ap-nanjing",
       "executor": "scf",
       "cron": "0 */5 * * * * *",
       "plan": "KLUv/WMBAFhNigMdCQDiDCgeYEnrAHqB1jYaNodaIWrWRghrIHpidiZXbIIqCFIYi7EYi7Go7KQ8IW/EvXxWj6rkpDwhb8S9fFaPqtykPPnJTAGCgYIAdDJTvTdtK91CluOFdOdqSD1buc38rHLWnG5zyU1dP5I0oW5+np1ryjS3+0gKB8wuDDQcrzz3yBHfgQsDDxQDwIk/PEOE6xPRAIHwSSFhL0LHoCmM8iKCfcIHSfxK3f+WEAhn9HdLDIg7+tcT15uPLZMbPZKTAHmzfy2hoJzRr7YYEBGL/1DWOhZ5xhUWIuH3QXh2HyJBIh8qBrCkr1iCkedGByLmKIINLflBxC8foER94MqwD2jFfiA2GGZnH6DdIj0YfFDi1R4sO6EH8TUPUIMdgbOJA2W0AwI="
      },
-     "moox-fetch-plan-stockhk-equity-nanjing-002": {
+     "moox-stockhk-eastmoney-equity-nanjing-002": {
       "region": "ap-nanjing",
       "executor": "scf",
       "cron": "0 */5 * * * * *",
       "plan": "KLUv/WMBAFhNigMFCQDyDCgeYEnrAHqB1jYaNodaIWrWRghrIHpidiZXbIIqCFIYi7EYi7FwL5/Voyo9KU/IG3Evn9WTSFWipDwhb8S9fPZ0ZgoQDBQEaGemem/aVrqFLMcL6c7VkHq2cpv5WeWsOd3mkpu6fiRpQt38PDvXlGlu95EUDphdGGg4XnnukSO+AxcGHigGgBN/eIYI1yeiAQLhk0LCXoSOQVMY5UUE+4QPR+zhhhBMCFETA6XlQSsEIm0wJlDrzmX/SGVHArlnccXFcycE4Hs6OmCEsBfPHQGAO/hpiQDIahD5/08ZJtRHyEdcCgQixRIUbkUHEuUoOqAlP7i+fABjfZAY9gGk94PYYLazD85ukQeDD45Xe4Cd0INe8wANdgTZxIEydEA="
      },
-     "moox-fetch-plan-stockhk-equity-nanjing-003": {
+     "moox-stockhk-eastmoney-equity-nanjing-003": {
       "region": "ap-nanjing",
       "executor": "scf",
       "cron": "0 */5 * * * * *",
@@ -228,67 +228,67 @@
      }
     },
     "functions": {
-     "moox-fetch-plan-stockus-equity-nanjing-000": {
+     "moox-stockus-eastmoney-equity-nanjing-000": {
       "region": "ap-nanjing",
       "executor": "scf",
       "cron": "0 */5 * * * * *",
       "plan": "KLUv/WMBAFhN8QXFCgDyjywdcLcN4CFpExptFNmSchf7j7OKayQpk/f+S9L/P9RNoSk0heb4+f///////33btm3btm27btu2bdu2bXEVV2Zm4kpcmYkrE1fmgamOpFA66Mevs4hrDQQIACTiOj+KIfYkKcQSS6epli2TuoYUMjTHFDuaSTOc5D8cSmnk/NNEdAlTos9BHoM8PATjIRCnUA7OgCxKAuXCJRTE8hK3WAgYA/eYAqYs78CeQTAUysIwd+ACeaiRzEMIItQQ9AHRhgIgFZC2DBJIEGBAGIZIXEaUpKWtfQNR/vu39e9//7b+fT8HhRvjIDEoJxlHsyBOUDigzzMOIgJlVOMwA9YA9unG0f7/2Zr/djWw3JGiDnGIo5Bmkvx3+6jEAejkuhLcR3sOpM+e2Ez1PtASc6vrgeGD0MsHsHUT9IF0LGFO23K84gO8lT1IotKDhJ4HqVpHkKLi4JO2AQ=="
      },
-     "moox-fetch-plan-stockus-equity-nanjing-001": {
+     "moox-stockus-eastmoney-equity-nanjing-001": {
       "region": "ap-nanjing",
       "executor": "scf",
       "cron": "0 */5 * * * * *",
       "plan": "KLUv/WMBAFhN+wWVCQDSTywecLcN4CFpExptFNlCchf7j7uKxXrv/0VKkeT+/xACDUPD0DA0/nP///////+/b9u2bdu2bddt27Zt27bnuJ/6dRZTYVIoHTp5P+nXWUyFSaF0CM9xDAQIAByeAxV65VJJnaurqFg55RLElHQeFLa8ji5RDpgodZa9lCwpRHcO6+mdhIi0BmkHC4SWQNhiQbADwiyKPAZTLAmmJYzBEDQGrDUFa2EaYjVCgbBYmGaxAxZ5qHHQBAQRagj6AFFHAQIC0tUSSBBgQBiEgzwYTUFa2to3ERAUhAIMhMS0D/r8gYm1wsChVtjkrXjNPgf+wgQ6BtpQhEpgj/pzQDHWifxR7wPtYmxlPWB8MNrmgxjARH1AHZswsXhPueIDvZU9yESlBwp7HqQQOALJLA4+aRA="
      },
-     "moox-fetch-plan-stockus-equity-nanjing-002": {
+     "moox-stockus-eastmoney-equity-nanjing-002": {
       "region": "ap-nanjing",
       "executor": "scf",
       "cron": "0 */5 * * * * *",
       "plan": "KLUv/WMBAFhNLQYlCgACEC0ecLdN4FOaRLNhZIoiq2kevXP6j1KmlP7vFEj//6sBTaEpNIUmPf///////3/ftm3btm08jAemM0qLdFOf/jGeO5juoLRIN/XpH+M5xHSI0iLd1Kd/jOfwuGMgQAAAD498IqXqySJVqzYXWrgwOWwpUsNiCql0MFmGTP7EdNHK/Dx4x/YWz5lIY5B2STAaAmEK5cAMyKIkFBcsoSCWlrDFQsAYsMYUKGVpB9UMgqFQFkaxAxZ6qIHMJQQRagj6AEGHAgQFJC8SSBBgUCAEozaPlqSlrX0D/9RZ+a+kxOwNb4xICLAijrkpsmAhJURV9P/QM28ACp18KSohqopcJ8e1sd7LswF41lkJdlY6B+kHTuyPeh9oGWQL64HgA9GSD/yYSfpAPZwwzfAmaOGDCpU96KvSg4Y+D4oCjqC4xcGnAgI="
      },
-     "moox-fetch-plan-stockus-equity-nanjing-003": {
+     "moox-stockus-eastmoney-equity-nanjing-003": {
       "region": "ap-nanjing",
       "executor": "scf",
       "cron": "0 */5 * * * * *",
       "plan": "KLUv/WMBAFhNLQbtCQDiTywecLcN4CFpExptFNlCchf7j7uKxXrv/0VKkeT+/xACDUPD0DA0/oP+//////9/37Zt27Zt267btm3btm3vuJ/6dRZTYVIoHTp5P+nXWUyFSaF0CO84x0CAAMDhHajQK5dK6lxdRcXKKZcgpqTzoLDldXSJcsBEqbPspWRJIbpzWE/vJESkNUg7WCC0BMIWC4IdEGZR5DGYYkkwLWEMhqAxYK0pWAvTEKsRCoTFwjSLHbB6qHHQBAQRagj6AFFHAQIC0tUSSBBgUCCEojaPlqSlrX0DwQC0rDfaFKES0LJkAjMw2RH9eoyJV58CaFuuLUvF1rqnx/TPjqWI1I8YCGENlcAe9eeA+taJ/FHvA+1ibGU9YHww2uaDPsBEfUAdmzCx8B5xxQcSKnuQr0oPFPY8SDRwBMIsDj5pEA=="
      },
-     "moox-fetch-plan-stockus-equity-nanjing-004": {
+     "moox-stockus-eastmoney-equity-nanjing-004": {
       "region": "ap-nanjing",
       "executor": "scf",
       "cron": "0 */5 * * * * *",
       "plan": "KLUv/WMBAFhNLQZFCgBiUC4ecLdN4FOaRLNhZIZC20meLXD6TyJ3Sv+nFMj3/78QD+EhPIRHXf///////3/ftm3btu1EnAiqc1IoLdK9+mnMS1SXSaG0SPfqpzEPUR0mhdIi3aufxrxE8jAOBoCBEAgMBOAlote0dl1BaRdaSJe04IJKsmXTFha20lKJylJQ5VdsEXqZr4l3DB3Cs2rSnKSdHkZDJEzBGFghaZjE4oIlGETTFLZoDo4Ba07BYppmWM04DAXTOIsdsHmogcwlBBE0hH0AQYcCBAUkLxJIEGBAGISDbR4tSUtb+walkplTo+fUrwtnjEgEWhG33BRrsJyKIIl6/bVVESRRr7+2KoKkgutR+a3ii7CB9xSzEuysdA5SBjixP+p9oC3IltcDxgeiOR9gNtP0gXo4YZrhDdDCBxV6e9BXpQcNfR4UBRxBZRYHnwoI"
      },
-     "moox-fetch-plan-stockus-equity-nanjing-005": {
+     "moox-stockus-eastmoney-equity-nanjing-005": {
       "region": "ap-nanjing",
       "executor": "scf",
       "cron": "0 */5 * * * * *",
       "plan": "KLUv/WMBAFhNLQbtCQDiTywdcLcN4CFpExptFNmSchf7j7uKxXrv/0WErNL/P2tNoSk0heY/6v////////dt27Zt27btum3btm3bNh3op36dxVyoVlIonUQ/6ddZzIVqJYUSpuMcAwECAAjTgQvNkq2kTlZWbG6ooSS5lk5Dc8zsCSXNgMlad1mk0qmFCZ3jeoqOQkQeg7yDBOMhEKdQDs6ALEoi0cIlFMTyErdYCBgD95gCpizvwJ5BMBTKwjB34AJ6qHHQBAQRagj6AFFHAQIC0tUSSBBgUCCEojaPlqSlrX0DwQC0rDfaFKES0LJkAjMw2RH9eoyJV58CaFuuLUvF1rqnx/TPjiX7kI8YCGENlcAe9eeA+taJ/FHvA+1ibGU9YHww2uaDPsBEfUAdmzCx8B5xxQcSKnuQr0oPFPY8SDRwBMIsDj5pEA=="
      },
-     "moox-fetch-plan-stockus-equity-nanjing-006": {
+     "moox-stockus-eastmoney-equity-nanjing-006": {
       "region": "ap-nanjing",
       "executor": "scf",
       "cron": "0 */5 * * * * *",
       "plan": "KLUv/WMBAFhNLQYlCgACEC0ecLdN4FOaRLNhZIoiq2kevXP6j1KmlP7vFEj//6sBTaEpNIUmPf///////3/ftm3btm0f9oHpjNIi3dSnf4znDqY7KC3STX36x3gOMR2itEg39ekf4zkfdwwECADg+cgnUqqeLFK1anOhhQuTw5YiNSymkEoHk2XI5E9MF63Mz4N3bG/xnIk0BmmXBKMhEKZQDsyALEpCccESCmJpCVssBIwBa0yBUpZ2UM0gGAplYRQ7YAF6qIHMJQQRagj6AEGHAgQFJC8SSBBgUCAEozaPlqSlrX0D/9RZ+a+kxOwNb4xICLAijrkpsmAhJURV9P/QM28ACp18KSohqopcJ8e1RW7IswF41lkJdlY6B+kHTuyPeh9oGWQL64HgA9GSD/yYSfpAPZwwzfAmaOGDCpU96KvSg4Y+D4oCjqC4xcGnAgI="
      },
-     "moox-fetch-plan-stockus-equity-nanjing-007": {
+     "moox-stockus-eastmoney-equity-nanjing-007": {
       "region": "ap-nanjing",
       "executor": "scf",
       "cron": "0 */5 * * * * *",
       "plan": "KLUv/WMBAFhNLQbtCQDiTywdcLcN4CFpExptFNmSchf7j7uKxXrv/0WErNL/P2tNoSk0heY/6/////////dt27Zt27btum3btm3bVh3op36dxVyoVlIonUQ/6ddZzIVqJYUSquMcAwECAAjVgQvNkq2kTlZWbG6ooSS5lk5Dc8zsCSXNgMlad1mk0qmFCZ3jeoqOQkQeg7yDBOMhEKdQDs6ALEoi0cIlFMTyErdYCBgD95gCpizvwJ5BMBTKwjB34AJ6qHHQBAQRagj6AFFHAQIC0tUSSBBgUCCEojaPlqSlrX0DwQC0rDfaFKES0LJkAjMw2RH9eoyJV58CaFuuLUvF1rqnx/TPjiVc448YCGENlcAe9eeA+taJ/FHvA+1ibGU9YHww2uaDPsBEfUAdmzCx8B5xxQcSKnuQr0oPFPY8SDRwBMIsDj5pEA=="
      },
-     "moox-fetch-plan-stockus-equity-nanjing-008": {
+     "moox-stockus-eastmoney-equity-nanjing-008": {
       "region": "ap-nanjing",
       "executor": "scf",
       "cron": "0 */5 * * * * *",
       "plan": "KLUv/WMBAFhNLQYFCgDijywecLdN4FOaRLNhZIoiq2kevXP6j1KmlP7vFEj//6sBTaEpNIUmPf///////3/ftm3btu0f/oHpjNIi3dSnf4znDqY7KC3STX36x3gOMR2itEg39ekf47kfAwECAHg/8omUqieLVK3aXGjhwuSwpUgNiymk0sFkGTL5E9NFK/Pz4B3bWzxnIo1B2iXBaAiEKZQDMyCLklBcsISCWFrCFgsBY8AaU6CUpR1UMwiGQlkYxQ5YeaiBzLUkQg1BH0GHAgQFJE8SSBBgQBgEwyaPlqalrX0Dl9ZbeesmZLUPPyLeAFnEbTZF5rgvmkAPWorWUuegnOqiWGWQkyLkEUN9p7BzA6wptBKgFOocpB84sZnqfaBtkC2sB4IPREs+wGIm6QP1cMI0wxughQ/6VvagiUoPGv48qAA4gsouDj4VEA=="
      },
-     "moox-fetch-plan-stockus-equity-nanjing-009": {
+     "moox-stockus-eastmoney-equity-nanjing-009": {
       "region": "ap-nanjing",
       "executor": "scf",
       "cron": "0 */5 * * * * *",
       "plan": "KLUv/WMBAFhNLQbtCQDSDywdcLcN4CFpExptFNmSchf7j7uKxXrv/0WErNL/P2tNoSk0heY/+P////////u2bdu2bdt23bZt27Ztuw70U7/OYi5UKymUTqKf9Oss5kK1kkIJ13EMBAgAIFwHLjRLtpI6WVmxuaGGkuRaOg3NMbMnlDQDJmvdZZFKpxYmdI7rKToKEXkM8g4SjIdAnEI5OAOyKIlEC5dQEMtL3GIhYAzcYwqYsrwDewbBUCgLw9yBC3mocdAEBBFqCPoAQYcCBASkCwASSBBgQBiEwiaPFiQtbe0bYUY5FDNSKSVmIivkRGpk2RF9fIwJVleNuIpZYxbauQkflukS3M/8RosB1hehEuyp/hxMjHUif9T7QLsoW1kPGB+QtvkgBjFRH1THJkwwvOqt+CDfyh4sUelBhj0PJgSOIGUWB58pCA=="
      },
-     "moox-fetch-plan-stockus-equity-nanjing-010": {
+     "moox-stockus-eastmoney-equity-nanjing-010": {
       "region": "ap-nanjing",
       "executor": "scf",
       "cron": "0 */5 * * * * *",
@@ -305,7 +305,7 @@
   "egress_balance": null,
   "default_lateness_s": 15,
   "market_lateness_s": {
-   "swap": 20
+   "binance-swap": 20
   },
   "fetch": {
    "concurrency": 50,
@@ -316,7 +316,7 @@
    "storage_timeout_ms": 4000
   },
   "market_fetch": {
-   "spot": {
+   "binance-spot": {
     "concurrency": 50,
     "rps": 50,
     "burst": 50,
@@ -325,7 +325,7 @@
     "storage_timeout_ms": 4000,
     "not_before_ms": 3000
    },
-   "swap": {
+   "binance-swap": {
     "concurrency": 50,
     "rps": 50,
     "burst": 50,
@@ -366,11 +366,11 @@
      }
     },
     "functions": {
-     "stream-crypto-spot": {
+     "stream-crypto-binance-spot": {
       "executor": "stream",
       "plan": "KLUv/WMBAFhNYgEdBQDSRhYYkKcCemrZsoRj8p+bxFhqmr3Je+xfDjPMMcUUU7TARL9GDVP4pCZCxdxYI8Bmqlrr10V7nOoowoimd7EkNkbsxYUkbIV3vLvGrgdsBA/UHXxEgHANGtYPDxf8u8aqj2vtc4KLTRBi+/R2C4vT9nx2BBvg7UMxj6PvkmClgJctwKBplAA5PgcOwBMZXD6gBZQER8RItgdoRSOBe+LgLe3c"
      },
-     "stream-crypto-swap": {
+     "stream-crypto-binance-swap": {
       "executor": "stream",
       "plan": "KLUv/WMBAFhNXQKVBwDCCyMccIdtAO6YaA2iBxGbm6ntP6z7nUmU0jNf+/97CAuxEAux4LPzGMOriO2l1IZsmaQad0NztvZ9+sbkbPhbh9He0VJldOgoTMO4wTP7CRsrJlT+t6nuWeoMpVP/ym3oRimjLG/RHTyezzqYktMeBRBQBEmRGB2ExCgaOVqvQjkC0FCNKIkwCMihDHAXdCT8IKThAQxwgwCeslFUaCC+EgOat35Ql4Ec2cqB9gTKNVK/1vsXPruNXp1rBNunK/waetcebq8AIpLAoQJUBiCwYJTAIrLnAN9JtYic2fkg/qQ4PkfzZQ9iGUYCtIuDBm46Ag=="
      }
@@ -405,13 +405,13 @@
      }
     },
     "functions": {
-     "moox-fetch-plan-crypto-spot-hongkong-000": {
+     "moox-crypto-binance-spot-hongkong-000": {
       "region": "ap-hongkong",
       "executor": "scf",
       "cron": "0 * * * * * *",
       "plan": "KLUv/WMBAFhNYAENBQCSxhUZkKcNm2V7G+pJkrI3/lBAFLJNfg0qZKY5Ae2000774KfNRYsCuEHFTFK64GeAERXtdisnmyMy6NIpnjfhvTxTk5NjqrCM1YdKrQZThKddhIA4FDNsHzoX/LtGqo9b7XMCi00QXvv0VguLs/Z8ZgQb0O1DMY6j75BgZYCXLcCgqSRAD8mBg5pEBmoPqGtEgjWyk+cBQlFH4GbigALtgA=="
      },
-     "moox-fetch-plan-crypto-swap-hongkong-000": {
+     "moox-crypto-binance-swap-hongkong-000": {
       "region": "ap-hongkong",
       "executor": "scf",
       "cron": "0 * * * * * *",
@@ -448,11 +448,11 @@
      }
     },
     "functions": {
-     "local-crypto-spot": {
+     "local-crypto-binance-spot": {
       "executor": "local",
       "plan": "KLUv/WMBAFhNYgEdBQCyRhYZgLcN3BjLKqIEm5Ko31SsgELb5DdsJSSmKg011FD74KfNRgsD+EHFzGK64GeAETXtdisnn2M66dQpnlfh3TxVl5djq5AYSSNLtRpsEX6kXQchIJDFDNuHDhf8u8aqj2vtc4KLTRBi+/R2C4vT9nx2BBvg7UMxj6PvkmClgJctwKApJUAPzYGD2kQGig+oa0iCNbKT6wFCEUjgJnFAgXZu"
      },
-     "local-crypto-swap": {
+     "local-crypto-binance-swap": {
       "executor": "local",
       "plan": "KLUv/WMBAFhNXgKVBwCySyMdgCdtAMyIkTWPHSlkEpK9JQNBD0uhTfLygMjArgJJkRRJkeCz05TCq2ftoVSGSxWUGDfD8qX2ffrG5GT4U4bP3o9S5XPHJDyOIzyzj5CxIkLlf5nqGpW+Drr0q1x2XlIquvL2nMHj2SiDKBmtKQcgkAgQAyk6IJDDaENjrYxDC8BC4lYgBoShHQa4Czoj/CCs4UEMcKMAnrNRVGkgvhQDmrh+UKeBHNnKgTZP6+mf6vkLi90uv84fw/a5Cr8mnLWfmysgEkkQUQErCQBssFAChXDNwX6OailzWuKD+JDi9hziqx6UMoAEyy4OGkToCA=="
      }

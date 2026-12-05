@@ -246,7 +246,7 @@ func (g *Gate) onFinal(event Event, received time.Time) {
 		// 推送早于本机定时器到达（时钟稍慢）：已收盘的这一期就地建立；更早的过期推送丢弃。
 		closeAt := period.Add(g.step)
 		if closeAt.After(received.Add(5*time.Second)) || closeAt.Before(received.Add(-g.step)) {
-			g.cfg.Metrics.observeStale(g.cfg.Market.MarketType)
+			g.cfg.Metrics.observeStale(g.cfg.Market.Key())
 			return
 		}
 		if slot = g.ensureSlot(period); slot == nil {
@@ -263,7 +263,7 @@ func (g *Gate) onFinal(event Event, received time.Time) {
 		slot.duplicates++
 		if !sameKline(slot.bars[position], event.Kline) {
 			slot.conflicts++
-			log.Warnf("stream %s %s %s period=%s conflicting final klines for %s", g.cfg.Market.MarketType, g.cfg.DatasetID, g.cfg.Frequency, period.Format(time.RFC3339), event.Symbol)
+			log.Warnf("stream %s %s %s period=%s conflicting final klines for %s", g.cfg.Market.Key(), g.cfg.DatasetID, g.cfg.Frequency, period.Format(time.RFC3339), event.Symbol)
 		}
 		return
 	}
@@ -272,7 +272,7 @@ func (g *Gate) onFinal(event Event, received time.Time) {
 	slot.bars[position], slot.got[position] = bar, true
 	slot.arrived++
 	slot.lastArrival = received
-	g.cfg.Metrics.observeArrival(g.cfg.Market.MarketType, string(g.cfg.Frequency), received.Sub(slot.close))
+	g.cfg.Metrics.observeArrival(g.cfg.Market.Key(), string(g.cfg.Frequency), received.Sub(slot.close))
 	switch slot.state {
 	case slotCollecting:
 		if slot.arrived == len(slot.got) {
@@ -327,7 +327,7 @@ func (g *Gate) commit(slot *periodSlot) {
 	slot.state = slotCommitting
 	slot.pendingLate = false
 	batch := marketfetch.KlineBatch{
-		SpaceID: g.cfg.SpaceID, BatchID: fmt.Sprintf("stream|%s|%s|%s|%d", g.cfg.Market.MarketType, slot.dataset.DatasetID, slot.dataset.Frequency, slot.period.Unix()),
+		SpaceID: g.cfg.SpaceID, BatchID: fmt.Sprintf("stream|%s|%s|%s|%d", g.cfg.Market.Key(), slot.dataset.DatasetID, slot.dataset.Frequency, slot.period.Unix()),
 		Market: g.cfg.Market, Dataset: slot.dataset, Period: slot.period, Bars: bars, Origin: marketfetch.KlineOriginStreaming,
 	}
 	g.cfg.Queue.submit(&commitJob{committer: g.cfg.Committer, batch: batch, deadline: slot.deadline, step: g.step, done: func(outcome commitOutcome) {
@@ -364,7 +364,7 @@ func (g *Gate) fundingReady(slot *periodSlot) bool {
 		if g.cfg.Funding == nil {
 			slot.err = "数据集选了资金费率，但行情源不具备这项能力，这一期不提交"
 		}
-		log.Warnf("stream %s %s %s period=%s %s", g.cfg.Market.MarketType, slot.dataset.DatasetID, slot.dataset.Frequency, slot.period.Format(time.RFC3339), slot.err)
+		log.Warnf("stream %s %s %s period=%s %s", g.cfg.Market.Key(), slot.dataset.DatasetID, slot.dataset.Frequency, slot.period.Format(time.RFC3339), slot.err)
 		return false
 	}
 	slot.commitWanted = true
@@ -389,14 +389,14 @@ func (g *Gate) onCommitted(slot *periodSlot, positions []int, outcome commitOutc
 		for _, position := range positions {
 			slot.sent[position] = false
 		}
-		log.Warnf("stream %s %s %s period=%s commit failed after %d attempts: %v", g.cfg.Market.MarketType, slot.dataset.DatasetID, slot.dataset.Frequency, slot.period.Format(time.RFC3339), outcome.attempts, outcome.err)
+		log.Warnf("stream %s %s %s period=%s commit failed after %d attempts: %v", g.cfg.Market.Key(), slot.dataset.DatasetID, slot.dataset.Frequency, slot.period.Format(time.RFC3339), outcome.attempts, outcome.err)
 	} else {
 		slot.err = ""
 		if slot.commitDone.IsZero() {
 			slot.commitDone = outcome.finished
 			slot.commitTook = outcome.finished.Sub(outcome.started)
 		}
-		g.cfg.Metrics.observeCommit(g.cfg.Market.MarketType, string(g.cfg.Frequency), outcome.finished.Sub(slot.close), outcome.finished.Sub(outcome.started))
+		g.cfg.Metrics.observeCommit(g.cfg.Market.Key(), string(g.cfg.Frequency), outcome.finished.Sub(slot.close), outcome.finished.Sub(outcome.started))
 	}
 	if slot.pendingLate && g.cfg.Clock.Now().Before(slot.deadline) {
 		g.commit(slot)
@@ -411,7 +411,7 @@ func (g *Gate) onEnd(slot *periodSlot) {
 	slot.reported = true
 	slot.cancelFundingWait()
 	stat := PeriodStat{
-		Market: g.cfg.Market.MarketType, DatasetID: slot.dataset.DatasetID, Frequency: slot.dataset.Frequency, Period: slot.period,
+		Market: g.cfg.Market.Key(), DatasetID: slot.dataset.DatasetID, Frequency: slot.dataset.Frequency, Period: slot.period,
 		Expected: len(slot.got), Arrived: slot.arrived, LateAfterCommit: slot.late, Duplicates: slot.duplicates, Conflicts: slot.conflicts,
 		Unplanned: slot.unplanned, Committed: !slot.commitDone.IsZero(), Err: slot.err,
 	}
