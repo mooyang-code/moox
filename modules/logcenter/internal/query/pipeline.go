@@ -284,8 +284,9 @@ func rowWindowAt(pipes []logsql.Pipe, i int) (skip, take, next int) {
 	for ; i < len(pipes); i++ {
 		switch p := pipes[i].(type) {
 		case *logsql.LimitPipe:
-			if take < 0 || int(min(p.N, MaxLimit+1)) < take {
-				take = int(min(p.N, MaxLimit+1))
+			// 这里不截到 MaxLimit+1：后面还可能有 offset，先截会把窗口算小；上限由 collectWindow 负责
+			if n := int(min(p.N, 1<<40)); take < 0 || n < take {
+				take = n
 			}
 		case *logsql.OffsetPipe:
 			n := int(min(p.N, 1<<40))

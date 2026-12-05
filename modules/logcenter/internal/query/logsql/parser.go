@@ -21,6 +21,9 @@ import (
 
 // Parse 解析 LogsQL 文本。now 是“现在”（Unix 毫秒），用于 _time:5m 这类相对时间。
 func Parse(s string, now int64) (*Query, error) {
+	if len(s) > MaxQueryBytes {
+		return nil, fmt.Errorf("LogsQL 太长（%d 字节），最多 %d 字节", len(s), MaxQueryBytes)
+	}
 	lex := newLexer(s, now)
 	q, err := parseQuery(lex)
 	if err != nil {
@@ -30,18 +33,6 @@ func Parse(s string, now int64) (*Query, error) {
 		return nil, fmt.Errorf("LogsQL 在 [%s] 之后有多余的内容 %q", lex.context(), lex.token)
 	}
 	return q, nil
-}
-
-// ParseFilter 只解析过滤部分（不带管道）。
-func ParseFilter(s string, now int64) (*And, error) {
-	q, err := Parse(s, now)
-	if err != nil {
-		return nil, err
-	}
-	if len(q.Pipes) > 0 {
-		return nil, fmt.Errorf("这里只能写过滤条件，不能带管道")
-	}
-	return q.Filter, nil
 }
 
 func parseQuery(lex *lexer) (*Query, error) {
@@ -278,6 +269,10 @@ func newPrefix(fieldName, prefix string) Filter {
 	}
 	return &Prefix{Field: field, Prefix: prefix}
 }
+
+// MaxQueryBytes 是 LogsQL 文本的最大长度。解析在取执行名额与开始计时之前，复合词的拼接还是平方复杂度，
+// 不限长时 1MB 的文本要解析几十秒。
+const MaxQueryBytes = 64 << 10
 
 // maxNestingDepth 是括号与 NOT 嵌套的最大层数。Go 的栈溢出会直接让进程退出，不能靠 recover 接住。
 const maxNestingDepth = 100
@@ -1333,7 +1328,8 @@ func parseStatsFunc(lex *lexer) (StatsFunc, error) {
 			return StatsFunc{}, fmt.Errorf("quantile 缺少分位参数，如 quantile(0.9, fetch_ms)")
 		}
 		phi, err := strconv.ParseFloat(args[0], 64)
-		if err != nil || phi < 0 || phi > 1 {
+		// 写成“不在 [0, 1] 内”而不是“< 0 或 > 1”：NaN 两个比较都为假，会漏过去
+		if err != nil || !(phi >= 0 && phi <= 1) {
 			return StatsFunc{}, fmt.Errorf("quantile 的分位要是 0 到 1 之间的数，收到 %q", args[0])
 		}
 		f.Phi, f.PhiStr = phi, args[0]

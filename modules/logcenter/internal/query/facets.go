@@ -45,6 +45,9 @@ func (e *Engine) Facets(ctx context.Context, start, end int64, f Filter, logsqlT
 	if err != nil {
 		return Facets{}, err
 	}
+	if finish != nil {
+		defer finish(nil)
+	}
 	out := Facets{LogsQL: c.text}
 	counts := make([]map[string]uint64, len(FacetFields))
 	for i := range counts {

@@ -223,6 +223,28 @@ func TestBlockRoundTripEdges(t *testing.T) {
 		}
 		assertSameRows(t, readAllRows(t, pt), normalizeRows(rows))
 	})
+	t.Run("字段键各不相同时按格数切块", func(t *testing.T) {
+		// 每行 32 个互不相同的键：不按格数切块时一块要 1000 × 32000 格
+		var rows []Row
+		for i := range 1000 {
+			r := row(i)
+			for j := range 32 {
+				r.Fields = append(r.Fields, Field{Key: fmt.Sprintf("k%d_%d", i, j), Value: "v"})
+			}
+			slices.SortFunc(r.Fields, func(a, b Field) int { return strings.Compare(a.Key, b.Key) })
+			rows = append(rows, r)
+		}
+		pt := writeTestPart(t, rows)
+		if len(pt.blocks) < 2 {
+			t.Fatalf("应切成多块，得到 %d 块", len(pt.blocks))
+		}
+		for _, bh := range pt.blocks {
+			if fieldCols := len(bh.cols) - 2; bh.rows*fieldCols > blockMaxCells {
+				t.Fatalf("块的格数超过上限：%d 行 × %d 个字段列", bh.rows, fieldCols)
+			}
+		}
+		assertSameRows(t, readAllRows(t, pt), normalizeRows(rows))
+	})
 	t.Run("不同的流分开成块", func(t *testing.T) {
 		rows := []Row{row(1), row(2), row(3)}
 		rows[1].Stream = "a@h"
