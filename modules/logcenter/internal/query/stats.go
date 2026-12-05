@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/rand/v2"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,7 +16,8 @@ import (
 //   - count() 数行，count(a, b) 数至少一个字段非空的行；count_uniq 不数全为空的组合；
 //   - sum、avg 只取能按十进制解析的值，一个都没有时是 NaN；
 //   - min、max、median、quantile 按 compareValues 比较原始文本，空值也参与（与 VictoriaLogs 相同：没有这个字段的行取空值）；
-//   - quantile 取全部值排序后的第 int(phi*n) 个（VictoriaLogs 超过 1 万个值时随机抽样 1 万个，结果是近似值）。
+//   - quantile 取样本排序后的第 int(phi*n) 个；与 VictoriaLogs 相同，一个分组超过 1 万个值时按蓄水池抽样只留 1 万个
+//     （结果是近似值，内存有上限），phi 为 0、1 时取全部值里的最小、最大值。
 
 // MaxGroups 是 stats 分组的上限（设计 6.4）。
 const MaxGroups = 10000
@@ -218,30 +220,62 @@ func (s *minMaxState) update(r logsql.Row) int {
 }
 func (s *minMaxState) result() string { return s.cur.s }
 
+// maxQuantileSamples 是 quantile 每个分组最多留的样本数（与 VictoriaLogs 的 maxHistogramSamples 相同）。
+const maxQuantileSamples = 10000
+
 type quantileState struct {
-	fields []string
-	phi    float64
-	values []value
+	fields   []string
+	phi      float64
+	samples  []value
+	count    uint64
+	min, max value
+	rng      *rand.Rand
 }
 
 func (s *quantileState) update(r logsql.Row) int {
 	n := 0
 	for _, f := range s.fields {
 		v := valueOf(r, f)
-		v.s = strings.Clone(v.s)
-		s.values = append(s.values, v)
-		n += len(v.s) + 48
+		if s.count == 0 || compareValues(v, s.min) < 0 {
+			v.s = strings.Clone(v.s)
+			s.min = v
+		}
+		if s.count == 0 || compareValues(v, s.max) > 0 {
+			v.s = strings.Clone(v.s)
+			s.max = v
+		}
+		s.count++
+		if len(s.samples) < maxQuantileSamples {
+			v.s = strings.Clone(v.s)
+			s.samples = append(s.samples, v)
+			n += len(v.s) + 64
+			continue
+		}
+		// 蓄水池抽样：第 count 个值以 maxQuantileSamples/count 的概率替换一个样本。固定种子，同样的输入结果相同。
+		if s.rng == nil {
+			s.rng = rand.New(rand.NewPCG(1, 2))
+		}
+		if j := s.rng.Uint64N(s.count); j < maxQuantileSamples {
+			n += len(v.s) - len(s.samples[j].s)
+			v.s = strings.Clone(v.s)
+			s.samples[j] = v
+		}
 	}
 	return n
 }
 
 func (s *quantileState) result() string {
-	if len(s.values) == 0 {
+	switch {
+	case len(s.samples) == 0:
 		return ""
+	case s.phi <= 0:
+		return s.min.s
+	case s.phi >= 1:
+		return s.max.s
 	}
-	slices.SortFunc(s.values, compareValues)
-	idx := int(s.phi * float64(len(s.values)))
-	return s.values[min(idx, len(s.values)-1)].s
+	slices.SortFunc(s.samples, compareValues)
+	idx := int(s.phi * float64(len(s.samples)))
+	return s.samples[min(idx, len(s.samples)-1)].s
 }
 
 // aggregator 是一个 stats、top 或 uniq 管道的聚合：按分组字段的取值分组，逐行更新，最后产出结果表。
