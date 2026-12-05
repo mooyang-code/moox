@@ -88,7 +88,7 @@ func (s *Service) Query(ctx context.Context, req *logcenterpb.QueryReq) (*logcen
 
 // Hits 按时间分桶统计各级别的条数。
 func (s *Service) Hits(ctx context.Context, req *logcenterpb.HitsReq) (*logcenterpb.HitsRsp, error) {
-	hits, err := s.engine.Hits(ctx, req.GetStartAt(), req.GetEndAt(), filter(req.GetFilter()))
+	hits, err := s.engine.Hits(ctx, req.GetStartAt(), req.GetEndAt(), filter(req.GetFilter()), "")
 	if err != nil {
 		return &logcenterpb.HitsRsp{RetInfo: retErr(err)}, nil
 	}

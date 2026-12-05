@@ -52,13 +52,14 @@ var ErrInvalid = errors.New("日志批次不合法")
 // ErrClosed 表示写入已停止（进程正在退出）。
 var ErrClosed = errors.New("日志中心正在停止，不再接收写入")
 
-// 内置列名不能当其余字段的键（存储按列存放，重名会互相覆盖）。
+// 内置列名不能当其余字段的键（存储按列存放，重名会互相覆盖）；component、host 是查询时按流名取值的虚拟字段，也不能用。
 var reservedKeys = map[string]bool{
 	storage.ColTime: true, storage.ColStreamName: true, storage.ColSeq: true, storage.ColMsg: true,
 	storage.ColLevel: true, storage.ColCaller: true, storage.ColEvent: true, storage.ColBoot: true, storage.ColTraceID: true,
+	"component": true, "host": true,
 }
 
-// ReservedKey 报告 key 是否是内置列名，不能当其余字段的键。
+// ReservedKey 报告 key 是否是保留键（内置列名与虚拟字段），不能当其余字段的键。
 func ReservedKey(key string) bool { return reservedKeys[key] }
 
 // Levels 是可以写入的级别。

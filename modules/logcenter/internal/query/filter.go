@@ -27,11 +27,17 @@ type Filter struct {
 // levels 是可以查询的级别，与写入时的校验一致。
 var levels = []string{"info", "warn", "error", "fatal"}
 
-// compiled 是编译好的条件：时间范围、过滤树，以及从顶层 AND 整理出的按块跳过条件与流条件（设计 6.4 第 2、3 步）。
+// compiled 是编译好的条件：时间范围、过滤树、管道，以及从顶层 AND 整理出的按块跳过条件与流条件（设计 6.4 第 2、3 步）。
 type compiled struct {
 	start, end int64
 	tree       *logsql.And
-	conds      []storage.Cond
+	// pipes 是要执行的管道。开头紧接过滤部分的 filter 管道已并进 tree（结果相同，还能按块跳过）。
+	pipes []logsql.Pipe
+	// paging 报告查询是否按游标翻页：原来的管道只有 fields（并掉的 filter 管道也算管道）。
+	paging bool
+	// text 是规范化的 LogsQL 文本：结构化条件编译出的文本带时间范围，LogsQL 是用户写的查询规范化后的样子。
+	text  string
+	conds []storage.Cond
 	// streamPreds 是只引用组件、主机、_stream 的顶层条件：按块的流名就能判断，不符的块整块跳过。
 	streamPreds []logsql.Filter
 }
@@ -41,6 +47,60 @@ func (c *compiled) empty() bool { return c.start >= c.end }
 
 // 不能作为“字段等于”条件的内置列：时间与流有专门的条件，序号不是文本列。
 var reservedFieldKeys = []string{storage.ColTime, storage.ColStreamName, storage.ColSeq}
+
+// isZeroFilter 报告结构化条件是否为空。
+func isZeroFilter(f Filter) bool {
+	return len(f.Components) == 0 && len(f.Hosts) == 0 && len(f.Levels) == 0 && !f.Important && f.Keyword == "" &&
+		f.Caller == "" && f.Event == "" && f.TraceID == "" && len(f.Fields) == 0
+}
+
+// compile 编译一次查询的条件（[start, end) 是截过的请求时间范围，nowMs 用于 LogsQL 的相对时间）。
+func compile(start, end, nowMs int64, cond condition) (*compiled, error) {
+	if cond.logsql == "" {
+		tree, err := compileFilter(start, end, cond.filter)
+		if err != nil {
+			return nil, err
+		}
+		c, err := newCompiled(start, end, tree)
+		if err != nil {
+			return nil, err
+		}
+		c.text, c.paging = tree.String(), true
+		return c, nil
+	}
+	q, err := logsql.Parse(cond.logsql, nowMs)
+	if err != nil {
+		return nil, err
+	}
+	if !cond.pipes {
+		q.Pipes = nil
+	}
+	for _, p := range q.Pipes {
+		if fp, ok := p.(*logsql.FilterPipe); ok && hasTime(fp.Filter) {
+			return nil, errTimePlacement
+		}
+	}
+	tree, pipes := q.Filter, q.Pipes
+	if len(pipes) > 0 {
+		if _, ok := pipes[0].(*logsql.FilterPipe); ok {
+			tree = &logsql.And{Filters: slices.Clone(tree.Filters)}
+			for len(pipes) > 0 {
+				fp, ok := pipes[0].(*logsql.FilterPipe)
+				if !ok {
+					break
+				}
+				tree.Filters = append(tree.Filters, fp.Filter)
+				pipes = pipes[1:]
+			}
+		}
+	}
+	c, err := newCompiled(start, end, tree)
+	if err != nil {
+		return nil, err
+	}
+	c.pipes, c.paging, c.text = pipes, pagingPipes(q.Pipes), q.String()
+	return c, nil
+}
 
 // compileFilter 把结构化条件编译成过滤树（设计 6.5 的对应表）。
 func compileFilter(start, end int64, f Filter) (*logsql.And, error) {

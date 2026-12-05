@@ -107,6 +107,8 @@ func TestSubmitDropsInvalidRows(t *testing.T) {
 		{LoggedAt: testNow.UnixMilli(), Level: "info", Message: strings.Repeat("长", MaxMessageBytes)},
 		{LoggedAt: testNow.UnixMilli(), Level: "info", Message: "字段太多", Fields: tooManyFields},
 		{LoggedAt: testNow.UnixMilli(), Level: "info", Message: "键与内置列重名", Fields: map[string]string{"trace_id": "x"}},
+		{LoggedAt: testNow.UnixMilli(), Level: "info", Message: "键与虚拟字段重名", Fields: map[string]string{"component": "x"}},
+		{LoggedAt: testNow.UnixMilli(), Level: "info", Message: "键与虚拟字段重名", Fields: map[string]string{"host": "x"}},
 		{LoggedAt: testNow.UnixMilli(), Level: "info", Message: "值太长", Fields: map[string]string{"k": strings.Repeat("v", MaxFieldValueBytes+1)}},
 		{LoggedAt: testNow.Add(-8 * 24 * time.Hour).UnixMilli(), Level: "info", Message: "早于保留期"},
 		{LoggedAt: testNow.Add(11 * time.Minute).UnixMilli(), Level: "info", Message: "晚于现在加 10 分钟"},
@@ -116,7 +118,7 @@ func TestSubmitDropsInvalidRows(t *testing.T) {
 	waitBuffered(t, i, 2)
 	i.flushNow()
 	got := <-ch
-	if got.err != nil || got.res.Accepted != 2 || got.res.Dropped != 7 {
+	if got.err != nil || got.res.Accepted != 2 || got.res.Dropped != 9 {
 		t.Fatalf("结果 %+v，错误 %v", got.res, got.err)
 	}
 	rows := store.flushes[0]
