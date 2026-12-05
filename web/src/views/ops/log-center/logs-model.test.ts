@@ -174,6 +174,12 @@ describe("条件与 LogsQL 两种模式", () => {
     expect(isPagedLogsQL("* | fields _msg | limit 10")).toBe(false);
     expect(isPagedLogsQL("* | filter level:error")).toBe(false);
     expect(isPagedLogsQL("* | fieldsx a")).toBe(false);
+    // keep 是 fields 的别名，服务端照样翻页
+    expect(isPagedLogsQL("* | keep _time, _msg")).toBe(true);
+    // 词的边界上的 # 到行尾是注释：注释里的引号、管道符都不算
+    expect(isPagedLogsQL("level:error # don't\n| stats count()")).toBe(false);
+    expect(isPagedLogsQL("level:error # a|b")).toBe(true);
+    expect(isPagedLogsQL("caller:a#b | stats count()")).toBe(false);
   });
 
   it("统计结果表的列与行：缺省的值补空，多出的截掉；没有列时不是统计结果", () => {
@@ -254,6 +260,10 @@ describe("字段侧栏的点选拼装", () => {
     // a OR b 后直接接条件会变成 a OR (b 且条件)
     expect(appendClause("level:error or event:*", clause)).toBe(`(level:error or event:*) ${clause}`);
     expect(appendClause("a OR b | limit 5", clause)).toBe(`(a OR b) ${clause} | limit 5`);
+    // 过滤部分里有注释时换行再接，新条件和管道都不会落进注释
+    expect(appendClause("level:error # note", clause)).toBe(`level:error # note\n${clause}`);
+    expect(appendClause("level:error # note\n| stats count()", clause)).toBe(`level:error # note\n${clause} | stats count()`);
+    expect(appendClause("a OR b # x", clause)).toBe(`(a OR b # x\n)\n${clause}`);
     // 括号里、引号里与管道里的 OR 不算
     expect(appendClause("(level:in(error, fatal) OR event:*) trade", clause)).toBe(
       `(level:in(error, fatal) OR event:*) trade ${clause}`

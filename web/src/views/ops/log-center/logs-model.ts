@@ -223,20 +223,26 @@ function closingQuote(text: string, start: number): number {
 
 /**
  * 扫一遍 LogsQL：pipes 是引号外、括号外的管道符“|”的位置；topOr 表示过滤部分（第一个管道符之前）的最外层有 OR
- * （不分大小写）。不做完整解析，写错的文本交给服务端报错。
+ * （不分大小写）；comment 表示过滤部分里有注释。注释与服务端词法一致：词的边界上的 `#` 到行尾。
+ * 不做完整解析，写错的文本交给服务端报错。
  */
-function scanLogsQL(text: string): { pipes: number[]; topOr: boolean } {
+function scanLogsQL(text: string): { pipes: number[]; topOr: boolean; comment: boolean } {
   const pipes: number[] = [];
   let depth = 0;
   let word = "";
   let topOr = false;
+  let comment = false;
   const endWord = () => {
     if (depth === 0 && !pipes.length && word.toLowerCase() === "or") topOr = true;
     word = "";
   };
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
-    if (ch === '"' || ch === "'" || ch === "`") {
+    if (ch === "#" && word === "") {
+      if (!pipes.length) comment = true;
+      const eol = text.indexOf("\n", i);
+      i = eol < 0 ? text.length : eol - 1;
+    } else if (ch === '"' || ch === "'" || ch === "`") {
       endWord();
       i = closingQuote(text, i);
     } else if (/\s/.test(ch) || "(){}|".includes(ch)) {
@@ -249,7 +255,7 @@ function scanLogsQL(text: string): { pipes: number[]; topOr: boolean } {
     }
   }
   endWord();
-  return { pipes, topOr };
+  return { pipes, topOr, comment };
 }
 
 /** 拆成过滤部分与各个管道（都去掉首尾空白）。 */
@@ -263,11 +269,11 @@ export function splitLogsQL(text: string): { filter: string; pipes: string[] } {
 }
 
 /**
- * 是否按游标翻页：只有纯过滤（可以带 fields 管道）的查询翻页；带其他任何管道都一次返回全部结果，
+ * 是否按游标翻页：只有纯过滤（可以带 fields 管道，keep 是它的别名）的查询翻页；带其他任何管道都一次返回全部结果，
  * 不能带游标，所以也不能“加载更多”和实时追加（日志中心第二期计划 B.4）。
  */
 export function isPagedLogsQL(text: string): boolean {
-  return splitLogsQL(text).pipes.every(pipe => /^fields(\s|$)/i.test(pipe));
+  return splitLogsQL(text).pipes.every(pipe => /^(fields|keep)(\s|$)/i.test(pipe));
 }
 
 /**
@@ -286,13 +292,15 @@ export function facetClause(field: string, value: string, exclude: boolean): str
 /**
  * 把一个条件追加到 LogsQL 过滤部分的末尾（第一个管道之前），与原条件是 AND：
  * 原过滤部分为空或是 `*` 时直接换成这个条件；最外层有 OR 时先整体加括号，免得新条件只和最后一项连在一起。
+ * 过滤部分里有注释（`#` 到行尾）时换行再接，免得新条件和后面的管道落进注释里。
  */
 export function appendClause(text: string, clause: string): string {
-  const { pipes, topOr } = scanLogsQL(text);
+  const { pipes, topOr, comment } = scanLogsQL(text);
   const cut = pipes[0] ?? text.length;
   const filter = text.slice(0, cut).trim();
   const rest = text.slice(cut).trim();
-  const merged = !filter || filter === "*" ? clause : `${topOr ? `(${filter})` : filter} ${clause}`;
+  const sep = comment ? "\n" : " ";
+  const merged = !filter || filter === "*" ? clause : `${topOr ? `(${filter}${comment ? "\n" : ""})` : filter}${sep}${clause}`;
   return rest ? `${merged} ${rest}` : merged;
 }
 
