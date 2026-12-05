@@ -169,16 +169,20 @@ func decodeCursor(s string) (key, error) {
 // prepare 校验时间范围、编译条件，取一个执行名额并设好时限。返回的 finish 要在结束时调用。
 // 时间范围先截到存储里可能有数据的范围：保留期起点（与每小时检查删分区的口径一致）到“现在 + 1 天”，
 // 误传的范围（微秒时间戳、MaxInt64）不会按跨度分配桶或逐日空转。截完为空时 c.empty() 为真，不取名额，finish 为空。
-func (e *Engine) prepare(ctx context.Context, method string, start, end int64, f Filter) (compiled, context.Context, func(error) error, error) {
+func (e *Engine) prepare(ctx context.Context, method string, start, end int64, f Filter) (*compiled, context.Context, func(error) error, error) {
 	if start <= 0 || end <= 0 || start >= end {
-		return compiled{}, nil, nil, fmt.Errorf("%w：时间范围必填，且开始早于结束", ErrInvalid)
+		return nil, nil, nil, fmt.Errorf("%w：时间范围必填，且开始早于结束", ErrInvalid)
 	}
 	now := e.store.Now()
 	lo, hi := e.store.RetainedFrom(now), now.UnixMilli()+FutureHorizon.Milliseconds()
 	start, end = min(max(start, lo), hi), min(max(end, lo), hi)
-	c, err := compile(start, end, f)
+	tree, err := compileFilter(start, end, f)
 	if err != nil {
-		return compiled{}, nil, nil, fmt.Errorf("%w：%v", ErrInvalid, err)
+		return nil, nil, nil, fmt.Errorf("%w：%v", ErrInvalid, err)
+	}
+	c, err := newCompiled(start, end, tree)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("%w：%v", ErrInvalid, err)
 	}
 	if c.empty() {
 		return c, ctx, nil, nil
@@ -190,7 +194,7 @@ func (e *Engine) prepare(ctx context.Context, method string, start, end int64, f
 	case <-ctx.Done():
 		cancel()
 		failuresTotal.WithLabelValues(method, "timeout").Inc()
-		return compiled{}, nil, nil, e.timeoutError()
+		return nil, nil, nil, e.timeoutError()
 	}
 	finish := func(err error) error {
 		<-e.slots
@@ -216,11 +220,7 @@ func (e *Engine) timeoutError() error {
 
 // scanRequest 是一天之内的扫描：时间范围、流过滤、按块跳过的条件。
 func (c *compiled) scanRequest(start, end int64) storage.ScanRequest {
-	req := storage.ScanRequest{Start: start, End: end, Conds: c.conds}
-	if c.streams != nil {
-		req.StreamMatch = c.streams.accept
-	}
-	return req
+	return storage.ScanRequest{Start: start, End: end, Conds: c.conds, StreamMatch: c.streamMatch()}
 }
 
 // days 把 [start, end) 按 UTC 日切开，asc 为假时从新到旧。
@@ -309,14 +309,14 @@ func (e *Engine) Query(ctx context.Context, req Request) (Page, error) {
 		return Page{}, err
 	}
 	if c.empty() {
-		return Page{LogsQL: c.tree.logsql(), Next: req.Cursor}, nil
+		return Page{LogsQL: c.tree.String(), Next: req.Cursor}, nil
 	}
-	page, err := e.query(ctx, &c, req, limit, after)
+	page, err := e.query(ctx, c, req, limit, after)
 	return page, finish(err)
 }
 
 func (e *Engine) query(ctx context.Context, c *compiled, req Request, limit int, after *key) (Page, error) {
-	page := Page{LogsQL: c.tree.logsql(), Next: req.Cursor}
+	page := Page{LogsQL: c.tree.String(), Next: req.Cursor}
 	start, end := c.start, c.end
 	if after != nil {
 		// 游标所在的那一毫秒还要看：同一毫秒里排在游标之后的行
@@ -329,6 +329,7 @@ func (e *Engine) query(ctx context.Context, c *compiled, req Request, limit int,
 	h := &resultHeap{asc: req.Asc}
 	var memory int64
 	var failure error
+	var r blockRow
 	for _, span := range days(start, end, req.Asc) {
 		if span[0] >= span[1] {
 			continue
@@ -336,7 +337,7 @@ func (e *Engine) query(ctx context.Context, c *compiled, req Request, limit int,
 		scan := c.scanRequest(span[0], span[1])
 		scan.AllColumns = true
 		st, err := e.store.Scan(ctx, scan, func(b *storage.BlockRows, i int) bool {
-			if !c.tree.match(b, i) {
+			if r.set(b, i); !c.tree.Match(&r) {
 				return true
 			}
 			k := key{time: b.Times[i], stream: b.Stream, boot: b.Value(storage.ColBoot, i), seq: b.Seq(i)}
@@ -510,25 +511,26 @@ func (e *Engine) Hits(ctx context.Context, start, end int64, f Filter) (Hits, er
 		return Hits{}, err
 	}
 	if c.empty() {
-		return Hits{LogsQL: c.tree.logsql()}, nil
+		return Hits{LogsQL: c.tree.String()}, nil
 	}
-	hits, err := e.hits(ctx, &c)
+	hits, err := e.hits(ctx, c)
 	return hits, finish(err)
 }
 
 func (e *Engine) hits(ctx context.Context, c *compiled) (Hits, error) {
 	start, end := c.start, c.end
 	step, first, n := bucketLayout(start, end)
-	out := Hits{Step: step, Buckets: make([]Bucket, n), LogsQL: c.tree.logsql()}
+	out := Hits{Step: step, Buckets: make([]Bucket, n), LogsQL: c.tree.String()}
 	for i := range out.Buckets {
 		out.Buckets[i].Start = first + int64(i)*step
 	}
-	columns := c.tree.columns([]string{storage.ColLevel})
+	columns := c.columns([]string{storage.ColLevel})
+	var r blockRow
 	for _, span := range days(start, end, true) {
 		scan := c.scanRequest(span[0], span[1])
 		scan.Columns = columns
 		st, err := e.store.Scan(ctx, scan, func(b *storage.BlockRows, i int) bool {
-			if !c.tree.match(b, i) {
+			if r.set(b, i); !c.tree.Match(&r) {
 				return true
 			}
 			bucket := &out.Buckets[(b.Times[i]-first)/step]

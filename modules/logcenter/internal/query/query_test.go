@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/logcenter/internal/query/logsql"
 	"github.com/mooyang-code/moox/modules/logcenter/internal/storage"
 )
 
@@ -468,7 +469,7 @@ func TestQueryClampsRange(t *testing.T) {
 		if h.Total != want {
 			t.Fatalf("%s：Hits 合计 %d，期望 %d", name, h.Total, want)
 		}
-		if !strings.HasPrefix(h.LogsQL, "_time:["+formatTime(start)+", "+formatTime(end)+")") {
+		if !strings.HasPrefix(h.LogsQL, "_time:["+logsql.FormatTime(start)+", "+logsql.FormatTime(end)+")") {
 			t.Fatalf("%s：LogsQL 没有用截后的范围：%s", name, h.LogsQL)
 		}
 		all, _ := fetchAll(t, e, Request{Start: r[0], End: r[1], Limit: 1000})
@@ -487,7 +488,7 @@ func TestQueryClampsRange(t *testing.T) {
 	if err != nil || len(page.Rows) != 0 || page.HasMore || page.Next != cursor {
 		t.Fatalf("早于保留期的 Query：%+v，%v", page, err)
 	}
-	if want := "_time:[" + formatTime(lo) + ", " + formatTime(lo) + ")"; page.LogsQL != want {
+	if want := "_time:[" + logsql.FormatTime(lo) + ", " + logsql.FormatTime(lo) + ")"; page.LogsQL != want {
 		t.Fatalf("LogsQL：%s", page.LogsQL)
 	}
 	h, err := e.Hits(ctx, start, end, Filter{Levels: []string{"error"}})
@@ -503,7 +504,7 @@ func TestQueryClampsRange(t *testing.T) {
 // 规范化的 LogsQL 文本（设计 6.5 的对应表）。
 func TestLogsQL(t *testing.T) {
 	start, end := testDay, testDay+3600_000
-	c, err := compile(start, end, Filter{
+	tree, err := compileFilter(start, end, Filter{
 		Components: []string{"trade", "storage-view", "trade"}, Hosts: []string{"control"},
 		Levels: []string{"warn", "error"}, Important: true, Keyword: "bled memb", Caller: "view/follow",
 		Event: "process_started", TraceID: "abc123", Fields: map[string]string{"symbol": "BTC-USDT", "k": "超时"},
@@ -511,14 +512,14 @@ func TestLogsQL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "_time:[" + formatTime(start) + ", " + formatTime(end) + `) {component in ("storage-view", "trade"), host="control"} ` +
+	want := "_time:[" + logsql.FormatTime(start) + ", " + logsql.FormatTime(end) + `) {component in ("storage-view", "trade"), host="control"} ` +
 		`level:in(warn, error) (level:in(error, fatal) OR event:*) *"bled memb"* caller:*"view/follow"* ` +
 		`event:=process_started trace_id:=abc123 k:=超时 symbol:="BTC-USDT"`
-	if got := c.tree.logsql(); got != want {
+	if got := tree.String(); got != want {
 		t.Fatalf("LogsQL：\n得到 %s\n期望 %s", got, want)
 	}
-	c, _ = compile(start, end, Filter{Keyword: "关注项扫描失败"})
-	if got := c.tree.logsql(); !strings.HasSuffix(got, ") *关注项扫描失败*") {
+	tree, _ = compileFilter(start, end, Filter{Keyword: "关注项扫描失败"})
+	if got := tree.String(); !strings.HasSuffix(got, ") *关注项扫描失败*") {
 		t.Fatalf("LogsQL：%s", got)
 	}
 }
