@@ -160,7 +160,7 @@
       "disk_available": false,
       "disk_mountpoint": "",
       "disk_percent": 0,
-      "disk_threshold": 85,
+      "disk_threshold": 80,
       "disk_total_bytes": "0",
       "disk_used_bytes": "0",
       "host_id": "offline",
