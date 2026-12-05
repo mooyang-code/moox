@@ -13,6 +13,7 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/markets"
 	"github.com/mooyang-code/moox/modules/collector/internal/marketwiring"
 	"github.com/mooyang-code/moox/modules/collector/internal/sources/binance"
+	"github.com/mooyang-code/moox/modules/collector/internal/sources/okx"
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
 	"github.com/mooyang-code/moox/modules/collector/internal/subjectsync"
 	"github.com/mooyang-code/moox/modules/collector/internal/tradingstatus"
@@ -67,8 +68,8 @@ func registerSubjectSyncRuntime(s *server.Server, cfg *Config, process *Runtime,
 		return nil, nil, err
 	}
 	metrics := subjectsync.NewMetrics(prometheus.DefaultRegisterer)
-	// 产品分类（股票代币、稳定币）给带 sync.exclude_categories 的标签剔除用，经出口代理读币安网页端的产品列表。
-	categories := subjectsync.CategoryListers{"binance": &binance.ProductCategories{Client: egress}}
+	// 产品分类（股票代币、稳定币）给带 sync.exclude_categories 的标签剔除用，经出口代理读：币安网页端的产品列表、OKX 的产品列表。
+	categories := subjectsync.CategoryListers{"binance": &binance.ProductCategories{Client: egress}, "okx": &okx.ProductCategories{Client: egress}}
 	tags := &subjectsync.TagRunner{Store: storage, Runs: dbm.TagSyncRuns(), Listers: listers, IndexListers: indexListers, Categories: categories, FetchTimeout: cfg.SubjectSync.FetchTimeout, Metrics: metrics, KeepHaltedMembers: cryptoStatus}
 	attributes := &subjectsync.AttributeRunner{Store: storage, Listers: listers, Jobs: cfg.SubjectSync.Attributes, FetchTimeout: cfg.SubjectSync.FetchTimeout, Metrics: metrics}
 	syncer := &subjectsync.Syncer{Tags: tags, Attributes: attributes}
