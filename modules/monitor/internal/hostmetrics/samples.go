@@ -17,8 +17,8 @@ import (
 // SampleRetention 是主机快照历史的保留期，由数据清理定时任务按它删除。
 const SampleRetention = 7 * 24 * time.Hour
 
-// ForecastHistoryLimit 覆盖 7 天每分钟一行，再留一点边界余量；Doctor 做磁盘预测时一次读完。
-const ForecastHistoryLimit = 7*24*60 + 8
+// HistoryLimit 覆盖 7 天每分钟一行，再留一点边界余量：一次查询最多返回这么多份快照。
+const HistoryLimit = 7*24*60 + 8
 
 // defaultHistoryLimit 是未指定条数时返回的最多行数。
 const defaultHistoryLimit = 500
@@ -62,7 +62,7 @@ func (s *SampleStore) Write(ctx context.Context, hostID string, observedAt time.
 }
 
 // History 返回 [start, end] 内的快照，按时间升序，最多 limit 份：行数超过 limit 时在整个范围内等间隔抽取
-// （首尾两行一定在内），曲线覆盖所选的整段时间。limit 不大于 0 时取默认值，最多 ForecastHistoryLimit。
+// （首尾两行一定在内），曲线覆盖所选的整段时间。limit 不大于 0 时取默认值，最多 HistoryLimit。
 func (s *SampleStore) History(ctx context.Context, hostID string, start, end time.Time, limit int) ([]HistoryPoint, error) {
 	if s == nil || s.db == nil {
 		return nil, errors.New("主机快照库未初始化")
@@ -73,7 +73,7 @@ func (s *SampleStore) History(ctx context.Context, hostID string, start, end tim
 	if limit <= 0 {
 		limit = defaultHistoryLimit
 	}
-	limit = min(limit, ForecastHistoryLimit)
+	limit = min(limit, HistoryLimit)
 	// 先只读行号，抽好要返回的行再读快照内容。
 	var ids []int64
 	if err := s.db.WithContext(ctx).Model(&hostSampleRecord{}).
@@ -97,53 +97,6 @@ func (s *SampleStore) History(ctx context.Context, hostID string, start, end tim
 			return nil, fmt.Errorf("解码主机快照 host_id=%s observed_at=%s: %w", hostID, observedAt.Format(time.RFC3339), err)
 		}
 		out = append(out, HistoryPoint{HostID: hostID, ObservedAt: observedAt, Snapshot: snapshot})
-	}
-	return out, nil
-}
-
-// DailyLatestHistory 返回 [start, end] 内每个 UTC 自然日最晚的一份主机快照（按时间升序），供磁盘写满预测使用。
-// 按天借助 (c_host_id, c_observed_at) 唯一索引只取至多 8 行，避免每轮主机检查扫描并反序列化 7 天上万条分钟样本。
-func (s *SampleStore) DailyLatestHistory(ctx context.Context, hostID string, start, end time.Time) ([]HistoryPoint, error) {
-	if s == nil || s.db == nil {
-		return nil, errors.New("主机快照库未初始化")
-	}
-	if hostID == "" {
-		return nil, errors.New("缺少主机 ID")
-	}
-	start, end = start.UTC(), end.UTC()
-	if end.Before(start) {
-		return []HistoryPoint{}, nil
-	}
-	dayStart := time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, time.UTC)
-	var out []HistoryPoint
-	for !dayStart.After(end) {
-		low := dayStart
-		if low.Before(start) {
-			low = start
-		}
-		nextDay := dayStart.AddDate(0, 0, 1)
-		query := s.db.WithContext(ctx).Model(&hostSampleRecord{}).Where("c_host_id = ? AND c_observed_at >= ?", hostID, domain.ToUnixMilli(low))
-		if !nextDay.After(end) {
-			query = query.Where("c_observed_at < ?", domain.ToUnixMilli(nextDay))
-		} else {
-			query = query.Where("c_observed_at <= ?", domain.ToUnixMilli(end))
-		}
-		var record hostSampleRecord
-		err := query.Order("c_observed_at DESC").Limit(1).Take(&record).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			dayStart = nextDay
-			continue
-		}
-		if err != nil {
-			return nil, fmt.Errorf("读取主机每日最新快照: %w", err)
-		}
-		observedAt := domain.FromUnixMilli(record.ObservedAt)
-		snapshot := new(hostmetricpb.HostSnapshot)
-		if err := proto.Unmarshal(record.Snapshot, snapshot); err != nil {
-			return nil, fmt.Errorf("解码主机快照 host_id=%s observed_at=%s: %w", hostID, observedAt.Format(time.RFC3339), err)
-		}
-		out = append(out, HistoryPoint{HostID: hostID, ObservedAt: observedAt, Snapshot: snapshot})
-		dayStart = nextDay
 	}
 	return out, nil
 }

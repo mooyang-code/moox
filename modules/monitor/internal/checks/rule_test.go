@@ -15,7 +15,6 @@ func TestRuleForAndSeverityMatchPreviousDefaults(t *testing.T) {
 	}{
 		{"host:control:presence", 0, 1, 1, "critical"},
 		{"host:control:agent", 0, 1, 1, "warning"},
-		{"host:control:disk_forecast", 0, 1, 1, "warning"},
 		{"host:control:cpu", 0, 3, 1, "warning"},
 		{"host:control:memory", 0, 5, 1, "warning"},
 		{"host:control:filesystem_usage", 0, 3, 1, "warning"},
@@ -50,7 +49,6 @@ func TestRuleForAndSeverityMatchPreviousDefaults(t *testing.T) {
 func TestDomainOf(t *testing.T) {
 	for checkID, want := range map[string]Domain{
 		"host:control:presence":           DomainHost,
-		"host:control:disk_forecast":      DomainHost,
 		"host:control:cpu":                DomainHost,
 		"calendar_expiry:stockcn":         DomainInspection,
 		"subject_tag:crypto:binance_spot": DomainInspection,
