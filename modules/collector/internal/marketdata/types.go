@@ -364,13 +364,14 @@ type Instrument struct {
 	QuoteAsset     string
 	// Pair 是可选的交易所交易对（币安永续合约的 pair，连续合约 K 线按它订阅）；为空表示与 ProviderSymbol 相同。
 	Pair string
-	// TradingStatus 是交易所给的原始交易状态（目前只有币安带：TRADING、BREAK、HALT……）。为空表示来源不带这个字段
-	// （股票），标签同步的“只保留可交易与现有成员”过滤对它不适用。
+	// TradingStatus 是交易所给的交易状态：正常交易统一写 InstrumentTrading，其余保留交易所原值（币安 BREAK、HALT……）。
+	// 为空表示来源不带这个字段（股票），标签同步的“只保留可交易与现有成员”过滤对它不适用。
 	TradingStatus string
 }
 
-// BinanceTrading 是币安交易对正常交易时的原始状态。
-const BinanceTrading = "TRADING"
+// InstrumentTrading 是标的快照里“正常交易”的统一状态值（Instrument.TradingStatus）：币安的原始值就是它，
+// 其他交易所的适配器把自己的正常状态（如 OKX 的 live）换成它，其余状态保留原值。
+const InstrumentTrading = "TRADING"
 
 type InstrumentSnapshot struct {
 	SnapshotID     string

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/fetchplan"
+	"github.com/mooyang-code/moox/modules/collector/internal/marketfetch"
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
 	"github.com/mooyang-code/moox/modules/collector/internal/subjectsync"
 	pb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
@@ -204,10 +205,11 @@ func (s *StreamService) ReportStreamPeriods(ctx context.Context, req *pb.ReportS
 // SetTradingStatus 注入交易状态检测。
 func (s *StreamService) SetTradingStatus(runner TradingStatusRunner) { s.tradingStatus = runner }
 
-// syncMarket 在后台立即同步一个市场的自动标签（等同 SyncSubjects，不等 cron），之后再检测一次这个市场的交易状态；
-// 同一市场同一时间只跑一次。
+// syncMarket 在后台立即同步一个行情市场（市场键 <数据源>-<品种>）的自动标签（等同 SyncSubjects，不等 cron），
+// 之后再检测一次它的交易状态；只动这一家数据源的标签。同一市场同一时间只跑一次。
 func (s *StreamService) syncMarket(spaceID, market string) {
-	if s.syncer == nil || strings.TrimSpace(market) == "" {
+	source, marketType, ok := marketfetch.ParseMarketKey(market)
+	if s.syncer == nil || !ok {
 		return
 	}
 	key := spaceID + "|" + market
@@ -231,11 +233,11 @@ func (s *StreamService) syncMarket(spaceID, market string) {
 			if s.tradingStatus == nil {
 				return
 			}
-			if err := s.tradingStatus.Run(ctx, spaceID, market); err != nil {
+			if err := s.tradingStatus.Run(ctx, spaceID, source, marketType); err != nil {
 				log.WarnContextf(ctx, "collector-stream suspect triggered trading status space=%s market=%s: %v", spaceID, market, err)
 			}
 		}()
-		report, err := s.syncer.SyncNow(ctx, subjectsync.Filter{SpaceID: spaceID, MarketType: market}, false)
+		report, err := s.syncer.SyncNow(ctx, subjectsync.Filter{SpaceID: spaceID, MarketType: marketType, Source: source}, false)
 		if err != nil {
 			log.WarnContextf(ctx, "collector-stream suspect triggered subject sync failed space=%s market=%s: %v", spaceID, market, err)
 			return

@@ -68,7 +68,7 @@ Admin 的主机表（`t_hosts`）是主机的唯一登记处：地址、可达�
 清空重来时，每一个破坏性步骤都先列清单、由用户确认再执行：
 
 1. 运行 `setup wipe`：逐台停用并删除全部 `moox-*` 用户服务，杀掉部署根里的进程，清空部署根，并删掉这台电脑上的操作员身份。先看预览，再带 `--yes --expect <digest>` 执行。
-2. 到腾讯云控制台清理由系统创建的 SCF 函数与触发器（`moox-fetch-plan-` 开头），或在 `setup wipe` 时带 `--clean-functions`（预览单列，要用户单独确认）。
+2. 到腾讯云控制台清理由系统创建的 SCF 函数与触发器（命名空间 `moox-<空间>-plan` 里 `moox-` 开头的），或在 `setup wipe` 时带 `--clean-functions`（预览单列，要用户单独确认）。
 3. 按 [`install.md`](install.md) 用 `setup install` 重新安装。
 
 ## 主机监控

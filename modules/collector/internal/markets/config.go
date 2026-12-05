@@ -53,7 +53,7 @@ type Config struct {
 	SubjectEgress string `yaml:"subject_egress"`
 	// SubjectSync 是标的属性同步的默认任务；不写表示没有全市场标的同步。
 	SubjectSync *SubjectSync `yaml:"subject_sync"`
-	// TradingStatus 是交易状态检测的任务（每个 market_type 一条）；不写表示这个市场不检测。只在这里配，不能被部署配置覆盖。
+	// TradingStatus 是交易状态检测的任务（按品种与来源各一条）；不写表示这个市场不检测。只在这里配，不能被部署配置覆盖。
 	TradingStatus []TradingStatusJob `yaml:"trading_status"`
 	// RefetchAfterCloseMinutes 是收市后多久把当天整天强制重取一遍（分钟）；不写就不重取。只对有交易时段的市场有意义。
 	RefetchAfterCloseMinutes int `yaml:"refetch_after_close_minutes"`
@@ -61,7 +61,8 @@ type Config struct {
 	SCFPlan yaml.Node `yaml:"scf_plan"`
 }
 
-// TradingStatusJob 是一个市场类型的交易状态检测：来源 tencent（股票）或 binance（crypto），按 cron 在 timezone 里触发。
+// TradingStatusJob 是一个市场类型的交易状态检测：来源 tencent（股票，检测这个品种的全部标签）或交易所 binance、okx（crypto，
+// 只检测 sync.source 是这家交易所的标签），按 cron 在 timezone 里触发。
 type TradingStatusJob struct {
 	MarketType string `yaml:"market_type"`
 	Source     string `yaml:"source"`
@@ -73,6 +74,7 @@ type TradingStatusJob struct {
 const (
 	TradingStatusSourceTencent = "tencent"
 	TradingStatusSourceBinance = "binance"
+	TradingStatusSourceOKX     = "okx"
 )
 
 // SubjectSync 是标的属性同步的默认任务。
@@ -166,8 +168,9 @@ func parseConfig(marketID string, raw []byte) (Config, error) {
 	}
 	for _, job := range config.TradingStatus {
 		if job.MarketType == "" || job.Cron == "" || job.Timezone == "" ||
-			(job.Source != TradingStatusSourceTencent && job.Source != TradingStatusSourceBinance) {
-			return Config{}, fmt.Errorf("trading_status 每条都要写 market_type、cron、timezone，source 只能是 %s 或 %s", TradingStatusSourceTencent, TradingStatusSourceBinance)
+			(job.Source != TradingStatusSourceTencent && job.Source != TradingStatusSourceBinance && job.Source != TradingStatusSourceOKX) {
+			return Config{}, fmt.Errorf("trading_status 每条都要写 market_type、cron、timezone，source 只能是 %s、%s 或 %s",
+				TradingStatusSourceTencent, TradingStatusSourceBinance, TradingStatusSourceOKX)
 		}
 	}
 	if config.RefetchAfterCloseMinutes < 0 {

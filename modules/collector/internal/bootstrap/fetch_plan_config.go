@@ -25,7 +25,6 @@ type SCFPlanConfig struct {
 	CloudAccountID string `yaml:"cloud_account_id"`
 	// PackageName 是代码包的包名：每轮取这个包名最新的可用代码包（上传新版本后函数自动升级）。
 	PackageName string `yaml:"package_name"`
-	Namespace   string `yaml:"namespace"`
 	MemoryMB    int    `yaml:"memory_mb"`
 	// BaseEnvironmentFile 是可选的额外非受管环境（JSON 对象），含密钥时权限应为 0600。空间身份由 Collector 自己写入，
 	// 日志服务在创建或更新函数时补齐，所以通常不需要这个文件。
@@ -70,7 +69,9 @@ func (f SCFPlanFetchConfig) filled(base SCFPlanFetchConfig) SCFPlanFetchConfig {
 	}
 }
 
-// SCFPlanMarketConfig 覆盖空间内某个市场（spot、swap 等）的拉取参数与 SCF 模式下的允许迟到时间；字段为零表示沿用空间值。
+// SCFPlanMarketConfig 覆盖空间内某个市场的拉取参数与 SCF 模式下的允许迟到时间；字段为零表示沿用上一级。
+// 键是行情市场键 <数据源>-<品种>（如 binance-swap，定稿时间等是数据源自己的特性）或品种（如 swap，同品种各家共用），
+// 查找顺序是 市场键 → 品种 → 空间 → 全局，未写的字段逐级沿用。
 type SCFPlanMarketConfig struct {
 	Fetch *SCFPlanFetchConfig `yaml:"fetch"`
 	// LatenessS 是该市场数据集在拉取模式下的允许迟到时间默认值（任务显式指定的以任务为准）。
@@ -106,12 +107,11 @@ type SCFPlanSpaceConfig struct {
 	// EgressBalance 非空时在收盘后的空闲时段探测函数出口 IP，并重建共用 IP 的函数；只对 A 股有效。
 	EgressBalance *SCFPlanEgressBalance `yaml:"egress_balance"`
 	Fetch         *SCFPlanFetchConfig   `yaml:"fetch"`
-	// Namespace、BaseEnvironmentFile 为空表示沿用全局值。
-	Namespace           string `yaml:"namespace"`
+	// BaseEnvironmentFile 为空表示沿用全局值。
 	BaseEnvironmentFile string `yaml:"base_environment_file"`
 	// BackfillRegion 是补采函数所在的地域；为空时用各市场的第一个地域。
 	BackfillRegion string `yaml:"backfill_region"`
-	// Markets 是按市场的覆盖项（现货、合约的取数时刻与截止不同）。
+	// Markets 是按市场键或品种的覆盖项（各家数据源、现货与合约的取数时刻与截止不同），见 SCFPlanMarketConfig。
 	Markets map[string]SCFPlanMarketConfig `yaml:"markets"`
 }
 
@@ -134,14 +134,21 @@ func (c SCFPlanConfig) symbolsPerFunction(spaceID string) int {
 	return c.SymbolsPerFunction
 }
 
-// fetchFor 返回某空间某市场的拉取参数：市场覆盖 → 空间覆盖 → 全局值，未写的字段逐级沿用。
-func (c SCFPlanConfig) fetchFor(spaceID, marketType string) marketfetch.PlanFetch {
+// fetchFor 返回某空间某市场（市场键或品种，为空表示只取空间值）的拉取参数：市场键覆盖 → 品种覆盖 → 空间覆盖 → 全局值，
+// 未写的字段逐级沿用。
+func (c SCFPlanConfig) fetchFor(spaceID, market string) marketfetch.PlanFetch {
 	space := c.Spaces[strings.ToLower(spaceID)]
 	fetch := c.Fetch
 	if space.Fetch != nil {
 		fetch = space.Fetch.filled(c.Fetch)
 	}
-	if override := space.Markets[strings.ToLower(marketType)].Fetch; override != nil {
+	market = strings.ToLower(market)
+	if _, marketType, ok := marketfetch.ParseMarketKey(market); ok {
+		if override := space.Markets[marketType].Fetch; override != nil {
+			fetch = override.filled(fetch)
+		}
+	}
+	if override := space.Markets[market].Fetch; override != nil {
 		fetch = override.filled(fetch)
 	}
 	return marketfetch.PlanFetch{
@@ -150,7 +157,7 @@ func (c SCFPlanConfig) fetchFor(spaceID, marketType string) marketfetch.PlanFetc
 	}
 }
 
-// marketFetches 返回空间里写了覆盖项的各市场的拉取参数；没写的市场用 fetchFor(spaceID, "")。
+// marketFetches 返回空间里写了覆盖项的各市场（市场键或品种）的拉取参数；都没写的市场用 fetchFor(spaceID, "")。
 func (c SCFPlanConfig) marketFetches(spaceID string) map[string]marketfetch.PlanFetch {
 	result := map[string]marketfetch.PlanFetch{}
 	for market := range c.Spaces[strings.ToLower(spaceID)].Markets {
@@ -159,7 +166,7 @@ func (c SCFPlanConfig) marketFetches(spaceID string) map[string]marketfetch.Plan
 	return result
 }
 
-// marketLateness 返回空间里各市场在拉取模式下的允许迟到时间默认值（0 的不列出，沿用空间默认）。
+// marketLateness 返回空间里各市场（市场键或品种）在拉取模式下的允许迟到时间默认值（0 的不列出，沿用上一级）。
 func (c SCFPlanConfig) marketLateness(spaceID string) map[string]int {
 	result := map[string]int{}
 	for market, override := range c.Spaces[strings.ToLower(spaceID)].Markets {
@@ -240,7 +247,7 @@ const DefaultSCFPackageName = "moox-collector-plan"
 
 func defaultSCFPlan() SCFPlanConfig {
 	return SCFPlanConfig{
-		PackageName: DefaultSCFPackageName, Namespace: "default", MemoryMB: 128, SymbolsPerFunction: fetchplan.DefaultSymbolsPerFunction, MaxConcurrentOperations: 20,
+		PackageName: DefaultSCFPackageName, MemoryMB: 128, SymbolsPerFunction: fetchplan.DefaultSymbolsPerFunction, MaxConcurrentOperations: 20,
 		// 写入阶段预算 4 秒：行情请求 3 秒 + 写入 4 秒仍在 1m 数据集 10 秒的迟到窗口内；2 秒太紧，
 		// 跨境建连稍慢或整分钟突发时存储端稍慢就超时，也没有时间重试。
 		Fetch: SCFPlanFetchConfig{Concurrency: 50, RPS: 50, Burst: 50, FeedConcurrency: 50, RequestTimeoutMS: 3000, StorageTimeoutMS: 4000},
@@ -406,12 +413,9 @@ func (c *Config) fetchPlanDeploy(spaceID string) (fetchplan.PlanDeploy, error) {
 		}
 	}
 	environment["MOOX_SPACE_ID"] = strings.ToLower(spaceID)
-	namespace := c.SCFPlan.Namespace
-	if override.Namespace != "" {
-		namespace = override.Namespace
-	}
+	// 命名空间不可配置：固定为 moox-<空间>-plan（对账器按 tencentenv.PlanNamespace 算），函数归属按它判断。
 	return fetchplan.PlanDeploy{
-		CloudAccountID: c.SCFPlan.CloudAccountID, PackageName: c.SCFPlan.PackageName, Namespace: namespace, MemoryMB: c.SCFPlan.MemoryMB,
+		CloudAccountID: c.SCFPlan.CloudAccountID, PackageName: c.SCFPlan.PackageName, MemoryMB: c.SCFPlan.MemoryMB,
 		BaseEnvironment: environment, Networks: c.SCFRegions, NamespaceCapacity: maxFunctionsPerNamespace,
 	}, nil
 }

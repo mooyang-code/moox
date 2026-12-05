@@ -2,7 +2,6 @@ package localexec
 
 import (
 	"context"
-	"strings"
 	"sync"
 	"time"
 
@@ -25,12 +24,13 @@ func NewScheduler(executor *Executor) *Scheduler {
 	return &Scheduler{executor: executor, plans: map[string]*marketfetch.Plan{}}
 }
 
-// Apply 换成新的本地拉取计划（只取执行端为 local 的项）。
+// Apply 换成新的本地拉取计划（只取执行端为 local 的项）。按计划项名字区分：项改名交接期间同一个市场键有新旧两项，
+// 旧项拉到交接点、新项从交接点起拉。
 func (s *Scheduler) Apply(items []stream.PlanItem) {
 	plans := map[string]*marketfetch.Plan{}
 	for _, item := range items {
 		if item.Executor == marketfetch.PlanExecutorLocal && item.Plan != nil {
-			plans[strings.ToLower(item.Plan.Market.MarketType)] = item.Plan
+			plans[item.Name] = item.Plan
 		}
 	}
 	s.mu.Lock()
@@ -38,7 +38,7 @@ func (s *Scheduler) Apply(items []stream.PlanItem) {
 	s.mu.Unlock()
 }
 
-// Run 每分钟收盘时刻对每个市场执行一次计划（到期的频率由计划按触发时间判断）；退出前等待在途的本地拉取协程收尾。
+// Run 每分钟收盘时刻对每个计划项执行一次计划（到期的频率由计划按触发时间判断）；退出前等待在途的本地拉取协程收尾。
 func (s *Scheduler) Run(ctx context.Context) {
 	var wg sync.WaitGroup
 	defer wg.Wait()
@@ -54,33 +54,30 @@ func (s *Scheduler) Run(ctx context.Context) {
 		}
 		s.mu.Lock()
 		plans := make(map[string]*marketfetch.Plan, len(s.plans))
-		for market, plan := range s.plans {
-			plans[market] = plan
+		for name, plan := range s.plans {
+			plans[name] = plan
 		}
 		s.mu.Unlock()
-		for market, plan := range plans {
-			market, plan := market, plan
+		for name, plan := range plans {
+			name, plan := name, plan
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				s.run(ctx, market, plan, next)
+				s.run(ctx, name, plan, next)
 			}()
 		}
 	}
 }
 
-// run 是一个市场的一次拉取，一轮一个追踪号：号就是拼出的 RequestID。
-func (s *Scheduler) run(ctx context.Context, market string, plan *marketfetch.Plan, scheduled time.Time) {
-	requestID := FunctionName(s.executor.spaceID) + "-" + market + "-" + scheduled.UTC().Format("200601021504")
+// run 是一个计划项的一次拉取（函数名就是项名 local-<空间>-<市场键>），一轮一个追踪号：号就是拼出的 RequestID。
+func (s *Scheduler) run(ctx context.Context, name string, plan *marketfetch.Plan, scheduled time.Time) {
+	requestID := name + "-" + scheduled.UTC().Format("200601021504")
 	ctx = tracecontext.Start(ctx, requestID)
-	response, err := s.executor.RunPlan(ctx, plan, marketfetch.PlanRun{
-		RequestID:    requestID,
-		FunctionName: FunctionName(s.executor.spaceID) + "-" + market, Scheduled: scheduled, Entry: time.Now(),
-	})
+	response, err := s.executor.RunPlan(ctx, plan, marketfetch.PlanRun{RequestID: requestID, FunctionName: name, Scheduled: scheduled, Entry: time.Now()})
 	switch {
 	case err != nil:
-		log.WarnContextf(ctx, "local executor pull market=%s scheduled=%s failed: %v", market, scheduled.Format(time.RFC3339), err)
+		log.WarnContextf(ctx, "local executor pull item=%s scheduled=%s failed: %v", name, scheduled.Format(time.RFC3339), err)
 	case response != nil && !response.Success:
-		log.WarnContextf(ctx, "local executor pull market=%s scheduled=%s: %s", market, scheduled.Format(time.RFC3339), response.Message)
+		log.WarnContextf(ctx, "local executor pull item=%s scheduled=%s: %s", name, scheduled.Format(time.RFC3339), response.Message)
 	}
 }

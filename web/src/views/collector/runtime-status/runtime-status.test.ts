@@ -26,23 +26,23 @@ import {
 
 const functions = [
   {
-    name: "moox-fetch-plan-crypto-spot-tokyo-000",
+    name: "moox-crypto-binance-spot-tokyo-000",
     region: "ap-tokyo",
-    market: "binance/spot",
+    market: "binance-spot",
     datasets: ["ds_spot|1m"],
     state: "applied"
   },
   {
-    name: "moox-fetch-plan-crypto-spot-tokyo-001",
+    name: "moox-crypto-binance-spot-tokyo-001",
     region: "ap-tokyo",
-    market: "binance/spot",
+    market: "binance-spot",
     datasets: ["ds_spot|1m", "ds_spot|1h"],
     state: "pending"
   },
   {
-    name: "moox-fetch-plan-stockcn-equity-nanjing-000",
+    name: "moox-stockcn-eastmoney-equity-nanjing-000",
     region: "ap-nanjing",
-    market: "eastmoney/equity",
+    market: "eastmoney-equity",
     datasets: ["ds_a|1m"],
     state: "retiring"
   }
@@ -130,7 +130,7 @@ describe("collector runtime status helpers", () => {
 
     const base = { keyword: "", region: "", market: "", abnormalOnly: false };
     expect(filterFunctions(functions, { ...base, keyword: "DS_SPOT|1H" }).map(item => item.name)).toEqual([
-      "moox-fetch-plan-crypto-spot-tokyo-001"
+      "moox-crypto-binance-spot-tokyo-001"
     ]);
     const names = datasetNameMap([{ dataset_id: "ds_a", frequency: "1m", dataset_name: "A 股 K 线 1m" }]);
     expect(filterFunctions(functions, { ...base, keyword: "A 股" }, names)).toHaveLength(1);
@@ -271,9 +271,13 @@ describe("云上状态", () => {
 
   it("计划外函数的删除命令可以直接复制执行，带命名空间与地域，不连同在用的同名函数一起删", () => {
     expect(
-      unplannedDeleteCommand("crypto", { name: "moox-fetch-plan-crypto-spot-tokyo-009", namespace: "legacy", region: "ap-tokyo" })
+      unplannedDeleteCommand("crypto", {
+        name: "moox-crypto-binance-spot-tokyo-009",
+        namespace: "moox-crypto-plan-2",
+        region: "ap-tokyo"
+      })
     ).toBe(
-      "moox-cli collector function delete --space-id crypto --name moox-fetch-plan-crypto-spot-tokyo-009 --namespace legacy --region ap-tokyo"
+      "moox-cli collector function delete --space-id crypto --name moox-crypto-binance-spot-tokyo-009 --namespace moox-crypto-plan-2 --region ap-tokyo"
     );
   });
 });

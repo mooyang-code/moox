@@ -274,8 +274,8 @@ func (a *MarketDataAdapter) FetchInstrumentSnapshot(ctx context.Context, req mar
 		}
 		if at, ok := index[subjectID]; ok {
 			// 同一个标的出现多次：交易所长期保留已下架的旧交易对，优先保留正常交易的那条；都不是或都是 TRADING 时两条都丢。
-			existing := instruments[at].TradingStatus == marketdata.BinanceTrading
-			incoming := symbol.TradingStatus == marketdata.BinanceTrading
+			existing := instruments[at].TradingStatus == marketdata.InstrumentTrading
+			incoming := symbol.TradingStatus == marketdata.InstrumentTrading
 			switch {
 			case incoming && !existing:
 				instruments[at].ProviderSymbol, instruments[at].Status, instruments[at].TradingStatus = externalSymbol(symbol), symbol.Status, symbol.TradingStatus

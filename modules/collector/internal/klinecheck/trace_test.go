@@ -42,7 +42,7 @@ func TestRunChunkUsesChunkIDAsTraceID(t *testing.T) {
 	// 补采函数占满退回的一块：退回的日志带块 ID。
 	retry, _, err := b.Submit(round, JobRequest{SpaceID: "crypto", SubjectID: "ETH-USDT", From: base, To: base.Add(time.Hour)}, store.BackfillSourceAuto)
 	require.NoError(t, err)
-	key := functionKey("crypto", "spot", "ap-nanjing")
+	key := functionKey("crypto", "binance-spot", "ap-nanjing")
 	for range DefaultMaxInFlight {
 		require.True(t, b.acquireFunction(key, DefaultMaxInFlight))
 	}

@@ -65,7 +65,7 @@ func newCollectorFunctionInspectCommand(load func(string) (*setupSnapshot, error
 	}
 	cmd.Flags().StringVar(&file, "file", defaultSetupFile, "初始化配置文件")
 	cmd.Flags().StringVar(&region, "region", "", "SCF 地域")
-	cmd.Flags().StringVar(&namespace, "namespace", "default", "SCF 命名空间")
+	cmd.Flags().StringVar(&namespace, "namespace", "default", "SCF 命名空间；采集计划的函数在 moox-<空间>-plan（超过 50 个时分到 -2、-3）")
 	cmd.Flags().StringVar(&functionName, "function", "", "SCF 函数名")
 	_ = cmd.MarkFlagRequired("function")
 	return cmd
@@ -119,7 +119,7 @@ func newCollectorFunctionAttachVPCCommand(load func(string) (*setupSnapshot, err
 	}
 	cmd.Flags().StringVar(&file, "file", defaultSetupFile, "初始化配置文件")
 	cmd.Flags().StringVar(&region, "region", "", "SCF 地域")
-	cmd.Flags().StringVar(&namespace, "namespace", "default", "SCF 命名空间")
+	cmd.Flags().StringVar(&namespace, "namespace", "default", "SCF 命名空间；采集计划的函数在 moox-<空间>-plan（超过 50 个时分到 -2、-3）")
 	cmd.Flags().StringVar(&functionName, "function", "", "SCF 函数名")
 	cmd.Flags().StringVar(&vpcID, "vpc-id", "", "VPC ID")
 	cmd.Flags().StringVar(&subnetID, "subnet-id", "", "子网 ID")
@@ -167,7 +167,7 @@ func newCollectorFunctionInvokeCommand(load func(string) (*setupSnapshot, error)
 	}
 	cmd.Flags().StringVar(&file, "file", defaultSetupFile, "初始化配置文件")
 	cmd.Flags().StringVar(&region, "region", "", "SCF 地域")
-	cmd.Flags().StringVar(&namespace, "namespace", "default", "SCF 命名空间")
+	cmd.Flags().StringVar(&namespace, "namespace", "default", "SCF 命名空间；采集计划的函数在 moox-<空间>-plan（超过 50 个时分到 -2、-3）")
 	cmd.Flags().StringVar(&functionName, "function", "", "SCF 函数名")
 	cmd.Flags().StringVar(&eventJSON, "event", "", "JSON 事件；缺省为 crypto BTC-USDT market_fetch")
 	_ = cmd.MarkFlagRequired("function")

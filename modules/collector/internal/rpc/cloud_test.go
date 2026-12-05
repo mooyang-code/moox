@@ -254,7 +254,7 @@ func TestCloudTimerMatchesChecksAvailabilityQualifierAndMessage(t *testing.T) {
 // 没有对账器时运行状态不填云上状态（Collector 刚重启、空间不在管理集合里）。
 func TestCollectorStatusLeavesCloudColumnsEmptyWithoutReadbacks(t *testing.T) {
 	service, db := newCloudFixture(t, notInUse)
-	applyPlan(t, db, "crypto", `{"datasets":{},"functions":{"moox-fetch-plan-crypto-spot-nanjing-000":{"name":"moox-fetch-plan-crypto-spot-nanjing-000","executor":"scf","region":"ap-nanjing","market":"spot",`+
+	applyPlan(t, db, "crypto", `{"datasets":{},"functions":{"moox-crypto-binance-spot-nanjing-000":{"name":"moox-crypto-binance-spot-nanjing-000","executor":"scf","region":"ap-nanjing","market":"binance-spot",`+
 		`"target":{"v":1,"executor":"scf","market":{"market_id":"crypto","instrument_type":"spot","provider":"binance","source_id":"binance","market_type":"spot"},"fetch":{},"datasets":[{"dataset_id":"ds","frequency":"1m","copies":[{"subjects":[{"id":"BTC-USDT","index":0}],"hash":"h","count":1}]}]}}}}`)
 	rsp, err := service.GetCollectorStatus(context.Background(), &pb.GetCollectorStatusReq{SpaceId: "crypto"})
 	require.NoError(t, err)

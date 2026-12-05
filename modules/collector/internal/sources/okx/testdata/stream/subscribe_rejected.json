@@ -1,0 +1,1 @@
+{"id":"3","event":"error","msg":"Subscribe failed, wrong URL or id:3,channel:candle1m,instId:NOTEXIST-USDT doesn't exist. Please use the correct URL, channel and parameters referring to API document.","code":"60018","connId":"dd8a0a05"}

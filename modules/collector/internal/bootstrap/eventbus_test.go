@@ -34,7 +34,7 @@ func delistFixture(t *testing.T) (*store.Store, *Runtime, *eventBusRuntime, *col
 	return dbm, process, bus, collectsvc.New(dbm, collectsvc.Dependencies{})
 }
 
-// 没有出口代理时（delist.auto_detect = false）不轮询三个来源，也不建出口 HTTP 客户端；手工登记照常可用。
+// 没有出口代理时（delist.auto_detect = false）不轮询这些来源，也不建出口 HTTP 客户端；手工登记照常可用。
 func TestDelistAutoDetectOffKeepsManualRegistration(t *testing.T) {
 	dbm, process, bus, svc := delistFixture(t)
 	cfg := Default()

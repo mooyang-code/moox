@@ -124,6 +124,12 @@ func Initialize(ctx context.Context, s *server.Server, configPath string) (*Runt
 		FieldOffers: marketwiring.FieldOffers(),
 		// K 线任务的频率按行情源目录与路由文件校验，与取数时的装配口径一致。
 		CheckKlineFrequency: marketwiring.CheckKlineFrequency,
+		// 云函数名按本空间配置的采集地域与补采地域算，与对账器同一套生成规则。
+		CheckFunctionNames: func(spaceID, provider, marketType string) error {
+			space := strings.ToLower(spaceID)
+			options := fetchplan.PlanOptions{SpaceID: spaceID, Markets: cfg.SCFMarkets[space], BackfillRegion: cfg.SCFPlan.Spaces[space].BackfillRegion}
+			return options.CheckFunctionNames(provider, marketType)
+		},
 	})
 	collectorpb.RegisterCollectMgrService(s.Service("trpc.moox.collector.CollectMgr"), svc)
 	// 生命周期控制器必须在对账器、补采循环与 StreamCollector 之前建好并注入，

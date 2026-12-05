@@ -126,7 +126,7 @@ func wipeLeftBehind(manifest *topology.Config, cleanFunctions bool) []string {
 		"系统钥匙串里已信任的管理台根证书（setup trust-browser 或手工信任的）",
 	}
 	if !cleanFunctions {
-		left = append(left, "云上的采集计划函数（moox-fetch-plan- 开头；要删加 --clean-functions）")
+		left = append(left, "云上的采集计划函数（命名空间 moox-<空间>-plan 里的函数；要删加 --clean-functions）")
 	}
 	left = append(left, "COS 桶里的云函数代码包（带 --clean-functions 也不删）")
 	if manifest.ArchiveObjectStore != nil {

@@ -56,9 +56,9 @@ func (b *eventBusRuntime) start(process *Runtime) {
 	process.launch(func() { _ = b.relay.Run(process.ctx) })
 }
 
-// registerDelistDetection 启动下架检测：定时轮询币安现货下架计划、币安 U 本位合约信息和 OKX 永续合约信息，
+// registerDelistDetection 启动下架检测：定时轮询币安现货下架计划、币安 U 本位合约信息和 OKX 现货、永续的产品信息，
 // 并让 CollectMgr 接受手工登记。没有配置 EventBus 时不检测（发现了也发布不了），手工登记返回明确的错误。
-// delist.auto_detect 为 false（没有出口代理，三个来源都连不上）时只接手工登记，不轮询来源。
+// delist.auto_detect 为 false（没有出口代理，这些来源都连不上）时只接手工登记，不轮询来源。
 func registerDelistDetection(cfg *Config, dbm *store.Store, process *Runtime, bus *eventBusRuntime, svc *collectsvc.Service) error {
 	if bus == nil {
 		log.Warn("collector 没有配置 eventbus，下架检测不启动")
@@ -84,7 +84,8 @@ func registerDelistDetection(cfg *Config, dbm *store.Store, process *Runtime, bu
 		Sources: []delist.Source{
 			&delist.BinanceSpot{Client: binanceclient.NewClient(http), Keys: &delist.GatewayKeys{Gateway: process.gateway}},
 			&delist.BinanceSwap{Client: http},
-			&delist.OKXSwap{Client: http},
+			&delist.OKX{Client: http, Market: events.DelistMarketSpot},
+			&delist.OKX{Client: http, Market: events.DelistMarketSwap},
 		},
 		Registrar: registrar,
 		Attention: bus.attention,

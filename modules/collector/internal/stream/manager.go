@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/collector/internal/marketfetch"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -119,6 +120,11 @@ func (m *ConnManager) Close() {
 	}
 	m.mu.Unlock()
 	m.wg.Wait()
+}
+
+// market 是日志里的行情市场键（如 okx-swap）：同品种的币安、OKX 连接靠它区分。
+func (m *ConnManager) market() string {
+	return marketfetch.MarketKey(m.source.Key().ProviderID, m.source.MarketType())
 }
 
 func (m *ConnManager) streamsPerConn() int {
@@ -280,7 +286,7 @@ func (m *ConnManager) supervise(slot *connSlot) {
 		}
 		conn, err := m.dial(ctx, slot)
 		if err != nil {
-			log.Warnf("stream %s/%s dial failed: %v", m.source.MarketType(), slot.group, err)
+			log.Warnf("stream %s/%s dial failed: %v", m.market(), slot.group, err)
 			if !sleepCtx(ctx, jitter(backoff)) {
 				return
 			}
@@ -291,7 +297,7 @@ func (m *ConnManager) supervise(slot *connSlot) {
 		slot.conn, slot.subscribed, slot.rejected = conn, map[string]struct{}{}, map[string]string{}
 		slot.mu.Unlock()
 		if err := m.sync(ctx, slot, conn); err != nil {
-			log.Warnf("stream %s/%s subscribe failed: %v", m.source.MarketType(), slot.group, err)
+			log.Warnf("stream %s/%s subscribe failed: %v", m.market(), slot.group, err)
 			conn.Close()
 		} else {
 			served := time.Now()
@@ -353,7 +359,7 @@ func (m *ConnManager) serve(ctx context.Context, slot *connSlot, conn *Conn) {
 				return
 			}
 			if err := m.sync(ctx, slot, conn); err != nil {
-				log.Warnf("stream %s/%s resubscribe failed: %v", m.source.MarketType(), slot.group, err)
+				log.Warnf("stream %s/%s resubscribe failed: %v", m.market(), slot.group, err)
 				conn.Close()
 				return
 			}
@@ -374,10 +380,12 @@ func (m *ConnManager) serve(ctx context.Context, slot *connSlot, conn *Conn) {
 }
 
 // rotate 新建一条连接、订阅同一组流、收到消息后再替换旧连接；轮换期间两条连接的事件都交给 Gate，由 Gate 去重。
+// 新连接上新被拒的流（期间下架等）照常记成被拒、不中止轮换：它在旧连接上也收不到数据，而交易所不一定到寿命就断开
+// 旧连接（OKX 就不断），中止了会在轮换窗口里反复新建连接重订。
 func (m *ConnManager) rotate(ctx context.Context, slot *connSlot) *Conn {
 	next, err := m.dial(ctx, slot)
 	if err != nil {
-		log.Warnf("stream %s/%s rotation dial failed: %v", m.source.MarketType(), slot.group, err)
+		log.Warnf("stream %s/%s rotation dial failed: %v", m.market(), slot.group, err)
 		return nil
 	}
 	streams := slot.snapshot()
@@ -386,17 +394,6 @@ func (m *ConnManager) rotate(ctx context.Context, slot *connSlot) *Conn {
 		next.Close()
 		return nil
 	}
-	// 新连接被拒绝了旧连接上正常的流：不轮换，保留旧连接（旧连接到寿命被交易所断开后按重连处理）。
-	slot.mu.Lock()
-	for stream := range rejected {
-		if _, before := slot.rejected[stream]; !before {
-			slot.mu.Unlock()
-			log.Warnf("stream %s/%s rotation aborted: %s was rejected on the new connection", m.source.MarketType(), slot.group, stream)
-			next.Close()
-			return nil
-		}
-	}
-	slot.mu.Unlock()
 	// 订阅回执不算：要收到行情事件才确认新连接可用。
 	deadline := time.Now().Add(m.opts.RotationConfirm)
 	for next.DataMessages() == 0 && time.Now().Before(deadline) {
@@ -406,11 +403,17 @@ func (m *ConnManager) rotate(ctx context.Context, slot *connSlot) *Conn {
 		}
 	}
 	if next.DataMessages() == 0 {
-		log.Warnf("stream %s/%s rotation aborted: no market data on the new connection", m.source.MarketType(), slot.group)
+		log.Warnf("stream %s/%s rotation aborted: no market data on the new connection", m.market(), slot.group)
 		next.Close()
 		return nil
 	}
 	slot.mu.Lock()
+	newlyRejected := 0
+	for stream := range rejected {
+		if _, before := slot.rejected[stream]; !before {
+			newlyRejected++
+		}
+	}
 	slot.conn = next
 	slot.subscribed = map[string]struct{}{}
 	for _, stream := range streams {
@@ -420,7 +423,10 @@ func (m *ConnManager) rotate(ctx context.Context, slot *connSlot) *Conn {
 	}
 	slot.rejected = rejected
 	slot.mu.Unlock()
-	log.Infof("stream %s/%s rotated connection streams=%d", m.source.MarketType(), slot.group, len(streams))
+	if newlyRejected > 0 {
+		log.Warnf("stream %s/%s rejected streams=%d on the rotated connection", m.market(), slot.group, newlyRejected)
+	}
+	log.Infof("stream %s/%s rotated connection streams=%d", m.market(), slot.group, len(streams))
 	return next
 }
 
@@ -435,12 +441,21 @@ func (s *connSlot) snapshot() []string {
 	return streams
 }
 
-// sync 让连接上的订阅与分片的期望一致：退订多余的、订阅缺的（含上次被拒绝的）。
+// sync 让连接上的订阅与分片的期望一致：退订多余的、订阅缺的。被交易所拒绝的流不在这里重订（每次唤醒都重订会耗光
+// 交易所按连接计的订阅额度），只在重连（清空被拒记录）与主动轮换时重试；已不在分片期望里的被拒记录一并删掉，
+// 这样移出再加回的流会重新订阅。
 func (m *ConnManager) sync(ctx context.Context, slot *connSlot, conn *Conn) error {
 	slot.mu.Lock()
 	var add, remove []string
+	for stream := range slot.rejected {
+		if _, ok := slot.streams[stream]; !ok {
+			delete(slot.rejected, stream)
+		}
+	}
 	for stream := range slot.streams {
-		if _, ok := slot.subscribed[stream]; !ok {
+		_, subscribed := slot.subscribed[stream]
+		_, rejected := slot.rejected[stream]
+		if !subscribed && !rejected {
 			add = append(add, stream)
 		}
 	}
@@ -479,7 +494,7 @@ func (m *ConnManager) sync(ctx context.Context, slot *connSlot, conn *Conn) erro
 		}
 	}
 	if len(rejected) > 0 {
-		log.Warnf("stream %s/%s rejected streams=%d", m.source.MarketType(), slot.group, len(rejected))
+		log.Warnf("stream %s/%s rejected streams=%d", m.market(), slot.group, len(rejected))
 	}
 	return err
 }

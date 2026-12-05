@@ -292,7 +292,10 @@ func (p *KlineCommitter) rowFor(bar marketdata.NormalizedKline, req Request, rou
 	}
 	if instrumentType.HasTradeCount() {
 		bar.SubjectID = strings.ToUpper(strings.TrimSpace(bar.SubjectID))
-		fields = append(fields, doubleValue("quote_volume", bar.Amount), intValue("trade_num", bar.TradeCount))
+		fields = append(fields, doubleValue("quote_volume", bar.Amount))
+		if !bar.TradeCountMissing {
+			fields = append(fields, intValue("trade_num", bar.TradeCount))
+		}
 	} else {
 		fields = append(fields, doubleValue("amount", bar.Amount))
 	}

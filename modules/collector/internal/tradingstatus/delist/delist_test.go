@@ -57,12 +57,47 @@ func TestParseBinanceSwapExchangeInfoOnlyPerpetualUSDTWithRealDeliveryDate(t *te
 	}, notices, "PERPETUAL 与下架流程中的 PERPETUAL_DELIVERING 都算；占位远期值、季度合约、非 USDT 计价、已经过去的交割时间都不算")
 }
 
-// OKX 永续：expTime 为空是正常的永续合约；有值才是计划下架。只要 USDT 本位。
-func TestParseOKXInstrumentsOnlyUSDTSwapWithExpTime(t *testing.T) {
-	var info okxInstruments
-	readSample(t, "okx_instruments_swap.json", &info)
-	notices := parseOKXInstruments(info, testNow)
-	require.Equal(t, []Notice{{Exchange: "okx", Market: events.DelistMarketSwap, Symbol: "FOO-USDT-SWAP", DelistAt: time.UnixMilli(1793865600000).UTC(), Source: events.DelistSourceOKXSwapInstruments}}, notices)
+// OKX 现货、永续：expTime 为空是正常的产品；有值、而且在未来才是计划下架。现货只要 USDT 计价，永续只要 USDT 本位。
+func TestParseOKXInstrumentsOnlyUSDTWithExpTime(t *testing.T) {
+	var swap okxInstruments
+	readSample(t, "okx_instruments_swap.json", &swap)
+	require.Equal(t, []Notice{{Exchange: "okx", Market: events.DelistMarketSwap, Symbol: "FOO-USDT-SWAP", DelistAt: time.UnixMilli(1793865600000).UTC(), Source: events.DelistSourceOKXSwapInstruments}},
+		parseOKXInstruments(swap, events.DelistMarketSwap, testNow))
+
+	var spot okxInstruments
+	readSample(t, "okx_instruments_spot.json", &spot)
+	require.Equal(t, []Notice{{Exchange: "okx", Market: events.DelistMarketSpot, Symbol: "FOO-USDT", DelistAt: time.UnixMilli(1793865600000).UTC(), Source: events.DelistSourceOKXSpotInstruments}},
+		parseOKXInstruments(spot, events.DelistMarketSpot, testNow), "USDC 计价、下架时间已过的不算")
+}
+
+// OKX 现货有计划下架时间时，检测一轮就登记并发布现货的下架事件（请求的是 SPOT 产品列表）。
+func TestOKXSpotExpTimePublishesADelistEvent(t *testing.T) {
+	var spot okxInstruments
+	readSample(t, "okx_instruments_spot.json", &spot)
+	getter := &fakeGetter{body: spot}
+	source := &OKX{Client: getter, Market: events.DelistMarketSpot, Now: func() time.Time { return testNow }}
+	require.Equal(t, "OKX 现货产品信息", source.Name())
+	db := openStore(t)
+	registrar, _ := newRegistrar(t, db)
+	(&Detector{Sources: []Source{source}, Registrar: registrar}).RunOnce(context.Background())
+	require.Equal(t, "openapi.okx.com", getter.domain)
+	require.Equal(t, "/api/v5/public/instruments", getter.path)
+	require.Equal(t, "SPOT", getter.query.Get("instType"))
+
+	pending, err := db.Resample().PendingEvents(context.Background(), 10)
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+	registry, err := events.DefaultRegistry()
+	require.NoError(t, err)
+	message, err := registry.UnmarshalMessage(pending[0].Payload)
+	require.NoError(t, err)
+	require.Equal(t, "okx:spot:FOO-USDT", message.GetSubjectId())
+	_, err = registry.ValidateMessage(message)
+	require.NoError(t, err, "新来源值能通过事件校验")
+	var payload eventpb.InstrumentDelistScheduled
+	require.NoError(t, proto.Unmarshal(message.GetPayload(), &payload))
+	require.Equal(t, events.DelistSourceOKXSpotInstruments, payload.GetSource())
+	require.Equal(t, int64(1793865600000), payload.GetDelistAt())
 }
 
 type fakeGetter struct {

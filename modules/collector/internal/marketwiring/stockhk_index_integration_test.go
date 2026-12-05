@@ -115,7 +115,7 @@ func TestTagSyncAppliesHSIConstituentsFromTencent(t *testing.T) {
 
 	// 成员的标的 ID 都能按港股的标的规则换成传给数据源的代码。
 	for _, subjectID := range storage.members["hk_hsi"] {
-		code, err := marketfetch.DefaultProviderSymbol("stockhk", "equity", subjectID)
+		code, err := marketfetch.DefaultProviderSymbol("", "stockhk", "equity", subjectID)
 		require.NoError(t, err, subjectID)
 		require.Equal(t, subjectID[:5], code)
 	}

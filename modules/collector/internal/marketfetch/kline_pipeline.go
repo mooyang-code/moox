@@ -158,8 +158,9 @@ func (p *KlinePipeline) Execute(ctx context.Context, req Request) (*BatchComplet
 				results[index] = failureResult(item, domain.ItemOutcomeNetworkError, "deadline_exhausted", ctx.Err())
 				return
 			}
-			// 传给数据源的代码与交易所由市场的标的规则从标的 ID 得出，各市场、各品种相同。
-			subject, symbolErr := parseSubject(marketID, instrumentType, item.SubjectID)
+			// 传给数据源的代码与交易所由市场的标的规则从标的 ID 得出。按数据源换写法的市场（crypto）是单一来源，链上只有这一家；
+			// 按路由分配来源的市场写法与数据源无关。
+			subject, symbolErr := parseSubject(marketID, chain[0], instrumentType, item.SubjectID)
 			if symbolErr != nil {
 				results[index] = failureResult(item, domain.ItemOutcomeInvalid, "symbol", symbolErr)
 				return

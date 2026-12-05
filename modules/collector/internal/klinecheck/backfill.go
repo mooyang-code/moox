@@ -120,7 +120,7 @@ type FunctionProvider interface {
 	// BackfillRegions 是市场补采函数可用的全部地域（没有配云函数地域时为空）；EnsureBackfillFunctionIn 保证指定地域的补采函数存在。
 	// 历史补齐把分块按地域轮流派发：地域不同出口地址不同，按出口 IP 限频的行情源能分摊开。
 	BackfillRegions(marketType string) []string
-	EnsureBackfillFunctionIn(ctx context.Context, marketType, region string) (string, error)
+	EnsureBackfillFunctionIn(ctx context.Context, market marketfetch.PlanMarket, region string) (string, error)
 }
 
 // Invoker 同步调用补采执行端（云函数或本地执行端）并等它返回。
@@ -256,8 +256,9 @@ func (b *Backfiller) maxInFlight(ctx context.Context, spaceID string) int {
 	return DefaultMaxInFlight
 }
 
-func functionKey(spaceID, marketType, region string) string {
-	return spaceID + "|" + marketType + "|" + region
+// functionKey 是一个补采函数的名额与冷却键（空间，行情市场键，地域）：与补采函数一一对应。
+func functionKey(spaceID, marketKey, region string) string {
+	return spaceID + "|" + marketKey + "|" + region
 }
 
 // functionLimit 是一个补采函数同时能放的分块数：函数的预留并发，没配用 DefaultMaxInFlight。
@@ -1034,7 +1035,7 @@ func (b *Backfiller) runChunk(ctx context.Context, spaceID string, chunk store.B
 		var coolingUntil time.Time
 		cooledOut := 0
 		for _, region := range regions {
-			key := functionKey(spaceID, plan.Market.MarketType, region)
+			key := functionKey(spaceID, plan.Market.Key(), region)
 			regionLimit := limit
 			if guarded {
 				var cooling bool
@@ -1049,7 +1050,7 @@ func (b *Backfiller) runChunk(ctx context.Context, spaceID string, chunk store.B
 			if !b.acquireFunction(key, regionLimit) {
 				continue
 			}
-			if functionName, ensureErr = provider.EnsureBackfillFunctionIn(ctx, plan.Market.MarketType, region); ensureErr == nil {
+			if functionName, ensureErr = provider.EnsureBackfillFunctionIn(ctx, plan.Market, region); ensureErr == nil {
 				picked = key
 				break
 			}

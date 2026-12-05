@@ -39,7 +39,7 @@ func ResolveSymbol(provider, marketID, marketType, subjectID string) (string, er
 			return "", fmt.Errorf("数据源 %q 没有登记 %s 的 %s", provider, marketID, instrument)
 		}
 	}
-	return marketfetch.DefaultProviderSymbol(marketID, marketType, subjectID)
+	return marketfetch.DefaultProviderSymbol(provider, marketID, marketType, subjectID)
 }
 
 // DefaultSourceID 返回（市场，数据源，品种）在行情源目录里登记的 source_id；没登记时为空。

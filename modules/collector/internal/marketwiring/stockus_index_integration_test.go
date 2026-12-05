@@ -175,7 +175,7 @@ func TestTagSyncAppliesNDXConstituentsFromNasdaq(t *testing.T) {
 
 	// 成员的标的 ID 都能按美股的标的规则换成传给数据源的代码。
 	for _, subjectID := range storage.members["us_ndx"] {
-		code, err := marketfetch.DefaultProviderSymbol("stockus", "equity", subjectID)
+		code, err := marketfetch.DefaultProviderSymbol("", "stockus", "equity", subjectID)
 		require.NoError(t, err, subjectID)
 		require.Equal(t, strings.TrimSuffix(subjectID, ".XNAS"), code)
 	}
@@ -202,7 +202,7 @@ func TestTagSyncAppliesSPXConstituentsFromDatahub(t *testing.T) {
 	require.Equal(t, "XASE", storage.subjects["CBOE.XASE"].GetAttributes()["exchange"])
 
 	// 带点的代码：传给数据源的代码保留点（换成下划线是东方财富数据源的事）。
-	code, err := marketfetch.DefaultProviderSymbol("stockus", "equity", "BRK.B.XNYS")
+	code, err := marketfetch.DefaultProviderSymbol("", "stockus", "equity", "BRK.B.XNYS")
 	require.NoError(t, err)
 	require.Equal(t, "BRK.B", code)
 }

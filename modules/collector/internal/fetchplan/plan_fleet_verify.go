@@ -92,7 +92,7 @@ func (r *PlanReconciler) upgradeLaggingFunctions(ctx context.Context) error {
 	return nil
 }
 
-// timerFunctionRefs 返回已生效计划与未生效计划里的全部定时函数在云上的位置。
+// timerFunctionRefs 返回已生效计划与未生效计划里的全部定时函数在云上的位置（退役项不算，同 plannedNames）。
 func (r *PlanReconciler) timerFunctionRefs(ctx context.Context) (map[string]cloud.FunctionRef, error) {
 	refs := map[string]cloud.FunctionRef{}
 	for _, load := range []func(context.Context, string) (*store.FetchPlanRecord, error){r.Store.LatestApplied, r.Store.Open} {
@@ -108,7 +108,7 @@ func (r *PlanReconciler) timerFunctionRefs(ctx context.Context) (map[string]clou
 			return nil, err
 		}
 		for name, function := range content.Functions {
-			if function.IsSCF() {
+			if function.Target != nil && function.IsSCF() {
 				refs[name] = r.functionRef(name, function.Region)
 			}
 		}
@@ -269,7 +269,7 @@ func (r *PlanReconciler) verifyFleet(ctx context.Context, applied map[string]*Pl
 	return nil
 }
 
-// disableUnplanned 列出计划外的同前缀函数并停掉它们的定时器，不删除：旧部署留下的函数会继续按旧计划拉行情源，
+// disableUnplanned 列出计划外的函数（在本空间命名空间里、不在计划里）并停掉它们的定时器，不删除：旧部署留下的函数会继续按旧计划拉行情源，
 // 和新函数挤同一批出口 IP 的限流额度，还占函数个数与命名空间配额。由人用 collector function delete 清理。
 func (r *PlanReconciler) disableUnplanned(ctx context.Context) error {
 	planned, err := r.plannedNames(ctx)

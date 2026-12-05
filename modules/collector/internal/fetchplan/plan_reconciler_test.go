@@ -268,9 +268,12 @@ func TestPlanReconcilerRetiresFunctionsWhenSubjectsShrink(t *testing.T) {
 	for _, name := range retired {
 		transitional[name] = h.mustFunction(name).Info.Environment[marketfetch.PlanEnvName]
 	}
+	planned, err := r.plannedNames(context.Background())
+	require.NoError(t, err)
 	for _, name := range retired {
 		require.True(t, h.timerEnabled(name), "旧份过窗口之前 %s 照常带旧份、定时器开着", name)
 		require.Len(t, h.cloudPlan(name).Datasets[0].Copies, 2)
+		require.Contains(t, planned, refKey(r.functionRef(name, content.Functions[name].Region)), "交接窗口里 %s 仍在计划内", name)
 	}
 	h.now = time.Unix(content.Datasets["ds_spot|1m"].P, 0).Add(time.Minute)
 	ensures := h.cloud.countOps("ensure", "")
@@ -282,6 +285,24 @@ func TestPlanReconcilerRetiresFunctionsWhenSubjectsShrink(t *testing.T) {
 		require.Equal(t, 1, h.cloud.countOps("timer", name), "退役只停定时器")
 	}
 	require.Equal(t, ensures+1, h.cloud.countOps("ensure", ""), "裁剪只给留下的那个函数下发一次")
+
+	// 裁剪计划生效后，退役的函数是计划外的定时函数（等人工删除），不再参与代码包升级与暂停。
+	views, err := r.ListCloudFunctions(context.Background())
+	require.NoError(t, err)
+	unplanned := map[string]string{}
+	for _, view := range views {
+		if view.Unplanned {
+			unplanned[view.Name] = view.Kind
+		}
+	}
+	timers, err := r.timerFunctionRefs(context.Background())
+	require.NoError(t, err)
+	for _, name := range retired {
+		require.Nil(t, h.appliedContent().Functions[name].Target)
+		require.Equal(t, "timer", unplanned[name], name)
+		require.NotContains(t, timers, name)
+	}
+	require.Len(t, timers, 1)
 }
 
 func TestPlanReconcilerKeepsStateWhenEnabledTasksHaveNoSubjects(t *testing.T) {
@@ -461,13 +482,61 @@ func TestComposeTargetDropsRemovedPairs(t *testing.T) {
 	require.Equal(t, "1000SHIBUSDT_PAIR", content.composeTarget(function).Pairs["1000SHIB-USDT"])
 }
 
-func TestBuildDesiredStateRejectsMarketTypeClash(t *testing.T) {
+// 同一空间、同一品种的两家数据源在 stream/stream、scf/stream、scf/scf 三种组合下都能生成计划：各自成项或各自一组函数，
+// 名字互不相同；币安的计划项不因另一家加入而有任何变化。
+func TestBuildDesiredStateKeepsTwoSourcesOfOneMarketTypeApart(t *testing.T) {
+	for _, ingest := range [][2]string{
+		{marketfetch.PlanExecutorStreaming, marketfetch.PlanExecutorStreaming},
+		{marketfetch.PlanExecutorSCF, marketfetch.PlanExecutorStreaming},
+		{marketfetch.PlanExecutorSCF, marketfetch.PlanExecutorSCF},
+	} {
+		binance := testGroups(5, "1m")[0]
+		binance.Ingest = ingest[0]
+		other := testGroups(5, "1m")[0]
+		other.Provider, other.SourceID, other.DatasetID, other.Ingest = "okx", "okx", "ds_okx_spot_1m", ingest[1]
+		alone, err := BuildDesiredState(testPlanOptions(), []TaskGroup{binance}, nil)
+		require.NoError(t, err, ingest)
+		both, err := BuildDesiredState(testPlanOptions(), []TaskGroup{binance, other}, nil)
+		require.NoError(t, err, ingest)
+		for name, function := range alone.Functions {
+			require.Equal(t, function, both.Functions[name], "%v：币安的计划项 %s 不受另一家影响", ingest, name)
+		}
+		var okx []string
+		for name, function := range both.Functions {
+			if function.Market == "okx-spot" {
+				okx = append(okx, name)
+			}
+		}
+		require.Len(t, okx, 1, ingest)
+		require.Len(t, both.Functions, len(alone.Functions)+1, ingest)
+		require.Contains(t, okx[0], "okx-spot", ingest)
+	}
+}
+
+// 函数名带市场键：两家同品种同地域的定时、补采函数都不同名。
+func TestFunctionNamesCarryTheMarketKey(t *testing.T) {
+	require.Equal(t, "moox-crypto-okx-swap-seoul-000", PlanFunctionName("crypto", "okx-swap", "ap-seoul", 0))
+	require.Equal(t, "moox-crypto-okx-swap-seoul-backfill", BackfillFunctionName("crypto", "okx-swap", "ap-seoul"))
+	require.Equal(t, "moox-stockcn-eastmoney-equity-nanjing-012", PlanFunctionName("stockcn", "eastmoney-equity", "ap-nanjing", 12))
+	require.NotEqual(t, PlanFunctionName("crypto", "binance-swap", "ap-seoul", 0), PlanFunctionName("crypto", "okx-swap", "ap-seoul", 0))
+	require.NotEqual(t, BackfillFunctionName("crypto", "binance-swap", "ap-seoul"), BackfillFunctionName("crypto", "okx-swap", "ap-seoul"))
+	require.Equal(t, "stream-crypto-okx-swap", PlanItemName(marketfetch.PlanExecutorStreaming, "crypto", "okx-swap"))
+}
+
+// 建任务时按配置的地域算最长的函数名（补采函数名），超过腾讯云的 60 个字符就拒绝；品种没配云函数地域时不检查。
+func TestCheckFunctionNamesRejectsTooLongNames(t *testing.T) {
+	options := PlanOptions{SpaceID: "crypto", Markets: map[string][]string{"swap": {"ap-seoul"}}, BackfillRegion: "ap-tokyo"}
+	require.NoError(t, options.CheckFunctionNames("okx", "swap"))
+	require.NoError(t, options.CheckFunctionNames("okx", "spot"), "现货没配云函数地域，不建函数")
+	long := PlanOptions{SpaceID: "a-very-long-space-name-for-test", Markets: map[string][]string{"swap": {"ap-seoul"}}, BackfillRegion: "ap-singapore"}
+	err := long.CheckFunctionNames("binance", "swap")
+	require.ErrorContains(t, err, "ap-seoul", "地域升序检查，先报首个超长的")
+	require.ErrorContains(t, err, "60")
+	// 计划生成本身不按长度报错（报错会让整个空间的计划停更）。
 	groups := testGroups(5, "1m")
-	other := testGroups(5, "1h")[0]
-	other.Provider, other.SourceID = "okx", "okx"
-	other.DatasetID = "ds_okx"
-	_, err := BuildDesiredState(testPlanOptions(), append(groups, other), nil)
-	require.ErrorContains(t, err, "more than one market")
+	long.Markets = map[string][]string{"spot": {"ap-singapore"}}
+	_, err = BuildDesiredState(long, groups, nil)
+	require.NoError(t, err)
 }
 
 func TestPlanLeadIsLongerWhenFunctionsMustBeCreated(t *testing.T) {
@@ -478,13 +547,17 @@ func TestPlanLeadIsLongerWhenFunctionsMustBeCreated(t *testing.T) {
 	require.GreaterOrEqual(t, change.P-h.now.Unix(), int64(planLeadTimeWithCreate/time.Second))
 }
 
+// 命名空间固定为 moox-<空间>-plan，每 50 个函数按末尾序号分片；补采函数名末尾不是序号，总在第一片。
 func TestNamespaceShardsEveryFiftyFunctions(t *testing.T) {
-	deploy := PlanDeploy{Namespace: "moox-stockcn-plan", NamespaceCapacity: 50}
-	require.Equal(t, "moox-stockcn-plan", deploy.NamespaceFor("moox-fetch-plan-stockcn-equity-nanjing-000"))
-	require.Equal(t, "moox-stockcn-plan", deploy.NamespaceFor("moox-fetch-plan-stockcn-equity-nanjing-049"))
-	require.Equal(t, "moox-stockcn-plan-2", deploy.NamespaceFor("moox-fetch-plan-stockcn-equity-nanjing-050"))
-	require.Equal(t, "moox-stockcn-plan-4", deploy.NamespaceFor("moox-fetch-plan-stockcn-equity-nanjing-169"))
-	require.Equal(t, "plain", PlanDeploy{Namespace: "plain"}.NamespaceFor("f-999"))
+	r := &PlanReconciler{SpaceID: "stockcn", Deploy: PlanDeploy{NamespaceCapacity: 50}}
+	name := func(index int) string { return PlanFunctionName("stockcn", "eastmoney-equity", "ap-nanjing", index) }
+	require.Equal(t, "moox-stockcn-plan", r.namespaceFor(name(0)))
+	require.Equal(t, "moox-stockcn-plan", r.namespaceFor(name(49)))
+	require.Equal(t, "moox-stockcn-plan-2", r.namespaceFor(name(50)))
+	require.Equal(t, "moox-stockcn-plan-4", r.namespaceFor(name(169)))
+	require.Equal(t, "moox-stockcn-plan", r.namespaceFor(BackfillFunctionName("stockcn", "eastmoney-equity", "ap-nanjing")))
+	require.Equal(t, "moox-stockcn-plan", r.backfillRef("eastmoney-equity", "ap-nanjing").Namespace)
+	require.Equal(t, "moox-stockcn-plan", (&PlanReconciler{SpaceID: "stockcn"}).namespaceFor(name(999)), "不分片")
 }
 
 // 建函数失败后的遗留（云上的 CreateFailed 函数）不再靠清理预留：Ensure 先删掉它、等删完，再按期望内容重建。
@@ -846,10 +919,10 @@ func TestPlanReconcilerRefusesToRunWithoutAnyResolvablePackage(t *testing.T) {
 func TestBackfillFunctionFollowsANewlyUploadedPackageWithinTheSameReconciler(t *testing.T) {
 	h := newPlanHarness(t, 60)
 	r := h.reconciler()
-	name := BackfillFunctionName("crypto", "spot", "ap-nanjing")
+	name := BackfillFunctionName("crypto", "binance-spot", "ap-nanjing")
 	h.cloud.setPackages("pkg-v1")
 
-	got, err := r.EnsureBackfillFunction(context.Background(), "spot")
+	got, err := r.EnsureBackfillFunctionIn(context.Background(), testSpotMarket, "ap-nanjing")
 	require.NoError(t, err)
 	require.Equal(t, name, got)
 	require.Equal(t, "pkg-v1", h.mustFunction(name).Info.Environment["MOOX_CODE_PACKAGE_ID"])
@@ -857,14 +930,14 @@ func TestBackfillFunctionFollowsANewlyUploadedPackageWithinTheSameReconciler(t *
 	// 就绪缓存记的是已确认的代码包：上传新版本后，补采函数在同一个对账器里被升级，不需要重启 Collector。
 	h.cloud.setPackages("pkg-v1", "pkg-v2")
 	h.now = h.now.Add(time.Minute)
-	_, err = r.EnsureBackfillFunction(context.Background(), "spot")
+	_, err = r.EnsureBackfillFunctionIn(context.Background(), testSpotMarket, "ap-nanjing")
 	require.NoError(t, err)
 	require.Equal(t, "pkg-v2", h.mustFunction(name).Info.Environment["MOOX_CODE_PACKAGE_ID"])
 	require.Equal(t, "packages/pkg-v2.zip", h.mustFunction(name).COSObject)
 
 	// 之后不再重复。
 	ensures := h.cloud.countOps("ensure", name)
-	_, err = r.EnsureBackfillFunction(context.Background(), "spot")
+	_, err = r.EnsureBackfillFunctionIn(context.Background(), testSpotMarket, "ap-nanjing")
 	require.NoError(t, err)
 	require.Equal(t, ensures, h.cloud.countOps("ensure", name))
 }
@@ -891,9 +964,9 @@ func TestPackageResolutionIsSerializedAndNeverRegresses(t *testing.T) {
 func TestBackfillFunctionIsNeverDowngradedByAStaleCaller(t *testing.T) {
 	h := newPlanHarness(t, 60)
 	r := h.reconciler()
-	name := BackfillFunctionName("crypto", "spot", "ap-nanjing")
+	name := BackfillFunctionName("crypto", "binance-spot", "ap-nanjing")
 	h.cloud.setPackages("pkg-v1", "pkg-v2")
-	_, err := r.EnsureBackfillFunction(context.Background(), "spot")
+	_, err := r.EnsureBackfillFunctionIn(context.Background(), testSpotMarket, "ap-nanjing")
 	require.NoError(t, err)
 	require.Equal(t, "pkg-v2", h.mustFunction(name).Info.Environment["MOOX_CODE_PACKAGE_ID"])
 
@@ -904,7 +977,7 @@ func TestBackfillFunctionIsNeverDowngradedByAStaleCaller(t *testing.T) {
 	stale.backfillMu.Lock() // 模拟另一次调用正在操作补采函数
 	done := make(chan error, 1)
 	go func() {
-		_, err := stale.EnsureBackfillFunction(context.Background(), "spot")
+		_, err := stale.EnsureBackfillFunctionIn(context.Background(), testSpotMarket, "ap-nanjing")
 		done <- err
 	}()
 	h.cloud.setPackages("pkg-v1", "pkg-v2")
@@ -917,12 +990,12 @@ func TestBackfillFunctionIsNeverDowngradedByAStaleCaller(t *testing.T) {
 func TestBackfillFunctionIsRecreatedWhenEntryIdentityChanges(t *testing.T) {
 	h := newPlanHarness(t, 60)
 	r := h.reconciler()
-	name := BackfillFunctionName("crypto", "spot", "ap-nanjing")
-	got, err := r.EnsureBackfillFunction(context.Background(), "spot")
+	name := BackfillFunctionName("crypto", "binance-spot", "ap-nanjing")
+	got, err := r.EnsureBackfillFunctionIn(context.Background(), testSpotMarket, "ap-nanjing")
 	require.NoError(t, err)
 	require.Equal(t, name, got)
 	ensures := h.cloud.countOps("ensure", name)
-	_, err = r.EnsureBackfillFunction(context.Background(), "spot")
+	_, err = r.EnsureBackfillFunctionIn(context.Background(), testSpotMarket, "ap-nanjing")
 	require.NoError(t, err)
 	require.Equal(t, ensures, h.cloud.countOps("ensure", name), "身份一致时不再写")
 
@@ -931,7 +1004,7 @@ func TestBackfillFunctionIsRecreatedWhenEntryIdentityChanges(t *testing.T) {
 		access["MOOX_ENTRY_HOST"] = "trading"
 		return access, err
 	}
-	_, err = r.EnsureBackfillFunction(context.Background(), "spot")
+	_, err = r.EnsureBackfillFunctionIn(context.Background(), testSpotMarket, "ap-nanjing")
 	require.NoError(t, err)
 	require.Equal(t, ensures+1, h.cloud.countOps("ensure", name), "访问入口变了要重新 Ensure")
 	require.Equal(t, "trading", h.mustFunction(name).Info.Environment["MOOX_ENTRY_HOST"])

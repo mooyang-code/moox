@@ -332,7 +332,7 @@ func (r *TagRunner) keepTradable(ctx context.Context, tag *pb.Tag, instruments [
 		if item.TradingStatus != "" {
 			raw = true
 		}
-		if item.TradingStatus == marketdata.BinanceTrading {
+		if item.TradingStatus == marketdata.InstrumentTrading {
 			trading++
 		}
 	}
@@ -356,7 +356,7 @@ func (r *TagRunner) keepTradable(ctx context.Context, tag *pb.Tag, instruments [
 	}
 	kept := make([]marketdata.Instrument, 0, len(instruments))
 	for _, item := range instruments {
-		if item.TradingStatus == marketdata.BinanceTrading || keep[item.SubjectID] {
+		if item.TradingStatus == marketdata.InstrumentTrading || keep[item.SubjectID] {
 			kept = append(kept, item)
 		}
 	}
