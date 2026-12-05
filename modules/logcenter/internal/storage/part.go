@@ -240,6 +240,7 @@ type partWriter struct {
 	index        []byte
 	pending      []Row
 	pendingBytes int
+	pendingKeys  map[string]struct{} // 当前块里出现过的字段键
 	meta         partMeta
 }
 
@@ -264,7 +265,14 @@ func newPartWriter(dir string, noSync bool) (*partWriter, error) {
 func (w *partWriter) add(r *Row) error {
 	if len(w.pending) > 0 {
 		n := rowBytes(r)
-		if r.Stream != w.pending[0].Stream || len(w.pending) >= blockMaxRows || w.pendingBytes+n > blockMaxBytes {
+		newKeys := 0
+		for _, f := range r.Fields {
+			if _, ok := w.pendingKeys[f.Key]; !ok {
+				newKeys++
+			}
+		}
+		if r.Stream != w.pending[0].Stream || len(w.pending) >= blockMaxRows || w.pendingBytes+n > blockMaxBytes ||
+			(len(w.pendingKeys)+newKeys)*(len(w.pending)+1) > blockMaxCells {
 			if err := w.flushBlock(); err != nil {
 				return err
 			}
@@ -272,6 +280,12 @@ func (w *partWriter) add(r *Row) error {
 	}
 	w.pending = append(w.pending, *r)
 	w.pendingBytes += rowBytes(r)
+	if w.pendingKeys == nil {
+		w.pendingKeys = make(map[string]struct{})
+	}
+	for _, f := range r.Fields {
+		w.pendingKeys[f.Key] = struct{}{}
+	}
 	return nil
 }
 
@@ -294,6 +308,7 @@ func (w *partWriter) flushBlock() error {
 	clear(w.pending) // 不再引用旧行的字符串
 	w.pending = w.pending[:0]
 	w.pendingBytes = 0
+	clear(w.pendingKeys)
 	return nil
 }
 

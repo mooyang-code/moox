@@ -16,9 +16,8 @@ type Cond struct {
 
 // ScanRequest 是一次扫描。
 type ScanRequest struct {
-	Start, End int64    // 时间范围 [Start, End)，Unix 毫秒
-	Streams    []string // 只看这些流；为空表示全部
-	// StreamMatch 不为空时只看它返回真的流（与 Streams 同时生效）；按组件、主机过滤时用，调用方不必先列出全部流名。
+	Start, End int64 // 时间范围 [Start, End)，Unix 毫秒
+	// StreamMatch 不为空时只看它返回真的流；按组件、主机过滤时用，调用方不必先列出全部流名。
 	StreamMatch func(stream string) bool
 	Conds       []Cond   // 块级跳过条件，全部满足才读这一块
 	Columns     []string // 回调里要读的列（_time 总会读；_stream 不用列出）
@@ -79,15 +78,11 @@ func (s *Storage) Scan(ctx context.Context, req ScanRequest, fn func(b *BlockRow
 	for i, c := range req.Conds {
 		condHashes[i] = appendTokensHashes(nil, c.Tokens)
 	}
-	streams := map[string]bool{}
-	for _, name := range req.Streams {
-		streams[name] = true
-	}
 	for _, pt := range parts {
 		for bi := range pt.blocks {
 			bh := &pt.blocks[bi]
 			st.Blocks++
-			if (len(streams) > 0 && !streams[bh.stream]) || (req.StreamMatch != nil && !req.StreamMatch(bh.stream)) ||
+			if (req.StreamMatch != nil && !req.StreamMatch(bh.stream)) ||
 				bh.maxTime < req.Start || bh.minTime >= req.End {
 				st.SkippedByRange++
 				continue
