@@ -767,8 +767,8 @@ onMounted(() => {
 .logs-main {
   min-width: 0;
 }
-/* 窄屏：侧栏挪到列表上方，几个字段横排，限高滚动，免得把列表挤到很下面 */
-@media (max-width: 1100px) {
+/* 侧栏占掉的宽度会让列表（最小 900 像素）出现横向滚动：窗口 1400 像素以下侧栏挪到列表上方，几个字段横排，限高滚动 */
+@media (max-width: 1400px) {
   .logs-body {
     grid-template-columns: minmax(0, 1fr);
   }
