@@ -77,7 +77,7 @@ type FunctionSnapshot struct {
 	VpcID                  string            `json:"vpc_id"`
 	SubnetID               string            `json:"subnet_id"`
 	Code                   Code              `json:"code"`
-	NativeLogsDisabled       bool              `json:"native_logs_disabled"`
+	NativeLogsDisabled     bool              `json:"native_logs_disabled"`
 	Environment            map[string]string `json:"environment"`
 	Timer                  *TimerSnapshot    `json:"timer"`
 	ReservedConcurrencyMem int64             `json:"reserved_concurrency_mem"`
@@ -219,7 +219,7 @@ func (f *SCF) Snapshot() ([]string, State) {
 			MaxInstanceConcurrency: function.Info.MaxInstanceConcurrency, PublicNetStatus: function.Info.PublicNetStatus,
 			VpcID: function.Info.VpcID, SubnetID: function.Info.SubnetID,
 			Code:                   Code{COSBucket: function.COSBucket, COSRegion: function.COSRegion, COSObject: function.COSObject},
-			NativeLogsDisabled:       function.NativeLogsDisabled,
+			NativeLogsDisabled:     function.NativeLogsDisabled,
 			Environment:            copyEnvironment(function.Info.Environment),
 			ReservedConcurrencyMem: function.ReservedMem, AsyncRetry: function.AsyncRetry,
 		}
