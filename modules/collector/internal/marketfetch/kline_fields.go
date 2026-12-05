@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -24,7 +26,23 @@ const fieldAwaitReserve = 2 * time.Second
 // fieldFetch 是一个来源在这一项上要取的字段。
 type fieldFetch struct {
 	source marketdata.FieldSource
+	// fields 是向来源取数的字段：选中的普通字段，加上派生字段要用的输入。
 	fields []string
+	// derived 是选中的派生字段（来源实现 FieldDeriver）：取完 K 线后逐根算出。
+	derived []string
+	// inputs 是只为推导而取、没被选中的字段：算完即丢，不写。
+	inputs []string
+}
+
+// selected 返回这次取数里被写入目标选中的字段（不含只为推导而取的输入）：来源失败时记为失败的就是这些。
+func (f fieldFetch) selected() []string {
+	ids := make([]string, 0, len(f.fields)+len(f.derived))
+	for _, id := range f.fields {
+		if !slices.Contains(f.inputs, id) {
+			ids = append(ids, id)
+		}
+	}
+	return append(ids, f.derived...)
 }
 
 // fieldOutcome 是一项的附加字段取数结果：values 按 K 线开始时刻（Unix 纳秒）给出各字段的值；
@@ -58,33 +76,62 @@ func (p *KlinePipeline) wantedFields(req Request, item domain.CollectionItem) (f
 		return nil, failed
 	}
 	selected := selectedOutputFields(req, item)
+	remaining := maps.Clone(selected)
 	for _, source := range p.Fields {
-		var fields []string
+		deriver, _ := source.(marketdata.FieldDeriver)
+		var fetch fieldFetch
+		var inputs []string
 		for _, spec := range source.FieldSpecs() {
 			id := strings.ToLower(strings.TrimSpace(spec.ID))
-			if _, ok := selected[id]; ok {
-				fields = append(fields, id)
-				delete(selected, id)
+			if _, ok := remaining[id]; !ok {
+				continue
+			}
+			delete(remaining, id)
+			var from []string
+			if deriver != nil {
+				from = deriver.DerivedFrom(id)
+			}
+			if len(from) == 0 {
+				fetch.fields = appendField(fetch.fields, id)
+				continue
+			}
+			fetch.derived = append(fetch.derived, id)
+			for _, input := range from {
+				inputs = appendField(inputs, strings.ToLower(strings.TrimSpace(input)))
 			}
 		}
-		if len(fields) > 0 {
-			fetches = append(fetches, fieldFetch{source: source, fields: fields})
+		for _, input := range inputs {
+			if _, chosen := selected[input]; !chosen {
+				fetch.inputs = append(fetch.inputs, input)
+			}
+			fetch.fields = appendField(fetch.fields, input)
+		}
+		if len(fetch.fields) > 0 || len(fetch.derived) > 0 {
+			fetch.source = source
+			fetches = append(fetches, fetch)
 		}
 	}
 	for _, id := range p.ExtraFieldIDs {
 		id = strings.ToLower(strings.TrimSpace(id))
-		if _, ok := selected[id]; ok {
+		if _, ok := remaining[id]; ok {
 			failed[id] = errFieldUnsupported
 		}
 	}
 	return fetches, failed
 }
 
+func appendField(fields []string, id string) []string {
+	if id == "" || slices.Contains(fields, id) {
+		return fields
+	}
+	return append(fields, id)
+}
+
 // fetchedFieldIDs 返回这一项取了数的附加字段：用来在行里认出这些列，没有显式选中它们的写入目标不写。
 func fetchedFieldIDs(fetches []fieldFetch) map[string]marketdata.FieldValue {
 	ids := map[string]marketdata.FieldValue{}
 	for _, fetch := range fetches {
-		for _, id := range fetch.fields {
+		for _, id := range fetch.selected() {
 			ids[id] = marketdata.FieldValue{}
 		}
 	}
@@ -115,7 +162,7 @@ func startFields(ctx context.Context, req marketdata.FieldRequest, fetches []fie
 		for index, fetch := range fetches {
 			got := <-done[index]
 			if got.err != nil {
-				for _, id := range fetch.fields {
+				for _, id := range fetch.selected() {
 					outcome.failed[id] = got.err
 				}
 				continue
@@ -151,6 +198,34 @@ func fieldFetchContext(ctx context.Context, realtime bool) (context.Context, con
 		limit = remaining / 2
 	}
 	return context.WithTimeout(ctx, limit)
+}
+
+// deriveFields 逐根算出派生字段（例如换手率），再丢掉只为推导而取的输入；算不出的根这一列留空。
+func deriveFields(bars []marketdata.NormalizedKline, values map[int64]map[string]marketdata.FieldValue, fetches []fieldFetch) {
+	for _, fetch := range fetches {
+		deriver, ok := fetch.source.(marketdata.FieldDeriver)
+		if !ok {
+			continue
+		}
+		for _, bar := range bars {
+			key := bar.BarStart.UnixNano()
+			for _, id := range fetch.derived {
+				if value, ok := deriver.DeriveField(id, bar, values[key]); ok {
+					if values[key] == nil {
+						values[key] = map[string]marketdata.FieldValue{}
+					}
+					values[key][id] = value
+				}
+			}
+		}
+	}
+	for _, fetch := range fetches {
+		for _, barValues := range values {
+			for _, id := range fetch.inputs {
+				delete(barValues, id)
+			}
+		}
+	}
 }
 
 // fillExtraFields 把取到的值填进每一根；来源没有值的根、字段留空，照常写行。

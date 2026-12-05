@@ -243,3 +243,99 @@ func TestLoadSourceRuntimeByProviderID(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, found)
 }
+
+// sharesSource 是带派生字段的假来源：向来源取流通股本 float_shares，换手率 turnover_rate 用这一根的成交量算出。
+type sharesSource struct{ *fakeFieldSource }
+
+func (s sharesSource) DerivedFrom(field string) []string {
+	if field == "turnover_rate" {
+		return []string{"float_shares"}
+	}
+	return nil
+}
+
+func (s sharesSource) DeriveField(field string, bar marketdata.NormalizedKline, values map[string]marketdata.FieldValue) (marketdata.FieldValue, bool) {
+	float, ok := values["float_shares"]
+	if field != "turnover_rate" || !ok || float.Double <= 0 {
+		return marketdata.FieldValue{}, false
+	}
+	return marketdata.DoubleField(bar.Volume / float.Double * 100), true
+}
+
+func newSharesSource() sharesSource {
+	return sharesSource{&fakeFieldSource{id: "fake_shares", specs: []marketdata.FieldSpec{
+		{ID: "float_shares", Type: marketdata.FieldTypeDouble, Fill: "prev", Frequencies: []string{"1h"}},
+		{ID: "turnover_rate", Type: marketdata.FieldTypeDouble, Fill: "zero", Frequencies: []string{"1h"}},
+	}, values: everyHour("float_shares", func(int) marketdata.FieldValue { return marketdata.DoubleField(1200) })}}
+}
+
+func sharesPipeline(t *testing.T, storage Storage, source sharesSource) *KlinePipeline {
+	t.Helper()
+	pipeline := fieldsPipeline(t, storage, source)
+	pipeline.ExtraFieldIDs = []string{"float_shares", "turnover_rate"}
+	return pipeline
+}
+
+// 只选派生字段：向来源取的是它的输入（流通股本），每根写出用成交量算出的值；输入没被选中，哪个目标都不写这一列。
+func TestKlinePipelineDerivesFieldFromBarAndDropsUnselectedInput(t *testing.T) {
+	source := newSharesSource()
+	storage := &datasetStorage{}
+	payload, err := sharesPipeline(t, storage, source).Execute(context.Background(), fieldsRequest(map[string]string{
+		"turnover": `["close","turnover_rate"]`, "plain": `[]`,
+	}))
+	require.NoError(t, err)
+	require.Equal(t, "succeeded", payload.Status)
+	require.Equal(t, []string{"float_shares"}, source.requested()[0].Fields)
+	require.Len(t, storage.rows["turnover"], 3)
+	for _, row := range storage.rows["turnover"] {
+		require.InDelta(t, 12.0/1200*100, findField(row, "turnover_rate").GetDoubleValue(), 1e-12)
+		require.Nil(t, findField(row, "float_shares"))
+	}
+	require.Len(t, storage.rows["plain"], 3)
+	for _, row := range storage.rows["plain"] {
+		require.Nil(t, findField(row, "float_shares"), "没选的目标不写只为推导取的输入")
+		require.Nil(t, findField(row, "turnover_rate"))
+	}
+}
+
+// 派生字段和它的输入都选了：输入只取一次，两列都写。
+func TestKlinePipelineWritesDerivedFieldAndSelectedInput(t *testing.T) {
+	source := newSharesSource()
+	storage := &datasetStorage{}
+	_, err := sharesPipeline(t, storage, source).Execute(context.Background(), fieldsRequest(map[string]string{
+		"both": `["close","float_shares","turnover_rate"]`,
+	}))
+	require.NoError(t, err)
+	require.Equal(t, []string{"float_shares"}, source.requested()[0].Fields)
+	require.Len(t, storage.rows["both"], 3)
+	require.Equal(t, 1200.0, findField(storage.rows["both"][0], "float_shares").GetDoubleValue())
+	require.InDelta(t, 1.0, findField(storage.rows["both"][0], "turnover_rate").GetDoubleValue(), 1e-12)
+}
+
+// 输入取数失败：失败归在选中的派生字段上（不是没选的输入），并上报 CLS；没选它的目标照常写。
+func TestKlinePipelineDerivedFieldFailsWithItsInputAndIsReported(t *testing.T) {
+	source := newSharesSource()
+	source.err = errors.New("timeout: 上游断开连接")
+	storage := &datasetStorage{}
+	reporter := &recordingReporter{}
+	pipeline := sharesPipeline(t, storage, source)
+	pipeline.Reporter = reporter
+	payload, err := pipeline.Execute(context.Background(), fieldsRequest(map[string]string{
+		"turnover": `["close","turnover_rate"]`, "plain": `["close"]`,
+	}))
+	require.NoError(t, err)
+	require.Len(t, payload.Items, 1)
+	require.Equal(t, string(domain.ItemOutcomeProviderError), payload.Items[0].Outcome)
+	require.Equal(t, "turnover_rate", payload.Items[0].ErrorType)
+	require.Empty(t, storage.rows["turnover"])
+	require.Len(t, storage.rows["plain"], 3)
+	var failures []map[string]string
+	for _, entry := range reporter.entries {
+		if entry.Fields["log_type"] == clsLogTypeItemFailure {
+			failures = append(failures, entry.Fields)
+		}
+	}
+	require.Len(t, failures, 1, "附加字段失败也要上报 CLS")
+	require.Equal(t, "turnover_rate", failures[0]["error_type"])
+	require.Contains(t, failures[0]["error"], "上游断开连接")
+}

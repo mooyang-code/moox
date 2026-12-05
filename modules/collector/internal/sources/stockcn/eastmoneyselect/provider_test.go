@@ -405,10 +405,55 @@ func TestFieldSpecs(t *testing.T) {
 	for _, spec := range specs {
 		ids = append(ids, spec.ID)
 		assert.Equal(t, []string{"1d"}, spec.Frequencies, spec.ID)
-		assert.Equal(t, "prev", spec.Fill, spec.ID)
+		if spec.ID == FieldTurnoverRate {
+			assert.Equal(t, "zero", spec.Fill, "停牌日按没有换手填 0")
+		} else {
+			assert.Equal(t, "prev", spec.Fill, spec.ID)
+		}
 	}
-	assert.Equal(t, []string{"total_shares", "float_shares", "dividend_per_share", "is_st", "limit_pct"}, ids)
+	assert.Equal(t, []string{"total_shares", "float_shares", "dividend_per_share", "is_st", "limit_pct", "turnover_rate"}, ids)
 	assert.Equal(t, marketdata.FieldTypeInt, specs[3].Type)
 	assert.Equal(t, marketdata.FieldTypeDouble, specs[4].Type)
+	assert.Equal(t, marketdata.FieldTypeDouble, specs[5].Type)
 	require.NoError(t, New(Config{}).Descriptor().Validate())
+}
+
+// 换手率不单独取数：取流通股本，用这一根的成交量（股）算。录制的选股器流通股本配上同一天东方财富日线的成交量，
+// 算出的值四舍五入到两位与东方财富给的换手率一致（宁德时代 2026-11-11：384274 手、0.90%；中芯国际：284965 手、1.42%）。
+func TestTurnoverRateDerivedFromVolumeAndFloatShares(t *testing.T) {
+	var _ marketdata.FieldDeriver = (*Provider)(nil)
+	provider := New(Config{})
+	assert.Equal(t, []string{FieldFloatShares}, provider.DerivedFrom(FieldTurnoverRate))
+	assert.Empty(t, provider.DerivedFrom(FieldFloatShares))
+
+	for _, tc := range []struct {
+		file, subject string
+		volumeLots    float64
+		eastmoney     float64
+	}{
+		{"select_chinext_300750.json", "300750.XSHE", 384274, 0.90},
+		{"select_star_688981.json", "688981.XSHG", 284965, 1.42},
+	} {
+		values, err := serveFile(t, tc.file, nil).FetchFields(context.Background(), realtimeRequest(tc.subject, "2026-11-11", "2026-11-12", FieldFloatShares))
+		require.NoError(t, err)
+		bar := marketdata.NormalizedKline{Volume: tc.volumeLots * 100}
+		got, ok := provider.DeriveField(FieldTurnoverRate, bar, values[day("2026-11-11")])
+		require.True(t, ok, tc.subject)
+		assert.Equal(t, marketdata.FieldTypeDouble, got.Type)
+		assert.InDelta(t, tc.eastmoney, got.Double, 0.005, tc.subject)
+	}
+
+	// 没有流通股本、流通股本为 0、成交量无效或不是换手率时不出值（这一列留空）。
+	floatOnly := map[string]marketdata.FieldValue{FieldFloatShares: marketdata.DoubleField(1e9)}
+	_, ok := provider.DeriveField(FieldTurnoverRate, marketdata.NormalizedKline{Volume: 1e7}, nil)
+	assert.False(t, ok)
+	_, ok = provider.DeriveField(FieldTurnoverRate, marketdata.NormalizedKline{Volume: 1e7}, map[string]marketdata.FieldValue{FieldFloatShares: marketdata.DoubleField(0)})
+	assert.False(t, ok)
+	_, ok = provider.DeriveField(FieldTurnoverRate, marketdata.NormalizedKline{Volume: -1}, floatOnly)
+	assert.False(t, ok)
+	_, ok = provider.DeriveField(FieldTotalShares, marketdata.NormalizedKline{Volume: 1e7}, floatOnly)
+	assert.False(t, ok)
+	got, ok := provider.DeriveField(FieldTurnoverRate, marketdata.NormalizedKline{Volume: 0}, floatOnly)
+	require.True(t, ok, "没有成交是 0 换手")
+	assert.Equal(t, 0.0, got.Double)
 }
