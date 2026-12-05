@@ -91,6 +91,11 @@ func parseStreamTagFilter(lex *lexer) (TagFilter, error) {
 		}
 		values = []string{v}
 	}
+	if op == "=~" || op == "!~" {
+		if err := lex.addRegexp(values[0]); err != nil {
+			return TagFilter{}, err
+		}
+	}
 	t, err := NewTagFilter(tagName, op, values)
 	if err != nil {
 		return TagFilter{}, fmt.Errorf("流过滤里 %q 的正则 %q 不合法：%w", tagName, values[0], err)

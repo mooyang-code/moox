@@ -84,9 +84,9 @@ func TestInMemoryPipesCountMemory(t *testing.T) {
 	rng := rand.New(rand.NewPCG(3, 4))
 	s := openStore(t)
 	writeRows(t, s, genRows(rng, 5000), 10)
-	e := New(s, Options{})
+	e := New(s, Options{MemoryBytes: 4 << 20})
 	var names []string
-	for i := range 1000 {
+	for i := range logsql.MaxListFields {
 		names = append(names, fmt.Sprintf("f%d", i))
 	}
 	list := strings.Join(names, ", ")
@@ -101,11 +101,33 @@ func TestInMemoryPipesCountMemory(t *testing.T) {
 	}
 }
 
-func TestLongRegexpRejected(t *testing.T) {
-	long := strings.Repeat("a", logsql.MaxRegexpBytes+1)
-	for _, q := range []string{`~"` + long + `"`, `{component=~"` + long + `"}`} {
-		if _, err := logsql.Parse(q, 0); err == nil || !strings.Contains(err.Error(), "正则太长") {
-			t.Errorf("%.20s…：应报正则太长，得到 %v", q, err)
+// 正则按整条查询合计限长；字段列表限个数
+func TestQueryShapeLimits(t *testing.T) {
+	half := strings.Repeat("a", logsql.MaxRegexpBytes/2+1)
+	for _, q := range []string{
+		`~"` + strings.Repeat("a", logsql.MaxRegexpBytes+1) + `"`,
+		`{component=~"` + strings.Repeat("a", logsql.MaxRegexpBytes+1) + `"}`,
+		`~"` + half + `" OR level:~"` + half + `"`,
+		`{component=~"` + half + `"} ~"` + half + `"`,
+	} {
+		if _, err := logsql.Parse(q, 0); err == nil || !strings.Contains(err.Error(), "正则合计太长") {
+			t.Errorf("%.30s…：应报正则合计太长，得到 %v", q, err)
+		}
+	}
+	if _, err := logsql.Parse(`~"err|warn" OR level:~"error"`, 0); err != nil {
+		t.Errorf("正常的正则不应报错：%v", err)
+	}
+	many := strings.TrimSuffix(strings.Repeat("a,", logsql.MaxListFields+1), ",")
+	for _, q := range []string{
+		"* | fields " + many,
+		"* | sort by (" + many + ") limit 10",
+		"* | stats by (" + many + ") count()",
+		"* | stats count_uniq(" + many + ")",
+		"* | uniq by (" + many + ")",
+		"* | top by (" + many + ")",
+	} {
+		if _, err := logsql.Parse(q, 0); err == nil || !strings.Contains(err.Error(), "最多 100 个") {
+			t.Errorf("%.30s…：应报字段个数超限，得到 %v", q, err)
 		}
 	}
 }
@@ -120,12 +142,53 @@ func TestScanSortCountsKeyStrings(t *testing.T) {
 	}
 	writeRows(t, s, rows, 2)
 	e := New(s, Options{})
-	keys := strings.TrimSuffix(strings.Repeat("_msg,", 900), ",")
+	keys := strings.TrimSuffix(strings.Repeat("_msg,", logsql.MaxListFields), ",")
 	_, err := e.Query(context.Background(), Request{Start: testDay - dayMillis, End: testDay + dayMillis, LogsQL: "* | sort by (" + keys + ") limit 1000"})
 	if !errors.Is(err, ErrTooLarge) {
-		t.Fatalf("同一长字段排序 900 次应报结果太大，得到 %v", err)
+		t.Fatalf("同一长字段排序 100 次应报结果太大，得到 %v", err)
 	}
 	if _, err := e.Query(context.Background(), Request{Start: testDay - dayMillis, End: testDay + dayMillis, LogsQL: "* | sort by (_msg) limit 1000"}); err != nil {
 		t.Fatalf("正常的 sort 不应报错：%v", err)
+	}
+}
+
+// 每个 count_uniq 状态按参数个数留缓冲，要计入内存上限
+func TestCountUniqStateCountsMemory(t *testing.T) {
+	s := openStore(t)
+	var rows []storage.Row
+	for i := range 200 {
+		rows = append(rows, storage.Row{Stream: "storage-view@storage", Time: testDay + int64(i), Boot: "b", Seq: uint64(i + 1), Level: "info", Msg: "m"})
+	}
+	writeRows(t, s, rows, 1)
+	// 200 组 × 20 个 count_uniq：只按每个函数 64 字节记约 0.3MB，按实际缓冲记约 7MB
+	e := New(s, Options{MemoryBytes: 2 << 20})
+	args := strings.TrimSuffix(strings.Repeat("nofield,", logsql.MaxListFields), ",")
+	var funcs []string
+	for i := range 20 {
+		funcs = append(funcs, fmt.Sprintf("count_uniq(%s) c%d", args, i))
+	}
+	_, err := e.Query(context.Background(), Request{Start: testDay - dayMillis, End: testDay + 2*dayMillis, LogsQL: "* | stats by (_time) " + strings.Join(funcs, ", ")})
+	if !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("应报结果太大，得到 %v", err)
+	}
+}
+
+// 时限在块内逐行检查：一个很慢的正则不能让一块跑到时限的几十倍
+func TestScanChecksTimeoutPerRow(t *testing.T) {
+	s := openStore(t)
+	var rows []storage.Row
+	for i := range 300 {
+		rows = append(rows, storage.Row{Stream: "storage-view@storage", Time: testDay + int64(i), Boot: "b", Seq: uint64(i + 1), Level: "info", Msg: strings.Repeat("abcdefgh", 60)})
+	}
+	writeRows(t, s, rows, 1)
+	e := New(s, Options{Timeout: 300 * time.Millisecond})
+	slow := `~"` + strings.Repeat(".{0,1000}", 100) + `Z"`
+	began := time.Now()
+	_, err := e.Query(context.Background(), Request{Start: testDay - dayMillis, End: testDay + dayMillis, LogsQL: slow})
+	if err == nil {
+		t.Fatal("应超时")
+	}
+	if d := time.Since(began); d > 5*time.Second {
+		t.Fatalf("时限 300ms，实际跑了 %s", d)
 	}
 }

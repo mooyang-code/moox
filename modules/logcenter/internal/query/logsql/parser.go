@@ -32,7 +32,47 @@ func Parse(s string, now int64) (*Query, error) {
 	if !lex.isEnd() {
 		return nil, fmt.Errorf("LogsQL 在 [%s] 之后有多余的内容 %q", lex.context(), lex.token)
 	}
+	if err := checkFieldLists(q); err != nil {
+		return nil, err
+	}
 	return q, nil
+}
+
+// MaxListFields 是一个字段列表（fields、sort by、stats by、top/uniq by、统计函数的参数）最多的字段个数。
+// 执行时按“行数 × 字段个数”分配，同一长字段重复上万次时一行就要上百 MiB；日志一行最多约 45 个字段，100 足够。
+const MaxListFields = 100
+
+func checkFieldLists(q *Query) error {
+	check := func(what string, n int) error {
+		if n > MaxListFields {
+			return fmt.Errorf("%s 写了 %d 个字段，最多 %d 个", what, n, MaxListFields)
+		}
+		return nil
+	}
+	for _, p := range q.Pipes {
+		var err error
+		switch p := p.(type) {
+		case *FieldsPipe:
+			err = check("fields", len(p.Fields))
+		case *SortPipe:
+			err = check("sort by", len(p.By))
+		case *TopPipe:
+			err = check("top by", len(p.By))
+		case *UniqPipe:
+			err = check("uniq by", len(p.By))
+		case *StatsPipe:
+			err = check("stats by", len(p.By))
+			for i := range p.Funcs {
+				if err == nil {
+					err = check(p.Funcs[i].Name, len(p.Funcs[i].Fields))
+				}
+			}
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func parseQuery(lex *lexer) (*Query, error) {
@@ -392,11 +432,15 @@ func parseFilterIn(lex *lexer, fieldName string) (Filter, error) {
 
 func parseFilterRegexp(lex *lexer, fieldName string) (Filter, error) {
 	return parseFuncArg(lex, fieldName, func(_, arg string) (Filter, error) {
+		if err := lex.addRegexp(arg); err != nil {
+			return nil, err
+		}
 		return newRegexp(fieldName, arg)
 	})
 }
 
-// MaxRegexpBytes 是一个正则最长的字节数：正则在取查询名额之前编译，很长的正则（如上千个 .{1000}）一次编译就占几百 MiB。
+// MaxRegexpBytes 是一条查询里正则合计最长的字节数（单独建的流过滤也按它限单个正则）：正则在取查询名额之前编译，
+// 编译出的程序随正则里的重复次数放大，几十个 1KB 的 .{0,1000} 一次解析就占几百 MiB。
 const MaxRegexpBytes = 1 << 10
 
 func compileRegexp(expr string) (*regexp.Regexp, error) {
@@ -462,6 +506,9 @@ func parseFilterTilda(lex *lexer, fieldName string) (Filter, error) {
 	arg, err := lex.nextCompoundToken()
 	if err != nil {
 		return nil, fmt.Errorf("无法读取正则：%w", err)
+	}
+	if err := lex.addRegexp(arg); err != nil {
+		return nil, err
 	}
 	return newRegexp(fieldName, arg)
 }

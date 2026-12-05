@@ -107,6 +107,10 @@ func (s *Storage) Scan(ctx context.Context, req ScanRequest, fn func(b *BlockRow
 				if t < req.Start || t >= req.End {
 					continue
 				}
+				// 逐行再看一次时限：复杂正则逐行匹配可能很慢，只在块之间看会让一块跑到时限的几十倍
+				if err := ctx.Err(); err != nil {
+					return st, err
+				}
 				st.Rows++
 				if !fn(b, i) {
 					return st, nil
