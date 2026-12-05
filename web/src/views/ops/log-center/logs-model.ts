@@ -1,7 +1,19 @@
-import type { LogFilter, LogHitsReq, LogHitsRsp, LogLevel, LogOrder, LogQueryReq, LogRow } from "@/api/logcenter";
+import type {
+  LogCondition,
+  LogFacetsReq,
+  LogFilter,
+  LogHitsReq,
+  LogHitsRsp,
+  LogLevel,
+  LogOrder,
+  LogQueryReq,
+  LogQueryRsp,
+  LogRow
+} from "@/api/logcenter";
 import { toInstantMs } from "@/utils/time-zone";
 
-// 程序日志页签的纯逻辑：条件拼装、时间窗口、柱状图、翻页与实时追加。页面只管请求和展示，这里的函数都可以单测。
+// 程序日志页签的纯逻辑：条件拼装、LogsQL 文本处理、字段侧栏、时间窗口、柱状图、翻页与实时追加。
+// 页面只管请求和展示，这里的函数都可以单测。
 
 // ---------- 级别与展示 ----------
 
@@ -36,6 +48,16 @@ export function fieldEntries(row: LogRow): Array<[string, string]> {
 /** 流：组件@主机。 */
 export function streamLabel(row: LogRow): string {
   return `${row.component || "--"}@${row.host || "--"}`;
+}
+
+/** 列表“消息”一列：正文第一行；没有正文时（如 LogsQL 用 fields 只取了几个字段）列出其余字段。 */
+export function rowSummary(row: LogRow): string {
+  return (
+    firstLine(row.message) ||
+    fieldEntries(row)
+      .map(([key, value]) => `${key}=${value}`)
+      .join(" ")
+  );
 }
 
 // ---------- 时间范围 ----------
@@ -86,14 +108,22 @@ export function spanOf(window: LogWindow): { start_at: string; end_at: string } 
   return { start_at: String(window.startMs), end_at: String(window.endMs) };
 }
 
-/** 一次查询同时发出的 Query 与 Hits：条件和时间范围用同一份，柱状图和列表对得上。 */
+/**
+ * 一次查询同时发出的 Query、Hits 与 Facets：条件和时间范围用同一份，柱状图、字段侧栏和列表对得上
+ * （LogsQL 带管道时 Hits 与 Facets 只按过滤部分统计，由服务端处理）。
+ */
 export function searchRequests(
-  filter: LogFilter,
+  condition: LogCondition,
   window: LogWindow,
   order: LogOrder,
   limit: number
-): { query: LogQueryReq; hits: LogHitsReq } {
-  return { query: { ...spanOf(window), filter, limit, order }, hits: { ...spanOf(window), filter } };
+): { query: LogQueryReq; hits: LogHitsReq; facets: LogFacetsReq } {
+  const span = spanOf(window);
+  return {
+    query: { ...span, ...condition, limit, order },
+    hits: { ...span, ...condition },
+    facets: { ...span, ...condition }
+  };
 }
 
 // ---------- 条件 ----------
@@ -153,6 +183,107 @@ export function buildFilter(form: LogForm): { filter: LogFilter; error?: string 
   for (const [key, value] of text) if (value.trim()) (filter as Record<string, unknown>)[key] = value.trim();
   if (Object.keys(parsed.fields).length) filter.fields = parsed.fields;
   return { filter };
+}
+
+// ---------- LogsQL ----------
+
+/** 条件模式用表单，LogsQL 模式直接写 LogsQL。条件模式可以带着等价的文本切到 LogsQL 模式，反过来不行。 */
+export type LogMode = "form" | "logsql";
+
+/**
+ * 当前模式下发出的条件与翻页方式：条件模式按表单拼结构化条件，LogsQL 模式原样用输入的文本（只去首尾空白），
+ * 空文本查全部。两种条件只带一种：两个都给会被拒。
+ */
+export function searchCondition(
+  mode: LogMode,
+  form: LogForm,
+  text: string
+): { condition: LogCondition; paged: boolean; error?: string } {
+  if (mode === "logsql") {
+    const logsql = text.trim();
+    return { condition: logsql ? { logsql } : {}, paged: isPagedLogsQL(logsql) };
+  }
+  const built = buildFilter(form);
+  return built.error ? { condition: {}, paged: true, error: built.error } : { condition: { filter: built.filter }, paged: true };
+}
+
+/** 从 start 处的引号起找到与它配对的引号：双引号、单引号里反斜杠转义下一个字符，反引号里不转义。没有配对时到结尾。 */
+function closingQuote(text: string, start: number): number {
+  const quote = text[start];
+  for (let i = start + 1; i < text.length; i++) {
+    if (quote !== "`" && text[i] === "\\") {
+      i++;
+      continue;
+    }
+    if (text[i] === quote) return i;
+  }
+  return text.length;
+}
+
+/**
+ * 扫一遍 LogsQL：pipes 是引号外、括号外的管道符“|”的位置；topOr 表示过滤部分（第一个管道符之前）的最外层有 OR
+ * （不分大小写）。不做完整解析，写错的文本交给服务端报错。
+ */
+function scanLogsQL(text: string): { pipes: number[]; topOr: boolean } {
+  const pipes: number[] = [];
+  let depth = 0;
+  let word = "";
+  let topOr = false;
+  const endWord = () => {
+    if (depth === 0 && !pipes.length && word.toLowerCase() === "or") topOr = true;
+    word = "";
+  };
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '"' || ch === "'" || ch === "`") {
+      endWord();
+      i = closingQuote(text, i);
+    } else if (/\s/.test(ch) || "(){}|".includes(ch)) {
+      endWord();
+      if (ch === "(" || ch === "{") depth++;
+      else if (ch === ")" || ch === "}") depth = Math.max(0, depth - 1);
+      else if (ch === "|" && depth === 0) pipes.push(i);
+    } else {
+      word += ch;
+    }
+  }
+  endWord();
+  return { pipes, topOr };
+}
+
+/** 拆成过滤部分与各个管道（都去掉首尾空白）。 */
+export function splitLogsQL(text: string): { filter: string; pipes: string[] } {
+  const { pipes } = scanLogsQL(text);
+  const bounds = [...pipes, text.length];
+  return {
+    filter: text.slice(0, bounds[0]).trim(),
+    pipes: pipes.map((at, i) => text.slice(at + 1, bounds[i + 1]).trim())
+  };
+}
+
+/**
+ * 是否按游标翻页：只有纯过滤（可以带 fields 管道）的查询翻页；带其他任何管道都一次返回全部结果，
+ * 不能带游标，所以也不能“加载更多”和实时追加（日志中心第二期计划 B.4）。
+ */
+export function isPagedLogsQL(text: string): boolean {
+  return splitLogsQL(text).pipes.every(pipe => /^fields(\s|$)/i.test(pipe));
+}
+
+/**
+ * 去掉结构化条件编译出的 LogsQL 文本开头的时间范围 `_time:[…)`：切到 LogsQL 模式后时间范围仍由上面的选择给出，
+ * 留着它会和新选的范围取交集。剩下为空时是 `*`（全部）。
+ */
+export function stripTimeRange(text: string): string {
+  return text.replace(/^\s*_time:\[[^\])]*[\])]\s*/, "").trim() || "*";
+}
+
+// ---------- 统计结果 ----------
+
+/** 统计结果表：列名与各行的值，每行补齐或截到列数（protojson 会省略空列表）。没有列时不是统计结果。 */
+export function statsTable(rsp: LogQueryRsp | undefined): { columns: string[]; rows: string[][] } {
+  const columns = rsp?.columns ?? [];
+  if (!columns.length) return { columns: [], rows: [] };
+  return { columns, rows: (rsp?.table ?? []).map(row => columns.map((_, i) => row.values?.[i] ?? "")) };
 }
 
 // ---------- 柱状图 ----------
