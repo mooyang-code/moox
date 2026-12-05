@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/mooyang-code/moox/packages/servicecatalog"
+	"github.com/mooyang-code/moox/packages/tencentenv"
 )
 
 // DefaultCloudRegion 是控制机没写 region 时腾讯云接口使用的默认地域。
@@ -28,7 +29,7 @@ type SSHConfig struct {
 
 // HostDefinition 是一段 [hosts.<主机ID>]。
 type HostDefinition struct {
-	// Label 是主机的中文名；不写时按主机 ID 生成（overseas-2 → 海外机 2）。
+	// Label 是主机的中文名；不写时按主机 ID 生成（trading-2 → 交易机 2）。
 	Label          string `toml:"label"`
 	Address        string `toml:"address"`
 	PrivateAddress string `toml:"private_address"`
@@ -156,7 +157,7 @@ func (c *Config) ControlHost() Host  { return c.HostByID(c.ComponentHost("admin"
 func (c *Config) EventBusHost() Host { return c.HostByID(c.ComponentHost("eventbus")) }
 func (c *Config) StorageHost() Host  { return c.HostByID(c.ComponentHost("storage-primary")) }
 
-// HasEgressProxy 报告拓扑里有没有出口代理：配了海外机才有。没有时 Collector 连不上币安、OKX，下架自动检测要关掉。
+// HasEgressProxy 报告拓扑里有没有出口代理：配了交易机才有。没有时 Collector 连不上币安、OKX，下架自动检测要关掉。
 func (c *Config) HasEgressProxy() bool { return c.ComponentHost("egress-proxy") != "" }
 
 // CloudRegion 是腾讯云接口的默认地域：取控制机的 region，没写时用 ap-guangzhou。
@@ -302,6 +303,18 @@ func (c *Config) validateDeployments() error {
 			seen[id] = true
 		}
 	}
+	// 接入交易所的组件要直连币安、OKX，所在主机必须在中国大陆以外（没写 region 的主机不检查）。
+	for host, components := range c.Deployments {
+		region := c.HostCatalog[host].Region
+		if region == "" || !tencentenv.IsMainlandRegion(region) {
+			continue
+		}
+		for _, id := range components {
+			if slices.Contains(exchangeAccessComponents, id) {
+				return fmt.Errorf("config_invalid: [deployments] 主机 %s 的组件 %s 要直连币安、OKX，必须部署在中国大陆以外的地域（建议 ap-hongkong），这台主机的地域是 %s", host, id, region)
+			}
+		}
+	}
 	// 停用控制机、停用受保护组件都由这里按 Admin 同一套规则拒绝。
 	topology, err := c.Topology()
 	if err != nil {
@@ -313,18 +326,21 @@ func (c *Config) validateDeployments() error {
 	return nil
 }
 
+// exchangeAccessComponents 是直连境外交易所的组件：collector-stream 收币安推送，egress-proxy 是访问币安、OKX 的出口。
+var exchangeAccessComponents = []string{"collector-stream", "egress-proxy"}
+
 // hostRoleLabels 是主机 ID 里的角色名对应的中文名。
 var hostRoleLabels = map[string]string{
-	"control":  "控制机",
-	"storage":  "存储机",
-	"overseas": "海外机",
-	"factor":   "因子机",
+	"control": "控制机",
+	"storage": "存储机",
+	"trading": "交易机",
+	"factor":  "因子机",
 }
 
 var hostRolePattern = regexp.MustCompile(`^([a-z]+)(?:-([0-9]+))?$`)
 
-// DefaultHostLabel 按主机 ID 生成中文名：角色名直接对应（overseas → 海外机），带数字后缀时保留序号
-// （overseas-2 → 海外机 2）；不是已知角色时返回空，界面回退显示主机 ID。
+// DefaultHostLabel 按主机 ID 生成中文名：角色名直接对应（trading → 交易机），带数字后缀时保留序号
+// （trading-2 → 交易机 2）；不是已知角色时返回空，界面回退显示主机 ID。
 func DefaultHostLabel(hostID string) string {
 	match := hostRolePattern.FindStringSubmatch(strings.ToLower(hostID))
 	if match == nil {

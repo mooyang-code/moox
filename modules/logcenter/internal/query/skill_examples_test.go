@@ -45,7 +45,7 @@ func skillRows() []storage.Row {
 	tick := func(ms int64) { at += ms }
 
 	// 常驻组件：启动、暂停事件，错误与告警，一次请求经过 admin → strategy → trade 的追踪号
-	for _, s := range []string{"storage-view@storage", "trade@overseas", "strategy@control", "admin@control", "collector@control"} {
+	for _, s := range []string{"storage-view@storage", "trade@trading", "strategy@control", "admin@control", "collector@control"} {
 		component, _, _ := strings.Cut(s, "@")
 		add(s, "info", "logsink/logsink.go:265", "process_started", "", component+" 启动（版本 v0.0.7，启动号 boot-"+s+"）", "version", "v0.0.7")
 		tick(1000)
@@ -55,15 +55,15 @@ func skillRows() []storage.Row {
 	for i := range 20 {
 		add("storage-view@storage", "info", "view/follow_apply.go:308", "", "", fmt.Sprintf("跟随应用行变更 view=v%d rows=%d", i%3, 100+i))
 		add("storage-view@storage", "error", fmt.Sprintf("view/scan.go:%d", 40+i%2), "", "", fmt.Sprintf("关注项扫描失败 view=v%d：读取索引超时", i%3))
-		add("trade@overseas", "error", "trade/order.go:88", "", "", "下单被拒：余额不足 account=paper-swap")
-		add("trade@overseas", "warn", "trade/sync.go:120", "", "", "同步持仓 Timeout，下一轮重试", "event_id", fmt.Sprintf("msg-%d", i))
+		add("trade@trading", "error", "trade/order.go:88", "", "", "下单被拒：余额不足 account=paper-swap")
+		add("trade@trading", "warn", "trade/sync.go:120", "", "", "同步持仓 Timeout，下一轮重试", "event_id", fmt.Sprintf("msg-%d", i))
 		add("collector@control", "warn", "klinecheck/scan.go:77", "", "", "fetch timeout from upstream")
 		add("admin@control", "info", "console/console.go:90", "", "", "fetch ok")
 		tick(60_000)
 	}
 	add("admin@control", "info", "console/console.go:120", "", skillTrace, "收到请求 POST /api/strategy/instance/enable")
 	add("strategy@control", "warn", "trigger/handler.go:811", "", skillTrace, "策略求值偏慢，写结果", "result_id", "r-1")
-	add("trade@overseas", "error", "target/receive.go:64", "", skillTrace, "接收交易目标被拒绝：组合已暂停", "event_id", "msg-target-1")
+	add("trade@trading", "error", "target/receive.go:64", "", skillTrace, "接收交易目标被拒绝：组合已暂停", "event_id", "msg-target-1")
 	tick(60_000)
 
 	// 补采一块：Collector 与云函数用块 ID 作追踪号
@@ -128,7 +128,7 @@ func skillRows() []storage.Row {
 	}
 	// 最近 5 分钟里的错误（_time:5m 的示例）
 	at = testNow - 2*60_000
-	add("trade@overseas", "error", "trade/order.go:88", "", "", "下单被拒：价格偏离过大")
+	add("trade@trading", "error", "trade/order.go:88", "", "", "下单被拒：价格偏离过大")
 	add("storage-view@storage", "error", "view/scan.go:40", "", "", "关注项扫描失败 view=v1：读取索引超时")
 	return rows
 }

@@ -174,7 +174,7 @@ case "${TARGET_MODULE}" in
     build_go modules/collector ./cmd/cli moox-collector-cli 0
     ;;
   collector-stream)
-    # 纯 Go，可交叉编译；部署在海外机（香港）的 collector-stream 单元。
+    # 纯 Go，可交叉编译；部署在交易机（香港）的 collector-stream 单元。
     build_go modules/collector ./cmd/stream moox-collector-stream 0
     ;;
   collector-scf)

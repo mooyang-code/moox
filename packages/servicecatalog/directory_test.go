@@ -30,8 +30,8 @@ func TestDirectoryValidatesContents(t *testing.T) {
 		"missing relay":  func(d *Directory) { d.Hosts["storage"] = DirectoryHost{Address: "146.56.196.204", Relay: "missing"} },
 		"self relay":     func(d *Directory) { d.Hosts["storage"] = DirectoryHost{Address: "146.56.196.204", Relay: "storage"} },
 		"chained relay": func(d *Directory) {
-			d.Hosts["storage"] = DirectoryHost{Address: "146.56.196.204", Relay: "overseas"}
-			d.Hosts["overseas"] = DirectoryHost{Address: "43.132.204.177", Relay: "control"}
+			d.Hosts["storage"] = DirectoryHost{Address: "146.56.196.204", Relay: "trading"}
+			d.Hosts["trading"] = DirectoryHost{Address: "43.132.204.177", Relay: "control"}
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

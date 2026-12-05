@@ -358,9 +358,9 @@ func TestFingerprintIgnoresReissuedHostCertificate(t *testing.T) {
 	cfg := exampleConfig(t, "")
 	catalog, err := servicecatalog.LoadEmbedded()
 	require.NoError(t, err)
-	components, err := cfg.HostComponents("overseas")
+	components, err := cfg.HostComponents("trading")
 	require.NoError(t, err)
-	request := Request{Config: cfg, Catalog: catalog, Host: cfg.HostByID("overseas"), Components: components, HostComponents: components, ReadSource: readRepository, Identity: fakeIdentity(t, cfg, catalog, "overseas", components)}
+	request := Request{Config: cfg, Catalog: catalog, Host: cfg.HostByID("trading"), Components: components, HostComponents: components, ReadSource: readRepository, Identity: fakeIdentity(t, cfg, catalog, "trading", components)}
 	first, err := Render(request)
 	require.NoError(t, err)
 	request.Identity.Secrets["host.crt"], request.Identity.Secrets["host.tls.key"] = []byte("reissued\n"), []byte("reissued-key\n")

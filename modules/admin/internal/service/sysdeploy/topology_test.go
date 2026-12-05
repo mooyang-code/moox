@@ -21,7 +21,7 @@ func topologySpecs() []*pb.SyncTopologyHost {
 	return []*pb.SyncTopologyHost{
 		{HostId: "control", Enabled: true, Address: "control.example.test", ComponentIds: []string{"admin", "collector"}},
 		{HostId: "storage", Enabled: true, Address: "storage.example.test", ComponentIds: []string{"storage-primary", "storage-view"}},
-		{HostId: "overseas", Enabled: true, Address: "compute.example.test", ComponentIds: []string{"trade", "egress-proxy"}},
+		{HostId: "trading", Enabled: true, Address: "compute.example.test", ComponentIds: []string{"trade", "egress-proxy"}},
 	}
 }
 
@@ -60,7 +60,7 @@ func TestReplaceTopologyTakesStatusFromDeclaration(t *testing.T) {
 	require.NoError(t, err)
 	for _, h := range hosts {
 		want := servicecatalog.Enabled
-		if h.HostID == "overseas" {
+		if h.HostID == "trading" {
 			want = servicecatalog.Disabled
 		}
 		require.Equal(t, want, h.Status, h.HostID)
@@ -71,12 +71,12 @@ func TestReplaceTopologyTakesStatusFromDeclaration(t *testing.T) {
 			want = servicecatalog.Disabled
 		}
 		require.Equal(t, want, p.Status, p.HostID+"/"+p.ComponentID)
-		require.False(t, p.HostID == "overseas" && p.ComponentID == "trade", "components removed from the full list are deleted")
+		require.False(t, p.HostID == "trading" && p.ComponentID == "trade", "components removed from the full list are deleted")
 	}
 	compiled, err := dao.Compile(ctx, "control")
 	require.NoError(t, err)
 	require.NoError(t, compiled.Directory.Validate())
-	require.NotContains(t, compiled.Directory.Hosts, "overseas")
+	require.NotContains(t, compiled.Directory.Hosts, "trading")
 	require.NotContains(t, compiled.Directory.Services, "trpc.moox.collector.CollectMgr")
 	before, err := dao.Snapshot(ctx)
 	require.NoError(t, err)
@@ -190,14 +190,14 @@ WHEN NEW.c_host_id = 'new-host' BEGIN SELECT RAISE(ABORT, 'simulated disk failur
 func TestReplaceTopologyDeletesUndeclaredHosts(t *testing.T) {
 	dao, ctx := topologyDAO(t), context.Background()
 	statuses := NewGatewayStatusStore()
-	statuses.Record("overseas", "previous", time.Now(), nil)
+	statuses.Record("trading", "previous", time.Now(), nil)
 	svc := &ServiceImpl{topology: dao, statuses: statuses, adminNodeID: "control"}
-	require.Equal(t, []string{"overseas"}, replace(t, dao, topologySpecs()[:2]))
+	require.Equal(t, []string{"trading"}, replace(t, dao, topologySpecs()[:2]))
 	hosts, deployments, err := dao.Read(ctx)
 	require.NoError(t, err)
-	require.False(t, slices.ContainsFunc(hosts, func(h HostRecord) bool { return h.HostID == "overseas" }))
-	require.False(t, slices.ContainsFunc(deployments, func(p DeploymentRecord) bool { return p.HostID == "overseas" }))
-	routes, err := svc.GetHostRoutes(ctx, &pb.GetHostRoutesReq{HostId: "overseas"})
+	require.False(t, slices.ContainsFunc(hosts, func(h HostRecord) bool { return h.HostID == "trading" }))
+	require.False(t, slices.ContainsFunc(deployments, func(p DeploymentRecord) bool { return p.HostID == "trading" }))
+	routes, err := svc.GetHostRoutes(ctx, &pb.GetHostRoutesReq{HostId: "trading"})
 	require.NoError(t, err)
 	require.Equal(t, pb.ErrorCode_NOT_FOUND, routes.GetRetInfo().GetCode())
 }

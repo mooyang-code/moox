@@ -31,7 +31,7 @@ func RenderCollectorRuntimeConfig(cfg *Config, existing []byte) ([]byte, error) 
 	if err != nil {
 		return nil, err
 	}
-	// 下架自动检测要经出口代理访问币安、OKX：没配海外机时关掉，免得三个来源一直失败；手工登记不受影响。
+	// 下架自动检测要经出口代理访问币安、OKX：没配交易机时关掉，免得三个来源一直失败；手工登记不受影响。
 	// 只替换模板里已有的 delist 段、不新增：模板（config/app.yaml）自带这一段，全新安装照常写入。
 	rendered, err = replaceExistingYAMLMapping(rendered, "delist", orderedMapping(
 		mappingField{"auto_detect", cfg.HasEgressProxy()},

@@ -263,11 +263,11 @@ func newSetupStartCommand(deps setupDeps) *cobra.Command {
 	return cmd
 }
 
-// setupStartPrerequisites 只查这个空间需要的东西：走 collector-stream 的空间要海外机，其他空间只能走云函数。
+// setupStartPrerequisites 只查这个空间需要的东西：走 collector-stream 的空间要交易机，其他空间只能走云函数。
 func setupStartPrerequisites(manifest *topology.Config, spaceID string) error {
 	if spaceID == streamSpace {
 		if manifest.ComponentHost("collector-stream") == "" || manifest.ComponentHost("egress-proxy") == "" {
-			return errors.New("start_prerequisite_missing: crypto 需要海外机上的 collector-stream 和出口代理，运行 setup validate 看拓扑")
+			return errors.New("start_prerequisite_missing: crypto 需要交易机上的 collector-stream 和出口代理，运行 setup validate 看拓扑")
 		}
 		return nil
 	}

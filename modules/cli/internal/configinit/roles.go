@@ -8,10 +8,10 @@ import (
 
 // 服务器角色。录入页按用途收集服务器，不让用户挑组件；角色到组件的映射取自示例模板的部署段。
 const (
-	RoleStorage  = "storage"
-	RoleControl  = "control"
-	RoleOverseas = "overseas"
-	RoleFactor   = "factor"
+	RoleStorage = "storage"
+	RoleControl = "control"
+	RoleTrading = "trading"
+	RoleFactor  = "factor"
 )
 
 // Role 是页面上一类服务器的说明。只放给用户看的内容，主机 ID、组件等底层信息不下发到页面。
@@ -76,15 +76,15 @@ var roleCatalog = []Role{
 		Share: []ShareOption{
 			{Value: "", Label: "单独一台服务器", Hint: "推荐，互不影响"},
 			{Value: RoleStorage, Label: "和数据存储服务器共用", Hint: "省一台机器，存储压力大时管理台会变慢"},
-			{Value: RoleOverseas, Label: "和海外服务器共用", Hint: "管理台在境外，国内打开可能较慢"},
+			{Value: RoleTrading, Label: "和交易服务器共用", Hint: "管理台在境外，国内打开可能较慢"},
 		},
 	},
 	{
-		Key: RoleOverseas, Title: "海外服务器", exampleHost: "overseas", Optional: true,
-		Purpose:   "接入海外交易所的行情并执行下单，建议放在香港。",
+		Key: RoleTrading, Title: "交易服务器", exampleHost: "trading", Optional: true,
+		Purpose:   "运行交易执行，并直连币安、OKX 接收加密货币行情；必须放在中国大陆以外，建议中国香港。",
 		Specs:     []string{"2 核 · 2 GB · 50 GB", "带宽按流量计费"},
 		Recommend: Recommend{CPU: 2, MemoryGB: 2, DiskGB: 50},
-		Toggle:    &Toggle{Label: "我要使用加密货币行情", Hint: "加密货币需要海外服务器；只做 A 股、港股、美股可以不配置。"},
+		Toggle:    &Toggle{Label: "我要用交易或加密货币行情", Hint: "模拟盘、实盘和加密货币行情都要它；只看 A 股、港股、美股的数据可以不配置。"},
 	},
 	{
 		Key: RoleFactor, Title: "因子机", exampleHost: "factor", Optional: true,

@@ -26,3 +26,14 @@ func TestSCFRegionsAreCompleteAndUnique(t *testing.T) {
 	require.False(t, IsSCFRegion("na-toronto"))
 	require.False(t, IsSCFRegion("ap-unknown"))
 }
+
+func TestIsMainlandRegion(t *testing.T) {
+	for code, want := range map[string]bool{"ap-guangzhou": true, "ap-nanjing": true, "ap-beijing-fsi": true, "ap-hongkong": false, "ap-seoul": false, "ap-unknown": false, "": false} {
+		if got := IsMainlandRegion(code); got != want {
+			t.Errorf("IsMainlandRegion(%q) = %v，应为 %v", code, got, want)
+		}
+	}
+	if RegionName("ap-hongkong") != "中国香港" || RegionName("ap-unknown") != "ap-unknown" {
+		t.Error("RegionName 不对")
+	}
+}

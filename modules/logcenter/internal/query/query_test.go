@@ -36,7 +36,7 @@ func openStore(t *testing.T) *storage.Storage {
 }
 
 var (
-	testStreams = []string{"storage-view@storage", "trade@overseas", "admin@control", "collector@control"}
+	testStreams = []string{"storage-view@storage", "trade@trading", "admin@control", "collector@control"}
 	testWords   = []string{"跟随应用行变更", "enabled member", "error", "timeout", "关注项扫描失败", "dataset_a", "周期就绪", "序号=1"}
 	testTraces  = []string{"aaaa000011112222", "bf|task|ds|5m|BTC|1700000000", "c0ffee"}
 )
@@ -153,7 +153,7 @@ func randomFilter(rng *rand.Rand) Filter {
 		f.Components = []string{"storage-view", "trade", "admin", "collector"}[:1+rng.IntN(2)]
 	}
 	if pick(20) {
-		f.Hosts = []string{[]string{"control", "storage", "overseas"}[rng.IntN(3)]}
+		f.Hosts = []string{[]string{"control", "storage", "trading"}[rng.IntN(3)]}
 	}
 	if pick(30) {
 		f.Levels = slices.Clone(levels[rng.IntN(2) : 2+rng.IntN(3)])

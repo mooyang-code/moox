@@ -234,7 +234,7 @@ func TestPageIsServedWithStrictHeadersAndNoSecrets(t *testing.T) {
 			t.Fatalf("角色 %s 缺少说明或建议配置: %+v", role.Key, role)
 		}
 	}
-	if !slices.Equal(keys, []string{RoleStorage, RoleControl, RoleOverseas, RoleFactor}) {
+	if !slices.Equal(keys, []string{RoleStorage, RoleControl, RoleTrading, RoleFactor}) {
 		t.Fatalf("角色顺序 = %v", keys)
 	}
 	// 用户只看到用途说明，不看到组件 ID（主机 ID 与角色键同名，会出现在页面脚本里）。
@@ -433,7 +433,7 @@ func TestSubmitWritesTheFileAndEndsTheSession(t *testing.T) {
 		t.Fatal(outcome.err)
 	}
 	secretsPath := topology.SecretsPathFor(h.output)
-	if outcome.result.Path != h.output || outcome.result.SecretsPath != secretsPath || strings.Join(outcome.result.Hosts, ",") != "control,storage,overseas" {
+	if outcome.result.Path != h.output || outcome.result.SecretsPath != secretsPath || strings.Join(outcome.result.Hosts, ",") != "control,storage,trading" {
 		t.Fatalf("结果 = %+v", outcome.result)
 	}
 	config, err := os.ReadFile(h.output)

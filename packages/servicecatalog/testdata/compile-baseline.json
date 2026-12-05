@@ -5,7 +5,7 @@
     "hosts": [
       {"id":"control","address":"203.0.113.10","status":"enabled"},
       {"id":"storage","address":"146.56.196.204","private_address":"10.206.0.5","region":"ap-nanjing","status":"enabled"},
-      {"id":"overseas","address":"43.132.204.177","private_address":"172.19.32.13","region":"ap-hongkong","status":"enabled"},
+      {"id":"trading","address":"43.132.204.177","private_address":"172.19.32.13","region":"ap-hongkong","status":"enabled"},
       {"id":"factor","address":"192.168.0.103","status":"enabled","reachability":"outbound"}
     ],
     "deployments": [
@@ -23,15 +23,15 @@
       {"host_id":"factor","component_id":"factor-engine","status":"enabled"},
       {"host_id":"factor","component_id":"host-agent","status":"enabled"},
       {"host_id":"factor","component_id":"host-gateway","status":"enabled"},
-      {"host_id":"overseas","component_id":"collector-stream","status":"enabled"},
-      {"host_id":"overseas","component_id":"egress-proxy","status":"enabled"},
-      {"host_id":"overseas","component_id":"host-agent","status":"enabled"},
-      {"host_id":"overseas","component_id":"host-gateway","status":"enabled"},
-      {"host_id":"overseas","component_id":"trade","status":"enabled"},
       {"host_id":"storage","component_id":"host-agent","status":"enabled"},
       {"host_id":"storage","component_id":"host-gateway","status":"enabled"},
       {"host_id":"storage","component_id":"storage-primary","status":"enabled"},
-      {"host_id":"storage","component_id":"storage-view","status":"enabled"}
+      {"host_id":"storage","component_id":"storage-view","status":"enabled"},
+      {"host_id":"trading","component_id":"collector-stream","status":"enabled"},
+      {"host_id":"trading","component_id":"egress-proxy","status":"enabled"},
+      {"host_id":"trading","component_id":"host-agent","status":"enabled"},
+      {"host_id":"trading","component_id":"host-gateway","status":"enabled"},
+      {"host_id":"trading","component_id":"trade","status":"enabled"}
     ]
   },
   "hosts": [
@@ -320,7 +320,7 @@
       ]
     },
     {
-      "host_id": "overseas",
+      "host_id": "trading",
       "signing_callers": [
         "collector-stream",
         "egress-proxy",

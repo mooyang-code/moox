@@ -4,7 +4,7 @@
 #
 # 用法：install-go.sh
 # 环境变量：
-#   MOOX_GO_DL_BASE   下载地址前缀，默认 https://golang.google.cn/dl（Go 官方的国内镜像，海外也能用；也可设 https://go.dev/dl）。
+#   MOOX_GO_DL_BASE   下载地址前缀，默认 https://golang.google.cn/dl（Go 官方的国内镜像，境外也能用；也可设 https://go.dev/dl）。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"

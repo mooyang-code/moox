@@ -84,7 +84,7 @@ var refAtoms = func() []refAtom {
 		{`host:~"stor"`, func(r *storage.Row) bool { return strings.Contains(host(r), "stor") }},
 		{`{component="trade"}`, func(r *storage.Row) bool { return component(r) == "trade" }},
 		{`{host in ("control", "storage")}`, func(r *storage.Row) bool { return host(r) == "control" || host(r) == "storage" }},
-		{`{component=~"st.*", host!="overseas"}`, func(r *storage.Row) bool { return strings.HasPrefix(component(r), "st") && host(r) != "overseas" }},
+		{`{component=~"st.*", host!="trading"}`, func(r *storage.Row) bool { return strings.HasPrefix(component(r), "st") && host(r) != "trading" }},
 		{`_stream:{component="admin"}`, func(r *storage.Row) bool { return component(r) == "admin" }},
 		{`caller:~"file[12]"`, func(r *storage.Row) bool { return callerRe.MatchString(caller(r)) }},
 		{"caller:view*", func(r *storage.Row) bool { return refHasWordPrefix(caller(r), "view") }},

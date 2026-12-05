@@ -116,7 +116,7 @@ func inspectAccount(ctx context.Context, request exchange.InspectRequest, adapte
 
 // isCredentialRejection 报告错误是否是确定的“密钥被拒绝”：响应体里解析出了鉴权类错误码。
 // 没有可识别的错误码（HTTP 401 配 HTML、空响应体等）、以及与时间戳有关的 50102（请求过期）、50112，
-// 都不是确定结论：海外机时钟偏差、网关异常时不能判成“密钥无效”暂停组合，按没有结论处理。
+// 都不是确定结论：交易机时钟偏差、网关异常时不能判成“密钥无效”暂停组合，按没有结论处理。
 // 50102、50112 的官方说明未逐字核对。
 func isCredentialRejection(err error) bool {
 	var typed *exchange.Error

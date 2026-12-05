@@ -834,7 +834,7 @@ onMounted(() => {
   outline: none;
 }
 .logs-bar__info {
-  background: var(--color-neutral-4);
+  background: rgb(var(--primary-3));
 }
 .logs-bar__warn {
   background: rgb(var(--warning-5));
@@ -868,7 +868,7 @@ onMounted(() => {
   background: rgb(var(--warning-5));
 }
 .logs-chart__legend i.is-info {
-  background: var(--color-neutral-4);
+  background: rgb(var(--primary-3));
 }
 .logs-table-wrap {
   overflow-x: auto;

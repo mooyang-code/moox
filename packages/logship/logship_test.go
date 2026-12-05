@@ -105,7 +105,7 @@ func (f *fakeInvoker) Close() error {
 // 框架错误码 21（服务端超时，从调用返回的 error 取）是通道问题，要重发；ret_info 里的 LOG_STORAGE_FULL（也是 21）
 // 与 INVALID_PARAM 是这一批的问题，丢掉。两者数值相同，不能混在一起判断。
 func TestSendSeparatesFrameErrorsFromRetInfo(t *testing.T) {
-	req := &logshippb.IngestReq{Component: "trade", Host: "overseas", Boot: "b", BatchSeq: 3,
+	req := &logshippb.IngestReq{Component: "trade", Host: "trading", Boot: "b", BatchSeq: 3,
 		Records: []*logshippb.LogRecord{{LoggedAt: 1, Level: "info", Message: "m", Seq: 1}}}
 
 	ok := &fakeInvoker{rsp: &logshippb.IngestRsp{RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS}, Accepted: 1}}
@@ -132,12 +132,12 @@ func TestSendSeparatesFrameErrorsFromRetInfo(t *testing.T) {
 
 func TestEnvValidate(t *testing.T) {
 	t.Setenv("MOOX_SERVICE_NAME", "trade")
-	t.Setenv("MOOX_NODE_ID", "overseas")
+	t.Setenv("MOOX_NODE_ID", "trading")
 	t.Setenv("MOOX_HOST_KEY_FILE", "/srv/moox/secrets/host.key")
 	t.Setenv("MOOX_CA_FILE", "")
 	t.Setenv("MOOX_GATEWAY_LOCAL_ADDRESS", "127.0.0.1:11002")
 	env := EnvFromOS()
-	require.Equal(t, Env{Component: "trade", Host: "overseas", HostKeyFile: "/srv/moox/secrets/host.key", LocalAddress: "127.0.0.1:11002"}, env)
+	require.Equal(t, Env{Component: "trade", Host: "trading", HostKeyFile: "/srv/moox/secrets/host.key", LocalAddress: "127.0.0.1:11002"}, env)
 	require.EqualError(t, env.Validate(), "缺少环境变量 MOOX_CA_FILE")
 	require.EqualError(t, Env{}.Validate(), "缺少环境变量 MOOX_SERVICE_NAME、MOOX_NODE_ID、MOOX_HOST_KEY_FILE、MOOX_CA_FILE")
 	env.CAFile = "/srv/moox/secrets/moox-ca.crt"
@@ -147,13 +147,13 @@ func TestEnvValidate(t *testing.T) {
 // 读不到密钥、本机网关没起来时 Dial 返回错误（不会让进程退出，由 connect 重试）。
 func TestDialFailsWithoutKeyOrGateway(t *testing.T) {
 	dir := t.TempDir()
-	_, err := Dial(Env{Component: "trade", Host: "overseas", HostKeyFile: filepath.Join(dir, "missing.key"), CAFile: filepath.Join(dir, "ca.crt")})
+	_, err := Dial(Env{Component: "trade", Host: "trading", HostKeyFile: filepath.Join(dir, "missing.key"), CAFile: filepath.Join(dir, "ca.crt")})
 	require.ErrorContains(t, err, "读本机签名私钥")
 }
 
 // 建不成就按间隔重试，建成后用环境里的组件与主机接上 logsink，只接一次；接不上（已经接过）就关掉客户端。
 func TestConnectRetriesUntilDialSucceeds(t *testing.T) {
-	env := Env{Component: "trade", Host: "overseas", HostKeyFile: "k", CAFile: "c"}
+	env := Env{Component: "trade", Host: "trading", HostKeyFile: "k", CAFile: "c"}
 	client := &fakeInvoker{rsp: &logshippb.IngestRsp{RetInfo: &commonpb.RetInfo{}}}
 	dials := 0
 	dial := func(got Env) (sender, error) {
@@ -173,7 +173,7 @@ func TestConnectRetriesUntilDialSucceeds(t *testing.T) {
 	})
 	require.Equal(t, 3, dials)
 	require.GreaterOrEqual(t, time.Since(start), 20*time.Millisecond)
-	require.Equal(t, []logsink.Identity{{Component: "trade", Host: "overseas"}}, attached)
+	require.Equal(t, []logsink.Identity{{Component: "trade", Host: "trading"}}, attached)
 	require.NoError(t, send(context.Background(), &logshippb.IngestReq{}))
 	require.Len(t, client.calls, 1)
 	require.False(t, client.closed)

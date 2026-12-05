@@ -45,7 +45,7 @@
   <text class="head" x="436" y="109" fill="#0369a1">采集执行端</text>
   <text class="sub" x="736" y="108" text-anchor="end">独立于控制面运行</text>
   <rect x="406" y="130" width="328" height="46" rx="7" fill="#f0f9ff" stroke="#7dd3fc" stroke-opacity="0.7"/>
-  <text class="chip-text" x="570" y="150.0" text-anchor="middle">collector-stream（海外机）</text>
+  <text class="chip-text" x="570" y="150.0" text-anchor="middle">collector-stream（交易机）</text>
   <text class="chip-note" x="570" y="166.0" text-anchor="middle">接收推送，按周期批量提交</text>
   <rect x="406" y="184" width="328" height="46" rx="7" fill="#f0f9ff" stroke="#7dd3fc" stroke-opacity="0.7"/>
   <text class="chip-text" x="570" y="204.0" text-anchor="middle">SCF 云函数（按地域横向扩展）</text>

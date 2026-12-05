@@ -139,14 +139,14 @@ const (
 	scfCredentialSecretID = "tencent-default"
 )
 
-// cryptoSeedSCFRegions 是 config init 为 crypto 首次接入历史补齐默认生成的海外公网云函数地域：
+// cryptoSeedSCFRegions 是 config init 为 crypto 首次接入历史补齐默认生成的境外公网云函数地域：
 // 实测首尔与东京均可直连币安现货/合约 REST（无 451 地域拦截），且经公网直写大陆存储机 11004 零超时丢包；
 // 补齐并发为 2 × (5 - 1) = 8，足以打满 10000 行/秒的全局补齐写速上限。
 var cryptoSeedSCFRegions = []string{"ap-seoul", "ap-tokyo"}
 
 // renderSCFPlan 生成 [scf_plan] 子表：
 // 1. A 股（stockcn）：函数绑定入口主机所在地域的 VPC 与子网，经入口主机的私网地址访问外部入口（11004），优先选存储机；
-// 2. 加密货币（crypto）：配了海外机且存储机开着外部入口时，默认配首尔、东京公网地域直写存储机 11004，加速首次接入历史补齐（不经海外机带宽）。
+// 2. 加密货币（crypto）：配了交易机且存储机开着外部入口时，默认配首尔、东京公网地域直写存储机 11004，加速首次接入历史补齐（不经交易机带宽）。
 // 代码包放在管理台所在地域、按 AppId 命名的 COS 桶（首次上传时自动创建）。
 // 拿不到 AppId、管理台地域不支持 SCF，或两类空间都不满足条件时返回 nil，[scf_plan] 保持关闭。
 func renderSCFPlan(request *Request) []string {
@@ -155,11 +155,11 @@ func renderSCFPlan(request *Request) []string {
 	}
 	stockEntry := scfEntryHost(request.hosts)
 	storageEntry := storageExternalEntryHost(request.hosts)
-	hasOverseas := slices.ContainsFunc(request.hosts, func(h Host) bool {
+	hasTrading := slices.ContainsFunc(request.hosts, func(h Host) bool {
 		return slices.Contains(h.Components, "collector-stream")
 	})
 	var cryptoRegions []string
-	if hasOverseas && storageEntry != nil {
+	if hasTrading && storageEntry != nil {
 		for _, region := range cryptoSeedSCFRegions {
 			if stockEntry != nil && stockEntry.Region == region && stockEntry.ID != storageEntry.ID {
 				continue

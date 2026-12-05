@@ -92,7 +92,7 @@
   <rect x="610" y="290" width="270" height="404" rx="12" fill="#ffffff" stroke="#7dd3fc" stroke-width="1.3" filter="url(#shadow)"/>
   <path d="M622,290 H868 Q880,290 880,302 V324 H610 V302 Q610,290 622,290 Z" fill="#e0f2fe"/>
   <path d="M610,324 H880" stroke="#7dd3fc" stroke-width="1"/>
-  <text class="head" x="626" y="313" fill="#0369a1">海外机</text>
+  <text class="head" x="626" y="313" fill="#0369a1">交易机</text>
   <rect x="832.0" y="298" width="36.0" height="19" rx="9.5" fill="#ffffff" stroke="#7dd3fc"/>
   <text class="tag" x="850.0" y="311.5" text-anchor="middle" fill="#0369a1">可选</text>
   <text class="sub" x="626" y="344">行情接入与交易执行</text>
@@ -123,5 +123,5 @@
   <text class="gw" x="1035" y="666.5" text-anchor="middle">主机网关 · 主机代理</text>
   <text class="lead" x="30" y="728">模块间仅通过两种方式交互：经主机网关的签名 RPC（按服务目录做方法级权限控制）与事件总线。</text>
   <text class="lead" x="30" y="750">监控覆盖全部组件、主机与数据链路；各模块可独立暂停、恢复与升级；主机与部署的变更统一由 moox-cli 执行，管理台只读展示。</text>
-  <text class="lead" x="30" y="772">主机角色可合并部署：管理台可与存储机或海外机共用一台服务器。</text>
+  <text class="lead" x="30" y="772">主机角色可合并部署：管理台可与存储机或交易机共用一台服务器。</text>
 </svg>
