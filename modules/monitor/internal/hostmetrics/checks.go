@@ -19,8 +19,6 @@ const (
 	CheckKindPresence = "presence"
 	// CheckKindAgent 是只有 host-agent 停止上报：采集器停报，但主机网关心跳正常，主机仍在线。
 	CheckKindAgent = "agent"
-	// CheckKindDiskForecast 是磁盘写满预测：按近 7 天主机快照的日增长率中位数估算耗尽安全余量的剩余天数。
-	CheckKindDiskForecast = "disk_forecast"
 
 	HostMetricCPU             = "cpu"
 	HostMetricMemory          = "memory"
@@ -41,7 +39,7 @@ func ParseCheckID(checkID string) (hostID, kind string, ok bool) {
 		return "", "", false
 	}
 	switch parts[2] {
-	case CheckKindPresence, CheckKindAgent, CheckKindDiskForecast, HostMetricCPU, HostMetricMemory, HostMetricFilesystemUsage:
+	case CheckKindPresence, CheckKindAgent, HostMetricCPU, HostMetricMemory, HostMetricFilesystemUsage:
 		return parts[1], parts[2], true
 	}
 	return "", "", false
@@ -60,8 +58,9 @@ var metricThresholds = map[string]Threshold{
 	// 330%–380% CPU（整机 82%–95%），读窗口一再超时，却没有一次连续 5 分钟都不低于 90%，原来的规则一条告警也没出。
 	HostMetricCPU:    {Alert: 80, Recovery: 70, Samples: 3},
 	HostMetricMemory: {Alert: 90, Recovery: 80, Samples: 5},
-	// 磁盘写满是 Storage / View 故障的首要原因：在写满之前尽早告警，留出清理时间。
-	HostMetricFilesystemUsage: {Alert: 85, Recovery: 80, Samples: 3},
+	// 磁盘写满是 Storage / View 故障的首要原因：用量到 80% 就告警，留出清理时间。只看当前用量、不做增长预测：
+	// 一次性导入（补历史、全量补算）会把短期日增放大成“几天后写满”的误报（2026-12-04 存储机 51% 时报 2.7 天）。
+	HostMetricFilesystemUsage: {Alert: 80, Recovery: 75, Samples: 3},
 }
 
 // Metrics 是有阈值检查的主机指标，顺序固定。
