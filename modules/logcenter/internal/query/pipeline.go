@@ -510,7 +510,7 @@ func (e *Engine) sortScan(ctx context.Context, c *compiled, rs *rowScan, proj pr
 						return true
 					}
 					// 与入堆时的记账对称：行本身加排序键
-					memory -= rowMemory(&h.rows[0]) + int64(len(h.vals[0]))*64
+					memory -= rowMemory(&h.rows[0]) + sortKeysMemory(h.vals[0])
 					heap.Pop(h)
 				}
 				vals := slices.Clone(scratch)
@@ -519,7 +519,7 @@ func (e *Engine) sortScan(ctx context.Context, c *compiled, rs *rowScan, proj pr
 				}
 				k0.boot = strings.Clone(k0.boot)
 				row := materialize(b, i, k0)
-				memory += rowMemory(&row) + int64(len(vals))*64
+				memory += rowMemory(&row) + sortKeysMemory(vals)
 				if memory > e.opts.MemoryBytes {
 					failure = ErrTooLarge
 					return false
@@ -746,4 +746,13 @@ func output(res *result, page *Page) error {
 	}
 	page.Rows = res.rows
 	return nil
+}
+
+// sortKeysMemory 估算一行的排序键占用的内存：每个键 64 字节，加上各自复制出来的字符串。
+func sortKeysMemory(vals []value) int64 {
+	n := int64(len(vals)) * 64
+	for i := range vals {
+		n += int64(len(vals[i].s))
+	}
+	return n
 }

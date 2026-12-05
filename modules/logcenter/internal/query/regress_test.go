@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/logcenter/internal/query/logsql"
+	"github.com/mooyang-code/moox/modules/logcenter/internal/storage"
 )
 
 // limit N（N 大于单页上限）之后再 offset：窗口不能被提前截小
@@ -106,5 +107,25 @@ func TestLongRegexpRejected(t *testing.T) {
 		if _, err := logsql.Parse(q, 0); err == nil || !strings.Contains(err.Error(), "正则太长") {
 			t.Errorf("%.20s…：应报正则太长，得到 %v", q, err)
 		}
+	}
+}
+
+// 扫描阶段的 sort 给每个排序键复制一份取值，复制出的字符串也要计入内存上限
+func TestScanSortCountsKeyStrings(t *testing.T) {
+	s := openStore(t)
+	var rows []storage.Row
+	for i := range 1200 {
+		msg := fmt.Sprintf("%04d", i) + strings.Repeat("x", 1000)
+		rows = append(rows, storage.Row{Stream: "storage-view@storage", Time: testDay + int64(i), Boot: "b", Seq: uint64(i + 1), Level: "info", Msg: msg})
+	}
+	writeRows(t, s, rows, 2)
+	e := New(s, Options{})
+	keys := strings.TrimSuffix(strings.Repeat("_msg,", 900), ",")
+	_, err := e.Query(context.Background(), Request{Start: testDay - dayMillis, End: testDay + dayMillis, LogsQL: "* | sort by (" + keys + ") limit 1000"})
+	if !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("同一长字段排序 900 次应报结果太大，得到 %v", err)
+	}
+	if _, err := e.Query(context.Background(), Request{Start: testDay - dayMillis, End: testDay + dayMillis, LogsQL: "* | sort by (_msg) limit 1000"}); err != nil {
+		t.Fatalf("正常的 sort 不应报错：%v", err)
 	}
 }
