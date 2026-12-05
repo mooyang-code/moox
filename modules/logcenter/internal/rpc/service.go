@@ -33,7 +33,7 @@ func New(ingester *ingest.Ingester, engine *query.Engine) *Service {
 	return &Service{ingester: ingester, engine: engine}
 }
 
-// Ingest 写入一批日志，落盘后才回成功。重发的批次不再写，等同一次落盘的结果后回 duplicate。
+// Ingest 写入一批日志，落盘后才回成功（带 no_wait 的批次放进缓冲就回）。重发的批次不再写，等同一次落盘的结果后回 duplicate。
 func (s *Service) Ingest(ctx context.Context, req *logshippb.IngestReq) (*logshippb.IngestRsp, error) {
 	res, err := s.ingester.Submit(ctx, req)
 	rsp := &logshippb.IngestRsp{Accepted: uint32(res.Accepted), Dropped: uint32(res.Dropped), Duplicate: res.Duplicate}
