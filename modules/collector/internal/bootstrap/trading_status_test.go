@@ -34,11 +34,12 @@ func TestTradingStatusJobsFollowMarketConfigs(t *testing.T) {
 	_, err = newTradingStatusRunner(nil, listers, nil, true)
 	require.ErrorContains(t, err, "没有 binance spot 的标的列表", "开着 crypto 却没有交易所 lister 要报错")
 
-	for _, source := range []string{"binance", "okx"} {
-		for _, marketType := range []string{"spot", "swap"} {
-			listers[subjectsync.ListerKey{MarketID: "crypto", Source: source, InstrumentType: marketType}] = stubLister{
-				{SubjectID: "BTC-USDT", TradingStatus: marketdata.InstrumentTrading}, {SubjectID: "SUS-USDT", TradingStatus: "suspend"},
-			}
+	for _, marketType := range []string{"spot", "swap"} {
+		listers[subjectsync.ListerKey{MarketID: "crypto", Source: "binance", InstrumentType: marketType}] = stubLister{
+			{SubjectID: "BTCUSDT", TradingStatus: marketdata.InstrumentTrading},
+		}
+		listers[subjectsync.ListerKey{MarketID: "crypto", Source: "okx", InstrumentType: marketType}] = stubLister{
+			{SubjectID: "BTC-USDT", TradingStatus: marketdata.InstrumentTrading}, {SubjectID: "SUS-USDT", TradingStatus: "suspend"},
 		}
 	}
 	runner, err = newTradingStatusRunner(nil, listers, nil, true)
@@ -55,7 +56,7 @@ func TestTradingStatusJobsFollowMarketConfigs(t *testing.T) {
 	require.Equal(t, "27 * * * *", crypto["okx-swap"].Cron, "与币安的第 25 分错开")
 	okx, ok := crypto["okx-spot"].Source.(tradingstatus.OKXSource)
 	require.True(t, ok)
-	out, err := okx.Check(context.Background(), []string{"BTC-USDT", "SUS-USDT"})
+	out, err := okx.Check(context.Background(), []string{"BTC-USDT", "SUS-USDT", "BTCUSDT"})
 	require.NoError(t, err)
-	require.Equal(t, map[string]string{"BTC-USDT": tradingstatus.Trading, "SUS-USDT": tradingstatus.Suspended}, out, "OKX 的任务读 OKX 的 lister")
+	require.Equal(t, map[string]string{"BTC-USDT": tradingstatus.Trading, "SUS-USDT": tradingstatus.Suspended}, out, "OKX 的任务读 OKX 的 lister，币安的标的不在其中")
 }
