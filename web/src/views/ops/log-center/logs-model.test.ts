@@ -4,13 +4,17 @@ import {
   LIVE_LAG_MS,
   aroundWindow,
   appendAfter,
+  appendClause,
   appendPage,
+  applyFacetToForm,
   barTotal,
   barsPeak,
   blankForm,
   buildFilter,
   defaultForm,
   extendWindow,
+  facetClause,
+  facetGroups,
   fieldEntries,
   firstLine,
   hitBars,
@@ -190,6 +194,73 @@ describe("条件与 LogsQL 两种模式", () => {
     expect(statsTable({ columns: ["count(*)"] })).toEqual({ columns: ["count(*)"], rows: [] });
     expect(statsTable({ rows: [row("c1")] })).toEqual({ columns: [], rows: [] });
     expect(statsTable(undefined)).toEqual({ columns: [], rows: [] });
+  });
+});
+
+describe("字段侧栏的点选拼装", () => {
+  it("Facets 的结果按侧栏顺序排好，条数换成数字，空值与缺省的字段不出错", () => {
+    const groups = facetGroups({
+      facets: [
+        { field: "level", values: [{ value: "error", hits: "12" }, { value: "info" }] },
+        {
+          field: "component",
+          values: [
+            { value: "trade", hits: "30" },
+            { value: "", hits: "3" }
+          ]
+        }
+      ]
+    });
+    expect(groups.map(group => group.label)).toEqual(["组件", "主机", "级别", "调用位置", "事件名"]);
+    expect(groups[0].values).toEqual([{ value: "trade", hits: 30 }]);
+    expect(groups[1].values).toEqual([]);
+    expect(groups[2].values).toEqual([
+      { value: "error", hits: 12 },
+      { value: "info", hits: 0 }
+    ]);
+    expect(facetGroups(undefined).every(group => group.values.length === 0)).toBe(true);
+  });
+
+  it("条件模式“加为条件”：多选项换成只选这一个（在当前结果里收窄），调用位置、事件名填进输入框", () => {
+    const form = { ...defaultForm(), components: ["trade", "strategy"], levels: ["error" as const], caller: "view/" };
+    expect(applyFacetToForm(form, "component", "trade").components).toEqual(["trade"]);
+    expect(applyFacetToForm(form, "host", "overseas").hosts).toEqual(["overseas"]);
+    expect(applyFacetToForm(form, "level", "warn").levels).toEqual(["warn"]);
+    expect(applyFacetToForm(form, "caller", "view/follow_apply.go:88").caller).toBe("view/follow_apply.go:88");
+    expect(applyFacetToForm(form, "event", "process_started").event).toBe("process_started");
+    // 不认识的级别不改表单；其余表单项不受影响
+    expect(applyFacetToForm(form, "level", "debug")).toEqual(form);
+    expect(applyFacetToForm(form, "event", "x")).toMatchObject({ components: ["trade", "strategy"], important: true });
+    // 拼出的结构化条件与 LogsQL 模式追加 component:="trade" 等价
+    expect(buildFilter(applyFacetToForm(defaultForm(), "component", "trade")).filter.components).toEqual(["trade"]);
+  });
+
+  it("LogsQL 模式：值一律加引号，“加为条件”追加 字段:=值，“排除”追加 -字段:=值", () => {
+    expect(facetClause("component", "storage-view", false)).toBe('component:="storage-view"');
+    expect(facetClause("level", "error", true)).toBe('-level:="error"');
+    expect(facetClause("caller", 'a "b"\\c', false)).toBe('caller:="a \\"b\\"\\\\c"');
+    expect(appendClause("level:error", 'component:="trade"')).toBe('level:error component:="trade"');
+    expect(appendClause("  level:error  ", '-host:="storage"')).toBe('level:error -host:="storage"');
+  });
+
+  it("追加在过滤部分末尾、第一个管道之前；空条件或 * 直接换掉；最外层有 OR 时先加括号", () => {
+    const clause = '-component:="storage-view"';
+    expect(appendClause("", clause)).toBe(clause);
+    expect(appendClause("*", clause)).toBe(clause);
+    expect(appendClause("* | stats by (level) count()", clause)).toBe(`${clause} | stats by (level) count()`);
+    expect(appendClause('level:error ~"a|b" | top 10 by (event)', clause)).toBe(
+      `level:error ~"a|b" ${clause} | top 10 by (event)`
+    );
+    // a OR b 后直接接条件会变成 a OR (b 且条件)
+    expect(appendClause("level:error or event:*", clause)).toBe(`(level:error or event:*) ${clause}`);
+    expect(appendClause("a OR b | limit 5", clause)).toBe(`(a OR b) ${clause} | limit 5`);
+    // 括号里、引号里与管道里的 OR 不算
+    expect(appendClause("(level:in(error, fatal) OR event:*) trade", clause)).toBe(
+      `(level:in(error, fatal) OR event:*) trade ${clause}`
+    );
+    expect(appendClause('"a OR b"', clause)).toBe(`"a OR b" ${clause}`);
+    expect(appendClause("x | filter a OR b", clause)).toBe(`x ${clause} | filter a OR b`);
+    expect(appendClause("{component in (a, b)} order", clause)).toBe(`{component in (a, b)} order ${clause}`);
   });
 });
 
