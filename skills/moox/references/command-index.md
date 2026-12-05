@@ -75,7 +75,7 @@
 | `collector subjects exclusions` | 列出空间当前生效的排除（设置人、原因、设置与到期时间） |
 | `collector subjects listers` | 列出可用的标的来源（交易所列表器） |
 | `collector subjects status` | 各标签最近一次标的同步的状态 |
-| `collector subjects sync` | 立即同步币安/东财的标的标签成员，不等整点定时任务 |
+| `collector subjects sync` | 立即同步标的标签成员（币安、OKX、东方财富等），不等整点定时任务 |
 | `collector subjects unexclude` | 解除排除：标的从新的生效周期起回到采集（期间的历史需要时用补采） |
 | `collector task create` | 创建 K 线采集任务或合成任务（--source-task-id） |
 | `collector task delete` | 删除采集任务及其结果（默认只预览，--yes 才执行） |

@@ -60,7 +60,7 @@
 
 ```bash
 ./bin/moox-cli metadata tag upsert --space-id crypto --tag-id okx_swap --create-only --data '{"tag":{"tag_name":"OKX永续","mode":"auto","attributes":{"market_type":"swap","sync.source":"okx","sync.cron":"19 * * * *","sync.timezone":"UTC","sync.exclude_categories":"non_crypto,stablecoin"}}}'
-./bin/moox-cli collector subjects sync --space-id crypto        # 立即同步一次，核对成员数（2026-12-05 加密永续约 290 个）
+./bin/moox-cli collector subjects sync --space-id crypto --tag-id okx_swap   # 立即同步一次，核对成员数（2026-12-05 加密永续约 290 个）
 ./bin/moox-cli collector task create --space-id crypto --name "OKX永续1分钟" --tag-id okx_swap --frequency 1m
 ```
 
