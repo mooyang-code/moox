@@ -54,8 +54,11 @@ func (f *And) AppendFields(dst []string) []string {
 }
 
 func (f *And) String() string {
-	if len(f.Filters) == 0 {
+	switch len(f.Filters) {
+	case 0:
 		return "*"
+	case 1:
+		return f.Filters[0].String()
 	}
 	parts := make([]string, len(f.Filters))
 	for i, c := range f.Filters {
