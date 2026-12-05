@@ -101,12 +101,13 @@ func (h *Handler) RunPlan(ctx context.Context, plan *Plan, run PlanRun) (*model.
 		}
 		return frequencyDuration(planned[i].Frequency) < frequencyDuration(planned[j].Frequency)
 	})
-	invocationHandler, closeGateway, err := h.prepareInvocation()
+	invocationHandler, gateway, closeGateway, err := h.prepareInvocation()
 	if err != nil {
 		return respond(false, err.Error(), nil)
 	}
+	// 关闭客户端的 defer 写在发送日志的 defer 之前：后者先执行，发送时客户端还在。
 	defer closeGateway()
-	defer h.flushCLS(ctx)
+	defer h.sendLogsOnReturn(ctx, gateway)()
 	wait := plan.StartDelay(entry, scheduled.UTC().Truncate(time.Minute))
 	for index := range planned {
 		planned[index].Request.TimerLateMS = int(entry.Sub(scheduled).Milliseconds())

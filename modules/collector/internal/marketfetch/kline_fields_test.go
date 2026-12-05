@@ -312,7 +312,7 @@ func TestKlinePipelineWritesDerivedFieldAndSelectedInput(t *testing.T) {
 	require.InDelta(t, 1.0, findField(storage.rows["both"][0], "turnover_rate").GetDoubleValue(), 1e-12)
 }
 
-// 输入取数失败：失败归在选中的派生字段上（不是没选的输入），并上报 CLS；没选它的目标照常写。
+// 输入取数失败：失败归在选中的派生字段上（不是没选的输入），并记成失败项；没选它的目标照常写。
 func TestKlinePipelineDerivedFieldFailsWithItsInputAndIsReported(t *testing.T) {
 	source := newSharesSource()
 	source.err = errors.New("timeout: 上游断开连接")
@@ -331,11 +331,11 @@ func TestKlinePipelineDerivedFieldFailsWithItsInputAndIsReported(t *testing.T) {
 	require.Len(t, storage.rows["plain"], 3)
 	var failures []map[string]string
 	for _, entry := range reporter.entries {
-		if entry.Fields["log_type"] == clsLogTypeItemFailure {
+		if entry.Fields["log_type"] == runLogTypeItemFailure {
 			failures = append(failures, entry.Fields)
 		}
 	}
-	require.Len(t, failures, 1, "附加字段失败也要上报 CLS")
+	require.Len(t, failures, 1, "附加字段失败也要记成失败项")
 	require.Equal(t, "turnover_rate", failures[0]["error_type"])
 	require.Contains(t, failures[0]["error"], "上游断开连接")
 }

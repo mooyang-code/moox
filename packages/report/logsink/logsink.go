@@ -535,6 +535,12 @@ func levelName(level zapcore.Level) string {
 	}
 }
 
+// Record 把一条 zap 日志转成上报记录（字段上限、保留列名、追踪号单独成列），不经本包的队列、不取序号。
+// 给不装配 tRPC 日志插件、自己攒批的上报端用（云函数）。
+func Record(entry zapcore.Entry, fields []zapcore.Field) *logshippb.LogRecord {
+	return buildRecord(entry, fields)
+}
+
 func buildRecord(entry zapcore.Entry, fields []zapcore.Field) *logshippb.LogRecord {
 	at := entry.Time
 	if at.IsZero() {
@@ -577,7 +583,9 @@ func buildRecord(entry zapcore.Entry, fields []zapcore.Field) *logshippb.LogReco
 	return record
 }
 
-// truncate 把字符串截到不超过 limit 个字节，不切断一个 UTF-8 字符，并保证结果是合法的 UTF-8（protobuf 的 string 要求）。
+// Truncate 把字符串截到不超过 limit 个字节，不切断一个 UTF-8 字符，并保证结果是合法的 UTF-8（protobuf 的 string 要求）。
+func Truncate(value string, limit int) string { return truncate(value, limit) }
+
 func truncate(value string, limit int) string {
 	value = strings.ToValidUTF8(value, "?")
 	if len(value) <= limit {
