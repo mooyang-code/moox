@@ -4,25 +4,35 @@ import {
   LIVE_LAG_MS,
   aroundWindow,
   appendAfter,
+  appendClause,
   appendPage,
+  applyFacetToForm,
   barTotal,
   barsPeak,
   blankForm,
   buildFilter,
   defaultForm,
   extendWindow,
+  facetClause,
+  facetGroups,
   fieldEntries,
   firstLine,
   hitBars,
+  isPagedLogsQL,
   levelLabel,
   levelTone,
   liveRange,
   parseFields,
   prependLive,
   rangeWindow,
+  rowSummary,
+  searchCondition,
   searchRequests,
   spanOf,
-  streamLabel
+  splitLogsQL,
+  statsTable,
+  streamLabel,
+  stripTimeRange
 } from "./logs-model";
 
 // 接口里的时刻是毫秒数字字符串。
@@ -50,6 +60,12 @@ describe("程序日志的展示", () => {
     ]);
     expect(streamLabel({ component: "trade", host: "overseas" })).toBe("trade@overseas");
     expect(streamLabel({})).toBe("--@--");
+  });
+
+  it("没有正文的行（LogsQL 只取了几个字段）在消息列列出字段", () => {
+    expect(rowSummary({ message: "写入失败\n堆栈" })).toBe("写入失败");
+    expect(rowSummary({ fields: { fetch_ms: "812", account: "a1" } })).toBe("account=a1 fetch_ms=812");
+    expect(rowSummary({})).toBe("");
   });
 });
 
@@ -92,7 +108,7 @@ describe("条件拼装", () => {
     expect(buildFilter({ ...defaultForm(), fields: "=1" }).error).toBe("字段条件“=1”要写成 键=值");
   });
 
-  it("同一次查询的 Query 与 Hits 用同一份条件和时间范围", () => {
+  it("同一次查询的 Query、Hits 与 Facets 用同一份条件和时间范围", () => {
     const { filter } = buildFilter({
       ...defaultForm(),
       components: ["trade"],
@@ -100,10 +116,163 @@ describe("条件拼装", () => {
       fields: "account=a1"
     });
     const window = { startMs: Date.parse("2026-12-04T09:00:00Z"), endMs: Date.parse("2026-12-04T10:00:00Z") };
-    const { query, hits } = searchRequests(filter, window, "asc", 100);
+    const { query, hits, facets } = searchRequests({ filter }, window, "asc", 100);
     expect(query).toEqual({ ...spanOf(window), filter, limit: 100, order: "asc" });
     expect(query.start_at).toBe(ms("2026-12-04T09:00:00Z"));
     expect(hits).toEqual({ start_at: query.start_at, end_at: query.end_at, filter: query.filter });
+    expect(facets).toEqual(hits);
+    // LogsQL 模式：三个请求都带同一段文本，不带 filter
+    const logsql = "level:error | stats by (component) count()";
+    const piped = searchRequests({ logsql }, window, "desc", 100);
+    expect(piped.query).toEqual({ ...spanOf(window), logsql, limit: 100, order: "desc" });
+    expect(piped.hits).toEqual({ ...spanOf(window), logsql });
+    expect(piped.facets).toEqual({ ...spanOf(window), logsql });
+  });
+});
+
+describe("条件与 LogsQL 两种模式", () => {
+  it("条件模式发结构化条件，LogsQL 模式原样发文本，两种只带一种", () => {
+    const form = { ...defaultForm(), components: ["trade"] };
+    expect(searchCondition("form", form, "level:error")).toEqual({
+      condition: { filter: { components: ["trade"], important: true } },
+      paged: true
+    });
+    // LogsQL 模式不看表单，文本只去首尾空白，不改写
+    const text = '  level:error   -component:="storage-view"  ';
+    expect(searchCondition("logsql", form, text)).toEqual({
+      condition: { logsql: 'level:error   -component:="storage-view"' },
+      paged: true
+    });
+    // 空文本查全部：既不带 logsql 也不带 filter
+    expect(searchCondition("logsql", form, "   ")).toEqual({ condition: {}, paged: true });
+    expect(searchCondition("form", { ...form, fields: "bad" }, "").error).toBe("字段条件“bad”要写成 键=值");
+  });
+
+  it("切到 LogsQL 模式时去掉条件编译出的时间范围，免得和之后选的范围取交集", () => {
+    expect(
+      stripTimeRange(
+        '_time:[2026-12-04T09:00:00+08:00, 2026-12-04T10:00:00.5+08:00) {component="trade"} (level:in(error, fatal) OR event:*)'
+      )
+    ).toBe('{component="trade"} (level:in(error, fatal) OR event:*)');
+    // 没有别的条件时是全部
+    expect(stripTimeRange("_time:[2026-12-04T09:00:00Z, 2026-12-04T10:00:00Z)")).toBe("*");
+    expect(stripTimeRange("")).toBe("*");
+    // 不在开头的 _time 不动（LogsQL 输入的规范化文本不加时间范围）
+    expect(stripTimeRange("level:error _time:5m")).toBe("level:error _time:5m");
+  });
+
+  it("按引号外的管道符拆分；只有纯过滤或只带 fields 的查询翻页", () => {
+    expect(splitLogsQL('level:error ~"a|b" | stats by (component) count() | sort by (n desc) limit 5')).toEqual({
+      filter: 'level:error ~"a|b"',
+      pipes: ["stats by (component) count()", "sort by (n desc) limit 5"]
+    });
+    expect(splitLogsQL('\'x|y\' `p|q` "z\\"|w"')).toEqual({ filter: '\'x|y\' `p|q` "z\\"|w"', pipes: [] });
+    expect(isPagedLogsQL('level:error ~"a|b"')).toBe(true);
+    expect(isPagedLogsQL("* | fields _time, host, _msg")).toBe(true);
+    expect(isPagedLogsQL("* | fields _time | fields _msg")).toBe(true);
+    expect(isPagedLogsQL("* | stats count()")).toBe(false);
+    expect(isPagedLogsQL("* | fields _msg | limit 10")).toBe(false);
+    expect(isPagedLogsQL("* | filter level:error")).toBe(false);
+    expect(isPagedLogsQL("* | fieldsx a")).toBe(false);
+    // keep 是 fields 的别名，服务端照样翻页
+    expect(isPagedLogsQL("* | keep _time, _msg")).toBe(true);
+    // 引号外的 # 到行尾是注释（紧贴词后也算）：注释里的引号、管道符都不算
+    expect(isPagedLogsQL("level:error # don't\n| stats count()")).toBe(false);
+    expect(isPagedLogsQL("level:error # a|b")).toBe(true);
+    expect(isPagedLogsQL("level:error#c | stats count()")).toBe(true);
+    expect(isPagedLogsQL('caller:"a#b" | stats count()')).toBe(false);
+  });
+
+  it("统计结果表的列与行：缺省的值补空，多出的截掉；没有列时不是统计结果", () => {
+    expect(
+      statsTable({
+        columns: ["component", "count(*)"],
+        table: [{ values: ["trade", "12"] }, { values: ["storage"] }, {}, { values: ["a", "1", "多"] }]
+      })
+    ).toEqual({
+      columns: ["component", "count(*)"],
+      rows: [
+        ["trade", "12"],
+        ["storage", ""],
+        ["", ""],
+        ["a", "1"]
+      ]
+    });
+    expect(statsTable({ columns: ["count(*)"] })).toEqual({ columns: ["count(*)"], rows: [] });
+    expect(statsTable({ rows: [row("c1")] })).toEqual({ columns: [], rows: [] });
+    expect(statsTable(undefined)).toEqual({ columns: [], rows: [] });
+  });
+});
+
+describe("字段侧栏的点选拼装", () => {
+  it("Facets 的结果按侧栏顺序排好，条数换成数字，空值与缺省的字段不出错", () => {
+    const groups = facetGroups({
+      facets: [
+        { field: "level", values: [{ value: "error", hits: "12" }, { value: "info" }] },
+        {
+          field: "component",
+          values: [
+            { value: "trade", hits: "30" },
+            { value: "", hits: "3" }
+          ]
+        }
+      ]
+    });
+    expect(groups.map(group => group.label)).toEqual(["组件", "主机", "级别", "调用位置", "事件名"]);
+    expect(groups[0].values).toEqual([{ value: "trade", hits: 30 }]);
+    expect(groups[1].values).toEqual([]);
+    expect(groups[2].values).toEqual([
+      { value: "error", hits: 12 },
+      { value: "info", hits: 0 }
+    ]);
+    expect(facetGroups(undefined).every(group => group.values.length === 0)).toBe(true);
+  });
+
+  it("条件模式“加为条件”：多选项换成只选这一个（在当前结果里收窄），调用位置、事件名填进输入框", () => {
+    const form = { ...defaultForm(), components: ["trade", "strategy"], levels: ["error" as const], caller: "view/" };
+    expect(applyFacetToForm(form, "component", "trade").components).toEqual(["trade"]);
+    expect(applyFacetToForm(form, "host", "overseas").hosts).toEqual(["overseas"]);
+    expect(applyFacetToForm(form, "level", "warn").levels).toEqual(["warn"]);
+    expect(applyFacetToForm(form, "caller", "view/follow_apply.go:88").caller).toBe("view/follow_apply.go:88");
+    expect(applyFacetToForm(form, "event", "process_started").event).toBe("process_started");
+    // 不认识的级别不改表单；其余表单项不受影响
+    expect(applyFacetToForm(form, "level", "debug")).toEqual(form);
+    expect(applyFacetToForm(form, "event", "x")).toMatchObject({ components: ["trade", "strategy"], important: true });
+    // 拼出的结构化条件与 LogsQL 模式追加 component:="trade" 等价
+    expect(buildFilter(applyFacetToForm(defaultForm(), "component", "trade")).filter.components).toEqual(["trade"]);
+  });
+
+  it("LogsQL 模式：值一律加引号，“加为条件”追加 字段:=值，“排除”追加 -字段:=值", () => {
+    expect(facetClause("component", "storage-view", false)).toBe('component:="storage-view"');
+    expect(facetClause("level", "error", true)).toBe('-level:="error"');
+    expect(facetClause("caller", 'a "b"\\c', false)).toBe('caller:="a \\"b\\"\\\\c"');
+    expect(appendClause("level:error", 'component:="trade"')).toBe('level:error component:="trade"');
+    expect(appendClause("  level:error  ", '-host:="storage"')).toBe('level:error -host:="storage"');
+  });
+
+  it("追加在过滤部分末尾、第一个管道之前；空条件或 * 直接换掉；最外层有 OR 时先加括号", () => {
+    const clause = '-component:="storage-view"';
+    expect(appendClause("", clause)).toBe(clause);
+    expect(appendClause("*", clause)).toBe(clause);
+    expect(appendClause("* | stats by (level) count()", clause)).toBe(`${clause} | stats by (level) count()`);
+    expect(appendClause('level:error ~"a|b" | top 10 by (event)', clause)).toBe(
+      `level:error ~"a|b" ${clause} | top 10 by (event)`
+    );
+    // a OR b 后直接接条件会变成 a OR (b 且条件)
+    expect(appendClause("level:error or event:*", clause)).toBe(`(level:error or event:*) ${clause}`);
+    expect(appendClause("a OR b | limit 5", clause)).toBe(`(a OR b) ${clause} | limit 5`);
+    // 过滤部分里有注释时换行再接，新条件和管道都不会落进注释
+    expect(appendClause("level:error # note", clause)).toBe(`level:error # note\n${clause}`);
+    expect(appendClause("level:error # note\n| stats count()", clause)).toBe(`level:error # note\n${clause} | stats count()`);
+    expect(appendClause("level:error#c", clause)).toBe(`level:error#c\n${clause}`);
+    expect(appendClause("a OR b # x", clause)).toBe(`(a OR b # x\n)\n${clause}`);
+    // 括号里、引号里与管道里的 OR 不算
+    expect(appendClause("(level:in(error, fatal) OR event:*) trade", clause)).toBe(
+      `(level:in(error, fatal) OR event:*) trade ${clause}`
+    );
+    expect(appendClause('"a OR b"', clause)).toBe(`"a OR b" ${clause}`);
+    expect(appendClause("x | filter a OR b", clause)).toBe(`x ${clause} | filter a OR b`);
+    expect(appendClause("{component in (a, b)} order", clause)).toBe(`{component in (a, b)} order ${clause}`);
   });
 });
 

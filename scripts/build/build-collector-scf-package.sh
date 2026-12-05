@@ -43,7 +43,7 @@ echo "==> build moox-collector-scf for linux/amd64"
 (
   cd "${ROOT}/modules/collector"
   GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build \
-    -ldflags "-s -w -X main.Version=${VERSION}" \
+    -ldflags "-s -w -X github.com/mooyang-code/moox/packages/buildinfo.Version=${VERSION}" \
     -o "${BUILD_DIR}/package/main" "./cmd/scf/${SCF_ENTRYPOINT}"
 )
 

@@ -56,3 +56,16 @@ func appendHanBigrams(t *tokenizer, dst []string, s string) []string {
 	}
 	return dst
 }
+
+// IsTokenRune 报告 r 是否是词的组成字符（字母、数字、下划线，与 VictoriaLogs 的分词相同）；LogsQL 的词法与词匹配用它。
+func IsTokenRune(r rune) bool { return isTokenRune(r) }
+
+// HasHan 报告 s 是否含汉字：含汉字的词、短语、前缀按子串匹配（设计 6.5）。
+func HasHan(s string) bool {
+	for _, r := range s {
+		if r >= utf8.RuneSelf && unicode.Is(unicode.Han, r) {
+			return true
+		}
+	}
+	return false
+}

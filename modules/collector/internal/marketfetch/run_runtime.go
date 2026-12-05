@@ -1,6 +1,7 @@
 package marketfetch
 
 import (
+	"fmt"
 	"runtime"
 	"strconv"
 	"sync/atomic"
@@ -49,23 +50,26 @@ func startSchedProbe() *schedProbe {
 	return probe
 }
 
-// finish 停止探测并返回批次摘要的附加字段。
-func (p *schedProbe) finish() map[string]string {
-	close(p.stop)
-	<-p.done
-	return map[string]string{
-		"sched_lag_max_ms": strconv.FormatInt(p.maxLag.Milliseconds(), 10),
-		"goroutines_max":   strconv.Itoa(p.goroutines),
-	}
+// probeResult 是一次调度探测的结果：最大调度迟滞与最多的协程数。
+type probeResult struct {
+	maxLag     time.Duration
+	goroutines int
 }
 
-// runtimeFields 是函数进程与触发的上下文字段：进程已存活多久（冷启动时很小）、第几次调用、CPU 数，
-// 以及定时事件迟到和从入口到开始取数的时间（含等待收盘后的取数时刻）。
-func runtimeFields(req Request, started time.Time) map[string]string {
+// finish 停止探测并返回结果。
+func (p *schedProbe) finish() probeResult {
+	close(p.stop)
+	<-p.done
+	return probeResult{maxLag: p.maxLag, goroutines: p.goroutines}
+}
+
+// runtimeFields 是批次摘要里函数进程与触发的字段：定时事件迟到、从入口到开始取数的时间（含等待收盘后的取数时刻）、
+// 最大调度迟滞，以及合成文本 runtime（进程已存活多久，冷启动时很小；第几次调用；最多的协程数）。CPU 数在冷启动记录里。
+func runtimeFields(req Request, started time.Time, probe probeResult) map[string]string {
 	fields := map[string]string{
-		"proc_age_ms":    strconv.FormatInt(started.Sub(processStart).Milliseconds(), 10),
-		"invocation_seq": strconv.FormatInt(invocationSeq.Load(), 10),
-		"num_cpu":        strconv.Itoa(runtime.NumCPU()),
+		"sched_lag_max_ms": strconv.FormatInt(probe.maxLag.Milliseconds(), 10),
+		"runtime": fmt.Sprintf("proc_age_ms=%d,invocation_seq=%d,goroutines_max=%d",
+			started.Sub(processStart).Milliseconds(), invocationSeq.Load(), probe.goroutines),
 	}
 	if req.TimerLateMS != 0 {
 		fields["timer_late_ms"] = strconv.Itoa(req.TimerLateMS)

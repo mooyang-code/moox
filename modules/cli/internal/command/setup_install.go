@@ -58,7 +58,7 @@ var updateStepKinds = []string{installOperator, installFirewall, installDeploy, 
 
 // setupUpdateNote 是已装好系统保留数据更新时固定的说明。
 const setupUpdateNote = "数据保留；只换二进制与配置，不重新初始化、不启动空间：手工停用的任务保持停用，组件按 moox.toml 的声明启停（setup stop 临时停掉的会被重新拉起）。新版本带来的业务空间、数据集、内置采集任务和云函数代码包不会随保留更新到位，" +
-	"在 moox.toml 里新开了云函数采集、日志服务或换了云账号也不会生效，需要时再运行 setup init（只建不改）。" +
+	"在 moox.toml 里新开了云函数采集或换了云账号也不会生效，需要时再运行 setup init（只建不改）。" +
 	"配置每次部署都从这个版本的模板重新渲染，手工调过的值要写在 [overrides] 里才会保留"
 
 // setupInstallStep 是安装或更新的一步。Components 为空表示这台主机的全部组件。
@@ -104,7 +104,7 @@ func hostHasAny(manifest *topology.Config, host string, components []string) boo
 // setupInstallSteps 排出完整安装顺序：这台电脑的 moox-cli 签名私钥（已有就复用，重跑不换）；防火墙；控制机先装 Admin 与主机级组件（别的主机要向它要身份）；
 // 控制机 Admin 就绪后立即自动按覆盖导入待恢复的密钥备份（使后续部署 archive-worker 等组件时能从 Admin 读到对象存储等密钥，待导入标记留到告警渠道也导入完再清）；
 // 再装带 EventBus、Storage 的主机；导入业务空间与元数据（Collector 启动要它）；控制机其余组件；其余主机（外部程序所在的排最后）；
-// 统一等一次全部就绪；自动按地址幂等覆盖导入待恢复的告警渠道备份并清除待导入标记（无待导入备份则跳过并提示）；完整初始化（默认云密钥、云账号、日志服务、采集计划、告警渠道检查）；启动空间；逐主机自检；按空间验收。
+// 统一等一次全部就绪；自动按地址幂等覆盖导入待恢复的告警渠道备份并清除待导入标记（无待导入备份则跳过并提示）；完整初始化（默认云密钥、云账号、采集计划、告警渠道检查）；启动空间；逐主机自检；按空间验收。
 func setupInstallSteps(manifest *topology.Config, spaceID string) []setupInstallStep {
 	spaceLabel := strings.TrimSpace(spaceID)
 	if spaceLabel == "" {

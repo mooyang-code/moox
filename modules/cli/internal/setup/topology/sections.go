@@ -130,22 +130,6 @@ func (e *EgressProxy) Validate() error {
 	return nil
 }
 
-// Logging 是 [logging]：腾讯云日志服务里采集日志的保留天数。各服务自己的日志上报日志中心（logcenter），不在这里配置。
-type Logging struct {
-	// RetentionDays 是腾讯云日志服务里日志保留的天数（初始化时建的采集日志主题用它），默认 2；1～3600，3640 表示永久。
-	RetentionDays int64 `toml:"retention_days"`
-}
-
-func (l *Logging) validate() error {
-	if l.RetentionDays == 0 {
-		l.RetentionDays = DefaultLogRetentionDays
-	}
-	if l.RetentionDays < 1 || (l.RetentionDays > 3600 && l.RetentionDays != 3640) {
-		return errors.New("config_invalid: logging.retention_days must be 1..3600, or 3640 for permanent")
-	}
-	return nil
-}
-
 // Overrides 是 [overrides."<组件>"."<配置文件名>"]：每行“键路径 = 值”，部署渲染组件配置之后逐项覆盖，键路径不存在就报错。
 // 只做最小版本：值只能是字符串、整数、小数或布尔，不支持删键、不支持数组元素。
 type Overrides map[string]map[string]map[string]any

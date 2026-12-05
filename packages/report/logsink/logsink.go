@@ -75,9 +75,9 @@ const (
 	failureReportInterval = time.Minute
 )
 
-// ReservedFieldKeys 是 logcenter 的内置列名，与 logcenter 的写入校验一致（logcenter 的测试会核对）。
-// 其余字段不能用这些键（logcenter 会把整行丢掉），本包写出前去掉；其中 trace_id 先被提出来单独成列。
-var ReservedFieldKeys = []string{"_time", "_stream", "_seq", "_msg", "level", "caller", "event", "boot", TraceIDField}
+// ReservedFieldKeys 是 logcenter 的保留键（内置列名与查询时按流名取值的 component、host），与 logcenter 的写入校验一致
+// （logcenter 的测试会核对）。其余字段不能用这些键（logcenter 会把整行丢掉），本包写出前去掉；其中 trace_id 先被提出来单独成列。
+var ReservedFieldKeys = []string{"_time", "_stream", "_seq", "_msg", "level", "caller", "event", "boot", TraceIDField, "component", "host"}
 
 var reservedFieldKeys = func() map[string]bool {
 	keys := make(map[string]bool, len(ReservedFieldKeys))
@@ -535,6 +535,12 @@ func levelName(level zapcore.Level) string {
 	}
 }
 
+// Record 把一条 zap 日志转成上报记录（字段上限、保留列名、追踪号单独成列），不经本包的队列、不取序号。
+// 给不装配 tRPC 日志插件、自己攒批的上报端用（云函数）。
+func Record(entry zapcore.Entry, fields []zapcore.Field) *logshippb.LogRecord {
+	return buildRecord(entry, fields)
+}
+
 func buildRecord(entry zapcore.Entry, fields []zapcore.Field) *logshippb.LogRecord {
 	at := entry.Time
 	if at.IsZero() {
@@ -577,7 +583,9 @@ func buildRecord(entry zapcore.Entry, fields []zapcore.Field) *logshippb.LogReco
 	return record
 }
 
-// truncate 把字符串截到不超过 limit 个字节，不切断一个 UTF-8 字符，并保证结果是合法的 UTF-8（protobuf 的 string 要求）。
+// Truncate 把字符串截到不超过 limit 个字节，不切断一个 UTF-8 字符，并保证结果是合法的 UTF-8（protobuf 的 string 要求）。
+func Truncate(value string, limit int) string { return truncate(value, limit) }
+
 func truncate(value string, limit int) string {
 	value = strings.ToValidUTF8(value, "?")
 	if len(value) <= limit {

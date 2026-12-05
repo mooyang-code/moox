@@ -43,7 +43,7 @@
   <text class="chip-note" x="761" y="168.0" text-anchor="middle">行情与下单：Binance、OKX</text>
   <rect x="904" y="130" width="250" height="50" rx="7" fill="#fff7ed" stroke="#fdba74" stroke-opacity="0.7"/>
   <text class="chip-text" x="1029" y="152.0" text-anchor="middle">云厂商 API（目前为腾讯云）</text>
-  <text class="chip-note" x="1029" y="168.0" text-anchor="middle">SCF 云函数 · 防火墙 · 日志服务</text>
+  <text class="chip-note" x="1029" y="168.0" text-anchor="middle">SCF 云函数 · 防火墙 · 代码包</text>
   <path class="data" d="M361,180 L361,232 L200,232 L200,288" marker-end="url(#m-end)"/>
   <text class="l-data" x="208" y="226">SSH 隧道 · 签名调用</text>
   <path class="data" d="M510,180 L510,260 L260,260 L260,288" marker-end="url(#m-end)"/>

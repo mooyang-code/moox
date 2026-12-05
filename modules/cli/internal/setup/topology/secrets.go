@@ -100,16 +100,12 @@ func (s *Secrets) validate() error {
 	return nil
 }
 
-// undecodedSecretsError 报第一个不认识的键。[logging]（原来只放服务日志上报 CLS 的写入密钥）单独指明是哪一段：
-// 服务日志改为上报日志中心后，秘密文件里已经没有这一段。
+// undecodedSecretsError 报第一个不认识的键。[logging]（原来放腾讯云日志服务的写入密钥）单独指明：
+// 日志都改报日志中心后，秘密文件里已经没有这一段。
 func undecodedSecretsError(keys []toml.Key) error {
 	for _, key := range keys {
 		if key[0] == "logging" {
-			section := "[logging]"
-			if len(key) > 1 && key[1] == "cls" {
-				section = "[logging.cls]"
-			}
-			return fmt.Errorf("config_invalid: %s 里的 %s 已经不用了（服务日志改为上报日志中心，不再需要 CLS 写入密钥）：删掉 [logging] 与 [logging.cls] 两段", SecretsFileName, section)
+			return fmt.Errorf("config_invalid: %s 里的 [logging] 已经不用了（日志都上报日志中心，不再需要腾讯云日志服务的写入密钥）：删掉 [logging] 整段（含 [logging.cls]）", SecretsFileName)
 		}
 	}
 	return fmt.Errorf("config_invalid: %s 里有不认识的键 %s（拓扑与部署参数写在 moox.toml 里）", SecretsFileName, keys[0].String())

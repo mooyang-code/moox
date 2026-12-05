@@ -107,6 +107,8 @@ func TestSubmitDropsInvalidRows(t *testing.T) {
 		{LoggedAt: testNow.UnixMilli(), Level: "info", Message: strings.Repeat("长", MaxMessageBytes)},
 		{LoggedAt: testNow.UnixMilli(), Level: "info", Message: "字段太多", Fields: tooManyFields},
 		{LoggedAt: testNow.UnixMilli(), Level: "info", Message: "键与内置列重名", Fields: map[string]string{"trace_id": "x"}},
+		{LoggedAt: testNow.UnixMilli(), Level: "info", Message: "键与虚拟字段重名", Fields: map[string]string{"component": "x"}},
+		{LoggedAt: testNow.UnixMilli(), Level: "info", Message: "键与虚拟字段重名", Fields: map[string]string{"host": "x"}},
 		{LoggedAt: testNow.UnixMilli(), Level: "info", Message: "值太长", Fields: map[string]string{"k": strings.Repeat("v", MaxFieldValueBytes+1)}},
 		{LoggedAt: testNow.Add(-8 * 24 * time.Hour).UnixMilli(), Level: "info", Message: "早于保留期"},
 		{LoggedAt: testNow.Add(11 * time.Minute).UnixMilli(), Level: "info", Message: "晚于现在加 10 分钟"},
@@ -116,7 +118,7 @@ func TestSubmitDropsInvalidRows(t *testing.T) {
 	waitBuffered(t, i, 2)
 	i.flushNow()
 	got := <-ch
-	if got.err != nil || got.res.Accepted != 2 || got.res.Dropped != 7 {
+	if got.err != nil || got.res.Accepted != 2 || got.res.Dropped != 9 {
 		t.Fatalf("结果 %+v，错误 %v", got.res, got.err)
 	}
 	rows := store.flushes[0]
@@ -289,5 +291,37 @@ func TestCloseFlushesAndStops(t *testing.T) {
 	}
 	if _, err := i.Submit(context.Background(), batch("boot1", 1, record("a"))); !errors.Is(err, ErrClosed) {
 		t.Fatalf("关闭后 %v", err)
+	}
+}
+
+// 带 no_wait 的批次（云函数）放进缓冲就回复，不等落盘；落盘之后照常写进存储。重发的批次直接回重复，同样不等落盘。
+// 不带 no_wait 的批次照旧等落盘。
+func TestSubmitNoWaitRepliesBeforeFlush(t *testing.T) {
+	store := &fakeStore{}
+	i := newTest(t, store, Options{})
+	req := batch("boot1", 1, record("a"), record("b"))
+	req.NoWait = true
+	res, err := i.Submit(context.Background(), req)
+	if err != nil || res.Accepted != 2 || res.Duplicate {
+		t.Fatalf("no_wait 第一次 %+v %v", res, err)
+	}
+	if store.rows() != 0 {
+		t.Fatalf("回复时还不该落盘，已写 %d 行", store.rows())
+	}
+	if res, err := i.Submit(context.Background(), req); err != nil || !res.Duplicate || res.Accepted != 0 {
+		t.Fatalf("no_wait 重发 %+v %v", res, err)
+	}
+	waiting := submitAsync(i, batch("boot1", 2, record("c")))
+	select {
+	case got := <-waiting:
+		t.Fatalf("不带 no_wait 的批次落盘之前就返回了：%+v", got)
+	case <-time.After(50 * time.Millisecond):
+	}
+	i.flushNow()
+	if got := <-waiting; got.err != nil || got.res.Accepted != 1 {
+		t.Fatalf("不带 no_wait %+v %v", got.res, got.err)
+	}
+	if store.rows() != 3 {
+		t.Fatalf("落盘后写了 %d 行，期望 3", store.rows())
 	}
 }

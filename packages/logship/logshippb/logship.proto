@@ -40,9 +40,12 @@ message IngestReq {
   // 不大于它的批次是重发：不再写入，等同一次落盘的结果再回复。
   uint64 batch_seq = 4;
   repeated LogRecord records = 5;
+  // no_wait 为真时 logcenter 把这一批放进缓冲就回复，不等落盘（去重照常，重发的批次直接回 duplicate）。
+  // 只有云函数用：它在返回前同步发一批，不能多等一次落盘；logcenter 在下一次落盘前崩溃时这一批会丢。常驻组件不设。
+  bool no_wait = 6;
 }
 
-// IngestRsp 在这一批落盘之后才返回成功。磁盘超上限暂停接收时 ret_info 是 LOG_STORAGE_FULL，这一批没有写入。
+// IngestRsp 在这一批落盘之后才返回成功（no_wait 的批次放进缓冲就返回）。磁盘超上限暂停接收时 ret_info 是 LOG_STORAGE_FULL，这一批没有写入。
 message IngestRsp {
   common.RetInfo ret_info = 1;
   // accepted 是这一批写入的行数；重发的批次为 0。

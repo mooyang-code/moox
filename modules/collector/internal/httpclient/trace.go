@@ -282,7 +282,7 @@ func failurePhase(dnsOpen, connectOpen, tlsOpen, gotConn, wrote, firstByte bool)
 	}
 }
 
-// errorKind 把请求错误归成少数几类，便于在 CLS 里统计；状态码错误带上码值。
+// errorKind 把请求错误归成少数几类，便于在日志中心里统计；状态码错误带上码值。
 func errorKind(err error, status int) string {
 	var statusErr *StatusError
 	switch {
@@ -318,7 +318,7 @@ func errorKind(err error, status int) string {
 	return "other"
 }
 
-// AttemptsText 把逐次记录压成一行，供 CLS 检索，分号分隔各次：
+// AttemptsText 把逐次记录压成一行，供日志中心检索，分号分隔各次：
 // 域名:阶段:原因或状态码:耗时ms:new 或 reused<空闲ms>，后接 | 分隔的明细：
 // dns、c（TCP 建连）、t（TLS）、w（发起到请求写完）、f（请求写完到首字节，-1 为没有首字节）、ip（对端地址）、pop、cache、skew（服务端 Date 与本机之差）、body（非 200 的响应体前缀）。
 func AttemptsText(attempts []TraceAttempt) string {

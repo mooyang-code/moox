@@ -113,7 +113,7 @@ Web 管理台与 `moox-cli` 共用同一套管理接口。`moox-cli` 默认输�
 
 ### 环境要求
 
-- **云平台凭据**：云资源编排当前基于腾讯云 API 实现。需准备腾讯云子用户 API 密钥，并授予 `QcloudSCFFullAccess`、`QcloudCOSFullAccess`、`QcloudCLSFullAccess`、`QcloudLighthouseFullAccess`、`QcloudCVMFullAccess`、`QcloudVPCFullAccess` 六项策略。
+- **云平台凭据**：云资源编排当前基于腾讯云 API 实现。需准备腾讯云子用户 API 密钥，并授予 `QcloudSCFFullAccess`、`QcloudCOSFullAccess`、`QcloudLighthouseFullAccess`、`QcloudCVMFullAccess`、`QcloudVPCFullAccess` 五项策略。
 - **目标服务器**：标准 Linux `x86_64` 主机，仅依赖系统自带的 `python3`（仅用标准库）、`bash`、`tar`、`flock`。除因子机外，控制机、存储机与海外机须为上述腾讯云账号下的云服务器（CVM）或轻量应用服务器，用于自动识别地域规格与配置防火墙。启用股票云函数采集时，云函数所在地域须有一台 CVM 作为内网入口（通常为存储机）；轻量应用服务器因网络隔离无法作为云函数入口，适合部署管理台（详见 [安装与初始化](skills/moox/references/install.md)）。
 
   | 角色 | 部署要求 | 建议规格 |
@@ -175,7 +175,7 @@ Web 管理台与 `moox-cli` 共用同一套管理接口。`moox-cli` 默认输�
 | 加密货币行情 | Binance 现货、U 本位永续合约 | 支持 WebSocket 流式推送与定时拉取 |
 | 股票行情 | A 股、港股、美股（东方财富、通达信、新浪、腾讯、CNBC） | 经 SCF 云函数定时拉取；A 股日线另支持复权因子、申万行业、财务、换手率、股本、大盘与个股资金流、公司公告及宏观货币等附加字段 |
 | 交易执行 | 四市场模拟盘；Binance、OKX 实盘 | 实盘默认关闭，需显式配置 `live_trading_enabled=true`；A 股实盘（QMT 执行端）尚未接入；港股、美股无实盘通道 |
-| 云平台编排 | 腾讯云（CVM、轻量应用服务器、SCF、CLS） | 其他云平台或自建环境暂不支持自动编排，可参考 [部署与运维](docs/部署与运维.md) 手动初始化各模块配置 |
+| 云平台编排 | 腾讯云（CVM、轻量应用服务器、SCF、COS） | 其他云平台或自建环境暂不支持自动编排，可参考 [部署与运维](docs/部署与运维.md) 手动初始化各模块配置 |
 
 ### 系统定位与适用边界
 

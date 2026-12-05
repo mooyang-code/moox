@@ -7,6 +7,7 @@
 //  4. 每隔 FlushInterval（默认 1 秒）或缓冲满 MaxBufferBytes（默认 8MB）落盘一次，缓冲为空不写。
 //  5. 落盘之后才给这一批回成功（成组提交）。落盘失败往标准错误写一行后退出进程，由 systemd 重启：
 //     已登记、却没写成的批次不会在重启前被当成重复吞掉。只剩当天仍超磁盘上限时存储拒收，这一批回 ErrRejected，不退出。
+//     带 no_wait 的批次（云函数）放进缓冲就回复，重发的直接回重复，都不等落盘。
 //
 // 写入与落盘路径不写日志（否则 logcenter 自己的日志会再进来），出错只计数或写标准错误。
 package ingest
@@ -51,13 +52,14 @@ var ErrInvalid = errors.New("日志批次不合法")
 // ErrClosed 表示写入已停止（进程正在退出）。
 var ErrClosed = errors.New("日志中心正在停止，不再接收写入")
 
-// 内置列名不能当其余字段的键（存储按列存放，重名会互相覆盖）。
+// 内置列名不能当其余字段的键（存储按列存放，重名会互相覆盖）；component、host 是查询时按流名取值的虚拟字段，也不能用。
 var reservedKeys = map[string]bool{
 	storage.ColTime: true, storage.ColStreamName: true, storage.ColSeq: true, storage.ColMsg: true,
 	storage.ColLevel: true, storage.ColCaller: true, storage.ColEvent: true, storage.ColBoot: true, storage.ColTraceID: true,
+	"component": true, "host": true,
 }
 
-// ReservedKey 报告 key 是否是内置列名，不能当其余字段的键。
+// ReservedKey 报告 key 是否是保留键（内置列名与虚拟字段），不能当其余字段的键。
 func ReservedKey(key string) bool { return reservedKeys[key] }
 
 // Levels 是可以写入的级别。
@@ -178,7 +180,8 @@ func New(opts Options) *Ingester {
 	return i
 }
 
-// Submit 校验并写入一批，落盘后返回。整批身份不合法时返回包着 ErrInvalid 的错误；存储拒收时返回 storage.ErrRejected；
+// Submit 校验并写入一批，落盘后返回；带 no_wait 的批次放进缓冲就返回（重发的直接回重复），落盘结果不再告诉调用方。
+// 整批身份不合法时返回包着 ErrInvalid 的错误；存储拒收时返回 storage.ErrRejected；
 // ctx 结束时返回 ctx 的错误，这一批仍会落盘，上报端重发时按重复处理并拿到落盘结果。
 func (i *Ingester) Submit(ctx context.Context, req *logshippb.IngestReq) (Result, error) {
 	if err := validateBatch(req); err != nil {
@@ -198,6 +201,9 @@ func (i *Ingester) Submit(ctx context.Context, req *logshippb.IngestReq) (Result
 		s.at = i.opts.Now()
 		i.mu.Unlock()
 		duplicateTotal.Inc()
+		if req.GetNoWait() {
+			return Result{Duplicate: true}, nil
+		}
 		if err := wait(ctx, g); err != nil {
 			return Result{Duplicate: true}, err
 		}
@@ -211,6 +217,9 @@ func (i *Ingester) Submit(ctx context.Context, req *logshippb.IngestReq) (Result
 	g := i.appendLocked(rows)
 	i.seen[key] = &seen{maxSeq: req.GetBatchSeq(), gen: g, at: i.opts.Now()}
 	i.mu.Unlock()
+	if req.GetNoWait() {
+		return Result{Accepted: len(rows), Dropped: dropped}, nil
+	}
 	if err := wait(ctx, g); err != nil {
 		return Result{Dropped: dropped}, err
 	}

@@ -19,8 +19,6 @@ type collectorPackageOptions struct {
 	Version       string
 	Out           string
 	Entrypoint    string
-	CLSLogsetID   string
-	CLSTopicID    string
 }
 
 var collectorPackageFlags collectorPackageOptions
@@ -65,7 +63,6 @@ func addCollectorPackageFlags(cmd *cobra.Command, opts *collectorPackageOptions)
 	cmd.Flags().StringVar(&opts.CollectorRoot, "collector-root", "", "collector module root")
 	cmd.Flags().StringVar(&opts.Version, "version", "dev", "collector package version")
 	cmd.Flags().StringVar(&opts.Out, "out", "", "output zip path")
-	cmd.Flags().StringVar(&opts.CLSTopicID, "cls-topic-id", "", "central CLS topic id used by SCF warning/error logs")
 }
 
 func packageCollectorFunction(ctx context.Context, opts collectorPackageOptions) (*collectorpackager.BuildSCFPackageResult, error) {
@@ -121,7 +118,7 @@ func buildCollectorLinuxBinary(ctx context.Context, collectorRoot, outPath, vers
 		}
 		return os.WriteFile(outPath, raw, 0o755)
 	}
-	cmd := exec.CommandContext(ctx, "go", "build", "-trimpath", "-ldflags", fmt.Sprintf("-s -w -X main.Version=%s", version), "-o", outPath, "./cmd/scf/"+entrypoint)
+	cmd := exec.CommandContext(ctx, "go", "build", "-trimpath", "-ldflags", fmt.Sprintf("-s -w -X github.com/mooyang-code/moox/packages/buildinfo.Version=%s", version), "-o", outPath, "./cmd/scf/"+entrypoint)
 	cmd.Dir = collectorRoot
 	cmd.Env = append(os.Environ(), "GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0")
 	output, err := cmd.CombinedOutput()

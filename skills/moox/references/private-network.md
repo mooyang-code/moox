@@ -30,7 +30,7 @@
 |---|---|---|
 | SCF → 外部入口 | `MOOX_ENTRY_ADDRESS`、`MOOX_ENTRY_HOST`、`MOOX_CALLER_KEY_ID` / `MOOX_CALLER_KEY` | vpc 地域是同地域入口主机的私网地址加 `11004`，public 地域是 `entry_host` 的公网地址加 `11004`；入口主机 ID；`scf-collector` 的私钥在控制机上签发，Collector 写进函数环境 |
 | SCF 函数网络 | `scf_plan.regions.<region>` 的 `network`、VPC/子网 | vpc 地域绑定该地域 VPC；public 地域不绑（原来绑着的会被清掉） |
-| 上游交易所 / CLS | `public_net_status` | 需要访问公网时为 `ENABLE` |
+| 上游交易所与行情源 | `public_net_status` | 需要访问公网时为 `ENABLE` |
 
 ## 禁止
 

@@ -131,7 +131,7 @@
 
 - **做什么**：组件健康、数据新鲜度、主机资源、告警推送（企业微信、飞书、钉钉、通用 Webhook）。管理台首页的“需要处理”来自这里。
 - **常用**：`./bin/moox-cli doctor alerts`（[`monitor-attention.md`](monitor-attention.md)）、`doctor bootstrap`（健康端口只听 127.0.0.1，远端经 SSH 探测；因子机只能出站，不在局域网时看 `doctor alerts` 与 `host agent status --host factor`）；
-  `monitor health|arrival|hosts|host-metrics` 看总览、数据到达历史与主机资源曲线；各服务的日志用 `logs query|tail|hits` 在日志中心查（`--important` 只看错误与关键事件，`--trace` 按追踪号查）；`monitor mute|unmute|mute-status` 临时屏蔽推送；
+  `monitor health|arrival|hosts|host-metrics` 看总览、数据到达历史与主机资源曲线；各服务与采集云函数的日志用 `logs query|tail|hits|facets` 在日志中心查（`--important` 只看错误与关键事件，`--trace` 按追踪号查；组合条件、排序与统计写 LogsQL，见 [`logs-query.md`](logs-query.md)）；`monitor mute|unmute|mute-status` 临时屏蔽推送；
   告警渠道以管理台「资源与运维 › 监控告警」的“消息通知设置”为准（清空重装经 `moox.backup` 自动备份恢复）。
 
 ## 网关与接入
@@ -148,7 +148,7 @@
 - 要在某台主机上执行一条命令或传文件：`host exec --host <ID> -- <命令>`、`host get|put`（经 SSH，退出码透传；只能出站的主机不能 SSH）。会改动主机的命令先把完整命令给用户确认。
 - 部署、升级与回滚：[`source-deploy.md`](source-deploy.md)；主机代理：[`host-agent.md`](host-agent.md)。
 - 腾讯云：`setup firewall`（按拓扑放行所需端口）、`host reboot`（重启无响应的腾讯云主机）、
-  `collector function attach-vpc`（为函数绑定 VPC 子网）、`collector function inspect|invoke`（检查函数网络配置、直接调用函数）、`ops tencent cls bootstrap|resolve`（日志服务，查询见 [`cls-query.md`](cls-query.md)）；写操作默认只预览，`--yes` 才执行。
+  `collector function attach-vpc`（为函数绑定 VPC 子网）、`collector function inspect|invoke`（检查函数网络配置、直接调用函数）；写操作默认只预览，`--yes` 才执行。
 - 排查与准备：`host diagnostics --host <ID>` 检查远端主机磁盘与服务进程；`setup status` 看各主机的版本与组件状态（`setup validate` 同样按组件报告是否已部署，并给出新安装、保留数据、全部覆盖、卸载里可选的方式），`setup logs` 看组件日志。
 
 ## 归档

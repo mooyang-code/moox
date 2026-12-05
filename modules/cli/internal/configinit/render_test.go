@@ -137,7 +137,7 @@ func TestServersOutsideTheAccountAreRejected(t *testing.T) {
 func TestRenderKeepsTheExampleDefaultsAndComments(t *testing.T) {
 	_, rendered := renderPair(t, sampleRequest(), nil)
 	text, secrets := string(rendered.Config), string(rendered.Secrets)
-	for _, want := range []string{"[storage_retention]", "[egress_proxy]", "# View 只按根数保留", "[logging]", "# 手工调过的组件配置"} {
+	for _, want := range []string{"[storage_retention]", "[egress_proxy]", "# View 只按根数保留", "# 手工调过的组件配置"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("moox.toml 应保留示例里的 %q", want)
 		}
@@ -571,24 +571,5 @@ func TestRenderPrefersStorageRegionForCloudFunctions(t *testing.T) {
 	}
 	if !slices.Equal(spaceMarkets(manifest, "crypto")["spot"], []string{"ap-seoul", "ap-tokyo"}) || manifest.SCFPlan.Regions["ap-seoul"].EntryHost != "storage" {
 		t.Fatalf("crypto 仍应走公网直连存储机：%+v", manifest.SCFPlan)
-	}
-}
-
-// 初始化时没填日志保留天数就是默认的 2 天；填了就写进 [logging]；超出范围的拒绝。
-func TestRenderWritesLogRetentionDays(t *testing.T) {
-	if got := render(t, sampleRequest()).Logging.RetentionDays; got != 2 {
-		t.Fatalf("默认保留天数 = %d，应为 2", got)
-	}
-	request := sampleRequest()
-	request.Logging.RetentionDays = 7
-	if got := render(t, request).Logging.RetentionDays; got != 7 {
-		t.Fatalf("保留天数 = %d，应为 7", got)
-	}
-	for _, days := range []int64{-1, 3601} {
-		request := sampleRequest()
-		request.Logging.RetentionDays = days
-		if err := renderErr(request, nil); err == nil {
-			t.Fatalf("保留天数 %d 应被拒绝", days)
-		}
 	}
 }

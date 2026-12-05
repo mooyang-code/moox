@@ -151,7 +151,7 @@ func TestFetchKlinesFromChainUsesConfiguredRequestTimeout(t *testing.T) {
 	}, []string{"binance"}, 0, 10*time.Millisecond)
 	require.ErrorIs(t, err, marketdata.ErrTimeout)
 	require.Equal(t, int32(klineProviderAttemptBudget), atomic.LoadInt32(&calls))
-	require.Equal(t, klineProviderAttemptBudget, attempts, "失败时返回实际尝试次数，供 CLS 失败明细使用")
+	require.Equal(t, klineProviderAttemptBudget, attempts, "失败时返回实际尝试次数，供失败项记录使用")
 }
 
 func (p pipelineProvider) Descriptor() marketdata.ProviderDescriptor {

@@ -305,7 +305,10 @@ func TestACLSeparatesConsoleMachinesAndExternalPrincipals(t *testing.T) {
 func TestExternalPrincipalWhitelistIsExact(t *testing.T) {
 	c := mustCatalog(t)
 	want := map[string]map[string][]string{
-		"scf-collector": {"trpc.moox.storage.PrimaryStore": {"CommitTimeSeriesBatch", "UpsertFields"}},
+		"scf-collector": {
+			"trpc.moox.storage.PrimaryStore": {"CommitTimeSeriesBatch", "UpsertFields"},
+			"trpc.moox.logcenter.LogCenter":  {"Ingest"},
+		},
 	}
 	if !slices.Equal(c.ExternalIdentities(), []string{"scf-collector"}) {
 		t.Fatalf("unexpected external identities %v", c.ExternalIdentities())

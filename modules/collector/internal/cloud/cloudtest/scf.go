@@ -48,8 +48,8 @@ type Function struct {
 	COSBucket   string
 	COSRegion   string
 	COSObject   string
-	// NativeCLSCleared 记录 SCF 自带的日志投递是否已被清掉：清过一次就一直是清过，后面不带清除标记的改配置不会把它恢复。
-	NativeCLSCleared bool
+	// NativeLogsDisabled 记录 SCF 自带的日志投递是否已关掉：关过一次就一直是关的，后面不带这个标记的改配置不会把它恢复。
+	NativeLogsDisabled bool
 	// Pending 是函数回到 Active 之前还要被读的次数。
 	Pending     int
 	Timer       *tencentscf.TimerTriggerInfo
@@ -77,7 +77,7 @@ type FunctionSnapshot struct {
 	VpcID                  string            `json:"vpc_id"`
 	SubnetID               string            `json:"subnet_id"`
 	Code                   Code              `json:"code"`
-	NativeCLSCleared       bool              `json:"native_cls_cleared"`
+	NativeLogsDisabled     bool              `json:"native_logs_disabled"`
 	Environment            map[string]string `json:"environment"`
 	Timer                  *TimerSnapshot    `json:"timer"`
 	ReservedConcurrencyMem int64             `json:"reserved_concurrency_mem"`
@@ -219,7 +219,7 @@ func (f *SCF) Snapshot() ([]string, State) {
 			MaxInstanceConcurrency: function.Info.MaxInstanceConcurrency, PublicNetStatus: function.Info.PublicNetStatus,
 			VpcID: function.Info.VpcID, SubnetID: function.Info.SubnetID,
 			Code:                   Code{COSBucket: function.COSBucket, COSRegion: function.COSRegion, COSObject: function.COSObject},
-			NativeCLSCleared:       function.NativeCLSCleared,
+			NativeLogsDisabled:     function.NativeLogsDisabled,
 			Environment:            copyEnvironment(function.Info.Environment),
 			ReservedConcurrencyMem: function.ReservedMem, AsyncRetry: function.AsyncRetry,
 		}
@@ -374,8 +374,8 @@ func (f *SCF) UpdateFunctionConfiguration(_ context.Context, req tencentscf.Upda
 	} else if strings.TrimSpace(req.VpcID) != "" || strings.TrimSpace(req.SubnetID) != "" {
 		function.Info.VpcID, function.Info.SubnetID = strings.TrimSpace(req.VpcID), strings.TrimSpace(req.SubnetID)
 	}
-	if req.ClearNativeCLS {
-		function.NativeCLSCleared = true
+	if req.DisableNativeLogs {
+		function.NativeLogsDisabled = true
 	}
 	f.transition(function, "Updating")
 	f.record("UpdateFunctionConfiguration %s %s", key, function.packageMarker())

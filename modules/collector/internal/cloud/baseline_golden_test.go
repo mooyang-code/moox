@@ -44,23 +44,6 @@ type baselinePath struct {
 	Final  baselineState `json:"final"`
 }
 
-// baselineCLSEnvironment 补齐日志服务（CLS）的六个环境项，值是固定的假值（与 T0 录金样时的一致）。
-type baselineCLSEnvironment struct{}
-
-func (baselineCLSEnvironment) Apply(_ context.Context, _ string, _ Credential, environment map[string]string) bool {
-	changed := false
-	for key, value := range map[string]string{
-		"MOOX_CLS_ENABLED": "true", "MOOX_CLS_ENDPOINT": "ap-guangzhou.cls.tencentcs.com", "MOOX_CLS_TOPIC_ID": "fake-topic",
-		"MOOX_CLS_TIMEOUT_MS": "3000", "MOOX_CLS_SECRET_ID": "fake-cls-secret-id", "MOOX_CLS_SECRET_KEY": "fake-cls-secret-key",
-	} {
-		if environment[key] != value {
-			environment[key] = value
-			changed = true
-		}
-	}
-	return changed
-}
-
 func baselineBaseEnvironment() map[string]string {
 	return map[string]string{
 		"MOOX_SPACE_ID": baselineSpace,
@@ -127,7 +110,7 @@ func backfillSpec() FunctionSpec {
 	}
 }
 
-// newTestFunctions 用临时库（登记一个云账号）、假密钥、假 CLS 与给定的腾讯云客户端构造 TencentFunctions。
+// newTestFunctions 用临时库（登记一个云账号）、假密钥与给定的腾讯云客户端构造 TencentFunctions。
 func newTestFunctions(t *testing.T, client SCFClient) *TencentFunctions {
 	t.Helper()
 	db, err := store.Open(&store.Options{Path: filepath.Join(t.TempDir(), "collector.db")})
@@ -137,7 +120,7 @@ func newTestFunctions(t *testing.T, client SCFClient) *TencentFunctions {
 	require.NoError(t, db.CloudAccounts().Upsert(context.Background(), store.CloudAccount{
 		AccountID: baselineAccount, Provider: "tencent", CredentialSecretID: "fake-secret", COSRegion: "ap-guangzhou", COSBucket: "fake-bucket",
 	}))
-	functions := NewFunctions(db, fakeCredentials{}, baselineCLSEnvironment{})
+	functions := NewFunctions(db, fakeCredentials{})
 	functions.newClient = func(Credential) SCFClient { return client }
 	return functions
 }
@@ -256,20 +239,19 @@ func TestFunctionPathsMatchBaselineFinalState(t *testing.T) {
 		fake.ResetWrites()
 	}
 
-	// 路径一：建定时采集函数（过渡计划、初始停用的定时器）。提交的环境不带 CLS 项，由 CLS 补齐。
+	// 路径一：建定时采集函数（过渡计划、初始停用的定时器）。
 	fake := newBaselineSCF()
 	fake.PendingReads = 1
 	functions := newTestFunctions(t, fake)
 	require.NoError(t, functions.Ensure(ctx, timerSpec(timerEnvironment(`{"v":1,"plan":"transition"}`, "hash-transition", "40", "scf-key-1"), "v1", Timer{Cron: "0 * * * * * *"})))
 	check("create_timer_function", fake, baselineRef, baselineOldPackage)
 
-	// 路径二：改环境与定时器。云上的函数是日志服务开通之前建的（没有 CLS 项），还留着已废弃的受管键和一项人工加的键，
-	// 超时被改成了 30 秒；下发最终计划、轮换后的调用方密钥并启用定时器。
+	// 路径二：改环境与定时器。云上的函数还留着日志改报日志中心之前的 MOOX_CLS_* 上报键、已废弃的受管键和一项人工加的键，
+	// 超时被改成了 30 秒；下发最终计划、轮换后的调用方密钥并启用定时器。写入后 MOOX_CLS_* 都没有了（金样里没有这些键）。
 	fake.Mutate(baselineRef, func(function *baselineFunction) {
-		for key := range function.Info.Environment {
-			if strings.HasPrefix(key, "MOOX_CLS_") {
-				delete(function.Info.Environment, key)
-			}
+		// 云函数日志改报日志中心之前下发的 7 个上报键：写入时要删掉（removedEnvironmentKeys）。
+		for _, key := range []string{"MOOX_CLS_ENABLED", "MOOX_CLS_ENDPOINT", "MOOX_CLS_LOGSET_ID", "MOOX_CLS_TOPIC_ID", "MOOX_CLS_SECRET_ID", "MOOX_CLS_SECRET_KEY", "MOOX_CLS_TIMEOUT_MS"} {
+			function.Info.Environment[key] = "legacy"
 		}
 		function.Info.Environment["MOOX_MARKET_FETCH_DNS_ROUTES_JSON"] = `{"retired":true}`
 		function.Info.Environment["MOOX_MARKET_FETCH_DNS_HASH"] = "retired-hash"
@@ -284,14 +266,7 @@ func TestFunctionPathsMatchBaselineFinalState(t *testing.T) {
 	require.NoError(t, functions.UpgradeCode(ctx, timerRef, baselinePackage("v2")))
 	check("upgrade_code", fake, baselineRef, baselineNewPackage)
 
-	// 路径四：停用定时器。云上的函数又没有 CLS 项了：停用只改定时器，不碰环境。
-	fake.Mutate(baselineRef, func(function *baselineFunction) {
-		for key := range function.Info.Environment {
-			if strings.HasPrefix(key, "MOOX_CLS_") {
-				delete(function.Info.Environment, key)
-			}
-		}
-	})
+	// 路径四：停用定时器。停用只改定时器，不碰环境。
 	require.NoError(t, functions.SetTimer(ctx, timerRef, Timer{Cron: "0 * * * * * *"}, baselineNewPackage))
 	check("disable_timer", fake, baselineRef, baselineNewPackage)
 

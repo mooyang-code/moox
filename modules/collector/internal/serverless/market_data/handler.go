@@ -13,6 +13,7 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/markets"
 	"github.com/mooyang-code/moox/modules/collector/internal/marketwiring"
 	"github.com/mooyang-code/moox/modules/collector/internal/model"
+	"github.com/mooyang-code/moox/packages/report/logsink"
 	"github.com/tencentyun/scf-go-lib/cloudfunction"
 	"github.com/tencentyun/scf-go-lib/functioncontext"
 	"trpc.group/trpc-go/trpc-go/log"
@@ -25,14 +26,21 @@ const (
 
 type Handler struct {
 	NewMarketFetch func() *marketfetch.Handler
+	// logs 是实例级的日志缓冲（冷启动时建），每次调用交给 marketfetch 作为 Reporter；为空时不记运行记录。
+	logs *runLog
 }
 
 func NewHandler() *Handler {
 	return &Handler{NewMarketFetch: marketwiring.NewHandler}
 }
 
+// RegisterCloudFunction 是云函数的冷启动：建实例级的日志缓冲（流 scf-collector@<空间>、新的启动号），
+// 给默认 logger 加上收 Warn 及以上的输出，再交给运行时。
 func RegisterCloudFunction() {
-	cloudfunction.Start(NewHandler().HandleRequest)
+	handler := NewHandler()
+	handler.logs = newRunLog(strings.ToLower(strings.TrimSpace(os.Getenv("MOOX_SPACE_ID"))), logsink.ProcessBootID())
+	installWarnLogs(handler.logs)
+	cloudfunction.Start(handler.HandleRequest)
 }
 
 func (h *Handler) HandleRequest(ctx context.Context, raw json.RawMessage) (response interface{}, err error) {
@@ -63,8 +71,9 @@ func (h *Handler) HandleRequest(ctx context.Context, raw json.RawMessage) (respo
 	if runtimeHandler == nil {
 		return failure("internal_error", "market fetch handler is not configured"), nil
 	}
-	if reporter := newItemReporter(ctx, functionName); reporter != nil {
-		runtimeHandler.Reporter = reporter
+	if h.logs != nil {
+		h.logs.recordColdStart(functionName)
+		runtimeHandler.Reporter = h.logs
 	}
 	return Execute(ctx, raw, Env{SpaceID: spaceID, FunctionName: functionName, RequestID: requestID, Handler: runtimeHandler, AllowTimer: true})
 }
@@ -75,7 +84,7 @@ type Env struct {
 	FunctionName string
 	// RequestID 是运行时提供的请求 ID，事件没有带时使用。
 	RequestID string
-	// Handler 是已装配好的处理器（存储、CLS 上报由入口决定）。
+	// Handler 是已装配好的处理器（存储、日志上报由入口决定）。
 	Handler *marketfetch.Handler
 	// AllowTimer 为真时接受定时器事件（只有云函数入口：计划在函数环境变量里）。
 	AllowTimer bool

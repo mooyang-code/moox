@@ -224,7 +224,7 @@ func (c *Client) get(ctx context.Context, pathAndQuery string) ([]byte, error) {
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
 		c.failures.Store(0)
-		// Trace 按 StatusError 归类，CLS 的 attempt_trace 里才是 status_<码>。
+		// Trace 按 StatusError 归类，日志中心里失败项的 attempt_trace 才是 status_<码>。
 		finish(resp, &httpclient.StatusError{StatusCode: resp.StatusCode})
 		if resp.StatusCode == http.StatusTooManyRequests {
 			return nil, marketdata.ErrRateLimited

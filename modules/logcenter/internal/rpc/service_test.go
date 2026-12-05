@@ -98,6 +98,79 @@ func TestIngestQueryHits(t *testing.T) {
 	require.EqualValues(t, 1, errors)
 }
 
+// LogsQL：纯过滤照常翻页；带管道一次返回行结果或统计结果表；Hits、Facets 只用过滤部分；与结构化条件二选一。
+func TestLogsQL(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	now := time.Now()
+	_, err := e.svc.Ingest(ctx, batch(1, now))
+	require.NoError(t, err)
+	start, end := now.Add(-time.Minute).UnixMilli(), now.Add(time.Minute).UnixMilli()
+
+	q, err := e.svc.Query(ctx, &logcenterpb.QueryReq{StartAt: start, EndAt: end, Logsql: " component:=trade  level:=error ", Limit: 1})
+	require.NoError(t, err)
+	require.Equal(t, commonpb.ErrorCode_SUCCESS, q.GetRetInfo().GetCode())
+	require.Len(t, q.GetRows(), 1)
+	require.Equal(t, "second", q.GetRows()[0].GetMessage())
+	cursor := q.GetNextCursor()
+	require.NotEmpty(t, cursor)
+	require.Equal(t, "component:=trade level:=error", q.GetLogsql())
+	require.Empty(t, q.GetColumns())
+
+	q, err = e.svc.Query(ctx, &logcenterpb.QueryReq{StartAt: start, EndAt: end, Logsql: "* | stats by (level) count() as n"})
+	require.NoError(t, err)
+	require.Equal(t, commonpb.ErrorCode_SUCCESS, q.GetRetInfo().GetCode())
+	require.Equal(t, []string{"level", "n"}, q.GetColumns())
+	require.Len(t, q.GetTable(), 2)
+	require.Equal(t, []string{"error", "1"}, q.GetTable()[0].GetValues())
+	require.Equal(t, []string{"info", "1"}, q.GetTable()[1].GetValues())
+	require.Empty(t, q.GetRows())
+	require.Empty(t, q.GetNextCursor())
+	require.False(t, q.GetHasMore())
+
+	q, err = e.svc.Query(ctx, &logcenterpb.QueryReq{StartAt: start, EndAt: end, Logsql: "* | sort by (_time) limit 1 | fields symbol"})
+	require.NoError(t, err)
+	require.Len(t, q.GetRows(), 1)
+	require.Equal(t, map[string]string{"symbol": "BTC-USDT"}, q.GetRows()[0].GetFields())
+	require.Empty(t, q.GetRows()[0].GetMessage())
+	require.Empty(t, q.GetRows()[0].GetCursor())
+
+	h, err := e.svc.Hits(ctx, &logcenterpb.HitsReq{StartAt: start, EndAt: end, Logsql: "level:=error | stats count()"})
+	require.NoError(t, err)
+	require.Equal(t, commonpb.ErrorCode_SUCCESS, h.GetRetInfo().GetCode())
+	require.EqualValues(t, 1, h.GetTotal())
+	require.Equal(t, "level:=error", h.GetLogsql())
+
+	f, err := e.svc.Facets(ctx, &logcenterpb.FacetsReq{StartAt: start, EndAt: end, Logsql: "* | limit 1"})
+	require.NoError(t, err)
+	require.Equal(t, commonpb.ErrorCode_SUCCESS, f.GetRetInfo().GetCode())
+	require.Len(t, f.GetFacets(), 5)
+	require.Equal(t, "component", f.GetFacets()[0].GetField())
+	require.Equal(t, "trade", f.GetFacets()[0].GetValues()[0].GetValue())
+	require.EqualValues(t, 2, f.GetFacets()[0].GetValues()[0].GetHits())
+	require.Equal(t, "level", f.GetFacets()[2].GetField())
+	require.Len(t, f.GetFacets()[2].GetValues(), 2)
+
+	for _, req := range []*logcenterpb.QueryReq{
+		{StartAt: start, EndAt: end, Logsql: "error", Filter: &logcenterpb.Filter{Levels: []string{"error"}}},
+		{StartAt: start, EndAt: end, Logsql: "error |"},
+		{StartAt: start, EndAt: end, Logsql: "* | sort by (_time)"},
+		{StartAt: start, EndAt: end, Logsql: "* | stats count()", Cursor: cursor}, // 带管道的查询不翻页
+		{StartAt: start, EndAt: end, Logsql: "error OR _time:5m"},
+	} {
+		rsp, err := e.svc.Query(ctx, req)
+		require.NoError(t, err)
+		require.Equal(t, commonpb.ErrorCode_INVALID_PARAM, rsp.GetRetInfo().GetCode(), "%v", req)
+		require.NotEmpty(t, rsp.GetRetInfo().GetMsg())
+	}
+	h, err = e.svc.Hits(ctx, &logcenterpb.HitsReq{StartAt: start, EndAt: end, Logsql: "error", Filter: &logcenterpb.Filter{Keyword: "x"}})
+	require.NoError(t, err)
+	require.Equal(t, commonpb.ErrorCode_INVALID_PARAM, h.GetRetInfo().GetCode())
+	f, err = e.svc.Facets(ctx, &logcenterpb.FacetsReq{})
+	require.NoError(t, err)
+	require.Equal(t, commonpb.ErrorCode_INVALID_PARAM, f.GetRetInfo().GetCode())
+}
+
 func TestIngestErrors(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
@@ -188,5 +261,7 @@ func TestQueryErrors(t *testing.T) {
 
 	require.Equal(t, commonpb.ErrorCode_QUERY_SHAPE_UNSUPPORTED, retErr(query.ErrTimeout).GetCode())
 	require.Equal(t, commonpb.ErrorCode_QUERY_SHAPE_UNSUPPORTED, retErr(query.ErrTooLarge).GetCode())
+	require.Equal(t, commonpb.ErrorCode_QUERY_SHAPE_UNSUPPORTED, retErr(query.ErrResultTooLarge).GetCode())
+	require.Equal(t, commonpb.ErrorCode_QUERY_SHAPE_UNSUPPORTED, retErr(query.ErrTooManyGroups).GetCode())
 	require.Equal(t, commonpb.ErrorCode_INNER_ERR, retErr(context.Canceled).GetCode())
 }

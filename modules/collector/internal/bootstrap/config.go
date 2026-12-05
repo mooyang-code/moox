@@ -7,11 +7,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/collector/internal/cloud"
 	"github.com/mooyang-code/moox/modules/collector/internal/cloud/tencentscf"
 	"github.com/mooyang-code/moox/modules/collector/internal/eventbus"
 	"github.com/mooyang-code/moox/modules/collector/internal/fetchplan"
@@ -45,7 +43,7 @@ type Config struct {
 	EgressLimits EgressLimitsConfig `yaml:"egress_limits"`
 	// Stream 是 WS 推送采集的 Collector 侧参数（截止、提交预留随计划下发给 collector-stream）。
 	Stream StreamConfig `yaml:"stream"`
-	// Cloud 是 Collector 直接调腾讯云的参数：云函数接口限频与日志服务（CLS）开通。
+	// Cloud 是 Collector 直接调腾讯云的参数：云函数接口限频。
 	Cloud CloudConfig `yaml:"cloud"`
 	// PlanHealth 是采集计划协调的告警线。
 	PlanHealth PlanHealthConfig `yaml:"plan_health"`
@@ -115,8 +113,6 @@ func (c *Config) validateHistorySeed() error {
 // CloudConfig 是 Collector 直接调腾讯云的参数。
 type CloudConfig struct {
 	TencentSCF TencentSCFConfig `yaml:"tencent_scf"`
-	// CLS 是创建或更新采集函数时自动开通日志服务、补齐上报环境的配置；开通失败只记日志，不影响函数创建。
-	CLS cloud.CLSConfig `yaml:"cls"`
 }
 
 // TencentSCFConfig 是云函数接口的参数。
@@ -128,9 +124,6 @@ type TencentSCFConfig struct {
 func (c CloudConfig) validate() error {
 	if err := tencentscf.ValidateRateLimits(c.TencentSCF.APIRateLimits); err != nil {
 		return fmt.Errorf("cloud.tencent_scf.api_rate_limits: %w", err)
-	}
-	if err := c.CLS.Validate(); err != nil {
-		return fmt.Errorf("cloud.%w", err)
 	}
 	return nil
 }
@@ -307,12 +300,6 @@ func (c *Config) applyEnv() {
 	if v := os.Getenv("MOOX_COLLECTOR_DB_PATH"); v != "" {
 		c.Database.Path = v
 	}
-	// 日志保留天数由部署工具按 moox.toml 的 [logging] retention_days 下发；只在创建日志主题时生效。
-	if v := strings.TrimSpace(os.Getenv("MOOX_CLS_RETENTION_DAYS")); v != "" {
-		if days, err := strconv.ParseInt(v, 10, 64); err == nil && days > 0 {
-			c.Cloud.CLS.RetentionDays = days
-		}
-	}
 }
 
 func (c *Config) validateSCFEntry() error {
@@ -376,7 +363,6 @@ func Default() *Config {
 		SubjectSync:  subjectsync.DefaultConfig(),
 		EgressLimits: EgressLimitsConfig{Eastmoney: stockquote.DefaultRequestLimitConfig()},
 		Stream:       defaultStreamConfig(),
-		Cloud:        CloudConfig{CLS: cloud.DefaultCLSConfig()},
 		PlanHealth:   PlanHealthConfig{StaleAfter: 15 * time.Minute, PendingGrace: 5 * time.Minute},
 		Delist:       DelistConfig{AutoDetect: true},
 		SCFEntry:     gatewayclient.ExternalFileConfig{Address: "entry.example.test:11004", Host: "storage", Caller: "scf-collector", KeyFile: "../../secrets/scf-collector.key"},

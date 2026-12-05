@@ -134,7 +134,7 @@ func TestFetchKlinesIgnoresCancelAndHTTPStatusForRotation(t *testing.T) {
 	require.Len(t, hosts, 13)
 }
 
-// 东方财富的请求记进流水线挂的 Trace：CLS 的逐项上报才有阶段、连接与对端地址；失败的那次记下 eof。
+// 东方财富的请求记进流水线挂的 Trace：报日志中心的逐项记录才有阶段、连接与对端地址；失败的那次记下 eof。
 func TestFetchKlinesRecordsRequestsInTrace(t *testing.T) {
 	calls := 0
 	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
