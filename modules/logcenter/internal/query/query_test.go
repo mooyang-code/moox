@@ -252,7 +252,7 @@ func TestQueryMatchesReference(t *testing.T) {
 				}
 			}
 		}
-		hits, err := e.Hits(context.Background(), start, end, f)
+		hits, err := e.Hits(context.Background(), start, end, f, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -390,7 +390,7 @@ func TestQueryLimitsErrors(t *testing.T) {
 	if !errors.Is(err, ErrTimeout) || !strings.Contains(err.Error(), "查询超时，请缩小时间范围或加条件") {
 		t.Fatalf("超时：%v", err)
 	}
-	_, err = New(s, Options{Timeout: time.Nanosecond}).Hits(context.Background(), start, end, Filter{})
+	_, err = New(s, Options{Timeout: time.Nanosecond}).Hits(context.Background(), start, end, Filter{}, "")
 	if !errors.Is(err, ErrTimeout) {
 		t.Fatalf("Hits 超时：%v", err)
 	}
@@ -452,7 +452,7 @@ func TestQueryClampsRange(t *testing.T) {
 		"开始时间也是微秒":      {testDay * 1000, math.MaxInt64},
 	} {
 		began := time.Now()
-		h, err := e.Hits(ctx, r[0], r[1], Filter{})
+		h, err := e.Hits(ctx, r[0], r[1], Filter{}, "")
 		if err != nil {
 			t.Fatalf("%s：%v", name, err)
 		}
@@ -491,7 +491,7 @@ func TestQueryClampsRange(t *testing.T) {
 	if want := "_time:[" + logsql.FormatTime(lo) + ", " + logsql.FormatTime(lo) + ")"; page.LogsQL != want {
 		t.Fatalf("LogsQL：%s", page.LogsQL)
 	}
-	h, err := e.Hits(ctx, start, end, Filter{Levels: []string{"error"}})
+	h, err := e.Hits(ctx, start, end, Filter{Levels: []string{"error"}}, "")
 	if err != nil || len(h.Buckets) != 0 || h.Total != 0 || h.LogsQL == "" {
 		t.Fatalf("早于保留期的 Hits：%+v，%v", h, err)
 	}

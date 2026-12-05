@@ -75,9 +75,9 @@ const (
 	failureReportInterval = time.Minute
 )
 
-// ReservedFieldKeys 是 logcenter 的内置列名，与 logcenter 的写入校验一致（logcenter 的测试会核对）。
-// 其余字段不能用这些键（logcenter 会把整行丢掉），本包写出前去掉；其中 trace_id 先被提出来单独成列。
-var ReservedFieldKeys = []string{"_time", "_stream", "_seq", "_msg", "level", "caller", "event", "boot", TraceIDField}
+// ReservedFieldKeys 是 logcenter 的保留键（内置列名与查询时按流名取值的 component、host），与 logcenter 的写入校验一致
+// （logcenter 的测试会核对）。其余字段不能用这些键（logcenter 会把整行丢掉），本包写出前去掉；其中 trace_id 先被提出来单独成列。
+var ReservedFieldKeys = []string{"_time", "_stream", "_seq", "_msg", "level", "caller", "event", "boot", TraceIDField, "component", "host"}
 
 var reservedFieldKeys = func() map[string]bool {
 	keys := make(map[string]bool, len(ReservedFieldKeys))
