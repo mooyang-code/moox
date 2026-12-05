@@ -209,7 +209,7 @@ func (c *compiled) collect(and *logsql.And) error {
 			return errTimePlacement
 		}
 		if fields := n.AppendFields(nil); len(fields) > 0 && !slices.ContainsFunc(fields, func(f string) bool {
-			return f != logsql.FieldComponent && f != logsql.FieldHost && f != logsql.FieldStream
+			return f != logsql.FieldComponent && f != logsql.FieldHost && f != logsql.FieldStreamText
 		}) {
 			c.streamPreds = append(c.streamPreds, n)
 			continue

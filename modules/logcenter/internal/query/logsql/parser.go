@@ -252,8 +252,8 @@ func parseFilterPhrase(lex *lexer, fieldName string) (Filter, error) {
 			return parseFilterTimeInternal(lex)
 		case "_stream_id":
 			return nil, fmt.Errorf("暂不支持 _stream_id 过滤，请用 {component=…, host=…}")
-		case FieldStream:
-			return parseFilterStreamInternal(lex, FieldStream)
+		case FieldStreamText:
+			return parseFilterStreamInternal(lex, FieldStreamText)
 		default:
 			return parseFilterGeneric(lex, phrase)
 		}
@@ -877,11 +877,11 @@ func parseFilterStream(lex *lexer, fieldName string) (Filter, error) {
 		return parseFilterPhrase(lex, "")
 	}
 	lex.nextToken()
-	return parseFilterStreamInternal(lex, FieldStream)
+	return parseFilterStreamInternal(lex, FieldStreamText)
 }
 
 func parseFilterStreamInternal(lex *lexer, fieldName string) (Filter, error) {
-	if fieldName != "" && fieldName != FieldStream {
+	if fieldName != "" && fieldName != FieldStreamText {
 		return nil, fmt.Errorf("流过滤 {…} 只能用在 _stream 上，不能用在 %q 上", fieldName)
 	}
 	return parseStreamFilter(lex)

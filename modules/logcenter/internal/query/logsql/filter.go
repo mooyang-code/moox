@@ -11,11 +11,11 @@ import (
 
 // 特殊字段（设计 6.5）。_time、_stream、component、host 是虚拟字段：按块的流名与行的时间取值，不是存储里的列。
 const (
-	FieldTime      = "_time"
-	FieldStream    = "_stream"
-	FieldMsg       = "_msg"
-	FieldComponent = "component"
-	FieldHost      = "host"
+	FieldTime       = "_time"
+	FieldStreamText = "_stream"
+	FieldMsg        = "_msg"
+	FieldComponent  = "component"
+	FieldHost       = "host"
 )
 
 // Row 取一行的字段值：内置列、虚拟字段与其余字段；没有的字段返回空字符串（与 VictoriaLogs 相同，空值等于没有这个字段）。
@@ -212,7 +212,7 @@ func (f *Stream) Match(r Row) bool {
 	return false
 }
 
-func (f *Stream) AppendFields(dst []string) []string { return append(dst, FieldStream) }
+func (f *Stream) AppendFields(dst []string) []string { return append(dst, FieldStreamText) }
 
 func (f *Stream) String() string {
 	groups := make([]string, len(f.Or))

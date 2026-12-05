@@ -9,15 +9,15 @@ func (r mapRow) Value(field string) string { return r[field] }
 // 各节点按行访问器取值的匹配规则（设计 6.5）。
 func TestFilterMatch(t *testing.T) {
 	row := mapRow{
-		FieldMsg:       "Error: fetch timeout after 3s, 关注项扫描失败",
-		"level":        "error",
-		"caller":       "view/file1.go:12",
-		"fetch_ms":     "250",
-		"ratio":        "0.75",
-		"empty":        "",
-		FieldComponent: "storage-view",
-		FieldHost:      "storage",
-		FieldStream:    `{component="storage-view",host="storage"}`,
+		FieldMsg:        "Error: fetch timeout after 3s, 关注项扫描失败",
+		"level":         "error",
+		"caller":        "view/file1.go:12",
+		"fetch_ms":      "250",
+		"ratio":         "0.75",
+		"empty":         "",
+		FieldComponent:  "storage-view",
+		FieldHost:       "storage",
+		FieldStreamText: `{component="storage-view",host="storage"}`,
 	}
 	cases := []struct {
 		query string
