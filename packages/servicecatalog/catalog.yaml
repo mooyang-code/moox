@@ -1167,6 +1167,10 @@ components:
             read_only: true
             timeout_ms: 35000
             operators: [console, moox-cli]
+          - name: Facets
+            read_only: true
+            timeout_ms: 35000
+            operators: [console, moox-cli]
     doctor:
       transport: reporter
       functional_observability: not_applicable

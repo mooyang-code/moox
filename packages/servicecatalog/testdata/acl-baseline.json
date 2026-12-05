@@ -3,9 +3,9 @@
   "summary": {
     "components": 17,
     "services": 24,
-    "methods": 310,
-    "read_only_methods": 141,
-    "retryable_methods": 145,
+    "methods": 311,
+    "read_only_methods": 142,
+    "retryable_methods": 146,
     "callers": 20,
     "principals": 1
   },
@@ -932,6 +932,12 @@
       "component": "logcenter",
       "console_name": "logcenter",
       "methods": [
+        {
+          "name": "Facets",
+          "read_only": true,
+          "retryable": true,
+          "timeout_ms": 35000
+        },
         {
           "name": "Hits",
           "read_only": true,
@@ -2180,6 +2186,7 @@
       "trpc.moox.infra.Auth/GetUserInfo",
       "trpc.moox.infra.Auth/Login",
       "trpc.moox.infra.Auth/Logout",
+      "trpc.moox.logcenter.LogCenter/Facets",
       "trpc.moox.logcenter.LogCenter/Hits",
       "trpc.moox.logcenter.LogCenter/Query",
       "trpc.moox.monitor.MonitorMgr/AddNotificationChannel",
@@ -2495,6 +2502,7 @@
       "trpc.moox.factor.FactorMgr/ValidateFactorSpec",
       "trpc.moox.hostagent.HostAgentMgr/GetStatus",
       "trpc.moox.hostagent.HostAgentMgr/RunOnce",
+      "trpc.moox.logcenter.LogCenter/Facets",
       "trpc.moox.logcenter.LogCenter/Hits",
       "trpc.moox.logcenter.LogCenter/Query",
       "trpc.moox.monitor.MonitorMgr/AddNotificationChannel",
