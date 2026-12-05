@@ -223,7 +223,7 @@ function closingQuote(text: string, start: number): number {
 
 /**
  * 扫一遍 LogsQL：pipes 是引号外、括号外的管道符“|”的位置；topOr 表示过滤部分（第一个管道符之前）的最外层有 OR
- * （不分大小写）；comment 表示过滤部分里有注释。注释与服务端词法一致：词的边界上的 `#` 到行尾。
+ * （不分大小写）；comment 表示过滤部分里有注释。注释与服务端词法一致：引号外的 `#` 到行尾（`#` 不是词字符，紧贴词后也算）。
  * 不做完整解析，写错的文本交给服务端报错。
  */
 function scanLogsQL(text: string): { pipes: number[]; topOr: boolean; comment: boolean } {
@@ -238,7 +238,8 @@ function scanLogsQL(text: string): { pipes: number[]; topOr: boolean; comment: b
   };
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
-    if (ch === "#" && word === "") {
+    if (ch === "#") {
+      endWord();
       if (!pipes.length) comment = true;
       const eol = text.indexOf("\n", i);
       i = eol < 0 ? text.length : eol - 1;
