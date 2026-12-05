@@ -82,6 +82,10 @@ func (s *Storage) Scan(ctx context.Context, req ScanRequest, fn func(b *BlockRow
 		for bi := range pt.blocks {
 			bh := &pt.blocks[bi]
 			st.Blocks++
+			// 每块先看时限：被跳过的块也算（同一个词写上万次时，每块判断跳过就要几十毫秒）
+			if err := ctx.Err(); err != nil {
+				return st, err
+			}
 			if (req.StreamMatch != nil && !req.StreamMatch(bh.stream)) ||
 				bh.maxTime < req.Start || bh.minTime >= req.End {
 				st.SkippedByRange++
@@ -94,9 +98,6 @@ func (s *Storage) Scan(ctx context.Context, req ScanRequest, fn func(b *BlockRow
 			if !keep {
 				st.SkippedByCond++
 				continue
-			}
-			if err := ctx.Err(); err != nil {
-				return st, err
 			}
 			b, err := readBlockRows(pt, bh, req, &st)
 			if err != nil {
