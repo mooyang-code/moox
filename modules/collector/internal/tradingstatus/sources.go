@@ -135,6 +135,36 @@ func (s BinanceSource) Check(ctx context.Context, subjects []string) (map[string
 	return out, nil
 }
 
+// OKXSource 按 OKX 产品列表的状态判定（标的同步的 lister 已把 live 换成统一的正常交易值）：正常交易记 trading，
+// 其余状态（suspend、rebase、post_only，以及以后出现的新值）记 suspended。列表里已经没有的交易对不在结果里（保留原值，
+// 由标签同步移出）。不判退市：OKX 的产品到期后直接从列表消失，到期前的计划下架由下架检测（子包 delist）发出。
+type OKXSource struct {
+	MarketType string // spot 或 swap
+	List       InstrumentLister
+}
+
+func (s OKXSource) Check(ctx context.Context, subjects []string) (map[string]string, error) {
+	instruments, err := s.List(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("okx %s instruments: %w", s.MarketType, err)
+	}
+	statuses := make(map[string]string, len(instruments))
+	for _, item := range instruments {
+		statuses[item.SubjectID] = item.TradingStatus
+	}
+	out := make(map[string]string, len(subjects))
+	for _, id := range subjects {
+		switch status := statuses[id]; {
+		case status == "":
+		case status == marketdata.InstrumentTrading:
+			out[id] = Trading
+		default:
+			out[id] = Suspended
+		}
+	}
+	return out, nil
+}
+
 // 下架记录里现货的市场与范围（PAPER_ONLY 只影响模拟盘，不算交易所下架）。
 const (
 	DelistMarketSpot = events.DelistMarketSpot

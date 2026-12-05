@@ -503,7 +503,8 @@ func TestLoadTheConfigRenderedByTheCLI(t *testing.T) {
 }
 
 // 按市场的覆盖只影响该市场，查找顺序是 市场键 → 品种 → 空间 → 全局，未写的字段沿用上一级；
-// 内置默认按币安 REST 的定稿时间给 binance-swap 8 秒、binance-spot 3 秒后取数、binance-swap SCF 截止 20 秒，别家数据源不沿用。
+// 内置默认按各家 REST 的定稿时间给 binance-swap 8 秒、binance-spot 与 OKX 两个品种 3 秒后取数、binance-swap SCF 截止 20 秒，
+// 没写的数据源不沿用。
 func TestPerMarketFetchOverridesOnlyTheirMarket(t *testing.T) {
 	defaults := defaultSCFPlan()
 	plan := SCFPlanConfig{Fetch: defaults.Fetch, Spaces: map[string]SCFPlanSpaceConfig{"crypto": {
@@ -518,9 +519,12 @@ func TestPerMarketFetchOverridesOnlyTheirMarket(t *testing.T) {
 	require.Equal(t, defaults.Fetch.Concurrency, spot.Concurrency, "现货不受合约覆盖影响")
 	require.Equal(t, 3000, spot.NotBeforeMS)
 	okx := plan.fetchFor("crypto", "okx-swap")
-	require.Equal(t, 7, okx.Concurrency, "没有市场键覆盖时沿用品种级")
+	require.Equal(t, 7, okx.Concurrency, "市场键没写的字段沿用品种级")
 	require.Equal(t, 30, okx.RPS)
-	require.Zero(t, okx.NotBeforeMS, "币安的推迟不套到别家")
+	require.Equal(t, 3000, okx.NotBeforeMS, "OKX 用自己的推迟")
+	gate := plan.fetchFor("crypto", "gate-swap")
+	require.Equal(t, 7, gate.Concurrency, "没有市场键覆盖时沿用品种级")
+	require.Zero(t, gate.NotBeforeMS, "币安、OKX 的推迟不套到别家")
 	require.Zero(t, plan.fetchFor("crypto", "").NotBeforeMS, "空间级参数不带市场推迟")
 	require.Equal(t, map[string]int{"binance-swap": 20}, plan.marketLateness("crypto"))
 	require.Zero(t, plan.fetchFor("stockcn", "eastmoney-equity").NotBeforeMS)

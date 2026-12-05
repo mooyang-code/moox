@@ -333,6 +333,24 @@
     "request_timeout_ms": 3000,
     "storage_timeout_ms": 4000,
     "not_before_ms": 8000
+   },
+   "okx-spot": {
+    "concurrency": 50,
+    "rps": 50,
+    "burst": 50,
+    "feed_concurrency": 50,
+    "request_timeout_ms": 3000,
+    "storage_timeout_ms": 4000,
+    "not_before_ms": 3000
+   },
+   "okx-swap": {
+    "concurrency": 50,
+    "rps": 50,
+    "burst": 50,
+    "feed_concurrency": 50,
+    "request_timeout_ms": 3000,
+    "storage_timeout_ms": 4000,
+    "not_before_ms": 3000
    }
   },
   "default_ingest": "stream",
