@@ -20,7 +20,9 @@ func TestSingleSourceProvidersComeFromTheCatalog(t *testing.T) {
 		{"crypto", "spot", "binance", "*binance.MarketDataAdapter", "binance/spot_http"},
 		{"crypto", "swap", "binance", "*binance.MarketDataAdapter", "binance/swap_http"},
 		{"crypto", "equity", "binance", "", ""},
-		{"crypto", "spot", "okx", "", ""},
+		{"crypto", "spot", "okx", "*okx.MarketDataAdapter", "okx/spot_http"},
+		{"crypto", "swap", "okx", "*okx.MarketDataAdapter", "okx/swap_http"},
+		{"crypto", "spot", "gate", "", ""},
 		{"crypto", "index", "sina", "", ""},
 		{"stockcn", "index", "eastmoney", "", ""},
 		{"stockcn", "convertible_bond", "sina", "", ""},
@@ -71,6 +73,7 @@ func TestCatalogEntriesBuildProvidersWithTheirOwnKeys(t *testing.T) {
 	}
 	providers, err := stream.ProvidersFrom(catalog.Default(), marketdata.Deps{})
 	require.NoError(t, err)
-	require.Len(t, providers, 1)
+	require.Len(t, providers, 2)
 	require.Contains(t, providers, "binance")
+	require.Contains(t, providers, "okx")
 }

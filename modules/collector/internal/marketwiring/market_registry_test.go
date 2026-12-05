@@ -108,6 +108,8 @@ func TestSubjectListersAreKeyedByMarket(t *testing.T) {
 	require.ElementsMatch(t, []subjectsync.ListerKey{
 		{MarketID: "crypto", Source: "binance", InstrumentType: "spot"},
 		{MarketID: "crypto", Source: "binance", InstrumentType: "swap"},
+		{MarketID: "crypto", Source: "okx", InstrumentType: "spot"},
+		{MarketID: "crypto", Source: "okx", InstrumentType: "swap"},
 		{MarketID: "stockcn", Source: "sina", InstrumentType: "equity"},
 		{MarketID: "stockcn", Source: "eastmoney", InstrumentType: "equity"},
 	}, keys)
@@ -120,7 +122,7 @@ func TestSubjectListersAreKeyedByMarket(t *testing.T) {
 }
 
 // 环境变量指向不存在的目录时，回落到编进二进制的内容：
-// lister 仍是 4 个加 4 个指数，候选链、每函数并发推导都与内置配置一致。
+// lister 仍是 6 个加 4 个指数，候选链、每函数并发推导都与内置配置一致。
 func TestMissingOverrideFallsBackToEmbeddedFiles(t *testing.T) {
 	wantPipeline, err := NewKlinePipeline(timerHandlerStorage{}, "stockcn", marketdata.InstrumentEquity, "5m", "", nil)
 	require.NoError(t, err)
@@ -132,7 +134,7 @@ func TestMissingOverrideFallsBackToEmbeddedFiles(t *testing.T) {
 
 	listers, indexes, err := NewSubjectListers()
 	require.NoError(t, err)
-	require.Len(t, listers, 4)
+	require.Len(t, listers, 6)
 	require.Len(t, indexes, 4)
 
 	pipeline, err := NewKlinePipeline(timerHandlerStorage{}, "stockcn", marketdata.InstrumentEquity, "5m", "", nil)

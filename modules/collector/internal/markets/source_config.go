@@ -46,10 +46,12 @@ type SourceRateLimitFile struct {
 	RequestTimeout    string  `yaml:"request_timeout"`
 }
 
-// SourceAPIConfig 是各品种按顺序故障转移的官方 HTTP 端点。
+// SourceAPIConfig 是各品种按顺序故障转移的官方 HTTP 端点，以及按接口的进程级限速。
 type SourceAPIConfig struct {
 	SpotBaseURLs []string `yaml:"spot_base_urls"`
 	SwapBaseURLs []string `yaml:"swap_base_urls"`
+	// EndpointRPS 是按接口的每秒请求数上限（进程内同一数据源的全部适配器共用），键由数据源自己定义（OKX：candles、history-candles）。
+	EndpointRPS map[string]float64 `yaml:"endpoint_rps"`
 }
 
 // SourceStreamConfig 是 WS 推送的地址与连接限额。

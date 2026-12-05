@@ -1,0 +1,1 @@
+{"event":"error","msg":"Illegal request: {\"id\":\"5\",\"op\":\"subscribx\",\"args\":[{\"channel\":\"candle1m\",\"instId\":\"ETH-USDT\"}]}","code":"60012","connId":"dd8a0a05"}

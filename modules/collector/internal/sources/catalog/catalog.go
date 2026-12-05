@@ -9,6 +9,7 @@ import (
 
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
 	"github.com/mooyang-code/moox/modules/collector/internal/sources/binance"
+	"github.com/mooyang-code/moox/modules/collector/internal/sources/okx"
 	"github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn/cninfonotice"
 	"github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn/eastmoney"
 	"github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn/eastmoneyfundflow"
@@ -67,6 +68,12 @@ func binanceFactory(instrument marketdata.InstrumentType) marketdata.Factory {
 	}
 }
 
+func okxFactory(instrument marketdata.InstrumentType) marketdata.Factory {
+	return func(deps marketdata.Deps) (marketdata.MarketProvider, error) {
+		return okx.NewMarketDataAdapter(okx.AdapterConfig{HTTPClient: deps.HTTPClient, InstrumentType: instrument, RateLimit: deps.Settings.RateLimit}), nil
+	}
+}
+
 func fixed(build func() marketdata.MarketProvider) marketdata.Factory {
 	return func(marketdata.Deps) (marketdata.MarketProvider, error) { return build(), nil }
 }
@@ -76,6 +83,9 @@ func build() *marketdata.Catalog {
 		// 加密：币安现货与 U 本位永续（REST K 线、标的快照、WS 推送）。
 		entry(crypto, marketdata.InstrumentSpot, "binance", "spot_http", binanceFactory(marketdata.InstrumentSpot)),
 		entry(crypto, marketdata.InstrumentSwap, "binance", "swap_http", binanceFactory(marketdata.InstrumentSwap)),
+		// 加密：OKX USDT 现货与 USDT 线性永续（REST K 线、标的快照、WS 推送），与币安是各自独立的来源。
+		entry(crypto, marketdata.InstrumentSpot, "okx", "spot_http", okxFactory(marketdata.InstrumentSpot)),
+		entry(crypto, marketdata.InstrumentSwap, "okx", "swap_http", okxFactory(marketdata.InstrumentSwap)),
 		// A 股股票：K 线来源按 config/markets/stockcn/route.yaml 分配。
 		routedEntry(stockcn, marketdata.InstrumentEquity, "sina", "stockcn_minute_http", func(deps marketdata.Deps) (marketdata.MarketProvider, error) {
 			s := deps.Settings

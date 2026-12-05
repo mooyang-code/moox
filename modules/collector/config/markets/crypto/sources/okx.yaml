@@ -1,0 +1,24 @@
+# OKX 行情数据源（Collector、SCF、collector-stream 内置）：REST 取 K 线与产品列表，WS 推送 K 线。
+api:
+  # 现货、永续同一个域名（交易模块与出口代理白名单已在用），只用第一个地址。
+  spot_base_urls:
+    - "https://openapi.okx.com"
+  swap_base_urls:
+    - "https://openapi.okx.com"
+  # 进程级限速（每秒请求数，现货、永续适配器与本地执行端的并发槽共用）。官方公共接口按出口 IP 计：
+  # candles 每 2 秒 40 次、history-candles 每 2 秒 20 次，超了回 50011。history-candles 取 2：
+  # 补采函数最多 4 个分块同时跑、各实例按经验共用出口 IP，4 × 2 = 8 次每秒在官方每 IP 10 次之内。
+  endpoint_rps:
+    candles: 15
+    history-candles: 2
+
+# WS 推送（collector-stream）：K 线频道只在 business 地址。每连接 100 个流（500 个以上会积压）、每条报文 1 个流。
+stream:
+  spot_endpoints:
+    - "wss://ws.okx.com/ws/v5/business"
+  swap_endpoints:
+    - "wss://ws.okx.com/ws/v5/business"
+  streams_per_conn: 100
+  streams_per_message: 1
+  messages_per_second: 50
+  max_conn_age_hours: 24
