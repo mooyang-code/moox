@@ -61,7 +61,7 @@ func registerSubjectSyncRuntime(s *server.Server, cfg *Config, process *Runtime,
 			}
 		}
 	}
-	// crypto 的交易状态检测要连币安（经出口代理），跟随 delist.auto_detect：没配出口代理时渲染成 false，两者一起关掉。
+	// crypto 的交易状态检测要连交易所（经出口代理），跟随 delist.auto_detect：没配出口代理时渲染成 false，两者一起关掉。
 	cryptoStatus := cfg.Delist.AutoDetect
 	trading, err := newTradingStatusRunner(storage, listers, dbm.DelistNotices(), cryptoStatus)
 	if err != nil {
@@ -99,7 +99,7 @@ func registerSubjectSyncRuntime(s *server.Server, cfg *Config, process *Runtime,
 }
 
 // newTradingStatusRunner 按各市场 market.yaml 的 trading_status 组装检测任务：股票用腾讯快照（控制机直连），
-// crypto 用标的同步的币安 lister（经出口代理）加下架记录。cryptoEnabled 为假时不装 crypto 的任务。
+// crypto 用标的同步的交易所 lister（经出口代理），币安另加下架记录。cryptoEnabled 为假时不装 crypto 的任务。
 func newTradingStatusRunner(storage *subjectsync.StorageClient, listers subjectsync.Listers, delists *store.DelistNoticeRepository, cryptoEnabled bool) (*tradingstatus.Runner, error) {
 	tencent := stockquote.TencentClient{HTTPClient: &http.Client{Timeout: 10 * time.Second}}
 	stockMarkets := map[string]string{"stockcn": tradingstatus.MarketCN, "stockhk": tradingstatus.MarketHK, "stockus": tradingstatus.MarketUS}
@@ -120,24 +120,29 @@ func newTradingStatusRunner(storage *subjectsync.StorageClient, listers subjects
 					return nil, fmt.Errorf("trading_status: %s 不是腾讯快照支持的股票市场", marketID)
 				}
 				entry.Source = tradingstatus.TencentSource{Client: tencent, Market: market}
-			case markets.TradingStatusSourceBinance:
+			case markets.TradingStatusSourceBinance, markets.TradingStatusSourceOKX:
 				if !cryptoEnabled {
 					continue
 				}
 				// 交易所的产品列表只能判定这家交易所的标签。
-				entry.TagSource = "binance"
-				marketType := job.MarketType
-				if listers[subjectsync.ListerKey{MarketID: marketID, Source: "binance", InstrumentType: marketType}] == nil {
-					return nil, fmt.Errorf("trading_status: %s 没有币安 %s 的标的列表", marketID, marketType)
+				exchange, marketType := job.Source, job.MarketType
+				entry.TagSource = exchange
+				if listers[subjectsync.ListerKey{MarketID: marketID, Source: exchange, InstrumentType: marketType}] == nil {
+					return nil, fmt.Errorf("trading_status: %s 没有 %s %s 的标的列表", marketID, exchange, marketType)
 				}
-				entry.Source = tradingstatus.BinanceSource{
-					MarketType: marketType,
-					List: func(ctx context.Context) ([]marketdata.Instrument, error) {
-						return subjectsync.FetchSnapshot(ctx, listers, marketID, []string{"binance"}, marketType)
-					},
-					Delisted: func(ctx context.Context, now time.Time) (map[string]bool, error) {
-						return delists.DelistedSymbols(ctx, "binance", tradingstatus.DelistMarketSpot, tradingstatus.DelistScopeAll, now)
-					},
+				list := func(ctx context.Context) ([]marketdata.Instrument, error) {
+					return subjectsync.FetchSnapshot(ctx, listers, marketID, []string{exchange}, marketType)
+				}
+				if exchange == markets.TradingStatusSourceOKX {
+					entry.Source = tradingstatus.OKXSource{MarketType: marketType, List: list}
+				} else {
+					entry.Source = tradingstatus.BinanceSource{
+						MarketType: marketType,
+						List:       list,
+						Delisted: func(ctx context.Context, now time.Time) (map[string]bool, error) {
+							return delists.DelistedSymbols(ctx, "binance", tradingstatus.DelistMarketSpot, tradingstatus.DelistScopeAll, now)
+						},
+					}
 				}
 			}
 			runner.Jobs = append(runner.Jobs, entry)

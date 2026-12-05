@@ -61,7 +61,7 @@ type Config struct {
 	SCFPlan yaml.Node `yaml:"scf_plan"`
 }
 
-// TradingStatusJob 是一个市场类型的交易状态检测：来源 tencent（股票，检测这个品种的全部标签）或交易所 binance（crypto，
+// TradingStatusJob 是一个市场类型的交易状态检测：来源 tencent（股票，检测这个品种的全部标签）或交易所 binance、okx（crypto，
 // 只检测 sync.source 是这家交易所的标签），按 cron 在 timezone 里触发。
 type TradingStatusJob struct {
 	MarketType string `yaml:"market_type"`
@@ -74,6 +74,7 @@ type TradingStatusJob struct {
 const (
 	TradingStatusSourceTencent = "tencent"
 	TradingStatusSourceBinance = "binance"
+	TradingStatusSourceOKX     = "okx"
 )
 
 // SubjectSync 是标的属性同步的默认任务。
@@ -167,8 +168,9 @@ func parseConfig(marketID string, raw []byte) (Config, error) {
 	}
 	for _, job := range config.TradingStatus {
 		if job.MarketType == "" || job.Cron == "" || job.Timezone == "" ||
-			(job.Source != TradingStatusSourceTencent && job.Source != TradingStatusSourceBinance) {
-			return Config{}, fmt.Errorf("trading_status 每条都要写 market_type、cron、timezone，source 只能是 %s 或 %s", TradingStatusSourceTencent, TradingStatusSourceBinance)
+			(job.Source != TradingStatusSourceTencent && job.Source != TradingStatusSourceBinance && job.Source != TradingStatusSourceOKX) {
+			return Config{}, fmt.Errorf("trading_status 每条都要写 market_type、cron、timezone，source 只能是 %s、%s 或 %s",
+				TradingStatusSourceTencent, TradingStatusSourceBinance, TradingStatusSourceOKX)
 		}
 	}
 	if config.RefetchAfterCloseMinutes < 0 {

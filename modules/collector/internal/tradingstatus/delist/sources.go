@@ -146,42 +146,55 @@ func parseBinanceSwapExchangeInfo(info binanceSwapExchangeInfo, now time.Time) [
 	return notices
 }
 
-// OKXSwap 读 OKX 永续合约信息：公开接口，只看 expTime。永续合约的 expTime 正常是空的，有值就是计划下架。
-type OKXSwap struct {
+// OKX 读 OKX 的产品列表（公开接口），只看 expTime：现货、永续的 expTime 正常是空的，有值就是计划下架的时间。
+// 现货只要 USDT 计价，永续只要 USDT 本位。
+type OKX struct {
 	Client PlainGetter
+	Market string // events.DelistMarketSpot 或 events.DelistMarketSwap
 	Now    func() time.Time
 }
 
 // Name 实现 Source。
-func (s *OKXSwap) Name() string { return "OKX 永续合约信息" }
+func (s *OKX) Name() string {
+	if s.Market == events.DelistMarketSpot {
+		return "OKX 现货产品信息"
+	}
+	return "OKX 永续合约信息"
+}
 
 type okxInstruments struct {
 	Code string `json:"code"`
 	Msg  string `json:"msg"`
 	Data []struct {
-		InstID    string `json:"instId"`
-		SettleCcy string `json:"settleCcy"`
-		State     string `json:"state"`
-		ExpTime   string `json:"expTime"`
+		InstID  string `json:"instId"`
+		ExpTime string `json:"expTime"`
 	} `json:"data"`
 }
 
 // Fetch 实现 Source。
-func (s *OKXSwap) Fetch(ctx context.Context) ([]Notice, error) {
+func (s *OKX) Fetch(ctx context.Context) ([]Notice, error) {
+	instType := "SWAP"
+	if s.Market == events.DelistMarketSpot {
+		instType = "SPOT"
+	}
 	var info okxInstruments
-	if err := s.Client.Get(ctx, okxDomain, okxInstrumentsPath, url.Values{"instType": []string{"SWAP"}}, &info); err != nil {
-		return nil, fmt.Errorf("请求 OKX 永续合约信息失败: %w", err)
+	if err := s.Client.Get(ctx, okxDomain, okxInstrumentsPath, url.Values{"instType": []string{instType}}, &info); err != nil {
+		return nil, fmt.Errorf("请求%s失败: %w", s.Name(), err)
 	}
 	if info.Code != "0" {
 		return nil, fmt.Errorf("OKX 返回错误 code=%s msg=%s", info.Code, info.Msg)
 	}
-	return parseOKXInstruments(info, nowOf(s.Now)), nil
+	return parseOKXInstruments(info, s.Market, nowOf(s.Now)), nil
 }
 
-func parseOKXInstruments(info okxInstruments, now time.Time) []Notice {
+func parseOKXInstruments(info okxInstruments, market string, now time.Time) []Notice {
+	suffix, source := "-USDT-SWAP", events.DelistSourceOKXSwapInstruments
+	if market == events.DelistMarketSpot {
+		suffix, source = "-USDT", events.DelistSourceOKXSpotInstruments
+	}
 	var notices []Notice
 	for _, item := range info.Data {
-		if !strings.HasSuffix(item.InstID, "-USDT-SWAP") || strings.TrimSpace(item.ExpTime) == "" {
+		if !strings.HasSuffix(item.InstID, suffix) || strings.TrimSpace(item.ExpTime) == "" {
 			continue
 		}
 		expiry, err := strconv.ParseInt(item.ExpTime, 10, 64)
@@ -189,7 +202,7 @@ func parseOKXInstruments(info okxInstruments, now time.Time) []Notice {
 		if err != nil || expiry <= 0 || !delistAt.After(now) {
 			continue
 		}
-		notices = append(notices, Notice{Exchange: "okx", Market: events.DelistMarketSwap, Symbol: item.InstID, DelistAt: delistAt, Source: events.DelistSourceOKXSwapInstruments})
+		notices = append(notices, Notice{Exchange: "okx", Market: market, Symbol: item.InstID, DelistAt: delistAt, Source: source})
 	}
 	return notices
 }

@@ -9010,7 +9010,7 @@ type Delist struct {
 	Scope string `protobuf:"bytes,5,opt,name=scope,proto3" json:"scope,omitempty"`
 	// 下架时刻，毫秒
 	DelistAt int64 `protobuf:"varint,6,opt,name=delist_at,json=delistAt,proto3" json:"delist_at,omitempty"`
-	// 下架消息的来源：BINANCE_SPOT_SCHEDULE、BINANCE_SWAP_EXCHANGE_INFO、OKX_SWAP_INSTRUMENTS、MANUAL
+	// 下架消息的来源：BINANCE_SPOT_SCHEDULE、BINANCE_SWAP_EXCHANGE_INFO、OKX_SPOT_INSTRUMENTS、OKX_SWAP_INSTRUMENTS、MANUAL
 	NoticeSource  string `protobuf:"bytes,7,opt,name=notice_source,json=noticeSource,proto3" json:"notice_source,omitempty"`
 	SourceEventId string `protobuf:"bytes,8,opt,name=source_event_id,json=sourceEventId,proto3" json:"source_event_id,omitempty"`
 	// ACTIVE、COMPLETED、FAILED、CANCELED、RESCHEDULED
