@@ -11,6 +11,7 @@ import (
 
 	"github.com/mooyang-code/moox/modules/collector/internal/attention"
 	"github.com/mooyang-code/moox/packages/events"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -40,7 +41,7 @@ type Detector struct {
 	rejected map[string]string
 }
 
-// Run 一直轮询到 ctx 结束。第一轮在启动后马上进行。
+// Run 一直轮询到 ctx 结束。第一轮在启动后马上进行。每一轮一个追踪号，这一轮登记的退市通知带它。
 func (d *Detector) Run(ctx context.Context) error {
 	interval := d.Interval
 	if interval <= 0 {
@@ -49,7 +50,7 @@ func (d *Detector) Run(ctx context.Context) error {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
-		d.RunOnce(ctx)
+		d.RunOnce(tracecontext.Start(ctx, ""))
 		select {
 		case <-ctx.Done():
 			return ctx.Err()

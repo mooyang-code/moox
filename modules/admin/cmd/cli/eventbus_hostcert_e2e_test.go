@@ -67,7 +67,7 @@ func TestEventBusHostCertificateRealProcessE2E(t *testing.T) {
 		defer cancel()
 
 		// 按权限发布与消费：策略发目标事件，Trade 用自己的消费者收到。
-		_, err := publisher.PublishRaw(ctx, eventBusE2ETargetSubject, "e2e-target-1", []byte("target"), "application/octet-stream")
+		_, err := publisher.PublishRaw(ctx, eventBusE2ETargetSubject, "e2e-target-1", "", []byte("target"), "application/octet-stream")
 		require.NoError(t, err)
 		consumer, err := sameHost.NewConsumer(ctx, eventBusE2ETradeConsumer("trade_target_weight_v1"))
 		require.NoError(t, err)
@@ -85,7 +85,7 @@ func TestEventBusHostCertificateRealProcessE2E(t *testing.T) {
 			require.Error(t, call(deniedCtx), name)
 		}
 		denied("策略发周期完成事件", func(ctx context.Context) error {
-			_, err := publisher.PublishRaw(ctx, eventBusE2EPeriodSubject, "e2e-denied-1", []byte("x"), "application/octet-stream")
+			_, err := publisher.PublishRaw(ctx, eventBusE2EPeriodSubject, "e2e-denied-1", "", []byte("x"), "application/octet-stream")
 			return err
 		})
 		denied("策略建 Trade 的消费者", func(ctx context.Context) error {
@@ -93,7 +93,7 @@ func TestEventBusHostCertificateRealProcessE2E(t *testing.T) {
 			return err
 		})
 		denied("Trade 发目标事件", func(ctx context.Context) error {
-			_, err := sameHost.PublishRaw(ctx, eventBusE2ETargetSubject, "e2e-denied-2", []byte("x"), "application/octet-stream")
+			_, err := sameHost.PublishRaw(ctx, eventBusE2ETargetSubject, "e2e-denied-2", "", []byte("x"), "application/octet-stream")
 			return err
 		})
 		denied("Trade 建别的消费者", func(ctx context.Context) error {

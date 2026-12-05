@@ -9,6 +9,7 @@ import (
 	collectorpb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
 	"github.com/mooyang-code/moox/modules/factor/internal/store"
 	"github.com/mooyang-code/moox/packages/gatewayclient"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -92,9 +93,10 @@ func (s *historySeedSyncer) run(ctx context.Context, interval time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
-		callCtx, cancel := context.WithTimeout(ctx, interval)
+		roundCtx := tracecontext.Start(ctx, "")
+		callCtx, cancel := context.WithTimeout(roundCtx, interval)
 		if err := s.refresh(callCtx); err != nil && ctx.Err() == nil {
-			log.WarnContextf(ctx, "factor_history_seeds_refresh_failed error=%v（沿用上一次的结果）", err)
+			log.WarnContextf(roundCtx, "factor_history_seeds_refresh_failed error=%v（沿用上一次的结果）", err)
 		}
 		cancel()
 		select {

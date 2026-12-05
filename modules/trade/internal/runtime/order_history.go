@@ -79,7 +79,7 @@ func (p *OrderHistoryPruner) RunAll(ctx context.Context) error {
 			return deletedOrders, err
 		})
 		if orders > 0 {
-			log.Infof("交易：清理执行账户 %s/%s 结束超过 %d 天的订单 %d 单、成交 %d 笔", account.SpaceID, account.TradingAccountID, days, orders, fills)
+			log.InfoContextf(ctx, "交易：清理执行账户 %s/%s 结束超过 %d 天的订单 %d 单、成交 %d 笔", account.SpaceID, account.TradingAccountID, days, orders, fills)
 		}
 		if deleteErr != nil {
 			errs = append(errs, fmt.Errorf("清理执行账户 %s/%s 的历史订单：%w", account.SpaceID, account.TradingAccountID, deleteErr))

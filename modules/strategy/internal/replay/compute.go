@@ -390,7 +390,7 @@ func (s *computeSource) Close(ctx context.Context) error {
 			err = engineRetError("CloseReplay", rsp.GetRetInfo())
 		}
 		if err != nil {
-			s.runner.logf("回放 %s：结束因子引擎上的会话 %s 失败（由引擎闲置清理）：%v；原始错误：%v", s.job.ReplayID, session.id, err, upstream.RawCause(err))
+			s.runner.logf(ctx, "回放 %s：结束因子引擎上的会话 %s 失败（由引擎闲置清理）：%v；原始错误：%v", s.job.ReplayID, session.id, err, upstream.RawCause(err))
 			if first == nil {
 				first = err
 			}

@@ -118,7 +118,7 @@ type semanticValidationPublisher struct {
 	calls int
 }
 
-func (p *semanticValidationPublisher) PublishRaw(context.Context, string, string, []byte, string) (*jetstream.PublishAck, error) {
+func (p *semanticValidationPublisher) PublishRaw(context.Context, string, string, string, []byte, string) (*jetstream.PublishAck, error) {
 	p.calls++
 	return &jetstream.PublishAck{}, nil
 }

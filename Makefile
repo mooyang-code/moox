@@ -175,6 +175,7 @@ proto:
 	$(MAKE) -C packages/commonpb all
 	$(MAKE) -C packages/gatewayclient/directorypb all
 	$(MAKE) -C packages/metricspb all
+	$(MAKE) -C packages/logship/logshippb all
 	$(MAKE) -C packages/hostmetricpb all
 	$(MAKE) -C packages/events all
 	$(MAKE) -C modules/storage proto
@@ -188,6 +189,7 @@ proto:
 	$(MAKE) -C modules/hostagent/proto all
 	$(MAKE) -C modules/strategy/proto all
 	$(MAKE) -C modules/archive/proto all
+	$(MAKE) -C modules/logcenter/proto all
 
 clean:
 	rm -rf bin release dist

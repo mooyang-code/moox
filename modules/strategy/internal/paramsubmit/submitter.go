@@ -19,6 +19,7 @@ import (
 	"github.com/mooyang-code/moox/packages/commonpb"
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 )
 
 // 默认值。
@@ -49,8 +50,8 @@ type Submitter struct {
 	Allowed func(instanceID string) bool
 	// OnResult 在每条记录有了终态时调用（指标）：delivered、rejected。
 	OnResult func(result string)
-	// OnError 记录投递的异常（同一条记录每次失败都会调用，由调用方决定如何降噪）。
-	OnError func(resultID string, err error)
+	// OnError 记录投递的异常（同一条记录每次失败都会调用，由调用方决定如何降噪）；ctx 是这一轮的上下文，带追踪号。
+	OnError func(ctx context.Context, resultID string, err error)
 
 	mu sync.Mutex
 	// retries 记下失败过的记录的退避：结果 ID → 已失败次数与下次可重试的时间。只在内存里，重启后立即重试。
@@ -69,7 +70,7 @@ func (s *Submitter) now() time.Time {
 	return time.Now().UTC()
 }
 
-// Run 循环投递直到 ctx 结束。
+// Run 循环投递直到 ctx 结束；每次投递是一轮，各有一个追踪号。
 func (s *Submitter) Run(ctx context.Context) {
 	interval := s.Interval
 	if interval <= 0 {
@@ -83,8 +84,9 @@ func (s *Submitter) Run(ctx context.Context) {
 			return
 		case <-ticker.C:
 		}
-		if _, err := s.RunOnce(ctx); err != nil && ctx.Err() == nil && s.OnError != nil {
-			s.OnError("", err)
+		roundCtx := tracecontext.Start(ctx, "")
+		if _, err := s.RunOnce(roundCtx); err != nil && ctx.Err() == nil && s.OnError != nil {
+			s.OnError(roundCtx, "", err)
 		}
 	}
 }
@@ -107,7 +109,7 @@ func (s *Submitter) RunOnce(ctx context.Context) (int, error) {
 	}
 	for _, delivery := range pending {
 		if err := s.deliver(ctx, delivery); err != nil && s.OnError != nil {
-			s.OnError(delivery.ResultID, err)
+			s.OnError(ctx, delivery.ResultID, err)
 		}
 		if ctx.Err() != nil {
 			break

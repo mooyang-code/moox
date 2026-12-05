@@ -25,11 +25,11 @@ type ServiceImpl struct {
 	sessionMgr *conn.SessionManager
 }
 
-// NewService 创建 SSH 服务
-func NewService(hosts *dao.HostDAO) *ServiceImpl {
+// NewService 创建 SSH 服务；ctx 是进程的长期上下文，会话清理的每一轮从它起步
+func NewService(ctx context.Context, hosts *dao.HostDAO) *ServiceImpl {
 	mgr := conn.NewSessionManager()
 	// 每 30 秒检查一次，超过 30 分钟不活跃的会话自动清理
-	mgr.StartCleanupTimer(30*time.Second, 30*time.Minute)
+	mgr.StartCleanupTimer(ctx, 30*time.Second, 30*time.Minute)
 
 	return &ServiceImpl{hosts: hosts, sessionMgr: mgr}
 }

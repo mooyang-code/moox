@@ -8,6 +8,7 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
 	"github.com/mooyang-code/moox/packages/events"
 	"github.com/mooyang-code/moox/packages/events/eventpb"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 )
@@ -30,7 +31,7 @@ func TestNoticePublisherMergesNoticesIntoOneEventPerGroup(t *testing.T) {
 	woken := 0
 	publisher := &NoticePublisher{State: mgr.Resample(), Registry: registry, Enabled: true, Wake: func() { woken++ }, Now: func() time.Time { return start.Add(3 * time.Hour) }}
 
-	require.NoError(t, publisher.Flush(ctx))
+	require.NoError(t, publisher.Flush(tracecontext.Start(ctx, "seal-round-1")))
 	require.Equal(t, 1, woken, "封存后唤醒中继")
 	pending, err := mgr.Resample().PendingEvents(ctx, 10)
 	require.NoError(t, err)
@@ -43,6 +44,7 @@ func TestNoticePublisherMergesNoticesIntoOneEventPerGroup(t *testing.T) {
 		value := decodePayload(t, registry, message)
 		byJob[value.GetJobId()] = value
 		require.Equal(t, value.GetDatasetId(), message.GetSubjectId())
+		require.Equal(t, "seal-round-1", message.GetTraceId(), "outbox 里存的是封存这一轮的追踪号")
 	}
 	merged := byJob["job-1"]
 	require.Equal(t, []string{"BTC", "ETH"}, merged.GetSubjectIds())

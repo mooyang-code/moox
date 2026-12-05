@@ -45,7 +45,7 @@ func writeRow(t *testing.T, store *pebble.Store, datasetID, subject string, at t
 
 func writeMarker(t *testing.T, store *pebble.Store, datasetID string, period time.Time) {
 	t.Helper()
-	raw, _, err := pebble.BuildProducerPeriodCompletedMessage("s", &pb.DatasetPeriodCompletedMarker{
+	raw, _, err := pebble.BuildProducerPeriodCompletedMessage("s", "", &pb.DatasetPeriodCompletedMarker{
 		DatasetId: datasetID, Frequency: "5m", PeriodTime: period.Unix(), Status: "complete",
 		UniverseSubjectIds: []string{"A"}, CauseEventId: fmt.Sprintf("cause-%d", period.Unix()), CompletedAt: period.UnixMilli(),
 	})

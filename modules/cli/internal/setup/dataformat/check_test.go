@@ -30,7 +30,7 @@ import (
 	"google.golang.org/protobuf/types/descriptorpb"
 )
 
-// 确认 servicecatalog 中每个组件都明确归为“12 个有状态组件”或“4 个无状态组件”，不会遗漏新组件。
+// 确认 servicecatalog 中每个组件都明确归为“13 个有状态组件”或“4 个无状态组件”，不会遗漏新组件。
 func TestCatalogCoverageMatchesStatefulAndStatelessPartition(t *testing.T) {
 	catalog, err := servicecatalog.LoadEmbedded()
 	require.NoError(t, err)
@@ -42,7 +42,7 @@ func TestCatalogCoverageMatchesStatefulAndStatelessPartition(t *testing.T) {
 	}
 	expected, err := Expected()
 	require.NoError(t, err)
-	require.Len(t, expected, 12)
+	require.Len(t, expected, 13)
 
 	for _, comp := range catalog.Components {
 		_, isStateful := expected[comp.ID]
@@ -161,7 +161,7 @@ func TestAcceptanceEventPayloadAndLifecycleVersionSensitivity(t *testing.T) {
 	baseExpected, err := Expected()
 	require.NoError(t, err)
 
-	// 模拟全部 12 个有状态组件均已有本地数据且落盘当前版本的 data-format。
+	// 模拟全部 13 个有状态组件均已有本地数据且落盘当前版本的 data-format。
 	components := StatefulComponents()
 	allObserved := make(map[string]deployscan.ComponentDataFormat, len(components))
 	for cid, rec := range baseExpected {
@@ -221,7 +221,7 @@ func TestAcceptanceEventPayloadAndLifecycleVersionSensitivity(t *testing.T) {
 	require.Equal(t, "eventbus", topoReport.Incompatible[0].Component)
 	require.Equal(t, []string{pkgdataformat.PartEventBusTopology}, topoReport.Incompatible[0].ChangedParts)
 
-	// 3b：升级 LifecycleStateVersion，所有用到 lifecycle 的 5 个组件全部被列出，其余 7 个组件不受影响。
+	// 3b：升级 LifecycleStateVersion，所有用到 lifecycle 的 5 个组件全部被列出，其余 8 个组件不受影响。
 	lifeInputs, err := DefaultInputs()
 	require.NoError(t, err)
 	lifeInputs.LifecycleStateVersion++
@@ -244,6 +244,18 @@ func TestAcceptanceEventPayloadAndLifecycleVersionSensitivity(t *testing.T) {
 		"strategy",
 		"trade",
 	}, gotLifeChanged)
+
+	// 3c：升级 logcenter 存储格式版本，只有 logcenter 被列出。
+	logInputs, err := DefaultInputs()
+	require.NoError(t, err)
+	logInputs.LogCenterStorageVersion++
+	logExpected, err := ExpectedWith(logInputs)
+	require.NoError(t, err)
+	logReport := CheckHost("all", components, allObserved, logExpected)
+	require.False(t, logReport.CanKeep)
+	require.Len(t, logReport.Incompatible, 1)
+	require.Equal(t, "logcenter", logReport.Incompatible[0].Component)
+	require.Equal(t, []string{pkgdataformat.PartLogCenterStorage}, logReport.Incompatible[0].ChangedParts)
 }
 
 // 验收 4：首次安装在控制机装完后中断，再选保留，预检对还没部署的组件判“尚无数据”放行，对 Admin 判“格式相符”放行。

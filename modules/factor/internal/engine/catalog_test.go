@@ -282,7 +282,7 @@ func TestSyncerSendsKnownHashAndNotifiesChanges(t *testing.T) {
 		{Hash: "hash-1", NotModified: true},
 	}}
 	changes := 0
-	syncer := &catalogSyncer{client: client, cache: cache, onChange: func() { changes++ }}
+	syncer := &catalogSyncer{client: client, cache: cache, onChange: func(context.Context) { changes++ }}
 
 	require.NoError(t, syncer.SyncOnce(context.Background()))
 	require.NoError(t, syncer.SyncOnce(context.Background()))

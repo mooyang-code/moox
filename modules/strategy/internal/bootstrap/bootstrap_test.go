@@ -9,6 +9,7 @@ import (
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	"github.com/mooyang-code/moox/modules/strategy/schema"
+	_ "github.com/mooyang-code/moox/packages/tracecontext"
 	"github.com/prometheus/client_golang/prometheus"
 	_ "trpc.group/trpc-go/trpc-filter/recovery"
 	_ "trpc.group/trpc-go/trpc-filter/validation"

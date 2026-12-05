@@ -18,7 +18,7 @@
 | 主机 | 组件（`--component` 的取值，二进制一般是 `moox-<组件>`） |
 | --- | --- |
 | 每台主机 | `host-gateway` `host-agent`（自动带上，不写在 `[deployments]` 里） |
-| 控制机 | `admin` `monitor` `collector` `factor-mgr` `archive-mgr` `strategy` |
+| 控制机 | `admin` `monitor` `collector` `factor-mgr` `archive-mgr` `strategy` `logcenter` |
 | 存储机 | `storage-primary` `storage-view`（各一份二进制）`eventbus` |
 | 海外机 | `trade` `egress-proxy` `collector-stream` |
 | 因子机 | `factor-engine` `archive-worker` |
@@ -56,7 +56,7 @@ $CLI setup status --file <moox.toml> --host <主机>
 
 每次部署都从仓库里的模板重新渲染这个组件的配置（`<部署根>/config/<组件>/`）、环境文件（`<部署根>/secrets/env/<组件>.env`）和单元文件，目标机上的手工改动会被覆盖。
 
-- 部署参数（保留期、出口白名单、CLS 地址等）改 `moox.toml` 后重新部署对应主机生效。
+- 部署参数（保留期、出口白名单等）改 `moox.toml` 后重新部署对应主机生效。
 - 个别组件要调的值写在 `moox.toml` 的 `[overrides."<组件>"."<配置文件名>"]`，每行 `"键路径" = 值`，渲染之后逐项覆盖；键路径不存在会报错。
 - 目录里的方法超时（方法上的 `timeout_ms`）要和服务端 `trpc_go.yaml` 的 `timeout` 配套：服务端不小于目录。改模板或写 `[overrides]`，不要上机改。
 
@@ -72,8 +72,9 @@ $CLI setup status --file <moox.toml> --host <主机>
 
 1. `setup status`：组件都是 `active`，`version.json` 的版本与提交是这次的。
 2. 告警：发布期间 Monitor 会短暂出现“运行指标上报”“K 线结果”告警，**几分钟内自动恢复就是正常**；超过 5 分钟仍未恢复才查：`moox-cli doctor alerts --format text`。
-3. 日志：用 `moox-cli monitor logs --component <组件> --from <发布时刻>` 看新进程启动之后的记录。**先确认里面有这次启动的 `process_started`**：它同时证明新二进制已经在跑、EventBus 的发布权限没问题、Monitor 入库正常。
-   看不到它时不能当成“没有错误”。崩溃信息（panic）在 journald 里：`setup logs --host <主机> --component <组件> --journal`；完整的文件日志在 `<部署根>/logs/<组件>/trpc.log`。
+3. 日志：用 `moox-cli logs query --component <组件> --event process_started --start <发布时刻>` 确认有这次启动的 `process_started`（字段 `version` 是这次的版本）：
+   它同时证明新二进制已经在跑、经本机网关往日志中心上报的通道是通的。再用 `moox-cli logs query --component <组件> --important --start <发布时刻>` 看启动之后的错误与关键事件。
+   看不到 `process_started` 时不能当成“没有错误”。崩溃信息（panic）在 journald 里：`setup logs --host <主机> --component <组件> --journal`；完整的文件日志在 `<部署根>/logs/<组件>/trpc.log`。
 4. 前端（内嵌在 `moox-admin` 里）：`curl -sk https://<控制机地址>:9527/ | grep -o 'static/js/index-[^"]*\.js'` 应等于构建输出里“moox-admin 内嵌前端”那一行的入口文件。页面需登录，由用户自己在浏览器验证。
 5. 功能验证：用只读或无副作用的调用验证新行为（例如预览、对不存在的对象做一次空操作），不要用真实数据做试验。
 

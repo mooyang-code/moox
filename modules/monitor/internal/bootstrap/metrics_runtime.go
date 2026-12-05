@@ -109,9 +109,6 @@ func startObservabilityConsumer(
 	routes := observabilityconsumer.Routes{
 		Metrics: metricsObservabilityRoute(messageStore, runtime.ModuleMetrics, runtime, cfg.Metrics.Enabled),
 	}
-	if runtime.Repositories != nil {
-		routes.Logs = logObservabilityRoute(runtime.Repositories.Logs)
-	}
 	runtime.Go(func() {
 		for ctx.Err() == nil {
 			runtime.setObservabilityIngestState(false, errors.New("observability consumer is connecting"))

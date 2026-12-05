@@ -11,6 +11,7 @@ import (
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/execution"
 	"github.com/mooyang-code/moox/packages/stockquote"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -90,11 +91,13 @@ func (m *Market) now() time.Time {
 func (m *Market) RunListRefresh(ctx context.Context) {
 	for {
 		wait := listRetry
-		if err := m.RefreshList(ctx); err != nil {
+		// 每次刷新是一轮，各有一个追踪号。
+		roundCtx := tracecontext.Start(ctx, "")
+		if err := m.RefreshList(roundCtx); err != nil {
 			if ctx.Err() != nil {
 				return
 			}
-			log.WarnContextf(ctx, "%s标的列表刷新失败，沿用已有列表：%v", m.Label, err)
+			log.WarnContextf(roundCtx, "%s标的列表刷新失败，沿用已有列表：%v", m.Label, err)
 		} else {
 			wait = untilNextRefresh(m.now(), m.RefreshLocation)
 		}

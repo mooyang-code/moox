@@ -27,19 +27,10 @@ type Config struct {
 // ConfigFromEnv reads only the SCF environment contract (MOOX_CLS_*). A disabled
 // reporter has no required connection settings and becomes a Noop reporter.
 func ConfigFromEnv(getenv func(string) string) (Config, bool, error) {
-	return ConfigFromEnvWithPrefix("MOOX_CLS_", getenv)
-}
-
-// ConfigFromEnvWithPrefix reads CLS connection settings using the given
-// environment variable prefix (for example "MOOX_CLS_" or "MOOX_LOG_CLS_"),
-// and reports validation errors with that same prefix.
-func ConfigFromEnvWithPrefix(prefix string, getenv func(string) string) (Config, bool, error) {
 	if getenv == nil {
 		return Config{}, false, fmt.Errorf("environment lookup is required")
 	}
-	if prefix == "" {
-		prefix = "MOOX_CLS_"
-	}
+	const prefix = "MOOX_CLS_"
 	if !strings.EqualFold(strings.TrimSpace(getenv(prefix+"ENABLED")), "true") {
 		return Config{}, false, nil
 	}

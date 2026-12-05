@@ -9,7 +9,7 @@
 
 ## 0. 前提与约定
 
-- 两份配置：明文的 `moox.toml`（主机、部署、部署参数）和同目录加密的 `moox.secrets.toml`（仅含管理员、腾讯云密钥、CLS 写入密钥）。交易所密钥与告警通知渠道不在秘密文件里，安装完成后在管理台录入，清空重装时通过本机 `moox.backup` 自动备份与恢复。可以放在任意目录，命令用 `--file <moox.toml 路径>` 指过去。
+- 两份配置：明文的 `moox.toml`（主机、部署、部署参数）和同目录加密的 `moox.secrets.toml`（仅含管理员与腾讯云密钥）。交易所密钥与告警通知渠道不在秘密文件里，安装完成后在管理台录入，清空重装时通过本机 `moox.backup` 自动备份与恢复。可以放在任意目录，命令用 `--file <moox.toml 路径>` 指过去。
   Agent 不直接读秘密文件、不打印密钥，要看用 `moox-cli config get`（默认打码）。改之前先备份两份文件。
 - 代码在独立 worktree 时，用 worktree 里构建的 CLI，并用 `--source-dir <worktree>` 指向源码：配置模板、systemd 单元模板、元数据种子（`config/setup`）、云函数代码包（`modules/collector`）、默认因子任务和默认策略都从这里取，不看运行命令时的当前目录。
   `setup install` 把同一个目录传给它里面的每一步；单独跑 `setup deploy`、`setup init`、`setup start` 时各自带上同一个 `--source-dir`，否则按当前目录取（在主仓库根运行就会把主仓库那个分支的云函数代码传上去）。种子不在 `<源码目录>/config/setup` 时才写 `--config-dir`。
@@ -37,7 +37,7 @@ WT=<worktree 绝对路径>          # 代码所在目录
 cd $WT && env -u HTTP_PROXY -u HTTPS_PROXY ./scripts/build/build.sh cli
 # 全部组件的 Linux 二进制（纯 Go 交叉编译；Storage 与前端在本机 Docker 里，macOS 先 colima start），产物在 $WT/bin-linux
 cd $WT && env -u HTTP_PROXY -u HTTPS_PROXY bash scripts/build/build-linux-local.sh --out $WT/bin-linux \
-  admin host-gateway hostagent eventbus egress-proxy collector collector-stream factor-mgr factor-engine \
+  admin host-gateway hostagent eventbus egress-proxy logcenter collector collector-stream factor-mgr factor-engine \
   archive-mgr archive-worker strategy trade monitor storage-cli storage
 ```
 

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 )
 
 var ErrOperatorWorkerConfig = errors.New(
@@ -65,13 +66,14 @@ func (w *OperatorWorker) Run(ctx context.Context) error {
 	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
-	w.setResult(w.runOnce(ctx))
+	// 每次处理是一轮，各有一个追踪号。
+	w.setResult(w.runOnce(tracecontext.Start(ctx, "")))
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
-			w.setResult(w.runOnce(ctx))
+			w.setResult(w.runOnce(tracecontext.Start(ctx, "")))
 		}
 	}
 }

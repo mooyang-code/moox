@@ -13,6 +13,7 @@ import (
 	"github.com/mooyang-code/moox/modules/factor/internal/pipeline"
 	"github.com/mooyang-code/moox/modules/factor/internal/recalcexec"
 	"github.com/mooyang-code/moox/modules/factor/internal/seriesstore"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -56,7 +57,7 @@ func (f *seriesFollower) Run(ctx context.Context) {
 			return
 		case <-ticker.C:
 		}
-		f.tick(ctx)
+		f.tick(tracecontext.Start(ctx, ""))
 	}
 }
 

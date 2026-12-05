@@ -1,14 +1,16 @@
 package trigger
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/mooyang-code/moox/packages/events/eventpb"
 	"strconv"
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/engine"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	"github.com/mooyang-code/moox/packages/events"
+	"github.com/mooyang-code/moox/packages/events/eventpb"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 )
 
 // TargetJSON 是 targets_json 中一个元素的结构。
@@ -86,8 +88,8 @@ func ResultItems(items []engine.Item) []store.ResultItem {
 }
 
 // MarshalTargetEvent 构造发给 Trade 的目标权重事件；sessionStartedAt 是结果所属会话的开始时刻（毫秒），
-// shadow 为真表示预热中的影子目标。每个目标带自己的市场。
-func MarshalTargetEvent(instance store.Instance, result store.Result, sessionStartedAt int64, targets []TargetJSON, shadow bool) ([]byte, error) {
+// shadow 为真表示预热中的影子目标。每个目标带自己的市场。信封带 ctx 里这次处理的追踪号。
+func MarshalTargetEvent(ctx context.Context, instance store.Instance, result store.Result, sessionStartedAt int64, targets []TargetJSON, shadow bool) ([]byte, error) {
 	if instance.LogicalAccountID == nil {
 		return nil, fmt.Errorf("观察实例没有组合账户，不能构造目标事件")
 	}
@@ -106,5 +108,8 @@ func MarshalTargetEvent(instance store.Instance, result store.Result, sessionSta
 		BarEndTime: result.BarEndTime.UnixMilli(), ValidUntil: result.ValidUntil.UnixMilli(),
 		Targets: payloadTargets, Shadow: shadow,
 	}
-	return registry.MarshalMessage(events.LogicalAccountTargetWeightRequested, payload, events.PublishOptions{EventID: result.ResultID, OccurredAt: result.CreatedAt, SpaceID: instance.SpaceID, SubjectID: *instance.LogicalAccountID})
+	return registry.MarshalMessage(events.LogicalAccountTargetWeightRequested, payload, events.PublishOptions{
+		EventID: result.ResultID, OccurredAt: result.CreatedAt, SpaceID: instance.SpaceID, SubjectID: *instance.LogicalAccountID,
+		TraceID: tracecontext.FromContext(ctx),
+	})
 }

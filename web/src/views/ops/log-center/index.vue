@@ -4,7 +4,7 @@
       <PageTitleTabs :model-value="activeTab" :items="tabs" aria-label="日志中心" @change="onTabChange" />
       <section class="logs-center-content">
         <keep-alive>
-          <component :is="activeTab === 'activity' ? ActivityTab : ImportantTab" />
+          <component :is="activeTab === 'activity' ? ActivityTab : SearchTab" />
         </keep-alive>
       </section>
     </div>
@@ -15,19 +15,19 @@
 import PageTitleTabs from "@/components/page-title-tabs/index.vue";
 import { useQueryTab } from "@/hooks/useQueryTab";
 import ActivityTab from "./activity-tab.vue";
-import ImportantTab from "./important-tab.vue";
+import SearchTab from "./search-tab.vue";
 
 defineOptions({ name: "OpsLogs" });
 
-// 先看平台上发生了什么（活动），再看各服务的错误和关键事件（重要日志）。
+// 先看平台上发生了什么（活动），再按条件检索各组件上报到日志中心的日志。
 const tabs = [
   { key: "activity", label: "活动日志" },
-  { key: "important", label: "重要日志" }
+  { key: "search", label: "日志检索" }
 ] as const;
 
-// 只认 important，其余一律落到默认的活动日志
-const { activeTab, setTab: onTabChange } = useQueryTab<"activity" | "important">({
-  tabs: ["activity", "important"],
+// 只认 search，其余一律落到默认的活动日志
+const { activeTab, setTab: onTabChange } = useQueryTab<"activity" | "search">({
+  tabs: ["activity", "search"],
   target: { path: "/ops/logs" }
 });
 </script>

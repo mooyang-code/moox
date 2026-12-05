@@ -13,7 +13,7 @@ import (
 
 func appendRelayTestMarker(t *testing.T, store *Store, cause string) string {
 	t.Helper()
-	raw, _, err := BuildProducerPeriodCompletedMessage("s", &pb.DatasetPeriodCompletedMarker{
+	raw, _, err := BuildProducerPeriodCompletedMessage("s", "", &pb.DatasetPeriodCompletedMarker{
 		DatasetId: "d", Frequency: "1m", PeriodTime: 1786032000, Status: "complete",
 		CauseEventId: cause, CompletedAt: time.Unix(1786032060, 0).UnixMilli(),
 	})

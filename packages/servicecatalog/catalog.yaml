@@ -58,7 +58,6 @@ components:
       - from: modules/admin/config/app.yaml
       - from: modules/admin/config/trpc_go.yaml
     after: [eventbus]
-    credentials: [cls]
     # 9527 是浏览器入口（HTTPS、静态页面与根证书下载），由 Admin 自己监听。
     ports:
       - 9527
@@ -180,7 +179,7 @@ components:
     config_files:
       - from: modules/eventbus/config/app.yaml
       - from: modules/eventbus/config/trpc_go.yaml
-    credentials: ["eventbus:internal-admin", cls]
+    credentials: ["eventbus:internal-admin"]
     ports:
       - 4222
     health:
@@ -216,7 +215,7 @@ components:
       - from: modules/monitor/config/app.yaml
       - from: modules/monitor/config/trpc_go.yaml
     after: [host-gateway, eventbus]
-    credentials: ["eventbus:monitor-observability", cls]
+    credentials: ["eventbus:monitor-observability"]
     health:
       port: 11409
     services:
@@ -251,8 +250,6 @@ components:
             read_only: true
           - name: QueryPipelineArrivalHistory
             read_only: true
-          - name: QueryLogRecords
-            read_only: true
           - name: SyncHostAgent
             # 带着主机快照写入 Monitor 并拉回告警渠道；按上报 ID 去重，重发安全。
             idempotent: true
@@ -278,7 +275,7 @@ components:
       - from: modules/collector/config/trpc_go.yaml
       - from: config/setup/collection-tasks.yaml
     after: [host-gateway, admin, eventbus, storage-primary]
-    credentials: ["eventbus:collector-eventbus", cls]
+    credentials: ["eventbus:collector-eventbus"]
     health:
       port: 11412
     services:
@@ -428,7 +425,6 @@ components:
       - from: modules/collector/config/stream/app.yaml
       - from: modules/collector/config/stream/trpc_go.yaml
     after: [host-gateway, collector, storage-primary]
-    credentials: [cls]
     health:
       port: 11451
     services:
@@ -452,7 +448,6 @@ components:
       - from: modules/factor/config/app.yaml
       - from: modules/factor/config/trpc_go.yaml
     after: [host-gateway, storage-primary]
-    credentials: [cls]
     health:
       port: 11414
     services:
@@ -575,7 +570,6 @@ components:
       - from: modules/archive/config/app.yaml
       - from: modules/archive/config/trpc_go.yaml
     after: [host-gateway, storage-primary, collector]
-    credentials: [cls]
     health:
       port: 11416
     services:
@@ -642,7 +636,7 @@ components:
       - from: modules/strategy/config/app.yaml
       - from: modules/strategy/config/trpc_go.yaml
     after: [host-gateway, factor-mgr, storage-view, eventbus]
-    credentials: ["eventbus:strategy-eventbus", cls]
+    credentials: ["eventbus:strategy-eventbus"]
     health:
       port: 11431
     services:
@@ -720,7 +714,7 @@ components:
       - {from: modules/storage/config/trpc_go.primary.yaml, to: trpc_go.yaml}
       - {from: modules/storage/config/storage.primary.yaml, to: storage.yaml}
     after: [host-gateway, eventbus]
-    credentials: ["eventbus:storage-eventbus", cls]
+    credentials: ["eventbus:storage-eventbus"]
     health:
       port: 20210
     services:
@@ -853,7 +847,7 @@ components:
       - from: modules/storage/config/storage_view/trpc_go.yaml
       - from: modules/storage/config/storage.yaml
     after: [host-gateway, eventbus, storage-primary]
-    credentials: ["eventbus:storage-eventbus", cls]
+    credentials: ["eventbus:storage-eventbus"]
     health:
       port: 20211
     services:
@@ -913,7 +907,7 @@ components:
       - from: modules/trade/config/app.yaml
       - from: modules/trade/config/trpc_go.yaml
     after: [host-gateway, eventbus, admin]
-    credentials: ["eventbus:trade-eventbus", cls]
+    credentials: ["eventbus:trade-eventbus"]
     health:
       port: 11210
     services:
@@ -1106,9 +1100,10 @@ components:
     name: 数据归档执行器
     binary: moox-archive-worker
     scope: any
-    args: ["-config={config}/app.yaml"]
+    args: ["-config={config}/app.yaml", "-conf={config}/trpc_go.yaml"]
     config_files:
       - from: modules/archive/config/worker/app.yaml
+      - from: modules/archive/config/worker/trpc_go.yaml
     after: [host-gateway, archive-mgr]
     external_program: true
     health:
@@ -1121,4 +1116,55 @@ components:
         - moox-cli
     doctor:
       transport: delegated
+      functional_observability: not_applicable
+  - id: logcenter
+    name: 日志中心
+    binary: moox-logcenter
+    scope: control
+    args: ["-config={config}/app.yaml", "-conf={config}/trpc_go.yaml"]
+    config_files:
+      - from: modules/logcenter/config/app.yaml
+      - from: modules/logcenter/config/trpc_go.yaml
+    after: [host-gateway]
+    health:
+      port: 11461
+    services:
+      - path: trpc.moox.logcenter.LogCenter
+        port: 11460
+        console_name: logcenter
+        space_policy: global
+        methods:
+          # 全部常驻组件经 logship 上报自己的日志（host-gateway 也是调用方）；批次带“启动号 + 批次序号”，重发安全。
+          - name: Ingest
+            idempotent: true
+            timeout_ms: 10000
+            callers:
+              - host-gateway
+              - host-agent
+              - admin
+              - eventbus
+              - monitor
+              - collector
+              - collector-stream
+              - factor-mgr
+              - archive-mgr
+              - strategy
+              - storage-primary
+              - storage-view
+              - egress-proxy
+              - trade
+              - factor-engine
+              - archive-worker
+            operators: []
+          # 查询的时限是 30 秒（含排队），这里留出余量。
+          - name: Query
+            read_only: true
+            timeout_ms: 35000
+            operators: [console, moox-cli]
+          - name: Hits
+            read_only: true
+            timeout_ms: 35000
+            operators: [console, moox-cli]
+    doctor:
+      transport: reporter
       functional_observability: not_applicable

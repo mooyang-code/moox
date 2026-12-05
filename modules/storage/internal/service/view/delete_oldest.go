@@ -8,6 +8,7 @@ import (
 
 	storageconfig "github.com/mooyang-code/moox/modules/storage/internal/config"
 	"github.com/mooyang-code/moox/modules/storage/internal/service/viewindex"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 
 	"trpc.group/trpc-go/trpc-go/log"
 )
@@ -61,9 +62,11 @@ func (s *Service) StartMinuteTasks(ctx context.Context, opts DeleteOldestOptions
 				timer.Stop()
 				return
 			case fired := <-timer.C:
-				s.extendViewSchemasRound(loopCtx)
+				// 一分钟的任务是一轮，加列与删除最旧数据共用这一轮的追踪号。
+				roundCtx := tracecontext.Start(loopCtx, "")
+				s.extendViewSchemasRound(roundCtx)
 				if deleteOldestRoundDue(fired) {
-					s.deleteOldestRound(loopCtx, opts.BatchSize)
+					s.deleteOldestRound(roundCtx, opts.BatchSize)
 				}
 			}
 		}
@@ -144,13 +147,13 @@ func (s *Service) deleteOldestRound(ctx context.Context, batchSize int) {
 		}
 		n, err := s.deleteOldestFromIndex(ctx, target, bars, batchSize)
 		if err != nil {
-			log.Errorf("storage view 删除最旧数据失败 space=%s dataset=%s index=%s：%v", target.runtime.ref.spaceID, target.runtime.ref.datasetID, target.indexID, err)
+			log.ErrorContextf(ctx, "storage view 删除最旧数据失败 space=%s dataset=%s index=%s：%v", target.runtime.ref.spaceID, target.runtime.ref.datasetID, target.indexID, err)
 		}
 		deleted += n
 	}
 	s.metrics.ObserveViewOldestDeleteRound(time.Now())
 	if deleted > 0 {
-		log.Infof("storage view 删除最旧数据本轮完成：检查 %d 个时序索引，共删除 %d 行", len(targets), deleted)
+		log.InfoContextf(ctx, "storage view 删除最旧数据本轮完成：检查 %d 个时序索引，共删除 %d 行", len(targets), deleted)
 	}
 }
 
@@ -191,7 +194,7 @@ func (s *Service) deleteOldestFromIndex(ctx context.Context, target deleteOldest
 		maxHeld = max(maxHeld, held)
 		s.metrics.ObserveViewOldestRowsDeleted(target.runtime.ref.spaceID, target.runtime.ref.datasetID, n, held)
 		if held >= slowDeleteOldestBatch {
-			log.Warnf("storage view 删除最旧数据单批持锁较久 space=%s dataset=%s 序列=%d 行=%d 持锁=%s", target.runtime.ref.spaceID, target.runtime.ref.datasetID, len(cuts), n, held.Round(time.Millisecond))
+			log.WarnContextf(ctx, "storage view 删除最旧数据单批持锁较久 space=%s dataset=%s 序列=%d 行=%d 持锁=%s", target.runtime.ref.spaceID, target.runtime.ref.datasetID, len(cuts), n, held.Round(time.Millisecond))
 		}
 		if n == 0 {
 			break
@@ -217,7 +220,7 @@ func (s *Service) deleteOldestFromIndex(ctx context.Context, target deleteOldest
 	s.refreshCachedCoverageFrom(target, from, bars)
 	if int(deleted) >= roundCap {
 		// 达到一轮上限说明还有积压（首次删到保留根数，或删除跟不上写入），剩余部分留到下一轮。
-		log.Warnf("storage view 删除最旧数据本轮达到上限 space=%s dataset=%s 行=%d 用时=%s 单批最长持锁=%s", target.runtime.ref.spaceID, target.runtime.ref.datasetID, deleted, time.Since(began).Round(time.Millisecond), maxHeld.Round(time.Millisecond))
+		log.WarnContextf(ctx, "storage view 删除最旧数据本轮达到上限 space=%s dataset=%s 行=%d 用时=%s 单批最长持锁=%s", target.runtime.ref.spaceID, target.runtime.ref.datasetID, deleted, time.Since(began).Round(time.Millisecond), maxHeld.Round(time.Millisecond))
 	}
 	return deleted, roundErr
 }

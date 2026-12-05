@@ -42,7 +42,7 @@ BUNDLE="moox-${VERSION}"
 mkdir -p "${STAGE}/${BUNDLE}"
 git -C "${ROOT}" archive "${COMMIT}" | tar -x -C "${STAGE}/${BUNDLE}"
 
-server_targets=(admin host-gateway eventbus egress-proxy collector collector-stream collector-scf
+server_targets=(admin host-gateway eventbus egress-proxy logcenter collector collector-stream collector-scf
   factor-mgr factor-engine archive-mgr archive-worker strategy trade monitor
   hostagent storage-cli storage)
 VERSION="${VERSION}" GIT_COMMIT="${COMMIT:0:8}" \

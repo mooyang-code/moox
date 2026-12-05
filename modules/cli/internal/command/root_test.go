@@ -1,15 +1,52 @@
 package command
 
 import (
+	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	pb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
+	"github.com/mooyang-code/moox/packages/tracecontext"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 )
+
+type exitCodeError struct{ code int }
+
+func (e exitCodeError) Error() string { return "退出码错误" }
+func (e exitCodeError) ExitCode() int { return e.code }
+
+// 每条命令一个追踪号：命令拿到的上下文带着它；出错时标准错误先是错误，再是“追踪号：…”，退出码照旧。
+func TestExecutePrintsTraceIDOnError(t *testing.T) {
+	var seen string
+	newRoot := func(err error) *cobra.Command {
+		root := &cobra.Command{Use: "moox-cli", SilenceErrors: true, SilenceUsage: true}
+		root.AddCommand(&cobra.Command{Use: "fail", RunE: func(cmd *cobra.Command, _ []string) error {
+			seen = tracecontext.FromContext(cmd.Context())
+			return err
+		}})
+		root.SetArgs([]string{"fail"})
+		return root
+	}
+
+	var stderr bytes.Buffer
+	require.Equal(t, 1, execute(newRoot(errors.New("调用失败")), &stderr))
+	require.Regexp(t, `^[0-9a-f]{16}$`, seen)
+	require.Equal(t, "调用失败\n追踪号："+seen+"\n", stderr.String())
+
+	stderr.Reset()
+	require.Equal(t, 3, execute(newRoot(exitCodeError{code: 3}), &stderr))
+	require.True(t, strings.HasSuffix(stderr.String(), "追踪号："+seen+"\n"), stderr.String())
+
+	stderr.Reset()
+	require.Equal(t, 0, execute(newRoot(nil), &stderr))
+	require.Empty(t, stderr.String(), "成功时不打印追踪号")
+}
 
 func TestGetFullVersionInfoDefaultsToDev(t *testing.T) {
 	old := Version
