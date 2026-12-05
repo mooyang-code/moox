@@ -31,7 +31,7 @@ export class RequestError extends Error {
     message: string,
     // 响应体：调用方按需读取 ret_info 之外随错误返回的字段（例如删除标签时阻止删除的数据集）
     readonly response?: { ret_info?: RetInfo } & Record<string, any>,
-    // 这次请求的追踪号：在日志检索里按它能查到经过的各组件的日志
+    // 这次请求的追踪号：在程序日志里按它能查到经过的各组件的日志
     readonly traceId?: string
   ) {
     super(message);
@@ -87,7 +87,7 @@ const TRACE_MESSAGE_DURATION_MS = 8000;
 
 /**
  * 页面用来提示一次失败：同一个错误对象只提示一次，切换空间造成的取消不提示。
- * 错误带追踪号时，提示里显示它，点一下打开日志检索按号查（这一刻前后各 1 小时）。
+ * 错误带追踪号时，提示里显示它，点一下打开程序日志按号查（这一刻前后各 1 小时）。
  */
 export function reportError(error: unknown, fallback = "请求失败") {
   if (error instanceof StaleSpaceRequestError) return;
@@ -98,7 +98,7 @@ export function reportError(error: unknown, fallback = "请求失败") {
     // 用服务端的现在：日志时间是服务端时钟，浏览器时钟偏了会让前后 1 小时的窗口错开。
     const href = hashHref(opsLogTracePath(traceId, serverNow() ?? Date.now()));
     Message.error({
-      content: () => h("span", [text, "（追踪号 ", h("a", { href, title: "在日志检索里按追踪号查" }, traceId), "）"]),
+      content: () => h("span", [text, "（追踪号 ", h("a", { href, title: "在程序日志里按追踪号查" }, traceId), "）"]),
       duration: TRACE_MESSAGE_DURATION_MS,
       closable: true
     });

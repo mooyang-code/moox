@@ -1,4 +1,4 @@
-/** 活动日志的展示辅助。 */
+/** 系统动态（Admin 的 ActivityLog 记录）的展示辅助。 */
 
 /** 级别的文字颜色：错误红、警告橙，普通信息不上色（不用绿色）。 */
 export function activityLevelColor(level?: string) {

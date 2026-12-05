@@ -29,7 +29,7 @@ import {
 const ms = (text: string) => String(Date.parse(text));
 const row = (cursor: string, loggedAt = "1"): LogRow => ({ cursor, logged_at: loggedAt, message: cursor });
 
-describe("日志检索的展示", () => {
+describe("程序日志的展示", () => {
   it("级别的中文与文字颜色", () => {
     expect(levelLabel("fatal")).toBe("致命");
     expect(levelLabel("warn")).toBe("警告");
