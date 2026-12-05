@@ -76,7 +76,7 @@ func TestSeededTaskResultNamesUniquePerSpace(t *testing.T) {
 		if strings.EqualFold(task.DataType, "kline_resample") {
 			continue
 		}
-		name := taskresult.ResultDisplayName(taskresult.Config{Name: task.TaskName, Description: task.Description}, task.TaskID)
+		name := taskresult.ResultDisplayName(taskresult.Config{Name: task.TaskName, Description: task.Description})
 		key := task.SpaceID + "/" + name
 		require.NotContains(t, names, key, "空间 %s 的任务 %s 与 %s 的结果数据集都叫 %q", task.SpaceID, task.TaskID, names[key], name)
 		names[key] = task.TaskID
