@@ -18,7 +18,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// 程序日志命令（日志中心设计 8.2）：logs query、logs tail、logs hits 调日志中心的 Query、Hits，
+// 程序日志命令（日志中心设计 8.2）：logs query、logs tail、logs hits、logs facets 调日志中心的 Query、Hits、Facets，
 // 条件参数与结构化条件一一对应，默认输出 JSON。logcenter 不可用时用 setup logs 直接读主机上的文件与 journald。
 
 const logCenterSvc = "trpc.moox.logcenter.LogCenter"
@@ -71,6 +71,7 @@ type logsTailFlags struct {
 	Limit uint32
 }
 
+// logsHitsFlags 是 logs hits 与 logs facets 的参数。
 type logsHitsFlags struct {
 	logsFilterFlags
 	logsRangeFlags
@@ -106,7 +107,7 @@ func newLogsCommand() *cobra.Command {
 		Use:   "logs",
 		Short: "日志中心：按条件检索各组件上报的日志（调用 LogCenter，只读；日志中心不可用时用 setup logs）",
 	}
-	logs.AddCommand(newLogsQueryCommand(), newLogsTailCommand(), newLogsHitsCommand())
+	logs.AddCommand(newLogsQueryCommand(), newLogsTailCommand(), newLogsHitsCommand(), newLogsFacetsCommand())
 	return logs
 }
 
@@ -172,6 +173,24 @@ func newLogsHitsCommand() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			flags.SinceSet = cmd.Flags().Changed("since")
 			return runLogsHits(cmd.Context(), cmd.OutOrStdout(), flags, logsTime.now())
+		},
+	}
+	addLogsFilterFlags(cmd, &flags.logsFilterFlags)
+	addLogsRangeFlags(cmd, &flags.logsRangeFlags)
+	return cmd
+}
+
+func newLogsFacetsCommand() *cobra.Command {
+	var flags logsHitsFlags
+	cmd := &cobra.Command{
+		Use:   "facets",
+		Short: "统计 component、host、level、caller、event 各自最常见的 10 个取值与条数（管理台的字段侧栏），输出 JSON",
+		Long: `按条件统计日志中心里各字段的常见取值，调用 LogCenter.Facets：component、host、level、caller、event 各取条数最多的 10 个，
+条数相同按取值升序，空值不算。条件与时间范围参数同 logs hits，输出里的 start、end 是这次实际用的范围。`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			flags.SinceSet = cmd.Flags().Changed("since")
+			return runLogsFacets(cmd.Context(), cmd.OutOrStdout(), flags, logsTime.now())
 		},
 	}
 	addLogsFilterFlags(cmd, &flags.logsFilterFlags)
@@ -400,6 +419,37 @@ func runLogsHits(ctx context.Context, out io.Writer, flags logsHitsFlags, now ti
 	return printJSON(out, map[string]any{
 		"start": logsTimeText(start), "end": logsTimeText(end),
 		"logsql": rsp.GetLogsql(), "step": rsp.GetStep(), "total": rsp.GetTotal(), "buckets": buckets,
+	})
+}
+
+func runLogsFacets(ctx context.Context, out io.Writer, flags logsHitsFlags, now time.Time) error {
+	filter, err := flags.filter()
+	if err != nil {
+		return err
+	}
+	start, end, err := flags.window(now)
+	if err != nil {
+		return err
+	}
+	gateway, err := openCommandGateway(ctx, flags.File, nil)
+	if err != nil {
+		return err
+	}
+	defer gateway.Close()
+	rsp := &logcenterpb.FacetsRsp{}
+	if err := rpcclient.InvokeChecked(ctx, gateway, logCenterSvc, "Facets", &logcenterpb.FacetsReq{StartAt: start, EndAt: end, Filter: filter}, rsp); err != nil {
+		return fmt.Errorf("统计字段取值：%w", err)
+	}
+	facets := make([]map[string]any, 0, len(rsp.GetFacets()))
+	for _, facet := range rsp.GetFacets() {
+		values := make([]map[string]any, 0, len(facet.GetValues()))
+		for _, v := range facet.GetValues() {
+			values = append(values, map[string]any{"value": v.GetValue(), "hits": v.GetHits()})
+		}
+		facets = append(facets, map[string]any{"field": facet.GetField(), "values": values})
+	}
+	return printJSON(out, map[string]any{
+		"start": logsTimeText(start), "end": logsTimeText(end), "logsql": rsp.GetLogsql(), "facets": facets,
 	})
 }
 

@@ -25,6 +25,8 @@ type LogCenterService interface {
 	Query(ctx context.Context, req *QueryReq) (*QueryRsp, error)
 
 	Hits(ctx context.Context, req *HitsReq) (*HitsRsp, error)
+
+	Facets(ctx context.Context, req *FacetsReq) (*FacetsRsp, error)
 }
 
 func LogCenterService_Ingest_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
@@ -81,6 +83,24 @@ func LogCenterService_Hits_Handler(svr interface{}, ctx context.Context, f serve
 	return rsp, nil
 }
 
+func LogCenterService_Facets_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &FacetsReq{}
+	filters, err := f(req)
+	if err != nil {
+		return nil, err
+	}
+	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
+		return svr.(LogCenterService).Facets(ctx, reqbody.(*FacetsReq))
+	}
+
+	var rsp interface{}
+	rsp, err = filters.Filter(ctx, req, handleFunc)
+	if err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
 // LogCenterServer_ServiceDesc descriptor for server.RegisterService.
 var LogCenterServer_ServiceDesc = server.ServiceDesc{
 	ServiceName: "trpc.moox.logcenter.LogCenter",
@@ -97,6 +117,10 @@ var LogCenterServer_ServiceDesc = server.ServiceDesc{
 		{
 			Name: "/trpc.moox.logcenter.LogCenter/Hits",
 			Func: LogCenterService_Hits_Handler,
+		},
+		{
+			Name: "/trpc.moox.logcenter.LogCenter/Facets",
+			Func: LogCenterService_Facets_Handler,
 		},
 	},
 }
@@ -121,6 +145,9 @@ func (s *UnimplementedLogCenter) Query(ctx context.Context, req *QueryReq) (*Que
 func (s *UnimplementedLogCenter) Hits(ctx context.Context, req *HitsReq) (*HitsRsp, error) {
 	return nil, errors.New("rpc Hits of service LogCenter is not implemented")
 }
+func (s *UnimplementedLogCenter) Facets(ctx context.Context, req *FacetsReq) (*FacetsRsp, error) {
+	return nil, errors.New("rpc Facets of service LogCenter is not implemented")
+}
 
 // END --------------------------------- Default Unimplemented Server Service --------------------------------- END
 
@@ -135,6 +162,8 @@ type LogCenterClientProxy interface {
 	Query(ctx context.Context, req *QueryReq, opts ...client.Option) (rsp *QueryRsp, err error)
 
 	Hits(ctx context.Context, req *HitsReq, opts ...client.Option) (rsp *HitsRsp, err error)
+
+	Facets(ctx context.Context, req *FacetsReq, opts ...client.Option) (rsp *FacetsRsp, err error)
 }
 
 type LogCenterClientProxyImpl struct {
@@ -200,6 +229,26 @@ func (c *LogCenterClientProxyImpl) Hits(ctx context.Context, req *HitsReq, opts 
 	callopts = append(callopts, c.opts...)
 	callopts = append(callopts, opts...)
 	rsp := &HitsRsp{}
+	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func (c *LogCenterClientProxyImpl) Facets(ctx context.Context, req *FacetsReq, opts ...client.Option) (*FacetsRsp, error) {
+	ctx, msg := codec.WithCloneMessage(ctx)
+	defer codec.PutBackMessage(msg)
+	msg.WithClientRPCName("/trpc.moox.logcenter.LogCenter/Facets")
+	msg.WithCalleeServiceName(LogCenterServer_ServiceDesc.ServiceName)
+	msg.WithCalleeApp("moox")
+	msg.WithCalleeServer("logcenter")
+	msg.WithCalleeService("LogCenter")
+	msg.WithCalleeMethod("Facets")
+	msg.WithSerializationType(codec.SerializationTypePB)
+	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
+	callopts = append(callopts, c.opts...)
+	callopts = append(callopts, opts...)
+	rsp := &FacetsRsp{}
 	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
 		return nil, err
 	}

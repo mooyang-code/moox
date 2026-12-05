@@ -29,13 +29,15 @@ type logsFakeRow struct {
 // logsFakeGateway 按日志中心的规则回答 Query：时间范围 [start, end)、按（时间、序号）排序、从游标之后取、多取一行判断 has_more。
 // 游标就是“时间/序号”，序号全局唯一。
 type logsFakeGateway struct {
-	now      func() time.Time
-	rows     []logsFakeRow
-	queries  []*logcenterpb.QueryReq
-	hits     *logcenterpb.HitsReq
-	hitsRsp  *logcenterpb.HitsRsp
-	failNext int
-	closed   bool
+	now       func() time.Time
+	rows      []logsFakeRow
+	queries   []*logcenterpb.QueryReq
+	hits      *logcenterpb.HitsReq
+	hitsRsp   *logcenterpb.HitsRsp
+	facets    *logcenterpb.FacetsReq
+	facetsRsp *logcenterpb.FacetsRsp
+	failNext  int
+	closed    bool
 }
 
 func (g *logsFakeGateway) Invoke(_ context.Context, service, method string, req, rsp any) error {
@@ -46,6 +48,10 @@ func (g *logsFakeGateway) Invoke(_ context.Context, service, method string, req,
 	case "Hits":
 		g.hits = proto.Clone(req.(proto.Message)).(*logcenterpb.HitsReq)
 		proto.Merge(rsp.(proto.Message), g.hitsRsp)
+		return nil
+	case "Facets":
+		g.facets = proto.Clone(req.(proto.Message)).(*logcenterpb.FacetsReq)
+		proto.Merge(rsp.(proto.Message), g.facetsRsp)
 		return nil
 	case "Query":
 	default:
@@ -294,6 +300,8 @@ func TestLogsCommandsRejectBadFlagsBeforeConnecting(t *testing.T) {
 		{[]string{"query", "--cursor", "c1", "--since", "2h"}, "--cursor 不能和 --since 一起用"},
 		{[]string{"query", "--cursor", "c1", "--end", "2026-12-04T08:00"}, "--cursor 不能和 --since 一起用"},
 		{[]string{"hits", "--since", "1h", "--start", "2026-12-04"}, "--since 与 --start 只能给一个"},
+		{[]string{"facets", "--since", "1h", "--start", "2026-12-04"}, "--since 与 --start 只能给一个"},
+		{[]string{"facets", "--field", "x"}, "要写成 键=值"},
 		{[]string{"tail", "--since", "-1m"}, "--since 要大于 0"},
 		{[]string{"tail", "--field", "x"}, "要写成 键=值"},
 	} {
@@ -353,6 +361,44 @@ func TestLogsHitsPrintsBuckets(t *testing.T) {
 	require.Len(t, printed.Buckets, 1)
 	assert.Equal(t, "2026-12-04T09:00:00.000Z", printed.Buckets[0]["time"])
 	assert.EqualValues(t, 2, printed.Buckets[0]["error"])
+}
+
+func TestLogsFacetsPrintsValues(t *testing.T) {
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	gateway := &logsFakeGateway{facetsRsp: &logcenterpb.FacetsRsp{
+		RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS}, Logsql: "fake",
+		Facets: []*logcenterpb.Facet{
+			{Field: "component", Values: []*logcenterpb.FacetValue{{Value: "trade", Hits: 7}, {Value: "admin", Hits: 2}}},
+			{Field: "caller"},
+		},
+	}}
+	useLogsGateway(t, gateway, now)
+	out, err := runLogsCommand(t, "facets", "--level", "error", "--since", "2h")
+	require.NoError(t, err)
+	require.NotNil(t, gateway.facets)
+	assert.Equal(t, now.Add(-2*time.Hour).UnixMilli(), gateway.facets.GetStartAt())
+	assert.Equal(t, now.UnixMilli(), gateway.facets.GetEndAt())
+	assert.True(t, proto.Equal(&logcenterpb.Filter{Levels: []string{"error"}}, gateway.facets.GetFilter()))
+	var printed struct {
+		Start  string `json:"start"`
+		LogsQL string `json:"logsql"`
+		Facets []struct {
+			Field  string `json:"field"`
+			Values []struct {
+				Value string `json:"value"`
+				Hits  uint64 `json:"hits"`
+			} `json:"values"`
+		} `json:"facets"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &printed))
+	assert.Equal(t, "2026-12-04T08:00:00.000Z", printed.Start)
+	assert.Equal(t, "fake", printed.LogsQL)
+	require.Len(t, printed.Facets, 2)
+	assert.Equal(t, "component", printed.Facets[0].Field)
+	require.Len(t, printed.Facets[0].Values, 2)
+	assert.Equal(t, "trade", printed.Facets[0].Values[0].Value)
+	assert.EqualValues(t, 7, printed.Facets[0].Values[0].Hits)
+	assert.Empty(t, printed.Facets[1].Values)
 }
 
 // logs tail 用替身验证不重不漏：日志陆续到达（各自晚 0～4 秒才查得到，同一毫秒有多行），中间有一次超过一页的突发和一次请求失败，
