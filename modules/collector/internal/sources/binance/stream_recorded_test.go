@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// testdata/stream/recorded 是 2026-10-21 在海外机（香港）录制的真实报文：同时段 200 根收盘 K 线与 REST 逐字段一致。
+// testdata/stream/recorded 是 2026-10-21 在交易机（香港）录制的真实报文：同时段 200 根收盘 K 线与 REST 逐字段一致。
 // 这里核对解码结果与报文里的原值一一对应（大小写键：v/V、q/Q 不混淆），事件种类与订阅回执正确。
 func TestDecodeRecordedBinanceMessages(t *testing.T) {
 	files, err := filepath.Glob(filepath.Join("testdata", "stream", "recorded", "*.json"))

@@ -47,7 +47,7 @@ egress_proxy:
     - '*.binance.com'
     - data-api.binance.vision
     - openapi.okx.com
-# 下架检测：安装时按拓扑渲染，没有出口代理（没配海外机）时为 false，只接受手工登记（collector delist register）。
+# 下架检测：安装时按拓扑渲染，没有出口代理（没配交易机）时为 false，只接受手工登记（collector delist register）。
 delist:
   auto_detect: true
 # Collector 进程直连外部数据源时的主动限流与冷却。整段可以不写，每一项都有代码默认值（旧配置不会因为缺这一段而失败）。

@@ -15,7 +15,7 @@ func productionTopology() Topology {
 	t := Topology{ControlHostID: "control", Hosts: []Host{
 		{ID: "control", Address: "203.0.113.10", Status: Enabled},
 		{ID: "storage", Address: "146.56.196.204", PrivateAddress: "10.206.0.5", Region: "ap-nanjing", Status: Enabled},
-		{ID: "overseas", Address: "43.132.204.177", PrivateAddress: "172.19.32.13", Region: "ap-hongkong", Status: Enabled},
+		{ID: "trading", Address: "43.132.204.177", PrivateAddress: "172.19.32.13", Region: "ap-hongkong", Status: Enabled},
 	}}
 	for _, host := range t.Hosts {
 		for _, id := range []string{"host-gateway", "host-agent"} {
@@ -23,9 +23,9 @@ func productionTopology() Topology {
 		}
 	}
 	for host, ids := range map[string][]string{
-		"control":  {"admin", "eventbus", "monitor", "collector", "factor-mgr", "strategy"},
-		"storage":  {"storage-primary", "storage-view"},
-		"overseas": {"egress-proxy", "trade", "collector-stream"},
+		"control": {"admin", "eventbus", "monitor", "collector", "factor-mgr", "strategy"},
+		"storage": {"storage-primary", "storage-view"},
+		"trading": {"egress-proxy", "trade", "collector-stream"},
 	} {
 		for _, id := range ids {
 			t.Deployments = append(t.Deployments, Deployment{HostID: host, ComponentID: id, Status: Enabled})
@@ -47,11 +47,11 @@ func TestTopologyRejectsInvalidDeploymentsAtomically(t *testing.T) {
 			}
 		}},
 		{"single replicas", func(c *Catalog, p *Topology) {
-			p.Deployments = append(p.Deployments, Deployment{HostID: "overseas", ComponentID: "collector", Status: Enabled})
+			p.Deployments = append(p.Deployments, Deployment{HostID: "trading", ComponentID: "collector", Status: Enabled})
 		}},
 		{"single on disabled host still counts", func(c *Catalog, p *Topology) {
 			p.Hosts[2].Status = Disabled
-			p.Deployments = append(p.Deployments, Deployment{HostID: "overseas", ComponentID: "collector", Status: Enabled})
+			p.Deployments = append(p.Deployments, Deployment{HostID: "trading", ComponentID: "collector", Status: Enabled})
 		}},
 		{"same-host port conflict", func(c *Catalog, p *Topology) { componentPtr(c, "trade").Health.Port = 11012 }},
 		{"unknown host", func(c *Catalog, p *Topology) { p.Deployments[0].HostID = "unknown" }},
@@ -98,7 +98,7 @@ func TestTopologyRejectsInvalidDeploymentsAtomically(t *testing.T) {
 func TestPortCollisionIsPerHostAndDisabledDeploymentHasNoListener(t *testing.T) {
 	c, p := mustCatalog(t), productionTopology()
 	componentPtr(&c, "egress-proxy").Health.Port = 20211 // same as storage-view, on another host
-	p.Deployments = append(p.Deployments, Deployment{HostID: "overseas", ComponentID: "collector", Status: Disabled})
+	p.Deployments = append(p.Deployments, Deployment{HostID: "trading", ComponentID: "collector", Status: Disabled})
 	if err := c.ValidateTopology(p); err != nil {
 		t.Fatal(err)
 	}
@@ -146,9 +146,9 @@ func TestCompileThreeHostRoutesAndCallerScopes(t *testing.T) {
 		routes  int
 		callers []string
 	}{
-		"control":  {161, []string{"collector", "collector-stream", "console", "factor-engine", "factor-mgr", "host-agent", "host-gateway", "monitor", "moox-cli", "strategy", "trade"}},
-		"storage":  {47, []string{"archive-mgr", "archive-worker", "collector", "collector-stream", "console", "factor-engine", "factor-mgr", "monitor", "moox-cli", "scf-collector", "strategy", "trade"}},
-		"overseas": {63, []string{"collector", "console", "moox-cli", "strategy"}},
+		"control": {161, []string{"collector", "collector-stream", "console", "factor-engine", "factor-mgr", "host-agent", "host-gateway", "monitor", "moox-cli", "strategy", "trade"}},
+		"storage": {47, []string{"archive-mgr", "archive-worker", "collector", "collector-stream", "console", "factor-engine", "factor-mgr", "monitor", "moox-cli", "scf-collector", "strategy", "trade"}},
+		"trading": {63, []string{"collector", "console", "moox-cli", "strategy"}},
 	}
 	for _, host := range p.Hosts {
 		compiled, err := c.Compile(p, host.ID)
@@ -165,7 +165,7 @@ func TestCompileThreeHostRoutesAndCallerScopes(t *testing.T) {
 		if err := compiled.Directory.Validate(); err != nil {
 			t.Fatalf("%s directory: %v", host.ID, err)
 		}
-		if !slices.Equal(compiled.Directory.Services["trpc.moox.storage.PrimaryStore"], []string{"storage"}) || !slices.Equal(compiled.Directory.Services["trpc.moox.trade.TradeConsoleService"], []string{"overseas"}) || !slices.Equal(compiled.Directory.Services["trpc.moox.hostagent.HostAgentMgr"], []string{"control", "overseas", "storage"}) {
+		if !slices.Equal(compiled.Directory.Services["trpc.moox.storage.PrimaryStore"], []string{"storage"}) || !slices.Equal(compiled.Directory.Services["trpc.moox.trade.TradeConsoleService"], []string{"trading"}) || !slices.Equal(compiled.Directory.Services["trpc.moox.hostagent.HostAgentMgr"], []string{"control", "storage", "trading"}) {
 			t.Fatal("directory does not represent the topology")
 		}
 		if len(compiled.Directory.Hosts) != 3 {
@@ -200,8 +200,8 @@ func TestCompileThreeHostRoutesAndCallerScopes(t *testing.T) {
 			if strings.Contains(caller, "*") || strings.Contains(caller, "@") || caller == "access" {
 				t.Fatalf("unexpanded or removed caller scope %q", caller)
 			}
-			if host.ID == "overseas" && c.ExternalIdentity(caller) {
-				t.Fatalf("外部身份 %s 不该出现在海外机（Trade、出口代理）的名单上", caller)
+			if host.ID == "trading" && c.ExternalIdentity(caller) {
+				t.Fatalf("外部身份 %s 不该出现在交易机（Trade、出口代理）的名单上", caller)
 			}
 		}
 		t.Logf("%s routes=%d callers=%v", host.ID, len(compiled.Routes), callers)
@@ -210,7 +210,7 @@ func TestCompileThreeHostRoutesAndCallerScopes(t *testing.T) {
 
 func TestCompilePreservesMethodSpecificPermissionBoundaries(t *testing.T) {
 	c := mustCatalog(t)
-	compiled, err := c.Compile(productionTopology(), "overseas")
+	compiled, err := c.Compile(productionTopology(), "trading")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -306,14 +306,14 @@ func TestCompileTracksRemoteDirectoryAndLocalACLChanges(t *testing.T) {
 func TestDisabledHostAndDeploymentWithdrawRoutes(t *testing.T) {
 	c, p := mustCatalog(t), productionTopology()
 	p.Hosts[2].Status = Disabled
-	compiled, err := c.Compile(p, "overseas")
+	compiled, err := c.Compile(p, "trading")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !compiled.Disabled || len(compiled.Routes) != 0 || len(compiled.Relays) != 0 {
 		t.Fatal("disabled host retains routes or relays")
 	}
-	if _, exists := compiled.Directory.Hosts["overseas"]; exists {
+	if _, exists := compiled.Directory.Hosts["trading"]; exists {
 		t.Fatal("disabled host retained in directory")
 	}
 	if len(compiled.Directory.Services["trpc.moox.trade.TradeConsoleService"]) != 0 {
@@ -328,8 +328,8 @@ func TestDisabledHostAndDeploymentWithdrawRoutes(t *testing.T) {
 	pull := slices.IndexFunc(control.Routes, func(route Route) bool {
 		return route.ServicePath == GatewayControlPath && route.Method == "PullSnapshot"
 	})
-	if pull < 0 || !slices.Equal(control.Routes[pull].Callers, []string{"host-gateway"}) || !slices.Equal(c.SigningCallers(p)["overseas"], []string{"host-gateway"}) {
-		t.Fatalf("disabled host cannot fetch its snapshot: %v", c.SigningCallers(p)["overseas"])
+	if pull < 0 || !slices.Equal(control.Routes[pull].Callers, []string{"host-gateway"}) || !slices.Equal(c.SigningCallers(p)["trading"], []string{"host-gateway"}) {
+		t.Fatalf("disabled host cannot fetch its snapshot: %v", c.SigningCallers(p)["trading"])
 	}
 	if signing := c.SigningCallers(p)["control"]; !slices.Contains(signing, "console") || !slices.Contains(signing, "admin") || slices.Contains(c.SigningCallers(p)["storage"], "console") {
 		t.Fatalf("console signs only on the host that runs admin: %v", signing)
@@ -439,10 +439,10 @@ func TestOutboundHostCompilesRelayAllowlist(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if control.Directory.Hosts["overseas"].Relay != "control" || control.Directory.Hosts["storage"].Relay != "" {
+	if control.Directory.Hosts["trading"].Relay != "control" || control.Directory.Hosts["storage"].Relay != "" {
 		t.Fatalf("directory relay = %+v", control.Directory.Hosts)
 	}
-	if len(control.Relays) != 1 || control.Relays[0].HostID != "overseas" {
+	if len(control.Relays) != 1 || control.Relays[0].HostID != "trading" {
 		t.Fatalf("relays = %+v", control.Relays)
 	}
 	relay := control.Relays[0]
@@ -459,7 +459,7 @@ func TestOutboundHostCompilesRelayAllowlist(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(storage.Relays) != 0 || storage.Directory.Hosts["overseas"].Relay != "control" {
+	if len(storage.Relays) != 0 || storage.Directory.Hosts["trading"].Relay != "control" {
 		t.Fatal("direct host must see the relay in its directory but carry no allowlist")
 	}
 	p.Hosts[2].Status = Disabled
@@ -674,8 +674,8 @@ func TestCompileIgnoresUnknownComponents(t *testing.T) {
 		{HostID: "control", ComponentID: "next-version-a", Status: Enabled},
 	}, p.Deployments...)
 	p.Deployments = append(p.Deployments,
-		Deployment{HostID: "overseas", ComponentID: "next-version-a", Status: Enabled},
-		Deployment{HostID: "overseas", ComponentID: "next-version-c", Status: Disabled},
+		Deployment{HostID: "trading", ComponentID: "next-version-a", Status: Enabled},
+		Deployment{HostID: "trading", ComponentID: "next-version-c", Status: Disabled},
 	)
 	if err := c.ValidateTopology(p); err == nil {
 		t.Fatal("Admin 写入时仍要拒绝不认识的组件")

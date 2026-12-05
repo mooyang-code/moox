@@ -210,9 +210,9 @@ func TestProxyStripsGatewayHeadersAndTellsGatewayControlTheVerifiedHost(t *testi
 	require.Equal(t, "", string(forwarded[gatewayauth.HeaderVerifiedHost]))
 	// 其他服务（含 SecretMgr）一律不额外注入网关内部头，外面带进来的 x-moox- 头全部剥除。
 	inbound["X-Moox-Verified-Caller"] = []byte("console")
-	forwarded = upstreamMetadata("trpc.moox.ops.SecretMgr", gatewayauth.Claims{Caller: "trade", Host: "overseas"}, inbound)
+	forwarded = upstreamMetadata("trpc.moox.ops.SecretMgr", gatewayauth.Claims{Caller: "trade", Host: "trading"}, inbound)
 	require.Equal(t, codec.MetaData{"trace": []byte("kept")}, forwarded)
-	forwarded = upstreamMetadata("trpc.moox.storage.PrimaryStore", gatewayauth.Claims{Caller: "trade", Host: "overseas"}, inbound)
+	forwarded = upstreamMetadata("trpc.moox.storage.PrimaryStore", gatewayauth.Claims{Caller: "trade", Host: "trading"}, inbound)
 	require.Equal(t, codec.MetaData{"trace": []byte("kept")}, forwarded)
 }
 

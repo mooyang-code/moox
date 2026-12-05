@@ -40,7 +40,7 @@ func bootstrapFixtureTopology() *pb.SyncTopologyReq {
 	return &pb.SyncTopologyReq{Hosts: []*pb.SyncTopologyHost{
 		{HostId: "control", Enabled: true, Address: "192.0.2.1", PrivateAddress: "control.internal.example.test", ComponentIds: []string{"admin", "collector"}},
 		{HostId: "storage", Enabled: true, Address: "192.0.2.2", ComponentIds: []string{"storage-primary", "storage-view"}},
-		{HostId: "overseas", Enabled: true, Address: "192.0.2.3", ComponentIds: []string{"egress-proxy", "trade"}},
+		{HostId: "trading", Enabled: true, Address: "192.0.2.3", ComponentIds: []string{"egress-proxy", "trade"}},
 	}}
 }
 
@@ -143,7 +143,7 @@ func TestBootstrapEmptyEnvironmentIssuesHostKeyAndRegistersOperator(t *testing.T
 	require.NotEqual(t, result.SignPublicKey, result.SCFCollectorPublicKey)
 
 	hosts, identities := registeredKeys(t, opts)
-	require.Equal(t, map[string]string{"control": result.SignPublicKey, "storage": "", "overseas": ""}, hosts, "别的主机到自己签发身份包时才有公钥")
+	require.Equal(t, map[string]string{"control": result.SignPublicKey, "storage": "", "trading": ""}, hosts, "别的主机到自己签发身份包时才有公钥")
 	require.Equal(t, map[string]string{"moox-cli": opts.operatorPublicKey, "scf-collector": result.SCFCollectorPublicKey}, identities)
 
 	// 主机证书：由 MooX CA 签给控制机的地址。
@@ -234,7 +234,7 @@ func TestBootstrapRetryKeepsKeysMasterCAAndTakesStatesFromTopology(t *testing.T)
 	hosts, deployments, err := dao.Read(context.Background())
 	require.NoError(t, err)
 	require.Equal(t, "disabled", hosts[slices.IndexFunc(hosts, func(h sysdeploy.HostRecord) bool { return h.HostID == "storage" })].Status)
-	require.Equal(t, "disabled", deployments[slices.IndexFunc(deployments, func(p sysdeploy.DeploymentRecord) bool { return p.HostID == "overseas" && p.ComponentID == "trade" })].Status)
+	require.Equal(t, "disabled", deployments[slices.IndexFunc(deployments, func(p sysdeploy.DeploymentRecord) bool { return p.HostID == "trading" && p.ComponentID == "trade" })].Status)
 }
 
 // 目标机上没有私钥（或和登记的对不上）：新生成一把并登记，旧公钥随即不在了，没有新旧并存。

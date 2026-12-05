@@ -496,10 +496,10 @@ button.ghost.away { visibility: hidden; }
     return right;
   }
   function syncShare() {
-    var c = blocks.control, overseasOn = blocks.overseas && blocks.overseas.toggle.checked;
+    var c = blocks.control, tradingOn = blocks.trading && blocks.trading.toggle.checked;
     Array.prototype.forEach.call(c.share.querySelectorAll('.choice'), function (choice) {
       var radio = choice.querySelector('input');
-      var disabled = choice.getAttribute('data-value') === 'overseas' && !overseasOn;
+      var disabled = choice.getAttribute('data-value') === 'trading' && !tradingOn;
       radio.disabled = disabled;
       if (disabled && radio.checked) c.share.querySelector('input[value=""]').checked = true;
       choice.classList.toggle('off', disabled);
@@ -537,7 +537,7 @@ button.ghost.away { visibility: hidden; }
   // ---------- 免密登录 ----------
   function loginTargets() {
     var list = [];
-    ['storage', 'control', 'overseas'].forEach(function (key) { if (cloudEnabled(key)) list.push(key); });
+    ['storage', 'control', 'trading'].forEach(function (key) { if (cloudEnabled(key)) list.push(key); });
     if (blocks.factor.toggle.checked) list.push('factor');
     return list;
   }
@@ -685,13 +685,13 @@ button.ghost.away { visibility: hidden; }
   }
   function serverCount() {
     var n = 0;
-    ['storage', 'control', 'overseas'].forEach(function (k) { if (cloudEnabled(k)) n++; });
+    ['storage', 'control', 'trading'].forEach(function (k) { if (cloudEnabled(k)) n++; });
     if (blocks.factor.toggle.checked) n++;
     return n;
   }
   function checkServers() {
     var problems = [];
-    ['storage', 'control', 'overseas'].forEach(function (key) {
+    ['storage', 'control', 'trading'].forEach(function (key) {
       if (!cloudEnabled(key)) return;
       var b = blocks[key], r = b.role, f = state.found[key];
       if (!b.ssh.ip.input.value.trim()) problems.push('请填写' + r.title + '的公网 IP');
@@ -714,14 +714,14 @@ button.ghost.away { visibility: hidden; }
     return {
       admin: { username: $('admin-username').value.trim(), password: $('admin-password').value },
       tencent: keys(),
-      servers: { storage: serverPayload('storage'), control: serverPayload('control'), overseas: serverPayload('overseas'), factor: blocks.factor.toggle.checked ? factorTarget() : null }
+      servers: { storage: serverPayload('storage'), control: serverPayload('control'), trading: serverPayload('trading'), factor: blocks.factor.toggle.checked ? factorTarget() : null }
     };
   }
 
   function renderReview() {
     var t = $('review-servers');
     t.replaceChildren();
-    ['storage', 'control', 'overseas'].forEach(function (key) {
+    ['storage', 'control', 'trading'].forEach(function (key) {
       var r = role(key), cell;
       if (key === 'control' && sharedWith()) cell = el('td', { class: 'muted', text: '和' + role(sharedWith()).title + '共用' });
       else if (!cloudEnabled(key)) cell = el('td', { class: 'muted', text: '不配置' });

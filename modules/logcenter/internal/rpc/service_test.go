@@ -40,7 +40,7 @@ func newEnv(t *testing.T) *env {
 }
 
 func batch(seq uint64, now time.Time) *logshippb.IngestReq {
-	return &logshippb.IngestReq{Component: "trade", Host: "overseas", Boot: "b1", BatchSeq: seq, Records: []*logshippb.LogRecord{
+	return &logshippb.IngestReq{Component: "trade", Host: "trading", Boot: "b1", BatchSeq: seq, Records: []*logshippb.LogRecord{
 		{LoggedAt: now.UnixMilli(), Level: "info", Message: "first", Seq: 1, TraceId: "t1", Fields: map[string]string{"symbol": "BTC-USDT"}},
 		{LoggedAt: now.UnixMilli() + 1, Level: "error", Message: "second", Seq: 2},
 		{LoggedAt: now.UnixMilli() + 2, Level: "verbose", Message: "dropped", Seq: 3},
@@ -71,7 +71,7 @@ func TestIngestQueryHits(t *testing.T) {
 	require.Len(t, q.GetRows(), 2)
 	first := q.GetRows()[0]
 	require.Equal(t, "trade", first.GetComponent())
-	require.Equal(t, "overseas", first.GetHost())
+	require.Equal(t, "trading", first.GetHost())
 	require.Equal(t, "b1", first.GetBoot())
 	require.EqualValues(t, 1, first.GetSeq())
 	require.Equal(t, "t1", first.GetTraceId())

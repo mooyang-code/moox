@@ -323,17 +323,17 @@ func TestSetupFirewallTargetsCoverRuntimeHosts(t *testing.T) {
 func TestSetupFirewallTargetsOpenExternalEntryForPublicSCFRegions(t *testing.T) {
 	manifest := &topology.Config{
 		HostCatalog: map[string]topology.HostDefinition{
-			"control":  {Address: "203.0.113.8", Region: "ap-guangzhou"},
-			"storage":  {Address: "203.0.113.10", Region: "ap-nanjing", ExternalEntry: true},
-			"overseas": {Address: "203.0.113.12", Region: "ap-hongkong", ExternalEntry: true},
+			"control": {Address: "203.0.113.8", Region: "ap-guangzhou"},
+			"storage": {Address: "203.0.113.10", Region: "ap-nanjing", ExternalEntry: true},
+			"trading": {Address: "203.0.113.12", Region: "ap-hongkong", ExternalEntry: true},
 		},
 		EventBus:    topology.EventBus{Port: 4222},
-		Deployments: map[string][]string{"control": {"admin"}, "storage": {"storage-primary", "eventbus"}, "overseas": {"trade"}},
+		Deployments: map[string][]string{"control": {"admin"}, "storage": {"storage-primary", "eventbus"}, "trading": {"trade"}},
 		SCFPlan: topology.SCFPlan{
 			Enabled: true,
 			Regions: map[string]topology.SCFPlanRegion{
 				"ap-nanjing":  {Network: topology.SCFNetworkVPC, VPCID: "vpc-1", SubnetID: "subnet-1", EntryHost: "storage"},
-				"ap-hongkong": {Network: topology.SCFNetworkVPC, VPCID: "vpc-2", SubnetID: "subnet-2", EntryHost: "overseas"},
+				"ap-hongkong": {Network: topology.SCFNetworkVPC, VPCID: "vpc-2", SubnetID: "subnet-2", EntryHost: "trading"},
 				"ap-seoul":    {Network: topology.SCFNetworkPublic, EntryHost: "storage"},
 				"ap-tokyo":    {Network: topology.SCFNetworkPublic, EntryHost: "storage"},
 			},
@@ -354,7 +354,7 @@ func TestSetupFirewallTargetsOpenExternalEntryForPublicSCFRegions(t *testing.T) 
 		return nil
 	}
 	assert.Contains(t, ports("storage"), "11004", "公网 SCF 地域的入口主机应自动放行 11004")
-	assert.NotContains(t, ports("overseas"), "11004", "仅被 VPC 地域引用的入口主机不对公网放行 11004")
+	assert.NotContains(t, ports("trading"), "11004", "仅被 VPC 地域引用的入口主机不对公网放行 11004")
 }
 
 func mustFirewallTargets(t *testing.T, manifest *topology.Config) []setupFirewallTarget {

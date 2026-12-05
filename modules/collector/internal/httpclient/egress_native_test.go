@@ -103,10 +103,10 @@ type directoryFixture struct{}
 func (directoryFixture) Fetch(_ context.Context, version string) (gatewayclient.DirectoryUpdate, error) {
 	const current = "v1"
 	return gatewayclient.DirectoryUpdate{Changed: version != current, Version: current,
-		Hosts: []servicecatalog.Host{{ID: "overseas", Address: "overseas.example.test", Status: servicecatalog.Enabled}},
+		Hosts: []servicecatalog.Host{{ID: "trading", Address: "trading.example.test", Status: servicecatalog.Enabled}},
 		Deployments: []servicecatalog.Deployment{
-			{HostID: "overseas", ComponentID: "collector", Status: servicecatalog.Enabled},
-			{HostID: "overseas", ComponentID: "egress-proxy", Status: servicecatalog.Enabled},
+			{HostID: "trading", ComponentID: "collector", Status: servicecatalog.Enabled},
+			{HostID: "trading", ComponentID: "egress-proxy", Status: servicecatalog.Enabled},
 		}}, nil
 }
 
@@ -179,14 +179,14 @@ func TestEgressTransportNativeLocalDirect(t *testing.T) {
 		}
 		return listener.Addr().String()
 	}))
-	credential := authtest.Component("collector", "overseas")
+	credential := authtest.Component("collector", "trading")
 	ca := httptest.NewTLSServer(http.NotFoundHandler())
 	defer ca.Close()
 	caFile := filepath.Join(root, "ca.crt")
 	require.NoError(t, os.WriteFile(caFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.Certificate().Raw}), 0600))
 	for _, serialization := range []int{codec.SerializationTypePB, codec.SerializationTypeJSON} {
 		t.Run(fmt.Sprint(serialization), func(t *testing.T) {
-			gateway, err := gatewayclient.New(gatewayclient.Config{Mode: gatewayclient.Internal, Credentials: credential, LocalHostID: "overseas", CAFile: caFile, Source: directoryFixture{}, Serialization: serialization})
+			gateway, err := gatewayclient.New(gatewayclient.Config{Mode: gatewayclient.Internal, Credentials: credential, LocalHostID: "trading", CAFile: caFile, Source: directoryFixture{}, Serialization: serialization})
 			require.NoError(t, err)
 			defer gateway.Close()
 			client, err := httpclient.NewEgressHTTPClient(gateway, []string{"*.binance.com", "data-api.binance.vision"})

@@ -14,7 +14,7 @@ import (
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/topology"
 )
 
-// sampleRequest 是三台独立的腾讯云服务器（存储、管理台、海外），不配因子计算机（地址用文档保留的测试网段）。
+// sampleRequest 是三台独立的腾讯云服务器（存储、管理台、交易），不配因子计算机（地址用文档保留的测试网段）。
 func sampleRequest() Request {
 	var request Request
 	request.Admin.Username = "admin"
@@ -22,7 +22,7 @@ func sampleRequest() Request {
 	request.Tencent = Keys{SecretID: "AKIDexample", SecretKey: "key-example"}
 	request.Servers.Storage = &Server{SSHTarget: SSHTarget{Address: "198.51.100.11", SSHUser: "ubuntu"}}
 	request.Servers.Control = &Server{SSHTarget: SSHTarget{Address: "198.51.100.10", SSHUser: "ubuntu"}}
-	request.Servers.Overseas = &Server{SSHTarget: SSHTarget{Address: "198.51.100.12", SSHUser: "ubuntu"}}
+	request.Servers.Trading = &Server{SSHTarget: SSHTarget{Address: "198.51.100.12", SSHUser: "ubuntu"}}
 	return request
 }
 
@@ -90,7 +90,7 @@ func TestRenderProducesAManifestTheCLIAccepts(t *testing.T) {
 	// 角色到组件的映射与示例模板的部署一致。
 	if !slices.Equal(manifest.Deployments["control"], []string{"admin", "monitor", "collector", "factor-mgr", "archive-mgr", "strategy", "logcenter"}) ||
 		!slices.Equal(manifest.Deployments["storage"], []string{"storage-primary", "storage-view", "eventbus"}) ||
-		!slices.Equal(manifest.Deployments["overseas"], []string{"trade", "egress-proxy", "collector-stream"}) {
+		!slices.Equal(manifest.Deployments["trading"], []string{"trade", "egress-proxy", "collector-stream"}) {
 		t.Fatalf("部署 = %+v", manifest.Deployments)
 	}
 	if manifest.EventBusHost().Address != manifest.HostCatalog["storage"].Address {
@@ -104,7 +104,7 @@ func TestRenderProducesAManifestTheCLIAccepts(t *testing.T) {
 // 地域、云厂商不让用户填：由公网 IP 在腾讯云里识别；腾讯云默认地域取管理台所在地域。
 func TestRegionsComeFromTheCloudNotTheUser(t *testing.T) {
 	manifest := render(t, sampleRequest())
-	for id, want := range map[string]string{"control": "ap-guangzhou", "storage": "ap-nanjing", "overseas": "ap-hongkong"} {
+	for id, want := range map[string]string{"control": "ap-guangzhou", "storage": "ap-nanjing", "trading": "ap-hongkong"} {
 		host := manifest.HostCatalog[id]
 		if host.Region != want || host.Provider != "tencent" {
 			t.Fatalf("%s：地域/云厂商 = %q/%q，应为 %q/tencent", id, host.Region, host.Provider, want)
@@ -114,9 +114,9 @@ func TestRegionsComeFromTheCloudNotTheUser(t *testing.T) {
 		t.Fatalf("腾讯云默认地域应取管理台所在地域，实际 %q", manifest.CloudRegion())
 	}
 	request := sampleRequest()
-	request.Servers.Control = &Server{SharedWith: RoleOverseas}
+	request.Servers.Control = &Server{SharedWith: RoleTrading}
 	if got := render(t, request).CloudRegion(); got != "ap-hongkong" {
-		t.Fatalf("管理台和海外服务器共用时，默认地域应为香港，实际 %q", got)
+		t.Fatalf("管理台和交易服务器共用时，默认地域应为香港，实际 %q", got)
 	}
 }
 
@@ -173,22 +173,22 @@ func TestRenderKeepsEverySecretOutOfTheTopologyFile(t *testing.T) {
 	}
 }
 
-// 只做 A 股、港股、美股时可以不配海外服务器。
-func TestOverseasServerIsOptional(t *testing.T) {
+// 只做 A 股、港股、美股时可以不配交易服务器。
+func TestTradingServerIsOptional(t *testing.T) {
 	request := sampleRequest()
-	request.Servers.Overseas = nil
+	request.Servers.Trading = nil
 	manifest := render(t, request)
-	if _, ok := manifest.HostCatalog["overseas"]; ok || manifest.ComponentHost("trade") != "" || manifest.ComponentHost("egress-proxy") != "" {
-		t.Fatalf("不配海外服务器时不应有交易与出口代理: %+v", manifest.Deployments)
+	if _, ok := manifest.HostCatalog["trading"]; ok || manifest.ComponentHost("trade") != "" || manifest.ComponentHost("egress-proxy") != "" {
+		t.Fatalf("不配交易服务器时不应有交易与出口代理: %+v", manifest.Deployments)
 	}
-	request.Servers.Control = &Server{SharedWith: RoleOverseas}
-	if err := renderErr(request, nil); err == nil || !strings.Contains(err.Error(), "没有配置海外服务器") {
-		t.Fatalf("没配海外服务器却选择共用，应提示，实际 %v", err)
+	request.Servers.Control = &Server{SharedWith: RoleTrading}
+	if err := renderErr(request, nil); err == nil || !strings.Contains(err.Error(), "没有配置交易服务器") {
+		t.Fatalf("没配交易服务器却选择共用，应提示，实际 %v", err)
 	}
 }
 
-func TestControlCanShareAServerWithStorageOrOverseas(t *testing.T) {
-	for _, target := range []struct{ role, host string }{{RoleStorage, "storage"}, {RoleOverseas, "overseas"}} {
+func TestControlCanShareAServerWithStorageOrTrading(t *testing.T) {
+	for _, target := range []struct{ role, host string }{{RoleStorage, "storage"}, {RoleTrading, "trading"}} {
 		request := sampleRequest()
 		// 共用时管理台自己的 IP 和密码不用填。
 		request.Servers.Control = &Server{SharedWith: target.role}
@@ -232,7 +232,7 @@ func TestFactorMachineIsAnOutboundDeploymentHost(t *testing.T) {
 
 func TestRenderedHostsCarryChineseLabels(t *testing.T) {
 	manifest := render(t, sampleRequest())
-	for id, want := range map[string]string{"control": "控制机", "storage": "存储机", "overseas": "海外机"} {
+	for id, want := range map[string]string{"control": "控制机", "storage": "存储机", "trading": "交易机"} {
 		if got := manifest.HostCatalog[id].Label; got != want {
 			t.Fatalf("%s 的中文名 = %q，应为 %q", id, got, want)
 		}
@@ -265,6 +265,16 @@ func TestFactorMachineMustPassTheEnvironmentCheck(t *testing.T) {
 	}
 }
 
+// 交易机在中国大陆时直接说明原因（collector-stream、出口代理要直连币安、OKX）。
+func TestTradingServerMustBeOutsideMainland(t *testing.T) {
+	cloud := newFakeCloud()
+	cloud.instances["198.51.100.12"] = Instance{Kind: "cvm", KindName: "云服务器", Region: "ap-guangzhou", RegionName: "广州", Name: "trading"}
+	_, err := Render(context.Background(), ptr(sampleRequest()), testEnv(cloud, &fakeProber{report: linuxReport()}))
+	if err == nil || !strings.Contains(err.Error(), "必须放在中国大陆以外") || !strings.Contains(err.Error(), "广州") {
+		t.Fatalf("交易机在广州时应报错，实际 %v", err)
+	}
+}
+
 func TestSameAddressIsExplained(t *testing.T) {
 	request := sampleRequest()
 	request.Servers.Control.Address = request.Servers.Storage.Address
@@ -272,9 +282,9 @@ func TestSameAddressIsExplained(t *testing.T) {
 		t.Fatalf("管理台与存储同 IP 时应提示选择共用，实际 %v", err)
 	}
 	request = sampleRequest()
-	request.Servers.Overseas.Address = request.Servers.Storage.Address
+	request.Servers.Trading.Address = request.Servers.Storage.Address
 	if err := renderErr(request, nil); err == nil || !strings.Contains(err.Error(), "需要分开") {
-		t.Fatalf("存储与海外同 IP 时应说明需要分开，实际 %v", err)
+		t.Fatalf("存储与交易机同 IP 时应说明需要分开，实际 %v", err)
 	}
 	request = sampleRequest()
 	request.Servers.Factor = &SSHTarget{Address: "198.51.100.11", SSHUser: "u"}
@@ -285,8 +295,8 @@ func TestSameAddressIsExplained(t *testing.T) {
 
 func TestRenderLeavesEverythingAfterTheTopologyUntouched(t *testing.T) {
 	request := sampleRequest()
-	// 不配海外机且存储机无 VPC 时不追加 [scf_plan]，拓扑之后的段落应与示例逐字一致。
-	request.Servers.Overseas = nil
+	// 不配交易机且存储机无 VPC 时不追加 [scf_plan]，拓扑之后的段落应与示例逐字一致。
+	request.Servers.Trading = nil
 	_, got := renderWith(t, request, nil)
 	marker := "\n[egress_proxy]\n"
 	want := exampleTemplate
@@ -348,7 +358,7 @@ func TestRenderRejectsInputThatCouldBreakTheFile(t *testing.T) {
 		"管理员密码为空":         func(r *Request) { r.Admin.Password = "" },
 		"缺少存储服务器":         func(r *Request) { r.Servers.Storage = nil },
 		"缺少管理台服务器":        func(r *Request) { r.Servers.Control = nil },
-		"存储服务器不能共用":       func(r *Request) { r.Servers.Storage.SharedWith = RoleOverseas },
+		"存储服务器不能共用":       func(r *Request) { r.Servers.Storage.SharedWith = RoleTrading },
 		"管理台共用未知角色":       func(r *Request) { r.Servers.Control.SharedWith = "nowhere" },
 		"管理台不能与因子机共用":     func(r *Request) { r.Servers.Control.SharedWith = RoleFactor },
 		"因子机缺地址":          func(r *Request) { r.Servers.Factor = &SSHTarget{SSHUser: "u"} },
@@ -406,11 +416,11 @@ func TestSetKeyFailsLoudlyWhenTheTemplateDrifts(t *testing.T) {
 func TestEveryGeneratedTopologyHasAnExternalEntry(t *testing.T) {
 	factorServer := &SSHTarget{Address: "192.0.2.30", SSHUser: "builder"}
 	cases := map[string]func(*Request){
-		"全部":      func(r *Request) { r.Servers.Factor = factorServer },
-		"只有必选主机":  func(r *Request) { r.Servers.Overseas = nil },
-		"有因子机没海外": func(r *Request) { r.Servers.Overseas, r.Servers.Factor = nil, factorServer },
-		"管理台共用存储": func(r *Request) { r.Servers.Control = &Server{SharedWith: RoleStorage} },
-		"管理台共用海外": func(r *Request) { r.Servers.Control = &Server{SharedWith: RoleOverseas} },
+		"全部":       func(r *Request) { r.Servers.Factor = factorServer },
+		"只有必选主机":   func(r *Request) { r.Servers.Trading = nil },
+		"有因子机没交易机": func(r *Request) { r.Servers.Trading, r.Servers.Factor = nil, factorServer },
+		"管理台共用存储":  func(r *Request) { r.Servers.Control = &Server{SharedWith: RoleStorage} },
+		"管理台共用交易机": func(r *Request) { r.Servers.Control = &Server{SharedWith: RoleTrading} },
 	}
 	for name, change := range cases {
 		request := sampleRequest()
@@ -430,7 +440,7 @@ func TestEveryGeneratedTopologyHasAnExternalEntry(t *testing.T) {
 	}
 }
 
-// 存储服务器是带私有网络的云服务器且配了海外机：按第一步密钥的 AppId 与存储服务器的 VPC、子网、私网 IP 生成 A 股（VPC）
+// 存储服务器是带私有网络的云服务器且配了交易机：按第一步密钥的 AppId 与存储服务器的 VPC、子网、私网 IP 生成 A 股（VPC）
 // 以及 crypto（首尔、东京公网地域直写存储机 11004）的 [scf_plan]。
 func TestRenderPlansStockCNCloudFunctionsInTheStorageVPC(t *testing.T) {
 	cloud := newFakeCloud()
@@ -475,12 +485,12 @@ func TestRenderPlansStockCNCloudFunctionsInTheStorageVPC(t *testing.T) {
 }
 
 // 存储服务器是轻量应用服务器（识别不到可绑定的 VPC）：
-// - 配了海外机时，自动为 crypto 生成首尔、东京公网地域（直写存储机 11004，不需要 VPC 或私网地址），不生成 stockcn；
-// - 没配海外机时，不生成 [scf_plan]，保持关闭。
+// - 配了交易机时，自动为 crypto 生成首尔、东京公网地域（直写存储机 11004，不需要 VPC 或私网地址），不生成 stockcn；
+// - 没配交易机时，不生成 [scf_plan]，保持关闭。
 func TestRenderLeavesCloudFunctionsOffWithoutStorageVPC(t *testing.T) {
 	manifest, raw := renderWith(t, sampleRequest(), nil)
 	if !manifest.SCFEnabled() {
-		t.Fatal("配了海外机时应自动打开 [scf_plan] 为 crypto 配海外公网地域")
+		t.Fatal("配了交易机时应自动打开 [scf_plan] 为 crypto 配境外公网地域")
 	}
 	if len(manifest.SCFPlan.Spaces) != 1 || manifest.SCFPlan.Spaces[0].SpaceID != "crypto" {
 		t.Fatalf("无 VPC 时只应生成 crypto 空间: %+v", manifest.SCFPlan.Spaces)
@@ -489,10 +499,10 @@ func TestRenderLeavesCloudFunctionsOffWithoutStorageVPC(t *testing.T) {
 		t.Fatal("无 VPC 空间时不应写入 private_address")
 	}
 
-	noOverseas := sampleRequest()
-	noOverseas.Servers.Overseas = nil
-	if render(t, noOverseas).SCFEnabled() {
-		t.Fatal("没有 VPC 且没配海外机时不应打开 [scf_plan]")
+	noTrading := sampleRequest()
+	noTrading.Servers.Trading = nil
+	if render(t, noTrading).SCFEnabled() {
+		t.Fatal("没有 VPC 且没配交易机时不应打开 [scf_plan]")
 	}
 }
 
@@ -538,7 +548,7 @@ func TestRenderCloudFunctionPlanGuards(t *testing.T) {
 	}
 }
 
-// 入口主机优先选存储服务器（同地域走内网）；存储服务器是轻量服务器没有可用 VPC 时，stockcn 退而选海外服务器的外部入口，crypto 仍走公网直连存储机。
+// 入口主机优先选存储服务器（同地域走内网）；存储服务器是轻量服务器没有可用 VPC 时，stockcn 退而选交易服务器的外部入口，crypto 仍走公网直连存储机。
 func TestRenderPrefersStorageRegionForCloudFunctions(t *testing.T) {
 	plan := func(cloud *fakeCloud) renderedManifest {
 		rendered, err := Render(context.Background(), ptr(sampleRequest()), testEnv(cloud, &fakeProber{report: linuxReport()}))
@@ -566,8 +576,8 @@ func TestRenderPrefersStorageRegionForCloudFunctions(t *testing.T) {
 	fallback := newFakeCloud() // 存储服务器是轻量服务器（没有 VPC）
 	fallback.instances["198.51.100.12"] = Instance{Kind: "cvm", Region: "ap-hongkong", Name: "hk", VpcID: "vpc-hk", SubnetID: "subnet-hk", PrivateIP: "172.19.0.5"}
 	manifest = plan(fallback)
-	if !manifest.SCFEnabled() || manifest.SCFPlan.Regions["ap-hongkong"].EntryHost != "overseas" || !slices.Equal(spaceMarkets(manifest, "stockcn")["equity"], []string{"ap-hongkong"}) {
-		t.Fatalf("存储服务器不可用时应退到海外服务器：%+v", manifest.SCFPlan)
+	if !manifest.SCFEnabled() || manifest.SCFPlan.Regions["ap-hongkong"].EntryHost != "trading" || !slices.Equal(spaceMarkets(manifest, "stockcn")["equity"], []string{"ap-hongkong"}) {
+		t.Fatalf("存储服务器不可用时应退到交易服务器：%+v", manifest.SCFPlan)
 	}
 	if !slices.Equal(spaceMarkets(manifest, "crypto")["spot"], []string{"ap-seoul", "ap-tokyo"}) || manifest.SCFPlan.Regions["ap-seoul"].EntryHost != "storage" {
 		t.Fatalf("crypto 仍应走公网直连存储机：%+v", manifest.SCFPlan)

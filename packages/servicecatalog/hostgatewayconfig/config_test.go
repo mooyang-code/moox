@@ -8,7 +8,7 @@ import (
 )
 
 func TestConfigRoundTripAndReleaseRelativePaths(t *testing.T) {
-	for _, host := range []string{"control", "overseas"} {
+	for _, host := range []string{"control", "trading"} {
 		config := Default(host, "control", "2001:db8::1")
 		raw, err := Encode(config)
 		if err != nil {

@@ -35,7 +35,7 @@ scf_plan:
   entry_routes:
     ap-hongkong:
       entry_address: 172.19.32.13:11004
-      entry_host: overseas
+      entry_host: trading
     ap-shanghai:
       entry_address: 2.2.2.2:11004
       entry_host: storage

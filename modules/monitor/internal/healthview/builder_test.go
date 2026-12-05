@@ -151,13 +151,13 @@ func TestDisabledHostAgentDoesNotTurnAnEnabledHostIntoSilenceFailure(t *testing.
 
 // 主机从拓扑中删除（移除旧主机）：旧主机上的采集代理不再显示；拓扑未知时照常显示。
 func TestAgentOfRemovedHostIsNeitherListedNorAlerted(t *testing.T) {
-	facts := observability.Overview{TopologyKnown: true, Topology: &domain.TopologySnapshot{Hosts: []domain.TopologyHost{{HostID: "overseas", Status: "enabled"}}}, Hosts: []observability.HostStatus{
+	facts := observability.Overview{TopologyKnown: true, Topology: &domain.TopologySnapshot{Hosts: []domain.TopologyHost{{HostID: "trading", Status: "enabled"}}}, Hosts: []observability.HostStatus{
 		{HostID: "legacy-1", Status: "down", LastSeenAt: time.Now().Add(-time.Hour)},
-		{HostID: "overseas", Status: "healthy", LastSeenAt: time.Now()},
+		{HostID: "trading", Status: "healthy", LastSeenAt: time.Now()},
 	}}
 	view := projectFacts(facts)
 	require.Len(t, view.Hosts, 1)
-	require.Equal(t, "overseas", view.Hosts[0].HostId)
+	require.Equal(t, "trading", view.Hosts[0].HostId)
 
 	facts.Topology = nil
 	view = projectFacts(facts)

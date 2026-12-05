@@ -393,7 +393,7 @@ func describe(state loaded, where string) Overview {
 	}
 }
 
-// describeServers 按用途排序列出主机：管理台、数据存储、海外、因子机，其余在后。
+// describeServers 按用途排序列出主机：管理台、数据存储、交易、因子机，其余在后。
 func describeServers(m topology.Config) []ServerView {
 	ids := make([]string, 0, len(m.HostCatalog))
 	for id := range m.HostCatalog {
@@ -411,7 +411,7 @@ func describeServers(m topology.Config) []ServerView {
 		for _, use := range []struct {
 			label      string
 			components []string
-		}{{"管理台", []string{"admin"}}, {"数据存储", []string{"storage-primary"}}, {"海外接入与交易", []string{"trade", "egress-proxy", "collector-stream"}}, {"因子计算", []string{"factor-engine"}}} {
+		}{{"管理台", []string{"admin"}}, {"数据存储", []string{"storage-primary"}}, {"交易与交易所接入", []string{"trade", "egress-proxy", "collector-stream"}}, {"因子计算", []string{"factor-engine"}}} {
 			for _, component := range use.components {
 				if slices.Contains(placed, component) {
 					server.Uses = append(server.Uses, use.label)
@@ -422,7 +422,7 @@ func describeServers(m topology.Config) []ServerView {
 		servers = append(servers, server)
 	}
 	rank := func(server ServerView) int {
-		for i, use := range []string{"管理台", "数据存储", "海外接入与交易", "因子计算"} {
+		for i, use := range []string{"管理台", "数据存储", "交易与交易所接入", "因子计算"} {
 			if slices.Contains(server.Uses, use) {
 				return i
 			}

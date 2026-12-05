@@ -64,7 +64,7 @@ func TestHostBundleIssuesOneKeyPerHostAndReusesItOnRedeploy(t *testing.T) {
 	require.NoError(t, err)
 	closeAdminCLIDB(db)
 	issued := map[string]string{"control": bootstrap.SignPublicKey}
-	for _, hostID := range []string{"storage", "overseas"} {
+	for _, hostID := range []string{"storage", "trading"} {
 		first := runHostBundleFixture(t, opts, hostBundleRun{hostID: hostID})
 		require.Equal(t, hostID, first.HostID)
 		require.Equal(t, "control", first.ControlHostID)

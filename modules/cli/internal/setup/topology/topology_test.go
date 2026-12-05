@@ -46,16 +46,16 @@ func TestParseRepositoryExample(t *testing.T) {
 	assert.Equal(t, "storage", cfg.EventBusHost().Name)
 	assert.True(t, cfg.HasEgressProxy())
 	assert.Equal(t, "outbound", cfg.HostByID("factor").Reachability)
-	// 外部入口：存储机、海外机开，控制机、因子机不开；默认入口是存储机。
+	// 外部入口：存储机、交易机开，控制机、因子机不开；默认入口是存储机。
 	assert.True(t, cfg.HostByID("storage").ExternalEntry)
-	assert.True(t, cfg.HostByID("overseas").ExternalEntry)
+	assert.True(t, cfg.HostByID("trading").ExternalEntry)
 	assert.False(t, cfg.HostByID("control").ExternalEntry)
 	assert.False(t, cfg.HostByID("factor").ExternalEntry)
 	assert.Equal(t, "storage", cfg.EntryHost().Name)
 	topology, err := cfg.Topology()
 	require.NoError(t, err)
 	for _, host := range topology.Hosts {
-		assert.Equal(t, host.ID == "storage" || host.ID == "overseas", host.ExternalEntry, host.ID)
+		assert.Equal(t, host.ID == "storage" || host.ID == "trading", host.ExternalEntry, host.ID)
 	}
 	assert.Empty(t, cfg.Overrides)
 }
@@ -127,6 +127,7 @@ func TestParseValidatesTopology(t *testing.T) {
 		"停用不在部署里的组件":     {validConfig + "\n[deployments_disabled]\ncontrol = [\"collector\"]\n", "deployments_disabled"},
 		"停用受保护组件":        {validConfig + "\n[deployments_disabled]\ncontrol = [\"admin\"]\n", "deployments"},
 		"停用控制机":          {strings.Replace(validConfig, `region = "ap-nanjing"`, "region = \"ap-nanjing\"\nenabled = false", 1), "control host"},
+		"交易所接入组件在大陆":     {strings.Replace(validConfig, `control = ["admin", "eventbus"]`, `control = ["admin", "eventbus", "egress-proxy"]`, 1), "必须部署在中国大陆以外"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := Parse([]byte(tc.body))

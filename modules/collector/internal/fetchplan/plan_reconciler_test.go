@@ -928,13 +928,13 @@ func TestBackfillFunctionIsRecreatedWhenEntryIdentityChanges(t *testing.T) {
 
 	r.Entry = func(region string) (map[string]string, error) {
 		access, err := testSCFEntryEnvironment(region)
-		access["MOOX_ENTRY_HOST"] = "overseas"
+		access["MOOX_ENTRY_HOST"] = "trading"
 		return access, err
 	}
 	_, err = r.EnsureBackfillFunction(context.Background(), "spot")
 	require.NoError(t, err)
 	require.Equal(t, ensures+1, h.cloud.countOps("ensure", name), "访问入口变了要重新 Ensure")
-	require.Equal(t, "overseas", h.mustFunction(name).Info.Environment["MOOX_ENTRY_HOST"])
+	require.Equal(t, "trading", h.mustFunction(name).Info.Environment["MOOX_ENTRY_HOST"])
 	require.Zero(t, h.cloud.client.Count("DeleteFunction"))
 	require.Equal(t, 1, h.cloud.client.Count("CreateFunction"))
 }

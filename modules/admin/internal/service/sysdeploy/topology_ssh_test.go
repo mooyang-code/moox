@@ -129,7 +129,7 @@ func TestUndeclaredHostLosesSSHCredential(t *testing.T) {
 	require.NoError(t, syncHost(dao, spec))
 	_, err := dao.ReplaceTopology(ctx, &pb.SyncTopologyReq{Hosts: topologySpecs()[:2]})
 	require.NoError(t, err)
-	_, err = secretdao.GetSystemSecret(dao.db, sshTestKey, secretmodel.SSHHostSecretID("overseas"))
+	_, err = secretdao.GetSystemSecret(dao.db, sshTestKey, secretmodel.SSHHostSecretID("trading"))
 	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
 }
 
@@ -155,28 +155,28 @@ func TestServiceClosesSessionsOfChangedHostsOnly(t *testing.T) {
 	closer := &recordingCloser{}
 	service.SetSessionCloser(closer)
 	ctx := context.Background()
-	declared := func(overseas *pb.SyncTopologyHost) *pb.SyncTopologyReq {
+	declared := func(trading *pb.SyncTopologyHost) *pb.SyncTopologyReq {
 		return &pb.SyncTopologyReq{Hosts: []*pb.SyncTopologyHost{
 			{HostId: "control", Enabled: true, Address: "control.example.test", ComponentIds: []string{"admin", "collector"}},
 			{HostId: "storage", Enabled: true, Address: "storage.example.test", ComponentIds: []string{"storage-primary", "storage-view"}},
-			overseas,
+			trading,
 		}}
 	}
-	overseas := &pb.SyncTopologyHost{HostId: "overseas", Enabled: true, Address: "compute.example.test", ComponentIds: []string{"trade", "egress-proxy"}, Label: "海外机", SshPort: 22, SshUser: "u", SshAuthType: "password", SshSecret: "p"}
-	rsp, err := service.SyncTopology(ctx, declared(overseas))
+	trading := &pb.SyncTopologyHost{HostId: "trading", Enabled: true, Address: "compute.example.test", ComponentIds: []string{"trade", "egress-proxy"}, Label: "交易机", SshPort: 22, SshUser: "u", SshAuthType: "password", SshSecret: "p"}
+	rsp, err := service.SyncTopology(ctx, declared(trading))
 	require.NoError(t, err)
 	require.Equal(t, pb.ErrorCode_SUCCESS, rsp.GetRetInfo().GetCode(), rsp.GetRetInfo().GetMsg())
-	require.Equal(t, []string{"overseas"}, closer.hosts, "只有 SSH 信息变了的主机关会话")
+	require.Equal(t, []string{"trading"}, closer.hosts, "只有 SSH 信息变了的主机关会话")
 
-	bad, err := service.SyncTopology(ctx, declared(&pb.SyncTopologyHost{HostId: "overseas", Enabled: true, Address: "compute.example.test", ComponentIds: []string{"trade", "egress-proxy"}, SshPort: 22, SshUser: "u", SshAuthType: "password"}))
+	bad, err := service.SyncTopology(ctx, declared(&pb.SyncTopologyHost{HostId: "trading", Enabled: true, Address: "compute.example.test", ComponentIds: []string{"trade", "egress-proxy"}, SshPort: 22, SshUser: "u", SshAuthType: "password"}))
 	require.NoError(t, err)
 	require.Equal(t, pb.ErrorCode_INVALID_PARAM, bad.GetRetInfo().GetCode())
 	require.Len(t, closer.hosts, 1, "失败的同步不关闭会话")
 
-	list, err := service.ListHosts(ctx, &pb.ListDeploymentHostsReq{HostId: "overseas"})
+	list, err := service.ListHosts(ctx, &pb.ListDeploymentHostsReq{HostId: "trading"})
 	require.NoError(t, err)
 	require.Len(t, list.GetHosts(), 1)
-	require.Equal(t, "海外机", list.GetHosts()[0].GetLabel())
+	require.Equal(t, "交易机", list.GetHosts()[0].GetLabel())
 	require.EqualValues(t, 22, list.GetHosts()[0].GetSshPort())
 	require.Equal(t, "u", list.GetHosts()[0].GetSshUser())
 }
