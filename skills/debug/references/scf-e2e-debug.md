@@ -45,7 +45,7 @@ bin/moox-cli collector fetch-plan show --file ./moox.toml --space-id crypto
 bin/moox-cli collector function list --file ./moox.toml --space-id crypto --drift
 ```
 
-`collector function list` 是只读的：Collector 从腾讯云读回计划里的每个函数，比对是否存在、定时器（cron、是否启用、qualifier、message）、环境里的分配哈希（`MOOX_MARKET_FETCH_ASSIGNMENT_HASH`）和代码包。列表不比对入口地址和调用方身份（`MOOX_ENTRY_ADDRESS`、`MOOX_ENTRY_HOST`、`MOOX_CALLER_KEY_ID`），这几项只由对账器在读回修复时比对并改回。`--drift` 只保留不一致的；符合本空间命名格式但不在任何计划里的函数列在 `unplanned` 下，它们的定时器已停，确认后用 `collector function delete` 删除。旧云账号下创建的函数 Collector 看不到，用 `collector function inspect` 查找。
+`collector function list` 是只读的：Collector 从腾讯云读回计划里的每个函数，比对是否存在、定时器（cron、是否启用、qualifier、message）、环境里的分配哈希（`MOOX_MARKET_FETCH_ASSIGNMENT_HASH`）和代码包。列表不比对入口地址和调用方身份（`MOOX_ENTRY_ADDRESS`、`MOOX_ENTRY_HOST`、`MOOX_CALLER_KEY_ID`），这几项只由对账器在读回修复时比对并改回。`--drift` 只保留不一致的；本空间命名空间（`moox-<空间>-plan`）里不在任何计划中的函数列在 `unplanned` 下，它们的定时器已停，确认后用 `collector function delete` 删除。旧云账号下创建的函数 Collector 看不到，用 `collector function inspect` 查找。
 
 ## 控制面检查
 
