@@ -219,7 +219,7 @@ type KlineResampleConfig struct {
 	MaxReadKeys int `yaml:"max_read_keys"`
 }
 
-// DelistConfig 控制下架检测。AutoDetect 为 false 时不轮询币安现货、币安 U 本位、OKX 永续三个来源，
+// DelistConfig 控制下架检测。AutoDetect 为 false 时不轮询币安现货、币安 U 本位、OKX 现货与永续这些来源，
 // 手工登记（collector delist register）照常可用。默认 true：配置里没写时保持自动检测。
 type DelistConfig struct {
 	AutoDetect bool `yaml:"auto_detect"`
