@@ -478,7 +478,7 @@ func (h *planHarness) reconciler() *PlanReconciler {
 func (h *planHarness) buildReconciler() *PlanReconciler {
 	return &PlanReconciler{
 		SpaceID: "crypto", Options: testPlanOptions(),
-		Deploy: PlanDeploy{CloudAccountID: testAccount, PackageName: testPackageName, Namespace: "default", MemoryMB: 64, Networks: map[string]PlanNetwork{"ap-nanjing": {VPCID: "vpc-1", SubnetID: "subnet-1"}},
+		Deploy: PlanDeploy{CloudAccountID: testAccount, PackageName: testPackageName, MemoryMB: 64, Networks: map[string]PlanNetwork{"ap-nanjing": {VPCID: "vpc-1", SubnetID: "subnet-1"}},
 			BaseEnvironment: map[string]string{"MOOX_SPACE_ID": "crypto"}},
 		Groups: &GroupBuilder{Tasks: h.tasks, Symbols: h.symbols},
 		Store:  h.store, Storage: h.registrar, Cloud: h.cloud, Entry: testSCFEntryEnvironment, Lateness: h.lateness, Activity: h.activity,
@@ -561,20 +561,27 @@ func (h *planHarness) appliedContent() *FetchPlanContent {
 	return h.content(record)
 }
 
-// scfRef 返回函数在假腾讯云里的位置：地域取函数名的倒数第二段，命名空间按 NamespaceFor（测试里不分片）。
+// scfRef 返回函数在假腾讯云里的位置：地域取函数名的倒数第二段（定时与补采函数都是），命名空间是本空间的
+// moox-crypto-plan（测试里不分片）。
 func scfRef(name string) tencentscf.FunctionRef {
 	parts := strings.Split(name, "-")
 	region := "ap-nanjing"
 	if len(parts) >= 2 {
 		region = "ap-" + parts[len(parts)-2]
 	}
-	if strings.Contains(name, "backfill") {
-		region = "ap-" + parts[len(parts)-1]
-	}
-	return tencentscf.FunctionRef{Region: region, Namespace: "default", FunctionName: name}
+	return tencentscf.FunctionRef{Region: region, Namespace: testNamespace, FunctionName: name}
 }
 
-// opKeyOf 返回函数在操作表与读回缓存里的键（地域/命名空间/函数名，测试里命名空间是 default）。
+// testNamespace 是测试空间 crypto 的命名空间。
+const testNamespace = "moox-crypto-plan"
+
+// staleShard 是测试空间的第二片命名空间：测试里不分片，放在这里的函数都不在计划里，用来造本空间留下的旧副本。
+const staleShard = testNamespace + "-2"
+
+// testSpotMarket 是测试任务（标签 binance_spot）的计划市场。
+var testSpotMarket = marketfetch.PlanMarket{MarketID: "crypto", InstrumentType: "spot", Provider: "binance", SourceID: "binance", MarketType: "spot"}
+
+// opKeyOf 返回函数在操作表与读回缓存里的键（地域/命名空间/函数名，测试里命名空间是 moox-crypto-plan）。
 func opKeyOf(name string) string {
 	ref := scfRef(name)
 	return ref.Region + "/" + ref.Namespace + "/" + name

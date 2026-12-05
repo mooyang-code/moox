@@ -47,7 +47,7 @@ func TestValidateCollectionTaskTagRoutesExtraFields(t *testing.T) {
 	require.ErrorContains(t, validate("1d", `"close","basis"`, "binance_spot"), "输出字段 basis 只支持 1h 频率")
 	require.ErrorContains(t, validate("1m", `"close","funding_rate"`, "binance_swap"), "输出字段 funding_rate 只支持 1h、1d 频率")
 	// 标签的市场下没有来源。
-	require.ErrorContains(t, validate("1h", `"close","basis","funding_rate"`, "binance_spot"), "输出字段 funding_rate 在标签 binance_spot 的市场 spot 下没有来源")
+	require.ErrorContains(t, validate("1h", `"close","basis","funding_rate"`, "binance_spot"), "输出字段 funding_rate 在标签 binance_spot 的市场 spot（数据源 binance）下没有来源")
 	// 不是附加字段的输出字段不受这条规则约束。
 	require.NoError(t, validate("1m", `"close","volume"`, "binance_spot"))
 

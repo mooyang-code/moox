@@ -504,14 +504,14 @@ func (f *regionFunctions) BackfillRegion(string) (string, bool) {
 	return "ap-nanjing", true
 }
 
-func (f *regionFunctions) EnsureBackfillFunctionIn(_ context.Context, _, region string) (string, error) {
+func (f *regionFunctions) EnsureBackfillFunctionIn(_ context.Context, _ marketfetch.PlanMarket, region string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.regionsUsed = append(f.regionsUsed, region)
 	if f.broken[region] {
 		return "", errors.New("函数建不出来")
 	}
-	return "moox-fetch-plan-backfill-crypto-spot-" + region, nil
+	return "moox-crypto-binance-spot-" + region + "-backfill", nil
 }
 
 // 速率上限：令牌够就立刻放行，取消上下文时返回错误。
@@ -581,7 +581,7 @@ func TestSeedChunksSkipFullRegions(t *testing.T) {
 	provider := &regionFunctions{regions: []string{"ap-singapore", "ap-tokyo"}}
 	b.Functions = func(string) FunctionProvider { return provider }
 	// 新加坡已经被别的分块占满。
-	require.True(t, b.acquireFunction(functionKey("crypto", "spot", "ap-singapore"), 1))
+	require.True(t, b.acquireFunction(functionKey("crypto", "binance-spot", "ap-singapore"), 1))
 	b.Refill = false
 	ctx := context.Background()
 	require.NoError(t, b.SeedTick(ctx, "crypto"))

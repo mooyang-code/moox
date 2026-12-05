@@ -62,7 +62,7 @@ func TestSchedulerRunUsesRequestIDAsTraceID(t *testing.T) {
 		Datasets: []marketfetch.PlanDataset{{DatasetID: "bars_1m", Frequency: "1m", LatenessS: 600, Copies: []marketfetch.PlanCopy{{From: 1000, Hash: "h", Count: 250, Subjects: subjects}}}}}
 	require.NoError(t, plan.Validate())
 	scheduled := time.Now().UTC().Truncate(time.Minute)
-	NewScheduler(executor).run(context.Background(), "spot", plan, scheduled)
-	want := FunctionName("crypto") + "-spot-" + scheduled.Format("200601021504")
+	NewScheduler(executor).run(context.Background(), "local-crypto-binance-spot", plan, scheduled)
+	want := "local-crypto-binance-spot-" + scheduled.Format("200601021504")
 	require.Equal(t, []string{want, want}, traces, "250 个标的切成两次请求，共用这一轮的号")
 }

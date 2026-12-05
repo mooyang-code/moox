@@ -123,6 +123,8 @@ func newTradingStatusRunner(storage *subjectsync.StorageClient, listers subjects
 				if !cryptoEnabled {
 					continue
 				}
+				// 交易所的产品列表只能判定这家交易所的标签。
+				entry.TagSource = "binance"
 				marketType := job.MarketType
 				if listers[subjectsync.ListerKey{MarketID: marketID, Source: "binance", InstrumentType: marketType}] == nil {
 					return nil, fmt.Errorf("trading_status: %s 没有币安 %s 的标的列表", marketID, marketType)

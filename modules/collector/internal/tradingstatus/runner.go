@@ -39,17 +39,37 @@ type Source interface {
 	Check(ctx context.Context, subjects []string) (map[string]string, error)
 }
 
-// Job 是一个市场的检测任务：这个空间里 market_type 相同的标签共用一份结果。
+// Job 是一个市场的检测任务：这个空间里 market_type 相同（TagSource 非空时还要 sync.source 相同）的标签共用一份结果。
 type Job struct {
 	SpaceID    string
 	MarketType string
+	// TagSource 只检测 sync.source 是它的标签（crypto 每家交易所各查各的产品列表）；为空表示不按来源筛
+	// （股票的标签来源是东方财富、CNBC 等，检测统一用腾讯快照）。
+	TagSource string
 	// Cron、Timezone 决定定时触发的时刻（标准 5 段 cron）。
 	Cron     string
 	Timezone string
 	Source   Source
 }
 
-func (j Job) name() string { return j.SpaceID + "/" + j.MarketType }
+func (j Job) name() string {
+	if j.TagSource == "" {
+		return j.SpaceID + "/" + j.MarketType
+	}
+	return j.SpaceID + "/" + j.TagSource + "-" + j.MarketType
+}
+
+// matches 判断任务是否在 Run 的范围里：spaceID、source、marketType 为空表示不限；不按来源筛的任务对任何来源都算。
+func (j Job) matches(spaceID, source, marketType string) bool {
+	return (spaceID == "" || j.SpaceID == spaceID) && (marketType == "" || j.MarketType == marketType) &&
+		(source == "" || j.TagSource == "" || strings.EqualFold(j.TagSource, source))
+}
+
+// coversTag 判断标签归这个任务检测。
+func (j Job) coversTag(tag *pb.Tag) bool {
+	return tag.GetSpaceId() == j.SpaceID && tagattr.MarketType(tag) == j.MarketType &&
+		(j.TagSource == "" || strings.EqualFold(tagattr.Source(tag), j.TagSource))
+}
 
 // Runner 按 cron 运行各市场的检测，也可以立即运行某个市场。写 Storage 只在状态有变化时发生。
 type Runner struct {
@@ -92,20 +112,19 @@ func (r *Runner) RunDueAt(ctx context.Context, now time.Time) error {
 
 // RunAll 立即运行全部任务（Collector 启动后跑一次）。
 func (r *Runner) RunAll(ctx context.Context) error {
-	return r.Run(ctx, "", "")
+	return r.Run(ctx, "", "", "")
 }
 
-// Run 立即运行匹配的任务：spaceID、marketType 为空表示不限。推送侧发现疑似下架、手工触发时用。
-func (r *Runner) Run(ctx context.Context, spaceID, marketType string) error {
+// Run 立即运行匹配的任务：spaceID、source（标签来源）、marketType 为空表示不限。推送侧发现疑似下架、手工触发时用。
+func (r *Runner) Run(ctx context.Context, spaceID, source, marketType string) error {
 	if r == nil {
 		return nil
 	}
 	var failures error
 	for _, job := range r.Jobs {
-		if (spaceID != "" && job.SpaceID != spaceID) || (marketType != "" && job.MarketType != marketType) {
-			continue
+		if job.matches(spaceID, source, marketType) {
+			failures = errors.Join(failures, r.runJob(ctx, job))
 		}
-		failures = errors.Join(failures, r.runJob(ctx, job))
 	}
 	return failures
 }
@@ -123,7 +142,7 @@ func jobDue(job Job, now time.Time) (bool, error) {
 	return !next.IsZero() && !next.After(now), nil
 }
 
-// runJob 检测一个市场：列出本空间这个 market_type 的标签的 active 成员（不受停牌过滤影响，才能发现复牌），问来源，
+// runJob 检测一个市场：列出归这个任务的标签（coversTag）的 active 成员（不受停牌过滤影响，才能发现复牌），问来源，
 // 过了整体维护保护后，按标签写回有变化的成员。
 func (r *Runner) runJob(ctx context.Context, job Job) error {
 	tags, err := r.Store.ListTags(ctx)
@@ -133,7 +152,7 @@ func (r *Runner) runJob(ctx context.Context, job Job) error {
 	current := map[string]map[string]string{} // 标签 → 标的 → 当前状态
 	subjects := map[string]bool{}
 	for _, tag := range tags {
-		if tag.GetSpaceId() != job.SpaceID || tagattr.MarketType(tag) != job.MarketType {
+		if !job.coversTag(tag) {
 			continue
 		}
 		members, err := r.Store.ListTagMembers(ctx, tag.GetSpaceId(), tag.GetTagId(), "active")

@@ -10,7 +10,7 @@ import (
 	"trpc.group/trpc-go/trpc-go/log"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/cloud"
-	"github.com/mooyang-code/moox/modules/collector/internal/marketfetch"
+	"github.com/mooyang-code/moox/packages/tencentenv"
 )
 
 // planPackageRefreshInterval 是重新解析最新代码包的最短间隔。
@@ -122,21 +122,15 @@ func (r *PlanReconciler) packageGate(ctx context.Context) error {
 		return nil
 	}
 	for _, region := range r.planRegions() {
-		refs, err := r.Cloud.List(ctx, r.Deploy.CloudAccountID, region, r.fleetPrefix())
+		refs, err := r.Cloud.List(ctx, r.Deploy.CloudAccountID, region, tencentenv.FunctionNamePrefix)
 		if err != nil {
 			return r.fail("cloud", fmt.Errorf("cannot tell whether cloud functions need the missing code package: %w", err))
 		}
 		for _, ref := range refs {
-			// 只看本空间的函数：前缀相同的别的空间（crypto 与 crypto-x）不算。
-			if r.ownsFunctionName(ref.Name) {
+			if r.ownsRef(ref) {
 				return r.fail("package", r.packageError())
 			}
 		}
 	}
 	return nil
-}
-
-// fleetPrefix 是本空间采集计划函数的名字前缀。
-func (r *PlanReconciler) fleetPrefix() string {
-	return "moox-fetch" + marketfetch.PlanFleetMarker + planNameSanitizer.Replace(strings.ToLower(r.SpaceID)) + "-"
 }

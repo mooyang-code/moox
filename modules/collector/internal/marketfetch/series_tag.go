@@ -7,9 +7,6 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/markets"
 )
 
-// PlanFleetMarker 标记由采集计划对账管理的定时函数（名称中包含该片段）。
-const PlanFleetMarker = "-plan-"
-
 // fixedSeriesTag 返回市场在 market.yaml 里配的固定序列标签（stockcn 是 default）；没配或市场未登记时为空，表示按数据源生成。
 func fixedSeriesTag(marketID string) string {
 	config, err := markets.ConfigFor(marketID)

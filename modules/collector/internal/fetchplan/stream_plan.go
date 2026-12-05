@@ -42,7 +42,7 @@ func StreamPlanState(open, applied *store.FetchPlanRecord, paused bool) (int64, 
 		if function.IsSCF() || function.Target == nil || len(function.Target.Datasets) == 0 {
 			continue
 		}
-		items = append(items, StreamPlanItem{Name: name, Executor: function.Executor, Market: function.Target.Market.MarketType, Plan: function.Target})
+		items = append(items, StreamPlanItem{Name: name, Executor: function.Executor, Market: function.Target.Market.Key(), Plan: function.Target})
 	}
 	return record.ID, items, nil
 }

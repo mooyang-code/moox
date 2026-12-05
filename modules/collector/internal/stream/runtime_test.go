@@ -92,6 +92,38 @@ func TestRuntimeSubscribesAndCommitsAPlannedPeriod(t *testing.T) {
 	require.Eventually(t, func() bool { return len(runtime.Status()[0].Conns) == 0 }, 3*time.Second, 10*time.Millisecond)
 }
 
+// 计划项改名交接期间同一个市场键有新旧两项：按项名各起一套连接（旧项采到交接点、新项从交接点起采），连接状态都记在市场键下；
+// 旧项退出计划后它的连接关闭，新项的不受影响。
+func TestRuntimeKeepsTwoItemsOfOneMarketApart(t *testing.T) {
+	exchange := newFakeExchange(t)
+	period := time.Date(2026, 10, 21, 8, 0, 0, 0, time.UTC)
+	runtime := stream.NewRuntime(stream.RuntimeConfig{
+		Clock:   stream.NewFakeClock(period.Add(time.Minute)),
+		SpaceID: "crypto", Providers: map[string]stream.Provider{"binance": exchangeProvider{url: exchange.url()}},
+		NewCommitter: func(marketfetch.PlanMarket) (stream.PeriodCommitter, error) { return &memoryCommitter{}, nil },
+		Manager:      stream.ManagerOptions{CheckInterval: 20 * time.Millisecond},
+		Report:       func(stream.PeriodStat) {},
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	runtime.Start(ctx)
+	old := stream.PlanItem{Name: "stream-crypto-spot", Executor: marketfetch.PlanExecutorStreaming, Market: "binance-spot", Plan: spotPlan(period.Add(-time.Hour), "BTC-USDT")}
+	renamed := stream.PlanItem{Name: "stream-crypto-binance-spot", Executor: marketfetch.PlanExecutorStreaming, Market: "binance-spot", Plan: spotPlan(period.Add(time.Hour), "BTC-USDT")}
+	require.NoError(t, runtime.Apply([]stream.PlanItem{old, renamed}))
+	require.Eventually(t, runtime.Ready, 3*time.Second, 10*time.Millisecond)
+	status := runtime.Status()
+	require.Len(t, status, 2, "两项各一套")
+	for _, item := range status {
+		require.Equal(t, "binance-spot", item.Market)
+		require.Len(t, item.Conns, 1)
+	}
+
+	require.NoError(t, runtime.Apply([]stream.PlanItem{renamed}))
+	// 按项名排序：stream-crypto-binance-spot 在前，旧项在后。
+	require.Eventually(t, func() bool { status := runtime.Status(); return len(status[1].Conns) == 0 }, 3*time.Second, 10*time.Millisecond, "旧项的连接关闭")
+	require.Len(t, runtime.Status()[0].Conns, 1, "新项照常")
+}
+
 type countingFundingSource struct {
 	mu    sync.Mutex
 	calls int

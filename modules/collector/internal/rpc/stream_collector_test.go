@@ -17,11 +17,11 @@ import (
 
 type recordingSyncer struct{ filters chan subjectsync.Filter }
 
-// recordingTradingStatus 记下被触发检测的空间与市场类型。
+// recordingTradingStatus 记下被触发检测的空间、标签来源与市场类型。
 type recordingTradingStatus struct{ calls chan string }
 
-func (r *recordingTradingStatus) Run(_ context.Context, spaceID, marketType string) error {
-	r.calls <- spaceID + "/" + marketType
+func (r *recordingTradingStatus) Run(_ context.Context, spaceID, source, marketType string) error {
+	r.calls <- spaceID + "/" + source + "-" + marketType
 	return nil
 }
 
@@ -40,7 +40,7 @@ func streamPlanContent(t *testing.T) string {
 	content := fetchplan.FetchPlanContent{
 		Datasets: map[string]*fetchplan.PlanDataset{"ds1|1m": {PlanDatasetState: fetchplan.PlanDatasetState{DatasetID: "ds1", Frequency: "1m", Hash: "h", Count: 1, LatenessS: 5, Ingest: "stream"},
 			Copies: []fetchplan.DatasetCopy{{From: 1000, Hash: "h", Count: 1, LatenessS: 5, Ingest: "stream"}}, Action: fetchplan.PlanActionAppend, P: 1000}},
-		Functions: map[string]*fetchplan.PlanFunctionChange{"stream-crypto-spot": {Name: "stream-crypto-spot", Executor: "stream", Market: "m", New: plan, Target: plan}},
+		Functions: map[string]*fetchplan.PlanFunctionChange{"stream-crypto-binance-spot": {Name: "stream-crypto-binance-spot", Executor: "stream", Market: "binance-spot", New: plan, Target: plan}},
 	}
 	raw, err := json.Marshal(content)
 	require.NoError(t, err)
@@ -75,7 +75,7 @@ func TestStreamCollectorHeartbeatPullAndConfirm(t *testing.T) {
 
 	// 心跳回报已应用的版本，Collector 据此确认。
 	_, _ = stream.StreamHeartbeat(ctx, &pb.StreamHeartbeatReq{SpaceId: "crypto", InstanceId: "hk-1", AppliedPlanId: applied.ID,
-		Conns: []*pb.StreamConnStatus{{Market: "spot", Frequency: "1m", Streams: 1, Reconnects: 2}}})
+		Conns: []*pb.StreamConnStatus{{Market: "binance-spot", Frequency: "1m", Streams: 1, Reconnects: 2}}})
 	worker, err := db.StreamWorkers().Get(ctx, "crypto")
 	require.NoError(t, err)
 	require.Equal(t, applied.ID, worker.AppliedPlanID)
@@ -96,19 +96,19 @@ func TestStreamCollectorHeartbeatPullAndConfirm(t *testing.T) {
 	require.Empty(t, pull.GetItems())
 	sysPaused = false
 
-	// 统计进最近记录；疑似下架立即按市场同步标签。
-	_, err = stream.ReportStreamPeriods(ctx, &pb.ReportStreamPeriodsReq{SpaceId: "crypto", Periods: []*pb.StreamPeriodStat{{Market: "spot", DatasetId: "ds1", Frequency: "1m", Period: 60, Expected: 2, Arrived: 1, Missing: 1, Committed: true}},
-		Suspects: []*pb.StreamSuspect{{Market: "swap", SubjectId: "ABC-USDT", Reason: "x"}}})
+	// 统计进最近记录；疑似下架立即按市场（市场键）同步这家数据源的标签。
+	_, err = stream.ReportStreamPeriods(ctx, &pb.ReportStreamPeriodsReq{SpaceId: "crypto", Periods: []*pb.StreamPeriodStat{{Market: "binance-spot", DatasetId: "ds1", Frequency: "1m", Period: 60, Expected: 2, Arrived: 1, Missing: 1, Committed: true}},
+		Suspects: []*pb.StreamSuspect{{Market: "binance-swap", SubjectId: "ABC-USDT", Reason: "x"}}})
 	require.NoError(t, err)
 	select {
 	case filter := <-syncer.filters:
-		require.Equal(t, subjectsync.Filter{SpaceID: "crypto", MarketType: "swap"}, filter)
+		require.Equal(t, subjectsync.Filter{SpaceID: "crypto", MarketType: "swap", Source: "binance"}, filter)
 	case <-time.After(time.Second):
 		t.Fatal("suspect did not trigger a subject sync")
 	}
 	select {
 	case call := <-trading.calls:
-		require.Equal(t, "crypto/swap", call, "同步之后对这个市场再检测一次交易状态")
+		require.Equal(t, "crypto/binance-swap", call, "同步之后对这家数据源的这个市场再检测一次交易状态")
 	case <-time.After(time.Second):
 		t.Fatal("suspect did not trigger a trading status check")
 	}

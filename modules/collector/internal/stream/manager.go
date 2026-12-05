@@ -435,12 +435,21 @@ func (s *connSlot) snapshot() []string {
 	return streams
 }
 
-// sync 让连接上的订阅与分片的期望一致：退订多余的、订阅缺的（含上次被拒绝的）。
+// sync 让连接上的订阅与分片的期望一致：退订多余的、订阅缺的。被交易所拒绝的流不在这里重订（每次唤醒都重订会耗光
+// 交易所按连接计的订阅额度），只在重连（清空被拒记录）与主动轮换时重试；已不在分片期望里的被拒记录一并删掉，
+// 这样移出再加回的流会重新订阅。
 func (m *ConnManager) sync(ctx context.Context, slot *connSlot, conn *Conn) error {
 	slot.mu.Lock()
 	var add, remove []string
+	for stream := range slot.rejected {
+		if _, ok := slot.streams[stream]; !ok {
+			delete(slot.rejected, stream)
+		}
+	}
 	for stream := range slot.streams {
-		if _, ok := slot.subscribed[stream]; !ok {
+		_, subscribed := slot.subscribed[stream]
+		_, rejected := slot.rejected[stream]
+		if !subscribed && !rejected {
 			add = append(add, stream)
 		}
 	}

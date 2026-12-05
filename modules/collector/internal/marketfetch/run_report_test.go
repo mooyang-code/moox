@@ -41,7 +41,7 @@ func (r *recordingReporter) Flush(_ context.Context, invoker gatewayclient.Invok
 
 func TestReportItemFailureAndBatchCarryTheFieldsNeededForAnalysis(t *testing.T) {
 	reporter := &recordingReporter{}
-	pipeline := &KlinePipeline{Reporter: reporter, SpaceID: "crypto", FunctionName: "moox-fetch-plan-crypto-swap-hongkong-000"}
+	pipeline := &KlinePipeline{Reporter: reporter, SpaceID: "crypto", FunctionName: "moox-crypto-binance-swap-hongkong-000"}
 	req := Request{RequestID: "req-1", DatasetID: "ds", Frequency: "1m", BatchKind: domain.BatchKindRealtime}
 	item := domain.CollectionItem{SubjectID: "BTC-USDT"}
 	cause := errors.New("timeout: context deadline exceeded")

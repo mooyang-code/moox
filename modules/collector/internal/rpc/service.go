@@ -40,6 +40,9 @@ type Dependencies struct {
 	FieldOffers marketdata.FieldOffers
 	// CheckKlineFrequency 校验（市场，品种，来源）能否采该频率的 K 线（由 marketwiring 注入，查行情源目录与路由文件）；为空时不校验。
 	CheckKlineFrequency KlineFrequencyChecker
+	// CheckFunctionNames 校验任务的行情市场（空间，数据源，品种）会建出的云函数名不超长（见 fetchplan.PlanOptions.CheckFunctionNames）；
+	// 为空时不校验。
+	CheckFunctionNames func(spaceID, provider, marketType string) error
 }
 
 // KlineFrequencyChecker 校验 K 线任务的（市场 ID，市场类型，来源，频率）组合，不支持时返回中文原因。
@@ -66,6 +69,7 @@ type Service struct {
 	tradingStatus       TradingStatusRunner
 	fieldOffers         marketdata.FieldOffers
 	checkKlineFrequency KlineFrequencyChecker
+	checkFunctionNames  func(spaceID, provider, marketType string) error
 	klineOps            KlineOps
 	fetchPlanControl    FetchPlanControl
 	sourceIDResolver    marketfetch.SourceIDResolver
@@ -157,6 +161,7 @@ func New(persistence *store.Store, deps Dependencies) *Service {
 		resultManager:       deps.ResultManager,
 		fieldOffers:         deps.FieldOffers,
 		checkKlineFrequency: deps.CheckKlineFrequency,
+		checkFunctionNames:  deps.CheckFunctionNames,
 	}
 }
 
@@ -1092,11 +1097,18 @@ func (s *Service) validateCollectionTaskTagRoutes(ctx context.Context, task doma
 			return fmt.Errorf("标签 %s 采不了这个任务：%w", route.id, err)
 		}
 	}
-	// 选中的附加字段在任务的（市场, 品种）下要有来源：例如资金费率只有永续有来源，现货任务选不了。
+	// 一个任务的标签数据源与品种相同（上面已校验），按第一个标签算云函数名；采集方式不影响最长的名字（补采函数名）。
+	if len(routes) > 0 && s.checkFunctionNames != nil {
+		if err := s.checkFunctionNames(task.SpaceID, routes[0].source, routes[0].market); err != nil {
+			return err
+		}
+	}
+	// 选中的附加字段在任务的（市场, 品种, 数据源）下要有来源：例如资金费率只有永续有来源，现货任务选不了；
+	// 币安提供的资金费率只给币安的任务，别家交易所的永续任务也选不了。
 	for _, field := range extraFields {
 		for _, route := range routes {
-			if _, ok := s.fieldOffers.Find(task.SpaceID, route.market, field.ID); !ok {
-				return fmt.Errorf("输出字段 %s 在标签 %s 的市场 %s 下没有来源", field.ID, route.id, route.market)
+			if _, ok := s.fieldOffers.Find(task.SpaceID, route.market, route.source, field.ID); !ok {
+				return fmt.Errorf("输出字段 %s 在标签 %s 的市场 %s（数据源 %s）下没有来源", field.ID, route.id, route.market, route.source)
 			}
 		}
 	}

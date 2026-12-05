@@ -18,6 +18,12 @@ type SubjectRules interface {
 	SubjectAttributes(instrument marketdata.Instrument) map[string]string
 }
 
+// VenueSymbolRules 由同一市场有多家交易所、各家符号写法不同的市场实现（crypto：币安 BTCUSDT、OKX BTC-USDT-SWAP）。
+// 实现了它的市场，传给数据源的代码一律按数据源换算（marketfetch 的符号换算只走这一个入口），ParseSubject 只用于校验标的。
+type VenueSymbolRules interface {
+	ProviderCode(provider string, instrumentType marketdata.InstrumentType, subjectID string) (string, error)
+}
+
 // Subject 是 ParseSubject 的结果。
 type Subject struct {
 	// Code 是传给数据源的代码：A 股 sh600000，crypto BTCUSDT。

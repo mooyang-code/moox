@@ -918,7 +918,7 @@ func TestValidateCollectionTaskTagRoutesFundingRate(t *testing.T) {
 
 	task.CollectParams = withFunding("1h")
 	task.TagIDs = []string{"binance_spot"}
-	require.ErrorContains(t, service.validateCollectionTaskTagRoutes(context.Background(), task), "标签 binance_spot 的市场 spot 下没有来源", "只有永续有来源")
+	require.ErrorContains(t, service.validateCollectionTaskTagRoutes(context.Background(), task), "标签 binance_spot 的市场 spot（数据源 binance）下没有来源", "只有永续有来源")
 	// 不选这个字段时行为不变。
 	task.CollectParams = `{"frequency":"1m"}`
 	require.NoError(t, service.validateCollectionTaskTagRoutes(context.Background(), task))

@@ -212,8 +212,8 @@ func (hkBackfillFunctions) BackfillRegion(string) (string, bool) { return "ap-na
 
 func (hkBackfillFunctions) BackfillRegions(string) []string { return nil }
 
-func (hkBackfillFunctions) EnsureBackfillFunctionIn(context.Context, string, string) (string, error) {
-	return "moox-fetch-plan-backfill-stockhk-equity-nanjing", nil
+func (hkBackfillFunctions) EnsureBackfillFunctionIn(context.Context, marketfetch.PlanMarket, string) (string, error) {
+	return "moox-stockhk-eastmoney-equity-nanjing-backfill", nil
 }
 
 // 收市后整天重取，从“到点提交”到“行被覆盖”走一遍：

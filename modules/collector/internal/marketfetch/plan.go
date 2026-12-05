@@ -48,6 +48,25 @@ type PlanMarket struct {
 	MarketType     string `json:"market_type"`
 }
 
+// Key 返回行情市场键 <数据源>-<品种>（如 binance-swap、okx-swap）：计划项名、collector-stream 与本地执行端、
+// 指标、连接状态、云函数名都用它区分同一空间里品种相同的不同数据源。
+func (m PlanMarket) Key() string { return MarketKey(m.Provider, m.MarketType) }
+
+// MarketKey 拼行情市场键。不用 /：它会进追踪号、写入来源与云函数名。数据源与品种都是不含 - 的小写标识。
+func MarketKey(provider, marketType string) string {
+	return strings.ToLower(strings.TrimSpace(provider)) + "-" + strings.ToLower(strings.TrimSpace(marketType))
+}
+
+// ParseMarketKey 把行情市场键拆回数据源与品种（按最后一个 - 拆）；不是这个形式时 ok 为假。
+func ParseMarketKey(key string) (provider, marketType string, ok bool) {
+	key = strings.ToLower(strings.TrimSpace(key))
+	cut := strings.LastIndex(key, "-")
+	if cut <= 0 || cut == len(key)-1 {
+		return "", "", false
+	}
+	return key[:cut], key[cut+1:], true
+}
+
 // RequestSource 返回计划请求绑定的行情来源。K 线来源按路由分配的（市场，品种）由路由（route.yaml）按标的固定分配到 primary，
 // 失败再按候选链回落，请求里不写来源；其余的固定用标签的同步来源。计划本身仍按标签的来源分组，
 // 计划内容与哈希不随分配变化。路由文件读不出来时按标签的来源返回，装配流水线时会报出同一个错误。

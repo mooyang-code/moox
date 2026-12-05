@@ -39,7 +39,7 @@ func usGroups(subjects int) []fetchplan.TaskGroup {
 func usPlanFromDefaults() SCFPlanConfig {
 	defaults := defaultSCFPlan()
 	plan := SCFPlanConfig{PackageName: DefaultSCFPackageName, Fetch: defaults.Fetch, SymbolsPerFunction: defaults.SymbolsPerFunction,
-		Spaces: map[string]SCFPlanSpaceConfig{"stockus": {Namespace: "moox-stockus-plan"}}}
+		Spaces: map[string]SCFPlanSpaceConfig{"stockus": {}}}
 	plan.mergeSpaceDefaults(defaults.Spaces)
 	return plan
 }

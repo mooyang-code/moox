@@ -3,6 +3,7 @@ package bootstrap
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -29,6 +30,7 @@ import (
 	storagepb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
 	"github.com/mooyang-code/moox/packages/avoidwin"
 	"github.com/mooyang-code/moox/packages/lifecycle"
+	"github.com/mooyang-code/moox/packages/tencentenv"
 	"github.com/mooyang-code/moox/packages/tracecontext"
 	"trpc.group/trpc-go/trpc-go/log"
 )
@@ -210,7 +212,7 @@ func registerFetchPlanManager(cfg *Config, dbm *store.Store, process *Runtime, r
 					Tasks: dbm.Tasks(), Symbols: source, ResolveSourceID: marketwiring.DefaultSourceID, ResolveSymbol: marketwiring.ResolveSymbol,
 				},
 				Store: dbm.FetchPlans(), Storage: registrar, Cloud: backend, Entry: cfg.scfPlanEntryEnvironment, Lateness: results,
-				Activity: admin, Metrics: metrics, Operations: operations, OtherSpaces: otherSCFSpaces(cfg.SCFMarkets, spaceID),
+				Activity: admin, Metrics: metrics, Operations: operations,
 				Workers:      dbm.StreamWorkers(),
 				StreamOnline: func(ctx context.Context) (bool, error) { return stream.Online(ctx, spaceID) },
 				// 进程启动不满一个心跳超时不按离线放行：重启后心跳表里的时间是旧的。
@@ -378,18 +380,8 @@ func (b cloudBackend) LatestPackage(ctx context.Context, packageName string) (*c
 	return b.packages.Latest(ctx, packageName)
 }
 
-// otherSCFSpaces 返回除 spaceID 以外配置了云函数的空间各自的市场与地域：对账器据此排除别的空间的函数名。
-func otherSCFSpaces(markets map[string]map[string][]string, spaceID string) map[string]map[string][]string {
-	out := map[string]map[string][]string{}
-	for space, byMarket := range markets {
-		if !strings.EqualFold(space, spaceID) {
-			out[space] = byMarket
-		}
-	}
-	return out
-}
-
-// cloudAccountInUse 判断云账号还在不在用：被 scf_plan.cloud_account_id 引用，或者云上（配置过的地域里）还有它建的采集函数。
+// cloudAccountInUse 判断云账号还在不在用：被 scf_plan.cloud_account_id 引用，或者云上（配置过的地域里）还有它建的采集函数
+// （在某个空间的命名空间 moox-<空间>-plan 里）。
 // 账号删掉后这些函数没人管，定时器会一直开着，所以有函数时也拒绝；读不了云上时同样拒绝。代码包由 cloud.Accounts.Delete 检查。
 func (c *Config) cloudAccountInUse(ctx context.Context, functions cloud.Functions, accountID string) error {
 	if strings.EqualFold(strings.TrimSpace(c.SCFPlan.CloudAccountID), strings.TrimSpace(accountID)) {
@@ -401,10 +393,11 @@ func (c *Config) cloudAccountInUse(ctx context.Context, functions cloud.Function
 	}
 	sort.Strings(regions)
 	for _, region := range regions {
-		refs, err := functions.List(ctx, accountID, region, "moox-fetch")
+		listed, err := functions.List(ctx, accountID, region, tencentenv.FunctionNamePrefix)
 		if err != nil {
 			return fmt.Errorf("%w：无法确认 %s 里没有它建的函数：%v", cloud.ErrAccountInUse, region, err)
 		}
+		refs := slices.DeleteFunc(listed, func(ref cloud.FunctionRef) bool { return !tencentenv.IsPlanNamespace(ref.Namespace) })
 		if len(refs) > 0 {
 			return fmt.Errorf("%w：%s 里还有 %d 个它建的函数（例如 %s）。collector function delete 只删当前配置账号下的函数，"+
 				"删不到这个账号的：用 moox-cli collector function inspect 查出这些函数，在腾讯云控制台手工删除后再删账号", cloud.ErrAccountInUse, region, len(refs), refs[0].Name)

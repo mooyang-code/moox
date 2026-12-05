@@ -22,8 +22,8 @@ func (fakeFunctions) BackfillRegion(string) (string, bool) { return "ap-nanjing"
 
 func (fakeFunctions) BackfillRegions(string) []string { return nil }
 
-func (fakeFunctions) EnsureBackfillFunctionIn(context.Context, string, string) (string, error) {
-	return "moox-fetch-plan-backfill-crypto-spot-nanjing", nil
+func (fakeFunctions) EnsureBackfillFunctionIn(context.Context, marketfetch.PlanMarket, string) (string, error) {
+	return "moox-crypto-binance-spot-nanjing-backfill", nil
 }
 
 // healingInvoker 记录调用，并在成功时把请求覆盖的缺失 K 线补上。
@@ -564,7 +564,7 @@ func (noFunctions) BackfillRegion(string) (string, bool) { return "ap-nanjing", 
 
 func (noFunctions) BackfillRegions(string) []string { return nil }
 
-func (noFunctions) EnsureBackfillFunctionIn(context.Context, string, string) (string, error) {
+func (noFunctions) EnsureBackfillFunctionIn(context.Context, marketfetch.PlanMarket, string) (string, error) {
 	return "", errors.New("the backfill function must not be created")
 }
 

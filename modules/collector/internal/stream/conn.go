@@ -74,7 +74,7 @@ type Conn struct {
 	nextID atomic.Int64
 
 	mu      sync.Mutex
-	pending map[int]chan string
+	pending map[int]chan Event
 	closed  chan struct{}
 	once    sync.Once
 	err     error
@@ -113,7 +113,7 @@ func dialConn(ctx context.Context, source Source, endpoint string, resolve Resol
 	if err != nil {
 		return nil, fmt.Errorf("dial %s: %w", endpoint, err)
 	}
-	conn := &Conn{source: source, endpoint: endpoint, ws: ws, pacer: pace, onEvent: onEvent, opened: time.Now(), pending: map[int]chan string{}, closed: make(chan struct{})}
+	conn := &Conn{source: source, endpoint: endpoint, ws: ws, pacer: pace, onEvent: onEvent, opened: time.Now(), pending: map[int]chan Event{}, closed: make(chan struct{})}
 	conn.lastMessage.Store(time.Now().UnixNano())
 	keepalive := source.Keepalive()
 	ws.SetPingHandler(func(data string) error {
@@ -151,7 +151,11 @@ func (c *Conn) readLoop(keepalive Keepalive) {
 		}
 		for _, event := range events {
 			if event.Kind == EventControl {
-				c.resolve(event.ID, event.Err)
+				c.resolve(event)
+				continue
+			}
+			// 带请求号的错误回执交给等它的请求（判请求失败）；没人等的（已超时）照常当错误事件上报。
+			if event.Kind == EventError && event.ID > 0 && c.resolve(event) {
 				continue
 			}
 			if event.Kind == EventKlineUpdate || event.Kind == EventKlineFinal {
@@ -178,14 +182,16 @@ func (c *Conn) pingLoop(keepalive Keepalive) {
 	}
 }
 
-func (c *Conn) resolve(id int, errText string) {
+// resolve 把回执交给等这个请求号的请求；没有在等的返回 false。
+func (c *Conn) resolve(event Event) bool {
 	c.mu.Lock()
-	ch, ok := c.pending[id]
-	delete(c.pending, id)
+	ch, ok := c.pending[event.ID]
+	delete(c.pending, event.ID)
 	c.mu.Unlock()
 	if ok {
-		ch <- errText
+		ch <- event
 	}
+	return ok
 }
 
 func (c *Conn) write(ctx context.Context, payload []byte) error {
@@ -198,7 +204,8 @@ func (c *Conn) write(ctx context.Context, payload []byte) error {
 	return c.ws.WriteMessage(websocket.TextMessage, payload)
 }
 
-// request 按批发送订阅或退订，等待每批回执；返回被拒绝的流。
+// request 按批发送订阅或退订，等待每批回执；返回被拒绝的流（回执 EventControl 带 Err）。回执是带请求号的 EventError 时
+// 这次请求失败（交易所的暂时性错误，例如请求过于频繁），返回错误，由连接管理关掉连接按退避重连、整条连接重订。
 func (c *Conn) request(ctx context.Context, streams []string, subscribe bool) (map[string]string, error) {
 	limit := c.source.Limits().StreamsPerMessage
 	if limit <= 0 {
@@ -218,7 +225,7 @@ func (c *Conn) request(ctx context.Context, streams []string, subscribe bool) (m
 		if err != nil {
 			return rejected, err
 		}
-		ack := make(chan string, 1)
+		ack := make(chan Event, 1)
 		c.mu.Lock()
 		c.pending[id] = ack
 		c.mu.Unlock()
@@ -227,11 +234,14 @@ func (c *Conn) request(ctx context.Context, streams []string, subscribe bool) (m
 		}
 		timer := time.NewTimer(subscribeAckTimeout)
 		select {
-		case errText := <-ack:
+		case event := <-ack:
 			timer.Stop()
-			if errText != "" {
+			if event.Kind == EventError {
+				return rejected, fmt.Errorf("request %d failed: %s", id, event.Err)
+			}
+			if event.Err != "" {
 				for _, stream := range batch {
-					rejected[stream] = errText
+					rejected[stream] = event.Err
 				}
 			}
 		case <-timer.C:
@@ -247,7 +257,7 @@ func (c *Conn) request(ctx context.Context, streams []string, subscribe bool) (m
 	return rejected, nil
 }
 
-// Subscribe 订阅一组流，返回被交易所拒绝的流（下次重连时重试）。
+// Subscribe 订阅一组流，返回被交易所拒绝的流（永久性的拒绝，例如标的不存在；连接管理只在重连与主动轮换时重试它们）。
 func (c *Conn) Subscribe(ctx context.Context, streams []string) (map[string]string, error) {
 	return c.request(ctx, streams, true)
 }

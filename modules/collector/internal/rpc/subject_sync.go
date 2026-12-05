@@ -26,9 +26,9 @@ type SubjectSyncer interface {
 // called once during bootstrap, before the server starts serving.
 func (s *Service) SetSubjectSyncer(syncer SubjectSyncer) { s.subjectSyncer = syncer }
 
-// TradingStatusRunner 立即检测一个空间（marketType 为空表示全部市场类型）的标的交易状态，见 tradingstatus.Runner。
+// TradingStatusRunner 立即检测一个空间（source、marketType 为空表示全部来源、全部品种）的标的交易状态，见 tradingstatus.Runner。
 type TradingStatusRunner interface {
-	Run(ctx context.Context, spaceID, marketType string) error
+	Run(ctx context.Context, spaceID, source, marketType string) error
 }
 
 // SetTradingStatus 注入交易状态检测：手工同步标的之后顺带刷新。
@@ -61,7 +61,7 @@ func (s *Service) SyncSubjects(ctx context.Context, req *pb.SyncSubjectsReq) (*p
 	}
 	// 手工同步后顺带刷新交易状态（与推送侧疑似下架的立即同步一样）：停牌、复牌不用等下一次定时检测。失败只记日志。
 	if s.tradingStatus != nil {
-		if err := s.tradingStatus.Run(ctx, filter.SpaceID, ""); err != nil {
+		if err := s.tradingStatus.Run(ctx, filter.SpaceID, "", ""); err != nil {
 			log.WarnContextf(ctx, "trading status after manual subject sync space=%s: %v", filter.SpaceID, err)
 		}
 	}

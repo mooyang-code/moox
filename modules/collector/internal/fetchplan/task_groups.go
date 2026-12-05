@@ -205,7 +205,8 @@ func (r *GroupBuilder) taskGroupsForRoute(ctx context.Context, task domain.Colle
 			continue
 		}
 		symbolIDs = append(symbolIDs, subjectID)
-		if pair := strings.ToUpper(strings.TrimSpace(subject.Pair)); pair != "" && pair != external {
+		// 标的属性 pair 是币安永续的连续合约交易对（标的同步写入、空间内共享），只对币安的订阅有意义。
+		if pair := strings.ToUpper(strings.TrimSpace(subject.Pair)); pair != "" && pair != external && strings.EqualFold(provider, "binance") {
 			if pairs == nil {
 				pairs = map[string]string{}
 			}

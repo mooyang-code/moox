@@ -392,18 +392,17 @@ func renderedTimerPlan(markets, spaces string) string {
 
 func TestLoadRenderedTimerConfigEndToEnd(t *testing.T) {
 	t.Run("crypto only", func(t *testing.T) {
-		cfg, err := Load(writeCollectorConfig(t, renderedTimerPlan("  crypto: {spot: [ap-nanjing], swap: [ap-nanjing]}\n", "    crypto: {namespace: ns-crypto}\n")))
+		cfg, err := Load(writeCollectorConfig(t, renderedTimerPlan("  crypto: {spot: [ap-nanjing], swap: [ap-nanjing]}\n", "    crypto: {}\n")))
 		require.NoError(t, err)
 		require.Equal(t, []string{"crypto"}, cfg.scfSpaces())
 		deploy, err := cfg.fetchPlanDeploy("crypto")
 		require.NoError(t, err)
 		require.Equal(t, DefaultSCFPackageName, deploy.PackageName)
-		require.Equal(t, "ns-crypto", deploy.Namespace)
 		require.Equal(t, "crypto", deploy.BaseEnvironment["MOOX_SPACE_ID"])
 		require.Equal(t, 50, cfg.SCFPlan.symbolsPerFunction("crypto"))
 	})
 	t.Run("only stockcn keeps its own defaults", func(t *testing.T) {
-		cfg, err := Load(writeCollectorConfig(t, renderedTimerPlan("  stockcn: {equity: [ap-nanjing]}\n", "    stockcn: {namespace: ns-stock}\n")))
+		cfg, err := Load(writeCollectorConfig(t, renderedTimerPlan("  stockcn: {equity: [ap-nanjing]}\n", "    stockcn: {}\n")))
 		require.NoError(t, err)
 		require.Equal(t, []string{"stockcn"}, cfg.scfSpaces(), "只配置 stockcn 也要启动管理器")
 		sizing := cfg.SCFPlan.autoSizing("stockcn")
@@ -416,19 +415,19 @@ func TestLoadRenderedTimerConfigEndToEnd(t *testing.T) {
 	})
 	t.Run("egress balance is configurable for any space and validated", func(t *testing.T) {
 		cfg, err := Load(writeCollectorConfig(t, renderedTimerPlan("  crypto: {spot: [ap-nanjing]}\n",
-			"    crypto: {namespace: ns-crypto, egress_balance: {max_per_ip: 2, rounds: 3}}\n")))
+			"    crypto: {egress_balance: {max_per_ip: 2, rounds: 3}}\n")))
 		require.NoError(t, err)
 		require.Equal(t, SCFPlanEgressBalance{MaxPerIP: 2, Rounds: 3}, *cfg.SCFPlan.Spaces["crypto"].EgressBalance, "任何空间都能配置，不写时段表示任何时候")
 		_, err = Load(writeCollectorConfig(t, renderedTimerPlan("  crypto: {spot: [ap-nanjing]}\n",
-			"    crypto: {namespace: ns-crypto, egress_balance: {idle_start: \"25:00\", idle_end: \"09:00\"}}\n")))
+			"    crypto: {egress_balance: {idle_start: \"25:00\", idle_end: \"09:00\"}}\n")))
 		require.ErrorContains(t, err, "egress_balance")
-		cfg, err = Load(writeCollectorConfig(t, renderedTimerPlan("  crypto: {spot: [ap-nanjing]}\n", "    crypto: {namespace: ns-crypto}\n")))
+		cfg, err = Load(writeCollectorConfig(t, renderedTimerPlan("  crypto: {spot: [ap-nanjing]}\n", "    crypto: {}\n")))
 		require.NoError(t, err)
 		require.Nil(t, cfg.SCFPlan.Spaces["crypto"].EgressBalance, "没配置就不做")
 	})
 	t.Run("several spaces", func(t *testing.T) {
 		cfg, err := Load(writeCollectorConfig(t, renderedTimerPlan("  crypto: {spot: [ap-nanjing]}\n  stockcn: {equity: [ap-nanjing]}\n",
-			"    crypto: {namespace: ns-crypto}\n    stockcn: {namespace: ns-stock}\n")))
+			"    crypto: {}\n    stockcn: {}\n")))
 		require.NoError(t, err)
 		require.Equal(t, []string{"crypto", "stockcn"}, cfg.scfSpaces())
 	})
@@ -503,7 +502,8 @@ func TestLoadTheConfigRenderedByTheCLI(t *testing.T) {
 	require.Equal(t, "storage", route.Host)
 }
 
-// 按市场的覆盖只影响该市场，未写的字段沿用空间与全局值；内置默认给 crypto 合约 8 秒、现货 3 秒后取数、合约 SCF 截止 20 秒。
+// 按市场的覆盖只影响该市场，查找顺序是 市场键 → 品种 → 空间 → 全局，未写的字段沿用上一级；
+// 内置默认按币安 REST 的定稿时间给 binance-swap 8 秒、binance-spot 3 秒后取数、binance-swap SCF 截止 20 秒，别家数据源不沿用。
 func TestPerMarketFetchOverridesOnlyTheirMarket(t *testing.T) {
 	defaults := defaultSCFPlan()
 	plan := SCFPlanConfig{Fetch: defaults.Fetch, Spaces: map[string]SCFPlanSpaceConfig{"crypto": {
@@ -511,24 +511,28 @@ func TestPerMarketFetchOverridesOnlyTheirMarket(t *testing.T) {
 		Markets: map[string]SCFPlanMarketConfig{"swap": {Fetch: &SCFPlanFetchConfig{Concurrency: 7}}},
 	}}}
 	plan.mergeSpaceDefaults(defaults.Spaces)
-	swap, spot := plan.fetchFor("crypto", "swap"), plan.fetchFor("crypto", "spot")
-	require.Equal(t, 7, swap.Concurrency)
+	swap, spot := plan.fetchFor("crypto", "binance-swap"), plan.fetchFor("crypto", "binance-spot")
+	require.Equal(t, 7, swap.Concurrency, "品种级覆盖对这个品种的每家数据源都有效")
 	require.Equal(t, 30, swap.RPS, "市场没写的字段沿用空间值")
-	require.Equal(t, 8000, swap.NotBeforeMS, "内置合约推迟补齐")
+	require.Equal(t, 8000, swap.NotBeforeMS, "内置币安合约推迟补齐")
 	require.Equal(t, defaults.Fetch.Concurrency, spot.Concurrency, "现货不受合约覆盖影响")
 	require.Equal(t, 3000, spot.NotBeforeMS)
+	okx := plan.fetchFor("crypto", "okx-swap")
+	require.Equal(t, 7, okx.Concurrency, "没有市场键覆盖时沿用品种级")
+	require.Equal(t, 30, okx.RPS)
+	require.Zero(t, okx.NotBeforeMS, "币安的推迟不套到别家")
 	require.Zero(t, plan.fetchFor("crypto", "").NotBeforeMS, "空间级参数不带市场推迟")
-	require.Equal(t, map[string]int{"swap": 20}, plan.marketLateness("crypto"))
-	require.Zero(t, plan.fetchFor("stockcn", "equity").NotBeforeMS)
+	require.Equal(t, map[string]int{"binance-swap": 20}, plan.marketLateness("crypto"))
+	require.Zero(t, plan.fetchFor("stockcn", "eastmoney-equity").NotBeforeMS)
 }
 
 func TestPerMarketFetchYAMLIsStrictlyParsed(t *testing.T) {
 	cfg, err := Load(writeCollectorConfig(t, renderedTimerPlan("  crypto: {spot: [ap-nanjing], swap: [ap-nanjing]}\n",
-		"    crypto: {namespace: ns-crypto, markets: {swap: {fetch: {not_before_ms: 9000}, lateness_s: 25}}}\n")))
+		"    crypto: {markets: {binance-swap: {fetch: {not_before_ms: 9000}, lateness_s: 25}}}\n")))
 	require.NoError(t, err)
-	require.Equal(t, 9000, cfg.SCFPlan.fetchFor("crypto", "swap").NotBeforeMS)
-	require.Equal(t, 3000, cfg.SCFPlan.fetchFor("crypto", "spot").NotBeforeMS, "未写的市场仍用内置默认")
-	require.Equal(t, 25, cfg.SCFPlan.marketLateness("crypto")["swap"])
+	require.Equal(t, 9000, cfg.SCFPlan.fetchFor("crypto", "binance-swap").NotBeforeMS)
+	require.Equal(t, 3000, cfg.SCFPlan.fetchFor("crypto", "binance-spot").NotBeforeMS, "未写的市场仍用内置默认")
+	require.Equal(t, 25, cfg.SCFPlan.marketLateness("crypto")["binance-swap"])
 	_, err = Load(writeCollectorConfig(t, renderedTimerPlan("  crypto: {spot: [ap-nanjing]}\n",
 		"    crypto: {markets: {swap: {unknown: 1}}}\n")))
 	require.Error(t, err)

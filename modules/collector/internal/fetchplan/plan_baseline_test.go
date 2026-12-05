@@ -293,13 +293,18 @@ func planPushesFromCalls(calls []cloudCall) []planPush {
 	return sortPushes(pushes)
 }
 
-// loadDispatchGolden 读 T0 录下的下发金样（只读，不重写）。
+// loadDispatchGolden 读 T0 录下的下发金样（只读，不重写）。函数名后来改过（带上数据源、去掉 fetch-plan 段），
+// 金样里是当时的名字，读入时换成现在的名字再比。
 func loadDispatchGolden(t *testing.T) map[string][]planDispatch {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("testdata", "plan_dispatch.golden.json"))
 	require.NoError(t, err)
+	renamed := strings.NewReplacer(
+		"moox-fetch-plan-backfill-crypto-spot-nanjing", BackfillFunctionName("crypto", "binance-spot", "ap-nanjing"),
+		"moox-fetch-plan-crypto-spot-nanjing-", strings.TrimSuffix(PlanFunctionName("crypto", "binance-spot", "ap-nanjing", 0), "000"),
+	).Replace(string(raw))
 	var scenarios []planDispatchScenario
-	require.NoError(t, json.Unmarshal(raw, &scenarios))
+	require.NoError(t, json.Unmarshal([]byte(renamed), &scenarios))
 	out := map[string][]planDispatch{}
 	for _, scenario := range scenarios {
 		out[scenario.Name] = scenario.Dispatches
@@ -431,11 +436,11 @@ func TestPlanEnvironmentsMatchBaseline(t *testing.T) {
 	{
 		h := newPlanHarness(t, 60)
 		r := h.reconciler()
-		_, err := r.EnsureBackfillFunction(context.Background(), "spot")
+		_, err := r.EnsureBackfillFunctionIn(context.Background(), testSpotMarket, "ap-nanjing")
 		require.NoError(t, err)
 		h.cloud.setPackages("pkg", "pkg-new")
 		h.now = h.now.Add(time.Minute)
-		_, err = r.EnsureBackfillFunction(context.Background(), "spot")
+		_, err = r.EnsureBackfillFunctionIn(context.Background(), testSpotMarket, "ap-nanjing")
 		require.NoError(t, err)
 		r.Entry = func(string) (map[string]string, error) {
 			access, _ := testSCFEntryEnvironment("")
@@ -443,13 +448,13 @@ func TestPlanEnvironmentsMatchBaseline(t *testing.T) {
 			return access, nil
 		}
 		h.now = h.now.Add(time.Minute)
-		_, err = r.EnsureBackfillFunction(context.Background(), "spot")
+		_, err = r.EnsureBackfillFunctionIn(context.Background(), testSpotMarket, "ap-nanjing")
 		require.NoError(t, err)
 		dispatched["backfill_function"] = h.cloud.operations()
 		spec := h.cloud.operations()[0].Spec
 		require.Nil(t, spec.Timer)
 		require.Equal(t, int64(DefaultBackfillReservedConcurrency*64), spec.ReservedMem)
-		require.Equal(t, int64(320), h.mustFunction(BackfillFunctionName("crypto", "spot", "ap-nanjing")).ReservedMem)
+		require.Equal(t, int64(320), h.mustFunction(BackfillFunctionName("crypto", "binance-spot", "ap-nanjing")).ReservedMem)
 	}
 
 	planBaselineCompare(t, "plan_environment.golden.json", scenarios, "函数环境、计划、cron 或下发时刻与基线不一致")

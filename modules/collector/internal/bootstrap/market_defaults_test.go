@@ -26,10 +26,11 @@ func TestSCFPlanSpaceDefaultsComeFromMarketFiles(t *testing.T) {
 			SymbolsPerFunction: 50,
 			Fetch:              &SCFPlanFetchConfig{RequestTimeoutMS: 3000, StorageTimeoutMS: 2000, NotBeforeMS: 5000},
 		},
+		// crypto：币安 REST 的定稿时间，按市场键写，别家数据源不沿用。
 		"crypto": {
 			Markets: map[string]SCFPlanMarketConfig{
-				"spot": {Fetch: &SCFPlanFetchConfig{NotBeforeMS: 3000}},
-				"swap": {Fetch: &SCFPlanFetchConfig{NotBeforeMS: 8000}, LatenessS: 20},
+				"binance-spot": {Fetch: &SCFPlanFetchConfig{NotBeforeMS: 3000}},
+				"binance-swap": {Fetch: &SCFPlanFetchConfig{NotBeforeMS: 8000}, LatenessS: 20},
 			},
 		},
 	}, defaultSCFPlan().Spaces)

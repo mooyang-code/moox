@@ -109,3 +109,28 @@ func TestKlineCommitterReportsMissingAndUnplanned(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, storage.rows, 1, "零到达不提交")
 }
+
+// 数据源不给成交笔数（OKX）：行照常写 quote_volume，不写 trade_num（不写 0，免得被当成真实值）。
+func TestKlineCommitterSkipsTradeNumWhenTheSourceHasNone(t *testing.T) {
+	period := time.Date(2026, 10, 1, 8, 0, 0, 0, time.UTC)
+	plan := swapTestPlan(period)
+	storage := &capturingPeriodStorage{}
+	committer := NewKlineCommitter(storage, plan.Market)
+	withCount := testSwapBar("BTC-USDT", "", period, 1)
+	withoutCount := testSwapBar("ETH-USDT", "", period, 1)
+	withoutCount.TradeCountMissing = true
+	_, err := committer.CommitPeriod(context.Background(), KlineBatch{SpaceID: "crypto", BatchID: "b", Market: plan.Market, Dataset: plan.Datasets[0], Period: period,
+		Bars: []marketdata.NormalizedKline{withCount, withoutCount}})
+	require.NoError(t, err)
+	require.Len(t, storage.rows, 1)
+	fieldsOf := map[string][]string{}
+	for _, row := range storage.rows[0] {
+		subject := plan.Datasets[0].Copies[0].Subjects[row.GetSeriesIndex()].ID
+		for _, field := range row.GetRow().GetFields() {
+			fieldsOf[subject] = append(fieldsOf[subject], field.GetFieldId())
+		}
+	}
+	require.Contains(t, fieldsOf["BTC-USDT"], "trade_num")
+	require.Contains(t, fieldsOf["ETH-USDT"], "quote_volume")
+	require.NotContains(t, fieldsOf["ETH-USDT"], "trade_num")
+}

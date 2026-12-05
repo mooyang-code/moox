@@ -39,7 +39,7 @@ func hkGroups(subjects int) []fetchplan.TaskGroup {
 func TestStockHKPlanUsesFourFunctionsAndWaitsFiveSeconds(t *testing.T) {
 	defaults := defaultSCFPlan()
 	plan := SCFPlanConfig{PackageName: DefaultSCFPackageName, Fetch: defaults.Fetch, SymbolsPerFunction: defaults.SymbolsPerFunction,
-		Spaces: map[string]SCFPlanSpaceConfig{"stockhk": {Namespace: "moox-stockhk-plan"}}}
+		Spaces: map[string]SCFPlanSpaceConfig{"stockhk": {}}}
 	plan.mergeSpaceDefaults(defaults.Spaces)
 
 	require.Equal(t, 25, plan.symbolsPerFunction("stockhk"))

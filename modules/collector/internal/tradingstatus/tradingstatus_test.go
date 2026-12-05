@@ -81,15 +81,32 @@ func TestRunnerWritesChangedMembersOfEveryTagOfTheMarket(t *testing.T) {
 	}
 	source := fixedSource{out: map[string]string{"600000.XSHG": "trading", "601059.XSHG": "delisted", "000001.XSHE": "trading"}}
 	runner := &Runner{Store: store, Jobs: []Job{{SpaceID: "stockcn", MarketType: "equity", Cron: "5 9 * * *", Timezone: "Asia/Shanghai", Source: source}}}
-	require.NoError(t, runner.Run(context.Background(), "stockcn", ""))
+	require.NoError(t, runner.Run(context.Background(), "stockcn", "", ""))
 	require.Equal(t, map[string]string{"601059.XSHG": "delisted", "000001.XSHE": "trading"}, writtenPairs(store.written["cn_hs300"]))
 	require.Equal(t, map[string]string{"601059.XSHG": "delisted"}, writtenPairs(store.written["cn_canary"]))
 	require.NotContains(t, store.written, "binance_spot")
 
 	// 再跑一次：没有变化，不写。
 	store.written = nil
-	require.NoError(t, runner.Run(context.Background(), "stockcn", ""))
+	require.NoError(t, runner.Run(context.Background(), "stockcn", "", ""))
 	require.Empty(t, store.written)
+}
+
+// 交易所的检测只判定同一来源的标签：币安的任务不碰 OKX 的标签；按来源立即运行时只跑这家的任务，不按来源筛的任务（腾讯等）照常算在内。
+func TestExchangeJobOnlyCoversTagsOfItsSource(t *testing.T) {
+	binanceTag, okxTag := tag("crypto", "binance_spot", "spot"), tag("crypto", "okx_spot", "spot")
+	binanceTag.Attributes["sync.source"], okxTag.Attributes["sync.source"] = "binance", "okx"
+	store := &fakeStore{
+		tags:    []*pb.Tag{binanceTag, okxTag},
+		members: map[string][]*pb.TagMember{"binance_spot": members("A", "trading", "B", "trading", "C", "trading"), "okx_spot": members("A", "trading")},
+	}
+	runner := &Runner{Store: store, Jobs: []Job{{SpaceID: "crypto", TagSource: "binance", MarketType: "spot", Cron: "*/10 * * * *", Timezone: "UTC",
+		Source: fixedSource{out: map[string]string{"A": "delisted", "B": "trading", "C": "trading"}}}}}
+	require.NoError(t, runner.Run(context.Background(), "crypto", "okx", "spot"))
+	require.Empty(t, store.written, "按 OKX 运行时不跑币安的任务")
+	require.NoError(t, runner.Run(context.Background(), "crypto", "binance", "spot"))
+	require.Equal(t, map[string]string{"A": "delisted"}, writtenPairs(store.written["binance_spot"]))
+	require.NotContains(t, store.written, "okx_spot", "币安的产品列表不判定 OKX 的标签")
 }
 
 // 定时按 (now-1m, now] 窗口触发，cron 用任务的时区。
@@ -120,7 +137,7 @@ func TestRunnerSkipsTheRoundDuringExchangeMaintenance(t *testing.T) {
 	run := func(current []*pb.TagMember, found map[string]string) map[string][]*pb.TagMemberTradingStatus {
 		store := &fakeStore{tags: []*pb.Tag{tag("crypto", "binance_spot", "spot")}, members: map[string][]*pb.TagMember{"binance_spot": current}}
 		runner := &Runner{Store: store, Jobs: []Job{{SpaceID: "crypto", MarketType: "spot", Cron: "*/10 * * * *", Timezone: "UTC", Source: fixedSource{out: found}}}}
-		require.NoError(t, runner.Run(context.Background(), "crypto", "spot"))
+		require.NoError(t, runner.Run(context.Background(), "crypto", "", "spot"))
 		return store.written
 	}
 	require.Empty(t, run(members("A", "trading", "B", "trading"), map[string]string{"A": "suspended", "B": "suspended"}), "全部暂停")

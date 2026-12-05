@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -82,30 +81,12 @@ type PlanDeploy struct {
 	CloudAccountID string
 	// PackageName 是代码包的包名：每轮取这个包名最新的可用代码包，上传新版本后函数自动升级，不需要改配置。
 	PackageName string
-	Namespace   string
 	MemoryMB    int
 	// BaseEnvironment 是函数的非受管环境（空间、日志服务等）。
 	BaseEnvironment map[string]string
 	Networks        map[string]PlanNetwork
 	// NamespaceCapacity 为每个命名空间的函数数上限（0 表示不分片）。
 	NamespaceCapacity int
-}
-
-// NamespaceFor 返回函数所在的命名空间：每个命名空间最多 NamespaceCapacity 个函数，按函数名末尾的序号分片；
-// 第一片使用配置的命名空间名，之后依次加 -2、-3……
-func (d PlanDeploy) NamespaceFor(functionName string) string {
-	capacity := d.NamespaceCapacity
-	if capacity <= 0 {
-		return d.Namespace
-	}
-	index := 0
-	if cut := strings.LastIndex(functionName, "-"); cut >= 0 {
-		index, _ = strconv.Atoi(functionName[cut+1:])
-	}
-	if shard := index / capacity; shard > 0 {
-		return fmt.Sprintf("%s-%d", d.Namespace, shard+1)
-	}
-	return d.Namespace
 }
 
 // PlanReconciler 是一个空间的采集计划对账器：由任务与标签成员算出期望状态，按数据集与已生效状态比较（决策表），
@@ -130,9 +111,6 @@ type PlanReconciler struct {
 	Exclusions SubjectExclusionSource
 	// Operations 限制同时进行的云端操作（各空间共用）；为空表示不限制。
 	Operations chan struct{}
-	// OtherSpaces 是其他已配置云函数的空间各自的市场与地域（空间 → 市场 → 地域）：判断计划外的同前缀函数是不是本空间的，
-	// 要排除它们按同样规则能生成的名字。
-	OtherSpaces map[string]map[string][]string
 	// StreamOnline 判断 collector-stream 是否在线：新计划要给它下发推送或本地执行项时，它不在线就不建计划，
 	// 否则生效周期早于它上线，开头缺一段 K 线。为空表示不检查。
 	StreamOnline func(ctx context.Context) (bool, error)
