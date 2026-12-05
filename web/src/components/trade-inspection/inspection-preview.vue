@@ -1,6 +1,6 @@
 <template>
   <div class="inspection-preview">
-    <a-spin v-if="state === 'running'" tip="正在检测密钥（由海外机上的 Trade 服务发起）…" />
+    <a-spin v-if="state === 'running'" tip="正在检测密钥（由交易机上的 Trade 服务发起）…" />
     <a-alert v-else-if="state === 'unavailable'" type="warning" :show-icon="true">
       <template #title>这次没有检测成功，不能继续</template>
       {{ message }}

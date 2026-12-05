@@ -253,7 +253,7 @@ func TestRunBootstrapReadsMonitorHealthOverview(t *testing.T) {
 			{HostId: "control", ComponentId: "collector", Status: "healthy", Readiness: "ready", Reporter: &monitorpb.HealthSignal{Status: "healthy"}},
 		},
 		Alerts: []*monitorpb.HealthAlert{
-			{Id: "other", Severity: "critical", Title: "海外主机异常", Object: &monitorpb.HealthObject{Type: "host", HostId: "overseas"}},
+			{Id: "other", Severity: "critical", Title: "交易机异常", Object: &monitorpb.HealthObject{Type: "host", HostId: "trading"}},
 			{Id: "warn", Severity: "warning", Title: "资源偏高", Object: &monitorpb.HealthObject{Type: "host", HostId: "control"}},
 		},
 	}

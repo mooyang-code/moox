@@ -41,8 +41,8 @@ echo "下载源: $SRC"
   | 角色 | 必需 | 建议配置 | 跑什么 |
   | --- | --- | --- | --- |
   | 存储机 | 是 | 4 核 16G、100G 磁盘 | Storage、EventBus，网关开外部入口 |
-  | 管理台 | 是，可与存储机或海外机共用 | 2 核 4G | Admin、管理台、Monitor、Collector、因子管理、归档管理、策略 |
-  | 海外机 | 采集加密货币行情时需要（建议香港） | 2 核 4G | WS 行情推送、出口代理、交易执行 |
+  | 管理台 | 是，可与存储机或交易机共用 | 2 核 4G | Admin、管理台、Monitor、Collector、因子管理、归档管理、策略 |
+  | 交易机 | 使用交易（模拟盘、实盘）或加密货币行情时需要；机上的 collector-stream 与出口代理要直连币安、OKX，须在中国大陆以外（建议香港），放在大陆地域时 `setup validate` 报错 | 2 核 4G | WS 行情推送、出口代理、交易执行 |
   | 因子机 | 可选，可以是家里或局域网的 Linux 机器 | 8 核 16G | 因子引擎、归档 Worker（systemd 用户服务） |
 
   **轻量应用服务器还是云服务器（CVM）**：区别只在云函数能不能接进来。股票行情（A 股、港股、美股）由云函数采集，
@@ -53,21 +53,21 @@ echo "下载源: $SRC"
   | --- | --- | --- |
   | 存储机 | 轻量或 CVM 都行 | **CVM**，放在云函数要用的地域（A 股、美股一般放南京）。它是默认的云函数入口，写入全程走内网 |
   | 管理台 | 轻量或 CVM 都行（不做入口） | 轻量或 CVM 都行。用轻量时它不能做入口，云函数地域里要另有 CVM |
-  | 海外机 | 轻量或 CVM 都行 | 云函数也要放香港时（港股、加密货币云函数）用 **CVM**；只跑 WS 推送、出口代理、交易执行时轻量就够 |
+  | 交易机 | 轻量或 CVM 都行 | 云函数也要放香港时（港股、加密货币云函数）用 **CVM**；只跑 WS 推送、出口代理、交易执行时轻量就够 |
   | 因子机 | 局域网机器 | 局域网机器 |
 
   - 云函数用到的**每个地域都要有一台 CVM 入口主机**，同地域的其他主机要和它在同一个 VPC。想把补采函数（`backfill_region`）单独放一个地域，
     那个地域也要有 CVM 入口主机；只有轻量服务器的地域放不了。
   - 轻量服务器套餐自带流量包、单价低，适合管理台；CVM 按配置与带宽计费，存储机要 16G 内存，选 CVM 也不会贵太多。
-  - 海外机带宽通常很小，不要从它往回拉大文件。
+  - 交易机带宽通常很小，不要从它往回拉大文件。
   - 判断一台机器是哪种：`config init` 识别服务器时会显示“轻量应用服务器”或“云服务器”。
   - 当前作者的部署：管理台是广州的轻量服务器（4 核 4G）；存储机是南京的 CVM（4 核 16G，A 股、美股云函数与港股补采函数的入口）；
-    海外机是香港的 CVM（2 核 2G，港股定时函数的入口，也跑加密货币 WS 推送与交易执行）；因子机在局域网。
+    交易机是香港的 CVM（2 核 2G，港股定时函数的入口，也跑加密货币 WS 推送与交易执行）；因子机在局域网。
 
 - **本机**：macOS 或 Linux，能 SSH 到上面的服务器。**Windows 现在只能使用只读命令，部署走不通**，用户用 Windows 时提前说明。
 - **有没有装过**：不用先问，填完配置后第 3 节自动检测每台机器上的每个组件，再按检测结果决定新安装、保留数据续装/更新（`--keep`）或全部覆盖重装（`--wipe`）；彻底卸载用 `setup wipe`。
   只有用户说机器已经装好、但这台电脑上没有原来的两份配置（换了电脑）时，先按“保留数据与换电脑”取回配置，不要重新 `config init`。
-- **启动哪个空间**：加密货币用 `crypto`（需要海外机），A 股用 `stockcn`（需要配 `[scf_plan]`）。采集任务默认停用，安装时只启动选定的空间。
+- **启动哪个空间**：加密货币用 `crypto`（需要交易机），A 股用 `stockcn`（需要配 `[scf_plan]`）。采集任务默认停用，安装时只启动选定的空间。
 - **告警渠道**：企业微信、飞书、钉钉群机器人的 Webhook 地址，或一个接收告警的公网 HTTPS 地址（不在配置文件里填，安装完成后直接到管理台「资源与运维 › 监控告警」的“消息通知设置”添加；飞书机器人开了“签名校验”、钉钉机器人启用了“加签”时还要它的密钥）。
 
 ## 1. 下载发布产物
@@ -138,7 +138,7 @@ cd moox-${VER}
   - **交易所密钥**（`https://<管理台地址>:9527/#/settings/secrets`）：在「系统设置 › 密钥管理」新增，类别选“交易所”，填交易所（`binance` / `okx`）、环境（生产 / 测试网）、是否只读与 OKX 口令。录入后可在页面点「测试连接」或运行 `moox-cli trade inspect-credential --exchange <交易所> --environment <环境> --credential-secret-id <密钥 ID>` 检测（只读密钥不检测）；输出里有阻断项就告诉用户原因，`检测没有完成` 是交易所接口暂时不可用，稍后重试。
   - **币安只读 Key**（可选）：Collector 的下架检测用它读币安现货下架计划，按属性自动匹配任一把启用的币安生产环境只读密钥（类别“交易所”、厂商 `binance`、环境“生产”、勾选“只读”，不依赖固定 ID）。不配也能装完：Monitor 只报一条 warning“下架检测缺少币安只读 Key”，不挡 `setup verify`；缺 Key 期间现货下架只能手工登记（`moox-cli collector delist register`，默认只预览、`--yes` 才执行，或管理台“交易管理 › 下架名单”页的“手工登记下架”；登记后到下架前 24 小时自动卖出实盘持仓，`--yes` 前先向用户确认标的和下架时间；演练用 `--paper-only`）。之后在管理台「系统设置 › 密钥管理」补建或启用，下一轮轮询即自动恢复。
   - **告警通知渠道**（`https://<管理台地址>:9527/#/ops/monitor`）：在「资源与运维 › 监控告警」的“消息通知设置”添加。`setup install` / `setup init` 会只读检查 Monitor 渠道数，若尚未配置（`notification.warning`）会在结果里提醒；交付时务必把这条提醒和监控页地址给用户，未配置前出了故障不会通知到群里。
-- 不配海外机（没有出口代理）时 Collector 连不上币安、OKX，安装渲染会把 Collector 的 `delist.auto_detect` 设为 false，不自动检测下架，手工登记照常可用；配了海外机时为 true。
+- 不配交易机（没有出口代理）时 Collector 连不上币安、OKX，安装渲染会把 Collector 的 `delist.auto_detect` 设为 false，不自动检测下架，手工登记照常可用；配了交易机时为 true。
 - 免密登录开通后，Agent 就能通过 `moox-cli` 登录这些服务器完成后续所有步骤。
 - MooX 密钥不是 OpenSSH 的默认身份文件。手工验证要写 `ssh -i ~/.ssh/moox_ed25519 <用户>@<IP>`，普通 `ssh` 询问密码不代表公钥没装上。
 
@@ -328,7 +328,7 @@ sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keyc
 2. `./bin/moox-cli collector status --space-id crypto`：各数据集 `level: ok`。
    新数据集第一次接入时 Collector 自动补历史（`collector status` 的“历史补齐”显示进度与预计剩余时间）：补齐期间因子任务显示“历史补齐中”、不计算，策略不下单，监控显示“待生效”，都不是故障，补齐结束自动放行；
    `setup verify` 把补历史中的因子任务算通过，因子检查的 `detail` 写“因子任务 … 补历史中，下游待生效”，交付时如实告诉用户这些任务要等补齐结束才开始计算；
-   不想等用 `moox-cli collector history-seed skip --space-id <空间>`。美股、港股几十分钟，A 股、crypto 要几小时。要加快 crypto：在 `moox.toml` 给 crypto 配几个海外 public 地域（见 `moox.toml.example`）。
+   不想等用 `moox-cli collector history-seed skip --space-id <空间>`。美股、港股几十分钟，A 股、crypto 要几小时。要加快 crypto：在 `moox.toml` 给 crypto 配几个境外 public 地域（见 `moox.toml.example`）。
 3. 把 `setup install` / `setup init` 输出的管理台入口地址交给用户：
    - 管理台首页：`https://<管理台地址>:9527`（告知管理员用户名，密码在用户自己填的配置里）；
    - 交易所密钥录入：`https://<管理台地址>:9527/#/settings/secrets`（在「系统设置 › 密钥管理」新增交易与币安只读密钥；装完实盘/测试网密钥后可用「测试连接」或 `moox-cli trade inspect-credential` 检测）；
@@ -407,7 +407,7 @@ sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keyc
 | `collection_not_started` | 还没运行 `setup start`（任务默认停用）；或到超时还没有采集计划、collector-stream 不在线 | 看 `collector status` 给出的原因，不要删任务、不要手工改数据 |
 | `monitor_unhealthy` | 到超时 Monitor 还有 critical 问题，报错里列出了主机和组件 | 看 `doctor alerts`，再用 `doctor bootstrap --node <主机>` 经 SSH 看那台主机上组件的本机 `/readyz` 与 Monitor 上报状态（健康端口只听本机，防火墙不放行它）。组件都正常但告警不解除时，检查告警通知渠道：恢复通知发不出去时告警会保持触发 |
 | `monitor_unreadable` | 到超时还读不到 Monitor | 用 `setup logs --host <控制机> --component monitor` 查 Monitor |
-| `kline_not_arrived` | 到超时还没有 K 线，或缺失超过 5% | 看 `collector status` 和 `setup logs --host <海外机> --component collector-stream` |
+| `kline_not_arrived` | 到超时还没有 K 线，或缺失超过 5% | 看 `collector status` 和 `setup logs --host <交易机> --component collector-stream` |
 | `factor_not_advancing` | 启用的 1m 因子任务没有前进，或最近一期失败（源数据集补历史中的任务不算，它们按通过记、说明里写“补历史中，下游待生效”） | 看 `factor status` 和 `setup logs --host <因子机> --component factor-engine` |
 | `strategy_not_running` | 启用的策略实例没有运行会话 | 看 `strategy instance show` 和 `setup logs --host <控制机> --component strategy` |
 | `admin_not_ready` | 这台电脑没有 `moox-cli` 的签名私钥 | 同 `operator_key_missing` |

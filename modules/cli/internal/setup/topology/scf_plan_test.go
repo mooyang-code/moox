@@ -12,11 +12,11 @@ func scfPlanTestConfig() *Config {
 	account := SCFCloudAccountConfig{AccountID: "tencent-scf", AccountName: "Tencent SCF", CredentialSecretID: "secret", AppID: "1", COSRegion: "ap-guangzhou", COSBucket: "bucket"}
 	return &Config{
 		HostCatalog: map[string]HostDefinition{
-			"control":  {Address: "1.1.1.1", Region: "ap-guangzhou", PrivateAddress: "10.0.0.1"},
-			"storage":  {Address: "2.2.2.2", Region: "ap-nanjing", PrivateAddress: "10.206.0.5", ExternalEntry: true},
-			"overseas": {Address: "3.3.3.3", Region: "ap-hongkong", PrivateAddress: "172.19.32.13", ExternalEntry: true},
+			"control": {Address: "1.1.1.1", Region: "ap-guangzhou", PrivateAddress: "10.0.0.1"},
+			"storage": {Address: "2.2.2.2", Region: "ap-nanjing", PrivateAddress: "10.206.0.5", ExternalEntry: true},
+			"trading": {Address: "3.3.3.3", Region: "ap-hongkong", PrivateAddress: "172.19.32.13", ExternalEntry: true},
 		},
-		Deployments: map[string][]string{"control": {"admin", "collector"}, "storage": {"storage-primary"}, "overseas": {"trade"}},
+		Deployments: map[string][]string{"control": {"admin", "collector"}, "storage": {"storage-primary"}, "trading": {"trade"}},
 		SCFPlan: SCFPlan{
 			Enabled: true, CloudAccount: account,
 			Regions: map[string]SCFPlanRegion{"ap-hongkong": {VPCID: "vpc-hk", SubnetID: "subnet-hk"}},
@@ -46,7 +46,7 @@ func TestSCFPlanDefaultsAndRenderedCollectorConfig(t *testing.T) {
 	require.Equal(t, 128, plan["memory_mb"])
 	require.Equal(t, 50, plan["symbols_per_function"])
 	require.NotContains(t, plan, "package_id", "代码包只写名称，固定 ID 不再渲染")
-	require.Equal(t, map[string]any{"ap-hongkong": map[string]any{"entry_address": "172.19.32.13:11004", "entry_host": "overseas"}}, plan["entry_routes"])
+	require.Equal(t, map[string]any{"ap-hongkong": map[string]any{"entry_address": "172.19.32.13:11004", "entry_host": "trading"}}, plan["entry_routes"])
 	require.Equal(t, map[string]any{"crypto": map[string]any{"namespace": "moox-crypto-plan"}}, plan["spaces"])
 
 	// 渲染幂等：对自己的输出再渲染结果不变。
@@ -100,14 +100,14 @@ func TestSCFPlanValidationRejectsIncompleteOrInconsistentSettings(t *testing.T) 
 		"unsupported backfill region":    func(m *Config) { m.SCFPlan.Spaces[0].BackfillRegion = "mars-1" },
 		"backfill region has no network": func(m *Config) { m.SCFPlan.Spaces[0].BackfillRegion = "ap-nanjing" },
 		"no entry host": func(m *Config) {
-			definition := m.HostCatalog["overseas"]
+			definition := m.HostCatalog["trading"]
 			definition.ExternalEntry = false
-			m.HostCatalog["overseas"] = definition
+			m.HostCatalog["trading"] = definition
 		},
 		"entry has no VPC ip": func(m *Config) {
-			definition := m.HostCatalog["overseas"]
+			definition := m.HostCatalog["trading"]
 			definition.PrivateAddress = ""
-			m.HostCatalog["overseas"] = definition
+			m.HostCatalog["trading"] = definition
 		},
 		"duplicate space": func(m *Config) { m.SCFPlan.Spaces = append(m.SCFPlan.Spaces, m.SCFPlan.Spaces[0]) },
 		"bad space id":    func(m *Config) { m.SCFPlan.Spaces[0].SpaceID = "Crypto Space" },
@@ -150,7 +150,7 @@ func TestSCFPlanPublicRegionAndUnusedRegionAreRendered(t *testing.T) {
 		"ap-shanghai": map[string]any{"network": "public"},
 	}, got["scf_regions"])
 	require.Equal(t, map[string]any{
-		"ap-hongkong": map[string]any{"entry_address": "172.19.32.13:11004", "entry_host": "overseas"},
+		"ap-hongkong": map[string]any{"entry_address": "172.19.32.13:11004", "entry_host": "trading"},
 		"ap-nanjing":  map[string]any{"entry_address": "10.206.0.5:11004", "entry_host": "storage"},
 		"ap-shanghai": map[string]any{"entry_address": "2.2.2.2:11004", "entry_host": "storage"},
 	}, got["scf_plan"].(map[string]any)["entry_routes"])
@@ -191,7 +191,7 @@ func TestSCFPlanEntrySelectionHandlesSeveralHostsInOneRegion(t *testing.T) {
 	address, id, err = manifest.SCFPlanEntry("ap-hongkong")
 	require.NoError(t, err)
 	require.Equal(t, "172.19.32.13:11004", address)
-	require.Equal(t, "overseas", id)
+	require.Equal(t, "trading", id)
 }
 
 // 渲染产物夹具：Collector 的 bootstrap 测试用真实 Load 读取同一份文件，两端字段名、键与必填项不一致时任一侧测试都会失败。

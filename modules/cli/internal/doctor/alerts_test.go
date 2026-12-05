@@ -63,7 +63,7 @@ func TestBuildAlertsReportCollectsEveryUnhealthySource(t *testing.T) {
 	)
 	overview.BusinessChecks = append(overview.BusinessChecks, &monitorpb.HealthBusinessCheck{CheckId: "c3", Name: "行情采集", Status: "down", Reason: "Collector 采集计划指标已停止上报"})
 	overview.Components = append(overview.Components, &monitorpb.HealthComponent{HostId: "storage", ComponentId: "storage-primary", Status: "unknown", Reason: "从未收到监控上报"})
-	overview.Hosts = append(overview.Hosts, &monitorpb.HealthHost{HostId: "overseas", Status: "down", Reason: "主机采集代理停止上报"})
+	overview.Hosts = append(overview.Hosts, &monitorpb.HealthHost{HostId: "trading", Status: "down", Reason: "主机采集代理停止上报"})
 
 	report := BuildAlertsReport(overview)
 	require.Equal(t, ConclusionUnhealthy, report.Conclusion)
@@ -114,12 +114,12 @@ func TestBuildAlertsReportConclusionByWorstSeverity(t *testing.T) {
 
 func TestRenderAlertsFormats(t *testing.T) {
 	overview, _ := healthyOverview()
-	overview.Hosts = append(overview.Hosts, &monitorpb.HealthHost{HostId: "overseas", Status: "down", Reason: "主机采集代理停止上报"})
+	overview.Hosts = append(overview.Hosts, &monitorpb.HealthHost{HostId: "trading", Status: "down", Reason: "主机采集代理停止上报"})
 	report := BuildAlertsReport(overview)
 
 	text, err := RenderAlerts(report, "text")
 	require.NoError(t, err)
-	require.Contains(t, string(text), "[critical/host] 主机 overseas")
+	require.Contains(t, string(text), "[critical/host] 主机 trading")
 	require.Contains(t, string(text), "提示：")
 
 	markdown, err := RenderAlerts(report, "markdown")

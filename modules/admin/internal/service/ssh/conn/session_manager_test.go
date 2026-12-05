@@ -38,7 +38,7 @@ func TestSessionManager_Delete_RemovesSession_ShouldNotLoad(t *testing.T) {
 func TestSessionManager_Count_MultipleSessions_ShouldMatch(t *testing.T) {
 	mgr := NewSessionManager()
 	mgr.Store("a", &SSHConn{SessionID: "a", Target: model.Target{HostID: "storage"}})
-	mgr.Store("b", &SSHConn{SessionID: "b", Target: model.Target{HostID: "overseas"}})
+	mgr.Store("b", &SSHConn{SessionID: "b", Target: model.Target{HostID: "trading"}})
 	assert.Equal(t, 2, mgr.Count())
 }
 
@@ -82,7 +82,7 @@ func TestSessionManager_DeleteByHost_ClosesOnlyThatHost(t *testing.T) {
 	mgr := NewSessionManager()
 	mgr.Store("a", &SSHConn{SessionID: "a", Target: model.Target{HostID: "storage"}})
 	mgr.Store("b", &SSHConn{SessionID: "b", Target: model.Target{HostID: "storage"}})
-	mgr.Store("c", &SSHConn{SessionID: "c", Target: model.Target{HostID: "overseas"}})
+	mgr.Store("c", &SSHConn{SessionID: "c", Target: model.Target{HostID: "trading"}})
 	assert.Equal(t, 2, mgr.DeleteByHost("storage"))
 	assert.Equal(t, 1, mgr.Count())
 	_, ok := mgr.Load("c")

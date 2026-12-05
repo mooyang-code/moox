@@ -30,7 +30,7 @@ LogsQL 是 VictoriaLogs v1.55.0 LogsQL 的子集，下面没列的写法会报�
 | 类别 | 写法 |
 | --- | --- |
 | 时间 | `_time:5m`（最近 5 分钟）、`_time:1h30m`、`_time:[2026-12-04T08:00:00Z, 2026-12-04T09:00:00Z)`、`_time:2026-12-04`；不带时区的按控制机本地时区 |
-| 流 | `{component="storage-view", host="storage"}`、`{component in ("trade", "strategy")}`、`{component not_in ("logcenter")}`、`{component=~"storage.*"}`、`{host!="overseas"}`、`{host!~"stor.*"}`、`_stream:{host="control"}` |
+| 流 | `{component="storage-view", host="storage"}`、`{component in ("trade", "strategy")}`、`{component not_in ("logcenter")}`、`{component=~"storage.*"}`、`{host!="trading"}`、`{host!~"stor.*"}`、`_stream:{host="control"}` |
 | 消息 | 词 `timeout`、短语 `"fetch failed"`、前缀 `time*`、子串 `*超时*`、正则 `~"conn.*refused"`、不分大小写 `i(timeout)`、`i(time*)`、整条等于 `="fetch ok"`、整条前缀 `="fetch"*` |
 | 字段 | `level:error`（词）、`level:=error`（整值等于）、`level:in(error, fatal)`、`fetch_ms:>1000`、`fetch_ms:<=200`、`fetch_ms:range[1000, 5000]`、`event:""`（为空）、`event:*`（非空）、`caller:~"view/.*"`、`caller:view*` |
 | 逻辑 | `level:error AND (*超时* OR timeout)`、`NOT level:info`、`-level:info`、`!level:info`（空格等于 AND；# 到行尾是注释） |

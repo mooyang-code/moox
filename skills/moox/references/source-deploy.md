@@ -13,14 +13,14 @@
 
 ## 主机与组件
 
-主机命名统一为控制机（control）、存储机（storage）、海外机（overseas）、因子机（factor），以 `moox.toml` 的 `[hosts]` 与 `[deployments]` 为准，登记与启停见 [`host-registry.md`](host-registry.md)。
+主机命名统一为控制机（control）、存储机（storage）、交易机（trading）、因子机（factor），以 `moox.toml` 的 `[hosts]` 与 `[deployments]` 为准，登记与启停见 [`host-registry.md`](host-registry.md)。
 
 | 主机 | 组件（`--component` 的取值，二进制一般是 `moox-<组件>`） |
 | --- | --- |
 | 每台主机 | `host-gateway` `host-agent`（自动带上，不写在 `[deployments]` 里） |
 | 控制机 | `admin` `monitor` `collector` `factor-mgr` `archive-mgr` `strategy` `logcenter` |
 | 存储机 | `storage-primary` `storage-view`（各一份二进制）`eventbus` |
-| 海外机 | `trade` `egress-proxy` `collector-stream` |
+| 交易机 | `trade` `egress-proxy` `collector-stream` |
 | 因子机 | `factor-engine` `archive-worker` |
 
 组件要哪些二进制与配套命令行、启动参数、配置模板、启动顺序都登记在服务目录（`packages/servicecatalog/catalog.yaml` 的 `binary`、`tools`、`args`、`config_files`、`after`）。
@@ -85,7 +85,7 @@ $CLI setup status --file <moox.toml> --host <主机>
 - **Go 版本**：用 `.go-version` 指定的 toolchain（`$HOME/.local/go<版本>/bin`，没有就运行 `bash scripts/build/install-go.sh`），并设 `GOTOOLCHAIN=local`，不要联网下载 toolchain。
 - **本机的 `moox-cli` 也要是这次的提交**：服务目录、配置渲染和安装脚本都编在 CLI 里。
 - **不要上机手工换二进制或改配置**：`version.json` 记的摘要会对不上，下次部署把它当成有变化重启；手工改的配置会被覆盖。
-- **海外机带宽小**：整台部署要上传几百 MB 二进制，避开行情密集的时段；只改了一个组件就用 `--component`。
+- **交易机带宽小**：整台部署要上传几百 MB 二进制，避开行情密集的时段；只改了一个组件就用 `--component`。
 
 ## 回滚
 

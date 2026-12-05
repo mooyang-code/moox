@@ -70,12 +70,12 @@ func TestHistorySeedConfigOverridesAndValidation(t *testing.T) {
 	}
 }
 
-// 补齐只用写入直达存储机的云函数地域：入口主机是存储机的算，经海外机转发的（crypto 常配的香港）不算。
+// 补齐只用写入直达存储机的云函数地域：入口主机是存储机的算，经交易机转发的（crypto 常配的香港）不算。
 func TestHistorySeedRegionsOnlyUseDirectEntries(t *testing.T) {
 	cfg := Default()
 	cfg.SCFEntry.Host = "storage"
 	cfg.SCFPlan.EntryRoutes = map[string]SCFEntryEndpoint{
-		"ap-hongkong":  {Address: "172.19.32.13:11004", Host: "overseas"},
+		"ap-hongkong":  {Address: "172.19.32.13:11004", Host: "trading"},
 		"ap-singapore": {Address: "146.56.196.204:11004", Host: "storage"},
 		"ap-tokyo":     {Address: "146.56.196.204:11004", Host: "storage"},
 	}
@@ -86,7 +86,7 @@ func TestHistorySeedRegionsOnlyUseDirectEntries(t *testing.T) {
 	cfg.SCFMarkets = map[string]map[string][]string{"crypto": {"spot": {"ap-hongkong", "ap-singapore", "ap-tokyo"}, "swap": {"ap-hongkong"}}}
 	options := historySeedOptions(cfg, fakeDatasets{}, reconcilers)
 
-	require.Equal(t, []string{"ap-singapore", "ap-tokyo"}, options.Regions("crypto", "spot"), "香港的入口是海外机，不算")
+	require.Equal(t, []string{"ap-singapore", "ap-tokyo"}, options.Regions("crypto", "spot"), "香港的入口是交易机，不算")
 	require.Empty(t, options.Regions("crypto", "swap"), "只配了香港：没有直达地域，补齐走本地执行端")
 	require.Empty(t, options.Regions("stockus", "equity"), "没有对账器的空间没有地域")
 	require.Equal(t, 2*(fetchplan.DefaultBackfillReservedConcurrency-1), options.Slots(context.Background(), "crypto"), "名额取各市场最大的“直达地域数 ×（预留并发 − 1）”，每个函数留 1 个给补缺口")

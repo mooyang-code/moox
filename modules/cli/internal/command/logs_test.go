@@ -161,12 +161,12 @@ func TestLogsQueryMapsEveryFlagToTheStructuredFilter(t *testing.T) {
 	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 	at := time.Date(2026, 12, 4, 8, 30, 0, 123_000_000, time.UTC).UnixMilli()
 	gateway := &logsFakeGateway{rows: []logsFakeRow{{row: &logcenterpb.LogRow{
-		LoggedAt: at, Level: "error", Component: "trade", Host: "overseas", Boot: "b1", Seq: 7, TraceId: "t1",
+		LoggedAt: at, Level: "error", Component: "trade", Host: "trading", Boot: "b1", Seq: 7, TraceId: "t1",
 		Caller: "trade/order.go:88", Event: "e1", Message: "下单被拒", Fields: map[string]string{"k": "v"}, Cursor: logsCursor(at, 7),
 	}}}}
 	useLogsGateway(t, gateway, now)
 	out, err := runLogsCommand(t, "query",
-		"--component", "trade, collector", "--component", "trade", "--host", "overseas", "--level", "error,warn",
+		"--component", "trade, collector", "--component", "trade", "--host", "trading", "--level", "error,warn",
 		"--important", "--keyword", " 下单 ", "--caller", "trade/", "--event", "e1", "--trace", "t1",
 		"--field", "k=v", "--field", "expr=a=b",
 		"--start", "2026-12-04T08:00:00+00:00", "--end", "2026-12-04T09:00", "--limit", "50", "--order", "asc", "--cursor", " c0 ")
@@ -179,7 +179,7 @@ func TestLogsQueryMapsEveryFlagToTheStructuredFilter(t *testing.T) {
 	assert.Equal(t, "asc", req.GetOrder())
 	assert.Equal(t, "c0", req.GetCursor())
 	assert.True(t, proto.Equal(&logcenterpb.Filter{
-		Components: []string{"trade", "collector"}, Hosts: []string{"overseas"}, Levels: []string{"error", "warn"},
+		Components: []string{"trade", "collector"}, Hosts: []string{"trading"}, Levels: []string{"error", "warn"},
 		Important: true, Keyword: "下单", Caller: "trade/", Event: "e1", TraceId: "t1",
 		Fields: map[string]string{"k": "v", "expr": "a=b"},
 	}, req.GetFilter()), "%v", req.GetFilter())
@@ -196,7 +196,7 @@ func TestLogsQueryMapsEveryFlagToTheStructuredFilter(t *testing.T) {
 	require.Len(t, printed.Rows, 1)
 	assert.Equal(t, "2026-12-04T08:30:00.123Z", printed.Rows[0].Time)
 	assert.Equal(t, logsRow{
-		Time: "2026-12-04T08:30:00.123Z", LoggedAt: at, Level: "error", Component: "trade", Host: "overseas", Boot: "b1", Seq: 7,
+		Time: "2026-12-04T08:30:00.123Z", LoggedAt: at, Level: "error", Component: "trade", Host: "trading", Boot: "b1", Seq: 7,
 		TraceID: "t1", Caller: "trade/order.go:88", Event: "e1", Message: "下单被拒", Fields: map[string]string{"k": "v"}, Cursor: logsCursor(at, 7),
 	}, printed.Rows[0])
 	assert.Equal(t, logsCursor(at, 7), printed.NextCursor)
@@ -620,7 +620,7 @@ func TestLogsQueryPipedOutputs(t *testing.T) {
 	at := now.Add(-time.Minute).UnixMilli()
 	gateway := &logsFakeGateway{queryRsp: &logcenterpb.QueryRsp{
 		RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS}, Logsql: "level:error | sort by (_time) limit 1",
-		Rows: []*logcenterpb.LogRow{{LoggedAt: at, Level: "error", Component: "trade", Host: "overseas", Message: "下单被拒"}},
+		Rows: []*logcenterpb.LogRow{{LoggedAt: at, Level: "error", Component: "trade", Host: "trading", Message: "下单被拒"}},
 	}}
 	useLogsGateway(t, gateway, now)
 	out, err := runLogsCommand(t, "query", "level:error | sort by (_time) limit 1")

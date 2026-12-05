@@ -125,7 +125,7 @@ describe("ssh terminal by registered host id", () => {
   });
 
   it("reconnects to the same host id and drops the old session", async () => {
-    const wrapper = mountTerminal({ initialHostId: "overseas" });
+    const wrapper = mountTerminal({ initialHostId: "trading" });
     await flushPromises();
     await vi.waitFor(() => expect(mocks.getSSHWebSocketUrl).toHaveBeenCalled());
     const reconnect = wrapper.findAll("button").find(button => button.text().includes("重连"))!;
@@ -133,7 +133,7 @@ describe("ssh terminal by registered host id", () => {
     await flushPromises();
     expect(mocks.disconnectSSHSession).toHaveBeenCalledWith("session-1");
     expect(mocks.createSSHSession).toHaveBeenCalledTimes(2);
-    expect(mocks.createSSHSession).toHaveBeenLastCalledWith({ host_id: "overseas" });
+    expect(mocks.createSSHSession).toHaveBeenLastCalledWith({ host_id: "trading" });
     wrapper.unmount();
   });
 });

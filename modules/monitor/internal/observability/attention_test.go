@@ -28,8 +28,8 @@ func attentionChecks(t *testing.T, seed func(db *gorm.DB, now time.Time)) map[st
 // 各服务的关注项：检查 ID 是 attention:<服务名>:<kind>，名称取 name 标签；值为 1 的变成失败的业务检查，原因是 detail 标签；值回到 0 的恢复。
 func TestAttentionBecomesBusinessChecks(t *testing.T) {
 	checks := attentionChecks(t, func(db *gorm.DB, now time.Time) {
-		seedOverviewMetricForInstance(t, db, "tr-failed", "trade", "trade@overseas", "moox_attention_active", `{"kind":"delist_failed","name":"下架处理需人工处理","severity":"critical","detail":"BINANCE SPOT FOOUSDT 第 1 轮组合 a 清仓失败"}`, 1, now)
-		seedOverviewMetricForInstance(t, db, "tr-detected", "trade", "trade@overseas", "moox_attention_active", `{"kind":"delist_detected","name":"发现标的即将下架","severity":"critical","detail":""}`, 0, now)
+		seedOverviewMetricForInstance(t, db, "tr-failed", "trade", "trade@trading", "moox_attention_active", `{"kind":"delist_failed","name":"下架处理需人工处理","severity":"critical","detail":"BINANCE SPOT FOOUSDT 第 1 轮组合 a 清仓失败"}`, 1, now)
+		seedOverviewMetricForInstance(t, db, "tr-detected", "trade", "trade@trading", "moox_attention_active", `{"kind":"delist_detected","name":"发现标的即将下架","severity":"critical","detail":""}`, 0, now)
 		seedOverviewMetricForInstance(t, db, "co-source", "collector", "collector@control", "moox_attention_active", `{"kind":"delist_source_failed","name":"下架检测来源连续失败","severity":"critical","detail":"OKX 永续合约信息 连续 3 次失败：超时"}`, 1, now)
 		seedOverviewMetricForInstance(t, db, "tr-rejected", "trade", "trade@control", "moox_attention_active", `{"kind":"target_rejected","name":"交易目标被拒绝","severity":"critical","detail":"x"}`, 1, now)
 	})

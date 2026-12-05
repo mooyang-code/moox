@@ -53,7 +53,7 @@ type SeedOptions struct {
 	// 补齐深度不超过它减 seedLookbackMargin；分块执行时早于“此刻 − 回看上限”的部分截掉不补，不算失败。
 	Lookback func(market marketfetch.PlanMarket, frequency string) (lookback time.Duration, bounded bool, err error)
 	// Regions 返回市场补齐分块可用的云函数地域：必须是函数写入直达存储机的地域（入口主机就是存储机），
-	// 经海外机转发的地域（带宽很小，会挤掉实时采集）不能算。为空时用补采函数提供方的全部地域。
+	// 经交易机转发的地域（带宽很小，会挤掉实时采集）不能算。为空时用补采函数提供方的全部地域。
 	Regions func(spaceID, marketType string) []string
 	// PreferredRegion 返回市场补齐优先用的地域（配置的 backfill_region，且在 Regions 之内），没有时返回空串：
 	// 补齐先用它，它冷却或名额满了才换到其他地域；为空时各地域按分块号轮流。
@@ -130,7 +130,7 @@ func (b *Backfiller) seedSlots(ctx context.Context, spaceID string) int {
 	return b.maxInFlight(ctx, spaceID)
 }
 
-// waitSeedRate 在补齐分块调用执行端前按根数扣令牌：全局上限给实时写入留余量；本地执行端的数据要经海外机，另有更严的上限。
+// waitSeedRate 在补齐分块调用执行端前按根数扣令牌：全局上限给实时写入留余量；本地执行端的数据要经交易机，另有更严的上限。
 func (b *Backfiller) waitSeedRate(ctx context.Context, local bool, bars int) error {
 	b.mu.Lock()
 	if b.seedLimiter == nil && b.Seed.RowsPerSecond > 0 {

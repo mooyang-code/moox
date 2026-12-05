@@ -962,7 +962,7 @@ func (b *Backfiller) runChunk(ctx context.Context, spaceID string, chunk store.B
 			return
 		}
 	}
-	// 历史补齐的分块：市场配了云函数地域就按地域轮流走补采函数（与任务的采集方式无关，crypto 也不经海外机），没有再按任务的采集方式。
+	// 历史补齐的分块：市场配了云函数地域就按地域轮流走补采函数（与任务的采集方式无关，crypto 也不经交易机），没有再按任务的采集方式。
 	// 轮流从 chunk.ID 取模的那个地域起：某个地域的函数建不出来（配额、命名空间满）时换下一个，不让这部分分块无限退回。
 	var seedRegions []string
 	if seed {
@@ -1078,7 +1078,7 @@ func (b *Backfiller) runChunk(ctx context.Context, spaceID string, chunk store.B
 	}
 	chunkBars := b.chunkBars(spaceID, chunk)
 	if seed {
-		// 补齐写 Storage 的速度有全局上限（给实时写入留余量）；本地执行端经海外机，另有更严的上限。
+		// 补齐写 Storage 的速度有全局上限（给实时写入留余量）；本地执行端经交易机，另有更严的上限。
 		if err := b.waitSeedRate(ctx, executor == marketfetch.PlanExecutorLocal, chunkBars); err != nil {
 			release(err)
 			return

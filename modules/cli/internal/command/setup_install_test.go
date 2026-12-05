@@ -30,7 +30,7 @@ import (
 	pkgdataformat "github.com/mooyang-code/moox/packages/dataformat"
 )
 
-// fourHostSnapshot 是示例拓扑：控制机、存储机（带 EventBus）、海外机、只能出站的因子机。
+// fourHostSnapshot 是示例拓扑：控制机、存储机（带 EventBus）、交易机、只能出站的因子机。
 func fourHostSnapshot(t *testing.T) *setupSnapshot {
 	t.Helper()
 	cfg, err := topology.Parse([]byte(`[hosts.control]
@@ -41,7 +41,7 @@ ssh = { port = 22, username = "ubuntu" }
 address = "203.0.113.11"
 ssh = { port = 22, username = "ubuntu" }
 
-[hosts.overseas]
+[hosts.trading]
 address = "203.0.113.12"
 ssh = { port = 22, username = "ubuntu" }
 
@@ -53,7 +53,7 @@ ssh = { port = 22, username = "builder" }
 [deployments]
 control = ["admin", "monitor", "collector", "factor-mgr", "archive-mgr", "strategy"]
 storage = ["storage-primary", "storage-view", "eventbus"]
-overseas = ["trade", "egress-proxy", "collector-stream"]
+trading = ["trade", "egress-proxy", "collector-stream"]
 factor = ["factor-engine", "archive-worker"]
 `))
 	require.NoError(t, err)
@@ -510,7 +510,7 @@ func TestSetupInstallFreshRunsStepsInDependencyOrderAndMarksComplete(t *testing.
 		"deploy:storage",
 		"init-metadata",
 		"deploy:control",
-		"deploy:overseas",
+		"deploy:trading",
 		"deploy:factor",
 		"restore-channels",
 		"init",
@@ -551,10 +551,10 @@ func TestSetupInstallStepsKeepDependenciesOnControlInFirstPass(t *testing.T) {
 // 没装完（incomplete）时选 --keep：接着跑完安装流程并写出完成标记，数据保留不清空，复用操作员密钥。
 func TestSetupInstallIncompleteKeepResumesAndMarksComplete(t *testing.T) {
 	h := newInstallHarness(t)
-	h.fail = "deploy:overseas"
+	h.fail = "deploy:trading"
 	_, err := h.run("install", "--space-id", "crypto", "--yes")
 	require.ErrorContains(t, err, "install_step_failed")
-	require.ErrorContains(t, err, "moox-cli setup deploy --host overseas", "给出单独重跑这一步的命令")
+	require.ErrorContains(t, err, "moox-cli setup deploy --host trading", "给出单独重跑这一步的命令")
 	require.NotContains(t, h.calls, "init", "失败之后的步骤不执行")
 	require.NotContains(t, h.calls, "mark-complete", "失败时不能写完成标记")
 
@@ -612,7 +612,7 @@ func TestSetupInstallInstalledKeepUpdatesWithoutSpaceIDOrInit(t *testing.T) {
 		"deploy:control:admin,host-gateway,host-agent",
 		"deploy:storage",
 		"deploy:control",
-		"deploy:overseas",
+		"deploy:trading",
 		"deploy:factor",
 	}, sequence)
 	require.NotContains(t, h.calls, "init-metadata")
@@ -625,10 +625,10 @@ func TestSetupInstallInstalledKeepUpdatesWithoutSpaceIDOrInit(t *testing.T) {
 	require.NotContains(t, h.calls, "mark-complete")
 
 	// 一步失败时停下，报错带错误码和单独重跑这一步的命令。
-	h.calls, h.fail = nil, "deploy:overseas"
+	h.calls, h.fail = nil, "deploy:trading"
 	_, err = h.run("install", "--keep", "--yes")
 	require.ErrorContains(t, err, "install_step_failed")
-	require.ErrorContains(t, err, "moox-cli setup deploy --host overseas")
+	require.ErrorContains(t, err, "moox-cli setup deploy --host trading")
 	require.NotContains(t, h.calls, "deploy:factor")
 
 	// 没开 linger 时什么都不做。
@@ -715,8 +715,8 @@ func TestSetupWipePendingBackupProtectionAndNoBackupMarksExisting(t *testing.T) 
 		require.NoError(t, err)
 		digest := parsePreview(t, out)["wipe"].(map[string]any)["digest"].(string)
 
-		// 第一次全部覆盖：备份成功写下 5 把密钥、2 个渠道，清空完成，安装中途在 overseas 失败。
-		h.fail = "deploy:overseas"
+		// 第一次全部覆盖：备份成功写下 5 把密钥、2 个渠道，清空完成，安装中途在 trading 失败。
+		h.fail = "deploy:trading"
 		_, err = h.run("install", "--space-id", "crypto", "--yes", "--wipe", digest)
 		require.ErrorContains(t, err, "install_step_failed")
 
@@ -962,7 +962,7 @@ func TestSetupWipePendingBackupProtectionAndNoBackupMarksExisting(t *testing.T) 
 
 func TestSetupInstallStopsBeforeAnythingWhenLingerIsOff(t *testing.T) {
 	h := newInstallHarness(t)
-	h.report("overseas").Linger = false
+	h.report("trading").Linger = false
 	out, err := h.run("install", "--space-id", "crypto")
 	require.NoError(t, err)
 	manual := parsePreview(t, out)["manual_steps"].([]any)
@@ -976,13 +976,13 @@ func TestSetupInstallStopsBeforeAnythingWhenLingerIsOff(t *testing.T) {
 func TestSetupInstallFailsWhenComponentsNeverBecomeReady(t *testing.T) {
 	h := newInstallHarness(t)
 	h.deps.waitReady = func(_ context.Context, host topology.Host, _ []string, _ time.Duration) (map[string]string, error) {
-		if host.Name == "overseas" {
+		if host.Name == "trading" {
 			return map[string]string{"trade": "readyz 503"}, nil
 		}
 		return nil, nil
 	}
 	_, err := h.run("install", "--space-id", "crypto", "--yes")
-	require.ErrorContains(t, err, "overseas/trade（readyz 503）")
+	require.ErrorContains(t, err, "trading/trade（readyz 503）")
 	require.Contains(t, h.calls, "restore-secrets", "密钥导入在控制机 Admin 起来后即执行，早于部署其余主机与等就绪")
 	require.NotContains(t, h.calls, "restore-channels", "组件未就绪时不得导入告警渠道")
 	require.NotContains(t, h.calls, "init")
@@ -1013,7 +1013,7 @@ func TestSetupWipePreviewsBackupAndClearsEveryHostAndOperatorIdentity(t *testing
 	factor := hosts[at].(map[string]any)
 	require.EqualValues(t, 2048, factor["archive_kb"], "预览里单独列出归档目录的大小")
 	require.Empty(t, h.calls, "预览不清空")
-	require.Contains(t, preview["note"], "主机 overseas 上有 Trade：清空会删除 Trade 库")
+	require.Contains(t, preview["note"], "主机 trading 上有 Trade：清空会删除 Trade 库")
 	require.Contains(t, preview["left_behind"], "云上的采集计划函数（moox-fetch-plan- 开头；要删加 --clean-functions）", "预览列出卸载不会动的东西")
 	require.Contains(t, preview["left_behind"], "COS 桶里的云函数代码包（带 --clean-functions 也不删）")
 	require.FileExists(t, filepath.Join(h.operator, identitybundle.OperatorKeyFile))
@@ -1036,7 +1036,7 @@ func TestSetupWipePreviewsBackupAndClearsEveryHostAndOperatorIdentity(t *testing
 	require.Contains(t, out, `"status":"wiped"`)
 	require.Contains(t, out, `"status":"backed_up"`)
 	require.Equal(t, "backup-before-wipe", h.calls[0], "清空前必须先备份")
-	require.ElementsMatch(t, []string{"backup-before-wipe", "wipe:control", "wipe:storage", "wipe:overseas", "wipe:factor"}, h.calls)
+	require.ElementsMatch(t, []string{"backup-before-wipe", "wipe:control", "wipe:storage", "wipe:trading", "wipe:factor"}, h.calls)
 	for _, name := range operatorFiles {
 		require.NoFileExists(t, filepath.Join(h.operator, name))
 	}
@@ -1171,7 +1171,7 @@ func TestSetupInitPassesSourceDirectory(t *testing.T) {
 // 统一等就绪按 moox.toml 的声明排除组件：[deployments_disabled] 里的不等，停用的主机整台不等；其余的（含崩溃后正在自动重启的）都要等。
 func TestSetupInstallWaitsForEveryComponentThatIsNotDisabled(t *testing.T) {
 	h := newInstallHarness(t)
-	h.snapshot.Manifest.DeploymentsDisabled = map[string][]string{"overseas": {"collector-stream"}}
+	h.snapshot.Manifest.DeploymentsDisabled = map[string][]string{"trading": {"collector-stream"}}
 	factor := h.snapshot.Manifest.HostCatalog["factor"]
 	disabled := false
 	factor.Enabled = &disabled
@@ -1184,9 +1184,9 @@ func TestSetupInstallWaitsForEveryComponentThatIsNotDisabled(t *testing.T) {
 		return nil, nil
 	}
 	require.NoError(t, waitSetupAllReady(context.Background(), h.deps, h.snapshot))
-	require.Contains(t, waited["overseas"], "trade")
-	require.Contains(t, waited["overseas"], "egress-proxy")
-	require.NotContains(t, waited["overseas"], "collector-stream", "声明停用的组件不等")
+	require.Contains(t, waited["trading"], "trade")
+	require.Contains(t, waited["trading"], "egress-proxy")
+	require.NotContains(t, waited["trading"], "collector-stream", "声明停用的组件不等")
 	require.NotContains(t, waited, "factor", "停用的主机整台不等")
 }
 

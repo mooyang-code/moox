@@ -58,12 +58,12 @@ func TestDoctorAlertsReadsOverviewAndSetsExitCode(t *testing.T) {
 	require.True(t, gateway.closed)
 
 	out, err, _ = runDoctorAlerts(t, &monitorpb.HealthOverview{
-		Hosts: []*monitorpb.HealthHost{{HostId: "overseas", Status: "down", Reason: "主机采集代理停止上报"}},
+		Hosts: []*monitorpb.HealthHost{{HostId: "trading", Status: "down", Reason: "主机采集代理停止上报"}},
 	}, "--format", "text")
 	var exit doctorExitError
 	require.ErrorAs(t, err, &exit)
 	require.Equal(t, 2, exit.ExitCode())
-	require.Contains(t, out, "[critical/host] 主机 overseas")
+	require.Contains(t, out, "[critical/host] 主机 trading")
 }
 
 func TestDoctorAlertsRejectsUnknownFormat(t *testing.T) {

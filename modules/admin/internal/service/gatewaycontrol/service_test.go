@@ -60,13 +60,13 @@ func newControlFixture(t *testing.T) *controlFixture {
 	f.specs = []*pb.SyncTopologyHost{
 		{HostId: "control", Enabled: true, Address: "control.example.test", ComponentIds: []string{"admin", "collector"}},
 		{HostId: "storage", Enabled: true, Address: "storage.example.test", ComponentIds: []string{"storage-primary", "storage-view"}},
-		{HostId: "overseas", Enabled: true, Address: "compute.example.test", ComponentIds: []string{"egress-proxy", "trade"}},
+		{HostId: "trading", Enabled: true, Address: "compute.example.test", ComponentIds: []string{"egress-proxy", "trade"}},
 	}
 	require.NoError(t, f.declare())
 	f.keys, err = keys.NewStore(f.db)
 	require.NoError(t, err)
 	// 三台主机都签发过身份包，操作电脑登记了 moox-cli。
-	for _, host := range []string{"control", "storage", "overseas"} {
+	for _, host := range []string{"control", "storage", "trading"} {
 		require.NoError(t, f.keys.SetHostPublicKey(context.Background(), host, publicKey("host/"+host)))
 	}
 	require.NoError(t, f.keys.SetIdentity(context.Background(), "moox-cli", publicKey("moox-cli")))
@@ -193,7 +193,7 @@ func TestSnapshotsCarryHostsDeploymentsAndPublicKeys(t *testing.T) {
 	require.EqualValues(t, sysdeploy.SnapshotSchemaVersion, storage.SchemaVersion)
 	require.EqualValues(t, 2, storage.SchemaVersion)
 	require.True(t, proto.Equal(storage, f.snapshot(t, "control")), "全部主机拿到同一份快照")
-	require.True(t, proto.Equal(storage, f.snapshot(t, "overseas")), "全部主机拿到同一份快照")
+	require.True(t, proto.Equal(storage, f.snapshot(t, "trading")), "全部主机拿到同一份快照")
 
 	require.Len(t, storage.Hosts, 3)
 	control := snapshotHost(storage, "control")
@@ -201,12 +201,12 @@ func TestSnapshotsCarryHostsDeploymentsAndPublicKeys(t *testing.T) {
 	require.Equal(t, servicecatalog.ReachabilityDirect, control.Reachability)
 	require.True(t, control.Enabled)
 	require.Equal(t, publicKey("host/control"), gatewayauth.EncodePublicKey(control.SignPublicKey))
-	require.Equal(t, publicKey("host/overseas"), gatewayauth.EncodePublicKey(snapshotHost(storage, "overseas").SignPublicKey))
+	require.Equal(t, publicKey("host/trading"), gatewayauth.EncodePublicKey(snapshotHost(storage, "trading").SignPublicKey))
 	// 部署原样列出：登记的组件加每台主机自动带的网关与 host-agent。
 	require.Len(t, storage.Deployments, 2+2+2+3*2)
 	for host, components := range map[string][]string{
 		"control": {"admin", "collector", "host-agent", "host-gateway"}, "storage": {"storage-primary", "storage-view", "host-agent", "host-gateway"},
-		"overseas": {"egress-proxy", "trade", "host-agent", "host-gateway"},
+		"trading": {"egress-proxy", "trade", "host-agent", "host-gateway"},
 	} {
 		for _, component := range components {
 			deployment := snapshotDeployment(storage, host, component)
@@ -219,7 +219,7 @@ func TestSnapshotsCarryHostsDeploymentsAndPublicKeys(t *testing.T) {
 	// 网关据此算出的调用名单：主机密钥只能替部署在它上面的调用方签名，console 只在部署了 admin 的主机上。
 	callers := signingCallers(t, storage)
 	require.Equal(t, []string{"admin", "collector", "console", "host-agent", "host-gateway"}, callers["control"])
-	require.Equal(t, []string{"egress-proxy", "host-agent", "host-gateway", "trade"}, callers["overseas"])
+	require.Equal(t, []string{"egress-proxy", "host-agent", "host-gateway", "trade"}, callers["trading"])
 	for host, list := range callers {
 		require.NotContains(t, list, "moox-cli", "非主机身份不能出现在主机 %s 的调用方里", host)
 	}
@@ -245,10 +245,10 @@ func TestSnapshotsCarryHostsDeploymentsAndPublicKeys(t *testing.T) {
 	require.Len(t, replaced.Identities, 1)
 	require.Equal(t, publicKey("moox-cli-new"), gatewayauth.EncodePublicKey(snapshotIdentity(replaced, "moox-cli").SignPublicKey))
 	// 换主机密钥同理。
-	require.NoError(t, f.keys.SetHostPublicKey(ctx, "overseas", publicKey("host/overseas-new")))
+	require.NoError(t, f.keys.SetHostPublicKey(ctx, "trading", publicKey("host/trading-new")))
 	rotated := f.snapshot(t, "storage")
 	require.NotEqual(t, replaced.Hash, rotated.Hash)
-	require.Equal(t, publicKey("host/overseas-new"), gatewayauth.EncodePublicKey(snapshotHost(rotated, "overseas").SignPublicKey))
+	require.Equal(t, publicKey("host/trading-new"), gatewayauth.EncodePublicKey(snapshotHost(rotated, "trading").SignPublicKey))
 	// 外部身份的公钥也在快照里：外部入口（11004）用它验签；11002、11003 上它们调不了任何方法。
 	require.NoError(t, f.keys.SetIdentity(ctx, "scf-collector", publicKey("scf-collector")))
 	require.NotNil(t, snapshotIdentity(f.snapshot(t, "storage"), "scf-collector"))
@@ -257,13 +257,13 @@ func TestSnapshotsCarryHostsDeploymentsAndPublicKeys(t *testing.T) {
 	entry := &pb.SyncTopologyHost{HostId: "storage", Address: "storage.example.test", ExternalEntry: true, ComponentIds: []string{"storage-primary", "storage-view"}}
 	require.NoError(t, f.declareHost(entry))
 	require.True(t, snapshotHost(f.snapshot(t, "storage"), "storage").ExternalEntry)
-	require.False(t, snapshotHost(f.snapshot(t, "storage"), "overseas").ExternalEntry)
+	require.False(t, snapshotHost(f.snapshot(t, "storage"), "trading").ExternalEntry)
 	entry.Reachability = servicecatalog.ReachabilityOutbound
 	require.ErrorIs(t, f.declareHost(entry), sysdeploy.ErrInvalidTopology)
 	// 还没签发过身份包的主机没有公钥，但主机本身仍在快照里。
-	require.NoError(t, f.db.Exec("UPDATE t_hosts SET c_sign_public_key = '' WHERE c_host_id = 'overseas'").Error)
-	require.Empty(t, snapshotHost(f.snapshot(t, "storage"), "overseas").SignPublicKey)
-	require.NoError(t, f.keys.SetHostPublicKey(ctx, "overseas", publicKey("host/overseas")))
+	require.NoError(t, f.db.Exec("UPDATE t_hosts SET c_sign_public_key = '' WHERE c_host_id = 'trading'").Error)
+	require.Empty(t, snapshotHost(f.snapshot(t, "storage"), "trading").SignPublicKey)
+	require.NoError(t, f.keys.SetHostPublicKey(ctx, "trading", publicKey("host/trading")))
 
 	// 停用的主机：它仍能取到快照（从中得知自己已停用），部署原样保留；网关算出它只剩 host-gateway 这一个调用方，它上面的组件不能再签名。
 	before := f.snapshot(t, "storage")

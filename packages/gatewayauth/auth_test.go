@@ -44,7 +44,7 @@ func newFixture(t *testing.T) fixture {
 	return f
 }
 
-var request = Request{TargetNode: "overseas", Callee: "trpc.moox.trade.Trade", Func: "SubmitOrder", Body: []byte(`{"work":true}`)}
+var request = Request{TargetNode: "trading", Callee: "trpc.moox.trade.Trade", Func: "SubmitOrder", Body: []byte(`{"work":true}`)}
 
 func TestSignAndVerify(t *testing.T) {
 	f := newFixture(t)
@@ -64,7 +64,7 @@ func TestSignAndVerify(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", credentials.Caller, err)
 		}
-		if claims.Caller != credentials.Caller || claims.Host != credentials.Host || claims.TargetNode != "overseas" ||
+		if claims.Caller != credentials.Caller || claims.Host != credentials.Host || claims.TargetNode != "trading" ||
 			claims.Timestamp != now.Unix() || claims.Nonce != header.Get("X-Moox-Nonce") || claims.TTL != Expire+ClockSkew {
 			t.Fatalf("claims = %+v", claims)
 		}
@@ -74,13 +74,13 @@ func TestSignAndVerify(t *testing.T) {
 func TestSignUsesDocumentedMaterial(t *testing.T) {
 	key := newKey(t)
 	now := time.Unix(1_700_000_000, 0)
-	header, err := Sign(Credentials{Caller: "trade", Host: "overseas", Key: key}, request, now)
+	header, err := Sign(Credentials{Caller: "trade", Host: "trading", Key: key}, request, now)
 	if err != nil {
 		t.Fatal(err)
 	}
 	bodyHash := sha256.Sum256(request.Body)
 	material := strings.Join([]string{
-		"moox-gateway-auth-v2", "trade", "overseas", request.Callee, request.Func,
+		"moox-gateway-auth-v2", "trade", "trading", request.Callee, request.Func,
 		hex.EncodeToString(bodyHash[:]), strconv.FormatInt(now.Unix(), 10), header.Get("X-Moox-Nonce"), request.TargetNode,
 	}, "\n")
 	signature, err := hex.DecodeString(header.Get("X-Moox-Signature"))
@@ -183,11 +183,11 @@ func TestRotatedKeyInvalidatesOldSignatures(t *testing.T) {
 
 func TestNewKeysRejectsIdentityNamedLikeHostCaller(t *testing.T) {
 	key := newKey(t)
-	if _, err := NewKeys(map[string]HostKey{"overseas": {PublicKey: public(key), Callers: []string{"trade"}}},
+	if _, err := NewKeys(map[string]HostKey{"trading": {PublicKey: public(key), Callers: []string{"trade"}}},
 		map[string]ed25519.PublicKey{"trade": public(key)}); err == nil {
 		t.Fatal("非主机身份与主机上的调用方重名时应当拒绝")
 	}
-	if _, err := NewKeys(map[string]HostKey{"overseas": {PublicKey: public(key)[:31]}}, nil); err == nil {
+	if _, err := NewKeys(map[string]HostKey{"trading": {PublicKey: public(key)[:31]}}, nil); err == nil {
 		t.Fatal("公钥长度不对时应当拒绝")
 	}
 }

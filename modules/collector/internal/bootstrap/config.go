@@ -36,7 +36,7 @@ type Config struct {
 	// EventBus 是 Collector 到 EventBus 的连接，K 线合成与下架检测共用；不配置时不发布任何事件，合成只靠兜底检查。
 	EventBus    eventbus.Config   `yaml:"eventbus"`
 	EgressProxy EgressProxyConfig `yaml:"egress_proxy"`
-	// Delist 是下架检测的开关，安装时按拓扑渲染：没有出口代理（没配海外机）时关掉自动检测。
+	// Delist 是下架检测的开关，安装时按拓扑渲染：没有出口代理（没配交易机）时关掉自动检测。
 	Delist      DelistConfig       `yaml:"delist"`
 	SubjectSync subjectsync.Config `yaml:"subject_sync"`
 	// EgressLimits 是 Collector 进程直连外部数据源时的主动限流与冷却；目前只有东方财富，都有代码默认值，配置里可以不写。
@@ -76,7 +76,7 @@ type HistorySeedConfig struct {
 	// MergeSessions 为真（默认）时日内分块跨休市区间合并，函数调用次数少一个数量级；行情源取数出问题时可以关掉退回按交易时段拆。
 	MergeSessions *bool `yaml:"merge_sessions"`
 	// MaxRowsPerSecond 是补齐写 Storage 的全局速率上限（给实时写入留余量），默认 10000；
-	// LocalMaxRowsPerSecond 是本地执行端（数据经海外机）的上限，默认 1000。
+	// LocalMaxRowsPerSecond 是本地执行端（数据经交易机）的上限，默认 1000。
 	MaxRowsPerSecond      float64 `yaml:"max_rows_per_second"`
 	LocalMaxRowsPerSecond float64 `yaml:"local_max_rows_per_second"`
 }

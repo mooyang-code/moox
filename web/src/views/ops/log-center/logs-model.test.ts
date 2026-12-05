@@ -58,7 +58,7 @@ describe("程序日志的展示", () => {
       ["account", "a1"],
       ["view", "v1"]
     ]);
-    expect(streamLabel({ component: "trade", host: "overseas" })).toBe("trade@overseas");
+    expect(streamLabel({ component: "trade", host: "trading" })).toBe("trade@trading");
     expect(streamLabel({})).toBe("--@--");
   });
 
@@ -78,7 +78,7 @@ describe("条件拼装", () => {
   it("去掉空白与重复，空的条件不带", () => {
     const { filter, error } = buildFilter({
       components: ["trade", " trade ", ""],
-      hosts: ["overseas"],
+      hosts: ["trading"],
       levels: ["error", "warn", "error"],
       important: false,
       keyword: "  下单失败 ",
@@ -90,7 +90,7 @@ describe("条件拼装", () => {
     expect(error).toBeUndefined();
     expect(filter).toEqual({
       components: ["trade"],
-      hosts: ["overseas"],
+      hosts: ["trading"],
       levels: ["error", "warn"],
       keyword: "下单失败",
       event: "order_rejected",
@@ -231,7 +231,7 @@ describe("字段侧栏的点选拼装", () => {
   it("条件模式“加为条件”：多选项换成只选这一个（在当前结果里收窄），调用位置、事件名填进输入框", () => {
     const form = { ...defaultForm(), components: ["trade", "strategy"], levels: ["error" as const], caller: "view/" };
     expect(applyFacetToForm(form, "component", "trade").components).toEqual(["trade"]);
-    expect(applyFacetToForm(form, "host", "overseas").hosts).toEqual(["overseas"]);
+    expect(applyFacetToForm(form, "host", "trading").hosts).toEqual(["trading"]);
     expect(applyFacetToForm(form, "level", "warn").levels).toEqual(["warn"]);
     expect(applyFacetToForm(form, "caller", "view/follow_apply.go:88").caller).toBe("view/follow_apply.go:88");
     expect(applyFacetToForm(form, "event", "process_started").event).toBe("process_started");
