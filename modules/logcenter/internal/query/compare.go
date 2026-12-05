@@ -73,7 +73,8 @@ func compareValues(a, b value) int {
 // lessString 是 compareValues 的字符串版。
 func lessString(a, b string) bool { return compareValues(parseValue(a), parseValue(b)) < 0 }
 
-// compareNatural 是自然序：连续的数字按数值比（前导零不计，数值相同时位数少的在前），其余按字节比。
+// compareNatural 是自然序（同 VictoriaMetrics 的 stringsutil.LessNatural）：连续的数字按数值比（前导零不计，
+// 数值相同时位数少的在前），数字排在其他字符之前，其余按字节比。
 func compareNatural(a, b string) int {
 	for len(a) > 0 && len(b) > 0 {
 		if isDigit(a[0]) && isDigit(b[0]) {
@@ -90,6 +91,12 @@ func compareNatural(a, b string) int {
 			}
 			a, b = a[na:], b[nb:]
 			continue
+		}
+		if isDigit(a[0]) != isDigit(b[0]) {
+			if isDigit(a[0]) {
+				return -1
+			}
+			return 1
 		}
 		if a[0] != b[0] {
 			return cmp.Compare(a[0], b[0])
