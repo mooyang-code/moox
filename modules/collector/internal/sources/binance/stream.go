@@ -197,11 +197,11 @@ func (s *streamSource) Decode(raw []byte, receivedAt time.Time) ([]stream.Event,
 		return nil, fmt.Errorf("decode binance stream message: %w", err)
 	}
 	if envelope.ID != nil && envelope.Stream == "" {
-		event := stream.Event{Kind: stream.EventControl, ID: *envelope.ID}
+		// 带请求号的错误回执（请求格式不对、请求过于频繁等）按这次请求失败处理：连接层关掉连接、退避重连后整条重订，不把流记为被拒。
 		if envelope.Error != nil {
-			event.Err = fmt.Sprintf("%d %s", envelope.Error.Code, envelope.Error.Msg)
+			return []stream.Event{{Kind: stream.EventError, ID: *envelope.ID, Err: fmt.Sprintf("%d %s", envelope.Error.Code, envelope.Error.Msg)}}, nil
 		}
-		return []stream.Event{event}, nil
+		return []stream.Event{{Kind: stream.EventControl, ID: *envelope.ID}}, nil
 	}
 	if envelope.Error != nil {
 		return []stream.Event{{Kind: stream.EventError, Err: fmt.Sprintf("%d %s", envelope.Error.Code, envelope.Error.Msg)}}, nil

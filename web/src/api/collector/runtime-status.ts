@@ -62,7 +62,7 @@ export interface CollectorFunctionStatus {
   cloud_read_at?: string;
 }
 
-/** 计划外的函数：符合本空间命名格式但不在计划里，对账器已停掉定时器，不会自动删除。 */
+/** 计划外的函数：在本空间命名空间里但不在计划里，对账器已停掉定时器，不会自动删除。 */
 export interface CollectorUnplannedFunction {
   name?: string;
   region?: string;

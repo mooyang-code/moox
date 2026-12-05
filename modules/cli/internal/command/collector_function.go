@@ -41,7 +41,7 @@ var collectorFunctionListCmd = &cobra.Command{
 	Use:   "list",
 	Short: "列出空间的采集函数与补采函数：计划里应有的内容、云上读回的状态，计划外的函数单列（--drift 只看不一致的）",
 	Long: "Collector 现场读回空间计划里的每个函数（定时采集函数与补采函数），与期望比对：是否存在、定时器、标的分配、代码包是否最新。" +
-		"符合本空间命名格式但不在计划里的函数列在 unplanned 里：对账器已停掉它们的定时器，不会自动删除，要清理用 collector function delete。" +
+		"在本空间命名空间（moox-<空间>-plan 及其分片）里但不在计划里的函数列在 unplanned 里：对账器已停掉它们的定时器，不会自动删除，要清理用 collector function delete。" +
 		"读回要逐个调腾讯云，函数多时需要一两分钟。",
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
@@ -52,8 +52,8 @@ var collectorFunctionListCmd = &cobra.Command{
 var collectorFunctionDeleteCmd = &cobra.Command{
 	Use:   "delete",
 	Short: "按名字或前缀删除空间的云函数（计划里的函数删掉后下一轮对账会重建；默认只预览，--yes 才执行）",
-	Long: "经 Collector 删除云函数，用来清理计划外的函数或强制重建计划里的函数。--name 可重复，--prefix 必须是本空间的函数名前缀。" +
-		"--namespace、--region 只删这个命名空间、地域里的：命名空间改过之后，旧命名空间里会留下与在用函数同名的副本，删副本时一定要带上，否则在用的同名函数也会被删（下一轮对账才重建）。" +
+	Long: "经 Collector 删除云函数，用来清理计划外的函数或强制重建计划里的函数。--name 可重复，--prefix 按函数名前缀匹配；" +
+		"只删本空间的函数（在本空间命名空间里，或在本空间的计划里），别的空间的不碰。--namespace、--region 只删这个命名空间、地域里的。" +
 		"不加 --yes 时 Collector 用与实际删除相同的匹配列出会被删的函数（带命名空间），不删。" + oldAccountFunctionsHint,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
@@ -81,8 +81,8 @@ func init() {
 	collectorFunctionListCmd.Flags().BoolVar(&collectorFunctionListFlags.Drift, "drift", false, "只列出与期望不一致的函数（没读到、不存在、定时器或标的分配不一致、代码包落后）")
 	deleteFlags := collectorFunctionDeleteCmd.Flags()
 	deleteFlags.StringArrayVar(&collectorFunctionDeleteFlags.Names, "name", nil, "要删的函数名，可重复")
-	deleteFlags.StringVar(&collectorFunctionDeleteFlags.Prefix, "prefix", "", "按函数名前缀删（必须是本空间的前缀）")
-	deleteFlags.StringVar(&collectorFunctionDeleteFlags.Namespace, "namespace", "", "只删这个命名空间里的（删旧命名空间里的同名副本时必带）")
+	deleteFlags.StringVar(&collectorFunctionDeleteFlags.Prefix, "prefix", "", "按函数名前缀删（只删本空间的函数），如 moox-crypto-")
+	deleteFlags.StringVar(&collectorFunctionDeleteFlags.Namespace, "namespace", "", "只删这个命名空间里的")
 	deleteFlags.StringVar(&collectorFunctionDeleteFlags.Region, "region", "", "只删这个地域里的，如 ap-nanjing")
 	deleteFlags.BoolVar(&collectorFunctionDeleteFlags.Yes, "yes", false, "确认删除；不加只预览")
 	collectorFunctionProbeCmd.Flags().StringArrayVar(&collectorFunctionProbeFlags.Names, "name", nil, "只探测这些函数，可重复；不给时探测全部")

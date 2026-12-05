@@ -56,3 +56,19 @@ func TestCachedGroupsTakeTheCurrentIngest(t *testing.T) {
 	}
 	require.Equal(t, ingestSCF, builder.lastGroups["spot-1m"][0].Ingest, "缓存本身不被改写")
 }
+
+// 标的属性 pair 是币安永续的连续合约交易对（标的同步写入、空间内共享）：同一标的在 OKX 任务里不带 pair。
+func TestPairsOnlyApplyToBinanceRoutes(t *testing.T) {
+	ctx := context.Background()
+	subjects := []domain.Subject{{SubjectID: "BTC-USDT", Status: "active", Pair: "BTCUSDT_PERP"}}
+	params := &domain.CollectParams{Frequency: "1m"}
+	task := domain.CollectionTask{SpaceID: "crypto", TaskID: "swap-1m", ResultDatasetID: "ds_swap"}
+	builder := &GroupBuilder{}
+	binance, err := builder.taskGroupsForRoute(ctx, task, params, "binance", "swap", subjects)
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{"BTC-USDT": "BTCUSDT_PERP"}, binance[0].Pairs)
+	okx, err := builder.taskGroupsForRoute(ctx, task, params, "okx", "swap", subjects)
+	require.NoError(t, err)
+	require.Equal(t, []string{"BTC-USDT"}, okx[0].Subjects)
+	require.Empty(t, okx[0].Pairs)
+}

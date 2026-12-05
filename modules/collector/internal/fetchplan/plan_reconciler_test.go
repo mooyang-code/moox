@@ -268,9 +268,12 @@ func TestPlanReconcilerRetiresFunctionsWhenSubjectsShrink(t *testing.T) {
 	for _, name := range retired {
 		transitional[name] = h.mustFunction(name).Info.Environment[marketfetch.PlanEnvName]
 	}
+	planned, err := r.plannedNames(context.Background())
+	require.NoError(t, err)
 	for _, name := range retired {
 		require.True(t, h.timerEnabled(name), "旧份过窗口之前 %s 照常带旧份、定时器开着", name)
 		require.Len(t, h.cloudPlan(name).Datasets[0].Copies, 2)
+		require.Contains(t, planned, refKey(r.functionRef(name, content.Functions[name].Region)), "交接窗口里 %s 仍在计划内", name)
 	}
 	h.now = time.Unix(content.Datasets["ds_spot|1m"].P, 0).Add(time.Minute)
 	ensures := h.cloud.countOps("ensure", "")
@@ -282,6 +285,24 @@ func TestPlanReconcilerRetiresFunctionsWhenSubjectsShrink(t *testing.T) {
 		require.Equal(t, 1, h.cloud.countOps("timer", name), "退役只停定时器")
 	}
 	require.Equal(t, ensures+1, h.cloud.countOps("ensure", ""), "裁剪只给留下的那个函数下发一次")
+
+	// 裁剪计划生效后，退役的函数是计划外的定时函数（等人工删除），不再参与代码包升级与暂停。
+	views, err := r.ListCloudFunctions(context.Background())
+	require.NoError(t, err)
+	unplanned := map[string]string{}
+	for _, view := range views {
+		if view.Unplanned {
+			unplanned[view.Name] = view.Kind
+		}
+	}
+	timers, err := r.timerFunctionRefs(context.Background())
+	require.NoError(t, err)
+	for _, name := range retired {
+		require.Nil(t, h.appliedContent().Functions[name].Target)
+		require.Equal(t, "timer", unplanned[name], name)
+		require.NotContains(t, timers, name)
+	}
+	require.Len(t, timers, 1)
 }
 
 func TestPlanReconcilerKeepsStateWhenEnabledTasksHaveNoSubjects(t *testing.T) {

@@ -361,7 +361,8 @@ func (r *PlanReconciler) planRegions() []string {
 }
 
 // plannedNames 返回本空间计划里应有的全部云函数（键是 refKey：地域/命名空间/函数名）：已生效计划、未生效计划里的定时函数，
-// 以及这两份计划里各行情市场（含推送、本地执行的市场）在补采地域的补采函数。
+// 以及这两份计划里各行情市场（含推送、本地执行的市场）在补采地域的补采函数。退役项（Target 为空）不算：交接还没生效时，
+// 已生效计划里它的 Target 不为空，仍在计划内；交接生效后它就是计划外函数，等人工删除。
 func (r *PlanReconciler) plannedNames(ctx context.Context) (map[string]cloud.FunctionRef, error) {
 	names := map[string]cloud.FunctionRef{}
 	marketKeys := map[string]struct{}{}
@@ -378,6 +379,9 @@ func (r *PlanReconciler) plannedNames(ctx context.Context) (map[string]cloud.Fun
 			return nil, err
 		}
 		for name, function := range content.Functions {
+			if function.Target == nil {
+				continue
+			}
 			if function.IsSCF() {
 				ref := r.functionRef(name, function.Region)
 				names[refKey(ref)] = ref
@@ -500,7 +504,7 @@ func (r *PlanReconciler) ListCloudFunctions(ctx context.Context) ([]CloudFunctio
 	}
 	for _, ref := range unplanned {
 		kind := "timer"
-		if strings.HasSuffix(ref.Name, "-"+backfillNameSuffix) {
+		if isBackfillFunctionName(ref.Name) {
 			kind = "backfill"
 		}
 		view := CloudFunctionView{Name: ref.Name, Region: ref.Region, Namespace: ref.Namespace, Kind: kind, Unplanned: true, ExpectedPackageID: pkg, Operation: running[refKey(ref)]}

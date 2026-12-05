@@ -32,6 +32,11 @@ func BackfillFunctionName(spaceID, marketKey, region string) string {
 // backfillNameSuffix 是补采函数名的末段（定时函数名的末段是序号）。
 const backfillNameSuffix = "backfill"
 
+// isBackfillFunctionName 按末段判断是不是补采函数（命名空间里的其余函数都是定时函数）。
+func isBackfillFunctionName(name string) bool {
+	return strings.HasSuffix(name, "-"+backfillNameSuffix)
+}
+
 // BackfillRegion 返回某市场补采函数所在的地域：配置了 backfill_region 就用它（与定时函数分开地域，补采重发不占定时函数
 // 那批出口地址），否则是市场白名单中的第一个地域。
 func (r *PlanReconciler) BackfillRegion(marketType string) (string, bool) {

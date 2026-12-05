@@ -210,7 +210,7 @@ func TestBackfillFunctionsArePlannedPerMarketKey(t *testing.T) {
 	content, err := decodeFetchPlanContent(latest.Plan)
 	require.NoError(t, err)
 	item := PlanItemName(marketfetch.PlanExecutorStreaming, "crypto", okx)
-	content.Functions[item] = &PlanFunctionChange{Name: item, Market: okx, Executor: marketfetch.PlanExecutorStreaming}
+	content.Functions[item] = &PlanFunctionChange{Name: item, Market: okx, Executor: marketfetch.PlanExecutorStreaming, Target: &marketfetch.Plan{}}
 	raw, err := json.Marshal(content)
 	require.NoError(t, err)
 	latest.Plan = string(raw)
