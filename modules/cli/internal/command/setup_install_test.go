@@ -1014,7 +1014,7 @@ func TestSetupWipePreviewsBackupAndClearsEveryHostAndOperatorIdentity(t *testing
 	require.EqualValues(t, 2048, factor["archive_kb"], "预览里单独列出归档目录的大小")
 	require.Empty(t, h.calls, "预览不清空")
 	require.Contains(t, preview["note"], "主机 trading 上有 Trade：清空会删除 Trade 库")
-	require.Contains(t, preview["left_behind"], "云上的采集计划函数（moox-fetch-plan- 开头；要删加 --clean-functions）", "预览列出卸载不会动的东西")
+	require.Contains(t, preview["left_behind"], "云上的采集计划函数（命名空间 moox-<空间>-plan 里的函数；要删加 --clean-functions）", "预览列出卸载不会动的东西")
 	require.Contains(t, preview["left_behind"], "COS 桶里的云函数代码包（带 --clean-functions 也不删）")
 	require.FileExists(t, filepath.Join(h.operator, identitybundle.OperatorKeyFile))
 

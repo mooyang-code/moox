@@ -19,6 +19,7 @@ const (
 
 	DelistSourceBinanceSpotSchedule     = "BINANCE_SPOT_SCHEDULE"
 	DelistSourceBinanceSwapExchangeInfo = "BINANCE_SWAP_EXCHANGE_INFO"
+	DelistSourceOKXSpotInstruments      = "OKX_SPOT_INSTRUMENTS"
 	DelistSourceOKXSwapInstruments      = "OKX_SWAP_INSTRUMENTS"
 	DelistSourceManual                  = "MANUAL"
 
@@ -67,7 +68,7 @@ func validateInstrumentDelistScheduled(message *eventpb.EventMessage, value prot
 		return fmt.Errorf("下架事件的 first_seen_at 必须是正的 Unix 毫秒")
 	}
 	switch payload.GetSource() {
-	case DelistSourceBinanceSpotSchedule, DelistSourceBinanceSwapExchangeInfo, DelistSourceOKXSwapInstruments, DelistSourceManual:
+	case DelistSourceBinanceSpotSchedule, DelistSourceBinanceSwapExchangeInfo, DelistSourceOKXSpotInstruments, DelistSourceOKXSwapInstruments, DelistSourceManual:
 	default:
 		return fmt.Errorf("instrument delist scheduled source %q is invalid", payload.GetSource())
 	}

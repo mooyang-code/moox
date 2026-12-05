@@ -26,26 +26,53 @@ func (Rules) DefaultInstrumentType(marketType string) marketdata.InstrumentType 
 	return marketdata.InstrumentSpot
 }
 
-// ParseSubject 把 BTC-USDT（可带 -SPOT、-SWAP 后缀）换成交易所的 symbol BTCUSDT；后缀与品种不符的报错。
+// ParseSubject 校验 BTC-USDT（可带 -SPOT、-SWAP 后缀），Code 是不带数据源的 BASEQUOTE。传给数据源的代码按数据源换算，见 ProviderCode。
 func (Rules) ParseSubject(instrumentType marketdata.InstrumentType, subjectID string) (markets.Subject, error) {
+	base, quote, err := splitSubject(instrumentType, subjectID)
+	if err != nil {
+		return markets.Subject{}, err
+	}
+	return markets.Subject{Code: base + quote}, nil
+}
+
+// ProviderCode 按数据源给出交易所的写法：币安 BTCUSDT；OKX 现货 BTC-USDT、永续 BTC-USDT-SWAP。
+func (Rules) ProviderCode(provider string, instrumentType marketdata.InstrumentType, subjectID string) (string, error) {
+	base, quote, err := splitSubject(instrumentType, subjectID)
+	if err != nil {
+		return "", err
+	}
+	switch strings.ToLower(strings.TrimSpace(provider)) {
+	case "binance":
+		return base + quote, nil
+	case "okx":
+		if instrumentType == marketdata.InstrumentSwap {
+			return base + "-" + quote + "-SWAP", nil
+		}
+		return base + "-" + quote, nil
+	}
+	return "", fmt.Errorf("%w: 加密货币数据源 %q 没有符号规则", marketdata.ErrUnsupportedSymbol, provider)
+}
+
+// splitSubject 把 BTC-USDT（可带 -SPOT、-SWAP 后缀）拆成基础币与计价币；品种不支持、后缀与品种不符、不是 BASE-QUOTE 形式的报错。
+func splitSubject(instrumentType marketdata.InstrumentType, subjectID string) (string, string, error) {
 	if instrumentType != marketdata.InstrumentSpot && instrumentType != marketdata.InstrumentSwap {
-		return markets.Subject{}, fmt.Errorf("%w: 加密货币不支持品种 %q", marketdata.ErrUnsupportedSymbol, instrumentType)
+		return "", "", fmt.Errorf("%w: 加密货币不支持品种 %q", marketdata.ErrUnsupportedSymbol, instrumentType)
 	}
 	value := strings.ToUpper(strings.TrimSpace(subjectID))
 	wantSuffix := "-" + strings.ToUpper(string(instrumentType))
 	for _, suffix := range []string{"-SPOT", "-SWAP"} {
 		if strings.HasSuffix(value, suffix) && suffix != wantSuffix {
-			return markets.Subject{}, fmt.Errorf("%w: 标的 %s 的后缀 %s 与品种 %s 不符", marketdata.ErrUnsupportedSymbol, subjectID, suffix, instrumentType)
+			return "", "", fmt.Errorf("%w: 标的 %s 的后缀 %s 与品种 %s 不符", marketdata.ErrUnsupportedSymbol, subjectID, suffix, instrumentType)
 		}
 	}
 	parts := strings.Split(strings.TrimSuffix(strings.TrimSuffix(value, "-SPOT"), "-SWAP"), "-")
 	if len(parts) != 2 {
-		return markets.Subject{}, fmt.Errorf("%w: 标的 %s 不是 BASE-QUOTE 形式", marketdata.ErrUnsupportedSymbol, subjectID)
+		return "", "", fmt.Errorf("%w: 标的 %s 不是 BASE-QUOTE 形式", marketdata.ErrUnsupportedSymbol, subjectID)
 	}
 	if _, err := cryptoid.SubjectID(parts[0], parts[1]); err != nil {
-		return markets.Subject{}, err
+		return "", "", err
 	}
-	return markets.Subject{Code: parts[0] + parts[1]}, nil
+	return parts[0], parts[1], nil
 }
 
 // SubjectAttributes：币种取标的的计价币；永续合约带上交易对。

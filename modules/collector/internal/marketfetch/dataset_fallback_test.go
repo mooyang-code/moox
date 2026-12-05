@@ -3,7 +3,7 @@ package marketfetch
 import "testing"
 
 func TestDefaultProviderSymbolAcceptsChineseCryptoAssets(t *testing.T) {
-	got, err := DefaultProviderSymbol("crypto", "spot", "币安人生-USDT")
+	got, err := DefaultProviderSymbol("binance", "crypto", "spot", "币安人生-USDT")
 	if err != nil {
 		t.Fatalf("DefaultProviderSymbol(币安人生-USDT) error = %v", err)
 	}
@@ -29,7 +29,7 @@ func TestDefaultProviderSymbolRejectsUnsupportedCryptoFallback(t *testing.T) {
 		{subject: "BTCUSDT", market: "spot", wantErr: true},
 	}
 	for _, tt := range tests {
-		if _, err := DefaultProviderSymbol("crypto", tt.market, tt.subject); (err != nil) != tt.wantErr {
+		if _, err := DefaultProviderSymbol("binance", "crypto", tt.market, tt.subject); (err != nil) != tt.wantErr {
 			t.Fatalf("DefaultProviderSymbol(%q, %q) error = %v, wantErr %v", tt.subject, tt.market, err, tt.wantErr)
 		}
 	}

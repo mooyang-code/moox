@@ -11,13 +11,15 @@ import (
 // 资金费率是行情源目录里的附加字段：币安永续有来源，现货与 A 股没有；资金费率缓存在进程内只有一份，推送与拉取共用。
 func TestFundingRateFieldComesFromTheSourceCatalog(t *testing.T) {
 	offers := FieldOffers()
-	offer, ok := offers.Find("crypto", "swap", "funding_rate")
+	offer, ok := offers.Find("crypto", "swap", "binance", "funding_rate")
 	require.True(t, ok)
 	require.Equal(t, "binance", offer.ProviderID)
 	require.Equal(t, []string{"1h", "1d"}, offer.Spec.Frequencies)
-	_, ok = offers.Find("crypto", "spot", "funding_rate")
+	_, ok = offers.Find("crypto", "swap", "okx", "funding_rate")
+	require.False(t, ok, "币安的资金费率只给币安的任务")
+	_, ok = offers.Find("crypto", "spot", "binance", "funding_rate")
 	require.False(t, ok, "现货实例不提供资金费率")
-	_, ok = offers.Find("stockcn", "equity", "funding_rate")
+	_, ok = offers.Find("stockcn", "equity", "eastmoney-equity", "funding_rate")
 	require.False(t, ok)
 
 	swapMarket := marketfetch.PlanMarket{MarketID: "crypto", InstrumentType: "swap", Provider: "binance", SourceID: "swap_http", MarketType: "swap"}
@@ -43,7 +45,7 @@ func TestFundingRateFieldComesFromTheSourceCatalog(t *testing.T) {
 
 // A 股股票的附加字段来自九个只提供字段的来源（复权、行业、财务、换手率、股本、大盘资金流、宏观货币、个股资金流、公司公告），除 adj_factor 同时适用于 1d 与 1h 外其余只适用于日线；它们的运行参数能从数据源配置文件加载。
 func TestStockFieldSourcesComeFromTheSourceCatalog(t *testing.T) {
-	sources, err := FieldSources("stockcn", marketdata.InstrumentEquity)
+	sources, err := FieldSources("stockcn", marketdata.InstrumentEquity, "eastmoney-equity")
 	require.NoError(t, err)
 	providers := make([]string, 0, len(sources))
 	for _, source := range sources {
@@ -89,12 +91,12 @@ func TestStockFieldSourcesComeFromTheSourceCatalog(t *testing.T) {
 		"ff_net": "sina_money_flow", "ff_r0_net": "sina_money_flow", "ff_r3_net": "sina_money_flow",
 		"notice_count": "cninfo_notice", "notice_g1": "cninfo_notice", "notice_g4": "cninfo_notice",
 	} {
-		offer, ok := offers.Find("stockcn", "equity", id)
+		offer, ok := offers.Find("stockcn", "equity", "eastmoney-equity", id)
 		require.True(t, ok, id)
 		require.Equal(t, provider, offer.ProviderID, id)
-		_, ok = offers.Find("stockcn", "index", id)
+		_, ok = offers.Find("stockcn", "index", "eastmoney-index", id)
 		require.False(t, ok, "指数没有 %s", id)
-		_, ok = offers.Find("crypto", "swap", id)
+		_, ok = offers.Find("crypto", "swap", "binance", id)
 		require.False(t, ok)
 	}
 }

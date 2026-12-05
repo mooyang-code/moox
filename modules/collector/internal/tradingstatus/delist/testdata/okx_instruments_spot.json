@@ -1,0 +1,53 @@
+{
+  "code": "0",
+  "msg": "",
+  "data": [
+    {
+      "alias": "",
+      "baseCcy": "BTC",
+      "category": "1",
+      "ctMult": "",
+      "ctType": "",
+      "ctVal": "",
+      "ctValCcy": "",
+      "expTime": "",
+      "instCategory": "1",
+      "instFamily": "",
+      "instId": "BTC-USDT",
+      "instType": "SPOT",
+      "lever": "10",
+      "listTime": "1548133413000",
+      "lotSz": "0.00000001",
+      "minSz": "0.00001",
+      "quoteCcy": "USDT",
+      "settleCcy": "",
+      "state": "live",
+      "tickSz": "0.1",
+      "uly": ""
+    },
+    {
+      "baseCcy": "FOO",
+      "expTime": "1793865600000",
+      "instId": "FOO-USDT",
+      "instType": "SPOT",
+      "quoteCcy": "USDT",
+      "state": "live"
+    },
+    {
+      "baseCcy": "FOO",
+      "expTime": "1793865600000",
+      "instId": "FOO-USDC",
+      "instType": "SPOT",
+      "quoteCcy": "USDC",
+      "state": "live"
+    },
+    {
+      "baseCcy": "OLD",
+      "expTime": "1500000000000",
+      "instId": "OLD-USDT",
+      "instType": "SPOT",
+      "quoteCcy": "USDT",
+      "state": "suspend"
+    }
+  ]
+}

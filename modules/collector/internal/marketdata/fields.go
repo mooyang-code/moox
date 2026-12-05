@@ -119,16 +119,20 @@ type FieldOffer struct {
 	Instrument   InstrumentType
 	ProviderID   string
 	ProviderName string
-	Spec         FieldSpec
+	// KlineSource 表示提供这个字段的来源本身也是 K 线来源（币安的资金费率）：只给数据源相同的任务用，
+	// 别家交易所的任务拿自己的符号去查它会查错。只提供附加字段的独立来源（股票的资金流、财务等）给全部任务用。
+	KlineSource bool
+	Spec        FieldSpec
 }
 
 // FieldOffers 是目录里全部可用的附加字段，供建任务校验、结果数据集建列、任务表单使用。
 type FieldOffers []FieldOffer
 
-// Find 返回（市场, 品种）下这个字段的来源。
-func (o FieldOffers) Find(marketID, instrument, fieldID string) (FieldOffer, bool) {
+// Find 返回（市场, 品种）下数据源 provider 的任务能用的这个字段的来源（K 线来源提供的字段只给同一数据源，见 KlineSource）。
+func (o FieldOffers) Find(marketID, instrument, provider, fieldID string) (FieldOffer, bool) {
 	for _, offer := range o {
-		if foldEqual(string(offer.MarketID), marketID) && foldEqual(string(offer.Instrument), instrument) && foldEqual(offer.Spec.ID, fieldID) {
+		if foldEqual(string(offer.MarketID), marketID) && foldEqual(string(offer.Instrument), instrument) && foldEqual(offer.Spec.ID, fieldID) &&
+			(!offer.KlineSource || foldEqual(offer.ProviderID, provider)) {
 			return offer, true
 		}
 	}
@@ -164,9 +168,9 @@ func foldEqual(left, right string) bool {
 	return strings.EqualFold(strings.TrimSpace(left), strings.TrimSpace(right))
 }
 
-// FieldSources 构造（市场, 品种）下全部提供附加字段的来源；deps 给出每个登记项的依赖（运行参数按提供方 ID 加载）。
-// 与 K 线的来源分配无关：K 线适配器自己提供的字段（资金费率）和只提供附加字段的来源都在这里。
-func (c *Catalog) FieldSources(marketID MarketID, instrument InstrumentType, deps func(CatalogEntry) (Deps, error)) ([]FieldSource, error) {
+// FieldSources 构造（市场, 品种）下数据源 provider 的管线能用的提供附加字段的来源；deps 给出每个登记项的依赖（运行参数按提供方 ID 加载）。
+// 只提供附加字段的来源都在这里；K 线适配器自己提供的字段（资金费率）只在 provider 是它自己时才在（见 FieldOffer.KlineSource）。
+func (c *Catalog) FieldSources(marketID MarketID, instrument InstrumentType, provider string, deps func(CatalogEntry) (Deps, error)) ([]FieldSource, error) {
 	want := normalizeEntry(CatalogEntry{MarketID: marketID, Instrument: instrument})
 	var out []FieldSource
 	for _, entry := range c.entries {
@@ -177,11 +181,14 @@ func (c *Catalog) FieldSources(marketID MarketID, instrument InstrumentType, dep
 		if err != nil {
 			return nil, err
 		}
-		provider, err := entry.Build(values)
+		built, err := entry.Build(values)
 		if err != nil {
 			return nil, err
 		}
-		if source, ok := provider.(FieldSource); ok && len(source.FieldSpecs()) > 0 {
+		if _, kline := built.(KlineFetcher); kline && !foldEqual(entry.Key.ProviderID, provider) {
+			continue
+		}
+		if source, ok := built.(FieldSource); ok && len(source.FieldSpecs()) > 0 {
 			out = append(out, source)
 		}
 	}
@@ -201,12 +208,14 @@ func (c *Catalog) FieldOffers() (FieldOffers, error) {
 			continue
 		}
 		providerName := strings.TrimSpace(source.Descriptor().DisplayName)
+		_, kline := provider.(KlineFetcher)
 		for _, spec := range source.FieldSpecs() {
 			offers = append(offers, FieldOffer{
 				MarketID:     entry.MarketID,
 				Instrument:   entry.Instrument,
 				ProviderID:   entry.Key.ProviderID,
 				ProviderName: providerName,
+				KlineSource:  kline,
 				Spec:         spec,
 			})
 		}

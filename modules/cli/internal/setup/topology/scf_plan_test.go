@@ -31,7 +31,6 @@ func TestSCFPlanDefaultsAndRenderedCollectorConfig(t *testing.T) {
 	require.Equal(t, 128, manifest.SCFPlan.MemoryMB)
 	require.Equal(t, 50, manifest.SCFPlan.SymbolsPerFunction)
 	require.Equal(t, DefaultSCFPackageName, manifest.SCFPlan.PackageName)
-	require.Equal(t, "moox-crypto-plan", manifest.SCFPlan.Spaces[0].Namespace)
 
 	rendered, err := RenderCollectorRuntimeConfig(manifest, []byte("database: {path: keep.db}\nscf_plan: {package_id: stale}\n"))
 	require.NoError(t, err)
@@ -47,7 +46,7 @@ func TestSCFPlanDefaultsAndRenderedCollectorConfig(t *testing.T) {
 	require.Equal(t, 50, plan["symbols_per_function"])
 	require.NotContains(t, plan, "package_id", "代码包只写名称，固定 ID 不再渲染")
 	require.Equal(t, map[string]any{"ap-hongkong": map[string]any{"entry_address": "172.19.32.13:11004", "entry_host": "trading"}}, plan["entry_routes"])
-	require.Equal(t, map[string]any{"crypto": map[string]any{"namespace": "moox-crypto-plan"}}, plan["spaces"])
+	require.Equal(t, map[string]any{"crypto": map[string]any{}}, plan["spaces"], "命名空间固定为 moox-<空间>-plan，不再渲染")
 
 	// 渲染幂等：对自己的输出再渲染结果不变。
 	again, err := RenderCollectorRuntimeConfig(manifest, rendered)

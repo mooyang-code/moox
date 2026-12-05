@@ -54,7 +54,7 @@ func TestBuildDesiredStateShardsAndIndexes(t *testing.T) {
 	}
 	seen := map[string]string{}
 	for name, function := range state.Functions {
-		if !strings.Contains(name, marketfetch.PlanFleetMarker) || function.Region != "ap-nanjing" || function.Cron != "0 * * * * * *" {
+		if !strings.HasPrefix(name, "moox-crypto-binance-spot-nanjing-") || function.Region != "ap-nanjing" || function.Cron != "0 * * * * * *" {
 			t.Fatalf("unexpected function %s %+v", name, function)
 		}
 		dataset := findPlanDataset(function.Plan, "ds_spot_1m|1m")
@@ -372,6 +372,22 @@ func TestBuildDesiredStateUsesPerMarketFetchAndLateness(t *testing.T) {
 		}
 	}
 	require.Equal(t, 20, state.Datasets["ds_swap_1m|1m"].LatenessS)
+}
+
+// 拉取参数与允许迟到时间先找市场键 <数据源>-<品种>，没有再按品种，最后用空间默认：同品种的两家数据源可以各自覆盖。
+func TestPerMarketOverridesMatchTheMarketKeyBeforeTheType(t *testing.T) {
+	options := testPlanOptions()
+	options.MarketFetch = map[string]marketfetch.PlanFetch{"swap": {Concurrency: 3}, "binance-swap": {Concurrency: 7}}
+	options.MarketLatenessS = map[string]int{"swap": 20, "binance-swap": 30}
+	require.Equal(t, 7, options.fetchFor("binance", "swap").Concurrency)
+	require.Equal(t, 3, options.fetchFor("okx", "swap").Concurrency)
+	require.Equal(t, options.Fetch, options.fetchFor("okx", "spot"))
+	group := func(provider, marketType string) TaskGroup {
+		return TaskGroup{Provider: provider, MarketType: marketType, Frequency: "1m"}
+	}
+	require.Equal(t, 30, options.latenessFor(group("binance", "swap"), ingestSCF))
+	require.Equal(t, 20, options.latenessFor(group("okx", "swap"), ingestSCF))
+	require.Equal(t, 15, options.latenessFor(group("okx", "spot"), ingestSCF))
 }
 
 // writePlanMarketFile 在覆盖目录里写一个市场数据文件（name 形如 stockcn/route.yaml），并让 MOOX_MARKET_CONFIG_DIR 指向这个目录。

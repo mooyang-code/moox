@@ -10,7 +10,7 @@ import (
 	"trpc.group/trpc-go/trpc-go/log"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/cloud"
-	"github.com/mooyang-code/moox/modules/collector/internal/marketfetch"
+	"github.com/mooyang-code/moox/packages/tencentenv"
 )
 
 // planPackageRefreshInterval 是重新解析最新代码包的最短间隔。
@@ -115,28 +115,22 @@ func (r *PlanReconciler) packageError() error {
 	return cause
 }
 
-// packageGate 在没有可用代码包时判断对账能否继续。云上已经有这个空间的计划函数时，它们要升级到最新的代码包，
-// 继续下发新环境会让旧代码读不了，所以仍然拦住；一个函数也没有（例如数据集全部是推送）就放行。
+// packageGate 在没有可用代码包时判断对账能否继续。云上已经有这个空间的定时函数时，它们要升级到最新的代码包，
+// 继续下发新环境会让旧代码读不了，所以仍然拦住；一个也没有（例如数据集全部是推送，只有补采函数）就放行。
 func (r *PlanReconciler) packageGate(ctx context.Context) error {
 	if strings.TrimSpace(r.Deploy.PackageName) == "" || strings.TrimSpace(r.Deploy.CloudAccountID) == "" || strings.TrimSpace(r.packageID()) != "" {
 		return nil
 	}
 	for _, region := range r.planRegions() {
-		refs, err := r.Cloud.List(ctx, r.Deploy.CloudAccountID, region, r.fleetPrefix())
+		refs, err := r.Cloud.List(ctx, r.Deploy.CloudAccountID, region, tencentenv.FunctionNamePrefix)
 		if err != nil {
 			return r.fail("cloud", fmt.Errorf("cannot tell whether cloud functions need the missing code package: %w", err))
 		}
 		for _, ref := range refs {
-			// 只看本空间的函数：前缀相同的别的空间（crypto 与 crypto-x）不算。
-			if r.ownsFunctionName(ref.Name) {
+			if r.ownsRef(ref) && !isBackfillFunctionName(ref.Name) {
 				return r.fail("package", r.packageError())
 			}
 		}
 	}
 	return nil
-}
-
-// fleetPrefix 是本空间采集计划函数的名字前缀。
-func (r *PlanReconciler) fleetPrefix() string {
-	return "moox-fetch" + marketfetch.PlanFleetMarker + planNameSanitizer.Replace(strings.ToLower(r.SpaceID)) + "-"
 }

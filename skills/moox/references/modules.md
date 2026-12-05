@@ -17,7 +17,7 @@
 | 概念 | 含义 |
 | --- | --- |
 | Space（空间） | 一组相互隔离的业务数据，默认有 `crypto`（加密货币）、`stockcn`（A 股，默认停用）等 |
-| DataSource（数据来源） | 一个上游，如币安现货、币安合约 |
+| DataSource（数据来源） | 一个上游，如币安现货、币安合约、OKX 永续 |
 | Subject（标的） | 空间里的对象，如 `BTC-USDT`；Tag（标签）是一组标的，采集任务按标签选标的 |
 | Dataset（数据集） | 某来源的一类数据（某频率的 K 线、因子结果等），存在 Storage 主服务（storage-primary）的 Pebble 库里 |
 | Field / 列 | 数据集的字段；因子结果是结果数据集的列 |
@@ -52,10 +52,21 @@
 - 删除任务与结果不可恢复：`collector task delete`、`delete-result` 默认只预览，`--yes` 才执行。
 - Storage 数据被清空后，要让采集重新登记序列快照并重置补采状态：`collector fetch-plan reregister --space-id <空间> --yes`（只清了 Storage、保留了 Collector 库时的必做步骤，见 [`fresh-deploy.md`](fresh-deploy.md)）。
 - 云函数由 Collector 的对账器按采集计划自动建、自动修，不需要手工创建或部署：`collector function package`（构建代码包）、`upload`（构建或使用现成的包并只上传，落后的函数自动升级）、
-  `list`（现场读回计划里的函数与期望比对，`--drift` 只看不一致的；计划外的同前缀函数单列，定时器已被停掉）、`delete`（按名字或前缀删函数，默认只预览；`--namespace`、`--region` 只删这个命名空间、地域里的，删旧命名空间里的同名副本时必带，否则在用的同名函数也会被删；计划里的函数删掉后下一轮重建）、
+  `list`（现场读回计划里的函数与期望比对，`--drift` 只看不一致的；本空间命名空间 `moox-<空间>-plan` 里不在计划中的函数单列为计划外，定时器已被停掉）、`delete`（按名字或前缀删函数，只在本空间的命名空间里找，默认只预览；`--namespace`、`--region` 只删这个命名空间、地域里的；计划里的函数删掉后下一轮重建）、
   `probe-egress`（取各采集函数此刻的公网出口 IP）、`inspect|attach-vpc|invoke`（直调腾讯云 SCF 检查网络配置、绑定 VPC 子网或直接调用函数）。
 - 云账号与代码包：`collector account list|regions|delete`、`collector package list|delete`；云账号的新建与修改在管理台“数据采集 › 采集运行”的“运行状态”页签里的“云账号”对话框，初始账号由 `setup init` 登记。
   换过云账号之后，旧账号下建的函数 Collector 管不到，`collector function delete` 也删不到，用 `collector function inspect` 查出来再到腾讯云控制台手工删。
+- **OKX 行情**（crypto，内置数据源，但没有默认标签与任务）：先建自动标签，再按标签建任务。标签属性 `market_type` 写 `spot` 或 `swap`、`sync.source=okx`、`sync.exclude_categories=non_crypto,stablecoin`（去掉股票、商品合约与稳定币），例如
+
+```bash
+./bin/moox-cli metadata tag upsert --space-id crypto --tag-id okx_swap --create-only --data '{"tag":{"tag_name":"OKX永续","mode":"auto","attributes":{"market_type":"swap","sync.source":"okx","sync.cron":"19 * * * *","sync.timezone":"UTC","sync.exclude_categories":"non_crypto,stablecoin"}}}'
+./bin/moox-cli collector subjects sync --space-id crypto --tag-id okx_swap   # 立即同步一次，核对成员数（2026-12-05 加密永续约 290 个）
+./bin/moox-cli collector task create --space-id crypto --name "OKX永续1分钟" --tag-id okx_swap --frequency 1m
+```
+
+  - 细分类 `stocks`、`commodities`、`forex`、`bonds` 只在 OKX 确实有这类产品时才能写，否则标签同步每次都失败（2026-12-05 没有外汇、债券）；普通费率组里的稳定币（USD1、USDS 等）分类认不出来，写进 `sync.exclude_bases`。
+  - 支持 1m、5m、15m、30m、1h、1d 推送，1w、1M 只能走 REST。OKX 不给成交笔数，`trade_num` 为空；资金费率选不了。任务名用简短中文（结果数据集显示名取不到合适中文时回落为“采集结果”，同一空间第二个这样的任务会因重名建不了）。
+  - 币安、OKX 的同品种任务互不影响：各自的计划项（`stream-crypto-okx-swap`）、云函数、补采函数与交易状态检测（OKX 每小时第 27 分）。
 - 附加字段（K 线行情之外的可选列：币安永续的资金费率，A 股日线的复权因子、申万行业、财务）只能在建任务时用 `--output-field` 选全，任务建好后只能减少、不能新增；`collector data-type list` 中 `kline` 的 `extra_fields` 列出每个字段适用的市场、品种和频率。A 股日线的完整步骤见 [`ashare-daily.md`](ashare-daily.md)。
 - **东方财富限流**：控制机上 Collector 直连东方财富（A 股标的列表、美股交易所对照）默认每秒 2 个请求、顺序发出；连续 5 次传输层失败或一次 429、403 就对该主机冷却（首次 10 分钟，翻倍，最长 60 分钟），期间不发请求，结束后自动探测恢复；push2 单独冷却会回退 push2test、不告警，push2 与 push2test 都冷却才上报关注项 `attention:collector:eastmoney_cooling_down`。被限流后等冷却结束，不要手工狂打、不要重启 Collector；**禁止在生产主机上跑没有上限的临时脚本访问东方财富**，实测用临时云函数（南京出口）并设请求总数上限，或写进 Collector 复用限流器；一次性探测也要总请求数硬上限、每秒不超过 1～2 个、连续失败 3 次立即停止（`docs/模块/采集.md` 第 6a 节）。
 - **补历史遇东方财富断连**：补齐分块在某个补采函数上连续 3 块断连，这个函数冷却（10 分钟起，翻倍，最长 2 小时），配了 `backfill_region` 的空间平时只用它，它冷却时分块转到市场的其他直达地域接着补，冷却到期只放一块探测；`collector status` 的补齐说明显示“补采暂停，HH:MM 再试”时什么都不用做，不要手工 `backfill-retry`，等不及可 `collector history-seed skip` 放行（`docs/模块/采集.md` 第 2 节“补采函数冷却”）。

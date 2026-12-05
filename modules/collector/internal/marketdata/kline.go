@@ -24,8 +24,11 @@ type NormalizedKline struct {
 	Amount float64
 	// AmountEstimated 标记上游不给成交额、Amount 是数据源估算的值（A 股腾讯：收盘价 × 成交量；美股 CNBC：每根 1M 的
 	// 成交量 × 开高低收均价之和）：照常写入 amount，并写 amount_quality=estimated。
-	AmountEstimated   bool
-	TradeCount        int64
+	AmountEstimated bool
+	TradeCount      int64
+	// TradeCountMissing 标记来源不提供成交笔数（OKX）：现货、永续的行不写 trade_num（不写 0，免得被当成真实值）。
+	// 为假时不进 JSON，各数据源记录的 K 线基线保持原样。
+	TradeCountMissing bool `json:",omitempty"`
 	ProviderTimestamp time.Time
 	FetchedAt         time.Time
 	RequestID         string

@@ -2,6 +2,7 @@ package fetchplan
 
 import (
 	"context"
+	"encoding/json"
 	"sync"
 	"testing"
 	"time"
@@ -20,13 +21,13 @@ func backfillHarness(t *testing.T) (*planHarness, *PlanReconciler, string) {
 	r := h.reconciler()
 	r.opWaitMax = 50 * time.Millisecond
 	h.cloud.setPackages("pkg-v1")
-	return h, r, BackfillFunctionName("crypto", "spot", "ap-nanjing")
+	return h, r, BackfillFunctionName("crypto", "binance-spot", "ap-nanjing")
 }
 
 // 首次使用：补采函数被建出来，没有定时器、不带采集计划，预留并发 5 份内存，代码包是最新的。
 func TestBackfillFunctionIsCreatedOnFirstUse(t *testing.T) {
 	h, r, name := backfillHarness(t)
-	got, err := r.EnsureBackfillFunction(context.Background(), "spot")
+	got, err := r.EnsureBackfillFunctionIn(context.Background(), testSpotMarket, "ap-nanjing")
 	require.NoError(t, err)
 	require.Equal(t, name, got)
 	function := h.mustFunction(name)
@@ -47,18 +48,18 @@ func TestBackfillCreateStillRunningIsNotResubmitted(t *testing.T) {
 	h, r, name := backfillHarness(t)
 	release := blockWrites(t, h, "CreateFunction", name)
 
-	_, err := r.EnsureBackfillFunction(context.Background(), "spot")
+	_, err := r.EnsureBackfillFunctionIn(context.Background(), testSpotMarket, "ap-nanjing")
 	require.ErrorIs(t, err, errBackfillFunctionPending)
 	require.Equal(t, 1, h.cloud.client.Count("CreateFunction"))
 
-	_, err = r.EnsureBackfillFunction(context.Background(), "spot")
+	_, err = r.EnsureBackfillFunctionIn(context.Background(), testSpotMarket, "ap-nanjing")
 	require.ErrorIs(t, err, errBackfillFunctionPending)
 	require.Equal(t, 1, h.cloud.client.Count("CreateFunction"), "创建中重复调用不重复建")
 	require.Equal(t, 1, h.cloud.countOps("ensure", name))
 
 	release()
 	h.waitOps(r)
-	got, err := r.EnsureBackfillFunction(context.Background(), "spot")
+	got, err := r.EnsureBackfillFunctionIn(context.Background(), testSpotMarket, "ap-nanjing")
 	require.NoError(t, err)
 	require.Equal(t, name, got)
 	require.Equal(t, 1, h.cloud.client.Count("CreateFunction"))
@@ -68,12 +69,12 @@ func TestBackfillCreateStillRunningIsNotResubmitted(t *testing.T) {
 // 代码包变了：补采函数重新 Ensure，代码与包 ID 换成新包；之后不再重复。
 func TestBackfillFunctionIsUpgradedWhenThePackageChanges(t *testing.T) {
 	h, r, name := backfillHarness(t)
-	_, err := r.EnsureBackfillFunction(context.Background(), "spot")
+	_, err := r.EnsureBackfillFunctionIn(context.Background(), testSpotMarket, "ap-nanjing")
 	require.NoError(t, err)
 
 	h.cloud.setPackages("pkg-v1", "pkg-v2")
 	h.now = h.now.Add(time.Minute) // 超过代码包的刷新间隔
-	_, err = r.EnsureBackfillFunction(context.Background(), "spot")
+	_, err = r.EnsureBackfillFunctionIn(context.Background(), testSpotMarket, "ap-nanjing")
 	require.NoError(t, err)
 	function := h.mustFunction(name)
 	require.Equal(t, "pkg-v2", function.Info.Environment["MOOX_CODE_PACKAGE_ID"])
@@ -82,7 +83,7 @@ func TestBackfillFunctionIsUpgradedWhenThePackageChanges(t *testing.T) {
 	require.Equal(t, 1, h.cloud.client.Count("UpdateFunctionCode"))
 
 	ensures := h.cloud.countOps("ensure", name)
-	_, err = r.EnsureBackfillFunction(context.Background(), "spot")
+	_, err = r.EnsureBackfillFunctionIn(context.Background(), testSpotMarket, "ap-nanjing")
 	require.NoError(t, err)
 	require.Equal(t, ensures, h.cloud.countOps("ensure", name))
 }
@@ -90,7 +91,7 @@ func TestBackfillFunctionIsUpgradedWhenThePackageChanges(t *testing.T) {
 // 操作在一次调用的等待上限内做完：当次就返回函数名，不留在跑的操作。
 func TestBackfillJobThatFinishesInTimeReleasesTheLease(t *testing.T) {
 	h, r, name := backfillHarness(t)
-	got, err := r.EnsureBackfillFunction(context.Background(), "spot")
+	got, err := r.EnsureBackfillFunctionIn(context.Background(), testSpotMarket, "ap-nanjing")
 	require.NoError(t, err)
 	require.Equal(t, name, got)
 	require.False(t, r.ops().busy(opKeyOf(name)))
@@ -104,7 +105,7 @@ func TestBackfillJobThatFinishesInTimeReleasesTheLease(t *testing.T) {
 func TestBackfillSubmitFailureReleasesTheLease(t *testing.T) {
 	h, r, name := backfillHarness(t)
 	recover := h.failWrites("CreateFunction", name)
-	_, err := r.EnsureBackfillFunction(context.Background(), "spot")
+	_, err := r.EnsureBackfillFunctionIn(context.Background(), testSpotMarket, "ap-nanjing")
 	require.Error(t, err)
 	require.NotErrorIs(t, err, errBackfillFunctionPending)
 	require.False(t, r.ops().busy(opKeyOf(name)))
@@ -112,7 +113,7 @@ func TestBackfillSubmitFailureReleasesTheLease(t *testing.T) {
 	require.False(t, exists)
 
 	recover()
-	got, err := r.EnsureBackfillFunction(context.Background(), "spot")
+	got, err := r.EnsureBackfillFunctionIn(context.Background(), testSpotMarket, "ap-nanjing")
 	require.NoError(t, err)
 	require.Equal(t, name, got)
 	require.Equal(t, "backfill", h.mustFunction(name).Info.Environment["MOOX_MARKET_FETCH_MODE"])
@@ -121,21 +122,21 @@ func TestBackfillSubmitFailureReleasesTheLease(t *testing.T) {
 // 换代码还在跑：返回“仍在创建”，期间不重复起；做完后返回函数名。
 func TestBackfillUpgradeStillRunningKeepsTheLease(t *testing.T) {
 	h, r, name := backfillHarness(t)
-	_, err := r.EnsureBackfillFunction(context.Background(), "spot")
+	_, err := r.EnsureBackfillFunctionIn(context.Background(), testSpotMarket, "ap-nanjing")
 	require.NoError(t, err)
 	h.cloud.setPackages("pkg-v1", "pkg-v2")
 	h.now = h.now.Add(time.Minute)
 	release := blockWrites(t, h, "UpdateFunctionCode", name)
 
-	_, err = r.EnsureBackfillFunction(context.Background(), "spot")
+	_, err = r.EnsureBackfillFunctionIn(context.Background(), testSpotMarket, "ap-nanjing")
 	require.ErrorIs(t, err, errBackfillFunctionPending)
-	_, err = r.EnsureBackfillFunction(context.Background(), "spot")
+	_, err = r.EnsureBackfillFunctionIn(context.Background(), testSpotMarket, "ap-nanjing")
 	require.ErrorIs(t, err, errBackfillFunctionPending)
 	require.Equal(t, 1, h.cloud.client.Count("UpdateFunctionCode"), "在跑期间不重复起")
 
 	release()
 	h.waitOps(r)
-	got, err := r.EnsureBackfillFunction(context.Background(), "spot")
+	got, err := r.EnsureBackfillFunctionIn(context.Background(), testSpotMarket, "ap-nanjing")
 	require.NoError(t, err)
 	require.Equal(t, name, got)
 	require.Equal(t, "pkg-v2", h.mustFunction(name).Info.Environment["MOOX_CODE_PACKAGE_ID"])
@@ -145,7 +146,7 @@ func TestBackfillUpgradeStillRunningKeepsTheLease(t *testing.T) {
 func TestBackfillStaleReservationCleanupStillRunningKeepsTheLease(t *testing.T) {
 	h, r, name := backfillHarness(t)
 	h.scf.Seed(scfRef(name), &cloudtest.Function{Info: tencentscf.FunctionInfo{Status: "CreateFailed", Environment: map[string]string{"MOOX_CREATE_RESERVATION_ID": "old"}}})
-	got, err := r.EnsureBackfillFunction(context.Background(), "spot")
+	got, err := r.EnsureBackfillFunctionIn(context.Background(), testSpotMarket, "ap-nanjing")
 	require.NoError(t, err)
 	require.Equal(t, name, got)
 	require.Equal(t, 1, h.cloud.client.Count("DeleteFunction"))
@@ -163,7 +164,7 @@ func TestBackfillLeaseHeldByRealtimeIsRetriedLaterWithoutTrackingAJob(t *testing
 	_, err := r.ops().start(opKeyOf(timer), planOpKey(1), true, func(context.Context, *functionOp) error { <-gate; return nil })
 	require.NoError(t, err)
 
-	got, err := r.EnsureBackfillFunction(context.Background(), "spot")
+	got, err := r.EnsureBackfillFunctionIn(context.Background(), testSpotMarket, "ap-nanjing")
 	require.NoError(t, err)
 	require.Equal(t, name, got)
 	require.True(t, r.ops().busy(opKeyOf(timer)), "实时函数的操作不受影响")
@@ -175,7 +176,7 @@ func TestBackfillFunctionIsCreatedWhileTheSpaceIsPausing(t *testing.T) {
 	done, err := r.DisableAll(context.Background())
 	require.NoError(t, err)
 	require.True(t, done)
-	got, err := r.EnsureBackfillFunction(context.Background(), "spot")
+	got, err := r.EnsureBackfillFunctionIn(context.Background(), testSpotMarket, "ap-nanjing")
 	require.NoError(t, err)
 	require.Equal(t, name, got)
 	require.Equal(t, 1, h.cloud.client.Count("CreateFunction"))
@@ -183,7 +184,8 @@ func TestBackfillFunctionIsCreatedWhileTheSpaceIsPausing(t *testing.T) {
 
 // 历史补齐按地域轮流派发：市场白名单里的全部地域，配了 backfill_region 再加上它；没配地域的市场没有。
 func TestBackfillRegionsFollowTheMarketWhitelist(t *testing.T) {
-	_, r, _ := backfillHarness(t)
+	h, r, _ := backfillHarness(t)
+	h.applyFirstPlan(r)
 	r.Options.Markets = map[string][]string{"spot": {"ap-tokyo", "ap-singapore", "ap-tokyo"}}
 	require.Equal(t, []string{"ap-singapore", "ap-tokyo"}, r.BackfillRegions("spot"), "升序去重")
 	require.Nil(t, r.BackfillRegions("swap"), "没配地域的市场没有")
@@ -193,8 +195,50 @@ func TestBackfillRegionsFollowTheMarketWhitelist(t *testing.T) {
 
 	planned, err := r.plannedNames(context.Background())
 	require.NoError(t, err)
-	require.Contains(t, planned, refKey(r.backfillRef("spot", "ap-nanjing")))
-	require.Contains(t, planned, refKey(r.backfillRef("spot", "ap-tokyo")))
+	require.Contains(t, planned, refKey(r.backfillRef(testSpotMarket.Key(), "ap-nanjing")))
+	require.Contains(t, planned, refKey(r.backfillRef(testSpotMarket.Key(), "ap-tokyo")))
+}
+
+// 补采函数按市场键规划：同一品种的两家数据源各有一组补采函数；计划里已经没有的数据源留下的补采函数算计划外。
+func TestBackfillFunctionsArePlannedPerMarketKey(t *testing.T) {
+	h, r, _ := backfillHarness(t)
+	h.applyFirstPlan(r)
+	// 已生效计划里加一项另一家同品种的推送项：推送项没有云函数，它的市场键同样要有补采函数。
+	okx := marketfetch.MarketKey("okx", "spot")
+	h.store.mu.Lock()
+	latest := h.store.records[len(h.store.records)-1]
+	content, err := decodeFetchPlanContent(latest.Plan)
+	require.NoError(t, err)
+	item := PlanItemName(marketfetch.PlanExecutorStreaming, "crypto", okx)
+	content.Functions[item] = &PlanFunctionChange{Name: item, Market: okx, Executor: marketfetch.PlanExecutorStreaming, Target: &marketfetch.Plan{}}
+	raw, err := json.Marshal(content)
+	require.NoError(t, err)
+	latest.Plan = string(raw)
+	h.store.mu.Unlock()
+
+	planned, err := r.plannedNames(context.Background())
+	require.NoError(t, err)
+	regions := r.BackfillRegions("spot")
+	require.NotEmpty(t, regions)
+	for _, region := range regions {
+		require.Contains(t, planned, refKey(r.backfillRef(testSpotMarket.Key(), region)))
+		require.Contains(t, planned, refKey(r.backfillRef(okx, region)))
+	}
+
+	region := regions[0]
+	current := scfRefIn(BackfillFunctionName("crypto", okx, region), region, testNamespace)
+	leftover := scfRefIn(BackfillFunctionName("crypto", "gate-spot", region), region, testNamespace)
+	for _, ref := range []tencentscf.FunctionRef{current, leftover} {
+		h.scf.Seed(ref, &cloudtest.Function{Info: tencentscf.FunctionInfo{Status: "Active"}})
+	}
+	refs, err := r.scanUnplanned(context.Background(), planned)
+	require.NoError(t, err)
+	var names []string
+	for _, ref := range refs {
+		names = append(names, ref.Name)
+	}
+	require.Contains(t, names, leftover.FunctionName)
+	require.NotContains(t, names, current.FunctionName)
 }
 
 // 指定地域建补采函数：函数名带地域，地域必须是补采地域之一；预留并发可配。
@@ -204,12 +248,12 @@ func TestEnsureBackfillFunctionInCreatesTheRegionalFunction(t *testing.T) {
 	r.Options.BackfillReservedConcurrency = 8
 	r.Deploy.Networks["ap-guangzhou"] = r.Deploy.Networks["ap-nanjing"]
 
-	_, err := r.EnsureBackfillFunctionIn(context.Background(), "spot", "ap-tokyo")
+	_, err := r.EnsureBackfillFunctionIn(context.Background(), testSpotMarket, "ap-tokyo")
 	require.Error(t, err, "不是补采地域")
 
-	name, err := r.EnsureBackfillFunctionIn(context.Background(), "spot", "ap-guangzhou")
+	name, err := r.EnsureBackfillFunctionIn(context.Background(), testSpotMarket, "ap-guangzhou")
 	require.NoError(t, err)
-	require.Equal(t, BackfillFunctionName("crypto", "spot", "ap-guangzhou"), name)
+	require.Equal(t, BackfillFunctionName("crypto", "binance-spot", "ap-guangzhou"), name)
 	function := h.mustFunction(name)
 	require.Equal(t, int64(8*64), function.ReservedMem)
 	require.Equal(t, 8, r.BackfillReservedConcurrency())
@@ -225,12 +269,12 @@ func TestEnsureBackfillFunctionWaitDoesNotHoldBackfillMu(t *testing.T) {
 	r.opWaitMax = 5 * time.Second
 
 	// 先让 ap-nanjing 就绪。
-	got, err := r.EnsureBackfillFunctionIn(context.Background(), "spot", "ap-nanjing")
+	got, err := r.EnsureBackfillFunctionIn(context.Background(), testSpotMarket, "ap-nanjing")
 	require.NoError(t, err)
 	require.Equal(t, nanjingName, got)
 
 	// 阻塞 ap-guangzhou 的 CreateFunction，并发触发慢创建等待。
-	guangzhouName := BackfillFunctionName("crypto", "spot", "ap-guangzhou")
+	guangzhouName := BackfillFunctionName("crypto", "binance-spot", "ap-guangzhou")
 	release := blockWrites(t, h, "CreateFunction", guangzhouName)
 
 	type callResult struct {
@@ -239,7 +283,7 @@ func TestEnsureBackfillFunctionWaitDoesNotHoldBackfillMu(t *testing.T) {
 	}
 	slowDone := make(chan callResult, 1)
 	go func() {
-		name, callErr := r.EnsureBackfillFunctionIn(context.Background(), "spot", "ap-guangzhou")
+		name, callErr := r.EnsureBackfillFunctionIn(context.Background(), testSpotMarket, "ap-guangzhou")
 		slowDone <- callResult{name: name, err: callErr}
 	}()
 
@@ -250,14 +294,14 @@ func TestEnsureBackfillFunctionWaitDoesNotHoldBackfillMu(t *testing.T) {
 
 	// 在 ap-guangzhou 阻塞等待期间，已就绪的 ap-nanjing 必须立即命中缓存返回，绝不被 5s 等待堵住。
 	started := time.Now()
-	fastName, fastErr := r.EnsureBackfillFunctionIn(context.Background(), "spot", "ap-nanjing")
+	fastName, fastErr := r.EnsureBackfillFunctionIn(context.Background(), testSpotMarket, "ap-nanjing")
 	require.NoError(t, fastErr)
 	require.Equal(t, nanjingName, fastName)
 	require.Less(t, time.Since(started), 500*time.Millisecond, "已就绪地域不应被另一地域的云等待阻塞")
 
 	// 对正在创建的 ap-guangzhou 的并发调用也应立即返回 errBackfillFunctionPending，不重复建也不堵在锁上。
 	started = time.Now()
-	_, pendingErr := r.EnsureBackfillFunctionIn(context.Background(), "spot", "ap-guangzhou")
+	_, pendingErr := r.EnsureBackfillFunctionIn(context.Background(), testSpotMarket, "ap-guangzhou")
 	require.ErrorIs(t, pendingErr, errBackfillFunctionPending)
 	require.Less(t, time.Since(started), 500*time.Millisecond)
 
@@ -272,7 +316,7 @@ func TestEnsureBackfillFunctionWaitDoesNotHoldBackfillMu(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			name, callErr := r.EnsureBackfillFunctionIn(context.Background(), "spot", "ap-guangzhou")
+			name, callErr := r.EnsureBackfillFunctionIn(context.Background(), testSpotMarket, "ap-guangzhou")
 			require.NoError(t, callErr)
 			require.Equal(t, guangzhouName, name)
 		}()

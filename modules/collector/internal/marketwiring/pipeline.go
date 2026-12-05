@@ -28,7 +28,7 @@ func NewKlinePipeline(storage marketfetch.Storage, marketID string, instrumentTy
 	if err != nil {
 		return nil, err
 	}
-	if err := bindFields(pipeline); err != nil {
+	if err := bindFields(pipeline, providerID); err != nil {
 		return nil, err
 	}
 	return pipeline, nil

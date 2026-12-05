@@ -11,10 +11,11 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/cloud/tencentscf"
 )
 
-// 数据集全部是推送、云端没有任何计划函数：代码包被清掉也不能挡住计划的推进。
+// 数据集全部是推送、云端没有定时函数（只有补采函数）：代码包被清掉也不能挡住计划的推进。
 func TestStreamOnlyPlanDoesNotNeedACodePackage(t *testing.T) {
 	h := newIngestHarness(t, ingestStream, "1m", "1h")
 	h.cloud.setPackages()
+	h.scf.Seed(scfRefIn(BackfillFunctionName("crypto", testSpotMarket.Key(), "ap-nanjing"), "ap-nanjing", testNamespace), &cloudtest.Function{Info: tencentscf.FunctionInfo{Status: "Active"}})
 
 	h.settle(true)
 	content := h.applied()
@@ -39,10 +40,10 @@ func TestStreamOnlyPlanKeepsApplyingChangesAfterARestartWithoutAPackage(t *testi
 	require.Len(t, plan.Datasets[0].Copies[0].Subjects, 61)
 }
 
-// seedSpaceFunction 在云上放一个名字符合本空间前缀的函数。
-func seedSpaceFunction(h *planHarness, r *PlanReconciler, status string) {
-	name := r.fleetPrefix() + "spot-nanjing-001"
-	h.scf.Seed(tencentscf.FunctionRef{Region: "ap-nanjing", Namespace: "default", FunctionName: name}, &cloudtest.Function{
+// seedSpaceFunction 在本空间的命名空间里放一个函数。
+func seedSpaceFunction(h *planHarness, _ *PlanReconciler, status string) {
+	name := PlanFunctionName("crypto", "binance-spot", "ap-nanjing", 1)
+	h.scf.Seed(tencentscf.FunctionRef{Region: "ap-nanjing", Namespace: testNamespace, FunctionName: name}, &cloudtest.Function{
 		Info: tencentscf.FunctionInfo{Status: status, Environment: map[string]string{"MOOX_CODE_PACKAGE_ID": "pkg-old"}},
 	})
 }

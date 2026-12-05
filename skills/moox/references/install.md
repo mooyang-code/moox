@@ -201,7 +201,7 @@ cd moox-${VER}
 > 卸载会先自动把全部非系统密钥与告警渠道加密备份到本机 `moox.backup`（预计备份 `<secret_count>` 把密钥、`<channel_count>` 个告警渠道；交易账户与组合账户不纳入备份；若在线备份失败会停下不清，除非带 `--no-backup`）。
 > 随后停掉并删除这些机器上全部 MooX 服务：`<主机、IP>`，删除部署目录里的全部内容：程序、配置、K 线、因子、策略、任务、交易记录、管理台账号与操作记录，
 > 以及本地归档文件（`<大小>`；**它是唯一可能补不回来的数据**；配了 `[archive_object_store]` 外部对象存储时，远端桶里的归档不删）。删除后无法恢复。
-> 如果启用过云函数采集，请你到腾讯云控制台删除 `moox-fetch-plan-` 开头的函数（或者让我带 `--clean-functions` 一起删）；不删会继续运行并产生费用，以后启用云函数时同名函数也会创建失败。
+> 如果启用过云函数采集，请你到腾讯云控制台删除命名空间 `moox-<空间>-plan` 里 `moox-` 开头的函数（或者让我带 `--clean-functions` 一起删）；不删会继续运行并产生费用，以后启用云函数时同名函数也会创建失败。
 > 卸载不会动这些：`<left_behind>`，需要时你自己处理。
 
 - **用户同意卸载**：`./bin/moox-cli setup wipe --yes --expect <预览里的 plan.digest>`。卸载后马上重装的，也可以直接用 `setup install --space-id <空间> --wipe <预检里的 wipe.digest> --yes`，卸载和重装合并在一次确认内。
@@ -223,7 +223,7 @@ cd moox-${VER}
 | 管理台根证书缓存目录 | `~/.moox`（卸载已删掉当前控制机的证书文件，目录还在；装过多套时可能还有别的控制机的证书） | 删掉 `~/.moox` |
 | 系统信任的管理台根证书（证书名 `MooX Private CA`；每次重装控制机都会生成新的，可能有好几张） | macOS 系统钥匙串；Debian/Ubuntu `/usr/local/share/ca-certificates/moox-*.crt`；RHEL 系 `/etc/pki/ca-trust/source/anchors/moox-*.crt`；Windows 当前用户的“受信任的根证书” | macOS：`security find-certificate -a -c "MooX Private CA" -Z /Library/Keychains/System.keychain` 列出每张的 `SHA-1 hash`，逐张 `sudo security delete-certificate -Z <SHA-1> /Library/Keychains/System.keychain`；Debian/Ubuntu：`sudo rm /usr/local/share/ca-certificates/moox-*.crt && sudo update-ca-certificates --fresh`；RHEL 系：`sudo rm /etc/pki/ca-trust/source/anchors/moox-*.crt && sudo update-ca-trust`；Windows：在“管理用户证书”的“受信任的根证书颁发机构”里删掉名为 `MooX Private CA` 的证书 |
 | SSH 密钥 | 本机 `~/.ssh/moox_ed25519`（含 `.pub`），各主机 `~/.ssh/authorized_keys` 里它的公钥 | **先**在各主机上删掉 `authorized_keys` 里的这一行（本机密钥删了就登不上去了），再删本机的两个文件 |
-| 云上资源 | 腾讯云控制台 | 防火墙放行规则（轻量应用服务器的防火墙、CVM 的安全组）、COS 桶里的云函数代码包；没带 `--clean-functions` 时还有 `moox-fetch-plan-` 开头的云函数。配了 `[archive_object_store]` 的，外部对象存储里的归档也要用户自己决定删不删 |
+| 云上资源 | 腾讯云控制台 | 防火墙放行规则（轻量应用服务器的防火墙、CVM 的安全组）、COS 桶里的云函数代码包；没带 `--clean-functions` 时还有命名空间 `moox-<空间>-plan` 里 `moox-` 开头的云函数。配了 `[archive_object_store]` 的，外部对象存储里的归档也要用户自己决定删不删 |
 
 主机上留下的空部署根目录和部署用户的 linger 设置不影响机器，不再用这台机器时由用户自己处理。
 

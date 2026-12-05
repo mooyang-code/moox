@@ -918,7 +918,7 @@ func TestValidateCollectionTaskTagRoutesFundingRate(t *testing.T) {
 
 	task.CollectParams = withFunding("1h")
 	task.TagIDs = []string{"binance_spot"}
-	require.ErrorContains(t, service.validateCollectionTaskTagRoutes(context.Background(), task), "标签 binance_spot 的市场 spot 下没有来源", "只有永续有来源")
+	require.ErrorContains(t, service.validateCollectionTaskTagRoutes(context.Background(), task), "标签 binance_spot 的市场 spot（数据源 binance）下没有来源", "只有永续有来源")
 	// 不选这个字段时行为不变。
 	task.CollectParams = `{"frequency":"1m"}`
 	require.NoError(t, service.validateCollectionTaskTagRoutes(context.Background(), task))
@@ -970,6 +970,12 @@ func TestCreateTaskIngestDefaultsToTheMarketValue(t *testing.T) {
 	require.Empty(t, metadata.datasets, "被拒绝的请求不准备结果数据集")
 	_, metadata, rsp = create(t, "kline", "", map[string]any{"ingest": "stream", "executor": "scf"})
 	require.Equal(t, pb.ErrorCode_INVALID_PARAM, rsp.GetRetInfo().GetCode(), "“推送加云函数补采”无法表达")
+	require.Empty(t, metadata.datasets)
+
+	// 推送切不出周线的周期：按默认值（stream）建周线任务被拒，否则整个空间的采集计划都算不出来。
+	_, metadata, rsp = create(t, "kline", "", map[string]any{"frequency": "1w"})
+	require.Equal(t, pb.ErrorCode_INVALID_PARAM, rsp.GetRetInfo().GetCode(), rsp.GetRetInfo().GetMsg())
+	require.Contains(t, rsp.GetRetInfo().GetMsg(), "不能用推送采集")
 	require.Empty(t, metadata.datasets)
 }
 

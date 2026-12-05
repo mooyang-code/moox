@@ -14,9 +14,6 @@ import (
 	"github.com/mooyang-code/moox/packages/tencentenv"
 )
 
-// fetchPlanFunctionPrefix 是采集计划云函数的名字前缀，和 Collector 的命名一致。
-const fetchPlanFunctionPrefix = "moox-fetch-plan-"
-
 // setupPlanFunction 是云上一个采集计划函数。
 type setupPlanFunction struct {
 	Region    string `json:"region"`
@@ -29,18 +26,6 @@ type setupFunctionCloud interface {
 	ListSCFNamespaces(context.Context) ([]string, error)
 	ListSCFFunctions(context.Context, string) ([]string, error)
 	DeleteSCFFunction(context.Context, string, string) error
-}
-
-// isPlanNamespace 只认 MooX 的命名空间：moox-<空间>-plan，以及放满后的溢出空间 moox-<空间>-ns<N>。
-func isPlanNamespace(name string) bool {
-	if !strings.HasPrefix(name, "moox-") {
-		return false
-	}
-	if strings.HasSuffix(name, "-plan") {
-		return true
-	}
-	index := strings.LastIndex(name, "-ns")
-	return index > 0 && name[index+3:] != "" && strings.Trim(name[index+3:], "0123456789") == ""
 }
 
 // defaultSetupRegionCloud 用秘密文件里的腾讯云密钥：Admin 里的云账号清除后就没了。
@@ -82,7 +67,8 @@ func listRegionPlanFunctions(ctx context.Context, cloud setupFunctionCloud, regi
 	}
 	var functions []setupPlanFunction
 	for _, namespace := range namespaces {
-		if !isPlanNamespace(namespace) {
+		// 采集计划的命名空间（moox-<空间>-plan 及分片）只由 Collector 建，和 Collector 判断归属的规则一致。
+		if !tencentenv.IsPlanNamespace(namespace) {
 			continue
 		}
 		names, err := cloud.ListSCFFunctions(ctx, namespace)
@@ -90,7 +76,7 @@ func listRegionPlanFunctions(ctx context.Context, cloud setupFunctionCloud, regi
 			return nil, err
 		}
 		for _, name := range names {
-			if strings.HasPrefix(name, fetchPlanFunctionPrefix) {
+			if strings.HasPrefix(name, tencentenv.FunctionNamePrefix) {
 				functions = append(functions, setupPlanFunction{Region: region, Namespace: namespace, Name: name})
 			}
 		}

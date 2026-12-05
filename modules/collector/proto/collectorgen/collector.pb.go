@@ -5678,7 +5678,7 @@ func (x *SkipHistorySeedRsp) GetSkipped() int32 {
 	return 0
 }
 
-// CollectorUnplannedFunction 是符合本空间命名格式、但不在计划里的云函数：对账器已停用它的定时器，
+// CollectorUnplannedFunction 是在本空间命名空间里、但不在计划里的云函数：对账器已停用它的定时器，
 // 不会自动删除，等人工用 moox-cli collector function delete 删除。
 type CollectorUnplannedFunction struct {
 	state         protoimpl.MessageState
@@ -9246,7 +9246,7 @@ type CloudFunction struct {
 	Namespace string `protobuf:"bytes,3,opt,name=namespace,proto3" json:"namespace,omitempty"`
 	// kind 是 timer（定时采集函数）或 backfill（补采函数）。
 	Kind string `protobuf:"bytes,4,opt,name=kind,proto3" json:"kind,omitempty"`
-	// unplanned 表示符合本空间命名格式、但不在计划里：定时器已被停用，等人工用 moox-cli collector function delete 删除。
+	// unplanned 表示在本空间命名空间里、但不在计划里：定时器已被停用，等人工用 moox-cli collector function delete 删除。
 	Unplanned bool `protobuf:"varint,5,opt,name=unplanned,proto3" json:"unplanned,omitempty"`
 	// expected_cron 为空表示定时器应当停用；expected_package_id 是最新的可用代码包。
 	ExpectedCron           string `protobuf:"bytes,6,opt,name=expected_cron,json=expectedCron,proto3" json:"expected_cron,omitempty"`
@@ -9504,7 +9504,7 @@ func (x *ListCloudFunctionsRsp) GetFunctions() []*CloudFunction {
 	return nil
 }
 
-// DeleteCloudFunctionsReq 的 names 与 prefix 至少给一个；prefix 必须是本空间的函数名前缀。
+// DeleteCloudFunctionsReq 的 names 与 prefix 至少给一个；prefix 是函数名前缀，只删本空间的函数。
 // namespace、region 非空时只删这个命名空间、这个地域里的（同名函数在旧命名空间的副本与在用的函数分得开）；
 // dry_run 为 true 时只返回会删哪些（done 为 false、error 为空的项），不删，匹配规则与实际删除相同。
 type DeleteCloudFunctionsReq struct {

@@ -70,8 +70,8 @@ func (usBackfillFunctions) BackfillRegion(string) (string, bool) { return "ap-na
 
 func (usBackfillFunctions) BackfillRegions(string) []string { return nil }
 
-func (usBackfillFunctions) EnsureBackfillFunctionIn(context.Context, string, string) (string, error) {
-	return "moox-fetch-plan-backfill-stockus-equity-nanjing", nil
+func (usBackfillFunctions) EnsureBackfillFunctionIn(context.Context, marketfetch.PlanMarket, string) (string, error) {
+	return "moox-stockus-cnbc-equity-nanjing-backfill", nil
 }
 
 // usRefetchHarness 装好一个美股空间的补采环境：采集计划（真实生成逻辑）、假 Storage、真实的处理器和补采器。

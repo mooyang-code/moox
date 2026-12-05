@@ -17,7 +17,7 @@ func TestFunctionSlotsAreSharedBySeedAndGapChunks(t *testing.T) {
 	for _, reserved := range []int{1, 2, 5} {
 		t.Run(fmt.Sprintf("预留并发%d", reserved), func(t *testing.T) {
 			b := &Backfiller{FunctionConcurrency: func(string) int { return reserved }}
-			key := functionKey("stockus", "equity", "ap-nanjing")
+			key := functionKey("stockus", "cnbc-equity", "ap-nanjing")
 			limit := b.functionLimit("stockus")
 			seedLimit := SeedFunctionLimit(limit)
 			require.Equal(t, reserved, limit)
@@ -55,10 +55,11 @@ func TestFunctionSlotsAreSharedBySeedAndGapChunks(t *testing.T) {
 
 	b := &Backfiller{}
 	require.Equal(t, DefaultMaxInFlight, b.functionLimit("crypto"), "没配用默认值")
-	key := functionKey("crypto", "spot", "ap-singapore")
+	key := functionKey("crypto", "binance-spot", "ap-singapore")
 	require.True(t, b.acquireFunction(key, 1))
 	require.False(t, b.acquireFunction(key, 1), "占满了")
-	require.True(t, b.acquireFunction(functionKey("crypto", "swap", "ap-singapore"), 1), "同地域不同市场是另一个函数")
+	require.True(t, b.acquireFunction(functionKey("crypto", "binance-swap", "ap-singapore"), 1), "同地域不同市场是另一个函数")
+	require.True(t, b.acquireFunction(functionKey("crypto", "okx-spot", "ap-singapore"), 1), "同品种同地域的另一家数据源是另一个函数")
 	b.releaseFunction(key)
 	b.releaseFunction(key)
 	require.Zero(t, b.functionBusy[key], "归还不会减成负数")
@@ -75,7 +76,7 @@ func TestGapChunksKeepASlotWhileSeedFillsItsShare(t *testing.T) {
 	seed := seedOf(t, b)
 	require.Equal(t, store.SeedRunning, seed.Status)
 
-	key := functionKey("crypto", "spot", "ap-nanjing")
+	key := functionKey("crypto", "binance-spot", "ap-nanjing")
 	share := SeedFunctionLimit(DefaultMaxInFlight)
 	for range share {
 		require.True(t, b.acquireFunction(key, share))
@@ -127,7 +128,7 @@ func TestSeedRunsFewerChunksWhileGapChunksHoldTheFunction(t *testing.T) {
 	b.Wait()
 	seed := seedOf(t, b)
 
-	key := functionKey("crypto", "spot", "ap-nanjing")
+	key := functionKey("crypto", "binance-spot", "ap-nanjing")
 	require.True(t, b.acquireFunction(key, DefaultMaxInFlight))
 	require.True(t, b.acquireFunction(key, DefaultMaxInFlight))
 	require.NoError(t, b.Tick(ctx, "crypto"))
@@ -153,7 +154,7 @@ func TestGapChunkRequeuesWhenTheFunctionIsFull(t *testing.T) {
 	jobID, chunks, err := b.Submit(ctx, JobRequest{SpaceID: "crypto", SubjectID: "BTC-USDT", From: base, To: base.Add(time.Hour)}, store.BackfillSourceAuto)
 	require.NoError(t, err)
 	require.Equal(t, 1, chunks)
-	key := functionKey("crypto", "spot", "ap-nanjing")
+	key := functionKey("crypto", "binance-spot", "ap-nanjing")
 	for range DefaultMaxInFlight {
 		require.True(t, b.acquireFunction(key, DefaultMaxInFlight))
 	}
@@ -204,7 +205,7 @@ func TestFunctionSlotIsReleasedHoweverTheChunkEnds(t *testing.T) {
 			b, healing, _, base := newBackfillFixture(t)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			key := functionKey("crypto", "spot", "ap-nanjing")
+			key := functionKey("crypto", "binance-spot", "ap-nanjing")
 			functions := &slotFunctions{b: b, key: key, cancel: cancel}
 			invoker := &slotInvoker{b: b, key: key, next: healing}
 			b.Functions = func(string) FunctionProvider { return functions }
@@ -260,12 +261,12 @@ func (f *slotFunctions) BackfillRegion(string) (string, bool) { return "ap-nanji
 
 func (f *slotFunctions) BackfillRegions(string) []string { return nil }
 
-func (f *slotFunctions) EnsureBackfillFunctionIn(context.Context, string, string) (string, error) {
+func (f *slotFunctions) EnsureBackfillFunctionIn(context.Context, marketfetch.PlanMarket, string) (string, error) {
 	f.busy = append(f.busy, f.b.functionBusyOf(f.key))
 	if f.cancelOnEnsure {
 		f.cancel()
 	}
-	return "moox-fetch-plan-backfill-crypto-spot-nanjing", nil
+	return "moox-crypto-binance-spot-nanjing-backfill", nil
 }
 
 // slotInvoker 在调用时记下函数名额的占用数，可让调用崩溃或返回错误，其余交给 next。
