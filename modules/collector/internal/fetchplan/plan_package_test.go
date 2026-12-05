@@ -11,10 +11,11 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/cloud/tencentscf"
 )
 
-// 数据集全部是推送、云端没有任何计划函数：代码包被清掉也不能挡住计划的推进。
+// 数据集全部是推送、云端没有定时函数（只有补采函数）：代码包被清掉也不能挡住计划的推进。
 func TestStreamOnlyPlanDoesNotNeedACodePackage(t *testing.T) {
 	h := newIngestHarness(t, ingestStream, "1m", "1h")
 	h.cloud.setPackages()
+	h.scf.Seed(scfRefIn(BackfillFunctionName("crypto", testSpotMarket.Key(), "ap-nanjing"), "ap-nanjing", testNamespace), &cloudtest.Function{Info: tencentscf.FunctionInfo{Status: "Active"}})
 
 	h.settle(true)
 	content := h.applied()
