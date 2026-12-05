@@ -2689,6 +2689,7 @@
   },
   "principals": {
     "scf-collector": [
+      "trpc.moox.logcenter.LogCenter/Ingest",
       "trpc.moox.storage.PrimaryStore/CommitTimeSeriesBatch",
       "trpc.moox.storage.PrimaryStore/UpsertFields"
     ]

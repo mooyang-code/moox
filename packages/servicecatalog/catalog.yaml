@@ -1135,10 +1135,12 @@ components:
         space_policy: global
         methods:
           # 全部常驻组件经 logship 上报自己的日志（host-gateway 也是调用方）；批次带“启动号 + 批次序号”，重发安全。
+          # 云函数（外部身份 scf-collector）经入口网关上报，批次带 no_wait，放进缓冲就回复。
           - name: Ingest
             idempotent: true
             timeout_ms: 10000
             callers:
+              - scf-collector
               - host-gateway
               - host-agent
               - admin
