@@ -374,6 +374,8 @@ func (m *ConnManager) serve(ctx context.Context, slot *connSlot, conn *Conn) {
 }
 
 // rotate 新建一条连接、订阅同一组流、收到消息后再替换旧连接；轮换期间两条连接的事件都交给 Gate，由 Gate 去重。
+// 新连接上新被拒的流（期间下架等）照常记成被拒、不中止轮换：它在旧连接上也收不到数据，而交易所不一定到寿命就断开
+// 旧连接（OKX 就不断），中止了会在轮换窗口里反复新建连接重订。
 func (m *ConnManager) rotate(ctx context.Context, slot *connSlot) *Conn {
 	next, err := m.dial(ctx, slot)
 	if err != nil {
@@ -386,17 +388,6 @@ func (m *ConnManager) rotate(ctx context.Context, slot *connSlot) *Conn {
 		next.Close()
 		return nil
 	}
-	// 新连接被拒绝了旧连接上正常的流：不轮换，保留旧连接（旧连接到寿命被交易所断开后按重连处理）。
-	slot.mu.Lock()
-	for stream := range rejected {
-		if _, before := slot.rejected[stream]; !before {
-			slot.mu.Unlock()
-			log.Warnf("stream %s/%s rotation aborted: %s was rejected on the new connection", m.source.MarketType(), slot.group, stream)
-			next.Close()
-			return nil
-		}
-	}
-	slot.mu.Unlock()
 	// 订阅回执不算：要收到行情事件才确认新连接可用。
 	deadline := time.Now().Add(m.opts.RotationConfirm)
 	for next.DataMessages() == 0 && time.Now().Before(deadline) {
@@ -411,6 +402,12 @@ func (m *ConnManager) rotate(ctx context.Context, slot *connSlot) *Conn {
 		return nil
 	}
 	slot.mu.Lock()
+	newlyRejected := 0
+	for stream := range rejected {
+		if _, before := slot.rejected[stream]; !before {
+			newlyRejected++
+		}
+	}
 	slot.conn = next
 	slot.subscribed = map[string]struct{}{}
 	for _, stream := range streams {
@@ -420,6 +417,9 @@ func (m *ConnManager) rotate(ctx context.Context, slot *connSlot) *Conn {
 	}
 	slot.rejected = rejected
 	slot.mu.Unlock()
+	if newlyRejected > 0 {
+		log.Warnf("stream %s/%s rejected streams=%d on the rotated connection", m.source.MarketType(), slot.group, newlyRejected)
+	}
 	log.Infof("stream %s/%s rotated connection streams=%d", m.source.MarketType(), slot.group, len(streams))
 	return next
 }

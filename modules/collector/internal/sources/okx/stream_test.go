@@ -94,9 +94,9 @@ func TestStreamDecodeAcksAndErrors(t *testing.T) {
 	require.Zero(t, events[0].ID, "不带请求号")
 	require.Contains(t, events[0].Err, "60012")
 
-	events, err = source.Decode([]byte(`{"event":"channel-conn-count-error","channel":"candle1m","code":"60030","msg":"x","connId":"a"}`), now)
+	events, err = source.Decode([]byte(`{"event":"channel-conn-count-error","channel":"candle1m","connLimit":"30","connId":"a"}`), now)
 	require.NoError(t, err)
-	require.Equal(t, stream.EventError, events[0].Kind)
+	require.Equal(t, []stream.Event{{Kind: stream.EventError, Err: `{"event":"channel-conn-count-error","channel":"candle1m","connLimit":"30","connId":"a"}`}}, events, "原样记下整条报文")
 	for _, ignored := range []string{"pong", `{"event":"notice","code":"64008","msg":"The connection will soon be closed for a service upgrade.","connId":"a"}`,
 		`{"event":"channel-conn-count","channel":"candle1m","connCount":"2","connId":"a"}`} {
 		events, err = source.Decode([]byte(ignored), now)

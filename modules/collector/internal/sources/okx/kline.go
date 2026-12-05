@@ -46,8 +46,9 @@ type candleRange struct {
 }
 
 // fetchCandles 从区间终点按 after 往前翻页（每页最多 300 根）：先用 candles（只有最近 1440 根），某页返回空或不足一页、
-// 而还没翻到起点时，从同一游标切到 history-candles 接着翻；history-candles 不足一页说明到了上市时间，停止。
-// “不足一页”按过滤 confirm 之前的原始行数判断。结果按开盘时间升序、去重，只收 confirm=1 的。
+// 而还没翻到起点时，从同一游标切到 history-candles 接着翻；history-candles 返回空页说明到了上市时间，停止。
+// 不按“不足一页”判断上市：单页上限一旦比 300 小，不足一页的页在中间也会出现，那样会悄悄少数据；翻页次数用完还没
+// 取完时报协议错误。“不足一页”按过滤 confirm 之前的原始行数判断。结果按开盘时间升序、去重，只收 confirm=1 的。
 func fetchCandles(ctx context.Context, client JSONGetter, domain string, req candleRange) ([]candle, error) {
 	bar, ok := restBars[req.frequency]
 	if !ok {
@@ -67,8 +68,9 @@ func fetchCandles(ctx context.Context, client JSONGetter, domain string, req can
 	path := pathCandles
 	byTime := map[int64]candle{}
 	confirmed := 0
-	// 翻页次数有上限：要的根数按整页算，加上切换接口与边界各一页。
-	for pages, maxPages := 0, req.limit/maxPageBars+3; pages < maxPages; pages++ {
+	// 翻页次数有上限：要的根数按整页算，加上切换接口、边界与上市时间的空页各一页。
+	maxPages := req.limit/maxPageBars + 3
+	for pages := 0; pages < maxPages; pages++ {
 		want := wantedBars(req, cursor, confirmed)
 		rows, err := fetchPage(ctx, client, domain, path, req.instID, bar, cursor, want)
 		if err != nil {
@@ -93,23 +95,20 @@ func fetchCandles(ctx context.Context, client JSONGetter, domain string, req can
 		}
 		reachedStart := !req.start.IsZero() && oldest != 0 && oldest <= req.start.UnixMilli()
 		enough := req.start.IsZero() && confirmed >= req.limit
-		if reachedStart || enough {
-			break
+		if reachedStart || enough || (len(rows) == 0 && path == pathHistoryCandles) {
+			return selectCandles(byTime, req), nil
 		}
 		if cursor != 0 && oldest >= cursor {
 			return nil, fmt.Errorf("%w: OKX %s 翻页没有往前（游标 %d，最早 %d）", marketdata.ErrProtocol, path, cursor, oldest)
 		}
 		if len(rows) < want {
-			if path == pathHistoryCandles {
-				break // 到了上市时间
-			}
 			path = pathHistoryCandles
 		}
 		if oldest != 0 {
 			cursor = oldest
 		}
 	}
-	return selectCandles(byTime, req), nil
+	return nil, fmt.Errorf("%w: OKX %s %s 翻了 %d 页还没取完", marketdata.ErrProtocol, req.instID, req.frequency, maxPages)
 }
 
 // wantedBars 是这一页要的根数：有起点时是游标到起点之间的根数，没有起点时是还差的根数加 1（最新一根可能还没定稿）。

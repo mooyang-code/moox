@@ -85,7 +85,7 @@ func TestFetchCandlesSwitchesToHistoryWithoutGaps(t *testing.T) {
 	require.Equal(t, strconv.FormatInt(testLatest.Add(-499*time.Minute).UnixMilli(), 10), log[2].query.Get("after"), "从 candles 最早的那根接着翻")
 }
 
-// 起点早于上市时间：history-candles 不足一页就停，返回上市以来的部分。
+// 起点早于上市时间：history-candles 翻到空页才停，返回上市以来的部分。
 func TestFetchCandlesStopsAtListing(t *testing.T) {
 	useLimits(t, rate.Inf, rate.Inf)
 	market := minuteMarket(t)
@@ -94,7 +94,30 @@ func TestFetchCandlesStopsAtListing(t *testing.T) {
 	rows, err := fetchCandles(context.Background(), fake, defaultDomain, candleRange{instID: "NEW-USDT", frequency: marketdata.FrequencyMinute, start: start, end: market.listing.Add(50 * time.Minute), limit: 150})
 	require.NoError(t, err)
 	requireContiguous(t, openTimes(t, rows), market.listing, time.Minute, 50)
-	require.Equal(t, []string{pathCandles + "?limit=150", pathHistoryCandles + "?limit=150"}, paths(fake.log()), "candles 没有这段，切到 history-candles，不足一页即停")
+	require.Equal(t, []string{pathCandles + "?limit=150", pathHistoryCandles + "?limit=150", pathHistoryCandles + "?limit=100"}, paths(fake.log()),
+		"candles 没有这段，切到 history-candles；不足一页还要再翻一页，空页才停")
+}
+
+// 单页上限变小（这里每页只给 150 根）：不足一页不当成到了上市时间，接着翻；翻页次数用完还没取完时报协议错误，不悄悄少数据。
+func TestFetchCandlesKeepsPagingPastShortPages(t *testing.T) {
+	useLimits(t, rate.Inf, rate.Inf)
+	market := minuteMarket(t)
+	fake := &fakeOKX{handle: func(path string, query url.Values) okxReply {
+		reply := market.handle(path, query)
+		if rows, ok := reply.Data.([][]string); ok && len(rows) > 150 {
+			reply.Data = rows[:150]
+		}
+		return reply
+	}}
+	start := testLatest.Add(-3000 * time.Minute)
+	rows, err := fetchCandles(context.Background(), fake, defaultDomain, candleRange{instID: "BTC-USDT", frequency: marketdata.FrequencyMinute, start: start, end: start.Add(300 * time.Minute), limit: 300})
+	require.NoError(t, err)
+	requireContiguous(t, openTimes(t, rows), start, time.Minute, 300)
+
+	fake.requests = nil
+	_, err = fetchCandles(context.Background(), fake, defaultDomain, candleRange{instID: "BTC-USDT", frequency: marketdata.FrequencyMinute, start: start, end: start.Add(1000 * time.Minute), limit: 1000})
+	require.ErrorIs(t, err, marketdata.ErrProtocol)
+	require.Len(t, fake.log(), 1000/maxPageBars+3)
 }
 
 // 有起点时只取从起点起的 limit 根（终点收到第 limit 根之后）；没有起点时取最近的 limit 根定稿 K 线。

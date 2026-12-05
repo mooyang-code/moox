@@ -151,7 +151,12 @@ func (s *eventSink) finals() map[int64]int {
 
 func startManager(t *testing.T, exchange *fakeExchange, opts stream.ManagerOptions) (*stream.ConnManager, *eventSink) {
 	t.Helper()
-	source, err := binance.NewStreamSource("spot", binance.StreamConfig{SpotEndpoints: []string{exchange.url()}, MessagesPerSecond: 50})
+	return startManagerWith(t, binance.StreamConfig{SpotEndpoints: []string{exchange.url()}, MessagesPerSecond: 50}, opts)
+}
+
+func startManagerWith(t *testing.T, cfg binance.StreamConfig, opts stream.ManagerOptions) (*stream.ConnManager, *eventSink) {
+	t.Helper()
+	source, err := binance.NewStreamSource("spot", cfg)
 	require.NoError(t, err)
 	sink := &eventSink{}
 	manager := stream.NewConnManager(rejectingSource{source}, sink.add, opts)
@@ -329,18 +334,21 @@ func TestConnManagerKeepsTheOldConnectionWhenTheNewOneHasNoData(t *testing.T) {
 	require.Eventually(t, func() bool { return sink.finals()[0] >= 1 }, time.Second, 10*time.Millisecond)
 }
 
-// 新连接上旧连接正常的流被拒绝：不轮换。
-func TestConnManagerAbortsRotationOnNewRejections(t *testing.T) {
+// 轮换时新连接拒绝了旧连接上正常的流（期间下架）：照常轮换，把它记成被拒，不当成断线。
+func TestConnManagerRotatesPastNewRejections(t *testing.T) {
 	exchange := newFakeExchange(t)
-	manager, _ := startManager(t, exchange, stream.ManagerOptions{CheckInterval: 10 * time.Millisecond, MaxConnAge: 300 * time.Millisecond, RotateLead: 200 * time.Millisecond, RotationConfirm: 100 * time.Millisecond, RotationWindow: func(time.Time) bool { return true }})
-	manager.Apply(map[string][]string{"1m": {"btcusdt@kline_1m"}})
+	manager, _ := startManagerWith(t, binance.StreamConfig{SpotEndpoints: []string{exchange.url()}, StreamsPerMessage: 1, MessagesPerSecond: 50},
+		stream.ManagerOptions{CheckInterval: 10 * time.Millisecond, MaxConnAge: 300 * time.Millisecond, RotateLead: 200 * time.Millisecond, RotationConfirm: time.Second, RotationWindow: func(time.Time) bool { return true }})
+	manager.Apply(map[string][]string{"1m": {"btcusdt@kline_1m", "ethusdt@kline_1m"}})
 	require.Eventually(t, manager.Ready, 3*time.Second, 10*time.Millisecond)
 	exchange.mu.Lock()
 	exchange.reject["btcusdt@kline_1m"] = true
 	exchange.mu.Unlock()
-	require.Eventually(t, func() bool { return exchange.opened.Load() >= 2 }, 3*time.Second, 10*time.Millisecond)
-	time.Sleep(100 * time.Millisecond)
-	status := manager.Status()[0]
-	require.Zero(t, status.Rejected, "旧连接的订阅保持")
-	require.Zero(t, status.Reconnects)
+	// 新连接收到行情才替换旧连接：一直给 ethusdt 推送。
+	require.Eventually(t, func() bool {
+		exchange.push("ethusdt@kline_1m", "ETHUSDT", 0)
+		return manager.Status()[0].Rejected == 1
+	}, 3*time.Second, 10*time.Millisecond, "照常轮换，新被拒的流记成被拒")
+	require.GreaterOrEqual(t, exchange.opened.Load(), int32(2))
+	require.Zero(t, manager.Status()[0].Reconnects, "主动轮换不算断线重连")
 }
