@@ -36,7 +36,7 @@
 | 资源与运维 › 监控告警 | 总览、到达历史、主机资源、告警屏蔽 | `monitor health|arrival|hosts|host-metrics|mute|unmute|mute-status`、`doctor alerts`、`eventbus overview|streams|consumers|consumer|events` |
 | 资源与运维 › 主机工作台、服务管理 | 查询、诊断与重启；增删启停只走 setup | `host list|deployments|routes|catalog|diagnostics|reboot`、`host agent status|run-once --host`、`setup hosts|deploy …`（启停与移除改 `moox.toml` 后部署） |
 | 资源与运维 › 日志中心（“系统动态”页签） | 采集标的变更、计划生效、登录等系统动态 | `activity list` |
-| 资源与运维 › 日志中心（“程序日志”页签） | 按条件查日志、持续看新日志、按级别分桶计数、各字段常见取值、按追踪号查 | `logs query|tail|hits|facets`（日志中心不可用时 `setup logs`） |
+| 资源与运维 › 日志中心（“程序日志”页签） | 按条件或 LogsQL 查日志、统计、持续看新日志、按级别分桶计数、各字段常见取值、按追踪号查 | `logs query|tail|hits|facets [LogsQL]`（写法见 [`logs-query.md`](logs-query.md)；日志中心不可用时 `setup logs`） |
 
 常用写法：
 
@@ -67,6 +67,10 @@
 # 一页没看完（has_more 为 true）时接着翻：start、end、next_cursor 取上一次的输出，不能再用 --since
 ./bin/moox-cli logs query --trace <追踪号> --order asc --start <start> --end <end> --cursor <next_cursor>
 ./bin/moox-cli logs tail --component storage-primary --level warn,error,fatal
+# LogsQL（整段单引号；写法与更多例子见 logs-query.md）：按组件、主机统计错误；某组件的错误按调用位置排前几；云函数各空间距收盘的取数耗时分位数
+./bin/moox-cli logs query 'level:error | stats by (component, host) count() as n | sort by (n desc) limit 20' --since 6h
+./bin/moox-cli logs query '{component="storage-view"} level:error | stats by (caller) count() as n | sort by (n desc) limit 10' --since 24h
+./bin/moox-cli logs query '{component="scf-collector"} log_type:=market_fetch_batch batch_kind:=realtime | stats by (host, frequency) count() as n, quantile(0.5, since_close_fetch_end_ms) as p50, quantile(0.9, since_close_fetch_end_ms) as p90, max(since_close_fetch_end_ms) as max' --since 1h
 
 # 破坏性：先预览，给用户确认后再加 --yes
 ./bin/moox-cli factor task delete --task-id <任务>

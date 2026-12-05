@@ -1,6 +1,6 @@
 ---
 name: moox
-description: 凡是与 MooX 量化系统（MooX quant system）有关的事都用这个 skill：用发布产物安装和部署（安装, 新安装, 部署, 初始化, 免密登录, moox-cli config init, setup install/validate/deploy/init/status/logs, 检测是否已部署）；对生产主机做升级、保留数据更新、备份、卸载或回滚（发布, 上线, 升级, 覆盖更新, 保留数据, 卸载, 回滚, setup install --keep, setup install --wipe, setup backup, setup wipe, setup deploy, service catalog rollout, 全新部署, 清空重装）；通过 moox-cli 和 gateway call 做日常管理（采集任务, 补采, K线合成, 标的排除, 存储 View 修复, 因子任务与补算, 策略定义与实例, 回放, 归档, 系统暂停与恢复, 空间, 主机登记）。还包括：查询 MooX采集数据（如 BTC-USDT 等加密货币行情查询 crypto market queries、K-line/K线行情查询 K-line queries），因子表达式 DSL（因子表达式, 因子 DSL, Python 因子转换, wasm UDF 自定义算子），策略 DSL（策略 DSL, rank 规则, ValidateStrategy, 策略迁移, 选币策略），首页“需要处理”/监控告警排查（moox-cli doctor alerts, monitor-db-check），Linux Host Agent 监控，EventBus 凭据（EventBus credentials）, EventBus rotate, Authorization Violation, FIN-WAIT-2, certificate signature failure, View 水位追赶（View watermark catch-up）, repair-view, Factor 周期诊断与补算（Recalc），腾讯云防火墙，云函数采集日志查询，CCN/云联网, SCF 公网, SCF VPC, 内网组网, private-network, MOOX_ENTRY_ADDRESS, 外部入口, external_entry，控制面维护，以及覆盖管理台的 moox-cli 命令集（空间, 元数据, 采集任务, 云函数, 因子, 策略, EventBus, 主机与部署, 交易查询与写操作, host exec, 命令覆盖）。
+description: 凡是与 MooX 量化系统（MooX quant system）有关的事都用这个 skill：用发布产物安装和部署（安装, 新安装, 部署, 初始化, 免密登录, moox-cli config init, setup install/validate/deploy/init/status/logs, 检测是否已部署）；对生产主机做升级、保留数据更新、备份、卸载或回滚（发布, 上线, 升级, 覆盖更新, 保留数据, 卸载, 回滚, setup install --keep, setup install --wipe, setup backup, setup wipe, setup deploy, service catalog rollout, 全新部署, 清空重装）；通过 moox-cli 和 gateway call 做日常管理（采集任务, 补采, K线合成, 标的排除, 存储 View 修复, 因子任务与补算, 策略定义与实例, 回放, 归档, 系统暂停与恢复, 空间, 主机登记）。还包括：查询 MooX采集数据（如 BTC-USDT 等加密货币行情查询 crypto market queries、K-line/K线行情查询 K-line queries），因子表达式 DSL（因子表达式, 因子 DSL, Python 因子转换, wasm UDF 自定义算子），策略 DSL（策略 DSL, rank 规则, ValidateStrategy, 策略迁移, 选币策略），首页“需要处理”/监控告警排查（moox-cli doctor alerts, monitor-db-check），Linux Host Agent 监控，EventBus 凭据（EventBus credentials）, EventBus rotate, Authorization Violation, FIN-WAIT-2, certificate signature failure, View 水位追赶（View watermark catch-up）, repair-view, Factor 周期诊断与补算（Recalc），腾讯云防火墙，日志中心与 LogsQL 日志查询（logs query、程序日志、追踪号、云函数采集日志），CCN/云联网, SCF 公网, SCF VPC, 内网组网, private-network, MOOX_ENTRY_ADDRESS, 外部入口, external_entry，控制面维护，以及覆盖管理台的 moox-cli 命令集（空间, 元数据, 采集任务, 云函数, 因子, 策略, EventBus, 主机与部署, 交易查询与写操作, host exec, 命令覆盖）。
 ---
 
 # MooX
@@ -31,6 +31,7 @@ MooX 是自托管、单用户的量化系统：行情采集 → 数据存储 →
 | 管理台上的操作在命令行怎么做（专用命令对照表；少数底层接口用 `gateway call`） | [`references/api-recipes.md`](references/api-recipes.md) |
 | 取采集的 K 线等数据 | [`references/data-query.md`](references/data-query.md) |
 | 首页“N 项需要处理”、告警、数据长时间未更新 | [`references/monitor-attention.md`](references/monitor-attention.md) |
+| 查日志：组合条件、按追踪号查全链路、统计错误、云函数采集耗时与失败（LogsQL） | [`references/logs-query.md`](references/logs-query.md) |
 | 新增、部署、启停、移除机器；因子引擎与归档 Worker | [`references/host-registry.md`](references/host-registry.md) |
 | 从源码目录部署、升级、回滚（维护者） | [`references/source-deploy.md`](references/source-deploy.md) |
 | 清空生产后按默认配置重装 | [`references/fresh-deploy.md`](references/fresh-deploy.md) |
@@ -59,7 +60,7 @@ MooX 是自托管、单用户的量化系统：行情采集 → 数据存储 →
 
 ## 几条容易踩的规则
 
-- **排查顺序固定**：先看 CLI 给出的错误码和原因，查 [`references/install.md`](references/install.md) 的常见问题；再用 `logs query --component <组件> --important` 在日志中心看错误与关键事件（`--since` 默认 1 小时，按需放宽）；日志中心还没装好、查不到或要看崩溃输出时，用 `setup logs --host <主机> --component <组件>` 看主机上的文件日志与 journald（都是只读，不用再次授权）；还看不清就停下，向用户说清停在哪一步、已确认的事实和不确定的地方。不把产物包源码当主要排查手段，路线走不通时不要自己绕路。
+- **排查顺序固定**：先看 CLI 给出的错误码和原因，查 [`references/install.md`](references/install.md) 的常见问题；再用 `logs query --component <组件> --important` 在日志中心看错误与关键事件（`--since` 默认 1 小时，按需放宽），要按追踪号串起全链路、按调用位置统计错误、看云函数耗时与失败时写 LogsQL（[`references/logs-query.md`](references/logs-query.md) 第 5 节有现成写法）；日志中心还没装好、查不到或要看崩溃输出时，用 `setup logs --host <主机> --component <组件>` 看主机上的文件日志与 journald（都是只读，不用再次授权）；还看不清就停下，向用户说清停在哪一步、已确认的事实和不确定的地方。不把产物包源码当主要排查手段，路线走不通时不要自己绕路。
 - **重试**：重试前先说明这次改变了什么；什么都没变就不重试。只有 `ssh_disconnected` 可以直接用同样的参数重跑。
 - **下结论要有证据**：没看到错误码或日志，不说“产物有问题”，不建议回退版本，不把资源不足、端口竞态这类猜测写成结论。
 - **不手工处理进程**：不 `kill`、不上机 `stop`，也不用重启机器解决部署问题，这些都绕过了维护锁和身份核对。端口被占时按占用者处理：非 MooX 程序问用户；装过的机器让用户通过 `setup install` 预检选保留数据（`--keep`）或全部覆盖（`--wipe`），或单独卸载（`setup wipe`）；失败尝试的残留由 CLI 自动清理。
@@ -93,8 +94,9 @@ SCF 函数运行在各地域的 VPC 里，只经同地域入口主机网关的�
 
 云函数的日志（冷启动、批次摘要、失败项、慢项、提交与函数里的 Warn 以上日志）也在日志中心，组件 `scf-collector`、主机为空间 ID，
 记录类型在字段 `log_type` 里，追踪号是这次调用的请求 ID（补采是块 ID）。例如
-`logs query --component scf-collector --host crypto --field log_type=market_fetch_item_failure --since 1h`；
-各类记录的字段见 `docs/模块/日志中心.md` 的“云函数日志”一节。每次调用尽力发一批，发不出去就丢，条数不能当调用次数用。
+`logs query '{component="scf-collector", host="crypto"} log_type:=market_fetch_item_failure' --since 1h`；
+各类记录的字段、取值与排查写法（距收盘耗时分位数、失败项按错误类型排名、按块 ID 查补采全链路）见 [`references/logs-query.md`](references/logs-query.md) 第 4、5 节。
+每次调用尽力发一批，发不出去就丢，条数不能当调用次数用。
 
 ## 开发者（在源码仓库里工作时）
 
