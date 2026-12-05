@@ -11,8 +11,8 @@
 
 `metadata.yaml` 的 Space 包含 `stockcn`、`stockhk`、`stockus` 和 `crypto`，都是业务空间；主机快照存在 Monitor 自己的库里，Storage 没有系统空间。
 
-SCF 采集函数的云账号、地域网络与空间在根目录 `moox.toml` 的 `[scf_plan]` 声明；函数数量由 Collector 按标的数与每函数标的数自动计算，每个空间使用独立 namespace；
-一个 namespace 最多放 50 个函数，超过后依次分到 `<namespace>-2`、`-3`。
+SCF 采集函数的云账号、地域网络与空间在根目录 `moox.toml` 的 `[scf_plan]` 声明；函数数量由 Collector 按标的数与每函数标的数自动计算，每个空间的函数放在固定命名空间 `moox-<空间>-plan`；
+一个命名空间最多放 50 个函数，超过后依次分到 `moox-<空间>-plan-2`、`-3`。
 
 初始化可重复执行。已有资源与声明一致时报告 unchanged；契约不一致时失败，不覆盖已有
 配置和数据。Dataset 建好即为 active，可以直接写入，

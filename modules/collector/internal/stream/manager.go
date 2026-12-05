@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/collector/internal/marketfetch"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -119,6 +120,11 @@ func (m *ConnManager) Close() {
 	}
 	m.mu.Unlock()
 	m.wg.Wait()
+}
+
+// market 是日志里的行情市场键（如 okx-swap）：同品种的币安、OKX 连接靠它区分。
+func (m *ConnManager) market() string {
+	return marketfetch.MarketKey(m.source.Key().ProviderID, m.source.MarketType())
 }
 
 func (m *ConnManager) streamsPerConn() int {
@@ -280,7 +286,7 @@ func (m *ConnManager) supervise(slot *connSlot) {
 		}
 		conn, err := m.dial(ctx, slot)
 		if err != nil {
-			log.Warnf("stream %s/%s dial failed: %v", m.source.MarketType(), slot.group, err)
+			log.Warnf("stream %s/%s dial failed: %v", m.market(), slot.group, err)
 			if !sleepCtx(ctx, jitter(backoff)) {
 				return
 			}
@@ -291,7 +297,7 @@ func (m *ConnManager) supervise(slot *connSlot) {
 		slot.conn, slot.subscribed, slot.rejected = conn, map[string]struct{}{}, map[string]string{}
 		slot.mu.Unlock()
 		if err := m.sync(ctx, slot, conn); err != nil {
-			log.Warnf("stream %s/%s subscribe failed: %v", m.source.MarketType(), slot.group, err)
+			log.Warnf("stream %s/%s subscribe failed: %v", m.market(), slot.group, err)
 			conn.Close()
 		} else {
 			served := time.Now()
@@ -353,7 +359,7 @@ func (m *ConnManager) serve(ctx context.Context, slot *connSlot, conn *Conn) {
 				return
 			}
 			if err := m.sync(ctx, slot, conn); err != nil {
-				log.Warnf("stream %s/%s resubscribe failed: %v", m.source.MarketType(), slot.group, err)
+				log.Warnf("stream %s/%s resubscribe failed: %v", m.market(), slot.group, err)
 				conn.Close()
 				return
 			}
@@ -379,7 +385,7 @@ func (m *ConnManager) serve(ctx context.Context, slot *connSlot, conn *Conn) {
 func (m *ConnManager) rotate(ctx context.Context, slot *connSlot) *Conn {
 	next, err := m.dial(ctx, slot)
 	if err != nil {
-		log.Warnf("stream %s/%s rotation dial failed: %v", m.source.MarketType(), slot.group, err)
+		log.Warnf("stream %s/%s rotation dial failed: %v", m.market(), slot.group, err)
 		return nil
 	}
 	streams := slot.snapshot()
@@ -397,7 +403,7 @@ func (m *ConnManager) rotate(ctx context.Context, slot *connSlot) *Conn {
 		}
 	}
 	if next.DataMessages() == 0 {
-		log.Warnf("stream %s/%s rotation aborted: no market data on the new connection", m.source.MarketType(), slot.group)
+		log.Warnf("stream %s/%s rotation aborted: no market data on the new connection", m.market(), slot.group)
 		next.Close()
 		return nil
 	}
@@ -418,9 +424,9 @@ func (m *ConnManager) rotate(ctx context.Context, slot *connSlot) *Conn {
 	slot.rejected = rejected
 	slot.mu.Unlock()
 	if newlyRejected > 0 {
-		log.Warnf("stream %s/%s rejected streams=%d on the rotated connection", m.source.MarketType(), slot.group, newlyRejected)
+		log.Warnf("stream %s/%s rejected streams=%d on the rotated connection", m.market(), slot.group, newlyRejected)
 	}
-	log.Infof("stream %s/%s rotated connection streams=%d", m.source.MarketType(), slot.group, len(streams))
+	log.Infof("stream %s/%s rotated connection streams=%d", m.market(), slot.group, len(streams))
 	return next
 }
 
@@ -488,7 +494,7 @@ func (m *ConnManager) sync(ctx context.Context, slot *connSlot, conn *Conn) erro
 		}
 	}
 	if len(rejected) > 0 {
-		log.Warnf("stream %s/%s rejected streams=%d", m.source.MarketType(), slot.group, len(rejected))
+		log.Warnf("stream %s/%s rejected streams=%d", m.market(), slot.group, len(rejected))
 	}
 	return err
 }

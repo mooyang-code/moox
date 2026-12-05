@@ -173,6 +173,30 @@ func TestSetIngestModeSwitchesKlineTasksAndRequiresAnOnlineStream(t *testing.T) 
 	require.Equal(t, pb.ErrorCode_NOT_FOUND, rsp.GetRetInfo().GetCode())
 }
 
+// 切到 stream 时先看任务频率：有周线任务就整次拒绝、一个任务都不改；只切分钟线的数据集照常。
+func TestSetIngestModeRejectsStreamForWeeklyTasks(t *testing.T) {
+	service, db := newReregisterFixture(t)
+	ctx := context.Background()
+	stream := NewStreamService(db, StreamSettings{HeartbeatTimeout: time.Minute}, nil, nil)
+	service.SetStreamService(stream)
+	_, _ = stream.StreamHeartbeat(ctx, &pb.StreamHeartbeatReq{SpaceId: "crypto", InstanceId: "hk-1"})
+	for id, frequency := range map[string]string{"ds1": "1m", "ds_week": "1w"} {
+		require.NoError(t, db.Tasks().Create(ctx, domain.CollectionTask{SpaceID: "crypto", TaskID: "task_" + id, TaskName: id, DataType: domain.DataTypeKline, Ingest: domain.IngestLocal,
+			Enabled: true, TagIDs: []string{"binance_spot"}, CollectParams: `{"frequency":"` + frequency + `"}`, ResultDatasetID: id}))
+	}
+	rsp, err := service.SetIngestMode(ctx, &pb.SetIngestModeReq{SpaceId: "crypto", Ingest: "stream"})
+	require.NoError(t, err)
+	require.Equal(t, pb.ErrorCode_INVALID_PARAM, rsp.GetRetInfo().GetCode(), rsp.GetRetInfo().GetMsg())
+	require.Contains(t, rsp.GetRetInfo().GetMsg(), "ds_week")
+	task, err := db.Tasks().GetByTaskID(ctx, "crypto", "task_ds1")
+	require.NoError(t, err)
+	require.Equal(t, domain.IngestLocal, task.Ingest)
+
+	rsp, err = service.SetIngestMode(ctx, &pb.SetIngestModeReq{SpaceId: "crypto", DatasetId: "ds1", Ingest: "stream"})
+	require.NoError(t, err)
+	require.Equal(t, pb.ErrorCode_SUCCESS, rsp.GetRetInfo().GetCode(), rsp.GetRetInfo().GetMsg())
+}
+
 // GetCollectorStatus 返回全部 K 线任务（含停用）的采集方式与交接生效点；停用任务不触发 stream 离线告警。
 func TestCollectorStatusReadsHandoffPeriodAndIncludesDisabledTasks(t *testing.T) {
 	service, db := newReregisterFixture(t)
