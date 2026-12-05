@@ -291,3 +291,35 @@ func TestCloseFlushesAndStops(t *testing.T) {
 		t.Fatalf("关闭后 %v", err)
 	}
 }
+
+// 带 no_wait 的批次（云函数）放进缓冲就回复，不等落盘；落盘之后照常写进存储。重发的批次直接回重复，同样不等落盘。
+// 不带 no_wait 的批次照旧等落盘。
+func TestSubmitNoWaitRepliesBeforeFlush(t *testing.T) {
+	store := &fakeStore{}
+	i := newTest(t, store, Options{})
+	req := batch("boot1", 1, record("a"), record("b"))
+	req.NoWait = true
+	res, err := i.Submit(context.Background(), req)
+	if err != nil || res.Accepted != 2 || res.Duplicate {
+		t.Fatalf("no_wait 第一次 %+v %v", res, err)
+	}
+	if store.rows() != 0 {
+		t.Fatalf("回复时还不该落盘，已写 %d 行", store.rows())
+	}
+	if res, err := i.Submit(context.Background(), req); err != nil || !res.Duplicate || res.Accepted != 0 {
+		t.Fatalf("no_wait 重发 %+v %v", res, err)
+	}
+	waiting := submitAsync(i, batch("boot1", 2, record("c")))
+	select {
+	case got := <-waiting:
+		t.Fatalf("不带 no_wait 的批次落盘之前就返回了：%+v", got)
+	case <-time.After(50 * time.Millisecond):
+	}
+	i.flushNow()
+	if got := <-waiting; got.err != nil || got.res.Accepted != 1 {
+		t.Fatalf("不带 no_wait %+v %v", got.res, got.err)
+	}
+	if store.rows() != 3 {
+		t.Fatalf("落盘后写了 %d 行，期望 3", store.rows())
+	}
+}
