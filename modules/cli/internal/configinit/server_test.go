@@ -188,7 +188,7 @@ func TestPageIsServedWithStrictHeadersAndNoSecrets(t *testing.T) {
 		}
 	}
 	// 系统用到的每个腾讯云服务都要列出对应的预设策略，免得用户不知道授什么权限。
-	for _, policy := range []string{"QcloudSCFFullAccess", "QcloudCOSFullAccess", "QcloudCLSFullAccess", "QcloudLighthouseFullAccess", "QcloudCVMFullAccess", "QcloudVPCFullAccess"} {
+	for _, policy := range []string{"QcloudSCFFullAccess", "QcloudCOSFullAccess", "QcloudLighthouseFullAccess", "QcloudCVMFullAccess", "QcloudVPCFullAccess"} {
 		if !strings.Contains(body, "<code>"+policy+"</code>") {
 			t.Fatalf("权限清单里缺少 %s", policy)
 		}

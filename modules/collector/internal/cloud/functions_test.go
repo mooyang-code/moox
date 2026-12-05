@@ -11,8 +11,6 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/cloud/tencentscf"
-	"github.com/mooyang-code/moox/modules/collector/internal/store"
-	"github.com/mooyang-code/moox/packages/tencentenv"
 	"github.com/stretchr/testify/require"
 	tcerrors "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/errors"
 )
@@ -27,14 +25,8 @@ func finalSpec(version string) FunctionSpec {
 
 // seedTimerFunction 在假腾讯云里直接放一个已经建好的定时采集函数（不记写请求）。
 func seedTimerFunction(fake *baselineSCF, status, packageID string, environment map[string]string, timer *tencentscf.TimerTriggerInfo) {
-	env := make(map[string]string, len(environment)+7)
+	env := make(map[string]string, len(environment)+1)
 	for key, value := range environment {
-		env[key] = value
-	}
-	for key, value := range map[string]string{
-		"MOOX_CLS_ENABLED": "true", "MOOX_CLS_ENDPOINT": "ap-guangzhou.cls.tencentcs.com", "MOOX_CLS_TOPIC_ID": "fake-topic",
-		"MOOX_CLS_TIMEOUT_MS": "3000", "MOOX_CLS_SECRET_ID": "fake-cls-secret-id", "MOOX_CLS_SECRET_KEY": "fake-cls-secret-key",
-	} {
 		env[key] = value
 	}
 	env[packageIDKey] = packageID
@@ -117,7 +109,7 @@ func TestEnsureTakesOverSameNameFunctionWithDifferentPackageAndEnvironment(t *te
 	require.Equal(t, "ENABLE", function.PublicNetStatus)
 	require.Equal(t, "vpc-fake", function.VpcID)
 	require.Equal(t, "subnet-fake", function.SubnetID)
-	require.True(t, function.NativeCLSCleared, "紧跟换代码的那次改配置清掉腾讯云自带的日志投递")
+	require.True(t, function.NativeLogsDisabled, "紧跟换代码的那次改配置清掉腾讯云自带的日志投递")
 	require.Equal(t, "5 * * * * * *", function.Timer.Cron)
 	require.Equal(t, &baselineAsyncRetry{RetryNum: 0, MsgTTL: 60}, function.AsyncRetry)
 	require.Empty(t, fake.RejectedWrites())
@@ -354,14 +346,11 @@ func TestEnsureRejectsInvalidSpecsBeforeAnyWrite(t *testing.T) {
 		})
 	}
 
-	// 补采函数不能不带 backfill 标记；CLS 补不上（没有 CLS）时定时采集函数的环境校验拒绝。
+	// 补采函数不能不带 backfill 标记。
 	fake := newBaselineSCF()
 	spec := backfillSpec()
 	delete(spec.Environment, "MOOX_MARKET_FETCH_MODE")
 	require.ErrorContains(t, newTestFunctions(t, fake).Ensure(ctx, spec), "补采函数")
-	functions := newTestFunctions(t, fake)
-	functions.cls = nil
-	require.ErrorContains(t, functions.Ensure(ctx, finalSpec("v1")), "MOOX_CLS_")
 	writes, _ := fake.Snapshot()
 	require.Empty(t, writes)
 }
@@ -448,8 +437,7 @@ func TestDescribeStripsSecretsAndReadsTimer(t *testing.T) {
 	require.Equal(t, baselineOldPackage, state.PackageID)
 	require.Equal(t, "hash-final", state.Environment["MOOX_MARKET_FETCH_ASSIGNMENT_HASH"])
 	require.Equal(t, "scf-key-2", state.Environment["MOOX_CALLER_KEY_ID"])
-	require.Equal(t, "fake-cls-secret-id", state.Environment["MOOX_CLS_SECRET_ID"], "公开标识不算密钥")
-	for _, key := range []string{"MOOX_CALLER_KEY", "MOOX_CLS_SECRET_KEY", "OPERATOR_API_TOKEN", "LEGACY_DB_PASSWORD", "LEGACY_CLIENT_SECRET", "LEGACY_CREDENTIALS", "MOOX_STORAGE_PRIMARY_AUTH_APP_KEYS_JSON"} {
+	for _, key := range []string{"MOOX_CALLER_KEY", "OPERATOR_API_TOKEN", "LEGACY_DB_PASSWORD", "LEGACY_CLIENT_SECRET", "LEGACY_CREDENTIALS", "MOOX_STORAGE_PRIMARY_AUTH_APP_KEYS_JSON"} {
 		require.NotContains(t, state.Environment, key)
 	}
 	require.Equal(t, &AsyncRetryState{RetryNum: 0, MsgTTL: 60}, state.AsyncRetry)
@@ -586,43 +574,6 @@ func TestEnsureStopsWhenCallerCancels(t *testing.T) {
 	require.ErrorIs(t, newTestFunctions(t, client).Ensure(ctx, finalSpec("v1")), context.DeadlineExceeded)
 	require.Less(t, time.Since(begin), 5*time.Second)
 	require.Zero(t, client.Count("EnsureTimerTrigger"))
-}
-
-// recordingCLS 记下补 CLS 时拿到的密钥，并补上与真实实现同量级的七个变量（约 300 字节）。
-type recordingCLS struct {
-	credential Credential
-	calls      int
-}
-
-func (r *recordingCLS) Apply(_ context.Context, _ string, credential Credential, environment map[string]string) bool {
-	r.calls++
-	r.credential = credential
-	for _, key := range []string{"MOOX_CLS_ENABLED", "MOOX_CLS_ENDPOINT", "MOOX_CLS_LOGSET_ID", "MOOX_CLS_TOPIC_ID", "MOOX_CLS_SECRET_ID", "MOOX_CLS_SECRET_KEY", "MOOX_CLS_TIMEOUT_MS"} {
-		environment[key] = strings.Repeat("v", 40)
-	}
-	return true
-}
-
-// 补 CLS 用的是云账号的密钥；补上之后会超过 4096 字节时放弃补齐，原环境不变；没有配置 CLS 时是空操作。
-func TestApplyCLSSkipsInjectionThatWouldOverflowTheEnvironmentLimit(t *testing.T) {
-	ctx := context.Background()
-	recorder := &recordingCLS{}
-	functions := &TencentFunctions{cls: recorder}
-	s := session{account: store.CloudAccount{AccountID: baselineAccount}, credential: Credential{AccountID: baselineAccount, SecretID: "id", SecretKey: "key"}}
-	environment := map[string]string{"MOOX_SPACE_ID": "crypto"}
-	functions.applyCLS(ctx, s, "fn", environment)
-	require.Equal(t, strings.Repeat("v", 40), environment["MOOX_CLS_ENABLED"])
-	require.Equal(t, s.credential, recorder.credential)
-
-	full := map[string]string{"MOOX_SPACE_ID": "crypto", "FILLER": strings.Repeat("x", tencentenv.SCFEnvironmentLimitBytes-150)}
-	functions.applyCLS(ctx, s, "fn", full)
-	require.Len(t, full, 2)
-	require.NotContains(t, full, "MOOX_CLS_ENABLED")
-	require.NoError(t, tencentenv.ValidateSCFEnvironment(full), "原环境保持合法")
-
-	untouched := map[string]string{}
-	(&TencentFunctions{}).applyCLS(ctx, s, "fn", untouched)
-	require.Empty(t, untouched)
 }
 
 // notConfiguredSCF 模拟腾讯云对没配置过异步重试、预留并发的函数直接回“不存在”。
@@ -801,7 +752,7 @@ func TestEnsureRemovesStaleKeysWithEnvironmentOnlyUpdate(t *testing.T) {
 	require.Zero(t, request.MaxInstanceConcurrency)
 	require.Empty(t, request.PublicNetStatus)
 	require.Empty(t, request.VpcID)
-	require.False(t, request.ClearNativeCLS)
+	require.False(t, request.DisableNativeLogs)
 	require.NotContains(t, functionState(t, fake, baselineRef).Environment, "MOOX_CREATE_RESERVATION_ID")
 
 	fake.ResetWrites()

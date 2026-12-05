@@ -253,13 +253,6 @@
 | `monitor mute-status` | 查看告警屏蔽状态 |
 | `monitor unmute` | 提前结束告警屏蔽，并补发一条汇总 |
 
-## ops：云资源运维工具
-
-| 命令 | 说明 |
-| --- | --- |
-| `ops tencent cls bootstrap` | 幂等开通 CLS 并创建 MooX 日志集、主题和索引 |
-| `ops tencent cls resolve` | 查询既有 MooX CLS 资源，不创建或修改资源 |
-
 ## secret：密钥：只列清单与打码后的信息；新建、修改请用户在管理台“系统设置 › 密钥管理”填写
 
 | 命令 | 说明 |

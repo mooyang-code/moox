@@ -148,7 +148,7 @@
 - 要在某台主机上执行一条命令或传文件：`host exec --host <ID> -- <命令>`、`host get|put`（经 SSH，退出码透传；只能出站的主机不能 SSH）。会改动主机的命令先把完整命令给用户确认。
 - 部署、升级与回滚：[`source-deploy.md`](source-deploy.md)；主机代理：[`host-agent.md`](host-agent.md)。
 - 腾讯云：`setup firewall`（按拓扑放行所需端口）、`host reboot`（重启无响应的腾讯云主机）、
-  `collector function attach-vpc`（为函数绑定 VPC 子网）、`collector function inspect|invoke`（检查函数网络配置、直接调用函数）、`ops tencent cls bootstrap|resolve`（日志服务，查询见 [`cls-query.md`](cls-query.md)）；写操作默认只预览，`--yes` 才执行。
+  `collector function attach-vpc`（为函数绑定 VPC 子网）、`collector function inspect|invoke`（检查函数网络配置、直接调用函数）；写操作默认只预览，`--yes` 才执行。
 - 排查与准备：`host diagnostics --host <ID>` 检查远端主机磁盘与服务进程；`setup status` 看各主机的版本与组件状态（`setup validate` 同样按组件报告是否已部署，并给出新安装、保留数据、全部覆盖、卸载里可选的方式），`setup logs` 看组件日志。
 
 ## 归档

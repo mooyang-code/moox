@@ -88,7 +88,7 @@ $CLI setup install --file ./moox.toml --source-dir $WT --binary-dir $WT/bin-linu
 | 7 | `setup deploy --host overseas`，再 `--host factor` | 海外机（Trade、出口代理、collector-stream，网关开外部入口）；因子机（因子引擎、归档 worker）排最后 |
 | 8 | 等全部组件就绪 | 各台的本机 `/readyz`，最长 5 分钟 |
 | 9 | 自动导入待恢复的告警渠道备份 | 若本机存在带“卸载后待导入”标记的 `moox.backup`，在完整初始化前按地址幂等覆盖导入告警渠道（`MonitorMgr.ImportNotificationChannels`），两部分都完成后清掉待导入标记；无备份则跳过并提示 |
-| 10 | `setup init` | 默认云账号密钥（只建不改）、告警渠道只读检查（为空时提醒）、云账户、日志服务、云函数代码包、登录校验、输出管理台入口地址（这些要等 Collector、Monitor 起来） |
+| 10 | `setup init` | 默认云账号密钥（只建不改）、告警渠道只读检查（为空时提醒）、云账户、云函数代码包、登录校验、输出管理台入口地址（这些要等 Collector、Monitor 起来） |
 | 11 | `setup start --space-id crypto` | 启动空间，导入默认因子任务与示例策略 |
 | 12 | `doctor bootstrap --node <主机>` | 逐台启用主机执行安装后自检（本机探测 + Monitor 上报、就绪与严重告警，失败报错 `doctor_failed` 并中止，不进入验收） |
 | 13 | `setup verify --space-id crypto` | 按空间验收真实数据；通过后在控制机部署根写出完成标记 `install-complete.json` |

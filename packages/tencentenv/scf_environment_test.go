@@ -20,7 +20,6 @@ func TestCollectorMarketFetchEnvironmentRejectsIncompleteOrInvalidValues(t *test
 	valid := map[string]string{
 		"MOOX_CALLER": "scf-collector", "MOOX_ENTRY_ADDRESS": "storage.example:11004", "MOOX_ENTRY_HOST": "storage", "MOOX_CALLER_KEY_ID": "assigned-scf-key-17", "MOOX_CALLER_KEY": strings.Repeat("a", 43) + "=",
 		"MOOX_SPACE_ID": "stockcn", "MOOX_CODE_PACKAGE_ID": "collector_dev_00000000-0000-0000-0000-000000000000",
-		"MOOX_CLS_ENABLED": "true", "MOOX_CLS_ENDPOINT": "ap-guangzhou.cls.tencentcs.com", "MOOX_CLS_TOPIC_ID": "topic", "MOOX_CLS_TIMEOUT_MS": "3000", "MOOX_CLS_SECRET_ID": "cls-id", "MOOX_CLS_SECRET_KEY": "cls-secret",
 	}
 	clone := func() map[string]string {
 		copy := make(map[string]string, len(valid))
@@ -56,7 +55,7 @@ func TestCollectorMarketFetchEnvironmentRejectsIncompleteOrInvalidValues(t *test
 		{"MOOX_CALLER", "collector"},
 		{"MOOX_ENTRY_ADDRESS", "localhost:11004"}, {"MOOX_ENTRY_ADDRESS", "storage.example:0"}, {"MOOX_ENTRY_ADDRESS", "ip://storage.example:11004"}, {"MOOX_ENTRY_ADDRESS", "storage.example:11004/path"},
 		{"MOOX_ENTRY_HOST", "access@storage"}, {"MOOX_ENTRY_HOST", "bad_node"}, {"MOOX_CALLER_KEY_ID", "bad key"}, {"MOOX_CALLER_KEY_ID", ""}, {"MOOX_CALLER_KEY", "short"}, {"MOOX_CALLER_KEY", strings.Repeat("a", 4097)}, {"MOOX_CALLER_KEY", strings.Repeat("a", 32) + "\n"},
-		{"MOOX_CLS_ENABLED", "false"}, {"MOOX_CLS_TIMEOUT_MS", "invalid"}, {"MOOX_MARKET_FETCH_PLAN", strings.Repeat("p", 64<<10+1)},
+		{"MOOX_MARKET_FETCH_PLAN", strings.Repeat("p", 64<<10+1)},
 	} {
 		t.Run("invalid "+test.key+" "+test.value[:min(len(test.value), 40)], func(t *testing.T) {
 			copy := clone()

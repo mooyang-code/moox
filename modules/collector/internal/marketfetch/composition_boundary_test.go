@@ -13,7 +13,7 @@ import (
 // 控制面（含调腾讯云的 cloud 包）、Collector 的库与 SQLite 驱动。
 var controlPlaneImports = []string{
 	"/internal/store", "/internal/fetchplan", "/internal/cloud", "/internal/egressbalance",
-	"/packages/tencentcls", "/packages/report",
+	"/packages/report",
 	"gorm.io/", "modernc.org/sqlite",
 }
 

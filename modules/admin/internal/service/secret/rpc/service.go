@@ -128,7 +128,7 @@ func (s *Service) GetSecret(ctx context.Context, req *pb.GetSecretReq) (*pb.GetS
 	return &pb.GetSecretRsp{RetInfo: retOK(), Secret: secretModelToPB(secretRecord)}, nil
 }
 
-// GetSecretValue 仅留给 moox-cli 按秘钥 ID 读取明文（如 setup、cls 命令）；业务组件各自使用专用方法。
+// GetSecretValue 仅留给 moox-cli 按秘钥 ID 读取明文（如 setup 命令）；业务组件各自使用专用方法。
 func (s *Service) GetSecretValue(ctx context.Context, req *pb.GetSecretValueReq) (*pb.GetSecretValueRsp, error) {
 	if req.GetSecretId() == "" {
 		return &pb.GetSecretValueRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "secret_id不能为空")}, nil

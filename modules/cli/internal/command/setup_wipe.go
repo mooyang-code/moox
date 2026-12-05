@@ -121,7 +121,6 @@ func wipeLeftBehind(manifest *topology.Config, cleanFunctions bool) []string {
 	left := []string{
 		"各主机的部署根目录本身（" + manifest.Paths.DeployRoot + "，已清空）与部署用户的 linger 设置",
 		"setup firewall 在腾讯云加的端口放行规则（轻量应用服务器的防火墙、CVM 的安全组）",
-		"腾讯云日志服务（CLS）里 setup init 开通的日志集与日志主题",
 		"这台电脑的 MooX SSH 密钥（~/.ssh/moox_ed25519）和各主机 authorized_keys 里它的公钥",
 		"这台电脑上的 moox.toml、moox.secrets.toml、解密密钥与备份文件 moox.backup",
 		"系统钥匙串里已信任的管理台根证书（setup trust-browser 或手工信任的）",

@@ -20,21 +20,29 @@ const (
 	timeoutKey = "MOOX_FETCH_TIMEOUT_SECONDS"
 )
 
-// removedEnvironmentKeys 是写入时从云上现有环境里删掉的键：创建预留号（预留机制已删除）、已经废弃的 DNS 受管键，
-// 以及 Storage 鉴权删除前注入的 Storage 写入密钥。写入以云上环境为底合并，不显式删掉的话会一直留在按函数名接管的旧函数上。
+// removedEnvironmentKeys 是写入时从云上现有环境里删掉的键：创建预留号（预留机制已删除）、已经废弃的 DNS 受管键、
+// Storage 鉴权删除前注入的 Storage 写入密钥，以及云函数日志改报日志中心之前下发的 7 个 MOOX_CLS_* 上报键（含写入密钥）。
+// 写入以云上环境为底合并，不显式删掉的话会一直留在按函数名接管的旧函数上。
 var removedEnvironmentKeys = []string{
 	"MOOX_CREATE_RESERVATION_ID",
 	"MOOX_MARKET_FETCH_DNS_ROUTES_JSON",
 	"MOOX_MARKET_FETCH_DNS_HASH",
 	"MOOX_MARKET_FETCH_DNS_UPDATED_AT",
 	"MOOX_STORAGE_PRIMARY_AUTH_APP_KEYS_JSON",
+	"MOOX_CLS_ENABLED",
+	"MOOX_CLS_ENDPOINT",
+	"MOOX_CLS_LOGSET_ID",
+	"MOOX_CLS_TOPIC_ID",
+	"MOOX_CLS_SECRET_ID",
+	"MOOX_CLS_SECRET_KEY",
+	"MOOX_CLS_TIMEOUT_MS",
 }
 
-// secretEnvironmentKeys 与 secretEnvironmentSuffixes 是读回结果带出包外之前去掉的密钥项：调用方密钥、CLS 写入密钥、
+// secretEnvironmentKeys 与 secretEnvironmentSuffixes 是读回结果带出包外之前去掉的密钥项：调用方密钥、
 // Storage 鉴权删除前注入的 Storage 写入密钥（名字是 _JSON 结尾，后缀认不出来；按函数名接管的旧函数上可能还带着），
 // 以及名字按后缀看像密钥的项（接管的旧函数或基础环境文件里可能带着别的密钥）。
 var (
-	secretEnvironmentKeys     = []string{"MOOX_CALLER_KEY", "MOOX_CLS_SECRET_KEY", "MOOX_STORAGE_PRIMARY_AUTH_APP_KEYS_JSON"}
+	secretEnvironmentKeys     = []string{"MOOX_CALLER_KEY", "MOOX_STORAGE_PRIMARY_AUTH_APP_KEYS_JSON"}
 	secretEnvironmentSuffixes = []string{"_KEY", "_SECRET", "_PASSWORD", "_TOKEN", "_CREDENTIALS"}
 )
 
@@ -63,7 +71,7 @@ func environmentCovers(current, want map[string]string) bool {
 	return true
 }
 
-// environmentMatches 判断云上环境已经是期望的样子：期望的每一项都在且相等，并且没有要删掉的废弃键（创建预留号、DNS 键、旧的 Storage 写入密钥）。
+// environmentMatches 判断云上环境已经是期望的样子：期望的每一项都在且相等，并且没有要删掉的废弃键（创建预留号、DNS 键、旧的 Storage 写入密钥、MOOX_CLS_*）。
 // 云上还带着废弃键时算不一致，让 Ensure 写一次把它们删掉。
 // 只用于决定要不要写；写后读回校验用 environmentCovers，免得云上按键合并环境时废弃键删不掉而永远校验失败。
 func environmentMatches(current, want map[string]string) bool {
@@ -100,7 +108,7 @@ func isSecretEnvironmentKey(key string) bool {
 }
 
 // validateEnvironment 校验写给函数的完整环境。cloud 包只管两种函数：带采集计划的定时采集函数与补采函数；
-// 两者都不连 EventBus（环境里出现 EventBus 项直接拒绝），都经外部入口写 Storage、带 CLS 上报配置，单次运行超时都是 60 秒，
+// 两者都不连 EventBus（环境里出现 EventBus 项直接拒绝），都经外部入口写 Storage、报日志中心，单次运行超时都是 60 秒，
 // 合计不超过 4096 字节。
 func validateEnvironment(values map[string]string) error {
 	if strings.TrimSpace(values[planKey]) == "" && strings.TrimSpace(values[modeKey]) != "backfill" {

@@ -29,10 +29,8 @@ const (
 	BackupFileName = "moox.backup"
 	maxFileSize    = 1 << 20
 	// DefaultDeployRoot 是每台主机的部署根：放在挂载到 /data 的云盘上，不占系统盘。
-	DefaultDeployRoot = "/data/moox"
-	// DefaultLogRetentionDays 是日志服务里日志默认保留的天数。
-	DefaultLogRetentionDays = 2
-	defaultEventBusPort     = 4222
+	DefaultDeployRoot   = "/data/moox"
+	defaultEventBusPort = 4222
 )
 
 // Paths 是 [paths]：每台主机只有一个部署根。
@@ -58,7 +56,6 @@ type Config struct {
 	StorageView         StorageView         `toml:"storage_view"`
 	CollectorRetention  CollectorRetention  `toml:"collector_retention"`
 	EgressProxy         EgressProxy         `toml:"egress_proxy"`
-	Logging             Logging             `toml:"logging"`
 	SCFPlan             SCFPlan             `toml:"scf_plan"`
 	// ArchiveObjectStore 为 nil 表示归档仅保存在执行器本机磁盘；非 nil 时使用这里配置的外部 S3 副本。
 	ArchiveObjectStore *ArchiveObjectStore `toml:"archive_object_store"`
@@ -164,10 +161,8 @@ func removedInConfig(key toml.Key) string {
 	case "admin", "tencent_cloud":
 		return fmt.Sprintf("moox.toml 里出现了 %s：它是秘密，要写在同目录的 %s 里（moox.toml 只放拓扑与部署参数）", secretSections[key[0]], SecretsFileName)
 	case "logging":
-		// [logging.cls] 原来配服务日志上报 CLS：服务日志改为上报日志中心后整段删除，单独指明是哪一段。
-		if len(key) > 1 && key[1] == "cls" {
-			return "moox.toml 里的 [logging.cls] 已经不用了（服务日志改为上报日志中心，不再上报 CLS）：删掉这一段，[logging] 的 retention_days 保留"
-		}
+		// [logging] 原来配腾讯云日志服务（保留天数与服务日志上报）：日志都改报日志中心后整段删除，单独指明。
+		return "moox.toml 里的 [logging] 已经不用了（日志都上报日志中心，不再用腾讯云日志服务）：删掉 [logging] 整段（含 [logging.cls]）"
 	}
 	return ""
 }
@@ -229,9 +224,6 @@ func (c *Config) validate() error {
 	}
 	if c.EventBusHost().Name == "" {
 		return errors.New("config_invalid: deployments must include eventbus")
-	}
-	if err := c.Logging.validate(); err != nil {
-		return err
 	}
 	if c.ArchiveObjectStore != nil {
 		if err := c.ArchiveObjectStore.Validate(); err != nil {
