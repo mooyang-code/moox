@@ -35,8 +35,8 @@
 | 数据归档 | 归档任务、运行、分区、历史导入 | `archive overview`、`archive tasks list|prepare|create|update|run|backfill|delete|clear-unrecoverable`、`archive runs list|get|cancel`、`archive partitions list|get`、`import --target archive` |
 | 资源与运维 › 监控告警 | 总览、到达历史、主机资源、告警屏蔽 | `monitor health|arrival|hosts|host-metrics|mute|unmute|mute-status`、`doctor alerts`、`eventbus overview|streams|consumers|consumer|events` |
 | 资源与运维 › 主机工作台、服务管理 | 查询、诊断与重启；增删启停只走 setup | `host list|deployments|routes|catalog|diagnostics|reboot`、`host agent status|run-once --host`、`setup hosts|deploy …`（启停与移除改 `moox.toml` 后部署） |
-| 资源与运维 › 日志中心（“活动日志”页签） | 活动日志 | `activity list` |
-| 资源与运维 › 日志中心（“日志检索”页签） | 按条件查日志、持续看新日志、按级别分桶计数、按追踪号查 | `logs query|tail|hits`（日志中心不可用时 `setup logs`） |
+| 资源与运维 › 日志中心（“系统动态”页签） | 采集标的变更、计划生效、登录等系统动态 | `activity list` |
+| 资源与运维 › 日志中心（“程序日志”页签） | 按条件查日志、持续看新日志、按级别分桶计数、按追踪号查 | `logs query|tail|hits`（日志中心不可用时 `setup logs`） |
 
 常用写法：
 

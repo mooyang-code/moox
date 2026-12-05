@@ -1,6 +1,6 @@
 <template>
   <div class="logs-page">
-    <form class="logs-form" aria-label="日志检索条件" @submit.prevent="search">
+    <form class="logs-form" aria-label="程序日志条件" @submit.prevent="search">
       <div class="logs-toolbar">
         <div class="logs-range">
           <a-select v-model="range" aria-label="时间范围" @change="onRangeChange">
@@ -355,7 +355,7 @@ async function search() {
     hitsTotal.value = Number(hits.total ?? 0) || 0;
     error.value = "";
   } catch (err) {
-    if (current === generation) error.value = errorMessage(err, "日志检索失败");
+    if (current === generation) error.value = errorMessage(err, "程序日志查询失败");
   } finally {
     if (current === generation) loading.value = false;
   }
@@ -386,7 +386,7 @@ async function loadMore() {
     hasMore.value = page.has_more === true;
     error.value = "";
   } catch (err) {
-    if (current === generation) error.value = errorMessage(err, "日志检索失败");
+    if (current === generation) error.value = errorMessage(err, "程序日志查询失败");
   } finally {
     loadingMore.value = false;
   }
