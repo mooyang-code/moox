@@ -12,7 +12,7 @@ MODULE='github.com/mooyang-code/moox'
 # 豁免名单（设计 5.1）：
 #   命令行工具：moox-cli 与 admin、collector、hostgateway、storage 的 cmd/cli；
 #   一次性或测试工具：trade testnet-smoke、hostgateway e2e-helper；
-#   云函数：collector scf/market_data（日志走 CLS）；
+#   云函数：collector scf/market_data（不引 logship：经入口网关以 scf-collector 身份报日志中心，见 serverless/market_data/runlog.go）；
 #   logcenter：自己的日志直接写本地存储，不经网关发给自己。
 EXEMPT=(
     "${MODULE}/modules/cli/cmd/moox-cli"
