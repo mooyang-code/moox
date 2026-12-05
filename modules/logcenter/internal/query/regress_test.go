@@ -229,4 +229,12 @@ func TestStructuredListLimits(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "最多 100 项") {
 		t.Fatalf("应报个数超限，得到 %v", err)
 	}
+	// 文本合计按 LogsQL 的长度上限
+	_, err = e.Hits(context.Background(), testDay-dayMillis, testDay+dayMillis, Filter{Keyword: strings.Repeat("汉", logsql.MaxQueryBytes/3+1)}, "")
+	if err == nil || !strings.Contains(err.Error(), "文本合计太长") {
+		t.Fatalf("应报文本合计太长，得到 %v", err)
+	}
+	if _, err := e.Hits(context.Background(), testDay-dayMillis, testDay+dayMillis, Filter{Keyword: "error", Fields: map[string]string{"dataset_id": "x"}}, ""); err != nil {
+		t.Fatalf("正常条件不应报错：%v", err)
+	}
 }

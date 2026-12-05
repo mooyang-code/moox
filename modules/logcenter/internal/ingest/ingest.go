@@ -323,7 +323,10 @@ func (i *Ingester) flush() bool {
 	return true
 }
 
-// validateBatch 校验整批的身份。
+// MaxBatchRecords 是一批最多的记录条数：上报端每批最多 5000 条；不限的话一个 4MB 的请求能塞两百万条空记录，按条数预分配就占几百 MiB。
+const MaxBatchRecords = 20000
+
+// validateBatch 校验整批的身份与条数。
 func validateBatch(req *logshippb.IngestReq) error {
 	switch {
 	case req == nil:
@@ -334,6 +337,8 @@ func validateBatch(req *logshippb.IngestReq) error {
 		return fmt.Errorf("%w：host 不能为空、不能含空白，最多 %d 字节", ErrInvalid, MaxNameBytes)
 	case !validName(req.GetBoot()):
 		return fmt.Errorf("%w：boot 不能为空、不能含空白，最多 %d 字节", ErrInvalid, MaxNameBytes)
+	case len(req.GetRecords()) > MaxBatchRecords:
+		return fmt.Errorf("%w：一批最多 %d 条记录，收到 %d 条", ErrInvalid, MaxBatchRecords, len(req.GetRecords()))
 	case req.GetBatchSeq() == 0:
 		return fmt.Errorf("%w：batch_seq 从 1 起", ErrInvalid)
 	}
