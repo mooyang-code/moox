@@ -289,14 +289,6 @@ func quoteTokenIfNeeded(s string) string {
 	return strconv.Quote(s)
 }
 
-// quoteStringTokenIfNeeded 同 quoteTokenIfNeeded，另外给以数字开头的串加引号（比较、区间里与数值区分）。
-func quoteStringTokenIfNeeded(s string) string {
-	if !isNumberPrefix(s) && !needQuoteToken(s) {
-		return s
-	}
-	return strconv.Quote(s)
-}
-
 func isNumberPrefix(s string) bool {
 	if len(s) == 0 {
 		return false

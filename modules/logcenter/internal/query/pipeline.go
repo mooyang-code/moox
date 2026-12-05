@@ -550,6 +550,9 @@ func applyPipe(res *result, pipes []logsql.Pipe, i int, asc bool, mem *budget) (
 	switch p := pipes[i].(type) {
 	case *logsql.FieldsPipe:
 		if res.table != nil {
+			if err := mem.add(len(res.table.rows) * len(p.Fields) * 16); err != nil {
+				return i, err
+			}
 			res.table = res.table.selectColumns(p.Fields)
 		} else {
 			res.proj = res.proj.narrow(p.Fields)
@@ -563,6 +566,13 @@ func applyPipe(res *result, pipes []logsql.Pipe, i int, asc bool, mem *budget) (
 	case *logsql.SortPipe:
 		w, next, err := sortWindowAt(pipes, i)
 		if err != nil {
+			return next, err
+		}
+		n := len(res.rows)
+		if res.table != nil {
+			n = len(res.table.rows)
+		}
+		if err := mem.add(n * len(p.By) * 64); err != nil {
 			return next, err
 		}
 		res.sort(p, asc)

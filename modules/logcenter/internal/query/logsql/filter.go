@@ -1,6 +1,7 @@
 package logsql
 
 import (
+	"fmt"
 	"math"
 	"regexp"
 	"slices"
@@ -184,6 +185,9 @@ func (t *TagFilter) String() string {
 func NewTagFilter(name, op string, values []string) (TagFilter, error) {
 	t := TagFilter{Name: name, Op: op, Values: values}
 	if op == "=~" || op == "!~" {
+		if len(values[0]) > MaxRegexpBytes {
+			return TagFilter{}, fmt.Errorf("正则太长（%d 字节），最多 %d 字节", len(values[0]), MaxRegexpBytes)
+		}
 		re, err := regexp.Compile("^(?:" + values[0] + ")$")
 		if err != nil {
 			return TagFilter{}, err

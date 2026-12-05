@@ -396,6 +396,20 @@ func parseFilterRegexp(lex *lexer, fieldName string) (Filter, error) {
 	})
 }
 
+// MaxRegexpBytes 是一个正则最长的字节数：正则在取查询名额之前编译，很长的正则（如上千个 .{1000}）一次编译就占几百 MiB。
+const MaxRegexpBytes = 1 << 10
+
+func compileRegexp(expr string) (*regexp.Regexp, error) {
+	if len(expr) > MaxRegexpBytes {
+		return nil, fmt.Errorf("正则太长（%d 字节），最多 %d 字节", len(expr), MaxRegexpBytes)
+	}
+	re, err := regexp.Compile(expr)
+	if err != nil {
+		return nil, fmt.Errorf("正则 %q 不合法：%w", expr, err)
+	}
+	return re, nil
+}
+
 func newRegexp(fieldName, expr string) (Filter, error) {
 	// 与 VictoriaLogs 相同的简化：空正则与 .* 匹配全部，.+ 匹配非空值
 	if expr == "" || expr == ".*" {
@@ -404,9 +418,9 @@ func newRegexp(fieldName, expr string) (Filter, error) {
 	if expr == ".+" {
 		return &Prefix{Field: canonicalField(fieldName)}, nil
 	}
-	re, err := regexp.Compile(expr)
+	re, err := compileRegexp(expr)
 	if err != nil {
-		return nil, fmt.Errorf("正则 %q 不合法：%w", expr, err)
+		return nil, err
 	}
 	return &Regexp{Field: canonicalField(fieldName), Re: re}, nil
 }

@@ -2,6 +2,8 @@ package query
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"math/rand/v2"
 	"strings"
 	"testing"
@@ -73,5 +75,36 @@ func TestLongLogsQL(t *testing.T) {
 	logsql.Parse(strings.Repeat("abcdefg OR ", logsql.MaxQueryBytes/11-1)+"x", 0)
 	if d := time.Since(began); d > 2*time.Second {
 		t.Fatalf("接近上限的 LogsQL 解析用了 %s", d)
+	}
+}
+
+// 内存里的 sort 与表上的 fields 按“行数 × 字段数”分配，要计入单个查询的内存上限
+func TestInMemoryPipesCountMemory(t *testing.T) {
+	rng := rand.New(rand.NewPCG(3, 4))
+	s := openStore(t)
+	writeRows(t, s, genRows(rng, 5000), 10)
+	e := New(s, Options{})
+	var names []string
+	for i := range 1000 {
+		names = append(names, fmt.Sprintf("f%d", i))
+	}
+	list := strings.Join(names, ", ")
+	for _, q := range []string{
+		"* | uniq by (_time) | sort by (" + list + ") limit 10",
+		"* | uniq by (_time) | fields " + list + " | limit 10",
+	} {
+		_, err := e.Query(context.Background(), Request{Start: testDay - dayMillis, End: testDay + 2*dayMillis, LogsQL: q})
+		if !errors.Is(err, ErrTooLarge) {
+			t.Errorf("%.40s…：应报结果太大，得到 %v", q, err)
+		}
+	}
+}
+
+func TestLongRegexpRejected(t *testing.T) {
+	long := strings.Repeat("a", logsql.MaxRegexpBytes+1)
+	for _, q := range []string{`~"` + long + `"`, `{component=~"` + long + `"}`} {
+		if _, err := logsql.Parse(q, 0); err == nil || !strings.Contains(err.Error(), "正则太长") {
+			t.Errorf("%.20s…：应报正则太长，得到 %v", q, err)
+		}
 	}
 }
