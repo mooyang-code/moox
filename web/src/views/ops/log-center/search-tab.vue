@@ -77,8 +77,7 @@
           placeholder="例如 level:error -component:=storage-view，或 * | stats by (component, level) count() as n | sort by (n desc) limit 20"
         />
         <p class="logs-note">
-          时间范围用上面的选择，LogsQL 里的 _time 只能再收窄；带 fields 以外的管道时一次返回全部结果、不翻页，
-          柱状图与左侧字段只按过滤部分统计。回到条件表单点“重置”。
+          {{ editorNote }}
         </p>
       </div>
     </form>
@@ -102,6 +101,11 @@
       />
       <div class="logs-main">
         <section v-if="bars.length" class="logs-chart" aria-label="按时间的分布">
+          <!-- 图例单独占一行放在柱子上方，坐标轴只放首尾时刻：主栏多窄都不会互相压住 -->
+          <p class="logs-chart__legend">
+            共 {{ hitsTotal }} 条：<i class="is-error" />错误 {{ totals.error }} <i class="is-warn" />警告 {{ totals.warn }}
+            <i class="is-info" />信息 {{ totals.info }}<span class="muted">；点一根柱子只看那段时间</span>
+          </p>
           <div class="logs-chart__bars">
             <button
               v-for="bar in bars"
@@ -120,10 +124,6 @@
           </div>
           <div class="logs-chart__axis">
             <span>{{ formatMs(bars[0].startMs) }}</span>
-            <span class="logs-chart__legend">
-              共 {{ hitsTotal }} 条：<i class="is-error" />错误 {{ totals.error }} <i class="is-warn" />警告 {{ totals.warn }}
-              <i class="is-info" />信息 {{ totals.info }}；点一根柱子只看那段时间
-            </span>
             <span>{{ formatMs(bars[bars.length - 1].endMs) }}</span>
           </div>
         </section>
@@ -132,8 +132,7 @@
           实时：每 2 秒把新日志追加到顶部（只取 5 秒以前的，给各组件上报留出时间）；柱状图不随之更新。
         </p>
         <p v-if="shown && !shown.paged" class="logs-note">
-          带管道的查询一次返回全部结果（{{ stats.columns.length ? `${stats.rows.length} 组` : `${rows.length} 行` }}），不翻页；
-          柱状图与左侧字段按过滤部分统计。
+          {{ pipedNote }}
         </p>
 
         <div v-if="stats.columns.length" class="logs-table-wrap">
@@ -371,6 +370,14 @@ const hostOptions = ref<string[]>([]);
 // 每次查询递增：较早发出的请求晚到时不覆盖新的结果。
 let generation = 0;
 
+// 说明文字放在脚本里：写在模板里换行会在中文中间多出空格。
+const editorNote =
+  "时间范围用上面的选择，LogsQL 里的 _time 只能再收窄；带 fields 以外的管道时一次返回全部结果、不翻页，" +
+  "柱状图与左侧字段只按过滤部分统计。回到条件表单点“重置”。";
+const pipedNote = computed(() => {
+  const size = stats.value.columns.length ? `${stats.value.rows.length} 组` : `${rows.value.length} 行`;
+  return `带管道的查询一次返回全部结果（${size}），不翻页；柱状图与左侧字段按过滤部分统计。`;
+});
 const liveHint = "实时模式只用于预设时间范围、新的在前、不带管道（fields 除外）的查询";
 const liveAvailable = computed(
   () => range.value !== "custom" && order.value === "desc" && (mode.value === "form" || isPagedLogsQL(logsqlText.value))
@@ -760,6 +767,21 @@ onMounted(() => {
 .logs-main {
   min-width: 0;
 }
+/* 窄屏：侧栏挪到列表上方，几个字段横排，限高滚动，免得把列表挤到很下面 */
+@media (max-width: 1100px) {
+  .logs-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .logs-body .logs-side {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+    gap: 12px 20px;
+    max-height: 240px;
+    overflow-y: auto;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--color-border-2);
+  }
+}
 .logs-note {
   margin: 0 0 8px;
   font-size: 12px;
@@ -827,6 +849,11 @@ onMounted(() => {
   margin-top: 6px;
   font-size: 12px;
   color: var(--color-text-3);
+}
+.logs-chart__legend {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--color-text-2);
 }
 .logs-chart__legend i {
   display: inline-block;
