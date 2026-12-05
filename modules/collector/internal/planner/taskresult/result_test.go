@@ -38,8 +38,8 @@ func TestPersistedResultIDsPrefersCommittedDataset(t *testing.T) {
 }
 
 func TestResultDisplayNameUsesShortChinese(t *testing.T) {
-	require.Equal(t, "合约小时K线", resultDisplayName(Config{Name: "Binance 合约 K 线 1H"}, "builtin-binance-swap-kline-1h"))
-	require.Equal(t, "采集结果", resultDisplayName(Config{Name: "too long english name"}, "custom-task"))
+	require.Equal(t, "合约小时K线", ResultDisplayName(Config{Name: "Binance 合约 K 线 1H"}))
+	require.Equal(t, "采集结果", ResultDisplayName(Config{Name: "too long english name"}))
 	require.True(t, isChineseDisplayName("现货分钟K线"))
 	require.False(t, isChineseDisplayName("Binance 现货 K 线 1m"))
 }
