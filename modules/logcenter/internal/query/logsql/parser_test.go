@@ -253,3 +253,22 @@ func TestParseKeywordsAsWords(t *testing.T) {
 		}
 	}
 }
+
+// 深嵌套的括号与 NOT 报错而不是把栈撑爆（Go 的栈溢出会直接让进程退出）。
+func TestParseNestingDepth(t *testing.T) {
+	for _, text := range []string{
+		strings.Repeat("(", 1_000_000) + "x",
+		strings.Repeat("-", 1_000_000) + "x",
+		strings.Repeat("not ", 200) + "x",
+	} {
+		if _, err := Parse(text, 0); err == nil || !strings.Contains(err.Error(), "嵌套超过 100 层") {
+			t.Fatalf("%.20q…：%v", text, err)
+		}
+	}
+	if _, err := Parse(strings.Repeat("(", 100)+"x"+strings.Repeat(")", 100), 0); err != nil {
+		t.Fatalf("100 层应当可以：%v", err)
+	}
+	if _, err := Parse(strings.Repeat("(a OR -", 60)+"x"+strings.Repeat(")", 60), 0); err == nil {
+		t.Fatal("括号与 NOT 交替 120 层应当报错")
+	}
+}

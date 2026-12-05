@@ -279,7 +279,24 @@ func newPrefix(fieldName, prefix string) Filter {
 	return &Prefix{Field: field, Prefix: prefix}
 }
 
+// maxNestingDepth 是括号与 NOT 嵌套的最大层数。Go 的栈溢出会直接让进程退出，不能靠 recover 接住。
+const maxNestingDepth = 100
+
+// enterNesting 进入一层嵌套，返回退出时要调用的函数。
+func enterNesting(lex *lexer) (func(), error) {
+	if lex.depth >= maxNestingDepth {
+		return nil, fmt.Errorf("括号或 NOT 嵌套超过 %d 层", maxNestingDepth)
+	}
+	lex.depth++
+	return func() { lex.depth-- }, nil
+}
+
 func parseFilterParens(lex *lexer, fieldName string) (Filter, error) {
+	leave, err := enterNesting(lex)
+	if err != nil {
+		return nil, err
+	}
+	defer leave()
 	lex.nextToken()
 	f, err := parseFilterOr(lex, fieldName)
 	if err != nil {
@@ -293,6 +310,11 @@ func parseFilterParens(lex *lexer, fieldName string) (Filter, error) {
 }
 
 func parseFilterNot(lex *lexer, fieldName string) (Filter, error) {
+	leave, err := enterNesting(lex)
+	if err != nil {
+		return nil, err
+	}
+	defer leave()
 	lex.nextToken()
 	f, err := parseFilterGeneric(lex, fieldName)
 	if err != nil {

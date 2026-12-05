@@ -508,7 +508,8 @@ func (e *Engine) sortScan(ctx context.Context, c *compiled, rs *rowScan, proj pr
 					if h.cmp(scratch, h.vals[0], k0, h.keys[0]) >= 0 {
 						return true
 					}
-					memory -= rowMemory(&h.rows[0])
+					// 与入堆时的记账对称：行本身加排序键
+					memory -= rowMemory(&h.rows[0]) + int64(len(h.vals[0]))*64
 					heap.Pop(h)
 				}
 				vals := slices.Clone(scratch)
