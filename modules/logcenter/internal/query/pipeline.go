@@ -325,7 +325,7 @@ func (e *Engine) collectWindow(ctx context.Context, c *compiled, rs *rowScan, pr
 // 攒够 k 行就不再看更远的日子。
 func (e *Engine) collect(ctx context.Context, c *compiled, rs *rowScan, asc bool, after *key, k int, page *Page) (*resultHeap, error) {
 	h := &resultHeap{asc: asc}
-	if c.empty() {
+	if c.empty() || k <= 0 {
 		return h, nil
 	}
 	start, end := c.start, c.end

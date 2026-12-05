@@ -39,7 +39,7 @@ func (s *streamParts) virtualValue(field string) (string, bool) {
 		return s.component, true
 	case logsql.FieldHost:
 		return s.host, true
-	case logsql.FieldStream:
+	case logsql.FieldStreamText:
 		return s.text, true
 	}
 	return "", false
@@ -48,7 +48,7 @@ func (s *streamParts) virtualValue(field string) (string, bool) {
 // isVirtual 报告字段是否是虚拟字段（不是存储里的列）。
 func isVirtual(field string) bool {
 	switch field {
-	case logsql.FieldTime, logsql.FieldStream, logsql.FieldComponent, logsql.FieldHost:
+	case logsql.FieldTime, logsql.FieldStreamText, logsql.FieldComponent, logsql.FieldHost:
 		return true
 	}
 	return false
@@ -91,7 +91,7 @@ func (r *Row) Value(field string) string {
 	switch field {
 	case logsql.FieldTime:
 		return formatRowTime(r.Time)
-	case logsql.FieldStream:
+	case logsql.FieldStreamText:
 		return streamText(r.Component, r.Host)
 	case logsql.FieldComponent:
 		return r.Component

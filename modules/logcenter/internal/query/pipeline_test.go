@@ -133,6 +133,9 @@ func TestRowPipes(t *testing.T) {
 	}{
 		{"* | limit 2", []uint64{9, 8}}, // 按请求的方向（默认新的在前）
 		{"* | head 2", []uint64{9, 8}},
+		{"* | limit 0", []uint64{}},
+		{"* | head 0", []uint64{}},
+		{"* | offset 3 | limit 0", []uint64{}},
 		{"* | offset 7", []uint64{2, 1}},
 		{"* | offset 1 | limit 2", []uint64{8, 7}},
 		{"* | limit 3 | offset 1", []uint64{8, 7}},
