@@ -207,7 +207,7 @@
 | --- | --- |
 | `logs facets` | 统计 component、host、level、caller、event 各自最常见的 10 个取值与条数（管理台的字段侧栏），输出 JSON |
 | `logs hits` | 按时间分桶统计各级别的日志条数（约 60 个桶，管理台的柱状图），输出 JSON |
-| `logs query` | 按条件查日志：默认最近 1 小时、新的在前，输出 JSON；结果里的 next_cursor 传给 --cursor 接着翻页 |
+| `logs query` | 按 LogsQL 或条件查日志：默认最近 1 小时、新的在前，输出 JSON；结果里的 next_cursor 传给 --cursor 接着翻页 |
 | `logs tail` | 持续输出新日志：先打印最近的 --limit 行，之后每 2 秒按游标取一次，每行一个 JSON 对象，Ctrl-C 结束 |
 
 ## metadata：存储元数据管理工具
