@@ -459,7 +459,7 @@ func (m *Manager) Ensure(ctx context.Context, spaceID, taskID, dataType, marketT
 		// 数据集连同列在一次调用里建好，建好即可写入。
 		created, createErr := m.metadata.UpsertDataset(ctx, &storagepb.UpsertDatasetReq{Dataset: &storagepb.Dataset{
 			SpaceId: spaceID, DatasetId: ids.DatasetID, DataSourceId: dataSourceID,
-			Name: resultDisplayName(cfg, taskID), Description: cfg.Description, DataKind: storagepb.DataKind_DATA_KIND_TIME_SERIES, Frequency: datasetFrequency(cfg.Frequency), Alignment: alignment, Attributes: attrs, SubjectTags: subjectTags,
+			Name: ResultDisplayName(cfg, taskID), Description: cfg.Description, DataKind: storagepb.DataKind_DATA_KIND_TIME_SERIES, Frequency: datasetFrequency(cfg.Frequency), Alignment: alignment, Attributes: attrs, SubjectTags: subjectTags,
 		}, Columns: columns})
 		if createErr != nil || created == nil || created.GetRetInfo().GetCode() != storagepb.ErrorCode_SUCCESS {
 			return IDs{}, metadataError("create result dataset", createErr, retInfoDataset(created))
@@ -750,7 +750,10 @@ func (m *Manager) resultDatasetColumns(spaceID string, outputFields []string) ([
 	return columns, nil
 }
 
-func resultDisplayName(cfg Config, taskID string) string {
+// ResultDisplayName 给结果数据集取显示名：内置任务查短名表，其余用不超过 10 个字的中文任务名或说明，都不合适时回落为“采集结果”。
+// 数据集名在空间内唯一，同一空间的内置任务回落到同一个名字会让 Collector 启动时建不了数据集、一直重试起不来，
+// 所以名字长的内置任务要在短名表里登记（ruleseed 的测试按内置任务种子逐个空间核对不重名）。
+func ResultDisplayName(cfg Config, taskID string) string {
 	if name := shortChineseResultName(resultSlug(taskID)); name != "" {
 		return name
 	}
@@ -777,6 +780,10 @@ func shortChineseResultNameForTaskName(name string) string {
 		return "合约小时K线"
 	case strings.ToLower("A 股 K 线 5m"):
 		return "A股5分钟K线"
+	case strings.ToLower("A 股 K 线 1h（含复权因子）"):
+		return "A股小时K线"
+	case strings.ToLower("A 股日线（全量附加字段）"):
+		return "A股日线附加字段"
 	default:
 		return ""
 	}
