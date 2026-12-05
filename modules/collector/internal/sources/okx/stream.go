@@ -72,11 +72,12 @@ func (s *streamSource) MarketType() string {
 
 func (s *streamSource) Endpoints() []string { return append([]string(nil), s.endpoints...) }
 
-// Limits：建连每个来源每秒最多 1 次（现货 + 永续合计每秒 2 次，低于官方每 IP 每秒 3 次；滑动窗口计数，不能写成每 5 秒 5 次）；
+// Limits：每条订阅报文 1 个流（失败回执不带 arg，一条报文只有一个流时才知道是哪个流被拒，连接层也按一个请求号一条回执配对）；
+// 建连每个来源每秒最多 1 次（现货 + 永续合计每秒 2 次，低于官方每 IP 每秒 3 次；滑动窗口计数，不能写成每 5 秒 5 次）；
 // 订阅报文每秒 50 条，由一个来源的全部连接共用。OKX 不强制断开连接，MaxConnAge 只用来定期换新连接。
 func (s *streamSource) Limits() stream.Limits {
 	return stream.Limits{
-		StreamsPerConn: s.cfg.StreamsPerConn, StreamsPerMessage: s.cfg.StreamsPerMessage, MessagesPerSecond: s.cfg.MessagesPerSecond,
+		StreamsPerConn: s.cfg.StreamsPerConn, StreamsPerMessage: 1, MessagesPerSecond: s.cfg.MessagesPerSecond,
 		MaxConnAge: time.Duration(s.cfg.MaxConnAgeHours) * time.Hour, ConnectsPerWindow: 1, ConnectWindow: time.Second,
 	}
 }
@@ -175,7 +176,8 @@ func (s *streamSource) Decode(raw []byte, receivedAt time.Time) ([]stream.Event,
 		}
 		return []stream.Event{{Kind: stream.EventError, ID: id, Err: text}}, nil
 	case "channel-conn-count-error":
-		return []stream.Event{{Kind: stream.EventError, Err: message.Event + " " + message.Code + " " + message.Msg}}, nil
+		// 这条通知顶层是 channel、connLimit 等，不带 code、msg：原样记下整条报文。
+		return []stream.Event{{Kind: stream.EventError, Err: string(bytes.TrimSpace(raw))}}, nil
 	default:
 		// notice（升级通知等）与 channel-conn-count 等通知不处理。
 		return nil, nil

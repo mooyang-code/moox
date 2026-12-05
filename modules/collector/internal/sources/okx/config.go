@@ -31,12 +31,11 @@ type Config struct {
 	Stream            StreamConfig
 }
 
-// StreamConfig 是 WS 推送的地址与限额（okx.yaml 的 stream 段）。
+// StreamConfig 是 WS 推送的地址与限额（okx.yaml 的 stream 段）；每条订阅报文固定 1 个流，不可配置（见 streamSource.Limits）。
 type StreamConfig struct {
 	SpotEndpoints     []string
 	SwapEndpoints     []string
 	StreamsPerConn    int
-	StreamsPerMessage int
 	MessagesPerSecond int
 	MaxConnAgeHours   int
 }
@@ -51,10 +50,6 @@ func (c StreamConfig) withDefaults() StreamConfig {
 	if c.StreamsPerConn <= 0 {
 		// 实测每连接 500 多个流时推送积压，100 个无积压。
 		c.StreamsPerConn = 100
-	}
-	if c.StreamsPerMessage <= 0 {
-		// 一条报文一个流：失败回执不带 arg，只有一个流时才知道是哪个流被拒。
-		c.StreamsPerMessage = 1
 	}
 	if c.MessagesPerSecond <= 0 {
 		c.MessagesPerSecond = 50
@@ -97,9 +92,12 @@ func LoadConfig() (Config, error) {
 		}
 	}
 	if stream := file.Stream; stream != nil {
+		if stream.StreamsPerMessage != 0 {
+			return Config{}, fmt.Errorf("okx.yaml：stream 段不支持 streams_per_message（每条订阅报文固定 1 个流）")
+		}
 		cfg.Stream = StreamConfig{
 			SpotEndpoints: stream.SpotEndpoints, SwapEndpoints: stream.SwapEndpoints, StreamsPerConn: stream.StreamsPerConn,
-			StreamsPerMessage: stream.StreamsPerMessage, MessagesPerSecond: stream.MessagesPerSecond, MaxConnAgeHours: stream.MaxConnAgeHours,
+			MessagesPerSecond: stream.MessagesPerSecond, MaxConnAgeHours: stream.MaxConnAgeHours,
 		}
 	}
 	cfg.Stream = cfg.Stream.withDefaults()

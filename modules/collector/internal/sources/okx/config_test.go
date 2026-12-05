@@ -19,11 +19,12 @@ func TestLoadConfigFromTheEmbeddedFile(t *testing.T) {
 	require.Equal(t, 2.0, cfg.HistoryCandlesRPS)
 	require.Equal(t, StreamConfig{
 		SpotEndpoints: []string{"wss://ws.okx.com/ws/v5/business"}, SwapEndpoints: []string{"wss://ws.okx.com/ws/v5/business"},
-		StreamsPerConn: 100, StreamsPerMessage: 1, MessagesPerSecond: 50, MaxConnAgeHours: 24,
+		StreamsPerConn: 100, MessagesPerSecond: 50, MaxConnAgeHours: 24,
 	}, cfg.Stream)
 }
 
-// 覆盖目录里的 okx.yaml：没写的字段用内置默认；地址必须是 https://域名；endpoint_rps 只认两个接口、必须大于 0。
+// 覆盖目录里的 okx.yaml：没写的字段用内置默认；地址必须是 https://域名；endpoint_rps 只认两个接口、必须大于 0；
+// 不能配每条报文的流数。
 func TestLoadConfigValidatesOverrides(t *testing.T) {
 	write := func(t *testing.T, body string) {
 		t.Helper()
@@ -46,6 +47,7 @@ func TestLoadConfigValidatesOverrides(t *testing.T) {
 		"api:\n  endpoint_rps:\n    candle: 5\n":                      "不认识接口",
 		"api:\n  endpoint_rps:\n    candles: 0\n":                     "必须大于 0",
 		"api:\n  spot_base_urls:\n    - \"http://openapi.okx.com\"\n": "不是 https://域名",
+		"stream:\n  streams_per_message: 5\n":                         "不支持 streams_per_message",
 	} {
 		write(t, body)
 		_, err := LoadConfig()
