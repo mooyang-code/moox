@@ -192,3 +192,28 @@ func TestScanChecksTimeoutPerRow(t *testing.T) {
 		t.Fatalf("时限 300ms，实际跑了 %s", d)
 	}
 }
+
+// 内存里执行的管道（limit、stats、uniq 之后的 filter）也要逐行看时限
+func TestInMemoryPipesCheckTimeout(t *testing.T) {
+	s := openStore(t)
+	var rows []storage.Row
+	for i := range 200 {
+		rows = append(rows, storage.Row{Stream: "storage-view@storage", Time: testDay + int64(i), Boot: "b", Seq: uint64(i + 1), Level: "info", Msg: fmt.Sprintf("%03d", i) + strings.Repeat("abcdefgh", 60)})
+	}
+	writeRows(t, s, rows, 1)
+	e := New(s, Options{Timeout: 300 * time.Millisecond})
+	slow := `~"` + strings.Repeat(".{0,1000}", 100) + `Z"`
+	for _, q := range []string{
+		"* | limit 200 | filter " + slow,
+		"* | uniq by (_msg) | filter _msg:" + slow,
+	} {
+		began := time.Now()
+		_, err := e.Query(context.Background(), Request{Start: testDay - dayMillis, End: testDay + dayMillis, LogsQL: q})
+		if err == nil {
+			t.Errorf("%.30s…：应超时", q)
+		}
+		if d := time.Since(began); d > 5*time.Second {
+			t.Errorf("%.30s…：时限 300ms，实际跑了 %s", q, d)
+		}
+	}
+}

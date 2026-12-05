@@ -198,7 +198,7 @@ prefix:
 		return err
 	}
 	for i < len(pipes) {
-		if i, err = applyPipe(&res, pipes, i, asc, mem); err != nil {
+		if i, err = applyPipe(ctx, &res, pipes, i, asc, mem); err != nil {
 			return err
 		}
 		if err = ctx.Err(); err != nil {
@@ -546,7 +546,7 @@ func (e *Engine) sortScan(ctx context.Context, c *compiled, rs *rowScan, proj pr
 }
 
 // applyPipe 在内存里执行 pipes[i]，返回下一个管道的位置。
-func applyPipe(res *result, pipes []logsql.Pipe, i int, asc bool, mem *budget) (int, error) {
+func applyPipe(ctx context.Context, res *result, pipes []logsql.Pipe, i int, asc bool, mem *budget) (int, error) {
 	switch p := pipes[i].(type) {
 	case *logsql.FieldsPipe:
 		if res.table != nil {
@@ -558,7 +558,17 @@ func applyPipe(res *result, pipes []logsql.Pipe, i int, asc bool, mem *budget) (
 			res.proj = res.proj.narrow(p.Fields)
 		}
 	case *logsql.FilterPipe:
-		res.keep(func(r logsql.Row) bool { return p.Filter.Match(r) })
+		// 逐行看时限：慢正则在结果行上逐行匹配时也要能停下
+		var err error
+		res.keep(func(r logsql.Row) bool {
+			if err == nil {
+				err = ctx.Err()
+			}
+			return err != nil || p.Filter.Match(r)
+		})
+		if err != nil {
+			return i, err
+		}
 	case *logsql.LimitPipe:
 		res.window(0, int(min(p.N, 1<<40)))
 	case *logsql.OffsetPipe:
@@ -582,7 +592,9 @@ func applyPipe(res *result, pipes []logsql.Pipe, i int, asc bool, mem *budget) (
 		agg := newAggregator(p, mem)
 		var err error
 		res.each(func(r logsql.Row) bool {
-			err = agg.update(r)
+			if err = ctx.Err(); err == nil {
+				err = agg.update(r)
+			}
 			return err == nil
 		})
 		if err != nil {
