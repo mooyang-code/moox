@@ -217,3 +217,16 @@ func TestInMemoryPipesCheckTimeout(t *testing.T) {
 		}
 	}
 }
+
+// 结构化条件的各列表限个数：去重与取列按个数的平方算
+func TestStructuredListLimits(t *testing.T) {
+	e := pipeEngine(t, Options{})
+	many := make([]string, logsql.MaxListFields+1)
+	for i := range many {
+		many[i] = fmt.Sprintf("c%d", i)
+	}
+	_, err := e.Hits(context.Background(), testDay-dayMillis, testDay+dayMillis, Filter{Components: many}, "")
+	if err == nil || !strings.Contains(err.Error(), "最多 100 项") {
+		t.Fatalf("应报个数超限，得到 %v", err)
+	}
+}
