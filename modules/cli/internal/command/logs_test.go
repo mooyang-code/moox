@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math/rand"
 	"slices"
 	"strings"
@@ -29,9 +30,11 @@ type logsFakeRow struct {
 // logsFakeGateway 按日志中心的规则回答 Query：时间范围 [start, end)、按（时间、序号）排序、从游标之后取、多取一行判断 has_more。
 // 游标就是“时间/序号”，序号全局唯一。
 type logsFakeGateway struct {
-	now       func() time.Time
-	rows      []logsFakeRow
-	queries   []*logcenterpb.QueryReq
+	now     func() time.Time
+	rows    []logsFakeRow
+	queries []*logcenterpb.QueryReq
+	// queryRsp 不为空时 Query 直接回它（带管道的 LogsQL 的结果）。
+	queryRsp  *logcenterpb.QueryRsp
 	hits      *logcenterpb.HitsReq
 	hitsRsp   *logcenterpb.HitsRsp
 	facets    *logcenterpb.FacetsReq
@@ -62,6 +65,10 @@ func (g *logsFakeGateway) Invoke(_ context.Context, service, method string, req,
 	if g.failNext > 0 {
 		g.failNext--
 		return errors.New("网关连接中断")
+	}
+	if g.queryRsp != nil {
+		proto.Merge(rsp.(proto.Message), g.queryRsp)
+		return nil
 	}
 	asc := q.GetOrder() == "asc"
 	var matched []*logcenterpb.LogRow
@@ -519,4 +526,184 @@ func TestLogsTailWithoutBacklogStartsFromNow(t *testing.T) {
 	require.Len(t, lines, 2)
 	assert.Contains(t, lines[0], logsCursor(start.Add(-time.Second).UnixMilli(), 2))
 	assert.Contains(t, lines[1], logsCursor(start.Add(time.Second).UnixMilli(), 3))
+}
+
+func TestLogsqlPipes(t *testing.T) {
+	for _, tc := range []struct {
+		text  string
+		pipes []string
+		pages bool
+	}{
+		{"", nil, true},
+		{"level:error component:=trade", nil, true},
+		// 补采的块 ID、正则、单引号与反引号里的 | 都不是管道
+		{`trace_id:="bf|task|ds|5m|BTC|1700000000"`, nil, true},
+		{`_msg:~"err|warn"`, nil, true},
+		{`'a|b' ` + "`c|d`", nil, true},
+		{`"转义的 \" 引号 | 仍在串里"`, nil, true},
+		{"level:error # 注释里的 | 不算\ncomponent:=trade", nil, true},
+		{"level:error | fields _time, _msg", []string{"fields"}, true},
+		{"* | keep _msg | FIELDS _msg", []string{"keep", "fields"}, true},
+		{"level:error | stats by (component) count() as n | sort by (n desc) limit 5", []string{"stats", "sort"}, false},
+		{"*|limit 10", []string{"limit"}, false},
+		{"* | fields _msg | level:error", []string{"fields", "level"}, false},
+		{`* | "省略 filter 的过滤"`, []string{""}, false},
+	} {
+		assert.Equal(t, tc.pipes, logsqlPipes(tc.text), tc.text)
+		assert.Equal(t, tc.pages, logsqlPages(tc.text), tc.text)
+	}
+}
+
+func TestLogsLogsQLArgumentRules(t *testing.T) {
+	gateway := &logsFakeGateway{}
+	useLogsGateway(t, gateway, time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC))
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"query", "level:error", "--component", "trade"}, "LogsQL 与条件参数 --component 不能同时用"},
+		{[]string{"query", "level:error", "--important=false"}, "LogsQL 与条件参数 --important 不能同时用"},
+		{[]string{"query", "--field", "k=v", "level:error"}, "LogsQL 与条件参数 --field 不能同时用"},
+		{[]string{"hits", "level:error", "--trace", "t1"}, "LogsQL 与条件参数 --trace 不能同时用"},
+		{[]string{"facets", "level:error", "--level", "warn"}, "LogsQL 与条件参数 --level 不能同时用"},
+		{[]string{"tail", "level:error", "--keyword", "x"}, "LogsQL 与条件参数 --keyword 不能同时用"},
+		{[]string{"query", "level:error", "component:=trade"}, "LogsQL 要作为一个参数传入"},
+		{[]string{"tail", "a", "b"}, "LogsQL 要作为一个参数传入"},
+		// 带管道的查询不翻页
+		{[]string{"query", "* | stats count()", "--start", "2026-12-04", "--cursor", "c1"}, "不能带 --cursor"},
+		// tail 只收过滤条件
+		{[]string{"tail", "level:error | fields _msg"}, "logs tail 的 LogsQL 只能是过滤条件，不能带管道"},
+		{[]string{"tail", "* | stats count()"}, "不能带管道"},
+	} {
+		_, err := runLogsCommand(t, tc.args...)
+		require.Error(t, err, tc.args)
+		assert.Contains(t, err.Error(), tc.want, tc.args)
+	}
+	assert.Empty(t, gateway.queries, "参数不合法时不连网关")
+	assert.Nil(t, gateway.hits)
+	assert.Nil(t, gateway.facets)
+}
+
+// 纯过滤的 LogsQL（可以带 fields）照旧按页输出；以 - 开头的 LogsQL 写在 -- 之后；只有空白的位置参数等于没给。
+func TestLogsQuerySendsLogsQL(t *testing.T) {
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	at := now.Add(-time.Minute).UnixMilli()
+	gateway := &logsFakeGateway{rows: []logsFakeRow{{row: &logcenterpb.LogRow{LoggedAt: at, Seq: 1, Level: "error", Message: "m", Cursor: logsCursor(at, 1)}}}}
+	useLogsGateway(t, gateway, now)
+	out, err := runLogsCommand(t, "query", "--since", "2h", "--order", "asc", "--limit", "5", " level:error | fields _msg ")
+	require.NoError(t, err)
+	req := gateway.queries[0]
+	assert.Equal(t, "level:error | fields _msg", req.GetLogsql())
+	assert.Nil(t, req.GetFilter())
+	assert.Equal(t, now.Add(-2*time.Hour).UnixMilli(), req.GetStartAt())
+	assert.Equal(t, "asc", req.GetOrder())
+	assert.Equal(t, uint32(5), req.GetLimit())
+	var printed map[string]any
+	require.NoError(t, json.Unmarshal([]byte(out), &printed))
+	assert.Equal(t, logsCursor(at, 1), printed["next_cursor"])
+	assert.Equal(t, false, printed["has_more"])
+	assert.Equal(t, logsCursor(at, 1), printed["rows"].([]any)[0].(map[string]any)["cursor"])
+
+	_, err = runLogsCommand(t, "query", "--since", "1h", "--", "-component:=storage-view level:error")
+	require.NoError(t, err)
+	assert.Equal(t, "-component:=storage-view level:error", gateway.queries[1].GetLogsql())
+
+	_, err = runLogsCommand(t, "query", "  ", "--component", "trade")
+	require.NoError(t, err)
+	assert.Empty(t, gateway.queries[2].GetLogsql())
+	assert.Equal(t, []string{"trade"}, gateway.queries[2].GetFilter().GetComponents())
+}
+
+// 带管道的 LogsQL 一次返回：行结果只输出 rows（行不带游标），统计结果输出 columns 与 table，都没有 next_cursor、has_more。
+func TestLogsQueryPipedOutputs(t *testing.T) {
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	at := now.Add(-time.Minute).UnixMilli()
+	gateway := &logsFakeGateway{queryRsp: &logcenterpb.QueryRsp{
+		RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS}, Logsql: "level:error | sort by (_time) limit 1",
+		Rows: []*logcenterpb.LogRow{{LoggedAt: at, Level: "error", Component: "trade", Host: "overseas", Message: "下单被拒"}},
+	}}
+	useLogsGateway(t, gateway, now)
+	out, err := runLogsCommand(t, "query", "level:error | sort by (_time) limit 1")
+	require.NoError(t, err)
+	assert.Equal(t, "level:error | sort by (_time) limit 1", gateway.queries[0].GetLogsql())
+	var rows map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal([]byte(out), &rows))
+	assert.ElementsMatch(t, []string{"start", "end", "logsql", "rows"}, slices.Collect(maps.Keys(rows)))
+	assert.NotContains(t, string(rows["rows"]), `"cursor"`)
+	assert.Contains(t, string(rows["rows"]), `"message": "下单被拒"`)
+
+	gateway.queryRsp = &logcenterpb.QueryRsp{
+		RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS}, Logsql: "* | stats by (component) count() as n",
+		Columns: []string{"component", "n"},
+		Table:   []*logcenterpb.TableRow{{Values: []string{"trade", "7"}}, {Values: []string{"admin", "2"}}},
+	}
+	out, err = runLogsCommand(t, "query", "* | stats by (component) count() as n", "--start", "2026-12-04T08:00", "--end", "2026-12-04T09:00")
+	require.NoError(t, err)
+	var table struct {
+		Start   string     `json:"start"`
+		End     string     `json:"end"`
+		LogsQL  string     `json:"logsql"`
+		Columns []string   `json:"columns"`
+		Table   [][]string `json:"table"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &table))
+	assert.Equal(t, "2026-12-04T08:00:00.000Z", table.Start)
+	assert.Equal(t, "2026-12-04T09:00:00.000Z", table.End)
+	assert.Equal(t, "* | stats by (component) count() as n", table.LogsQL)
+	assert.Equal(t, []string{"component", "n"}, table.Columns)
+	assert.Equal(t, [][]string{{"trade", "7"}, {"admin", "2"}}, table.Table)
+	var keys map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal([]byte(out), &keys))
+	assert.ElementsMatch(t, []string{"start", "end", "logsql", "columns", "table"}, slices.Collect(maps.Keys(keys)))
+
+	// 没有分组结果时 table 是空数组
+	gateway.queryRsp = &logcenterpb.QueryRsp{RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS}, Columns: []string{"component", "n"}}
+	out, err = runLogsCommand(t, "query", "* | stats by (component) count() as n")
+	require.NoError(t, err)
+	assert.Contains(t, out, `"table": []`)
+}
+
+func TestLogsHitsAndFacetsSendLogsQL(t *testing.T) {
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	gateway := &logsFakeGateway{
+		hitsRsp:   &logcenterpb.HitsRsp{RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS}},
+		facetsRsp: &logcenterpb.FacetsRsp{RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS}},
+	}
+	useLogsGateway(t, gateway, now)
+	_, err := runLogsCommand(t, "hits", "{component=\"trade\"} level:error | stats count()")
+	require.NoError(t, err)
+	assert.Equal(t, `{component="trade"} level:error | stats count()`, gateway.hits.GetLogsql())
+	assert.Nil(t, gateway.hits.GetFilter())
+	_, err = runLogsCommand(t, "facets", "level:error", "--since", "30m")
+	require.NoError(t, err)
+	assert.Equal(t, "level:error", gateway.facets.GetLogsql())
+	assert.Nil(t, gateway.facets.GetFilter())
+	assert.Equal(t, now.Add(-30*time.Minute).UnixMilli(), gateway.facets.GetStartAt())
+}
+
+// tail 的每一次请求都带着 LogsQL。
+func TestLogsTailSendsLogsQLEveryRound(t *testing.T) {
+	start := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	now := start
+	gateway := &logsFakeGateway{now: func() time.Time { return now }}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	clock := logsClock{now: func() time.Time { return now }, wait: func(ctx context.Context, d time.Duration) error {
+		if now.Sub(start) >= 10*time.Second {
+			cancel()
+			return ctx.Err()
+		}
+		now = now.Add(d)
+		return nil
+	}}
+	previous := openCommandGateway
+	openCommandGateway = func(context.Context, string, *topology.Config) (commandGateway, error) { return gateway, nil }
+	t.Cleanup(func() { openCommandGateway = previous })
+	flags := logsTailFlags{Since: time.Hour, Limit: 5, logsFilterFlags: logsFilterFlags{LogsQL: `trace_id:="bf|t|ds|5m|BTC|1"`}}
+	require.NoError(t, runLogsTail(ctx, &bytes.Buffer{}, &bytes.Buffer{}, flags, clock))
+	require.Greater(t, len(gateway.queries), 2)
+	for _, q := range gateway.queries {
+		assert.Equal(t, `trace_id:="bf|t|ds|5m|BTC|1"`, q.GetLogsql())
+		assert.Nil(t, q.GetFilter())
+	}
 }
