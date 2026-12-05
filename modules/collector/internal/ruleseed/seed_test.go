@@ -66,6 +66,23 @@ func TestSeededTasksEachOwnTheirResultDataset(t *testing.T) {
 	}
 }
 
+// 数据集名在空间内唯一：内置任务的结果数据集名同一空间里撞了，全新安装时 Collector 核对任务元数据建不了数据集，一直重试起不来。
+// 合成任务的结果数据集由 resample 按源数据集另起名字，不在这里核对。
+func TestSeededTaskResultNamesUniquePerSpace(t *testing.T) {
+	tasks, err := LoadFile(filepath.Join("..", "..", "..", "..", "config", "setup", "collection-tasks.yaml"))
+	require.NoError(t, err)
+	names := map[string]string{}
+	for _, task := range tasks {
+		if strings.EqualFold(task.DataType, "kline_resample") {
+			continue
+		}
+		name := taskresult.ResultDisplayName(taskresult.Config{Name: task.TaskName, Description: task.Description}, task.TaskID)
+		key := task.SpaceID + "/" + name
+		require.NotContains(t, names, key, "空间 %s 的任务 %s 与 %s 的结果数据集都叫 %q", task.SpaceID, task.TaskID, names[key], name)
+		names[key] = task.TaskID
+	}
+}
+
 func TestLoadTaskSeedRejectsConfiguredResultIdentity(t *testing.T) {
 	seed := strings.Replace(validSeed,
 		"    creator: moox-setup\n",
