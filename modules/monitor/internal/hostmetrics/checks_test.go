@@ -23,13 +23,13 @@ func TestTopProcessesIgnoresUnusableEntries(t *testing.T) {
 }
 
 func TestCheckIDRoundTrip(t *testing.T) {
-	for _, kind := range append([]string{CheckKindPresence, CheckKindAgent, CheckKindDiskForecast}, Metrics...) {
+	for _, kind := range append([]string{CheckKindPresence, CheckKindAgent}, Metrics...) {
 		agent, parsed, ok := ParseCheckID(CheckID("control", kind))
 		require.True(t, ok, kind)
 		require.Equal(t, "control", agent)
 		require.Equal(t, kind, parsed)
 	}
-	for _, id := range []string{"host::cpu", "host:control:unknown", "other:control:cpu", "host:control", "host:control:cpu:extra"} {
+	for _, id := range []string{"host::cpu", "host:control:unknown", "other:control:cpu", "host:control", "host:control:cpu:extra", "host:control:disk_forecast"} {
 		_, _, ok := ParseCheckID(id)
 		require.False(t, ok, id)
 	}
@@ -45,5 +45,4 @@ func TestEveryMetricHasAThreshold(t *testing.T) {
 		require.NotEmpty(t, MetricLabel(metric), metric)
 	}
 	require.Zero(t, MetricThreshold(CheckKindPresence))
-	require.Zero(t, MetricThreshold(CheckKindDiskForecast))
 }
