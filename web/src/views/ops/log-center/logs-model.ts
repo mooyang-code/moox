@@ -1,6 +1,7 @@
 import type {
   LogCondition,
   LogFacetsReq,
+  LogFacetsRsp,
   LogFilter,
   LogHitsReq,
   LogHitsRsp,
@@ -275,6 +276,73 @@ export function isPagedLogsQL(text: string): boolean {
  */
 export function stripTimeRange(text: string): string {
   return text.replace(/^\s*_time:\[[^\])]*[\])]\s*/, "").trim() || "*";
+}
+
+/** 侧栏点选拼出的条件：`字段:="值"`，排除时前面加 `-`。值一律加引号，免得撞上保留字或带特殊字符。 */
+export function facetClause(field: string, value: string, exclude: boolean): string {
+  return `${exclude ? "-" : ""}${field}:=${JSON.stringify(value)}`;
+}
+
+/**
+ * 把一个条件追加到 LogsQL 过滤部分的末尾（第一个管道之前），与原条件是 AND：
+ * 原过滤部分为空或是 `*` 时直接换成这个条件；最外层有 OR 时先整体加括号，免得新条件只和最后一项连在一起。
+ */
+export function appendClause(text: string, clause: string): string {
+  const { pipes, topOr } = scanLogsQL(text);
+  const cut = pipes[0] ?? text.length;
+  const filter = text.slice(0, cut).trim();
+  const rest = text.slice(cut).trim();
+  const merged = !filter || filter === "*" ? clause : `${topOr ? `(${filter})` : filter} ${clause}`;
+  return rest ? `${merged} ${rest}` : merged;
+}
+
+// ---------- 字段侧栏 ----------
+
+/** 侧栏里的字段，顺序同 Facets 的返回。 */
+export const FACET_FIELDS = [
+  { field: "component", label: "组件" },
+  { field: "host", label: "主机" },
+  { field: "level", label: "级别" },
+  { field: "caller", label: "调用位置" },
+  { field: "event", label: "事件名" }
+] as const;
+
+export type FacetField = (typeof FACET_FIELDS)[number]["field"];
+
+export interface FacetGroup {
+  field: FacetField;
+  label: string;
+  values: Array<{ value: string; hits: number }>;
+}
+
+/** Facets 的结果按侧栏的字段顺序排好，条数换成数字；没有返回的字段是空列表。 */
+export function facetGroups(rsp: LogFacetsRsp | undefined): FacetGroup[] {
+  return FACET_FIELDS.map(({ field, label }) => {
+    const facet = rsp?.facets?.find(item => item.field === field);
+    const values = (facet?.values ?? [])
+      .filter(item => item.value)
+      .map(item => ({ value: item.value as string, hits: count(item.hits) }));
+    return { field, label, values };
+  });
+}
+
+/**
+ * 条件模式下“加为条件”：填进对应的表单项。侧栏的取值都在当前条件之内，所以多选项（组件、主机、级别）换成只选这一个，
+ * 才是在当前结果里收窄；调用位置、事件名直接填进输入框（调用位置按子串匹配，填完整值也对）。
+ */
+export function applyFacetToForm(form: LogForm, field: FacetField, value: string): LogForm {
+  switch (field) {
+    case "component":
+      return { ...form, components: [value] };
+    case "host":
+      return { ...form, hosts: [value] };
+    case "level":
+      return LEVEL_OPTIONS.some(item => item.value === value) ? { ...form, levels: [value as LogLevel] } : form;
+    case "caller":
+      return { ...form, caller: value };
+    case "event":
+      return { ...form, event: value };
+  }
 }
 
 // ---------- 统计结果 ----------
