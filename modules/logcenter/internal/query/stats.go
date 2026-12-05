@@ -317,7 +317,7 @@ func (a *statsAggregator) update(r logsql.Row) error {
 		}
 		for i := range a.p.Funcs {
 			g.funcs = append(g.funcs, newFuncState(&a.p.Funcs[i]))
-			n += 64
+			n += 256 + 16*len(a.p.Funcs[i].Fields) // 函数状态本身约 200～350 字节，count_uniq 另按参数个数留缓冲
 		}
 		a.groups[string(a.buf)] = g
 		if err := a.mem.add(n + len(a.buf)); err != nil {

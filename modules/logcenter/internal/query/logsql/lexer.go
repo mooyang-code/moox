@@ -34,6 +34,17 @@ type lexer struct {
 	now int64
 	// depth 是当前括号与 NOT 的嵌套层数，超过 maxNestingDepth 报错，免得深嵌套把栈撑爆
 	depth int
+	// regexpBytes 是已解析的正则合计字节数，超过 MaxRegexpBytes 报错
+	regexpBytes int
+}
+
+// addRegexp 记下一个正则的长度；一条查询里的正则合计超过 MaxRegexpBytes 时报错。
+func (lex *lexer) addRegexp(expr string) error {
+	lex.regexpBytes += len(expr)
+	if lex.regexpBytes > MaxRegexpBytes {
+		return fmt.Errorf("正则合计太长（至少 %d 字节），一条查询里的正则合计最多 %d 字节", lex.regexpBytes, MaxRegexpBytes)
+	}
+	return nil
 }
 
 func newLexer(s string, now int64) *lexer {
