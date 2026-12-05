@@ -60,6 +60,7 @@ export default defineConfig({
           { text: '构建手册', link: '/构建手册' },
           { text: '部署与运维', link: '/部署与运维' },
           { text: '告警体系', link: '/告警体系' },
+          { text: '日志体系', link: '/日志体系' },
           { text: '元数据命名规范', link: '/元数据命名规范' },
         ],
       },
