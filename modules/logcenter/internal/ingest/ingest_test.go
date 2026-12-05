@@ -137,6 +137,7 @@ func TestSubmitRejectsInvalidBatch(t *testing.T) {
 		{Component: "c", Host: "h", BatchSeq: 1},
 		{Component: "c", Host: "h b", Boot: "b", BatchSeq: 1},
 		{Component: "c", Host: "h", Boot: "b"},
+		{Component: "c", Host: "h", Boot: "b", BatchSeq: 1, Records: make([]*logshippb.LogRecord, MaxBatchRecords+1)},
 	} {
 		if _, err := i.Submit(context.Background(), req); !errors.Is(err, ErrInvalid) {
 			t.Fatalf("%+v：错误 %v", req, err)
