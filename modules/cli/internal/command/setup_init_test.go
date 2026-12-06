@@ -102,10 +102,6 @@ func TestSetupInitRunsStagesInOrder(t *testing.T) {
 			stages = append(stages, "notification")
 			return &setupNotificationSummary{Status: notificationConfigured, Existing: 1}, nil
 		},
-		registerCloudAccounts: func(context.Context, *setupSnapshot) (*setupCloudAccountSummary, error) {
-			stages = append(stages, "cloud-accounts")
-			return &setupCloudAccountSummary{Enabled: true, Planned: 1, Registered: 1}, nil
-		},
 		login: func(context.Context, *setupSnapshot) (setupclient.LoginResult, error) {
 			stages = append(stages, "login")
 			return setupclient.LoginResult{LoginAPI: "valid"}, nil
@@ -125,7 +121,6 @@ func TestSetupInitRunsStagesInOrder(t *testing.T) {
 		"firewall",
 		"admin-apply",
 		"notification",
-		"cloud-accounts",
 		"login",
 		"storage-apply",
 		"verify",
@@ -148,7 +143,6 @@ func TestSetupInitRunsStagesInOrder(t *testing.T) {
 		"business_space_ids":["crypto"],
 		"admin":{"action":"created","secret_id":"tencent-default"},
 		"notification":{"status":"configured","existing":1},
-		"cloud_accounts":{"enabled":true,"planned":1,"registered":1,"unchanged":0},
 		"login_api":"valid",
 		"metadata":{"planned":3,"applied":3,"unchanged":0},
 		"verification":{"planned":3,"unchanged":3}

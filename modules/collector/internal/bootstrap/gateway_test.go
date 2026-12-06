@@ -23,7 +23,6 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/adminrpc"
 	"github.com/mooyang-code/moox/modules/collector/internal/cloud"
 	"github.com/mooyang-code/moox/modules/collector/internal/storageio"
-	"github.com/mooyang-code/moox/modules/collector/internal/store"
 	storagepb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
 	"github.com/mooyang-code/moox/packages/gatewayauth"
 	"github.com/mooyang-code/moox/packages/gatewayauth/authtest"
@@ -343,7 +342,7 @@ func TestCollectorGatewayUsesDeploymentIdentityForAllStorageCapabilities(t *test
 	require.Len(t, wire.calls, 17)
 	wire.mu.Unlock()
 	// 云账号密钥经网关读 Admin 的专用方法 GetCloudCredential。
-	credential, err := (&cloud.GatewayCredentials{Gateway: gateway}).Resolve(t.Context(), store.CloudAccount{AccountID: "account-a", Provider: "tencent", CredentialSecretID: "secret-1"})
+	credential, err := (&cloud.GatewayCredentials{Gateway: gateway}).Resolve(t.Context(), cloud.Account{AccountID: "account-a", CredentialSecretID: "secret-1"})
 	require.NoError(t, err)
 	require.Equal(t, cloud.Credential{AccountID: "account-a", SecretID: "AKID-fixture", SecretKey: "fixture-secret-value"}, credential)
 	// 活动日志带上空间元数据。

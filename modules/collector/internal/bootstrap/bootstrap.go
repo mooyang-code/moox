@@ -150,7 +150,7 @@ func Initialize(ctx context.Context, s *server.Server, configPath string) (*Runt
 	svc.SetTradingStatus(tradingStatus)
 	streamService := collectsvc.NewStreamService(dbm, collectsvc.StreamSettings{HeartbeatTimeout: time.Duration(cfg.Stream.HeartbeatTimeoutSeconds) * time.Second, CommitReserveMS: cfg.Stream.CommitReserveMS},
 		fetchplan.NewStreamMetrics(prometheus.DefaultRegisterer), subjectSyncer)
-	streamService.SetSystemPaused(func() bool { return life.Stage() != lifecycle.StageRunning })
+	streamService.SetSystemPaused(func() bool { return collectionStopped(life) })
 	streamServer := s.Service("trpc.moox.collector.StreamCollector")
 	if streamServer == nil {
 		return nil, fmt.Errorf("trpc_go.yaml 缺少 trpc.moox.collector.StreamCollector 服务")
@@ -431,6 +431,14 @@ func registerCollectorBackground(ctx context.Context, s *server.Server, cfg *Con
 			if err != nil {
 				passErrors = append(passErrors, fmt.Errorf("cleanup source absences for space %s: %w", spaceID, err))
 			}
+			// 时间线每天最多追加一行，每小时清一次就够（只在整点那一轮做）：它要为几乎每个数据集读一次保留期，不值得每分钟来一遍。
+			if now.Minute() == 0 {
+				timelineDeleted, err := cleanupSpaceSeriesTimeline(passCtx, dbm.SeriesTimeline(), metadataSource, spaceID, now)
+				deletedRows["series_timeline"] = timelineDeleted
+				if err != nil {
+					passErrors = append(passErrors, fmt.Errorf("cleanup series timeline for space %s: %w", spaceID, err))
+				}
+			}
 			if err := observeCollectorMaintenanceSpace(passCtx, dbm, metrics, spaceID, now, deletedRows); err != nil {
 				log.WarnContextf(passCtx, "Collector store metrics refresh failed space=%s: %v", spaceID, err)
 			}
@@ -513,6 +521,60 @@ func cleanupSpaceSourceAbsences(ctx context.Context, backfill *store.BackfillRep
 		removed, err := backfill.CleanupAbsencesBefore(ctx, spaceID, datasetID, now.Add(-window))
 		if err != nil {
 			errs = append(errs, fmt.Errorf("cleanup source absences %s/%s: %w", spaceID, datasetID, err))
+			continue
+		}
+		deleted += removed
+	}
+	return deleted, errors.Join(errs...)
+}
+
+// cleanupSpaceSeriesTimeline 按各数据集在 Storage 的有效保留期清理标的时间线里的旧行：
+// 早于“现在 − 保留期”的行只留生效点最晚的那一行作基线，保留期内的每一段仍然完整（见 SeriesTimelineRepository.DeleteBefore）。
+// 交易状态上线后 A 股每个交易日都会追加一行、每行是整份序列（几千只标的的 JSON），不清理的话这张表只增不减。
+// 只看行数多于一行的分组（在采的数据集基本都有多行，所以每次调用几乎都会为每个数据集读一次保留期，调用方按小时节流）；
+// 永久保留的数据集（1d）不清理；数据集已经不在 Storage 的跳过。
+func cleanupSpaceSeriesTimeline(ctx context.Context, timeline *store.SeriesTimelineRepository, datasets datasetReader, spaceID string, now time.Time) (int64, error) {
+	if timeline == nil || datasets == nil {
+		return 0, nil
+	}
+	groups, err := timeline.HistoryGroups(ctx, spaceID)
+	if err != nil || len(groups) == 0 {
+		return 0, err
+	}
+	var deleted int64
+	var errs []error
+	windows := map[string]time.Duration{} // 同一个数据集的多个频率只读一次保留期；0 表示不清理
+	for _, group := range groups {
+		if ctx.Err() != nil {
+			errs = append(errs, ctx.Err())
+			break
+		}
+		window, known := windows[group.DatasetID]
+		if !known {
+			info, err := datasets.GetDataset(ctx, spaceID, group.DatasetID)
+			if err != nil {
+				if errors.Is(err, storagesource.ErrNotFound) {
+					log.WarnContextf(ctx, "skip series timeline cleanup for missing dataset space=%s dataset=%s: %v", spaceID, group.DatasetID, err)
+					windows[group.DatasetID] = 0
+					continue
+				}
+				errs = append(errs, fmt.Errorf("get dataset %s/%s: %w", spaceID, group.DatasetID, err))
+				continue
+			}
+			retention, bounded := info.RetentionWindow()
+			if bounded && retention > 0 {
+				window = retention
+			} else {
+				window = 0
+			}
+			windows[group.DatasetID] = window
+		}
+		if window <= 0 {
+			continue
+		}
+		removed, err := timeline.DeleteBefore(ctx, spaceID, group.DatasetID, group.Frequency, now.Add(-window).Unix())
+		if err != nil {
+			errs = append(errs, fmt.Errorf("cleanup series timeline %s/%s|%s: %w", spaceID, group.DatasetID, group.Frequency, err))
 			continue
 		}
 		deleted += removed

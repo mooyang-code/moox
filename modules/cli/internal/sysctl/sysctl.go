@@ -45,18 +45,16 @@ var startDeps = map[string][]string{
 // releaseOrder 是放行顺序：上游到下游，Trade 先于策略。
 var releaseOrder = []string{Collector, FactorEngine, Trade, Strategy}
 
-// selfReleasing 报告模块追平后是否自己放行，不等其他模块追平。采集只拉取和写入行情，没有下单、发目标、发告警这类副作用，
-// 而它的追赶目标是固定的（恢复开始的时刻）：实时采集在放行前保持关闭，如果等所有模块追平再放行，
-// 这段等待期间的行情又成了新缺口，下游的追赶目标会一直被推远。所以采集补齐暂停区间就恢复实时采集，
-// 要等全部模块追平才放行的是有副作用的模块（因子发布结果、Trade 与策略下单）。
+// selfReleasing 报告模块追平后是否自己放行，不等其他模块追平。采集只拉取和写入行情，没有下单、发目标、
+// 发告警这类副作用，等别的模块追平没有意义；要等全部模块追平才放行的是有副作用的模块
+// （因子发布结果、Trade 与策略下单）。
 func selfReleasing(name string) bool { return name == Collector }
 
 // Lifecycle 是一个模块的生命周期接口：经网关调用模块服务的 GetLifecycle、ControlLifecycle（*lifecycle.Remote 实现）。
-// Status 只读当前状态；Catchup 先让模块推进一次恢复追赶再读，进度是最新的；Exec 被模块拒绝时错误就是模块给出的说明。
+// Status 读当前状态（追赶进度是模块最近一次周期刷新的结果）；Exec 被模块拒绝时错误就是模块给出的说明。
 type Lifecycle interface {
 	Status(ctx context.Context) (lifecycle.State, error)
 	Exec(ctx context.Context, req lifecycle.Request) (lifecycle.State, error)
-	Catchup(ctx context.Context) (lifecycle.State, error)
 }
 
 // Module 是参与编排的一个模块。
@@ -264,7 +262,7 @@ func (o *Orchestrator) Resume(ctx context.Context, opts ResumeOptions) (ResumeRe
 				st.started = true
 				o.logf("%s：进入恢复追赶", m.Name)
 			}
-			report, err := m.API.Catchup(ctx)
+			report, err := m.API.Status(ctx)
 			if err != nil {
 				return result, fmt.Errorf("读取 %s 的追赶进度：%w", m.Name, err)
 			}
@@ -274,7 +272,7 @@ func (o *Orchestrator) Resume(ctx context.Context, opts ResumeOptions) (ResumeRe
 				st.skipped = "已放行"
 				if len(result.Released) == 0 || result.Released[len(result.Released)-1] != m.Name {
 					result.Released = append(result.Released, m.Name)
-					o.logf("%s：补齐暂停区间，已自行放行（恢复实时采集）", m.Name)
+					o.logf("%s：补齐暂停区间，已自行放行", m.Name)
 				}
 				continue
 			}

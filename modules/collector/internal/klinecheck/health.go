@@ -42,7 +42,8 @@ type DatasetHealth struct {
 	DatasetID string
 	Frequency string
 	Subjects  int
-	// EffectiveFrom 是时间线的起点（最早一次采集计划生效的周期，重新登记后是重新登记的生效周期）；
+	// EffectiveFrom 是时间线现存最早一行的生效点：维护任务清掉超出保留期的旧行后只留一行作基线（见 maintenance），
+	// 所以它会随清理逐步前移，不能当首次采集的时间看；重新登记后是重新登记的生效周期。
 	// InspectedUntil 是自动巡检已查到的时间（不含），没有巡检过为零值。
 	EffectiveFrom  time.Time
 	InspectedUntil time.Time

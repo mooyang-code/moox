@@ -8,6 +8,7 @@ import (
 
 	"github.com/mooyang-code/moox/modules/factor/internal/periodclock"
 	"github.com/mooyang-code/moox/packages/lifecycle"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -46,13 +47,20 @@ func (t *catchupTracker) get(taskID string, since time.Time) *catchupJob {
 	return nil
 }
 
-func (t *catchupTracker) put(taskID string, job *catchupJob) {
+// begin 取这一次恢复的同步进展，没有就建一个，并报告同步是否由本次调用启动。取与建在同一把锁里：
+// 生命周期可以被并发推进（周期刷新、resume 命令、追赶有进展时的刷新），两次评估不能都去启动同步。
+func (t *catchupTracker) begin(taskID string, since time.Time) (*catchupJob, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if job := t.jobs[taskID]; job != nil && job.since.Equal(since) {
+		return job, false
+	}
 	if t.jobs == nil {
 		t.jobs = map[string]*catchupJob{}
 	}
+	job := &catchupJob{since: since, state: "syncing"}
 	t.jobs[taskID] = job
+	return job, true
 }
 
 func (t *catchupTracker) update(taskID string, since time.Time, mutate func(*catchupJob)) {
@@ -145,10 +153,8 @@ func (r *Runtime) catchupSet(ctx context.Context, taskID string, since, now time
 	// 变更日志断档不在这里判断：catchupHook 只对参与者调用这里，断档的任务已被 catchupMembers 排除。
 
 	// ① 本地数据同步：每次恢复只做一次，放在后台，进度由 job 状态报告；同步会载入窗口并立即重查任务。
-	job := r.catchups.get(taskID, since)
-	if job == nil {
-		job = &catchupJob{since: since, state: "syncing"}
-		r.catchups.put(taskID, job)
+	job, started := r.catchups.begin(taskID, since)
+	if started {
 		go r.syncForCatchup(taskID, since)
 	}
 	state, errText := r.catchups.snapshot(job)
@@ -237,4 +243,33 @@ func (r *Runtime) syncForCatchup(taskID string, since time.Time) {
 		return
 	}
 	log.InfoContextf(ctx, "factor_catchup_synced task_id=%s since=%s", taskID, since.UTC().Format(time.RFC3339))
+	// 同步只用几毫秒，但步骤②（建立追赶目标、唤醒追赶循环）要等下一次评估才做：这里请求立刻刷新，不白等一轮。
+	r.refreshLifecycleSoon()
+}
+
+// refreshLifecycleSoon 请求立刻推进一次生命周期（容量 1，多次请求合并）。恢复追赶的进度只在推进生命周期时重新评估
+// （GetLifecycle 只回报快照，见 packages/lifecycle），不请求就要等下一次周期刷新（30 秒）；而恢复追赶是分步的
+// （同步本地数据 → 建立目标并唤醒追赶 → 水位追到目标），每一步都白等一轮的话一次恢复要多花一两分钟。
+// 只在恢复追赶中有意义，别的阶段直接返回。
+func (r *Runtime) refreshLifecycleSoon() {
+	if r.lifeKick == nil || r.life == nil || r.life.Stage() != lifecycle.StageResuming {
+		return
+	}
+	select {
+	case r.lifeKick <- struct{}{}:
+	default:
+	}
+}
+
+// runLifecycleRefresh 按请求推进生命周期：每个请求推进一次（重新评估追赶进度，追平就自动放行）。
+func (r *Runtime) runLifecycleRefresh(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-r.lifeKick:
+			// 一次推进是一轮，各有一个追踪号（与 Controller.Run 的周期刷新一致）。
+			r.life.Refresh(tracecontext.Start(ctx, ""))
+		}
+	}
 }

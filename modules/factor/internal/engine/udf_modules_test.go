@@ -260,7 +260,10 @@ func TestExcludedTaskWithFailedModuleDoesNotBlockRelease(t *testing.T) {
 	_, err = r.life.Execute(ctx, lifecycle.Request{Command: lifecycle.CmdResume, ManualRelease: true})
 	require.NoError(t, err)
 	require.Empty(t, r.lifecycleStatus().CatchupBlocked, "被排除的任务用到的模块不算追赶前置条件")
-	require.Eventually(t, func() bool { return r.life.Settled(ctx).CaughtUp() }, 15*time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool {
+		r.life.Refresh(ctx)
+		return r.life.State().CaughtUp()
+	}, 15*time.Second, 10*time.Millisecond)
 	require.False(t, r.catchupGate("ftask_u"), "被排除的任务不做追赶写")
 	_, err = r.life.Execute(ctx, lifecycle.Request{Command: lifecycle.CmdRelease})
 	require.NoError(t, err)

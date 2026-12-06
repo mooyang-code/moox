@@ -68,7 +68,7 @@ type operationalStatsSource interface {
 }
 
 var operationalTableKinds = store.OperationalTableKinds
-var maintenanceTableKinds = []string{"backfill_notices", "backfill_jobs", "resample_jobs", "subject_exclusions", "source_absences"}
+var maintenanceTableKinds = []string{"backfill_notices", "backfill_jobs", "resample_jobs", "subject_exclusions", "source_absences", "series_timeline"}
 
 // RefreshOperationalStats publishes only a complete observation. On failure it
 // retains last-good values and marks them stale rather than inventing zeros.

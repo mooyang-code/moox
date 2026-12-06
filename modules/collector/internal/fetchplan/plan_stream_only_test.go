@@ -27,7 +27,7 @@ func (noCloud) DescribeCode(context.Context, cloud.FunctionRef) (cloud.FunctionS
 	return cloud.FunctionState{}, errNoCloudAccount
 }
 
-func (noCloud) List(context.Context, string, string, string) ([]cloud.FunctionRef, error) {
+func (noCloud) List(context.Context, string, string) ([]cloud.FunctionRef, error) {
 	return nil, errNoCloudAccount
 }
 

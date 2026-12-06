@@ -15,7 +15,7 @@ MooX collector 的云函数没有按 Timer 运行，或者没有把 K 线数据�
 动手前先收集：
 
 - 函数名、命名空间、地域和 Timer cron（`moox-cli collector function list`）。
-- 云账号 ID、COS 桶 / 地域、代码包 ID 和版本。
+- 云账号 ID、COS 桶 / 地域（看 `moox.toml` 的 `[scf_plan.cloud_account]`）、代码包 ID 和版本。
 - 空间、采集任务 ID、结果 Dataset / View、频率，以及出问题的周期时间。
 - 出问题的那次 Timer 触发前后的一小段时间范围，以及函数的请求 ID（日志中心里的追踪号）。
 

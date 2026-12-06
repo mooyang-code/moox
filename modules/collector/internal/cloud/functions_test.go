@@ -279,7 +279,7 @@ func TestSetTimerRefusesToEnableFunctionOnOutdatedPackage(t *testing.T) {
 	timer := functionState(t, fake, baselineRef).Timer
 	require.False(t, timer.Enabled)
 	require.Equal(t, DisabledTimerCron, timer.Cron)
-	require.ErrorIs(t, functions.SetTimer(ctx, FunctionRef{AccountID: baselineAccount, Region: "ap-singapore", Namespace: "moox-collector", Name: "absent"}, Timer{}, ""), ErrFunctionNotFound)
+	require.ErrorIs(t, functions.SetTimer(ctx, FunctionRef{Region: "ap-singapore", Namespace: "moox-collector", Name: "absent"}, Timer{}, ""), ErrFunctionNotFound)
 }
 
 // 配额超限单独成为 ErrQuota，不重试；限频（RequestLimitExceeded）不算配额。
@@ -452,7 +452,7 @@ func TestDescribeStripsSecretsAndReadsTimer(t *testing.T) {
 	require.Nil(t, code.Timer)
 	require.Equal(t, reads, client.Count("GetTimerTrigger"), "DescribeCode 只调 GetFunction")
 
-	missing, err := functions.Describe(ctx, FunctionRef{AccountID: baselineAccount, Region: "ap-singapore", Namespace: "moox-collector", Name: "absent"})
+	missing, err := functions.Describe(ctx, FunctionRef{Region: "ap-singapore", Namespace: "moox-collector", Name: "absent"})
 	require.NoError(t, err)
 	require.False(t, missing.Exists)
 }
@@ -476,11 +476,11 @@ func TestListCoversShardNamespacesAndUnplannedFunctionsCanBeStoppedWithoutDeleti
 		fake.Seed(ref, &baselineFunction{Info: tencentscf.FunctionInfo{Status: "Active", Environment: env}, Timer: enabledTimer("0 * * * * * *")})
 	}
 	functions := newTestFunctions(t, fake)
-	refs, err := functions.List(ctx, baselineAccount, "ap-singapore", "moox-fetch-plan-crypto-")
+	refs, err := functions.List(ctx, "ap-singapore", "moox-fetch-plan-crypto-")
 	require.NoError(t, err)
 	require.Equal(t, []FunctionRef{
-		{AccountID: baselineAccount, Region: "ap-singapore", Namespace: "moox-collector", Name: "moox-fetch-plan-crypto-crypto-singapore-007"},
-		{AccountID: baselineAccount, Region: "ap-singapore", Namespace: "moox-collector-2", Name: "moox-fetch-plan-crypto-crypto-singapore-130"},
+		{Region: "ap-singapore", Namespace: "moox-collector", Name: "moox-fetch-plan-crypto-crypto-singapore-007"},
+		{Region: "ap-singapore", Namespace: "moox-collector-2", Name: "moox-fetch-plan-crypto-crypto-singapore-130"},
 	}, refs)
 	for _, ref := range refs {
 		require.NoError(t, functions.SetTimer(ctx, ref, Timer{}, ""))

@@ -258,7 +258,7 @@ cd moox-${VER}
 8. 其余主机，因子机排最后；
 9. 统一等一次全部组件就绪；
 10. **导入本机备份里的告警渠道**（在全部组件就绪之后、完整初始化之前）：本机有 `moox.backup` 就按地址导入告警渠道（`MonitorMgr.ImportNotificationChannels`；新装与重装覆盖同地址的，续装只补还没有的地址）；没有备份则提示去管理台录入；
-11. `setup init`：写入默认云账号密钥（只建不改）、只读检查告警渠道（为空时提醒）、登记云账号、采集计划，并输出管理台及密钥/监控入口地址；
+11. `setup init`：写入默认云账号密钥（只建不改）、只读检查告警渠道（为空时提醒）、采集计划，并输出管理台及密钥/监控入口地址；
 12. `setup start` 启动空间，先跑安装后自检（`doctor bootstrap --node <主机>`，逐台核对本机/SSH 事实与 Monitor 总览，失败报 `doctor_failed`），再跑逐空间验收（`setup verify`）；自检与验收通过后在控制机部署根下单独写出完成标记 `install-complete.json`。
 
 - 每台主机的部署做的事：把登记同步到 Admin，预检本机组件的数据格式，目标机按产物包清单下载组件包（下载不了时由这台电脑下载再推送），向控制机要身份材料，
@@ -273,7 +273,9 @@ cd moox-${VER}
 - 只有 `data_format.can_keep` 为 `true` 时才能选 `--keep`；数据格式变化或未知时会拒绝并列出不兼容组件，改走 `--wipe`。
 - 执行步骤与安装顺序相同，但**不做初始化、不导入备份、不启动空间、不验收**：手工停用的任务保持停用，不重建云函数，数据目录（`data/`）与控制机完成标记 `install-complete.json` 都不碰；每台主机只重启二进制或配置有变化的组件，组件按 `moox.toml` 的声明启停（`setup stop` 临时停掉的会被重新拉起）。
 - 开了云函数采集时，最后一步（全部组件就绪之后）检查云函数代码包：最新可用包不是这次的版本（发布版本加提交号；本地构建的 `dev-` 版本每次都上传）就上传，Collector 会把函数自动换成新包；这一步失败时报错里带单独上传的命令。
-- 新版本带来的业务空间、数据集和内置采集任务不会随保留更新到位；`moox.toml` 里新开了云函数采集（`[scf_plan]`）或换了云账号也不会生效，这时云账号还没登记，代码包上传会跳过并提示。需要时再运行一次 `setup init`（只建不改，登记云账号并上传代码包）。
+- 新版本带来的业务空间、数据集和内置采集任务不会随保留更新到位；`moox.toml` 里新开了云函数采集（`[scf_plan]`）时再运行一次 `setup init`（只建不改）。
+  `[scf_plan.cloud_account]` 改了的话保留更新自己会重新渲染配置并重启 Collector；但换了云账号或 COS 桶、地域时要手工跑一次 `$CLI collector function upload`（桶与地域不入库，库里已有这次版本的可用代码包会让检查跳过上传，而它的 COS 路径指向旧桶，建函数会一直失败）。
+  从云账号还有库表的旧版本升级过来，保留更新会在预检直接拒绝 Collector（库格式变了），要走 `--wipe` 或手工重建库，还要去掉 `moox.toml` 里的 `account_name`/`app_id`，见 `docs/模块/采集.md` 第 10a 节“云配置与密钥”。
 - 更新后对用户启动的空间跑一次 `setup verify --space-id <空间>` 验收。
 
 ### 随时手动备份（`setup backup`）
@@ -310,7 +312,7 @@ cd moox-${VER}
 启用 SCF 采集（`[scf_plan] enabled = true`）时，先按 `references/private-network.md` 为每个采集地域配置同地域的入口主机（`external_entry = true`）与 VPC。
 
 `setup install` 已经包含初始化；单独运行时：`setup init --stage storage` 写入默认云账号密钥（`tencent-default`，只建不改）并把业务空间与元数据导入 Storage（数据集建好即为 active，不需要另外激活）；
-不带 `--stage` 的 `setup init` 在全部组件装好后运行，依次完成防火墙核对、默认云账号密钥写入、告警渠道只读检查（为空时提醒）、云账户登记、采集计划、登录与元数据核对，并输出管理台入口地址（`console.url`、`console.secrets_url`、`console.monitor_url`），已经做过的不会重复写入。`setup init` 会用秘密文件里的管理员密码核对登录，在管理台改过密码后要同步修改 `moox.secrets.toml`。
+不带 `--stage` 的 `setup init` 在全部组件装好后运行，依次完成防火墙核对、默认云账号密钥写入、告警渠道只读检查（为空时提醒）、采集计划、登录与元数据核对，并输出管理台入口地址（`console.url`、`console.secrets_url`、`console.monitor_url`），已经做过的不会重复写入。`setup init` 会用秘密文件里的管理员密码核对登录，在管理台改过密码后要同步修改 `moox.secrets.toml`。
 因子任务和默认策略在 `setup start` 里按空间导入。
 
 管理台用内部证书。信任要这台电脑的管理员授权，Agent 做不了，也不阻塞安装：安装结束时把下面的命令交给用户在自己的终端运行，不要替用户清理钥匙串里的这张证书。

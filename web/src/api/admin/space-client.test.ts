@@ -62,7 +62,7 @@ describe("runWithSpaceContext", () => {
       "/api/admin/trade/ListDelists",
       "/api/admin/trade/UnblockInstrument",
       "/api/admin/strategy/ListStrategies",
-      "/api/admin/collector/DeleteCloudAccount",
+      "/api/admin/collector/DeleteFunctionPackage",
       "/api/admin/factor-mgr/ListFactorCategories"
     ]) {
       let seenCtx: { spaceId?: string; signal?: AbortSignal } = {};
@@ -87,7 +87,7 @@ describe("runWithSpaceContext", () => {
 
     const read = hang("/api/admin/collector/GetTaskDetail");
     void hang("/api/admin/sysdeploy/GetCatalog");
-    void hang("/api/admin/collector/ListCloudAccounts");
+    void hang("/api/admin/collector/ListFunctionPackages");
     void hang("/api/admin/collector/CreateTask");
     void hang("/api/admin/collector/GetTaskDetail", "other-space");
 
@@ -155,11 +155,6 @@ describe("runWithSpaceContext", () => {
       "/api/admin/storage/CreateSpace",
       "/api/admin/storage/UpdateSpace",
       "/api/admin/storage/DeleteSpace",
-      "/api/admin/collector/ListCloudAccounts",
-      "/api/admin/collector/CreateCloudAccount",
-      "/api/admin/collector/UpdateCloudAccount",
-      "/api/admin/collector/ListCloudRegions",
-      "/api/admin/collector/DeleteCloudAccount",
       "/api/admin/collector/InitPackageUpload",
       "/api/admin/collector/CompletePackageUpload",
       "/api/admin/collector/ListFunctionPackages",

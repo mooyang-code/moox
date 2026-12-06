@@ -17,59 +17,51 @@ const (
 	FunctionPackageAvailable = "available"
 )
 
-// FunctionPackage 是一次上传的云函数代码包（全局共享，不区分空间）。
+// FunctionPackage 是一次上传的云函数代码包（全局共享，不区分空间）。桶与地域不入库：只有一份云配置（scf_plan.cloud_account），
+// 用到时现取。
 type FunctionPackage struct {
-	ID             int64
-	PackageID      string
-	PackageName    string
-	Version        string
-	Runtime        string
-	FileSize       int64
-	FileMD5        string
-	CloudAccountID string
-	COSRegion      string
-	COSBucket      string
-	COSPath        string
-	Status         string
-	CreateTime     time.Time
-	ModifyTime     time.Time
+	ID          int64
+	PackageID   string
+	PackageName string
+	Version     string
+	Runtime     string
+	FileSize    int64
+	FileMD5     string
+	COSPath     string
+	Status      string
+	CreateTime  time.Time
+	ModifyTime  time.Time
 }
 
 type functionPackageRow struct {
-	ID             int64  `gorm:"column:c_id;primaryKey;autoIncrement"`
-	PackageID      string `gorm:"column:c_package_id"`
-	PackageName    string `gorm:"column:c_package_name"`
-	Version        string `gorm:"column:c_version"`
-	Runtime        string `gorm:"column:c_runtime"`
-	FileSize       int64  `gorm:"column:c_file_size"`
-	FileMD5        string `gorm:"column:c_file_md5"`
-	CloudAccountID string `gorm:"column:c_cloud_account_id"`
-	COSRegion      string `gorm:"column:c_cos_region"`
-	COSBucket      string `gorm:"column:c_cos_bucket"`
-	COSPath        string `gorm:"column:c_cos_path"`
-	Status         string `gorm:"column:c_status"`
-	CreateTime     int64  `gorm:"column:c_ctime"`
-	ModifyTime     int64  `gorm:"column:c_mtime"`
+	ID          int64  `gorm:"column:c_id;primaryKey;autoIncrement"`
+	PackageID   string `gorm:"column:c_package_id"`
+	PackageName string `gorm:"column:c_package_name"`
+	Version     string `gorm:"column:c_version"`
+	Runtime     string `gorm:"column:c_runtime"`
+	FileSize    int64  `gorm:"column:c_file_size"`
+	FileMD5     string `gorm:"column:c_file_md5"`
+	COSPath     string `gorm:"column:c_cos_path"`
+	Status      string `gorm:"column:c_status"`
+	CreateTime  int64  `gorm:"column:c_ctime"`
+	ModifyTime  int64  `gorm:"column:c_mtime"`
 }
 
 func (functionPackageRow) TableName() string { return "t_collector_function_packages" }
 
 func (row functionPackageRow) pkg() FunctionPackage {
 	return FunctionPackage{
-		ID:             row.ID,
-		PackageID:      row.PackageID,
-		PackageName:    row.PackageName,
-		Version:        row.Version,
-		Runtime:        row.Runtime,
-		FileSize:       row.FileSize,
-		FileMD5:        row.FileMD5,
-		CloudAccountID: row.CloudAccountID,
-		COSRegion:      row.COSRegion,
-		COSBucket:      row.COSBucket,
-		COSPath:        row.COSPath,
-		Status:         row.Status,
-		CreateTime:     fromUnixMilli(row.CreateTime),
-		ModifyTime:     fromUnixMilli(row.ModifyTime),
+		ID:          row.ID,
+		PackageID:   row.PackageID,
+		PackageName: row.PackageName,
+		Version:     row.Version,
+		Runtime:     row.Runtime,
+		FileSize:    row.FileSize,
+		FileMD5:     row.FileMD5,
+		COSPath:     row.COSPath,
+		Status:      row.Status,
+		CreateTime:  fromUnixMilli(row.CreateTime),
+		ModifyTime:  fromUnixMilli(row.ModifyTime),
 	}
 }
 
@@ -139,16 +131,6 @@ func (r *FunctionPackageRepository) List(ctx context.Context) ([]FunctionPackage
 	return packages, nil
 }
 
-// CountByAccount 返回登记在某个云账号下的代码包个数。
-func (r *FunctionPackageRepository) CountByAccount(ctx context.Context, accountID string) (int64, error) {
-	if err := r.ready(); err != nil {
-		return 0, err
-	}
-	var count int64
-	err := r.db.WithContext(ctx).Model(&functionPackageRow{}).Where("c_cloud_account_id = ?", strings.TrimSpace(accountID)).Count(&count).Error
-	return count, err
-}
-
 // Upsert 按包 ID 新建或更新一个代码包。
 func (r *FunctionPackageRepository) Upsert(ctx context.Context, pkg FunctionPackage) error {
 	if err := r.ready(); err != nil {
@@ -164,25 +146,21 @@ func (r *FunctionPackageRepository) Upsert(ctx context.Context, pkg FunctionPack
 		status = FunctionPackagePending
 	}
 	row := functionPackageRow{
-		PackageID:      pkg.PackageID,
-		PackageName:    pkg.PackageName,
-		Version:        pkg.Version,
-		Runtime:        pkg.Runtime,
-		FileSize:       pkg.FileSize,
-		FileMD5:        pkg.FileMD5,
-		CloudAccountID: pkg.CloudAccountID,
-		COSRegion:      pkg.COSRegion,
-		COSBucket:      pkg.COSBucket,
-		COSPath:        pkg.COSPath,
-		Status:         status,
-		CreateTime:     createTime,
-		ModifyTime:     now,
+		PackageID:   pkg.PackageID,
+		PackageName: pkg.PackageName,
+		Version:     pkg.Version,
+		Runtime:     pkg.Runtime,
+		FileSize:    pkg.FileSize,
+		FileMD5:     pkg.FileMD5,
+		COSPath:     pkg.COSPath,
+		Status:      status,
+		CreateTime:  createTime,
+		ModifyTime:  now,
 	}
 	return r.db.WithContext(ctx).Clauses(clause.OnConflict{
 		Columns: []clause.Column{{Name: "c_package_id"}},
 		DoUpdates: clause.AssignmentColumns([]string{
-			"c_package_name", "c_version", "c_runtime", "c_file_size", "c_file_md5", "c_cloud_account_id",
-			"c_cos_region", "c_cos_bucket", "c_cos_path", "c_status", "c_mtime",
+			"c_package_name", "c_version", "c_runtime", "c_file_size", "c_file_md5", "c_cos_path", "c_status", "c_mtime",
 		}),
 	}).Create(&row).Error
 }

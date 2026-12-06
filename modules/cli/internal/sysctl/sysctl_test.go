@@ -111,8 +111,22 @@ func newFixture(t *testing.T, names ...string) *fixture {
 		gateway.modules[service] = api
 		mods = append(mods, Module{Name: name, API: &lifecycle.Remote{Gateway: gateway, Service: service}})
 	}
-	f.o = &Orchestrator{Modules: mods, By: "test", Out: f.out, Poll: time.Millisecond, Sleep: func(ctx context.Context, d time.Duration) error { return ctx.Err() }}
+	f.o = &Orchestrator{Modules: mods, By: "test", Out: f.out, Poll: time.Millisecond, Sleep: func(ctx context.Context, d time.Duration) error {
+		f.tick(ctx)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		time.Sleep(d)
+		return nil
+	}}
 	return f
+}
+
+// tick 代替各模块自己的周期刷新（线上 30 秒一次）：读状态不推进恢复追赶，所以两次轮询之间要让各模块自己推进一次。
+func (f *fixture) tick(ctx context.Context) {
+	for _, api := range f.apis {
+		api.c.Refresh(ctx)
+	}
 }
 
 func (f *fixture) index(call string) int {
@@ -200,6 +214,7 @@ func TestResumeWaitsForUpstreamAndReleasesBehindABarrier(t *testing.T) {
 			*f.caught[steps[step]] = true
 			step++
 		}
+		f.tick(ctx)
 		return ctx.Err()
 	}
 	result, err := f.o.Resume(ctx, ResumeOptions{})
@@ -211,7 +226,7 @@ func TestResumeWaitsForUpstreamAndReleasesBehindABarrier(t *testing.T) {
 	require.Less(t, f.index("trade:resume"), f.index("factor-engine:resume"), "Trade 一开始就追赶")
 	require.Less(t, f.index("collector:resume"), f.index("factor-engine:resume"))
 	require.Less(t, f.index("strategy:resume"), f.index("factor-engine:resume"), "策略一开始就追赶")
-	// 采集没有副作用，补齐暂停区间就自己放行（恢复实时采集），不发 release，也不等其他模块追平。
+	// 采集没有副作用，补齐暂停区间就自己放行，不发 release，也不等其他模块追平。
 	require.Equal(t, -1, f.index("collector:release"), "采集自行放行")
 	// 等全部追平：所有有副作用的模块都 resume 并追平之后才有 release，release 之间按顺序。
 	lastResume := max(f.index("factor-engine:resume"), f.index("strategy:resume"), f.index("trade:resume"))
@@ -241,14 +256,16 @@ func TestResumeTimeoutReleasesNothingByDefault(t *testing.T) {
 }
 
 // 采集只拉取行情、没有副作用：补齐暂停区间就自己放行，不等其他模块；即使其他模块一直追不平，
-// 采集也已经恢复实时采集（否则等待期间的行情又成了新缺口，下游的追赶目标会一直被推远）。
+// 采集也已经回到运行。
 func TestCollectorReleasesItselfWithoutWaitingForTheBarrier(t *testing.T) {
 	f := newFixture(t, Collector, Trade)
 	ctx := context.Background()
 	_, err := f.o.Pause(ctx, "")
 	require.NoError(t, err)
 	*f.caught[Collector] = true // Trade 一直没追平
-	result, err := f.o.Resume(ctx, ResumeOptions{Timeout: time.Nanosecond})
+	// 采集在 resume 命令里就追平并自行放行（Execute 收到 resume 会立刻 settle 一次），不等轮询之间的刷新；
+	// 时限只要够走完「发起恢复 + 读状态」这一轮。
+	result, err := f.o.Resume(ctx, ResumeOptions{Timeout: 5 * time.Millisecond})
 	require.NoError(t, err)
 	require.True(t, result.TimedOut)
 	require.Equal(t, []string{Collector}, result.Released, "采集已自行放行")
@@ -261,6 +278,36 @@ func TestCollectorReleasesItselfWithoutWaitingForTheBarrier(t *testing.T) {
 	require.Equal(t, lifecycle.StageResuming, trade.Stage)
 }
 
+// 读状态只回报模块内存里的那份快照：追赶真的追平了，也要等模块自己推进一次生命周期才报得出来
+// （线上是 30 秒的周期刷新，或者模块在追赶有进展时自己刷新一次）。这里几轮轮询之间都不刷新，
+// 读到的都是同一份旧快照，直到刷新一次才追平、才放行。
+func TestResumeSeesProgressOnlyAfterTheModuleRefreshes(t *testing.T) {
+	f := newFixture(t, Trade)
+	ctx := context.Background()
+	_, err := f.o.Pause(ctx, "")
+	require.NoError(t, err)
+	trade := f.apis[Trade].c
+	rounds := 0
+	f.o.Sleep = func(ctx context.Context, d time.Duration) error {
+		rounds++
+		switch rounds {
+		case 1:
+			*f.caught[Trade] = true // 追赶追平了，但模块还没有推进过生命周期
+		case 2, 3:
+			require.False(t, trade.State().CaughtUp(), "连续几轮读到的都是同一份旧快照")
+		case 4:
+			f.tick(ctx) // 模块自己推进一次
+		}
+		return ctx.Err()
+	}
+	result, err := f.o.Resume(ctx, ResumeOptions{Timeout: time.Second})
+	require.NoError(t, err)
+	require.False(t, result.TimedOut)
+	require.Equal(t, []string{Trade}, result.Released)
+	require.GreaterOrEqual(t, rounds, 4, "刷新之前每一轮都读到没追平")
+	require.True(t, trade.Running())
+}
+
 // --release-partial：超时后只放行已追平的模块，未追平的继续追赶。
 func TestResumeReleasePartial(t *testing.T) {
 	f := newFixture(t, Collector, Trade)
@@ -268,7 +315,8 @@ func TestResumeReleasePartial(t *testing.T) {
 	_, err := f.o.Pause(ctx, "")
 	require.NoError(t, err)
 	*f.caught[Collector] = true
-	result, err := f.o.Resume(ctx, ResumeOptions{Timeout: time.Nanosecond, ReleasePartial: true})
+	// 同上：采集在 resume 命令里就追平并自行放行，时限只要够走完一轮。
+	result, err := f.o.Resume(ctx, ResumeOptions{Timeout: 5 * time.Millisecond, ReleasePartial: true})
 	require.NoError(t, err)
 	require.True(t, result.TimedOut)
 	require.Equal(t, []string{Collector}, result.Released)
@@ -332,9 +380,6 @@ type stubLifecycle struct {
 }
 
 func (s stubLifecycle) Status(context.Context) (lifecycle.State, error) {
-	return lifecycle.State{}, nil
-}
-func (s stubLifecycle) Catchup(context.Context) (lifecycle.State, error) {
 	return lifecycle.State{}, nil
 }
 func (s stubLifecycle) Exec(ctx context.Context, req lifecycle.Request) (lifecycle.State, error) {

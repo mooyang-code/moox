@@ -6,7 +6,6 @@ import (
 
 	"github.com/mooyang-code/moox/modules/collector/internal/cloud/cloudtest"
 	"github.com/mooyang-code/moox/modules/collector/internal/cloud/tencentscf"
-	"github.com/mooyang-code/moox/modules/collector/internal/store"
 )
 
 // 假腾讯云在 cloudtest 包里（对账器的测试也用它），这里起几个本包测试沿用的名字。
@@ -31,10 +30,15 @@ func init() {
 	UseFastPollingForTest()
 }
 
+// testAccount 是测试里用的那一份云配置（与 moox.toml 的 scf_plan.cloud_account 等价）。
+func testAccount() Account {
+	return Account{AccountID: baselineAccount, CredentialSecretID: "fake-secret", COSRegion: "ap-guangzhou", COSBucket: "fake-bucket"}
+}
+
 // fakeCredentials 返回固定的假密钥。
 type fakeCredentials struct{}
 
-func (fakeCredentials) Resolve(_ context.Context, account store.CloudAccount) (Credential, error) {
+func (fakeCredentials) Resolve(_ context.Context, account Account) (Credential, error) {
 	if account.CredentialSecretID == "" {
 		return Credential{}, fmt.Errorf("没有密钥 ID")
 	}

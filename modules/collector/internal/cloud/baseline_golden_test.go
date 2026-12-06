@@ -10,7 +10,6 @@ import (
 
 	"github.com/mooyang-code/moox/modules/collector/internal/cloud/tencentscf"
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
-	"github.com/mooyang-code/moox/modules/collector/schema"
 	"github.com/stretchr/testify/require"
 )
 
@@ -33,8 +32,8 @@ const (
 var (
 	baselineRef         = tencentscf.FunctionRef{Region: "ap-singapore", Namespace: "moox-collector", FunctionName: baselineTimerName}
 	baselineBackfillRef = tencentscf.FunctionRef{Region: "ap-singapore", Namespace: "moox-collector", FunctionName: baselineBackfill}
-	timerRef            = FunctionRef{AccountID: baselineAccount, Region: baselineRef.Region, Namespace: baselineRef.Namespace, Name: baselineTimerName}
-	backfillRef         = FunctionRef{AccountID: baselineAccount, Region: baselineRef.Region, Namespace: baselineRef.Namespace, Name: baselineBackfill}
+	timerRef            = FunctionRef{Region: baselineRef.Region, Namespace: baselineRef.Namespace, Name: baselineTimerName}
+	backfillRef         = FunctionRef{Region: baselineRef.Region, Namespace: baselineRef.Namespace, Name: baselineBackfill}
 )
 
 // baselinePath 是金样文件里一条路径的记录。
@@ -91,8 +90,8 @@ func backfillEnvironment() map[string]string {
 func baselinePackage(version string) Package {
 	return Package{
 		PackageID: "moox-collector_" + version, PackageName: "collector", Version: version, Runtime: "CustomRuntime",
-		CloudAccountID: baselineAccount, COSRegion: "ap-guangzhou", COSBucket: "fake-bucket", COSPath: "/packages/collector-" + version + ".zip",
-		Status: store.FunctionPackageAvailable,
+		COSPath: "/packages/collector-" + version + ".zip",
+		Status:  store.FunctionPackageAvailable,
 	}
 }
 
@@ -110,19 +109,10 @@ func backfillSpec() FunctionSpec {
 	}
 }
 
-// newTestFunctions 用临时库（登记一个云账号）、假密钥与给定的腾讯云客户端构造 TencentFunctions。
+// newTestFunctions 用那一份云配置、假密钥与给定的腾讯云客户端构造 TencentFunctions。
 func newTestFunctions(t *testing.T, client SCFClient) *TencentFunctions {
 	t.Helper()
-	db, err := store.Open(&store.Options{Path: filepath.Join(t.TempDir(), "collector.db")})
-	require.NoError(t, err)
-	require.NoError(t, db.ApplySchema(schema.AllSQL()))
-	t.Cleanup(func() { _ = db.Close() })
-	require.NoError(t, db.CloudAccounts().Upsert(context.Background(), store.CloudAccount{
-		AccountID: baselineAccount, Provider: "tencent", CredentialSecretID: "fake-secret", COSRegion: "ap-guangzhou", COSBucket: "fake-bucket",
-	}))
-	functions := NewFunctions(db, fakeCredentials{})
-	functions.newClient = func(Credential) SCFClient { return client }
-	return functions
+	return NewFunctionsWithClient(testAccount(), fakeCredentials{}, func(Credential) SCFClient { return client })
 }
 
 // baselineIndex 返回第一条以 prefix 开头的写请求的位置，没有返回 -1。

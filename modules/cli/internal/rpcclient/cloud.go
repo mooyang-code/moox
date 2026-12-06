@@ -8,14 +8,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strings"
 	"time"
 
 	collectorpb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
 	"google.golang.org/protobuf/proto"
 )
 
-// 云账号、代码包与云函数（CollectMgr）：Collector 直接调腾讯云，密钥本身在 Admin 的 SecretMgr，这里只登记密钥 ID。
+// 代码包与云函数（CollectMgr）：Collector 直接调腾讯云，用的云账号来自它自己的配置（scf_plan.cloud_account）。
 
 const collectMgrService = "trpc.moox.collector.CollectMgr"
 
@@ -39,35 +38,6 @@ func CloudFunctionDrifted(f *collectorpb.CloudFunction) bool {
 		return true
 	}
 	return f.GetUnplanned() || f.GetReadError() != "" || !f.GetExists() || !f.GetTimerMatches() || !f.GetPackageLatest() || !f.GetEnvironmentMatches()
-}
-
-// ListCloudAccounts 返回云账号（不含密钥明文）；provider 非空时只留这个厂商的（目前只有 tencent）。
-func (c *Client) ListCloudAccounts(ctx context.Context, provider string) ([]*collectorpb.CloudAccount, error) {
-	rsp := &collectorpb.ListCloudAccountsRsp{}
-	if err := c.InvokeChecked(ctx, collectMgrService, "ListCloudAccounts", &collectorpb.ListCloudAccountsReq{}, rsp); err != nil {
-		return nil, err
-	}
-	provider = strings.TrimSpace(provider)
-	accounts := make([]*collectorpb.CloudAccount, 0, len(rsp.GetAccounts()))
-	for _, account := range rsp.GetAccounts() {
-		if provider == "" || account.GetProvider() == provider {
-			accounts = append(accounts, account)
-		}
-	}
-	return accounts, nil
-}
-
-// CreateCloudAccount 登记一个腾讯云账号与代码包上传用的 COS 桶（只登记密钥 ID，不含 SecretID/SecretKey）；
-// 同 ID 的账号已存在时 Collector 拒绝。
-func (c *Client) CreateCloudAccount(ctx context.Context, account *collectorpb.CloudAccount) (*collectorpb.CloudAccount, error) {
-	rsp := &collectorpb.CreateCloudAccountRsp{}
-	if err := c.InvokeChecked(ctx, collectMgrService, "CreateCloudAccount", &collectorpb.CreateCloudAccountReq{Account: account}, rsp); err != nil {
-		return nil, err
-	}
-	if strings.TrimSpace(rsp.GetAccount().GetAccountId()) == "" {
-		return nil, fmt.Errorf("CreateCloudAccount 没有返回账号")
-	}
-	return rsp.GetAccount(), nil
 }
 
 // ListFunctionPackages 返回全局代码包列表，按上传先后倒序。

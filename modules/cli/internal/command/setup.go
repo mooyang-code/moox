@@ -37,8 +37,7 @@ type setupDeps struct {
 	validate       func(context.Context, *setupSnapshot) (setupvalidate.Result, error)
 	trustHost      func(context.Context, *setupSnapshot, string, string) error
 	// applySecrets 把秘密文件里的默认腾讯云密钥写进管理台（只建不改）。
-	applySecrets          func(context.Context, *setupSnapshot) (setupclient.ApplyResult, error)
-	registerCloudAccounts func(context.Context, *setupSnapshot) (*setupCloudAccountSummary, error)
+	applySecrets func(context.Context, *setupSnapshot) (setupclient.ApplyResult, error)
 	// ensureSCFPlan 的最后一个参数是源码或产物包目录：云函数代码包从它下面的 modules/collector 构建。
 	ensureSCFPlan   func(context.Context, *setupSnapshot, string) (*setupSCFPlanSummary, error)
 	login           func(context.Context, *setupSnapshot) (setupclient.LoginResult, error)
@@ -216,7 +215,6 @@ func completeSetupDeps(deps setupDeps) setupDeps {
 	fillSetupDep(&deps.validate, defaults.validate)
 	fillSetupDep(&deps.trustHost, defaults.trustHost)
 	fillSetupDep(&deps.applySecrets, defaults.applySecrets)
-	fillSetupDep(&deps.registerCloudAccounts, defaults.registerCloudAccounts)
 	fillSetupDep(&deps.ensureSCFPlan, defaults.ensureSCFPlan)
 	fillSetupDep(&deps.login, defaults.login)
 	fillSetupDep(&deps.openInitStorage, defaults.openInitStorage)
@@ -301,7 +299,6 @@ func defaultSetupDeps() setupDeps {
 		validate:              defaultSetupValidate,
 		trustHost:             defaultSetupTrustHost,
 		applySecrets:          defaultSetupApplySecrets,
-		registerCloudAccounts: defaultSetupRegisterCloudAccounts,
 		ensureSCFPlan:         defaultSetupEnsureSCFPlan,
 		openInitStorage:       defaultOpenSetupInitStorage,
 		openInitFactor: func(ctx context.Context, snapshot *setupSnapshot) (setupInitFactor, error) {

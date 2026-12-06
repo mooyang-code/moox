@@ -20,13 +20,13 @@ func (f stubInvoker) Invoke(ctx context.Context, service, method string, req, rs
 }
 
 func TestInvokeCheckedAndHasRetCode(t *testing.T) {
-	err := InvokeChecked(context.Background(), nil, collectMgrService, "ListCloudAccounts", &collectorpb.ListCloudAccountsReq{}, &collectorpb.ListCloudAccountsRsp{})
+	err := InvokeChecked(context.Background(), nil, collectMgrService, "ListFunctionPackages", &collectorpb.ListFunctionPackagesReq{}, &collectorpb.ListFunctionPackagesRsp{})
 	require.ErrorContains(t, err, "SSH gateway")
 
 	var gotMeta gatewayclient.CallMetadata
 	gw := stubInvoker(func(ctx context.Context, service, method string, _ any, rsp any) error {
 		gotMeta = gatewayclient.CallMetadataFromContext(ctx)
-		out := rsp.(*collectorpb.ListCloudAccountsRsp)
+		out := rsp.(*collectorpb.ListFunctionPackagesRsp)
 		switch method {
 		case "ok":
 			out.RetInfo = &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS}
@@ -48,32 +48,32 @@ func TestInvokeCheckedAndHasRetCode(t *testing.T) {
 		invoked = true
 		return nil
 	})
-	err = InvokeChecked(context.Background(), guardGW, collectMgrService, "nil_rsp", &collectorpb.ListCloudAccountsReq{}, nil)
+	err = InvokeChecked(context.Background(), guardGW, collectMgrService, "nil_rsp", &collectorpb.ListFunctionPackagesReq{}, nil)
 	require.ErrorContains(t, err, "response message is nil")
 	assert.False(t, invoked, "nil rsp 必须在调用底层网关前拦截")
 
-	var typedNilRsp *collectorpb.ListCloudAccountsRsp
-	err = InvokeChecked(context.Background(), guardGW, collectMgrService, "typed_nil_rsp", &collectorpb.ListCloudAccountsReq{}, typedNilRsp)
+	var typedNilRsp *collectorpb.ListFunctionPackagesRsp
+	err = InvokeChecked(context.Background(), guardGW, collectMgrService, "typed_nil_rsp", &collectorpb.ListFunctionPackagesReq{}, typedNilRsp)
 	require.ErrorContains(t, err, "response message is nil")
 	assert.False(t, invoked, "typed-nil rsp 必须在调用底层网关前拦截")
 
-	require.NoError(t, client.InvokeChecked(context.Background(), collectMgrService, "ok", &collectorpb.ListCloudAccountsReq{}, &collectorpb.ListCloudAccountsRsp{}))
+	require.NoError(t, client.InvokeChecked(context.Background(), collectMgrService, "ok", &collectorpb.ListFunctionPackagesReq{}, &collectorpb.ListFunctionPackagesRsp{}))
 	assert.Equal(t, "crypto", gotMeta.SpaceID)
 	assert.Equal(t, "control", gotMeta.HostID)
 
-	err = client.InvokeChecked(context.Background(), collectMgrService, "missing", &collectorpb.ListCloudAccountsReq{}, &collectorpb.ListCloudAccountsRsp{})
+	err = client.InvokeChecked(context.Background(), collectMgrService, "missing", &collectorpb.ListFunctionPackagesReq{}, &collectorpb.ListFunctionPackagesRsp{})
 	require.ErrorContains(t, err, "ret_info")
 
-	err = client.InvokeChecked(context.Background(), collectMgrService, "not_found", &collectorpb.ListCloudAccountsReq{}, &collectorpb.ListCloudAccountsRsp{})
+	err = client.InvokeChecked(context.Background(), collectMgrService, "not_found", &collectorpb.ListFunctionPackagesReq{}, &collectorpb.ListFunctionPackagesRsp{})
 	require.True(t, HasRetCode(err, commonpb.ErrorCode_NOT_FOUND))
 	require.True(t, HasRetCode(fmt.Errorf("wrapped: %w", err), commonpb.ErrorCode_NOT_FOUND))
 	require.False(t, HasRetCode(err, commonpb.ErrorCode_CONFLICT))
 
-	err = client.InvokeChecked(context.Background(), collectMgrService, "blank_msg", &collectorpb.ListCloudAccountsReq{}, &collectorpb.ListCloudAccountsRsp{})
+	err = client.InvokeChecked(context.Background(), collectMgrService, "blank_msg", &collectorpb.ListFunctionPackagesReq{}, &collectorpb.ListFunctionPackagesRsp{})
 	require.True(t, HasRetCode(err, commonpb.ErrorCode_CONFLICT))
 	require.Equal(t, "blank_msg: CONFLICT (code 14)", err.Error())
 
-	err = client.InvokeChecked(context.Background(), collectMgrService, "transport", &collectorpb.ListCloudAccountsReq{}, &collectorpb.ListCloudAccountsRsp{})
+	err = client.InvokeChecked(context.Background(), collectMgrService, "transport", &collectorpb.ListFunctionPackagesReq{}, &collectorpb.ListFunctionPackagesRsp{})
 	require.ErrorContains(t, err, "connection refused")
 	require.False(t, HasRetCode(err, commonpb.ErrorCode_INNER_ERR))
 }

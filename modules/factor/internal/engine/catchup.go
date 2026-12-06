@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/factor/internal/periodclock"
+	"github.com/mooyang-code/moox/packages/lifecycle"
 	"github.com/mooyang-code/moox/packages/tracecontext"
 	"trpc.group/trpc-go/trpc-go/log"
 )
@@ -27,15 +28,38 @@ func (r *Runtime) runCatchup(ctx context.Context) {
 		if consumer == nil || !r.active() {
 			continue
 		}
+		// 恢复追赶中记下推进前的水位：这一轮真有进展才请求刷新生命周期（见下）。
+		var before map[string]time.Time
+		if r.life != nil && r.life.Stage() == lifecycle.StageResuming {
+			before = map[string]time.Time{}
+		}
 		var behind []string
 		for _, state := range r.continuity.States() {
 			if state.Behind() && (only == "" || state.TaskID == only) {
 				behind = append(behind, state.TaskID)
+				if before != nil {
+					before[state.TaskID] = state.CommittedThrough
+				}
 			}
 		}
 		// 一次追赶是一轮：按任务并发的推进共用这一轮的号。
 		advanceAll(tracecontext.Start(ctx, ""), behind, r.cfg.Pipeline.PeriodBudgetMax, consumer.Advance)
+		// 水位往前走了就立刻推进一次生命周期：追平判定读的就是这个水位，不请求刷新要等下一次周期刷新（30 秒）才放行。
+		// 只在有进展时请求：卡住的任务每轮都请求的话，刷新与追赶会互相唤醒成一个热循环。
+		if len(before) > 0 && r.watermarkAdvanced(before) {
+			r.refreshLifecycleSoon()
+		}
 	}
+}
+
+// watermarkAdvanced 报告这一轮追赶里有没有任务的水位真的往前走了；before 是推进前各任务的水位。
+func (r *Runtime) watermarkAdvanced(before map[string]time.Time) bool {
+	for _, state := range r.continuity.States() {
+		if was, ok := before[state.TaskID]; ok && state.CommittedThrough.After(was) {
+			return true
+		}
+	}
+	return false
 }
 
 // advanceAll 并发推进各任务的追赶：任务之间互不依赖，每个任务内部仍按期次串行（Advance 走任务自己的串行通道）。
@@ -107,6 +131,9 @@ func (r *Runtime) onBackfilled(spaceID string, payload *eventpb.CollectorKlineBa
 	if r.kickGap != nil {
 		r.kickGap()
 	}
+	// 恢复追赶中，补采（Collector 的 catchup 作业）每写完一段都可能让卡住的水位重新能走：立刻推进一次生命周期，
+	// 把新的进度和阻塞原因报出去，不等下一次周期刷新。
+	r.refreshLifecycleSoon()
 }
 
 // axisRange 把真实时间的 [from, to) 换到任务的时间轴上。

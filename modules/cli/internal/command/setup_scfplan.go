@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -29,16 +28,13 @@ type setupSCFPlanSpaceResult struct {
 	// Version 是这次要用的代码包版本（发布版本加提交号）。
 	Version   string `json:"version"`
 	PackageID string `json:"package_id,omitempty"`
-	// Action 是 exists（最新可用包就是这次的版本，不重复上传）、uploaded（上传了这次的版本）、
-	// skipped（云账号还没登记进 Collector，没有上传）或 failed。
+	// Action 是 exists（最新可用包就是这次的版本，不重复上传）、uploaded（上传了这次的版本）或 failed。
 	Action  string `json:"action"`
 	Warning string `json:"warning,omitempty"`
 }
 
 // scfPlanPackages 是对代码包的操作，抽出来便于测试。
 type scfPlanPackages interface {
-	// AccountRegistered 返回云账号是否已登记进 Collector：Collector 用 scf_plan 的云账号上传代码包，没登记时上传必然失败。
-	AccountRegistered(ctx context.Context, accountID string) (bool, error)
 	// Latest 返回指定名称的最新可用代码包（代码包全局共享，不分空间），没有时返回 nil。
 	Latest(ctx context.Context, name string) (*collectorpb.FunctionPackage, error)
 	// Upload 构建并上传一个代码包，返回 package_id。
@@ -68,7 +64,7 @@ func scfPackageUploadCommand(manifest *topology.Config) string {
 // 不是或还没有就构建并上传。Collector 按包名取最新包，落后的函数自动换成新包，不需要改配置。
 // setup init 与已装好系统的保留更新（setup install --keep 的最后一步）都调它。
 // 代码包从 sourceRoot 下的 modules/collector 构建（产物包目录里按清单下载预编译的函数程序）。
-// 构建或上传失败时结果记入摘要（Status 为 failed），云账号还没登记时跳过上传（Status 为 skipped），由调用方决定是否阻断。
+// 构建或上传失败时结果记入摘要（Status 为 failed），由调用方决定是否阻断。
 func defaultSetupEnsureSCFPlan(ctx context.Context, snapshot *setupSnapshot, sourceRoot string) (*setupSCFPlanSummary, error) {
 	if snapshot == nil {
 		return nil, fmt.Errorf("scf_plan：缺少部署配置")
@@ -93,9 +89,9 @@ func ensureSCFPlanPackages(ctx context.Context, manifest *topology.Config, packa
 	// 所有空间共享同一个全局代码包名，只查询和上传一次。
 	packageName := scfPlanPackageName(manifest)
 	pkgCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
-	action, packageID, warning := ensureSharedSCFPackage(pkgCtx, packages, manifest.SCFCloudAccount().AccountID, packageName, version)
+	action, packageID, warning := ensureSharedSCFPackage(pkgCtx, packages, packageName, version)
 	cancel()
-	if action == "failed" || action == "skipped" {
+	if action == "failed" {
 		summary.Status = action
 	}
 	for _, space := range manifest.SCFPlan.Spaces {
@@ -112,16 +108,9 @@ func ensureSCFPlanPackages(ctx context.Context, manifest *topology.Config, packa
 }
 
 // ensureSharedSCFPackage 检查并按需上传全部空间共用的代码包，返回 Action、package_id 与警告。
-// 云账号还没登记进 Collector 时跳过上传：保留更新不登记云账号，新开云函数采集或换了云账号要先跑 setup init。
+// 云账号只在 moox.toml 的 [scf_plan.cloud_account] 里配，不入库，所以这里不需要核对登记状态。
 // 本地构建（版本号以 dev- 开头）凭版本号看不出代码变没变（未提交的改动、取不到提交号时都是同一个版本号），每次都重新上传。
-func ensureSharedSCFPackage(ctx context.Context, packages scfPlanPackages, accountID, packageName, version string) (action, packageID, warning string) {
-	registered, err := packages.AccountRegistered(ctx, accountID)
-	if err != nil {
-		return "failed", "", "查询云账号失败：" + err.Error()
-	}
-	if !registered {
-		return "skipped", "", fmt.Sprintf("云账号 %s 还没登记进 Collector，没有上传云函数代码包；先运行 moox-cli setup init（登记云账号并上传代码包）", accountID)
-	}
+func ensureSharedSCFPackage(ctx context.Context, packages scfPlanPackages, packageName, version string) (action, packageID, warning string) {
 	latest, err := packages.Latest(ctx, packageName)
 	if err != nil {
 		return "failed", "", "查询代码包失败：" + err.Error()
@@ -144,14 +133,6 @@ type adminSCFPlanPackages struct {
 
 func (a adminSCFPlanPackages) client() *rpcclient.Client {
 	return &rpcclient.Client{Gateway: a.gateway}
-}
-
-func (a adminSCFPlanPackages) AccountRegistered(ctx context.Context, accountID string) (bool, error) {
-	accounts, err := a.client().ListCloudAccounts(ctx, "tencent")
-	if err != nil {
-		return false, err
-	}
-	return slices.ContainsFunc(accounts, func(account *collectorpb.CloudAccount) bool { return account.GetAccountId() == accountID }), nil
 }
 
 func (a adminSCFPlanPackages) Latest(ctx context.Context, name string) (*collectorpb.FunctionPackage, error) {

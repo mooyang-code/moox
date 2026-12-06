@@ -352,21 +352,9 @@ components:
           # 手工登记标的下架（补漏报和演练）：交易的下架名单页（经控制台）和 moox-cli。
           - name: RegisterDelistNotice
             space_policy: global
-          # 云账号与代码包（管理台运行状态页“函数”区的两个对话框、moox-cli）；列出云函数的期望与读回。
-          - name: ListCloudAccounts
-            space_policy: global
-            read_only: true
-          - name: CreateCloudAccount
-            space_policy: global
-          - name: UpdateCloudAccount
-            space_policy: global
-          # 删云账号前要确认它在配置的各地域里没有建过的函数（取凭证、列命名空间、逐个命名空间列函数）；小于管理台的 30 秒请求超时。
-          - name: DeleteCloudAccount
-            space_policy: global
-            timeout_ms: 25000
-          - name: ListCloudRegions
-            space_policy: global
-            read_only: true
+          # 代码包（管理台运行状态页“函数”区的对话框、moox-cli）；列出云函数的期望与读回。
+          # 云账号不在这里：全系统只有 moox.toml 的 [scf_plan.cloud_account] 那一份云配置，改完重新部署。
+          # 可用地域也没有接口：它是编在二进制里的静态表（packages/tencentenv），要用的进程直接读。
           - name: InitPackageUpload
             space_policy: global
           - name: CompletePackageUpload
@@ -388,12 +376,11 @@ components:
             operators: [moox-cli]
             timeout_ms: 120000
           # 模块生命周期：管理台与命令行都能读；暂停、恢复、放行只给命令行（moox-cli lifecycle、system）。
-          # 读追赶进度（system resume 每次轮询都带 refresh_catchup）要对每个空间把整个暂停区间跑一遍 K 线核对，
-          # 与 CheckKline、SubmitKlineBackfill 同一量级，给 330 秒；暂停要等 SCF 定时器停用确认与在途补采分块结束（最长 5 分钟）。
+          # 读状态只回报内存里的快照，用默认超时；恢复与放行要跑一遍 K 线核对，暂停还要等 SCF 定时器停用确认
+          # 与在途补采分块结束（最长 5 分钟），所以 ControlLifecycle 给 330 秒。
           - name: GetLifecycle
             space_policy: global
             read_only: true
-            timeout_ms: 330000
           - name: ControlLifecycle
             space_policy: global
             operators: [moox-cli]
@@ -693,10 +680,10 @@ components:
             read_only: true
           - name: SetStrategyDisplaySettings
           # 模块生命周期：管理台与命令行都能读；暂停、恢复、放行只给命令行。暂停要等在途求值结束、目标发布完（最长 30 秒）。
+          # 读状态只回报内存里的快照，用默认超时。
           - name: GetLifecycle
             space_policy: global
             read_only: true
-            timeout_ms: 60000
           - name: ControlLifecycle
             space_policy: global
             operators: [moox-cli]
@@ -1025,10 +1012,10 @@ components:
           - name: TriggerDigestNow
             timeout_ms: 25000
           # 模块生命周期：管理台与命令行都能读；暂停、恢复、放行只给命令行。暂停要等在途订单提交结束（最长 30 秒）。
+          # 读状态只回报内存里的快照，用默认超时。
           - name: GetLifecycle
             space_policy: global
             read_only: true
-            timeout_ms: 60000
           - name: ControlLifecycle
             space_policy: global
             operators: [moox-cli]
