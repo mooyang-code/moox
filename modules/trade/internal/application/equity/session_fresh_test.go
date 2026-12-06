@@ -112,6 +112,33 @@ func TestStockEquityStillRequiresRecentBalanceSync(t *testing.T) {
 	require.ErrorContains(t, service.SampleAccount(context.Background(), "stock-1"), "stale Spot balance snapshot")
 }
 
+// 降级用的最后已知价按报价的新鲜度规则判断：时段外按收盘价规则，夜里不会过了 90 秒就失效；
+// 仍在交易、暂时取价失败时用它顶上，不发关注项；停止交易照旧发关注项；到了下一个交易时段就不再沿用。
+func TestDegradedLastPriceFollowsSession(t *testing.T) {
+	session, err := ashare.NewSession()
+	require.NoError(t, err)
+	account := store.TradingAccountRecord{Exchange: "ashare"}
+	freshAt := func(now time.Time) func(time.Time) bool {
+		service := &Service{
+			Now:       func() time.Time { return now },
+			Exchanges: sessionCatalog{exchange.ExchangeAShare: {Exchange: exchange.ExchangeAShare, Session: session}},
+		}
+		return service.quoteFresh(account)
+	}
+	last := execution.LastPrice{Price: shared.MustDecimal("10"), At: beijing("2026-11-06 15:00:03")}
+	night := freshAt(beijing("2026-11-07 03:00:00"))
+	value, err := execution.DegradedPrice(context.Background(), execution.ValuationQuoteFailed, last, night, nil, context.DeadlineExceeded)
+	require.NoError(t, err)
+	require.Equal(t, "10", value.Price.String())
+	require.True(t, value.Transient, "仍在交易、暂时取价失败时用最后已知价顶上，不发关注项")
+	halted, err := execution.DegradedPrice(context.Background(), execution.ValuationNotTrading, last, night, nil, context.DeadlineExceeded)
+	require.NoError(t, err)
+	require.False(t, halted.Transient, "停止交易照旧发关注项")
+	monday := freshAt(beijing("2026-11-09 10:00:00"))
+	_, err = execution.DegradedPrice(context.Background(), execution.ValuationQuoteFailed, last, monday, nil, context.DeadlineExceeded)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+}
+
 // 时段内照原来的 90 秒：两分钟前的报价过期，估值失败（降级规则里也没有可用的最后已知价）。
 func TestStockEquityInSessionUsesNormalWindow(t *testing.T) {
 	now := beijing("2026-11-06 10:00:00")

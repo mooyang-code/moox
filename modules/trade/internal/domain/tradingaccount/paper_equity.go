@@ -50,8 +50,9 @@ func PaperMarginPoolAdjustment(usesMargin bool, usedMargin, unrealizedPnL shared
 	return pnl.Sub(usedMargin)
 }
 
-// PaperEquityInput 是模拟盘账户快照（余额、可用资金、已占保证金、未实现盈亏、总权益）的唯一权威计算输入。
-// 模拟盘适配器实时估值、关闭模拟盘静态刷新均调用 ComputePaperEquity，保证口径完全一致。
+// PaperEquityInput 是模拟盘账户快照（余额、可用资金、已占保证金、未实现盈亏）的唯一权威计算输入。
+// 模拟盘适配器的实时快照、关闭模拟盘时的静态刷新都调用 ComputePaperEquity，保证口径完全一致。
+// 现货、股票持仓不在这里估值：含持仓市值的权益只由统一权益公式算（application/equity）。
 type PaperEquityInput struct {
 	SettlementAsset   string
 	HasBalanceMarket  bool
@@ -60,8 +61,6 @@ type PaperEquityInput struct {
 	Locked            map[string]shared.Decimal
 	// T1Locked 为 A 股等 T+1 场所当日买入不可卖数量（可选）。
 	T1Locked map[string]shared.Decimal
-	// AssetPrices 为非结算资产的估值价（资产 -> 结算币单价）；缺失资产不计市值。
-	AssetPrices map[string]shared.Decimal
 	// UsedMargin 与 UnrealizedPnL 为合约持仓汇总（可由 PaperPositionValuation 逐仓累加得到）。
 	UsedMargin    shared.Decimal
 	UnrealizedPnL shared.Decimal
@@ -69,7 +68,8 @@ type PaperEquityInput struct {
 	PreserveCachedEquity *shared.Decimal
 }
 
-// PaperEquitySnapshot 是 ComputePaperEquity 的计算结果。
+// PaperEquitySnapshot 是 ComputePaperEquity 的计算结果。Equity 是结算资产加合约浮盈亏，不含现货、股票持仓市值，
+// 只对纯合约账户是完整权益（关闭模拟盘时用它）。
 type PaperEquitySnapshot struct {
 	Balances       []exchange.AssetBalance
 	Equity         shared.Decimal
@@ -78,22 +78,10 @@ type PaperEquitySnapshot struct {
 	UnrealizedPnL  shared.Decimal
 }
 
-// ComputePaperEquity 是模拟盘账户权益、可用资金与余额视图的唯一权威计算函数。
+// ComputePaperEquity 是模拟盘账户可用资金与余额视图的唯一权威计算函数。
 func ComputePaperEquity(input PaperEquityInput) PaperEquitySnapshot {
 	settlement := input.Totals[input.SettlementAsset]
 	lockedSettlement := input.Locked[input.SettlementAsset]
-
-	heldValues := shared.Zero()
-	if input.HasBalanceMarket {
-		for asset, balance := range input.Totals {
-			if asset == "" || asset == input.SettlementAsset || balance.IsZero() {
-				continue
-			}
-			if price, ok := input.AssetPrices[asset]; ok && !price.IsZero() {
-				heldValues = heldValues.Add(balance.Mul(price))
-			}
-		}
-	}
 
 	usedMargin := shared.Zero()
 	unrealizedPnL := shared.Zero()
@@ -105,7 +93,6 @@ func ComputePaperEquity(input PaperEquityInput) PaperEquitySnapshot {
 	equity := ComputeAccountEquity(AccountEquityInput{
 		SettlementNet: settlement,
 		UnrealizedPnL: unrealizedPnL,
-		HeldValues:    heldValues,
 	})
 	if input.HasBalanceMarket && input.PreserveCachedEquity != nil {
 		equity = *input.PreserveCachedEquity
