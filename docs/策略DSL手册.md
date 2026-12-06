@@ -644,7 +644,7 @@ portfolio: {leverage: 1}
 | `method` | 比例怎么来 | 适合 |
 | --- | --- | --- |
 | `fixed` | 直接用 `ratios`，不随业绩变；可配 `timing`、`step` | 固定比例 |
-| `rotation` | 每期按成员净值上的因子排名，取前 `top` 名平分 | 业绩轮动 |
+| `rotation` | 每期按成员净值上的因子排名，取前 `top` 名平分；可配 `timing`、`step` | 业绩轮动 |
 | `drift` | 比例随各成员持仓价值的自然变化漂移，再按两侧各自的规则拉回目标构成 | 多空长期持有、让盈利成员自然变大 |
 
 `ratios` 要覆盖所有成员（不分配的写 0），可以不归一，总敞口受 `portfolio.leverage` 约束。
@@ -1152,7 +1152,7 @@ portfolio: {max_missing: 0.2}
   需要前复权价本身时，以当前这一根为基准换算：k 根之前的前复权收盘价是 `delay(close, k) * delay(adj_factor, k) / adj_factor`。不要在策略表达式里拿不复权的 `close` 跨除权日比较。
 - **日线次日 08:00 才到**：交易日 D 的日线在北京时间 D+1 日 08:00 采集。D 日盘中每一根 5m 读的是 D−1 日的日线（当天 08:00 已到齐）；D 日 15:00 收盘的那一根要读 D 日的日线，会等到 D+1 日 08:00 之后才求值，结果在次日开盘前给出。
   所以这个例子里“每 5 个交易日的第一根”用的是上一交易日收盘后的日线数据。
-- **日线缺了一天**：日线实时采集失败时，自动补采要再过一天才补上，这期间来源列按缺数处理。不想因此清仓的规则配 `on_missing: {keep_bars: N}`（7.3 节），或者手工补采。
+- **日线缺了一天**：日线实时采集失败时，下一轮自动补采扫描（D+1 日 08:00 过允许迟到后几分钟内）就会建补采作业，补采失败的每 5 分钟重新发现、重新补；补上之前来源列按缺数处理。不想因此清仓的规则配 `on_missing: {keep_bars: N}`（7.3 节），或者手工补采。
 - **绑定**：创建实例时给两个因子任务，`--factor-task equity=<5m 因子任务> --factor-task daily:equity=<日线因子任务>`。A 股的来源只能是 `1d`，主帧必须是日内周期。
 - **市值、估值、筹码**：内置因子库里有 `total_mv`、`float_mv`、`pe_ttm`、`pb`、`ps_ttm`、`dv_ratio` 和 `chip_profit_ratio`、`chip_avg_cost`、`chip_concentration`（清单与口径见 `skills/moox/references/ashare-daily.md` 第 4 节），加进日线因子任务后同样用 `daily.因子名` 读。例如在上面的规则里选小市值、剔除亏损股、只要多数筹码获利的：
 
@@ -1177,6 +1177,33 @@ portfolio: {max_missing: 0.2}
   ```
 
   大盘资金流接口仅提供最近约 120 个交易日历史（上线初期引用 `mkt_*` 的策略只能回放该窗口扣除因子回看后的区间）；宏观货币供应量自 `2008-02-16` 起有值、按统计月次月 16 日生效。`scale` 引用的列缺数时持有标的按缺数出场，需要容忍偶发缺数可配合 `on_missing: {keep_bars: N}`。
+
+### 12.12 业绩轮动，叠加择时与步长
+
+```yaml
+name: rotation_timing_step_pool
+bar: 1h
+strategy_pool:
+  members:
+    - {id: trend, strategy: strategy_trend}
+    - {id: reversal, strategy: strategy_reversal}
+    - {id: carry, strategy: strategy_carry}
+  allocation:
+    method: rotation
+    rotation:
+      factors:
+        - {name: return, window: 72, weight: 2}
+        - {name: drawdown, window: 168, weight: 1}
+      top: 2
+  timing: {window: 48}
+  step: 0.25
+  fees: {spot_bps: 10, swap_bps: 6}
+portfolio: {leverage: 1}
+```
+
+- 每期先按成员净值排名，取前 2 名各分 0.5（9.3 节）；再乘择时系数，净值没站上 48 期均线的成员这一期比例为 0（9.2 节）；最后按步长把每个成员相对上期比例的变化限制在 0.25 以内。
+- 推演：上期 `trend` 0.5、`reversal` 0.5、`carry` 0；本期排名换成 `trend`、`carry`，但 `carry` 的净值在均线之下，择时后目标是 `trend` 0.5、`reversal` 0、`carry` 0；步长之后实际是 `trend` 0.5、`reversal` 0.25、`carry` 0，总敞口降到 0.75，余下留现金。
+- `timing`、`step` 写在 `strategy_pool` 下、与 `allocation` 同级；`drift` 不能写这两项。
 
 ## 13. 报错速查
 
