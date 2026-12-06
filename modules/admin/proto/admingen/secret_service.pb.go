@@ -744,6 +744,8 @@ func (x *CreateSecretRsp) GetSecretId() string {
 	return ""
 }
 
+// UpdateSecretReq 整体更新一条秘钥：除 secret_value 外各字段都按请求写入（description、key_id、provider 可以清空）；
+// name、category 必填，secret_type 为空记为 api_key。状态用 ToggleSecretStatus 修改。
 type UpdateSecretReq struct {
 	state         protoimpl.MessageState
 	sizeCache     protoimpl.SizeCache
@@ -754,7 +756,7 @@ type UpdateSecretReq struct {
 	Description string `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
 	KeyId       string `protobuf:"bytes,4,opt,name=key_id,json=keyId,proto3" json:"key_id,omitempty"`
 	SecretValue string `protobuf:"bytes,5,opt,name=secret_value,json=secretValue,proto3" json:"secret_value,omitempty"` // 为空表示不修改秘钥值
-	ExtraConfig string `protobuf:"bytes,6,opt,name=extra_config,json=extraConfig,proto3" json:"extra_config,omitempty"`
+	ExtraConfig string `protobuf:"bytes,6,opt,name=extra_config,json=extraConfig,proto3" json:"extra_config,omitempty"` // JSON 对象，为空记为 {}；敏感项仍是脱敏占位 ****** 时沿用原值
 	Category    string `protobuf:"bytes,7,opt,name=category,proto3" json:"category,omitempty"`
 	Provider    string `protobuf:"bytes,8,opt,name=provider,proto3" json:"provider,omitempty"`
 	SecretType  string `protobuf:"bytes,9,opt,name=secret_type,json=secretType,proto3" json:"secret_type,omitempty"`

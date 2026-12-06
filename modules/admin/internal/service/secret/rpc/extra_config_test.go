@@ -1,9 +1,11 @@
 package rpc
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 
+	pb "github.com/mooyang-code/moox/modules/admin/proto/admingen"
 	"github.com/stretchr/testify/require"
 )
 
@@ -69,4 +71,87 @@ func TestExtraConfigMergeRejectsAmbiguousArrayPlaceholders(t *testing.T) {
 	added, err := mergeExtraConfig(stored, `{"accounts":[{"name":"a","token":"ta"},{"name":"b","token":"tb"},{"name":"c","token":"tc"}]}`)
 	require.NoError(t, err)
 	require.Contains(t, added, `"tc"`)
+}
+
+// extra_config 整段必须恰好是一个 JSON 对象：数组、标量、null、对象后面还有内容都不行；合并时提交值不是对象直接报错。
+func TestExtraConfigMustBeJSONObject(t *testing.T) {
+	for _, raw := range []string{`[]`, `"text"`, `42`, `null`, `not json`, `{"a":1} {"b":2}`, `{"a":1} trailing`} {
+		_, err := decodeExtraConfig(raw)
+		require.ErrorIs(t, err, errExtraConfigNotObject, raw)
+		_, err = mergeExtraConfig(`{"a":1}`, raw)
+		require.ErrorIs(t, err, errExtraConfigNotObject, raw)
+	}
+	object, err := decodeExtraConfig(" {\"a\":1}\n")
+	require.NoError(t, err)
+	require.Contains(t, object, "a")
+}
+
+// 创建与更新都拒绝不是 JSON 对象的 extra_config；留空记为 "{}"。
+func TestCreateAndUpdateRejectNonObjectExtraConfig(t *testing.T) {
+	svc, secretDAO, _ := newTestSecretRPCService(t)
+	ctx := context.Background()
+	for _, raw := range []string{`["a"]`, `"text"`, `{"a":1} x`} {
+		rsp, err := svc.CreateSecret(ctx, &pb.CreateSecretReq{Secret: &pb.Secret{Name: "n", Category: "other", SecretValue: "v", ExtraConfig: raw}})
+		require.NoError(t, err)
+		require.Equal(t, pb.ErrorCode_INVALID_PARAM, rsp.GetRetInfo().GetCode(), raw)
+	}
+	created, err := svc.CreateSecret(ctx, &pb.CreateSecretReq{Secret: &pb.Secret{Name: "n", Category: "other", SecretValue: "v"}})
+	require.NoError(t, err)
+	require.Equal(t, pb.ErrorCode_SUCCESS, created.GetRetInfo().GetCode(), created.GetRetInfo().GetMsg())
+	stored, err := secretDAO.FindByID(ctx, created.GetSecretId())
+	require.NoError(t, err)
+	require.Equal(t, "{}", stored.ExtraConfig)
+
+	update := &pb.UpdateSecretReq{SecretId: created.GetSecretId(), Name: "n", Category: "other", ExtraConfig: `[1]`}
+	rsp, err := svc.UpdateSecret(ctx, update)
+	require.NoError(t, err)
+	require.Equal(t, pb.ErrorCode_INVALID_PARAM, rsp.GetRetInfo().GetCode())
+}
+
+// 更新是整体替换：只有 secret_value 留空表示不改；描述、标识、提供方可以清空，名称与分类必填。
+func TestUpdateSecretReplacesFieldsExceptEmptySecretValue(t *testing.T) {
+	svc, secretDAO, _ := newTestSecretRPCService(t)
+	ctx := context.Background()
+	created, err := svc.CreateSecret(ctx, &pb.CreateSecretReq{Secret: &pb.Secret{
+		Name: "对象存储", Description: "旧描述", Category: "other", Provider: "s3", SecretType: "api_key",
+		KeyId: "AK-old", SecretValue: "plain-secret", ExtraConfig: `{"endpoint":"https://s3.example.test","token":"t-1"}`,
+	}})
+	require.NoError(t, err)
+	require.Equal(t, pb.ErrorCode_SUCCESS, created.GetRetInfo().GetCode(), created.GetRetInfo().GetMsg())
+	id := created.GetSecretId()
+
+	for name, req := range map[string]*pb.UpdateSecretReq{
+		"名称为空": {SecretId: id, Category: "other"},
+		"分类为空": {SecretId: id, Name: "对象存储"},
+		"旧分类":  {SecretId: id, Name: "对象存储", Category: "database"},
+	} {
+		rsp, err := svc.UpdateSecret(ctx, req)
+		require.NoError(t, err)
+		require.Equal(t, pb.ErrorCode_INVALID_PARAM, rsp.GetRetInfo().GetCode(), name)
+	}
+
+	// 敏感项提交脱敏占位表示沿用原值；描述、标识、提供方清空；秘钥值留空不改。
+	rsp, err := svc.UpdateSecret(ctx, &pb.UpdateSecretReq{
+		SecretId: id, Name: "对象存储", Category: "other", ExtraConfig: `{"endpoint":"https://s3.example.test","token":"******"}`,
+	})
+	require.NoError(t, err)
+	require.Equal(t, pb.ErrorCode_SUCCESS, rsp.GetRetInfo().GetCode(), rsp.GetRetInfo().GetMsg())
+	stored, err := secretDAO.FindByID(ctx, id)
+	require.NoError(t, err)
+	require.Empty(t, stored.Description)
+	require.Empty(t, stored.KeyID)
+	require.Empty(t, stored.Provider)
+	require.Equal(t, "api_key", stored.SecretType, "类型留空记为 api_key")
+	require.Equal(t, "plain-secret", stored.SecretValue, "秘钥值留空不改")
+	require.JSONEq(t, `{"endpoint":"https://s3.example.test","token":"t-1"}`, stored.ExtraConfig)
+	require.Equal(t, "active", stored.Status, "状态不经 UpdateSecret 修改")
+
+	// extra_config 留空表示清空为 {}；新的秘钥值写入。
+	rsp, err = svc.UpdateSecret(ctx, &pb.UpdateSecretReq{SecretId: id, Name: "对象存储", Category: "other", SecretValue: "new-secret"})
+	require.NoError(t, err)
+	require.Equal(t, pb.ErrorCode_SUCCESS, rsp.GetRetInfo().GetCode(), rsp.GetRetInfo().GetMsg())
+	stored, err = secretDAO.FindByID(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, "{}", stored.ExtraConfig)
+	require.Equal(t, "new-secret", stored.SecretValue)
 }
