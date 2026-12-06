@@ -36,6 +36,7 @@ import (
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 	"golang.org/x/time/rate"
+	"trpc.group/trpc-go/trpc-go/codec"
 	"trpc.group/trpc-go/trpc-go/log"
 	"trpc.group/trpc-go/trpc-go/plugin"
 )
@@ -273,6 +274,20 @@ func Audit(record string) {
 		name = "lifecycle"
 	}
 	log.GetDefaultLogger().With(log.Field{Key: EventField, Value: name}).Info(record)
+}
+
+// Event 写一条关键事件日志：name 进 EventField（日志中心按 event 精确检索），message 是给人看的一句话，
+// fields 是附带的字段，键要用固定的名字（见本包的字段上限与保留键）。
+//
+// 日志用上下文里这次请求或这一轮的 logger，所以带上追踪号和上下文已有的字段；上下文本身不改动，
+// 事件名不会粘到调用方后面的日志上（log.WithContextFields 会改原消息的 logger，不能用）。
+func Event(ctx context.Context, name, message string, fields ...log.Field) {
+	logger, ok := codec.Message(ctx).Logger().(log.Logger)
+	if !ok || logger == nil {
+		logger = log.GetDefaultLogger()
+	}
+	// 调用位置指到写事件的那一行：本函数与 log.Info 一样在 logger 之上多一层，默认的栈层数正好对。
+	logger.With(append([]log.Field{{Key: EventField, Value: name}}, fields...)...).Info(message)
 }
 
 type sink struct {

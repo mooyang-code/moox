@@ -9,8 +9,6 @@ const (
 
 // handWrittenCoverage 记录不是规格表生成、而是手写实现的命令各自覆盖了管理台的哪些接口（接口 → 命令路径）。
 var handWrittenCoverage = map[string]string{
-	"trpc.moox.admin.ActivityLog/ListActivityLogs": "activity list",
-
 	"trpc.moox.strategy.StrategyMgr/DeleteStrategyInstance": "strategy instance delete",
 
 	"trpc.moox.collector.CollectMgr/InitPackageUpload":     "collector function upload",

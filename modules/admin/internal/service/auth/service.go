@@ -32,8 +32,12 @@ var placeholderPasswordHash = sync.OnceValue(func() string {
 // verifyPassword 在测试里替换，用来确认用户不存在时也做了一次校验。
 var verifyPassword = mooxsecurity.VerifyPassword
 
-// LoginRecorder 在登录成功后把登录审计写入全局活动日志；为空时不记录。
-type LoginRecorder func(ctx context.Context, userID, username, clientIP, userAgent string) error
+// EventLogin 是登录成功的关键事件名，日志中心按事件名检索（字段 username、ip、user_agent）。
+const EventLogin = "admin_login"
+
+// KeyEventWriter 写一条关键事件日志，签名同 packages/report/logsink.Event，由 bootstrap 注入 logsink.Event。
+// 本包不直接引入 logsink：认证服务是叶子包，不该把日志上报包带进引入它的每个包。
+type KeyEventWriter func(ctx context.Context, name, message string, fields ...log.Field)
 
 // Service 认证服务实现（实现 pb.AuthService）。
 type Service struct {
@@ -42,12 +46,12 @@ type Service struct {
 	userDAO  *UserDAO
 	sessions *SessionStore
 	failures *loginFailures
-	record   LoginRecorder
+	event    KeyEventWriter
 	now      func() time.Time
 }
 
-// NewService 新建认证服务；sessions 是与控制台共用的浏览器会话表，record 可为空。
-func NewService(cfg *Config, dbManager *database.Manager, sessions *SessionStore, record LoginRecorder) (*Service, error) {
+// NewService 新建认证服务；sessions 是与控制台共用的浏览器会话表，event 写登录的关键事件（为空时不写）。
+func NewService(cfg *Config, dbManager *database.Manager, sessions *SessionStore, event KeyEventWriter) (*Service, error) {
 	if dbManager == nil || dbManager.GetDB() == nil {
 		return nil, fmt.Errorf("数据库连接未初始化")
 	}
@@ -60,7 +64,7 @@ func NewService(cfg *Config, dbManager *database.Manager, sessions *SessionStore
 		userDAO:  NewUserDAO(dbManager.GetDB()),
 		sessions: sessions,
 		failures: newLoginFailures(),
-		record:   record,
+		event:    event,
 		now:      time.Now,
 	}, nil
 }
@@ -101,10 +105,10 @@ func (s *Service) Login(ctx context.Context, req *pb.LoginReq) (*pb.LoginRsp, er
 	if err := s.userDAO.UpdateUserLoginInfo(ctx, user.UserID, login.ClientIP); err != nil {
 		log.WarnContextf(ctx, "[Auth] 更新登录信息失败: %v", err)
 	}
-	if s.record != nil {
-		if err := s.record(ctx, user.UserID, user.Username, login.ClientIP, login.UserAgent); err != nil {
-			log.ErrorContextf(ctx, "[Auth] 写入登录活动日志失败: %v", err)
-		}
+	if s.event != nil {
+		s.event(ctx, EventLogin, fmt.Sprintf("用户 %s 登录（来自 %s）", user.Username, login.ClientIP),
+			log.Field{Key: "username", Value: user.Username}, log.Field{Key: "ip", Value: login.ClientIP},
+			log.Field{Key: "user_agent", Value: login.UserAgent})
 	}
 
 	return &pb.LoginRsp{

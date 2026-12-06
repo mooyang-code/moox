@@ -12,7 +12,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/collector/internal/adminrpc"
 	"github.com/mooyang-code/moox/modules/collector/internal/cloud"
 	"github.com/mooyang-code/moox/modules/collector/internal/domain"
 	"github.com/mooyang-code/moox/modules/collector/internal/egressbalance"
@@ -68,14 +67,6 @@ type PlanLatenessSetter interface {
 	EnsureAllowedLateness(ctx context.Context, spaceID, datasetID string, seconds int) error
 }
 
-// ActivityEntry 是写入全局活动日志的一条记录。
-type ActivityEntry = adminrpc.ActivityEntry
-
-// ActivityLogger 写入全局活动日志；相同 DedupKey 的重放必须被忽略。
-type ActivityLogger interface {
-	AppendActivityLogs(ctx context.Context, spaceID string, entries []ActivityEntry) error
-}
-
 // PlanDeploy 是创建与配置函数所需的部署参数。
 type PlanDeploy struct {
 	// PackageName 是代码包的包名：每轮取这个包名最新的可用代码包，上传新版本后函数自动升级，不需要改配置。
@@ -101,7 +92,6 @@ type PlanReconciler struct {
 	Cloud    planCloud
 	Entry    func(region string) (map[string]string, error)
 	Lateness PlanLatenessSetter
-	Activity ActivityLogger
 	Metrics  *ControlMetrics
 	Now      func() time.Time
 	// Workers 读取推送与本地执行端（collector-stream）的确认。

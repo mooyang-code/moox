@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/mooyang-code/moox/modules/admin/internal/config"
-	"github.com/mooyang-code/moox/modules/admin/internal/service/activitylog"
 	"github.com/mooyang-code/moox/modules/admin/internal/service/database"
 	secretdao "github.com/mooyang-code/moox/modules/admin/internal/service/secret/dao"
 	ssh "github.com/mooyang-code/moox/modules/admin/internal/service/ssh"
@@ -21,10 +20,9 @@ import (
 type Services struct {
 	DBManager *database.Manager
 
-	SSHService  ssh.Service
-	SecretDAO   *secretdao.SecretDAO
-	SysDeploy   sysdeploy.Service
-	ActivityLog *activitylog.Service
+	SSHService ssh.Service
+	SecretDAO  *secretdao.SecretDAO
+	SysDeploy  sysdeploy.Service
 
 	consoleGateway *gatewayclient.Client
 	// consoleHandler 处理浏览器的 /api/admin/*，挂在浏览器入口（9527）上。
@@ -92,10 +90,9 @@ func createCoreServices(ctx context.Context, dbManager *database.Manager, cfg *C
 
 	log.Info("[Bootstrap] 核心服务创建完成")
 	return &Services{
-		DBManager:   dbManager,
-		SSHService:  sshService,
-		SecretDAO:   secretDAO,
-		SysDeploy:   sysDeployService,
-		ActivityLog: activitylog.NewService(db),
+		DBManager:  dbManager,
+		SSHService: sshService,
+		SecretDAO:  secretDAO,
+		SysDeploy:  sysDeployService,
 	}, nil
 }

@@ -11,7 +11,7 @@ import (
 
 const collectMgr = "trpc.moox.collector.CollectMgr"
 
-// cliOperatorName 是写进采集名单排除与活动日志的操作人标识：本机用户与主机名。
+// cliOperatorName 是写进采集名单排除与标的变更事件的操作人标识：本机用户与主机名。
 func cliOperatorName() string {
 	name := "unknown"
 	if current, err := user.Current(); err == nil && current.Username != "" {

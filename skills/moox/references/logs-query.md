@@ -69,7 +69,10 @@ bf|<任务>|<数据集>|<周期>|<标的>|<秒>
 ```
 
 - **组件**（`component`）：`admin`、`monitor`、`eventbus`、`collector`、`collector-stream`、`factor-mgr`、`factor-engine`、`strategy`、`trade`、`storage-primary`、`storage-view`、`archive-mgr`、`archive-worker`、`egress-proxy`、`host-gateway`、`host-agent`、`logcenter`，采集云函数是 `scf-collector`（第 4 节）。主机是 `moox.toml` 里的主机 ID。
-- **关键事件**（`event`）：`process_started`（进程启动，字段 `version`，消息“<组件> 启动（版本 …，启动号 …）”）；`lifecycle_pause`、`lifecycle_resume`、`lifecycle_release`（模块暂停、恢复、放行，消息里带 `module=… kind=… by=… reason=…`）。
+- **关键事件**（`event`）：`process_started`（进程启动，字段 `version`，消息“<组件> 启动（版本 …，启动号 …）”）；`lifecycle_pause`、`lifecycle_resume`、`lifecycle_release`（模块暂停、恢复、放行，消息里带 `module=… kind=… by=… reason=…`）；`collector_subject_change`（采集名单变化，字段 `space_id` 与 `action`：计划换份是 `replace`、`append`（另有 `plan_id`、`dataset_id`、`frequency`、`added`、`removed` 条数、`added_subjects`、`removed_subjects` 标的符号、`count` 这份的标的总数、`effective_period`），名单干预是 `exclude`、`include`（另有 `market_type`、`subjects` 标的符号、`requested` 本次请求的标的数、`operator`、`reason`、`expires_at`，解除排除还有 `removed` 实际删掉的排除行数））；`collector_fetch_plan_applied`（采集计划生效，字段 `space_id`、`plan_id`）；`admin_login`（登录成功，字段 `username`、`ip`、`user_agent`，不属于任何空间，所以 `space_id` 为空）。
+  标的符号在 `added_subjects`/`removed_subjects`/`subjects` 里（逗号分隔，超过 1024 字节会按 UTF-8 边界截断，条数字段兜底），
+  按标的查人工排除记录的写法见第 5 节。关键事件只保留 7 天（和别的日志一样），更早的采集名单变化查不到了；
+  当前仍生效的排除用 `collector subjects exclusions` 看。
 - **常用字段**：事件消费的日志带 `event_id`（消息 ID），策略结果落库之后的日志带 `result_id`；其余信息多在消息正文里，按词或子串查。
 - “只看错误与关键事件”（`--important`）对应 `(level:in(error, fatal) OR event:*)`。
 
@@ -120,6 +123,16 @@ i(timeout) level:warn | stats by (component) count() as n
 trace_id:="<追踪号>"
 trace_id:="<追踪号>" | stats by (component, host) count() as n, min(_time) as first, max(_time) as last
 trace_id:="<追踪号>" level:in(warn, error, fatal) | sort by (_time) limit 100
+```
+
+**按事件名与空间查关键事件**（管理台“日志中心 › 关键事件”发的就是这几种写法）：
+
+```logsql
+event:in("collector_subject_change", "collector_fetch_plan_applied") space_id:="<空间>"
+event:="admin_login" space_id:""
+event:* space_id:""
+event:="collector_subject_change" action:="exclude" subjects:*BTC-USDT*
+event:="collector_subject_change" | stats by (action) count() as n
 ```
 
 **看某个关键事件的前后**：不支持 `stream_context`，分两步。先查出事件的时间与流，再用 `--start`/`--end` 在它前后各开几分钟查同一个组件或同一台主机：
