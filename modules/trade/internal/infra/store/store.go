@@ -15,7 +15,6 @@ import (
 	"github.com/mooyang-code/moox/modules/trade/schema"
 	"github.com/mooyang-code/moox/packages/dataformat"
 	"github.com/mooyang-code/moox/packages/lifecycle"
-	"github.com/mooyang-code/moox/packages/report"
 	"github.com/mooyang-code/moox/packages/sqlitedb"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -61,7 +60,6 @@ type Store struct {
 	logicalLocks          sync.Map
 	executionLocks        sync.Map
 	logicalMembershipLock sync.Mutex
-	metrics               *report.ModuleMetrics
 
 	// fundWarned 记录资金设置告警的时间（组合 -> 时间），同一个组合一小时只告警一次。
 	fundWarnMu sync.Mutex
@@ -92,19 +90,6 @@ func (s *Store) InvalidateCaches() {
 	}
 	s.instrumentSets.Invalidate()
 	s.identities.Invalidate()
-}
-
-func (s *Store) SetModuleMetrics(metrics *report.ModuleMetrics) {
-	if s != nil {
-		s.metrics = metrics
-	}
-}
-
-func (s *Store) ModuleMetrics() *report.ModuleMetrics {
-	if s == nil {
-		return nil
-	}
-	return s.metrics
 }
 
 type Tx struct {

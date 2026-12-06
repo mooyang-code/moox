@@ -38,7 +38,7 @@ const (
 	DomainHost Domain = iota
 	// DomainInspection 是不依赖服务指标上报的常驻巡检（内置标签巡检 subject_tag:、交易日历到期 calendar_expiry:）。
 	DomainInspection
-	// DomainBusiness 是其余全部：组件、模块健康、数据集、K 线、关注项与 Monitor 自己的检查。
+	// DomainBusiness 是其余全部：组件、数据集、K 线、关注项与 Monitor 自己的检查。
 	DomainBusiness
 )
 

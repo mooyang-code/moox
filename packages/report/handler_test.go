@@ -79,7 +79,7 @@ func newTestHandler(cfg Config, invoker *fakeInvoker, gatherer prometheus.Gather
 
 func TestBuildSnapshotPreservesFamiliesAndLimits(t *testing.T) {
 	registry := prometheus.NewRegistry()
-	gauge := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "moox_reporter_last_success_timestamp_seconds", Help: "reporter help"}, []string{"kind"})
+	gauge := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "moox_reporter_dataset_last_success_timestamp_seconds", Help: "reporter help"}, []string{"kind"})
 	if err := registry.Register(gauge); err != nil {
 		t.Fatal(err)
 	}
@@ -100,14 +100,14 @@ func TestBuildSnapshotPreservesFamiliesAndLimits(t *testing.T) {
 		t.Fatalf("checksum length = %d", len(snapshot.GetDataSha256()))
 	}
 	raw := snapshot.GetData()
-	if !strings.Contains(string(raw), "# HELP moox_reporter_last_success_timestamp_seconds reporter help") || !strings.Contains(string(raw), "# TYPE moox_reporter_last_success_timestamp_seconds gauge") {
+	if !strings.Contains(string(raw), "# HELP moox_reporter_dataset_last_success_timestamp_seconds reporter help") || !strings.Contains(string(raw), "# TYPE moox_reporter_dataset_last_success_timestamp_seconds gauge") {
 		t.Fatalf("family metadata missing: %s", raw)
 	}
 }
 
 func TestBuildSnapshotFiltersAndRejectsOversize(t *testing.T) {
 	registry := prometheus.NewRegistry()
-	for _, name := range []string{"moox_included_last_success_timestamp_seconds", "go_excluded_metric"} {
+	for _, name := range []string{"moox_included_dataset_last_success_timestamp_seconds", "go_excluded_metric"} {
 		g := prometheus.NewGauge(prometheus.GaugeOpts{Name: name, Help: name})
 		if err := registry.Register(g); err != nil {
 			t.Fatal(err)
@@ -127,7 +127,7 @@ func TestBuildSnapshotFiltersAndRejectsOversize(t *testing.T) {
 
 func TestBuildSnapshotCountsFlattenedHistogramSamples(t *testing.T) {
 	registry := prometheus.NewRegistry()
-	hist := prometheus.NewHistogram(prometheus.HistogramOpts{Name: "moox_reporter_dataset_runs_total", Help: "histogram", Buckets: []float64{1, 2}})
+	hist := prometheus.NewHistogram(prometheus.HistogramOpts{Name: "moox_reporter_dataset_expected_interval_seconds", Help: "histogram", Buckets: []float64{1, 2}})
 	if err := registry.Register(hist); err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestBuildSnapshotCountsFlattenedHistogramSamples(t *testing.T) {
 
 func TestBuildSnapshotSendsOnlyMonitoredFamilies(t *testing.T) {
 	registry := prometheus.NewRegistry()
-	for _, name := range []string{"moox_demo_last_success_timestamp_seconds", "moox_demo_request_duration_seconds", "moox_timer_job_runs_total"} {
+	for _, name := range []string{"moox_demo_dataset_last_success_timestamp_seconds", "moox_demo_request_duration_seconds", "moox_timer_job_runs_total"} {
 		g := prometheus.NewGauge(prometheus.GaugeOpts{Name: name, Help: name})
 		if err := registry.Register(g); err != nil {
 			t.Fatal(err)
@@ -189,7 +189,7 @@ func TestNewHandlerRegistersReportErrorMetricsWithoutLabels(t *testing.T) {
 // 一份上报经网关调 Monitor 的 ReportMetrics，请求体就是 MetricReport，序号从 1 起。
 func TestHandleSendsReportToMonitor(t *testing.T) {
 	registry := prometheus.NewRegistry()
-	gauge := prometheus.NewGauge(prometheus.GaugeOpts{Name: "moox_reporter_last_success_timestamp_seconds", Help: "report"})
+	gauge := prometheus.NewGauge(prometheus.GaugeOpts{Name: "moox_reporter_dataset_last_success_timestamp_seconds", Help: "report"})
 	require.NoError(t, registry.Register(gauge))
 	invoker := &fakeInvoker{}
 	cfg := validConfig("moox-monitor")

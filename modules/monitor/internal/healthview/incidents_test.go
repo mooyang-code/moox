@@ -294,7 +294,7 @@ func TestBusinessChecksComeFromCheckTable(t *testing.T) {
 	require.NoError(t, repos.Checks.SaveRound(t.Context(), []domain.Check{
 		row("attention:collector:delist_readonly_key_missing", domain.SeverityWarning, domain.CheckStatusDown),
 		row("attention:trade:auto_paused", domain.SeverityCritical, domain.CheckStatusDown),
-		row("module:strategy-targets", domain.SeverityCritical, domain.CheckStatusOK),
+		row("attention:strategy:param_delivery_stale", domain.SeverityCritical, domain.CheckStatusOK),
 		row("host:control:cpu", domain.SeverityWarning, domain.CheckStatusOK),
 		row("reporter:control:collector", domain.SeverityCritical, domain.CheckStatusOK),
 		row("dataset:storage:bars:1m", domain.SeverityCritical, domain.CheckStatusOK),
@@ -311,5 +311,5 @@ func TestBusinessChecksComeFromCheckTable(t *testing.T) {
 	require.Equal(t, "attention", key.Kind)
 	require.Equal(t, "collector", key.Module)
 	require.Equal(t, "down", got["attention:trade:auto_paused"].Status)
-	require.Equal(t, "healthy", got["module:strategy-targets"].Status)
+	require.Equal(t, "healthy", got["attention:strategy:param_delivery_stale"].Status)
 }

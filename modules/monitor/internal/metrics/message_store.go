@@ -253,8 +253,7 @@ func monotonicMetric(name string) bool {
 		name == ViewOutputLatestMetric ||
 		strings.HasSuffix(name, "_view_output_watermark_timestamp_seconds") ||
 		strings.HasSuffix(name, "_last_success_timestamp_seconds") ||
-		strings.HasSuffix(name, "_last_error_timestamp_seconds") ||
-		strings.HasSuffix(name, "_metrics_errors_total")
+		strings.HasSuffix(name, "_last_error_timestamp_seconds")
 }
 
 // RetiredSeriesAfter is how long a series or reporter may go unreported before

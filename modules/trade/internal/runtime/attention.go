@@ -165,6 +165,8 @@ func (w *AttentionWorker) Scan(ctx context.Context) error {
 		}
 	}
 	items[telemetry.AttentionUnknownResults] = telemetry.Recent(telemetry.AttentionUnknownResults, now, rejectionWindow)
+	// 调仓运行失败：目标工人每次收敛出错记下组合与原因，再次跑完即清掉。
+	items[telemetry.AttentionRebalanceFailed] = telemetry.Rebalance.Details(now)
 	telemetry.Attention.Set("runtime", items)
 	return errors.Join(scanErrors...)
 }

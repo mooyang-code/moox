@@ -3,12 +3,14 @@ package runtime
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	targetapp "github.com/mooyang-code/moox/modules/trade/internal/application/target"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
+	"github.com/mooyang-code/moox/modules/trade/internal/telemetry"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
@@ -219,20 +221,6 @@ func (s *logicalTargetConvergerStub) Converge(
 	return s.result, nil
 }
 
-type targetMetricsStub struct {
-	runs []string
-}
-
-func (s *targetMetricsStub) ObserveRun(
-	stage string,
-	result string,
-	healthCheck string,
-	_ time.Time,
-) error {
-	s.runs = append(s.runs, stage+"/"+result+"/"+healthCheck)
-	return nil
-}
-
 func TestTargetWorkerRunsLogicalAccountsInStableOrder(t *testing.T) {
 	targets := &logicalTargetStoreStub{records: []store.LogicalAccountTargetRecord{
 		{SpaceID: "space-1", LogicalAccountID: "logical-1", Status: targetapp.StatusPending},
@@ -241,42 +229,50 @@ func TestTargetWorkerRunsLogicalAccountsInStableOrder(t *testing.T) {
 	converger := &logicalTargetConvergerStub{
 		result: targetapp.Result{Status: targetapp.StatusConverged},
 	}
-	metrics := &targetMetricsStub{}
-	worker := &TargetWorker{Store: targets, Executor: converger, Metrics: metrics}
+	worker := &TargetWorker{Store: targets, Executor: converger}
 
 	require.NoError(t, worker.runOnce(context.Background()))
 	require.Equal(t, []string{
 		"space-1/logical-1",
 		"space-1/logical-2",
 	}, converger.calls)
-	require.Equal(t, []string{
-		"target_commit/success/trade-rebalance",
-		"target_commit/success/trade-rebalance",
-	}, metrics.runs)
 	require.Contains(t, targets.statuses, targetapp.StatusConverged)
 }
 
-func TestTargetWorkerReportsAcceptedAndRejectedOutcomes(t *testing.T) {
-	metrics := &targetMetricsStub{}
-	worker := &TargetWorker{Metrics: metrics}
+// rebalanceDetails 取某个组合的调仓失败详情：telemetry.Rebalance 是进程内共享的，同包其他用例也会写进去。
+func rebalanceDetails(now time.Time, logicalAccountID string) []string {
+	var out []string
+	for _, detail := range telemetry.Rebalance.Details(now) {
+		if strings.HasPrefix(detail, logicalAccountID+"：") {
+			out = append(out, detail)
+		}
+	}
+	return out
+}
+
+// 收敛出错记进关注项（调仓运行失败），再跑完一次即消除；暂停不算一次运行，不动已有的记录。
+func TestTargetWorkerNotesRebalanceFailures(t *testing.T) {
+	const logicalAccountID = "logical-rebalance"
+	telemetry.Rebalance.Succeeded(logicalAccountID)
+	t.Cleanup(func() { telemetry.Rebalance.Succeeded(logicalAccountID) })
+	worker := &TargetWorker{}
 	now := time.Date(2026, 7, 30, 12, 0, 0, 0, time.UTC)
 
-	worker.observe(targetapp.Result{Status: targetapp.StatusConverging}, nil, now)
-	worker.observe(targetapp.Result{Status: targetapp.StatusBlocked}, nil, now)
-	worker.observe(targetapp.Result{}, errors.New("failed"), now)
-	// 暂停（组合暂停自动执行、时段外、目标未生效）不算一次运行，不上报；过期、被取代按正常结束计。
-	worker.observe(targetapp.Result{Status: targetapp.StatusPaused}, nil, now)
-	worker.observe(targetapp.Result{Status: targetapp.StatusPaused, Action: "stop"}, nil, now)
-	worker.observe(targetapp.Result{Status: targetapp.StatusExpired}, nil, now)
-	worker.observe(targetapp.Result{Status: targetapp.StatusSuperseded}, nil, now)
+	worker.observe(logicalAccountID, targetapp.Result{}, errors.New("取价失败"), now)
+	require.Len(t, rebalanceDetails(now, logicalAccountID), 1)
+	require.Contains(t, rebalanceDetails(now, logicalAccountID)[0], "取价失败")
 
-	require.Equal(t, []string{
-		"target_commit/success/trade-rebalance",
-		"target_commit/rejected/trade-rebalance",
-		"target_commit/error/trade-rebalance",
-		"target_commit/success/trade-rebalance",
-		"target_commit/success/trade-rebalance",
-	}, metrics.runs)
+	// 暂停（组合暂停自动执行、时段外、目标未生效）没有调仓可做，不算一次运行。
+	worker.observe(logicalAccountID, targetapp.Result{Status: targetapp.StatusPaused}, nil, now)
+	require.Len(t, rebalanceDetails(now, logicalAccountID), 1)
+
+	// 被拒绝（目标被挡）由 target_blocked 单独上报，这里只看运行是否跑完。
+	worker.observe(logicalAccountID, targetapp.Result{Status: targetapp.StatusBlocked}, nil, now)
+	require.Empty(t, rebalanceDetails(now, logicalAccountID))
+
+	// 最近一次失败之后 1 小时没有新的失败：组合不再有调仓可做，记录清掉。
+	worker.observe(logicalAccountID, targetapp.Result{}, errors.New("落库失败"), now)
+	require.Empty(t, rebalanceDetails(now.Add(2*time.Hour), logicalAccountID))
 }
 
 // 全量扫描列出目标之后、收敛之前目标被删掉（会话释放、组合解绑）：不算运行失败，也不让模块显示未就绪。
@@ -284,15 +280,15 @@ func TestTargetWorkerFullScanSkipsTargetDeletedBeforeConverge(t *testing.T) {
 	targets := &logicalTargetStoreStub{records: []store.LogicalAccountTargetRecord{
 		{SpaceID: "space-1", LogicalAccountID: "logical-1", Status: targetapp.StatusPending},
 	}}
-	metrics := &targetMetricsStub{}
-	worker := &TargetWorker{Store: targets, Metrics: metrics, Executor: targetConvergeFunc(
+	telemetry.Rebalance.Succeeded("logical-1")
+	worker := &TargetWorker{Store: targets, Executor: targetConvergeFunc(
 		func(context.Context, string, string) (targetapp.Result, error) {
 			return targetapp.Result{}, gorm.ErrRecordNotFound
 		},
 	)}
 
 	require.NoError(t, worker.runActive(context.Background()))
-	require.Empty(t, metrics.runs)
+	require.Empty(t, rebalanceDetails(time.Now().UTC(), "logical-1"))
 	require.Empty(t, worker.Snapshot().TargetErrors)
 }
 

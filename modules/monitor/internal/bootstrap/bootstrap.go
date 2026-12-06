@@ -145,8 +145,7 @@ func Initialize(ctx context.Context, s *server.Server, configPath string) (*serv
 		return errors.Join(inspectionErr, freshnessErr)
 	}
 	health := &healthview.Builder{ComponentHealth: runtime.Repositories.ComponentHealth, Facts: &monitorobservability.Builder{Metrics: metricsQuery, Hosts: hostStore, Topology: runtime.Repositories.Topology, Policy: datasetHealthPolicy, Inventory: inventorySource(klineInventory), Seeding: seedingMemory}, Checks: runtime.Repositories.Checks, Alerts: runtime.Repositories.Alerts, Notifications: runtime.Repositories.Notifications}
-	// 先建好 Monitor 自己的模块指标：ReportMetrics 的入库计数要用它。
-	runtime.ModuleMetrics = registerMetricsReporter(s, runtime)
+	registerMetricsReporter(s, runtime)
 	registerMonitorService(s, cfg, runtime, hostStore, health)
 	if err := registerMonitorDataCleanupTimer(s, cfg, runtime); err != nil {
 		_ = runtime.Close()

@@ -78,12 +78,12 @@ func TestComponentReportReachesMonitorCatalogAndFreshness(t *testing.T) {
 	labels := []string{"space_id", "dataset_id", "freq"}
 	latestDataTime := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "moox_storage_view_output_latest_data_time_seconds", Help: "Latest data time per dataset."}, labels)
 	subjects := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "moox_storage_view_output_subjects", Help: "Subjects per dataset."}, labels)
-	runs := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "moox_e2e_runs_total", Help: "Runs handled."}, []string{"result"})
+	runs := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "moox_e2e_dataset_last_run_timestamp_seconds", Help: "Last run per dataset."}, labels)
 	prometheus.MustRegister(latestDataTime, subjects, runs)
 	dataTime := time.Now().UTC().Add(-time.Minute).Truncate(time.Second)
 	latestDataTime.WithLabelValues("crypto", "dataset_binance_kline_1m", "1m").Set(float64(dataTime.Unix()))
 	subjects.WithLabelValues("crypto", "dataset_binance_kline_1m", "1m").Set(1)
-	runs.WithLabelValues("success").Add(7)
+	runs.WithLabelValues("crypto", "dataset_binance_kline_1m", "1m").Set(7)
 
 	handler, err := report.NewHandler(report.DefaultConfig("e2e", "fixture-service"))
 	if err != nil {
@@ -93,7 +93,7 @@ func TestComponentReportReachesMonitorCatalogAndFreshness(t *testing.T) {
 		t.Fatalf("上报失败：%v", err)
 	}
 
-	series, _, err := metrics.NewCatalog(messageStore).ListSeries(ctx, "fixture-service", "moox_e2e_runs_total", "", 0, 10)
+	series, _, err := metrics.NewCatalog(messageStore).ListSeries(ctx, "fixture-service", "moox_e2e_dataset_last_run_timestamp_seconds", "", 0, 10)
 	if err != nil {
 		t.Fatal(err)
 	}

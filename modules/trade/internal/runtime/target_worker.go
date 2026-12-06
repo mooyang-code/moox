@@ -10,6 +10,7 @@ import (
 
 	targetapp "github.com/mooyang-code/moox/modules/trade/internal/application/target"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
+	"github.com/mooyang-code/moox/modules/trade/internal/telemetry"
 	"github.com/mooyang-code/moox/packages/tracecontext"
 	"gorm.io/gorm"
 )
@@ -28,17 +29,12 @@ type TargetConverger interface {
 	Converge(context.Context, string, string) (targetapp.Result, error)
 }
 
-type TargetRunMetrics interface {
-	ObserveRun(stage, result, healthCheck string, at time.Time) error
-}
-
 type TargetWorker struct {
 	Store           LogicalTargetStore
 	Executor        TargetConverger
 	Interval        time.Duration
 	Now             func() time.Time
 	ConvergeTimeout time.Duration
-	Metrics         TargetRunMetrics
 	// Gate 非空时收敛前先调用它判断是否暂停：返回 false（系统或手动暂停、恢复追赶）时不再收敛任何目标，
 	// 已经提交的订单请求照常结束，由 Quiesce 等待。暂停不撤单、不平仓，未收敛的目标保持原状。
 	Gate func() bool
@@ -311,7 +307,7 @@ func (w *TargetWorker) runRecords(ctx context.Context, records []store.LogicalAc
 			// 批间隔到期时直接唤醒，不等下一次定时轮询。
 			w.scheduleRetry(record.SpaceID, record.LogicalAccountID, result.RetryAfter)
 		}
-		w.observe(result, convergeErr, now)
+		w.observe(record.LogicalAccountID, result, convergeErr, now)
 	}
 	return errors.Join(runErrors...)
 }
@@ -350,28 +346,18 @@ func (w *TargetWorker) stopRetryTimers() {
 	}
 }
 
-func (w *TargetWorker) observe(
-	result targetapp.Result,
-	err error,
-	at time.Time,
-) {
-	if w.Metrics == nil {
-		return
-	}
-	// 暂停（组合暂停自动执行、时段外、目标未生效、成员未就绪等）是没有调仓可做，不算一次运行：
-	// rejected 会刷新最近失败时间，暂停的组合仍绑着策略时“交易调仓”会一直报失败。
-	// 自动暂停由 AttentionWorker 单独告警。
+// observe 记下一次目标收敛的结果，供关注项 rebalance_failed 上报：收敛出错时记下组合与原因，跑完即清掉。
+// 暂停（组合暂停自动执行、时段外、目标未生效、成员未就绪等）是没有调仓可做，不算一次运行，不动已有的记录；
+// 目标被拒绝、持续阻塞、组合自动暂停各有自己的关注项，这里只管运行出错。
+func (w *TargetWorker) observe(logicalAccountID string, result targetapp.Result, err error, at time.Time) {
 	if err == nil && result.Status == targetapp.StatusPaused {
 		return
 	}
-	outcome := "success"
-	switch {
-	case err != nil:
-		outcome = "error"
-	case result.Status == targetapp.StatusBlocked:
-		outcome = "rejected"
+	if err != nil {
+		telemetry.Rebalance.Failed(logicalAccountID, err.Error(), at)
+		return
 	}
-	_ = w.Metrics.ObserveRun("target_commit", outcome, "trade-rebalance", at)
+	telemetry.Rebalance.Succeeded(logicalAccountID)
 }
 
 func (w *TargetWorker) initWake() {
