@@ -66,6 +66,23 @@ func (h *planHarness) failWrites(request, function string) func() {
 	}
 }
 
+// 标的变更事件的消息开头用数据集显示名（首页“最近动态”直接显示消息），dataset_id 字段保留原 ID；没有名称时退回 ID。
+func TestPlanSubjectChangeEventNamesDataset(t *testing.T) {
+	named := newPlanHarness(t, 120)
+	named.symbols.name = "现货分钟K线"
+	require.NoError(t, named.reconcile(named.reconciler()))
+	messages := named.events(EventSubjectChange)
+	require.Len(t, messages, 1)
+	require.True(t, strings.HasPrefix(messages[0], "现货分钟K线 1m："), messages[0])
+	require.Equal(t, "ds_spot", named.eventFields(EventSubjectChange)["dataset_id"])
+
+	unnamed := newPlanHarness(t, 120)
+	require.NoError(t, unnamed.reconcile(unnamed.reconciler()))
+	messages = unnamed.events(EventSubjectChange)
+	require.Len(t, messages, 1)
+	require.True(t, strings.HasPrefix(messages[0], "ds_spot 1m："), messages[0])
+}
+
 func TestPlanReconcilerFullLifecycle(t *testing.T) {
 	h := newPlanHarness(t, 120)
 	r := h.reconciler()

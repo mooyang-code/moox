@@ -31,6 +31,8 @@ type datasetColumnClient interface {
 
 // DatasetInfo is the minimal Dataset contract required by Collector rules.
 type DatasetInfo struct {
+	// Name 是 Storage 里数据集的显示名。
+	Name         string
 	DataSourceID string
 	DataKind     storagepb.DataKind
 	Status       string
@@ -103,6 +105,7 @@ func (s *DatasetSource) GetDataset(ctx context.Context, spaceID, datasetID strin
 		return DatasetInfo{}, fmt.Errorf("get dataset: empty dataset")
 	}
 	info := DatasetInfo{
+		Name:         strings.TrimSpace(dataset.GetName()),
 		DataSourceID: strings.TrimSpace(dataset.GetDataSourceId()),
 		DataKind:     dataset.GetDataKind(),
 		Status:       strings.ToLower(strings.TrimSpace(dataset.GetStatus())),
