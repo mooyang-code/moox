@@ -221,7 +221,7 @@ func newInstallHarness(t *testing.T) *installHarness {
 			}
 			return h.previewSecrets, h.previewChannels, nil
 		},
-		backupBeforeWipe: func(_ context.Context, _ string, _ *setupSnapshot, backupPath string, overwritePending bool) (setupBackupOutput, error) {
+		backupBeforeWipe: func(_ context.Context, _ string, _ *setupSnapshot, backupPath string) (setupBackupOutput, error) {
 			if err := record("backup-before-wipe"); err != nil {
 				return setupBackupOutput{}, err
 			}
@@ -241,17 +241,12 @@ func newInstallHarness(t *testing.T) *installHarness {
 			if err != nil {
 				return setupBackupOutput{}, err
 			}
-			if overwritePending {
-				if err := setupbackup.WriteAtomic(backupPath, sealed); err != nil {
-					return setupBackupOutput{}, err
-				}
-			} else {
-				if err := setupbackup.WriteGuarded(backupPath, sealed); err != nil {
-					return setupBackupOutput{}, err
-				}
+			if err := setupbackup.WriteAtomic(backupPath, sealed); err != nil {
+				return setupBackupOutput{}, err
 			}
 			return setupBackupOutput{Path: backupPath, SecretCount: h.previewSecrets, ChannelCount: h.previewChannels}, nil
 		},
+		// 两步导入与真实依赖一致：本机有备份就导入，没有就跳过；导入不改备份文件。
 		restoreBackupSecrets: func(_ context.Context, file string, snapshot *setupSnapshot) (*setupRestoreBackupSummary, error) {
 			if err := record("restore-secrets"); err != nil {
 				return nil, err
@@ -264,10 +259,9 @@ func newInstallHarness(t *testing.T) *installHarness {
 			if err != nil {
 				return nil, err
 			}
-			if !exists || !meta.PendingImport {
-				return &setupRestoreBackupSummary{Status: "no_backup", Path: backupPath, Note: "无待导入备份，请到管理台录入"}, nil
+			if !exists {
+				return &setupRestoreBackupSummary{Status: "no_backup", Path: backupPath, Note: "本机没有备份，请到管理台录入"}, nil
 			}
-			// 仅导入密钥，不清除 pending_import 标记（留到告警渠道导入完成后再清）。
 			return &setupRestoreBackupSummary{
 				Status:         "secrets_imported",
 				Path:           backupPath,
@@ -287,11 +281,8 @@ func newInstallHarness(t *testing.T) *installHarness {
 			if err != nil {
 				return nil, err
 			}
-			if !exists || !meta.PendingImport {
-				return &setupRestoreBackupSummary{Status: "no_backup", Path: backupPath, Note: "无待导入备份，请到管理台录入"}, nil
-			}
-			if err := setupbackup.MarkImported(backupPath, time.Now()); err != nil {
-				return nil, err
+			if !exists {
+				return &setupRestoreBackupSummary{Status: "no_backup", Path: backupPath, Note: "本机没有备份，请到管理台录入"}, nil
 			}
 			return &setupRestoreBackupSummary{
 				Status:          "imported",
@@ -314,6 +305,30 @@ func newInstallHarness(t *testing.T) *installHarness {
 
 func (h *installHarness) backupPath() string {
 	return topology.BackupPathFor(h.file)
+}
+
+// writeBackup 用当前钥匙串在本机写一份备份（secrets 把密钥、channels 个告警渠道），返回文件字节。
+func (h *installHarness) writeBackup(secrets, channels int) []byte {
+	h.t.Helper()
+	creds, err := setupbackup.DeriveCredentials(configcrypt.Default(), true)
+	require.NoError(h.t, err)
+	defer creds.Clear()
+	list := make([]setupbackup.Channel, channels)
+	for i := range list {
+		list[i] = setupbackup.Channel{ChannelType: "feishu", WebhookURL: fmt.Sprintf("https://open.feishu.cn/hook/manual-%d", i)}
+	}
+	raw, err := setupbackup.Seal(`{"format":"moox.secrets/v1","ciphertext":"manual"}`, secrets, list, creds, time.Now())
+	require.NoError(h.t, err)
+	require.NoError(h.t, setupbackup.WriteAtomic(h.backupPath(), raw))
+	return raw
+}
+
+// backupBytes 读回本机备份文件的字节。
+func (h *installHarness) backupBytes() []byte {
+	h.t.Helper()
+	raw, err := os.ReadFile(h.backupPath())
+	require.NoError(h.t, err)
+	return raw
 }
 
 // run 执行一条 setup 子命令；install、deploy、wipe 另带上临时的操作员身份目录。
@@ -496,9 +511,9 @@ func TestSetupInstallKeepRejectedOnDataFormatMismatch(t *testing.T) {
 	}
 }
 
-// 顺序：控制机先装 Admin 与主机级组件，Admin 就绪后立即覆盖导入待恢复密钥备份（确保后续部署 archive-worker 等组件时能读到对象存储密钥），
+// 顺序：控制机先装 Admin 与主机级组件，Admin 就绪后立即导入本机备份里的密钥（确保后续部署 archive-worker 等组件时能读到对象存储密钥），
 // 再装带 EventBus、Storage 的主机，导入元数据，控制机其余组件，其余主机（因子机最后），
-// 统一等一次全部就绪，自动导入待恢复告警渠道备份并清除待导入标记（在完整初始化之前！），然后是完整初始化、启动、自检、验收，最后在控制机写完成标记。
+// 统一等一次全部就绪，导入本机备份里的告警渠道（在完整初始化之前！），然后是完整初始化、启动、自检、验收，最后在控制机写完成标记。
 func TestSetupInstallFreshRunsStepsInDependencyOrderAndMarksComplete(t *testing.T) {
 	h := newInstallHarness(t)
 	out, err := h.run("install", "--space-id", "crypto", "--yes")
@@ -650,6 +665,42 @@ func TestSetupInstallInstalledKeepUpdatesWithoutSpaceIDOrInit(t *testing.T) {
 	require.Empty(t, h.calls)
 }
 
+// 已装好时的 --keep 不导入本机备份（不会盖掉管理台上后来改过的密钥），也不改备份文件。
+func TestSetupInstallInstalledKeepNeverImportsBackup(t *testing.T) {
+	h := newInstallHarness(t)
+	h.markInstalled()
+	raw := h.writeBackup(4, 1)
+
+	out, err := h.run("install", "--keep", "--yes")
+	require.NoError(t, err)
+	require.Contains(t, out, `"status":"updated"`)
+	require.NotContains(t, out, "backup_restore")
+	require.NotContains(t, h.calls, "restore-secrets")
+	require.NotContains(t, h.calls, "restore-channels")
+	require.Equal(t, raw, h.backupBytes())
+}
+
+// 新安装时本机有备份就导入，不管它是何时、怎样写出的（手动备份也一样）；预检会先说明。
+func TestSetupInstallFreshImportsExistingBackup(t *testing.T) {
+	h := newInstallHarness(t)
+	raw := h.writeBackup(2, 1)
+
+	out, err := h.run("install", "--space-id", "crypto")
+	require.NoError(t, err)
+	restore := parsePreview(t, out)["backup_restore"].(map[string]any)
+	require.Equal(t, "will_import", restore["status"])
+	require.EqualValues(t, 2, restore["secret_count"])
+	require.EqualValues(t, 1, restore["channel_count"])
+
+	out, err = h.run("install", "--space-id", "crypto", "--yes")
+	require.NoError(t, err)
+	require.Contains(t, h.calls, "restore-secrets")
+	require.Contains(t, h.calls, "restore-channels")
+	require.Contains(t, out, `"secrets_created":2`)
+	require.Contains(t, out, `"channels_created":1`)
+	require.Equal(t, raw, h.backupBytes(), "导入不改备份文件")
+}
+
 // 开了云函数采集时，保留更新在全部组件就绪之后最后检查云函数代码包（最新包不是这个版本就上传）；
 // 检查失败时报错，并给出单独上传这个版本的命令。
 func TestSetupInstallInstalledKeepChecksSCFPackageLast(t *testing.T) {
@@ -682,7 +733,7 @@ func TestSetupInstallInstalledKeepChecksSCFPackageLast(t *testing.T) {
 	require.ErrorContains(t, err, "moox-cli collector function upload --package-name moox-collector-plan")
 }
 
-// 全部覆盖（--wipe）：校验摘要、先自动备份并打待导入标记、清空全部主机与操作员身份、全新安装、在就绪后且完整初始化前自动导入并清标记。
+// 全部覆盖（--wipe）：校验摘要、先自动备份、清空全部主机与操作员身份、全新安装、Admin 就绪后导入密钥、全部就绪后且完整初始化前导入告警渠道。
 func TestSetupInstallWipesBacksUpAndAutoRestores(t *testing.T) {
 	h := newInstallHarness(t)
 	h.markInstalled()
@@ -719,13 +770,15 @@ func TestSetupInstallWipesBacksUpAndAutoRestores(t *testing.T) {
 	require.Less(t, slices.Index(h.calls, "restore-secrets"), slices.Index(h.calls, "deploy:factor"))
 	require.Less(t, slices.Index(h.calls, "restore-channels"), slices.Index(h.calls, "init"))
 	require.Contains(t, h.calls, "mark-complete")
+	require.Contains(t, out, `"secrets_created":3`)
+	require.Contains(t, out, `"channels_created":2`)
 
-	// 备份已清掉待导入标记并记下 imported_at。
+	// 清空前写出的备份就是导入的那份。
 	meta, exists, err := setupbackup.ReadMetadata(h.backupPath())
 	require.NoError(t, err)
 	require.True(t, exists)
-	require.False(t, meta.PendingImport)
-	require.NotEmpty(t, meta.ImportedAt)
+	require.Equal(t, 3, meta.Secrets.Count)
+	require.Equal(t, 2, meta.NotificationChannels.Count)
 
 	// 清空之后删掉旧操作员身份并生成新的 moox-cli 私钥。
 	require.NoFileExists(t, filepath.Join(h.operator, identitybundle.OperatorPinFile))
@@ -746,9 +799,9 @@ func TestSetupInstallWipesBacksUpAndAutoRestores(t *testing.T) {
 	require.ErrorContains(t, err, "keep_not_needed")
 }
 
-// 2C-6 防误覆盖：卸载 → 安装中途失败 → 再卸载，不得用半成品覆盖已有待导入备份；
-// 且 --no-backup 卸载时会给本机已有手动备份打上待导入标记，重装后自动导入。
-func TestSetupWipePendingBackupProtectionAndNoBackupMarksExisting(t *testing.T) {
+// 本机备份只在控制机是装好的状态时才被覆盖：卸载 → 安装中途失败 → 再卸载时沿用第一次写好的备份、一个字节都不变；
+// 带 --no-backup 时沿用本机已有备份；沿用前核对钥匙串指纹。
+func TestSetupWipeOverwritesBackupOnlyWhenInstalled(t *testing.T) {
 	t.Run("mid_install_failure_then_rewipe_preserves_good_backup", func(t *testing.T) {
 		h := newInstallHarness(t)
 		h.markInstalled()
@@ -758,19 +811,18 @@ func TestSetupWipePendingBackupProtectionAndNoBackupMarksExisting(t *testing.T) 
 		require.NoError(t, err)
 		digest := parsePreview(t, out)["wipe"].(map[string]any)["digest"].(string)
 
-		// 第一次全部覆盖：备份成功写下 5 把密钥、2 个渠道，清空完成，安装中途在 trading 失败。
-		h.fail = "deploy:trading"
+		// 第一次全部覆盖：控制机已装好，备份写下 5 把密钥、2 个渠道；清空后重装，导入密钥之后紧接着的一步失败。
+		h.fail = "deploy:storage"
 		_, err = h.run("install", "--space-id", "crypto", "--yes", "--wipe", digest)
 		require.ErrorContains(t, err, "install_step_failed")
-
-		// 备份文件仍带有待导入标记，且内容是完好的 5 把密钥、2 个渠道。
+		require.Contains(t, h.calls, "restore-secrets")
 		meta, exists, err := setupbackup.ReadMetadata(h.backupPath())
 		require.NoError(t, err)
 		require.True(t, exists)
-		require.True(t, meta.PendingImport)
 		require.Equal(t, 5, meta.Secrets.Count)
+		good := h.backupBytes()
 
-		// 模拟安装中途已经把 control 装了一半（Admin 里只剩 1 把腾讯云密钥），再次 --wipe。
+		// 控制机装了一半（Admin 里只剩 1 把密钥），这时再全部覆盖：预检说明沿用原备份。
 		h.fail, h.calls = "", nil
 		h.markIncomplete()
 		h.previewSecrets, h.previewChannels = 1, 0
@@ -779,36 +831,23 @@ func TestSetupWipePendingBackupProtectionAndNoBackupMarksExisting(t *testing.T) 
 		require.NoError(t, err)
 		preview := parsePreview(t, out)
 		backupPreview := preview["backup"].(map[string]any)
-		require.Equal(t, "reuse_pending", backupPreview["status"])
-		require.EqualValues(t, 5, backupPreview["secret_count"], "预览应显示将沿用原 5 把密钥的待导入备份")
+		require.Equal(t, "reuse_existing", backupPreview["status"])
+		require.EqualValues(t, 5, backupPreview["secret_count"], "预检显示沿用原来 5 把密钥的备份")
 		digest2 := preview["wipe"].(map[string]any)["digest"].(string)
 
 		out, err = h.run("install", "--space-id", "crypto", "--yes", "--wipe", digest2)
 		require.NoError(t, err)
-		require.NotContains(t, h.calls, "backup-before-wipe", "已有待导入备份时再卸载绝不能重新导出覆盖")
+		require.NotContains(t, h.calls, "backup-before-wipe", "控制机没装好时绝不能重新导出覆盖")
+		require.Contains(t, out, `"status":"reused_existing"`)
 		require.Contains(t, out, `"secrets_created":5`)
 		require.Contains(t, out, `"channels_created":2`)
-
-		// 导入成功后标记清除。
-		meta, exists, err = setupbackup.ReadMetadata(h.backupPath())
-		require.NoError(t, err)
-		require.True(t, exists)
-		require.False(t, meta.PendingImport)
+		require.Equal(t, good, h.backupBytes(), "原备份一个字节都不变")
 	})
 
-	t.Run("no_backup_wipe_marks_existing_manual_backup_for_auto_import", func(t *testing.T) {
+	t.Run("no_backup_wipe_reuses_existing_manual_backup", func(t *testing.T) {
 		h := newInstallHarness(t)
 		h.markInstalled()
-
-		// 先写一份没有待导入标记的手动备份。
-		creds, err := setupbackup.DeriveCredentials(configcrypt.Default(), true)
-		require.NoError(t, err)
-		defer creds.Clear()
-		manualRaw, err := setupbackup.Seal(`{"format":"moox.secrets/v1","ciphertext":"manual"}`, 4, []setupbackup.Channel{
-			{ChannelType: "feishu", WebhookURL: "https://open.feishu.cn/hook/manual", Secret: "sec"},
-		}, creds, time.Now())
-		require.NoError(t, err)
-		require.NoError(t, setupbackup.WriteAtomic(h.backupPath(), manualRaw))
+		manual := h.writeBackup(4, 1)
 
 		// Admin 起不来时预览依然成功（给出 digest 和 unavailable 说明），再带 --no-backup 卸载。
 		h.previewBackupErr = errors.New("admin unreachable")
@@ -821,109 +860,54 @@ func TestSetupWipePendingBackupProtectionAndNoBackupMarksExisting(t *testing.T) 
 		out, err = h.run("wipe", "--yes", "--expect", digest, "--no-backup")
 		require.NoError(t, err)
 		require.Contains(t, out, `"status":"wiped"`)
-		require.Contains(t, out, `"status":"marked_existing"`)
+		require.Contains(t, out, `"status":"reused_existing"`)
 		require.NotContains(t, h.calls, "backup-before-wipe")
+		require.Equal(t, manual, h.backupBytes())
 
-		// 本机已有备份被打上了待导入标记。
-		meta, exists, err := setupbackup.ReadMetadata(h.backupPath())
-		require.NoError(t, err)
-		require.True(t, exists)
-		require.True(t, meta.PendingImport)
-		require.Equal(t, 4, meta.Secrets.Count)
-
-		// 随后全新安装会自动导入这份已有备份并清标记。
+		// 随后全新安装导入这份已有备份。
 		h.calls = nil
 		out, err = h.run("install", "--space-id", "crypto", "--yes")
 		require.NoError(t, err)
 		require.Contains(t, out, `"secrets_created":4`)
 		require.Contains(t, out, `"channels_created":1`)
-		meta, exists, err = setupbackup.ReadMetadata(h.backupPath())
-		require.NoError(t, err)
-		require.True(t, exists)
-		require.False(t, meta.PendingImport)
 	})
 
-	t.Run("pending_flag_deferred_until_wipe_and_stale_when_installed", func(t *testing.T) {
+	t.Run("installed_wipe_reexports_and_overwrites", func(t *testing.T) {
 		h := newInstallHarness(t)
 		h.markInstalled()
-		h.previewSecrets, h.previewChannels = 5, 2
-
-		// 拦截 backupBeforeWipe 与 wipeHost，确认写出备份时不带 pending_import，真正开始清空主机时才打上标记。
-		origBackup := h.deps.backupBeforeWipe
-		origWipe := h.deps.wipeHost
-		var pendingRightAfterExport, pendingWhenWipeStarts bool
-		h.deps.backupBeforeWipe = func(ctx context.Context, file string, snapshot *setupSnapshot, backupPath string, overwritePending bool) (setupBackupOutput, error) {
-			out, err := origBackup(ctx, file, snapshot, backupPath, overwritePending)
-			if err == nil {
-				meta, exists, readErr := setupbackup.ReadMetadata(backupPath)
-				require.NoError(t, readErr)
-				require.True(t, exists)
-				pendingRightAfterExport = meta.PendingImport
-			}
-			return out, err
-		}
-		h.deps.wipeHost = func(ctx context.Context, host topology.Host, root string) (deployscan.HostResult, error) {
-			meta, exists, readErr := setupbackup.ReadMetadata(h.backupPath())
-			require.NoError(t, readErr)
-			require.True(t, exists)
-			h.mu.Lock()
-			if meta.PendingImport {
-				pendingWhenWipeStarts = true
-			}
-			h.mu.Unlock()
-			return origWipe(ctx, host, root)
-		}
-
-		// 模拟卸载清空 control 时失败（control 仍有 install-complete.json，系统仍处于已装好状态），但备份已打上待导入标记。
-		out, err := h.run("wipe")
-		require.NoError(t, err)
-		digest := parsePreview(t, out)["plan"].(map[string]any)["digest"].(string)
-		h.fail = "wipe:control"
-		_, err = h.run("wipe", "--yes", "--expect", digest)
-		require.ErrorContains(t, err, "boom wipe:control")
-		require.False(t, pendingRightAfterExport, "备份刚写出时不得带待导入标记")
-		require.True(t, pendingWhenWipeStarts, "真正开始清空主机前必须已打上待导入标记")
-
-		// 恢复其余主机状态、保留 control 的完成标记，模拟用户此时处于已装好状态却残留了 pending_import=true 的旧备份。
-		h.fail, h.calls = "", nil
-		h.markInstalled()
-		meta, exists, err := setupbackup.ReadMetadata(h.backupPath())
-		require.NoError(t, err)
-		require.True(t, exists && meta.PendingImport)
-
-		// 1) 控制机仍是 installed 时，待导入标记视为过期：下次卸载预览显示 will_backup，执行会重新导出并覆盖旧备份。
+		h.writeBackup(1, 0)
 		h.previewSecrets, h.previewChannels = 7, 3
-		out, err = h.run("wipe")
+
+		// 控制机装好时，预览说明会重新导出并覆盖本机已有备份。
+		out, err := h.run("wipe")
 		require.NoError(t, err)
 		preview := parsePreview(t, out)
 		backupPreview := preview["backup"].(map[string]any)
-		require.Equal(t, "will_backup", backupPreview["status"], "已装好状态下过期的待导入备份应重新导出覆盖")
+		require.Equal(t, "will_backup", backupPreview["status"])
 		require.EqualValues(t, 7, backupPreview["secret_count"])
-		digestNext := preview["plan"].(map[string]any)["digest"].(string)
+		require.Contains(t, backupPreview["note"], "会覆盖本机已有的备份")
+		digest := preview["plan"].(map[string]any)["digest"].(string)
 
-		// 2) 用户改走 --keep 保留数据更新：更新成功后应清掉过期的待导入标记。
-		out, err = h.run("install", "--keep", "--yes")
-		require.NoError(t, err)
-		require.Contains(t, out, `"status":"updated"`)
-		require.Contains(t, h.stderr, "已清除本机备份")
-		meta, exists, err = setupbackup.ReadMetadata(h.backupPath())
+		// 清空控制机失败：控制机仍是装好的状态，备份已换成新导出的那份。
+		h.fail = "wipe:control"
+		_, err = h.run("wipe", "--yes", "--expect", digest)
+		require.ErrorContains(t, err, "boom wipe:control")
+		meta, exists, err := setupbackup.ReadMetadata(h.backupPath())
 		require.NoError(t, err)
 		require.True(t, exists)
-		require.False(t, meta.PendingImport, "--keep 更新成功后必须清掉过期的待导入标记")
+		require.Equal(t, 7, meta.Secrets.Count)
+		require.Equal(t, 3, meta.NotificationChannels.Count)
 
-		// 3) 再次打上过期标记后走卸载：应重新导出（7 把密钥、3 个渠道）覆盖旧备份（5 把密钥）。
-		_, _, err = setupbackup.MarkPendingImport(h.backupPath())
+		// 再卸载时控制机仍装好，照常重新导出。
+		h.fail, h.calls = "", nil
+		h.markInstalled()
+		out, err = h.run("wipe")
 		require.NoError(t, err)
-		h.calls = nil
-		out, err = h.run("wipe", "--yes", "--expect", digestNext)
+		digest = parsePreview(t, out)["plan"].(map[string]any)["digest"].(string)
+		out, err = h.run("wipe", "--yes", "--expect", digest)
 		require.NoError(t, err)
 		require.Contains(t, out, `"status":"backed_up"`)
-		require.Contains(t, h.calls, "backup-before-wipe")
-		meta, exists, err = setupbackup.ReadMetadata(h.backupPath())
-		require.NoError(t, err)
-		require.True(t, exists && meta.PendingImport)
-		require.Equal(t, 7, meta.Secrets.Count, "已装好状态下过期的待导入备份应被新导出覆盖")
-		require.Equal(t, 3, meta.NotificationChannels.Count)
+		require.Equal(t, "backup-before-wipe", h.calls[0])
 	})
 
 	t.Run("reuse_existing_backup_checks_key_fingerprint_before_wipe", func(t *testing.T) {
@@ -937,12 +921,10 @@ func TestSetupWipePendingBackupProtectionAndNoBackupMarksExisting(t *testing.T) 
 		}, otherCreds, time.Now())
 		require.NoError(t, err)
 
-		// 路径 1：incomplete 状态下沿用待导入备份，钥匙串指纹不符时预览提示且清空前报错不动主机。
+		// 路径 1：控制机没装好时沿用本机备份，钥匙串指纹不符时预览提示且清空前报错不动主机。
 		h1 := newInstallHarness(t)
 		h1.markIncomplete()
 		require.NoError(t, setupbackup.WriteAtomic(h1.backupPath(), foreignRaw))
-		_, _, err = setupbackup.MarkPendingImport(h1.backupPath())
-		require.NoError(t, err)
 
 		out, err := h1.run("wipe")
 		require.NoError(t, err)
@@ -954,7 +936,7 @@ func TestSetupWipePendingBackupProtectionAndNoBackupMarksExisting(t *testing.T) 
 		require.ErrorContains(t, err, "backup_key_mismatch")
 		require.Empty(t, h1.calls, "指纹不符时不得清空任何主机")
 
-		// 路径 2：installed 状态下带 --no-backup 沿用本机已有备份，钥匙串指纹不符时预览提示且清空前报错不动主机。
+		// 路径 2：已装好时带 --no-backup 沿用本机已有备份，钥匙串指纹不符时预览提示且清空前报错不动主机。
 		h2 := newInstallHarness(t)
 		h2.markInstalled()
 		require.NoError(t, setupbackup.WriteAtomic(h2.backupPath(), foreignRaw))
@@ -1087,10 +1069,10 @@ func TestSetupWipePreviewsBackupAndClearsEveryHostAndOperatorIdentity(t *testing
 	meta, exists, err := setupbackup.ReadMetadata(h.backupPath())
 	require.NoError(t, err)
 	require.True(t, exists)
-	require.True(t, meta.PendingImport, "卸载写入的备份应带待导入标记")
+	require.Equal(t, 3, meta.Secrets.Count, "卸载前写出了备份")
 }
 
-// 一台清空失败时报错并保留操作员身份，重跑接着清且不覆盖已写好的待导入备份。
+// 一台清空失败时报错并保留操作员身份；控制机已清空，重跑接着清时沿用已写好的备份、不重新导出。
 func TestSetupWipeReportsFailedHostAndKeepsOperatorIdentity(t *testing.T) {
 	h := newInstallHarness(t)
 	h.markInstalled()
@@ -1102,9 +1084,17 @@ func TestSetupWipeReportsFailedHostAndKeepsOperatorIdentity(t *testing.T) {
 	_, err = h.run("wipe", "--yes", "--expect", digest)
 	require.ErrorContains(t, err, "boom wipe:storage")
 	require.FileExists(t, filepath.Join(h.operator, identitybundle.OperatorKeyFile))
-	meta, exists, err := setupbackup.ReadMetadata(h.backupPath())
+	written := h.backupBytes()
+
+	h.fail, h.calls = "", nil
+	out, err = h.run("wipe")
 	require.NoError(t, err)
-	require.True(t, exists && meta.PendingImport)
+	digest = parsePreview(t, out)["plan"].(map[string]any)["digest"].(string)
+	out, err = h.run("wipe", "--yes", "--expect", digest)
+	require.NoError(t, err)
+	require.Contains(t, out, `"status":"reused_existing"`)
+	require.Equal(t, []string{"wipe:storage"}, h.calls, "只接着清剩下的主机，不重新导出")
+	require.Equal(t, written, h.backupBytes())
 }
 
 func TestSetupDeployPassesHostComponentsAndSources(t *testing.T) {
@@ -1355,8 +1345,8 @@ func TestSetupInstallPreflightRenderRejectsObsoleteOverridesBeforeWipe(t *testin
 	require.Empty(t, h.calls)
 }
 
-// 密钥导入成功后、部署因子机失败：待导入标记仍保留；--keep 续装时幂等重导密钥，等全部就绪导入告警渠道后才清除标记。
-func TestSetupInstallSplitRestoreKeepsPendingOnFactorFailureAndResumesIdempotently(t *testing.T) {
+// 密钥导入成功后、部署因子机失败：没装完时 --keep 续装走完整安装流程，幂等重导密钥，全部就绪后再导入告警渠道；备份文件始终不变。
+func TestSetupInstallSplitRestoreResumesIdempotentlyAfterFactorFailure(t *testing.T) {
 	h := newInstallHarness(t)
 	h.markInstalled()
 	h.previewSecrets, h.previewChannels = 4, 2
@@ -1370,12 +1360,8 @@ func TestSetupInstallSplitRestoreKeepsPendingOnFactorFailureAndResumesIdempotent
 	require.ErrorContains(t, err, "install_step_failed")
 	require.Contains(t, h.calls, "restore-secrets", "部署因子机之前已导入密钥")
 	require.NotContains(t, h.calls, "restore-channels")
+	written := h.backupBytes()
 
-	meta, exists, err := setupbackup.ReadMetadata(h.backupPath())
-	require.NoError(t, err)
-	require.True(t, exists && meta.PendingImport, "仅导入密钥后中途失败，pending_import 必须保留")
-
-	// --keep 续装：幂等再导一次密钥，随后成功部署因子机并导入告警渠道，最终清除 pending_import。
 	h.fail, h.calls = "", nil
 	h.markIncomplete()
 	out, err = h.run("install", "--space-id", "crypto", "--keep", "--yes")
@@ -1385,9 +1371,5 @@ func TestSetupInstallSplitRestoreKeepsPendingOnFactorFailureAndResumesIdempotent
 	require.Less(t, slices.Index(h.calls, "restore-secrets"), slices.Index(h.calls, "deploy:factor"))
 	require.Contains(t, out, `"secrets_created":4`)
 	require.Contains(t, out, `"channels_created":2`)
-
-	meta, exists, err = setupbackup.ReadMetadata(h.backupPath())
-	require.NoError(t, err)
-	require.True(t, exists)
-	require.False(t, meta.PendingImport, "密钥与告警渠道全部导入后应清除 pending_import")
+	require.Equal(t, written, h.backupBytes())
 }
