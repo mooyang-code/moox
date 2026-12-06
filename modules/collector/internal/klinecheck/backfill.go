@@ -957,7 +957,8 @@ func (b *Backfiller) runChunk(ctx context.Context, spaceID string, chunk store.B
 		}
 	}
 	if chunk.Attempts > maxChunkAttempts {
-		// 旧分块（上一版还会在试满次数后退回）或名额过期后被重新认领时才会到这里。
+		// 只有一种情况会到这里：正在执行的分块名额过期（进程退出、函数超时没回执），
+		// 被重新认领时次数加到了第 6 次。
 		fail(errors.New(giveUpReason(chunk.Attempts-1, chunk.LastError)))
 		return
 	}

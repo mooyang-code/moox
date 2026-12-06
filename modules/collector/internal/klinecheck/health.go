@@ -19,7 +19,8 @@ const (
 )
 
 const (
-	// lagWarn、lagError 是自动巡检落后的告警阈值：正常情况下滞后不超过一个扫描槽（5 分钟）加偏移。
+	// lagWarn、lagError 是自动巡检落后的告警阈值。来源会给出没有成交的根时，正常滞后只有一个扫描槽（5 分钟）加偏移；
+	// 来源不给、要等一次复查间隔（3 分钟）才能确认缺失时，稳态滞后封顶约 11～12 分钟，阈值取在它之上。
 	lagWarn  = 15 * time.Minute
 	lagError = time.Hour
 	// healthWindow 是统计实时缺口与失败分块的时间窗口。
