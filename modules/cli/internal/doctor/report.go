@@ -23,8 +23,6 @@ type Report struct {
 	BlockingCheckIDs    []string      `json:"blocking_check_ids"`
 	MissingObservations []Observation `json:"missing_observations"`
 	ManifestChecksum    string        `json:"manifest_checksum"`
-
-	executionErr error
 }
 
 func (r Report) CheckByID(id string) *CheckResult {
@@ -34,10 +32,6 @@ func (r Report) CheckByID(id string) *CheckResult {
 		}
 	}
 	return nil
-}
-
-func (r Report) ExecutionError() error {
-	return r.executionErr
 }
 
 func (r Report) Validate() error {
