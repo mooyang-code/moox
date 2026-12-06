@@ -11,7 +11,6 @@ import {
   freshnessRows,
   hostRows,
   kpiCards,
-  prettifyIds,
   scopeOverviewToSpace,
   seedSummary,
   seedSummaryText,
@@ -32,7 +31,6 @@ const engineLag = (freq: string, openedSecondsAgo: number) => {
 
 // 夹具按 UTC 写，首页的空间磁贴在测试里也按 UTC 显示
 const NOW = Date.parse("2026-10-13T10:00:00Z");
-const names = { datasets: { dataset_abc: "现货K线", dataset_xyz: "因子宽表" } };
 
 function instance(id: string, overrides: Partial<StrategyInstance> = {}): StrategyInstance {
   return {
@@ -63,12 +61,6 @@ function snapshot(validUntil: string, weights: Record<string, string>): Strategy
 }
 
 describe("home formatting", () => {
-  it("replaces internal dataset ids with names", () => {
-    expect(prettifyIds("dataset_abc 1h：新增 1 个；dataset_xyz 已刷新；dataset_zzz 未知", names)).toBe(
-      "现货K线 1h：新增 1 个；因子宽表 已刷新；dataset_zzz 未知"
-    );
-  });
-
   it("maps monitor statuses to tones", () => {
     expect([toneOf("healthy"), toneOf("degraded"), toneOf("down"), toneOf("unknown")]).toEqual(["ok", "warn", "bad", "idle"]);
   });
@@ -81,10 +73,11 @@ describe("home data rows", () => {
         {
           name: "存储",
           datasets: [
-            { producer: "storage", dataset_id: "dataset_abc", frequency: "1h", status: "healthy" },
+            { producer: "storage", dataset_id: "dataset_abc", display_name: "现货K线", frequency: "1h", status: "healthy" },
             {
               producer: "storage",
               dataset_id: "dataset_abc",
+              display_name: "现货K线",
               frequency: "1m",
               status: "degraded",
               waiting_bars: 850,
@@ -95,11 +88,11 @@ describe("home data rows", () => {
         },
         {
           name: "视图",
-          datasets: [{ producer: "storage_view", dataset_id: "dataset_xyz", frequency: "1m", status: "healthy" }]
+          datasets: [{ producer: "storage_view", dataset_id: "dataset_xyz", display_name: "因子宽表", frequency: "1m", status: "healthy" }]
         }
       ]
     };
-    const rows = freshnessRows(overview, names);
+    const rows = freshnessRows(overview);
     // 应收的最新一根已到写“已追平”；还没到的写从它收线起已等待多久（这里没有收线时刻，用服务端给的等待时长）。
     expect(rows.map(row => [row.stage, row.name, row.freq, row.lag, row.status])).toEqual([
       ["入库", "现货K线", "1m", "等待 14 小时 10 分", "需关注"],
@@ -111,7 +104,7 @@ describe("home data rows", () => {
   it("summarizes factor tasks of the current space with health and lag", () => {
     const sets = [
       {
-        factor_task: { task_id: "a", space_id: "crypto", source_dataset_id: "dataset_abc", frequency: "1m", status: "enabled" },
+        factor_task: { task_id: "a", space_id: "crypto", name: "现货K线", source_dataset_id: "dataset_abc", frequency: "1m", status: "enabled" },
         members: [{ status: "enabled" }, { status: "enabled" }, { status: "disabled" }],
         last_run: {
           task_id: "a",
@@ -121,7 +114,7 @@ describe("home data rows", () => {
         }
       },
       {
-        factor_task: { task_id: "b", space_id: "crypto", source_dataset_id: "dataset_abc", frequency: "1m", status: "enabled" },
+        factor_task: { task_id: "b", space_id: "crypto", name: "现货K线", source_dataset_id: "dataset_abc", frequency: "1m", status: "enabled" },
         members: [],
         last_run: {
           task_id: "b",
@@ -135,7 +128,7 @@ describe("home data rows", () => {
         members: []
       }
     ] as unknown as FactorTaskInfo[];
-    const rows = factorRows(sets, "crypto", names, NOW, "UTC");
+    const rows = factorRows(sets, "crypto", NOW, "UTC");
     expect(rows.map(row => [row.taskId, row.label, row.factors, row.health.label, row.tone])).toEqual([
       ["b", "现货K线 · 1m", 0, "失败", "bad"],
       ["a", "现货K线 · 1m", 2, "正常", "ok"]
@@ -176,7 +169,7 @@ describe("home data rows", () => {
         {
           id: "a1",
           severity: "warning",
-          title: "dataset_abc 延迟",
+          title: "现货K线 延迟",
           reason: "超过 2 个周期",
           triggered_at: new Date(NOW - 600_000).toISOString()
         }
@@ -198,7 +191,6 @@ describe("home data rows", () => {
           path: "/factor"
         }
       ],
-      names,
       nowMs: NOW,
       alertTarget: () => "/ops/monitor"
     });
@@ -233,7 +225,7 @@ describe("home data rows", () => {
     });
   });
 
-  it("labels key event names and names datasets in titles", () => {
+  it("labels key event names and keeps the message as logged", () => {
     const [row] = activityRows(
       [
         {
@@ -244,11 +236,10 @@ describe("home data rows", () => {
           logged_at: String(NOW - 3600_000)
         }
       ],
-      names,
       NOW,
       "UTC"
     );
-    expect(row).toMatchObject({ when: "09:00 UTC", category: "标的变更", title: "现货K线 1h：新增 1 个", tone: "idle" });
+    expect(row).toMatchObject({ when: "09:00 UTC", category: "标的变更", title: "dataset_abc 1h：新增 1 个", tone: "idle" });
   });
 
   it("states the overall situation in one line", () => {
@@ -318,7 +309,6 @@ describe("home tiles", () => {
           }
         ]
       },
-      names,
       NOW
     );
     const cards = kpiCards({
@@ -342,7 +332,7 @@ describe("home tiles", () => {
 
   it("writes the close time on the factor and freshness cards and keeps the abnormal count", () => {
     const set = (id: string, openedSecondsAgo: number, status = "ok") => ({
-      factor_task: { task_id: id, space_id: "crypto", source_dataset_id: "dataset_abc", frequency: "1m", status: "enabled" },
+      factor_task: { task_id: id, space_id: "crypto", name: "现货K线", source_dataset_id: "dataset_abc", frequency: "1m", status: "enabled" },
       members: [{ status: "enabled" }, { status: "enabled" }],
       last_run: {
         task_id: id,
@@ -355,11 +345,10 @@ describe("home tiles", () => {
       kpiCards({
         strategies: [],
         strategyLoaded: true,
-        factors: factorRows(sets as FactorTaskInfo[], "crypto", names, NOW, "UTC"),
+        factors: factorRows(sets as FactorTaskInfo[], "crypto", NOW, "UTC"),
         factorLoaded: true,
         freshness: freshnessRows(
           { generated_at: new Date(NOW).toISOString(), pipeline: [{ name: "存储", datasets }] } as never,
-          names,
           NOW
         ),
         alertCount: 0,
@@ -457,21 +446,19 @@ describe("home tiles", () => {
             ]
           }
         ]
-      },
-      names
+      }
     );
     const base = {
       strategy: { instances: [], targets: {} },
       factors: [],
       freshness,
-      names,
       nowMs: NOW,
       alertTarget: () => "/ops/monitor"
     };
     const items = attentionItems({ ...base, alerts: [] });
     expect(items.map(item => [item.source, item.title, item.detail])).toEqual([
-      ["数据", "入库 · 现货K线 · 1m", "等待 14 小时 42 分"],
-      ["数据", "入库 · 现货K线 · 1h", "等待 5 小时 11 分"]
+      ["数据", "入库 · dataset_abc · 1m", "等待 14 小时 42 分"],
+      ["数据", "入库 · dataset_abc · 1h", "等待 5 小时 11 分"]
     ]);
     expect(statusLine({ attention: items, overview: {}, monitorError: "" })).toEqual({ tone: "warn", text: "2 项需要处理" });
     const covered = attentionItems({
@@ -513,11 +500,10 @@ describe("home tiles", () => {
           logged_at: String(NOW - 7200_000)
         }
       ],
-      names,
       NOW,
       "UTC"
     );
-    expect(rows.map(row => row.title)).toEqual(["现货K线 1h：新增 1 个、移除 0 个标的，10-13 09:00 生效"]);
+    expect(rows.map(row => row.title)).toEqual(["dataset_abc 1h：新增 1 个、移除 0 个标的，10-13 09:00 生效"]);
   });
 
   it('reads "caught up" for factors whose last period was computed on time', () => {
@@ -531,11 +517,11 @@ describe("home tiles", () => {
       ] as unknown as FactorTaskInfo[];
     // 上一期开盘后 70 秒、125 秒仍是同一期：1m K 线收盘后才产出，这两个时刻都不是“滞后 1～2 分钟”。
     for (const ago of [70, 125])
-      expect(factorRows(sets(String(engineLag("1m", ago))), "crypto", names, NOW)[0]).toMatchObject({
+      expect(factorRows(sets(String(engineLag("1m", ago))), "crypto", NOW)[0]).toMatchObject({
         lag: "已追平",
         tone: "ok"
       });
-    expect(factorRows(sets(String(engineLag("1m", 400))), "crypto", names, NOW)[0]).toMatchObject({
+    expect(factorRows(sets(String(engineLag("1m", 400))), "crypto", NOW)[0]).toMatchObject({
       lag: "落后 5 分钟",
       tone: "warn"
     });
@@ -693,7 +679,6 @@ describe("首页读取失败与空间范围", () => {
       strategy: { instances: [], targets: {} },
       factors: [],
       freshness: [],
-      names,
       nowMs: NOW,
       alertTarget: () => "",
       spaceLabel: (id: string) => (id === "crypto" ? "" : "A股市场")

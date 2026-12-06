@@ -42,7 +42,7 @@ vi.mock("@/api/factor", () => ({
   listFactorTasks: vi.fn(async () => ({
     factor_tasks: [
       {
-        factor_task: { task_id: "f1", space_id: "crypto", source_dataset_id: "dataset_abc", frequency: "1m", status: "enabled" },
+        factor_task: { task_id: "f1", space_id: "crypto", name: "现货K线", source_dataset_id: "dataset_abc", frequency: "1m", status: "enabled" },
         members: [{ status: "enabled" }],
         last_run: {
           task_id: "f1",
@@ -188,13 +188,13 @@ describe("home page", () => {
     expect(text).toContain("现金");
     expect(wrapper.findAll(".weights .meter")).toHaveLength(2);
     expect(text).toContain("现货K线 · 1m");
-    expect(text).toContain("现货K线 1h：新增 1 个");
+    expect(text).toContain("dataset_abc 1h：新增 1 个");
     expect(text).toContain("云函数 3");
   });
 
   it("lists problems in a fixed-size tile and links each one to where it is handled", async () => {
     ctx.overview.alerts = [
-      { id: "a1", severity: "critical", title: "dataset_abc 延迟", object: { type: "dataset", producer: "storage" } }
+      { id: "a1", severity: "critical", title: "现货K线 延迟", object: { type: "dataset", producer: "storage" } }
     ];
     ctx.instances = [instance("i1", { health: "degraded" })];
     const wrapper = await render();
@@ -280,6 +280,7 @@ describe("home page", () => {
           {
             producer: "storage",
             dataset_id: "dataset_abc",
+            display_name: "现货K线",
             frequency: "1m",
             status: "degraded",
             latest_bar_close_at: String(Date.now() - 52980_000),

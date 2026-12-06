@@ -8,7 +8,6 @@ import type {
   HealthHost,
   HealthOverview
 } from "@/api/monitor";
-import { prettifyIds, type NameBook } from "@/views/home/home-model";
 import { alertLink, alertNote, hostHref, statusLabel, type Tone } from "./health-display";
 import { fullTime, marketTime, relativeTime, toInstantMs } from "@/utils/time-zone";
 import { durationText, toSeconds } from "@/utils/duration";
@@ -208,7 +207,7 @@ export function processSummary(processes: AlertProcess[] | undefined): string {
     .join("；");
 }
 
-function alertLine(alert: HealthAlert, names: NameBook, nowMs: number): AlertLine {
+function alertLine(alert: HealthAlert, nowMs: number): AlertLine {
   const note = alertNote(alert.object);
   const startedMs = toInstantMs(alert.triggered_at);
   const facts: Fact[] = [
@@ -222,8 +221,8 @@ function alertLine(alert: HealthAlert, names: NameBook, nowMs: number): AlertLin
     key: alert.id || alert.title || "",
     tone: severityTone(alert.severity),
     severity: severityLabel(alert.severity),
-    title: prettifyIds(alert.title || alert.id || "告警", names),
-    reason: prettifyIds(alert.reason || "", names),
+    title: alert.title || alert.id || "告警",
+    reason: alert.reason || "",
     rawError: alert.raw_error || "",
     layer: LAYER_LABELS[alert.object?.type || ""] || "业务检查",
     startedMs,
@@ -249,8 +248,8 @@ function groupByStart<T extends { startedMs: number | null }>(items: T[]): T[][]
 }
 
 /** 当前告警：同一分钟内触发的合并成一组，严重的排在组内前面；持续最久的组排最前。 */
-export function alertGroups(overview: HealthOverview | undefined, names: NameBook, nowMs: number): AlertGroup[] {
-  const lines = (overview?.alerts || []).map(alert => alertLine(alert, names, nowMs));
+export function alertGroups(overview: HealthOverview | undefined, nowMs: number): AlertGroup[] {
+  const lines = (overview?.alerts || []).map(alert => alertLine(alert, nowMs));
   return groupByStart(lines).map(group => {
     const ordered = [...group].sort((a, b) => TONE_RANK[a.tone] - TONE_RANK[b.tone]);
     const startedMs = group[0].startedMs;
@@ -458,14 +457,14 @@ function incidentOutcome(state: IncidentState, group: IncidentItem[], startedMs:
  * 最近窗口内的告警经过：状态相同（进行中、已恢复、已撤销）且同一分钟内触发的合并为一行，
  * 1 分钟内自动恢复的标为闪断；最新的在前。
  */
-export function incidentTimeline(overview: HealthOverview | undefined, names: NameBook, nowMs: number): IncidentTimeline {
+export function incidentTimeline(overview: HealthOverview | undefined, nowMs: number): IncidentTimeline {
   const incidents = overview?.incidents || [];
   const items: IncidentItem[] = incidents.map(incident => ({
     incident,
     startedMs: toInstantMs(incident.triggered_at),
     endedMs: toInstantMs(incident.resolved_at),
     tone: severityTone(incident.severity),
-    title: prettifyIds(incident.title || incident.id || "告警", names)
+    title: incident.title || incident.id || "告警"
   }));
   const states: IncidentState[] = ["active", "resolved", "revoked"];
   const rows = states.flatMap(state =>
@@ -482,7 +481,7 @@ export function incidentTimeline(overview: HealthOverview | undefined, names: Na
         time: startedMs === null ? "窗口之前" : marketTime(startedMs, "UTC", nowMs),
         title: primary.title,
         others: ordered.slice(1).map(item => item.title),
-        reason: prettifyIds(primary.incident.reason || "", names),
+        reason: primary.incident.reason || "",
         processes: withProcesses.map(
           item => `${group.length > 1 ? `${item.title} ` : ""}触发时占用最高：${processSummary(item.incident.processes)}`
         ),
@@ -605,7 +604,7 @@ function datasetStatusText(item: HealthDataset): string {
   return item.status === "disabled" && (item.reason || "").startsWith("待生效") ? "待生效" : statusLabel(item.status);
 }
 
-function datasetRow(item: HealthDataset, names: NameBook, nowMs: number): DatasetRow {
+function datasetRow(item: HealthDataset, nowMs: number): DatasetRow {
   const id = item.dataset_id || "";
   const cls = classify(item.status);
   const limit = toSeconds(item.lateness_limit_seconds);
@@ -613,7 +612,7 @@ function datasetRow(item: HealthDataset, names: NameBook, nowMs: number): Datase
   const expected = expectedBar(item, delay, nowMs);
   return {
     key: `${item.producer}/${item.space_id}/${id}/${item.frequency}`,
-    name: item.display_name || names.datasets[id] || id,
+    name: item.display_name || id,
     producer: PRODUCER_LABELS[item.producer || ""] || item.producer || "",
     spaceId: item.space_id || "",
     freq: item.frequency || "",
@@ -634,14 +633,10 @@ function datasetRow(item: HealthDataset, names: NameBook, nowMs: number): Datase
 }
 
 /** 数据链路：采集 → 入库 → 视图 → 因子 → 策略计算 → 交易；每个数据集的最新 K 线、预期 K 线与到达情况，需要关注、等得久的在前。 */
-export function pipelineStages(
-  overview: HealthOverview | undefined,
-  names: NameBook,
-  nowMs: number = Date.now()
-): StageSummary[] {
+export function pipelineStages(overview: HealthOverview | undefined, nowMs: number = Date.now()): StageSummary[] {
   return (overview?.pipeline || []).map(stage => {
     const rows = (stage.datasets || [])
-      .map(item => datasetRow(item, names, nowMs))
+      .map(item => datasetRow(item, nowMs))
       .sort((a, b) => Number(b.attention) - Number(a.attention) || TONE_RANK[a.tone] - TONE_RANK[b.tone] || b.ratio - a.ratio);
     const id = stage.id || "";
     let note = "";
@@ -692,26 +687,26 @@ export interface BusinessKind {
   items: BusinessItem[];
 }
 
-function businessTitle(item: HealthBusinessCheck, names: NameBook): string {
-  if (item.name) return prettifyIds(item.name, names);
+function businessTitle(item: HealthBusinessCheck): string {
+  if (item.name) return item.name;
   const label = KIND_LABELS[item.kind || ""] || item.kind || "业务检查";
   return item.module ? `${label} · ${item.module}` : label;
 }
 
 /** 业务检查按类型归类；类型内异常的排前面。 */
-export function businessKinds(overview: HealthOverview | undefined, names: NameBook, nowMs: number): BusinessKind[] {
+export function businessKinds(overview: HealthOverview | undefined, nowMs: number): BusinessKind[] {
   const kinds = new Map<string, BusinessItem[]>();
   for (const item of overview?.business_checks || []) {
     const cls = classify(item.status);
     const list = kinds.get(item.kind || "") || [];
     list.push({
       key: `${item.space_id}:${item.check_id}`,
-      title: businessTitle(item, names),
+      title: businessTitle(item),
       tone: cls.tone,
       attention: cls.attention,
       inactive: cls.inactive,
       status: statusLabel(item.status),
-      reason: prettifyIds(item.reason || "", names),
+      reason: item.reason || "",
       rawError: item.raw_error || "",
       checkedAt: relativeTime(item.checked_at, nowMs),
       checkedAtTitle: fullTime(item.checked_at),

@@ -5,7 +5,6 @@ import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { call } from "@/api/http";
 import { monitorApi, type HealthOverview } from "@/api/monitor";
-import { listAllDatasets } from "@/api/storage/metadata";
 import HealthMonitor from "./index.vue";
 
 // Monitor 接口里的时刻是毫秒数字字符串。
@@ -31,9 +30,6 @@ vi.mock("@visactor/vchart", () => ({
       return undefined;
     }
   }
-}));
-vi.mock("@/api/storage/metadata", () => ({
-  listAllDatasets: vi.fn(async () => [{ dataset_id: "dataset_abc", name: "现货分钟K线" }])
 }));
 const mockedCallControl = vi.mocked(call);
 const box = defineComponent({ template: "<div><slot /></div>" });
@@ -315,6 +311,7 @@ describe("monitor page", () => {
               producer: "storage",
               space_id: "crypto",
               dataset_id: "dataset_abc",
+              display_name: "现货分钟K线",
               frequency: "1m",
               status: "stale",
               reason: "最近成功结果已过期",
@@ -355,7 +352,6 @@ describe("monitor page", () => {
     expect(rows[0].find(".lag").text()).toBe("未到，已晚 18 分钟（缺 19 根）");
     expect(rows[0].find(".expected").classes()).toContain("is-bad");
     expect(rows[0].find(".expected").text()).toBe("02:59 UTC");
-    expect(vi.mocked(listAllDatasets)).toHaveBeenCalledWith("crypto", { spaceId: "crypto" });
     await page.find('[aria-label="数据链路"] .link-button').trigger("click");
     expect(page.findAll(".dataset-table tr.dataset-row")).toHaveLength(2);
   });

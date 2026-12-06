@@ -1,5 +1,4 @@
 import type { ArrivalHistory, HealthOverview } from "@/api/monitor";
-import type { NameBook } from "@/views/home/home-model";
 import { marketClock, marketTime, resolveZone, toInstantMs, zoneSuffix } from "@/utils/time-zone";
 import { durationText, toSeconds } from "@/utils/duration";
 
@@ -14,13 +13,13 @@ export interface ArrivalChain {
 }
 
 /** 链路选项：数据链路“入库”环节的每个数据集一条（同一数据集不同周期分开）。 */
-export function arrivalChains(overview: HealthOverview | undefined, names: NameBook): ArrivalChain[] {
+export function arrivalChains(overview: HealthOverview | undefined): ArrivalChain[] {
   const storage = (overview?.pipeline || []).find(stage => stage.id === "storage");
   return (storage?.datasets || [])
     .filter(item => item.space_id && item.dataset_id && item.frequency)
     .map(item => {
       const id = item.dataset_id || "";
-      const name = item.display_name || names.datasets[id] || id;
+      const name = item.display_name || id;
       return {
         key: `${item.space_id}/${id}/${item.frequency}`,
         label: `${name} · ${item.frequency}`,
@@ -94,12 +93,8 @@ function median(values: number[]): number {
   return sorted[Math.floor((sorted.length - 1) / 2)];
 }
 
-/** 整理到达历史：每个环节一条曲线，名称按存储元数据或生产者上报的展示名称翻译。 */
-export function arrivalModel(
-  history: ArrivalHistory | undefined,
-  names: NameBook,
-  displayNames: Record<string, string> = {}
-): ArrivalModel {
+/** 整理到达历史：每个环节一条曲线，名称用后端填好的 display_name（为空时写数据集 ID）。 */
+export function arrivalModel(history: ArrivalHistory | undefined): ArrivalModel {
   const timezone = resolveZone(history?.timezone);
   const startMs = toInstantMs(history?.start_at) ?? 0;
   const endMs = toInstantMs(history?.end_at) ?? 0;
@@ -128,7 +123,7 @@ export function arrivalModel(
     ];
     if (lateCount) parts.push(`超过允许迟到 ${lateCount} 根`);
     if (skipped) parts.push(`补数据跳过 ${skipped} 根`);
-    const name = displayNames[id] || names.datasets[id] || id;
+    const name = item.display_name || id;
     return {
       key: `${stage}/${id}`,
       name: `${STAGE_NAMES[stage] || stage}：${name}`,
@@ -284,15 +279,4 @@ export function arrivalChartSpec(model: ArrivalModel, nowMs: number, window?: Ar
     },
     crosshair: { xField: { visible: true } }
   };
-}
-
-/** 生产者上报的展示名称（例如策略实例名），按数据集 ID 索引。 */
-export function pipelineDisplayNames(overview: HealthOverview | undefined): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const stage of overview?.pipeline || []) {
-    for (const item of stage.datasets || []) {
-      if (item.dataset_id && item.display_name) out[item.dataset_id] = item.display_name;
-    }
-  }
-  return out;
 }

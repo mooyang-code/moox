@@ -315,8 +315,7 @@ import {
   seedSummary,
   seedSummaryText,
   systemStage,
-  type HomeTarget,
-  type NameBook
+  type HomeTarget
 } from "./home-model";
 import { formatInstant } from "@/utils/time-zone";
 import { useDisplayZone } from "@/hooks/useDisplayZone";
@@ -333,8 +332,7 @@ const nowMs = ref(Date.now());
 const updatedAt = ref("");
 const refreshing = ref(false);
 
-// 空间范围的名称与资产数量：切空间时整体重读，旧空间晚到的响应由 spaceLoadGate 丢弃。
-const names = reactive<NameBook>({ datasets: {} });
+// 空间范围的资产数量：切空间时整体重读，旧空间晚到的响应由 spaceLoadGate 丢弃。
 const counts = reactive<Record<string, number | null>>({
   sources: null,
   rules: null,
@@ -370,11 +368,11 @@ const seedLines = computed(() =>
   })
 );
 
-const factors = computed(() => factorRows(factorTasks.value, selectedSpaceId.value || "", names, nowMs.value, displayZone.value));
+const factors = computed(() => factorRows(factorTasks.value, selectedSpaceId.value || "", nowMs.value, displayZone.value));
 const strategies = computed(() => strategyRows(instances.value, targets.value, nowMs.value, displayZone.value));
 // 监控概览取的是全部空间：告警、主机、组件看全局，数据新鲜度只看当前空间。
 const freshness = computed(() =>
-  freshnessRows(scopeOverviewToSpace(overview.value, selectedSpaceId.value || ""), names, nowMs.value)
+  freshnessRows(scopeOverviewToSpace(overview.value, selectedSpaceId.value || ""), nowMs.value)
 );
 const hosts = computed(() => hostRows(overview.value?.hosts || []));
 // 新鲜度和主机两格只列不正常的行：首页只回答“有没有问题、去哪处理”
@@ -393,7 +391,7 @@ const foldedHosts = computed(() =>
 );
 const foldedAttention = computed(() => fold(attention.value, TILE_LIMITS.attention));
 const activity = computed(() =>
-  activityRows(activityItems.value, names, nowMs.value, displayZone.value).slice(0, TILE_LIMITS.activity)
+  activityRows(activityItems.value, nowMs.value, displayZone.value).slice(0, TILE_LIMITS.activity)
 );
 const attention = computed(() =>
   attentionItems({
@@ -401,7 +399,6 @@ const attention = computed(() =>
     strategy: { instances: instances.value, targets: targets.value },
     factors: factors.value,
     freshness: freshness.value,
-    names,
     nowMs: nowMs.value,
     alertTarget: alert => alertHref(alert).replace(/^#/, ""),
     spaceLabel
@@ -496,7 +493,7 @@ function errorText(error: unknown): string {
   return error instanceof Error && error.message ? error.message : String(error);
 }
 
-/** 空间范围：数据集名称、资产数量与策略定义名称。单项失败不影响其它项。 */
+/** 空间范围：资产数量。单项失败不影响其它项。 */
 async function loadSpaceScoped() {
   const token = spaceLoadGate.begin();
   const spaceId = selectedSpaceId.value;
@@ -506,7 +503,6 @@ async function loadSpaceScoped() {
   await Promise.allSettled([
     listAllDatasets(spaceId).then(datasets => {
       if (!isCurrent()) return;
-      names.datasets = Object.fromEntries(datasets.map(item => [item.dataset_id, item.name || item.dataset_id]));
       counts.datasets = datasets.filter(
         item =>
           !isFactorResultDataset(item) &&
