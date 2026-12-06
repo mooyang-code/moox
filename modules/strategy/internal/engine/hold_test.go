@@ -199,6 +199,34 @@ func TestHoldAllowReentrySameBar(t *testing.T) {
 	require.Empty(t, run.state.Rules["r"].Hold.Cooldown, "允许补回时不记冷却")
 }
 
+// allow_reentry 与 stop 同写：条件出场后当根补回，入场价与最有利价格按补回这一根重新记，不沿用旧仓的。
+func TestHoldAllowReentryResetsStopEntry(t *testing.T) {
+	run := newHoldRun(t, `name: h
+rules:
+  - id: r
+    type: rank
+    score: "m"
+    select: {top: 1}
+    hold: {entry: "f > 0", exit: "x > 8", allow_reentry: true}
+    stop: {trailing: 0.1, cooldown_bars: 0}
+    weight: 1
+portfolio: {max_missing: 1}
+`, "m", "f", "x", "close")
+	rows := func(ax, price float64) map[string]map[string]float64 {
+		return map[string]map[string]float64{"A": {"m": 9, "f": 1, "x": ax, "close": price}, "B": {"m": 8, "f": 1, "x": 1, "close": 100}}
+	}
+	run.step(rows(1, 100))                      // 100：A 入场，入场价 100
+	run.step(rows(1, 150))                      // 101：最有利价格升到 150
+	weights, items, _ := run.step(rows(9, 140)) // 102：自 150 回撤约 6.7%，未触发止损；A 条件出场并当根补回
+	require.Equal(t, map[string]string{"A": "1"}, weights)
+	require.Equal(t, reasonHoldEntered, items["A"].Reason)
+	require.Equal(t, StopEntry{Price: "140", Bar: 102, Peak: "140"}, run.state.Rules["r"].Entries["A"], "补回按新入场记入场价与最有利价格")
+	weights, items, decision := run.step(rows(1, 130)) // 103：自 140 回撤约 7.1%，未到 10%（沿用旧仓的 150 会触发跟踪止损）
+	require.Equal(t, map[string]string{"A": "1"}, weights)
+	require.Equal(t, reasonHoldKept, items["A"].Reason)
+	require.Zero(t, decision.Summary.Rules["r"].TrailingStop)
+}
+
 // 持有标的只有 score 缺值时不出场；filter 引用的列缺值时按缺数出场（exit_missing）。
 func TestHoldMissingScoreKeepsAndMissingFilterExits(t *testing.T) {
 	run := newHoldRun(t, holdProgram("0"), "m", "f", "x")
