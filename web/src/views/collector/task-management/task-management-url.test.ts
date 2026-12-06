@@ -26,12 +26,23 @@ function setup(query: Record<string, string>) {
 }
 
 describe("采集运行的页签容器", () => {
-  it("切页签只改 tab，别的页签的参数原样保留", async () => {
+  it("切页签只改 tab（采集任务也写上），别的页签的参数原样保留", async () => {
     const wrapper = setup({ keyword: "btc", page: "2", detail: "t1" });
     (wrapper.vm as unknown as { onTabChange(value: string): void }).onTabChange("results");
     expect(ctx.route.query).toEqual({ keyword: "btc", page: "2", detail: "t1", tab: "results" });
     (wrapper.vm as unknown as { onTabChange(value: string): void }).onTabChange("tasks");
-    expect(ctx.route.query).toEqual({ keyword: "btc", page: "2", detail: "t1" });
+    expect(ctx.route.query).toEqual({ keyword: "btc", page: "2", detail: "t1", tab: "tasks" });
+  });
+
+  it("切到采集任务后地址里只剩 tab，切空间（只保留 tab）或刷新后仍停在采集任务", async () => {
+    const wrapper = setup({ tab: "results" });
+    (wrapper.vm as unknown as { onTabChange(value: string): void }).onTabChange("tasks");
+    expect(ctx.route.query).toEqual({ tab: "tasks" });
+    wrapper.unmount();
+    const reloaded = setup({ tab: "tasks" });
+    await flushPromises();
+    expect(reloaded.text()).toContain("tasks");
+    expect(ctx.route.query).toEqual({ tab: "tasks" });
   });
 
   it("从菜单进来（地址没有参数）默认看采集结果，首次渲染就不挂载采集任务页签；带参数的链接照原样打开", async () => {
