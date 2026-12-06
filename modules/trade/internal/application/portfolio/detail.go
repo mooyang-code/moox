@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/trade/internal/application/portfolioscope"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
@@ -119,7 +120,11 @@ func (s *Service) GetPositionAssetDetail(
 	}
 
 	ro := s.Store.ReadOnly()
-	scope, err := resolvePortfolioScope(ctx, ro, spaceID, q.LogicalAccountID, q.TagID, q.Environment, q.SettlementAsset, true)
+	scope, err := portfolioscope.Resolve(ctx, ro, portfolioscope.Query{
+		SpaceID: spaceID, LogicalAccountID: q.LogicalAccountID, TagID: q.TagID,
+		Environment: q.Environment, SettlementAsset: q.SettlementAsset,
+		Accepts: []portfolioscope.Kind{portfolioscope.KindLogical, portfolioscope.KindTag, portfolioscope.KindEnvironment},
+	})
 	if err != nil {
 		return PositionAssetDetailResult{}, err
 	}
@@ -215,7 +220,7 @@ func (s *Service) GetPositionAssetDetail(
 	if prefMarket != exchange.MarketTypeSpot && prefMarket != exchange.MarketTypeSwap {
 		prefMarket = exchange.MarketTypeSpot
 	}
-	quoteAsset := scope.settlement
+	quoteAsset := scope.SettlementAsset
 	if quoteAsset == "" {
 		quoteAsset = "USDT"
 	}
@@ -233,7 +238,7 @@ func (s *Service) GetPositionAssetDetail(
 	}
 
 	// 读取窗口内最新买卖成交打点，并按标的基础资产二次核对。
-	rawFills, fillsTruncated, err := ro.ListFillsByLogicalAccounts(ctx, spaceID, scope.logicalIDs, asset, startMS, endMS, maxAssetDetailFills)
+	rawFills, fillsTruncated, err := ro.ListFillsByLogicalAccounts(ctx, spaceID, scope.IDs, asset, startMS, endMS, maxAssetDetailFills)
 	if err != nil {
 		return PositionAssetDetailResult{}, err
 	}
@@ -243,7 +248,7 @@ func (s *Service) GetPositionAssetDetail(
 			continue
 		}
 		laName := ""
-		if la, ok := scope.logicalByID[f.LogicalAccountID]; ok {
+		if la, ok := scope.ByID[f.LogicalAccountID]; ok {
 			laName = la.Name
 		}
 		fills = append(fills, AssetFillMarker{
@@ -265,7 +270,7 @@ func (s *Service) GetPositionAssetDetail(
 	}
 
 	// 批量读取范围内所有模拟盘成员的保留天数（无 N+1），取最短正保留期计算截断边界。
-	retentionBoundaryAt, retentionDays, mixedRetention, err := computeFillRetentionBoundary(ctx, ro, spaceID, scope.logicalIDs, endMS)
+	retentionBoundaryAt, retentionDays, mixedRetention, err := computeFillRetentionBoundary(ctx, ro, spaceID, scope.IDs, endMS)
 	if err != nil {
 		return PositionAssetDetailResult{}, err
 	}
@@ -280,7 +285,7 @@ func (s *Service) GetPositionAssetDetail(
 
 	return PositionAssetDetailResult{
 		Asset:                   asset,
-		SettlementAsset:         scope.settlement,
+		SettlementAsset:         scope.SettlementAsset,
 		KlineSymbol:             klineSymbol,
 		KlineMarketType:         string(prefMarket),
 		StartTime:               startMS,
