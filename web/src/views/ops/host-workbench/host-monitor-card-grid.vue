@@ -5,7 +5,7 @@
       :key="row.key"
       type="button"
       class="monitor-card"
-      :class="{ selected: row.key === selectedKey, attention: row.attention, offline: row.state !== 'online' }"
+      :class="{ selected: row.key === selectedKey, attention: row.attention, offline: row.tone === 'bad' }"
       :aria-pressed="row.key === selectedKey"
       :aria-label="`查看主机 ${row.displayName}`"
       @click="$emit('select', row.key)"
@@ -15,7 +15,7 @@
           <strong>{{ row.displayName }}</strong>
           <span>{{ row.hostId }} · {{ row.displayAddress }}</span>
         </div>
-        <span class="state" :class="row.state"><i />{{ stateText(row) }}</span>
+        <span class="state" :class="`is-${row.tone}`" :title="row.reason"><i />{{ row.statusText }}</span>
       </div>
       <div class="last-seen">{{ lastSeenText(row) }}</div>
       <div class="metric-grid">
@@ -56,7 +56,7 @@
 <script setup lang="ts">
 import { formatBytesPerSecond } from "@/api/modules/host-monitor";
 import type { HostMonitorRow } from "./host-monitor-mapping";
-import { toInstantMs } from "@/utils/time-zone";
+import { relativeTime } from "@/utils/time-zone";
 
 defineProps<{ rows: HostMonitorRow[]; selectedKey: string }>();
 defineEmits<{ select: [key: string] }>();
@@ -64,17 +64,8 @@ defineEmits<{ select: [key: string] }>();
 const percent = (value: number | null) => (value === null ? "--" : `${value}%`);
 const ratio = (value: number | null) => (value === null ? 0 : value / 100);
 const progressColor = (exceeded: boolean) => (exceeded ? "#dc2626" : "#16a34a");
-const stateText = (row: HostMonitorRow) => (row.state === "online" ? "在线" : row.state === "offline" ? "离线" : "未上报");
-const lastSeenText = (row: HostMonitorRow) => {
-  if (!row.monitor) return "尚未收到主机指标";
-  const at = toInstantMs(row.monitor.timestamp);
-  if (at === null) return "刚刚上报";
-  const age = Date.now() - at;
-  if (age < 0) return "刚刚上报";
-  if (age < 60_000) return `${Math.max(1, Math.floor(age / 1_000))} 秒前上报`;
-  if (age < 3_600_000) return `${Math.floor(age / 60_000)} 分钟前上报`;
-  return `${Math.floor(age / 3_600_000)} 小时前上报`;
-};
+const lastSeenText = (row: HostMonitorRow) =>
+  row.monitor ? `${relativeTime(row.monitor.timestamp, Date.now())}上报` : "尚未收到主机指标";
 </script>
 
 <style scoped lang="scss">
@@ -160,16 +151,22 @@ const lastSeenText = (row: HostMonitorRow) => {
   border-radius: 50%;
   background: #94a3b8;
 }
-.state.online {
+.state.is-ok {
   color: #16803c;
 }
-.state.online i {
+.state.is-ok i {
   background: #16a34a;
 }
-.state.offline {
+.state.is-warn {
+  color: #d97706;
+}
+.state.is-warn i {
+  background: #d97706;
+}
+.state.is-bad {
   color: #dc2626;
 }
-.state.offline i {
+.state.is-bad i {
   background: #dc2626;
 }
 .metric-grid {

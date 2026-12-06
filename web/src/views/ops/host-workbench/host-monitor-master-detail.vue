@@ -14,7 +14,7 @@
           <strong>{{ row.displayName }}</strong
           ><span>{{ row.hostId }} · {{ row.displayAddress }}</span>
         </div>
-        <span class="rail-state" :class="row.state">{{ stateText(row) }}</span>
+        <span class="rail-state" :class="`is-${row.tone}`" :title="row.reason">{{ row.statusText }}</span>
         <dl>
           <div>
             <dt>CPU</dt>
@@ -45,7 +45,6 @@ defineProps<{ rows: HostMonitorRow[]; selectedKey: string; selectedRow: HostMoni
 defineEmits<{ select: [key: string] }>();
 
 const percent = (value: number | null) => (value === null ? "--" : `${value}%`);
-const stateText = (row: HostMonitorRow) => (row.state === "online" ? "在线" : row.state === "offline" ? "离线" : "未上报");
 </script>
 
 <style scoped lang="scss">
@@ -107,10 +106,13 @@ const stateText = (row: HostMonitorRow) => (row.state === "online" ? "在线" : 
   color: var(--color-text-3);
   font-size: 11px;
 }
-.rail-state.online {
+.rail-state.is-ok {
   color: #16803c;
 }
-.rail-state.offline {
+.rail-state.is-warn {
+  color: #d97706;
+}
+.rail-state.is-bad {
   color: #dc2626;
 }
 .rail-item dl {

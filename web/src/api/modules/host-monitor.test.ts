@@ -1,6 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import { call } from "@/api/http";
-import { formatBytes, getCurrentMetrics, toHostMetrics } from "./host-monitor";
+import {
+  aggregateNetworkRate,
+  formatBytes,
+  getCurrentMetrics,
+  getHostHealth,
+  maxAvailableFilesystemUsage,
+  memoryUsageAvailable,
+  toHostMetrics
+} from "./host-monitor";
 
 vi.mock("@/api/http", () => ({
   call: vi.fn()
@@ -73,16 +81,35 @@ describe("host monitor identity mapping", () => {
     expect(toHostMetrics({ host_id: "control", last_seen_at: String(Date.now()), reachable: false }).status).toBe("offline");
   });
 
-  it("maps backend alert thresholds from ListHostAgents", async () => {
+  it("reads metrics from ListHostAgents and host status from the health overview", async () => {
+    vi.mocked(call).mockResolvedValueOnce({ agents: [{ host_id: "control", hostname: "VM-0-1", reachable: true }] });
+    const metrics = await getCurrentMetrics();
+    expect(metrics).toHaveLength(1);
+    expect(metrics[0].status).toBe("online");
     vi.mocked(call).mockResolvedValueOnce({
-      agents: [{ host_id: "control", hostname: "VM-0-1", reachable: true }],
-      cpu_threshold: 80,
-      memory_threshold: 90,
-      disk_threshold: 85
+      overview: { hosts: [{ host_id: "control", status: "degraded", cpu_threshold: 80 }] }
     });
-    const result = await getCurrentMetrics();
-    expect(result.metrics).toHaveLength(1);
-    expect(result.metrics[0].status).toBe("online");
-    expect(result.thresholds).toEqual({ cpu: 80, memory: 90, disk: 85 });
+    expect(await getHostHealth()).toEqual([{ host_id: "control", status: "degraded", cpu_threshold: 80 }]);
+    expect(vi.mocked(call)).toHaveBeenLastCalledWith("monitor", "GetHealthOverview", {});
+  });
+});
+
+describe("host monitor metric mapping", () => {
+  it("keeps 0% filesystem and memory usage available when total is valid", () => {
+    expect(maxAvailableFilesystemUsage([{ percent: 0, percent_available: true }])).toBe(0);
+    expect(memoryUsageAvailable(1024, true)).toBe(true);
+    expect(memoryUsageAvailable(0, true)).toBe(false);
+    expect(memoryUsageAvailable(1024, false)).toBe(false);
+  });
+
+  it("aggregates network rates across available interfaces only", () => {
+    expect(
+      aggregateNetworkRate([
+        { rx_speed: 10, tx_speed: 5, rate_available: true },
+        { rx_speed: 7, tx_speed: 3, rate_available: true },
+        { rx_speed: 99, tx_speed: 99, rate_available: false }
+      ])
+    ).toEqual({ rx: 17, tx: 8 });
+    expect(aggregateNetworkRate([{ rx_speed: 1, tx_speed: 2, rate_available: false }])).toBeNull();
   });
 });

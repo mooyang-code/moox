@@ -8,7 +8,7 @@ import type {
   HealthHost,
   HealthOverview
 } from "@/api/monitor";
-import { alertLink, alertNote, hostHref, statusLabel, type Tone } from "./health-display";
+import { alertLink, alertNote, hostHref, overThreshold, statusLabel, type Tone } from "./health-display";
 import { fullTime, marketTime, relativeTime, toInstantMs } from "@/utils/time-zone";
 import { durationText, toSeconds } from "@/utils/duration";
 import { formatBytes } from "@/api/modules/host-monitor";
@@ -158,7 +158,8 @@ export function barDelay(item: HealthDataset, nowMs: number): BarDelay {
     };
   }
   // 已按交易日历识别出最新一根、只是生产者没上报到达时间时说明原因；没有交易日历的空间不判断到达延迟，不提示。
-  if (toInstantMs(item.latest_bar_close_at) !== null) return { text: "—", tone: "idle", title: "生产者没有上报到达时间", ratio: 0 };
+  if (toInstantMs(item.latest_bar_close_at) !== null)
+    return { text: "—", tone: "idle", title: "生产者没有上报到达时间", ratio: 0 };
   return { text: "—", tone: "idle", title: "", ratio: 0 };
 }
 
@@ -799,8 +800,8 @@ function meter(
 ): Meter {
   const limit = threshold && threshold > 0 ? threshold : null;
   if (!available || value === undefined) return { label, value: null, threshold: limit, tone: "idle", capacity, capacityTitle };
-  const tone: Tone = limit === null ? "ok" : value >= limit ? "bad" : value >= limit * 0.9 ? "warn" : "ok";
-  return { label, value, threshold: limit, tone, capacity, capacityTitle };
+  // 只按后端返回的告警阈值标色：到了阈值标红，其余正常；主机本身的状态看 Monitor 的 status。
+  return { label, value, threshold: limit, tone: overThreshold(value, limit) ? "bad" : "ok", capacity, capacityTitle };
 }
 
 const BYTE_UNITS = ["B", "KB", "MB", "GB", "TB", "PB"];

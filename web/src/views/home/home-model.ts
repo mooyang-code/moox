@@ -13,7 +13,7 @@ import { pendingItems, sortInstancesByPriority, stateOf } from "@/views/strategy
 import { isTrialInstance } from "@/views/strategy/running/running-model";
 import { formatInstant, fullTime, marketTime, relativeMs, relativeTime, toInstantMs } from "@/utils/time-zone";
 import { durationText, toSeconds } from "@/utils/duration";
-import { statusLabel, toneOf, type Tone } from "@/views/ops/monitor/health-display";
+import { overThreshold, statusLabel, toneOf, type Tone } from "@/views/ops/monitor/health-display";
 import { severityTone } from "@/views/ops/monitor/monitor-model";
 
 export type HomeTarget = string | StrategyLink;
@@ -283,31 +283,26 @@ export interface HostRow {
   path: string;
 }
 
-const HOT_PERCENT = 85;
-
 function percentText(value: number | undefined, available: boolean | undefined) {
   return available && typeof value === "number" && Number.isFinite(value) ? `${Math.round(value)}%` : "—";
 }
 
+/** 主机：状态只取 Monitor 的 status；占用到了后端告警阈值的数字标色（资源超限由主机类告警报出）。 */
 export function hostRows(hosts: HealthHost[]): HostRow[] {
-  return hosts.map(host => {
-    const hot = {
-      cpu: Boolean(host.cpu_available && (host.cpu_percent ?? 0) >= HOT_PERCENT),
-      memory: Boolean(host.memory_available && (host.memory_percent ?? 0) >= HOT_PERCENT),
-      disk: Boolean(host.disk_available && (host.disk_percent ?? 0) >= HOT_PERCENT)
-    };
-    const status = toneOf(host.status);
-    return {
-      key: host.host_id || "",
-      name: host.hostname || host.host_id || "",
-      tone: status === "ok" && (hot.cpu || hot.memory || hot.disk) ? "warn" : status,
-      cpu: percentText(host.cpu_percent, host.cpu_available),
-      memory: percentText(host.memory_percent, host.memory_available),
-      disk: percentText(host.disk_percent, host.disk_available),
-      hot,
-      path: opsHostsPath({ tab: "monitor", hostId: host.host_id || undefined })
-    };
-  });
+  return hosts.map(host => ({
+    key: host.host_id || "",
+    name: host.hostname || host.host_id || "",
+    tone: toneOf(host.status),
+    cpu: percentText(host.cpu_percent, host.cpu_available),
+    memory: percentText(host.memory_percent, host.memory_available),
+    disk: percentText(host.disk_percent, host.disk_available),
+    hot: {
+      cpu: Boolean(host.cpu_available) && overThreshold(host.cpu_percent, host.cpu_threshold),
+      memory: Boolean(host.memory_available) && overThreshold(host.memory_percent, host.memory_threshold),
+      disk: Boolean(host.disk_available) && overThreshold(host.disk_percent, host.disk_threshold)
+    },
+    path: opsHostsPath({ tab: "monitor", hostId: host.host_id || undefined })
+  }));
 }
 
 export interface ActivityRow {

@@ -371,9 +371,7 @@ const seedLines = computed(() =>
 const factors = computed(() => factorRows(factorTasks.value, selectedSpaceId.value || "", nowMs.value, displayZone.value));
 const strategies = computed(() => strategyRows(instances.value, targets.value, nowMs.value, displayZone.value));
 // 监控概览取的是全部空间：告警、主机、组件看全局，数据新鲜度只看当前空间。
-const freshness = computed(() =>
-  freshnessRows(scopeOverviewToSpace(overview.value, selectedSpaceId.value || ""), nowMs.value)
-);
+const freshness = computed(() => freshnessRows(scopeOverviewToSpace(overview.value, selectedSpaceId.value || ""), nowMs.value));
 const hosts = computed(() => hostRows(overview.value?.hosts || []));
 // 新鲜度和主机两格只列不正常的行：首页只回答“有没有问题、去哪处理”
 const foldedFreshness = computed(() =>
@@ -390,9 +388,7 @@ const foldedHosts = computed(() =>
   )
 );
 const foldedAttention = computed(() => fold(attention.value, TILE_LIMITS.attention));
-const activity = computed(() =>
-  activityRows(activityItems.value, nowMs.value, displayZone.value).slice(0, TILE_LIMITS.activity)
-);
+const activity = computed(() => activityRows(activityItems.value, nowMs.value, displayZone.value).slice(0, TILE_LIMITS.activity));
 const attention = computed(() =>
   attentionItems({
     alerts: monitorError.value ? [] : overview.value?.alerts || [],

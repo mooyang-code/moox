@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   listAllDeploymentHosts: vi.fn(),
   getCurrentMetrics: vi.fn(),
+  getHostHealth: vi.fn(),
   createSSHSession: vi.fn(),
   disconnectSSHSession: vi.fn(),
   query: {} as Record<string, unknown>,
@@ -16,7 +17,7 @@ vi.mock("vue-router", () => ({
   useRouter: () => ({ replace: mocks.replace })
 }));
 vi.mock("@/api/admin/sysdeploy", () => ({ listAllDeploymentHosts: mocks.listAllDeploymentHosts }));
-vi.mock("@/api/modules/host-monitor", () => ({ getCurrentMetrics: mocks.getCurrentMetrics }));
+vi.mock("@/api/modules/host-monitor", () => ({ getCurrentMetrics: mocks.getCurrentMetrics, getHostHealth: mocks.getHostHealth }));
 vi.mock("@/api/modules/ssh", () => ({
   createSSHSession: mocks.createSSHSession,
   disconnectSSHSession: mocks.disconnectSSHSession
@@ -48,7 +49,8 @@ describe("host workbench deep links", () => {
   beforeEach(() => {
     mocks.query = {};
     mocks.listAllDeploymentHosts.mockReset().mockResolvedValue(hosts);
-    mocks.getCurrentMetrics.mockReset().mockResolvedValue({ metrics: [], thresholds: { cpu: 80, memory: 90, disk: 85 } });
+    mocks.getCurrentMetrics.mockReset().mockResolvedValue([]);
+    mocks.getHostHealth.mockReset().mockResolvedValue([{ host_id: "control", status: "healthy", cpu_threshold: 80 }]);
   });
 
   it("URL 带 host_id 挂载时不建立 SSH 连接，终端只在点击时打开（刷新也不会自动连上）", async () => {

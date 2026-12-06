@@ -123,9 +123,12 @@ describe("arrival model", () => {
   });
 
   it("builds a time axis in the market zone with the lateness limits marked", () => {
-    const model = arrivalModel(
-      { ...history, timezone: "Asia/Shanghai", start_at: ms("2026-10-16T16:00:00Z"), end_at: ms("2026-10-17T16:00:00Z") }
-    );
+    const model = arrivalModel({
+      ...history,
+      timezone: "Asia/Shanghai",
+      start_at: ms("2026-10-16T16:00:00Z"),
+      end_at: ms("2026-10-17T16:00:00Z")
+    });
     const spec = arrivalChartSpec(model, now) as any;
     expect(spec.data[0].values).toHaveLength(5);
     const bottom = spec.axes.find((axis: any) => axis.orient === "bottom");
@@ -139,22 +142,20 @@ describe("arrival model", () => {
     expect(spec.point.style.fill({ late: false, skipped: 0, series: model.series[1].name })).toBe("#16a34a");
     expect(spec.point.style.fill({ late: false, skipped: 2, series: model.series[1].name })).toBe("#ff7d00");
     // 分钟线一天上千个点：只画超时和补数据跳过的点。
-    const dense = arrivalModel(
-      {
-        ...history,
-        series: [
-          {
-            stage: "storage",
-            dataset_id: "dataset_spot_1m",
-            lateness_limit_seconds: "30",
-            points: Array.from({ length: 60 }, (_, i) => ({
-              close_at: String(Date.parse("2026-10-16T00:01:00Z") + i * 60_000),
-              delay_seconds: "1"
-            }))
-          }
-        ]
-      }
-    );
+    const dense = arrivalModel({
+      ...history,
+      series: [
+        {
+          stage: "storage",
+          dataset_id: "dataset_spot_1m",
+          lateness_limit_seconds: "30",
+          points: Array.from({ length: 60 }, (_, i) => ({
+            close_at: String(Date.parse("2026-10-16T00:01:00Z") + i * 60_000),
+            delay_seconds: "1"
+          }))
+        }
+      ]
+    });
     expect((arrivalChartSpec(dense, now) as any).point.style.size({ late: false, skipped: 0 })).toBe(0);
     expect(spec.tooltip.dimension.content[0].value({ delay: 45, skipped: 2 })).toBe("延迟 45 秒（此前补数据跳过 2 根）");
     expect(spec.tooltip.mark.title.value({ x: Date.parse("2026-10-16T01:31:00Z") })).toBe("10-16 09:31:00 UTC+8 收线");
