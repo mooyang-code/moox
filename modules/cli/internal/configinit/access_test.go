@@ -205,12 +205,54 @@ func TestSetConfigTypesAndRefusals(t *testing.T) {
 	_, err = SetConfig(secretsPath, "admin.password", "", false, keys, nil)
 	require.ErrorContains(t, err, "校验没有通过", "改完按秘密文件的格式校验")
 
-	require.Equal(t, "true", tomlScalar("true"))
-	require.Equal(t, "12", tomlScalar("12"))
-	require.Equal(t, "1.5", tomlScalar("1.5"))
-	require.Equal(t, `"240d"`, tomlScalar("240d"))
 	require.Equal(t, `  # 说明`, trailingComment(`"a"  # 说明`))
 	require.Equal(t, "", trailingComment(`"a#b"`))
+	// 值里的 \" 不是结束引号：按它算会把 #ef" 当成注释，旧值的片段就跟着新值写回去了。
+	require.Equal(t, "", trailingComment(`"ab\"cd#ef"`))
+	require.Equal(t, `  # 说明`, trailingComment(`"ab\"cd#ef"  # 说明`))
+	require.Equal(t, "", trailingComment(`"没有结束引号#ef`))
+}
+
+// 新值按原来那个值的类型写入：原来是数字、布尔就还是数字、布尔，原来是字符串就加引号（包括看着像数字的值）。
+func TestSetConfigWritesTheTypeOfTheOldValue(t *testing.T) {
+	for _, c := range []struct{ old, value, want string }{
+		{"false", "true", "true"},
+		{"12", "30", "30"},
+		{"1.5", "2", "2.0"},
+		{"1.5", "0.25", "0.25"},
+		{`"60d"`, "240d", `"240d"`},
+		{`"60d"`, "12", `"12"`},
+		{`""`, " 两头有空格 ", `" 两头有空格 "`},
+		{`"a"  # 说明`, "b", `"b"`},
+	} {
+		got, err := tomlScalarLike(c.old, c.value, "")
+		require.NoError(t, err, c.old)
+		require.Equal(t, c.want, got)
+	}
+	for _, c := range []struct{ old, value, reason string }{
+		{"12", "abc", "原来是整数"},
+		{"12", "1.5", "原来是整数"},
+		{"false", "yes", "原来是布尔值"},
+		{"1.5", "abc", "原来是小数"},
+		{"1.5", "inf", "原来是小数"},
+		{"2026-01-02", "x", "不是单个的字符串、数字或布尔值"},
+		{`""`, "控\a制符", "写不成合法的 TOML"},
+	} {
+		_, err := tomlScalarLike(c.old, c.value, "")
+		require.ErrorContains(t, err, c.reason, c.old)
+	}
+
+	// 真正改一遍：秘密文件里的密码是字符串，纯数字的新密码也要写成字符串。
+	_, secretsPath, keys := pairFixture(t)
+	report, err := SetConfig(secretsPath, "admin.password", "123456", true, keys, func() time.Time {
+		return time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC)
+	})
+	require.NoError(t, err)
+	require.True(t, report.Written)
+	sealed, _ := os.ReadFile(secretsPath)
+	plain, err := configcrypt.Decrypt(sealed, keys)
+	require.NoError(t, err)
+	require.Contains(t, string(plain), `password = "123456"`)
 }
 
 // 一段里被取消的若干字段要一次删完：只删一半时剩下的那个仍然让严格解析失败，分几次删谁也写不回去。
@@ -273,8 +315,8 @@ func TestUnsetConfigRefusalsAndSecretsFile(t *testing.T) {
 	require.ErrorContains(t, err, "只删已有的键")
 	_, err = UnsetConfig(configPath, []string{"scf_plan.spaces.space_id"}, false, keys, nil)
 	require.ErrorContains(t, err, "数组表")
-	require.ErrorContains(t, err, "直接编辑 moox.toml", "明文文件的结构性改动直接编辑文件")
-	require.Contains(t, manualEditHint(secretsPath), "录入页", "秘密文件是加密的，不能让人去手工编辑")
+	require.ErrorContains(t, err, "moox.toml 是明文", "明文文件的结构性改动直接编辑文件")
+	require.Contains(t, structuralAdvice(secretsPath), "config encrypt", "秘密文件没法手工编辑，要给出真走得通的那条路")
 	_, err = UnsetConfig(configPath, []string{"scf_plan.spaces.markets.spot"}, false, keys, nil)
 	require.ErrorContains(t, err, "现值是数组或多行值")
 	_, err = UnsetConfig(configPath, []string{"hosts.storage.label=存储机"}, false, keys, nil)

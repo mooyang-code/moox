@@ -1,0 +1,215 @@
+{
+  "schema_version": "doctor.moox.dev/v1",
+  "run_id": "run-golden",
+  "started_at": "2026-12-05T08:00:00Z",
+  "finished_at": "2026-12-05T08:00:00Z",
+  "conclusion": "UNHEALTHY",
+  "checks": [
+    {
+      "id": "bootstrap.release_contract",
+      "status": "FAIL",
+      "summary": "部署记录版本摘要校验未通过",
+      "error": "读不到部署记录 /moox-doctor-golden-missing/version.json（这台主机还没用 setup deploy 装过？）: open /moox-doctor-golden-missing/version.json: no such file or directory",
+      "started_at": "2026-12-05T08:00:00Z",
+      "finished_at": "2026-12-05T08:00:00Z",
+      "recovery_action_ids": [
+        "sync_host_deployments"
+      ]
+    },
+    {
+      "id": "bootstrap.inventory",
+      "status": "BLOCKED",
+      "summary": "required dependency did not pass",
+      "started_at": "2026-12-05T08:00:00Z",
+      "finished_at": "2026-12-05T08:00:00Z",
+      "dependency_context": [
+        {
+          "check_id": "bootstrap.release_contract",
+          "status": "FAIL",
+          "summary": "部署记录版本摘要校验未通过",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "bootstrap.service_identity:host-gateway@node-a",
+      "status": "BLOCKED",
+      "summary": "required dependency did not pass",
+      "started_at": "2026-12-05T08:00:00Z",
+      "finished_at": "2026-12-05T08:00:00Z",
+      "dependency_context": [
+        {
+          "check_id": "bootstrap.inventory",
+          "status": "BLOCKED",
+          "summary": "required dependency did not pass",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "bootstrap.network:host-gateway@node-a",
+      "status": "BLOCKED",
+      "summary": "required dependency did not pass",
+      "started_at": "2026-12-05T08:00:00Z",
+      "finished_at": "2026-12-05T08:00:00Z",
+      "dependency_context": [
+        {
+          "check_id": "bootstrap.inventory",
+          "status": "BLOCKED",
+          "summary": "required dependency did not pass",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "bootstrap.path_permissions:host-gateway@node-a",
+      "status": "BLOCKED",
+      "summary": "required dependency did not pass",
+      "started_at": "2026-12-05T08:00:00Z",
+      "finished_at": "2026-12-05T08:00:00Z",
+      "dependency_context": [
+        {
+          "check_id": "bootstrap.inventory",
+          "status": "BLOCKED",
+          "summary": "required dependency did not pass",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "bootstrap.service_autostart:host-gateway@node-a",
+      "status": "BLOCKED",
+      "summary": "required dependency did not pass",
+      "started_at": "2026-12-05T08:00:00Z",
+      "finished_at": "2026-12-05T08:00:00Z",
+      "dependency_context": [
+        {
+          "check_id": "bootstrap.inventory",
+          "status": "BLOCKED",
+          "summary": "required dependency did not pass",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "service.health:host-gateway@node-a",
+      "status": "BLOCKED",
+      "summary": "required dependency did not pass",
+      "started_at": "2026-12-05T08:00:00Z",
+      "finished_at": "2026-12-05T08:00:00Z",
+      "dependency_context": [
+        {
+          "check_id": "bootstrap.inventory",
+          "status": "BLOCKED",
+          "summary": "required dependency did not pass",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "service.health:monitor@node-a",
+      "status": "BLOCKED",
+      "summary": "required dependency did not pass",
+      "started_at": "2026-12-05T08:00:00Z",
+      "finished_at": "2026-12-05T08:00:00Z",
+      "dependency_context": [
+        {
+          "check_id": "bootstrap.inventory",
+          "status": "BLOCKED",
+          "summary": "required dependency did not pass",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "monitor.overview",
+      "status": "PASS",
+      "summary": "已读取 Monitor 健康概览",
+      "started_at": "2026-12-05T08:00:00Z",
+      "finished_at": "2026-12-05T08:00:00Z",
+      "dependency_context": [
+        {
+          "check_id": "service.health:monitor@node-a",
+          "status": "BLOCKED",
+          "summary": "required dependency did not pass",
+          "required": false
+        }
+      ]
+    },
+    {
+      "id": "monitor.component:host-gateway@node-a",
+      "status": "BLOCKED",
+      "summary": "required dependency did not pass",
+      "started_at": "2026-12-05T08:00:00Z",
+      "finished_at": "2026-12-05T08:00:00Z",
+      "dependency_context": [
+        {
+          "check_id": "bootstrap.inventory",
+          "status": "BLOCKED",
+          "summary": "required dependency did not pass",
+          "required": true
+        },
+        {
+          "check_id": "monitor.overview",
+          "status": "PASS",
+          "summary": "已读取 Monitor 健康概览",
+          "required": true
+        },
+        {
+          "check_id": "service.health:host-gateway@node-a",
+          "status": "BLOCKED",
+          "summary": "required dependency did not pass",
+          "required": false
+        }
+      ]
+    },
+    {
+      "id": "monitor.component:monitor@node-a",
+      "status": "BLOCKED",
+      "summary": "required dependency did not pass",
+      "started_at": "2026-12-05T08:00:00Z",
+      "finished_at": "2026-12-05T08:00:00Z",
+      "dependency_context": [
+        {
+          "check_id": "bootstrap.inventory",
+          "status": "BLOCKED",
+          "summary": "required dependency did not pass",
+          "required": true
+        },
+        {
+          "check_id": "monitor.overview",
+          "status": "PASS",
+          "summary": "已读取 Monitor 健康概览",
+          "required": true
+        },
+        {
+          "check_id": "service.health:monitor@node-a",
+          "status": "BLOCKED",
+          "summary": "required dependency did not pass",
+          "required": false
+        }
+      ]
+    },
+    {
+      "id": "monitor.alerts:node-a",
+      "status": "PASS",
+      "summary": "Monitor 没有严重告警",
+      "started_at": "2026-12-05T08:00:00Z",
+      "finished_at": "2026-12-05T08:00:00Z",
+      "dependency_context": [
+        {
+          "check_id": "monitor.overview",
+          "status": "PASS",
+          "summary": "已读取 Monitor 健康概览",
+          "required": true
+        }
+      ]
+    }
+  ],
+  "root_cause_check_ids": [
+    "bootstrap.release_contract"
+  ],
+  "blocking_check_ids": [],
+  "missing_observations": [],
+  "manifest_checksum": "sha256:bfec21cbe4acb19dc25f790aa0170c4a7755cfddb2774b62594345559a721e47"
+}

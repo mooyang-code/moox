@@ -1,6 +1,6 @@
 # 默认模拟盘示例：合约双均线（5/10），5m，读 ftask_swap_5m（由合约 1m 合成的 5m K 线）的全部合约。
 #
-# setup start --space-id crypto 自动建这个策略和实例 default_dual_ma_swap_5m_paper，实例挂默认模拟组合
+# setup start-space --space-id crypto 自动建这个策略和实例 default_dual_ma_swap_5m_paper，实例挂默认模拟组合
 # “默认合约模拟组合”（OKX、币安两个永续模拟子账户，各 50000 USDT、2 倍杠杆，OKX 优先；预留 5% 资金），
 # 新建后直接确认按目标在模拟账户里下单（不碰实盘）。OKX 没有的合约由币安账户承接。
 #

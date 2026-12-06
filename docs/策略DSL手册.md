@@ -907,7 +907,7 @@ moox-cli strategy instance enable --space-id <空间> --instance-id <实例ID> -
 
 ## 12. 示例配方
 
-下面每个例子都是完整的策略，列名换成你的因子任务里的列即可。仓库的 `examples/strategies/` 里另有几份可以直接创建的策略，`setup start` 给各空间建的默认双均线策略就取自那里。
+下面每个例子都是完整的策略，列名换成你的因子任务里的列即可。仓库的 `examples/strategies/` 里另有几份可以直接创建的策略，`setup start-space` 给各空间建的默认双均线策略就取自那里。
 
 ### 12.1 动量 Top N，现货做多
 

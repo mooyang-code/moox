@@ -6,8 +6,8 @@
 | --- | --- | --- |
 | `metadata.yaml` | `moox-cli setup init` | 业务 Space、数据源、标签、数据集与列（Storage 元数据） |
 | `collection-tasks.yaml` | Collector | 默认采集任务（含合约 1m 合成 5m 的合成任务） |
-| `factor-tasks.yaml` | `moox-cli setup start` | 默认因子定义与因子任务 |
-| `strategy-examples.yaml` | `moox-cli setup start` | 各空间默认观察示例策略与挂默认模拟组合的示例种子 |
+| `factor-tasks.yaml` | `moox-cli setup start-space` | 默认因子定义与因子任务 |
+| `strategy-examples.yaml` | `moox-cli setup start-space` | 各空间默认观察示例策略与挂默认模拟组合的示例种子 |
 
 `metadata.yaml` 的 Space 包含 `stockcn`、`stockhk`、`stockus` 和 `crypto`，都是业务空间；主机快照存在 Monitor 自己的库里，Storage 没有系统空间。
 
@@ -38,12 +38,12 @@ moox-cli setup init \
 默认因子任务在 `factor-tasks.yaml`：`tasks` 声明因子任务（`id`、`name`、`space_id`、`source_dataset_id`、`frequency`），
 任务的成员用内嵌的 `members` 写：`{factor: ema, params: {span: 20, warmup: 50000}}` 是固定成员，`{factor: ma, var: true}` 是可变成员（由关联的策略逐期提交参数）；
 `definitions` 声明因子定义（`factor_id` 加因子库文件，路径相对 `source_dir`，`source_dir` 相对这个文件所在的目录）。
-`setup start --space-id <空间>` 导入这个空间的任务（定义全部导入），没有因子机时跳过。
+`setup start-space --space-id <空间>` 导入这个空间的任务（定义全部导入），没有因子机时跳过。
 自己的任务写成同样格式的 yaml，用 `moox-cli factor task apply --file <文件>` 导入。两者都只建不改：先只读核对线上已有的分类、定义、任务和成员，
 线上已有且内容不同时逐项列出差异、一项都不写，退出码非 0；内容相同算已存在；线上任务里多出来的成员只报告、不移除。
 核对通过后的写入不是一个事务：写到一半失败（网络断开、成员参数被 FactorMgr 拒绝等）会留下已建好的部分，修好原因后重跑同一条命令，已建的算已存在，接着补齐。
 中断在“成员已加入、还没按文件启用”之间（新成员先以停用状态加入）时：
-- `setup start` 重跑会把这种“线上停用、文件启用、参数一致”的成员当作上次没启用完，接着启用，安装能继续；
+- `setup start-space` 重跑会把这种“线上停用、文件启用、参数一致”的成员当作上次没启用完，接着启用，安装能继续；
 - 用户手动执行的 `factor task apply` 仍把它报成“状态不同”、一项都不写（不会把在管理台里手工停用的成员重新启用），确认后用 `moox-cli factor member enable` 启用再重跑。
 
 告警渠道与交易所密钥不在 `moox.secrets.toml` 里配置，安装完成后在管理台录入（「资源与运维 › 监控告警」的“消息通知设置”、「系统设置 › 密钥管理」），清空重装时通过本机 `moox.backup` 自动备份与恢复。

@@ -93,9 +93,8 @@ type installHarness struct {
 	restoreChannelsErr error
 	// restoreOverwrite 依次记下每次导入（密钥、告警渠道）收到的 overwrite：新装与 --wipe 为 true，续装为 false。
 	restoreOverwrite []bool
-	// scfPackageWarning 不为空时代码包检查没成功，内容是摘要里的警告；scfPackageStatus 是这时的状态（默认 failed，可设 skipped）。
+	// scfPackageWarning 不为空时代码包这一步失败，内容是摘要里的警告。
 	scfPackageWarning string
-	scfPackageStatus  string
 	// seedDirs 是读种子用过的目录，initSources 是完整初始化收到的源目录。
 	seedDirs, initSources []string
 	// stderr 是最近一次 run 的标准错误（进度行在这里）。
@@ -116,7 +115,7 @@ func newInstallHarness(t *testing.T) *installHarness {
 		previewSecrets:  3,
 		previewChannels: 2,
 	}
-	// setup start 要读源码目录里的内置采集任务与因子种子。
+	// setup start-space 要读源码目录里的内置采集任务与因子种子。
 	h.source = startRepository(t)
 	seedDir := filepath.Join(h.source, "config", "setup")
 	writeLibrary(t, filepath.Join(seedDir, "factors"), "lib.yaml")
@@ -138,7 +137,8 @@ func newInstallHarness(t *testing.T) *installHarness {
 		preflightRender: func(*setupSnapshot, string) error { return nil },
 		loadInitBundle: func(dir string) (setupInitBundle, error) {
 			h.seedDirs = append(h.seedDirs, dir)
-			return setupInitBundle{}, nil
+			// 种子里有哪些空间：--space-id 的存在性校验按它判。
+			return setupInitBundle{SpaceIDs: []string{"crypto", "stockcn"}}, nil
 		},
 		scanDeployment: func(_ context.Context, _ *setupSnapshot, options deployscan.Options) ([]deployscan.HostReport, error) {
 			h.mu.Lock()
@@ -201,8 +201,7 @@ func newInstallHarness(t *testing.T) *installHarness {
 				return nil, err
 			}
 			if h.scfPackageWarning != "" {
-				status := firstNonEmpty(h.scfPackageStatus, "failed")
-				return &setupSCFPlanSummary{Enabled: true, Status: status, Spaces: []setupSCFPlanSpaceResult{{SpaceID: "crypto", Action: status, Warning: h.scfPackageWarning}}}, nil
+				return &setupSCFPlanSummary{Enabled: true, Status: "failed", Spaces: []setupSCFPlanSpaceResult{{SpaceID: "crypto", Action: "failed", Warning: h.scfPackageWarning}}}, nil
 			}
 			return &setupSCFPlanSummary{Enabled: true, Status: "ready", Spaces: []setupSCFPlanSpaceResult{{SpaceID: "crypto", Action: "uploaded", Version: "v0.0.7-1d303518"}}}, nil
 		},
@@ -738,15 +737,6 @@ func TestSetupInstallInstalledKeepChecksSCFPackageLast(t *testing.T) {
 	require.ErrorContains(t, err, "install_step_failed")
 	require.ErrorContains(t, err, "scf_package_failed: 构建或上传代码包失败：boom")
 	require.ErrorContains(t, err, "moox-cli collector function upload --package-name moox-collector-plan")
-
-	// 新开云函数采集或换了云账号后先跑保留更新：云账号还没登记，跳过上传并提示先跑 setup init，不算失败。
-	h.calls, h.scfPackageStatus = nil, "skipped"
-	h.scfPackageWarning = "云账号 tencent-main 还没登记进 Collector，没有上传云函数代码包；先运行 moox-cli setup init（登记云账号并上传代码包）"
-	out, err = h.run("install", "--keep", "--yes")
-	require.NoError(t, err)
-	require.Contains(t, out, `"status":"updated"`)
-	require.Contains(t, out, `"action":"skipped"`)
-	require.Contains(t, h.stderr, "提示： 云账号 tencent-main 还没登记进 Collector")
 }
 
 // 全部覆盖（--wipe）：校验摘要、先自动备份、清空全部主机与操作员身份、全新安装、Admin 就绪后导入密钥、全部就绪后且完整初始化前导入告警渠道。
@@ -1187,7 +1177,7 @@ func TestSetupLogsReadsOneComponentOrWholeHost(t *testing.T) {
 	require.ErrorContains(t, err, "主机 storage 上没有组件 trade")
 }
 
-// 一次安装里的种子、云函数代码包都取自 --source-dir，不看运行命令时的当前目录；预检给出的启动命令不带 setup start 没有的 --yes。
+// 一次安装里的种子、云函数代码包都取自 --source-dir，不看运行命令时的当前目录；预检给出的启动命令不带 setup start-space 没有的 --yes。
 func TestSetupInstallUsesOneSourceDirectory(t *testing.T) {
 	h := newInstallHarness(t)
 	_, err := h.run("install", "--space-id", "crypto", "--yes")
@@ -1195,11 +1185,15 @@ func TestSetupInstallUsesOneSourceDirectory(t *testing.T) {
 	root, err := filepath.Abs(h.source)
 	require.NoError(t, err)
 	require.Equal(t, []string{root}, h.initSources)
-	require.Equal(t, []string{filepath.Join(root, "config", "setup"), filepath.Join(root, "config", "setup")}, h.seedDirs)
+	// 每次读种子都取自 --source-dir；读几次不重要（--space-id 的存在性校验也要读一次）。
+	require.NotEmpty(t, h.seedDirs)
+	for _, dir := range h.seedDirs {
+		require.Equal(t, filepath.Join(root, "config", "setup"), dir)
+	}
 
 	for _, step := range setupInstallSteps(h.snapshot.Manifest, "crypto") {
 		if step.Kind == installStart {
-			require.Equal(t, "moox-cli setup start --space-id crypto", step.Command)
+			require.Equal(t, "moox-cli setup start-space --space-id crypto", step.Command)
 		}
 	}
 }
@@ -1391,4 +1385,63 @@ func TestSetupInstallSplitRestoreResumesIdempotentlyAfterFactorFailure(t *testin
 	require.Contains(t, out, `"secrets_created":4`)
 	require.Contains(t, out, `"channels_created":2`)
 	require.Equal(t, written, h.backupBytes())
+}
+
+// --space-id 在动任何主机之前核对：拼错的空间名连 --wipe 的备份与清空都不会发生。
+func TestSetupInstallRejectsAnUnknownSpaceBeforeTouchingHosts(t *testing.T) {
+	h := newInstallHarness(t)
+	h.markInstalled()
+
+	out, err := h.run("install", "--space-id", "crypto")
+	require.NoError(t, err)
+	digest := parsePreview(t, out)["wipe"].(map[string]any)["digest"].(string)
+	h.calls = nil
+
+	for _, args := range [][]string{
+		{"install", "--space-id", "stock_hk"},
+		{"install", "--space-id", "stock_hk", "--yes", "--wipe", digest},
+	} {
+		_, err := h.run(args...)
+		require.ErrorContains(t, err, "unknown_space", args)
+		require.ErrorContains(t, err, "crypto、stockcn", "报错里列出可选的空间")
+		require.Empty(t, h.calls, "拒绝时不得动任何主机：%v", args)
+	}
+
+	// 种子里有的空间照常放行，并把推断出的采集去处写进预检。
+	out, err = h.run("install", "--space-id", "stockcn")
+	require.NoError(t, err)
+	require.Contains(t, out, `"space_route"`)
+
+	// 已装好时的 --keep 不启动空间，不核对 --space-id。
+	_, err = h.run("install", "--space-id", "stock_hk", "--yes", "--keep")
+	require.NoError(t, err)
+
+	// 没装完时的 --keep 要续装到启动空间那一步，所以照样核对。
+	resume := newInstallHarness(t)
+	resume.markIncomplete()
+	_, err = resume.run("install", "--space-id", "stock_hk", "--yes", "--keep")
+	require.ErrorContains(t, err, "unknown_space")
+	require.Empty(t, resume.calls, "拒绝时不得动任何主机")
+
+	// 全新安装同样在动主机之前拒。
+	fresh := newInstallHarness(t)
+	_, err = fresh.run("install", "--space-id", "stock_hk", "--yes")
+	require.ErrorContains(t, err, "unknown_space")
+	require.Empty(t, fresh.calls, "拒绝时不得动任何主机")
+}
+
+// 启动空间那一步的提示要进 setup install 的最终输出：它在第 10 步，后面还有自检与验收两步，
+// 只打标准错误的话会被淹掉，Agent 读 JSON 也看不到。
+func TestSetupInstallSurfacesStartNotes(t *testing.T) {
+	h := newInstallHarness(t)
+	h.deps.openStart = func(context.Context, string, *setupSnapshot) (setupStartClient, func(), error) {
+		client := startClient()
+		client.tasks = []*collectorpb.CollectionTask{{TaskId: "a"}}
+		return &seedingStartClient{fakeStartClient: client, running: 2}, func() {}, nil
+	}
+
+	out, err := h.run("install", "--space-id", "crypto", "--yes")
+	require.NoError(t, err)
+	require.Contains(t, out, `"start_notes"`)
+	require.Contains(t, out, "历史正在自动补")
 }

@@ -102,7 +102,7 @@ func newSetupCommand(deps setupDeps) *cobra.Command {
 		newSetupOperatorCommand(deps),
 		newSetupDeployCommand(deps),
 		newSetupInitCommand(deps),
-		newSetupStartCommand(deps),
+		newSetupStartSpaceCommand(deps),
 		newSetupVerifyCommand(deps),
 		newSetupValidateCommand(deps),
 		newSetupStatusCommand(deps),

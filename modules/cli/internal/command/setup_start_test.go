@@ -20,7 +20,6 @@ import (
 	"github.com/mooyang-code/moox/packages/gatewayclient"
 	"github.com/mooyang-code/moox/packages/storagepolicy"
 	"github.com/stretchr/testify/require"
-	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 )
 
@@ -53,9 +52,8 @@ type fakeStartClient struct {
 	// sessionMisses 是加成员时还要返回“会话还没有启动”的次数。
 	sessionMisses int
 	resumed       []string
-	// seeds 是 HistorySeeds 的返回；seedRuns 是补齐记录还要显示 running 的查询次数。
-	seeds    []*collectorpb.HistorySeed
-	seedRuns int
+	// seeds 是 HistorySeeds 的返回。
+	seeds []*collectorpb.HistorySeed
 	// recalcs 记下提交的补算：任务 ID|作业 ID|起点|终点；recalcStatus 是已有作业 ID 的状态（重复提交时原样返回）。
 	recalcs      []string
 	recalcStatus map[string]string
@@ -76,18 +74,7 @@ func (f *fakeStartClient) ConfirmInstance(_ context.Context, _, instanceID strin
 }
 
 func (f *fakeStartClient) HistorySeeds(context.Context, string) ([]*collectorpb.HistorySeed, error) {
-	seeds := make([]*collectorpb.HistorySeed, len(f.seeds))
-	for i, seed := range f.seeds {
-		cloned := proto.Clone(seed).(*collectorpb.HistorySeed)
-		if f.seedRuns > 0 {
-			cloned.Status = "running"
-		}
-		seeds[i] = cloned
-	}
-	if f.seedRuns > 0 {
-		f.seedRuns--
-	}
-	return seeds, nil
+	return f.seeds, nil
 }
 func (f *fakeStartClient) SubmitRecalc(_ context.Context, _, taskID, jobID string, from, to time.Time) (string, error) {
 	f.recalcs = append(f.recalcs, taskID+"|"+jobID+"|"+from.Format(time.RFC3339)+"|"+to.Format(time.RFC3339))
@@ -300,10 +287,71 @@ func TestSetupStartStrategyIsRepeatableAndSharesTask(t *testing.T) {
 	require.Equal(t, 1, shared.created)
 }
 
-func TestSetupStartPrerequisitesDependOnSpace(t *testing.T) {
-	manifest := &topology.Config{}
-	require.ErrorContains(t, setupStartPrerequisites(manifest, "crypto"), "start_prerequisite_missing")
-	require.ErrorContains(t, setupStartPrerequisites(manifest, "stockcn"), "scf_plan")
+// 前置条件按任务记录里的采集方式查，不按空间名：推送任务要有执行端与出口代理，云函数任务要在 [scf_plan] 里配好空间。
+func TestSetupStartPrerequisitesFollowTaskIngest(t *testing.T) {
+	stream := []*collectorpb.CollectionTask{{TaskId: "a", Ingest: "stream"}}
+	local := []*collectorpb.CollectionTask{{TaskId: "a", Ingest: "local"}}
+	scf := []*collectorpb.CollectionTask{{TaskId: "b", Ingest: "scf"}}
+
+	empty := &topology.Config{}
+	require.ErrorContains(t, setupStartPrerequisites(empty, "crypto", stream), "start_prerequisite_missing")
+	require.ErrorContains(t, setupStartPrerequisites(empty, "crypto", local), "collector-stream")
+	require.ErrorContains(t, setupStartPrerequisites(empty, "stockcn", scf), "scf_plan")
+
+	streamHost := &topology.Config{Deployments: map[string][]string{"trading": {"collector-stream", "egress-proxy"}}}
+	require.NoError(t, setupStartPrerequisites(streamHost, "crypto", stream))
+	require.ErrorContains(t, setupStartPrerequisites(streamHost, "stockcn", scf), "scf_plan")
+
+	planned := &topology.Config{SCFPlan: topology.SCFPlan{Enabled: true, Spaces: []topology.SCFPlanSpace{{SpaceID: "stockcn"}}}}
+	require.NoError(t, setupStartPrerequisites(planned, "stockcn", scf))
+	require.ErrorContains(t, setupStartPrerequisites(planned, "stockhk", scf), "scf_plan")
+}
+
+// setup install 装之前线上还没有任务：按部署配置查这个空间有没有采集的去处，并给出推断的去处。
+func TestSetupInstallSpaceRouteChecksDeploymentConfig(t *testing.T) {
+	_, err := setupInstallSpaceRoute(&topology.Config{}, "crypto")
+	require.ErrorContains(t, err, "没有采集的去处")
+
+	streamOnly := &topology.Config{Deployments: map[string][]string{"trading": {"collector-stream", "egress-proxy"}}}
+	route, err := setupInstallSpaceRoute(streamOnly, "crypto")
+	require.NoError(t, err)
+	require.Equal(t, "stream", route)
+
+	planned := &topology.Config{SCFPlan: topology.SCFPlan{Enabled: true, Spaces: []topology.SCFPlanSpace{{SpaceID: "stockcn"}}}}
+	route, err = setupInstallSpaceRoute(planned, "stockcn")
+	require.NoError(t, err)
+	require.Equal(t, "scf", route)
+
+	// 带交易机的拓扑上第二个条件与空间无关：本该走云函数的空间也会推断成 stream，所以要把推断结果显示出来。
+	planned.Deployments = streamOnly.Deployments
+	route, err = setupInstallSpaceRoute(planned, "stockhk")
+	require.NoError(t, err)
+	require.Equal(t, "stream", route)
+}
+
+// 走推送的任务要等 collector-stream 在线；任务不走推送时不等。
+func TestSetupStartWaitsForStreamOnlyWhenTasksUseIt(t *testing.T) {
+	snapshot := testSetupSnapshot(t)
+	snapshot.Manifest.Deployments["compute"] = []string{"collector-stream", "egress-proxy"}
+	client := startClient()
+	client.online = false
+	client.tasks = []*collectorpb.CollectionTask{{TaskId: "a", Ingest: "stream"}}
+	_, err := runSetupStart(context.Background(), setupDeps{}, client, snapshot, startRepository(t), "crypto", time.Millisecond)
+	require.ErrorContains(t, err, "collection_not_started")
+
+	offline := startClient()
+	offline.online = false
+	_, err = runSetupStart(context.Background(), setupDeps{}, offline, testSetupSnapshot(t), startRepository(t), "crypto", time.Millisecond)
+	require.NoError(t, err, "任务不走推送时不等 collector-stream")
+}
+
+// 要不要补算历史按交易日历定：有交易时段的市场要补，7×24 的不补。
+func TestSetupStartNeedsRecalcFollowsMarketCalendar(t *testing.T) {
+	for _, spaceID := range []string{"stockcn", "stockhk", "stockus"} {
+		require.True(t, setupStartNeedsRecalc(spaceID), spaceID)
+	}
+	require.False(t, setupStartNeedsRecalc("crypto"))
+	require.False(t, setupStartNeedsRecalc("mooxsys"))
 }
 
 func TestSetupStartEnableTaskRetriesWhileSubjectsNotResolvable(t *testing.T) {
@@ -417,7 +465,7 @@ func TestSetupStartImportsOnlyThisSpaceFromTheFactorSeed(t *testing.T) {
 	summary, err := runSetupStart(context.Background(), deps, client, snapshot, repository, "crypto", time.Millisecond)
 	require.NoError(t, err)
 	require.Len(t, factor.plan.Tasks, 1)
-	require.True(t, factor.plan.ResumeDisabled, "setup start 导入默认种子时，上次加了没启用的成员要接着启用")
+	require.True(t, factor.plan.ResumeDisabled, "setup start-space 导入默认种子时，上次加了没启用的成员要接着启用")
 	require.Equal(t, "ftask_prices_1m", factor.plan.Tasks[0].TaskID)
 	require.Len(t, factor.plan.Definitions, 2)
 	require.Equal(t, "skipped", summary.Strategy, "种子里没有 ftask_swap_1m，不建默认示例")
@@ -621,7 +669,7 @@ func TestSetupStartPaperExampleConfirmsOnlyAllPaperPortfolio(t *testing.T) {
 	client = startClient()
 	client.confirmErr = errors.New("boom")
 	summary, err = runSetupStart(context.Background(), deps, client, snapshot, repository, "crypto", time.Millisecond)
-	require.NoError(t, err, "确认失败不让 setup start 失败")
+	require.NoError(t, err, "确认失败不让 setup start-space 失败")
 	require.Contains(t, strings.Join(summary.Notes, "\n"), "自动确认下单失败")
 }
 
@@ -674,47 +722,72 @@ func TestPaperExampleMatchesRepositorySeeds(t *testing.T) {
 	require.Contains(t, string(seed), "task_id: "+strings.TrimPrefix(plan.Tasks[idx].SourceDatasetID, "dataset_"), "5m 因子任务读内置合成任务的结果")
 }
 
-// 股票空间：源数据集补完历史后，给每个因子任务提交一次补算，覆盖 [补齐起点, 现在)，作业 ID 按任务固定。
-func TestSetupStartRecalcSubmitsAfterSeedDone(t *testing.T) {
+// 股票空间：源数据集已经补完历史，给每个因子任务提交一次补算，覆盖 [补齐起点, 现在)，作业 ID 按任务固定。
+func TestSetupStartRecalcSubmitsWhenSeedDone(t *testing.T) {
 	now := time.Date(2026, 11, 29, 2, 30, 45, 0, time.UTC)
 	clock := func() time.Time { return now }
-	client := &fakeStartClient{seeds: []*collectorpb.HistorySeed{{DatasetId: "ds_cn", Frequency: "5m", Status: "done", TargetFrom: "2026-02-03T01:35:00Z"}}, seedRuns: 2}
+	client := &fakeStartClient{seeds: []*collectorpb.HistorySeed{{DatasetId: "ds_cn", Frequency: "5m", Status: "done", TargetFrom: "2026-02-03T01:35:00Z"}}}
 	tasks := []setupFactorTask{{TaskID: "ftask_cn_5m", SourceDatasetID: "ds_cn", Freq: "5m"}}
-	recalc, notes, err := setupStartRecalc(context.Background(), client, "stockcn", tasks, time.Millisecond, time.Hour, clock)
-	require.NoError(t, err)
+	recalc, notes := setupStartRecalc(context.Background(), client, "stockcn", tasks, clock)
 	require.Equal(t, "submitted", recalc)
 	require.Len(t, notes, 1)
-	require.Equal(t, []string{"ftask_cn_5m|setup-start-ftask_cn_5m|2026-02-03T01:35:00Z|2026-11-29T02:30:00Z"}, client.recalcs, "补历史中先等，补完才提交一次")
+	require.Equal(t, []string{"ftask_cn_5m|setup-start-ftask_cn_5m|2026-02-03T01:35:00Z|2026-11-29T02:30:00Z"}, client.recalcs)
 }
 
-// 时限内没补完：不提交，提示里给出补算命令。
-func TestSetupStartRecalcTimesOutWithCommand(t *testing.T) {
-	now := time.Date(2026, 11, 29, 2, 30, 0, 0, time.UTC)
-	clock := func() time.Time { now = now.Add(time.Minute); return now }
-	client := &fakeStartClient{seeds: []*collectorpb.HistorySeed{{DatasetId: "ds_hk", Frequency: "5m", Status: "done", TargetFrom: "2026-11-02T01:35:00Z"}}, seedRuns: 1000}
+// 还在补历史、还没有补齐记录、记录读不出来：都不等，提示里先给不用填参数的重跑，再给手工命令。
+func TestSetupStartRecalcDoesNotWaitAndPrintsCommand(t *testing.T) {
+	clock := func() time.Time { return time.Date(2026, 11, 29, 2, 30, 0, 0, time.UTC) }
 	tasks := []setupFactorTask{{TaskID: "ftask_hk_5m", SourceDatasetID: "ds_hk", Freq: "5m"}}
-	recalc, notes, err := setupStartRecalc(context.Background(), client, "stockhk", tasks, time.Millisecond, 10*time.Minute, clock)
-	require.NoError(t, err)
+	// 补齐起点已知：直接填进 --from，不留占位符。
+	running := &fakeStartClient{seeds: []*collectorpb.HistorySeed{{DatasetId: "ds_hk", Frequency: "5m", Status: "running", TargetFrom: "2026-11-02T01:35:00Z"}}}
+	recalc, notes := setupStartRecalc(context.Background(), running, "stockhk", tasks, clock)
 	require.Equal(t, "waiting", recalc)
-	require.Empty(t, client.recalcs)
+	require.Empty(t, running.recalcs)
 	require.Len(t, notes, 1)
-	require.Contains(t, notes[0], "factor recalc submit --avoid auto --space-id stockhk --task-id ftask_hk_5m --job-id setup-start-ftask_hk_5m")
+	require.Contains(t, notes[0], "还在补历史")
+	require.Contains(t, notes[0], "factor recalc submit --avoid auto --space-id stockhk --task-id ftask_hk_5m --job-id setup-start-ftask_hk_5m --from 2026-11-02T01:35:00Z")
+	require.NotContains(t, notes[0], "<补齐起点")
+	// 不用填参数的做法排在手工命令之前。
+	require.Less(t, strings.Index(notes[0], "重跑 moox-cli setup start-space --space-id stockhk"), strings.Index(notes[0], "factor recalc submit"))
+
+	// 补齐中的合成数据集 target_from 还是空的：不能当成「没有可算的历史」静默跳过。
+	noFrom := &fakeStartClient{seeds: []*collectorpb.HistorySeed{{DatasetId: "ds_hk", Frequency: "5m", Status: "running"}}}
+	recalc, notes = setupStartRecalc(context.Background(), noFrom, "stockhk", tasks, clock)
+	require.Equal(t, "waiting", recalc)
+	require.Empty(t, noFrom.recalcs)
+	require.Len(t, notes, 1)
+	require.Contains(t, notes[0], "还在补历史")
+	require.Contains(t, notes[0], "重跑 moox-cli setup start-space --space-id stockhk")
+	require.Contains(t, notes[0], "<补齐起点", "起点不知道时才留占位符")
+
+	// 还没有补齐记录：可能是巡检还没建，也可能这个数据集本来就不补历史，单独给话。
+	missing := &fakeStartClient{}
+	recalc, notes = setupStartRecalc(context.Background(), missing, "stockhk", tasks, clock)
+	require.Equal(t, "waiting", recalc)
+	require.Empty(t, missing.recalcs)
+	require.Contains(t, notes[0], "还没有补齐记录")
+	require.Contains(t, notes[0], "不补历史")
+	require.Contains(t, notes[0], "重跑 moox-cli setup start-space --space-id stockhk")
+
+	flaky := &flakySeedClient{fakeStartClient: &fakeStartClient{}, fails: 1}
+	recalc, notes = setupStartRecalc(context.Background(), flaky, "stockhk", tasks, clock)
+	require.Equal(t, "waiting", recalc)
+	require.Contains(t, notes[0], "补齐记录读不出来")
+	require.Contains(t, notes[0], "重跑 moox-cli setup start-space --space-id stockhk")
 }
 
-// 源数据集没有补齐记录（不补历史）：等记录出现的时限过后跳过，不提交。
-func TestSetupStartRecalcSkipsWithoutSeed(t *testing.T) {
-	now := time.Date(2026, 11, 29, 2, 30, 0, 0, time.UTC)
-	clock := func() time.Time { now = now.Add(time.Minute); return now }
-	client := &fakeStartClient{}
+// 源数据集没有补进来的历史（没有起点、补齐失败）：跳过，不提交也不提示。
+func TestSetupStartRecalcSkipsSeedWithoutHistory(t *testing.T) {
+	clock := func() time.Time { return time.Date(2026, 11, 29, 2, 30, 0, 0, time.UTC) }
+	client := &fakeStartClient{seeds: []*collectorpb.HistorySeed{{DatasetId: "ds_us", Frequency: "5m", Status: "failed", TargetFrom: "2026-11-02T01:35:00Z"}}}
 	tasks := []setupFactorTask{{TaskID: "ftask_us_5m", SourceDatasetID: "ds_us", Freq: "5m"}}
-	recalc, notes, err := setupStartRecalc(context.Background(), client, "stockus", tasks, time.Millisecond, time.Hour, clock)
-	require.NoError(t, err)
+	recalc, notes := setupStartRecalc(context.Background(), client, "stockus", tasks, clock)
 	require.Empty(t, recalc)
 	require.Empty(t, notes)
 	require.Empty(t, client.recalcs)
 }
 
-// 查询补齐记录偶发失败时继续等，不让 setup start 失败；记录为 failed（历史没补）时不提交。
+// 查询补齐记录偶发失败时继续等，不让 setup start-space 失败；记录为 failed（历史没补）时不提交。
 type flakySeedClient struct {
 	*fakeStartClient
 	fails int
@@ -728,16 +801,15 @@ func (f *flakySeedClient) HistorySeeds(ctx context.Context, spaceID string) ([]*
 	return f.fakeStartClient.HistorySeeds(ctx, spaceID)
 }
 
-func TestSetupStartRecalcToleratesSeedQueryErrorsAndSkipsFailedSeed(t *testing.T) {
-	now := time.Date(2026, 11, 29, 2, 30, 0, 0, time.UTC)
-	clock := func() time.Time { return now }
-	client := &flakySeedClient{fakeStartClient: &fakeStartClient{seeds: []*collectorpb.HistorySeed{
+// 一批任务里补齐状态不同：补完的提交，补齐失败的跳过。
+func TestSetupStartRecalcSubmitsOnlyTasksWithHistory(t *testing.T) {
+	clock := func() time.Time { return time.Date(2026, 11, 29, 2, 30, 0, 0, time.UTC) }
+	client := &fakeStartClient{seeds: []*collectorpb.HistorySeed{
 		{DatasetId: "ds_cn", Frequency: "5m", Status: "done", TargetFrom: "2026-02-03T01:35:00Z"},
 		{DatasetId: "ds_hk", Frequency: "5m", Status: "failed", TargetFrom: "2026-11-02T01:35:00Z"},
-	}}, fails: 2}
+	}}
 	tasks := []setupFactorTask{{TaskID: "ftask_cn_5m", SourceDatasetID: "ds_cn", Freq: "5m"}, {TaskID: "ftask_hk_5m", SourceDatasetID: "ds_hk", Freq: "5m"}}
-	recalc, _, err := setupStartRecalc(context.Background(), client, "stockcn", tasks, time.Millisecond, time.Hour, clock)
-	require.NoError(t, err)
+	recalc, _ := setupStartRecalc(context.Background(), client, "stockcn", tasks, clock)
 	require.Equal(t, "submitted", recalc)
 	require.Len(t, client.recalcs, 1)
 	require.True(t, strings.HasPrefix(client.recalcs[0], "ftask_cn_5m|"))
