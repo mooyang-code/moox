@@ -49,6 +49,7 @@ type OrderService interface {
 	Cancel(context.Context, string, string) (orderdomain.Order, error)
 	DiscardPending(context.Context, string, string) (orderdomain.Order, error)
 	ResolveUnknown(context.Context, string, string) (orderdomain.Order, error)
+	RecoverCancel(context.Context, string, string) (orderdomain.Order, error)
 }
 
 type Executor struct {
@@ -1374,23 +1375,14 @@ func (e *Executor) stopOrder(
 	if err := e.checkTargetExecutable(ctx, store.LogicalAccountRecord{SpaceID: current.SpaceID, LogicalAccountID: target.LogicalAccountID}, target); err != nil {
 		return err
 	}
-	switch orderdomain.State(current.State) {
-	case orderdomain.Pending:
-		_, err := e.Orders.DiscardPending(ctx, current.SpaceID, current.OrderID)
-		return err
-	case orderdomain.Submitting, orderdomain.SubmitUnknown:
-		_, err := e.Orders.ResolveUnknown(ctx, current.SpaceID, current.OrderID)
-		return err
-	default:
-		if restingOrder(current) {
-			// 上一份目标留下的挂单在阶段 1 撤掉，不带进新目标的差额。
-			_, err := e.Orders.Cancel(ctx, current.SpaceID, current.OrderID)
-			return err
-		}
-		// 挂单中、部分成交、撤单中的目标市价单都等它自己结束：撤单只会和成交赛跑，
-		// 结束后再按最新持仓重算，避免买了又撤、撤了又买。
-		return nil
+	// 上一份目标留下的挂单在阶段 1 撤掉，不带进新目标的差额；市价单等它自己结束（RestingOnly）：
+	// 撤单只会和成交赛跑，结束后再按最新持仓重算，避免买了又撤、撤了又买。
+	// 提交结果还没确认下来的单不能直接撤，这条规则在订单服务里（见 orderapp.Service.Stop）。
+	_, err := orderapp.Stop(ctx, e.Store, e.Orders, current.SpaceID, current.OrderID, orderapp.StopOptions{RestingOnly: true})
+	if errors.Is(err, orderapp.ErrSubmitUnconfirmed) {
+		return nil // 还在查单窗口内，下一轮再推进
 	}
+	return err
 }
 
 func (e *Executor) pauseLogicalAccount(
@@ -1609,7 +1601,7 @@ func (e *Executor) releaseTargetOrders(ctx context.Context, spaceID, logicalAcco
 			releaseErrs = append(releaseErrs, fmt.Errorf("目标单 %s：%w", current.OrderID, err))
 		}
 	}
-	if syncer, ok := e.Orders.(deferredCanceler); ok {
+	if syncer, ok := e.Orders.(cancelSyncer); ok {
 		accounts := make([]string, 0, len(canceled))
 		for accountID := range canceled {
 			accounts = append(accounts, accountID)
@@ -1624,36 +1616,22 @@ func (e *Executor) releaseTargetOrders(ctx context.Context, spaceID, logicalAcco
 	return errors.Join(releaseErrs...)
 }
 
-// deferredCanceler 是能撤单而不立刻同步、撤完一批再同步一次的订单服务（orderapp.Service 实现）。
-type deferredCanceler interface {
-	CancelWithoutSync(context.Context, string, string) (orderdomain.Order, error)
+// cancelSyncer 是撤完一批单之后能同步一次账户、确认撤单结果的订单服务（orderapp.Service 实现）。
+type cancelSyncer interface {
 	SyncAfterCancel(context.Context, string) error
 }
 
-// cancelForRelease 撤一笔目标单：订单服务支持时不在每笔之后同步，把账户记进 canceled，由调用方最后同步一次。
-func (e *Executor) cancelForRelease(ctx context.Context, current store.OrderRecord, canceled map[string]struct{}) error {
-	deferred, ok := e.Orders.(deferredCanceler)
-	if !ok {
-		_, err := e.Orders.Cancel(ctx, current.SpaceID, current.OrderID)
-		return err
-	}
-	_, err := deferred.CancelWithoutSync(ctx, current.SpaceID, current.OrderID)
-	if err == nil {
-		canceled[current.TradingAccountID] = struct{}{}
-	}
-	return err
-}
-
-// releaseTargetOrder 释放一笔目标单。resolved 为 nil 时结果未知的单在这里解析；非 nil 时已经批量解析过，只取那笔的错误。
+// releaseTargetOrder 释放一笔目标单。resolved 为 nil 时结果未知的单在这里推进；非 nil 时已经批量解析过，
+// 只取那笔的错误，不再逐笔向交易所查一次。收尾（丢弃、撤单、确认撤单结果）由订单服务统一处理
+// （见 orderapp.Service.Stop）：撤单不同步账户，调用方撤完一批后对每个撤过单的账户各同步一次。
 func (e *Executor) releaseTargetOrder(ctx context.Context, current store.OrderRecord, canceled map[string]struct{}, resolved map[string]error) error {
-	state := orderdomain.State(current.State)
+	// 只有限价 GTC 单可能一直挂在簿上，推进不动就报错让调用方重试；市价、IOC 单提交出去也会自己结束，不挡释放。
 	resting := current.OrderType == string(exchange.OrderTypeLimit) && current.TimeInForce == string(exchange.TimeInForceGTC)
-	if state == orderdomain.Submitting || state == orderdomain.SubmitUnknown {
-		// 每笔结果未知的单都解析一次：查无此单退回待提交的要丢弃，否则目标删掉之后没人再管它。
-		// 只有限价 GTC 单可能一直挂在簿上，解析不出来就报错让调用方重试；市价、IOC 单提交出去也会自己结束，解析不出来不挡释放。
+	if state := orderdomain.State(current.State); state == orderdomain.Submitting || state == orderdomain.SubmitUnknown {
+		// 每笔结果未知的单都推进一次：查无此单退回待提交的要丢弃，否则目标删掉之后没人再管它。
 		var err error
 		if resolved == nil {
-			_, err = e.Orders.ResolveUnknown(ctx, current.SpaceID, current.OrderID)
+			_, err = orderapp.Advance(ctx, e.Store, e.Orders, current.SpaceID, current.OrderID)
 		} else {
 			err = resolved[current.OrderID]
 		}
@@ -1663,57 +1641,25 @@ func (e *Executor) releaseTargetOrder(ctx context.Context, current store.OrderRe
 			}
 			return nil
 		}
-		resolved, err := e.Store.GetOrder(ctx, current.SpaceID, current.OrderID)
-		if err != nil {
+		if current, err = e.Store.GetOrder(ctx, current.SpaceID, current.OrderID); err != nil {
 			return err
 		}
-		current, state = resolved, orderdomain.State(resolved.State)
-		if state == orderdomain.Submitting || state == orderdomain.SubmitUnknown {
+		// 推进完还是未知（还在查单窗口内）：这一轮不能再碰它，更不能撤。
+		if state := orderdomain.State(current.State); state == orderdomain.Submitting || state == orderdomain.SubmitUnknown {
 			if resting {
 				return errTargetOrderUnresolved
 			}
 			return nil
 		}
 	}
-	switch {
-	case state == orderdomain.Pending:
-		_, err := e.Orders.DiscardPending(ctx, current.SpaceID, current.OrderID)
-		return err
-	case restingOrder(current):
-		return e.cancelForRelease(ctx, current, canceled)
-	case state == orderdomain.CancelUnknown && resting:
-		// 上一次撤单结果未知：撤单可能没到交易所，同步之后会改回挂单中，而那时已经没有目标管它。先确认撤单结果，
-		// 确认不了就报错，让调用方稍后重试；撤单中（交易所已受理）的会自己结束，不用管。
-		return e.recoverTargetCancel(ctx, current, canceled)
+	result, err := orderapp.Stop(
+		ctx, e.Store, e.Orders, current.SpaceID, current.OrderID,
+		orderapp.StopOptions{RestingOnly: true, WithoutSync: true},
+	)
+	if result.Canceled {
+		canceled[current.TradingAccountID] = struct{}{}
 	}
-	return nil
-}
-
-// cancelRecoverer 是能确认撤单结果的订单服务（orderapp.Service 实现）。
-type cancelRecoverer interface {
-	RecoverCancel(context.Context, string, string) (orderdomain.Order, error)
-}
-
-func (e *Executor) recoverTargetCancel(ctx context.Context, current store.OrderRecord, canceled map[string]struct{}) error {
-	recoverer, ok := e.Orders.(cancelRecoverer)
-	if !ok {
-		return errTargetOrderUnresolved
-	}
-	if _, err := recoverer.RecoverCancel(ctx, current.SpaceID, current.OrderID); err != nil {
-		return err
-	}
-	latest, err := e.Store.GetOrder(ctx, current.SpaceID, current.OrderID)
-	if err != nil {
-		return err
-	}
-	switch state := orderdomain.State(latest.State); {
-	case state.Terminal(), state == orderdomain.Canceling:
-		return nil
-	case restingOrder(latest):
-		// 确认下来撤单没生效、订单还挂着：再撤一次。
-		return e.cancelForRelease(ctx, latest, canceled)
-	}
-	return errTargetOrderUnresolved
+	return err
 }
 
 func mustBaseStep(instrument store.InstrumentRecord) shared.Decimal {
