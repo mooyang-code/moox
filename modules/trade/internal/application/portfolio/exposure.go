@@ -75,32 +75,28 @@ func (s *Service) collectManagedPositionLegs(
 		return zero, false, map[string]store.TradingAccountRecord{}, nil, nil
 	}
 
-	equitySummaries, accountsByID, err := ro.BatchLogicalAccountEquities(ctx, spaceID, scope.IDs)
+	enabledMembersByLogical, accountsByID, err := ro.BatchLogicalAccountMembers(ctx, spaceID, scope.IDs)
 	if err != nil {
 		return zero, false, nil, nil, err
 	}
+	// 范围总权益逐个组合调唯一的组合权益函数（展示口径：取价失败沿用成员快照权益）：
+	// 有成员还没同步出有效权益的组合标为不完整，不输出占比。
 	totalEquity := zero
 	totalEquityIncomplete := false
-	enabledMembersByLogical := make(map[string]map[string]struct{}, len(scope.IDs))
 	for _, id := range scope.IDs {
-		summary := equitySummaries[id]
-		if len(summary.EnabledMemberIDs) > 0 {
-			mset := make(map[string]struct{}, len(summary.EnabledMemberIDs))
-			for _, taID := range summary.EnabledMemberIDs {
-				mset[taID] = struct{}{}
-			}
-			enabledMembersByLogical[id] = mset
+		if len(enabledMembersByLogical[id]) == 0 {
+			continue
 		}
-		if summary.TotalEquity != nil {
-			eq, parseErr := shared.ParseDecimal(*summary.TotalEquity)
-			if parseErr == nil {
-				totalEquity = totalEquity.Add(eq)
-				continue
-			}
-		}
-		if len(summary.EnabledMemberIDs) > 0 {
+		if s.Equity == nil {
 			totalEquityIncomplete = true
+			continue
 		}
+		valuation, equityErr := s.Equity.LogicalAccountEquity(ctx, spaceID, id)
+		if equityErr != nil {
+			totalEquityIncomplete = true
+			continue
+		}
+		totalEquity = totalEquity.Add(valuation.Equity)
 	}
 
 	posLister := s.positionLister()

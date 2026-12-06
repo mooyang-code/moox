@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestBatchLogicalAccountSummariesAndListOrdersForLaneOwnerFilter(t *testing.T) {
+func TestBatchLogicalAccountPositionCountsAndListOrdersForLaneOwnerFilter(t *testing.T) {
 	ctx := context.Background()
 	st, err := Open(filepath.Join(t.TempDir(), "trade.db"))
 	require.NoError(t, err)
@@ -146,14 +146,11 @@ func TestBatchLogicalAccountSummariesAndListOrdersForLaneOwnerFilter(t *testing.
 		return nil
 	}))
 
-	summaries, err := st.BatchLogicalAccountSummaries(ctx, "s1", []string{"log-1", "log-2"})
+	counts, err := st.BatchLogicalAccountPositionCounts(ctx, "s1", []string{"log-1", "log-2"})
 	require.NoError(t, err)
-	require.Equal(t, int32(3), summaries["log-1"].PositionCount)
-	require.NotNil(t, summaries["log-1"].TotalEquity)
-	require.Equal(t, "1150", *summaries["log-1"].TotalEquity)
+	require.Equal(t, int32(3), counts["log-1"])
 
-	require.Equal(t, int32(0), summaries["log-2"].PositionCount)
-	require.Nil(t, summaries["log-2"].TotalEquity)
+	require.Equal(t, int32(0), counts["log-2"])
 
 	key := exchange.NewSymbolKey(exchange.MarketTypeSpot, "BTCUSDT")
 	all, err := st.ListOrdersForLane(ctx, "s1", "acc-1", key, "", "")
@@ -166,7 +163,7 @@ func TestBatchLogicalAccountSummariesAndListOrdersForLaneOwnerFilter(t *testing.
 	require.Equal(t, "o1", onlyAct1[0].OrderID)
 }
 
-func TestBatchLogicalAccountSummariesTestnetFallsBackToProduction(t *testing.T) {
+func TestBatchLogicalAccountPositionCountsTestnetFallsBackToProduction(t *testing.T) {
 	ctx := context.Background()
 	st, err := Open(filepath.Join(t.TempDir(), "trade.db"))
 	require.NoError(t, err)
@@ -256,119 +253,8 @@ func TestBatchLogicalAccountSummariesTestnetFallsBackToProduction(t *testing.T) 
 		return nil
 	}))
 
-	summaries, err := st.BatchLogicalAccountSummaries(ctx, "s1", []string{"log-fb", "log-native"})
+	counts, err := st.BatchLogicalAccountPositionCounts(ctx, "s1", []string{"log-fb", "log-native"})
 	require.NoError(t, err)
-	require.Equal(t, int32(1), summaries["log-fb"].PositionCount, "TESTNET 无标的表时应回退 PRODUCTION 统计到 ETH")
-	require.Equal(t, int32(1), summaries["log-native"].PositionCount, "TESTNET 已有标的表时仅使用 TESTNET 标的（只计 BTC）")
-}
-
-// TotalEquity 区分“无已同步权益（nil）”“同步权益合计为 0（"0"）”“多成员求和且排除停用成员”。
-func TestBatchLogicalAccountSummariesTotalEquity(t *testing.T) {
-	ctx := context.Background()
-	st, err := Open(filepath.Join(t.TempDir(), "trade.db"))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = st.Close() })
-
-	require.NoError(t, st.Transaction(ctx, func(tx *Tx) error {
-		for _, acc := range []TradingAccountRecord{
-			{
-				SpaceID: "s1", TradingAccountID: "acc-a", Name: "acc-a",
-				Exchange: string(exchange.ExchangeBinance), Markets: []string{"spot"},
-				ExecutionMode: string(exchange.ExecutionModePaper), Environment: string(exchange.AccountEnvironmentPaper),
-				SettlementAsset: "USDT", Status: "ENABLED",
-				Snapshot: TradingAccountSnapshot{Equity: "120.5"},
-			},
-			{
-				SpaceID: "s1", TradingAccountID: "acc-b", Name: "acc-b",
-				Exchange: string(exchange.ExchangeBinance), Markets: []string{"spot"},
-				ExecutionMode: string(exchange.ExecutionModePaper), Environment: string(exchange.AccountEnvironmentPaper),
-				SettlementAsset: "USDT", Status: "ENABLED",
-				Snapshot: TradingAccountSnapshot{Equity: "79.5"},
-			},
-			{
-				SpaceID: "s1", TradingAccountID: "acc-disabled", Name: "acc-disabled",
-				Exchange: string(exchange.ExchangeBinance), Markets: []string{"spot"},
-				ExecutionMode: string(exchange.ExecutionModePaper), Environment: string(exchange.AccountEnvironmentPaper),
-				SettlementAsset: "USDT", Status: "ENABLED",
-				Snapshot: TradingAccountSnapshot{Equity: "999"},
-			},
-			{
-				SpaceID: "s1", TradingAccountID: "acc-zero", Name: "acc-zero",
-				Exchange: string(exchange.ExchangeBinance), Markets: []string{"spot"},
-				ExecutionMode: string(exchange.ExecutionModePaper), Environment: string(exchange.AccountEnvironmentPaper),
-				SettlementAsset: "USDT", Status: "ENABLED",
-				Snapshot: TradingAccountSnapshot{Equity: "0"},
-			},
-			{
-				SpaceID: "s1", TradingAccountID: "acc-empty", Name: "acc-empty",
-				Exchange: string(exchange.ExchangeBinance), Markets: []string{"spot"},
-				ExecutionMode: string(exchange.ExecutionModePaper), Environment: string(exchange.AccountEnvironmentPaper),
-				SettlementAsset: "USDT", Status: "ENABLED",
-			},
-			{
-				SpaceID: "s1", TradingAccountID: "acc-partial-synced", Name: "acc-partial-synced",
-				Exchange: string(exchange.ExchangeBinance), Markets: []string{"spot"},
-				ExecutionMode: string(exchange.ExecutionModePaper), Environment: string(exchange.AccountEnvironmentPaper),
-				SettlementAsset: "USDT", Status: "ENABLED",
-				Snapshot: TradingAccountSnapshot{Equity: "300"},
-			},
-			{
-				SpaceID: "s1", TradingAccountID: "acc-partial-unsynced", Name: "acc-partial-unsynced",
-				Exchange: string(exchange.ExchangeBinance), Markets: []string{"spot"},
-				ExecutionMode: string(exchange.ExecutionModePaper), Environment: string(exchange.AccountEnvironmentPaper),
-				SettlementAsset: "USDT", Status: "ENABLED",
-			},
-			{
-				SpaceID: "s1", TradingAccountID: "acc-disabled-empty", Name: "acc-disabled-empty",
-				Exchange: string(exchange.ExchangeBinance), Markets: []string{"spot"},
-				ExecutionMode: string(exchange.ExecutionModePaper), Environment: string(exchange.AccountEnvironmentPaper),
-				SettlementAsset: "USDT", Status: "ENABLED",
-			},
-		} {
-			if err := tx.CreateTradingAccount(acc); err != nil {
-				return err
-			}
-		}
-		for _, id := range []string{"log-sum", "log-zero", "log-unsynced", "log-partial"} {
-			if err := tx.CreateLogicalAccount(LogicalAccountRecord{
-				SpaceID: "s1", LogicalAccountID: id, Name: id,
-				Environment: string(exchange.AccountEnvironmentPaper), SettlementAsset: "USDT", PauseReason: "init",
-			}); err != nil {
-				return err
-			}
-		}
-		for _, member := range []LogicalAccountMemberRecord{
-			{SpaceID: "s1", LogicalAccountID: "log-sum", TradingAccountID: "acc-a", Enabled: true, Priority: 1},
-			{SpaceID: "s1", LogicalAccountID: "log-sum", TradingAccountID: "acc-b", Enabled: true, Priority: 2},
-			{SpaceID: "s1", LogicalAccountID: "log-sum", TradingAccountID: "acc-disabled", Enabled: false, Priority: 3},
-			{SpaceID: "s1", LogicalAccountID: "log-sum", TradingAccountID: "acc-disabled-empty", Enabled: false, Priority: 4},
-			{SpaceID: "s1", LogicalAccountID: "log-zero", TradingAccountID: "acc-zero", Enabled: true, Priority: 1},
-			{SpaceID: "s1", LogicalAccountID: "log-unsynced", TradingAccountID: "acc-empty", Enabled: true, Priority: 1},
-			{SpaceID: "s1", LogicalAccountID: "log-partial", TradingAccountID: "acc-partial-synced", Enabled: true, Priority: 1},
-			{SpaceID: "s1", LogicalAccountID: "log-partial", TradingAccountID: "acc-partial-unsynced", Enabled: true, Priority: 2},
-		} {
-			if err := tx.PutLogicalAccountMember(member); err != nil {
-				return err
-			}
-		}
-		return nil
-	}))
-
-	summaries, err := st.BatchLogicalAccountSummaries(ctx, "s1", []string{"log-sum", "log-zero", "log-unsynced", "log-partial"})
-	require.NoError(t, err)
-	require.NotNil(t, summaries["log-sum"].TotalEquity)
-	require.Equal(t, "200", *summaries["log-sum"].TotalEquity)
-	require.NotNil(t, summaries["log-zero"].TotalEquity)
-	require.Equal(t, "0", *summaries["log-zero"].TotalEquity)
-	require.Nil(t, summaries["log-unsynced"].TotalEquity)
-	require.Nil(t, summaries["log-partial"].TotalEquity, "任一启用成员未同步时返回 nil，避免返回误导性的部分和")
-
-	// 补验证：存在保证金币固定值时，TotalEquity 须加上保证金币固定值（与权益点口径一致）。
-	require.NoError(t, st.Transaction(ctx, func(tx *Tx) error {
-		return tx.SetLogicalAccountFundSettings("s1", "log-sum", `{"margin_coins":{"BTC":"500","ETH":"300"}}`)
-	}))
-	withMargin, err := st.BatchLogicalAccountSummaries(ctx, "s1", []string{"log-sum"})
-	require.NoError(t, err)
-	require.NotNil(t, withMargin["log-sum"].TotalEquity)
-	require.Equal(t, "1000", *withMargin["log-sum"].TotalEquity)
+	require.Equal(t, int32(1), counts["log-fb"], "TESTNET 无标的表时应回退 PRODUCTION 统计到 ETH")
+	require.Equal(t, int32(1), counts["log-native"], "TESTNET 已有标的表时仅使用 TESTNET 标的（只计 BTC）")
 }

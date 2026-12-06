@@ -71,6 +71,8 @@ type Executor struct {
 	PaperMinBatchInterval time.Duration
 	// RateStatus 返回执行账户所在接口的限流状态，模拟盘没有。
 	RateStatus func(tradingAccountID string) (exchange.RateStatus, bool)
+	// Equity 给“按组合权益比例”的调仓阈值算权益（与换算目标同一个函数）；为空或算不出来时这种阈值不生效。
+	Equity EquitySource
 	// Transfers 执行普通账户第 4、6 阶段的钱包划转，为空时跳过这两个阶段。
 	Transfers WalletTransfer
 

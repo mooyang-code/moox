@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestEquitySamplerPersistsOneMonotonicAccountPointE2E(t *testing.T) {
+func TestEquitySamplerPersistsOneMonotonicLogicalPointE2E(t *testing.T) {
 	ctx := context.Background()
 	f := newPaperFixture(t, exchange.MarketTypeSpot)
 	seedLogicalAccount(t, f.store)
@@ -27,7 +27,7 @@ func TestEquitySamplerPersistsOneMonotonicAccountPointE2E(t *testing.T) {
 	sampler.Enqueue(testAccount)
 	require.NoError(t, sampler.RunPending(ctx))
 
-	points, err := f.store.ListAccountEquityPoints(ctx, testSpace, testAccount, 0, 0)
+	points, err := f.store.ListLogicalAccountEquityPoints(ctx, testSpace, testLogicalAccount, 0, 0)
 	require.NoError(t, err)
 	require.Len(t, points, 1)
 	require.Equal(t, "550000", points[0].Equity)
@@ -52,7 +52,7 @@ func TestEquitySamplerPersistsOneMonotonicAccountPointE2E(t *testing.T) {
 	}))
 	require.NoError(t, newer.SampleAccount(ctx, testAccount))
 
-	points, err = f.store.ListAccountEquityPoints(ctx, testSpace, testAccount, 0, 0)
+	points, err = f.store.ListLogicalAccountEquityPoints(ctx, testSpace, testLogicalAccount, 0, 0)
 	require.NoError(t, err)
 	require.Len(t, points, 1)
 	require.Equal(t, "200000", points[0].Equity)

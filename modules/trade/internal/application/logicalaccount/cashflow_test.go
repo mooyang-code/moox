@@ -98,8 +98,7 @@ func TestStructuralCashflowsAndSameTransactionEquityRefresh(t *testing.T) {
 	require.Equal(t, "10000", cfs[0].Value)
 	require.Equal(t, currentTime.UnixMilli(), cfs[0].OccurredAt)
 
-	latest, err := s.ReadOnly().LatestLogicalAccountEquityPoint(ctx, "crypto", "la-1")
-	require.NoError(t, err)
+	latest := latestLogicalEquityPoint(t, s)
 	require.Equal(t, equityapp.MinuteBucket(currentTime), latest.BucketTime)
 	require.Equal(t, "10000", latest.Equity)
 	resolvedEq, _, err := eqSvc.ResolveLogicalAccountEquity(ctx, "crypto", "la-1")
@@ -113,8 +112,8 @@ func TestStructuralCashflowsAndSameTransactionEquityRefresh(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, cfs, 1)
 
-	// 3. 在同一分钟最后一次采样之后加入 ta-2（ta-2 快照时间 ta2Sync < 桶内已有 source_time）：
-	// 必须强制刷新同一分钟桶的权益点到 15000，SourceTime 降为 min(ta1Sync, ta2Sync) = ta2Sync。
+	// 3. 在同一分钟最后一次采样之后加入 ta-2：同一分钟桶的权益点必须刷新到 15000，
+	// 来源时间写变更时刻（比任何成员快照都新），这样同桶里后到的采样覆不回旧值。
 	currentTime = currentTime.Add(5 * time.Second) // 10:00:55，仍在同一分钟桶
 	_, err = svc.AddMember(ctx, AddMemberCommand{SpaceID: "crypto", LogicalAccountID: "la-1", TradingAccountID: "ta-2", Enabled: true, Priority: 2})
 	require.NoError(t, err)
@@ -125,11 +124,10 @@ func TestStructuralCashflowsAndSameTransactionEquityRefresh(t *testing.T) {
 	require.Equal(t, store.CashflowSourceMemberJoin, cfs[1].Source)
 	require.Equal(t, "5000", cfs[1].Value)
 
-	latest, err = s.ReadOnly().LatestLogicalAccountEquityPoint(ctx, "crypto", "la-1")
-	require.NoError(t, err)
+	latest = latestLogicalEquityPoint(t, s)
 	require.Equal(t, equityapp.MinuteBucket(currentTime), latest.BucketTime)
 	require.Equal(t, "15000", latest.Equity)
-	require.Equal(t, ta2Sync, latest.SourceTime, "真实触发了 ForceUpsert 覆写更旧的 source_time")
+	require.Equal(t, currentTime.UnixMilli(), latest.SourceTime, "来源时间写变更时刻")
 
 	// 之后允许 ta-2 正常刷新同步时间。
 	delete(syncer.keepOldAccount, "ta-2")
@@ -147,8 +145,7 @@ func TestStructuralCashflowsAndSameTransactionEquityRefresh(t *testing.T) {
 	require.Equal(t, "", cfs[2].TradingAccountID)
 	require.Equal(t, "2000", cfs[2].Value)
 
-	latest, err = s.ReadOnly().LatestLogicalAccountEquityPoint(ctx, "crypto", "la-1")
-	require.NoError(t, err)
+	latest = latestLogicalEquityPoint(t, s)
 	require.Equal(t, "17000", latest.Equity)
 
 	// 5. 修改不影响受管权益的资金设置（仅改 ReserveRatio）：跳过估值，不记现金流。
@@ -170,8 +167,7 @@ func TestStructuralCashflowsAndSameTransactionEquityRefresh(t *testing.T) {
 	require.Len(t, cfs, 4)
 	require.Equal(t, store.CashflowSourceMemberDisable, cfs[3].Source)
 	require.Equal(t, "-5000", cfs[3].Value)
-	latest, err = s.ReadOnly().LatestLogicalAccountEquityPoint(ctx, "crypto", "la-1")
-	require.NoError(t, err)
+	latest = latestLogicalEquityPoint(t, s)
 	require.Equal(t, "12000", latest.Equity)
 
 	// 7. 移除已停用的成员 ta-2 -> 不重复记现金流。
@@ -213,15 +209,14 @@ func TestStructuralCashflowsAndSameTransactionEquityRefresh(t *testing.T) {
 	require.Equal(t, store.CashflowSourceMemberLeave, cfs[6].Source)
 	require.Equal(t, "-12000", cfs[6].Value)
 
-	latest, err = s.ReadOnly().LatestLogicalAccountEquityPoint(ctx, "crypto", "la-1")
-	require.NoError(t, err)
+	latest = latestLogicalEquityPoint(t, s)
 	require.Equal(t, equityapp.MinuteBucket(currentTime), latest.BucketTime)
 	require.Equal(t, "0", latest.Equity)
 	_, _, err = eqSvc.ResolveLogicalAccountEquity(ctx, "crypto", "la-1")
 	require.Error(t, err, "无启用成员归零后目标换算必须拒绝")
 }
 
-func TestStructuralRefreshDoesNotForgeFreshnessAndRollsBackOnFailure(t *testing.T) {
+func TestStructuralRefreshWritesChangeTimeAndRollsBackOnFailure(t *testing.T) {
 	ctx := context.Background()
 	s, err := store.Open(filepath.Join(t.TempDir(), "trade.db"))
 	require.NoError(t, err)
@@ -274,17 +269,17 @@ func TestStructuralRefreshDoesNotForgeFreshnessAndRollsBackOnFailure(t *testing.
 	eqSvc := &equityapp.Service{Store: s, Now: nowFn}
 	svc := &Service{Store: s, Syncer: noopAccountSyncer{}, Equity: eqSvc, Now: nowFn}
 
-	// 1. 组合含未就绪成员 ta-unready：修改保证金币设置会写现金流并刷新权益点，但 SourceTime 必须为过期值 1，不能绕过 ResolveLogicalAccountEquity 的 90 秒新鲜度检查。
+	// 1. 组合含未就绪成员 ta-unready：修改保证金币设置照常写现金流并刷新权益点，来源时间就是变更时刻；
+	// 换算目标不读这张表，它自己重算并要求所有成员就绪，所以仍然拒绝。
 	_, err = svc.UpdateFundSettings(ctx, "crypto", "la-1", fundsettings.Document{
 		MarginCoins: map[string]string{"BTC": "1000"},
 	})
 	require.NoError(t, err)
-	pt, err := s.LatestLogicalAccountEquityPoint(ctx, "crypto", "la-1")
-	require.NoError(t, err)
+	pt := latestLogicalEquityPoint(t, s)
 	require.Equal(t, "13000", pt.Equity)
-	require.Equal(t, int64(1), pt.SourceTime, "存在未就绪成员时不得写入新鲜 SourceTime")
+	require.Equal(t, now.UnixMilli(), pt.SourceTime, "来源时间写变更时刻")
 	_, _, err = eqSvc.ResolveLogicalAccountEquity(ctx, "crypto", "la-1")
-	require.Error(t, err, "含未就绪成员的结构刷新不得通过 ResolveLogicalAccountEquity")
+	require.ErrorIs(t, err, equityapp.ErrLogicalEquityIncomplete, "含未就绪成员时换算目标必须拒绝")
 
 	// 2. 异构成员入组失败：不写现金流也不改权益点。
 	_, err = svc.AddMember(ctx, AddMemberCommand{SpaceID: "crypto", LogicalAccountID: "la-1", TradingAccountID: "ta-prod", Enabled: true})
@@ -302,7 +297,15 @@ func TestStructuralRefreshDoesNotForgeFreshnessAndRollsBackOnFailure(t *testing.
 	cfs, err = s.ReadOnly().ListConfirmedCashflows(ctx, "crypto", []string{"la-1"})
 	require.NoError(t, err)
 	require.Len(t, cfs, 1)
-	ptAfter, err := s.LatestLogicalAccountEquityPoint(ctx, "crypto", "la-1")
-	require.NoError(t, err)
+	ptAfter := latestLogicalEquityPoint(t, s)
 	require.Equal(t, "13000", ptAfter.Equity)
+}
+
+// latestLogicalEquityPoint 取组合 la-1 最后一个净值点（列表按桶时间升序）。
+func latestLogicalEquityPoint(t *testing.T, s *store.Store) store.EquityPointRecord {
+	t.Helper()
+	points, err := s.ReadOnly().ListLogicalAccountEquityPoints(context.Background(), "crypto", "la-1", 0, 0)
+	require.NoError(t, err)
+	require.NotEmpty(t, points)
+	return points[len(points)-1]
 }

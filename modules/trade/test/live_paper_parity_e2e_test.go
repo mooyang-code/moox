@@ -167,13 +167,13 @@ func assertCommonSpotFacts(t *testing.T, f *fixture, orderID string) {
 	require.Equal(t, "BUY", fills[0].Side)
 	require.Equal(t, "0.01", fills[0].Quantity)
 	require.Equal(t, "50000", fills[0].Price)
-	points, err := f.store.ListAccountEquityPoints(ctx, testSpace, testAccount, 0, 0)
+	// 权益按唯一的组合权益函数现算：这笔是外部订单，买到的币不受管，权益只算结算资产。
+	// 不读净值曲线表——曲线只在成员就绪时记点，这里要断言的是权益公式本身在实盘与模拟盘下一致。
+	valuation, err := equityService(f).LogicalAccountEquity(ctx, testSpace, testLogicalAccount)
 	require.NoError(t, err)
-	require.Len(t, points, 1)
-	// 这笔是外部订单，买到的币不受管，权益只算结算资产。
-	require.Equal(t, "99500", points[0].Equity)
-	require.Equal(t, "99500", points[0].AvailableFunds)
-	require.NotZero(t, points[0].SourceTime)
+	require.Equal(t, "99500", valuation.Equity.String())
+	require.Equal(t, "99500", valuation.AvailableFunds.String())
+	require.NotZero(t, valuation.SourceTime)
 }
 
 func assertCommonSwapFacts(t *testing.T, f *fixture, orderID string) {
@@ -202,13 +202,18 @@ func assertCommonSwapFacts(t *testing.T, f *fixture, orderID string) {
 	require.Equal(t, "0", positions[0].UnrealizedPnL)
 }
 
-func sampleEquity(t *testing.T, f *fixture) {
-	t.Helper()
-	service := &equityapp.Service{
+func equityService(f *fixture) *equityapp.Service {
+	return &equityapp.Service{
 		Store: f.store, Adapters: adapterSource{adapter: f.adapter},
 		Now: func() time.Time { return testNow }, SourceMaxAge: time.Minute,
 	}
-	require.NoError(t, service.SampleAccount(context.Background(), testAccount))
+}
+
+// sampleEquity 给账户所属的组合写一个净值点：净值曲线只按组合记，所以要先把账户挂进组合。
+func sampleEquity(t *testing.T, f *fixture) {
+	t.Helper()
+	seedLogicalAccount(t, f.store)
+	require.NoError(t, equityService(f).SampleAccount(context.Background(), testAccount))
 }
 
 func setSpotSnapshot(t *testing.T, f *fixture, snapshot store.TradingAccountSnapshot) {

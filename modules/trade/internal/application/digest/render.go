@@ -109,12 +109,13 @@ func (s *Service) BuildDigest(
 			return "", "", fmt.Errorf("计算日报净敞口失败：%w", expErr)
 		}
 
-		// 1. 总权益（脱敏时绝不输出金额）与当前单位净值。
+		// 1. 总权益（脱敏时绝不输出金额）与当前单位净值。总权益与下面净敞口占比的分母是同一个数，
+		// 都来自唯一的组合权益函数，同一屏里不会出现两个口径的总权益。
 		if !sched.RedactAmount {
-			if perf.CurrentEquity != nil {
-				fmt.Fprintf(&b, "- 总权益：%s %s\n", formatAmount(*perf.CurrentEquity), group.settlementAsset)
+			if exposure.TotalEquityIncomplete {
+				b.WriteString("- 总权益：暂无（有成员还没同步出有效权益）\n")
 			} else {
-				b.WriteString("- 总权益：暂无净值数据\n")
+				fmt.Fprintf(&b, "- 总权益：%s %s\n", formatAmount(exposure.TotalEquity), group.settlementAsset)
 			}
 		}
 		if perf.CurrentNAV != nil {

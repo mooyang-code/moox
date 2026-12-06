@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	monitorpb "github.com/mooyang-code/moox/modules/monitor/proto/monitorgen"
+	equityapp "github.com/mooyang-code/moox/modules/trade/internal/application/equity"
 	performanceapp "github.com/mooyang-code/moox/modules/trade/internal/application/performance"
 	portfolioapp "github.com/mooyang-code/moox/modules/trade/internal/application/portfolio"
 	"github.com/mooyang-code/moox/modules/trade/internal/application/position"
@@ -76,7 +77,9 @@ func TestDigestBuildRenderThresholdsAndStrictRedaction(t *testing.T) {
 			SpaceID: "crypto", LogicalAccountID: "la-1", TradingAccountID: "ta-1", Enabled: true, Priority: 1,
 		}))
 		require.NoError(t, tx.UpdateTradingAccountSnapshot("crypto", "ta-1", store.TradingAccountSnapshot{
-			Equity: "96000", AvailableFunds: "56000", UsedMargin: "40000", MaintenanceMargin: "0", UnrealizedPnL: "0",
+			// 结算币余额与快照权益一致：日报里的总权益按余额用统一公式重算。
+			Balances: []store.AssetBalance{{Wallet: "UNIFIED", Asset: "USDT", Total: "96000", Available: "56000"}},
+			Equity:   "96000", AvailableFunds: "56000", UsedMargin: "40000", MaintenanceMargin: "0", UnrealizedPnL: "0",
 			ExchangeUpdatedAt: now.UnixMilli(),
 		}))
 
@@ -94,7 +97,7 @@ func TestDigestBuildRenderThresholdsAndStrictRedaction(t *testing.T) {
 				eq = "96000"
 			}
 			ts := now.UnixMilli() - int64(d)*dayMS
-			require.NoError(t, tx.ForceUpsertLogicalAccountEquityPoint(store.EquityPointRecord{
+			require.NoError(t, tx.UpsertLogicalAccountEquityPoint(store.EquityPointRecord{
 				SpaceID: "crypto", LogicalAccountID: "la-1", BucketTime: ts, SourceTime: ts, Equity: eq,
 			}))
 		}
@@ -123,7 +126,8 @@ func TestDigestBuildRenderThresholdsAndStrictRedaction(t *testing.T) {
 		DrawdownWarningThreshold: 0.15,
 	}
 	portSvc := &portfolioapp.Service{
-		Store: s,
+		Store:  s,
+		Equity: &equityapp.Service{Store: s, Now: func() time.Time { return now }},
 		Positions: stubPositions{byLogical: map[string][]position.Position{
 			"la-1": {
 				// BTC 净多头 40000 USDT，占总权益 96000 的 41.67%（超过 30% 集中度阈值）。

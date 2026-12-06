@@ -46,12 +46,8 @@ func RegisterAll(
 	if console.Performance == nil && console.Store != nil {
 		console.Performance = &performanceapp.Service{Store: console.Store}
 	}
-	if console.Portfolio == nil && console.Store != nil {
-		var posLister portfolioapp.PositionLister
-		if execution != nil && execution.Positions != nil {
-			posLister = execution.Positions
-		}
-		console.Portfolio = &portfolioapp.Service{Store: console.Store, Positions: posLister}
+	if console.Portfolio == nil {
+		console.Portfolio = console.portfolioService()
 	}
 	if console.Digest == nil && console.Store != nil {
 		console.Digest = &digestapp.Service{

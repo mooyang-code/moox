@@ -62,12 +62,10 @@ func (e *Executor) newLaneEnv(
 	if !needsValue {
 		return env
 	}
-	if settings.ThresholdMode == ordersettings.ThresholdEquityRatio {
-		// 没有采样点（新组合）时取不到权益，阈值不生效。
-		if point, err := e.Store.LatestLogicalAccountEquityPoint(ctx, spaceID, logicalAccountID); err == nil {
-			if equity, parseErr := shared.ParseDecimal(point.Equity); parseErr == nil && equity.Cmp(shared.Zero()) > 0 {
-				env.equity, env.equityKnown = equity, true
-			}
+	if settings.ThresholdMode == ordersettings.ThresholdEquityRatio && e.Equity != nil {
+		// 与换算目标同一个权益函数：成员未就绪、快照过期或权益为 0 时取不到权益，这种阈值就不生效。
+		if equity, _, err := e.Equity.ResolveLogicalAccountEquity(ctx, spaceID, logicalAccountID); err == nil {
+			env.equity, env.equityKnown = equity, true
 		}
 	}
 	// 只有目标和持仓都不为 0 的标的才会用到阈值，其余标的不取报价。
