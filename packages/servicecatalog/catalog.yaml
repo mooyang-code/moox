@@ -578,12 +578,12 @@ components:
         console_name: archive
         timeout_ms: 30000
         methods:
-          # 概览、运行列表与单个运行的查看、取消：不带空间时看全部空间，带空间时只看该空间。
-          # ListArchiveTasks 服务端同样允许不带空间，但管理台总按当前空间列任务，目录仍写 space_required。
+          # 概览、任务列表、运行列表与单个运行的查看、取消：不带空间时看全部空间，带空间时只看该空间。
           - name: GetArchiveOverview
             space_policy: space_optional
             read_only: true
           - name: ListArchiveTasks
+            space_policy: space_optional
             read_only: true
           - name: PrepareArchiveTask
             read_only: true
