@@ -64,7 +64,7 @@ func NewBusinessReporter(
 		}
 		// Monitor 刚启动时库里的服务指标（含各主机网关的组件上报与 storage-view 视图摘要）都是停机前的旧值，
 		// 这时判“停止上报”、K 线逾期只会整批误报：本域检查（含 K 线新鲜度）全部保持原状态，既不新增告警，也不恢复已有告警，
-		// 等各上报方重新报过再判定。内置标签巡检与交易日历到期检查在常驻巡检域，照常判定。
+		// 等各上报方重新报过再判定。交易日历到期检查在常驻巡检域，照常判定。
 		if startupFrozen != nil && startupFrozen(overview.GeneratedAt) {
 			return nil
 		}

@@ -38,8 +38,10 @@ type ArrivalPoint struct {
 type ArrivalSeries struct {
 	// Stage 是环节：storage（入库）、view（视图）、factor（因子）、factor_view（因子视图）、strategy（策略计算）。
 	Stage, Producer, DatasetID, PrimaryDatasetID string
-	LatenessLimitSeconds                         int64
-	Points                                       []ArrivalPoint
+	// DisplayName 是数据集名称，按 Storage 里的登记填；读不到时为空，由调用方退回数据集 ID。
+	DisplayName          string
+	LatenessLimitSeconds int64
+	Points               []ArrivalPoint
 }
 
 // ArrivalHistory 是一条链路一天的到达曲线：时间点按收线时间落在 [Start, End) 内。
@@ -141,6 +143,9 @@ func (b Builder) ArrivalHistory(ctx context.Context, q ArrivalHistoryQuery) (Arr
 	for key, records := range grouped {
 		series := ArrivalSeries{
 			Stage: stages[key], Producer: key.producer, DatasetID: key.datasetID, PrimaryDatasetID: records[0].PrimaryDatasetID,
+			// 名称在这里填好：曲线看的是过去的记录，而生产者自报的名称（_dataset_info）在任务暂停、实例停用后就不再上报，
+			// 正是最需要名称的时候没有。Storage 的登记一直在，取的是按空间缓存 1 分钟的那份清单，不额外请求。
+			DisplayName:          b.Metrics.DatasetDisplayName(ctx, q.SpaceID, key.datasetID),
 			LatenessLimitSeconds: int64(b.Policy.Lateness(q.SpaceID, key.datasetID, string(freq)) / time.Second),
 		}
 		for _, record := range records {

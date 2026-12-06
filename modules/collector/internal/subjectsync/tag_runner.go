@@ -92,18 +92,19 @@ func (r *TagRunner) RunOnce(ctx context.Context) error {
 		log.ErrorContextf(ctx, "list tags: %v", err)
 		return err
 	}
-	now := time.Now().UTC()
-	if r.Now != nil {
-		now = r.Now().UTC()
-	}
+	now := r.clock()
 	runs, err := r.runsByTag(ctx)
 	if err != nil {
 		log.ErrorContextf(ctx, "list tag sync runs: %v", err)
 		return err
 	}
 	var failures error
+	synced := false
 	for _, tag := range tags {
 		if err := ctx.Err(); err != nil {
+			// 本轮没跑完（前面的慢标签把超时用光了）：先按开头读到的状态上报一次，否则已经失败的标签
+			// 会一直停在上一轮的结论上不报出来。
+			r.reportTagAttention(tags, runs, now)
 			return errors.Join(failures, err)
 		}
 		run := runs[tagKey(tag.GetSpaceId(), tag.GetTagId())]
@@ -120,20 +121,57 @@ func (r *TagRunner) RunOnce(ctx context.Context) error {
 			continue
 		}
 		if due {
+			synced = true
 			_, runErr := r.runTag(ctx, tag, now)
 			failures = errors.Join(failures, runErr)
 		}
 	}
-	// 关注项按本轮开始时读到的标签清单与运行记录算：本轮刚跑完的标签要到下一轮（1 分钟）才反映出来，
-	// 全新安装后第一次同步完成前会先报一次「没有可用的采集对象、长时间没有刷新」，同步完即消除。
-	// 读标签或运行记录失败时上面已经返回，保持上一轮的结论，不会因为 Storage 暂时读不到就报一轮正常或异常。
-	if r.Attention != nil {
-		r.Attention.Set("subject_tags", tagAttentionItems(r.AttentionKind, tags, runs, now))
+	// 本轮跑过同步：重读一次标签清单与运行记录再上报。开头那份是同步前的状态，直接拿它上报会把刚修好的标签
+	// 报成当前故障——全新安装的第一轮尤其明显（8 个种子标签同时没有成员、没有运行记录，而首轮拉完几个外网
+	// 快照往往跨过下一分钟的触发点，这条假 critical 能挺过 Monitor 的 60 秒宽限真的推出去，还会让紧随其后的
+	// setup verify、doctor 误判）。没到期、没跑同步的常规轮次不会多读这两次。
+	if synced && r.Attention != nil && ctx.Err() == nil {
+		if freshTags, freshRuns, err := r.tagState(ctx); err != nil {
+			log.WarnContextf(ctx, "reread tags for attention: %v", err)
+		} else {
+			tags, runs = freshTags, freshRuns
+		}
 	}
+	// 读标签或运行记录失败时上面已经返回，保持上一轮的结论，不会因为 Storage 暂时读不到就报一轮正常或异常。
+	r.reportTagAttention(tags, runs, r.clock())
 	return failures
 }
 
 func tagKey(spaceID, tagID string) string { return spaceID + "/" + tagID }
+
+// clock 返回本次判断用的时刻（测试可用 Now 固定）。
+func (r *TagRunner) clock() time.Time {
+	if r.Now != nil {
+		return r.Now().UTC()
+	}
+	return time.Now().UTC()
+}
+
+// tagState 读一次标签清单与运行记录，供上报关注项用。
+func (r *TagRunner) tagState(ctx context.Context) ([]*pb.Tag, map[string]*domain.TagSyncRun, error) {
+	tags, err := r.Store.ListTags(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	runs, err := r.runsByTag(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	return tags, runs, nil
+}
+
+// reportTagAttention 上报内置标签的巡检结果；没有配置上报器时什么都不做。
+func (r *TagRunner) reportTagAttention(tags []*pb.Tag, runs map[string]*domain.TagSyncRun, now time.Time) {
+	if r.Attention == nil {
+		return
+	}
+	r.Attention.Set("subject_tags", tagAttentionItems(r.AttentionKind, tags, runs, now))
+}
 
 // runsByTag 一次读出所有标签的运行记录，按（空间，标签）索引。
 func (r *TagRunner) runsByTag(ctx context.Context) (map[string]*domain.TagSyncRun, error) {
@@ -448,10 +486,7 @@ func (r *TagRunner) SyncTags(ctx context.Context, filter Filter) ([]TagResult, e
 	if err != nil {
 		return nil, fmt.Errorf("list tags: %w", err)
 	}
-	runAt := time.Now().UTC()
-	if r.Now != nil {
-		runAt = r.Now().UTC()
-	}
+	runAt := r.clock()
 	var results []TagResult
 	for _, tag := range tags {
 		if !filter.matchTag(tag) {
@@ -472,6 +507,14 @@ func (r *TagRunner) SyncTags(ctx context.Context, filter Filter) ([]TagResult, e
 			}
 		}
 		results = append(results, result)
+	}
+	// 手动同步（moox-cli、管理台）之后也刷新一次关注项：同步修好的标签不用等下一轮定时同步才消除。
+	if r.Attention != nil && ctx.Err() == nil {
+		if tags, runs, err := r.tagState(ctx); err != nil {
+			log.WarnContextf(ctx, "reread tags for attention: %v", err)
+		} else {
+			r.reportTagAttention(tags, runs, r.clock())
+		}
 	}
 	return results, nil
 }

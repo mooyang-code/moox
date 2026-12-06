@@ -40,12 +40,6 @@ func ChineseReason(raw string) string {
 		return "主机连接正常"
 	case "agent unreachable":
 		return "主机无法连接"
-	case "balance sync fresh":
-		return "账户余额同步正常"
-	case "balance sync stale":
-		return "账户余额同步延迟"
-	case "balance sync failed 3 consecutive runs":
-		return "账户余额已连续三次同步失败"
 	case "run stale":
 		return "任务运行结果已过期"
 	case "success stale":

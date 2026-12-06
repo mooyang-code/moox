@@ -385,6 +385,8 @@ type datasetValues struct {
 	reportedAt    time.Time
 	// confirmedAt 是能确认最新一根“到此刻还没更新”的时刻，即生产者上报快照的时刻；多个实例合并后见 confirmedUntil。
 	confirmedAt time.Time
+	// declaredLateness 是采集任务声明的允许迟到（见 inventoryDeclaredLateness），只有采集类数据集有；0 表示没有声明。
+	declaredLateness time.Duration
 }
 
 const (
@@ -528,7 +530,8 @@ func (b Builder) buildDatasets(ctx context.Context, spaceID string, now time.Tim
 			}
 		}
 	}
-	// 名称只用于给检查起名：若某个服务单独上报了 _dataset_info，补读出错也不让概览失败。
+	// 名称用于给检查起名和填数据集行的展示名，缺了不影响状态判断：若某个服务单独上报了 _dataset_info，
+	// 补读出错也不让概览失败。
 	for pk := range infoOnlyPrefixes {
 		rows, err := b.Metrics.Catalog().ListSeriesByNames(ctx, pk.service, []string{pk.prefix + "info"}, maxDatasetNameSeries)
 		if err != nil {
@@ -740,12 +743,15 @@ func (b Builder) buildDatasets(ctx context.Context, spaceID string, now time.Tim
 	}
 	displayNames := datasetDisplayNames(index.infoRows, spaceID)
 	clocks := b.spaceClocks(ctx, now)
+	declaredLateness := b.inventoryDeclaredLateness(ctx, now)
 	out := make([]DatasetFrequencyStatus, 0, len(aggregated))
 	for identity, current := range aggregated {
 		clock, ok := clocks[current.key.spaceID]
 		if !ok {
 			clock = spaceClock{err: marketclock.ErrNoTradingCalendar}
 		}
+		current.value.declaredLateness = declaredLateness[datasetScopeKey(
+			current.key.spaceID, current.key.datasetID, strings.ToLower(current.key.freq))]
 		item := datasetStatus(now, current.key, current.value, b.Policy, clock)
 		item.DisplayName = b.datasetDisplayName(ctx, displayNames[identity], item)
 		out = append(out, item)
@@ -948,6 +954,9 @@ func datasetStatus(now time.Time, key datasetKey, value datasetValues, policy co
 		LastReportedAt: value.reportedAt, ServiceName: key.service,
 	}
 	runLag, successLag, lateness := datasetTolerances(key, value.interval, policy)
+	// 采集任务声明的允许迟到比健康策略按周期给出的值大时取它：A 股 5m 任务声明 90 秒，而分钟级默认只有 10 秒，
+	// 按默认值算会在源站正常的发布延迟内就说“未到，已晚”，与 K 线新鲜度那条检查的结论对不上。
+	lateness = max(lateness, value.declaredLateness)
 	item.LatenessLimitSeconds = int64(lateness / time.Second)
 	bars := evaluateBars(clock, key.freq, item.OutputWatermarkAt, unixTime(value.arrival), value.confirmedAt, now)
 	if clock.err == nil && clock.clock.Exchange() {

@@ -33,6 +33,7 @@ func (s *Service) QueryPipelineArrivalHistory(ctx context.Context, req *monitorp
 	for _, series := range history.Series {
 		out := &monitorpb.ArrivalHistorySeries{
 			Stage: series.Stage, Producer: series.Producer, DatasetId: series.DatasetID, PrimaryDatasetId: series.PrimaryDatasetID,
+			DisplayName:          series.DisplayName,
 			LatenessLimitSeconds: series.LatenessLimitSeconds, Points: make([]*monitorpb.ArrivalHistoryPoint, 0, len(series.Points)),
 		}
 		for _, point := range series.Points {

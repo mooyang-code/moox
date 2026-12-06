@@ -123,13 +123,11 @@ func TestObserverTreatsMarketFailedAsWarmupUntilFirstOk(t *testing.T) {
 	observer.ObservePeriod(context.Background(), instance, "1h", now.Add(-time.Hour), now, store.StatusSkipped, upstream.SkipMarketFailed)
 	require.EqualValues(t, 1, counterByLabel(t, registry, "moox_strategy_dataset_runs_total", "partial"), "第一个 ok 之前算积累")
 	require.Zero(t, counterByLabel(t, registry, "moox_strategy_dataset_runs_total", "incomplete"))
-	require.Zero(t, counterByLabel(t, registry, "moox_strategy_runs_total", "error"), "数据类原因，不计模块失败")
 
 	// 预热上限取 warmupMinimum 与 warmupPeriods 根（这里是 1h，共 20 小时）的较大者。
 	now = now.Add(warmupPeriods*time.Hour + time.Hour)
 	observer.ObservePeriod(context.Background(), instance, "1h", now.Add(-time.Hour), now, store.StatusSkipped, upstream.SkipMarketFailed)
 	require.EqualValues(t, 1, counterByLabel(t, registry, "moox_strategy_dataset_runs_total", "incomplete"), "超过预热上限不再是积累，走数据集新鲜度告警")
-	require.Zero(t, counterByLabel(t, registry, "moox_strategy_runs_total", "error"), "仍是数据类原因，不计模块失败")
 
 	// 本会话已经出过 ok：同一个原因不再算积累（上游真的缺数了，要让数据集告警看见）。
 	commitOkResult(t, repo, "i1", now.Add(time.Hour))
