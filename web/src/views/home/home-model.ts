@@ -14,6 +14,7 @@ import { isTrialInstance } from "@/views/strategy/running/running-model";
 import { formatInstant, fullTime, marketTime, relativeMs, relativeTime, toInstantMs } from "@/utils/time-zone";
 import { durationText, toSeconds } from "@/utils/duration";
 import { statusLabel, toneOf, type Tone } from "@/views/ops/monitor/health-display";
+import { severityTone } from "@/views/ops/monitor/monitor-model";
 
 export type HomeTarget = string | StrategyLink;
 
@@ -230,16 +231,13 @@ export interface AttentionItem {
   spaceId?: string;
 }
 
-function alertTone(alert: HealthAlert): "warn" | "bad" {
-  return /critical|error|fatal|p0|p1|high|严重|紧急/i.test(alert.severity || "") ? "bad" : "warn";
-}
-
-/** 待处理：监控告警、策略实例与计算任务的问题合在一起，严重的在前。 */
+/**
+ * 待处理：只由 Monitor 的当前告警与策略待办组成，严重的在前。
+ * 数据落后、因子滞后、主机占用高等由 Monitor 判断并出告警，首页不另立口径。
+ */
 export function attentionItems(input: {
   alerts: HealthAlert[];
   strategy: { instances: StrategyInstance[]; targets: Record<string, StrategyTargetSnapshot> };
-  factors: FactorRow[];
-  freshness: FreshnessRow[];
   nowMs: number;
   alertTarget: (alert: HealthAlert) => string;
   /** 告警所属空间的显示名；属于当前空间或不属于任何空间时返回空串，不加前缀。 */
@@ -250,7 +248,7 @@ export function attentionItems(input: {
     const title = alert.title || alert.id || "告警";
     return {
       key: `alert-${alert.id || alert.title}`,
-      tone: alertTone(alert),
+      tone: severityTone(alert.severity) === "warn" ? "warn" : "bad",
       source: "监控",
       title: space ? `${space} · ${title}` : title,
       detail: alert.reason || "",
@@ -269,40 +267,6 @@ export function attentionItems(input: {
       detail: item.text,
       when: "",
       target: item.target
-    });
-  }
-  // 数据落后：监控已为同一（空间、阶段、数据集、频率）出过告警的不重复列出。
-  const alerted = new Set(
-    input.alerts
-      .filter(alert => alert.object?.type === "dataset")
-      .map(
-        alert =>
-          `${alert.object?.space_id || ""}/${alert.object?.producer || ""}/${alert.object?.dataset_id || ""}/${alert.object?.frequency || ""}`
-      )
-  );
-  for (const row of input.freshness) {
-    if (row.tone !== "warn" && row.tone !== "bad") continue;
-    if (alerted.has(`${row.spaceId}/${row.producer}/${row.datasetId}/${row.freq}`)) continue;
-    items.push({
-      key: `data-${row.key}`,
-      tone: row.tone,
-      source: "数据",
-      title: `${row.stage} · ${row.name}${row.freq ? ` · ${row.freq}` : ""}`,
-      detail: row.lag === "已追平" || row.lag === "—" ? row.reason || row.status : row.lag,
-      when: "",
-      target: row.path
-    });
-  }
-  for (const row of input.factors) {
-    if (row.tone !== "warn" && row.tone !== "bad") continue;
-    items.push({
-      key: `factor-${row.taskId}`,
-      tone: row.tone,
-      source: "因子",
-      title: row.label,
-      detail: `计算${row.health.label}，最近周期 ${row.lastPeriod}，${row.lag}`,
-      when: "",
-      target: row.path
     });
   }
   return items.sort((a, b) => (a.tone === b.tone ? 0 : a.tone === "bad" ? -1 : 1));
@@ -378,29 +342,6 @@ export function activityRows(rows: LogRow[], nowMs: number, zone: string): Activ
       title: compactTitle(row.message || ""),
       tone: row.level === "error" || row.level === "fatal" ? "bad" : row.level === "warn" ? "warn" : "idle"
     }));
-}
-
-/**
- * 顶部状态句：有待处理时写“N 项需要处理”，否则写“运行正常”；监控不可用时如实说明。
- * failed 是监控以外读取失败的项数（因子、策略、动态）：读不到的部分不能算作正常。
- */
-export function statusLine(input: {
-  attention: AttentionItem[];
-  overview?: HealthOverview;
-  monitorError: string;
-  failed?: number;
-}): {
-  tone: Tone;
-  text: string;
-} {
-  const failed = input.failed ?? 0;
-  const suffix = failed ? ` · ${failed} 项读取失败` : "";
-  const bad = input.attention.filter(item => item.tone === "bad").length;
-  if (input.attention.length) return { tone: bad ? "bad" : "warn", text: `${input.attention.length} 项需要处理${suffix}` };
-  if (input.monitorError) return { tone: "idle", text: `监控数据暂不可用${suffix}` };
-  if (failed) return { tone: "warn", text: `${failed} 项读取失败` };
-  if (!input.overview) return { tone: "idle", text: "正在读取状态" };
-  return { tone: "ok", text: "运行正常" };
 }
 
 /**

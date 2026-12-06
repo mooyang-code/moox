@@ -148,7 +148,7 @@ describe("home page", () => {
   it("states that everything runs normally, with no slogan and an all-clear tile", async () => {
     const wrapper = await render();
     const text = wrapper.text();
-    expect(text).toContain("运行正常");
+    expect(text).toContain("全部正常");
     // 首页只回答“有没有问题、去哪处理”：没有问候语和日期、没有健康卡和横幅事实行、“一切正常”只用文字
     expect(wrapper.find(".health-card").exists()).toBe(false);
     expect(wrapper.find(".banner-facts").exists()).toBe(false);
@@ -198,7 +198,7 @@ describe("home page", () => {
     ];
     ctx.instances = [instance("i1", { health: "degraded" })];
     const wrapper = await render();
-    expect(wrapper.text()).toContain("2 项需要处理");
+    expect(wrapper.text()).toContain("1 项告警进行中，1 项策略待处理");
     const rows = wrapper.findAll(".attention-line");
     expect(rows.map(row => row.find(".ellipsis").text())).toEqual([
       "现货K线 延迟",
@@ -246,7 +246,7 @@ describe("home page", () => {
     vi.mocked(listFactorTasks).mockRejectedValueOnce(new Error("因子服务不可用"));
     const wrapper = await render();
     expect(wrapper.text()).toContain("1 项读取失败");
-    expect(wrapper.text()).not.toContain("运行正常");
+    expect(wrapper.text()).not.toContain("全部正常更新于");
     expect(wrapper.find(".tile-attention .all-clear").text()).not.toContain("一切正常");
     expect(wrapper.find(".tile-attention .all-clear").text()).toContain("另有 1 项读取失败");
     expect(wrapper.text()).toContain("读取失败 · 重试");
@@ -291,12 +291,13 @@ describe("home page", () => {
       }
     ];
     const wrapper = await render();
-    expect(wrapper.text()).toContain("1 项需要处理");
-    expect(wrapper.text()).not.toContain("运行正常");
-    expect(wrapper.find(".tile-attention .attention-line").text()).toContain("入库 · 现货K线 · 1m");
-    expect(wrapper.find(".tile-attention .attention-line").text()).toContain("14 小时 42 分");
+    // 没有告警时数据落后不进待处理（由 Monitor 判断是否告警），但顶部结论按 Monitor 的分层状态写“需要关注”
+    expect(wrapper.text()).toContain("没有告警，1 项需要关注");
+    expect(wrapper.find(".tile-attention .attention-line").exists()).toBe(false);
+    expect(wrapper.find(".tile-attention .all-clear").text()).toContain("没有告警与策略待办");
     // 新鲜度磁贴只列不正常的行
     expect(wrapper.find('[aria-label="数据新鲜度"]').text()).toContain("现货K线");
+    expect(wrapper.find('[aria-label="数据新鲜度"]').text()).toContain("14 小时 42 分");
     expect(wrapper.find('[aria-label="数据新鲜度"]').text()).not.toContain("都正常");
   });
 

@@ -14,7 +14,6 @@ import {
   scopeOverviewToSpace,
   seedSummary,
   seedSummaryText,
-  statusLine,
   strategyRows,
   systemStage,
 } from "./home-model";
@@ -163,7 +162,7 @@ describe("home data rows", () => {
     expect(rows[1].state.label).toBe("已停用");
   });
 
-  it("merges monitor alerts, strategy and factor problems with the severe ones first", () => {
+  it("lists only monitor alerts and strategy items, severe ones first", () => {
     const items = attentionItems({
       alerts: [
         {
@@ -172,34 +171,22 @@ describe("home data rows", () => {
           title: "现货K线 延迟",
           reason: "超过 2 个周期",
           triggered_at: new Date(NOW - 600_000).toISOString()
-        }
+        },
+        { id: "a2", severity: "critical", title: "存储机失联" }
       ],
       strategy: {
         instances: [instance("deg", { health: "degraded" })],
         targets: {}
       },
-      freshness: [],
-      factors: [
-        {
-          taskId: "f",
-          label: "现货K线 · 1m",
-          factors: 2,
-          health: { key: "lagging", label: "滞后", color: "red" },
-          tone: "warn",
-          lastPeriod: "09:00 UTC",
-          lag: "1 小时",
-          path: "/factor"
-        }
-      ],
       nowMs: NOW,
       alertTarget: () => "/ops/monitor"
     });
     expect(items.map(item => [item.source, item.tone, item.title])).toEqual([
+      ["监控", "bad", "存储机失联"],
       ["策略", "bad", "动量 · deg"],
-      ["监控", "warn", "现货K线 延迟"],
-      ["因子", "warn", "现货K线 · 1m"]
+      ["监控", "warn", "现货K线 延迟"]
     ]);
-    expect(items[1].when).toBe("10 分钟前");
+    expect(items[2].when).toBe("10 分钟前");
   });
 
   it("flags hot hosts and formats resource percentages", () => {
@@ -242,15 +229,6 @@ describe("home data rows", () => {
     expect(row).toMatchObject({ when: "09:00 UTC", category: "标的变更", title: "dataset_abc 1h：新增 1 个", tone: "idle" });
   });
 
-  it("states the overall situation in one line", () => {
-    expect(statusLine({ attention: [], overview: {}, monitorError: "" })).toEqual({ tone: "ok", text: "运行正常" });
-    expect(statusLine({ attention: [], overview: undefined, monitorError: "boom" }).text).toBe("监控数据暂不可用");
-    const warn = { key: "k", tone: "warn" as const, source: "", title: "", detail: "", when: "", target: "/" };
-    expect(statusLine({ attention: [warn, { ...warn, tone: "bad" }], overview: {}, monitorError: "" })).toEqual({
-      tone: "bad",
-      text: "2 项需要处理"
-    });
-  });
 });
 
 describe("home tiles", () => {
@@ -418,70 +396,6 @@ describe("home tiles", () => {
     expect(cards[2].note).toBe("监控数据暂不可用");
   });
 
-  it("counts stale data as something to handle, without repeating what a monitor alert already covers", () => {
-    const freshness = freshnessRows(
-      {
-        pipeline: [
-          {
-            name: "存储",
-            datasets: [
-              {
-                space_id: "crypto",
-                producer: "storage",
-                dataset_id: "dataset_abc",
-                frequency: "1m",
-                status: "degraded",
-                waiting_bars: 882,
-                overdue_seconds: "52920"
-              },
-              {
-                space_id: "crypto",
-                producer: "storage",
-                dataset_id: "dataset_abc",
-                frequency: "1h",
-                status: "degraded",
-                waiting_bars: 5,
-                overdue_seconds: "18660"
-              }
-            ]
-          }
-        ]
-      }
-    );
-    const base = {
-      strategy: { instances: [], targets: {} },
-      factors: [],
-      freshness,
-      nowMs: NOW,
-      alertTarget: () => "/ops/monitor"
-    };
-    const items = attentionItems({ ...base, alerts: [] });
-    expect(items.map(item => [item.source, item.title, item.detail])).toEqual([
-      ["数据", "入库 · dataset_abc · 1m", "等待 14 小时 42 分"],
-      ["数据", "入库 · dataset_abc · 1h", "等待 5 小时 11 分"]
-    ]);
-    expect(statusLine({ attention: items, overview: {}, monitorError: "" })).toEqual({ tone: "warn", text: "2 项需要处理" });
-    const covered = attentionItems({
-      ...base,
-      alerts: [
-        {
-          id: "a",
-          severity: "warning",
-          title: "入库落后",
-          object: { type: "dataset", space_id: "crypto", producer: "storage", dataset_id: "dataset_abc", frequency: "1m" }
-        },
-        // 不同阶段（storage_view）或不同空间（stockcn）的告警不能误去重当前空间的 storage 落后项
-        {
-          id: "b",
-          severity: "warning",
-          title: "视图落后",
-          object: { type: "dataset", space_id: "crypto", producer: "storage_view", dataset_id: "dataset_abc", frequency: "1h" }
-        }
-      ]
-    });
-    expect(covered.map(item => item.source)).toEqual(["监控", "监控", "数据"]);
-  });
-
   it("drops no-change subject events and shortens the effective time in activity titles", () => {
     const rows = activityRows(
       [
@@ -642,20 +556,7 @@ describe("systemStage", () => {
   });
 });
 
-describe("首页读取失败与空间范围", () => {
-  it("监控以外有读取失败时不说“运行正常”，写明几项读取失败", () => {
-    expect(statusLine({ attention: [], overview: {}, monitorError: "", failed: 2 })).toEqual({
-      tone: "warn",
-      text: "2 项读取失败"
-    });
-    expect(statusLine({ attention: [], overview: undefined, monitorError: "boom", failed: 1 }).text).toBe(
-      "监控数据暂不可用 · 1 项读取失败"
-    );
-    const warn = { key: "k", tone: "warn" as const, source: "监控", title: "t", detail: "", when: "", target: "" };
-    expect(statusLine({ attention: [warn], overview: {}, monitorError: "", failed: 1 }).text).toBe("1 项需要处理 · 1 项读取失败");
-    expect(statusLine({ attention: [], overview: {}, monitorError: "", failed: 0 }).text).toBe("运行正常");
-  });
-
+describe("首页的空间范围", () => {
   it("数据新鲜度只保留当前空间的数据集", () => {
     const overview: HealthOverview = {
       pipeline: [
@@ -677,8 +578,6 @@ describe("首页读取失败与空间范围", () => {
   it("别的空间的告警在标题前写空间名，当前空间的不加", () => {
     const base = {
       strategy: { instances: [], targets: {} },
-      factors: [],
-      freshness: [],
       nowMs: NOW,
       alertTarget: () => "",
       spaceLabel: (id: string) => (id === "crypto" ? "" : "A股市场")
