@@ -139,22 +139,22 @@ func (c *Config) CheckSCFPlan() error {
 	}
 	account := plan.CloudAccount
 	if account.AccountID == "" || account.CredentialSecretID == "" || account.COSRegion == "" || account.COSBucket == "" {
-		return fmt.Errorf("config_invalid: scf_plan requires scf_plan.cloud_account with account_id, credential_secret_id, cos_region, and cos_bucket")
+		return fmt.Errorf("config_invalid: 启用 scf_plan 要在 scf_plan.cloud_account 里填 account_id、credential_secret_id、cos_region 与 cos_bucket")
 	}
 	if !tencentenv.IsSCFRegion(account.COSRegion) {
-		return fmt.Errorf("config_invalid: scf_plan cloud account cos_region %q is not supported", account.COSRegion)
+		return fmt.Errorf("config_invalid: scf_plan.cloud_account.cos_region %q 不是支持的地域", account.COSRegion)
 	}
 	if plan.BackfillReservedConcurrency < 0 || plan.BackfillReservedConcurrency > maxBackfillReservedConcurrency {
-		return fmt.Errorf("config_invalid: scf_plan.backfill_reserved_concurrency must be between 0 and %d", maxBackfillReservedConcurrency)
+		return fmt.Errorf("config_invalid: scf_plan.backfill_reserved_concurrency 要在 0 到 %d 之间", maxBackfillReservedConcurrency)
 	}
 	if plan.MemoryMB < 64 || plan.MemoryMB > 3072 {
-		return fmt.Errorf("config_invalid: scf_plan.memory_mb must be between 64 and 3072")
+		return fmt.Errorf("config_invalid: scf_plan.memory_mb 要在 64 到 3072 之间")
 	}
 	if plan.SymbolsPerFunction < 1 || plan.SymbolsPerFunction > 200 {
-		return fmt.Errorf("config_invalid: scf_plan.symbols_per_function must be between 1 and 200")
+		return fmt.Errorf("config_invalid: scf_plan.symbols_per_function 要在 1 到 200 之间")
 	}
 	if len(plan.Spaces) == 0 {
-		return fmt.Errorf("config_invalid: scf_plan.spaces must not be empty when scf_plan is enabled")
+		return fmt.Errorf("config_invalid: 启用 scf_plan 时 scf_plan.spaces 不能为空")
 	}
 	seen := map[string]struct{}{}
 	used := map[string]struct{}{}
@@ -162,31 +162,31 @@ func (c *Config) CheckSCFPlan() error {
 		space := &plan.Spaces[i]
 		path := fmt.Sprintf("scf_plan.spaces[%d]", i)
 		if !scfPlanNamePattern.MatchString(space.SpaceID) {
-			return fmt.Errorf("config_invalid: %s.space_id must be a lowercase identifier", path)
+			return fmt.Errorf("config_invalid: %s.space_id 要以小写字母开头，只含小写字母、数字、下划线与连字符，最长 32 个字符", path)
 		}
 		if _, dup := seen[space.SpaceID]; dup {
-			return fmt.Errorf("config_invalid: %s.space_id %q is duplicated", path, space.SpaceID)
+			return fmt.Errorf("config_invalid: %s.space_id %q 重复", path, space.SpaceID)
 		}
 		seen[space.SpaceID] = struct{}{}
 		if space.SymbolsPerFunction < 0 || space.SymbolsPerFunction > 200 {
-			return fmt.Errorf("config_invalid: %s.symbols_per_function must be between 0 and 200", path)
+			return fmt.Errorf("config_invalid: %s.symbols_per_function 要在 0 到 200 之间", path)
 		}
 		if len(space.Markets) == 0 {
-			return fmt.Errorf("config_invalid: %s.markets must not be empty", path)
+			return fmt.Errorf("config_invalid: %s.markets 不能为空", path)
 		}
 		if space.BackfillRegion != "" {
 			if !tencentenv.IsSCFRegion(space.BackfillRegion) {
-				return fmt.Errorf("config_invalid: %s.backfill_region %q is not supported", path, space.BackfillRegion)
+				return fmt.Errorf("config_invalid: %s.backfill_region %q 不是支持的地域", path, space.BackfillRegion)
 			}
 			used[space.BackfillRegion] = struct{}{}
 		}
 		for market, regions := range space.Markets {
 			if !scfPlanNamePattern.MatchString(market) || len(regions) == 0 {
-				return fmt.Errorf("config_invalid: %s.markets.%s needs a lowercase market name and at least one region", path, market)
+				return fmt.Errorf("config_invalid: %s.markets.%s 的市场名要小写，且至少配一个地域", path, market)
 			}
 			for _, region := range regions {
 				if !tencentenv.IsSCFRegion(region) {
-					return fmt.Errorf("config_invalid: %s.markets.%s region %q is not supported", path, market, region)
+					return fmt.Errorf("config_invalid: %s.markets.%s 的地域 %q 不是支持的地域", path, market, region)
 				}
 				used[region] = struct{}{}
 			}
@@ -194,27 +194,27 @@ func (c *Config) CheckSCFPlan() error {
 	}
 	for region := range used {
 		if _, ok := plan.Regions[region]; !ok {
-			return fmt.Errorf("config_invalid: scf_plan.regions.%s is required: every region used by a space needs its network", region)
+			return fmt.Errorf("config_invalid: 缺少 scf_plan.regions.%s：空间用到的每个地域都要配网络", region)
 		}
 	}
 	for region, network := range plan.Regions {
 		if !tencentenv.IsSCFRegion(region) {
-			return fmt.Errorf("config_invalid: scf_plan.regions.%s is not a supported region", region)
+			return fmt.Errorf("config_invalid: scf_plan.regions.%s 不是支持的地域", region)
 		}
 		switch network.Network {
 		case SCFNetworkVPC:
 			if network.VPCID == "" || network.SubnetID == "" {
-				return fmt.Errorf("config_invalid: scf_plan.regions.%s requires vpc_id and subnet_id (functions run inside the region's VPC); use network = \"public\" for a region without a MooX host", region)
+				return fmt.Errorf("config_invalid: scf_plan.regions.%s 要填 vpc_id 与 subnet_id（函数在这个地域的 VPC 里运行）；地域里没有 MooX 主机时用 network = \"public\"", region)
 			}
 		case SCFNetworkPublic:
 			if network.VPCID != "" || network.SubnetID != "" {
-				return fmt.Errorf("config_invalid: scf_plan.regions.%s uses network = \"public\" and must not set vpc_id or subnet_id", region)
+				return fmt.Errorf("config_invalid: scf_plan.regions.%s 用 network = \"public\" 时不能填 vpc_id 或 subnet_id", region)
 			}
 			if network.EntryHost == "" {
-				return fmt.Errorf("config_invalid: scf_plan.regions.%s uses network = \"public\" and requires entry_host (an external entry host reached over the internet)", region)
+				return fmt.Errorf("config_invalid: scf_plan.regions.%s 用 network = \"public\" 时要填 entry_host（经公网访问的外部入口主机）", region)
 			}
 		default:
-			return fmt.Errorf("config_invalid: scf_plan.regions.%s.network must be \"vpc\" or \"public\"", region)
+			return fmt.Errorf("config_invalid: scf_plan.regions.%s.network 只能是 \"vpc\" 或 \"public\"", region)
 		}
 		if _, _, err := c.SCFPlanEntry(region); err != nil {
 			return err
@@ -243,7 +243,7 @@ func (c *Config) SCFPlanEntry(region string) (address, host string, err error) {
 		}
 	}
 	if len(inRegion) == 0 {
-		return "", "", fmt.Errorf("config_invalid: scf_plan region %s needs a host in that region (hosts.<id>.region) with external_entry = true", region)
+		return "", "", fmt.Errorf("config_invalid: scf_plan 的地域 %s 里要有一台 external_entry = true 的主机（hosts.<id>.region）", region)
 	}
 	var chosen Host
 	if want := c.SCFPlan.Regions[region].EntryHost; want != "" {
@@ -253,24 +253,24 @@ func (c *Config) SCFPlanEntry(region string) (address, host string, err error) {
 			}
 		}
 		if chosen.Name == "" {
-			return "", "", fmt.Errorf("config_invalid: scf_plan.regions.%s.entry_host %q is not an external entry host in that region", region, want)
+			return "", "", fmt.Errorf("config_invalid: scf_plan.regions.%s.entry_host %q 不是这个地域里的外部入口主机", region, want)
 		}
 	} else {
 		switch len(usable) {
 		case 1:
 			chosen = usable[0]
 		case 0:
-			return "", "", fmt.Errorf("config_invalid: hosts.%s.private_address is required: scf_plan functions in %s reach the external entry over the VPC", inRegion[0].Name, region)
+			return "", "", fmt.Errorf("config_invalid: 要填 hosts.%s.private_address：%s 的 scf_plan 函数经 VPC 私网访问外部入口", inRegion[0].Name, region)
 		default:
 			names := make([]string, 0, len(usable))
 			for _, host := range usable {
 				names = append(names, host.Name)
 			}
-			return "", "", fmt.Errorf("config_invalid: scf_plan region %s has several external entry hosts with a private address (%s); set scf_plan.regions.%s.entry_host", region, strings.Join(names, ", "), region)
+			return "", "", fmt.Errorf("config_invalid: scf_plan 的地域 %s 有多台配了私网地址的外部入口主机（%s），要用 scf_plan.regions.%s.entry_host 指定一台", region, strings.Join(names, ", "), region)
 		}
 	}
 	if chosen.PrivateAddress == "" {
-		return "", "", fmt.Errorf("config_invalid: hosts.%s.private_address is required: scf_plan functions in %s reach the external entry over the VPC", chosen.Name, region)
+		return "", "", fmt.Errorf("config_invalid: 要填 hosts.%s.private_address：%s 的 scf_plan 函数经 VPC 私网访问外部入口", chosen.Name, region)
 	}
 	return net.JoinHostPort(chosen.PrivateAddress, strconv.Itoa(servicecatalog.HostGatewayExternalPort)), chosen.Name, nil
 }
@@ -282,14 +282,14 @@ func (c *Config) scfPlanPublicEntry(region, want string) (string, string, error)
 			continue
 		}
 		if !host.ExternalEntry {
-			return "", "", fmt.Errorf("config_invalid: scf_plan.regions.%s.entry_host %q is not an external entry host (hosts.%s.external_entry = true)", region, want, want)
+			return "", "", fmt.Errorf("config_invalid: scf_plan.regions.%s.entry_host %q 不是外部入口主机（要 hosts.%s.external_entry = true）", region, want, want)
 		}
 		if host.Address == "" {
-			return "", "", fmt.Errorf("config_invalid: hosts.%s.address is required: scf_plan functions in %s reach its external entry over the internet", want, region)
+			return "", "", fmt.Errorf("config_invalid: 要填 hosts.%s.address：%s 的 scf_plan 函数经公网访问它的外部入口", want, region)
 		}
 		return net.JoinHostPort(host.Address, strconv.Itoa(servicecatalog.HostGatewayExternalPort)), host.Name, nil
 	}
-	return "", "", fmt.Errorf("config_invalid: scf_plan.regions.%s.entry_host %q is not a configured host", region, want)
+	return "", "", fmt.Errorf("config_invalid: scf_plan.regions.%s.entry_host %q 不是已配置的主机", region, want)
 }
 
 // SCFPlanConfiguredRegions 返回 [scf_plan.regions] 里配置的全部地域（排序），含没被市场使用的地域。
