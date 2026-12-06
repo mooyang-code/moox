@@ -255,7 +255,7 @@ func TestLocalServiceIsCalledDirectlyWithoutSignature(t *testing.T) {
 	require.False(t, c.catalog.Allowed("monitor", secretService, "UpdateSecret"))
 	require.False(t, c.catalog.Allowed("monitor", sysDeployService, "SyncTopology"))
 	body := []byte(`{"key":"value"}`)
-	metadata := CallMetadata{SpaceID: "space-1", UserID: "user-1", TraceID: "trace-1"}
+	metadata := CallMetadata{SpaceID: "space-1", TraceID: "trace-1"}
 	var endpoints []endpoint
 	var seen []http.Header
 	c.invoke = func(_ context.Context, ep endpoint, service, method string, _ int, raw []byte, headers http.Header) ([]byte, error) {
@@ -286,7 +286,7 @@ func TestLocalServiceIsCalledDirectlyWithoutSignature(t *testing.T) {
 		require.False(t, ep.compress, "本机直连不压缩")
 		require.Empty(t, ep.caFile, "本机直连不用 TLS")
 		require.Empty(t, signatureHeaders(seen[i]), "本机直连不带任何签名头")
-		require.Equal(t, http.Header{"X-Space-Id": {"space-1"}, "X-User-Id": {"user-1"}, "X-Trace-Id": {"trace-1"}}, seen[i])
+		require.Equal(t, http.Header{"X-Space-Id": {"space-1"}, "X-Trace-Id": {"trace-1"}}, seen[i])
 	}
 	// 没有调用元数据时一个头也不带。
 	_, err := c.Forward(context.Background(), sysDeployService, "GetCatalog", codec.SerializationTypeJSON, body)

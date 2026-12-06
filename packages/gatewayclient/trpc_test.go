@@ -72,7 +72,7 @@ func startWireServer(t *testing.T, listener net.Listener, credentials gatewayaut
 			}
 			if len(expected) > 0 {
 				want := expected[0]
-				got := CallMetadata{SpaceID: headers.Get("X-Space-Id"), UserID: headers.Get("X-User-Id"), TraceID: headers.Get("X-Trace-Id")}
+				got := CallMetadata{SpaceID: headers.Get("X-Space-Id"), TraceID: headers.Get("X-Trace-Id")}
 				if want != got {
 					t.Errorf("wire metadata = %+v, want %+v", got, want)
 				}
@@ -104,7 +104,7 @@ func TestRealTRPCForwardsTrustedMetadataWithoutChangingSignedBody(t *testing.T) 
 	source := &sourceStub{directory: testDirectory(t, "storage")}
 	config := tunnelConfig(source)
 	config.Tunnels = tunnelFunc(func(context.Context, string) (string, error) { return listener.Addr().String(), nil })
-	metadata := CallMetadata{SpaceID: "space-1", UserID: "user-1", TraceID: "trace-1"}
+	metadata := CallMetadata{SpaceID: "space-1", TraceID: "trace-1"}
 	startWireServer(t, listener, config.Credentials, "storage", metadata)
 	c := newTestClient(t, config)
 	body := []byte(" {\n\"data\": \"exact bytes\", \"number\": 1e+03 }\n")
@@ -294,7 +294,7 @@ func TestRealTRPCLocalDirectCallCarriesNoSignature(t *testing.T) {
 	require.True(t, c.catalog.Allowed("monitor", sysDeployService, "GetCatalog"))
 
 	body := []byte(`{"rows":"` + strings.Repeat("kline-row-0123456789,", 400) + `"}`)
-	ctx := WithCallMetadata(context.Background(), CallMetadata{SpaceID: "space-1", UserID: "user-1", TraceID: "trace-1"})
+	ctx := WithCallMetadata(context.Background(), CallMetadata{SpaceID: "space-1", TraceID: "trace-1"})
 
 	// 未放行调用即便同机也不得直连发送。
 	_, err = c.Forward(ctx, secretService, "UpdateSecret", codec.SerializationTypeJSON, body)
@@ -314,7 +314,6 @@ func TestRealTRPCLocalDirectCallCarriesNoSignature(t *testing.T) {
 	require.Equal(t, "/"+sysDeployService+"/GetCatalog", calls[0].rpc)
 	require.Empty(t, signatureHeaders(calls[0].headers), "本机直连的线上请求不带签名头")
 	require.Equal(t, "space-1", calls[0].headers.Get("X-Space-Id"))
-	require.Equal(t, "user-1", calls[0].headers.Get("X-User-Id"))
 	require.Equal(t, "trace-1", calls[0].headers.Get("X-Trace-Id"))
 	require.Equal(t, codec.CompressTypeNoop, calls[0].compress, "本机直连不压缩")
 }

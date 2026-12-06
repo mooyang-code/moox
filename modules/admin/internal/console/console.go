@@ -135,14 +135,7 @@ func (hr *HTTPRouter) handleConsoleRequest(w http.ResponseWriter, r *http.Reques
 		trpc.SetMetaData(ctx, auth.CtxSessionID, []byte(current.ID))
 	}
 	headers := extractGatewayHeaders(r)
-	if current.UserID != "" {
-		// 透传给下游 trade 等需要按用户隔离的服务。
-		headers["user_id"] = current.UserID
-	}
-
-	ctx = gatewayclient.WithCallMetadata(ctx, gatewayclient.CallMetadata{
-		SpaceID: headers["space_id"], UserID: headers["user_id"],
-	})
+	ctx = gatewayclient.WithCallMetadata(ctx, gatewayclient.CallMetadata{SpaceID: headers["space_id"]})
 	if rawRoute {
 		if !rawAndServe(ctx, w, r, serviceID, method) {
 			http.NotFound(w, r)
@@ -171,9 +164,7 @@ func (hr *HTTPRouter) handleConsoleRequest(w http.ResponseWriter, r *http.Reques
 	// 请求头未带空间而由请求体声明时则把授权通过的空间写回下游元数据。
 	if headers["space_id"] != authorizedSpace {
 		headers["space_id"] = authorizedSpace
-		ctx = gatewayclient.WithCallMetadata(ctx, gatewayclient.CallMetadata{
-			SpaceID: authorizedSpace, UserID: headers["user_id"],
-		})
+		ctx = gatewayclient.WithCallMetadata(ctx, gatewayclient.CallMetadata{SpaceID: authorizedSpace})
 	}
 	var target RPCForwarder = hr.gateway
 	admin, _ := hr.catalog.Component("admin")

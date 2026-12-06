@@ -7,7 +7,6 @@ import (
 
 	"github.com/mooyang-code/moox/modules/admin/internal/service/auth"
 	pb "github.com/mooyang-code/moox/modules/admin/proto/admingen"
-	"github.com/mooyang-code/moox/packages/gatewayclient"
 	"github.com/stretchr/testify/require"
 	"trpc.group/trpc-go/trpc-go"
 	"trpc.group/trpc-go/trpc-go/codec"
@@ -61,7 +60,6 @@ func TestLocalDispatcherRunsConfiguredFiltersWithRPCNameAndDeadline(t *testing.T
 	ctx := trpc.BackgroundContext()
 	trpc.SetMetaData(ctx, auth.CtxUserID, []byte("u1"))
 	trpc.SetMetaData(ctx, auth.CtxSessionID, []byte("sid-filter"))
-	ctx = gatewayclient.WithCallMetadata(ctx, gatewayclient.CallMetadata{UserID: "u1"})
 	response, err := d.Forward(ctx, "trpc.moox.infra.Auth", "GetUserInfo", codec.SerializationTypeJSON, []byte(`{}`))
 	require.NoError(t, err)
 	require.True(t, before)
