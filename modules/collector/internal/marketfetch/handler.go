@@ -51,8 +51,9 @@ type Gateway interface {
 }
 
 // PipelineFactory 装一条 K 线流水线。来源按路由分配的（市场，品种）按 frequency 取路由的候选链，不看 provider、limits；
-// 其余的用 provider 指定的那一个数据源（source_id 取行情源目录里登记的），limits 非空时按它设置数据源限流与熔断阈值。
-type PipelineFactory func(storage Storage, marketID string, instrumentType marketdata.InstrumentType, frequency, provider string, limits *FeedLimits) (*KlinePipeline, error)
+// backfill 为真（补缺口、补历史，见 Request.UsesBackfillChain）时取该频率配置的补采候选链，没配置时与实时同一条。
+// 其余的用 provider 指定的那一个数据源（source_id 取行情源目录里登记的），limits 非空时按它设置数据源限流与熔断阈值，不看 backfill。
+type PipelineFactory func(storage Storage, marketID string, instrumentType marketdata.InstrumentType, frequency, provider string, limits *FeedLimits, backfill bool) (*KlinePipeline, error)
 
 const (
 	defaultStorageTimeout      = 5 * time.Second
@@ -198,7 +199,7 @@ func (h *Handler) handleRequest(ctx context.Context, req Request) (*model.Respon
 				return nil, err
 			}
 		}
-		pipeline, pipelineErr := h.NewKlinePipeline(storage, marketID, instrumentType, req.Frequency, req.Provider, req.FetchLimits)
+		pipeline, pipelineErr := h.NewKlinePipeline(storage, marketID, instrumentType, req.Frequency, req.Provider, req.FetchLimits, req.UsesBackfillChain())
 		if pipelineErr != nil {
 			return nil, pipelineErr
 		}

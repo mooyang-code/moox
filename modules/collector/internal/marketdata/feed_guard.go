@@ -402,7 +402,7 @@ func (s *RouterSession) FetchKlines(ctx context.Context, req KlineRequest, candi
 			lastErr = fmt.Errorf("%w: provider %s does not support market=%s exchange=%s frequency=%s", ErrProviderNotFound, providerID, req.MarketID, req.ExchangeID, req.Frequency)
 			continue
 		}
-		if err := spec.HistoryFor(req.Frequency).ValidateStart(req.Now, providerReq.StartTime); err != nil {
+		if err := spec.HistoryFor(req.Frequency).ValidateRange(req.Now, providerReq.StartTime, providerReq.EndTime); err != nil {
 			s.breaker.Observe(providerID, err)
 			lastErr = err
 			continue

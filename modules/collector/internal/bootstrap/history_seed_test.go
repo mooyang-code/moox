@@ -42,7 +42,7 @@ func TestHistorySeedDepth(t *testing.T) {
 	lookback, bounded, err := options.Lookback(marketfetch.PlanMarket{MarketID: "stockhk", InstrumentType: "equity", MarketType: "equity"}, "5m")
 	require.NoError(t, err)
 	require.True(t, bounded)
-	require.Equal(t, 28*day, lookback, "港股 5m 的回看按行情源目录：东方财富声明 28 天")
+	require.Equal(t, 1095*day, lookback, "港股 5m 的回看按行情源目录与补采链：通达信声明 1095 天")
 	require.True(t, options.Enabled)
 	require.True(t, options.MergeSessions)
 	require.Equal(t, float64(seedDefaultRowsPerSecond), options.RowsPerSecond)

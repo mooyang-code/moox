@@ -26,8 +26,7 @@ func baselineRouteID(t *testing.T, marketID string, instrument marketdata.Instru
 
 // baselineAssign 返回 A 股某个频率下标的分到的主数据源，以及这只标的的回落顺序。
 func baselineAssign(t *testing.T, frequency, subject string) (string, string, []string) {
-	routeID, sources, err := routeAssignment("stockcn", marketdata.InstrumentEquity, frequency)
-	require.NoError(t, err)
+	routeID, sources := routeAssignmentForTest(t, "stockcn", marketdata.InstrumentEquity, frequency)
 	selected, ok := assignedSource(sources, routeID, subject)
 	require.True(t, ok)
 	route, found, err := RouteFor("stockcn", marketdata.InstrumentEquity)

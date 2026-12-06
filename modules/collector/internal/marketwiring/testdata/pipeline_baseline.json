@@ -95,6 +95,38 @@
       }
     }
   },
+  "crypto/swap/不带限速/补采（单一来源不看补采）": {
+    "candidate_chain": [
+      "binance"
+    ],
+    "route_id": "crypto_swap_kline",
+    "space_id": "crypto",
+    "market_id": "crypto",
+    "instrument_type": "swap",
+    "dataset_id": "",
+    "source_id": "swap_http",
+    "auto_bind_source": false,
+    "series_tag": "",
+    "settle_delay_ms": 0,
+    "breaker_threshold": 3,
+    "field_sources": 1,
+    "extra_field_ids": [
+      "funding_rate"
+    ],
+    "sources": {
+      "binance": {
+        "source_id": "swap_http",
+        "rate_limit": {
+          "RequestsPerSecond": 5,
+          "Burst": 5,
+          "MaxConcurrent": 1,
+          "Cooldown": 1000000000,
+          "RequestTimeout": 5000000000
+        },
+        "max_bars_per_request": 1000
+      }
+    }
+  },
   "crypto/swap/带限速": {
     "candidate_chain": [
       "binance"
@@ -149,7 +181,7 @@
       "tdx",
       "eastmoney"
     ],
-    "route_id": "",
+    "route_id": "stockcn_equity_kline_1d",
     "space_id": "stockcn",
     "market_id": "stockcn",
     "instrument_type": "equity",
@@ -312,7 +344,7 @@
       "tdx",
       "eastmoney"
     ],
-    "route_id": "",
+    "route_id": "stockcn_equity_kline_1m",
     "space_id": "stockcn",
     "market_id": "stockcn",
     "instrument_type": "equity",
@@ -497,7 +529,7 @@
       "sina",
       "tencent"
     ],
-    "route_id": "",
+    "route_id": "stockcn_equity_kline_5m",
     "space_id": "stockcn",
     "market_id": "stockcn",
     "instrument_type": "equity",
@@ -672,6 +704,287 @@
           "RequestTimeout": 2500000000
         },
         "max_bars_per_request": 320
+      }
+    }
+  },
+  "stockcn/equity/5m/补采（没配补采链，与实时相同）": {
+    "candidate_chain": [
+      "tdx",
+      "eastmoney",
+      "sina",
+      "tencent"
+    ],
+    "route_id": "stockcn_equity_kline_5m",
+    "space_id": "stockcn",
+    "market_id": "stockcn",
+    "instrument_type": "equity",
+    "dataset_id": "",
+    "source_id": "",
+    "auto_bind_source": true,
+    "series_tag": "",
+    "settle_delay_ms": 800,
+    "breaker_threshold": 12,
+    "field_sources": 8,
+    "extra_field_ids": [
+      "adj_factor",
+      "sw_l1",
+      "sw_l2",
+      "sw_l3",
+      "fin_report_period",
+      "fin_total_revenue",
+      "fin_revenue",
+      "fin_operating_profit",
+      "fin_net_profit",
+      "fin_net_profit_parent",
+      "fin_eps_basic",
+      "fin_total_assets",
+      "fin_total_liabilities",
+      "fin_equity_parent",
+      "fin_operating_cash_flow",
+      "fin_capex",
+      "fin_financing_cash_flow",
+      "fin_cash_from_sales",
+      "fin_cash_paid_goods",
+      "fin_cash",
+      "fin_short_borrowings",
+      "fin_long_borrowings",
+      "fin_bonds_payable",
+      "fin_lease_liabilities",
+      "fin_noncurrent_due_1y",
+      "fin_minority_equity",
+      "fin_current_assets",
+      "fin_current_liabilities",
+      "fin_fixed_assets",
+      "fin_preferred_stock",
+      "fin_total_revenue_ttm",
+      "fin_revenue_ttm",
+      "fin_operating_profit_ttm",
+      "fin_net_profit_ttm",
+      "fin_net_profit_parent_ttm",
+      "fin_eps_basic_ttm",
+      "fin_operating_cash_flow_ttm",
+      "fin_capex_ttm",
+      "fin_financing_cash_flow_ttm",
+      "fin_cash_from_sales_ttm",
+      "fin_cash_paid_goods_ttm",
+      "fin_total_revenue_q",
+      "fin_revenue_q",
+      "fin_operating_profit_q",
+      "fin_net_profit_q",
+      "fin_net_profit_parent_q",
+      "fin_eps_basic_q",
+      "fin_operating_cash_flow_q",
+      "fin_capex_q",
+      "fin_financing_cash_flow_q",
+      "fin_cash_from_sales_q",
+      "fin_cash_paid_goods_q",
+      "fin_total_revenue_q_yoy",
+      "fin_revenue_q_yoy",
+      "fin_operating_profit_q_yoy",
+      "fin_net_profit_q_yoy",
+      "fin_net_profit_parent_q_yoy",
+      "fin_eps_basic_q_yoy",
+      "fin_operating_cash_flow_q_yoy",
+      "fin_capex_q_yoy",
+      "fin_financing_cash_flow_q_yoy",
+      "fin_cash_from_sales_q_yoy",
+      "fin_cash_paid_goods_q_yoy",
+      "fin_total_revenue_q_yoy_prev",
+      "fin_revenue_q_yoy_prev",
+      "fin_operating_profit_q_yoy_prev",
+      "fin_net_profit_q_yoy_prev",
+      "fin_net_profit_parent_q_yoy_prev",
+      "fin_eps_basic_q_yoy_prev",
+      "fin_operating_cash_flow_q_yoy_prev",
+      "fin_capex_q_yoy_prev",
+      "fin_financing_cash_flow_q_yoy_prev",
+      "fin_cash_from_sales_q_yoy_prev",
+      "fin_cash_paid_goods_q_yoy_prev",
+      "fin_total_revenue_ttm_yoy",
+      "fin_revenue_ttm_yoy",
+      "fin_operating_profit_ttm_yoy",
+      "fin_net_profit_ttm_yoy",
+      "fin_net_profit_parent_ttm_yoy",
+      "fin_eps_basic_ttm_yoy",
+      "fin_operating_cash_flow_ttm_yoy",
+      "fin_capex_ttm_yoy",
+      "fin_financing_cash_flow_ttm_yoy",
+      "fin_cash_from_sales_ttm_yoy",
+      "fin_cash_paid_goods_ttm_yoy",
+      "total_shares",
+      "float_shares",
+      "dividend_per_share",
+      "is_st",
+      "limit_pct",
+      "turnover_rate",
+      "mkt_main_net_inflow",
+      "mkt_main_net_inflow_ratio",
+      "mkt_super_large_net_inflow",
+      "mkt_super_large_net_inflow_ratio",
+      "mkt_large_net_inflow",
+      "mkt_large_net_inflow_ratio",
+      "mkt_mid_net_inflow",
+      "mkt_mid_net_inflow_ratio",
+      "mkt_retail_net_inflow",
+      "mkt_retail_net_inflow_ratio",
+      "cn_money_report_month",
+      "cn_m2_supply",
+      "cn_m2_yoy",
+      "cn_m1_supply",
+      "cn_m1_yoy",
+      "cn_m0_supply",
+      "cn_m0_yoy",
+      "ff_net",
+      "ff_r0_net",
+      "ff_r1_net",
+      "ff_r2_net",
+      "ff_r3_net",
+      "notice_count",
+      "notice_g1",
+      "notice_g2",
+      "notice_g3",
+      "notice_g4"
+    ],
+    "sources": {
+      "eastmoney": {
+        "source_id": "stockcn_http",
+        "rate_limit": {
+          "RequestsPerSecond": 50,
+          "Burst": 20,
+          "MaxConcurrent": 16,
+          "Cooldown": 1000000000,
+          "RequestTimeout": 2500000000
+        },
+        "max_bars_per_request": 1205
+      },
+      "sina": {
+        "source_id": "stockcn_minute_http",
+        "rate_limit": {
+          "RequestsPerSecond": 50,
+          "Burst": 20,
+          "MaxConcurrent": 16,
+          "Cooldown": 1000000000,
+          "RequestTimeout": 2500000000
+        },
+        "max_bars_per_request": 1023
+      },
+      "tdx": {
+        "source_id": "normal_7709",
+        "rate_limit": {
+          "RequestsPerSecond": 60,
+          "Burst": 16,
+          "MaxConcurrent": 16,
+          "Cooldown": 1000000000,
+          "RequestTimeout": 2500000000
+        },
+        "max_bars_per_request": 800
+      },
+      "tencent": {
+        "source_id": "stockcn_http",
+        "rate_limit": {
+          "RequestsPerSecond": 5,
+          "Burst": 2,
+          "MaxConcurrent": 1,
+          "Cooldown": 1000000000,
+          "RequestTimeout": 2500000000
+        },
+        "max_bars_per_request": 320
+      }
+    }
+  },
+  "stockhk/equity/5m": {
+    "candidate_chain": [
+      "eastmoney",
+      "tencent"
+    ],
+    "route_id": "stockhk_equity_kline_5m",
+    "space_id": "stockhk",
+    "market_id": "stockhk",
+    "instrument_type": "equity",
+    "dataset_id": "",
+    "source_id": "",
+    "auto_bind_source": true,
+    "series_tag": "",
+    "settle_delay_ms": 5000,
+    "breaker_threshold": 24,
+    "field_sources": 0,
+    "extra_field_ids": null,
+    "sources": {
+      "eastmoney": {
+        "source_id": "stockhk_http",
+        "rate_limit": {
+          "RequestsPerSecond": 50,
+          "Burst": 20,
+          "MaxConcurrent": 4,
+          "Cooldown": 1000000000,
+          "RequestTimeout": 2500000000
+        },
+        "max_bars_per_request": 1205
+      },
+      "tencent": {
+        "source_id": "stockhk_minute_http",
+        "rate_limit": {
+          "RequestsPerSecond": 5,
+          "Burst": 2,
+          "MaxConcurrent": 1,
+          "Cooldown": 1000000000,
+          "RequestTimeout": 2500000000
+        },
+        "max_bars_per_request": 66
+      }
+    }
+  },
+  "stockhk/equity/5m/补采": {
+    "candidate_chain": [
+      "tdx",
+      "eastmoney",
+      "tencent"
+    ],
+    "route_id": "stockhk_equity_kline_5m",
+    "space_id": "stockhk",
+    "market_id": "stockhk",
+    "instrument_type": "equity",
+    "dataset_id": "",
+    "source_id": "",
+    "auto_bind_source": true,
+    "series_tag": "",
+    "settle_delay_ms": 5000,
+    "breaker_threshold": 24,
+    "field_sources": 0,
+    "extra_field_ids": null,
+    "sources": {
+      "eastmoney": {
+        "source_id": "stockhk_http",
+        "rate_limit": {
+          "RequestsPerSecond": 50,
+          "Burst": 20,
+          "MaxConcurrent": 4,
+          "Cooldown": 1000000000,
+          "RequestTimeout": 2500000000
+        },
+        "max_bars_per_request": 1205
+      },
+      "tdx": {
+        "source_id": "mac_7727",
+        "rate_limit": {
+          "RequestsPerSecond": 5,
+          "Burst": 2,
+          "MaxConcurrent": 2,
+          "Cooldown": 1000000000,
+          "RequestTimeout": 2500000000
+        },
+        "max_bars_per_request": 700
+      },
+      "tencent": {
+        "source_id": "stockhk_minute_http",
+        "rate_limit": {
+          "RequestsPerSecond": 5,
+          "Burst": 2,
+          "MaxConcurrent": 1,
+          "Cooldown": 1000000000,
+          "RequestTimeout": 2500000000
+        },
+        "max_bars_per_request": 66
       }
     }
   }

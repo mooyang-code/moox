@@ -23,7 +23,7 @@ import (
 // 港股股票的 K 线按路由装配：候选链是东方财富、腾讯（备源），source_id、限速、单次根数来自路由与数据源配置文件，结算延迟 5 秒。
 func TestStockHKKlinePipelineComesFromTheRouteFiles(t *testing.T) {
 	// 请求里写别的数据源也不影响：来源按路由分配。
-	pipeline, err := NewKlinePipeline(timerHandlerStorage{}, "stockhk", marketdata.InstrumentEquity, "5m", "tencent", nil)
+	pipeline, err := NewKlinePipeline(timerHandlerStorage{}, "stockhk", marketdata.InstrumentEquity, "5m", "tencent", nil, false)
 	require.NoError(t, err)
 	require.Equal(t, []string{"eastmoney", "tencent"}, pipeline.CandidateChain)
 	require.True(t, pipeline.AutoBindSource)
@@ -55,7 +55,7 @@ func TestStockHKKlinePipelineComesFromTheRouteFiles(t *testing.T) {
 
 	// 只有 5m 的路由。
 	for _, frequency := range []string{"1m", "1d"} {
-		_, err = NewKlinePipeline(timerHandlerStorage{}, "stockhk", marketdata.InstrumentEquity, frequency, "", nil)
+		_, err = NewKlinePipeline(timerHandlerStorage{}, "stockhk", marketdata.InstrumentEquity, frequency, "", nil, false)
 		require.ErrorContains(t, err, "stockhk 没有 "+frequency+" 的 K 线路由")
 	}
 	require.Equal(t, "stockhk_equity_kline_5m", marketfetch.KlineRouteID("stockhk", marketdata.InstrumentEquity, "5m"))
@@ -74,7 +74,7 @@ func stockHKPipeline(t *testing.T, storage marketfetch.Storage, now time.Time, l
 // stockHKPipelineWithFallback 与 stockHKPipeline 相同，备源腾讯的请求交给 fallback。
 func stockHKPipelineWithFallback(t *testing.T, storage marketfetch.Storage, now time.Time, limits *marketfetch.FeedLimits, handler, fallback http.HandlerFunc) *marketfetch.KlinePipeline {
 	t.Helper()
-	pipeline, err := NewKlinePipeline(storage, "stockhk", marketdata.InstrumentEquity, "5m", "", limits)
+	pipeline, err := NewKlinePipeline(storage, "stockhk", marketdata.InstrumentEquity, "5m", "", limits, false)
 	require.NoError(t, err)
 	spec, err := pipeline.Router.NewSession().KlineSpec("eastmoney")
 	require.NoError(t, err)
@@ -219,7 +219,7 @@ func TestStockHKBackfillRequestWritesEveryBarInTheRange(t *testing.T) {
 // 与港股同一口径。
 func TestSinglePrimaryRouteUsesTheSingleSourceBreakerThreshold(t *testing.T) {
 	threshold := func(marketID, frequency string, limits *marketfetch.FeedLimits) int {
-		pipeline, err := NewKlinePipeline(timerHandlerStorage{}, marketID, marketdata.InstrumentEquity, frequency, "", limits)
+		pipeline, err := NewKlinePipeline(timerHandlerStorage{}, marketID, marketdata.InstrumentEquity, frequency, "", limits, false)
 		require.NoError(t, err)
 		return pipeline.Router.BreakerThreshold()
 	}
@@ -399,4 +399,24 @@ func TestStockHKForcedBackfillSkipsTheApproximateFallback(t *testing.T) {
 		require.Len(t, storage.rows, 2)
 		require.EqualValues(t, 1, tencent.Load())
 	}
+}
+
+// 港股 5m 按请求装配：补缺口、补历史用通达信为主源的补采链，强制重取与实时采集用东方财富为主源的实时链；
+// 两条链的路由 ID 相同，通达信只注册在补采链里，声明 60 分钟数据延迟。
+func TestStockHKPipelinePicksTheChainPerRequest(t *testing.T) {
+	realtime, err := NewKlinePipeline(timerHandlerStorage{}, "stockhk", marketdata.InstrumentEquity, "5m", "", nil, false)
+	require.NoError(t, err)
+	require.Equal(t, []string{"eastmoney", "tencent"}, realtime.CandidateChain)
+	require.Equal(t, []marketfetch.RouteSource{{Provider: "eastmoney", SourceID: "stockhk_http", Weight: 1}}, realtime.PrimarySources)
+	backfill, err := NewKlinePipeline(timerHandlerStorage{}, "stockhk", marketdata.InstrumentEquity, "5m", "", nil, true)
+	require.NoError(t, err)
+	require.Equal(t, []string{"tdx", "eastmoney", "tencent"}, backfill.CandidateChain)
+	require.Equal(t, []marketfetch.RouteSource{{Provider: "tdx", SourceID: "mac_7727", Weight: 1}}, backfill.PrimarySources)
+	require.Equal(t, "stockhk_equity_kline_5m", realtime.RouteID)
+	require.Equal(t, realtime.RouteID, backfill.RouteID)
+	spec, err := backfill.Router.NewSession().KlineSpec("tdx")
+	require.NoError(t, err)
+	require.Equal(t, time.Hour, spec.HistoryFor("5m").Delay)
+	_, err = realtime.Router.NewSession().KlineSpec("tdx")
+	require.Error(t, err, "实时链不注册通达信")
 }
