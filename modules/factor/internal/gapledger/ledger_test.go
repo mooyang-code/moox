@@ -2,6 +2,7 @@ package gapledger
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -52,6 +53,52 @@ func TestLedgerReplayRebuildsPendingTask(t *testing.T) {
 	got := reopened.Pending()
 	require.Len(t, got, 2)
 	require.Equal(t, "b", got[0].Member, "BTC 的因子 a 已 repaired，回放后不再待恢复")
+}
+
+// writeSkip 往某个月份的账本文件追加一行 skip，模拟以前的进程留下的账本。
+func writeSkip(t *testing.T, dir, month, subject string, at time.Time) {
+	t.Helper()
+	raw, err := json.Marshal(line{Event: EventSkip, At: at, Set: "fset", Subject: subject, Period: at,
+		Factors: []FactorRef{{ID: "a", Hash: "h-a"}}, SkipID: subject + "-" + month, Reason: pipeline.SkipReasonUpstream})
+	require.NoError(t, err)
+	file, err := os.OpenFile(filepath.Join(dir, "factor-gap-"+month+".jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o640)
+	require.NoError(t, err)
+	_, err = file.Write(append(raw, '\n'))
+	require.NoError(t, err)
+	require.NoError(t, file.Close())
+}
+
+// 启动时只回放当月与上月的账本，更早的文件删除；目录里的其他文件不动。上月按当月 1 日往回推，跨年、月末都不会算错。
+func TestOpenReplaysCurrentAndPreviousMonthAndRemovesOlder(t *testing.T) {
+	cases := []struct {
+		name                   string
+		now                    time.Time
+		old, previous, current string
+	}{
+		{"月中", t0, "202608", "202609", "202610"},
+		{"一月的上月是去年十二月", time.Date(2027, 1, 5, 0, 0, 0, 0, time.UTC), "202611", "202612", "202701"},
+		{"三月三十一日", time.Date(2026, 3, 31, 12, 0, 0, 0, time.UTC), "202601", "202602", "202603"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeSkip(t, dir, tc.old, "OLD", tc.now)
+			writeSkip(t, dir, tc.previous, "PREV", tc.now)
+			writeSkip(t, dir, tc.current, "CUR", tc.now)
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("keep"), 0o640))
+
+			ledger, _ := open(t, dir, &clock{now: tc.now}, 0)
+			var subjects []string
+			for _, entry := range ledger.Pending() {
+				subjects = append(subjects, entry.Subject)
+			}
+			require.Equal(t, []string{"CUR", "PREV"}, subjects, "只回放当月与上月")
+			require.NoFileExists(t, filepath.Join(dir, "factor-gap-"+tc.old+".jsonl"), "更早的账本启动时删除")
+			require.FileExists(t, filepath.Join(dir, "factor-gap-"+tc.previous+".jsonl"))
+			require.FileExists(t, filepath.Join(dir, "factor-gap-"+tc.current+".jsonl"))
+			require.FileExists(t, filepath.Join(dir, "notes.txt"))
+		})
+	}
 }
 
 // 同键再次 skip：skipID 取最后一条，发现时间取最早；用旧 skipID 确认不会移除新的待办。
