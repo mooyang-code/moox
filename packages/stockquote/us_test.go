@@ -30,11 +30,16 @@ func TestUSTencentSymbol(t *testing.T) {
 	}
 }
 
-// 第 40 个字段：S 停牌、D 退市、空正常；不在对照里的行和格式不对的行跳过。
-func TestParseTencentUSStatus(t *testing.T) {
+// 第 40 个字段：S 停牌、D 退市、空正常；没请求的代码、格式不对的行跳过。
+func TestStatusUSMapsHaltedAndDelisted(t *testing.T) {
 	body := usLine("usAAPL", "") + "\n" + usLine("usIPFX", "S") + "\n" + usLine("usGONE", "D") + "\n" +
 		usLine("usOTHER", "S") + "\n" + `v_usSHORT="200~x";` + "\n" + `v_pv_none_match="1";`
-	got := ParseTencentUSStatus([]byte(body), map[string]string{"usaapl": "AAPL.XNAS", "usipfx": "IPFX.XNAS", "usgone": "GONE.XNYS", "usshort": "SHORT.XNAS"})
+	var requested []string
+	server := usSampleServer(t, []byte(body), &requested)
+	got, err := TencentClient{BaseURL: server.URL}.StatusUS(context.Background(), []string{"AAPL.XNAS", "IPFX.XNAS", "GONE.XNYS", "SHORT.XNAS"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(got) != 3 {
 		t.Fatalf("got %v", got)
 	}
@@ -46,6 +51,22 @@ func TestParseTencentUSStatus(t *testing.T) {
 	}
 	if q := got["GONE.XNYS"]; q.Halted || !q.Delisted {
 		t.Fatalf("GONE 退市：%+v", q)
+	}
+}
+
+// 同一代码多处挂牌（转板前后的新旧标的 ID）：只请求一次腾讯代码，两个 ID 都拿到这一行的状态，不会互相覆盖。
+func TestStatusUSSharesStatusAcrossExchanges(t *testing.T) {
+	var requested []string
+	server := usSampleServer(t, []byte(usLine("usGM", "S")), &requested)
+	got, err := TencentClient{BaseURL: server.URL}.StatusUS(context.Background(), []string{"GM.XNAS", "GM.XNYS"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(requested) != 1 || requested[0] != "usGM" {
+		t.Fatalf("请求 %v", requested)
+	}
+	if len(got) != 2 || !got["GM.XNAS"].Halted || !got["GM.XNYS"].Halted || got["GM.XNYS"].InstrumentID != "GM.XNYS" {
+		t.Fatalf("got %+v", got)
 	}
 }
 
