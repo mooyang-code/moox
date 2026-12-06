@@ -1,8 +1,8 @@
 // Package gapledger 是因子引擎的跳过账本：实时周期里因窗口还没载入完成（reason=warming）、或本期数据取不到
 // （reason=upstream_failed）而跳过的 (标的, 周期, 因子) 都追加一行到按 UTC 月份的 JSONL 文件，作为恢复的待办来源。
 // 待办超过 give_up_after（默认 6 小时）就放弃，所以启动时只回放当月与上月的账本重建待恢复任务，更早的文件随即删除。
-// 跳过的审计看日志中心：每次记账按 (任务, 周期, 原因) 写一行 factor_gap_recorded，恢复与放弃另有 factor_gap_repaired、
-// factor_gap_gave_up；账本文件不长期保存，也不用备份。
+// 跳过的审计看日志中心：每次记账按 (任务, 周期, 原因) 写一行 factor_gap_recorded（带这一期计算的追踪号），恢复、取消与放弃
+// 另有 factor_gap_repaired、factor_gap_cancelled、factor_gap_gave_up；账本文件不长期保存，也不用备份。
 package gapledger
 
 import (
@@ -98,7 +98,7 @@ type Ledger struct {
 	pending map[key]*Entry
 	// degraded 为 true 表示最近一次写盘失败：账本可能不完整，健康检查据此降级。
 	degraded bool
-	// skipped 是自启动以来因空洞跳过的条目数；ignored 是回放时无法解析而忽略的行数。
+	// skipped 是自启动以来除预热以外跳过的条目数（本期数据取不到等）；ignored 是回放时无法解析而忽略的行数。
 	skipped int64
 	ignored int
 }
@@ -235,7 +235,7 @@ func (l *Ledger) apply(entry line) {
 
 // RecordGaps 实现 pipeline.GapSink：每个 (标的, 周期, 原因) 追加一行 skip（带新的 skipID，同一行的多个因子共用），
 // 一次写入后 fsync。内存先更新，写盘失败返回错误并标记降级。
-func (l *Ledger) RecordGaps(_ context.Context, entries []pipeline.GapEntry) error {
+func (l *Ledger) RecordGaps(ctx context.Context, entries []pipeline.GapEntry) error {
 	if len(entries) == 0 {
 		return nil
 	}
@@ -264,12 +264,13 @@ func (l *Ledger) RecordGaps(_ context.Context, entries []pipeline.GapEntry) erro
 	for _, gk := range order {
 		lines = append(lines, *groups[gk])
 	}
-	logRecorded(lines)
+	logRecorded(ctx, lines)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for _, row := range lines {
 		l.apply(row)
-		if row.Reason == "" {
+		// 预热（窗口还没载入完成）是正常的积累过程，不计入跳过数；本期数据取不到等其他原因都计入。
+		if row.Reason != pipeline.SkipReasonWarming {
 			l.skipped += int64(len(row.Factors))
 		}
 	}
@@ -277,7 +278,8 @@ func (l *Ledger) RecordGaps(_ context.Context, entries []pipeline.GapEntry) erro
 }
 
 // logRecorded 按 (任务, 周期, 原因) 各写一行汇总日志，带标的数、条目数和前几个标的：账本文件只留当月与上月，跳过的审计看日志中心。
-func logRecorded(lines []line) {
+// ctx 是这一期计算的上下文，日志带上它的追踪号，在日志中心能和那一期关联起来。
+func logRecorded(ctx context.Context, lines []line) {
 	const sampleSize = 5
 	type summary struct {
 		row               line
@@ -301,7 +303,7 @@ func logRecorded(lines []line) {
 		}
 	}
 	for _, s := range order {
-		log.Infof("factor_gap_recorded task_id=%s period=%s reason=%s subjects=%d entries=%d sample=%s",
+		log.InfoContextf(ctx, "factor_gap_recorded task_id=%s period=%s reason=%s subjects=%d entries=%d sample=%s",
 			s.row.Set, s.row.Period.Format(time.RFC3339), s.row.Reason, s.subjects, s.entries, strings.Join(s.sample, ","))
 	}
 }
@@ -378,7 +380,7 @@ func (l *Ledger) Degraded() bool {
 	return l.degraded
 }
 
-// SkippedTotal 是自启动以来因空洞跳过的条目数（指标用）；预热跳过不计入。
+// SkippedTotal 是自启动以来除预热以外跳过的条目数（指标用）：本期数据取不到等原因都计入，窗口还没载入完成的预热跳过不计入。
 func (l *Ledger) SkippedTotal() int64 {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -406,27 +408,6 @@ func (l *Ledger) MarkGaveUp(refs []Ref, reason string) error {
 func (l *Ledger) CancelTask(taskID, reason string) (int, error) {
 	l.mu.Lock()
 	entries := l.pendingLocked(func(e Entry) bool { return e.Set == taskID })
-	l.mu.Unlock()
-	if len(entries) == 0 {
-		return 0, nil
-	}
-	refs := make([]Ref, 0, len(entries))
-	for _, entry := range entries {
-		refs = append(refs, entry.Ref())
-	}
-	if err := l.MarkCancelled(refs, reason); err != nil {
-		return len(refs), err
-	}
-	return len(refs), nil
-}
-
-// CancelMissingTasks 立即取消所有不在 keep 中的任务的待恢复项并落盘，返回本次取消的条目数。
-func (l *Ledger) CancelMissingTasks(keep map[string]struct{}, reason string) (int, error) {
-	l.mu.Lock()
-	entries := l.pendingLocked(func(e Entry) bool {
-		_, ok := keep[e.Set]
-		return !ok
-	})
 	l.mu.Unlock()
 	if len(entries) == 0 {
 		return 0, nil
