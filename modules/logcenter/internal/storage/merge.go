@@ -146,19 +146,17 @@ func (s *Storage) mergeLoop() {
 	}
 }
 
-// WaitMerges 等到合并工作者空闲且没有待做的合并。等待期间有合并失败时返回那个错误。测试与回放用。
+// WaitMerges 等到合并工作者空闲且没有待做的合并，有还没报过的合并失败就返回那个错误。测试与回放用。
+// 失败按“报过没有”算，不按“这次等待期间发生没有”算：合并是后台做的，可能在调用到这里之前就已经失败完了。
 func (s *Storage) WaitMerges() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	errs := s.mergeErrs
-	for !s.closed && (s.merging || s.pickMergeLocked() != nil) {
-		if s.mergeErrs != errs {
-			return s.lastErr
-		}
+	for !s.closed && s.mergeErrs == s.mergeSeen && (s.merging || s.pickMergeLocked() != nil) {
 		s.triggerMerge()
 		s.mergeDone.Wait()
 	}
-	if s.mergeErrs != errs {
+	if s.mergeErrs != s.mergeSeen {
+		s.mergeSeen = s.mergeErrs
 		return s.lastErr
 	}
 	return nil
