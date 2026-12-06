@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/mooyang-code/moox/modules/admin/internal/service/auth"
 	"github.com/stretchr/testify/require"
 )
 
@@ -22,7 +21,7 @@ func (u *uploadCapture) SftpUpload(_ context.Context, sessionID, dstPath string,
 	return []string{files[0].Filename}, nil
 }
 
-func uploadRequest(t *testing.T, query, formSession, userID string) *http.Request {
+func uploadRequest(t *testing.T, query, formSession string) *http.Request {
 	t.Helper()
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
@@ -36,30 +35,27 @@ func uploadRequest(t *testing.T, query, formSession, userID string) *http.Reques
 	require.NoError(t, writer.Close())
 	request := httptest.NewRequest(http.MethodPost, "/api/admin/ssh/SftpUpload"+query, &body)
 	request.Header.Set("Content-Type", writer.FormDataContentType())
-	if userID != "" {
-		request = request.WithContext(context.WithValue(request.Context(), auth.CtxUserID, userID))
-	}
 	return request
 }
 
-// 上传只认地址栏 session_id 且校验归属于当前登录用户：表单里的同名字段不能换成别人的会话，不属于当前用户时返回 403。
-func TestSftpUploadUsesQuerySessionAndVerifiesOwner(t *testing.T) {
+// 上传只认地址栏 session_id：表单里的同名字段一概不看，地址栏没有或会话已经不在时返回 403。
+func TestSftpUploadUsesQuerySessionOnly(t *testing.T) {
 	svc := &uploadCapture{}
 	recorder := httptest.NewRecorder()
-	SftpUploadHandler(svc)(recorder, uploadRequest(t, "?session_id=mine", "someone-else", "u1"))
+	SftpUploadHandler(svc)(recorder, uploadRequest(t, "?session_id=mine", "other"))
 	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
 	require.Equal(t, "mine", svc.sessionID)
 	require.Equal(t, "/tmp", svc.path)
 
 	svc = &uploadCapture{}
 	recorder = httptest.NewRecorder()
-	SftpUploadHandler(svc)(recorder, uploadRequest(t, "", "someone-else", "u1"))
+	SftpUploadHandler(svc)(recorder, uploadRequest(t, "", "other"))
 	require.Equal(t, http.StatusForbidden, recorder.Code, "地址栏没有 session_id 就拒绝，不退到表单字段")
 	require.Empty(t, svc.sessionID)
 
 	svc = &uploadCapture{}
 	recorder = httptest.NewRecorder()
-	SftpUploadHandler(svc)(recorder, uploadRequest(t, "?session_id=someone-else", "", "u1"))
-	require.Equal(t, http.StatusForbidden, recorder.Code, "不属于当前登录用户的 session_id 返回 403")
+	SftpUploadHandler(svc)(recorder, uploadRequest(t, "?session_id=gone", ""))
+	require.Equal(t, http.StatusForbidden, recorder.Code, "会话已经不在时返回 403")
 	require.Empty(t, svc.sessionID)
 }

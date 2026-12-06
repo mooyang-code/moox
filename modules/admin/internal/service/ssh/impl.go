@@ -41,7 +41,7 @@ func (s *ServiceImpl) GetSessionManager() *conn.SessionManager {
 
 // ========== SSH 会话 ==========
 
-func (s *ServiceImpl) CreateSession(ctx context.Context, hostID, clientIP, userID string) (string, error) {
+func (s *ServiceImpl) CreateSession(ctx context.Context, hostID, clientIP string) (string, error) {
 	target, err := s.hosts.Target(ctx, hostID)
 	if err != nil {
 		return "", err
@@ -55,7 +55,6 @@ func (s *ServiceImpl) CreateSession(ctx context.Context, hostID, clientIP, userI
 		Target:    target,
 		HostKeys:  s.hosts,
 		SessionID: sessionID,
-		UserID:    userID,
 	}
 
 	if err := sshConn.Connect(clientIP); err != nil {
@@ -90,11 +89,6 @@ func (s *ServiceImpl) ResizeWindow(ctx context.Context, sessionID string, w, h i
 
 func (s *ServiceImpl) GetSessionConn(sessionID string) (*conn.SSHConn, bool) {
 	return s.sessionMgr.Load(sessionID)
-}
-
-func (s *ServiceImpl) SessionBelongsToUser(sessionID, userID string) bool {
-	sshConn, ok := s.sessionMgr.Load(sessionID)
-	return ok && sshConn != nil && userID != "" && sshConn.UserID == userID
 }
 
 // ========== SFTP ==========

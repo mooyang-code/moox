@@ -5,7 +5,6 @@ import (
 	"mime/multipart"
 	"testing"
 
-	"github.com/mooyang-code/moox/modules/admin/internal/service/auth"
 	ssh "github.com/mooyang-code/moox/modules/admin/internal/service/ssh"
 	"github.com/mooyang-code/moox/modules/admin/internal/service/ssh/conn"
 	pb "github.com/mooyang-code/moox/modules/admin/proto/admingen"
@@ -13,14 +12,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	mocker "github.com/tencent/goom"
-	"trpc.group/trpc-go/trpc-go"
 )
 
 type fakeSSHService struct {
 	ssh.Service
 }
 
-func (f *fakeSSHService) CreateSession(ctx context.Context, hostID, clientIP, userID string) (string, error) {
+func (f *fakeSSHService) CreateSession(ctx context.Context, hostID, clientIP string) (string, error) {
 	return "sess-mock", nil
 }
 
@@ -31,9 +29,9 @@ func (f *fakeSSHService) ResizeWindow(ctx context.Context, sessionID string, w, 
 	return nil
 }
 
-func (f *fakeSSHService) GetSessionConn(sessionID string) (*conn.SSHConn, bool) { return nil, false }
-func (f *fakeSSHService) SessionBelongsToUser(sessionID, userID string) bool {
-	return sessionID != "" && userID != "" && sessionID != "someone-else"
+// GetSessionConn 把 "gone" 之外的会话 ID 当作在线会话；裸处理器的入口只看会话在不在。
+func (f *fakeSSHService) GetSessionConn(sessionID string) (*conn.SSHConn, bool) {
+	return nil, sessionID != "" && sessionID != "gone"
 }
 
 func (f *fakeSSHService) SftpList(ctx context.Context, sessionID string, dirPath string) (*ssh.SftpListResult, error) {
@@ -59,7 +57,7 @@ func newMockSSHService(t *testing.T) ssh.Service {
 	t.Cleanup(func() { mock.Reset() })
 
 	sshSvc := (ssh.Service)(nil)
-	mock.Interface(&sshSvc).Method("CreateSession").Apply(func(_ *mocker.IContext, _ context.Context, hostID, _, _ string) (string, error) {
+	mock.Interface(&sshSvc).Method("CreateSession").Apply(func(_ *mocker.IContext, _ context.Context, hostID, _ string) (string, error) {
 		if hostID == "" {
 			return "", assert.AnError
 		}
@@ -77,9 +75,7 @@ func TestService_CreateSession_MissingHostID_ShouldReturnInvalidParam(t *testing
 
 func TestService_CreateSession_ValidHostID_ShouldReturnSession(t *testing.T) {
 	svc := NewService(&fakeSSHService{})
-	ctx := trpc.BackgroundContext()
-	trpc.SetMetaData(ctx, auth.CtxUserID, []byte("user-1"))
-	rsp, err := svc.CreateSession(ctx, &pb.CreateSessionReq{HostId: "storage"})
+	rsp, err := svc.CreateSession(context.Background(), &pb.CreateSessionReq{HostId: "storage"})
 	require.NoError(t, err)
 	assert.Equal(t, pb.ErrorCode_SUCCESS, rsp.GetRetInfo().GetCode())
 	assert.Equal(t, "sess-mock", rsp.GetSessionId())
