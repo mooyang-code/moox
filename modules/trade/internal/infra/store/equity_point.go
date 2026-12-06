@@ -15,7 +15,8 @@ type EquityPointRecord struct {
 	AvailableFunds   string
 	UsedMargin       string
 	UnrealizedPnL    *string
-	SourceTime       int64
+	// SourceTime 是这个点的估值时间（成员余额快照里最旧的那个来源时间），只用于排查，不参与同桶取舍。
+	SourceTime int64
 }
 
 // EquityRetentionTier 描述一段历史时间窗的降采样粒度：
@@ -163,6 +164,9 @@ func (s *Store) DownsampleEquityPoints(ctx context.Context, now time.Time, batch
 
 // 以下 SQL 整条写成常量，不在调用处拼接或内联。
 const (
+	// 同一分钟桶按写入顺序后写覆盖：读写连接只有一条，写事务本来就串行；
+	// 采样又在事务内复核过启用成员与资金设置没变（见 application/equity 的采样），
+	// 旧口径的采样不会盖掉结构性变更写的那个点。c_source_time 只记这个点的估值时间，不参与取舍。
 	execUpsertLogicalAccountEquityPoint = `INSERT INTO t_logical_account_equity_points (
 			c_space_id, c_logical_account_id, c_bucket_time, c_equity,
 			c_available_funds, c_used_margin, c_unrealized_pnl, c_source_time
@@ -173,8 +177,7 @@ const (
 			c_used_margin = excluded.c_used_margin,
 			c_unrealized_pnl = excluded.c_unrealized_pnl,
 			c_source_time = excluded.c_source_time,
-			c_mtime = ` + sqlUnixMilliNow + `
-		WHERE excluded.c_source_time >= c_source_time`
+			c_mtime = ` + sqlUnixMilliNow + ``
 	// 按桶宽对 [lowerBound, upperBound) 内的历史净值点降采样：保留每桶最后一个点（也自然保留窗口内账户最新一点），分批删除其余点。
 	execDownsampleLogicalEquityPoints = `DELETE FROM t_logical_account_equity_points
 		WHERE rowid IN (

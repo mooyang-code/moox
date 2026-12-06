@@ -1232,9 +1232,12 @@ func (s *Service) writeStructuralCashflowAndPoint(
 	if bucketTime <= 0 {
 		return nil
 	}
-	// 来源时间写变更时刻：变更后的权益就是这一刻的事实，比任何成员快照都新，能挡住同一分钟桶里采样写入的旧值。
-	// 换算目标不读这张表（见 equity.LogicalAccountEquity），所以这里不需要哨兵时间，也不需要无条件覆盖。
+	// 来源时间写这次估值用的成员快照时间；没有启用成员时无快照可言，写变更时刻。
+	// 它只是记录，同一分钟桶按写入顺序覆盖，不比较来源时间（换算目标也不读这张表，见 equity.ResolveLogicalAccountEquity）。
 	sourceTime := occurredAt
+	if hasAfterMembers && afterVal.SourceTime > 0 {
+		sourceTime = afterVal.SourceTime
+	}
 	var pnlPtr *string
 	if hasAfterMembers && afterVal.UnrealizedPnL != nil {
 		v := afterVal.UnrealizedPnL.String()

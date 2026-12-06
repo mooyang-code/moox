@@ -7,7 +7,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestUpsertLogicalAccountEquityPointRejectsOlderSource(t *testing.T) {
+// 同一分钟桶后写覆盖：来源时间更早也照样覆盖（来源时间只是记录，不参与取舍）。
+func TestUpsertLogicalAccountEquityPointOverwritesBucket(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()
 	seedPortfolioLogicalAccount(t, s, "space", "la-1", "组合一", "PAPER", "USDT")
@@ -26,7 +27,8 @@ func TestUpsertLogicalAccountEquityPointRejectsOlderSource(t *testing.T) {
 	points, err := s.ListLogicalAccountEquityPoints(ctx, "space", "la-1", 0, 0)
 	require.NoError(t, err)
 	require.Len(t, points, 1)
-	require.Equal(t, "100", points[0].Equity)
+	require.Equal(t, "1", points[0].Equity)
+	require.Equal(t, int64(100), points[0].SourceTime)
 }
 
 func TestListLogicalAccountEquityPointsBatch(t *testing.T) {

@@ -43,7 +43,7 @@ func TestStructuralCashflowsAndSameTransactionEquityRefresh(t *testing.T) {
 	currentTime := time.Date(2026, 12, 1, 10, 0, 50, 0, time.UTC)
 	nowFn := func() time.Time { return currentTime }
 
-	// ta-2 的快照时间刻意设为比 ta-1 旧 20 秒，且 syncer 对 ta-2 保持其旧时间戳，用于真实验证 ForceUpsert 覆盖更新桶的 SourceTime。
+	// ta-2 的快照时间刻意设为比 ta-1 旧 20 秒，且 syncer 对 ta-2 保持其旧时间戳，用于验证同桶覆盖写入后来源时间取成员快照里最旧的那个。
 	ta1Sync := currentTime.Add(-10 * time.Second).UnixMilli()
 	ta2Sync := currentTime.Add(-30 * time.Second).UnixMilli()
 
@@ -113,7 +113,7 @@ func TestStructuralCashflowsAndSameTransactionEquityRefresh(t *testing.T) {
 	require.Len(t, cfs, 1)
 
 	// 3. 在同一分钟最后一次采样之后加入 ta-2：同一分钟桶的权益点必须刷新到 15000，
-	// 来源时间写变更时刻（比任何成员快照都新），这样同桶里后到的采样覆不回旧值。
+	// 来源时间写这次估值用的成员快照时间（取最旧的那个）。
 	currentTime = currentTime.Add(5 * time.Second) // 10:00:55，仍在同一分钟桶
 	_, err = svc.AddMember(ctx, AddMemberCommand{SpaceID: "crypto", LogicalAccountID: "la-1", TradingAccountID: "ta-2", Enabled: true, Priority: 2})
 	require.NoError(t, err)
@@ -127,7 +127,7 @@ func TestStructuralCashflowsAndSameTransactionEquityRefresh(t *testing.T) {
 	latest = latestLogicalEquityPoint(t, s)
 	require.Equal(t, equityapp.MinuteBucket(currentTime), latest.BucketTime)
 	require.Equal(t, "15000", latest.Equity)
-	require.Equal(t, currentTime.UnixMilli(), latest.SourceTime, "来源时间写变更时刻")
+	require.Equal(t, ta2Sync, latest.SourceTime, "来源时间取成员快照里最旧的那个")
 
 	// 之后允许 ta-2 正常刷新同步时间。
 	delete(syncer.keepOldAccount, "ta-2")
@@ -216,7 +216,7 @@ func TestStructuralCashflowsAndSameTransactionEquityRefresh(t *testing.T) {
 	require.Error(t, err, "无启用成员归零后目标换算必须拒绝")
 }
 
-func TestStructuralRefreshWritesChangeTimeAndRollsBackOnFailure(t *testing.T) {
+func TestStructuralRefreshWritesPointAndRollsBackOnFailure(t *testing.T) {
 	ctx := context.Background()
 	s, err := store.Open(filepath.Join(t.TempDir(), "trade.db"))
 	require.NoError(t, err)
@@ -269,7 +269,7 @@ func TestStructuralRefreshWritesChangeTimeAndRollsBackOnFailure(t *testing.T) {
 	eqSvc := &equityapp.Service{Store: s, Now: nowFn}
 	svc := &Service{Store: s, Syncer: noopAccountSyncer{}, Equity: eqSvc, Now: nowFn}
 
-	// 1. 组合含未就绪成员 ta-unready：修改保证金币设置照常写现金流并刷新权益点，来源时间就是变更时刻；
+	// 1. 组合含未就绪成员 ta-unready：修改保证金币设置照常写现金流并刷新权益点；
 	// 换算目标不读这张表，它自己重算并要求所有成员就绪，所以仍然拒绝。
 	_, err = svc.UpdateFundSettings(ctx, "crypto", "la-1", fundsettings.Document{
 		MarginCoins: map[string]string{"BTC": "1000"},
@@ -277,7 +277,7 @@ func TestStructuralRefreshWritesChangeTimeAndRollsBackOnFailure(t *testing.T) {
 	require.NoError(t, err)
 	pt := latestLogicalEquityPoint(t, s)
 	require.Equal(t, "13000", pt.Equity)
-	require.Equal(t, now.UnixMilli(), pt.SourceTime, "来源时间写变更时刻")
+	require.Equal(t, now.UnixMilli(), pt.SourceTime, "来源时间写估值用的成员快照时间")
 	_, _, err = eqSvc.ResolveLogicalAccountEquity(ctx, "crypto", "la-1")
 	require.ErrorIs(t, err, equityapp.ErrLogicalEquityIncomplete, "含未就绪成员时换算目标必须拒绝")
 
@@ -308,4 +308,63 @@ func latestLogicalEquityPoint(t *testing.T, s *store.Store) store.EquityPointRec
 	require.NoError(t, err)
 	require.NotEmpty(t, points)
 	return points[len(points)-1]
+}
+
+// 同一分钟桶里已经有一个来源时间更大的点（交易所时间戳领先本机，或采样先一步落了点）时，
+// 结构性变更仍然必须把这个桶刷成变更后的权益：现金流已经提交，权益点静默写不进去会让净值和回撤算错。
+func TestStructuralRefreshOverwritesBucketWithNewerSourceTime(t *testing.T) {
+	ctx := context.Background()
+	s, err := store.Open(filepath.Join(t.TempDir(), "trade.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, s.Close()) })
+
+	now := time.Date(2026, 12, 1, 10, 7, 20, 0, time.UTC)
+	nowFn := func() time.Time { return now }
+	syncedAt := now.UnixMilli()
+
+	require.NoError(t, s.Transaction(ctx, func(tx *store.Tx) error {
+		require.NoError(t, tx.CreateTradingAccount(store.TradingAccountRecord{
+			SpaceID: "crypto", TradingAccountID: "ta-1", Name: "账号一",
+			Exchange: "binance", Markets: []string{"swap"}, ExecutionMode: "PAPER",
+			SettlementAsset: "USDT", Status: "ENABLED", Ready: true, LastSyncAt: syncedAt,
+			Snapshot: store.TradingAccountSnapshot{
+				Balances:          []store.AssetBalance{{Wallet: "UNIFIED", Asset: "USDT", Available: "8000", Total: "8000"}},
+				Equity:            "8000",
+				AvailableFunds:    "8000",
+				ExchangeUpdatedAt: syncedAt,
+			},
+		}))
+		require.NoError(t, tx.CreateLogicalAccount(store.LogicalAccountRecord{
+			SpaceID: "crypto", LogicalAccountID: "la-1", Name: "组合一",
+			Environment: "PAPER", SettlementAsset: "USDT", PauseSource: store.PauseSourceUser, PauseReason: "暂停",
+		}))
+		require.NoError(t, tx.PutLogicalAccountMember(store.LogicalAccountMemberRecord{
+			SpaceID: "crypto", LogicalAccountID: "la-1", TradingAccountID: "ta-1", Enabled: true, Priority: 1,
+		}))
+		// 这一分钟桶里先落一个来源时间比变更时刻晚一小时的点。
+		return tx.UpsertLogicalAccountEquityPoint(store.EquityPointRecord{
+			SpaceID: "crypto", LogicalAccountID: "la-1", BucketTime: equityapp.MinuteBucket(now),
+			Equity: "8000", AvailableFunds: "8000", UsedMargin: "0",
+			SourceTime: now.Add(time.Hour).UnixMilli(),
+		})
+	}))
+
+	eqSvc := &equityapp.Service{Store: s, Now: nowFn}
+	svc := &Service{Store: s, Syncer: noopAccountSyncer{}, Equity: eqSvc, Now: nowFn}
+
+	// 加 1500 保证金币固定值：现金流 +1500，同一分钟桶的权益必须变成 9500。
+	_, err = svc.UpdateFundSettings(ctx, "crypto", "la-1", fundsettings.Document{
+		MarginCoins: map[string]string{"BTC": "1500"},
+	})
+	require.NoError(t, err)
+
+	cfs, err := s.ReadOnly().ListConfirmedCashflows(ctx, "crypto", []string{"la-1"})
+	require.NoError(t, err)
+	require.Len(t, cfs, 1)
+	require.Equal(t, "1500", cfs[0].Value)
+
+	pt := latestLogicalEquityPoint(t, s)
+	require.Equal(t, equityapp.MinuteBucket(now), pt.BucketTime)
+	require.Equal(t, "9500", pt.Equity, "来源时间更大的旧点不能挡住结构性变更的写入")
+	require.Equal(t, syncedAt, pt.SourceTime, "覆盖后来源时间换成这次估值用的成员快照时间")
 }
