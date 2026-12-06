@@ -3,7 +3,6 @@ package metrics
 import (
 	"time"
 
-	"github.com/mooyang-code/moox/packages/report"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -20,25 +19,22 @@ func init() {
 	prometheus.MustRegister(ingestTotal, samplesFiltered, seriesDropped, seriesLimitCurrent, seriesLimitMax, ingestLastSuccess)
 }
 
-func recordIngest(moduleMetrics *report.ModuleMetrics, result, reason string) {
+func recordIngest(result, reason string) {
 	now := time.Now().UTC()
 	ingestTotal.WithLabelValues(result, reason).Inc()
-	if moduleMetrics != nil {
-		_ = moduleMetrics.ObserveRun("ingest", result, "monitor-metrics", now)
-	}
 	if result == "success" {
 		ingestLastSuccess.Set(float64(now.Unix()))
 	}
 }
 
 // RecordIngest 记录一份收下入库的快照。
-func RecordIngest(moduleMetrics *report.ModuleMetrics) {
-	recordIngest(moduleMetrics, "success", "")
+func RecordIngest() {
+	recordIngest("success", "")
 }
 
 // RecordIngestRejected 记录一份被拒收的快照（按原因计数）。
-func RecordIngestRejected(moduleMetrics *report.ModuleMetrics, reason string) {
-	recordIngest(moduleMetrics, "rejected", reason)
+func RecordIngestRejected(reason string) {
+	recordIngest("rejected", reason)
 }
 
 // RecordSamplesFiltered 记录按白名单被丢弃的样本数。生产者改了指标名而白名单没跟上时，靠它看出来。

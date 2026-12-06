@@ -24,7 +24,7 @@ func TestRealReportsFromNewReportersAreAccepted(t *testing.T) {
 	require.NoError(t, manager.ApplySchema(schema.SQL()))
 	messages, err := store.WithDatabase(manager, monmetrics.NewMetricMessageStore)
 	require.NoError(t, err)
-	ingest := metricReportIngest(messages, nil, &Runtime{}, true)
+	ingest := metricReportIngest(messages, &Runtime{}, true)
 
 	for _, tc := range []struct{ module, service string }{{"egress", "egress-proxy"}} {
 		handler, err := report.NewHandler(report.Config{Module: tc.module, ServiceName: tc.service, InstanceID: tc.service + "@control", NodeID: "control", BootID: "boot-" + tc.service})

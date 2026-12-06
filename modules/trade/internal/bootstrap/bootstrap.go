@@ -51,7 +51,6 @@ import (
 	"github.com/mooyang-code/moox/packages/lifecycle"
 	"github.com/mooyang-code/moox/packages/report"
 	"github.com/mooyang-code/moox/packages/tracecontext"
-	"github.com/prometheus/client_golang/prometheus"
 	"trpc.group/trpc-go/trpc-database/timer"
 	"trpc.group/trpc-go/trpc-go/log"
 	"trpc.group/trpc-go/trpc-go/server"
@@ -128,8 +127,7 @@ func initialize(
 	if err := wiring.RegisterBuiltins(registry, stockMarkets); err != nil {
 		return nil, err
 	}
-	moduleMetrics, reporter := registerMetricsReporter(serverInstance)
-	tradeStore.SetModuleMetrics(moduleMetrics)
+	reporter := registerMetricsReporter(serverInstance)
 
 	manager := &traderuntime.Manager{
 		Accounts: tradeStore, PollInterval: 5 * time.Second,
@@ -210,7 +208,7 @@ func initialize(
 	lifeGate := &lifecycleGate{}
 	targetWorker := &traderuntime.TargetWorker{
 		Store: tradeStore, Executor: targetExecutor, Interval: time.Second,
-		Metrics: tradeStore.ModuleMetrics(), Gate: lifeGate.Open,
+		Gate: lifeGate.Open,
 	}
 	syncService.WakeTarget = targetWorker.WakeTarget
 	paperMatcher.WakeTarget = targetWorker.WakeTarget
@@ -649,34 +647,25 @@ func recheckInspection(worker *traderuntime.InspectionWorker, spaceID, accountID
 }
 
 // registerMetricsReporter 注册指标上报；返回的处理器在健康检查注册时接上就绪判断与生命周期（见 registerHealth）。
-func registerMetricsReporter(serverInstance *server.Server) (*report.ModuleMetrics, *report.Handler) {
+func registerMetricsReporter(serverInstance *server.Server) *report.Handler {
 	if serverInstance == nil {
-		return nil, nil
-	}
-	moduleMetrics, err := report.NewModuleMetrics(
-		prometheus.DefaultRegisterer,
-		"trade",
-		report.HealthCheckIDsForModule("trade"),
-	)
-	if err != nil {
-		log.Warnf("trade module metrics disabled: %v", err)
-		return nil, nil
+		return nil
 	}
 	handler, err := report.NewHandler(report.DefaultConfig("trade", "trade"))
 	if err != nil {
 		log.Warnf("trade metrics reporter disabled: %v", err)
-		return moduleMetrics, nil
+		return nil
 	}
 	service := serverInstance.Service("trpc.moox.trade.metrics.timer")
 	if service == nil {
 		log.Warn("trade metrics timer service is not configured")
-		return moduleMetrics, nil
+		return nil
 	}
 	timer.RegisterHandlerService(
 		service,
 		handler.Handle,
 	)
-	return moduleMetrics, handler
+	return handler
 }
 
 func registerEquitySamplerTimer(

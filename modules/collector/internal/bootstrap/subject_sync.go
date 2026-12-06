@@ -8,6 +8,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/collector/internal/attention"
 	"github.com/mooyang-code/moox/modules/collector/internal/httpclient"
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
 	"github.com/mooyang-code/moox/modules/collector/internal/markets"
@@ -32,7 +33,7 @@ const (
 	tradingStatusStartupDelay     = time.Minute
 )
 
-func registerSubjectSyncRuntime(s *server.Server, cfg *Config, process *Runtime, dbm *store.Store) (*subjectsync.Syncer, *tradingstatus.Runner, error) {
+func registerSubjectSyncRuntime(s *server.Server, cfg *Config, process *Runtime, dbm *store.Store, attn *attention.Attention) (*subjectsync.Syncer, *tradingstatus.Runner, error) {
 	egress, err := httpclient.NewEgressHTTPClient(process.gateway, cfg.EgressProxy.Domains)
 	if err != nil {
 		return nil, nil, fmt.Errorf("initialize subject HTTP client: %w", err)
@@ -70,7 +71,7 @@ func registerSubjectSyncRuntime(s *server.Server, cfg *Config, process *Runtime,
 	metrics := subjectsync.NewMetrics(prometheus.DefaultRegisterer)
 	// 产品分类（股票代币、稳定币）给带 sync.exclude_categories 的标签剔除用，经出口代理读：币安网页端的产品列表、OKX 的产品列表。
 	categories := subjectsync.CategoryListers{"binance": &binance.ProductCategories{Client: egress}, "okx": &okx.ProductCategories{Client: egress}}
-	tags := &subjectsync.TagRunner{Store: storage, Runs: dbm.TagSyncRuns(), Listers: listers, IndexListers: indexListers, Categories: categories, FetchTimeout: cfg.SubjectSync.FetchTimeout, Metrics: metrics, KeepHaltedMembers: cryptoStatus}
+	tags := &subjectsync.TagRunner{Store: storage, Runs: dbm.TagSyncRuns(), Listers: listers, IndexListers: indexListers, Categories: categories, FetchTimeout: cfg.SubjectSync.FetchTimeout, Metrics: metrics, Attention: attn, AttentionKind: attention.KindSubjectTagUnhealthy, KeepHaltedMembers: cryptoStatus}
 	attributes := &subjectsync.AttributeRunner{Store: storage, Listers: listers, Jobs: cfg.SubjectSync.Attributes, FetchTimeout: cfg.SubjectSync.FetchTimeout, Metrics: metrics}
 	syncer := &subjectsync.Syncer{Tags: tags, Attributes: attributes}
 	// 交易状态检测挂在属性任务的每分钟定时器上：入口先固定触发时间，先跑交易状态（不进同步锁，写的是另一列），再跑属性任务。

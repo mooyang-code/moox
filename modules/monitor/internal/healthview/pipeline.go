@@ -9,7 +9,32 @@ import (
 	"github.com/mooyang-code/moox/packages/report"
 )
 
-func projectPipeline(facts observability.Overview) []*pb.HealthPipelineStage {
+// klineVerdict 是一项 K 线新鲜度检查上一轮的结论。
+type klineVerdict struct{ status, reason, rawError string }
+
+// klineFreshnessVerdicts 从检查表里取出各采集数据集的 K 线新鲜度结论，按（空间，数据集，周期）索引；
+// 采集任务清单那条（kline_freshness:task_result_inventory）不是某个数据集的结论，不收。
+func klineFreshnessVerdicts(rows []domain.Check) map[string]klineVerdict {
+	out := map[string]klineVerdict{}
+	for _, row := range rows {
+		parts := strings.Split(row.CheckID, ":")
+		if len(parts) < 4 || parts[0] != "kline_freshness" {
+			continue
+		}
+		spaceID, datasetID, freq := parts[1], strings.Join(parts[2:len(parts)-1], ":"), parts[len(parts)-1]
+		out[datasetScope(spaceID, datasetID, freq)] = klineVerdict{status: row.Status, reason: row.Reason, rawError: row.RawError}
+	}
+	return out
+}
+
+func datasetScope(spaceID, datasetID, freq string) string {
+	return spaceID + "\x00" + datasetID + "\x00" + strings.ToLower(freq)
+}
+
+// projectPipeline 投影数据链路的各环节。采集类数据集的入库、视图两行只展示事实，状态取对应的 K 线新鲜度检查结论
+// （verdicts，来自上一轮评估）：补历史、休市这些特例只在 K 线新鲜度一侧判，页面不会一边标红、告警一边说正常。
+// 读不到那条检查（清单未知、本轮没评估过）时沿用按指标算出的状态。
+func projectPipeline(facts observability.Overview, verdicts map[string]klineVerdict) []*pb.HealthPipelineStage {
 	definitions := []struct {
 		id         string
 		components []string
@@ -24,8 +49,10 @@ func projectPipeline(facts observability.Overview) []*pb.HealthPipelineStage {
 	}
 	producerStage := map[string]string{"collector": "collection", "storage": "storage", "storage_view": "view", "factor": "factor", "strategy": "strategy", "trade": "trade"}
 	storageScopes := make(map[string]bool)
+	// 入库、视图两行的 DatasetID 都是同一个数据集的 ID（View 的指标按它所属的数据集打标签），所以两行与
+	// kline_freshness: 那条检查对得上同一个键。
 	key := func(item observability.DatasetFrequencyStatus) string {
-		return item.SpaceID + "\x00" + item.DatasetID + "\x00" + strings.ToLower(item.Freq)
+		return datasetScope(item.SpaceID, item.DatasetID, item.Freq)
 	}
 	for _, item := range facts.Datasets {
 		if item.Producer == "storage" {
@@ -61,6 +88,9 @@ func projectPipeline(facts observability.Overview) []*pb.HealthPipelineStage {
 				continue
 			}
 			dataset := projectDataset(item)
+			if verdict, ok := verdicts[key(item)]; ok && collectionProducer(item.Producer) {
+				applyKlineVerdict(dataset, verdict)
+			}
 			stage.Datasets = append(stage.Datasets, dataset)
 			if report.HealthStatusRank(dataset.Status) > report.HealthStatusRank(stage.Status) {
 				stage.Status = dataset.Status
@@ -72,6 +102,22 @@ func projectPipeline(facts observability.Overview) []*pb.HealthPipelineStage {
 		out = append(out, stage)
 	}
 	return out
+}
+
+// collectionProducer 报告这个生产者的数据集行可能是采集类数据集：采集、入库、视图三行说的是同一份 K 线，
+// 结论都取 K 线新鲜度检查。有那条检查才会套用，所以因子、策略的行不受影响。
+func collectionProducer(producer string) bool {
+	return producer == "collector" || producer == "storage" || producer == "storage_view"
+}
+
+// applyKlineVerdict 把 K 线新鲜度检查的结论写到数据集行上，水位、延迟、等待根数这些事实保持原样。
+// late_confirmed 是“这一根确认迟到了”的判定而不是事实（页面按它把预期 K 线、到达两列标红），
+// 结论不是失败时一并清掉：补历史追赶中、源站正常的发布延迟内，不能一边说正常一边标红。
+func applyKlineVerdict(dataset *pb.HealthDataset, verdict klineVerdict) {
+	dataset.Status = domain.HealthStatus(verdict.status)
+	dataset.Reason = ChineseReason(verdict.reason)
+	dataset.RawError = unhealthyRaw(dataset.Status, verdict.reason, verdict.rawError)
+	dataset.LateConfirmed = dataset.LateConfirmed && verdict.status == domain.CheckStatusDown
 }
 
 func projectDataset(item observability.DatasetFrequencyStatus) *pb.HealthDataset {

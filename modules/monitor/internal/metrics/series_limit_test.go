@@ -177,8 +177,8 @@ func TestRejectReasonClassifiesParserErrors(t *testing.T) {
 func TestRecordIngestRejectedIncrementsPrometheusCounter(t *testing.T) {
 	beforeParse := testutil.ToFloat64(ingestTotal.WithLabelValues("rejected", RejectParse))
 	beforeChecksum := testutil.ToFloat64(ingestTotal.WithLabelValues("rejected", RejectChecksum))
-	RecordIngestRejected(nil, RejectParse)
-	RecordIngestRejected(nil, RejectChecksum)
+	RecordIngestRejected(RejectParse)
+	RecordIngestRejected(RejectChecksum)
 	require.Equal(t, beforeParse+1, testutil.ToFloat64(ingestTotal.WithLabelValues("rejected", RejectParse)))
 	require.Equal(t, beforeChecksum+1, testutil.ToFloat64(ingestTotal.WithLabelValues("rejected", RejectChecksum)))
 }

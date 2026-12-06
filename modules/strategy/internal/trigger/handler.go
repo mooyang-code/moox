@@ -179,7 +179,7 @@ func (h *Handler) forget(eventID string) {
 }
 
 // firstDrop 报告这条事件对这个实例的丢弃是否第一次发生（调用方持有 h.mu）。丢弃不落记录，没有别的依据去重：
-// 同一事件因其他实例需要重投而再次投递时，不能把这个实例重复计入周期计数与模块健康失败。边界：记录在 Handle 返回
+// 同一事件因其他实例需要重投而再次投递时，不能把这个实例重复计入周期计数与实例的失败。边界：记录在 Handle 返回
 // nil 时清理，ACK 本身失败而重投时会再计一次；事件在确认前被流的保留策略清掉时条目留在内存里（只积累在重试中的事件
 // 上，量很小），进程重启后清零。
 func (h *Handler) firstDrop(eventID, instanceID string) bool {
@@ -287,7 +287,7 @@ func (h *Handler) process(ctx context.Context, loader Loader, instance store.Ins
 		return nil
 	}
 	// 日历换算失败（例如 A 股内嵌日历已过期、周期不在交易日上）无法确定周期与有效期，只能 ACK：
-	// 记日志并计入模块健康失败，不能悄悄丢掉这一期。
+	// 记日志并把这一期记成实例的失败，不能悄悄丢掉。
 	boundary, err := period.FromStorageStart(calendar, bar, periodTime)
 	if err != nil {
 		if h.firstDrop(message.GetEventId(), instance.InstanceID) {
@@ -622,7 +622,7 @@ func (h *Handler) advanceState(ctx context.Context, p *periodContext, ready merg
 
 // lateSkipReason 决定迟到周期（有效期已过 expired、恢复追赶 catchup）落库的原因码与说明：
 //   - 需要人工处理的原因（配置错误、历史不足、同一标的多个序列、因子定义已变）保留自己的原因码，
-//     记成 catchup/expired 会让实例的 degraded 与模块健康失败都看不见；
+//     记成 catchup/expired 会让实例的 degraded 看不见；
 //   - 其余数据类原因（本期没有可用的市场、守门跳过等本来就会自动恢复的）统一记 expired/catchup，
 //     本来的原因写进说明。普通策略与策略池同一个口径，不会一边记 market_failed、一边记 catchup。
 func lateSkipReason(late, lateDetail, actual, actualDetail string) (string, string) {
@@ -754,7 +754,7 @@ func (h *Handler) commitSkippedResult(ctx context.Context, p *periodContext, res
 			return nil
 		}
 		if store.IsPermanentWriteError(err) {
-			// 连兜底的 skipped 也写不进去：重投不会成功，记错误日志并计入模块健康失败后确认，不能无限重投。
+			// 连兜底的 skipped 也写不进去：重投不会成功，记错误日志并把这一期记成实例的失败后确认，不能无限重投。
 			if h.firstDrop(p.eventID, p.instance.InstanceID) {
 				h.logf(ctx, "实例 %s 周期 %s 的 skipped(%s) 记录无法写入，放弃本期：%v", p.instance.InstanceID, p.boundary.BarEnd.Format(time.RFC3339), reason, err)
 				h.observe(ctx, p.instance, p.input.Bar, p.boundary.StorageStart, p.boundary.BarEnd, store.StatusSkipped, upstream.SkipConfigError)

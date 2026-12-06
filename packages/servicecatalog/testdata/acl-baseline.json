@@ -2335,14 +2335,12 @@
     ],
     "monitor": [
       "trpc.moox.collector.CollectMgr/GetTaskResultInventory",
-      "trpc.moox.collector.CollectMgr/ListTagSyncStatus",
       "trpc.moox.logcenter.LogCenter/Ingest",
       "trpc.moox.monitor.MonitorMgr/ReportMetrics",
       "trpc.moox.ops.SysDeploy/ListDeployments",
       "trpc.moox.ops.SysDeploy/ListHosts",
       "trpc.moox.storage.Metadata/ListDatasetSubjects",
       "trpc.moox.storage.Metadata/ListDatasets",
-      "trpc.moox.storage.Metadata/ListTags",
       "trpc.moox.storage.PrimaryStore/ReadRows"
     ],
     "moox-cli": [

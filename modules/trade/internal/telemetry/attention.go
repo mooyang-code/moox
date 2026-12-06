@@ -58,6 +58,9 @@ const (
 	AttentionBalanceSyncFailing = "balance_sync_failing"
 	// AttentionDelistDetected 是收到新的下架记录，且有组合持有或有账户没能判断是否持有（3 分钟窗口）。
 	AttentionDelistDetected = "delist_detected"
+	// AttentionRebalanceFailed 是调仓（目标收敛）运行本身出错：取价、下单、落库等环节报错，目标停在未收敛，
+	// 工人下一轮重试；再次跑完即消除。目标被拒绝、持续阻塞、组合自动暂停各有自己的关注项。
+	AttentionRebalanceFailed = "rebalance_failed"
 	// AttentionDelistFailed 是下架处理需要人看：当前轮清仓失败或只平了一部分、30 分钟还没能发起、
 	// 下架事件消费者没有运行、核对失败的记录在结束后 24 小时内。
 	AttentionDelistFailed = "delist_failed"
@@ -89,6 +92,7 @@ var attentionKinds = []report.AttentionKind{
 	{Kind: AttentionBalanceSyncFailing, Name: "账户余额同步异常", Severity: report.AttentionCritical},
 	{Kind: AttentionDelistDetected, Name: "发现标的即将下架", Severity: report.AttentionCritical},
 	{Kind: AttentionDelistFailed, Name: "下架处理需人工处理", Severity: report.AttentionCritical},
+	{Kind: AttentionRebalanceFailed, Name: "调仓运行失败", Severity: report.AttentionCritical},
 }
 
 // Attention 是 Trade 的关注项指标（moox_attention_active）。

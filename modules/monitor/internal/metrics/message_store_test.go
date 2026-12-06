@@ -29,14 +29,13 @@ func TestMetricMessageStoreNilGuards(t *testing.T) {
 
 func TestMonotonicMetricRecognizesCanonicalModuleNames(t *testing.T) {
 	for _, name := range []string{
-		"moox_factor_last_success_timestamp_seconds",
-		"moox_trade_metrics_errors_total",
-		"moox_archive_metrics_last_error_timestamp_seconds",
+		"moox_factor_dataset_last_success_timestamp_seconds",
+		"moox_archive_report_last_error_timestamp_seconds",
 		ViewOutputLatestMetric,
 	} {
 		require.True(t, monotonicMetric(name), name)
 	}
-	require.False(t, monotonicMetric("moox_factor_runs_total"))
+	require.False(t, monotonicMetric("moox_factor_dataset_runs_total"))
 	require.False(t, monotonicMetric("moox_monitor_business_watermark_timestamp_seconds"))
 	require.False(t, monotonicMetric("moox_strategy_input_watermark_timestamp_seconds"))
 }
