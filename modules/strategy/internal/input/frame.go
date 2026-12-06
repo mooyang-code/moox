@@ -143,6 +143,11 @@ func (l Loader) readBar(ctx context.Context, spaceID string, resolved Resolved, 
 	if err != nil {
 		return barRead{}, &upstream.SkipError{Reason: upstream.SkipConfigError, Detail: err.Error()}
 	}
+	// 汇合给出的不可用市场（因子被整体跳过）先判一次：选币市场或全部市场不可用时本期没有候选池，整期跳过。
+	// 放在发出任何下游请求之前：这一期什么都不用读，Storage 抖动也不该把它变成重试失败。
+	if err := NoUsableMarket(resolved, bar.Unavailable); err != nil {
+		return barRead{}, err
+	}
 	var steps []Step
 	mark := func(name string, began time.Time) { steps = append(steps, Step{Name: name, Took: time.Since(began)}) }
 	// 一个市场一个任务、一个结果 View；本期不可用的市场不读它的 View。
@@ -194,10 +199,6 @@ func (l Loader) readBar(ctx context.Context, spaceID string, resolved Resolved, 
 	loads := make([]*marketLoad, 0, len(markets))
 	for _, market := range markets {
 		loads = append(loads, &marketLoad{market: market, view: views[market], unavailable: bar.Unavailable[market]})
-	}
-	// 汇合给出的不可用市场（因子被整体跳过）先判一次：选币市场或全部市场不可用时本期没有候选池，整期跳过，不往下读行。
-	if err := skipWhenSelectionUnavailable(resolved, loads); err != nil {
-		return barRead{}, err
 	}
 	// 标的元数据缓存按 Storage 的标的修订号校验；必须先于标的绑定、标签与标签成员的读取。
 	for _, key := range markets {
@@ -546,7 +547,7 @@ func NoUsableMarket(resolved Resolved, unavailable map[string]string) error {
 }
 
 // skipWhenSelectionUnavailable 按本期各市场的不可用状态判断要不要整期跳过（规则见 NoUsableMarket）：
-// 读行之前按汇合给出的不可用市场判一次（不可用的市场不读行），读完行判出整体失败之后再判一次。
+// 汇合给出的不可用市场在 readBar 开头就判过（不读它的行），这里是读完行、判出市场整体失败之后再判一次。
 func skipWhenSelectionUnavailable(resolved Resolved, loads []*marketLoad) error {
 	unavailable := make(map[string]string, len(loads))
 	for _, load := range loads {

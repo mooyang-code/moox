@@ -99,6 +99,14 @@ type strategyLock struct {
 	refs  int
 }
 
+// instanceProto 把实例转成返回给调用方的结构：字段搬运交给 baseInstanceProto，再统一填上暂不求值的原因（pending_reason）。
+// 所有返回实例的接口（创建、启停、确认、查询、列表）都走这里。
+func (s *Service) instanceProto(value store.Instance) *strategypb.StrategyInstance {
+	item := baseInstanceProto(value)
+	item.PendingReason = s.pendingReason(value)
+	return item
+}
+
 // pendingReason 返回已启用实例暂不求值的原因；没有判断器、实例未启用或还没有绑定解析时为空。
 func (s *Service) pendingReason(instance store.Instance) string {
 	if s.Pending == nil || !instance.Enabled || len(instance.ResolvedJSON) == 0 {

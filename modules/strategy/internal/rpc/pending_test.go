@@ -34,8 +34,13 @@ func TestInstancePendingReasonFromHistorySeeding(t *testing.T) {
 	}
 	h.service.Pending = tracker.PendingReason
 	h.createStrategy("s1", demoDSL)
-	if rsp := h.createInstance("i1", "s1", "ftask_a", "", true); rsp.GetInstance().GetSessionId() == "" {
-		t.Fatalf("实例应已启用：%+v", rsp.GetRetInfo())
+	created := h.createInstance("i1", "s1", "ftask_a", "", true)
+	if created.GetInstance().GetSessionId() == "" {
+		t.Fatalf("实例应已启用：%+v", created.GetRetInfo())
+	}
+	// 创建（带启用）、启停、确认返回的实例与查询接口同一个口径：都带上待生效原因。
+	if got := created.GetInstance().GetPendingReason(); got != report.PauseHistorySeeding {
+		t.Fatalf("创建并启用的返回应给出待生效原因：%q", got)
 	}
 
 	listed, err := h.service.ListStrategyInstances(h.ctx, &strategypb.ListStrategyInstancesReq{})
@@ -60,14 +65,26 @@ func TestInstancePendingReasonFromHistorySeeding(t *testing.T) {
 		t.Fatalf("补齐结束应放行：%q", after.GetInstance().GetPendingReason())
 	}
 
-	// 停用的实例不报待生效（它本来就不求值）。
+	// 停用的实例不报待生效（它本来就不求值），重新启用后又报。
 	lister.seeds = []*collectorpb.HistorySeed{{SpaceId: "crypto", DatasetId: "ds_kline_syn", Frequency: "1h", Status: "running"}}
 	if err := tracker.Refresh(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	h.setEnabled("i1", false)
+	if rsp := h.setEnabled("i1", false); rsp.GetInstance().GetEnabled() || rsp.GetInstance().GetPendingReason() != "" {
+		t.Fatalf("停用的返回不报待生效：%+v", rsp.GetInstance())
+	}
 	disabled, _ := h.service.GetStrategyInstance(h.ctx, &strategypb.GetStrategyInstanceReq{InstanceId: "i1"})
 	if disabled.GetInstance().GetEnabled() || disabled.GetInstance().GetPendingReason() != "" {
 		t.Fatalf("停用的实例不报待生效：%+v", disabled.GetInstance())
+	}
+	if rsp := h.setEnabled("i1", true); rsp.GetInstance().GetPendingReason() != report.PauseHistorySeeding {
+		t.Fatalf("重新启用的返回应给出待生效原因：%+v", rsp.GetInstance())
+	}
+
+	// 确认实盘返回的实例也带待生效原因。
+	account := h.createInstance("i2", "s1", "ftask_b", "acct-1", true)
+	confirmed := h.confirm("i2", account.GetInstance().GetSessionId())
+	if confirmed.GetInstance().GetPendingReason() != report.PauseHistorySeeding {
+		t.Fatalf("确认实盘的返回应给出待生效原因：%+v", confirmed.GetInstance())
 	}
 }
