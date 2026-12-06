@@ -681,6 +681,10 @@ func TestLifecycleMethodsAndTimeoutsCoverQuiesce(t *testing.T) {
 		if server := serverTimeouts[path]; server < route {
 			t.Fatalf("%s 的 tRPC 服务端超时 %d 毫秒短于 ControlLifecycle 的路由超时 %d 毫秒", path, server, route)
 		}
+		// 读状态只回报内存快照、用默认超时，服务端超时同样不能比它的路由超时更短。
+		if read := service.TimeoutFor("GetLifecycle"); serverTimeouts[path] < read {
+			t.Fatalf("%s 的 tRPC 服务端超时 %d 毫秒短于 GetLifecycle 的路由超时 %d 毫秒", path, serverTimeouts[path], read)
+		}
 	}
 }
 

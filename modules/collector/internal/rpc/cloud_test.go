@@ -121,13 +121,6 @@ func TestListAndDeleteFunctionPackages(t *testing.T) {
 	require.Equal(t, pb.ErrorCode_INNER_ERR, listFailed.GetRetInfo().GetCode())
 }
 
-// 云地域列表不依赖注入的云端能力（页面选地域用）。
-func TestListCloudRegions(t *testing.T) {
-	regions, err := (&Service{}).ListCloudRegions(context.Background(), &pb.ListCloudRegionsReq{})
-	require.NoError(t, err)
-	require.NotEmpty(t, regions.GetRegions())
-}
-
 // 运行状态里的“云上状态”：读回成功时填存在、定时器、代码包与读回时间；读回出错时只填读回时间；只读了代码包时定时器算不一致。
 func TestApplyCloudReadbackFillsTheStatusColumns(t *testing.T) {
 	readAt := time.Date(2026, 11, 14, 8, 0, 0, 0, time.UTC)

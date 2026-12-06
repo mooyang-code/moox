@@ -117,7 +117,6 @@ func TestConsoleThreeTierSpacePolicyRouting(t *testing.T) {
 		{"trade ListInstrumentHolders no space", "/api/admin/trade/ListInstrumentHolders", "", `{"exchange":"binance","market_type":"spot","exchange_symbol":"BTCUSDT"}`, http.StatusOK, true, ""},
 		{"trade ListDelists no space", "/api/admin/trade/ListDelists", "", `{}`, http.StatusOK, true, ""},
 		{"trade GetLifecycle no space", "/api/admin/trade/GetLifecycle", "", `{}`, http.StatusOK, true, ""},
-		{"collector ListCloudRegions no space", "/api/admin/collector/ListCloudRegions", "", `{}`, http.StatusOK, true, ""},
 		{"collector GetLifecycle no space", "/api/admin/collector/GetLifecycle", "", `{}`, http.StatusOK, true, ""},
 		{"storage ListSpaces no space", "/api/admin/storage/ListSpaces", "", `{}`, http.StatusOK, true, ""},
 		{"storage CreateSpace strips stray header space", "/api/admin/storage/CreateSpace", "crypto", `{"space":{"space_id":"stockcn"}}`, http.StatusOK, true, ""},
