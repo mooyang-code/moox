@@ -4783,7 +4783,8 @@ type CollectorDatasetStatus struct {
 	Frequency     string `protobuf:"bytes,2,opt,name=frequency,proto3" json:"frequency,omitempty"`
 	SubjectCount  int32  `protobuf:"varint,3,opt,name=subject_count,json=subjectCount,proto3" json:"subject_count,omitempty"`
 	FunctionCount int32  `protobuf:"varint,4,opt,name=function_count,json=functionCount,proto3" json:"function_count,omitempty"`
-	// effective_from 是最早一次采集计划生效的周期；inspected_until 是自动巡检已查到的时间（不含），没有巡检过为空。
+	// effective_from 是最早一次采集计划生效的周期（标的时间线按保留期清理过旧行后是基线行的生效点，会逐步前移）；
+	// inspected_until 是自动巡检已查到的时间（不含），没有巡检过为空。
 	EffectiveFrom  string `protobuf:"bytes,5,opt,name=effective_from,json=effectiveFrom,proto3" json:"effective_from,omitempty"`
 	InspectedUntil string `protobuf:"bytes,6,opt,name=inspected_until,json=inspectedUntil,proto3" json:"inspected_until,omitempty"`
 	// inspect_lag_seconds 是自动巡检超出预期的秒数：水位之后的下一根 K 线进入巡检范围后仍未被检查的时长。
