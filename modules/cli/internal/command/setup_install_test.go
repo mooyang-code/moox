@@ -93,8 +93,9 @@ type installHarness struct {
 	restoreChannelsErr error
 	// restoreOverwrite 依次记下每次导入（密钥、告警渠道）收到的 overwrite：新装与 --wipe 为 true，续装为 false。
 	restoreOverwrite []bool
-	// scfPackageWarning 不为空时代码包检查失败，内容是摘要里的警告。
+	// scfPackageWarning 不为空时代码包检查没成功，内容是摘要里的警告；scfPackageStatus 是这时的状态（默认 failed，可设 skipped）。
 	scfPackageWarning string
+	scfPackageStatus  string
 	// seedDirs 是读种子用过的目录，initSources 是完整初始化收到的源目录。
 	seedDirs, initSources []string
 	// stderr 是最近一次 run 的标准错误（进度行在这里）。
@@ -200,7 +201,8 @@ func newInstallHarness(t *testing.T) *installHarness {
 				return nil, err
 			}
 			if h.scfPackageWarning != "" {
-				return &setupSCFPlanSummary{Enabled: true, Status: "failed", Spaces: []setupSCFPlanSpaceResult{{SpaceID: "crypto", Action: "failed", Warning: h.scfPackageWarning}}}, nil
+				status := firstNonEmpty(h.scfPackageStatus, "failed")
+				return &setupSCFPlanSummary{Enabled: true, Status: status, Spaces: []setupSCFPlanSpaceResult{{SpaceID: "crypto", Action: status, Warning: h.scfPackageWarning}}}, nil
 			}
 			return &setupSCFPlanSummary{Enabled: true, Status: "ready", Spaces: []setupSCFPlanSpaceResult{{SpaceID: "crypto", Action: "uploaded", Version: "v0.0.7-1d303518"}}}, nil
 		},
@@ -731,11 +733,20 @@ func TestSetupInstallInstalledKeepChecksSCFPackageLast(t *testing.T) {
 	require.Equal(t, "scf-package", h.calls[len(h.calls)-1], "代码包检查排在最后")
 	require.Less(t, slices.Index(h.calls, "ready:control"), slices.Index(h.calls, "scf-package"), "新 Collector 就绪之后才换代码包")
 
-	h.calls, h.scfPackageWarning = nil, "build or upload code package failed: boom"
+	h.calls, h.scfPackageWarning = nil, "构建或上传代码包失败：boom"
 	_, err = h.run("install", "--keep", "--yes")
 	require.ErrorContains(t, err, "install_step_failed")
-	require.ErrorContains(t, err, "scf_package_failed: build or upload code package failed: boom")
+	require.ErrorContains(t, err, "scf_package_failed: 构建或上传代码包失败：boom")
 	require.ErrorContains(t, err, "moox-cli collector function upload --package-name moox-collector-plan")
+
+	// 新开云函数采集或换了云账号后先跑保留更新：云账号还没登记，跳过上传并提示先跑 setup init，不算失败。
+	h.calls, h.scfPackageStatus = nil, "skipped"
+	h.scfPackageWarning = "云账号 tencent-main 还没登记进 Collector，没有上传云函数代码包；先运行 moox-cli setup init（登记云账号并上传代码包）"
+	out, err = h.run("install", "--keep", "--yes")
+	require.NoError(t, err)
+	require.Contains(t, out, `"status":"updated"`)
+	require.Contains(t, out, `"action":"skipped"`)
+	require.Contains(t, h.stderr, "提示： 云账号 tencent-main 还没登记进 Collector")
 }
 
 // 全部覆盖（--wipe）：校验摘要、先自动备份、清空全部主机与操作员身份、全新安装、Admin 就绪后导入密钥、全部就绪后且完整初始化前导入告警渠道。
