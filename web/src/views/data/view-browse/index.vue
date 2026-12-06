@@ -672,11 +672,22 @@ watch(projectionKey, () => {
   void reloadRows();
 });
 
-/** 表格的预览窗：没按数据时间筛选时只查最近一段，长短按数据集频率放宽（见 previewWindowDays）；K 线不用它。 */
+/**
+ * 按交易时段开市（不是 7×24）的数据集：数据集标了 session 对齐，或空间时区不是 UTC（股票空间按市场时区显示；
+ * 因子结果数据集不带 alignment，只能看空间）。
+ */
+const sessionDataset = computed(() => activeDataset.value?.alignment === "session" || props.zone !== "UTC");
+
+/** 预览窗天数：查询和查询区的提示都用它，两处不会对不上。 */
+function previewDays(scoped: boolean) {
+  return previewWindowDays(activeDataset.value?.frequency, { scoped, session: sessionDataset.value });
+}
+
+/** 表格的预览窗：没按数据时间筛选时只查最近一段，长短按数据集频率与是否全天交易放宽（见 previewWindowDays）；K 线不用它。 */
 function defaultTimeSeriesPreviewRange() {
   if (hasActiveDataTimeFilter()) return undefined;
   const end = Date.now() + 5 * 60 * 1000;
-  const days = previewWindowDays(activeDataset.value?.frequency, hasExactSubjectIDFilter());
+  const days = previewDays(hasExactSubjectIDFilter());
   return {
     start_time: new Date(end - days * 24 * 60 * 60 * 1000).toISOString(),
     end_time: new Date(end).toISOString()
@@ -695,9 +706,8 @@ const hasAnyFilter = computed(() => Boolean(activeFilterExprs()) || Boolean(reco
 /** 时序数据没有按数据时间筛选时，只查最近一段时间：写在查询区，免得以为“查不到”就是没有数据。 */
 const previewRangeText = computed(() => {
   if (mode.value !== "time_series" || hasActiveDataTimeFilter()) return "";
-  const frequency = activeDataset.value?.frequency;
-  const scopedDays = previewWindowDays(frequency, true);
-  const unscopedDays = previewWindowDays(frequency, false);
+  const scopedDays = previewDays(true);
+  const unscopedDays = previewDays(false);
   if (hasExactSubjectIDFilter() || unscopedDays === scopedDays) return `没有指定数据时间，只查最近 ${scopedDays} 天`;
   return `未指定标的时只查最近 ${unscopedDays} 天；指定标的（subject_id 等于）后查最近 ${scopedDays} 天`;
 });
