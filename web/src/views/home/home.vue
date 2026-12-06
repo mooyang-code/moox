@@ -146,7 +146,7 @@
                 <template v-else-if="liveErrors.factor">读取失败 · <a @click="manualRefresh">重试</a></template>
                 <template v-else>读取中…</template>
               </p>
-              <template v-else>
+              <div v-else class="factor-table">
                 <div class="line line-head factor-cols"><span>任务</span><span>最近周期</span><span>进度</span></div>
                 <button
                   v-for="row in foldedFactors.shown"
@@ -160,7 +160,7 @@
                   <span>{{ row.lastPeriod }}</span>
                   <span :class="{ 'is-warn': row.tone !== 'ok' }">{{ row.lag }}</span>
                 </button>
-              </template>
+              </div>
             </div>
             <footer class="tile-foot">
               <a v-if="foldedFactors.hidden" @click="go(factorTasksPath())">另有 {{ foldedFactors.hidden }} 项</a>
@@ -1010,6 +1010,8 @@ a {
 /* 行：固定行高，整行可点；悬停只换底色 */
 .line {
   display: grid;
+  // 表头行是 div、数据行是 button（浏览器默认 border-box），统一后表头不会比数据行宽出 12px、列错开
+  box-sizing: border-box;
   width: calc(100% + 12px);
   height: 28px;
   align-items: center;
@@ -1124,13 +1126,25 @@ button.line:hover {
   color: var(--color-text-3);
 }
 
-.factor-cols {
-  grid-template-columns: minmax(0, 1fr) 64px 84px;
+/*
+ * 时间、时长列不写死宽度：跨天的“12-05 20:50 UTC+8”、“落后 23 小时 59 分”比当天的“13:20 UTC”宽得多，
+ * 写死的列宽放不下时会折行或压到相邻的文字。
+ * 因子表的表头与各行共用外层网格的列（subgrid），最近周期、进度两列按各行里最宽的内容定宽，任务名让出空间。
+ */
+.factor-table {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content max-content;
+  column-gap: 8px;
 }
 
+.factor-cols {
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+}
+
+// 等待时长列至少容下整段文字，平时仍是 92px
 .fresh-cols {
-  grid-template-columns: minmax(0, 1fr) 92px;
-  white-space: nowrap;
+  grid-template-columns: minmax(0, 1fr) minmax(max-content, 92px);
 }
 
 .fresh-cols > :last-child {
@@ -1150,10 +1164,10 @@ button.line:hover {
   align-content: start;
 }
 
+// 时间列至少容下整段时间；120px 放得下跨天的“12-05 20:50 UTC+8”，各行标题对齐
 .activity-line {
-  grid-template-columns: 84px minmax(0, 1fr);
+  grid-template-columns: minmax(max-content, 120px) minmax(0, 1fr);
   font-size: 12px;
-  white-space: nowrap;
 }
 
 .inventory {
