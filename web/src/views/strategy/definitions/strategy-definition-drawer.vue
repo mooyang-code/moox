@@ -21,7 +21,7 @@
             ><span class="mono" :title="definition.dsl_hash">{{ shortHash(definition.dsl_hash) }}</span></a-descriptions-item
           >
           <a-descriptions-item label="更新时间">{{
-            formatInstant(definition.updated_at || definition.created_at, displayZone)
+            formatInstant(hasInt64(definition.updated_at) ? definition.updated_at : definition.created_at, displayZone)
           }}</a-descriptions-item>
           <a-descriptions-item label="摘要" :span="2">{{ summarizeDSL(definition.dsl_yaml) }}</a-descriptions-item>
         </a-descriptions>
@@ -49,6 +49,7 @@ import { summarizeDSL } from "@/views/strategy/dsl";
 import { shortHash } from "@/views/strategy/model";
 import { formatInstant } from "@/utils/time-zone";
 import { useDisplayZone } from "@/hooks/useDisplayZone";
+import { hasInt64 } from "@/utils/int64";
 
 // 页面时间按当前空间登记的时区显示
 const displayZone = useDisplayZone();

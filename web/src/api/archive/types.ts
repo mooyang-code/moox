@@ -1,8 +1,6 @@
 /**
- * 归档（ArchiveMgr）接口类型，按 modules/archive/proto/archive.proto 写。
- * - 字段都可选：protojson 省略零值；
- * - uint64 经 protojson 是字符串，写成 number | string，显示前用 toNum 转换；uint32 是数字；
- * - 时间是 RFC3339（UTC）字符串，空串表示没有。
+ * 归档（ArchiveMgr）接口类型，按 modules/archive/proto/archive.proto 写；JSON 约定见 src/api/http.ts 开头。
+ * 时间是 RFC3339（UTC）字符串，空串表示没有。
  */
 import type { Page, PageResult } from "@/api/page";
 

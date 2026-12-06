@@ -49,6 +49,8 @@ interface ProtoField {
   map?: { key: string; value: string };
   /** oneof 成员与 proto3 optional：未设置时 JSON 里不出现 */
   omittedWhenUnset: boolean;
+  /** 所属 oneof 的名字 */
+  oneof?: string;
 }
 
 interface ProtoMessage {
@@ -139,10 +141,10 @@ export function parseProtoFile(source: string, file = "<proto>"): RawFile {
   };
   const raw: RawFile = { pkg: "", messages: [], enums: [], services: [] };
 
-  const parseField = (omittedWhenUnset: boolean, label?: string): RawField => {
+  const parseField = (label: string, oneof?: string): RawField => {
     let repeated = false;
-    let omitted = omittedWhenUnset;
-    let first = label ?? next();
+    let omitted = oneof !== undefined;
+    let first = label;
     if (first === "repeated") {
       repeated = true;
       first = next();
@@ -159,7 +161,7 @@ export function parseProtoFile(source: string, file = "<proto>"): RawFile {
       expect(">");
       field = { name: next(), type: "map", repeated: false, map: { key, value }, omittedWhenUnset: false };
     } else {
-      field = { name: next(), type: first, repeated, omittedWhenUnset: omitted };
+      field = { name: next(), type: first, repeated, omittedWhenUnset: omitted, ...(oneof ? { oneof } : {}) };
     }
     expect("=");
     next();
@@ -180,17 +182,17 @@ export function parseProtoFile(source: string, file = "<proto>"): RawFile {
       } else if (token === "message" || token === "enum" || token === "extend" || token === "group") {
         throw new Error(`${file}：message ${name} 里有嵌套的 ${token}，对照测试还不支持，请补上解析`);
       } else if (token === "oneof") {
-        next();
+        const oneof = next();
         expect("{");
         while (peek() !== "}") {
           const inner = next();
           if (inner === ";") continue;
           if (inner === "option") skipStatement();
-          else fields.push(parseField(true, inner));
+          else fields.push(parseField(inner, oneof));
         }
         expect("}");
       } else {
-        fields.push(parseField(false, token));
+        fields.push(parseField(token));
       }
     }
     expect("}");
@@ -396,6 +398,8 @@ interface CallSite {
   service: string;
   method: string;
   request?: ts.Type;
+  /** 实际传入的请求实参的类型（可能比声明的请求类型更宽，多带字段会被服务端拒绝） */
+  argument?: ts.Type;
   response: ts.Type;
 }
 
@@ -410,6 +414,8 @@ interface ContractInput {
   httpModulePath: string;
   /** 要扫描调用点的文件（绝对路径） */
   apiFiles: string[];
+  /** src/api 以外的文件：其中不得调用 call 或任何包装函数 */
+  consumerFiles?: string[];
   schema: ProtoSchema;
   consoleMethods: ConsoleMethods;
   /** 报错里显示的路径的根 */
@@ -541,6 +547,22 @@ export function checkApiContract(input: ContractInput): ContractResult {
     }
   }
 
+  // src/api 以外不得调用 call 或包装函数：按调用目标判定，不管是命名导入、命名空间导入还是再导出
+  for (const file of input.consumerFiles ?? []) {
+    const sf = program.getSourceFile(file);
+    if (!sf) throw new Error(`程序里没有 ${file}`);
+    const visit = (node: ts.Node) => {
+      if (ts.isCallExpression(node)) {
+        const target = targetOf(node);
+        if (target && (target === callDecl || wrappers.has(target))) {
+          errors.push(`${display(node)}：src/api 以外不得直接调用 call 或它的包装函数，请在 src/api 里写好接口函数再调用`);
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sf);
+  }
+
   // 每一处调用：取服务名、方法名，以及实例化后的请求、响应类型
   for (const node of allCalls) {
     if (wrapperInnerCalls.has(node)) continue;
@@ -572,9 +594,11 @@ export function checkApiContract(input: ContractInput): ContractResult {
     }
     const requestParam = signature.parameters[requestIndex];
     const request = requestParam ? checker.getTypeOfSymbolAtLocation(requestParam, node) : undefined;
+    const requestArg = node.arguments[requestIndex];
+    const argument = requestArg ? checker.getTypeAtLocation(requestArg) : undefined;
     const response = checker.getAwaitedType(signature.getReturnType()) ?? signature.getReturnType();
     for (const service of services) {
-      for (const method of methods) calls.push({ where: display(node), service, method, request, response });
+      for (const method of methods) calls.push({ where: display(node), service, method, request, argument, response });
     }
   }
 
@@ -626,7 +650,8 @@ export function checkApiContract(input: ContractInput): ContractResult {
     const alias = type.aliasSymbol;
     if (alias && alias.flags & ts.SymbolFlags.Variable) {
       checkEnumObject(alias, item, where);
-    } else if (mode === "response") {
+    } else {
+      // 请求也一样：手写的 1 | 2 跟着 proto 改名、增删时没人发现
       errors.push(
         `${where}：枚举 ${item.fullName} 要用与 proto 同步的常量对象类型（export const X = {...} as const 与同名 type），现在是 ${show(type)}`
       );
@@ -637,7 +662,23 @@ export function checkApiContract(input: ContractInput): ContractResult {
   };
 
   const checkValue = (type: ts.Type, protoType: string, mode: Mode, where: string) => {
-    if (WELL_KNOWN_JSON.has(protoType)) return;
+    if (WELL_KNOWN_JSON.has(protoType)) {
+      // Value 是任意 JSON；Struct 必须是对象，ListValue 必须是数组
+      if (protoType === "google.protobuf.Value") return;
+      const wantArray = protoType === "google.protobuf.ListValue";
+      const ok =
+        !isAnyLike(type) &&
+        membersOf(type).every(
+          member =>
+            ((member.flags & ts.TypeFlags.Object) !== 0 || member.isIntersection()) && checker.isArrayType(member) === wantArray
+        );
+      if (!ok) {
+        errors.push(
+          `${where}：proto 是 ${protoType}，前端应为${wantArray ? "数组" : "对象类型（如 Record<string, unknown>）"}，现在是 ${show(type)}`
+        );
+      }
+      return;
+    }
     if (isAnyLike(type)) {
       errors.push(`${where}：类型是 ${show(type)}，查不出漂移；按 proto 的 ${protoType} 写出具体类型`);
       return;
@@ -680,6 +721,9 @@ export function checkApiContract(input: ContractInput): ContractResult {
     const optional = (prop.flags & ts.SymbolFlags.Optional) !== 0 || membersOf(declared).some(isNullish);
     if (mode === "response" && field.omittedWhenUnset && !optional) {
       errors.push(`${where}：proto 里是 oneof 成员或 optional，未设置时响应里没有这个字段，前端要写成可选`);
+    }
+    if (mode === "request" && field.oneof && !optional) {
+      errors.push(`${where}：proto 里是 oneof ${field.oneof} 的成员，同组成员一次只发一个，前端要写成可选`);
     }
     const type = withoutNullish(declared);
     if (field.map) {
@@ -775,6 +819,7 @@ export function checkApiContract(input: ContractInput): ContractResult {
     const [rpc] = rpcs;
     const label = `${site.where} ${site.service}/${site.method}`;
     if (site.request) checkValue(site.request, rpc.request, "request", `${label} 请求`);
+    if (site.argument && site.argument !== site.request) checkValue(site.argument, rpc.request, "request", `${label} 请求实参`);
     checkValue(site.response, rpc.response, "response", `${label} 响应`);
   }
 
@@ -811,11 +856,44 @@ function sourceFilesUnder(directory: string, pattern: RegExp): string[] {
   });
 }
 
-function createRepoProgram(rootFiles: string[]): ts.Program {
+/** 单文件组件里的 <script> 内容，作为同目录下的“<文件>.vue.ts”交给类型检查器（只用来解析调用目标）。 */
+function vueScriptFiles(directory: string): Record<string, string> {
+  const files: Record<string, string> = {};
+  for (const path of sourceFilesUnder(directory, /\.vue$/)) {
+    const scripts = [...readFileSync(path, "utf8").matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].map(match => match[1]);
+    if (scripts.length > 0) files[`${path}.ts`] = scripts.join("\n");
+  }
+  return files;
+}
+
+function createRepoProgram(rootFiles: string[], virtualFiles: Record<string, string> = {}): ts.Program {
   const configPath = resolve(WEB_ROOT, "tsconfig.json");
   const config = ts.readConfigFile(configPath, ts.sys.readFile);
   const parsed = ts.parseJsonConfigFileContent(config.config, ts.sys, WEB_ROOT);
-  return ts.createProgram({ rootNames: [...rootFiles, resolve(SRC_ROOT, "vite-env.d.ts")], options: parsed.options });
+  const host = withVirtualFiles(ts.createCompilerHost(parsed.options), virtualFiles);
+  return ts.createProgram({
+    rootNames: [...rootFiles, ...Object.keys(virtualFiles), resolve(SRC_ROOT, "vite-env.d.ts")],
+    options: parsed.options,
+    host
+  });
+}
+
+function withVirtualFiles(host: ts.CompilerHost, files: Record<string, string>): ts.CompilerHost {
+  const originalGetSourceFile = host.getSourceFile.bind(host);
+  host.getSourceFile = (fileName, languageVersion, ...rest) =>
+    fileName in files
+      ? ts.createSourceFile(fileName, files[fileName], languageVersion, true)
+      : originalGetSourceFile(fileName, languageVersion, ...rest);
+  const originalFileExists = host.fileExists.bind(host);
+  host.fileExists = fileName => fileName in files || originalFileExists(fileName);
+  const originalReadFile = host.readFile.bind(host);
+  host.readFile = fileName => files[fileName] ?? originalReadFile(fileName);
+  const directories = new Set(
+    Object.keys(files).flatMap(fileName => fileName.split("/").map((_, i, parts) => parts.slice(0, i).join("/")))
+  );
+  const originalDirectoryExists = host.directoryExists?.bind(host);
+  host.directoryExists = directory => directories.has(directory) || (originalDirectoryExists?.(directory) ?? false);
+  return host;
 }
 
 /** 内存里的小程序，给比对器自测用。 */
@@ -828,41 +906,24 @@ function createVirtualProgram(files: Record<string, string>): ts.Program {
     noEmit: true,
     lib: ["lib.esnext.d.ts"]
   };
-  const host = ts.createCompilerHost(options);
-  const originalGetSourceFile = host.getSourceFile.bind(host);
-  host.getSourceFile = (fileName, languageVersion, ...rest) =>
-    fileName in files
-      ? ts.createSourceFile(fileName, files[fileName], languageVersion, true)
-      : originalGetSourceFile(fileName, languageVersion, ...rest);
-  const originalFileExists = host.fileExists.bind(host);
-  host.fileExists = fileName => fileName in files || originalFileExists(fileName);
-  const originalReadFile = host.readFile.bind(host);
-  host.readFile = fileName => files[fileName] ?? originalReadFile(fileName);
-  const originalDirectoryExists = host.directoryExists?.bind(host);
-  host.directoryExists = directory =>
-    Object.keys(files).some(fileName => fileName.startsWith(`${directory}/`)) || (originalDirectoryExists?.(directory) ?? false);
+  const host = withVirtualFiles(ts.createCompilerHost(options), files);
   return ts.createProgram({ rootNames: Object.keys(files), options, host });
 }
 
 // ========== 用例 ==========
 
 describe("前端请求、响应类型与 proto 对照", () => {
-  it("src/api 之外不直接调用 call，调用点都在对照范围内", () => {
-    const offenders = sourceFilesUnder(SRC_ROOT, /\.(ts|vue)$/)
-      .filter(file => !file.startsWith(`${API_ROOT}/`))
-      .filter(file => /import\s*\{[^}]*\bcall\b[^}]*\}\s*from\s*["']@\/api\/http["']/.test(readFileSync(file, "utf8")))
-      .map(file => relative(WEB_ROOT, file));
-    expect(offenders).toEqual([]);
-  });
-
-  it("每个控制台调用的请求、响应类型都与 proto 一致", () => {
+  it("每个控制台调用的请求、响应类型都与 proto 一致，src/api 以外不直接调用 call 或包装函数", () => {
     const apiFiles = sourceFilesUnder(API_ROOT, /\.ts$/);
-    const program = createRepoProgram(apiFiles);
+    const consumerTs = sourceFilesUnder(SRC_ROOT, /\.ts$/).filter(file => !file.startsWith(`${API_ROOT}/`));
+    const vueScripts = vueScriptFiles(SRC_ROOT);
+    const program = createRepoProgram([...apiFiles, ...consumerTs], vueScripts);
     const schema = loadRepoProtoSchema();
     const result = checkApiContract({
       program,
       httpModulePath: HTTP_MODULE_PATH,
       apiFiles,
+      consumerFiles: [...consumerTs, ...Object.keys(vueScripts)],
       schema,
       consoleMethods: loadConsoleMethods(),
       displayRoot: WEB_ROOT
@@ -893,7 +954,7 @@ describe("前端请求、响应类型与 proto 对照", () => {
         }
         google.protobuf.Struct extra = 7;
       }
-      message GetReq { string id = 1; int64 since = 2; Side side = 3; }
+      message GetReq { string id = 1; int64 since = 2; Side side = 3; oneof target { string name = 4; int64 ref = 5; } }
       message GetRsp { RetInfo ret_info = 1; repeated Item items = 2; Item first = 3; }
       message RetInfo { int32 code = 1; }
       service Demo {
@@ -919,18 +980,19 @@ describe("前端请求、响应类型与 proto 对照", () => {
     `;
     const api = `
       import { call } from "./http";
-      import type { GetRsp } from "./types";
-      const callDemo = <Req extends object, Rsp>(method: string, req: Req) => call<Req, Rsp>("demo", method, req);
-      export const get = (id: string) => callDemo<{ id: string; since?: number | string; side?: 1 | 2 }, GetRsp>("Get", { id });
+      import type { GetRsp, Side } from "./types";
+      export const callDemo = <Req extends object, Rsp>(method: string, req: Req) => call<Req, Rsp>("demo", method, req);
+      export const get = (id: string) => callDemo<{ id: string; since?: number | string; side?: Side; name?: string; ref?: string }, GetRsp>("Get", { id });
     `;
     const schema = buildProtoSchema({ "demo.proto": proto });
     const consoleMethods: ConsoleMethods = new Map([["demo", new Map([["Get", ["demo.Demo"]]])]]);
-    const run = (types: string, apiSource = api) => {
-      const files = { "/v/api/http.ts": http, "/v/api/types.ts": types, "/v/api/demo.ts": apiSource };
+    const run = (types: string, apiSource = api, consumers: Record<string, string> = {}) => {
+      const apiFiles = { "/v/api/http.ts": http, "/v/api/types.ts": types, "/v/api/demo.ts": apiSource };
       return checkApiContract({
-        program: createVirtualProgram(files),
+        program: createVirtualProgram({ ...apiFiles, ...consumers }),
         httpModulePath: "/v/api/http.ts",
-        apiFiles: Object.keys(files),
+        apiFiles: Object.keys(apiFiles),
+        consumerFiles: Object.keys(consumers),
         schema,
         consoleMethods,
         displayRoot: "/v"
@@ -969,7 +1031,7 @@ describe("前端请求、响应类型与 proto 对照", () => {
       expect(run(goodTypes.replace("side: Side;", "side: number;")).errors.join("\n")).toContain("枚举 demo.Side 写成了 number");
       expect(run(goodTypes.replace("SELL: 2 }", "SELL: 2, HOLD: 3 }")).errors.join("\n")).toContain("不一致");
       // 请求里的枚举也只能发数字，不写成员名
-      expect(run(goodTypes, api.replace("side?: 1 | 2", 'side?: 1 | "SIDE_SELL"')).errors.join("\n")).toContain(
+      expect(run(goodTypes, api.replace("side?: Side", 'side?: Side | "SIDE_SELL"')).errors.join("\n")).toContain(
         '"SIDE_SELL" 不是它的取值'
       );
     });
@@ -981,7 +1043,7 @@ describe("前端请求、响应类型与 proto 对照", () => {
       expect(run(goodTypes.replace("id: string;", "id: string;\n        owner: string;")).errors).toEqual([
         "api/demo.ts:5 demo/Get 响应.items[].owner：proto demo.Item 没有这个字段"
       ]);
-      expect(run(goodTypes, api.replace("side?: 1", "owner?: string; side?: 1")).errors).toEqual([
+      expect(run(goodTypes, api.replace("side?: Side", "owner?: string; side?: Side")).errors).toEqual([
         "api/demo.ts:5 demo/Get 请求.owner：proto demo.GetReq 没有这个字段"
       ]);
     });
@@ -993,6 +1055,44 @@ describe("前端请求、响应类型与 proto 对照", () => {
       expect(run(goodTypes.replace("first: Item | null;", "first: Record<string, string>;")).errors.join("\n")).toContain(
         "带索引签名"
       );
+    });
+
+    it("请求里的 oneof 成员必须可选，枚举必须引用常量对象，Struct 必须是对象", () => {
+      expect(run(goodTypes, api.replace("name?: string", "name: string")).errors.join("\n")).toContain(
+        "请求.name：proto 里是 oneof target 的成员"
+      );
+      expect(run(goodTypes, api.replace("side?: Side", "side?: 1 | 2")).errors.join("\n")).toContain(
+        "请求.side：枚举 demo.Side 要用与 proto 同步的常量对象类型"
+      );
+      expect(run(goodTypes.replace("extra: Record<string, unknown> | null", "extra: string | null")).errors).toEqual([
+        "api/demo.ts:5 demo/Get 响应.items[].extra：proto 是 google.protobuf.Struct，前端应为对象类型（如 Record<string, unknown>），现在是 string"
+      ]);
+    });
+
+    it("请求实参比声明的请求类型多带字段也会被发现", () => {
+      const wider = api.replace(
+        'callDemo<{ id: string; since?: number | string; side?: Side; name?: string; ref?: string }, GetRsp>("Get", { id })',
+        '{ const req = { id, owner: "x" }; return callDemo<{ id: string }, GetRsp>("Get", req); }'
+      );
+      expect(run(goodTypes, wider).errors).toEqual(["api/demo.ts:5 demo/Get 请求实参.owner：proto demo.GetReq 没有这个字段"]);
+    });
+
+    it("src/api 以外调用 call 或包装函数都会被发现，不管哪种导入方式", () => {
+      const consumers = {
+        "/v/api/index.ts": 'export { call } from "./http";\nexport * as demo from "./demo";',
+        "/v/views/named.ts": 'import { call } from "../api/http";\nexport const a = () => call("demo", "Get", {});',
+        "/v/views/namespace.ts": 'import * as http from "../api/http";\nexport const b = () => http.call("demo", "Get", {});',
+        "/v/views/reexport.ts": 'import { call as c } from "../api/index";\nexport const d = () => c("demo", "Get", {});',
+        "/v/views/wrapper.ts": 'import { demo } from "../api/index";\nexport const e = () => demo.callDemo("Get", {});',
+        "/v/views/ok.ts": 'import { get } from "../api/demo";\nexport const f = () => get("x");'
+      };
+      const errors = run(goodTypes, api, consumers).errors;
+      expect(errors.map(error => error.slice(0, error.indexOf("："))).sort()).toEqual([
+        "views/named.ts:2",
+        "views/namespace.ts:2",
+        "views/reexport.ts:2",
+        "views/wrapper.ts:2"
+      ]);
     });
 
     it("方法名不是字面量、或服务目录里没有的方法会报错", () => {

@@ -92,9 +92,9 @@ describe("factor API contract", () => {
     };
     const run: TaskRunSummary = {
       task_id: set.task_id,
-      last_period_time: 1,
+      last_period_time: "1",
       last_status: "degraded",
-      lag_seconds: 3,
+      lag_seconds: "3",
       factors: [
         { factor_id: "bias", member_key: "bias__var", member_kind: "var", status: "degraded", failed_subjects: ["BTC-USDT"] }
       ]

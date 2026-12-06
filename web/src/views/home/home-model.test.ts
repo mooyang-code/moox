@@ -640,8 +640,8 @@ describe("seedSummary", () => {
 
   it("只汇总补齐中的记录，取最长的预计剩余", () => {
     const summary = seedSummary([
-      { dataset_id: "a", status: "running", done_chunks: 2, total_chunks: 10, eta_seconds: 600 },
-      { dataset_id: "b", status: "running", done_chunks: 1, total_chunks: 5, eta_seconds: 7200 },
+      { dataset_id: "a", status: "running", done_chunks: 2, total_chunks: 10, eta_seconds: "600" },
+      { dataset_id: "b", status: "running", done_chunks: 1, total_chunks: 5, eta_seconds: "7200" },
       { dataset_id: "c", status: "done", done_chunks: 9, total_chunks: 9 }
     ]);
     expect(summary).toEqual({ datasets: 2, doneChunks: 3, totalChunks: 15, etaText: "约 2 小时" });
@@ -649,7 +649,7 @@ describe("seedSummary", () => {
   });
 
   it("都不能估计时写估算中", () => {
-    const summary = seedSummary([{ status: "running", done_chunks: 0, total_chunks: 4, eta_seconds: 0 }]);
+    const summary = seedSummary([{ status: "running", done_chunks: 0, total_chunks: 4, eta_seconds: "0" }]);
     expect(seedSummaryText(summary!)).toBe("1 个数据集 · 已完成 0/4 分块 · 预计剩余估算中");
   });
 });

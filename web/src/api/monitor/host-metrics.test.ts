@@ -47,7 +47,7 @@ describe("host monitor wire conversion", () => {
         ],
         top_processes: [
           { pid: 11, name: "moox-storage-primary", cpu_percent: 340.4, cpu_available: true, rss_bytes: "5368709120" },
-          { pid: 12, name: "fresh", rss_bytes: 1048576 }
+          { pid: 12, name: "fresh", rss_bytes: "1048576" }
         ]
       }
     } as any);

@@ -84,8 +84,8 @@ export interface RouteGroup {
   service: string;
   address: string;
   port: string;
-  timeout: number | string;
-  maxBody: number | string;
+  timeout: number;
+  maxBody: number;
   callers: string[];
   methods: HostGatewayRoute[];
 }
@@ -99,8 +99,8 @@ export function groupRoutes(routes: HostGatewayRoute[], caller = "", method = ""
       route.component_id,
       route.service_path,
       route.address,
-      route.timeout_ms || 0,
-      route.max_body_bytes || 0
+      Number(route.timeout_ms) || 0,
+      Number(route.max_body_bytes) || 0
     ]);
     let group = groups.get(key);
     if (!group) {
@@ -110,8 +110,8 @@ export function groupRoutes(routes: HostGatewayRoute[], caller = "", method = ""
         service: route.service_path,
         address: route.address,
         port: route.address.match(/:(\d+)$/)?.[1] || route.address,
-        timeout: route.timeout_ms || 0,
-        maxBody: route.max_body_bytes || 0,
+        timeout: Number(route.timeout_ms) || 0,
+        maxBody: Number(route.max_body_bytes) || 0,
         callers: [],
         methods: []
       };

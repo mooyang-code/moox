@@ -52,6 +52,17 @@ describe("buildViewFilterExprs 数值比较", () => {
       ])
     ).toBeUndefined();
   });
+
+  it("整数列的纯整数原样发送，超过 2^53 也不丢精度", () => {
+    const spec = buildViewFilterExprs([
+      { fieldName: "trade_num", operator: "gt", value: " 9007199254740993 ", valueType: 2 },
+      { fieldName: "trade_num", operator: "lt", value: "1e3", valueType: 2 }
+    ]);
+    expect(spec?.groups[0].conds).toEqual([
+      { column: "trade_num", op: 3, values: [{ int_value: "9007199254740993" }] },
+      { column: "trade_num", op: 5, values: [{ int_value: "1000" }] }
+    ]);
+  });
 });
 
 describe("buildViewFilterFieldOptions 指定搜索列", () => {

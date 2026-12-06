@@ -97,7 +97,7 @@
     <p class="member-section__hint">
       启用时加列，不自动补算历史（需要时到「补算」手动提交）；停用保留结果列。已启用的因子需先停用才能编辑定义或移除。固定参数（可变成员的默认参数）加成员之后不再改，要换参数请另加一个成员。
     </p>
-    <p v-if="props.info.last_run?.last_period_time" class="member-section__hint">
+    <p v-if="props.info.last_run && hasInt64(props.info.last_run.last_period_time)" class="member-section__hint">
       最近周期 {{ formatPeriod(props.info.last_run.last_period_time, displayZone) }}，{{
         barLagText(props.info.factor_task.frequency, props.info.last_run)
       }}
@@ -128,6 +128,7 @@ import {
   memberCounts,
   memberPeriodState
 } from "./compute-tasks-model";
+import { hasInt64 } from "@/utils/int64";
 
 defineOptions({ name: "FactorMemberSection" });
 

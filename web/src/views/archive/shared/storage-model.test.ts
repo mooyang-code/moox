@@ -53,7 +53,12 @@ describe("磁盘", () => {
   });
 
   it("暂停领取以 worker 自报为准", () => {
-    const low = { disk_total_bytes: 100 * GiB, disk_used_bytes: 96 * GiB, disk_free_bytes: 4 * GiB, min_free_bytes: 5 * GiB };
+    const low = {
+      disk_total_bytes: String(100 * GiB),
+      disk_used_bytes: String(96 * GiB),
+      disk_free_bytes: String(4 * GiB),
+      min_free_bytes: String(5 * GiB)
+    };
     const paused = diskStatus({ ...low, claim_paused: true });
     expect(paused?.insufficient).toBe(true);
     expect(paused?.warning).toBe("磁盘空间不足（可用低于下限 5 GB），已暂停领取新运行");
@@ -63,11 +68,11 @@ describe("磁盘", () => {
   });
 
   it("下限没上报时提示不带数值；总量为 0 时不显示", () => {
-    expect(diskStatus({ disk_total_bytes: 100, disk_free_bytes: 0 })?.insufficient).toBe(false);
-    expect(diskStatus({ disk_total_bytes: 100, disk_free_bytes: 0, claim_paused: true })?.warning).toBe(
+    expect(diskStatus({ disk_total_bytes: "100", disk_free_bytes: "0" })?.insufficient).toBe(false);
+    expect(diskStatus({ disk_total_bytes: "100", disk_free_bytes: "0", claim_paused: true })?.warning).toBe(
       "磁盘空间不足（可用低于下限），已暂停领取新运行"
     );
-    expect(diskStatus({ disk_total_bytes: 0 })).toBeNull();
+    expect(diskStatus({ disk_total_bytes: "0" })).toBeNull();
     expect(diskStatus(undefined)).toBeNull();
   });
 });

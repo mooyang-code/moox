@@ -587,7 +587,7 @@ export interface SummarizeAccountPnlReq {
   end_time?: string;
 }
 
-/** 收益拆解。proto3 的零值不出现在 JSON 里：没有的数组就是空，没有的布尔就是 false */
+/** 收益拆解。 */
 export interface SummarizeAccountPnlRsp {
   ret_info: RetInfo;
   /** 手续费，按手续费资产分别汇总，不折算；正数是支付 */

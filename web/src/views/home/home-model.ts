@@ -15,6 +15,7 @@ import { formatInstant, fullTime, marketTime, relativeMs, relativeTime, toInstan
 import { durationText, toSeconds } from "@/utils/duration";
 import { classify, statusLabel, type Tone } from "@/views/ops/monitor/health-display";
 import { severityTone } from "@/views/ops/monitor/monitor-model";
+import { hasInt64 } from "@/utils/int64";
 
 export type HomeTarget = string | StrategyLink;
 
@@ -131,7 +132,7 @@ export function factorRows(sets: FactorTaskInfo[], spaceId: string, nowMs: numbe
     .map(info => {
       const set = info.factor_task;
       const health = taskHealth(set, info.last_run);
-      const behindSeconds = info.last_run?.last_period_time ? runBarLag(set.frequency, info.last_run).seconds : null;
+      const behindSeconds = hasInt64(info.last_run?.last_period_time) ? runBarLag(set.frequency, info.last_run).seconds : null;
       // last_period_time 是数据坐标的 Unix 秒
       const periodOpenSeconds = toSeconds(info.last_run?.last_period_time);
       const periodOpenMs = periodOpenSeconds ? periodOpenSeconds * 1000 : null;

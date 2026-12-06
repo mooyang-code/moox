@@ -25,7 +25,7 @@ function instant(value: unknown): string {
   return value === undefined || value === null || value === "" ? "0" : String(value);
 }
 
-function normalizeStrategy(value: any): Strategy {
+function normalizeStrategy(value: Partial<Strategy> | null | undefined): Strategy {
   return {
     strategy_id: value?.strategy_id ?? "",
     name: value?.name ?? "",
@@ -74,7 +74,7 @@ function normalizeRequirement(value: TaskRequirementWire | undefined): StrategyT
   };
 }
 
-function normalizeInstance(value: any): StrategyInstance {
+function normalizeInstance(value: Partial<StrategyInstance> | null | undefined): StrategyInstance {
   return {
     instance_id: value?.instance_id ?? "",
     strategy_id: value?.strategy_id ?? "",
@@ -95,7 +95,7 @@ function normalizeInstance(value: any): StrategyInstance {
   };
 }
 
-function normalizeTarget(value: any): InstrumentWeight {
+function normalizeTarget(value: Partial<InstrumentWeight> | null | undefined): InstrumentWeight {
   return {
     instrument_id: value?.instrument_id ?? "",
     target_weight: value?.target_weight ?? "0",
@@ -104,7 +104,7 @@ function normalizeTarget(value: any): InstrumentWeight {
   };
 }
 
-function normalizeResult(value: any): StrategyResult {
+function normalizeResult(value: Partial<StrategyResult> | null | undefined): StrategyResult {
   return {
     result_id: value?.result_id ?? "",
     instance_id: value?.instance_id ?? "",
@@ -125,7 +125,7 @@ function normalizeResult(value: any): StrategyResult {
   };
 }
 
-function normalizeItem(value: any): StrategyResultItem {
+function normalizeItem(value: Partial<StrategyResultItem> | null | undefined): StrategyResultItem {
   return {
     rule_id: value?.rule_id ?? "",
     instrument_id: value?.instrument_id ?? "",
@@ -139,14 +139,14 @@ function normalizeItem(value: any): StrategyResultItem {
   };
 }
 
-function normalizeReplay(value: any): Replay {
+function normalizeReplay(value: Partial<Replay> | null | undefined): Replay {
   return {
     replay_id: value?.replay_id ?? "",
     strategy_id: value?.strategy_id ?? "",
     dsl_yaml: value?.dsl_yaml ?? "",
     space_id: value?.space_id ?? "",
     tasks: Object.fromEntries(
-      Object.entries(value?.tasks ?? {}).map(([market, task]: [string, any]) => [
+      Object.entries(value?.tasks ?? {}).map(([market, task]) => [
         market,
         { factor_task_id: task?.factor_task_id ?? "", dataset_id: task?.dataset_id ?? "" }
       ])
@@ -171,7 +171,7 @@ function normalizeReplay(value: any): Replay {
   };
 }
 
-function normalizeReplayBar(value: any): ReplayBar {
+function normalizeReplayBar(value: Partial<ReplayBar> | null | undefined): ReplayBar {
   return {
     bar_end_time: instant(value?.bar_end_time),
     status: value?.status ?? "",
@@ -220,7 +220,7 @@ function normalizePageResult(value: PageResult | undefined, fallback: { page: nu
   };
 }
 
-function callStrategy<Req extends object, Rsp extends Record<string, any>>(method: string, request: Req): Promise<Rsp> {
+function callStrategy<Req extends object, Rsp>(method: string, request: Req): Promise<Rsp> {
   return call<Req, Rsp>("strategy", method, request);
 }
 
@@ -474,7 +474,7 @@ export async function listReplayBars(replay_id: string, params: Page & { brief?:
   };
 }
 
-function normalizeReplayInstrumentEvent(raw: any): ReplayInstrumentEvent {
+function normalizeReplayInstrumentEvent(raw: Partial<ReplayInstrumentEvent> | null | undefined): ReplayInstrumentEvent {
   return {
     bar_end_time: instant(raw?.bar_end_time),
     bar_start_time: instant(raw?.bar_start_time),
@@ -507,7 +507,7 @@ export async function cancelReplay(replay_id: string) {
   return normalizeReplay(response.replay);
 }
 
-function normalizeHidden(value: any): DisplayHidden {
+function normalizeHidden(value: Partial<DisplayHidden> | null | undefined): DisplayHidden {
   return { categories: value?.categories ?? [], members: value?.members ?? [], columns: value?.columns ?? [] };
 }
 

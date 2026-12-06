@@ -69,7 +69,7 @@ export function datasetKey(item: { dataset_id?: string; frequency?: string }) {
  * 只有超出预期（与后端阈值一致：超过 15 分钟落后、超过 1 小时已停）时才带上时长。
  */
 export function inspectionInfo(
-  record: { inspected_until?: string; inspect_lag_seconds?: number | string },
+  record: { inspected_until?: string; inspect_lag_seconds?: string },
   zone: string,
   nowMs = Date.now()
 ) {
@@ -291,7 +291,7 @@ export function streamPeriodText(stat: {
   expected?: number;
   missing?: number;
   suspected?: number;
-  commit_done_ms?: number | string;
+  commit_done_ms?: string;
   committed?: boolean;
 }) {
   const arrived = `${stat.arrived || 0}/${stat.expected || 0}`;
