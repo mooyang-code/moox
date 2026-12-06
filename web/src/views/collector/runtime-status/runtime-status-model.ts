@@ -312,11 +312,11 @@ export function seedStatusText(status?: string) {
   return seedStatuses[status || ""] || status || "未知";
 }
 
-/** 预计剩余：约 N 分钟 / 约 N 小时 M 分钟 / 约 N 天；0 或缺失表示不能估计，写“估算中”。不足 1 分钟按 1 分钟。 */
+/** 预计剩余：先取整到分钟（不足 1 分钟按 1 分钟）再写“约 N 分钟 / 约 N 小时 M 分”；0 或缺失表示不能估计，写“估算中”。 */
 export function seedEtaText(etaSeconds?: number | string) {
   const seconds = Number(etaSeconds || 0);
   if (!(seconds > 0)) return "估算中";
-  return `约 ${durationText(Math.max(seconds, 60))}`;
+  return `约 ${durationText(Math.max(Math.round(seconds / 60), 1) * 60)}`;
 }
 
 /** 进度百分比，向下取整，分块总数为 0 时为 0。 */

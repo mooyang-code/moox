@@ -324,6 +324,8 @@ describe("历史补齐", () => {
     expect(seedEtaText(undefined)).toBe("估算中");
     expect(seedEtaText(20)).toBe("约 1 分钟");
     expect(seedEtaText(1800)).toBe("约 30 分钟");
+    // 先取整到分钟，不出现“约 2 分 13 秒”这种过细的估计
+    expect(seedEtaText(133)).toBe("约 2 分钟");
     expect(seedEtaText("5400")).toBe("约 1 小时 30 分");
     expect(seedPercent({ done_chunks: 1, total_chunks: 3 })).toBe(33);
     expect(seedPercent({ done_chunks: 0, total_chunks: 0 })).toBe(0);
