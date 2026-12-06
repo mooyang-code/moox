@@ -366,20 +366,6 @@ func (g *workerGroup) WaitContext(ctx context.Context) error {
 // Wait 等待所有异步分块结束（进程退出时调用）。
 func (b *Backfiller) Wait() { b.workers.Wait() }
 
-// splitGap 把一段缺口拆成每块至多 MaxChunkBars 根的分块。
-func splitGap(gap Gap, frequency marketdata.Frequency) [][2]time.Time {
-	var parts [][2]time.Time
-	for from := gap.From; from.Before(gap.To); {
-		to := advanceBars(frequency, from, MaxChunkBars)
-		if to.After(gap.To) {
-			to = gap.To
-		}
-		parts = append(parts, [2]time.Time{from, to})
-		from = to
-	}
-	return parts
-}
-
 // chunkID 是分块的稳定标识。
 func chunkID(jobID, datasetID, frequency, subject string, from time.Time) string {
 	return fmt.Sprintf("bf|%s|%s|%s|%s|%d", jobID, datasetID, frequency, subject, from.Unix())
@@ -430,7 +416,7 @@ func (b *Backfiller) submit(ctx context.Context, request JobRequest, source stri
 	if b == nil || b.Checker == nil || b.Store == nil {
 		return "", 0, fmt.Errorf("backfiller is not initialized")
 	}
-	result, err := b.Checker.Check(ctx, Request{SpaceID: request.SpaceID, DatasetID: request.DatasetID, SubjectID: request.SubjectID, From: request.From, To: request.To, AssumeMissing: request.Force, IncludeOpenBar: request.IncludeOpenBar})
+	result, err := b.Checker.Check(ctx, Request{SpaceID: request.SpaceID, DatasetID: request.DatasetID, SubjectID: request.SubjectID, From: request.From, To: request.To, AssumeMissing: request.Force, IncludeOpenBar: request.IncludeOpenBar, MaxGapBars: MaxChunkBars})
 	if err != nil {
 		return "", 0, err
 	}
@@ -480,31 +466,17 @@ func (b *Backfiller) gapsWithTask(ctx context.Context, request JobRequest, gaps 
 	return kept, nil
 }
 
-// createJob 把缺口拆成分块并保存作业，返回作业 ID 与分块数。作业没写频率时，若全部缺口属于同一频率就补上。
+// createJob 把缺口保存成作业，一个缺口一个分块，返回作业 ID 与分块数。作业没写频率时，若全部缺口属于同一频率就补上。
+// 缺口由检查按 MaxGapBars = MaxChunkBars 截好（每段至多这么多根应有的 K 线），分块起点都是应有的 K 线，
+// 不按墙上时间再拆：交易时段市场的日线按墙上天数拆会让分块起点落在周末，补写通知在因子时间轴上找不到格点。
 func (b *Backfiller) createJob(ctx context.Context, job store.BackfillJob, gaps []Gap, maxChunks int) (string, int, error) {
-	return b.createJobWith(ctx, job, gaps, maxChunks, false)
-}
-
-// createJobWith 的 merged 为真表示缺口已按分块拆好（历史补齐跨休市区间合并，每段至多 MaxChunkBars 根应有的 K 线），
-// 一个缺口就是一个分块，不再按墙上时间拆。
-func (b *Backfiller) createJobWith(ctx context.Context, job store.BackfillJob, gaps []Gap, maxChunks int, merged bool) (string, int, error) {
 	jobID := uuid.NewString()
 	job.JobID = jobID
 	frequencies := map[string]bool{}
-	var chunks []store.BackfillChunk
+	chunks := make([]store.BackfillChunk, 0, len(gaps))
 	for _, gap := range gaps {
 		frequencies[gap.Frequency] = true
-		frequency, err := marketdata.ParseFrequency(gap.Frequency)
-		if err != nil {
-			return "", 0, err
-		}
-		parts := [][2]time.Time{{gap.From, gap.To}}
-		if !merged {
-			parts = splitGap(gap, frequency)
-		}
-		for _, part := range parts {
-			chunks = append(chunks, store.BackfillChunk{DatasetID: gap.DatasetID, Frequency: gap.Frequency, SubjectID: gap.SubjectID, From: part[0], To: part[1], ChunkID: chunkID(jobID, gap.DatasetID, gap.Frequency, gap.SubjectID, part[0])})
-		}
+		chunks = append(chunks, store.BackfillChunk{DatasetID: gap.DatasetID, Frequency: gap.Frequency, SubjectID: gap.SubjectID, From: gap.From, To: gap.To, ChunkID: chunkID(jobID, gap.DatasetID, gap.Frequency, gap.SubjectID, gap.From)})
 	}
 	if len(chunks) > maxChunks {
 		return "", 0, fmt.Errorf("%w: %d chunks (limit %d)", errTooManyChunks, len(chunks), maxChunks)
