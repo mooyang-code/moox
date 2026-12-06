@@ -248,6 +248,7 @@ function clearFilters() {
 // 本页签自己的参数：筛选、页码、打开的详情（detail，和因子页同名）。和别的页签共用同一个 query，只改自己的键。
 // 页签容器不用 keep-alive：切到别的页签即卸载，切回来重新挂载时从 URL 读回筛选与页码。
 const OWN_KEYS = ["keyword", "dataType", "enabled", "page", "detail"];
+const onTasksTab = () => !route.query.tab || route.query.tab === "tasks";
 
 function ownQuery(): Record<string, string> {
   const query: Record<string, string> = {};
@@ -259,9 +260,14 @@ function ownQuery(): Record<string, string> {
   return query;
 }
 
+/**
+ * 写回本页签的参数。和别的页签一样写明 tab=tasks：没写 tab 直接打开的链接，清筛选、关详情后地址里也有 tab，
+ * 之后切空间（只保留 tab）、刷新都停在采集任务。只在本页签可见时写，迟到的回调不会把人拉回这个页签。
+ */
 function syncListQuery() {
-  const others = Object.fromEntries(Object.entries(route.query).filter(([key]) => !OWN_KEYS.includes(key)));
-  const next = { ...others, ...ownQuery() };
+  if (!onTasksTab()) return;
+  const others = Object.fromEntries(Object.entries(route.query).filter(([key]) => key !== "tab" && !OWN_KEYS.includes(key)));
+  const next = { ...others, tab: "tasks", ...ownQuery() };
   const current = Object.fromEntries(Object.entries(route.query).map(([key, value]) => [key, queryText(value)]));
   if (JSON.stringify(next, Object.keys(next).sort()) === JSON.stringify(current, Object.keys(current).sort())) return;
   void router.replace({ path: "/collector/tasks", query: next });
@@ -295,8 +301,6 @@ function syncDetailFromQuery() {
   if (detailVisible.value && detailData.value?.task_id === id) return;
   void openDetailById(id);
 }
-
-const onTasksTab = () => !route.query.tab || route.query.tab === "tasks";
 
 watch(
   () => route.query,

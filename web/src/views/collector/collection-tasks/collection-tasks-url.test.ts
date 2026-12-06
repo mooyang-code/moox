@@ -85,7 +85,7 @@ describe("采集任务页的 URL 状态", () => {
     );
   });
 
-  it("URL 带 detail 时打开详情；目标不在当前页时单独取；关掉抽屉后 URL 去掉 detail，别的参数保留", async () => {
+  it("URL 带 detail 时打开详情；目标不在当前页时单独取；关掉抽屉后 URL 去掉 detail、写明 tab，别的参数保留", async () => {
     ctx.route.query = { detail: "t9", resultTask: "r1" };
     await mountPage();
     expect(api.GetTaskDetail).toHaveBeenCalledWith({ space_id: "crypto", task_id: "t9" });
@@ -94,8 +94,24 @@ describe("采集任务页的 URL 状态", () => {
     expect(document.querySelector(".arco-drawer-footer")).toBeNull();
     (document.querySelector(".arco-drawer-close-btn") as HTMLElement).click();
     await flushPromises();
-    expect(ctx.route.query.detail).toBeUndefined();
-    expect(ctx.route.query.resultTask).toBe("r1");
+    // 没写 tab 直接打开的链接：关掉详情后写上 tab=tasks，之后切空间（只保留 tab）也停在采集任务
+    expect(ctx.route.query).toEqual({ resultTask: "r1", tab: "tasks" });
+  });
+
+  it("清空筛选后地址里只剩 tab=tasks；不在采集任务页签时不写地址", async () => {
+    ctx.route.query = { keyword: "btc" };
+    await mountPage();
+    const vm = wrapper.vm as unknown as { filters: { keyword: string }; search(): void };
+    vm.filters.keyword = "";
+    vm.search();
+    expect(ctx.route.query).toEqual({ tab: "tasks" });
+
+    // 已切到别的页签（迟到的回调）：不把人拉回采集任务
+    ctx.replace.mockClear();
+    ctx.route.query = { tab: "results" };
+    await flushPromises();
+    vm.search();
+    expect(ctx.replace).not.toHaveBeenCalled();
   });
 
   it("在当前页的任务直接打开，不再单独取", async () => {
