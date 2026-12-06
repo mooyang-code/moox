@@ -113,7 +113,7 @@ func (s *Service) BuildDigest(
 		// 都来自唯一的组合权益函数，同一屏里不会出现两个口径的总权益。
 		if !sched.RedactAmount {
 			if exposure.TotalEquityIncomplete {
-				b.WriteString("- 总权益：暂无（有成员还没同步出有效权益）\n")
+				b.WriteString("- 总权益：暂无（没有启用成员，或有成员还没同步出有效权益）\n")
 			} else {
 				fmt.Fprintf(&b, "- 总权益：%s %s\n", formatAmount(exposure.TotalEquity), group.settlementAsset)
 			}

@@ -147,7 +147,6 @@ func (r Reading) Describe() string {
 	return fmt.Sprintf("%s：总权益 ÷ 持仓名义 = %.4f，不高于阈值 %s", r.AccountName, r.Value.Float64(), r.Threshold)
 }
 
-// inScope 报告账户是否是监控关心的账户：实盘生产环境、已启用、开通了永续（不管类型是否已知、是否就绪）。
 // unsupportedNote 说明范围内的账户为什么没有被监控（固定文字，没有被跳过时为空串）。
 func unsupportedNote(account store.TradingAccountRecord) string {
 	if !account.MarginMonitorScope() {

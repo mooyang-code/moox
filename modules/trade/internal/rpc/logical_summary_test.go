@@ -24,7 +24,8 @@ func TestListLogicalAccountsIncludesAggregatedPositionCountAnd24hChange(t *testi
 
 	logicalSrv := &LogicalAccountServer{
 		LogicalAccounts: &logicalapp.Service{Store: st, Syncer: noopSyncer{}, Now: func() time.Time { return clock }},
-		// 总权益调唯一的组合权益算法；用例里没有接交易所适配器，ETH 取不到价就沿用成员快照里的权益。
+		// 总权益调唯一的组合权益算法。用例里这 2 个 ETH 不是受管资产（不是系统买入、也没配成保证金币或套利底仓），
+		// 不计入权益、也不用取价，所以总权益就是结算币的 1000。
 		Equity: &equityapp.Service{Store: st, Now: func() time.Time { return now }},
 		Store:  st,
 		Now:    func() time.Time { return now },
