@@ -106,7 +106,7 @@ func (r *PlanReconciler) BackfillReservedConcurrency() int {
 
 // backfillRef 返回某行情市场补采函数在云上的位置（补采函数不分片，在本空间的命名空间里）。
 func (r *PlanReconciler) backfillRef(marketKey, region string) cloud.FunctionRef {
-	return cloud.FunctionRef{AccountID: r.Deploy.CloudAccountID, Region: region, Namespace: tencentenv.PlanNamespace(r.SpaceID), Name: BackfillFunctionName(r.SpaceID, marketKey, region)}
+	return cloud.FunctionRef{Region: region, Namespace: tencentenv.PlanNamespace(r.SpaceID), Name: BackfillFunctionName(r.SpaceID, marketKey, region)}
 }
 
 // backfillSpec 是补采函数的期望内容：不带定时器与采集计划，同步调用，预留并发份内存硬性限制并发实例数。

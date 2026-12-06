@@ -472,7 +472,7 @@ func (h *planHarness) reconciler() *PlanReconciler {
 func (h *planHarness) buildReconciler() *PlanReconciler {
 	return &PlanReconciler{
 		SpaceID: "crypto", Options: testPlanOptions(),
-		Deploy: PlanDeploy{CloudAccountID: testAccount, PackageName: testPackageName, MemoryMB: 64, Networks: map[string]PlanNetwork{"ap-nanjing": {VPCID: "vpc-1", SubnetID: "subnet-1"}},
+		Deploy: PlanDeploy{PackageName: testPackageName, MemoryMB: 64, Networks: map[string]PlanNetwork{"ap-nanjing": {VPCID: "vpc-1", SubnetID: "subnet-1"}},
 			BaseEnvironment: map[string]string{"MOOX_SPACE_ID": "crypto"}},
 		Groups: &GroupBuilder{Tasks: h.tasks, Symbols: h.symbols},
 		Store:  h.store, Storage: h.registrar, Cloud: h.cloud, Entry: testSCFEntryEnvironment, Lateness: h.lateness, Activity: h.activity,

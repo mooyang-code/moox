@@ -32,8 +32,8 @@ const (
 var (
 	baselineRef         = tencentscf.FunctionRef{Region: "ap-singapore", Namespace: "moox-collector", FunctionName: baselineTimerName}
 	baselineBackfillRef = tencentscf.FunctionRef{Region: "ap-singapore", Namespace: "moox-collector", FunctionName: baselineBackfill}
-	timerRef            = FunctionRef{AccountID: baselineAccount, Region: baselineRef.Region, Namespace: baselineRef.Namespace, Name: baselineTimerName}
-	backfillRef         = FunctionRef{AccountID: baselineAccount, Region: baselineRef.Region, Namespace: baselineRef.Namespace, Name: baselineBackfill}
+	timerRef            = FunctionRef{Region: baselineRef.Region, Namespace: baselineRef.Namespace, Name: baselineTimerName}
+	backfillRef         = FunctionRef{Region: baselineRef.Region, Namespace: baselineRef.Namespace, Name: baselineBackfill}
 )
 
 // baselinePath 是金样文件里一条路径的记录。
