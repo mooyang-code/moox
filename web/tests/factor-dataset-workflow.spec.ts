@@ -58,6 +58,11 @@ function member(def: Def, status: Member["status"]): Member {
   };
 }
 
+// 因子引用：全部空间的都返回，每条带任务所属的空间
+function usageOf(item: Member) {
+  return { task_id: item.task_id, space_id: factorTask.space_id, member_key: item.member_key, status: item.status };
+}
+
 function resetState() {
   defs = [
     { ...baseDef, factor_id: "bias", outputs: ["bias_5"] },
@@ -127,17 +132,13 @@ async function mockGateway(route: Route) {
   if (method === "ListFactors") {
     const factors = defs.map(def => ({
       factor: def,
-      usages: members
-        .filter(item => item.factor_id === def.factor_id)
-        .map(item => ({ task_id: item.task_id, status: item.status }))
+      usages: members.filter(item => item.factor_id === def.factor_id).map(usageOf)
     }));
     return route.fulfill({ json: ok({ factors, page_result: { page: 1, size: 200, total: factors.length, has_more: false } }) });
   }
   if (method === "GetFactor") {
     const def = defs.find(item => item.factor_id === body.factor_id);
-    const usages = members
-      .filter(item => item.factor_id === body.factor_id)
-      .map(item => ({ task_id: item.task_id, status: item.status }));
+    const usages = members.filter(item => item.factor_id === body.factor_id).map(usageOf);
     return route.fulfill({ json: ok({ factor: def, usages }) });
   }
   if (method === "CreateFactor") {

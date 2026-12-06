@@ -113,7 +113,7 @@ func TestListUsagesAggregatesAcrossTasks(t *testing.T) {
 	ctx := context.Background()
 	require.NoError(t, s.CreateTask(ctx, testTask("task_1m", domain.TaskStatusEnabled)))
 	second := testTask("task_1h", domain.TaskStatusEnabled)
-	second.Freq, second.ResultDatasetID = "1h", "dataset_factor_prices_1h"
+	second.SpaceID, second.Freq, second.ResultDatasetID = "stockcn", "1h", "dataset_factor_prices_1h"
 	require.NoError(t, s.CreateTask(ctx, second))
 	addTestMember(t, s, "task_1m", "bias", domain.MemberStatusEnabled)
 	addTestMember(t, s, "task_1h", "bias", domain.MemberStatusDisabled)
@@ -122,9 +122,9 @@ func TestListUsagesAggregatesAcrossTasks(t *testing.T) {
 	usages, err := s.ListUsages(ctx, "bias", "unused")
 	require.NoError(t, err)
 	require.Equal(t, []domain.FactorUsage{
-		{TaskID: "task_1h", MemberKey: "bias", Status: domain.MemberStatusDisabled},
-		{TaskID: "task_1m", MemberKey: "bias", Status: domain.MemberStatusEnabled},
-	}, usages["bias"])
+		{TaskID: "task_1h", SpaceID: "stockcn", MemberKey: "bias", Status: domain.MemberStatusDisabled},
+		{TaskID: "task_1m", SpaceID: "crypto", MemberKey: "bias", Status: domain.MemberStatusEnabled},
+	}, usages["bias"], "每条引用带任务所属的空间")
 	require.Empty(t, usages["unused"])
 
 	all, err := s.ListUsages(ctx)

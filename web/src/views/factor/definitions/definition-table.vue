@@ -42,20 +42,29 @@
       </a-table-column>
       <a-table-column title="使用情况" :width="240">
         <template #cell="{ record }">
-          <span v-if="record.otherUsage" class="usage-empty">{{ record.otherUsage }}</span>
-          <span v-else-if="!record.chips.length" class="usage-empty">未被使用</span>
+          <span v-if="!record.chips.length" class="usage-empty">未被使用</span>
           <div v-else class="usage-chips">
-            <button
-              v-for="chip in record.chips"
-              :key="chip.key"
-              type="button"
-              class="usage-chip"
-              :title="`${chip.label}${chip.memberKey ? ` · ${chip.memberKey}` : ''}（${chip.statusLabel}）`"
-              @click.stop="$emit('openTask', chip.taskId)"
-            >
-              <span class="usage-dot" :class="`usage-dot--${chip.status}`"></span>
-              {{ chip.label }}
-            </button>
+            <template v-for="chip in record.chips" :key="chip.key">
+              <!-- 其他空间的引用只标出空间名，不跳转：当前空间里没有这个任务 -->
+              <span
+                v-if="chip.otherSpace"
+                class="usage-chip usage-chip--other"
+                :title="`${chip.label}${chip.memberKey ? ` · ${chip.memberKey}` : ''}（${chip.statusLabel}，切到该空间后可查看）`"
+              >
+                <span class="usage-dot" :class="`usage-dot--${chip.status}`"></span>
+                {{ chip.label }}
+              </span>
+              <button
+                v-else
+                type="button"
+                class="usage-chip"
+                :title="`${chip.label}${chip.memberKey ? ` · ${chip.memberKey}` : ''}（${chip.statusLabel}）`"
+                @click.stop="$emit('openTask', chip.taskId)"
+              >
+                <span class="usage-dot" :class="`usage-dot--${chip.status}`"></span>
+                {{ chip.label }}
+              </button>
+            </template>
           </div>
         </template>
       </a-table-column>
@@ -189,6 +198,12 @@ function onRowClick(record: DefinitionRow, event?: MouseEvent) {
 }
 .usage-chip:hover {
   border-color: rgb(var(--primary-6));
+}
+.usage-chip--other,
+.usage-chip--other:hover {
+  border-style: dashed;
+  border-color: var(--color-border-2);
+  cursor: default;
 }
 .usage-dot {
   width: 6px;

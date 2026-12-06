@@ -399,15 +399,8 @@ func (s *Service) GetFactor(ctx context.Context, req *factorpb.GetFactorReq) (*f
 	if err != nil {
 		return &factorpb.GetFactorRsp{RetInfo: mapErr(err)}, nil
 	}
-	scoped, err := s.scopeUsages(ctx, info.Usages, map[string]string{})
-	if err != nil {
-		return &factorpb.GetFactorRsp{RetInfo: mapErr(err)}, nil
-	}
-	// GetFactor is the one read that always carries the spec.
-	return &factorpb.GetFactorRsp{
-		RetInfo: success(), Factor: factorwire.DefToPB(info.Factor), Usages: usagesToPB(scoped.Usages),
-		OtherSpaceUsageCount: scoped.OtherCount, OtherSpaceEnabledCount: scoped.OtherEnabled,
-	}, nil
+	// GetFactor 是唯一总带表达式原文的读取；引用一律返回全部空间的，每条带任务所属的空间。
+	return &factorpb.GetFactorRsp{RetInfo: success(), Factor: factorwire.DefToPB(info.Factor), Usages: usagesToPB(info.Usages)}, nil
 }
 
 func (s *Service) ListFactors(ctx context.Context, req *factorpb.ListFactorsReq) (*factorpb.ListFactorsRsp, error) {
@@ -427,16 +420,8 @@ func (s *Service) ListFactors(ctx context.Context, req *factorpb.ListFactorsReq)
 	page, size := pageParams(pageFromFactorReq(req))
 	items, total := paginate(factors, page, size)
 	out := make([]*factorpb.FactorInfo, len(items))
-	taskSpaces := map[string]string{}
 	for i, info := range items {
-		scoped, err := s.scopeUsages(ctx, info.Usages, taskSpaces)
-		if err != nil {
-			return &factorpb.ListFactorsRsp{RetInfo: mapErr(err)}, nil
-		}
-		out[i] = &factorpb.FactorInfo{
-			Factor: factorDefToPBListed(info.Factor, includeSpec), Usages: usagesToPB(scoped.Usages),
-			OtherSpaceUsageCount: scoped.OtherCount, OtherSpaceEnabledCount: scoped.OtherEnabled,
-		}
+		out[i] = &factorpb.FactorInfo{Factor: factorDefToPBListed(info.Factor, includeSpec), Usages: usagesToPB(info.Usages)}
 	}
 	return &factorpb.ListFactorsRsp{RetInfo: success(), Factors: out, PageResult: pageResult(page, size, total)}, nil
 }

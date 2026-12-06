@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import type { FactorDef, FactorInfo, FactorUsage } from "@/api/factor/types";
+import type { FactorDef, FactorInfo, FactorTaskInfo, FactorUsage } from "@/api/factor/types";
 import {
   categoryCounts,
   definitionRows,
@@ -10,10 +10,12 @@ import {
   definitionDeleteState,
   definitionEditState,
   filterDefinitions,
-  otherSpaceUsageText,
+  otherSpacesText,
   orderedCategories,
   usageChips,
-  usageCounts
+  usageCounts,
+  usageScope,
+  type UsageScope
 } from "./definitions-model";
 
 const def = (id: string, patch: Partial<FactorDef> = {}): FactorDef => ({
@@ -35,9 +37,28 @@ const info = (id: string, usages: FactorUsage[] = [], patch: Partial<FactorDef> 
   usages
 });
 
+const usage = (taskId: string, spaceId: string, status: FactorUsage["status"], memberKey = "f"): FactorUsage => ({
+  task_id: taskId,
+  space_id: spaceId,
+  member_key: memberKey,
+  status
+});
+
+const spaces = [
+  { space_id: "crypto", name: "加密货币" },
+  { space_id: "stockcn", name: "A股" },
+  { space_id: "hkstock", name: "港股" }
+];
+
+/** 当前空间默认 crypto；任务显示名按 labels 查，查不到回落为任务 ID。 */
+const scopeOf = (spaceId = "crypto", labels: Record<string, string> = {}): UsageScope => {
+  const tasks = Object.entries(labels).map(([task_id, name]) => ({ factor_task: { task_id, name } }) as FactorTaskInfo);
+  return usageScope(spaceId, spaces, tasks, task => task.name);
+};
+
 const items: FactorInfo[] = [
-  info("Bias", [{ task_id: "task_a", status: "enabled" }]),
-  info("Momentum", [{ task_id: "task_b", status: "disabled" }], { factor_type: "cross_section" }),
+  info("Bias", [usage("task_a", "crypto", "enabled", "bias")]),
+  info("Momentum", [usage("task_b", "crypto", "disabled", "momentum")], { factor_type: "cross_section" }),
   info("Idle")
 ];
 
@@ -63,19 +84,26 @@ describe("definitions model", () => {
     expect(byModule.map(item => item.factor.factor_id)).toEqual(["Idle"]);
   });
 
+  it("引用的展示口径：任务名取当前空间的计算任务，空间名取空间列表，找不到时回落为 ID", () => {
+    const scope = scopeOf("crypto", { task_a: "现货K线 · 1m" });
+    expect(scope.spaceId).toBe("crypto");
+    expect(scope.taskLabel("task_a")).toBe("现货K线 · 1m");
+    expect(scope.taskLabel("task_gone")).toBe("task_gone");
+    expect(scope.spaceName("stockcn")).toBe("A股");
+    expect(scope.spaceName("space_gone")).toBe("space_gone");
+  });
+
   it("usage chips carry dataset name · freq and status dot", () => {
-    const labels: Record<string, string> = { task_a: "现货K线 · 1m" };
     const chips = usageChips(
-      [
-        { task_id: "task_a", member_key: "bias", status: "enabled" },
-        { task_id: "task_gone", member_key: "bias__var", status: "disabled" }
-      ],
-      taskId => labels[taskId] ?? taskId
+      [usage("task_a", "crypto", "enabled", "bias"), usage("task_gone", "crypto", "disabled", "bias__var")],
+      scopeOf("crypto", { task_a: "现货K线 · 1m" })
     );
     expect(chips).toEqual([
       {
         key: "task_a/bias",
         taskId: "task_a",
+        spaceId: "crypto",
+        otherSpace: undefined,
         memberKey: "bias",
         label: "现货K线 · 1m",
         status: "enabled",
@@ -85,6 +113,8 @@ describe("definitions model", () => {
       {
         key: "task_gone/bias__var",
         taskId: "task_gone",
+        spaceId: "crypto",
+        otherSpace: undefined,
         memberKey: "bias__var",
         label: "task_gone",
         status: "disabled",
@@ -97,56 +127,104 @@ describe("definitions model", () => {
   it("usage chips show the fixed params of each member", () => {
     const chips = usageChips(
       [
-        { task_id: "task_a", member_key: "ema", status: "enabled", params: { span: 20, warmup: 0 } },
-        { task_id: "task_a", member_key: "ema__20_50000", status: "enabled", params: { warmup: 50000, span: 20 } }
+        { ...usage("task_a", "crypto", "enabled", "ema"), params: { span: 20, warmup: 0 } },
+        { ...usage("task_a", "crypto", "enabled", "ema__20_50000"), params: { warmup: 50000, span: 20 } }
       ],
-      () => "5m 计算任务"
+      scopeOf("crypto", { task_a: "5m 计算任务" })
     );
     expect(chips.map(chip => chip.paramsText)).toEqual(["span=20, warmup=0", "span=20, warmup=50000"]);
     expect(chips.map(chip => chip.key)).toEqual(["task_a/ema", "task_a/ema__20_50000"]);
   });
 
+  it("其他空间的引用标出空间名和任务 ID，不用当前空间的任务名", () => {
+    const chips = usageChips(
+      [
+        usage("task_a", "crypto", "enabled", "bias"),
+        usage("task_s", "stockcn", "disabled", "bias"),
+        usage("task_x", "space_gone", "enabled", "bias")
+      ],
+      scopeOf("crypto", { task_a: "现货K线 · 1m", task_s: "不该用到" })
+    );
+    expect(chips.map(chip => [chip.label, chip.spaceId, chip.otherSpace])).toEqual([
+      ["现货K线 · 1m", "crypto", undefined],
+      ["A股 · task_s", "stockcn", "A股"],
+      ["space_gone · task_x", "space_gone", "space_gone"]
+    ]);
+  });
+
+  it("同一份引用换了当前空间就重新区分本空间与其他空间（编辑页切换空间后芯片据此刷新）", () => {
+    const usages = [usage("task_a", "crypto", "enabled", "bias"), usage("task_s", "stockcn", "enabled", "bias")];
+    const view = (spaceId: string, labels: Record<string, string>) =>
+      usageChips(usages, scopeOf(spaceId, labels)).map(chip => [chip.label, chip.otherSpace]);
+    expect(view("crypto", { task_a: "现货K线 · 1m" })).toEqual([
+      ["现货K线 · 1m", undefined],
+      ["A股 · task_s", "A股"]
+    ]);
+    expect(view("stockcn", { task_s: "A股日线 · 1d" })).toEqual([
+      ["加密货币 · task_a", "加密货币"],
+      ["A股日线 · 1d", undefined]
+    ]);
+  });
+
+  it("还没选空间时全部引用按其他空间展示", () => {
+    const [chip] = usageChips(items[0].usages, scopeOf(""));
+    expect(chip).toMatchObject({ otherSpace: "加密货币", label: "加密货币 · task_a" });
+    expect(definitionEditState(items[0], scopeOf(""))).toEqual({
+      disabled: true,
+      reason: "空间「加密货币」有 1 个启用中的成员在用，需先到对应空间停用"
+    });
+  });
+
   it("edit locked when any enabled usage, with reason", () => {
-    const locked = definitionEditState(items[0]);
-    expect(locked.disabled).toBe(true);
-    expect(locked.reason).toContain("需先停用");
-    expect(definitionEditState(items[1]).disabled).toBe(false);
+    expect(definitionEditState(items[0], scopeOf())).toEqual({ disabled: true, reason: "被启用中的计算任务使用，需先停用" });
+    expect(definitionEditState(items[1], scopeOf()).disabled).toBe(false);
   });
 
   it("delete locked when any usage, with reason", () => {
-    expect(definitionDeleteState(items[0]).disabled).toBe(true);
-    expect(definitionDeleteState(items[1])).toMatchObject({ disabled: true });
-    expect(definitionDeleteState(items[1]).reason).toContain("从计算任务中移除");
+    expect(definitionDeleteState(items[0], scopeOf()).disabled).toBe(true);
+    expect(definitionDeleteState(items[1], scopeOf())).toEqual({
+      disabled: true,
+      reason: "仍被计算任务使用，需先从计算任务中移除"
+    });
   });
 
-  it("其他空间在用时：启用的挡编辑和删除，停用的只挡删除", () => {
-    const foreign = (enabled: number, total: number) => ({
-      usages: [],
-      other_space_enabled_count: enabled,
-      other_space_usage_count: total
-    });
-    expect(definitionEditState(foreign(2, 3))).toEqual({
+  it("其他空间在用时：启用的挡编辑和删除，停用的只挡删除，说明里写出空间名", () => {
+    const foreign = {
+      usages: [usage("t1", "stockcn", "enabled"), usage("t2", "hkstock", "enabled"), usage("t3", "stockcn", "disabled", "f__5")]
+    };
+    expect(definitionEditState(foreign, scopeOf())).toEqual({
       disabled: true,
-      reason: "其他空间有 2 个启用中的成员在用，需先在那个空间停用"
+      reason: "空间「A股」「港股」有 2 个启用中的成员在用，需先到对应空间停用"
     });
-    expect(definitionDeleteState(foreign(2, 3))).toEqual({
+    expect(definitionDeleteState(foreign, scopeOf())).toEqual({
       disabled: true,
-      reason: "其他空间有 3 个成员在用，需先在那个空间移除"
+      reason: "空间「A股」「港股」有 3 个成员在用，需先到对应空间移除"
     });
-    expect(definitionEditState(foreign(0, 1)).disabled).toBe(false);
-    expect(definitionDeleteState(foreign(0, 1)).disabled).toBe(true);
+    const disabledOnly = { usages: [usage("t3", "stockcn", "disabled")] };
+    expect(definitionEditState(disabledOnly, scopeOf())).toEqual({ disabled: false, reason: "" });
+    expect(definitionDeleteState(disabledOnly, scopeOf())).toEqual({
+      disabled: true,
+      reason: "空间「A股」有 1 个成员在用，需先到对应空间移除"
+    });
+  });
+
+  it("当前空间只有停用成员、其他空间有启用成员：编辑按其他空间说明，删除按当前空间说明", () => {
+    const mixed = { usages: [usage("t1", "crypto", "disabled"), usage("t2", "stockcn", "enabled")] };
+    expect(definitionEditState(mixed, scopeOf()).reason).toBe("空间「A股」有 1 个启用中的成员在用，需先到对应空间停用");
+    expect(definitionDeleteState(mixed, scopeOf()).reason).toBe("仍被计算任务使用，需先从计算任务中移除");
   });
 
   it("只有其他空间在用的因子算作在用：计数、筛选和说明一致", () => {
-    const foreignOnly = { factor: def("f9"), usages: [], other_space_usage_count: 2 } as never;
+    const foreignOnly = info("f9", [usage("t1", "stockcn", "disabled"), usage("t2", "stockcn", "disabled", "f__5")]);
     expect(usageCounts([foreignOnly])).toEqual({ all: 1, using: 1, idle: 0 });
-    expect(filterDefinitions([foreignOnly], { keyword: "", type: "", usage: "idle", category: "" } as never)).toEqual([]);
-    expect(otherSpaceUsageText(foreignOnly)).toBe("其他空间有 2 个成员在用");
+    expect(filterDefinitions([foreignOnly], { keyword: "", type: "", usage: "idle" })).toEqual([]);
+    expect(otherSpacesText(foreignOnly.usages, scopeOf())).toBe("空间「A股」");
+    expect(otherSpacesText(items[0].usages, scopeOf())).toBe("");
   });
 
   it("unused definition can be edited and deleted", () => {
-    expect(definitionEditState(items[2])).toEqual({ disabled: false, reason: "" });
-    expect(definitionDeleteState(items[2])).toEqual({ disabled: false, reason: "" });
+    expect(definitionEditState(items[2], scopeOf())).toEqual({ disabled: false, reason: "" });
+    expect(definitionDeleteState(items[2], scopeOf())).toEqual({ disabled: false, reason: "" });
   });
 });
 
@@ -223,13 +301,20 @@ describe("定义表格与批量移动", () => {
         updated_at: "t1",
         params: [{ name: "window", type: "int", min: 2, max: 120, default_value: 14 }]
       }),
-      usages: [{ task_id: "s1", status: "enabled" }]
+      usages: [usage("s1", "crypto", "enabled", "rsi")]
     };
-    const [row] = definitionRows([item], [{ category_id: "momentum", name: "动量类" }], id => `任务 ${id}`);
+    const [row] = definitionRows([item], [{ category_id: "momentum", name: "动量类" }], scopeOf("crypto", { s1: "任务 s1" }));
     expect(row).toMatchObject({ factor_id: "Rsi", updated_at: "t1", category: "动量类", paramNames: "window" });
     expect(row.chips[0].label).toBe("任务 s1");
     expect(row.edit.disabled).toBe(true);
     expect(row.remove.disabled).toBe(true);
+  });
+
+  it("表格行按完整的引用列表判断：只被其他空间引用时也挡住编辑和删除", () => {
+    const [row] = definitionRows([info("Rsi", [usage("s9", "stockcn", "enabled", "rsi")])], [], scopeOf());
+    expect(row.chips[0]).toMatchObject({ otherSpace: "A股", label: "A股 · s9" });
+    expect(row.edit).toEqual({ disabled: true, reason: "空间「A股」有 1 个启用中的成员在用，需先到对应空间停用" });
+    expect(row.remove).toEqual({ disabled: true, reason: "空间「A股」有 1 个成员在用，需先到对应空间移除" });
   });
 
   it("逐个移动，中途失败就停止", async () => {

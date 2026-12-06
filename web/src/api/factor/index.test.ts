@@ -184,11 +184,11 @@ describe("FactorMgr factor-set API", () => {
     call.mockResolvedValueOnce({
       ret_info: { code: 0, msg: "" },
       factor: { factor_id: "f1" },
-      usages: [{ task_id: "set-1", status: "enabled" }]
+      usages: [{ task_id: "set-1", space_id: "crypto", member_key: "f1", status: "enabled" }]
     });
     const rsp = await getFactor("f1");
     expect(call).toHaveBeenLastCalledWith("GetFactor", { factor_id: "f1" });
-    expect(rsp.usages).toEqual([{ task_id: "set-1", status: "enabled" }]);
+    expect(rsp.usages).toEqual([{ task_id: "set-1", space_id: "crypto", member_key: "f1", status: "enabled" }]);
   });
 
   it("sets factor-set status and cancels recalculation", async () => {

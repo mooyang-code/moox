@@ -596,7 +596,7 @@ func TestListFactorsWithAndWithoutTask(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, all, 2)
 	require.Empty(t, all[0].Usages) // loose sorts first
-	require.Equal(t, []domain.FactorUsage{{TaskID: testTaskID(), MemberKey: "momentum", Status: domain.MemberStatusEnabled, Params: map[string]float64(nil)}}, all[1].Usages)
+	require.Equal(t, []domain.FactorUsage{{TaskID: testTaskID(), SpaceID: "crypto", MemberKey: "momentum", Status: domain.MemberStatusEnabled, Params: map[string]float64(nil)}}, all[1].Usages)
 
 	inSet, err := svc.ListFactors(context.Background(), testTaskID(), domain.MemberStatusDisabled)
 	require.NoError(t, err)
