@@ -136,7 +136,7 @@ func TestConsoleResponsesAlwaysCarryTraceID(t *testing.T) {
 	r := browserRequest(t, current, "/api/admin/monitor/GetHealthOverview", "", []byte(`{}`))
 	r.Header.Set(tracecontext.Header, "forward-1")
 	rr := serve(r)
-	require.NotEmpty(t, rr.Header().Get("trpc-ret"))
+	require.Contains(t, rr.Body.String(), "ret_info", "转发出错也是 HTTP 200 + ret_info")
 	require.Equal(t, "forward-1", rr.Header().Get(tracecontext.Header))
 	require.Equal(t, "forward-1", forwarded)
 }
@@ -279,7 +279,6 @@ func TestConsoleUsesGeneratedLocalHandlersAndVerifiedUserContext(t *testing.T) {
 	rr = httptest.NewRecorder()
 	router.ServeHTTP(rr, browserRequest(t, auth.Session{ID: implementation.sid}, "/api/admin/auth/GetUserInfo", "", []byte(`{}`)))
 	require.Equal(t, http.StatusOK, rr.Code)
-	require.Empty(t, rr.Header().Get("trpc-ret"))
 	require.Equal(t, 2, implementation.calls)
 }
 
