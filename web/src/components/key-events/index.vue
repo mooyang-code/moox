@@ -70,6 +70,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
+import { serverNow } from "@/api/http";
 import { logCenterApi, type LogRow } from "@/api/logcenter";
 import { opsLogTracePath } from "@/router/links";
 import { createLatestRequestGuard } from "@/utils/latest-request";
@@ -114,29 +115,40 @@ const selected = ref<LogRow | null>(null);
 const filters = ref({ event: "", range: null as [number, number] | null });
 
 const scope = computed<EventScope>(() => (props.global ? { global: true } : props.spaceId ? { spaceId: props.spaceId } : {}));
-const logsql = computed(() => keyEventsLogsQL(filters.value.event ? [filters.value.event] : props.events, scope.value));
-const span = computed(() => {
-  const range = filters.value.range;
-  const end = range ? range[1] : Date.now();
-  return { start_at: String(range ? range[0] : end - RETENTION_MS), end_at: String(end) };
-});
+// shown 是当次查询用的条件与时间范围：翻页要接着用同一份，不能重新算（算出来的区间会往后挪，接不上游标）。
+const shown = ref({ start_at: "", end_at: "", logsql: "" });
 
-async function fetchPage(from: string) {
-  return logCenterApi.query({
-    ...span.value,
-    logsql: logsql.value,
-    limit: props.pageSize,
-    order: "desc",
-    cursor: from || undefined
-  });
+/** 服务端的现在：浏览器时钟可能不准，按最近一次响应的 Date 头换算。 */
+function nowMs() {
+  return serverNow() ?? Date.now();
+}
+
+/**
+ * 每次查询现算条件与时间范围。时间范围不能用 computed：没选范围时终点是“现在”，
+ * 而“现在”不是响应式依赖，computed 求值一次就再也不失效（本页签被 keep-alive 缓存着不销毁），
+ * 之后新产生的事件就全查不到了。
+ */
+function buildQuery() {
+  const range = filters.value.range;
+  const end = range ? range[1] : nowMs();
+  return {
+    start_at: String(range ? range[0] : end - RETENTION_MS),
+    end_at: String(end),
+    logsql: keyEventsLogsQL(filters.value.event ? [filters.value.event] : props.events, scope.value)
+  };
 }
 
 async function load() {
   const request = guard.begin();
+  const query = buildQuery();
   loading.value = true;
+  // 上一次翻页还在途时它的 isLatest() 已经为假，不会自己收尾，这里一并复位免得按钮一直转圈。
+  loadingMore.value = false;
   try {
-    const data = await fetchPage("");
+    const data = await logCenterApi.query({ ...query, limit: props.pageSize, order: "desc" });
     if (!request.isLatest()) return;
+    // 查成功才换条件：失败时列表还是旧的，翻页要继续用旧条件。
+    shown.value = query;
     rows.value = data.rows ?? [];
     hasMore.value = !!data.has_more;
     cursor.value = data.next_cursor ?? "";
@@ -152,18 +164,20 @@ async function load() {
 }
 
 async function loadMore() {
+  if (!cursor.value || loading.value || loadingMore.value) return;
   const request = guard.begin();
   loadingMore.value = true;
   try {
-    const data = await fetchPage(cursor.value);
+    const data = await logCenterApi.query({ ...shown.value, limit: props.pageSize, order: "desc", cursor: cursor.value });
     if (!request.isLatest()) return;
     rows.value = [...rows.value, ...(data.rows ?? [])];
     hasMore.value = !!data.has_more;
     cursor.value = data.next_cursor ?? "";
+    loadError.value = "";
   } catch (error) {
     if (request.isLatest()) loadError.value = error instanceof Error && error.message ? error.message : "请稍后重试";
   } finally {
-    if (request.isLatest()) loadingMore.value = false;
+    loadingMore.value = false;
   }
 }
 
@@ -174,7 +188,7 @@ function search() {
 /** 按追踪号查这条事件前后的程序日志。 */
 function openTrace(row: LogRow) {
   selected.value = null;
-  void router.push(opsLogTracePath(row.trace_id ?? "", toInstantMs(row.logged_at) ?? Date.now()));
+  void router.push(opsLogTracePath(row.trace_id ?? "", toInstantMs(row.logged_at) ?? nowMs()));
 }
 
 watch(
