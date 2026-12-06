@@ -3,9 +3,9 @@
   "summary": {
     "components": 17,
     "services": 24,
-    "methods": 311,
-    "read_only_methods": 142,
-    "retryable_methods": 146,
+    "methods": 307,
+    "read_only_methods": 141,
+    "retryable_methods": 145,
     "callers": 20,
     "principals": 1
   },
@@ -228,22 +228,10 @@
           "timeout_ms": 330000
         },
         {
-          "name": "CreateCloudAccount",
-          "read_only": false,
-          "retryable": false,
-          "timeout_ms": 5000
-        },
-        {
           "name": "CreateTask",
           "read_only": false,
           "retryable": false,
           "timeout_ms": 5000
-        },
-        {
-          "name": "DeleteCloudAccount",
-          "read_only": false,
-          "retryable": false,
-          "timeout_ms": 25000
         },
         {
           "name": "DeleteCloudFunctions",
@@ -321,12 +309,6 @@
           "name": "InitPackageUpload",
           "read_only": false,
           "retryable": false,
-          "timeout_ms": 5000
-        },
-        {
-          "name": "ListCloudAccounts",
-          "read_only": true,
-          "retryable": true,
           "timeout_ms": 5000
         },
         {
@@ -457,12 +439,6 @@
         },
         {
           "name": "TriggerFetchPlan",
-          "read_only": false,
-          "retryable": false,
-          "timeout_ms": 5000
-        },
-        {
-          "name": "UpdateCloudAccount",
           "read_only": false,
           "retryable": false,
           "timeout_ms": 5000
@@ -2120,9 +2096,7 @@
       "trpc.moox.collector.CollectMgr/ClearSourceAbsences",
       "trpc.moox.collector.CollectMgr/ClearSubjectExclusions",
       "trpc.moox.collector.CollectMgr/CompletePackageUpload",
-      "trpc.moox.collector.CollectMgr/CreateCloudAccount",
       "trpc.moox.collector.CollectMgr/CreateTask",
-      "trpc.moox.collector.CollectMgr/DeleteCloudAccount",
       "trpc.moox.collector.CollectMgr/DeleteFunctionPackage",
       "trpc.moox.collector.CollectMgr/DeleteTask",
       "trpc.moox.collector.CollectMgr/DisableTask",
@@ -2135,7 +2109,6 @@
       "trpc.moox.collector.CollectMgr/GetTaskList",
       "trpc.moox.collector.CollectMgr/GetTaskResultInventory",
       "trpc.moox.collector.CollectMgr/InitPackageUpload",
-      "trpc.moox.collector.CollectMgr/ListCloudAccounts",
       "trpc.moox.collector.CollectMgr/ListCloudFunctions",
       "trpc.moox.collector.CollectMgr/ListCloudRegions",
       "trpc.moox.collector.CollectMgr/ListFunctionPackages",
@@ -2151,7 +2124,6 @@
       "trpc.moox.collector.CollectMgr/SetSubjectExclusions",
       "trpc.moox.collector.CollectMgr/SubmitKlineBackfill",
       "trpc.moox.collector.CollectMgr/SubmitKlineResampleJob",
-      "trpc.moox.collector.CollectMgr/UpdateCloudAccount",
       "trpc.moox.collector.CollectMgr/UpdateTask",
       "trpc.moox.factor.FactorMgr/ActivateUdf",
       "trpc.moox.factor.FactorMgr/AddTaskMember",
@@ -2415,9 +2387,7 @@
       "trpc.moox.collector.CollectMgr/ClearSubjectExclusions",
       "trpc.moox.collector.CollectMgr/CompletePackageUpload",
       "trpc.moox.collector.CollectMgr/ControlLifecycle",
-      "trpc.moox.collector.CollectMgr/CreateCloudAccount",
       "trpc.moox.collector.CollectMgr/CreateTask",
-      "trpc.moox.collector.CollectMgr/DeleteCloudAccount",
       "trpc.moox.collector.CollectMgr/DeleteCloudFunctions",
       "trpc.moox.collector.CollectMgr/DeleteFunctionPackage",
       "trpc.moox.collector.CollectMgr/DeleteTask",
@@ -2431,7 +2401,6 @@
       "trpc.moox.collector.CollectMgr/GetTaskList",
       "trpc.moox.collector.CollectMgr/GetTaskResultInventory",
       "trpc.moox.collector.CollectMgr/InitPackageUpload",
-      "trpc.moox.collector.CollectMgr/ListCloudAccounts",
       "trpc.moox.collector.CollectMgr/ListCloudFunctions",
       "trpc.moox.collector.CollectMgr/ListCloudRegions",
       "trpc.moox.collector.CollectMgr/ListFunctionPackages",
@@ -2454,7 +2423,6 @@
       "trpc.moox.collector.CollectMgr/SubmitKlineResampleJob",
       "trpc.moox.collector.CollectMgr/SyncSubjects",
       "trpc.moox.collector.CollectMgr/TriggerFetchPlan",
-      "trpc.moox.collector.CollectMgr/UpdateCloudAccount",
       "trpc.moox.collector.CollectMgr/UpdateTask",
       "trpc.moox.eventbus.EventBusMgr/GetConsumer",
       "trpc.moox.eventbus.EventBusMgr/GetOverview",

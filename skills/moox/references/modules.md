@@ -26,7 +26,7 @@
 ## 采集
 
 - **做什么**：按采集任务定时拉取或经 WebSocket 推送 K 线，写入 Storage；巡检缺口、补采、K 线合成（重采样）、每小时同步交易所标的。
-- **在哪**：Collector 在管理台机，云账号、代码包与云函数也由它管理（没有单独的云函数进程）；`collector-stream`（WS 推送与本地执行端）在交易机；可选的腾讯云 SCF 函数按地域部署。
+- **在哪**：Collector 在管理台机，代码包与云函数也由它管理（没有单独的云函数进程）；`collector-stream`（WS 推送与本地执行端）在交易机；可选的腾讯云 SCF 函数按地域部署。
 - **常用**：
 
 ```bash
@@ -54,7 +54,7 @@
 - 云函数由 Collector 的对账器按采集计划自动建、自动修，不需要手工创建或部署：`collector function package`（构建代码包）、`upload`（构建或使用现成的包并只上传，落后的函数自动升级）、
   `list`（现场读回计划里的函数与期望比对，`--drift` 只看不一致的；本空间命名空间 `moox-<空间>-plan` 里不在计划中的函数单列为计划外，定时器已被停掉）、`delete`（按名字或前缀删函数，只在本空间的命名空间里找，默认只预览；`--namespace`、`--region` 只删这个命名空间、地域里的；计划里的函数删掉后下一轮重建）、
   `probe-egress`（取各采集函数此刻的公网出口 IP）、`inspect|attach-vpc|invoke`（直调腾讯云 SCF 检查网络配置、绑定 VPC 子网或直接调用函数）。
-- 云账号与代码包：`collector account list|regions|delete`、`collector package list|delete`；云账号的新建与修改在管理台“数据采集 › 采集运行”的“运行状态”页签里的“云账号”对话框，初始账号由 `setup init` 登记。
+- 代码包与地域：`collector package list|delete`、`collector cloud regions`；云配置全系统只有 `moox.toml` 的 `[scf_plan.cloud_account]` 那一份（账号 ID、密钥 ID、COS 地域与桶），改完重新部署 Collector 生效，没有接口也没有页面能改。
   换过云账号之后，旧账号下建的函数 Collector 管不到，`collector function delete` 也删不到，用 `collector function inspect` 查出来再到腾讯云控制台手工删。
 - **OKX 行情**（crypto，内置数据源，但没有默认标签与任务）：先建自动标签，再按标签建任务。标签属性 `market_type` 写 `spot` 或 `swap`、`sync.source=okx`、`sync.exclude_categories=non_crypto,stablecoin`（去掉股票、商品合约与稳定币），例如
 

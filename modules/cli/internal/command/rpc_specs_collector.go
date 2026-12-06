@@ -5,10 +5,9 @@ import (
 	"os/user"
 )
 
-// 采集（CollectMgr）规格命令：任务、运行状态、采集计划、K 线检查与补采、K 线合成、标的排除与状态、历史补齐、下架登记、数据类型、云账号与代码包。
+// 采集（CollectMgr）规格命令：任务、运行状态、采集计划、K 线检查与补采、K 线合成、标的排除与状态、历史补齐、下架登记、数据类型、代码包与云函数地域。
 // 另有含本地逻辑的手写命令：collector task create|delete|delete-result、collector fetch-plan pause、
 // collector subjects sync、collector ingest-mode get|set、collector function package|upload|list|delete|probe-egress|inspect|attach-vpc|invoke。
-// 云账号的新建与修改在管理台做（初始账号由 setup init 登记）。
 
 const collectMgr = "trpc.moox.collector.CollectMgr"
 
@@ -25,7 +24,7 @@ func cliOperatorName() string {
 func init() {
 	rpcGroupShort["collector data-type"] = "采集数据类型配置"
 	rpcGroupShort["collector delist"] = "标的下架：手工登记（自动发现由 Collector 的下架检测负责）"
-	rpcGroupShort["collector account"] = "云账号（只登记密钥 ID 与 COS 桶；新建与修改在管理台“数据采集 › 采集运行”的“运行状态”页签里的“云账号”对话框）"
+	rpcGroupShort["collector cloud"] = "云函数地域（云配置本身在 moox.toml 的 [scf_plan.cloud_account]，改完重新部署）"
 	rpcGroupShort["collector package"] = "云函数代码包（上传用 collector function upload）"
 	rpcGroupShort["collector kline"] = "K 线完整性检查与补采"
 	rpcGroupShort["collector fetch-plan"] = "采集计划：查看、暂停、恢复与重新登记"
@@ -109,11 +108,7 @@ func init() {
 		rpcSpec{Path: []string{"collector", "delist", "register"}, Destructive: true, NoSpace: true, Short: "手工登记标的下架，补漏报或演练（会发布“标的即将下架”事件，Trade 随即禁止买入，到 T−24h 自动卖出策略持有的仓位；默认只预览，--yes 前向用户确认标的和下架时间；演练用 --paper-only）", Service: collectMgr, Method: "RegisterDelistNotice",
 			Flags: []rpcFlag{reqFlag("exchange", "exchange", "交易所，小写：binance、okx"), reqFlag("market", "market", "市场：spot 现货、swap 永续"), reqFlag("symbol", "exchange_symbol", "交易所代码，如 FOOUSDT、FOO-USDT-SWAP"),
 				instantFlag("delist-at", "delist_at", "下架时刻（RFC3339，如 2026-12-10T08:00:00Z）", true), boolFlag("paper-only", "paper_only", "仅模拟盘：只处理模拟盘组合，用于演练")}},
-		rpcSpec{Path: []string{"collector", "account", "list"}, Short: "列出云账号（不含密钥明文）", Service: collectMgr, Method: "ListCloudAccounts", NoSpace: true},
-		rpcSpec{Path: []string{"collector", "account", "regions"}, Short: "列出腾讯云函数可用的地域", Service: collectMgr, Method: "ListCloudRegions", NoSpace: true},
-		rpcSpec{Path: []string{"collector", "account", "delete"}, Destructive: true, NoSpace: true, Service: collectMgr, Method: "DeleteCloudAccount",
-			Short: "删除云账号登记（默认只预览，--yes 才执行；还被 scf_plan 引用、还有代码包或名下还有函数时拒绝。旧账号下建的函数 collector function delete 删不到，要用 collector function inspect 查出来再到腾讯云控制台手工删）",
-			Flags: []rpcFlag{reqFlag("account-id", "account_id", "云账号 ID")}},
+		rpcSpec{Path: []string{"collector", "cloud", "regions"}, Short: "列出腾讯云函数可用的地域", Service: collectMgr, Method: "ListCloudRegions", NoSpace: true},
 		rpcSpec{Path: []string{"collector", "package", "list"}, Short: "列出云函数代码包（按上传先后倒序，每个包名保留最新 3 个）", Service: collectMgr, Method: "ListFunctionPackages", NoSpace: true},
 		rpcSpec{Path: []string{"collector", "package", "delete"}, Destructive: true, Short: "删除代码包（先删 COS 对象再删记录；默认只预览，--yes 才执行）", Service: collectMgr, Method: "DeleteFunctionPackage", NoSpace: true,
 			Flags: []rpcFlag{reqFlag("package-id", "package_id", "代码包 ID")}},

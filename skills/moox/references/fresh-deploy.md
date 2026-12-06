@@ -88,7 +88,7 @@ $CLI setup install --file ./moox.toml --source-dir $WT --binary-dir $WT/bin-linu
 | 7 | `setup deploy --host trading`，再 `--host factor` | 交易机（Trade、出口代理、collector-stream，网关开外部入口）；因子机（因子引擎、归档 worker）排最后 |
 | 8 | 等全部组件就绪 | 各台的本机 `/readyz`，最长 5 分钟 |
 | 9 | 自动导入待恢复的告警渠道备份 | 若本机存在带“卸载后待导入”标记的 `moox.backup`，在完整初始化前按地址幂等覆盖导入告警渠道（`MonitorMgr.ImportNotificationChannels`），两部分都完成后清掉待导入标记；无备份则跳过并提示 |
-| 10 | `setup init` | 默认云账号密钥（只建不改）、告警渠道只读检查（为空时提醒）、云账户、云函数代码包、登录校验、输出管理台入口地址（这些要等 Collector、Monitor 起来） |
+| 10 | `setup init` | 默认云账号密钥（只建不改）、告警渠道只读检查（为空时提醒）、云函数代码包、登录校验、输出管理台入口地址（这些要等 Collector、Monitor 起来） |
 | 11 | `setup start --space-id crypto` | 启动空间，导入默认因子任务与示例策略 |
 | 12 | `doctor bootstrap --node <主机>` | 逐台启用主机执行安装后自检（本机探测 + Monitor 上报、就绪与严重告警，失败报错 `doctor_failed` 并中止，不进入验收） |
 | 13 | `setup verify --space-id crypto` | 按空间验收真实数据；通过后在控制机部署根写出完成标记 `install-complete.json` |
@@ -141,7 +141,7 @@ sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keyc
 
 ### A 股空间（stockcn）
 
-`config init` 第一步验证密钥时同时取到账号 AppId，识别服务器时拿到它们的 VPC、子网与私网 IP，据此自动生成 `[scf_plan]`：配了交易机且存储机开着外部入口时默认生成 crypto 的首尔（`ap-seoul`）、东京（`ap-tokyo`）公网地域（经公网直写存储机 11004 加速首次接入历史补齐，`setup firewall` 自动放行 11004）；同时为 stockcn 生成 VPC 云函数计划，函数入口优先选存储服务器所在地域（函数与 Storage 同地域，写入全程走内网），存储服务器不可用时退而选其他开了外部入口（`external_entry = true`）且有可用 VPC 的主机（如交易服务器）（云账号引用 Admin 里的 `tencent-default`，代码包桶 `moox-scf-<管理台地域>-<AppId>` 首次上传时自动创建）；没有任何可用入口主机时不生成 stockcn、要手工补（入口主机要有可绑定的 VPC、所在地域支持云函数、同地域的其他主机在同一个 VPC），子用户没有 CAM 读权限取不到 AppId 时整个 `[scf_plan]` 都不生成（页面会提示）。只有生成 stockcn VPC 计划时才给入口主机写 `private_address`。`setup init` 据此登记云账号。
+`config init` 第一步验证密钥时同时取到账号 AppId，识别服务器时拿到它们的 VPC、子网与私网 IP，据此自动生成 `[scf_plan]`：配了交易机且存储机开着外部入口时默认生成 crypto 的首尔（`ap-seoul`）、东京（`ap-tokyo`）公网地域（经公网直写存储机 11004 加速首次接入历史补齐，`setup firewall` 自动放行 11004）；同时为 stockcn 生成 VPC 云函数计划，函数入口优先选存储服务器所在地域（函数与 Storage 同地域，写入全程走内网），存储服务器不可用时退而选其他开了外部入口（`external_entry = true`）且有可用 VPC 的主机（如交易服务器）（`[scf_plan.cloud_account]` 的密钥 ID 引用 Admin 里的 `tencent-default`，代码包桶 `moox-scf-<管理台地域>-<AppId>` 首次上传时自动创建）；没有任何可用入口主机时不生成 stockcn、要手工补（入口主机要有可绑定的 VPC、所在地域支持云函数、同地域的其他主机在同一个 VPC），子用户没有 CAM 读权限取不到 AppId 时整个 `[scf_plan]` 都不生成（页面会提示）。只有生成 stockcn VPC 计划时才给入口主机写 `private_address`。
 
 `setup start --space-id stockcn` 的前提是 `[scf_plan]` 打开并配了 stockcn（见 `moox.toml.example`：`[[scf_plan.spaces]] space_id = "stockcn"`，`markets.equity` 写入口主机所在地域，优先存储机所在地域，该地域要有写了 `external_entry = true`、配了 `private_address` 的主机）。它依次：
 
@@ -203,8 +203,8 @@ A 股按交易时段推进：每个交易日 48 期（09:30～11:25、13:00～14
 
 1. **配置**：`$CLI setup validate --file ./moox.toml` 通过。
 2. **进程与库**：`$CLI setup status --file ./moox.toml`、`$CLI doctor bootstrap --file ./moox.toml --node control` 的组件清单与 `[deployments]` 一致。
-   主机装了 `sqlite3` 时只读看表：Collector 库（`/data/moox/data/collector/moox_collector.db`）有 `t_collector_series_timeline`、`t_collector_cloud_accounts`、`t_collector_function_packages`。命令形如 `$CLI host exec --host control -- sqlite3 -readonly <库文件> .tables`。
-3. **云账号与代码包**：`$CLI collector account list` 有一条云账号；`$CLI collector package list` 有可用（`available`）的代码包（全局一份，全部配置了云函数的空间共用）。
+   主机装了 `sqlite3` 时只读看表：Collector 库（`/data/moox/data/collector/moox_collector.db`）有 `t_collector_series_timeline`、`t_collector_function_packages`（云账号不入库）。命令形如 `$CLI host exec --host control -- sqlite3 -readonly <库文件> .tables`。
+3. **代码包**：`$CLI collector package list` 有可用（`available`）的代码包（全局一份，全部配置了云函数的空间共用）；云配置看 `moox.toml` 的 `[scf_plan.cloud_account]`。
 4. **自动接管与计划外函数**（验收前先不清腾讯云上已有的函数）：
    ```bash
    $CLI setup start --file ./moox.toml --source-dir $WT --space-id stockcn
@@ -238,7 +238,7 @@ A 股按交易时段推进：每个交易日 48 期（09:30～11:25、13:00～14
    $CLI collector function list --space-id stockcn
    ```
    暂停命令返回完成时全部定时器已停用，5 分钟后复查仍是停用（没有后台操作把它重新打开）；恢复后一轮内全部启用。在计划还没生效、函数还在创建时再做一遍，结果相同。
-10. **代码包升级**：`$CLI collector function upload --version <新版本> --collector-root $WT/modules/collector`（代码包为全局一份，默认复用登记的云账号）之后几分钟内，`collector function list --space-id <空间>` 里全部函数的代码包变成新版本，期间采集不中断（有缺口由自动补采补上）。
+10. **代码包升级**：`$CLI collector function upload --version <新版本> --collector-root $WT/modules/collector`（代码包为全局一份，用配置里那一份云配置）之后几分钟内，`collector function list --space-id <空间>` 里全部函数的代码包变成新版本，期间采集不中断（有缺口由自动补采补上）。
 11. **重启续做**：在第 4 步计划还没生效时重启 Collector，计划仍然走完，腾讯云上没有重复或残缺的函数。
 12. **监控**：在管理台“系统设置 › 密钥管理”停用云账号密钥，Monitor 报“调用腾讯云失败”，恢复密钥后告警消除（这一步要用户在管理台操作）。
 13. **依赖边界**（在仓库里）：

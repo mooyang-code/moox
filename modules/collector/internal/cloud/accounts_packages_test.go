@@ -45,7 +45,7 @@ func (g *fakeGateway) Invoke(_ context.Context, service, method string, req, rsp
 // Collector 经网关调 SecretMgr 的专用方法 GetCloudCredential 读云账号密钥；被拒绝、不完整都报错。
 func TestGatewayCredentialsUseDedicatedSecretMgrMethod(t *testing.T) {
 	ctx := context.Background()
-	account := store.CloudAccount{AccountID: "account-a", Provider: "tencent", CredentialSecretID: "cloud-secret"}
+	account := Account{AccountID: "account-a", CredentialSecretID: "cloud-secret"}
 	gateway := &fakeGateway{response: &adminpb.GetCloudCredentialRsp{RetInfo: &adminpb.RetInfo{Code: adminpb.ErrorCode_SUCCESS}, Credential: &adminpb.CloudCredential{KeyId: "AKIDfake", SecretValue: "skey"}}}
 	credential, err := (&GatewayCredentials{Gateway: gateway}).Resolve(ctx, account)
 	require.NoError(t, err)
@@ -63,35 +63,27 @@ func TestGatewayCredentialsUseDedicatedSecretMgrMethod(t *testing.T) {
 	_, err = (&GatewayCredentials{Gateway: &fakeGateway{err: errors.New("网关不通")}}).Resolve(ctx, account)
 	require.ErrorContains(t, err, "网关不通")
 
-	// 不是腾讯云账号或没登记密钥 ID：不去问 SecretMgr。
+	// 配置不完整（缺账号 ID 或密钥 ID）：不去问 SecretMgr。
 	unused := &fakeGateway{}
-	for _, bad := range []store.CloudAccount{{AccountID: "a", Provider: "aliyun", CredentialSecretID: "s"}, {AccountID: "a", Provider: "tencent"}} {
+	for _, bad := range []Account{{CredentialSecretID: "s"}, {AccountID: "a"}} {
 		_, err := (&GatewayCredentials{Gateway: unused}).Resolve(ctx, bad)
 		require.Error(t, err)
 	}
 	require.Empty(t, unused.calls)
 }
 
-// 云账号只支持腾讯云、必须登记密钥 ID；账号下还有代码包时不能删。
-func TestAccountsValidateAndRefuseDeletingAccountWithPackages(t *testing.T) {
+// 云配置必填账号 ID 与密钥 ID；代码包的 COS 桶、地域也只认配置里的那一份。
+func TestAccountValidateAndPackagesNeedTheConfiguredBucket(t *testing.T) {
 	ctx := context.Background()
 	db := openTestStore(t)
-	accounts := NewAccounts(db)
-	require.ErrorContains(t, accounts.Save(ctx, store.CloudAccount{AccountID: "a", Provider: "aliyun", CredentialSecretID: "s"}), "腾讯云")
-	require.ErrorContains(t, accounts.Save(ctx, store.CloudAccount{AccountID: "a"}), "密钥 ID")
-	require.ErrorContains(t, accounts.Save(ctx, store.CloudAccount{CredentialSecretID: "s"}), "云账号 ID")
-	require.NoError(t, accounts.Save(ctx, store.CloudAccount{AccountID: " a ", CredentialSecretID: "s"}))
-	account, err := accounts.Get(ctx, "a")
-	require.NoError(t, err)
-	require.Equal(t, "tencent", account.Provider)
+	require.ErrorContains(t, Account{CredentialSecretID: "s"}.Validate(), "云账号 ID")
+	require.ErrorContains(t, Account{AccountID: "a"}.Validate(), "密钥 ID")
+	require.NoError(t, Account{AccountID: "a", CredentialSecretID: "s"}.Validate())
 
-	require.NoError(t, db.FunctionPackages().Upsert(ctx, store.FunctionPackage{PackageID: "p1", PackageName: "collector", CloudAccountID: "a"}))
-	require.ErrorIs(t, accounts.Delete(ctx, "a"), ErrAccountInUse)
-	require.NoError(t, db.FunctionPackages().Delete(ctx, "p1"))
-	require.NoError(t, accounts.Delete(ctx, "a"))
-	listed, err := accounts.List(ctx)
-	require.NoError(t, err)
-	require.Empty(t, listed)
+	// 没配 COS 桶与地域时上传代码包要报错，不会去问密钥。
+	noBucket := NewPackages(db, Account{AccountID: "a", CredentialSecretID: "s"}, fakeCredentials{})
+	_, err := noBucket.InitUpload(ctx, UploadRequest{PackageName: "collector", Version: "v1", Runtime: "Go1"})
+	require.ErrorContains(t, err, "COS")
 }
 
 // fakeObjects 是内存里的 COS：记下对象，按预设让删除失败。
@@ -128,9 +120,8 @@ func (o *fakeObjects) Delete(_ context.Context, key string) error {
 func newTestPackages(t *testing.T) (*Packages, *store.Store, *fakeObjects) {
 	t.Helper()
 	db := openTestStore(t)
-	require.NoError(t, db.CloudAccounts().Upsert(context.Background(), store.CloudAccount{AccountID: "account-a", Provider: "tencent", CredentialSecretID: "s", COSRegion: "ap-guangzhou", COSBucket: "fake-bucket"}))
 	objects := &fakeObjects{objects: map[string]bool{}}
-	packages := NewPackages(db, fakeCredentials{}, "account-a")
+	packages := NewPackages(db, testAccount(), fakeCredentials{})
 	packages.objects = func(bucket, region string, _ Credential) objectStore {
 		require.Equal(t, "fake-bucket", bucket)
 		require.Equal(t, "ap-guangzhou", region)
@@ -143,7 +134,7 @@ func newTestPackages(t *testing.T) (*Packages, *store.Store, *fakeObjects) {
 func TestPackageUploadRegistersPendingThenAvailable(t *testing.T) {
 	ctx := context.Background()
 	packages, db, objects := newTestPackages(t)
-	noAccount := NewPackages(db, fakeCredentials{}, "")
+	noAccount := NewPackages(db, Account{}, fakeCredentials{})
 	_, err := noAccount.InitUpload(ctx, UploadRequest{PackageName: "collector", Version: "v1", Runtime: "Go1"})
 	require.ErrorContains(t, err, "云账号")
 	upload, err := packages.InitUpload(ctx, UploadRequest{PackageName: "collector", Version: "v1", Runtime: "Go1"})
@@ -180,7 +171,7 @@ func TestPackageCleanupKeepsNewestThreePerNameAndDropsStalePending(t *testing.T)
 	add := func(id, name, status string, created time.Time) {
 		key := "moox/cloud-packages/" + id + ".zip"
 		objects.objects[key] = true
-		require.NoError(t, db.FunctionPackages().Upsert(ctx, store.FunctionPackage{PackageID: id, PackageName: name, CloudAccountID: "account-a", COSRegion: "ap-guangzhou", COSBucket: "fake-bucket", COSPath: key, Status: status, CreateTime: created}))
+		require.NoError(t, db.FunctionPackages().Upsert(ctx, store.FunctionPackage{PackageID: id, PackageName: name, COSPath: key, Status: status, CreateTime: created}))
 	}
 	recent := now.Add(-time.Hour)
 	for _, id := range []string{"c1", "c2", "c3", "c4", "c5"} {

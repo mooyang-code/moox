@@ -25,7 +25,7 @@ var collectorPackageFlags collectorPackageOptions
 
 var collectorCmd = &cobra.Command{
 	Use:   "collector",
-	Short: "采集：任务、运行状态、补采与合成、标的、采集方式、云函数、云账号与代码包",
+	Short: "采集：任务、运行状态、补采与合成、标的、采集方式、云函数与代码包",
 	Run: func(cmd *cobra.Command, args []string) {
 		_ = cmd.Help()
 	},

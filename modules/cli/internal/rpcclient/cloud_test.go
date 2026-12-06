@@ -22,44 +22,14 @@ func spaceTestClient(server *httptest.Server, spaceID string) *Client {
 	return &Client{Gateway: testfixture.HandlerGateway{Handler: server.Config.Handler}, SpaceID: spaceID}
 }
 
-// 云账号走 Collector；provider 在客户端过滤（Collector 只登记腾讯云）。
-func TestListCloudAccountsCallsCollectorAndFiltersProvider(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "/api/admin/collector/ListCloudAccounts", r.URL.Path)
-		_, _ = w.Write([]byte(`{"ret_info":{"code":0},"accounts":[{"account_id":"a1","provider":"tencent"},{"account_id":"a2","provider":"other"}]}`))
-	}))
-	defer server.Close()
-	accounts, err := collectorTestClient(server).ListCloudAccounts(context.Background(), "tencent")
-	require.NoError(t, err)
-	require.Len(t, accounts, 1)
-	assert.Equal(t, "a1", accounts[0].GetAccountId())
-}
-
-func TestCreateCloudAccountSendsTheWholeAccount(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "/api/admin/collector/CreateCloudAccount", r.URL.Path)
-		var body struct {
-			Account map[string]any `json:"account"`
-		}
-		require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
-		assert.Equal(t, "tencent-scf", body.Account["account_id"])
-		assert.Equal(t, "ap-singapore", body.Account["cos_region"])
-		_, _ = w.Write([]byte(`{"ret_info":{"code":0},"account":{"account_id":"tencent-scf"}}`))
-	}))
-	defer server.Close()
-	account, err := collectorTestClient(server).CreateCloudAccount(context.Background(), &collectorpb.CloudAccount{AccountId: "tencent-scf", CosRegion: "ap-singapore"})
-	require.NoError(t, err)
-	assert.Equal(t, "tencent-scf", account.GetAccountId())
-}
-
 // 返回码非 0 或缺 ret_info 都是错误，消息里带上 Collector 给的原因。
 func TestCollectorCloudCallsRejectFailedOrIncompleteResponses(t *testing.T) {
 	for response, want := range map[string]string{
-		`{"ret_info":{"code":409,"msg":"云账号 a1 已存在"}}`: "已存在",
-		`{"accounts":[]}`: "ret_info",
+		`{"ret_info":{"code":409,"msg":"代码包 pkg-1 不在等待上传"}}`: "不在等待上传",
+		`{"packages":[]}`: "ret_info",
 	} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(response)) }))
-		_, err := collectorTestClient(server).ListCloudAccounts(context.Background(), "")
+		_, err := collectorTestClient(server).ListFunctionPackages(context.Background())
 		server.Close()
 		require.ErrorContains(t, err, want)
 	}

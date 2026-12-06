@@ -32,10 +32,6 @@ func TestMethodSpacePolicyThreeTierMatrix(t *testing.T) {
 		{"storage", "QueryTimeSeriesRows", servicecatalog.SpacePolicyRequired},
 
 		// Collector 全局方法 vs 空间内方法
-		{"collector", "ListCloudAccounts", servicecatalog.SpacePolicyGlobal},
-		{"collector", "CreateCloudAccount", servicecatalog.SpacePolicyGlobal},
-		{"collector", "UpdateCloudAccount", servicecatalog.SpacePolicyGlobal},
-		{"collector", "DeleteCloudAccount", servicecatalog.SpacePolicyGlobal},
 		{"collector", "ListCloudRegions", servicecatalog.SpacePolicyGlobal},
 		{"collector", "InitPackageUpload", servicecatalog.SpacePolicyGlobal},
 		{"collector", "CompletePackageUpload", servicecatalog.SpacePolicyGlobal},

@@ -383,7 +383,7 @@ func TestCollectorCloudMethodsHaveACommandOrAReason(t *testing.T) {
 		covered[spec.key()] = strings.Join(spec.Path, " ")
 	}
 	for _, method := range []string{
-		"ListCloudAccounts", "CreateCloudAccount", "UpdateCloudAccount", "DeleteCloudAccount", "ListCloudRegions",
+		"ListCloudRegions",
 		"InitPackageUpload", "CompletePackageUpload", "ListFunctionPackages", "DeleteFunctionPackage",
 		"ListCloudFunctions", "DeleteCloudFunctions", "ProbeFunctionEgress",
 	} {

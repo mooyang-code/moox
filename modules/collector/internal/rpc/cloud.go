@@ -12,111 +12,23 @@ import (
 	"github.com/mooyang-code/moox/packages/tencentenv"
 )
 
-// CloudDeps 是云账号、代码包、云函数相关方法用到的能力（Collector 直接调腾讯云，见 internal/cloud）。
+// CloudDeps 是代码包、云函数相关方法用到的能力（Collector 直接调腾讯云，见 internal/cloud）。
+// 云账号只有配置里那一份（scf_plan.cloud_account），没有接口读写。
 type CloudDeps struct {
-	Accounts *cloud.Accounts
 	Packages *cloud.Packages
-	// AccountInUse 判断云账号还在不在用（被 scf_plan 引用、云上还有它建的函数）；返回非空错误表示不能删。代码包由 Accounts.Delete 检查。
-	AccountInUse func(ctx context.Context, accountID string) error
 	// Reconcilers 按空间找到采集计划对账器：列出、删除、探测云函数都经它（删除经操作表）。
 	Reconcilers *fetchplan.Reconcilers
 }
 
-// SetCloud 注入云账号、代码包与云函数相关方法用到的能力。
+// SetCloud 注入代码包与云函数相关方法用到的能力。
 func (s *Service) SetCloud(deps CloudDeps) { s.cloud = deps }
 
 const (
-	errNoCloudAccounts = "Collector 没有配置云账号管理"
 	errNoCloudPackages = "Collector 没有配置代码包管理"
 	errNoReconcilers   = "Collector 没有配置采集计划对账器"
 )
 
-// ----- 云账号 -----
-
-// ListCloudAccounts 返回全部云账号。
-func (s *Service) ListCloudAccounts(ctx context.Context, _ *pb.ListCloudAccountsReq) (*pb.ListCloudAccountsRsp, error) {
-	if s.cloud.Accounts == nil {
-		return &pb.ListCloudAccountsRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, errNoCloudAccounts)}, nil
-	}
-	accounts, err := s.cloud.Accounts.List(ctx)
-	if err != nil {
-		return &pb.ListCloudAccountsRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, err.Error())}, nil
-	}
-	rsp := &pb.ListCloudAccountsRsp{RetInfo: retOK()}
-	for _, account := range accounts {
-		rsp.Accounts = append(rsp.Accounts, cloudAccountToPB(account))
-	}
-	return rsp, nil
-}
-
-// CreateCloudAccount 登记一个新的云账号；同 ID 的账号已存在时拒绝。
-func (s *Service) CreateCloudAccount(ctx context.Context, req *pb.CreateCloudAccountReq) (*pb.CreateCloudAccountRsp, error) {
-	account, code, msg := s.saveCloudAccount(ctx, req.GetAccount(), true)
-	if code != pb.ErrorCode_SUCCESS {
-		return &pb.CreateCloudAccountRsp{RetInfo: retErr(code, msg)}, nil
-	}
-	return &pb.CreateCloudAccountRsp{RetInfo: retOK(), Account: account}, nil
-}
-
-// UpdateCloudAccount 整行更新已有的云账号；账号不存在时返回 NOT_FOUND。
-func (s *Service) UpdateCloudAccount(ctx context.Context, req *pb.UpdateCloudAccountReq) (*pb.UpdateCloudAccountRsp, error) {
-	account, code, msg := s.saveCloudAccount(ctx, req.GetAccount(), false)
-	if code != pb.ErrorCode_SUCCESS {
-		return &pb.UpdateCloudAccountRsp{RetInfo: retErr(code, msg)}, nil
-	}
-	return &pb.UpdateCloudAccountRsp{RetInfo: retOK(), Account: account}, nil
-}
-
-func (s *Service) saveCloudAccount(ctx context.Context, input *pb.CloudAccount, create bool) (*pb.CloudAccount, pb.ErrorCode, string) {
-	if s.cloud.Accounts == nil {
-		return nil, pb.ErrorCode_INNER_ERR, errNoCloudAccounts
-	}
-	accountID := strings.TrimSpace(input.GetAccountId())
-	if accountID == "" {
-		return nil, pb.ErrorCode_INVALID_PARAM, "account.account_id 不能为空"
-	}
-	existing, err := s.cloud.Accounts.Get(ctx, accountID)
-	if err != nil {
-		return nil, pb.ErrorCode_INNER_ERR, err.Error()
-	}
-	switch {
-	case create && existing != nil:
-		return nil, pb.ErrorCode_CONFLICT, "云账号 " + accountID + " 已存在"
-	case !create && existing == nil:
-		return nil, pb.ErrorCode_NOT_FOUND, "云账号 " + accountID + " 不存在"
-	}
-	account := store.CloudAccount{
-		AccountID: accountID, AccountName: strings.TrimSpace(input.GetAccountName()), Provider: strings.TrimSpace(input.GetProvider()),
-		CredentialSecretID: input.GetCredentialSecretId(), AppID: strings.TrimSpace(input.GetAppId()),
-		COSRegion: strings.TrimSpace(input.GetCosRegion()), COSBucket: strings.TrimSpace(input.GetCosBucket()),
-	}
-	if err := s.cloud.Accounts.Save(ctx, account); err != nil {
-		return nil, mapErrorCode(err), err.Error()
-	}
-	saved, err := s.cloud.Accounts.Get(ctx, accountID)
-	if err != nil || saved == nil {
-		return cloudAccountToPB(account), pb.ErrorCode_SUCCESS, ""
-	}
-	return cloudAccountToPB(*saved), pb.ErrorCode_SUCCESS, ""
-}
-
-// DeleteCloudAccount 删除云账号。账号还被 scf_plan 引用、云上还有它建的函数或还有代码包时拒绝（CONFLICT），msg 是原因。
-func (s *Service) DeleteCloudAccount(ctx context.Context, req *pb.DeleteCloudAccountReq) (*pb.DeleteCloudAccountRsp, error) {
-	if s.cloud.Accounts == nil || s.cloud.AccountInUse == nil {
-		return &pb.DeleteCloudAccountRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, errNoCloudAccounts)}, nil
-	}
-	accountID := strings.TrimSpace(req.GetAccountId())
-	if accountID == "" {
-		return &pb.DeleteCloudAccountRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "account_id 不能为空")}, nil
-	}
-	if err := s.cloud.AccountInUse(ctx, accountID); err != nil {
-		return &pb.DeleteCloudAccountRsp{RetInfo: retErrFrom(err)}, nil
-	}
-	if err := s.cloud.Accounts.Delete(ctx, accountID); err != nil {
-		return &pb.DeleteCloudAccountRsp{RetInfo: retErrFrom(err)}, nil
-	}
-	return &pb.DeleteCloudAccountRsp{RetInfo: retOK()}, nil
-}
+// ----- 云地域 -----
 
 // ListCloudRegions 返回腾讯云函数可用的地域。
 func (s *Service) ListCloudRegions(context.Context, *pb.ListCloudRegionsReq) (*pb.ListCloudRegionsRsp, error) {
@@ -125,14 +37,6 @@ func (s *Service) ListCloudRegions(context.Context, *pb.ListCloudRegionsReq) (*p
 		regions = append(regions, &pb.CloudRegion{Code: region.Code, Name: region.Name, Tag: region.Tag})
 	}
 	return &pb.ListCloudRegionsRsp{RetInfo: retOK(), Regions: regions}, nil
-}
-
-func cloudAccountToPB(account store.CloudAccount) *pb.CloudAccount {
-	return &pb.CloudAccount{
-		AccountId: account.AccountID, AccountName: account.AccountName, Provider: account.Provider, CredentialSecretId: account.CredentialSecretID,
-		AppId: account.AppID, CosRegion: account.COSRegion, CosBucket: account.COSBucket,
-		CreatedAt: unixMillis(account.CreateTime), UpdatedAt: unixMillis(account.ModifyTime),
-	}
 }
 
 // ----- 代码包 -----
@@ -204,7 +108,7 @@ func (s *Service) DeleteFunctionPackage(ctx context.Context, req *pb.DeleteFunct
 func functionPackageToPB(pkg store.FunctionPackage) *pb.FunctionPackage {
 	return &pb.FunctionPackage{
 		PackageId: pkg.PackageID, PackageName: pkg.PackageName, Version: pkg.Version, Runtime: pkg.Runtime,
-		FileSize: pkg.FileSize, FileMd5: pkg.FileMD5, CloudAccountId: pkg.CloudAccountID, CosRegion: pkg.COSRegion, CosBucket: pkg.COSBucket,
+		FileSize: pkg.FileSize, FileMd5: pkg.FileMD5,
 		CosPath: pkg.COSPath, Status: pkg.Status, CreatedAt: unixMillis(pkg.CreateTime), UpdatedAt: unixMillis(pkg.ModifyTime),
 	}
 }
