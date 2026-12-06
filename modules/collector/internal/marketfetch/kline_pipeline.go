@@ -743,9 +743,8 @@ func loadInstrumentNames(ctx context.Context, storage Storage, spaceID string, i
 	}
 	names, err := reader.ListInstrumentNames(ctx, spaceID, subjectIDs)
 	if err != nil {
-		// Instrument names are presentation metadata. A metadata outage must not
-		// discard an otherwise valid market bar; stockKlineRow falls back to the
-		// canonical subject ID.
+		// 标的名称只用于展示：查不到不丢行，stockKlineRow 退回用标的代码；每批记一条日志，免得名称长期退化无人察觉。
+		log.WarnContextf(ctx, "查询标的名称失败，本批股票行的 instrument_name 用标的代码代替 space=%s subjects=%d: %v", spaceID, len(subjectIDs), err)
 		return nil
 	}
 	return names

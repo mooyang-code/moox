@@ -2019,7 +2019,6 @@
       "trpc.moox.storage.Metadata/GetTag",
       "trpc.moox.storage.Metadata/ListDatasetColumns",
       "trpc.moox.storage.Metadata/ListSpaces",
-      "trpc.moox.storage.Metadata/ListSubjects",
       "trpc.moox.storage.Metadata/ListTagMembers",
       "trpc.moox.storage.Metadata/ListTags",
       "trpc.moox.storage.Metadata/ResolveSubjects",
@@ -2027,7 +2026,6 @@
       "trpc.moox.storage.Metadata/UpdateSubjectAttributes",
       "trpc.moox.storage.Metadata/UpsertDataset",
       "trpc.moox.storage.Metadata/UpsertDatasetColumn",
-      "trpc.moox.storage.PrimaryStore/CommitTimeSeriesBatch",
       "trpc.moox.storage.PrimaryStore/CountTimeSeriesRows",
       "trpc.moox.storage.PrimaryStore/GetDatasetPeriodCompleted",
       "trpc.moox.storage.PrimaryStore/ReadRows",
@@ -2310,9 +2308,7 @@
       "trpc.moox.storage.Metadata/ListDatasetSubjects",
       "trpc.moox.storage.Metadata/UpsertDataset",
       "trpc.moox.storage.Metadata/UpsertDatasetColumn",
-      "trpc.moox.storage.PrimaryStore/ReadTimeSeriesRows",
-      "trpc.moox.storage.PrimaryStore/ReportDatasetPeriodCompleted",
-      "trpc.moox.storage.PrimaryStore/UpsertFields"
+      "trpc.moox.storage.PrimaryStore/ReadTimeSeriesRows"
     ],
     "host-agent": [
       "trpc.moox.logcenter.LogCenter/Ingest",
@@ -2333,8 +2329,7 @@
       "trpc.moox.ops.SysDeploy/ListDeployments",
       "trpc.moox.ops.SysDeploy/ListHosts",
       "trpc.moox.storage.Metadata/ListDatasetSubjects",
-      "trpc.moox.storage.Metadata/ListDatasets",
-      "trpc.moox.storage.PrimaryStore/ReadRows"
+      "trpc.moox.storage.Metadata/ListDatasets"
     ],
     "moox-cli": [
       "trpc.moox.archive.ArchiveMgr/BackfillArchiveRange",
@@ -2639,6 +2634,7 @@
   "principals": {
     "scf-collector": [
       "trpc.moox.logcenter.LogCenter/Ingest",
+      "trpc.moox.storage.Metadata/ListSubjects",
       "trpc.moox.storage.PrimaryStore/CommitTimeSeriesBatch",
       "trpc.moox.storage.PrimaryStore/UpsertFields"
     ]
