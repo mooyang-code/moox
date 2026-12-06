@@ -64,8 +64,6 @@ type PaperEquityInput struct {
 	// UsedMargin 与 UnrealizedPnL 为合约持仓汇总（可由 PaperPositionValuation 逐仓累加得到）。
 	UsedMargin    shared.Decimal
 	UnrealizedPnL shared.Decimal
-	// PreserveCachedEquity 非空且账户含余额市场时保留缓存净值（用于关闭模拟盘时无实时报价场景）。
-	PreserveCachedEquity *shared.Decimal
 }
 
 // PaperEquitySnapshot 是 ComputePaperEquity 的计算结果。Equity 是结算资产加合约浮盈亏，不含现货、股票持仓市值，
@@ -94,9 +92,6 @@ func ComputePaperEquity(input PaperEquityInput) PaperEquitySnapshot {
 		SettlementNet: settlement,
 		UnrealizedPnL: unrealizedPnL,
 	})
-	if input.HasBalanceMarket && input.PreserveCachedEquity != nil {
-		equity = *input.PreserveCachedEquity
-	}
 
 	// 单一资金池：合约可用资金含浮盈并扣保证金与冻结；纯余额市场为结算币总额扣冻结。
 	available := settlement.Sub(lockedSettlement)
