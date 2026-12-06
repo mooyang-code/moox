@@ -73,17 +73,18 @@ func TestHealthLagIsMeasuredFromWhenTheNextBarBecomesScannable(t *testing.T) {
 		require.Len(t, health, 1)
 		return health[0]
 	}
-	// 10:03：08:00 这根 K 线要到 10:01 才进入扫描范围，下一个扫描槽还没到，滞后 2 分钟，正常。
-	early := at(watermark.Add(2*time.Hour + 3*time.Minute))
+	// 09:03：08:00 这根 K 线 09:00 收盘，过了 1 分钟迟到容忍、09:01 进入扫描范围，下一个扫描槽还没到，滞后 2 分钟，正常。
+	early := at(watermark.Add(time.Hour + 3*time.Minute))
 	require.Equal(t, 2*time.Minute, early.InspectLag)
 	require.Equal(t, HealthOK, early.Level)
-	// 10:31：已经超出预期 30 分钟，需关注。
-	late := at(watermark.Add(2*time.Hour + 31*time.Minute))
+	// 09:31：已经超出预期 30 分钟，需关注。
+	late := at(watermark.Add(time.Hour + 31*time.Minute))
 	require.Equal(t, 30*time.Minute, late.InspectLag)
 	require.Equal(t, HealthWarn, late.Level)
-	// 水位停在非整点（追赶留下的）时，下一根从下一个整点算起。
+	// 水位停在非整点（追赶留下的）时，下一根从下一个整点算起：09:00 这根 10:01 才进入扫描范围。
 	require.NoError(t, repo.SetWatermark(ctx, "crypto", "ds", "1h", watermark.Add(55*time.Minute)))
-	require.Equal(t, time.Duration(0), at(watermark.Add(2*time.Hour+3*time.Minute)).InspectLag)
+	require.Equal(t, time.Duration(0), at(watermark.Add(time.Hour+3*time.Minute)).InspectLag)
+	require.Equal(t, 2*time.Minute, at(watermark.Add(2*time.Hour+3*time.Minute)).InspectLag)
 }
 
 var marketdataMinute, _ = marketdata.ParseFrequency("1m")
@@ -94,7 +95,7 @@ func TestAutoScanOverlapDoesNotTriggerCatchUp(t *testing.T) {
 	ctx := context.Background()
 	repo := backfiller.Store.(*store.BackfillRepository)
 	now := backfiller.now()
-	due := alignDown("crypto", marketdataMinute, now.Add(-15*time.Second-time.Minute))
+	due := alignDown("crypto", marketdataMinute, now.Add(-15*time.Second))
 	// 水位落后正好一个窗口：from = 水位 - 重叠，to = due，二者相差窗口 + 重叠。
 	require.NoError(t, repo.SetWatermark(ctx, "crypto", "ds", "1m", due.Add(-autoScanWindow)))
 	require.NoError(t, backfiller.AutoScan(ctx, "crypto"))
