@@ -4,7 +4,6 @@ package bootstrap
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -17,9 +16,9 @@ import (
 	eventbusgen "github.com/mooyang-code/moox/modules/eventbus/proto/eventbusgen"
 	"github.com/mooyang-code/moox/packages/dataformat"
 	"github.com/mooyang-code/moox/packages/events"
+	"github.com/mooyang-code/moox/packages/jetstream"
 	"github.com/mooyang-code/moox/packages/report"
 	nats "github.com/nats-io/nats.go"
-	yaml "gopkg.in/yaml.v3"
 	"trpc.group/trpc-go/trpc-database/timer"
 	trpc "trpc.group/trpc-go/trpc-go"
 	"trpc.group/trpc-go/trpc-go/log"
@@ -183,36 +182,14 @@ func connect(ctx context.Context, rawURL string, cfg *config.Config) (*nats.Conn
 	return nats.Connect(rawURL, opts...)
 }
 
-type internalCredentials struct {
-	Username string `yaml:"username"`
-	Token    string `yaml:"token"`
-	Password string `yaml:"password"`
-	CAFile   string `yaml:"ca_file"`
-}
-
-func readInternalCredentials(path string) (internalCredentials, error) {
-	info, err := os.Lstat(path)
+// readInternalCredentials 读内嵌客户端的角色凭据文件：文件权限、解析与必填项都由公共包 jetstream 负责，
+// 这里只把相对的 ca_file 解析成相对凭据文件自身的绝对路径。
+func readInternalCredentials(path string) (jetstream.CredentialFile, error) {
+	credentials, err := jetstream.LoadCredentialFile(path)
 	if err != nil {
-		return internalCredentials{}, fmt.Errorf("stat internal client credentials: %w", err)
-	}
-	if info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm() != 0o600 || !info.Mode().IsRegular() {
-		return internalCredentials{}, fmt.Errorf("internal client credentials must be a regular 0600 file")
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return internalCredentials{}, fmt.Errorf("read internal client credentials: %w", err)
-	}
-	var credentials internalCredentials
-	if err := yaml.Unmarshal(raw, &credentials); err != nil {
-		return internalCredentials{}, fmt.Errorf("parse internal client credentials: %w", err)
+		return jetstream.CredentialFile{}, fmt.Errorf("internal client credentials: %w", err)
 	}
 	credentials.Username = strings.TrimSpace(credentials.Username)
-	if credentials.Password == "" {
-		credentials.Password = credentials.Token
-	}
-	if credentials.Username == "" || credentials.Password == "" {
-		return internalCredentials{}, fmt.Errorf("internal client credentials require username and token/password")
-	}
 	credentials.CAFile = strings.TrimSpace(credentials.CAFile)
 	if credentials.CAFile != "" && !filepath.IsAbs(credentials.CAFile) {
 		credentials.CAFile = filepath.Join(filepath.Dir(path), credentials.CAFile)
