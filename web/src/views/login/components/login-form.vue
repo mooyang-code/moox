@@ -30,7 +30,7 @@
 </template>
 
 <script setup lang="ts">
-import { validatePasswordInput } from "./login-validation";
+import { validatePasswordInput, validateUsernameInput } from "./login-validation";
 import { useRoute, useRouter } from "vue-router";
 import { safeRedirect } from "@/utils/safe-redirect";
 import { useUserInfoStore } from "@/store/modules/user-info";
@@ -52,26 +52,6 @@ const form = ref({
   password: ""
 });
 
-// 验证字符串格式的函数（类似后端的validateStringFormat）
-const validateStringFormat = (value: string, fieldName: string): Promise<boolean> => {
-  return new Promise((resolve, reject) => {
-    // 检查长度
-    if (value.length < 1 || value.length > 20) {
-      reject(`${fieldName}长度必须在1-20个字符之间`);
-      return;
-    }
-
-    // 检查字符类型（仅支持大小写字母和数字）
-    const regex = /^[a-zA-Z0-9]+$/;
-    if (!regex.test(value)) {
-      reject(`${fieldName}只能包含大小写字母和数字`);
-      return;
-    }
-
-    resolve(true);
-  });
-};
-
 const rules = ref({
   username: [
     {
@@ -85,16 +65,9 @@ const rules = ref({
           return;
         }
 
-        // 检查长度
-        if (value.length < 1 || value.length > 20) {
-          callback("账号长度必须在1-20个字符之间");
-          return;
-        }
-
-        // 检查字符类型（仅支持大小写字母和数字）
-        const regex = /^[a-zA-Z0-9]+$/;
-        if (!regex.test(value)) {
-          callback("账号只能包含大小写字母和数字");
+        const usernameError = validateUsernameInput(value);
+        if (usernameError) {
+          callback(usernameError);
           return;
         }
 

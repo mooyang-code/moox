@@ -199,8 +199,7 @@
         </template>
       </div>
       <small v-if="catalog" class="muted"
-        >组件目录 v{{ catalog.version }} · Monitor
-        {{ formatInstant(overview?.generated_at, displayZone) }}</small
+        >组件目录 v{{ catalog.version }} · Monitor {{ formatInstant(overview?.generated_at, displayZone) }}</small
       >
       <a-drawer v-model:visible="drawerVisible" :width="640" title="组件详情" :footer="false">
         <template v-if="detail">

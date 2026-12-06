@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -131,10 +132,16 @@ func TestContextAndSafeUserInfoHelpers(t *testing.T) {
 	assert.Equal(t, lastLogin, info.GetLastLoginAt())
 	assert.Zero(t, BuildSafeUserInfo(&User{UserID: "u2", Username: "a", CreatedAt: created}).GetLastLoginAt())
 
+	// 用户名规则与首次录入页写进 moox.toml 的 checkText 一致：录入页允许的，登录时也要能用。
 	assert.NoError(t, ValidateStringFormat("abc123", "用户名"))
+	assert.NoError(t, ValidateStringFormat("abcdefghijklmnopqrstuvwxyz", "用户名"))
+	assert.NoError(t, ValidateStringFormat("user_name", "用户名"))
+	assert.NoError(t, ValidateStringFormat("管理员 A", "用户名"))
 	assert.Error(t, ValidateStringFormat("", "用户名"))
-	assert.Error(t, ValidateStringFormat("abcdefghijklmnopqrstuvwxyz", "用户名"))
-	assert.Error(t, ValidateStringFormat("user_name", "用户名"))
+	assert.Error(t, ValidateStringFormat(strings.Repeat("a", 513), "用户名"))
+	assert.Error(t, ValidateStringFormat("admin\nroot", "用户名"))
+	assert.Error(t, ValidateStringFormat("admin\x7f", "用户名"))
+	assert.Error(t, ValidateStringFormat("admin\xff", "用户名"))
 }
 
 type recordedLogin struct {
