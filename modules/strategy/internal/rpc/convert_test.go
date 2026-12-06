@@ -41,9 +41,9 @@ func TestInstanceProtoPopulatesBar(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			pb := instanceProto(store.Instance{InstanceID: "i1", ResolvedJSON: tc.resolvedJSON})
+			pb := baseInstanceProto(store.Instance{InstanceID: "i1", ResolvedJSON: tc.resolvedJSON})
 			if pb.GetBar() != tc.wantBar {
-				t.Fatalf("instanceProto().GetBar() = %q, want %q", pb.GetBar(), tc.wantBar)
+				t.Fatalf("baseInstanceProto().GetBar() = %q, want %q", pb.GetBar(), tc.wantBar)
 			}
 		})
 	}

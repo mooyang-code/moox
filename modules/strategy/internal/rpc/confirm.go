@@ -31,18 +31,18 @@ func (s *Service) ConfirmStrategyInstance(ctx context.Context, req *strategypb.C
 		return &strategypb.ConfirmStrategyInstanceRsp{RetInfo: invalid(errors.New("实例不在当前空间"))}, nil
 	}
 	if err := s.confirmable(ctx, instance, strings.TrimSpace(req.GetSessionId())); err != nil {
-		return &strategypb.ConfirmStrategyInstanceRsp{RetInfo: lookupError(err), Instance: instanceProto(instance)}, nil
+		return &strategypb.ConfirmStrategyInstanceRsp{RetInfo: lookupError(err), Instance: s.instanceProto(instance)}, nil
 	}
 	if instance.ConfirmedAt == nil {
 		if err := s.Store.ConfirmInstance(ctx, instance.InstanceID, *instance.SessionID, s.nowTime()); err != nil {
-			return &strategypb.ConfirmStrategyInstanceRsp{RetInfo: writeError(err), Instance: instanceProto(instance)}, nil
+			return &strategypb.ConfirmStrategyInstanceRsp{RetInfo: writeError(err), Instance: s.instanceProto(instance)}, nil
 		}
 	}
 	confirmed, err := s.Store.GetInstance(ctx, instance.InstanceID)
 	if err != nil {
 		return &strategypb.ConfirmStrategyInstanceRsp{RetInfo: failure(err)}, nil
 	}
-	return &strategypb.ConfirmStrategyInstanceRsp{RetInfo: success(), Instance: instanceProto(confirmed)}, nil
+	return &strategypb.ConfirmStrategyInstanceRsp{RetInfo: success(), Instance: s.instanceProto(confirmed)}, nil
 }
 
 // confirmable 检查实例能否确认实盘：启用中、挂了组合账户、会话与页面看到的一致，策略池的预热已经完成。
