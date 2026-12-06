@@ -236,7 +236,7 @@ func TestFunctionSlotIsReleasedHoweverTheChunkEnds(t *testing.T) {
 
 func claimOne(t *testing.T, b *Backfiller, jobID string) store.BackfillChunk {
 	t.Helper()
-	claimed, err := b.Store.ClaimChunks(context.Background(), jobID, 1, b.now().Add(chunkInvokeLimit+chunkSafetyMargin))
+	claimed, err := b.Store.ClaimChunks(context.Background(), jobID, 1, b.now().Add(chunkInvokeLimit+chunkSafetyMargin), time.Time{})
 	require.NoError(t, err)
 	require.Len(t, claimed, 1)
 	return claimed[0]

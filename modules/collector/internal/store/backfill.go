@@ -308,7 +308,9 @@ func (r *BackfillRepository) RetryJob(ctx context.Context, jobID string) (int, e
 
 // ClaimChunks 取出至多 limit 个可执行的分块并标记为 running（记录开始时间与最迟结束时间）。
 // 仍在 running 且未超过最迟结束时间的分块视为占用名额，不会被重复取出。
-func (r *BackfillRepository) ClaimChunks(ctx context.Context, jobID string, limit int, latestEnd time.Time) ([]BackfillChunk, error) {
+// recheckBefore 非零时，复查仍缺、退回待执行（c_missing 非空）的分块要到最后一次改动早于它才取出：
+// 两次取数隔开一段时间，“连续两次缺的一样”才能区分来源确实没有和暂时没有。等待中的分块不挡同一作业的其他分块。
+func (r *BackfillRepository) ClaimChunks(ctx context.Context, jobID string, limit int, latestEnd, recheckBefore time.Time) ([]BackfillChunk, error) {
 	if err := r.ready(); err != nil {
 		return nil, err
 	}
@@ -319,8 +321,14 @@ func (r *BackfillRepository) ClaimChunks(ctx context.Context, jobID string, limi
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		now := nowUnixMilli()
 		latestEndMs := toUnixMilli(latestEnd)
+		queued, args := "c_status = ?", []any{jobID, BackfillQueued}
+		if !recheckBefore.IsZero() {
+			queued += " AND (c_missing = '' OR c_mtime < ?)"
+			args = append(args, toUnixMilli(recheckBefore))
+		}
+		args = append(args, BackfillRunning, now)
 		var rows []backfillChunkRow
-		if err := tx.Where("c_job_id = ? AND (c_status = ? OR (c_status = ? AND c_latest_end_at IS NOT NULL AND c_latest_end_at < ?))", jobID, BackfillQueued, BackfillRunning, now).Order("c_id ASC").Limit(limit).Find(&rows).Error; err != nil {
+		if err := tx.Where("c_job_id = ? AND (("+queued+") OR (c_status = ? AND c_latest_end_at IS NOT NULL AND c_latest_end_at < ?))", args...).Order("c_id ASC").Limit(limit).Find(&rows).Error; err != nil {
 			return err
 		}
 		for _, row := range rows {
@@ -438,6 +446,7 @@ func (r *BackfillRepository) finishChunk(ctx context.Context, id int64, attempt 
 }
 
 // RequeueChunk 把执行完但复查仍缺的分块退回待执行，记下这次仍缺的 K 线，尝试次数照常累计。
+// 改动时间记为现在，认领时据此判断复查间隔（见 ClaimChunks 的 recheckBefore）。
 func (r *BackfillRepository) RequeueChunk(ctx context.Context, id int64, attempt int, missing, note string) error {
 	if err := r.ready(); err != nil {
 		return err
@@ -454,11 +463,13 @@ func (r *BackfillRepository) RenewChunk(ctx context.Context, id int64, attempt i
 }
 
 // ReleaseChunk 把还没真正执行的分块放回待认领，并退回这次尝试（等待函数就绪不算执行失败）。
-func (r *BackfillRepository) ReleaseChunk(ctx context.Context, id int64, attempt int) error {
+// claimedMtime 是认领前的改动时间（ClaimChunks 返回的 UpdatedAt），放回时写回它：复查仍缺、正在等复查间隔的分块
+// 被认领后因名额已满又放回时，不从放回那一刻重新等。写回的值与认领时改的不同，不会触发改动时间触发器。
+func (r *BackfillRepository) ReleaseChunk(ctx context.Context, id int64, attempt int, claimedMtime time.Time) error {
 	if err := r.ready(); err != nil {
 		return err
 	}
-	return r.chunkOwned(ctx, id, attempt).Updates(map[string]any{"c_status": BackfillQueued, "c_attempts": attempt - 1, "c_started_at": nil, "c_latest_end_at": nil, "c_mtime": nowUnixMilli()}).Error
+	return r.chunkOwned(ctx, id, attempt).Updates(map[string]any{"c_status": BackfillQueued, "c_attempts": attempt - 1, "c_started_at": nil, "c_latest_end_at": nil, "c_mtime": toUnixMilli(claimedMtime)}).Error
 }
 
 // ChunkStatusCounts 返回作业各状态的分块数。
