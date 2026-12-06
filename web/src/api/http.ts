@@ -134,7 +134,7 @@ export async function call<TReq extends object, TRsp>(
   const url = `/api/admin/${service}/${method}`;
   let rsp;
   try {
-    rsp = await runWithSpaceContext({ url, data: req, explicitSpaceId: options.spaceId }, ({ spaceId, signal }) => {
+    rsp = await runWithSpaceContext({ url, explicitSpaceId: options.spaceId }, ({ spaceId, signal }) => {
       const config: AxiosRequestConfig = {};
       // 显式空间或当前选中空间写入 X-Space-Id；全局接口由 runWithSpaceContext 置空。
       if (spaceId) config.headers = { "X-Space-Id": spaceId };
