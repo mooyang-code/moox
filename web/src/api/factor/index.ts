@@ -10,6 +10,7 @@ import type {
   MemberKind,
   MemberStatus,
   FactorTask,
+  FactorTaskInfo,
   ListFactorTasksReq,
   ListFactorTasksRsp,
   ListFactorsReq,
@@ -66,7 +67,7 @@ export function listAllFactorTasks(space_id?: string) {
 
 /** 读取一个计算任务；任务不存在时抛出错误码为 NOT_FOUND 的 RequestError。 */
 export async function getFactorTask(task_id: string) {
-  const rsp = await callFactor<{ task_id: string }, FactorRetRsp<{ factor_task: FactorTask }>>("GetFactorTask", { task_id });
+  const rsp = await callFactor<{ task_id: string }, FactorRetRsp<FactorTaskInfo>>("GetFactorTask", { task_id });
   return rsp.factor_task;
 }
 

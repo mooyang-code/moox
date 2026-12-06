@@ -45,12 +45,16 @@ export interface HealthPause {
   reason?: string;
   by?: string;
   since?: string;
+  /** 非零表示到点自动恢复（只用于手动暂停）：Unix 毫秒的数字字符串 */
+  expires_at?: string;
 }
 /** 恢复追赶进度：暂停期间缺失的数据补采、增量进入，追平后才放行。 */
 export interface HealthCatchup {
   since?: string;
-  done?: number | string;
-  total?: number | string;
+  /** 追赶目标：最新已完成周期的 data_time（RFC3339），追赶期间会前移 */
+  target?: string;
+  done?: string;
+  total?: string;
   caught_up?: boolean;
   /** 被谁阻塞（例如某个任务、上游模块尚未追平）。 */
   blocked_by?: string;
@@ -60,10 +64,17 @@ export interface HealthCatchup {
 }
 /** 模块上报的模块级生命周期状态。 */
 export interface HealthLifecycle {
+  module?: string;
   stage?: LifecycleStage;
   reason?: string;
+  /** 进入当前状态的时刻 */
+  since?: string;
   /** 暂停详情（暂停或恢复追赶中）与恢复追赶进度。 */
   pause?: HealthPause;
+  /** 最早一次暂停的时刻、本次暂停收敛的时刻、最近一次放行的时刻 */
+  paused_since?: string;
+  quiesced_at?: string;
+  released_at?: string;
   catchup?: HealthCatchup;
 }
 /** 系统状态：健康面（有生命周期的模块是否都在上报、都已就绪）与运行阶段（只由用户命令推进）。 */
@@ -123,7 +134,7 @@ export interface AlertProcess {
   cpu_percent?: number;
   cpu_available?: boolean;
   /** uint64，JSON 里可能是字符串。 */
-  rss_bytes?: number | string;
+  rss_bytes?: string;
 }
 /** 一次告警经过：触发到恢复为一条。 */
 export interface AlertIncident {
@@ -164,16 +175,16 @@ export interface HealthDataset {
   latest_bar_close_at?: string;
   arrived_at?: string;
   /** 到达 − 收线，在到达那一刻定值；delay_known 为 false 表示生产者没上报到达时间。 */
-  delay_seconds?: number | string;
+  delay_seconds?: string;
   delay_known?: boolean;
   /** 此刻应已收线却还没到的根数，其中最早一根的收线时刻（应到时间，毫秒），以及它已晚多久（当前时间 − 应到时间）。 */
   waiting_bars?: number;
   waiting_since?: string;
-  overdue_seconds?: number | string;
+  overdue_seconds?: string;
   /** 应到的那根已由生产者的上报确认迟到（上报那一刻已晚超过允许迟到仍没有），数据集据此判为过期。 */
   late_confirmed?: boolean;
   /** 允许迟到的秒数：生产者的上报确认超过它仍未到时判为过期；已到的根延迟超过它只标为迟到。 */
-  lateness_limit_seconds?: number | string;
+  lateness_limit_seconds?: string;
   /** 无法按交易日历判断的原因，例如“日历未覆盖”“周期对齐未确认”。 */
   clock_issue?: string;
   /** 预期 K 线：此刻应已收线的最新一根的开盘时间（data_time 文本，与 output_watermark_at 同一口径，相同即已到）与收线时刻（毫秒）。 */
@@ -220,10 +231,10 @@ export interface HealthHost {
   disk_threshold?: number;
   /** 资源总量；字节数是 uint64，JSON 里可能是字符串。磁盘取使用率最高的文件系统。 */
   cpu_cores?: number;
-  memory_total_bytes?: number | string;
-  memory_used_bytes?: number | string;
-  disk_total_bytes?: number | string;
-  disk_used_bytes?: number | string;
+  memory_total_bytes?: string;
+  memory_used_bytes?: string;
+  disk_total_bytes?: string;
+  disk_used_bytes?: string;
   disk_mountpoint?: string;
 }
 export interface HealthCounts {
@@ -282,7 +293,7 @@ export interface NotificationChannel {
 /** 数据链路逐根到达历史的一个点：收线时刻（毫秒）、到达延迟、与上一条记录之间跳过的根数。 */
 export interface ArrivalHistoryPoint {
   close_at?: string;
-  delay_seconds?: number | string;
+  delay_seconds?: string;
   skipped_bars?: number;
 }
 /** 链路上一个环节的一个数据集一天的到达曲线；stage 为 storage、view、factor、factor_view、strategy。 */
@@ -293,7 +304,7 @@ export interface ArrivalHistorySeries {
   primary_dataset_id?: string;
   /** 数据集名称，后端按 Storage 里的登记填好；为空时按 dataset_id 展示。 */
   display_name?: string;
-  lateness_limit_seconds?: number | string;
+  lateness_limit_seconds?: string;
   points?: ArrivalHistoryPoint[];
 }
 /** 源数据集上的一个计算任务：task_id 由结果数据集 ID 反解，name 就是结果数据集的名称。 */

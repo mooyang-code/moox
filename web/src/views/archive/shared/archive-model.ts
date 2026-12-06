@@ -15,7 +15,7 @@ import type {
   ArchiveWorkerInfo
 } from "@/api/archive";
 import { formatBytes } from "@/utils/bytes";
-import type { Dataset } from "@/api/storage/types";
+import { DataKind, type Dataset } from "@/api/storage/types";
 import { formatInstant, toInstantMs } from "@/utils/time-zone";
 import { durationText } from "@/utils/duration";
 
@@ -264,9 +264,9 @@ export function recentCellText(value: string | null, type: string, zone: string)
 
 // ---- 数据集 ----
 
-/** 时序数据集：data_kind 是枚举名或数字 2（用于手工新建归档任务的数据集下拉筛选）。 */
+/** 时序数据集（用于手工新建归档任务的数据集下拉筛选）。 */
 export function isTimeSeriesDataset(dataset: Pick<Dataset, "data_kind">): boolean {
-  return dataset.data_kind === "DATA_KIND_TIME_SERIES" || dataset.data_kind === 2;
+  return dataset.data_kind === DataKind.TIME_SERIES;
 }
 
 /**

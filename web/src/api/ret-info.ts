@@ -1,8 +1,6 @@
-export type RetInfoCode = number | string | null | undefined;
-
-/** 后端响应里的 ret_info。 */
+/** 后端响应里的 ret_info：code 是 ErrorCode 的数字（成功为 0），见 http.ts 开头的约定。 */
 export interface RetInfo {
-  code?: number | string;
+  code?: number;
   msg?: string;
 }
 
@@ -34,8 +32,6 @@ export const ErrorCode = {
 
 export type ErrorCodeValue = (typeof ErrorCode)[keyof typeof ErrorCode];
 
-const successCodes = new Set<RetInfoCode>([ErrorCode.SUCCESS, String(ErrorCode.SUCCESS), "SUCCESS"]);
-
-export function isRetInfoSuccess(code: RetInfoCode): boolean {
-  return successCodes.has(code);
+export function isRetInfoSuccess(code: number | undefined): boolean {
+  return code === ErrorCode.SUCCESS;
 }

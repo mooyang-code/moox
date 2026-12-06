@@ -13,6 +13,24 @@ import { explainTimeout, explainTransportError } from "./network-error";
 
 export type { RetInfo };
 
+/*
+ * 请求体、响应体的 JSON 约定（零值约定）。
+ * 控制台转发走 trpc-go 的 JSON 编解码（protojson：EmitUnpopulated、UseProtoNames、UseEnumNumbers），
+ * src/api 下手写的请求、响应类型必须按下面的规则写：
+ * - 字段名就是 proto 字段名（下划线形式），不做驼峰转换。
+ * - int64、uint64、sint64、fixed64、sfixed64 在响应里是数字字符串（如 "size":"0"），类型写 string，
+ *   要算数时由页面自己 Number()；请求里发数字或数字字符串都能被接受。int32、double 等仍是数字。
+ * - 枚举一律是数字。每个枚举在 src/api 里写成同名的常量对象加类型（键是去掉“枚举名_”前缀后的值名），
+ *   请求、响应都用常量对象取值，不要写枚举值名字符串。
+ * - 未设置的标量字段照样输出零值（0、""、false、"0"）；repeated 输出 []，map 输出 {}，所以这些字段写成必填。
+ * - 未设置的单个消息字段输出 null。手写类型统一写成可选（?:），读取时用 ?. 或 ??，不要用 === undefined 判断。
+ * - oneof 成员和 proto3 optional 字段未设置时不输出，类型必须写成可选。
+ * - 服务端不忽略未知字段：请求里多带一个 proto 里没有的字段，整个请求会被拒绝。
+ * - ret_info.code 是 ErrorCode 里的数字，0 表示成功；转发层出错时 code 可能缺省。
+ * 这些规则由 web/tests/api-proto-contract.test.ts 逐个调用点对照 proto 检查（字段增删、int64 类型、
+ * 枚举值改名都会报错）；改了 proto 后跑一遍 pnpm --dir web test，按报错改这里的手写类型。
+ */
+
 /**
  * 管理台唯一的请求入口：call(服务, 方法, 请求体) 发到 /api/admin/<服务>/<方法>。
  * 规则：请求层不弹提示，只把失败抛成 RequestError（会话失效抛 AuthSessionExpiredError，切换空间造成的取消抛
@@ -38,15 +56,15 @@ export class RequestError extends Error {
     this.name = "RequestError";
   }
 
-  /** 错误码；网络与 HTTP 失败没有错误码。 */
-  get code(): number | string | undefined {
+  /** 错误码（ErrorCode 的数字）；网络与 HTTP 失败没有错误码。 */
+  get code(): number | undefined {
     return this.response?.ret_info?.code;
   }
 
-  /** 错误码是否是给定的几种之一；后端返回的错误码可能是数字，也可能是枚举名。 */
-  hasCode(...codes: readonly (number | string)[]): boolean {
+  /** 错误码是否是给定的几种之一。 */
+  hasCode(...codes: readonly number[]): boolean {
     const code = this.code;
-    return code !== undefined && codes.some(item => String(item) === String(code));
+    return code !== undefined && codes.includes(code);
   }
 }
 

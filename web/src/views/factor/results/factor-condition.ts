@@ -1,3 +1,4 @@
+import { FieldValueType } from "@/api/storage/types";
 import type { ViewFilterState } from "@/views/data/view-browse/view-browse-utils";
 
 export type FactorConditionOp = "gt" | "gte" | "lt" | "lte" | "eq" | "range";
@@ -44,7 +45,7 @@ export function isValidCondition(condition: FactorCondition) {
 }
 
 export function toFilterState(condition: FactorCondition): ViewFilterState {
-  const base = { fieldName: condition.column, valueType: "FIELD_VALUE_TYPE_DOUBLE" as const };
+  const base = { fieldName: condition.column, valueType: FieldValueType.DOUBLE };
   if (condition.op === "range") {
     return { ...base, operator: "range", startValue: String(condition.min), endValue: String(condition.max) };
   }

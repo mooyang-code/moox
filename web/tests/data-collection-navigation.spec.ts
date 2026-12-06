@@ -122,11 +122,11 @@ async function mockGateway(route: Route) {
     return route.fulfill({
       json: ok({
         columns: [
-          { column_name: "open", value_type: "FIELD_VALUE_TYPE_DOUBLE", display_name: "开盘价", status: "active" },
-          { column_name: "high", value_type: "FIELD_VALUE_TYPE_DOUBLE", display_name: "最高价", status: "active" },
-          { column_name: "low", value_type: "FIELD_VALUE_TYPE_DOUBLE", display_name: "最低价", status: "active" },
-          { column_name: "close", value_type: "FIELD_VALUE_TYPE_DOUBLE", display_name: "收盘价", status: "active" },
-          { column_name: "volume", value_type: "FIELD_VALUE_TYPE_DOUBLE", display_name: "成交量", status: "active" }
+          { column_name: "open", value_type: 3, display_name: "开盘价", status: "active" },
+          { column_name: "high", value_type: 3, display_name: "最高价", status: "active" },
+          { column_name: "low", value_type: 3, display_name: "最低价", status: "active" },
+          { column_name: "close", value_type: 3, display_name: "收盘价", status: "active" },
+          { column_name: "volume", value_type: 3, display_name: "成交量", status: "active" }
         ],
         page_result: { page: 1, size: 20, total: 5, has_more: false }
       })

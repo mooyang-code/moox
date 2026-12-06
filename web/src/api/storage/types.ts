@@ -1,17 +1,57 @@
-export type DataKind = "DATA_KIND_UNSPECIFIED" | "DATA_KIND_RECORD" | "DATA_KIND_TIME_SERIES" | number;
+/** 数据集形态（对应 storage.DataKind）。 */
+export const DataKind = {
+  UNSPECIFIED: 0,
+  RECORD: 1,
+  TIME_SERIES: 2
+} as const;
+export type DataKind = (typeof DataKind)[keyof typeof DataKind];
 
-export type FieldValueType =
-  | "FIELD_VALUE_TYPE_UNSPECIFIED"
-  | "FIELD_VALUE_TYPE_STRING"
-  | "FIELD_VALUE_TYPE_INT"
-  | "FIELD_VALUE_TYPE_DOUBLE"
-  | "FIELD_VALUE_TYPE_BOOL"
-  | "FIELD_VALUE_TYPE_TIME"
-  | "FIELD_VALUE_TYPE_JSON"
-  | "FIELD_VALUE_TYPE_BYTES"
-  | number;
+/** 列的值类型（对应 storage.FieldValueType）。 */
+export const FieldValueType = {
+  UNSPECIFIED: 0,
+  STRING: 1,
+  INT: 2,
+  DOUBLE: 3,
+  BOOL: 4,
+  TIME: 5,
+  JSON: 6,
+  BYTES: 7
+} as const;
+export type FieldValueType = (typeof FieldValueType)[keyof typeof FieldValueType];
 
-export type { Page, PageResult, TotalMode, TotalState } from "@/api/page";
+/** 空值标记（对应 storage.NullValue）。 */
+export const NullValue = {
+  UNSPECIFIED: 0,
+  NULL: 1
+} as const;
+export type NullValue = (typeof NullValue)[keyof typeof NullValue];
+
+/** 过滤比较符（对应 storage.FilterOp）。 */
+export const FilterOp = {
+  UNSPECIFIED: 0,
+  EQ: 1,
+  NE: 2,
+  GT: 3,
+  GTE: 4,
+  LT: 5,
+  LTE: 6,
+  IN: 7,
+  NOT_IN: 8,
+  LIKE: 9,
+  BETWEEN: 10,
+  NOT_LIKE: 11
+} as const;
+export type FilterOp = (typeof FilterOp)[keyof typeof FilterOp];
+
+/** 过滤条件之间的组合方式（对应 storage.FilterLogical）。 */
+export const FilterLogical = {
+  AND: 0,
+  OR: 1
+} as const;
+export type FilterLogical = (typeof FilterLogical)[keyof typeof FilterLogical];
+
+export { TotalMode, TotalState } from "@/api/page";
+export type { Page, PageResult } from "@/api/page";
 export type { RetInfo } from "@/api/ret-info";
 
 export interface TimeRange {
@@ -30,14 +70,14 @@ export interface TypedValueList {
 
 export interface TypedValue {
   string_value?: string;
-  int_value?: number | string;
+  int_value?: string;
   double_value?: number;
   bool_value?: boolean;
   time_value?: string;
   json_value?: string;
   bytes_value?: string;
   list_value?: TypedValueList;
-  null_value?: "NULL_VALUE_UNSPECIFIED" | "NULL_VALUE_NULL" | number;
+  null_value?: NullValue;
 }
 
 export interface FieldValue {
@@ -50,21 +90,6 @@ export interface SortSpec {
   desc?: boolean;
 }
 
-export type FilterOp =
-  | "FILTER_OP_UNSPECIFIED"
-  | "FILTER_OP_EQ"
-  | "FILTER_OP_NE"
-  | "FILTER_OP_GT"
-  | "FILTER_OP_GTE"
-  | "FILTER_OP_LT"
-  | "FILTER_OP_LTE"
-  | "FILTER_OP_IN"
-  | "FILTER_OP_NOT_IN"
-  | "FILTER_OP_LIKE"
-  | "FILTER_OP_BETWEEN"
-  | "FILTER_OP_NOT_LIKE"
-  | number;
-
 export interface FilterCond {
   column: string;
   op: FilterOp;
@@ -73,12 +98,12 @@ export interface FilterCond {
 
 export interface FilterGroup {
   conds: FilterCond[];
-  logical?: "FILTER_LOGICAL_AND" | "FILTER_LOGICAL_OR" | number;
+  logical?: FilterLogical;
 }
 
 export interface FilterSpec {
   groups: FilterGroup[];
-  group_logical?: "FILTER_LOGICAL_AND" | "FILTER_LOGICAL_OR" | number;
+  group_logical?: FilterLogical;
 }
 
 export interface DataSource {
@@ -132,6 +157,8 @@ export interface TagMember {
   inactive_at?: string;
   subject: Subject;
   tag_ids?: string[];
+  /** 成员在这个标签（市场）上的交易状态：trading、suspended、delisted；还没检测过为空 */
+  trading_status?: string;
 }
 
 export interface TagReference {
@@ -154,7 +181,7 @@ export interface Dataset {
   retention?: string;
   /** 保留期来源：default（全局默认）、space（空间覆盖）、record（记录型不过期）。 */
   retention_source?: string;
-  revision?: number | string;
+  revision?: string;
   subject_tags?: string[];
   /** 周期对齐方式：epoch_utc 或 session。 */
   alignment?: string;

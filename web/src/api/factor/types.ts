@@ -1,4 +1,5 @@
 import type { Page, PageResult } from "@/api/page";
+import type { HealthCatchup } from "@/api/monitor/types";
 import type { RetInfo } from "@/api/storage/types";
 
 export type MemberStatus = "enabled" | "disabled";
@@ -65,8 +66,19 @@ export interface FactorDef {
   category_id?: string;
   /** spec 声明的可调参数（派生，只读）。 */
   params?: FactorParamDecl[];
+  /** 引用的自定义算子在本次编译所用的版本与元数据（只读）。 */
+  udfs?: UdfDef[];
   created_at: string;
   updated_at: string;
+}
+
+/** 定义引用的一个自定义算子（只读）。 */
+export interface UdfDef {
+  name: string;
+  hash: string;
+  manifest: string;
+  doc: string;
+  example: string;
 }
 
 /** createFactor / updateFactor 的提交体：派生字段与时间戳由服务端生成，定义不带 task_id 与状态。 */
@@ -186,18 +198,21 @@ export interface FactorPeriodState {
   status: PeriodFactorStatus;
   failed_subjects?: string[];
   spec_hash?: string;
+  definition_hash?: string;
 }
 
 export interface TaskRunSummary {
   task_id: string;
   /** int64：ProtoJSON 实际输出字符串，格式化函数统一转换。 */
-  last_period_time: number | string;
+  last_period_time: string;
   last_status: string;
-  lag_seconds: number | string;
+  lag_seconds: string;
   factors?: FactorPeriodState[];
   failed_subjects?: string[];
   /** 预热中、未计入正式结果的对象数。 */
   warming_subjects?: number;
+  /** 引擎写完 last_period_time 这一期的时刻：Unix 毫秒的数字字符串，"0" 表示未知 */
+  completed_at?: string;
 }
 
 export interface FactorTaskInfo {
@@ -214,6 +229,31 @@ export interface FactorRunnerStatus {
   warmup_state?: "warming" | "ready" | "";
   warm_subjects?: number;
   expected_subjects?: number;
+  /** 引擎模块被有意停下（暂停、恢复追赶），任务因此不计算 */
+  paused?: boolean;
+  /** 计算前对任务做的检查；有 FAIL 项的任务不计算 */
+  checks?: FactorTaskCheck[];
+}
+
+/** 引擎计算前对任务做的一项检查。 */
+export interface FactorTaskCheck {
+  name: string;
+  /** PASS、WARN、FAIL；WARN 不挡计算 */
+  status: string;
+  /** 没通过的原因与处理办法 */
+  message: string;
+  remedy: string;
+}
+
+/** 引擎上报的模块级生命周期状态。 */
+export interface EngineLifecycleStatus {
+  stage: string;
+  /** 本次暂停开始的时刻：Unix 毫秒的数字字符串，未暂停为 "0" */
+  paused_since: string;
+  catchup_blocked: string;
+  pause_kind: string;
+  pause_reason: string;
+  catchup?: HealthCatchup;
 }
 
 /** moox-factor-engine as last seen by moox-factor-mgr through its heartbeat. */
@@ -239,6 +279,8 @@ export interface EngineStatus {
   runners: FactorRunnerStatus[];
   recent_runs: TaskRunSummary[];
   engine?: EngineInfo;
+  /** 引擎上报的模块级生命周期状态；没有引擎上报时为空 */
+  lifecycle?: EngineLifecycleStatus;
 }
 
 export interface RecalcJob {
@@ -253,14 +295,16 @@ export interface RecalcJob {
   error: string;
   /** 按默认参数新补的期次：原行不存在、或原行的 __params 里没有这个成员，与当时的实时结果不保证一致。 */
   default_filled?: MemberRanges[];
+  /** 提交时给的避让频率（none 表示不避让） */
+  avoid?: string;
   created_at: string;
   updated_at: string;
 }
 
 /** Unix 秒的闭区间（int64 可能是字符串）。 */
 export interface TimeRange {
-  start: number | string;
-  end: number | string;
+  start: string;
+  end: string;
 }
 
 export interface MemberRanges {
@@ -326,7 +370,7 @@ export interface MemberParamState {
   member_key: string;
   params: Record<string, ParamValue>;
   /** 目标期（Unix 秒，int64 可能是字符串）。 */
-  last_submitted_period: number | string;
+  last_submitted_period: string;
   last_request_id?: string;
   /** 提交被接受的时刻（毫秒）。 */
   last_submitted_at?: string;
