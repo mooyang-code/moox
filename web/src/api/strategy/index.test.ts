@@ -29,7 +29,7 @@ import {
   listReplayInstrumentEvents,
   startReplay,
   validateStrategy
-} from "./strategy";
+} from "./index";
 
 describe("strategy API", () => {
   beforeEach(() => call.mockReset());

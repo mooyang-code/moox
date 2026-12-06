@@ -108,7 +108,7 @@ import { getFactorParams, listFactorCategories } from "@/api/factor";
 import type { FactorCategory, MemberParamState } from "@/api/factor/types";
 import { listAllDatasetColumns } from "@/api/storage/metadata";
 import { getStrategyDisplaySettings, listStrategyResults, setStrategyDisplaySettings } from "@/api/strategy";
-import type { DisplayHidden, StrategyInstance, StrategyResult } from "@/api/strategy-types";
+import type { DisplayHidden, StrategyInstance, StrategyResult } from "@/api/strategy/types";
 import { factorTasksLocation } from "@/router/links";
 import { useSpaceStore } from "@/store/modules/space";
 import { memberParamsSummary, nextParamsRows, parseFactorBinding, periodText } from "@/views/strategy/factor-params-model";

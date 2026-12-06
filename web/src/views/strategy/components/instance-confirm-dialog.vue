@@ -70,7 +70,7 @@
 import { computed, ref } from "vue";
 import { Message } from "@arco-design/web-vue";
 import { confirmInstance } from "@/api/strategy";
-import type { StrategyInstance } from "@/api/strategy-types";
+import type { StrategyInstance } from "@/api/strategy/types";
 import { getLogicalAccount, listShadowTargets } from "@/api/trade";
 import type { LogicalAccount, ShadowTarget } from "@/api/trade/types";
 import EnvMark from "@/components/trade-confirm/env-mark.vue";

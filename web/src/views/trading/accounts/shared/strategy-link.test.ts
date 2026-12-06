@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { StrategyInstance } from "@/api/strategy-types";
+import type { StrategyInstance } from "@/api/strategy/types";
 
 const api = vi.hoisted(() => ({ listAllInstances: vi.fn() }));
 vi.mock("@/api/strategy", () => api);

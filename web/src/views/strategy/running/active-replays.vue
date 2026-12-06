@@ -18,7 +18,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { listReplays } from "@/api/strategy";
-import type { Replay } from "@/api/strategy-types";
+import type { Replay } from "@/api/strategy/types";
 import { useDisplayZone } from "@/hooks/useDisplayZone";
 import { usePolling } from "@/hooks/usePolling";
 import { useSpaceStore } from "@/store/modules/space";

@@ -95,7 +95,7 @@
 <script setup lang="ts">
 import PageTitleTabs from "@/components/page-title-tabs/index.vue";
 import { computed, defineComponent, h, ref } from "vue";
-import type { InstrumentWeight, StrategyResult, StrategyResultDetail } from "@/api/strategy-types";
+import type { InstrumentWeight, StrategyResult, StrategyResultDetail } from "@/api/strategy/types";
 import { getStrategyResult } from "@/api/strategy";
 import ResolvedTable from "@/views/strategy/components/strategy-resolved-table.vue";
 import ResultItems from "@/views/strategy/components/strategy-result-items.vue";

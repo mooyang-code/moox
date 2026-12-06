@@ -115,7 +115,7 @@
 
 <script setup lang="ts">
 import { computed, watch } from "vue";
-import type { Strategy } from "@/api/strategy-types";
+import type { Strategy } from "@/api/strategy/types";
 import type { FactorTask } from "@/api/factor/types";
 import ZonedRangePicker from "@/components/zoned-date-picker/zoned-range-picker.vue";
 import { useDisplayZone } from "@/hooks/useDisplayZone";

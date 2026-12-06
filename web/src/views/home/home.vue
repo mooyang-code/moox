@@ -275,12 +275,12 @@ import { logCenterApi, type LogRow } from "@/api/logcenter";
 import { keyEventsLogsQL } from "@/components/key-events/key-events";
 import { call, serverNow } from "@/api/http";
 import { getCollectorStatus, listHistorySeeds, type HistorySeed } from "@/api/collector/runtime-status";
-import { listFactorTasks } from "@/api/factor";
+import { listAllFactorTasks } from "@/api/factor";
 import type { FactorTaskInfo } from "@/api/factor/types";
 import { monitorApi, type HealthOverview } from "@/api/monitor";
 import { listAllDatasets, listDataSources } from "@/api/storage/metadata";
-import { listInstances, listStrategyTargets } from "@/api/strategy";
-import type { StrategyInstance, StrategyTargetSnapshot } from "@/api/strategy-types";
+import { listAllInstances, listStrategyTargets } from "@/api/strategy";
+import type { StrategyInstance, StrategyTargetSnapshot } from "@/api/strategy/types";
 import { listTradingAccounts } from "@/api/trade";
 import { usePolling } from "@/hooks/usePolling";
 import { isSystemSpace, useSpaceStore } from "@/store/modules/space";
@@ -557,10 +557,10 @@ async function loadLive() {
       .catch(error => {
         if (isCurrent()) monitorError.value = error instanceof Error ? error.message : String(error);
       }),
-    listFactorTasks({ page: { page: 1, size: 500 } })
-      .then(rsp => {
+    listAllFactorTasks()
+      .then(tasks => {
         if (!isCurrent()) return;
-        factorTasks.value = rsp.factor_tasks ?? [];
+        factorTasks.value = tasks;
         const own = factorTasks.value.filter(item => item.factor_task.space_id === spaceId);
         counts.factorTasks = own.length;
         counts.factors = own.reduce((total, item) => total + (item.members ?? []).filter(m => m.status === "enabled").length, 0);
@@ -621,18 +621,18 @@ async function loadSeeds(isCurrent: () => boolean) {
 }
 
 async function loadStrategies(isCurrent: () => boolean) {
-  const page = await listInstances({ page: 1, size: 200 });
+  const all = await listAllInstances();
   if (!isCurrent()) return;
-  const enabled = page.items.filter(item => item.enabled).slice(0, TARGET_FETCH_LIMIT);
+  const enabled = all.filter(item => item.enabled).slice(0, TARGET_FETCH_LIMIT);
   const settled = await Promise.allSettled(enabled.map(item => listStrategyTargets(item.instance_id)));
   if (!isCurrent()) return;
   const next: Record<string, StrategyTargetSnapshot> = {};
   settled.forEach((result, index) => {
     if (result.status === "fulfilled") next[enabled[index].instance_id] = result.value;
   });
-  instances.value = page.items;
+  instances.value = all;
   targets.value = next;
-  counts.instances = page.page.total;
+  counts.instances = all.length;
   strategyLoaded.value = true;
 }
 

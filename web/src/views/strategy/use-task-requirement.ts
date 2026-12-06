@@ -1,7 +1,7 @@
 import { onBeforeUnmount, ref, watch, type Ref } from "vue";
 import { errorMessage } from "@/api/http";
 import { getStrategyWithRequirement, validateStrategy } from "@/api/strategy";
-import type { StrategyTaskRequirement } from "@/api/strategy-types";
+import type { StrategyTaskRequirement } from "@/api/strategy/types";
 import { createLatestRequestGuard } from "@/utils/latest-request";
 
 /** 要读要求的策略：已保存的定义按 ID 读（GetStrategy），编辑中的 DSL 文本按 ValidateStrategy 推出。 */

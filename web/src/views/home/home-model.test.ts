@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { FactorTaskInfo } from "@/api/factor/types";
 import type { HealthOverview } from "@/api/monitor";
-import type { StrategyInstance, StrategyTargetSnapshot } from "@/api/strategy-types";
+import type { StrategyInstance, StrategyTargetSnapshot } from "@/api/strategy/types";
 import {
   TILE_LIMITS,
   activityRows,
