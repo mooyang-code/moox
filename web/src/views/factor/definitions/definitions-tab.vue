@@ -356,17 +356,19 @@ watch(
   }
 );
 
+// 定义列表与所选空间无关，切换空间时引用芯片按新空间重新区分（scope 是计算属性），不用重拉。
+// 只有上一次加载还没成功时补拉：在途的列表读取会随切空间被请求层取消，这里先 load() 让旧请求不再是最新的，
+// 取消落到 load() 时就被忽略，不会显示成加载失败；页签藏在 keep-alive 里时取消先落地，回来时清掉那条错误再重拉。
 watch(
   () => props.spaceId,
   () => {
-    selectedKeys.value = [];
-    pagination.current = 1;
-    items.value = [];
+    if (!loading.value && !loadError.value) return;
     loadError.value = "";
     void load();
-  },
-  { immediate: true }
+  }
 );
+
+void load();
 
 onBeforeUnmount(() => {
   if (searchTimer) clearTimeout(searchTimer);
