@@ -205,8 +205,9 @@ func (e *Executor) Run(ctx context.Context, window Window, source SelectionSourc
 }
 
 // runSegments 把 [start, end) 按参数段依次计算，合并各段的结果。每段还按内存预算收窄（与补算作业的分块同一口径）：
-// 调用方给的显式区间按配置的块长切分，成员多、标的多的任务一块可能超出预算，不收窄就整块被内存预检拒绝、每轮重试都失败
-// （2026-12-04 现货 1h 任务 68 个成员，失效重算 500 期估算 4.5GB，超过 4GiB 上限）。
+// 调用方给的显式区间按配置的块长切分，成员多、标的多的任务一块可能超出预算，不收窄就整块被内存预检拒绝、每轮重试都失败。
+// 估算改按实际回看之后仍要收窄：逐行结果与组装这两项随“期数 × 序列数 × 输出列”增长，与回看无关
+// （例如 68 个成员、约 150 个输出与参数列、500 个标的：500 期估算约 5.4GiB，其中结果 1.4GiB、组装 3.6GiB，超过 4GiB 上限）。
 func (e *Executor) runSegments(ctx context.Context, selection Selection, start, end time.Time) (pipeline.Outcome, error) {
 	duration, err := e.duration(selection.Set)
 	if err != nil {
@@ -581,7 +582,8 @@ func newParamRows(rows map[pipeline.RowKey]map[string]map[string]float64) paramR
 	return paramRows{rows: rows, byPeriod: byPeriod}
 }
 
-// segment 是从某期起参数不变的一段 [start, end)：各成员本段用的快照、本段按默认参数新补的可变成员期次，以及本段内已有行的 __params。
+// segment 是从某期起参数不变的一段 [start, end)：各可变成员本段用的快照、本段按默认参数新补的可变成员期次，以及本段内已有行的 __params。
+// 固定成员不放快照，与实时一样由管线按成员自己的参数计算、备回看（放了快照的成员按定义的最坏回看备数据）。
 type segment struct {
 	end           time.Time
 	params        map[string]domain.ParamSnapshot
@@ -591,7 +593,7 @@ type segment struct {
 
 // paramSegment 返回从 start 起参数不变的一段（不超过 limit）：段内每一期、每个标的、每个被选可变成员的已有参数都相同。
 // 已有行里没有这个标的、或没有这个成员时，该成员在这个标的上取成员自己的参数，这一期记为按默认参数新补。
-// 固定成员一律用自己的参数，不看已有行；被选成员里没有可变成员时整段就是 [start, limit)，也不带已有行的 __params。
+// 固定成员一律用自己的参数，不看已有行，也不放快照；被选成员里没有可变成员时整段就是 [start, limit)，也不带已有行的 __params。
 func paramSegment(selection Selection, base paramRows, start, limit time.Time, duration time.Duration) segment {
 	tuned := varMembers(selection.Members)
 	first := base.byPeriod[start.UTC().Unix()]
@@ -599,12 +601,8 @@ func paramSegment(selection Selection, base paramRows, start, limit time.Time, d
 	for end.Before(limit) && (len(tuned) == 0 || sameParams(selection.Subjects, tuned, first, base.byPeriod[end.UTC().Unix()])) {
 		end = end.Add(duration)
 	}
-	seg := segment{end: end, params: make(map[string]domain.ParamSnapshot, len(selection.Members)), defaultFilled: map[string][]time.Time{}}
-	for _, member := range selection.Members {
-		if !member.IsVar() {
-			seg.params[member.Key] = domain.MemberSnapshot(member)
-			continue
-		}
+	seg := segment{end: end, params: make(map[string]domain.ParamSnapshot, len(tuned)), defaultFilled: map[string][]time.Time{}}
+	for _, member := range tuned {
 		defaults := domain.MemberSnapshot(member)
 		snapshot := make(domain.ParamSnapshot, len(defaults))
 		for name, value := range defaults {

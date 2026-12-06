@@ -65,7 +65,7 @@ func BenchmarkObservedCompute(b *testing.B) {
 				}
 			}
 			b.StopTimer()
-			estimate, err := EstimateChunkMemory(plan.Members, len(available)+len(plan.HistorySubjects), 1, 1)
+			estimate, err := EstimateChunkMemory(plan.Members, plan.Params, len(available)+len(plan.HistorySubjects), 1, 1)
 			if err != nil {
 				b.Fatal(err)
 			}

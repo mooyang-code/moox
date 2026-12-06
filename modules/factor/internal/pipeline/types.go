@@ -51,14 +51,7 @@ type Plan struct {
 }
 
 // Observed 报告计划里是否有成员写了 cross_section_history: observed。
-func (p Plan) Observed() bool {
-	for _, member := range p.Members {
-		if member.Factor.ObservedHistory() {
-			return true
-		}
-	}
-	return false
-}
+func (p Plan) Observed() bool { return observedMembers(p.Members) }
 
 // RowKey 标识结果数据集里的一行：标的、时间与序列标签。
 type RowKey struct {
