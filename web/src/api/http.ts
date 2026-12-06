@@ -4,12 +4,9 @@ import { h } from "vue";
 import { Message } from "@arco-design/web-vue";
 import { gatewayOrigin } from "@/api/gateway";
 import { hashHref, opsLogTracePath } from "@/router/links";
-import pinia from "@/store/index";
-import { useUserInfoStore } from "@/store/modules/user-info";
 import { isRetInfoSuccess, type RetInfo } from "./ret-info";
 import { expireBrowserSession } from "./admin/session-expiry";
 import { runWithSpaceContext } from "./admin/space-client";
-import { onSpaceGenerationChange, readSelectedSpaceId, selectedSpaceGeneration } from "./admin/space-header";
 import { AuthSessionExpiredError } from "./admin/auth-errors";
 import { StaleSpaceRequestError } from "./admin/stale-space";
 import { explainTimeout, explainTransportError } from "./network-error";
@@ -20,6 +17,9 @@ export type { RetInfo };
  * 管理台唯一的请求入口：call(服务, 方法, 请求体) 发到 /api/admin/<服务>/<方法>。
  * 规则：请求层不弹提示，只把失败抛成 RequestError（会话失效抛 AuthSessionExpiredError，切换空间造成的取消抛
  * StaleSpaceRequestError）；要不要提示、在哪提示由页面决定，页面要提示时用 reportError。
+ * 切换空间造成的取消不算失败，统一在这一层静默：reportError 不提示它，Message.error 里带它文字的提示被过滤
+ * （installStaleSpaceToastFilter），一路抛到 main.ts 的也不提示。页面不用单独判断这个类型：取消落到页面时，
+ * 空间内页面已整页重建，全局页面的空间监听已作废旧请求（先于取消执行），按“是否最新请求”判断即可。
  */
 
 /**
@@ -97,7 +97,9 @@ export function reportError(error: unknown, fallback = "请求失败") {
   if (traceId) {
     // 用服务端的现在：日志时间是服务端时钟，浏览器时钟偏了会让前后 1 小时的窗口错开。
     const href = hashHref(opsLogTracePath(traceId, serverNow() ?? Date.now()));
+    // 内容是渲染函数，全局去重认不出文案：按文字给同一个 id，同一批失败只留一条（追踪号取最后一条的）。
     Message.error({
+      id: `dedupe:${text}`,
       content: () => h("span", [text, "（追踪号 ", h("a", { href, title: "在程序日志里按追踪号查" }, traceId), "）"]),
       duration: TRACE_MESSAGE_DURATION_MS,
       closable: true
@@ -120,54 +122,15 @@ export function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
 }
 
-// ---- Storage 的短时读缓存与在途合并：只缓存幂等的元数据与数据读取，任何 Storage 写入都会清掉缓存。 ----
-
-const STORAGE_READ_CACHE_TTL_MS = 3000;
-const storageReadCache = new Map<string, { expiresAt: number; data: unknown }>();
-const storageReadInflight = new Map<string, Promise<unknown>>();
-let storageReadGeneration = 0;
-
-const storageReadMethods = new Set([
-  "ListSpaces",
-  "ListDataSources",
-  "ListSubjects",
-  "ListTags",
-  "ListTagMembers",
-  "GetDataset",
-  "ListDatasets",
-  "ListDatasetColumns",
-  "QueryTimeSeriesRows",
-  "SearchRecordRows",
-  "GetViewState"
-]);
-
-function storageCacheKey(method: string, req: object, spaceId: string): string {
-  return JSON.stringify({
-    method,
-    req,
-    // 会话在 HttpOnly Cookie 里读不到，按当前登录的用户名区分缓存
-    user: useUserInfoStore(pinia).account.user.userName || "",
-    spaceId: spaceId || readSelectedSpaceId() || "",
-    explicit: Boolean(spaceId),
-    // 切走又切回同一空间后，旧代次被丢弃的在途请求不能再被复用
-    spaceGeneration: selectedSpaceGeneration()
-  });
-}
-
-function invalidateStorageReadCache(): void {
-  storageReadCache.clear();
-  storageReadInflight.clear();
-  storageReadGeneration += 1;
-}
-
-// 切换空间后旧代次的缓存与在途条目不会再被命中，立即回收，避免随浏览累计。
-onSpaceGenerationChange(invalidateStorageReadCache);
-
-// ---- 发送 ----
-
 const serviceLabels: Record<string, string> = { storage: "Storage", trade: "Trade" };
 
-async function send<TRsp>(service: string, method: string, req: object, options: CallOptions): Promise<TRsp> {
+/** 调用 /api/admin/<service>/<method>，返回整个响应体（含 ret_info）。失败时抛错、不提示，见文件开头的规则。 */
+export async function call<TReq extends object, TRsp>(
+  service: string,
+  method: string,
+  req: TReq,
+  options: CallOptions = {}
+): Promise<TRsp> {
   const url = `/api/admin/${service}/${method}`;
   let rsp;
   try {
@@ -212,43 +175,4 @@ async function send<TRsp>(service: string, method: string, req: object, options:
     throw new RequestError(message, body, traceId);
   }
   return body;
-}
-
-/**
- * 调用 /api/admin/<service>/<method>，返回整个响应体（含 ret_info）。失败时抛错、不提示，见文件开头的规则。
- * Storage 的读取（storageReadMethods）有 3 秒的读缓存并合并同一请求的在途调用。
- */
-export async function call<TReq extends object, TRsp>(
-  service: string,
-  method: string,
-  req: TReq,
-  options: CallOptions = {}
-): Promise<TRsp> {
-  if (service !== "storage") return send<TRsp>(service, method, req, options);
-  if (!storageReadMethods.has(method)) {
-    invalidateStorageReadCache();
-    const response = await send<TRsp>(service, method, req, options);
-    // 与写入并发的读取可能拿到写入前的值：写入成功后再清一次，不让它跨过写入边界
-    invalidateStorageReadCache();
-    return response;
-  }
-  const key = storageCacheKey(method, req, options.spaceId || "");
-  const cached = storageReadCache.get(key);
-  if (cached && cached.expiresAt > Date.now()) return cached.data as TRsp;
-  storageReadCache.delete(key);
-  const pending = storageReadInflight.get(key);
-  if (pending) return (await pending) as TRsp;
-  const generation = storageReadGeneration;
-  const request = send<TRsp>(service, method, req, options).then(data => {
-    if (generation === storageReadGeneration) {
-      storageReadCache.set(key, { expiresAt: Date.now() + STORAGE_READ_CACHE_TTL_MS, data });
-    }
-    return data;
-  });
-  storageReadInflight.set(key, request);
-  try {
-    return await request;
-  } finally {
-    if (storageReadInflight.get(key) === request) storageReadInflight.delete(key);
-  }
 }

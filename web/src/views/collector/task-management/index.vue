@@ -33,16 +33,17 @@ const route = useRoute();
 const router = useRouter();
 // 当前 Tab 只由 URL 决定：点击时只改 URL，不先切换本地状态，避免新 Tab 在跳转完成前
 // 按旧 query 写回 URL 而取消这次跳转。
-// 从菜单进来（地址里没有任何参数）时默认看“采集结果”；带参数的链接（任务详情、筛选、别的页签）照原样打开。
-// 在 setup 里同步决定，首次渲染就是采集结果，不会先挂载“采集任务”页签白发请求；地址写回后以地址为准。
-// 只在进入页面时判断一次：之后在“采集任务”页签里清空筛选，地址也会变成没有参数，不能把用户切走。
+// 从菜单进来（地址里没有任何参数）时默认看“采集结果”：在 setup 里同步决定，首次渲染就是采集结果，
+// 不会先挂载“采集任务”页签白发请求；地址写回后以地址为准。带参数的链接按 tab 打开，没写 tab（或不认识）就是采集任务。
+// 地址里的 tab 和打开的页签不一致时一律写回 tab，切页签也一律写 tab：切空间只保留 tab，没有 tab 的地址会被清空，
+// 之后（含刷新）就跳回采集结果。
 const landingTab = ref<CollectorTaskTab | null>(Object.keys(route.query).length ? null : "results");
-if (landingTab.value) {
-  void Promise.resolve(router.replace({ path: "/collector/tasks", query: { tab: landingTab.value } })).finally(
+const activeTab = computed<CollectorTaskTab>(() => landingTab.value ?? normalizeTab(route.query.tab));
+if (route.query.tab !== activeTab.value) {
+  void Promise.resolve(router.replace({ path: "/collector/tasks", query: { ...route.query, tab: activeTab.value } })).finally(
     () => (landingTab.value = null)
   );
 }
-const activeTab = computed<CollectorTaskTab>(() => landingTab.value ?? normalizeTab(route.query.tab));
 
 // 运行状态页占满可视高度，由函数列表在表格内部滚动。
 const fillHeight = computed(() => activeTab.value === "status");
@@ -63,13 +64,12 @@ function normalizeTab(value: unknown): CollectorTaskTab {
 
 /**
  * 各页签的参数都放在同一个 query 里、键不重叠（任务：keyword、dataType、enabled、page、detail；结果：resultTask；
- * 补采：segment、dataset、job；运行状态没有地址参数）。切页签只改 tab，其余参数原样保留，切回来时状态还在。
+ * 补采：segment、dataset、job；运行状态没有地址参数）。切页签只改 tab（一律写上），其余参数原样保留，切回来时状态还在。
  * 每个页签只在自己可见时写自己的键，见各页签的实现。
  */
 function onTabChange(value: string | number) {
   const tab = normalizeTab(value);
-  const rest = Object.fromEntries(Object.entries(route.query).filter(([key]) => key !== "tab"));
-  void router.replace({ path: "/collector/tasks", query: tab === "tasks" ? rest : { ...rest, tab } });
+  void router.replace({ path: "/collector/tasks", query: { ...route.query, tab } });
 }
 </script>
 

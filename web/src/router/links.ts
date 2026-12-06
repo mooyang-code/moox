@@ -46,9 +46,9 @@ export function collectorTasksPath(
   });
 }
 
-/** 采集任务详情抽屉的 hash 链接。 */
+/** 采集任务详情抽屉的 hash 链接：带上 tab=tasks，关掉抽屉、切空间后仍停在采集任务页签。 */
 export function collectorTaskDetailHref(taskId: string): string {
-  return hashHref(collectorTasksPath({ detail: taskId }));
+  return hashHref(collectorTasksPath({ tab: "tasks", detail: taskId }));
 }
 
 /** 因子计算任务页（计算任务 / 计算结果 / 补算）。 */

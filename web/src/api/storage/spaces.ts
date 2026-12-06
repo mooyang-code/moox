@@ -1,7 +1,7 @@
 import { call, type CallOptions } from "@/api/http";
 import type { Page, PageResult, RetInfo } from "./types";
 
-/** Storage 的调用；读取带短时缓存，见 @/api/http。 */
+/** Storage 的调用。 */
 const callStorage = <TReq extends object, TRsp>(method: string, req: TReq, options?: CallOptions) =>
   call<TReq, TRsp>("storage", method, req, options);
 

@@ -786,17 +786,17 @@ describe("strategy replay page", () => {
     await flushPromises();
     const slow = deferred<unknown>();
     api.listReplays.mockImplementationOnce(() => slow.promise);
-    await wrapper.find('[aria-label="刷新回放"]').trigger("click");
+    const refresh = () => wrapper.find('[aria-label="刷新回放"]');
+    await refresh().trigger("click");
     api.listReplays.mockResolvedValueOnce({
       items: [
         replay("r1", "running", "{}", { tasks: { spot: { factor_task_id: "ftask_newer", dataset_id: "dataset_factor_a" } } })
       ],
       page: { total: 1 }
     });
-    await pollOnce();
+    await refresh().trigger("click");
+    await flushPromises();
     expect(listText(wrapper)).toContain("ftask_newer");
-    // 手动加载仍在进行：加载态只跟踪手动加载，轮询应用了更新的结果也不结束它。
-    expect(wrapper.find('[aria-label="刷新回放"]').attributes("loading")).toBe("true");
     slow.resolve({
       items: [
         replay("r1", "running", "{}", { tasks: { spot: { factor_task_id: "ftask_older", dataset_id: "dataset_factor_a" } } })
@@ -805,7 +805,39 @@ describe("strategy replay page", () => {
     });
     await flushPromises();
     expect(listText(wrapper)).toContain("ftask_newer");
-    expect(wrapper.find('[aria-label="刷新回放"]').attributes("loading")).not.toBe("true");
+    expect(listText(wrapper)).not.toContain("ftask_older");
+  });
+
+  it("手动加载或翻页还没返回时不发轮询：翻页的结果与错误照常显示", async () => {
+    api.listReplays.mockResolvedValueOnce({ items: [replay("r1", "running")], page: { total: 60 } });
+    api.getReplay.mockResolvedValue(replay("r1", "running"));
+    const wrapper = mountPage();
+    await flushPromises();
+    // 翻页失败：这期间的轮询不发（否则它会让翻页作废），页面显示翻页自己的错误
+    const failing = deferred<unknown>();
+    api.listReplays.mockImplementationOnce(() => failing.promise);
+    (wrapper.vm as any).changeReplayPage(2);
+    const calls = api.listReplays.mock.calls.length;
+    await pollOnce();
+    expect(api.listReplays.mock.calls.length).toBe(calls);
+    failing.reject(new Error("断网"));
+    await flushPromises();
+    expect(wrapper.text()).toContain("回放列表加载失败：断网");
+    // 翻页成功：同样不被轮询取代，显示新页的内容
+    const flipping = deferred<unknown>();
+    api.listReplays.mockImplementationOnce(() => flipping.promise);
+    (wrapper.vm as any).changeReplayPage(3);
+    await pollOnce();
+    expect(api.listReplays.mock.calls.length).toBe(calls + 1);
+    flipping.resolve({
+      items: [
+        replay("r41", "succeeded", "{}", { tasks: { spot: { factor_task_id: "ftask_page3", dataset_id: "dataset_factor_a" } } })
+      ],
+      page: { total: 60 }
+    });
+    await flushPromises();
+    expect(listText(wrapper)).toContain("ftask_page3");
+    expect(wrapper.text()).not.toContain("回放列表加载失败");
   });
 
   it("keeps the loading state until the latest manual load finishes", async () => {
@@ -837,7 +869,8 @@ describe("strategy replay page", () => {
     api.listReplays.mockImplementationOnce(() => slowList.promise);
     await wrapper.find('[aria-label="刷新回放"]').trigger("click");
     api.listReplays.mockResolvedValue({ items: [replay("r1", "running")], page: { total: 1 } });
-    await pollOnce();
+    await wrapper.find('[aria-label="刷新回放"]').trigger("click");
+    await flushPromises();
     slowList.reject(new Error("旧请求失败"));
     await flushPromises();
     expect(wrapper.text()).not.toContain("回放列表加载失败");

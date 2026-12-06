@@ -105,20 +105,11 @@ describe("call：请求层不弹提示，失败抛给页面", () => {
   });
 });
 
-describe("Storage 读缓存", () => {
-  it("短时读取合并，写入后作废", async () => {
-    const req = { space_id: "cache-space" };
+describe("Storage 读取", () => {
+  it("不缓存：手动刷新时同样的读取照样发到服务端", async () => {
+    const req = { space_id: "crypto" };
     await call("storage", "ListDataSources", req);
     await call("storage", "ListDataSources", req);
-    expect(transport.post).toHaveBeenCalledTimes(1);
-    await call("storage", "UpsertDataSource", { space_id: "cache-space" });
-    await call("storage", "ListDataSources", req);
-    expect(transport.post).toHaveBeenCalledTimes(3);
-  });
-
-  it("别的服务不缓存", async () => {
-    await call("collector", "ListDataSources", {});
-    await call("collector", "ListDataSources", {});
     expect(transport.post).toHaveBeenCalledTimes(2);
   });
 });
@@ -161,7 +152,8 @@ describe("追踪号", () => {
     reportError(error);
     expect(messageError).toHaveBeenCalledOnce();
     const config = messageError.mock.calls[0][0];
-    expect(config).toMatchObject({ closable: true });
+    // 与全局去重同一个 id：同一批请求带着同样的文字失败时只显示一条
+    expect(config).toMatchObject({ closable: true, id: "dedupe:下单被拒" });
     const { text, link } = shown(config);
     expect(text).toBe("下单被拒（追踪号 ）");
     expect(link?.children).toBe("9f3c1a7e5b2d4c60");

@@ -7,6 +7,9 @@ import {
   buildViewFilterFieldOptions,
   defaultSeriesTag,
   exactSeriesTagFromFilters,
+  PREVIEW_MIN_BARS,
+  previewWindowDays,
+  SESSION_PREVIEW_MIN_DAYS,
   rowsToColumnNames,
   timeSeriesRowsToTableRows,
   typedValueText,
@@ -236,5 +239,45 @@ describe("时间值的显示", () => {
     );
     expect(row.version).toBe("2026-11-07T01:30:00Z");
     expect(row.values.close_time).toBe("2026-11-07 01:31:00 UTC");
+  });
+});
+
+describe("previewWindowDays 按频率放宽预览窗", () => {
+  it("1 分钟线保持未指定标的 1 天、指定标的 7 天", () => {
+    expect(previewWindowDays("1m")).toBe(1);
+    expect(previewWindowDays("1m", { scoped: true })).toBe(7);
+  });
+
+  it("5 分钟线放宽到 5 天，能跨过周末与三天小长假", () => {
+    expect(previewWindowDays("5m")).toBe(5);
+    expect(previewWindowDays("5m", { scoped: true })).toBe(7);
+  });
+
+  it("小时线、日线、周线、月线按至少 PREVIEW_MIN_BARS 根放宽，指定与否一样长", () => {
+    expect(PREVIEW_MIN_BARS).toBe(1440);
+    expect(previewWindowDays("1h")).toBe(60);
+    expect(previewWindowDays("1d")).toBe(1440);
+    expect(previewWindowDays("1d", { scoped: true })).toBe(1440);
+    expect(previewWindowDays("1w")).toBe(1440 * 7);
+    expect(previewWindowDays("1mo")).toBe(1440 * 31);
+    // 别名先归一：1D 即日线
+    expect(previewWindowDays("1D")).toBe(1440);
+  });
+
+  it("频率为空、秒级或解析不了时只用下限", () => {
+    expect(previewWindowDays(undefined)).toBe(1);
+    expect(previewWindowDays("", { scoped: true })).toBe(7);
+    expect(previewWindowDays("30s")).toBe(1);
+    expect(previewWindowDays("7m")).toBe(1);
+  });
+
+  it("按交易时段开市的分钟线至少 12 天，能跨过春节、国庆长假；指定标的也不少于它，更长的频率不受影响", () => {
+    expect(SESSION_PREVIEW_MIN_DAYS).toBe(12);
+    expect(previewWindowDays("1m", { session: true })).toBe(12);
+    expect(previewWindowDays("1m", { scoped: true, session: true })).toBe(12);
+    expect(previewWindowDays("5m", { session: true })).toBe(12);
+    expect(previewWindowDays("15m", { session: true })).toBe(15);
+    expect(previewWindowDays("1d", { session: true })).toBe(1440);
+    expect(previewWindowDays(undefined, { session: true })).toBe(12);
   });
 });

@@ -1,6 +1,6 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { nextTick, reactive } from "vue";
+import { reactive } from "vue";
 
 const api = vi.hoisted(() => ({ getStrategy: vi.fn() }));
 vi.mock("@/api/strategy", () => api);
@@ -82,16 +82,19 @@ describe("strategy definition drawer", () => {
     expect(wrapper.text()).toContain("策略-s2");
     expect(wrapper.text()).not.toContain("策略-s1");
   });
-  it("re-reads the definition after a space switch and ignores a stale-space cancellation", async () => {
+  it("re-reads the definition after a space switch and ignores the cancelled request", async () => {
     const { StaleSpaceRequestError } = await import("@/api/admin/stale-space");
-    api.getStrategy.mockRejectedValueOnce(new StaleSpaceRequestError()).mockResolvedValueOnce(definition("s1"));
+    let cancelFirst!: () => void;
+    const first = new Promise<never>((_, reject) => (cancelFirst = () => reject(new StaleSpaceRequestError())));
+    api.getStrategy.mockReturnValueOnce(first).mockResolvedValueOnce(definition("s1"));
     const wrapper = mount(Drawer, { props: { definitionId: "s1" }, global: { stubs } });
     await flushPromises();
-    expect(wrapper.find(".alert").exists()).toBe(false);
+    // 与 setSelectedSpace 同序：先改选中空间（空间监听排进下一轮刷新），请求层随即同步取消在途读取
     space.store.selectedSpaceId = "hk";
-    await nextTick();
+    cancelFirst();
     await flushPromises();
     expect(api.getStrategy).toHaveBeenCalledTimes(2);
+    expect(wrapper.find(".alert").exists()).toBe(false);
     expect(wrapper.text()).toContain("策略-s1");
   });
 });

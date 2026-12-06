@@ -9,6 +9,7 @@ import type {
   SortSpec,
   TypedValue
 } from "@/api/storage/types";
+import { frequencyMinutes, parseFrequency } from "@/utils/frequency";
 import { formatInstant, toInstantMs, wallClockToMs } from "@/utils/time-zone";
 
 export type ViewBrowseMode = "none" | "time_series" | "record" | "missing";
@@ -64,6 +65,37 @@ export interface KlineChartRecord {
 export const DEFAULT_KLINE_LIMIT = 200;
 export const MIN_KLINE_LIMIT = 1;
 export const MAX_KLINE_LIMIT = 5000;
+
+/**
+ * 时序预览窗至少覆盖的周期根数，窗口天数按它折算：1 分钟线 1 天（和原来的窗口一样）、5 分钟线 5 天、日线约 4 年。
+ * 未指定标的时，24 小时连续交易的数据每个序列最多扫 1440 行，扫描的总行数约为“序列数 × 1440”，日线几乎是整张表。
+ * 股票只在交易时段有数据，同样的天数行数更少；但还有 SESSION_PREVIEW_MIN_DAYS 的下限：12 天约 8～10 个交易日，
+ * 股票 1 分钟线每个序列约 2000～4000 行（每天 A 股 240 根、港股 330 根、美股 390 根），多于 1440。
+ */
+export const PREVIEW_MIN_BARS = 1440;
+/**
+ * 按交易时段开市的数据集（股票）预览窗至少的天数：春节、国庆连同前后周末，从收盘到开盘最长十天出头，12 天留出余量。
+ * 指定标的时也不少于它，免得指定标的反而查不到长假前的数据。
+ */
+export const SESSION_PREVIEW_MIN_DAYS = 12;
+const MINUTES_PER_DAY = 24 * 60;
+
+/**
+ * 没按数据时间筛选时预览窗的天数：未指定标的 1 天、指定标的（scoped）7 天，且至少覆盖 PREVIEW_MIN_BARS 根周期；
+ * 按交易时段开市的数据集（session）再至少 SESSION_PREVIEW_MIN_DAYS 天。
+ * 行键 data_time 是周期开始时刻：日线最新一根要到次日才写入，股票分钟线周末和长假停更，只看固定的 1 天会查不到数据。
+ * 周线按 7 天、月线按 31 天算一根；频率为空或解析不了时只用前面的下限。
+ */
+export function previewWindowDays(
+  frequency: string | undefined,
+  { scoped = false, session = false }: { scoped?: boolean; session?: boolean } = {}
+): number {
+  const canonical = parseFrequency(frequency || "");
+  const barMinutes =
+    canonical === "1w" ? 7 * MINUTES_PER_DAY : canonical === "1mo" ? 31 * MINUTES_PER_DAY : frequencyMinutes(canonical || "");
+  const floor = Math.max(scoped ? 7 : 1, session ? SESSION_PREVIEW_MIN_DAYS : 0);
+  return Math.max(floor, Math.ceil((PREVIEW_MIN_BARS * barMinutes) / MINUTES_PER_DAY));
+}
 
 const systemViewLabels: Record<string, string> = {
   subject_id: "数据ID",
@@ -238,10 +270,6 @@ export function klineSubjectIdFromFilters(filters: ViewFilterState[]) {
     return "";
   }
   return (filter.value || "").trim();
-}
-
-export function klineRowsHaveFreq(rows: KlineTableRow[]) {
-  return rows.some(row => isMeaningfulKlineText(row.freq));
 }
 
 export function buildKlineChartRecords(rows: KlineTableRow[], subjectId: string, seriesTag: string): KlineChartRecord[] {

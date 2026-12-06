@@ -50,7 +50,7 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-function mountPage() {
+function mountPage(extraProps: Record<string, unknown> = {}) {
   const stubs = Object.fromEntries(
     [
       "a-empty",
@@ -76,7 +76,7 @@ function mountPage() {
     ].map(name => [name, true])
   );
   return shallowMount(ViewBrowse, {
-    props: { datasetIds: ["dataset-known"], activeDatasetId: "dataset-known", refreshKey: 0 },
+    props: { datasetIds: ["dataset-known"], activeDatasetId: "dataset-known", refreshKey: 0, ...extraProps },
     global: {
       stubs: {
         ...stubs,
@@ -232,6 +232,50 @@ describe("View result refresh", () => {
     await flushPromises();
     expect(JSON.stringify(mocks.queryTimeSeries.mock.calls[0]?.[0]?.filter)).toContain("ETHUSDT");
     wrapper.unmount();
+  });
+
+  it("表格预览窗按数据集频率放宽：1 分钟线 1 天，日线约 4 年，股票分钟线至少 12 天，提示文字跟着变", async () => {
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const windowDays = () => {
+      const range = mocks.queryTimeSeries.mock.lastCall?.[0]?.time_range;
+      return Math.round((Date.parse(range.end_time) - Date.parse(range.start_time)) / DAY_MS);
+    };
+
+    mocks.catalog.mockResolvedValue([{ dataset_id: "dataset-known", data_kind: "DATA_KIND_TIME_SERIES", frequency: "1m" }]);
+    const minute = mountPage();
+    await flushPromises();
+    expect(windowDays()).toBe(1);
+    expect((minute.vm as unknown as { previewRangeText: string }).previewRangeText).toBe(
+      "未指定标的时只查最近 1 天；指定标的（subject_id 等于）后查最近 7 天"
+    );
+    minute.unmount();
+
+    mocks.catalog.mockResolvedValue([{ dataset_id: "dataset-known", data_kind: "DATA_KIND_TIME_SERIES", frequency: "1d" }]);
+    mocks.queryTimeSeries.mockClear();
+    const daily = mountPage();
+    await flushPromises();
+    expect(windowDays()).toBe(1440);
+    expect((daily.vm as unknown as { previewRangeText: string }).previewRangeText).toBe("没有指定数据时间，只查最近 1440 天");
+    daily.unmount();
+
+    // 股票分钟线（数据集标了 session 对齐）：至少 12 天，跨过周末与长假；提示用同一个天数
+    mocks.catalog.mockResolvedValue([
+      { dataset_id: "dataset-known", data_kind: "DATA_KIND_TIME_SERIES", frequency: "5m", alignment: "session" }
+    ]);
+    mocks.queryTimeSeries.mockClear();
+    const stock = mountPage();
+    await flushPromises();
+    expect(windowDays()).toBe(12);
+    expect((stock.vm as unknown as { previewRangeText: string }).previewRangeText).toBe("没有指定数据时间，只查最近 12 天");
+    stock.unmount();
+
+    // 因子结果数据集不带 alignment：按空间时区（股票空间不是 UTC）判断
+    mocks.catalog.mockResolvedValue([{ dataset_id: "dataset-known", data_kind: "DATA_KIND_TIME_SERIES", frequency: "5m" }]);
+    mocks.queryTimeSeries.mockClear();
+    const factor = mountPage({ zone: "Asia/Shanghai" });
+    await flushPromises();
+    expect(windowDays()).toBe(12);
+    factor.unmount();
   });
 
   it("leaves an initial query failure empty without claiming previous data", async () => {
