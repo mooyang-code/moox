@@ -70,14 +70,14 @@ func TestConsoleNamesResolveToCatalogAndPreserveExactJSON(t *testing.T) {
 				require.Equal(t, codec.SerializationTypeJSON, serialization)
 				// 请求体原样转发，控制台不改写 JSON；纯全局方法不向下游透传空间元数据。
 				require.Equal(t, body, raw)
-				require.Equal(t, gatewayclient.CallMetadata{SpaceID: tc.wantSpace, UserID: "u1"}, gatewayclient.CallMetadataFromContext(ctx))
+				require.Equal(t, gatewayclient.CallMetadata{SpaceID: tc.wantSpace}, gatewayclient.CallMetadataFromContext(ctx))
 				require.Equal(t, "trace-1", tracecontext.FromContext(ctx), "浏览器带的合格追踪号沿用到下游")
 				return response, nil
 			})
 			router := newTestRouter(t, store, nil, gateway).buildControlRouter()
 			r := browserRequest(t, current, "/api/admin/"+tc.name+"/"+tc.method, "space-1", body)
 			r.Header.Set("X-Trace-Id", "trace-1")
-			r.Header.Set("X-User-Id", "spoofed")
+			r.Header.Set("X-Forwarded-For", "203.0.113.9")
 			rr := httptest.NewRecorder()
 			router.ServeHTTP(rr, r)
 			require.Equal(t, http.StatusOK, rr.Code)
@@ -247,8 +247,7 @@ func (a *localAuth) Login(ctx context.Context, req *pb.LoginReq) (*pb.LoginRsp, 
 
 func (a *localAuth) GetUserInfo(ctx context.Context, _ *pb.GetUserInfoReq) (*pb.GetUserInfoRsp, error) {
 	a.calls++
-	received := gatewayclient.CallMetadataFromContext(ctx)
-	if received.UserID != "u1" || string(trpc.GetMetaData(ctx, auth.CtxUserID)) != "u1" || string(trpc.GetMetaData(ctx, auth.CtxSessionID)) != a.sid {
+	if string(trpc.GetMetaData(ctx, auth.CtxUserID)) != "u1" || string(trpc.GetMetaData(ctx, auth.CtxSessionID)) != a.sid {
 		return nil, errors.New("verified user/session was not injected")
 	}
 	return &pb.GetUserInfoRsp{RetInfo: &pb.RetInfo{}}, nil

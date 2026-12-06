@@ -123,7 +123,7 @@ func TestExternalEntryForwardsLocalServiceWithOnlySpaceAndTrace(t *testing.T) {
 	headers := sign(t, testsnapshot.Credential("scf-collector", ""), primary, "CommitTimeSeriesBatch", body)
 	headers.Set("X-Space-Id", "crypto")
 	headers.Set("X-Trace-Id", "trace-1")
-	headers.Set("X-User-Id", "someone")
+	headers.Set("X-Forwarded-For", "203.0.113.9")
 	headers.Set(gatewayauth.HeaderOriginCaller, "moox-cli")
 	headers.Set(gatewayauth.HeaderVerifiedHost, "control")
 	response, err := call(p, true, primary, "CommitTimeSeriesBatch", body, headers)

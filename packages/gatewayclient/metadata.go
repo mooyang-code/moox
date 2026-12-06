@@ -3,11 +3,10 @@ package gatewayclient
 import "context"
 
 // CallMetadata carries trusted application context independently of the raw
-// request body. Callers must authenticate the user and authorize the space
-// before setting it. Gateway signing credentials cannot be overridden here.
+// request body. Callers must authorize the space before setting it. Gateway
+// signing credentials cannot be overridden here.
 type CallMetadata struct {
 	SpaceID string
-	UserID  string
 	// TraceID 显式指定发给下游的追踪号；为空时取 tracecontext.FromContext(ctx)。
 	TraceID string
 	// HostID 指定把调用发到哪台主机；为空时按默认规则选择（本机优先，其次按主机 ID 排序）。
