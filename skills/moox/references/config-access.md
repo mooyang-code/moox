@@ -29,11 +29,11 @@ moox-cli config get hosts.storage.address
 moox-cli config set hosts.storage.label=存储主机          # 只预览，不写回
 moox-cli config set hosts.storage.label=存储主机 --yes     # 校验通过后写回
 moox-cli config set --file ./moox.secrets.toml admin.password --yes   # 不写值：终端提示输入且不回显（由用户自己跑）
-cat /tmp/new.txt | moox-cli config set --file ./moox.secrets.toml admin.password --yes   # 值从标准输入来
+<取秘密的命令> | moox-cli config set --file ./moox.secrets.toml admin.password --yes   # 值从标准输入来
 ```
 
 - 写法 `表名.键=值`，根部的键直接写键名。
-- 秘密值不要写在命令行上（会进 shell 历史）：只写 `表名.键`，在终端上命令会提示输入且不回显；标准输入是管道或文件时，整段内容就是新值（只去掉结尾的换行）。这一步由用户自己在终端跑，Agent 不代填。
+- 秘密值不要写在命令行上（会进 shell 历史）：只写 `表名.键`，在终端上命令会提示输入且不回显；标准输入是管道时，整段内容就是新值（只去掉结尾的换行；空的标准输入会报错，不会把原值清空）。不要先把明文写进文件，用取秘密的命令直接管道过来。这一步由用户自己在终端跑，Agent 不代填。
 - 新值按**原来那个值的类型**写入：原来是整数、小数、布尔就还写成整数、小数、布尔，新值对不上类型就报错（报错里不带值）；原来是字符串就加引号，首尾空格原样保留（纯数字的新密码仍是字符串）。
 - 只改**已有的单值键**，只动那一行，注释与其余内容原样保留；表或键不存在、表是 `[[数组表]]`、键的现值是数组或多行值，都会报错，不会凭空创建。
 - 改后先按这份文件的格式校验，通过且带 `--yes` 才写回：原文件备份为 `<文件名>.bak-<时间>`，秘密文件的新内容重新加密。预览与写回的输出里都没有配置值。
