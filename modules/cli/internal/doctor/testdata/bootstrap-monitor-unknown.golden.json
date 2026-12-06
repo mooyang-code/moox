@@ -1,0 +1,239 @@
+{
+  "schema_version": "doctor.moox.dev/v1",
+  "run_id": "run-golden",
+  "started_at": "2026-12-05T08:00:00Z",
+  "finished_at": "2026-12-05T08:00:00Z",
+  "conclusion": "UNHEALTHY",
+  "checks": [
+    {
+      "id": "bootstrap.release_contract",
+      "status": "PASS",
+      "summary": "部署记录的服务目录摘要与当前 CLI 一致",
+      "started_at": "2026-12-05T08:00:00Z",
+      "finished_at": "2026-12-05T08:00:00Z"
+    },
+    {
+      "id": "bootstrap.inventory",
+      "status": "PASS",
+      "summary": "主机部署清单与组件目录一致",
+      "started_at": "2026-12-05T08:00:00Z",
+      "finished_at": "2026-12-05T08:00:00Z",
+      "dependency_context": [
+        {
+          "check_id": "bootstrap.release_contract",
+          "status": "PASS",
+          "summary": "部署记录的服务目录摘要与当前 CLI 一致",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "bootstrap.service_identity:host-gateway@node-a",
+      "status": "UNKNOWN",
+      "summary": "无法经 SSH 连到节点以核对服务身份",
+      "error": "无法经 SSH 连到节点",
+      "started_at": "2026-12-05T08:00:00Z",
+      "finished_at": "2026-12-05T08:00:00Z",
+      "dependency_context": [
+        {
+          "check_id": "bootstrap.inventory",
+          "status": "PASS",
+          "summary": "主机部署清单与组件目录一致",
+          "required": true
+        }
+      ],
+      "recovery_action_ids": [
+        "verify_service_identity"
+      ]
+    },
+    {
+      "id": "bootstrap.network:host-gateway@node-a",
+      "status": "PASS",
+      "summary": "本机健康端口 /healthz 可达",
+      "started_at": "2026-12-05T08:00:00Z",
+      "finished_at": "2026-12-05T08:00:00Z",
+      "observations": [
+        {
+          "source": "health",
+          "observed_at": "2026-12-05T08:00:00Z",
+          "expires_at": "0001-01-01T00:00:00Z",
+          "summary": "本机 /healthz 响应"
+        }
+      ],
+      "dependency_context": [
+        {
+          "check_id": "bootstrap.inventory",
+          "status": "PASS",
+          "summary": "主机部署清单与组件目录一致",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "bootstrap.path_permissions:host-gateway@node-a",
+      "status": "FAIL",
+      "summary": "数据目录可写探测失败",
+      "error": "只读文件系统",
+      "started_at": "2026-12-05T08:00:00Z",
+      "finished_at": "2026-12-05T08:00:00Z",
+      "dependency_context": [
+        {
+          "check_id": "bootstrap.inventory",
+          "status": "PASS",
+          "summary": "主机部署清单与组件目录一致",
+          "required": true
+        }
+      ],
+      "recovery_action_ids": [
+        "repair_path_permissions"
+      ]
+    },
+    {
+      "id": "bootstrap.service_autostart:host-gateway@node-a",
+      "status": "PASS",
+      "summary": "systemd user service is enabled, active and lingering",
+      "started_at": "2026-12-05T08:00:00Z",
+      "finished_at": "2026-12-05T08:00:00Z",
+      "dependency_context": [
+        {
+          "check_id": "bootstrap.inventory",
+          "status": "PASS",
+          "summary": "主机部署清单与组件目录一致",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "service.health:host-gateway@node-a",
+      "status": "UNKNOWN",
+      "summary": "无法经 SSH 连到节点以探测就绪端口",
+      "error": "无法经 SSH 连到节点",
+      "started_at": "2026-12-05T08:00:00Z",
+      "finished_at": "2026-12-05T08:00:00Z",
+      "dependency_context": [
+        {
+          "check_id": "bootstrap.inventory",
+          "status": "PASS",
+          "summary": "主机部署清单与组件目录一致",
+          "required": true
+        }
+      ],
+      "recovery_action_ids": [
+        "restart_service_manually"
+      ]
+    },
+    {
+      "id": "service.health:monitor@node-a",
+      "status": "SKIPPED",
+      "summary": "该组件未部署在本机或已停用",
+      "started_at": "2026-12-05T08:00:00Z",
+      "finished_at": "2026-12-05T08:00:00Z",
+      "dependency_context": [
+        {
+          "check_id": "bootstrap.inventory",
+          "status": "PASS",
+          "summary": "主机部署清单与组件目录一致",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "monitor.overview",
+      "status": "UNKNOWN",
+      "summary": "无法读取 Monitor 健康概览",
+      "error": "Monitor 客户端不可用",
+      "started_at": "2026-12-05T08:00:00Z",
+      "finished_at": "2026-12-05T08:00:00Z",
+      "dependency_context": [
+        {
+          "check_id": "service.health:monitor@node-a",
+          "status": "SKIPPED",
+          "summary": "该组件未部署在本机或已停用",
+          "required": false
+        }
+      ],
+      "recovery_action_ids": [
+        "run_bootstrap"
+      ]
+    },
+    {
+      "id": "monitor.component:host-gateway@node-a",
+      "status": "BLOCKED",
+      "summary": "required dependency did not pass",
+      "started_at": "2026-12-05T08:00:00Z",
+      "finished_at": "2026-12-05T08:00:00Z",
+      "dependency_context": [
+        {
+          "check_id": "bootstrap.inventory",
+          "status": "PASS",
+          "summary": "主机部署清单与组件目录一致",
+          "required": true
+        },
+        {
+          "check_id": "monitor.overview",
+          "status": "UNKNOWN",
+          "summary": "无法读取 Monitor 健康概览",
+          "required": true
+        },
+        {
+          "check_id": "service.health:host-gateway@node-a",
+          "status": "UNKNOWN",
+          "summary": "无法经 SSH 连到节点以探测就绪端口",
+          "required": false
+        }
+      ]
+    },
+    {
+      "id": "monitor.component:monitor@node-a",
+      "status": "BLOCKED",
+      "summary": "required dependency did not pass",
+      "started_at": "2026-12-05T08:00:00Z",
+      "finished_at": "2026-12-05T08:00:00Z",
+      "dependency_context": [
+        {
+          "check_id": "bootstrap.inventory",
+          "status": "PASS",
+          "summary": "主机部署清单与组件目录一致",
+          "required": true
+        },
+        {
+          "check_id": "monitor.overview",
+          "status": "UNKNOWN",
+          "summary": "无法读取 Monitor 健康概览",
+          "required": true
+        },
+        {
+          "check_id": "service.health:monitor@node-a",
+          "status": "SKIPPED",
+          "summary": "该组件未部署在本机或已停用",
+          "required": false
+        }
+      ]
+    },
+    {
+      "id": "monitor.alerts:node-a",
+      "status": "BLOCKED",
+      "summary": "required dependency did not pass",
+      "started_at": "2026-12-05T08:00:00Z",
+      "finished_at": "2026-12-05T08:00:00Z",
+      "dependency_context": [
+        {
+          "check_id": "monitor.overview",
+          "status": "UNKNOWN",
+          "summary": "无法读取 Monitor 健康概览",
+          "required": true
+        }
+      ]
+    }
+  ],
+  "root_cause_check_ids": [
+    "bootstrap.path_permissions:host-gateway@node-a"
+  ],
+  "blocking_check_ids": [
+    "bootstrap.service_identity:host-gateway@node-a",
+    "service.health:host-gateway@node-a",
+    "monitor.overview"
+  ],
+  "missing_observations": [],
+  "manifest_checksum": "sha256:5fc00225f66f40204648dd06a1276918c1ddabe07b1548e6f090201327c830c6"
+}
