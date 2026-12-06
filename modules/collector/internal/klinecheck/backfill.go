@@ -1197,15 +1197,16 @@ func absencesOf(spaceID string, gaps []Gap) []store.SourceAbsence {
 	return out
 }
 
-// chunkBars 是分块内应有的 K 线根数。日内分块可能跨休市区间（历史补齐把连续多个交易日合成一块），
-// 按市场日历数交易时段内的根数，不能按墙上时间算；没有日历、日线以上或日历出错时按墙上时间。
+// chunkBars 是分块内应有的 K 线根数，与检查的 tradingBars 同一套数法：日内分块可能跨休市区间（历史补齐把连续多个交易日合成一块），
+// 按市场日历数交易时段内的根数；日线分块里夹着周末与节假日，按交易日数。都不能按墙上时间算。
+// 没有日历、周线与月线或日历出错时按墙上时间。
 func (b *Backfiller) chunkBars(spaceID string, chunk store.BackfillChunk) int {
 	frequency, err := marketdata.ParseFrequency(chunk.Frequency)
 	if err != nil {
 		return 0
 	}
 	wall := barCount(frequency, chunk.From, chunk.To)
-	if frequency.Duration() <= 0 || frequency.Duration() >= 24*time.Hour {
+	if frequency.Duration() <= 0 || frequency.Duration() > 24*time.Hour {
 		return wall
 	}
 	if clock, ok, err := markets.SessionIntradayClock(spaceID, frequency); err == nil && ok {
