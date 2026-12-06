@@ -33,6 +33,8 @@ type pipelineProvider struct {
 	request   *marketdata.KlineRequest
 	rowsFor   func(marketdata.KlineRequest) []marketdata.NormalizedKline
 	errFor    func() error
+	// history 非空时替换 KlineSpec 里的历史能力（回看上限、数据延迟）。
+	history *marketdata.KlineHistoryCapability
 }
 
 // testPeriodRequest 把测试构造的实时请求补全成合法的周期提交形状（带 RequirePeriodCommit、每项实例与目标周期及 WriteTarget）。
@@ -163,10 +165,14 @@ func (p pipelineProvider) KlineSpec() marketdata.KlineSpec {
 	if p.rateLimit != nil {
 		rateLimit = *p.rateLimit
 	}
+	spec := marketdata.KlineSpec{Markets: []string{"stockcn"}, Exchanges: []string{"XSHG"}, Frequencies: []string{"1m"}, CompleteOHLCV: true, HasAmount: true, MaxBarsPerRequest: 3, TimestampMode: marketdata.TimestampModeOpen, RateLimit: rateLimit, History: marketdata.KlineHistoryCapability{MaxLookback: 7 * 24 * time.Hour}}
 	if p.id == "binance" {
-		return marketdata.KlineSpec{Markets: []string{"crypto"}, Exchanges: []string{"binance"}, Frequencies: []string{"1m", "1h"}, CompleteOHLCV: true, HasAmount: true, MaxBarsPerRequest: 1000, TimestampMode: marketdata.TimestampModeOpen, RateLimit: rateLimit, History: marketdata.KlineHistoryCapability{SupportsArbitraryRange: true}}
+		spec = marketdata.KlineSpec{Markets: []string{"crypto"}, Exchanges: []string{"binance"}, Frequencies: []string{"1m", "1h"}, CompleteOHLCV: true, HasAmount: true, MaxBarsPerRequest: 1000, TimestampMode: marketdata.TimestampModeOpen, RateLimit: rateLimit, History: marketdata.KlineHistoryCapability{SupportsArbitraryRange: true}}
 	}
-	return marketdata.KlineSpec{Markets: []string{"stockcn"}, Exchanges: []string{"XSHG"}, Frequencies: []string{"1m"}, CompleteOHLCV: true, HasAmount: true, MaxBarsPerRequest: 3, TimestampMode: marketdata.TimestampModeOpen, RateLimit: rateLimit, History: marketdata.KlineHistoryCapability{MaxLookback: 7 * 24 * time.Hour}}
+	if p.history != nil {
+		spec.History = *p.history
+	}
+	return spec
 }
 
 func (p pipelineProvider) FetchKlines(ctx context.Context, req marketdata.KlineRequest) ([]marketdata.NormalizedKline, error) {
@@ -760,8 +766,7 @@ func TestKlinePipelineAssignsSourcesPerSubjectAndFallsBack(t *testing.T) {
 	require.NoError(t, registry.Register(pipelineProvider{id: "tencent", sourceID: "stockcn_http", calls: &tencentCalls, rateLimit: rateLimit, rowsFor: rowsFrom("tencent", "stockcn_http")}))
 	router, err := marketdata.NewRouter(registry, 1000, pipelineClock{now}, nil)
 	require.NoError(t, err)
-	_, sources, err := routeAssignment(StockCNSpaceID, marketdata.InstrumentEquity, "1m")
-	require.NoError(t, err)
+	_, sources := routeAssignmentForTest(t, StockCNSpaceID, marketdata.InstrumentEquity, "1m")
 
 	items := make([]domain.CollectionItem, 0, 20)
 	assignedToSina := 0
@@ -775,7 +780,7 @@ func TestKlinePipelineAssignsSourcesPerSubjectAndFallsBack(t *testing.T) {
 	require.Positive(t, assignedToSina)
 	require.Less(t, assignedToSina, 20, "两家 primary 都分到标的")
 	storage := &pipelineStorage{}
-	pipeline := &KlinePipeline{Router: router, Storage: storage, CandidateChain: []string{"sina", "tencent"}, AutoBindSource: true, MarketID: StockCNSpaceID, SpaceID: StockCNSpaceID, DatasetID: testStockDatasetID, Now: func() time.Time { return now }}
+	pipeline := &KlinePipeline{Router: router, Storage: storage, CandidateChain: []string{"sina", "tencent"}, AutoBindSource: true, RouteID: StockCNRouteID("1m"), PrimarySources: sources, MarketID: StockCNSpaceID, SpaceID: StockCNSpaceID, DatasetID: testStockDatasetID, Now: func() time.Time { return now }}
 	payload, err := pipeline.Execute(context.Background(), testPeriodRequest(Request{BatchID: "assign", BatchKind: domain.BatchKindRealtime, SpaceID: StockCNSpaceID, DatasetID: testStockDatasetID, Frequency: "1m", MarketType: "equity", RequestID: "assign", Concurrency: 20, Items: items}, barStart))
 	require.NoError(t, err)
 	require.Equal(t, "succeeded", payload.Status)

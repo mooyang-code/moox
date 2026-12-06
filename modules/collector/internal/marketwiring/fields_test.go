@@ -29,7 +29,7 @@ func TestFundingRateFieldComesFromTheSourceCatalog(t *testing.T) {
 	require.Same(t, swap, FundingCacheForMarket(swapMarket), "没写 source_id 时按默认来源")
 	require.Nil(t, FundingCacheForMarket(marketfetch.PlanMarket{MarketID: "crypto", InstrumentType: "spot", Provider: "binance", SourceID: "spot_http", MarketType: "spot"}))
 
-	swapPipeline, err := NewKlinePipeline(timerHandlerStorage{}, "crypto", marketdata.InstrumentSwap, "1m", "binance", nil)
+	swapPipeline, err := NewKlinePipeline(timerHandlerStorage{}, "crypto", marketdata.InstrumentSwap, "1m", "binance", nil, false)
 	require.NoError(t, err)
 	source, ok := marketdata.FindFieldSource(swapPipeline.Fields, "funding_rate")
 	require.True(t, ok)
@@ -37,7 +37,7 @@ func TestFundingRateFieldComesFromTheSourceCatalog(t *testing.T) {
 		FundingCache() *marketfetch.FundingCache
 	}).FundingCache(), "拉取管线的资金费率来源用的是同一份缓存")
 	require.Equal(t, []string{"funding_rate"}, swapPipeline.ExtraFieldIDs)
-	spotPipeline, err := NewKlinePipeline(timerHandlerStorage{}, "crypto", marketdata.InstrumentSpot, "1m", "binance", nil)
+	spotPipeline, err := NewKlinePipeline(timerHandlerStorage{}, "crypto", marketdata.InstrumentSpot, "1m", "binance", nil, false)
 	require.NoError(t, err)
 	require.Empty(t, spotPipeline.Fields)
 	require.Equal(t, []string{"funding_rate"}, spotPipeline.ExtraFieldIDs, "现货管线没有来源，选了资金费率按配置错误处理")

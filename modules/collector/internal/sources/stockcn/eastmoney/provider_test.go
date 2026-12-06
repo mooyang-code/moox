@@ -154,7 +154,7 @@ func TestKlineSpecDeclaresHistoryPerFrequency(t *testing.T) {
 	require.Equal(t, 30*24*time.Hour, spec.HistoryFor("5m").MaxLookback)
 	require.Equal(t, 30*24*time.Hour, spec.HistoryFor("1h").MaxLookback)
 	require.True(t, spec.HistoryFor("1d").SupportsArbitraryRange, "日线按日期区间取，能取到上市首日")
-	require.NoError(t, spec.HistoryFor("1d").ValidateStart(time.Date(2026, 11, 11, 0, 0, 0, 0, time.UTC), time.Date(2024, 1, 2, 0, 0, 0, 0, time.UTC)))
+	require.NoError(t, spec.HistoryFor("1d").ValidateRange(time.Date(2026, 11, 11, 0, 0, 0, 0, time.UTC), time.Date(2024, 1, 2, 0, 0, 0, 0, time.UTC), time.Time{}))
 }
 
 // testdata/kline_1d_600519_20251103_20251115.json 是 2026-11-11 实际请求

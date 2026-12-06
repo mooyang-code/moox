@@ -104,6 +104,7 @@ func goldenStockPipeline(t *testing.T, frequency string, now time.Time, storage 
 	require.NoError(t, err)
 	return &KlinePipeline{
 		Router: router, Storage: storage, CandidateChain: chain, AutoBindSource: true,
+		RouteID: kline.RouteID(), PrimarySources: kline.PrimarySources(),
 		SpaceID: StockCNSpaceID, MarketID: StockCNSpaceID, InstrumentType: marketdata.InstrumentEquity,
 		SettleDelay: 800 * time.Millisecond, Now: func() time.Time { return now },
 	}

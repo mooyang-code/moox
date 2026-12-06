@@ -51,10 +51,10 @@ func DecodeBody(header Header, raw []byte) ([]byte, error) {
 	return body, nil
 }
 
-func EncodeMACRequest(messageID uint16, body []byte, headFlag byte) ([]byte, error) {
-	if headFlag == 0 {
-		headFlag = 0x1c
-	}
+// macHeadFlag 是 MAC 扩展行情帧的首字节。2026-12-06 实测：登录和取 K 线都要 0x01，K 线请求用 0x1c 时 MAC 服务器直接断开。
+const macHeadFlag = 0x01
+
+func EncodeMACRequest(messageID uint16, body []byte) ([]byte, error) {
 	if len(body)+2 > 0xffff {
 		return nil, fmt.Errorf("tdx: MAC body too large: %d", len(body))
 	}
@@ -62,7 +62,7 @@ func EncodeMACRequest(messageID uint16, body []byte, headFlag byte) ([]byte, err
 	binary.LittleEndian.PutUint16(inner, messageID)
 	copy(inner[2:], body)
 	frame := make([]byte, 10+len(inner))
-	frame[0] = headFlag
+	frame[0] = macHeadFlag
 	frame[5] = 1
 	binary.LittleEndian.PutUint16(frame[6:8], uint16(len(inner)))
 	binary.LittleEndian.PutUint16(frame[8:10], uint16(len(inner)))

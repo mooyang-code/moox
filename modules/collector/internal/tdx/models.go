@@ -91,9 +91,3 @@ type Header struct {
 }
 
 func (h Header) Compressed() bool { return h.ZipSize != h.UnzipSize }
-
-type Request struct {
-	Payload []byte
-	// MACHeadFlag is used only by MAC extended frames. Zero selects 0x1c.
-	MACHeadFlag byte
-}

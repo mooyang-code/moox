@@ -11,9 +11,10 @@ import (
 )
 
 // NewKlinePipeline 装一条 K 线流水线，全部市场、全部品种都走这里。走哪条装配路径看行情源目录：
-// 这个（市场，品种）的数据源登记为按路由分配的，按 frequency 取路由文件里的候选链；否则用 providerID 指定的那一个数据源。
+// 这个（市场，品种）的数据源登记为按路由分配的，按 frequency 取路由文件里的候选链（backfill 为真时取补采链，见
+// marketfetch.KlineRoute.For）；否则用 providerID 指定的那一个数据源，不看 backfill。
 // 两条路径的差别（数据源怎么定、限速从哪来、结算延迟、HTTP 客户端）都在各自的函数里，主流程不判断市场。
-func NewKlinePipeline(storage marketfetch.Storage, marketID string, instrumentType marketdata.InstrumentType, frequency, providerID string, limits *marketfetch.FeedLimits) (*marketfetch.KlinePipeline, error) {
+func NewKlinePipeline(storage marketfetch.Storage, marketID string, instrumentType marketdata.InstrumentType, frequency, providerID string, limits *marketfetch.FeedLimits, backfill bool) (*marketfetch.KlinePipeline, error) {
 	if storage == nil {
 		return nil, fmt.Errorf("K 线流水线缺少 Storage")
 	}
@@ -21,7 +22,7 @@ func NewKlinePipeline(storage marketfetch.Storage, marketID string, instrumentTy
 	var pipeline *marketfetch.KlinePipeline
 	var err error
 	if catalog.Default().Routed(marketdata.MarketID(marketID), instrumentType) {
-		pipeline, err = newRoutedKlinePipeline(storage, marketID, instrumentType, frequency, limits)
+		pipeline, err = newRoutedKlinePipeline(storage, marketID, instrumentType, frequency, limits, backfill)
 	} else {
 		pipeline, err = newSingleSourceKlinePipeline(storage, marketID, instrumentType, providerID, limits)
 	}
@@ -34,14 +35,15 @@ func NewKlinePipeline(storage marketfetch.Storage, marketID string, instrumentTy
 	return pipeline, nil
 }
 
-// newRoutedKlinePipeline 装按路由分配来源的流水线：候选链取路由里该频率的配置，来源按标的在 primary 之间分配，
-// 失败后按候选链依次兜底。数据源的限速等运行参数来自各自的数据源配置文件，结算延迟取路由文件；不传 HTTP 客户端，各数据源用自己的。
+// newRoutedKlinePipeline 装按路由分配来源的流水线：候选链取路由里该频率的配置（backfill 为真且配了 backfill_providers 时
+// 取补采链），来源按标的在这条链的 primary 之间分配，失败后按候选链依次兜底。数据源的限速等运行参数来自各自的数据源配置文件，
+// 结算延迟取路由文件；不传 HTTP 客户端，各数据源用自己的。
 //
 // 熔断阈值（单次调用内同一数据源的连续失败上限，同时是它的在途请求上限）：候选链有多个数据源时是候选链长度 × 每源尝试次数，
 // 一家连续失败就尽快换下一家；只有一个主源时（不论有没有备源）没有同级的来源可换，阈值不低于单一来源的口径（每源尝试次数 × 并发，
 // 见 singleSourceBreakerThreshold）：否则开头几次断连就会让整批其余标的不再请求主源，没有备源时直接失败，有备源时全部落到备源
 // （港股的备源是腾讯分时合成的近似值）。
-func newRoutedKlinePipeline(storage marketfetch.Storage, marketID string, instrumentType marketdata.InstrumentType, frequency string, limits *marketfetch.FeedLimits) (*marketfetch.KlinePipeline, error) {
+func newRoutedKlinePipeline(storage marketfetch.Storage, marketID string, instrumentType marketdata.InstrumentType, frequency string, limits *marketfetch.FeedLimits, backfill bool) (*marketfetch.KlinePipeline, error) {
 	route, found, err := marketfetch.RouteFor(marketID, instrumentType)
 	if err != nil {
 		return nil, err
@@ -53,6 +55,7 @@ func newRoutedKlinePipeline(storage marketfetch.Storage, marketID string, instru
 	if err != nil {
 		return nil, err
 	}
+	kline = kline.For(backfill)
 	runtimes, err := marketfetch.LoadSourceRuntimes(route)
 	if err != nil {
 		return nil, err
@@ -76,8 +79,9 @@ func newRoutedKlinePipeline(storage marketfetch.Storage, marketID string, instru
 			return nil, err
 		}
 	}
+	primarySources := kline.PrimarySources()
 	threshold := len(chain) * marketfetch.KlineProviderAttemptBudget
-	if len(kline.PrimarySources()) == 1 {
+	if len(primarySources) == 1 {
 		threshold = max(threshold, singleSourceBreakerThreshold(limits))
 	}
 	router, err := marketdata.NewRouter(registry, threshold, nil, nil)
@@ -86,6 +90,7 @@ func newRoutedKlinePipeline(storage marketfetch.Storage, marketID string, instru
 	}
 	return &marketfetch.KlinePipeline{
 		Router: router, Storage: storage, CandidateChain: chain, AutoBindSource: true,
+		RouteID: kline.RouteID(), PrimarySources: primarySources,
 		SpaceID: marketID, MarketID: marketID, InstrumentType: instrumentType,
 		SettleDelay: route.SettleDelay(),
 	}, nil
@@ -103,7 +108,7 @@ func newRoutedProvider(marketID string, instrumentType marketdata.InstrumentType
 // sourceSettings 把数据源配置文件的运行参数交给目录里的工厂。
 func sourceSettings(runtime marketfetch.SourceRuntime) marketdata.SourceSettings {
 	return marketdata.SourceSettings{
-		BaseURL: runtime.KlineBaseURL, KlineEndpoint: runtime.KlineEndpoint, Hosts: runtime.Hosts, Port: runtime.Port,
+		BaseURL: runtime.KlineBaseURL, KlineEndpoint: runtime.KlineEndpoint, Hosts: runtime.Hosts,
 		MaxBarsPerRequest: runtime.KlineSpec.MaxBarsPerRequest, RateLimit: runtime.RateLimit,
 	}
 }

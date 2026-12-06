@@ -112,7 +112,7 @@ func newUSRefetchHarness(t *testing.T, subjects []string, minutes func(code stri
 	handler := NewHandler()
 	handler.Now = clock
 	handler.NewStorage = func() (marketfetch.Storage, error) { return h.storage, nil }
-	handler.NewKlinePipeline = func(s marketfetch.Storage, market string, instrument marketdata.InstrumentType, frequency, provider string, limits *marketfetch.FeedLimits) (*marketfetch.KlinePipeline, error) {
+	handler.NewKlinePipeline = func(s marketfetch.Storage, market string, instrument marketdata.InstrumentType, frequency, provider string, limits *marketfetch.FeedLimits, _ bool) (*marketfetch.KlinePipeline, error) {
 		require.Equal(t, "stockus", market)
 		require.Equal(t, marketdata.InstrumentEquity, instrument)
 		require.Equal(t, "5m", frequency)
