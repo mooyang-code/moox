@@ -274,7 +274,7 @@ cd moox-${VER}
 - 执行步骤与安装顺序相同，但**不做初始化、不导入备份、不启动空间、不验收**：手工停用的任务保持停用，不重建云函数，数据目录（`data/`）与控制机完成标记 `install-complete.json` 都不碰；每台主机只重启二进制或配置有变化的组件，组件按 `moox.toml` 的声明启停（`setup stop` 临时停掉的会被重新拉起）。
 - 新版本带来的业务空间、数据集、内置采集任务和云函数代码包不会随保留更新到位；`moox.toml` 里新开了云函数采集（`[scf_plan]`）时再运行一次 `setup init`（只建不改）。
   `[scf_plan.cloud_account]` 改了的话保留更新自己会重新渲染配置并重启 Collector；但换了云账号或 COS 桶、地域时要手工跑一次 `$CLI collector function upload`（库里同名的可用代码包会让 `setup init` 跳过上传，而它指向旧桶，建函数会一直失败）。
-  从云账号还有库表的旧版本升级过来，另外要去掉 `moox.toml` 里的 `account_name`/`app_id`、重建 Collector 的库，见 `docs/模块/采集.md` 第 10 节“云配置与密钥”。
+  从云账号还有库表的旧版本升级过来，保留更新会在预检直接拒绝 Collector（库格式变了），要走 `--wipe` 或手工重建库，还要去掉 `moox.toml` 里的 `account_name`/`app_id`，见 `docs/模块/采集.md` 第 10 节“云配置与密钥”。
 - 更新后对用户启动的空间跑一次 `setup verify --space-id <空间>` 验收。
 
 ### 随时手动备份（`setup backup`）

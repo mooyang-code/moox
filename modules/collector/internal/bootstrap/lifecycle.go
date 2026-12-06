@@ -12,6 +12,7 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
 	"github.com/mooyang-code/moox/packages/lifecycle"
 	"github.com/mooyang-code/moox/packages/report/logsink"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -38,6 +39,44 @@ const (
 // 恢复追赶阶段照常采集。life 为空（没有生命周期）时从不停。
 func collectionStopped(life *lifecycle.Controller) bool {
 	return life != nil && life.Stage() == lifecycle.StagePaused
+}
+
+// lifecycleRefresher 按请求推进生命周期（容量 1，多次请求合并）。追赶进度只在推进生命周期时重新评估
+// （GetLifecycle 只回报快照），不请求就要等下一次周期刷新（30 秒）：追赶的补采分块是在补采轮里跑完的，
+// 补完马上请求一次，采集就能立刻自行放行，下游（因子）也跟着早开始。只在恢复追赶阶段请求。
+type lifecycleRefresher struct {
+	life *lifecycle.Controller
+	kick chan struct{}
+}
+
+func newLifecycleRefresher(life *lifecycle.Controller) *lifecycleRefresher {
+	return &lifecycleRefresher{life: life, kick: make(chan struct{}, 1)}
+}
+
+// Soon 请求推进一次生命周期；不在恢复追赶阶段时什么都不做。
+func (r *lifecycleRefresher) Soon() {
+	if r == nil || r.life == nil || r.life.Stage() != lifecycle.StageResuming {
+		return
+	}
+	select {
+	case r.kick <- struct{}{}:
+	default:
+	}
+}
+
+// Run 消费刷新请求，直到 ctx 结束。一次推进是一轮，各有一个追踪号（与 Controller.Run 的周期刷新一致）。
+func (r *lifecycleRefresher) Run(ctx context.Context) {
+	if r == nil || r.life == nil {
+		return
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-r.kick:
+			r.life.Refresh(tracecontext.Start(ctx, ""))
+		}
+	}
 }
 
 // collectorControl 把生命周期钩子和 registerFetchPlanManager 里建好的组件连起来：生命周期在启动早期先创建，
