@@ -16,8 +16,8 @@ import (
 	"github.com/mooyang-code/moox/modules/strategy/internal/period"
 )
 
-// 本文件实现绑定两个因子任务（现货、永续各一个）的实例的汇合求值（设计 3.2.1）：每个 View 的就绪事件到达时先记下并确认，
-// 两个 View 本期都到齐才求值一次。只绑一个任务的实例到达即算到齐，用手上的这条事件，不写到达记录。
+// 本文件实现到达记录与汇合求值（设计 3.2.1）：每个实例收到 View 的就绪事件都先幂等地记下，本期要等的 View 都到齐才求值一次
+// （只绑一个任务的实例记下即到齐，绑定现货、永续两个任务的实例要等两个 View）。更早已记下、还没有结果的期先按 bar 顺序补处理。
 
 // mergedReadiness 是各市场 View 就绪判断的合并结论。
 type mergedReadiness struct {
@@ -140,13 +140,10 @@ func (p *periodContext) eventUniverses() map[string][]string {
 	return universes
 }
 
-// gather 汇合本期各 View 的就绪事件，返回各市场的事件与是否到齐（设计 3.2.1 第 2～4 步）。绑定两个任务的实例先把到达的
-// 这条事件幂等地记下，再检查本期的两个 View 是否都到了；之后把更早还不会再等到齐的期补记为 skipped。
-func (h *Handler) gather(ctx context.Context, p *periodContext, payload *eventpb.ViewDataReady, taskKey string, periodTime time.Time) (map[string]*eventpb.ViewDataReady, bool, error) {
+// gather 汇合本期各 View 的就绪事件，返回各市场的事件与是否到齐（设计 3.2.1 第 2～4 步）：先把到达的这条事件幂等地记下，
+// 再检查本期要等的 View 是否都到了；之后把更早还不会再等到齐的期补记为 skipped。
+func (h *Handler) gather(ctx context.Context, p *periodContext, payload *eventpb.ViewDataReady) (map[string]*eventpb.ViewDataReady, bool, error) {
 	resolved := p.runtime.resolved
-	if !resolved.Gathers() {
-		return map[string]*eventpb.ViewDataReady{taskKey: payload}, true, nil
-	}
 	if err := h.putArrival(ctx, p.instance, p.runtime.sessionID, p.boundary.BarEnd, p.eventID, payload); err != nil {
 		return nil, false, err
 	}
@@ -292,7 +289,7 @@ func (h *Handler) putArrival(ctx context.Context, instance store.Instance, sessi
 
 // recordArrival 在本期暂不处理、事件等待重投时把到达的事件记下（尽力而为，失败只记日志；事件本身会重投）。
 func (h *Handler) recordArrival(ctx context.Context, instance store.Instance, rt *runtime, message *eventpb.EventMessage, payload *eventpb.ViewDataReady, periodTime time.Time) {
-	if rt == nil || rt.sessionID == "" || (!rt.resolved.Gathers() && rt.pool == nil) || rt.resolved.Calendar == "" {
+	if rt == nil || rt.sessionID == "" || rt.resolved.Calendar == "" {
 		return
 	}
 	if _, _, reference, _ := rt.resolved.RoleOfDataset(payload.GetDatasetId()); reference {
@@ -307,22 +304,18 @@ func (h *Handler) recordArrival(ctx context.Context, instance store.Instance, rt
 	}
 }
 
-// processPending 把早于 before、晚于 after（已处理到的那一期）、两个 View 都已记下但还没有结果的期，按 bar 顺序用已存的原始事件求值。
+// processPending 把早于 before、晚于 after（已处理到的那一期）、要等的 View 都已记下但还没有结果的期，按 bar 顺序用已存的原始事件求值。
 func (h *Handler) processPending(ctx context.Context, loader Loader, instance store.Instance, rt *runtime, after, before time.Time) error {
 	arrived, periods, err := h.Store.UnprocessedReadyPeriods(ctx, instance.InstanceID, rt.sessionID, after, before)
 	if err != nil {
 		return err
 	}
 	for _, barEnd := range periods {
-		if rt.pool == nil {
-			complete, err := arrivedAll(rt.resolved, barEnd, arrived[barEnd])
-			if err != nil {
-				return err
-			}
-			if !complete {
-				continue
-			}
-		} else if len(arrived[barEnd]) < len(rt.resolved.Tasks) {
+		complete, err := arrivedAll(rt.resolved, barEnd, arrived[barEnd])
+		if err != nil {
+			return err
+		}
+		if !complete {
 			continue
 		}
 		records, err := h.Store.ReadyEventsAt(ctx, instance.InstanceID, rt.sessionID, barEnd)

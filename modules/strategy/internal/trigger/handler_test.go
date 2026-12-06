@@ -377,6 +377,32 @@ func TestHandleDuplicateAndOutOfOrderDeliveries(t *testing.T) {
 	}
 }
 
+// 单任务实例积压两期（ModeWait 期间都已记下），回到 ModeLive 后先重投较晚的一期：较早的一期先按 bar 顺序求值，
+// 不会被记成 skipped(out_of_order)；之后较早一期的重投只确认（审查 SG1）。
+func TestSingleTaskBackloggedPeriodsProcessInOrder(t *testing.T) {
+	h := newHarness(t, rankDSL, nil)
+	h.frame(1, map[string]map[string]float64{"A": {"m": 1}})
+	h.frame(2, map[string]map[string]float64{"A": {"m": 2}})
+	h.handler.Gate = func(string) Mode { return ModeWait }
+	for _, n := range []int{1, 2} {
+		if err := h.deliver(n); !errors.Is(err, ErrModuleNotReady) {
+			t.Fatalf("等待应返回重投：%v", err)
+		}
+	}
+	h.handler.Gate = nil
+	expectAck(t, h.deliver(2))
+	if first, second := h.resultAt(1), h.resultAt(2); first.Status != store.StatusOK || second.Status != store.StatusOK {
+		t.Fatalf("两期都应求值出目标：%+v %+v", first, second)
+	}
+	if got := strings.Join(h.observer.results, ","); got != "02:ok:,03:ok:" || h.loader.calls != 2 {
+		t.Fatalf("应先求值第 1 期再求值第 2 期：%s calls=%d", got, h.loader.calls)
+	}
+	expectAck(t, h.deliver(1))
+	if h.resultAt(1).Status != store.StatusOK || h.resultCount() != 2 || h.loader.calls != 2 || len(h.observer.results) != 2 {
+		t.Fatalf("较早一期的重投只确认：%+v results=%d calls=%d observed=%v", h.resultAt(1), h.resultCount(), h.loader.calls, h.observer.results)
+	}
+}
+
 // S16：首次收到已过期周期：skipped(expired)，允许过去的 valid_until，不发目标、不产生 ok 决策（求值只为推进状态，这里没有输入数据，仍记 expired）。
 func TestHandleExpiredPeriodOnFirstDelivery(t *testing.T) {
 	h := newHarness(t, rankDSL, nil)
@@ -669,11 +695,15 @@ func TestHandleExhaustedBudgetKeepsRetryingTerminalWrite(t *testing.T) {
 	h.frame(1, map[string]map[string]float64{"A": {"m": 1}})
 	h.loader.errs = []error{errors.New("storage down"), errors.New("storage down")}
 	expectRetry(t, h.deliver(1))
-	if err := h.repo.DBForTest().Exec(`PRAGMA query_only = ON;`).Error; err != nil {
-		t.Fatal(err)
+	// 第二次输入失败耗尽预算，终态写入又遇到只读数据库：NAK，不写记录。到达记录在读取输入之前写入，
+	// 所以数据库在读取输入时才变成只读。
+	h.loader.onLoad = func() {
+		if err := h.repo.DBForTest().Exec(`PRAGMA query_only = ON;`).Error; err != nil {
+			t.Fatal(err)
+		}
 	}
-	// 第二次输入失败耗尽预算，终态写入又遇到只读数据库：NAK，不写记录。
 	expectRetry(t, h.deliver(1))
+	h.loader.onLoad = nil
 	h.noResultAt(1)
 	if err := h.repo.DBForTest().Exec(`PRAGMA query_only = OFF;`).Error; err != nil {
 		t.Fatal(err)

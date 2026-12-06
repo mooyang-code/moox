@@ -46,7 +46,7 @@ type RetentionConfig struct {
 	ResultItemsDays int `yaml:"result_items_days"`
 	ReplaysDays     int `yaml:"replays_days"`
 	ReplaysMax      int `yaml:"replays_max"`
-	// ReadyEventsDays 是汇合求值用的就绪事件到达记录的保留天数。
+	// ReadyEventsDays 是就绪事件到达记录（每个实例每期每个 View 一行）的保留天数。
 	ReadyEventsDays int `yaml:"ready_events_days"`
 }
 
