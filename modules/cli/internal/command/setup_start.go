@@ -809,7 +809,9 @@ func setupStartRecalc(ctx context.Context, client setupStartClient, spaceID stri
 		}
 		if err != nil {
 			// 补算提交不上（例如补齐区间里没有交易 K 线）不让启动失败，提示手工补算。
-			notes = append(notes, fmt.Sprintf("因子任务 %s 没能自动提交历史补算（%v），需要时手工执行 %s", task.TaskID, err, manual(task, seed.GetTargetFrom())))
+			// 这里不给 --job-id：setup-start-<任务> 这个作业刚失败，同 ID 再交会被拒。补齐起点已知，直接填上。
+			notes = append(notes, fmt.Sprintf("因子任务 %s 没能自动提交历史补算（%v），需要时手工执行 moox-cli factor recalc submit --avoid auto --space-id %s --task-id %s --from %s --to <现在>",
+				task.TaskID, err, spaceID, task.TaskID, seed.GetTargetFrom()))
 			continue
 		}
 		submitted++
