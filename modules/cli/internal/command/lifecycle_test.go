@@ -49,6 +49,10 @@ func TestLifecyclePauseResumeReleaseAndCatchup(t *testing.T) {
 	caught = true
 	out.Reset()
 	require.NoError(t, runLifecycleCatchup(ctx, module, &out))
+	require.Contains(t, out.String(), "追赶中", "catchup 只读进度，不推进追赶")
+	ctrl.Refresh(ctx) // 推进追赶是模块自己的周期刷新在做
+	out.Reset()
+	require.NoError(t, runLifecycleCatchup(ctx, module, &out))
 	require.Contains(t, out.String(), "已追平，待放行")
 	out.Reset()
 	require.NoError(t, runLifecycleCommand(ctx, module, lifecycle.CmdRelease, &out))

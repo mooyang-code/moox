@@ -111,8 +111,22 @@ func newFixture(t *testing.T, names ...string) *fixture {
 		gateway.modules[service] = api
 		mods = append(mods, Module{Name: name, API: &lifecycle.Remote{Gateway: gateway, Service: service}})
 	}
-	f.o = &Orchestrator{Modules: mods, By: "test", Out: f.out, Poll: time.Millisecond, Sleep: func(ctx context.Context, d time.Duration) error { return ctx.Err() }}
+	f.o = &Orchestrator{Modules: mods, By: "test", Out: f.out, Poll: time.Millisecond, Sleep: func(ctx context.Context, d time.Duration) error {
+		f.tick(ctx)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		time.Sleep(d)
+		return nil
+	}}
 	return f
+}
+
+// tick 代替各模块自己的周期刷新（线上 30 秒一次）：读状态不推进恢复追赶，所以两次轮询之间要让各模块自己推进一次。
+func (f *fixture) tick(ctx context.Context) {
+	for _, api := range f.apis {
+		api.c.Refresh(ctx)
+	}
 }
 
 func (f *fixture) index(call string) int {
@@ -200,6 +214,7 @@ func TestResumeWaitsForUpstreamAndReleasesBehindABarrier(t *testing.T) {
 			*f.caught[steps[step]] = true
 			step++
 		}
+		f.tick(ctx)
 		return ctx.Err()
 	}
 	result, err := f.o.Resume(ctx, ResumeOptions{})
@@ -248,7 +263,8 @@ func TestCollectorReleasesItselfWithoutWaitingForTheBarrier(t *testing.T) {
 	_, err := f.o.Pause(ctx, "")
 	require.NoError(t, err)
 	*f.caught[Collector] = true // Trade 一直没追平
-	result, err := f.o.Resume(ctx, ResumeOptions{Timeout: time.Nanosecond})
+	// 时限要够走完一轮轮询：模块的追赶是自己的周期刷新推进的，读状态不推进。
+	result, err := f.o.Resume(ctx, ResumeOptions{Timeout: 5 * time.Millisecond})
 	require.NoError(t, err)
 	require.True(t, result.TimedOut)
 	require.Equal(t, []string{Collector}, result.Released, "采集已自行放行")
@@ -268,7 +284,8 @@ func TestResumeReleasePartial(t *testing.T) {
 	_, err := f.o.Pause(ctx, "")
 	require.NoError(t, err)
 	*f.caught[Collector] = true
-	result, err := f.o.Resume(ctx, ResumeOptions{Timeout: time.Nanosecond, ReleasePartial: true})
+	// 时限要够走完一轮轮询：模块的追赶是自己的周期刷新推进的，读状态不推进。
+	result, err := f.o.Resume(ctx, ResumeOptions{Timeout: 5 * time.Millisecond, ReleasePartial: true})
 	require.NoError(t, err)
 	require.True(t, result.TimedOut)
 	require.Equal(t, []string{Collector}, result.Released)
@@ -332,9 +349,6 @@ type stubLifecycle struct {
 }
 
 func (s stubLifecycle) Status(context.Context) (lifecycle.State, error) {
-	return lifecycle.State{}, nil
-}
-func (s stubLifecycle) Catchup(context.Context) (lifecycle.State, error) {
 	return lifecycle.State{}, nil
 }
 func (s stubLifecycle) Exec(ctx context.Context, req lifecycle.Request) (lifecycle.State, error) {

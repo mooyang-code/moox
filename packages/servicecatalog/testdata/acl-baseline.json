@@ -297,7 +297,7 @@
           "name": "GetLifecycle",
           "read_only": true,
           "retryable": true,
-          "timeout_ms": 330000
+          "timeout_ms": 5000
         },
         {
           "name": "GetTaskDetail",

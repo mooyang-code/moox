@@ -388,12 +388,11 @@ components:
             operators: [moox-cli]
             timeout_ms: 120000
           # 模块生命周期：管理台与命令行都能读；暂停、恢复、放行只给命令行（moox-cli lifecycle、system）。
-          # 读追赶进度（system resume 每次轮询都带 refresh_catchup）要对每个空间把整个暂停区间跑一遍 K 线核对，
-          # 与 CheckKline、SubmitKlineBackfill 同一量级，给 330 秒；暂停要等 SCF 定时器停用确认与在途补采分块结束（最长 5 分钟）。
+          # 读状态只回报内存里的快照，用默认超时；恢复与放行要跑一遍 K 线核对，暂停还要等 SCF 定时器停用确认
+          # 与在途补采分块结束（最长 5 分钟），所以 ControlLifecycle 给 330 秒。
           - name: GetLifecycle
             space_policy: global
             read_only: true
-            timeout_ms: 330000
           - name: ControlLifecycle
             space_policy: global
             operators: [moox-cli]

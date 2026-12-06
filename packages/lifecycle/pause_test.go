@@ -92,12 +92,12 @@ func TestManualReleaseWaitsForBarrier(t *testing.T) {
 	var denied *ErrNotAllowed
 	_, err = c.Execute(ctx, Request{Command: CmdRelease})
 	require.ErrorAs(t, err, &denied, "没追平不能放行")
-	require.False(t, c.Settled(ctx).CaughtUp())
+	require.False(t, c.State().CaughtUp())
 
 	f.setCaught(true)
 	c.Refresh(ctx)
 	require.Equal(t, StageResuming, c.Stage(), "追平但设为手动放行：停在待放行")
-	rep := c.Settled(ctx)
+	rep := c.State()
 	require.Equal(t, StageResuming, rep.Stage)
 	require.True(t, rep.CaughtUp())
 
@@ -108,7 +108,7 @@ func TestManualReleaseWaitsForBarrier(t *testing.T) {
 
 	_, err = c.Execute(ctx, Request{Command: CmdRelease})
 	require.ErrorAs(t, err, &denied, "已经放行")
-	rep = c.Settled(ctx)
+	rep = c.State()
 	require.Equal(t, StageRunning, rep.Stage)
 	require.True(t, rep.CaughtUp())
 }

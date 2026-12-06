@@ -40,6 +40,12 @@ func newSystemFixture(t *testing.T, modules ...string) *systemFixture {
 		})
 	}
 	f.gateway.use(t)
+	// 读状态不推进恢复追赶：推进的是模块自己的周期刷新（线上 30 秒一次），这里给每个控制器起一个很短的刷新循环来代替。
+	runCtx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	for _, ctrl := range f.ctrls {
+		go ctrl.Run(runCtx, time.Millisecond)
+	}
 	return f
 }
 

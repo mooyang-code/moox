@@ -96,7 +96,7 @@ var lifecycleCmd = &cobra.Command{
                                                  --manual-release 追平后停在待放行，等 release（系统级恢复用）；
                                                  --pause-kind system 只恢复系统暂停（不动手动暂停）
   moox-cli lifecycle release                     放行：恢复追赶已追平的模块回到运行
-  moox-cli lifecycle catchup                     先让模块推进一次恢复追赶，再看进度
+  moox-cli lifecycle catchup                     只看恢复追赶的进度（模块自己按周期推进追赶）
 
 默认操作 factor-engine，用 --module 换成 collector、strategy、trade。
 经操作员网关调用模块服务的 GetLifecycle、ControlLifecycle（因子机只能出站时经 control 中转），按 --file（moox.toml）建立隧道。
@@ -297,10 +297,10 @@ func catchupLine(cu *lifecycle.Catchup) string {
 	return "追赶中"
 }
 
-// runLifecycleCatchup 先让模块推进一次恢复追赶，再读进度（追平且设为自动放行的模块就此放行）。
+// runLifecycleCatchup 只读恢复追赶的进度；推进追赶是模块自己的周期刷新在做，这里没有副作用。
 func runLifecycleCatchup(ctx context.Context, o lifecycleOptions, out io.Writer) error {
 	return withLifecycle(ctx, o, func(remote *lifecycle.Remote) error {
-		state, err := remote.Catchup(ctx)
+		state, err := remote.Status(ctx)
 		if err != nil {
 			return err
 		}
