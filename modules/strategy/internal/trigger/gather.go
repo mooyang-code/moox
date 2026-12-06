@@ -36,8 +36,8 @@ type mergedReadiness struct {
 
 // checkReady 对每个 View 的事件各跑一次就绪判断，再合并结论（设计 3.2.1 第 3 步）：
 //   - 配置、契约类原因（成员契约变了、事件缺失、没有上一根的版本证据）：整期按那个原因处理；
-//   - 数据类原因（该市场的因子本期被跳过）：需要的市场全部不可用时仍按原因整期跳过（只绑一个任务的实例就是这种情况）；
-//     只有一部分市场不可用时，只让这些市场本期不可用。
+//   - 数据类原因（该市场的因子本期被跳过）：只记下这个市场本期不可用。要不要整期跳过由输入层一处判断
+//     （input.skipWhenSelectionUnavailable：选币市场或全部市场不可用时整期 market_failed）。
 //
 // 各 View 的因子指纹写进本期输入记录，下一期据此核对相邻周期。
 func (h *Handler) checkReady(p *periodContext, adjacent *store.InputRecord) mergedReadiness {
@@ -47,7 +47,6 @@ func (h *Handler) checkReady(p *periodContext, adjacent *store.InputRecord) merg
 // checkReadyFor 按一个绑定（普通策略的绑定，或策略池一个成员的绑定）做就绪判断，只看这个绑定用到的市场与因子。
 func (h *Handler) checkReadyFor(p *periodContext, resolved input.Resolved, adjacent *store.InputRecord) mergedReadiness {
 	merged := mergedReadiness{Results: map[string]readiness.Result{}, Unavailable: map[string]string{}}
-	var dataReason, dataDetail string
 	markets := resolved.Markets()
 	for _, market := range markets {
 		datasetID := resolved.TaskOf(market).DatasetID
@@ -70,21 +69,8 @@ func (h *Handler) checkReadyFor(p *periodContext, resolved input.Resolved, adjac
 		case result.Reason == "":
 		case readiness.IsDataReason(result.Reason):
 			merged.Unavailable[market] = result.Detail
-			if dataReason == "" {
-				dataReason, dataDetail = result.Reason, result.Detail
-			}
 		case merged.Reason == "":
 			merged.Reason, merged.Detail = result.Reason, result.Detail
-		}
-	}
-	if merged.Reason == "" && len(merged.Unavailable) == len(markets) {
-		merged.Reason, merged.Detail = dataReason, dataDetail
-	}
-	// 选币市场整体不可用时没有候选池（select 为单个市场，另一个市场只决定下单市场）：按数据类原因整期跳过，
-	// 不能让它走“预期标的全部缺数”的 too_many_missing。
-	if selectMarket := resolved.Market.Select; merged.Reason == "" && selectMarket != dsl.MarketBoth {
-		if detail, down := merged.Unavailable[selectMarket]; down {
-			merged.Reason, merged.Detail = merged.Results[selectMarket].Reason, detail
 		}
 	}
 	if merged.Reason != "" {

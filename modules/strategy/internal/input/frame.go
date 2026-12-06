@@ -195,6 +195,10 @@ func (l Loader) readBar(ctx context.Context, spaceID string, resolved Resolved, 
 	for _, market := range markets {
 		loads = append(loads, &marketLoad{market: market, view: views[market], unavailable: bar.Unavailable[market]})
 	}
+	// 汇合给出的不可用市场（因子被整体跳过）先判一次：选币市场或全部市场不可用时本期没有候选池，整期跳过，不往下读行。
+	if err := skipWhenSelectionUnavailable(resolved, loads); err != nil {
+		return barRead{}, err
+	}
 	// 标的元数据缓存按 Storage 的标的修订号校验；必须先于标的绑定、标签与标签成员的读取。
 	for _, key := range markets {
 		if done, ok := revalidated[key]; ok {
@@ -517,24 +521,40 @@ func wholeMarketFailure(load *marketLoad, result readiness.Result, instruments [
 	return ""
 }
 
-// skipWhenSelectionUnavailable 在没有可用的市场、或选币市场不可用（没有候选池）时整期跳过，原因是 market_failed（数据类原因，不计实例故障，不归入“积累中”）；
-// 只有下单市场不可用时选币照常。说明里列出每个不可用市场各自的原因（有的来自因子被跳过，有的来自整体失败）。
-func skipWhenSelectionUnavailable(resolved Resolved, loads []*marketLoad) error {
-	var details []string
+// NoUsableMarket 是“本期没有可用的市场”这条规则唯一的实现（SG2）：unavailable 是本期整体不可用的市场（市场 → 说明）。
+// 选币市场不可用（没有候选池）、或全部市场都不可用时返回 market_failed 的跳过；只有下单市场不可用时返回 nil（选币照常）。
+// 单市场策略的唯一市场就是选币市场：因子被整体跳过时本期没有候选池，不能让它走“预期标的全部缺数”的 too_many_missing。
+// 说明按市场顺序列出各自的原因（因子被跳过，或失败比例超限）。
+func NoUsableMarket(resolved Resolved, unavailable map[string]string) error {
+	markets := resolved.Markets()
+	details := make([]string, 0, len(markets))
 	selectDown := false
-	for _, load := range loads {
-		if load.unavailable == "" {
+	for _, market := range markets {
+		detail := unavailable[market]
+		if detail == "" {
 			continue
 		}
-		details = append(details, fmt.Sprintf("%s市场：%s", load.market, load.unavailable))
-		if selectMarket := resolved.Market.Select; selectMarket != dsl.MarketBoth && load.market == selectMarket {
+		details = append(details, fmt.Sprintf("%s市场：%s", market, detail))
+		if selectMarket := resolved.Market.Select; selectMarket != dsl.MarketBoth && market == selectMarket {
 			selectDown = true
 		}
 	}
-	if selectDown || (len(details) > 0 && len(details) == len(loads)) {
+	if selectDown || (len(details) > 0 && len(details) == len(markets)) {
 		return &upstream.SkipError{Reason: upstream.SkipMarketFailed, Detail: strings.Join(details, "；")}
 	}
 	return nil
+}
+
+// skipWhenSelectionUnavailable 按本期各市场的不可用状态判断要不要整期跳过（规则见 NoUsableMarket）：
+// 读行之前按汇合给出的不可用市场判一次（不可用的市场不读行），读完行判出整体失败之后再判一次。
+func skipWhenSelectionUnavailable(resolved Resolved, loads []*marketLoad) error {
+	unavailable := make(map[string]string, len(loads))
+	for _, load := range loads {
+		if load.unavailable != "" {
+			unavailable[load.market] = load.unavailable
+		}
+	}
+	return NoUsableMarket(resolved, unavailable)
 }
 
 // marketUnavailable 构造整个市场本期不可用的失败证据：该市场基础集合里每个标的、以及上期在这个市场持仓的标的（held），在每个引用列上都记
