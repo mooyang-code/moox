@@ -83,10 +83,12 @@ func (s *Service) collectManagedPositionLegs(
 	// 有成员还没同步出有效权益的组合标为不完整，不输出占比。
 	totalEquity := zero
 	totalEquityIncomplete := false
+	hasEnabledLogical := false
 	for _, id := range scope.IDs {
 		if len(enabledMembersByLogical[id]) == 0 {
 			continue
 		}
+		hasEnabledLogical = true
 		if s.Equity == nil {
 			totalEquityIncomplete = true
 			continue
@@ -97,6 +99,10 @@ func (s *Service) collectManagedPositionLegs(
 			continue
 		}
 		totalEquity = totalEquity.Add(valuation.Equity)
+	}
+	// 范围内没有一个组合有启用成员：总权益不是 0，是没有，和列表、详情一样报“暂无”。
+	if !hasEnabledLogical {
+		totalEquityIncomplete = true
 	}
 
 	posLister := s.positionLister()

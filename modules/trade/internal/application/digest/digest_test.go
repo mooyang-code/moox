@@ -214,6 +214,8 @@ func TestDigestBuildRenderThresholdsAndStrictRedaction(t *testing.T) {
 	require.NoError(t, err)
 	require.LessOrEqual(t, utf8.RuneCountInString(longTitle), digestMaxTitleRunes)
 	require.Contains(t, noPtsBody, "当前回撤：暂无")
+	// 没有启用成员的组合：总权益是“没有”，不能显示成 0。
+	require.Contains(t, noPtsBody, "总权益：暂无（没有启用成员，或有成员还没同步出有效权益）")
 	require.NotContains(t, noPtsBody, "当前回撤：0.00%")
 
 	longChinese := strings.Repeat("中文资产日报超长内容测试", 500) // 18000 UTF-8 字节
