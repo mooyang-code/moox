@@ -1,6 +1,10 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { flushPromises, mount } from "@vue/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+// 组件在顶层导入（vi.mock 仍先生效）：放到用例里动态导入时，组件冷启动的编译和加载会算进第一条用例的 5 秒超时，机器忙时超时。
+import { fixtureDefinitions } from "../../../../tests/strategy-requirement";
+import Create from "./strategy-instance-create.vue";
 
 // vi.mock 总会被提升到文件顶部执行，对整个文件生效，所以写在顶层
 const api = vi.hoisted(() => ({
@@ -100,12 +104,9 @@ describe("strategy instance creation behavior", () => {
   });
 
   async function open(overrides: Record<string, unknown> = {}) {
-    const { flushPromises, mount } = await import("@vue/test-utils");
-    const { fixtureDefinitions } = await import("../../../../tests/strategy-requirement");
     fixtureDefinitions.clear();
     for (const item of (overrides.strategies ?? strategies) as { strategy_id: string; dsl_yaml: string }[])
       fixtureDefinitions.set(item.strategy_id, item.dsl_yaml);
-    const Create = (await import("./strategy-instance-create.vue")).default;
     const wrapper = mount(Create, {
       props: { visible: false, strategies, spaceId: "crypto", ...overrides } as never,
       global: { stubs }
@@ -537,8 +538,6 @@ describe("strategy instance creation behavior", () => {
     expect(wrapper.text()).toContain("本策略只读它的列");
   });
   it("initializes the form and metadata when it is mounted already open (deep link)", async () => {
-    const { flushPromises, mount } = await import("@vue/test-utils");
-    const Create = (await import("./strategy-instance-create.vue")).default;
     const wrapper = mount(Create, {
       props: { visible: true, strategies, spaceId: "crypto", presetStrategyId: "s1" } as never,
       global: { stubs }
