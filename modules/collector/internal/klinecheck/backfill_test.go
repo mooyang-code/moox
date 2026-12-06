@@ -379,6 +379,14 @@ func TestAutoScanCatchUpAdvancesOneWindowAtATime(t *testing.T) {
 	require.Equal(t, "1m", jobs[0].Frequency)
 }
 
+// 改小过允许迟到时，扫描终点按与 [from, 现在) 相交的各段里最大的允许迟到扣：旧段里还没过它自己允许迟到的根不进窗口；
+// 水位越过旧段之后就只按新段扣。
+func TestScanLatenessTakesTheLargestSegmentStillAhead(t *testing.T) {
+	segments := []Segment{{From: 0, To: 1000, LatenessS: 300}, {From: 1000, LatenessS: 30}}
+	require.Equal(t, 300*time.Second, scanLateness(segments, time.Unix(900, 0)))
+	require.Equal(t, 30*time.Second, scanLateness(segments, time.Unix(1000, 0)))
+}
+
 func TestCheckRejectsOversizedRanges(t *testing.T) {
 	backfiller, _, _, base := newBackfillFixture(t)
 	_, err := backfiller.Check(context.Background(), Request{SpaceID: "crypto", From: base, To: base.AddDate(20, 0, 0)})

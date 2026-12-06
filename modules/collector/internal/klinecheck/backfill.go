@@ -1265,6 +1265,18 @@ func (b *Backfiller) advanceWatermark(ctx context.Context, job store.BackfillJob
 	}
 }
 
+// scanLateness 是自动扫描终点扣掉的允许迟到：取与 [from, 现在) 相交的各计划段里最大的那个。检查按每根 K 线所在段
+// 自己的允许迟到跳过还没到期的根，改小过允许迟到时，只按最后一段扣会让窗口里含着旧段还没到期、没被检查的根。
+func scanLateness(segments []Segment, from time.Time) time.Duration {
+	lateness := 0
+	for _, segment := range segments {
+		if segment.To == 0 || segment.To > from.Unix() {
+			lateness = max(lateness, segment.LatenessS)
+		}
+	}
+	return time.Duration(lateness) * time.Second
+}
+
 // AutoScan 每 autoScanInterval 一次：从扫描水位（向前重叠 autoScanOverlap）起，检查已过截止时间的周期，发现缺口就建立自动补采作业。
 // 每次每个数据集最多扫描 autoScanWindow、展开不超过 autoMaxChunks 个分块；Collector 停机恢复后从水位追赶。
 func (b *Backfiller) AutoScan(ctx context.Context, spaceID string) error {
@@ -1329,8 +1341,6 @@ func (b *Backfiller) AutoScan(ctx context.Context, spaceID string) error {
 		if err != nil {
 			continue
 		}
-		lateness := time.Duration(segments[len(segments)-1].LatenessS) * time.Second
-		to := alignDown(spaceID, frequency, now.Add(-lateness-frequency.NominalDuration()))
 		watermark, err := b.Store.Watermark(ctx, spaceID, datasetID, frequencyName)
 		if err != nil {
 			return err
@@ -1339,6 +1349,9 @@ func (b *Backfiller) AutoScan(ctx context.Context, spaceID string) error {
 		if !watermark.IsZero() {
 			from = watermark.Add(-autoScanOverlap)
 		}
+		// 扫到“现在 - 允许迟到”向下对齐（不含）：窗口里的根都已收盘并过了允许迟到，检查不会因还没到期而跳过其中任何一根，
+		// “窗口内没有缺口就推进水位”不会越过没检查的根。实时采集失败的根在收盘加允许迟到之后的下一轮扫描就会被发现。
+		to := alignDown(spaceID, frequency, now.Add(-scanLateness(segments, from)))
 		if from.Before(to.Add(-autoScanWindow - autoScanOverlap)) {
 			// 追赶：每次只向前推进一个窗口。判断时扣掉向前重叠的部分，否则 1h 等低频数据集每到新的整点都会被误判为落后，
 			// 先扫到“整点 - 重叠”、下一轮再补到整点。
