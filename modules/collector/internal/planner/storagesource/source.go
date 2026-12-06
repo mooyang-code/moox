@@ -195,14 +195,6 @@ func (s *DatasetSource) ListSubjects(ctx context.Context, spaceID, datasetID, _ 
 	return result, nil
 }
 
-func (s *DatasetSource) ListResampleSubjects(ctx context.Context, spaceID, datasetID string) ([]domain.DatasetSubject, error) {
-	return s.ListSubjects(ctx, spaceID, datasetID, "")
-}
-
-func (s *DatasetSource) ListResampleSubjectsForTask(ctx context.Context, spaceID, datasetID, _, _ string) ([]domain.DatasetSubject, error) {
-	return s.ListSubjects(ctx, spaceID, datasetID, "")
-}
-
 // NewDatasetSource uses the caller-owned Metadata adapter. Routing, cancellation
 // and read retries are handled by the shared gateway client.
 func NewDatasetSource(metadata metadataClient) *DatasetSource {

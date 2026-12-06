@@ -345,7 +345,7 @@ func TestFailedMemberKeepsPreviousWeightsAndLedgerIsValued(t *testing.T) {
 	bars := []bar{
 		{prices: map[string]float64{spotX: 100, spotY: 50}, members: []MemberResult{pass("a", map[string]string{spotX: "1"}), pass("b", map[string]string{spotY: "0.8"})}},
 		// 第 2 期 b 没通过：沿用上期 0.8；它的账本照常估值（Y 涨 10%）但不调仓。
-		{prices: map[string]float64{spotX: 100, spotY: 55}, members: []MemberResult{pass("a", map[string]string{spotX: "1"}), fail("b", "factor_skipped")}},
+		{prices: map[string]float64{spotX: 100, spotY: 55}, members: []MemberResult{pass("a", map[string]string{spotX: "1"}), fail("b", "market_failed")}},
 	}
 	decisions, _ := run(t, cfg, bars)
 	second := decisions[1]
@@ -354,7 +354,7 @@ func TestFailedMemberKeepsPreviousWeightsAndLedgerIsValued(t *testing.T) {
 	}
 	requireMap(t, "第 2 期池目标", targets(second), map[string]string{spotX: "0.5", spotY: "0.4"})
 	b := second.Summary.Pool.Members[1]
-	if b.Status != engine.StatusSkipped || b.Reason != "factor_skipped" || b.Detail != "测试" {
+	if b.Status != engine.StatusSkipped || b.Reason != "market_failed" || b.Detail != "测试" {
 		t.Fatalf("没通过的成员应记原因：%+v", b)
 	}
 	// b 在第 1 期按 0.8 买入 Y（价格 50），第 2 期涨到 55：净值 = 0.2 + 0.8 × 1.1 = 1.08。
@@ -369,11 +369,11 @@ func TestPoolSkipsOnlyWhenEveryMemberFailsAndFillsTheGap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	skipped, err := Step(cfg, first.State, Input{BarIndex: 2, Members: []MemberResult{fail("a", "factor_skipped"), fail("b", "config_error")}})
+	skipped, err := Step(cfg, first.State, Input{BarIndex: 2, Members: []MemberResult{fail("a", "market_failed"), fail("b", "config_error")}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if skipped.Status != engine.StatusSkipped || skipped.SkipReason != "factor_skipped" || len(skipped.Targets) != 0 {
+	if skipped.Status != engine.StatusSkipped || skipped.SkipReason != "market_failed" || len(skipped.Targets) != 0 {
 		t.Fatalf("所有成员都没通过时池 skipped：%+v", skipped)
 	}
 	if !strings.Contains(strings.Join(skipped.Summary.Notes, ""), "成员 b：config_error") {
@@ -521,13 +521,13 @@ func testBarEnd(bar int) time.Time {
 func TestSkipReasonPrefersDegradingThenFirstMember(t *testing.T) {
 	cfg := poolConfig(t, "  allocation: {method: fixed, ratios: {a: 1, b: 1}}\n", "")
 	step := func() engine.Decision {
-		decision, err := Step(cfg, engine.State{}, Input{BarIndex: 1, Members: []MemberResult{fail("a", "factor_skipped"), fail("b", "config_error")}})
+		decision, err := Step(cfg, engine.State{}, Input{BarIndex: 1, Members: []MemberResult{fail("a", "market_failed"), fail("b", "config_error")}})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return decision
 	}
-	if got := step().SkipReason; got != "factor_skipped" {
+	if got := step().SkipReason; got != "market_failed" {
 		t.Fatalf("没有判定口径时取第一个成员的原因：%s", got)
 	}
 	cfg.Degrading = func(reason string) bool { return reason == "config_error" }

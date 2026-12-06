@@ -3,7 +3,6 @@ package dataformat
 
 import (
 	"fmt"
-	"slices"
 	"strconv"
 
 	adminschema "github.com/mooyang-code/moox/modules/admin/schema"
@@ -23,11 +22,6 @@ import (
 // StatefulComponents 返回全部参与数据格式比对的有状态组件 ID 列表（副本）。
 func StatefulComponents() []string {
 	return deployscan.StatefulComponents()
-}
-
-// IsStateful 报告组件 ID 是否参与数据格式比对。
-func IsStateful(component string) bool {
-	return slices.Contains(deployscan.StatefulComponents(), component)
 }
 
 // Inputs 是计算全部有状态组件期望格式所需的全部输入（便于单测替换单项输入验证敏感度）。

@@ -259,10 +259,6 @@ func loadSetupInitBundle(configDir string) (setupInitBundle, error) {
 	return setupInitBundle{SpaceIDs: spaceIDs, Calls: calls}, nil
 }
 
-func setupMetadataKey(spaceID, id string) string {
-	return strings.TrimSpace(spaceID) + "\x00" + strings.TrimSpace(id)
-}
-
 type remoteSetupInitStorage struct {
 	gateway commandGateway
 }

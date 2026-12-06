@@ -63,11 +63,6 @@ type ArrivalTask struct {
 	TaskID, Name, ResultDatasetID string
 }
 
-// FactorResultSource 列出源数据集 + 周期上的因子任务结果数据集；monmetrics.QueryService 实现它（来自 Storage 元数据）。
-type FactorResultSource interface {
-	ListFactorResultDatasets(ctx context.Context, spaceID, sourceDatasetID, freq string) ([]monmetrics.FactorResultDataset, error)
-}
-
 var arrivalStageOrder = map[string]int{"storage": 0, "view": 1, "factor": 2, "factor_view": 3, "strategy": 4}
 
 // ArrivalHistory 按链路读出一天的逐根到达记录，并按市场交易日历算出收线时间、延迟与跳过的根数。
