@@ -408,10 +408,10 @@ func (s *Service) advanceUnconfirmed(ctx context.Context, record store.OrderReco
 }
 
 // stopOrder 结束一笔还没成交完的系统单，状态分支由订单服务统一处理（见 orderapp.Stop）。
-// 提交结果还没确认下来的单不能直接撤，这一轮就不再动它，下一轮再推进。
+// 提交结果或撤单结果还没确认下来的单，这一轮就不再动它（仍算未结束、不下新单），下一轮再推进。
 func (s *Service) stopOrder(ctx context.Context, record store.OrderRecord) error {
 	_, err := orderapp.Stop(ctx, s.Store, s.Orders, record.SpaceID, record.OrderID, orderapp.StopOptions{})
-	if errors.Is(err, orderapp.ErrSubmitUnconfirmed) {
+	if errors.Is(err, orderapp.ErrSubmitUnconfirmed) || errors.Is(err, orderapp.ErrCancelUnresolved) {
 		return nil
 	}
 	return err
