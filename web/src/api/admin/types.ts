@@ -1,12 +1,5 @@
 export type { Page, PageResult } from "@/api/page";
 
-export type ControlResponse<T> = T & {
-  ret_info: {
-    code?: number;
-    msg?: string;
-  };
-};
-
 export type DeploymentStatus = "enabled" | "disabled";
 export interface DeploymentHost {
   host_id: string;

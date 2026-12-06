@@ -301,6 +301,9 @@ function factorOutputName(attributes: Record<string, string> | undefined, column
 /** 按列类型转换检索值；数值列的值不是完整的有限数字时返回 undefined，条件整条丢弃。 */
 function typedFilterValue(value: string, valueType: FieldValueType, zone: string): TypedValue | undefined {
   if (valueType === FieldValueType.INT) {
+    // 纯整数原样发送，超过 2^53 的 int64 也不丢精度；其余写法（如 1e3）再按数字解析
+    const text = value.trim();
+    if (/^-?\d+$/.test(text)) return { int_value: text };
     const parsed = Number(value);
     return Number.isInteger(parsed) ? { int_value: String(parsed) } : undefined;
   }

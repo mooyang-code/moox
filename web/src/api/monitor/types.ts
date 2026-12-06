@@ -133,7 +133,6 @@ export interface AlertProcess {
   /** 按单核计（两个核跑满是 200）；cpu_available 不为 true 表示当时没有取到。 */
   cpu_percent?: number;
   cpu_available?: boolean;
-  /** uint64，JSON 里可能是字符串。 */
   rss_bytes?: string;
 }
 /** 一次告警经过：触发到恢复为一条。 */
@@ -229,7 +228,7 @@ export interface HealthHost {
   cpu_threshold?: number;
   memory_threshold?: number;
   disk_threshold?: number;
-  /** 资源总量；字节数是 uint64，JSON 里可能是字符串。磁盘取使用率最高的文件系统。 */
+  /** 资源总量。磁盘取使用率最高的文件系统。 */
   cpu_cores?: number;
   memory_total_bytes?: string;
   memory_used_bytes?: string;

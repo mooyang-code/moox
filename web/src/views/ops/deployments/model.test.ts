@@ -78,7 +78,7 @@ describe("deployment presentation", () => {
     expect(groups[0].methods).toHaveLength(2);
     expect(groupRoutes(routes, "reader", "Write")).toEqual([]);
     expect(groupRoutes(routes, "writer", "write")[0].methods[0].callers).toEqual(["writer"]);
-    expect(groupRoutes([...routes, { ...routes[0], timeout_ms: 9000 }])).toHaveLength(2);
+    expect(groupRoutes([...routes, { ...routes[0], timeout_ms: "9000" }])).toHaveLength(2);
   });
   it("bounds snapshot concurrency and keeps a per-host read failure visible", async () => {
     let active = 0;

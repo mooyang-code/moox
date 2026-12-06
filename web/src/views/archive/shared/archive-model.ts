@@ -19,7 +19,7 @@ import { DataKind, type Dataset } from "@/api/storage/types";
 import { formatInstant, toInstantMs } from "@/utils/time-zone";
 import { durationText } from "@/utils/duration";
 
-/** uint64 经 protojson 是字符串：统一转成数字，读不出时为 0。 */
+/** uint64 是数字字符串：统一转成数字，读不出时为 0。 */
 export function toNum(value: number | string | undefined | null): number {
   const n = Number(value ?? 0);
   return Number.isFinite(n) ? n : 0;

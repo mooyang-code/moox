@@ -203,7 +203,7 @@ export interface FactorPeriodState {
 
 export interface TaskRunSummary {
   task_id: string;
-  /** int64：ProtoJSON 实际输出字符串，格式化函数统一转换。 */
+  /** 最近完成的周期（数据坐标的 Unix 秒），"0" 表示还没有。 */
   last_period_time: string;
   last_status: string;
   lag_seconds: string;
@@ -301,7 +301,7 @@ export interface RecalcJob {
   updated_at: string;
 }
 
-/** Unix 秒的闭区间（int64 可能是字符串）。 */
+/** Unix 秒的闭区间。 */
 export interface TimeRange {
   start: string;
   end: string;
@@ -369,7 +369,7 @@ export interface ParamValue {
 export interface MemberParamState {
   member_key: string;
   params: Record<string, ParamValue>;
-  /** 目标期（Unix 秒，int64 可能是字符串）。 */
+  /** 目标期（Unix 秒）。 */
   last_submitted_period: string;
   last_request_id?: string;
   /** 提交被接受的时刻（毫秒）。 */

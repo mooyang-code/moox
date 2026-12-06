@@ -30,7 +30,7 @@ export const ErrorCode = {
   LOG_STORAGE_FULL: 21
 } as const;
 
-export type ErrorCodeValue = (typeof ErrorCode)[keyof typeof ErrorCode];
+export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
 
 export function isRetInfoSuccess(code: number | undefined): boolean {
   return code === ErrorCode.SUCCESS;

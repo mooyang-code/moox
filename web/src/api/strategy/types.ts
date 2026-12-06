@@ -10,7 +10,7 @@ export interface InstrumentWeight {
   target_weight: string;
   /** 目标所在的市场（spot | swap | equity）：同一个标的的现货、永续各是一个目标。 */
   market: string;
-  /** 保持当前持仓数量不动（此时 target_weight 无意义） */
+  /** 保持当前持仓数量不动（市场不可用或只缺上一根时的冻结）；此时 target_weight 是上一期的目标权重，用来给它预留组合预算 */
   hold: boolean;
 }
 

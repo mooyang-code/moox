@@ -337,7 +337,8 @@ async function submitManual() {
     if (props.logical.logical_account_id !== pending.logical_account_id) return false;
     submissionError.value = error instanceof Error ? error.message : "请求未确认";
     // 业务失败才带响应体；网络与 HTTP 失败都可能已被受理，走下面的“未确认”
-    const response = error instanceof RequestError ? error.response : undefined;
+    const requestError = error instanceof RequestError ? error : undefined;
+    const response = requestError?.response;
     if (response) {
       if (response.action?.action_id === pending.action_id) {
         tracker.action.value = response.action;
@@ -347,7 +348,7 @@ async function submitManual() {
         emit("submitted");
       } else if (
         !response.action &&
-        (error as RequestError).hasCode(
+        requestError?.hasCode(
           ErrorCode.INVALID_PARAM,
           ErrorCode.NO_AUTH,
           ErrorCode.NO_PERMISSION,

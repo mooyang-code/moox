@@ -272,14 +272,6 @@ export async function submitKlineResampleJob(
   return call<SubmitResampleJobRequest, { job?: ResampleJob; created?: boolean }>("collector", "SubmitKlineResampleJob", request);
 }
 
-export async function getKlineResampleJob(spaceId: string, jobId: string): Promise<ResampleJob | undefined> {
-  const response = await call<{ space_id: string; job_id: string }, { job?: ResampleJob }>("collector", "GetKlineResampleJob", {
-    space_id: spaceId,
-    job_id: jobId
-  });
-  return response.job;
-}
-
 export async function listKlineResampleJobs(spaceId: string, taskId = "", status = "", limit = 50): Promise<ResampleJob[]> {
   const response = await call<{ space_id: string; task_id: string; status: string; limit: number }, { jobs?: ResampleJob[] }>(
     "collector",
