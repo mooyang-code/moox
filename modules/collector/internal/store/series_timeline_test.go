@@ -166,7 +166,7 @@ func TestSeriesTimelineStatsAndIncrementalQuery(t *testing.T) {
 }
 
 // CA4：按保留期清理旧行——每个（数据集、频率）分组只留生效点最晚的那一行作基线，保留期内的行不动；
-// HistoryGroups 只报行数多于一行的分组；同一生效点重写（c_id 的先后与生效点的先后不一致）时按生效点判断保留哪一行。
+// HistoryGroups 只报行数多于一行的分组；重写分组的最后一行（生产唯一的重写形态）后 c_id 的先后仍与生效点一致。
 func TestSeriesTimelineDeleteBeforeKeepsOneBaselineRow(t *testing.T) {
 	ctx := context.Background()
 	db, err := Open(&Options{Path: filepath.Join(t.TempDir(), "collector.db")})
@@ -183,8 +183,8 @@ func TestSeriesTimelineDeleteBeforeKeepsOneBaselineRow(t *testing.T) {
 		timelineEntry("crypto", "b", 100, "BTC-USDT"),
 	)
 	require.NoError(t, err)
-	// 重写生效点 200 的那一行：它拿到最大的 c_id，但生效点仍然排在 300 前面。
-	require.NoError(t, plans.Update(ctx, record.ID, FetchPlanApplying, "{}", "", timelineEntry("crypto", "a", 200, "BTC-USDT")))
+	// 重写分组 a 的最后一行（生效点 500）：它拿到最大的 c_id，排在分组 b 的那一行后面，分组内的生效点仍然随 c_id 递增。
+	require.NoError(t, plans.Update(ctx, record.ID, FetchPlanApplying, "{}", "", timelineEntry("crypto", "a", 500, "SOL-USDT", "BTC-USDT")))
 
 	groups, err := timeline.HistoryGroups(ctx, "crypto")
 	require.NoError(t, err)
@@ -198,8 +198,8 @@ func TestSeriesTimelineDeleteBeforeKeepsOneBaselineRow(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []SeriesTimelineEntry{
 		timelineEntry("crypto", "a", 300, "ETH-USDT"),
-		timelineEntry("crypto", "a", 500, "SOL-USDT"),
 		timelineEntry("crypto", "b", 100, "BTC-USDT"),
+		timelineEntry("crypto", "a", 500, "SOL-USDT", "BTC-USDT"),
 	}, got)
 
 	// 再清理一次：基线那一行不会被删掉。

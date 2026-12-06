@@ -118,7 +118,7 @@ type SeriesTimelineGroup struct {
 }
 
 // HistoryGroups 返回该空间里行数多于一行的分组：只有这些分组才可能有可清理的旧行，
-// 维护轮据此决定要对哪些数据集读取保留期。
+// 维护轮据此决定要对哪些数据集读取保留期（在采的数据集基本都有多行，所以这层过滤省不下多少读取）。
 func (r *SeriesTimelineRepository) HistoryGroups(ctx context.Context, spaceID string) ([]SeriesTimelineGroup, error) {
 	if r == nil || r.db == nil {
 		return nil, fmt.Errorf("series timeline repository is not initialized")
@@ -145,7 +145,9 @@ func (r *SeriesTimelineRepository) DeleteBefore(ctx context.Context, spaceID, da
 		return 0, fmt.Errorf("series timeline repository is not initialized")
 	}
 	space, dataset, freq := strings.TrimSpace(spaceID), strings.TrimSpace(datasetID), strings.TrimSpace(frequency)
-	// 按生效点判断保留哪一行，不按 c_id：同一生效点重写时是先删后插，c_id 的先后未必等于生效点的先后。
+	// 基线行在截止点之前的行里按生效点最晚的那一行选。生产写入保证同一分组的生效点随 c_id 单调不减
+	// （同一生效点只覆盖这个分组的最后一行，见 fetchplan/plan_timeline.go 的“单调性”），所以它也是截止点之前的最后一行，
+	// 留下它 BuildTimeline（按 c_id 重放）仍然从一行完整的序列开始。
 	result := r.db.WithContext(ctx).Exec(`DELETE FROM t_collector_series_timeline
 WHERE c_space_id = ? AND c_dataset_id = ? AND c_frequency = ? AND c_effective_from < ?
     AND c_effective_from < (SELECT MAX(c_effective_from) FROM t_collector_series_timeline
