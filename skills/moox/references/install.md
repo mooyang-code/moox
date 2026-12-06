@@ -259,7 +259,7 @@ cd moox-${VER}
 9. 统一等一次全部组件就绪；
 10. **导入本机备份里的告警渠道**（在全部组件就绪之后、完整初始化之前）：本机有 `moox.backup` 就按地址导入告警渠道（`MonitorMgr.ImportNotificationChannels`；新装与重装覆盖同地址的，续装只补还没有的地址）；没有备份则提示去管理台录入；
 11. `setup init`：写入默认云账号密钥（只建不改）、只读检查告警渠道（为空时提醒）、登记云账号、采集计划，并输出管理台及密钥/监控入口地址；
-12. `setup start` 启动空间，先跑安装后自检（`doctor bootstrap --node <主机>`，逐台核对本机/SSH 事实与 Monitor 总览，失败报 `doctor_failed`），再跑逐空间验收（`setup verify`）；自检与验收通过后在控制机部署根下单独写出完成标记 `install-complete.json`。
+12. `setup start-space` 启动空间，先跑安装后自检（`doctor bootstrap --node <主机>`，逐台核对本机/SSH 事实与 Monitor 总览，失败报 `doctor_failed`），再跑逐空间验收（`setup verify`）；自检与验收通过后在控制机部署根下单独写出完成标记 `install-complete.json`。
 
 - 每台主机的部署做的事：把登记同步到 Admin，预检本机组件的数据格式，目标机按产物包清单下载组件包（下载不了时由这台电脑下载再推送），向控制机要身份材料，
   渲染配置、环境文件和单元文件，装好后按启动顺序重启有变化的组件，写 `version.json`，再等这次装的组件就绪。
@@ -311,7 +311,7 @@ cd moox-${VER}
 
 `setup install` 已经包含初始化；单独运行时：`setup init --stage storage` 写入默认云账号密钥（`tencent-default`，只建不改）并把业务空间与元数据导入 Storage（数据集建好即为 active，不需要另外激活）；
 不带 `--stage` 的 `setup init` 在全部组件装好后运行，依次完成防火墙核对、默认云账号密钥写入、告警渠道只读检查（为空时提醒）、云账户登记、采集计划、登录与元数据核对，并输出管理台入口地址（`console.url`、`console.secrets_url`、`console.monitor_url`），已经做过的不会重复写入。`setup init` 会用秘密文件里的管理员密码核对登录，在管理台改过密码后要同步修改 `moox.secrets.toml`。
-因子任务和默认策略在 `setup start` 里按空间导入。
+因子任务和默认策略在 `setup start-space` 里按空间导入。
 
 管理台用内部证书。信任要这台电脑的管理员授权，Agent 做不了，也不阻塞安装：安装结束时把下面的命令交给用户在自己的终端运行，不要替用户清理钥匙串里的这张证书。
 
@@ -405,7 +405,7 @@ sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keyc
 | `browser_trust_manual` | 信任要管理员授权，没有终端或安装失败 | 把错误里的命令交给用户在自己的终端运行，不影响继续安装 |
 | `browser_ca_trust_failed` | 从管理台服务器取不回 MooX CA 根证书 | 检查 SSH 和控制机是否已装好（根证书在 `<部署根>/secrets/moox-ca.crt`），用 `setup logs --host <控制机> --component admin` 查 |
 | `component_operation_failed` | `setup restart`、`stop`、`start-component` 失败 | 看错误原因；用 `setup logs --journal` 查 |
-| `collection_not_started` | 还没运行 `setup start`（任务默认停用）；或到超时还没有采集计划、collector-stream 不在线 | 看 `collector status` 给出的原因，不要删任务、不要手工改数据 |
+| `collection_not_started` | 还没运行 `setup start-space`（任务默认停用）；或到超时还没有采集计划、collector-stream 不在线 | 看 `collector status` 给出的原因，不要删任务、不要手工改数据 |
 | `monitor_unhealthy` | 到超时 Monitor 还有 critical 问题，报错里列出了主机和组件 | 看 `doctor alerts`，再用 `doctor bootstrap --node <主机>` 经 SSH 看那台主机上组件的本机 `/readyz` 与 Monitor 上报状态（健康端口只听本机，防火墙不放行它）。组件都正常但告警不解除时，检查告警通知渠道：恢复通知发不出去时告警会保持触发 |
 | `monitor_unreadable` | 到超时还读不到 Monitor | 用 `setup logs --host <控制机> --component monitor` 查 Monitor |
 | `kline_not_arrived` | 到超时还没有 K 线，或缺失超过 5% | 看 `collector status` 和 `setup logs --host <交易机> --component collector-stream` |
@@ -425,5 +425,5 @@ sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keyc
 | `host_key_unknown` | 某台服务器的主机指纹没确认（例如后来新加的主机） | 请用户经可信渠道（腾讯云控制台登录该机执行 `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`）核对指纹后，执行 `setup trust-host --host <主机ID> --fingerprint <指纹>` |
 | `ssh_auth_failed` | 免密登录没开通或公钥被删 | 让用户在终端执行 `ssh-copy-id -i ~/.ssh/moox_ed25519.pub -p <端口> <用户>@<地址>` |
 | 腾讯云接口报权限不足 | 子用户缺策略 | 核对子用户的 5 个预设策略 |
-| `setup start` 报某个因子任务的源数据集不存在 | 该任务指向还没创建的采集数据集 | 先建采集任务；默认任务在 `config/setup/factor-tasks.yaml`，自己的任务用 `factor task apply --file` |
+| `setup start-space` 报某个因子任务的源数据集不存在 | 该任务指向还没创建的采集数据集 | 先建采集任务；默认任务在 `config/setup/factor-tasks.yaml`，自己的任务用 `factor task apply --file` |
 | 产物包只有 linux/amd64 | ARM 服务器暂不支持 | 换 x86_64 服务器 |

@@ -116,7 +116,7 @@ func newInstallHarness(t *testing.T) *installHarness {
 		previewSecrets:  3,
 		previewChannels: 2,
 	}
-	// setup start 要读源码目录里的内置采集任务与因子种子。
+	// setup start-space 要读源码目录里的内置采集任务与因子种子。
 	h.source = startRepository(t)
 	seedDir := filepath.Join(h.source, "config", "setup")
 	writeLibrary(t, filepath.Join(seedDir, "factors"), "lib.yaml")
@@ -1187,7 +1187,7 @@ func TestSetupLogsReadsOneComponentOrWholeHost(t *testing.T) {
 	require.ErrorContains(t, err, "主机 storage 上没有组件 trade")
 }
 
-// 一次安装里的种子、云函数代码包都取自 --source-dir，不看运行命令时的当前目录；预检给出的启动命令不带 setup start 没有的 --yes。
+// 一次安装里的种子、云函数代码包都取自 --source-dir，不看运行命令时的当前目录；预检给出的启动命令不带 setup start-space 没有的 --yes。
 func TestSetupInstallUsesOneSourceDirectory(t *testing.T) {
 	h := newInstallHarness(t)
 	_, err := h.run("install", "--space-id", "crypto", "--yes")
@@ -1199,7 +1199,7 @@ func TestSetupInstallUsesOneSourceDirectory(t *testing.T) {
 
 	for _, step := range setupInstallSteps(h.snapshot.Manifest, "crypto") {
 		if step.Kind == installStart {
-			require.Equal(t, "moox-cli setup start --space-id crypto", step.Command)
+			require.Equal(t, "moox-cli setup start-space --space-id crypto", step.Command)
 		}
 	}
 }

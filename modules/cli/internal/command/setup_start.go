@@ -28,7 +28,7 @@ import (
 
 const defaultStrategyExamplesSeed = "config/setup/strategy-examples.yaml"
 
-// spaceExample 是 setup start 给一个空间创建的默认示例：观察实例（不挂账户）、它读的因子任务和策略文件。用固定 ID，重复运行能识别。
+// spaceExample 是 setup start-space 给一个空间创建的默认示例：观察实例（不挂账户）、它读的因子任务和策略文件。用固定 ID，重复运行能识别。
 type spaceExample struct {
 	SpaceID    string `yaml:"space_id"`
 	StrategyID string `yaml:"strategy_id"`
@@ -39,7 +39,7 @@ type spaceExample struct {
 	DSL        string `yaml:"dsl"`
 }
 
-// paperExample 是 setup start 给一个空间创建的挂模拟组合的示例：模拟账户、组合、策略与实例。
+// paperExample 是 setup start-space 给一个空间创建的挂模拟组合的示例：模拟账户、组合、策略与实例。
 // Trade 的账户与组合 ID 由服务端生成，按名称识别，重复运行复用已有的；实例用固定 ID。
 type paperExample struct {
 	spaceExample    `yaml:",inline"`
@@ -169,7 +169,7 @@ const (
 	setupStartDatasetWait = 5 * time.Minute
 )
 
-// setupStartSummary 是 setup start 的结果，跳过的内容写在 Notes 里交给用户。
+// setupStartSummary 是 setup start-space 的结果，跳过的内容写在 Notes 里交给用户。
 type setupStartSummary struct {
 	Status       string `json:"status"`
 	SpaceID      string `json:"space_id"`
@@ -185,7 +185,7 @@ type setupStartSummary struct {
 	factorTasks []setupFactorTask
 }
 
-// setupStartClient 是 setup start 要用的线上操作。
+// setupStartClient 是 setup start-space 要用的线上操作。
 type setupStartClient interface {
 	Tasks(ctx context.Context, spaceID string) ([]*collectorpb.CollectionTask, error)
 	// ResampleTasks 列出空间里的 K 线合成任务。
@@ -219,11 +219,11 @@ type setupStartClient interface {
 	SubmitRecalc(ctx context.Context, spaceID, taskID, jobID string, from, to time.Time) (string, error)
 }
 
-func newSetupStartCommand(deps setupDeps) *cobra.Command {
+func newSetupStartSpaceCommand(deps setupDeps) *cobra.Command {
 	var file, spaceID string
 	var source setupSource
 	cmd := &cobra.Command{
-		Use:   "start",
+		Use:   "start-space",
 		Short: "启动一个空间：启用采集任务，导入默认因子任务，创建默认示例策略；部署了 Trade 时 crypto、A 股、港股、美股的示例挂默认模拟组合并直接按目标下单",
 		Long: "按任务记录里的采集方式查前置条件：走 collector-stream 接收推送的要部署 collector-stream 与出口代理，走云函数的要在 [scf_plan] 里配好这个空间。" +
 			"任务绑定的标签还没有标的时先立即同步再启用，Collector 正在同步别的标签时排队，最多等 5 分钟。默认因子任务取自 config/setup/factor-tasks.yaml 里这个空间的任务，" +
@@ -232,7 +232,7 @@ func newSetupStartCommand(deps setupDeps) *cobra.Command {
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if strings.TrimSpace(spaceID) == "" {
-				return errors.New("setup start 要带 --space-id")
+				return errors.New("setup start-space 要带 --space-id")
 			}
 			snapshot, err := deps.load(file)
 			if err != nil {
@@ -300,7 +300,7 @@ func setupStartPrerequisites(manifest *topology.Config, spaceID string, tasks []
 // setupStartHistoryNote 是空间有数据集在首次历史补齐时给用户的提示。
 const setupStartHistoryNote = "历史正在自动补，补齐前不算因子、不下单，进度看 moox-cli collector status --space-id %s；不想等可用 moox-cli collector history-seed skip 放行"
 
-// historySeedingCounter 是 setup start 的线上客户端可选实现的能力：返回空间里补齐中的数据集个数。
+// historySeedingCounter 是 setup start-space 的线上客户端可选实现的能力：返回空间里补齐中的数据集个数。
 // 做成可选接口，取不到只是少一条提示，不影响启动。
 type historySeedingCounter interface {
 	HistorySeeding(ctx context.Context, spaceID string) (int, error)
@@ -346,7 +346,7 @@ func runSetupStartSteps(ctx context.Context, deps setupDeps, client setupStartCl
 	}
 	manual, err := manualStartTasks(filepath.Join(repository, filepath.FromSlash("config/setup/collection-tasks.yaml")), spaceID)
 	if err != nil {
-		return summary, fmt.Errorf("读不到内置采集任务文件 config/setup/collection-tasks.yaml，请在产物包目录或源码仓库根目录运行 setup start：%w", err)
+		return summary, fmt.Errorf("读不到内置采集任务文件 config/setup/collection-tasks.yaml，请在产物包目录或源码仓库根目录运行 setup start-space：%w", err)
 	}
 	for _, task := range tasks {
 		if task.GetEnabled() {
@@ -396,7 +396,7 @@ func runSetupStartSteps(ctx context.Context, deps setupDeps, client setupStartCl
 	}
 	examples, err := loadStrategyExamples(filepath.Join(repository, filepath.FromSlash(defaultStrategyExamplesSeed)))
 	if err != nil {
-		return summary, fmt.Errorf("读不到默认示例策略种子文件 %s，请在产物包目录或源码仓库根目录运行 setup start：%w", defaultStrategyExamplesSeed, err)
+		return summary, fmt.Errorf("读不到默认示例策略种子文件 %s，请在产物包目录或源码仓库根目录运行 setup start-space：%w", defaultStrategyExamplesSeed, err)
 	}
 	if example, ok := examples.Observation[spaceID]; ok && slices.Contains(factorTasks, example.FactorTask) {
 		if summary.Strategy, err = setupStartStrategy(ctx, client, repository, spaceID, example, ""); err != nil {
@@ -621,9 +621,9 @@ func setupStartEnableTask(ctx context.Context, client setupStartClient, spaceID 
 		tags := strings.Join(task.GetTagIds(), "、")
 		if !time.Now().Before(deadline) {
 			if !synced {
-				return fmt.Errorf("任务 %s 等了 %s，Collector 一直在同步别的标签，没轮到标签 %s（%w）：用 moox-cli collector subjects status --space-id %s 看同步进度，这一轮结束后重跑 setup start", task.GetTaskId(), waitText(wait), tags, err, spaceID)
+				return fmt.Errorf("任务 %s 等了 %s，Collector 一直在同步别的标签，没轮到标签 %s（%w）：用 moox-cli collector subjects status --space-id %s 看同步进度，这一轮结束后重跑 setup start-space", task.GetTaskId(), waitText(wait), tags, err, spaceID)
 			}
-			return fmt.Errorf("任务 %s 的标签 %s 已同步，%s 内仍解析不出有效标的（%w）：用 moox-cli metadata tag show --space-id %s 核对标签成员后重跑 setup start", task.GetTaskId(), tags, waitText(wait), err, spaceID)
+			return fmt.Errorf("任务 %s 的标签 %s 已同步，%s 内仍解析不出有效标的（%w）：用 moox-cli metadata tag show --space-id %s 核对标签成员后重跑 setup start-space", task.GetTaskId(), tags, waitText(wait), err, spaceID)
 		}
 		if !waiting {
 			waiting = true
@@ -826,7 +826,7 @@ func setupStartWaitDataset(ctx context.Context, client setupStartClient, spaceID
 			if err != nil {
 				reason = err.Error()
 			}
-			return fmt.Errorf("源数据集 %s 等了 %s 仍不可用（%s）：合成任务的数据集看 moox-cli collector task list --space-id %s 的准备状态，好了后重跑 setup start", datasetID, waitText(wait), reason, spaceID)
+			return fmt.Errorf("源数据集 %s 等了 %s 仍不可用（%s）：合成任务的数据集看 moox-cli collector task list --space-id %s 的准备状态，好了后重跑 setup start-space", datasetID, waitText(wait), reason, spaceID)
 		}
 		select {
 		case <-ctx.Done():
@@ -959,7 +959,7 @@ const setupStartRecalcRetries = 5
 
 // setupStartSubmitRecalc 用固定作业 ID setup-start-<任务> 提交补算，重跑不重复提交。同 ID 的作业已经失败或取消时
 // （例如写 Storage 超时），固定 ID 会原样返回那个失败的作业、历史一直没算，所以依次试 -r1、-r2……：前一个失败才试下一个，
-// 每个 ID 都是幂等的，重跑 setup start 停在第一个没失败的作业上，不会再交一份全量补算。
+// 每个 ID 都是幂等的，重跑 setup start-space 停在第一个没失败的作业上，不会再交一份全量补算。
 func setupStartSubmitRecalc(ctx context.Context, client setupStartClient, spaceID, taskID string, from, to time.Time) error {
 	jobID := "setup-start-" + taskID
 	for attempt := 0; ; attempt++ {

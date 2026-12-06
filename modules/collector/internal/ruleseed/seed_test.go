@@ -205,7 +205,7 @@ func TestSeededResampleTaskWaitsForPreparation(t *testing.T) {
 	require.NoError(t, err)
 	resample, err := db.Tasks().GetByTaskID(ctx, "crypto", "dasftksvjhj2jom4vhm0")
 	require.NoError(t, err)
-	assert.False(t, resample.Enabled, "默认停用，setup start 在源任务启用后再启用")
+	assert.False(t, resample.Enabled, "默认停用，setup start-space 在源任务启用后再启用")
 	assert.Equal(t, domain.PrepareStateWaitingView, resample.PrepareState)
 	direct, err := db.Tasks().GetByTaskID(ctx, "crypto", "dasftksvjhj2jom4vhdg")
 	require.NoError(t, err)

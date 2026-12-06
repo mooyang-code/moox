@@ -45,7 +45,7 @@ const (
 	installReady           = "ready"
 	installRestoreChannels = "restore-channels"
 	installInit            = "init"
-	installStart           = "start"
+	installStart           = "start-space"
 	installDoctor          = "doctor"
 	installVerify          = "verify"
 	installSCFPackage      = "scf-package"
@@ -53,7 +53,7 @@ const (
 
 // updateStepKinds 是已装好系统选择 --keep（保留数据更新）时从安装步骤里留下的步骤：
 // 去掉初始化、自动导入备份、启动空间与验收，部署顺序和安装一致；开了云函数采集时 setupUpdateSteps 再在最后补上代码包检查。
-// 不跑 setup init（含 --stage storage）：不重写元数据与初始秘密；不跑 setup start：手工停用的任务保持停用，不重建云函数。
+// 不跑 setup init（含 --stage storage）：不重写元数据与初始秘密；不跑 setup start-space：手工停用的任务保持停用，不重建云函数。
 var updateStepKinds = []string{installOperator, installFirewall, installDeploy, installReady}
 
 // setupUpdateNote 是已装好系统保留数据更新时固定的说明。
@@ -154,7 +154,7 @@ func setupInstallSteps(manifest *topology.Config, spaceID string) []setupInstall
 		setupInstallStep{Kind: installReady, Command: "moox-cli setup status"},
 		setupInstallStep{Kind: installRestoreChannels, Command: "导入本机备份里的告警渠道（moox.backup，按地址覆盖导入，续装时只补缺；没有备份就跳过）"},
 		setupInstallStep{Kind: installInit, Command: "moox-cli setup init --storage-host " + storage},
-		setupInstallStep{Kind: installStart, Command: "moox-cli setup start --space-id " + spaceLabel},
+		setupInstallStep{Kind: installStart, Command: "moox-cli setup start-space --space-id " + spaceLabel},
 		setupInstallStep{Kind: installDoctor, Command: setupDoctorStepCommand(manifest)},
 		setupInstallStep{Kind: installVerify, Command: "moox-cli setup verify --space-id " + spaceLabel},
 	)

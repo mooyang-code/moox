@@ -547,7 +547,7 @@ func TestFactorTaskApplyResumesAPendingTask(t *testing.T) {
 	require.Equal(t, 1, result.MembersCreated)
 }
 
-// 成员加进去了、启用那一步失败：线上留下“已加入、停用”的成员。setup start 导入默认种子时（ResumeDisabled）重跑能接着启用；
+// 成员加进去了、启用那一步失败：线上留下“已加入、停用”的成员。setup start-space 导入默认种子时（ResumeDisabled）重跑能接着启用；
 // 用户手动执行的 factor task apply 仍把它当差异报出来，不会把管理台里手工停用的成员重新启用。
 func TestFactorTaskApplyResumesAnInterruptedEnable(t *testing.T) {
 	fake := newFakeFactorMgr()

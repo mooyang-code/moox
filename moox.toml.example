@@ -1,7 +1,7 @@
 # moox.toml：拓扑与部署参数，明文保存，可以放进自己的私有仓库；不写任何秘密。
 # 秘密（管理员、腾讯云密钥）写在同目录加密保存的 moox.secrets.toml 里（见 moox.secrets.toml.example）。
 # 两份文件都由 moox-cli config init 生成；拓扑直接编辑这份文件，改完重新部署对应主机生效。
-# 业务初值不在配置文件里：默认因子任务在 config/setup/factor-tasks.yaml（setup start 导入），自己的任务用 moox-cli factor task apply --file 导入。
+# 业务初值不在配置文件里：默认因子任务在 config/setup/factor-tasks.yaml（setup start-space 导入），自己的任务用 moox-cli factor task apply --file 导入。
 
 # 每台主机的部署根，放在挂载到 /data 的云盘上。
 [paths]

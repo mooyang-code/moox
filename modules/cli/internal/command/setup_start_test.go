@@ -450,7 +450,7 @@ func TestSetupStartImportsOnlyThisSpaceFromTheFactorSeed(t *testing.T) {
 	summary, err := runSetupStart(context.Background(), deps, client, snapshot, repository, "crypto", time.Millisecond)
 	require.NoError(t, err)
 	require.Len(t, factor.plan.Tasks, 1)
-	require.True(t, factor.plan.ResumeDisabled, "setup start 导入默认种子时，上次加了没启用的成员要接着启用")
+	require.True(t, factor.plan.ResumeDisabled, "setup start-space 导入默认种子时，上次加了没启用的成员要接着启用")
 	require.Equal(t, "ftask_prices_1m", factor.plan.Tasks[0].TaskID)
 	require.Len(t, factor.plan.Definitions, 2)
 	require.Equal(t, "skipped", summary.Strategy, "种子里没有 ftask_swap_1m，不建默认示例")
@@ -654,7 +654,7 @@ func TestSetupStartPaperExampleConfirmsOnlyAllPaperPortfolio(t *testing.T) {
 	client = startClient()
 	client.confirmErr = errors.New("boom")
 	summary, err = runSetupStart(context.Background(), deps, client, snapshot, repository, "crypto", time.Millisecond)
-	require.NoError(t, err, "确认失败不让 setup start 失败")
+	require.NoError(t, err, "确认失败不让 setup start-space 失败")
 	require.Contains(t, strings.Join(summary.Notes, "\n"), "自动确认下单失败")
 }
 
@@ -754,7 +754,7 @@ func TestSetupStartRecalcSkipsSeedWithoutHistory(t *testing.T) {
 	require.Empty(t, client.recalcs)
 }
 
-// 查询补齐记录偶发失败时继续等，不让 setup start 失败；记录为 failed（历史没补）时不提交。
+// 查询补齐记录偶发失败时继续等，不让 setup start-space 失败；记录为 failed（历史没补）时不提交。
 type flakySeedClient struct {
 	*fakeStartClient
 	fails int
