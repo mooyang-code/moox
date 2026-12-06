@@ -71,7 +71,7 @@ func TestResolveTasksBindsSource(t *testing.T) {
 	if got := strings.Join(program.SourceColumns["daily"], ","); got != "close,ma__20" {
 		t.Fatalf("来源列：%s", got)
 	}
-	if got := resolved.AllTasks(); !sameStringMap(got, sourceTasks()) || !resolved.Gathers() {
+	if got := resolved.AllTasks(); !sameStringMap(got, sourceTasks()) || !resolved.HasSources() {
 		t.Fatalf("全部任务：%v", got)
 	}
 	if err := CheckResolvedMarkets(resolved, sourceTasks()); err != nil {
@@ -94,7 +94,7 @@ func TestResolveTasksBindsSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	plainJSON, _ := json.Marshal(plain)
-	if strings.Contains(string(plainJSON), `"sources"`) || strings.Contains(string(plainJSON), `"references"`) || plain.Gathers() {
+	if strings.Contains(string(plainJSON), `"sources"`) || strings.Contains(string(plainJSON), `"references"`) || plain.HasSources() {
 		t.Fatalf("不写来源时快照不应多出字段：%s", plainJSON)
 	}
 }
@@ -332,7 +332,7 @@ func TestReferenceMarketAgeJudgement(t *testing.T) {
 	if err != nil {
 		t.Fatalf("解析失败：%v", err)
 	}
-	if resolved.Market.Select != "swap" || len(resolved.Tasks) != 1 || resolved.References["spot"].DatasetID != "dataset_factor_1h" || resolved.Gathers() {
+	if resolved.Market.Select != "swap" || len(resolved.Tasks) != 1 || resolved.References["spot"].DatasetID != "dataset_factor_1h" || resolved.HasSources() {
 		t.Fatalf("参考市场不进主帧：%+v", resolved)
 	}
 	if err := CheckResolvedMarkets(resolved, tasks); err != nil {
