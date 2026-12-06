@@ -157,7 +157,7 @@ func (hr *HTTPRouter) handleConsoleRequest(w http.ResponseWriter, r *http.Reques
 		writeRequestBodyError(w, err)
 		return
 	}
-	authorizedSpace, injectSpace, status, err := hr.authorizeRequest(r, serviceID, method, body)
+	authorizedSpace, status, err := hr.authorizeRequest(r, serviceID, method, body)
 	if err != nil {
 		log.WarnContextf(ctx, "console request denied service=%s method=%s: %v", serviceID, method, err)
 		if status == http.StatusBadRequest {
@@ -191,14 +191,6 @@ func (hr *HTTPRouter) handleConsoleRequest(w http.ResponseWriter, r *http.Reques
 		writeForwardError(ctx, w, errors.New("console gateway is unavailable"))
 		return
 	}
-	if serviceID == "storage" && injectSpace {
-		injected, err := injectStorageSpace(body, authorizedSpace)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		body = injected
-	}
 	var login *auth.LoginContext
 	if route == loginRoute {
 		login = &auth.LoginContext{ClientIP: clientIP(r), UserAgent: r.UserAgent()}
@@ -221,30 +213,29 @@ func (hr *HTTPRouter) handleConsoleRequest(w http.ResponseWriter, r *http.Reques
 
 // authorizeRequest 在转发前按方法级三档空间策略（global / space_optional / space_required）定下请求作用的空间（可能来自请求体），
 // 仅核对请求头与请求体里的空间一致；系统只有一个超级用户，空间是否存在、是否停用不在这里判断（见管理后台.md 已知差别）。
-func (hr *HTTPRouter) authorizeRequest(r *http.Request, serviceID, method string, body []byte) (string, bool, int, error) {
+func (hr *HTTPRouter) authorizeRequest(r *http.Request, serviceID, method string, body []byte) (string, int, error) {
 	policy := methodSpacePolicy(hr.catalog, serviceID, method)
 	if policy == servicecatalog.SpacePolicyGlobal {
-		return "", false, 0, nil
+		return "", 0, nil
 	}
 	var spaceID string
-	var inject bool
 	var err error
 	switch {
 	case serviceID == "storage":
-		spaceID, inject, err = requestBodySpace(r.Header.Get("X-Space-Id"), body, storageTopLevelSpaceMethods[method])
+		spaceID, err = requestBodySpace(r.Header.Get("X-Space-Id"), body)
 	default:
 		spaceID, err = effectiveSpaceID(r.Header.Get("X-Space-Id"), body)
 	}
 	if err != nil {
-		return "", false, http.StatusBadRequest, err
+		return "", http.StatusBadRequest, err
 	}
 	if spaceID == "" {
 		if policy == servicecatalog.SpacePolicyRequired {
-			return "", false, http.StatusForbidden, errors.New("space_id is required")
+			return "", http.StatusForbidden, errors.New("space_id is required")
 		}
-		return "", false, 0, nil
+		return "", 0, nil
 	}
-	return spaceID, inject, 0, nil
+	return spaceID, 0, nil
 }
 
 // parseRequestParams 解析控制台路径中的服务名和方法名。
