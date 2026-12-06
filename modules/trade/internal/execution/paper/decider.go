@@ -173,16 +173,12 @@ func (d *Decider) Decide(ctx context.Context, candidate store.OrderRecord) (Deci
 	} else if account.SettlementAsset != "" {
 		feeAsset = account.SettlementAsset
 	}
-	// 现货、股票卖单卖的是冻结的资产本身，撮合时不用再看资金，不读快照：账户里别的资产估值失败不能连累卖单。
-	balanceSell := rule.PositionFromBalance && candidate.Side != string(exchange.SideBuy)
-	if !candidate.ReduceOnly && !balanceSell {
-		snapshot, snapshotErr := adapter.GetAccountSnapshot(ctx)
-		if snapshotErr != nil {
-			return Decision{}, snapshotErr
-		}
-		if !paperReservationSufficient(candidate, account, snapshot, price, fee) {
-			return Decision{Cancel: true, RejectCode: orderdomain.RejectCodeInsufficientFunds, Reason: "paper reservation insufficient at match"}, nil
-		}
+	sufficient, fundsErr := paperFundsSufficient(ctx, adapter, candidate, account, price, fee)
+	if fundsErr != nil {
+		return Decision{}, fundsErr
+	}
+	if !sufficient {
+		return Decision{Cancel: true, RejectCode: orderdomain.RejectCodeInsufficientFunds, Reason: "paper reservation insufficient at match"}, nil
 	}
 	if !rule.PositionFromBalance {
 		position, found, positionErr := d.Store.GetPosition(ctx, account.SpaceID, account.TradingAccountID, exchange.NewSymbolKey(candidate.MarketType, candidate.ExchangeSymbol), string(exchange.PositionSideNet))
@@ -249,23 +245,28 @@ func limitTakerPrice(side exchange.Side, book, slippageBPS, limit shared.Decimal
 	return price
 }
 
-func paperReservationSufficient(
+// paperFundsSufficient 判断按成交价撮合时资金还够不够：只看要花钱的单子——合约开仓看可用资金，现货、股票买单看冻结币种的可用余额，
+// 都把本单剩余的冻结加回去。合约只减仓单和现货、股票卖单动用的是已有仓位或已冻结的资产本身，不看资金，也不读快照。
+// 快照只含余额、冻结、T+1 锁定和合约保证金、浮盈亏，不给现货、股票持仓估值：账户里别的持仓取不到价不会让买单撮合失败。
+func paperFundsSufficient(
+	ctx context.Context,
+	adapter execution.ExecutionAdapter,
 	candidate store.OrderRecord,
 	account store.TradingAccountRecord,
-	snapshot exchange.AccountSnapshot,
 	price, fee shared.Decimal,
-) bool {
+) (bool, error) {
 	rule := exchange.RuleFor(candidate.MarketType)
-	if !rule.PositionFromBalance && !rule.UsesMargin {
-		return true
+	spends := rule.UsesMargin || (rule.PositionFromBalance && candidate.Side == string(exchange.SideBuy))
+	if candidate.ReduceOnly || !spends {
+		return true, nil
 	}
 	reserved, err := shared.ParseDecimal(candidate.RemainingReservedQuantity)
 	if err != nil {
-		return false
+		return false, nil
 	}
 	quantity, err := shared.ParseDecimal(candidate.Quantity)
 	if err != nil {
-		return false
+		return false, nil
 	}
 	required := price.Mul(quantity).Add(fee)
 	if rule.UsesMargin {
@@ -275,19 +276,21 @@ func paperReservationSufficient(
 		}
 		parsedLeverage, leverageErr := shared.ParseDecimal(leverage)
 		if leverageErr != nil || parsedLeverage.Cmp(shared.Zero()) <= 0 {
-			return false
+			return false, nil
 		}
 		required = price.Mul(quantity).Div(parsedLeverage).Add(fee)
-		return snapshot.AvailableFunds.Add(reserved).Cmp(required) >= 0
 	}
-	if candidate.Side != string(exchange.SideBuy) {
-		return true
+	snapshot, err := adapter.GetAccountSnapshot(ctx)
+	if err != nil {
+		return false, err
+	}
+	if rule.UsesMargin {
+		return snapshot.AvailableFunds.Add(reserved).Cmp(required) >= 0, nil
 	}
 	for _, balance := range snapshot.Balances {
-		if balance.Asset != candidate.ReservedAsset {
-			continue
+		if balance.Asset == candidate.ReservedAsset {
+			return balance.Available.Add(reserved).Cmp(required) >= 0, nil
 		}
-		return balance.Available.Add(reserved).Cmp(required) >= 0
 	}
-	return false
+	return false, nil
 }

@@ -174,45 +174,8 @@ func initialize(
 		Reducer:   fillReducer,
 		Enqueue:   equitySampler.Enqueue,
 		Exchanges: registry,
-	}
-	paperMatcher.Refresh = func(refreshCtx context.Context, tradingAccountID string) error {
-		adapter, adapterErr := manager.Adapter(tradingAccountID)
-		if adapterErr != nil {
-			return adapterErr
-		}
-		snapshot, snapshotErr := adapter.GetAccountSnapshot(refreshCtx)
-		if snapshotErr != nil {
-			return snapshotErr
-		}
-		account, accountErr := tradeStore.GetTradingAccountByID(refreshCtx, tradingAccountID)
-		if accountErr != nil {
-			return execution.InfrastructureError{Err: accountErr}
-		}
-		// 模拟盘快照的权益同样按统一公式落库（与实盘同步、权益采样一致）；估值失败保留适配器的值。
-		refreshed := store.SnapshotFromExchange(snapshot)
-		if equity, equityErr := equityService.ValueEquity(refreshCtx, account, refreshed, adapter); equityErr == nil {
-			refreshed.Equity = equity
-		}
-		err := tradeStore.Transaction(refreshCtx, func(tx *store.Tx) error {
-			// The paper snapshot is reconstructed from the same SQLite facts that
-			// back reservations. Advance the sync watermark together with it so
-			// the next order does not count already-reflected resting reservations
-			// a second time, while orders created after this refresh remain visible
-			// through GetUnreflectedReservation.
-			at := snapshot.ExchangeUpdatedAt.UnixMilli()
-			return tx.UpdateTradingAccountFacts(
-				account.SpaceID,
-				tradingAccountID,
-				account.FillCursors,
-				refreshed,
-				at,
-				at,
-			)
-		})
-		if err != nil {
-			return execution.InfrastructureError{Err: err}
-		}
-		return nil
+		// 成交后的快照刷新和实盘同步共用一套落库：权益按统一公式算。
+		Refresh: syncService.RefreshPaperSnapshot,
 	}
 	paperMatcher.DecideContext = (&executionpaper.Decider{Store: tradeStore, Adapters: manager, Exchanges: registry}).Decide
 	paperMatcherWorker := traderuntime.NewPaperMatcherWorker(paperMatcher, time.Second)

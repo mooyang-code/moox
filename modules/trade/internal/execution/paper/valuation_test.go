@@ -23,9 +23,6 @@ func (f valuationFacts) GetTradingAccountByID(context.Context, string) (store.Tr
 func (f valuationFacts) GetPaperBalanceSnapshot(context.Context, string, string) (store.PaperBalanceSnapshot, error) {
 	return store.PaperBalanceSnapshot{Totals: map[string]shared.Decimal{"USDT": shared.MustDecimal("1000")}}, nil
 }
-func (f valuationFacts) ListInstruments(context.Context, string, string) ([]store.InstrumentRecord, error) {
-	return nil, nil
-}
 func (f valuationFacts) ListPositions(context.Context, string, string, exchange.SymbolKey) ([]store.PositionRecord, error) {
 	return f.positions, nil
 }

@@ -37,7 +37,7 @@ REST/WebSocket 差异在各自适配器内完成，不进入应用层。本文�
 | 账户与余额 | `/api/v3/account`、`/fapi/v3/account` | `/papi/v1/balance`、`/papi/v1/account`（两个都读） |
 | 合约持仓 | `/fapi/v3/positionRisk` | `/papi/v1/um/positionRisk` |
 | 持仓模式检测 | `/fapi/v1/positionSide/dual` | `/papi/v1/um/positionSide/dual`（只支持单向） |
-| 私有流 | 现货 WebSocket API；合约 `/fapi/v1/listenKey` | `POST /papi/v1/listenKey`，连 `wss://fstream.binance.com/pm/ws/<listenKey>`，一条连接同时收现货和合约事件 |
+| 私有流 | 现货 WebSocket API；合约 `POST /fapi/v1/listenKey`，连 `wss://fstream.binance.com/private/ws/<listenKey>` | `POST /papi/v1/listenKey`，连 `wss://fstream.binance.com/pm/ws/<listenKey>`，一条连接同时收现货和合约事件 |
 | BNB 抵扣（合约） | `/fapi/v1/feeBurn` | `/papi/v1/um/feeBurn` |
 
 要点：
@@ -109,7 +109,7 @@ sapi 接口在现货域名上，统一账户和普通账户共用，签名与其
 
 - Binance REST：PRODUCTION 为 `https://api.binance.com`（SPOT）、`https://fapi.binance.com`（SWAP）、`https://papi.binance.com`（统一账户）；TESTNET 为 `https://testnet.binance.vision`、`https://demo-fapi.binance.com`，没有统一账户。
 - OKX REST 两种环境共用 `https://openapi.okx.com`，TESTNET 请求带 `x-simulated-trading: 1`。
-- 私有 WebSocket 按环境选择固定端点：Binance SPOT 为 WebSocket API，SWAP 为 fstream（`wss://fstream.binance.com/ws/`），统一账户为 `wss://fstream.binance.com/pm/ws/`；OKX TESTNET 使用 `wspap.okx.com`，PRODUCTION 使用 `ws.okx.com`。完整地址以各适配器的 `privateStreamEndpoint` 为准。
+- 私有 WebSocket 按环境选择固定端点：Binance SPOT 为 WebSocket API；SWAP 为用户数据流 `wss://fstream.binance.com/private/ws/<listenKey>`（旧地址 `wss://fstream.binance.com/ws/` 已于 2026-04-23 下线，写法取自官方 User Data Streams 页；TESTNET 按同样的拆分用 `wss://demo-fstream.binance.com/private/ws/<listenKey>`，官方只给了测试网基础地址，冒烟时核对）；统一账户为 `wss://fstream.binance.com/pm/ws/`（旧地址下线后是否仍可用未确认，统一账户小额实测时核对）。OKX TESTNET 使用 `wss://wspap.okx.com/ws/v5/private`，PRODUCTION 使用 `wss://ws.okx.com/ws/v5/private`，都走默认端口（8443 端口自 2026-10-31 起停用）。完整地址以各适配器的 `privateStreamEndpoint` 为准。
 
 ## 凭据
 

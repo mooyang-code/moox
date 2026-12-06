@@ -271,7 +271,9 @@ func testCloseAfterPositionRefreshFailure(t *testing.T, reduce bool) {
 	require.Equal(t, "DISABLED", closed.Status)
 }
 
-func TestPaperSnapshotFailsClosedWhenValuationQuoteErrorsE2E(t *testing.T) {
+// 持仓取不到报价时：合约持仓要按标记价算保证金和浮盈亏，快照照旧报错（单一资金池的可用资金不能少扣）；
+// 现货持仓不在快照里估值（权益由统一公式算），快照照常生成。
+func TestPaperSnapshotOnValuationQuoteErrorsE2E(t *testing.T) {
 	for _, market := range []exchange.MarketType{exchange.MarketTypeSpot, exchange.MarketTypeSwap} {
 		t.Run(string(market), func(t *testing.T) {
 			f := newPaperFixture(t, market)
@@ -285,8 +287,20 @@ func TestPaperSnapshotFailsClosedWhenValuationQuoteErrorsE2E(t *testing.T) {
 			f.fake.mu.Lock()
 			f.fake.quoteErr = errors.New("public quote unavailable")
 			f.fake.mu.Unlock()
-			_, err = f.adapter.GetAccountSnapshot(context.Background())
-			require.Error(t, err)
+			snapshot, err := f.adapter.GetAccountSnapshot(context.Background())
+			if market == exchange.MarketTypeSwap {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			require.False(t, snapshot.Present.Equity)
+			held := shared.Zero()
+			for _, balance := range snapshot.Balances {
+				if balance.Asset == "BTC" {
+					held = balance.Total
+				}
+			}
+			require.Equal(t, "0.01", held.String())
 		})
 	}
 }

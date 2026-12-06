@@ -686,10 +686,8 @@ func (r *GetPortfolioPerformanceReq) Validate() error {
 	if r == nil {
 		return fmt.Errorf("request is required")
 	}
-	hasLogical := strings.TrimSpace(r.LogicalAccountId) != ""
-	hasTag := strings.TrimSpace(r.TagId) != ""
-	if hasLogical == hasTag {
-		return fmt.Errorf("logical_account_id and tag_id must provide exactly one")
+	if err := validateThreeWayPortfolioScope(r.LogicalAccountId, r.TagId, r.Environment, r.SettlementAsset); err != nil {
+		return err
 	}
 	return validateTimeRange(r.StartTime, r.EndTime)
 }

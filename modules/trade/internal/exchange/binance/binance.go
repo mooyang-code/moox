@@ -128,6 +128,14 @@ func restEndpoints(
 	return productionSpotURL, productionSwapURL
 }
 
+// privateStreamEndpoint 是私有推送地址。现货走 WebSocket API 订阅；U 本位合约在后面拼上 listenKey。
+//
+// U 本位合约的旧地址 wss://fstream.binance.com/ws/ 已于 2026-04-23 下线（Important WebSocket Change Notice），
+// 用户数据流改到 /private：按 User Data Streams 页的写法 wss://fstream.binance.com/private/ws/<listenKey>。
+// 变更公告里还有查询参数写法 /private/ws?listenKey=…&events=ORDER_TRADE_UPDATE/ACCOUNT_UPDATE，可作备选，
+// 但 events 只列了这两类事件：dispatchPrivate 靠 listenKeyExpired、eventStreamTerminated 判断要重连，过滤掉会悄悄断流。
+// 测试网官方只给了基础地址 wss://demo-fstream.binance.com，没写是否同样按 /private 拆分，这里按同样的拆分写，
+// 测试网冒烟时核对（docs/模块/交易.md 第 13 节）。
 func privateStreamEndpoint(config exchange.AccountConfig) string {
 	if config.Market() == exchange.MarketTypeSpot {
 		if config.Environment == exchange.AccountEnvironmentTestnet {
@@ -136,9 +144,9 @@ func privateStreamEndpoint(config exchange.AccountConfig) string {
 		return "wss://ws-api.binance.com:443/ws-api/v3"
 	}
 	if config.Environment == exchange.AccountEnvironmentTestnet {
-		return "wss://demo-fstream.binance.com/ws/"
+		return "wss://demo-fstream.binance.com/private/ws/"
 	}
-	return "wss://fstream.binance.com/ws/"
+	return "wss://fstream.binance.com/private/ws/"
 }
 
 func (a *Adapter) Exchange() exchange.Exchange { return exchange.ExchangeBinance }

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/trade/internal/application/accountsync"
 	equityapp "github.com/mooyang-code/moox/modules/trade/internal/application/equity"
 	orderdomain "github.com/mooyang-code/moox/modules/trade/internal/domain/order"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
@@ -124,31 +125,18 @@ func newProductionPaperFixture(t *testing.T, market exchange.MarketType) *fixtur
 // productionPaperMatch runs the same persistent PaperAdapter -> Matcher ->
 // Reducer path used by bootstrap. The decision uses the persisted MARKET
 // execution price, so the test also guards the reservation/price contract.
+// 成交后的快照刷新也和 bootstrap 一样走 accountsync.RefreshPaperSnapshot，权益按统一公式算。
 func productionPaperMatch(t *testing.T, f *fixture) {
 	t.Helper()
+	source := adapterSource{adapter: f.adapter}
+	refresher := &accountsync.Service{
+		Store: f.store, Adapters: source,
+		Equity: &equityapp.Service{Store: f.store, Adapters: source, Now: func() time.Time { return testNow }},
+	}
 	matcher := &paperexec.Matcher{
 		Store: f.store, Reducer: f.reducer,
-		Refresh: func(ctx context.Context, accountID string) error {
-			adapter := f.adapter.(recordingAdapter).ExecutionAdapter
-			snapshot, err := adapter.(interface {
-				GetAccountSnapshot(context.Context) (exchange.AccountSnapshot, error)
-			}).GetAccountSnapshot(ctx)
-			if err != nil {
-				return err
-			}
-			account, err := f.store.GetTradingAccountByID(ctx, accountID)
-			if err != nil {
-				return err
-			}
-			at := snapshot.ExchangeUpdatedAt.UnixMilli()
-			return f.store.Transaction(ctx, func(tx *store.Tx) error {
-				return tx.UpdateTradingAccountFacts(
-					account.SpaceID, accountID, account.FillCursors,
-					paperSnapshotRecordForTest(snapshot), at, at,
-				)
-			})
-		},
-		DecideContext: (&paperexec.Decider{Store: f.store, Adapters: adapterSource{adapter: f.adapter}, Now: func() time.Time { return testNow }}).Decide,
+		Refresh:       refresher.RefreshPaperSnapshot,
+		DecideContext: (&paperexec.Decider{Store: f.store, Adapters: source, Now: func() time.Time { return testNow }}).Decide,
 	}
 	require.NoError(t, matcher.Scan(context.Background()))
 }
@@ -238,10 +226,15 @@ func paperSnapshotRecordForTest(snapshot exchange.AccountSnapshot) store.Trading
 			Locked: balance.Locked.String(), Total: balance.Total.String(), Borrowed: balance.Borrowed.String(),
 		})
 	}
-	return store.TradingAccountSnapshot{
-		Balances: balances, Equity: snapshot.Equity.String(),
+	record := store.TradingAccountSnapshot{
+		Balances:       balances,
 		AvailableFunds: snapshot.AvailableFunds.String(), UsedMargin: snapshot.UsedMargin.String(),
 		MaintenanceMargin: snapshot.MaintenanceMargin.String(), UnrealizedPnL: snapshot.UnrealizedPnL.String(),
 		ExchangeUpdatedAt: snapshot.ExchangeUpdatedAt.UnixMilli(),
 	}
+	// 与 store.SnapshotFromExchange 一致：适配器没给权益（模拟盘）时留空，不写成 "0"。
+	if !snapshot.Equity.IsZero() {
+		record.Equity = snapshot.Equity.String()
+	}
+	return record
 }

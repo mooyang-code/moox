@@ -40,14 +40,15 @@ func TestNewUsesFixedEnvironmentEndpoints(t *testing.T) {
 			production.client.BaseURL, testnet.client.BaseURL, defaultBaseURL,
 		)
 	}
+	// 8443 端口已停用，私有推送走默认端口。
 	if got := privateStreamEndpoint(
 		exchange.AccountEnvironmentProduction,
-	); got != "wss://ws.okx.com:8443/ws/v5/private" {
+	); got != "wss://ws.okx.com/ws/v5/private" {
 		t.Fatalf("production private stream = %q", got)
 	}
 	if got := privateStreamEndpoint(
 		exchange.AccountEnvironmentTestnet,
-	); got != "wss://wspap.okx.com:8443/ws/v5/private" {
+	); got != "wss://wspap.okx.com/ws/v5/private" {
 		t.Fatalf("testnet private stream = %q", got)
 	}
 }

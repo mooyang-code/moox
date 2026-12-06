@@ -17,6 +17,8 @@ import (
 )
 
 // pmStreamURL 是统一账户私有流的基址（官方 SDK 默认 wsURL 为 wss://fstream.binance.com/pm，流路径 /ws/<listenKey>）。
+// 未确认：U 本位合约旧地址 2026-04-23 下线后，/pm/ws/ 不在公告列出的旧地址里，现在是否仍可用没有核对，
+// 统一账户小额实测时一并确认（docs/模块/交易.md 第 12 节）。
 var pmStreamURL = "wss://fstream.binance.com/pm/ws/"
 
 // pmHeartbeatTimeout 是统一账户私有流的心跳超时：沿用 U 本位合约流的 4 分钟（服务端约每 3 分钟 ping 一次）。
