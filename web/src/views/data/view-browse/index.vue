@@ -119,7 +119,7 @@ import {
   searchRecordRows,
   type GetViewStateRsp
 } from "@/api/storage/view";
-import type { Dataset, DatasetColumn, FieldValueType } from "@/api/storage/types";
+import { FieldValueType, TotalMode, type Dataset, type DatasetColumn } from "@/api/storage/types";
 import { useSpaceStore } from "@/store/modules/space";
 import { formatRetention, retentionSourceLabel } from "@/utils/retention";
 import {
@@ -535,7 +535,7 @@ async function loadTimeSeriesRows(retainRowsOnError = false, { background = fals
       filter: activeFilterExprs(),
       sorts: buildViewSorts(sortState),
       page: { page: pagination.current, size: DEFAULT_VIEW_PAGE_SIZE },
-      total_mode: "NONE"
+      total_mode: TotalMode.NONE
     });
     if (!rowsRequestIsCurrent(requestSequence, space_id, dataset_id)) return;
     const rows = rsp.rows || [];
@@ -633,7 +633,7 @@ function createFilterState(option?: ViewFilterFieldOption): ViewFilterState {
   return {
     fieldName: option?.value || "",
     operator: option?.value === "series_tag" ? "eq" : "contains",
-    valueType: option?.valueType || "FIELD_VALUE_TYPE_STRING",
+    valueType: option?.valueType || FieldValueType.STRING,
     value: option?.value === "series_tag" ? defaultSeriesTag(tableRows.value) : "",
     startValue: "",
     endValue: ""
@@ -727,7 +727,7 @@ function hasFilterInput(filter: ViewFilterState) {
 }
 
 function filterValueType(fieldName: string): FieldValueType {
-  return filterFieldOptions.value.find(item => item.value === fieldName)?.valueType || "FIELD_VALUE_TYPE_STRING";
+  return filterFieldOptions.value.find(item => item.value === fieldName)?.valueType || FieldValueType.STRING;
 }
 
 async function onPreviewPrevPage() {

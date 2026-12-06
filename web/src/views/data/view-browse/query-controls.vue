@@ -81,6 +81,7 @@
 </template>
 
 <script setup lang="ts">
+import { FieldValueType } from "@/api/storage/types";
 import { zoneSuffix } from "@/utils/time-zone";
 import type { ViewBrowseMode, ViewFilterFieldOption, ViewFilterOperator, ViewFilterState } from "./view-browse-utils";
 
@@ -164,9 +165,7 @@ function filterFieldLabel(fieldName: string) {
 /** TIME 字段的输入框写清格式和时区，其余用原来的占位。 */
 function filterPlaceholder(fieldName: string, fallback: string) {
   const type = props.fieldOptions.find(item => item.value === fieldName)?.valueType;
-  return type === "FIELD_VALUE_TYPE_TIME" || type === 5
-    ? `YYYY-MM-DD HH:mm:ss（${zoneSuffix(Date.now(), props.zone)}）`
-    : fallback;
+  return type === FieldValueType.TIME ? `YYYY-MM-DD HH:mm:ss（${zoneSuffix(Date.now(), props.zone)}）` : fallback;
 }
 </script>
 

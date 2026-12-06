@@ -14,15 +14,14 @@ describe("statusLabel", () => {
 });
 
 describe("field value type & fill strategy helpers", () => {
-  it("normalizes both Storage enum/number and Collector lowercase value types", () => {
-    expect(normalizeFieldValueType("FIELD_VALUE_TYPE_DOUBLE")).toBe("double");
+  it("normalizes both Storage enum numbers and Collector lowercase value types", () => {
     expect(normalizeFieldValueType(3)).toBe("double");
     expect(normalizeFieldValueType("double")).toBe("double");
     expect(normalizeFieldValueType("INT")).toBe("int");
     expect(normalizeFieldValueType(5)).toBe("time");
-    expect(normalizeFieldValueType("FIELD_VALUE_TYPE_UNSPECIFIED")).toBe("");
+    expect(normalizeFieldValueType(0)).toBe("");
     expect(fieldValueTypeLabel("double")).toBe("浮点数");
-    expect(fieldValueTypeLabel("FIELD_VALUE_TYPE_STRING")).toBe("字符串");
+    expect(fieldValueTypeLabel(1)).toBe("字符串");
     expect(fieldValueTypeLabel("")).toBe("—");
   });
 

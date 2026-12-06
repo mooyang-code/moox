@@ -30,13 +30,13 @@ describe("因子条件", () => {
     const spec = buildViewFilterExprs(all.map(toFilterState));
     expect(spec?.groups).toHaveLength(1);
     expect(spec?.groups[0].conds.map(cond => [cond.column, cond.op, cond.values[0]])).toEqual([
-      ["rsi", "FILTER_OP_GT", { double_value: 70 }],
-      ["rsi", "FILTER_OP_GTE", { double_value: 70.5 }],
-      ["atr", "FILTER_OP_LT", { double_value: -1 }],
-      ["atr", "FILTER_OP_LTE", { double_value: 2 }],
-      ["ma", "FILTER_OP_EQ", { double_value: 0 }],
-      ["pctb", "FILTER_OP_GTE", { double_value: 0 }],
-      ["pctb", "FILTER_OP_LTE", { double_value: 1 }]
+      ["rsi", 3, { double_value: 70 }],
+      ["rsi", 4, { double_value: 70.5 }],
+      ["atr", 5, { double_value: -1 }],
+      ["atr", 6, { double_value: 2 }],
+      ["ma", 1, { double_value: 0 }],
+      ["pctb", 4, { double_value: 0 }],
+      ["pctb", 6, { double_value: 1 }]
     ]);
   });
 

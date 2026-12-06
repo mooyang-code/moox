@@ -27,19 +27,19 @@ vi.mock("@arco-design/web-vue", () => ({ Message: { error: vi.fn(), warning: vi.
 import ViewBrowse from "./index.vue";
 
 const columns = [
-  { column_name: "open", value_type: "FIELD_VALUE_TYPE_DOUBLE", display_name: "开盘价", status: "active" },
-  { column_name: "close", value_type: "FIELD_VALUE_TYPE_DOUBLE", display_name: "收盘价", status: "active" },
+  { column_name: "open", value_type: 3, display_name: "开盘价", status: "active" },
+  { column_name: "close", value_type: 3, display_name: "收盘价", status: "active" },
   {
     column_name: "rsi",
-    value_type: "FIELD_VALUE_TYPE_DOUBLE",
+    value_type: 3,
     display_name: "rsi",
     status: "active",
     attributes: { column_kind: "output" }
   },
-  { column_name: "old", value_type: "FIELD_VALUE_TYPE_DOUBLE", display_name: "停用列", status: "disabled" }
+  { column_name: "old", value_type: 3, display_name: "停用列", status: "disabled" }
 ];
 
-const rsiAbove70 = { fieldName: "rsi", operator: "gt" as const, value: "70", valueType: "FIELD_VALUE_TYPE_DOUBLE" as const };
+const rsiAbove70 = { fieldName: "rsi", operator: "gt" as const, value: "70", valueType: 3 as const };
 
 const TableStub = defineComponent({
   props: { data: { type: Array, default: () => [] } },
@@ -108,7 +108,7 @@ function clickButton(wrapper: ReturnType<typeof mountBrowse>, text: string) {
 
 describe("ViewBrowse 扩展点", () => {
   beforeEach(() => {
-    mocks.catalog.mockReset().mockResolvedValue([{ dataset_id: "dataset-factor", data_kind: "DATA_KIND_TIME_SERIES" }]);
+    mocks.catalog.mockReset().mockResolvedValue([{ dataset_id: "dataset-factor", data_kind: 2 }]);
     mocks.columns.mockReset().mockResolvedValue(columns);
     mocks.queryTimeSeries.mockReset().mockResolvedValue({
       rows: [
@@ -148,7 +148,7 @@ describe("ViewBrowse 扩展点", () => {
     expect(lastRequest().column_names).toEqual(["close"]);
     expect(lastRequest().page.page).toBe(1);
     const conds = lastRequest().filter.groups[0].conds;
-    expect(conds).toContainEqual({ column: "rsi", op: "FILTER_OP_GT", values: [{ double_value: 70 }] });
+    expect(conds).toContainEqual({ column: "rsi", op: 3, values: [{ double_value: 70 }] });
     wrapper.unmount();
   });
 

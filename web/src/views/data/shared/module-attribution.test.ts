@@ -7,7 +7,7 @@ function dataset(id: string, attributes?: Record<string, string>): Dataset {
     space_id: "crypto",
     dataset_id: id,
     name: id,
-    data_kind: "DATA_KIND_TIME_SERIES",
+    data_kind: 2,
     status: "active",
     attributes
   };

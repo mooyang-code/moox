@@ -5,9 +5,13 @@ const { call, RequestError } = vi.hoisted(() => ({
   RequestError: class RequestError extends Error {
     constructor(
       message: string,
-      public readonly response?: unknown
+      public readonly response?: { ret_info?: { code?: number } }
     ) {
       super(message);
+    }
+    hasCode(...codes: number[]) {
+      const code = this.response?.ret_info?.code;
+      return code !== undefined && codes.includes(code);
     }
   }
 }));
@@ -157,7 +161,7 @@ describe("strategy API", () => {
   });
 
   it("falls back to the error message when a rejected validation carries no diagnostics", async () => {
-    call.mockRejectedValueOnce(new RequestError("YAML 无法解析", { ret_info: { code: "INVALID_PARAM", msg: "YAML 无法解析" } }));
+    call.mockRejectedValueOnce(new RequestError("YAML 无法解析", { ret_info: { code: 1, msg: "YAML 无法解析" } }));
     await expect(validateStrategy("::")).resolves.toMatchObject({ diagnostics: ["YAML 无法解析"] });
   });
 

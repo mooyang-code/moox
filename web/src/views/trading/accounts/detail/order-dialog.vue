@@ -80,6 +80,7 @@
 import { computed, reactive, ref, watch } from "vue";
 import { Message } from "@arco-design/web-vue";
 import { RequestError } from "@/api/http";
+import { ErrorCode } from "@/api/ret-info";
 import {
   ControlMode,
   FillPolicy,
@@ -346,22 +347,15 @@ async function submitManual() {
         emit("submitted");
       } else if (
         !response.action &&
-        [
-          "1",
-          "2",
-          "3",
-          "5",
-          "14",
-          "15",
-          "19",
-          "INVALID_PARAM",
-          "NO_AUTH",
-          "NO_PERMISSION",
-          "NOT_FOUND",
-          "SPACE_NOT_FOUND",
-          "CONFLICT",
-          "TRADE_SESSION_NOT_READY"
-        ].includes(String(response.ret_info?.code))
+        (error as RequestError).hasCode(
+          ErrorCode.INVALID_PARAM,
+          ErrorCode.NO_AUTH,
+          ErrorCode.NO_PERMISSION,
+          ErrorCode.NOT_FOUND,
+          ErrorCode.CONFLICT,
+          ErrorCode.SPACE_NOT_FOUND,
+          ErrorCode.TRADE_SESSION_NOT_READY
+        )
       ) {
         // 只有明确的受理前错误才允许修改后重填；编号保留。会话未启动（19）时请求没有发到交易所，也算受理前。
         // 缺失、系统错误和传输错误都可能已被受理。

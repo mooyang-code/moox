@@ -17,8 +17,7 @@ describe("space-scoped request ownership", () => {
     expect(source).toContain("const spaceLoadGate = createLatestRequestGuard()");
     expect(source).toContain("const token = spaceLoadGate.begin()");
     expect(source).toContain("spaceLoadGate.invalidate()");
-    const ruleCall = source.indexOf('"GetTaskList"');
-    expect(source.slice(ruleCall, ruleCall + 180)).toContain("{ space_id: spaceId, page: { page: 1, size: 1 } }");
+    expect(source).toContain("GetTaskList({ space_id: spaceId, page: { page: 1, size: 1 } })");
   });
 
   it("keeps blocked instruments and strategy definitions working without a selected space or across space switches", () => {
