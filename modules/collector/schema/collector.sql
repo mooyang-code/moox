@@ -1,6 +1,6 @@
 PRAGMA foreign_keys = ON;
 
--- 时间列除 t_collector_series_timeline.c_effective_from 与 t_collector_resample_snapshots.c_effective_from（与 Storage 对齐的 Unix 秒）外，
+-- 时间列除 t_collector_series_timeline.c_effective_from（与 Storage 对齐的 Unix 秒）外，
 -- 包括 t_collector_history_seeds.c_effective_from 在内均统一存 Unix 毫秒整数（INTEGER）。
 
 -- c_ingest 是 K 线任务的采集方式：stream（collector-stream 接收推送，补采走它的本地执行端）、
@@ -316,19 +316,6 @@ BEGIN
     UPDATE t_collector_tag_sync_runs SET c_mtime = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)
     WHERE c_space_id = OLD.c_space_id AND c_tag_id = OLD.c_tag_id;
 END;
-
--- 合成目标数据集的标的快照（按生效点追加）：一个目标桶落在哪份快照内，用周期提交写入；
--- 生效点之前的桶和快照之外的标的用普通写入。c_effective_from 是 Unix 秒，等于 Storage 登记的生效点。
-CREATE TABLE IF NOT EXISTS t_collector_resample_snapshots (
-    c_id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
-    c_space_id TEXT NOT NULL,
-    c_task_id TEXT NOT NULL,
-    c_effective_from INTEGER NOT NULL,
-    c_series_hash TEXT NOT NULL,
-    c_subjects TEXT NOT NULL DEFAULT '[]',
-    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
-    UNIQUE (c_space_id, c_task_id, c_effective_from)
-);
 
 -- 历史合成作业：范围 [c_start, c_end) 按目标桶推进，c_next_bucket 是游标，进程重启后从游标继续。
 -- c_origin 取 manual（CLI、控制台）或 source_backfill（源数据补采完成后触发）；c_not_before 之前不开始。

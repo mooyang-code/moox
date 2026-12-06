@@ -102,7 +102,8 @@ func (i *TaskIndex) space(ctx context.Context, spaceID string) ([]*Task, error) 
 	return tasks, nil
 }
 
-// PeriodTrigger 处理源数据集的 DatasetPeriodCompleted：收到桶内最后一个源周期的完成事件，就对该桶按数据集批量合成。
+// PeriodTrigger 处理源数据集的 DatasetPeriodCompleted：收到桶内最后一个源周期的完成事件，就对该桶按数据集批量合成，
+// 并上报目标数据集这一期的完成标记（全集与失败名单取自源的完成事件）。
 // 传输层（JetStream 解码、确认与重试）在 eventconsumer 子包里，这里只做领域判断；返回错误表示需要重试。
 type PeriodTrigger struct {
 	Index   *TaskIndex
@@ -131,27 +132,11 @@ func (t *PeriodTrigger) OnPeriod(ctx context.Context, spaceID string, payload *e
 		if !ok || !bucket.End.Equal(period.Add(task.Source.Duration)) {
 			continue
 		}
-		if _, err := t.Engine.RunBucket(ctx, task, bucket, periodSubjects(payload), ""); err != nil {
+		if _, err := t.Engine.CompleteBucket(ctx, task, bucket, payload.GetUniverseSubjectIds(), payload.GetFailedSubjects()); err != nil {
 			errs = append(errs, fmt.Errorf("task %s: %w", task.Spec.TaskID, err))
 		}
 	}
 	return errors.Join(errs...)
-}
-
-// periodSubjects 由周期完成事件算出可以合成的标的：全集减去失败的标的。不按 tag 过滤：源任务换过主来源、tag 变了的标的
-// 照样交给 RunBucket，它按任务的 SourceSeriesTag 读源行，读不到就按“源窗口不完整”跳过（不写、不等待）。
-func periodSubjects(payload *eventpb.DatasetPeriodCompleted) []string {
-	failed := make(map[string]struct{}, len(payload.GetFailedSubjects()))
-	for _, subject := range payload.GetFailedSubjects() {
-		failed[subject] = struct{}{}
-	}
-	var subjects []string
-	for _, subject := range payload.GetUniverseSubjectIds() {
-		if _, bad := failed[subject]; !bad {
-			subjects = append(subjects, subject)
-		}
-	}
-	return uniqueSorted(subjects)
 }
 
 // BackfillTrigger 处理 event.collector.kline.backfilled：源数据被补写后，对依赖它的合成任务提交历史合成作业。

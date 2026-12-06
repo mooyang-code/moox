@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -17,21 +18,27 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/schema"
 	storagepb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
 	"github.com/mooyang-code/moox/packages/barclock"
-	"github.com/mooyang-code/moox/packages/seriesset"
 	"github.com/stretchr/testify/require"
 )
 
-// fakeStorage 是内存里的 Primary 与周期提交：按行键保存行，记录每次写入。
+// fakeStorage 是内存里的 Primary 与完成标记存储：按行键保存行，记录每次写入与上报的标记。
 type fakeStorage struct {
 	mu        sync.Mutex
 	rows      map[string]*storagepb.Row
 	upserts   [][]*storagepb.Row
-	commits   []*storagepb.DatasetPeriodExpectation
-	commitErr error
+	markers   map[string]*storagepb.DatasetPeriodCompletedMarker
+	reported  []*storagepb.DatasetPeriodCompletedMarker
+	reportErr error
 	readErr   error
 }
 
-func newFakeStorage() *fakeStorage { return &fakeStorage{rows: map[string]*storagepb.Row{}} }
+func newFakeStorage() *fakeStorage {
+	return &fakeStorage{rows: map[string]*storagepb.Row{}, markers: map[string]*storagepb.DatasetPeriodCompletedMarker{}}
+}
+
+func markerKey(spaceID, datasetID, causeEventID string, periodTime int64) string {
+	return fmt.Sprintf("%s|%s|%s|%d", spaceID, datasetID, causeEventID, periodTime)
+}
 
 func keyText(key *storagepb.RowKey) string {
 	series := key.GetTimeSeries()
@@ -63,17 +70,30 @@ func (f *fakeStorage) UpsertFields(_ context.Context, rows []*storagepb.Row) err
 	return nil
 }
 
-func (f *fakeStorage) CommitTimeSeriesBatch(_ context.Context, expectation *storagepb.DatasetPeriodExpectation, items []*storagepb.TimeSeriesBatchRow) error {
+func (f *fakeStorage) GetPeriodMarker(_ context.Context, spaceID, datasetID, causeEventID string, periodTime int64) (*storagepb.DatasetPeriodCompletedMarker, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.commitErr != nil {
-		return f.commitErr
+	marker, ok := f.markers[markerKey(spaceID, datasetID, causeEventID, periodTime)]
+	return marker, ok, nil
+}
+
+func (f *fakeStorage) ReportPeriodCompleted(_ context.Context, spaceID string, marker *storagepb.DatasetPeriodCompletedMarker) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.reportErr != nil {
+		return f.reportErr
 	}
-	f.commits = append(f.commits, expectation)
-	for _, item := range items {
-		f.rows[keyText(item.GetRow().GetKey())] = item.GetRow()
-	}
+	f.reported = append(f.reported, marker)
+	f.markers[markerKey(spaceID, marker.GetDatasetId(), marker.GetCauseEventId(), marker.GetPeriodTime())] = marker
 	return nil
+}
+
+// putMarker 直接放一份完成标记（模拟另一路已经上报过这一期）。
+func (f *fakeStorage) putMarker(task *Task, bucket barclock.Bucket, universe, failed []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	marker := periodMarker(task, bucket, uniqueSorted(universe), failed, time.Unix(0, 0).UTC())
+	f.markers[markerKey(task.Spec.SpaceID, marker.GetDatasetId(), marker.GetCauseEventId(), marker.GetPeriodTime())] = marker
 }
 
 func (f *fakeStorage) putSource(space, dataset, subject, freq, tag string, at time.Time, open, high, low, closeValue, volume, quote float64, trades int64) {
@@ -95,23 +115,6 @@ func closeOf(row *storagepb.Row) float64 {
 		}
 	}
 	return -1
-}
-
-type fakeRegistrar struct {
-	calls []int64
-	err   error
-}
-
-func (r *fakeRegistrar) RegisterSeriesSnapshot(_ context.Context, _, _, _ string, series []seriesset.Series, effectiveFrom int64) (marketstorage.SnapshotRegistration, error) {
-	if r.err != nil {
-		return marketstorage.SnapshotRegistration{}, r.err
-	}
-	set, err := seriesset.Canonicalize(series)
-	if err != nil {
-		return marketstorage.SnapshotRegistration{}, err
-	}
-	r.calls = append(r.calls, effectiveFrom)
-	return marketstorage.SnapshotRegistration{Hash: set.Hash, Count: uint32(len(set.Series))}, nil
 }
 
 func openState(t *testing.T) *store.Store {
@@ -306,7 +309,7 @@ func TestRunBucketPropagatesSourceReadFailure(t *testing.T) {
 	require.ErrorContains(t, err, "storage down")
 }
 
-func commitFixture(t *testing.T, now time.Time) (*Engine, *fakeStorage, *Task, barclock.Bucket, *store.Store) {
+func completeFixture(t *testing.T, now time.Time) (*Engine, *fakeStorage, *Task, barclock.Bucket, *store.Store) {
 	t.Helper()
 	mgr := openState(t)
 	storage := newFakeStorage()
@@ -317,109 +320,113 @@ func commitFixture(t *testing.T, now time.Time) (*Engine, *fakeStorage, *Task, b
 			storage.putSource("crypto", "dataset_src", subject, "5m", "venue:binance", bucket.Start.Add(time.Duration(index)*5*time.Minute), 1, 2, 0.5, 1, 1, 1, 1)
 		}
 	}
-	engine := &Engine{Primary: storage, Period: storage, State: mgr.Resample(), Now: func() time.Time { return now }}
+	engine := &Engine{Primary: storage, Markers: storage, State: mgr.Resample(), Absences: mgr.Backfill(), Now: func() time.Time { return now }}
 	return engine, storage, task, bucket, mgr
 }
 
-func TestWriteUsesPeriodCommitInsideSnapshotAndPlainWriteOutside(t *testing.T) {
+// 事件主路径：没有标记时先写行再上报完成标记；全集取自源事件，源失败与合不出的标的都记进失败名单，状态是 degraded；
+// 这一路不记补写通知（标记本身就是下游的通知）。
+func TestCompleteBucketWritesRowsThenReportsMarker(t *testing.T) {
 	now := utc("2026-10-21T10:16:00Z")
-	engine, storage, task, bucket, mgr := commitFixture(t, now)
+	engine, storage, task, bucket, mgr := completeFixture(t, now)
 	ctx := context.Background()
-	require.NoError(t, mgr.Resample().AddSnapshot(ctx, store.ResampleSnapshot{SpaceID: "crypto", TaskID: "task", EffectiveFrom: bucket.Key.Add(-time.Hour).Unix(), SeriesHash: "unused", Subjects: []string{"BTC", "ETH"}}))
-	set, err := seriesset.Canonicalize(snapshotSeries(task, []string{"BTC", "ETH"}))
+	// XRP 在全集里但没有源数据：合不出，记为失败。
+	result, err := engine.CompleteBucket(ctx, task, bucket, []string{"BTC", "ETH", "SOL", "XRP"}, []string{"SOL"})
 	require.NoError(t, err)
-	require.NoError(t, mgr.Resample().AddSnapshot(ctx, store.ResampleSnapshot{SpaceID: "crypto", TaskID: "task", EffectiveFrom: bucket.Key.Add(-30 * time.Minute).Unix(), SeriesHash: set.Hash, Subjects: []string{"BTC", "ETH"}}))
+	require.Equal(t, 2, result.Written)
+	require.Len(t, result.Skipped, 1)
+	require.Equal(t, "XRP", result.Skipped[0].SubjectID)
 
-	// 桶 10:00–10:15，收盘后 1 分钟、迟到容忍 2 分钟内：BTC/ETH 周期提交，SOL 在快照之外普通写入。
-	result, err := engine.RunBucket(ctx, task, bucket, []string{"BTC", "ETH", "SOL"}, "")
+	require.Len(t, storage.upserts, 1, "先写行")
+	require.Len(t, storage.reported, 1, "再上报标记")
+	marker := storage.reported[0]
+	require.Equal(t, "dataset_task", marker.GetDatasetId())
+	require.Equal(t, "15m", marker.GetFrequency())
+	require.Equal(t, bucket.Key.Unix(), marker.GetPeriodTime())
+	require.Equal(t, "resample:dataset_task:"+strconv.FormatInt(bucket.Key.Unix(), 10), marker.GetCauseEventId())
+	require.Equal(t, []string{"BTC", "ETH", "SOL", "XRP"}, marker.GetUniverseSubjectIds())
+	require.Equal(t, []string{"SOL", "XRP"}, marker.GetFailedSubjects())
+	require.Equal(t, "degraded", marker.GetStatus())
+	require.Equal(t, now.UnixMilli(), marker.GetCompletedAt())
+
+	notices, err := mgr.Resample().UnsealedNotices(ctx, 10)
 	require.NoError(t, err)
-	require.Equal(t, 3, result.Written)
-	require.Equal(t, 2, result.Committed)
-	require.Len(t, storage.commits, 1)
-	require.Equal(t, set.Hash, storage.commits[0].GetSeriesHash())
-	require.EqualValues(t, 2, storage.commits[0].GetExpectedCount())
-	require.Equal(t, bucket.Key.Unix(), storage.commits[0].GetPeriodTime())
-	require.Equal(t, bucket.End.Unix(), storage.commits[0].GetPeriodEndAt())
+	require.Empty(t, notices, "上报完成标记的那次写入不记补写通知")
+}
+
+// 全集里每个标的都失败时照样上报（状态 degraded，失败名单是全集）：下游据此知道这一期到此为止，不必干等。
+func TestCompleteBucketReportsEvenWhenEveryoneFails(t *testing.T) {
+	now := utc("2026-10-21T10:16:00Z")
+	engine, storage, task, bucket, _ := completeFixture(t, now)
+	result, err := engine.CompleteBucket(context.Background(), task, bucket, []string{"BTC", "ETH"}, []string{"BTC", "ETH"})
+	require.NoError(t, err)
+	require.Zero(t, result.Written)
+	require.Empty(t, storage.upserts)
+	require.Len(t, storage.reported, 1)
+	require.Equal(t, "degraded", storage.reported[0].GetStatus())
+	require.Equal(t, []string{"BTC", "ETH"}, storage.reported[0].GetFailedSubjects())
+}
+
+// 已有标记（事件重投，或兜底检查先上报了）：只补标记里算失败的标的，记补写通知，不再上报。
+func TestCompleteBucketWithExistingMarkerOnlyFillsFailedSubjects(t *testing.T) {
+	now := utc("2026-10-21T10:16:00Z")
+	engine, storage, task, bucket, mgr := completeFixture(t, now)
+	ctx := context.Background()
+	storage.putMarker(task, bucket, []string{"BTC", "ETH", "SOL"}, []string{"SOL"})
+
+	result, err := engine.CompleteBucket(ctx, task, bucket, []string{"BTC", "ETH", "SOL"}, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, result.Written, "只补标记里失败的 SOL")
+	require.Empty(t, storage.reported, "已有标记不再上报")
 	require.Len(t, storage.upserts, 1)
 	require.Equal(t, "SOL", storage.upserts[0][0].GetKey().GetTimeSeries().GetSubjectId())
 
 	notices, err := mgr.Resample().UnsealedNotices(ctx, 10)
 	require.NoError(t, err)
-	require.Len(t, notices, 1, "只有普通写入的标的记为补写通知")
+	require.Len(t, notices, 1)
 	require.Equal(t, "SOL", notices[0].SubjectID)
 	require.Equal(t, store.NoticeOriginResample, notices[0].Origin)
 }
 
-func TestWriteFallsBackToPlainWriteWhenPeriodCommitFailsOrDeadlinePassed(t *testing.T) {
+// 上报撞上 CONFLICT（另一路刚写下这一期的标记）：按已上报处理，这次写的行记补写通知。
+func TestCompleteBucketTreatsMarkerConflictAsReported(t *testing.T) {
 	now := utc("2026-10-21T10:16:00Z")
-	engine, storage, task, bucket, mgr := commitFixture(t, now)
+	engine, storage, task, bucket, mgr := completeFixture(t, now)
 	ctx := context.Background()
-	set, _ := seriesset.Canonicalize(snapshotSeries(task, []string{"BTC", "ETH", "SOL"}))
-	require.NoError(t, mgr.Resample().AddSnapshot(ctx, store.ResampleSnapshot{SpaceID: "crypto", TaskID: "task", EffectiveFrom: bucket.Key.Add(-time.Hour).Unix(), SeriesHash: set.Hash, Subjects: []string{"BTC", "ETH", "SOL"}}))
+	storage.reportErr = fmt.Errorf("%w: 已有内容不同的标记", marketstorage.ErrPeriodMarkerConflict)
 
-	storage.commitErr = errors.New("period already completed")
-	result, err := engine.RunBucket(ctx, task, bucket, []string{"BTC", "ETH", "SOL"}, "job-1")
+	result, err := engine.CompleteBucket(ctx, task, bucket, []string{"BTC", "ETH"}, nil)
 	require.NoError(t, err)
-	require.Equal(t, 3, result.Written)
-	require.Zero(t, result.Committed, "周期提交失败改用普通写入")
-	require.Empty(t, storage.commits)
-
-	// 截止之后（收盘 + 2 分钟）直接普通写入，不尝试周期提交。
-	storage.commitErr = nil
-	late := *engine
-	late.Now = func() time.Time { return bucket.End.Add(5 * time.Minute) }
-	result, err = late.RunBucket(ctx, task, bucket, []string{"BTC"}, "")
+	require.Equal(t, 2, result.Written)
+	notices, err := mgr.Resample().UnsealedNotices(ctx, 10)
 	require.NoError(t, err)
-	require.Zero(t, result.Committed)
-	require.Empty(t, storage.commits)
-
-	// 首次生效点之前的桶也是普通写入。
-	early, _, _ := task.Clock.BucketAt(bucket.Start.Add(-2 * time.Hour))
-	result, err = engine.RunBucket(ctx, task, early, []string{"BTC"}, "")
-	require.NoError(t, err)
-	require.Zero(t, result.Committed)
+	require.Len(t, notices, 2, "撞上已有标记时这次写的行记补写通知")
 }
 
-func TestEnsureSnapshotRegistersFromNextBucketAndFollowsSubjectChanges(t *testing.T) {
-	mgr := openState(t)
-	registrar := &fakeRegistrar{}
-	now := utc("2026-10-21T10:07:00Z")
-	engine := &Engine{Snapshots: registrar, State: mgr.Resample(), Now: func() time.Time { return now }}
-	task := makeTask(t, "crypto", "5m", "15m")
-	ctx := context.Background()
-
-	require.NoError(t, engine.EnsureSnapshot(ctx, task, []string{"ETH", "BTC"}))
-	require.Equal(t, []int64{utc("2026-10-21T10:15:00Z").Unix()}, registrar.calls, "生效点是当前时间之后的第一个目标桶边界")
-	require.NoError(t, engine.EnsureSnapshot(ctx, task, []string{"BTC", "ETH"}))
-	require.Len(t, registrar.calls, 1, "标的集合没变不重复登记")
-
-	// 上一份快照还没生效时不登记新的。
-	require.NoError(t, engine.EnsureSnapshot(ctx, task, []string{"BTC", "ETH", "SOL"}))
-	require.Len(t, registrar.calls, 1)
-
-	now = utc("2026-10-21T10:20:00Z")
-	require.NoError(t, engine.EnsureSnapshot(ctx, task, []string{"BTC", "ETH", "SOL"}))
-	require.Equal(t, []int64{utc("2026-10-21T10:15:00Z").Unix(), utc("2026-10-21T10:30:00Z").Unix()}, registrar.calls)
-	latest, ok, err := mgr.Resample().LatestSnapshot(ctx, "crypto", "task")
-	require.NoError(t, err)
-	require.True(t, ok)
-	require.Equal(t, []string{"BTC", "ETH", "SOL"}, latest.Subjects)
-
-	registrar.err = marketstorage.ErrStaleEffectiveFrom
-	now = utc("2026-10-21T10:40:00Z")
-	require.NoError(t, engine.EnsureSnapshot(ctx, task, []string{"BTC"}), "生效点过期不报错，下一轮重选")
+// 上报失败（不是 CONFLICT）要报错让事件重试：行已经写入，重试是幂等的。
+func TestCompleteBucketPropagatesReportFailure(t *testing.T) {
+	now := utc("2026-10-21T10:16:00Z")
+	engine, storage, task, bucket, _ := completeFixture(t, now)
+	storage.reportErr = errors.New("storage down")
+	result, err := engine.CompleteBucket(context.Background(), task, bucket, []string{"BTC"}, nil)
+	require.ErrorContains(t, err, "storage down")
+	require.Equal(t, 1, result.Written)
 }
 
-func TestEnsureSnapshotSkipsAStockHolidayBeyondStorageLimit(t *testing.T) {
-	mgr := openState(t)
-	registrar := &fakeRegistrar{}
-	// 2026-09-30 晚间，国庆长假（10-01 起）之后第一个交易日离当前超过 Storage 允许的 7 天就不登记。
-	engine := &Engine{Snapshots: registrar, State: mgr.Resample(), Now: func() time.Time { return utc("2026-09-30T12:00:00Z") }}
-	task := makeTask(t, "stockcn", "1m", "1h")
-	require.NoError(t, engine.EnsureSnapshot(context.Background(), task, []string{"600000"}))
-	for _, at := range registrar.calls {
-		require.LessOrEqual(t, time.Unix(at, 0).UTC().Sub(utc("2026-09-30T12:00:00Z")), 7*24*time.Hour)
-	}
+// 历史作业只写行并记补写通知，不碰完成标记。
+func TestRunBucketNeverTouchesMarkers(t *testing.T) {
+	now := utc("2026-10-21T10:16:00Z")
+	engine, storage, task, bucket, mgr := completeFixture(t, now)
+	ctx := context.Background()
+	result, err := engine.RunBucket(ctx, task, bucket, []string{"BTC", "ETH"}, "job-1")
+	require.NoError(t, err)
+	require.Equal(t, 2, result.Written)
+	require.Empty(t, storage.reported)
+	require.Empty(t, storage.markers)
+	notices, err := mgr.Resample().UnsealedNotices(ctx, 10)
+	require.NoError(t, err)
+	require.Len(t, notices, 2)
+	require.Equal(t, "job-1", notices[0].JobID)
 }
 
 func TestNewTaskRejectsPeriodsThatDoNotDivideTheSession(t *testing.T) {
@@ -468,9 +475,8 @@ func TestRunBucketResamplesPlainFiveColumnOHLCVInCustomSpace(t *testing.T) {
 	require.Equal(t, 13.0, closeOf(target))
 }
 
-// session 1d 桶的周期提交截止时间必须对齐真实收盘时刻（bucket.End + TargetLatenessSeconds），
-// 不能按 UTC 自然日（bucket.Key + 24h）多算 17 小时。
-func TestSplitForCommitSessionDailyUsesRealCloseDeadline(t *testing.T) {
+// 交易时段的日线：完成标记的期取桶的键（交易日零点），cause 与期一致，与真实收盘时刻 bucket.End 无关。
+func TestCompleteBucketSessionDailyReportsOnBucketKey(t *testing.T) {
 	mgr := openState(t)
 	storage := newFakeStorage()
 	task := makeTask(t, "stockcn", "1h", "1d")
@@ -480,13 +486,6 @@ func TestSplitForCommitSessionDailyUsesRealCloseDeadline(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, utc("2026-10-21T00:00:00Z"), bucket.Key)
 	require.Equal(t, utc("2026-10-21T07:00:00Z"), bucket.End)
-
-	ctx := context.Background()
-	set, err := seriesset.Canonicalize(snapshotSeries(task, []string{"600000"}))
-	require.NoError(t, err)
-	require.NoError(t, mgr.Resample().AddSnapshot(ctx, store.ResampleSnapshot{
-		SpaceID: "stockcn", TaskID: "task", EffectiveFrom: bucket.Key.Add(-24 * time.Hour).Unix(), SeriesHash: set.Hash, Subjects: []string{"600000"},
-	}))
 	for _, at := range []time.Time{
 		utc("2026-10-21T01:30:00Z"), utc("2026-10-21T02:30:00Z"),
 		utc("2026-10-21T05:00:00Z"), utc("2026-10-21T06:00:00Z"),
@@ -500,20 +499,18 @@ func TestSplitForCommitSessionDailyUsesRealCloseDeadline(t *testing.T) {
 		}
 		storage.rows[keyText(row.GetKey())] = row
 	}
+	completedAt := bucket.End.Add(time.Minute)
+	engine := &Engine{Primary: storage, Markers: storage, State: mgr.Resample(), Now: func() time.Time { return completedAt }}
 
-	// 收盘后 60s（在 120s 容忍内）→ 走周期提交。
-	inTime := &Engine{Primary: storage, Period: storage, State: mgr.Resample(), Now: func() time.Time { return bucket.End.Add(60 * time.Second) }}
-	res, err := inTime.RunBucket(ctx, task, bucket, []string{"600000"}, "")
+	result, err := engine.CompleteBucket(context.Background(), task, bucket, []string{"600000"}, nil)
 	require.NoError(t, err)
-	require.Equal(t, 1, res.Committed)
-
-	// 收盘后 180s（超过 120s 容忍，但仍远早于次日 UTC 00:00）→ 必须退回普通写入，不尝试周期提交。
-	storage.commits = nil
-	afterClose := &Engine{Primary: storage, Period: storage, State: mgr.Resample(), Now: func() time.Time { return bucket.End.Add(180 * time.Second) }}
-	res, err = afterClose.RunBucket(ctx, task, bucket, []string{"600000"}, "")
-	require.NoError(t, err)
-	require.Zero(t, res.Committed)
-	require.Empty(t, storage.commits)
+	require.Equal(t, 1, result.Written)
+	require.Len(t, storage.reported, 1)
+	marker := storage.reported[0]
+	require.Equal(t, bucket.Key.Unix(), marker.GetPeriodTime())
+	require.Equal(t, "resample:dataset_task:"+strconv.FormatInt(bucket.Key.Unix(), 10), marker.GetCauseEventId())
+	require.Equal(t, "complete", marker.GetStatus())
+	require.Equal(t, "1d", marker.GetFrequency())
 }
 
 func TestWithoutTimes(t *testing.T) {

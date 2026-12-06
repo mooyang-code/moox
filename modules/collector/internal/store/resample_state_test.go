@@ -23,66 +23,6 @@ func resampleJob(id, request string, start, end time.Time) ResampleJob {
 	return ResampleJob{JobID: id, SpaceID: "crypto", TaskID: "task", RequestID: request, Origin: ResampleOriginManual, Start: start, End: end, NotBefore: start}
 }
 
-func TestResampleSnapshotsResolveByEffectiveFrom(t *testing.T) {
-	repo := openResampleStore(t).Resample()
-	ctx := context.Background()
-	require.NoError(t, repo.AddSnapshot(ctx, ResampleSnapshot{SpaceID: "crypto", TaskID: "task", EffectiveFrom: 1000, SeriesHash: "h1", Subjects: []string{"A", "B"}}))
-	require.NoError(t, repo.AddSnapshot(ctx, ResampleSnapshot{SpaceID: "crypto", TaskID: "task", EffectiveFrom: 2000, SeriesHash: "h2", Subjects: []string{"A", "B", "C"}}))
-	require.NoError(t, repo.AddSnapshot(ctx, ResampleSnapshot{SpaceID: "crypto", TaskID: "task", EffectiveFrom: 2000, SeriesHash: "h2", Subjects: []string{"A", "B", "C"}}), "同一生效点重复登记是幂等的")
-
-	_, ok, err := repo.SnapshotFor(ctx, "crypto", "task", 999)
-	require.NoError(t, err)
-	require.False(t, ok, "生效点之前没有快照")
-	snapshot, ok, err := repo.SnapshotFor(ctx, "crypto", "task", 1999)
-	require.NoError(t, err)
-	require.True(t, ok)
-	require.Equal(t, "h1", snapshot.SeriesHash)
-	snapshot, _, _ = repo.SnapshotFor(ctx, "crypto", "task", 2000)
-	require.Equal(t, "h2", snapshot.SeriesHash)
-	require.Equal(t, []string{"A", "B", "C"}, snapshot.Subjects)
-	latest, ok, err := repo.LatestSnapshot(ctx, "crypto", "task")
-	require.NoError(t, err)
-	require.True(t, ok)
-	require.Equal(t, int64(2000), latest.EffectiveFrom)
-}
-
-func TestCleanupSnapshotsKeepsBaselineBeforeCutoff(t *testing.T) {
-	repo := openResampleStore(t).Resample()
-	ctx := context.Background()
-	for _, snap := range []ResampleSnapshot{
-		{SpaceID: "crypto", TaskID: "t1", EffectiveFrom: 100, SeriesHash: "h1", Subjects: []string{"A"}},
-		{SpaceID: "crypto", TaskID: "t1", EffectiveFrom: 200, SeriesHash: "h2", Subjects: []string{"A", "B"}},
-		{SpaceID: "crypto", TaskID: "t1", EffectiveFrom: 300, SeriesHash: "h3", Subjects: []string{"A", "B", "C"}},
-		{SpaceID: "crypto", TaskID: "t1", EffectiveFrom: 500, SeriesHash: "h4", Subjects: []string{"A", "B", "C", "D"}},
-		// 仅有一份早于 cutoff 的快照时必须保留，不能把唯一基线删光。
-		{SpaceID: "crypto", TaskID: "t2", EffectiveFrom: 100, SeriesHash: "solo", Subjects: []string{"X"}},
-	} {
-		require.NoError(t, repo.AddSnapshot(ctx, snap))
-	}
-
-	removed, err := repo.CleanupSnapshots(ctx, time.Unix(350, 0).UTC())
-	require.NoError(t, err)
-	require.EqualValues(t, 2, removed, "只删 t1 已被 300 替代的 100 与 200 两份旧快照")
-
-	// [350, +∞) 的查询结果不受影响：t1 在 350 命中 300，在 500 命中 500；t2 仍保留 100。
-	got, ok, err := repo.SnapshotFor(ctx, "crypto", "t1", 350)
-	require.NoError(t, err)
-	require.True(t, ok)
-	require.Equal(t, "h3", got.SeriesHash)
-	got, ok, err = repo.SnapshotFor(ctx, "crypto", "t1", 500)
-	require.NoError(t, err)
-	require.True(t, ok)
-	require.Equal(t, "h4", got.SeriesHash)
-	_, ok, err = repo.SnapshotFor(ctx, "crypto", "t1", 250)
-	require.NoError(t, err)
-	require.False(t, ok, "250 之前的旧快照已被清理")
-
-	solo, ok, err := repo.SnapshotFor(ctx, "crypto", "t2", 350)
-	require.NoError(t, err)
-	require.True(t, ok)
-	require.Equal(t, "solo", solo.SeriesHash)
-}
-
 func TestSubmitJobIsIdempotentByRequestID(t *testing.T) {
 	repo := openResampleStore(t).Resample()
 	ctx := context.Background()

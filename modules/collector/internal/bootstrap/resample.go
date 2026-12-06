@@ -49,16 +49,8 @@ func newResampleRuntime(process *Runtime, dbm *store.Store, cfg *Config, source 
 	k := cfg.KlineResample
 	metrics := collectorresample.NewMetrics(prometheus.DefaultRegisterer)
 	engine := &collectorresample.Engine{
-		Primary: localStorage, State: dbm.Resample(), Absences: dbm.Backfill(), Metrics: metrics,
+		Primary: localStorage, Markers: localStorage, State: dbm.Resample(), Absences: dbm.Backfill(), Metrics: metrics,
 		ExecTimeout: k.ExecTimeout, MaxReadKeys: k.MaxReadKeys,
-	}
-	if period, ok := localStorage.(collectorresample.PeriodStorage); ok {
-		engine.Period = period
-	}
-	if registrar, regErr := marketstorage.NewGatewaySnapshotRegistrar(process.gateway); regErr == nil {
-		engine.Snapshots = registrar
-	} else {
-		log.WarnContextf(process.ctx, "collector kline resample snapshot registration disabled: %v", regErr)
 	}
 	runtime := &resampleRuntime{
 		cfg:      k,
@@ -132,7 +124,7 @@ func (r *resampleRuntime) tick(ctx context.Context) {
 	}
 }
 
-// cleanupNoticeState 清理过期的补写通知、已发布事件、已结束的历史合成作业与被替代的旧目标快照。补写通知也由补采写入，
+// cleanupNoticeState 清理过期的补写通知、已发布事件与已结束的历史合成作业。补写通知也由补采写入，
 // 所以每个维护轮都做，不看合成开没开。
 func cleanupNoticeState(ctx context.Context, state *store.ResampleStateRepository, now time.Time) error {
 	var errs []error
@@ -141,9 +133,6 @@ func cleanupNoticeState(ctx context.Context, state *store.ResampleStateRepositor
 	}
 	if _, err := state.CleanupFinishedJobs(ctx, now.Add(-resampleJobRetention)); err != nil {
 		errs = append(errs, fmt.Errorf("cleanup resample jobs: %w", err))
-	}
-	if _, err := state.CleanupSnapshots(ctx, now.Add(-resampleSnapshotRetention)); err != nil {
-		errs = append(errs, fmt.Errorf("cleanup resample snapshots: %w", err))
 	}
 	return errors.Join(errs...)
 }
@@ -155,10 +144,9 @@ func sealStaleNotices(ctx context.Context, publisher *collectorresample.NoticePu
 	return publisher.FlushOlderThan(ctx, now.Add(-noticeSealAfter))
 }
 
-// 补写通知（含未成批的）、已结束历史作业与历史标的快照的保留期；noticeSealAfter 是维护轮兜底封存的通知最小年龄。
+// 补写通知（含未成批的）与已结束历史作业的保留期；noticeSealAfter 是维护轮兜底封存的通知最小年龄。
 const (
-	noticeSealAfter           = time.Hour
-	noticeRetention           = 7 * 24 * time.Hour
-	resampleJobRetention      = 30 * 24 * time.Hour
-	resampleSnapshotRetention = 30 * 24 * time.Hour
+	noticeSealAfter      = time.Hour
+	noticeRetention      = 7 * 24 * time.Hour
+	resampleJobRetention = 30 * 24 * time.Hour
 )

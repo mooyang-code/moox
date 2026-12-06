@@ -2076,9 +2076,11 @@
       "trpc.moox.storage.Metadata/UpsertDatasetColumn",
       "trpc.moox.storage.PrimaryStore/CommitTimeSeriesBatch",
       "trpc.moox.storage.PrimaryStore/CountTimeSeriesRows",
+      "trpc.moox.storage.PrimaryStore/GetDatasetPeriodCompleted",
       "trpc.moox.storage.PrimaryStore/ReadRows",
       "trpc.moox.storage.PrimaryStore/ReadTimeSeriesRows",
       "trpc.moox.storage.PrimaryStore/RegisterSeriesSnapshot",
+      "trpc.moox.storage.PrimaryStore/ReportDatasetPeriodCompleted",
       "trpc.moox.storage.PrimaryStore/UpsertFields",
       "trpc.moox.strategy.StrategyMgr/ListStrategyInstances",
       "trpc.moox.strategy.StrategyMgr/ListStrategyTargets"
