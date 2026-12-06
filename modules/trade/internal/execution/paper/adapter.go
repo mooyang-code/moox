@@ -15,7 +15,6 @@ import (
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/execution"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
-	"github.com/mooyang-code/moox/modules/trade/internal/telemetry"
 	"gorm.io/gorm"
 )
 
@@ -27,9 +26,7 @@ type FactStore interface {
 	ListActiveOrdersForAccount(context.Context, string, string) ([]store.OrderRecord, error)
 	GetOrderByExchangeID(context.Context, string, string, exchange.SymbolKey, string) (store.OrderRecord, error)
 	ListFills(context.Context, string, store.FillQuery) ([]store.FillRecord, int64, error)
-	GetInstrumentSummary(context.Context, string, string, exchange.SymbolKey) (store.InstrumentSummaryRecord, bool, error)
 	ListPositions(context.Context, string, string, exchange.SymbolKey) ([]store.PositionRecord, error)
-	ListInstruments(context.Context, string, string) ([]store.InstrumentRecord, error)
 }
 
 // 编译期确认模拟盘适配器实现了会话按类型断言使用的可选能力。
@@ -52,41 +49,21 @@ func (a *Adapter) PrefetchQuotes(ctx context.Context, keys []exchange.SymbolKey)
 	return nil
 }
 
-// lastPriceFresh 判断降级用的最后已知价还能不能用：A 股时段外用收盘价（execution.QuoteFresh）；
-// 没有交易时段的场所保持原来的判断，取价时间前后 maxAge 以内。
-func (a *Adapter) lastPriceFresh(maxAge time.Duration) func(time.Time) bool {
-	return func(at time.Time) bool {
-		if execution.HasSession(a.Exchanges, a.Account.Exchange) {
-			return execution.QuoteFresh(a.Exchanges, a.Account.Exchange, at, a.now(), maxAge)
-		}
-		age := a.now().Sub(at)
-		return age <= maxAge && age >= -maxAge
-	}
-}
-
 type Adapter struct {
 	Account store.TradingAccountRecord
 	Store   FactStore
 	// MarketData 是无需密钥的生产公共行情源，只用于标的列表、报价、参考价与资金费率。
 	MarketData execution.PublicMarketData
-	// Exchanges 提供场所的交易时段：A 股时段外估值报价按收盘价判断新鲜度；为空时全天按时段内处理。
+	// Exchanges 提供场所的交易时段：时段外拒收新单，报价新鲜度按时段判断；为空时全天按时段内处理。
 	Exchanges   execution.ExchangeCatalog
 	Wake        func()
 	Now         func() time.Time
 	mu          sync.RWMutex
 	instruments map[exchange.SymbolKey]string
-	// lastPrices 是现货持仓最近一次取到的估值价和取价时间（资产 -> 价格），取不到价时在保留时间内用它估值。
-	priceMu    sync.Mutex
-	lastPrices map[string]execution.LastPrice
 	// funding 是资金费结算的内存进度。
 	funding fundingProgress
 	// corporateActions 是 A 股模拟盘除权除息检查的内存进度（按上海交易日重置，持久化幂等靠 t_paper_corporate_actions）。
 	corporateActions corporateActionProgress
-}
-
-// blockedSetSource 是能读下架名单的事实存储（*store.Store 实现）；测试替身没有实现时当作名单为空。
-type blockedSetSource interface {
-	LoadBlockedSet(context.Context) (store.BlockedSet, error)
 }
 
 func (a *Adapter) now() time.Time {
@@ -99,6 +76,11 @@ func paperOrderID(account, client string) string {
 	sum := sha256.Sum256([]byte(account + "\x00" + client))
 	return "paper-order-" + hex.EncodeToString(sum[:12])
 }
+
+// GetAccountSnapshot 按库里的事实现算模拟账户快照：余额、冻结、T+1 锁定（从可用余额里扣掉）、合约占用保证金和浮盈亏，
+// 以及由它们得出的可用资金。现货和股票持仓不在这里估值，也不给权益：落库的权益和实盘一样由统一公式算
+// （application/equity，账户同步与撮合后的快照刷新都调它），所以账户里哪个币、哪只股票取不到价都不会让快照失败。
+// 合约持仓要按标记价算保证金和浮盈亏（单一资金池的可用资金要扣掉它们），标记价取不到时照旧报错。
 func (a *Adapter) GetAccountSnapshot(ctx context.Context) (exchange.AccountSnapshot, error) {
 	if a.Store == nil {
 		return a.AccountSnapshot(), nil
@@ -111,46 +93,8 @@ func (a *Adapter) GetAccountSnapshot(ctx context.Context) (exchange.AccountSnaps
 	if err != nil {
 		return exchange.AccountSnapshot{}, storageError(err)
 	}
-	balances, locked := projection.Totals, projection.Reserved
-	assetPrices := make(map[string]shared.Decimal)
 	usedMargin := shared.Zero()
 	unrealizedPnL := shared.Zero()
-	if account.HasBalanceMarket() {
-		// 现货的非结算币按基础资产找交易对估值；合约按持仓估值，不读全部标的（每笔撮合要算两次快照）。
-		byBase := make(map[string]store.InstrumentRecord)
-		for _, market := range account.Markets {
-			if !exchange.RuleFor(market).PositionFromBalance {
-				continue
-			}
-			instruments, err := a.Store.ListInstruments(ctx, account.Exchange, market)
-			if err != nil {
-				return exchange.AccountSnapshot{}, storageError(err)
-			}
-			for _, instrument := range instruments {
-				if instrument.QuoteAsset == account.SettlementAsset && instrument.BaseAsset != "" {
-					byBase[instrument.BaseAsset] = instrument
-				}
-			}
-		}
-		// 持有的标的先批量预取报价（A 股腾讯快照一次 60 只），之后逐个估值命中缓存。
-		keys := make([]exchange.SymbolKey, 0, len(balances))
-		for asset, balance := range balances {
-			if instrument, found := byBase[asset]; found && asset != account.SettlementAsset && !balance.IsZero() {
-				keys = append(keys, exchange.NewSymbolKey(instrument.MarketType, instrument.ExchangeSymbol))
-			}
-		}
-		execution.PrefetchQuotes(ctx, a, keys)
-		for asset, balance := range balances {
-			if asset == account.SettlementAsset || balance.IsZero() {
-				continue
-			}
-			price, priceErr := a.balancePrice(ctx, account, byBase, asset)
-			if priceErr != nil {
-				return exchange.AccountSnapshot{}, priceErr
-			}
-			assetPrices[asset] = price
-		}
-	}
 	if account.HasPositionMarket() {
 		positions, positionErr := a.Store.ListPositions(ctx, account.SpaceID, account.TradingAccountID, exchange.SymbolKey{})
 		if positionErr != nil {
@@ -189,21 +133,19 @@ func (a *Adapter) GetAccountSnapshot(ctx context.Context) (exchange.AccountSnaps
 		SettlementAsset:   account.SettlementAsset,
 		HasBalanceMarket:  account.HasBalanceMarket(),
 		HasPositionMarket: account.HasPositionMarket(),
-		Totals:            balances,
-		Locked:            locked,
+		Totals:            projection.Totals,
+		Locked:            projection.Reserved,
 		T1Locked:          t1Locked,
-		AssetPrices:       assetPrices,
 		UsedMargin:        usedMargin,
 		UnrealizedPnL:     unrealizedPnL,
 	})
 	return exchange.AccountSnapshot{
 		Balances:          computed.Balances,
-		Equity:            computed.Equity,
 		AvailableFunds:    computed.AvailableFunds,
 		UsedMargin:        computed.UsedMargin,
 		UnrealizedPnL:     computed.UnrealizedPnL,
 		ExchangeUpdatedAt: a.now(),
-		Present:           exchange.AccountSnapshotPresence{Balances: true, Equity: true, AvailableFunds: true, UsedMargin: true, UnrealizedPnL: true},
+		Present:           exchange.AccountSnapshotPresence{Balances: true, AvailableFunds: true, UsedMargin: true, UnrealizedPnL: true},
 	}, nil
 }
 
@@ -228,88 +170,10 @@ type t1Source interface {
 	PaperT1Bought(ctx context.Context, spaceID, accountID string, since int64) (map[string]shared.Decimal, error)
 }
 
-// balancePrice 给现货持有的一个币取估值价，取不到新鲜报价时和实盘权益采样用同一套降级规则（execution.DegradedPrice）：
-// 不超龄的最后已知价；没有估值标的、交易所确认标的不存在、不在交易状态又在下架名单里的按 0 计；其余不在交易状态的按本账户最近一笔成交价计；
-// 标的仍在交易只是暂时取价失败的照旧报错（在下架名单里也一样）。用上降级估值时记关注项。
-func (a *Adapter) balancePrice(ctx context.Context, account store.TradingAccountRecord, byBase map[string]store.InstrumentRecord, asset string) (shared.Decimal, error) {
-	instrument, found := byBase[asset]
-	if !found {
-		return a.degradedPrice(ctx, account, asset, nil, execution.ValuationMissingInstrument, fmt.Errorf("paper: 没有 %s/%s 现货标的", asset, account.SettlementAsset))
-	}
-	// 状态为空表示标的列表没有给出状态，照常取价；明确不可交易的不发请求。
-	if instrument.Status != "" && !exchange.StatusTradable(instrument.Status) {
-		return a.degradedPrice(ctx, account, asset, &instrument, execution.ValuationNotTrading,
-			fmt.Errorf("paper: 标的 %s 状态为 %s", instrument.ExchangeSymbol, instrument.Status))
-	}
-	price, err := a.valuationQuote(ctx, exchange.NewSymbolKey(instrument.MarketType, instrument.ExchangeSymbol))
-	if err != nil {
-		failure := execution.ValuationQuoteFailed
-		if exchange.IsInstrumentNotFound(err) {
-			failure = execution.ValuationInstrumentGone
-		}
-		return a.degradedPrice(ctx, account, asset, &instrument, failure, err)
-	}
-	a.priceMu.Lock()
-	if a.lastPrices == nil {
-		a.lastPrices = make(map[string]execution.LastPrice)
-	}
-	a.lastPrices[asset] = execution.LastPrice{Price: price, At: a.now()}
-	a.priceMu.Unlock()
-	return price, nil
-}
-
-func (a *Adapter) degradedPrice(
-	ctx context.Context,
-	account store.TradingAccountRecord,
-	asset string,
-	instrument *store.InstrumentRecord,
-	failure execution.ValuationFailure,
-	cause error,
-) (shared.Decimal, error) {
-	// 只有已经不可交易的标的才因为在下架名单里按 0 计；仍在交易的照旧取价失败报错。
-	if instrument != nil && failure == execution.ValuationNotTrading {
-		if source, ok := a.Store.(blockedSetSource); ok {
-			blocked, err := source.LoadBlockedSet(ctx)
-			if err != nil {
-				return shared.Zero(), storageError(err)
-			}
-			if blocked.ContainsInstrument(account, *instrument) {
-				failure = execution.ValuationDelisted
-			}
-		}
-	}
-	var lastFill execution.LastFillPrice
-	if instrument != nil && a.Store != nil {
-		// 最近成交价取标的汇总里记的：订单与成交按保留期清理之后仍在。
-		lastFill = func(ctx context.Context) (shared.Decimal, bool, error) {
-			summary, found, err := a.Store.GetInstrumentSummary(ctx, account.SpaceID, account.TradingAccountID,
-				exchange.NewSymbolKey(exchange.MarketType(instrument.MarketType), instrument.ExchangeSymbol))
-			if err != nil {
-				return shared.Zero(), false, storageError(err)
-			}
-			return summary.LastPrice, found && !summary.LastPrice.IsZero(), nil
-		}
-	}
-	value, err := execution.DegradedPrice(ctx, failure, a.lastPrice(asset), a.lastPriceFresh(execution.LastPriceMaxAge), lastFill, cause)
-	if err != nil {
-		return shared.Zero(), err
-	}
-	if !value.Transient {
-		telemetry.Note(telemetry.AttentionValuationDegraded, account.Name+"："+asset+" 取不到价，权益"+value.How, a.now())
-	}
-	return value.Price, nil
-}
-
-func (a *Adapter) lastPrice(asset string) execution.LastPrice {
-	a.priceMu.Lock()
-	defer a.priceMu.Unlock()
-	return a.lastPrices[asset]
-}
-
-// valuationQuoteMaxAge 是时段内估值报价的最长时延。
+// valuationQuoteMaxAge 是时段内合约标记价的最长时延。
 const valuationQuoteMaxAge = 10 * time.Second
 
-// valuationQuote 用参考价估值：一笔子单要算多次快照，逐持仓请求盘口会让子单间隔随持仓数变长。
+// valuationQuote 用参考价给合约持仓估保证金和浮盈亏：一笔子单可能读多次快照，逐持仓请求盘口会让子单间隔随持仓数变长。
 func (a *Adapter) valuationQuote(ctx context.Context, key exchange.SymbolKey) (shared.Decimal, error) {
 	quote, err := a.GetReferencePrice(ctx, key)
 	if err != nil {

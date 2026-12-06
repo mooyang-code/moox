@@ -18,7 +18,7 @@ func TestComputePaperEquitySinglePoolConsistency(t *testing.T) {
 	require.Equal(t, "46", margin.String())
 	require.Equal(t, "30", pnl.String())
 
-	// 混合市场（现货 + 合约）：总权益含现货市值与合约浮盈；合约可用含浮盈，现货结算币可用不含浮盈。
+	// 混合市场（现货 + 合约）：合约可用含浮盈，现货结算币可用不含浮盈；现货持仓不在这里估值。
 	snap := ComputePaperEquity(PaperEquityInput{
 		SettlementAsset:   "USDT",
 		HasBalanceMarket:  true,
@@ -30,14 +30,11 @@ func TestComputePaperEquitySinglePoolConsistency(t *testing.T) {
 		Locked: map[string]shared.Decimal{
 			"USDT": shared.MustDecimal("10"),
 		},
-		AssetPrices: map[string]shared.Decimal{
-			"BTC": shared.MustDecimal("200"),
-		},
 		UsedMargin:    margin,
 		UnrealizedPnL: pnl,
 	})
-	// Equity = 1000 + 30 + 0.5*200 = 1130
-	require.Equal(t, "1130", snap.Equity.String())
+	// Equity = 结算资产 1000 + 合约浮盈 30，不含现货 BTC 的市值
+	require.Equal(t, "1030", snap.Equity.String())
 	// Swap available = 1000 + 30 - 46 - 10 = 974
 	require.Equal(t, "974", snap.AvailableFunds.String())
 	// Spot settlement available = 1000 + min(30,0) - 46 - 10 = 944
@@ -89,8 +86,7 @@ func TestComputePaperEquityFloatingLossAndT1AndCachedClose(t *testing.T) {
 		Totals:           map[string]shared.Decimal{"CNY": shared.MustDecimal("5000"), "600519.XSHG": shared.MustDecimal("300")},
 		Locked:           map[string]shared.Decimal{"600519.XSHG": shared.MustDecimal("100")},
 		T1Locked:         map[string]shared.Decimal{"600519.XSHG": shared.MustDecimal("250")},
-		AssetPrices:      map[string]shared.Decimal{"600519.XSHG": shared.MustDecimal("10")},
 	})
-	require.Equal(t, "8000", stock.Equity.String())
 	require.Equal(t, "0", stock.Balances[0].Available.String())
+	require.Equal(t, "5000", stock.AvailableFunds.String())
 }
