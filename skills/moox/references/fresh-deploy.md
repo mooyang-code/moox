@@ -310,8 +310,9 @@ A 股按交易时段推进：每个交易日 48 期（09:30～11:25、13:00～14
 29. **系统暂停与恢复**（先问用户）：`$CLI system pause --yes`，等过一个 1m 周期，`$CLI system resume`：采集、因子、策略依次追平后放行（耗时随暂停时长与补采量而定；因子追赶可能要等一次缺口巡检，巡检每 5 分钟一轮），期间没有下单，“K 线结果”不出新告警；首页依次显示全部暂停、恢复追赶、正常。
 30. **健康上报与直推**（在测试窗口内做，先问用户；每一项做完恢复再做下一项）：
     - 停掉交易机的 `egress-proxy` 两分钟（`setup stop` / `setup start-component`）：Monitor 报“停止上报”，恢复后自动消除。
-    - 停掉存储机的 `eventbus` 五分钟：只收到一条“观测输入中断”，没有逐个组件的“停止上报”（K 线确实停产，“K 线结果”可能另有告警）。
-    - 停掉控制机的 `host-gateway` 五分钟：其他三台各推一条“控制机或 Monitor 不可达”，恢复后各推一条恢复。
+    - 停掉存储机的 `eventbus` 五分钟：组件上报不经 EventBus，不出“停止上报”；连 EventBus 的组件可能报未就绪（如策略的“出站 EventBus 未连接”），事件驱动的环节停产，数据集与“K 线结果”可能另有告警，恢复后自动消除。
+    - 停掉控制机的 `monitor` 五分钟再启动：其他三台各推一条“控制机或 Monitor 不可达”；Monitor 起来后不推成批的“停止上报”“失联”（启动后 3 分钟内主机类与业务检查不判定，之后各上报方已重新报过）。
+    - 停掉控制机的 `host-gateway` 五分钟：其他三台各推一条“控制机或 Monitor 不可达”；这三台的上报都到不了 Monitor，它同时推出这三台的“失联”、它们上面组件的“停止上报”和“host-gateway（control）”的停止上报，控制机本身不判失联（已知差别，见 `docs/模块/监控.md` 第 9 节）；恢复后各自恢复。
     - 十分钟内重启 `monitor` 三次（`setup restart`）：其他三台各推一条“Monitor 反复重启”。
 31. **因子引擎重启与本地写入**：`$CLI setup restart --host factor --component factor-engine --yes` 后 `$CLI factor task status`，载入期间显示未通过的检查项，之后自动开始计算；
     `$CLI import --pack <导入包> --target factor --dry-run` 通过，再实际导入一个小包（经引擎的入站服务）。`$CLI storage repair-view …` 的预览里停启 storage-view 用的是 systemd。
