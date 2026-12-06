@@ -67,6 +67,14 @@ func TestTagMembersFailsWithoutMembers(t *testing.T) {
 	require.ErrorContains(t, err, "标签 stockhk/hk_hsi 没有启用成员")
 }
 
+// 网关或标的范围来源为空（测试、只注册不联网的装配）时报错，不在调用时空指针崩溃。
+func TestMemberReadersRejectMissingSource(t *testing.T) {
+	_, err := TagMembers(nil, "stockcn", "cn_a_share")(context.Background())
+	require.ErrorContains(t, err, "读标签成员 stockcn/cn_a_share：网关客户端未配置")
+	_, err = MemberInstruments(context.Background(), nil, nil, func(string) (exchange.Instrument, error) { return exchange.Instrument{}, nil })
+	require.ErrorContains(t, err, "标的范围来源未配置")
+}
+
 // 成员按 build 换成标的、重复的只取一次；再并上库里已有、不在成员里的标的（沿用库里的规则），成员里的用新规则。
 func TestMemberInstrumentsMergesSeeded(t *testing.T) {
 	build := func(id string) (exchange.Instrument, error) {

@@ -141,6 +141,7 @@ func TestMarketIsUSStockWithFilledBook(t *testing.T) {
 	require.True(t, market.QuoteTimeIsLastTrade)
 	require.Equal(t, "America/New_York", market.RefreshLocation.String(), "标的列表按纽约 08:30 刷新")
 	require.Equal(t, exchange.ExchangeUSStock, stockfeed.NewAdapter(market).Exchange())
+	require.ErrorContains(t, market.RefreshList(context.Background()), "网关客户端未配置", "没有网关时刷新报错，不空指针崩溃")
 }
 
 // 腾讯美股行情时间比请求时刻落后约 10 秒：报价时间按取到快照的时刻算，盘中不判过期；没有盘口时买一卖一用现价；停牌照旧。
