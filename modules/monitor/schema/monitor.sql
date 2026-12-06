@@ -71,7 +71,7 @@ CREATE INDEX IF NOT EXISTS idx_monitor_host_samples_observed ON t_monitor_host_s
 -- 通知推送渠道（企业微信、飞书、钉钉群机器人或通用 Webhook），按 c_purpose 分流故障告警（alert）与资产日报（digest）；初始渠道由 moox-cli setup init 在没有任何渠道时写入一次，之后在监控页增删改
 -- c_secret 选填：飞书的签名校验密钥、钉钉的加签密钥或通用 Webhook 的签名密钥，只写不读
 CREATE TABLE IF NOT EXISTS t_monitor_notification_channels (
-    c_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    c_id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
     c_channel_id TEXT NOT NULL,
     c_channel_type TEXT NOT NULL,
     c_webhook_url TEXT NOT NULL,
@@ -88,7 +88,7 @@ CREATE TABLE IF NOT EXISTS t_monitor_notification_channels (
 
 -- 告警事件：触发、提醒、恢复与推送失败。标题与级别在事件里，检查删除后告警经过与静默汇总仍能显示。按 c_created_at 保留。
 CREATE TABLE IF NOT EXISTS t_monitor_alert_events (
-    c_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    c_id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
     c_event_id TEXT NOT NULL,
     c_space_id TEXT NOT NULL,
     c_check_id TEXT NOT NULL,
@@ -111,7 +111,7 @@ ON t_monitor_alert_events (c_space_id, c_check_id, c_created_at DESC);
 -- 每个进程启动（c_boot_id）一行：c_ctime 是这次启动第一次上报的时间，反复重启按它数；
 -- 就绪（ready、not_ready，空表示上报方没有就绪判断）与模块级生命周期取最近一次上报。
 CREATE TABLE IF NOT EXISTS t_monitor_metric_services (
-    c_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    c_id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
     c_service_name TEXT NOT NULL,
     c_instance_id TEXT NOT NULL,
     c_boot_id TEXT NOT NULL DEFAULT '',
@@ -140,7 +140,7 @@ END;
 -- 指标序列：目录与最新值在同一行。c_last_seen_at 是最近一次上报这条序列的时间（24 小时没上报的序列由清理定时器删除）；
 -- 最新值只前进到更新的观测，水位类指标不往小里退，所以 c_observed_at 可能早于 c_last_seen_at。
 CREATE TABLE IF NOT EXISTS t_monitor_metric_series (
-    c_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    c_id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
     c_series_id TEXT NOT NULL,
     c_service_name TEXT NOT NULL,
     c_instance_id TEXT NOT NULL,
@@ -172,7 +172,7 @@ END;
 -- 数据链路逐根到达记录：生产者的输出水位每前进一次记一行（新的最新一根；一批写完的更早几根不单独记），
 -- 与指标入库在同一事务里写入；按空间、周期与开盘时间查询，按到达时间清理（保留 7 天）。
 CREATE TABLE IF NOT EXISTS t_monitor_bar_arrivals (
-    c_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    c_id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
     c_producer TEXT NOT NULL,
     c_space_id TEXT NOT NULL,
     c_dataset_id TEXT NOT NULL,
