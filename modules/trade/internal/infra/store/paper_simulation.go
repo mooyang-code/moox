@@ -79,22 +79,13 @@ func (tx *Tx) refreshClosedPaperBalances(account TradingAccountRecord) error {
 		snapshot.ExchangeUpdatedAt = valuedAt
 	}
 
-	// 关闭时无实时报价：含余额市场的账户保留快照里已有的净值（现货持仓按最后报价的市值不丢）；
-	// 只有合约的账户净值由唯一公式算作现金 + 浮盈亏。
-	var preserveEquity *shared.Decimal
-	if account.HasBalanceMarket() && snapshot.Equity != "" {
-		if cached, parseErr := shared.ParseDecimal(snapshot.Equity); parseErr == nil {
-			preserveEquity = &cached
-		}
-	}
 	computed := tradingaccount.ComputePaperEquity(tradingaccount.PaperEquityInput{
-		SettlementAsset:      account.SettlementAsset,
-		HasBalanceMarket:     account.HasBalanceMarket(),
-		HasPositionMarket:    account.HasPositionMarket(),
-		Totals:               projection.Totals,
-		UsedMargin:           usedMargin,
-		UnrealizedPnL:        unrealizedPnL,
-		PreserveCachedEquity: preserveEquity,
+		SettlementAsset:   account.SettlementAsset,
+		HasBalanceMarket:  account.HasBalanceMarket(),
+		HasPositionMarket: account.HasPositionMarket(),
+		Totals:            projection.Totals,
+		UsedMargin:        usedMargin,
+		UnrealizedPnL:     unrealizedPnL,
 	})
 
 	snapshot.Balances = make([]AssetBalance, 0, len(computed.Balances))
@@ -112,6 +103,8 @@ func (tx *Tx) refreshClosedPaperBalances(account TradingAccountRecord) error {
 	if account.HasPositionMarket() {
 		snapshot.UsedMargin = computed.UsedMargin.String()
 		snapshot.UnrealizedPnL = computed.UnrealizedPnL.String()
+		// 只有合约的账户权益就是结算资产加浮盈亏；含余额市场的账户关闭时没有实时报价，现货、股票持仓的市值
+		// 只由统一权益公式算，保留快照里已有的权益。
 		if !account.HasBalanceMarket() {
 			snapshot.Equity = computed.Equity.String()
 		}

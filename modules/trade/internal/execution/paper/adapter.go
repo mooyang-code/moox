@@ -21,7 +21,6 @@ import (
 type FactStore interface {
 	GetTradingAccountByID(context.Context, string) (store.TradingAccountRecord, error)
 	GetPaperBalanceSnapshot(context.Context, string, string) (store.PaperBalanceSnapshot, error)
-	GetPaperAccountConfig(context.Context, string, string) (store.PaperAccountConfigRecord, error)
 	GetOrderByClientID(context.Context, string, string, exchange.MarketType, string) (store.OrderRecord, error)
 	ListActiveOrdersForAccount(context.Context, string, string) ([]store.OrderRecord, error)
 	GetOrderByExchangeID(context.Context, string, string, exchange.SymbolKey, string) (store.OrderRecord, error)

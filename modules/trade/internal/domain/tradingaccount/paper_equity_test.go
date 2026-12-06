@@ -51,7 +51,7 @@ func TestComputePaperEquitySinglePoolConsistency(t *testing.T) {
 	require.Equal(t, "974", shared.MustDecimal("1000").Add(PaperMarginPoolAdjustment(true, margin, pnl)).Sub(shared.MustDecimal("10")).String())
 }
 
-func TestComputePaperEquityFloatingLossAndT1AndCachedClose(t *testing.T) {
+func TestComputePaperEquityFloatingLossAndT1(t *testing.T) {
 	// 合约浮亏时现货结算币可用同时扣除浮亏和保证金。
 	snap := ComputePaperEquity(PaperEquityInput{
 		SettlementAsset:   "USDT",
@@ -64,20 +64,6 @@ func TestComputePaperEquityFloatingLossAndT1AndCachedClose(t *testing.T) {
 	require.Equal(t, "850", snap.Equity.String())
 	require.Equal(t, "650", snap.AvailableFunds.String())
 	require.Equal(t, "650", snap.Balances[0].Available.String())
-
-	// 关闭模拟盘且无实时报价时，含余额市场保留缓存净值。
-	cached := shared.MustDecimal("1234.5")
-	closed := ComputePaperEquity(PaperEquityInput{
-		SettlementAsset:      "USDT",
-		HasBalanceMarket:     true,
-		HasPositionMarket:    true,
-		Totals:               map[string]shared.Decimal{"USDT": shared.MustDecimal("1000")},
-		UsedMargin:           shared.MustDecimal("200"),
-		UnrealizedPnL:        shared.MustDecimal("-150"),
-		PreserveCachedEquity: &cached,
-	})
-	require.Equal(t, "1234.5", closed.Equity.String())
-	require.Equal(t, "650", closed.AvailableFunds.String())
 
 	// T+1 扣减当日买入股票且不小于 0。
 	stock := ComputePaperEquity(PaperEquityInput{
