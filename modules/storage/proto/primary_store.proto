@@ -67,7 +67,6 @@ message PrimaryCommitTimeSeriesBatchReq {
 
 message PrimaryCommitTimeSeriesBatchRsp {
   common.RetInfo ret_info = 1;
-  repeated RowKey keys = 2;
   string period_status = 3;
   repeated uint32 accepted_series_indexes = 4;
 }

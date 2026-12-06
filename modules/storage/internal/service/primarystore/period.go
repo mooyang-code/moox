@@ -76,10 +76,8 @@ func (s *Service) CommitTimeSeriesBatch(ctx context.Context, req *pb.PrimaryComm
 	// 周期提交是 Collector 每个周期写入行情的主路径：数据集的最近运行、最近成功与输出水位都要在这里记录，
 	// 否则 Monitor 只能看到旧的 UpsertFields（补采、导入）留下的指标，把数据误判成“入库落后”。
 	items := make([]pebble.TimeSeriesBatchItem, 0, len(rows))
-	keys := make([]*pb.RowKey, 0, len(rows))
 	for i, row := range rows {
 		items = append(items, pebble.TimeSeriesBatchItem{SeriesIndex: req.GetItems()[i].GetSeriesIndex(), Row: row})
-		keys = append(keys, row.GetKey())
 	}
 	commitExp := periodExpectation(exp)
 	commitExp.AllowedLatenessSeconds = datasetAllowedLateness(ctx, dataset)
@@ -96,7 +94,7 @@ func (s *Service) CommitTimeSeriesBatch(ctx context.Context, req *pb.PrimaryComm
 		return &pb.PrimaryCommitTimeSeriesBatchRsp{RetInfo: retinfo.FromError(err)}, nil
 	}
 	s.observeTimeSeriesRows(ctx, rows, "success", true)
-	return &pb.PrimaryCommitTimeSeriesBatchRsp{RetInfo: retinfo.Success("success"), Keys: keys, PeriodStatus: result.Status, AcceptedSeriesIndexes: result.AcceptedSeriesIndexes}, nil
+	return &pb.PrimaryCommitTimeSeriesBatchRsp{RetInfo: retinfo.Success("success"), PeriodStatus: result.Status, AcceptedSeriesIndexes: result.AcceptedSeriesIndexes}, nil
 }
 
 // periodExpectation 把请求里的周期期望转成存储层的结构。
