@@ -140,7 +140,7 @@ func TestCollectorFunctionProbeSummarisesDistinctEgressIPs(t *testing.T) {
 	assert.Equal(t, []any{"a", "b"}, body["names"])
 }
 
-// 云账号与代码包命令都是全局规格命令：删除默认只预览，均不携带 space_id。
+// 代码包命令是全局规格命令：删除默认只预览，不携带 space_id；云账号已经没有接口命令。
 func TestCollectorPackageCommandsPreviewDeletes(t *testing.T) {
 	gateway := &rpcFakeGateway{response: `{"ret_info":{"code":0}}`}
 	useRPCGateway(t, gateway)
