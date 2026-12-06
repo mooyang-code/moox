@@ -349,12 +349,17 @@ func (w *TargetWorker) stopRetryTimers() {
 }
 
 // observe 记下一次目标收敛的结果，供关注项 rebalance_failed 上报：收敛出错时记下组合与原因，跑完即清掉。
-// 暂停（组合暂停自动执行、时段外、目标未生效、成员未就绪等）与会话授权变化（策略停用释放会话，和正在执行的
-// 收敛并发交错时出现）都是没有调仓可做，不是运行失败：这两种情况把已有记录清掉，否则用户暂停、解绑之后
-// 告警还会提醒到满 1 小时，而且不会再有新的运行来清它。
+// 暂停（组合暂停自动执行、时段外、目标未生效、成员未就绪等）是没有调仓可做，不是运行失败：把已有记录清掉，
+// 否则用户暂停、解绑之后告警还会提醒到满 1 小时，而且不会再有新的运行来清它。
+// 会话授权变化（策略停用释放会话，或新会话盖过正在执行的这一次）既不是失败也不算跑完：这一次没判出结果，
+// 不动已有记录——按失败记会把别的原因盖掉，按成功清会在故障仍在时推一条“已恢复”。记录本身有 1 小时遗忘，
+// 策略真的停用之后不会一直挂着。
 // 目标被拒绝、持续阻塞、组合自动暂停各有自己的关注项，这里只管运行出错。
 func (w *TargetWorker) observe(logicalAccountID string, result targetapp.Result, err error, at time.Time) {
-	if err != nil && !errors.Is(err, targetapp.ErrTargetSession) {
+	if errors.Is(err, targetapp.ErrTargetSession) {
+		return
+	}
+	if err != nil {
 		telemetry.Rebalance.Failed(logicalAccountID, err.Error(), at)
 		return
 	}
