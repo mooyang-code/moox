@@ -6,76 +6,20 @@ import type { HealthAlert, HealthHost, HealthOverview, LifecycleColor } from "@/
 import type { StrategyInstance, StrategyTargetSnapshot } from "@/api/strategy-types";
 import { seedEtaText } from "@/views/collector/runtime-status/runtime-status-model";
 import { freqSeconds, runBarLag, taskHealth } from "@/views/factor/shared/health";
-import { statusLabel } from "@/views/ops/monitor/health-display";
 import { collectorTasksPath, factorTasksPath, opsHostsPath, opsMonitorPath } from "@/router/links";
 import { detailLink, instancesLink, type StrategyLink } from "@/views/strategy/links";
 import { percent, rankTargets, targetStateTag } from "@/views/strategy/model";
 import { pendingItems, sortInstancesByPriority, stateOf } from "@/views/strategy/attention-model";
 import { isTrialInstance } from "@/views/strategy/running/running-model";
-import { formatInstant, marketTime, toInstantMs } from "@/utils/time-zone";
-
-/** 首页统一的状态色：正常、需要关注、异常、无观测。 */
-export type Tone = "ok" | "warn" | "bad" | "idle";
+import { formatInstant, fullTime, marketTime, relativeMs, relativeTime, toInstantMs } from "@/utils/time-zone";
+import { durationText, toSeconds } from "@/utils/duration";
+import { statusLabel, toneOf, type Tone } from "@/views/ops/monitor/health-display";
 
 export type HomeTarget = string | StrategyLink;
 
 /** 数据集的显示名称，用来把监控、日志里的内部 ID 换成人能读的名字。 */
 export interface NameBook {
   datasets: Record<string, string>;
-}
-
-export function toneOf(status?: string): Tone {
-  if (status === "healthy") return "ok";
-  if (status === "degraded") return "warn";
-  if (status === "down") return "bad";
-  return "idle";
-}
-
-/** int64 在 ProtoJSON 里是字符串：统一转成数字，无效时为 null。 */
-export function toSeconds(raw?: number | string | null): number | null {
-  if (raw === undefined || raw === null || (typeof raw === "string" && raw.trim() === "")) return null;
-  const value = Number(raw);
-  return Number.isFinite(value) ? Math.max(0, Math.floor(value)) : null;
-}
-
-/** 时长的中文写法：秒、分钟、小时（带分钟）、天。 */
-export function humanizeDuration(seconds: number | null): string {
-  if (seconds === null) return "—";
-  if (seconds < 60) return `${seconds} 秒`;
-  if (seconds < 3600) return `${Math.floor(seconds / 60)} 分钟`;
-  if (seconds < 86400) {
-    const hours = Math.floor(seconds / 3600);
-    const minutes = Math.floor((seconds % 3600) / 60);
-    return minutes ? `${hours} 小时 ${minutes} 分` : `${hours} 小时`;
-  }
-  return `${(seconds / 86400).toFixed(1)} 天`;
-}
-
-/** 时刻换成毫秒：数字与数字字符串按 Unix 毫秒（墙钟时刻的写法），文本按 RFC3339；无法解析返回 null。Unix 秒（数据坐标）由调用方先乘 1000。 */
-export function toMillis(value?: string | number | null): number | null {
-  return toInstantMs(value);
-}
-
-/** 相对时间旁的完整时间（悬停用）：和 relativeTime 一样，数字按 Unix 毫秒理解。 */
-export function fullTime(value: string | number | null | undefined, zone = "UTC"): string {
-  return formatInstant(toMillis(value), zone);
-}
-
-/** 相对时间：刚刚、N 分钟前、N 小时前、N 天前；晚于现在（时钟偏差）时写 zone 下的绝对时间。 */
-export function relativeTime(value: string | number | null | undefined, nowMs: number, zone = "UTC"): string {
-  return relativeMs(toMillis(value), nowMs, zone);
-}
-
-/** 同 relativeTime，入参是已解析好的 Unix 毫秒（null 表示没有）。 */
-export function relativeMs(at: number | null, nowMs: number, zone = "UTC"): string {
-  if (at === null) return "—";
-  const diff = Math.round((nowMs - at) / 1000);
-  if (diff < 0) return marketTime(at, zone, nowMs);
-  if (diff < 5) return "刚刚";
-  if (diff < 60) return `${diff} 秒前`;
-  if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`;
-  if (diff < 86400) return `${Math.floor(diff / 3600)} 小时前`;
-  return `${Math.floor(diff / 86400)} 天前`;
 }
 
 /** 把文本里的数据集内部 ID 换成名称（名称未知时保留原 ID）。 */
@@ -120,14 +64,14 @@ const FRESHNESS_RANK: Record<Tone, number> = { bad: 0, warn: 1, ok: 2, idle: 3 }
  * 不用“当前时间 − 最新 K 线时间”，休市、午休、节假日不会被当作落后。
  */
 export function freshnessRows(overview: HealthOverview | undefined, names: NameBook, nowMs: number = Date.now()): FreshnessRow[] {
-  const clockMs = toMillis(overview?.generated_at) ?? nowMs;
+  const clockMs = toInstantMs(overview?.generated_at) ?? nowMs;
   const entries = (overview?.pipeline || []).flatMap(stage =>
     (stage.datasets || []).map(item => {
       const id = item.dataset_id || "";
       const producer = item.producer || "";
       const tone = toneOf(item.status);
       const waiting = Number(item.waiting_bars) || 0;
-      const since = toMillis(item.waiting_since);
+      const since = toInstantMs(item.waiting_since);
       // 状态未知时不下“已追平”的结论；有还没到的根时写已等待多久（按服务端时钟），否则已追平。
       const behind =
         tone === "idle"
@@ -138,7 +82,7 @@ export function freshnessRows(overview: HealthOverview | undefined, names: NameB
               : Math.max(0, Math.floor((clockMs - since) / 1000))
             : 0;
       // 数据已写到的最近一根的收线时刻，由后端按交易日历算出。
-      const closeMs = tone === "idle" ? null : toMillis(item.latest_bar_close_at);
+      const closeMs = tone === "idle" ? null : toInstantMs(item.latest_bar_close_at);
       const spaceId = item.space_id || "";
       const row: FreshnessRow = {
         key: `${producer}/${spaceId}/${id}/${item.frequency}`,
@@ -148,7 +92,7 @@ export function freshnessRows(overview: HealthOverview | undefined, names: NameB
         stage: STAGE_LABELS[producer] || stage.name || producer,
         name: names.datasets[id] || id,
         freq: item.frequency || "",
-        lag: behind === null ? "—" : waiting > 0 ? `等待 ${humanizeDuration(behind)}` : "已追平",
+        lag: behind === null ? "—" : waiting > 0 ? `等待 ${durationText(behind)}` : "已追平",
         tone,
         status: statusLabel(item.status),
         reason: item.reason || "",
@@ -580,18 +524,7 @@ export function fold<T>(items: T[], limit: number): { shown: T[]; hidden: number
 
 /** 落后量的写法：0 为“已追平”，否则“落后 X”。 */
 function behindText(seconds: number): string {
-  return seconds === 0 ? "已追平" : `落后 ${humanizeDuration(seconds)}`;
-}
-
-const TONE_ICON: Record<Tone, string> = {
-  ok: "icon-check-circle-fill",
-  warn: "icon-exclamation-circle-fill",
-  bad: "icon-close-circle-fill",
-  idle: "icon-minus-circle-fill"
-};
-
-export function toneIcon(tone: Tone): string {
-  return TONE_ICON[tone];
+  return seconds === 0 ? "已追平" : `落后 ${durationText(seconds)}`;
 }
 
 interface FactCandidate {

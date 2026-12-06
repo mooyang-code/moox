@@ -8,18 +8,10 @@ import type {
   HealthHost,
   HealthOverview
 } from "@/api/monitor";
-import {
-  humanizeDuration,
-  prettifyIds,
-  fullTime,
-  relativeTime,
-  toMillis,
-  toSeconds,
-  type NameBook,
-  type Tone
-} from "@/views/home/home-model";
-import { alertLink, alertNote, hostHref, statusLabel } from "./health-display";
-import { marketTime } from "@/utils/time-zone";
+import { prettifyIds, type NameBook } from "@/views/home/home-model";
+import { alertLink, alertNote, hostHref, statusLabel, type Tone } from "./health-display";
+import { fullTime, marketTime, relativeTime, toInstantMs } from "@/utils/time-zone";
+import { durationText, toSeconds } from "@/utils/duration";
 import { formatBytes } from "@/api/modules/host-monitor";
 
 /** 触发时间相差不超过 60 秒的告警多半是同一个原因（服务重启、网络抖动），合并成一组展示。 */
@@ -43,11 +35,11 @@ export function severityLabel(severity?: string): string {
 
 /** 概览的服务端时钟；没有时用浏览器时钟。持续时长都按它计算，避免浏览器时钟偏差。 */
 export function serverNow(overview: HealthOverview | undefined, fallbackMs: number): number {
-  return toMillis(overview?.generated_at) ?? fallbackMs;
+  return toInstantMs(overview?.generated_at) ?? fallbackMs;
 }
 
 function since(startMs: number | null, nowMs: number): string {
-  return startMs === null ? "—" : humanizeDuration(Math.max(0, Math.floor((nowMs - startMs) / 1000)));
+  return startMs === null ? "—" : durationText(Math.max(0, Math.floor((nowMs - startMs) / 1000)));
 }
 
 const LAYER_LABELS: Record<string, string> = { component: "组件", dataset: "数据链路", host: "主机", business: "业务检查" };
@@ -97,8 +89,8 @@ function datasetFacts(dataset: HealthDataset | undefined, nowMs: number): Fact[]
   const delay = barDelay(dataset, nowMs);
   if (delay.text !== "—") facts.push({ label: "到达", value: delay.text });
   const limit = toSeconds(dataset.lateness_limit_seconds);
-  if (limit) facts.push({ label: "允许迟到", value: humanizeDuration(limit) });
-  if (toMillis(dataset.last_success_at) !== null)
+  if (limit) facts.push({ label: "允许迟到", value: durationText(limit) });
+  if (toInstantMs(dataset.last_success_at) !== null)
     facts.push({
       label: "最近成功",
       value: relativeTime(dataset.last_success_at, nowMs),
@@ -134,18 +126,18 @@ export function barDelay(item: HealthDataset, nowMs: number): BarDelay {
   const arrivedNote =
     delaySeconds === null
       ? ""
-      : `上一根 ${marketTime(item.latest_bar_close_at, item.timezone, nowMs)} 收线，延迟 ${humanizeDuration(delaySeconds)}`;
+      : `上一根 ${marketTime(item.latest_bar_close_at, item.timezone, nowMs)} 收线，延迟 ${durationText(delaySeconds)}`;
   if (waiting > 0) {
-    const since = toMillis(item.waiting_since);
+    const since = toInstantMs(item.waiting_since);
     const overdue = since === null ? toSeconds(item.overdue_seconds) || 0 : Math.max(0, Math.floor((nowMs - since) / 1000));
     const missing = waiting > 1 ? `（缺 ${waiting} 根）` : "";
     const overLimit = limit > 0 && overdue > limit;
     // 只认后端的确认：生产者的上报里它已晚超过允许迟到仍没有。数据集因别的原因降级（例如数据积累中）不算。
     const confirmed = Boolean(item.late_confirmed);
     const pending =
-      overLimit && !confirmed ? `已超过允许迟到 ${humanizeDuration(limit)}，等生产者下次上报确认（每 30 秒上报一次）` : "";
+      overLimit && !confirmed ? `已超过允许迟到 ${durationText(limit)}，等生产者下次上报确认（每 30 秒上报一次）` : "";
     return {
-      text: `${confirmed ? "未到" : "等待中"}，已晚 ${humanizeDuration(overdue)}${missing}`,
+      text: `${confirmed ? "未到" : "等待中"}，已晚 ${durationText(overdue)}${missing}`,
       tone: confirmed ? "bad" : overLimit ? "warn" : "ok",
       title: [
         `${marketTime(item.waiting_since, item.timezone, nowMs, { seconds: true })} 收线的那根还没收到`,
@@ -160,14 +152,14 @@ export function barDelay(item: HealthDataset, nowMs: number): BarDelay {
   if (delaySeconds !== null) {
     const late = limit > 0 && delaySeconds > limit;
     return {
-      text: `延迟 ${humanizeDuration(delaySeconds)}`,
+      text: `延迟 ${durationText(delaySeconds)}`,
       tone: late ? "warn" : "ok",
       title: `${marketTime(item.latest_bar_close_at, item.timezone, nowMs)} 收线，${marketTime(item.arrived_at, item.timezone, nowMs, { seconds: true })} 到达${late ? "（迟到，已恢复）" : ""}`,
       ratio: ratioOf(delaySeconds)
     };
   }
   // 已按交易日历识别出最新一根、只是生产者没上报到达时间时说明原因；没有交易日历的空间不判断到达延迟，不提示。
-  if (toMillis(item.latest_bar_close_at) !== null) return { text: "—", tone: "idle", title: "生产者没有上报到达时间", ratio: 0 };
+  if (toInstantMs(item.latest_bar_close_at) !== null) return { text: "—", tone: "idle", title: "生产者没有上报到达时间", ratio: 0 };
   return { text: "—", tone: "idle", title: "", ratio: 0 };
 }
 
@@ -184,7 +176,7 @@ export interface ExpectedBar {
 export function expectedBar(item: HealthDataset, delay: BarDelay, nowMs: number): ExpectedBar {
   if (!item.expected_bar_at) return { text: "—", tone: "idle", title: "" };
   const text = marketTime(item.expected_bar_at, item.timezone, nowMs);
-  const closeMs = toMillis(item.expected_bar_close_at);
+  const closeMs = toInstantMs(item.expected_bar_close_at);
   const limit = toSeconds(item.lateness_limit_seconds) || 0;
   const closing = closeMs === null ? "" : ` ${marketTime(closeMs, item.timezone, nowMs, { seconds: true })} 收线`;
   const deadline =
@@ -218,9 +210,9 @@ export function processSummary(processes: AlertProcess[] | undefined): string {
 
 function alertLine(alert: HealthAlert, names: NameBook, nowMs: number): AlertLine {
   const note = alertNote(alert.object);
-  const startedMs = toMillis(alert.triggered_at);
+  const startedMs = toInstantMs(alert.triggered_at);
   const facts: Fact[] = [
-    { label: "触发时间", value: marketTime(toMillis(alert.triggered_at), "UTC", nowMs) },
+    { label: "触发时间", value: marketTime(toInstantMs(alert.triggered_at), "UTC", nowMs) },
     { label: "最新检查", value: relativeTime(alert.last_checked_at, nowMs), title: fullTime(alert.last_checked_at) },
     ...datasetFacts(alert.dataset, nowMs)
   ];
@@ -459,7 +451,7 @@ function incidentOutcome(state: IncidentState, group: IncidentItem[], startedMs:
   const lastEnd = Math.max(...group.map(item => item.endedMs ?? 0));
   if (startedMs === null) return { outcome: `${marketTime(lastEnd, "UTC", nowMs)} 恢复`, flap: false };
   const lasted = Math.max(0, lastEnd - startedMs);
-  return { outcome: `${humanizeDuration(Math.round(lasted / 1000))}后恢复`, flap: lasted <= FLAP_MS };
+  return { outcome: `${durationText(Math.round(lasted / 1000))}后恢复`, flap: lasted <= FLAP_MS };
 }
 
 /**
@@ -470,8 +462,8 @@ export function incidentTimeline(overview: HealthOverview | undefined, names: Na
   const incidents = overview?.incidents || [];
   const items: IncidentItem[] = incidents.map(incident => ({
     incident,
-    startedMs: toMillis(incident.triggered_at),
-    endedMs: toMillis(incident.resolved_at),
+    startedMs: toInstantMs(incident.triggered_at),
+    endedMs: toInstantMs(incident.resolved_at),
     tone: severityTone(incident.severity),
     title: prettifyIds(incident.title || incident.id || "告警", names)
   }));
@@ -632,7 +624,7 @@ function datasetRow(item: HealthDataset, names: NameBook, nowMs: number): Datase
     delay: delay.text,
     delayTone: delay.tone,
     delayTitle: delay.title,
-    limit: limit ? humanizeDuration(limit) : "—",
+    limit: limit ? durationText(limit) : "—",
     tone: cls.tone,
     status: datasetStatusText(item),
     reason: item.reason || "",

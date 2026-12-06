@@ -408,7 +408,9 @@ import { listAllDatasets } from "@/api/storage/metadata";
 import { usePolling } from "@/hooks/usePolling";
 import { createLatestRequestGuard } from "@/utils/latest-request";
 import { createSubmitScope } from "@/utils/submit-scope";
-import { fullTime, relativeTime, toneIcon, type NameBook } from "@/views/home/home-model";
+import { type NameBook } from "@/views/home/home-model";
+import { toneIcon } from "./health-display";
+import { fullTime, relativeTime } from "@/utils/time-zone";
 import { statusLabel } from "./health-display";
 import {
   alertGroups,

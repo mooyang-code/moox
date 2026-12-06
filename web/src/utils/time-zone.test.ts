@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   formatInstant,
+  fullTime,
+  relativeTime,
   marketClock,
   marketDay,
   marketTime,
@@ -133,5 +135,26 @@ describe("运维监控按市场显示的时间", () => {
     expect(marketDay(now, "UTC")).toBe("2026-10-16");
     expect(marketDay(now, SH)).toBe("2026-10-17");
     expect(marketClock(Date.parse("2026-10-16T01:31:00Z"), SH)).toBe("09:31");
+  });
+});
+
+describe("相对时间", () => {
+  const NOW = Date.parse("2026-10-13T10:00:00Z");
+
+  it("刚刚、N 秒前、N 分钟前、N 小时前；晚于现在时写带时区后缀的绝对时间", () => {
+    expect(relativeTime(new Date(NOW - 2_000).toISOString(), NOW)).toBe("刚刚");
+    expect(relativeTime(new Date(NOW - 10_000).toISOString(), NOW)).toBe("10 秒前");
+    expect(relativeTime(new Date(NOW - 5 * 60_000).toISOString(), NOW)).toBe("5 分钟前");
+    expect(relativeTime(new Date(NOW - 3 * 3600_000).toISOString(), NOW)).toBe("3 小时前");
+    expect(relativeTime(undefined, NOW)).toBe("—");
+    expect(relativeTime(new Date(NOW + 60_000).toISOString(), NOW)).toBe("10:01 UTC");
+    expect(relativeTime(new Date(NOW + 60_000).toISOString(), NOW, "Asia/Shanghai")).toBe("18:01 UTC+8");
+  });
+
+  it("悬停显示的完整时间：数字和 relativeTime 一样按 Unix 毫秒", () => {
+    expect(fullTime(String(NOW), "UTC")).toBe("2026-10-13 10:00:00 UTC");
+    expect(relativeTime(String(NOW - 10_000), NOW)).toBe("10 秒前");
+    expect(fullTime(new Date(NOW).toISOString(), "Asia/Shanghai")).toBe("2026-10-13 18:00:00 UTC+8");
+    expect(fullTime(undefined)).toBe("—");
   });
 });
