@@ -28,12 +28,12 @@ func TestStorageImportDoesNotResendAnUnknownWriteResult(t *testing.T) {
 		require.Equal(t, accessServiceName, service)
 		require.Equal(t, "UpsertFields", method)
 		require.Equal(t, "crypto", gatewayclient.CallMetadataFromContext(ctx).SpaceID)
-		require.Equal(t, "operator", gatewayclient.CallMetadataFromContext(ctx).UserID)
+		require.Equal(t, "trace-1", gatewayclient.CallMetadataFromContext(ctx).TraceID, "写入只补空间，上下文里原有的元数据照原样带下去")
 		return failure
 	})
 	writer := gatewayStorageDataWriter{Gateway: gateway, SpaceID: "crypto"}
 	request := &pb.PrimaryUpsertFieldsReq{Rows: []*pb.Row{{Key: &pb.RowKey{SpaceId: "crypto"}}}}
-	ctx := gatewayclient.WithCallMetadata(t.Context(), gatewayclient.CallMetadata{UserID: "operator"})
+	ctx := gatewayclient.WithCallMetadata(t.Context(), gatewayclient.CallMetadata{TraceID: "trace-1"})
 	require.ErrorIs(t, writer.UpsertFields(ctx, request), failure)
 	require.Equal(t, 1, calls)
 	request.Rows[0].Key.SpaceId = "other-space"
