@@ -378,6 +378,35 @@ func TestHoldersIgnoreInstrumentsQuotedInANonSettlementAsset(t *testing.T) {
 	require.Contains(t, result.Notes[0], "计价币不是结算币")
 }
 
+// 同一资产有多个现货标的时，清仓只卖 exposure.Index 挑中的那个：问到另一个标的时不算持有，并给出说明。
+func TestHoldersIgnoreAnInstrumentThatIsNotTheChosenSellInstrument(t *testing.T) {
+	ctx := context.Background()
+	tradeStore := newDelistStore(t)
+	seedInstruments(t, tradeStore)
+	require.NoError(t, tradeStore.Transaction(ctx, func(tx *store.Tx) error {
+		return tx.UpsertInstrument(store.InstrumentRecord{
+			Exchange: "binance", Environment: "PRODUCTION", MarketType: "spot", ExchangeSymbol: "FOOUSDT2", InstrumentID: "FOO2-USDT-SPOT",
+			BaseAsset: "FOO", QuoteAsset: "USDT", SettlementAsset: "USDT", ExchangeQuantityStep: "0.1", MinExchangeQuantity: "1", PriceTick: "0.01", Status: "TRADING",
+		})
+	}))
+	seedAccounts(t, tradeStore, "",
+		accountSpec{id: "paper", exchange: "binance", mode: "PAPER", environment: "PAPER", markets: []string{"spot"}, logical: "logical-paper", balances: spotBalance("9")})
+	markManaged(t, tradeStore, "paper", "bought-paper")
+	service := &Service{Store: tradeStore}
+
+	// 问挑中的那个标的（标的 ID 小的 FOO-USDT-SPOT）：照常算持有。
+	result, err := service.Holders(ctx, Key{Exchange: "binance", MarketType: "spot", ExchangeSymbol: "FOOUSDT"}, false)
+	require.NoError(t, err)
+	require.Len(t, result.Holders, 1)
+
+	// 问另一个标的：清仓不会走它，这笔余额不算它的持有。
+	result, err = service.Holders(ctx, Key{Exchange: "binance", MarketType: "spot", ExchangeSymbol: "FOOUSDT2"}, false)
+	require.NoError(t, err)
+	require.Empty(t, result.Holders)
+	require.Len(t, result.Notes, 1)
+	require.Contains(t, result.Notes[0], "清仓时走标的 FOOUSDT")
+}
+
 // 交易所代码统一转大写：调用方传小写也能对上标的，不会被判成“Trade 无此标的”而漏掉真实的下架。
 func TestKeysAreCaseInsensitive(t *testing.T) {
 	tradeStore := newDelistStore(t)

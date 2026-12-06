@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/trade/internal/application/exposure"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/fundsettings"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/tradingaccount"
@@ -592,23 +593,19 @@ func (s *Service) unifiedSnapshotCore(
 		if err != nil {
 			return store.TradingAccountSnapshot{}, err
 		}
-		// 只有现货标的给持有的币估值：同名的合约标的有自己的报价，不能顶替现货价。
-		byAsset := make(map[string]store.InstrumentRecord)
-		for _, instrument := range instruments {
-			if exchange.RuleFor(instrument.MarketType).PositionFromBalance && strings.EqualFold(instrument.QuoteAsset, settlement) {
-				byAsset[strings.ToUpper(instrument.BaseAsset)] = instrument
-			}
-		}
+		// 资产卖哪个标的（也就是按哪个标的的报价估值）与执行器、清仓同一份口径：只有现货标的给持有的币估值，
+		// 同名的合约标的有自己的报价，不能顶替现货价。
+		index := exposure.Index(instruments, settlement)
 		inSession := execution.InSession(s.Exchanges, account.Exchange, s.now())
 		keys := make([]exchange.SymbolKey, 0, len(held))
 		for _, balance := range held {
-			if instrument, ok := byAsset[strings.ToUpper(balance.Asset)]; ok {
+			if instrument, ok := index.Spot(balance.Asset); ok {
 				keys = append(keys, exchange.NewSymbolKey(instrument.MarketType, instrument.ExchangeSymbol))
 			}
 		}
 		execution.PrefetchQuotes(ctx, prices, keys)
 		for _, balance := range held {
-			price, quoteTime, err := s.heldPrice(ctx, prices, account, byAsset, balance.Asset)
+			price, quoteTime, err := s.heldPrice(ctx, prices, account, index, balance.Asset)
 			if err != nil {
 				return store.TradingAccountSnapshot{}, err
 			}
@@ -643,10 +640,10 @@ func (s *Service) heldPrice(
 	ctx context.Context,
 	prices execution.ReferencePriceSource,
 	account store.TradingAccountRecord,
-	byAsset map[string]store.InstrumentRecord,
+	index exposure.Instruments,
 	asset string,
 ) (shared.Decimal, int64, error) {
-	instrument, found := byAsset[strings.ToUpper(asset)]
+	instrument, found := index.Spot(asset)
 	if !found {
 		return s.degradedPrice(ctx, account, asset, nil, execution.ValuationMissingInstrument,
 			fmt.Errorf("没有 %s/%s 现货标的", asset, account.SettlementAsset))
@@ -744,25 +741,23 @@ func (s *Service) stablecoinPrice(ctx context.Context, account store.TradingAcco
 	if err != nil {
 		return one
 	}
-	for _, instrument := range instruments {
-		if !exchange.RuleFor(instrument.MarketType).PositionFromBalance ||
-			!strings.EqualFold(instrument.BaseAsset, asset) || !strings.EqualFold(instrument.QuoteAsset, account.SettlementAsset) {
-			continue
-		}
-		if prices == nil {
-			adapter, adapterErr := s.Adapters.Adapter(account.TradingAccountID)
-			if adapterErr != nil {
-				return one
-			}
-			prices = adapter
-		}
-		quote, quoteErr := prices.GetReferencePrice(ctx, exchange.NewSymbolKey(instrument.MarketType, instrument.ExchangeSymbol))
-		if quoteErr != nil || quote.Price.Cmp(shared.Zero()) <= 0 || !s.sourceFresh(quote.UpdatedAt.UnixMilli()) {
+	// 稳定币折价读哪个标的与估值、清仓同一份口径。
+	instrument, found := exposure.Index(instruments, account.SettlementAsset).Spot(asset)
+	if !found {
+		return one
+	}
+	if prices == nil {
+		adapter, adapterErr := s.Adapters.Adapter(account.TradingAccountID)
+		if adapterErr != nil {
 			return one
 		}
-		return quote.Price
+		prices = adapter
 	}
-	return one
+	quote, quoteErr := prices.GetReferencePrice(ctx, exchange.NewSymbolKey(instrument.MarketType, instrument.ExchangeSymbol))
+	if quoteErr != nil || quote.Price.Cmp(shared.Zero()) <= 0 || !s.sourceFresh(quote.UpdatedAt.UnixMilli()) {
+		return one
+	}
+	return quote.Price
 }
 
 func (s *Service) sampleLogicalAccounts(ctx context.Context, spaceID, accountID string, sampled *store.TradingAccountSnapshot, basis sampledAccountBasis) error {

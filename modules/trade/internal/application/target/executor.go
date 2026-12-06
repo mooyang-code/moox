@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/trade/internal/application/exposure"
 	orderapp "github.com/mooyang-code/moox/modules/trade/internal/application/order"
 	orderdomain "github.com/mooyang-code/moox/modules/trade/internal/domain/order"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/ordersettings"
@@ -48,6 +49,7 @@ type OrderService interface {
 	Cancel(context.Context, string, string) (orderdomain.Order, error)
 	DiscardPending(context.Context, string, string) (orderdomain.Order, error)
 	ResolveUnknown(context.Context, string, string) (orderdomain.Order, error)
+	RecoverCancel(context.Context, string, string) (orderdomain.Order, error)
 }
 
 type Executor struct {
@@ -522,12 +524,14 @@ func (e *Executor) loadMembers(
 		if err != nil {
 			return nil, err
 		}
+		// 账户标的索引：资产到现货卖出标的的对应与清仓、估值同一份口径（见 exposure.Index）。
+		index := exposure.Index(instrumentRecords, account.SettlementAsset)
 		instruments := make(map[string]store.InstrumentRecord)
 		// 现货和合约的交易所代码相同（BTCUSDT），按（市场，代码）找标的。
 		symbols := make(map[exchange.SymbolKey]string)
-		// suspendedAssets、suspendedSymbols 是交易所列表里有、但暂不可交易（例如币安 BREAK）而且不在下架名单里的标的，
-		// 分别按现货基础资产、（市场，代码）索引到标的 ID：这些持仓本轮跳过，不阻塞组合，恢复可交易后照常收敛。
-		suspendedAssets := make(map[string]string)
+		// suspendedSymbols 是交易所列表里有、但暂不可交易（例如币安 BREAK）而且不在下架名单里的合约标的，
+		// 按（市场，代码）索引到标的 ID：这些持仓本轮跳过，不阻塞组合，恢复可交易后照常收敛。
+		// 现货、股票的同一判断直接查 index.Spot，不另存一份。
 		suspendedSymbols := make(map[exchange.SymbolKey]string)
 		skip := make(map[string]bool)
 		reduceOnly := make(map[string]bool)
@@ -547,9 +551,6 @@ func (e *Executor) loadMembers(
 			}
 			skip[instrument.InstrumentID] = true
 			suspendedSymbols[key] = instrument.InstrumentID
-			if exchange.RuleFor(instrument.MarketType).PositionFromBalance {
-				suspendedAssets[instrument.BaseAsset] = instrument.InstrumentID
-			}
 		}
 		for _, instrument := range instrumentRecords {
 			if blockedSet.ContainsInstrument(account, instrument) {
@@ -573,54 +574,44 @@ func (e *Executor) loadMembers(
 			if managedErr != nil {
 				return nil, managedErr
 			}
-			for _, balance := range account.SpotBalances() {
-				if _, ok := managed[balance.Asset]; !ok || balance.Asset == account.SettlementAsset {
-					continue
+			holdings, holdingsErr := exposure.ManagedSpotHoldings(account, managed)
+			if holdingsErr != nil {
+				return nil, holdingsErr
+			}
+			for _, holding := range holdings {
+				instrument, mapped := index.TradableSpot(holding.Asset)
+				// 多个标的 ID 不同的可交易现货标的：不猜该卖哪个，阻断这一项（见 exposure.AmbiguousSpot）。
+				if mapped && index.AmbiguousSpot(holding.Asset) {
+					mapped = false
 				}
-				quantity, parseErr := shared.ParseDecimal(balance.Total)
-				if parseErr != nil {
-					return nil, parseErr
-				}
-				if quantity.Cmp(shared.Zero()) <= 0 {
-					continue
-				}
-				instrumentID, mapped := spotInstrumentID(
-					balance.Asset,
-					instruments,
-				)
 				if !mapped {
 					// 名单里已经不能交易的现货标的：下架后剩下的余额不阻塞组合，整项跳过。
-					if _, delisted := blockedAssets[balance.Asset]; delisted {
+					if _, delisted := blockedAssets[holding.Asset]; delisted {
 						continue
 					}
-					if suspendedID, suspended := suspendedAssets[balance.Asset]; suspended {
-						e.warnSuspended(logicalAccountID, account.TradingAccountID, suspendedID)
+					// 交易所列表里有、但暂不可交易（例如币安 BREAK）的标的：这些持仓本轮跳过，
+					// 不阻塞组合，恢复可交易后照常收敛。
+					if suspended, found := index.SuspendedSpot(holding.Asset); found {
+						e.warnSuspended(logicalAccountID, account.TradingAccountID, suspended.InstrumentID)
 						continue
 					}
 					blocked = append(blocked, store.BlockedTarget{
-						InstrumentID: balance.Asset,
-						Quantity:     quantity.String(),
+						InstrumentID: holding.Asset,
+						Quantity:     holding.Total.String(),
 						Reason: account.TradingAccountID +
 							"：资产没有唯一可交易的标的",
 						ReasonCode: store.BlockedReasonInstrumentUnavailable,
 					})
 					continue
 				}
+				instrumentID := instrument.InstrumentID
 				if skip[instrumentID] {
 					continue
 				}
-				positions[instrumentID] = positions[instrumentID].Add(quantity)
-				available, parseErr := shared.ParseDecimal(balance.Available)
-				if parseErr != nil {
-					return nil, parseErr
-				}
-				sellable[instrumentID] = sellable[instrumentID].Add(available)
-				if instrument := instruments[instrumentID]; exchange.RuleAt(instrument.Exchange, instrument.MarketType).T1 {
-					locked, lockedErr := shared.ParseDecimal(balance.Locked)
-					if lockedErr != nil {
-						locked = shared.Zero()
-					}
-					if bought := quantity.Sub(locked).Sub(available); bought.Cmp(shared.Zero()) > 0 {
+				positions[instrumentID] = positions[instrumentID].Add(holding.Total)
+				sellable[instrumentID] = sellable[instrumentID].Add(holding.Available)
+				if exchange.RuleAt(instrument.Exchange, instrument.MarketType).T1 {
+					if bought := holding.Total.Sub(holding.Locked).Sub(holding.Available); bought.Cmp(shared.Zero()) > 0 {
 						t1[instrumentID] = t1[instrumentID].Add(bought)
 					}
 				}
@@ -633,30 +624,24 @@ func (e *Executor) loadMembers(
 			if listErr != nil {
 				return nil, listErr
 			}
-			for _, position := range positionRecords {
-				quantity, parseErr := shared.ParseDecimal(position.SignedQuantity)
-				if parseErr != nil {
-					return nil, parseErr
-				}
-				if quantity.IsZero() {
-					continue
-				}
-				instrumentID := symbols[exchange.NewSymbolKey(position.MarketType, position.ExchangeSymbol)]
-				// 套利底仓的对冲腿不参与策略持仓：不在目标里也不能按 0 平掉。
-				if instrument, known := instruments[instrumentID]; known && settings.IsArbitrageBase(instrument.BaseAsset) {
-					continue
-				}
-				if instrumentID == "" && blockedSet.Contains(account, position.MarketType, position.ExchangeSymbol) {
+			// 套利底仓的对冲腿在这里就被排除：不在目标里也不能按 0 平掉。
+			strategyPositions, posErr := exposure.ManagedSwapPositions(positionRecords, index, settings)
+			if posErr != nil {
+				return nil, posErr
+			}
+			for _, position := range strategyPositions {
+				instrumentID := symbols[position.Symbol]
+				if instrumentID == "" && blockedSet.Contains(account, string(position.Symbol.Market), position.Symbol.Symbol) {
 					continue // 名单里已经不能交易的永续：不阻塞组合，整项跳过
 				}
 				if instrumentID == "" {
-					if suspendedID, suspended := suspendedSymbols[exchange.NewSymbolKey(position.MarketType, position.ExchangeSymbol)]; suspended {
+					if suspendedID, suspended := suspendedSymbols[position.Symbol]; suspended {
 						e.warnSuspended(logicalAccountID, account.TradingAccountID, suspendedID)
 						continue
 					}
 					blocked = append(blocked, store.BlockedTarget{
-						InstrumentID: position.ExchangeSymbol,
-						Quantity:     quantity.String(),
+						InstrumentID: position.Symbol.Symbol,
+						Quantity:     position.Quantity.String(),
 						Reason: account.TradingAccountID +
 							"：持仓没有对应的可交易标的",
 						ReasonCode: store.BlockedReasonInstrumentUnavailable,
@@ -666,7 +651,7 @@ func (e *Executor) loadMembers(
 				if skip[instrumentID] {
 					continue
 				}
-				positions[instrumentID] = positions[instrumentID].Add(quantity)
+				positions[instrumentID] = positions[instrumentID].Add(position.Quantity)
 			}
 		}
 		members = append(members, memberState{
@@ -684,23 +669,6 @@ func (e *Executor) warnSuspended(logicalAccountID, tradingAccountID, instrumentI
 		"suspended|"+logicalAccountID+"|"+tradingAccountID+"|"+instrumentID+"|"+e.now().Format("2006-01-02"),
 		fmt.Sprintf("组合 %s 的账户 %s 持有的标的 %s 暂不可交易，本轮跳过，其余照常执行", logicalAccountID, tradingAccountID, instrumentID),
 	)
-}
-
-func spotInstrumentID(
-	asset string,
-	instruments map[string]store.InstrumentRecord,
-) (string, bool) {
-	instrumentID := ""
-	for candidateID, instrument := range instruments {
-		if instrument.BaseAsset != asset || !exchange.RuleFor(instrument.MarketType).PositionFromBalance {
-			continue
-		}
-		if instrumentID != "" && instrumentID != candidateID {
-			return "", false
-		}
-		instrumentID = candidateID
-	}
-	return instrumentID, instrumentID != ""
 }
 
 func blockedExposures(members []memberState) []store.BlockedTarget {
@@ -1410,23 +1378,14 @@ func (e *Executor) stopOrder(
 	if err := e.checkTargetExecutable(ctx, store.LogicalAccountRecord{SpaceID: current.SpaceID, LogicalAccountID: target.LogicalAccountID}, target); err != nil {
 		return err
 	}
-	switch orderdomain.State(current.State) {
-	case orderdomain.Pending:
-		_, err := e.Orders.DiscardPending(ctx, current.SpaceID, current.OrderID)
-		return err
-	case orderdomain.Submitting, orderdomain.SubmitUnknown:
-		_, err := e.Orders.ResolveUnknown(ctx, current.SpaceID, current.OrderID)
-		return err
-	default:
-		if restingOrder(current) {
-			// 上一份目标留下的挂单在阶段 1 撤掉，不带进新目标的差额。
-			_, err := e.Orders.Cancel(ctx, current.SpaceID, current.OrderID)
-			return err
-		}
-		// 挂单中、部分成交、撤单中的目标市价单都等它自己结束：撤单只会和成交赛跑，
-		// 结束后再按最新持仓重算，避免买了又撤、撤了又买。
-		return nil
+	// 上一份目标留下的挂单在阶段 1 撤掉，不带进新目标的差额；市价单等它自己结束（RestingOnly）：
+	// 撤单只会和成交赛跑，结束后再按最新持仓重算，避免买了又撤、撤了又买。
+	// 提交结果还没确认下来的单不能直接撤，这条规则在订单服务里（见 orderapp.Stop）。
+	_, err := orderapp.Stop(ctx, e.Store, e.Orders, current.SpaceID, current.OrderID, orderapp.StopOptions{RestingOnly: true})
+	if errors.Is(err, orderapp.ErrSubmitUnconfirmed) {
+		return nil // 还在查单窗口内，下一轮再推进
 	}
+	return err
 }
 
 func (e *Executor) pauseLogicalAccount(
@@ -1645,7 +1604,7 @@ func (e *Executor) releaseTargetOrders(ctx context.Context, spaceID, logicalAcco
 			releaseErrs = append(releaseErrs, fmt.Errorf("目标单 %s：%w", current.OrderID, err))
 		}
 	}
-	if syncer, ok := e.Orders.(deferredCanceler); ok {
+	if syncer, ok := e.Orders.(cancelSyncer); ok {
 		accounts := make([]string, 0, len(canceled))
 		for accountID := range canceled {
 			accounts = append(accounts, accountID)
@@ -1660,96 +1619,49 @@ func (e *Executor) releaseTargetOrders(ctx context.Context, spaceID, logicalAcco
 	return errors.Join(releaseErrs...)
 }
 
-// deferredCanceler 是能撤单而不立刻同步、撤完一批再同步一次的订单服务（orderapp.Service 实现）。
-type deferredCanceler interface {
-	CancelWithoutSync(context.Context, string, string) (orderdomain.Order, error)
+// cancelSyncer 是撤完一批单之后能同步一次账户、确认撤单结果的订单服务（orderapp.Service 实现）。
+type cancelSyncer interface {
 	SyncAfterCancel(context.Context, string) error
 }
 
-// cancelForRelease 撤一笔目标单：订单服务支持时不在每笔之后同步，把账户记进 canceled，由调用方最后同步一次。
-func (e *Executor) cancelForRelease(ctx context.Context, current store.OrderRecord, canceled map[string]struct{}) error {
-	deferred, ok := e.Orders.(deferredCanceler)
-	if !ok {
-		_, err := e.Orders.Cancel(ctx, current.SpaceID, current.OrderID)
-		return err
-	}
-	_, err := deferred.CancelWithoutSync(ctx, current.SpaceID, current.OrderID)
-	if err == nil {
-		canceled[current.TradingAccountID] = struct{}{}
-	}
-	return err
-}
-
-// releaseTargetOrder 释放一笔目标单。resolved 为 nil 时结果未知的单在这里解析；非 nil 时已经批量解析过，只取那笔的错误。
+// releaseTargetOrder 释放一笔目标单。收尾（丢弃、撤单、确认撤单结果、不碰提交结果未知的单）全由
+// orderapp.Stop 一处处理：撤单不同步账户，调用方撤完一批后对每个撤过单的账户各同步一次。
+// resolved 非 nil 时结果未知的单已经批量确认过，这里只取那一笔的错误，Stop 也不再逐笔向交易所查一次。
 func (e *Executor) releaseTargetOrder(ctx context.Context, current store.OrderRecord, canceled map[string]struct{}, resolved map[string]error) error {
-	state := orderdomain.State(current.State)
+	// 只有限价 GTC 单可能一直挂在簿上，收不了尾就报错让调用方重试；市价、IOC 单提交出去也会自己结束，不挡释放。
 	resting := current.OrderType == string(exchange.OrderTypeLimit) && current.TimeInForce == string(exchange.TimeInForceGTC)
-	if state == orderdomain.Submitting || state == orderdomain.SubmitUnknown {
-		// 每笔结果未知的单都解析一次：查无此单退回待提交的要丢弃，否则目标删掉之后没人再管它。
-		// 只有限价 GTC 单可能一直挂在簿上，解析不出来就报错让调用方重试；市价、IOC 单提交出去也会自己结束，解析不出来不挡释放。
-		var err error
-		if resolved == nil {
-			_, err = e.Orders.ResolveUnknown(ctx, current.SpaceID, current.OrderID)
-		} else {
-			err = resolved[current.OrderID]
-		}
-		if err != nil {
+	state := orderdomain.State(current.State)
+	unknown := state == orderdomain.Submitting || state == orderdomain.SubmitUnknown
+	if unknown && resolved != nil {
+		if err := resolved[current.OrderID]; err != nil {
 			if resting {
 				return err
 			}
 			return nil
 		}
-		resolved, err := e.Store.GetOrder(ctx, current.SpaceID, current.OrderID)
-		if err != nil {
-			return err
-		}
-		current, state = resolved, orderdomain.State(resolved.State)
-		if state == orderdomain.Submitting || state == orderdomain.SubmitUnknown {
-			if resting {
-				return errTargetOrderUnresolved
-			}
-			return nil
-		}
+	}
+	result, err := orderapp.Stop(
+		ctx, e.Store, e.Orders, current.SpaceID, current.OrderID,
+		orderapp.StopOptions{RestingOnly: true, WithoutSync: true, AlreadyResolved: resolved != nil},
+	)
+	if result.Canceled {
+		canceled[current.TradingAccountID] = struct{}{}
 	}
 	switch {
-	case state == orderdomain.Pending:
-		_, err := e.Orders.DiscardPending(ctx, current.SpaceID, current.OrderID)
-		return err
-	case restingOrder(current):
-		return e.cancelForRelease(ctx, current, canceled)
-	case state == orderdomain.CancelUnknown && resting:
-		// 上一次撤单结果未知：撤单可能没到交易所，同步之后会改回挂单中，而那时已经没有目标管它。先确认撤单结果，
-		// 确认不了就报错，让调用方稍后重试；撤单中（交易所已受理）的会自己结束，不用管。
-		return e.recoverTargetCancel(ctx, current, canceled)
-	}
-	return nil
-}
-
-// cancelRecoverer 是能确认撤单结果的订单服务（orderapp.Service 实现）。
-type cancelRecoverer interface {
-	RecoverCancel(context.Context, string, string) (orderdomain.Order, error)
-}
-
-func (e *Executor) recoverTargetCancel(ctx context.Context, current store.OrderRecord, canceled map[string]struct{}) error {
-	recoverer, ok := e.Orders.(cancelRecoverer)
-	if !ok {
-		return errTargetOrderUnresolved
-	}
-	if _, err := recoverer.RecoverCancel(ctx, current.SpaceID, current.OrderID); err != nil {
-		return err
-	}
-	latest, err := e.Store.GetOrder(ctx, current.SpaceID, current.OrderID)
-	if err != nil {
-		return err
-	}
-	switch state := orderdomain.State(latest.State); {
-	case state.Terminal(), state == orderdomain.Canceling:
+	case err == nil:
 		return nil
-	case restingOrder(latest):
-		// 确认下来撤单没生效、订单还挂着：再撤一次。
-		return e.cancelForRelease(ctx, latest, canceled)
+	case errors.Is(err, orderapp.ErrSubmitUnconfirmed), errors.Is(err, orderapp.ErrCancelUnresolved):
+		// 提交结果或撤单结果这一轮确认不下来：限价 GTC 单报错重试，别的单不挡释放。
+		if resting {
+			return errTargetOrderUnresolved
+		}
+		return nil
+	case unknown && !resting:
+		// 结果未知的市价、IOC 单查不动也不挡释放。
+		return nil
+	default:
+		return err
 	}
-	return errTargetOrderUnresolved
 }
 
 func mustBaseStep(instrument store.InstrumentRecord) shared.Decimal {
@@ -2141,7 +2053,7 @@ func (e *Executor) waitingOnChildren(
 		if record.OwnerType != string(orderdomain.OwnerTarget) || record.OwnerID != target.TargetID {
 			return false, nil
 		}
-		if restingOrder(record) {
+		if onBookOrder(record) {
 			// 挂单不阻塞：交给完整流程判断是否只剩挂单。
 			continue
 		}

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
+	"github.com/mooyang-code/moox/modules/trade/internal/domain/tradingaccount"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/execution"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
@@ -15,7 +16,7 @@ import (
 type fundingFacts struct {
 	FactStore
 	latest   int64
-	activity store.PaperSwapActivity
+	activity tradingaccount.PaperSwapActivity
 	since    []int64
 	settled  [][]exchange.FundingRate
 }
@@ -24,10 +25,10 @@ func (f *fundingFacts) LatestPaperFundingSettlement(context.Context, string, str
 	return f.latest, nil
 }
 
-func (f *fundingFacts) PaperSwapActivity(_ context.Context, _, _ string, since int64) (store.PaperSwapActivity, error) {
+func (f *fundingFacts) PaperSwapActivity(_ context.Context, _, _ string, since int64) (tradingaccount.PaperSwapActivity, error) {
 	f.since = append(f.since, since)
 	activity := f.activity
-	var fills []store.PaperSwapFill
+	var fills []tradingaccount.PaperSwapFill
 	for _, fill := range f.activity.Fills {
 		if fill.TradedAt >= since {
 			fills = append(fills, fill)
@@ -110,7 +111,7 @@ func requireContiguousSegments(t *testing.T, calls []fundingWindowCall, start, e
 func TestSettleFundingBackfillsAtMostSevenDaysAndFiltersRates(t *testing.T) {
 	now := time.Date(2026, 11, 7, 10, 0, 30, 0, time.UTC)
 	hour := time.Date(2026, 11, 7, 9, 0, 0, 0, time.UTC)
-	facts := &fundingFacts{activity: store.PaperSwapActivity{Positions: map[string]shared.Decimal{"BTCUSDT": shared.MustDecimal("1")}}}
+	facts := &fundingFacts{activity: tradingaccount.PaperSwapActivity{Positions: map[string]shared.Decimal{"BTCUSDT": shared.MustDecimal("1")}}}
 	market := &fundingMarket{rates: []exchange.FundingRate{
 		fundingRate("BTCUSDT", now.Add(-8*24*time.Hour), "1"), // 超过 7 天，不在查询窗口里
 		fundingRate("BTCUSDT", now.Add(-6*24*time.Hour), "1"),
@@ -161,7 +162,7 @@ func TestSettleFundingBackfillsAtMostSevenDaysAndFiltersRates(t *testing.T) {
 func TestSettleFundingResumesBeforeTheLatestSettlementHour(t *testing.T) {
 	now := time.Date(2026, 11, 7, 10, 5, 0, 0, time.UTC)
 	latest := time.Date(2026, 11, 6, 16, 0, 0, 1_000_000, time.UTC)
-	facts := &fundingFacts{latest: latest.UnixMilli(), activity: store.PaperSwapActivity{Positions: map[string]shared.Decimal{"BTCUSDT": shared.MustDecimal("-2")}}}
+	facts := &fundingFacts{latest: latest.UnixMilli(), activity: tradingaccount.PaperSwapActivity{Positions: map[string]shared.Decimal{"BTCUSDT": shared.MustDecimal("-2")}}}
 	market := &fundingMarket{}
 	if _, err := swapPaperAdapter(facts, market, &now).SettleFunding(context.Background()); err != nil {
 		t.Fatal(err)
@@ -173,9 +174,9 @@ func TestSettleFundingSkipsHoursWithoutPositions(t *testing.T) {
 	now := time.Date(2026, 11, 7, 10, 5, 0, 0, time.UTC)
 	opened := time.Date(2026, 11, 5, 3, 20, 0, 0, time.UTC)
 	closed := time.Date(2026, 11, 5, 5, 10, 0, 0, time.UTC)
-	facts := &fundingFacts{activity: store.PaperSwapActivity{
+	facts := &fundingFacts{activity: tradingaccount.PaperSwapActivity{
 		Positions: map[string]shared.Decimal{},
-		Fills: []store.PaperSwapFill{
+		Fills: []tradingaccount.PaperSwapFill{
 			{ExchangeSymbol: "BTCUSDT", TradedAt: opened.UnixMilli(), Delta: shared.MustDecimal("1")},
 			{ExchangeSymbol: "BTCUSDT", TradedAt: closed.UnixMilli(), Delta: shared.MustDecimal("-1")},
 		},
@@ -191,7 +192,7 @@ func TestSettleFundingSkipsHoursWithoutPositions(t *testing.T) {
 	}
 
 	// 一直空仓：不查交易所。
-	empty := &fundingFacts{activity: store.PaperSwapActivity{Positions: map[string]shared.Decimal{}}}
+	empty := &fundingFacts{activity: tradingaccount.PaperSwapActivity{Positions: map[string]shared.Decimal{}}}
 	idle := &fundingMarket{}
 	if _, err := swapPaperAdapter(empty, idle, &now).SettleFunding(context.Background()); err != nil {
 		t.Fatal(err)
@@ -204,7 +205,7 @@ func TestSettleFundingSkipsHoursWithoutPositions(t *testing.T) {
 // 中途失败：已入账的段不重做；退避期内不再请求，退避时间逐次翻倍；退避过后从失败那一段接着查。
 func TestSettleFundingResumesFailedSegmentWithBackoff(t *testing.T) {
 	now := time.Date(2026, 11, 7, 10, 5, 0, 0, time.UTC)
-	facts := &fundingFacts{activity: store.PaperSwapActivity{Positions: map[string]shared.Decimal{"BTCUSDT": shared.MustDecimal("1")}}}
+	facts := &fundingFacts{activity: tradingaccount.PaperSwapActivity{Positions: map[string]shared.Decimal{"BTCUSDT": shared.MustDecimal("1")}}}
 	market := &fundingMarket{failAt: 3}
 	adapter := swapPaperAdapter(facts, market, &now)
 	if _, err := adapter.SettleFunding(context.Background()); err == nil {
@@ -242,7 +243,7 @@ func TestSettleFundingResumesFailedSegmentWithBackoff(t *testing.T) {
 
 func TestSettleFundingNeedsSwapAndFundingSource(t *testing.T) {
 	now := time.Date(2026, 11, 7, 10, 5, 0, 0, time.UTC)
-	facts := &fundingFacts{activity: store.PaperSwapActivity{Positions: map[string]shared.Decimal{"BTCUSDT": shared.MustDecimal("1")}}}
+	facts := &fundingFacts{activity: tradingaccount.PaperSwapActivity{Positions: map[string]shared.Decimal{"BTCUSDT": shared.MustDecimal("1")}}}
 	market := &fundingMarket{}
 	spot := swapPaperAdapter(facts, market, &now)
 	spot.Account.Markets = []string{"spot"}
@@ -274,7 +275,7 @@ func settledFundingRates(facts *fundingFacts) []exchange.FundingRate {
 func TestSettleFundingWaitsForMissingMarkPrice(t *testing.T) {
 	now := time.Date(2026, 11, 7, 10, 5, 0, 0, time.UTC)
 	at := time.Date(2026, 11, 7, 8, 0, 0, 0, time.UTC)
-	facts := &fundingFacts{activity: store.PaperSwapActivity{Positions: map[string]shared.Decimal{"BTCUSDT": shared.MustDecimal("1")}}}
+	facts := &fundingFacts{activity: tradingaccount.PaperSwapActivity{Positions: map[string]shared.Decimal{"BTCUSDT": shared.MustDecimal("1")}}}
 	market := &fundingMarket{rates: []exchange.FundingRate{fundingRate("BTCUSDT", at, "0")}}
 	adapter := swapPaperAdapter(facts, market, &now)
 	if _, err := adapter.SettleFunding(context.Background()); err != nil {
@@ -311,7 +312,7 @@ func TestSettleFundingUsesReferencePriceAfterSixHours(t *testing.T) {
 	missing := time.Date(2026, 11, 7, 2, 0, 0, 0, time.UTC)
 	positions := map[string]shared.Decimal{"BTCUSDT": shared.MustDecimal("1")}
 
-	facts := &fundingFacts{activity: store.PaperSwapActivity{Positions: positions}}
+	facts := &fundingFacts{activity: tradingaccount.PaperSwapActivity{Positions: positions}}
 	market := &fundingMarket{referencePrice: "777", rates: []exchange.FundingRate{
 		fundingRate("BTCUSDT", missing.Add(-time.Hour), "100"), // 同一段里最近的有价记录
 		fundingRate("BTCUSDT", missing, "0"),
@@ -324,7 +325,7 @@ func TestSettleFundingUsesReferencePriceAfterSixHours(t *testing.T) {
 		t.Fatalf("应取最近记录的价格：%+v", got)
 	}
 
-	alone := &fundingFacts{activity: store.PaperSwapActivity{Positions: positions}}
+	alone := &fundingFacts{activity: tradingaccount.PaperSwapActivity{Positions: positions}}
 	market = &fundingMarket{referencePrice: "777", rates: []exchange.FundingRate{fundingRate("BTCUSDT", missing, "0")}}
 	if _, err := swapPaperAdapter(alone, market, &now).SettleFunding(context.Background()); err != nil {
 		t.Fatal(err)
@@ -335,7 +336,7 @@ func TestSettleFundingUsesReferencePriceAfterSixHours(t *testing.T) {
 	}
 
 	// 参考价也取不到：跳过这一条（打 Warn），不让整轮失败，别的记录照常入账。
-	failing := &fundingFacts{activity: store.PaperSwapActivity{Positions: positions}}
+	failing := &fundingFacts{activity: tradingaccount.PaperSwapActivity{Positions: positions}}
 	later := time.Date(2026, 11, 7, 7, 0, 0, 0, time.UTC)
 	market = &fundingMarket{rates: []exchange.FundingRate{fundingRate("BTCUSDT", missing, "0"), fundingRate("BTCUSDT", later, "5")}}
 	adapter := swapPaperAdapter(failing, market, &now)
@@ -357,7 +358,7 @@ func TestSettleFundingWaitingSegmentOnlySettlesUpToMissingPeriod(t *testing.T) {
 	missing := time.Date(2026, 11, 7, 8, 0, 0, 0, time.UTC)
 	after := missing.Add(30 * time.Minute)
 	before := missing.Add(-time.Hour)
-	facts := &fundingFacts{activity: store.PaperSwapActivity{Positions: map[string]shared.Decimal{"BTCUSDT": shared.MustDecimal("1")}}}
+	facts := &fundingFacts{activity: tradingaccount.PaperSwapActivity{Positions: map[string]shared.Decimal{"BTCUSDT": shared.MustDecimal("1")}}}
 	market := &fundingMarket{rates: []exchange.FundingRate{
 		fundingRate("BTCUSDT", before, "90"),
 		fundingRate("BTCUSDT", missing, "0"),

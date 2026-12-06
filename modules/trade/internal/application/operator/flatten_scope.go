@@ -3,10 +3,8 @@ package operator
 import (
 	"context"
 
-	"github.com/mooyang-code/moox/modules/trade/internal/application/exposure"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/fundsettings"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
-	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
 )
 
@@ -14,33 +12,6 @@ import (
 // 数值字段坏了取默认值，排除字段坏了或其他读错误一律返回错误，清仓这一轮不下单。每个账户每轮只读一次。
 func (s *Service) fundSettingsOf(ctx context.Context, spaceID, tradingAccountID string) (fundsettings.Settings, error) {
 	return s.Store.FundSettingsForAccount(ctx, spaceID, tradingAccountID)
-}
-
-// instrumentIndex 是账户标的的索引：不带可交易过滤，已下架的标的也能判断是否在清仓范围内。
-type instrumentIndex struct {
-	// bySymbol 按（市场，交易所代码）找标的，所有状态。
-	bySymbol map[exchange.SymbolKey]store.InstrumentRecord
-	// spot 按基础资产找现货卖出标的（计价资产等于结算资产），有可交易的优先。
-	spot map[string]store.InstrumentRecord
-}
-
-func newInstrumentIndex(instruments []store.InstrumentRecord, settlementAsset string) instrumentIndex {
-	index := instrumentIndex{
-		bySymbol: make(map[exchange.SymbolKey]store.InstrumentRecord, len(instruments)),
-		spot:     make(map[string]store.InstrumentRecord),
-	}
-	for _, instrument := range instruments {
-		index.bySymbol[exchange.NewSymbolKey(instrument.MarketType, instrument.ExchangeSymbol)] = instrument
-		if !exchange.RuleFor(instrument.MarketType).PositionFromBalance ||
-			instrument.QuoteAsset != settlementAsset || instrument.BaseAsset == settlementAsset {
-			continue
-		}
-		current, exists := index.spot[instrument.BaseAsset]
-		if !exists || (!exposure.Tradable(current, settlementAsset) && exposure.Tradable(instrument, settlementAsset)) {
-			index.spot[instrument.BaseAsset] = instrument
-		}
-	}
-	return index
 }
 
 // flattenScope 是一次清仓或减仓要处理的范围：只看哪个标的，以及减仓时每个持仓要减到多少。
