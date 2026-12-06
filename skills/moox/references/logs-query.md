@@ -123,6 +123,14 @@ trace_id:="<追踪号>" | stats by (component, host) count() as n, min(_time) as
 trace_id:="<追踪号>" level:in(warn, error, fatal) | sort by (_time) limit 100
 ```
 
+**按事件名与空间查关键事件**（管理台“日志中心 › 关键事件”发的就是这几种写法）：
+
+```logsql
+event:in("collector_subject_change", "collector_fetch_plan_applied") space_id:="<空间>"
+event:="admin_login" space_id:""
+event:* space_id:""
+```
+
 **看某个关键事件的前后**：不支持 `stream_context`，分两步。先查出事件的时间与流，再用 `--start`/`--end` 在它前后各开几分钟查同一个组件或同一台主机：
 
 ```bash
