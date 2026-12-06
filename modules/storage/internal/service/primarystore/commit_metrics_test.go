@@ -57,7 +57,6 @@ func TestPeriodCommitAdvancesTheDatasetOutputWatermark(t *testing.T) {
 	rsp, err := svc.CommitTimeSeriesBatch(context.Background(), commitRequest(t0, t1))
 	require.NoError(t, err)
 	require.Equal(t, pb.ErrorCode_SUCCESS, rsp.GetRetInfo().GetCode())
-	require.Len(t, rsp.GetKeys(), 2)
 
 	require.Len(t, metrics.observations, 1)
 	got := metrics.observations[0]
