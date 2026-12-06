@@ -45,7 +45,7 @@ moox-cli config set --file ./moox.secrets.toml admin.password --yes   # 不写�
 
 ## 其余情况
 
-- 秘密值（`admin.password`、`tencent_cloud.secret_key` 等）：让用户自己在终端跑 `moox-cli config set --file ./moox.secrets.toml <表.键> --yes`，只写键名，命令会提示输入且不回显（也可以 `cat 文件 | moox-cli config set ... --yes` 从标准输入读）。Agent 不代填也不读回。
+- 秘密值（`admin.password`、`tencent_cloud.secret_key` 等）：让用户自己在终端跑 `moox-cli config set --file ./moox.secrets.toml <表.键> --yes`，只写键名，命令会提示输入且不回显（也可以用取秘密的命令管道过来，见上一节；不要先把明文写进文件）。Agent 不代填也不读回。
 - 交易所密钥与告警通知渠道已从 `moox.secrets.toml` 移除：不要往秘密文件里手写 `[[exchange_keys]]` 或 `[notification]`（解析时会作为未知字段拒绝）；请用户在管理台「系统设置 › 密钥管理」录入交易所密钥、在「资源与运维 › 监控告警」的“消息通知设置”录入告警渠道，备份与恢复走 `setup backup` / `moox.backup`。
 - 手写的明文 `moox.secrets.toml`：`moox-cli config encrypt` 加密。
 - 新电脑：从原电脑拷两份文件和解密密钥（系统钥匙串里的，或 `~/.config/moox/config.key`）。
