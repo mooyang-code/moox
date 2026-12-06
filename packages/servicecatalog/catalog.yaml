@@ -803,7 +803,7 @@ components:
             callers: [collector, factor-mgr]
           - name: GetDataset
             read_only: true
-            callers: [archive-mgr, collector, factor-engine, factor-mgr, monitor, strategy]
+            callers: [archive-mgr, collector, factor-engine, factor-mgr, strategy]
           - name: ListDatasets
             read_only: true
             callers: [archive-mgr, monitor]

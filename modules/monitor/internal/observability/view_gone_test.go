@@ -16,36 +16,30 @@ import (
 	"trpc.group/trpc-go/trpc-go/client"
 )
 
-// goneMetadata 按数据集 ID 模拟 Storage 元数据：gone 里的数据集回答“不存在”，其余存在；fail 为真时读取失败。
-type goneMetadata struct {
-	gone     map[string]bool
-	disabled map[string]bool
+// catalogMetadata 模拟 Storage 元数据的数据集清单：datasets 是登记的数据集及其状态（不在里面的就是已删除），fail 为真时读取失败。
+type catalogMetadata struct {
+	datasets map[string]string
 	fail     bool
 }
 
-func (g *goneMetadata) GetDataset(_ context.Context, req *storagepb.GetDatasetReq, _ ...client.Option) (*storagepb.GetDatasetRsp, error) {
+func (g *catalogMetadata) ListDatasets(_ context.Context, req *storagepb.ListDatasetsReq, _ ...client.Option) (*storagepb.ListDatasetsRsp, error) {
 	if g.fail {
 		return nil, context.DeadlineExceeded
 	}
-	if g.gone[req.GetDatasetId()] {
-		return &storagepb.GetDatasetRsp{RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_DATASET_NOT_FOUND, Msg: "dataset not found"}}, nil
+	rsp := &storagepb.ListDatasetsRsp{RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS}}
+	for id, status := range g.datasets {
+		rsp.Datasets = append(rsp.Datasets, &storagepb.Dataset{SpaceId: req.GetSpaceId(), DatasetId: id, Status: status})
 	}
-	status := "active"
-	if g.disabled[req.GetDatasetId()] {
-		status = "disabled"
-	}
-	return &storagepb.GetDatasetRsp{RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS}, Dataset: &storagepb.Dataset{DatasetId: req.GetDatasetId(), Status: status}}, nil
+	return rsp, nil
 }
-func (g *goneMetadata) ListDatasets(context.Context, *storagepb.ListDatasetsReq, ...client.Option) (*storagepb.ListDatasetsRsp, error) {
-	return &storagepb.ListDatasetsRsp{RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS}}, nil
-}
-func (g *goneMetadata) ListDatasetSubjects(context.Context, *storagepb.ListDatasetSubjectsReq, ...client.Option) (*storagepb.ListDatasetSubjectsRsp, error) {
+func (g *catalogMetadata) ListDatasetSubjects(context.Context, *storagepb.ListDatasetSubjectsReq, ...client.Option) (*storagepb.ListDatasetSubjectsRsp, error) {
 	return &storagepb.ListDatasetSubjectsRsp{RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS}}, nil
 }
-func (g *goneMetadata) ListTags(context.Context, *storagepb.ListTagsReq, ...client.Option) (*storagepb.ListTagsRsp, error) {
+func (g *catalogMetadata) ListTags(context.Context, *storagepb.ListTagsReq, ...client.Option) (*storagepb.ListTagsRsp, error) {
 	return &storagepb.ListTagsRsp{RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS}}, nil
 }
 
+// openOverviewWithStorage 打开带 Storage 元数据替身的指标查询；metadata 为 nil 表示没有配置元数据（数据集都按“还在”）。
 func openOverviewWithStorage(t *testing.T, metadata monmetrics.MetadataClient, seed func(*gorm.DB)) *monmetrics.QueryService {
 	t.Helper()
 	manager, err := store.Open(filepath.Join(t.TempDir(), "monitor.db"))
@@ -83,13 +77,13 @@ func TestOverviewHidesViewsOfDeletedDatasets(t *testing.T) {
 		return ids
 	}
 
-	query := openOverviewWithStorage(t, &goneMetadata{gone: map[string]bool{"dataset_factor_gone": true}}, seed)
+	query := openOverviewWithStorage(t, &catalogMetadata{datasets: map[string]string{"dataset_factor_alive": "active"}}, seed)
 	require.Equal(t, []string{"dataset_factor_alive"}, datasets(query))
 
 	// 停用的数据集 Storage 不再导出视图水位，冻结的水位不能拿去判迟到，同样不进入概览。
-	disabled := openOverviewWithStorage(t, &goneMetadata{disabled: map[string]bool{"dataset_factor_gone": true}}, seed)
+	disabled := openOverviewWithStorage(t, &catalogMetadata{datasets: map[string]string{"dataset_factor_alive": "active", "dataset_factor_gone": "disabled"}}, seed)
 	require.Equal(t, []string{"dataset_factor_alive"}, datasets(disabled))
 
-	unreachable := openOverviewWithStorage(t, &goneMetadata{fail: true}, seed)
+	unreachable := openOverviewWithStorage(t, &catalogMetadata{fail: true}, seed)
 	require.ElementsMatch(t, []string{"dataset_factor_alive", "dataset_factor_gone"}, datasets(unreachable))
 }

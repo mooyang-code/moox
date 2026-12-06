@@ -48,12 +48,12 @@ func TestOverviewSkipsViewsOfDatasetsTheProducerNoLongerExpects(t *testing.T) {
 		return ids
 	}
 
-	withMarker := openOverviewWithStorage(t, &goneMetadata{}, seed(true))
+	withMarker := openOverviewWithStorage(t, nil, seed(true))
 	require.Equal(t, []string{"dataset_factor_live"}, views(withMarker))
 
-	withoutMarker := openOverviewWithStorage(t, &goneMetadata{}, seed(false))
+	withoutMarker := openOverviewWithStorage(t, nil, seed(false))
 	require.ElementsMatch(t, []string{"dataset_factor_live", "dataset_factor_paused"}, views(withoutMarker))
 
-	bothProducers := openOverviewWithStorage(t, &goneMetadata{}, seed(true, true))
+	bothProducers := openOverviewWithStorage(t, nil, seed(true, true))
 	require.ElementsMatch(t, []string{"dataset_factor_live", "dataset_factor_paused"}, views(bothProducers), "只要还有生产者期望它，View 就照常检查")
 }

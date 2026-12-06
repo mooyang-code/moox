@@ -2402,7 +2402,6 @@
       "trpc.moox.ops.SysDeploy/GetCatalog",
       "trpc.moox.ops.SysDeploy/ListDeployments",
       "trpc.moox.ops.SysDeploy/ListHosts",
-      "trpc.moox.storage.Metadata/GetDataset",
       "trpc.moox.storage.Metadata/ListDatasetSubjects",
       "trpc.moox.storage.Metadata/ListDatasets",
       "trpc.moox.storage.Metadata/ListTags",
