@@ -65,10 +65,8 @@ func (r Report) Validate() error {
 	return nil
 }
 
+// MarshalJSONBounded 输出 JSON，空列表写成 []。校验由唯一的调用方 Render 统一做，这里不再重复。
 func (r Report) MarshalJSONBounded() ([]byte, error) {
-	if err := r.Validate(); err != nil {
-		return nil, err
-	}
 	if r.Checks == nil {
 		r.Checks = []CheckResult{}
 	}

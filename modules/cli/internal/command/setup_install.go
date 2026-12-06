@@ -341,7 +341,7 @@ func runSetupInstall(cmd *cobra.Command, deps setupDeps, snapshot *setupSnapshot
 			return err
 		}
 		if options.yes {
-			fmt.Fprintf(cmd.ErrOrStderr(), "空间 %s 按部署配置推断的采集去处：%s（任务实际走哪种由第 10 步按任务记录核对）\n", options.spaceID, spaceRoute)
+			fmt.Fprintf(cmd.ErrOrStderr(), "空间 %s 按部署配置推断的采集去处：%s（任务实际走哪种由启动空间那一步按任务记录核对）\n", options.spaceID, spaceRoute)
 		}
 	}
 
@@ -716,7 +716,7 @@ func executeFullInstall(
 	}
 	if state.start != nil {
 		for _, note := range state.start.Notes {
-			fmt.Fprintln(cmd.ErrOrStderr(), "待办：", note)
+			fmt.Fprintln(cmd.ErrOrStderr(), "启动空间提示：", note)
 		}
 	}
 	return writeSetupJSON(cmd, output)

@@ -250,7 +250,8 @@ cd moox-${VER}
 **`--space-id` 的预检在动任何主机之前做完**（含 `--wipe` 的备份与清空）：先按本机种子 `config/setup/metadata.yaml` 查这个空间存不存在（拼错的空间名在这里就被拒，错误码 `unknown_space`），
 再查它有没有采集的去处——`[scf_plan]` 里配了它就是走云函数，否则部署了 collector-stream 与出口代理就是走推送；两种都没有才拒。
 预检输出和执行时的第一行都写明推断出的去处（`space_route`）。**已知差别**：带交易机的拓扑上后一个条件与空间无关，所以本该走云函数的股票空间在漏配 `[scf_plan]` 时也会推断成 `stream` 并放行；
-任务实际走哪种由第 12 步 `setup start-space` 按任务记录（`ingest`）逐个核对，对不上就报 `start_prerequisite_missing`，按提示补 `[scf_plan]` 后先 `setup install --keep`、再重跑 `setup start-space`。
+任务实际走哪种由第 12 步 `setup start-space` 按任务记录（`ingest`）逐个核对，对不上就报 `start_prerequisite_missing`，按提示补 `[scf_plan]` 后先 `setup install --keep`（部署会重新渲染 Collector 的采集计划配置）、再重跑 `setup start-space`。
+只有一种情况 `--keep` 不够：原来整段 `[scf_plan]` 都没开、这次才第一次打开，云账号还没登记（代码包上传会 `skipped`），要另跑一次 `setup init` 登记云账号。
 它按空间里全部 K 线任务判断，包含停用的和种子里 `start: manual` 的任务（内置种子都走市场默认值，不受影响）。
 
 0. （仅 `--wipe`）控制机是装好的状态时先自动备份全部密钥与告警渠道到 `moox.backup`（覆盖已有备份）；控制机没装好时不重新导出，沿用本机已有备份、不覆盖（没有备份才导出线上已有的）。再清空全部主机的部署根与本机操作员身份；

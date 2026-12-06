@@ -301,7 +301,7 @@ func setupStartPrerequisites(manifest *topology.Config, spaceID string, tasks []
 
 // setupStartRetryAfterConfig 是前置条件不满足时的重试办法：配置改完要先重新部署一轮，再启动空间。
 func setupStartRetryAfterConfig(spaceID string) string {
-	return fmt.Sprintf("改完 moox.toml 后先 moox-cli setup install --keep --space-id %s --yes，再重跑 moox-cli setup start-space --space-id %s", spaceID, spaceID)
+	return fmt.Sprintf("改完 moox.toml 后先 moox-cli setup install --keep --space-id %s（不带 --yes 先看预检），再重跑 moox-cli setup start-space --space-id %s", spaceID, spaceID)
 }
 
 // setupStartHistoryNote 是空间有数据集在首次历史补齐时给用户的提示。
