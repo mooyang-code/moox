@@ -2,6 +2,7 @@ package klinecheck
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -9,6 +10,8 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
 	"github.com/mooyang-code/moox/modules/collector/internal/markets"
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
+	"github.com/mooyang-code/moox/modules/collector/schema"
+	"github.com/mooyang-code/moox/packages/seriesset"
 	"github.com/stretchr/testify/require"
 )
 
@@ -62,4 +65,51 @@ func TestStockDailyCheckExpectsTradingDaysAndMergesAcrossWeekends(t *testing.T) 
 	require.Greater(t, year.Expected, 235)
 	require.Less(t, year.Expected, 250)
 	require.Len(t, splitGap(year.Gaps[0], marketdata.FrequencyDay), 1)
+}
+
+// 日线实时采集失败的那一天：到期（北京时间次日 08:00）加允许迟到之后的第一轮自动扫描就发现缺口、建自动补采作业，
+// 不再多等一个周期（到再下一天 08:00 之后）。
+func TestAutoScanCoversADailyBarAtTheFirstScanAfterItIsDue(t *testing.T) {
+	ctx := context.Background()
+	db, err := store.Open(&store.Options{Path: filepath.Join(t.TempDir(), "collector.db")})
+	require.NoError(t, err)
+	require.NoError(t, db.ApplySchema(schema.AllSQL()))
+	t.Cleanup(func() { _ = db.Close() })
+
+	monday := time.Date(2026, 11, 9, 0, 0, 0, 0, time.UTC)
+	tuesday := monday.Add(24 * time.Hour)
+	timeline := staticTimeline{{
+		SpaceID: "stockcn", DatasetID: "ds_1d", Frequency: "1d", EffectiveFrom: monday.Unix(), LatenessS: 90,
+		Series: []seriesset.Series{{SubjectID: "600519.XSHG", SeriesTag: "t"}},
+	}}
+	// 11-10（周二）的日线实时没写进去；之前的已巡检过。
+	rows := &fakeRows{missing: map[string]map[int64]bool{"600519.XSHG": {tuesday.Unix(): true}}}
+	require.NoError(t, db.Backfill().SetWatermark(ctx, "stockcn", "ds_1d", "1d", tuesday))
+	now := tuesday.Add(24*time.Hour + 2*time.Minute + 30*time.Second) // 11-11 00:02:30Z，北京时间 08:02:30
+	clock := func() time.Time { return now }
+	checker := &Checker{Timeline: timeline, Rows: rows, Absences: db.Backfill(), Calendar: markets.TradingBar, Now: clock}
+	b := &Backfiller{Checker: checker, Store: db.Backfill(), Routes: fakeRoutes{}, Now: clock}
+
+	require.NoError(t, b.AutoScan(ctx, "stockcn"))
+	jobs, err := db.Backfill().ActiveJobs(ctx, "stockcn")
+	require.NoError(t, err)
+	require.Len(t, jobs, 1, "到期后的第一轮扫描就发现 11-10 的缺口")
+	_, chunks, err := db.Backfill().GetJob(ctx, jobs[0].JobID)
+	require.NoError(t, err)
+	require.Len(t, chunks, 1)
+	require.Equal(t, tuesday, chunks[0].From)
+}
+
+// 日线分块的应有根数按交易日数，与检查的 tradingBars 一致：跨国庆的 09-28～10-13 墙上 15 天、只有 6 个交易日。
+// 按墙上时间数会让完成行数与补齐限速多算一半，合并分块按 1000 个交易日切时还会超过单块 1000 根的上限而失败。
+func TestStockDailyChunkBarsCountTradingDays(t *testing.T) {
+	from, to := time.Date(2026, 9, 28, 0, 0, 0, 0, time.UTC), time.Date(2026, 10, 13, 0, 0, 0, 0, time.UTC)
+	checker := &Checker{Calendar: markets.TradingBar}
+	bars, _, err := checker.tradingBars("stockcn", marketdata.FrequencyDay, "1d", from, to)
+	require.NoError(t, err)
+	require.Equal(t, 6, bars)
+	chunk := store.BackfillChunk{Frequency: "1d", From: from, To: to}
+	require.Equal(t, bars, (&Backfiller{Checker: checker}).chunkBars("stockcn", chunk))
+	require.Equal(t, 15, barCount(marketdata.FrequencyDay, from, to), "墙上时间 15 天")
+	require.Equal(t, 15, (&Backfiller{Checker: checker}).chunkBars("crypto", chunk), "连续交易的市场每天都是交易日")
 }

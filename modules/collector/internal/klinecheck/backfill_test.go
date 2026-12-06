@@ -6,6 +6,7 @@ import (
 	"errors"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -123,11 +124,21 @@ func newBackfillFixtureAged(t *testing.T, ingest string, age time.Duration) (*Ba
 		rows.missing["BTC-USDT"][base.Add(time.Duration(minute)*time.Minute).Unix()] = true
 	}
 	rows.missing["ETH-USDT"][base.Add(10*time.Minute).Unix()] = true
-	checker := &Checker{Timeline: db.SeriesTimeline(), Rows: rows, Absences: db.Backfill(), Now: func() time.Time { return now }}
+	checker := &Checker{Timeline: db.SeriesTimeline(), Rows: rows, Absences: db.Backfill()}
 	invoker := &healingInvoker{rows: rows}
 	backfiller := &Backfiller{
 		Checker: checker, Store: db.Backfill(), Routes: fakeRoutes{}, Invoker: invoker, BaseCtx: context.Background(), Now: func() time.Time { return now },
 		Functions: func(string) FunctionProvider { return fakeFunctions{} },
+	}
+	// 检查与存储层都读补采的时钟（方法值，每次调用现取 Backfiller.Now）：存储层按分块的改动时间判断复查间隔，
+	// 两套时钟会让“退回后要等一个间隔”测不准；passRecheckDelay 换掉 Backfiller.Now 之后这两处立刻跟上。
+	checker.Now = backfiller.now
+	// 存储层的时钟另加一个每次 +1 毫秒的步进，让连续两次写入的改动时间不同：相同的话分块的改动时间触发器
+	// （`WHEN NEW.c_mtime = OLD.c_mtime`）会把它改写成真实时钟，复查间隔就测不准。补采与检查自己的时钟保持不动，
+	// 否则 alignUp 这类对齐会因为几毫秒的差整段跳一个周期。
+	var storeTicks atomic.Int64
+	db.Backfill().Now = func() time.Time {
+		return backfiller.now().Add(time.Duration(storeTicks.Add(1)) * time.Millisecond)
 	}
 	return backfiller, invoker, rows, base
 }
@@ -363,6 +374,38 @@ func TestAutoScanAdvancesWatermarkOnlyAfterTheJobSucceeds(t *testing.T) {
 	require.Equal(t, len(before), len(after))
 }
 
+// 自动扫描建出作业之后立刻唤醒补采循环：不唤醒的话要等补采循环下一次 1 分钟的对账才认领，
+// 每个缺口白等最多 1 分钟。窗口里没有缺口、没建作业时不唤醒。
+func TestAutoScanWakesTheBackfillLoopOnlyWhenItCreatesAJob(t *testing.T) {
+	backfiller, _, rows, _ := newBackfillFixture(t)
+	ctx := context.Background()
+	woke := 0
+	backfiller.Wake = func() { woke++ }
+
+	require.NoError(t, backfiller.AutoScan(ctx, "crypto"))
+	jobs, err := backfiller.Store.ActiveJobs(ctx, "crypto")
+	require.NoError(t, err)
+	require.Len(t, jobs, 1)
+	require.Equal(t, 1, woke, "建出作业就唤醒一次补采循环")
+
+	// 窗口里没有缺口：推进水位、不建作业、也不唤醒。
+	rows.mu.Lock()
+	rows.missing = map[string]map[int64]bool{"BTC-USDT": {}, "ETH-USDT": {}}
+	rows.mu.Unlock()
+	require.NoError(t, backfiller.Cancel(ctx, jobs[0].JobID))
+	require.NoError(t, backfiller.Tick(ctx, "crypto")) // 结算掉取消的作业，否则同一数据集的扫描被它挡住
+	backfiller.lastScan = nil
+	require.NoError(t, backfiller.AutoScan(ctx, "crypto"))
+	active, err := backfiller.Store.ActiveJobs(ctx, "crypto")
+	require.NoError(t, err)
+	require.Empty(t, active)
+	// 空窗口会推进水位：这一条同时证明扫描真跑过，不是被互斥或扫描间隔跳过了。
+	mark, err := backfiller.Store.Watermark(ctx, "crypto", "ds", "1m")
+	require.NoError(t, err)
+	require.False(t, mark.IsZero(), "没缺口的窗口扫完推进水位")
+	require.Equal(t, 1, woke, "没缺口不建作业，也不唤醒")
+}
+
 func TestAutoScanCatchUpAdvancesOneWindowAtATime(t *testing.T) {
 	backfiller, _, _, base := newBackfillFixture(t)
 	ctx := context.Background()
@@ -377,6 +420,14 @@ func TestAutoScanCatchUpAdvancesOneWindowAtATime(t *testing.T) {
 	require.True(t, jobs[0].AdvanceWatermark)
 	require.Equal(t, "ds", jobs[0].DatasetID)
 	require.Equal(t, "1m", jobs[0].Frequency)
+}
+
+// 改小过允许迟到时，扫描终点按与 [from, 现在) 相交的各段里最大的允许迟到扣：旧段里还没过它自己允许迟到的根不进窗口；
+// 水位越过旧段之后就只按新段扣。
+func TestScanLatenessTakesTheLargestSegmentStillAhead(t *testing.T) {
+	segments := []Segment{{From: 0, To: 1000, LatenessS: 300}, {From: 1000, LatenessS: 30}}
+	require.Equal(t, 300*time.Second, scanLateness(segments, time.Unix(900, 0)))
+	require.Equal(t, 30*time.Second, scanLateness(segments, time.Unix(1000, 0)))
 }
 
 func TestCheckRejectsOversizedRanges(t *testing.T) {
@@ -394,6 +445,14 @@ func step(t *testing.T, backfiller *Backfiller, times int) {
 	}
 }
 
+// passRecheckDelay 把补采的当前时间推过一个复查间隔：自动与手工补缺口的分块复查仍缺、退回之后，
+// 隔 missingRecheckDelay 以上才再认领。夹具里检查与存储层跟着同一个时钟走（见 newBackfillFixtureAged），
+// 所以推进之后退回时间也按这个时钟比较。
+func passRecheckDelay(backfiller *Backfiller) {
+	later := backfiller.now().Add(missingRecheckDelay + time.Minute)
+	backfiller.Now = func() time.Time { return later }
+}
+
 func TestBackfillTreatsASingleBarMissingAtTheSourceAsDoneAndDoesNotResubmitIt(t *testing.T) {
 	backfiller, invoker, _, base := newBackfillFixture(t)
 	ctx := context.Background()
@@ -407,7 +466,8 @@ func TestBackfillTreatsASingleBarMissingAtTheSourceAsDoneAndDoesNotResubmitIt(t 
 	require.NoError(t, err)
 	require.Equal(t, 1, first.Missing, "第一次复查仍缺时只退回重跑")
 	require.Zero(t, first.Absent)
-	// 连续两次缺的一样，才说明行情源没有这根 K 线。
+	// 隔了复查间隔、连续两次缺的一样，才说明行情源没有这根 K 线。
+	passRecheckDelay(backfiller)
 	step(t, backfiller, 2)
 	status, err := backfiller.Status(ctx, jobID)
 	require.NoError(t, err)
@@ -437,7 +497,8 @@ func TestBackfillTreatsASingleBarMissingAtTheSourceAsDoneAndDoesNotResubmitIt(t 
 	require.Equal(t, 1, result.Missing)
 }
 
-// 多根分块补完仍缺一部分：第一次退回重跑，第二次缺的完全一样才确认是行情源没有。
+// 多根分块补完仍缺一部分：第一次退回，隔了复查间隔再跑，第二次缺的完全一样才确认是行情源没有。
+// 间隔之内的调度不重跑它：两次只隔几秒时分不清来源确实没有还是暂时没有。
 func TestBackfillConfirmsMultiBarSourceGapsAfterTwoIdenticalAttempts(t *testing.T) {
 	backfiller, invoker, _, base := newBackfillFixture(t)
 	ctx := context.Background()
@@ -451,8 +512,16 @@ func TestBackfillConfirmsMultiBarSourceGapsAfterTwoIdenticalAttempts(t *testing.
 	require.Equal(t, store.BackfillQueued, chunks[0].Status, "第一次缺失还不能确认，退回重跑")
 	require.NotEmpty(t, chunks[0].Missing)
 
-	step(t, backfiller, 2)
+	step(t, backfiller, 3)
+	require.Len(t, invoker.events, 1, "没过复查间隔不重跑")
 	status, err := backfiller.Status(ctx, jobID)
+	require.NoError(t, err)
+	require.Equal(t, store.BackfillRunning, status.Job.Status, "等复查的分块让作业保持未结束")
+
+	passRecheckDelay(backfiller)
+	step(t, backfiller, 2)
+	require.Len(t, invoker.events, 2)
+	status, err = backfiller.Status(ctx, jobID)
 	require.NoError(t, err)
 	require.Equal(t, store.BackfillSucceeded, status.Job.Status)
 	_, chunks, _ = backfiller.Store.GetJob(ctx, jobID)
@@ -470,7 +539,13 @@ func TestBackfillKeepsRetryingWhileTheMissingBarsChange(t *testing.T) {
 	invoker.healOne = true
 	jobID, _, err := backfiller.Submit(ctx, JobRequest{SpaceID: "crypto", SubjectID: "BTC-USDT", From: base, To: base.Add(time.Hour)}, "manual")
 	require.NoError(t, err)
-	step(t, backfiller, 4)
+	// 缺的三根每次补上一根：前两次复查仍缺（缺的各不相同），各隔一个复查间隔再跑，第三次补齐，再结算作业。
+	for range 3 {
+		step(t, backfiller, 1)
+		passRecheckDelay(backfiller)
+	}
+	step(t, backfiller, 1)
+	require.Len(t, invoker.events, 3)
 	status, err := backfiller.Status(ctx, jobID)
 	require.NoError(t, err)
 	require.Equal(t, store.BackfillSucceeded, status.Job.Status)
@@ -478,6 +553,79 @@ func TestBackfillKeepsRetryingWhileTheMissingBarsChange(t *testing.T) {
 	require.NoError(t, err)
 	require.Zero(t, result.Missing)
 	require.Zero(t, result.Absent, "补齐的 K 线不会被记为行情源缺失")
+}
+
+// 复查仍缺、退回的分块：自动与手工补缺口隔了复查间隔才再认领；历史补齐、强制重拉、恢复追赶立即重跑
+// （恢复追赶等下去会把全部空间的实时采集多关一个间隔，补的又都是早已定稿的根）。
+func TestRecheckDelayAppliesOnlyToGapJobs(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		source, kind string
+		wait         bool
+	}{
+		{store.BackfillSourceAuto, store.BackfillKindGap, true},
+		{store.BackfillSourceManual, store.BackfillKindGap, true},
+		{store.BackfillSourceCatchup, store.BackfillKindGap, false},
+		{store.BackfillSourceSeed, store.BackfillKindGap, false},
+		{store.BackfillSourceManual, store.BackfillKindForce, false},
+		{store.BackfillSourceCloseRefetch, store.BackfillKindForce, false},
+	} {
+		t.Run(tc.source+"_"+tc.kind, func(t *testing.T) {
+			backfiller, _, _, base := newBackfillFixture(t)
+			job := store.BackfillJob{JobID: "job", SpaceID: "crypto", Source: tc.source, Kind: tc.kind, DatasetID: "ds", Frequency: "1m", From: base, To: base.Add(time.Hour)}
+			chunk := store.BackfillChunk{DatasetID: "ds", Frequency: "1m", SubjectID: "BTC-USDT", From: base, To: base.Add(time.Hour), ChunkID: "c1"}
+			require.NoError(t, backfiller.Store.CreateJob(ctx, job, []store.BackfillChunk{chunk}))
+			first, err := backfiller.claimChunksFromJob(ctx, job, 1)
+			require.NoError(t, err)
+			require.Len(t, first, 1)
+			require.NoError(t, backfiller.Store.RequeueChunk(ctx, first[0].ID, first[0].Attempts, "60-120", "1 bars are still missing after the backfill"))
+
+			again, err := backfiller.claimChunksFromJob(ctx, job, 1)
+			require.NoError(t, err)
+			if !tc.wait {
+				require.Len(t, again, 1, "不等复查间隔")
+				return
+			}
+			require.Empty(t, again, "没过复查间隔不再认领")
+			passRecheckDelay(backfiller)
+			again, err = backfiller.claimChunksFromJob(ctx, job, 1)
+			require.NoError(t, err)
+			require.Len(t, again, 1)
+		})
+	}
+}
+
+// 生产路径是补位（Refill）：分块执行完立刻认领下一块，复查仍缺、刚退回的分块不能被这次补位马上重领，
+// 否则两次取数只隔几秒，缺的一样就写进永久的行情源缺失。
+func TestRefillDoesNotReclaimAChunkWaitingForTheRecheckDelay(t *testing.T) {
+	backfiller, invoker, _, base := newBackfillFixture(t)
+	backfiller.Refill = true
+	invoker.noWrite = true
+	ctx := context.Background()
+	request := Request{SpaceID: "crypto", SubjectID: "ETH-USDT", From: base, To: base.Add(time.Hour)}
+	jobID, chunks, err := backfiller.Submit(ctx, JobRequest{SpaceID: "crypto", SubjectID: "ETH-USDT", From: base, To: base.Add(time.Hour)}, "auto")
+	require.NoError(t, err)
+	require.Equal(t, 1, chunks)
+
+	step(t, backfiller, 1)
+	require.Len(t, invoker.events, 1, "补位不会马上重领等复查的分块")
+	_, stored, err := backfiller.Store.GetJob(ctx, jobID)
+	require.NoError(t, err)
+	require.Equal(t, store.BackfillQueued, stored[0].Status)
+	require.Equal(t, 1, stored[0].Attempts)
+	waiting, err := backfiller.Check(ctx, request)
+	require.NoError(t, err)
+	require.Zero(t, waiting.Absent, "还没确认行情源缺失")
+
+	passRecheckDelay(backfiller)
+	step(t, backfiller, 2)
+	require.Len(t, invoker.events, 2)
+	status, err := backfiller.Status(ctx, jobID)
+	require.NoError(t, err)
+	require.Equal(t, store.BackfillSucceeded, status.Job.Status)
+	confirmed, err := backfiller.Check(ctx, request)
+	require.NoError(t, err)
+	require.Equal(t, 1, confirmed.Absent, "隔开之后两次缺的一样，确认行情源没有")
 }
 
 func TestBackfillRetryRerunsFailedChunks(t *testing.T) {
@@ -509,8 +657,10 @@ func TestBackfillTreatsSourceEmptyFailureOfASingleBarAsAbsent(t *testing.T) {
 	request := JobRequest{SpaceID: "crypto", SubjectID: "ETH-USDT", From: base, To: base.Add(time.Hour)}
 	jobID, _, err := backfiller.Submit(ctx, request, "manual")
 	require.NoError(t, err)
-	// 两次执行缺的一样才记缺失，第三次调度结算作业。
-	step(t, backfiller, 2)
+	// 隔了复查间隔、两次执行缺的一样才记缺失，第三次调度结算作业。
+	step(t, backfiller, 1)
+	passRecheckDelay(backfiller)
+	step(t, backfiller, 1)
 	require.NoError(t, backfiller.Tick(ctx, "crypto"))
 	status, err := backfiller.Status(ctx, jobID)
 	require.NoError(t, err)

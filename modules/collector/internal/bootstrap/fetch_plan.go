@@ -281,6 +281,8 @@ func registerFetchPlanManager(cfg *Config, dbm *store.Store, process *Runtime, r
 			}
 		},
 	})
+	// 自动扫描建出作业后立刻唤醒补采循环去认领，与推送缺期立即补采同一个唤醒。
+	backfiller.Wake = backfills.Wake
 	// 推送采集某一期没提交成功（例如到存储机的链路一时超时）时立即补这一期，不等自动补采每 5 分钟的扫描。
 	// 与补采循环同样的前提：系统在运行、空间没有手工暂停。
 	stream.SetPeriodGapHandler(func(spaceID, datasetID, frequency string, period time.Time) {

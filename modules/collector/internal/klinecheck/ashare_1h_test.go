@@ -109,7 +109,8 @@ func TestStockCN1hAutoScanAndHealthNoFalseLagAcrossLunchAndWeekend(t *testing.T)
 	checker := &Checker{Timeline: timeline, Rows: &fakeRows{}, Absences: db.Backfill(), Calendar: markets.TradingBar, Now: clock}
 	b := &Backfiller{Checker: checker, Store: db.Backfill(), Routes: fakeRoutes{}, Now: clock}
 
-	// 1. 午休扫描：单次巡检窗口按 1h 追赶，首轮从 01:30Z 推进到 02:30Z，次轮推进到 03:30Z（覆盖 01:30Z 与 02:30Z 两根上午线），之后健康度滞后为 0。
+	// 1. 午休扫描：扫描终点是午休里的 UTC 整点 04:00Z，落后超过一个窗口，按 1h 追赶：首轮从 01:30Z 推进到 02:30Z，
+	// 次轮从 02:25Z（向前重叠 5 分钟）推进到 03:25Z，覆盖 01:30Z 与 02:30Z 两根上午线，之后健康度滞后为 0。
 	require.NoError(t, b.AutoScan(context.Background(), "stockcn"))
 	mark, err := db.Backfill().Watermark(context.Background(), "stockcn", "ds_1h", "1h")
 	require.NoError(t, err)
@@ -118,16 +119,16 @@ func TestStockCN1hAutoScanAndHealthNoFalseLagAcrossLunchAndWeekend(t *testing.T)
 	require.NoError(t, b.AutoScan(context.Background(), "stockcn"))
 	mark, err = db.Backfill().Watermark(context.Background(), "stockcn", "ds_1h", "1h")
 	require.NoError(t, err)
-	require.Equal(t, time.Date(2026, 10, 16, 3, 30, 0, 0, time.UTC), mark)
+	require.Equal(t, time.Date(2026, 10, 16, 3, 25, 0, 0, time.UTC), mark)
 	health, err := Health(context.Background(), timeline, db.Backfill(), "stockcn", now)
 	require.NoError(t, err)
 	require.Len(t, health, 1)
 	require.Equal(t, time.Duration(0), health[0].InspectLag)
 	require.Equal(t, HealthOK, health[0].Level)
 
-	// 2. 周五收盘后 16:02:30 CST (08:02:30Z) 扫描：水位应覆盖 06:00Z 推进到 07:00Z；周六检查滞后仍为 0。
+	// 2. 周五 15:00 收盘后的第一轮扫描（15:02:30 CST，07:02:30Z）就覆盖最后一根 06:00Z，水位推进到 07:00Z；周六检查滞后仍为 0。
 	require.NoError(t, db.Backfill().SetWatermark(context.Background(), "stockcn", "ds_1h", "1h", time.Date(2026, 10, 16, 6, 0, 0, 0, time.UTC)))
-	now = time.Date(2026, 10, 16, 8, 2, 30, 0, time.UTC)
+	now = time.Date(2026, 10, 16, 7, 2, 30, 0, time.UTC)
 	require.NoError(t, b.AutoScan(context.Background(), "stockcn"))
 	mark, err = db.Backfill().Watermark(context.Background(), "stockcn", "ds_1h", "1h")
 	require.NoError(t, err)
