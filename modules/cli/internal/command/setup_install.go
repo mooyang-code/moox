@@ -828,14 +828,7 @@ func executeSetupInstallStep(cmd *cobra.Command, deps setupDeps, snapshot *setup
 		if state != nil {
 			state.scfPlan = summary
 		}
-		if summary == nil || len(summary.Spaces) == 0 {
-			return nil
-		}
-		// 代码包这一步只有成功与失败两种结果：云账号只在 moox.toml 里配、不入库，没有"等登记"这种中间态。
-		if summary.Status == "failed" {
-			return fmt.Errorf("scf_package_failed: %s", summary.Spaces[0].Warning)
-		}
-		return nil
+		return scfPackageFailure(summary, snapshot.Manifest)
 	}
 	return fmt.Errorf("unknown install step %s", step.Kind)
 }
