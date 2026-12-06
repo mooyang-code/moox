@@ -4,9 +4,9 @@ import (
 	"context"
 	"fmt"
 	"html"
-	"unicode/utf8"
 
 	pb "github.com/mooyang-code/moox/modules/admin/proto/admingen"
+	"github.com/mooyang-code/moox/packages/security"
 	"trpc.group/trpc-go/trpc-go"
 )
 
@@ -36,25 +36,8 @@ func BuildSafeUserInfo(user *User) *pb.UserInfo {
 	}
 }
 
-// maxCredentialFieldBytes 与录入页写进 moox.toml 的上限一致（configinit 的 checkText）。
-const maxCredentialFieldBytes = 512
-
-// ValidateStringFormat 验证字符串格式：非空、不超过 512 字节、是合法 UTF-8、不含控制字符与换行。
-// 规则与首次录入页写进 moox.toml 的 checkText 一致：录入页允许的用户名，登录时也必须能用。
+// ValidateStringFormat 验证字符串格式：去掉首尾空白后非空、不超过 512 字节、是合法 UTF-8、不含控制字符与换行。
+// 规则由公共包统一持有：录入配置、建管理员、登录三处必须同一口径，否则配置里写得进去的用户名登录时会被拒。
 func ValidateStringFormat(value, fieldName string) error {
-	if value == "" {
-		return fmt.Errorf("%s不能为空", fieldName)
-	}
-	if len(value) > maxCredentialFieldBytes {
-		return fmt.Errorf("%s超过 %d 字节", fieldName, maxCredentialFieldBytes)
-	}
-	if !utf8.ValidString(value) {
-		return fmt.Errorf("%s不是合法的 UTF-8 文本", fieldName)
-	}
-	for _, r := range value {
-		if r < 0x20 || r == 0x7f {
-			return fmt.Errorf("%s含有控制字符或换行", fieldName)
-		}
-	}
-	return nil
+	return security.ValidateTextField(value, fieldName)
 }
