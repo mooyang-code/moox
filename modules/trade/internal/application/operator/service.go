@@ -595,12 +595,6 @@ func (s *Service) manualProgress(ctx context.Context, action *store.OperatorActi
 	return progress, nil
 }
 
-// Recover the durable child before cancellation or fresh market-data work. Place
-// is idempotent and compares the complete client spec, including operator owner.
-func (s *Service) recoverManualChild(ctx context.Context, action store.OperatorActionRecord, command ManualOrderCommand) (ManualOrderResult, bool, error) {
-	return s.recoverChild(ctx, action, command, true)
-}
-
 func (s *Service) recoverChild(ctx context.Context, action store.OperatorActionRecord, command ManualOrderCommand, advance bool) (result ManualOrderResult, handled bool, retErr error) {
 	var trustedChild *store.OrderRecord
 	persistedAction := action
