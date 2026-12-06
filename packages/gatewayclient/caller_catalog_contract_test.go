@@ -78,10 +78,22 @@ func TestInternalGatewayCallersAreAllowedInCatalog(t *testing.T) {
 		}
 	}
 
+	// packages/report 是各组件的指标上报，调用方随所在组件变化：除 host-agent（主机快照走 SyncHostAgent）、
+	// 因子引擎与归档 worker（由管理端代报）外的全部组件；logcenter 不引入 logship，自己建网关客户端交给它。
+	var reportCallers []string
+	for _, component := range catalog.Components {
+		if !slices.Contains([]string{"host-agent", "factor-engine", "archive-worker"}, component.ID) {
+			reportCallers = append(reportCallers, component.ID)
+		}
+	}
+
 	// 每个内部调用文件的提取规则：文件内直接调 gateway.Invoke / Forward 或经本地辅助函数调 Invoke / Forward。
 	specs := map[string]gatewayCallSiteSpec{
 		"packages/logship/logship.go": {
 			methodCallers: map[string][]string{"Ingest": logshipCallers},
+		},
+		"packages/report/handler.go": {
+			methodCallers: map[string][]string{"ReportMetrics": reportCallers},
 		},
 		"modules/archive/internal/bootstrap/datasets.go": {
 			caller: "archive-mgr",

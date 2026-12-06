@@ -8,7 +8,6 @@ import (
 	"github.com/mooyang-code/moox/modules/monitor/internal/domain"
 	"github.com/mooyang-code/moox/modules/monitor/internal/store"
 	"github.com/mooyang-code/moox/modules/monitor/schema"
-	"github.com/mooyang-code/moox/packages/events/eventpb"
 	metricspb "github.com/mooyang-code/moox/packages/metricspb"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -26,7 +25,7 @@ func TestIngestRecordsReadinessLifecycleDelegatesAndBoots(t *testing.T) {
 	catalog := NewCatalog(messages)
 	now := time.Now().UTC().Truncate(time.Second)
 	report := func(id string, at time.Time, boot string, ready bool, stage string) {
-		_, err := messages.CommitIngest(t.Context(), &eventpb.EventMessage{EventId: id, OccurredAt: at.UnixMilli()}, &metricspb.MetricReport{
+		err := messages.CommitIngest(t.Context(), at, &metricspb.MetricReport{
 			ServiceName: "factor-mgr", InstanceId: "factor-mgr@control", NodeId: "control", BootId: boot,
 			Ready: proto.Bool(ready), NotReadyReason: map[bool]string{false: "数据库不可用"}[ready],
 			Lifecycle: &metricspb.ModuleLifecycle{Stage: stage},

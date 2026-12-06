@@ -57,7 +57,6 @@ components:
     config_files:
       - from: modules/admin/config/app.yaml
       - from: modules/admin/config/trpc_go.yaml
-    after: [eventbus]
     # 9527 是浏览器入口（HTTPS、静态页面与根证书下载），由 Admin 自己监听。
     ports:
       - 9527
@@ -214,8 +213,7 @@ components:
     config_files:
       - from: modules/monitor/config/app.yaml
       - from: modules/monitor/config/trpc_go.yaml
-    after: [host-gateway, eventbus]
-    credentials: ["eventbus:monitor-observability"]
+    after: [host-gateway]
     health:
       port: 11409
     services:
@@ -223,6 +221,8 @@ components:
         port: 11410
         console_name: monitor
         space_policy: global
+        # 指标上报（ReportMetrics）的快照上限是 16 MiB（packages/report 的 MaxUncompressedBytes），另留 1 MiB 给上报里的其他字段。
+        max_body_bytes: 17825792
         methods:
           - name: GetHealthOverview
             read_only: true
@@ -254,6 +254,27 @@ components:
             # 带着主机快照写入 Monitor 并拉回告警渠道；按上报 ID 去重，重发安全。
             idempotent: true
             callers: [host-agent]
+            operators: []
+          # 全部常驻组件经 packages/report 每 30 秒上报一次指标（Monitor 自己也是调用方；因子引擎、归档 worker 由管理端代报，
+          # 云函数不上报）。各项按键写入，重发安全；时限与上报方每一轮的 10 秒对齐，留给带宽小的主机。
+          - name: ReportMetrics
+            idempotent: true
+            timeout_ms: 10000
+            callers:
+              - host-gateway
+              - admin
+              - eventbus
+              - monitor
+              - logcenter
+              - collector
+              - collector-stream
+              - factor-mgr
+              - archive-mgr
+              - strategy
+              - storage-primary
+              - storage-view
+              - egress-proxy
+              - trade
             operators: []
           - name: MuteAlerts
             operators: [moox-cli]

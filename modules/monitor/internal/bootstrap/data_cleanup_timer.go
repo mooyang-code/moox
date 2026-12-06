@@ -21,7 +21,6 @@ type monitorDataCleanupOps struct {
 	retention    time.Duration
 	now          func() time.Time
 	deleteAlerts func(context.Context, time.Time) error
-	pruneDedupe  func(context.Context, time.Time) error
 	pruneSeries  func(context.Context, time.Time) error
 	// pruneArrivals 按 monmetrics.BarArrivalRetention 清理数据链路逐根到达记录（按到达时间）。
 	pruneArrivals func(context.Context, time.Time) error
@@ -39,11 +38,6 @@ func runMonitorDataCleanup(ctx context.Context, ops monitorDataCleanupOps) error
 	if ops.deleteAlerts != nil {
 		if err := ops.deleteAlerts(ctx, cutoff); err != nil {
 			errs = append(errs, fmt.Errorf("delete monitor alert events: %w", err))
-		}
-	}
-	if ops.pruneDedupe != nil {
-		if err := ops.pruneDedupe(ctx, now); err != nil {
-			errs = append(errs, fmt.Errorf("prune metric message dedupe: %w", err))
 		}
 	}
 	if ops.pruneSeries != nil {
@@ -104,10 +98,6 @@ func buildMonitorDataCleanupOps(cfg *config.Config, runtime *Runtime) monitorDat
 		}
 	}
 	if runtime != nil && runtime.MetricStores != nil && runtime.MetricStores.Messages != nil {
-		ops.pruneDedupe = func(ctx context.Context, now time.Time) error {
-			_, err := runtime.MetricStores.Messages.PruneDedupe(ctx, now)
-			return err
-		}
 		ops.pruneSeries = func(ctx context.Context, now time.Time) error {
 			var registered []monmetrics.ReporterDeployment
 			if runtime.Repositories != nil && runtime.Repositories.Topology != nil {

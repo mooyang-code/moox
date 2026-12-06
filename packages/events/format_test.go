@@ -97,15 +97,13 @@ func TestFormatDigestDeterministicAndSensitiveToSchemaChanges(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEqual(t, baseMsg, changedPkg, "事件负载换包必须改变事件消息摘要")
 
-	// 3. 只改 Stream 的容量、保留期、描述或消费者的可删除权限等运行参数，拓扑摘要必须不变。
+	// 3. 只改 Stream 的容量、保留期、描述等运行参数，拓扑摘要必须不变。
 	tunedStreams := Streams()
 	tunedStreams[0].MaxAge *= 2
 	tunedStreams[0].MaxBytes *= 4
 	tunedStreams[0].Description = "adjusted runtime description"
-	tunedConsumers := Consumers()
-	tunedConsumers[0].deletable = !tunedConsumers[0].deletable
-	require.Equal(t, baseTopo, TopologyFormatDigestFromSpecs(tunedStreams, tunedConsumers),
-		"只调整 Stream 容量/保留期/描述或消费者权限参数不应改变拓扑摘要")
+	require.Equal(t, baseTopo, TopologyFormatDigestFromSpecs(tunedStreams, Consumers()),
+		"只调整 Stream 容量/保留期/描述不应改变拓扑摘要")
 
 	// 4. 改 Stream 名称、主题或保留策略（WorkQueue）必须改变 EventBus 拓扑摘要。
 	renamedStreams := Streams()

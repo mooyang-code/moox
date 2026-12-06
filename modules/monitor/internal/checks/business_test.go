@@ -17,7 +17,6 @@ import (
 	"github.com/mooyang-code/moox/modules/monitor/internal/store"
 	"github.com/mooyang-code/moox/modules/monitor/schema"
 	"github.com/mooyang-code/moox/packages/events"
-	"github.com/mooyang-code/moox/packages/events/eventpb"
 	metricspb "github.com/mooyang-code/moox/packages/metricspb"
 	"github.com/mooyang-code/moox/packages/report"
 	"github.com/mooyang-code/moox/packages/servicecatalog"
@@ -351,7 +350,7 @@ func commitSeriesForTest(t *testing.T, messages *monmetrics.MetricMessageStore, 
 		})
 	}
 	report := &metricspb.MetricReport{ServiceName: service, InstanceId: service + "@node", BootId: "boot"}
-	_, err := messages.CommitIngest(t.Context(), &eventpb.EventMessage{EventId: eventID}, report, samples)
+	err := messages.CommitIngest(t.Context(), time.Now(), report, samples)
 	require.NoError(t, err)
 }
 
@@ -749,9 +748,9 @@ func latenessPolicy(lateness time.Duration) config.RealtimeTimeSeriesPolicy {
 	}}
 }
 
-// 观测输入（Monitor 的 EventBus 观测消费者）中断期间：依赖服务指标的检查冻结，既不新增"已停止上报"告警，
-// 也只留一条"观测输入"检查说明原因；刚恢复的宽限期内同样冻结，宽限结束后恢复判定。
-func TestBusinessFreshnessReporterFreezesObservationChecksWhileIngestIsDown(t *testing.T) {
+// Monitor 刚启动（启动冻结期内）：库里的上报都是停机前的旧值，依赖它们的检查冻结，既不新增"已停止上报"告警，
+// 也不删除已有检查；冻结结束后上报方仍然没有样本，才判停止上报。
+func TestBusinessFreshnessReporterFreezesChecksRightAfterMonitorStarts(t *testing.T) {
 	manager, repositories := openBusinessStore(t)
 	now := time.Now().UTC().Truncate(time.Second)
 	query, err := store.WithDatabase(manager, func(db *gorm.DB) *monmetrics.QueryService {
@@ -762,32 +761,21 @@ func TestBusinessFreshnessReporterFreezesObservationChecksWhileIngestIsDown(t *t
 	})
 	require.NoError(t, err)
 	seedBusinessTopology(t, repositories, "node-a", "collector", true)
-	// 观测输入中断前就有的旧检查：冻结期间不删除。
+	// Monitor 停机前就有的旧检查：冻结期间不删除。
 	seedCheckRow(t, repositories, "crypto", "dataset:collector:old:1m", true)
 
-	state := ObservationState{Suspended: true, Reason: "eventbus unreachable"}
+	frozen := true
 	run := NewBusinessReporter(&monitorobservability.Builder{Metrics: query, Topology: repositories.Topology},
-		repositories, testApplier(repositories), func(time.Time) ObservationState { return state }, 30*time.Second)
+		repositories, testApplier(repositories), func(time.Time) bool { return frozen }, 30*time.Second)
 	const reporterCheck = "reporter:node-a:collector"
 
-	// 观测消费者没连上：上报方已经 10 分钟没样本，但这是因为输入断了，不判定；"观测输入"检查失败并带上原因。
+	// 启动冻结期内：上报方已经 10 分钟没样本，但这是 Monitor 停机造成的，不判定。
 	require.NoError(t, run(t.Context()))
-	require.Nil(t, checkRow(t, repositories, events.SystemSpaceID, reporterCheck), "观测输入中断期间不能判定上报方停止上报")
-	ingest := checkRow(t, repositories, events.SystemSpaceID, ObservationIngestCheckID)
-	require.NotNil(t, ingest)
-	require.Equal(t, domain.CheckStatusDown, ingest.Status)
-	require.Contains(t, ingest.Reason, "观测输入中断")
-	require.Equal(t, "eventbus unreachable", ingest.RawError)
+	require.Nil(t, checkRow(t, repositories, events.SystemSpaceID, reporterCheck), "启动冻结期内不能判定上报方停止上报")
 	require.NotNil(t, checkRow(t, repositories, "crypto", "dataset:collector:old:1m"), "冻结期间旧检查不删除")
 
-	// 刚重新连上、还在宽限期内：输入已恢复（观测输入检查通过），超时判定继续冻结，等上报方补上样本。
-	state = ObservationState{Suspended: true, Ready: true}
-	require.NoError(t, run(t.Context()))
-	require.Nil(t, checkRow(t, repositories, events.SystemSpaceID, reporterCheck), "恢复宽限期内仍然冻结")
-	require.Equal(t, domain.CheckStatusOK, checkRow(t, repositories, events.SystemSpaceID, ObservationIngestCheckID).Status)
-
-	// 宽限结束，上报方仍然没有样本：这时才是真正的"已停止上报"。
-	state = ObservationState{Ready: true}
+	// 冻结结束，上报方仍然没有样本：这时才是真正的"已停止上报"。
+	frozen = false
 	require.NoError(t, run(t.Context()))
 	row := checkRow(t, repositories, events.SystemSpaceID, reporterCheck)
 	require.NotNil(t, row)
@@ -795,9 +783,9 @@ func TestBusinessFreshnessReporterFreezesObservationChecksWhileIngestIsDown(t *t
 	require.Equal(t, reporterReasonText("stale"), row.Reason)
 }
 
-// V3 复现：K 线新鲜度的视图摘要依赖经 EventBus 入库的 storage-view 指标，快照超过 1 分钟后判逾期会退回当前时间；
-// 观测输入断开或处于恢复宽限期时，K 线新鲜度必须一并冻结，不能把未收到新快照误报成“整体停止更新”。
-func TestBusinessFreshnessReporterFreezesKlineChecksWhileIngestIsDown(t *testing.T) {
+// K 线新鲜度读的是 storage-view 上报的视图摘要，快照超过 1 分钟后判逾期会退回当前时间；
+// Monitor 刚启动、摘要还是停机前的旧值时，K 线新鲜度必须一并冻结，不能误报成“整体停止更新”。
+func TestBusinessFreshnessReporterFreezesKlineChecksRightAfterMonitorStarts(t *testing.T) {
 	manager, repositories := openBusinessStore(t)
 	now := time.Date(2026, 9, 8, 10, 0, 30, 0, time.UTC)
 	labels := `{"space_id":"crypto","dataset_id":"dataset","freq":"1m"}`
@@ -817,73 +805,43 @@ func TestBusinessFreshnessReporterFreezesKlineChecksWhileIngestIsDown(t *testing
 		Enabled: true, SpaceID: "crypto", DatasetID: "dataset", Frequency: "1m", MarketID: "crypto", Lateness: 2 * time.Minute,
 	}}, 20)
 	currentNow := now
-	state := ObservationState{Ready: true}
+	frozen := false
 	run := NewBusinessReporter(
 		&monitorobservability.Builder{Metrics: query, Topology: repositories.Topology, Now: func() time.Time { return currentNow }},
 		repositories,
 		testApplier(repositories),
-		func(time.Time) ObservationState { return state },
+		func(time.Time) bool { return frozen },
 		30*time.Second,
 		evaluator,
 	)
 	const klineCheckID = "kline_freshness:crypto:dataset:1m"
 
-	// 初始观测正常：K 线检查通过。
+	// Monitor 停机前：K 线检查通过。
 	require.NoError(t, run(t.Context()))
 	row := checkRow(t, repositories, "crypto", klineCheckID)
 	require.NotNil(t, row)
 	require.Equal(t, domain.CheckStatusOK, row.Status)
 	require.Zero(t, row.FailureCount)
 
-	// 5 分钟后观测输入断开：库里的 storage-view 摘要仍停在 t0（距今超过 1 分钟快照宽限，按当前时间已超过 2 分钟允许迟到），
-	// 但此时观测输入中断，K 线检查必须保持冻结，不得误报为“整体停止更新”。
+	// 停机 5 分钟后重新启动：库里的 storage-view 摘要仍停在 t0（按当前时间已超过 2 分钟允许迟到），
+	// 但还在启动冻结期内，K 线检查必须保持原状态，不得误报为“整体停止更新”。
 	currentNow = now.Add(5 * time.Minute)
-	state = ObservationState{Suspended: true, Reason: "eventbus unreachable"}
+	frozen = true
 	require.NoError(t, run(t.Context()))
 	row = checkRow(t, repositories, "crypto", klineCheckID)
-	require.NotNil(t, row, "观测输入中断时冻结 K 线检查，不得删除")
-	require.Equal(t, domain.CheckStatusOK, row.Status, "观测输入中断时 K 线检查不得误报停止更新")
+	require.NotNil(t, row, "启动冻结期内 K 线检查不得删除")
+	require.Equal(t, domain.CheckStatusOK, row.Status, "启动冻结期内 K 线检查不得误报停止更新")
 	require.Zero(t, row.FailureCount)
-	ingest := checkRow(t, repositories, events.SystemSpaceID, ObservationIngestCheckID)
-	require.NotNil(t, ingest)
-	require.Equal(t, domain.CheckStatusDown, ingest.Status)
 
-	// 观测刚重连，仍在恢复宽限期内：继续冻结。
-	currentNow = now.Add(6 * time.Minute)
-	state = ObservationState{Suspended: true, Ready: true}
-	require.NoError(t, run(t.Context()))
-	row = checkRow(t, repositories, "crypto", klineCheckID)
-	require.NotNil(t, row)
-	require.Equal(t, domain.CheckStatusOK, row.Status, "恢复宽限期内 K 线检查继续冻结")
-	require.Zero(t, row.FailureCount)
-	require.Equal(t, domain.CheckStatusOK, checkRow(t, repositories, events.SystemSpaceID, ObservationIngestCheckID).Status)
-
-	// 宽限期结束后快照依然落后：此时恢复判定并报出停止更新。
-	currentNow = now.Add(7 * time.Minute)
-	state = ObservationState{Ready: true}
+	// 冻结结束后快照依然落后（storage-view 一直没报上来）：此时恢复判定并报出停止更新。
+	currentNow = now.Add(8 * time.Minute)
+	frozen = false
 	require.NoError(t, run(t.Context()))
 	row = checkRow(t, repositories, "crypto", klineCheckID)
 	require.NotNil(t, row)
 	require.Equal(t, domain.CheckStatusDown, row.Status)
 	require.True(t, strings.HasPrefix(row.Reason, "整体停止更新"), row.Reason)
 	require.Equal(t, 1, row.FailureCount)
-}
-
-func TestObservationIndependentChecksKeepRunning(t *testing.T) {
-	require.True(t, ObservationIndependent(ObservationIngestCheckID), ObservationIngestCheckID)
-	for _, id := range []string{
-		"kline_freshness:crypto:1m",
-		"kline_freshness:task_result_inventory",
-		"reporter:node-a:collector",
-		"ready:node-a:collector",
-		"restart:node-a:collector",
-		"dataset:storage:ds:1m",
-		"balance:trade",
-		"data_delivery:storage",
-		"attention:trade:auto_paused",
-	} {
-		require.False(t, ObservationIndependent(id), id)
-	}
 }
 
 // 策略实例因上游历史补齐暂停（enabled=-1）：不生成数据集新鲜度检查；原来在告警的检查本轮没有事实，按“不再检查”删除并推恢复。
@@ -925,7 +883,7 @@ func TestReporterExpectationUsesStableDeploymentIdentity(t *testing.T) {
 	result, ok := latestResult(t, repos, "mooxsys", id)
 	require.True(t, ok)
 	require.False(t, result.Success, "登记了部署就要求上报：从没上报过按停止上报处理")
-	_, err = messages.CommitIngest(t.Context(), &eventpb.EventMessage{EventId: "factor-mgr-1", OccurredAt: now.UnixMilli()}, &metricspb.MetricReport{ServiceName: "factor-mgr", NodeId: "control", InstanceId: "factor-mgr@control", BootId: "boot-1"}, nil)
+	err = messages.CommitIngest(t.Context(), now, &metricspb.MetricReport{ServiceName: "factor-mgr", NodeId: "control", InstanceId: "factor-mgr@control", BootId: "boot-1"}, nil)
 	require.NoError(t, err)
 	require.NoError(t, run(t.Context()))
 	result, _ = latestResult(t, repos, "mooxsys", id)
@@ -976,7 +934,7 @@ func TestBusinessFreshnessSkipsKlineChecksWhileCollectorHalted(t *testing.T) {
 		Deployments: []domain.TopologyDeployment{{HostID: "control", ComponentID: "collector", Status: "enabled"}},
 	}))
 	report := func(stage string) {
-		_, err := messages.CommitIngest(t.Context(), &eventpb.EventMessage{EventId: "collector-" + stage, OccurredAt: now.UnixMilli()},
+		err := messages.CommitIngest(t.Context(), now,
 			&metricspb.MetricReport{ServiceName: "collector", NodeId: "control", InstanceId: "collector@control", BootId: "boot-1",
 				Lifecycle: &metricspb.ModuleLifecycle{Stage: stage}}, nil)
 		require.NoError(t, err)

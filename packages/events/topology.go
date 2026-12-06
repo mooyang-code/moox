@@ -11,10 +11,9 @@ import (
 
 // Stream 名。
 const (
-	StreamStorage       = "MOOX_STORAGE"
-	StreamObservability = "MOOX_OBSERVABILITY"
-	StreamTrade         = "MOOX_TRADE"
-	StreamCollector     = "MOOX_COLLECTOR"
+	StreamStorage   = "MOOX_STORAGE"
+	StreamTrade     = "MOOX_TRADE"
+	StreamCollector = "MOOX_COLLECTOR"
 )
 
 // StreamSpec 是一个 Stream 的参数。存储一律是文件、满了丢最旧的、去重窗口 2 分钟，这几项不再逐个声明。
@@ -39,7 +38,6 @@ var streamSpecs = []StreamSpec{
 		// 按每天几万条估，72 小时在几百 MB 量级；上限 2 GiB 留足余量。
 		Description: "Storage 的周期完成与 View 就绪事件",
 	},
-	{Name: StreamObservability, MaxAge: 24 * time.Hour, MaxBytes: 128 << 20, Description: "各服务的指标快照"},
 	// 自动交易只消费按会话限定的目标权重；工作队列保证一条目标只被 Trade 处理一次。
 	{Name: StreamTrade, WorkQueue: true, MaxAge: 168 * time.Hour, MaxBytes: 128 << 20, Description: "策略发给 Trade 的目标权重"},
 	// Collector 发布的元数据事件（不带行情数据）：K 线于周期结束后被补写、标的即将下架。
@@ -66,8 +64,6 @@ func Streams() []StreamSpec {
 type DurableConsumer struct {
 	name   string
 	events []Event
-	// deletable 为真时消费者所属角色可以删掉它（配置冲突时删了重建）。
-	deletable bool
 }
 
 func declareConsumer(name string, events ...Event) DurableConsumer {
@@ -88,7 +84,6 @@ func (c DurableConsumer) WithName(name string) DurableConsumer {
 	return c
 }
 
-func (c DurableConsumer) Deletable() bool { return c.deletable }
 func (c DurableConsumer) Events() []Event { return append([]Event(nil), c.events...) }
 
 // Stream 返回消费者所在的 Stream（声明的事件必须同属一个 Stream）。
@@ -108,15 +103,9 @@ func (c DurableConsumer) FilterSubjects() []string {
 	return out
 }
 
-// 各模块的持久消费者。
+// 各模块的持久消费者。观测数据不走 EventBus：服务指标由各组件经网关调 Monitor 的 ReportMetrics，
+// 主机快照随 HostAgent 拉取主机策略那次 RPC 报给 Monitor，日志直接上报日志中心。
 var (
-	// MonitorObservabilityConsumer 是 Monitor 收各服务指标快照的消费者；过滤条件变了 Monitor 会删掉重建。
-	// 主机快照不走 EventBus：HostAgent 随拉取主机策略那次 RPC 报给 Monitor；日志直接上报日志中心，也不走 EventBus。
-	MonitorObservabilityConsumer = DurableConsumer{
-		name:      "monitor_observability_ingest_v1",
-		events:    []Event{ObservabilityMetricsSnapshotReported},
-		deletable: true,
-	}
 	FactorPeriodConsumer      = declareConsumer("factor_collector_period_v1", DatasetPeriodCompleted)
 	FactorBackfilledConsumer  = declareConsumer("factor_kline_backfilled_v1", CollectorKlineBackfilled)
 	StrategyViewReadyConsumer = declareConsumer("strategy_view_data_ready_v1", ViewDataReady)
@@ -147,9 +136,6 @@ type Role struct {
 // Roles 是全部 EventBus 账号。
 var Roles = []Role{
 	{Username: "eventbus-internal-admin", File: "internal-admin", SecretKey: "eventbus_internal_admin", Admin: true},
-	// 各服务的指标上报共用一个账号（除 host-agent 与第三方程序外每个组件都隐含它）。
-	{Username: "metrics-publisher", File: "metrics-publisher", SecretKey: "eventbus_metrics_publisher", Publishes: []Event{ObservabilityMetricsSnapshotReported}},
-	{Username: "monitor-observability-consumer", File: "monitor-observability", SecretKey: "eventbus_monitor_observability_consumer", Consumers: []DurableConsumer{MonitorObservabilityConsumer}},
 	{Username: "storage-eventbus", File: "storage-eventbus", SecretKey: "eventbus_storage", Publishes: []Event{DatasetPeriodCompleted, ViewDataReady}},
 	{Username: "factor-eventbus", File: "factor-eventbus", SecretKey: "eventbus_factor", Consumers: []DurableConsumer{FactorPeriodConsumer, FactorBackfilledConsumer}},
 	{Username: "strategy-eventbus", File: "strategy-eventbus", SecretKey: "eventbus_strategy", Publishes: []Event{LogicalAccountTargetWeightRequested}, Consumers: []DurableConsumer{StrategyViewReadyConsumer}},

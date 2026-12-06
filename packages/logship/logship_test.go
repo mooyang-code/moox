@@ -151,7 +151,7 @@ func TestDialFailsWithoutKeyOrGateway(t *testing.T) {
 	require.ErrorContains(t, err, "读本机签名私钥")
 }
 
-// 建不成就按间隔重试，建成后用环境里的组件与主机接上 logsink，只接一次；接不上（已经接过）就关掉客户端。
+// 建不成就按间隔重试，建成后用环境里的组件与主机接上 logsink、交给指标上报；两边都用不上（已经有了）才关掉客户端。
 func TestConnectRetriesUntilDialSucceeds(t *testing.T) {
 	env := Env{Component: "trade", Host: "trading", HostKeyFile: "k", CAFile: "c"}
 	client := &fakeInvoker{rsp: &logshippb.IngestRsp{RetInfo: &commonpb.RetInfo{}}}
@@ -167,8 +167,12 @@ func TestConnectRetriesUntilDialSucceeds(t *testing.T) {
 	var attached []logsink.Identity
 	var send logsink.Send
 	start := time.Now()
+	var reporting []gatewayclient.Invoker
 	connect(env, 10*time.Millisecond, dial, func(identity logsink.Identity, s logsink.Send) bool {
 		attached, send = append(attached, identity), s
+		return true
+	}, func(invoker gatewayclient.Invoker) bool {
+		reporting = append(reporting, invoker)
 		return true
 	})
 	require.Equal(t, 3, dials)
@@ -176,9 +180,15 @@ func TestConnectRetriesUntilDialSucceeds(t *testing.T) {
 	require.Equal(t, []logsink.Identity{{Component: "trade", Host: "trading"}}, attached)
 	require.NoError(t, send(context.Background(), &logshippb.IngestReq{}))
 	require.Len(t, client.calls, 1)
+	require.Equal(t, []gatewayclient.Invoker{client}, reporting, "指标上报与日志上报共用这个客户端")
 	require.False(t, client.closed)
 
+	notAttached := func(logsink.Identity, logsink.Send) bool { return false }
+	reportOnly := &fakeInvoker{}
+	connect(env, time.Millisecond, func(Env) (sender, error) { return reportOnly, nil }, notAttached, func(gatewayclient.Invoker) bool { return true })
+	require.False(t, reportOnly.closed, "指标上报用上了就不关")
+
 	other := &fakeInvoker{}
-	connect(env, time.Millisecond, func(Env) (sender, error) { return other, nil }, func(logsink.Identity, logsink.Send) bool { return false })
+	connect(env, time.Millisecond, func(Env) (sender, error) { return other, nil }, notAttached, func(gatewayclient.Invoker) bool { return false })
 	require.True(t, other.closed)
 }

@@ -673,7 +673,6 @@ const KIND_LABELS: Record<string, string> = {
   calendar_expiry: "交易日历",
   metrics_ingest: "指标入库",
   module: "模块运行",
-  observation: "观测输入",
   attention: "关注项",
   subject_tag: "标的标签巡检"
 };

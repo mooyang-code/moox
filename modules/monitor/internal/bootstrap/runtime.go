@@ -42,11 +42,7 @@ type Runtime struct {
 	// mutes 记录进入静默的时间，静默结束时据此补发汇总。
 	mutes checks.MuteTracker
 
-	ObservabilityIngestReady atomic.Bool
-	// ingestReadySince 是观测消费者最近一次由未连接变为已连接的时刻（Unix 纳秒）；未连接时为 0。
-	ingestReadySince         atomic.Int64
 	MetricsReporterReady     atomic.Bool
-	observabilityIngestError atomic.Value
 	observabilityWriteError  atomic.Value
 	writeStateSequence       atomic.Int64
 	observabilityWriteFailed atomic.Int64
@@ -125,55 +121,19 @@ func (r *Runtime) setMetricsReporterState(ready bool, err error) {
 	r.MetricsReporterReady.Store(ready)
 	message := ""
 	if err != nil {
-		message = failureReason(reasonEventbus, err)
+		message = failureReason(reasonReport, err)
 	}
 	r.metricsReporterError.Store(message)
 }
 
-func (r *Runtime) setObservabilityIngestState(ready bool, err error) {
-	if r == nil {
-		return
-	}
-	if ready {
-		// 只在由未连接变为已连接时记下时刻，之后重复的就绪回调不重置它。
-		if !r.ObservabilityIngestReady.Swap(true) {
-			r.ingestReadySince.Store(time.Now().UnixNano())
-		}
-	} else {
-		r.ObservabilityIngestReady.Store(false)
-		r.ingestReadySince.Store(0)
-	}
-	message := ""
-	if err != nil {
-		message = failureReason(reasonEventbus, err)
-	}
-	r.observabilityIngestError.Store(message)
-}
+// startupFreeze 是 Monitor 启动后冻结主机类与业务检查的时长。库里各上报方的最后上报时间都是停机前的旧值，
+// 停机稍久一点，一启动就会把所有主机判成失联、所有组件判成停止上报；要等它们重新报过（服务指标每 30 秒、
+// 主机快照每分钟一次）再判定。3 分钟够每个上报方报上几轮，也与主机失联的判定时长相同。
+const startupFreeze = 3 * time.Minute
 
-// observationRecoveryGrace 是观测消费者重新连上之后继续冻结超时判定的时长：
-// 各上报方（每分钟一次的主机快照、周期上报的服务指标）要有机会把中断期间欠下的样本补上，
-// 否则旧的 last_seen 一恢复就会把主机和服务判成"已停止上报"。
-const observationRecoveryGrace = 5 * time.Minute
-
-// observationState 在观测消费者未连接，或刚重新连上、还在恢复宽限期内时报告 Suspended。
-// 观测输入没有启用时（没有消费者）永远不冻结。
-func (r *Runtime) observationState(enabled bool, now time.Time) checks.ObservationState {
-	if !enabled || r == nil {
-		return checks.ObservationState{Ready: true}
-	}
-	if !r.ObservabilityIngestReady.Load() {
-		return checks.ObservationState{Suspended: true, Reason: r.observabilityIngestErrorMessage()}
-	}
-	since := r.ingestReadySince.Load()
-	return checks.ObservationState{Suspended: since != 0 && now.Sub(time.Unix(0, since)) < observationRecoveryGrace, Ready: true}
-}
-
-func (r *Runtime) observabilityIngestErrorMessage() string {
-	if r == nil {
-		return ""
-	}
-	message, _ := r.observabilityIngestError.Load().(string)
-	return message
+// startupFrozen 报告 now 是否还在启动冻结期内。
+func (r *Runtime) startupFrozen(now time.Time) bool {
+	return r != nil && now.Sub(r.StartedAt) < startupFreeze
 }
 
 func (r *Runtime) metricsReporterErrorMessage() string {

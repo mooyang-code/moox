@@ -7,27 +7,10 @@ import (
 	"strings"
 
 	"github.com/mooyang-code/moox/packages/events/eventpb"
-	"github.com/mooyang-code/moox/packages/metricspb"
 	"google.golang.org/protobuf/proto"
 )
 
 type EventValidator func(*eventpb.EventMessage, proto.Message) error
-
-func validateObservabilityMetricsSnapshotReported(message *eventpb.EventMessage, value proto.Message) error {
-	payload, ok := value.(*metricspb.MetricReport)
-	if !ok {
-		return fmt.Errorf("metric report payload has type %T", value)
-	}
-	if strings.TrimSpace(payload.GetServiceName()) == "" ||
-		strings.TrimSpace(payload.GetInstanceId()) == "" ||
-		payload.GetSnapshot() == nil {
-		return fmt.Errorf("metric report producer identity or snapshot is incomplete")
-	}
-	if message.GetSubjectId() != payload.GetServiceName()+"/"+payload.GetInstanceId() {
-		return fmt.Errorf("metric report producer does not match subject_id")
-	}
-	return nil
-}
 
 func validateDatasetPeriodCompleted(message *eventpb.EventMessage, value proto.Message) error {
 	payload, ok := value.(*eventpb.DatasetPeriodCompleted)

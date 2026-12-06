@@ -150,6 +150,17 @@ describe("service topology", () => {
     expect(edge(edges, key("control", "collector"), key("storage", "storage-primary"))?.category).toBe("business");
   });
 
+  it("files every component's metric reporting to Monitor under monitoring, not business calls", () => {
+    const { edges } = build();
+    const monitor = key("control", "monitor");
+    expect(edge(edges, key("storage", "storage-view"), monitor)).toMatchObject({ category: "monitor", route: "cross" });
+    expect(edge(edges, key("trading", "host-gateway"), monitor)).toMatchObject({ category: "monitor", route: "cross" });
+    // 业务调用只剩 Trade 发资产日报与各主机采集器同步主机快照
+    const allowed = new Set([key("trading", "trade"), ...hosts.map(host => key(host.host_id, "host-agent"))]);
+    const business = edges.filter(item => item.to === monitor && item.category === "business");
+    expect(business.filter(item => !allowed.has(item.from))).toEqual([]);
+  });
+
   it("links external identities and console callers as external sources", () => {
     const topology = build();
     const ids = topology.nodes.filter(node => node.kind === "external").map(node => node.id);

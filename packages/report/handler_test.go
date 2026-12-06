@@ -3,29 +3,44 @@ package report
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/mooyang-code/moox/packages/events"
-	"github.com/mooyang-code/moox/packages/jetstream"
+	"github.com/mooyang-code/moox/packages/commonpb"
+	"github.com/mooyang-code/moox/packages/gatewayclient"
 	"github.com/mooyang-code/moox/packages/metricspb"
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	io_prometheus_client "github.com/prometheus/client_model/go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"google.golang.org/protobuf/proto"
 )
 
-type fakePublisher struct {
-	events     []events.Event
-	payloads   []proto.Message
-	options    []events.PublishOptions
-	publishErr error
-	closed     bool
-	onPublish  func()
+// fakeInvoker 记下每次经网关的调用，代替本进程的网关客户端。
+type fakeInvoker struct {
+	services []string
+	methods  []string
+	reports  []*metricspb.MetricReport
+	err      error
+	// retInfo 是 Monitor 回的结果，为空时按成功。
+	retInfo *commonpb.RetInfo
+}
+
+func (f *fakeInvoker) Invoke(_ context.Context, service, method string, req, rsp any) error {
+	f.services = append(f.services, service)
+	f.methods = append(f.methods, method)
+	f.reports = append(f.reports, req.(*metricspb.MetricReport))
+	if f.err != nil {
+		return f.err
+	}
+	info := f.retInfo
+	if info == nil {
+		info = &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS}
+	}
+	rsp.(*metricspb.ReportMetricsRsp).RetInfo = info
+	return nil
 }
 
 type blockingGatherer struct {
@@ -44,36 +59,22 @@ func validConfig(serviceName string) Config {
 	return Config{Module: "monitor", ServiceName: serviceName, InstanceID: serviceName + "@node-a", NodeID: "node-a", BootID: "boot-a"}
 }
 
-func NewHandlerWithPublisher(cfg Config, p Publisher, gatherer prometheus.Gatherer) (*Handler, error) {
+// newTestHandler 建一个上报处理器：invoker 为空时表示网关客户端还没建好，gatherer 为空时用默认注册表。
+func newTestHandler(cfg Config, invoker *fakeInvoker, gatherer prometheus.Gatherer) (*Handler, error) {
 	h, err := NewHandler(cfg)
 	if err != nil {
 		return nil, err
 	}
-	if p != nil {
-		h.client = p
+	h.invoker = func() gatewayclient.Invoker {
+		if invoker == nil {
+			return nil
+		}
+		return invoker
 	}
 	if gatherer != nil {
 		h.gatherer = gatherer
 	}
 	return h, nil
-}
-
-func (f *fakePublisher) Publish(_ context.Context, event events.Event, payload proto.Message, opts events.PublishOptions) (*jetstream.PublishAck, error) {
-	f.events = append(f.events, event)
-	f.payloads = append(f.payloads, payload)
-	f.options = append(f.options, opts)
-	if f.onPublish != nil {
-		f.onPublish()
-	}
-	if f.publishErr != nil {
-		return nil, f.publishErr
-	}
-	return &jetstream.PublishAck{Stream: "MOOX_OBSERVABILITY", Sequence: uint64(len(f.events))}, nil
-}
-
-func (f *fakePublisher) Close() error {
-	f.closed = true
-	return nil
 }
 
 func TestBuildSnapshotPreservesFamiliesAndLimits(t *testing.T) {
@@ -84,7 +85,7 @@ func TestBuildSnapshotPreservesFamiliesAndLimits(t *testing.T) {
 	}
 	gauge.WithLabelValues("unit").Set(42)
 	cfg := validConfig("monitor")
-	h, err := NewHandlerWithPublisher(cfg, nil, registry)
+	h, err := newTestHandler(cfg, nil, registry)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +116,7 @@ func TestBuildSnapshotFiltersAndRejectsOversize(t *testing.T) {
 	}
 	cfg := validConfig("monitor")
 	cfg.MaxUncompressedBytes = 8
-	h, err := NewHandlerWithPublisher(cfg, nil, registry)
+	h, err := newTestHandler(cfg, nil, registry)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +132,7 @@ func TestBuildSnapshotCountsFlattenedHistogramSamples(t *testing.T) {
 		t.Fatal(err)
 	}
 	hist.Observe(1.5)
-	h, err := NewHandlerWithPublisher(validConfig("monitor"), nil, registry)
+	h, err := newTestHandler(validConfig("monitor"), nil, registry)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +154,7 @@ func TestBuildSnapshotSendsOnlyMonitoredFamilies(t *testing.T) {
 		}
 		g.Set(1)
 	}
-	h, err := NewHandlerWithPublisher(validConfig("monitor"), nil, registry)
+	h, err := newTestHandler(validConfig("monitor"), nil, registry)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,11 +167,8 @@ func TestBuildSnapshotSendsOnlyMonitoredFamilies(t *testing.T) {
 	}
 }
 
-func TestDefaultConfigUsesCentralEventBus(t *testing.T) {
+func TestDefaultConfigKeepsSnapshotLimitsLargeEnough(t *testing.T) {
 	cfg := DefaultConfig("monitor", "moox_monitor")
-	if cfg.EventBusURL != DefaultBusURL || cfg.SpaceID != DefaultSpace {
-		t.Fatalf("defaults: %+v", cfg)
-	}
 	if cfg.MaxSamples < 100000 || cfg.MaxUncompressedBytes < 16*1024*1024 {
 		t.Fatalf("metric snapshot limits are too small: %+v", cfg)
 	}
@@ -188,39 +186,33 @@ func TestNewHandlerRegistersReportErrorMetricsWithoutLabels(t *testing.T) {
 	requireNoLabels(t, families, "service", "module", "subject_id", "job_id", "error")
 }
 
-func TestHandlePublishesEventMessage(t *testing.T) {
+// 一份上报经网关调 Monitor 的 ReportMetrics，请求体就是 MetricReport，序号从 1 起。
+func TestHandleSendsReportToMonitor(t *testing.T) {
 	registry := prometheus.NewRegistry()
-	gauge := prometheus.NewGauge(prometheus.GaugeOpts{Name: "moox_reporter_publish_test", Help: "publish"})
-	if err := registry.Register(gauge); err != nil {
-		t.Fatal(err)
-	}
-	publisher := &fakePublisher{}
+	gauge := prometheus.NewGauge(prometheus.GaugeOpts{Name: "moox_reporter_last_success_timestamp_seconds", Help: "report"})
+	require.NoError(t, registry.Register(gauge))
+	invoker := &fakeInvoker{}
 	cfg := validConfig("moox-monitor")
 	cfg.InstanceID = "instance-a"
-	h, err := NewHandlerWithPublisher(cfg, publisher, registry)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := h.Handle(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if len(publisher.events) != 1 {
-		t.Fatalf("published events = %d", len(publisher.events))
-	}
-	if publisher.events[0].Name() != events.ObservabilityMetricsSnapshotReported.Name() ||
-		publisher.events[0].Version() != events.ObservabilityMetricsSnapshotReported.Version() {
-		t.Fatalf("event = %+v", publisher.events[0])
-	}
-	report, ok := publisher.payloads[0].(*metricspb.MetricReport)
-	if !ok || report.GetServiceName() != "moox-monitor" || report.GetInstanceId() != "instance-a" || report.GetSequence() != 1 {
-		t.Fatalf("unexpected report: %T %+v", publisher.payloads[0], publisher.payloads[0])
-	}
+	h, err := newTestHandler(cfg, invoker, registry)
+	require.NoError(t, err)
+	require.NoError(t, h.Handle(context.Background()))
+	require.Equal(t, []string{"trpc.moox.monitor.MonitorMgr"}, invoker.services)
+	require.Equal(t, []string{"ReportMetrics"}, invoker.methods)
+	report := invoker.reports[0]
+	require.Equal(t, "moox-monitor", report.GetServiceName())
+	require.Equal(t, "instance-a", report.GetInstanceId())
+	require.Equal(t, "boot-a", report.GetBootId())
+	require.EqualValues(t, 1, report.GetSequence())
+	require.EqualValues(t, 1, report.GetSnapshot().GetMetricFamilyCount())
+	require.NoError(t, h.Handle(context.Background()))
+	require.EqualValues(t, 2, invoker.reports[1].GetSequence())
 }
 
 func TestHandleSkipsOverlappingInvocations(t *testing.T) {
 	registry := prometheus.NewRegistry()
-	publisher := &fakePublisher{}
-	h, err := NewHandlerWithPublisher(validConfig("moox-monitor"), publisher, registry)
+	invoker := &fakeInvoker{}
+	h, err := newTestHandler(validConfig("moox-monitor"), invoker, registry)
 	require.NoError(t, err)
 
 	gatherer := &blockingGatherer{started: make(chan struct{}), release: make(chan struct{})}
@@ -242,94 +234,55 @@ func TestHandleSkipsOverlappingInvocations(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("overlapping report was queued behind the slow report")
 	}
-	require.Empty(t, publisher.events)
+	require.Empty(t, invoker.reports)
 
 	close(gatherer.release)
 	require.NoError(t, <-firstDone)
-	require.Len(t, publisher.events, 1)
+	require.Len(t, invoker.reports, 1)
 	require.NoError(t, h.Handle(context.Background()))
-	require.Len(t, publisher.events, 2)
+	require.Len(t, invoker.reports, 2)
 }
 
-func TestHandleReportsPublisherError(t *testing.T) {
+// 调用失败、Monitor 不收都算这一轮上报失败：返回错误并计数，下一周期再报。
+func TestHandleReportsInvokeAndRejectErrors(t *testing.T) {
 	registry := prometheus.NewRegistry()
-	h, err := NewHandlerWithPublisher(validConfig("monitor"), nil, registry)
+	invoker := &fakeInvoker{err: errors.New("gateway down")}
+	h, err := newTestHandler(validConfig("monitor"), invoker, registry)
 	require.NoError(t, err)
-	h.connector = func(context.Context, Config) (Publisher, error) {
-		return nil, errors.New("eventbus down")
-	}
 
 	err = h.Handle(context.Background())
-
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "eventbus down")
+	assert.Contains(t, err.Error(), "gateway down")
+
+	invoker.err = nil
+	invoker.retInfo = &commonpb.RetInfo{Code: commonpb.ErrorCode_INVALID_PARAM, Msg: "指标上报不合法：checksum mismatch"}
+	err = h.Handle(context.Background())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "checksum mismatch")
+	require.Equal(t, 2.0, testutil.ToFloat64(h.reportErrors))
 }
 
-func TestHandleReconnectsAndRetriesTransientPublisherError(t *testing.T) {
-	registry := prometheus.NewRegistry()
-	first := &fakePublisher{publishErr: fmt.Errorf("%w: outbound buffer limit exceeded", jetstream.ErrConnection)}
-	second := &fakePublisher{}
-	h, err := NewHandlerWithPublisher(validConfig("storage-view"), first, registry)
+// 网关客户端还没交进来时这一轮按失败处理，不占上报序号。
+func TestHandleFailsUntilTheGatewayClientIsReady(t *testing.T) {
+	h, err := newTestHandler(validConfig("monitor"), nil, prometheus.NewRegistry())
 	require.NoError(t, err)
-	connectCalls := 0
-	h.connector = func(context.Context, Config) (Publisher, error) {
-		connectCalls++
-		return second, nil
-	}
+	require.ErrorContains(t, h.Handle(context.Background()), "网关客户端还没建好")
+	require.Zero(t, h.sequence.Load())
+}
 
+// UseGateway 只认第一次交进来的网关客户端，处理器默认用它。
+func TestUseGatewayKeepsTheFirstClient(t *testing.T) {
+	previous := processGateway.Load()
+	processGateway.Store(nil)
+	t.Cleanup(func() { processGateway.Store(previous) })
+	require.Nil(t, processInvoker())
+	require.False(t, UseGateway(nil))
+	first, second := &fakeInvoker{}, &fakeInvoker{}
+	require.True(t, UseGateway(first))
+	require.False(t, UseGateway(second))
+	h, err := newHandler(validConfig("monitor"), prometheus.NewRegistry(), prometheus.NewRegistry())
+	require.NoError(t, err)
 	require.NoError(t, h.Handle(context.Background()))
-	require.True(t, first.closed)
-	require.Equal(t, 1, connectCalls)
-	require.Len(t, first.options, 1)
-	require.Len(t, second.options, 1)
-	require.Equal(t, first.options[0].EventID, second.options[0].EventID)
-	require.Equal(t, uint64(1), second.payloads[0].(*metricspb.MetricReport).GetSequence())
-}
-
-func TestHandleDoesNotReconnectPermanentPublisherError(t *testing.T) {
-	registry := prometheus.NewRegistry()
-	first := &fakePublisher{publishErr: jetstream.ErrInvalidMessage}
-	h, err := NewHandlerWithPublisher(validConfig("storage-view"), first, registry)
-	require.NoError(t, err)
-	connectCalls := 0
-	h.connector = func(context.Context, Config) (Publisher, error) {
-		connectCalls++
-		return &fakePublisher{}, nil
-	}
-
-	require.Error(t, h.Handle(context.Background()))
-	require.False(t, first.closed)
-	require.Zero(t, connectCalls)
-}
-
-func TestHandleDoesNotReconnectAfterCallerCancellation(t *testing.T) {
-	registry := prometheus.NewRegistry()
-	first := &fakePublisher{publishErr: fmt.Errorf("%w: %w", jetstream.ErrConnection, context.Canceled)}
-	h, err := NewHandlerWithPublisher(validConfig("storage-view"), first, registry)
-	require.NoError(t, err)
-	connectCalls := 0
-	h.connector = func(context.Context, Config) (Publisher, error) {
-		connectCalls++
-		return &fakePublisher{}, nil
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-
-	require.Error(t, h.Handle(ctx))
-	require.False(t, first.closed)
-	require.Zero(t, connectCalls)
-}
-
-func TestHandleKeepsReconnectedPublisherWhenRetryContextExpires(t *testing.T) {
-	registry := prometheus.NewRegistry()
-	first := &fakePublisher{publishErr: jetstream.ErrConnection}
-	ctx, cancel := context.WithCancel(context.Background())
-	second := &fakePublisher{publishErr: jetstream.ErrPublishTimeout, onPublish: cancel}
-	h, err := NewHandlerWithPublisher(validConfig("storage-view"), first, registry)
-	require.NoError(t, err)
-	h.connector = func(context.Context, Config) (Publisher, error) { return second, nil }
-
-	require.Error(t, h.Handle(ctx))
-	require.True(t, first.closed)
-	require.False(t, second.closed)
+	require.Len(t, first.reports, 1)
+	require.Empty(t, second.reports)
 }

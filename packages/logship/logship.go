@@ -5,6 +5,7 @@
 //
 // 网关客户端用 Internal 模式：目录从本机网关取，logcenter 在本机就直连它的回环端口，在控制机就签名后直连控制机网关的 11003。
 // 建不成（本机网关还没起来等）每 5 秒重试，绝不让进程启动失败；在此之前的日志在 logsink 队列里等着。
+// 建好的客户端同时交给指标上报（report.UseGateway），各组件调 Monitor 的 ReportMetrics 与日志上报共用这一个。
 // 部署环境变量不全（本机直接运行等）时只往标准错误写一行，日志只留本机文件。
 //
 // 引入本包同时注册服务端过滤器 tracectx（packages/tracecontext），scripts/check/check-logship.sh 由此间接保证每个组件都注册了它。
@@ -27,6 +28,7 @@ import (
 	"github.com/mooyang-code/moox/packages/gatewayauth"
 	"github.com/mooyang-code/moox/packages/gatewayclient"
 	"github.com/mooyang-code/moox/packages/logship/logshippb"
+	"github.com/mooyang-code/moox/packages/report"
 	"github.com/mooyang-code/moox/packages/report/logsink"
 	// 注册服务端过滤器 tracectx：各组件的 trpc_go.yaml 都列着它，没注册的话进程启动时 panic。
 	_ "github.com/mooyang-code/moox/packages/tracecontext"
@@ -104,7 +106,7 @@ func start() {
 		fmt.Fprintf(os.Stderr, "%s logship: %v，日志只写本机文件，不发往日志中心\n", time.Now().Format(time.RFC3339), err)
 		return
 	}
-	go connect(env, dialInterval, func(env Env) (sender, error) { return Dial(env) }, logsink.Attach)
+	go connect(env, dialInterval, func(env Env) (sender, error) { return Dial(env) }, logsink.Attach, report.UseGateway)
 }
 
 // sender 是建好的网关客户端（*gatewayclient.Client），测试里替换。
@@ -113,13 +115,15 @@ type sender interface {
 	Close() error
 }
 
-// connect 反复建网关客户端，直到建成后接上 logsink。失败往标准错误写，每分钟最多一行。
-func connect(env Env, interval time.Duration, dial func(Env) (sender, error), attach func(logsink.Identity, logsink.Send) bool) {
+// connect 反复建网关客户端，直到建成后接上 logsink、交给指标上报（useGateway）。两边都没用上（各自已经有了）才关掉客户端。
+// 失败往标准错误写，每分钟最多一行。
+func connect(env Env, interval time.Duration, dial func(Env) (sender, error), attach func(logsink.Identity, logsink.Send) bool, useGateway func(gatewayclient.Invoker) bool) {
 	var reported time.Time
 	for {
 		client, err := dial(env)
 		if err == nil {
-			if !attach(logsink.Identity{Component: env.Component, Host: env.Host}, Send(client)) {
+			attached := attach(logsink.Identity{Component: env.Component, Host: env.Host}, Send(client))
+			if used := useGateway(client); !attached && !used {
 				_ = client.Close()
 			}
 			return

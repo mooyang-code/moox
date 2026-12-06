@@ -4,6 +4,7 @@ package trpc.moox.monitor;
 
 import "moox_common.proto";
 import "host_metric.proto";
+import "metrics.proto";
 
 option go_package = "github.com/mooyang-code/moox/modules/monitor/proto/monitorgen;monitorpb";
 
@@ -474,6 +475,8 @@ service MonitorMgr {
   rpc QueryHostMetricHistory(QueryHostMetricHistoryReq) returns (QueryHostMetricHistoryRsp);
   rpc QueryPipelineArrivalHistory(QueryPipelineArrivalHistoryReq) returns (QueryPipelineArrivalHistoryRsp);
   rpc SyncHostAgent(SyncHostAgentReq) returns (SyncHostAgentRsp);
+  // ReportMetrics 收各常驻组件经 packages/report 每 30 秒一次的指标上报（经网关），只保存最新值。
+  rpc ReportMetrics(trpc.moox.metrics.MetricReport) returns (trpc.moox.metrics.ReportMetricsRsp);
   rpc MuteAlerts(MuteAlertsReq) returns (MuteAlertsRsp);
   rpc UnmuteAlerts(UnmuteAlertsReq) returns (UnmuteAlertsRsp);
   rpc GetAlertMute(GetAlertMuteReq) returns (GetAlertMuteRsp);

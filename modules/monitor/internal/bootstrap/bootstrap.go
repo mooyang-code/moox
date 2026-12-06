@@ -59,11 +59,6 @@ func Initialize(ctx context.Context, s *server.Server, configPath string) (*serv
 		_ = runtime.Close()
 		return nil, err
 	}
-	// 观测输入（EventBus 上的主机快照与服务指标）中断或刚恢复时，所有 last_seen 都是旧的：依赖它们的检查（含主机失联）全部冻结，只由"观测输入中断"这一条告警说明。
-	observation := func(now time.Time) checks.ObservationState {
-		return runtime.observationState(cfg.Observability.Enabled, now)
-	}
-
 	hostSamples, err := store.WithDatabase(mgr, hostmetrics.NewSampleStore)
 	if err != nil {
 		_ = runtime.Close()
@@ -131,9 +126,10 @@ func Initialize(ctx context.Context, s *server.Server, configPath string) (*serv
 		Policy:    datasetHealthPolicy,
 		Inventory: inventorySource(klineInventory),
 	}
-	businessFreshness := checks.NewBusinessReporter(factsBuilder, runtime.Repositories, applier, observation, cfg.KlineFreshness.EvaluationInterval, klineFreshness)
+	// Monitor 刚启动的几分钟内（startupFreeze）库里的最后上报时间都是停机前的旧值：主机类与业务检查冻结，等各上报方重新报过再判定。
+	businessFreshness := checks.NewBusinessReporter(factsBuilder, runtime.Repositories, applier, runtime.startupFrozen, cfg.KlineFreshness.EvaluationInterval, klineFreshness)
 	// 主机类检查在检查定时器每一轮的最前面执行（见 checkRound），先于常驻巡检和业务评估。
-	hostChecksRun := checks.NewHostReporter(factsBuilder, applier, observation)
+	hostChecksRun := checks.NewHostReporter(factsBuilder, applier, runtime.startupFrozen)
 	runtime.businessEvaluation = businessFreshness != nil
 	periodicChecksRun := func(checkCtx context.Context) error {
 		var inspectionErr, freshnessErr error
@@ -145,15 +141,13 @@ func Initialize(ctx context.Context, s *server.Server, configPath string) (*serv
 				runtime.businessEvaluatedAt.Store(time.Now().UnixNano())
 			}
 		}
-		// Timer-triggered market SCFs intentionally do not publish a per-batch
-		// completion event. Their health is derived from Storage/Dataset freshness
-		// and the Collector coordination checks, so an EventBus outage
-		// must not create a false "missing completion" alert.
+		// 定时触发的行情云函数不按批发完成事件，它们的健康由数据集新鲜度与 Collector 协调检查推出，没有“缺少完成事件”这类检查。
 		return errors.Join(inspectionErr, freshnessErr)
 	}
 	health := &healthview.Builder{ComponentHealth: runtime.Repositories.ComponentHealth, Facts: &monitorobservability.Builder{Metrics: metricsQuery, Hosts: hostStore, Topology: runtime.Repositories.Topology, Policy: datasetHealthPolicy, Inventory: inventorySource(klineInventory), Seeding: seedingMemory}, Checks: runtime.Repositories.Checks, Alerts: runtime.Repositories.Alerts, Notifications: runtime.Repositories.Notifications}
-	registerMonitorService(s, cfg, runtime, hostStore, health)
+	// 先建好 Monitor 自己的模块指标：ReportMetrics 的入库计数要用它。
 	runtime.ModuleMetrics = registerMetricsReporter(s, runtime)
+	registerMonitorService(s, cfg, runtime, hostStore, health)
 	if err := registerMonitorDataCleanupTimer(s, cfg, runtime); err != nil {
 		_ = runtime.Close()
 		return nil, err
@@ -162,7 +156,6 @@ func Initialize(ctx context.Context, s *server.Server, configPath string) (*serv
 		_ = runtime.Close()
 		return nil, err
 	}
-	startObservabilityConsumer(runtimeCtx, cfg, runtime, hostStore, klineInventory)
 	if done := ctx.Done(); done != nil {
 		go func() {
 			<-done

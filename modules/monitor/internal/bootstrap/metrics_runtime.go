@@ -5,18 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync/atomic"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/monitor/internal/config"
 	"github.com/mooyang-code/moox/modules/monitor/internal/hostmetrics"
-	"github.com/mooyang-code/moox/modules/monitor/internal/kline"
 	monmetrics "github.com/mooyang-code/moox/modules/monitor/internal/metrics"
-	observabilityconsumer "github.com/mooyang-code/moox/modules/monitor/internal/observability/eventconsumer"
+	monitorrpc "github.com/mooyang-code/moox/modules/monitor/internal/rpc"
 	monitorpb "github.com/mooyang-code/moox/modules/monitor/proto/monitorgen"
-	"github.com/mooyang-code/moox/packages/events"
-	"github.com/mooyang-code/moox/packages/events/eventpb"
-	"github.com/mooyang-code/moox/packages/jetstream"
 	"github.com/mooyang-code/moox/packages/metricspb"
 	"github.com/mooyang-code/moox/packages/report"
 	"github.com/mooyang-code/moox/packages/timerjob"
@@ -83,163 +77,47 @@ func maxInt(a, b int) int {
 	return b
 }
 
-func startObservabilityConsumer(
-	ctx context.Context,
-	cfg *config.Config,
-	runtime *Runtime,
-	hostStore *hostmetrics.Store,
-	klineInventory *kline.TaskResultInventoryCache,
-) {
-	if cfg == nil || !cfg.Observability.Enabled || runtime == nil || runtime.Store == nil ||
-		runtime.Store.Ping(ctx) != nil || runtime.Repositories == nil || hostStore == nil {
-		return
-	}
-	var messageStore *monmetrics.MetricMessageStore
-	if runtime.MetricStores != nil {
-		messageStore = runtime.MetricStores.Messages
-	}
-	if cfg.Metrics.Enabled && messageStore == nil {
-		return
-	}
-	consumerCfg, err := observabilityConsumerConfig(cfg.Observability)
-	if err != nil {
-		runtime.setObservabilityIngestState(false, err)
-		return
-	}
-	routes := observabilityconsumer.Routes{
-		Metrics: metricsObservabilityRoute(messageStore, runtime.ModuleMetrics, runtime, cfg.Metrics.Enabled),
-	}
-	runtime.Go(func() {
-		for ctx.Err() == nil {
-			runtime.setObservabilityIngestState(false, errors.New("observability consumer is connecting"))
-			jc := jetstream.ConfigFromEnv(cfg.EventBus.URLs, "moox-monitor-observability")
-			if path := strings.TrimSpace(cfg.EventBus.CredentialFile); path != "" {
-				if err := jc.ApplyCredentialFile(jetstream.ExpandCredentialPath(path)); err != nil {
-					runtime.setObservabilityIngestState(false, fmt.Errorf("observability consumer credential: %w", err))
-					log.WarnContextf(ctx, "observability consumer credential unavailable")
-					if !waitObservabilityRetry(ctx) {
-						return
-					}
-					continue
-				}
-			}
-			// EventBus 停掉后 nats.go 会一直重连，消费循环不会返回错误；连接断开与重连要单独接到观测就绪状态上。
-			var stopped atomic.Bool
-			jc.ConnectionStateHandler = observabilityConnectionHandler(runtime, &stopped)
-			js, err := jetstream.Connect(ctx, jc)
-			if err != nil {
-				runtime.setObservabilityIngestState(false, err)
-				log.WarnContextf(ctx, "observability eventbus unavailable; ingestion degraded")
-				if !waitObservabilityRetry(ctx) {
-					return
-				}
-				continue
-			}
-			registry, registryErr := events.DefaultRegistry()
-			if registryErr != nil {
-				_ = js.Close()
-				runtime.setObservabilityIngestState(false, registryErr)
-				if !waitObservabilityRetry(ctx) {
-					return
-				}
-				continue
-			}
-			consumer, bindErr := observabilityconsumer.NewConsumer(ctx, js, registry, consumerCfg, routes)
-			if bindErr != nil {
-				// DeliverPolicy is immutable for a JetStream durable. A previous
-				// release may have created this shared consumer with the opposite
-				// policy; remove it once so the configured policy can take effect on
-				// the next retry instead of leaving observability permanently stale.
-				if strings.Contains(bindErr.Error(), "conflicts in DeliverPolicy") {
-					if deleteErr := js.DeleteConsumer(ctx, events.MonitorObservabilityConsumer.Stream(), observabilityconsumer.DefaultConsumer); deleteErr != nil {
-						log.WarnContextf(ctx, "observability conflicting durable delete failed: %v", deleteErr)
-					}
-				}
-				_ = js.Close()
-				runtime.setObservabilityIngestState(false, bindErr)
-				log.WarnContextf(ctx, "observability durable unavailable: %v", bindErr)
-				if !waitObservabilityRetry(ctx) {
-					return
-				}
-				continue
-			}
-			err = consumer.Run(ctx, func() { runtime.setObservabilityIngestState(true, nil) })
-			stopped.Store(true)
-			_ = consumer.Close()
-			_ = js.Close()
-			runtime.setObservabilityIngestState(false, err)
-			if ctx.Err() != nil {
-				return
-			}
-			if err != nil {
-				log.WarnContextf(ctx, "observability ingestion stopped; retrying")
-			}
-			if !waitObservabilityRetry(ctx) {
-				return
-			}
-		}
-	})
-}
-
-// observabilityConnectionHandler 把观测消费者连接的断开与重连接到观测就绪状态：断开即未就绪（依赖观测输入的检查冻结），
-// 重连后置回就绪并重新开始恢复宽限期。stopped 置位后（本轮连接已收尾）不再改状态，避免迟到的回调覆盖外层循环的结论。
-func observabilityConnectionHandler(runtime *Runtime, stopped *atomic.Bool) func(bool, error) {
-	return func(connected bool, err error) {
-		if stopped.Load() {
-			return
-		}
-		if connected {
-			runtime.setObservabilityIngestState(true, nil)
-			return
-		}
-		if err == nil {
-			err = errors.New("observability eventbus connection lost")
-		}
-		runtime.setObservabilityIngestState(false, err)
-	}
-}
-
-func metricsObservabilityRoute(
+// metricReportIngest 处理各组件经 ReportMetrics 送来的指标上报：校验身份、解析快照、按白名单过滤后入库，并记下写入成败
+// （进 Monitor 自己的就绪判断）。样本的观测时刻与上报方的最后上报时间都取收到这份上报的时刻。没有启用服务指标时收下即丢弃。
+// 上报本身不合法时返回包着 monitorrpc.ErrInvalidReport 的错误，写库失败原样返回。
+func metricReportIngest(
 	messageStore *monmetrics.MetricMessageStore,
 	moduleMetrics *report.ModuleMetrics,
 	runtime *Runtime,
 	enabled bool,
-) func(context.Context, *eventpb.EventMessage, *metricspb.MetricReport) error {
-	return func(ctx context.Context, message *eventpb.EventMessage, metricReport *metricspb.MetricReport) error {
+) func(context.Context, *metricspb.MetricReport) error {
+	return func(ctx context.Context, metricReport *metricspb.MetricReport) error {
 		if !enabled {
 			return nil
 		}
 		if messageStore == nil {
-			return errors.New("metrics catalog is unavailable")
+			return errors.New("服务指标库没有初始化")
 		}
-		if message.GetSpaceId() != events.SystemSpaceID {
-			monmetrics.RecordIngestRejected(moduleMetrics, monmetrics.RejectSpace)
-			return observabilityconsumer.Permanent(fmt.Errorf("unsupported metric space %q", message.GetSpaceId()))
+		if strings.TrimSpace(metricReport.GetServiceName()) == "" || strings.TrimSpace(metricReport.GetInstanceId()) == "" || metricReport.GetSnapshot() == nil {
+			monmetrics.RecordIngestRejected(moduleMetrics, monmetrics.RejectParse)
+			return fmt.Errorf("%w：缺少服务名、实例或指标快照", monitorrpc.ErrInvalidReport)
 		}
-		observed := time.UnixMilli(message.GetOccurredAt()).UTC()
+		receivedAt := time.Now().UTC()
 		samples, err := monmetrics.ParseSnapshot(metricReport.GetSnapshot(), monmetrics.Envelope{
 			ServiceName: metricReport.GetServiceName(), InstanceID: metricReport.GetInstanceId(),
-			MessageID: message.GetEventId(), ObservedAt: observed,
+			MessageID:  monmetrics.ReportMessageID(metricReport.GetBootId(), metricReport.GetSequence()),
+			ObservedAt: receivedAt,
 		}, monmetrics.DefaultLimits())
 		if err != nil {
 			monmetrics.RecordIngestRejected(moduleMetrics, monmetrics.RejectReason(err))
-			return observabilityconsumer.Permanent(err)
+			return fmt.Errorf("%w：%w", monitorrpc.ErrInvalidReport, err)
 		}
 		parsed := len(samples)
 		samples = monmetrics.FilterHealthSamples(samples)
-		filtered := parsed - len(samples)
-		// 服务指标只保存最新值与目录（SQLite），不写 Storage 历史：去重与服务心跳统一在单次 CommitIngest 事务内原子提交。
-		duplicate, err := messageStore.CommitIngest(ctx, message, metricReport, samples)
-		if err != nil || duplicate {
-			if err != nil {
-				runtime.recordObservabilityWriteFailure(reasonMetricsCatalog, err)
-			}
+		// 服务指标只保存最新值与目录（SQLite），不写 Storage 历史：服务心跳与各序列的最新值在单次 CommitIngest 事务内提交。
+		if err := messageStore.CommitIngest(ctx, receivedAt, metricReport, samples); err != nil {
+			runtime.recordObservabilityWriteFailure(reasonMetricsCatalog, err)
 			return err
 		}
-		// 过滤数在入库成功且不是重复投递之后才计：失败重试、重复投递不会把同一批过滤样本反复累加。
-		monmetrics.RecordSamplesFiltered(metricReport.GetServiceName(), filtered)
+		// 过滤数在入库成功之后才计：失败重发不会把同一批过滤样本反复累加。
+		monmetrics.RecordSamplesFiltered(metricReport.GetServiceName(), parsed-len(samples))
 		runtime.recordObservabilityWriteSuccess()
-		monmetrics.RecordIngest(moduleMetrics, "success", observed)
+		monmetrics.RecordIngest(moduleMetrics)
 		return nil
 	}
 }
@@ -265,18 +143,9 @@ func hostReportIngest(store *hostmetrics.Store, runtime *Runtime) func(context.C
 	}
 }
 
-func waitObservabilityRetry(ctx context.Context) bool {
-	select {
-	case <-ctx.Done():
-		return false
-	case <-time.After(30 * time.Second):
-		return true
-	}
-}
-
 // 健康原因按出错环节区分，不带原始错误文本（可能含地址或凭据）。
 const (
-	reasonEventbus       = "eventbus connection unavailable"
+	reasonReport         = "metrics report failed"
 	reasonMetricsCatalog = "metrics catalog write failed"
 	reasonHostMetrics    = "host metrics write failed"
 	reasonAuthSuffix     = ": authentication failed"

@@ -3,11 +3,13 @@ package registry
 import (
 	"context"
 	"net"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/mooyang-code/moox/modules/eventbus/internal/broker"
 	"github.com/mooyang-code/moox/modules/eventbus/internal/config"
+	"github.com/mooyang-code/moox/packages/events"
 	"github.com/nats-io/nats.go"
 	"github.com/stretchr/testify/assert"
 )
@@ -61,25 +63,29 @@ func TestReconcileCreateNoOpAndUnsafeChanges(t *testing.T) {
 	if _, err := js.ConsumerInfo("MOOX_TRADE", "keep"); err != nil {
 		t.Fatalf("consumer state was not preserved: %v", err)
 	}
-	if _, err := js.Publish("moox.event.observability.metrics.snapshot.reported.v1.mooxsys.host-1", []byte("metric")); err != nil {
+	collector := slices.IndexFunc(c.Streams, func(stream events.StreamSpec) bool { return stream.Name == events.StreamCollector })
+	if collector < 0 {
+		t.Fatal("MOOX_COLLECTOR is not declared")
+	}
+	if _, err := js.Publish("moox.event.collector.kline.backfilled.v1.crypto.dataset_src", []byte("backfilled")); err != nil {
 		t.Fatal(err)
 	}
-	kept := append([]string(nil), c.Streams[1].Subjects...)
-	c.Streams[1].Subjects = []string{"moox.event.observability.other.>"}
+	kept := append([]string(nil), c.Streams[collector].Subjects...)
+	c.Streams[collector].Subjects = []string{"moox.event.collector.other.>"}
 	if _, err := r.Reconcile(ctx); err == nil {
 		t.Fatal("removal of a subject with stored messages was accepted")
 	}
 	// A subject without stored messages can be removed even though the stream
 	// keeps messages under its other subjects.
-	c.Streams[1].Subjects = append(append([]string(nil), kept...), "moox.legacy.observability.>")
+	c.Streams[collector].Subjects = append(append([]string(nil), kept...), "moox.legacy.collector.>")
 	if _, err := r.Reconcile(ctx); err != nil {
 		t.Fatalf("add subject: %v", err)
 	}
-	c.Streams[1].Subjects = kept
+	c.Streams[collector].Subjects = kept
 	if _, err := r.Reconcile(ctx); err != nil {
 		t.Fatalf("removal of an empty subject was rejected: %v", err)
 	}
-	if info, err := js.StreamInfo(c.Streams[1].Name); err != nil || len(info.Config.Subjects) != len(kept) {
+	if info, err := js.StreamInfo(c.Streams[collector].Name); err != nil || len(info.Config.Subjects) != len(kept) {
 		t.Fatalf("stream subjects after removal = %+v err=%v", info, err)
 	}
 }
