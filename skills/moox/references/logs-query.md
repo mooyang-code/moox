@@ -69,7 +69,8 @@ bf|<任务>|<数据集>|<周期>|<标的>|<秒>
 ```
 
 - **组件**（`component`）：`admin`、`monitor`、`eventbus`、`collector`、`collector-stream`、`factor-mgr`、`factor-engine`、`strategy`、`trade`、`storage-primary`、`storage-view`、`archive-mgr`、`archive-worker`、`egress-proxy`、`host-gateway`、`host-agent`、`logcenter`，采集云函数是 `scf-collector`（第 4 节）。主机是 `moox.toml` 里的主机 ID。
-- **关键事件**（`event`）：`process_started`（进程启动，字段 `version`，消息“<组件> 启动（版本 …，启动号 …）”）；`lifecycle_pause`、`lifecycle_resume`、`lifecycle_release`（模块暂停、恢复、放行，消息里带 `module=… kind=… by=… reason=…`）。
+- **关键事件**（`event`）：`process_started`（进程启动，字段 `version`，消息“<组件> 启动（版本 …，启动号 …）”）；`lifecycle_pause`、`lifecycle_resume`、`lifecycle_release`（模块暂停、恢复、放行，消息里带 `module=… kind=… by=… reason=…`）；`collector_subject_change`（采集名单变化，字段 `space_id` 与 `action`：计划换份是 `replace`、`append`（另有 `plan_id`、`dataset_id`、`frequency`、`added`、`removed`、`count`、`effective_period`），名单干预是 `exclude`、`include`（另有 `market_type`、`count`、`operator`、`reason`、`expires_at`、`removed`））；`collector_fetch_plan_applied`（采集计划生效，字段 `space_id`、`plan_id`）；`admin_login`（登录成功，字段 `username`、`ip`、`user_agent`，不属于任何空间，所以 `space_id` 为空）。
+  关键事件只保留 7 天（和别的日志一样），7 天以前的采集名单变化只能从采集计划记录与 `collector subjects exclusions` 看。
 - **常用字段**：事件消费的日志带 `event_id`（消息 ID），策略结果落库之后的日志带 `result_id`；其余信息多在消息正文里，按词或子串查。
 - “只看错误与关键事件”（`--important`）对应 `(level:in(error, fatal) OR event:*)`。
 
