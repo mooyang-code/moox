@@ -65,7 +65,7 @@ func (s *Service) GetCollectorStatus(ctx context.Context, req *pb.GetCollectorSt
 	}
 	for _, mode := range rsp.IngestModes {
 		if mode.GetEnabled() && mode.GetIngest() != domain.IngestSCF && (rsp.Stream == nil || !rsp.Stream.GetOnline()) {
-			raise(klinecheck.HealthError, "collector-stream 不在线：采集方式是 stream 或 local 的数据集没有写入方，用 moox-cli setup logs --component collector-stream 查原因；配了云函数时也可用 moox-cli collector ingest-mode set --ingest scf 切回（它离线超过心跳超时后交接不等它确认）")
+			raise(klinecheck.HealthError, "collector-stream 不在线：采集方式是 stream 或 local 的数据集没有写入方，用 moox-cli setup logs --component collector-stream 查原因；配了云函数时也可用 moox-cli collector ingest-mode set --space-id "+spaceID+" --ingest scf 切回（它离线超过心跳超时后交接不等它确认）")
 			break
 		}
 	}

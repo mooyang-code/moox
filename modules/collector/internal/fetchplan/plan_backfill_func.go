@@ -140,7 +140,7 @@ func (r *PlanReconciler) backfillSpec(ref cloud.FunctionRef, access map[string]s
 // 地域必须是该品种的 BackfillRegions 之一（历史补齐按地域轮流派发分块）。
 // 就绪缓存里已有它、并且代码包与外部入口指纹（外部入口与调用方身份）都没变就直接返回；否则没有操作在跑就起一个 Ensure，
 // 本次调用等一会儿，做完了就返回函数名，还在做就返回“仍在创建”（errBackfillFunctionPending），调用方下一轮再试。
-// 补采函数没有定时器，暂停期间照常创建（恢复追赶时系统暂停还开着，补采却要跑）。
+// 补采函数没有定时器，空间标成“正在暂停”时也照常创建（不会因此打开定时器）。
 func (r *PlanReconciler) EnsureBackfillFunctionIn(ctx context.Context, market marketfetch.PlanMarket, region string) (string, error) {
 	if !slices.Contains(r.BackfillRegions(market.MarketType), region) {
 		return "", fmt.Errorf("region %s is not a backfill region of market %s", region, market.MarketType)

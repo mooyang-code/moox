@@ -408,6 +408,7 @@ func (h *Handler) process(ctx context.Context, loader Loader, instance store.Ins
 		if decision == nil {
 			return nil
 		}
+		// 求值后先查一次有效期，过期就省掉组装目标与读参数；以提交事务里的那次检查为准。
 		if !validUntil.After(h.now()) {
 			return h.commitStateOnly(ctx, p, *decision, loaded, store.SkipExpired, "求值完成时有效期已过")
 		}

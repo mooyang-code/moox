@@ -145,7 +145,7 @@ func newConfigUnsetCommand() *cobra.Command {
 		Use:   "unset 表名.键 [更多路径...]",
 		Short: "删掉 moox.toml 或 moox.secrets.toml 里若干已有的单值配置（默认只预览）",
 		Long: `删掉列出的那几个已有单值键，只动那几行，注释与其余内容原样保留；--file 指定改哪一份，默认 ./moox.toml。
-写法：表名.键，例如 scf_plan.cloud_account.app_id；根部的键直接写键名，不带值。
+写法：表名.键，例如 storage_retention.spaces.stockus.30m（删掉后按 defaults 的保留期）；根部的键直接写键名，不带值。
 一次可以写多个路径，它们一起删、删完只校验一次：一组已取消的字段只删一半时配置往往仍然过不了校验，分几次删就谁也写不回去。
 不存在的表或键、数组、数组表（[[...]]）、多行值都会报错，不会静默跳过。
 默认只预览；加 --yes 才写回：原文件备份为 <文件名>.bak-<时间>，moox.toml 写回明文，秘密文件重新加密。输出里不含任何配置值。`,

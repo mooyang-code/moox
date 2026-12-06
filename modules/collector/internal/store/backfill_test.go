@@ -25,7 +25,7 @@ func TestClaimChunksWaitsForTheRecheckDelay(t *testing.T) {
 	repo := openPlanTestStore(t).Backfill()
 	createRecheckTestJob(t, repo, "c1", "c2")
 	latestEnd := time.Now().Add(time.Minute)
-	// 退回刚刚发生：按 15 分钟的复查间隔，时限是 15 分钟前；时限在未来相当于已经过了间隔。
+	// 退回刚刚发生：时限取比复查间隔（3 分钟）更早的时刻，分块还在等；时限在未来相当于已经过了间隔。
 	waiting, passed := time.Now().Add(-15*time.Minute), time.Now().Add(time.Minute)
 
 	first, err := repo.ClaimChunks(ctx, "job", 1, latestEnd, waiting)

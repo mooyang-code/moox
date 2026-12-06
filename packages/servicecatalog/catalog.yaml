@@ -342,7 +342,9 @@ components:
           - name: GetCollectorStatus
             read_only: true
           # 历史补齐：factor-mgr 与 strategy 据此判断数据集是否在补齐中（补齐期间不计算、不求值）。
+          # 服务端只认请求体的 space_id（留空列全部空间），不读空间头，所以标 global，管理台不注入空间头。
           - name: ListHistorySeeds
+            space_policy: global
             read_only: true
             callers: [factor-mgr, strategy]
           - name: SkipHistorySeed
@@ -576,7 +578,10 @@ components:
         console_name: archive
         timeout_ms: 30000
         methods:
+          # 概览、运行列表与单个运行的查看、取消：不带空间时看全部空间，带空间时只看该空间。
+          # ListArchiveTasks 服务端同样允许不带空间，但管理台总按当前空间列任务，目录仍写 space_required。
           - name: GetArchiveOverview
+            space_policy: space_optional
             read_only: true
           - name: ListArchiveTasks
             read_only: true
@@ -588,9 +593,12 @@ components:
           - name: RunArchiveTaskNow
           - name: BackfillArchiveRange
           - name: CancelArchiveRun
+            space_policy: space_optional
           - name: ListArchiveRuns
+            space_policy: space_optional
             read_only: true
           - name: GetArchiveRun
+            space_policy: space_optional
             read_only: true
           - name: ListArchivePartitions
             read_only: true
