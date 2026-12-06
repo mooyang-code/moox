@@ -86,7 +86,7 @@ func ensureDefinitionVersion(tx *gorm.DB, hash, yaml string, at time.Time) error
 }
 
 // CreateDefinition 新建定义并登记其 DSL 版本。ID 已被未删除的定义占用时返回 ErrDefinitionExists；
-// ID 属于已软删除的定义时就地重建（删除默认示例后重跑 setup start、或删掉重建同名策略都靠它）。
+// ID 属于已软删除的定义时就地重建（删除默认示例后重跑 setup start-space、或删掉重建同名策略都靠它）。
 func (s *Store) CreateDefinition(ctx context.Context, def Definition) error {
 	if err := validateDefinition(def); err != nil {
 		return err
