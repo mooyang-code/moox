@@ -35,6 +35,18 @@ moox-cli config set hosts.storage.label=存储主机 --yes     # 校验通过后
 - 改后先按这份文件的格式校验，通过且带 `--yes` 才写回：原文件备份为 `<文件名>.bak-<时间>`，秘密文件的新内容重新加密。预览与写回的输出里都没有配置值。
 - 改的是本机文件；要让线上生效，还得按各项的说明重新部署对应主机或重启对应组件（见下表）。
 
+## 删：`moox-cli config unset`
+
+```bash
+moox-cli config unset scf_plan.cloud_account.account_name scf_plan.cloud_account.app_id          # 只预览，不写回
+moox-cli config unset scf_plan.cloud_account.account_name scf_plan.cloud_account.app_id --yes    # 校验通过后写回
+```
+
+- 写法 `表名.键`（不带值），根部的键直接写键名；`--file`、`--yes`、备份、秘密文件重新加密都和 `config set` 一样，输出里也没有配置值。
+- **一次把要删的键全写上**：它们一起删，删完只按这份文件的格式校验一次。一组已取消的字段只删一半时，剩下的那个仍然让严格解析失败，分几次删就谁也写不回去。
+- 只删那一行（键上方的注释不动）；不存在的表或键、数组、数组表（`[[...]]`）、多行值都会报错，不会静默跳过。
+- 用途：配置字段被取消后，把 `moox.toml` 里残留的那几行删掉——留着它们会让 `setup deploy` 等命令在严格解析时直接失败。
+
 ## 结构性改动：直接编辑 `moox.toml`
 
 `moox.toml` 是明文、不含秘密：数组（`[deployments]`、`http_domains`）、`[scf_plan]`、主机改名这类 `set` 管不了的改动，直接编辑这份文件，改完用 `config get` 核对，再按下表重新部署对应主机生效。因子任务不在配置文件里，用 `factor task apply --file` 导入。
