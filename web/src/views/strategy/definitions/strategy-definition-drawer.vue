@@ -43,7 +43,6 @@ import { ref, watch } from "vue";
 import { getStrategy } from "@/api/strategy";
 import type { Strategy } from "@/api/strategy/types";
 import CodeBlock from "@/components/code-block/index.vue";
-import { useSpaceStore } from "@/store/modules/space";
 import { createLatestRequestGuard } from "@/utils/latest-request";
 import { summarizeDSL } from "@/views/strategy/dsl";
 import { shortHash } from "@/views/strategy/model";
@@ -82,20 +81,14 @@ async function load() {
     const loaded = await getStrategy(props.definitionId);
     if (token.isLatest()) definition.value = loaded;
   } catch (err) {
-    // 切空间造成的取消落到这里时，空间监听已重新读取，旧请求不再是最新的
     if (token.isLatest()) error.value = err instanceof Error ? `策略定义读取失败：${err.message}` : "策略定义读取失败";
   } finally {
     if (token.isLatest()) loading.value = false;
   }
 }
 
-const spaceStore = useSpaceStore();
+// 策略定义不分空间（GetStrategy 是 global），切空间不取消、也不重新读取。
 watch(() => props.definitionId, load, { immediate: true });
-// 请求按空间授权：切空间后要重新读取（旧请求已被请求层取消）。
-watch(
-  () => spaceStore.selectedSpaceId,
-  () => void load()
-);
 </script>
 
 <style scoped>

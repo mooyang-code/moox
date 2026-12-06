@@ -481,8 +481,9 @@ components:
             space_policy: global
           - name: DeleteFactor
             space_policy: global
+          # 因子定义不分空间，引用（usages）一律返回全部空间的、每条带空间。
           - name: GetFactor
-            space_policy: space_optional
+            space_policy: global
             read_only: true
             callers: [strategy]
           - name: AddTaskMember
@@ -657,7 +658,7 @@ components:
           - name: UpdateStrategy
             space_policy: global
           - name: GetStrategy
-            space_policy: space_optional
+            space_policy: global
             read_only: true
           - name: ListStrategies
             space_policy: global

@@ -853,7 +853,7 @@ func TestConsoleSpacePolicyChecksConsoleAllowed(t *testing.T) {
 		{"secret", "GetSecretValue", SpacePolicyRequired},
 		{"collector", "GetLifecycle", SpacePolicyGlobal},
 		{"collector", "ControlLifecycle", SpacePolicyRequired},
-		{"strategy", "GetStrategy", SpacePolicyOptional},
+		{"strategy", "GetStrategy", SpacePolicyGlobal},
 		{"", "ListSpaces", SpacePolicyRequired},
 	} {
 		if got := c.ConsoleSpacePolicy(tc.service, tc.method); got != tc.want {
