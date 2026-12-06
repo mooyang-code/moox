@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -14,6 +13,7 @@ import (
 	"github.com/mooyang-code/moox/packages/commonpb"
 	"github.com/mooyang-code/moox/packages/gatewayauth"
 	"github.com/mooyang-code/moox/packages/gatewayclient"
+	"github.com/mooyang-code/moox/packages/gatewayclient/deployenv"
 	"github.com/mooyang-code/moox/packages/logship/logshippb"
 	"github.com/mooyang-code/moox/packages/report/logsink"
 	"github.com/stretchr/testify/require"
@@ -130,33 +130,12 @@ func TestSendSeparatesFrameErrorsFromRetInfo(t *testing.T) {
 	require.EqualValues(t, 21, commonpb.ErrorCode_LOG_STORAGE_FULL, "两个 21 数值相同，正是这条测试要区分的情况")
 }
 
-func TestEnvValidate(t *testing.T) {
-	t.Setenv("MOOX_SERVICE_NAME", "trade")
-	t.Setenv("MOOX_NODE_ID", "trading")
-	t.Setenv("MOOX_HOST_KEY_FILE", "/srv/moox/secrets/host.key")
-	t.Setenv("MOOX_CA_FILE", "")
-	t.Setenv("MOOX_GATEWAY_LOCAL_ADDRESS", "127.0.0.1:11002")
-	env := EnvFromOS()
-	require.Equal(t, Env{Component: "trade", Host: "trading", HostKeyFile: "/srv/moox/secrets/host.key", LocalAddress: "127.0.0.1:11002"}, env)
-	require.EqualError(t, env.Validate(), "缺少环境变量 MOOX_CA_FILE")
-	require.EqualError(t, Env{}.Validate(), "缺少环境变量 MOOX_SERVICE_NAME、MOOX_NODE_ID、MOOX_HOST_KEY_FILE、MOOX_CA_FILE")
-	env.CAFile = "/srv/moox/secrets/moox-ca.crt"
-	require.NoError(t, env.Validate())
-}
-
-// 读不到密钥、本机网关没起来时 Dial 返回错误（不会让进程退出，由 connect 重试）。
-func TestDialFailsWithoutKeyOrGateway(t *testing.T) {
-	dir := t.TempDir()
-	_, err := Dial(Env{Component: "trade", Host: "trading", HostKeyFile: filepath.Join(dir, "missing.key"), CAFile: filepath.Join(dir, "ca.crt")})
-	require.ErrorContains(t, err, "读本机签名私钥")
-}
-
 // 建不成就按间隔重试，建成后用环境里的组件与主机接上 logsink、交给指标上报；两边都用不上（已经有了）才关掉客户端。
 func TestConnectRetriesUntilDialSucceeds(t *testing.T) {
-	env := Env{Component: "trade", Host: "trading", HostKeyFile: "k", CAFile: "c"}
+	env := deployenv.Env{Component: "trade", Host: "trading", HostKeyFile: "k", CAFile: "c"}
 	client := &fakeInvoker{rsp: &logshippb.IngestRsp{RetInfo: &commonpb.RetInfo{}}}
 	dials := 0
-	dial := func(got Env) (sender, error) {
+	dial := func(got deployenv.Env) (sender, error) {
 		require.Equal(t, env, got)
 		dials++
 		if dials < 3 {
@@ -185,10 +164,10 @@ func TestConnectRetriesUntilDialSucceeds(t *testing.T) {
 
 	notAttached := func(logsink.Identity, logsink.Send) bool { return false }
 	reportOnly := &fakeInvoker{}
-	connect(env, time.Millisecond, func(Env) (sender, error) { return reportOnly, nil }, notAttached, func(gatewayclient.Invoker) bool { return true })
+	connect(env, time.Millisecond, func(deployenv.Env) (sender, error) { return reportOnly, nil }, notAttached, func(gatewayclient.Invoker) bool { return true })
 	require.False(t, reportOnly.closed, "指标上报用上了就不关")
 
 	other := &fakeInvoker{}
-	connect(env, time.Millisecond, func(Env) (sender, error) { return other, nil }, notAttached, func(gatewayclient.Invoker) bool { return false })
+	connect(env, time.Millisecond, func(deployenv.Env) (sender, error) { return other, nil }, notAttached, func(gatewayclient.Invoker) bool { return false })
 	require.True(t, other.closed)
 }

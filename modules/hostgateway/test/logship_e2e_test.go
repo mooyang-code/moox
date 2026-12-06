@@ -25,6 +25,7 @@ import (
 	"github.com/mooyang-code/moox/packages/commonpb"
 	"github.com/mooyang-code/moox/packages/gatewayauth"
 	"github.com/mooyang-code/moox/packages/gatewayclient"
+	"github.com/mooyang-code/moox/packages/gatewayclient/deployenv"
 	"github.com/mooyang-code/moox/packages/logship"
 	"github.com/mooyang-code/moox/packages/logship/logshippb"
 	"github.com/mooyang-code/moox/packages/report/logsink"
@@ -66,17 +67,17 @@ func TestLogshipReachesLogCenterThroughGateway(t *testing.T) {
 	require.NoError(t, os.WriteFile(cfg.Control.KeyFile, []byte(gatewayauth.EncodeSigningKey(testsnapshot.HostKey("control"))+"\n"), 0o600))
 	cfg.Control.Target = serveLocalGatewayControl(t, raw)
 
-	env := logship.Env{Component: "trade", Host: "control", HostKeyFile: cfg.Control.KeyFile, CAFile: cfg.TLS.CAFile, LocalAddress: cfg.Server.LocalAddr}
+	env := deployenv.Env{Component: "trade", Host: "control", HostKeyFile: cfg.Control.KeyFile, CAFile: cfg.TLS.CAFile, LocalAddress: cfg.Server.LocalAddr}
 
 	// 1. 组件进程先起，本机网关还没有。
 	component := startLogshipComponent(t, env)
-	_, err := logship.Dial(env)
+	_, err := deployenv.Dial(env)
 	require.ErrorContains(t, err, "initial directory unavailable", "本机网关没起来时建不成客户端")
 
 	startGatewayProcess(t, cfg, "control")
 
 	// 2. 本机回环直连。logcenter 还没起来：连不上是通道问题。
-	direct, err := logship.Dial(env)
+	direct, err := deployenv.Dial(env)
 	require.NoError(t, err)
 	defer direct.Close()
 	req := &logshippb.IngestReq{Component: "trade", Host: "control", Boot: "e2e-boot", BatchSeq: 1,
@@ -264,7 +265,7 @@ func startGatewayProcess(t *testing.T, cfg hostgatewayconfig.Config, nodeID stri
 }
 
 // startLogshipComponent 在子进程里跑一个引入 logship 的“组件”（TestLogshipComponentProcess），等它装配好日志后返回。
-func startLogshipComponent(t *testing.T, env logship.Env) *childProcess {
+func startLogshipComponent(t *testing.T, env deployenv.Env) *childProcess {
 	t.Helper()
 	dir := t.TempDir()
 	trpcConfig := filepath.Join(dir, "trpc_go.yaml")

@@ -71,6 +71,7 @@ github.com/mooyang-code/moox/modules/collector/internal/localexec
 github.com/mooyang-code/moox/modules/collector/internal/streamapp
 github.com/mooyang-code/moox/packages/healthz
 github.com/mooyang-code/moox/packages/healthz/trpcrecovery
+github.com/mooyang-code/moox/packages/gatewayclient/deployenv
 github.com/mooyang-code/moox/packages/metricspb
 github.com/mooyang-code/moox/packages/report
 github.com/mooyang-code/moox/packages/logship
