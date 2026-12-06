@@ -85,7 +85,7 @@ func TestPlanPaperCorporateAction(t *testing.T) {
 	shrink.ExRefPrice, shrink.Reserved = shared.MustDecimal("20"), shared.MustDecimal("600")
 	_, err = PlanPaperCorporateAction(shrink)
 	require.ErrorIs(t, err, ErrPaperCorporateActionReserved)
-	require.ErrorContains(t, err, "symbol=600000")
+	require.ErrorContains(t, err, "标的 600000 调整后持仓 500 低于活跃卖单冻结量 600")
 
 	// 冻结量不挡时缩股正常执行。
 	shrink.Reserved = shared.MustDecimal("400")
@@ -93,4 +93,49 @@ func TestPlanPaperCorporateAction(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "500", plan.AfterTotal.String())
 	require.Equal(t, "-500", plan.Delta.String())
+}
+
+// 价格不是正数时报错，不能让 P0÷P1 除零崩掉。
+func TestPlanPaperCorporateActionRejectsNonPositivePrice(t *testing.T) {
+	for _, test := range []struct{ prevClose, exRefPrice string }{
+		{"10", "0"}, {"0", "10"}, {"10", "-1"},
+	} {
+		_, err := PlanPaperCorporateAction(PaperCorporateActionInput{
+			InstrumentID: "600000",
+			CurrentTotal: shared.MustDecimal("1000"),
+			PrevClose:    shared.MustDecimal(test.prevClose),
+			ExRefPrice:   shared.MustDecimal(test.exRefPrice),
+		})
+		require.ErrorIs(t, err, ErrPaperCorporateActionPrice, "P0=%s P1=%s", test.prevClose, test.exRefPrice)
+		require.ErrorContains(t, err, "标的 600000")
+	}
+}
+
+// 目标该不该按除权比例放大，只看换算参考价离 P0 还是离 P1 更近。
+func TestPaperCorporateActionTargetStale(t *testing.T) {
+	p0, p1 := shared.MustDecimal("60.26"), shared.MustDecimal("30.13")
+	// 按除权前收盘价换算的目标：要放大。
+	require.True(t, PaperCorporateActionTargetStale(p0, p0, p1))
+	require.True(t, PaperCorporateActionTargetStale(shared.MustDecimal("59"), p0, p1))
+	// 已按除权后价格换算的目标：同一组合第二个子账户再调时不能再放大。
+	require.False(t, PaperCorporateActionTargetStale(p1, p0, p1))
+	require.False(t, PaperCorporateActionTargetStale(shared.MustDecimal("31"), p0, p1))
+	// 正好一样近的不放大（宁可少卖，不凭猜放大目标）。
+	require.False(t, PaperCorporateActionTargetStale(shared.MustDecimal("45.195"), p0, p1))
+	// 参考价、除权价不可用时都不放大。
+	require.False(t, PaperCorporateActionTargetStale(shared.Zero(), p0, p1))
+	require.False(t, PaperCorporateActionTargetStale(p0, p0, shared.Zero()))
+}
+
+// 放大后的目标数量 = floor(原数量 × P0 ÷ P1 / step) × step。
+func TestPaperCorporateActionScaledQuantity(t *testing.T) {
+	step := shared.MustDecimal("0.01")
+	require.Equal(t, "2000", PaperCorporateActionScaledQuantity(
+		shared.MustDecimal("1000"), shared.MustDecimal("10"), shared.MustDecimal("5"), step).String())
+	// 3333.333... 按步长向下取整。
+	require.Equal(t, "3333.33", PaperCorporateActionScaledQuantity(
+		shared.MustDecimal("1000"), shared.MustDecimal("10"), shared.MustDecimal("3"), step).String())
+	// 价格不可用时返回零，由调用方当作不放大。
+	require.True(t, PaperCorporateActionScaledQuantity(
+		shared.MustDecimal("1000"), shared.MustDecimal("10"), shared.Zero(), step).IsZero())
 }

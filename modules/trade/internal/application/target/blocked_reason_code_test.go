@@ -50,37 +50,45 @@ func TestBlockedTargetReasonCodesPopulatedAcrossAllMainPaths(t *testing.T) {
 		require.Equal(t, store.BlockedReasonInstrumentUnavailable, byID["GHOSTUSDT"].ReasonCode)
 	})
 
-	// 同一资产有多个可交易现货标的时，执行器按 exposure 的唯一口径挑标的 ID 小的那个，不再因为“挑不出唯一标的”阻塞整份目标。
-	// 清仓、减仓、估值、移除成员走同一个索引，挑出的是同一个标的。
-	t.Run("同一资产有多个现货标的时按唯一口径挑一个", func(t *testing.T) {
-		f := newMixedExecutorFixture(t)
-		f.now = time.Now().UTC()
-		f.setSpotBalance("DUP", "5")
-		require.NoError(t, f.store.Transaction(ctx, func(tx *store.Tx) error {
-			for _, sym := range []struct{ symbol, id string }{
-				{"DUPUSDT", "DUP-USDT-SPOT"},
-				{"DUP2USDT", "DUP-USDT-SPOT-ALT"},
-			} {
-				if err := tx.UpsertInstrument(store.InstrumentRecord{
-					Exchange: "binance", MarketType: "spot", ExchangeSymbol: sym.symbol,
-					InstrumentID: sym.id, BaseAsset: "DUP", QuoteAsset: "USDT", SettlementAsset: "USDT",
-					ExchangeQuantityStep: "0.001", MinExchangeQuantity: "0.001", PriceTick: "0.1", Status: "TRADING",
-				}); err != nil {
-					return err
-				}
-			}
-			return nil
-		}))
-		f.target(t, []store.InstrumentQuantity{{InstrumentID: "DUP-USDT-SPOT", Quantity: "0"}})
+	// 同一资产有多个标的 ID 不同的可交易现货标的时阻断：标的 ID 由（基础资产、计价资产、市场）唯一决定，
+	// 现有适配器产不出这种数据，真出现了说明标的表有问题，猜一个卖会和目标里的另一条标的来回对倒。
+	// 目标指向哪一条都一样阻断，一单都不下。
+	t.Run("同一资产有多个可交易标的时阻断", func(t *testing.T) {
+		for _, targetInstrument := range []string{"DUP-USDT-SPOT", "DUPALT-USDT-SPOT"} {
+			t.Run("目标指向 "+targetInstrument, func(t *testing.T) {
+				f := newMixedExecutorFixture(t)
+				f.now = time.Now().UTC()
+				f.setSpotBalance("DUP", "5")
+				require.NoError(t, f.store.Transaction(ctx, func(tx *store.Tx) error {
+					for _, sym := range []struct{ symbol, id string }{
+						{"DUPUSDT", "DUP-USDT-SPOT"},
+						{"DUP2USDT", "DUPALT-USDT-SPOT"},
+					} {
+						if err := tx.UpsertInstrument(store.InstrumentRecord{
+							Exchange: "binance", MarketType: "spot", ExchangeSymbol: sym.symbol,
+							InstrumentID: sym.id, BaseAsset: "DUP", QuoteAsset: "USDT", SettlementAsset: "USDT",
+							ExchangeQuantityStep: "0.001", MinExchangeQuantity: "0.001", PriceTick: "0.1", Status: "TRADING",
+						}); err != nil {
+							return err
+						}
+					}
+					return nil
+				}))
+				f.target(t, []store.InstrumentQuantity{{InstrumentID: targetInstrument, Quantity: "5"}})
 
-		result, err := f.executor().Converge(ctx, "space-1", "logical-1")
-		require.NoError(t, err)
-		require.NotEqual(t, StatusBlocked, result.Status)
+				result, err := f.executor().Converge(ctx, "space-1", "logical-1")
+				require.NoError(t, err)
+				require.Equal(t, StatusBlocked, result.Status)
 
-		stored, err := f.store.GetLogicalAccountTarget(ctx, "space-1", "logical-1")
-		require.NoError(t, err)
-		require.Empty(t, stored.BlockedTargets)
-		require.Contains(t, placedInstruments(f), "DUP-USDT-SPOT:SELL")
+				stored, err := f.store.GetLogicalAccountTarget(ctx, "space-1", "logical-1")
+				require.NoError(t, err)
+				require.Len(t, stored.BlockedTargets, 1)
+				require.Equal(t, "DUP", stored.BlockedTargets[0].InstrumentID)
+				require.Equal(t, store.BlockedReasonInstrumentUnavailable, stored.BlockedTargets[0].ReasonCode)
+				require.NotContains(t, placedInstruments(f), "DUP-USDT-SPOT:SELL", "不猜该卖哪个，一单都不下")
+				require.NotContains(t, placedInstruments(f), "DUPALT-USDT-SPOT:SELL")
+			})
+		}
 	})
 
 	t.Run("目标中无成员支持的标的通过laneAction记INSTRUMENT_UNAVAILABLE", func(t *testing.T) {

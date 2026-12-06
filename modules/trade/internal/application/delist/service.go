@@ -294,21 +294,31 @@ func (s *Service) holderOf(ctx context.Context, st *store.Store, account store.T
 	}
 	holder = Holder{SpaceID: account.SpaceID, LogicalAccountID: logical.LogicalAccountID, TradingAccountID: account.TradingAccountID}
 	if exchange.RuleFor(key.MarketType).PositionFromBalance {
+		// 清仓卖哪个标的由 exposure.Index 挑（同一资产有多个标的时各处都挑同一个）。挑中的不是被问的这个标的时，
+		// 清仓不会动它，这个资产的余额不能算成这个标的的持有。
+		if chosen, ok := index.Spot(instrument.BaseAsset); ok &&
+			(chosen.MarketType != instrument.MarketType || chosen.ExchangeSymbol != instrument.ExchangeSymbol) {
+			return Holder{}, false, fmt.Sprintf(
+				"资产 %s 的余额清仓时走标的 %s，不算标的 %s 的持有",
+				instrument.BaseAsset, chosen.ExchangeSymbol, key.ExchangeSymbol), nil
+		}
 		managed, err := st.ManagedAssets(ctx, account.SpaceID, account.TradingAccountID)
 		if err != nil {
 			return Holder{}, false, "", err
 		}
 		// 归策略管的现货余额与执行器、清仓同一份口径（见 exposure.ManagedSpotHoldings）。
 		holdings, holdingsErr := exposure.ManagedSpotHoldings(account, managed)
-		if holdingsErr != nil {
-			return Holder{}, false, "", holdingsErr
-		}
-		total := shared.Zero()
+		total, matched := shared.Zero(), false
 		for _, holding := range holdings {
 			if strings.EqualFold(holding.Asset, instrument.BaseAsset) {
-				total = holding.Total
+				total, matched = holding.Total, true
 				break
 			}
+		}
+		// 只在这个资产自己的余额没读出来时报错：holdingsErr 里可能只是别的资产的脏数据，
+		// 不该把这个标的的持有判断也一起挡掉。
+		if !matched && holdingsErr != nil {
+			return Holder{}, false, "", holdingsErr
 		}
 		if total.Cmp(shared.Zero()) <= 0 {
 			return Holder{}, false, "", nil

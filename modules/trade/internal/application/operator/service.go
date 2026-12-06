@@ -1129,7 +1129,7 @@ func equalJSON(left, right string) bool {
 	return reflect.DeepEqual(leftValue, rightValue)
 }
 
-// stopOrder 结束一笔还没成交完的单，状态分支由订单服务统一处理（见 orderapp.Service.Stop）：
+// stopOrder 结束一笔还没成交完的单，状态分支由订单服务统一处理（见 orderapp.Stop）：
 // 提交结果还没确认下来的单不能直接撤，这里把它翻译成本模块的“撤单还没得到交易所确认”，错误分类和重试照旧。
 func (s *Service) stopOrder(ctx context.Context, current store.OrderRecord) error {
 	_, err := orderapp.Stop(ctx, s.Store, s.Orders, current.SpaceID, current.OrderID, orderapp.StopOptions{})

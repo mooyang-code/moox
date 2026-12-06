@@ -1,6 +1,7 @@
 package exposure
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -22,18 +23,24 @@ type SpotHolding struct {
 // ManagedSpotHoldings 列出账户里归策略管的现货余额，整个交易模块只有这一份口径：
 // 在受管资产集合里、不是结算资产、总量为正；同一资产的多个钱包余额合并；按资产名排序，各处顺序一致。
 // 卖哪个标的、算不算零头、要不要估值由各调用方自己决定。
+//
+// 某个资产的余额不是合法数字时跳过这个资产，把错误并进返回的 err 里，其余资产照常返回：
+// 一笔脏余额不该让整个账户的其余受管现货在清仓、减仓、剩余统计里整批消失。
+// 调用方自己决定是整轮报错，还是记一笔错误后按返回的持仓继续。
 func ManagedSpotHoldings(
 	account store.TradingAccountRecord,
 	managed map[string]struct{},
 ) ([]SpotHolding, error) {
 	merged := make(map[string]*SpotHolding)
+	var errs []error
 	for _, balance := range account.SpotBalances() {
 		if _, ok := managed[balance.Asset]; !ok || strings.EqualFold(balance.Asset, account.SettlementAsset) {
 			continue
 		}
 		total, available, locked, err := balanceAmounts(balance)
 		if err != nil {
-			return nil, err
+			errs = append(errs, fmt.Errorf("资产 %s 的余额不是合法数字：%w", balance.Asset, err))
+			continue
 		}
 		holding, exists := merged[balance.Asset]
 		if !exists {
@@ -54,14 +61,15 @@ func ManagedSpotHoldings(
 		holdings = append(holdings, *holding)
 	}
 	sort.Slice(holdings, func(i, j int) bool { return holdings[i].Asset < holdings[j].Asset })
-	return holdings, nil
+	return holdings, errors.Join(errs...)
 }
 
+// balanceAmounts 解析一笔余额。总量、可用量没填按零处理（交易所只给总量的钱包很常见）。
 func balanceAmounts(balance store.AssetBalance) (total, available, locked shared.Decimal, err error) {
-	if total, err = shared.ParseDecimal(balance.Total); err != nil {
+	if total, err = decimalOrZero(balance.Total); err != nil {
 		return shared.Zero(), shared.Zero(), shared.Zero(), err
 	}
-	if available, err = shared.ParseDecimal(balance.Available); err != nil {
+	if available, err = decimalOrZero(balance.Available); err != nil {
 		return shared.Zero(), shared.Zero(), shared.Zero(), err
 	}
 	// 冻结量读不出来时按零处理：它只用来推算当日买入的 T+1 部分，不能让整轮收敛失败。

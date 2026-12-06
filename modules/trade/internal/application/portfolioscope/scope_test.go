@@ -74,6 +74,35 @@ func TestResolveRequiresExactlyOneAcceptedKind(t *testing.T) {
 	require.ErrorContains(t, err, "无效的账户环境")
 }
 
+// 只接受一种写法时提示“不能为空”，不拼成“一选一”。
+func TestResolveSingleAcceptedKindReportsEmptyField(t *testing.T) {
+	_, err := Resolve(context.Background(), newScopeStore(t), Query{
+		SpaceID: "space-1", Accepts: []Kind{KindLogical},
+	})
+	require.ErrorIs(t, err, store.ErrInvalidRecord)
+	require.ErrorContains(t, err, "logical_account_id 不能为空")
+}
+
+// 这次查询不接受的写法填了就报错，不能默默忽略——否则调用方以为按它过滤过了，拿到的却是别的范围。
+func TestResolveRejectsUnacceptedKind(t *testing.T) {
+	ctx := context.Background()
+	tradeStore := newScopeStore(t)
+	seedLogical(t, tradeStore, "logical-1", "PAPER", "USDT")
+
+	_, err := Resolve(ctx, tradeStore, Query{
+		SpaceID: "space-1", LogicalAccountID: "logical-1", TagID: "tag-1",
+		Accepts: []Kind{KindLogical},
+	})
+	require.ErrorIs(t, err, store.ErrInvalidRecord)
+	require.ErrorContains(t, err, "这里不支持按 tag_id 查询")
+
+	_, err = Resolve(ctx, tradeStore, Query{
+		SpaceID: "space-1", TagID: "tag-1", Environment: "PAPER",
+		Accepts: []Kind{KindLogical, KindTag},
+	})
+	require.ErrorContains(t, err, "这里不支持按 environment 查询")
+}
+
 func TestResolveByEnvironmentNeedsSettlementAssetWhenMixed(t *testing.T) {
 	ctx := context.Background()
 	tradeStore := newScopeStore(t)

@@ -146,8 +146,9 @@ func (e *Executor) walletCollect(
 	return e.Transfers.Collect(ctx, spaceID, target, accounts)
 }
 
-// restingOrder 报告订单是否是挂在簿上的限价 GTC 单：它不阻塞收敛。
-func restingOrder(record store.OrderRecord) bool {
+// onBookOrder 报告订单现在是否就挂在簿上（限价 GTC 且挂单中、部分成交）：它不阻塞收敛。
+// 和 orderapp.RestingOrder 不是一回事：那个把“撤单结果未知”也算成可能挂在簿上。
+func onBookOrder(record store.OrderRecord) bool {
 	state := orderdomain.State(record.State)
 	return record.OrderType == string(exchange.OrderTypeLimit) &&
 		record.TimeInForce == string(exchange.TimeInForceGTC) &&

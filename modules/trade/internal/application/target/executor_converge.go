@@ -228,7 +228,7 @@ func (e *Executor) handleTargetChildren(
 			unknown = append(unknown, current.OrderID)
 			inFlight = true
 		default:
-			if restingOrder(current) {
+			if onBookOrder(current) {
 				lane := resting[current.InstrumentID]
 				if lane == nil {
 					lane = &restingLane{signedRemaining: shared.Zero()}

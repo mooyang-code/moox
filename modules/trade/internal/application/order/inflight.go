@@ -14,6 +14,10 @@ import (
 // 撤单被拒后会得到一个没有交易所单号的挂单。调用方要么报错、要么下一轮重试。
 var ErrSubmitUnconfirmed = errors.New("订单的提交结果还没有得到交易所确认")
 
+// ErrCancelUnresolved 表示上一次撤单的结果还没有从交易所确认下来：订单可能已经撤掉，也可能还挂在簿上。
+// 这种单不能当作已经收尾放行（放行之后就没人再撤它了），调用方要么报错重试、要么下一轮再确认。
+var ErrCancelUnresolved = errors.New("撤单结果还没有得到交易所确认")
+
 // RecordSource 读订单记录，*store.Store 实现它。
 type RecordSource interface {
 	GetOrder(ctx context.Context, spaceID, orderID string) (store.OrderRecord, error)
@@ -43,6 +47,10 @@ type StopOptions struct {
 	// WithoutSync 为真时撤单请求成功后不同步账户：一次撤一批单时每笔都同步会做 N 次全量同步、超出调用期限。
 	// 调用方撤完一批后，对 StopResult.Canceled 为真的账户各调一次 SyncAfterCancel。
 	WithoutSync bool
+	// AlreadyResolved 为真时不再向交易所确认提交结果：调用方本轮已经批量确认过（见 ResolveUnknownBatch）。
+	// 每轮都逐笔查单会在下单超时故障后打满交易所限频，所以目标执行器的第 1 阶段用它。
+	// 待提交的单照常丢弃；提交结果仍然未知的直接返回 ErrSubmitUnconfirmed。
+	AlreadyResolved bool
 }
 
 // StopResult 是结束一笔在途单的结果。
@@ -63,6 +71,17 @@ func Advance(
 	orders InflightOrders,
 	spaceID, orderID string,
 ) (store.OrderRecord, error) {
+	return advance(ctx, records, orders, spaceID, orderID, false)
+}
+
+// advance 是 Advance 的实现；alreadyResolved 为真时跳过向交易所确认提交结果这一步（调用方本轮已经确认过）。
+func advance(
+	ctx context.Context,
+	records RecordSource,
+	orders InflightOrders,
+	spaceID, orderID string,
+	alreadyResolved bool,
+) (store.OrderRecord, error) {
 	record, err := records.GetOrder(ctx, spaceID, orderID)
 	if err != nil {
 		return store.OrderRecord{}, err
@@ -73,6 +92,9 @@ func Advance(
 			return store.OrderRecord{}, err
 		}
 	case orderdomain.Submitting, orderdomain.SubmitUnknown:
+		if alreadyResolved {
+			return record, nil
+		}
 		if _, err := orders.ResolveUnknown(ctx, spaceID, orderID); err != nil {
 			return store.OrderRecord{}, err
 		}
@@ -93,9 +115,10 @@ func Advance(
 	return records.GetOrder(ctx, spaceID, orderID)
 }
 
-// Stop 结束一笔还没成交完的在途单。“提交结果未知的单不能直接撤”这条规则整个交易模块只写在这里：
-// 先按 Advance 推进到确定状态，再按推进后的状态收尾——还挂着的撤单；撤单中、撤单结果未知的先确认撤单结果
-// （撤单请求可能没到交易所，账户同步之后会改回挂单中），确认下来还挂着的 RecoverCancel 会再撤一次；
+// Stop 结束一笔还没成交完的在途单。“提交结果未知的单不能直接撤”“撤单结果确认不下来的单不能当作已收尾”
+// 这两条规则整个交易模块只写在这里：先按 Advance 推进到确定状态，再按推进后的状态收尾——
+// 还挂着的撤单；撤单中、撤单结果未知的先确认撤单结果（撤单请求可能没到交易所），确认完重读状态：
+// 已结束或交易所已受理撤单的收工，改回挂单中的再撤一次，仍然确认不下来的返回 ErrCancelUnresolved；
 // 已结束的什么也不做。推进之后提交结果仍然未知时返回 ErrSubmitUnconfirmed，这一轮一律不撤。
 func Stop(
 	ctx context.Context,
@@ -104,7 +127,7 @@ func Stop(
 	spaceID, orderID string,
 	opts StopOptions,
 ) (StopResult, error) {
-	latest, err := Advance(ctx, records, orders, spaceID, orderID)
+	latest, err := advance(ctx, records, orders, spaceID, orderID, opts.AlreadyResolved)
 	if err != nil {
 		return StopResult{}, err
 	}
@@ -117,8 +140,21 @@ func Stop(
 	case opts.RestingOnly && !RestingOrder(latest):
 		return StopResult{}, nil
 	case state == orderdomain.Canceling, state == orderdomain.CancelUnknown:
-		_, err := orders.RecoverCancel(ctx, spaceID, orderID)
-		return StopResult{}, err
+		if _, err := orders.RecoverCancel(ctx, spaceID, orderID); err != nil {
+			return StopResult{}, err
+		}
+		// 确认撤单结果不报错不等于撤掉了：账户同步可能刚把它改回挂单中，也可能这一轮还是没确认下来。
+		if latest, err = records.GetOrder(ctx, spaceID, orderID); err != nil {
+			return StopResult{}, err
+		}
+		switch state := orderdomain.State(latest.State); {
+		case state.Terminal(), state == orderdomain.Canceling:
+			// 已结束，或交易所已受理撤单（会自己结束）。
+			return StopResult{}, nil
+		case state != orderdomain.Open && state != orderdomain.PartiallyFilled:
+			return StopResult{}, fmt.Errorf("%w（订单 %s）", ErrCancelUnresolved, orderID)
+		}
+		// 确认下来撤单没生效、订单还挂着：往下再撤一次。
 	}
 	if deferred, ok := orders.(deferredCanceler); ok && opts.WithoutSync {
 		if _, err := deferred.CancelWithoutSync(ctx, spaceID, orderID); err != nil {
