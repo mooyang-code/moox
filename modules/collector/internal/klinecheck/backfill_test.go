@@ -374,6 +374,38 @@ func TestAutoScanAdvancesWatermarkOnlyAfterTheJobSucceeds(t *testing.T) {
 	require.Equal(t, len(before), len(after))
 }
 
+// 自动扫描建出作业之后立刻唤醒补采循环：不唤醒的话要等补采循环下一次 1 分钟的对账才认领，
+// 每个缺口白等最多 1 分钟。窗口里没有缺口、没建作业时不唤醒。
+func TestAutoScanWakesTheBackfillLoopOnlyWhenItCreatesAJob(t *testing.T) {
+	backfiller, _, rows, _ := newBackfillFixture(t)
+	ctx := context.Background()
+	woke := 0
+	backfiller.Wake = func() { woke++ }
+
+	require.NoError(t, backfiller.AutoScan(ctx, "crypto"))
+	jobs, err := backfiller.Store.ActiveJobs(ctx, "crypto")
+	require.NoError(t, err)
+	require.Len(t, jobs, 1)
+	require.Equal(t, 1, woke, "建出作业就唤醒一次补采循环")
+
+	// 窗口里没有缺口：推进水位、不建作业、也不唤醒。
+	rows.mu.Lock()
+	rows.missing = map[string]map[int64]bool{"BTC-USDT": {}, "ETH-USDT": {}}
+	rows.mu.Unlock()
+	require.NoError(t, backfiller.Cancel(ctx, jobs[0].JobID))
+	require.NoError(t, backfiller.Tick(ctx, "crypto")) // 结算掉取消的作业，否则同一数据集的扫描被它挡住
+	backfiller.lastScan = nil
+	require.NoError(t, backfiller.AutoScan(ctx, "crypto"))
+	active, err := backfiller.Store.ActiveJobs(ctx, "crypto")
+	require.NoError(t, err)
+	require.Empty(t, active)
+	// 空窗口会推进水位：这一条同时证明扫描真跑过，不是被互斥或扫描间隔跳过了。
+	mark, err := backfiller.Store.Watermark(ctx, "crypto", "ds", "1m")
+	require.NoError(t, err)
+	require.False(t, mark.IsZero(), "没缺口的窗口扫完推进水位")
+	require.Equal(t, 1, woke, "没缺口不建作业，也不唤醒")
+}
+
 func TestAutoScanCatchUpAdvancesOneWindowAtATime(t *testing.T) {
 	backfiller, _, _, base := newBackfillFixture(t)
 	ctx := context.Background()
