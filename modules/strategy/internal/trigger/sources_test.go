@@ -193,22 +193,6 @@ func TestSingleTaskInstanceWritesArrival(t *testing.T) {
 	}
 }
 
-// 参考市场的事件只确认，不求值、不计入健康失败。
-func TestReferenceViewEventIgnored(t *testing.T) {
-	resolved := input.Resolved{Market: dsl.SingleMarket("swap"), Tasks: map[string]input.TaskBinding{"swap": {FactorTaskID: "ftask_a", DatasetID: "dataset_factor_a"}},
-		References: map[string]input.TaskBinding{"spot": {FactorTaskID: "ftask_r", DatasetID: "dataset_factor_r"}},
-		Bar:        "1h", Calendar: period.DefaultCalendar, Columns: map[string]input.ColumnBinding{"m": {Source: input.SourceFactor, Member: "f", FactorID: "f", DefinitionHash: "h1"}},
-		Factors: map[string]string{"f": "h1|fixed"}, ViewColumns: []string{"close", "m"}}
-	referenceDSL := "name: ref\nmarket: {select: swap, reference: [spot]}\nuniverse: {min_age_bars: 1, age_markets: all}\nrules:\n  - {id: r, type: rank, score: m, select: {top: 1}, weight: 1}\nportfolio: {max_missing: 1}\n"
-	h := newHarnessWith(t, referenceDSL, nil, resolved)
-	message, payload := h.event(1, map[string]string{"f": "h1"})
-	payload.DatasetId = "dataset_factor_r"
-	expectAck(t, h.handler.Handle(context.Background(), message, payload))
-	if h.resultCount() != 0 || h.loader.calls != 0 || len(h.observer.results) != 0 {
-		t.Fatalf("参考市场的事件不应求值或记录：results=%d calls=%d observed=%v", h.resultCount(), h.loader.calls, h.observer.results)
-	}
-}
-
 // 写了附加来源、又经 bars[-1] 读主帧因子的策略：输入记录里多出的来源 View 条目不影响相邻周期检查，第二根照常求值。
 func TestSourceWithPreviousBarKeepsAdjacentCheck(t *testing.T) {
 	h := newSourceHarnessWith(t, strings.Replace(sourceRankDSL, `score: "m"`, `score: "m - bars[-1].m"`, 1))

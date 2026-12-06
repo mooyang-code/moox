@@ -27,7 +27,7 @@ type Instance struct {
 	// StrategyName 是关联策略定义的名称，由读取查询从 t_strategy_defs 带出。
 	StrategyName string
 	SpaceID      string
-	// FactorTasks 是任务键 → 因子任务 ID：主帧与参考市场的任务键是市场（spot、swap、equity）；
+	// FactorTasks 是任务键 → 因子任务 ID：主帧的任务键是市场（spot、swap、equity）；
 	// 附加来源的任务键是 来源名:市场（见 dsl.TaskKey）。
 	FactorTasks      map[string]string
 	LogicalAccountID *string
@@ -152,7 +152,7 @@ func validateInstanceIdentity(instance Instance) error {
 	return nil
 }
 
-// 任务个数上限：主帧与参考市场至多两个（模式市场数 + 参考市场数），附加来源至多两个、每个至多两个市场（与主帧的市场一致）。
+// 任务个数上限：主帧至多两个（现货加永续），附加来源至多两个、每个至多两个市场（与主帧的市场一致）。
 // 与策略相关的精确个数由启用时的解析核对。
 const (
 	maxPlainTasks      = 2
@@ -182,7 +182,7 @@ func ValidateTaskKeys(tasks map[string]string) error {
 		}
 	}
 	if plain == 0 || plain > maxPlainTasks {
-		return fmt.Errorf("实例需要按市场绑定一个或两个主帧（含参考市场）因子任务，实际 %d 个", plain)
+		return fmt.Errorf("实例需要按市场绑定一个或两个主帧因子任务，实际 %d 个", plain)
 	}
 	if len(sources) > maxSources {
 		return fmt.Errorf("实例至多绑定 %d 个附加来源，实际 %d 个", maxSources, len(sources))
@@ -507,26 +507,22 @@ func confirmInstanceRow(tx *gorm.DB, instanceID, sessionID string, now time.Time
 	return nil
 }
 
-// SessionTasks从会话固化的绑定解析（resolved_json）里取出全部任务键 → 因子任务：主帧的 tasks、参考市场 references 与附加来源
-// sources（任务键 来源名:市场）。无法解析时返回空表。
+// SessionTasks从会话固化的绑定解析（resolved_json）里取出全部任务键 → 因子任务：主帧的 tasks 与附加来源 sources
+// （任务键 来源名:市场）。无法解析时返回空表。
 func SessionTasks(resolvedJSON []byte) map[string]string {
 	type task struct {
 		FactorTaskID string `json:"factor_task_id"`
 	}
 	var resolved struct {
-		Tasks      map[string]task `json:"tasks"`
-		References map[string]task `json:"references"`
-		Sources    map[string]struct {
+		Tasks   map[string]task `json:"tasks"`
+		Sources map[string]struct {
 			Tasks map[string]task `json:"tasks"`
 		} `json:"sources"`
 	}
 	_ = json.Unmarshal(resolvedJSON, &resolved)
-	tasks := make(map[string]string, len(resolved.Tasks)+len(resolved.References))
+	tasks := make(map[string]string, len(resolved.Tasks))
 	for key, item := range resolved.Tasks {
 		tasks[key] = item.FactorTaskID
-	}
-	for market, item := range resolved.References {
-		tasks[market] = item.FactorTaskID
 	}
 	for name, source := range resolved.Sources {
 		for market, item := range source.Tasks {

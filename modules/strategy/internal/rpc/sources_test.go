@@ -11,8 +11,8 @@ func TestNormalizeFactorTasksWithSources(t *testing.T) {
 	if err != nil || tasks["daily:spot"] != "ftask_daily" || tasks["weekly:spot"] != "ftask_weekly" || len(tasks) != 3 {
 		t.Fatalf("来源任务应通过：%v err=%v", tasks, err)
 	}
-	if tasks, err := normalizeFactorTasks(map[string]string{"swap": "ftask_swap", "spot": "ftask_ref"}); err != nil || len(tasks) != 2 {
-		t.Fatalf("主帧加参考市场（两个市场键）应通过：%v err=%v", tasks, err)
+	if tasks, err := normalizeFactorTasks(map[string]string{"swap": "ftask_swap", "spot": "ftask_spot"}); err != nil || len(tasks) != 2 {
+		t.Fatalf("现货加永续（两个市场键）应通过：%v err=%v", tasks, err)
 	}
 	for name, tc := range map[string]struct {
 		raw  map[string]string

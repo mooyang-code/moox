@@ -389,26 +389,15 @@ func (l Loader) readBar(ctx context.Context, spaceID string, resolved Resolved, 
 		}
 	}
 	began = time.Now()
-	references, err := l.loadReferences(ctx, spaceID, resolved)
-	if err != nil {
-		return barRead{}, err
-	}
 	// 每个需要的 N 在各市场各判定一次；规则按自己的上下限与 age_markets 取剔除集合（见 age.go）。
-	// 每个绑定市场本期列出的标的（含本期不可用的市场）：age_markets: all 与 max_age_bars 的保守口径要用。参考市场列出的是它的全部活跃标的。
-	listed := make(AgeListed, len(loads)+len(references))
+	// 每个绑定市场本期列出的标的（含本期不可用的市场）：age_markets: all 与 max_age_bars 的保守口径要用。
+	listed := make(AgeListed, len(loads))
 	for _, load := range loads {
 		ids := make(map[string]struct{}, len(load.universe))
 		for id := range load.universe {
 			ids[id] = struct{}{}
 		}
 		listed[load.market] = ids
-	}
-	for _, reference := range references {
-		ids := make(map[string]struct{}, len(reference.active))
-		for id := range reference.active {
-			ids[id] = struct{}{}
-		}
-		listed[reference.market] = ids
 	}
 	agePassed, err := sets.ApplyAge(ctx, resolved, listed, func(ctx context.Context, n int, ids []string) (map[string]map[string]struct{}, error) {
 		passed := make(map[string]map[string]struct{}, len(loads))
@@ -428,21 +417,6 @@ func (l Loader) readBar(ctx context.Context, spaceID string, resolved Resolved, 
 				return nil, err
 			}
 			passed[load.market] = got
-		}
-		// 参考市场只做探针，修订号不固定。
-		for _, reference := range references {
-			var inMarket []string
-			for _, id := range ids {
-				if _, ok := reference.active[id]; ok {
-					inMarket = append(inMarket, id)
-				}
-			}
-			probe := NewAgeProbe(l.Client, spaceID, resolved, n, reference.view, reference.market, reference.active, bar.BarStart, 0, l.Meta)
-			got, err := probe(ctx, inMarket)
-			if err != nil {
-				return nil, err
-			}
-			passed[reference.market] = got
 		}
 		return passed, nil
 	})

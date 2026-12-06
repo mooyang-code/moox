@@ -156,8 +156,8 @@ func (h *Handler) gather(ctx context.Context, p *periodContext, payload *eventpb
 	events := make(map[string]*eventpb.ViewDataReady, len(records))
 	arrived := make([]string, 0, len(records))
 	for _, record := range records {
-		recordKey, source, reference, ok := resolved.RoleOfDataset(record.DatasetID)
-		if !ok || reference {
+		recordKey, source, ok := resolved.RoleOfDataset(record.DatasetID)
+		if !ok {
 			continue
 		}
 		recordKey = dsl.TaskKey(source, recordKey)
@@ -253,7 +253,7 @@ func mainRecord(resolved input.Resolved, records []store.ReadyEvent) (store.Read
 // 先按来源的日历与周期换算出来源的收盘时刻，它必须正好也是一根主帧的收盘时刻。
 func (h *Handler) arrivalBarEnd(rt *runtime, datasetID string, periodTime time.Time) (time.Time, error) {
 	resolved := rt.resolved
-	_, source, _, _ := resolved.RoleOfDataset(datasetID)
+	_, source, _ := resolved.RoleOfDataset(datasetID)
 	if source == "" {
 		boundary, err := period.FromStorageStart(resolved.Calendar, resolved.Bar, periodTime)
 		if err != nil {
@@ -292,9 +292,6 @@ func (h *Handler) putArrival(ctx context.Context, instance store.Instance, sessi
 // recordArrival 在本期暂不处理、事件等待重投时把到达的事件记下（尽力而为，失败只记日志；事件本身会重投）。
 func (h *Handler) recordArrival(ctx context.Context, instance store.Instance, rt *runtime, message *eventpb.EventMessage, payload *eventpb.ViewDataReady, periodTime time.Time) {
 	if rt == nil || rt.sessionID == "" || rt.resolved.Calendar == "" {
-		return
-	}
-	if _, _, reference, _ := rt.resolved.RoleOfDataset(payload.GetDatasetId()); reference {
 		return
 	}
 	barEnd, err := h.arrivalBarEnd(rt, payload.GetDatasetId(), periodTime)

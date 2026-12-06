@@ -12,52 +12,6 @@ import (
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
 )
 
-// referenceLoad 是一期里一个参考市场的年龄判定输入：参考 View（带覆盖统计）与参考数据集的活跃标的。
-type referenceLoad struct {
-	market string
-	view   upstream.ViewInfo
-	active map[string]upstream.Subject
-}
-
-// loadReferences 读取参考市场的 View 与活跃标的：参考市场只做年龄探针（修订号不固定），不读行、不进帧。
-func (l Loader) loadReferences(ctx context.Context, spaceID string, resolved Resolved) ([]*referenceLoad, error) {
-	if len(resolved.References) == 0 {
-		return nil, nil
-	}
-	loads := make([]*referenceLoad, 0, len(resolved.References))
-	for _, market := range sortedKeys(resolved.References) {
-		task := resolved.References[market]
-		view, err := l.Client.GetView(ctx, spaceID, task.DatasetID)
-		if err != nil {
-			return nil, err
-		}
-		if view.Status != "" && view.Status != "active" {
-			return nil, &upstream.SkipError{Reason: upstream.SkipConfigError, Detail: fmt.Sprintf("参考市场的 View %s 的状态是 %s，不再提供数据，请重新绑定实例", task.DatasetID, view.Status)}
-		}
-		if view.ActiveIndexID == "" {
-			return nil, fmt.Errorf("参考市场的 View %s 没有活动索引", task.DatasetID)
-		}
-		if !strings.EqualFold(view.Frequency, resolved.Bar) {
-			return nil, &upstream.SkipError{Reason: upstream.SkipConfigError, Detail: fmt.Sprintf("参考市场的 View %s 的周期已变化，请重新启用实例", task.DatasetID)}
-		}
-		if view, err = WithCoverage(ctx, l.Client, spaceID, view, false); err != nil {
-			return nil, err
-		}
-		subjects, err := l.Client.ListDatasetSubjects(ctx, spaceID, view.DatasetID)
-		if err != nil {
-			return nil, err
-		}
-		active := make(map[string]upstream.Subject, len(subjects))
-		for _, subject := range subjects {
-			if subject.Active {
-				active[subject.SubjectID] = subject
-			}
-		}
-		loads = append(loads, &referenceLoad{market: market, view: view, active: active})
-	}
-	return loads, nil
-}
-
 // mergeSources 按 as-of 读附加来源，把来源列以 来源名.列名 并进帧里各市场的行（见 MergeSourceRows）。每个来源在每个主帧市场上
 // 读一次：只读应读的那一根（ClosedPeriod(来源日历, 来源周期, 主帧 BarEnd)），修订号不固定、读回服务端当前的修订号。
 // down 里的来源任务本期不读（汇合 bar 上来源的因子被整体跳过），它的列按缺数处理；键是 dsl.TaskKey(来源名, 市场)，

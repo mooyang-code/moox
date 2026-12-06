@@ -52,7 +52,7 @@ market:
 - 现货、永续两个任务的策略也可以写 `factor_params`：同一份参数提交给两个任务，可变成员在两个任务里都要有。
 - 现货权重之和超过 1、总敞口超过 `leverage` 时，按比例缩小并在摘要注明，不会整期跳过。
 
-- **参考市场**：单市场策略可写 `market: {select: swap, reference: [spot]}`，额外绑定另一个市场的任务（`--factor-task spot=…`），只用于 `age_markets: all` 的年龄判定，不参与选择与下单。只能写模式不涉及的市场；必须有规则写 `age_markets: all`；不支持 `factor_params`、池成员不能写。
+- **只在一个市场下单、年龄两个市场都要够**：写两个市场（`market: {select: both, prefer: swap}`）并给规则写规则级 `market`（例如 `market: swap`）：两个市场都绑任务、都判年龄，`age_markets: all` 要求两边都满 N 根，目标只落在规则写的那个市场。
 
 ### sources：附加列来源
 
@@ -97,7 +97,7 @@ strategy_pool:
 portfolio: {leverage: 1, max_weight: 0.1}
 ```
 
-- 现货、永续成员必须显式写 `market`；股票策略不写 `market`，池绑定 `equity` 任务时按股票成员处理（股票与现货、永续成员不能混用，股票池只做多、`leverage ≤ 1`，停牌不清算）。成员不能是池、不能用 `factor_params`、不能写 `sources` 与 `market.reference`，写了 `bar` 的要与池一致（这些保存池定义时就检查）；没写 `market` 的现货、永续成员保存时放行，启用时拒绝。池不写 `market`、`universe`、`factor_params`。
+- 现货、永续成员必须显式写 `market`；股票策略不写 `market`，池绑定 `equity` 任务时按股票成员处理（股票与现货、永续成员不能混用，股票池只做多、`leverage ≤ 1`，停牌不清算）。成员不能是池、不能用 `factor_params`、不能写 `sources`，写了 `bar` 的要与池一致（这些保存池定义时就检查）；没写 `market` 的现货、永续成员保存时放行，启用时拒绝。池不写 `market`、`universe`、`factor_params`。
 - 组合约束（按成员汇总的分配比例，要求每个成员单方向：规则全部做多或全部做空）：
   ```yaml
   strategy_pool:
@@ -289,7 +289,7 @@ stop:
 | 保存即拒绝，提示 type 只能是 rank | 规则类型只有 `rank` | 固定标的择时写成显式 `pool` 加 `hold`（第 2 节“固定标的择时”）；每根开一批写成 `holding: {bars, offsets: all}` |
 | “因子现算”回放报本地数据覆盖不足或多数标的预热不足 | 因子机本地只按成员回看补历史，新装或新进名单的标的本地很浅 | 先对该因子任务在回放区间上执行一次 `factor recalc`（会把本地历史从 Storage 补到区间之前），再重新发起回放 |
 | 回放被拒，提示声明了 `factor_params` 的策略只能用“因子现算”来源 | View 里的历史因子值是按当时提交的参数算的 | 加 `--input compute`；策略池与股票不支持现算，这类调参策略不能回放 |
-| 池定义保存被拒，提示成员不存在或不能进池 | 成员是池、用了 `factor_params`、写了 `sources` 或 `market.reference`，或 `bar` 与池不一致 | 先修好成员策略再引用 |
+| 池定义保存被拒，提示成员不存在或不能进池 | 成员是池、用了 `factor_params`、写了 `sources`，或 `bar` 与池不一致 | 先修好成员策略再引用 |
 | 池实例启用被拒，提示成员没有显式写 market | 现货、永续成员必须写 `market`；只有池绑定 `equity` 任务时，成员按股票成员处理、可以不写 | 给成员策略补上 `market` |
 | 提示 `cap × 选中数量 < total` | 预算分不完 | 调大 `cap` 或 `select.top`，或调小 `total` |
 | 提示使用了 `max_age_bars` 必须写 `allow_empty: true` | 只保留新标的的规则经常没有候选，不写会让整期守门跳过 | 在这条规则上写 `allow_empty: true` |
