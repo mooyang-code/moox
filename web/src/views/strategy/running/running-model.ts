@@ -1,4 +1,4 @@
-import type { StrategyInstance } from "@/api/strategy-types";
+import type { StrategyInstance } from "@/api/strategy/types";
 import { toInstantMs } from "@/utils/time-zone";
 import { buildQuery, queryPage, queryString } from "@/views/strategy/query";
 

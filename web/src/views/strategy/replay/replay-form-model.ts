@@ -1,4 +1,4 @@
-import type { ReplayInput, StrategyTaskRequirement } from "@/api/strategy-types";
+import type { ReplayInput, StrategyTaskRequirement } from "@/api/strategy/types";
 import type { FactorTask } from "@/api/factor/types";
 import { MARKET_ORDER, mainMarkets, requirementTaskKeys, taskKeyMarkets } from "@/views/strategy/market-mode";
 import { freqSeconds } from "@/views/factor/shared/health";

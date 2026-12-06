@@ -1,9 +1,27 @@
 import { describe, expect, it } from "vitest";
-import type { HostAlertThresholds, HostMetrics } from "@/api/modules/host-monitor";
+import type { HostMetrics } from "@/api/monitor/host-metrics";
 import type { DeploymentHost } from "@/api/admin/types";
-import { buildHostMonitorRows, normalizeMonitorViewMode } from "./host-monitor-mapping";
+import type { HealthHost } from "@/api/monitor";
+import {
+  buildHostMonitorRows,
+  historyHasRenderableData,
+  metricValueAvailable,
+  normalizeMonitorViewMode
+} from "./host-monitor-mapping";
 
-const defaultThresholds: HostAlertThresholds = { cpu: 80, memory: 90, disk: 85 };
+/** Monitor 概览里的主机：状态、原因与告警阈值都以它为准。 */
+function health(overrides: Partial<HealthHost> = {}): HealthHost {
+  return {
+    host_id: "control",
+    status: "healthy",
+    reason: "主机在线",
+    cpu_threshold: 80,
+    memory_threshold: 90,
+    disk_threshold: 85,
+    ...overrides
+  };
+}
+const defaultHealth = [health()];
 
 function monitor(overrides: Partial<HostMetrics> = {}): HostMetrics {
   return {
@@ -49,31 +67,33 @@ function host(overrides: Partial<DeploymentHost> = {}): DeploymentHost {
 
 describe("buildHostMonitorRows", () => {
   it("lists registered hosts with the Chinese label, host id and address", () => {
-    const rows = buildHostMonitorRows([host()], [monitor()]);
+    const rows = buildHostMonitorRows([host()], [monitor()], defaultHealth);
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
       key: "control",
       hostId: "control",
       displayName: "控制机",
       displayAddress: "203.0.113.10",
-      state: "online"
+      tone: "ok",
+      statusText: "正常",
+      reason: "主机在线"
     });
     expect(rows[0].monitor?.host_id).toBe("control");
   });
 
   it("falls back to the host id when no label is registered and shows unreported hosts", () => {
     const rows = buildHostMonitorRows([host({ host_id: "storage", label: "" })], []);
-    expect(rows[0]).toMatchObject({ displayName: "storage", state: "unmonitored", monitor: undefined });
+    expect(rows[0]).toMatchObject({ displayName: "storage", tone: "idle", statusText: "未知", monitor: undefined });
   });
 
   it("gives every registered host exactly one row and ignores reports from unregistered hosts", () => {
     const hosts = [host(), host({ host_id: "storage", label: "存储机" })];
     const rows = buildHostMonitorRows(hosts, [monitor({ host_id: "retired-host" }), monitor({ host_id: "storage" })]);
     expect(rows.map(row => row.key)).toEqual(["control", "storage"]);
-    expect(rows.map(row => row.state)).toEqual(["unmonitored", "online"]);
+    expect(rows.map(row => Boolean(row.monitor))).toEqual([false, true]);
   });
 
-  it("derives summaries, attention, and aggregate network rates", () => {
+  it("derives summaries and aggregate network rates; over-threshold values are flagged without changing the status", () => {
     const rows = buildHostMonitorRows(
       [host()],
       [
@@ -125,7 +145,7 @@ describe("buildHostMonitorRows", () => {
           ]
         })
       ],
-      defaultThresholds
+      defaultHealth
     );
 
     expect(rows[0]).toMatchObject({
@@ -136,12 +156,13 @@ describe("buildHostMonitorRows", () => {
       memoryExceeded: false,
       filesystemExceeded: false,
       networkRate: { rx: 120, tx: 50 },
-      attention: true
+      tone: "ok",
+      attention: false
     });
   });
 
-  it("evaluates attention against backend thresholds per resource", () => {
-    // 内存 85%、磁盘 84% 均低于各自告警阈值（90%、85%），不应标记为需关注。
+  it("flags each resource against the backend threshold carried by the health overview", () => {
+    // 内存 85%、磁盘 84% 均低于各自告警阈值（90%、85%），不标色。
     const normal = buildHostMonitorRows(
       [host()],
       [
@@ -163,29 +184,19 @@ describe("buildHostMonitorRows", () => {
           ]
         })
       ],
-      defaultThresholds
+      defaultHealth
     );
-    expect(normal[0]).toMatchObject({
-      cpuExceeded: false,
-      memoryExceeded: false,
-      filesystemExceeded: false,
-      attention: false
-    });
+    expect(normal[0]).toMatchObject({ cpuExceeded: false, memoryExceeded: false, filesystemExceeded: false });
 
-    // 内存达到 90% 阈值时需关注。
+    // 内存达到 90% 阈值时标色。
     const memHigh = buildHostMonitorRows(
       [host()],
       [monitor({ memory: { total: 100, used: 90, available: 10, percent: 90, percent_available: true } })],
-      defaultThresholds
+      defaultHealth
     );
-    expect(memHigh[0]).toMatchObject({
-      cpuExceeded: false,
-      memoryExceeded: true,
-      filesystemExceeded: false,
-      attention: true
-    });
+    expect(memHigh[0]).toMatchObject({ cpuExceeded: false, memoryExceeded: true, filesystemExceeded: false });
 
-    // 磁盘达到 85% 阈值时需关注。
+    // 磁盘达到 85% 阈值时标色。
     const diskHigh = buildHostMonitorRows(
       [host()],
       [
@@ -205,23 +216,29 @@ describe("buildHostMonitorRows", () => {
           ]
         })
       ],
-      defaultThresholds
+      defaultHealth
     );
-    expect(diskHigh[0]).toMatchObject({
-      cpuExceeded: false,
-      memoryExceeded: false,
-      filesystemExceeded: true,
-      attention: true
-    });
+    expect(diskHigh[0]).toMatchObject({ cpuExceeded: false, memoryExceeded: false, filesystemExceeded: true });
 
-    // 后端未下发阈值（0 或缺省）时不凭前端写死值误判需关注。
-    const noThresholds = buildHostMonitorRows([host()], [monitor({ cpu: { usage: 95, usage_available: true, cores: 4 } })]);
-    expect(noThresholds[0]).toMatchObject({
-      cpuExceeded: false,
-      memoryExceeded: false,
-      filesystemExceeded: false,
-      attention: false
-    });
+    // 后端未下发阈值（0 或缺省）时不凭前端写死值标色。
+    const noThresholds = buildHostMonitorRows(
+      [host()],
+      [monitor({ cpu: { usage: 95, usage_available: true, cores: 4 } })],
+      [health({ cpu_threshold: 0, memory_threshold: undefined, disk_threshold: undefined })]
+    );
+    expect(noThresholds[0]).toMatchObject({ cpuExceeded: false, memoryExceeded: false, filesystemExceeded: false });
+  });
+
+  it("takes the host status and reason from Monitor only", () => {
+    const [degraded] = buildHostMonitorRows(
+      [host()],
+      [monitor()],
+      [health({ status: "degraded", reason: "主机资源采集停止上报，主机网关仍在线" })]
+    );
+    expect(degraded).toMatchObject({ tone: "warn", statusText: "需关注", attention: true });
+    expect(degraded.reason).toContain("停止上报");
+    const [lost] = buildHostMonitorRows([host()], [], [health({ status: "down", reason: "主机网关停止上报" })]);
+    expect(lost).toMatchObject({ tone: "bad", statusText: "异常", attention: true });
   });
 
   it("does not render offline or unavailable values as zero", () => {
@@ -233,17 +250,26 @@ describe("buildHostMonitorRows", () => {
           cpu: { usage: 0, usage_available: true, cores: 4 },
           memory: { total: 100, used: 0, available: 100, percent: 0, percent_available: true }
         })
-      ]
+      ],
+      [health({ status: "down" })]
     );
 
     expect(rows[0]).toMatchObject({
-      state: "offline",
+      tone: "bad",
       cpuUsage: null,
       memoryUsage: null,
       filesystemUsage: null,
-      networkRate: null,
-      attention: false
+      networkRate: null
     });
+  });
+});
+
+describe("metric availability", () => {
+  it("hides stale current metrics once the agent stops reporting and detects renderable history points", () => {
+    expect(metricValueAvailable("offline", true)).toBe(false);
+    expect(metricValueAvailable("online", true)).toBe(true);
+    expect(historyHasRenderableData([{ cpu_available: false, memory_available: false, disk_available: false }])).toBe(false);
+    expect(historyHasRenderableData([{ cpu_available: false, memory_available: true, disk_available: false }])).toBe(true);
   });
 });
 

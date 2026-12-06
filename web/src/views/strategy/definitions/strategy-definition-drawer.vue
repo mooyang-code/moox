@@ -41,7 +41,7 @@
 <script setup lang="ts">
 import { ref, watch } from "vue";
 import { getStrategy } from "@/api/strategy";
-import type { Strategy } from "@/api/strategy-types";
+import type { Strategy } from "@/api/strategy/types";
 import CodeBlock from "@/components/code-block/index.vue";
 import { useSpaceStore } from "@/store/modules/space";
 import { createLatestRequestGuard } from "@/utils/latest-request";

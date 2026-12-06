@@ -43,6 +43,16 @@ type GroupBuilder struct {
 	Tasks           taskSource
 	Symbols         datasetSource
 	lastGroups      map[string][]TaskGroup
+	// datasetNames 记下每轮读目标数据集时顺带拿到的显示名，写关键事件时用（不为此另查 Storage）。
+	datasetNames map[string]string
+}
+
+// datasetName 返回最近一轮读到的数据集显示名；还没读到时返回空串。
+func (r *GroupBuilder) datasetName(datasetID string) string {
+	if r == nil {
+		return ""
+	}
+	return r.datasetNames[datasetID]
 }
 
 func (r *GroupBuilder) groups(ctx context.Context, spaceID string) ([]TaskGroup, error) {
@@ -64,10 +74,17 @@ func (r *GroupBuilder) groups(ctx context.Context, spaceID string) ([]TaskGroup,
 			continue
 		}
 		datasetID := taskresult.PersistedResultIDs(task.TaskID, task.ResultDatasetID).DatasetID
-		if _, datasetErr := r.Symbols.GetDataset(ctx, spaceID, datasetID); datasetErr != nil {
+		info, datasetErr := r.Symbols.GetDataset(ctx, spaceID, datasetID)
+		if datasetErr != nil {
 			log.WarnContextf(ctx, "skip collection task=%s during timer reconciliation: get target dataset %s: %v", task.TaskID, datasetID, datasetErr)
 			groups = append(groups, r.cachedGroups(task)...)
 			continue
+		}
+		if info.Name != "" {
+			if r.datasetNames == nil {
+				r.datasetNames = make(map[string]string)
+			}
+			r.datasetNames[datasetID] = info.Name
 		}
 
 		// task_tags 是采集范围的唯一来源；每个标签固定绑定来源与市场。

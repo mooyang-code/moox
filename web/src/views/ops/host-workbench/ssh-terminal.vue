@@ -62,7 +62,7 @@ import { Terminal } from "@xterm/xterm";
 import { AttachAddon } from "@xterm/addon-attach";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
-import { createSSHSession, disconnectSSHSession, resizeSSHTerminal, getSSHWebSocketUrl } from "@/api/modules/ssh";
+import { createSSHSession, disconnectSSHSession, resizeSSHTerminal, getSSHWebSocketUrl } from "@/api/ssh";
 import { createLatestRequestGuard, type LatestRequest } from "@/utils/latest-request";
 import { loadTerminalAppearance } from "./terminal-appearance";
 import SshFileManager from "./ssh-file-manager.vue";

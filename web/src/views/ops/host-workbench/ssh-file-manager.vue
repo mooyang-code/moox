@@ -147,7 +147,7 @@ import { ref, computed, onBeforeUnmount, watch } from "vue";
 import { useRoute } from "vue-router";
 import { Message } from "@arco-design/web-vue";
 import { AuthSessionExpiredError } from "@/api/admin/auth-errors";
-import { sftpList, sftpMkdir, sftpDelete, sftpDownload, sftpUpload, type SftpFileItem } from "@/api/modules/ssh";
+import { sftpList, sftpMkdir, sftpDelete, sftpDownload, sftpUpload, type SftpFileItem } from "@/api/ssh";
 import { saveBlob } from "@/utils/download";
 import { createLatestRequestGuard } from "@/utils/latest-request";
 import { deleteConfirmText, mkdirTitle } from "./file-actions";

@@ -1,5 +1,5 @@
-import { listInstances } from "@/api/strategy";
-import type { StrategyInstance } from "@/api/strategy-types";
+import { listAllInstances } from "@/api/strategy";
+import type { StrategyInstance } from "@/api/strategy/types";
 import { toInstantMs } from "@/utils/time-zone";
 
 export interface StrategyLink {
@@ -53,8 +53,8 @@ export function buildStrategyLinks(
  */
 export async function loadStrategyLinks(logicals: readonly LogicalRef[]): Promise<Map<string, StrategyLink> | null> {
   try {
-    const instances = await listInstances({ page: 1, size: 500 });
-    return buildStrategyLinks(logicals, instances.items);
+    const instances = await listAllInstances();
+    return buildStrategyLinks(logicals, instances);
   } catch {
     return null;
   }

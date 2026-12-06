@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ErrorCode } from "@/api/ret-info";
 import type { FactorTask } from "@/api/factor/types";
-import type { Replay, ReplayBar } from "@/api/strategy-types";
+import type { Replay, ReplayBar } from "@/api/strategy/types";
 
 const mocks = vi.hoisted(() => ({
   getFactorTask: vi.fn(),

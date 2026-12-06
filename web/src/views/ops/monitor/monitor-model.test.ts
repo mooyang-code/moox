@@ -19,7 +19,6 @@ import {
 // Monitor 接口里的时刻是毫秒数字字符串。
 const ms = (text: string) => String(Date.parse(text));
 
-const names = { datasets: { dataset_abc: "现货分钟K线" } };
 const now = Date.parse("2026-10-16T03:00:00Z");
 const at = (minutesAgo: number, seconds = 0) => new Date(now - minutesAgo * 60_000 + seconds * 1000).toISOString();
 
@@ -45,7 +44,7 @@ describe("current alerts", () => {
       {
         id: "dataset",
         severity: "critical",
-        title: "dataset_abc · 1m",
+        title: "现货分钟K线 · 1m",
         reason: "任务运行结果已过期",
         triggered_at: ms(at(189)),
         recovering: true,
@@ -66,7 +65,7 @@ describe("current alerts", () => {
   };
 
   it("groups alerts triggered within a minute and puts the longest first", () => {
-    const groups = alertGroups(overview, names, now);
+    const groups = alertGroups(overview, now);
     expect(groups.map(group => group.lines.map(line => line.key))).toEqual([["dataset"], ["fetch", "reporter"]]);
     expect(groups[0].duration).toBe("3 小时 9 分");
     expect(groups[1].tone).toBe("bad");
@@ -74,8 +73,8 @@ describe("current alerts", () => {
     expect(groups[1].lines[0].link.label).toBe("查看采集结果");
   });
 
-  it("translates dataset ids and exposes the dataset facts", () => {
-    const [line] = alertGroups(overview, names, now)[0].lines;
+  it("shows the backend title and exposes the dataset facts", () => {
+    const [line] = alertGroups(overview, now)[0].lines;
     expect(line.title).toBe("现货分钟K线 · 1m");
     expect(line.recovering).toBe(true);
     expect(line.facts).toEqual(
@@ -90,8 +89,7 @@ describe("current alerts", () => {
   });
 
   it("summarizes the verdict from alerts first", () => {
-    const groups = alertGroups(overview, names, now);
-    const result = verdict({ overview, loaded: true, error: "", groups, layers: layerSummaries(overview), nowMs: now });
+    const result = verdict({ overview, loaded: true, error: "", nowMs: now });
     expect(result).toEqual({
       tone: "bad",
       title: "3 项告警进行中",
@@ -110,8 +108,7 @@ describe("verdict without alerts", () => {
     ],
     hosts: [{ host_id: "control", status: "healthy" }]
   };
-  const run = (overview: HealthOverview, error = "") =>
-    verdict({ overview, loaded: true, error, groups: [], layers: layerSummaries(overview), nowMs: now });
+  const run = (overview: HealthOverview, error = "") => verdict({ overview, loaded: true, error, nowMs: now });
 
   it("is green only with a known topology and nothing to watch", () => {
     expect(run(healthy)).toEqual({ tone: "ok", title: "全部正常", detail: "1 个组件 · 1 台主机" });
@@ -128,6 +125,57 @@ describe("verdict without alerts", () => {
     expect(result.tone).toBe("idle");
     expect(result.title).toBe("监控数据刷新失败");
     expect(result.detail).toContain("不代表当前状态");
+  });
+
+  it("counts the home page's strategy items together with alerts", () => {
+    const pending = { count: 2, bad: false };
+    expect(verdict({ overview: healthy, loaded: true, error: "", nowMs: now, pending })).toEqual({
+      tone: "warn",
+      title: "2 项策略待处理",
+      detail: ""
+    });
+    expect(verdict({ overview: healthy, loaded: true, error: "", nowMs: now, pending: { count: 1, bad: true } }).tone).toBe(
+      "bad"
+    );
+  });
+
+  it("still states strategy items and failed reads when the monitor read fails", () => {
+    // 从未读到监控：策略待办并进标题，色调按待办里有没有异常
+    expect(
+      verdict({ overview: undefined, loaded: false, error: "boom", nowMs: now, pending: { count: 2, bad: false }, failed: 1 })
+    ).toEqual({ tone: "warn", title: "监控数据暂不可用，2 项策略待处理", detail: "boom · 1 项读取失败" });
+    // 刷新失败：同样带上策略待办与读取失败
+    const refreshFailed = verdict({
+      overview: healthy,
+      loaded: true,
+      error: "网络错误",
+      nowMs: now,
+      pending: { count: 1, bad: true },
+      failed: 2
+    });
+    expect(refreshFailed.tone).toBe("bad");
+    expect(refreshFailed.title).toBe("监控数据刷新失败，1 项策略待处理");
+    expect(refreshFailed.detail).toContain("不代表当前状态");
+    expect(refreshFailed.detail).toContain("2 项读取失败");
+    // 没有策略待办时照旧是灰色
+    expect(verdict({ overview: healthy, loaded: true, error: "网络错误", nowMs: now, failed: 1 }).tone).toBe("idle");
+  });
+
+  it("never says everything is fine while other reads failed", () => {
+    expect(verdict({ overview: healthy, loaded: true, error: "", nowMs: now, failed: 2 })).toEqual({
+      tone: "warn",
+      title: "监控全部正常，2 项读取失败",
+      detail: "1 个组件 · 1 台主机"
+    });
+    expect(verdict({ overview: undefined, loaded: false, error: "boom", nowMs: now, failed: 1 })).toEqual({
+      tone: "idle",
+      title: "监控数据暂不可用",
+      detail: "boom · 1 项读取失败"
+    });
+    const degraded = { ...healthy, pipeline: [{ id: "factor", datasets: [{ status: "degraded" }] }] };
+    expect(verdict({ overview: degraded, loaded: true, error: "", nowMs: now, failed: 1 }).detail).toBe(
+      "数据链路 1 · 1 项读取失败"
+    );
   });
 
   it("keeps disabled components out of the healthy ratio", () => {
@@ -157,7 +205,7 @@ describe("历史补齐中的数据集", () => {
         }
       ]
     };
-    const [stage] = pipelineStages(overview, names, now);
+    const [stage] = pipelineStages(overview, now);
     const pending = stage.rows.find(row => row.key.includes("ds_new"));
     const stopped = stage.rows.find(row => row.key.includes("ds_off"));
     expect(pending).toMatchObject({ status: "待生效", tone: "idle", attention: false, reason: "待生效（上游历史补齐中）" });
@@ -203,7 +251,7 @@ describe("incident timeline", () => {
   };
 
   it("merges simultaneous incidents, marks flaps and keeps the newest first", () => {
-    const timeline = incidentTimeline(overview, names, now);
+    const timeline = incidentTimeline(overview, now);
     expect(timeline.total).toBe(5);
     expect(timeline.rows.map(row => row.key)).toEqual(["d", "a|b", "e", "c"]);
     const [active, flap, revoked, long] = timeline.rows;
@@ -238,7 +286,6 @@ describe("incident timeline", () => {
           { id: "cpu", severity: "warning", title: "storage CPU", triggered_at: ms(at(30)), resolved_at: ms(at(20)), processes }
         ]
       },
-      names,
       now
     );
     expect(single.rows[0].processes).toEqual([`触发时占用最高：${processSummary(processes)}`]);
@@ -251,12 +298,11 @@ describe("incident timeline", () => {
           { id: "web", severity: "critical", title: "控制台前端", triggered_at: ms(at(30, 5)), resolved_at: ms(at(20)) }
         ]
       },
-      names,
       now
     );
     expect(merged.rows).toHaveLength(1);
     expect(merged.rows[0].processes).toEqual([`storage CPU 触发时占用最高：${processSummary(processes)}`]);
-    expect(incidentTimeline(overview, names, now).rows.every(row => row.processes.length === 0)).toBe(true);
+    expect(incidentTimeline(overview, now).rows.every(row => row.processes.length === 0)).toBe(true);
   });
 
   it("never merges incidents in different lifecycle states", () => {
@@ -276,11 +322,10 @@ describe("incident timeline", () => {
           }
         ]
       },
-      names,
       now
     );
     expect(timeline.rows.map(row => [row.key, row.outcome])).toEqual([
-      ["ongoing", "进行中 · 已持续 29 分钟"],
+      ["ongoing", "进行中 · 已持续 29 分 40 秒"],
       ["revoked", "已撤销（检查停用或移除）"],
       ["resolved", "5 分钟后恢复"]
     ]);
@@ -319,6 +364,7 @@ describe("layers", () => {
                 producer: "factor",
                 space_id: "crypto",
                 dataset_id: "dataset_abc",
+                display_name: "现货分钟K线",
                 frequency: "1m",
                 status: "healthy",
                 output_watermark_at: at(11),
@@ -370,7 +416,6 @@ describe("layers", () => {
           { id: "trade", status: "disabled", datasets: [] }
         ]
       },
-      names,
       now
     );
     expect(stages.map(stage => [stage.label, stage.total, stage.note])).toEqual([
@@ -408,7 +453,6 @@ describe("layers", () => {
           }
         ]
       },
-      names,
       now
     );
     expect(view.label).toBe("视图");
@@ -441,7 +485,6 @@ describe("layers", () => {
           }
         ]
       },
-      names,
       now
     );
     expect(kinds.map(kind => [kind.label, kind.healthy, kind.total, kind.inactive, kind.tone])).toEqual([
@@ -473,7 +516,7 @@ describe("layers", () => {
     );
     expect(card.meters.map(meter => [meter.label, meter.tone, meter.threshold])).toEqual([
       ["CPU", "bad", 80],
-      ["内存", "warn", 90],
+      ["内存", "ok", 90],
       ["磁盘", "idle", null]
     ]);
     expect(card.href).toBe("#/ops/hosts?tab=monitor&host_id=control");
@@ -510,29 +553,26 @@ describe("layers", () => {
   });
 
   it("puts strategy results after factors and names rows by the producer's display name", () => {
-    const stages = pipelineStages(
-      {
-        pipeline: [
-          { id: "factor", status: "healthy", datasets: [] },
-          {
-            id: "strategy",
-            status: "healthy",
-            datasets: [
-              {
-                producer: "strategy",
-                space_id: "crypto",
-                dataset_id: "strategy_26d51f7e-4c40-4e33-b637-4ec72d4cd7e6",
-                display_name: "binance_spot_momentum（26d51f7e）",
-                frequency: "1m",
-                status: "healthy"
-              }
-            ]
-          },
-          { id: "trade", status: "healthy", datasets: [] }
-        ]
-      },
-      names
-    );
+    const stages = pipelineStages({
+      pipeline: [
+        { id: "factor", status: "healthy", datasets: [] },
+        {
+          id: "strategy",
+          status: "healthy",
+          datasets: [
+            {
+              producer: "strategy",
+              space_id: "crypto",
+              dataset_id: "strategy_26d51f7e-4c40-4e33-b637-4ec72d4cd7e6",
+              display_name: "binance_spot_momentum（26d51f7e）",
+              frequency: "1m",
+              status: "healthy"
+            }
+          ]
+        },
+        { id: "trade", status: "healthy", datasets: [] }
+      ]
+    });
     expect(stages.map(stage => stage.label)).toEqual(["因子", "策略计算", "交易"]);
     expect(stages[1].rows[0]).toMatchObject({ name: "binance_spot_momentum（26d51f7e）", producer: "策略" });
   });
@@ -594,7 +634,7 @@ describe("expected bar", () => {
     // 上报确认已晚超过允许迟到（后端判为过期，概览里投影为 degraded）：标红，写“未到”。
     const confirmed = { ...waiting, status: "degraded" as const, late_confirmed: true, waiting_bars: 2 };
     const stale = barDelay(confirmed, later(65));
-    expect(stale).toMatchObject({ text: "未到，已晚 1 分钟（缺 2 根）", tone: "bad" });
+    expect(stale).toMatchObject({ text: "未到，已晚 1 分 5 秒（缺 2 根）", tone: "bad" });
     expect(stale.title).not.toContain("等生产者下次上报确认");
     expect(expectedBar(confirmed, stale, later(65)).tone).toBe("bad");
     // 数据集因别的原因降级（例如数据积累中），后端没有确认迟到：不标红。
@@ -637,7 +677,7 @@ describe("market time zone", () => {
       delay_seconds: "2",
       lateness_limit_seconds: "90"
     };
-    const [stage] = pipelineStages({ pipeline: [{ id: "storage", status: "healthy", datasets: [stock] }] }, names, now);
+    const [stage] = pipelineStages({ pipeline: [{ id: "storage", status: "healthy", datasets: [stock] }] }, now);
     expect(stage.rows[0]).toMatchObject({ latest: "09:30 UTC+8", expected: "09:30 UTC+8" });
     expect(stage.rows[0].delayTitle).toBe("09:31 UTC+8 收线，09:31:02 UTC+8 到达");
     expect(stage.rows[0].expectedTitle).toContain("09:31:00 UTC+8 收线");
@@ -660,7 +700,6 @@ describe("当前告警的进程排行", () => {
           { id: "web", severity: "critical", title: "控制台前端", triggered_at: ms(at(40)) }
         ]
       },
-      names,
       now
     );
     const lines = groups.flatMap(group => group.lines);

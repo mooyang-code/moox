@@ -20,7 +20,9 @@ vi.mock("@/api/strategy", () => ({
   createInstance: api.createInstance,
   getInstance: api.getInstance,
   getStrategy: api.getStrategy,
-  listInstances: api.listInstances,
+  // 全量读取走同一个分页模拟：页面看不出差别，用例照旧按页设置返回值
+  listAllInstances: (filter: { enabled?: boolean } = {}) =>
+    api.listInstances({ page: 1, size: 200, ...filter }).then((rsp: { items: unknown[] }) => rsp.items),
   validateStrategy: api.validateStrategy
 }));
 // 要绑定的任务由后端按 DSL 推出：测试里按登记的定义模拟
@@ -31,7 +33,10 @@ vi.mock("@/api/factor", async () => {
   const { allFactorTasksFrom } = await import("../../../../tests/factor-task-pages");
   return { listFactorTasks: api.listFactorTasks, listAllFactorTasks: allFactorTasksFrom(api.listFactorTasks) };
 });
-vi.mock("@/api/trade", () => ({ listLogicalAccounts: api.listLogicalAccounts }));
+vi.mock("@/api/trade", () => ({
+  listAllLogicalAccounts: () =>
+    api.listLogicalAccounts({ page: 1, size: 200 }).then((rsp: { logical_accounts?: unknown[] }) => rsp.logical_accounts || [])
+}));
 vi.mock("@arco-design/web-vue", () => ({ Message: { success: vi.fn(), info: vi.fn(), error: vi.fn() } }));
 
 const source = readFileSync(resolve(process.cwd(), "src/views/strategy/components/strategy-instance-create.vue"), "utf8");

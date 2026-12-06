@@ -103,12 +103,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { getArchiveOverview, type GetArchiveOverviewRsp } from "@/api/archive";
-import { formatBytes } from "@/api/modules/host-monitor";
+import { formatBytes } from "@/utils/bytes";
 import { usePolling } from "@/hooks/usePolling";
 import { useSpaceStore } from "@/store/modules/space";
 import { createLatestRequestGuard } from "@/utils/latest-request";
-import { formatInstant, toInstantMs } from "@/utils/time-zone";
-import { relativeTime } from "@/views/home/home-model";
+import { formatInstant, relativeTime, toInstantMs } from "@/utils/time-zone";
 import { archiveUnavailableHint, diskStatus, storageClassText, toNum } from "../shared/archive-model";
 
 /**

@@ -42,7 +42,7 @@ describe("frontend network contract", () => {
   });
 
   it("uploads to external pre-signed URLs without session credentials", () => {
-    const uploadSource = readFileSync(resolve(root, "src/api/function-package.ts"), "utf8");
+    const uploadSource = readFileSync(resolve(root, "src/api/function-package/index.ts"), "utf8");
     expect(normalizeSource(uploadSource)).toContain('fetch(initRsp.upload_url,{method:"PUT",body:file})');
     expect(uploadSource).not.toMatch(/upload_url[\s\S]{0,200}(Authorization|X-Access-Token|X-Moox-|X-Moox-Space)/);
   });

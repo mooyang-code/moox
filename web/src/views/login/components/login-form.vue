@@ -34,7 +34,7 @@ import { validatePasswordInput, validateUsernameInput } from "./login-validation
 import { useRoute, useRouter } from "vue-router";
 import { safeRedirect } from "@/utils/safe-redirect";
 import { useUserInfoStore } from "@/store/modules/user-info";
-import { loginAPI } from "@/api/modules/user/index";
+import { loginAPI } from "@/api/auth";
 import { Message } from "@arco-design/web-vue";
 import { errorMessage } from "@/api/http";
 import RootCaDialog from "@/components/root-ca/root-ca-dialog.vue";

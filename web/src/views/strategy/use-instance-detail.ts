@@ -2,7 +2,7 @@ import { reactive, ref } from "vue";
 import { errorMessage, RequestError } from "@/api/http";
 import { ErrorCode } from "@/api/ret-info";
 import { getInstance, getStrategy, listStrategyResults, listStrategyTargets } from "@/api/strategy";
-import type { Strategy, StrategyInstance, StrategyResult, StrategyTargetSnapshot } from "@/api/strategy-types";
+import type { Strategy, StrategyInstance, StrategyResult, StrategyTargetSnapshot } from "@/api/strategy/types";
 
 /** 定义的读取结果：loaded 已读取；missing 服务端确认不存在；error 读取失败（不等于已删除）。 */
 export type StrategyDefinitionStatus = "unknown" | "loaded" | "missing" | "error";

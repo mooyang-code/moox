@@ -426,7 +426,7 @@ import { Message, Modal } from "@arco-design/web-vue";
 import { useRoute, useRouter } from "vue-router";
 import { cancelReplay, getInstance, getReplay, listReplayBars, listReplays, startReplay } from "@/api/strategy";
 import type { PagedList } from "@/api/strategy";
-import type { Replay, ReplayBar } from "@/api/strategy-types";
+import type { Replay, ReplayBar } from "@/api/strategy/types";
 import { reportError, serverNow } from "@/api/http";
 import { listAllFactorTasks } from "@/api/factor";
 import type { FactorTask } from "@/api/factor/types";

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TaskRunSummary } from "@/api/factor/types";
-import { barLagText, formatLag, freqSeconds, runBarLag, taskHealth } from "./health";
+import { barLagText, freqSeconds, runBarLag, taskHealth } from "./health";
 
 const LAST = 1_699_999_980;
 
@@ -70,14 +70,5 @@ describe("runBarLag", () => {
     expect(barLagText("1m", run({ last_period_time: 0 }))).toBe("");
     expect(barLagText("1m", run({ lag_seconds: 0 }))).toBe("已追平");
     expect(barLagText("1m", run({ lag_seconds: 300 }))).toBe("落后 5 根（5 分钟）");
-  });
-});
-
-describe("formatLag", () => {
-  it("scales units and tolerates missing values", () => {
-    expect(formatLag(undefined)).toBe("-");
-    expect(formatLag(-5)).toBe("0 秒");
-    expect(formatLag(90)).toBe("1 分钟");
-    expect(formatLag(7200)).toBe("2.0 小时");
   });
 });

@@ -112,7 +112,7 @@ import { computed, onMounted, ref, watch, onBeforeUnmount } from "vue";
 import { Message } from "@arco-design/web-vue";
 import { useRoute, useRouter } from "vue-router";
 import { createStrategy, getStrategy, updateStrategy, validateStrategy } from "@/api/strategy";
-import type { StrategyTaskRequirement } from "@/api/strategy-types";
+import type { StrategyTaskRequirement } from "@/api/strategy/types";
 import { AsyncCodeEditor } from "@/components/code-editor/async";
 import { useSpaceStore } from "@/store/modules/space";
 import { useStrategyStore } from "@/store/modules/strategy";

@@ -17,7 +17,7 @@ import type {
   StrategyTargetSnapshot,
   StrategyTaskRequirement,
   ValidateStrategyResult
-} from "./strategy-types";
+} from "./types";
 
 /** 时刻字段原样保留 JSON 里的毫秒数字字符串，缺省为 "0"（没有）。 */
 function instant(value: unknown): string {
@@ -316,11 +316,11 @@ export async function listInstances(
   };
 }
 
-/** 读当前空间的全部实例：每页 200 个，最多读 10 页（单用户场景下足够）。 */
-export function listAllInstances(): Promise<StrategyInstance[]> {
+/** 读当前空间的全部实例（可按启用状态筛选），逐页读完。 */
+export function listAllInstances(filter: { enabled?: boolean } = {}): Promise<StrategyInstance[]> {
   let read = 0;
   return readAllPages(async page => {
-    const rsp = await listInstances({ page, size: 200 });
+    const rsp = await listInstances({ page, size: 200, ...filter });
     read += rsp.items.length;
     return { items: rsp.items, hasMore: rsp.page.has_more || read < rsp.page.total };
   });
