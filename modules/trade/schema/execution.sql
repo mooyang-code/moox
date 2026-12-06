@@ -104,24 +104,12 @@ CREATE TABLE IF NOT EXISTS t_trade_orders (
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS uk_trade_orders_exchange_order
-ON t_trade_orders (
-    c_space_id,
-    c_trading_account_id,
-    c_market_type,
-    c_exchange_symbol,
-    c_exchange_order_id
-)
+ON t_trade_orders (c_space_id, c_trading_account_id, c_market_type, c_exchange_symbol, c_exchange_order_id)
 WHERE c_exchange_order_id <> '';
 CREATE INDEX IF NOT EXISTS idx_trade_orders_account_state
 ON t_trade_orders (c_space_id, c_trading_account_id, c_state, c_mtime);
 CREATE INDEX IF NOT EXISTS idx_trade_orders_account_symbol_finished
-ON t_trade_orders (
-    c_space_id,
-    c_trading_account_id,
-    c_market_type,
-    c_exchange_symbol,
-    c_finished_at
-);
+ON t_trade_orders (c_space_id, c_trading_account_id, c_market_type, c_exchange_symbol, c_finished_at);
 CREATE INDEX IF NOT EXISTS idx_trade_orders_account_finished
 ON t_trade_orders (c_space_id, c_trading_account_id, c_finished_at);
 -- 下单资金检查按提交时间取账户里还没反映到交易所快照的预留。
@@ -135,14 +123,7 @@ CREATE INDEX IF NOT EXISTS idx_trade_orders_fill_gap
 ON t_trade_orders (c_space_id, c_trading_account_id)
 WHERE c_observed_filled_quantity != '0' AND c_observed_filled_quantity <> c_filled_quantity;
 CREATE INDEX IF NOT EXISTS idx_trade_orders_logical_owner_state
-ON t_trade_orders (
-    c_space_id,
-    c_logical_account_id,
-    c_owner_type,
-    c_owner_id,
-    c_state,
-    c_mtime
-);
+ON t_trade_orders (c_space_id, c_logical_account_id, c_owner_type, c_owner_id, c_state, c_mtime);
 CREATE INDEX IF NOT EXISTS idx_trade_orders_logical_state
 ON t_trade_orders (c_space_id, c_logical_account_id, c_state);
 -- 单币每小时上限：按组合和提交时间范围取策略已提交的子单，再按内部标的 ID 汇总名义金额（查询不带标的条件）。
