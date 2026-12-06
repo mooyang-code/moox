@@ -235,7 +235,7 @@
           <section class="tile tile-wide" aria-label="最近动态">
             <header class="tile-head">
               <h3>最近动态</h3>
-              <a @click="go(opsLogsPath('activity'))">日志中心 →</a>
+              <a @click="go(opsLogsPath('events'))">日志中心 →</a>
             </header>
             <div class="tile-body activity-body">
               <p v-if="!activity.length" class="tile-empty">
@@ -249,7 +249,7 @@
                 type="button"
                 class="line activity-line"
                 :title="row.title"
-                @click="go(opsLogsPath('activity'))"
+                @click="go(opsLogsPath('events'))"
               >
                 <span class="muted" :title="row.whenTitle">{{ row.when }}</span>
                 <span class="ellipsis">{{ row.title }}</span>
@@ -271,7 +271,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
 import { useRouter } from "vue-router";
-import { listActivityLogs, type ActivityLogItem } from "@/api/admin/activity";
+import { logCenterApi, type LogRow } from "@/api/logcenter";
+import { SUBJECT_CHANGE_EVENTS, keyEventsLogsQL } from "@/components/key-events/key-events";
 import { call } from "@/api/http";
 import { getCollectorStatus, listHistorySeeds, type HistorySeed } from "@/api/collector/runtime-status";
 import { listFactorTasks } from "@/api/factor";
@@ -354,7 +355,7 @@ const factorLoaded = ref(false);
 const instances = ref<StrategyInstance[]>([]);
 const targets = ref<Record<string, StrategyTargetSnapshot>>({});
 const strategyLoaded = ref(false);
-const activityItems = ref<ActivityLogItem[]>([]);
+const activityItems = ref<LogRow[]>([]);
 const activityLoaded = ref(false);
 // 监控以外各路读取的失败原因：读不到的部分不能显示成正常，也不能刷新“更新于”。
 const liveErrors = reactive({ factor: "", strategy: "", activity: "" });
@@ -536,9 +537,12 @@ async function loadSpaceScoped() {
   ]);
 }
 
+/** 最近动态查最近 7 天：与日志中心保存关键事件的时长一致，更早的已经删掉了。 */
+const ACTIVITY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
 /**
  * 实时部分：监控概览、计算任务、策略实例与最新目标、最近动态。
- * 动态多取一些（30 条）：“新增 0、移除 0”的无变化记录会被过滤掉，仍要凑满磁贴的固定条数。
+ * 动态多取一些（30 条）：“新增 0、移除 0”的无变化事件会被过滤掉，仍要凑满磁贴的固定条数。
  */
 async function loadLive() {
   const token = liveLoadGate.begin();
@@ -579,10 +583,9 @@ async function loadLive() {
       .catch(error => {
         if (isCurrent()) liveErrors.strategy = errorText(error);
       }),
-    listActivityLogs({ space_id: spaceId, page: { page: 1, size: 30 } })
-      .then(rsp => {
+    loadActivity(spaceId, isCurrent)
+      .then(() => {
         if (!isCurrent()) return;
-        activityItems.value = rsp.items ?? [];
         activityLoaded.value = true;
         liveErrors.activity = "";
       })
@@ -591,6 +594,19 @@ async function loadLive() {
       })
   ]);
   if (isCurrent()) stamp(!monitorError.value && failedCount.value === 0);
+}
+
+/** 最近动态：查日志中心里这个空间的采集关键事件（只保存 7 天）。 */
+async function loadActivity(spaceId: string, isCurrent: () => boolean) {
+  const endMs = Date.now();
+  const rsp = await logCenterApi.query({
+    start_at: String(endMs - ACTIVITY_WINDOW_MS),
+    end_at: String(endMs),
+    logsql: keyEventsLogsQL(SUBJECT_CHANGE_EVENTS, { spaceId }),
+    limit: 30,
+    order: "desc"
+  });
+  if (isCurrent()) activityItems.value = rsp.rows ?? [];
 }
 
 async function loadSeeds(isCurrent: () => boolean) {
