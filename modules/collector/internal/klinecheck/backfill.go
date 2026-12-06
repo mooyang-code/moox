@@ -660,8 +660,9 @@ func (b *Backfiller) Tick(ctx context.Context, spaceID string) error {
 // 另外三种作业不等：
 //   - 历史补齐：区间是早已定稿的历史，分块成千上万、冷门标的多有没成交的根，每块都等会把补齐拖长很多，补齐期间下游一直不放行。
 //   - 强制重拉：重取的多是收市后已定稿的整段，由用户或收市后整天重取发起，要尽快结束。
-//   - 恢复追赶：补的都是暂停区间里早已收盘定稿的根，没有晚出数的可能；等下去只会让放行白晚一个复查间隔
-//     （长暂停切成多个子窗口时还会逐段叠加），而下游因子、策略在放行之前一直停着。
+//   - 恢复追赶：区间里绝大多数根早已收盘定稿，下游因子、策略在放行之前一直停着，等下去会让放行晚一个复查间隔
+//     （长暂停切成多个子窗口时还会逐段叠加）。T0 前最后一两根仍可能赶上上游晚出数，两次检查只隔几秒就可能写成永久缺失，
+//     这是为早放行接受的代价。
 func (b *Backfiller) claimChunksFromJob(ctx context.Context, job store.BackfillJob, limit int) ([]store.BackfillChunk, error) {
 	now := b.now()
 	latestEnd := now.Add(chunkInvokeLimit + chunkSafetyMargin)
