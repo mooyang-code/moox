@@ -166,11 +166,6 @@ func TestStrategyTimestampsStoredAsUnixMilliseconds(t *testing.T) {
 		t.Fatalf("ClaimNextReplay 后 c_mtime = %d，期望 %d", got, t1.UnixMilli())
 	}
 
-	if err := repo.SaveAgePassed(ctx, "crypto", "dataset_factor_ts", "idx1", 10, "spot", []string{"BTC-USDT"}, t1); err != nil {
-		t.Fatal(err)
-	}
-	assertIntMilli("t_strategy_age_passed", "c_ctime", "c_subject_id = ?", "BTC-USDT")
-
 	if _, err := repo.SetDisplayHidden(ctx, "i_ts", DisplayHidden{Columns: []string{"col1"}}, t1); err != nil {
 		t.Fatal(err)
 	}

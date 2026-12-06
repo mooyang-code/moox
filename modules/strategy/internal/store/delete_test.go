@@ -38,8 +38,6 @@ func seedInstanceRows(t *testing.T, repo *Store, instanceID, taskID, datasetID s
 		{`INSERT INTO t_strategy_replay_events (c_replay_id, c_market, c_instrument_id, c_bar_end_time, c_action, c_prev_qty, c_qty, c_price, c_value) VALUES (?, 'spot', 'BTC-USDT', 1, 'open_long', 0, 1, 100, 100)`,
 			[]any{replayID}},
 		{`INSERT INTO t_strategy_display_settings (c_instance_id) VALUES (?)`, []any{instanceID}},
-		{`INSERT INTO t_strategy_age_passed (c_space_id, c_dataset_id, c_index_id, c_min_age_bars, c_market, c_subject_id) VALUES ('space', ?, 'idx', 10, 'spot', 'BTC-USDT')`,
-			[]any{datasetID}},
 	}
 	for _, statement := range statements {
 		if err := repo.db.Exec(statement.sql, statement.args...).Error; err != nil {
@@ -83,8 +81,7 @@ func instanceRowCounts(t *testing.T, repo *Store, tables []string, instanceID st
 	return counts
 }
 
-// DeleteInstance 删掉实例在每张带 c_instance_id 的表里的记录（以及级联的明细和回放记录、按 View 存的年龄探针），
-// 不动其他实例的记录。
+// DeleteInstance 删掉实例在每张带 c_instance_id 的表里的记录（以及级联的明细和回放记录），不动其他实例的记录。
 func TestDeleteInstanceRemovesEveryInstanceRow(t *testing.T) {
 	ctx := context.Background()
 	repo := openTestStore(t)
@@ -100,7 +97,7 @@ func TestDeleteInstanceRemovesEveryInstanceRow(t *testing.T) {
 		}
 	}
 
-	if err := repo.DeleteInstance(ctx, "inst_del", "space", []string{"dataset_factor_del"}); err != nil {
+	if err := repo.DeleteInstance(ctx, "inst_del"); err != nil {
 		t.Fatal(err)
 	}
 	for table, count := range instanceRowCounts(t, repo, tables, "inst_del") {
@@ -112,12 +109,6 @@ func TestDeleteInstanceRemovesEveryInstanceRow(t *testing.T) {
 		if count == 0 {
 			t.Errorf("表 %s 里另一个实例的记录被误删", table)
 		}
-	}
-	if count := countRows(t, repo, `SELECT COUNT(*) FROM t_strategy_age_passed WHERE c_dataset_id = ?`, "dataset_factor_del"); count != 0 {
-		t.Errorf("被删实例 View 的年龄探针记录还剩 %d 条", count)
-	}
-	if count := countRows(t, repo, `SELECT COUNT(*) FROM t_strategy_age_passed WHERE c_dataset_id = ?`, "dataset_factor_keep"); count != 1 {
-		t.Errorf("另一个实例 View 的年龄探针记录应保留，实际 %d 条", count)
 	}
 	if _, err := repo.GetInstance(ctx, "inst_del"); err != ErrNotFound {
 		t.Fatalf("实例应已删除，得到 %v", err)
@@ -133,25 +124,25 @@ func TestDeleteInstanceRejectsActiveInstance(t *testing.T) {
 	ctx := context.Background()
 	repo := openTestStore(t)
 	seedEnabledInstance(t, repo, "inst_on", "sess_on", nil)
-	err := repo.DeleteInstance(ctx, "inst_on", "space", nil)
+	err := repo.DeleteInstance(ctx, "inst_on")
 	if err == nil || !strings.Contains(err.Error(), "不能删除") {
 		t.Fatalf("启用中的实例应拒绝删除，得到 %v", err)
 	}
 	if _, err := repo.GetInstance(ctx, "inst_on"); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.DeleteInstance(ctx, "missing", "space", nil); err != ErrNotFound {
+	if err := repo.DeleteInstance(ctx, "missing"); err != ErrNotFound {
 		t.Fatalf("不存在的实例应返回 ErrNotFound，得到 %v", err)
 	}
 }
 
-// 每张策略表都要分好类：要么是不属于任何实例的全局表，要么在删除实例时被清理（带 c_instance_id 的表、随父表级联的明细表、
-// 按 View 清理的年龄探针表）。新增的表没有分类时测试失败，提醒在 DeleteInstance 里处理或登记为全局表。
+// 每张策略表都要分好类：要么是不属于任何实例的全局表，要么在删除实例时被清理（带 c_instance_id 的表、随父表级联的明细表）。
+// 新增的表没有分类时测试失败，提醒在 DeleteInstance 里处理或登记为全局表。
 func TestEveryStrategyTableIsClassifiedForInstanceDeletion(t *testing.T) {
 	repo := openTestStore(t)
 	global := map[string]bool{"t_strategy_defs": true, "t_strategy_def_versions": true}
-	// 没有 c_instance_id、由 DeleteInstance 另外清理的表：结果明细随结果、回放明细与事件索引随回放、年龄探针按 View。
-	cleanedOtherwise := map[string]bool{"t_strategy_result_items": true, "t_strategy_replay_bars": true, "t_strategy_replay_events": true, "t_strategy_age_passed": true}
+	// 没有 c_instance_id、由 DeleteInstance 另外清理的表：结果明细随结果、回放明细与事件索引随回放。
+	cleanedOtherwise := map[string]bool{"t_strategy_result_items": true, "t_strategy_replay_bars": true, "t_strategy_replay_events": true}
 	withInstance := map[string]bool{}
 	for _, table := range tablesWithInstanceID(t, repo) {
 		withInstance[table] = true
@@ -172,7 +163,7 @@ func TestEveryStrategyTableIsClassifiedForInstanceDeletion(t *testing.T) {
 		}
 	}
 	allDeletes := append(append([]string{}, instanceBatchedDeletes...), instanceFinalDeletes...)
-	statements := strings.Join(allDeletes, "\n") + "\n" + sqlDeleteViewsAgePassedBatch
+	statements := strings.Join(allDeletes, "\n")
 	for table := range withInstance {
 		if table != "t_strategy_instances" && !strings.Contains(statements, "DELETE FROM "+table) {
 			t.Errorf("表 %s 带 c_instance_id，但 DeleteInstance 没有删除它", table)
@@ -185,7 +176,7 @@ func TestEveryStrategyTableIsClassifiedForInstanceDeletion(t *testing.T) {
 	}
 }
 
-// DeleteInstance 分多批删除大明细子表（ready_events、result_items、results、replay_bars、age_passed），
+// DeleteInstance 分多批删除大明细子表（ready_events、result_items、results、replay_bars），
 // 并在明细清完后用短事务删除实例主行；期间不动其他实例的记录。
 func TestDeleteInstanceDeletesDetailRowsInBatches(t *testing.T) {
 	oldBatch := deleteInstanceBatch
@@ -225,13 +216,9 @@ func TestDeleteInstanceDeletesDetailRowsInBatches(t *testing.T) {
 			VALUES ('rep_inst_batch', 'spot', 'BTC-USDT', ?, 'open_long', 0, 1, 100, 100)`, i).Error; err != nil {
 			t.Fatal(err)
 		}
-		if err := repo.db.Exec(`INSERT INTO t_strategy_age_passed (c_space_id, c_dataset_id, c_index_id, c_min_age_bars, c_market, c_subject_id)
-			VALUES ('space', 'dataset_factor_batch', 'idx', 10, 'spot', ?)`, fmt.Sprintf("SYM-%d", i)).Error; err != nil {
-			t.Fatal(err)
-		}
 	}
 
-	if err := repo.DeleteInstance(ctx, "inst_batch", "space", []string{"dataset_factor_batch"}); err != nil {
+	if err := repo.DeleteInstance(ctx, "inst_batch"); err != nil {
 		t.Fatal(err)
 	}
 	tables := tablesWithInstanceID(t, repo)
@@ -242,9 +229,6 @@ func TestDeleteInstanceDeletesDetailRowsInBatches(t *testing.T) {
 	}
 	if count := countRows(t, repo, `SELECT COUNT(*) FROM t_strategy_result_items WHERE c_result_id LIKE 'res_inst_batch%'`); count != 0 {
 		t.Errorf("分批删除后 t_strategy_result_items 还剩 %d 条记录", count)
-	}
-	if count := countRows(t, repo, `SELECT COUNT(*) FROM t_strategy_age_passed WHERE c_dataset_id = 'dataset_factor_batch'`); count != 0 {
-		t.Errorf("分批删除后 t_strategy_age_passed 还剩 %d 条记录", count)
 	}
 	for table, count := range instanceRowCounts(t, repo, tables, "inst_keep") {
 		if count == 0 {
