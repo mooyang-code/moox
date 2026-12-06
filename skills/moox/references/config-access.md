@@ -28,9 +28,13 @@ moox-cli config get hosts.storage.address
 ```bash
 moox-cli config set hosts.storage.label=存储主机          # 只预览，不写回
 moox-cli config set hosts.storage.label=存储主机 --yes     # 校验通过后写回
+moox-cli config set --file ./moox.secrets.toml admin.password --yes   # 不写值：终端提示输入且不回显（由用户自己跑）
+cat /tmp/new.txt | moox-cli config set --file ./moox.secrets.toml admin.password --yes   # 值从标准输入来
 ```
 
-- 写法 `表名.键=值`，根部的键直接写键名。值按 `true`/`false`、整数、小数识别，其余按字符串。
+- 写法 `表名.键=值`，根部的键直接写键名。
+- 秘密值不要写在命令行上（会进 shell 历史）：只写 `表名.键`，在终端上命令会提示输入且不回显；标准输入是管道或文件时，整段内容就是新值（只去掉结尾的换行）。这一步由用户自己在终端跑，Agent 不代填。
+- 新值按**原来那个值的类型**写入：原来是整数、小数、布尔就还写成整数、小数、布尔，新值对不上类型就报错（报错里不带值）；原来是字符串就加引号，首尾空格原样保留（纯数字的新密码仍是字符串）。
 - 只改**已有的单值键**，只动那一行，注释与其余内容原样保留；表或键不存在、表是 `[[数组表]]`、键的现值是数组或多行值，都会报错，不会凭空创建。
 - 改后先按这份文件的格式校验，通过且带 `--yes` 才写回：原文件备份为 `<文件名>.bak-<时间>`，秘密文件的新内容重新加密。预览与写回的输出里都没有配置值。
 - 改的是本机文件；要让线上生效，还得按各项的说明重新部署对应主机或重启对应组件（见下表）。
@@ -41,7 +45,7 @@ moox-cli config set hosts.storage.label=存储主机 --yes     # 校验通过后
 
 ## 其余情况
 
-- 常用配置与秘密修改：让用户跑 `moox-cli config edit` 在本机网页里改，Agent 不填也不读。
+- 秘密值（`admin.password`、`tencent_cloud.secret_key` 等）：让用户自己在终端跑 `moox-cli config set --file ./moox.secrets.toml <表.键> --yes`，只写键名，命令会提示输入且不回显（也可以 `cat 文件 | moox-cli config set ... --yes` 从标准输入读）。Agent 不代填也不读回。
 - 交易所密钥与告警通知渠道已从 `moox.secrets.toml` 移除：不要往秘密文件里手写 `[[exchange_keys]]` 或 `[notification]`（解析时会作为未知字段拒绝）；请用户在管理台「系统设置 › 密钥管理」录入交易所密钥、在「资源与运维 › 监控告警」的“消息通知设置”录入告警渠道，备份与恢复走 `setup backup` / `moox.backup`。
 - 手写的明文 `moox.secrets.toml`：`moox-cli config encrypt` 加密。
 - 新电脑：从原电脑拷两份文件和解密密钥（系统钥匙串里的，或 `~/.config/moox/config.key`）。

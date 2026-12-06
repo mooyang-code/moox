@@ -22,7 +22,7 @@ import (
 
 const maxBodyBytes = 1 << 20
 
-// localPage 是只监听 127.0.0.1、用一次性路径令牌保护的本机页面：初始化表单和配置页共用。
+// localPage 是只监听 127.0.0.1、用一次性路径令牌保护的本机页面（config init 的录入页）。
 // 只接受回环主机名（挡 DNS 重绑定）、同源 JSON 请求，响应不缓存、不带来源、禁止外部资源。
 type localPage struct {
 	addr   string
@@ -167,9 +167,6 @@ type response struct {
 	Report     *ProbeReport `json:"report,omitempty"`
 	Key        *SSHKey      `json:"key,omitempty"`
 	Login      *loginReply  `json:"login,omitempty"`
-	Overview   *Overview    `json:"overview,omitempty"`
-	Form       *ConfigForm  `json:"form,omitempty"`
-	Value      string       `json:"value,omitempty"`
 	// Fingerprint 是待用户核对的管理台证书指纹（证书不被这台电脑信任时）。
 	Fingerprint string `json:"fingerprint,omitempty"`
 }
@@ -204,7 +201,7 @@ type serveOptions struct {
 	Timeout time.Duration
 	Open    func(url string) error
 	Notice  io.Writer
-	// Name 是给用户看的页面名称，例如「录入页」「配置页」。
+	// Name 是给用户看的页面名称，例如「录入页」。
 	Name string
 }
 

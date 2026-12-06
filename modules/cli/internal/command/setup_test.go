@@ -144,7 +144,7 @@ func TestSetupHelpListsWorkflowCommands(t *testing.T) {
 	cmd.SetOut(&output)
 	cmd.SetArgs([]string{"--help"})
 	require.NoError(t, cmd.Execute())
-	for _, name := range []string{"install", "backup", "operator", "deploy", "init", "start", "verify", "validate", "status", "logs", "restart", "stop", "start-component", "wipe", "hosts", "trust-host", "trust-browser", "firewall"} {
+	for _, name := range []string{"install", "backup", "operator", "deploy", "init", "start-space", "verify", "validate", "status", "logs", "restart", "stop", "start-component", "wipe", "hosts", "trust-host", "trust-browser", "firewall"} {
 		require.Contains(t, output.String(), "  "+name+" ")
 	}
 	// 已删除或移出的命令：setup update 已合并进 setup install；setup build-linux 已删除；

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -172,7 +173,8 @@ type SetConfigReport struct {
 }
 
 // SetConfig 改 moox.toml 或 moox.secrets.toml 里一个已有的单值键。target 写成 表名.键（根部的键直接写键），
-// 值按 true/false、整数、小数识别，其余按字符串。只改那一行，注释与其余内容原样保留；
+// 新值按原来那个值的类型写入（原来是数字、布尔就写成数字、布尔，原来是字符串就加引号，首尾空格原样保留）。
+// 只改那一行，注释与其余内容原样保留；
 // 改后按这份文件的格式校验，通过且 write 为 true 才备份并写回：moox.toml 是普通的明文读写，秘密文件重新加密。
 func SetConfig(path, target, value string, write bool, keys configcrypt.KeyStore, now func() time.Time) (SetConfigReport, error) {
 	report := SetConfigReport{Path: path, Key: target}
@@ -259,7 +261,7 @@ func setScalarKey(plain []byte, table, key, value string) ([]byte, error) {
 			continue
 		}
 		if b.array {
-			return nil, fmt.Errorf("[[%s]] 是数组表，config set 不能改；请用 config edit", table)
+			return nil, fmt.Errorf("[[%s]] 是数组表，config set 不能改；请直接编辑 moox.toml", table)
 		}
 		found = true
 		for i := range b.lines {
@@ -268,9 +270,13 @@ func setScalarKey(plain []byte, table, key, value string) ([]byte, error) {
 				continue
 			}
 			if valueEnd(b.lines, i) != i || strings.HasPrefix(strings.TrimSpace(old), "[") || strings.HasPrefix(strings.TrimSpace(old), "{") {
-				return nil, fmt.Errorf("%s 的现值是数组或多行值，config set 不能改；请用 config edit", joinPath(table, key))
+				return nil, fmt.Errorf("%s 的现值是数组或多行值，config set 不能改；请直接编辑 moox.toml", joinPath(table, key))
 			}
-			b.lines[i] = b.lines[i][:strings.Index(b.lines[i], "=")] + "= " + tomlScalar(value) + trailingComment(old)
+			scalar, err := tomlScalarLike(old, value)
+			if err != nil {
+				return nil, fmt.Errorf("%s %w", joinPath(table, key), err)
+			}
+			b.lines[i] = b.lines[i][:strings.Index(b.lines[i], "=")] + "= " + scalar + trailingComment(old)
 			var out []string
 			for _, blk := range blocks {
 				out = append(out, blk.lines...)
@@ -291,18 +297,65 @@ func joinPath(table, key string) string {
 	return table + "." + key
 }
 
-var intPattern = regexp.MustCompile(`^-?[0-9]+$`)
+// errNotScalar 是原值不是单值（日期、数组表等）时的说法，前面会补上键名。
+var errNotScalar = errors.New("的现值不是单个的字符串、数字或布尔值，config set 不能改；请直接编辑 moox.toml")
 
-// tomlScalar 把命令行上的值写成 TOML：true/false、整数、小数原样，其余加引号。
-func tomlScalar(value string) string {
-	value = strings.TrimSpace(value)
-	if value == "true" || value == "false" || intPattern.MatchString(value) {
-		return value
+// tomlScalarLike 把新值写成 TOML，类型取自原来那个值（old 是原来等号后面的原文，可能带行尾注释）：
+// 原来是整数、小数、布尔就还写成整数、小数、布尔，新值对不上类型就报错；原来是字符串就加引号，首尾空格原样保留。
+// 写出来的字面量再解析一遍，和新值不一致就不写回。报错不带值，秘密值不会出现在输出里。
+func tomlScalarLike(old, value string) (string, error) {
+	current, err := decodeScalar(old)
+	if err != nil {
+		return "", errNotScalar
 	}
-	if _, err := strconv.ParseFloat(value, 64); err == nil && strings.Contains(value, ".") {
-		return value
+	var scalar string
+	var want any
+	switch current.(type) {
+	case string:
+		scalar, want = strconv.Quote(value), value
+	case bool:
+		if value != "true" && value != "false" {
+			return "", errors.New("原来是布尔值，新值只能写 true 或 false")
+		}
+		scalar, want = value, value == "true"
+	case int64:
+		n, err := strconv.ParseInt(value, 10, 64)
+		if err != nil {
+			return "", errors.New("原来是整数，新值不是整数（值不回显）")
+		}
+		scalar, want = strconv.FormatInt(n, 10), n
+	case float64:
+		f, err := strconv.ParseFloat(value, 64)
+		if err != nil || math.IsInf(f, 0) || math.IsNaN(f) {
+			return "", errors.New("原来是小数，新值不是有限的小数（值不回显）")
+		}
+		scalar, want = strconv.FormatFloat(f, 'g', -1, 64), f
+		if !strings.ContainsAny(scalar, ".eE") {
+			scalar += ".0"
+		}
+	default:
+		return "", errNotScalar
 	}
-	return strconv.Quote(value)
+	// strconv.Quote 的 \a、\v 这些不是合法的 TOML 转义，靠回读兜住。
+	back, err := decodeScalar(scalar)
+	if err != nil || back != want {
+		return "", errors.New("的新值写不成合法的 TOML（值不回显）")
+	}
+	return scalar, nil
+}
+
+// decodeScalar 用 TOML 解析器解出一个单值（value 可带行尾注释），用来判断原值类型、回读校验新值。
+func decodeScalar(value string) (any, error) {
+	var doc map[string]any
+	if _, err := toml.Decode("v = "+value, &doc); err != nil {
+		return nil, err
+	}
+	switch v := doc["v"].(type) {
+	case string, bool, int64, float64:
+		return v, nil
+	default:
+		return nil, errors.New("不是单个值")
+	}
 }
 
 // trailingComment 取出值后面的行尾注释（含前导空格）；没有则为空。
