@@ -50,10 +50,10 @@ func TestApplySchemaCreatesCurrentTables(t *testing.T) {
 		}
 		return n
 	}
-	for _, table := range []string{"t_collector_tasks", "t_collector_task_tags", "t_collector_resample_snapshots", "t_collector_resample_jobs", "t_collector_backfill_notices", "t_collector_event_outbox"} {
+	for _, table := range []string{"t_collector_tasks", "t_collector_task_tags", "t_collector_resample_jobs", "t_collector_backfill_notices", "t_collector_event_outbox"} {
 		require.EqualValues(t, 1, count("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?", table), table)
 	}
-	for _, table := range []string{"t_collector_task_instances", "t_collector_instance_write_targets", "t_period_readiness", "t_period_readiness_items", "t_collector_run_tasks", "t_collector_run_series", "t_collector_task_series"} {
+	for _, table := range []string{"t_collector_task_instances", "t_collector_instance_write_targets", "t_period_readiness", "t_period_readiness_items", "t_collector_run_tasks", "t_collector_run_series", "t_collector_task_series", "t_collector_resample_snapshots"} {
 		require.Zero(t, count("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?", table), "removed table %s must not exist", table)
 	}
 	for table, columns := range map[string][]string{
@@ -83,7 +83,6 @@ func TestDeleteTaskRuntimeCleansAllOwnedStateAndPreservesSpaceWideJobs(t *testin
 		SpaceID: "crypto", TaskID: "task-keep", TaskName: "keep", DataType: domain.DataTypeKline, Ingest: domain.IngestStreaming,
 		ResultDatasetID: "dataset_keep", Enabled: true,
 	}))
-	require.NoError(t, mgr.Resample().AddSnapshot(ctx, ResampleSnapshot{SpaceID: "crypto", TaskID: "task-del", EffectiveFrom: 100, SeriesHash: "h1", Subjects: []string{"BTC"}}))
 	_, _, err := mgr.Resample().SubmitJob(ctx, ResampleJob{JobID: "rj-del", SpaceID: "crypto", TaskID: "task-del", RequestID: "req-1", Start: from, End: to})
 	require.NoError(t, err)
 	_, err = mgr.Backfill().CreateHistorySeed(ctx, HistorySeed{
@@ -100,13 +99,10 @@ func TestDeleteTaskRuntimeCleansAllOwnedStateAndPreservesSpaceWideJobs(t *testin
 
 	require.NoError(t, mgr.DeleteTaskRuntime(ctx, "crypto", "task-del"))
 
-	_, ok, err := mgr.Resample().LatestSnapshot(ctx, "crypto", "task-del")
-	require.NoError(t, err)
-	require.False(t, ok)
 	jobs, err := mgr.Resample().ListJobs(ctx, "crypto", "task-del", "", 10)
 	require.NoError(t, err)
 	require.Empty(t, jobs)
-	_, ok, err = mgr.Backfill().HistorySeedOf(ctx, "crypto", "dataset_del", "1m")
+	_, ok, err := mgr.Backfill().HistorySeedOf(ctx, "crypto", "dataset_del", "1m")
 	require.NoError(t, err)
 	require.False(t, ok)
 	wm, err := mgr.Backfill().Watermark(ctx, "crypto", "dataset_del", "1m")

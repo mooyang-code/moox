@@ -309,12 +309,12 @@
         {"service":"trpc.moox.storage.Metadata","method":"UpsertTag","component":"storage-primary","port":20100,"max_body_bytes":33554432,"timeout_ms":5000,"read_only":false,"callers":["console","moox-cli"]},
         {"service":"trpc.moox.storage.PrimaryStore","method":"CommitTimeSeriesBatch","component":"storage-primary","port":20102,"max_body_bytes":33554432,"timeout_ms":5000,"read_only":false,"callers":["collector","collector-stream","moox-cli","scf-collector"]},
         {"service":"trpc.moox.storage.PrimaryStore","method":"CountTimeSeriesRows","component":"storage-primary","port":20102,"max_body_bytes":33554432,"timeout_ms":5000,"read_only":true,"callers":["collector","moox-cli"]},
-        {"service":"trpc.moox.storage.PrimaryStore","method":"GetDatasetPeriodCompleted","component":"storage-primary","port":20102,"max_body_bytes":33554432,"timeout_ms":5000,"read_only":true,"callers":["factor-engine","moox-cli"]},
+        {"service":"trpc.moox.storage.PrimaryStore","method":"GetDatasetPeriodCompleted","component":"storage-primary","port":20102,"max_body_bytes":33554432,"timeout_ms":5000,"read_only":true,"callers":["collector","factor-engine","moox-cli"]},
         {"service":"trpc.moox.storage.PrimaryStore","method":"ReadDatasetChanges","component":"storage-primary","port":20102,"max_body_bytes":33554432,"timeout_ms":5000,"read_only":true,"callers":["archive-worker","factor-engine","moox-cli"]},
         {"service":"trpc.moox.storage.PrimaryStore","method":"ReadRows","component":"storage-primary","port":20102,"max_body_bytes":33554432,"timeout_ms":5000,"read_only":true,"callers":["collector","monitor","moox-cli"]},
         {"service":"trpc.moox.storage.PrimaryStore","method":"ReadTimeSeriesRows","component":"storage-primary","port":20102,"max_body_bytes":33554432,"timeout_ms":5000,"read_only":true,"callers":["archive-worker","collector","factor-engine","factor-mgr","moox-cli"]},
         {"service":"trpc.moox.storage.PrimaryStore","method":"RegisterSeriesSnapshot","component":"storage-primary","port":20102,"max_body_bytes":33554432,"timeout_ms":5000,"read_only":false,"callers":["collector"]},
-        {"service":"trpc.moox.storage.PrimaryStore","method":"ReportDatasetPeriodCompleted","component":"storage-primary","port":20102,"max_body_bytes":33554432,"timeout_ms":5000,"read_only":false,"callers":["factor-engine","factor-mgr","moox-cli"]},
+        {"service":"trpc.moox.storage.PrimaryStore","method":"ReportDatasetPeriodCompleted","component":"storage-primary","port":20102,"max_body_bytes":33554432,"timeout_ms":5000,"read_only":false,"callers":["collector","factor-engine","factor-mgr","moox-cli"]},
         {"service":"trpc.moox.storage.PrimaryStore","method":"UpsertFields","component":"storage-primary","port":20102,"max_body_bytes":33554432,"timeout_ms":5000,"read_only":false,"callers":["collector","collector-stream","console","factor-engine","factor-mgr","moox-cli","scf-collector"]}
       ]
     },

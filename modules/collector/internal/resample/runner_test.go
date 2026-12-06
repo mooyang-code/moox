@@ -58,11 +58,13 @@ func TestFallbackFillsOnlyMissingSubjectsOfRecentClosedBuckets(t *testing.T) {
 	storage := newFakeStorage()
 	now := utc("2026-10-21T10:36:30Z")
 	seedTask(t, mgr, storage, []string{"BTC", "ETH"}, utc("2026-10-21T09:00:00Z"), utc("2026-10-21T10:30:00Z"))
-	engine := &Engine{Primary: storage, State: mgr.Resample(), Now: func() time.Time { return now }}
+	engine := &Engine{Primary: storage, Markers: storage, State: mgr.Resample(), Now: func() time.Time { return now }}
 	fallback := &Fallback{Tasks: mgr.Tasks(), Source: fakeSource{subjects: []string{"BTC", "ETH"}}, Engine: engine, Config: FallbackConfig{SpaceID: "crypto", LookbackBars: 3}}
 
 	// 最近 3 个已收盘的桶（收盘不晚于 now−60s）：10:00、10:15 已收盘；10:30 的桶 10:45 才收盘。再往前是 09:45。
+	// 三个桶都已过迟到容忍且没有完成标记：按源数据集当前的标的合成并上报标记。
 	require.NoError(t, fallback.Tick(context.Background(), now))
+	require.Len(t, storage.reported, 3, "三个桶各上报一次完成标记")
 	for _, start := range []string{"2026-10-21T09:45:00Z", "2026-10-21T10:00:00Z", "2026-10-21T10:15:00Z"} {
 		for _, subject := range []string{"BTC", "ETH"} {
 			require.NotNil(t, storage.target("crypto", "dataset_task", subject, "15m", "venue:binance", utc(start)), "%s %s", subject, start)
@@ -89,10 +91,14 @@ func TestFallbackSkipsGraceWindowAndUnpreparedTasks(t *testing.T) {
 	storage := newFakeStorage()
 	seedTask(t, mgr, storage, []string{"BTC"}, utc("2026-10-21T10:00:00Z"), utc("2026-10-21T10:30:00Z"))
 	now := utc("2026-10-21T10:15:30Z") // 10:00 桶刚收盘 30 秒，在事件主路径的宽限内
-	engine := &Engine{Primary: storage, State: mgr.Resample(), Now: func() time.Time { return now }}
+	engine := &Engine{Primary: storage, Markers: storage, State: mgr.Resample(), Now: func() time.Time { return now }}
 	fallback := &Fallback{Tasks: mgr.Tasks(), Source: fakeSource{subjects: []string{"BTC"}}, Engine: engine, Config: FallbackConfig{SpaceID: "crypto", LookbackBars: 1}}
 	require.NoError(t, fallback.Tick(context.Background(), now))
 	require.Empty(t, storage.upserts, "收盘后 1 分钟内留给事件主路径")
+
+	for _, marker := range storage.reported {
+		require.NotEqual(t, utc("2026-10-21T10:00:00Z").Unix(), marker.GetPeriodTime(), "宽限内的桶不上报完成标记")
+	}
 
 	require.NoError(t, mgr.Tasks().SetPrepareState(context.Background(), "crypto", "task", domain.PrepareStateWaitingView, ""))
 	require.NoError(t, fallback.Tick(context.Background(), now.Add(2*time.Minute)))
@@ -112,7 +118,7 @@ func TestFallbackAcrossAllSpacesCoversCustomSpace(t *testing.T) {
 	for at := utc("2026-10-21T10:00:00Z"); at.Before(utc("2026-10-21T10:30:00Z")); at = at.Add(5 * time.Minute) {
 		storage.putSource("sandbox", "dataset_src", "EXT", "5m", "venue:ext", at, 1, 2, 0.5, 1.5, 10, 0, 0)
 	}
-	engine := &Engine{Primary: storage, State: mgr.Resample(), Now: func() time.Time { return now }}
+	engine := &Engine{Primary: storage, Markers: storage, State: mgr.Resample(), Now: func() time.Time { return now }}
 	fallback := &Fallback{Tasks: mgr.Tasks(), Source: fakeSource{subjects: []string{"EXT"}}, Engine: engine, Config: FallbackConfig{LookbackBars: 2}}
 	require.NoError(t, fallback.Tick(context.Background(), now))
 	require.NotNil(t, storage.target("sandbox", "dataset_sandbox_15m", "EXT", "15m", "venue:ext", utc("2026-10-21T10:15:00Z")))

@@ -829,11 +829,11 @@ components:
             callers: [archive-worker, factor-engine]
             operators: [moox-cli]
           - name: ReportDatasetPeriodCompleted
-            callers: [factor-engine, factor-mgr]
+            callers: [collector, factor-engine, factor-mgr]
             operators: [moox-cli]
           - name: GetDatasetPeriodCompleted
             read_only: true
-            callers: [factor-engine]
+            callers: [collector, factor-engine]
             operators: [moox-cli]
     doctor:
       transport: reporter

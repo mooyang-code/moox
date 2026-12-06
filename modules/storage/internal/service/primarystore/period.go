@@ -81,9 +81,6 @@ func (s *Service) CommitTimeSeriesBatch(ctx context.Context, req *pb.PrimaryComm
 	}
 	commitExp := periodExpectation(exp)
 	commitExp.AllowedLatenessSeconds = datasetAllowedLateness(ctx, dataset)
-	// 周期的真实结束时刻由写入方声明（重采样结果填桶的收盘时刻）；不填时存储层按 period_time 加一个周期长度算。
-	// 直采日线在下一交易日早上才采集，不能套用收盘时刻，所以这里不按数据集的日历自行推断。
-	commitExp.PeriodEndAt = exp.GetPeriodEndAt()
 	result, err := s.store.CommitTimeSeriesBatch(ctx, commitExp, items)
 	if err != nil {
 		s.observeTimeSeriesRows(ctx, rows, "error", false)

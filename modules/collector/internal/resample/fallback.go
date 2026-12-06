@@ -19,7 +19,8 @@ type FallbackConfig struct {
 	SpaceID string
 	// LookbackBars 是检查最近多少根已收盘的目标 K 线。
 	LookbackBars int
-	// Grace 是收盘后给事件主路径留出的时间：只看收盘时刻不早于这么久之前的桶。这条规则只为减少重复劳动，不是正确性的前提。
+	// Grace 是收盘后给事件主路径留出的时间：只看收盘至少这么久的桶，减少与事件主路径的重复劳动，不是正确性的前提。
+	// 还没有完成标记的桶另要等过迟到容忍（TargetLatenessSeconds）才由兜底检查合成并上报。
 	Grace time.Duration
 	// MaxBucketsPerTick 限制一次检查最多补多少个桶。
 	MaxBucketsPerTick int
@@ -38,8 +39,9 @@ func (c FallbackConfig) withDefaults() FallbackConfig {
 	return c
 }
 
-// Fallback 是兜底检查：每分钟检查每个已就绪合成任务最近 N 根已收盘的目标 K 线，找出 Storage 里还缺的标的并补上。
-// 它不保存任何状态，“该合成没合成”只看目标数据集里有没有行；事件主路径正常时它几乎什么都不用做。
+// Fallback 是兜底检查：每分钟检查每个已就绪合成任务最近 N 根已收盘的目标 K 线。已有完成标记的桶只补 Storage 里还缺行的标的
+// （记为补写通知）；过了迟到容忍还没有标记的桶（源周期事件没来或没处理完）由它按源数据集当前的标的合成并上报完成标记。
+// 它不保存任何状态，“该合成没合成”只看目标数据集里有没有行与有没有标记；事件主路径正常时它几乎什么都不用做。
 type Fallback struct {
 	Tasks   *store.TaskRepository
 	Source  subjectSource
@@ -111,9 +113,6 @@ func (f *Fallback) checkTask(ctx context.Context, collection domain.CollectionTa
 	if err != nil || len(subjects) == 0 {
 		return 0, err
 	}
-	if err := f.Engine.EnsureSnapshot(ctx, task, subjects); err != nil {
-		log.WarnContextf(ctx, "[Collector] resample snapshot registration failed task=%s: %v", task.Spec.TaskID, err)
-	}
 	buckets, err := task.Clock.ClosedBefore(now.Add(-cfg.Grace), cfg.LookbackBars)
 	if err != nil {
 		return 0, err
@@ -122,23 +121,43 @@ func (f *Fallback) checkTask(ctx context.Context, collection domain.CollectionTa
 	if err != nil {
 		return 0, err
 	}
+	lateness := time.Duration(TargetLatenessSeconds) * time.Second
 	used := 0
 	for _, bucket := range buckets {
-		list := missing[bucket.Key.Unix()]
-		if len(list) == 0 {
-			continue
-		}
 		if used >= budget {
 			break
 		}
-		used++
-		result, err := f.Engine.RunBucket(ctx, task, bucket, list, "")
+		_, found, err := f.Engine.PeriodMarker(ctx, task, bucket)
 		if err != nil {
 			return used, err
 		}
-		if result.Written > 0 && f.Metrics != nil {
+		var result BucketResult
+		switch {
+		case found:
+			list := missing[bucket.Key.Unix()]
+			if len(list) == 0 {
+				continue
+			}
+			used++
+			result, err = f.Engine.RunBucket(ctx, task, bucket, list, "")
+		case now.Before(bucket.End.Add(lateness)):
+			continue // 还在迟到容忍内：留给事件主路径上报
+		default:
+			// 过了迟到容忍还没有标记：按源数据集当前的标的合成，源窗口不完整的标的记为失败。
+			used++
+			result, err = f.Engine.CompleteBucket(ctx, task, bucket, subjects, nil)
+		}
+		if err != nil {
+			return used, err
+		}
+		if found && result.Written == 0 {
+			continue // 缺行的标的源窗口仍不完整，这次没有补上
+		}
+		if f.Metrics != nil {
 			f.Metrics.Fallbacks.Inc()
 		}
+		log.InfoContextf(ctx, "[Collector] 合成兜底检查补了一个桶 task=%s bucket=%s 写入=%d 跳过=%d 上报完成标记=%t",
+			task.Spec.TaskID, bucket.Key.Format(time.RFC3339), result.Written, len(result.Skipped), !found)
 	}
 	return used, nil
 }
