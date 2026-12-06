@@ -65,7 +65,8 @@ func New(cfg Config) *Provider {
 		"Referer":    "https://vip.stock.finance.sina.com.cn/",
 		"Accept":     "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
 	}
-	sinaHTTP := commonsrc.NewFieldHTTP(cfg.HTTPClient, cfg.RateLimit, fallback, 4<<20).WithHeaders(sinaHeaders)
+	// 新浪股本变动历史页的地址里带股票代码：404 是“新浪没有这只股票”，这只股票取不到历史股本（照旧报错），但这条腿不算故障。
+	sinaHTTP := commonsrc.NewFieldHTTP(cfg.HTTPClient, cfg.RateLimit, fallback, 4<<20).WithHeaders(sinaHeaders).WithSubjectNotFound()
 	return &Provider{
 		baseURL:     strings.TrimRight(cfg.BaseURL, "/"),
 		sinaBaseURL: strings.TrimRight(cfg.SinaBaseURL, "/"),

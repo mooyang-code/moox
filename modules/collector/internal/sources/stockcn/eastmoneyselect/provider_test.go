@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
+	commonsrc "github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn"
 	"github.com/mooyang-code/moox/packages/stockquote"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -390,11 +391,12 @@ func TestHistoricalSinaStrictParsing(t *testing.T) {
 	require.ErrorIs(t, err, marketdata.ErrHTTPStatus)
 	assert.Nil(t, got)
 
-	// HTTP 404 / 500 整只报错。
-	for _, code := range []int{http.StatusNotFound, http.StatusInternalServerError} {
+	// HTTP 404 / 500 整只报错。页面地址里带股票代码，404 归“新浪没有这只股票”（不计这条腿的连续失败），
+	// 但历史股本不能当成没有值写出去，这只股票照旧报错。
+	for code, wantErr := range map[int]error{http.StatusNotFound: commonsrc.ErrSubjectNotFound, http.StatusInternalServerError: marketdata.ErrHTTPStatus} {
 		p := serve(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(code) })
 		got, err := p.FetchFields(context.Background(), historicalRequest("600519.XSHG", "2026-11-10", "2026-11-11"))
-		require.ErrorIs(t, err, marketdata.ErrHTTPStatus)
+		require.ErrorIs(t, err, wantErr, code)
 		assert.Nil(t, got)
 	}
 }

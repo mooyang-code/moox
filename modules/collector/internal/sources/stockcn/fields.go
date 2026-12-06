@@ -102,8 +102,9 @@ func (h *FieldHTTP) WithHeaders(headers map[string]string) *FieldHTTP {
 	return h
 }
 
-// WithSubjectNotFound 声明这个来源的接口地址里带标的代码（例如新浪复权因子 /realstock/company/sh600519/hfq.js）：
-// 404 是“来源没有这只股票”（新上市、退市常见），返回 ErrSubjectNotFound 且不算这家故障。
+// WithSubjectNotFound 声明这个来源的接口地址里带标的代码（新浪的复权因子、公告页、股本变动历史页）：
+// 404 是“来源没有这只股票”（新上市、退市常见），返回 ErrSubjectNotFound 且不算这家故障，
+// 由来源自己决定这只标的是留空（复权因子）还是报错（公告、历史股本不能当成没有值写出去）。
 // 地址固定、代码在参数里的来源不要用它：那种 404 说明接口本身不可用，要计入熔断。
 func (h *FieldHTTP) WithSubjectNotFound() *FieldHTTP {
 	h.subjectNotFound = true

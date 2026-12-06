@@ -632,3 +632,20 @@ func TestInvocationBreakerObserveFailureCountsAnyError(t *testing.T) {
 	require.NoError(t, another.LastError("alpha"))
 	require.True(t, admitBreakerWithin(t, another, "alpha"))
 }
+
+// TestInvocationBreakerCountsDeadlineAsFailure 锁住“只认撤销、不认到期”：单次请求超时与取数窗口用完
+// 是这家真的太慢，仍然要计连续失败。K 线的每次尝试本来就带自己的超时上下文（见 fetchKlinesFromChain），
+// 把到期也当成“调用方停了”会让慢到不可用的来源永远不跳闸，整批标的都要各等一次超时。
+func TestInvocationBreakerCountsDeadlineAsFailure(t *testing.T) {
+	session := NewInvocationBreaker(2).NewSession()
+	expired, cancel := context.WithTimeout(context.Background(), -time.Second)
+	defer cancel()
+	require.ErrorIs(t, expired.Err(), context.DeadlineExceeded)
+
+	for range 2 {
+		require.True(t, admitBreakerWithin(t, session, "alpha"))
+		session.Observe(expired, "alpha", fmt.Errorf("%w: 等上游响应超时", ErrTimeout))
+	}
+	require.False(t, session.Admit(context.Background(), "alpha"), "两次超时之后这家这一批不该再请求")
+	require.ErrorIs(t, session.LastError("alpha"), ErrTimeout)
+}
