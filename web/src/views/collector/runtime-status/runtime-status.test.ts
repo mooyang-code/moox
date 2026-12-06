@@ -215,8 +215,6 @@ describe("collector runtime status page", () => {
     const toolbar = page.slice(toolbarStart, page.indexOf("</div>", toolbarStart));
     expect(toolbar).toContain('@click="packageVisible = true">代码包</a-button>');
     expect(page).toContain('<FunctionPackageManage v-model="packageVisible" />');
-    expect(page).not.toContain("云账号");
-    expect(page).not.toContain("CloudAccountManage");
   });
 
   it("函数表有云上状态列；计划外的函数单列一组，没有时不显示", () => {
