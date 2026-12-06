@@ -63,3 +63,17 @@ func TestStockDailyCheckExpectsTradingDaysAndMergesAcrossWeekends(t *testing.T) 
 	require.Less(t, year.Expected, 250)
 	require.Len(t, splitGap(year.Gaps[0], marketdata.FrequencyDay), 1)
 }
+
+// 日线分块的应有根数按交易日数，与检查的 tradingBars 一致：跨国庆的 09-28～10-13 墙上 15 天、只有 6 个交易日。
+// 按墙上时间数会让完成行数与补齐限速多算一半，合并分块按 1000 个交易日切时还会超过单块 1000 根的上限而失败。
+func TestStockDailyChunkBarsCountTradingDays(t *testing.T) {
+	from, to := time.Date(2026, 9, 28, 0, 0, 0, 0, time.UTC), time.Date(2026, 10, 13, 0, 0, 0, 0, time.UTC)
+	checker := &Checker{Calendar: markets.TradingBar}
+	bars, _, err := checker.tradingBars("stockcn", marketdata.FrequencyDay, "1d", from, to)
+	require.NoError(t, err)
+	require.Equal(t, 6, bars)
+	chunk := store.BackfillChunk{Frequency: "1d", From: from, To: to}
+	require.Equal(t, bars, (&Backfiller{Checker: checker}).chunkBars("stockcn", chunk))
+	require.Equal(t, 15, barCount(marketdata.FrequencyDay, from, to), "墙上时间 15 天")
+	require.Equal(t, 15, (&Backfiller{Checker: checker}).chunkBars("crypto", chunk), "连续交易的市场每天都是交易日")
+}
