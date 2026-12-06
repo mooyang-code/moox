@@ -3,9 +3,9 @@
   "summary": {
     "components": 17,
     "services": 24,
-    "methods": 306,
-    "read_only_methods": 139,
-    "retryable_methods": 144,
+    "methods": 305,
+    "read_only_methods": 138,
+    "retryable_methods": 143,
     "callers": 20,
     "principals": 1
   },
@@ -1884,12 +1884,6 @@
           "timeout_ms": 10000
         },
         {
-          "name": "QueryEquityCurve",
-          "read_only": true,
-          "retryable": true,
-          "timeout_ms": 5000
-        },
-        {
           "name": "QueryPositionPnlLeaders",
           "read_only": true,
           "retryable": true,
@@ -2282,7 +2276,6 @@
       "trpc.moox.trade.TradeConsoleService/ListTradingAccounts",
       "trpc.moox.trade.TradeConsoleService/PauseLogicalAccount",
       "trpc.moox.trade.TradeConsoleService/QueryCrossAccountExposure",
-      "trpc.moox.trade.TradeConsoleService/QueryEquityCurve",
       "trpc.moox.trade.TradeConsoleService/QueryPositionPnlLeaders",
       "trpc.moox.trade.TradeConsoleService/ReinspectTradingAccount",
       "trpc.moox.trade.TradeConsoleService/RemoveLogicalAccountMember",
@@ -2608,7 +2601,6 @@
       "trpc.moox.trade.TradeConsoleService/ListTradingAccounts",
       "trpc.moox.trade.TradeConsoleService/PauseLogicalAccount",
       "trpc.moox.trade.TradeConsoleService/QueryCrossAccountExposure",
-      "trpc.moox.trade.TradeConsoleService/QueryEquityCurve",
       "trpc.moox.trade.TradeConsoleService/QueryPositionPnlLeaders",
       "trpc.moox.trade.TradeConsoleService/ReinspectTradingAccount",
       "trpc.moox.trade.TradeConsoleService/RemoveLogicalAccountMember",

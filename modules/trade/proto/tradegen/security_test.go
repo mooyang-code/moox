@@ -23,7 +23,7 @@ func TestTradeRPCExposesOnlyApprovedServicesAndMethods(t *testing.T) {
 			"SubmitOrder", "CancelOrder", "GetOperatorAction",
 			"GetLogicalAccountTarget", "ListShadowTargets", "GetOrder", "ListOrders", "ListFills",
 			"ListPositions",
-			"GetExecutionCapabilities", "ListTradableInstruments", "QueryEquityCurve",
+			"GetExecutionCapabilities", "ListTradableInstruments",
 			"ListAccountLedger", "FlattenTradingAccount",
 			"UnblockInstrument", "ListBlockedInstruments", "ListInstrumentHolders",
 			"ListDelists", "SummarizeAccountPnl", "ListOperatorActions",
