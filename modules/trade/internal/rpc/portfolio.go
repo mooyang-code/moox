@@ -363,7 +363,10 @@ func (s *ConsoleServer) portfolioService() *portfolioapp.Service {
 	return &portfolioapp.Service{
 		Store:     s.Store,
 		Positions: posLister,
-		Equity:    &equityapp.Service{Store: s.Store.ReadOnly(), Adapters: s.Adapters, Exchanges: s.Exchanges},
+		Equity: &equityapp.Service{
+			Store: s.Store.ReadOnly(), Adapters: s.Adapters, Exchanges: s.Exchanges,
+			SourceMaxAge: equityapp.DisplayQuoteMaxAge,
+		},
 	}
 }
 
