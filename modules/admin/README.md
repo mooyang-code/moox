@@ -19,7 +19,7 @@ go test -count=1 ./modules/admin/...
 ## 离线初始化与恢复
 
 `moox-admin-cli bootstrap` 不依赖运行中的服务，参数为 `--topology-file`、`--db-path`、`--encryption-key-file`、`--pki-dir`、`--output-dir`、`--operator-public-key`，
-以及可选的 `--current-sign-public-key`、`--current-scf-collector-public-key`（目标机上现有私钥的公钥）。拓扑输入是部署 CLI 提取的 0600 JSON（版本 1），只含 `control_host_id` 和 `hosts`；每台主机包含 `host_id`、`label`、`address`、可选的 `private_address`、`region`、`description`、可选的 `reachability`（`outbound` 表示只能出站）、`external_entry`（网关开外部入口）、`ssh`（控制台终端登录信息）及完整业务 `components` 列表。主机组件由 DAO 自动维护，不能出现在该列表中。
+以及可选的 `--current-sign-public-key`、`--current-scf-collector-public-key`（目标机上现有私钥的公钥）。拓扑输入是部署 CLI 提取的 0600 `SyncTopologyReq` protojson，包含 `hosts` 列表（控制机由其中唯一包含 `admin` 组件的主机确定）；每台主机包含 `host_id`、`label`、`address`、可选的 `private_address`、`region`、`description`、可选的 `reachability`（`outbound` 表示只能出站）、`external_entry`（网关开外部入口）、`enabled`、控制台终端登录字段（`ssh_port`、`ssh_user`、`ssh_auth_type`、`ssh_secret`、`ssh_passphrase`）及完整业务组件列表 `component_ids`（停用子集写在 `disabled_component_ids`）。主机级组件由服务端自动补齐，不能出现在 `component_ids` 中。
 
 命令建立 schema，按与在线 API 相同的校验在一个事务内写入拓扑、登记操作电脑的 `moox-cli` 公钥（只在还没登记时写入，重复执行不改）、决定控制机的签名密钥，验证或生成 MooX CA，提交后发布控制机的身份包。
 签名密钥的规则：目标机上现有私钥的公钥和登记的一致就原样沿用，包里没有私钥；不一致或没有时生成一把新的 ed25519 私钥、登记公钥，私钥只写进这一次的身份包，Admin 不保留。
@@ -29,7 +29,7 @@ Admin 启动时将 `MOOX_ADMIN_ENCRYPTION_KEY_FILE` 指向同一份持久主密�
 重跑复用 CA、主密钥和已登记的公钥，保留主机与组件启停状态；每次部署重新签发主机证书。已存在加密记录却丢失主密钥，或已经登记过签名公钥却丢失 CA 时，必须恢复原件。
 数据库提交后的输出错误可直接重跑：这次生成的私钥没有送到目标机，下一次目标机上的公钥和登记的对不上，会再签发一把。失败暂存目录不会成为可安装包。
 
-后续主机部署先通过 `SyncTopology` 按 `moox.toml` 整份覆盖登记，再经 control 的可信 SSH 执行 `moox-admin-cli host-bundle --host-id <目标主机> --control-host-id <控制主机> --db-path <现有数据库> --encryption-key-file <持久主密钥> --pki-dir <持久CA目录> --output-dir <私密输出父目录> [--current-sign-public-key <公钥>] [--rotate-sign-key]`。
+后续主机部署先通过 `SyncTopology` 按 `moox.toml` 整份覆盖登记，再经 control 的可信 SSH 执行 `moox-admin-cli host-bundle --host-id <目标主机> --control-host-id <控制主机> --db-path <现有数据库> --encryption-key-file <持久主密钥> --pki-dir <持久CA目录> --output-dir <私密输出父目录> [--current-sign-public-key <公钥>] [--current-scf-collector-public-key <公钥>] [--rotate-sign-key]`。
 该命令只使用现有数据库和 CA，从持久拓扑读取目标地址与完整部署，按上面的规则决定这台主机的签名密钥（`--rotate-sign-key` 显式更换），再为本次部署重签主机证书并发布新的 0700 包；所有文件为 0600。
 停用主机的材料也可签发，启停状态保持不变。未登记主机、错误控制主机、丢失或损坏的 CA 都会失败，不发布任何包。
 
@@ -43,7 +43,7 @@ CA 私钥和 Admin 主密钥不进入任何输出包。`bundle.json` 的 `files`
 
 ## 证书巡检
 
-Admin 启动时及每天检查 MooX CA 和数据库中全部主机的公有证书清单（包括停用主机），检查有效期、CA 签名、服务端用途及主机 ID/公网/私网 SAN。证书在 90 天内到期时发出 warning；缺失、损坏、过期或不匹配时发出 critical，同轮发现按级别汇总。EventBus 没有单独的 CA，它用所在主机的主机证书，已在这项检查里；主机证书的 SAN 另含回环地址。
+Admin 启动时及每 10 分钟检查 MooX CA 和数据库中全部主机的公有证书清单（包括停用主机），检查有效期、CA 签名、服务端用途及主机 ID/公网/私网 SAN。证书在 90 天内到期时发出 warning；缺失、损坏、过期或不匹配时发出 critical，同轮发现按级别汇总。EventBus 没有单独的 CA，它用所在主机的主机证书，已在这项检查里；主机证书的 SAN 另含回环地址。
 
 `MOOX_ADMIN_PKI_DIR` 指向 bootstrap 的持久 `--pki-dir`；未设置时使用 Admin 主密钥文件同目录下的 `pki/`，未提供主密钥文件路径时默认为 `../secrets/pki`。主机证书巡检只读取 `ca.crt` 与 `hosts/<host-id>.crt`，不读取私钥或签名密钥，不创建或修复主机证书。同一个定时任务还检查 9527 的网页证书：这一步会读 CA 私钥 `ca.key`，需要时重签并写入数据目录的 `web-cert/`（不动 `hosts/` 与主机证书）。首次初始化时其他主机可能尚未签发证书，这类发现会告警并保留定时巡检，允许控制面启动，以便后续部署和换发证书。
 
