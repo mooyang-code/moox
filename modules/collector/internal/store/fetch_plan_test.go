@@ -113,13 +113,13 @@ func TestBackfillJobChunksClaimAndWatermark(t *testing.T) {
 	require.True(t, job.From.Equal(from) && job.To.Equal(from.Add(time.Hour)))
 	require.Len(t, stored, 3)
 
-	claimed, err := repo.ClaimChunks(ctx, "job-1", 2, time.Now().Add(time.Minute))
+	claimed, err := repo.ClaimChunks(ctx, "job-1", 2, time.Now().Add(time.Minute), time.Time{})
 	require.NoError(t, err)
 	require.Len(t, claimed, 2)
 	inflight, err := repo.InFlightChunks(ctx, "crypto")
 	require.NoError(t, err)
 	require.Equal(t, 2, inflight, "结果不明的在途分块保留名额直到最迟结束时间")
-	again, err := repo.ClaimChunks(ctx, "job-1", 5, time.Now().Add(time.Minute))
+	again, err := repo.ClaimChunks(ctx, "job-1", 5, time.Now().Add(time.Minute), time.Time{})
 	require.NoError(t, err)
 	require.Len(t, again, 1, "运行中且未超时的分块不会被重复取出")
 
@@ -148,7 +148,7 @@ func TestBackfillRequeueRetryAndListFilters(t *testing.T) {
 	require.NoError(t, repo.CreateJob(ctx, BackfillJob{JobID: "manual", SpaceID: "crypto", From: from, To: from.Add(time.Hour)}, []BackfillChunk{chunk("A", "m1"), chunk("B", "m2")}))
 	require.NoError(t, repo.CreateJob(ctx, BackfillJob{JobID: "auto", SpaceID: "crypto", Source: BackfillSourceAuto, DatasetID: "d", Frequency: "1m", From: from, To: from.Add(time.Hour), AdvanceWatermark: true}, []BackfillChunk{chunk("A", "a1")}))
 
-	claimed, err := repo.ClaimChunks(ctx, "manual", 2, time.Now().Add(time.Minute))
+	claimed, err := repo.ClaimChunks(ctx, "manual", 2, time.Now().Add(time.Minute), time.Time{})
 	require.NoError(t, err)
 	require.Len(t, claimed, 2)
 	require.NoError(t, repo.RequeueChunk(ctx, claimed[0].ID, claimed[0].Attempts, "1@2", "2 bars still missing"))
@@ -209,7 +209,7 @@ func TestBackfillFailedChunkCountsAndCleanup(t *testing.T) {
 	chunk := BackfillChunk{DatasetID: "d", Frequency: "1m", SubjectID: "A", From: from, To: from.Add(time.Hour), ChunkID: "c"}
 	require.NoError(t, repo.CreateJob(ctx, BackfillJob{JobID: "old-auto", SpaceID: "crypto", Source: BackfillSourceAuto, From: from, To: from.Add(time.Hour)}, []BackfillChunk{chunk}))
 	require.NoError(t, repo.CreateJob(ctx, BackfillJob{JobID: "old-manual", SpaceID: "crypto", From: from, To: from.Add(time.Hour)}, []BackfillChunk{chunk}))
-	claimed, err := repo.ClaimChunks(ctx, "old-auto", 1, time.Now().Add(time.Minute))
+	claimed, err := repo.ClaimChunks(ctx, "old-auto", 1, time.Now().Add(time.Minute), time.Time{})
 	require.NoError(t, err)
 	require.NoError(t, repo.FinishChunk(ctx, claimed[0].ID, claimed[0].Attempts, BackfillFailed, 0, "boom"))
 	failed, err := repo.FailedChunkCounts(ctx, "crypto", time.Now().Add(-time.Hour))

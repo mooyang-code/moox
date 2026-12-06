@@ -50,6 +50,9 @@ const (
 	maxChunkAttempts  = 5
 	chunkInvokeLimit  = 90 * time.Second
 	chunkSafetyMargin = 30 * time.Second
+	// missingRecheckDelay 是补缺口的分块复查仍缺、退回之后到下一次执行至少隔开的时间：连续两次缺的一样会写进永久的
+	// 行情源缺失，两次只隔几秒时分不清来源确实没有还是晚出数、暂时没有（见 claimChunksFromJob）。
+	missingRecheckDelay = 15 * time.Minute
 )
 
 // JobRequest 是补采作业的范围。
@@ -84,13 +87,13 @@ type BackfillStore interface {
 	SetJobStatus(context.Context, string, string, string) error
 	CancelJob(context.Context, string) error
 	RetryJob(context.Context, string) (int, error)
-	ClaimChunks(context.Context, string, int, time.Time) ([]store.BackfillChunk, error)
+	ClaimChunks(context.Context, string, int, time.Time, time.Time) ([]store.BackfillChunk, error)
 	InFlightChunks(context.Context, string) (int, error)
 	FinishChunk(context.Context, int64, int, string, int, string) error
 	FinishChunkWithoutNotice(context.Context, int64, int, string, int, string) error
 	RequeueChunk(context.Context, int64, int, string, string) error
 	RenewChunk(context.Context, int64, int, time.Time) error
-	ReleaseChunk(context.Context, int64, int) error
+	ReleaseChunk(context.Context, int64, int, time.Time) error
 	ChunkStatusCounts(context.Context, string) (map[string]int, error)
 	ChunkStatusCountsOf(context.Context, []string) (map[string]map[string]int, error)
 	Watermark(context.Context, string, string, string) (time.Time, error)
@@ -672,9 +675,20 @@ func (b *Backfiller) Tick(ctx context.Context, spaceID string) error {
 
 // claimChunksFromJob 从单个作业认领至多 limit 个分块并将作业置为 running，但不立即启动协程；
 // 这样调用方可在完成本轮收尾（settleJob）后再统一启动协程，避免刚启动的协程与同一轮的 SQLite 读/写竞争。
+//
+// 补缺口的作业（自动、手工、暂停追赶）里复查仍缺、退回的分块，要等最后一次退回过了 missingRecheckDelay 才再认领：
+// 上游晚出数、暂时缺的根有时间出来，第二次复查仍一样缺才确认是行情源没有。等待中的分块不挡同一作业的其他分块，
+// 但作业要等它结束，期间这个数据集的自动扫描与推送缺期的立即补采都跳过（同一互斥），暂停追赶也要等它才追平。
+// 历史补齐不等：区间是早已定稿的历史，分块成千上万、冷门标的多有没成交的根，每块都等会把补齐拖长很多，补齐期间下游一直不放行。
+// 强制重拉也不等：它重取的多是收市后已定稿的整段，由用户或收市后整天重取发起，要尽快结束。
 func (b *Backfiller) claimChunksFromJob(ctx context.Context, job store.BackfillJob, limit int) ([]store.BackfillChunk, error) {
-	latestEnd := b.now().Add(chunkInvokeLimit + chunkSafetyMargin)
-	claimed, err := b.Store.ClaimChunks(ctx, job.JobID, limit, latestEnd)
+	now := b.now()
+	latestEnd := now.Add(chunkInvokeLimit + chunkSafetyMargin)
+	var recheckBefore time.Time
+	if job.Kind != store.BackfillKindForce && job.Source != store.BackfillSourceSeed {
+		recheckBefore = now.Add(-missingRecheckDelay)
+	}
+	claimed, err := b.Store.ClaimChunks(ctx, job.JobID, limit, latestEnd, recheckBefore)
 	if err != nil {
 		return nil, err
 	}
@@ -952,7 +966,7 @@ func (b *Backfiller) runChunk(ctx context.Context, spaceID string, chunk store.B
 	release := func(reason error) {
 		// 执行端暂时不可用（补采函数还在创建或升级、本地执行端离线）：不算执行失败，分块退回待认领并退回这次尝试。
 		log.WarnContextf(ctx, "collector backfill executor is not ready space=%s chunk=%s: %v", spaceID, chunk.ChunkID, reason)
-		if releaseErr := b.Store.ReleaseChunk(ctx, chunk.ID, chunk.Attempts); releaseErr != nil {
+		if releaseErr := b.Store.ReleaseChunk(ctx, chunk.ID, chunk.Attempts, chunk.UpdatedAt); releaseErr != nil {
 			log.WarnContextf(ctx, "collector backfill chunk release failed chunk=%s: %v", chunk.ChunkID, releaseErr)
 		}
 	}
@@ -1063,7 +1077,7 @@ func (b *Backfiller) runChunk(ctx context.Context, spaceID string, chunk store.B
 					b.notePausedSeed(seedKey(spaceID, chunk.DatasetID, chunk.Frequency), coolingUntil)
 				}
 				log.InfoContextf(ctx, "collector backfill function is cooling down space=%s chunk=%s: 补采函数冷却中，%s 再试", spaceID, chunk.ChunkID, coolingUntil.Format(time.RFC3339))
-				if releaseErr := b.Store.ReleaseChunk(ctx, chunk.ID, chunk.Attempts); releaseErr != nil {
+				if releaseErr := b.Store.ReleaseChunk(ctx, chunk.ID, chunk.Attempts, chunk.UpdatedAt); releaseErr != nil {
 					log.WarnContextf(ctx, "collector backfill chunk release failed chunk=%s: %v", chunk.ChunkID, releaseErr)
 				}
 				return
@@ -1148,7 +1162,8 @@ func (b *Backfiller) runChunk(ctx context.Context, spaceID string, chunk store.B
 	if check.Missing > 0 {
 		missing := missingKey(check.Gaps)
 		if missing != chunk.Missing {
-			// 函数已成功执行，但复查仍缺：可能是行情源没有，也可能是上游晚出数、暂时缺失。记下这次缺的 K 线退回重跑，
+			// 函数已成功执行，但复查仍缺：可能是行情源没有，也可能是上游晚出数、暂时缺失。记下这次缺的 K 线退回重跑
+			// （补缺口的分块隔 missingRecheckDelay 以上才重跑，见 claimChunksFromJob），
 			// 连续两次缺的完全一样才认定是行情源没有（单根分块也一样：缺失记录是永久的，只有港美股收市后整天重取会补回）；
 			// 超过最大尝试次数仍不一致时由下一次认领标记失败。
 			note = fmt.Sprintf("%d bars are still missing after the backfill", check.Missing)
