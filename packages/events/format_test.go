@@ -55,22 +55,7 @@ func TestFormatDigestDeterministicAndSensitiveToSchemaChanges(t *testing.T) {
 	// 1. 改事件负载字段：给 DatasetPeriodCompleted 追加一个字段。
 	origDesc := DatasetPeriodCompleted.NewPayload().ProtoReflect().Descriptor()
 	origFile := protodesc.ToFileDescriptorProto(origDesc.ParentFile())
-	withExtraField := proto.Clone(origFile).(*descriptorpb.FileDescriptorProto)
-	for _, msg := range withExtraField.MessageType {
-		if msg.GetName() == string(origDesc.Name()) {
-			msg.Field = append(msg.Field, &descriptorpb.FieldDescriptorProto{
-				Name:     proto.String("extra_probe_field"),
-				Number:   proto.Int32(99),
-				Label:    descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL.Enum(),
-				Type:     descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(),
-				JsonName: proto.String("extraProbeField"),
-			})
-		}
-	}
-	modFile, err := protodesc.NewFile(withExtraField, nil)
-	require.NoError(t, err)
-	modDesc := modFile.Messages().ByName(origDesc.Name())
-	require.NotNil(t, modDesc)
+	modDesc := withExtraProbeField(t, origDesc)
 
 	changedField, err := MessagesFormatDigestFromSpecs(envelope, buildSpecs(DatasetPeriodCompleted.Name(), modDesc))
 	require.NoError(t, err)
@@ -126,4 +111,62 @@ func TestFormatDigestDeterministicAndSensitiveToSchemaChanges(t *testing.T) {
 	changedFilterConsumers := Consumers()
 	changedFilterConsumers[0].events = append(changedFilterConsumers[0].events, InstrumentDelistScheduled)
 	require.NotEqual(t, baseTopo, TopologyFormatDigestFromSpecs(Streams(), changedFilterConsumers), "消费者过滤主题变化必须改变拓扑摘要")
+}
+
+// storage-primary 的事件摘要只覆盖信封与 DatasetPeriodCompleted：等于只用这一条事件算出的摘要、不同于全量摘要，
+// 别的事件增删改都不波及它；DatasetPeriodCompleted 负载变化仍必须改变它。
+func TestStorageMessagesFormatDigestCoversOnlyDatasetPeriodCompleted(t *testing.T) {
+	storage, err := StorageMessagesFormatDigest()
+	require.NoError(t, err)
+	require.Contains(t, storage, "sha256:")
+	again, err := StorageMessagesFormatDigest()
+	require.NoError(t, err)
+	require.Equal(t, storage, again)
+
+	envelope := (&eventpb.EventMessage{}).ProtoReflect().Descriptor()
+	dpcSpecs := func(desc protoreflect.MessageDescriptor) []EventDescriptorSpec {
+		return []EventDescriptorSpec{{
+			Name:       DatasetPeriodCompleted.Name(),
+			Version:    DatasetPeriodCompleted.Version(),
+			Stream:     DatasetPeriodCompleted.Stream(),
+			Descriptor: desc,
+		}}
+	}
+	origDesc := DatasetPeriodCompleted.NewPayload().ProtoReflect().Descriptor()
+	onlyDPC, err := MessagesFormatDigestFromSpecs(envelope, dpcSpecs(origDesc))
+	require.NoError(t, err)
+	require.Equal(t, onlyDPC, storage)
+
+	full, err := MessagesFormatDigest()
+	require.NoError(t, err)
+	require.NotEqual(t, full, storage, "storage-primary 的事件摘要不应包含别的事件")
+
+	changed, err := MessagesFormatDigestFromSpecs(envelope, dpcSpecs(withExtraProbeField(t, origDesc)))
+	require.NoError(t, err)
+	require.NotEqual(t, storage, changed, "DatasetPeriodCompleted 负载字段变化必须改变 storage-primary 的事件摘要")
+}
+
+// withExtraProbeField 返回给 desc 追加一个 string 字段后的消息描述符，用来模拟事件负载字段变化。
+func withExtraProbeField(t *testing.T, desc protoreflect.MessageDescriptor) protoreflect.MessageDescriptor {
+	t.Helper()
+	file := protodesc.ToFileDescriptorProto(desc.ParentFile())
+	mutated := false
+	for _, msg := range file.MessageType {
+		if msg.GetName() == string(desc.Name()) {
+			msg.Field = append(msg.Field, &descriptorpb.FieldDescriptorProto{
+				Name:     proto.String("extra_probe_field"),
+				Number:   proto.Int32(99),
+				Label:    descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL.Enum(),
+				Type:     descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(),
+				JsonName: proto.String("extraProbeField"),
+			})
+			mutated = true
+		}
+	}
+	require.True(t, mutated)
+	modFile, err := protodesc.NewFile(file, nil)
+	require.NoError(t, err)
+	modDesc := modFile.Messages().ByName(desc.Name())
+	require.NotNil(t, modDesc)
+	return modDesc
 }
