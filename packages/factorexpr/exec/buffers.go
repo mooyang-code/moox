@@ -38,8 +38,10 @@ type Estimate struct {
 func (e Estimate) Total() int64 { return e.Panel + e.PeakBuffers + e.Result }
 
 // EstimateMemory 估算在 series 条序列、长度为 length 的网格上计算目标区间 [start, end] 的内存（设计 7.5 的计算阶段）。
-func EstimateMemory(program *factorexpr.Program, series, length, start, end int) (Estimate, error) {
-	need, err := program.Need(start, end)
+// 节点的需求区间与执行同一个求法（needFor）：params 是参数槽的取值，形状同 Options.Params，但每个向量只需列出实际出现的
+// 取值组合（例如默认值加每个覆盖标的的值），不必逐序列展开；没有给出取值的整数参数槽按编译期的最坏扩展。
+func EstimateMemory(program *factorexpr.Program, params map[string][]float64, series, length, start, end int) (Estimate, error) {
+	need, err := needFor(program, start, end, params)
 	if err != nil {
 		return Estimate{}, err
 	}

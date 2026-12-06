@@ -234,9 +234,9 @@ func TestEstimateMemoryCountsUDFCopyBuffers(t *testing.T) {
 	_, env := newHost(t, factorudf.Limits{}, "ts_mean")
 	udfProgram := compileAll(t, env, "udf.ts_mean_udf(close, 500)")
 	plain := compileAll(t, env, "ts_mean(close, 500)")
-	a, err := exec.EstimateMemory(udfProgram, 100, 1000, 900, 999)
+	a, err := exec.EstimateMemory(udfProgram, nil, 100, 1000, 900, 999)
 	require.NoError(t, err)
-	b, err := exec.EstimateMemory(plain, 100, 1000, 900, 999)
+	b, err := exec.EstimateMemory(plain, nil, 100, 1000, 900, 999)
 	require.NoError(t, err)
 	require.Greater(t, a.PeakBuffers, b.PeakBuffers, "自定义算子每次调用的拷贝缓冲计入估算")
 }

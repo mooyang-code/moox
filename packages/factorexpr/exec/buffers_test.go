@@ -34,7 +34,7 @@ func TestPeakBufferHandComputed(t *testing.T) {
 	if result.PeakBufferBytes != 5*8 {
 		t.Fatalf("peak = %d bytes, want 40", result.PeakBufferBytes)
 	}
-	estimate, err := EstimateMemory(program, 1, 3, 2, 2)
+	estimate, err := EstimateMemory(program, nil, 1, 3, 2, 2)
 	if err != nil || estimate.PeakBuffers != 5*8 {
 		t.Fatalf("estimate = %+v, err = %v", estimate, err)
 	}

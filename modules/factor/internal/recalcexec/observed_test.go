@@ -46,7 +46,7 @@ func TestChunkCountsObservedHistorySubjects(t *testing.T) {
 		return Selection{Set: domain.FactorTask{TaskID: "ftask", SpaceID: "crypto", SourceDatasetID: "bars", Freq: "1m", Status: domain.TaskStatusEnabled},
 			Members: domain.AsMembers(def), Subjects: subjects, Columns: []string{"close"}}
 	}
-	budget, err := pipeline.EstimateChunkMemory(selection(observed).Members, len(subjects), 6, 1)
+	budget, err := pipeline.EstimateChunkMemory(selection(observed).Members, nil, len(subjects), 6, 1)
 	require.NoError(t, err)
 	window := Window{Start: start, End: start.Add(6 * time.Minute)}
 
@@ -59,7 +59,7 @@ func TestChunkCountsObservedHistorySubjects(t *testing.T) {
 	require.Equal(t, history.subjects, first.HistorySubjects)
 	periods := int(first.TargetEnd.Sub(first.TargetStart) / time.Minute)
 	require.Less(t, periods, 6)
-	require.NoError(t, pipeline.CheckChunkMemory(first.Members, len(subjects)+len(first.HistorySubjects), periods, 1, budget.Total()),
+	require.NoError(t, pipeline.CheckChunkMemory(first.Members, first.Params, len(subjects)+len(first.HistorySubjects), periods, 1, budget.Total()),
 		"管线的内存预检与选块用同样的序列数，不会整块超限")
 
 	plain := &planRecorder{}
