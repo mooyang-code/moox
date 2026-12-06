@@ -26,7 +26,7 @@ func newSetupWipeCommand(deps setupDeps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "wipe",
 		Short: "卸载：自动备份密钥与告警渠道后，彻底清空 moox.toml 所列主机上的 MooX 部署（默认只预览，不可恢复）",
-		Long: `卸载 MooX：先自动把全部非系统密钥与告警渠道加密备份到 moox.toml 同目录的 moox.backup 并打上“卸载后待导入”标记（交易账户、组合账户不纳入；备份失败则停下不清，除非带 --no-backup），
+		Long: `卸载 MooX：先自动把全部密钥与告警渠道加密备份到 moox.toml 同目录的 moox.backup 并打上“卸载后待导入”标记（交易账户、组合账户不纳入；备份失败则停下不清，除非带 --no-backup），
 再逐台停用并删除全部 moox-* 用户服务，杀掉可执行文件在部署根里的全部进程，清空部署根下的内容（保留目录本身），并删掉这台电脑上的操作员身份。
 归档文件（archive/）在部署根下，会一起清掉，它是唯一可能补不回来的数据，预览里单独列出它的大小。
 不带 --yes 只预览（包含将备份的密钥与告警渠道条数）；执行要带 --yes --expect <预览里的 digest>，范围变了会拒绝。

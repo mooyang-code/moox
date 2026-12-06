@@ -265,7 +265,7 @@
 
 | 命令 | 说明 |
 | --- | --- |
-| `setup backup` | 把全部非系统密钥与告警渠道加密备份到 moox.toml 同目录的 moox.backup |
+| `setup backup` | 把全部密钥与告警渠道加密备份到 moox.toml 同目录的 moox.backup |
 | `setup deploy` | 把一台主机部署成 moox.toml 描述的样子：放二进制、渲染配置、按顺序重启有变化的组件，等它们就绪 |
 | `setup firewall` | 初始化所有目标主机的腾讯云防火墙端口（默认只预览，--yes 才执行） |
 | `setup hosts` | 列出可选的部署主机（不输出密码） |
