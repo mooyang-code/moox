@@ -5,7 +5,6 @@ import {
   parseFactorTasks,
   positionLabel,
   mainMarkets,
-  requirementReferenceMarkets,
   requirementTaskKeys,
   splitTaskKey,
   taskKeyLabel,
@@ -47,19 +46,16 @@ describe("任务键", () => {
       marketDeclared: true,
       taskKeys: ["swap", "spot", "daily:swap"],
       sources: [],
-      problems: [],
-      referenceMarkets: ["spot"]
+      problems: []
     };
     expect(requirementTaskKeys(declared, "")).toEqual(["swap", "spot", "daily:swap"]);
-    // 参考市场 spot 不是主帧市场
-    expect(mainMarkets(declared, "")).toEqual(["swap"]);
-    expect(requirementReferenceMarkets(declared, requirementTaskKeys(declared, ""))).toEqual(["spot"]);
+    // 主帧市场是不带来源的键
+    expect(mainMarkets(declared, "")).toEqual(["swap", "spot"]);
     const open = {
       ...declared,
       marketDeclared: false,
       taskKeys: [],
-      sources: [{ name: "daily", frequency: "1d" }],
-      referenceMarkets: []
+      sources: [{ name: "daily", frequency: "1d" }]
     };
     expect(requirementTaskKeys(open, "")).toEqual([]);
     expect(requirementTaskKeys(open, "equity")).toEqual(["equity", "daily:equity"]);

@@ -46,7 +46,6 @@ function normalizeRequirement(value: any): StrategyTaskRequirement | null {
       frequency: String(item?.frequency ?? "")
     })),
     problems: (value.problems ?? []).map(String),
-    referenceMarkets: (value.reference_markets ?? []).map(String),
     tuned: Boolean(value.tuned),
     poolAllocationMethod: value.pool_allocation_method ?? "",
     poolDriftStart: value.pool_drift_start ?? ""
