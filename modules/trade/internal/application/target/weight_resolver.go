@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/trade/internal/application/exposure"
 	"github.com/mooyang-code/moox/modules/trade/internal/application/fundmaint"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/fundsettings"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
@@ -332,17 +333,9 @@ func (r *WeightResolver) bnbShortfall(ctx context.Context, members []store.Logic
 		if err != nil {
 			return shared.Zero(), err
 		}
-		var bnb *store.InstrumentRecord
-		for i := range instruments {
-			if exchange.RuleFor(instruments[i].MarketType).PositionFromBalance &&
-				strings.EqualFold(instruments[i].BaseAsset, fundsettings.BNBAsset) &&
-				strings.EqualFold(instruments[i].QuoteAsset, account.SettlementAsset) &&
-				exchange.StatusTradable(instruments[i].Status) {
-				bnb = &instruments[i]
-				break
-			}
-		}
-		if bnb == nil {
+		// BNB 读哪个标的与资金维护任务、估值同一份口径。
+		bnb, found := exposure.Index(instruments, account.SettlementAsset).TradableSpot(fundsettings.BNBAsset)
+		if !found {
 			continue
 		}
 		quantity := fundmaint.BNBQuantity(account)

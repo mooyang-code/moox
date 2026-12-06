@@ -188,7 +188,7 @@ func (s *Service) flattenSwap(
 		result.addError(err)
 		return
 	}
-	index := newInstrumentIndex(instruments, account.SettlementAsset)
+	index := exposure.Index(instruments, account.SettlementAsset)
 	settings := scope.settings
 	for _, position := range positions {
 		quantity, parseErr := shared.ParseDecimal(position.SignedQuantity)
@@ -201,7 +201,7 @@ func (s *Service) flattenSwap(
 		}
 		symbolKey := exchange.NewSymbolKey(position.MarketType, position.ExchangeSymbol)
 		key := symbolKey.String()
-		instrument, found := index.bySymbol[symbolKey]
+		instrument, found := index.Symbol(symbolKey)
 		if !found {
 			// 标的表里都没有它：收窄范围时无从判断是不是范围内的，跳过；整组清仓记终结原因。
 			if !scope.narrow() {
@@ -278,22 +278,17 @@ func (s *Service) flattenSpot(
 		result.addError(err)
 		return
 	}
-	index := newInstrumentIndex(instruments, account.SettlementAsset)
-	for _, balance := range account.SpotBalances() {
-		if _, ok := managed[balance.Asset]; !ok || balance.Asset == account.SettlementAsset {
-			continue
-		}
-		key := "asset:" + balance.Asset
-		total, err := decimalOrZero(balance.Total)
-		if err != nil {
-			result.addError(err)
-			continue
-		}
-		if total.Cmp(shared.Zero()) <= 0 {
-			continue
-		}
+	index := exposure.Index(instruments, account.SettlementAsset)
+	holdings, err := exposure.ManagedSpotHoldings(account, managed)
+	if err != nil {
+		result.addError(err)
+		return
+	}
+	for _, holding := range holdings {
+		key := "asset:" + holding.Asset
+		total := holding.Total
 		balanceTotal := total
-		instrument, found := index.spot[balance.Asset]
+		instrument, found := index.Spot(holding.Asset)
 		if !found {
 			if !scope.narrow() {
 				reasons[key] = flattenReason{text: "资产没有对应结算资产的标的", final: true}
@@ -325,7 +320,7 @@ func (s *Service) flattenSpot(
 			if result.quotes == nil {
 				result.quotes = make(map[string]shared.Decimal)
 			}
-			result.quotes[balance.Asset] = price
+			result.quotes[holding.Asset] = price
 		}
 		// 零头按总量判断，不算剩余，由剩余统计列进 Dust。
 		if exposure.SpotDust(total, price, instrument) {
@@ -336,11 +331,7 @@ func (s *Service) flattenSpot(
 			result.addError(&orderapp.AccountExecutionError{TradingAccountID: account.TradingAccountID, Operation: "flatten_quote", Err: quoteErr})
 			continue
 		}
-		available, err := decimalOrZero(balance.Available)
-		if err != nil {
-			result.addError(err)
-			continue
-		}
+		available := holding.Available
 		step, _, ruleErr := instrument.BaseQuantityRules()
 		if ruleErr != nil {
 			reasons[key] = flattenReason{text: ruleErr.Error(), final: true}
@@ -353,8 +344,7 @@ func (s *Service) flattenSpot(
 			// （当日买入 = 总数 − 冻结 − 可卖）这一轮不再重试，原因写明。
 			quantity, _ = targetapp.SellQuantity(instrument, total, available)
 			if quantity.IsZero() {
-				locked, _ := decimalOrZero(balance.Locked)
-				bought := balanceTotal.Sub(locked).Sub(available)
+				bought := balanceTotal.Sub(holding.Locked).Sub(available)
 				if later, _ := targetapp.SellQuantity(instrument, total, available.Add(bought)); exchange.RuleAt(instrument.Exchange, instrument.MarketType).T1 &&
 					bought.Cmp(shared.Zero()) > 0 && !later.IsZero() {
 					reasons[key] = flattenReason{text: "当日买入，次日可卖", final: true}

@@ -1,4 +1,6 @@
-// Package exposure 统一现货受管资产“卖哪个标的、剩下的算不算零头”的判断，清仓和移除成员共用，口径必须一致。
+// Package exposure 是一个执行账户“哪些持仓归策略管”的唯一视图：受管现货余额、持仓表里的策略持仓、
+// 资产到卖出标的的对应，以及“剩下的算不算零头”。执行器、清仓、减仓、下架判断、权益估值、移除成员都从这里取，
+// 各处只保留自己的决定（要不要下单、要不要阻塞、要不要估值），口径必须一致。
 package exposure
 
 import (
@@ -8,30 +10,6 @@ import (
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
 )
-
-// SpotInstruments 返回现货资产到卖出标的的对应：只看持仓来自余额的市场（现货），合约标的不能用来卖现货；
-// 计价资产等于结算资产、在结算资产下可交易；同一资产取第一个。
-func SpotInstruments(instruments []store.InstrumentRecord, settlementAsset string) map[string]store.InstrumentRecord {
-	byAsset := make(map[string]store.InstrumentRecord)
-	for _, instrument := range instruments {
-		if !exchange.RuleFor(instrument.MarketType).PositionFromBalance ||
-			!Tradable(instrument, settlementAsset) ||
-			instrument.QuoteAsset != settlementAsset ||
-			instrument.BaseAsset == settlementAsset {
-			continue
-		}
-		if _, exists := byAsset[instrument.BaseAsset]; !exists {
-			byAsset[instrument.BaseAsset] = instrument
-		}
-	}
-	return byAsset
-}
-
-// Tradable 判断标的在该结算资产下是否可交易。
-func Tradable(instrument store.InstrumentRecord, settlementAsset string) bool {
-	return exchange.StatusTradable(instrument.Status) &&
-		(instrument.SettlementAsset == "" || instrument.SettlementAsset == settlementAsset)
-}
 
 // SpotDust 判断现货余额总量是不是下不了单的零头：按步长取整后低于最小数量，
 // 或者按价格低于最小名义金额。price 不大于 0 表示拿不到报价，只比较最小数量。

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/mooyang-code/moox/modules/trade/internal/application/exposure"
@@ -280,16 +281,12 @@ func (s *Service) holderOf(ctx context.Context, st *store.Store, account store.T
 	if err != nil {
 		return Holder{}, false, "", err
 	}
-	var instrument *store.InstrumentRecord
-	for i := range instruments {
-		if instruments[i].MarketType == key.MarketType && instruments[i].ExchangeSymbol == key.ExchangeSymbol {
-			instrument = &instruments[i]
-			break
-		}
-	}
-	if instrument == nil {
+	index := exposure.Index(instruments, account.SettlementAsset)
+	record, known := index.Symbol(exchange.NewSymbolKey(key.MarketType, key.ExchangeSymbol))
+	if !known {
 		return Holder{}, false, "", nil
 	}
+	instrument := &record
 	// 标的的计价币不是账户的结算币（例如屏蔽 FOOBTC，账户按 USDT 结算）：清仓解析不到它、什么也不卖，不能把同名基础币的余额算成持有。
 	if quote := instrument.QuoteAsset; exchange.RuleFor(key.MarketType).PositionFromBalance && quote != account.SettlementAsset ||
 		!exchange.RuleFor(key.MarketType).PositionFromBalance && instrument.SettlementAsset != "" && instrument.SettlementAsset != account.SettlementAsset {
@@ -301,19 +298,17 @@ func (s *Service) holderOf(ctx context.Context, st *store.Store, account store.T
 		if err != nil {
 			return Holder{}, false, "", err
 		}
-		if _, ok := managed[instrument.BaseAsset]; !ok || instrument.BaseAsset == account.SettlementAsset {
-			return Holder{}, false, "", nil
+		// 归策略管的现货余额与执行器、清仓同一份口径（见 exposure.ManagedSpotHoldings）。
+		holdings, holdingsErr := exposure.ManagedSpotHoldings(account, managed)
+		if holdingsErr != nil {
+			return Holder{}, false, "", holdingsErr
 		}
 		total := shared.Zero()
-		for _, balance := range account.SpotBalances() {
-			if balance.Asset != instrument.BaseAsset {
-				continue
+		for _, holding := range holdings {
+			if strings.EqualFold(holding.Asset, instrument.BaseAsset) {
+				total = holding.Total
+				break
 			}
-			quantity, err := shared.ParseDecimal(balance.Total)
-			if err != nil {
-				return Holder{}, false, "", err
-			}
-			total = total.Add(quantity)
 		}
 		if total.Cmp(shared.Zero()) <= 0 {
 			return Holder{}, false, "", nil
@@ -336,21 +331,18 @@ func (s *Service) holderOf(ctx context.Context, st *store.Store, account store.T
 	if err != nil {
 		return Holder{}, false, "", err
 	}
-	// 套利底仓的永续对冲腿不是策略持有，清仓也不会平它。
-	if settings.IsArbitrageBase(instrument.BaseAsset) {
-		return Holder{}, false, "", nil
-	}
 	positions, err := st.ListPositions(ctx, account.SpaceID, account.TradingAccountID, exchange.NewSymbolKey(key.MarketType, key.ExchangeSymbol))
 	if err != nil {
 		return Holder{}, false, "", err
 	}
+	// 归策略管的持仓与执行器、清仓同一份口径：套利底仓的永续对冲腿不是策略持有，清仓也不会平它。
+	strategyPositions, err := exposure.ManagedSwapPositions(positions, index, settings)
+	if err != nil {
+		return Holder{}, false, "", err
+	}
 	total := shared.Zero()
-	for _, position := range positions {
-		quantity, err := shared.ParseDecimal(position.SignedQuantity)
-		if err != nil {
-			return Holder{}, false, "", err
-		}
-		total = total.Add(quantity)
+	for _, position := range strategyPositions {
+		total = total.Add(position.Quantity)
 	}
 	if total.IsZero() {
 		return Holder{}, false, "", nil
