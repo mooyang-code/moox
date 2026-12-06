@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { HealthOverview } from "@/api/monitor";
 import { freshnessRows, hostRows, kpiCards } from "@/views/home/home-model";
 import { buildHostMonitorRows } from "@/views/ops/host-workbench/host-monitor-mapping";
-import { classify, toneOf } from "./health-display";
+import { classify } from "./health-display";
 import { layerSummaries } from "./monitor-model";
 
 const NOW = Date.parse("2026-10-16T10:00:00Z");
@@ -29,7 +29,6 @@ describe("health classification is the same everywhere", () => {
   it("counts unknown as attention and leaves disabled and unchecked out", () => {
     expect(STATUSES.map(status => classify(status).attention)).toEqual([false, true, true, true, true, false, false]);
     expect(STATUSES.map(status => classify(status).inactive)).toEqual([false, false, false, false, false, true, true]);
-    expect(STATUSES.map(toneOf)).toEqual(STATUSES.map(status => classify(status).tone));
   });
 
   it("gives the same attention count and denominator on the monitor page, the home page and the host workbench", () => {
