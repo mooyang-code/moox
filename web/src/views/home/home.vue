@@ -272,8 +272,8 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
 import { useRouter } from "vue-router";
 import { logCenterApi, type LogRow } from "@/api/logcenter";
-import { SUBJECT_CHANGE_EVENTS, keyEventsLogsQL } from "@/components/key-events/key-events";
-import { call } from "@/api/http";
+import { keyEventsLogsQL } from "@/components/key-events/key-events";
+import { call, serverNow } from "@/api/http";
 import { getCollectorStatus, listHistorySeeds, type HistorySeed } from "@/api/collector/runtime-status";
 import { listFactorTasks } from "@/api/factor";
 import type { FactorTaskInfo } from "@/api/factor/types";
@@ -596,13 +596,16 @@ async function loadLive() {
   if (isCurrent()) stamp(!monitorError.value && failedCount.value === 0);
 }
 
-/** 最近动态：查日志中心里这个空间的采集关键事件（只保存 7 天）。 */
+/**
+ * 最近动态：查日志中心里这个空间的全部关键事件（只保存 7 天），与点进去的“关键事件 › 当前空间”同一个条件，
+ * 这样以后别的模块往空间里写关键事件时首页不会静默漏掉。终点按服务端时钟算（浏览器时钟慢几秒会截掉刚写出的事件）。
+ */
 async function loadActivity(spaceId: string, isCurrent: () => boolean) {
-  const endMs = Date.now();
+  const endMs = serverNow() ?? Date.now();
   const rsp = await logCenterApi.query({
     start_at: String(endMs - ACTIVITY_WINDOW_MS),
     end_at: String(endMs),
-    logsql: keyEventsLogsQL(SUBJECT_CHANGE_EVENTS, { spaceId }),
+    logsql: keyEventsLogsQL([], { spaceId }),
     limit: 30,
     order: "desc"
   });
