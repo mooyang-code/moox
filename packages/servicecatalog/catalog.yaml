@@ -752,9 +752,10 @@ components:
           - name: UpsertSubject
           - name: GetSubject
             read_only: true
+          # 云函数（scf-collector）与 collector-stream 写股票 K 线时按标的查名称，填进行的 instrument_name。
           - name: ListSubjects
             read_only: true
-            callers: [collector, collector-stream, strategy]
+            callers: [collector-stream, scf-collector, strategy]
           - name: UpsertTag
           - name: GetTag
             read_only: true
@@ -809,18 +810,18 @@ components:
         max_body_bytes: 33554432
         methods:
           - name: UpsertFields
-            callers: [collector, collector-stream, factor-engine, factor-mgr, scf-collector]
+            callers: [collector, collector-stream, factor-engine, scf-collector]
           - name: RegisterSeriesSnapshot
             callers: [collector]
             operators: []
           # 周期提交按（数据集，周期，序列）覆盖行并幂等置位完成位图，周期封口后返回回执而不再写入，重复提交安全。
           - name: CommitTimeSeriesBatch
             idempotent: true
-            callers: [collector, collector-stream, scf-collector]
+            callers: [collector-stream, scf-collector]
             operators: [moox-cli]
           - name: ReadRows
             read_only: true
-            callers: [collector, monitor]
+            callers: [collector]
             operators: [moox-cli]
           - name: ReadTimeSeriesRows
             read_only: true
@@ -835,7 +836,7 @@ components:
             callers: [archive-worker, factor-engine]
             operators: [moox-cli]
           - name: ReportDatasetPeriodCompleted
-            callers: [collector, factor-engine, factor-mgr]
+            callers: [collector, factor-engine]
             operators: [moox-cli]
           - name: GetDatasetPeriodCompleted
             read_only: true

@@ -312,6 +312,7 @@ func TestExternalPrincipalWhitelistIsExact(t *testing.T) {
 	c := mustCatalog(t)
 	want := map[string]map[string][]string{
 		"scf-collector": {
+			"trpc.moox.storage.Metadata":     {"ListSubjects"},
 			"trpc.moox.storage.PrimaryStore": {"CommitTimeSeriesBatch", "UpsertFields"},
 			"trpc.moox.logcenter.LogCenter":  {"Ingest"},
 		},
@@ -462,7 +463,7 @@ func TestOnlyReadOnlyAndDeclaredIdempotentMethodsAreRetryable(t *testing.T) {
 func TestFactorInternalStorageMethodsHaveCompleteAndBoundedACL(t *testing.T) {
 	c := mustCatalog(t)
 	for service, methods := range map[string][]string{
-		"PrimaryStore": {"ReadTimeSeriesRows", "UpsertFields", "ReportDatasetPeriodCompleted"},
+		"PrimaryStore": {"ReadTimeSeriesRows"},
 		"Metadata":     {"GetDataset", "ListDatasetColumns", "UpsertDataset", "UpsertDatasetColumn", "DeleteDataset", "ListDatasetSubjects"},
 	} {
 		for _, method := range methods {
@@ -472,7 +473,7 @@ func TestFactorInternalStorageMethodsHaveCompleteAndBoundedACL(t *testing.T) {
 		}
 	}
 	for service, methods := range map[string][]string{
-		"PrimaryStore": {"CommitTimeSeriesBatch", "ReadDatasetChanges", "GetDatasetPeriodCompleted"},
+		"PrimaryStore": {"UpsertFields", "ReportDatasetPeriodCompleted", "CommitTimeSeriesBatch", "ReadDatasetChanges", "GetDatasetPeriodCompleted"},
 		"Metadata":     {"CreateSpace", "DeleteSpace"},
 	} {
 		for _, method := range methods {
