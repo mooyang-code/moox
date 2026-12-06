@@ -159,7 +159,7 @@ describe("collector runtime status page", () => {
     expect(page).toContain("getCollectorStatus(spaceId)");
     expect(page.indexOf('class="status-card"')).toBeLessThan(page.indexOf("<h3>数据集健康</h3>"));
     expect(page.indexOf("<h3>数据集健康</h3>")).toBeLessThan(page.indexOf('class="function-section"'));
-    expect(page).toContain('category="collector.subject_change"');
+    expect(page).toContain(':events="SUBJECT_CHANGE_EVENTS"');
     expect(page).not.toContain("a-tab-pane");
     expect(page).not.toContain("hash");
   });
