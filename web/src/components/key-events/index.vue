@@ -147,7 +147,7 @@ async function load() {
   try {
     const data = await logCenterApi.query({ ...query, limit: props.pageSize, order: "desc" });
     if (!request.isLatest()) return;
-    // 查成功才换条件：失败时列表还是旧的，翻页要继续用旧条件。
+    // 翻页只沿用查成功的那次条件：查失败时这里不动，列表与游标在下面的 catch 里清空。
     shown.value = query;
     rows.value = data.rows ?? [];
     hasMore.value = !!data.has_more;
