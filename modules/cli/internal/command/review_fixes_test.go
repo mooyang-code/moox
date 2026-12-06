@@ -191,26 +191,40 @@ func TestGatewayCallWriteMethodsPreviewAndSecretWritesAreRefused(t *testing.T) {
 		err := cmd.Execute()
 		return out.String(), err
 	}
-	_, err := run("trpc.moox.strategy.StrategyMgr", "DeleteStrategy", "--data", `{"strategy_id":"x"}`)
+	// 要空间的方法（服务目录里 space_required）没有默认空间。
+	_, err := run("trpc.moox.strategy.StrategyMgr", "DeleteStrategyInstance", "--data", `{"instance_id":"x"}`)
 	require.ErrorContains(t, err, "缺少 --space-id", "没有默认空间")
-	out, err := run("trpc.moox.strategy.StrategyMgr", "DeleteStrategy", "--space-id", "crypto", "--data", `{"strategy_id":"x"}`)
+	out, err := run("trpc.moox.strategy.StrategyMgr", "DeleteStrategyInstance", "--space-id", "crypto", "--data", `{"instance_id":"x"}`)
 	require.NoError(t, err)
-	assert.Equal(t, "DeleteStrategy", parsePreview(t, out)["method"])
+	assert.Equal(t, "DeleteStrategyInstance", parsePreview(t, out)["method"])
+	assert.Equal(t, "crypto", parsePreview(t, out)["space_id"])
 	assert.Zero(t, gateway.calls, "写方法不带 --yes 不能发出请求")
 
-	_, err = run("trpc.moox.strategy.StrategyMgr", "DeleteStrategy", "--space-id", "crypto", "--data", `{"strategy_id":"x"}`, "--yes")
+	// 不分空间的方法（global）可以省略 --space-id，请求不带空间头。
+	out, err = run("trpc.moox.strategy.StrategyMgr", "DeleteStrategy", "--data", `{"strategy_id":"x"}`)
+	require.NoError(t, err)
+	assert.NotContains(t, parsePreview(t, out), "space_id")
+	_, err = run("trpc.moox.strategy.StrategyMgr", "DeleteStrategy", "--data", `{"strategy_id":"x"}`, "--yes")
 	require.NoError(t, err)
 	assert.Equal(t, 1, gateway.calls)
+	assert.Empty(t, gateway.spaceID)
 
 	_, err = run("trpc.moox.strategy.StrategyMgr", "ListStrategies", "--space-id", "crypto")
 	require.NoError(t, err)
 	assert.Equal(t, 2, gateway.calls, "只读方法不受影响")
+	assert.Equal(t, "crypto", gateway.spaceID)
+
+	// space_optional 的方法也可以省略：不带空间时不按空间过滤。
+	_, err = run("trpc.moox.factor.FactorMgr", "ListFactorTasks")
+	require.NoError(t, err)
+	assert.Equal(t, 3, gateway.calls)
+	assert.Empty(t, gateway.spaceID)
 
 	for _, method := range []string{"CreateSecret", "UpdateSecret", "ToggleSecretStatus", "DeleteSecret"} {
 		_, err = run("trpc.moox.ops.SecretMgr", method, "--yes")
 		require.ErrorContains(t, err, "不允许调用", method)
 	}
-	assert.Equal(t, 2, gateway.calls)
+	assert.Equal(t, 3, gateway.calls)
 }
 
 // ---- host put：无法确认远端是否已存在时不能直接覆盖 ----

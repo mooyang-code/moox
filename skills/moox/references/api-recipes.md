@@ -86,7 +86,8 @@
 ./bin/moox-cli gateway methods
 ./bin/moox-cli gateway methods storage
 
-# 调用：服务写完整名称；--data 是 JSON，@文件 读文件，- 读标准输入；--space-id 是请求携带的空间（必填，不分空间的方法服务端忽略）；--host 只调用指定主机上的服务
+# 调用：服务写完整名称；--data 是 JSON，@文件 读文件，- 读标准输入；--host 只调用指定主机上的服务
+# --space-id 是请求携带的空间：服务目录里标 global 的方法不分空间，可省略；标 space_optional 的方法（如 FactorMgr.ListFactorTasks、GetFactor、ListFactors）带上时按空间过滤或裁剪、省略时不按空间；其余方法必填
 ./bin/moox-cli gateway call trpc.moox.storage.PrimaryStore ReadRows --space-id crypto --data @请求.json
 ```
 

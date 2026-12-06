@@ -162,11 +162,14 @@ type rpcSpec struct {
 	// SpaceField 非空时 --space-id 也写入这个请求字段（通常是 space_id），这时也可以只在 --data 里给出空间。
 	SpaceField string
 	// NoSpace 是空间无关的方法：不加 --space-id。其余规格一律必须写明空间，没有默认空间。
-	NoSpace      bool
-	Host         bool     // 加 --host，指定调用哪台主机上的服务
-	HostRequired bool     // --host 必填：服务部署在多台主机上、不指定会静默落到别的主机时用
-	Destructive  bool     // 默认只预览，--yes 才执行
-	AutoIDs      []string // 请求里缺省时自动生成随机 ID 的字段
+	NoSpace bool
+	// SpaceRequiredBy 非空时只有请求里有这个字段才必须写明空间，没有时可以省略 --space-id、请求不带空间头：
+	// 用于服务目录里 space_optional、只有部分请求要空间的方法（strategy validate 给了因子任务才要空间）。
+	SpaceRequiredBy string
+	Host            bool     // 加 --host，指定调用哪台主机上的服务
+	HostRequired    bool     // --host 必填：服务部署在多台主机上、不指定会静默落到别的主机时用
+	Destructive     bool     // 默认只预览，--yes 才执行
+	AutoIDs         []string // 请求里缺省时自动生成随机 ID 的字段
 	// Fixed 是固定写入请求的字段（如启用/停用命令里的 status）。
 	Fixed map[string]any
 	// Merge 非空时，在发请求（和预览）之前先取回现有对象，把用户给的字段合并进去再提交：
@@ -460,11 +463,6 @@ func (s rpcSpec) buildRequest(cmd *cobra.Command, stdin io.Reader) (map[string]a
 	if err != nil {
 		return nil, err
 	}
-	if !s.NoSpace {
-		if _, err := s.requestSpace(cmd, request); err != nil {
-			return nil, err
-		}
-	}
 	// 参数默认值（如分页 1/50）不能覆盖 --data 里显式给的值；用户显式传了参数才覆盖。
 	for _, flag := range s.Flags {
 		value, ok, err := flag.value(cmd, stdin)
@@ -480,6 +478,12 @@ func (s rpcSpec) buildRequest(cmd *cobra.Command, stdin io.Reader) (map[string]a
 			if flag.AlsoField != "" {
 				setRequestPath(request, flag.AlsoField, value)
 			}
+		}
+	}
+	// 空间在参数写进请求之后、核对必填参数之前检查：SpaceRequiredBy 要看参数给没给那个字段。
+	if !s.NoSpace {
+		if _, err := s.requestSpace(cmd, request); err != nil {
+			return nil, err
 		}
 	}
 	for field, value := range s.Fixed {
@@ -514,22 +518,39 @@ func (s rpcSpec) buildRequest(cmd *cobra.Command, stdin io.Reader) (map[string]a
 
 // requestSpace 返回请求所属的空间：--space-id 优先；规格有空间字段时也认 --data 里的值，并把结果写进这个字段。
 // 两处都没有就报错：带空间的规格没有默认空间，漏写时不能静默落到某个空间。
+// 唯一的例外是 SpaceRequiredBy：请求里没有那个字段时返回空串，请求不带空间头。
 func (s rpcSpec) requestSpace(cmd *cobra.Command, request map[string]any) (string, error) {
 	space, _ := cmd.Flags().GetString("space-id")
 	space = strings.TrimSpace(space)
-	if s.SpaceField == "" {
-		if space == "" {
-			return "", errors.New("缺少 --space-id")
+	if s.SpaceField != "" {
+		if space != "" {
+			setRequestPath(request, s.SpaceField, space)
 		}
+		if fromData, ok := lookupRequestString(request, s.SpaceField); ok && strings.TrimSpace(fromData) != "" {
+			return strings.TrimSpace(fromData), nil
+		}
+	} else if space != "" {
 		return space, nil
 	}
-	if space != "" {
-		setRequestPath(request, s.SpaceField, space)
+	switch {
+	case s.SpaceRequiredBy != "" && !hasRequestPath(request, s.SpaceRequiredBy):
+		return "", nil
+	case s.SpaceRequiredBy != "":
+		return "", fmt.Errorf("缺少 --space-id：给了 %s 时要写明空间", s.spaceRequiredByLabel())
+	case s.SpaceField != "":
+		return "", fmt.Errorf("缺少 --space-id（也可以在 --data 里提供 %s）", s.SpaceField)
 	}
-	if fromData, ok := lookupRequestString(request, s.SpaceField); ok && strings.TrimSpace(fromData) != "" {
-		return strings.TrimSpace(fromData), nil
+	return "", errors.New("缺少 --space-id")
+}
+
+// spaceRequiredByLabel 是帮助与报错里 SpaceRequiredBy 的写法：有对应参数时写参数名，否则写请求字段。
+func (s rpcSpec) spaceRequiredByLabel() string {
+	for _, flag := range s.Flags {
+		if flag.Field == s.SpaceRequiredBy {
+			return "--" + flag.Name
+		}
 	}
-	return "", fmt.Errorf("缺少 --space-id（也可以在 --data 里提供 %s）", s.SpaceField)
+	return s.SpaceRequiredBy
 }
 
 // kind 是帮助文本里的接口性质：破坏性命令默认只预览；其余按内嵌服务目录区分只读与写操作，目录里查不到的按写操作标。
@@ -601,7 +622,10 @@ func buildRPCCommand(spec rpcSpec) *cobra.Command {
 	}
 	cmd.Flags().String("file", "./moox.toml", "部署配置文件；用于解析操作员 SSH 网关")
 	cmd.Flags().String("data", "", "完整请求 JSON；@文件 读取文件，- 读取标准输入。各参数优先于它")
-	if !spec.NoSpace {
+	switch {
+	case spec.SpaceRequiredBy != "":
+		cmd.Flags().String("space-id", "", "空间 ID（给了 "+spec.spaceRequiredByLabel()+" 时必填，否则可省略）")
+	case !spec.NoSpace:
 		cmd.Flags().String("space-id", "", "空间 ID（必填）")
 	}
 	if spec.Host {

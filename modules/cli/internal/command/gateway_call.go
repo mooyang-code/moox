@@ -33,10 +33,11 @@ func newGatewayCallCommand() *cobra.Command {
 			if reason, denied := gatewayCallDenied[args[0]+"/"+args[1]]; denied {
 				return fmt.Errorf("gateway call 不允许调用 %s %s：%s", args[0], args[1], reason)
 			}
-			// 没有默认空间：漏写时不能静默落到某个空间。不分空间的方法服务端忽略这个值。
+			// 没有默认空间：漏写时不能静默落到某个空间。只有服务目录里标 global（不分空间）或 space_optional
+			//（不带空间也能调，带了按空间过滤或裁剪）的方法可以省略，省略时请求不带空间头。
 			space = strings.TrimSpace(space)
-			if space == "" {
-				return errors.New("缺少 --space-id")
+			if space == "" && !gatewayCallSpaceOptional(args[0], args[1]) {
+				return errors.New("缺少 --space-id：这个方法要写明空间（服务目录里标 global 或 space_optional 的方法才能省略）")
 			}
 			body, err := readGatewayCallBody(data)
 			if err != nil {
@@ -47,7 +48,11 @@ func newGatewayCallCommand() *cobra.Command {
 				return fmt.Errorf("--data 不是合法的 JSON: %w", err)
 			}
 			if readOnly, known := gatewayMethodReadOnly(args[0], args[1]); known && !readOnly && !yes {
-				return writePreview(cmd, map[string]any{"service": args[0], "method": args[1], "space_id": space, "host": host, "request": request, "note": "写方法默认只预览"})
+				preview := map[string]any{"service": args[0], "method": args[1], "host": host, "request": request, "note": "写方法默认只预览"}
+				if space != "" {
+					preview["space_id"] = space
+				}
+				return writePreview(cmd, preview)
 			}
 			cmd.SilenceUsage = true
 			ctx, cancel := context.WithTimeout(cmd.Context(), timeout)
@@ -56,7 +61,7 @@ func newGatewayCallCommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&file, "file", defaultSetupFile, "初始化配置文件")
-	cmd.Flags().StringVar(&space, "space-id", "", "请求携带的空间 ID（必填；不分空间的方法服务端忽略）")
+	cmd.Flags().StringVar(&space, "space-id", "", "请求携带的空间 ID：服务目录里标 global 的方法不分空间，可省略；标 space_optional 的方法带上时按空间过滤或裁剪、省略时不按空间；其余方法必填")
 	cmd.Flags().StringVar(&data, "data", "{}", "请求 JSON；@文件 读取文件，- 读取标准输入")
 	cmd.Flags().StringVar(&host, "host", "", "只调用这台主机上的服务（moox.toml 里的主机名）；默认本机优先")
 	cmd.Flags().BoolVar(&yes, "yes", false, "确认执行写方法；不加只预览（只读方法不受影响）")
@@ -131,6 +136,37 @@ func gatewayMethodReadOnly(service, method string) (readOnly, known bool) {
 		return false, false
 	}
 	return catalog.ReadOnly(service, method), true
+}
+
+// gatewayCallSpaceOptional 判断 gateway call 能否省略 --space-id：服务目录里标 global 或 space_optional 的方法可以。
+func gatewayCallSpaceOptional(service, method string) bool {
+	policy, known := gatewayMethodSpacePolicy(service, method)
+	return known && (policy == servicecatalog.SpacePolicyGlobal || policy == servicecatalog.SpacePolicyOptional)
+}
+
+// gatewayMethodSpacePolicy 查内嵌服务目录：方法的空间策略（方法级优先，其次服务级；带控制台名的服务省略时是 space_required）。
+// 目录只给带控制台名的服务写空间策略，其余服务或查不到的方法 known 为 false。
+func gatewayMethodSpacePolicy(service, method string) (policy string, known bool) {
+	catalog, err := embeddedCatalog()
+	if err != nil {
+		return "", false
+	}
+	item, ok := catalog.Service(service)
+	if !ok {
+		return "", false
+	}
+	declared, ok := item.Method(method)
+	switch {
+	case !ok:
+		return "", false
+	case declared.SpacePolicy != "":
+		return declared.SpacePolicy, true
+	case item.SpacePolicy != "":
+		return item.SpacePolicy, true
+	case item.ConsoleName != "":
+		return servicecatalog.SpacePolicyRequired, true
+	}
+	return "", false
 }
 
 func readGatewayCallBody(data string) ([]byte, error) {

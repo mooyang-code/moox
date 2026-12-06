@@ -36,16 +36,16 @@
 # 币安永续 1h/1d 可选资金费率：--output-field 会替换默认字段，要把默认字段一起列出，例如
 # --output-field open,high,low,close,volume,quote_volume,trade_num,funding_rate；采集方式不填用市场默认值（crypto 是 stream），要指定加 --ingest stream|scf|local；建完用 ingest-mode get 确认
 # 股票任务（A 股、港股、美股）不要用默认的 --output-field（那是现货、永续行的字段），带 --all-output-fields 输出股票行的全部字段
-# 合成任务：先 collector resample preview --source-task-id <源任务> --target-frequency 5m 看能否合成，再
+# 合成任务：先 collector resample preview --space-id <空间> --source-task-id <源任务> --target-frequency 5m 看能否合成，再
 # collector task create --space-id <空间> --name "<名称>" --source-task-id <源任务> --frequency 5m（不带 --tag-id；标的、源参数跟源任务走；
 # 不给 --output-field 就输出合成的全部固定字段，资金费率与附加字段不合成）；要历史数据再用 collector resample backfill
-./bin/moox-cli collector kline check|backfill|backfill-list|backfill-status ...   # 检查、补采与查看补采作业
-./bin/moox-cli collector kline backfill-cancel|backfill-retry ...     # 取消补采作业；重试失败的分块
-./bin/moox-cli collector kline absences-clear ...                    # 行情源后来补上数据时清除“行情源本来没有”的确认
-./bin/moox-cli collector resample preview|backfill|jobs|show|cancel ...    # 历史 K 线合成
+./bin/moox-cli collector kline check|backfill|backfill-list|backfill-status --space-id <空间> ...   # 检查、补采与查看补采作业
+./bin/moox-cli collector kline backfill-cancel|backfill-retry --space-id <空间> ...     # 取消补采作业；重试失败的分块
+./bin/moox-cli collector kline absences-clear --space-id <空间> ...    # 行情源后来补上数据时清除“行情源本来没有”的确认
+./bin/moox-cli collector resample preview|backfill|jobs|show|cancel --space-id <空间> ...    # 历史 K 线合成
 ./bin/moox-cli collector subjects exclude|unexclude|exclusions|sync|status|listers
 ./bin/moox-cli collector ingest-mode get|set                          # 采集方式 stream / scf / local（set --ingest ...，没有 --force）
-./bin/moox-cli collector fetch-plan show|pause|resume                 # 查看、暂停或恢复整个空间的采集（pause 默认只预览，--yes 才执行）
+./bin/moox-cli collector fetch-plan show|pause|resume --space-id <空间>  # 查看、暂停或恢复整个空间的采集（pause 默认只预览，--yes 才执行）
 ./bin/moox-cli collector data-type list                               # 可采集的数据类型、频率与输出字段
 ```
 
@@ -175,7 +175,7 @@
 ./bin/moox-cli archive tasks create --space-id crypto --dataset-id <数据集> [--backfill-from <RFC3339>] [--disabled]
 ./bin/moox-cli archive tasks list
 ./bin/moox-cli archive overview | runs list|get|cancel | partitions list|get
-./bin/moox-cli archive tasks backfill|run|update|delete ...      # run 是整段重读线上保留期；update --status enabled|disabled
+./bin/moox-cli archive tasks backfill|run|update|delete --space-id <空间> ...      # run 是整段重读线上保留期；update --status enabled|disabled
 ./bin/moox-cli import --space-id crypto --dataset-id <数据集> --frequency 1m --path <文件.csv|.csv.gz|目录> --target archive --series-tag <tag> [--allow-missing] [--dry-run]
 ./bin/moox-cli archive tasks clear-unrecoverable --space-id crypto --dataset-id <数据集> [--start <RFC3339> --end <RFC3339>] --yes
 ```
