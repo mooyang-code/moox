@@ -43,11 +43,6 @@ export function classify(status?: string): Classified {
   }
 }
 
-/** 只取颜色；“需关注”和分母用 classify。 */
-export function toneOf(status?: string): Tone {
-  return classify(status).tone;
-}
-
 const TONE_ICON: Record<Tone, string> = {
   ok: "icon-check-circle-fill",
   warn: "icon-exclamation-circle-fill",

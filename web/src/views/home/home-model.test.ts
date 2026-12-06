@@ -17,7 +17,7 @@ import {
   strategyRows,
   systemStage
 } from "./home-model";
-import { toneIcon, toneOf } from "@/views/ops/monitor/health-display";
+import { classify, toneIcon } from "@/views/ops/monitor/health-display";
 import { freqSeconds } from "@/views/factor/shared/health";
 
 // 引擎在心跳里报的 lag_seconds：落后的已收盘根数 × 周期（crypto 按 7×24 小时数，收盘后留不超过半个周期、最多 30 秒的计算宽限）。
@@ -61,7 +61,7 @@ function snapshot(validUntil: string, weights: Record<string, string>): Strategy
 
 describe("home formatting", () => {
   it("maps monitor statuses to tones", () => {
-    expect([toneOf("healthy"), toneOf("degraded"), toneOf("down"), toneOf("unknown")]).toEqual(["ok", "warn", "bad", "idle"]);
+    expect(["healthy", "degraded", "down", "unknown"].map(status => classify(status).tone)).toEqual(["ok", "warn", "bad", "idle"]);
   });
 });
 
