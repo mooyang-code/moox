@@ -24,7 +24,7 @@
 1. Trade 只有纸面账户：`moox-cli trade account list`、`trade order list --only-open` 看有没有实盘账户、持仓和未完成订单；有就停下来问用户。
 2. 四台主机（control、storage、trading、factor）`setup validate` 都通过；控制机磁盘小，先确认有余量（部署盘可用空间不足 2 GB 时 `setup validate` 的 `warnings` 会提醒）。
 3. 记下要保留的东西：因子机 `/data/moox/import`（历史导入包，重新下载很贵，清空前挪到 `~/moox-import-keep`）。其余数据按用户说法全部删除。
-4. 全部非系统密钥与告警渠道会在 `setup wipe` / `setup install --wipe` 清空前自动加密备份到同目录的 `moox.backup`（交易账户与组合账户不纳入备份），并在重装控制机 Admin 起来后先覆盖导入密钥（确保后续部署 `archive-worker` 等组件时能从 Admin 读到对象存储密钥）、全部组件就绪后再导入告警渠道并清除待导入标记；也可以提前跑一次 `moox-cli setup backup` 做手动备份。
+4. 全部密钥与告警渠道会在 `setup wipe` / `setup install --wipe` 清空前自动加密备份到同目录的 `moox.backup`（交易账户与组合账户不纳入备份），并在重装控制机 Admin 起来后先覆盖导入密钥（确保后续部署 `archive-worker` 等组件时能从 Admin 读到对象存储密钥）、全部组件就绪后再导入告警渠道并清除待导入标记；也可以提前跑一次 `moox-cli setup backup` 做手动备份。
 5. 手工调过的组件配置应该已经写在 `moox.toml` 的 `[overrides]` 里（重装自动带上，`setup install` 预检会先对全部主机和组件试渲染一次，键路径写错时在清空主机之前即拒绝）；没写进去的手工改动清空后会丢，汇报时一并说明。保留期以 `[storage_retention]` 为准。
 
 ## 2. 构建二进制（清空之前做完）
