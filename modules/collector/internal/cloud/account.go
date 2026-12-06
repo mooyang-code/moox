@@ -38,13 +38,14 @@ type Account struct {
 	COSBucket          string
 }
 
-// Validate 检查云配置是否够用：账号 ID 与密钥 ID 必填。
+// Validate 检查云配置是否够用：账号 ID 与密钥 ID 必填。缺了是本机配置没写全，不是调用方传错参数，
+// 所以返回普通错误（与 Packages 缺 COS 桶、地域的口径一致），不包 ErrInvalidParam。
 func (a Account) Validate() error {
 	if strings.TrimSpace(a.AccountID) == "" {
-		return wrapError(ErrInvalidParam, "云账号 ID 不能为空")
+		return fmt.Errorf("没有配置 scf_plan.cloud_account.account_id")
 	}
 	if strings.TrimSpace(a.CredentialSecretID) == "" {
-		return wrapError(ErrInvalidParam, "云账号必须登记密钥 ID（SecretMgr 里类别为 cloud、厂商为 tencent 的密钥）")
+		return fmt.Errorf("没有配置 scf_plan.cloud_account.credential_secret_id（SecretMgr 里类别为 cloud、厂商为 tencent 的密钥 ID）")
 	}
 	return nil
 }

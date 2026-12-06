@@ -118,11 +118,12 @@ func (r *PlanReconciler) packageError() error {
 // packageGate 在没有可用代码包时判断对账能否继续。云上已经有这个空间的定时函数时，它们要升级到最新的代码包，
 // 继续下发新环境会让旧代码读不了，所以仍然拦住；一个也没有（例如数据集全部是推送，只有补采函数）就放行。
 func (r *PlanReconciler) packageGate(ctx context.Context) error {
-	if strings.TrimSpace(r.Deploy.PackageName) == "" || strings.TrimSpace(r.Deploy.CloudAccountID) == "" || strings.TrimSpace(r.packageID()) != "" {
+	if strings.TrimSpace(r.Deploy.PackageName) == "" || strings.TrimSpace(r.packageID()) != "" {
 		return nil
 	}
+	// 没有配云函数时 planRegions 为空，循环不执行，也就不会去调腾讯云。
 	for _, region := range r.planRegions() {
-		refs, err := r.Cloud.List(ctx, r.Deploy.CloudAccountID, region, tencentenv.FunctionNamePrefix)
+		refs, err := r.Cloud.List(ctx, region, tencentenv.FunctionNamePrefix)
 		if err != nil {
 			return r.fail("cloud", fmt.Errorf("cannot tell whether cloud functions need the missing code package: %w", err))
 		}

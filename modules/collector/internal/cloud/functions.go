@@ -67,8 +67,9 @@ var (
 )
 
 // FunctionRef 定位一个云函数。名字由采集计划决定，命名空间由 PlanDeploy.NamespaceFor 算出。
+// 账号不在这里：Collector 只有配置里那一份云配置（scf_plan.cloud_account），操作哪个账号由它决定。
 type FunctionRef struct {
-	AccountID, Region, Namespace, Name string
+	Region, Namespace, Name string
 }
 
 func (r FunctionRef) scf() tencentscf.FunctionRef {
@@ -161,7 +162,7 @@ type Functions interface {
 	// Invoke 调用函数：sync 为 true 时同步等结果，否则异步投递。
 	Invoke(ctx context.Context, ref FunctionRef, event any, sync bool) (InvokeResult, error)
 	// List 列出一个地域里名字以 prefix 开头的函数，覆盖这个地域的全部命名空间（含分片命名空间）。
-	List(ctx context.Context, accountID, region, prefix string) ([]FunctionRef, error)
+	List(ctx context.Context, region, prefix string) ([]FunctionRef, error)
 }
 
 // SCFClient 是 Functions 用到的腾讯云接口（*tencentscf.Client 实现）。
@@ -217,12 +218,8 @@ type session struct {
 	client     SCFClient
 }
 
-// open 取密钥并打开腾讯云客户端。accountID 来自函数位置，必须就是配置里那个账号：
-// 不一致说明云上还留着换账号之前建的函数，这些函数本进程管不了，直接报错。
-func (f *TencentFunctions) open(ctx context.Context, accountID string) (session, error) {
-	if configured := strings.TrimSpace(f.account.AccountID); strings.TrimSpace(accountID) != configured {
-		return session{}, fmt.Errorf("云账号 %s 不是配置里的账号 %s", accountID, configured)
-	}
+// open 取密钥并打开腾讯云客户端：账号就是配置里那一个（scf_plan.cloud_account）。
+func (f *TencentFunctions) open(ctx context.Context) (session, error) {
 	if f.credentials == nil {
 		return session{}, fmt.Errorf("没有配置读取云账号密钥的方式")
 	}
@@ -244,7 +241,7 @@ func (f *TencentFunctions) DescribeCode(ctx context.Context, ref FunctionRef) (F
 }
 
 func (f *TencentFunctions) describe(ctx context.Context, ref FunctionRef, withTimer bool) (FunctionState, error) {
-	s, err := f.open(ctx, ref.AccountID)
+	s, err := f.open(ctx)
 	if err != nil {
 		return FunctionState{}, err
 	}
@@ -307,7 +304,7 @@ func (f *TencentFunctions) Ensure(ctx context.Context, spec FunctionSpec) error 
 	}
 	ctx, cancel := context.WithTimeout(ctx, OperationTimeout)
 	defer cancel()
-	s, err := f.open(ctx, spec.Ref.AccountID)
+	s, err := f.open(ctx)
 	if err != nil {
 		return err
 	}
@@ -465,7 +462,7 @@ func (f *TencentFunctions) UpgradeCode(ctx context.Context, ref FunctionRef, pkg
 	}
 	ctx, cancel := context.WithTimeout(ctx, OperationTimeout)
 	defer cancel()
-	s, err := f.open(ctx, ref.AccountID)
+	s, err := f.open(ctx)
 	if err != nil {
 		return err
 	}
@@ -528,7 +525,7 @@ func (f *TencentFunctions) SetTimer(ctx context.Context, ref FunctionRef, timer 
 	}
 	ctx, cancel := context.WithTimeout(ctx, OperationTimeout)
 	defer cancel()
-	s, err := f.open(ctx, ref.AccountID)
+	s, err := f.open(ctx)
 	if err != nil {
 		return err
 	}
@@ -577,7 +574,7 @@ func (f *TencentFunctions) Delete(ctx context.Context, ref FunctionRef) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, OperationTimeout)
 	defer cancel()
-	s, err := f.open(ctx, ref.AccountID)
+	s, err := f.open(ctx)
 	if err != nil {
 		return err
 	}
@@ -606,7 +603,7 @@ func (f *TencentFunctions) Delete(ctx context.Context, ref FunctionRef) error {
 
 // Invoke 实现 Functions。
 func (f *TencentFunctions) Invoke(ctx context.Context, ref FunctionRef, event any, sync bool) (InvokeResult, error) {
-	s, err := f.open(ctx, ref.AccountID)
+	s, err := f.open(ctx)
 	if err != nil {
 		return InvokeResult{}, err
 	}
@@ -622,8 +619,8 @@ func (f *TencentFunctions) Invoke(ctx context.Context, ref FunctionRef, event an
 }
 
 // List 实现 Functions：扫这个地域的全部命名空间，按名字前缀过滤，结果按命名空间、函数名排序。
-func (f *TencentFunctions) List(ctx context.Context, accountID, region, prefix string) ([]FunctionRef, error) {
-	s, err := f.open(ctx, accountID)
+func (f *TencentFunctions) List(ctx context.Context, region, prefix string) ([]FunctionRef, error) {
+	s, err := f.open(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -634,15 +631,15 @@ func (f *TencentFunctions) List(ctx context.Context, accountID, region, prefix s
 	var refs []FunctionRef
 	for _, item := range inventory {
 		if strings.HasPrefix(item.FunctionName, prefix) {
-			refs = append(refs, FunctionRef{AccountID: accountID, Region: item.Region, Namespace: item.Namespace, Name: item.FunctionName})
+			refs = append(refs, FunctionRef{Region: item.Region, Namespace: item.Namespace, Name: item.FunctionName})
 		}
 	}
 	return refs, nil
 }
 
 func validateRef(ref FunctionRef) error {
-	if strings.TrimSpace(ref.AccountID) == "" || strings.TrimSpace(ref.Region) == "" || strings.TrimSpace(ref.Namespace) == "" || strings.TrimSpace(ref.Name) == "" {
-		return fmt.Errorf("云函数的账号、地域、命名空间、函数名都必须写明：%+v", ref)
+	if strings.TrimSpace(ref.Region) == "" || strings.TrimSpace(ref.Namespace) == "" || strings.TrimSpace(ref.Name) == "" {
+		return fmt.Errorf("云函数的地域、命名空间、函数名都必须写明：%+v", ref)
 	}
 	return nil
 }

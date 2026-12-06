@@ -440,7 +440,7 @@ func (c *Config) fetchPlanDeploy(spaceID string) (fetchplan.PlanDeploy, error) {
 	environment["MOOX_SPACE_ID"] = strings.ToLower(spaceID)
 	// 命名空间不可配置：固定为 moox-<空间>-plan（对账器按 tencentenv.PlanNamespace 算），函数归属按它判断。
 	return fetchplan.PlanDeploy{
-		CloudAccountID: c.SCFPlan.CloudAccount.account().AccountID, PackageName: c.SCFPlan.PackageName, MemoryMB: c.SCFPlan.MemoryMB,
+		PackageName: c.SCFPlan.PackageName, MemoryMB: c.SCFPlan.MemoryMB,
 		BaseEnvironment: environment, Networks: c.SCFRegions, NamespaceCapacity: maxFunctionsPerNamespace,
 	}, nil
 }

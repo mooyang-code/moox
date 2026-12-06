@@ -78,7 +78,6 @@ type ActivityLogger interface {
 
 // PlanDeploy 是创建与配置函数所需的部署参数。
 type PlanDeploy struct {
-	CloudAccountID string
 	// PackageName 是代码包的包名：每轮取这个包名最新的可用代码包，上传新版本后函数自动升级，不需要改配置。
 	PackageName string
 	MemoryMB    int

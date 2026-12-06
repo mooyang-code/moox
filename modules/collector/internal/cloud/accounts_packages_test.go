@@ -76,8 +76,9 @@ func TestGatewayCredentialsUseDedicatedSecretMgrMethod(t *testing.T) {
 func TestAccountValidateAndPackagesNeedTheConfiguredBucket(t *testing.T) {
 	ctx := context.Background()
 	db := openTestStore(t)
-	require.ErrorContains(t, Account{CredentialSecretID: "s"}.Validate(), "云账号 ID")
-	require.ErrorContains(t, Account{AccountID: "a"}.Validate(), "密钥 ID")
+	require.ErrorContains(t, Account{CredentialSecretID: "s"}.Validate(), "scf_plan.cloud_account.account_id")
+	require.ErrorContains(t, Account{AccountID: "a"}.Validate(), "scf_plan.cloud_account.credential_secret_id")
+	require.NotErrorIs(t, Account{}.Validate(), ErrInvalidParam, "没配云配置是本机配置缺项，不是调用方参数错")
 	require.NoError(t, Account{AccountID: "a", CredentialSecretID: "s"}.Validate())
 
 	// 没配 COS 桶与地域时上传代码包要报错，不会去问密钥。
@@ -136,7 +137,7 @@ func TestPackageUploadRegistersPendingThenAvailable(t *testing.T) {
 	packages, db, objects := newTestPackages(t)
 	noAccount := NewPackages(db, Account{}, fakeCredentials{})
 	_, err := noAccount.InitUpload(ctx, UploadRequest{PackageName: "collector", Version: "v1", Runtime: "Go1"})
-	require.ErrorContains(t, err, "云账号")
+	require.ErrorContains(t, err, "scf_plan.cloud_account")
 	upload, err := packages.InitUpload(ctx, UploadRequest{PackageName: "collector", Version: "v1", Runtime: "Go1"})
 	require.NoError(t, err)
 	require.Equal(t, 1, objects.ensured, "发起上传前保证桶与跨域规则就绪")
