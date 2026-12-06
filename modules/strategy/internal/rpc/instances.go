@@ -209,6 +209,7 @@ func (s *Service) GetStrategyInstance(ctx context.Context, req *strategypb.GetSt
 		return &strategypb.GetStrategyInstanceRsp{RetInfo: invalid(errors.New("实例不在当前空间"))}, nil
 	}
 	item := instanceProto(instance)
+	item.PendingReason = s.pendingReason(instance)
 	s.markMissingTasks(ctx, []store.Instance{instance}, []*strategypb.StrategyInstance{item}, true)
 	return &strategypb.GetStrategyInstanceRsp{RetInfo: success(), Instance: item}, nil
 }
@@ -241,7 +242,9 @@ func (s *Service) ListStrategyInstances(ctx context.Context, req *strategypb.Lis
 	page, size, start, end := pageBounds(req.GetPage(), len(values))
 	items := make([]*strategypb.StrategyInstance, 0, end-start)
 	for _, value := range values[start:end] {
-		items = append(items, instanceProto(value))
+		item := instanceProto(value)
+		item.PendingReason = s.pendingReason(value)
+		items = append(items, item)
 	}
 	s.markMissingTasks(ctx, values[start:end], items, false)
 	return &strategypb.ListStrategyInstancesRsp{RetInfo: success(), Instances: items, PageResult: pageResult(page, size, int64(len(values)))}, nil

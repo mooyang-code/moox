@@ -116,6 +116,8 @@ func Initialize(ctx context.Context, s *server.Server, cfg Config) (*server.Serv
 	// 首次历史补齐：每分钟向 Collector 取一次补齐中的数据集，用于把补齐中的实例在监控期望里置“暂停（历史补齐中）”。
 	seedingTracker := seeding.New(seeding.GatewayLister{Gateway: gateway, Timeout: seedingListTimeout}, log.WarnContextf)
 	observer.SetSeeding(seedingTracker.Bound)
+	// 管理台的“待生效”用同一个结论，不在前端自己推导（WA3）。
+	service.Pending = seedingTracker.PendingReason
 
 	// 进程在预热中途重启：会话里还没有预热结果的池实例重新开始预热（带着沿用状态的从状态之后接着推进，否则从头；先于开始消费事件，这样它们的事件一到就按 ModeWait 稍后重投）。
 	if err := warm.Resume(ctx); err != nil {

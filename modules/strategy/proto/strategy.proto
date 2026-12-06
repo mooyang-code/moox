@@ -44,6 +44,9 @@ message StrategyInstance {
   string strategy_name = 14;
   // 策略周期（取自最近一次会话固化的解析结果，未启用过时为空；如 1m、5m、1h、1d）。
   string bar = 15;
+  // 已启用但本期暂不求值的原因，空表示没有：目前只有 history_seeding（绑定的数据集或它的源 K 线数据集正在历史补齐，
+  // 与监控里的暂停原因同一个判断）。管理台据此显示“待生效”，不自己推导。
+  string pending_reason = 16;
 }
 
 // InstrumentWeight 是一个标的的目标权重。

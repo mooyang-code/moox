@@ -68,7 +68,8 @@ function normalizeInstance(value: any): StrategyInstance {
     created_at: instant(value?.created_at),
     updated_at: instant(value?.updated_at),
     missing_factor_tasks: [...(value?.missing_factor_tasks ?? [])],
-    confirmed_at: instant(value?.confirmed_at)
+    confirmed_at: instant(value?.confirmed_at),
+    pending_reason: value?.pending_reason ?? ""
   };
 }
 

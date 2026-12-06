@@ -82,7 +82,10 @@ type Service struct {
 	Tasks FactorTaskAdmin
 	// Lifecycle 是模块的生命周期控制器（GetLifecycle、ControlLifecycle 转给它）；为空时两个方法回答“还没有就绪”。
 	Lifecycle *lifecycle.Controller
-	Now       func() time.Time
+	// Pending 判断已启用实例本期暂不求值的原因（空表示没有），由 bootstrap 注入历史补齐状态的结论
+	// （与监控里的暂停原因同一个判断，见 seeding.Tracker.Bound）；为空时不判断。
+	Pending func(spaceID string, resolvedJSON []byte) string
+	Now     func() time.Time
 
 	// locks 是按定义 ID 的锁，引用计数归零即删除，不随出现过的定义无限增长。
 	locksMu sync.Mutex
@@ -94,6 +97,14 @@ type strategyLock struct {
 	// token 是容量 1 的信号量：用通道才能在等待期间响应 context 取消（sync.Mutex 的 Lock 不可取消）
 	token chan struct{}
 	refs  int
+}
+
+// pendingReason 返回已启用实例暂不求值的原因；没有判断器、实例未启用或还没有绑定解析时为空。
+func (s *Service) pendingReason(instance store.Instance) string {
+	if s.Pending == nil || !instance.Enabled || len(instance.ResolvedJSON) == 0 {
+		return ""
+	}
+	return s.Pending(instance.SpaceID, instance.ResolvedJSON)
 }
 
 func (s *Service) nowTime() time.Time {
