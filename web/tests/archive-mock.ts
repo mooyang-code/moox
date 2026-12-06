@@ -170,6 +170,7 @@ async function gateway(route: Route) {
         json: ok({
           worker: {
             worker_id: "archive-worker@factor",
+            host_id: "factor",
             active: true,
             last_heartbeat_at: ms(NOW - 12_000),
             root_dir: "/data/moox/archive",
@@ -184,20 +185,6 @@ async function gateway(route: Route) {
           running_runs: [],
           queued_run_count: 1,
           alerts: []
-        })
-      });
-    case "ListDeployments":
-      return route.fulfill({
-        json: ok({
-          deployments: [{ host_id: "factor", component_id: "archive-worker", status: "enabled" }],
-          page_result: { total: 1, has_more: false }
-        })
-      });
-    case "ListHosts":
-      return route.fulfill({
-        json: ok({
-          hosts: [{ host_id: "factor", label: "因子机", address: "192.168.0.103", status: "enabled", reachability: "outbound" }],
-          page_result: { total: 1, has_more: false }
         })
       });
     case "ListSubjects":

@@ -391,7 +391,7 @@ func (h *harness) heartbeatWithTasks(worker string, running ...string) *archivep
 func (h *harness) heartbeatOpts(worker string, includeTasks bool, running ...string) *archivepb.ArchiveWorkerHeartbeatRsp {
 	h.t.Helper()
 	rsp, err := h.worker.ArchiveWorkerHeartbeat(context.Background(), &archivepb.ArchiveWorkerHeartbeatReq{
-		WorkerId: worker, Version: "test", RootDir: "/data/archive", DiskTotalBytes: 100, DiskFreeBytes: 60, DiskUsedBytes: 35,
+		WorkerId: worker, HostId: "factor", Version: "test", RootDir: "/data/archive", DiskTotalBytes: 100, DiskFreeBytes: 60, DiskUsedBytes: 35,
 		MinFreeBytes: 20, RunningRunIds: running, IncludeTasks: includeTasks,
 	})
 	if err != nil {
@@ -1227,11 +1227,19 @@ func TestOverviewReportsWorkersRunsAndAlerts(t *testing.T) {
 	h.pull(1)
 	full, _ := h.mgr.GetArchiveOverview(ctx, &archivepb.GetArchiveOverviewReq{})
 	if full.GetWorker().GetWorkerId() != "w1" || !full.GetWorker().GetActive() || full.GetWorker().GetRootDir() != "/data/archive" || len(full.GetRunningRuns()) != 1 || full.GetQueuedRunCount() != 0 ||
-		full.GetWorker().GetDiskTotalBytes() != 100 || full.GetWorker().GetDiskFreeBytes() != 60 || full.GetWorker().GetDiskUsedBytes() != 35 || full.GetWorker().GetMinFreeBytes() != 20 {
+		full.GetWorker().GetDiskTotalBytes() != 100 || full.GetWorker().GetDiskFreeBytes() != 60 || full.GetWorker().GetDiskUsedBytes() != 35 || full.GetWorker().GetMinFreeBytes() != 20 ||
+		full.GetWorker().GetHostId() != "factor" || full.GetWorker().GetClaimPaused() {
 		t.Fatalf("overview = %v", full)
 	}
 	if len(full.GetAlerts()) != 0 {
 		t.Fatalf("alerts = %v", full.GetAlerts())
+	}
+	// 暂停领取以 worker 自报为准，原样带给页面。
+	if rsp, _ := h.worker.ArchiveWorkerHeartbeat(ctx, &archivepb.ArchiveWorkerHeartbeatReq{WorkerId: "w1", HostId: "factor", ClaimPaused: true}); rsp.GetRetInfo().GetCode() != commonpb.ErrorCode_SUCCESS {
+		t.Fatalf("heartbeat = %v", rsp)
+	}
+	if paused, _ := h.mgr.GetArchiveOverview(ctx, &archivepb.GetArchiveOverviewReq{}); !paused.GetWorker().GetClaimPaused() || paused.GetWorker().GetHostId() != "factor" {
+		t.Fatalf("overview worker = %v", paused.GetWorker())
 	}
 	h.now = h.now.Add(10 * time.Minute)
 	stale, _ := h.mgr.GetArchiveOverview(ctx, &archivepb.GetArchiveOverviewReq{})
