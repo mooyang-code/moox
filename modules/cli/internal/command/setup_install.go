@@ -333,7 +333,7 @@ func runSetupInstall(cmd *cobra.Command, deps setupDeps, snapshot *setupSnapshot
 	fullSteps := setupInstallSteps(snapshot.Manifest, options.spaceID)
 
 	// 在动任何目标机（含清空前的备份与 executeSetupWipe）之前核对 --space-id：
-	// 拼错的空间名、没有采集去处的空间都在这里拒掉，不会清空了全集群才在第 10 步报错。
+	// 拼错的空间名、没有采集去处的空间都在这里拒掉，不会清空了全集群才在启动空间那一步报错。
 	// 已装好时的 --keep 不启动空间，不用核对。
 	var spaceRoute string
 	if options.spaceID != "" && !(status.Route == deployscan.RouteInstalled && options.keep) {
