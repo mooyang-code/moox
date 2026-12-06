@@ -11,17 +11,14 @@ import (
 
 // FetchBody 用 client 向行情源发一次 HTTP 请求并读回响应体，错误归到行情源的错误类别：
 // 429 → ErrRateLimited；其余非 2xx → ErrHTTPStatus（带结构化状态码，用 HTTPStatus 取）；网络错误与超时 → ErrTimeout；
-// 读取失败、响应体超限 → ErrProtocol。调用方取消与截止时间原样返回，不归类。
+// 读取失败、响应体超限 → ErrProtocol。调用方取消也归到 ErrTimeout（与各来源原先的写法一致）；
+// 要区分“是不是调用方自己停了”的地方自己看 ctx.Err()。
 //
 // 全部 HTTP 行情源的取数都走这里：请求头、响应体上限、状态码判断与请求阶段跟踪只有 httpclient.Fetch 一份实现。
 func FetchBody(ctx context.Context, client *http.Client, req httpclient.Request) ([]byte, error) {
 	body, err := httpclient.Fetch(ctx, client, req)
 	if err == nil {
 		return body, nil
-	}
-	if ctx.Err() != nil {
-		// 调用方取消或整批截止：原样返回，上层据此停下，不算这家行情源的故障。
-		return nil, err
 	}
 	var statusErr *httpclient.StatusError
 	switch {
