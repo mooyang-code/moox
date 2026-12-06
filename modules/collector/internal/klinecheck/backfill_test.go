@@ -6,6 +6,7 @@ import (
 	"errors"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -123,11 +124,21 @@ func newBackfillFixtureAged(t *testing.T, ingest string, age time.Duration) (*Ba
 		rows.missing["BTC-USDT"][base.Add(time.Duration(minute)*time.Minute).Unix()] = true
 	}
 	rows.missing["ETH-USDT"][base.Add(10*time.Minute).Unix()] = true
-	checker := &Checker{Timeline: db.SeriesTimeline(), Rows: rows, Absences: db.Backfill(), Now: func() time.Time { return now }}
+	checker := &Checker{Timeline: db.SeriesTimeline(), Rows: rows, Absences: db.Backfill()}
 	invoker := &healingInvoker{rows: rows}
 	backfiller := &Backfiller{
 		Checker: checker, Store: db.Backfill(), Routes: fakeRoutes{}, Invoker: invoker, BaseCtx: context.Background(), Now: func() time.Time { return now },
 		Functions: func(string) FunctionProvider { return fakeFunctions{} },
+	}
+	// 检查与存储层都读补采的时钟（方法值，每次调用现取 Backfiller.Now）：存储层按分块的改动时间判断复查间隔，
+	// 两套时钟会让“退回后要等一个间隔”测不准；passRecheckDelay 换掉 Backfiller.Now 之后这两处立刻跟上。
+	checker.Now = backfiller.now
+	// 存储层的时钟另加一个每次 +1 毫秒的步进，让连续两次写入的改动时间不同：相同的话分块的改动时间触发器
+	// （`WHEN NEW.c_mtime = OLD.c_mtime`）会把它改写成真实时钟，复查间隔就测不准。补采与检查自己的时钟保持不动，
+	// 否则 alignUp 这类对齐会因为几毫秒的差整段跳一个周期。
+	var storeTicks atomic.Int64
+	db.Backfill().Now = func() time.Time {
+		return backfiller.now().Add(time.Duration(storeTicks.Add(1)) * time.Millisecond)
 	}
 	return backfiller, invoker, rows, base
 }
@@ -402,8 +413,9 @@ func step(t *testing.T, backfiller *Backfiller, times int) {
 	}
 }
 
-// passRecheckDelay 把补采的当前时间推过一个复查间隔：补缺口的分块复查仍缺、退回之后，隔 missingRecheckDelay 以上才再认领。
-// 退回时间由存储层按真实时钟记，夹具的当前时间不早于真实时间（见 newBackfillFixtureAged），推过间隔再多一分钟就够。
+// passRecheckDelay 把补采的当前时间推过一个复查间隔：自动与手工补缺口的分块复查仍缺、退回之后，
+// 隔 missingRecheckDelay 以上才再认领。夹具里检查与存储层跟着同一个时钟走（见 newBackfillFixtureAged），
+// 所以推进之后退回时间也按这个时钟比较。
 func passRecheckDelay(backfiller *Backfiller) {
 	later := backfiller.now().Add(missingRecheckDelay + time.Minute)
 	backfiller.Now = func() time.Time { return later }
@@ -511,7 +523,8 @@ func TestBackfillKeepsRetryingWhileTheMissingBarsChange(t *testing.T) {
 	require.Zero(t, result.Absent, "补齐的 K 线不会被记为行情源缺失")
 }
 
-// 复查仍缺、退回的分块：补缺口的作业（自动、手工、暂停追赶）隔了复查间隔才再认领，强制重拉与历史补齐立即重跑。
+// 复查仍缺、退回的分块：自动与手工补缺口隔了复查间隔才再认领；历史补齐、强制重拉、恢复追赶立即重跑
+// （恢复追赶等下去会把全部空间的实时采集多关一个间隔，补的又都是早已定稿的根）。
 func TestRecheckDelayAppliesOnlyToGapJobs(t *testing.T) {
 	ctx := context.Background()
 	for _, tc := range []struct {
@@ -520,7 +533,7 @@ func TestRecheckDelayAppliesOnlyToGapJobs(t *testing.T) {
 	}{
 		{store.BackfillSourceAuto, store.BackfillKindGap, true},
 		{store.BackfillSourceManual, store.BackfillKindGap, true},
-		{store.BackfillSourceCatchup, store.BackfillKindGap, true},
+		{store.BackfillSourceCatchup, store.BackfillKindGap, false},
 		{store.BackfillSourceSeed, store.BackfillKindGap, false},
 		{store.BackfillSourceManual, store.BackfillKindForce, false},
 		{store.BackfillSourceCloseRefetch, store.BackfillKindForce, false},
@@ -548,6 +561,39 @@ func TestRecheckDelayAppliesOnlyToGapJobs(t *testing.T) {
 			require.Len(t, again, 1)
 		})
 	}
+}
+
+// 生产路径是补位（Refill）：分块执行完立刻认领下一块，复查仍缺、刚退回的分块不能被这次补位马上重领，
+// 否则两次取数只隔几秒，缺的一样就写进永久的行情源缺失。
+func TestRefillDoesNotReclaimAChunkWaitingForTheRecheckDelay(t *testing.T) {
+	backfiller, invoker, _, base := newBackfillFixture(t)
+	backfiller.Refill = true
+	invoker.noWrite = true
+	ctx := context.Background()
+	request := Request{SpaceID: "crypto", SubjectID: "ETH-USDT", From: base, To: base.Add(time.Hour)}
+	jobID, chunks, err := backfiller.Submit(ctx, JobRequest{SpaceID: "crypto", SubjectID: "ETH-USDT", From: base, To: base.Add(time.Hour)}, "auto")
+	require.NoError(t, err)
+	require.Equal(t, 1, chunks)
+
+	step(t, backfiller, 1)
+	require.Len(t, invoker.events, 1, "补位不会马上重领等复查的分块")
+	_, stored, err := backfiller.Store.GetJob(ctx, jobID)
+	require.NoError(t, err)
+	require.Equal(t, store.BackfillQueued, stored[0].Status)
+	require.Equal(t, 1, stored[0].Attempts)
+	waiting, err := backfiller.Check(ctx, request)
+	require.NoError(t, err)
+	require.Zero(t, waiting.Absent, "还没确认行情源缺失")
+
+	passRecheckDelay(backfiller)
+	step(t, backfiller, 2)
+	require.Len(t, invoker.events, 2)
+	status, err := backfiller.Status(ctx, jobID)
+	require.NoError(t, err)
+	require.Equal(t, store.BackfillSucceeded, status.Job.Status)
+	confirmed, err := backfiller.Check(ctx, request)
+	require.NoError(t, err)
+	require.Equal(t, 1, confirmed.Absent, "隔开之后两次缺的一样，确认行情源没有")
 }
 
 func TestBackfillRetryRerunsFailedChunks(t *testing.T) {

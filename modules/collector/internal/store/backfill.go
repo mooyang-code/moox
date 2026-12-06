@@ -167,7 +167,12 @@ const (
 )
 
 // BackfillRepository 保存补采作业、分块、自动补采水位与已确认的行情源缺失。
-type BackfillRepository struct{ db *gorm.DB }
+type BackfillRepository struct {
+	db *gorm.DB
+	// Now 非空时作为作业与分块的当前时间（改动时间、名额有效期的判断）：测试里与补采、检查绑同一个假时钟，
+	// 否则“认领要等复查间隔”这类按改动时间判断的逻辑在假时钟下测不准。生产不设置，走真实时钟。
+	Now func() time.Time
+}
 
 func NewBackfillRepository(db *gorm.DB) *BackfillRepository { return &BackfillRepository{db: db} }
 
@@ -176,6 +181,14 @@ func (r *BackfillRepository) ready() error {
 		return fmt.Errorf("backfill repository is not initialized")
 	}
 	return nil
+}
+
+// nowMilli 是本仓库写时间列、判断名额有效期用的当前时间（Unix 毫秒）。
+func (r *BackfillRepository) nowMilli() int64 {
+	if r != nil && r.Now != nil {
+		return toUnixMilli(r.Now())
+	}
+	return nowUnixMilli()
 }
 
 // CreateJob 在一个事务中保存作业与全部分块。
@@ -195,7 +208,7 @@ func (r *BackfillRepository) CreateJob(ctx context.Context, job BackfillJob, chu
 	if job.Kind == "" {
 		job.Kind = BackfillKindGap
 	}
-	now := nowUnixMilli()
+	now := r.nowMilli()
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		row := backfillJobRow{
 			JobID: job.JobID, SpaceID: job.SpaceID, Source: job.Source, Kind: job.Kind, DatasetID: job.DatasetID, Frequency: job.Frequency, SubjectID: job.SubjectID,
@@ -263,7 +276,7 @@ func (r *BackfillRepository) SetJobStatus(ctx context.Context, jobID, status, la
 		return err
 	}
 	// 已取消的作业不会被改回运行中。
-	return r.db.WithContext(ctx).Model(&backfillJobRow{}).Where("c_job_id = ? AND c_status <> ?", jobID, BackfillCancelled).Updates(map[string]any{"c_status": status, "c_last_error": lastError, "c_mtime": nowUnixMilli()}).Error
+	return r.db.WithContext(ctx).Model(&backfillJobRow{}).Where("c_job_id = ? AND c_status <> ?", jobID, BackfillCancelled).Updates(map[string]any{"c_status": status, "c_last_error": lastError, "c_mtime": r.nowMilli()}).Error
 }
 
 // CancelJob 取消作业：把尚未开始的分块标记为取消；运行中的分块等其结束。
@@ -272,7 +285,7 @@ func (r *BackfillRepository) CancelJob(ctx context.Context, jobID string) error 
 		return err
 	}
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		now := nowUnixMilli()
+		now := r.nowMilli()
 		if err := tx.Model(&backfillChunkRow{}).Where("c_job_id = ? AND c_status = ?", jobID, BackfillQueued).Updates(map[string]any{"c_status": BackfillCancelled, "c_mtime": now}).Error; err != nil {
 			return err
 		}
@@ -290,7 +303,7 @@ func (r *BackfillRepository) RetryJob(ctx context.Context, jobID string) (int, e
 	}
 	var retried int64
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		now := nowUnixMilli()
+		now := r.nowMilli()
 		result := tx.Model(&backfillJobRow{}).Where("c_job_id = ? AND c_status = ?", jobID, BackfillFailed).Updates(map[string]any{"c_status": BackfillQueued, "c_last_error": "", "c_mtime": now})
 		if result.Error != nil {
 			return result.Error
@@ -319,7 +332,7 @@ func (r *BackfillRepository) ClaimChunks(ctx context.Context, jobID string, limi
 	}
 	var claimed []BackfillChunk
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		now := nowUnixMilli()
+		now := r.nowMilli()
 		latestEndMs := toUnixMilli(latestEnd)
 		queued, args := "c_status = ?", []any{jobID, BackfillQueued}
 		if !recheckBefore.IsZero() {
@@ -353,7 +366,7 @@ func (r *BackfillRepository) InFlightChunks(ctx context.Context, spaceID string)
 	var count int64
 	err := r.db.WithContext(ctx).Model(&backfillChunkRow{}).
 		Joins("JOIN "+backfillJobsTable+" ON "+backfillJobsTable+".c_job_id = "+backfillChunksTable+".c_job_id").
-		Where(backfillJobsTable+".c_space_id = ? AND "+backfillChunksTable+".c_status = ? AND "+backfillChunksTable+".c_latest_end_at >= ?", strings.TrimSpace(spaceID), BackfillRunning, nowUnixMilli()).Count(&count).Error
+		Where(backfillJobsTable+".c_space_id = ? AND "+backfillChunksTable+".c_status = ? AND "+backfillChunksTable+".c_latest_end_at >= ?", strings.TrimSpace(spaceID), BackfillRunning, r.nowMilli()).Count(&count).Error
 	return int(count), err
 }
 
@@ -373,7 +386,7 @@ func (r *BackfillRepository) InFlightChunksByJob(ctx context.Context, jobIDs []s
 	var rows []countRow
 	if err := r.db.WithContext(ctx).Model(&backfillChunkRow{}).
 		Select("c_job_id, COUNT(*) AS n").
-		Where("c_job_id IN ? AND c_status = ? AND c_latest_end_at >= ?", jobIDs, BackfillRunning, nowUnixMilli()).
+		Where("c_job_id IN ? AND c_status = ? AND c_latest_end_at >= ?", jobIDs, BackfillRunning, r.nowMilli()).
 		Group("c_job_id").Scan(&rows).Error; err != nil {
 		return nil, err
 	}
@@ -419,7 +432,7 @@ func (r *BackfillRepository) finishChunk(ctx context.Context, id int64, attempt 
 	}
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		update := tx.Model(&backfillChunkRow{}).Where("c_id = ? AND c_attempts = ? AND c_status = ?", id, attempt, BackfillRunning).
-			Updates(map[string]any{"c_status": status, "c_rows": rows, "c_last_error": lastError, "c_mtime": nowUnixMilli()})
+			Updates(map[string]any{"c_status": status, "c_rows": rows, "c_last_error": lastError, "c_mtime": r.nowMilli()})
 		if err := ownedResult(update); err != nil {
 			return err
 		}
@@ -451,7 +464,7 @@ func (r *BackfillRepository) RequeueChunk(ctx context.Context, id int64, attempt
 	if err := r.ready(); err != nil {
 		return err
 	}
-	return ownedResult(r.chunkOwned(ctx, id, attempt).Updates(map[string]any{"c_status": BackfillQueued, "c_missing": missing, "c_last_error": note, "c_started_at": nil, "c_latest_end_at": nil, "c_mtime": nowUnixMilli()}))
+	return ownedResult(r.chunkOwned(ctx, id, attempt).Updates(map[string]any{"c_status": BackfillQueued, "c_missing": missing, "c_last_error": note, "c_started_at": nil, "c_latest_end_at": nil, "c_mtime": r.nowMilli()}))
 }
 
 // RenewChunk 在真正调用函数之前把名额有效期续到新的最迟结束时间。
@@ -459,7 +472,7 @@ func (r *BackfillRepository) RenewChunk(ctx context.Context, id int64, attempt i
 	if err := r.ready(); err != nil {
 		return err
 	}
-	return ownedResult(r.chunkOwned(ctx, id, attempt).Updates(map[string]any{"c_latest_end_at": toUnixMilli(latestEnd), "c_mtime": nowUnixMilli()}))
+	return ownedResult(r.chunkOwned(ctx, id, attempt).Updates(map[string]any{"c_latest_end_at": toUnixMilli(latestEnd), "c_mtime": r.nowMilli()}))
 }
 
 // ReleaseChunk 把还没真正执行的分块放回待认领，并退回这次尝试（等待函数就绪不算执行失败）。
@@ -676,7 +689,7 @@ func (r *BackfillRepository) SetWatermark(ctx context.Context, spaceID, datasetI
 	}
 	return r.db.WithContext(ctx).Exec(`INSERT INTO t_collector_backfill_watermarks (c_space_id, c_dataset_id, c_frequency, c_scanned_until, c_mtime) VALUES (?, ?, ?, ?, ?)
 		ON CONFLICT (c_space_id, c_dataset_id, c_frequency) DO UPDATE SET c_scanned_until = MAX(c_scanned_until, excluded.c_scanned_until), c_mtime = excluded.c_mtime`,
-		spaceID, datasetID, frequency, toUnixMilli(scannedUntil), nowUnixMilli()).Error
+		spaceID, datasetID, frequency, toUnixMilli(scannedUntil), r.nowMilli()).Error
 }
 
 // Reset 清掉该空间全部补采作业、分块、自动补采水位与历史补齐记录，返回清掉的作业数。用于 Storage 数据被清空之后：
