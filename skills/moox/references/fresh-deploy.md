@@ -118,7 +118,7 @@ sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keyc
 `setup start-space` 会逐项导入 `config/setup/factor-tasks.yaml` 里这个空间的因子任务；**任一任务的源数据集不存在就整体失败**，后面的任务不会建。默认有四个因子任务：crypto 的 `ftask_spot_1m`、`ftask_swap_1m`、A 股的 `ftask_cn_5m` 与港股的 `ftask_hk_5m`（源数据集都由 Collector 的默认采集任务创建）；没有因子机时跳过因子；crypto 要交易机，没有交易机时 `setup start-space --space-id crypto` 本来就不能运行。
 全新安装时 Collector 可能比交易机的出口代理先起来，首轮标签巡检里 crypto 标签同步失败（要到下一次 `sync.cron` 才重试）；`setup start-space` 启用任务被拒时会立即同步任务绑定的标签，巡检占着同步锁时排队等，最多 5 分钟（实测首轮巡检约 2.5 分钟），所以不用手工同步。
 导入中断（成员加进去了、还没启用）后重跑 `setup start-space` 会接着启用。已知差别：它分不清“导入中断”和“人工停用”，在管理台手工停用的默认因子成员，重跑 `setup start-space` 后会被重新启用，要停用的重跑后再停一次；手动的 `factor task apply --file` 不会替你启用线上停用的成员，仍按差异报出来。
-**有交易时段的空间（stockcn、stockhk、stockus）最后一步补算因子历史**：因子任务只从就绪后的第一根实时 K 线起连续计算，补进来的历史不会自动算（休市日装好的任务一期都不算，结果视图也接不上）。`setup start-space` 在创建示例之后给每个任务提交一次补算，覆盖 `[补齐起点, 现在)`，作业 ID 是 `setup-start-<任务>`，30 天内重跑不会重复提交（已完结的补算作业保留 30 天）；同 ID 的作业已经失败或取消（例如写 Storage 超时）时，依次改用 `setup-start-<任务>-r1`…`-r5` 再交，停在第一个没失败的作业上（重跑仍不重复提交）；补齐记录为 `failed`（历史没补）的不提交；提交失败（例如补齐区间里没有交易 K 线）只写进提示、不让 `setup start-space` 失败；输出里 `recalc` 为 `submitted`。**不等补历史**：源数据集还在补、还没有补齐记录或记录读不出来时 `recalc` 为 `waiting`，提示里给出可以直接执行的补算命令（带 `--job-id`），补完后执行它或者重跑 `setup start-space`。要不要补算按交易日历定（`packages/barclock` 登记的 session 市场），crypto 这类 7×24 的市场不补：实时从装好起就连续，一年的 1m 补算量也太大。源数据集是合成结果的因子任务（例如读合约 1m 合成 5m 的 `ftask_swap_5m`）随合成的源一起算“补历史中”：上游 1m 补历史期间它和模拟盘示例显示“待生效”、不计算，补完后重新预载再开始。已知差别：预载时 Storage 里还没有数据、之后才补上的标的（例如补历史有分块失败、后来重试补上），因子引擎不会自己拉，补算里这些标的会失败（作业 `degraded`），重启 factor-engine 后再提交一次补算（换一个作业 ID）。
+**有交易时段的空间（stockcn、stockhk、stockus）最后一步补算因子历史**：因子任务只从就绪后的第一根实时 K 线起连续计算，补进来的历史不会自动算（休市日装好的任务一期都不算，结果视图也接不上）。`setup start-space` 在创建示例之后给每个任务提交一次补算，覆盖 `[补齐起点, 现在)`，作业 ID 是 `setup-start-<任务>`，30 天内重跑不会重复提交（已完结的补算作业保留 30 天）；同 ID 的作业已经失败或取消（例如写 Storage 超时）时，依次改用 `setup-start-<任务>-r1`…`-r5` 再交，停在第一个没失败的作业上（重跑仍不重复提交）；补齐记录为 `failed`（历史没补）的不提交；提交失败（例如补齐区间里没有交易 K 线）只写进提示、不让 `setup start-space` 失败；输出里 `recalc` 为 `submitted`。**不等补历史**：源数据集还在补或者记录读不出来时 `recalc` 为 `waiting`，提示（`setup install` 的输出里是 `start_notes`）先给**补完后重跑 `setup start-space --space-id <空间>`**（不用填参数），再给手工 `factor recalc submit` 作为备选——补齐起点已知时直接填进 `--from`，不知道时才留占位符（看 `collector history-seed list` 的 `target_from`）。还没有补齐记录的单独给话：可能是巡检还没建，也可能这个数据集本来就不补历史，后者不用管。要不要补算按交易日历定（`packages/barclock` 登记的 session 市场），crypto 这类 7×24 的市场不补：实时从装好起就连续，一年的 1m 补算量也太大。源数据集是合成结果的因子任务（例如读合约 1m 合成 5m 的 `ftask_swap_5m`）随合成的源一起算“补历史中”：上游 1m 补历史期间它和模拟盘示例显示“待生效”、不计算，补完后重新预载再开始。已知差别：预载时 Storage 里还没有数据、之后才补上的标的（例如补历史有分块失败、后来重试补上），因子引擎不会自己拉，补算里这些标的会失败（作业 `degraded`），重启 factor-engine 后再提交一次补算（换一个作业 ID）。
 自己的因子任务文件里指向自定义数据集的任务（例如手工建的 5m 采集任务的数据集）在全新系统里没有源数据；建好对应采集任务后再 `factor task apply --file` 导入。
 
 ## 5. 默认初始化的范围
@@ -148,6 +148,8 @@ sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keyc
 2. 启用“A 股 K 线 5m”任务并触发对账，Collector 建出 SCF 计划（300 只；函数个数由每个函数带多少标的决定：空间写了 `symbols_per_function` 就按它切分，否则按 `auto_size` 用各源权重、限速和标的数估算；每 5 分钟触发一次、收盘后 1 秒同时取数，午休、收盘后、非交易日函数直接返回 `no_work`）；
 3. 导入因子任务 `ftask_cn_5m`（只有 `ma__5`、`ma__10`）；部署了 Trade 时建 A 股模拟账户“默认A股模拟账户”（CNY 1000 万，佣金 0.025%、最低 5 元）和组合“默认A股模拟组合”（资金预留 2%），创建挂这个组合的实例 `default_dual_ma_cn_5m`（[`examples/strategies/dual_ma_cn_5m.yaml`](../../../examples/strategies/dual_ma_cn_5m.yaml)，前 20 名分两批、每批每个交易日重选一次，预算 0.98）并直接确认下单，规则同上一节的 crypto 模拟组合示例；没部署 Trade 时按观察实例建。
 
+补进来的历史要补算才会算：`setup start-space` 最后给每个因子任务提交一次补算，补历史还没结束时 `recalc` 为 `waiting`，**补齐结束后重跑一次 `setup start-space --space-id stockcn`** 即可（见第 4 节）。
+
 A 股按交易时段推进：每个交易日 48 期（09:30～11:25、13:00～14:55），11:25 那根之后是 13:00 那根；午休、隔夜、周末 Monitor 不报停滞。
 数据是不复权 5m（通达信、东方财富按权重 4:2 对股票固定分配，每家最多试 3 次，失败时依次换下一家，新浪、腾讯只做备源——它们收盘后头几秒给未定稿值，理由见 `docs/模块/采集.md`；腾讯成交额由收盘价 × 成交量估算），除权日前后跨越除权的均线会有一次跳变。A 股实例可以挂 A 股模拟账户（交易模块新建账户时选“A 股”）；A 股实盘的 QMT 执行端还没接入。
 
@@ -159,6 +161,8 @@ A 股按交易时段推进：每个交易日 48 期（09:30～11:25、13:00～14
 2. 部署了 Trade 时建港股模拟账户“默认港股模拟账户”（HKD 1000 万，佣金 0.03%、最低 3 港元）和组合“默认港股模拟组合”（资金预留 2%），创建挂这个组合的实例 `default_dual_ma_hk_5m`（[`examples/strategies/dual_ma_hk_5m.yaml`](../../../examples/strategies/dual_ma_hk_5m.yaml)）并直接确认下单；没部署 Trade 时按观察实例建。
    这个策略分两批、每批每个交易日重选一次（两批错开半天），预算 0.98（留 2% 现金）。
 
+补进来的历史要补算才会算：`setup start-space` 最后给每个因子任务提交一次补算，补历史还没结束时 `recalc` 为 `waiting`，**补齐结束后重跑一次 `setup start-space --space-id stockhk`** 即可（见第 4 节）。
+
 港股按交易时段推进：完整交易日 66 期（09:30～11:55、13:00～15:55），半日市（圣诞前夕、新年前夕、农历新年前夕）只有上午 30 期。港股实例可以挂港股模拟账户（交易模块新建账户时选“港股”，按港元结算）：
 整手（每手股数逐只不同，取自腾讯实时快照）、当日买入可卖、没有涨跌停、港股费用；只有模拟盘，没有实盘通道。规则与已知差别见 `docs/模块/交易.md` 的“港股模拟盘”一节。
 
@@ -168,7 +172,7 @@ A 股按交易时段推进：每个交易日 48 期（09:30～11:25、13:00～14
 
 `setup start-space --space-id stockus` 在启用采集之后：
 
-1. 导入因子任务 `ftask_us_5m`（只有 `ma__5`、`ma__10`）；补完历史后同样提交一次因子补算。
+1. 导入因子任务 `ftask_us_5m`（只有 `ma__5`、`ma__10`）；同样提交一次因子补算，补历史还没结束时补齐后重跑一次 `setup start-space --space-id stockus`。
 2. 部署了 Trade 时建美股模拟账户“默认美股模拟账户”（USD 10 万，佣金 0.01%、最低 1 美元，卖出另收 SEC 费）和组合“默认美股模拟组合”（资金预留 2%），创建挂这个组合的实例 `default_dual_ma_us_5m`（[`examples/strategies/dual_ma_us_5m.yaml`](../../../examples/strategies/dual_ma_us_5m.yaml)）并直接确认下单；没部署 Trade 时按观察实例建。
    这个策略前 20 名分两批、每批每个交易日重选一次，每只约 2.45%（约 2450 美元），买不起一股的高价股不买，预算 0.98。
    实例已存在时 `setup start-space` 只启用、不改挂账户：以前按观察实例建过的（Trade 有美股场所之前），手工建模拟账户和组合，`strategy instance disable` 后用 `strategy instance update` 挂上组合，再 enable、confirm。不要删实例重建：`strategy instance delete` 会连同绑定的因子任务和结果数据集一起删掉。

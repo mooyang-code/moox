@@ -2,6 +2,7 @@ package command
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -35,8 +36,8 @@ control = ["admin", "eventbus", "storage-primary"]
 // 命令行上只写 表名.键 时，新值从标准输入读（去掉结尾的换行），输出里不出现这个值。
 func TestConfigSetReadsTheValueFromStdin(t *testing.T) {
 	path := configSetFixture(t)
-	t.Cleanup(func() { stdinIsTerminal = isTerminalStdin })
-	stdinIsTerminal = func() bool { return false }
+	t.Cleanup(func() { stdinIsTerminal = isTerminalInput })
+	stdinIsTerminal = func(io.Reader) bool { return false }
 
 	cmd := newConfigSetCommand()
 	var stdout, stderr bytes.Buffer
@@ -56,9 +57,9 @@ func TestConfigSetReadsTheValueFromStdin(t *testing.T) {
 // 在终端上只写 表名.键 时提示输入且不回显；纯数字的新值写进字符串键仍是字符串。
 func TestConfigSetPromptsWithoutEchoingOnATerminal(t *testing.T) {
 	path := configSetFixture(t)
-	t.Cleanup(func() { stdinIsTerminal, readHiddenInput = isTerminalStdin, readHiddenStdin })
-	stdinIsTerminal = func() bool { return true }
-	readHiddenInput = func() (string, error) { return "123456", nil }
+	t.Cleanup(func() { stdinIsTerminal, readHiddenInput = isTerminalInput, readHiddenInputFrom })
+	stdinIsTerminal = func(io.Reader) bool { return true }
+	readHiddenInput = func(io.Reader) (string, error) { return "123456", nil }
 
 	cmd := newConfigSetCommand()
 	var stdout, stderr bytes.Buffer
@@ -91,9 +92,9 @@ func TestConfigSetRefusesAValueOfAnotherType(t *testing.T) {
 func TestConfigSetRefusesAnEmptyNewValue(t *testing.T) {
 	for _, onATerminal := range []bool{false, true} {
 		path := configSetFixture(t)
-		t.Cleanup(func() { stdinIsTerminal, readHiddenInput = isTerminalStdin, readHiddenStdin })
-		stdinIsTerminal = func() bool { return onATerminal }
-		readHiddenInput = func() (string, error) { return "", nil }
+		t.Cleanup(func() { stdinIsTerminal, readHiddenInput = isTerminalInput, readHiddenInputFrom })
+		stdinIsTerminal = func(io.Reader) bool { return onATerminal }
+		readHiddenInput = func(io.Reader) (string, error) { return "", nil }
 
 		cmd := newConfigSetCommand()
 		cmd.SetOut(&bytes.Buffer{})

@@ -245,7 +245,13 @@ cd moox-${VER}
 
 ### 全新安装 / 没装完续装 / `--wipe` 全部覆盖
 
-带 `--yes` 后按顺序执行，进度逐行输出到标准错误：
+带 `--yes` 后按顺序执行，进度逐行输出到标准错误。
+
+**`--space-id` 的预检在动任何主机之前做完**（含 `--wipe` 的备份与清空）：先按本机种子 `config/setup/metadata.yaml` 查这个空间存不存在（拼错的空间名在这里就被拒，错误码 `unknown_space`），
+再查它有没有采集的去处——`[scf_plan]` 里配了它就是走云函数，否则部署了 collector-stream 与出口代理就是走推送；两种都没有才拒。
+预检输出和执行时的第一行都写明推断出的去处（`space_route`）。**已知差别**：带交易机的拓扑上后一个条件与空间无关，所以本该走云函数的股票空间在漏配 `[scf_plan]` 时也会推断成 `stream` 并放行；
+任务实际走哪种由第 12 步 `setup start-space` 按任务记录（`ingest`）逐个核对，对不上就报 `start_prerequisite_missing`，按提示补 `[scf_plan]` 后先 `setup install --keep`、再重跑 `setup start-space`。
+它按空间里全部 K 线任务判断，包含停用的和种子里 `start: manual` 的任务（内置种子都走市场默认值，不受影响）。
 
 0. （仅 `--wipe`）控制机是装好的状态时先自动备份全部密钥与告警渠道到 `moox.backup`（覆盖已有备份）；控制机没装好时不重新导出，沿用本机已有备份、不覆盖（没有备份才导出线上已有的）。再清空全部主机的部署根与本机操作员身份；
 1. 准备这台电脑的操作身份（`setup operator`）：没有 `~/.config/moox/moox-cli.key` 就生成一把签名私钥，有就复用；它的公钥在下一步部署控制机时登记；
@@ -330,6 +336,10 @@ sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keyc
    新数据集第一次接入时 Collector 自动补历史（`collector status` 的“历史补齐”显示进度与预计剩余时间）：补齐期间因子任务显示“历史补齐中”、不计算，策略不下单，监控显示“待生效”，都不是故障，补齐结束自动放行；
    `setup verify` 把补历史中的因子任务算通过，因子检查的 `detail` 写“因子任务 … 补历史中，下游待生效”，交付时如实告诉用户这些任务要等补齐结束才开始计算；
    不想等用 `moox-cli collector history-seed skip --space-id <空间>`。美股、港股几十分钟，A 股、crypto 要几小时。要加快 crypto：在 `moox.toml` 给 crypto 配几个境外 public 地域（见 `moox.toml.example`）。
+   **有交易时段的空间（stockcn、stockhk、stockus）自动放行只接上后续的实时期数**：因子任务从放行后的第一根实时 K 线起连续计算，补进来的那段历史要用补算作业才会算。
+   `setup install` 的最终输出里带 `recalc`：`submitted` 表示补算已经提交（进度看 `moox-cli factor recalc list --space-id <空间> --task-id <任务>`）；
+   `waiting` 表示补历史还没结束，`start_notes` 里逐条写了待办——**补齐结束后重跑一次 `moox-cli setup start-space --space-id <空间>`** 即可（不用填参数），这一步要交付给用户。
+   crypto 是 7×24 的市场，不需要补算。
 3. 把 `setup install` / `setup init` 输出的管理台入口地址交给用户：
    - 管理台首页：`https://<管理台地址>:9527`（告知管理员用户名，密码在用户自己填的配置里）；
    - 交易所密钥录入：`https://<管理台地址>:9527/#/settings/secrets`（在「系统设置 › 密钥管理」新增交易与币安只读密钥；装完实盘/测试网密钥后可用「测试连接」或 `moox-cli trade inspect-credential` 检测）；

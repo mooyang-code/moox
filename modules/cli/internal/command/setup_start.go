@@ -270,16 +270,18 @@ func setupStartUsesStream(tasks []*collectorpb.CollectionTask) bool {
 
 // setupInstallSpaceRoute 是 setup install 装之前对 --space-id 的预检：这时线上还没有采集任务，只能按部署配置查
 // 这个空间有没有采集的去处——配了 [scf_plan] 走云函数，或者部署了 collector-stream 与出口代理走推送。
+// 两种去处都没有才拒。返回推断出的去处（scf、stream），调用方显示出来：带交易机的拓扑上后一个条件与空间无关，
+// 所以 stockcn 这种本该走云函数的空间也会推断成 stream，装之前看得见就能发现 [scf_plan] 漏配。
 // 任务到底走哪种由 Collector 按市场配置决定，等 setup start-space 按任务记录逐个核对（setupStartPrerequisites）。
-func setupInstallSpaceRoute(manifest *topology.Config, spaceID string) error {
+func setupInstallSpaceRoute(manifest *topology.Config, spaceID string) (string, error) {
 	if manifest.SCFEnabled() &&
 		slices.ContainsFunc(manifest.SCFPlan.Spaces, func(space topology.SCFPlanSpace) bool { return space.SpaceID == spaceID }) {
-		return nil
+		return "scf", nil
 	}
 	if manifest.ComponentHost("collector-stream") != "" && manifest.ComponentHost("egress-proxy") != "" {
-		return nil
+		return "stream", nil
 	}
-	return fmt.Errorf("start_prerequisite_missing: 空间 %s 没有采集的去处：在 [scf_plan] 里配置它走云函数，或者部署 collector-stream 与出口代理走推送（运行 setup validate 看拓扑）", spaceID)
+	return "", fmt.Errorf("start_prerequisite_missing: 空间 %s 没有采集的去处：在 [scf_plan] 里配置它走云函数，或者部署 collector-stream 与出口代理走推送（运行 setup validate 看拓扑）", spaceID)
 }
 
 // setupStartPrerequisites 按任务的采集方式查这个空间需要的东西：走 collector-stream 的要有执行端和出口代理，
@@ -287,14 +289,19 @@ func setupInstallSpaceRoute(manifest *topology.Config, spaceID string) error {
 func setupStartPrerequisites(manifest *topology.Config, spaceID string, tasks []*collectorpb.CollectionTask) error {
 	if setupStartUsesStream(tasks) &&
 		(manifest.ComponentHost("collector-stream") == "" || manifest.ComponentHost("egress-proxy") == "") {
-		return fmt.Errorf("start_prerequisite_missing: %s 的 K 线任务走 collector-stream 接收推送，需要部署 collector-stream 和出口代理，运行 setup validate 看拓扑", spaceID)
+		return fmt.Errorf("start_prerequisite_missing: %s 的 K 线任务走 collector-stream 接收推送，需要部署 collector-stream 和出口代理（运行 setup validate 看拓扑）；%s", spaceID, setupStartRetryAfterConfig(spaceID))
 	}
 	scf := slices.ContainsFunc(tasks, func(task *collectorpb.CollectionTask) bool { return task.GetIngest() == "scf" })
 	if scf && !(manifest.SCFEnabled() &&
 		slices.ContainsFunc(manifest.SCFPlan.Spaces, func(space topology.SCFPlanSpace) bool { return space.SpaceID == spaceID })) {
-		return fmt.Errorf("start_prerequisite_missing: %s 的 K 线任务走云函数，要在 [scf_plan] 里配置这个空间", spaceID)
+		return fmt.Errorf("start_prerequisite_missing: %s 的 K 线任务走云函数，要在 [scf_plan] 里配置这个空间；%s", spaceID, setupStartRetryAfterConfig(spaceID))
 	}
 	return nil
+}
+
+// setupStartRetryAfterConfig 是前置条件不满足时的重试办法：配置改完要先重新部署一轮，再启动空间。
+func setupStartRetryAfterConfig(spaceID string) string {
+	return fmt.Sprintf("改完 moox.toml 后先 moox-cli setup install --keep --space-id %s --yes，再重跑 moox-cli setup start-space --space-id %s", spaceID, spaceID)
 }
 
 // setupStartHistoryNote 是空间有数据集在首次历史补齐时给用户的提示。
@@ -749,34 +756,47 @@ func setupStartNeedsRecalc(spaceID string) bool {
 
 // setupStartRecalc 给每个因子任务提交一次历史补算，覆盖 [补齐起点, 现在)；服务端把区间吸附到交易时段的 K 线上，
 // 没收盘的那根不算。作业 ID 按任务固定，30 天内（已完结的补算作业保留 30 天）重跑不会重复提交。
-// 不等补历史：源数据集已经补完的直接提交，还在补、还没有补齐记录（记录由 Collector 在采集计划生效后的巡检里建）
-// 或者记录读不出来的，只输出可以直接执行的补算命令。源数据集没有补进来的历史时跳过。
+// 不等补历史：源数据集已经补完的直接提交，还在补或者记录读不出来的，给出补完后要做的事。
+// 源数据集没有补进来的历史（补齐失败、没有补齐记录）时不提交，因子从第一根实时 K 线起算。
 func setupStartRecalc(ctx context.Context, client setupStartClient, spaceID string, tasks []setupFactorTask, now func() time.Time) (string, []string) {
 	seeds, seedErr := client.HistorySeeds(ctx, spaceID)
 	submitted := 0
 	var notes []string
-	// later 给要等补历史结束才能提交的任务写一条带命令的提示。
-	later := func(task setupFactorTask, reason string) {
-		notes = append(notes, fmt.Sprintf("因子任务 %s 的源数据集 %s %s，补完后执行 moox-cli factor recalc submit --avoid auto --space-id %s --task-id %s --job-id setup-start-%s --from <补齐起点> --to <现在>（补齐起点看 moox-cli collector history-seed list --space-id %s）；或者补完后重跑 setup start-space",
-			task.TaskID, task.SourceDatasetID, reason, spaceID, task.TaskID, task.TaskID, spaceID))
+	// retry 不用人填任何参数，放在提示最前面；手工补算只作备选。
+	retry := fmt.Sprintf("补完后重跑 moox-cli setup start-space --space-id %s", spaceID)
+	// manual 拼手工补算命令；补齐起点已知就直接填进去，不留占位符。
+	manual := func(task setupFactorTask, from string) string {
+		if from == "" {
+			from = fmt.Sprintf("<补齐起点：moox-cli collector history-seed list --space-id %s 里的 target_from>", spaceID)
+		}
+		return fmt.Sprintf("moox-cli factor recalc submit --avoid auto --space-id %s --task-id %s --job-id setup-start-%s --from %s --to <现在>",
+			spaceID, task.TaskID, task.TaskID, from)
+	}
+	// later 给要等补历史结束才能提交的任务写提示。
+	later := func(task setupFactorTask, reason, from string) {
+		notes = append(notes, fmt.Sprintf("因子任务 %s 的源数据集 %s %s：%s；或者手工执行 %s",
+			task.TaskID, task.SourceDatasetID, reason, retry, manual(task, from)))
 	}
 	for _, task := range tasks {
 		if seedErr != nil {
 			// 查询失败（网关、隧道抖动）不中断启动：前面的启用与示例都已做完。
-			later(task, fmt.Sprintf("的补齐记录读不出来（%v）", seedErr))
+			later(task, fmt.Sprintf("的补齐记录读不出来（%v）", seedErr), "")
 			continue
 		}
 		seed, ok := setupStartSeedOf(seeds, task)
 		if !ok {
-			later(task, "还没有补齐记录")
+			// 补齐记录由 Collector 在采集计划生效后的巡检里建：可能还没巡检到，也可能这个数据集本来就不补历史。
+			notes = append(notes, fmt.Sprintf("因子任务 %s 的源数据集 %s 还没有补齐记录（巡检还没建，或者这个数据集不补历史）：用 moox-cli collector history-seed list --space-id %s 看有没有在补，在补的话 %s；不补历史的不用管，因子从第一根实时 K 线起算",
+				task.TaskID, task.SourceDatasetID, spaceID, retry))
 			continue
 		}
-		// failed 是拼作业连续失败、历史没补：没有可算的历史。
-		if seed.GetTargetFrom() == "" || seed.GetStatus() == "failed" {
-			continue
-		}
+		// 先看在不在补：补齐中的合成数据集 target_from 还是空的，不能当成「没有可算的历史」跳过。
 		if seed.GetStatus() == "running" {
-			later(task, "还在补历史")
+			later(task, "还在补历史", seed.GetTargetFrom())
+			continue
+		}
+		// failed 是拼作业连续失败、历史没补；target_from 为空是没有补齐区间：两种都没有可算的历史。
+		if seed.GetStatus() == "failed" || seed.GetTargetFrom() == "" {
 			continue
 		}
 		from, err := time.Parse(time.RFC3339, seed.GetTargetFrom())
@@ -789,7 +809,7 @@ func setupStartRecalc(ctx context.Context, client setupStartClient, spaceID stri
 		}
 		if err != nil {
 			// 补算提交不上（例如补齐区间里没有交易 K 线）不让启动失败，提示手工补算。
-			notes = append(notes, fmt.Sprintf("因子任务 %s 没能自动提交历史补算（%v），需要时手工执行 moox-cli factor recalc submit --avoid auto --space-id %s --task-id %s --from <补齐起点> --to <现在>", task.TaskID, err, spaceID, task.TaskID))
+			notes = append(notes, fmt.Sprintf("因子任务 %s 没能自动提交历史补算（%v），需要时手工执行 %s", task.TaskID, err, manual(task, seed.GetTargetFrom())))
 			continue
 		}
 		submitted++

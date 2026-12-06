@@ -207,6 +207,10 @@ func TestSetConfigTypesAndRefusals(t *testing.T) {
 
 	require.Equal(t, `  # 说明`, trailingComment(`"a"  # 说明`))
 	require.Equal(t, "", trailingComment(`"a#b"`))
+	// 值里的 \" 不是结束引号：按它算会把 #ef" 当成注释，旧值的片段就跟着新值写回去了。
+	require.Equal(t, "", trailingComment(`"ab\"cd#ef"`))
+	require.Equal(t, `  # 说明`, trailingComment(`"ab\"cd#ef"  # 说明`))
+	require.Equal(t, "", trailingComment(`"没有结束引号#ef`))
 }
 
 // 新值按原来那个值的类型写入：原来是数字、布尔就还是数字、布尔，原来是字符串就加引号（包括看着像数字的值）。
@@ -221,7 +225,7 @@ func TestSetConfigWritesTheTypeOfTheOldValue(t *testing.T) {
 		{`""`, " 两头有空格 ", `" 两头有空格 "`},
 		{`"a"  # 说明`, "b", `"b"`},
 	} {
-		got, err := tomlScalarLike(c.old, c.value)
+		got, err := tomlScalarLike(c.old, c.value, "")
 		require.NoError(t, err, c.old)
 		require.Equal(t, c.want, got)
 	}
@@ -234,7 +238,7 @@ func TestSetConfigWritesTheTypeOfTheOldValue(t *testing.T) {
 		{"2026-01-02", "x", "不是单个的字符串、数字或布尔值"},
 		{`""`, "控\a制符", "写不成合法的 TOML"},
 	} {
-		_, err := tomlScalarLike(c.old, c.value)
+		_, err := tomlScalarLike(c.old, c.value, "")
 		require.ErrorContains(t, err, c.reason, c.old)
 	}
 
