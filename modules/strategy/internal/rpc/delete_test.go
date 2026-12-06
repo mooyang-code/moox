@@ -499,40 +499,6 @@ func TestDeleteMarksIncompleteOnlyAfterStarting(t *testing.T) {
 	}
 }
 
-// 传给 DeleteInstance 的 View：清掉删掉的任务的年龄探针记录，保留的任务的记录不动。
-func TestDeleteClearsAgeRecordsOnlyForDeletedTasks(t *testing.T) {
-	h := newHarness(t)
-	tasks := &fakeFactorTasks{bound: map[string]string{"ftask_age_spot": "", "ftask_age_swap": ""}}
-	h.service.Tasks = tasks
-	h.createStrategy("s1", demoDSL)
-	created, err := h.service.CreateStrategyInstance(h.ctx, &strategypb.CreateStrategyInstanceReq{Instance: &strategypb.StrategyInstance{
-		InstanceId: "iage", StrategyId: "s1", FactorTasks: map[string]string{"spot": "ftask_age_spot", "swap": "ftask_age_swap"},
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	requireOK(t, int32(created.GetRetInfo().GetCode()), created.GetRetInfo().GetMsg())
-	tasks.bound["ftask_age_spot"] = "iage"
-	views := map[string]string{}
-	for _, taskID := range []string{"ftask_age_spot", "ftask_age_swap"} {
-		datasetID, err := upstream.DatasetIDOfTask(taskID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		views[taskID] = datasetID
-		if err := h.service.Store.SaveAgePassed(h.ctx, "crypto", datasetID, "idx", 10, "spot", []string{"BTC-USDT"}, h.now); err != nil {
-			t.Fatal(err)
-		}
-	}
-	rsp := h.deleteInstance("iage")
-	requireOK(t, int32(rsp.GetRetInfo().GetCode()), rsp.GetRetInfo().GetMsg())
-	deleted, _ := h.service.Store.LoadAgePassed(h.ctx, "crypto", views["ftask_age_spot"], "idx", 10, "spot")
-	kept, _ := h.service.Store.LoadAgePassed(h.ctx, "crypto", views["ftask_age_swap"], "idx", 10, "spot")
-	if len(deleted) != 0 || len(kept) != 1 {
-		t.Fatalf("删掉的任务的年龄记录应清掉、保留的任务的不动：deleted=%v kept=%v", deleted, kept)
-	}
-}
-
 // 启用在关联之后失败、没写会话的实例，删到一半时与从没关联过、任务被另外删掉的实例一样：都标出引用的任务已不存在，
 // 启用报同一句提示，删除照常完成。
 func TestMissingTaskWithoutSessionIsMarked(t *testing.T) {

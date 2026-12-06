@@ -62,7 +62,7 @@ func (s *Service) CreateStrategyInstance(ctx context.Context, req *strategypb.Cr
 	now := s.nowTime()
 	instance := store.Instance{InstanceID: instanceID, StrategyID: v.GetStrategyId(), SpaceID: scoped, FactorTasks: factorTasks, LogicalAccountID: optionalString(v.GetLogicalAccountId()), CreatedAt: now, UpdatedAt: now}
 	if existing, err := s.Store.GetInstance(ctx, instanceID); err == nil {
-		return createRetryResponse(existing, instance, v.GetEnabled()), nil
+		return s.createRetryResponse(existing, instance, v.GetEnabled()), nil
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return &strategypb.CreateStrategyInstanceRsp{RetInfo: failure(err)}, nil
 	}
@@ -87,7 +87,7 @@ func (s *Service) CreateStrategyInstance(ctx context.Context, req *strategypb.Cr
 	}
 	if err := s.Store.CreateInstance(ctx, instance); err != nil {
 		if existing, getErr := s.Store.GetInstance(ctx, instanceID); getErr == nil {
-			return createRetryResponse(existing, instance, v.GetEnabled()), nil
+			return s.createRetryResponse(existing, instance, v.GetEnabled()), nil
 		}
 		return &strategypb.CreateStrategyInstanceRsp{RetInfo: writeError(fmt.Errorf("创建实例失败：%w", err))}, nil
 	}
@@ -101,7 +101,7 @@ func (s *Service) CreateStrategyInstance(ctx context.Context, req *strategypb.Cr
 				Instance: &strategypb.StrategyInstance{InstanceId: instanceID, StrategyId: instance.StrategyID, StrategyName: def.Name, SpaceId: instance.SpaceID, FactorTasks: instance.FactorTasks},
 			}
 		}
-		return &strategypb.CreateStrategyInstanceRsp{RetInfo: operationError(fmt.Errorf("实例 %q 已创建但未启用（启用失败）：%w。不要再次 create；修好原因后用 moox-cli strategy instance enable --instance-id %s 启用，不要了就用 strategy instance delete 删除", instanceID, err, instanceID)), Instance: instanceProto(current)}
+		return &strategypb.CreateStrategyInstanceRsp{RetInfo: operationError(fmt.Errorf("实例 %q 已创建但未启用（启用失败）：%w。不要再次 create；修好原因后用 moox-cli strategy instance enable --instance-id %s 启用，不要了就用 strategy instance delete 删除", instanceID, err, instanceID)), Instance: s.instanceProto(current)}
 	}
 	if v.GetEnabled() {
 		if _, err := s.enable(ctx, instance); err != nil {
@@ -120,16 +120,16 @@ func (s *Service) CreateStrategyInstance(ctx context.Context, req *strategypb.Cr
 			Instance: &strategypb.StrategyInstance{InstanceId: instanceID, StrategyId: instance.StrategyID, StrategyName: def.Name, SpaceId: instance.SpaceID, FactorTasks: instance.FactorTasks},
 		}, nil
 	}
-	return &strategypb.CreateStrategyInstanceRsp{RetInfo: success(), Instance: instanceProto(created)}, nil
+	return &strategypb.CreateStrategyInstanceRsp{RetInfo: success(), Instance: s.instanceProto(created)}, nil
 }
 
 // createRetryResponse 处理重复创建：配置一致时返回现有实例，启用状态不同时提示用显式启用接口。
-func createRetryResponse(existing, requested store.Instance, desiredEnabled bool) *strategypb.CreateStrategyInstanceRsp {
+func (s *Service) createRetryResponse(existing, requested store.Instance, desiredEnabled bool) *strategypb.CreateStrategyInstanceRsp {
 	sameAccount := (existing.LogicalAccountID == nil && requested.LogicalAccountID == nil) || (existing.LogicalAccountID != nil && requested.LogicalAccountID != nil && *existing.LogicalAccountID == *requested.LogicalAccountID)
 	if existing.SpaceID != requested.SpaceID || existing.StrategyID != requested.StrategyID || !store.SameTasks(existing.FactorTasks, requested.FactorTasks) || !sameAccount {
 		return &strategypb.CreateStrategyInstanceRsp{RetInfo: invalid(errors.New("instance_id 与已有实例的配置冲突"))}
 	}
-	response := &strategypb.CreateStrategyInstanceRsp{RetInfo: success(), Instance: instanceProto(existing)}
+	response := &strategypb.CreateStrategyInstanceRsp{RetInfo: success(), Instance: s.instanceProto(existing)}
 	if existing.Enabled != desiredEnabled {
 		response.RetInfo = invalid(fmt.Errorf("实例 %q 已存在且 enabled=%t；请用 SetStrategyInstanceEnabled 改变启用状态", existing.InstanceID, existing.Enabled))
 	}
@@ -187,7 +187,7 @@ func (s *Service) UpdateStrategyInstance(ctx context.Context, req *strategypb.Up
 	if err != nil {
 		return &strategypb.UpdateStrategyInstanceRsp{RetInfo: failure(err)}, nil
 	}
-	return &strategypb.UpdateStrategyInstanceRsp{RetInfo: success(), Instance: instanceProto(reloaded)}, nil
+	return &strategypb.UpdateStrategyInstanceRsp{RetInfo: success(), Instance: s.instanceProto(reloaded)}, nil
 }
 
 func (s *Service) GetStrategyInstance(ctx context.Context, req *strategypb.GetStrategyInstanceReq) (*strategypb.GetStrategyInstanceRsp, error) {
@@ -208,7 +208,7 @@ func (s *Service) GetStrategyInstance(ctx context.Context, req *strategypb.GetSt
 	if instance.SpaceID != scoped {
 		return &strategypb.GetStrategyInstanceRsp{RetInfo: invalid(errors.New("实例不在当前空间"))}, nil
 	}
-	item := instanceProto(instance)
+	item := s.instanceProto(instance)
 	s.markMissingTasks(ctx, []store.Instance{instance}, []*strategypb.StrategyInstance{item}, true)
 	return &strategypb.GetStrategyInstanceRsp{RetInfo: success(), Instance: item}, nil
 }
@@ -241,7 +241,8 @@ func (s *Service) ListStrategyInstances(ctx context.Context, req *strategypb.Lis
 	page, size, start, end := pageBounds(req.GetPage(), len(values))
 	items := make([]*strategypb.StrategyInstance, 0, end-start)
 	for _, value := range values[start:end] {
-		items = append(items, instanceProto(value))
+		item := s.instanceProto(value)
+		items = append(items, item)
 	}
 	s.markMissingTasks(ctx, values[start:end], items, false)
 	return &strategypb.ListStrategyInstancesRsp{RetInfo: success(), Instances: items, PageResult: pageResult(page, size, int64(len(values)))}, nil
@@ -270,19 +271,19 @@ func (s *Service) SetStrategyInstanceEnabled(ctx context.Context, req *strategyp
 	if req.GetEnabled() {
 		if instance.Enabled {
 			// 重复启用幂等：不新建会话，也不联系 Trade。
-			return &strategypb.SetStrategyInstanceEnabledRsp{RetInfo: success(), Instance: instanceProto(instance)}, nil
+			return &strategypb.SetStrategyInstanceEnabledRsp{RetInfo: success(), Instance: s.instanceProto(instance)}, nil
 		}
 		enabled, err := s.enable(ctx, instance)
 		if err != nil {
-			return &strategypb.SetStrategyInstanceEnabledRsp{RetInfo: operationError(err), Instance: instanceProto(enabled)}, nil
+			return &strategypb.SetStrategyInstanceEnabledRsp{RetInfo: operationError(err), Instance: s.instanceProto(enabled)}, nil
 		}
-		return &strategypb.SetStrategyInstanceEnabledRsp{RetInfo: success(), Instance: instanceProto(enabled)}, nil
+		return &strategypb.SetStrategyInstanceEnabledRsp{RetInfo: success(), Instance: s.instanceProto(enabled)}, nil
 	}
 	disabled, err := s.disable(ctx, instance)
 	if err != nil {
-		return &strategypb.SetStrategyInstanceEnabledRsp{RetInfo: operationError(err), Instance: instanceProto(disabled)}, nil
+		return &strategypb.SetStrategyInstanceEnabledRsp{RetInfo: operationError(err), Instance: s.instanceProto(disabled)}, nil
 	}
-	return &strategypb.SetStrategyInstanceEnabledRsp{RetInfo: success(), Instance: instanceProto(disabled)}, nil
+	return &strategypb.SetStrategyInstanceEnabledRsp{RetInfo: success(), Instance: s.instanceProto(disabled)}, nil
 }
 
 // enable 执行启用（批 3 的 3.6）：解析绑定 → 编译 → 核对覆盖 → 绑了组合账户时读一次 Trade 的账户，核对控制模式与市场（只读）→
@@ -387,7 +388,7 @@ func checkLiveCalendar(resolved input.Resolved, now time.Time) error {
 }
 
 // normalizeFactorTasks 校验并规范化请求里的 factor_tasks（任务键 → 因子任务）：键是市场（spot、swap、equity），附加来源的任务写
-// 来源名:市场；主帧与参考市场的任务里股票不能与其他市场混用，任务 ID 必须合法且不重复，个数见
+// 来源名:市场；主帧的任务里股票不能与其他市场混用，任务 ID 必须合法且不重复，个数见
 // store.ValidateTaskKeys。
 func normalizeFactorTasks(raw map[string]string) (map[string]string, error) {
 	if len(raw) == 0 {

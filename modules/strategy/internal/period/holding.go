@@ -42,15 +42,16 @@ func dayAxisFor(calendarID, frequency string) (dayAxis, error) {
 		return nil, err
 	}
 	switch typed := clock.(type) {
-	case fixedClock:
-		if typed.duration <= 0 || (24*time.Hour)%typed.duration != 0 {
-			return nil, fmt.Errorf("锚点与日历换仓需要周期整除一天，%s 不满足", frequency)
-		}
-		return cryptoAxis{perDay: int64(24 * time.Hour / typed.duration)}, nil
-	case stockDailyClock:
-		return stockAxis{market: typed.market, calendar: typed.calendar, perDay: 1}, nil
+	case epochPeriodClock:
+		// barclock 的 epoch_utc 时钟只接受整除一天的周期，这里不必再判。
+		return cryptoAxis{perDay: int64(24 * time.Hour / typed.period)}, nil
 	case *stockSessionClock:
-		return stockAxis{market: typed.market, calendar: typed.calendar, perDay: int64(typed.perDay), session: typed}, nil
+		axis := stockAxis{market: typed.market, calendar: typed.calendar, perDay: int64(typed.perDay)}
+		if !typed.daily {
+			// 日内才按 bar_start 的当地日期换算；日线的行键是日期键，按交易日序号换算（美股的 UTC 零点是前一天晚上）。
+			axis.session = typed
+		}
+		return axis, nil
 	}
 	return nil, fmt.Errorf("%w：日历 %q 不支持换仓时钟", ErrUnsupportedCalendar, calendarID)
 }
@@ -186,12 +187,9 @@ func anchorBar(calendarID, frequency string, axis dayAxis, text string) (int64, 
 		}
 		return axis.firstBar(index), nil
 	}
+	// 换算会把时刻规整到所在那一根的起点（加密按纪元对齐，股票按交易时段），规整后不等于原时刻就不是 bar 起点。
 	bar, err := FromStorageStart(calendarID, frequency, anchor.At)
 	if err == nil && !bar.StorageStart.Equal(anchor.At) {
-		err = errors.New("不是 bar 起点")
-	}
-	// 加密的定长周期按纪元对齐，换算本身不检查对齐，这里补上。
-	if crypto, ok := axis.(cryptoAxis); ok && err == nil && anchor.At.UnixNano()%(int64(24*time.Hour)/crypto.perDay) != 0 {
 		err = errors.New("不是 bar 起点")
 	}
 	if err != nil {

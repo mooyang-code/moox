@@ -62,8 +62,7 @@
         </a-select>
         <template v-if="market === markets[0]" #extra
           ><template v-if="pool">策略池按成员所需市场的并集读任务。</template
-          ><template v-if="mainMarkets.length > 1">现货、永续各选一个，两个任务的周期、日历和用到的列要一致。</template
-          ><template v-if="markets.length > mainMarkets.length">参考市场的任务只用于年龄判定。</template></template
+          ><template v-if="mainMarkets.length > 1">现货、永续各选一个，两个任务的周期、日历和用到的列要一致。</template></template
         >
       </a-form-item>
     </template>
@@ -129,7 +128,6 @@ import {
   replayIsPool,
   replayMarkets,
   replayMainMarkets,
-  replayIsReference,
   replayPool,
   replayTuned,
   wholeDays
@@ -144,7 +142,7 @@ const props = defineProps<{ strategies: Strategy[]; tasks: FactorTask[]; tasksLo
 const zone = useDisplayZone();
 
 // 要读哪些市场的任务由后端按定义或 DSL 草稿推出（策略池取成员市场的并集）；没写 market 时只读一个，市场由用户选。
-// 从实例发起时任务已预填，按实例引用的定义读出参考市场（回放不读参考市场的任务）。
+// 从实例发起时任务已预填。
 const {
   requirement,
   error: requirementError,
@@ -191,14 +189,14 @@ watch(
 const inputHint = computed(() => {
   if (tuned.value) return "策略声明了 factor_params：因子按回放中逐期求出的参数现算，只能用因子现算。";
   if (form.value.input === "compute")
-    return "经主机网关调因子引擎，按因子机本地 K 线现算主帧的因子，不受 View 保留根数限制；附加来源、参考市场仍读 View。不支持策略池与股票。";
+    return "经主机网关调因子引擎，按因子机本地 K 线现算主帧的因子，不受 View 保留根数限制；附加来源仍读 View。不支持策略池与股票。";
   return "读计算任务的结果 View：区间受 View 保留的根数限制。";
 });
-// 永续手续费只在主帧读永续时用到（参考市场不交易）
+// 永续手续费只在主帧读永续时用到
 const mainMarkets = computed(() => replayMainMarkets(form.value));
 const usesSwap = computed(() => mainMarkets.value.includes("swap"));
 function taskLabel(market: string) {
-  return replayIsReference(form.value, market) ? `参考市场（${marketLabel(market)}）` : marketLabel(market);
+  return marketLabel(market);
 }
 
 /** 一个市场可选的任务：已被别的市场选走的不再出现。 */

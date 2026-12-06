@@ -185,7 +185,7 @@ func NewAgeProbe(client upstream.Client, spaceID string, resolved Resolved, n in
 		candidates := instruments
 		var hits []string
 		if meta != nil {
-			hits, candidates = meta.ageSplit(ctx, cacheKey, instruments)
+			hits, candidates = meta.ageSplit(cacheKey, instruments)
 		}
 		satisfied := make(map[string]struct{}, len(instruments))
 		for _, id := range hits {
@@ -214,7 +214,7 @@ func NewAgeProbe(client upstream.Client, spaceID string, resolved Resolved, n in
 			}
 		}
 		if meta != nil {
-			meta.ageRecord(ctx, cacheKey, passed)
+			meta.ageRecord(cacheKey, passed)
 		}
 		if len(satisfied) == 0 {
 			// 候选全部不满足时，确认窗口内整个数据集是否有数据：一行都没有说明是历史缺口（停机、维护），

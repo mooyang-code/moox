@@ -72,7 +72,7 @@
                 :enabled="record.enabled"
                 :health="record.health"
                 :trial="isTrialInstance(record)"
-                :pending-seed="isPendingSeedInstance(record, historySeeds)" />
+                :pending-seed="Boolean(record.pending_reason)" />
               <div v-if="isTrialInstance(record)" class="cell-sub">
                 <a-link @click="openConfirm(record)">确认实盘</a-link>
               </div>
@@ -139,7 +139,6 @@ import FactorTaskLinks from "@/views/strategy/components/factor-task-links.vue";
 import { listLogicalAccounts } from "@/api/trade";
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { getCollectorStatus, type HistorySeed } from "@/api/collector/runtime-status";
 import type { StrategyInstance } from "@/api/strategy-types";
 import { useSpaceStore } from "@/store/modules/space";
 import { useStrategyStore } from "@/store/modules/strategy";
@@ -154,7 +153,6 @@ import { STRATEGY_TASKS_ROUTE, detailLink, normalizeTaskTab } from "@/views/stra
 import {
   buildRunningQuery,
   emptyKind,
-  isPendingSeedInstance,
   isTrialInstance,
   listKey,
   parseRunningQuery,
@@ -179,7 +177,6 @@ const instanceList = useInstanceList();
 const spaceStore = useSpaceStore();
 const logicalNames = ref<Record<string, string>>({});
 let logicalNamesRequestId = 0;
-let unmounted = false;
 async function loadLogicalNames() {
   const spaceId = spaceStore.selectedSpaceId;
   const requestId = ++logicalNamesRequestId;
@@ -217,21 +214,8 @@ function go(next: Partial<RunningState>, mode: "push" | "replace" = "replace") {
   const target = { name: ROUTE_NAME, query: buildRunningQuery({ ...state.value, ...next }) };
   return mode === "push" ? router.push(target) : router.replace(target);
 }
-// 本空间的历史补齐记录：只用来判断“待生效”，取不到就当没有。
-const historySeeds = ref<HistorySeed[]>([]);
-async function loadHistorySeeds() {
-  const spaceId = spaceStore.selectedSpaceId;
-  if (!spaceId) return;
-  try {
-    const rsp = await getCollectorStatus(spaceId);
-    if (!unmounted) historySeeds.value = rsp.history_seeds || [];
-  } catch {
-    if (!unmounted) historySeeds.value = [];
-  }
-}
 async function refresh(background = false) {
   loadedKey = listKey(state.value);
-  void loadHistorySeeds();
   const { strategyId, enabled, page } = state.value;
   try {
     await instanceList.loadInstances(
@@ -343,7 +327,6 @@ onMounted(() => {
   if (spaceStore.selectedSpaceId) void Promise.all([refresh(), loadCatalog(), loadLogicalNames()]);
 });
 onBeforeUnmount(() => {
-  unmounted = true;
   logicalNamesRequestId += 1;
 });
 // URL 变化（查询、翻页、前进后退）：同步草稿；只有列表条件变了才重新读取，打开抽屉不触发读取。

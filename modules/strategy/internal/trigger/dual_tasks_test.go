@@ -451,13 +451,16 @@ func TestDualTasksFreezesHeldSwapWhenSwapUnavailable(t *testing.T) {
 	}
 }
 
-// 全部市场都不可用：整期按原因跳过。
+// 全部市场都不可用：整期 market_failed，说明里列出每个市场各自的原因。
 func TestDualTasksWhenEveryMarketSkipped(t *testing.T) {
 	world := ucBase("{select: both, prefer: swap}")
 	world.skipped = map[string]bool{"spot": true, "swap": true}
 	decision, _ := evaluateDual(t, world)
-	if decision.Status != engine.StatusSkipped || decision.SkipReason != readiness.ReasonFactorSkipped {
+	if decision.Status != engine.StatusSkipped || decision.SkipReason != upstream.SkipMarketFailed {
 		t.Fatalf("全部市场都不可用应整期跳过：%+v", decision)
+	}
+	if note := strings.Join(decision.Summary.Notes, "；"); !strings.Contains(note, "spot市场：") || !strings.Contains(note, "swap市场：") {
+		t.Fatalf("说明里要有两个市场各自的原因：%v", decision.Summary.Notes)
 	}
 }
 

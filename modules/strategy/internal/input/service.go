@@ -119,7 +119,7 @@ func (s Service) bindAndResolve(ctx context.Context, instanceID, spaceID string,
 	if !tuned {
 		return resolved, nil
 	}
-	// 参数提交给每个主帧任务（现货加永续时两个任务都关联、提交同一份参数；写了 factor_params 的策略没有参考市场），附加来源的任务只读不关联。
+	// 参数提交给每个主帧任务（现货加永续时两个任务都关联、提交同一份参数），附加来源的任务只读不关联。
 	for _, key := range keys {
 		if source, _ := dsl.SplitTaskKey(key); source != "" {
 			continue
@@ -181,7 +181,7 @@ func CheckRegisteredMarkets(ctx context.Context, tasks map[string]string, market
 	return nil
 }
 
-// TaskIDs 返回实例登记的全部因子任务：先是主帧与参考市场（按现货、永续、股票的先后），再是附加来源（按任务键）。
+// TaskIDs 返回实例登记的全部因子任务：先是主帧（按现货、永续、股票的先后），再是附加来源（按任务键）。
 func TaskIDs(tasks map[string]string) []string {
 	ids := make([]string, 0, len(tasks))
 	for _, market := range []string{dsl.MarketSpot, dsl.MarketSwap, dsl.MarketEquity} {
@@ -256,7 +256,7 @@ func (s Service) ReplayWindow(ctx context.Context, spaceID string, resolved Reso
 		}
 		generations[key] = view.Generation
 	}
-	// 附加来源与参考市场不截断区间，只记下提交时的索引代次。
+	// 附加来源不截断区间，只记下提交时的索引代次。
 	for key, task := range resolved.AllTaskBindings() {
 		if _, main := generations[key]; main {
 			continue
@@ -272,7 +272,7 @@ func (s Service) ReplayWindow(ctx context.Context, spaceID string, resolved Reso
 
 // ComputeReplayWindow 是“因子现算”来源的提交校验：主帧不读 View，不按 View 的覆盖范围校验起点或截断终点（可回放的各期
 // 由因子引擎按本地数据在回放开始时给出），只把终点截到 now 时最近一根已收盘的 bar 之前（它可能还没同步到因子机本地，与
-// View 来源一样不回放最新一根）。返回截断后的终点、各任务键的活动索引代次（附加来源与参考市场执行时仍读 View；主帧任务
+// View 来源一样不回放最新一根）。返回截断后的终点、各任务键的活动索引代次（附加来源执行时仍读 View；主帧任务
 // 只登记，不再按它复查），以及主帧的序列数（数据集的标的数 × 市场数，用来估算单步大小）。
 func (s Service) ComputeReplayWindow(ctx context.Context, spaceID string, resolved Resolved, start, end, now time.Time) (time.Time, map[string]string, int, error) {
 	if s.Client == nil {

@@ -21,7 +21,7 @@ func init() {
 
 	createInstanceFlags := []rpcFlag{
 		reqFlag("strategy-id", "instance.strategy_id", "策略定义 ID"),
-		mapFlag("factor-task", "instance.factor_tasks", "关联的因子计算任务，写成 市场=任务 ID，可重复：现货、永续策略各给一个（spot=…、swap=…，两个市场都用时两个都要给），股票策略 equity=…；DSL 写了 market.reference 时再给参考市场的任务（如 spot=…）；DSL 写了 sources 时按 来源名:市场=任务 ID 给每个来源绑定任务（如 daily:swap=…，市场与主帧的任务一一对应）；任务要是本空间里运行中的任务（启用时核对），一个任务可以被多个实例引用；DSL 写了 factor_params 的实例启用时独占关联主帧任务：创建时不检查，主帧任务已关联到别的实例时启用被拒；创建后不能改"),
+		mapFlag("factor-task", "instance.factor_tasks", "关联的因子计算任务，写成 市场=任务 ID，可重复：现货、永续策略各给一个（spot=…、swap=…，两个市场都用时两个都要给），股票策略 equity=…；DSL 写了 sources 时按 来源名:市场=任务 ID 给每个来源绑定任务（如 daily:swap=…，市场与主帧的任务一一对应）；任务要是本空间里运行中的任务（启用时核对），一个任务可以被多个实例引用；DSL 写了 factor_params 的实例启用时独占关联主帧任务：创建时不检查，主帧任务已关联到别的实例时启用被拒；创建后不能改"),
 		strFlag("logical-account-id", "instance.logical_account_id", "挂载的逻辑账户；不挂＝观察实例，只算目标不下单"),
 		strFlag("instance-id", "instance.instance_id", "实例 ID；不给由服务端生成，重试创建时带上同一个 ID 保持幂等"),
 		boolFlag("enable", "instance.enabled", "创建后立即启用；不加则创建后停用，确认无误再 enable"),
@@ -30,7 +30,7 @@ func init() {
 		reqFlag("instance-id", "instance.instance_id", "实例 ID"),
 		reqFlag("strategy-id", "instance.strategy_id", "改绑到这个策略定义"),
 		strFlag("logical-account-id", "instance.logical_account_id", "挂载的逻辑账户；留空表示观察实例（整体替换）"),
-		mapFlag("factor-task", "instance.factor_tasks", "可省略；给了就必须与现有的一致（因子任务创建时写定，含参考市场与 来源名:市场 的任务），写法同 create"),
+		mapFlag("factor-task", "instance.factor_tasks", "可省略；给了就必须与现有的一致（因子任务创建时写定，含 来源名:市场 的任务），写法同 create"),
 	}
 	registerRPCSpecs(
 		rpcSpec{Path: []string{"strategy", "list"}, Short: "列出策略定义", Service: strategyMgr, Method: "ListStrategies", NoSpace: true, Page: rpcPageSize},
@@ -38,7 +38,7 @@ func init() {
 			Flags: []rpcFlag{reqFlag("strategy-id", "strategy_id", "策略 ID")}},
 		// 不给因子任务时只做 DSL 语法与策略池校验，服务端不要空间；给了才按空间解析任务并试算。
 		rpcSpec{Path: []string{"strategy", "validate"}, Short: "试算策略 DSL（不落库）", Service: strategyMgr, Method: "ValidateStrategy", SpaceRequiredBy: "factor_tasks",
-			Flags: []rpcFlag{fileFlag("dsl-file", "dsl_yaml", "策略 DSL YAML 文件；- 为标准输入", true), mapFlag("factor-task", "factor_tasks", "用这些因子任务校验列引用并试算，写成 市场=任务 ID，可重复（混合市场策略给 spot= 和 swap= 两个；参考市场的任务按市场给；附加来源写 来源名:市场=任务 ID）")}},
+			Flags: []rpcFlag{fileFlag("dsl-file", "dsl_yaml", "策略 DSL YAML 文件；- 为标准输入", true), mapFlag("factor-task", "factor_tasks", "用这些因子任务校验列引用并试算，写成 市场=任务 ID，可重复（混合市场策略给 spot= 和 swap= 两个；附加来源写 来源名:市场=任务 ID）")}},
 		rpcSpec{Path: []string{"strategy", "create"}, Short: "创建策略定义（DSL 写在 --dsl-file 里，写法见 skill 的 strategy-dsl）", Service: strategyMgr, Method: "CreateStrategy", NoSpace: true,
 			Flags: []rpcFlag{fileFlag("dsl-file", "strategy.dsl_yaml", "策略 DSL YAML 文件；- 为标准输入", true), strFlag("strategy-id", "strategy.strategy_id", "策略 ID；不给由服务端生成"), strFlag("name", "strategy.name", "策略名称")}},
 		rpcSpec{Path: []string{"strategy", "update"}, Short: "修改策略定义（引用它的实例要先停用）", Service: strategyMgr, Method: "UpdateStrategy", NoSpace: true,
@@ -69,7 +69,7 @@ func init() {
 
 		rpcSpec{Path: []string{"strategy", "replay", "start"}, Short: "开始一次策略历史回放（支持现货、永续与混合市场）", Service: strategyMgr, Method: "StartReplay",
 			Flags: []rpcFlag{strFlag("strategy-id", "strategy_id", "策略 ID"), fileFlag("dsl-file", "dsl_yaml", "不落库的策略 DSL 文件", false),
-				mapFlag("factor-task", "factor_tasks", "读取的因子计算任务，写成 市场=任务 ID，可重复：现货、永续策略各给一个（spot=…、swap=…，混合市场两个都要给），股票策略 equity=…；参考市场的任务按市场给，附加来源写 来源名:市场=任务 ID；从实例发起时可省略（读实例关联的任务）"),
+				mapFlag("factor-task", "factor_tasks", "读取的因子计算任务，写成 市场=任务 ID，可重复：现货、永续策略各给一个（spot=…、swap=…，混合市场两个都要给），股票策略 equity=…；附加来源写 来源名:市场=任务 ID；从实例发起时可省略（读实例关联的任务）"),
 				instantFlag("from", "start_time", "起点（RFC3339）", true), instantFlag("to", "end_time", "终点（RFC3339）", true),
 				{Name: "spot-fee-bps", Field: "spot_fee_bps", Kind: rpcFloat, Usage: "现货与股票的单边费率（基点）"}, {Name: "swap-fee-bps", Field: "swap_fee_bps", Kind: rpcFloat, Usage: "永续的单边费率（基点）"},
 				{Name: "slippage-bps", Field: "slippage_bps", Kind: rpcFloat, Usage: "滑点（基点，0～200）：成交价在收盘价上按方向加减这个比例，买入上浮、卖出下浮；不写为 0"},

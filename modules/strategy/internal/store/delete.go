@@ -61,14 +61,6 @@ const (
 			WHERE json_extract(task.value, '$.factor_task_id') IN (SELECT value FROM json_each(?))
 		)))
 		ORDER BY c_replay_id`
-	// sqlDeleteViewsAgePassedBatch 分批删除一组 View（JSON 数组参数）的年龄探针记录。
-	sqlDeleteViewsAgePassedBatch = `
-		DELETE FROM t_strategy_age_passed
-		WHERE rowid IN (
-			SELECT rowid FROM t_strategy_age_passed
-			WHERE c_space_id = ? AND c_dataset_id IN (SELECT value FROM json_each(?))
-			LIMIT ?
-		)`
 )
 
 // instanceBatchedDeletes 是按实例 ID 分批删除的大明细子表，顺序满足外键（结果明细在结果之前，回放明细在回放之前）。
@@ -100,17 +92,13 @@ func (s *Store) ActiveReplaysOfInstance(ctx context.Context, instanceID, spaceID
 	return ids, err
 }
 
-// DeleteInstance 删除已停用的实例在策略库里的全部记录：先分批短事务清理大明细子表与按 View 存的年龄探针，
+// DeleteInstance 删除已停用的实例在策略库里的全部记录：先分批短事务清理大明细子表，
 // 再在最终短事务里删掉剩余小表与实例主行，避免单写连接上的大事务长时间锁库。
 // 实例不存在返回 ErrNotFound；实例已启用或在删除过程中被启用时拒绝删除。
-func (s *Store) DeleteInstance(ctx context.Context, instanceID, spaceID string, datasetIDs []string) error {
+func (s *Store) DeleteInstance(ctx context.Context, instanceID string) error {
 	instanceID = strings.TrimSpace(instanceID)
 	if instanceID == "" {
 		return errors.New("实例 ID 不能为空")
-	}
-	views, err := json.Marshal(append([]string{}, datasetIDs...))
-	if err != nil {
-		return err
 	}
 	current, err := readInstance(s.db.WithContext(ctx), instanceID)
 	if err != nil {
@@ -126,14 +114,6 @@ func (s *Store) DeleteInstance(ctx context.Context, instanceID, spaceID string, 
 	for _, statement := range instanceBatchedDeletes {
 		if err := s.deleteStoppedInstanceBatchLoop(ctx, instanceID, batch, func(tx *gorm.DB) (int64, error) {
 			res := tx.Exec(statement, instanceID, batch)
-			return res.RowsAffected, res.Error
-		}); err != nil {
-			return err
-		}
-	}
-	if len(datasetIDs) > 0 {
-		if err := s.deleteStoppedInstanceBatchLoop(ctx, instanceID, batch, func(tx *gorm.DB) (int64, error) {
-			res := tx.Exec(sqlDeleteViewsAgePassedBatch, spaceID, string(views), batch)
 			return res.RowsAffected, res.Error
 		}); err != nil {
 			return err

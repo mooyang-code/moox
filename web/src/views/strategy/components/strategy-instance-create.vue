@@ -204,14 +204,7 @@ import {
   logicalAccountOptions,
   marketsToResolved
 } from "@/views/strategy/components/logical-account-options";
-import {
-  mainMarkets,
-  marketLabel,
-  requirementReferenceMarkets,
-  requirementTaskKeys,
-  splitTaskKey,
-  taskKeyLabel
-} from "@/views/strategy/market-mode";
+import { mainMarkets, marketLabel, requirementTaskKeys, splitTaskKey, taskKeyLabel } from "@/views/strategy/market-mode";
 import { useTaskRequirement } from "@/views/strategy/use-task-requirement";
 import { summarizeDSL } from "@/views/strategy/dsl";
 
@@ -265,11 +258,10 @@ const {
 const effectiveRequirement = computed(() => check_result.value?.requirement ?? requirement.value);
 // 定义写了 factor_params：启用时独占关联主帧任务，已关联到别的实例的主帧任务不能选。
 const tuned = computed(() => Boolean(effectiveRequirement.value?.tuned));
-// 要绑定的任务键：主帧市场、参考市场、附加来源（来源名:市场）；没写 market 时按选的市场拼出。
+// 要绑定的任务键：主帧市场、附加来源（来源名:市场）；没写 market 时按选的市场拼出。
 const taskKeys = computed(() => requirementTaskKeys(effectiveRequirement.value, form.single_market));
-// 主帧市场：不带来源、也不是参考市场的键；参考市场只用于 age_markets: all 的年龄判定。
+// 主帧市场：不带来源的键。
 const activeMarkets = computed(() => mainMarkets(effectiveRequirement.value, form.single_market));
-const referenceKeys = computed(() => requirementReferenceMarkets(effectiveRequirement.value, taskKeys.value));
 // 只列策略驱动且可交易市场包含策略输出市场的组合账户（A 股要开通了股票市场），已被其他实例占用的显示但不可选。
 const market = computed(() => (activeMarkets.value.length ? marketsToResolved(activeMarkets.value) : {}));
 const marketNames = computed(() => (activeMarkets.value.length ? activeMarkets.value.map(marketLabel).join("、") : "策略市场"));
@@ -285,14 +277,10 @@ watch(accountOptions, options => {
     accountCleared.value = true;
   }
 });
-// 主帧之外的任务键：参考市场与附加来源（来源名:市场）
-const extraKeys = computed(() => taskKeys.value.filter(key => splitTaskKey(key).source || referenceKeys.value.includes(key)));
+// 主帧之外的任务键：附加来源（来源名:市场）
+const extraKeys = computed(() => taskKeys.value.filter(key => splitTaskKey(key).source));
 const extraHint = computed(() => {
   const parts: string[] = [];
-  if (referenceKeys.value.length)
-    parts.push(
-      `参考市场 ${referenceKeys.value.map(marketLabel).join("、")} 的计算任务只用于 age_markets: all 的年龄判定，不参与选择与下单`
-    );
   const sources = requirement.value?.sources ?? [];
   if (sources.length)
     parts.push(
@@ -301,12 +289,11 @@ const extraHint = computed(() => {
   return parts.join("；") + "。";
 });
 function taskLabel(key: string) {
-  return referenceKeys.value.includes(key) ? `参考市场（${marketLabel(key)}）` : taskKeyLabel(key);
+  return taskKeyLabel(key);
 }
 function columnsHint(key: string) {
   const { source } = splitTaskKey(key);
   if (source) return `DSL 里写成 ${source}.列名`;
-  if (referenceKeys.value.includes(key)) return "只用于年龄判定";
   return "DSL 里直接写这些列名";
 }
 // 带可变成员的任务能不能选：只有附加来源的任务不能有可变成员，主帧任务都能选（不调参的实例只读可变成员的列）。

@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/engine"
-	"github.com/mooyang-code/moox/modules/strategy/internal/readiness"
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
 )
@@ -18,13 +17,13 @@ func ucLongShortDSL(mode string) string {
 	return "name: compare\nmarket: " + mode + "\nrules:\n  - id: l\n    type: rank\n    score: \"m\"\n    select: {top: 1}\n    weight: {total: 0.5}\n  - id: s\n    type: rank\n    side: short\n    score: \"m\"\n    select: {top: 1}\n    weight: {total: 0.5}\nportfolio: {leverage: 2, max_missing: 1}\n"
 }
 
-// spot/swap（选币市场是现货）：现货因子整体被跳过时没有候选池，整期 factor_skipped；现货因子在每个读行的币上都失败（整体失败）时整期
-// market_failed。两条路径的原因不同是设计如此（前者是就绪判断的原因，后者是输入装配判出的市场不可用）。
+// spot/swap（选币市场是现货）：现货因子整体被跳过、或现货因子在每个读行的币上都失败（整体失败）时都没有候选池，
+// SG2 起两条路径都由输入层一处判出，整期统一记 market_failed。
 func TestDualMatrixSelectionMarketUnavailable(t *testing.T) {
 	skipped := ucBase("{select: spot, prefer: swap}")
 	skipped.skipped["spot"] = true
-	if decision, _ := evaluateDual(t, skipped); decision.Status != engine.StatusSkipped || decision.SkipReason != readiness.ReasonFactorSkipped {
-		t.Fatalf("现货因子被跳过应整期 factor_skipped：%s(%s)", decision.Status, decision.SkipReason)
+	if decision, _ := evaluateDual(t, skipped); decision.Status != engine.StatusSkipped || decision.SkipReason != upstream.SkipMarketFailed {
+		t.Fatalf("现货因子被跳过应整期 market_failed：%s(%s)", decision.Status, decision.SkipReason)
 	}
 	failed := ucBase("{select: spot, prefer: swap}")
 	failed.failed["spot"] = []string{"A", "B", "C", "X"}
