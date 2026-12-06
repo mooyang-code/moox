@@ -603,15 +603,16 @@ func (h *Handler) loadInput(ctx context.Context, p *periodContext, key string, r
 }
 
 // advanceState 对不发目标的迟到周期（追赶、有效期已过）求值并只记录推进后的规则状态，记为 skipped(reason)。
-// 求值没有给出 ok 决策时与原来一致，只记 skipped(reason)：本期没有可用输入（市场不可用等）也按 expired/catchup 记，
-// 输入层给出的原因附在明细里，与就绪判断没过时的记录口径一致（普通策略与策略池同一个原因码）。
+// 求值没有给出 ok 决策时只记 skipped：原因码按 lateSkipReason 定（数据类原因统一记 expired/catchup，
+// 普通策略与策略池一个口径）。
 func (h *Handler) advanceState(ctx context.Context, p *periodContext, ready mergedReadiness, reason, detail string) error {
 	decision, loaded, skip, err := h.evaluate(ctx, p, ready)
 	if err != nil {
 		return err
 	}
 	if skip != nil {
-		return h.commitSkipped(ctx, p, reason, detail+"（"+skip.Reason+"："+skip.Detail+"）")
+		lateReason, lateDetail := lateSkipReason(reason, detail, skip.Reason, skip.Detail)
+		return h.commitSkipped(ctx, p, lateReason, lateDetail)
 	}
 	if decision == nil {
 		return nil
@@ -619,11 +620,34 @@ func (h *Handler) advanceState(ctx context.Context, p *periodContext, ready merg
 	return h.commitStateOnly(ctx, p, *decision, loaded, reason, detail)
 }
 
+// lateSkipReason 决定迟到周期（有效期已过 expired、恢复追赶 catchup）落库的原因码与说明：
+//   - 需要人工处理的原因（配置错误、历史不足、同一标的多个序列、因子定义已变）保留自己的原因码，
+//     记成 catchup/expired 会让实例的 degraded 与模块健康失败都看不见；
+//   - 其余数据类原因（本期没有可用的市场、守门跳过等本来就会自动恢复的）统一记 expired/catchup，
+//     本来的原因写进说明。普通策略与策略池同一个口径，不会一边记 market_failed、一边记 catchup。
+func lateSkipReason(late, lateDetail, actual, actualDetail string) (string, string) {
+	if degradingReasons[actual] {
+		if actualDetail != "" {
+			return actual, actualDetail
+		}
+		return actual, lateDetail
+	}
+	if actual == "" {
+		return late, lateDetail
+	}
+	note := actual
+	if actualDetail != "" {
+		note += "：" + actualDetail
+	}
+	return late, lateDetail + "（" + note + "）"
+}
+
 // commitStateOnly 把一次求值只当作状态推进写成 skipped(reason)：不带目标、不投递，推进后的规则状态与这条记录同事务写进实例的状态行。
-// 决策不是 ok（守门跳过）时只记 skipped(reason)。
+// 决策不是 ok（守门跳过、策略池全员没通过）时不写状态行，只记 skipped，原因码按 lateSkipReason 定。
 func (h *Handler) commitStateOnly(ctx context.Context, p *periodContext, decision engine.Decision, loaded input.Loaded, reason, detail string) error {
 	if decision.Status != engine.StatusOK {
-		return h.commitSkipped(ctx, p, reason, detail)
+		lateReason, lateDetail := lateSkipReason(reason, detail, decision.SkipReason, "")
+		return h.commitSkipped(ctx, p, lateReason, lateDetail)
 	}
 	// 这一期确实求值出了新状态，要随记录写进状态行：先序列化，再把决策转成 skipped（buildResult 对 skipped 的决策不写状态行）。
 	state, err := json.Marshal(decision.State)

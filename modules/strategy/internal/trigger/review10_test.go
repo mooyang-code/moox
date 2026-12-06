@@ -79,6 +79,24 @@ func TestCatchupPeriodWithoutUsableMarketRecordsCatchup(t *testing.T) {
 	}
 }
 
+// 要人工处理的原因不被 catchup 吞掉：配置错误、历史不足这类记成 catchup 就看不到实例 degraded 与模块失败了，
+// 所以它们在追赶期仍按自己的原因码落库。
+func TestCatchupPeriodKeepsReasonsThatNeedAttention(t *testing.T) {
+	for _, reason := range []string{upstream.SkipConfigError, upstream.SkipHistoryInsufficient} {
+		h := newHarness(t, rankDSL, nil)
+		h.handler.Gate = func(string) Mode { return ModeCatchup }
+		h.loader.errs = []error{&upstream.SkipError{Reason: reason, Detail: "测试"}}
+		h.now = barStart(2).Add(time.Hour)
+		expectAck(t, h.deliver(2))
+		if got := h.resultAt(2); got.Status != store.StatusSkipped || got.SkipReason != reason {
+			t.Fatalf("追赶期的 %s 应按自己的原因落库：%+v", reason, got)
+		}
+		if instance, _ := h.repo.GetInstance(context.Background(), "i1"); instance.Health != store.HealthDegraded {
+			t.Fatalf("追赶期的 %s 仍要标记 degraded：%s", reason, instance.Health)
+		}
+	}
+}
+
 // 有效期已过的迟到周期同样如此：原因码记 expired，输入层的 market_failed 只出现在说明里。
 func TestExpiredPeriodWithoutUsableMarketRecordsExpired(t *testing.T) {
 	h := newHarness(t, rankDSL, nil)
