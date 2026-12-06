@@ -17,6 +17,7 @@ import (
 	"github.com/mooyang-code/moox/modules/logcenter/internal/storage"
 	logcenterpb "github.com/mooyang-code/moox/modules/logcenter/proto/logcentergen"
 	"github.com/mooyang-code/moox/packages/dataformat"
+	"github.com/mooyang-code/moox/packages/gatewayclient/deployenv"
 	"github.com/mooyang-code/moox/packages/healthz"
 	"github.com/mooyang-code/moox/packages/report"
 	"github.com/mooyang-code/moox/packages/report/logsink"
@@ -173,7 +174,7 @@ func Run(ctx context.Context, cfg Config, build BuildInfo) (err error) {
 		reporter.SetReadiness(healthz.Readiness(state.Snapshot))
 		reportCtx, stopReport := context.WithCancel(ctx)
 		defer stopReport()
-		go connectReportGateway(reportCtx, reportGatewayEnvFromOS(), dialReportGateway)
+		go connectReportGateway(reportCtx, deployenv.EnvFromOS(), reportGatewayRetry, dialReportGateway, report.UseGateway)
 		go reporter.Run(reportCtx)
 	}
 

@@ -8,6 +8,7 @@
 目标网关用这台主机登记的公钥验签，并核对这个组件确实部署在这台主机上。目录缓存写入调用方提供的数据目录下的 `gatewayclient/directory.json`。
 `Validate` 只检查公开字段，离线命令可以在没有主机 ID 时载入配置；`OpenInternal` 要求完整。客户端由进程或命令持有并在退出时关闭。
 因子引擎、归档 worker 也走这个入口：它们是普通调用方，用因子机的主机密钥直连存储机与控制机的主机网关。
+常驻组件发日志与指标上报用的客户端不读配置文件，按部署渲染进环境文件的变量建：子包 `deployenv`（`EnvFromOS`、`Validate`、`Dial`；Internal 模式、本机主机签名私钥、连本机网关），logship 与不引入 logship 的日志中心共用，它没有 init 副作用。
 
 外部身份（`scf-collector`）使用 `ExternalFileConfig`，再调用 `OpenExternal(配置文件路径)`；`key_file` 是这个身份自己的私钥，相对配置文件解析，也支持绝对路径。
 逐方法权限取自组件目录。

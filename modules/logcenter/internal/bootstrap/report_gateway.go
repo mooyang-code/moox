@@ -2,15 +2,10 @@ package bootstrap
 
 import (
 	"context"
-	"fmt"
-	"os"
-	"strings"
 	"time"
 
-	"github.com/mooyang-code/moox/packages/gatewayauth"
 	"github.com/mooyang-code/moox/packages/gatewayclient"
-	"github.com/mooyang-code/moox/packages/report"
-	"trpc.group/trpc-go/trpc-go/codec"
+	"github.com/mooyang-code/moox/packages/gatewayclient/deployenv"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -20,67 +15,41 @@ const (
 	reportGatewayLogEvery = time.Minute
 )
 
-// reportGatewayEnv 是建网关客户端要用的部署环境变量（部署渲染给每个组件都写了）。
-type reportGatewayEnv struct {
-	component, host, keyFile, caFile, localAddress string
+// reportClient 是建好的网关客户端（*gatewayclient.Client），测试里替换。
+type reportClient interface {
+	gatewayclient.Invoker
+	Close() error
 }
 
-func reportGatewayEnvFromOS() reportGatewayEnv {
-	get := func(name string) string { return strings.TrimSpace(os.Getenv(name)) }
-	return reportGatewayEnv{
-		component: get("MOOX_SERVICE_NAME"), host: get("MOOX_NODE_ID"),
-		keyFile: get("MOOX_HOST_KEY_FILE"), caFile: get("MOOX_CA_FILE"), localAddress: get("MOOX_GATEWAY_LOCAL_ADDRESS"),
-	}
-}
+// dialReportGateway 按部署环境变量建网关客户端，配置与 logship 相同（都用 deployenv）。
+func dialReportGateway(env deployenv.Env) (reportClient, error) { return deployenv.Dial(env) }
 
-func (e reportGatewayEnv) complete() bool {
-	return e.component != "" && e.host != "" && e.keyFile != "" && e.caFile != ""
-}
-
-// dialReportGateway 建日志中心发指标上报用的网关客户端。logcenter 不引入 logship（自己的日志直接写本地），
-// 其余组件的指标上报用 logship 建的客户端；这里的配置与 logship.Dial 相同（Internal 模式、本机主机签名私钥、连本机主机网关），改一处要同步另一处。
-func dialReportGateway(env reportGatewayEnv) (*gatewayclient.Client, error) {
-	key, err := gatewayauth.ReadSigningKey(env.keyFile)
-	if err != nil {
-		return nil, fmt.Errorf("读本机签名私钥：%w", err)
-	}
-	return gatewayclient.New(gatewayclient.Config{
-		Mode:          gatewayclient.Internal,
-		Credentials:   gatewayauth.Credentials{Caller: env.component, Host: env.host, Key: key},
-		LocalHostID:   env.host,
-		LocalAddress:  env.localAddress,
-		CAFile:        env.caFile,
-		Serialization: codec.SerializationTypePB,
-	})
-}
-
-// connectReportGateway 反复建发指标上报用的网关客户端，建成后交给 report.UseGateway，ctx 结束时关掉。
-// 本机网关还没起来等建不成时每 5 秒重试；部署环境变量不全（本机运行）时只记一条日志，指标不上报。
-func connectReportGateway(ctx context.Context, env reportGatewayEnv, dial func(reportGatewayEnv) (*gatewayclient.Client, error)) {
-	if !env.complete() {
-		log.Warn("缺少部署环境变量（MOOX_SERVICE_NAME、MOOX_NODE_ID、MOOX_HOST_KEY_FILE、MOOX_CA_FILE），日志中心的指标不上报")
+// connectReportGateway 反复建发指标上报用的网关客户端，建成后交给 useGateway（report.UseGateway）。logcenter 不引入 logship
+// （自己的日志直接写本地），所以客户端自己建。交进去的客户端归整个进程、之后不再关闭（与 logship 相同）：report.UseGateway
+// 只认第一次交进来的那个、不可替换，在这里关掉会让进程级的上报客户端永久失效；没被采用（本进程已经有了）的当场关掉。
+// 本机网关还没起来等建不成时每 5 秒重试，ctx 结束就停；部署环境变量不全（本机运行）时只记一条日志，指标不上报。
+func connectReportGateway(ctx context.Context, env deployenv.Env, interval time.Duration, dial func(deployenv.Env) (reportClient, error), useGateway func(gatewayclient.Invoker) bool) {
+	if err := env.Validate(); err != nil {
+		log.Warnf("%v，日志中心的指标不上报", err)
 		return
 	}
 	var reported time.Time
 	for {
 		client, err := dial(env)
 		if err == nil {
-			if !report.UseGateway(client) {
+			if !useGateway(client) {
 				_ = client.Close()
-				return
 			}
-			<-ctx.Done()
-			_ = client.Close()
 			return
 		}
 		if now := time.Now(); now.Sub(reported) >= reportGatewayLogEvery {
 			reported = now
-			log.Warnf("建指标上报用的网关客户端失败，%s 后重试：%v", reportGatewayRetry, err)
+			log.Warnf("建指标上报用的网关客户端失败，%s 后重试：%v", interval, err)
 		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(reportGatewayRetry):
+		case <-time.After(interval):
 		}
 	}
 }
