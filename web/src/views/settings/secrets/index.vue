@@ -300,6 +300,7 @@ import { canTestConnection, isReadonlySecret } from "@/components/trade-inspecti
 import { defaultPagination } from "@/views/data/shared/metadata-utils";
 import { formatInstant } from "@/utils/time-zone";
 import { buildExchangeExtra, exchangeEnvironmentDisplay, parseExchangeExtra, type ExchangeExtraState } from "./exchange-extra";
+import { extraConfigError } from "./extra-config";
 import { secretDeleteText, secretToggleText } from "./secret-actions";
 import { MIN_PASSPHRASE_LENGTH, exportFileName, importSummary, passphraseError, saveTextFile } from "./secret-transfer";
 
@@ -485,17 +486,17 @@ async function submit(): Promise<boolean> {
       hasPassphrase: exchangeExtra.hasPassphrase,
       other: exchangeExtra.other
     });
-  } else if (extraConfig) {
-    // 非交易所类别沿用 JSON 文本校验
-    try {
-      JSON.parse(extraConfig);
-    } catch {
-      Message.warning("额外配置不是有效的 JSON 格式");
+  } else {
+    // 非交易所类别：额外配置留空或是 JSON 对象
+    const problem = extraConfigError(extraConfig);
+    if (problem) {
+      Message.warning(problem);
       return false;
     }
   }
   try {
     if (editing.value) {
+      // 整体更新：除密钥值外各字段都按表单写入，描述、标识清空即清空；密钥值留空表示不修改。
       await updateSecret({
         secret_id: form.secret_id,
         name: form.name,

@@ -148,35 +148,21 @@ func (s *Service) allSecrets(ctx context.Context) ([]model.Secret, error) {
 // importRecord 校验迁移包里的一个秘钥并转成待写入的记录；不合法时返回原因。
 func importRecord(item bundleSecret) (*model.Secret, string) {
 	record := &model.Secret{
-		SecretID: strings.TrimSpace(item.SecretID), Name: strings.TrimSpace(item.Name), Description: item.Description,
+		SecretID: strings.TrimSpace(item.SecretID), Name: item.Name, Description: item.Description,
 		Category: item.Category, Provider: item.Provider, SecretType: item.SecretType, KeyID: item.KeyID,
 		SecretValue: item.SecretValue, ExtraConfig: item.ExtraConfig, Status: item.Status,
 	}
 	switch {
-	case record.Name == "":
-		return nil, "名称为空"
 	case record.SecretValue == "":
 		return nil, "秘钥值为空"
 	case isMaskedSecret(record.SecretValue):
 		return nil, "秘钥值是脱敏后的值"
-	case !validCategories[record.Category]:
-		return nil, "分类无效"
-	case record.SecretType != "" && !validSecretTypes[record.SecretType]:
-		return nil, "类型无效"
-	case record.Status != "" && record.Status != "active" && record.Status != "inactive":
-		return nil, "状态无效"
+	}
+	if err := normalizeSecret(record); err != nil {
+		return nil, err.Error()
 	}
 	if record.SecretID == "" {
 		record.SecretID = dao.GenerateSecretID()
-	}
-	if record.SecretType == "" {
-		record.SecretType = "api_key"
-	}
-	if record.Status == "" {
-		record.Status = "active"
-	}
-	if strings.TrimSpace(record.ExtraConfig) == "" {
-		record.ExtraConfig = "{}"
 	}
 	return record, ""
 }

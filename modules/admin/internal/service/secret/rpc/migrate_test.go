@@ -166,13 +166,14 @@ func TestImportSecretsReportsInvalidItems(t *testing.T) {
 		{SecretID: "sec_cat", Name: "BadCategory", Category: "nope", SecretValue: "v"},
 		{Name: "NoID", Category: "other", SecretValue: "v"},
 		{SecretID: "eb-admin", Name: "EventBus", Category: "eventbus", Provider: "moox_eventbus", KeyID: "eventbus_internal_admin", SecretValue: "t"},
+		{SecretID: "sec_extra", Name: "BadExtra", Category: "other", SecretValue: "v", ExtraConfig: `["not","object"]`},
 	}, testPassphrase, time.Now())
 	require.NoError(t, err)
 	target := newMemSecrets()
 	rsp, err := NewService(target).ImportSecrets(userCtx(), &pb.ImportSecretsReq{Bundle: bundle, Passphrase: testPassphrase})
 	require.NoError(t, err)
 	require.EqualValues(t, 2, rsp.GetCreated())
-	require.Equal(t, []string{"Masked：秘钥值是脱敏后的值", "BadCategory：分类无效", "EventBus：分类无效"}, rsp.GetFailed())
+	require.Equal(t, []string{"Masked：秘钥值是脱敏后的值", "BadCategory：秘钥分类无效", "EventBus：秘钥分类无效", "BadExtra：extra_config 不是 JSON 对象"}, rsp.GetFailed())
 	require.Len(t, target.byID, 2)
 	require.Contains(t, target.byID, "sec_ok")
 	for id, record := range target.byID {
