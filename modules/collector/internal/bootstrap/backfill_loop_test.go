@@ -17,6 +17,8 @@ func TestBackfillLoopFollowsLifecycleStagesAndManualPauses(t *testing.T) {
 	stageVal.Store(lifecycle.StagePaused)
 
 	var mu sync.Mutex
+	// afterRuns 是一轮补采结束后的回调次数：中1 用它请求推进生命周期（补齐后立刻放行，不等周期刷新）。
+	afterRuns := &runCounter{}
 	manual := map[string]bool{"stockcn": true}
 	spaces := []string{"crypto", "stockcn"}
 	var hits []string
@@ -44,6 +46,7 @@ func TestBackfillLoopFollowsLifecycleStagesAndManualPauses(t *testing.T) {
 			hits = append(hits, spaceID)
 			mu.Unlock()
 		},
+		AfterRun:       afterRuns.Add,
 		SyncInterval:   20 * time.Millisecond,
 		RunInterval:    25 * time.Millisecond,
 		ResumeInterval: 15 * time.Millisecond,
@@ -65,6 +68,7 @@ func TestBackfillLoopFollowsLifecycleStagesAndManualPauses(t *testing.T) {
 	// StagePaused：不跑任何补采。
 	time.Sleep(60 * time.Millisecond)
 	require.Zero(t, count())
+	require.Zero(t, afterRuns.load(), "不跑补采时也不请求推进生命周期")
 
 	// StageResuming：跑整轮补采，跳过手工暂停的 stockcn。
 	stageVal.Store(lifecycle.StageResuming)
@@ -76,6 +80,7 @@ func TestBackfillLoopFollowsLifecycleStagesAndManualPauses(t *testing.T) {
 	}
 	hits = nil
 	mu.Unlock()
+	require.NotZero(t, afterRuns.load(), "每跑完一轮补采都请求推进一次生命周期")
 
 	// StageRunning：同样跑整轮，仍跳过手工暂停的 stockcn。
 	stageVal.Store(lifecycle.StageRunning)
@@ -106,3 +111,11 @@ func TestBackfillLoopFollowsLifecycleStagesAndManualPauses(t *testing.T) {
 		t.Fatal("backfillLoop did not stop cleanly")
 	}
 }
+
+// runCounter 数回调次数（补采协程里调用，要带锁）。
+type runCounter struct {
+	n atomic.Int64
+}
+
+func (c *runCounter) Add()        { c.n.Add(1) }
+func (c *runCounter) load() int64 { return c.n.Load() }

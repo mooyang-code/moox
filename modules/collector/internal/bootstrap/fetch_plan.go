@@ -234,9 +234,15 @@ func registerFetchPlanManager(cfg *Config, dbm *store.Store, process *Runtime, r
 	if !process.launch(func() { refreshRunningAvoid(process.ctx, strategies, managed, backfiller) }) {
 		return fmt.Errorf("collector runtime is closing")
 	}
+	// 恢复追赶的补采分块在下面这一轮里跑完，补完立刻请求推进一次生命周期，采集就不用等下一次周期刷新才自行放行。
+	refresher := newLifecycleRefresher(life)
+	if !process.launch(func() { refresher.Run(process.ctx) }) {
+		return fmt.Errorf("collector runtime is closing")
+	}
 	backfills := newBackfillLoop(backfillLoopConfig{
 		Spaces:       managed,
 		ManualPaused: dbm.FetchPlans().PausedSpaces,
+		AfterRun:     refresher.Soon,
 		Stage: func() lifecycle.Stage {
 			if life == nil {
 				return lifecycle.StageRunning
