@@ -45,9 +45,9 @@ func (c epochPeriodClock) bucketAt(t time.Time) (barclock.Bucket, error) {
 }
 
 // shift 把交易序号移动 n 根后取桶；n 根 bar 的总时长超出 time.Duration 可表示的范围时报错（例如回溯 20 万根日线），
-// 而不是算出一个荒唐的时刻。
+// 而不是算出一个荒唐的时刻。abs < 0 是 n 为 math.MinInt 时取绝对值本身溢出（−MinInt 还是 MinInt），一样算超界。
 func (c epochPeriodClock) shift(index int64, n int) (barclock.Bucket, error) {
-	if int64(absInt(n)) > math.MaxInt64/int64(c.period) {
+	if abs := int64(absInt(n)); abs < 0 || abs > math.MaxInt64/int64(c.period) {
 		return barclock.Bucket{}, fmt.Errorf("%d 根 %s 的 bar 超出可表示的时间范围", n, c.period)
 	}
 	return c.clock.BucketAtOrdinal(index + int64(n))

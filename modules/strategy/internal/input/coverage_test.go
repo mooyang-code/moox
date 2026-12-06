@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -250,6 +251,10 @@ func TestStockCalendarCachedAndOverflowChecked(t *testing.T) {
 	}
 	if _, err := period.AdvanceBarEnd(period.DefaultCalendar, "1d", barStart, -200000); err == nil {
 		t.Fatal("推进 20 万根日线超出时间范围，应报错")
+	}
+	// math.MinInt 根：取绝对值本身会溢出成负数，不能因此漏过超界判断（回溯的根数小于 2 时按“只要这一根”处理，不走换算）。
+	if _, err := period.AdvanceBarEnd(period.DefaultCalendar, "1d", barStart, math.MinInt); err == nil {
+		t.Fatal("推进 math.MinInt 根超出时间范围，应报错")
 	}
 }
 

@@ -332,7 +332,20 @@ func compareAt(t *testing.T, label string, old legacyClock, fresh periodClock, a
 	}
 }
 
-// 加密定长周期：各个周期在对齐的 bar 起点、bar 终点与期内任意时刻上，新旧实现完全一致。
+// compareClosedAt 只比对 trigger 时刻的 closed：未对齐的时刻在 fromStorageStart、floor、ceil 上是已写明的差异
+// （见 TestLegacyCompareCryptoUnalignedDiffersOnPurpose），但 closed 的入参本来就是任意时刻，必须一致。
+func compareClosedAt(t *testing.T, label string, old legacyClock, fresh periodClock, at time.Time) {
+	t.Helper()
+	where := fmt.Sprintf("%s closed(%s)", label, at.UTC().Format(time.RFC3339Nano))
+	oldClosed, oldErr := old.closed(at)
+	newClosed, newErr := fresh.closed(at)
+	if sameError(t, where, oldErr, newErr) {
+		sameBoundaries(t, where, oldClosed, newClosed)
+	}
+}
+
+// 加密定长周期：各个周期在对齐的 bar 起点与纪元、跨月跨年的时刻上，新旧实现完全一致；
+// 期内未对齐的时刻按 closed 的口径单独比对（未对齐的行键是故意的差异，见下一个用例）。
 func TestLegacyCompareCryptoClock(t *testing.T) {
 	for _, bar := range []string{"1m", "5m", "15m", "30m", "1h", "4h", "12h", "1d"} {
 		duration, err := ParseBarDuration(bar)
@@ -358,6 +371,24 @@ func TestLegacyCompareCryptoClock(t *testing.T) {
 			time.Date(2030, 6, 1, 0, 0, 0, 0, time.UTC),
 		} {
 			compareAt(t, bar, old, fresh, at, false)
+		}
+		// 期内未对齐的 trigger：刚开盘、期中、收线前最后一纳秒，以及跨月、跨年边界附近。
+		for i := 0; i < 8; i++ {
+			aligned := base.Add(time.Duration(i) * duration)
+			for _, offset := range []time.Duration{time.Nanosecond, time.Second, duration / 3, duration / 2, duration - time.Nanosecond} {
+				if offset <= 0 {
+					continue
+				}
+				compareClosedAt(t, bar, old, fresh, aligned.Add(offset))
+			}
+		}
+		for _, at := range []time.Time{
+			time.Unix(0, 1).UTC(),
+			time.Date(2026, 1, 1, 0, 0, 1, 0, time.UTC),
+			time.Date(2026, 12, 31, 23, 59, 59, 999999999, time.UTC),
+			time.Date(2027, 3, 1, 7, 23, 45, 123456789, time.UTC),
+		} {
+			compareClosedAt(t, bar, old, fresh, at)
 		}
 	}
 }

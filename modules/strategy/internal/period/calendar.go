@@ -94,7 +94,8 @@ func stockDayError(market *sessionMarket, day marketcalendar.CivilDate, err erro
 type periodClock interface {
 	// closed 返回 trigger 时刻最近一根已闭合的 bar。
 	closed(trigger time.Time) (PeriodBoundaries, error)
-	// fromStorageStart 把 Storage 行键（bar_start）映射为周期边界，行键不是周期起点时报错。
+	// fromStorageStart 把 Storage 行键（bar_start）映射为周期边界：crypto 的定长周期按行键所在的那一根算
+	// （行键落在一根之内就行），股票市场要求行键正好是周期起点（日线是交易日的 UTC 零点），否则报错。
 	fromStorageStart(start time.Time) (PeriodBoundaries, error)
 	// fromBarEnd 把 bar_end 映射为周期边界。
 	fromBarEnd(end time.Time) (PeriodBoundaries, error)
@@ -202,7 +203,8 @@ func HistoryStart(calendarID, frequency string, storageStart time.Time, count in
 }
 
 // FloorStorageStart 把一个 Storage 行键规整为不晚于它的周期起点：股票市场取不晚于它的交易日（日内取不晚于它的交易时段 bar），
-// 并夹到内嵌日历的最后一个交易日之内（索引里可能有误写在节假日或日历之外的行）；crypto 原样返回。用于映射索引统计的最新一根。
+// 并夹到内嵌日历的最后一个交易日之内（索引里可能有误写在节假日或日历之外的行）；crypto 取它所在那一根的起点（已对齐的原样返回）。
+// 用于映射索引统计的最新一根。
 func FloorStorageStart(calendarID, frequency string, at time.Time) (time.Time, error) {
 	clock, err := clockFor(calendarID, frequency)
 	if err != nil {
@@ -212,7 +214,7 @@ func FloorStorageStart(calendarID, frequency string, at time.Time) (time.Time, e
 }
 
 // CeilStorageStart 把一个 Storage 行键规整为不早于它的周期起点：股票市场取不早于它的交易日（日内取不早于它的交易时段 bar）；
-// crypto 原样返回。用于映射索引统计的最早一根。
+// crypto 已对齐的原样返回，否则取下一根的起点。用于映射索引统计的最早一根。
 func CeilStorageStart(calendarID, frequency string, at time.Time) (time.Time, error) {
 	clock, err := clockFor(calendarID, frequency)
 	if err != nil {
@@ -274,8 +276,9 @@ func localDay(at time.Time, location *time.Location) (marketcalendar.CivilDate, 
 	return day, nil
 }
 
-// CheckCalendar 校验日历与周期的组合受支持：crypto 支持定长的分钟、小时、日线周期；股票市场支持日线与 barclock 允许的
-// 日内周期（能整除每个交易时段），且内嵌日历可用。不依赖任何具体日期，避免拿一个恰好不是交易日的日期去探测。
+// CheckCalendar 校验日历与周期的组合受支持：crypto 只支持 1m～1d 之间、能整除一天的定长周期（7m、2d 这类拒绝，
+// 与采集、因子一致）；股票市场支持日线与 barclock 允许的日内周期（能整除每个交易时段），且内嵌日历可用。
+// 不依赖任何具体日期，避免拿一个恰好不是交易日的日期去探测。
 func CheckCalendar(calendarID, frequency string) error {
 	_, err := clockFor(calendarID, frequency)
 	return err
