@@ -21,6 +21,7 @@ import (
 	factorpb "github.com/mooyang-code/moox/modules/factor/proto/factorgen"
 	strategypb "github.com/mooyang-code/moox/modules/strategy/proto/strategygen"
 	tradepb "github.com/mooyang-code/moox/modules/trade/proto/tradegen"
+	"github.com/mooyang-code/moox/packages/barclock"
 	"github.com/mooyang-code/moox/packages/commonpb"
 	"github.com/mooyang-code/moox/packages/gatewayclient"
 )
@@ -156,8 +157,6 @@ func validateSpaceExample(section string, item spaceExample) error {
 }
 
 const (
-	// streamSpace 是走 collector-stream（WS 推送）的空间；其他空间只能走云函数。
-	streamSpace          = "crypto"
 	setupStartStreamWait = 90 * time.Second
 	setupStartPlanWait   = 90 * time.Second
 	// setupStartSubjectWait 是启用任务时等标签同步出标的的时限。全新安装时 Collector 起来后的首轮巡检把所有空间的标签依次
@@ -179,7 +178,7 @@ type setupStartSummary struct {
 	Strategy     string `json:"strategy"`
 	// Paper 是挂模拟组合的示例的结果：created、enabled、unchanged、observation（没部署 Trade 或账户名被占，按观察实例建）。
 	Paper string `json:"paper,omitempty"`
-	// Recalc 是给因子任务补算历史的结果：submitted（已提交补算作业）、waiting（补历史没在时限内结束，提示里给了命令）。
+	// Recalc 是给因子任务补算历史的结果：submitted（已提交补算作业）、waiting（历史还在补，提示里给了补完后执行的命令）。
 	Recalc string   `json:"recalc,omitempty"`
 	Notes  []string `json:"notes,omitempty"`
 	// factorTasks 是这次导入的因子任务，补算历史时用。
@@ -226,7 +225,8 @@ func newSetupStartCommand(deps setupDeps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "start",
 		Short: "启动一个空间：启用采集任务，导入默认因子任务，创建默认示例策略；部署了 Trade 时 crypto、A 股、港股、美股的示例挂默认模拟组合并直接按目标下单",
-		Long: "crypto 走 collector-stream 和出口代理，其他空间要配 [scf_plan]。任务绑定的标签还没有标的时先立即同步再启用，Collector 正在同步别的标签时排队，最多等 5 分钟。默认因子任务取自 config/setup/factor-tasks.yaml 里这个空间的任务，" +
+		Long: "按任务记录里的采集方式查前置条件：走 collector-stream 接收推送的要部署 collector-stream 与出口代理，走云函数的要在 [scf_plan] 里配好这个空间。" +
+			"任务绑定的标签还没有标的时先立即同步再启用，Collector 正在同步别的标签时排队，最多等 5 分钟。默认因子任务取自 config/setup/factor-tasks.yaml 里这个空间的任务，" +
 			"只建不改：线上已有且内容不同时逐项列出差异、不写入（自己的任务用 moox-cli factor task apply --file 导入）。重复运行不会重复创建。没有因子机时跳过因子和默认策略。" +
 			"部署了 Trade 时，crypto（合约 5m）、A 股、港股、美股的示例挂各自的默认模拟组合（模拟账户，不碰实盘），新建后直接确认按目标下单；没部署 Trade 时按观察实例建。",
 		Args: cobra.NoArgs,
@@ -240,9 +240,6 @@ func newSetupStartCommand(deps setupDeps) *cobra.Command {
 			}
 			defer clearSetupSecrets(snapshot)
 			if err := source.resolve(); err != nil {
-				return err
-			}
-			if err := setupStartPrerequisites(snapshot.Manifest, spaceID); err != nil {
 				return err
 			}
 			client, closeClient, err := deps.openStart(cmd.Context(), file, snapshot)
@@ -263,18 +260,41 @@ func newSetupStartCommand(deps setupDeps) *cobra.Command {
 	return cmd
 }
 
-// setupStartPrerequisites 只查这个空间需要的东西：走 collector-stream 的空间要交易机，其他空间只能走云函数。
-func setupStartPrerequisites(manifest *topology.Config, spaceID string) error {
-	if spaceID == streamSpace {
-		if manifest.ComponentHost("collector-stream") == "" || manifest.ComponentHost("egress-proxy") == "" {
-			return errors.New("start_prerequisite_missing: crypto 需要交易机上的 collector-stream 和出口代理，运行 setup validate 看拓扑")
-		}
+// setupStartUsesStream 判断这些 K 线任务里有没有走 collector-stream 的（stream 接收推送、local 本地定时拉取）。
+// 采集方式记在任务记录里（市场默认值来自 config/markets/<市场>/market.yaml 的 ingest），CLI 不按空间名猜。
+func setupStartUsesStream(tasks []*collectorpb.CollectionTask) bool {
+	return slices.ContainsFunc(tasks, func(task *collectorpb.CollectionTask) bool {
+		return task.GetIngest() == "stream" || task.GetIngest() == "local"
+	})
+}
+
+// setupInstallSpaceRoute 是 setup install 装之前对 --space-id 的预检：这时线上还没有采集任务，只能按部署配置查
+// 这个空间有没有采集的去处——配了 [scf_plan] 走云函数，或者部署了 collector-stream 与出口代理走推送。
+// 任务到底走哪种由 Collector 按市场配置决定，等 setup start-space 按任务记录逐个核对（setupStartPrerequisites）。
+func setupInstallSpaceRoute(manifest *topology.Config, spaceID string) error {
+	if manifest.SCFEnabled() &&
+		slices.ContainsFunc(manifest.SCFPlan.Spaces, func(space topology.SCFPlanSpace) bool { return space.SpaceID == spaceID }) {
 		return nil
 	}
-	if manifest.SCFEnabled() && slices.ContainsFunc(manifest.SCFPlan.Spaces, func(space topology.SCFPlanSpace) bool { return space.SpaceID == spaceID }) {
+	if manifest.ComponentHost("collector-stream") != "" && manifest.ComponentHost("egress-proxy") != "" {
 		return nil
 	}
-	return fmt.Errorf("start_prerequisite_missing: %s 目前只能走云函数，要在 [scf_plan] 里配置这个空间", spaceID)
+	return fmt.Errorf("start_prerequisite_missing: 空间 %s 没有采集的去处：在 [scf_plan] 里配置它走云函数，或者部署 collector-stream 与出口代理走推送（运行 setup validate 看拓扑）", spaceID)
+}
+
+// setupStartPrerequisites 按任务的采集方式查这个空间需要的东西：走 collector-stream 的要有执行端和出口代理，
+// 走云函数的要在 [scf_plan] 里配好这个空间。
+func setupStartPrerequisites(manifest *topology.Config, spaceID string, tasks []*collectorpb.CollectionTask) error {
+	if setupStartUsesStream(tasks) &&
+		(manifest.ComponentHost("collector-stream") == "" || manifest.ComponentHost("egress-proxy") == "") {
+		return fmt.Errorf("start_prerequisite_missing: %s 的 K 线任务走 collector-stream 接收推送，需要部署 collector-stream 和出口代理，运行 setup validate 看拓扑", spaceID)
+	}
+	scf := slices.ContainsFunc(tasks, func(task *collectorpb.CollectionTask) bool { return task.GetIngest() == "scf" })
+	if scf && !(manifest.SCFEnabled() &&
+		slices.ContainsFunc(manifest.SCFPlan.Spaces, func(space topology.SCFPlanSpace) bool { return space.SpaceID == spaceID })) {
+		return fmt.Errorf("start_prerequisite_missing: %s 的 K 线任务走云函数，要在 [scf_plan] 里配置这个空间", spaceID)
+	}
+	return nil
 }
 
 // setupStartHistoryNote 是空间有数据集在首次历史补齐时给用户的提示。
@@ -291,11 +311,8 @@ func runSetupStart(ctx context.Context, deps setupDeps, client setupStartClient,
 	if err != nil {
 		return summary, err
 	}
-	if setupStartRecalcSpaces[spaceID] && len(summary.factorTasks) > 0 {
-		recalc, notes, err := setupStartRecalc(ctx, client, spaceID, summary.factorTasks, poll, setupStartSeedWait, time.Now)
-		if err != nil {
-			return summary, err
-		}
+	if setupStartNeedsRecalc(spaceID) && len(summary.factorTasks) > 0 {
+		recalc, notes := setupStartRecalc(ctx, client, spaceID, summary.factorTasks, time.Now)
 		summary.Recalc = recalc
 		summary.Notes = append(summary.Notes, notes...)
 		return summary, nil
@@ -318,7 +335,10 @@ func runSetupStartSteps(ctx context.Context, deps setupDeps, client setupStartCl
 	if len(tasks) == 0 {
 		return summary, fmt.Errorf("no_collection_tasks: 空间 %s 没有 K 线任务", spaceID)
 	}
-	if spaceID == streamSpace {
+	if err := setupStartPrerequisites(manifest, spaceID, tasks); err != nil {
+		return summary, err
+	}
+	if setupStartUsesStream(tasks) {
 		// 触发时 collector-stream 不在线，这一轮只会记下原因，要等到下一分钟。
 		if err := setupStartWaitStream(ctx, client, spaceID, poll); err != nil {
 			return summary, err
@@ -718,84 +738,69 @@ func setupStartFactors(ctx context.Context, deps setupDeps, client setupStartCli
 	return plan.Tasks, nil
 }
 
-// setupStartRecalcSpaces 是 setup start 在首次历史补齐结束后给因子任务补算历史的空间。
+// setupStartNeedsRecalc 判断这个空间的因子任务要不要补算历史：有交易时段的市场（packages/barclock 登记的 session 市场）要补。
 // 因子任务只从就绪后的第一根实时 K 线起连续计算，补进来的历史要用补算作业算：股票市场按交易时段开收盘，
-// 休市日装好的任务一期都不会算，结果视图也接不上补算之外的历史。crypto 不补：7×24 实时从装好起就连续，
+// 休市日装好的任务一期都不会算，结果视图也接不上补算之外的历史。7×24 的市场（crypto）不补：实时从装好起就连续，
 // 结果视图从第一行起算；一年的 1m 历史补算量也太大。
-var setupStartRecalcSpaces = map[string]bool{"stockcn": true, "stockhk": true, "stockus": true}
+func setupStartNeedsRecalc(spaceID string) bool {
+	market, err := barclock.MarketFor(spaceID)
+	return err == nil && market.Alignment == barclock.AlignmentSession
+}
 
-// setupStartSeedWait 是等源数据集首次历史补齐结束的时限：股票 5m 实测十几到三十分钟。
-const setupStartSeedWait = time.Hour
-
-// setupStartSeedAppear 是等补齐记录出现的时限：Collector 在采集计划生效后的巡检里建记录，超过它仍没有就是这个数据集不补历史。
-const setupStartSeedAppear = 3 * time.Minute
-
-// setupStartRecalc 等因子任务的源数据集补完历史后，给每个任务提交一次补算，覆盖 [补齐起点, 现在)；
-// 服务端把区间吸附到交易时段的 K 线上，没收盘的那根不算。作业 ID 按任务固定，30 天内（已完结的补算作业保留 30 天）重跑 setup start 不会重复提交。
-// 源数据集没有补齐记录的任务没有补进来的历史，跳过（记录由 Collector 在计划生效后建，先等 setupStartSeedAppear）；
-// 时限内没补完的给出补算命令。
-func setupStartRecalc(ctx context.Context, client setupStartClient, spaceID string, tasks []setupFactorTask, poll, wait time.Duration, now func() time.Time) (string, []string, error) {
-	started := now()
-	deadline := started.Add(wait)
-	pending := slices.Clone(tasks)
+// setupStartRecalc 给每个因子任务提交一次历史补算，覆盖 [补齐起点, 现在)；服务端把区间吸附到交易时段的 K 线上，
+// 没收盘的那根不算。作业 ID 按任务固定，30 天内（已完结的补算作业保留 30 天）重跑不会重复提交。
+// 不等补历史：源数据集已经补完的直接提交，还在补、还没有补齐记录（记录由 Collector 在采集计划生效后的巡检里建）
+// 或者记录读不出来的，只输出可以直接执行的补算命令。源数据集没有补进来的历史时跳过。
+func setupStartRecalc(ctx context.Context, client setupStartClient, spaceID string, tasks []setupFactorTask, now func() time.Time) (string, []string) {
+	seeds, seedErr := client.HistorySeeds(ctx, spaceID)
 	submitted := 0
 	var notes []string
-	for {
-		// 查询偶发失败（网关、隧道抖动）不中断 setup start：这一轮当作都还在等，下一轮再查。
-		seeds, seedErr := client.HistorySeeds(ctx, spaceID)
-		var still []setupFactorTask
-		for _, task := range pending {
-			if seedErr != nil {
-				still = append(still, task)
-				continue
-			}
-			seed, ok := setupStartSeedOf(seeds, task)
-			if !ok && now().Sub(started) < setupStartSeedAppear {
-				still = append(still, task)
-				continue
-			}
-			// failed 是拼作业连续失败、历史没补：没有可算的历史。
-			if !ok || seed.GetTargetFrom() == "" || seed.GetStatus() == "failed" {
-				continue
-			}
-			if seed.GetStatus() == "running" {
-				still = append(still, task)
-				continue
-			}
-			from, err := time.Parse(time.RFC3339, seed.GetTargetFrom())
-			to := now().UTC().Truncate(time.Minute)
-			if err == nil && !to.After(from) {
-				continue
-			}
-			if err == nil {
-				err = setupStartSubmitRecalc(ctx, client, spaceID, task.TaskID, from, to)
-			}
-			if err != nil {
-				// 补算提交不上（例如补齐区间里没有交易 K 线）不让 setup start 失败：前面的启用与示例都已做完，提示手工补算。
-				notes = append(notes, fmt.Sprintf("因子任务 %s 没能自动提交历史补算（%v），需要时手工执行 moox-cli factor recalc submit --avoid auto --space-id %s --task-id %s --from <补齐起点> --to <现在>", task.TaskID, err, spaceID, task.TaskID))
-				continue
-			}
-			submitted++
+	// later 给要等补历史结束才能提交的任务写一条带命令的提示。
+	later := func(task setupFactorTask, reason string) {
+		notes = append(notes, fmt.Sprintf("因子任务 %s 的源数据集 %s %s，补完后执行 moox-cli factor recalc submit --avoid auto --space-id %s --task-id %s --job-id setup-start-%s --from <补齐起点> --to <现在>（补齐起点看 moox-cli collector history-seed list --space-id %s）；或者补完后重跑 setup start-space",
+			task.TaskID, task.SourceDatasetID, reason, spaceID, task.TaskID, task.TaskID, spaceID))
+	}
+	for _, task := range tasks {
+		if seedErr != nil {
+			// 查询失败（网关、隧道抖动）不中断启动：前面的启用与示例都已做完。
+			later(task, fmt.Sprintf("的补齐记录读不出来（%v）", seedErr))
+			continue
 		}
-		pending = still
-		if len(pending) == 0 {
-			if submitted == 0 {
-				return "", notes, nil
-			}
-			return "submitted", append([]string{fmt.Sprintf("已给 %d 个因子任务提交历史补算，进度看 moox-cli factor recalc list --space-id %s --task-id <任务>", submitted, spaceID)}, notes...), nil
+		seed, ok := setupStartSeedOf(seeds, task)
+		if !ok {
+			later(task, "还没有补齐记录")
+			continue
 		}
-		if !now().Before(deadline) {
-			for _, task := range pending {
-				notes = append(notes, fmt.Sprintf("因子任务 %s 的源数据集 %s 等了 %s 还在补历史，补完后执行 moox-cli factor recalc submit --avoid auto --space-id %s --task-id %s --job-id setup-start-%s --from <补齐起点> --to <现在>（补齐起点看 moox-cli collector history-seed list --space-id %s）；或者补完后重跑 setup start",
-					task.TaskID, task.SourceDatasetID, waitText(wait), spaceID, task.TaskID, task.TaskID, spaceID))
-			}
-			return "waiting", notes, nil
+		// failed 是拼作业连续失败、历史没补：没有可算的历史。
+		if seed.GetTargetFrom() == "" || seed.GetStatus() == "failed" {
+			continue
 		}
-		select {
-		case <-ctx.Done():
-			return "", nil, ctx.Err()
-		case <-time.After(poll):
+		if seed.GetStatus() == "running" {
+			later(task, "还在补历史")
+			continue
 		}
+		from, err := time.Parse(time.RFC3339, seed.GetTargetFrom())
+		to := now().UTC().Truncate(time.Minute)
+		if err == nil && !to.After(from) {
+			continue
+		}
+		if err == nil {
+			err = setupStartSubmitRecalc(ctx, client, spaceID, task.TaskID, from, to)
+		}
+		if err != nil {
+			// 补算提交不上（例如补齐区间里没有交易 K 线）不让启动失败，提示手工补算。
+			notes = append(notes, fmt.Sprintf("因子任务 %s 没能自动提交历史补算（%v），需要时手工执行 moox-cli factor recalc submit --avoid auto --space-id %s --task-id %s --from <补齐起点> --to <现在>", task.TaskID, err, spaceID, task.TaskID))
+			continue
+		}
+		submitted++
+	}
+	switch {
+	case submitted > 0:
+		return "submitted", append([]string{fmt.Sprintf("已给 %d 个因子任务提交历史补算，进度看 moox-cli factor recalc list --space-id %s --task-id <任务>", submitted, spaceID)}, notes...)
+	case len(notes) > 0:
+		return "waiting", notes
+	default:
+		return "", nil
 	}
 }
 

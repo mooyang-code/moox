@@ -336,7 +336,7 @@ func runSetupInstall(cmd *cobra.Command, deps setupDeps, snapshot *setupSnapshot
 		if options.spaceID == "" {
 			return errors.New("setup install 新安装要带 --space-id（例如 --space-id crypto）")
 		}
-		if err := setupStartPrerequisites(snapshot.Manifest, options.spaceID); err != nil {
+		if err := setupInstallSpaceRoute(snapshot.Manifest, options.spaceID); err != nil {
 			return err
 		}
 		if len(status.ManualSteps) != 0 {
@@ -373,7 +373,7 @@ func previewSetupInstall(
 	// 没装过：干净主机直接展示新安装预检；若发现残留数据或无格式文件的数据目录，同时给出 --wipe 预检与摘要。
 	if status.Route == deployscan.RouteFresh {
 		if options.spaceID != "" {
-			if err := setupStartPrerequisites(snapshot.Manifest, options.spaceID); err != nil {
+			if err := setupInstallSpaceRoute(snapshot.Manifest, options.spaceID); err != nil {
 				return err
 			}
 		}
@@ -416,7 +416,7 @@ func previewSetupInstall(
 
 	// 装过（没装完或已装好）：并排列出 --keep 与 --wipe 两个选项各自会做什么，并带上数据格式比对结果。
 	if options.spaceID != "" && !(status.Route == deployscan.RouteInstalled && options.keep) {
-		if err := setupStartPrerequisites(snapshot.Manifest, options.spaceID); err != nil {
+		if err := setupInstallSpaceRoute(snapshot.Manifest, options.spaceID); err != nil {
 			return err
 		}
 	}
@@ -603,7 +603,7 @@ func executeKeepInstall(
 	if options.spaceID == "" {
 		return errors.New("setup install 续装（--keep）要带 --space-id（例如 --space-id crypto）")
 	}
-	if err := setupStartPrerequisites(snapshot.Manifest, options.spaceID); err != nil {
+	if err := setupInstallSpaceRoute(snapshot.Manifest, options.spaceID); err != nil {
 		return err
 	}
 	return executeFullInstall(cmd, deps, snapshot, options, fullSteps, "resume", nil)
@@ -621,7 +621,7 @@ func executeWipeInstall(
 	if options.spaceID == "" {
 		return errors.New("setup install --wipe 要带 --space-id（例如 --space-id crypto）")
 	}
-	if err := setupStartPrerequisites(snapshot.Manifest, options.spaceID); err != nil {
+	if err := setupInstallSpaceRoute(snapshot.Manifest, options.spaceID); err != nil {
 		return err
 	}
 	if len(status.ManualSteps) != 0 {
