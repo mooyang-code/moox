@@ -646,7 +646,8 @@ func lateSkipReason(late, lateDetail, actual, actualDetail string) (string, stri
 // 决策不是 ok（守门跳过、策略池全员没通过）时不写状态行，只记 skipped，原因码按 lateSkipReason 定。
 func (h *Handler) commitStateOnly(ctx context.Context, p *periodContext, decision engine.Decision, loaded input.Loaded, reason, detail string) error {
 	if decision.Status != engine.StatusOK {
-		lateReason, lateDetail := lateSkipReason(reason, detail, decision.SkipReason, "")
+		// 求值出的跳过：原因与摘要里的说明都带上（要人工处理的原因保留自己的原因码，详见 lateSkipReason）。
+		lateReason, lateDetail := lateSkipReason(reason, detail, decision.SkipReason, strings.Join(decision.Summary.Notes, "；"))
 		return h.commitSkipped(ctx, p, lateReason, lateDetail)
 	}
 	// 这一期确实求值出了新状态，要随记录写进状态行：先序列化，再把决策转成 skipped（buildResult 对 skipped 的决策不写状态行）。

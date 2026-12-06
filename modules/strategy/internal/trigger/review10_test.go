@@ -79,6 +79,24 @@ func TestCatchupPeriodWithoutUsableMarketRecordsCatchup(t *testing.T) {
 	}
 }
 
+// 追赶期求值出的跳过：原因码记 catchup，说明里带上求值给出的原因与摘要说明（不然只看到“只推进规则状态”，
+// 但这一期其实什么都没推进）。
+func TestCatchupPeriodGateSkipDetailCarriesDecisionReason(t *testing.T) {
+	h := newHarness(t, rankDSL, nil)
+	h.handler.Gate = func(string) Mode { return ModeCatchup }
+	h.now = barStart(2).Add(time.Hour)
+	// 没给帧：引擎整期跳过（no_data）。
+	expectAck(t, h.deliver(2))
+	got := h.resultAt(2)
+	if got.Status != store.StatusSkipped || got.SkipReason != store.SkipCatchup {
+		t.Fatalf("追赶期应记 skipped(catchup)：%+v", got)
+	}
+	detail := skipDetail(t, got)
+	if !strings.Contains(detail, engine.SkipNoData) || !strings.Contains(detail, "本期基础集合为空") {
+		t.Fatalf("说明里要带求值给出的原因与摘要说明：%q", detail)
+	}
+}
+
 // 要人工处理的原因不被 catchup 吞掉：配置错误、历史不足这类记成 catchup 就看不到实例 degraded 与模块失败了，
 // 所以它们在追赶期仍按自己的原因码落库。
 func TestCatchupPeriodKeepsReasonsThatNeedAttention(t *testing.T) {
