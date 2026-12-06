@@ -10,7 +10,6 @@ export interface Space {
   space_id: string;
   name: string;
   description?: string;
-  owner?: string;
   /** 市场，取值见种子 config/setup/metadata.yaml：crypto、CN、HK、US。 */
   market?: string;
   /** 展示时区（IANA 名称）：页面上这个空间的时间按它显示。 */
@@ -24,7 +23,6 @@ export interface Space {
 }
 
 export interface ListSpacesReq {
-  owner?: string;
   status?: string;
   page?: Page;
 }

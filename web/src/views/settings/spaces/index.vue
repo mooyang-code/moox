@@ -31,7 +31,6 @@
               {{ record.name }}<span v-if="record.space_id === spaceStore.selectedSpaceId" class="current-mark">（当前）</span>
             </template>
           </a-table-column>
-          <a-table-column title="负责人" data-index="owner" :width="120" />
           <a-table-column title="市场" data-index="market" :width="110" />
           <a-table-column title="时区" data-index="timezone" :width="150" />
           <a-table-column title="状态" :width="90">
@@ -71,9 +70,6 @@
           </a-form-item>
           <a-form-item field="description" label="描述">
             <a-textarea v-model="form.description" :auto-size="{ minRows: 3, maxRows: 5 }" />
-          </a-form-item>
-          <a-form-item field="owner" label="负责人">
-            <a-input v-model="form.owner" />
           </a-form-item>
           <a-form-item field="market" label="市场">
             <a-input v-model="form.market" placeholder="例如 CN、US、CRYPTO" />
@@ -121,7 +117,6 @@ const form = reactive<Space>({
   space_id: "",
   name: "",
   description: "",
-  owner: "",
   market: "",
   timezone: "",
   status: "active",
@@ -147,7 +142,6 @@ function resetForm() {
     space_id: "",
     name: "",
     description: "",
-    owner: "",
     market: "",
     timezone: "",
     status: "active",
@@ -167,7 +161,6 @@ function openEdit(record: Space) {
     space_id: record.space_id,
     name: record.name,
     description: record.description || "",
-    owner: record.owner || "",
     market: record.market || "",
     timezone: record.timezone || "",
     status: record.status || "active",

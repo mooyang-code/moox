@@ -436,7 +436,7 @@ func (s seedCommon) status() string {
 }
 
 func (s seedSpace) toPB() *pb.Space {
-	return &pb.Space{SpaceId: s.SpaceID, Name: s.Name, Description: s.Description, Owner: s.Owner, Market: s.Market, Timezone: s.Timezone, Status: s.status(), Attributes: s.Attributes}
+	return &pb.Space{SpaceId: s.SpaceID, Name: s.Name, Description: s.Description, Market: s.Market, Timezone: s.Timezone, Status: s.status(), Attributes: s.Attributes}
 }
 
 func (s seedDataSource) toPB() *pb.DataSource {

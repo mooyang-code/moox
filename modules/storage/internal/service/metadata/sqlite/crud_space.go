@@ -20,14 +20,13 @@ func (s *Store) UpsertSpace(ctx context.Context, item *pb.Space) (*pb.Space, err
 		return nil, err
 	}
 	_, err = s.db.ExecContext(ctx, `
-		INSERT INTO t_spaces (c_space_id, c_name, c_owner, c_status, c_item_json)
-		VALUES (?, ?, ?, ?, ?)
+		INSERT INTO t_spaces (c_space_id, c_name, c_status, c_item_json)
+		VALUES (?, ?, ?, ?)
 		ON CONFLICT(c_space_id) DO UPDATE SET
 			c_name = excluded.c_name,
-			c_owner = excluded.c_owner,
 			c_status = excluded.c_status,
 			c_item_json = excluded.c_item_json
-	`, item.GetSpaceId(), item.GetName(), item.GetOwner(), item.GetStatus(), raw)
+	`, item.GetSpaceId(), item.GetName(), item.GetStatus(), raw)
 	if err != nil {
 		return nil, err
 	}
@@ -50,9 +49,9 @@ func (s *Store) CreateSpace(ctx context.Context, item *pb.Space) (*pb.Space, err
 		return nil, err
 	}
 	if _, err := s.db.ExecContext(ctx, `
-		INSERT INTO t_spaces (c_space_id, c_name, c_owner, c_status, c_item_json, c_ctime, c_mtime)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
-	`, item.GetSpaceId(), item.GetName(), item.GetOwner(), item.GetStatus(), raw, nowMs, nowMs); err != nil {
+		INSERT INTO t_spaces (c_space_id, c_name, c_status, c_item_json, c_ctime, c_mtime)
+		VALUES (?, ?, ?, ?, ?, ?)
+	`, item.GetSpaceId(), item.GetName(), item.GetStatus(), raw, nowMs, nowMs); err != nil {
 		return nil, err
 	}
 	// The INSERT is committed by the SQLite connection. Do not perform a
@@ -74,11 +73,10 @@ func (s *Store) UpdateSpace(ctx context.Context, item *pb.Space) (*pb.Space, err
 	result, err := s.db.ExecContext(ctx, `
 		UPDATE t_spaces SET
 			c_name = ?,
-			c_owner = ?,
 			c_status = ?,
 			c_item_json = ?
 		WHERE c_space_id = ?
-	`, item.GetName(), item.GetOwner(), item.GetStatus(), raw, item.GetSpaceId())
+	`, item.GetName(), item.GetStatus(), raw, item.GetSpaceId())
 	if err != nil {
 		return nil, err
 	}
@@ -119,10 +117,10 @@ func (s *Store) DeleteSpace(ctx context.Context, spaceID string) error {
 	return tx.Commit()
 }
 
-func (s *Store) ListSpaces(ctx context.Context, owner, status string, page *pb.Page) ([]*pb.Space, *pb.PageResult, error) {
+func (s *Store) ListSpaces(ctx context.Context, status string, page *pb.Page) ([]*pb.Space, *pb.PageResult, error) {
 	pageNo, size, offset := normalizePage(page)
-	const where = `WHERE (? = '' OR c_owner = ?) AND (? = '' OR c_status = ?)`
-	rows, err := s.queryDB(ctx).QueryContext(ctx, `SELECT c_item_json, c_ctime, c_mtime FROM t_spaces `+where+` ORDER BY c_space_id LIMIT ? OFFSET ?`, owner, owner, status, status, size, offset)
+	const where = `WHERE (? = '' OR c_status = ?)`
+	rows, err := s.queryDB(ctx).QueryContext(ctx, `SELECT c_item_json, c_ctime, c_mtime FROM t_spaces `+where+` ORDER BY c_space_id LIMIT ? OFFSET ?`, status, status, size, offset)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -139,7 +137,7 @@ func (s *Store) ListSpaces(ctx context.Context, owner, status string, page *pb.P
 		return nil, nil, err
 	}
 	var total uint32
-	if err := s.queryDB(ctx).QueryRowContext(ctx, `SELECT COUNT(*) FROM t_spaces `+where, owner, owner, status, status).Scan(&total); err != nil {
+	if err := s.queryDB(ctx).QueryRowContext(ctx, `SELECT COUNT(*) FROM t_spaces `+where, status, status).Scan(&total); err != nil {
 		return nil, nil, err
 	}
 	return items, &pb.PageResult{Page: pageNo, Size: size, Total: total, HasMore: uint64(offset)+uint64(len(items)) < uint64(total)}, nil

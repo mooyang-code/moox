@@ -36,7 +36,7 @@ func TestMetadataTimestampsRoundTripAsMillis(t *testing.T) {
 	if gotSpace.GetCreatedAt() != space.GetCreatedAt() || gotSpace.GetUpdatedAt() != space.GetUpdatedAt() {
 		t.Fatalf("GetSpace 读回 %d/%d，创建返回 %d/%d", gotSpace.GetCreatedAt(), gotSpace.GetUpdatedAt(), space.GetCreatedAt(), space.GetUpdatedAt())
 	}
-	listed, _, err := store.ListSpaces(ctx, "", "", nil)
+	listed, _, err := store.ListSpaces(ctx, "", nil)
 	if err != nil || len(listed) != 1 || listed[0].GetCreatedAt() != space.GetCreatedAt() {
 		t.Fatalf("ListSpaces = %v, %v", listed, err)
 	}
