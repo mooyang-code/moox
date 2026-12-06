@@ -340,7 +340,11 @@ func changedDatasetKeys(content *FetchPlanContent) []string {
 }
 
 // logSubjectChange 给每个换了份的数据集写一条关键事件 collector_subject_change（日志中心按事件名检索，保存 7 天）。
-// 只做裁剪或只改函数内容的计划不写。标的名单可能上千个，只写条数，名单仍可从计划记录里查。
+// 只做裁剪或只改函数内容的计划不写。
+//
+// added_subjects、removed_subjects 写标的符号：计划记录里有这两个名单，但没有接口能把它们读出来
+// （collector fetch-plan show 只给计划的 id、状态与时间），不写进事件就查不到换了哪些标的。
+// 首次建份可能上千个标的，日志中心按 UTF-8 边界把字段值截到 1024 字节，所以 added、removed 的条数仍要保留兜底。
 func (r *PlanReconciler) logSubjectChange(ctx context.Context, record *store.FetchPlanRecord, content *FetchPlanContent) {
 	planID := strconv.FormatInt(record.ID, 10)
 	for _, key := range changedDatasetKeys(content) {
@@ -360,6 +364,8 @@ func (r *PlanReconciler) logSubjectChange(ctx context.Context, record *store.Fet
 			log.Field{Key: "action", Value: dataset.Action},
 			log.Field{Key: "added", Value: len(dataset.Added)},
 			log.Field{Key: "removed", Value: len(dataset.Removed)},
+			log.Field{Key: "added_subjects", Value: strings.Join(dataset.Added, ",")},
+			log.Field{Key: "removed_subjects", Value: strings.Join(dataset.Removed, ",")},
 			log.Field{Key: "count", Value: dataset.Count},
 			log.Field{Key: "effective_period", Value: effective.Format(time.RFC3339)},
 		)

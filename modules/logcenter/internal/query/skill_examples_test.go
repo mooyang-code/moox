@@ -54,7 +54,11 @@ func skillRows() []storage.Row {
 	tick(1000)
 	add("collector@control", "info", "fetchplan/plan_advance.go:355", "collector_subject_change", "", "ds_kline_5m 5m：新增 3 个、移除 1 个标的，将于 2026-12-06 09:00 生效",
 		"space_id", "crypto", "plan_id", "1024", "dataset_id", "ds_kline_5m", "frequency", "5m", "action", "append",
-		"added", "3", "removed", "1", "count", "501", "effective_period", "2026-12-06T09:00:00Z")
+		"added", "3", "removed", "1", "added_subjects", "APT-USDT,ARB-USDT,SUI-USDT", "removed_subjects", "LUNA-USDT",
+		"count", "501", "effective_period", "2026-12-06T09:00:00Z")
+	add("collector@control", "info", "rpc/subject_exclusion.go:53", "collector_subject_change", "", "采集名单排除 2 个标的（永续）：公告下架",
+		"space_id", "crypto", "action", "exclude", "market_type", "swap", "subjects", "BTC-USDT,ETH-USDT",
+		"requested", "2", "reason", "公告下架", "operator", "moox-cli", "expires_at", "2026-12-09T00:00:00Z")
 	add("collector@control", "info", "fetchplan/plan_advance.go:377", "collector_fetch_plan_applied", "", "采集计划 1024 已生效（空间 crypto）",
 		"space_id", "crypto", "plan_id", "1024")
 	add("admin@control", "info", "auth/service.go:120", "admin_login", "", "用户 admin 登录（来自 192.168.0.2）",

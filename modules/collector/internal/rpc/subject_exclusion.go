@@ -49,10 +49,12 @@ func (s *Service) SetSubjectExclusions(ctx context.Context, req *pb.SetSubjectEx
 	if !expires.IsZero() {
 		expiresText = expires.Format(time.RFC3339)
 	}
+	// subjects 带上标的符号：排除行到期或被解除时是物理删除，不写进事件就再也查不到排除过谁。
 	logsink.Event(ctx, fetchplan.EventSubjectChange,
 		fmt.Sprintf("采集名单排除 %d 个标的（%s）：%s", len(subjects), marketLabel(market), reason),
 		log.Field{Key: "space_id", Value: spaceID}, log.Field{Key: "action", Value: "exclude"},
-		log.Field{Key: "market_type", Value: market}, log.Field{Key: "count", Value: len(subjects)},
+		log.Field{Key: "market_type", Value: market}, log.Field{Key: "subjects", Value: strings.Join(subjects, ",")},
+		log.Field{Key: "requested", Value: len(subjects)},
 		log.Field{Key: "reason", Value: reason}, log.Field{Key: "operator", Value: operator},
 		log.Field{Key: "expires_at", Value: expiresText})
 	exclusions, err := s.activeExclusions(ctx, spaceID)
@@ -78,7 +80,8 @@ func (s *Service) ClearSubjectExclusions(ctx context.Context, req *pb.ClearSubje
 		logsink.Event(ctx, fetchplan.EventSubjectChange,
 			fmt.Sprintf("采集名单解除排除 %d 个标的（%s）", len(subjects), marketLabel(market)),
 			log.Field{Key: "space_id", Value: spaceID}, log.Field{Key: "action", Value: "include"},
-			log.Field{Key: "market_type", Value: market}, log.Field{Key: "count", Value: len(subjects)},
+			log.Field{Key: "market_type", Value: market}, log.Field{Key: "subjects", Value: strings.Join(subjects, ",")},
+			log.Field{Key: "requested", Value: len(subjects)},
 			log.Field{Key: "operator", Value: exclusionOperator(req.GetOperator())},
 			log.Field{Key: "removed", Value: removed})
 	}

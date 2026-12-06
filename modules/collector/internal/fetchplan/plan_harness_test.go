@@ -453,6 +453,22 @@ func (h *planHarness) events(name string) []string {
 	return messages
 }
 
+// eventFields 返回夹具开始以来第一条某个关键事件上的全部字段（按 logsink 上报时的写法转成文本）。
+func (h *planHarness) eventFields(name string) map[string]string {
+	for _, entry := range h.logs.All() {
+		if values := tracetest.Values(entry, logsink.EventField); len(values) != 1 || values[0] != name {
+			continue
+		}
+		fields := map[string]string{}
+		for key, value := range entry.ContextMap() {
+			fields[key] = fmt.Sprint(value)
+		}
+		return fields
+	}
+	h.t.Fatalf("没有写出关键事件 %s", name)
+	return nil
+}
+
 func (h *planHarness) setSubjects(count int) {
 	h.symbols.subjects = h.symbols.subjects[:0]
 	for i := 0; i < count; i++ {
