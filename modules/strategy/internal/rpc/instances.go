@@ -97,11 +97,11 @@ func (s *Service) CreateStrategyInstance(ctx context.Context, req *strategypb.Cr
 		current, getErr := s.Store.GetInstance(ctx, instanceID)
 		if getErr != nil {
 			return &strategypb.CreateStrategyInstanceRsp{
-				RetInfo:  failure(fmt.Errorf("实例 %q 已创建但未启用，而且读不出它的状态；不要再次 create，先 moox-cli strategy instance show 查看，再用 moox-cli strategy instance enable --instance-id %s 启用：%w", instanceID, instanceID, errors.Join(err, fmt.Errorf("读取已创建的实例：%w", getErr)))),
+				RetInfo:  failure(fmt.Errorf("实例 %q 已创建但未启用，而且读不出它的状态；不要再次 create，先 moox-cli strategy instance show --space-id %s --instance-id %s 查看，再用 moox-cli strategy instance enable --space-id %s --instance-id %s 启用：%w", instanceID, instance.SpaceID, instanceID, instance.SpaceID, instanceID, errors.Join(err, fmt.Errorf("读取已创建的实例：%w", getErr)))),
 				Instance: &strategypb.StrategyInstance{InstanceId: instanceID, StrategyId: instance.StrategyID, StrategyName: def.Name, SpaceId: instance.SpaceID, FactorTasks: instance.FactorTasks},
 			}
 		}
-		return &strategypb.CreateStrategyInstanceRsp{RetInfo: operationError(fmt.Errorf("实例 %q 已创建但未启用（启用失败）：%w。不要再次 create；修好原因后用 moox-cli strategy instance enable --instance-id %s 启用，不要了就用 strategy instance delete 删除", instanceID, err, instanceID)), Instance: s.instanceProto(current)}
+		return &strategypb.CreateStrategyInstanceRsp{RetInfo: operationError(fmt.Errorf("实例 %q 已创建但未启用（启用失败）：%w。不要再次 create；修好原因后用 moox-cli strategy instance enable --space-id %s --instance-id %s 启用，不要了就用 moox-cli strategy instance delete --space-id %s --instance-id %s 删除", instanceID, err, instance.SpaceID, instanceID, instance.SpaceID, instanceID)), Instance: s.instanceProto(current)}
 	}
 	if v.GetEnabled() {
 		if _, err := s.enable(ctx, instance); err != nil {
