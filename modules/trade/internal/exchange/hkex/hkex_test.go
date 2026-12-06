@@ -173,6 +173,8 @@ func TestMarketIsHKEXWithFilledBook(t *testing.T) {
 	require.True(t, market.FillEmptyBook)
 	require.True(t, market.QuoteTimeIsLastTrade)
 	require.Equal(t, exchange.ExchangeHKEX, stockfeed.NewAdapter(market).Exchange())
+	require.ErrorContains(t, market.RefreshList(context.Background()), "网关客户端未配置", "没有网关时刷新报错，不空指针崩溃")
+	require.ErrorContains(t, NewMarketFrom(nil, nil, nil).RefreshList(context.Background()), "港股标的范围来源未配置")
 }
 
 // 腾讯 r_hk 第 30 字段是最后一笔成交的时间（2026-11-18 盘中实测：00027 相隔 22 秒两次都是 09:42:43）。

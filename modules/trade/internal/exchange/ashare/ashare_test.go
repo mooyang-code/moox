@@ -154,4 +154,5 @@ func TestMarketIsAShareWithPrevDailyClose(t *testing.T) {
 	require.False(t, market.FillEmptyBook, "A 股没有卖一就是涨停，不补盘口")
 	require.NotNil(t, market.PrevDailyClose, "除权除息要取上一交易日收盘价")
 	require.Equal(t, exchange.ExchangeAShare, stockfeed.NewAdapter(market).Exchange())
+	require.ErrorContains(t, market.RefreshList(context.Background()), "网关客户端未配置", "没有网关时刷新报错，不空指针崩溃")
 }

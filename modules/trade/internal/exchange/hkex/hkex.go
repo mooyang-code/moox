@@ -64,6 +64,9 @@ func NewMarketFrom(quotes stockfeed.QuoteSource, members stockfeed.MemberSource,
 // 腾讯的成分列表接口都不带这一项）。快照里取不到每手股数的标的：库里已有就沿用库里的规则，库里也没有就不收录——
 // 不猜每手股数；之后目标里出现它时整份目标被拒（“没有启用的成员支持标的 …”），原因里带 InstrumentScope。
 func listInstruments(ctx context.Context, quotes stockfeed.QuoteSource, members stockfeed.MemberSource, seed stockfeed.Seed, at time.Time) ([]exchange.Instrument, error) {
+	if members == nil {
+		return nil, errors.New("港股标的范围来源未配置")
+	}
 	listed, err := members(ctx)
 	if err != nil {
 		return nil, err

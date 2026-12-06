@@ -2,6 +2,7 @@ package stockfeed
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	storagepb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
@@ -20,8 +21,12 @@ type MemberSource func(context.Context) ([]string, error)
 // TagMembers 返回经网关读 Storage 标签成员的 MemberSource：空间 spaceID 里标签 tagID 的启用成员，按页读完。
 // 三个股票场所的标的范围都取自采集维护的标签（A 股 cn_a_share、港股 hk_hsi、美股 us_spx），策略目标里的标的也来自采集标签，
 // 两边是同一份名单。标签没有启用成员时报错：刷新失败、沿用已有列表、稍后重试，不把空名单当成范围。
+// 网关为空（测试、只注册不联网的装配）时读成员报错，不在调用时空指针崩溃。
 func TagMembers(gateway gatewayclient.Invoker, spaceID, tagID string) MemberSource {
 	return func(ctx context.Context) ([]string, error) {
+		if gateway == nil {
+			return nil, fmt.Errorf("读标签成员 %s/%s：网关客户端未配置", spaceID, tagID)
+		}
 		var ids []string
 		for page := uint32(1); ; page++ {
 			request := &storagepb.ListTagMembersReq{SpaceId: spaceID, TagId: tagID, Status: "active", Page: &storagepb.Page{Page: page, Size: memberPageSize}}
@@ -49,6 +54,9 @@ func TagMembers(gateway gatewayclient.Invoker, spaceID, tagID string) MemberSour
 // MemberInstruments 生成按标的 ID 就能定交易规则的标的表（A 股、美股）：成员逐个由 build 换成标的（重复的只取一次），
 // 再并上库里已有、不在成员里的标的——被调出范围、停用、退市或换了交易所的旧标的可能还有持仓，不能从表里消失，沿用库里的规则。
 func MemberInstruments(ctx context.Context, members MemberSource, seed Seed, build func(instrumentID string) (exchange.Instrument, error)) ([]exchange.Instrument, error) {
+	if members == nil {
+		return nil, errors.New("标的范围来源未配置")
+	}
 	ids, err := members(ctx)
 	if err != nil {
 		return nil, err
