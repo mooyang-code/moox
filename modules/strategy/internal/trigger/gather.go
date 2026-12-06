@@ -29,7 +29,8 @@ type mergedReadiness struct {
 	Members map[string]mergedReadiness
 	// Unavailable 是本期整体不可用的市场（数据类原因，市场 → 说明）：只让这个市场不可用，不整期跳过。
 	Unavailable map[string]string
-	// SourceDown 是汇合 bar 上因子被整体跳过的附加来源（来源名 → 说明）：本期不读它，它的列按缺数处理。
+	// SourceDown 是汇合 bar 上因子被整体跳过的附加来源（任务键 dsl.TaskKey(来源名, 市场) → 说明）：本期不读它，它的列按缺数处理。
+	// 按市场记：一个来源在每个主帧市场各有一个任务，只有被跳过的那个市场本期按缺数处理。
 	SourceDown map[string]string
 }
 
@@ -95,7 +96,8 @@ func (h *Handler) checkReadyFor(p *periodContext, resolved input.Resolved, adjac
 }
 
 // checkSourcesReady 在汇合 bar 上对到达的附加来源事件做就绪判断（非汇合 bar 没有来源事件，不判断）：来源的因子指纹写进本期输入记录；
-// 成员契约变了（factor_changed）等配置、契约类原因整期按原因处理；来源的因子被跳过时只让这个来源本期不可用，它的列按缺数处理。
+// 成员契约变了（factor_changed）等配置、契约类原因整期按原因处理；来源的因子被跳过时只让这个来源在这个市场本期不可用，
+// 它在这个市场的列按缺数处理（另一个市场的来源照常读）。
 func (h *Handler) checkSourcesReady(p *periodContext, resolved input.Resolved, merged *mergedReadiness) {
 	for _, name := range resolved.SourceNames() {
 		source := resolved.Sources[name]
@@ -117,7 +119,7 @@ func (h *Handler) checkSourcesReady(p *periodContext, resolved input.Resolved, m
 				if merged.SourceDown == nil {
 					merged.SourceDown = map[string]string{}
 				}
-				merged.SourceDown[name] = result.Detail
+				merged.SourceDown[dsl.TaskKey(name, key)] = result.Detail
 			case merged.Reason == "":
 				merged.Reason, merged.Detail = result.Reason, fmt.Sprintf("来源 %s：%s", name, result.Detail)
 			}

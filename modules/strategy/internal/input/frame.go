@@ -38,7 +38,8 @@ type Bar struct {
 	// Held 是上期在各市场持有非零目标（多空都算）的标的（市场 → 标的）：判断一个市场的因子失败比例时，持仓豁免年龄剔除
 	// （与单市场守门、选币池构造一致：年龄剔除只拦新进入的标的）。没有上期状态（试算）时为空。
 	Held map[string]map[string]struct{}
-	// SourceDown 是本期不读的附加来源（来源名 → 原因）：汇合 bar 上来源的因子被整体跳过，它的列按缺数处理。
+	// SourceDown 是本期不读的附加来源任务（dsl.TaskKey(来源名, 市场) → 原因）：汇合 bar 上来源在这个市场的因子被整体跳过，
+	// 它在这个市场的列按缺数处理，另一个市场照常读。
 	SourceDown map[string]string
 }
 

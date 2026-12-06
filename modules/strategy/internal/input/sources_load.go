@@ -60,7 +60,8 @@ func (l Loader) loadReferences(ctx context.Context, spaceID string, resolved Res
 
 // mergeSources 按 as-of 读附加来源，把来源列以 来源名.列名 并进帧里各市场的行（见 MergeSourceRows）。每个来源在每个主帧市场上
 // 读一次：只读应读的那一根（ClosedPeriod(来源日历, 来源周期, 主帧 BarEnd)），修订号不固定、读回服务端当前的修订号。
-// down 里的来源本期不读（汇合 bar 上来源的因子被整体跳过），它的列按缺数处理。返回各来源 View 读到的修订号（View → 修订号）。
+// down 里的来源任务本期不读（汇合 bar 上来源的因子被整体跳过），它的列按缺数处理；键是 dsl.TaskKey(来源名, 市场)，
+// 只有被跳过的那个市场不读。返回各来源 View 读到的修订号（View → 修订号）。
 func (l Loader) mergeSources(ctx context.Context, spaceID string, resolved Resolved, program *dsl.Program, barEnd time.Time, down map[string]string, frame *engine.Frame, unavailable map[string]string) (map[string]uint64, error) {
 	if !resolved.HasSources() {
 		return nil, nil
@@ -68,7 +69,7 @@ func (l Loader) mergeSources(ctx context.Context, spaceID string, resolved Resol
 	revisions := map[string]uint64{}
 	for _, name := range resolved.SourceNames() {
 		columns := program.SourceColumns[name]
-		if len(columns) == 0 || down[name] != "" {
+		if len(columns) == 0 {
 			continue
 		}
 		source := resolved.Sources[name]
@@ -77,7 +78,7 @@ func (l Loader) mergeSources(ctx context.Context, spaceID string, resolved Resol
 			return nil, &upstream.SkipError{Reason: upstream.SkipConfigError, Detail: fmt.Sprintf("来源 %s 的周期无法换算：%v", name, err)}
 		}
 		for _, market := range resolved.Markets() {
-			if unavailable[market] != "" || len(frame.Markets[market].Rows) == 0 {
+			if unavailable[market] != "" || down[dsl.TaskKey(name, market)] != "" || len(frame.Markets[market].Rows) == 0 {
 				continue
 			}
 			subjects := frame.Markets[market].Rows

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
 	"github.com/mooyang-code/moox/modules/strategy/internal/engine"
 	"github.com/mooyang-code/moox/modules/strategy/internal/readiness"
 
@@ -211,7 +212,7 @@ func TestLoadBarReadsSourceAsOf(t *testing.T) {
 	}
 	// 汇合 bar 上来源的因子被整体跳过：本期不读来源，来源列按缺数处理（全部缺数，max_missing=1 时没有可选的标的）。
 	sourceStarts = nil
-	loaded, err := Loader{Client: client}.LoadBar(context.Background(), "space", resolved, program, Bar{BarStart: day.Add(23 * time.Hour), SourceDown: map[string]string{"daily": "因子被跳过"}})
+	loaded, err := Loader{Client: client}.LoadBar(context.Background(), "space", resolved, program, Bar{BarStart: day.Add(23 * time.Hour), SourceDown: map[string]string{dsl.TaskKey("daily", "spot"): "因子被跳过"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,6 +221,50 @@ func TestLoadBarReadsSourceAsOf(t *testing.T) {
 	}
 	if _, has := loaded.Frame.Markets["spot"].Rows["BTC-USDT"].Values["daily.close"]; has {
 		t.Fatal("来源不可用时来源列应缺数")
+	}
+}
+
+// G22：附加来源按（来源, 市场）判不可用。现货的来源因子本期被跳过时只有现货的来源列按缺数处理，
+// 永续的来源照常读；原来按来源名记，另一个市场的来源列也被一并当成缺数（偏保守）。
+func TestLoadBarSourceDownPerMarket(t *testing.T) {
+	client := newDualClient()
+	withDailySource(client, "spot", "")
+	// 永续也绑一个日线来源任务（ftask_swapd1d），列与现货的一致。
+	swapDaily := client.views["dataset_factor_d1d"]
+	swapDaily.DatasetID = "dataset_factor_swapd1d"
+	client.views["dataset_factor_swapd1d"] = swapDaily
+	client.datasets["dataset_factor_swapd1d"] = upstream.DatasetInfo{DatasetID: "dataset_factor_swapd1d", Status: "active", Frequency: "1d", Retention: "forever", Attributes: map[string]string{"source_dataset_id": "ds_kline_swapd"}}
+	client.datasets["ds_kline_swapd"] = upstream.DatasetInfo{DatasetID: "ds_kline_swapd", Status: "active", Frequency: "1d", Retention: "forever", Attributes: map[string]string{}, SubjectTags: []string{"binance_swap"}}
+	tasks := map[string]string{"spot": "ftask_1h", "swap": "ftask_swap1h", "daily:spot": "ftask_d1d", "daily:swap": "ftask_swapd1d"}
+	strategy := parseStrategy(t, strings.Replace(sourceDSL, "bar: 1h\n", "bar: 1h\nmarket: {select: both, prefer: swap}\n", 1))
+	resolved, program, err := ResolveTasks(context.Background(), client, "space", tasks, strategy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	day := time.Date(2026, 9, 30, 0, 0, 0, 0, time.UTC) // 2026-10-01 00:00 收盘的日线
+	var sourceReads []string
+	client.rows = func(query upstream.Query) ([]upstream.Row, uint64, error) {
+		if strings.HasSuffix(query.DatasetID, "d1d") {
+			sourceReads = append(sourceReads, query.DatasetID)
+			return rowsAt(day, map[string]map[string]float64{"BTC-USDT": {"close": 10, "ma__20": 9}, "ETH-USDT": {"close": 10, "ma__20": 9}}), 7, nil
+		}
+		return rowsAt(query.End.Add(-time.Nanosecond), map[string]map[string]float64{"BTC-USDT": {"ma_20": 1}, "ETH-USDT": {"ma_20": 3}}), 1, nil
+	}
+	loaded, err := Loader{Client: client}.LoadBar(context.Background(), "space", resolved, program, Bar{
+		BarStart: day.Add(23 * time.Hour), Readiness: map[string]readiness.Result{},
+		SourceDown: map[string]string{dsl.TaskKey("daily", "spot"): "成员 dma 本期被跳过"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sourceReads) != 1 || sourceReads[0] != "dataset_factor_swapd1d" {
+		t.Fatalf("只应读永续的来源 View：%v", sourceReads)
+	}
+	if _, has := loaded.Frame.Markets["spot"].Rows["BTC-USDT"].Values["daily.close"]; has {
+		t.Fatal("现货的来源列应按缺数处理")
+	}
+	if got := loaded.Frame.Markets["swap"].Rows["BTC-USDT"].Values["daily.close"]; got != 10 {
+		t.Fatalf("永续的来源列应照常读到：%+v", loaded.Frame.Markets["swap"].Rows["BTC-USDT"].Values)
 	}
 }
 
