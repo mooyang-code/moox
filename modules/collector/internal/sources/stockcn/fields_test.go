@@ -75,14 +75,12 @@ func TestFieldHTTPStopsRequestingAfterConsecutiveFailures(t *testing.T) {
 
 	// 并发名额 1：阈值是 breakerAttemptsPerLeg（3）次。
 	client := NewFieldHTTP(server.Client(), fieldPolicy(1000, 10, 1, time.Millisecond, 5*time.Second), marketdata.RateLimitPolicy{}, 1<<20)
-	for attempt := range breakerAttemptsPerLeg {
+	for range breakerAttemptsPerLeg {
 		_, _, err := client.Get(context.Background(), server.URL)
 		require.ErrorIs(t, err, marketdata.ErrHTTPStatus)
-		require.Equal(t, attempt == breakerAttemptsPerLeg-1, client.Broken(), "差一次到阈值时还要继续请求")
 	}
-	require.Equal(t, int32(breakerAttemptsPerLeg), hits.Load())
+	require.Equal(t, int32(breakerAttemptsPerLeg), hits.Load(), "到阈值之前每次都真的发了请求")
 
-	require.True(t, client.Broken(), "连续失败到阈值，这条腿不再请求")
 	for range 5 {
 		_, _, err := client.Get(context.Background(), server.URL)
 		require.Error(t, err)
@@ -108,8 +106,7 @@ func TestFieldHTTPFailureStreakResetsOnSuccess(t *testing.T) {
 	for range 9 {
 		_, _, _ = client.Get(context.Background(), server.URL)
 	}
-	require.False(t, client.Broken())
-	require.Equal(t, int32(9), hits.Load())
+	require.Equal(t, int32(9), hits.Load(), "每 3 次成功一次，始终没有跳闸")
 }
 
 // 单次请求超时按配置生效，不会一直挂着等上游。
@@ -155,7 +152,6 @@ func TestFieldHTTPNotFoundHeadersFormAndMaxBody(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, found)
 	require.Nil(t, body)
-	require.False(t, client.Broken())
 	require.Contains(t, gotAgent, "Mozilla", "东方财富要浏览器 User-Agent")
 
 	_, found, err = client.PostForm(context.Background(), server.URL+"/form", url.Values{"code": {"600519"}})

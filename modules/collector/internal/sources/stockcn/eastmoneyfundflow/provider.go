@@ -82,6 +82,9 @@ func New(cfg Config) *Provider {
 	return &Provider{baseURL: strings.TrimRight(cfg.BaseURL, "/"), http: client}
 }
 
+// 装配时按这个能力认出全市场一份的来源（见 marketwiring.FieldSources）：接口没实现上，管线就不会在批次开始时取。
+var _ marketdata.BatchFieldSource = (*Provider)(nil)
+
 func (p *Provider) Descriptor() marketdata.ProviderDescriptor {
 	return marketdata.ProviderDescriptor{
 		ID:              "eastmoney_fund_flow",
