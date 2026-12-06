@@ -27,7 +27,7 @@ const api = vi.hoisted(() => ({
       dataset_id: "dataset_crypto_kline_1m",
       data_source_id: "binance",
       name: "现货 1m",
-      data_kind: "DATA_KIND_TIME_SERIES",
+      data_kind: 2,
       frequency: "1m",
       status: "active",
       attributes: { owner_module: "collector", dataset_role: "raw_collection" }
@@ -37,7 +37,7 @@ const api = vi.hoisted(() => ({
       dataset_id: "dataset_crypto_custom_record",
       data_source_id: "manual",
       name: "自定义记录",
-      data_kind: "DATA_KIND_RECORD",
+      data_kind: 1,
       status: "active"
     },
     {
@@ -45,7 +45,7 @@ const api = vi.hoisted(() => ({
       dataset_id: "dataset_factor_spot_1m",
       data_source_id: "factor",
       name: "因子结果",
-      data_kind: "DATA_KIND_TIME_SERIES",
+      data_kind: 2,
       frequency: "1m",
       status: "active",
       attributes: { owner_module: "factor", dataset_role: "factor_result" }
@@ -58,7 +58,7 @@ const api = vi.hoisted(() => ({
           space_id: "crypto",
           dataset_id: datasetId,
           column_name: "close",
-          value_type: "FIELD_VALUE_TYPE_DOUBLE",
+          value_type: 3,
           display_name: "收盘价",
           group: "行情价格",
           status: "active"
@@ -71,7 +71,7 @@ const api = vi.hoisted(() => ({
           space_id: "crypto",
           dataset_id: datasetId,
           column_name: "custom_score",
-          value_type: "FIELD_VALUE_TYPE_INT",
+          value_type: 2,
           display_name: "自定义评分",
           group: "自定义",
           status: "active"
@@ -83,7 +83,7 @@ const api = vi.hoisted(() => ({
         space_id: "crypto",
         dataset_id: datasetId,
         column_name: "ma__5",
-        value_type: "FIELD_VALUE_TYPE_DOUBLE",
+        value_type: 3,
         display_name: "MA5",
         status: "active"
       }

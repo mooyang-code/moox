@@ -123,9 +123,9 @@ describe("compute task list model", () => {
       ...info({}, [member("a", "enabled")]),
       last_run: {
         task_id: "task_a",
-        last_period_time: 1,
+        last_period_time: "1",
         last_status: "complete",
-        lag_seconds: 0,
+        lag_seconds: "0",
         factors: [
           { factor_id: "a", status: "degraded" },
           { factor_id: "bias", member_key: "bias__var", member_kind: "var", status: "complete" },
@@ -142,7 +142,7 @@ describe("compute task list model", () => {
 
   it("has no last submission until the first accepted one", () => {
     expect(lastSubmission(undefined)).toBeNull();
-    expect(lastSubmission({ last_submitted_period: 0 })).toBeNull();
+    expect(lastSubmission({ last_submitted_period: "0" })).toBeNull();
     const submitted = { last_submitted_period: "1760000000", last_submitted_at: "1793008800000" };
     expect(lastSubmission(submitted)).toEqual({ period: 1760000000, at: "1793008800000" });
   });

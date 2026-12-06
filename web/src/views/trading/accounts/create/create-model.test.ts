@@ -13,7 +13,7 @@ import {
 import { RequestError } from "@/api/http";
 
 // 交易服务的业务失败：消息就是 ret_info.msg，响应体原样带上
-const tradeFailure = (response: { ret_info: { code: number | string; msg: string } } & Record<string, unknown>) =>
+const tradeFailure = (response: { ret_info: { code: number; msg: string } } & Record<string, unknown>) =>
   new RequestError(response.ret_info.msg, response);
 
 describe("A 股模拟账户", () => {
@@ -231,13 +231,10 @@ describe("新建账户", () => {
 
   it("加入组合只在会话还没建起来（TRADE_SESSION_NOT_READY）时重试，其他错误直接抛出", async () => {
     const sleep = () => Promise.resolve();
-    const notReady = (code: number | string) => tradeFailure({ ret_info: { code, msg: "交易账户会话还没有启动，请稍后重试" } });
+    const notReady = (code: number) => tradeFailure({ ret_info: { code, msg: "交易账户会话还没有启动，请稍后重试" } });
     const call = vi.fn().mockRejectedValueOnce(notReady(19)).mockResolvedValueOnce("ok");
     await expect(retryWhileSessionStarting(call, { sleep })).resolves.toBe("ok");
     expect(call).toHaveBeenCalledTimes(2);
-
-    const byName = vi.fn().mockRejectedValueOnce(notReady("TRADE_SESSION_NOT_READY")).mockResolvedValueOnce("ok");
-    await expect(retryWhileSessionStarting(byName, { sleep })).resolves.toBe("ok");
 
     // 消息文字相同但错误码不是 TRADE_SESSION_NOT_READY 时不重试：只认错误码
     const sameText = vi.fn().mockRejectedValue(notReady(4));

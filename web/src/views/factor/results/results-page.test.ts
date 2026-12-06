@@ -79,7 +79,7 @@ const column = (name: string, attributes?: Record<string, string>) => ({
   column_name: name,
   display_name: name,
   status: "active",
-  value_type: "FIELD_VALUE_TYPE_DOUBLE",
+  value_type: 3,
   attributes
 });
 
@@ -192,9 +192,7 @@ describe("因子结果页", () => {
     await flushPromises();
     const browse = wrapper.findComponent(ViewBrowseStub);
     expect(browse.props("queryReady")).toBe(true);
-    expect(browse.props("extraFilters")).toEqual([
-      { fieldName: "rsi", operator: "gt", value: "70", valueType: "FIELD_VALUE_TYPE_DOUBLE" }
-    ]);
+    expect(browse.props("extraFilters")).toEqual([{ fieldName: "rsi", operator: "gt", value: "70", valueType: 3 }]);
     expect(hoisted.warning).toHaveBeenCalledWith("已忽略 1 个失效的因子条件");
     expect(hoisted.navigate).toHaveBeenCalledWith({ fc: JSON.stringify([["rsi", "gt", 70]]) });
   });

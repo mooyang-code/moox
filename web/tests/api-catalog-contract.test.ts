@@ -610,9 +610,6 @@ describe("frontend API catalog contract", () => {
     expect(calls.length).toBeGreaterThan(100);
     const pairs = new Set(calls.map(c => `${c.service}/${c.method}`));
     expect(pairs.has("collector/GetTaskList")).toBe(true);
-    expect(calls.some(c => c.file === "src/views/home/home.vue" && c.service === "collector" && c.method === "GetTaskList")).toBe(
-      true
-    );
     expect(pairs.has("factor-mgr/ListFactors")).toBe(true);
     expect(pairs.has("archive/ListArchiveTasks")).toBe(true);
     expect(pairs.has("strategy/StartReplay")).toBe(true);

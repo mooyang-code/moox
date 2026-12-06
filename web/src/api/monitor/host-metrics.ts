@@ -89,19 +89,25 @@ export interface HistoryPoint {
 
 interface HostSnapshot {
   cpu?: { logical_cores?: number; usage_percent?: number; usage_available?: boolean };
-  memory?: { total_bytes?: WireNumber; used_bytes?: WireNumber; available_bytes?: WireNumber; usage_percent?: number };
+  memory?: { total_bytes?: string; used_bytes?: string; available_bytes?: string; usage_percent?: number };
   filesystems?: Array<{
     device?: string;
     mountpoint?: string;
     fs_type?: string;
-    total_bytes?: WireNumber;
-    used_bytes?: WireNumber;
-    available_bytes?: WireNumber;
+    total_bytes?: string;
+    used_bytes?: string;
+    available_bytes?: string;
     usage_percent?: number;
     read_only?: boolean;
   }>;
   disks?: Array<{
     device?: string;
+    /** 累计值：uint64 的数字字符串 */
+    read_bytes_total?: string;
+    write_bytes_total?: string;
+    read_ops_total?: string;
+    write_ops_total?: string;
+    io_time_ms_total?: string;
     read_bytes_per_second?: number;
     write_bytes_per_second?: number;
     read_iops?: number;
@@ -112,30 +118,41 @@ interface HostSnapshot {
   networks?: Array<{
     device?: string;
     operstate?: string;
+    /** 累计值：uint64 的数字字符串 */
+    receive_bytes_total?: string;
+    transmit_bytes_total?: string;
+    receive_errors_total?: string;
+    transmit_errors_total?: string;
+    receive_dropped_total?: string;
+    transmit_dropped_total?: string;
     receive_bytes_per_second?: number;
     transmit_bytes_per_second?: number;
-    receive_errors_total?: WireNumber;
-    transmit_errors_total?: WireNumber;
     rate_available?: boolean;
+    receive_errors_per_second?: number;
+    transmit_errors_per_second?: number;
+    error_rate_available?: boolean;
   }>;
+  /** 各采集项这次是否成功 */
+  collectors?: Array<{ collector?: string; success?: boolean; error?: string }>;
   top_processes?: Array<{
     pid?: number;
     name?: string;
     cpu_percent?: number;
     cpu_available?: boolean;
-    rss_bytes?: WireNumber;
+    rss_bytes?: string;
   }>;
 }
-
-type WireNumber = number | string;
 
 interface HostAgent {
   host_id?: string;
   hostname?: string;
+  boot_id?: string;
   /** 毫秒，数字字符串。 */
   last_seen_at?: string;
   snapshot?: HostSnapshot;
   reachable?: boolean;
+  /** 距最近一次上报的秒数：int64 的数字字符串 */
+  stale_seconds?: string;
 }
 
 interface ListHostAgentsResponse {
@@ -279,7 +296,7 @@ export const memoryUsageAvailable = (totalBytes: number | undefined, metricPrese
 const filesystemUsageAvailable = (device: string | undefined, mountpoint: string | undefined, totalBytes: number | undefined) =>
   Boolean(device || mountpoint || (totalBytes ?? 0) > 0);
 
-const toNumber = (value?: WireNumber) => {
+const toNumber = (value?: string) => {
   const number = Number(value ?? 0);
   return Number.isFinite(number) ? number : 0;
 };

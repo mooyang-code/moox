@@ -159,7 +159,7 @@ async function load() {
       const id = accountId.value;
       const capability = await getExecutionCapabilities(id).catch(() => undefined);
       if (current !== token) return;
-      // proto3 的 false 不出现在 JSON 里，没有这个字段就是不支持；读不到标志时照常查询，由后端说明原因
+      // ledger 不为 true 就是不支持；读不到标志时照常查询，由后端说明原因
       if (capability) supportedByAccount.value = { ...supportedByAccount.value, [id]: Boolean(capability.capabilities.ledger) };
     }
     if (unsupported.value) {

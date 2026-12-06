@@ -538,8 +538,8 @@ describe("layers", () => {
             memory_used_bytes: String(3.2 * 1024 ** 3),
             disk_available: true,
             disk_percent: 62,
-            disk_total_bytes: 200 * 1024 ** 3,
-            disk_used_bytes: 124 * 1024 ** 3,
+            disk_total_bytes: String(200 * 1024 ** 3),
+            disk_used_bytes: String(124 * 1024 ** 3),
             disk_mountpoint: "/data"
           }
         ]
@@ -695,7 +695,7 @@ describe("当前告警的进程排行", () => {
             severity: "warning",
             title: "storage CPU",
             triggered_at: ms(at(10)),
-            processes: [{ pid: 9, name: "moox-storage-primary", cpu_percent: 120, cpu_available: true, rss_bytes: 1048576 }]
+            processes: [{ pid: 9, name: "moox-storage-primary", cpu_percent: 120, cpu_available: true, rss_bytes: "1048576" }]
           },
           { id: "web", severity: "critical", title: "控制台前端", triggered_at: ms(at(40)) }
         ]

@@ -4,7 +4,7 @@ import type { Page, PageResult } from "@/api/page";
 export type HealthLevel = "ok" | "warn" | "error";
 
 export interface FetchPlanSummary {
-  id?: number | string;
+  id?: string;
   status?: string;
   last_error?: string;
   /** Unix 毫秒（数字字符串）。 */
@@ -23,7 +23,7 @@ export interface CollectorDatasetStatus {
   /** 自动巡检已查到的时间（不含），没有巡检过为空。 */
   inspected_until?: string;
   /** 自动巡检超出预期的秒数：衡量自动补漏是否跟上，不是数据延迟。 */
-  inspect_lag_seconds?: number | string;
+  inspect_lag_seconds?: string;
   gap_bars_24h?: number;
   gap_subjects_24h?: number;
   failed_chunks_24h?: number;
@@ -75,7 +75,7 @@ export interface StreamConnStatus {
   streams?: number;
   /** 最近一条消息的时刻：Unix 毫秒（数字字符串）。 */
   last_message_at?: string;
-  reconnects?: number | string;
+  reconnects?: string;
   subscribed?: boolean;
   endpoint?: string;
 }
@@ -85,14 +85,14 @@ export interface StreamPeriodStat {
   market?: string;
   dataset_id?: string;
   frequency?: string;
-  period?: number | string;
+  period?: string;
   expected?: number;
   arrived?: number;
   missing?: number;
   late_after_commit?: number;
-  last_arrival_ms?: number | string;
-  commit_done_ms?: number | string;
-  commit_ms?: number | string;
+  last_arrival_ms?: string;
+  commit_done_ms?: string;
+  commit_ms?: string;
   committed?: boolean;
   error?: string;
   suspected?: number;
@@ -103,15 +103,16 @@ export interface StreamWorkerStatus {
   online?: boolean;
   /** 心跳时刻：Unix 毫秒（数字字符串）。 */
   heartbeat_at?: string;
-  applied_plan_id?: number | string;
+  applied_plan_id?: string;
   conns?: StreamConnStatus[];
   recent?: StreamPeriodStat[];
-  clock_offset_ms?: number | string;
+  clock_offset_ms?: string;
   version?: string;
 }
 
 /** 一个 K 线任务的采集方式：stream（推送）、scf（云函数拉取）、local（本地拉取）。 */
 export interface IngestMode {
+  space_id?: string;
   dataset_id?: string;
   task_id?: string;
   ingest?: string;
@@ -133,7 +134,7 @@ export interface HistorySeed {
   done_chunks?: number;
   failed_chunks?: number;
   /** 按最近速率估计的剩余秒数，0 表示不能估计。 */
-  eta_seconds?: number | string;
+  eta_seconds?: string;
   /** 开始、结束时刻：Unix 毫秒（数字字符串），还没结束时 finished_at 为 "0" 或不下发。 */
   started_at?: string;
   finished_at?: string;
@@ -181,6 +182,8 @@ export interface KlineBackfillJob {
   succeeded?: number;
   failed?: number;
   cancelled?: number;
+  /** 避让频率：手工提交的为规范写法（none 表示不避让）；auto 表示按正在运行的策略现算；空表示豁免 */
+  avoid?: string;
 }
 
 export interface KlineBackfillChunk {
@@ -286,7 +289,7 @@ export function retryKlineBackfill(spaceId: string, jobId: string) {
 }
 
 export function clearSourceAbsences(spaceId: string, datasetId: string, frequency: string) {
-  return call<{ space_id: string; dataset_id: string; frequency: string }, { cleared?: number | string }>(
+  return call<{ space_id: string; dataset_id: string; frequency: string }, { cleared?: string }>(
     "collector",
     "ClearSourceAbsences",
     { space_id: spaceId, dataset_id: datasetId, frequency }

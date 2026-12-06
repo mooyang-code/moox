@@ -5,14 +5,19 @@ const { call, RequestError } = vi.hoisted(() => ({
   RequestError: class RequestError extends Error {
     constructor(
       message: string,
-      public readonly response?: unknown
+      public readonly response?: { ret_info?: { code?: number; msg?: string } }
     ) {
       super(message);
+    }
+    hasCode(...codes: number[]) {
+      const code = this.response?.ret_info?.code;
+      return code !== undefined && codes.includes(code);
     }
   }
 }));
 vi.mock("@/api/http", () => ({ call, RequestError }));
 
+import { TotalState } from "@/api/page";
 import {
   confirmInstance,
   createInstance,
@@ -37,11 +42,11 @@ describe("strategy API", () => {
   it("lists definitions and keeps service errors visible", async () => {
     call.mockResolvedValueOnce({
       strategies: [{ strategy_id: "momentum", name: "动量", dsl_yaml: "name: 动量", dsl_hash: "sha256:abc" }],
-      page_result: { page: 1, size: 20, total: "1", has_more: false, total_state: "EXACT" }
+      page_result: { page: 1, size: 20, total: 1, has_more: false, total_state: TotalState.EXACT }
     });
     await expect(listStrategies({ page: 1, size: 20 })).resolves.toMatchObject({
       items: [{ strategy_id: "momentum", name: "动量", dsl_hash: "sha256:abc" }],
-      page: { page: 1, size: 20, total: 1, has_more: false, total_state: "EXACT" }
+      page: { page: 1, size: 20, total: 1, has_more: false, total_state: TotalState.EXACT }
     });
     expect(call).toHaveBeenLastCalledWith("strategy", "ListStrategies", { page: { page: 1, size: 20 } });
     call.mockRejectedValueOnce(new RequestError("upstream EOF", { ret_info: { code: 13, msg: "upstream EOF" } }));
@@ -157,7 +162,7 @@ describe("strategy API", () => {
   });
 
   it("falls back to the error message when a rejected validation carries no diagnostics", async () => {
-    call.mockRejectedValueOnce(new RequestError("YAML 无法解析", { ret_info: { code: "INVALID_PARAM", msg: "YAML 无法解析" } }));
+    call.mockRejectedValueOnce(new RequestError("YAML 无法解析", { ret_info: { code: 1, msg: "YAML 无法解析" } }));
     await expect(validateStrategy("::")).resolves.toMatchObject({ diagnostics: ["YAML 无法解析"] });
   });
 

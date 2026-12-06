@@ -24,13 +24,13 @@ describe("Storage metadata Dataset APIs", () => {
     await listDatasets({
       space_id: "space-a",
       data_source_id: "source-a",
-      data_kind: "DATA_KIND_TIME_SERIES",
+      data_kind: 2,
       page: { page: 1, size: 20 }
     });
     expect(mocks.call).toHaveBeenLastCalledWith("ListDatasets", {
       space_id: "space-a",
       data_source_id: "source-a",
-      data_kind: "DATA_KIND_TIME_SERIES",
+      data_kind: 2,
       page: { page: 1, size: 20 }
     });
   });

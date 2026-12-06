@@ -273,7 +273,8 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
 import { useRouter } from "vue-router";
 import { logCenterApi, type LogRow } from "@/api/logcenter";
 import { keyEventsLogsQL } from "@/components/key-events/key-events";
-import { call, serverNow } from "@/api/http";
+import { serverNow } from "@/api/http";
+import { GetTaskList } from "@/api/collector";
 import { getCollectorStatus, listHistorySeeds, type HistorySeed } from "@/api/collector/runtime-status";
 import { listAllFactorTasks } from "@/api/factor";
 import type { FactorTaskInfo } from "@/api/factor/types";
@@ -515,11 +516,7 @@ async function loadSpaceScoped() {
     listDataSources({ space_id: spaceId, page }).then(rsp => {
       if (isCurrent()) counts.sources = Number(rsp.page_result?.total ?? rsp.data_sources?.length ?? 0);
     }),
-    call<{ space_id: string; page: { page: number; size: number } }, { tasks?: unknown[]; page_result?: { total?: number } }>(
-      "collector",
-      "GetTaskList",
-      { space_id: spaceId, page: { page: 1, size: 1 } }
-    ).then(rsp => {
+    GetTaskList({ space_id: spaceId, page: { page: 1, size: 1 } }).then(rsp => {
       if (isCurrent()) counts.rules = Number(rsp.page_result?.total) || rsp.tasks?.length || 0;
     }),
     listTradingAccounts({ page: { page: 1, size: 1 } }).then(rsp => {

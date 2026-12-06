@@ -19,7 +19,7 @@ const col = (name: string, attributes?: Record<string, string>): DatasetColumn =
   column_name: name,
   display_name: name,
   status: "active",
-  value_type: "FIELD_VALUE_TYPE_DOUBLE",
+  value_type: 3,
   attributes
 });
 
@@ -199,7 +199,7 @@ describe("目录过滤、分页与取值", () => {
       dataset_id: "d",
       column_names: ["boll__mid"],
       page: { page: 1, size: 1 },
-      total_mode: "NONE"
+      total_mode: 1
     });
   });
 

@@ -1,13 +1,17 @@
-import type {
-  Dataset,
-  DatasetColumn,
-  FieldValue,
+import {
+  DataKind,
   FieldValueType,
-  FilterCond,
-  FilterSpec,
-  Row,
-  SortSpec,
-  TypedValue
+  FilterLogical,
+  FilterOp,
+  NullValue,
+  type Dataset,
+  type DatasetColumn,
+  type FieldValue,
+  type FilterCond,
+  type FilterSpec,
+  type Row,
+  type SortSpec,
+  type TypedValue
 } from "@/api/storage/types";
 import { frequencyMinutes, parseFrequency } from "@/utils/frequency";
 import { formatInstant, toInstantMs, wallClockToMs } from "@/utils/time-zone";
@@ -126,18 +130,18 @@ export function buildViewFilterFieldOptions(
     options.push({ value, label, valueType });
   };
   if (mode === "time_series") {
-    push("subject_id", "数据ID", "FIELD_VALUE_TYPE_STRING");
-    push("freq", "频率", "FIELD_VALUE_TYPE_STRING");
-    push("series_tag", "序列标签", "FIELD_VALUE_TYPE_STRING");
-    push("data_time", "时间", "FIELD_VALUE_TYPE_TIME");
+    push("subject_id", "数据ID", FieldValueType.STRING);
+    push("freq", "频率", FieldValueType.STRING);
+    push("series_tag", "序列标签", FieldValueType.STRING);
+    push("data_time", "时间", FieldValueType.TIME);
   } else if (mode === "record") {
-    push("record_id", "记录ID", "FIELD_VALUE_TYPE_STRING");
-    push("version", "版本", "FIELD_VALUE_TYPE_STRING");
+    push("record_id", "记录ID", FieldValueType.STRING);
+    push("version", "版本", FieldValueType.STRING);
   }
   const only = onlyColumns ? new Set(onlyColumns) : undefined;
   for (const column of columns) {
     if (!column.column_name || (only && !only.has(column.column_name))) continue;
-    push(column.column_name, labels[column.column_name] || column.column_name, column.value_type || "FIELD_VALUE_TYPE_STRING");
+    push(column.column_name, labels[column.column_name] || column.column_name, column.value_type || FieldValueType.STRING);
   }
   return options;
 }
@@ -155,7 +159,7 @@ export function defaultSeriesTag(rows: Array<{ seriesTag?: string }>) {
 
 export function viewModeFromDataset(dataset?: Pick<Dataset, "data_kind"> | null): ViewBrowseMode {
   if (!dataset) return "missing";
-  return isTimeSeriesDataKind(dataset.data_kind) ? "time_series" : "record";
+  return dataset.data_kind === DataKind.TIME_SERIES ? "time_series" : "record";
 }
 
 /** 列标题：因子输出列用技术列名（成员键），其余用列自己的显示名，没有时用列名。 */
@@ -188,10 +192,10 @@ export function normalizeKlineLimit(value: unknown) {
 }
 
 const compareOps: Partial<Record<ViewFilterOperator, FilterCond["op"]>> = {
-  gt: "FILTER_OP_GT",
-  gte: "FILTER_OP_GTE",
-  lt: "FILTER_OP_LT",
-  lte: "FILTER_OP_LTE"
+  gt: FilterOp.GT,
+  gte: FilterOp.GTE,
+  lt: FilterOp.LT,
+  lte: FilterOp.LTE
 };
 
 /** zone 是 TIME 类型筛选值的输入时区：墙钟按它解析成 UTC 时刻再提交。 */
@@ -200,7 +204,7 @@ export function buildViewFilterExprs(filters: ViewFilterState[], zone = "UTC"): 
   for (const filter of filters) {
     const fieldName = filter.fieldName.trim();
     if (!fieldName) continue;
-    const valueType = filter.valueType || "FIELD_VALUE_TYPE_STRING";
+    const valueType = filter.valueType || FieldValueType.STRING;
     const push = (op: FilterCond["op"], raw: string) => {
       const typed = typedFilterValue(raw, valueType, zone);
       if (typed) out.push({ column: fieldName, op, values: [typed] });
@@ -209,24 +213,24 @@ export function buildViewFilterExprs(filters: ViewFilterState[], zone = "UTC"): 
     if (filter.operator === "empty") {
       out.push({
         column: fieldName,
-        op: "FILTER_OP_EQ",
-        values: [fieldName === "series_tag" ? { string_value: "" } : { null_value: "NULL_VALUE_NULL" }]
+        op: FilterOp.EQ,
+        values: [fieldName === "series_tag" ? { string_value: "" } : { null_value: NullValue.NULL }]
       });
       continue;
     }
     if (filter.operator === "not_empty") {
       out.push({
         column: fieldName,
-        op: "FILTER_OP_NE",
-        values: [fieldName === "series_tag" ? { string_value: "" } : { null_value: "NULL_VALUE_NULL" }]
+        op: FilterOp.NE,
+        values: [fieldName === "series_tag" ? { string_value: "" } : { null_value: NullValue.NULL }]
       });
       continue;
     }
     if (filter.operator === "range") {
       const startValue = (filter.startValue || "").trim();
       const endValue = (filter.endValue || "").trim();
-      if (startValue) push("FILTER_OP_GTE", startValue);
-      if (endValue) push("FILTER_OP_LTE", endValue);
+      if (startValue) push(FilterOp.GTE, startValue);
+      if (endValue) push(FilterOp.LTE, endValue);
       continue;
     }
 
@@ -238,30 +242,30 @@ export function buildViewFilterExprs(filters: ViewFilterState[], zone = "UTC"): 
       continue;
     }
     if (filter.operator === "prefix") {
-      out.push({ column: fieldName, op: "FILTER_OP_LIKE", values: [{ string_value: `${value}%` }] });
+      out.push({ column: fieldName, op: FilterOp.LIKE, values: [{ string_value: `${value}%` }] });
       continue;
     }
     if (filter.operator === "suffix") {
-      out.push({ column: fieldName, op: "FILTER_OP_LIKE", values: [{ string_value: `%${value}` }] });
+      out.push({ column: fieldName, op: FilterOp.LIKE, values: [{ string_value: `%${value}` }] });
       continue;
     }
     if (filter.operator === "not_contains") {
-      out.push({ column: fieldName, op: "FILTER_OP_NOT_LIKE", values: [{ string_value: `%${value}%` }] });
+      out.push({ column: fieldName, op: FilterOp.NOT_LIKE, values: [{ string_value: `%${value}%` }] });
       continue;
     }
     if (filter.operator === "eq") {
-      push("FILTER_OP_EQ", value);
+      push(FilterOp.EQ, value);
       continue;
     }
     if (filter.operator === "neq") {
-      push("FILTER_OP_NE", value);
+      push(FilterOp.NE, value);
       continue;
     }
-    out.push({ column: fieldName, op: "FILTER_OP_LIKE", values: [{ string_value: `%${value}%` }] });
+    out.push({ column: fieldName, op: FilterOp.LIKE, values: [{ string_value: `%${value}%` }] });
   }
   return out.length === 0
     ? undefined
-    : { groups: [{ conds: out, logical: "FILTER_LOGICAL_AND" }], group_logical: "FILTER_LOGICAL_AND" };
+    : { groups: [{ conds: out, logical: FilterLogical.AND }], group_logical: FilterLogical.AND };
 }
 
 export function klineSubjectIdFromFilters(filters: ViewFilterState[]) {
@@ -294,24 +298,23 @@ function factorOutputName(attributes: Record<string, string> | undefined, column
   return attributes?.column_kind === "output" ? columnName : "";
 }
 
-function isTimeSeriesDataKind(value: unknown) {
-  return value === "DATA_KIND_TIME_SERIES" || value === "time_series" || value === 2;
-}
-
 /** 按列类型转换检索值；数值列的值不是完整的有限数字时返回 undefined，条件整条丢弃。 */
 function typedFilterValue(value: string, valueType: FieldValueType, zone: string): TypedValue | undefined {
-  if (isValueType(valueType, "FIELD_VALUE_TYPE_INT", 2)) {
+  if (valueType === FieldValueType.INT) {
+    // 纯整数原样发送，超过 2^53 的 int64 也不丢精度；其余写法（如 1e3）再按数字解析
+    const text = value.trim();
+    if (/^-?\d+$/.test(text)) return { int_value: text };
     const parsed = Number(value);
-    return Number.isInteger(parsed) ? { int_value: parsed } : undefined;
+    return Number.isInteger(parsed) ? { int_value: String(parsed) } : undefined;
   }
-  if (isValueType(valueType, "FIELD_VALUE_TYPE_DOUBLE", 3)) {
+  if (valueType === FieldValueType.DOUBLE) {
     const parsed = Number(value);
     return Number.isFinite(parsed) ? { double_value: parsed } : undefined;
   }
-  if (isValueType(valueType, "FIELD_VALUE_TYPE_BOOL", 4)) {
+  if (valueType === FieldValueType.BOOL) {
     return { bool_value: value === "true" || value === "1" || value === "是" };
   }
-  if (isValueType(valueType, "FIELD_VALUE_TYPE_TIME", 5)) {
+  if (valueType === FieldValueType.TIME) {
     // 墙钟（YYYY-MM-DD[ HH:mm[:ss]]）按输入时区解析；带 Z 或数字偏移的 RFC3339 按它自己的偏移换算；
     // 都不是（例如纯数字）时不加这个条件，不能把 20261107 当成毫秒
     const withOffset = /T.*(Z|[+-]\d{2}:?\d{2})$/i.test(value.trim());
@@ -319,10 +322,6 @@ function typedFilterValue(value: string, valueType: FieldValueType, zone: string
     return ms === null ? undefined : { time_value: new Date(ms).toISOString().replace(/\.000Z$/, "Z") };
   }
   return { string_value: value };
-}
-
-function isValueType(value: FieldValueType, name: string, alias: number) {
-  return value === name || value === alias;
 }
 
 function isMeaningfulKlineText(value?: string) {

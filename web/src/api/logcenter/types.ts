@@ -1,5 +1,4 @@
-// 日志中心（trpc.moox.logcenter.LogCenter）的请求与响应。
-// 响应按 protojson 编码：int64、uint64 是数字字符串，零值、空列表与 false 省略，所以字段都写成可选。
+// 日志中心（trpc.moox.logcenter.LogCenter）的请求与响应；JSON 约定见 src/api/http.ts 开头。
 
 /** 级别：info、warn、error、fatal。 */
 export type LogLevel = "info" | "warn" | "error" | "fatal";
