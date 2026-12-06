@@ -158,7 +158,7 @@ func (h *Handler) handleWithFunctionName(ctx context.Context, event model.CloudF
 	// 关闭客户端的 defer 写在发送日志的 defer 之前：后者先执行，发送时客户端还在。
 	defer closeGateway()
 	if tracecontext.FromContext(ctx) == "" {
-		// 追踪号：上下文已有就沿用；否则用请求的 request_id（补采时是块 ID），请求没带时 Execute 已换成事件的、再退到运行时的 RequestId。
+		// 链路号：上下文已有就沿用；否则用请求的 request_id（补采时是块 ID），请求没带时 Execute 已换成事件的、再退到运行时的 RequestId。
 		ctx = tracecontext.Start(ctx, req.RequestID)
 	}
 	defer h.sendLogsOnReturn(ctx, gateway)()

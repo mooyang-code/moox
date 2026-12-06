@@ -24,7 +24,7 @@ type RuntimeConfig struct {
 	// PublishTimeout 是单次发布等待确认的上限；0 表示 DefaultPublishTimeout。
 	PublishTimeout time.Duration
 	// Logf 记录连接、探针与投递的异常；同一条错误连续出现只记一次，恢复后再记一条。
-	// ctx 是这一轮的上下文（生产用 log.WarnContextf，日志带这一轮的追踪号）。
+	// ctx 是这一轮的上下文（生产用 log.WarnContextf，日志带这一轮的链路号）。
 	Logf func(ctx context.Context, format string, args ...any)
 }
 
@@ -71,7 +71,7 @@ func (r *Runtime) Start(parent context.Context) error {
 	return nil
 }
 
-// run 一轮做一次连接检查、探测与发布，每轮一个追踪号：发出的交易目标带信封里生成时的号，本轮的号只在投递自己的日志里。
+// run 一轮做一次连接检查、探测与发布，每轮一个链路号：发出的交易目标带信封里生成时的号，本轮的号只在投递自己的日志里。
 func (r *Runtime) run(ctx context.Context) {
 	defer close(r.done)
 	for {

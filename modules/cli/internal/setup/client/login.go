@@ -96,7 +96,7 @@ func (c *publicConsole) post(ctx context.Context, route string, request, respons
 	}
 	httpRequest.Header.Set("Content-Type", "application/json")
 	httpRequest.Header.Set("Origin", c.base)
-	// 带上这条命令的追踪号：校验登录失败时 CLI 打印的号能在 Admin 的日志里查到
+	// 带上这条命令的链路号：校验登录失败时 CLI 打印的号能在 Admin 的日志里查到
 	if id := tracecontext.FromContext(ctx); id != "" {
 		httpRequest.Header.Set(tracecontext.Header, id)
 	}

@@ -94,7 +94,7 @@ func (m *SessionManager) Count() int {
 	return count
 }
 
-// StartCleanupTimer 启动定时清理不活跃会话；每次清理是一轮，从 base 起步各设一个追踪号
+// StartCleanupTimer 启动定时清理不活跃会话；每次清理是一轮，从 base 起步各设一个链路号
 func (m *SessionManager) StartCleanupTimer(base context.Context, interval, maxIdle time.Duration) {
 	go func() {
 		for {

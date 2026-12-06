@@ -10,7 +10,7 @@ import (
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
-// 每条消息在自己的追踪号下处理：号取消息头（没有就生成），日志另带 event_id；
+// 每条消息在自己的链路号下处理：号取消息头（没有就生成），日志另带 event_id；
 // 处理函数与 ActionReporter 拿到同一个号，批内被连带退回、没进处理函数的消息也用它自己的号上报。
 func TestRunnerHandlesEachDeliveryUnderItsTraceID(t *testing.T) {
 	logs := tracetest.Observe(t)

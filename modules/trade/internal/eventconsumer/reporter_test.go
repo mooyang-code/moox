@@ -87,7 +87,7 @@ func TestTargetActionReportUsesOnlyValidatedBoundedIdentity(t *testing.T) {
 	require.NotContains(t, string(raw), "secret")
 }
 
-// 报告里没有追踪号：投递日志的 trace_id 取 Runner 给这条消息建的上下文。
+// 报告里没有链路号：投递日志的 trace_id 取 Runner 给这条消息建的上下文。
 func TestTargetDeliveryLogTakesTraceFromContext(t *testing.T) {
 	logs := tracetest.Observe(t)
 	delivery := logicalTargetDelivery(t, time.Now().UTC(), "target-trace", "instance-trace", "logical-trace", nil)
@@ -96,7 +96,7 @@ func TestTargetDeliveryLogTakesTraceFromContext(t *testing.T) {
 	entries := logs.FilterMessageSnippet("trade target delivery").All()
 	require.Len(t, entries, 1)
 	require.Equal(t, []string{"strategy-round-1"}, tracetest.Values(entries[0], tracecontext.Field))
-	require.NotContains(t, entries[0].Message, "trace_id", "报告本身不再带追踪号")
+	require.NotContains(t, entries[0].Message, "trace_id", "报告本身不再带链路号")
 }
 
 func TestTargetReportUnicodeIdentity(t *testing.T) {

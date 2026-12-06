@@ -37,7 +37,7 @@ type LogRecord struct {
 	Caller string `protobuf:"bytes,4,opt,name=caller,proto3" json:"caller,omitempty"`
 	// event 是关键事件名（例如 process_started），普通日志为空。
 	Event string `protobuf:"bytes,5,opt,name=event,proto3" json:"event,omitempty"`
-	// trace_id 是追踪号，没有为空；单独一列，不占 fields 的名额。
+	// trace_id 是链路号，没有为空；单独一列，不占 fields 的名额。
 	TraceId string `protobuf:"bytes,6,opt,name=trace_id,json=traceId,proto3" json:"trace_id,omitempty"`
 	// seq 是这条记录在一次进程启动内的序号，每条都有，递增。
 	Seq uint64 `protobuf:"varint,7,opt,name=seq,proto3" json:"seq,omitempty"`

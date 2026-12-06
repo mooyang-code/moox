@@ -34,5 +34,5 @@ features:
   - title: 事件驱动
     details: 内嵌 NATS JetStream 的 EventBus 连接各模块，事件由统一注册表声明，消费者自己拥有 Consumer。
   - title: 监控、日志与运维
-    details: Monitor 汇总组件、主机、数据新鲜度与业务关注项并推送告警；自研 LogCenter 汇集常驻组件与云函数日志，支持 LogsQL 与追踪号检索；moox-cli 负责部署与诊断。
+    details: Monitor 汇总组件、主机、数据新鲜度与业务关注项并推送告警；自研 LogCenter 汇集常驻组件与云函数日志，支持 LogsQL 与链路号检索；moox-cli 负责部署与诊断。
 ---

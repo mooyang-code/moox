@@ -3,7 +3,7 @@
 //
 //  1. tcp + trpc 服务端都显式使用 go-net 传输层。Linux 下 tRPC 对未声明 transport 的 tcp + trpc 服务默认启用 tnet，
 //     其空闲定时器会把每 30～60 秒才复用一次的连接提前关掉，调用方随后读到 ReadFrame EOF（171）。
-//  2. 有服务端过滤器列表（server.filter 非空）的配置都列上追踪号过滤器 tracectx（日志中心设计 5.7）。
+//  2. 有服务端过滤器列表（server.filter 非空）的配置都列上链路号过滤器 tracectx（日志中心设计 5.7）。
 //
 // 用法：go run ./cmd/trpcconfigcheck <modules 目录>；有问题时逐行输出并以 1 退出。
 package main
@@ -64,7 +64,7 @@ func check(root string) ([]string, error) {
 			}
 		}
 		if len(cfg.Server.Filter) > 0 && !slices.Contains(cfg.Server.Filter, tracecontext.FilterName) {
-			findings = append(findings, fmt.Sprintf("%s: server.filter %v 缺少追踪号过滤器 %s", file, cfg.Server.Filter, tracecontext.FilterName))
+			findings = append(findings, fmt.Sprintf("%s: server.filter %v 缺少链路号过滤器 %s", file, cfg.Server.Filter, tracecontext.FilterName))
 		}
 	}
 	return findings, nil

@@ -163,8 +163,8 @@ LogsQL 里的 _time 只能在这个范围里再收窄。输出里的 start、end
   - 带其他管道（sort、limit、offset、filter、top、uniq、stats）：一次返回全部结果，不翻页、没有游标；
     行结果输出 start、end、logsql、rows（最多 1000 行），stats、top、uniq 输出 start、end、logsql、columns、table（最多 1 万行）。
     这时 --limit 不起作用，用 LogsQL 的 limit；--order 决定 limit、offset 从哪一头取。
-按追踪号查：moox-cli logs query --trace <追踪号> --since 2h --order asc（报错里的“追踪号：…”），
-接着翻页：moox-cli logs query --trace <追踪号> --order asc --start <start> --end <end> --cursor <next_cursor>。`,
+按链路号查：moox-cli logs query --trace <链路号> --since 2h --order asc（报错里的“链路号：…”），
+接着翻页：moox-cli logs query --trace <链路号> --order asc --start <start> --end <end> --cursor <next_cursor>。`,
 		Args: logsArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			flags.bind(cmd, args)
@@ -175,7 +175,7 @@ LogsQL 里的 _time 只能在这个范围里再收窄。输出里的 start、end
 	addLogsFilterFlags(cmd, &flags.logsFilterFlags)
 	addLogsRangeFlags(cmd, &flags.logsRangeFlags)
 	cmd.Flags().Uint32Var(&flags.Limit, "limit", 100, "每页最多返回多少行（最多 1000；带管道的 LogsQL 不用它）")
-	cmd.Flags().StringVar(&flags.Order, "order", "desc", "方向：desc 新的在前，asc 旧的在前（按追踪号查时用）")
+	cmd.Flags().StringVar(&flags.Order, "order", "desc", "方向：desc 新的在前，asc 旧的在前（按链路号查时用）")
 	cmd.Flags().StringVar(&flags.Cursor, "cursor", "", "上一次结果的 next_cursor（或某一行的 cursor）：从它之后接着取；要配 --start/--end（取上一次输出里的 start、end）")
 	return cmd
 }
@@ -253,7 +253,7 @@ func addLogsFilterFlags(cmd *cobra.Command, f *logsFilterFlags) {
 	flags.StringVar(&f.Keyword, "keyword", "", "消息里的子串，区分大小写")
 	flags.StringVar(&f.Caller, "caller", "", "调用位置的子串，如 view/follow_apply.go")
 	flags.StringVar(&f.Event, "event", "", "事件名，完整匹配")
-	flags.StringVar(&f.Trace, "trace", "", "追踪号，完整匹配")
+	flags.StringVar(&f.Trace, "trace", "", "链路号，完整匹配")
 	flags.StringArrayVar(&f.Fields, "field", nil, "字段等于，写成 键=值（可重复，各项之间是 AND）")
 }
 

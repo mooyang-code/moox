@@ -17,7 +17,7 @@ MooX collector 的云函数没有按 Timer 运行，或者没有把 K 线数据�
 - 函数名、命名空间、地域和 Timer cron（`moox-cli collector function list`）。
 - 云账号 ID、COS 桶 / 地域、代码包 ID 和版本。
 - 空间、采集任务 ID、结果 Dataset / View、频率，以及出问题的周期时间。
-- 出问题的那次 Timer 触发前后的一小段时间范围，以及函数的请求 ID（日志中心里的追踪号）。
+- 出问题的那次 Timer 触发前后的一小段时间范围，以及函数的请求 ID（日志中心里的链路号）。
 
 不要把 SecretKey、服务鉴权密钥、SSH 密码或签名请求头贴进笔记或最终回答。
 
@@ -61,7 +61,7 @@ rg -n "fetch plan|backfill|Collector-Cloud|Collector-TencentSCF" /data/moox/logs
 
 ## 云函数日志排查
 
-云函数每次调用在提交之后、返回之前给日志中心发一批：组件 `scf-collector`，主机是空间 ID，追踪号是请求 ID（补采是块 ID），
+云函数每次调用在提交之后、返回之前给日志中心发一批：组件 `scf-collector`，主机是空间 ID，链路号是请求 ID（补采是块 ID），
 记录类型在字段 `log_type`（`cold_start`、`market_fetch_batch`、`market_fetch_item_failure`、`market_fetch_item_slow`、`market_fetch_commit`），
 函数里 Warn 以上的程序日志也在同一批。字段见 `docs/模块/日志中心.md` 的“云函数日志”一节。先查一次 Timer 触发，再放宽范围：
 

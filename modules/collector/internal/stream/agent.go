@@ -72,7 +72,7 @@ func (a *Agent) Applied() PlanVersion {
 	return a.applied
 }
 
-// Run 运行到 ctx 结束。心跳、定时上报、唤醒上报与退出前的上报各算一轮，各有一个追踪号。
+// Run 运行到 ctx 结束。心跳、定时上报、唤醒上报与退出前的上报各算一轮，各有一个链路号。
 func (a *Agent) Run(ctx context.Context) {
 	heartbeat := time.NewTicker(heartbeatInterval)
 	report := time.NewTicker(reportInterval)

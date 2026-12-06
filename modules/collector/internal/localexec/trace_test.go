@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// traceHandler 记下每次执行时上下文里的追踪号。
+// traceHandler 记下每次执行时上下文里的链路号。
 func traceHandler(traces *[]string, mu *sync.Mutex) func() *marketfetch.Handler {
 	return func() *marketfetch.Handler {
 		return &marketfetch.Handler{
@@ -28,7 +28,7 @@ func traceHandler(traces *[]string, mu *sync.Mutex) func() *marketfetch.Handler 
 	}
 }
 
-// 执行端的追踪号：上下文已有号就沿用，不被请求的 request_id 覆盖；没有号时用 request_id（补采时就是块 ID）。
+// 执行端的链路号：上下文已有号就沿用，不被请求的 request_id 覆盖；没有号时用 request_id（补采时就是块 ID）。
 func TestMarketFetchEntriesKeepUpstreamTraceThenUseRequestID(t *testing.T) {
 	var mu sync.Mutex
 	var traces []string

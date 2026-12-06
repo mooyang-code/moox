@@ -21,7 +21,7 @@ message LogRecord {
   string caller = 4;
   // event 是关键事件名（例如 process_started），普通日志为空。
   string event = 5;
-  // trace_id 是追踪号，没有为空；单独一列，不占 fields 的名额。
+  // trace_id 是链路号，没有为空；单独一列，不占 fields 的名额。
   string trace_id = 6;
   // seq 是这条记录在一次进程启动内的序号，每条都有，递增。
   uint64 seq = 7;

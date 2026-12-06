@@ -65,7 +65,7 @@
         <a-input v-model="form.keyword" aria-label="关键词" placeholder="消息里的关键词（区分大小写）" allow-clear />
         <a-input v-model="form.caller" aria-label="调用位置" placeholder="调用位置，如 view/follow_apply.go" allow-clear />
         <a-input v-model="form.event" aria-label="事件名" placeholder="事件名（完整）" allow-clear />
-        <a-input v-model="form.traceId" aria-label="追踪号" placeholder="追踪号" allow-clear />
+        <a-input v-model="form.traceId" aria-label="链路号" placeholder="链路号" allow-clear />
         <a-input v-model="form.fields" aria-label="字段等于" placeholder="字段等于：键=值，多个用空格分开" allow-clear />
       </div>
       <!-- 回车查询，Shift+回车换行 -->
@@ -220,7 +220,7 @@
         <dd>{{ streamLabel(selected) }}</dd>
         <dt>启动号 / 序号</dt>
         <dd class="logs-mono">{{ selected.boot || "--" }} / {{ selected.seq || "0" }}</dd>
-        <dt>追踪号</dt>
+        <dt>链路号</dt>
         <dd>
           <template v-if="selected.trace_id">
             <button
@@ -577,7 +577,7 @@ function pickBar(bar: LogBar) {
   void search();
 }
 
-/** 换成只看某个窗口、按时间正序；用于“前后日志”和按追踪号查。条件写在表单里，所以回到条件模式。 */
+/** 换成只看某个窗口、按时间正序；用于“前后日志”和按链路号查。条件写在表单里，所以回到条件模式。 */
 function focusWindow(next: Partial<LogForm>, window: LogWindow, focus = "") {
   mode.value = "form";
   Object.assign(form, blankForm(), next);
@@ -597,7 +597,7 @@ function showContext(row: LogRow) {
   focusWindow({ components: row.component ? [row.component] : [], hosts: row.host ? [row.host] : [] }, window, row.cursor);
 }
 
-/** 按追踪号查：这一刻前后各 1 小时（可再改时间范围放宽），所有组件里带这个号的日志按时间正序列出。 */
+/** 按链路号查：这一刻前后各 1 小时（可再改时间范围放宽），所有组件里带这个号的日志按时间正序列出。 */
 function showTrace(traceId: string, at: string | number | undefined, focus = "") {
   const window = aroundWindow(at, TRACE_MINUTES) ?? aroundWindow(nowMs(), TRACE_MINUTES)!;
   focusWindow({ traceId }, window, focus);
@@ -615,7 +615,7 @@ function reset() {
   void search();
 }
 
-/** 报错提示里的追踪号链接（?trace=&at=）：按号查，之后把这两个参数从地址里去掉，同一个号再点一次也能触发。 */
+/** 报错提示里的链路号链接（?trace=&at=）：按号查，之后把这两个参数从地址里去掉，同一个号再点一次也能触发。 */
 function applyRouteTrace(): boolean {
   if (route.path !== "/ops/logs") return false;
   const raw = route.query.trace;
