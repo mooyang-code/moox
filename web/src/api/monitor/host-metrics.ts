@@ -289,12 +289,3 @@ const durationMilliseconds = (value: string) => {
   if (!match) return 60 * 60 * 1000;
   return Number(match[1]) * ({ m: 60_000, h: 3_600_000, d: 86_400_000 } as Record<string, number>)[match[2]];
 };
-
-export const formatBytes = (bytes: number): string => {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
-  const sizes = ["B", "KB", "MB", "GB", "TB"];
-  const index = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), sizes.length - 1);
-  return `${Math.round((bytes / 1024 ** index) * 100) / 100} ${sizes[index]}`;
-};
-
-export const formatBytesPerSecond = (bytesPerSecond: number): string => `${formatBytes(bytesPerSecond)}/s`;

@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
-import { getUserInfoAPI, logoutAPI } from "@/api/modules/user/index";
+import { getUserInfoAPI, logoutAPI } from "@/api/auth";
 import { expireBrowserSession } from "@/api/admin/session-expiry";
 import { useUserInfoStore } from "./user-info";
 
-vi.mock("@/api/modules/user/index", () => ({
+vi.mock("@/api/auth", () => ({
   getUserInfoAPI: vi.fn(),
   logoutAPI: vi.fn()
 }));

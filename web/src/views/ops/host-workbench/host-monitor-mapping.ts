@@ -1,4 +1,4 @@
-import { aggregateNetworkRate, maxAvailableFilesystemUsage, type HostMetrics } from "@/api/modules/host-monitor";
+import { aggregateNetworkRate, maxAvailableFilesystemUsage, type HostMetrics } from "@/api/monitor/host-metrics";
 import type { DeploymentHost } from "@/api/admin/types";
 import type { HealthHost } from "@/api/monitor";
 import { overThreshold, statusLabel, toneOf, type Tone } from "@/views/ops/monitor/health-display";

@@ -17,7 +17,7 @@ import {
   sftpDispositionFileName,
   sftpDownload,
   sftpUpload
-} from "./ssh";
+} from "./index";
 
 const fetchMock = vi.fn();
 const json = (status: number, body: unknown) =>

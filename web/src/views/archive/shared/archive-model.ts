@@ -14,7 +14,7 @@ import type {
   ArchiveTask,
   ArchiveWorkerInfo
 } from "@/api/archive";
-import { formatBytes } from "@/api/modules/host-monitor";
+import { formatBytes } from "@/utils/bytes";
 import type { Dataset } from "@/api/storage/types";
 import { formatInstant, toInstantMs } from "@/utils/time-zone";
 import { durationText } from "@/utils/duration";

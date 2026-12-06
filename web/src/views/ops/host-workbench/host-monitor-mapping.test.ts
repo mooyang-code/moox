@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { HostMetrics } from "@/api/modules/host-monitor";
+import type { HostMetrics } from "@/api/monitor/host-metrics";
 import type { DeploymentHost } from "@/api/admin/types";
 import type { HealthHost } from "@/api/monitor";
 import {

@@ -227,7 +227,8 @@
 import { msToWallClock, toInstantMs } from "@/utils/time-zone";
 import { nextTick, onUnmounted, ref, watch } from "vue";
 import { default as VChart } from "@visactor/vchart";
-import { formatBytes, formatBytesPerSecond, getHistoryMetrics, type HistoryPoint } from "@/api/modules/host-monitor";
+import { getHistoryMetrics, type HistoryPoint } from "@/api/monitor/host-metrics";
+import { formatBytes, formatBytesPerSecond } from "@/utils/bytes";
 import { historyHasRenderableData, type HostMonitorRow } from "./host-monitor-mapping";
 
 const props = defineProps<{ row: HostMonitorRow | null; refreshKey?: number }>();

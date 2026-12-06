@@ -55,9 +55,9 @@ import SshFileManager from "./ssh-file-manager.vue";
 import HostMonitor from "./host-monitor.vue";
 import { listAllDeploymentHosts } from "@/api/admin/sysdeploy";
 import type { DeploymentHost } from "@/api/admin/types";
-import { getCurrentMetrics, getHostHealth, type HostMetrics } from "@/api/modules/host-monitor";
+import { getCurrentMetrics, getHostHealth, type HostMetrics } from "@/api/monitor/host-metrics";
 import type { HealthHost } from "@/api/monitor";
-import { createSSHSession, disconnectSSHSession } from "@/api/modules/ssh";
+import { createSSHSession, disconnectSSHSession } from "@/api/ssh";
 import { buildHostMonitorRows } from "./host-monitor-mapping";
 
 const route = useRoute();

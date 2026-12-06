@@ -122,7 +122,7 @@ import {
   type ArchiveTask
 } from "@/api/archive";
 import { AuthSessionExpiredError } from "@/api/admin/auth-errors";
-import { formatBytes } from "@/api/modules/host-monitor";
+import { formatBytes } from "@/utils/bytes";
 import { createLatestRequestGuard } from "@/utils/latest-request";
 import { formatInstant } from "@/utils/time-zone";
 import { downloadBlockedReason, partitionStatusLabel, remoteStateLabel, toNum, type ArchiveQuery } from "../shared/archive-model";

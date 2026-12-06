@@ -1,14 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import { call } from "@/api/http";
+import { formatBytes } from "@/utils/bytes";
 import {
   aggregateNetworkRate,
-  formatBytes,
   getCurrentMetrics,
   getHostHealth,
   maxAvailableFilesystemUsage,
   memoryUsageAvailable,
   toHostMetrics
-} from "./host-monitor";
+} from "./host-metrics";
 
 vi.mock("@/api/http", () => ({
   call: vi.fn()
