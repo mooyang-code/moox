@@ -5,8 +5,8 @@ package trpc.moox.events;
 option go_package = "github.com/mooyang-code/moox/packages/events/eventpb;eventpb";
 
 // DatasetPeriodCompleted 表示数据集的某一期已经完成。source 只描述“这一期是怎么判定完成的”，不是业务分类：
-//   - ledger：存储主服务按登记的序列快照与截止时间判定（采集、重采样走序列账本）；
-//   - producer：写入方自己报告（例如因子）。
+//   - ledger：存储主服务按登记的序列快照与截止时间判定（直采走序列账本）；
+//   - producer：写入方自己报告（因子、K 线合成）。
 // complete 表示每个标的都成功；degraded 保留完整标的清单并记录失败。
 message DatasetPeriodCompleted {
   string dataset_id = 1;

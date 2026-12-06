@@ -247,7 +247,7 @@ func UnsetConfig(path string, targets []string, write bool, keys configcrypt.Key
 		keys = configcrypt.Default()
 	}
 	if len(targets) == 0 {
-		return report, errors.New("config unset 至少要给一个路径，例如 scf_plan.cloud_account.app_id")
+		return report, errors.New("config unset 至少要给一个路径，例如 storage_retention.spaces.stockus.30m")
 	}
 	raw, plain, err := loadPlain(path, keys)
 	if err != nil {
@@ -257,14 +257,14 @@ func UnsetConfig(path string, targets []string, write bool, keys configcrypt.Key
 	for _, target := range targets {
 		target = strings.TrimSpace(target)
 		if strings.Contains(target, "=") {
-			return report, errors.New("config unset 只写路径、不带值，例如 scf_plan.cloud_account.app_id")
+			return report, errors.New("config unset 只写路径、不带值，例如 storage_retention.spaces.stockus.30m")
 		}
 		table, key := "", target
 		if i := strings.LastIndex(key, "."); i >= 0 {
 			table, key = key[:i], key[i+1:]
 		}
 		if key == "" {
-			return report, errors.New("config unset 需要写成 表名.键，例如 scf_plan.cloud_account.app_id")
+			return report, errors.New("config unset 需要写成 表名.键，例如 storage_retention.spaces.stockus.30m")
 		}
 		if seen[target] {
 			return report, fmt.Errorf("路径 %s 写了两次", target)

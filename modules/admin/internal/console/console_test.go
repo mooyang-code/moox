@@ -121,6 +121,8 @@ func TestConsoleThreeTierSpacePolicyRouting(t *testing.T) {
 		{"factor ListFactorTasks with space header", "/api/admin/factor-mgr/ListFactorTasks", "crypto", `{}`, http.StatusOK, true, "crypto"},
 		{"factor ListFactorTasks with body space only", "/api/admin/factor-mgr/ListFactorTasks", "", `{"space_id":"stockcn"}`, http.StatusOK, true, "stockcn"},
 		{"factor ListFactorTasks mismatched space", "/api/admin/factor-mgr/ListFactorTasks", "crypto", `{"space_id":"stockcn"}`, http.StatusBadRequest, false, ""},
+		{"archive GetArchiveOverview no space", "/api/admin/archive/GetArchiveOverview", "", `{}`, http.StatusOK, true, ""},
+		{"archive GetArchiveOverview with space", "/api/admin/archive/GetArchiveOverview", "crypto", `{}`, http.StatusOK, true, "crypto"},
 
 		// 3. space_required：无空间仍严格拒绝（403/400）；带错配 space_id 返回 400
 		{"strategy ListStrategyInstances no space", "/api/admin/strategy/ListStrategyInstances", "", `{}`, http.StatusForbidden, false, ""},

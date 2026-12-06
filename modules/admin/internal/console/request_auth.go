@@ -26,6 +26,7 @@ const loginRoute = "auth/Login"
 const logoutRoute = "auth/Logout"
 
 // rawRoutes 是裸 HTTP 路由：三个 SSH 流式路由与归档的下载、最新数据。它们和 RPC 一样按会话 Cookie 鉴权。
+// 处理函数在 bootstrap/trpc.go 的 RegisterRawHandler 另登记一次，增删裸路由两处要一起改。
 var rawRoutes = map[string]bool{
 	"ssh/WsConnect": true, "ssh/SftpDownload": true, "ssh/SftpUpload": true,
 	"archive/PartitionDownload": true, "archive/RecentRows": true,
