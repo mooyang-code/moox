@@ -30,13 +30,14 @@ func TestNewUsesFixedEnvironmentEndpoints(t *testing.T) {
 			name: "production", environment: exchange.AccountEnvironmentProduction,
 			spot: productionSpotURL, swap: productionSwapURL,
 			spotStream: "wss://ws-api.binance.com:443/ws-api/v3",
-			swapStream: "wss://fstream.binance.com/ws/",
+			// 合约用户数据流在 /private 下，旧地址 /ws/ 已下线。
+			swapStream: "wss://fstream.binance.com/private/ws/",
 		},
 		{
 			name: "testnet", environment: exchange.AccountEnvironmentTestnet,
 			spot: testnetSpotURL, swap: testnetSwapURL,
 			spotStream: "wss://ws-api.testnet.binance.vision/ws-api/v3",
-			swapStream: "wss://demo-fstream.binance.com/ws/",
+			swapStream: "wss://demo-fstream.binance.com/private/ws/",
 		},
 	}
 	for _, test := range tests {
