@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { StrategyInstance } from "@/api/strategy-types";
 
-const api = vi.hoisted(() => ({ listInstances: vi.fn() }));
+const api = vi.hoisted(() => ({ listAllInstances: vi.fn() }));
 vi.mock("@/api/strategy", () => api);
 import { buildStrategyLinks, loadStrategyLinks } from "./strategy-link";
 
@@ -52,7 +52,7 @@ describe("关联策略取哪个实例", () => {
 
 describe("读取关联策略", () => {
   it("读取失败时返回 null，页面据此写“策略读取失败”而不是“尚未绑定策略”", async () => {
-    api.listInstances.mockRejectedValueOnce(new Error("策略服务不可用"));
+    api.listAllInstances.mockRejectedValueOnce(new Error("策略服务不可用"));
     expect(await loadStrategyLinks([])).toBeNull();
   });
 });

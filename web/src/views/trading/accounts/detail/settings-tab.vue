@@ -201,7 +201,7 @@ import {
   ControlMode,
   ExecutionMode,
   exchangeLabel,
-  listLogicalAccounts,
+  listAllLogicalAccounts,
   listPortfolioTags,
   removeLogicalAccountMember,
   setPortfolioTagMembers,
@@ -283,7 +283,7 @@ const nameDirty = computed(() => comboName.value.trim() !== "" && comboName.valu
 // 候选账户要排除所有组合里的成员，所以读全部组合；成员变化后重读。
 async function loadLogicals() {
   try {
-    allLogicals.value = (await listLogicalAccounts({ page: 1, size: 500 })).logical_accounts || [];
+    allLogicals.value = await listAllLogicalAccounts();
   } catch {
     allLogicals.value = [];
   }

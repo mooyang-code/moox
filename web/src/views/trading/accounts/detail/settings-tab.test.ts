@@ -7,7 +7,7 @@ import type { FundSettings } from "@/api/trade/settings";
 import type { Environment } from "@/components/trade-confirm/environment";
 
 const mocks = vi.hoisted(() => ({
-  listLogicalAccounts: vi.fn(),
+  listAllLogicalAccounts: vi.fn(),
   listPortfolioTags: vi.fn(),
   listDigestSchedules: vi.fn(),
   upsertDigestSchedule: vi.fn(),
@@ -20,7 +20,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("vue-router", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("@/api/trade", async () => ({
   ...(await vi.importActual<typeof import("@/api/trade")>("@/api/trade")),
-  listLogicalAccounts: mocks.listLogicalAccounts,
+  listAllLogicalAccounts: mocks.listAllLogicalAccounts,
   listPortfolioTags: mocks.listPortfolioTags,
   listDigestSchedules: mocks.listDigestSchedules,
   upsertDigestSchedule: mocks.upsertDigestSchedule,
@@ -109,7 +109,7 @@ function dialogButton(text: string) {
 const marginDialog = () => wrapper.findAllComponents(ConfirmDialog).find(item => item.props("title") === "关闭保证金率监控");
 
 beforeEach(() => {
-  mocks.listLogicalAccounts.mockReset().mockResolvedValue({ logical_accounts: [] });
+  mocks.listAllLogicalAccounts.mockReset().mockResolvedValue([]);
   mocks.listPortfolioTags.mockReset().mockResolvedValue({ tags: [] });
   mocks.listDigestSchedules.mockReset().mockResolvedValue({ schedules: [] });
   mocks.upsertDigestSchedule.mockReset().mockResolvedValue({ schedule: { schedule_id: "sch-1" } });

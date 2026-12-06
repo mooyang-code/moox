@@ -201,7 +201,13 @@ import { useWindowSize } from "@vueuse/core";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { strategyInstanceDetailLink } from "@/router/links";
-import { ControlMode, getPortfolioPerformance, listLogicalAccounts, listPortfolioTags, listTradingAccounts } from "@/api/trade";
+import {
+  ControlMode,
+  getPortfolioPerformance,
+  listAllLogicalAccounts,
+  listAllTradingAccounts,
+  listPortfolioTags
+} from "@/api/trade";
 import type { GetPortfolioPerformanceRsp, LogicalAccount, PortfolioTag, TradingAccount } from "@/api/trade";
 import { createLatestRequestGuard } from "@/utils/latest-request";
 import {
@@ -346,16 +352,16 @@ async function load() {
   tagsError.value = "";
   try {
     // 两个子页签的数量都要看全量，这里一次取完，表格不分页。
-    const [logicalRsp, accountRsp, tagsResult] = await Promise.all([
-      listLogicalAccounts({ page: 1, size: 500 }),
-      listTradingAccounts({ page: { page: 1, size: 200 } }),
+    const [logicalList, accountList, tagsResult] = await Promise.all([
+      listAllLogicalAccounts(),
+      listAllTradingAccounts(),
       listPortfolioTags()
         .then(rsp => ({ ok: true as const, tags: rsp.tags || [] }))
         .catch(err => ({ ok: false as const, error: err instanceof Error ? err.message : "请稍后重试" }))
     ]);
     if (!request.isLatest()) return;
-    logicals.value = logicalRsp.logical_accounts || [];
-    accounts.value = accountRsp.accounts || [];
+    logicals.value = logicalList;
+    accounts.value = accountList;
     if (tagsResult.ok) {
       tags.value = tagsResult.tags;
     } else {
