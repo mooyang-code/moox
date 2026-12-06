@@ -101,7 +101,11 @@ func (e *Executor) HasDifference(ctx context.Context, target store.LogicalAccoun
 // LaneStatuses 按标的返回执行器现在的结论，给管理台的持仓页用：和 HasDifference 是同一个判断（laneStatus），
 // 页面不再自己算“是否到位”。只读库、只读已有的报价缓存，不向交易所发请求；判断要用的报价不在缓存里时返回 LaneUnknown。
 func (e *Executor) LaneStatuses(ctx context.Context, target store.LogicalAccountTargetRecord) ([]LaneStatus, error) {
-	reader := &Executor{Store: e.Store.ReadOnly(), Prices: e.Prices, Exchanges: e.Exchanges, Now: e.Now, Equity: e.Equity}
+	equitySource := e.QueryEquity
+	if equitySource == nil {
+		equitySource = e.Equity
+	}
+	reader := &Executor{Store: e.Store.ReadOnly(), Prices: e.Prices, Exchanges: e.Exchanges, Now: e.Now, Equity: equitySource}
 	ctx = exchange.WithCachedQuotes(ctx, laneQuoteMaxAge)
 	inputs, err := reader.loadLaneInputs(ctx, target)
 	if err != nil {
