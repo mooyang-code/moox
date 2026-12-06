@@ -234,6 +234,31 @@ describe("View result refresh", () => {
     wrapper.unmount();
   });
 
+  it("表格预览窗按数据集频率放宽：1 分钟线 1 天，日线约 4 年，提示文字跟着变", async () => {
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const windowDays = () => {
+      const range = mocks.queryTimeSeries.mock.lastCall?.[0]?.time_range;
+      return Math.round((Date.parse(range.end_time) - Date.parse(range.start_time)) / DAY_MS);
+    };
+
+    mocks.catalog.mockResolvedValue([{ dataset_id: "dataset-known", data_kind: "DATA_KIND_TIME_SERIES", frequency: "1m" }]);
+    const minute = mountPage();
+    await flushPromises();
+    expect(windowDays()).toBe(1);
+    expect((minute.vm as unknown as { previewRangeText: string }).previewRangeText).toBe(
+      "未指定标的时只查最近 1 天；指定标的（subject_id 等于）后查最近 7 天"
+    );
+    minute.unmount();
+
+    mocks.catalog.mockResolvedValue([{ dataset_id: "dataset-known", data_kind: "DATA_KIND_TIME_SERIES", frequency: "1d" }]);
+    mocks.queryTimeSeries.mockClear();
+    const daily = mountPage();
+    await flushPromises();
+    expect(windowDays()).toBe(1440);
+    expect((daily.vm as unknown as { previewRangeText: string }).previewRangeText).toBe("没有指定数据时间，只查最近 1440 天");
+    daily.unmount();
+  });
+
   it("leaves an initial query failure empty without claiming previous data", async () => {
     mocks.queryTimeSeries.mockRejectedValue(new Error("Storage unavailable"));
     const wrapper = mountPage();

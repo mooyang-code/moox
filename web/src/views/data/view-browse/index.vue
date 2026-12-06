@@ -129,6 +129,7 @@ import {
   buildViewSorts,
   datasetDisplayName,
   defaultSeriesTag,
+  previewWindowDays,
   recordRowsToTableRows,
   rowsToColumnNames,
   timeSeriesRowsToTableRows,
@@ -256,8 +257,6 @@ const viewIndexCoverageText = computed(() => {
 
 const hasQueried = ref(false);
 const previewHasMore = ref(false);
-const VIEW_BROWSE_UNSCOPED_PREVIEW_WINDOW_HOURS = 24;
-const VIEW_BROWSE_SCOPED_PREVIEW_WINDOW_DAYS = 7;
 const DEFAULT_VIEW_PAGE_SIZE = 25;
 const KLINE_COLUMN_BASENAMES = ["open_time", "open", "high", "low", "close", "volume"];
 
@@ -307,8 +306,7 @@ const {
   zone: () => props.zone,
   filters,
   columnNames: () => klineColumnNames.value,
-  ownFilterExprs: () => activeFilterExprs(false),
-  previewRange: () => defaultTimeSeriesPreviewRange()
+  ownFilterExprs: () => activeFilterExprs(false)
 });
 
 async function loadMeta() {
@@ -674,16 +672,14 @@ watch(projectionKey, () => {
   void reloadRows();
 });
 
+/** 表格的预览窗：没按数据时间筛选时只查最近一段，长短按数据集频率放宽（见 previewWindowDays）；K 线不用它。 */
 function defaultTimeSeriesPreviewRange() {
   if (hasActiveDataTimeFilter()) return undefined;
-  const end = new Date(Date.now() + 5 * 60 * 1000);
-  const windowHours = hasExactSubjectIDFilter()
-    ? VIEW_BROWSE_SCOPED_PREVIEW_WINDOW_DAYS * 24
-    : VIEW_BROWSE_UNSCOPED_PREVIEW_WINDOW_HOURS;
-  const start = new Date(end.getTime() - windowHours * 60 * 60 * 1000);
+  const end = Date.now() + 5 * 60 * 1000;
+  const days = previewWindowDays(activeDataset.value?.frequency, hasExactSubjectIDFilter());
   return {
-    start_time: start.toISOString(),
-    end_time: end.toISOString()
+    start_time: new Date(end - days * 24 * 60 * 60 * 1000).toISOString(),
+    end_time: new Date(end).toISOString()
   };
 }
 
@@ -699,9 +695,11 @@ const hasAnyFilter = computed(() => Boolean(activeFilterExprs()) || Boolean(reco
 /** 时序数据没有按数据时间筛选时，只查最近一段时间：写在查询区，免得以为“查不到”就是没有数据。 */
 const previewRangeText = computed(() => {
   if (mode.value !== "time_series" || hasActiveDataTimeFilter()) return "";
-  return hasExactSubjectIDFilter()
-    ? `没有指定数据时间，只查最近 ${VIEW_BROWSE_SCOPED_PREVIEW_WINDOW_DAYS} 天`
-    : `未指定标的时只查最近 ${VIEW_BROWSE_UNSCOPED_PREVIEW_WINDOW_HOURS} 小时；指定标的（subject_id 等于）后查最近 ${VIEW_BROWSE_SCOPED_PREVIEW_WINDOW_DAYS} 天`;
+  const frequency = activeDataset.value?.frequency;
+  const scopedDays = previewWindowDays(frequency, true);
+  const unscopedDays = previewWindowDays(frequency, false);
+  if (hasExactSubjectIDFilter() || unscopedDays === scopedDays) return `没有指定数据时间，只查最近 ${scopedDays} 天`;
+  return `未指定标的时只查最近 ${unscopedDays} 天；指定标的（subject_id 等于）后查最近 ${scopedDays} 天`;
 });
 
 function hasActiveDataTimeFilter() {
