@@ -198,7 +198,9 @@ func TestHostGatewayRealAdminE2E(t *testing.T) {
 	require.NoError(t, wrongCA.Close())
 	_, err = e2eRawCall(configs["storage"].Server.RemoteAddr, e2eTrust(t, filepath.Join(root, "wrong-public", "moox-ca.crt"), "storage"), primaryPath, "ReadTimeSeriesRows", codec.SerializationTypePB, body, headers)
 	require.Error(t, err, "a different CA must not reuse the successful TLS connection")
-	_, err = e2eRawCall(configs["control"].Server.LocalAddr, nil, "trpc.moox.admin.ActivityLog", "AppendActivityLogs", codec.SerializationTypePB, nil, signedE2E(t, console, "control", "trpc.moox.admin.ActivityLog", "AppendActivityLogs", nil))
+	// 只给业务组件的方法（交易所密钥明文）即使签名正确，控制台身份也在网关这一层就被拒。
+	const secretPath = "trpc.moox.ops.SecretMgr"
+	_, err = e2eRawCall(configs["control"].Server.LocalAddr, nil, secretPath, "GetExchangeCredential", codec.SerializationTypePB, nil, signedE2E(t, console, "control", secretPath, "GetExchangeCredential", nil))
 	require.EqualValues(t, gatewayauth.RetRejected, errs.Code(err), "console must be denied at the gateway itself")
 	// 别的主机的密钥不能冒充：用存储机的密钥自称控制机上的 collector，或自称部署在存储机上的 collector，都被拒。
 	for _, forged := range []gatewayauth.Credentials{

@@ -3,7 +3,7 @@
 
 PRAGMA foreign_keys = ON;
 
--- 用户表：系统只有一个超级用户，登录记录写入全局活动日志（auth.login）
+-- 用户表：系统只有一个超级用户，登录成功写关键事件日志 admin_login（在日志中心查，不落库）
 CREATE TABLE IF NOT EXISTS t_users (
     c_id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
     c_user_id TEXT NOT NULL,
@@ -139,24 +139,3 @@ WHEN NEW.c_mtime = OLD.c_mtime
 BEGIN
     UPDATE t_secrets SET c_mtime = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE c_id = OLD.c_id;
 END;
-
--- 活动日志：各模块写入的、需要展示给用户的事件；永久保存，不清理；c_ctime 为 Unix 毫秒时间戳
-CREATE TABLE IF NOT EXISTS t_activity_logs (
-    c_id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
-    c_space_id TEXT NOT NULL DEFAULT '',
-    c_source TEXT NOT NULL,
-    c_category TEXT NOT NULL,
-    c_level TEXT NOT NULL DEFAULT 'info',
-    c_title TEXT NOT NULL,
-    c_detail TEXT NOT NULL DEFAULT '{}',
-    c_ref_id TEXT NOT NULL DEFAULT '',
-    c_dedup_key TEXT NOT NULL DEFAULT '',
-    c_ctime INTEGER NOT NULL,
-    CHECK (c_level IN ('info', 'warning', 'error'))
-);
-
-CREATE UNIQUE INDEX IF NOT EXISTS uk_t_activity_logs_dedup
-ON t_activity_logs (c_dedup_key)
-WHERE c_dedup_key <> '';
-CREATE INDEX IF NOT EXISTS idx_t_activity_logs_space_time ON t_activity_logs (c_space_id, c_ctime);
-CREATE INDEX IF NOT EXISTS idx_t_activity_logs_category_time ON t_activity_logs (c_category, c_ctime);
