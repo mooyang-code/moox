@@ -29,11 +29,11 @@ func TestDeleteDatasetRowsRemovesRowsAndHistoryWithoutTouchingOtherDataset(t *te
 	if deleted, err := store.DeleteDatasetRows(context.Background(), "s", "delete-me"); err != nil || deleted == 0 {
 		t.Fatalf("deleted ranges=%d err=%v", deleted, err)
 	}
-	removed, err := store.ReadRows(context.Background(), []*pb.RowKey{rows[0].GetKey()}, []string{"close"}, nil)
+	removed, err := store.ReadRows(context.Background(), []*pb.RowKey{rows[0].GetKey()}, []string{"close"})
 	if err != nil || len(removed) != 0 {
 		t.Fatalf("deleted dataset still has fields: rows=%v err=%v", removed, err)
 	}
-	remaining, err := store.ReadRows(context.Background(), []*pb.RowKey{rows[1].GetKey()}, []string{"close"}, nil)
+	remaining, err := store.ReadRows(context.Background(), []*pb.RowKey{rows[1].GetKey()}, []string{"close"})
 	if err != nil || len(remaining) != 1 || len(remaining[0].GetFields()) != 1 {
 		t.Fatalf("other dataset was removed: rows=%v err=%v", remaining, err)
 	}

@@ -29,7 +29,7 @@ type periodStorageAccess interface {
 // derived-kline worker. It lives beside the common market writer so resampling
 // does not need to import a particular exchange package.
 type ResampleStorage interface {
-	ReadRows(context.Context, []*storagepb.RowKey, []string, []string) ([]*storagepb.Row, error)
+	ReadRows(context.Context, []*storagepb.RowKey, []string) ([]*storagepb.Row, error)
 	UpsertFields(context.Context, []*storagepb.Row) error
 }
 
@@ -119,7 +119,7 @@ func (w *storageWriter) CommitTimeSeriesBatch(ctx context.Context, expectation *
 	})
 }
 
-func (w *storageWriter) ReadRows(ctx context.Context, keys []*storagepb.RowKey, fieldIDs, attributeKeys []string) ([]*storagepb.Row, error) {
+func (w *storageWriter) ReadRows(ctx context.Context, keys []*storagepb.RowKey, fieldIDs []string) ([]*storagepb.Row, error) {
 	if len(keys) == 0 {
 		return nil, fmt.Errorf("read fields: keys are required")
 	}
@@ -127,7 +127,7 @@ func (w *storageWriter) ReadRows(ctx context.Context, keys []*storagepb.RowKey, 
 	var response *storagepb.PrimaryReadRowsRsp
 	err := w.runRPC(ctx, func() error {
 		var err error
-		response, err = w.access.ReadRows(ctx, &storagepb.PrimaryReadRowsReq{Keys: keys, ColumnNames: fieldIDs, AttributeKeys: attributeKeys})
+		response, err = w.access.ReadRows(ctx, &storagepb.PrimaryReadRowsReq{Keys: keys, ColumnNames: fieldIDs})
 		if err != nil {
 			return fmt.Errorf("read fields: %w", err)
 		}

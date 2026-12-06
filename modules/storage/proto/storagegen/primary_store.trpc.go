@@ -19,7 +19,7 @@ import (
 
 // PrimaryStoreService defines service.
 type PrimaryStoreService interface {
-	// UpsertFields UpsertFields applies partial updates; omitted fields and attributes are retained.
+	// UpsertFields UpsertFields 按字段增量写入：请求里没有的字段保持不变。
 	UpsertFields(ctx context.Context, req *PrimaryUpsertFieldsReq) (*PrimaryUpsertFieldsRsp, error)
 
 	RegisterSeriesSnapshot(ctx context.Context, req *PrimaryRegisterSeriesSnapshotReq) (*PrimaryRegisterSeriesSnapshotRsp, error)
@@ -256,7 +256,7 @@ func RegisterPrimaryStoreService(s server.Service, svr PrimaryStoreService) {
 
 type UnimplementedPrimaryStore struct{}
 
-// UpsertFields UpsertFields applies partial updates; omitted fields and attributes are retained.
+// UpsertFields UpsertFields 按字段增量写入：请求里没有的字段保持不变。
 func (s *UnimplementedPrimaryStore) UpsertFields(ctx context.Context, req *PrimaryUpsertFieldsReq) (*PrimaryUpsertFieldsRsp, error) {
 	return nil, errors.New("rpc UpsertFields of service PrimaryStore is not implemented")
 }
@@ -295,7 +295,7 @@ func (s *UnimplementedPrimaryStore) GetDatasetPeriodCompleted(ctx context.Contex
 
 // PrimaryStoreClientProxy defines service client proxy
 type PrimaryStoreClientProxy interface {
-	// UpsertFields UpsertFields applies partial updates; omitted fields and attributes are retained.
+	// UpsertFields UpsertFields 按字段增量写入：请求里没有的字段保持不变。
 	UpsertFields(ctx context.Context, req *PrimaryUpsertFieldsReq, opts ...client.Option) (rsp *PrimaryUpsertFieldsRsp, err error)
 
 	RegisterSeriesSnapshot(ctx context.Context, req *PrimaryRegisterSeriesSnapshotReq, opts ...client.Option) (rsp *PrimaryRegisterSeriesSnapshotRsp, err error)

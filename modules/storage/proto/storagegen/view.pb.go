@@ -371,7 +371,7 @@ type QueryTimeSeriesRowsRsp struct {
 	RetInfo *commonpb.RetInfo `protobuf:"bytes,1,opt,name=ret_info,json=retInfo,proto3" json:"ret_info,omitempty"`
 	// columns 是返回列定义。
 	Columns []*ResultColumn `protobuf:"bytes,2,rep,name=columns,proto3" json:"columns,omitempty"`
-	// rows 是读取到的时序数据行；DataView 的响应不带 attributes（View 索引不保存行属性）。
+	// rows 是读取到的时序数据行。
 	Rows []*Row `protobuf:"bytes,3,rep,name=rows,proto3" json:"rows,omitempty"`
 	// page_result 是分页结果。
 	PageResult *commonpb.PageResult `protobuf:"bytes,4,opt,name=page_result,json=pageResult,proto3" json:"page_result,omitempty"`
@@ -617,7 +617,7 @@ type SearchRecordRowsRsp struct {
 	RetInfo *commonpb.RetInfo `protobuf:"bytes,1,opt,name=ret_info,json=retInfo,proto3" json:"ret_info,omitempty"`
 	// columns 是返回列定义。
 	Columns []*ResultColumn `protobuf:"bytes,2,rep,name=columns,proto3" json:"columns,omitempty"`
-	// rows 是匹配的记录事实数据行；DataView 的响应不带 attributes（View 索引不保存行属性）。
+	// rows 是匹配的记录事实数据行。
 	Rows []*Row `protobuf:"bytes,3,rep,name=rows,proto3" json:"rows,omitempty"`
 	// page_result 是分页结果。
 	PageResult  *commonpb.PageResult `protobuf:"bytes,4,opt,name=page_result,json=pageResult,proto3" json:"page_result,omitempty"`

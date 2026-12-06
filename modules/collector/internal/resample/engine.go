@@ -282,7 +282,7 @@ func (e *Engine) readSource(ctx context.Context, task *Task, expected []time.Tim
 	decodeErrs := map[string]error{}
 	for start := 0; start < len(keys); start += limit {
 		chunk := keys[start:min(start+limit, len(keys))]
-		rows, err := e.Primary.ReadRows(ctx, chunk, fields, nil)
+		rows, err := e.Primary.ReadRows(ctx, chunk, fields)
 		if err != nil {
 			return nil, nil, fmt.Errorf("read source rows: %w", err)
 		}

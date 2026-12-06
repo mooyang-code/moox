@@ -35,19 +35,16 @@ func (s *Store) CleanupExpiredBuckets(ctx context.Context, spaceID, datasetID st
 	before := beforeBucket.UTC().Format(canonicalTimeLayout)
 	batch := s.db.NewBatch()
 	defer batch.Close()
-	ranges := make([][2][]byte, 0, 4)
-	// Field and attribute keys start with the day bucket, so one range per
-	// namespace removes every expired bucket without reading a key.
-	for _, namespace := range []byte{fieldNamespace, attributeNamespace} {
-		prefix := []byte{namespace, timeSeriesKind}
-		prefix = appendRawPart(prefix, []byte(spaceID))
-		prefix = appendRawPart(prefix, []byte(datasetID))
-		upper := appendPart(append([]byte(nil), prefix...), before)
-		if err := batch.DeleteRange(prefix, upper, s.writeOptions); err != nil {
-			return 0, err
-		}
-		ranges = append(ranges, [2][]byte{prefix, upper})
+	ranges := make([][2][]byte, 0, 3)
+	// 字段键以天桶开头，一段区间就能删掉全部过期的桶，不用读键。
+	fieldPrefix := []byte{fieldNamespace, timeSeriesKind}
+	fieldPrefix = appendRawPart(fieldPrefix, []byte(spaceID))
+	fieldPrefix = appendRawPart(fieldPrefix, []byte(datasetID))
+	fieldUpper := appendPart(append([]byte(nil), fieldPrefix...), before)
+	if err := batch.DeleteRange(fieldPrefix, fieldUpper, s.writeOptions); err != nil {
+		return 0, err
 	}
+	ranges = append(ranges, [2][]byte{fieldPrefix, fieldUpper})
 	// History markers are ordered by logical data time, so they can be
 	// removed with one bounded range instead of scanning every field key.
 	historyPrefix := []byte{historyNamespace, timeSeriesKind}
@@ -216,18 +213,16 @@ func (s *Store) DeleteDatasetRows(ctx context.Context, spaceID, datasetID string
 
 	batch := s.db.NewBatch()
 	defer batch.Close()
-	ranges := make([][2][]byte, 0, 6)
-	for _, namespace := range []byte{fieldNamespace, attributeNamespace} {
-		for _, rowKind := range []byte{timeSeriesKind, recordKind} {
-			prefix := []byte{namespace, rowKind}
-			prefix = appendRawPart(prefix, []byte(spaceID))
-			prefix = appendRawPart(prefix, []byte(datasetID))
-			upper := nextPrefix(prefix)
-			if err := batch.DeleteRange(prefix, upper, s.writeOptions); err != nil {
-				return 0, err
-			}
-			ranges = append(ranges, [2][]byte{prefix, upper})
+	ranges := make([][2][]byte, 0, 8)
+	for _, rowKind := range []byte{timeSeriesKind, recordKind} {
+		prefix := []byte{fieldNamespace, rowKind}
+		prefix = appendRawPart(prefix, []byte(spaceID))
+		prefix = appendRawPart(prefix, []byte(datasetID))
+		upper := nextPrefix(prefix)
+		if err := batch.DeleteRange(prefix, upper, s.writeOptions); err != nil {
+			return 0, err
 		}
+		ranges = append(ranges, [2][]byte{prefix, upper})
 	}
 	for _, namespace := range []byte{historyNamespace, seriesHistoryNamespace} {
 		prefix := []byte{namespace, timeSeriesKind}

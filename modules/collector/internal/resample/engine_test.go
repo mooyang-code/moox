@@ -38,7 +38,7 @@ func keyText(key *storagepb.RowKey) string {
 	return fmt.Sprintf("%s|%s|%s|%s|%s|%s", key.GetSpaceId(), key.GetDatasetId(), series.GetSubjectId(), series.GetFrequency(), series.GetDataTime(), series.GetSeriesTag())
 }
 
-func (f *fakeStorage) ReadRows(_ context.Context, keys []*storagepb.RowKey, _ []string, _ []string) ([]*storagepb.Row, error) {
+func (f *fakeStorage) ReadRows(_ context.Context, keys []*storagepb.RowKey, _ []string) ([]*storagepb.Row, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.readErr != nil {
@@ -47,7 +47,7 @@ func (f *fakeStorage) ReadRows(_ context.Context, keys []*storagepb.RowKey, _ []
 	var out []*storagepb.Row
 	for _, key := range keys {
 		if row, ok := f.rows[keyText(key)]; ok {
-			out = append(out, &storagepb.Row{Key: key, Fields: row.GetFields(), Attributes: row.GetAttributes()})
+			out = append(out, &storagepb.Row{Key: key, Fields: row.GetFields()})
 		}
 	}
 	return out, nil

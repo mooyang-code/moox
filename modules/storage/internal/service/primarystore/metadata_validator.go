@@ -24,17 +24,12 @@ func validateRowShape(row *pb.Row) error {
 	if record := key.GetRecord(); record != nil && strings.TrimSpace(record.GetVersion()) == "" {
 		return errors.New("record version is required for writes")
 	}
-	if len(row.GetFields()) == 0 && len(row.GetAttributes()) == 0 {
-		return errors.New("at least one field or attribute is required")
+	if len(row.GetFields()) == 0 {
+		return errors.New("at least one field is required")
 	}
 	for _, field := range row.GetFields() {
 		if field == nil || strings.TrimSpace(field.GetFieldId()) == "" || field.GetValue() == nil {
 			return errors.New("field_id and value are required")
-		}
-	}
-	for name, value := range row.GetAttributes() {
-		if strings.TrimSpace(name) == "" || value == nil {
-			return errors.New("attribute key and value are required")
 		}
 	}
 	return nil
