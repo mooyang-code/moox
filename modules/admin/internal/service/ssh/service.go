@@ -36,7 +36,7 @@ type SftpListResult struct {
 // Service SSH 服务接口。
 type Service interface {
 	// SSH 会话。主机来自登记表 t_hosts，终端与文件只能连接登记了 SSH 信息的主机。
-	CreateSession(ctx context.Context, hostID, clientIP string) (string, error)
+	CreateSession(ctx context.Context, hostID string) (string, error)
 	DisconnectSession(ctx context.Context, sessionID string) error
 	// CloseHostSessions 关闭某台主机上全部在线会话（主机连接信息变化或被删除后调用）。
 	CloseHostSessions(hostID string)
@@ -49,7 +49,4 @@ type Service interface {
 	SftpDownload(ctx context.Context, sessionID, filePath string) (*sftp.File, int64, string, error)
 	SftpDelete(ctx context.Context, sessionID, path string) error
 	SftpMkdir(ctx context.Context, sessionID, path string) error
-
-	// 获取会话管理器（供 WebSocket handler 使用）
-	GetSessionManager() *conn.SessionManager
 }
