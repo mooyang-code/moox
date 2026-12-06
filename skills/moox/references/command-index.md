@@ -92,6 +92,7 @@
 | `config get` | 读取 moox.toml 或 moox.secrets.toml 里的配置（--file 指定哪一份，密钥类默认打码） |
 | `config init` | 在本机打开一次性表单，填写部署信息，生成 moox.toml 与 moox.secrets.toml |
 | `config set` | 修改 moox.toml 或 moox.secrets.toml 里一个已有的单值配置（默认只预览） |
+| `config unset` | 删掉 moox.toml 或 moox.secrets.toml 里若干已有的单值配置（默认只预览） |
 
 ## data：量化数据读写工具
 

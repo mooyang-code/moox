@@ -1,7 +1,6 @@
 package console
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -128,21 +127,12 @@ func (hr *HTTPRouter) handleConsoleRequest(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		current = found
-		ctx = context.WithValue(ctx, auth.CtxUserID, current.UserID)
-		r = r.WithContext(ctx)
 		trpc.SetMetaData(ctx, auth.CtxUserID, []byte(current.UserID))
 		trpc.SetMetaData(ctx, auth.CtxUsername, []byte(current.Username))
 		trpc.SetMetaData(ctx, auth.CtxSessionID, []byte(current.ID))
 	}
 	headers := extractGatewayHeaders(r)
-	if current.UserID != "" {
-		// 透传给下游 trade 等需要按用户隔离的服务。
-		headers["user_id"] = current.UserID
-	}
-
-	ctx = gatewayclient.WithCallMetadata(ctx, gatewayclient.CallMetadata{
-		SpaceID: headers["space_id"], UserID: headers["user_id"],
-	})
+	ctx = gatewayclient.WithCallMetadata(ctx, gatewayclient.CallMetadata{SpaceID: headers["space_id"]})
 	if rawRoute {
 		if !rawAndServe(ctx, w, r, serviceID, method) {
 			http.NotFound(w, r)
@@ -157,7 +147,7 @@ func (hr *HTTPRouter) handleConsoleRequest(w http.ResponseWriter, r *http.Reques
 		writeRequestBodyError(w, err)
 		return
 	}
-	authorizedSpace, injectSpace, status, err := hr.authorizeRequest(r, serviceID, method, body)
+	authorizedSpace, status, err := hr.authorizeRequest(r, serviceID, method, body)
 	if err != nil {
 		log.WarnContextf(ctx, "console request denied service=%s method=%s: %v", serviceID, method, err)
 		if status == http.StatusBadRequest {
@@ -171,9 +161,7 @@ func (hr *HTTPRouter) handleConsoleRequest(w http.ResponseWriter, r *http.Reques
 	// 请求头未带空间而由请求体声明时则把授权通过的空间写回下游元数据。
 	if headers["space_id"] != authorizedSpace {
 		headers["space_id"] = authorizedSpace
-		ctx = gatewayclient.WithCallMetadata(ctx, gatewayclient.CallMetadata{
-			SpaceID: authorizedSpace, UserID: headers["user_id"],
-		})
+		ctx = gatewayclient.WithCallMetadata(ctx, gatewayclient.CallMetadata{SpaceID: authorizedSpace})
 	}
 	var target RPCForwarder = hr.gateway
 	admin, _ := hr.catalog.Component("admin")
@@ -190,14 +178,6 @@ func (hr *HTTPRouter) handleConsoleRequest(w http.ResponseWriter, r *http.Reques
 	if target == nil {
 		writeForwardError(ctx, w, errors.New("console gateway is unavailable"))
 		return
-	}
-	if serviceID == "storage" && injectSpace {
-		injected, err := injectStorageSpace(body, authorizedSpace)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		body = injected
 	}
 	var login *auth.LoginContext
 	if route == loginRoute {
@@ -221,30 +201,29 @@ func (hr *HTTPRouter) handleConsoleRequest(w http.ResponseWriter, r *http.Reques
 
 // authorizeRequest 在转发前按方法级三档空间策略（global / space_optional / space_required）定下请求作用的空间（可能来自请求体），
 // 仅核对请求头与请求体里的空间一致；系统只有一个超级用户，空间是否存在、是否停用不在这里判断（见管理后台.md 已知差别）。
-func (hr *HTTPRouter) authorizeRequest(r *http.Request, serviceID, method string, body []byte) (string, bool, int, error) {
+func (hr *HTTPRouter) authorizeRequest(r *http.Request, serviceID, method string, body []byte) (string, int, error) {
 	policy := methodSpacePolicy(hr.catalog, serviceID, method)
 	if policy == servicecatalog.SpacePolicyGlobal {
-		return "", false, 0, nil
+		return "", 0, nil
 	}
 	var spaceID string
-	var inject bool
 	var err error
 	switch {
 	case serviceID == "storage":
-		spaceID, inject, err = requestBodySpace(r.Header.Get("X-Space-Id"), body, storageTopLevelSpaceMethods[method])
+		spaceID, err = requestBodySpace(r.Header.Get("X-Space-Id"), body)
 	default:
 		spaceID, err = effectiveSpaceID(r.Header.Get("X-Space-Id"), body)
 	}
 	if err != nil {
-		return "", false, http.StatusBadRequest, err
+		return "", http.StatusBadRequest, err
 	}
 	if spaceID == "" {
 		if policy == servicecatalog.SpacePolicyRequired {
-			return "", false, http.StatusForbidden, errors.New("space_id is required")
+			return "", http.StatusForbidden, errors.New("space_id is required")
 		}
-		return "", false, 0, nil
+		return "", 0, nil
 	}
-	return spaceID, inject, 0, nil
+	return spaceID, 0, nil
 }
 
 // parseRequestParams 解析控制台路径中的服务名和方法名。

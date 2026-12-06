@@ -137,9 +137,9 @@ components:
         console_name: sysdeploy
         space_policy: global
         methods:
+          # 只给管理台部署页与 moox-cli：组件目录编译在每个二进制里，组件自己读内嵌的那份。
           - name: GetCatalog
             read_only: true
-            callers: [monitor]
           - name: ListHosts
             read_only: true
             callers: [monitor]

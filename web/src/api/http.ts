@@ -161,12 +161,6 @@ export async function call<TReq extends object, TRsp>(
   }
   recordServerDate(rsp.headers?.date);
   const traceId = traceIdOf(rsp.headers);
-  // 框架错误：HTTP 200 但 trpc-ret != 0，body 为空，错误信息在 header。
-  const trpcRet = rsp.headers?.["trpc-ret"] ?? rsp.headers?.["Trpc-Ret"];
-  if (trpcRet !== undefined && trpcRet !== null && String(trpcRet) !== "0") {
-    const funcRet = rsp.headers?.["trpc-func-ret"] ?? "";
-    throw new RequestError(String(funcRet || `框架错误(${trpcRet})`), undefined, traceId);
-  }
   const body = rsp.data;
   const retInfo = body?.ret_info;
   if (!retInfo) throw new RequestError(`${service}/${method} 的响应缺少 ret_info`, undefined, traceId);

@@ -1,11 +1,8 @@
 package sysdeploy_test
 
 import (
-	"bytes"
 	"context"
 	"crypto/ed25519"
-	"crypto/sha256"
-	"encoding/hex"
 	"github.com/mooyang-code/moox/packages/gatewayauth"
 	"github.com/mooyang-code/moox/packages/gatewayauth/authtest"
 	"net"
@@ -65,11 +62,9 @@ func TestHostTopologyAPIOverRealTRPC(t *testing.T) {
 	require.Empty(t, hosts.GetHosts(), "service construction must not seed host configuration")
 	catalog, err := proxy.GetCatalog(ctx, &pb.GetCatalogReq{})
 	check(catalog.GetRetInfo(), err)
-	require.Equal(t, servicecatalog.EmbeddedYAML(), []byte(catalog.GetCatalogYaml()))
 	require.Equal(t, "control", catalog.GetControlHostId())
-	sum := sha256.Sum256([]byte(catalog.GetCatalogYaml()))
-	require.Equal(t, hex.EncodeToString(sum[:]), catalog.GetSha256())
-	decodedCatalog, err := servicecatalog.Decode(bytes.NewBufferString(catalog.GetCatalogYaml()))
+	// 只回传结构化目录：原始 YAML 与哈希已删（组件读自己内嵌的那份目录）。
+	decodedCatalog, err := servicecatalog.LoadEmbedded()
 	require.NoError(t, err)
 	structured := catalog.GetCatalog()
 	require.NotNil(t, structured)

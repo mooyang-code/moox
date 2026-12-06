@@ -27,7 +27,7 @@ gateway_client:
 网关（或外部入口）自己拒签时返回专用错误码 `gatewayauth.RetRejected`：验签、时间窗、防重放、调用名单任何一步不过都是它，请求没有到达服务。客户端收到后刷新目录、
 重新签名重发一次，对写方法也一样；重签后仍被拒就报错。服务自己返回的鉴权类错误不重发。
 
-调用方完成身份认证及空间授权后，可用 `WithCallMetadata` 传入可信的用户 ID、空间 ID 和 trace ID，客户端将非空值作为 `X-User-Id`、`X-Space-Id`、`X-Trace-Id` 三个 tRPC 元数据字段发送。此接口不能修改网关签名身份，也不加工请求 JSON。Admin 控制台以 `console` 的身份、用控制机的主机密钥签名，目录来源直接读取 Admin 拓扑表，避免首次启动依赖尚未启动的本机网关。
+调用方完成空间授权后，可用 `WithCallMetadata` 传入可信的空间 ID 和 trace ID，客户端将非空值作为 `X-Space-Id`、`X-Trace-Id` 两个 tRPC 元数据字段发送（系统只有一个超级用户，不发用户 ID）。此接口不能修改网关签名身份，也不加工请求 JSON。Admin 控制台以 `console` 的身份、用控制机的主机密钥签名，目录来源直接读取 Admin 拓扑表，避免首次启动依赖尚未启动的本机网关。
 
 `Config.Mode` 支持三种方式：
 
