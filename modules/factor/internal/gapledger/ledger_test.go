@@ -18,11 +18,13 @@ type clock struct{ now time.Time }
 
 func (c *clock) Now() time.Time { return c.now }
 
+// gap 构造本期数据取不到（reason=upstream_failed）的跳过记录，和实时周期写进账本的一样带原因。
 func gap(subject string, minute int, factors ...string) []pipeline.GapEntry {
 	var out []pipeline.GapEntry
 	for _, factor := range factors {
 		out = append(out, pipeline.GapEntry{
 			TaskID: "fset", Subject: subject, Period: t0.Add(time.Duration(minute) * time.Minute), Member: factor, DefinitionHash: "h-" + factor,
+			Reason: pipeline.SkipReasonUpstream,
 		})
 	}
 	return out
@@ -212,17 +214,20 @@ func TestResetRemovesLedgerFilesOnly(t *testing.T) {
 	require.Error(t, err)
 }
 
-// 预热跳过的行带 reason=warming，回放后原因保留；空洞计数只统计真正的空洞。
-func TestLedgerKeepsWarmingReasonAndCountsOnlyGapSkips(t *testing.T) {
+// 预热跳过的行带 reason=warming，回放后原因保留；跳过计数（factor_gap_skipped_total 的来源）不计预热，
+// 本期数据取不到（reason=upstream_failed）的按条目计入。
+func TestLedgerKeepsWarmingReasonAndCountsNonWarmingSkips(t *testing.T) {
 	dir, c := t.TempDir(), &clock{now: t0}
 	ledger, _ := open(t, dir, c, 0)
 	warming := []pipeline.GapEntry{
 		{TaskID: "fset", Subject: "ETH", Period: t0, Member: "a", DefinitionHash: "h-a", Reason: pipeline.SkipReasonWarming},
 		{TaskID: "fset", Subject: "ETH", Period: t0, Member: "b", DefinitionHash: "h-b", Reason: pipeline.SkipReasonWarming},
 	}
-	require.NoError(t, ledger.RecordGaps(context.Background(), append(gap("BTC", 0, "a"), warming...)))
-	require.Equal(t, 3, ledger.PendingCount())
-	require.EqualValues(t, 1, ledger.SkippedTotal(), "预热跳过不计入空洞计数")
+	require.NoError(t, ledger.RecordGaps(context.Background(), warming))
+	require.Zero(t, ledger.SkippedTotal(), "预热跳过不计数")
+	require.NoError(t, ledger.RecordGaps(context.Background(), gap("BTC", 0, "a", "b")))
+	require.EqualValues(t, 2, ledger.SkippedTotal(), "取不到数的跳过按条目计数")
+	require.Equal(t, 4, ledger.PendingCount())
 	require.NoError(t, ledger.Close())
 
 	reopened, _ := open(t, dir, c, 0)
@@ -230,7 +235,11 @@ func TestLedgerKeepsWarmingReasonAndCountsOnlyGapSkips(t *testing.T) {
 	for _, entry := range reopened.Pending() {
 		reasons[entry.Subject+"|"+entry.Member] = entry.Reason
 	}
-	require.Equal(t, map[string]string{"BTC|a": "", "ETH|a": pipeline.SkipReasonWarming, "ETH|b": pipeline.SkipReasonWarming}, reasons)
+	require.Equal(t, map[string]string{
+		"BTC|a": pipeline.SkipReasonUpstream, "BTC|b": pipeline.SkipReasonUpstream,
+		"ETH|a": pipeline.SkipReasonWarming, "ETH|b": pipeline.SkipReasonWarming,
+	}, reasons)
+	require.Zero(t, reopened.SkippedTotal(), "计数是自启动以来的，回放不重复计入")
 }
 
 // HasPendingIn 只看指定任务、指定周期是否还有待办；终结后即为 false。
@@ -253,8 +262,8 @@ func TestLedgerHasPendingInPeriod(t *testing.T) {
 	require.True(t, ledger.HasPendingIn("fset", t0.Add(time.Minute)))
 }
 
-// 任务删除后 CancelTask 与 CancelMissingTasks 立即取消该任务的全部待恢复项并落盘，且不影响其他现存任务。
-func TestLedgerCancelTaskAndCancelMissingTasksPersistAcrossReopen(t *testing.T) {
+// 任务删除后 CancelTask 立即取消该任务的全部待恢复项并落盘，且不影响其他现存任务。
+func TestLedgerCancelTaskPersistsAcrossReopen(t *testing.T) {
 	dir, c := t.TempDir(), &clock{now: t0}
 	ledger, _ := open(t, dir, c, 0)
 	entries := []pipeline.GapEntry{
@@ -271,7 +280,7 @@ func TestLedgerCancelTaskAndCancelMissingTasksPersistAcrossReopen(t *testing.T) 
 	require.Equal(t, 2, cancelled)
 	require.Equal(t, 2, ledger.PendingCount())
 
-	cancelled, err = ledger.CancelMissingTasks(map[string]struct{}{"ftask_keep": {}}, "task_deleted")
+	cancelled, err = ledger.CancelTask("ftask_del_2", "task_deleted")
 	require.NoError(t, err)
 	require.Equal(t, 1, cancelled)
 	require.Equal(t, 1, ledger.PendingCount())
