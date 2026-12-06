@@ -67,6 +67,7 @@ vi.mock("@arco-design/web-vue", () => ({
   Modal: { confirm: (options: { onOk: () => unknown }) => options.onOk() }
 }));
 
+import { StaleSpaceRequestError } from "@/api/admin/stale-space";
 import { useSpaceStore } from "@/store/modules/space";
 import DefinitionsPage from "./index.vue";
 
@@ -162,6 +163,16 @@ function rowIds(wrapper: ReturnType<typeof mountPage>) {
   return wrapper.findAll(".row").map(row => row.find(".factor-name span").text());
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
 describe("factor definitions page", () => {
   beforeEach(() => {
     mocks.listFactors.mockReset().mockResolvedValue({
@@ -205,17 +216,122 @@ describe("factor definitions page", () => {
     await flushPromises();
     expect(wrapper.text()).toContain("请先在顶部选择空间");
 
-    // 切回因子定义后，选择/切换空间仍会重新加载列表，使用情况按新的当前空间区分本空间与其他空间
+    // 切回因子定义后，选择、切换空间都不重拉：定义列表与所选空间无关
     const defTab = wrapper.findAll("[role='tab']").find(btn => btn.text().includes("因子定义"));
     await defTab!.trigger("click");
     await flushPromises();
     mocks.spaceId!.value = "crypto";
     await flushPromises();
-    expect(mocks.listFactors).toHaveBeenCalledTimes(2);
-
     mocks.spaceId!.value = "equity";
     await flushPromises();
-    expect(mocks.listFactors).toHaveBeenCalledTimes(3);
+    expect(mocks.listFactors).toHaveBeenCalledTimes(1);
+    expect(rowIds(wrapper)).toEqual(["Ma", "Ema", "Rsi", "X"]);
+    wrapper.unmount();
+  });
+
+  it("切换空间不重拉定义列表，引用芯片按新的当前空间重新区分本空间与其他空间", async () => {
+    const spaceStore = useSpaceStore();
+    spaceStore.spaces = [
+      { space_id: "crypto", name: "加密货币" },
+      { space_id: "stockcn", name: "A股" }
+    ] as typeof spaceStore.spaces;
+    mocks.storeTasks!.value = [
+      { factor_task: { task_id: "ftask_a", space_id: "crypto", name: "合约一分钟", frequency: "1m" }, members: [] }
+    ];
+    const ma = info("Ma", "trend");
+    ma.usages = [
+      { task_id: "ftask_a", space_id: "crypto", member_key: "ma", status: "disabled" },
+      { task_id: "ftask_b", space_id: "stockcn", member_key: "ma__5", status: "enabled" }
+    ];
+    mocks.listFactors.mockResolvedValue({ factors: [ma], page_result: { has_more: false } });
+    mocks.spaceId!.value = "crypto";
+    const wrapper = mountPage();
+    await flushPromises();
+    // 其他用例留下的页面实例共用这些桩，只看这个页面切空间前后的调用次数
+    const before = mocks.listFactors.mock.calls.length;
+    expect(wrapper.get(".row button.usage-chip").text()).toBe("合约一分钟 · 1m");
+    expect(wrapper.get(".row .usage-chip--other").text()).toBe("A股 · ftask_b");
+
+    // 切到 A股：计算任务随空间换成 A股的，列表不重拉，本空间与其他空间的芯片对调
+    mocks.storeTasks!.value = [
+      { factor_task: { task_id: "ftask_b", space_id: "stockcn", name: "A股五分钟", frequency: "5m" }, members: [] }
+    ];
+    mocks.spaceId!.value = "stockcn";
+    await flushPromises();
+    expect(mocks.listFactors.mock.calls.length).toBe(before);
+    expect(wrapper.get(".row button.usage-chip").text()).toBe("A股五分钟 · 5m");
+    expect(wrapper.get(".row .usage-chip--other").text()).toBe("加密货币 · ftask_a");
+    wrapper.unmount();
+    spaceStore.spaces = [];
+  });
+
+  it("上一次加载失败时切换空间补拉，成功后错误提示消失", async () => {
+    mocks.spaceId!.value = "crypto";
+    mocks.listFactors.mockRejectedValueOnce(new Error("网络错误"));
+    const wrapper = mountPage();
+    await flushPromises();
+    expect(wrapper.text()).toContain("因子定义加载失败：网络错误");
+    const before = mocks.listFactors.mock.calls.length;
+
+    mocks.spaceId!.value = "stockcn";
+    await flushPromises();
+    expect(mocks.listFactors.mock.calls.length).toBe(before + 1);
+    expect(wrapper.text()).not.toContain("因子定义加载失败");
+    expect(rowIds(wrapper)).toEqual(["Ma", "Ema", "Rsi", "X"]);
+    wrapper.unmount();
+  });
+
+  it("切换空间时上一次加载还没返回：补拉一次，随切空间取消的旧请求不显示成加载失败", async () => {
+    mocks.spaceId!.value = "crypto";
+    const first = deferred<unknown>();
+    const second = deferred<unknown>();
+    mocks.listFactors.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const wrapper = mountPage();
+    await flushPromises();
+    const before = mocks.listFactors.mock.calls.length;
+
+    // 真实流程里空间监听先跑，请求层的取消随后才落到页面
+    mocks.spaceId!.value = "stockcn";
+    await flushPromises();
+    expect(mocks.listFactors.mock.calls.length).toBe(before + 1);
+    first.reject(new StaleSpaceRequestError());
+    await flushPromises();
+    expect(wrapper.text()).not.toContain("因子定义加载失败");
+
+    second.resolve({ factors: [info("Ma", "trend")], page_result: { has_more: false } });
+    await flushPromises();
+    expect(rowIds(wrapper)).toEqual(["Ma"]);
+    expect(wrapper.text()).not.toContain("因子定义加载失败");
+    wrapper.unmount();
+  });
+
+  it("页签藏在 keep-alive 里时旧请求先被取消：切回因子定义时清掉那条错误再补拉", async () => {
+    mocks.spaceId!.value = "crypto";
+    const first = deferred<unknown>();
+    const second = deferred<unknown>();
+    mocks.listFactors.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const wrapper = mountPage();
+    await flushPromises();
+    const before = mocks.listFactors.mock.calls.length;
+    const tab = (label: string) => wrapper.findAll("[role='tab']").find(btn => btn.text().includes(label))!;
+
+    // 切到产出字段页签后再切空间：失活的因子定义页签收不到新空间，取消直接落到它的 load()
+    await tab("产出字段").trigger("click");
+    await flushPromises();
+    mocks.spaceId!.value = "stockcn";
+    await flushPromises();
+    first.reject(new StaleSpaceRequestError());
+    await flushPromises();
+    expect(mocks.listFactors.mock.calls.length).toBe(before);
+
+    // 切回来：补拉还没返回时也不显示那条取消
+    await tab("因子定义").trigger("click");
+    await flushPromises();
+    expect(mocks.listFactors.mock.calls.length).toBe(before + 1);
+    expect(wrapper.text()).not.toContain("因子定义加载失败");
+    second.resolve({ factors: [info("Ma", "trend")], page_result: { has_more: false } });
+    await flushPromises();
+    expect(rowIds(wrapper)).toEqual(["Ma"]);
     wrapper.unmount();
   });
 
