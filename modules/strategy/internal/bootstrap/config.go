@@ -46,7 +46,8 @@ type RetentionConfig struct {
 	ResultItemsDays int `yaml:"result_items_days"`
 	ReplaysDays     int `yaml:"replays_days"`
 	ReplaysMax      int `yaml:"replays_max"`
-	// ReadyEventsDays 是就绪事件到达记录（每个实例每期每个 View 一行）的保留天数。
+	// ReadyEventsDays 是就绪事件到达记录（每个实例每期每个 View 一行，存整条事件）的保留天数，按到达时间算，默认 2 天。
+	// 记录只在这一期还没有结果时有用（只查已处理到的那一期之后的期），不必长留。
 	ReadyEventsDays int `yaml:"ready_events_days"`
 }
 
@@ -162,7 +163,7 @@ func Load(path string) (Config, error) {
 		c.Retention.ReplaysMax = 50
 	}
 	if c.Retention.ReadyEventsDays == 0 {
-		c.Retention.ReadyEventsDays = 7
+		c.Retention.ReadyEventsDays = 2
 	}
 	if c.Params.StaleAlertPeriods == 0 {
 		c.Params.StaleAlertPeriods = 10
