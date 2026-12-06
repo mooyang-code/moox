@@ -334,8 +334,8 @@ watch(
   }
 );
 watch(() => [source.value, loaded.value], scheduleValidate, { immediate: true });
-// GetStrategy / ValidateStrategy 是空间可选接口（D7 space_optional），无选中空间时可直接加载与校验；
-// 切换空间若取消了在途的定义读取则补载一次，并重跑服务端校验以刷新策略池成员要求。
+// GetStrategy 不分空间（global），ValidateStrategy 空间可选（space_optional），无选中空间时可直接加载与校验；
+// 切换空间时重跑服务端校验以刷新策略池成员要求，定义没读到的（例如上次读取失败）顺带再读一次。
 onMounted(() => {
   if (editing.value) void load();
 });
