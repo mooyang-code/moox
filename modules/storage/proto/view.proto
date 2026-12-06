@@ -69,7 +69,7 @@ message QueryTimeSeriesRowsRsp {
   common.RetInfo ret_info = 1;
   // columns 是返回列定义。
   repeated ResultColumn columns = 2;
-  // rows 是读取到的时序数据行；DataView 的响应不带 attributes（View 索引不保存行属性）。
+  // rows 是读取到的时序数据行。
   repeated Row rows = 3;
   // page_result 是分页结果。
   common.PageResult page_result = 4;
@@ -117,7 +117,7 @@ message SearchRecordRowsRsp {
   common.RetInfo ret_info = 1;
   // columns 是返回列定义。
   repeated ResultColumn columns = 2;
-  // rows 是匹配的记录事实数据行；DataView 的响应不带 attributes（View 索引不保存行属性）。
+  // rows 是匹配的记录事实数据行。
   repeated Row rows = 3;
   // page_result 是分页结果。
   common.PageResult page_result = 4;

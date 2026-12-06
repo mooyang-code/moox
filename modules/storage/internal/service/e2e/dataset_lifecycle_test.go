@@ -97,7 +97,7 @@ func TestDatasetLifecycleInPrimaryProcess(t *testing.T) {
 	if err != nil || deleted.GetRetInfo().GetCode() != pb.ErrorCode_SUCCESS {
 		t.Fatalf("delete Dataset rsp=%v err=%v", deleted, err)
 	}
-	rows, err := process.store.ReadRows(ctx, []*pb.RowKey{row.GetKey()}, []string{"value"}, nil)
+	rows, err := process.store.ReadRows(ctx, []*pb.RowKey{row.GetKey()}, []string{"value"})
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("rows after delete=%v err=%v, want none", rows, err)
 	}

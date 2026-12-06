@@ -9,12 +9,9 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// The first byte is the physical namespace. Field and attribute values are
-// deliberately separate so a user supplied name can never collide with the
-// other value kind. There is intentionally no row-marker namespace.
+// 首字节是物理命名空间：字段值、按时间排序的历史索引、按序列排序的历史索引。没有单独的行存在标记。
 const (
 	fieldNamespace         byte = 0x01
-	attributeNamespace     byte = 0x02
 	historyNamespace       byte = 0x03
 	seriesHistoryNamespace byte = 0x04
 	timeSeriesKind         byte = 0x01
@@ -113,18 +110,6 @@ func encodeFieldKey(key *pb.RowKey, fieldID string) ([]byte, error) {
 	}
 	out := append([]byte{fieldNamespace}, prefix...)
 	return appendPart(out, fieldID), nil
-}
-
-func encodeAttributeKey(key *pb.RowKey, attribute string) ([]byte, error) {
-	if attribute == "" {
-		return nil, invalid("attribute key is required")
-	}
-	prefix, err := encodeRowPrefix(key)
-	if err != nil {
-		return nil, err
-	}
-	out := append([]byte{attributeNamespace}, prefix...)
-	return appendPart(out, attribute), nil
 }
 
 func encodeNamespacePrefix(namespace byte, key *pb.RowKey) ([]byte, error) {

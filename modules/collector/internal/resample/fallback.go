@@ -165,7 +165,7 @@ func (f *Fallback) missing(ctx context.Context, task *Task, buckets []barclock.B
 		probeField = task.Spec.Rules[0].Name
 	}
 	for start := 0; start < len(keys); start += limit {
-		rows, err := f.Engine.Primary.ReadRows(ctx, keys[start:min(start+limit, len(keys))], []string{probeField}, nil)
+		rows, err := f.Engine.Primary.ReadRows(ctx, keys[start:min(start+limit, len(keys))], []string{probeField})
 		if err != nil {
 			return nil, fmt.Errorf("read target rows: %w", err)
 		}

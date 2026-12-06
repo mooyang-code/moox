@@ -88,10 +88,9 @@ message PrimaryUpsertFieldsRsp {
 message PrimaryReadRowsReq {
   repeated RowKey keys = 2;
   repeated string column_names = 3;
-  repeated string attribute_keys = 4;
 }
 
-// PrimaryReadRowsRsp 只返回存在的行（有任意字段或属性）：存在但请求的列都没有值时返回只有键的行，
+// PrimaryReadRowsRsp 只返回存在的行（有任意字段）：存在但请求的列都没有值时返回只有键的行，
 // 不存在的键不返回；顺序与请求一致，调用方按键匹配。
 message PrimaryReadRowsRsp {
   common.RetInfo ret_info = 1;
@@ -120,7 +119,7 @@ message GetDatasetPeriodCompletedRsp {
 }
 // PrimaryStore 是带元数据校验的读写入口，直接读写同进程的 Pebble 存储。
 service PrimaryStore {
-  // UpsertFields applies partial updates; omitted fields and attributes are retained.
+  // UpsertFields 按字段增量写入：请求里没有的字段保持不变。
   rpc UpsertFields(PrimaryUpsertFieldsReq) returns (PrimaryUpsertFieldsRsp);
   rpc RegisterSeriesSnapshot(PrimaryRegisterSeriesSnapshotReq) returns (PrimaryRegisterSeriesSnapshotRsp);
   rpc CommitTimeSeriesBatch(PrimaryCommitTimeSeriesBatchReq) returns (PrimaryCommitTimeSeriesBatchRsp);
