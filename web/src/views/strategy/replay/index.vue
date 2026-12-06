@@ -553,7 +553,8 @@ const form = reactive<ReplayFormState>({
   input: "view"
 });
 // 请求作废：被更晚发出的同类请求取代、或页面卸载（含切换空间整页重建）后，返回的结果与错误一律丢弃。
-// 列表：手动加载、翻页与轮询共用 listGuard，只应用最后发出的一次；加载态只跟踪手动加载（listLoadingGuard）。
+// 列表：手动加载、翻页与轮询共用 listGuard，只应用最后发出的一次；加载态只跟踪手动加载（listLoadingGuard），
+// 手动加载进行中不发轮询（见 pollTick），所以轮询不会让手动加载的结果作废。
 const listGuard = createLatestRequestGuard();
 const listLoadingGuard = createLatestRequestGuard();
 // 选择：每次选择开始一个新令牌（selection），表格翻页、重试与轮询刷新都挂在当前选择上，换选择后一并作废。
@@ -667,7 +668,7 @@ async function loadStrategies() {
 }
 
 /**
- * 应用一次列表响应：之后又发出过列表请求（手动加载、翻页、轮询；翻页必然发出新请求）或页面已卸载时丢弃，返回是否应用。
+ * 应用一次列表响应：之后又发出过列表请求（手动加载、翻页；翻页必然发出新请求）或页面已卸载时丢弃，返回是否应用。
  * 还没有选中回放时选中第一条：手动加载与轮询哪个先应用都会触发，选择在后台进行，不拖住列表的加载态。
  */
 function applyReplayList(request: LatestRequest, result: PagedList<Replay>): boolean {
@@ -1027,6 +1028,9 @@ function applyRouteSelection() {
 async function pollTick() {
   clock.value = Date.now();
   if (awaitingMetrics.value && clock.value > awaitingMetrics.value.until) awaitingMetrics.value = null;
+  // 手动加载、翻页还没返回时这一轮不发：轮询作为更晚发出的请求会让翻页的结果作废，轮询再失败时页码已是新页、
+  // 列表却还是旧页，翻页自己的错误也不显示。下一轮再刷新。
+  if (listLoading.value) return;
   // 所选回放不在当前列表页时也要刷新：轮询条件看列表与所选回放两处。
   if (!replays.value.some(item => item.status === "queued" || item.status === "running") && !selectedNeedsRefresh()) return;
   const request = listGuard.begin();
