@@ -148,34 +148,48 @@ func containsFold(values []string, want string) bool {
 	return false
 }
 
-// KlineHistoryCapability describes how a provider handles a non-zero
-// StartTime. A provider without arbitrary-range support may only be used when
-// the requested start is inside MaxLookback and its response proves coverage.
+// KlineHistoryCapability 描述数据源能取哪段时间的 K 线。不支持任意区间的数据源，只有起点在 MaxLookback 之内、
+// 且返回的数据能证明覆盖到起点时才能用。
 type KlineHistoryCapability struct {
 	SupportsArbitraryRange bool
 	MaxLookback            time.Duration
+	// Delay 是这家数据源给出的最新数据比实时晚多久（延迟行情）。为正时，终点为空或晚于“此刻 − Delay”的请求不交给它：
+	// 最近一段它只能给出前半截，正在形成的那一根从数据上也看不出还没收完。为 0 表示没有延迟。
+	Delay time.Duration
 }
 
-func (c KlineHistoryCapability) ValidateStart(now, start time.Time) error {
-	if start.IsZero() {
-		return nil
-	}
+// ValidateRange 检查这家数据源能不能取 [start, end] 这段：起点为空表示取最新一段，不查起点；否则起点不能晚于此刻，
+// 不支持任意区间时还不能早于“此刻 − MaxLookback”。Delay 为正时再查终点（见 Delay）。不满足时返回 ErrHistoryOutOfRange，
+// 取数沿候选链换下一家。
+func (c KlineHistoryCapability) ValidateRange(now, start, end time.Time) error {
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
-	if start.After(now) {
-		return fmt.Errorf("%w: history start %s is after reference time %s", ErrHistoryOutOfRange, start.UTC().Format(time.RFC3339Nano), now.UTC().Format(time.RFC3339Nano))
+	if !start.IsZero() {
+		if start.After(now) {
+			return fmt.Errorf("%w: 历史起点 %s 晚于参考时刻 %s", ErrHistoryOutOfRange, start.UTC().Format(time.RFC3339Nano), now.UTC().Format(time.RFC3339Nano))
+		}
+		if !c.SupportsArbitraryRange {
+			if c.MaxLookback <= 0 {
+				return fmt.Errorf("%w: 数据源没有声明可取的历史范围", ErrHistoryOutOfRange)
+			}
+			if start.Before(now.Add(-c.MaxLookback)) {
+				return fmt.Errorf("%w: 历史起点 %s 超出数据源的回看上限 %s", ErrHistoryOutOfRange, start.UTC().Format(time.RFC3339Nano), c.MaxLookback)
+			}
+		}
 	}
-	if c.SupportsArbitraryRange {
-		return nil
-	}
-	if c.MaxLookback <= 0 {
-		return fmt.Errorf("%w: provider does not declare a bounded history window", ErrHistoryOutOfRange)
-	}
-	if start.Before(now.Add(-c.MaxLookback)) {
-		return fmt.Errorf("%w: history start %s exceeds provider bounded lookback %s", ErrHistoryOutOfRange, start.UTC().Format(time.RFC3339Nano), c.MaxLookback)
+	if c.Delay > 0 && (end.IsZero() || end.After(now.Add(-c.Delay))) {
+		return fmt.Errorf("%w: 数据源延迟 %s，取不到 %s 之后的数据（请求终点 %s）", ErrHistoryOutOfRange, c.Delay, now.Add(-c.Delay).UTC().Format(time.RFC3339), formatOptionalTime(end))
 	}
 	return nil
+}
+
+// formatOptionalTime 把可能为空的时刻写成日志里的样子：空的写“最新”。
+func formatOptionalTime(value time.Time) string {
+	if value.IsZero() {
+		return "最新"
+	}
+	return value.UTC().Format(time.RFC3339)
 }
 
 func (c KlineHistoryCapability) ValidateCoverage(rows []NormalizedKline, start time.Time) error {

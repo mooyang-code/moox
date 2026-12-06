@@ -20,9 +20,9 @@ func ParseMACBars(body []byte, category KlineCategory) ([]Bar, error) {
 		return nil, fmt.Errorf("tdx: MAC bars response header is truncated")
 	}
 	count := int(binary.LittleEndian.Uint16(body[27:29]))
-	maxCount := (len(body) - 33) / 36
-	if count > maxCount {
-		count = maxCount
+	// 实测正常的响应在 count 根之后还有 120 字节尾部；不够 count 根时报错，不能把半页当成整页返回。
+	if 33+count*36 > len(body) {
+		return nil, fmt.Errorf("tdx: MAC bars body is truncated: count=%d body=%d", count, len(body))
 	}
 	result := make([]Bar, 0, count)
 	for i := 0; i < count; i++ {

@@ -75,8 +75,8 @@ func TestComposedHandlerUsesProductEndpointAndPersistsSource(t *testing.T) {
 					h.NewStorage = func() (marketfetch.Storage, error) { return storage, nil }
 					// Replace only the network-bound registry. Production factory
 					// selection, pipeline configuration, handler and writes remain real.
-					h.NewKlinePipeline = func(s marketfetch.Storage, market string, instrument marketdata.InstrumentType, frequency, provider string, limits *marketfetch.FeedLimits) (*marketfetch.KlinePipeline, error) {
-						pipeline, err := NewKlinePipeline(s, market, instrument, frequency, provider, limits)
+					h.NewKlinePipeline = func(s marketfetch.Storage, market string, instrument marketdata.InstrumentType, frequency, provider string, limits *marketfetch.FeedLimits, backfill bool) (*marketfetch.KlinePipeline, error) {
+						pipeline, err := NewKlinePipeline(s, market, instrument, frequency, provider, limits, backfill)
 						if err == nil {
 							pipeline.Router = router
 						}
@@ -114,7 +114,7 @@ func TestComposedHandlerUsesProductEndpointAndPersistsSource(t *testing.T) {
 }
 
 func TestCompositionRejectsUnknownSources(t *testing.T) {
-	_, err := NewKlinePipeline(timerHandlerStorage{}, "crypto", marketdata.InstrumentSwap, "1m", "unknown", nil)
+	_, err := NewKlinePipeline(timerHandlerStorage{}, "crypto", marketdata.InstrumentSwap, "1m", "unknown", nil, false)
 	require.Error(t, err)
 	_, err = ResolveSymbol("unknown", "crypto", "swap", "BTC-USDT-SWAP")
 	require.Error(t, err)

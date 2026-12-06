@@ -38,6 +38,9 @@ type Route struct {
 type KlineRoute struct {
 	Frequency string          `yaml:"frequency"`
 	Providers []RouteProvider `yaml:"providers"`
+	// BackfillProviders 是补缺口、补历史用的候选链（见 Request.UsesBackfillChain），写法与 Providers 相同；
+	// 不写就与 Providers 相同。强制重取改写的是实时采集写好的行，仍用 Providers。
+	BackfillProviders []RouteProvider `yaml:"backfill_providers"`
 	// routeID 在从 Route 取出时填上（见 Route.Kline）。
 	routeID string
 }
@@ -105,28 +108,41 @@ func (r Route) validate(marketID string) error {
 			return fmt.Errorf("频率 %s 的 K 线路由重复", parsed)
 		}
 		frequencies[string(parsed)] = struct{}{}
-		seen := make(map[string]struct{}, len(kline.Providers))
-		for _, provider := range kline.Providers {
-			id := strings.TrimSpace(provider.ID)
-			if id == "" {
-				return fmt.Errorf("频率 %s：provider id 不能为空", parsed)
-			}
-			if _, ok := seen[id]; ok {
-				return fmt.Errorf("频率 %s：provider %q 重复", parsed, id)
-			}
-			seen[id] = struct{}{}
-			if provider.Weight <= 0 {
-				return fmt.Errorf("频率 %s：provider %q 的 weight 必须为正", parsed, id)
-			}
-			switch strings.ToLower(strings.TrimSpace(provider.Role)) {
-			case "primary", "fallback":
-			default:
-				return fmt.Errorf("频率 %s：provider %q 的 role 必须是 primary 或 fallback", parsed, id)
+		if err := validateKlineProviders(kline.Providers); err != nil {
+			return fmt.Errorf("频率 %s：%w", parsed, err)
+		}
+		if kline.BackfillProviders != nil {
+			if err := validateKlineProviders(kline.BackfillProviders); err != nil {
+				return fmt.Errorf("频率 %s 的 backfill_providers：%w", parsed, err)
 			}
 		}
-		if len(kline.PrimarySources()) == 0 {
-			return fmt.Errorf("频率 %s 至少要有一个 primary 来源", parsed)
+	}
+	return nil
+}
+
+// validateKlineProviders 校验一条候选链：id 不空不重复、weight 为正、role 是 primary 或 fallback、至少一个 primary。
+func validateKlineProviders(providers []RouteProvider) error {
+	seen := make(map[string]struct{}, len(providers))
+	for _, provider := range providers {
+		id := strings.TrimSpace(provider.ID)
+		if id == "" {
+			return fmt.Errorf("provider id 不能为空")
 		}
+		if _, ok := seen[id]; ok {
+			return fmt.Errorf("provider %q 重复", id)
+		}
+		seen[id] = struct{}{}
+		if provider.Weight <= 0 {
+			return fmt.Errorf("provider %q 的 weight 必须为正", id)
+		}
+		switch strings.ToLower(strings.TrimSpace(provider.Role)) {
+		case "primary", "fallback":
+		default:
+			return fmt.Errorf("provider %q 的 role 必须是 primary 或 fallback", id)
+		}
+	}
+	if len(KlineRoute{Providers: providers}.PrimarySources()) == 0 {
+		return fmt.Errorf("至少要有一个 primary 来源")
 	}
 	return nil
 }
@@ -186,12 +202,24 @@ func (r Route) ProviderIDs() []string {
 		for _, provider := range kline.Providers {
 			add(provider.ID)
 		}
+		for _, provider := range kline.BackfillProviders {
+			add(provider.ID)
+		}
 	}
 	return out
 }
 
 // RouteID 返回该频率的路由 ID。
 func (k KlineRoute) RouteID() string { return k.routeID }
+
+// For 返回按请求选好的候选链：backfill 为真（补缺口、补历史）且配了 backfill_providers 时，返回把 Providers 换成
+// 补采链的副本，否则原样返回。路由 ID 不变；ProviderChain、Sources、PrimarySources 都按返回的链算。
+func (k KlineRoute) For(backfill bool) KlineRoute {
+	if backfill && len(k.BackfillProviders) > 0 {
+		k.Providers = k.BackfillProviders
+	}
+	return k
+}
 
 // ProviderChain 返回候选链：按配置顺序，primary 在前、fallback 在后由配置保证。
 func (k KlineRoute) ProviderChain() []string {
@@ -264,22 +292,6 @@ func RouteFor(marketID string, instrumentType marketdata.InstrumentType) (route 
 	return route, true, nil
 }
 
-// routeAssignment 返回（市场，品种）某个频率按标的分配来源用的路由 ID 与 primary 来源。
-func routeAssignment(marketID string, instrumentType marketdata.InstrumentType, frequency string) (string, []RouteSource, error) {
-	route, found, err := RouteFor(marketID, instrumentType)
-	if err != nil {
-		return "", nil, fmt.Errorf("加载 %s 路由：%w", marketID, err)
-	}
-	if !found {
-		return "", nil, fmt.Errorf("%s 的 %s 没有路由文件，不能按标的分配来源", marketID, instrumentType)
-	}
-	kline, err := route.Kline(frequency)
-	if err != nil {
-		return "", nil, err
-	}
-	return kline.RouteID(), kline.PrimarySources(), nil
-}
-
 // assignedSource 返回标的在 primary 来源之间按权重、按（路由 ID，标的）哈希分到的那一个。
 func assignedSource(sources []RouteSource, routeID, subject string) (RouteSource, bool) {
 	totalWeight := 0
@@ -316,7 +328,6 @@ type SourceRuntime struct {
 	KlineBaseURL      string
 	KlineEndpoint     string
 	Hosts             []string
-	Port              int
 	KlineSpec         SourceKlineConfig
 	RateLimit         marketdata.RateLimitPolicy
 }
@@ -367,17 +378,9 @@ func LoadSourceRuntime(marketID, id string) (SourceRuntime, bool, error) {
 		KlineBaseURL:      baseURL,
 		KlineEndpoint:     endpoint,
 		Hosts:             append([]string(nil), provider.Hosts...),
-		Port:              providerPort(id),
 		KlineSpec:         provider.Kline,
 		RateLimit:         rateLimit,
 	}, true, nil
-}
-
-func providerPort(providerID string) int {
-	if strings.EqualFold(strings.TrimSpace(providerID), "tdx") {
-		return 7709
-	}
-	return 443
 }
 
 func splitEndpoint(raw string) (string, string, error) {

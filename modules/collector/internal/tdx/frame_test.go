@@ -34,11 +34,11 @@ func TestDecodeBodyCompressedAndExactLength(t *testing.T) {
 }
 
 func TestEncodeMACRequest(t *testing.T) {
-	frame, err := EncodeMACRequest(0x122e, []byte{1, 2, 3}, 0)
+	frame, err := EncodeMACRequest(0x122e, []byte{1, 2, 3})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(frame) != 15 || frame[0] != 0x1c || frame[5] != 1 {
+	if len(frame) != 15 || frame[0] != 0x01 || frame[5] != 1 {
 		t.Fatalf("unexpected MAC frame: %x", frame)
 	}
 	if got := binary.LittleEndian.Uint16(frame[6:8]); got != 5 {

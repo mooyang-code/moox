@@ -124,7 +124,7 @@ func TestSubjectListersAreKeyedByMarket(t *testing.T) {
 // 环境变量指向不存在的目录时，回落到编进二进制的内容：
 // lister 仍是 6 个加 4 个指数，候选链、每函数并发推导都与内置配置一致。
 func TestMissingOverrideFallsBackToEmbeddedFiles(t *testing.T) {
-	wantPipeline, err := NewKlinePipeline(timerHandlerStorage{}, "stockcn", marketdata.InstrumentEquity, "5m", "", nil)
+	wantPipeline, err := NewKlinePipeline(timerHandlerStorage{}, "stockcn", marketdata.InstrumentEquity, "5m", "", nil, false)
 	require.NoError(t, err)
 	sample := fetchplan.TaskGroup{Frequency: "5m"}
 	wantFetch := fetchplan.RouteFetchLimits("stockcn")(sample, marketfetch.PlanFetch{})
@@ -137,7 +137,7 @@ func TestMissingOverrideFallsBackToEmbeddedFiles(t *testing.T) {
 	require.Len(t, listers, 6)
 	require.Len(t, indexes, 4)
 
-	pipeline, err := NewKlinePipeline(timerHandlerStorage{}, "stockcn", marketdata.InstrumentEquity, "5m", "", nil)
+	pipeline, err := NewKlinePipeline(timerHandlerStorage{}, "stockcn", marketdata.InstrumentEquity, "5m", "", nil, false)
 	require.NoError(t, err)
 	require.Equal(t, wantPipeline.CandidateChain, pipeline.CandidateChain)
 	require.Equal(t, []string{"tdx", "eastmoney", "sina", "tencent"}, pipeline.CandidateChain)

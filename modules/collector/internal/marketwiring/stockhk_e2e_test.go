@@ -262,10 +262,23 @@ func TestStockHKRefetchAfterCloseOverwritesTheCloseBar(t *testing.T) {
 	handler := NewHandler()
 	handler.Now = clock
 	handler.NewStorage = func() (marketfetch.Storage, error) { return storage, nil }
-	handler.NewKlinePipeline = func(s marketfetch.Storage, market string, instrument marketdata.InstrumentType, frequency, provider string, limits *marketfetch.FeedLimits) (*marketfetch.KlinePipeline, error) {
+	// 记下每次装流水线时选的是不是补采链：替身总是装东方财富的流水线，选链只能在这里核对。
+	var chainMu sync.Mutex
+	var backfillChains []bool
+	takeBackfillChains := func() []bool {
+		chainMu.Lock()
+		defer chainMu.Unlock()
+		chains := backfillChains
+		backfillChains = nil
+		return chains
+	}
+	handler.NewKlinePipeline = func(s marketfetch.Storage, market string, instrument marketdata.InstrumentType, frequency, provider string, limits *marketfetch.FeedLimits, backfill bool) (*marketfetch.KlinePipeline, error) {
 		require.Equal(t, "stockhk", market)
 		require.Equal(t, marketdata.InstrumentEquity, instrument)
 		require.Equal(t, "5m", frequency)
+		chainMu.Lock()
+		backfillChains = append(backfillChains, backfill)
+		chainMu.Unlock()
 		return stockHKPipeline(t, s, clock(), limits, serve), nil
 	}
 	invoker := &hkFunctionInvoker{t: t, handler: handler}
@@ -293,6 +306,7 @@ func TestStockHKRefetchAfterCloseOverwritesTheCloseBar(t *testing.T) {
 	status, err := backfiller.Status(ctx, jobID)
 	require.NoError(t, err)
 	require.Equal(t, store.BackfillSucceeded, status.Job.Status, "%+v", status.Failed)
+	require.Equal(t, []bool{true, true}, takeBackfillChains(), "按缺口补采的两块都走补采链")
 	before := storage.snapshot()
 	require.Len(t, before, 66)
 	require.Equal(t, [6]float64{407.8, 408.2, 407.6, 408, 611200, 249300000}, before[hkRowKey("00700.XHKG", "2026-11-11T07:55:00Z")])
@@ -312,6 +326,7 @@ func TestStockHKRefetchAfterCloseOverwritesTheCloseBar(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, store.BackfillSucceeded, status.Job.Status, "%+v", status.Failed)
 	require.Equal(t, 2, invoker.calls-callsBefore, "每只标的上午、下午各调用一次函数")
+	require.Equal(t, []bool{false, false}, takeBackfillChains(), "收市重取是强制重取，两块都走实时链")
 
 	// 第 3 步：只有 16:00 那根的行情值变了。
 	after := storage.snapshot()
@@ -368,7 +383,7 @@ func TestStockHKRequestGoesToTheConfiguredEastmoneyAddress(t *testing.T) {
 	storage := newHKRowStore()
 	now := hkTime("2026-11-12 16:00:05")
 	clock := func() time.Time { return now }
-	pipeline, err := NewKlinePipeline(storage, "stockhk", marketdata.InstrumentEquity, "5m", "", nil)
+	pipeline, err := NewKlinePipeline(storage, "stockhk", marketdata.InstrumentEquity, "5m", "", nil, false)
 	require.NoError(t, err)
 	transport := &hkCapturingTransport{body: `{"data":{"klines":["2026-11-12 16:00,141.100,141.100,141.200,141.000,88000,12417320.000"]}}`}
 	registry := marketdata.NewRegistry()
