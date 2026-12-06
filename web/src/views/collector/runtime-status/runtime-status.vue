@@ -405,7 +405,7 @@
     <FunctionPackageManage v-model="packageVisible" />
 
     <a-drawer v-model:visible="logVisible" :width="860" :footer="false" title="标的变更记录" unmount-on-close>
-      <ActivityLog :space-id="selectedSpaceId" :zone="displayZone" category="collector.subject_change" :page-size="20" />
+      <KeyEvents :space-id="selectedSpaceId" :zone="displayZone" :events="SUBJECT_CHANGE_EVENTS" :page-size="20" />
     </a-drawer>
   </div>
 </template>
@@ -416,7 +416,8 @@ import { useRoute, useRouter } from "vue-router";
 import { usePolling } from "@/hooks/usePolling";
 import { Message } from "@arco-design/web-vue";
 import { storeToRefs } from "pinia";
-import ActivityLog from "@/components/activity-log/index.vue";
+import KeyEvents from "@/components/key-events/index.vue";
+import { SUBJECT_CHANGE_EVENTS } from "@/components/key-events/key-events";
 import {
   clearSourceAbsences,
   getCollectorStatus,

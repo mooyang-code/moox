@@ -151,16 +151,6 @@ components:
           # 按 moox.toml 整份覆盖主机与部署的登记（setup deploy、setup install 部署每台主机前调用）。
           - name: SyncTopology
             operators: [moox-cli]
-      - path: trpc.moox.admin.ActivityLog
-        port: 11113
-        console_name: activity
-        methods:
-          - name: AppendActivityLogs
-            callers: [collector]
-            operators: []
-          - name: ListActivityLogs
-            space_policy: space_optional
-            read_only: true
       - path: trpc.moox.admin.GatewayControl
         port: 11112
         methods:

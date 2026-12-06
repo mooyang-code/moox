@@ -74,7 +74,6 @@ type Service struct {
 	fetchPlanControl    FetchPlanControl
 	sourceIDResolver    marketfetch.SourceIDResolver
 	stream              *StreamService
-	activity            activityLogger
 	delistRegistrar     DelistRegistrar
 	cloud               CloudDeps
 	life                *lifecycle.Controller

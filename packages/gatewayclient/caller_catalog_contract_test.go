@@ -108,12 +108,6 @@ func TestInternalGatewayCallersAreAllowedInCatalog(t *testing.T) {
 		"modules/archive/internal/worker/source/source.go": {
 			caller: "archive-worker",
 		},
-		"modules/collector/internal/adminrpc/client.go": {
-			caller:        "collector",
-			wrapperFunc:   "invoke",
-			serviceArgIdx: 2,
-			methodArgIdx:  3,
-		},
 		"modules/collector/internal/cloud/credential.go": {
 			caller: "collector",
 		},

@@ -146,7 +146,7 @@ func TestCompileThreeHostRoutesAndCallerScopes(t *testing.T) {
 		routes  int
 		callers []string
 	}{
-		"control": {157, []string{"admin", "archive-mgr", "collector", "collector-stream", "console", "egress-proxy", "eventbus", "factor-engine", "factor-mgr", "host-agent", "host-gateway", "logcenter", "monitor", "moox-cli", "storage-primary", "storage-view", "strategy", "trade"}},
+		"control": {155, []string{"admin", "archive-mgr", "collector", "collector-stream", "console", "egress-proxy", "eventbus", "factor-engine", "factor-mgr", "host-agent", "host-gateway", "logcenter", "monitor", "moox-cli", "storage-primary", "storage-view", "strategy", "trade"}},
 		"storage": {46, []string{"archive-mgr", "archive-worker", "collector", "collector-stream", "console", "factor-engine", "factor-mgr", "monitor", "moox-cli", "scf-collector", "strategy", "trade"}},
 		"trading": {63, []string{"collector", "console", "moox-cli", "strategy"}},
 	}

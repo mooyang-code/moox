@@ -56,7 +56,7 @@ describe("跨模块跳转链接", () => {
     expect(opsDeploymentsPath({ tab: "services", hostId: "h1", componentId: "c1" })).toBe(
       "/ops/deployments?tab=services&host_id=h1&component_id=c1"
     );
-    expect(opsLogsPath("activity")).toBe("/ops/logs?tab=activity");
+    expect(opsLogsPath("events")).toBe("/ops/logs?tab=events");
     expect(opsLogsPath("search")).toBe("/ops/logs?tab=search");
     expect(hashHref(opsLogTracePath("a1b2|c 3", 1764842400000.5))).toBe(
       "#/ops/logs?tab=search&trace=a1b2%7Cc+3&at=1764842400000"

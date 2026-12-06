@@ -20,11 +20,14 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/planner/storagesource"
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
 	storagepb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
+	"github.com/mooyang-code/moox/packages/report/logsink"
 	"github.com/mooyang-code/moox/packages/seriesset"
+	"github.com/mooyang-code/moox/packages/tracecontext/tracetest"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap/zaptest/observer"
 )
 
-// 对账器测试的夹具：内存计划库、假 Storage、假活动日志，以及真正的 cloud.TencentFunctions 接在 T0 的假腾讯云
+// 对账器测试的夹具：内存计划库、假 Storage、记下关键事件的日志观察器，以及真正的 cloud.TencentFunctions 接在 T0 的假腾讯云
 // （cloud/cloudtest，带状态、记录写请求）上。断言看的是“云上状态变成了什么”。
 
 func init() {
@@ -205,27 +208,6 @@ func (f *fakeRegistrar) effectiveHash(key string, at int64) (string, bool) {
 		}
 	}
 	return hash, found
-}
-
-type fakeActivity struct {
-	failures int
-	entries  map[string]ActivityEntry
-}
-
-func (a *fakeActivity) AppendActivityLogs(_ context.Context, _ string, entries []ActivityEntry) error {
-	if a.failures > 0 {
-		a.failures--
-		return errors.New("admin unavailable")
-	}
-	if a.entries == nil {
-		a.entries = map[string]ActivityEntry{}
-	}
-	for _, entry := range entries {
-		if _, exists := a.entries[entry.DedupKey]; !exists {
-			a.entries[entry.DedupKey] = entry
-		}
-	}
-	return nil
 }
 
 // fakeLateness 记下每个数据集最后设的截止；failFor 里的数据集一律失败。
@@ -430,7 +412,7 @@ type planHarness struct {
 	registrar *fakeRegistrar
 	cloud     *testCloud
 	scf       *cloudtest.SCF
-	activity  *fakeActivity
+	logs      *observer.ObservedLogs
 	lateness  *fakeLateness
 	symbols   *planSymbolsStub
 	tasks     *planTasksStub
@@ -440,7 +422,7 @@ type planHarness struct {
 
 func newPlanHarness(t *testing.T, subjectCount int) *planHarness {
 	h := &planHarness{
-		t: t, store: &memPlanStore{}, registrar: &fakeRegistrar{}, activity: &fakeActivity{}, lateness: &fakeLateness{},
+		t: t, store: &memPlanStore{}, registrar: &fakeRegistrar{}, logs: tracetest.Observe(t), lateness: &fakeLateness{},
 		symbols: &planSymbolsStub{}, now: time.Date(2026, 10, 12, 8, 30, 20, 0, time.UTC), scf: cloudtest.NewSCF(),
 	}
 	h.cloudNow.Store(h.now.UnixNano())
@@ -452,6 +434,33 @@ func newPlanHarness(t *testing.T, subjectCount int) *planHarness {
 		ResultDatasetID: "ds_spot", CollectParams: `{"frequency":"1m"}`,
 	}}}
 	return h
+}
+
+// events 返回夹具开始以来写出的某个关键事件的全部消息，按写出顺序。
+func (h *planHarness) events(name string) []string {
+	var messages []string
+	for _, entry := range h.logs.All() {
+		if values := tracetest.Values(entry, logsink.EventField); len(values) == 1 && values[0] == name {
+			messages = append(messages, entry.Message)
+		}
+	}
+	return messages
+}
+
+// eventFields 返回夹具开始以来第一条某个关键事件上的全部字段（按 logsink 上报时的写法转成文本）。
+func (h *planHarness) eventFields(name string) map[string]string {
+	for _, entry := range h.logs.All() {
+		if values := tracetest.Values(entry, logsink.EventField); len(values) != 1 || values[0] != name {
+			continue
+		}
+		fields := map[string]string{}
+		for key, value := range entry.ContextMap() {
+			fields[key] = fmt.Sprint(value)
+		}
+		return fields
+	}
+	h.t.Fatalf("没有写出关键事件 %s", name)
+	return nil
 }
 
 func (h *planHarness) setSubjects(count int) {
@@ -475,7 +484,7 @@ func (h *planHarness) buildReconciler() *PlanReconciler {
 		Deploy: PlanDeploy{PackageName: testPackageName, MemoryMB: 64, Networks: map[string]PlanNetwork{"ap-nanjing": {VPCID: "vpc-1", SubnetID: "subnet-1"}},
 			BaseEnvironment: map[string]string{"MOOX_SPACE_ID": "crypto"}},
 		Groups: &GroupBuilder{Tasks: h.tasks, Symbols: h.symbols},
-		Store:  h.store, Storage: h.registrar, Cloud: h.cloud, Entry: testSCFEntryEnvironment, Lateness: h.lateness, Activity: h.activity,
+		Store:  h.store, Storage: h.registrar, Cloud: h.cloud, Entry: testSCFEntryEnvironment, Lateness: h.lateness,
 		Now: func() time.Time {
 			h.cloudNow.Store(h.now.UnixNano())
 			return h.now

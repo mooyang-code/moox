@@ -1,6 +1,6 @@
-import type { ActivityLogItem } from "@/api/admin/activity";
+import type { LogRow } from "@/api/logcenter";
 import type { HistorySeed } from "@/api/collector/runtime-status";
-import { ACTIVITY_CATEGORY_LABELS } from "@/components/activity-log/activity-log";
+import { keyEventLabel } from "@/components/key-events/key-events";
 import type { FactorTaskInfo } from "@/api/factor/types";
 import type { HealthAlert, HealthHost, HealthOverview, LifecycleColor } from "@/api/monitor";
 import type { StrategyInstance, StrategyTargetSnapshot } from "@/api/strategy-types";
@@ -423,27 +423,27 @@ export interface ActivityRow {
   tone: Tone;
 }
 
-/** 标的变更里“新增 0 个、移除 0 个”的记录没有信息量，首页不展示。 */
-function isNoChange(item: ActivityLogItem): boolean {
-  return item.category === "collector.subject_change" && /新增 0 个、移除 0 个/.test(item.title || "");
+/** 标的变更里“新增 0 个、移除 0 个”的事件没有信息量，首页不展示。 */
+function isNoChange(row: LogRow): boolean {
+  return row.event === "collector_subject_change" && /新增 0 个、移除 0 个/.test(row.message || "");
 }
 
-/** 活动标题压短：生效时间去掉年份，“，将于 2026-10-13 09:00 生效”写成“，10-13 09:00 生效”。 */
+/** 事件内容压短：生效时间去掉年份，“，将于 2026-10-13 09:00 生效”写成“，10-13 09:00 生效”。 */
 function compactTitle(title: string): string {
   return title.replace(/，将于 \d{4}-(\d{2}-\d{2} \d{2}:\d{2}) 生效/, "，$1 生效");
 }
 
-/** zone 是当前空间的时区。 */
-export function activityRows(items: ActivityLogItem[], names: NameBook, nowMs: number, zone: string): ActivityRow[] {
-  return items
-    .filter(item => !isNoChange(item))
-    .map((item, index) => ({
-      key: String(item.id ?? index),
-      when: marketTime(toInstantMs(item.created_at), zone, nowMs),
-      whenTitle: formatInstant(item.created_at, zone),
-      category: ACTIVITY_CATEGORY_LABELS[item.category || ""] || item.category || item.source || "",
-      title: compactTitle(prettifyIds(item.title || "", names)),
-      tone: item.level === "error" ? "bad" : item.level === "warning" ? "warn" : "idle"
+/** 把日志中心的关键事件排成首页“最近动态”的行。zone 是当前空间的时区。 */
+export function activityRows(rows: LogRow[], names: NameBook, nowMs: number, zone: string): ActivityRow[] {
+  return rows
+    .filter(row => !isNoChange(row))
+    .map((row, index) => ({
+      key: row.cursor || String(index),
+      when: marketTime(toInstantMs(row.logged_at), zone, nowMs),
+      whenTitle: formatInstant(row.logged_at, zone),
+      category: keyEventLabel(row.event),
+      title: compactTitle(prettifyIds(row.message || "", names)),
+      tone: row.level === "error" || row.level === "fatal" ? "bad" : row.level === "warn" ? "warn" : "idle"
     }));
 }
 

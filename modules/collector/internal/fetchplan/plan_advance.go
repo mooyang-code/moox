@@ -11,10 +11,19 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/marketfetch"
 	"github.com/mooyang-code/moox/modules/collector/internal/marketstorage"
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
+	"github.com/mooyang-code/moox/packages/report/logsink"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
-// advance 续跑一份未生效的采集计划：登记快照、写“开始”日志（尽力而为）、下发，全部确认后写“已生效”日志（尽力而为）并记 applied。
+const (
+	// EventSubjectChange 是采集名单变化的关键事件名：计划里数据集换份（action 为 replace、append）
+	// 与采集名单干预（action 为 exclude、include）都用它，日志中心按事件名检索。
+	EventSubjectChange = "collector_subject_change"
+	// EventPlanApplied 是采集计划生效的关键事件名。
+	EventPlanApplied = "collector_fetch_plan_applied"
+)
+
+// advance 续跑一份未生效的采集计划：登记快照、写“开始”的关键事件、下发，全部确认后写“已生效”的关键事件并记 applied。
 func (r *PlanReconciler) advance(ctx context.Context, record *store.FetchPlanRecord) error {
 	content, err := decodeFetchPlanContent(record.Plan)
 	if err != nil {
@@ -28,15 +37,12 @@ func (r *PlanReconciler) advance(ctx context.Context, record *store.FetchPlanRec
 	if err != nil || !ready {
 		return err
 	}
-	// 登记完成后才记“开始”日志（被撤回的数据集不会出现在日志里）；活动日志尽力而为，失败不阻塞计划推进。
+	// 登记完成后才记“开始”事件（被撤回的数据集不会出现在事件里）；记下已写，免得每轮重复写。
 	if !progress.LoggedStart {
-		if logErr := r.logPlan(ctx, record, content, false); logErr != nil {
-			log.WarnContextf(ctx, "collector fetch plan start activity log failed space=%s plan=%d: %v", r.SpaceID, record.ID, logErr)
-		} else {
-			progress.LoggedStart = true
-			if err := r.saveProgress(ctx, record, progress, record.Status, record.LastError); err != nil {
-				return err
-			}
+		r.logSubjectChange(ctx, record, content)
+		progress.LoggedStart = true
+		if err := r.saveProgress(ctx, record, progress, record.Status, record.LastError); err != nil {
+			return err
 		}
 	}
 	if record.Status == store.FetchPlanPending {
@@ -48,17 +54,10 @@ func (r *PlanReconciler) advance(ctx context.Context, record *store.FetchPlanRec
 	if err != nil || !done {
 		return err
 	}
-	if !progress.LoggedApply {
-		if logErr := r.logPlan(ctx, record, content, true); logErr != nil {
-			log.WarnContextf(ctx, "collector fetch plan applied activity log failed space=%s plan=%d: %v", r.SpaceID, record.ID, logErr)
-		} else {
-			progress.LoggedApply = true
-		}
-	}
 	if err := r.saveProgress(ctx, record, progress, store.FetchPlanApplied, ""); err != nil {
 		return err
 	}
-	log.InfoContextf(ctx, "collector fetch plan applied space=%s plan=%d", r.SpaceID, record.ID)
+	r.logPlanApplied(ctx, record, content)
 	return nil
 }
 
@@ -329,46 +328,60 @@ func movesToWorker(content *FetchPlanContent) bool {
 	return false
 }
 
-// logPlan 写入活动日志：计划开始（每个换了份的数据集一条）与计划生效。写入失败只由调用方记 Warn，不阻塞计划生效；幂等键保证不重复。
-// 只做裁剪或只改函数内容的计划（没有 replace、append）两条都不写。
-func (r *PlanReconciler) logPlan(ctx context.Context, record *store.FetchPlanRecord, content *FetchPlanContent, applied bool) error {
-	if r.Activity == nil {
-		return nil
-	}
+// changedDatasetKeys 返回本计划换了份（replace、append）的数据集，按键排序。只做裁剪或只改函数内容的计划没有。
+func changedDatasetKeys(content *FetchPlanContent) []string {
 	var keys []string
 	for _, key := range content.sortedDatasetKeys() {
 		if dataset := content.Datasets[key]; dataset.changesCopies() {
 			keys = append(keys, key)
 		}
 	}
-	if len(keys) == 0 {
-		return nil
-	}
-	var entries []ActivityEntry
-	refID := strconv.FormatInt(record.ID, 10)
-	if !applied {
-		for _, key := range keys {
-			dataset := content.Datasets[key]
-			effective := time.Unix(dataset.P, 0).UTC()
-			detail := map[string]any{
-				"dataset_id": dataset.DatasetID, "frequency": dataset.Frequency, "action": dataset.Action, "new_hash": dataset.Hash,
-				"effective_period": effective.Format(time.RFC3339), "added": dataset.Added, "removed": dataset.Removed, "count": dataset.Count,
-			}
-			title := fmt.Sprintf("%s %s：新增 %d 个、移除 %d 个标的，将于 %s 生效", dataset.DatasetID, dataset.Frequency, len(dataset.Added), len(dataset.Removed), effective.Format("2006-01-02 15:04"))
-			if dataset.Action == PlanActionReplace {
-				title = fmt.Sprintf("%s %s：替换 %s 起的标的（新增 %d 个、移除 %d 个）", dataset.DatasetID, dataset.Frequency, effective.Format("2006-01-02 15:04"), len(dataset.Added), len(dataset.Removed))
-			}
-			entries = append(entries, ActivityEntry{
-				SpaceID: r.SpaceID, Source: "collector", Category: "collector.subject_change", Level: "info", RefID: refID,
-				Title: title, Detail: mustJSON(detail),
-				DedupKey: fmt.Sprintf("collector.fetch_plan.%s.%d.created.%s", r.SpaceID, record.ID, key),
-			})
+	return keys
+}
+
+// logSubjectChange 给每个换了份的数据集写一条关键事件 collector_subject_change（日志中心按事件名检索，保存 7 天）。
+// 只做裁剪或只改函数内容的计划不写。
+//
+// added_subjects、removed_subjects 写标的符号：计划记录里有这两个名单，但没有接口能把它们读出来
+// （collector fetch-plan show 只给计划的 id、状态与时间），不写进事件就查不到换了哪些标的。
+// 首次建份可能上千个标的，日志中心按 UTF-8 边界把字段值截到 1024 字节，所以 added、removed 的条数仍要保留兜底。
+func (r *PlanReconciler) logSubjectChange(ctx context.Context, record *store.FetchPlanRecord, content *FetchPlanContent) {
+	planID := strconv.FormatInt(record.ID, 10)
+	for _, key := range changedDatasetKeys(content) {
+		dataset := content.Datasets[key]
+		effective := time.Unix(dataset.P, 0).UTC()
+		message := fmt.Sprintf("%s %s：新增 %d 个、移除 %d 个标的，将于 %s 生效",
+			dataset.DatasetID, dataset.Frequency, len(dataset.Added), len(dataset.Removed), effective.Format("2006-01-02 15:04"))
+		if dataset.Action == PlanActionReplace {
+			message = fmt.Sprintf("%s %s：替换 %s 起的标的（新增 %d 个、移除 %d 个）",
+				dataset.DatasetID, dataset.Frequency, effective.Format("2006-01-02 15:04"), len(dataset.Added), len(dataset.Removed))
 		}
-	} else {
-		entries = append(entries, ActivityEntry{
-			SpaceID: r.SpaceID, Source: "collector", Category: "collector.fetch_plan_applied", Level: "info", RefID: refID,
-			Title: fmt.Sprintf("采集计划 %d 已生效", record.ID), Detail: "{}", DedupKey: fmt.Sprintf("collector.fetch_plan.%s.%d.applied", r.SpaceID, record.ID),
-		})
+		logsink.Event(ctx, EventSubjectChange, message,
+			log.Field{Key: "space_id", Value: r.SpaceID},
+			log.Field{Key: "plan_id", Value: planID},
+			log.Field{Key: "dataset_id", Value: dataset.DatasetID},
+			log.Field{Key: "frequency", Value: dataset.Frequency},
+			log.Field{Key: "action", Value: dataset.Action},
+			log.Field{Key: "added", Value: len(dataset.Added)},
+			log.Field{Key: "removed", Value: len(dataset.Removed)},
+			log.Field{Key: "added_subjects", Value: strings.Join(dataset.Added, ",")},
+			log.Field{Key: "removed_subjects", Value: strings.Join(dataset.Removed, ",")},
+			log.Field{Key: "count", Value: dataset.Count},
+			log.Field{Key: "effective_period", Value: effective.Format(time.RFC3339)},
+		)
 	}
-	return r.Activity.AppendActivityLogs(ctx, r.SpaceID, entries)
+}
+
+// logPlanApplied 写计划已生效：换了份的数据集有变化时记成关键事件（页面上按事件名能查到），
+// 只做裁剪或只改函数内容的计划只写普通日志。
+func (r *PlanReconciler) logPlanApplied(ctx context.Context, record *store.FetchPlanRecord, content *FetchPlanContent) {
+	message := fmt.Sprintf("采集计划 %d 已生效（空间 %s）", record.ID, r.SpaceID)
+	if len(changedDatasetKeys(content)) == 0 {
+		log.InfoContext(ctx, message)
+		return
+	}
+	logsink.Event(ctx, EventPlanApplied, message,
+		log.Field{Key: "space_id", Value: r.SpaceID},
+		log.Field{Key: "plan_id", Value: strconv.FormatInt(record.ID, 10)},
+	)
 }

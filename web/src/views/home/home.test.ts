@@ -16,19 +16,21 @@ vi.mock("@/store/modules/space", () => ({
 }));
 vi.mock("@/store/modules/user-info", () => ({ useUserInfoStore: () => ({ account: { user: { userName: "admin123" } } }) }));
 vi.mock("@/api/monitor", () => ({ monitorApi: { getOverview: vi.fn(async () => ({ overview: ctx.overview })) } }));
-vi.mock("@/api/http", () => ({ call: vi.fn(async () => ({ page_result: { total: 4 } })) }));
-vi.mock("@/api/admin/activity", () => ({
-  listActivityLogs: vi.fn(async () => ({
-    items: [
-      {
-        id: 1,
-        category: "collector.subject_change",
-        level: "info",
-        title: "dataset_abc 1h：新增 1 个",
-        created_at: String(Date.now())
-      }
-    ]
-  }))
+vi.mock("@/api/http", () => ({ call: vi.fn(async () => ({ page_result: { total: 4 } })), serverNow: () => null }));
+vi.mock("@/api/logcenter", () => ({
+  logCenterApi: {
+    query: vi.fn(async () => ({
+      rows: [
+        {
+          cursor: "c1",
+          event: "collector_subject_change",
+          level: "info",
+          message: "dataset_abc 1h：新增 1 个",
+          logged_at: String(Date.now())
+        }
+      ]
+    }))
+  }
 }));
 vi.mock("@/api/collector/runtime-status", () => ({
   getCollectorStatus: vi.fn(async () => ({

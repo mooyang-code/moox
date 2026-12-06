@@ -267,15 +267,15 @@ describe("home data rows", () => {
     });
   });
 
-  it("labels activity categories and names datasets in titles", () => {
+  it("labels key event names and names datasets in titles", () => {
     const [row] = activityRows(
       [
         {
-          id: 1,
-          category: "collector.subject_change",
+          cursor: "c1",
+          event: "collector_subject_change",
           level: "info",
-          title: "dataset_abc 1h：新增 1 个",
-          created_at: String(NOW - 3600_000)
+          message: "dataset_abc 1h：新增 1 个",
+          logged_at: String(NOW - 3600_000)
         }
       ],
       names,
@@ -533,18 +533,18 @@ describe("home tiles", () => {
     const rows = activityRows(
       [
         {
-          id: 1,
-          category: "collector.subject_change",
+          cursor: "c1",
+          event: "collector_subject_change",
           level: "info",
-          title: "dataset_abc 1h：新增 0 个、移除 0 个标的，将于 2026-10-12 13:00 生效",
-          created_at: String(NOW - 3600_000)
+          message: "dataset_abc 1h：新增 0 个、移除 0 个标的，将于 2026-10-12 13:00 生效",
+          logged_at: String(NOW - 3600_000)
         },
         {
-          id: 2,
-          category: "collector.subject_change",
+          cursor: "c2",
+          event: "collector_subject_change",
           level: "info",
-          title: "dataset_abc 1h：新增 1 个、移除 0 个标的，将于 2026-10-13 09:00 生效",
-          created_at: String(NOW - 7200_000)
+          message: "dataset_abc 1h：新增 1 个、移除 0 个标的，将于 2026-10-13 09:00 生效",
+          logged_at: String(NOW - 7200_000)
         }
       ],
       names,

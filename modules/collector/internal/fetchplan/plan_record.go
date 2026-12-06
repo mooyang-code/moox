@@ -121,7 +121,6 @@ type FetchPlanProgress struct {
 	Registered  map[string]bool `json:"registered,omitempty"`
 	Pushed      map[string]bool `json:"pushed,omitempty"`
 	LoggedStart bool            `json:"logged_start,omitempty"`
-	LoggedApply bool            `json:"logged_apply,omitempty"`
 	// StreamPushed 表示已要求推送与本地执行端应用这份计划（collector-stream 心跳拿到新版本后拉取）。
 	StreamPushed bool `json:"stream_pushed,omitempty"`
 }
@@ -537,7 +536,7 @@ func allocationSame(key string, from int64, previous, desired map[string]*PlanFu
 	return true
 }
 
-// subjectsAt 汇总已生效状态里各函数在这一份上负责的标的（活动日志的新增与移除用）。
+// subjectsAt 汇总已生效状态里各函数在这一份上负责的标的（标的变更事件的新增与移除用）。
 func subjectsAt(functions map[string]*PlanFunction, key string, head *DatasetCopy) map[string]struct{} {
 	result := map[string]struct{}{}
 	if head == nil || head.Stop {

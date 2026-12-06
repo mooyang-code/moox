@@ -149,8 +149,8 @@ export function opsDeploymentsPath(
   });
 }
 
-/** 日志中心页（系统动态 / 程序日志）。 */
-export function opsLogsPath(tab?: "activity" | "search"): string {
+/** 日志中心页（关键事件 / 程序日志）。 */
+export function opsLogsPath(tab?: "events" | "search"): string {
   return withQuery("/ops/logs", { tab });
 }
 

@@ -52,6 +52,18 @@ func skillRows() []storage.Row {
 	}
 	add("strategy@control", "info", "lifecycle/command.go:52", "lifecycle_pause", "", `lifecycle_pause module=strategy kind=manual by=moox-cli reason="维护"`)
 	tick(1000)
+	add("collector@control", "info", "fetchplan/plan_advance.go:355", "collector_subject_change", "", "ds_kline_5m 5m：新增 3 个、移除 1 个标的，将于 2026-12-06 09:00 生效",
+		"space_id", "crypto", "plan_id", "1024", "dataset_id", "ds_kline_5m", "frequency", "5m", "action", "append",
+		"added", "3", "removed", "1", "added_subjects", "APT-USDT,ARB-USDT,SUI-USDT", "removed_subjects", "LUNA-USDT",
+		"count", "501", "effective_period", "2026-12-06T09:00:00Z")
+	add("collector@control", "info", "rpc/subject_exclusion.go:53", "collector_subject_change", "", "采集名单排除 2 个标的（永续）：公告下架",
+		"space_id", "crypto", "action", "exclude", "market_type", "swap", "subjects", "BTC-USDT,ETH-USDT",
+		"requested", "2", "reason", "公告下架", "operator", "moox-cli", "expires_at", "2026-12-09T00:00:00Z")
+	add("collector@control", "info", "fetchplan/plan_advance.go:377", "collector_fetch_plan_applied", "", "采集计划 1024 已生效（空间 crypto）",
+		"space_id", "crypto", "plan_id", "1024")
+	add("admin@control", "info", "auth/service.go:120", "admin_login", "", "用户 admin 登录（来自 192.168.0.2）",
+		"username", "admin", "ip", "192.168.0.2", "user_agent", "Mozilla/5.0")
+	tick(1000)
 	for i := range 20 {
 		add("storage-view@storage", "info", "view/follow_apply.go:308", "", "", fmt.Sprintf("跟随应用行变更 view=v%d rows=%d", i%3, 100+i))
 		add("storage-view@storage", "error", fmt.Sprintf("view/scan.go:%d", 40+i%2), "", "", fmt.Sprintf("关注项扫描失败 view=v%d：读取索引超时", i%3))

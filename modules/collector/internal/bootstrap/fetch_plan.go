@@ -7,7 +7,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/collector/internal/adminrpc"
 	"github.com/mooyang-code/moox/modules/collector/internal/attention"
 	"github.com/mooyang-code/moox/modules/collector/internal/cloud"
 	"github.com/mooyang-code/moox/modules/collector/internal/cloud/tencentscf"
@@ -68,7 +67,6 @@ func registerFetchPlanManager(cfg *Config, dbm *store.Store, process *Runtime, r
 	if err != nil {
 		return fmt.Errorf("initialize snapshot registrar: %w", err)
 	}
-	admin := adminrpc.New(process.gateway)
 	if err := tencentscf.ConfigureRateLimits(cfg.Cloud.TencentSCF.APIRateLimits); err != nil {
 		return fmt.Errorf("cloud.tencent_scf.api_rate_limits: %w", err)
 	}
@@ -158,7 +156,6 @@ func registerFetchPlanManager(cfg *Config, dbm *store.Store, process *Runtime, r
 	// 退出时先等补采协程，再取消并等待全部空间在跑的云端操作（之后不再接受新操作）。
 	process.beforeClose = append(process.beforeClose, func() error { backfiller.Wait(); return nil }, func() error { reconcilers.Close(); return nil })
 	svc.SetKlineOps(backfiller)
-	svc.SetActivityLogger(admin)
 	svc.SetCloud(collectsvc.CloudDeps{Packages: packages, Reconcilers: reconcilers})
 	manager := &fetchplan.PlanManager{
 		Configured: managed,
@@ -210,7 +207,7 @@ func registerFetchPlanManager(cfg *Config, dbm *store.Store, process *Runtime, r
 					Tasks: dbm.Tasks(), Symbols: source, ResolveSourceID: marketwiring.DefaultSourceID, ResolveSymbol: marketwiring.ResolveSymbol,
 				},
 				Store: dbm.FetchPlans(), Storage: registrar, Cloud: backend, Entry: cfg.scfPlanEntryEnvironment, Lateness: results,
-				Activity: admin, Metrics: metrics, Operations: operations,
+				Metrics: metrics, Operations: operations,
 				Workers:      dbm.StreamWorkers(),
 				StreamOnline: func(ctx context.Context) (bool, error) { return stream.Online(ctx, spaceID) },
 				// 进程启动不满一个心跳超时不按离线放行：重启后心跳表里的时间是旧的。

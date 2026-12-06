@@ -199,7 +199,6 @@ describe("runWithSpaceContext", () => {
     for (const url of [
       "/api/admin/strategy/GetStrategy",
       "/api/admin/strategy/ValidateStrategy",
-      "/api/admin/activity/ListActivityLogs",
       "/api/admin/factor-mgr/ListFactorTasks",
       "/api/admin/factor-mgr/GetFactor",
       "/api/admin/factor-mgr/ListFactors"
@@ -220,7 +219,7 @@ describe("runWithSpaceContext", () => {
     }
   });
 
-  it("space_optional 无空间时不阻塞，有空间时透传并在切空间时取消，global: true 时不注入也不取消", async () => {
+  it("space_optional 无空间时不阻塞，有空间时透传并在切空间时取消", async () => {
     let initCalls = 0;
     setSpaceInitializer(async () => {
       initCalls += 1;
@@ -230,8 +229,8 @@ describe("runWithSpaceContext", () => {
     for (const url of [
       "/api/admin/strategy/GetStrategy",
       "/api/admin/strategy/ValidateStrategy",
-      "/api/admin/activity/ListActivityLogs",
-      "/api/admin/factor-mgr/ListFactorTasks"
+      "/api/admin/factor-mgr/ListFactorTasks",
+      "/api/admin/factor-mgr/GetFactor"
     ]) {
       let seenSpace: string | undefined;
       await runWithSpaceContext({ url, data: {} }, async ctx => {
@@ -248,12 +247,7 @@ describe("runWithSpaceContext", () => {
       seen.push(ctx);
       return new Promise(() => undefined);
     });
-    void runWithSpaceContext({ url: "/api/admin/activity/ListActivityLogs", data: { global: true } }, ctx => {
-      seen.push(ctx);
-      return new Promise(() => undefined);
-    });
     expect(seen[0].spaceId).toBe("space-a");
-    expect(seen[1].spaceId).toBeUndefined();
 
     const outcome = scopedRead.then(
       () => "resolved",
@@ -262,7 +256,6 @@ describe("runWithSpaceContext", () => {
     setSelectedSpaceIdCache("space-b");
     expect(await outcome).toBe("stale");
     expect(seen[0].signal?.aborted).toBe(true);
-    expect(seen[1].signal).toBeUndefined();
   });
 
   it("只读方法表由 catalog.yaml 生成：非查询动词命名的只读方法切空间时同样取消，未标记 read_only 的方法不按正则误判", async () => {

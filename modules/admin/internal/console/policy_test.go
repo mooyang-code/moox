@@ -73,9 +73,6 @@ func TestMethodSpacePolicyThreeTierMatrix(t *testing.T) {
 		{"strategy", "ListReplayBars", servicecatalog.SpacePolicyRequired},
 		{"strategy", "ListReplayInstrumentEvents", servicecatalog.SpacePolicyRequired},
 
-		// ActivityLog space_optional
-		{"activity", "ListActivityLogs", servicecatalog.SpacePolicyOptional},
-
 		// FactorMgr 全局 / space_optional / space_required
 		{"factor-mgr", "CreateFactor", servicecatalog.SpacePolicyGlobal},
 		{"factor-mgr", "UpdateFactor", servicecatalog.SpacePolicyGlobal},
