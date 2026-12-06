@@ -17,16 +17,6 @@ import { statusLabel, toneOf, type Tone } from "@/views/ops/monitor/health-displ
 
 export type HomeTarget = string | StrategyLink;
 
-/** 数据集的显示名称，用来把监控、日志里的内部 ID 换成人能读的名字。 */
-export interface NameBook {
-  datasets: Record<string, string>;
-}
-
-/** 把文本里的数据集内部 ID 换成名称（名称未知时保留原 ID）。 */
-export function prettifyIds(text: string, names: NameBook): string {
-  return text.replace(/\bdataset_[a-z0-9_]+\b/gi, id => names.datasets[id] || id);
-}
-
 const STAGE_LABELS: Record<string, string> = {
   collector: "采集",
   storage: "入库",
@@ -63,7 +53,7 @@ const FRESHNESS_RANK: Record<Tone, number> = { bad: 0, warn: 1, ok: 2, idle: 3 }
  * 后端按市场交易日历算出此刻应已收线的最新一根：已经到了就是“已追平”；还没到的显示从它收线起已等待多久。
  * 不用“当前时间 − 最新 K 线时间”，休市、午休、节假日不会被当作落后。
  */
-export function freshnessRows(overview: HealthOverview | undefined, names: NameBook, nowMs: number = Date.now()): FreshnessRow[] {
+export function freshnessRows(overview: HealthOverview | undefined, nowMs: number = Date.now()): FreshnessRow[] {
   const clockMs = toInstantMs(overview?.generated_at) ?? nowMs;
   const entries = (overview?.pipeline || []).flatMap(stage =>
     (stage.datasets || []).map(item => {
@@ -90,7 +80,7 @@ export function freshnessRows(overview: HealthOverview | undefined, names: NameB
         producer,
         datasetId: id,
         stage: STAGE_LABELS[producer] || stage.name || producer,
-        name: names.datasets[id] || id,
+        name: item.display_name || id,
         freq: item.frequency || "",
         lag: behind === null ? "—" : waiting > 0 ? `等待 ${durationText(behind)}` : "已追平",
         tone,
@@ -128,7 +118,7 @@ const FACTOR_TONE: Record<string, Tone> = { ok: "ok", lagging: "warn", degraded:
 
 /** 因子计算任务：任务名（没有时用数据集名称）· 频率、启用因子数、最近周期与滞后。 */
 /** zone 是当前空间的时区，最近周期按它显示。 */
-export function factorRows(sets: FactorTaskInfo[], spaceId: string, names: NameBook, nowMs: number, zone: string): FactorRow[] {
+export function factorRows(sets: FactorTaskInfo[], spaceId: string, nowMs: number, zone: string): FactorRow[] {
   return sets
     .filter(info => info.factor_task.space_id === spaceId)
     .map(info => {
@@ -141,7 +131,7 @@ export function factorRows(sets: FactorTaskInfo[], spaceId: string, names: NameB
       const periodEndMs = periodOpenMs === null ? null : periodOpenMs + freqSeconds(set.frequency) * 1000;
       return {
         taskId: set.task_id,
-        label: `${set.name || names.datasets[set.source_dataset_id] || set.source_dataset_id} · ${set.frequency}`,
+        label: `${set.name || set.source_dataset_id} · ${set.frequency}`,
         factors: (info.members || []).filter(member => member.status === "enabled").length,
         health,
         tone: FACTOR_TONE[health.key] || "idle",
@@ -250,7 +240,6 @@ export function attentionItems(input: {
   strategy: { instances: StrategyInstance[]; targets: Record<string, StrategyTargetSnapshot> };
   factors: FactorRow[];
   freshness: FreshnessRow[];
-  names: NameBook;
   nowMs: number;
   alertTarget: (alert: HealthAlert) => string;
   /** 告警所属空间的显示名；属于当前空间或不属于任何空间时返回空串，不加前缀。 */
@@ -258,13 +247,13 @@ export function attentionItems(input: {
 }): AttentionItem[] {
   const items: AttentionItem[] = input.alerts.map(alert => {
     const space = alert.object?.space_id ? input.spaceLabel?.(alert.object.space_id) || "" : "";
-    const title = prettifyIds(alert.title || alert.id || "告警", input.names);
+    const title = alert.title || alert.id || "告警";
     return {
       key: `alert-${alert.id || alert.title}`,
       tone: alertTone(alert),
       source: "监控",
       title: space ? `${space} · ${title}` : title,
-      detail: prettifyIds(alert.reason || "", input.names),
+      detail: alert.reason || "",
       when: relativeTime(alert.triggered_at, input.nowMs),
       whenTitle: fullTime(alert.triggered_at),
       target: input.alertTarget(alert),
@@ -378,7 +367,7 @@ function compactTitle(title: string): string {
 }
 
 /** 把日志中心的关键事件排成首页“最近动态”的行。zone 是当前空间的时区。 */
-export function activityRows(rows: LogRow[], names: NameBook, nowMs: number, zone: string): ActivityRow[] {
+export function activityRows(rows: LogRow[], nowMs: number, zone: string): ActivityRow[] {
   return rows
     .filter(row => !isNoChange(row))
     .map((row, index) => ({
@@ -386,7 +375,7 @@ export function activityRows(rows: LogRow[], names: NameBook, nowMs: number, zon
       when: marketTime(toInstantMs(row.logged_at), zone, nowMs),
       whenTitle: formatInstant(row.logged_at, zone),
       category: keyEventLabel(row.event),
-      title: compactTitle(prettifyIds(row.message || "", names)),
+      title: compactTitle(row.message || ""),
       tone: row.level === "error" || row.level === "fatal" ? "bad" : row.level === "warn" ? "warn" : "idle"
     }));
 }
