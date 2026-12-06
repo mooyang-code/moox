@@ -190,6 +190,11 @@ func registerFetchPlanManager(cfg *Config, dbm *store.Store, process *Runtime, r
 			return running, nil
 		},
 		Factory: func(spaceID string) (*fetchplan.PlanReconciler, error) {
+			// 已经建过就复用：对账协程退出又重新启动（暂停后恢复、空间移出又加回）时，
+			// 云端操作表与各项缓存（读回、代码包解析、补采函数就绪）都接着用。
+			if existing := reconcilers.Get(spaceID); existing != nil {
+				return existing, nil
+			}
 			options, err := planOptions(spaceID)
 			if err != nil {
 				return nil, err

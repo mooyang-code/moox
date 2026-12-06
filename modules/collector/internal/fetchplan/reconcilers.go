@@ -9,8 +9,8 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/marketfetch"
 )
 
-// Reconcilers 按空间登记对账器：工厂每建好一个就登记（每个空间只建一次，见 PlanManager.reconciler），
-// 补采、RPC（列出、删除、探测云函数）与进程退出按空间找到它。
+// Reconcilers 按空间登记对账器：这里就是对账器的唯一一份登记，PlanManager.Factory 先查它、没有才新建
+// （所以协程退出又重新启动时复用同一个），补采、RPC（列出、删除、探测云函数）与进程退出也按空间找到它。
 type Reconcilers struct {
 	mu     sync.Mutex
 	spaces map[string]*PlanReconciler
