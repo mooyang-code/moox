@@ -2,8 +2,6 @@ package sysdeploy
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"slices"
 	"time"
@@ -49,16 +47,12 @@ func topologyPage(page *pb.Page, total int) (start, end int, result *pb.PageResu
 }
 
 func (s *ServiceImpl) GetCatalog(context.Context, *pb.GetCatalogReq) (*pb.GetCatalogRsp, error) {
-	raw := servicecatalog.EmbeddedYAML()
-	sum := sha256.Sum256(raw)
 	catalog, err := servicecatalog.LoadEmbedded()
 	if err != nil {
 		return &pb.GetCatalogRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "加载组件目录失败")}, nil
 	}
 	return &pb.GetCatalogRsp{
 		RetInfo:       retOK(),
-		CatalogYaml:   string(raw),
-		Sha256:        hex.EncodeToString(sum[:]),
 		ControlHostId: s.adminNodeID,
 		Catalog:       catalogToProto(catalog),
 	}, nil

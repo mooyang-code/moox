@@ -5,9 +5,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/x509"
-	"encoding/hex"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -186,7 +184,7 @@ func TestMonitorStorageUsesDeploymentIdentityAndClosesOwnedClient(t *testing.T) 
 	reads, calls, refreshes, statusChanges := wire.reads, wire.calls, wire.refreshes, wire.statusChanges
 	wire.mu.Unlock()
 	require.Equal(t, 2, reads)
-	require.Equal(t, 6, calls)
+	require.Equal(t, 5, calls) // 目录读内嵌的那份，不再调 GetCatalog
 	require.Equal(t, 0, statusChanges)
 	require.GreaterOrEqual(t, refreshes, 2)
 	_, err = runtime.StorageGateway.GetDataset(t.Context(), &storagepb.GetDatasetReq{SpaceId: "crypto"}, client.WithTarget("ip://192.0.2.99:20200"))
@@ -215,15 +213,6 @@ func (w monitorSysDeployWire) SyncTopology(ctx context.Context, req *adminpb.Syn
 	w.wire.statusChanges++
 	w.wire.mu.Unlock()
 	return &adminpb.SyncTopologyRsp{RetInfo: &adminpb.RetInfo{}}, nil
-}
-
-func (w monitorSysDeployWire) GetCatalog(ctx context.Context, req *adminpb.GetCatalogReq) (*adminpb.GetCatalogRsp, error) {
-	if err := w.wire.verify(ctx, "trpc.moox.ops.SysDeploy", "GetCatalog", req); err != nil {
-		return nil, err
-	}
-	raw := servicecatalog.EmbeddedYAML()
-	hash := sha256.Sum256(raw)
-	return &adminpb.GetCatalogRsp{RetInfo: &adminpb.RetInfo{}, CatalogYaml: string(raw), Sha256: hex.EncodeToString(hash[:])}, nil
 }
 
 func (w monitorSysDeployWire) GetHostRoutes(ctx context.Context, req *adminpb.GetHostRoutesReq) (*adminpb.GetHostRoutesRsp, error) {

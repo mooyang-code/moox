@@ -52,7 +52,6 @@ describe("SysDeploy v2", () => {
   it("reads the structured catalog directly from GetCatalog without client-side YAML decoding", async () => {
     const structured = {
       control_host_id: "control",
-      sha256: "a".repeat(64),
       catalog: {
         version: 2,
         identities: [{ id: "scf-collector" }],

@@ -11,7 +11,6 @@ export function useDeployments() {
   const route = useRoute();
   const router = useRouter();
   const catalog = ref<ComponentCatalog>();
-  const catalogHash = ref("");
   const controlHostId = ref("");
   const hosts = ref<DeploymentHost[]>([]);
   const deployments = ref<ComponentDeployment[]>([]);
@@ -179,7 +178,6 @@ export function useDeployments() {
       const snapshots = await loadHostRoutes(hostRows, hostId => getHostRoutes(hostId));
       if (!request.isLatest()) return;
       catalog.value = rawCatalog.catalog;
-      catalogHash.value = rawCatalog.sha256;
       controlHostId.value = rawCatalog.control_host_id;
       hosts.value = hostRows;
       deployments.value = deploymentItems;
@@ -206,7 +204,6 @@ export function useDeployments() {
   return {
     tab,
     catalog,
-    catalogHash,
     controlHostId,
     hosts,
     overview,
