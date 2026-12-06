@@ -1,4 +1,4 @@
-// Package ashare 是 A 股场所（ASHARE）：交易时段、腾讯实时快照做的公共行情、东方财富标的列表。
+// Package ashare 是 A 股场所（ASHARE）：交易时段、腾讯实时快照做的公共行情、采集标签 cn_a_share 的启用成员做的标的列表。
 // 模拟盘用它做行情；实盘下单走 QMT 执行端（尚未接入）。时段、快照缓存、只读适配器的通用实现在 stockfeed。
 package ashare
 
