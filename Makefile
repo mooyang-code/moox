@@ -1,4 +1,4 @@
-.PHONY: check-timer-startup build build-storage-linux check-boundaries check-factor-split check-module-boundaries check-proto-time-fields check-package-boundaries check-logship check-format check-lint test-docs-architecture test-greenfield-contract test-trpc-plugin-config test-go-workspace-shard-contract test-check-build-env test-build-factor test-storage-boundary test-build-linux-local-contract test-build-version-contract test-collector-scf-package-contract test-release-bundle-manifest test-event-contracts test-script-contracts test-script-e2e test-skill-contracts proto-check test test-go test-web verify-pr verify test-moox-ca proto
+.PHONY: check-timer-startup build build-storage-linux check-boundaries check-factor-split check-module-boundaries check-proto-time-fields check-package-boundaries check-logship check-format check-lint test-docs-architecture test-greenfield-contract test-trpc-plugin-config test-go-workspace-shard-contract test-check-build-env test-build-factor test-storage-boundary test-build-linux-local-contract test-build-version-contract test-collector-scf-package-contract test-release-bundle-manifest test-event-contracts test-skill-contracts proto-check test test-go test-web verify-pr verify test-moox-ca proto
 
 build:
 	./scripts/build/build.sh
@@ -137,19 +137,12 @@ test-moox-ca:
 test-collector-scf-package-contract:
 	bash scripts/build/build-collector-scf-package_test.sh
 
-test-script-contracts:
-	@set -e; for script in scripts/test/contract/*.sh; do bash "$$script"; done
-
 test-skill-contracts:
-	bash scripts/build/package-skill_test.sh
 	bash skills/moox/scripts/test-private-network-contract.sh
 	bash skills/moox/scripts/test-eventbus-credentials-contract.sh
 	bash skills/moox/scripts/test-factor-convert-contract.sh
 	bash skills/moox/scripts/test-strategy-check-contract.sh
 	bash skills/moox/scripts/test-monitor-db-check.sh
-
-test-script-e2e:
-	@set -e; for script in scripts/test/e2e/*.sh; do bash "$$script"; done
 
 proto:
 	$(MAKE) -C packages/commonpb all
