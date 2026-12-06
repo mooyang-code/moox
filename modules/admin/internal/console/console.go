@@ -1,7 +1,6 @@
 package console
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -128,8 +127,6 @@ func (hr *HTTPRouter) handleConsoleRequest(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		current = found
-		ctx = context.WithValue(ctx, auth.CtxUserID, current.UserID)
-		r = r.WithContext(ctx)
 		trpc.SetMetaData(ctx, auth.CtxUserID, []byte(current.UserID))
 		trpc.SetMetaData(ctx, auth.CtxUsername, []byte(current.Username))
 		trpc.SetMetaData(ctx, auth.CtxSessionID, []byte(current.ID))

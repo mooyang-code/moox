@@ -26,7 +26,7 @@ func newTestSSHService(t *testing.T) *ServiceImpl {
 
 func TestServiceImpl_CreateSession_UnregisteredHost_ShouldFail(t *testing.T) {
 	svc := newTestSSHService(t)
-	_, err := svc.CreateSession(context.Background(), "missing", "", "user-1")
+	_, err := svc.CreateSession(context.Background(), "missing", "")
 	require.ErrorIs(t, err, dao.ErrHostNotFound)
 }
 

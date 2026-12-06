@@ -376,7 +376,7 @@ func TestConsoleRejectsCrossOriginWrites(t *testing.T) {
 	require.Equal(t, 1, calls)
 }
 
-// 每条裸路由（SSH 流式与归档）都按会话 Cookie 鉴权，把原样的请求体与用户交给处理器；没有 Cookie 一律 401。
+// 每条裸路由（SSH 流式与归档）都按会话 Cookie 鉴权，把原样的请求体交给处理器；没有 Cookie 一律 401。
 func TestConsoleRawRoutesUseSessionCookie(t *testing.T) {
 	for route := range rawRoutes {
 		t.Run(route, func(t *testing.T) {
@@ -393,7 +393,6 @@ func TestConsoleRawRoutesUseSessionCookie(t *testing.T) {
 				got, err := io.ReadAll(r.Body)
 				require.NoError(t, err)
 				require.Equal(t, body, got)
-				require.Equal(t, "u1", r.Context().Value(auth.CtxUserID))
 				w.WriteHeader(http.StatusAccepted)
 			})
 			t.Cleanup(func() { rawHandlersMutex.Lock(); delete(rawHandlers[parts[0]], parts[1]); rawHandlersMutex.Unlock() })

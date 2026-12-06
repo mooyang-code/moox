@@ -32,7 +32,6 @@ type SSHConn struct {
 
 	// 会话信息
 	SessionID      string    `json:"session_id"`
-	UserID         string    `json:"user_id"`
 	LastActiveTime time.Time `json:"last_active_time"`
 	activeMu       sync.RWMutex
 	StartTime      time.Time `json:"start_time"`
