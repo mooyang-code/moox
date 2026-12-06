@@ -92,7 +92,7 @@ func (m *Market) now() time.Time {
 func (m *Market) RunListRefresh(ctx context.Context) {
 	for {
 		wait := listRetry
-		// 每次刷新是一轮，各有一个追踪号。
+		// 每次刷新是一轮，各有一个链路号。
 		roundCtx := tracecontext.Start(ctx, "")
 		if err := m.RefreshList(roundCtx); err != nil {
 			if ctx.Err() != nil {

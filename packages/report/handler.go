@@ -125,7 +125,7 @@ func (h *Handler) fillReport(ctx context.Context, report *metricspb.MetricReport
 const runTimeout = 10 * time.Second
 
 // Run 每个上报周期上报一次，直到 ctx 结束；给没有 tRPC 定时服务的进程（collector-stream、egress-proxy）用。
-// 启动时先报一次；失败由 Handle 记日志，下一周期重试。每次上报是一轮，各有一个追踪号。
+// 启动时先报一次；失败由 Handle 记日志，下一周期重试。每次上报是一轮，各有一个链路号。
 func (h *Handler) Run(ctx context.Context) {
 	ticker := time.NewTicker(h.cfg.Interval)
 	defer ticker.Stop()
@@ -192,7 +192,7 @@ func (h *Handler) requestFlush() {
 	after(flushDelay, h.flush)
 }
 
-// flush 是一次补报，一轮一个追踪号（由 AfterFunc 触发，不经定时服务的过滤器）。
+// flush 是一次补报，一轮一个链路号（由 AfterFunc 触发，不经定时服务的过滤器）。
 func (h *Handler) flush() {
 	// 先清标记再上报：上报期间又有水位前进时会再安排一次，不会漏掉。
 	h.flushPending.Store(false)

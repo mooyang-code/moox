@@ -28,7 +28,7 @@ func (c *Client) ProbePublishPermission(ctx context.Context, subject, probeID st
 // transport package depend on a business event schema. packages/events uses
 // this boundary for EventMessage; business modules must not call it directly.
 //
-// traceID 是事件信封里的追踪号，写进消息头 X-Trace-Id（为空或不合格时不写），消费方不解信封就能取到。
+// traceID 是事件信封里的链路号，写进消息头 X-Trace-Id（为空或不合格时不写），消费方不解信封就能取到。
 func (c *Client) PublishRaw(ctx context.Context, subject, messageID, traceID string, payload []byte, contentType string) (*PublishAck, error) {
 	if ctx == nil {
 		ctx = trpc.BackgroundContext()

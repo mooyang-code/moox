@@ -1,7 +1,7 @@
 # 日志中心查询（LogsQL）
 
 各常驻组件与采集云函数的日志都在日志中心（控制机上的 `moox-logcenter`，保留 7 天）。`moox-cli logs` 用结构化条件或一段 LogsQL 查询；
-简单的按组件、级别、追踪号查用条件参数就够了（见 [`api-recipes.md`](api-recipes.md)），要组合条件、排序、统计、求分位数时写 LogsQL。
+简单的按组件、级别、链路号查用条件参数就够了（见 [`api-recipes.md`](api-recipes.md)），要组合条件、排序、统计、求分位数时写 LogsQL。
 LogsQL 是 VictoriaLogs v1.55.0 LogsQL 的子集，下面没列的写法会报中文错误（如“暂不支持管道 extract”），不会悄悄忽略。
 
 本文的示例都在本机样本上实际跑过：`modules/logcenter/internal/query/skill_examples_test.go` 逐条执行 `logsql` 代码块里的每一行、命令里的 LogsQL（要求有结果）和第 2 节速查表里的每个写法（要求不报错），改本文时同步跑这个测试。
@@ -59,10 +59,10 @@ LogsQL 是 VictoriaLogs v1.55.0 LogsQL 的子集，下面没列的写法会报�
 | `_msg` | 消息；很多消息以一个英文标识开头（如 `market_data_scf_panic`、`collector_lifecycle_changed from=… to=…`），可以按这个词查 |
 | `caller` | 调用位置，形如 `view/follow_apply.go:308` |
 | `event` | 关键事件名，没有事件的记录为空 |
-| `trace_id` | 追踪号：一次请求、一条事件的处理、一轮后台循环一个号，经网关与 EventBus 传给下游；云函数是这次调用的请求 ID，补采是块 ID（格式见表下方，查时要加双引号） |
+| `trace_id` | 链路号：一次请求、一条事件的处理、一轮后台循环一个号，经网关与 EventBus 传给下游；云函数是这次调用的请求 ID，补采是块 ID（格式见表下方，查时要加双引号） |
 | `boot` | 上报进程的启动号：进程重启后换新号 |
 
-补采的块 ID 用竖线分隔各段，按它查追踪号时整段加双引号：
+补采的块 ID 用竖线分隔各段，按它查链路号时整段加双引号：
 
 ```text
 bf|<任务>|<数据集>|<周期>|<标的>|<秒>
@@ -100,7 +100,7 @@ bf|<任务>|<数据集>|<周期>|<标的>|<秒>
 
 ## 5. 排查常用写法
 
-把下面一行作为 `logs query '…'` 的参数，按需配 `--since` 或 `--start`/`--end`。`<空间>`、`<追踪号>`、`<块ID>` 换成实际值。
+把下面一行作为 `logs query '…'` 的参数，按需配 `--since` 或 `--start`/`--end`。`<空间>`、`<链路号>`、`<块ID>` 换成实际值。
 
 **组件的错误**：
 
@@ -117,12 +117,12 @@ level:error -component:=storage-view
 i(timeout) level:warn | stats by (component) count() as n
 ```
 
-**按追踪号查全链路**（管理台报错里的“追踪号”，或日志里的 `trace_id`），按时间正序看用 `--order asc`：
+**按链路号查全链路**（管理台报错里的“链路号”，或日志里的 `trace_id`），按时间正序看用 `--order asc`：
 
 ```logsql
-trace_id:="<追踪号>"
-trace_id:="<追踪号>" | stats by (component, host) count() as n, min(_time) as first, max(_time) as last
-trace_id:="<追踪号>" level:in(warn, error, fatal) | sort by (_time) limit 100
+trace_id:="<链路号>"
+trace_id:="<链路号>" | stats by (component, host) count() as n, min(_time) as first, max(_time) as last
+trace_id:="<链路号>" level:in(warn, error, fatal) | sort by (_time) limit 100
 ```
 
 **按事件名与空间查关键事件**（管理台“日志中心 › 关键事件”发的就是这几种写法）：
@@ -169,7 +169,7 @@ event:="collector_subject_change" | stats by (action) count() as n
 {component="scf-collector"} log_type:"" | fields _time, host, level, caller, _msg
 ```
 
-**补采一块的全链路**：补采时 Collector 处理这一块的日志与云函数这次调用的日志用同一个追踪号（块 ID）：
+**补采一块的全链路**：补采时 Collector 处理这一块的日志与云函数这次调用的日志用同一个链路号（块 ID）：
 
 ```logsql
 trace_id:="<块ID>"

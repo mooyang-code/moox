@@ -72,7 +72,7 @@ func (s *Service) StartViewMaintainerAsync(ctx context.Context, opts Maintenance
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		// 每次维护是一轮，各有一个追踪号。
+		// 每次维护是一轮，各有一个链路号。
 		run := func() {
 			roundCtx := tracecontext.Start(loopCtx, "")
 			// 停服时上下文被取消，这一轮没做完不算错误；逐个 View 的失败已经各记了一条，这里的汇总只按警告记。

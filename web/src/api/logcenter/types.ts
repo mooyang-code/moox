@@ -3,7 +3,7 @@
 /** 级别：info、warn、error、fatal。 */
 export type LogLevel = "info" | "warn" | "error" | "fatal";
 
-/** 方向：desc 新的在前（默认），asc 旧的在前（按追踪号查、实时模式用）。 */
+/** 方向：desc 新的在前（默认），asc 旧的在前（按链路号查、实时模式用）。 */
 export type LogOrder = "desc" | "asc";
 
 /** 结构化条件（日志中心设计 6.5）：各项之间是 AND，同一项里的多个取值是 OR；都为空表示不过滤。 */
@@ -19,7 +19,7 @@ export interface LogFilter {
   caller?: string;
   /** 事件名，精确匹配。 */
   event?: string;
-  /** 追踪号，精确匹配。 */
+  /** 链路号，精确匹配。 */
   trace_id?: string;
   /** 字段等于：键为字段名，值精确匹配。 */
   fields?: Record<string, string>;

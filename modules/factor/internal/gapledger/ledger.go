@@ -1,7 +1,7 @@
 // Package gapledger 是因子引擎的跳过账本：实时周期里因窗口还没载入完成（reason=warming）、或本期数据取不到
 // （reason=upstream_failed）而跳过的 (标的, 周期, 因子) 都追加一行到按 UTC 月份的 JSONL 文件，作为恢复的待办来源。
 // 待办超过 give_up_after（默认 6 小时）就放弃，所以启动时只回放当月与上月的账本重建待恢复任务，更早的文件随即删除。
-// 跳过的审计看日志中心：每次记账按 (任务, 周期, 原因) 写一行 factor_gap_recorded（带这一期计算的追踪号），恢复、取消与放弃
+// 跳过的审计看日志中心：每次记账按 (任务, 周期, 原因) 写一行 factor_gap_recorded（带这一期计算的链路号），恢复、取消与放弃
 // 另有 factor_gap_repaired、factor_gap_cancelled、factor_gap_gave_up；账本文件不长期保存，也不用备份。
 package gapledger
 
@@ -278,7 +278,7 @@ func (l *Ledger) RecordGaps(ctx context.Context, entries []pipeline.GapEntry) er
 }
 
 // logRecorded 按 (任务, 周期, 原因) 各写一行汇总日志，带标的数、条目数和前几个标的：账本文件只留当月与上月，跳过的审计看日志中心。
-// ctx 是这一期计算的上下文，日志带上它的追踪号，在日志中心能和那一期关联起来。
+// ctx 是这一期计算的上下文，日志带上它的链路号，在日志中心能和那一期关联起来。
 func logRecorded(ctx context.Context, lines []line) {
 	const sampleSize = 5
 	type summary struct {

@@ -57,7 +57,7 @@
           <dt class="key-events-mono">{{ key }}</dt>
           <dd class="key-events-mono">{{ value }}</dd>
         </template>
-        <dt>追踪号</dt>
+        <dt>链路号</dt>
         <dd>
           <a v-if="selected.trace_id" @click="openTrace(selected)">{{ selected.trace_id }}</a>
           <template v-else>--</template>
@@ -185,7 +185,7 @@ function search() {
   void load();
 }
 
-/** 按追踪号查这条事件前后的程序日志。 */
+/** 按链路号查这条事件前后的程序日志。 */
 function openTrace(row: LogRow) {
   selected.value = null;
   void router.push(opsLogTracePath(row.trace_id ?? "", toInstantMs(row.logged_at) ?? nowMs()));

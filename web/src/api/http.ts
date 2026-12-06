@@ -47,14 +47,14 @@ export type { RetInfo };
 
 /**
  * 失败的请求：业务失败带着完整的响应体（ret_info 与同时返回的其他字段），网络与 HTTP 失败只有提示文字。
- * 收到了响应时带上响应头里的追踪号（X-Trace-Id），断网、超时这类没有响应的失败没有。
+ * 收到了响应时带上响应头里的链路号（X-Trace-Id），断网、超时这类没有响应的失败没有。
  */
 export class RequestError extends Error {
   constructor(
     message: string,
     // 响应体：调用方按需读取 ret_info 之外随错误返回的字段（例如删除标签时阻止删除的数据集）
     readonly response?: { ret_info?: RetInfo } & Record<string, any>,
-    // 这次请求的追踪号：在程序日志里按它能查到经过的各组件的日志
+    // 这次请求的链路号：在程序日志里按它能查到经过的各组件的日志
     readonly traceId?: string
   ) {
     super(message);
@@ -105,12 +105,12 @@ export function recordServerDate(header: unknown) {
 
 const reportedErrors = new WeakSet<object>();
 
-/** 带追踪号的提示多停留一会儿，留出点开的时间。 */
+/** 带链路号的提示多停留一会儿，留出点开的时间。 */
 const TRACE_MESSAGE_DURATION_MS = 8000;
 
 /**
  * 页面用来提示一次失败：同一个错误对象只提示一次，切换空间造成的取消不提示。
- * 错误带追踪号时，提示里显示它，点一下打开程序日志按号查（这一刻前后各 1 小时）。
+ * 错误带链路号时，提示里显示它，点一下打开程序日志按号查（这一刻前后各 1 小时）。
  */
 export function reportError(error: unknown, fallback = "请求失败") {
   if (error instanceof StaleSpaceRequestError) return;
@@ -120,10 +120,10 @@ export function reportError(error: unknown, fallback = "请求失败") {
   if (traceId) {
     // 用服务端的现在：日志时间是服务端时钟，浏览器时钟偏了会让前后 1 小时的窗口错开。
     const href = hashHref(opsLogTracePath(traceId, serverNow() ?? Date.now()));
-    // 内容是渲染函数，全局去重认不出文案：按文字给同一个 id，同一批失败只留一条（追踪号取最后一条的）。
+    // 内容是渲染函数，全局去重认不出文案：按文字给同一个 id，同一批失败只留一条（链路号取最后一条的）。
     Message.error({
       id: `dedupe:${text}`,
-      content: () => h("span", [text, "（追踪号 ", h("a", { href, title: "在程序日志里按追踪号查" }, traceId), "）"]),
+      content: () => h("span", [text, "（链路号 ", h("a", { href, title: "在程序日志里按链路号查" }, traceId), "）"]),
       duration: TRACE_MESSAGE_DURATION_MS,
       closable: true
     });
@@ -133,7 +133,7 @@ export function reportError(error: unknown, fallback = "请求失败") {
   if (typeof error === "object" && error !== null) reportedErrors.add(error);
 }
 
-/** 响应头里的追踪号（axios 的头名是小写）；没有或为空时为 undefined。 */
+/** 响应头里的链路号（axios 的头名是小写）；没有或为空时为 undefined。 */
 function traceIdOf(headers: unknown): string | undefined {
   const value = (headers as Record<string, unknown> | undefined)?.["x-trace-id"];
   const text = typeof value === "string" ? value.trim() : "";

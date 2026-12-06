@@ -31,7 +31,7 @@ assert_loopback_server_services() {
 # 用 tRPC 自己的配置加载遍历全部配置（含子目录与 trpc_go.*.yaml），按框架与插件默认值、server/client 级继承判断最终生效的值
 # （逐条说明见 packages/healthz/cmd/trpcconfigcheck/main.go 开头）：
 # 1. 所有 tcp+trpc 服务端显式声明 transport: go-net（Linux 下默认的 tnet 会提前关掉低频复用的连接，调用方读到 ReadFrame EOF）。
-# 2. server.filter 非空的配置都列上追踪号过滤器 tracectx（日志中心设计 5.7）。
+# 2. server.filter 非空的配置都列上链路号过滤器 tracectx（日志中心设计 5.7）。
 # 3. 管理端口与指标插件的端口只监听 127.0.0.1，指标不推送。
 # 4. 校验插件不记校验失败日志（否则完整请求连同口令、密钥会打进日志）。
 # 5. 配置里的过滤器、插件和日志输出，在加载它的组件入口的依赖闭包（go list）里都有注册它的包。

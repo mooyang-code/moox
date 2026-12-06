@@ -150,8 +150,8 @@ func TestCheckRequiresTraceFilter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	requireFindings(t, findings, "block/config/trpc_go.yaml: server.filter [recovery validation] 缺少追踪号过滤器 tracectx",
-		"inline/config/trpc_go.yaml: server.filter [recovery] 缺少追踪号过滤器 tracectx")
+	requireFindings(t, findings, "block/config/trpc_go.yaml: server.filter [recovery validation] 缺少链路号过滤器 tracectx",
+		"inline/config/trpc_go.yaml: server.filter [recovery] 缺少链路号过滤器 tracectx")
 }
 
 // 管理端口与指标端口按生效值判断：指标插件在库的默认值（127.0.0.1、不推送）上解码，所以没写 ip 不算问题，

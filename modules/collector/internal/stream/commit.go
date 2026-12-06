@@ -32,7 +32,7 @@ type commitJob struct {
 	// notBefore 是失败后下一次尝试的最早时刻；outcome 累计各次尝试。
 	notBefore time.Time
 	outcome   commitOutcome
-	// traceID 是这个作业的追踪号：一个作业一轮，第一次尝试时生成，失败放回队列后的重试沿用。
+	// traceID 是这个作业的链路号：一个作业一轮，第一次尝试时生成，失败放回队列后的重试沿用。
 	traceID string
 }
 
@@ -117,7 +117,7 @@ func (q *CommitQueue) Pending() int {
 
 // Run 执行队列直到 ctx 结束。每次只做一次尝试：失败的任务按重试间隔放回队列重新排队，
 // 期间截止更早的任务（例如整点 1h 提交失败时到达的 1m）先执行，不会被长截止任务的重试占住。
-// 一个提交作业是一轮，各次尝试用同一个追踪号。
+// 一个提交作业是一轮，各次尝试用同一个链路号。
 func (q *CommitQueue) Run(ctx context.Context) {
 	for {
 		if ctx.Err() != nil {

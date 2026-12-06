@@ -223,7 +223,7 @@ func TestInternalSelectsLocalOtherwiseTLSWithPrivateCA(t *testing.T) {
 }
 
 // 目标服务部署在本机时直连它的回环端口：不签名、不压缩，但仍按服务目录校验方法放行名单；跨主机仍要签名并查名单。
-// 调用元数据没填追踪号时，请求头 X-Trace-Id 用上下文里的号；显式填了的优先。
+// 调用元数据没填链路号时，请求头 X-Trace-Id 用上下文里的号；显式填了的优先。
 func TestTraceIDHeaderFallsBackToContext(t *testing.T) {
 	const sysDeployService = "trpc.moox.ops.SysDeploy"
 	c := newTestClient(t, internalConfig(t, &sourceStub{directory: testDirectory(t, "b", "a")}, "b"))

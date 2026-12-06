@@ -3,7 +3,7 @@
 //
 //  1. tcp + trpc 服务端都显式使用 go-net 传输层。Linux 下 tRPC 对未声明 transport 的 tcp + trpc 服务默认启用 tnet，
 //     其空闲定时器会把每 30～60 秒才复用一次的连接提前关掉，调用方随后读到 ReadFrame EOF（171）。
-//  2. 有服务端过滤器列表（server.filter 非空）的配置都列上追踪号过滤器 tracectx（日志中心设计 5.7）。
+//  2. 有服务端过滤器列表（server.filter 非空）的配置都列上链路号过滤器 tracectx（日志中心设计 5.7）。
 //  3. 管理端口 server.admin（端口非 0 时才启动）与指标插件 plugins.metrics.prometheus 的端口只监听 127.0.0.1，
 //     指标不推送：这两个端口不验签，监听网卡地址就把管理命令和 /metrics 暴露给整个网络。
 //  4. 校验插件 plugins.auth.validation 不记校验失败日志（enable_error_log、logfile 都不开）：开着会把完整请求打进日志，
@@ -195,7 +195,7 @@ func checkValues(file string, cfg *trpc.Config) ([]string, error) {
 		}
 	}
 	if len(cfg.Server.Filter) > 0 && !slices.Contains(cfg.Server.Filter, tracecontext.FilterName) {
-		findings = append(findings, fmt.Sprintf("%s: server.filter %v 缺少追踪号过滤器 %s", file, cfg.Server.Filter, tracecontext.FilterName))
+		findings = append(findings, fmt.Sprintf("%s: server.filter %v 缺少链路号过滤器 %s", file, cfg.Server.Filter, tracecontext.FilterName))
 	}
 	// LoadConfig 已把管理端口的 IP 补成生效值：没写时取 global.local_ip（它没写时是第一个服务的 IP，再没有就是 0.0.0.0）。
 	if admin := cfg.Server.Admin; admin.Port > 0 && admin.IP != loopbackIP {

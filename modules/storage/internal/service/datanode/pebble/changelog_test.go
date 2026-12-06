@@ -176,7 +176,7 @@ func TestChangeLogOrdersRowsMarkersAndRecords(t *testing.T) {
 }
 
 // 两个标记写入点都进日志，转发协程读到的就是条目内嵌的那条消息；截止判定的降级也进日志。
-// 内容相同的重报不多记一条，同步点不进日志。账本判定的标记带截止扫描这一轮的追踪号，写入方的标记带报告时的号。
+// 内容相同的重报不多记一条，同步点不进日志。账本判定的标记带截止扫描这一轮的链路号，写入方的标记带报告时的号。
 func TestChangeLogRecordsBothMarkerWriters(t *testing.T) {
 	ctx := context.Background()
 	clock := newGoldenClock(goldenPeriod.Add(61 * time.Second))

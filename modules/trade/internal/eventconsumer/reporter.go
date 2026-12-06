@@ -97,7 +97,7 @@ func (r targetActionReporter) ReportAction(ctx context.Context, delivery *jetstr
 	}
 }
 
-// makeTargetActionReport 只取经过校验、有长度上限的标识；追踪号不进报告，日志按上下文带 trace_id（Runner 给每条消息设的号）。
+// makeTargetActionReport 只取经过校验、有长度上限的标识；链路号不进报告，日志按上下文带 trace_id（Runner 给每条消息设的号）。
 func makeTargetActionReport(delivery *jetstream.Delivery, result jetstream.HandlerResult, actionErr error) targetActionReport {
 	report := targetActionReport{Decision: targetDecisionName(result.Decision), ErrorCode: targetErrorCode(result), ActionResult: "success"}
 	if actionErr != nil {

@@ -81,7 +81,7 @@ type Handler struct {
 	Now           func() time.Time
 	AttemptBudget int
 	Observer      Observer
-	// Logf 写求值日志（生产用 log.InfoContextf）：ctx 是这条消息的处理上下文，日志带追踪号与 event_id，结果落库之后的再带 result_id。
+	// Logf 写求值日志（生产用 log.InfoContextf）：ctx 是这条消息的处理上下文，日志带链路号与 event_id，结果落库之后的再带 result_id。
 	Logf func(ctx context.Context, format string, args ...any)
 	// Gate 非空时按实例的生命周期决定本期怎么处理；为空等同于一直 ModeLive。
 	Gate func(instanceID string) Mode

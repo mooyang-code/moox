@@ -262,8 +262,8 @@ func captureInfoLogs(t *testing.T) *infoLogs {
 	return sink
 }
 
-// 账本文件只留当月与上月，审计看日志中心：记账的 factor_gap_recorded 带这一期计算的追踪号，
-// 取消的 factor_gap_cancelled 按 (任务, 原因) 汇总成一行、带这一轮恢复的追踪号。
+// 账本文件只留当月与上月，审计看日志中心：记账的 factor_gap_recorded 带这一期计算的链路号，
+// 取消的 factor_gap_cancelled 按 (任务, 原因) 汇总成一行、带这一轮恢复的链路号。
 func TestGapAuditLogsCarryTraceAndCancellationsAreSummarized(t *testing.T) {
 	logs := captureInfoLogs(t)
 	factor := gapFactor("ma", domain.FactorTypeTimeSeries, false)

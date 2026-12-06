@@ -442,7 +442,7 @@ func TestSyncWaitsAtMostFlushTimeout(t *testing.T) {
 	}
 }
 
-// trace_id 单独成列、不占 32 个字段的名额；事件名单独取出；内置列名与空键丢掉；超长的追踪号整个不要；
+// trace_id 单独成列、不占 32 个字段的名额；事件名单独取出；内置列名与空键丢掉；超长的链路号整个不要；
 // 消息、调用位置、键与值按上限截断成合法的 UTF-8。
 func TestFieldsTraceIDAndLimits(t *testing.T) {
 	fields := []zapcore.Field{zap.String(TraceIDField, "abc123"), zap.String(EventField, "lifecycle_paused"),
@@ -454,7 +454,7 @@ func TestFieldsTraceIDAndLimits(t *testing.T) {
 		Caller: zapcore.EntryCaller{Defined: true, File: "/a/" + strings.Repeat("b", 2000) + ".go", Line: 1}}
 	record := buildRecord(entry, fields)
 	if record.GetTraceId() != "abc123" || record.GetEvent() != "lifecycle_paused" {
-		t.Fatalf("追踪号、事件名 = %q、%q", record.GetTraceId(), record.GetEvent())
+		t.Fatalf("链路号、事件名 = %q、%q", record.GetTraceId(), record.GetEvent())
 	}
 	if len(record.GetFields()) != maxFields || record.GetFields()["k00"] != "0" || record.GetFields()["k31"] != "31" {
 		t.Fatalf("其余字段 = %v，应为 k00～k31", record.GetFields())
@@ -471,7 +471,7 @@ func TestFieldsTraceIDAndLimits(t *testing.T) {
 	long := buildRecord(entry, []zapcore.Field{zap.String(TraceIDField, strings.Repeat("t", maxTraceIDBytes+1)),
 		zap.String(strings.Repeat("键", 100), strings.Repeat("值", 1000)), zap.String(EventField, strings.Repeat("e", 300))})
 	if long.GetTraceId() != "" || len(long.GetEvent()) != maxEventBytes {
-		t.Fatalf("超长追踪号应丢掉、事件名应截断：%q、%d", long.GetTraceId(), len(long.GetEvent()))
+		t.Fatalf("超长链路号应丢掉、事件名应截断：%q、%d", long.GetTraceId(), len(long.GetEvent()))
 	}
 	for key, value := range long.GetFields() {
 		if len(key) > maxFieldKeyBytes || len(value) > maxFieldValueBytes || !utf8.ValidString(key) || !utf8.ValidString(value) {
@@ -511,7 +511,7 @@ func TestTemporary(t *testing.T) {
 	}
 }
 
-// Event 写出的关键事件带事件名、消息和字段，用上下文的 logger（所以带上追踪号），并且不改上下文：
+// Event 写出的关键事件带事件名、消息和字段，用上下文的 logger（所以带上链路号），并且不改上下文：
 // 写完事件之后在同一个上下文上写的日志不带事件名。调用位置指到写事件的那一行。
 func TestEventWritesKeyEventWithoutChangingContext(t *testing.T) {
 	logs := tracetest.Observe(t)

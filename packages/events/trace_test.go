@@ -26,7 +26,7 @@ func TestEncodeCarriesTraceID(t *testing.T) {
 	if message.GetTraceId() != opts.TraceID {
 		t.Fatalf("trace_id = %q", message.GetTraceId())
 	}
-	for _, bad := range []string{"", "a b", "追踪号"} {
+	for _, bad := range []string{"", "a b", "链路号"} {
 		opts.TraceID = bad
 		if got := mustEncode(t, registry, periodPayload(1), opts).GetTraceId(); got != "" {
 			t.Fatalf("不合格的号 %q 应丢掉，得到 %q", bad, got)

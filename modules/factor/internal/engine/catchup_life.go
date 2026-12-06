@@ -268,7 +268,7 @@ func (r *Runtime) runLifecycleRefresh(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-r.lifeKick:
-			// 一次推进是一轮，各有一个追踪号（与 Controller.Run 的周期刷新一致）。
+			// 一次推进是一轮，各有一个链路号（与 Controller.Run 的周期刷新一致）。
 			r.life.Refresh(tracecontext.Start(ctx, ""))
 		}
 	}

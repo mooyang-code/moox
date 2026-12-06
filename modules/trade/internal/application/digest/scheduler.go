@@ -29,7 +29,7 @@ func (s *Service) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
-			// 每次巡检是一轮，各有一个追踪号。
+			// 每次巡检是一轮，各有一个链路号。
 			roundCtx := tracecontext.Start(ctx, "")
 			if err := s.RunTick(roundCtx); err != nil && ctx.Err() == nil {
 				log.WarnContextf(roundCtx, "资产日报巡检失败：%v", err)

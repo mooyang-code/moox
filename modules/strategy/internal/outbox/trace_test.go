@@ -16,7 +16,7 @@ import (
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
-// traceSteps 按顺序记下连接、探测、发布各步与当时上下文里的追踪号。
+// traceSteps 按顺序记下连接、探测、发布各步与当时上下文里的链路号。
 type traceSteps struct {
 	mu    sync.Mutex
 	steps []string
@@ -46,7 +46,7 @@ func (c traceClient) PublishMessage(ctx context.Context, _ *eventpb.EventMessage
 	return &jetstream.PublishAck{}, nil
 }
 
-// 出站运行时每一轮一个追踪号：同一轮的连接、探测、发布与日志同号，相邻两轮不同。
+// 出站运行时每一轮一个链路号：同一轮的连接、探测、发布与日志同号，相邻两轮不同。
 func TestRuntimeStartsTracePerRound(t *testing.T) {
 	logs := tracetest.Observe(t)
 	data, err := strategyEventData("run-1")

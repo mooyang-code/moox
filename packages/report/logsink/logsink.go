@@ -46,7 +46,7 @@ const (
 	WriterName = "moox"
 	// EventField 是关键事件名所在的日志字段；带这个字段的日志不论级别都进高优先队列。
 	EventField = "moox_event"
-	// TraceIDField 是追踪号所在的日志字段：单独成列，不占其余字段的名额。
+	// TraceIDField 是链路号所在的日志字段：单独成列，不占其余字段的名额。
 	TraceIDField = "trace_id"
 
 	// 一条记录的上限（设计 5.2），与 logcenter 写入校验的上限相同；超出的按这里截断或丢掉。
@@ -279,7 +279,7 @@ func Audit(record string) {
 // Event 写一条关键事件日志：name 进 EventField（日志中心按 event 精确检索），message 是给人看的一句话，
 // fields 是附带的字段，键要用固定的名字（见本包的字段上限与保留键）。
 //
-// 日志用上下文里这次请求或这一轮的 logger，所以带上追踪号和上下文已有的字段；上下文本身不改动，
+// 日志用上下文里这次请求或这一轮的 logger，所以带上链路号和上下文已有的字段；上下文本身不改动，
 // 事件名不会粘到调用方后面的日志上（log.WithContextFields 会改原消息的 logger，不能用）。
 func Event(ctx context.Context, name, message string, fields ...log.Field) {
 	logger, ok := codec.Message(ctx).Logger().(log.Logger)
@@ -550,7 +550,7 @@ func levelName(level zapcore.Level) string {
 	}
 }
 
-// Record 把一条 zap 日志转成上报记录（字段上限、保留列名、追踪号单独成列），不经本包的队列、不取序号。
+// Record 把一条 zap 日志转成上报记录（字段上限、保留列名、链路号单独成列），不经本包的队列、不取序号。
 // 给不装配 tRPC 日志插件、自己攒批的上报端用（云函数）。
 func Record(entry zapcore.Entry, fields []zapcore.Field) *logshippb.LogRecord {
 	return buildRecord(entry, fields)
@@ -583,7 +583,7 @@ func buildRecord(entry zapcore.Entry, fields []zapcore.Field) *logshippb.LogReco
 		case key == EventField:
 			record.Event = truncate(value, maxEventBytes)
 		case key == TraceIDField:
-			// 截断后的追踪号查不到对应的链路，超长的整个不要。
+			// 截断后的链路号查不到对应的链路，超长的整个不要。
 			if len(value) <= maxTraceIDBytes {
 				record.TraceId = strings.ToValidUTF8(value, "?")
 			}

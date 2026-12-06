@@ -64,7 +64,7 @@ func (r *lifecycleRefresher) Soon() {
 	}
 }
 
-// Run 消费刷新请求，直到 ctx 结束。一次推进是一轮，各有一个追踪号（与 Controller.Run 的周期刷新一致）。
+// Run 消费刷新请求，直到 ctx 结束。一次推进是一轮，各有一个链路号（与 Controller.Run 的周期刷新一致）。
 func (r *lifecycleRefresher) Run(ctx context.Context) {
 	if r == nil || r.life == nil {
 		return

@@ -77,7 +77,7 @@ func (hr *HTTPRouter) buildControlRouter() *mux.Router {
 }
 
 func (hr *HTTPRouter) handleConsoleRequest(w http.ResponseWriter, r *http.Request) {
-	// 第一步定下这次请求的追踪号（浏览器带了合格的号就沿用），先写进响应头：之后不管哪一步提前返回都带着它。
+	// 第一步定下这次请求的链路号（浏览器带了合格的号就沿用），先写进响应头：之后不管哪一步提前返回都带着它。
 	// 号放在上下文里，网关客户端与本机分派（再过一遍过滤器 tracectx 时沿用）都从上下文取。
 	ctx := tracecontext.Start(r.Context(), r.Header.Get(tracecontext.Header))
 	defer codec.PutBackMessage(codec.Message(ctx))
