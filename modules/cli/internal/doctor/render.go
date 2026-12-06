@@ -8,7 +8,8 @@ import (
 	"strings"
 )
 
-// Render 输出报告。三种格式都先过一遍 Report.Validate（含 256 项上限），口径一致。
+// Render 输出报告。三种格式都先过一遍 Report.Validate（含 256 项上限）：原来只有 json 经
+// MarshalJSONBounded 校验，text 与 markdown 不校验。
 func Render(report Report, format string) ([]byte, error) {
 	if err := report.Validate(); err != nil {
 		return nil, err
