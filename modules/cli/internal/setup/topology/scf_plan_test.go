@@ -182,7 +182,7 @@ func TestSCFPlanEntrySelectionHandlesSeveralHostsInOneRegion(t *testing.T) {
 	region.EntryHost = "storage"
 	manifest.SCFPlan.Regions["ap-hongkong"] = region
 	_, _, err = manifest.SCFPlanEntry("ap-hongkong")
-	require.ErrorContains(t, err, "not an external entry host in that region")
+	require.ErrorContains(t, err, "不是这个地域里的外部入口主机")
 
 	// 第一台（按名称排序）没有私网地址、只有一台可用：自动选可用的那台。
 	manifest = scfPlanTestConfig()
