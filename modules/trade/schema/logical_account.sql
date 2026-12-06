@@ -169,17 +169,6 @@ CREATE TABLE IF NOT EXISTS t_operator_actions (
 );
 
 CREATE INDEX IF NOT EXISTS idx_operator_actions_logical_account
-ON t_operator_actions (
-    c_space_id,
-    c_logical_account_id,
-    c_status,
-    c_updated_at
-);
+ON t_operator_actions (c_space_id, c_logical_account_id, c_status, c_updated_at);
 CREATE INDEX IF NOT EXISTS idx_operator_actions_logical_source
-ON t_operator_actions (
-    c_space_id,
-    c_logical_account_id,
-    c_source,
-    c_created_at,
-    c_action_id
-);
+ON t_operator_actions (c_space_id, c_logical_account_id, c_source, c_created_at, c_action_id);

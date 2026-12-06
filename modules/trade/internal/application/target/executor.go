@@ -1386,9 +1386,10 @@ func (e *Executor) stopOrder(
 	// 上一份目标留下的挂单在阶段 1 撤掉，不带进新目标的差额；市价单等它自己结束（RestingOnly）：
 	// 撤单只会和成交赛跑，结束后再按最新持仓重算，避免买了又撤、撤了又买。
 	// 提交结果还没确认下来的单不能直接撤，这条规则在订单服务里（见 orderapp.Stop）。
+	// 提交结果或撤单结果这一轮确认不下来时不报错：订单仍算在途，调用方本轮只等待，下一轮再确认。
 	_, err := orderapp.Stop(ctx, e.Store, e.Orders, current.SpaceID, current.OrderID, orderapp.StopOptions{RestingOnly: true})
-	if errors.Is(err, orderapp.ErrSubmitUnconfirmed) {
-		return nil // 还在查单窗口内，下一轮再推进
+	if errors.Is(err, orderapp.ErrSubmitUnconfirmed) || errors.Is(err, orderapp.ErrCancelUnresolved) {
+		return nil
 	}
 	return err
 }
