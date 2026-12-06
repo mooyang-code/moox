@@ -16,9 +16,11 @@ import (
 	"trpc.group/trpc-go/trpc-go/client"
 )
 
-// catalogMetadata 模拟 Storage 元数据的数据集清单：datasets 是登记的数据集及其状态（不在里面的就是已删除），fail 为真时读取失败。
+// catalogMetadata 模拟 Storage 元数据的数据集清单：datasets 是登记的数据集及其状态（不在里面的就是已删除），
+// names 是登记的数据集名称，fail 为真时读取失败。
 type catalogMetadata struct {
 	datasets map[string]string
+	names    map[string]string
 	fail     bool
 }
 
@@ -28,7 +30,7 @@ func (g *catalogMetadata) ListDatasets(_ context.Context, req *storagepb.ListDat
 	}
 	rsp := &storagepb.ListDatasetsRsp{RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS}}
 	for id, status := range g.datasets {
-		rsp.Datasets = append(rsp.Datasets, &storagepb.Dataset{SpaceId: req.GetSpaceId(), DatasetId: id, Status: status})
+		rsp.Datasets = append(rsp.Datasets, &storagepb.Dataset{SpaceId: req.GetSpaceId(), DatasetId: id, Name: g.names[id], Status: status})
 	}
 	return rsp, nil
 }
@@ -86,4 +88,28 @@ func TestOverviewHidesViewsOfDeletedDatasets(t *testing.T) {
 
 	unreachable := openOverviewWithStorage(t, &catalogMetadata{fail: true}, seed)
 	require.ElementsMatch(t, []string{"dataset_factor_alive", "dataset_factor_gone"}, datasets(unreachable))
+}
+
+// WB3：组装概览时就把数据集显示名填好。生产者没有随期望清单上报名称的行（Storage 入库、View 水位）取 Storage 里
+// 登记的数据集名称，前端不用再自己拉全量数据集对名字；Storage 里也没有登记时留空，由调用方退回数据集 ID。
+func TestOverviewFillsDatasetDisplayNameFromStorage(t *testing.T) {
+	now := time.Date(2026, 12, 5, 2, 0, 0, 0, time.UTC)
+	watermark := now.Add(-time.Minute)
+	seed := func(db *gorm.DB) {
+		for _, id := range []string{"market_kline", "nameless"} {
+			labels := `{"dataset_id":"` + id + `","freq":"1m","space_id":"crypto"}`
+			seedOverviewMetricForInstance(t, db, "wm-"+id, "storage-view", "storage-view@control", "moox_storage_view_output_watermark_timestamp_seconds", labels, float64(watermark.Unix()), now)
+		}
+	}
+	query := openOverviewWithStorage(t, &catalogMetadata{
+		datasets: map[string]string{"market_kline": "active", "nameless": "active"},
+		names:    map[string]string{"market_kline": "现货分钟K线"},
+	}, seed)
+	got, err := (Builder{Metrics: query, Inventory: cryptoInventory, Now: func() time.Time { return now }, Policy: testRealtimePolicy()}).Build(t.Context(), "")
+	require.NoError(t, err)
+	names := map[string]string{}
+	for _, item := range got.Datasets {
+		names[item.DatasetID] = item.DisplayName
+	}
+	require.Equal(t, map[string]string{"market_kline": "现货分钟K线", "nameless": ""}, names)
 }
