@@ -16,13 +16,13 @@ import (
 	"gorm.io/gorm"
 )
 
-// componentHarness 是组件三类检查（停止上报、未就绪、反复重启）的测试台：真实的库、真实的业务评估，观测输入状态可调。
+// componentHarness 是组件三类检查（停止上报、未就绪、反复重启）的测试台：真实的库、真实的业务评估，启动冻结可调。
 type componentHarness struct {
-	t     *testing.T
-	db    *gorm.DB
-	repos *store.Repositories
-	run   func() error
-	state ObservationState
+	t      *testing.T
+	db     *gorm.DB
+	repos  *store.Repositories
+	run    func() error
+	frozen bool
 }
 
 func newComponentHarness(t *testing.T, componentID string, rows ...monmetrics.MetricService) *componentHarness {
@@ -40,11 +40,11 @@ func newComponentHarness(t *testing.T, componentID string, rows ...monmetrics.Me
 		return monmetrics.NewQueryService(monmetrics.NewMetricMessageStore(db), nil)
 	})
 	require.NoError(t, err)
-	h := &componentHarness{t: t, db: handle, repos: manager.Repositories(), state: ObservationState{Ready: true}}
+	h := &componentHarness{t: t, db: handle, repos: manager.Repositories()}
 	seedBusinessTopology(t, h.repos, "node-a", componentID, true)
 	run := NewBusinessReporter(&monitorobservability.Builder{
 		Metrics: query, Topology: h.repos.Topology,
-	}, h.repos, testApplier(h.repos), func(time.Time) ObservationState { return h.state }, 30*time.Second)
+	}, h.repos, testApplier(h.repos), func(time.Time) bool { return h.frozen }, 30*time.Second)
 	h.run = func() error { return run(t.Context()) }
 	return h
 }
@@ -162,30 +162,20 @@ func TestComponentRestartCheckCountsBootChangesInTenMinutes(t *testing.T) {
 	}
 }
 
-// 观测输入中断或刚恢复时，停止上报、未就绪、反复重启三类都冻结：不新增告警，也不恢复已有告警；只有“观测输入”一项说明原因。
-func TestComponentChecksFreezeWhileObservationIsSuspended(t *testing.T) {
+// Monitor 刚启动（启动冻结期内）时，停止上报、未就绪、反复重启三类都冻结：不新增告警，也不恢复已有告警；冻结结束后照常判定。
+func TestComponentChecksFreezeRightAfterMonitorStarts(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	rows := bootRows("collector", now, monmetrics.RestartChanges, true)
 	rows[0].LastSeenAt, rows[0].Readiness, rows[0].NotReadyReason = now.UnixMilli(), monmetrics.ReadinessNotReady, "数据库不可用"
 	h := newComponentHarness(t, "collector", rows...)
-	h.state = ObservationState{Suspended: true, Reason: "eventbus unreachable"}
+	h.frozen = true
 	require.NoError(t, h.run())
 	for _, checkID := range []string{"reporter:node-a:collector", "ready:node-a:collector", "restart:node-a:collector"} {
 		_, judged := h.latest(checkID)
-		require.False(t, judged, "%s 在观测输入中断时冻结", checkID)
-	}
-	ingest, ok := h.latest(ObservationIngestCheckID)
-	require.True(t, ok)
-	require.False(t, ingest.Success)
-
-	h.state = ObservationState{Suspended: true, Ready: true}
-	require.NoError(t, h.run())
-	for _, checkID := range []string{"reporter:node-a:collector", "ready:node-a:collector", "restart:node-a:collector"} {
-		_, judged := h.latest(checkID)
-		require.False(t, judged, "%s 在恢复宽限期内仍冻结", checkID)
+		require.False(t, judged, "%s 在启动冻结期内不判定", checkID)
 	}
 
-	h.state = ObservationState{Ready: true}
+	h.frozen = false
 	require.NoError(t, h.run())
 	ready, _ := h.latest("ready:node-a:collector")
 	require.False(t, ready.Success)

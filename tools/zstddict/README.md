@@ -38,7 +38,7 @@ go run ./tools/zstddict scan  -dict <临时目录>/default-v<N>.zdict
 | `rpc-meta` | `Metadata` 服务的请求与响应 |
 | `rpc-ctl` | 其他控制面调用与写调用的响应 |
 | `evt-rows` | 数据行事件信封 |
-| `evt-metrics` | 指标快照事件信封（内层已不压缩） |
+| `rpc-metrics` | Monitor 的 `ReportMetrics` 请求：组件的指标快照（快照数据本身不另压缩） |
 | `evt-misc` | 周期完成、因子结果、视图就绪、主机快照 |
 | `plan` | 采集计划 JSON |
 

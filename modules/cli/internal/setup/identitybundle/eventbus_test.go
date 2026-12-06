@@ -16,9 +16,9 @@ import (
 )
 
 func TestEventBusClientRelayPinsFilesAndRejectsBrokerKeysAndChangedBytes(t *testing.T) {
-	roles := []string{"metrics-publisher", "trade-eventbus"}
+	roles := []string{"storage-eventbus", "trade-eventbus"}
 	metadata := hostbundle.ClientMetadata{Version: 1, Status: "ok", OutputDir: "/control/material-exports/client-only", Roles: roles}
-	files := map[string][]byte{"trade-eventbus.yaml": []byte("synthetic-private-host-token\n"), "metrics-publisher.yaml": []byte("synthetic-private-metrics-token\n")}
+	files := map[string][]byte{"trade-eventbus.yaml": []byte("synthetic-private-host-token\n"), "storage-eventbus.yaml": []byte("synthetic-private-storage-token\n")}
 	for name, raw := range files {
 		metadata.Files = append(metadata.Files, hostbundle.File{Path: name, SHA256: digest(raw), Size: int64(len(raw))})
 	}
@@ -61,9 +61,9 @@ func TestEventBusClientRelayPinsFilesAndRejectsBrokerKeysAndChangedBytes(t *test
 
 // 服务端导出（给运行 broker 的主机）多带用户表；缺了它、清单没有声明 Server 却带了它，或者夹带证书、私钥都必须被拒绝。
 func TestEventBusServerExportCarriesBrokerMaterialOnlyWhenDeclared(t *testing.T) {
-	roles := []string{"eventbus-internal-admin", "metrics-publisher"}
+	roles := []string{"eventbus-internal-admin", "storage-eventbus"}
 	build := func(server bool, extra map[string][]byte) (hostbundle.ClientMetadata, map[string][]byte) {
-		files := map[string][]byte{"eventbus-internal-admin.yaml": []byte("synthetic-internal-admin\n"), "metrics-publisher.yaml": []byte("synthetic-metrics\n")}
+		files := map[string][]byte{"eventbus-internal-admin.yaml": []byte("synthetic-internal-admin\n"), "storage-eventbus.yaml": []byte("synthetic-storage\n")}
 		if server {
 			files["users.yaml"] = []byte("users:\n")
 		}

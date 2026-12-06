@@ -43,9 +43,6 @@ func TestMonitorConfigDefaults(t *testing.T) {
 	if cfg.Metrics.MaxNewSeriesPerHour != 2000 || cfg.Metrics.MaxNewSeriesPerDay != 10000 {
 		t.Fatalf("new series limits = %d/%d", cfg.Metrics.MaxNewSeriesPerHour, cfg.Metrics.MaxNewSeriesPerDay)
 	}
-	if !cfg.Observability.Enabled || len(cfg.EventBus.URLs) == 0 {
-		t.Fatalf("observability/eventbus defaults = %+v %+v", cfg.Observability, cfg.EventBus)
-	}
 }
 
 func TestMonitorConfigTRPCPort(t *testing.T) {
@@ -95,16 +92,6 @@ instance:
 	}
 	if cfg.Database.Path != "/tmp/moox-monitor.db" {
 		t.Fatalf("database path = %q", cfg.Database.Path)
-	}
-}
-
-func TestMonitorConfigKeepsExplicitEmptyObservabilityCredential(t *testing.T) {
-	cfg, err := Load(writeConfig(t, "eventbus:\n  credential_file: \"\"\n"))
-	if err != nil {
-		t.Fatalf("Load() error = %v", err)
-	}
-	if cfg.EventBus.CredentialFile != "" {
-		t.Fatalf("explicit empty eventbus credential was replaced: %q", cfg.EventBus.CredentialFile)
 	}
 }
 
@@ -168,12 +155,9 @@ func TestMonitorAppConfigHasNoProcessOwnedScheduleIntervals(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(raw)
-	if !strings.Contains(text, "credential_file: ~/.config/moox/eventbus/monitor-observability.yaml") {
-		t.Fatal("monitor app config must declare the observability credential")
-	}
+	// 指标经网关直达 Monitor 的 ReportMetrics，Monitor 不再连 EventBus。
 	for _, retired := range []string{
-		"eventbus_credential_file", "host_eventbus_credential_file",
-		"monitor_metrics_ingest_v1", "monitor_hostmetrics_ingest_v1",
+		"observability:", "eventbus:", "credential_file:",
 		"stream:", "consumer:", "filter_subject:",
 	} {
 		if strings.Contains(text, retired) {
@@ -256,15 +240,12 @@ func TestMonitorConfigDatasetHealthPolicyDefaultsAndRejection(t *testing.T) {
 	}
 }
 
-func TestMonitorConfigRejectsLegacyEventBusFields(t *testing.T) {
+// 观测消费者随 MO1 删除：observability、eventbus 两段不再存在，严格解码下再写就报错。
+func TestMonitorConfigRejectsRemovedEventBusSections(t *testing.T) {
 	for _, content := range []string{
-		"metrics:\n  eventbus_credential_file: old.yaml\n",
-		"metrics:\n  host_eventbus_credential_file: old.yaml\n",
+		"observability:\n  enabled: true\n",
+		"eventbus:\n  urls:\n    - nats://127.0.0.1:4222\n",
 		"metrics:\n  eventbus_url: nats://old:4222\n",
-		"observability:\n  stream: MOOX_OBSERVABILITY\n",
-		"observability:\n  consumer: another-consumer\n",
-		"observability:\n  filter_subject: moox.event.observability.>\n",
-		"observability:\n  eventbus_urls:\n    - nats://old:4222\n",
 	} {
 		if _, err := Load(writeConfig(t, content)); err == nil {
 			t.Fatalf("Load() accepted retired config: %s", content)

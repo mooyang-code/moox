@@ -7,7 +7,6 @@ import (
 	"sync"
 
 	"github.com/mooyang-code/moox/packages/events/eventpb"
-	"github.com/mooyang-code/moox/packages/metricspb"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
@@ -54,9 +53,6 @@ func declareEvent(name string, version uint32, stream, owner string, newPayload 
 }
 
 var (
-	ObservabilityMetricsSnapshotReported = declareEvent("event.observability.metrics.snapshot.reported", 1, StreamObservability, "service", func() proto.Message {
-		return &metricspb.MetricReport{}
-	}, validateObservabilityMetricsSnapshotReported)
 	// DatasetPeriodCompleted 是数据集一期完成的统一事件：来源（ledger 账本判定 / producer 写入方报告）只描述怎么判定的，不是业务分类。
 	DatasetPeriodCompleted = declareEvent("event.storage.dataset.period.completed", 1, StreamStorage, "storage", func() proto.Message {
 		return &eventpb.DatasetPeriodCompleted{}

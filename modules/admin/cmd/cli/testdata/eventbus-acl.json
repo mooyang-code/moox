@@ -50,29 +50,6 @@
       "_INBOX.>"
     ]
   },
-  "metrics-publisher": {
-    "publish": [
-      "moox.event.observability.metrics.snapshot.reported.v1.>"
-    ],
-    "subscribe": [
-      "_INBOX.>"
-    ]
-  },
-  "monitor-observability-consumer": {
-    "publish": [
-      "$JS.ACK.MOOX_OBSERVABILITY.monitor_observability_ingest_v1.>",
-      "$JS.API.CONSUMER.CREATE.MOOX_OBSERVABILITY.monitor_observability_ingest_v1",
-      "$JS.API.CONSUMER.CREATE.MOOX_OBSERVABILITY.monitor_observability_ingest_v1.>",
-      "$JS.API.CONSUMER.DELETE.MOOX_OBSERVABILITY.monitor_observability_ingest_v1",
-      "$JS.API.CONSUMER.DURABLE.CREATE.MOOX_OBSERVABILITY.monitor_observability_ingest_v1",
-      "$JS.API.CONSUMER.INFO.*.monitor_observability_ingest_v1",
-      "$JS.API.CONSUMER.MSG.NEXT.MOOX_OBSERVABILITY.monitor_observability_ingest_v1",
-      "$JS.API.STREAM.NAMES"
-    ],
-    "subscribe": [
-      "_INBOX.>"
-    ]
-  },
   "storage-eventbus": {
     "publish": [
       "moox.event.storage.dataset.period.completed.v1.>",

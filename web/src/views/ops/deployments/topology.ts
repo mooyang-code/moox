@@ -318,8 +318,8 @@ function rank(order: string[], id: string) {
 function sourcesOf(caller: string, placed: Map<string, TopologyNode[]>, nodeById: Map<string, TopologyNode>) {
   return placed.get(caller) || [nodeById.get(`ext:${caller}`)].filter(isNode);
 }
-// 全部常驻组件都调日志中心的 Ingest 上报自己的日志，按调用方算成“业务调用”会让图上布满这些线，归到监控巡检。
-const MONITOR_METHODS = new Set(["trpc.moox.logcenter.LogCenter/Ingest"]);
+// 全部常驻组件都调日志中心的 Ingest 上报日志、调 Monitor 的 ReportMetrics 上报指标，按调用方算成“业务调用”会让图上布满这些线，归到监控巡检。
+const MONITOR_METHODS = new Set(["trpc.moox.logcenter.LogCenter/Ingest", "trpc.moox.monitor.MonitorMgr/ReportMetrics"]);
 function categoryOf(caller: string, isComponent: boolean, servicePath: string, method: string): EdgeCategory {
   if (caller === "monitor" || MONITOR_METHODS.has(`${servicePath}/${method}`)) return "monitor";
   if (caller === "console" || caller === "moox-cli" || caller === "host-gateway") return "ops";

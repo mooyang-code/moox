@@ -29,11 +29,12 @@ func unixSeconds(value time.Time) float64 {
 // NewBusinessReporter 返回业务域每轮的评估：按本轮指标算出组件、模块健康、数据集、K 线、关注项与
 // Monitor 自己的检查的事实和冻结集合，交给 Applier 推进检查表。本轮不再产出且没有冻结的检查当轮删除，
 // 所以产出方读不到依赖、无法判断时必须把它负责的检查冻结，不能省略不报。
+// startupFrozen 为 true 的时刻（Monitor 刚启动）本域检查全部保持原状态，见下文。
 func NewBusinessReporter(
 	builder *monitorobservability.Builder,
 	repositories *store.Repositories,
 	applier *Applier,
-	observation func(now time.Time) ObservationState,
+	startupFrozen func(now time.Time) bool,
 	klineInterval time.Duration,
 	klineEvaluators ...*kline.KlineFreshnessEvaluator,
 ) func(context.Context) error {
@@ -62,19 +63,18 @@ func NewBusinessReporter(
 				return err
 			}
 		}
+		// Monitor 刚启动时库里的服务指标（含各主机网关的组件上报与 storage-view 视图摘要）都是停机前的旧值，
+		// 这时判“停止上报”、K 线逾期只会整批误报：本域检查（含 K 线新鲜度）全部保持原状态，既不新增告警，也不恢复已有告警，
+		// 等各上报方重新报过再判定。内置标签巡检与交易日历到期检查在常驻巡检域，照常判定。
+		if startupFrozen != nil && startupFrozen(overview.GeneratedAt) {
+			return nil
+		}
 		round := Round{Domain: DomainBusiness}
 		facts := make(map[store.CheckKey]Fact)
 		add := func(fact Fact) { facts[fact.Key()] = fact }
-		var obsState ObservationState
-		obsSuspended := false
-		if observation != nil {
-			obsState = observation(overview.GeneratedAt)
-			obsSuspended = obsState.Suspended
-		}
 		if klineEvaluator != nil {
-			if obsSuspended || CollectorHalted(overview.Services) || (!lastKlineEvaluation.IsZero() && overview.GeneratedAt.Sub(lastKlineEvaluation) < klineInterval) {
-				// 观测输入暂停时 storage-view 摘要不会更新；Collector 暂停或恢复追赶时采集是有意停下的；
-				// 没到评估时间也不评估：以上情形 K 线检查保持原状态。
+			if CollectorHalted(overview.Services) || (!lastKlineEvaluation.IsZero() && overview.GeneratedAt.Sub(lastKlineEvaluation) < klineInterval) {
+				// Collector 暂停或恢复追赶时采集是有意停下的；没到评估时间也不评估：以上情形 K 线检查保持原状态。
 				round.FrozenPrefixes = append(round.FrozenPrefixes, klineCheckPrefix)
 			} else {
 				lastKlineEvaluation = overview.GeneratedAt
@@ -171,25 +171,6 @@ func NewBusinessReporter(
 				return silent[owner]
 			}
 			return false
-		}
-		// 观测输入（EventBus 上的服务指标，含主机网关的组件上报与 storage-view 视图摘要）中断，或刚恢复、上报方还没补上样本时：
-		// 依赖它们的检查（含 K 线新鲜度）全部冻结——既不新增告警，也不恢复已有告警——只留"观测输入"这一项说明原因；
-		// 内置标签巡检与交易日历到期检查在常驻巡检域，照常判定。
-		if observation != nil {
-			if obsSuspended {
-				round.FrozenAll = true
-				for key := range facts {
-					if !ObservationIndependent(key.CheckID) {
-						delete(facts, key)
-					}
-				}
-			}
-			ingest := Fact{SpaceID: events.SystemSpaceID, CheckID: ObservationIngestCheckID, Name: "观测输入", Status: domain.CheckStatusOK, Reason: "观测输入正常"}
-			if !obsState.Ready {
-				ingest.Status, ingest.Reason = domain.CheckStatusDown, "观测输入中断：Monitor 的 EventBus 观测消费者没有连上，依赖服务指标的检查（含主机类检查）已冻结"
-				ingest.RawError = obsState.Reason
-			}
-			add(ingest)
 		}
 		if len(facts) > store.MaxChecks {
 			return fmt.Errorf("业务新鲜度检查数量超过上限 %d", store.MaxChecks)
@@ -332,16 +313,6 @@ func CollectorHalted(services []monitorobservability.ServiceStatus) bool {
 		}
 	}
 	return false
-}
-
-// ObservationIngestCheckID 是"观测输入"检查：观测消费者连上时通过，没连上时失败，说明其他检查为什么冻结。
-const ObservationIngestCheckID = "observation:ingest"
-
-// ObservationIndependent 报告一项业务检查是否不依赖观测输入：
-// 业务域中只有“观测输入”本身不依赖观测输入；K 线新鲜度读的是经 EventBus 入库的 storage-view 视图摘要，观测暂停时一并冻结。
-// 内置标签巡检与交易日历到期检查在常驻巡检域，不受观测输入冻结影响。
-func ObservationIndependent(checkID string) bool {
-	return checkID == ObservationIngestCheckID
 }
 
 // datasetCheckPasses 决定数据集新鲜度检查按通过还是失败记录。数据积累中（warming）页面显示降级，但生产者在正常工作、

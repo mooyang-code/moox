@@ -8,7 +8,6 @@ import (
 
 	"github.com/mooyang-code/moox/modules/monitor/internal/store"
 	"github.com/mooyang-code/moox/modules/monitor/schema"
-	"github.com/mooyang-code/moox/packages/events/eventpb"
 	metricspb "github.com/mooyang-code/moox/packages/metricspb"
 	"github.com/stretchr/testify/require"
 )
@@ -75,20 +74,20 @@ func TestCommitIngestRecordsEachAdvanceOnce(t *testing.T) {
 	r := metricMessageStoreForTest(t, mgr)
 	report := &metricspb.MetricReport{ServiceName: "storage-primary", InstanceId: "storage-primary@node", BootId: "boot-a"}
 	bar := time.Date(2026, 10, 16, 18, 54, 0, 0, time.UTC)
-	commit := func(id string, samples []Sample) {
+	commit := func(samples []Sample) {
 		t.Helper()
-		_, err := r.CommitIngest(context.Background(), &eventpb.EventMessage{EventId: id}, report, samples)
+		err := r.CommitIngest(context.Background(), time.Now(), report, samples)
 		require.NoError(t, err)
 	}
 	snapshot := func(barAt time.Time, observed time.Time) []Sample {
 		return arrivalSnapshot("storage-primary", "moox_storage_dataset", storageLabelsJSON, storageLabels, barAt, barAt.Add(time.Minute+time.Second), observed)
 	}
 
-	commit("m1", snapshot(bar, bar.Add(time.Minute+2*time.Second)))
-	// 重复投递同一份快照、以及下一份水位没变的快照，都不再记录。
-	commit("m1", snapshot(bar, bar.Add(time.Minute+2*time.Second)))
-	commit("m2", snapshot(bar, bar.Add(time.Minute+32*time.Second)))
-	commit("m3", snapshot(bar.Add(time.Minute), bar.Add(2*time.Minute+2*time.Second)))
+	commit(snapshot(bar, bar.Add(time.Minute+2*time.Second)))
+	// 重复提交同一份快照（网关超时后重发）、以及下一份水位没变的快照，都不再记录。
+	commit(snapshot(bar, bar.Add(time.Minute+2*time.Second)))
+	commit(snapshot(bar, bar.Add(time.Minute+32*time.Second)))
+	commit(snapshot(bar.Add(time.Minute), bar.Add(2*time.Minute+2*time.Second)))
 
 	chain := BarArrivalChain{SpaceID: "crypto", Freq: "1m", SourceDatasetID: "dataset_spot_1m", FactorDatasetID: "dataset_factor_spot_1m"}
 	rows, truncated, err := r.ListBarArrivals(context.Background(), chain, bar.Add(-time.Hour), bar.Add(time.Hour))
@@ -146,7 +145,7 @@ func TestPruneBarArrivalsKeepsRecentlyArrivedWeeklyBars(t *testing.T) {
 	weekly := map[string]string{"space_id": "crypto", "dataset_id": "dataset_spot_1w", "freq": "1w"}
 	samples := arrivalSnapshot("storage-primary", "moox_storage_dataset", `{"dataset_id":"dataset_spot_1w","freq":"1w","space_id":"crypto"}`, weekly,
 		weekOpen, weekOpen.AddDate(0, 0, 7).Add(5*time.Second), weekOpen.AddDate(0, 0, 7).Add(30*time.Second))
-	_, err = r.CommitIngest(context.Background(), &eventpb.EventMessage{EventId: "w1"}, report, samples)
+	err = r.CommitIngest(context.Background(), time.Now(), report, samples)
 	require.NoError(t, err)
 	now := weekOpen.AddDate(0, 0, 7).Add(time.Hour)
 	deleted, err := r.PruneBarArrivals(context.Background(), now.Add(-BarArrivalRetention))

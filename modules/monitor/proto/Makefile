@@ -2,6 +2,7 @@ PROTO_FILES := monitor.proto
 OUTPUT_DIR := ./monitorgen
 COMMON_PROTO_DIR := ../../../packages/commonpb
 HOSTMETRIC_PROTO_DIR := ../../../packages/hostmetricpb
+METRICS_PROTO_DIR := ../../../packages/metricspb
 
 .PHONY: all clean
 
@@ -14,6 +15,7 @@ all:
 			--protodir . \
 			--protodir $(COMMON_PROTO_DIR) \
 			--protodir $(HOSTMETRIC_PROTO_DIR) \
+			--protodir $(METRICS_PROTO_DIR) \
 			--rpconly \
 			--nogomod \
 			--mock=false \

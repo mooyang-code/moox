@@ -98,7 +98,7 @@ func TestRunOwnsTLSLocalDirectoryAndCompleteCache(t *testing.T) {
 		}
 		return body, nil
 	})
-	for key, value := range map[string]string{"MOOX_INSTANCE_ID": "storage", "MOOX_NODE_ID": "storage", "MOOX_BOOT_ID": "synthetic-boot", "MOOX_METRICS_EVENTBUS_URL": "nats://127.0.0.1:1"} {
+	for key, value := range map[string]string{"MOOX_INSTANCE_ID": "storage", "MOOX_NODE_ID": "storage", "MOOX_BOOT_ID": "synthetic-boot"} {
 		t.Setenv(key, value)
 	}
 	oldPath := trpc.ServerConfigPath

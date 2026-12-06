@@ -237,7 +237,7 @@ func (e *processEnv) start(t *testing.T) *exec.Cmd {
 	t.Helper()
 	cmd := exec.Command(e.binary, "-config", filepath.Join(e.root, "config", "app.yaml"), "-conf", filepath.Join(e.root, "config", "trpc_go.yaml"))
 	cmd.Dir = e.root
-	cmd.Env = append(os.Environ(), "MOOX_SERVICE_NAME=logcenter", "MOOX_NODE_ID=e2e-host", "MOOX_INSTANCE_ID=", "MOOX_METRICS_EVENTBUS_URL=")
+	cmd.Env = append(os.Environ(), "MOOX_SERVICE_NAME=logcenter", "MOOX_NODE_ID=e2e-host", "MOOX_INSTANCE_ID=")
 	stderr, err := os.OpenFile(filepath.Join(e.root, "stderr.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = stderr.Close() })

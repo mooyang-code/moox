@@ -14,14 +14,6 @@ import (
 	"github.com/mooyang-code/moox/packages/events"
 )
 
-// ObservationState 是观测输入当前的状态：Suspended 时所有依赖观测输入的超时判定都要冻结（既不新增告警，也不恢复已有告警）。
-type ObservationState struct {
-	Suspended bool
-	// Ready 是观测消费者是否已连接；Reason 是未连接的原因，只在 !Ready 时有意义。
-	Ready  bool
-	Reason string
-}
-
 // hostChecks 把主机事实转换成检查事实：主机失联、只有 host-agent 停止上报、CPU / 内存 / 磁盘空间超过阈值。
 // 这些事实和业务检查进同一张检查表、由同一套告警推进，页面也从同一份告警状态展示，
 // 所以同一件事在页面和推送里是同一个标题、同一个级别、同一段原因。
@@ -41,12 +33,12 @@ const hostCheckTimeout = 10 * time.Second
 
 // NewHostReporter 返回每轮评估最先执行的主机类检查。它独立于业务评估：只需要采集器登记、部署拓扑和主机网关的组件上报，
 // 都在本地库里，所以业务评估读 Storage 超时或整体失败时，主机失联、host-agent 停报与资源告警照常产出。
-// 观测输入中断时整轮冻结：不推进，既不新增告警，也不恢复已有告警（失联判断要用经 EventBus 的网关上报）。
+// startupFrozen 为 true 的时刻（Monitor 刚启动，库里的最后上报时间都是停机前的旧值）整轮冻结：不推进，既不新增告警，也不恢复已有告警。
 // 主机从登记里移除或停用后，它的检查不再产出，当轮删除（在告警的推一条恢复）。
 func NewHostReporter(
 	builder *monitorobservability.Builder,
 	applier *Applier,
-	observation func(now time.Time) ObservationState,
+	startupFrozen func(now time.Time) bool,
 ) func(context.Context) error {
 	if builder == nil || applier == nil {
 		return nil
@@ -59,7 +51,7 @@ func NewHostReporter(
 		if err != nil {
 			return err
 		}
-		if observation != nil && observation(facts.GeneratedAt).Suspended {
+		if startupFrozen != nil && startupFrozen(facts.GeneratedAt) {
 			return nil
 		}
 		rows, err := applier.Load(ctx, DomainHost)

@@ -50,11 +50,3 @@ type MetricSeries struct {
 }
 
 func (MetricSeries) TableName() string { return "t_monitor_metric_series" }
-
-type MetricIngestMessage struct {
-	ID        uint64 `gorm:"column:c_id;primaryKey"`
-	MessageID string `gorm:"column:c_message_id"`
-	ExpiresAt int64  `gorm:"column:c_expires_at"`
-}
-
-func (MetricIngestMessage) TableName() string { return "t_monitor_metric_ingest_messages" }
