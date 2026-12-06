@@ -900,6 +900,56 @@ func TestMaintainMarksSourceDatasetMissingAndRecoversWhenDatasetReappears(t *tes
 	}
 }
 
+// 数据集被删时，对账标记源数据集不存在的同一步取消该任务排队中的运行，worker 领取不再因解析不到数据集而报错；
+// 源数据集不存在的任务立即运行、补拉、导入都返回 DATASET_NOT_FOUND；数据集重新出现后又能立即运行。
+func TestMaintainCancelsQueuedRunsOfMissingDatasetAndRejectsNewRuns(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	delete(h.datasets.datasets, "stockcn/cn_1m")
+	requireOK(t, h.create("ds_1m", nil).GetRetInfo())
+	if err := h.svc.Maintain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if runs := h.allRuns(); len(runs) != 1 || runs[0].GetStatus() != store.RunQueued {
+		t.Fatalf("应有一条排队中的运行: %+v", runs)
+	}
+
+	orig := h.datasets.datasets["crypto/ds_1m"]
+	delete(h.datasets.datasets, "crypto/ds_1m")
+	h.now = h.now.Add(reconcileDatasetsEvery)
+	if err := h.svc.Maintain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	runs := h.allRuns()
+	if len(runs) != 1 || runs[0].GetStatus() != store.RunCancelled || runs[0].GetMessage() != store.SourceMissingCancelled ||
+		runs[0].GetFinishedAt() != h.now.UnixMilli() {
+		t.Fatalf("排队中的运行应随标记一起取消: %+v", runs)
+	}
+	h.heartbeat("w1")
+	if assigned := h.pull(10); len(assigned) != 0 {
+		t.Fatalf("没有可领的运行: %+v", assigned)
+	}
+
+	now, _ := h.mgr.RunArchiveTaskNow(ctx, &archivepb.RunArchiveTaskNowReq{SpaceId: "crypto", DatasetId: "ds_1m"})
+	requireCode(t, now.GetRetInfo(), commonpb.ErrorCode_DATASET_NOT_FOUND, "crypto/ds_1m")
+	backfill, _ := h.mgr.BackfillArchiveRange(ctx, &archivepb.BackfillArchiveRangeReq{SpaceId: "crypto", DatasetId: "ds_1m",
+		RangeStart: h.now.Add(-2 * time.Hour).Format(time.RFC3339), RangeEnd: h.now.Add(-time.Hour).Format(time.RFC3339)})
+	requireCode(t, backfill.GetRetInfo(), commonpb.ErrorCode_DATASET_NOT_FOUND, "ds_1m")
+	imported, _ := h.mgr.StartArchiveImport(ctx, &archivepb.StartArchiveImportReq{SpaceId: "crypto", DatasetId: "ds_1m"})
+	requireCode(t, imported.GetRetInfo(), commonpb.ErrorCode_DATASET_NOT_FOUND, "crypto/ds_1m")
+	if runs := h.allRuns(); len(runs) != 1 {
+		t.Fatalf("源数据集不存在时不能建运行: %+v", runs)
+	}
+
+	h.datasets.datasets["crypto/ds_1m"] = orig
+	h.now = h.now.Add(reconcileDatasetsEvery)
+	if err := h.svc.Maintain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	now, _ = h.mgr.RunArchiveTaskNow(ctx, &archivepb.RunArchiveTaskNowReq{SpaceId: "crypto", DatasetId: "ds_1m"})
+	requireOK(t, now.GetRetInfo())
+}
+
 // 维护定时器自动为活跃、有限保留期的时序数据集补齐归档任务；永久保留、记录表、非 active 不补齐；
 // 人工停用的任务保持停用、不重建；手工删除的任务会被重新补齐。
 func TestMaintainAutoEnsuresEligibleDatasetsAndRespectsPausedTasks(t *testing.T) {

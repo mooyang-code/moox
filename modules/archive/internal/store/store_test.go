@@ -140,7 +140,7 @@ func TestListFollowableTasksReturnsOnlyEnabledIdleTasks(t *testing.T) {
 	if _, err := s.UpdateTask(ctx, "crypto", "disabled", TaskUpdate{Status: StatusDisabled}, t0); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetTaskSourceMissing(ctx, "crypto", "missing", true); err != nil {
+	if _, err := s.MarkSourceMissing(ctx, "crypto", "missing", t0); err != nil {
 		t.Fatal(err)
 	}
 	followable, err := s.ListFollowableTasks(ctx)
@@ -687,7 +687,7 @@ func TestCreateTaskKeepsDirNamesUniquePerSpaceAndPurpose(t *testing.T) {
 	if _, err := s.UpdateTask(ctx, "crypto", "ds1", TaskUpdate{Status: StatusDisabled}, t0); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetTaskSourceMissing(ctx, "crypto", "ds1", true); err != nil {
+	if _, err := s.MarkSourceMissing(ctx, "crypto", "ds1", t0); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := s.GetTask(ctx, "crypto", "ds1"); got.Purpose != "collect" || got.DirName != "binance-spot-kline-1m" {
@@ -1140,7 +1140,7 @@ func TestSourceDatasetMissingLifecycleAndIsolationFromPartitionRegression(t *tes
 		t.Fatalf("claimed = %+v", c2.Task)
 	}
 	// 标记 ds1 源数据集不存在：ds1 状态仍是 enabled，不再进入跟随清单；在途运行的带分区完成上报不误清该标记。
-	if err := s.SetTaskSourceMissing(ctx, "crypto", "ds1", true); err != nil {
+	if _, err := s.MarkSourceMissing(ctx, "crypto", "ds1", t0); err != nil {
 		t.Fatal(err)
 	}
 	task1, _ := s.GetTask(ctx, "crypto", "ds1")
@@ -1175,16 +1175,16 @@ func TestSourceDatasetMissingLifecycleAndIsolationFromPartitionRegression(t *tes
 	if !task1.SourceMissing || task1.BlockedReason == "" {
 		t.Fatalf("分区登记被拒不能盖掉源缺失标记: %+v", task1)
 	}
-	// 再次 SetTaskSourceMissing 也不能盖掉既有的分区登记被拒原因。
-	if err := s.SetTaskSourceMissing(ctx, "crypto", "ds1", true); err != nil {
+	// 再次 MarkSourceMissing 也不能盖掉既有的分区登记被拒原因。
+	if _, err := s.MarkSourceMissing(ctx, "crypto", "ds1", t0); err != nil {
 		t.Fatal(err)
 	}
 	task1, _ = s.GetTask(ctx, "crypto", "ds1")
 	if !task1.SourceMissing || task1.BlockedReason == "" {
-		t.Fatalf("SetTaskSourceMissing 不能盖掉既有的分区登记被拒原因: %+v", task1)
+		t.Fatalf("MarkSourceMissing 不能盖掉既有的分区登记被拒原因: %+v", task1)
 	}
 	// 恢复源数据集存在：只清掉源缺失标记，保留分区登记被拒原因，随后恢复进入跟随清单。
-	if err := s.SetTaskSourceMissing(ctx, "crypto", "ds1", false); err != nil {
+	if err := s.ClearSourceMissing(ctx, "crypto", "ds1"); err != nil {
 		t.Fatal(err)
 	}
 	task1, _ = s.GetTask(ctx, "crypto", "ds1")
@@ -1193,6 +1193,66 @@ func TestSourceDatasetMissingLifecycleAndIsolationFromPartitionRegression(t *tes
 	}
 	if followable, err := s.ListFollowableTasks(ctx); err != nil || len(followable) != 2 {
 		t.Fatalf("ds1 恢复后应重新进入跟随清单: followable=%+v err=%v", followable, err)
+	}
+}
+
+// 标记源数据集不存在时同一事务里只取消本任务排队中的运行，运行中的与别的任务的都不动；标记后不能再建运行。
+// 已标记后再调用，只取消后来又进入排队的运行（worker 重启把运行中的退回排队）；清掉标记后又能建运行。
+func TestMarkSourceMissingCancelsOnlyThisTasksQueuedRuns(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	mustTask(t, s, "crypto", "running", true)
+	running := mustClaim(t, s, t0)
+	_, queued := mustTask(t, s, "crypto", "ds1", true)
+	_, other := mustTask(t, s, "crypto", "ds2", true)
+	markAt := t0.Add(time.Minute)
+
+	cancelled, err := s.MarkSourceMissing(ctx, "crypto", "ds1", markAt)
+	if err != nil || cancelled != 1 {
+		t.Fatalf("cancelled=%d err=%v", cancelled, err)
+	}
+	got, _ := s.GetRun(ctx, queued.RunID)
+	if got.Status != RunCancelled || !got.FinishedAt.Equal(markAt) || got.Message != SourceMissingCancelled {
+		t.Fatalf("ds1 排队中的运行应被取消: %+v", got)
+	}
+	if got, _ := s.GetRun(ctx, other.RunID); got.Status != RunQueued {
+		t.Fatalf("别的任务的排队运行不能动: %+v", got)
+	}
+	if task1, _ := s.GetTask(ctx, "crypto", "ds1"); !task1.SourceMissing || task1.Status != StatusEnabled {
+		t.Fatalf("ds1 = %+v", task1)
+	}
+	for _, kind := range []string{KindManual, KindImport} {
+		if _, err := s.CreateRun(ctx, "crypto", "ds1", RunSpec{Kind: kind}, markAt); !errors.Is(err, ErrSourceMissing) {
+			t.Fatalf("源数据集不存在时建 %s 运行应返回 ErrSourceMissing: %v", kind, err)
+		}
+	}
+	if _, err := s.CreateRun(ctx, "crypto", "nope", RunSpec{Kind: KindManual}, markAt); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("任务不存在: %v", err)
+	}
+
+	cancelled, err = s.MarkSourceMissing(ctx, "crypto", "running", markAt)
+	if err != nil || cancelled != 0 {
+		t.Fatalf("cancelled=%d err=%v", cancelled, err)
+	}
+	if got, _ := s.GetRun(ctx, running.Run.RunID); got.Status != RunRunning {
+		t.Fatalf("运行中的运行不能动: %+v", got)
+	}
+	if _, err := s.Heartbeat(ctx, Worker{WorkerID: "w1"}, markAt, true); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.GetRun(ctx, running.Run.RunID); got.Status != RunQueued {
+		t.Fatalf("worker 重启应把运行中的运行退回排队: %+v", got)
+	}
+	cancelled, err = s.MarkSourceMissing(ctx, "crypto", "running", markAt.Add(5*time.Minute))
+	if err != nil || cancelled != 1 {
+		t.Fatalf("已标记时应取消退回排队的运行: cancelled=%d err=%v", cancelled, err)
+	}
+
+	if err := s.ClearSourceMissing(ctx, "crypto", "ds1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateRun(ctx, "crypto", "ds1", RunSpec{Kind: KindManual}, markAt); err != nil {
+		t.Fatalf("数据集重新出现后应能建运行: %v", err)
 	}
 }
 

@@ -136,6 +136,8 @@ func notFound(err error) *commonpb.RetInfo {
 // fail 把 store 错误映射成返回码。
 func fail(err error) *commonpb.RetInfo {
 	switch {
+	case errors.Is(err, store.ErrSourceMissing):
+		return &commonpb.RetInfo{Code: commonpb.ErrorCode_DATASET_NOT_FOUND, Msg: err.Error()}
 	case errors.Is(err, store.ErrNotFound), errors.Is(err, ErrDatasetNotFound), errors.Is(err, ErrSpaceNotFound):
 		return notFound(err)
 	case errors.Is(err, store.ErrConflict), errors.Is(err, store.ErrHasPartitions):
