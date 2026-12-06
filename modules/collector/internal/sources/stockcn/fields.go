@@ -51,7 +51,7 @@ var conservativeFieldPolicy = marketdata.RateLimitPolicy{
 //   - 每次请求过 marketdata.FeedGuard：按数据源配置文件里的参数排队（每秒请求数、突发、并发、单次超时），
 //     被行情源限流（429）后整条腿进入冷却；
 //   - 每次请求计入 marketdata.InvocationBreaker：连续失败到阈值后，本批次这条腿不再发请求，直接返回上一次的错误，
-//     不让后面几百只标的各等一次超时。
+//     不让后面几百只标的各等一次超时；中间成功一次就重新开始数。
 //
 // 一个 FieldHTTP 就是一条腿：来源每次调用（一个采集批次或一个补采分块）新建一份，主源与备源各用一份，各算各的。
 type FieldHTTP struct {
@@ -94,9 +94,6 @@ func (h *FieldHTTP) Get(ctx context.Context, rawURL string) (body []byte, found 
 func (h *FieldHTTP) PostForm(ctx context.Context, rawURL string, form url.Values) (body []byte, found bool, err error) {
 	return h.do(ctx, httpclient.Request{URL: rawURL, Form: form, Headers: h.headers, MaxBody: h.maxBody})
 }
-
-// Broken 报告这条腿本批次是不是已经连续失败到阈值、不再发请求：有备源的来源据此直接走备源，不白等一次超时。
-func (h *FieldHTTP) Broken() bool { return !h.breaker.Admitted(breakerLeg) }
 
 // breakerLeg 是熔断里这条腿的名字；一个 FieldHTTP 只有一条腿，取个固定名字即可。
 const breakerLeg = "field"
