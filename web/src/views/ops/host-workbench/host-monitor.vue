@@ -59,7 +59,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { usePolling } from "@/hooks/usePolling";
-import { getCurrentMetrics, getHostHealth, type HostMetrics } from "@/api/modules/host-monitor";
+import { getCurrentMetrics, getHostHealth, type HostMetrics } from "@/api/monitor/host-metrics";
 import type { HealthHost } from "@/api/monitor";
 import { listAllDeploymentHosts } from "@/api/admin/sysdeploy";
 import type { DeploymentHost } from "@/api/admin/types";

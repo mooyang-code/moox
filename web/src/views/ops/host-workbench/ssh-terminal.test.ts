@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
   terminals: [] as Array<{ resize(cols: number, rows: number): void; disposed: boolean }>
 }));
 
-vi.mock("@/api/modules/ssh", () => ({
+vi.mock("@/api/ssh", () => ({
   createSSHSession: mocks.createSSHSession,
   disconnectSSHSession: mocks.disconnectSSHSession,
   // vi.fn 会给自己返回的 Promise 挂上处理函数（记录结果），组件没接住的拒绝也报不出来：组件拿到的是派生出的新 Promise

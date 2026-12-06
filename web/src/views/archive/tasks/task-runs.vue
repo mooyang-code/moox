@@ -119,7 +119,7 @@ import { reportError } from "@/api/http";
 import { computed, ref, watch } from "vue";
 import { Message, Modal } from "@arco-design/web-vue";
 import { cancelArchiveRun, listArchiveRuns, type ArchiveRun } from "@/api/archive";
-import { formatBytes } from "@/api/modules/host-monitor";
+import { formatBytes } from "@/utils/bytes";
 import { usePolling } from "@/hooks/usePolling";
 import { createLatestRequestGuard } from "@/utils/latest-request";
 import { formatInstant } from "@/utils/time-zone";

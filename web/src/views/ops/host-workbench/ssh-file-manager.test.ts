@@ -2,7 +2,7 @@ import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import ArcoVue from "@arco-design/web-vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthSessionExpiredError } from "@/api/admin/auth-errors";
-import type { SftpFileItem } from "@/api/modules/ssh";
+import type { SftpFileItem } from "@/api/ssh";
 
 const mocks = vi.hoisted(() => ({
   sftpList: vi.fn(),
@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("vue-router", () => ({ useRoute: () => ({ query: {} }) }));
-vi.mock("@/api/modules/ssh", () => ({
+vi.mock("@/api/ssh", () => ({
   sftpList: mocks.sftpList,
   sftpMkdir: mocks.sftpMkdir,
   sftpDelete: mocks.sftpDelete,

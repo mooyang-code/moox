@@ -54,7 +54,7 @@
 </template>
 
 <script setup lang="ts">
-import { formatBytesPerSecond } from "@/api/modules/host-monitor";
+import { formatBytesPerSecond } from "@/utils/bytes";
 import type { HostMonitorRow } from "./host-monitor-mapping";
 import { relativeTime } from "@/utils/time-zone";
 

@@ -17,8 +17,8 @@ vi.mock("vue-router", () => ({
   useRouter: () => ({ replace: mocks.replace })
 }));
 vi.mock("@/api/admin/sysdeploy", () => ({ listAllDeploymentHosts: mocks.listAllDeploymentHosts }));
-vi.mock("@/api/modules/host-monitor", () => ({ getCurrentMetrics: mocks.getCurrentMetrics, getHostHealth: mocks.getHostHealth }));
-vi.mock("@/api/modules/ssh", () => ({
+vi.mock("@/api/monitor/host-metrics", () => ({ getCurrentMetrics: mocks.getCurrentMetrics, getHostHealth: mocks.getHostHealth }));
+vi.mock("@/api/ssh", () => ({
   createSSHSession: mocks.createSSHSession,
   disconnectSSHSession: mocks.disconnectSSHSession
 }));
