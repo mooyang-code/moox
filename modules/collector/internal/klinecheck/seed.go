@@ -426,10 +426,7 @@ func (b *Backfiller) cancelJobs(ctx context.Context, ids []string) error {
 // 连续 seedMaxPrepareFailures 次后记 failed 放行（见 prepareFailed）。批大小按全新数据集的缺口数估计（seedBatchSize），
 // 只有补齐区间里已有零碎数据、缺口数远超估计时才会截断（已知差别，见采集.md 第 3b 节）。
 func (b *Backfiller) submitSeedBatch(ctx context.Context, spaceID string, seed store.HistorySeed, batch []string, to time.Time, merge bool) (string, error) {
-	request := Request{SpaceID: spaceID, DatasetID: seed.DatasetID, Subjects: batch, From: seed.TargetFrom, To: to, FullHistory: true}
-	if merge {
-		request.MergeSessions, request.MaxGapBars = true, MaxChunkBars
-	}
+	request := Request{SpaceID: spaceID, DatasetID: seed.DatasetID, Subjects: batch, From: seed.TargetFrom, To: to, FullHistory: true, MergeSessions: merge, MaxGapBars: MaxChunkBars}
 	result, err := b.Checker.Check(ctx, request)
 	if err != nil {
 		return "", err
@@ -451,7 +448,7 @@ func (b *Backfiller) submitSeedBatch(ctx context.Context, spaceID string, seed s
 	}
 	// 补历史按正在运行的策略现算避让（Tick 时读 RunningAvoid）：系统初始化时还没有策略在跑，全速补齐。
 	job := store.BackfillJob{SpaceID: spaceID, Source: store.BackfillSourceSeed, Kind: store.BackfillKindGap, DatasetID: seed.DatasetID, Frequency: seed.Frequency, From: seed.TargetFrom, To: to, Avoid: avoidwin.Auto}
-	id, _, err := b.createJobWith(ctx, job, gaps, MaxChunksPerJob, merge)
+	id, _, err := b.createJob(ctx, job, gaps, MaxChunksPerJob)
 	return id, err
 }
 
