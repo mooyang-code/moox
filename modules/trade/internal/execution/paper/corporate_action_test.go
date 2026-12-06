@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
+	"github.com/mooyang-code/moox/modules/trade/internal/domain/tradingaccount"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange/ashare"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange/hkex"
@@ -433,7 +434,7 @@ func TestPaperCorporateActionsReverseSplitGuardsActiveSellReservation(t *testing
 		PrevClose: shared.MustDecimal("10.00"), ExRefPrice: shared.MustDecimal("20.00"),
 		AdjustedAt: beijingTime("2026-12-02 09:35:00"),
 	})
-	require.ErrorIs(t, err, store.ErrPaperCorporateActionReserved)
+	require.ErrorIs(t, err, tradingaccount.ErrPaperCorporateActionReserved)
 	require.False(t, applied)
 
 	// 取消冻结卖单后（reserved=0），允许缩股至 500，且总成本不变（均价翻倍）。

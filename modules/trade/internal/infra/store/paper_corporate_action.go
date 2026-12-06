@@ -3,18 +3,15 @@ package store
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
+	"github.com/mooyang-code/moox/modules/trade/internal/domain/tradingaccount"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 )
-
-// ErrPaperCorporateActionReserved 表示反向拆股/缩股会导致持仓余额低于活跃卖单冻结量，暂不调整。
-var ErrPaperCorporateActionReserved = errors.New("模拟盘除权除息缩股受活跃卖单冻结限制")
 
 var shanghaiTZ = time.FixedZone("CST", 8*3600)
 
@@ -62,9 +59,8 @@ func (s *Store) LatestPaperCorporateActionDates(ctx context.Context, spaceID, tr
 	return out, nil
 }
 
-// PaperOpeningEquityHoldings 还原账户在 tradeDate（YYYY-MM-DD，北京时间）开盘前的股票过夜持仓：
-// openingQty = currentTotal - todayBought + todaySold。
-// 即使盘中兜底前已将某只股票部分卖出甚至清仓，也能还原其开盘前应享除权红利的股数；当日除权后新买股数则自动排除。
+// PaperOpeningEquityHoldings 还原账户在 tradeDate（YYYY-MM-DD，北京时间）开盘前的股票过夜持仓，
+// 还原口径见 tradingaccount.PaperOpeningQuantity；只返回过夜持仓为正的股票。
 func (s *Store) PaperOpeningEquityHoldings(ctx context.Context, spaceID, tradingAccountID, tradeDate string) (map[string]shared.Decimal, error) {
 	dayStartMS, err := shanghaiDayStartMilli(tradeDate)
 	if err != nil {
@@ -97,7 +93,7 @@ func (s *Store) PaperOpeningEquityHoldings(ctx context.Context, spaceID, trading
 			}
 		}
 		for symbol := range seen {
-			opening := snap.Totals[symbol].Sub(bought[symbol]).Add(sold[symbol])
+			opening := tradingaccount.PaperOpeningQuantity(snap.Totals[symbol], bought[symbol], sold[symbol])
 			if opening.Cmp(shared.Zero()) > 0 {
 				holdings[symbol] = opening
 			}
@@ -109,11 +105,10 @@ func (s *Store) PaperOpeningEquityHoldings(ctx context.Context, spaceID, trading
 
 // ApplyPaperCorporateAction 在单个事务里执行一只 A 股模拟盘持仓的除权除息调整：
 //   - 校验 TradeDate、PrevCloseDate（YYYY-MM-DD 且 PrevCloseDate < TradeDate）；
-//   - 核对表内该标的最大已调交易日 lastTradeDate：若 TradeDate <= lastTradeDate（同日防重复）
-//     或 PrevCloseDate < lastTradeDate（停牌间隙或日线接口滞后返回了上次除权前的旧日线），幂等返回 applied=false；
-//   - 按 openingQty = currentTotal - todayBought + todaySold 精确还原开盘前过夜持仓，
-//     计算 delta = floor(openingQty * PrevClose / ExRefPrice) - openingQty；delta 为 0 时不落表；
-//   - 缩股（delta < 0）时严守 afterTotal >= reserved（活跃卖单冻结量），避免产生负余额；
+//   - 核对表内该标的最大已调交易日，判重复的口径见 tradingaccount.PaperCorporateActionAdjustedBefore，
+//     已调过的幂等返回 applied=false；
+//   - 还原开盘前过夜持仓、算调整量、守住活跃卖单冻结量的规则都在 tradingaccount.PlanPaperCorporateAction，
+//     算出不用调整时不落表；
 //   - 同一事务内插入 t_paper_corporate_actions、更新 t_paper_asset_balances.c_total，
 //     并按实际生效变动量同步更新 t_account_instrument_summaries.c_quantity（总成本 c_cost 不动）；
 //   - 同一事务内把所属组合当前未过期目标里这只标的的目标数量同步乘以 PrevClose/ExRefPrice（见 scaleTargetsForPaperCorporateAction）。
@@ -153,8 +148,7 @@ func (s *Store) ApplyPaperCorporateAction(ctx context.Context, req PaperCorporat
 		if err := tx.db.Raw(queryLatestPaperCorporateActionDateForInstrument, req.SpaceID, req.TradingAccountID, req.InstrumentID).Scan(&lastTradeDate).Error; err != nil {
 			return err
 		}
-		// 同日已调或前收日线早于上次除权日（停牌间隙/接口滞后）一律拒绝重复调整。
-		if lastTradeDate != "" && (req.TradeDate <= lastTradeDate || req.PrevCloseDate < lastTradeDate) {
+		if tradingaccount.PaperCorporateActionAdjustedBefore(req.TradeDate, req.PrevCloseDate, lastTradeDate) {
 			return nil
 		}
 		snap, err := tx.GetPaperBalanceSnapshot(req.SpaceID, req.TradingAccountID)
@@ -167,23 +161,22 @@ func (s *Store) ApplyPaperCorporateAction(ctx context.Context, req PaperCorporat
 		if err != nil {
 			return err
 		}
-		openingQty := currentTotal.Sub(bought[req.InstrumentID]).Add(sold[req.InstrumentID])
-		if openingQty.Cmp(shared.Zero()) <= 0 {
+		plan, err := tradingaccount.PlanPaperCorporateAction(tradingaccount.PaperCorporateActionInput{
+			InstrumentID: req.InstrumentID,
+			CurrentTotal: currentTotal,
+			Reserved:     reserved,
+			TodayBought:  bought[req.InstrumentID],
+			TodaySold:    sold[req.InstrumentID],
+			PrevClose:    req.PrevClose,
+			ExRefPrice:   req.ExRefPrice,
+		})
+		if err != nil {
+			return err
+		}
+		if !plan.Adjust {
 			return nil
 		}
-		adjustedOpening := shared.FloorToStep(openingQty.Mul(req.PrevClose).Div(req.ExRefPrice), shared.MustDecimal("1"))
-		delta := adjustedOpening.Sub(openingQty)
-		if delta.IsZero() {
-			return nil
-		}
-		afterTotal := currentTotal.Add(delta)
-		if delta.IsNegative() && afterTotal.Cmp(reserved) < 0 {
-			return fmt.Errorf("%w: symbol=%s after=%s reserved=%s", ErrPaperCorporateActionReserved, req.InstrumentID, afterTotal.String(), reserved.String())
-		}
-		if afterTotal.IsNegative() {
-			return fmt.Errorf("%w: symbol=%s after=%s", ErrPaperCorporateActionReserved, req.InstrumentID, afterTotal.String())
-		}
-		effectiveDelta := afterTotal.Sub(currentTotal)
+		afterTotal, effectiveDelta := plan.AfterTotal, plan.Delta
 		candidate := PaperCorporateActionRecord{
 			SpaceID:          req.SpaceID,
 			TradingAccountID: req.TradingAccountID,

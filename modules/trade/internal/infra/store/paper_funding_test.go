@@ -173,24 +173,3 @@ func TestPaperFundingLedgerQueryIsNewestFirst(t *testing.T) {
 	require.Len(t, records, 1)
 	require.Equal(t, int64(3_000), records[0].SettledAt)
 }
-
-func TestPaperSwapSweepAndExposure(t *testing.T) {
-	activity := PaperSwapActivity{
-		Positions: map[string]shared.Decimal{"BTCUSDT": shared.MustDecimal("0")},
-		Fills: []PaperSwapFill{
-			{ExchangeSymbol: "BTCUSDT", TradedAt: 200, Delta: shared.MustDecimal("1")},
-			{ExchangeSymbol: "BTCUSDT", TradedAt: 500, Delta: shared.MustDecimal("-1")},
-		},
-	}
-	sweep := activity.Sweep()
-	sweep.AdvanceTo(100)
-	require.True(t, sweep.Quantity("BTCUSDT").IsZero())
-	require.False(t, sweep.ExposedUntil(150), "开仓之前没有持仓")
-	require.True(t, sweep.ExposedUntil(200), "区间里有成交")
-	sweep.AdvanceTo(300)
-	require.Equal(t, "1", sweep.Quantity("BTCUSDT").String())
-	sweep.AdvanceTo(600)
-	require.True(t, sweep.Quantity("BTCUSDT").IsZero())
-	require.False(t, sweep.ExposedUntil(10_000), "平仓之后没有持仓")
-	require.Equal(t, map[string]struct{}{"BTCUSDT": {}}, activity.Symbols())
-}

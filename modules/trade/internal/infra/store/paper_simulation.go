@@ -10,27 +10,12 @@ import (
 )
 
 // ClosePaperAccount 原子关停一个模拟盘执行账户：撤消全部未结订单、刷新关闭后余额快照并停用账户。
-// 账户必须先移出组合才能停用（与实盘停用语义一致）。
-func (tx *Tx) ClosePaperAccount(spaceID, tradingAccountID string, now time.Time) error {
+// 调用方（application/account）负责校验账户是模拟盘账户、且已经移出组合账户。
+func (tx *Tx) ClosePaperAccount(account TradingAccountRecord, now time.Time) error {
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
-	account, err := tx.GetTradingAccount(spaceID, tradingAccountID)
-	if err != nil {
-		return err
-	}
-	if account.ExecutionMode != "PAPER" {
-		return fmt.Errorf("%w: only PAPER accounts can be closed by paper lifecycle", ErrInvalidRecord)
-	}
-	var membershipCount int64
-	if err := tx.db.Table("t_logical_account_members").
-		Where("c_space_id = ? AND c_trading_account_id = ?", spaceID, tradingAccountID).
-		Count(&membershipCount).Error; err != nil {
-		return err
-	}
-	if membershipCount > 0 {
-		return fmt.Errorf("%w: paper account is still in a logical account", ErrConflict)
-	}
+	spaceID, tradingAccountID := account.SpaceID, account.TradingAccountID
 	orders, err := tx.listOpenOrdersForAccount(spaceID, tradingAccountID)
 	if err != nil {
 		return err
@@ -42,9 +27,7 @@ func (tx *Tx) ClosePaperAccount(spaceID, tradingAccountID string, now time.Time)
 				return err
 			}
 		default:
-			// Closing is terminal for a Paper account. Orders that are still in
-			// submission/cancel handshakes are canceled and their reservation is
-			// released rather than being retried through an exchange adapter.
+			// 关户对模拟账户是终态：还在提交、撤单握手中的订单直接撤掉并释放预留，不再交给场所适配器重试。
 			result := tx.db.Exec(execCancelClosedPaperOrder,
 				string(orderdomain.RejectCodePaperClosed), "模拟账户已关闭", now.UTC().UnixMilli(),
 				current.SpaceID, current.OrderID, current.Version,
