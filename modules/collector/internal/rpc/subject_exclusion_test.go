@@ -2,29 +2,31 @@ package rpc
 
 import (
 	"context"
-	"errors"
 	"testing"
 	"time"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/fetchplan"
 	pb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
+	"github.com/mooyang-code/moox/packages/report/logsink"
+	"github.com/mooyang-code/moox/packages/tracecontext/tracetest"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap/zaptest/observer"
 )
 
-type recordedActivity struct {
-	entries []fetchplan.ActivityEntry
-	err     error
+// exclusionEvents 返回观察到的采集名单变化事件（消息，按写出顺序）。
+func exclusionEvents(logs *observer.ObservedLogs) []string {
+	var messages []string
+	for _, entry := range logs.All() {
+		if values := tracetest.Values(entry, logsink.EventField); len(values) == 1 && values[0] == fetchplan.EventSubjectChange {
+			messages = append(messages, entry.Message)
+		}
+	}
+	return messages
 }
 
-func (r *recordedActivity) AppendActivityLogs(_ context.Context, _ string, entries []fetchplan.ActivityEntry) error {
-	r.entries = append(r.entries, entries...)
-	return r.err
-}
-
-func TestSubjectExclusionsSetListClearAndLogActivity(t *testing.T) {
+func TestSubjectExclusionsSetListClearAndWriteKeyEvents(t *testing.T) {
 	service, _ := newReregisterFixture(t)
-	activity := &recordedActivity{}
-	service.SetActivityLogger(activity)
+	logs := tracetest.Observe(t)
 	ctx := context.Background()
 
 	for _, bad := range []*pb.SetSubjectExclusionsReq{
@@ -47,27 +49,26 @@ func TestSubjectExclusionsSetListClearAndLogActivity(t *testing.T) {
 	require.Equal(t, "swap", rsp.GetExclusions()[0].GetMarketType())
 	require.Equal(t, "moox-cli", rsp.GetExclusions()[0].GetOperator())
 	require.Equal(t, expires, rsp.GetExclusions()[0].GetExpiresAt())
-	require.Len(t, activity.entries, 1)
-	require.Equal(t, "collector.subject_change", activity.entries[0].Category)
-	require.Contains(t, activity.entries[0].Title, "排除 2 个标的")
+	events := exclusionEvents(logs)
+	require.Len(t, events, 1)
+	require.Contains(t, events[0], "排除 2 个标的")
 
 	listed, err := service.ListSubjectExclusions(ctx, &pb.ListSubjectExclusionsReq{SpaceId: "crypto"})
 	require.NoError(t, err)
 	require.Len(t, listed.GetExclusions(), 2)
 
-	// 活动日志写入失败不影响排除生效。
-	activity.err = errors.New("admin down")
 	cleared, err := service.ClearSubjectExclusions(ctx, &pb.ClearSubjectExclusionsReq{SpaceId: "crypto", SubjectIds: []string{"btc-usdt"}, Operator: "moox-cli"})
 	require.NoError(t, err)
 	require.Equal(t, pb.ErrorCode_SUCCESS, cleared.GetRetInfo().GetCode())
 	require.EqualValues(t, 1, cleared.GetRemoved())
-	require.Len(t, activity.entries, 2)
-	require.Contains(t, activity.entries[1].Title, "解除排除")
+	events = exclusionEvents(logs)
+	require.Len(t, events, 2)
+	require.Contains(t, events[1], "解除排除")
 	listed, _ = service.ListSubjectExclusions(ctx, &pb.ListSubjectExclusionsReq{SpaceId: "crypto"})
 	require.Len(t, listed.GetExclusions(), 1)
 
-	// 没有可移除的不写日志。
+	// 没有可移除的不写事件。
 	cleared, _ = service.ClearSubjectExclusions(ctx, &pb.ClearSubjectExclusionsReq{SpaceId: "crypto", SubjectIds: []string{"btc-usdt"}})
 	require.Zero(t, cleared.GetRemoved())
-	require.Len(t, activity.entries, 2)
+	require.Len(t, exclusionEvents(logs), 2)
 }

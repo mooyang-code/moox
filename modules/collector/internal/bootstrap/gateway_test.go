@@ -7,7 +7,6 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/pem"
-	"errors"
 	"fmt"
 	"math/big"
 	"net"
@@ -20,7 +19,6 @@ import (
 	"time"
 
 	adminpb "github.com/mooyang-code/moox/modules/admin/proto/admingen"
-	"github.com/mooyang-code/moox/modules/collector/internal/adminrpc"
 	"github.com/mooyang-code/moox/modules/collector/internal/cloud"
 	"github.com/mooyang-code/moox/modules/collector/internal/storageio"
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
@@ -42,7 +40,6 @@ import (
 // collectorGatewayWire 同时充当本机网关的目录服务与本机上的 Storage、Admin 服务：采集器和它们同机，直连各自的服务端口。
 type collectorGatewayWire struct {
 	adminpb.UnimplementedSecretMgr
-	adminpb.UnimplementedActivityLog
 	storagepb.UnimplementedMetadata
 	storagepb.UnimplementedPrimaryStore
 	directorypb.UnimplementedDirectory
@@ -65,8 +62,8 @@ func (w *collectorGatewayWire) GetDirectory(_ context.Context, req *directorypb.
 	return rsp, nil
 }
 
-// verify 核对本机直连的请求：不带任何签名头，调用元数据照常带到。
-func (w *collectorGatewayWire) verify(ctx context.Context, service, method string, _ proto.Message) error {
+// verify 核对本机直连的请求：不带任何签名头。
+func (w *collectorGatewayWire) verify(ctx context.Context, _, method string, _ proto.Message) error {
 	headers := http.Header{}
 	for key, value := range codec.Message(ctx).ServerMetaData() {
 		headers.Set(key, string(value))
@@ -75,9 +72,6 @@ func (w *collectorGatewayWire) verify(ctx context.Context, service, method strin
 		if strings.HasPrefix(strings.ToLower(name), "x-moox-") {
 			return fmt.Errorf("direct local call carries signature header %s", name)
 		}
-	}
-	if service == "trpc.moox.admin.ActivityLog" && headers.Get("X-Space-Id") != "crypto" {
-		return errors.New("activity log space metadata changed")
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -236,7 +230,7 @@ func TestCollectorGatewayUsesDeploymentIdentityForAllStorageCapabilities(t *test
 	catalog, err := servicecatalog.LoadEmbedded()
 	require.NoError(t, err)
 	servicePorts := map[int]bool{}
-	for _, path := range []string{"trpc.moox.storage.Metadata", "trpc.moox.storage.PrimaryStore", "trpc.moox.storage.DataView", "trpc.moox.ops.SecretMgr", "trpc.moox.admin.ActivityLog"} {
+	for _, path := range []string{"trpc.moox.storage.Metadata", "trpc.moox.storage.PrimaryStore", "trpc.moox.storage.DataView", "trpc.moox.ops.SecretMgr"} {
 		spec, ok := catalog.Service(path)
 		require.True(t, ok, path)
 		servicePorts[spec.Port] = true
@@ -254,7 +248,6 @@ func TestCollectorGatewayUsesDeploymentIdentityForAllStorageCapabilities(t *test
 	storagepb.RegisterPrimaryStoreService(svc, wire)
 	storagepb.RegisterDataViewService(svc, &collectorDataViewWire{wire: wire})
 	adminpb.RegisterSecretMgrService(svc, wire)
-	adminpb.RegisterActivityLogService(svc, wire)
 	directorypb.RegisterDirectoryService(svc, wire)
 	go func() { _ = svc.Serve() }()
 	t.Cleanup(func() { _ = svc.Close(nil) })
@@ -346,11 +339,8 @@ func TestCollectorGatewayUsesDeploymentIdentityForAllStorageCapabilities(t *test
 	credential, err := (&cloud.GatewayCredentials{Gateway: gateway}).Resolve(t.Context(), store.CloudAccount{AccountID: "account-a", Provider: "tencent", CredentialSecretID: "secret-1"})
 	require.NoError(t, err)
 	require.Equal(t, cloud.Credential{AccountID: "account-a", SecretID: "AKID-fixture", SecretKey: "fixture-secret-value"}, credential)
-	// 活动日志带上空间元数据。
-	require.NoError(t, adminrpc.New(gateway).AppendActivityLogs(t.Context(), "crypto", []adminrpc.ActivityEntry{{SpaceID: "crypto", Source: "collector", Title: "t"}}))
 	wire.mu.Lock()
 	require.Equal(t, 1, wire.calls["GetCloudCredential"])
-	require.Equal(t, 1, wire.calls["AppendActivityLogs"])
 	wire.mu.Unlock()
 	for port := range servicePorts {
 		_, ok := dialed.Load(port)
@@ -372,11 +362,4 @@ func (w *collectorGatewayWire) GetCloudCredential(ctx context.Context, req *admi
 		return nil, err
 	}
 	return &adminpb.GetCloudCredentialRsp{RetInfo: &adminpb.RetInfo{}, Credential: &adminpb.CloudCredential{SecretId: req.GetSecretId(), KeyId: "AKID-fixture", SecretValue: "fixture-secret-value"}}, nil
-}
-
-func (w *collectorGatewayWire) AppendActivityLogs(ctx context.Context, req *adminpb.AppendActivityLogsReq) (*adminpb.AppendActivityLogsRsp, error) {
-	if err := w.verify(ctx, "trpc.moox.admin.ActivityLog", "AppendActivityLogs", req); err != nil {
-		return nil, err
-	}
-	return &adminpb.AppendActivityLogsRsp{RetInfo: &adminpb.RetInfo{}}, nil
 }
