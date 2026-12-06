@@ -145,6 +145,19 @@ func TestNormalizeBarsRejectsOutOfOrderBars(t *testing.T) {
 	require.ErrorIs(t, err, marketdata.ErrProtocol)
 }
 
+// 通达信偶有成交额为负的根：2026-12-06 实测 00001 在 2026-12-01 15:35 那根量 0、额 -3038784，价格与东方财富一致
+// （东方财富这根 4.9 万股、328.5 万港元）。行保留、成交额记 0，不按脏数据报错。
+func TestNormalizeBarsWritesNegativeAmountAsZero(t *testing.T) {
+	bar := tdxwire.Bar{Time: hkt("2026-12-01", "15:35"), Open: 67, High: 67.0999984741211, Low: 67, Close: 67.05000305175781, Amount: -3038784}
+	rows, err := normalizeBars(sessionClock(t), hkLocation(t), "00001.XHKG", "00001", []tdxwire.Bar{bar}, hkt("2026-12-02", "00:00").UTC(), "negative")
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, hkt("2026-12-01", "15:30").UTC(), rows[0].BarStart)
+	require.Equal(t, 67.05, rows[0].Close)
+	require.Zero(t, rows[0].Volume)
+	require.Zero(t, rows[0].Amount)
+}
+
 // testdata/mac_5m_00016_20261204.hex 是 2026-12-06（周日）从 116.205.135.205:7727 取回的 00016 最新 700 根 5m
 // （偏移 0）的响应 body：2026-11-20 收盘标签 11:45 到 2026-12-04 16:00，每天 66 根，时间与东方财富逐根对齐。
 func TestRecordedMACBarsFollowTheHKSession(t *testing.T) {
