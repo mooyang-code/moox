@@ -46,7 +46,8 @@ func TestFetchFieldsEffectiveDateBoundariesAndSingleFetchCache(t *testing.T) {
 	require.Equal(t, marketdata.FieldTypeInt, specs[0].Type)
 	require.Equal(t, FieldMoneyReportMonth, specs[0].ID)
 
-	// 并发多只标的请求，仅发 1 次 HTTP
+	// 全市场数据由管线在批次开始时取一次；之后并发多只标的只读这一份，不再发请求
+	require.NoError(t, provider.PrepareBatch(context.Background()))
 	subjects := []string{"600519.XSHG", "000001.XSHE", "300750.XSHE"}
 	results := make([]map[time.Time]map[string]marketdata.FieldValue, len(subjects))
 	var wg sync.WaitGroup
@@ -129,7 +130,8 @@ func TestFetchFieldsEffectiveDateBoundariesAndSingleFetchCache(t *testing.T) {
 	require.Equal(t, int32(1), hits.Load())
 }
 
-func TestFetchFieldsBJAndCanceledContext(t *testing.T) {
+// 北交所标的不请求、不出值；批次开始取数被取消时，这一批这些字段整批取不到。
+func TestFetchFieldsBJAndCanceledBatch(t *testing.T) {
 	var hits atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		hits.Add(1)
@@ -137,7 +139,22 @@ func TestFetchFieldsBJAndCanceledContext(t *testing.T) {
 	}))
 	defer server.Close()
 
+	// 批次开始取数被取消：PrepareBatch 报错，这一批的 FetchFields 都取不到值。
+	canceledBatch := New(Config{BaseURL: server.URL, HTTPClient: server.Client()})
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	require.Error(t, canceledBatch.PrepareBatch(canceled))
+	_, err := canceledBatch.FetchFields(context.Background(), marketdata.FieldRequest{
+		SubjectID: "600519.XSHG",
+		Frequency: "1d",
+		Start:     utcDay(2026, 11, 16),
+		End:       utcDay(2026, 11, 17),
+	})
+	require.Error(t, err)
+
 	provider := New(Config{BaseURL: server.URL, HTTPClient: server.Client()})
+	require.NoError(t, provider.PrepareBatch(context.Background()))
+	hitsAfterPrepare := hits.Load()
 
 	// 北交所标的直接留空且不请求 HTTP
 	bj, err := provider.FetchFields(context.Background(), marketdata.FieldRequest{
@@ -148,18 +165,6 @@ func TestFetchFieldsBJAndCanceledContext(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Nil(t, bj)
-	require.Equal(t, int32(0), hits.Load())
-
-	// 调用方 ctx 取消时不缓存失败，下一个标的仍能成功拉取
-	canceled, cancel := context.WithCancel(context.Background())
-	cancel()
-	_, err = provider.FetchFields(canceled, marketdata.FieldRequest{
-		SubjectID: "600519.XSHG",
-		Frequency: "1d",
-		Start:     utcDay(2026, 11, 16),
-		End:       utcDay(2026, 11, 17),
-	})
-	require.Error(t, err)
 
 	got, err := provider.FetchFields(context.Background(), marketdata.FieldRequest{
 		SubjectID: "000001.XSHE",
@@ -169,7 +174,7 @@ func TestFetchFieldsBJAndCanceledContext(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, int64(202610), got[utcDay(2026, 11, 16)][FieldMoneyReportMonth].Int)
-	require.Equal(t, int32(1), hits.Load())
+	require.Equal(t, hitsAfterPrepare, hits.Load(), "取各标的的字段不再发请求")
 }
 
 func TestFetchFieldsStructuralErrors(t *testing.T) {
@@ -202,17 +207,20 @@ func TestFetchFieldsStructuralErrors(t *testing.T) {
 			defer server.Close()
 
 			provider := New(Config{BaseURL: server.URL, HTTPClient: server.Client()})
+			err := provider.PrepareBatch(context.Background())
+			require.Error(t, err)
+			require.True(t, errors.Is(err, tc.wantErr), "got=%v want=%v", err, tc.wantErr)
+			// 批次开始时就取不到，这一批后面每只标的都直接报错，不再重复请求。
 			for range 2 {
-				_, err := provider.FetchFields(context.Background(), marketdata.FieldRequest{
+				_, fetchErr := provider.FetchFields(context.Background(), marketdata.FieldRequest{
 					SubjectID: "600519.XSHG",
 					Frequency: "1d",
 					Start:     utcDay(2026, 11, 16),
 					End:       utcDay(2026, 11, 17),
 				})
-				require.Error(t, err)
-				require.True(t, errors.Is(err, tc.wantErr), "got=%v want=%v", err, tc.wantErr)
+				require.Error(t, fetchErr)
 			}
-			require.Equal(t, int32(1), hits.Load(), "结构性失败后同一实例内缓存错误不再重复请求")
+			require.Equal(t, int32(1), hits.Load(), "一个批次只请求一次")
 		})
 	}
 }
@@ -226,6 +234,7 @@ func TestFetchFieldsSkipsUnpublishedPlaceholderMonth(t *testing.T) {
 	defer server.Close()
 
 	provider := New(Config{BaseURL: server.URL, HTTPClient: server.Client()})
+	require.NoError(t, provider.PrepareBatch(context.Background()))
 	got, err := provider.FetchFields(context.Background(), marketdata.FieldRequest{
 		SubjectID: "600519.XSHG",
 		Frequency: "1d",

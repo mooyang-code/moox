@@ -2,7 +2,7 @@
 //
 // 接口不含真实发布日（REPORT_DATE 固定为统计月 1 日）。为防止前视偏差，统一约定每期自统计月次月 16 日起生效
 // （例如 2026-10 自 2026-11-16 起生效，2025-12 自 2026-01-16 起生效），按生效日二分查找最新已生效统计期写入每个交易日。
-// 每个函数实例内按 sync.Mutex + loaded 仅发 1 次 HTTP 请求，供本批次全部沪深股票复用。
+// 接口是全市场一份、与标的无关：管线在每个批次开始时调一次 PrepareBatch 取下来，批次里全部沪深股票复用这一份。
 package eastmoneymacro
 
 import (
@@ -16,7 +16,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
@@ -49,11 +48,8 @@ type Provider struct {
 	baseURL string
 	http    *commonsrc.FieldHTTP
 
-	// 一个实例（一次函数调用）内接口只请求一次，供本批次全部沪深股票复用；下载失败也记下来。
-	mu      sync.Mutex
-	loaded  bool
+	// periods 是这一批的月度货币供应量，由 PrepareBatch 在批次开始时写一次，之后只读（并发的 FetchFields 都在它之后）。
 	periods []periodRecord
-	loadErr error
 }
 
 func New(cfg Config) *Provider {
@@ -96,9 +92,9 @@ func (p *Provider) FetchFields(ctx context.Context, req marketdata.FieldRequest)
 	if _, ok := commonsrc.FieldSymbol(req.SubjectID); !ok || !req.End.After(req.Start) {
 		return nil, nil
 	}
-	periods, err := p.load(ctx)
-	if err != nil {
-		return nil, err
+	periods := p.periods
+	if len(periods) == 0 {
+		return nil, fmt.Errorf("取东方财富货币供应量：批次开始时没有取到全市场数据")
 	}
 	values := make(map[time.Time]map[string]marketdata.FieldValue)
 	for _, day := range commonsrc.DayKeys(req.Start, req.End) {
@@ -115,19 +111,14 @@ func (p *Provider) FetchFields(ctx context.Context, req marketdata.FieldRequest)
 	return values, nil
 }
 
-func (p *Provider) load(ctx context.Context) ([]periodRecord, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.loaded {
-		return p.periods, p.loadErr
-	}
+// PrepareBatch 取这一批的月度货币供应量（见 marketdata.BatchFieldSource）：全市场一份，一个批次只请求一次。
+func (p *Provider) PrepareBatch(ctx context.Context) error {
 	periods, err := p.download(ctx)
-	if err != nil && ctx.Err() != nil {
-		// 当前标的上下文已撤销（例如其 K 线失败），不把这次取消缓存给后续标的。
-		return nil, err
+	if err != nil {
+		return err
 	}
-	p.loaded, p.periods, p.loadErr = true, periods, err
-	return periods, err
+	p.periods = periods
+	return nil
 }
 
 func (p *Provider) download(ctx context.Context) ([]periodRecord, error) {

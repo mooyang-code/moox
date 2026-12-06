@@ -17,8 +17,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
@@ -66,22 +64,22 @@ type Provider struct {
 	sinaHTTP      *commonsrc.FieldHTTP
 	maxPages      int
 
-	// 巨潮股票列表对照每个实例只拉取一次；单标的 ctx 取消不污染缓存。
-	orgMu     sync.Mutex
-	orgLoaded bool
+	// 巨潮股票列表对照是全市场一份：由 PrepareBatch 在批次开始时取一次，之后只读（并发的 FetchFields 都在它之后）。
+	// 取不到也记下来：这一批后面的股票直接走新浪备源，不再每只各等一次超时。
 	orgByCode map[string]string
 	orgErr    error
 
-	// primaryFailures 是巨潮查询连续失败的次数（成功一次清零）。到 primaryFailureLimit 后本实例后面的股票直接走新浪：
+	// primaryBreaker 是主源（巨潮）这条腿的熔断：连续失败到阈值后这一批不再试主源，直接走新浪。
 	// 巨潮整体无响应时每只都先等满超时再回落，60 秒的实时批次只能走完一半，其余整行不写。
-	primaryFailures atomic.Int32
+	// 不只看 HTTP 结果：巨潮限流时会回 200 加一段非 JSON，失败落在解析上，所以在 fetchPrimary 这一层上报结果。
+	primaryBreaker *marketdata.InvocationBreakerSession
 }
 
-// primaryFailureLimit 是巨潮查询连续失败多少次后本实例不再试主源。
-const primaryFailureLimit = 3
+// primaryLeg 是熔断里主源这条腿的名字。
+const primaryLeg = "cninfo"
 
-// errPrimarySkipped 表示巨潮已连续失败、本实例不再试主源，直接走新浪备源。
-var errPrimarySkipped = errors.New("巨潮已连续失败，本实例直接用新浪备源")
+// errPrimarySkipped 表示巨潮已连续失败、这一批不再试主源，直接走新浪备源。
+var errPrimarySkipped = errors.New("巨潮已连续失败，本批次直接用新浪备源")
 
 func New(cfg Config) *Provider {
 	if cfg.CNINFOBaseURL == "" {
@@ -100,12 +98,15 @@ func New(cfg Config) *Provider {
 	if maxPages <= 0 {
 		maxPages = defaultMaxPages
 	}
+	// 熔断阈值取并发名额（不低于 3）：阈值同时是在途上限，比并发还小会白白把巨潮的并发压下来。
+	policy := cfg.RateLimit.WithDefaults(fallback)
 	return &Provider{
-		cninfoBaseURL: strings.TrimRight(cfg.CNINFOBaseURL, "/"),
-		sinaBaseURL:   strings.TrimRight(cfg.SinaBaseURL, "/"),
-		cninfoHTTP:    commonsrc.NewFieldHTTP(cfg.HTTPClient, cfg.RateLimit, fallback, 8<<20).WithHeaders(cninfoHeaders),
-		sinaHTTP:      commonsrc.NewFieldHTTP(cfg.HTTPClient, cfg.RateLimit, fallback, 4<<20).WithHeaders(commonsrc.SinaHeaders()),
-		maxPages:      maxPages,
+		cninfoBaseURL:  strings.TrimRight(cfg.CNINFOBaseURL, "/"),
+		sinaBaseURL:    strings.TrimRight(cfg.SinaBaseURL, "/"),
+		cninfoHTTP:     commonsrc.NewFieldHTTP(cfg.HTTPClient, cfg.RateLimit, fallback, 8<<20).WithHeaders(cninfoHeaders),
+		sinaHTTP:       commonsrc.NewFieldHTTP(cfg.HTTPClient, cfg.RateLimit, fallback, 4<<20).WithHeaders(commonsrc.SinaHeaders()),
+		maxPages:       maxPages,
+		primaryBreaker: marketdata.NewInvocationBreaker(max(3, policy.MaxConcurrent)).NewSession(),
 	}
 }
 
@@ -161,14 +162,14 @@ func (p *Provider) FetchFields(ctx context.Context, req marketdata.FieldRequest)
 	}
 	code := symbol[2:]
 	primaryErr := errPrimarySkipped
-	if p.primaryFailures.Load() < primaryFailureLimit {
+	if p.primaryBreaker.Admit(ctx, primaryLeg) {
 		var (
 			items      []noticeItem
 			stockKnown bool
 		)
 		items, stockKnown, primaryErr = p.fetchPrimary(ctx, symbol, code, windowStart, windowEnd)
+		p.primaryBreaker.Observe(primaryLeg, primaryErr)
 		if primaryErr == nil {
-			p.primaryFailures.Store(0)
 			if !stockKnown {
 				// 对照表已成功加载但查无此股：按“来源没有这只股票”处理，不报错、不回落。
 				return nil, nil
@@ -178,7 +179,8 @@ func (p *Provider) FetchFields(ctx context.Context, req marketdata.FieldRequest)
 		if ctx.Err() != nil {
 			return nil, fmt.Errorf("取 %s 公告：%w", req.SubjectID, primaryErr)
 		}
-		p.primaryFailures.Add(1)
+	} else if last := p.primaryBreaker.LastError(primaryLeg); last != nil {
+		primaryErr = last
 	}
 	// 主源失败时回落新浪公告列表页。
 	fallbackItems, fallbackErr := p.fetchSinaFallback(ctx, code, windowStart, windowEnd)
@@ -229,21 +231,12 @@ func noticeWindow(start, end time.Time) (slots []tradingDaySlot, windowStart, wi
 	return slots, windowStart, windowEnd, nil
 }
 
-func (p *Provider) loadOrgIDs(ctx context.Context) (map[string]string, error) {
-	p.orgMu.Lock()
-	defer p.orgMu.Unlock()
-	if p.orgLoaded {
-		return p.orgByCode, p.orgErr
-	}
+// PrepareBatch 取这一批用的巨潮股票对照表（见 marketdata.BatchFieldSource）：全市场一份，一个批次只请求一次。
+// 取不到也返回 nil：这个来源自己能回落到新浪备源，失败记在自己身上，由 FetchFields 决定怎么走。
+func (p *Provider) PrepareBatch(ctx context.Context) error {
 	mapping, err := p.downloadOrgIDs(ctx)
-	if err != nil && ctx.Err() != nil {
-		// 单标的上下文已撤销，不把取消错误缓存给后续标的。
-		return nil, err
-	}
-	// 其余失败缓存到本实例结束：巨潮不可用时后续股票立即走新浪备源，不再每只各等一次超时（实时批次只有不到 60 秒）。
-	// 来源随每次调用（一个采集批次或一个补采分块）新建，下一次调用会重新下载对照表、重新试巨潮。
-	p.orgLoaded, p.orgByCode, p.orgErr = true, mapping, err
-	return mapping, err
+	p.orgByCode, p.orgErr = mapping, err
+	return nil
 }
 
 func (p *Provider) downloadOrgIDs(ctx context.Context) (map[string]string, error) {
@@ -281,11 +274,13 @@ func (p *Provider) downloadOrgIDs(ctx context.Context) (map[string]string, error
 }
 
 func (p *Provider) fetchPrimary(ctx context.Context, symbol, code string, windowStart, windowEnd marketcalendar.CivilDate) ([]noticeItem, bool, error) {
-	orgByCode, err := p.loadOrgIDs(ctx)
-	if err != nil {
-		return nil, false, err
+	if p.orgErr != nil {
+		return nil, false, p.orgErr
 	}
-	orgID, ok := orgByCode[code]
+	if p.orgByCode == nil {
+		return nil, false, fmt.Errorf("批次开始时没有取到巨潮股票对照表")
+	}
+	orgID, ok := p.orgByCode[code]
 	if !ok {
 		return nil, false, nil
 	}

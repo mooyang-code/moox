@@ -123,6 +123,10 @@ func (p *KlinePipeline) Execute(ctx context.Context, req Request) (*BatchComplet
 	}
 	results := make([]domain.ItemResult, len(req.Items))
 	rows := make([]*storagepb.Row, 0, len(req.Items)*MaxRealtimeRows)
+	// 附加字段里全市场一份的那几个来源（大盘资金流、货币供应量、行业分类、巨潮股票对照表）在批次开始时各取一次，
+	// 这一批全部标的复用；取数项等它取完再取自己的字段。
+	realtimeBatch := req.BatchKind == "" || req.BatchKind == domain.BatchKindRealtime
+	fieldLoads := startBatchFields(ctx, realtimeBatch, p.batchFieldSources(req))
 	routerSession := p.Router.NewSession()
 	marketdata.TakeUsedWeight() // 丢弃上一批次残留，批次结束时读到的就是本批次内的最大值
 	timeoutFloor := attemptTimeoutFloor(req.FetchLimits)
@@ -209,12 +213,12 @@ func (p *KlinePipeline) Execute(ctx context.Context, req Request) (*BatchComplet
 			fieldReq := marketdata.FieldRequest{
 				MarketID: marketdata.MarketID(marketID), InstrumentType: instrumentType, SubjectID: item.SubjectID, ProviderSymbol: providerSymbol,
 				Frequency: req.Frequency, Start: coverageStart, End: coverageEnd,
-				Realtime:     req.BatchKind == "" || req.BatchKind == domain.BatchKindRealtime,
+				Realtime:     realtimeBatch,
 				NoticeGroups: selectedNoticeGroups(req, item),
 			}
 			var fieldResult func() fieldOutcome
 			if len(fieldFetches) > 0 && !coverageStart.IsZero() && !coverageEnd.IsZero() {
-				fieldResult = startFields(fieldCtx, fieldReq, fieldFetches)
+				fieldResult = startFields(fieldCtx, fieldReq, fieldFetches, fieldLoads)
 			}
 			fetchStarted := time.Now()
 			trace := &httpclient.Trace{}
@@ -234,7 +238,7 @@ func (p *KlinePipeline) Execute(ctx context.Context, req Request) (*BatchComplet
 			if len(fieldFetches) > 0 {
 				if fieldResult == nil {
 					fieldReq.Start, fieldReq.End = klineSpan(fetched)
-					fieldResult = startFields(fieldCtx, fieldReq, fieldFetches)
+					fieldResult = startFields(fieldCtx, fieldReq, fieldFetches, fieldLoads)
 				}
 				outcome := fieldResult()
 				deriveFields(fetched, outcome.values, fieldFetches)

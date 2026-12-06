@@ -66,6 +66,27 @@ type RateLimitPolicy struct {
 	RequestTimeout    time.Duration
 }
 
+// WithDefaults 返回按 defaults 补齐空项的限速参数：数据源配置文件里没写的项取来源自己写死的默认值。
+// defaults 完整时结果一定通过 Validate。
+func (p RateLimitPolicy) WithDefaults(defaults RateLimitPolicy) RateLimitPolicy {
+	if p.RequestsPerSecond <= 0 || math.IsNaN(p.RequestsPerSecond) || math.IsInf(p.RequestsPerSecond, 0) {
+		p.RequestsPerSecond = defaults.RequestsPerSecond
+	}
+	if p.Burst <= 0 {
+		p.Burst = defaults.Burst
+	}
+	if p.MaxConcurrent <= 0 {
+		p.MaxConcurrent = defaults.MaxConcurrent
+	}
+	if p.Cooldown <= 0 {
+		p.Cooldown = defaults.Cooldown
+	}
+	if p.RequestTimeout <= 0 {
+		p.RequestTimeout = defaults.RequestTimeout
+	}
+	return p
+}
+
 func (p RateLimitPolicy) Validate() error {
 	switch {
 	case math.IsNaN(p.RequestsPerSecond), math.IsInf(p.RequestsPerSecond, 0), p.RequestsPerSecond <= 0:

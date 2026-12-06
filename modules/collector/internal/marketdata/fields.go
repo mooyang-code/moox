@@ -104,6 +104,17 @@ type FieldSource interface {
 	FetchFields(ctx context.Context, req FieldRequest) (map[time.Time]map[string]FieldValue, error)
 }
 
+// BatchFieldSource 是 FieldSource 的可选能力：来源的数据是全市场一份、与标的无关（大盘资金流、货币供应量、行业分类、
+// 巨潮的股票对照表）。管线在每个批次开始时调一次 PrepareBatch 把它取下来，批次里各标的只读这一份，不再每个来源自己
+// 加锁做“第一次用到时取、取完缓存”。
+type BatchFieldSource interface {
+	FieldSource
+	// PrepareBatch 取这一批要用的全市场数据，由管线在批次开始时调一次，调完才会有并发的 FetchFields。
+	// 返回错误表示这个来源这一批取不到数，管线把它提供的字段全部记为取数失败；自己能回落到备源的来源返回 nil，
+	// 把失败记在自己身上（见 cninfonotice）。
+	PrepareBatch(ctx context.Context) error
+}
+
 // FieldDeriver 是 FieldSource 的可选能力：来源的某些字段不单独取数，而是用这一根 K 线与本来源取到的其他字段算出
 // （例如 A 股换手率 = 成交量 ÷ 流通股本）。管线向来源取输入字段（没被选中的输入算完即丢、不写），取完 K 线后逐根算。
 type FieldDeriver interface {
