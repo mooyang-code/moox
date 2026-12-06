@@ -65,7 +65,8 @@ func New(cfg Config) *Provider {
 		"Referer":    "https://vip.stock.finance.sina.com.cn/",
 		"Accept":     "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
 	}
-	sinaHTTP := commonsrc.NewFieldHTTP(cfg.HTTPClient, cfg.RateLimit, fallback, 4<<20).WithHeaders(sinaHeaders)
+	// 新浪股本变动历史页的地址里带股票代码：404 是“新浪没有这只股票”，这只股票取不到历史股本（照旧报错），但这条腿不算故障。
+	sinaHTTP := commonsrc.NewFieldHTTP(cfg.HTTPClient, cfg.RateLimit, fallback, 4<<20).WithHeaders(sinaHeaders).WithSubjectNotFound()
 	return &Provider{
 		baseURL:     strings.TrimRight(cfg.BaseURL, "/"),
 		sinaBaseURL: strings.TrimRight(cfg.SinaBaseURL, "/"),
@@ -239,13 +240,10 @@ func (p *Provider) FetchFields(ctx context.Context, req marketdata.FieldRequest)
 		"filter": {`(SECURITY_CODE="` + symbol[2:] + `")`},
 		"p":      {"1"}, "ps": {"50"}, "source": {"SELECT_SECURITIES"}, "client": {"WEB"},
 	}
-	body, found, err := p.http.Get(ctx, p.baseURL+"/dataapi/xuangu/list?"+query.Encode())
+	// 接口地址是固定的，股票代码在参数里；查不到股票时返回的是 200，404 说明接口本身不可用（由 FieldHTTP 按错误计入熔断）。
+	body, err := p.http.Get(ctx, p.baseURL+"/dataapi/xuangu/list?"+query.Encode())
 	if err != nil {
 		return nil, fmt.Errorf("取 %s 股本：%w", req.SubjectID, err)
-	}
-	if !found {
-		// 接口地址是固定的，股票代码在参数里；查不到股票时返回的是 200。404 说明接口本身不可用。
-		return nil, fmt.Errorf("取 %s 股本：%w: status=404", req.SubjectID, marketdata.ErrHTTPStatus)
 	}
 	item, err := parseRecord(body)
 	if err != nil {

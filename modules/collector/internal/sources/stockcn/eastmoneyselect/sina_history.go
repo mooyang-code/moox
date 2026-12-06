@@ -67,12 +67,9 @@ func extractMainHistoryTable(text string) (string, error) {
 
 func (p *Provider) fetchSinaShareHistory(ctx context.Context, code, stockType string) ([]shareChange, error) {
 	url := fmt.Sprintf("%s/corp/go.php/vCI_StockStructureHistory/stockid/%s/stocktype/%s.phtml", p.sinaBaseURL, code, stockType)
-	body, found, err := p.sinaHTTP.Get(ctx, url)
+	body, err := p.sinaHTTP.Get(ctx, url)
 	if err != nil {
 		return nil, fmt.Errorf("取 %s 历史股本（%s）：%w", code, stockType, err)
-	}
-	if !found {
-		return nil, fmt.Errorf("取 %s 历史股本（%s）：%w: status=404", code, stockType, marketdata.ErrHTTPStatus)
 	}
 	changes, err := parseSinaShareHistory(body)
 	if err != nil {

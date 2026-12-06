@@ -117,12 +117,9 @@ func (p *Provider) FetchFields(ctx context.Context, req marketdata.FieldRequest)
 	for page := 1; page <= p.maxPages; page++ {
 		endpoint := fmt.Sprintf("%s/quotes_service/api/json_v2.php/MoneyFlow.ssl_qsfx_lscjfb?page=%d&num=%d&sort=opendate&asc=0&daima=%s",
 			p.baseURL, page, num, symbol)
-		body, found, err := p.http.Get(ctx, endpoint)
+		body, err := p.http.Get(ctx, endpoint)
 		if err != nil {
 			return nil, fmt.Errorf("取 %s 个股资金流：%w", req.SubjectID, err)
-		}
-		if !found {
-			return nil, fmt.Errorf("取 %s 个股资金流：%w: status=404", req.SubjectID, marketdata.ErrHTTPStatus)
 		}
 		rows, err := parseMoneyFlow(body)
 		if err != nil {

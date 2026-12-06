@@ -40,10 +40,12 @@ func TestMarketFilesAreEmbedded(t *testing.T) {
 	providers, err := LoadSourceRuntimes(route)
 	require.NoError(t, err)
 	require.Contains(t, providers, "tdx")
+	// 附加字段来源的限速参数必须五项都写全：取附加字段与 K 线走同一套限流，参数不合法会退到最保守的一档。
 	for _, source := range []string{"sina_hfq", "swsresearch", "sina_finance", "eastmoney_select", "eastmoney_fund_flow", "eastmoney_macro_money", "sina_money_flow", "cninfo_notice"} {
-		_, found, err := LoadSourceRuntime(StockCNSpaceID, source)
+		runtime, found, err := LoadSourceRuntime(StockCNSpaceID, source)
 		require.NoError(t, err, source)
 		require.True(t, found, source)
+		require.NoError(t, runtime.RateLimit.Validate(), source)
 	}
 	for _, marketID := range []string{"crypto", "stockcn", "stockhk", "stockus"} {
 		_, err := markets.ConfigFor(marketID)
