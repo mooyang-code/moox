@@ -133,23 +133,10 @@ const onLogin = async () => {
       return;
     }
 
-    // 检查必填字段
-    if (!form.value.username.trim()) {
-      Message.error("请输入账号");
-      return;
-    }
-    if (!form.value.password.trim()) {
-      Message.error("请输入密码");
-      return;
-    }
-
-    // 执行字符串格式验证
-    try {
-      await validateStringFormat(form.value.username, "账号");
-      const passwordError = validatePasswordInput(form.value.password);
-      if (passwordError) throw passwordError;
-    } catch (error: any) {
-      Message.error(error);
+    // 账号与密码用与表单规则同一套校验：账号的规则和首次录入页写进 moox.toml 的一致
+    const formatError = validateUsernameInput(form.value.username) ?? validatePasswordInput(form.value.password);
+    if (formatError) {
+      Message.error(formatError);
       return;
     }
 
