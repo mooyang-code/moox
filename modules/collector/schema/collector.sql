@@ -295,7 +295,7 @@ ON t_collector_subject_exclusions (c_expires_at)
 WHERE c_expires_at IS NOT NULL;
 
 -- 标签的标的同步运行状态：同步任务何时跑、结果如何只属于 Collector，不放进 Storage 的标签。
--- 调度判断读这张表；Monitor 与管理台经 ListTagSyncStatus 读取。
+-- 调度判断读这张表；管理台与命令行经 ListTagSyncStatus 读取。
 CREATE TABLE IF NOT EXISTS t_collector_tag_sync_runs (
     c_space_id TEXT NOT NULL,
     c_tag_id TEXT NOT NULL,
