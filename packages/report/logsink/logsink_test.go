@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -15,11 +16,14 @@ import (
 	"unicode/utf8"
 
 	"github.com/mooyang-code/moox/packages/logship/logshippb"
+	"github.com/mooyang-code/moox/packages/tracecontext"
+	"github.com/mooyang-code/moox/packages/tracecontext/tracetest"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 	"golang.org/x/time/rate"
 	"google.golang.org/protobuf/proto"
+	"trpc.group/trpc-go/trpc-go/log"
 )
 
 var identity = Identity{Component: "storage-primary", Host: "storage"}
@@ -504,5 +508,39 @@ func TestTemporary(t *testing.T) {
 	}
 	if IsTemporary(base) {
 		t.Fatal("普通错误不是通道问题")
+	}
+}
+
+// Event 写出的关键事件带事件名、消息和字段，用上下文的 logger（所以带上追踪号），并且不改上下文：
+// 写完事件之后在同一个上下文上写的日志不带事件名。调用位置指到写事件的那一行。
+func TestEventWritesKeyEventWithoutChangingContext(t *testing.T) {
+	logs := tracetest.Observe(t)
+	ctx := tracecontext.Start(context.Background(), "trace-1")
+	_, file, line, _ := runtime.Caller(0)
+	Event(ctx, "collector_subject_change", "crypto 新增 2 个标的", log.Field{Key: "space_id", Value: "crypto"})
+	log.InfoContext(ctx, "事件之后的日志")
+
+	entries := logs.All()
+	if len(entries) != 2 {
+		t.Fatalf("日志 = %v，应为 2 条", entries)
+	}
+	event := entries[0]
+	if event.Message != "crypto 新增 2 个标的" {
+		t.Fatalf("消息 = %q", event.Message)
+	}
+	if got := tracetest.Values(event, EventField); len(got) != 1 || got[0] != "collector_subject_change" {
+		t.Fatalf("事件名 = %v", got)
+	}
+	if got := tracetest.Values(event, "space_id"); len(got) != 1 || got[0] != "crypto" {
+		t.Fatalf("space_id = %v", got)
+	}
+	if got := tracetest.Values(event, TraceIDField); len(got) != 1 || got[0] != "trace-1" {
+		t.Fatalf("trace_id = %v", got)
+	}
+	if want := fmt.Sprintf("%s:%d", file, line+1); event.Caller.String() != want {
+		t.Fatalf("调用位置 = %s，应为 %s", event.Caller.String(), want)
+	}
+	if got := tracetest.Values(entries[1], EventField); len(got) != 0 {
+		t.Fatalf("事件之后的日志不应带事件名：%v", got)
 	}
 }
