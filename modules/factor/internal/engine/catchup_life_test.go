@@ -169,6 +169,41 @@ func TestEngineResumeCatchesUpThroughLifecycle(t *testing.T) {
 	require.False(t, r.catchupGate("ftask_a"))
 }
 
+// 恢复追赶是分步的，每一步都要立刻推进生命周期，不能等 30 秒的周期刷新（GetLifecycle 只回报快照，不推进）：
+// 本地数据同步完成（只用几毫秒）后请求刷新，刷新里才建立追赶目标、判定追平。这里全程不手工 Refresh，
+// 只起 runLifecycleRefresh，看模块自己走到追平。
+func TestCatchupRefreshesLifecycleWhenItMakesProgress(t *testing.T) {
+	r, store := newCatchupRuntime(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	r.refreshLifecycleSoon()
+	require.Empty(t, r.lifeKick, "运行中不请求刷新：只有恢复追赶的进度要靠刷新推进")
+
+	_, err := r.life.Execute(ctx, lifecycle.Request{Command: lifecycle.CmdPause, PauseKind: lifecycle.PauseSystem})
+	require.NoError(t, err)
+	// 同步先停住：否则后台同步可能抢在断言之前完成。水位没有记录，同步完成即追平。
+	release := make(chan struct{})
+	r.preload.data = blockingPrepare{release: release}
+	state, err := r.life.Execute(ctx, lifecycle.Request{Command: lifecycle.CmdResume, PauseKind: lifecycle.PauseSystem, ManualRelease: true})
+	require.NoError(t, err)
+	require.Equal(t, lifecycle.StageResuming, state.Stage)
+	require.False(t, state.Catchup.CaughtUp)
+	require.Empty(t, r.lifeKick, "同步还没完成，没有进展可报")
+
+	go r.runLifecycleRefresh(ctx)
+	close(release)
+	require.Eventually(t, func() bool { return r.life.State().CaughtUp() }, 15*time.Second, 10*time.Millisecond,
+		"同步完成后应当自己推进生命周期直到追平")
+
+	// 水位要真的往前走才算有进展：卡住的任务每轮都请求刷新，刷新与追赶循环会互相唤醒成热循环。
+	since := time.Date(2026, 10, 21, 10, 0, 0, 0, time.UTC)
+	require.NoError(t, store.Put(watermark.State{TaskID: "ftask_a", SpaceID: "crypto", DatasetID: "dataset_a", Freq: "1m", CommittedThrough: since, Target: since.Add(time.Hour)}))
+	require.False(t, r.watermarkAdvanced(map[string]time.Time{"ftask_a": since}))
+	require.False(t, r.watermarkAdvanced(map[string]time.Time{"ftask_b": since}), "别的任务推进不算这一轮有进展")
+	require.True(t, r.watermarkAdvanced(map[string]time.Time{"ftask_a": since.Add(-time.Minute)}))
+}
+
 // 除本地窗口外还有不通过项的任务（这里是没有启用成员）不计算，也不参与恢复追赶、不挡住模块放行；
 // 只是窗口没载入的任务照常参与：追赶先载入窗口并重查，通过之前报未追平，载入后才追平放行。
 func TestTasksFailingChecksDoNotBlockTheModuleRelease(t *testing.T) {
