@@ -233,5 +233,5 @@
     "service.health:host-gateway@node-a"
   ],
   "missing_observations": [],
-  "manifest_checksum": "sha256:bfec21cbe4acb19dc25f790aa0170c4a7755cfddb2774b62594345559a721e47"
+  "manifest_checksum": "sha256:e2bb05420298c4c1ea1f279ac5e2f256e54a92a68808a99a59c3a1192daaa029"
 }
