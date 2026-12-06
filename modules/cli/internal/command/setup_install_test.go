@@ -1440,3 +1440,19 @@ func TestSetupInstallRejectsAnUnknownSpaceBeforeTouchingHosts(t *testing.T) {
 	require.ErrorContains(t, err, "unknown_space")
 	require.Empty(t, fresh.calls, "拒绝时不得动任何主机")
 }
+
+// 启动空间那一步的提示要进 setup install 的最终输出：它在第 10 步，后面还有自检与验收两步，
+// 只打标准错误的话会被淹掉，Agent 读 JSON 也看不到。
+func TestSetupInstallSurfacesStartNotes(t *testing.T) {
+	h := newInstallHarness(t)
+	h.deps.openStart = func(context.Context, string, *setupSnapshot) (setupStartClient, func(), error) {
+		client := startClient()
+		client.tasks = []*collectorpb.CollectionTask{{TaskId: "a"}}
+		return &seedingStartClient{fakeStartClient: client, running: 2}, func() {}, nil
+	}
+
+	out, err := h.run("install", "--space-id", "crypto", "--yes")
+	require.NoError(t, err)
+	require.Contains(t, out, `"start_notes"`)
+	require.Contains(t, out, "历史正在自动补")
+}
