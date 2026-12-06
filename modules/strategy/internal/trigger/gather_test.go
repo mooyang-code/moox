@@ -13,6 +13,7 @@ import (
 	"github.com/mooyang-code/moox/modules/strategy/internal/input"
 	"github.com/mooyang-code/moox/modules/strategy/internal/readiness"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
+	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
 	"github.com/mooyang-code/moox/packages/events/eventpb"
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/period"
@@ -157,7 +158,7 @@ func (h *harness) deliverStatus(view string, n int, status, hash string) error {
 	return h.handler.Handle(context.Background(), message, payload)
 }
 
-// 数据类原因（某个市场的因子被跳过）：只让这个市场本期不可用；两个市场都被跳过则整期按原因跳过。
+// 数据类原因（某个市场的因子被跳过）：只让这个市场本期不可用；两个市场都被跳过则整期 market_failed（输入层一处判断）。
 func TestGatherDataReasonOnlyMakesOneMarketUnavailable(t *testing.T) {
 	h := newDualHarness(t)
 	expectAck(t, h.deliverView(spotView, 1))
@@ -171,8 +172,8 @@ func TestGatherDataReasonOnlyMakesOneMarketUnavailable(t *testing.T) {
 	expectAck(t, h.deliverStatus(spotView, 2, "skipped", "h1"))
 	expectAck(t, h.deliverStatus(swapView, 2, "skipped", "h1"))
 	both := h.resultAt(2)
-	if both.Status != store.StatusSkipped || both.SkipReason != readiness.ReasonFactorSkipped {
-		t.Fatalf("两个市场都被跳过应整期按原因跳过：%+v", both)
+	if both.Status != store.StatusSkipped || both.SkipReason != upstream.SkipMarketFailed {
+		t.Fatalf("两个市场都被跳过应整期 market_failed：%+v", both)
 	}
 }
 
@@ -256,7 +257,7 @@ func TestGatherProcessesCompletePendingPeriodsBeforeLaterOne(t *testing.T) {
 	}
 }
 
-// select: spot, prefer: swap：选币市场（现货）的因子被跳过时没有候选池，整期按 factor_skipped 跳过，不走 too_many_missing；
+// select: spot, prefer: swap：选币市场（现货）的因子被跳过时没有候选池，整期按 market_failed 跳过，不走 too_many_missing；
 // 永续（只决定下单市场）被跳过时现货照常出目标。
 func TestGatherSelectMarketUnavailableSkipsWholePeriod(t *testing.T) {
 	h := newDualHarness(t)
@@ -271,8 +272,8 @@ func TestGatherSelectMarketUnavailableSkipsWholePeriod(t *testing.T) {
 	expectAck(t, h.deliverStatus(spotView, 1, "skipped", "h1"))
 	expectAck(t, h.deliverView(swapView, 1))
 	first := h.resultAt(1)
-	if first.Status != store.StatusSkipped || first.SkipReason != readiness.ReasonFactorSkipped {
-		t.Fatalf("选币市场被跳过应整期按 factor_skipped 跳过：%+v", first)
+	if first.Status != store.StatusSkipped || first.SkipReason != upstream.SkipMarketFailed {
+		t.Fatalf("选币市场被跳过应整期 market_failed：%+v", first)
 	}
 	expectAck(t, h.deliverView(spotView, 2))
 	expectAck(t, h.deliverStatus(swapView, 2, "skipped", "h1"))

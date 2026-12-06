@@ -108,6 +108,10 @@ func (l *fakeLoader) LoadBar(_ context.Context, spaceID string, resolved input.R
 	if l.onLoad != nil {
 		l.onLoad()
 	}
+	// 与真实装配一致：本期没有可用的市场时整期跳过（规则只在 input 里实现一处）。
+	if err := input.NoUsableMarket(resolved, bar.Unavailable); err != nil {
+		return input.Loaded{}, err
+	}
 	if len(l.errs) > 0 {
 		err := l.errs[0]
 		l.errs = l.errs[1:]
@@ -325,13 +329,13 @@ func TestHandleRestoresStateFromLatestOkAcrossSkipAndRestart(t *testing.T) {
 	if err != nil || len(items) != 3 {
 		t.Fatalf("解释明细应覆盖 E(r)：%+v err=%v", items, err)
 	}
-	// 第二期因子被跳过。
+	// 第二期因子被跳过：唯一的市场不可用，整期 market_failed。
 	h.now = start.Add(time.Hour)
 	message, payload := h.event(3, map[string]string{"f": "h1"}, "skipped")
 	expectAck(t, h.handler.Handle(context.Background(), message, payload))
 	second := h.resultAt(3)
-	if second.Status != store.StatusSkipped || second.SkipReason != "factor_skipped" {
-		t.Fatalf("第二期应为 skipped(factor_skipped)：%+v", second)
+	if second.Status != store.StatusSkipped || second.SkipReason != upstream.SkipMarketFailed {
+		t.Fatalf("第二期应为 skipped(market_failed)：%+v", second)
 	}
 	if again, _ := h.repo.GetResult(context.Background(), first.ResultID); again.PublishStatus != store.PublishPending {
 		t.Fatalf("skipped 不应取消待投递的 ok 结果：%+v", again)
@@ -352,7 +356,7 @@ func TestHandleRestoresStateFromLatestOkAcrossSkipAndRestart(t *testing.T) {
 	if cancelled, _ := h.repo.GetResult(context.Background(), first.ResultID); cancelled.PublishStatus != store.PublishCancelled {
 		t.Fatalf("新的 ok 决策应取消旧的待投递结果：%+v", cancelled)
 	}
-	if len(h.observer.results) != 3 || h.observer.results[1] != "04:skipped:factor_skipped" {
+	if len(h.observer.results) != 3 || h.observer.results[1] != "04:skipped:"+upstream.SkipMarketFailed {
 		t.Fatalf("观察记录不符：%v", h.observer.results)
 	}
 }

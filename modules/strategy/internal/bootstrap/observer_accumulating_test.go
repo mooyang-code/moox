@@ -42,7 +42,7 @@ func hasLabel(labels []*dto.LabelPair, name, value string) bool {
 	return false
 }
 
-// 数据积累期（历史不足、上游因子被跳过）：数据集记 partial，不计模块失败；超过积累期上限仍然不足就是真问题，
+// 数据积累期（历史不足、本期没有可用的市场）：数据集记 partial，不计模块失败；超过积累期上限仍然不足就是真问题，
 // 回到 incomplete 并计模块失败；出现 ok 后重新计时；与积累无关的跳过原因不受影响。
 func TestObserverTreatsHistoryAccumulationAsPartialWithinTheLimit(t *testing.T) {
 	repo := openStore(t)
@@ -58,7 +58,7 @@ func TestObserverTreatsHistoryAccumulationAsPartialWithinTheLimit(t *testing.T) 
 	barEnd := now
 
 	observer.ObservePeriod(context.Background(), instance, "1h", barEnd.Add(-time.Hour), barEnd, store.StatusSkipped, "history_insufficient")
-	observer.ObservePeriod(context.Background(), instance, "1h", barEnd.Add(time.Hour).Add(-time.Hour), barEnd.Add(time.Hour), store.StatusSkipped, "factor_skipped")
+	observer.ObservePeriod(context.Background(), instance, "1h", barEnd.Add(time.Hour).Add(-time.Hour), barEnd.Add(time.Hour), store.StatusSkipped, upstream.SkipMarketFailed)
 	require.EqualValues(t, 2, counterByLabel(t, registry, "moox_strategy_dataset_runs_total", "partial"))
 	require.Zero(t, counterByLabel(t, registry, "moox_strategy_dataset_runs_total", "incomplete"))
 	require.Zero(t, counterByLabel(t, registry, "moox_strategy_runs_total", "error"), "积累中不计模块失败")
@@ -108,9 +108,9 @@ func TestObserverTreatsTooManyMissingAsWarmupUntilFirstOk(t *testing.T) {
 	require.EqualValues(t, 1, counterByLabel(t, registry, "moox_strategy_dataset_runs_total", "incomplete"), "超过上限还缺数要告警")
 }
 
-// 多市场策略所有市场（或选币市场）整体失败记 market_failed：数据类原因，不计模块失败，但不是“积累中”：
-// 数据集记 incomplete，持续出现走数据集新鲜度告警（不能像 factor_skipped 那样被当成积累期最多显示 72 小时）。
-func TestObserverDoesNotTreatMarketFailedAsAccumulating(t *testing.T) {
+// SG2 起本期没有可用的市场统一记 market_failed（因子被整体跳过也是它）：数据类原因，不计模块失败，在积累期上限之内记 partial，
+// 超过上限回到 incomplete、走数据集新鲜度告警。
+func TestObserverTreatsMarketFailedAsAccumulatingWithinTheLimit(t *testing.T) {
 	repo := openStore(t)
 	seedEnabled(t, repo, "i1", nil, resolvedJSON)
 	registry := prometheus.NewRegistry()
@@ -122,9 +122,14 @@ func TestObserverDoesNotTreatMarketFailedAsAccumulating(t *testing.T) {
 	now := time.Date(2026, 10, 14, 12, 0, 0, 0, time.UTC)
 	observer.now = func() time.Time { return now }
 	observer.ObservePeriod(context.Background(), instance, "1h", now.Add(-time.Hour), now, store.StatusSkipped, upstream.SkipMarketFailed)
-	require.EqualValues(t, 1, counterByLabel(t, registry, "moox_strategy_dataset_runs_total", "incomplete"))
-	require.Zero(t, counterByLabel(t, registry, "moox_strategy_dataset_runs_total", "partial"), "不归入积累中")
+	require.EqualValues(t, 1, counterByLabel(t, registry, "moox_strategy_dataset_runs_total", "partial"), "积累期之内")
+	require.Zero(t, counterByLabel(t, registry, "moox_strategy_dataset_runs_total", "incomplete"))
 	require.Zero(t, counterByLabel(t, registry, "moox_strategy_runs_total", "error"), "数据类原因，不计模块失败")
+
+	now = now.Add(minAccumulationLimit + 2*time.Hour)
+	observer.ObservePeriod(context.Background(), instance, "1h", now.Add(-time.Hour), now, store.StatusSkipped, upstream.SkipMarketFailed)
+	require.EqualValues(t, 1, counterByLabel(t, registry, "moox_strategy_dataset_runs_total", "incomplete"), "超过上限不再是积累，走数据集新鲜度告警")
+	require.Zero(t, counterByLabel(t, registry, "moox_strategy_runs_total", "error"), "仍是数据类原因，不计模块失败")
 }
 
 // 实例停用后刷新观察器时，同步清理 accumulatingSince 中的残留条目。

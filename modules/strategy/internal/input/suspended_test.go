@@ -2,6 +2,7 @@ package input
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -175,12 +176,14 @@ func TestSuspendedHoldingFrozenOnEquity(t *testing.T) {
 		t.Fatalf("摘要应说明停牌保持：%v", decision.Summary.Notes)
 	}
 
-	// 市场整体不可用的一期：停牌持仓也按停牌记，不按 market_unavailable。
+	// 唯一的市场本期整体不可用：SG2 起由输入层一处判断，整期 market_failed（股票只有一个市场，它就是选币市场），不装配帧。
 	down := second
 	down.unavailable = map[string]string{"equity": "因子被跳过"}
-	loadedDown, _ := loadAndEvaluate(t, client, resolved, program, down, state)
-	if failed := loadedDown.Frame.Markets["equity"].Failed["ma_20"]; failed["A"] != engine.FailedSuspended || failed["B"] != engine.FailedMarket {
-		t.Fatalf("市场不可用时停牌持仓仍记 suspended，其余记 market_unavailable：%v", failed)
+	_, err := Loader{Client: client}.LoadBar(context.Background(), "space", resolved, program,
+		Bar{BarStart: down.at, EventUniverse: down.events, Readiness: down.ready, Unavailable: down.unavailable, Held: state.HeldMarkets()})
+	var skip *upstream.SkipError
+	if !errors.As(err, &skip) || skip.Reason != upstream.SkipMarketFailed || !strings.Contains(skip.Detail, "equity市场：因子被跳过") {
+		t.Fatalf("唯一的市场不可用应整期 market_failed：%v", err)
 	}
 
 	// 连续停牌：保持目标经过状态往返后仍算持有，下一根照样冻结、不整期跳过。
