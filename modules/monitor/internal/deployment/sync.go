@@ -33,12 +33,17 @@ func (s *Syncer) Sync(ctx context.Context) error {
 	return s.topology.Reconcile(ctx, topologySnapshot(snapshot, s.now().UTC()))
 }
 
+// topologySnapshot 换算 Admin 登记的主机与部署。内嵌目录里没有的组件忽略（照网关 Compile 的做法）：
+// Admin 先升级、多出一个 Monitor 这版还不认识的组件时，期望拓扑照常生效，少监控这个组件直到 Monitor 升级。
 func topologySnapshot(snapshot Snapshot, now time.Time) domain.TopologySnapshot {
 	out := domain.TopologySnapshot{Catalog: snapshot.Catalog, ObservedAt: now}
 	for _, host := range snapshot.Hosts {
 		out.Hosts = append(out.Hosts, domain.TopologyHost{HostID: host.GetHostId(), Address: host.GetAddress(), PrivateAddress: host.GetPrivateAddress(), Region: host.GetRegion(), Status: host.GetStatus()})
 	}
 	for _, deployment := range snapshot.Deployments {
+		if _, known := snapshot.Catalog.Component(deployment.GetComponentId()); !known {
+			continue
+		}
 		out.Deployments = append(out.Deployments, domain.TopologyDeployment{HostID: deployment.GetHostId(), ComponentID: deployment.GetComponentId(), Status: deployment.GetStatus()})
 	}
 	return out

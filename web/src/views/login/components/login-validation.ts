@@ -8,3 +8,13 @@ export function validatePasswordInput(value: string): string | null {
   if (new TextEncoder().encode(value).length > PASSWORD_MAX_BYTES) return `密码长度不能超过 ${PASSWORD_MAX_BYTES} 个字节`;
   return null;
 }
+
+/** 账号与首次录入页写进 moox.toml 的规则一致：非空、不超过 512 字节、不含控制字符与换行。返回错误文案，合法时返回 null。 */
+export const USERNAME_MAX_BYTES = 512;
+
+export function validateUsernameInput(value: string): string | null {
+  if (!value || value.trim().length === 0) return "请输入账号";
+  if (new TextEncoder().encode(value).length > USERNAME_MAX_BYTES) return `账号长度不能超过 ${USERNAME_MAX_BYTES} 个字节`;
+  if (/[\u0000-\u001f\u007f]/.test(value)) return "账号不能包含控制字符或换行";
+  return null;
+}

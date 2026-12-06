@@ -47,7 +47,7 @@ func TestConnectClosesSSHConnectionWhenSessionIsRejected(t *testing.T) {
 		Target:   model.Target{HostID: "storage", Address: "127.0.0.1", Port: address.Port, User: "u", Credential: model.Credential{Password: "p"}},
 		HostKeys: &memoryPins{pins: map[string]string{}},
 	}
-	require.Error(t, conn.Connect("127.0.0.1"))
+	require.Error(t, conn.Connect())
 	select {
 	case <-closed:
 	case <-time.After(5 * time.Second):

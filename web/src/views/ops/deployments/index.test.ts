@@ -39,8 +39,7 @@ const definition = (name = "出口代理"): CatalogResponse => ({
       { ...component, id: "host-gateway", name: "主机网关", scope: "host" }
     ]
   },
-  control_host_id: "c-main",
-  sha256: "a".repeat(64)
+  control_host_id: "c-main"
 });
 const hostRows: DeploymentHost[] = [
   { host_id: "c-main", address: "control.example.test", status: "enabled" },

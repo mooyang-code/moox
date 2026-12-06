@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/eventbus/internal/config"
+	"github.com/mooyang-code/moox/packages/security"
 	natsserver "github.com/nats-io/nats-server/v2/server"
 	yaml "gopkg.in/yaml.v3"
 	trpc "trpc.group/trpc-go/trpc-go"
@@ -182,15 +183,9 @@ func loadUsersFile(path string) ([]*natsserver.User, error) {
 	if path == "" {
 		return nil, fmt.Errorf("users file path is empty")
 	}
-	info, err := os.Lstat(path)
-	if err != nil {
-		return nil, fmt.Errorf("stat users file: %w", err)
-	}
-	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {
-		return nil, fmt.Errorf("users file must be a regular non-symlink file with mode 0600")
-	}
-	if !ownedByCurrentUser(info) {
-		return nil, fmt.Errorf("users file owner does not match process uid")
+	// 用户表里是明文令牌：必须是普通文件、不是符号链接，并且只有当前用户能访问（公共包按平台判断）。
+	if err := security.CheckPrivateFile(path); err != nil {
+		return nil, fmt.Errorf("users file must be private to the current user: %w", err)
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {

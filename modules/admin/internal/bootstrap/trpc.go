@@ -73,7 +73,7 @@ func RegisterTRPCServices(s *server.Server, cfg *Config, services *Services) err
 		return err
 	}
 
-	// 3. 纯控制台服务：SSH 管理服务（RPC 走进程内 LocalDispatcher，流式端点走 rawhandler 并在 SSH 处理器内校验会话归属）。
+	// 3. 纯控制台服务：SSH 管理服务（RPC 走进程内 LocalDispatcher，流式端点走 rawhandler 并在 SSH 处理器内核对会话存在）。
 	sshSvc := sshrpc.NewService(services.SSHService)
 	if err := registerLocalOnly(&adminpb.SshServer_ServiceDesc, sshSvc); err != nil {
 		return err

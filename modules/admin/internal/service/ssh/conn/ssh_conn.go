@@ -1,7 +1,6 @@
 package conn
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -24,6 +23,9 @@ const (
 )
 
 // SSHConn SSH 连接封装
+// 注意：这个类型没有 JSON 脱敏。内嵌的 model.Credential 的 Password、PrivateKey、Passphrase
+// 是导出字段且带普通 json tag（Seal 需要），整体 json.Marshal 会把它们原样写出去。
+// 要序列化会话信息就自己挑字段，别直接 marshal 这个类型。
 type SSHConn struct {
 	// 连接目标
 	Target model.Target
@@ -32,11 +34,9 @@ type SSHConn struct {
 
 	// 会话信息
 	SessionID      string    `json:"session_id"`
-	UserID         string    `json:"user_id"`
 	LastActiveTime time.Time `json:"last_active_time"`
 	activeMu       sync.RWMutex
 	StartTime      time.Time `json:"start_time"`
-	ClientIP       string    `json:"client_ip"`
 
 	// 内部连接对象（connMu 保护并发关闭与终端/窗口操作对 ws/sshSession/sftpClient/sshClient 的读写）
 	connMu     sync.Mutex
@@ -45,29 +45,6 @@ type SSHConn struct {
 	sftpClient *sftp.Client
 	sshSession *ssh.Session
 	ws         *websocket.Conn
-}
-
-// MarshalJSON 序列化时隐藏敏感信息
-func (s *SSHConn) MarshalJSON() ([]byte, error) {
-	return json.Marshal(&struct {
-		SessionID      string `json:"session_id"`
-		HostID         string `json:"host_id"`
-		Address        string `json:"address"`
-		Port           int    `json:"port"`
-		User           string `json:"user"`
-		ClientIP       string `json:"client_ip"`
-		LastActiveTime int64  `json:"last_active_time"` // Unix 毫秒
-		StartTime      int64  `json:"start_time"`       // Unix 毫秒
-	}{
-		SessionID:      s.SessionID,
-		HostID:         s.Target.HostID,
-		Address:        s.Target.Address,
-		Port:           s.Target.Port,
-		User:           s.Target.User,
-		ClientIP:       s.ClientIP,
-		LastActiveTime: s.LastActive().UnixMilli(),
-		StartTime:      s.StartTime.UnixMilli(),
-	})
 }
 
 // HostKeyStore 记录每台主机已信任的 SSH 主机密钥指纹（SHA256）。
@@ -98,8 +75,7 @@ func (s *SSHConn) hostKeyCallback() ssh.HostKeyCallback {
 }
 
 // Connect 建立 SSH 连接
-func (s *SSHConn) Connect(clientIP string) error {
-	s.ClientIP = clientIP
+func (s *SSHConn) Connect() error {
 	s.StartTime = time.Now()
 	s.RefreshActiveTime()
 

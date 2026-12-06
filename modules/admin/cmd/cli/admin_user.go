@@ -48,8 +48,11 @@ func runAdminUserCommand(args []string, stdin io.Reader, stdout, stderr io.Write
 	if fs.NArg() != 0 {
 		return fmt.Errorf("unexpected user arguments: %s", strings.Join(fs.Args(), " "))
 	}
-	if username == "" {
-		return errors.New("--username is required")
+	// 用户名按公共包的口径校验：建出来的管理员必须是登录接口也接受的用户名，否则登录不进去，
+	// 而 user ensure 只建不改，改配置重跑也不会更新已有记录。
+	username = strings.TrimSpace(username)
+	if err := mooxsecurity.ValidateTextField(username, "用户名"); err != nil {
+		return err
 	}
 	if !passwordStdin {
 		return errors.New("--password-stdin is required")
@@ -92,13 +95,18 @@ func readStdinPassword(stdin io.Reader) (string, error) {
 	return password, nil
 }
 
+// ensureAdminUser 只建不改：表里已经有管理员就什么都不做。按全表取而不是按用户名查，
+// 否则秘密文件里的用户名改过之后会再建一个管理员（系统只有一个超级用户）。
+// 没有新建时回显表里那个用户名，而不是传入的：传入值没生效，回显它会让人以为管理员已经改名。
 func ensureAdminUser(db *gorm.DB, username, password string, stdout io.Writer) error {
-	var count int64
-	if err := db.Table("t_users").Where("c_username = ?", username).Count(&count).Error; err != nil {
+	var existing []string
+	if err := db.Table("t_users").Limit(1).Pluck("c_username", &existing).Error; err != nil {
 		return fmt.Errorf("find admin user: %w", err)
 	}
 	action := "unchanged"
-	if count == 0 {
+	if len(existing) > 0 {
+		username = existing[0]
+	} else {
 		hash, err := mooxsecurity.HashPassword(password)
 		if err != nil {
 			return err
