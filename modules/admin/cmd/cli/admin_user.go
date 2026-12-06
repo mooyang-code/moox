@@ -92,9 +92,11 @@ func readStdinPassword(stdin io.Reader) (string, error) {
 	return password, nil
 }
 
+// ensureAdminUser 只建不改：表里已经有管理员就什么都不做。按全表计数而不是按用户名，
+// 否则秘密文件里的用户名改过之后会再建一个管理员（系统只有一个超级用户）。
 func ensureAdminUser(db *gorm.DB, username, password string, stdout io.Writer) error {
 	var count int64
-	if err := db.Table("t_users").Where("c_username = ?", username).Count(&count).Error; err != nil {
+	if err := db.Table("t_users").Count(&count).Error; err != nil {
 		return fmt.Errorf("find admin user: %w", err)
 	}
 	action := "unchanged"

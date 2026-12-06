@@ -37,6 +37,13 @@ func TestAdminUserEnsureCreatesSuperAdminAndIsIdempotent(t *testing.T) {
 	var count int64
 	require.NoError(t, db.Table("t_users").Where("c_username = ?", "admin").Count(&count).Error)
 	assert.Equal(t, int64(1), count)
+
+	// 按全表计数：秘密文件里换了用户名，ensure 也不再建第二个管理员。
+	renamed := runAdminUserForTest(t, []string{"user", "ensure", "--db-path", dbPath, "--username", "someone", "--password-stdin"}, "another password\n")
+	assert.Equal(t, "unchanged", renamed["action"])
+	require.NoError(t, db.Table("t_users").Count(&count).Error)
+	assert.Equal(t, int64(1), count)
+	assert.Equal(t, firstHash, readAdminUser(t, db, "admin").PasswordHash)
 }
 
 // 管理员密码可以改：set-password 只改已有管理员，ensure 仍然只建不改。
