@@ -58,8 +58,8 @@ func registerMetricsReporter(s *server.Server, runtime *Runtime) {
 		}
 		return err
 	}))
-	// 与服务指标写入的就绪判断一致：注册好就算就绪，首轮自报（30 秒后）失败再置为未就绪，
-	// 免得 Monitor 一启动的头 30 秒自己报未就绪。
+	// 与服务指标写入的就绪判断一致：注册好就算就绪，启动时的首轮自报失败再置为未就绪，
+	// 免得 Monitor 还没报过一轮就自己报未就绪。
 	if runtime != nil {
 		runtime.setMetricsReporterState(true, nil)
 	}
