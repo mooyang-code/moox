@@ -79,69 +79,10 @@ func parseTencentUSLines(body []byte, visit func(symbol string, fields []string)
 	}
 }
 
-// usSymbols 把标的 ID 换成腾讯代码，返回请求列表和“腾讯代码（小写）→ 标的 ID”的对照：结果必须按请求时的标的 ID 回填，
-// 交易所 MIC 不在腾讯代码里。
-func usSymbols(instrumentIDs []string) ([]string, map[string]string, error) {
-	symbols := make([]string, 0, len(instrumentIDs))
-	bySymbol := make(map[string]string, len(instrumentIDs))
-	for _, instrumentID := range instrumentIDs {
-		symbol, err := USTencentSymbol(instrumentID)
-		if err != nil {
-			return nil, nil, err
-		}
-		bySymbol[strings.ToLower(symbol)] = instrumentID
-		symbols = append(symbols, symbol)
-	}
-	return symbols, bySymbol, nil
-}
-
-// StatusUS 取一批美股的交易状态（只填 InstrumentID、Halted、Delisted），超过 TencentBatchLimit 只时分批请求；
-// 任一批请求失败就整体返回错误，需要逐批处理的调用方自己分批。上游不认识的代码不在结果里。
-func (c TencentClient) StatusUS(ctx context.Context, instrumentIDs []string) (map[string]Quote, error) {
-	result := make(map[string]Quote, len(instrumentIDs))
-	for start := 0; start < len(instrumentIDs); start += TencentBatchLimit {
-		end := min(start+TencentBatchLimit, len(instrumentIDs))
-		symbols, bySymbol, err := usSymbols(instrumentIDs[start:end])
-		if err != nil {
-			return nil, err
-		}
-		body, err := c.fetch(ctx, symbols)
-		if err != nil {
-			return nil, err
-		}
-		for instrumentID, quote := range ParseTencentUSStatus(body, bySymbol) {
-			result[instrumentID] = quote
-		}
-	}
-	return result, nil
-}
-
-// ParseTencentUSStatus 解析美股快照里的交易状态：S 停牌、D 退市，其他值（含 C）都当正常——Collector 只按这两个值标状态。
-// bySymbol 是请求时腾讯代码（小写）到标的 ID 的对照；不在对照里的行、格式不对的行跳过。
-func ParseTencentUSStatus(body []byte, bySymbol map[string]string) map[string]Quote {
-	out := map[string]Quote{}
-	parseTencentUSLines(body, func(symbol string, fields []string) {
-		instrumentID, known := bySymbol[symbol]
-		if !known {
-			return
-		}
-		status := strings.TrimSpace(fields[usFieldStatus])
-		out[instrumentID] = Quote{
-			InstrumentID: instrumentID,
-			Halted:       status == tencentStatusHalted,
-			Delisted:     status == tencentStatusDelisted,
-		}
-	})
-	return out
-}
-
-// SnapshotUS 取一批美股的报价（现价、昨收、行情时间、停牌；买一卖一不读，见字段说明），超过 TencentBatchLimit 只时分批请求；
-// 结果按请求时的标的 ID 索引，上游不认识的代码、价格字段读不出来的行不在结果里。
-//
-// 腾讯只按代码取价：同一代码的几个标的 ID（转板前后的 GM.XNAS 与 GM.XNYS）共用这一行报价，旧 ID 的持仓照样能估值、卖出。
-// 交易状态非空一律按停牌（不能交易）处理，不只认 S：实测出现过 C，含义不明。行情时间读不出来时留空，不丢这一行
-// （Trade 的报价时间按取到快照的时刻算，不用这个字段）。
-func (c TencentClient) SnapshotUS(ctx context.Context, instrumentIDs []string) (map[string]Quote, error) {
+// usQuotes 按标的 ID 取一批美股快照，超过 TencentBatchLimit 个代码时分批请求，任一批请求失败就整体返回错误。
+// 结果按请求时的标的 ID 回填（交易所 MIC 不在腾讯代码里）：同一代码的几个标的 ID（转板前后的 GM.XNAS 与 GM.XNYS）只请求一次，
+// 这一行逐个交给 parse 换成各自的结果；parse 返回 false 的、上游不认识的代码不在结果里。
+func (c TencentClient) usQuotes(ctx context.Context, instrumentIDs []string, parse func(instrumentID string, fields []string) (Quote, bool)) (map[string]Quote, error) {
 	symbols := make([]string, 0, len(instrumentIDs))
 	bySymbol := make(map[string][]string, len(instrumentIDs))
 	for _, instrumentID := range instrumentIDs {
@@ -158,7 +99,7 @@ func (c TencentClient) SnapshotUS(ctx context.Context, instrumentIDs []string) (
 	result := make(map[string]Quote, len(instrumentIDs))
 	err := c.usBatches(ctx, symbols, func(symbol string, fields []string) {
 		for _, instrumentID := range bySymbol[symbol] {
-			if quote, ok := parseTencentUSQuote(instrumentID, fields); ok {
+			if quote, ok := parse(instrumentID, fields); ok {
 				result[instrumentID] = quote
 			}
 		}
@@ -167,6 +108,26 @@ func (c TencentClient) SnapshotUS(ctx context.Context, instrumentIDs []string) (
 		return nil, err
 	}
 	return result, nil
+}
+
+// StatusUS 取一批美股的交易状态（只填 InstrumentID、Halted、Delisted）：S 停牌、D 退市，其他值（含 C）都当正常——Collector
+// 只按这两个值标状态。分批与回填同 usQuotes：任一批请求失败就整体返回错误，需要逐批处理的调用方自己分批；
+// 同一代码的几个标的 ID 共用这一行状态。
+func (c TencentClient) StatusUS(ctx context.Context, instrumentIDs []string) (map[string]Quote, error) {
+	return c.usQuotes(ctx, instrumentIDs, func(instrumentID string, fields []string) (Quote, bool) {
+		status := strings.TrimSpace(fields[usFieldStatus])
+		return Quote{InstrumentID: instrumentID, Halted: status == tencentStatusHalted, Delisted: status == tencentStatusDelisted}, true
+	})
+}
+
+// SnapshotUS 取一批美股的报价（现价、昨收、行情时间、停牌；买一卖一不读，见字段说明），分批与回填同 usQuotes；
+// 价格字段读不出来的行不在结果里。
+//
+// 腾讯只按代码取价：同一代码的几个标的 ID（转板前后的 GM.XNAS 与 GM.XNYS）共用这一行报价，旧 ID 的持仓照样能估值、卖出。
+// 交易状态非空一律按停牌（不能交易）处理，不只认 S：实测出现过 C，含义不明。行情时间读不出来时留空，不丢这一行
+// （Trade 的报价时间按取到快照的时刻算，不用这个字段）。
+func (c TencentClient) SnapshotUS(ctx context.Context, instrumentIDs []string) (map[string]Quote, error) {
+	return c.usQuotes(ctx, instrumentIDs, parseTencentUSQuote)
 }
 
 func parseTencentUSQuote(instrumentID string, fields []string) (Quote, bool) {

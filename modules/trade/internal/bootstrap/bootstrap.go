@@ -115,13 +115,14 @@ func initialize(
 			return instruments, nil
 		}
 	}
-	usMarket, err := usstock.NewMarket(nil, usstock.StorageMembers(gateway), stockSeed(exchange.ExchangeUSStock))
+	// 三个场所的标的范围都经网关读采集标签的启用成员（cn_a_share、hk_hsi、us_spx）。
+	usMarket, err := usstock.NewMarket(gateway, stockSeed(exchange.ExchangeUSStock))
 	if err != nil {
 		return nil, fmt.Errorf("美股行情：%w", err)
 	}
 	stockMarkets := wiring.StockMarkets{
-		AShare:  ashare.NewMarket(nil, stockSeed(exchange.ExchangeAShare)),
-		HKEX:    hkex.NewMarket(nil, stockSeed(exchange.ExchangeHKEX)),
+		AShare:  ashare.NewMarket(gateway, stockSeed(exchange.ExchangeAShare)),
+		HKEX:    hkex.NewMarket(gateway, stockSeed(exchange.ExchangeHKEX)),
 		USStock: usMarket,
 	}
 	if err := wiring.RegisterBuiltins(registry, stockMarkets); err != nil {

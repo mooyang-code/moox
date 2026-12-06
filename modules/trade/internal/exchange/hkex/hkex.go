@@ -1,17 +1,17 @@
-// Package hkex 是港股场所（HKEX）：交易时段、腾讯实时快照做的公共行情、恒生指数成分做的标的列表。
+// Package hkex 是港股场所（HKEX）：交易时段、腾讯实时快照做的公共行情、采集标签 hk_hsi（恒生指数成分）的启用成员做的标的列表。
 // 只有模拟盘：行情给 Trade 内的模拟撮合用，没有实盘下单通道，也不接任何券商。时段、快照缓存、只读适配器的通用实现在 stockfeed。
 package hkex
 
 import (
 	"context"
 	"errors"
-	"net/http"
 	"strconv"
 	"time"
 
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange/stockfeed"
+	"github.com/mooyang-code/moox/packages/gatewayclient"
 	"github.com/mooyang-code/moox/packages/stockquote"
 	"trpc.group/trpc-go/trpc-go/log"
 )
@@ -19,10 +19,16 @@ import (
 // SettlementAsset 是港股的计价和结算资产。账户以 HKD 计，不做汇率换算。
 const SettlementAsset = "HKD"
 
+// 标的范围取自采集维护的港股标签：空间 stockhk 的 hk_hsi（恒生指数成分），采集每天香港时间 08:20 按腾讯的成分接口同步。
+const (
+	memberSpaceID = "stockhk"
+	memberTagID   = "hk_hsi"
+)
+
 // SessionHours 是给人看的下单时段说明。
 const SessionHours = "港股 09:30-12:00、13:00-16:00（半日市到 12:00）"
 
-// InstrumentScope 说明港股模拟盘的标的表收录哪些标的，目标里的标的不在表里时写进原因。
+// InstrumentScope 说明港股模拟盘的标的表收录哪些标的（恒生指数成分即采集标签 hk_hsi 的启用成员），目标里的标的不在表里时写进原因。
 const InstrumentScope = "港股模拟盘只收录恒生指数成分里取得到每手股数的标的"
 
 // NewSession 返回港股的交易时段：09:30-12:00、13:00-16:00（取 barclock 的 stockhk，半日市只有上午）。
@@ -31,38 +37,37 @@ func NewSession() (*stockfeed.Session, error) {
 	return stockfeed.NewSession("stockhk", 0)
 }
 
-// ConstituentSource 读标的范围（标的 ID）。
-type ConstituentSource func(context.Context) ([]string, error)
-
-// NewMarket 用腾讯港股实时快照（r_hk 前缀）和恒生指数成分列表构造港股公共行情；client 为空时用各自的默认超时。
-func NewMarket(client *http.Client, seed stockfeed.Seed) *stockfeed.Market {
-	tencent := stockquote.TencentClient{HTTPClient: client}
-	return NewMarketFrom(tencent.SnapshotHK, func(ctx context.Context) ([]string, error) { return stockquote.HSIConstituents(ctx, client, "") }, seed)
+// NewMarket 用腾讯港股实时快照（r_hk 前缀）和采集的 hk_hsi 标签成员（经网关读 Storage）构造港股公共行情。
+func NewMarket(gateway gatewayclient.Invoker, seed stockfeed.Seed) *stockfeed.Market {
+	return NewMarketFrom(stockquote.TencentClient{}.SnapshotHK, stockfeed.TagMembers(gateway, memberSpaceID, memberTagID), seed)
 }
 
-// NewMarketFrom 用给定的快照来源和标的范围来源构造港股公共行情（NewMarket 用腾讯的两个接口；测试换成替身）。
-func NewMarketFrom(quotes stockfeed.QuoteSource, constituents ConstituentSource, seed stockfeed.Seed) *stockfeed.Market {
+// NewMarketFrom 用给定的快照来源和标的范围来源构造港股公共行情（NewMarket 用腾讯和 Storage；测试换成替身）。
+func NewMarketFrom(quotes stockfeed.QuoteSource, members stockfeed.MemberSource, seed stockfeed.Seed) *stockfeed.Market {
 	market := &stockfeed.Market{Exchange: exchange.ExchangeHKEX, Label: "港股", FillEmptyBook: true, QuoteTimeIsLastTrade: true, Quotes: quotes, Seed: seed}
 	market.List = func(ctx context.Context) ([]exchange.Instrument, error) {
 		at := time.Now().UTC()
 		if market.Now != nil {
 			at = market.Now().UTC()
 		}
-		return listInstruments(ctx, quotes, constituents, seed, at)
+		return listInstruments(ctx, quotes, members, seed, at)
 	}
 	return market
 }
 
 // listInstruments 生成港股的标的表。
 //
-// 范围：恒生指数成分（与 Collector 默认采集的港股范围同一个腾讯接口），加上库里已有的港股标的——被调出指数的旧成分
-// 可能还有持仓，不能从表里消失。
+// 范围：采集标签 hk_hsi 的启用成员（恒生指数成分），与策略目标同一个来源，调整指数成分的那天两边也一致；再加上库里已有的
+// 港股标的——被调出指数的旧成分可能还有持仓，不能从表里消失。
 //
-// 每手股数：港股逐只不同，取自腾讯实时快照的每手股数字段（见 stockquote.ParseTencentHK；东方财富的行情与 K 线接口、
+// 每手股数：港股逐只不同，标签里没有，取自腾讯实时快照的每手股数字段（见 stockquote.ParseTencentHK；东方财富的行情与 K 线接口、
 // 腾讯的成分列表接口都不带这一项）。快照里取不到每手股数的标的：库里已有就沿用库里的规则，库里也没有就不收录——
 // 不猜每手股数；之后目标里出现它时整份目标被拒（“没有启用的成员支持标的 …”），原因里带 InstrumentScope。
-func listInstruments(ctx context.Context, quotes stockfeed.QuoteSource, constituents ConstituentSource, seed stockfeed.Seed, at time.Time) ([]exchange.Instrument, error) {
-	listed, err := constituents(ctx)
+func listInstruments(ctx context.Context, quotes stockfeed.QuoteSource, members stockfeed.MemberSource, seed stockfeed.Seed, at time.Time) ([]exchange.Instrument, error) {
+	if members == nil {
+		return nil, errors.New("港股标的范围来源未配置")
+	}
+	listed, err := members(ctx)
 	if err != nil {
 		return nil, err
 	}

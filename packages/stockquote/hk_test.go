@@ -3,7 +3,6 @@ package stockquote
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -106,43 +105,5 @@ func TestSnapshotHKUsesRealtimePrefix(t *testing.T) {
 	}
 	if quotes["00700.XHKG"].LotSize != 100 {
 		t.Fatalf("快照 = %+v", quotes["00700.XHKG"])
-	}
-}
-
-func TestHSIConstituentsPagesUntilTotal(t *testing.T) {
-	const total = 45
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		query := r.URL.Query()
-		if query.Get("board_type") != "hkHSI" || query.Get("count") != "20" {
-			t.Errorf("请求参数不对：%s", r.URL.RawQuery)
-		}
-		var offset int
-		_, _ = fmt.Sscan(query.Get("offset"), &offset)
-		var items []string
-		for i := offset; i < min(offset+20, total); i++ {
-			items = append(items, fmt.Sprintf(`{"code":"hk%05d","name":"x"}`, i+1))
-		}
-		_, _ = fmt.Fprintf(w, `{"code":0,"msg":"ok","data":{"rank_list":[%s],"total":%d}}`, strings.Join(items, ","), total)
-	}))
-	defer server.Close()
-	ids, err := HSIConstituents(context.Background(), nil, server.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(ids) != total || ids[0] != "00001.XHKG" || ids[total-1] != "00045.XHKG" {
-		t.Fatalf("成分 = %d 只，首尾 %s、%s", len(ids), ids[0], ids[len(ids)-1])
-	}
-
-	single := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"code":0,"msg":"ok","data":{"rank_list":[{"code":"hk00700"}],"total":20}}`))
-	}))
-	defer single.Close()
-	if _, err := HSIConstituents(context.Background(), nil, single.URL); !errors.Is(err, ErrProtocol) {
-		t.Fatalf("总数不超过一页说明翻页没生效：%v", err)
-	}
-	limited := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTooManyRequests) }))
-	defer limited.Close()
-	if _, err := HSIConstituents(context.Background(), nil, limited.URL); !errors.Is(err, ErrRateLimited) {
-		t.Fatalf("429 是限流：%v", err)
 	}
 }
