@@ -31,7 +31,8 @@ type AssetBalance struct {
 }
 
 type TradingAccountSnapshot struct {
-	Balances          []AssetBalance
+	Balances []AssetBalance
+	// Equity 是账户权益，空表示尚未同步权益。
 	Equity            string
 	AvailableFunds    string
 	UsedMargin        string
@@ -127,13 +128,17 @@ func SnapshotFromExchange(snapshot exchange.AccountSnapshot) TradingAccountSnaps
 		})
 	}
 	record := TradingAccountSnapshot{
-		Balances: balances, Equity: snapshot.Equity.String(),
+		Balances:          balances,
 		AvailableFunds:    snapshot.AvailableFunds.String(),
 		UsedMargin:        snapshot.UsedMargin.String(),
 		MaintenanceMargin: snapshot.MaintenanceMargin.String(),
 		UnrealizedPnL:     snapshot.UnrealizedPnL.String(),
 		ExchangeEquity:    snapshot.ExchangeEquity.String(),
 		ExchangeUpdatedAt: shared.UnixMilli(snapshot.ExchangeUpdatedAt),
+	}
+	// 适配器没给权益（模拟盘、币安现货）时留空，表示尚未同步权益，不落成 "0"。
+	if !snapshot.Equity.IsZero() {
+		record.Equity = snapshot.Equity.String()
 	}
 	if !snapshot.UniMMR.IsZero() {
 		record.UniMMR = snapshot.UniMMR.String()

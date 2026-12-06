@@ -640,16 +640,17 @@ func (s *Service) ApplySnapshot(
 }
 
 // unifiedEquity 用统一公式重算刚采用的完整快照的权益。估值失败（例如受管现货暂时取不到价）不让同步失败：
-// 沿用上一次落库的权益，没有就保留适配器给的值，并写日志；下一轮同步再算。
+// 写日志，沿用上一次落库的权益，下一轮同步再算；没有估值服务或价格源（只有测试和测试网冒烟这样装配）时同样沿用上一次的值。
+// 还没有上一次的值时只能用适配器给的权益（OKX、币安统一账户、币安合约，口径各不相同）；模拟盘和币安现货不给，
+// 留空表示尚未同步权益。
 func (s *Service) unifiedEquity(ctx context.Context, account store.TradingAccountRecord, previous string, prices execution.ReferencePriceSource) string {
-	if s.Equity == nil || prices == nil {
-		return account.Snapshot.Equity
+	if s.Equity != nil && prices != nil {
+		equity, err := s.Equity.ValueEquity(ctx, account, account.Snapshot, prices)
+		if err == nil {
+			return equity
+		}
+		log.WarnContextf(ctx, "账户 %s 按统一公式估算权益失败，沿用上一次的值：%v", account.TradingAccountID, err)
 	}
-	equity, err := s.Equity.ValueEquity(ctx, account, account.Snapshot, prices)
-	if err == nil {
-		return equity
-	}
-	log.WarnContextf(ctx, "账户 %s 按统一公式估算权益失败，沿用上一次的值：%v", account.TradingAccountID, err)
 	if previous != "" {
 		return previous
 	}
