@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
-	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
 )
@@ -51,34 +50,14 @@ func TestDefaultSetupBundleDefinesBusinessSpaces(t *testing.T) {
 	require.NotEmpty(t, shSz.Attributes["sync.cron"])
 }
 
-func TestDefaultSetupBundleDefinesCompleteDatasets(t *testing.T) {
+// 种子不声明数据集：行情结果由采集任务派生，因子结果由因子任务派生。
+func TestDefaultSetupBundleDeclaresNoDatasets(t *testing.T) {
 	seed, err := loadMetadataSeed(defaultSetupBundlePath("metadata.yaml"))
 	require.NoError(t, err)
 	_, err = buildMetadataImportCalls(seed)
 	require.NoError(t, err)
-
-	datasetsBySpace := map[string][]string{}
-	columnCount := map[string]int{}
-	for _, dataset := range seed.Datasets {
-		datasetsBySpace[dataset.SpaceID] = append(datasetsBySpace[dataset.SpaceID], dataset.DatasetID)
-		require.LessOrEqual(t, utf8.RuneCountInString(dataset.Name), 10, dataset.SpaceID+"/"+dataset.DatasetID)
-	}
-	for _, column := range seed.DatasetColumns {
-		columnCount[column.SpaceID+"/"+column.DatasetID]++
-	}
-	for _, dataset := range seed.Datasets {
-		key := dataset.SpaceID + "/" + dataset.DatasetID
-		require.Positive(t, columnCount[key], "Dataset %s has no columns", key)
-	}
-
-	for spaceID := range datasetsBySpace {
-		slices.Sort(datasetsBySpace[spaceID])
-	}
-	require.Equal(t, []string{
-		"dataset_stockcn_financial_statement_metric",
-		"dataset_stockcn_financial_summary",
-	}, datasetsBySpace["stockcn"], "A 股行情结果由采集任务派生，种子里没有行情 Dataset")
-	require.Empty(t, datasetsBySpace["crypto"], "crypto results are task-owned Datasets that Collector creates")
+	require.Empty(t, seed.Datasets)
+	require.Empty(t, seed.DatasetColumns)
 }
 
 func TestDefaultSetupBundleUsesOnlyFixedFiles(t *testing.T) {

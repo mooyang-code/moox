@@ -1108,13 +1108,13 @@ func validateResultColumnContract(col storageio.ColumnInfo) error {
 	return nil
 }
 
-// Collector 的 K 线合成结果不声明数据来源，源 K 线的来源记在 source_data_source_id 属性里：因子任务能以它为源，
-// 结果数据集绑定这个来源；其他没有数据来源的数据集照旧拒绝。
-func TestCreateTaskAcceptsKlineResampleSource(t *testing.T) {
+// 因子结果数据集绑定源数据集的数据来源：K 线合成结果沿用源 K 线的来源，按普通源数据集处理；
+// 没有数据来源的源数据集一律拒绝，不再从属性里找。
+func TestCreateTaskBindsSourceDataSource(t *testing.T) {
 	meta := newMetadataFake()
 	source := meta.datasets[resultKey("crypto", "dataset_prices")]
-	source.DataSourceID = ""
-	source.Attributes = map[string]string{"dataset_role": "kline_resample_result", "source_data_source_id": "binance"}
+	source.DataSourceID = "binance"
+	source.Attributes = map[string]string{"dataset_role": "kline_resample_result"}
 	meta.datasets[resultKey("crypto", "dataset_prices")] = source
 
 	created, err := NewService(openCatalogStore(t), meta).CreateTask(context.Background(), newTask())
@@ -1125,6 +1125,7 @@ func TestCreateTaskAcceptsKlineResampleSource(t *testing.T) {
 	meta = newMetadataFake()
 	source = meta.datasets[resultKey("crypto", "dataset_prices")]
 	source.DataSourceID = ""
+	source.Attributes = map[string]string{"dataset_role": "kline_resample_result", "source_data_source_id": "binance"}
 	meta.datasets[resultKey("crypto", "dataset_prices")] = source
 	_, err = NewService(openCatalogStore(t), meta).CreateTask(context.Background(), newTask())
 	require.ErrorContains(t, err, "data source is invalid")

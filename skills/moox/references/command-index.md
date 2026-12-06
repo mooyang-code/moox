@@ -102,7 +102,7 @@
 | --- | --- |
 | `data kline get` | 获取 K 线数据 |
 | `data records search` | 检索记录型数据集（Bleve 索引）的数据 |
-| `data rows count` | 按数据集统计查询索引里的时序行数（selectors 与时间范围写在 --data 里） |
+| `data rows count` | 按标的统计主库里时间范围内已有的时序行数（同一时间点多个序列只计一次，一次至多 2000 个标的） |
 | `data rows export` | 导出 Dataset 行为 JSON |
 | `data view query` | 按数据集查询时序行（读它的查询索引；管理台看采集结果、因子结果用的接口；selectors、过滤与排序写在 --data 或对应参数里） |
 | `data view state` | 查看数据集查询索引（View）的状态：活动索引、代次、已建列、覆盖范围与跟随变更日志的进度 |

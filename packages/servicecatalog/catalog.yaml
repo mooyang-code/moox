@@ -829,11 +829,11 @@ components:
             callers: [archive-worker, factor-engine]
             operators: [moox-cli]
           - name: ReportDatasetPeriodCompleted
-            callers: [factor-engine, factor-mgr]
+            callers: [collector, factor-engine, factor-mgr]
             operators: [moox-cli]
           - name: GetDatasetPeriodCompleted
             read_only: true
-            callers: [factor-engine]
+            callers: [collector, factor-engine]
             operators: [moox-cli]
     doctor:
       transport: reporter
@@ -860,8 +860,6 @@ components:
           - name: QueryTimeSeriesRows
             read_only: true
             callers: [strategy]
-          - name: CountTimeSeriesRows
-            read_only: true
           - name: SearchRecordRows
             read_only: true
           - name: GetViewState

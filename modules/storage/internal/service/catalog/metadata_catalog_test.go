@@ -91,7 +91,7 @@ func TestCreateSpaceDoesNotRefreshDatasetCache(t *testing.T) {
 	}
 
 	rsp, err := service.CreateSpace(context.Background(), &pb.CreateSpaceReq{Space: &pb.Space{
-		SpaceId: "space-create", Name: "Create", Owner: "test",
+		SpaceId: "space-create", Name: "Create",
 	}})
 	require.NoError(t, err)
 	require.Equal(t, pb.ErrorCode_SUCCESS, rsp.GetRetInfo().GetCode())

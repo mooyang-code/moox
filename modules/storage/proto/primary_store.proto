@@ -16,9 +16,6 @@ message DatasetPeriodExpectation {
   int64 period_time = 4;
   string series_hash = 5;
   uint32 expected_count = 6;
-  // 周期的真实结束时刻（Unix 秒），由写入方声明；Storage 按它加迟到容忍算截止时间。
-  // 不填（0）时按 period_time 加一个周期长度算。交易时段数据集的重采样结果填桶的真实收盘时刻（含半日市）。
-  int64 period_end_at = 7;
 }
 
 // SeriesSnapshotEntry 是快照中一条序列的身份（标的加 series_tag），Storage 用它重算 series_hash。
@@ -67,7 +64,6 @@ message PrimaryCommitTimeSeriesBatchReq {
 
 message PrimaryCommitTimeSeriesBatchRsp {
   common.RetInfo ret_info = 1;
-  repeated RowKey keys = 2;
   string period_status = 3;
   repeated uint32 accepted_series_indexes = 4;
 }
@@ -88,10 +84,9 @@ message PrimaryUpsertFieldsRsp {
 message PrimaryReadRowsReq {
   repeated RowKey keys = 2;
   repeated string column_names = 3;
-  repeated string attribute_keys = 4;
 }
 
-// PrimaryReadRowsRsp 只返回存在的行（有任意字段或属性）：存在但请求的列都没有值时返回只有键的行，
+// PrimaryReadRowsRsp 只返回存在的行（有任意字段）：存在但请求的列都没有值时返回只有键的行，
 // 不存在的键不返回；顺序与请求一致，调用方按键匹配。
 message PrimaryReadRowsRsp {
   common.RetInfo ret_info = 1;
@@ -120,7 +115,7 @@ message GetDatasetPeriodCompletedRsp {
 }
 // PrimaryStore 是带元数据校验的读写入口，直接读写同进程的 Pebble 存储。
 service PrimaryStore {
-  // UpsertFields applies partial updates; omitted fields and attributes are retained.
+  // UpsertFields 按字段增量写入：请求里没有的字段保持不变。
   rpc UpsertFields(PrimaryUpsertFieldsReq) returns (PrimaryUpsertFieldsRsp);
   rpc RegisterSeriesSnapshot(PrimaryRegisterSeriesSnapshotReq) returns (PrimaryRegisterSeriesSnapshotRsp);
   rpc CommitTimeSeriesBatch(PrimaryCommitTimeSeriesBatchReq) returns (PrimaryCommitTimeSeriesBatchRsp);

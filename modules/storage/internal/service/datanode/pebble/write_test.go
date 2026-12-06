@@ -26,7 +26,7 @@ func TestUpsertFieldsWholeRowUpsertOverwritesNullFields(t *testing.T) {
 	if err := store.UpsertFields(context.Background(), "space", "factor_result", []*pb.Row{row}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := store.ReadRows(context.Background(), []*pb.RowKey{key}, []string{"close", "ma"}, nil)
+	got, err := store.ReadRows(context.Background(), []*pb.RowKey{key}, []string{"close", "ma"})
 	if err != nil || len(got) != 1 {
 		t.Fatalf("rows=%v err=%v", got, err)
 	}
@@ -139,7 +139,7 @@ func TestUpsertFieldsDuplicateRowKeysLastWins(t *testing.T) {
 	if err := store.UpsertFields(context.Background(), "space", "factor_result", rows); err != nil {
 		t.Fatalf("write with duplicate row keys: %v", err)
 	}
-	got, err := store.ReadRows(context.Background(), []*pb.RowKey{factorRowsKey("row-dup")}, []string{"close"}, nil)
+	got, err := store.ReadRows(context.Background(), []*pb.RowKey{factorRowsKey("row-dup")}, []string{"close"})
 	if err != nil || len(got) != 1 || got[0].GetFields()[0].GetValue().GetDoubleValue() != 2 {
 		t.Fatalf("rows=%v err=%v", got, err)
 	}

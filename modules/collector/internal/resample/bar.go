@@ -1,11 +1,7 @@
 package resample
 
 import (
-	"crypto/sha256"
-	"encoding/binary"
-	"encoding/hex"
 	"fmt"
-	"hash"
 	"math"
 	"sort"
 	"time"
@@ -39,17 +35,15 @@ type SourceBar struct {
 	Values    map[string]FieldValue
 }
 
-// Result 是一根完整的目标 K 线与源窗口内容指纹。
+// Result 是一根完整的目标 K 线。
 type Result struct {
-	SpaceID         string
-	DatasetID       string
-	SubjectID       string
-	Frequency       string
-	DataTime        time.Time
-	SeriesTag       string
-	Values          map[string]FieldValue
-	SourceWindowEnd time.Time
-	SourceHash      string
+	SpaceID   string
+	DatasetID string
+	SubjectID string
+	Frequency string
+	DataTime  time.Time
+	SeriesTag string
+	Values    map[string]FieldValue
 }
 
 // Aggregate 把一个桶内全部应有的源 K 线按 spec.Rules 声明的归约算子聚合成一根目标 K 线。
@@ -89,15 +83,13 @@ func Aggregate(spec TaskSpec, subjectID string, bucket barclock.Bucket, expected
 	}
 
 	return Result{
-		SpaceID:         spec.SpaceID,
-		DatasetID:       spec.TargetDatasetID,
-		SubjectID:       subjectID,
-		Frequency:       spec.TargetFrequency.Storage,
-		DataTime:        bucket.Key.UTC(),
-		SeriesTag:       spec.SourceSeriesTag,
-		Values:          values,
-		SourceWindowEnd: bucket.End.UTC(),
-		SourceHash:      hashSourceBars(ordered, spec.Rules),
+		SpaceID:   spec.SpaceID,
+		DatasetID: spec.TargetDatasetID,
+		SubjectID: subjectID,
+		Frequency: spec.TargetFrequency.Storage,
+		DataTime:  bucket.Key.UTC(),
+		SeriesTag: spec.SourceSeriesTag,
+		Values:    values,
 	}, nil
 }
 
@@ -223,53 +215,4 @@ func validateSourceBar(spec TaskSpec, subjectID string, expectedTime time.Time, 
 
 func finite(value float64) bool {
 	return !math.IsNaN(value) && !math.IsInf(value, 0)
-}
-
-func hashSourceBars(rows []SourceBar, rules []FieldRule) string {
-	digest := sha256.New()
-	writeHashString(digest, "moox:kline-resample-source:v2")
-	for index := range rows {
-		row := &rows[index]
-		writeHashString(digest, row.SpaceID)
-		writeHashString(digest, row.DatasetID)
-		writeHashString(digest, row.SubjectID)
-		writeHashString(digest, row.Frequency)
-		writeHashInt64(digest, row.DataTime.UTC().UnixNano())
-		writeHashString(digest, row.SeriesTag)
-		for _, rule := range rules {
-			val, ok := row.Values[rule.Name]
-			if !ok || val.Null {
-				writeHashString(digest, rule.Name+":null")
-				continue
-			}
-			switch rule.ValueType {
-			case storagepb.FieldValueType_FIELD_VALUE_TYPE_INT:
-				writeHashString(digest, rule.Name)
-				writeHashInt64(digest, val.Int)
-			default:
-				writeHashFloat64(digest, rule.Name, val.Float)
-			}
-		}
-	}
-	return hex.EncodeToString(digest.Sum(nil))
-}
-
-func writeHashString(digest hash.Hash, value string) {
-	var length [8]byte
-	binary.BigEndian.PutUint64(length[:], uint64(len(value)))
-	_, _ = digest.Write(length[:])
-	_, _ = digest.Write([]byte(value))
-}
-
-func writeHashInt64(digest hash.Hash, value int64) {
-	var encoded [8]byte
-	binary.BigEndian.PutUint64(encoded[:], uint64(value))
-	_, _ = digest.Write(encoded[:])
-}
-
-func writeHashFloat64(digest hash.Hash, field string, value float64) {
-	writeHashString(digest, field)
-	var encoded [8]byte
-	binary.BigEndian.PutUint64(encoded[:], math.Float64bits(value))
-	_, _ = digest.Write(encoded[:])
 }

@@ -219,9 +219,8 @@ export interface RowKey {
   record?: RecordRowKey;
 }
 
-/** Storage 读写共用的行消息；DataView 查询响应与 ReadTimeSeriesRows 不返回 attributes。 */
+/** Storage 读写共用的行消息：行只有键和字段。 */
 export interface Row {
   key: RowKey;
   fields?: FieldValue[];
-  attributes?: Record<string, TypedValue>;
 }

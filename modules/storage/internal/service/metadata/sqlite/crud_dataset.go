@@ -11,7 +11,6 @@ import (
 	"github.com/mooyang-code/moox/modules/storage/internal/storeerr"
 	pb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
 	frequencypkg "github.com/mooyang-code/moox/packages/frequency"
-	"github.com/mooyang-code/moox/packages/sqlitedb"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -72,8 +71,8 @@ func (s *Store) CreateDataset(ctx context.Context, item *pb.Dataset, columns ...
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, item.GetSpaceId(), item.GetDatasetId(), nullableDatasetSource(item.GetDataSourceId()), item.GetName(), dataKindSQL(item.GetDataKind()), item.GetFrequency(), item.GetRevision(), item.GetStatus(), raw, subjectTags, nowMs, nowMs)
 	if err != nil {
-		if code, ok := sqlitedb.ErrorCode(err); ok && code == 2067 {
-			if strings.Contains(strings.ToLower(err.Error()), "c_name") {
+		if violated, onName := uniqueViolation(err, "c_name"); violated {
+			if onName {
 				return nil, storeerr.Conflictf("数据集名称 %q 在空间 %s 中已存在：%w", item.GetName(), item.GetSpaceId(), err)
 			}
 			return nil, storeerr.Conflictf("数据集 %s/%s 已存在：%w", item.GetSpaceId(), item.GetDatasetId(), err)
@@ -182,6 +181,10 @@ func (s *Store) updateDatasetWithColumns(ctx context.Context, item *pb.Dataset, 
 		WHERE c_space_id = ? AND c_dataset_id = ? AND c_revision = ?
 	`, nullableDatasetSource(dataSourceID), item.GetName(), item.GetStatus(), raw, subjectTags, updatedMs, item.GetSpaceId(), item.GetDatasetId(), existing.GetRevision())
 	if err != nil {
+		// 更新不改主键，唯一约束冲突只会是改名撞上同空间的其他数据集。
+		if violated, _ := uniqueViolation(err, "c_name"); violated {
+			return nil, storeerr.Conflictf("数据集名称 %q 在空间 %s 中已存在：%w", item.GetName(), item.GetSpaceId(), err)
+		}
 		return nil, err
 	}
 	if affected, err := result.RowsAffected(); err != nil {

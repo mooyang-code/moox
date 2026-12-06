@@ -186,7 +186,21 @@ func (w *collectorGatewayWire) ReadRows(ctx context.Context, request *storagepb.
 	return &storagepb.PrimaryReadRowsRsp{RetInfo: &storagepb.RetInfo{Code: storagepb.ErrorCode_SUCCESS}}, nil
 }
 
-// collectorDataViewWire 单独实现 DataView：它和 PrimaryStore 都有 CountTimeSeriesRows，放进同一个类型会有歧义。
+func (w *collectorGatewayWire) ReportDatasetPeriodCompleted(ctx context.Context, request *storagepb.ReportDatasetPeriodCompletedReq) (*storagepb.ReportDatasetPeriodCompletedRsp, error) {
+	if err := w.verify(ctx, "trpc.moox.storage.PrimaryStore", "ReportDatasetPeriodCompleted", request); err != nil {
+		return nil, err
+	}
+	return &storagepb.ReportDatasetPeriodCompletedRsp{RetInfo: &storagepb.RetInfo{Code: storagepb.ErrorCode_SUCCESS}}, nil
+}
+
+func (w *collectorGatewayWire) GetDatasetPeriodCompleted(ctx context.Context, request *storagepb.GetDatasetPeriodCompletedReq) (*storagepb.GetDatasetPeriodCompletedRsp, error) {
+	if err := w.verify(ctx, "trpc.moox.storage.PrimaryStore", "GetDatasetPeriodCompleted", request); err != nil {
+		return nil, err
+	}
+	return &storagepb.GetDatasetPeriodCompletedRsp{RetInfo: &storagepb.RetInfo{Code: storagepb.ErrorCode_SUCCESS}}, nil
+}
+
+// collectorDataViewWire 实现 DataView 的 GetViewState，调用记在同一个 wire 上。
 type collectorDataViewWire struct {
 	storagepb.UnimplementedDataView
 	wire *collectorGatewayWire
@@ -311,6 +325,14 @@ func TestCollectorGatewayUsesDeploymentIdentityForAllStorageCapabilities(t *test
 		_, err := adapter.ReadRows(t.Context(), &storagepb.PrimaryReadRowsReq{})
 		require.NoError(t, err)
 	})
+	t.Run("ReportDatasetPeriodCompleted", func(t *testing.T) {
+		_, err := adapter.ReportDatasetPeriodCompleted(t.Context(), &storagepb.ReportDatasetPeriodCompletedReq{})
+		require.NoError(t, err)
+	})
+	t.Run("GetDatasetPeriodCompleted", func(t *testing.T) {
+		_, err := adapter.GetDatasetPeriodCompleted(t.Context(), &storagepb.GetDatasetPeriodCompletedReq{})
+		require.NoError(t, err)
+	})
 	t.Run("GetViewState", func(t *testing.T) {
 		_, err := adapter.GetViewState(t.Context(), &storagepb.GetViewStateReq{})
 		require.NoError(t, err)
@@ -318,7 +340,7 @@ func TestCollectorGatewayUsesDeploymentIdentityForAllStorageCapabilities(t *test
 	wire.mu.Lock()
 	require.Equal(t, 2, wire.calls["GetDataset"])
 	require.Equal(t, 1, wire.calls["ApplyTagSnapshot"])
-	require.Len(t, wire.calls, 15)
+	require.Len(t, wire.calls, 17)
 	wire.mu.Unlock()
 	// 云账号密钥经网关读 Admin 的专用方法 GetCloudCredential。
 	credential, err := (&cloud.GatewayCredentials{Gateway: gateway}).Resolve(t.Context(), store.CloudAccount{AccountID: "account-a", Provider: "tencent", CredentialSecretID: "secret-1"})

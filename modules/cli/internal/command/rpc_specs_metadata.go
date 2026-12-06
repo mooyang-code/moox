@@ -19,7 +19,6 @@ func init() {
 		reqFlag("space-id", "space.space_id", "空间 ID"),
 		strFlag("name", "space.name", "名称"),
 		strFlag("description", "space.description", "说明"),
-		strFlag("owner", "space.owner", "所有者"),
 		strFlag("market", "space.market", "市场：crypto、cn……"),
 		strFlag("timezone", "space.timezone", "时区，如 Asia/Shanghai"),
 		strFlag("status", "space.status", "状态：active、disabled"),
@@ -45,7 +44,7 @@ func init() {
 	}()
 	registerRPCSpecs(
 		rpcSpec{Path: []string{"space", "list"}, Short: "列出空间", Service: metadataSvc, Method: "ListSpaces", NoSpace: true, Page: rpcPageSize,
-			Flags: []rpcFlag{strFlag("owner", "owner", "按所有者过滤"), strFlag("status", "status", "按状态过滤：active、disabled")}},
+			Flags: []rpcFlag{strFlag("status", "status", "按状态过滤：active、disabled")}},
 		rpcSpec{Path: []string{"space", "show"}, Short: "查看一个空间", Service: metadataSvc, Method: "GetSpace", SpaceField: "space_id"},
 		rpcSpec{Path: []string{"space", "create"}, Short: "新建空间（建好即可建数据来源、数据集等元数据，见 metadata apply）", Service: metadataSvc, Method: "CreateSpace", NoSpace: true, Flags: spaceFlags},
 		rpcSpec{Path: []string{"space", "update"}, Merge: mergeViaGet("GetSpace", map[string]string{"space_id": "space.space_id"}, "space", "space"), Short: "修改空间（停用后 Collector 不再采它）", Service: metadataSvc, Method: "UpdateSpace", NoSpace: true, Flags: spaceFlags},
@@ -113,8 +112,9 @@ func init() {
 			Flags: []rpcFlag{reqFlag("dataset-id", "dataset_id", "数据集 ID")}},
 		rpcSpec{Path: []string{"data", "view", "wait-applied"}, Short: "等数据集的查询索引跟上此刻的变更日志头部（之前的写入都已可查）", Service: dataViewSvc, Method: "WaitViewApplied", SpaceField: "space_id",
 			Flags: []rpcFlag{reqFlag("dataset-id", "dataset_id", "数据集 ID"), intFlag("wait-timeout-ms", "wait_timeout_ms", "最多等待的毫秒数，0 取 10000，上限 30000")}},
-		rpcSpec{Path: []string{"data", "rows", "count"}, Short: "按数据集统计查询索引里的时序行数（selectors 与时间范围写在 --data 里）", Service: dataViewSvc, Method: "CountTimeSeriesRows", SpaceField: "space_id",
-			Flags: []rpcFlag{reqFlag("dataset-id", "dataset_id", "数据集 ID"), jsonFlag("selectors", "selectors", `序列选择器 JSON，如 '[{"subject_id":"BTC-USDT","frequency":"1m"}]'`),
-				timeFlag("from", "time_range.start_time", "起点（RFC3339）", false), timeFlag("to", "time_range.end_time", "终点（RFC3339）", false)}},
+		rpcSpec{Path: []string{"data", "rows", "count"}, Short: "按标的统计主库里时间范围内已有的时序行数（同一时间点多个序列只计一次，一次至多 2000 个标的）", Service: accessServiceName, Method: "CountTimeSeriesRows", SpaceField: "space_id",
+			Flags: []rpcFlag{reqFlag("dataset-id", "dataset_id", "数据集 ID"),
+				{Name: "selectors", Field: "selectors", Kind: rpcJSON, Required: true, Usage: `序列选择器 JSON，如 '[{"subject_id":"BTC-USDT","frequency":"1m"}]'`},
+				timeFlag("from", "time_range.start_time", "起点（RFC3339，含）", true), timeFlag("to", "time_range.end_time", "终点（RFC3339，不含）", true)}},
 	)
 }

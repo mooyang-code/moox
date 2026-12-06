@@ -18,15 +18,6 @@ message ResultColumn {
   string display_name = 3;
 }
 
-// CountTimeSeriesViewRowsReq 按标的统计 active View 索引里时间范围内的行数（同一时间点多个 series_tag 只计一次）。
-message CountTimeSeriesViewRowsReq {
-  string space_id = 2;
-  string dataset_id = 3;
-  // selectors 需要 subject_id 与 frequency；time_range 是左闭右开时间范围。
-  repeated TimeSeriesSelector selectors = 4;
-  TimeRange time_range = 5;
-}
-
 // QueryTimeSeriesRowsReq 表示查询时序 View 数据。
 // 该接口查询 DuckDB 中当前 active View 索引。
 // View 索引是可重建的近期派生结果，不是完整事实存储。
@@ -69,7 +60,7 @@ message QueryTimeSeriesRowsRsp {
   common.RetInfo ret_info = 1;
   // columns 是返回列定义。
   repeated ResultColumn columns = 2;
-  // rows 是读取到的时序数据行；DataView 的响应不带 attributes（View 索引不保存行属性）。
+  // rows 是读取到的时序数据行。
   repeated Row rows = 3;
   // page_result 是分页结果。
   common.PageResult page_result = 4;
@@ -117,7 +108,7 @@ message SearchRecordRowsRsp {
   common.RetInfo ret_info = 1;
   // columns 是返回列定义。
   repeated ResultColumn columns = 2;
-  // rows 是匹配的记录事实数据行；DataView 的响应不带 attributes（View 索引不保存行属性）。
+  // rows 是匹配的记录事实数据行。
   repeated Row rows = 3;
   // page_result 是分页结果。
   common.PageResult page_result = 4;
@@ -136,8 +127,6 @@ service DataView {
   // View 索引是可重建的近期派生结果，不是完整事实存储。
   // 完整历史以 PrimaryStore KV/Pebble 为准。
   rpc QueryTimeSeriesRows(QueryTimeSeriesRowsReq) returns (QueryTimeSeriesRowsRsp);
-  // CountTimeSeriesRows 按标的统计 active View 索引里的行数，只回传计数，供完整性检查先比对根数。
-  rpc CountTimeSeriesRows(CountTimeSeriesViewRowsReq) returns (CountTimeSeriesRowsRsp);
   // SearchRecordRows 搜索 Bleve 中当前 active View 索引。
   // View 索引是可重建的近期派生结果，不是完整事实存储。
   // 完整历史以 PrimaryStore KV/Pebble 为准。

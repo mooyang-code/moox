@@ -79,7 +79,7 @@ func openTestStore(t *testing.T) *pebble.Store {
 type hookStore struct {
 	*pebble.Store
 	upsert           func(ctx context.Context, spaceID, datasetID string, rows []*pb.Row) error
-	readRows         func(ctx context.Context, keys []*pb.RowKey, columns, attributeKeys []string) ([]*pb.Row, error)
+	readRows         func(ctx context.Context, keys []*pb.RowKey, columns []string) ([]*pb.Row, error)
 	readSeries       func(ctx context.Context, req *pb.ReadTimeSeriesRowsReq) (*pb.ReadTimeSeriesRowsRsp, error)
 	countSeries      func(ctx context.Context, req *pb.CountTimeSeriesRowsReq) ([]*pb.SubjectRowCount, error)
 	readChanges      func(ctx context.Context, req *pb.ReadDatasetChangesReq) (*pb.ReadDatasetChangesRsp, error)
@@ -95,11 +95,11 @@ func (s *hookStore) UpsertFields(ctx context.Context, spaceID, datasetID string,
 	return s.Store.UpsertFields(ctx, spaceID, datasetID, rows)
 }
 
-func (s *hookStore) ReadRows(ctx context.Context, keys []*pb.RowKey, columns, attributeKeys []string) ([]*pb.Row, error) {
+func (s *hookStore) ReadRows(ctx context.Context, keys []*pb.RowKey, columns []string) ([]*pb.Row, error) {
 	if s.readRows != nil {
-		return s.readRows(ctx, keys, columns, attributeKeys)
+		return s.readRows(ctx, keys, columns)
 	}
-	return s.Store.ReadRows(ctx, keys, columns, attributeKeys)
+	return s.Store.ReadRows(ctx, keys, columns)
 }
 
 func (s *hookStore) ReadTimeSeriesRows(ctx context.Context, req *pb.ReadTimeSeriesRowsReq) (*pb.ReadTimeSeriesRowsRsp, error) {
