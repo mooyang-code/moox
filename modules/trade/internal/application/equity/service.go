@@ -447,7 +447,12 @@ func (s *Service) sumMembers(
 		valued, valueErr := s.unifiedSnapshotCore(ctx, account, snap, settings, managed, prices)
 		if valueErr != nil {
 			if !allowDegradedFallback {
-				log.WarnContextf(ctx, "组合权益估值失败：组合 %s 成员 %s（%s）受管资产估值失败：%v", logicalAccountID, accountLabelOrID(account), accountID, valueErr)
+				// 只读缓存的查询（持仓页的“是否到位”）也走严格口径，报价不在缓存里一样是常态，不刷 WARN。
+				if errors.Is(valueErr, exchange.ErrQuoteNotCached) {
+					log.DebugContextf(ctx, "组合权益算不出来：组合 %s 成员 %s 的报价不在缓存里", logicalAccountID, accountID)
+				} else {
+					log.WarnContextf(ctx, "组合权益估值失败：组合 %s 成员 %s（%s）受管资产估值失败：%v", logicalAccountID, accountLabelOrID(account), accountID, valueErr)
+				}
 				return LogicalValuation{}, &memberValuationError{label: accountLabelOrID(account), cause: valueErr}
 			}
 			// 报价不在缓存里是展示口径的设计内常态（页面每 5 秒刷一次，不向交易所发请求），不当关注项刷屏。

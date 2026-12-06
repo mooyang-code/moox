@@ -229,3 +229,26 @@ func TestSampleAccountKeepsFailingOnTransientQuoteErrorWithoutLastPrice(t *testi
 	err := service.SampleAccount(context.Background(), "account-1")
 	require.True(t, exchange.IsKind(err, exchange.ErrorRateLimited), "err = %v", err)
 }
+
+// notCachedPriceAdapter 模拟只读报价缓存里没有价：httpclient 返回裸的 ErrQuoteNotCached，
+// 交易所适配器按本地拦截归类成 *exchange.Error 原样带着它（见 binance 的 classifyAPIError）。
+type notCachedPriceAdapter struct {
+	equityTestAdapter
+}
+
+func (a *notCachedPriceAdapter) GetReferencePrice(_ context.Context, _ exchange.SymbolKey) (exchange.ReferencePrice, error) {
+	return exchange.ReferencePrice{}, &exchange.Error{Kind: exchange.ErrorTransportUnknown, Err: exchange.ErrQuoteNotCached}
+}
+
+// 严格口径下成员的受管现货取不到缓存价时，错误链里要能认出 ErrQuoteNotCached：
+// 持仓页的“按组合权益比例”阈值和展示口径的降级日志都按这个判断分流，链路断了页面会显示成“还会下单”。
+func TestResolveLogicalAccountEquityKeepsQuoteNotCachedInChain(t *testing.T) {
+	tradeStore := seedDelistingAccount(t, "TRADING")
+	service := &Service{
+		Store: tradeStore, Adapters: equityTestAdapters{adapter: &notCachedPriceAdapter{}},
+		Now: func() time.Time { return time.UnixMilli(sourceMillisDegraded + 2) },
+	}
+	_, _, err := service.ResolveLogicalAccountEquity(context.Background(), "space-1", "logical-1")
+	require.Error(t, err)
+	require.ErrorIs(t, err, exchange.ErrQuoteNotCached, "err = %v", err)
+}
