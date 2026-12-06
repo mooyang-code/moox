@@ -15,8 +15,8 @@ import (
 // 要区分“是不是调用方自己停了”的地方自己看 ctx.Err()。
 //
 // 股票与附加字段这类直读响应体的 HTTP 行情源统一走这里：请求头、响应体上限、状态码判断与请求阶段跟踪
-// 只有 httpclient.Fetch 一份实现。加密货币的币安、OKX 自己用 httpclient.HTTPClient 做签名与解包，
-// 东方财富的标的列表走 packages/stockquote，这两处只共用同一套错误类别。
+// 只有 httpclient.Fetch 一份实现。币安、OKX 不走这里，它们用 httpclient.HTTPClient 把响应 JSON 直接解到结构体；
+// 东方财富的标的列表走 packages/stockquote，它有自己的一套错误类别，由来源翻译成这里的类别。
 func FetchBody(ctx context.Context, client *http.Client, req httpclient.Request) ([]byte, error) {
 	body, err := httpclient.Fetch(ctx, client, req)
 	if err == nil {

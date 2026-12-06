@@ -104,10 +104,11 @@ func New(cfg Config) *Provider {
 	// 熔断阈值取并发名额（不低于 3）：阈值同时是在途上限，比并发还小会白白把巨潮的并发压下来。
 	policy := cfg.RateLimit.WithDefaults(fallback)
 	return &Provider{
-		cninfoBaseURL:  strings.TrimRight(cfg.CNINFOBaseURL, "/"),
-		sinaBaseURL:    strings.TrimRight(cfg.SinaBaseURL, "/"),
-		cninfoHTTP:     commonsrc.NewFieldHTTP(cfg.HTTPClient, cfg.RateLimit, fallback, 8<<20).WithHeaders(cninfoHeaders),
-		sinaHTTP:       commonsrc.NewFieldHTTP(cfg.HTTPClient, cfg.RateLimit, fallback, 4<<20).WithHeaders(commonsrc.SinaHeaders()),
+		cninfoBaseURL: strings.TrimRight(cfg.CNINFOBaseURL, "/"),
+		sinaBaseURL:   strings.TrimRight(cfg.SinaBaseURL, "/"),
+		cninfoHTTP:    commonsrc.NewFieldHTTP(cfg.HTTPClient, cfg.RateLimit, fallback, 8<<20).WithHeaders(cninfoHeaders),
+		// 新浪公告页的地址里带股票代码：404 是“新浪没有这只股票”，这只股票取不到公告（照旧报错、不写零），但这条腿不算故障。
+		sinaHTTP:       commonsrc.NewFieldHTTP(cfg.HTTPClient, cfg.RateLimit, fallback, 4<<20).WithHeaders(commonsrc.SinaHeaders()).WithSubjectNotFound(),
 		maxPages:       maxPages,
 		primaryBreaker: marketdata.NewInvocationBreaker(max(3, policy.MaxConcurrent)).NewSession(),
 	}
