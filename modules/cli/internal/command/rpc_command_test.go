@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/topology"
+	"github.com/mooyang-code/moox/packages/gatewayclient"
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
@@ -24,8 +25,10 @@ import (
 // rpcFakeGateway 记录最后一次 Forward 并返回预置响应。
 type rpcFakeGateway struct {
 	service, method string
-	body            []byte
-	response        string
+	// spaceID 是最后一次 Forward 请求头里的空间。
+	spaceID  string
+	body     []byte
+	response string
 	// responses 按方法名给出响应，没有登记的方法用 response。
 	responses map[string]string
 	// bodies 记录每个方法最后一次请求体，methods 记录调用顺序。
@@ -37,8 +40,9 @@ type rpcFakeGateway struct {
 	closed  bool
 }
 
-func (g *rpcFakeGateway) Forward(_ context.Context, service, method string, _ int, body []byte) ([]byte, error) {
+func (g *rpcFakeGateway) Forward(ctx context.Context, service, method string, _ int, body []byte) ([]byte, error) {
 	g.calls++
+	g.spaceID = gatewayclient.CallMetadataFromContext(ctx).SpaceID
 	g.service, g.method, g.body = service, method, body
 	g.methods = append(g.methods, method)
 	if g.bodies == nil {
@@ -145,7 +149,7 @@ func TestGatewayCallBusinessFailurePrintsResponseAndFails(t *testing.T) {
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&bytes.Buffer{})
-	cmd.SetArgs([]string{"trpc.moox.strategy.StrategyMgr", "GetStrategy", "--data", `{"strategy_id":"x"}`})
+	cmd.SetArgs([]string{"trpc.moox.strategy.StrategyMgr", "GetStrategy", "--space-id", "crypto", "--data", `{"strategy_id":"x"}`})
 	cmd.SetContext(context.Background())
 	err := cmd.Execute()
 	require.Error(t, err)
@@ -159,7 +163,7 @@ func TestGatewayCallSuccessWithoutRetInfo(t *testing.T) {
 	cmd := newGatewayCallCommand()
 	var out bytes.Buffer
 	cmd.SetOut(&out)
-	cmd.SetArgs([]string{"trpc.moox.hostagent.HostAgentMgr", "GetStatus"})
+	cmd.SetArgs([]string{"trpc.moox.hostagent.HostAgentMgr", "GetStatus", "--space-id", "crypto"})
 	cmd.SetContext(context.Background())
 	require.NoError(t, cmd.Execute())
 	assert.JSONEq(t, `{"ret_info":{"code":0},"agent_id":"a"}`, out.String())
@@ -221,12 +225,40 @@ func TestSpecRequiredFlagMayComeFromData(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"factor_id":"ma"}`, string(gateway.body))
 
-	spaceSpec := rpcSpec{Path: []string{"x", "space"}, Short: "t", Service: "trpc.moox.collector.CollectMgr", Method: "GetCollectorStatus", SpaceField: "space_id", SpaceRequired: true}
+	spaceSpec := rpcSpec{Path: []string{"x", "space"}, Short: "t", Service: "trpc.moox.collector.CollectMgr", Method: "GetCollectorStatus", SpaceField: "space_id"}
 	_, _, err = runSpecCommand(t, spaceSpec)
 	require.ErrorContains(t, err, "缺少 --space-id")
 	_, _, err = runSpecCommand(t, spaceSpec, "--data", `{"space_id":"stockcn"}`)
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"space_id":"stockcn"}`, string(gateway.body))
+	assert.Equal(t, "stockcn", gateway.spaceID, "--data 里的空间就是请求所属的空间")
+}
+
+// 带空间的规格没有默认空间：只走请求头的规格漏写 --space-id 时报错，不发出任何请求，也不会落到 crypto。
+func TestSpecWithSpaceRequiresSpaceIDAndHasNoDefault(t *testing.T) {
+	gateway := &rpcFakeGateway{response: `{"ret_info":{"code":0}}`}
+	useRPCGateway(t, gateway)
+	headerSpec := rpcSpec{Path: []string{"x", "create"}, Short: "t", Service: "trpc.moox.trade.TradeConsoleService", Method: "CreateLogicalAccount"}
+	_, _, err := runSpecCommand(t, headerSpec, "--data", `{"name":"a"}`)
+	require.ErrorContains(t, err, "缺少 --space-id")
+	_, _, err = runSpecCommand(t, headerSpec, "--space-id", "  ")
+	require.ErrorContains(t, err, "缺少 --space-id")
+	assert.Zero(t, gateway.calls)
+
+	_, _, err = runSpecCommand(t, headerSpec, "--space-id", "stockcn", "--data", `{"name":"a"}`)
+	require.NoError(t, err)
+	assert.Equal(t, "stockcn", gateway.spaceID)
+	assert.JSONEq(t, `{"name":"a"}`, string(gateway.body), "没有空间字段的规格只把空间放进请求头")
+
+	// 规格表里所有带空间的命令：--space-id 都没有默认值。
+	for _, spec := range allRPCSpecs() {
+		if spec.NoSpace {
+			continue
+		}
+		flag := buildRPCCommand(spec).Flags().Lookup("space-id")
+		require.NotNil(t, flag, "%v", spec.Path)
+		assert.Empty(t, flag.DefValue, "%v：--space-id 不能有默认值", spec.Path)
+	}
 }
 
 func TestSpecDestructiveOnlyPreviewsWithoutYes(t *testing.T) {

@@ -643,7 +643,12 @@ func runLogsTail(ctx context.Context, out, errOut io.Writer, flags logsTailFlags
 				}
 				from, cursor = row.GetLoggedAt(), row.GetCursor()
 			}
-			if !rsp.GetHasMore() || len(rsp.GetRows()) == 0 {
+			if !rsp.GetHasMore() {
+				// [from, to) 已经取完：下一轮从 to 接着取，没有新行时窗口也不会越拉越长。
+				from, cursor = to, ""
+				break
+			}
+			if len(rsp.GetRows()) == 0 {
 				break
 			}
 		}

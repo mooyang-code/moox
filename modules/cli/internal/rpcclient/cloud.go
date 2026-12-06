@@ -79,18 +79,18 @@ func (c *Client) ListFunctionPackages(ctx context.Context) ([]*collectorpb.Funct
 	return rsp.GetPackages(), nil
 }
 
-// LatestPackage 返回指定名称的最新可用代码包 ID；没有则 found=false。
-func (c *Client) LatestPackage(ctx context.Context, name string) (id string, found bool, err error) {
+// LatestPackage 返回指定名称的最新可用代码包（Collector 给函数用的就是它）；没有时返回 nil。
+func (c *Client) LatestPackage(ctx context.Context, name string) (*collectorpb.FunctionPackage, error) {
 	packages, err := c.ListFunctionPackages(ctx)
 	if err != nil {
-		return "", false, err
+		return nil, err
 	}
 	for _, pkg := range packages {
 		if pkg.GetPackageName() == name && pkg.GetStatus() == functionPackageAvailable && pkg.GetPackageId() != "" {
-			return pkg.GetPackageId(), true, nil
+			return pkg, nil
 		}
 	}
-	return "", false, nil
+	return nil, nil
 }
 
 // UploadPackage 两步上传：InitPackageUpload 取预签名地址 → PUT 到 COS → CompletePackageUpload 核对大小与 MD5。

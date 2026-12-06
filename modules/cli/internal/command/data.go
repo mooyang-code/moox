@@ -38,6 +38,10 @@ var dataRowsExportCmd = &cobra.Command{
 	Use:   "export",
 	Short: "导出 Dataset 行为 JSON",
 	RunE: func(cmd *cobra.Command, args []string) error {
+		spaceID, err := requiredFlagValue(dataSpaceID, "--space-id")
+		if err != nil {
+			return err
+		}
 		datasetID, err := requiredFlagValue(dataDatasetID, "--dataset-id")
 		if err != nil {
 			return err
@@ -55,7 +59,7 @@ var dataRowsExportCmd = &cobra.Command{
 		}
 		selector := timeSeriesSelectorForExport(cmd.Flags().Changed("series-tag"))
 		rsp, err := exportRowsPaged(cmd.Context(), gateway, &pb.ReadTimeSeriesRowsReq{
-			SpaceId: defaultFlag(dataSpaceID, "default"), DatasetId: datasetID,
+			SpaceId: spaceID, DatasetId: datasetID,
 			Selectors:   []*pb.TimeSeriesSelector{selector},
 			TimeRange:   &pb.TimeRange{StartTime: dataStartTime, EndTime: dataEndTime},
 			ColumnNames: dataColumns,
@@ -83,7 +87,7 @@ func init() {
 	dataRowsCmd.AddCommand(dataRowsExportCmd)
 
 	dataRowsExportCmd.Flags().StringVar(&dataManifest, "file", "./moox.toml", "操作员 SSH 网关使用的部署配置文件")
-	dataRowsExportCmd.Flags().StringVar(&dataSpaceID, "space-id", "default", "Space ID")
+	dataRowsExportCmd.Flags().StringVar(&dataSpaceID, "space-id", "", "空间 ID（必填）")
 	dataRowsExportCmd.Flags().StringVar(&dataDatasetID, "dataset-id", "", "Dataset ID")
 	dataRowsExportCmd.Flags().StringVar(&dataSubjectID, "subject", "", "Subject ID")
 	dataRowsExportCmd.Flags().StringVar(&dataFreq, "frequency", "1m", "K 线频率")
