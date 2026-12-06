@@ -352,16 +352,23 @@ export function verdict(input: {
   const { overview, loaded, error, nowMs } = input;
   const failed = input.failed ?? 0;
   const failedText = failed ? `${failed} 项读取失败` : "";
+  // 监控出错时策略待办照样要说：并进标题，色调按待办里有没有异常取
+  const pending = input.pending?.count ? input.pending : undefined;
+  const withPending = (title: string, detail: string): Verdict =>
+    pending
+      ? { tone: pending.bad ? "bad" : "warn", title: `${title}，${pending.count} 项策略待处理`, detail }
+      : { tone: "idle", title, detail };
   if (!loaded)
     return error
-      ? { tone: "idle", title: "监控数据暂不可用", detail: [error, failedText].filter(Boolean).join(" · ") }
+      ? withPending("监控数据暂不可用", [error, failedText].filter(Boolean).join(" · "))
       : { tone: "idle", title: "正在读取监控数据…", detail: "" };
   if (error) {
-    return {
-      tone: "idle",
-      title: "监控数据刷新失败",
-      detail: `${error}。下面是 ${relativeTime(overview?.generated_at, nowMs)}读取的数据，不代表当前状态`
-    };
+    return withPending(
+      "监控数据刷新失败",
+      [`${error}。下面是 ${relativeTime(overview?.generated_at, nowMs)}读取的数据，不代表当前状态`, failedText]
+        .filter(Boolean)
+        .join(" · ")
+    );
   }
   const result = monitorVerdict(overview, serverNow(overview, nowMs), input.pending);
   if (!failed) return result;

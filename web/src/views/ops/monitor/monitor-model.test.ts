@@ -139,6 +139,28 @@ describe("verdict without alerts", () => {
     );
   });
 
+  it("still states strategy items and failed reads when the monitor read fails", () => {
+    // 从未读到监控：策略待办并进标题，色调按待办里有没有异常
+    expect(
+      verdict({ overview: undefined, loaded: false, error: "boom", nowMs: now, pending: { count: 2, bad: false }, failed: 1 })
+    ).toEqual({ tone: "warn", title: "监控数据暂不可用，2 项策略待处理", detail: "boom · 1 项读取失败" });
+    // 刷新失败：同样带上策略待办与读取失败
+    const refreshFailed = verdict({
+      overview: healthy,
+      loaded: true,
+      error: "网络错误",
+      nowMs: now,
+      pending: { count: 1, bad: true },
+      failed: 2
+    });
+    expect(refreshFailed.tone).toBe("bad");
+    expect(refreshFailed.title).toBe("监控数据刷新失败，1 项策略待处理");
+    expect(refreshFailed.detail).toContain("不代表当前状态");
+    expect(refreshFailed.detail).toContain("2 项读取失败");
+    // 没有策略待办时照旧是灰色
+    expect(verdict({ overview: healthy, loaded: true, error: "网络错误", nowMs: now, failed: 1 }).tone).toBe("idle");
+  });
+
   it("never says everything is fine while other reads failed", () => {
     expect(verdict({ overview: healthy, loaded: true, error: "", nowMs: now, failed: 2 })).toEqual({
       tone: "warn",
