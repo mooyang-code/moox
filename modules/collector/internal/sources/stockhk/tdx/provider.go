@@ -244,7 +244,8 @@ func (p *Provider) connectOverNetwork(ctx context.Context, host string) (session
 
 // normalizeBars 把通达信的根换成规范行。clock 是港股日历的真实时钟：时间标签按它换成开盘时刻，不在交易桶上的根
 // （半日市下午的补根）和早于日历覆盖范围的根丢掉；还没收盘的根也不返回。
-// 价格取整到 3 位小数（港股档位都是 0.001 的整数倍，在 float32 精度内），成交量换成股并取整，成交额原样（float32，末位有误差）。
+// 价格取整到 3 位小数（港股档位都是 0.001 的整数倍，在 float32 精度内），成交量换成股并取整，成交额原样（float32，末位有误差），
+// 为负时记 0：通达信偶有这样的根（量多为 0，价格与东方财富一致），整块报错的话，早于东方财富回看的历史没有下一家能取。
 func normalizeBars(clock barclock.Clock, location *time.Location, subjectID, code string, bars []tdxwire.Bar, fetchedAt time.Time, requestID string) ([]marketdata.NormalizedKline, error) {
 	rows := make([]marketdata.NormalizedKline, 0, len(bars))
 	var previous time.Time
@@ -279,7 +280,7 @@ func normalizeBars(clock barclock.Clock, location *time.Location, subjectID, cod
 			Low:               roundPrice(bar.Low),
 			Close:             roundPrice(bar.Close),
 			Volume:            math.Round(bar.Volume * volumeLot),
-			Amount:            bar.Amount,
+			Amount:            math.Max(bar.Amount, 0),
 			ProviderTimestamp: bar.Time.UTC(),
 			FetchedAt:         fetchedAt,
 			RequestID:         requestID,
