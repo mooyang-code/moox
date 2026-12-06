@@ -1392,7 +1392,7 @@
       "subjects": 2,
       "plan_sha256": "64a84339e960225eac5380dd2073199c52aac2c83161fb678bf11b7238b77812",
       "requests": [
-        "1m provider=\"binance\" source=\"spot_http\" market=crypto instrument=spot market_type=spot items=2 first=1000PEPE-USDT deadline=2026-11-11T00:00:15Z sha=dd972c7cbee5687c70241d3ef1f4a8ce97059994d7145ed83d2f54aa9331dd9b"
+        "1m provider=\"binance\" source=\"spot_http\" market=crypto instrument=spot market_type=spot items=2 first=1000PEPE-USDT deadline=2026-11-11T00:00:15Z sha=4150f0cc67ee8f6f6070c5819a63b1f1bf25ab2a6b2c5e224d4d272bf6b8c402"
       ]
     },
     "moox-crypto-binance-spot-hongkong-001": {
@@ -1417,7 +1417,7 @@
       "subjects": 2,
       "plan_sha256": "4f5a9b454f10a7fad92e30e15ab05daf33477d7d33abef1a5c718dd5483ce144",
       "requests": [
-        "1m provider=\"binance\" source=\"spot_http\" market=crypto instrument=spot market_type=spot items=2 first=DOGE-USDT deadline=2026-11-11T00:00:15Z sha=9dcdc61f0b2067cb1336f188855fe749ac56ce35b1190519115886284bdf5911"
+        "1m provider=\"binance\" source=\"spot_http\" market=crypto instrument=spot market_type=spot items=2 first=DOGE-USDT deadline=2026-11-11T00:00:15Z sha=58909c56ab92ef83aac6642043fac82ca5f701c31b2e435c0b96c03a013479a1"
       ]
     },
     "moox-crypto-binance-spot-hongkong-002": {
@@ -1442,7 +1442,7 @@
       "subjects": 1,
       "plan_sha256": "8c9a2dd51cfeeb1823e0331df3c89459f252cd96432c82accf9982d03eedecdf",
       "requests": [
-        "1m provider=\"binance\" source=\"spot_http\" market=crypto instrument=spot market_type=spot items=1 first=SOL-USDT deadline=2026-11-11T00:00:15Z sha=1e76fe72fa7fddfa452bdc486988a6eb6449f0215936ff9014af4a2922b3d08e"
+        "1m provider=\"binance\" source=\"spot_http\" market=crypto instrument=spot market_type=spot items=1 first=SOL-USDT deadline=2026-11-11T00:00:15Z sha=6f2299f7da81a878991cdfdc3af77f39bb3d0b70fdc98b92bddad78df113ff7e"
       ]
     },
     "moox-crypto-binance-swap-hongkong-000": {
@@ -1467,8 +1467,8 @@
       "subjects": 2,
       "plan_sha256": "9a1ceea815487379544491fa62142f133689eea9fe6b7cebe01234e9c3a2fe4c",
       "requests": [
-        "1h provider=\"binance\" source=\"swap_http\" market=crypto instrument=swap market_type=swap items=1 first=BTC-USDT deadline=2026-11-11T00:00:20Z sha=c5613d68e847260bc7e63084d393a70f6711a743cfbe39e7b8f359e765f65910",
-        "1m provider=\"binance\" source=\"swap_http\" market=crypto instrument=swap market_type=swap items=2 first=1000PEPE-USDT deadline=2026-11-11T00:00:20Z sha=1291aab948bdebb5f7dec5040d16934c703b85192b10d41b03d8d0ca1b1c8206"
+        "1h provider=\"binance\" source=\"swap_http\" market=crypto instrument=swap market_type=swap items=1 first=BTC-USDT deadline=2026-11-11T00:00:20Z sha=37516685f9b42b7c2298136aa2ae156712da29a1f36974d59a2111f4667c4f7a",
+        "1m provider=\"binance\" source=\"swap_http\" market=crypto instrument=swap market_type=swap items=2 first=1000PEPE-USDT deadline=2026-11-11T00:00:20Z sha=3f3cf71e3285e92e6586668169a6f192a9bb4b53b832e9f66fe6e7f245997ccd"
       ]
     },
     "moox-crypto-binance-swap-hongkong-002": {
@@ -1493,8 +1493,8 @@
       "subjects": 1,
       "plan_sha256": "e664d12255c33bf28802766bca0c347ff2b089cdb401016391d94213fbfbceed",
       "requests": [
-        "1h provider=\"binance\" source=\"swap_http\" market=crypto instrument=swap market_type=swap items=1 first=SOL-USDT deadline=2026-11-11T00:00:20Z sha=b4696284b2611bbe6a88978176033c67bd4aa14f164f8d993d62dc360ab1c130",
-        "1m provider=\"binance\" source=\"swap_http\" market=crypto instrument=swap market_type=swap items=1 first=SOL-USDT deadline=2026-11-11T00:00:20Z sha=a988a5a76373cfe2d6d366ad6d52b56e185dcf4fc60f4e520c9dcdee58e1b19d"
+        "1h provider=\"binance\" source=\"swap_http\" market=crypto instrument=swap market_type=swap items=1 first=SOL-USDT deadline=2026-11-11T00:00:20Z sha=b2011fe5720dd5c560fee3b3bae6cad186d383608f0ba0c671bce63b2c5523e6",
+        "1m provider=\"binance\" source=\"swap_http\" market=crypto instrument=swap market_type=swap items=1 first=SOL-USDT deadline=2026-11-11T00:00:20Z sha=750483adb24ab260941aca87d5b21936532a2ae4ccf8a3564b5c703c556b50d9"
       ]
     },
     "moox-crypto-binance-swap-singapore-001": {
@@ -1519,8 +1519,8 @@
       "subjects": 2,
       "plan_sha256": "d40f98b17d6ef3b9b1b370937159e304bef4d85a18a5e065c4b65a069cf3ddc2",
       "requests": [
-        "1h provider=\"binance\" source=\"swap_http\" market=crypto instrument=swap market_type=swap items=1 first=ETH-USDT deadline=2026-11-11T00:00:20Z sha=ef362ccce72302e1d89837df70c5b8311aff222f57d66f3825f7a974dfc07079",
-        "1m provider=\"binance\" source=\"swap_http\" market=crypto instrument=swap market_type=swap items=2 first=DOGE-USDT deadline=2026-11-11T00:00:20Z sha=8c39c1455f8b5894da42c2a939a76b7ae25a2dbeea21eef517e440b4277fa2f2"
+        "1h provider=\"binance\" source=\"swap_http\" market=crypto instrument=swap market_type=swap items=1 first=ETH-USDT deadline=2026-11-11T00:00:20Z sha=e420392a675b88447aa75368f07d1343380c451aebccc634053e7c3d0fcdf26a",
+        "1m provider=\"binance\" source=\"swap_http\" market=crypto instrument=swap market_type=swap items=2 first=DOGE-USDT deadline=2026-11-11T00:00:20Z sha=02e955fcb484249b632f1c770a9e50ecd5dd4c7fc16a9cd389e38854b4b57eda"
       ]
     },
     "moox-stockcn-eastmoney-equity-nanjing-000": {
@@ -1546,7 +1546,7 @@
       "subjects": 38,
       "plan_sha256": "80041239f8875e5419dbc26b43007c3beb4e90a7d19959ae5bf75dd7c842bb17",
       "requests": [
-        "1d provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=38 first=600000.XSHG deadline=2026-11-11T00:01:30Z sha=c236c026999f43dedc2c7f1592f926d5a5143aa6c416b7e4c02f7cadc9aaf86b"
+        "1d provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=38 first=600000.XSHG deadline=2026-11-11T00:01:30Z sha=41e95fdc902d095af845dfd96b515fedaa01ff6ece2584d5972ac2c284117526"
       ]
     },
     "moox-stockcn-eastmoney-equity-nanjing-001": {
@@ -1572,7 +1572,7 @@
       "subjects": 38,
       "plan_sha256": "cdb9f60867d28f904f7a2795b885edb328fa3e24eaaa2ff714cf71edbb537b50",
       "requests": [
-        "1d provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=38 first=600038.XSHG deadline=2026-11-11T00:01:30Z sha=ec58a7773070cb7eaddeea59105cdbc111b068b4a2d6565e771023f928a6daae"
+        "1d provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=38 first=600038.XSHG deadline=2026-11-11T00:01:30Z sha=d592e07c794f560c381c35d30842344ff6af5baacaf06624ab366414f7f2d1a9"
       ]
     },
     "moox-stockcn-eastmoney-equity-nanjing-002": {
@@ -1598,7 +1598,7 @@
       "subjects": 38,
       "plan_sha256": "ec3ed6f5c9b7f588ce2934ceab03effeaa2d62b4c52764b6f98dcc3d1d9f80c9",
       "requests": [
-        "1d provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=38 first=600076.XSHG deadline=2026-11-11T00:01:30Z sha=baf8f67934f31ed1c7f086c4995febe44fa2ed84aab2f93b83b96771221cf50e"
+        "1d provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=38 first=600076.XSHG deadline=2026-11-11T00:01:30Z sha=f9ef80afb8b73c9d00511dd01b92ff941a7a1eb3436501bdc7c09e5ce730b336"
       ]
     },
     "moox-stockcn-eastmoney-equity-nanjing-003": {
@@ -1624,7 +1624,7 @@
       "subjects": 38,
       "plan_sha256": "e341bd33a356cf8b931cdc3c43fd67822a74170b34e339e20dd13c16aec2386f",
       "requests": [
-        "1d provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=38 first=600114.XSHG deadline=2026-11-11T00:01:30Z sha=98f0fd4d7ddb5d2acaf9a186d4883dd0a4028db46a7f27195d295486202c9954"
+        "1d provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=38 first=600114.XSHG deadline=2026-11-11T00:01:30Z sha=11ae851c35bf93bd6fa37bfd4fa113251d9e2943d69e6b2369a8ea21086df730"
       ]
     },
     "moox-stockcn-eastmoney-equity-nanjing-004": {
@@ -1650,7 +1650,7 @@
       "subjects": 38,
       "plan_sha256": "104db4482087d37e69536f9c77dd6aca7f7ae04671ffffc7f129cbdfdb351f30",
       "requests": [
-        "1d provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=38 first=600152.XSHG deadline=2026-11-11T00:01:30Z sha=9c7a2a4fef28e552710010912bdb9300d56cb81f5acbe46e56f4707521bdf159"
+        "1d provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=38 first=600152.XSHG deadline=2026-11-11T00:01:30Z sha=d99ef197eb137f990947037914a3cc7a46e053b7177f9f1e813839b015c915c8"
       ]
     },
     "moox-stockcn-eastmoney-equity-nanjing-005": {
@@ -1676,7 +1676,7 @@
       "subjects": 38,
       "plan_sha256": "b46770a8d7c5f7749101bb273b208f13e97ff20afe3356a4a5be8bd97bc6d099",
       "requests": [
-        "1d provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=38 first=600190.XSHG deadline=2026-11-11T00:01:30Z sha=4acbd4805e1613fa424b607bcbf485deb62dc1888c54cbc54522fed23cd5784d"
+        "1d provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=38 first=600190.XSHG deadline=2026-11-11T00:01:30Z sha=439f3e3289e6ae91d7660bb4f5bca03c15d4ac02b9175a920ba5ba5d0b19856e"
       ]
     },
     "moox-stockcn-eastmoney-equity-nanjing-006": {
@@ -1702,7 +1702,7 @@
       "subjects": 38,
       "plan_sha256": "9e471c2993014bbd771de41645fbecc597e06c8d79a326ba3aa982672089f633",
       "requests": [
-        "1d provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=38 first=600228.XSHG deadline=2026-11-11T00:01:30Z sha=9672454ed4af7d8474a3794b7dcb31ae9da28a507bcbd1be0750f38550e4a715"
+        "1d provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=38 first=600228.XSHG deadline=2026-11-11T00:01:30Z sha=17277d7a4e6325dbbd52a48a6249359abcb88ff5a16fa83b3c96c45cce5cac3d"
       ]
     },
     "moox-stockcn-eastmoney-equity-nanjing-007": {
@@ -1728,7 +1728,7 @@
       "subjects": 34,
       "plan_sha256": "7a47e42445da9dd2fe609abaecf5aad8c9cb2dc15d547c2e485920b5771da367",
       "requests": [
-        "1d provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=34 first=600266.XSHG deadline=2026-11-11T00:01:30Z sha=1538505cb2f321baa5c3393bf5249d65f8caf197ed5a83174811e1b3aa732715"
+        "1d provider=\"\" source=\"\" market=stockcn instrument=equity market_type=equity items=34 first=600266.XSHG deadline=2026-11-11T00:01:30Z sha=5c15adcb3e3efc33abb6de334c0e4fb63101d6f0ea2df30ba6075d19e72fc45e"
       ]
     },
     "moox-stockcn-eastmoney-index-nanjing-000": {
