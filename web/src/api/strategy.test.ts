@@ -88,6 +88,19 @@ describe("strategy API", () => {
     expect(page.page).toMatchObject({ page: 1, size: 20, total: 1, has_more: false });
   });
 
+  // WA3：待生效的原因由后端给出，前端不再自己看补齐记录推导。
+  it("keeps the pending reason the backend gives for an instance", async () => {
+    call.mockResolvedValueOnce({
+      instances: [
+        { instance_id: "i-1", enabled: true, pending_reason: "history_seeding" },
+        { instance_id: "i-2", enabled: true }
+      ],
+      page_result: { page: 1, size: 20, total: 2, has_more: false }
+    });
+    const page = await listInstances();
+    expect(page.items.map(item => item.pending_reason)).toEqual(["history_seeding", ""]);
+  });
+
   it("reads results with status, skip reason and explanation items", async () => {
     call.mockResolvedValueOnce({
       targets: [],
