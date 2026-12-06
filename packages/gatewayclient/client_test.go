@@ -325,18 +325,18 @@ func TestLocalServiceIsCalledDirectlyWithoutSignature(t *testing.T) {
 
 // 直连本机服务的调用没有签名，本机服务返回与网关拒签同码的错误时不重签重发；写方法只发一次。
 func TestLocalDirectCallNeverResendsOnRejectionCode(t *testing.T) {
-	const activityService = "trpc.moox.admin.ActivityLog"
+	const controlService = "trpc.moox.admin.GatewayControl"
 	source := &sourceStub{directory: testDirectory(t, "a")}
 	cfg := internalConfig(t, source, "a")
-	cfg.Credentials = authtest.Component("collector", "a")
+	cfg.Credentials = authtest.Component("host-gateway", "a")
 	c := newTestClient(t, cfg)
-	require.True(t, c.catalog.Allowed("collector", activityService, "AppendActivityLogs"))
+	require.True(t, c.catalog.Allowed("host-gateway", controlService, "PullSnapshot"))
 	calls, fetches := 0, source.calls
 	c.invoke = func(context.Context, endpoint, string, string, int, []byte, http.Header) ([]byte, error) {
 		calls++
 		return nil, gatewayRejection()
 	}
-	_, err := c.Forward(context.Background(), activityService, "AppendActivityLogs", codec.SerializationTypeJSON, []byte(`{}`))
+	_, err := c.Forward(context.Background(), controlService, "PullSnapshot", codec.SerializationTypeJSON, []byte(`{}`))
 	require.Equal(t, gatewayauth.RetRejected, int(errs.Code(err)))
 	require.Equal(t, 1, calls)
 	require.Equal(t, fetches, source.calls, "不为重发刷新目录")

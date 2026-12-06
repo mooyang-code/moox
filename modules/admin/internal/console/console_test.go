@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/gorilla/mux"
-	pb "github.com/mooyang-code/moox/modules/admin/proto/admingen"
 	"github.com/mooyang-code/moox/packages/gatewayclient"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -78,20 +77,6 @@ func TestNewHandlerRequiresConfigAndDependencies(t *testing.T) {
 	t.Cleanup(func() { SetConfig(nil) })
 	_, err = NewHandler(nil, nil, nil)
 	assert.Error(t, err)
-}
-
-type localActivityStub struct {
-	pb.UnimplementedActivityLog
-	calls int
-	last  *pb.ListActivityLogsReq
-	space string
-}
-
-func (s *localActivityStub) ListActivityLogs(ctx context.Context, req *pb.ListActivityLogsReq) (*pb.ListActivityLogsRsp, error) {
-	s.calls++
-	s.last = req
-	s.space = gatewayclient.CallMetadataFromContext(ctx).SpaceID
-	return &pb.ListActivityLogsRsp{RetInfo: &pb.RetInfo{Code: pb.ErrorCode_SUCCESS, Msg: "ok"}}, nil
 }
 
 // 控制台网关三档空间契约（global / space_optional / space_required）端到端 HTTP 路由矩阵验证。
@@ -178,41 +163,4 @@ func TestConsoleThreeTierSpacePolicyRouting(t *testing.T) {
 			}
 		})
 	}
-}
-
-// ActivityLog.ListActivityLogs 为 space_optional：支持无空间 global=true、按空间查询，并拒绝请求头与请求体空间错配。
-func TestConsoleActivityLogsSpaceOptionalRouting(t *testing.T) {
-	store, current := setupSessionTest(t)
-	local, err := NewLocalDispatcher()
-	require.NoError(t, err)
-	stub := &localActivityStub{}
-	require.NoError(t, local.Register(&pb.ActivityLogServer_ServiceDesc, stub))
-	router := newTestRouter(t, store, local, nil).buildControlRouter()
-
-	// 无空间 + global=true 放行
-	rr := httptest.NewRecorder()
-	router.ServeHTTP(rr, browserRequest(t, current, "/api/admin/activity/ListActivityLogs", "", []byte(`{"global":true}`)))
-	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
-	require.True(t, stub.last.GetGlobal())
-	require.Empty(t, stub.space)
-
-	// 有请求头 X-Space-Id 但 body 查 global=true 放行
-	rr = httptest.NewRecorder()
-	router.ServeHTTP(rr, browserRequest(t, current, "/api/admin/activity/ListActivityLogs", "crypto", []byte(`{"global":true}`)))
-	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
-	require.True(t, stub.last.GetGlobal())
-
-	// 无请求头但 body 指定 space_id，透传到 CallMetadata
-	rr = httptest.NewRecorder()
-	router.ServeHTTP(rr, browserRequest(t, current, "/api/admin/activity/ListActivityLogs", "", []byte(`{"space_id":"crypto"}`)))
-	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
-	require.Equal(t, "crypto", stub.last.GetSpaceId())
-	require.Equal(t, "crypto", stub.space)
-
-	// 请求头与请求体 space_id 错配返回 400
-	before := stub.calls
-	rr = httptest.NewRecorder()
-	router.ServeHTTP(rr, browserRequest(t, current, "/api/admin/activity/ListActivityLogs", "crypto", []byte(`{"space_id":"stockcn"}`)))
-	require.Equal(t, http.StatusBadRequest, rr.Code, rr.Body.String())
-	require.Equal(t, before, stub.calls)
 }
