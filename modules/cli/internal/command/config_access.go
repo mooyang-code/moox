@@ -1,13 +1,49 @@
 package command
 
 import (
-	"errors"
+	"fmt"
+	"io"
+	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 
 	"github.com/mooyang-code/moox/modules/cli/internal/configinit"
 )
+
+// stdinIsTerminal 与 readHiddenInput 在测试里替换掉，免得要一个真终端。
+var (
+	stdinIsTerminal = isTerminalStdin
+	readHiddenInput = readHiddenStdin
+)
+
+func isTerminalStdin() bool { return term.IsTerminal(int(os.Stdin.Fd())) }
+
+// readHiddenStdin 从终端读一行，输入期间不回显。
+func readHiddenStdin() (string, error) {
+	value, err := term.ReadPassword(int(os.Stdin.Fd()))
+	return string(value), err
+}
+
+// readSetValue 在命令行上只写了 表名.键 时读新值：在终端上提示一行并隐藏输入（秘密值不回显、不进 shell 历史）；
+// 标准输入是管道或文件时，整段内容就是新值，只去掉结尾的换行。
+func readSetValue(cmd *cobra.Command, target string) (string, error) {
+	if stdinIsTerminal() {
+		fmt.Fprintf(cmd.ErrOrStderr(), "请输入 %s 的新值（不回显，直接回车表示清空）：", target)
+		value, err := readHiddenInput()
+		fmt.Fprintln(cmd.ErrOrStderr())
+		if err != nil {
+			return "", fmt.Errorf("读取新值失败：%w", err)
+		}
+		return value, nil
+	}
+	data, err := io.ReadAll(cmd.InOrStdin())
+	if err != nil {
+		return "", fmt.Errorf("从标准输入读新值失败：%w", err)
+	}
+	return strings.TrimSuffix(strings.TrimSuffix(string(data), "\n"), "\r"), nil
+}
 
 func newConfigGetCommand() *cobra.Command {
 	var file string
@@ -41,20 +77,27 @@ func newConfigSetCommand() *cobra.Command {
 	var file string
 	var yes bool
 	cmd := &cobra.Command{
-		Use:   "set 表名.键=值",
+		Use:   "set 表名.键[=值]",
 		Short: "修改 moox.toml 或 moox.secrets.toml 里一个已有的单值配置（默认只预览）",
 		Long: `只改指定的一个已有单值键，注释和其余内容原样保留，按这份文件的格式校验后才写回；--file 指定改哪一份，默认 ./moox.toml。
 写法：表名.键=值，例如 hosts.storage.label=存储机、storage_retention.defaults.5m=240d，秘密文件里的 admin.username=ops；根部的键直接写键名。
-值按 true/false、整数、小数识别，其余按字符串。数组、数组表（[[...]]）、不存在的表或键不能用它改：moox.toml 直接编辑，秘密文件用 config edit（网页表单）。
-默认只预览；加 --yes 才写回：原文件备份为 <文件名>.bak-<时间>，moox.toml 写回明文，秘密文件重新加密。输出里不含任何配置值。`,
+秘密值不要写在命令行上（会进 shell 历史）：只写 表名.键，在终端上会提示输入并且不回显，例如 config set --file ./moox.secrets.toml admin.password；
+值从管道或文件来时也只写 表名.键，整段标准输入就是新值（去掉结尾的换行），例如 cat secret.txt | moox-cli config set --file ./moox.secrets.toml admin.password --yes。
+新值按原来那个值的类型写入：原来是数字、布尔就写成数字、布尔，对不上就报错；原来是字符串就加引号，首尾空格原样保留。
+数组、数组表（[[...]]）、不存在的表或键不能用它改，直接编辑 moox.toml。
+默认只预览；加 --yes 才写回：原文件备份为 <文件名>.bak-<时间>，moox.toml 写回明文，秘密文件重新加密。输出和报错里都不含任何配置值。`,
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			target, value, ok := strings.Cut(args[0], "=")
+			target = strings.TrimSpace(target)
 			if !ok {
-				return errors.New("需要写成 表名.键=值，例如 hosts.storage.label=存储机")
+				var err error
+				if value, err = readSetValue(cmd, target); err != nil {
+					return err
+				}
 			}
-			report, err := configinit.SetConfig(file, strings.TrimSpace(target), value, yes, nil, nil)
+			report, err := configinit.SetConfig(file, target, value, yes, nil, nil)
 			if err != nil {
 				return err
 			}
