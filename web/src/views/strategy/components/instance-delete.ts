@@ -4,7 +4,7 @@ import { getFactorTask } from "@/api/factor";
 import type { FactorTask } from "@/api/factor/types";
 import { RequestError } from "@/api/http";
 import { deleteInstance } from "@/api/strategy";
-import type { StrategyInstance } from "@/api/strategy-types";
+import type { StrategyInstance } from "@/api/strategy/types";
 import { instanceTasks, taskKeyLabel } from "@/views/strategy/market-mode";
 
 export const DELETE_INCOMPLETE_TIP = "删除未完成，请稍后重试";

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { StrategyInstance } from "@/api/strategy-types";
+import type { StrategyInstance } from "@/api/strategy/types";
 import { AccountEnvironment, ControlMode, type LogicalAccount } from "@/api/trade/types";
 import { enabledInstanceAccounts, environmentPrefix, logicalAccountOptions, marketsToResolved } from "./logical-account-options";
 

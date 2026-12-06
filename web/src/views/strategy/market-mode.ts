@@ -1,4 +1,4 @@
-import type { StrategyTaskRequirement } from "@/api/strategy-types";
+import type { StrategyTaskRequirement } from "@/api/strategy/types";
 
 /** 策略涉及的市场，顺序固定：现货、永续、股票。 */
 export const MARKET_ORDER = ["spot", "swap", "equity"] as const;

@@ -39,41 +39,39 @@ vi.mock("@/api/collector/runtime-status", () => ({
   listHistorySeeds: vi.fn(async () => ({ seeds: [] }))
 }));
 vi.mock("@/api/factor", () => ({
-  listFactorTasks: vi.fn(async () => ({
-    factor_tasks: [
-      {
-        factor_task: {
-          task_id: "f1",
-          space_id: "crypto",
-          name: "现货K线",
-          source_dataset_id: "dataset_abc",
-          frequency: "1m",
-          status: "enabled"
-        },
-        members: [{ status: "enabled" }],
-        last_run: {
-          task_id: "f1",
-          last_period_time: String(Math.floor(Date.now() / 1000) - 60),
-          last_status: "ok",
-          lag_seconds: "8"
-        }
+  listAllFactorTasks: vi.fn(async () => [
+    {
+      factor_task: {
+        task_id: "f1",
+        space_id: "crypto",
+        name: "现货K线",
+        source_dataset_id: "dataset_abc",
+        frequency: "1m",
+        status: "enabled"
+      },
+      members: [{ status: "enabled" }],
+      last_run: {
+        task_id: "f1",
+        last_period_time: String(Math.floor(Date.now() / 1000) - 60),
+        last_status: "ok",
+        lag_seconds: "8"
       }
-    ]
-  }))
+    }
+  ])
 }));
 vi.mock("@/api/storage/metadata", () => ({
   listAllDatasets: vi.fn(async () => [{ dataset_id: "dataset_abc", name: "现货K线", attributes: {} }]),
   listDataSources: vi.fn(async () => ({ data_sources: [], page_result: { total: 3 } }))
 }));
 vi.mock("@/api/strategy", () => ({
-  listInstances: vi.fn(async () => ({ items: ctx.instances, page: { total: ctx.instances.length } })),
+  listAllInstances: vi.fn(async () => ctx.instances),
   listStrategyTargets: vi.fn(async (id: string) => ctx.targets[id])
 }));
 vi.mock("@/api/trade", () => ({ listTradingAccounts: vi.fn(async () => ({ accounts: [], page_result: { total: 0 } })) }));
 
 import Home from "./home.vue";
 import { getCollectorStatus, listHistorySeeds } from "@/api/collector/runtime-status";
-import { listFactorTasks } from "@/api/factor";
+import { listAllFactorTasks } from "@/api/factor";
 import { monitorApi } from "@/api/monitor";
 
 const iconNames = [
@@ -250,7 +248,7 @@ describe("home page", () => {
   });
 
   it("does not claim everything is normal when a tile fails to load, and keeps the last update time", async () => {
-    vi.mocked(listFactorTasks).mockRejectedValueOnce(new Error("因子服务不可用"));
+    vi.mocked(listAllFactorTasks).mockRejectedValueOnce(new Error("因子服务不可用"));
     const wrapper = await render();
     expect(wrapper.text()).toContain("1 项读取失败");
     expect(wrapper.text()).not.toContain("全部正常更新于");

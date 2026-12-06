@@ -136,10 +136,10 @@
 
 <script setup lang="ts">
 import FactorTaskLinks from "@/views/strategy/components/factor-task-links.vue";
-import { listLogicalAccounts } from "@/api/trade";
+import { listAllLogicalAccounts } from "@/api/trade";
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import type { StrategyInstance } from "@/api/strategy-types";
+import type { StrategyInstance } from "@/api/strategy/types";
 import { useSpaceStore } from "@/store/modules/space";
 import { useStrategyStore } from "@/store/modules/strategy";
 import StatusBadge from "@/views/strategy/components/strategy-status-badge.vue";
@@ -185,9 +185,9 @@ async function loadLogicalNames() {
     return;
   }
   try {
-    const response = await listLogicalAccounts({ page: 1, size: 500 });
+    const accounts = await listAllLogicalAccounts();
     if (requestId !== logicalNamesRequestId) return;
-    logicalNames.value = Object.fromEntries((response.logical_accounts || []).map(item => [item.logical_account_id, item.name]));
+    logicalNames.value = Object.fromEntries(accounts.map(item => [item.logical_account_id, item.name]));
   } catch {
     // 组合名称只用于表格模式列展示，读取失败时回退为“交易模式”，不影响实例列表。
   }

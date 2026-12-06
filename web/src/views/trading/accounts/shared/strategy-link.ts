@@ -1,5 +1,5 @@
 import { listAllInstances } from "@/api/strategy";
-import type { StrategyInstance } from "@/api/strategy-types";
+import type { StrategyInstance } from "@/api/strategy/types";
 import { toInstantMs } from "@/utils/time-zone";
 
 export interface StrategyLink {

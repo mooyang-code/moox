@@ -3,7 +3,7 @@ import type { HistorySeed } from "@/api/collector/runtime-status";
 import { keyEventLabel } from "@/components/key-events/key-events";
 import type { FactorTaskInfo } from "@/api/factor/types";
 import type { HealthAlert, HealthHost, HealthOverview, LifecycleColor } from "@/api/monitor";
-import type { StrategyInstance, StrategyTargetSnapshot } from "@/api/strategy-types";
+import type { StrategyInstance, StrategyTargetSnapshot } from "@/api/strategy/types";
 import { seedEtaText } from "@/views/collector/runtime-status/runtime-status-model";
 import { freqSeconds, runBarLag, taskHealth } from "@/views/factor/shared/health";
 import { collectorTasksPath, factorTasksPath, opsHostsPath, opsMonitorPath } from "@/router/links";

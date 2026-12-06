@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { StrategyResult } from "@/api/strategy-types";
+import type { StrategyResult } from "@/api/strategy/types";
 import { deliveryStatus, memberParamsSummary, nextParamsRows, parseFactorBinding, periodText } from "./factor-params-model";
 
 const result = (patch: Partial<StrategyResult> = {}): StrategyResult => ({

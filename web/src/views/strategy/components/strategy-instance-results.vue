@@ -32,7 +32,7 @@
 
 <script setup lang="ts">
 import { computed } from "vue";
-import type { StrategyInstance, StrategyResult, StrategyTargetSnapshot } from "@/api/strategy-types";
+import type { StrategyInstance, StrategyResult, StrategyTargetSnapshot } from "@/api/strategy/types";
 import { factorTaskDetailHref } from "@/router/links";
 import PoolDetail from "@/views/strategy/components/strategy-pool-detail.vue";
 import ResultTimeline from "@/views/strategy/components/strategy-result-table.vue";

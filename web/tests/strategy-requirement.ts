@@ -2,7 +2,7 @@
 // 页面代码不再解析 DSL，组件测试用它代替 useTaskRequirement，按测试里登记的定义给出要求。
 import { computed, ref, type Ref } from "vue";
 import { parseDocument } from "yaml";
-import type { StrategyTaskRequirement } from "@/api/strategy-types";
+import type { StrategyTaskRequirement } from "@/api/strategy/types";
 import type { RequirementSource } from "@/views/strategy/use-task-requirement";
 
 const MARKET_ORDER = ["spot", "swap", "equity"];

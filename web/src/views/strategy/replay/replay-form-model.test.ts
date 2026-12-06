@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Strategy } from "@/api/strategy-types";
+import type { Strategy } from "@/api/strategy/types";
 import { fixtureRequirement } from "../../../../tests/strategy-requirement";
 import * as model from "./replay-form-model";
 import { replaySourceOf, wholeDays, type ReplayFormState } from "./replay-form-model";

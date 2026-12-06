@@ -105,7 +105,7 @@ import { computed, onMounted, reactive, ref, watch } from "vue";
 import { Message, Modal } from "@arco-design/web-vue";
 import { useRoute, useRouter } from "vue-router";
 import { useStrategyStore } from "@/store/modules/strategy";
-import type { Strategy } from "@/api/strategy-types";
+import type { Strategy } from "@/api/strategy/types";
 import { summarizeDSL } from "@/views/strategy/dsl";
 import { shortHash } from "@/views/strategy/model";
 import StrategyDefinitionDrawer from "@/views/strategy/definitions/strategy-definition-drawer.vue";

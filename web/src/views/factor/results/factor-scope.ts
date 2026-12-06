@@ -1,5 +1,5 @@
 import { UNCATEGORIZED, type FactorCategory, type FactorMember } from "@/api/factor/types";
-import type { DisplayHidden } from "@/api/strategy-types";
+import type { DisplayHidden } from "@/api/strategy/types";
 import type { DatasetColumn, RowKey } from "@/api/storage/types";
 import type { QueryTimeSeriesRowsReq } from "@/api/storage/view";
 import { PARAMS_COLUMN, parseParams } from "@/utils/factor-name";

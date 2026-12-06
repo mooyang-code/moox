@@ -1,7 +1,7 @@
 import { mount } from "@vue/test-utils";
 import { defineComponent, h } from "vue";
 import { describe, expect, it, vi } from "vitest";
-import type { StrategyResult } from "@/api/strategy-types";
+import type { StrategyResult } from "@/api/strategy/types";
 import { buildPoolPeriods, POOL_PALETTE } from "@/views/strategy/pool-model";
 import InstanceResults from "./strategy-instance-results.vue";
 import PoolDetail from "./strategy-pool-detail.vue";

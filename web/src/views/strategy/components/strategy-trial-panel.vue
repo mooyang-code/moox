@@ -90,7 +90,7 @@ import PageTitleTabs from "@/components/page-title-tabs/index.vue";
 import { computed, reactive, ref, watch } from "vue";
 import { listAllFactorTasks } from "@/api/factor";
 import { validateStrategy } from "@/api/strategy";
-import type { StrategyTaskRequirement, ValidateStrategyResult } from "@/api/strategy-types";
+import type { StrategyTaskRequirement, ValidateStrategyResult } from "@/api/strategy/types";
 import ResolvedTable from "@/views/strategy/components/strategy-resolved-table.vue";
 import ResultItems from "@/views/strategy/components/strategy-result-items.vue";
 import { enabledTasks, type TaskOption } from "@/views/strategy/components/task-options";

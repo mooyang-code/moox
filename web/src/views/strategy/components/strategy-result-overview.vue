@@ -40,7 +40,7 @@
 
 <script setup lang="ts">
 import { computed } from "vue";
-import type { StrategyResult } from "@/api/strategy-types";
+import type { StrategyResult } from "@/api/strategy/types";
 import { buildResultOverview, formatDelay, percent, skipReasonLabel } from "@/views/strategy/model";
 import { formatInstant } from "@/utils/time-zone";
 import { useDisplayZone } from "@/hooks/useDisplayZone";

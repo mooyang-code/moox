@@ -19,7 +19,7 @@
 </template>
 
 <script setup lang="ts">
-import type { Strategy } from "@/api/strategy-types";
+import type { Strategy } from "@/api/strategy/types";
 import type { FactorTask } from "@/api/factor/types";
 import ReplayCreateForm from "@/views/strategy/replay/replay-create-form.vue";
 import type { ReplayFormState } from "@/views/strategy/replay/replay-form-model";
