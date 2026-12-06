@@ -87,20 +87,23 @@ func TestConfigSetRefusesAValueOfAnotherType(t *testing.T) {
 	assert.NotContains(t, err.Error(), "四千")
 }
 
-// 不是终端、标准输入又是空的（Agent 的 shell、定时任务）时报错不写回，不把原值悄悄清空。
-func TestConfigSetRefusesEmptyStdin(t *testing.T) {
-	path := configSetFixture(t)
-	t.Cleanup(func() { stdinIsTerminal = isTerminalStdin })
-	stdinIsTerminal = func() bool { return false }
+// 读到空的新值就报错不写回：标准输入是空的（Agent 的 shell、定时任务）、在终端上粘贴失败只按了回车，都不把原值悄悄清空。
+func TestConfigSetRefusesAnEmptyNewValue(t *testing.T) {
+	for _, onATerminal := range []bool{false, true} {
+		path := configSetFixture(t)
+		t.Cleanup(func() { stdinIsTerminal, readHiddenInput = isTerminalStdin, readHiddenStdin })
+		stdinIsTerminal = func() bool { return onATerminal }
+		readHiddenInput = func() (string, error) { return "", nil }
 
-	cmd := newConfigSetCommand()
-	cmd.SetOut(&bytes.Buffer{})
-	cmd.SetErr(&bytes.Buffer{})
-	cmd.SetIn(strings.NewReader(""))
-	cmd.SetArgs([]string{"hosts.control.label", "--file", path, "--yes"})
-	require.ErrorContains(t, cmd.Execute(), "标准输入是空的")
+		cmd := newConfigSetCommand()
+		cmd.SetOut(&bytes.Buffer{})
+		cmd.SetErr(&bytes.Buffer{})
+		cmd.SetIn(strings.NewReader(""))
+		cmd.SetArgs([]string{"hosts.control.label", "--file", path, "--yes"})
+		require.ErrorContains(t, cmd.Execute(), "没有读到新值")
 
-	after, err := os.ReadFile(path)
-	require.NoError(t, err)
-	assert.Contains(t, string(after), `label = "控制机"`, "原值没有被清空")
+		after, err := os.ReadFile(path)
+		require.NoError(t, err)
+		assert.Contains(t, string(after), `label = "控制机"`, "原值没有被清空")
+	}
 }
