@@ -273,6 +273,8 @@ func TestUnsetConfigRefusalsAndSecretsFile(t *testing.T) {
 	require.ErrorContains(t, err, "只删已有的键")
 	_, err = UnsetConfig(configPath, []string{"scf_plan.spaces.space_id"}, false, keys, nil)
 	require.ErrorContains(t, err, "数组表")
+	require.ErrorContains(t, err, "直接编辑 moox.toml", "明文文件的结构性改动直接编辑文件")
+	require.Contains(t, manualEditHint(secretsPath), "录入页", "秘密文件是加密的，不能让人去手工编辑")
 	_, err = UnsetConfig(configPath, []string{"scf_plan.spaces.markets.spot"}, false, keys, nil)
 	require.ErrorContains(t, err, "现值是数组或多行值")
 	_, err = UnsetConfig(configPath, []string{"hosts.storage.label=存储机"}, false, keys, nil)

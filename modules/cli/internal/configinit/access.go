@@ -193,7 +193,7 @@ func SetConfig(path, target, value string, write bool, keys configcrypt.KeyStore
 	if key == "" {
 		return report, errors.New("config set 需要写成 表名.键=值，例如 hosts.storage.label=存储机")
 	}
-	edited, err := setScalarKey(plain, table, key, value)
+	edited, err := setScalarKey(plain, table, key, value, manualEditHint(path))
 	if err != nil {
 		return report, fmt.Errorf("%w%s", err, secretSectionHint(path, target))
 	}
@@ -269,7 +269,7 @@ func UnsetConfig(path string, targets []string, write bool, keys configcrypt.Key
 		}
 		seen[target] = true
 		report.Keys = append(report.Keys, target)
-		if edited, err = unsetScalarKey(edited, table, key); err != nil {
+		if edited, err = unsetScalarKey(edited, table, key, manualEditHint(path)); err != nil {
 			return report, fmt.Errorf("%w%s", err, secretSectionHint(path, target))
 		}
 	}
@@ -294,10 +294,19 @@ func UnsetConfig(path string, targets []string, write bool, keys configcrypt.Key
 	return report, nil
 }
 
-// unsetScalarKey 删掉 [table] 里已有的 key 那一行（连同行尾注释）。
+// manualEditHint 是 config set / config unset 改不了的结构性改动该怎么做：
+// moox.toml 是明文，直接编辑这份文件；秘密文件整份加密，没法手工编辑，只能用录入页重新生成。
+func manualEditHint(path string) string {
+	if isSecretsFile(path) {
+		return "；秘密文件是加密的、没法手工编辑，这类改动用 moox-cli config init 的录入页重新生成"
+	}
+	return "；这类改动直接编辑 " + filepath.Base(path)
+}
+
+// unsetScalarKey 删掉 [table] 里已有的 key 那一行（连同行尾注释）。hint 说明改不了时该怎么做。
 // 表或键不存在、表是 [[数组表]]、键的现值是数组或多行值时报错，不静默跳过：删不掉的键会在写回前的校验里再次拦住整次修改，
 // 静默成功只会让人以为已经删干净了。键上方的注释不动。
-func unsetScalarKey(plain []byte, table, key string) ([]byte, error) {
+func unsetScalarKey(plain []byte, table, key, hint string) ([]byte, error) {
 	blocks := splitBlocks(strings.Split(string(plain), "\n"))
 	found := false
 	for bi := range blocks {
@@ -306,7 +315,7 @@ func unsetScalarKey(plain []byte, table, key string) ([]byte, error) {
 			continue
 		}
 		if b.array {
-			return nil, fmt.Errorf("[[%s]] 是数组表，config unset 不能删；请直接编辑 moox.toml", table)
+			return nil, fmt.Errorf("[[%s]] 是数组表，config unset 不能删%s", table, hint)
 		}
 		found = true
 		for i := range b.lines {
@@ -315,7 +324,7 @@ func unsetScalarKey(plain []byte, table, key string) ([]byte, error) {
 				continue
 			}
 			if valueEnd(b.lines, i) != i || strings.HasPrefix(strings.TrimSpace(old), "[") || strings.HasPrefix(strings.TrimSpace(old), "{") {
-				return nil, fmt.Errorf("%s 的现值是数组或多行值，config unset 不能删", joinPath(table, key))
+				return nil, fmt.Errorf("%s 的现值是数组或多行值，config unset 不能删%s", joinPath(table, key), hint)
 			}
 			b.lines = append(b.lines[:i], b.lines[i+1:]...)
 			var out []string
@@ -356,9 +365,9 @@ func backupAndReplace(path string, raw, edited []byte, keys configcrypt.KeyStore
 	return backup, nil
 }
 
-// setScalarKey 把 [table] 里已有的 key 的值换成 value（只换那一行，保留行尾注释）；
+// setScalarKey 把 [table] 里已有的 key 的值换成 value（只换那一行，保留行尾注释）；hint 说明改不了时该怎么做。
 // 表或键不存在、表是 [[数组表]]、键的现值是数组时报错，不凭空创建。
-func setScalarKey(plain []byte, table, key, value string) ([]byte, error) {
+func setScalarKey(plain []byte, table, key, value, hint string) ([]byte, error) {
 	lines := strings.Split(string(plain), "\n")
 	blocks := splitBlocks(lines)
 	found := false
@@ -368,7 +377,7 @@ func setScalarKey(plain []byte, table, key, value string) ([]byte, error) {
 			continue
 		}
 		if b.array {
-			return nil, fmt.Errorf("[[%s]] 是数组表，config set 不能改；请用 config edit", table)
+			return nil, fmt.Errorf("[[%s]] 是数组表，config set 不能改%s", table, hint)
 		}
 		found = true
 		for i := range b.lines {
@@ -377,7 +386,7 @@ func setScalarKey(plain []byte, table, key, value string) ([]byte, error) {
 				continue
 			}
 			if valueEnd(b.lines, i) != i || strings.HasPrefix(strings.TrimSpace(old), "[") || strings.HasPrefix(strings.TrimSpace(old), "{") {
-				return nil, fmt.Errorf("%s 的现值是数组或多行值，config set 不能改；请用 config edit", joinPath(table, key))
+				return nil, fmt.Errorf("%s 的现值是数组或多行值，config set 不能改%s", joinPath(table, key), hint)
 			}
 			b.lines[i] = b.lines[i][:strings.Index(b.lines[i], "=")] + "= " + tomlScalar(value) + trailingComment(old)
 			var out []string
