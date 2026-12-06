@@ -85,8 +85,6 @@ onSpaceGenerationChange(() => {
 
 export interface SpaceAwareRequestOptions {
   url: string;
-  /** 请求体：空间上下文不看它（空间策略只由 url 决定），调用方照原样传进来。 */
-  data?: unknown;
   /** 调用方显式指定的空间；指定后不自动注入当前所选空间，也不随切空间取消。 */
   explicitSpaceId?: string;
   signal?: AbortSignal;

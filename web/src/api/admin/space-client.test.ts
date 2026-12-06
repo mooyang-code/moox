@@ -12,7 +12,7 @@ describe("runWithSpaceContext", () => {
   it("空间内请求自动注入当前选中空间，不附带任何签名头或状态污染", async () => {
     setSelectedSpaceIdCache("space-1");
     let capturedSpace: string | undefined;
-    await runWithSpaceContext({ url: "/api/admin/collector/GetTaskDetail", data: {} }, async ctx => {
+    await runWithSpaceContext({ url: "/api/admin/collector/GetTaskDetail" }, async ctx => {
       capturedSpace = ctx.spaceId;
       return { ok: true };
     });
@@ -34,7 +34,7 @@ describe("runWithSpaceContext", () => {
     );
     const seen: Array<string | undefined> = [];
     const run = () =>
-      runWithSpaceContext({ url: "/api/admin/trade/ListOrders", data: {} }, async ctx => {
+      runWithSpaceContext({ url: "/api/admin/trade/ListOrders" }, async ctx => {
         seen.push(ctx.spaceId);
         return ctx.spaceId;
       });
@@ -66,7 +66,7 @@ describe("runWithSpaceContext", () => {
       "/api/admin/factor-mgr/ListFactorCategories"
     ]) {
       let seenCtx: { spaceId?: string; signal?: AbortSignal } = {};
-      await runWithSpaceContext({ url, data: {} }, async ctx => {
+      await runWithSpaceContext({ url }, async ctx => {
         seenCtx = ctx;
         return { ok: true };
       });
@@ -80,7 +80,7 @@ describe("runWithSpaceContext", () => {
     setSelectedSpaceIdCache("space-a");
     const seen: Array<{ url: string; spaceId?: string; signal?: AbortSignal }> = [];
     const hang = (url: string, explicitSpaceId?: string) =>
-      runWithSpaceContext({ url, data: {}, explicitSpaceId }, ctx => {
+      runWithSpaceContext({ url, explicitSpaceId }, ctx => {
         seen.push({ url, spaceId: ctx.spaceId, signal: ctx.signal });
         return new Promise(() => undefined);
       });
@@ -105,7 +105,7 @@ describe("runWithSpaceContext", () => {
   it("切走又切回原空间（A→B→A）时，旧代次的迟到响应与错误同样被判为 StaleSpaceRequestError", async () => {
     setSelectedSpaceIdCache("space-a");
     let resolveRead!: (value: string) => void;
-    const read = runWithSpaceContext({ url: "/api/admin/collector/GetTaskDetail", data: {} }, () => {
+    const read = runWithSpaceContext({ url: "/api/admin/collector/GetTaskDetail" }, () => {
       return new Promise<string>(resolve => {
         resolveRead = resolve;
       });
@@ -128,7 +128,7 @@ describe("runWithSpaceContext", () => {
         })
     );
     const seen: Array<{ signal?: AbortSignal }> = [];
-    const read = runWithSpaceContext({ url: "/api/admin/collector/GetTaskDetail", data: {} }, ctx => {
+    const read = runWithSpaceContext({ url: "/api/admin/collector/GetTaskDetail" }, ctx => {
       seen.push({ signal: ctx.signal });
       return new Promise(() => undefined);
     });
@@ -233,7 +233,7 @@ describe("runWithSpaceContext", () => {
       "/api/admin/factor-mgr/GetFactor"
     ]) {
       let seenSpace: string | undefined;
-      await runWithSpaceContext({ url, data: {} }, async ctx => {
+      await runWithSpaceContext({ url }, async ctx => {
         seenSpace = ctx.spaceId;
         return {};
       });
@@ -243,7 +243,7 @@ describe("runWithSpaceContext", () => {
 
     setSelectedSpaceIdCache("space-a");
     const seen: Array<{ spaceId?: string; signal?: AbortSignal }> = [];
-    const scopedRead = runWithSpaceContext({ url: "/api/admin/strategy/GetStrategy", data: { strategy_id: "s1" } }, ctx => {
+    const scopedRead = runWithSpaceContext({ url: "/api/admin/strategy/GetStrategy" }, ctx => {
       seen.push(ctx);
       return new Promise(() => undefined);
     });
@@ -267,7 +267,7 @@ describe("runWithSpaceContext", () => {
 
     setSelectedSpaceIdCache("space-a");
     let capturedSignal: AbortSignal | undefined;
-    const pnlRead = runWithSpaceContext({ url: "/api/admin/trade/SummarizeAccountPnl", data: {} }, ctx => {
+    const pnlRead = runWithSpaceContext({ url: "/api/admin/trade/SummarizeAccountPnl" }, ctx => {
       capturedSignal = ctx.signal;
       return new Promise(() => undefined);
     });
