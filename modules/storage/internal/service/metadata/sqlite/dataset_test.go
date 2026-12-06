@@ -219,7 +219,7 @@ func openTestStore(t *testing.T, ctx context.Context) *Store {
 
 func seedDatasetParents(t *testing.T, ctx context.Context, store *Store) {
 	t.Helper()
-	if _, err := store.UpsertSpace(ctx, &pb.Space{SpaceId: "space", Name: "Space"}); err != nil {
+	if _, err := store.CreateSpace(ctx, &pb.Space{SpaceId: "space", Name: "Space"}); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"source", "other"} {

@@ -9,29 +9,6 @@ import (
 	pb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
 )
 
-func (s *Store) UpsertSpace(ctx context.Context, item *pb.Space) (*pb.Space, error) {
-	if item == nil || item.GetSpaceId() == "" || item.GetName() == "" {
-		return nil, storeerr.Invalidf("space_id and name are required")
-	}
-	item.Status = defaultStatus(item.GetStatus())
-	raw, err := marshal(item)
-	if err != nil {
-		return nil, err
-	}
-	_, err = s.db.ExecContext(ctx, `
-		INSERT INTO t_spaces (c_space_id, c_name, c_status, c_item_json)
-		VALUES (?, ?, ?, ?)
-		ON CONFLICT(c_space_id) DO UPDATE SET
-			c_name = excluded.c_name,
-			c_status = excluded.c_status,
-			c_item_json = excluded.c_item_json
-	`, item.GetSpaceId(), item.GetName(), item.GetStatus(), raw)
-	if err != nil {
-		return nil, err
-	}
-	return s.GetSpace(ctx, item.GetSpaceId())
-}
-
 // CreateSpace inserts a new Space without overwriting an existing one. The
 // catalog CreateSpace RPC uses this path so concurrent acceptance runs cannot
 // race through an existence check and then delete each other's metadata.

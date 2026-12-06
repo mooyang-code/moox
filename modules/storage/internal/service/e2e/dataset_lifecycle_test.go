@@ -153,7 +153,7 @@ func openLifecycleStore(t *testing.T, ctx context.Context) *metasqlite.Store {
 
 func seedLifecycleParents(t *testing.T, ctx context.Context, store *metasqlite.Store) {
 	t.Helper()
-	if _, err := store.UpsertSpace(ctx, &pb.Space{SpaceId: "quant", Name: "量化空间"}); err != nil {
+	if _, err := store.CreateSpace(ctx, &pb.Space{SpaceId: "quant", Name: "量化空间"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.UpsertDataSource(ctx, &pb.DataSource{SpaceId: "quant", DataSourceId: "source_a", Name: "内部行情"}); err != nil {
