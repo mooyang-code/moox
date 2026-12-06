@@ -157,6 +157,10 @@ message ArchiveWorkerInfo {
   // active：最近 2 分钟内有心跳。
   bool active = 13;
   ObjectStoreInfo object_store = 14;
+  // host_id：worker 所在主机的 ID，由 worker 心跳自报。
+  string host_id = 15;
+  // claim_paused：worker 自报的“可用空间低于下限，已暂停跟随与领取新运行”（维护中另见 maintaining）。
+  bool claim_paused = 16;
 }
 
 // ObjectStoreInfo 是 worker 使用的对象存储摘要，不含任何凭据；endpoint 为空表示没有配置对象存储。
@@ -400,6 +404,10 @@ message ArchiveWorkerHeartbeatReq {
   bool include_tasks = 13;
   // just_started：worker 刚启动首次握手前置为 true，mgr 据此在单事务内立即收回该 worker 名下仍为 running 的运行。
   bool just_started = 14;
+  // host_id：worker 所在主机的 ID（取自它的 gateway_client.host_id）。
+  string host_id = 15;
+  // claim_paused：可用空间低于 min_free_bytes，worker 已暂停跟随与领取新运行（维护中另见 maintaining）。
+  bool claim_paused = 16;
 }
 message ArchiveWorkerHeartbeatRsp {
   common.RetInfo ret_info = 1;

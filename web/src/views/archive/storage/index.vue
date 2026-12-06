@@ -8,12 +8,12 @@
       <div v-if="!loaded && !error" class="muted">读取中…</div>
       <div v-else-if="!loaded && error" class="is-bad">
         无法读取归档服务：{{ error }}<template v-if="unavailableHint">。{{ unavailableHint }}</template> ·
-        <a-link @click="retry">重试</a-link>
+        <a-link @click="load">重试</a-link>
       </div>
       <template v-else-if="overview">
         <div v-if="error" class="is-bad stale">
           读取失败 · 上次成功 {{ lastOkAt ? formatInstant(lastOkAt, "UTC", "clock") : "—" }} ·
-          <a-link @click="retry">重试</a-link>
+          <a-link @click="load">重试</a-link>
         </div>
 
         <section class="block" aria-label="归档执行器">
@@ -30,8 +30,7 @@
               <span v-if="worker.maintaining" class="is-warn"> · 维护中</span>
             </a-descriptions-item>
             <a-descriptions-item label="所在主机">
-              <template v-if="hostError">读取主机失败：{{ hostError }} · <a-link @click="loadHost">重试</a-link></template>
-              <template v-else>{{ workerHostText(host) || "读取中…" }}</template>
+              <span class="mono">{{ worker.host_id || "—" }}</span>
             </a-descriptions-item>
             <a-descriptions-item label="归档根目录">
               <span class="mono">{{ worker.root_dir || "—" }}</span>
@@ -111,11 +110,10 @@ import { useSpaceStore } from "@/store/modules/space";
 import { createLatestRequestGuard } from "@/utils/latest-request";
 import { formatInstant, toInstantMs } from "@/utils/time-zone";
 import { relativeTime } from "@/views/home/home-model";
-import { archiveUnavailableHint, diskStatus, storageClassText, toNum, workerHostText } from "../shared/archive-model";
-import { useArchiveWorkerHost } from "../shared/use-archive-worker-host";
+import { archiveUnavailableHint, diskStatus, storageClassText, toNum } from "../shared/archive-model";
 
 /**
- * 数据归档 › 归档存储：归档放在哪（执行器所在主机、根目录、对象存储）、磁盘用量与目录对照表。
+ * 数据归档 › 归档存储：归档放在哪（执行器所在主机、根目录、对象存储）、磁盘用量与目录对照表；所在主机与是否暂停领取都取 worker 心跳自报。
  * 执行器与空间无关，时间按 UTC；概览接口要带空间请求头，所以等拿到空间再读，30 秒轮询。
  */
 const spaceStore = useSpaceStore();
@@ -149,14 +147,6 @@ async function load() {
 usePolling(load, 30_000, () => Boolean(spaceId.value));
 onMounted(() => void load());
 onBeforeUnmount(() => gate.invalidate());
-
-const { host, error: hostError, load: loadHost } = useArchiveWorkerHost();
-void loadHost();
-
-function retry() {
-  void load();
-  if (!host.value) void loadHost();
-}
 
 const worker = computed(() => overview.value?.worker);
 const store = computed(() => worker.value?.object_store);

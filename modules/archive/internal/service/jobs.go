@@ -161,7 +161,7 @@ func (s *Service) createTaskForDataset(ctx context.Context, in createTaskInput) 
 
 // reconcileDatasets 向 Storage 拉取全量数据集清单，一次完成三件事：
 //  1. 刷新全部数据集的元数据内存缓存；
-//  2. 已有任务的数据集若已从 Storage 删除则置 SourceMissing=true 并清理缓存，重新出现则置回 false（Storage 通信失败时不动 SourceMissing，留待下一分钟重试）；
+//  2. 已有任务的数据集若已从 Storage 删除则置 SourceMissing=true、取消它排队中的运行并清理缓存，重新出现则置回 false（Storage 通信失败时不动 SourceMissing，留待下一分钟重试）；
 //  3. 为符合条件但尚未建任务的数据集按默认参数补齐任务（已有含停用的任务跳过，手工删除的任务重建）。
 func (s *Service) reconcileDatasets(ctx context.Context, now time.Time) error {
 	tasks, _, err := s.store.ListTasks(ctx, "", maxListedTasks, 0)
@@ -202,7 +202,7 @@ func (s *Service) reconcileDatasets(ctx context.Context, now time.Time) error {
 		s.cacheDataset(ds, now)
 		if task, has := existing[key]; has {
 			if task.SourceMissing {
-				if err := s.store.SetTaskSourceMissing(ctx, task.SpaceID, task.DatasetID, false); err != nil {
+				if err := s.store.ClearSourceMissing(ctx, task.SpaceID, task.DatasetID); err != nil {
 					return err
 				}
 				log.InfoContextf(ctx, "归档维护：数据集 %s/%s 已重新出现，恢复跟随", task.SpaceID, task.DatasetID)
@@ -224,11 +224,13 @@ func (s *Service) reconcileDatasets(ctx context.Context, now time.Time) error {
 			continue
 		}
 		s.evictDataset(task.SpaceID, task.DatasetID)
-		if !task.SourceMissing {
-			if err := s.store.SetTaskSourceMissing(ctx, task.SpaceID, task.DatasetID, true); err != nil {
-				return err
-			}
-			log.WarnContextf(ctx, "归档维护：数据集 %s/%s 在 Storage 中不存在，已标记并暂停跟随", task.SpaceID, task.DatasetID)
+		// 已标记的任务每轮也调一次：worker 重启会把运行中的运行退回排队，这样的运行同样领不走，要一并取消。
+		cancelled, err := s.store.MarkSourceMissing(ctx, task.SpaceID, task.DatasetID, now)
+		if err != nil {
+			return err
+		}
+		if !task.SourceMissing || cancelled > 0 {
+			log.WarnContextf(ctx, "归档维护：数据集 %s/%s 在 Storage 中不存在，已标记并暂停跟随，取消排队中的运行 %d 条", task.SpaceID, task.DatasetID, cancelled)
 		}
 	}
 	sort.Slice(candidates, func(i, j int) bool {

@@ -16,9 +16,7 @@ const api = vi.hoisted(() => ({
   listDatasets: vi.fn(),
   deleteArchiveTask: vi.fn(async () => ({})),
   clearArchiveUnrecoverable: vi.fn(async () => ({ removed: [] })),
-  invalidateArchiveCoverage: vi.fn(),
-  listDeployments: vi.fn(),
-  listAllDeploymentHosts: vi.fn()
+  invalidateArchiveCoverage: vi.fn()
 }));
 vi.mock("vue-router", () => ({
   useRoute: () => ctx.route,
@@ -37,10 +35,6 @@ vi.mock("../shared/archive-coverage", async importOriginal => ({
   invalidateArchiveCoverage: api.invalidateArchiveCoverage
 }));
 vi.mock("@/api/storage/metadata", () => ({ listDatasets: api.listDatasets }));
-vi.mock("@/api/admin/sysdeploy", () => ({
-  listDeployments: api.listDeployments,
-  listAllDeploymentHosts: api.listAllDeploymentHosts
-}));
 vi.mock("@/store/modules/space", () => ({
   useSpaceStore: () => ({ selectedSpaceId: "crypto", selectedSpace: { timezone: "UTC" } })
 }));
@@ -79,12 +73,6 @@ beforeEach(() => {
   api.getArchiveOverview.mockReset().mockResolvedValue({ worker: { worker_id: "archive-worker@factor", active: true } });
   api.listArchiveTasks.mockReset().mockResolvedValue({ tasks: [task()] });
   api.listDatasets.mockReset().mockResolvedValue({ datasets: [], page_result: {} });
-  api.listDeployments
-    .mockReset()
-    .mockResolvedValue({ deployments: [{ host_id: "factor", component_id: "archive-worker", status: "enabled" }] });
-  api.listAllDeploymentHosts
-    .mockReset()
-    .mockResolvedValue([{ host_id: "factor", label: "因子机", address: "192.168.0.103", status: "enabled" }]);
 });
 afterEach(() => {
   wrapper?.unmount();
@@ -104,10 +92,31 @@ async function mountPage() {
 }
 
 describe("归档任务页", () => {
-  it("顶部一行：在线与否、所在主机、磁盘不足，链到归档存储", async () => {
+  it("顶部一行：在线与否、所在主机、暂停领取，链到归档存储（都取 worker 自报，不读部署拓扑）", async () => {
     api.getArchiveOverview.mockResolvedValue({
       worker: {
         worker_id: "archive-worker@factor",
+        host_id: "factor",
+        active: true,
+        disk_total_bytes: "100",
+        disk_free_bytes: "1",
+        min_free_bytes: "10",
+        claim_paused: true
+      }
+    });
+    const page = await mountPage();
+    const line = page.find(".worker-line").text();
+    expect(line).toContain("归档执行器 在线");
+    expect(line).toContain("所在主机 factor");
+    expect(line).toContain("磁盘空间不足");
+    expect(page.find('.worker-line a[href="/archive/storage"]').exists()).toBe(true);
+  });
+
+  it("可用低于下限但 worker 没报暂停时不标磁盘不足", async () => {
+    api.getArchiveOverview.mockResolvedValue({
+      worker: {
+        worker_id: "archive-worker@factor",
+        host_id: "factor",
         active: true,
         disk_total_bytes: "100",
         disk_free_bytes: "1",
@@ -115,11 +124,7 @@ describe("归档任务页", () => {
       }
     });
     const page = await mountPage();
-    const line = page.find(".worker-line").text();
-    expect(line).toContain("归档执行器 在线");
-    expect(line).toContain("所在主机 因子机（192.168.0.103）");
-    expect(line).toContain("磁盘空间不足");
-    expect(page.find('.worker-line a[href="/archive/storage"]').exists()).toBe(true);
+    expect(page.find(".worker-line").text()).not.toContain("磁盘空间不足");
   });
 
   it("首次读取失败：显示失败和重试，不出现“正常”，也不显示空表", async () => {
