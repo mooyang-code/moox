@@ -236,9 +236,9 @@ func (s *countingPanicStore) GetSpace(ctx context.Context, id string) (*pb.Space
 	s.guard("GetSpace")
 	return s.Store.GetSpace(ctx, id)
 }
-func (s *countingPanicStore) ListSpaces(ctx context.Context, owner, status string, page *pb.Page) ([]*pb.Space, *pb.PageResult, error) {
+func (s *countingPanicStore) ListSpaces(ctx context.Context, status string, page *pb.Page) ([]*pb.Space, *pb.PageResult, error) {
 	s.guard("ListSpaces")
-	return s.Store.ListSpaces(ctx, owner, status, page)
+	return s.Store.ListSpaces(ctx, status, page)
 }
 func (s *countingPanicStore) GetDataSource(ctx context.Context, space, source string) (*pb.DataSource, error) {
 	s.guard("GetDataSource")

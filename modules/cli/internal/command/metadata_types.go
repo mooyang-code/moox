@@ -100,7 +100,6 @@ type seedSpace struct {
 	SpaceID     string `yaml:"space_id"`
 	Name        string `yaml:"name"`
 	Description string `yaml:"description"`
-	Owner       string `yaml:"owner"`
 	Market      string `yaml:"market"`
 	Timezone    string `yaml:"timezone"`
 	seedCommon  `yaml:",inline"`

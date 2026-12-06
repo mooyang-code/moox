@@ -15,21 +15,21 @@ func TestCreateSpaceDoesNotOverwriteExistingSpace(t *testing.T) {
 	store := openTestStore(t, ctx)
 	wantTime := time.Date(2026, time.September, 7, 1, 2, 3, 456000000, time.UTC)
 	store.now = func() time.Time { return wantTime }
-	created, err := store.CreateSpace(ctx, &pb.Space{SpaceId: "space", Name: "Original", Owner: "owner-a"})
+	created, err := store.CreateSpace(ctx, &pb.Space{SpaceId: "space", Name: "Original", Description: "desc-a"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if created.GetCreatedAt() != wantTime.UnixMilli() || created.GetUpdatedAt() != wantTime.UnixMilli() {
 		t.Fatalf("CreateSpace timestamps = %d/%d", created.GetCreatedAt(), created.GetUpdatedAt())
 	}
-	if _, err := store.CreateSpace(ctx, &pb.Space{SpaceId: "space", Name: "Replacement", Owner: "owner-b"}); err == nil {
+	if _, err := store.CreateSpace(ctx, &pb.Space{SpaceId: "space", Name: "Replacement", Description: "desc-b"}); err == nil {
 		t.Fatal("duplicate CreateSpace unexpectedly succeeded")
 	}
 	space, err := store.GetSpace(ctx, "space")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if space.GetName() != "Original" || space.GetOwner() != "owner-a" {
+	if space.GetName() != "Original" || space.GetDescription() != "desc-a" {
 		t.Fatalf("existing Space was overwritten: %+v", space)
 	}
 	if space.GetCreatedAt() != wantTime.UnixMilli() || space.GetUpdatedAt() != wantTime.UnixMilli() {
@@ -49,14 +49,14 @@ func TestListSpacesFiltersByStatusAndKeepsMarketTimezone(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	active, page, err := store.ListSpaces(ctx, "", "active", nil)
+	active, page, err := store.ListSpaces(ctx, "active", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(active) != 1 || active[0].GetSpaceId() != "crypto" || page.GetTotal() != 1 {
 		t.Fatalf("active spaces = %+v total=%d", active, page.GetTotal())
 	}
-	all, _, err := store.ListSpaces(ctx, "", "", nil)
+	all, _, err := store.ListSpaces(ctx, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,14 +127,14 @@ func TestUpdateSpaceRejectsMissingSpaceWithoutCreatingIt(t *testing.T) {
 		t.Fatalf("missing space was unexpectedly created: err=%v", err)
 	}
 
-	if _, err := store.CreateSpace(ctx, &pb.Space{SpaceId: "crypto", Name: "Crypto", Owner: "owner-a"}); err != nil {
+	if _, err := store.CreateSpace(ctx, &pb.Space{SpaceId: "crypto", Name: "Crypto", Description: "desc-a"}); err != nil {
 		t.Fatal(err)
 	}
-	updated, err := store.UpdateSpace(ctx, &pb.Space{SpaceId: "crypto", Name: "Crypto V2", Owner: "owner-b", Status: "disabled"})
+	updated, err := store.UpdateSpace(ctx, &pb.Space{SpaceId: "crypto", Name: "Crypto V2", Description: "desc-b", Status: "disabled"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if updated.GetName() != "Crypto V2" || updated.GetOwner() != "owner-b" || updated.GetStatus() != "disabled" {
+	if updated.GetName() != "Crypto V2" || updated.GetDescription() != "desc-b" || updated.GetStatus() != "disabled" {
 		t.Fatalf("updated space = %+v", updated)
 	}
 }

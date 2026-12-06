@@ -20,7 +20,7 @@ type DatasetQuery struct {
 // Reader 定义元数据存储的只读查询接口。
 type Reader interface {
 	GetSpace(ctx context.Context, spaceID string) (*pb.Space, error)
-	ListSpaces(ctx context.Context, owner, status string, page *pb.Page) ([]*pb.Space, *pb.PageResult, error)
+	ListSpaces(ctx context.Context, status string, page *pb.Page) ([]*pb.Space, *pb.PageResult, error)
 
 	GetDataSource(ctx context.Context, spaceID string, dataSourceID string) (*pb.DataSource, error)
 	ListDataSources(ctx context.Context, spaceID string, keyword string, page *pb.Page) ([]*pb.DataSource, *pb.PageResult, error)

@@ -19,7 +19,6 @@ func init() {
 		reqFlag("space-id", "space.space_id", "空间 ID"),
 		strFlag("name", "space.name", "名称"),
 		strFlag("description", "space.description", "说明"),
-		strFlag("owner", "space.owner", "所有者"),
 		strFlag("market", "space.market", "市场：crypto、cn……"),
 		strFlag("timezone", "space.timezone", "时区，如 Asia/Shanghai"),
 		strFlag("status", "space.status", "状态：active、disabled"),
@@ -45,7 +44,7 @@ func init() {
 	}()
 	registerRPCSpecs(
 		rpcSpec{Path: []string{"space", "list"}, Short: "列出空间", Service: metadataSvc, Method: "ListSpaces", NoSpace: true, Page: rpcPageSize,
-			Flags: []rpcFlag{strFlag("owner", "owner", "按所有者过滤"), strFlag("status", "status", "按状态过滤：active、disabled")}},
+			Flags: []rpcFlag{strFlag("status", "status", "按状态过滤：active、disabled")}},
 		rpcSpec{Path: []string{"space", "show"}, Short: "查看一个空间", Service: metadataSvc, Method: "GetSpace", SpaceField: "space_id"},
 		rpcSpec{Path: []string{"space", "create"}, Short: "新建空间（建好即可建数据来源、数据集等元数据，见 metadata apply）", Service: metadataSvc, Method: "CreateSpace", NoSpace: true, Flags: spaceFlags},
 		rpcSpec{Path: []string{"space", "update"}, Merge: mergeViaGet("GetSpace", map[string]string{"space_id": "space.space_id"}, "space", "space"), Short: "修改空间（停用后 Collector 不再采它）", Service: metadataSvc, Method: "UpdateSpace", NoSpace: true, Flags: spaceFlags},
