@@ -608,7 +608,7 @@ async function loadActivity(spaceId: string, isCurrent: () => boolean) {
 }
 
 async function loadSeeds(isCurrent: () => boolean) {
-  // 网关对 collector/ListHistorySeeds 在带当前 X-Space-Id 头且请求体 space_id 为空时直接放行并查全空间。
+  // ListHistorySeeds 在服务目录里是 global：管理台不注入空间头，请求体 space_id 为空即查全部空间。
   const rsp = await listHistorySeeds({});
   if (!isCurrent()) return;
   const next: Record<string, HistorySeed[]> = {};

@@ -212,7 +212,6 @@ describe("runWithSpaceContext", () => {
       "/api/admin/trade/ListOrders",
       "/api/admin/strategy/ListStrategyInstances",
       "/api/admin/factor-mgr/CreateFactorTask",
-      "/api/admin/archive/ListArchiveTasks",
       "/api/admin/archive/ClearArchiveUnrecoverable"
     ]) {
       expect(spacePolicyForUrl(url), url).toBe("space_required");

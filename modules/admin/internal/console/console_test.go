@@ -132,7 +132,7 @@ func TestConsoleThreeTierSpacePolicyRouting(t *testing.T) {
 		{"trade ListLogicalAccounts with space", "/api/admin/trade/ListLogicalAccounts", "crypto", `{}`, http.StatusOK, true, "crypto"},
 		{"trade ListLogicalAccounts mismatched space", "/api/admin/trade/ListLogicalAccounts", "crypto", `{"space_id":"stockcn"}`, http.StatusBadRequest, false, ""},
 		{"collector GetTaskList no space", "/api/admin/collector/GetTaskList", "", `{}`, http.StatusForbidden, false, ""},
-		{"archive ListArchiveTasks no space", "/api/admin/archive/ListArchiveTasks", "", `{}`, http.StatusForbidden, false, ""},
+		{"archive ClearArchiveUnrecoverable no space", "/api/admin/archive/ClearArchiveUnrecoverable", "", `{}`, http.StatusForbidden, false, ""},
 		{"factor DeleteFactorTask no space", "/api/admin/factor-mgr/DeleteFactorTask", "", `{"task_id":"t1"}`, http.StatusForbidden, false, ""},
 		{"factor PreviewFactor no space", "/api/admin/factor-mgr/PreviewFactor", "", `{"task_id":"t1"}`, http.StatusForbidden, false, ""},
 		{"storage ListDatasets no space", "/api/admin/storage/ListDatasets", "", `{}`, http.StatusBadRequest, false, ""},

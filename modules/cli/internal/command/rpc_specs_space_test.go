@@ -11,19 +11,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// noSpaceOnSpaceRequired 是标 NoSpace、但服务目录里是 space_required 的规格：目录按管理台的调用方式写（管理台总带当前空间），
-// 服务端不带空间也能调。
-var noSpaceOnSpaceRequired = map[string]string{
-	"archive tasks list": "请求体 space_id 留空表示全部空间",
-}
-
 // CLI 规格的空间写法要与服务目录 catalog.yaml 的 space_policy 对得上（目录只给带控制台名的服务写空间策略，其余服务不比）：
 //   - global：不分空间。只靠请求头带空间的规格不能强制 --space-id（空间写进请求体字段的除外，如 monitor arrival）；
 //   - space_optional：不带空间也能调。规格不能强制 --space-id：标 NoSpace，或用 SpaceRequiredBy 只在部分请求里要；
-//   - space_required：规格不能标 NoSpace，noSpaceOnSpaceRequired 列出的例外除外；
+//   - space_required：规格不能标 NoSpace；
 //   - SpaceRequiredBy 只用于 space_optional 的方法。
 func TestRPCSpecSpaceModesMatchServiceCatalog(t *testing.T) {
-	excepted := map[string]bool{}
 	for _, spec := range allRPCSpecs() {
 		path := strings.Join(spec.Path, " ")
 		method := spec.Service + "." + spec.Method
@@ -42,15 +35,8 @@ func TestRPCSpecSpaceModesMatchServiceCatalog(t *testing.T) {
 		case servicecatalog.SpacePolicyOptional:
 			assert.True(t, spec.NoSpace || spec.SpaceRequiredBy != "", "%s：%s 不带空间也能调，不能强制 --space-id", path, method)
 		case servicecatalog.SpacePolicyRequired:
-			if spec.NoSpace {
-				_, ok := noSpaceOnSpaceRequired[path]
-				assert.True(t, ok, "%s：%s 要求空间，规格不能标 NoSpace", path, method)
-				excepted[path] = true
-			}
+			assert.False(t, spec.NoSpace, "%s：%s 要求空间，规格不能标 NoSpace", path, method)
 		}
-	}
-	for path := range noSpaceOnSpaceRequired {
-		assert.True(t, excepted[path], "%s 已不是 space_required 方法上的 NoSpace 规格，从例外里删掉", path)
 	}
 }
 
