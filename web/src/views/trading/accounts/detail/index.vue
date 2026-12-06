@@ -306,7 +306,7 @@ import {
   getLogicalAccountTarget,
   listOperatorActions,
   listOrders,
-  listTradingAccounts,
+  listAllTradingAccounts,
   orderOwnerLabels,
   orderStateLabels,
   pauseLogicalAccount,
@@ -502,17 +502,17 @@ async function reload() {
   const id = logicalId.value;
   if (!id) return;
   const request = reloads.begin();
-  const [logicalRsp, targetRsp, accountRsp] = await Promise.all([
+  const [logicalRsp, targetRsp, accountList] = await Promise.all([
     getLogicalAccount(id),
     getLogicalAccountTarget(id).catch(() => ({ target: undefined, lanes: undefined })),
-    listTradingAccounts({ page: { page: 1, size: 200 } })
+    listAllTradingAccounts()
   ]);
   if (!request.isLatest() || id !== logicalId.value) return;
   loadError.value = "";
   logical.value = logicalRsp.logical_account;
   target.value = targetRsp.target || null;
   targetLanes.value = targetRsp.lanes || [];
-  allAccounts.value = accountRsp.accounts || [];
+  allAccounts.value = accountList;
   const next = await loadPositionSnapshot(logicalRsp.logical_account).catch(() => null);
   if (next && request.isLatest() && id === logicalId.value) snapshot.value = next;
 }

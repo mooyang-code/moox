@@ -109,7 +109,7 @@ import type { FactorCategory, FactorTaskInfo } from "@/api/factor/types";
 import { listAllDatasetColumns } from "@/api/storage/metadata";
 import type { DatasetColumn, RowKey } from "@/api/storage/types";
 import { getStrategyDisplaySettings } from "@/api/strategy";
-import type { DisplayHidden } from "@/api/strategy-types";
+import type { DisplayHidden } from "@/api/strategy/types";
 import { createLatestRequestGuard, type LatestRequest } from "@/utils/latest-request";
 import ViewBrowse from "@/views/data/view-browse/index.vue";
 import TaskTabs from "@/views/factor/shared/task-tabs.vue";

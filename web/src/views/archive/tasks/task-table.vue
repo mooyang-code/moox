@@ -122,7 +122,7 @@
 
 <script setup lang="ts">
 import type { ArchiveTask } from "@/api/archive";
-import { formatBytes } from "@/api/modules/host-monitor";
+import { formatBytes } from "@/utils/bytes";
 import { formatInstant, toInstantMs } from "@/utils/time-zone";
 import { formatRetention } from "@/utils/retention";
 import {

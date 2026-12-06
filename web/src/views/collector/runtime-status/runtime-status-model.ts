@@ -7,6 +7,7 @@ import type {
 } from "@/api/collector/runtime-status";
 
 import { marketTime, toInstantMs } from "@/utils/time-zone";
+import { durationText } from "@/utils/duration";
 
 const levels: Record<HealthLevel, { text: string; color: string; icon: string }> = {
   ok: { text: "正常", color: "green", icon: "icon-check-circle" },
@@ -61,15 +62,6 @@ export function functionStateInfo(state?: string) {
 /** 数据集与频率的组合键，与后端的“数据集|频率”一致。 */
 export function datasetKey(item: { dataset_id?: string; frequency?: string }) {
   return `${item.dataset_id || ""}|${item.frequency || ""}`;
-}
-
-/** 时长写成“N 分钟”“N 小时 M 分钟”“N 天”。 */
-export function durationText(seconds?: number | string) {
-  const minutes = Math.round(Number(seconds || 0) / 60);
-  if (minutes < 60) return `${minutes} 分钟`;
-  if (minutes < 24 * 60)
-    return minutes % 60 === 0 ? `${minutes / 60} 小时` : `${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分钟`;
-  return `${Math.floor(minutes / (24 * 60))} 天`;
 }
 
 /**
@@ -320,11 +312,11 @@ export function seedStatusText(status?: string) {
   return seedStatuses[status || ""] || status || "未知";
 }
 
-/** 预计剩余：约 N 分钟 / 约 N 小时 M 分钟 / 约 N 天；0 或缺失表示不能估计，写“估算中”。不足 1 分钟按 1 分钟。 */
+/** 预计剩余：先取整到分钟（不足 1 分钟按 1 分钟）再写“约 N 分钟 / 约 N 小时 M 分”；0 或缺失表示不能估计，写“估算中”。 */
 export function seedEtaText(etaSeconds?: number | string) {
   const seconds = Number(etaSeconds || 0);
   if (!(seconds > 0)) return "估算中";
-  return `约 ${durationText(Math.max(seconds, 60))}`;
+  return `约 ${durationText(Math.max(Math.round(seconds / 60), 1) * 60)}`;
 }
 
 /** 进度百分比，向下取整，分块总数为 0 时为 0。 */

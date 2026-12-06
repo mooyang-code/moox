@@ -29,6 +29,25 @@ describe("Trade public API", () => {
     });
   });
 
+  it("reads every page of logical and trading accounts until has_more is false", async () => {
+    call
+      .mockResolvedValueOnce({ logical_accounts: [{ logical_account_id: "a" }], page_result: { has_more: true } })
+      .mockResolvedValueOnce({ logical_accounts: [{ logical_account_id: "b" }], page_result: { has_more: false } });
+    const logicals = await trade.listAllLogicalAccounts();
+    expect(logicals.map(item => item.logical_account_id)).toEqual(["a", "b"]);
+    expect(call).toHaveBeenNthCalledWith(1, "trade", "ListLogicalAccounts", { page: { page: 1, size: 200 } });
+    expect(call).toHaveBeenNthCalledWith(2, "trade", "ListLogicalAccounts", { page: { page: 2, size: 200 } });
+
+    call.mockReset();
+    call
+      .mockResolvedValueOnce({ accounts: [{ trading_account_id: "x" }], page_result: { has_more: true } })
+      .mockResolvedValueOnce({ accounts: [{ trading_account_id: "y" }], page_result: {} });
+    const accounts = await trade.listAllTradingAccounts();
+    expect(accounts.map(item => item.trading_account_id)).toEqual(["x", "y"]);
+    expect(call).toHaveBeenCalledTimes(2);
+    expect(call).toHaveBeenLastCalledWith("trade", "ListTradingAccounts", { page: { page: 2, size: 200 } });
+  });
+
   it("uses canonical unified account RPC names", async () => {
     await trade.listTradingAccounts({ page: { page: 1, size: 20 } });
     expect(call).toHaveBeenLastCalledWith("trade", "ListTradingAccounts", { page: { page: 1, size: 20 } });

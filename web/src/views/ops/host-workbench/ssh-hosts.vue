@@ -34,9 +34,9 @@
           <a-table-column title="SSH" :width="170">
             <template #cell="{ record }">{{ sshText(record) }}</template>
           </a-table-column>
-          <a-table-column title="资源状态" :width="110" align="center">
+          <a-table-column title="主机状态" :width="110" align="center">
             <template #cell="{ record }">
-              <a-tag size="small" :color="stateColor(record)">{{ stateLabel(record) }}</a-tag>
+              <a-tag size="small" :color="toneColor(record)" :title="record.reason">{{ record.statusText }}</a-tag>
             </template>
           </a-table-column>
           <a-table-column title="操作" :width="200" align="center" fixed="right">
@@ -66,8 +66,8 @@ const emit = defineEmits<{ connect: [hostId: string]; fileManage: [hostId: strin
 
 const sshText = (row: HostMonitorRow) =>
   sshAvailability(row.host).ok ? `${row.host.ssh_user || "-"}@:${row.host.ssh_port}` : "未登记";
-const stateColor = (row: HostMonitorRow) => (row.state === "online" ? "green" : row.state === "offline" ? "red" : "gray");
-const stateLabel = (row: HostMonitorRow) => (row.state === "online" ? "在线" : row.state === "offline" ? "离线" : "未上报");
+const TONE_COLORS = { ok: "green", warn: "orange", bad: "red", idle: "gray" } as const;
+const toneColor = (row: HostMonitorRow) => TONE_COLORS[row.tone];
 
 // 置灰的链接不会触发 click，这里再守一次，避免键盘或外部调用绕过。
 const onConnect = (row: HostMonitorRow) => {

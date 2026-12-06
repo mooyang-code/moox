@@ -244,10 +244,14 @@ func (s *planTasksStub) ListKline(_ context.Context, _, datasetID string) ([]dom
 	return out, nil
 }
 
-type planSymbolsStub struct{ subjects []string }
+type planSymbolsStub struct {
+	subjects []string
+	// name 是 Storage 返回的数据集显示名；空表示 Storage 没有给名称
+	name string
+}
 
 func (s *planSymbolsStub) GetDataset(context.Context, string, string) (storagesource.DatasetInfo, error) {
-	return storagesource.DatasetInfo{SubjectTags: []string{"binance_spot"}}, nil
+	return storagesource.DatasetInfo{Name: s.name, SubjectTags: []string{"binance_spot"}}, nil
 }
 
 func (s *planSymbolsStub) GetTag(_ context.Context, _, tagID string) (*storagepb.Tag, error) {

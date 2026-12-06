@@ -37,8 +37,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import type { ArchiveTask, GetArchiveOverviewRsp } from "@/api/archive";
-import { formatInstant } from "@/utils/time-zone";
-import { relativeTime } from "@/views/home/home-model";
+import { formatInstant, relativeTime } from "@/utils/time-zone";
 import { archiveUnavailableHint, diskStatus, systemAlerts } from "../shared/archive-model";
 
 /**

@@ -181,3 +181,25 @@ export function marketClock(ms: number, timeZone?: string): string {
   const p = partsOf(ms, resolveZone(timeZone));
   return `${p.hour}:${p.minute}`;
 }
+
+/** 相对时间旁的完整时间（悬停用）：数字与数字字符串按 Unix 毫秒理解。 */
+export function fullTime(value: string | number | null | undefined, zone = "UTC"): string {
+  return formatInstant(toInstantMs(value), zone);
+}
+
+/** 相对时间：刚刚、N 分钟前、N 小时前、N 天前；晚于现在（时钟偏差）时写 zone 下的绝对时间。数字按 Unix 毫秒理解。 */
+export function relativeTime(value: string | number | null | undefined, nowMs: number, zone = "UTC"): string {
+  return relativeMs(toInstantMs(value), nowMs, zone);
+}
+
+/** 同 relativeTime，入参是已解析好的 Unix 毫秒（null 表示没有）。 */
+export function relativeMs(at: number | null, nowMs: number, zone = "UTC"): string {
+  if (at === null) return "—";
+  const diff = Math.round((nowMs - at) / 1000);
+  if (diff < 0) return marketTime(at, zone, nowMs);
+  if (diff < 5) return "刚刚";
+  if (diff < 60) return `${diff} 秒前`;
+  if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)} 小时前`;
+  return `${Math.floor(diff / 86400)} 天前`;
+}

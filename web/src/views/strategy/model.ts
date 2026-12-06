@@ -1,5 +1,5 @@
 import { MARKET_ORDER, marketLabel } from "@/views/strategy/market-mode";
-import type { InstrumentWeight, StrategyInstance, StrategyResult, StrategyTargetSnapshot } from "@/api/strategy-types";
+import type { InstrumentWeight, StrategyInstance, StrategyResult, StrategyTargetSnapshot } from "@/api/strategy/types";
 import { toInstantMs } from "@/utils/time-zone";
 
 /** 时刻字段（毫秒数字字符串）排序用的数值；没有时为 0。 */

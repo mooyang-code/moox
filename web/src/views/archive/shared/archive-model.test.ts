@@ -5,7 +5,6 @@ import {
   archiveUnavailableHint,
   backfillFromError,
   backfillRangeError,
-  durationText,
   foldRunMessage,
   followText,
   healthLabel,
@@ -91,21 +90,13 @@ describe("跟随", () => {
 });
 
 describe("时长", () => {
-  it("秒、分、时、天", () => {
-    expect(durationText(45)).toBe("45 秒");
-    expect(durationText(133)).toBe("2 分 13 秒");
-    expect(durationText(120)).toBe("2 分");
-    expect(durationText(4560)).toBe("1 小时 16 分");
-    expect(durationText(2 * 86400 + 3 * 3600)).toBe("2 天 3 小时");
-  });
-
   it("运行耗时：运行中按现在算，没开始或没结束（已结束状态）写 —", () => {
     const now = Date.parse("2026-11-07T00:10:00Z");
     const ms = (text: string) => String(Date.parse(text));
     expect(runDurationText({ started_at: ms("2026-11-07T00:00:00Z"), finished_at: ms("2026-11-07T00:02:13Z") }, now)).toBe(
       "2 分 13 秒"
     );
-    expect(runDurationText({ started_at: ms("2026-11-07T00:00:00Z"), finished_at: "0", status: "running" }, now)).toBe("10 分");
+    expect(runDurationText({ started_at: ms("2026-11-07T00:00:00Z"), finished_at: "0", status: "running" }, now)).toBe("10 分钟");
     expect(runDurationText({ started_at: "0", status: "queued" }, now)).toBe("—");
     expect(runDurationText({ started_at: ms("2026-11-07T00:00:00Z"), status: "failed" }, now)).toBe("—");
   });

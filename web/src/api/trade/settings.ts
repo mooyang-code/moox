@@ -63,16 +63,18 @@ interface SettingsResponse {
   logical_account: LogicalAccountWithSettings;
 }
 
-export function updateLogicalAccountOrderSettings(logical_account_id: string, settings: OrderSettings) {
-  return call<{ logical_account_id: string; settings: OrderSettings }, SettingsResponse>(
+/** 提交空设置（{}）即按 Trade 的默认值重置。 */
+export function updateLogicalAccountOrderSettings(logical_account_id: string, settings: Partial<OrderSettings>) {
+  return call<{ logical_account_id: string; settings: Partial<OrderSettings> }, SettingsResponse>(
     "trade",
     "UpdateLogicalAccountOrderSettings",
     { logical_account_id, settings }
   );
 }
 
-export function updateLogicalAccountFundSettings(logical_account_id: string, settings: FundSettings) {
-  return call<{ logical_account_id: string; settings: FundSettings }, SettingsResponse>(
+/** 提交空设置（{}）即按 Trade 的默认值重置。 */
+export function updateLogicalAccountFundSettings(logical_account_id: string, settings: Partial<FundSettings>) {
+  return call<{ logical_account_id: string; settings: Partial<FundSettings> }, SettingsResponse>(
     "trade",
     "UpdateLogicalAccountFundSettings",
     { logical_account_id, settings }

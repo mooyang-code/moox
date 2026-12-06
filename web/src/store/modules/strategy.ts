@@ -3,7 +3,7 @@ import { defineStore } from "pinia";
 import { errorMessage } from "@/api/http";
 import { readAllPages } from "@/api/read-all-pages";
 import { deleteStrategy, listStrategies } from "@/api/strategy";
-import type { Strategy } from "@/api/strategy-types";
+import type { Strategy } from "@/api/strategy/types";
 
 /** 策略定义：定义页的分页列表与运行页、回放页共用的完整目录。实例列表与实例详情见 views/strategy 下的组合函数。 */
 export const useStrategyStore = defineStore("strategy", () => {

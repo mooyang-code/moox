@@ -11,7 +11,7 @@
         <section class="banner" :class="`is-${status.tone}`">
           <div class="banner-main">
             <div class="banner-status">
-              <h2>{{ status.text }}</h2>
+              <h2 :title="status.detail || undefined">{{ status.title }}</h2>
               <span class="banner-time"
                 >更新于 {{ updatedAt || "—" }}
                 <a class="refresh" :class="{ 'is-busy': refreshing }" @click="manualRefresh">刷新</a></span
@@ -178,7 +178,7 @@
               <p v-if="!freshness.length" class="tile-empty">
                 {{ monitorError ? "监控数据暂不可用" : overview ? "暂无数据链路观测" : "读取中…" }}
               </p>
-              <p v-else-if="!foldedFreshness.shown.length" class="tile-empty">{{ freshness.length }} 条数据链路都正常</p>
+              <p v-else-if="!foldedFreshness.shown.length" class="tile-empty">没有需要关注的数据链路</p>
               <button
                 v-for="row in foldedFreshness.shown"
                 :key="row.key"
@@ -210,7 +210,7 @@
               <p v-if="!hosts.length" class="tile-empty">
                 {{ monitorError ? "监控数据暂不可用" : overview ? "没有上报的主机" : "读取中…" }}
               </p>
-              <p v-else-if="!foldedHosts.shown.length" class="tile-empty">{{ hosts.length }} 台主机都正常</p>
+              <p v-else-if="!foldedHosts.shown.length" class="tile-empty">没有需要关注的主机</p>
               <template v-else>
                 <div class="line line-head host-cols"><span>主机</span><span>CPU</span><span>内存</span><span>磁盘</span></div>
                 <button
@@ -221,9 +221,9 @@
                   @click="go(row.path)"
                 >
                   <span class="ellipsis" :title="row.name"><span class="dot" :class="`is-${row.tone}`" />{{ row.name }}</span>
-                  <span :class="{ 'is-warn': row.hot.cpu }">{{ row.cpu }}</span>
-                  <span :class="{ 'is-warn': row.hot.memory }">{{ row.memory }}</span>
-                  <span :class="{ 'is-warn': row.hot.disk }">{{ row.disk }}</span>
+                  <span>{{ row.cpu }}</span>
+                  <span>{{ row.memory }}</span>
+                  <span>{{ row.disk }}</span>
                 </button>
               </template>
             </div>
@@ -275,18 +275,19 @@ import { logCenterApi, type LogRow } from "@/api/logcenter";
 import { keyEventsLogsQL } from "@/components/key-events/key-events";
 import { call, serverNow } from "@/api/http";
 import { getCollectorStatus, listHistorySeeds, type HistorySeed } from "@/api/collector/runtime-status";
-import { listFactorTasks } from "@/api/factor";
+import { listAllFactorTasks } from "@/api/factor";
 import type { FactorTaskInfo } from "@/api/factor/types";
 import { monitorApi, type HealthOverview } from "@/api/monitor";
 import { listAllDatasets, listDataSources } from "@/api/storage/metadata";
-import { listInstances, listStrategyTargets } from "@/api/strategy";
-import type { StrategyInstance, StrategyTargetSnapshot } from "@/api/strategy-types";
+import { listAllInstances, listStrategyTargets } from "@/api/strategy";
+import type { StrategyInstance, StrategyTargetSnapshot } from "@/api/strategy/types";
 import { listTradingAccounts } from "@/api/trade";
 import { usePolling } from "@/hooks/usePolling";
 import { isSystemSpace, useSpaceStore } from "@/store/modules/space";
 import { createLatestRequestGuard } from "@/utils/latest-request";
 import { datasetMatchesAttribution, isFactorResultDataset } from "@/views/data/shared/module-attribution";
 import { alertHref } from "@/views/ops/monitor/health-display";
+import { verdict } from "@/views/ops/monitor/monitor-model";
 import {
   collectorTasksPath,
   dataSourcesPath,
@@ -310,13 +311,11 @@ import {
   hostRows,
   kpiCards,
   scopeOverviewToSpace,
-  statusLine,
   strategyRows,
   seedSummary,
   seedSummaryText,
   systemStage,
-  type HomeTarget,
-  type NameBook
+  type HomeTarget
 } from "./home-model";
 import { formatInstant } from "@/utils/time-zone";
 import { useDisplayZone } from "@/hooks/useDisplayZone";
@@ -333,8 +332,7 @@ const nowMs = ref(Date.now());
 const updatedAt = ref("");
 const refreshing = ref(false);
 
-// 空间范围的名称与资产数量：切空间时整体重读，旧空间晚到的响应由 spaceLoadGate 丢弃。
-const names = reactive<NameBook>({ datasets: {} });
+// 空间范围的资产数量：切空间时整体重读，旧空间晚到的响应由 spaceLoadGate 丢弃。
 const counts = reactive<Record<string, number | null>>({
   sources: null,
   rules: null,
@@ -370,57 +368,55 @@ const seedLines = computed(() =>
   })
 );
 
-const factors = computed(() => factorRows(factorTasks.value, selectedSpaceId.value || "", names, nowMs.value, displayZone.value));
+const factors = computed(() => factorRows(factorTasks.value, selectedSpaceId.value || "", nowMs.value, displayZone.value));
 const strategies = computed(() => strategyRows(instances.value, targets.value, nowMs.value, displayZone.value));
 // 监控概览取的是全部空间：告警、主机、组件看全局，数据新鲜度只看当前空间。
-const freshness = computed(() =>
-  freshnessRows(scopeOverviewToSpace(overview.value, selectedSpaceId.value || ""), names, nowMs.value)
-);
+const freshness = computed(() => freshnessRows(scopeOverviewToSpace(overview.value, selectedSpaceId.value || ""), nowMs.value));
 const hosts = computed(() => hostRows(overview.value?.hosts || []));
-// 新鲜度和主机两格只列不正常的行：首页只回答“有没有问题、去哪处理”
+// 新鲜度和主机两格只列需要关注的行（classify 判断，已停用、不检查的不占位）：首页只回答“有没有问题、去哪处理”
 const foldedFreshness = computed(() =>
   fold(
-    freshness.value.filter(row => row.tone !== "ok"),
+    freshness.value.filter(row => row.attention),
     TILE_LIMITS.freshness
   )
 );
 const foldedFactors = computed(() => fold(factors.value, TILE_LIMITS.factors));
 const foldedHosts = computed(() =>
   fold(
-    hosts.value.filter(row => row.tone !== "ok"),
+    hosts.value.filter(row => row.attention),
     TILE_LIMITS.hosts
   )
 );
 const foldedAttention = computed(() => fold(attention.value, TILE_LIMITS.attention));
-const activity = computed(() =>
-  activityRows(activityItems.value, names, nowMs.value, displayZone.value).slice(0, TILE_LIMITS.activity)
-);
+const activity = computed(() => activityRows(activityItems.value, nowMs.value, displayZone.value).slice(0, TILE_LIMITS.activity));
 const attention = computed(() =>
   attentionItems({
     alerts: monitorError.value ? [] : overview.value?.alerts || [],
     strategy: { instances: instances.value, targets: targets.value },
-    factors: factors.value,
-    freshness: freshness.value,
-    names,
     nowMs: nowMs.value,
     alertTarget: alert => alertHref(alert).replace(/^#/, ""),
     spaceLabel
   })
 );
-const status = computed(() =>
-  statusLine({
-    attention: attention.value,
+// 顶部结论与监控页同一个函数：依据 Monitor 概览，另计策略待办与监控以外的读取失败。
+const status = computed(() => {
+  const pending = attention.value.filter(item => item.source === "策略");
+  return verdict({
     overview: overview.value,
-    monitorError: monitorError.value,
+    loaded: Boolean(overview.value),
+    error: monitorError.value,
+    nowMs: nowMs.value,
+    pending: { count: pending.length, bad: pending.some(item => item.tone === "bad") },
     failed: failedCount.value
-  })
-);
+  });
+});
 const stage = computed(() => (monitorError.value ? undefined : systemStage(overview.value, instances.value)));
-// 监控没有关注项时这一格的说明：别的格子读取失败时不能写“一切正常”
+// 没有告警与策略待办时这一格的说明：别的格子读取失败、或监控有需要关注的项时不能写“一切正常”
 const allClearText = computed(() => {
   if (monitorError.value) return "监控数据暂不可用";
   if (!overview.value) return "读取中…";
-  return failedCount.value ? `监控没有关注项，另有 ${failedCount.value} 项读取失败` : "一切正常";
+  if (failedCount.value) return `监控没有告警，另有 ${failedCount.value} 项读取失败`;
+  return status.value.tone === "ok" ? "一切正常" : "没有告警与策略待办";
 });
 const kpis = computed(() =>
   kpiCards({
@@ -496,7 +492,7 @@ function errorText(error: unknown): string {
   return error instanceof Error && error.message ? error.message : String(error);
 }
 
-/** 空间范围：数据集名称、资产数量与策略定义名称。单项失败不影响其它项。 */
+/** 空间范围：资产数量。单项失败不影响其它项。 */
 async function loadSpaceScoped() {
   const token = spaceLoadGate.begin();
   const spaceId = selectedSpaceId.value;
@@ -506,7 +502,6 @@ async function loadSpaceScoped() {
   await Promise.allSettled([
     listAllDatasets(spaceId).then(datasets => {
       if (!isCurrent()) return;
-      names.datasets = Object.fromEntries(datasets.map(item => [item.dataset_id, item.name || item.dataset_id]));
       counts.datasets = datasets.filter(
         item =>
           !isFactorResultDataset(item) &&
@@ -562,10 +557,10 @@ async function loadLive() {
       .catch(error => {
         if (isCurrent()) monitorError.value = error instanceof Error ? error.message : String(error);
       }),
-    listFactorTasks({ page: { page: 1, size: 500 } })
-      .then(rsp => {
+    listAllFactorTasks()
+      .then(tasks => {
         if (!isCurrent()) return;
-        factorTasks.value = rsp.factor_tasks ?? [];
+        factorTasks.value = tasks;
         const own = factorTasks.value.filter(item => item.factor_task.space_id === spaceId);
         counts.factorTasks = own.length;
         counts.factors = own.reduce((total, item) => total + (item.members ?? []).filter(m => m.status === "enabled").length, 0);
@@ -626,18 +621,18 @@ async function loadSeeds(isCurrent: () => boolean) {
 }
 
 async function loadStrategies(isCurrent: () => boolean) {
-  const page = await listInstances({ page: 1, size: 200 });
+  const all = await listAllInstances();
   if (!isCurrent()) return;
-  const enabled = page.items.filter(item => item.enabled).slice(0, TARGET_FETCH_LIMIT);
+  const enabled = all.filter(item => item.enabled).slice(0, TARGET_FETCH_LIMIT);
   const settled = await Promise.allSettled(enabled.map(item => listStrategyTargets(item.instance_id)));
   if (!isCurrent()) return;
   const next: Record<string, StrategyTargetSnapshot> = {};
   settled.forEach((result, index) => {
     if (result.status === "fulfilled") next[enabled[index].instance_id] = result.value;
   });
-  instances.value = page.items;
+  instances.value = all;
   targets.value = next;
-  counts.instances = page.page.total;
+  counts.instances = all.length;
   strategyLoaded.value = true;
 }
 

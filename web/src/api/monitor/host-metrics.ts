@@ -1,17 +1,5 @@
 import { call } from "@/api/http";
-import {
-  aggregateNetworkRate,
-  filesystemUsageAvailable,
-  maxAvailableFilesystemUsage,
-  memoryUsageAvailable
-} from "./host-monitor-mapping";
-
-export {
-  aggregateNetworkRate,
-  historyHasRenderableData,
-  maxAvailableFilesystemUsage,
-  metricValueAvailable
-} from "./host-monitor-mapping";
+import { monitorApi, type HealthHost } from "@/api/monitor";
 
 export interface CPUMetrics {
   usage: number;
@@ -141,13 +129,6 @@ interface HostSnapshot {
 
 type WireNumber = number | string;
 
-/** 主机资源告警阈值（百分比，由 Monitor 返回）；0 表示没有对应的告警规则。 */
-export interface HostAlertThresholds {
-  cpu: number;
-  memory: number;
-  disk: number;
-}
-
 interface HostAgent {
   host_id?: string;
   hostname?: string;
@@ -159,9 +140,6 @@ interface HostAgent {
 
 interface ListHostAgentsResponse {
   agents?: HostAgent[];
-  cpu_threshold?: number;
-  memory_threshold?: number;
-  disk_threshold?: number;
 }
 
 interface HostHistoryPoint {
@@ -171,16 +149,15 @@ interface HostHistoryPoint {
   snapshot?: HostSnapshot;
 }
 
-export const getCurrentMetrics = () => {
-  return call<Record<string, never>, ListHostAgentsResponse>("monitor", "ListHostAgents", {}).then(response => ({
-    metrics: (response.agents ?? []).map(agent => toHostMetrics(agent)),
-    thresholds: {
-      cpu: response.cpu_threshold ?? 0,
-      memory: response.memory_threshold ?? 0,
-      disk: response.disk_threshold ?? 0
-    }
-  }));
-};
+/** 各主机最近一次上报的资源明细（主机状态与告警阈值不在这里，见 getHostHealth）。 */
+export const getCurrentMetrics = () =>
+  call<Record<string, never>, ListHostAgentsResponse>("monitor", "ListHostAgents", {}).then(response =>
+    (response.agents ?? []).map(agent => toHostMetrics(agent))
+  );
+
+/** 主机状态、原因与告警阈值：取 Monitor 健康概览的 hosts，与首页、监控页同一份结论。 */
+export const getHostHealth = (): Promise<HealthHost[]> =>
+  monitorApi.getOverview({}).then(response => response.overview?.hosts ?? []);
 
 /** 历史曲线最多取的点数：1 小时是原始的每分钟一点，更长的范围由服务端等间隔抽取。 */
 const HISTORY_POINT_LIMIT = 500;
@@ -282,6 +259,26 @@ const toHistoryPoint = (point: HostHistoryPoint): HistoryPoint => {
   };
 };
 
+export const maxAvailableFilesystemUsage = (items: Array<{ percent: number; percent_available: boolean }>): number | null => {
+  const values = items.filter(item => item.percent_available).map(item => item.percent);
+  return values.length ? Math.max(...values) : null;
+};
+
+export const aggregateNetworkRate = (
+  items: Array<{ rx_speed: number; tx_speed: number; rate_available: boolean }>
+): { rx: number; tx: number } | null => {
+  const available = items.filter(item => item.rate_available);
+  if (!available.length) return null;
+  return available.reduce((sum, item) => ({ rx: sum.rx + item.rx_speed, tx: sum.tx + item.tx_speed }), { rx: 0, tx: 0 });
+};
+
+/** 内存总量为 0 的快照没有可用的使用率。 */
+export const memoryUsageAvailable = (totalBytes: number | undefined, metricPresent: boolean): boolean =>
+  metricPresent && (totalBytes ?? 0) > 0;
+
+const filesystemUsageAvailable = (device: string | undefined, mountpoint: string | undefined, totalBytes: number | undefined) =>
+  Boolean(device || mountpoint || (totalBytes ?? 0) > 0);
+
 const toNumber = (value?: WireNumber) => {
   const number = Number(value ?? 0);
   return Number.isFinite(number) ? number : 0;
@@ -292,12 +289,3 @@ const durationMilliseconds = (value: string) => {
   if (!match) return 60 * 60 * 1000;
   return Number(match[1]) * ({ m: 60_000, h: 3_600_000, d: 86_400_000 } as Record<string, number>)[match[2]];
 };
-
-export const formatBytes = (bytes: number): string => {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
-  const sizes = ["B", "KB", "MB", "GB", "TB"];
-  const index = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), sizes.length - 1);
-  return `${Math.round((bytes / 1024 ** index) * 100) / 100} ${sizes[index]}`;
-};
-
-export const formatBytesPerSecond = (bytesPerSecond: number): string => `${formatBytes(bytesPerSecond)}/s`;

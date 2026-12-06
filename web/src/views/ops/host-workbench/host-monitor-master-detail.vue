@@ -14,19 +14,19 @@
           <strong>{{ row.displayName }}</strong
           ><span>{{ row.hostId }} · {{ row.displayAddress }}</span>
         </div>
-        <span class="rail-state" :class="row.state">{{ stateText(row) }}</span>
+        <span class="rail-state" :class="`is-${row.tone}`" :title="row.reason">{{ row.statusText }}</span>
         <dl>
           <div>
             <dt>CPU</dt>
-            <dd>{{ percent(row.cpuUsage) }}</dd>
+            <dd :class="{ exceeded: row.cpuExceeded }">{{ percent(row.cpuUsage) }}</dd>
           </div>
           <div>
             <dt>内存</dt>
-            <dd>{{ percent(row.memoryUsage) }}</dd>
+            <dd :class="{ exceeded: row.memoryExceeded }">{{ percent(row.memoryUsage) }}</dd>
           </div>
           <div>
             <dt>文件系统</dt>
-            <dd>{{ percent(row.filesystemUsage) }}</dd>
+            <dd :class="{ exceeded: row.filesystemExceeded }">{{ percent(row.filesystemUsage) }}</dd>
           </div>
         </dl>
       </button>
@@ -45,7 +45,6 @@ defineProps<{ rows: HostMonitorRow[]; selectedKey: string; selectedRow: HostMoni
 defineEmits<{ select: [key: string] }>();
 
 const percent = (value: number | null) => (value === null ? "--" : `${value}%`);
-const stateText = (row: HostMonitorRow) => (row.state === "online" ? "在线" : row.state === "offline" ? "离线" : "未上报");
 </script>
 
 <style scoped lang="scss">
@@ -107,10 +106,13 @@ const stateText = (row: HostMonitorRow) => (row.state === "online" ? "在线" : 
   color: var(--color-text-3);
   font-size: 11px;
 }
-.rail-state.online {
+.rail-state.is-ok {
   color: #16803c;
 }
-.rail-state.offline {
+.rail-state.is-warn {
+  color: #d97706;
+}
+.rail-state.is-bad {
   color: #dc2626;
 }
 .rail-item dl {
@@ -131,6 +133,10 @@ const stateText = (row: HostMonitorRow) => (row.state === "online" ? "在线" : 
   margin: 2px 0 0;
   font-size: 12px;
   font-weight: 600;
+}
+/* 占用到了 Monitor 的告警阈值：和卡片视图一样标红 */
+.rail-item dd.exceeded {
+  color: #dc2626;
 }
 .detail-pane {
   min-width: 0;

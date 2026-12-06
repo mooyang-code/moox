@@ -350,11 +350,16 @@ func (r *PlanReconciler) logSubjectChange(ctx context.Context, record *store.Fet
 	for _, key := range changedDatasetKeys(content) {
 		dataset := content.Datasets[key]
 		effective := time.Unix(dataset.P, 0).UTC()
+		// 消息开头用数据集显示名（取自分组时已读到的数据集），还没读到时退回 ID；dataset_id 字段始终是原 ID。
+		label := r.Groups.datasetName(dataset.DatasetID)
+		if label == "" {
+			label = dataset.DatasetID
+		}
 		message := fmt.Sprintf("%s %s：新增 %d 个、移除 %d 个标的，将于 %s 生效",
-			dataset.DatasetID, dataset.Frequency, len(dataset.Added), len(dataset.Removed), effective.Format("2006-01-02 15:04"))
+			label, dataset.Frequency, len(dataset.Added), len(dataset.Removed), effective.Format("2006-01-02 15:04"))
 		if dataset.Action == PlanActionReplace {
 			message = fmt.Sprintf("%s %s：替换 %s 起的标的（新增 %d 个、移除 %d 个）",
-				dataset.DatasetID, dataset.Frequency, effective.Format("2006-01-02 15:04"), len(dataset.Added), len(dataset.Removed))
+				label, dataset.Frequency, effective.Format("2006-01-02 15:04"), len(dataset.Added), len(dataset.Removed))
 		}
 		logsink.Event(ctx, EventSubjectChange, message,
 			log.Field{Key: "space_id", Value: r.SpaceID},

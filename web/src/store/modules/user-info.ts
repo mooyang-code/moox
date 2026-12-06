@@ -1,6 +1,6 @@
 import { ref } from "vue";
 import { defineStore } from "pinia";
-import { getUserInfoAPI, logoutAPI } from "@/api/modules/user/index";
+import { getUserInfoAPI, logoutAPI } from "@/api/auth";
 import { setSessionExpiredListener } from "@/api/admin/session-expiry";
 
 // 系统只有一个超级用户：没有角色、权限与个人资料，登录即拥有全部功能。

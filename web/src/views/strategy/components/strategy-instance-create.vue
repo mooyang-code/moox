@@ -184,11 +184,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { Message } from "@arco-design/web-vue";
-import { createInstance, getInstance, listInstances, validateStrategy } from "@/api/strategy";
-import type { Strategy, ValidateStrategyResult } from "@/api/strategy-types";
+import { createInstance, getInstance, listAllInstances, validateStrategy } from "@/api/strategy";
+import type { Strategy, ValidateStrategyResult } from "@/api/strategy/types";
 import { listAllFactorTasks } from "@/api/factor";
-import { readAllPages } from "@/api/read-all-pages";
-import { listLogicalAccounts } from "@/api/trade";
+import { listAllLogicalAccounts } from "@/api/trade";
 import type { LogicalAccount } from "@/api/trade/types";
 import {
   enabledTasks,
@@ -339,13 +338,6 @@ function close() {
   emit("update:visible", false);
 }
 
-function loadAllAccounts() {
-  return readAllPages(async page => {
-    const rsp = await listLogicalAccounts({ page, size: 200 });
-    return { items: rsp.logical_accounts || [], hasMore: Boolean(rsp.page_result?.has_more) };
-  });
-}
-
 async function loadTasksList() {
   const spaceId = props.spaceId;
   if (!spaceId) return;
@@ -371,9 +363,9 @@ async function loadAccountsList() {
   accountsError.value = "";
   try {
     const [nextAccounts, bound] = await Promise.all([
-      loadAllAccounts(),
-      listInstances({ page: 1, size: 500, enabled: true })
-        .then(rsp => enabledInstanceAccounts(rsp.items))
+      listAllLogicalAccounts(),
+      listAllInstances({ enabled: true })
+        .then(enabledInstanceAccounts)
         .catch(() => null)
     ]);
     if (requestId !== accountsRequest) return;

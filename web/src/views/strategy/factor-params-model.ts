@@ -1,4 +1,4 @@
-import type { StrategyResult } from "@/api/strategy-types";
+import type { StrategyResult } from "@/api/strategy/types";
 import { formatInstant, toInstantMs } from "@/utils/time-zone";
 
 /** 实例创建时选定的计算任务及其可变成员（来自启用时固化的解析结果）；解析结果里没有任务时返回 null。 */

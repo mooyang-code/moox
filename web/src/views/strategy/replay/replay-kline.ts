@@ -5,7 +5,7 @@ import type { FactorTask } from "@/api/factor/types";
 import { reportError } from "@/api/http";
 import { isViewColumnNotFoundError, isViewNotFoundError, queryTimeSeriesRows } from "@/api/storage/view";
 import { listReplayInstrumentEvents } from "@/api/strategy";
-import type { Replay, ReplayBar } from "@/api/strategy-types";
+import type { Replay, ReplayBar } from "@/api/strategy/types";
 import { createLatestRequestGuard } from "@/utils/latest-request";
 import { toInstantMs } from "@/utils/time-zone";
 import type { KlineSignalMarker } from "@/views/data/view-browse/kline-markers";

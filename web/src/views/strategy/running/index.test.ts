@@ -14,7 +14,10 @@ const api = vi.hoisted(() => ({
   enableOpen: vi.fn()
 }));
 vi.mock("@arco-design/web-vue", () => ({ Message: { success: vi.fn(), error: vi.fn() }, Modal: { warning: api.warning } }));
-vi.mock("@/api/trade", () => ({ listLogicalAccounts: api.listLogicalAccounts }));
+vi.mock("@/api/trade", () => ({
+  listAllLogicalAccounts: () =>
+    api.listLogicalAccounts({ page: 1, size: 200 }).then((rsp: { logical_accounts?: unknown[] }) => rsp?.logical_accounts || [])
+}));
 vi.mock("@/views/strategy/components/instance-toggle", () => ({ confirmInstanceToggle: api.confirmToggle }));
 vi.mock("@/store/modules/space", () => ({ useSpaceStore: () => api.space }));
 vi.mock("@/store/modules/strategy", () => ({ useStrategyStore: () => api.store }));

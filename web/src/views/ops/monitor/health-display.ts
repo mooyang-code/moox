@@ -12,6 +12,63 @@ import {
   tradingBlockedPath
 } from "@/router/links";
 
+/** 健康状态的统一色调：正常、需要关注、异常、无观测（未知、停用、不检查）。首页、监控页、主机工作台共用。 */
+export type Tone = "ok" | "warn" | "bad" | "idle";
+
+export interface Classified {
+  tone: Tone;
+  /** 需要关注：异常、需关注与未知 */
+  attention: boolean;
+  /** 已停用、不检查：不计入正常比例的分母 */
+  inactive: boolean;
+}
+
+/**
+ * Monitor 状态的唯一分类：异常、需关注、未知算需要关注；已停用、不检查不算需要关注，也不计入分母。
+ * 首页、监控页、主机工作台的“需关注”与分母都按它算。
+ */
+export function classify(status?: string): Classified {
+  switch (status) {
+    case "healthy":
+      return { tone: "ok", attention: false, inactive: false };
+    case "degraded":
+      return { tone: "warn", attention: true, inactive: false };
+    case "down":
+      return { tone: "bad", attention: true, inactive: false };
+    case "disabled":
+    case "unchecked":
+      return { tone: "idle", attention: false, inactive: true };
+    default:
+      return { tone: "idle", attention: true, inactive: false };
+  }
+}
+
+/** 只取颜色；“需关注”和分母用 classify。 */
+export function toneOf(status?: string): Tone {
+  return classify(status).tone;
+}
+
+const TONE_ICON: Record<Tone, string> = {
+  ok: "icon-check-circle-fill",
+  warn: "icon-exclamation-circle-fill",
+  bad: "icon-close-circle-fill",
+  idle: "icon-minus-circle-fill"
+};
+
+export function toneIcon(tone: Tone): string {
+  return TONE_ICON[tone];
+}
+
+/**
+ * 主机资源是否到了 Monitor 的告警阈值：阈值由后端随主机一起返回（0 或缺省表示没有规则）。
+ * 只用于给数字标色；主机本身的状态只看 Monitor 的 status/reason，资源超限由主机类告警报出。
+ */
+export function overThreshold(value: number | null | undefined, threshold: number | null | undefined): boolean {
+  return (
+    typeof value === "number" && Number.isFinite(value) && typeof threshold === "number" && threshold > 0 && value >= threshold
+  );
+}
+
 export function statusLabel(status?: string) {
   switch (status) {
     case "healthy":

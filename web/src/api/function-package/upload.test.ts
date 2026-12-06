@@ -4,13 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ call: vi.fn() }));
 vi.mock("@/api/http", () => ({ call: mocks.call }));
 
-import {
-  deleteFunctionPackage,
-  formatFileSize,
-  listFunctionPackages,
-  packageStatusLabel,
-  uploadFunctionPackage
-} from "./function-package";
+import { deleteFunctionPackage, formatFileSize, listFunctionPackages, packageStatusLabel, uploadFunctionPackage } from "./index";
 
 afterEach(() => {
   vi.unstubAllGlobals();
