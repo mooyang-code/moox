@@ -24,9 +24,10 @@ import (
 // ErrMemberValuationFailed 表示组合结构变更期间某成员受管资产行情暂不可用，无法精确计算结构性现金流。
 var ErrMemberValuationFailed = errors.New("成员受管资产估值失败")
 
-// displayQuoteMaxAge 是展示口径（组合列表与详情、持仓集中度、资产日报）能接受的报价缓存的最长时间。
+// DisplayQuoteMaxAge 是展示口径（组合列表与详情、持仓集中度、资产日报）能接受的报价缓存的最长时间。
 // 和持仓页“是否到位”取同一个量级：页面要的是一个能看的数，缓存里的价够用，不值得为它向交易所发请求。
-const displayQuoteMaxAge = 5 * time.Minute
+// 展示用的 Service 把 SourceMaxAge 也设成它，余额快照与报价的有效期才对得上。
+const DisplayQuoteMaxAge = 5 * time.Minute
 
 // ErrLogicalEquityIncomplete 表示组合受管权益现在算不出来：没有启用成员，或有成员还没同步出有效权益；
 // 换算目标与净值曲线采样这两个口径还要求成员已启用、已就绪且余额快照未过期。
@@ -137,7 +138,7 @@ func (s *Service) LogicalAccountEquity(ctx context.Context, spaceID, logicalAcco
 	}
 	// 展示口径只读已有的报价缓存，不向交易所发请求：组合列表和详情页每 5 秒刷一次，
 	// 不能为一次页面刷新占交易所的限频额度（和持仓页的“是否到位”同一个做法）。缓存里没有就按取不到价降级。
-	ctx = exchange.WithCachedQuotes(ctx, displayQuoteMaxAge)
+	ctx = exchange.WithCachedQuotes(ctx, DisplayQuoteMaxAge)
 	logical, err := s.Store.GetLogicalAccount(ctx, spaceID, logicalAccountID)
 	if err != nil {
 		return LogicalValuation{}, err
@@ -280,7 +281,17 @@ func (s *Service) lastPrice(accountID, asset string) execution.LastPrice {
 
 // noteDegraded 记一条估值降级的关注项并限频写日志。关注项标签只带账户和资产，不带数量和价格（带变化的数字会让指标序列不断增长）。
 // 暂时取价失败、用最后已知价顶上的（value.Transient）只写日志。
-func (s *Service) noteDegraded(ctx context.Context, account store.TradingAccountRecord, asset, reason string, value execution.DegradedValue) {
+// 展示口径只读报价缓存，缓存里没有价是设计内的常态（cause 是 exchange.ErrQuoteNotCached），既不记关注项也不写日志。
+func (s *Service) noteDegraded(
+	ctx context.Context,
+	account store.TradingAccountRecord,
+	asset, reason string,
+	value execution.DegradedValue,
+	cause error,
+) {
+	if errors.Is(cause, exchange.ErrQuoteNotCached) {
+		return
+	}
 	how := value.How
 	if !value.Transient {
 		telemetry.Note(telemetry.AttentionValuationDegraded, account.Name+"："+strings.ToUpper(asset)+" 取不到价，权益"+how, s.now())
@@ -394,8 +405,9 @@ func (s *Service) freezeMembers(
 }
 
 // sumMembers 是组合受管权益的求和本体：成员逐个按统一公式重算权益后相加，再加一次组合层的保证金币固定值。
-// allowDegradedFallback 为真时（移除成员、停用成员这类必须做成的变更）某成员估值失败就沿用它最后确认的快照权益，
-// 否则直接报错。调用方负责新鲜度要求：LogicalAccountEquity 要求全部新鲜，结构变更估值只要求算得出来。
+// allowDegradedFallback 为真时（展示，以及移除成员、停用成员这类必须做成的变更）某成员估值失败就沿用它最后确认的
+// 快照权益，否则直接报错。调用方负责新鲜度要求：严格口径（logicalAccountEquity(..., false)，也就是
+// ResolveLogicalAccountEquity 与净值曲线采样）要求全部新鲜，展示与结构变更估值只要求算得出来。
 func (s *Service) sumMembers(
 	ctx context.Context,
 	spaceID string,
@@ -438,7 +450,12 @@ func (s *Service) sumMembers(
 				log.WarnContextf(ctx, "组合权益估值失败：组合 %s 成员 %s（%s）受管资产估值失败：%v", logicalAccountID, accountLabelOrID(account), accountID, valueErr)
 				return LogicalValuation{}, &memberValuationError{label: accountLabelOrID(account), cause: valueErr}
 			}
-			log.WarnContextf(ctx, "组合权益估值降级：组合 %s 成员 %s 现货估值失败，沿用最后确认快照权益：%v", logicalAccountID, accountID, valueErr)
+			// 报价不在缓存里是展示口径的设计内常态（页面每 5 秒刷一次，不向交易所发请求），不当关注项刷屏。
+			if errors.Is(valueErr, exchange.ErrQuoteNotCached) {
+				log.DebugContextf(ctx, "组合权益沿用快照：组合 %s 成员 %s 的报价不在缓存里", logicalAccountID, accountID)
+			} else {
+				log.WarnContextf(ctx, "组合权益估值降级：组合 %s 成员 %s 现货估值失败，沿用最后确认快照权益：%v", logicalAccountID, accountID, valueErr)
+			}
 			valued = snap
 		}
 		equitySum = equitySum.Add(decimal(valued.Equity))
@@ -710,7 +727,7 @@ func (s *Service) degradedPrice(
 	if err != nil {
 		return shared.Zero(), 0, err
 	}
-	s.noteDegraded(ctx, account, asset, reason, value)
+	s.noteDegraded(ctx, account, asset, reason, value, cause)
 	return value.Price, 0, nil
 }
 
