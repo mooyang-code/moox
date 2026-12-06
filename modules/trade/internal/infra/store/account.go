@@ -136,7 +136,7 @@ func SnapshotFromExchange(snapshot exchange.AccountSnapshot) TradingAccountSnaps
 		ExchangeEquity:    snapshot.ExchangeEquity.String(),
 		ExchangeUpdatedAt: shared.UnixMilli(snapshot.ExchangeUpdatedAt),
 	}
-	// 适配器没给权益（模拟盘、币安现货）时留空，表示尚未同步权益，不落成 "0"。
+	// 适配器没给权益（模拟盘、币安现货、同时开现货与合约的币安普通账户）时留空，表示尚未同步权益，不落成 "0"。
 	if !snapshot.Equity.IsZero() {
 		record.Equity = snapshot.Equity.String()
 	}
