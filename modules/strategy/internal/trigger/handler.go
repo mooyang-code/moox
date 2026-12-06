@@ -383,14 +383,14 @@ func (h *Handler) process(ctx context.Context, loader Loader, instance store.Ins
 		if ready.Reason != "" {
 			return h.commitSkipped(ctx, p, store.SkipExpired, detail)
 		}
-		return h.advanceState(ctx, p, payload, ready, store.SkipExpired, detail)
+		return h.advanceState(ctx, p, ready, store.SkipExpired, detail)
 	}
 	if mode == ModeCatchup && ready.Reason != readiness.ReasonFactorChanged {
 		// 追赶中的周期统一记为 catchup（附上 readiness 的结论供排查）：它们的作用是留下因子指纹，让放行后的第一个周期有相邻记录；
 		// 追赶期的周期也求值、推进规则状态（不发目标），不然放行后的持仓状态就缺了追赶期里的变化；
 		// 因子定义变了（factor_changed）仍按原因记录，那需要人工重新启用实例。
 		if ready.Reason == "" {
-			return h.advanceState(ctx, p, payload, ready, store.SkipCatchup, "恢复追赶：不发目标，只推进规则状态")
+			return h.advanceState(ctx, p, ready, store.SkipCatchup, "恢复追赶：不发目标，只推进规则状态")
 		}
 		return h.commitSkipped(ctx, p, store.SkipCatchup, "恢复追赶：只记录周期，不求值、不发目标（"+ready.Reason+"："+ready.Detail+"）")
 	}
@@ -402,7 +402,7 @@ func (h *Handler) process(ctx context.Context, loader Loader, instance store.Ins
 		expected = latest.ResultID
 	}
 	for attempt := 0; ; attempt++ {
-		decision, loaded, err := h.evaluate(ctx, p, payload, ready)
+		decision, loaded, err := h.evaluate(ctx, p, ready)
 		if err != nil {
 			return err
 		}
@@ -470,7 +470,7 @@ func (h *Handler) process(ctx context.Context, loader Loader, instance store.Ins
 }
 
 // evaluate 读取输入并求值。返回 nil 决策表示本期已作为 skipped 落库。
-func (h *Handler) evaluate(ctx context.Context, p *periodContext, payload *eventpb.ViewDataReady, ready mergedReadiness) (*engine.Decision, input.Loaded, error) {
+func (h *Handler) evaluate(ctx context.Context, p *periodContext, ready mergedReadiness) (*engine.Decision, input.Loaded, error) {
 	rt := p.runtime
 	key := p.eventID + "\x00" + p.instance.InstanceID
 	if detail, done := h.exhausted[key]; done {
@@ -604,8 +604,8 @@ func (h *Handler) loadInput(ctx context.Context, p *periodContext, key string, r
 
 // advanceState 对不发目标的迟到周期（追赶、有效期已过）求值并只记录推进后的规则状态，记为 skipped(reason)。
 // 求值没有给出 ok 决策时与原来一致，只记 skipped(reason)。
-func (h *Handler) advanceState(ctx context.Context, p *periodContext, payload *eventpb.ViewDataReady, ready mergedReadiness, reason, detail string) error {
-	decision, loaded, err := h.evaluate(ctx, p, payload, ready)
+func (h *Handler) advanceState(ctx context.Context, p *periodContext, ready mergedReadiness, reason, detail string) error {
+	decision, loaded, err := h.evaluate(ctx, p, ready)
 	if err != nil || decision == nil {
 		return err
 	}
