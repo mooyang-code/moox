@@ -286,8 +286,8 @@ func TestPoolMemberNeedingManualFixMarksInstanceDegraded(t *testing.T) {
 	}
 }
 
-// 所有成员都没通过时池 skipped，实例的规则状态内容不动（这里是预热完成时的状态）；之后正常求值时从它接着算。
-// SG2 起成员“市场不可用”由输入层判出，这一期走的是 pool.Step（摘要里带每个成员的原因），状态所在的期推进到这一期、内容不变。
+// 所有成员都没通过时池 skipped，实例的规则状态内容与它所在的期都不动（这里是预热完成时的状态）；之后正常求值时从它接着算。
+// SG2 起成员“市场不可用”由输入层判出，这一期走的是 pool.Step（摘要里带每个成员的原因），但跳过的期不写状态行。
 func TestPoolSkippedRecordKeepsState(t *testing.T) {
 	h := newPoolHarness(t, poolDSL("{a: 0.5, b: 0.5}"), standardMembers(), nil)
 	// 预热状态：成员 a 持有 {A: 1}，池目标 {A: 0.5}。
@@ -303,8 +303,8 @@ func TestPoolSkippedRecordKeepsState(t *testing.T) {
 	if got := h.state(); got.Targets["A|spot"] != "0.5" || got.Members["a"].Targets["A|spot"] != "1" {
 		t.Fatalf("跳过的期不应动预热出的状态：%+v", got)
 	}
-	if row, _, _ := h.repo.GetState(context.Background(), "i1"); row.BarEndTime.Before(barStart(1)) {
-		t.Fatalf("状态所在的期不应回退：%s", row.BarEndTime)
+	if row, _, _ := h.repo.GetState(context.Background(), "i1"); !row.BarEndTime.Equal(barStart(1)) {
+		t.Fatalf("跳过的期不应推进状态所在的期：%s", row.BarEndTime)
 	}
 	// 摘要也写成员状态（池详情里这些期不缺）：每个成员都记没通过的原因。
 	if pooled := h.summary(skipped).Pool; pooled == nil || len(pooled.Members) != 2 || pooled.Members[0].Status != engine.StatusSkipped || pooled.Members[0].Reason != upstream.SkipMarketFailed || pooled.Members[1].ID != "b" {
