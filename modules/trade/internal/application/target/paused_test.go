@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
+	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
 	"github.com/stretchr/testify/require"
 )
 
@@ -40,4 +41,19 @@ func TestPausedLogicalAccountConvergesWithoutError(t *testing.T) {
 			require.Empty(t, f.orders.submitted)
 		})
 	}
+}
+
+// 组合暂停时本目标的挂单撤单结果确认不下来：不报错（不会误记一次调仓失败），下一轮再确认。
+func TestPausedUnresolvedCancelWaitsNextRound(t *testing.T) {
+	f := swapPolicyFixture(t, restingSettings)
+	f.target(t, []store.InstrumentQuantity{{InstrumentID: "BTC-USDT-SWAP", Quantity: "10"}})
+	f.gtcOrder(t, "own-cancel-unknown", "target-current", "CANCEL_UNKNOWN")
+	require.NoError(t, f.store.DBForTest().Exec(`UPDATE t_logical_accounts
+		SET c_pause_reason = '手动暂停', c_pause_source = 'USER'
+		WHERE c_logical_account_id = 'logical-1'`).Error)
+
+	result, err := f.restingExecutor().Converge(context.Background(), "space-1", "logical-1")
+	require.NoError(t, err)
+	require.Equal(t, StatusPaused, result.Status)
+	require.Empty(t, f.orders.canceled, "撤单结果没确认前不再撤")
 }

@@ -104,3 +104,13 @@ func TestStablecoinZeroSubmittedAtStoppedEvenWithEarlyClock(t *testing.T) {
 	require.NoError(t, f.run())
 	require.Equal(t, []string{"pending-early-clock"}, f.orders.discarded)
 }
+
+// 撤单结果未知的旧买单确认不下来：不报错、这一轮不下新单，下一轮再确认。
+func TestStablecoinUnresolvedCancelWaitsNextRound(t *testing.T) {
+	f := newFixture(t, stableSettings, []store.AssetBalance{balance("USDT", "800"), balance("USDC", "200")})
+	seedSystemOrder(t, f, "cancel-unknown-buy", ownerStableRebalance, "USDC-USDT-SPOT", "USDCUSDT", "CANCEL_UNKNOWN", testNow.Add(-56*time.Minute).UnixMilli())
+	require.NoError(t, f.run())
+	require.Equal(t, []string{"cancel-unknown-buy"}, f.orders.recovered)
+	require.Empty(t, f.orders.canceled)
+	require.Empty(t, f.orders.specs, "旧单还没结束的这一轮不下新单")
+}
