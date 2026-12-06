@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -94,6 +95,13 @@ func TestPlanReconcilerFullLifecycle(t *testing.T) {
 
 	require.Len(t, h.events(EventSubjectChange), 1)
 	require.Len(t, h.events(EventPlanApplied), 1)
+	// 换了哪些标的没有任何接口能查（fetch-plan show 只给计划 id 与状态），所以要写进事件。
+	fields := h.eventFields(EventSubjectChange)
+	require.Equal(t, "crypto", fields["space_id"])
+	require.Equal(t, "ds_spot", fields["dataset_id"])
+	require.Equal(t, strings.Join(h.symbols.subjects, ","), fields["added_subjects"])
+	require.Equal(t, strconv.Itoa(len(h.symbols.subjects)), fields["added"])
+	require.Equal(t, "", fields["removed_subjects"])
 	h.now = time.Unix(change.P, 0).Add(30 * time.Second)
 	require.NoError(t, h.reconcile(r))
 	require.Nil(t, h.open())

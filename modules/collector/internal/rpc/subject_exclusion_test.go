@@ -2,6 +2,7 @@ package rpc
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -22,6 +23,28 @@ func exclusionEvents(logs *observer.ObservedLogs) []string {
 		}
 	}
 	return messages
+}
+
+// exclusionEventField 返回第 index 条采集名单变化事件上某个字段的值（没有这个字段时为空）。
+// 字段值按 logsink 上报时的写法取（非字符串的字段也按 fmt.Sprint 转成文本）。
+func exclusionEventField(t *testing.T, logs *observer.ObservedLogs, index int, key string) string {
+	t.Helper()
+	var hit int
+	for _, entry := range logs.All() {
+		if values := tracetest.Values(entry, logsink.EventField); len(values) != 1 || values[0] != fetchplan.EventSubjectChange {
+			continue
+		}
+		if hit == index {
+			value, ok := entry.ContextMap()[key]
+			if !ok {
+				return ""
+			}
+			return fmt.Sprint(value)
+		}
+		hit++
+	}
+	t.Fatalf("没有第 %d 条采集名单变化事件", index)
+	return ""
 }
 
 func TestSubjectExclusionsSetListClearAndWriteKeyEvents(t *testing.T) {
@@ -52,6 +75,10 @@ func TestSubjectExclusionsSetListClearAndWriteKeyEvents(t *testing.T) {
 	events := exclusionEvents(logs)
 	require.Len(t, events, 1)
 	require.Contains(t, events[0], "排除 2 个标的")
+	// 排除行是物理删除，所以标的符号必须写进事件：去重、大写、排序后的名单。
+	require.Equal(t, "BTC-USDT,ETH-USDT", exclusionEventField(t, logs, 0, "subjects"))
+	require.Equal(t, "2", exclusionEventField(t, logs, 0, "requested"))
+	require.Equal(t, "公告下架", exclusionEventField(t, logs, 0, "reason"))
 
 	listed, err := service.ListSubjectExclusions(ctx, &pb.ListSubjectExclusionsReq{SpaceId: "crypto"})
 	require.NoError(t, err)
@@ -64,6 +91,8 @@ func TestSubjectExclusionsSetListClearAndWriteKeyEvents(t *testing.T) {
 	events = exclusionEvents(logs)
 	require.Len(t, events, 2)
 	require.Contains(t, events[1], "解除排除")
+	require.Equal(t, "BTC-USDT", exclusionEventField(t, logs, 1, "subjects"))
+	require.Equal(t, "1", exclusionEventField(t, logs, 1, "removed"))
 	listed, _ = service.ListSubjectExclusions(ctx, &pb.ListSubjectExclusionsReq{SpaceId: "crypto"})
 	require.Len(t, listed.GetExclusions(), 1)
 
