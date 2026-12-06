@@ -9,7 +9,7 @@ export interface SftpFileItem {
   path: string;
   name: string;
   mode: string;
-  /** 字节数：int64 被控制台编码成数字字符串，显示前用 Number() 转换 */
+  /** 字节数 */
   size: string;
   /** 修改时刻：Unix 毫秒的数字字符串 */
   modified_at: string;
@@ -41,11 +41,10 @@ export const resizeSSHTerminal = (sessionId: string, w: number, h: number) =>
 // ========== SFTP ==========
 
 export const sftpList = (sessionId: string, path: string) =>
-  call<{ session_id: string; path: string }, { files?: SftpFileItem[]; paths?: PathBreadcrumb[]; current_dir?: string }>(
-    "ssh",
-    "SftpList",
-    { session_id: sessionId, path }
-  );
+  call<
+    { session_id: string; path: string },
+    { files?: SftpFileItem[]; file_count?: number; dir_count?: number; paths?: PathBreadcrumb[]; current_dir?: string }
+  >("ssh", "SftpList", { session_id: sessionId, path });
 
 export const sftpMkdir = (sessionId: string, path: string) =>
   call<{ session_id: string; path: string }, Record<string, never>>("ssh", "SftpMkdir", { session_id: sessionId, path });

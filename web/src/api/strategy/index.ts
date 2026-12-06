@@ -1,4 +1,5 @@
 import { call, RequestError } from "@/api/http";
+import { ErrorCode } from "@/api/ret-info";
 import type { Page, PageResult } from "@/api/page";
 import { readAllPages } from "@/api/read-all-pages";
 import type {
@@ -24,7 +25,7 @@ function instant(value: unknown): string {
   return value === undefined || value === null || value === "" ? "0" : String(value);
 }
 
-function normalizeStrategy(value: any): Strategy {
+function normalizeStrategy(value: Partial<Strategy> | null | undefined): Strategy {
   return {
     strategy_id: value?.strategy_id ?? "",
     name: value?.name ?? "",
@@ -35,13 +36,34 @@ function normalizeStrategy(value: any): Strategy {
   };
 }
 
-function normalizeRequirement(value: any): StrategyTaskRequirement | null {
+/** 接口里的 StrategyTaskRequirement（下划线字段名），页面用的是 StrategyTaskRequirement。 */
+interface TaskRequirementWire {
+  pool: boolean;
+  market_declared: boolean;
+  task_keys: string[];
+  sources: { name: string; frequency: string }[];
+  problems: string[];
+  tuned: boolean;
+  pool_allocation_method: string;
+  pool_drift_start: string;
+}
+
+/** ValidateStrategy 的响应；校验不通过时错误响应体里也带 diagnostics 与 requirement。 */
+interface ValidateStrategyRsp {
+  diagnostics: string[];
+  resolved_json: string;
+  trial?: StrategyResult;
+  trial_items: StrategyResultItem[];
+  requirement?: TaskRequirementWire;
+}
+
+function normalizeRequirement(value: TaskRequirementWire | undefined): StrategyTaskRequirement | null {
   if (!value) return null;
   return {
     pool: Boolean(value.pool),
     marketDeclared: Boolean(value.market_declared),
     taskKeys: (value.task_keys ?? []).map(String),
-    sources: (value.sources ?? []).map((item: any) => ({
+    sources: (value.sources ?? []).map(item => ({
       name: String(item?.name ?? ""),
       frequency: String(item?.frequency ?? "")
     })),
@@ -52,7 +74,7 @@ function normalizeRequirement(value: any): StrategyTaskRequirement | null {
   };
 }
 
-function normalizeInstance(value: any): StrategyInstance {
+function normalizeInstance(value: Partial<StrategyInstance> | null | undefined): StrategyInstance {
   return {
     instance_id: value?.instance_id ?? "",
     strategy_id: value?.strategy_id ?? "",
@@ -68,15 +90,21 @@ function normalizeInstance(value: any): StrategyInstance {
     updated_at: instant(value?.updated_at),
     missing_factor_tasks: [...(value?.missing_factor_tasks ?? [])],
     confirmed_at: instant(value?.confirmed_at),
-    pending_reason: value?.pending_reason ?? ""
+    pending_reason: value?.pending_reason ?? "",
+    bar: value?.bar ?? ""
   };
 }
 
-function normalizeTarget(value: any): InstrumentWeight {
-  return { instrument_id: value?.instrument_id ?? "", target_weight: value?.target_weight ?? "0", market: value?.market ?? "" };
+function normalizeTarget(value: Partial<InstrumentWeight> | null | undefined): InstrumentWeight {
+  return {
+    instrument_id: value?.instrument_id ?? "",
+    target_weight: value?.target_weight ?? "0",
+    market: value?.market ?? "",
+    hold: Boolean(value?.hold)
+  };
 }
 
-function normalizeResult(value: any): StrategyResult {
+function normalizeResult(value: Partial<StrategyResult> | null | undefined): StrategyResult {
   return {
     result_id: value?.result_id ?? "",
     instance_id: value?.instance_id ?? "",
@@ -97,7 +125,7 @@ function normalizeResult(value: any): StrategyResult {
   };
 }
 
-function normalizeItem(value: any): StrategyResultItem {
+function normalizeItem(value: Partial<StrategyResultItem> | null | undefined): StrategyResultItem {
   return {
     rule_id: value?.rule_id ?? "",
     instrument_id: value?.instrument_id ?? "",
@@ -111,14 +139,14 @@ function normalizeItem(value: any): StrategyResultItem {
   };
 }
 
-function normalizeReplay(value: any): Replay {
+function normalizeReplay(value: Partial<Replay> | null | undefined): Replay {
   return {
     replay_id: value?.replay_id ?? "",
     strategy_id: value?.strategy_id ?? "",
     dsl_yaml: value?.dsl_yaml ?? "",
     space_id: value?.space_id ?? "",
     tasks: Object.fromEntries(
-      Object.entries(value?.tasks ?? {}).map(([market, task]: [string, any]) => [
+      Object.entries(value?.tasks ?? {}).map(([market, task]) => [
         market,
         { factor_task_id: task?.factor_task_id ?? "", dataset_id: task?.dataset_id ?? "" }
       ])
@@ -143,7 +171,7 @@ function normalizeReplay(value: any): Replay {
   };
 }
 
-function normalizeReplayBar(value: any): ReplayBar {
+function normalizeReplayBar(value: Partial<ReplayBar> | null | undefined): ReplayBar {
   return {
     bar_end_time: instant(value?.bar_end_time),
     status: value?.status ?? "",
@@ -192,7 +220,7 @@ function normalizePageResult(value: PageResult | undefined, fallback: { page: nu
   };
 }
 
-function callStrategy<Req extends object, Rsp extends Record<string, any>>(method: string, request: Req): Promise<Rsp> {
+function callStrategy<Req extends object, Rsp>(method: string, request: Req): Promise<Rsp> {
   return call<Req, Rsp>("strategy", method, request);
 }
 
@@ -215,9 +243,12 @@ export async function getStrategy(strategy_id: string) {
 
 /** 读取定义，连同后端按 DSL 推出的、建实例要绑定的因子任务。 */
 export async function getStrategyWithRequirement(strategy_id: string) {
-  const response = await callStrategy<{ strategy_id: string }, { strategy?: Strategy; requirement?: unknown }>("GetStrategy", {
-    strategy_id
-  });
+  const response = await callStrategy<{ strategy_id: string }, { strategy?: Strategy; requirement?: TaskRequirementWire }>(
+    "GetStrategy",
+    {
+      strategy_id
+    }
+  );
   return { strategy: normalizeStrategy(response.strategy), requirement: normalizeRequirement(response.requirement) };
 }
 
@@ -236,26 +267,25 @@ export async function listStrategies(params: Page = {}): Promise<PagedList<Strat
   };
 }
 
-/** ErrorCode.INVALID_PARAM = 1：请求内容本身有问题（DSL 不合法、绑定无法解析）。 */
-function isInvalidParam(code: unknown): boolean {
-  return code === 1 || code === "1" || code === "INVALID_PARAM";
-}
-
 /** 校验 DSL；给出 factor_tasks（市场 → 计算任务）时按任务的结果 View 解析绑定并在最新周期试算一次（读全部绑定的 View，不落库）。 */
 export async function validateStrategy(
   dsl_yaml: string,
   factor_tasks: Record<string, string> = {}
 ): Promise<ValidateStrategyResult> {
-  let response: any;
+  let response: ValidateStrategyRsp;
   try {
-    response = await callStrategy<{ dsl_yaml: string; factor_tasks?: Record<string, string> }, any>("ValidateStrategy", {
-      dsl_yaml,
-      factor_tasks: Object.keys(factor_tasks).length ? factor_tasks : undefined
-    });
+    response = await callStrategy<{ dsl_yaml: string; factor_tasks?: Record<string, string> }, ValidateStrategyRsp>(
+      "ValidateStrategy",
+      {
+        dsl_yaml,
+        factor_tasks: Object.keys(factor_tasks).length ? factor_tasks : undefined
+      }
+    );
   } catch (error) {
     // 只有服务端明确返回“参数无效”的校验失败才转成诊断结果；断网、HTTP、认证、空间失效等请求错误继续抛出，由页面按请求错误展示。
-    const rejected = error instanceof RequestError ? (error.response as any) : undefined;
-    if (!(error instanceof RequestError) || !isInvalidParam(rejected?.ret_info?.code)) throw error;
+    // INVALID_PARAM：请求内容本身有问题（DSL 不合法、绑定无法解析）
+    if (!(error instanceof RequestError) || !error.hasCode(ErrorCode.INVALID_PARAM)) throw error;
+    const rejected = error.response as Partial<ValidateStrategyRsp> | undefined;
     const diagnostics: unknown = rejected?.diagnostics;
     const messages = Array.isArray(diagnostics)
       ? diagnostics.filter((item): item is string => typeof item === "string" && item !== "")
@@ -269,11 +299,11 @@ export async function validateStrategy(
     };
   }
   return {
-    diagnostics: response?.diagnostics ?? [],
-    resolved_json: response?.resolved_json ?? "",
-    trial: response?.trial ? normalizeResult(response.trial) : null,
-    trial_items: (response?.trial_items ?? []).map(normalizeItem),
-    requirement: normalizeRequirement(response?.requirement)
+    diagnostics: response.diagnostics ?? [],
+    resolved_json: response.resolved_json ?? "",
+    trial: response.trial ? normalizeResult(response.trial) : null,
+    trial_items: (response.trial_items ?? []).map(normalizeItem),
+    requirement: normalizeRequirement(response.requirement)
   };
 }
 
@@ -348,7 +378,8 @@ export async function confirmInstance(instance_id: string, session_id: string) {
 
 /** 删除已停用的实例，连同它关联的计算任务和结果数据集；失败由调用方提示（超时时删除可能已做了一部分，重试安全）。 */
 export async function deleteInstance(instance_id: string) {
-  await callStrategy<{ instance_id: string }, Record<string, never>>("DeleteStrategyInstance", { instance_id });
+  // incomplete 只在失败的响应里有意义（删除已开始，再删一次即可做完）；成功时为 false
+  await callStrategy<{ instance_id: string }, { incomplete: boolean }>("DeleteStrategyInstance", { instance_id });
 }
 
 export async function listStrategyResults(
@@ -443,7 +474,7 @@ export async function listReplayBars(replay_id: string, params: Page & { brief?:
   };
 }
 
-function normalizeReplayInstrumentEvent(raw: any): ReplayInstrumentEvent {
+function normalizeReplayInstrumentEvent(raw: Partial<ReplayInstrumentEvent> | null | undefined): ReplayInstrumentEvent {
   return {
     bar_end_time: instant(raw?.bar_end_time),
     bar_start_time: instant(raw?.bar_start_time),
@@ -476,7 +507,7 @@ export async function cancelReplay(replay_id: string) {
   return normalizeReplay(response.replay);
 }
 
-function normalizeHidden(value: any): DisplayHidden {
+function normalizeHidden(value: Partial<DisplayHidden> | null | undefined): DisplayHidden {
   return { categories: value?.categories ?? [], members: value?.members ?? [], columns: value?.columns ?? [] };
 }
 

@@ -72,8 +72,8 @@ describe("详情页模型", () => {
     const target = (extra: Partial<LogicalAccountTarget>) => ({ status: "CONVERGING", ...extra }) as LogicalAccountTarget;
     expect(targetExpired(null)).toBe(false);
     expect(targetExpired(target({ status: "EXPIRED" }))).toBe(true);
-    expect(targetExpired(target({ valid_until: 1000 }), 2000)).toBe(true);
-    expect(targetExpired(target({ valid_until: 3000 }), 2000)).toBe(false);
+    expect(targetExpired(target({ valid_until: "1000" }), 2000)).toBe(true);
+    expect(targetExpired(target({ valid_until: "3000" }), 2000)).toBe(false);
   });
 
   it("只有进行中的清仓动作算清仓进行中", () => {

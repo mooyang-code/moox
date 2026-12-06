@@ -314,9 +314,9 @@ describe("home page", () => {
     ];
     vi.mocked(listHistorySeeds).mockResolvedValue({
       seeds: [
-        { space_id: "crypto", dataset_id: "ds_1", status: "running", done_chunks: 2, total_chunks: 10, eta_seconds: 120 },
-        { space_id: "stockcn", dataset_id: "ds_2", status: "running", done_chunks: 5, total_chunks: 8, eta_seconds: 60 },
-        { space_id: "stockus", dataset_id: "ds_3", status: "done", done_chunks: 4, total_chunks: 4, eta_seconds: 0 }
+        { space_id: "crypto", dataset_id: "ds_1", status: "running", done_chunks: 2, total_chunks: 10, eta_seconds: "120" },
+        { space_id: "stockcn", dataset_id: "ds_2", status: "running", done_chunks: 5, total_chunks: 8, eta_seconds: "60" },
+        { space_id: "stockus", dataset_id: "ds_3", status: "done", done_chunks: 4, total_chunks: 4, eta_seconds: "0" }
       ]
     });
 

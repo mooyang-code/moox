@@ -36,9 +36,9 @@ describe("results model", () => {
       {},
       {
         task_id: "task_a",
-        last_period_time: 1_700_000_000,
+        last_period_time: "1700000000",
         last_status: "degraded",
-        lag_seconds: 5,
+        lag_seconds: "5",
         factors: [
           { factor_id: "A", status: "complete" },
           { factor_id: "B", status: "complete" },

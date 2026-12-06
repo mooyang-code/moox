@@ -23,7 +23,7 @@ export interface CollectorTask {
   tag_ids?: string[];
   definition_hash?: string;
   collect_params?: Record<string, unknown>;
-  enabled?: boolean | string;
+  enabled?: boolean;
   creator?: string;
   /** 创建、更新时刻：Unix 毫秒（数字字符串）。 */
   created_at?: string;
@@ -138,8 +138,9 @@ export interface ResampleJob {
   status: string;
   total_buckets: number;
   done_buckets: number;
-  written: number;
-  skipped: number;
+  /** 写入、跳过的行数：uint64 的数字字符串 */
+  written: string;
+  skipped: string;
   skipped_samples?: string[];
   last_error?: string;
   /** Unix 毫秒（数字字符串）。 */
@@ -253,12 +254,12 @@ export async function UpdateTask(params: UpdateTaskRequest): Promise<UpdateTaskR
   return call<UpdateTaskRequest, UpdateTaskResponse>("collector", "UpdateTask", params);
 }
 
-export async function DisableTask(params: DisableTaskRequest): Promise<Record<string, unknown>> {
-  return call<DisableTaskRequest, Record<string, unknown>>("collector", "DisableTask", params);
+export async function DisableTask(params: DisableTaskRequest) {
+  return call<DisableTaskRequest, Record<string, never>>("collector", "DisableTask", params);
 }
 
-export async function DeleteTask(params: DeleteTaskRequest): Promise<Record<string, unknown>> {
-  return call<DeleteTaskRequest, Record<string, unknown>>("collector", "DeleteTask", params);
+export async function DeleteTask(params: DeleteTaskRequest) {
+  return call<DeleteTaskRequest, Record<string, never>>("collector", "DeleteTask", params);
 }
 
 export async function GetDataTypeConfigs(): Promise<{ configs?: DataTypeConfig[] }> {
@@ -269,14 +270,6 @@ export async function submitKlineResampleJob(
   request: SubmitResampleJobRequest
 ): Promise<{ job?: ResampleJob; created?: boolean }> {
   return call<SubmitResampleJobRequest, { job?: ResampleJob; created?: boolean }>("collector", "SubmitKlineResampleJob", request);
-}
-
-export async function getKlineResampleJob(spaceId: string, jobId: string): Promise<ResampleJob | undefined> {
-  const response = await call<{ space_id: string; job_id: string }, { job?: ResampleJob }>("collector", "GetKlineResampleJob", {
-    space_id: spaceId,
-    job_id: jobId
-  });
-  return response.job;
 }
 
 export async function listKlineResampleJobs(spaceId: string, taskId = "", status = "", limit = 50): Promise<ResampleJob[]> {

@@ -1,4 +1,5 @@
-export type { Page, PageResult, TotalState } from "@/api/page";
+export { TotalState } from "@/api/page";
+export type { Page, PageResult } from "@/api/page";
 
 // 时刻字段（*_at、bar_end_time、bar_start_time、valid_until、回放的起止与进度、首末根）在 JSON 里是 Unix 毫秒的数字字符串，"0" 表示没有；
 // 读取一律经 utils/time-zone 的 toInstantMs / formatInstant，不要直接 Date.parse 或按真值判断有没有。
@@ -9,6 +10,8 @@ export interface InstrumentWeight {
   target_weight: string;
   /** 目标所在的市场（spot | swap | equity）：同一个标的的现货、永续各是一个目标。 */
   market: string;
+  /** 保持当前持仓数量不动（市场不可用或只缺上一根时的冻结）；此时 target_weight 是上一期的目标权重，用来给它预留组合预算 */
+  hold: boolean;
 }
 
 /** 策略定义：一份 DSL 文本及其内容哈希。 */
@@ -42,6 +45,8 @@ export interface StrategyInstance {
   confirmed_at: string;
   /** 已启用但本期暂不求值的原因，空表示没有：目前只有 history_seeding（绑定的数据集或其源数据集正在历史补齐）。 */
   pending_reason?: string;
+  /** 策略周期（取自最近一次会话固化的解析结果，未启用过时为空；如 1m、5m、1h、1d） */
+  bar: string;
 }
 
 /** 一个处理过的周期：ok 带目标，skipped 带原因。 */

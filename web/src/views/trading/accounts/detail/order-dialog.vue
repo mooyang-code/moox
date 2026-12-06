@@ -80,6 +80,7 @@
 import { computed, reactive, ref, watch } from "vue";
 import { Message } from "@arco-design/web-vue";
 import { RequestError } from "@/api/http";
+import { ErrorCode } from "@/api/ret-info";
 import {
   ControlMode,
   FillPolicy,
@@ -336,7 +337,8 @@ async function submitManual() {
     if (props.logical.logical_account_id !== pending.logical_account_id) return false;
     submissionError.value = error instanceof Error ? error.message : "请求未确认";
     // 业务失败才带响应体；网络与 HTTP 失败都可能已被受理，走下面的“未确认”
-    const response = error instanceof RequestError ? error.response : undefined;
+    const requestError = error instanceof RequestError ? error : undefined;
+    const response = requestError?.response;
     if (response) {
       if (response.action?.action_id === pending.action_id) {
         tracker.action.value = response.action;
@@ -346,22 +348,15 @@ async function submitManual() {
         emit("submitted");
       } else if (
         !response.action &&
-        [
-          "1",
-          "2",
-          "3",
-          "5",
-          "14",
-          "15",
-          "19",
-          "INVALID_PARAM",
-          "NO_AUTH",
-          "NO_PERMISSION",
-          "NOT_FOUND",
-          "SPACE_NOT_FOUND",
-          "CONFLICT",
-          "TRADE_SESSION_NOT_READY"
-        ].includes(String(response.ret_info?.code))
+        requestError?.hasCode(
+          ErrorCode.INVALID_PARAM,
+          ErrorCode.NO_AUTH,
+          ErrorCode.NO_PERMISSION,
+          ErrorCode.NOT_FOUND,
+          ErrorCode.CONFLICT,
+          ErrorCode.SPACE_NOT_FOUND,
+          ErrorCode.TRADE_SESSION_NOT_READY
+        )
       ) {
         // 只有明确的受理前错误才允许修改后重填；编号保留。会话未启动（19）时请求没有发到交易所，也算受理前。
         // 缺失、系统错误和传输错误都可能已被受理。

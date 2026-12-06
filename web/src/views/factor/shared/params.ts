@@ -3,7 +3,7 @@ import { UNCATEGORIZED } from "@/api/factor/types";
 
 /** 一个可调参数的一行说明：名称、类型、范围与默认值。 */
 export function describeParam(param: FactorParamDecl) {
-  // ProtoJSON 省略值为 0 的数值字段：缺省按 0 展示（例如 min: 0、default: 0）。
+  // 数值字段缺省时按 0 展示（例如 min: 0、default: 0）。
   const { min = 0, max = 0, default_value: defaultValue = 0 } = param;
   return `${param.name}（${param.type === "int" ? "整数" : "小数"}，${min} ~ ${max}，默认 ${defaultValue}）`;
 }

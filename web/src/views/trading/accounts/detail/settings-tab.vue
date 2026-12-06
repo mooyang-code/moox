@@ -213,7 +213,6 @@ import {
   updateLogicalAccountFundSettings,
   updateLogicalAccountOrderSettings,
   type FundSettings,
-  type LogicalAccountWithSettings,
   type OrderSettings
 } from "@/api/trade/settings";
 import FundSettingsForm from "../../settings/fund-settings-form.vue";
@@ -253,7 +252,7 @@ const rows = computed(() =>
     .filter((item): item is typeof item & { account: TradingAccount } => Boolean(item.account))
 );
 // 组合详情里带着当前生效的下单设置和资金设置（读不出来时带 *_error，表单会禁止保存）
-const settingsOf = computed(() => logical.value as LogicalAccountWithSettings);
+const settingsOf = computed(() => logical.value);
 // 后端按全部成员（含停用的）判断组合里有没有非币安账户；查不到账户信息的成员按非币安算，宁可少开放
 const nonBinance = computed(() =>
   (logical.value.members || []).some(member => accounts.value.get(member.trading_account_id)?.exchange !== "binance")

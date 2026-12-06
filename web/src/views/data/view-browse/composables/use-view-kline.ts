@@ -1,7 +1,7 @@
 import { computed, ref, type Ref } from "vue";
 import { Message } from "@arco-design/web-vue";
 import { queryTimeSeriesRows } from "@/api/storage/view";
-import type { FilterSpec, RowKey } from "@/api/storage/types";
+import { TotalMode, type FilterSpec, type RowKey } from "@/api/storage/types";
 import { createLatestRequestGuard } from "@/utils/latest-request";
 import {
   buildKlineChartRecords,
@@ -172,7 +172,7 @@ export function useViewKline(options: UseViewKlineOptions) {
       sorts: query.sorts,
       limit,
       page: { page: 1, size: limit },
-      total_mode: "NONE"
+      total_mode: TotalMode.NONE
     });
     if (!isCurrent()) return [];
     const rows = rsp.rows || [];

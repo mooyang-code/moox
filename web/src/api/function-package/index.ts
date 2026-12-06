@@ -10,7 +10,8 @@ export interface FunctionPackage {
   package_name: string;
   version: string;
   runtime: string;
-  file_size: number | string;
+  /** 字节数：int64 的数字字符串 */
+  file_size: string;
   file_md5: string;
   cos_path: string;
   status: PackageStatus | string;

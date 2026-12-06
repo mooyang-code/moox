@@ -76,7 +76,7 @@ describe("useViewKline", () => {
     expect(mocks.queryTimeSeriesRows.mock.calls[0][0]).toMatchObject({
       limit: 200,
       page: { page: 1, size: 200 },
-      total_mode: "NONE"
+      total_mode: 1
     });
     expect(kline.klineVisible.value).toBe(true);
     expect(kline.klineRecords.value).toHaveLength(30);
@@ -87,7 +87,7 @@ describe("useViewKline", () => {
   it("工具栏 K 线与行操作一样不带时间范围，只用查询区的筛选", async () => {
     mocks.queryTimeSeriesRows.mockResolvedValue({ rows: [makeKlineRow(1)] });
     const ownFilter: FilterSpec = {
-      groups: [{ conds: [{ column: "subject_id", op: "FILTER_OP_EQ", values: [{ string_value: "600000.XSHG" }] }] }]
+      groups: [{ conds: [{ column: "subject_id", op: 1, values: [{ string_value: "600000.XSHG" }] }] }]
     };
     const kline = toolbarKline(() => ownFilter);
 

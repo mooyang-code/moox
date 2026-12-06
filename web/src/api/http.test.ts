@@ -43,7 +43,8 @@ describe("call：请求层不弹提示，失败抛给页面", () => {
     expect(error.message).toBe("state unavailable");
     expect(error.response).toEqual(response);
     expect(error.code).toBe(1);
-    expect(error.hasCode("1")).toBe(true);
+    expect(error.hasCode(1)).toBe(true);
+    expect(error.hasCode(2, 5)).toBe(false);
     expect(messageError).not.toHaveBeenCalled();
   });
 

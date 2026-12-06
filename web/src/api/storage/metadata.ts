@@ -7,6 +7,7 @@ import type {
   Page,
   PageResult,
   RetInfo,
+  DataKind,
   Subject,
   Tag,
   TagMember,
@@ -71,27 +72,42 @@ export function listTagMembers(params: { space_id: string; tag_id?: string; stat
   return callStorage<typeof params, RetRsp & { members: TagMember[]; page_result: PageResult }>("ListTagMembers", params);
 }
 
+/** 增删成员、改成员状态的响应：affected 是实际改动的成员数。 */
+export type TagMembersRsp = RetRsp & { affected: number };
+
 export function addTagMembers(spaceId: string, tagId: string, subjectIds: string[]) {
-  return callStorage("AddTagMembers", { space_id: spaceId, tag_id: tagId, subject_ids: subjectIds });
+  return callStorage<{ space_id: string; tag_id: string; subject_ids: string[] }, TagMembersRsp>("AddTagMembers", {
+    space_id: spaceId,
+    tag_id: tagId,
+    subject_ids: subjectIds
+  });
 }
 
 export function removeTagMembers(spaceId: string, tagId: string, subjectIds: string[]) {
-  return callStorage("RemoveTagMembers", { space_id: spaceId, tag_id: tagId, subject_ids: subjectIds });
+  return callStorage<{ space_id: string; tag_id: string; subject_ids: string[] }, TagMembersRsp>("RemoveTagMembers", {
+    space_id: spaceId,
+    tag_id: tagId,
+    subject_ids: subjectIds
+  });
 }
 
 export function setTagMemberStatus(spaceId: string, tagId: string, subjectIds: string[], status: TagMemberStatus) {
-  return callStorage("SetTagMemberStatus", { space_id: spaceId, tag_id: tagId, subject_ids: subjectIds, status });
+  return callStorage<{ space_id: string; tag_id: string; subject_ids: string[]; status: TagMemberStatus }, TagMembersRsp>(
+    "SetTagMemberStatus",
+    { space_id: spaceId, tag_id: tagId, subject_ids: subjectIds, status }
+  );
 }
 
 export function getDataset(params: { space_id: string; dataset_id: string }) {
-  return callStorage<typeof params, RetRsp & { dataset: Dataset }>("GetDataset", params);
+  // subjects_revision：所属空间的标的修订号（uint64 的数字字符串）
+  return callStorage<typeof params, RetRsp & { dataset: Dataset; subjects_revision: string }>("GetDataset", params);
 }
 
 export function listDatasets(
   params: {
     space_id: string;
     data_source_id?: string;
-    data_kind?: string;
+    data_kind?: DataKind;
     status?: "active" | "disabled";
     page?: Page;
   },

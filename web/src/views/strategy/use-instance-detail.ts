@@ -8,7 +8,7 @@ import type { Strategy, StrategyInstance, StrategyResult, StrategyTargetSnapshot
 export type StrategyDefinitionStatus = "unknown" | "loaded" | "missing" | "error";
 
 function isNotFound(error: unknown): boolean {
-  return error instanceof RequestError && error.hasCode(ErrorCode.NOT_FOUND, "NOT_FOUND");
+  return error instanceof RequestError && error.hasCode(ErrorCode.NOT_FOUND);
 }
 
 /**

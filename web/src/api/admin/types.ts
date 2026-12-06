@@ -1,12 +1,5 @@
 export type { Page, PageResult } from "@/api/page";
 
-export type ControlResponse<T> = T & {
-  ret_info: {
-    code?: number;
-    msg?: string;
-  };
-};
-
 export type DeploymentStatus = "enabled" | "disabled";
 export interface DeploymentHost {
   host_id: string;
@@ -41,15 +34,15 @@ export interface CatalogMethod {
   name: string;
   read_only?: boolean;
   idempotent?: boolean;
-  timeout_ms?: number | string;
+  timeout_ms?: string;
   callers?: string[];
 }
 export interface CatalogService {
   path: string;
   port: number;
   methods?: CatalogMethod[];
-  timeout_ms?: number | string;
-  max_body_bytes?: number | string;
+  timeout_ms?: string;
+  max_body_bytes?: string;
   console_name?: string;
 }
 export interface CatalogComponent {
@@ -80,14 +73,26 @@ export interface HostGatewayRuntimeStatus {
   applied_hash?: string;
   /** 最近一次拉取的时刻：Unix 毫秒的数字字符串，没拉取过为 "0" */
   last_seen_at?: string;
+  /** control 网关带来的各出站主机反向连接会话 */
+  relay_sessions?: RelaySessionStatus[];
+}
+/** 出站主机经 control 网关的反向连接会话。 */
+export interface RelaySessionStatus {
+  host_id: string;
+  online: boolean;
+  instance_id: string;
+  /** 连上的时刻：Unix 毫秒的数字字符串，离线时为 "0" */
+  connected_at: string;
+  reconnects: string;
+  streams: number;
 }
 export interface HostGatewayRoute {
   component_id: string;
   service_path: string;
   method: string;
   address: string;
-  timeout_ms?: number | string;
-  max_body_bytes?: number | string;
+  timeout_ms?: string;
+  max_body_bytes?: string;
   callers?: string[];
   read_only?: boolean;
 }
