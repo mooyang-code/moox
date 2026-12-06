@@ -203,7 +203,7 @@ async function gateway(route: Route) {
       });
     case "ListSpaces":
       return route.fulfill({
-        json: ok({ spaces: [{ space_id: "space-1", name: "Crypto", owner: "e2e", status: "active" }], page_result: { total: 1 } })
+        json: ok({ spaces: [{ space_id: "space-1", name: "Crypto", status: "active" }], page_result: { total: 1 } })
       });
     case "ListTradingAccounts":
       return route.fulfill({ json: ok({ accounts, page_result: { page: 1, size: 200, total: accounts.length } }) });
