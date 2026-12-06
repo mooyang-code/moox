@@ -18,7 +18,7 @@ type fakeSSHService struct {
 	ssh.Service
 }
 
-func (f *fakeSSHService) CreateSession(ctx context.Context, hostID, clientIP string) (string, error) {
+func (f *fakeSSHService) CreateSession(ctx context.Context, hostID string) (string, error) {
 	return "sess-mock", nil
 }
 
@@ -48,8 +48,6 @@ func (f *fakeSSHService) SftpDownload(ctx context.Context, sessionID, filePath s
 
 func (f *fakeSSHService) SftpDelete(ctx context.Context, sessionID, path string) error { return nil }
 func (f *fakeSSHService) SftpMkdir(ctx context.Context, sessionID, path string) error  { return nil }
-
-func (f *fakeSSHService) GetSessionManager() *conn.SessionManager { return conn.NewSessionManager() }
 
 func newMockSSHService(t *testing.T) ssh.Service {
 	t.Helper()

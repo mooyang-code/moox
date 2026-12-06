@@ -33,7 +33,7 @@ func (s *Service) CreateSession(ctx context.Context, req *pb.CreateSessionReq) (
 	if req.GetHostId() == "" {
 		return &pb.CreateSessionRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "host_id不能为空")}, nil
 	}
-	sessionID, err := s.svc.CreateSession(ctx, req.GetHostId(), "")
+	sessionID, err := s.svc.CreateSession(ctx, req.GetHostId())
 	if err != nil {
 		log.ErrorContextf(ctx, "[SSH] CreateSession failed: %v", err)
 		switch {

@@ -34,14 +34,9 @@ func NewService(ctx context.Context, hosts *dao.HostDAO) *ServiceImpl {
 	return &ServiceImpl{hosts: hosts, sessionMgr: mgr}
 }
 
-// GetSessionManager 获取会话管理器
-func (s *ServiceImpl) GetSessionManager() *conn.SessionManager {
-	return s.sessionMgr
-}
-
 // ========== SSH 会话 ==========
 
-func (s *ServiceImpl) CreateSession(ctx context.Context, hostID, clientIP string) (string, error) {
+func (s *ServiceImpl) CreateSession(ctx context.Context, hostID string) (string, error) {
 	target, err := s.hosts.Target(ctx, hostID)
 	if err != nil {
 		return "", err
@@ -57,7 +52,7 @@ func (s *ServiceImpl) CreateSession(ctx context.Context, hostID, clientIP string
 		SessionID: sessionID,
 	}
 
-	if err := sshConn.Connect(clientIP); err != nil {
+	if err := sshConn.Connect(); err != nil {
 		return "", err
 	}
 
