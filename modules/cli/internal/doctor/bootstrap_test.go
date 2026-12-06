@@ -126,6 +126,20 @@ func TestRunBootstrapRemoteNodeRequiresRemoteCapabilities(t *testing.T) {
 	require.Equal(t, "data/archive-worker", joinNodePath(true, "data", "archive-worker"))
 }
 
+// runComponentCheck 在测试里按 ID 跑单项组件检查；生产代码按固定顺序直接调用，不按 ID 分派。
+func runComponentCheck(t *testing.T, runner *bootstrapRunner, id string) CheckResult {
+	t.Helper()
+	for _, component := range runner.manifest.Components {
+		for _, kind := range append(componentCheckKinds, "monitor_component") {
+			if componentCheckID(kind, component.ComponentID, runner.options.NodeID) == id {
+				return runner.checkComponent(context.Background(), component, kind)
+			}
+		}
+	}
+	t.Fatalf("清单里没有自检项 %q", id)
+	return CheckResult{}
+}
+
 // 自启动与 systemd 状态检查对每个组件都读 systemd 用户服务 moox-<组件>.service；数据目录检查写的是 <部署根>/data/<组件>。
 func TestBootstrapRunnerUsesInjectedHostCapabilities(t *testing.T) {
 	manifest, err := LoadEmbeddedManifest()
@@ -147,8 +161,8 @@ func TestBootstrapRunnerUsesInjectedHostCapabilities(t *testing.T) {
 		},
 	}
 	for _, id := range []string{"factor-mgr", "factor-engine"} {
-		require.Equal(t, StatusPass, runner.run(context.Background(), CheckSpec{ID: "bootstrap.path_permissions:" + id + "@node-a"}, nil).Status)
-		require.Equal(t, StatusPass, runner.run(context.Background(), CheckSpec{ID: "bootstrap.service_autostart:" + id + "@node-a"}, nil).Status)
+		require.Equal(t, StatusPass, runComponentCheck(t, runner, "bootstrap.path_permissions:"+id+"@node-a").Status)
+		require.Equal(t, StatusPass, runComponentCheck(t, runner, "bootstrap.service_autostart:"+id+"@node-a").Status)
 	}
 	require.Equal(t, []string{deployRoot + "|data/factor-mgr", deployRoot + "|data/factor-engine"}, probed)
 	require.Equal(t, []string{"node-a/moox-factor-mgr.service", "node-a/moox-factor-engine.service"}, units)
@@ -157,11 +171,11 @@ func TestBootstrapRunnerUsesInjectedHostCapabilities(t *testing.T) {
 	runner.options.Systemd = func(context.Context, string, string) (SystemdState, error) {
 		return SystemdState{Enabled: false, Active: true, Linger: true}, nil
 	}
-	require.Equal(t, StatusFail, runner.run(context.Background(), CheckSpec{ID: "bootstrap.service_autostart:factor-mgr@node-a"}, nil).Status)
+	require.Equal(t, StatusFail, runComponentCheck(t, runner, "bootstrap.service_autostart:factor-mgr@node-a").Status)
 	runner.options.Systemd = nil
-	require.Equal(t, StatusUnknown, runner.run(context.Background(), CheckSpec{ID: "bootstrap.service_autostart:factor-mgr@node-a"}, nil).Status)
+	require.Equal(t, StatusUnknown, runComponentCheck(t, runner, "bootstrap.service_autostart:factor-mgr@node-a").Status)
 	runner.options.DeployRoot = ""
-	require.Equal(t, StatusWarn, runner.run(context.Background(), CheckSpec{ID: "bootstrap.path_permissions:factor-mgr@node-a"}, nil).Status)
+	require.Equal(t, StatusWarn, runComponentCheck(t, runner, "bootstrap.path_permissions:factor-mgr@node-a").Status)
 }
 
 // 服务身份检查核对 service/instance_id/node_id/boot_id。
@@ -182,16 +196,16 @@ func TestBootstrapServiceIdentityCheck(t *testing.T) {
 			},
 		},
 	}
-	res := runner.run(context.Background(), CheckSpec{ID: "bootstrap.service_identity:monitor@control"}, nil)
+	res := runComponentCheck(t, runner, "bootstrap.service_identity:monitor@control")
 	require.Equal(t, StatusPass, res.Status)
 
 	// 节点 SSH 不可达时记为无法判断（UNKNOWN），不是误判服务故障。
 	runner.options.Probe = func(context.Context, string, int, string) (ProbeResult, error) {
 		return ProbeResult{}, fmt.Errorf("%w: ssh refused", ErrNodeUnreachable)
 	}
-	require.Equal(t, StatusUnknown, runner.run(context.Background(), CheckSpec{ID: "bootstrap.service_identity:monitor@control"}, nil).Status)
-	require.Equal(t, StatusUnknown, runner.run(context.Background(), CheckSpec{ID: "bootstrap.network:monitor@control"}, nil).Status)
-	require.Equal(t, StatusUnknown, runner.run(context.Background(), CheckSpec{ID: "service.health:monitor@control"}, nil).Status)
+	require.Equal(t, StatusUnknown, runComponentCheck(t, runner, "bootstrap.service_identity:monitor@control").Status)
+	require.Equal(t, StatusUnknown, runComponentCheck(t, runner, "bootstrap.network:monitor@control").Status)
+	require.Equal(t, StatusUnknown, runComponentCheck(t, runner, "service.health:monitor@control").Status)
 }
 
 // 本机健康端口探测：bootstrap.network 查 /healthz，service.health 查 /readyz。
@@ -207,11 +221,11 @@ func TestBootstrapProbesLocalHealthAndReadyPorts(t *testing.T) {
 			return ProbeResult{StatusCode: 200}, nil
 		}},
 	}
-	require.Equal(t, StatusPass, runner.run(context.Background(), CheckSpec{ID: "bootstrap.network:factor-mgr@node-a"}, nil).Status)
-	require.Equal(t, StatusPass, runner.run(context.Background(), CheckSpec{ID: "service.health:factor-mgr@node-a"}, nil).Status)
+	require.Equal(t, StatusPass, runComponentCheck(t, runner, "bootstrap.network:factor-mgr@node-a").Status)
+	require.Equal(t, StatusPass, runComponentCheck(t, runner, "service.health:factor-mgr@node-a").Status)
 	require.Equal(t, []string{"node-a:11414/healthz", "node-a:11414/readyz"}, asked)
 	runner.options.Probe = nil
-	require.Equal(t, StatusFail, runner.run(context.Background(), CheckSpec{ID: "service.health:factor-mgr@node-a"}, nil).Status)
+	require.Equal(t, StatusFail, runComponentCheck(t, runner, "service.health:factor-mgr@node-a").Status)
 }
 
 // 自检第二部分直接读取 Monitor 的 GetHealthOverview：检查组件上报、就绪与严重告警，不在 CLI 侧重算。
@@ -330,4 +344,36 @@ func TestRunBootstrapReadsMonitorHealthOverview(t *testing.T) {
 	require.Equal(t, ConclusionHealthy, report.Conclusion)
 	require.Equal(t, StatusPass, report.CheckByID("monitor.component:strategy@control").Status)
 	require.Equal(t, StatusPass, report.CheckByID("monitor.alerts:control").Status)
+}
+
+// --check 选中一项会连带跑它的上游；取值不在清单里就直接报错。
+func TestSelectChecksAddsUpstreamsAndRejectsUnknownIDs(t *testing.T) {
+	manifest, err := LoadEmbeddedManifest()
+	require.NoError(t, err)
+
+	wanted, err := selectChecks(manifest, "node-a", nil)
+	require.NoError(t, err)
+	require.Nil(t, wanted, "不指定 --check 时全跑")
+
+	wanted, err = selectChecks(manifest, "node-a", []string{"monitor.component:collector@node-a"})
+	require.NoError(t, err)
+	require.Equal(t, map[string]bool{
+		"monitor.component:collector@node-a": true,
+		"monitor.overview":                   true,
+		"service.health:collector@node-a":    true,
+		"service.health:monitor@node-a":      true,
+		"bootstrap.inventory":                true,
+		"bootstrap.release_contract":         true,
+	}, wanted)
+
+	wanted, err = selectChecks(manifest, "node-a", []string{"bootstrap.network:collector@node-a"})
+	require.NoError(t, err)
+	require.Equal(t, map[string]bool{
+		"bootstrap.network:collector@node-a": true,
+		"bootstrap.inventory":                true,
+		"bootstrap.release_contract":         true,
+	}, wanted)
+
+	_, err = selectChecks(manifest, "node-a", []string{"bootstrap.network:collector@other"})
+	require.ErrorContains(t, err, "未知的自检项")
 }
