@@ -158,7 +158,7 @@ func (p *Provider) download(ctx context.Context) (map[string][]change, error) {
 		return nil, fmt.Errorf("下载申万行业分类文件：%w", err)
 	}
 	if !found {
-		return nil, fmt.Errorf("%w: 申万行业分类文件不存在（404）", marketdata.ErrHTTPStatus)
+		return nil, fmt.Errorf("申万行业分类文件不存在：%w", marketdata.HTTPStatusError(http.StatusNotFound))
 	}
 	table, err := parseClassification(body)
 	if err != nil {

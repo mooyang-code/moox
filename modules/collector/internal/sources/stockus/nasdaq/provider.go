@@ -8,11 +8,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/collector/internal/httpclient"
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
 	"github.com/mooyang-code/moox/modules/collector/internal/markets/stockus"
 )
@@ -134,29 +134,14 @@ func (p *Provider) FetchIndexConstituents(ctx context.Context, indexCode string)
 
 // fetchRows 请求接口并校验行数；返回的行已经满足行数等于 totalrecords 且在 95～110 之间。
 func (p *Provider) fetchRows(ctx context.Context) ([]row, error) {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, p.baseURL+listPath, nil)
-	if err != nil {
-		return nil, err
-	}
-	request.Header.Set("User-Agent", "Mozilla/5.0")
-	request.Header.Set("Accept", "application/json")
-	response, err := p.client.Do(request)
+	body, err := marketdata.FetchBody(ctx, p.client, httpclient.Request{
+		URL: p.baseURL + listPath, Headers: map[string]string{"User-Agent": "Mozilla/5.0", "Accept": "application/json"}, MaxBody: maxBodyBytes,
+	})
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, fmt.Errorf("%w: 请求已取消或超时：%w（%v）", marketdata.ErrTimeout, ctxErr, err)
 		}
-		return nil, fmt.Errorf("%w: %v", marketdata.ErrTimeout, err)
-	}
-	defer response.Body.Close()
-	switch {
-	case response.StatusCode == http.StatusTooManyRequests:
-		return nil, marketdata.ErrRateLimited
-	case response.StatusCode != http.StatusOK:
-		return nil, fmt.Errorf("%w: status=%d", marketdata.ErrHTTPStatus, response.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(response.Body, maxBodyBytes))
-	if err != nil {
-		return nil, fmt.Errorf("%w: 读返回内容：%v", marketdata.ErrProtocol, err)
+		return nil, err
 	}
 	var payload struct {
 		Data *struct {

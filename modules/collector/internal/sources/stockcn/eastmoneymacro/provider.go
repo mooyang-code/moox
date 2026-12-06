@@ -146,7 +146,7 @@ func (p *Provider) download(ctx context.Context) ([]periodRecord, error) {
 		return nil, fmt.Errorf("取东方财富货币供应量：%w", err)
 	}
 	if !found {
-		return nil, fmt.Errorf("取东方财富货币供应量：%w: status=404", marketdata.ErrHTTPStatus)
+		return nil, fmt.Errorf("取东方财富货币供应量：%w", marketdata.HTTPStatusError(http.StatusNotFound))
 	}
 	periods, err := parseMacroMoney(body)
 	if err != nil {

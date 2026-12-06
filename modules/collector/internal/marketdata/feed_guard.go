@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -274,28 +273,12 @@ func isBreakerFailure(err error) bool {
 	case errors.Is(err, ErrProtocol):
 		return true
 	case errors.Is(err, ErrHTTPStatus):
-		status, ok := httpStatusCode(err)
+		// 5xx 是对方自己出问题，连续失败要换下一家；4xx 是这次请求本身的问题（代码不存在、参数不对），换一家也一样。
+		status, ok := HTTPStatus(err)
 		return ok && status >= 500 && status <= 599
 	default:
 		return false
 	}
-}
-
-var httpStatusPattern = regexp.MustCompile(`(?i)\bstatus=(\d{3})\b`)
-
-func httpStatusCode(err error) (int, bool) {
-	if err == nil {
-		return 0, false
-	}
-	matches := httpStatusPattern.FindStringSubmatch(err.Error())
-	if len(matches) != 2 {
-		return 0, false
-	}
-	status, err := strconv.Atoi(matches[1])
-	if err != nil {
-		return 0, false
-	}
-	return status, true
 }
 
 type Router struct {

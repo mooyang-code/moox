@@ -197,7 +197,7 @@ func collectorError(err error) error {
 	var statusErr *stockquote.HTTPStatusError
 	switch {
 	case errors.As(err, &statusErr):
-		return fmt.Errorf("%w: status=%d", marketdata.ErrHTTPStatus, statusErr.Status)
+		return marketdata.HTTPStatusError(statusErr.Status)
 	case errors.Is(err, stockquote.ErrRateLimited):
 		return marketdata.ErrRateLimited
 	case errors.Is(err, stockquote.ErrTimeout):

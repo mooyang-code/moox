@@ -122,7 +122,7 @@ func (p *Provider) FetchFields(ctx context.Context, req marketdata.FieldRequest)
 			return nil, fmt.Errorf("取 %s 个股资金流：%w", req.SubjectID, err)
 		}
 		if !found {
-			return nil, fmt.Errorf("取 %s 个股资金流：%w: status=404", req.SubjectID, marketdata.ErrHTTPStatus)
+			return nil, fmt.Errorf("取 %s 个股资金流：%w", req.SubjectID, marketdata.HTTPStatusError(http.StatusNotFound))
 		}
 		rows, err := parseMoneyFlow(body)
 		if err != nil {

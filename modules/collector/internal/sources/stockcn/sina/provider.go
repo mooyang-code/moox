@@ -5,13 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/collector/internal/httpclient"
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
 	commonsrc "github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn"
 	"github.com/mooyang-code/moox/packages/stockquote"
@@ -140,25 +140,9 @@ func (p *Provider) FetchKlines(ctx context.Context, req marketdata.KlineRequest)
 		"ma":      {"no"},
 		"datalen": {fmt.Sprintf("%d", requestLimit)},
 	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, p.baseURL+p.klineEndpoint+"?"+query.Encode(), nil)
+	body, err := marketdata.FetchBody(ctx, p.client, httpclient.Request{URL: p.baseURL + p.klineEndpoint + "?" + query.Encode(), MaxBody: 4 << 20})
 	if err != nil {
 		return nil, err
-	}
-	httpReq.Header.Set("User-Agent", "moox-collector/1.0")
-	resp, err := p.client.Do(httpReq)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", marketdata.ErrTimeout, err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusTooManyRequests {
-		return nil, marketdata.ErrRateLimited
-	}
-	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("%w: status=%d", marketdata.ErrHTTPStatus, resp.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil {
-		return nil, fmt.Errorf("%w: read response body: %v", marketdata.ErrProtocol, err)
 	}
 	raw := strings.TrimSpace(string(body))
 	if index := strings.Index(raw, "var moox_kline="); index >= 0 {
@@ -242,30 +226,11 @@ func (p *Provider) FetchInstrumentSnapshot(ctx context.Context, req marketdata.I
 			"node":   {"hs_a"},
 			"_s_r_a": {"page"},
 		}
-		var body []byte
-		if err := func(pageCtx context.Context) error {
-			httpReq, requestErr := http.NewRequestWithContext(pageCtx, http.MethodGet, p.instrumentBaseURL+"/quotes_service/api/json_v2.php/Market_Center.getHQNodeData?"+query.Encode(), nil)
-			if requestErr != nil {
-				return requestErr
-			}
-			httpReq.Header.Set("User-Agent", "moox-collector/1.0")
-			resp, requestErr := p.client.Do(httpReq)
-			if requestErr != nil {
-				return fmt.Errorf("%w: %v", marketdata.ErrTimeout, requestErr)
-			}
-			defer resp.Body.Close()
-			if resp.StatusCode == http.StatusTooManyRequests {
-				return marketdata.ErrRateLimited
-			}
-			if resp.StatusCode >= 400 {
-				return fmt.Errorf("%w: status=%d", marketdata.ErrHTTPStatus, resp.StatusCode)
-			}
-			body, requestErr = io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-			if requestErr != nil {
-				return fmt.Errorf("%w: read response body: %v", marketdata.ErrProtocol, requestErr)
-			}
-			return nil
-		}(ctx); err != nil {
+		body, err := marketdata.FetchBody(ctx, p.client, httpclient.Request{
+			URL:     p.instrumentBaseURL + "/quotes_service/api/json_v2.php/Market_Center.getHQNodeData?" + query.Encode(),
+			MaxBody: 4 << 20,
+		})
+		if err != nil {
 			return marketdata.InstrumentSnapshot{}, err
 		}
 		trimmedBody := bytes.TrimSpace(body)
@@ -382,31 +347,11 @@ const maxInstrumentPages = 128
 
 func (p *Provider) fetchInstrumentTotal(ctx context.Context) (int, error) {
 	query := url.Values{"node": {"hs_a"}}
-	var body []byte
-	if err := func(pageCtx context.Context) error {
-		httpReq, err := http.NewRequestWithContext(pageCtx, http.MethodGet, p.instrumentBaseURL+"/quotes_service/api/json_v2.php/Market_Center.getHQNodeStockCount?"+query.Encode(), nil)
-		if err != nil {
-			return err
-		}
-		httpReq.Header.Set("User-Agent", "moox-collector/1.0")
-		resp, err := p.client.Do(httpReq)
-		if err != nil {
-			return fmt.Errorf("%w: %v", marketdata.ErrTimeout, err)
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode == http.StatusTooManyRequests {
-			return marketdata.ErrRateLimited
-		}
-		if resp.StatusCode >= 400 {
-			return fmt.Errorf("%w: status=%d", marketdata.ErrHTTPStatus, resp.StatusCode)
-		}
-		var readErr error
-		body, readErr = io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		if readErr != nil {
-			return fmt.Errorf("%w: read response body: %v", marketdata.ErrProtocol, readErr)
-		}
-		return nil
-	}(ctx); err != nil {
+	body, err := marketdata.FetchBody(ctx, p.client, httpclient.Request{
+		URL:     p.instrumentBaseURL + "/quotes_service/api/json_v2.php/Market_Center.getHQNodeStockCount?" + query.Encode(),
+		MaxBody: 1 << 20,
+	})
+	if err != nil {
 		return 0, err
 	}
 	value := strings.Trim(strings.TrimSpace(string(body)), "\"")
