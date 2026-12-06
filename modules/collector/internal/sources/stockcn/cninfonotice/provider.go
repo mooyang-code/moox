@@ -81,6 +81,9 @@ const primaryLeg = "cninfo"
 // errPrimarySkipped 表示巨潮已连续失败、这一批不再试主源，直接走新浪备源。
 var errPrimarySkipped = errors.New("巨潮已连续失败，本批次直接用新浪备源")
 
+// errBatchNotPrepared 表示这一批没有沪深股票、批次开始时没取巨潮股票对照表（见 PrepareBatch）。
+var errBatchNotPrepared = errors.New("本批次没有沪深股票，未取巨潮股票对照表")
+
 func New(cfg Config) *Provider {
 	if cfg.CNINFOBaseURL == "" {
 		cfg.CNINFOBaseURL = "https://www.cninfo.com.cn"
@@ -171,7 +174,9 @@ func (p *Provider) FetchFields(ctx context.Context, req marketdata.FieldRequest)
 			stockKnown bool
 		)
 		items, stockKnown, primaryErr = p.fetchPrimary(ctx, symbol, code, windowStart, windowEnd)
-		p.primaryBreaker.Observe(primaryLeg, primaryErr)
+		// 主源这条腿按“本次拿到没有”计失败（不分状态码）：它本来就有新浪备源，403、404 这种接口变了、
+		// 出口被拒的情况也该停下换备源，不要每只股票都先往巨潮打一次。
+		p.primaryBreaker.ObserveFailure(ctx, primaryLeg, primaryErr)
 		if primaryErr == nil {
 			if !stockKnown {
 				// 对照表已成功加载但查无此股：按“来源没有这只股票”处理，不报错、不回落。
@@ -235,20 +240,20 @@ func noticeWindow(start, end time.Time) (slots []tradingDaySlot, windowStart, wi
 }
 
 // PrepareBatch 取这一批用的巨潮股票对照表（见 marketdata.BatchFieldSource）：全市场一份，一个批次只请求一次。
-// 取不到也返回 nil：这个来源自己能回落到新浪备源，失败记在自己身上，由 FetchFields 决定怎么走。
-func (p *Provider) PrepareBatch(ctx context.Context) error {
-	mapping, err := p.downloadOrgIDs(ctx)
-	p.orgByCode, p.orgErr = mapping, err
-	return nil
+// 这一批没有沪深股票时不请求；取不到也只记在自己身上，由 FetchFields 决定怎么走（这个来源自己能回落到新浪备源）。
+func (p *Provider) PrepareBatch(ctx context.Context, subjects []string) {
+	if !commonsrc.AnyFieldSymbol(subjects) {
+		// 对照表用不上。万一还是有股票问到这儿，按“没取到”走新浪备源，不能被当成“已加载但查无此股”而静默留空。
+		p.orgErr = errBatchNotPrepared
+		return
+	}
+	p.orgByCode, p.orgErr = p.downloadOrgIDs(ctx)
 }
 
 func (p *Provider) downloadOrgIDs(ctx context.Context) (map[string]string, error) {
-	body, found, err := p.cninfoHTTP.Get(ctx, p.cninfoBaseURL+"/new/data/szse_stock.json")
+	body, err := p.cninfoHTTP.Get(ctx, p.cninfoBaseURL+"/new/data/szse_stock.json")
 	if err != nil {
 		return nil, fmt.Errorf("拉取巨潮股票对照表：%w", err)
-	}
-	if !found {
-		return nil, fmt.Errorf("拉取巨潮股票对照表：%w", marketdata.HTTPStatusError(http.StatusNotFound))
 	}
 	var payload struct {
 		StockList []struct {
@@ -305,12 +310,9 @@ func (p *Provider) fetchPrimary(ctx context.Context, symbol, code string, window
 				"seDate":    {seDate},
 				"isHLtitle": {"false"},
 			}
-			body, found, reqErr := p.cninfoHTTP.PostForm(ctx, p.cninfoBaseURL+"/new/hisAnnouncement/query", form)
+			body, reqErr := p.cninfoHTTP.PostForm(ctx, p.cninfoBaseURL+"/new/hisAnnouncement/query", form)
 			if reqErr != nil {
 				return nil, true, fmt.Errorf("查询巨潮公告 %s 第 %d 页：%w", seDate, page, reqErr)
-			}
-			if !found {
-				return nil, true, fmt.Errorf("查询巨潮公告 %s 第 %d 页：%w", seDate, page, marketdata.HTTPStatusError(http.StatusNotFound))
 			}
 			resp, parseErr := parseCNINFOQueryResp(body)
 			if parseErr != nil {

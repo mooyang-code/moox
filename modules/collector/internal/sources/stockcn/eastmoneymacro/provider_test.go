@@ -22,6 +22,9 @@ func utcDay(y, m, d int) time.Time {
 	return time.Date(y, time.Month(m), d, 0, 0, 0, 0, time.UTC)
 }
 
+// shSubjects 是一批普通的沪深标的：PrepareBatch 据此判断这一批用不用得上本来源。
+var shSubjects = []string{"600519.XSHG"}
+
 func TestFetchFieldsEffectiveDateBoundariesAndSingleFetchCache(t *testing.T) {
 	var hits atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -47,8 +50,8 @@ func TestFetchFieldsEffectiveDateBoundariesAndSingleFetchCache(t *testing.T) {
 	require.Equal(t, FieldMoneyReportMonth, specs[0].ID)
 
 	// 全市场数据由管线在批次开始时取一次；之后并发多只标的只读这一份，不再发请求
-	require.NoError(t, provider.PrepareBatch(context.Background()))
 	subjects := []string{"600519.XSHG", "000001.XSHE", "300750.XSHE"}
+	provider.PrepareBatch(context.Background(), subjects)
 	results := make([]map[time.Time]map[string]marketdata.FieldValue, len(subjects))
 	var wg sync.WaitGroup
 	for i, subject := range subjects {
@@ -139,30 +142,45 @@ func TestFetchFieldsBJAndCanceledBatch(t *testing.T) {
 	}))
 	defer server.Close()
 
-	// 批次开始取数被取消：PrepareBatch 报错，这一批的 FetchFields 都取不到值。
-	canceledBatch := New(Config{BaseURL: server.URL, HTTPClient: server.Client()})
-	canceled, cancel := context.WithCancel(context.Background())
-	cancel()
-	require.Error(t, canceledBatch.PrepareBatch(canceled))
-	_, err := canceledBatch.FetchFields(context.Background(), marketdata.FieldRequest{
-		SubjectID: "600519.XSHG",
-		Frequency: "1d",
-		Start:     utcDay(2026, 11, 16),
-		End:       utcDay(2026, 11, 17),
-	})
-	require.Error(t, err)
-
-	provider := New(Config{BaseURL: server.URL, HTTPClient: server.Client()})
-	require.NoError(t, provider.PrepareBatch(context.Background()))
-	hitsAfterPrepare := hits.Load()
-
-	// 北交所标的直接留空且不请求 HTTP
-	bj, err := provider.FetchFields(context.Background(), marketdata.FieldRequest{
+	bjRequest := marketdata.FieldRequest{
 		SubjectID: "830799.XBSE",
 		Frequency: "1d",
 		Start:     utcDay(2026, 11, 16),
 		End:       utcDay(2026, 11, 17),
-	})
+	}
+	shRequest := marketdata.FieldRequest{
+		SubjectID: "600519.XSHG",
+		Frequency: "1d",
+		Start:     utcDay(2026, 11, 16),
+		End:       utcDay(2026, 11, 17),
+	}
+
+	// 整批都是北交所：一次 HTTP 请求都不发（补采一块只有一只标的，否则每块都白取一次全市场数据）。
+	bjBatch := New(Config{BaseURL: server.URL, HTTPClient: server.Client()})
+	bjBatch.PrepareBatch(context.Background(), []string{"830799.XBSE"})
+	require.Equal(t, int32(0), hits.Load(), "整批没有沪深标的就不该请求")
+	bj, err := bjBatch.FetchFields(context.Background(), bjRequest)
+	require.NoError(t, err)
+	require.Nil(t, bj)
+	require.Equal(t, int32(0), hits.Load())
+
+	// 批次开始取数失败：沪深标的报错，本来就该留空的北交所标的仍然不报错。
+	canceledBatch := New(Config{BaseURL: server.URL, HTTPClient: server.Client()})
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	canceledBatch.PrepareBatch(canceled, shSubjects)
+	_, err = canceledBatch.FetchFields(context.Background(), shRequest)
+	require.Error(t, err)
+	bj, err = canceledBatch.FetchFields(context.Background(), bjRequest)
+	require.NoError(t, err, "北交所标的本来就没有值，不能因为预取失败被判成取数失败")
+	require.Nil(t, bj)
+
+	provider := New(Config{BaseURL: server.URL, HTTPClient: server.Client()})
+	provider.PrepareBatch(context.Background(), shSubjects)
+	hitsAfterPrepare := hits.Load()
+
+	// 北交所标的直接留空且不请求 HTTP
+	bj, err = provider.FetchFields(context.Background(), bjRequest)
 	require.NoError(t, err)
 	require.Nil(t, bj)
 
@@ -207,9 +225,7 @@ func TestFetchFieldsStructuralErrors(t *testing.T) {
 			defer server.Close()
 
 			provider := New(Config{BaseURL: server.URL, HTTPClient: server.Client()})
-			err := provider.PrepareBatch(context.Background())
-			require.Error(t, err)
-			require.True(t, errors.Is(err, tc.wantErr), "got=%v want=%v", err, tc.wantErr)
+			provider.PrepareBatch(context.Background(), shSubjects)
 			// 批次开始时就取不到，这一批后面每只标的都直接报错，不再重复请求。
 			for range 2 {
 				_, fetchErr := provider.FetchFields(context.Background(), marketdata.FieldRequest{
@@ -218,7 +234,7 @@ func TestFetchFieldsStructuralErrors(t *testing.T) {
 					Start:     utcDay(2026, 11, 16),
 					End:       utcDay(2026, 11, 17),
 				})
-				require.Error(t, fetchErr)
+				require.True(t, errors.Is(fetchErr, tc.wantErr), "got=%v want=%v", fetchErr, tc.wantErr)
 			}
 			require.Equal(t, int32(1), hits.Load(), "一个批次只请求一次")
 		})
@@ -234,7 +250,7 @@ func TestFetchFieldsSkipsUnpublishedPlaceholderMonth(t *testing.T) {
 	defer server.Close()
 
 	provider := New(Config{BaseURL: server.URL, HTTPClient: server.Client()})
-	require.NoError(t, provider.PrepareBatch(context.Background()))
+	provider.PrepareBatch(context.Background(), shSubjects)
 	got, err := provider.FetchFields(context.Background(), marketdata.FieldRequest{
 		SubjectID: "600519.XSHG",
 		Frequency: "1d",

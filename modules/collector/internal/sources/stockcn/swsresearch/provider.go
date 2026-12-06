@@ -44,7 +44,9 @@ type Provider struct {
 	http    *commonsrc.FieldHTTP
 
 	// table 是这一批的行业分类表，由 PrepareBatch 在批次开始时写一次，之后只读（并发的 FetchFields 都在它之后）。
+	// err 是那次下载的错误：留到 FetchFields 判过这只标的本来有没有值之后再报。
 	table map[string][]change
+	err   error
 }
 
 func New(cfg Config) *Provider {
@@ -115,6 +117,9 @@ func (p *Provider) FetchFields(ctx context.Context, req marketdata.FieldRequest)
 		return nil, nil
 	}
 	if p.table == nil {
+		if p.err != nil {
+			return nil, p.err
+		}
 		return nil, fmt.Errorf("取申万行业分类：批次开始时没有下载到分类文件")
 	}
 	changes := p.table[symbol[2:]]
@@ -136,25 +141,25 @@ func (p *Provider) FetchFields(ctx context.Context, req marketdata.FieldRequest)
 }
 
 // PrepareBatch 下载这一批用的申万行业分类文件（见 marketdata.BatchFieldSource）：全市场一份，一个批次只下载一次。
-func (p *Provider) PrepareBatch(ctx context.Context) error {
+func (p *Provider) PrepareBatch(ctx context.Context, subjects []string) {
+	if !commonsrc.AnyFieldSymbol(subjects) {
+		return
+	}
 	table, err := p.download(ctx)
 	if err != nil {
-		return err
+		p.err = err
+		return
 	}
 	if table == nil {
 		table = map[string][]change{}
 	}
 	p.table = table
-	return nil
 }
 
 func (p *Provider) download(ctx context.Context) (map[string][]change, error) {
-	body, found, err := p.http.Get(ctx, p.baseURL+"/swindex/pdf/SwClass2021/StockClassifyUse_stock.xls")
+	body, err := p.http.Get(ctx, p.baseURL+"/swindex/pdf/SwClass2021/StockClassifyUse_stock.xls")
 	if err != nil {
 		return nil, fmt.Errorf("下载申万行业分类文件：%w", err)
-	}
-	if !found {
-		return nil, fmt.Errorf("申万行业分类文件不存在：%w", marketdata.HTTPStatusError(http.StatusNotFound))
 	}
 	table, err := parseClassification(body)
 	if err != nil {

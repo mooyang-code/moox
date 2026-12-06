@@ -68,15 +68,18 @@ type RateLimitPolicy struct {
 
 // WithDefaults 返回按 defaults 补齐空项的限速参数：数据源配置文件里没写的项取来源自己写死的默认值。
 // defaults 完整时结果一定通过 Validate。
+//
+// 补默认值只会把参数改得更紧：配置文件把每秒请求数调小、突发和并发留空时，补上的那两项压到每秒请求数之内，
+// 不会把运维刚收紧的限频重新放宽（配置文件自己写了的值不动，那是运维自己的决定）。
 func (p RateLimitPolicy) WithDefaults(defaults RateLimitPolicy) RateLimitPolicy {
 	if p.RequestsPerSecond <= 0 || math.IsNaN(p.RequestsPerSecond) || math.IsInf(p.RequestsPerSecond, 0) {
 		p.RequestsPerSecond = defaults.RequestsPerSecond
 	}
 	if p.Burst <= 0 {
-		p.Burst = defaults.Burst
+		p.Burst = capByRate(defaults.Burst, p.RequestsPerSecond)
 	}
 	if p.MaxConcurrent <= 0 {
-		p.MaxConcurrent = defaults.MaxConcurrent
+		p.MaxConcurrent = capByRate(defaults.MaxConcurrent, p.RequestsPerSecond)
 	}
 	if p.Cooldown <= 0 {
 		p.Cooldown = defaults.Cooldown
@@ -85,6 +88,18 @@ func (p RateLimitPolicy) WithDefaults(defaults RateLimitPolicy) RateLimitPolicy 
 		p.RequestTimeout = defaults.RequestTimeout
 	}
 	return p
+}
+
+// capByRate 把补上的突发、并发压到每秒请求数之内（向上取整，至少 1）：每秒只许 1 次请求时这两项也只能是 1。
+func capByRate(value int, requestsPerSecond float64) int {
+	ceiling := math.Ceil(requestsPerSecond)
+	if !(ceiling >= 1) { // NaN、非正数都退到 1
+		ceiling = 1
+	}
+	if float64(value) > ceiling {
+		return int(ceiling)
+	}
+	return value
 }
 
 func (p RateLimitPolicy) Validate() error {
