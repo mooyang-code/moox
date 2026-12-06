@@ -49,16 +49,18 @@ const (
 	installStart           = "start"
 	installDoctor          = "doctor"
 	installVerify          = "verify"
+	installSCFPackage      = "scf-package"
 )
 
-// updateStepKinds 是已装好系统选择 --keep（保留数据更新）时执行的步骤：
-// 去掉初始化、自动导入备份、启动空间与验收，部署顺序和安装一致。
+// updateStepKinds 是已装好系统选择 --keep（保留数据更新）时从安装步骤里留下的步骤：
+// 去掉初始化、自动导入备份、启动空间与验收，部署顺序和安装一致；开了云函数采集时 setupUpdateSteps 再在最后补上代码包检查。
 // 不跑 setup init（含 --stage storage）：不重写元数据与初始秘密；不跑 setup start：手工停用的任务保持停用，不重建云函数。
 var updateStepKinds = []string{installOperator, installFirewall, installDeploy, installReady}
 
 // setupUpdateNote 是已装好系统保留数据更新时固定的说明。
-const setupUpdateNote = "数据保留；只换二进制与配置，不重新初始化、不启动空间：手工停用的任务保持停用，组件按 moox.toml 的声明启停（setup stop 临时停掉的会被重新拉起）。新版本带来的业务空间、数据集、内置采集任务和云函数代码包不会随保留更新到位，" +
-	"在 moox.toml 里新开了云函数采集或换了云账号也不会生效，需要时再运行 setup init（只建不改）。" +
+const setupUpdateNote = "数据保留；只换二进制与配置，不重新初始化、不启动空间：手工停用的任务保持停用，组件按 moox.toml 的声明启停（setup stop 临时停掉的会被重新拉起）。" +
+	"开了云函数采集时最后检查云函数代码包：最新包不是这个版本（发布版本加提交号）就上传，Collector 按包名取最新包，函数自动换成新包。" +
+	"新版本带来的业务空间、数据集和内置采集任务不会随保留更新到位，在 moox.toml 里新开了云函数采集或换了云账号也不会生效，需要时再运行 setup init（只建不改）。" +
 	"配置每次部署都从这个版本的模板重新渲染，手工调过的值要写在 [overrides] 里才会保留"
 
 // setupInstallStep 是安装或更新的一步。Components 为空表示这台主机的全部组件。
@@ -85,10 +87,11 @@ type setupUpdateHost struct {
 	Remove  []string `json:"remove"`
 }
 
-// setupInstallState 保存一次 setup install 执行过程中产生的备份恢复与初始化摘要。
+// setupInstallState 保存一次 setup install 执行过程中产生的备份恢复、初始化与代码包检查摘要。
 type setupInstallState struct {
 	restoreBackup *setupRestoreBackupSummary
 	initSummary   *setupInitSummary
+	scfPlan       *setupSCFPlanSummary
 }
 
 // dependencyComponents 是控制机上其余组件启动前就要在的组件：Collector 等启动时要连 EventBus 与 Storage 核对元数据。
@@ -172,9 +175,14 @@ func setupDoctorStepCommand(manifest *topology.Config) string {
 	return strings.Join(commands, " && ")
 }
 
-// setupUpdateSteps 排出已装好系统保留数据更新的顺序：与安装相同的部署顺序，去掉初始化、导入备份、启动空间与验收。
+// setupUpdateSteps 排出已装好系统保留数据更新的顺序：与安装相同的部署顺序，去掉初始化、导入备份、启动空间与验收；
+// 开了云函数采集时，全部组件就绪后再检查云函数代码包（完整安装由 setup init 检查）。
 func setupUpdateSteps(manifest *topology.Config) []setupInstallStep {
-	return slices.DeleteFunc(setupInstallSteps(manifest, ""), func(step setupInstallStep) bool { return !slices.Contains(updateStepKinds, step.Kind) })
+	steps := slices.DeleteFunc(setupInstallSteps(manifest, ""), func(step setupInstallStep) bool { return !slices.Contains(updateStepKinds, step.Kind) })
+	if manifest.SCFPlan.Enabled {
+		steps = append(steps, setupInstallStep{Kind: installSCFPackage, Command: scfPackageUploadCommand(manifest)})
+	}
+	return steps
 }
 
 func setupUpdateHosts(statuses []deploy.HostStatus) []setupUpdateHost {
@@ -585,11 +593,15 @@ func executeKeepInstall(
 		} else if cleared {
 			fmt.Fprintf(cmd.ErrOrStderr(), "已清除本机备份 %s 上过期的待导入标记\n", backupPath)
 		}
-		return writeSetupJSON(cmd, map[string]any{
+		output := map[string]any{
 			"status":  "updated",
 			"mode":    "keep",
 			"seconds": time.Since(started).Round(time.Second).Seconds(),
-		})
+		}
+		if state.scfPlan != nil {
+			output["scf_plan"] = state.scfPlan
+		}
+		return writeSetupJSON(cmd, output)
 	}
 
 	// RouteIncomplete：没装完，接着装完。
@@ -776,6 +788,18 @@ func executeSetupInstallStep(cmd *cobra.Command, deps setupDeps, snapshot *setup
 		return deps.runDoctor(ctx, options.file, snapshot)
 	case installVerify:
 		return deps.verifySpace(ctx, options.file, snapshot, options.spaceID)
+	case installSCFPackage:
+		summary, err := deps.ensureSCFPlan(ctx, snapshot, options.source.root)
+		if err != nil {
+			return err
+		}
+		if state != nil {
+			state.scfPlan = summary
+		}
+		if summary != nil && summary.Status == "failed" && len(summary.Spaces) != 0 {
+			return fmt.Errorf("scf_package_failed: %s", summary.Spaces[0].Warning)
+		}
+		return nil
 	}
 	return fmt.Errorf("unknown install step %s", step.Kind)
 }

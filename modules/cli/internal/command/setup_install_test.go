@@ -91,6 +91,8 @@ type installHarness struct {
 	// restoreSecretsErr/restoreChannelsErr 控制安装自动导入密钥/告警渠道失败。
 	restoreSecretsErr  error
 	restoreChannelsErr error
+	// scfPackageWarning 不为空时代码包检查失败，内容是摘要里的警告。
+	scfPackageWarning string
 	// seedDirs 是读种子用过的目录，initSources 是完整初始化收到的源目录。
 	seedDirs, initSources []string
 	// stderr 是最近一次 run 的标准错误（进度行在这里）。
@@ -191,6 +193,15 @@ func newInstallHarness(t *testing.T) *installHarness {
 		openInitFactor: func(context.Context, *setupSnapshot) (setupInitFactor, error) { return &fakeSetupInitFactor{}, nil },
 		runDoctor:      func(context.Context, string, *setupSnapshot) error { return record("doctor") },
 		verifySpace:    func(context.Context, string, *setupSnapshot, string) error { return record("verify") },
+		ensureSCFPlan: func(context.Context, *setupSnapshot, string) (*setupSCFPlanSummary, error) {
+			if err := record("scf-package"); err != nil {
+				return nil, err
+			}
+			if h.scfPackageWarning != "" {
+				return &setupSCFPlanSummary{Enabled: true, Status: "failed", Spaces: []setupSCFPlanSpaceResult{{SpaceID: "crypto", Action: "failed", Warning: h.scfPackageWarning}}}, nil
+			}
+			return &setupSCFPlanSummary{Enabled: true, Status: "ready", Spaces: []setupSCFPlanSpaceResult{{SpaceID: "crypto", Action: "uploaded", Version: "v0.0.7-1d303518"}}}, nil
+		},
 		markInstallComplete: func(_ context.Context, _ *setupSnapshot, _ string) error {
 			if err := record("mark-complete"); err != nil {
 				return err
@@ -637,6 +648,38 @@ func TestSetupInstallInstalledKeepUpdatesWithoutSpaceIDOrInit(t *testing.T) {
 	_, err = h.run("install", "--keep", "--yes")
 	require.ErrorContains(t, err, "manual_steps_required")
 	require.Empty(t, h.calls)
+}
+
+// 开了云函数采集时，保留更新在全部组件就绪之后最后检查云函数代码包（最新包不是这个版本就上传）；
+// 检查失败时报错，并给出单独上传这个版本的命令。
+func TestSetupInstallInstalledKeepChecksSCFPackageLast(t *testing.T) {
+	h := newInstallHarness(t)
+	h.markInstalled()
+	h.snapshot.Manifest.SCFPlan.Enabled = true
+
+	out, err := h.run("install")
+	require.NoError(t, err)
+	keep := parsePreview(t, out)["options"].(map[string]any)["keep"].(map[string]any)
+	steps := keep["steps"].([]any)
+	last := steps[len(steps)-1].(map[string]any)
+	require.Equal(t, installSCFPackage, last["kind"])
+	require.Equal(t, scfPackageUploadCommand(h.snapshot.Manifest), last["command"])
+	require.True(t, strings.HasPrefix(last["command"].(string), "moox-cli collector function upload --package-name moox-collector-plan --version "))
+
+	h.calls = nil
+	out, err = h.run("install", "--keep", "--yes")
+	require.NoError(t, err)
+	require.Contains(t, out, `"scf_plan"`)
+	progress := slices.DeleteFunc(strings.Split(strings.TrimSpace(h.stderr), "\n"), func(line string) bool { return !strings.HasPrefix(line, "[") })
+	require.Len(t, progress, 9)
+	require.Equal(t, "scf-package", h.calls[len(h.calls)-1], "代码包检查排在最后")
+	require.Less(t, slices.Index(h.calls, "ready:control"), slices.Index(h.calls, "scf-package"), "新 Collector 就绪之后才换代码包")
+
+	h.calls, h.scfPackageWarning = nil, "build or upload code package failed: boom"
+	_, err = h.run("install", "--keep", "--yes")
+	require.ErrorContains(t, err, "install_step_failed")
+	require.ErrorContains(t, err, "scf_package_failed: build or upload code package failed: boom")
+	require.ErrorContains(t, err, "moox-cli collector function upload --package-name moox-collector-plan")
 }
 
 // 全部覆盖（--wipe）：校验摘要、先自动备份并打待导入标记、清空全部主机与操作员身份、全新安装、在就绪后且完整初始化前自动导入并清标记。
