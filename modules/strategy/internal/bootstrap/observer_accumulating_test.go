@@ -43,8 +43,8 @@ func hasLabel(labels []*dto.LabelPair, name, value string) bool {
 	return false
 }
 
-// 数据积累期（历史不足，以及第一个 ok 之前的“本期没有可用的市场”）：数据集记 partial，不计模块失败；
-// 超过积累期上限仍然不足就是真问题，回到 incomplete 并计模块失败；出现 ok 后重新计时；与积累无关的跳过原因不受影响。
+// 数据积累期（历史不足，以及第一个 ok 之前的“本期没有可用的市场”）：数据集记 partial；
+// 超过积累期上限仍然不足就是真问题，回到 incomplete；出现 ok 后重新计时；与积累无关的跳过原因不受影响。
 func TestObserverTreatsHistoryAccumulationAsPartialWithinTheLimit(t *testing.T) {
 	repo := openStore(t)
 	seedEnabled(t, repo, "i1", nil, resolvedJSON)
@@ -62,8 +62,6 @@ func TestObserverTreatsHistoryAccumulationAsPartialWithinTheLimit(t *testing.T) 
 	observer.ObservePeriod(context.Background(), instance, "1h", barEnd.Add(time.Hour).Add(-time.Hour), barEnd.Add(time.Hour), store.StatusSkipped, upstream.SkipMarketFailed)
 	require.EqualValues(t, 2, counterByLabel(t, registry, "moox_strategy_dataset_runs_total", "partial"))
 	require.Zero(t, counterByLabel(t, registry, "moox_strategy_dataset_runs_total", "incomplete"))
-	require.Zero(t, counterByLabel(t, registry, "moox_strategy_runs_total", "error"), "积累中不计模块失败")
-	require.EqualValues(t, 2, counterByLabel(t, registry, "moox_strategy_runs_total", "success"), "积累中模块在正常处理事件，记成功，健康检查才不会因长时间没有成功而过期")
 
 	now = now.Add(minAccumulationLimit)
 	observer.ObservePeriod(context.Background(), instance, "1h", barEnd.Add(2*time.Hour).Add(-time.Hour), barEnd.Add(2*time.Hour), store.StatusSkipped, "history_insufficient")
@@ -72,7 +70,6 @@ func TestObserverTreatsHistoryAccumulationAsPartialWithinTheLimit(t *testing.T) 
 	now = now.Add(2 * time.Hour)
 	observer.ObservePeriod(context.Background(), instance, "1h", barEnd.Add(3*time.Hour).Add(-time.Hour), barEnd.Add(3*time.Hour), store.StatusSkipped, "history_insufficient")
 	require.EqualValues(t, 1, counterByLabel(t, registry, "moox_strategy_dataset_runs_total", "incomplete"), "超过上限不再是积累")
-	require.EqualValues(t, 1, counterByLabel(t, registry, "moox_strategy_runs_total", "error"), "回到模块失败")
 
 	observer.ObservePeriod(context.Background(), instance, "1h", barEnd.Add(4*time.Hour).Add(-time.Hour), barEnd.Add(4*time.Hour), store.StatusOK, "")
 	require.Empty(t, observer.accumulatingSince, "ok 之后清除计时")

@@ -32,8 +32,8 @@ func TestMetricReportIngestAcceptsUnregisteredReportsWithoutBypassingValidation(
 	now := time.Now().UTC()
 	err = manager.Repositories().Topology.Reconcile(t.Context(), domain.TopologySnapshot{Catalog: catalog, ObservedAt: now})
 	require.NoError(t, err)
-	ingest := metricReportIngest(messages, nil, nil, true)
-	raw := []byte("# TYPE moox_collector_runs_total gauge\nmoox_collector_runs_total 1\n")
+	ingest := metricReportIngest(messages, nil, true)
+	raw := []byte("# TYPE moox_collector_dataset_info gauge\nmoox_collector_dataset_info{space_id=\"crypto\",dataset_id=\"dataset_kline_1m\",freq=\"1m\",name=\"\xe7\x8e\xb0\xe8\xb4\xa7\xe5\x88\x86\xe9\x92\x9fK\xe7\xba\xbf\"} 1\n")
 	sum := sha256.Sum256(raw)
 	report := &metricspb.MetricReport{
 		ServiceName: "collector", InstanceId: "collector@control", NodeId: "control", BootId: "boot-1", Sequence: 1,
@@ -42,7 +42,7 @@ func TestMetricReportIngestAcceptsUnregisteredReportsWithoutBypassingValidation(
 	}
 	require.NoError(t, ingest(t.Context(), report))
 	require.NoError(t, ingest(t.Context(), report))
-	series, _, err := query.Catalog().ListSeries(t.Context(), "collector", "moox_collector_runs_total", "", 0, 10)
+	series, _, err := query.Catalog().ListSeries(t.Context(), "collector", "moox_collector_dataset_info", "", 0, 10)
 	require.NoError(t, err)
 	require.Len(t, series, 1, "网关重发同一份上报保持幂等")
 	require.Equal(t, monmetrics.ReportMessageID("boot-1", 1), series[0].MessageID)
@@ -65,7 +65,7 @@ func TestMetricReportIngestAcceptsUnregisteredReportsWithoutBypassingValidation(
 	require.Len(t, rows, 1, "不合法的上报不入库，连上报方心跳也不记")
 
 	// 没有启用服务指标时收下即丢弃。
-	require.NoError(t, metricReportIngest(nil, nil, nil, false)(t.Context(), anonymous))
+	require.NoError(t, metricReportIngest(nil, nil, false)(t.Context(), anonymous))
 }
 
 func TestMetricReportIngestCountsFilteredSamplesAndRejectReasons(t *testing.T) {
@@ -75,14 +75,14 @@ func TestMetricReportIngestCountsFilteredSamplesAndRejectReasons(t *testing.T) {
 	require.NoError(t, manager.ApplySchema(schema.SQL()))
 	messages, err := store.WithDatabase(manager, monmetrics.NewMetricMessageStore)
 	require.NoError(t, err)
-	ingest := metricReportIngest(messages, nil, &Runtime{}, true)
+	ingest := metricReportIngest(messages, &Runtime{}, true)
 	snapshot := func(raw string) *metricspb.MetricSnapshot {
 		sum := sha256.Sum256([]byte(raw))
 		return &metricspb.MetricSnapshot{SchemaVersion: 1, Format: metricspb.ExpositionFormat_EXPOSITION_FORMAT_PROMETHEUS_TEXT,
 			Data: []byte(raw), DataSha256: sum[:], SampleCount: 2}
 	}
 	// 一个在白名单里、一个不在：后者按白名单过滤并计数。
-	raw := "# TYPE moox_collector_runs_total gauge\nmoox_collector_runs_total 1\n# TYPE not_a_health_metric gauge\nnot_a_health_metric 5\n"
+	raw := "# TYPE moox_collector_dataset_info gauge\nmoox_collector_dataset_info{space_id=\"crypto\",dataset_id=\"dataset_kline_1m\",freq=\"1m\",name=\"k\"} 1\n# TYPE not_a_health_metric gauge\nnot_a_health_metric 5\n"
 	before := counterValue(t, "moox_monitor_metrics_samples_filtered_total", map[string]string{"service": "filter-svc"})
 	good := &metricspb.MetricReport{ServiceName: "filter-svc", InstanceId: "filter-svc@node", NodeId: "node", BootId: "boot", Snapshot: snapshot(raw)}
 	require.NoError(t, ingest(t.Context(), good))
