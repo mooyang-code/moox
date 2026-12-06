@@ -594,3 +594,50 @@ func TestPrimaryIsSkippedAfterConsecutiveFailures(t *testing.T) {
 		})
 	}
 }
+
+// 整批都是北交所：不下载约 0.6 MB 的巨潮股票对照表（补采是一块一只标的，否则每块都白下一次）。
+// 万一还是有沪深股票问到这儿，照“没取到对照表”走新浪备源，不能当成“对照表里查不到”静默留空。
+func TestPrepareBatchSkipsMappingWhenNoShenzhenShanghaiSubject(t *testing.T) {
+	sinaPage := loadFixture(t, "sina_bulletin_600519.html")
+	var mappings, queries, sinaPages atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/new/data/szse_stock.json":
+			mappings.Add(1)
+			_, _ = w.Write(loadFixture(t, "cninfo_szse_stock.json"))
+		case "/new/hisAnnouncement/query":
+			queries.Add(1)
+			w.WriteHeader(http.StatusBadGateway)
+		case "/corp/go.php/vCB_AllBulletin/stockid/600519.phtml":
+			sinaPages.Add(1)
+			_, _ = w.Write(sinaPage)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	p := New(Config{CNINFOBaseURL: srv.URL, SinaBaseURL: srv.URL})
+	p.PrepareBatch(context.Background(), []string{"830799.XBSE", "920992.XBSE"})
+	require.Equal(t, int32(0), mappings.Load(), "整批没有沪深股票就不该下载对照表")
+
+	// 北交所标的本来就没有这些字段：留空、不报错、不请求。
+	got, err := p.FetchFields(context.Background(), marketdata.FieldRequest{
+		SubjectID: "830799.XBSE", Frequency: "1d",
+		Start: time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC), End: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
+	})
+	require.NoError(t, err)
+	require.Nil(t, got)
+	require.Equal(t, int32(0), mappings.Load()+queries.Load()+sinaPages.Load())
+
+	// 掺进来的沪深股票：没有对照表就直接走新浪备源，公告数照常写出。
+	got, err = p.FetchFields(context.Background(), marketdata.FieldRequest{
+		SubjectID: "600519.XSHG", Frequency: "1d",
+		Start: time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC), End: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
+	})
+	require.NoError(t, err)
+	require.Positive(t, got[time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)][FieldNoticeCount].Int, "备源的公告数照常写出")
+	require.Equal(t, int32(0), mappings.Load(), "补取对照表也不该发生")
+	require.Equal(t, int32(0), queries.Load(), "没有对照表就不该去问巨潮查询接口")
+	require.Equal(t, int32(1), sinaPages.Load())
+}
