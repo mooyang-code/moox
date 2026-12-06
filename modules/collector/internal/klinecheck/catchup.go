@@ -36,8 +36,9 @@ func (s CatchupState) CaughtUp() bool {
 const minCatchupWindow = time.Minute
 
 // Catchup 评估空间在 [since, to) 内的补采进度：检查缺口，有缺口且没有未结束的追赶作业时提交一个 catchup 作业。
-// to 是**固定的追赶目标**（恢复开始的时刻）：恢复模式下实时采集仍然关闭，如果目标跟着当前时间走，
-// 补采的速度赶不上缺口增长的速度（每个标的至少一个分块，一个作业要跑十几分钟，这期间又多出新的缺口），永远追不平。
+// to 是**固定的追赶目标**（恢复开始的时刻 T0）：目标跟着当前时间走的话，补采的速度赶不上缺口增长的速度
+// （每个标的至少一个分块，一个作业要跑十几分钟，这期间又多出新的缺口），永远追不平；T0 之后的根由恢复阶段
+// 照常运行的实时采集写入，漏掉的由自动补采的巡检兜底，不用追赶来管。
 // to 为零表示取当前时间。整段 [since, to) 超过检查上限（MaxCheckPoints）或缺口数被截断时，
 // 在本函数内用游标切分为不超限的子窗口依次检查，跳过已无缺口的子窗口，最终追平全区间。
 func (b *Backfiller) Catchup(ctx context.Context, spaceID string, since, to time.Time) (CatchupState, error) {

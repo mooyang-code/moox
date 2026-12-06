@@ -352,7 +352,7 @@ func TestEveryConsoleMethodHasACommandOrAReason(t *testing.T) {
 	}
 }
 
-// 只有 moox-cli 能调用的方法登记的命令要存在；批 2 搬进 CollectMgr 的 12 个云账号、代码包、云函数方法每个都要有命令或说明原因。
+// 只有 moox-cli 能调用的方法登记的命令要存在；CollectMgr 里的 7 个代码包、云函数方法每个都要有命令或说明原因。
 func TestCollectorCloudMethodsHaveACommandOrAReason(t *testing.T) {
 	mountCommands(rootCmd)
 	catalog, err := servicecatalog.LoadEmbedded()
@@ -383,7 +383,6 @@ func TestCollectorCloudMethodsHaveACommandOrAReason(t *testing.T) {
 		covered[spec.key()] = strings.Join(spec.Path, " ")
 	}
 	for _, method := range []string{
-		"ListCloudRegions",
 		"InitPackageUpload", "CompletePackageUpload", "ListFunctionPackages", "DeleteFunctionPackage",
 		"ListCloudFunctions", "DeleteCloudFunctions", "ProbeFunctionEgress",
 	} {
