@@ -22,7 +22,9 @@ func definitionProto(value store.Definition) *strategypb.Strategy {
 	return &strategypb.Strategy{StrategyId: value.StrategyID, Name: value.Name, DslYaml: value.DSLYaml, DslHash: value.DSLHash, CreatedAt: millis(value.CreatedAt), UpdatedAt: millis(value.UpdatedAt)}
 }
 
-func instanceProto(value store.Instance) *strategypb.StrategyInstance {
+// baseInstanceProto 只做字段搬运，不填 pending_reason（要靠 Service 才能判断）：
+// 返回实例的接口都走 Service.instanceProto，免得新接口漏填。
+func baseInstanceProto(value store.Instance) *strategypb.StrategyInstance {
 	return &strategypb.StrategyInstance{
 		InstanceId: value.InstanceID, StrategyId: value.StrategyID, StrategyName: value.StrategyName, SpaceId: value.SpaceID, FactorTasks: value.FactorTasks,
 		LogicalAccountId: dereference(value.LogicalAccountID), Enabled: value.Enabled, SessionId: dereference(value.SessionID),

@@ -140,18 +140,15 @@ func TestCollectorFunctionProbeSummarisesDistinctEgressIPs(t *testing.T) {
 	assert.Equal(t, []any{"a", "b"}, body["names"])
 }
 
-// 云账号与代码包命令都是全局规格命令：删除默认只预览，均不携带 space_id。
-func TestCollectorAccountAndPackageCommandsPreviewDeletes(t *testing.T) {
+// 代码包命令是全局规格命令：删除默认只预览，不携带 space_id。
+func TestCollectorPackageCommandsPreviewDeletes(t *testing.T) {
 	gateway := &rpcFakeGateway{response: `{"ret_info":{"code":0}}`}
 	useRPCGateway(t, gateway)
 	specs := map[string]rpcSpec{}
 	for _, spec := range allRPCSpecs() {
 		specs[spec.key()] = spec
 	}
-	stdout, _, err := runSpecCommand(t, specs[collectMgr+"/DeleteCloudAccount"], "--account-id", "old-account")
-	require.NoError(t, err)
-	assert.Equal(t, "old-account", parsePreview(t, stdout)["request"].(map[string]any)["account_id"])
-	stdout, _, err = runSpecCommand(t, specs[collectMgr+"/DeleteFunctionPackage"], "--package-id", "pkg-1")
+	stdout, _, err := runSpecCommand(t, specs[collectMgr+"/DeleteFunctionPackage"], "--package-id", "pkg-1")
 	require.NoError(t, err)
 	deleteReq := parsePreview(t, stdout)["request"].(map[string]any)
 	assert.Equal(t, "pkg-1", deleteReq["package_id"])
@@ -163,5 +160,4 @@ func TestCollectorAccountAndPackageCommandsPreviewDeletes(t *testing.T) {
 	var body map[string]any
 	require.NoError(t, json.Unmarshal(gateway.bodies["ListFunctionPackages"], &body))
 	assert.NotContains(t, body, "space_id")
-	assert.Contains(t, specs[collectMgr+"/DeleteCloudAccount"].Short, "collector function inspect", "删账号的说明里写明旧账号下的函数怎么处理")
 }

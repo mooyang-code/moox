@@ -149,9 +149,18 @@ control = ["admin", "monitor", "eventbus"]
 	return path
 }
 
+// controlScan 返回只读检测控制机的假实现：installComplete 表示控制机有完成标记（已装好）。
+func controlScan(t *testing.T, installComplete bool) func(context.Context, *setupSnapshot, deployscan.Options) ([]deployscan.HostReport, error) {
+	return func(_ context.Context, _ *setupSnapshot, opts deployscan.Options) ([]deployscan.HostReport, error) {
+		assert.Equal(t, "control", opts.Host, "手动备份只检测控制机")
+		return []deployscan.HostReport{{Host: "control", Installed: true, InstallComplete: installComplete}}, nil
+	}
+}
+
+// runSetupBackupCommand 在控制机已装好的前提下运行 setup backup。
 func runSetupBackupCommand(t *testing.T, args ...string) (string, error) {
 	t.Helper()
-	stdout, _, err := runSetupBackupCommandWithDeps(t, setupDeps{}, args...)
+	stdout, _, err := runSetupBackupCommandWithDeps(t, setupDeps{scanDeployment: controlScan(t, true)}, args...)
 	return stdout, err
 }
 
@@ -282,25 +291,10 @@ func TestSetupBackupVerifyReadsBackAndCallsImportSecretsWithoutOverwrite(t *test
 	assert.NotContains(t, err.Error(), "秘密密钥名称")
 }
 
-func TestSetupBackupRefusesOverwriteWhenPendingImport(t *testing.T) {
+// 控制机不是装好的状态（没装完）或确认不了状态时，手动 setup backup 一律拒绝：不连网关，不动本机已有备份，也不新建备份。
+func TestSetupBackupRefusesUnlessControlInstalled(t *testing.T) {
 	restoreKeys := configcrypt.SetDefaultForTest(&configcrypt.MemoryStore{})
 	t.Cleanup(restoreKeys)
-
-	manifest := writeTestSetupManifest(t)
-	backupPath := topology.BackupPathFor(manifest)
-	creds, err := setupbackup.DeriveCredentials(configcrypt.Default(), true)
-	require.NoError(t, err)
-	defer creds.Clear()
-
-	raw, err := setupbackup.Seal(`{"format":"moox.secrets/v1","ciphertext":"GOOD"}`, 3, []setupbackup.Channel{
-		{ChannelType: "feishu", WebhookURL: "https://open.feishu.cn/hook/good", Secret: "s"},
-	}, creds, time.Date(2026, 11, 28, 1, 0, 0, 0, time.UTC))
-	require.NoError(t, err)
-	require.NoError(t, setupbackup.WriteAtomic(backupPath, raw))
-	_, _, err = setupbackup.MarkPendingImport(backupPath)
-	require.NoError(t, err)
-	pendingRaw, err := os.ReadFile(backupPath)
-	require.NoError(t, err)
 
 	called := false
 	previous := openCommandGateway
@@ -309,36 +303,42 @@ func TestSetupBackupRefusesOverwriteWhenPendingImport(t *testing.T) {
 		return &fakeBackupGateway{}, nil
 	}
 	t.Cleanup(func() { openCommandGateway = previous })
-
-	// 1. 系统未完成安装（incomplete）时，待导入备份仍然有效，必须拒绝覆盖且不连网关。
-	incompleteDeps := setupDeps{
-		scanDeployment: func(_ context.Context, _ *setupSnapshot, opts deployscan.Options) ([]deployscan.HostReport, error) {
-			assert.Equal(t, "control", opts.Host)
-			return []deployscan.HostReport{{Host: "control", Installed: true, InstallComplete: false}}, nil
-		},
+	unreachable := func(context.Context, *setupSnapshot, deployscan.Options) ([]deployscan.HostReport, error) {
+		return nil, errors.New("ssh unreachable")
 	}
-	_, _, err = runSetupBackupCommandWithDeps(t, incompleteDeps, "--file", manifest)
-	require.ErrorIs(t, err, setupbackup.ErrPendingImport)
-	assert.False(t, called, "有效待导入备份时手动 backup 应直接拒绝、不连接网关")
 
-	// 2. 无法连接控制机确认状态时同样保守拒绝，不覆盖已有待导入备份。
-	unreachableDeps := setupDeps{
-		scanDeployment: func(context.Context, *setupSnapshot, deployscan.Options) ([]deployscan.HostReport, error) {
-			return nil, errors.New("ssh unreachable")
-		},
-	}
-	_, _, err = runSetupBackupCommandWithDeps(t, unreachableDeps, "--file", manifest)
-	require.ErrorIs(t, err, setupbackup.ErrPendingImport)
-	require.ErrorContains(t, err, "无法确认控制机安装完成状态")
-	assert.False(t, called)
+	// 1. 本机没有备份：没装完与连不上控制机都拒绝，也不新建备份文件。
+	manifest := writeTestSetupManifest(t)
+	backupPath := topology.BackupPathFor(manifest)
+	_, _, err := runSetupBackupCommandWithDeps(t, setupDeps{scanDeployment: controlScan(t, false)}, "--file", manifest)
+	require.ErrorContains(t, err, "backup_not_installed")
+	require.ErrorContains(t, err, "不是装好的状态（incomplete）")
+	_, _, err = runSetupBackupCommandWithDeps(t, setupDeps{scanDeployment: unreachable}, "--file", manifest)
+	require.ErrorContains(t, err, "backup_not_installed")
+	require.ErrorContains(t, err, "ssh unreachable")
+	require.NoFileExists(t, backupPath)
 
+	// 2. 本机已有完好备份：同样拒绝，原文件一个字节都不变。
+	creds, err := setupbackup.DeriveCredentials(configcrypt.Default(), true)
+	require.NoError(t, err)
+	defer creds.Clear()
+	raw, err := setupbackup.Seal(`{"format":"moox.secrets/v1","ciphertext":"GOOD"}`, 3, []setupbackup.Channel{
+		{ChannelType: "feishu", WebhookURL: "https://open.feishu.cn/hook/good", Secret: "s"},
+	}, creds, time.Date(2026, 11, 28, 1, 0, 0, 0, time.UTC))
+	require.NoError(t, err)
+	require.NoError(t, setupbackup.WriteAtomic(backupPath, raw))
+	_, _, err = runSetupBackupCommandWithDeps(t, setupDeps{scanDeployment: controlScan(t, false)}, "--file", manifest)
+	require.ErrorContains(t, err, "backup_not_installed")
+	_, _, err = runSetupBackupCommandWithDeps(t, setupDeps{scanDeployment: unreachable}, "--file", manifest)
+	require.ErrorContains(t, err, "backup_not_installed")
 	after, err := os.ReadFile(backupPath)
 	require.NoError(t, err)
-	assert.Equal(t, pendingRaw, after, "原待导入备份必须毫发无损")
+	assert.Equal(t, raw, after, "拒绝时原备份必须毫发无损")
+	assert.False(t, called, "拒绝时不连网关")
 }
 
-// 控制机完成标记仍在（已装好）时，本机残留的“待导入”标记按定义已过期，手动 setup backup 直接重新导出并覆盖。
-func TestSetupBackupOverwritesStalePendingImportWhenInstalled(t *testing.T) {
+// 控制机是装好的状态时，手动 setup backup 重新导出并覆盖本机已有备份。
+func TestSetupBackupOverwritesExistingBackupWhenInstalled(t *testing.T) {
 	restoreKeys := configcrypt.SetDefaultForTest(&configcrypt.MemoryStore{})
 	t.Cleanup(restoreKeys)
 
@@ -348,11 +348,9 @@ func TestSetupBackupOverwritesStalePendingImportWhenInstalled(t *testing.T) {
 	require.NoError(t, err)
 	defer creds.Clear()
 
-	staleRaw, err := setupbackup.Seal(`{"format":"moox.secrets/v1","ciphertext":"STALE"}`, 1, nil, creds, time.Date(2026, 11, 27, 1, 0, 0, 0, time.UTC))
+	oldRaw, err := setupbackup.Seal(`{"format":"moox.secrets/v1","ciphertext":"OLD"}`, 1, nil, creds, time.Date(2026, 11, 27, 1, 0, 0, 0, time.UTC))
 	require.NoError(t, err)
-	require.NoError(t, setupbackup.WriteAtomic(backupPath, staleRaw))
-	_, _, err = setupbackup.MarkPendingImport(backupPath)
-	require.NoError(t, err)
+	require.NoError(t, setupbackup.WriteAtomic(backupPath, oldRaw))
 
 	gateway := &fakeBackupGateway{
 		bundle:      `{"format":"moox.secrets/v1","ciphertext":"FRESH-BUNDLE"}`,
@@ -365,15 +363,8 @@ func TestSetupBackupOverwritesStalePendingImportWhenInstalled(t *testing.T) {
 	openCommandGateway = func(context.Context, string, *topology.Config) (commandGateway, error) { return gateway, nil }
 	t.Cleanup(func() { openCommandGateway = previous })
 
-	installedDeps := setupDeps{
-		scanDeployment: func(_ context.Context, _ *setupSnapshot, opts deployscan.Options) ([]deployscan.HostReport, error) {
-			assert.Equal(t, "control", opts.Host)
-			return []deployscan.HostReport{{Host: "control", Installed: true, InstallComplete: true}}, nil
-		},
-	}
-	stdout, stderr, err := runSetupBackupCommandWithDeps(t, installedDeps, "--file", manifest)
+	stdout, err := runSetupBackupCommand(t, "--file", manifest)
 	require.NoError(t, err)
-	assert.Contains(t, stderr, "已过期")
 	assert.True(t, gateway.closed)
 
 	var out setupBackupOutput
@@ -384,18 +375,15 @@ func TestSetupBackupOverwritesStalePendingImportWhenInstalled(t *testing.T) {
 	meta, exists, err := setupbackup.ReadMetadata(backupPath)
 	require.NoError(t, err)
 	require.True(t, exists)
-	assert.False(t, meta.PendingImport, "覆盖后的新备份不再带待导入标记")
 	assert.Equal(t, 4, meta.Secrets.Count)
 	assert.Equal(t, 1, meta.NotificationChannels.Count)
 }
 
-func TestCountBackupItemsExcludesEnvironmentBoundSecrets(t *testing.T) {
+func TestCountBackupItemsCountsListedSecretsAndChannels(t *testing.T) {
 	gateway := &fakeBackupGateway{
 		listSecrets: []*adminpb.Secret{
 			{SecretId: "tencent-default", Category: "cloud", Provider: "tencent"},
 			{SecretId: "exchange-binance-production-main", Category: "exchange", Provider: "binance"},
-			{SecretId: "moox:ssh-host:control", Category: "ssh", Provider: "host"},
-			{SecretId: "eb-token-1", Category: "eventbus", Provider: "moox_eventbus"},
 		},
 		listChannels: []*monitorpb.NotificationChannel{
 			{ChannelId: "c1", ChannelType: "wecom", WebhookUrl: "https://example.com/1"},
@@ -407,7 +395,8 @@ func TestCountBackupItemsExcludesEnvironmentBoundSecrets(t *testing.T) {
 	assert.Equal(t, 1, channels)
 }
 
-func TestImportBackupSecretsAndChannelsSplitAndClearPendingFlagAtEnd(t *testing.T) {
+// 导入分两步：先密钥、后告警渠道；导入只读备份文件，失败可重跑，文件始终不变。
+func TestImportBackupSecretsAndChannelsSplitAndLeaveFileUnchanged(t *testing.T) {
 	restoreKeys := configcrypt.SetDefaultForTest(&configcrypt.MemoryStore{})
 	t.Cleanup(restoreKeys)
 
@@ -423,10 +412,14 @@ func TestImportBackupSecretsAndChannelsSplitAndClearPendingFlagAtEnd(t *testing.
 	}, creds, time.Date(2026, 11, 28, 2, 0, 0, 0, time.UTC))
 	require.NoError(t, err)
 	require.NoError(t, setupbackup.WriteAtomic(backupPath, raw))
-	_, _, err = setupbackup.MarkPendingImport(backupPath)
-	require.NoError(t, err)
+	requireBackupUnchanged := func() {
+		t.Helper()
+		after, err := os.ReadFile(backupPath)
+		require.NoError(t, err)
+		require.Equal(t, raw, after, "导入不改备份文件")
+	}
 
-	// 1. 控制机 Admin 就绪后先按 overwrite=true 覆盖导入密钥；不清除 pending_import 标记，且重跑幂等。
+	// 1. 新装与 --wipe 重装：控制机 Admin 就绪后按 overwrite=true 覆盖导入密钥。
 	secretsGateway := &fakeBackupGateway{
 		importRsp: &adminpb.ImportSecretsRsp{
 			RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS},
@@ -434,56 +427,49 @@ func TestImportBackupSecretsAndChannelsSplitAndClearPendingFlagAtEnd(t *testing.
 			Updated: 0,
 		},
 	}
-	secretsSummary, err := importBackupSecrets(context.Background(), secretsGateway, backupPath)
+	secretsSummary, err := importBackupSecrets(context.Background(), secretsGateway, backupPath, true)
 	require.NoError(t, err)
 	assert.True(t, secretsGateway.importCalled)
-	assert.True(t, secretsGateway.importOverwrite, "重装自动导入密钥必须覆盖已有初始密钥")
+	assert.True(t, secretsGateway.importOverwrite, "新装与重装导入密钥要覆盖部署时生成的初始值")
 	assert.Equal(t, creds.Passphrase(), secretsGateway.importPassphrase)
 	assert.False(t, secretsGateway.importChannelsCalled, "密钥导入阶段不得请求 Monitor 导入告警渠道")
 	assert.Equal(t, "secrets_imported", secretsSummary.Status)
 	assert.EqualValues(t, 2, secretsSummary.SecretsCreated)
+	requireBackupUnchanged()
 
-	meta, exists, err := setupbackup.ReadMetadata(backupPath)
-	require.NoError(t, err)
-	require.True(t, exists)
-	assert.True(t, meta.PendingImport, "仅导入密钥后必须保留 pending_import 标记，直到告警渠道也导入完成")
-
-	// 重跑密钥导入（如中途失败后 --keep 续装）照常覆盖成功且仍保留 pending_import。
-	rerunGateway := &fakeBackupGateway{
+	// 续装（中途失败后 --keep）按 overwrite=false 只补缺：管理台里已有的密钥保持不变。
+	resumeGateway := &fakeBackupGateway{
 		importRsp: &adminpb.ImportSecretsRsp{
 			RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS},
 			Created: 0,
-			Updated: 2,
+			Skipped: []string{"binance", "okx"},
 		},
 	}
-	rerunSummary, err := importBackupSecrets(context.Background(), rerunGateway, backupPath)
+	resumeSummary, err := importBackupSecrets(context.Background(), resumeGateway, backupPath, false)
 	require.NoError(t, err)
-	assert.True(t, rerunGateway.importOverwrite)
-	assert.EqualValues(t, 2, rerunSummary.SecretsUpdated)
-	meta, exists, err = setupbackup.ReadMetadata(backupPath)
-	require.NoError(t, err)
-	require.True(t, exists && meta.PendingImport)
+	assert.True(t, resumeGateway.importCalled)
+	assert.False(t, resumeGateway.importOverwrite, "续装不得覆盖用户在管理台改过的密钥")
+	assert.Equal(t, 2, resumeSummary.SecretsSkipped)
+	assert.Contains(t, resumeSummary.Note, "新建 0、覆盖 0、保留已有 2")
 
-	// 2. 告警渠道导入失败时不能清掉 pending_import，以便重跑继续恢复。
+	// 2. 告警渠道导入失败时报错，重跑继续恢复。
 	failingGateway := &fakeBackupGateway{
 		importChannelsErr: errors.New("monitor unreachable"),
 	}
-	_, err = importBackupChannels(context.Background(), failingGateway, backupPath)
+	_, err = importBackupChannels(context.Background(), failingGateway, backupPath, true)
 	require.ErrorContains(t, err, "导入告警渠道备份失败")
-	meta, exists, err = setupbackup.ReadMetadata(backupPath)
-	require.NoError(t, err)
-	require.True(t, exists)
-	assert.True(t, meta.PendingImport, "告警渠道导入未成功时必须保留 pending_import 标记")
+	requireBackupUnchanged()
 
-	// 3. 告警渠道导入成功：按 ImportNotificationChannels 导入，并清除 pending_import 标记、记录 imported_at。
+	// 3. 告警渠道导入成功：新装与重装整批交给 ImportNotificationChannels 按地址覆盖，不先查已有渠道。
 	channelsGateway := &fakeBackupGateway{
+		channelErr: errors.New("覆盖导入不该查询已有渠道"),
 		importChannelsRsp: &monitorpb.ImportNotificationChannelsRsp{
 			RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS},
 			Created: 1,
 			Updated: 1,
 		},
 	}
-	channelsSummary, err := importBackupChannels(context.Background(), channelsGateway, backupPath)
+	channelsSummary, err := importBackupChannels(context.Background(), channelsGateway, backupPath, true)
 	require.NoError(t, err)
 	assert.False(t, channelsGateway.importCalled)
 	assert.True(t, channelsGateway.importChannelsCalled)
@@ -496,17 +482,89 @@ func TestImportBackupSecretsAndChannelsSplitAndClearPendingFlagAtEnd(t *testing.
 	assert.Equal(t, "imported", channelsSummary.Status)
 	assert.EqualValues(t, 1, channelsSummary.ChannelsCreated)
 	assert.EqualValues(t, 1, channelsSummary.ChannelsUpdated)
-	assert.NotEmpty(t, channelsSummary.ImportedAt)
 
-	merged := mergeRestoreBackupSummary(rerunSummary, channelsSummary)
+	merged := mergeRestoreBackupSummary(secretsSummary, channelsSummary)
 	assert.Equal(t, "imported", merged.Status)
-	assert.EqualValues(t, 2, merged.SecretsUpdated)
+	assert.EqualValues(t, 2, merged.SecretsCreated)
 	assert.EqualValues(t, 1, merged.ChannelsCreated)
 	assert.EqualValues(t, 1, merged.ChannelsUpdated)
+	assert.Equal(t, "已自动从备份恢复密钥（新建 2、覆盖 0、保留已有 0）与告警渠道（新建 1、覆盖 1、保留已有 0）", merged.Note)
+	requireBackupUnchanged()
 
-	meta, exists, err = setupbackup.ReadMetadata(backupPath)
+	// 4. 续装只补缺：Monitor 里已有的地址（用户可能改过用途或密钥）跳过，只导入缺的。
+	resumeChannels := &fakeBackupGateway{
+		listChannels: []*monitorpb.NotificationChannel{{ChannelId: "new-id", ChannelType: "feishu", WebhookUrl: "https://open.feishu.cn/hook/abc", Purpose: "all"}},
+		importChannelsRsp: &monitorpb.ImportNotificationChannelsRsp{
+			RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS},
+			Created: 1,
+		},
+	}
+	resumeChannelsSummary, err := importBackupChannels(context.Background(), resumeChannels, backupPath, false)
 	require.NoError(t, err)
-	require.True(t, exists)
-	assert.False(t, meta.PendingImport, "两部分都导入成功后应清除 pending_import 标记")
-	assert.NotEmpty(t, meta.ImportedAt)
+	require.Len(t, resumeChannels.importedChannels, 1)
+	assert.Equal(t, "https://qyapi.weixin.qq.com/hook/def", resumeChannels.importedChannels[0].GetWebhookUrl())
+	assert.EqualValues(t, 1, resumeChannelsSummary.ChannelsCreated)
+	assert.Equal(t, 1, resumeChannelsSummary.ChannelsSkipped)
+	merged = mergeRestoreBackupSummary(resumeSummary, resumeChannelsSummary)
+	assert.Equal(t, "已自动从备份恢复密钥（新建 0、覆盖 0、保留已有 2）与告警渠道（新建 1、覆盖 0、保留已有 1）", merged.Note)
+
+	// 地址全都已有时不调用导入；查询已有渠道失败就报错，不盲目导入。
+	allExisting := &fakeBackupGateway{listChannels: []*monitorpb.NotificationChannel{
+		{WebhookUrl: "https://open.feishu.cn/hook/abc"},
+		{WebhookUrl: "https://qyapi.weixin.qq.com/hook/def"},
+	}}
+	allSummary, err := importBackupChannels(context.Background(), allExisting, backupPath, false)
+	require.NoError(t, err)
+	assert.False(t, allExisting.importChannelsCalled)
+	assert.Equal(t, 2, allSummary.ChannelsSkipped)
+	_, err = importBackupChannels(context.Background(), &fakeBackupGateway{channelErr: errors.New("monitor unreachable")}, backupPath, false)
+	require.ErrorContains(t, err, "查询已有告警渠道失败")
+	requireBackupUnchanged()
+}
+
+// 完整安装的两步导入用的真实依赖：本机没有备份就跳过、不连网关；有备份（不论何时、怎样写出的）就导入。
+func TestDefaultRestoreImportsAnyExistingBackup(t *testing.T) {
+	restoreKeys := configcrypt.SetDefaultForTest(&configcrypt.MemoryStore{})
+	t.Cleanup(restoreKeys)
+
+	manifest := writeTestSetupManifest(t)
+	cfg, err := topology.Load(manifest)
+	require.NoError(t, err)
+	snapshot := &setupSnapshot{Manifest: cfg}
+	gateway := &fakeBackupGateway{}
+	opened := 0
+	previous := openCommandGateway
+	openCommandGateway = func(context.Context, string, *topology.Config) (commandGateway, error) {
+		opened++
+		return gateway, nil
+	}
+	t.Cleanup(func() { openCommandGateway = previous })
+
+	summary, err := defaultSetupRestoreBackupSecrets(context.Background(), manifest, snapshot, true)
+	require.NoError(t, err)
+	assert.Equal(t, "no_backup", summary.Status)
+	summary, err = defaultSetupRestoreBackupChannels(context.Background(), manifest, snapshot, true)
+	require.NoError(t, err)
+	assert.Equal(t, "no_backup", summary.Status)
+	assert.Zero(t, opened, "没有备份时不连网关")
+
+	creds, err := setupbackup.DeriveCredentials(configcrypt.Default(), true)
+	require.NoError(t, err)
+	defer creds.Clear()
+	raw, err := setupbackup.Seal(`{"format":"moox.secrets/v1","ciphertext":"MANUAL"}`, 1, []setupbackup.Channel{
+		{ChannelType: "wecom", WebhookURL: "https://qyapi.weixin.qq.com/hook/manual"},
+	}, creds, time.Date(2026, 11, 28, 3, 0, 0, 0, time.UTC))
+	require.NoError(t, err)
+	require.NoError(t, setupbackup.WriteAtomic(topology.BackupPathFor(manifest), raw))
+
+	summary, err = defaultSetupRestoreBackupSecrets(context.Background(), manifest, snapshot, true)
+	require.NoError(t, err)
+	assert.Equal(t, "secrets_imported", summary.Status)
+	assert.True(t, gateway.importCalled)
+	summary, err = defaultSetupRestoreBackupChannels(context.Background(), manifest, snapshot, true)
+	require.NoError(t, err)
+	assert.Equal(t, "imported", summary.Status)
+	assert.True(t, gateway.importChannelsCalled)
+	require.Len(t, gateway.importedChannels, 1)
+	assert.Equal(t, 2, opened)
 }

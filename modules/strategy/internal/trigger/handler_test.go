@@ -108,6 +108,10 @@ func (l *fakeLoader) LoadBar(_ context.Context, spaceID string, resolved input.R
 	if l.onLoad != nil {
 		l.onLoad()
 	}
+	// 与真实装配一致：本期没有可用的市场时整期跳过（规则只在 input 里实现一处）。
+	if err := input.NoUsableMarket(resolved, bar.Unavailable); err != nil {
+		return input.Loaded{}, err
+	}
 	if len(l.errs) > 0 {
 		err := l.errs[0]
 		l.errs = l.errs[1:]
@@ -325,13 +329,13 @@ func TestHandleRestoresStateFromLatestOkAcrossSkipAndRestart(t *testing.T) {
 	if err != nil || len(items) != 3 {
 		t.Fatalf("解释明细应覆盖 E(r)：%+v err=%v", items, err)
 	}
-	// 第二期因子被跳过。
+	// 第二期因子被跳过：唯一的市场不可用，整期 market_failed。
 	h.now = start.Add(time.Hour)
 	message, payload := h.event(3, map[string]string{"f": "h1"}, "skipped")
 	expectAck(t, h.handler.Handle(context.Background(), message, payload))
 	second := h.resultAt(3)
-	if second.Status != store.StatusSkipped || second.SkipReason != "factor_skipped" {
-		t.Fatalf("第二期应为 skipped(factor_skipped)：%+v", second)
+	if second.Status != store.StatusSkipped || second.SkipReason != upstream.SkipMarketFailed {
+		t.Fatalf("第二期应为 skipped(market_failed)：%+v", second)
 	}
 	if again, _ := h.repo.GetResult(context.Background(), first.ResultID); again.PublishStatus != store.PublishPending {
 		t.Fatalf("skipped 不应取消待投递的 ok 结果：%+v", again)
@@ -352,7 +356,7 @@ func TestHandleRestoresStateFromLatestOkAcrossSkipAndRestart(t *testing.T) {
 	if cancelled, _ := h.repo.GetResult(context.Background(), first.ResultID); cancelled.PublishStatus != store.PublishCancelled {
 		t.Fatalf("新的 ok 决策应取消旧的待投递结果：%+v", cancelled)
 	}
-	if len(h.observer.results) != 3 || h.observer.results[1] != "04:skipped:factor_skipped" {
+	if len(h.observer.results) != 3 || h.observer.results[1] != "04:skipped:"+upstream.SkipMarketFailed {
 		t.Fatalf("观察记录不符：%v", h.observer.results)
 	}
 }
@@ -374,6 +378,32 @@ func TestHandleDuplicateAndOutOfOrderDeliveries(t *testing.T) {
 	}
 	if _, total, _ := h.repo.ListResults(context.Background(), "i1", "", 0, 10); total != 2 {
 		t.Fatalf("应只有两条记录：%d", total)
+	}
+}
+
+// 单任务实例积压两期（ModeWait 期间都已记下），回到 ModeLive 后先重投较晚的一期：较早的一期先按 bar 顺序求值，
+// 不会被记成 skipped(out_of_order)；之后较早一期的重投只确认（审查 SG1）。
+func TestSingleTaskBackloggedPeriodsProcessInOrder(t *testing.T) {
+	h := newHarness(t, rankDSL, nil)
+	h.frame(1, map[string]map[string]float64{"A": {"m": 1}})
+	h.frame(2, map[string]map[string]float64{"A": {"m": 2}})
+	h.handler.Gate = func(string) Mode { return ModeWait }
+	for _, n := range []int{1, 2} {
+		if err := h.deliver(n); !errors.Is(err, ErrModuleNotReady) {
+			t.Fatalf("等待应返回重投：%v", err)
+		}
+	}
+	h.handler.Gate = nil
+	expectAck(t, h.deliver(2))
+	if first, second := h.resultAt(1), h.resultAt(2); first.Status != store.StatusOK || second.Status != store.StatusOK {
+		t.Fatalf("两期都应求值出目标：%+v %+v", first, second)
+	}
+	if got := strings.Join(h.observer.results, ","); got != "02:ok:,03:ok:" || h.loader.calls != 2 {
+		t.Fatalf("应先求值第 1 期再求值第 2 期：%s calls=%d", got, h.loader.calls)
+	}
+	expectAck(t, h.deliver(1))
+	if h.resultAt(1).Status != store.StatusOK || h.resultCount() != 2 || h.loader.calls != 2 || len(h.observer.results) != 2 {
+		t.Fatalf("较早一期的重投只确认：%+v results=%d calls=%d observed=%v", h.resultAt(1), h.resultCount(), h.loader.calls, h.observer.results)
 	}
 }
 
@@ -669,11 +699,15 @@ func TestHandleExhaustedBudgetKeepsRetryingTerminalWrite(t *testing.T) {
 	h.frame(1, map[string]map[string]float64{"A": {"m": 1}})
 	h.loader.errs = []error{errors.New("storage down"), errors.New("storage down")}
 	expectRetry(t, h.deliver(1))
-	if err := h.repo.DBForTest().Exec(`PRAGMA query_only = ON;`).Error; err != nil {
-		t.Fatal(err)
+	// 第二次输入失败耗尽预算，终态写入又遇到只读数据库：NAK，不写记录。到达记录在读取输入之前写入，
+	// 所以数据库在读取输入时才变成只读。
+	h.loader.onLoad = func() {
+		if err := h.repo.DBForTest().Exec(`PRAGMA query_only = ON;`).Error; err != nil {
+			t.Fatal(err)
+		}
 	}
-	// 第二次输入失败耗尽预算，终态写入又遇到只读数据库：NAK，不写记录。
 	expectRetry(t, h.deliver(1))
+	h.loader.onLoad = nil
 	h.noResultAt(1)
 	if err := h.repo.DBForTest().Exec(`PRAGMA query_only = OFF;`).Error; err != nil {
 		t.Fatal(err)

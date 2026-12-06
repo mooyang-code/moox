@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/mooyang-code/moox/packages/dataformat"
+	"github.com/mooyang-code/moox/packages/events"
 	"github.com/mooyang-code/moox/packages/sqlitedb"
 )
 
@@ -43,6 +44,14 @@ func TestInitSchemaAcceptsFreshDatabase(t *testing.T) {
 		if rec.Parts[key] == "" {
 			t.Fatalf("missing part %q in storage-primary data-format", key)
 		}
+	}
+	// storage-primary 只落盘 DatasetPeriodCompleted，events 项只认信封与这一条事件，不随别的事件增删变化。
+	storageEvents, err := events.StorageMessagesFormatDigest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Parts[dataformat.PartEvents] != storageEvents {
+		t.Fatalf("storage-primary events part = %q, want StorageMessagesFormatDigest %q", rec.Parts[dataformat.PartEvents], storageEvents)
 	}
 
 	// 已有数据且格式文件事件摘要不同时，RecordPrimaryFormat 必须拒绝并提示 setup install --wipe。

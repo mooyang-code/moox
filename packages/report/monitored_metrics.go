@@ -16,11 +16,6 @@ var healthMetricSuffixes = []string{
 	"_dataset_output_arrival_timestamp_seconds",
 	"_dataset_inventory_last_success_timestamp_seconds",
 	"_dataset_info",
-	"_runs_total",
-	"_last_success_timestamp_seconds",
-	"_last_error_timestamp_seconds",
-	"_metrics_errors_total",
-	"_metrics_last_error_timestamp_seconds",
 }
 
 var healthMetricNames = map[string]struct{}{
@@ -36,9 +31,6 @@ var healthMetricNames = map[string]struct{}{
 // IsMonitoredMetric reports whether Monitor consumes a metric family. The
 // reporter sends only these families, and Monitor keeps only these.
 func IsMonitoredMetric(name string) bool {
-	if strings.HasPrefix(name, "moox_timer_job_") {
-		return false
-	}
 	if _, ok := healthMetricNames[name]; ok {
 		return true
 	}

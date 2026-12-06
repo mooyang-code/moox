@@ -142,6 +142,8 @@ func (w *AttentionWorker) Scan(ctx context.Context) error {
 	}
 	w.notReadySince = notReady
 	blocked := make(map[string]time.Time, len(w.blockedSince))
+	// 组合名：调仓失败的记录只有组合 ID（目标工人在收敛现场记的），上报时换成名字，和别的组合关注项一致。
+	logicalNames := make(map[string]string)
 	for spaceID := range spaces {
 		logicals, listErr := w.Store.ListLogicalAccounts(ctx, spaceID)
 		if listErr != nil {
@@ -149,6 +151,7 @@ func (w *AttentionWorker) Scan(ctx context.Context) error {
 			continue
 		}
 		for _, logical := range logicals {
+			logicalNames[logical.LogicalAccountID] = logical.Name
 			if err := w.scanLogicalAccount(ctx, logical, now, items, blocked); err != nil {
 				scanErrors = append(scanErrors, fmt.Errorf("组合 %s：%w", logical.LogicalAccountID, err))
 			}
@@ -165,6 +168,8 @@ func (w *AttentionWorker) Scan(ctx context.Context) error {
 		}
 	}
 	items[telemetry.AttentionUnknownResults] = telemetry.Recent(telemetry.AttentionUnknownResults, now, rejectionWindow)
+	// 调仓运行失败：目标工人每次收敛出错记下组合与原因，再次跑完即清掉。
+	items[telemetry.AttentionRebalanceFailed] = telemetry.Rebalance.Details(now, logicalNames)
 	telemetry.Attention.Set("runtime", items)
 	return errors.Join(scanErrors...)
 }

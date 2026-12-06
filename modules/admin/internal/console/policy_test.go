@@ -32,11 +32,6 @@ func TestMethodSpacePolicyThreeTierMatrix(t *testing.T) {
 		{"storage", "QueryTimeSeriesRows", servicecatalog.SpacePolicyRequired},
 
 		// Collector 全局方法 vs 空间内方法
-		{"collector", "ListCloudAccounts", servicecatalog.SpacePolicyGlobal},
-		{"collector", "CreateCloudAccount", servicecatalog.SpacePolicyGlobal},
-		{"collector", "UpdateCloudAccount", servicecatalog.SpacePolicyGlobal},
-		{"collector", "DeleteCloudAccount", servicecatalog.SpacePolicyGlobal},
-		{"collector", "ListCloudRegions", servicecatalog.SpacePolicyGlobal},
 		{"collector", "InitPackageUpload", servicecatalog.SpacePolicyGlobal},
 		{"collector", "CompletePackageUpload", servicecatalog.SpacePolicyGlobal},
 		{"collector", "ListFunctionPackages", servicecatalog.SpacePolicyGlobal},
@@ -69,7 +64,7 @@ func TestMethodSpacePolicyThreeTierMatrix(t *testing.T) {
 		{"strategy", "DeleteStrategy", servicecatalog.SpacePolicyGlobal},
 		{"strategy", "GetLifecycle", servicecatalog.SpacePolicyGlobal},
 		{"strategy", "ControlLifecycle", servicecatalog.SpacePolicyRequired},
-		{"strategy", "GetStrategy", servicecatalog.SpacePolicyOptional},
+		{"strategy", "GetStrategy", servicecatalog.SpacePolicyGlobal},
 		{"strategy", "ValidateStrategy", servicecatalog.SpacePolicyOptional},
 		{"strategy", "ListStrategyInstances", servicecatalog.SpacePolicyRequired},
 		{"strategy", "CreateStrategyInstance", servicecatalog.SpacePolicyRequired},
@@ -77,9 +72,6 @@ func TestMethodSpacePolicyThreeTierMatrix(t *testing.T) {
 		{"strategy", "ListReplays", servicecatalog.SpacePolicyRequired},
 		{"strategy", "ListReplayBars", servicecatalog.SpacePolicyRequired},
 		{"strategy", "ListReplayInstrumentEvents", servicecatalog.SpacePolicyRequired},
-
-		// ActivityLog space_optional
-		{"activity", "ListActivityLogs", servicecatalog.SpacePolicyOptional},
 
 		// FactorMgr 全局 / space_optional / space_required
 		{"factor-mgr", "CreateFactor", servicecatalog.SpacePolicyGlobal},
@@ -100,16 +92,16 @@ func TestMethodSpacePolicyThreeTierMatrix(t *testing.T) {
 		{"factor-mgr", "ActivateUdf", servicecatalog.SpacePolicyGlobal},
 		{"factor-mgr", "ListFactorTasks", servicecatalog.SpacePolicyOptional},
 		{"factor-mgr", "ListFactors", servicecatalog.SpacePolicyOptional},
-		{"factor-mgr", "GetFactor", servicecatalog.SpacePolicyOptional},
+		{"factor-mgr", "GetFactor", servicecatalog.SpacePolicyGlobal},
 		{"factor-mgr", "CreateFactorTask", servicecatalog.SpacePolicyRequired},
 		{"factor-mgr", "DeleteFactorTask", servicecatalog.SpacePolicyRequired},
 		{"factor-mgr", "AddTaskMember", servicecatalog.SpacePolicyRequired},
 		{"factor-mgr", "RecalcFactors", servicecatalog.SpacePolicyRequired},
 		{"factor-mgr", "PreviewFactor", servicecatalog.SpacePolicyRequired},
 
-		// Archive space_required
-		{"archive", "GetArchiveOverview", servicecatalog.SpacePolicyRequired},
-		{"archive", "ListArchiveTasks", servicecatalog.SpacePolicyRequired},
+		// Archive：概览与任务列表不带空间时看全部空间；写操作必须带空间
+		{"archive", "GetArchiveOverview", servicecatalog.SpacePolicyOptional},
+		{"archive", "ListArchiveTasks", servicecatalog.SpacePolicyOptional},
 		{"archive", "ClearArchiveUnrecoverable", servicecatalog.SpacePolicyRequired},
 	}
 

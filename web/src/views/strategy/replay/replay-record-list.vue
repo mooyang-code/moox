@@ -39,7 +39,7 @@
 </template>
 
 <script setup lang="ts">
-import type { Replay, Strategy } from "@/api/strategy-types";
+import type { Replay, Strategy } from "@/api/strategy/types";
 import {
   replayMetricsLine,
   replayRangeLabel,

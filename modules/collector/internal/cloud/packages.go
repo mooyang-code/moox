@@ -35,25 +35,24 @@ type objectStore interface {
 }
 
 // Packages 管理云函数代码包：上传（COS 预签名）、登记、取最新、删除与清理。
+// 桶与地域来自配置里的那一个云账号（scf_plan.cloud_account），不入库。
 type Packages struct {
-	packages         *store.FunctionPackageRepository
-	accounts         *store.CloudAccountRepository
-	credentials      CredentialResolver
-	defaultAccountID string
+	packages    *store.FunctionPackageRepository
+	account     Account
+	credentials CredentialResolver
 	// objects 按桶、地域与密钥打开 COS；测试里替换。
 	objects func(bucket, region string, credential Credential) objectStore
 	now     func() time.Time
 }
 
-// NewPackages 用 Collector 库里的代码包与云账号表构造代码包管理；defaultAccountID 指定上传使用的云账号。
-func NewPackages(db *store.Store, credentials CredentialResolver, defaultAccountID string) *Packages {
+// NewPackages 用 Collector 库里的代码包表与配置里的云账号构造代码包管理。
+func NewPackages(db *store.Store, account Account, credentials CredentialResolver) *Packages {
 	return &Packages{
-		packages:         db.FunctionPackages(),
-		accounts:         db.CloudAccounts(),
-		credentials:      credentials,
-		defaultAccountID: strings.TrimSpace(defaultAccountID),
-		objects:          newCOSObjects,
-		now:              time.Now,
+		packages:    db.FunctionPackages(),
+		account:     account,
+		credentials: credentials,
+		objects:     newCOSObjects,
+		now:         time.Now,
 	}
 }
 
@@ -80,24 +79,10 @@ func (p *Packages) InitUpload(ctx context.Context, req UploadRequest) (Upload, e
 			return Upload{}, wrapError(ErrInvalidParam, "上传代码包必须写明%s", name)
 		}
 	}
-	if p.defaultAccountID == "" {
-		return Upload{}, fmt.Errorf("未配置云函数代码包使用的云账号")
-	}
-	account, err := p.accounts.Get(ctx, p.defaultAccountID)
+	objects, err := p.objectStore(ctx)
 	if err != nil {
 		return Upload{}, err
 	}
-	if account == nil {
-		return Upload{}, wrapError(ErrNotFound, "云账号 %s 不存在", p.defaultAccountID)
-	}
-	if account.COSRegion == "" || account.COSBucket == "" {
-		return Upload{}, fmt.Errorf("云账号 %s 没有配置 COS 地域与桶", account.AccountID)
-	}
-	credential, err := p.credentials.Resolve(ctx, *account)
-	if err != nil {
-		return Upload{}, err
-	}
-	objects := p.objects(account.COSBucket, account.COSRegion, credential)
 	if err := objects.EnsureBucket(ctx); err != nil {
 		return Upload{}, fmt.Errorf("准备 COS 桶失败: %w", err)
 	}
@@ -106,9 +91,9 @@ func (p *Packages) InitUpload(ctx context.Context, req UploadRequest) (Upload, e
 	now := p.now().UTC()
 	pkg := Package{
 		PackageID: packageID, PackageName: strings.TrimSpace(req.PackageName),
-		Version: strings.TrimSpace(req.Version), Runtime: strings.TrimSpace(req.Runtime), CloudAccountID: account.AccountID,
-		COSRegion: account.COSRegion, COSBucket: account.COSBucket, COSPath: buildPackageCOSPath(now, req.PackageName, req.Version, packageID, filename),
-		Status: store.FunctionPackagePending, CreateTime: now,
+		Version: strings.TrimSpace(req.Version), Runtime: strings.TrimSpace(req.Runtime),
+		COSPath: buildPackageCOSPath(now, req.PackageName, req.Version, packageID, filename),
+		Status:  store.FunctionPackagePending, CreateTime: now,
 	}
 	uploadURL, err := objects.PresignPut(ctx, pkg.COSPath, uploadURLTTL)
 	if err != nil {
@@ -135,7 +120,7 @@ func (p *Packages) CompleteUpload(ctx context.Context, packageID string, size in
 	if pkg.Status != store.FunctionPackagePending {
 		return Package{}, wrapError(ErrConflict, "代码包 %s 不在等待上传的状态", packageID)
 	}
-	objects, err := p.objectsFor(ctx, *pkg)
+	objects, err := p.objectStore(ctx)
 	if err != nil {
 		return Package{}, err
 	}
@@ -209,7 +194,7 @@ func (p *Packages) Cleanup(ctx context.Context) (CleanupResult, error) {
 
 func (p *Packages) remove(ctx context.Context, pkg Package) error {
 	if strings.TrimSpace(pkg.COSPath) != "" {
-		objects, err := p.objectsFor(ctx, pkg)
+		objects, err := p.objectStore(ctx)
 		if err != nil {
 			return err
 		}
@@ -220,20 +205,21 @@ func (p *Packages) remove(ctx context.Context, pkg Package) error {
 	return p.packages.Delete(ctx, pkg.PackageID)
 }
 
-// objectsFor 用代码包记录里的桶与地域（账号的 COS 配置后来可能改过）、账号的密钥打开 COS。
-func (p *Packages) objectsFor(ctx context.Context, pkg Package) (objectStore, error) {
-	account, err := p.accounts.Get(ctx, pkg.CloudAccountID)
+// objectStore 用配置里云账号的桶、地域与密钥打开 COS。
+// 换过账号或桶的话，旧对象删不掉（云上留几个旧代码包，记录照常删），要手工清；
+// 换桶后还要手工上传一次代码包，见 docs/模块/采集.md 第 10 节“云配置与密钥”。
+func (p *Packages) objectStore(ctx context.Context) (objectStore, error) {
+	if err := p.account.Validate(); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(p.account.COSRegion) == "" || strings.TrimSpace(p.account.COSBucket) == "" {
+		return nil, fmt.Errorf("云账号 %s 没有配置 COS 地域与桶（scf_plan.cloud_account）", p.account.AccountID)
+	}
+	credential, err := p.credentials.Resolve(ctx, p.account)
 	if err != nil {
 		return nil, err
 	}
-	if account == nil {
-		return nil, fmt.Errorf("代码包 %s 的云账号 %s 不存在", pkg.PackageID, pkg.CloudAccountID)
-	}
-	credential, err := p.credentials.Resolve(ctx, *account)
-	if err != nil {
-		return nil, err
-	}
-	return p.objects(pkg.COSBucket, pkg.COSRegion, credential), nil
+	return p.objects(p.account.COSBucket, p.account.COSRegion, credential), nil
 }
 
 func buildPackageID(packageName, version, uploadID string) string {

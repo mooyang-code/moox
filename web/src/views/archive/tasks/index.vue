@@ -16,8 +16,7 @@
         :last-ok-at="lastOkAt"
         :tasks="tasks"
         :now-ms="nowMs"
-        :host="workerHost"
-        @retry="retryMain"
+        @retry="loadMain"
       />
 
       <TaskTable
@@ -35,7 +34,7 @@
         @backfill="openBackfill"
         @toggle="toggleTask"
         @remove="removeTask"
-        @retry="retryMain"
+        @retry="loadMain"
       />
     </div>
 
@@ -94,7 +93,6 @@ import {
   type GetArchiveOverviewRsp
 } from "@/api/archive";
 import type { Dataset } from "@/api/storage/types";
-import { StaleSpaceRequestError } from "@/api/admin/stale-space";
 import { useDisplayZone } from "@/hooks/useDisplayZone";
 import { usePolling } from "@/hooks/usePolling";
 import { useSpaceStore } from "@/store/modules/space";
@@ -113,7 +111,6 @@ import BackfillDialog from "./backfill-dialog.vue";
 import TaskDetailDrawer from "./task-detail-drawer.vue";
 import TaskEditorDrawer from "./task-editor-drawer.vue";
 import TaskTable from "./task-table.vue";
-import { useArchiveWorkerHost } from "../shared/use-archive-worker-host";
 import WorkerLine from "./worker-line.vue";
 
 /**
@@ -160,7 +157,7 @@ async function loadMain() {
     mainError.value = "";
     lastOkAt.value = Date.now();
   } catch (error) {
-    if (error instanceof StaleSpaceRequestError || !token.isLatest()) return;
+    if (!token.isLatest()) return;
     mainError.value = errorText(error);
   } finally {
     if (token.isLatest()) nowMs.value = Date.now();
@@ -174,22 +171,13 @@ async function loadDatasets() {
   const token = datasetGate.begin();
   try {
     const all = await listAllDatasets(space);
-    if (!token.isLatest()) return;
-    datasets.value = all;
-  } catch (error) {
-    if (error instanceof StaleSpaceRequestError || !token.isLatest()) return;
+    if (token.isLatest()) datasets.value = all;
+  } catch {
+    // 读不到数据集时任务表退回显示数据集 ID，不另外提示
   }
 }
 
 const { tick } = usePolling(loadMain, 30_000, () => Boolean(spaceId.value));
-// 执行器所在主机与空间无关，打开页面时读一次；读取失败时状态行不写主机，重试时一并重读
-const { host: workerHost, load: loadWorkerHost } = useArchiveWorkerHost();
-void loadWorkerHost();
-
-function retryMain() {
-  void loadMain();
-  if (!workerHost.value) void loadWorkerHost();
-}
 
 onMounted(() => {
   void loadMain();

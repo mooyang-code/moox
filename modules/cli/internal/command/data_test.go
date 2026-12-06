@@ -27,6 +27,16 @@ func TestDefaultAndRequiredFlagValue(t *testing.T) {
 	assert.Equal(t, "dataset-a", value)
 }
 
+// data rows export 没有默认空间：漏写 --space-id 时先报错，不连网关。
+func TestDataRowsExportRequiresSpaceID(t *testing.T) {
+	oldSpaceID, oldDatasetID := dataSpaceID, dataDatasetID
+	t.Cleanup(func() { dataSpaceID, dataDatasetID = oldSpaceID, oldDatasetID })
+	dataSpaceID, dataDatasetID = " ", "dataset_a"
+	require.Empty(t, dataRowsExportCmd.Flags().Lookup("space-id").DefValue)
+	err := dataRowsExportCmd.RunE(dataRowsExportCmd, nil)
+	require.ErrorContains(t, err, "必须指定 --space-id")
+}
+
 func TestTimeSeriesSelectorSeriesTagPresence(t *testing.T) {
 	oldSubjectID, oldFreq, oldSeriesTag := dataSubjectID, dataFreq, dataSeriesTag
 	t.Cleanup(func() {

@@ -3,7 +3,6 @@ package dataformat
 
 import (
 	"fmt"
-	"slices"
 	"strconv"
 
 	adminschema "github.com/mooyang-code/moox/modules/admin/schema"
@@ -25,11 +24,6 @@ func StatefulComponents() []string {
 	return deployscan.StatefulComponents()
 }
 
-// IsStateful 报告组件 ID 是否参与数据格式比对。
-func IsStateful(component string) bool {
-	return slices.Contains(deployscan.StatefulComponents(), component)
-}
-
 // Inputs 是计算全部有状态组件期望格式所需的全部输入（便于单测替换单项输入验证敏感度）。
 type Inputs struct {
 	AdminSQL                   string
@@ -41,7 +35,8 @@ type Inputs struct {
 	StrategySQL                string
 	TradeSQL                   string
 	StorageMetadataSQL         string
-	EventsDigest               string
+	EventsDigest               string // 全部已注册事件，只给 EventBus
+	StorageEventsDigest        string // 事件信封与 DatasetPeriodCompleted，只给 storage-primary
 	EventBusTopologyDigest     string
 	StoragePebbleLayoutVersion int
 	StorageViewIndexVersion    int
@@ -56,6 +51,10 @@ func DefaultInputs() (Inputs, error) {
 	if err != nil {
 		return Inputs{}, fmt.Errorf("计算当前事件格式摘要失败：%w", err)
 	}
+	storageEventsDigest, err := events.StorageMessagesFormatDigest()
+	if err != nil {
+		return Inputs{}, fmt.Errorf("计算 storage-primary 事件格式摘要失败：%w", err)
+	}
 	return Inputs{
 		AdminSQL:                   adminschema.AdminSQL(),
 		MonitorSQL:                 monitorschema.SQL(),
@@ -67,6 +66,7 @@ func DefaultInputs() (Inputs, error) {
 		TradeSQL:                   tradeschema.AllSQL(),
 		StorageMetadataSQL:         storageschema.AllSQL(),
 		EventsDigest:               eventsDigest,
+		StorageEventsDigest:        storageEventsDigest,
 		EventBusTopologyDigest:     events.TopologyFormatDigest(),
 		StoragePebbleLayoutVersion: pkgdataformat.StoragePebbleLayoutVersion,
 		StorageViewIndexVersion:    pkgdataformat.StorageViewIndexVersion,
@@ -127,7 +127,7 @@ func ExpectedWith(in Inputs) (map[string]pkgdataformat.Record, error) {
 
 	primaryRec, err := sqlitedb.FormatRecord("storage-primary", in.StorageMetadataSQL, map[string]string{
 		pkgdataformat.PartStoragePebbleLayout: strconv.Itoa(in.StoragePebbleLayoutVersion),
-		pkgdataformat.PartEvents:              in.EventsDigest,
+		pkgdataformat.PartEvents:              in.StorageEventsDigest,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("计算组件 storage-primary 期望格式失败：%w", err)

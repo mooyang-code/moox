@@ -67,7 +67,7 @@ func TestHistorySeedCommandsRegistered(t *testing.T) {
 	}
 }
 
-// setup start 结束时：空间有补齐中的数据集才提示；取不到补齐状态不影响启动。
+// setup start-space 结束时：空间有补齐中的数据集才提示；取不到补齐状态不影响启动。
 func TestSetupStartNotesHistorySeeding(t *testing.T) {
 	run := func(client *seedingStartClient) setupStartSummary {
 		summary, err := runSetupStart(context.Background(), setupDeps{}, client, testSetupSnapshot(t), startRepository(t), "crypto", 1)

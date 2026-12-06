@@ -40,7 +40,10 @@ describe("factor API contract", () => {
       created_at: "1791072000000",
       updated_at: "1791072000000"
     };
-    const info: FactorInfo = { factor, usages: [{ task_id: "factor_task_crypto_1m", status: "enabled" }] };
+    const info: FactorInfo = {
+      factor,
+      usages: [{ task_id: "factor_task_crypto_1m", space_id: "crypto", member_key: "bias", status: "enabled" }]
+    };
     const member: FactorMember = {
       task_id: "factor_task_crypto_1m",
       factor_id: "Bias",
@@ -89,9 +92,9 @@ describe("factor API contract", () => {
     };
     const run: TaskRunSummary = {
       task_id: set.task_id,
-      last_period_time: 1,
+      last_period_time: "1",
       last_status: "degraded",
-      lag_seconds: 3,
+      lag_seconds: "3",
       factors: [
         { factor_id: "bias", member_key: "bias__var", member_kind: "var", status: "degraded", failed_subjects: ["BTC-USDT"] }
       ]

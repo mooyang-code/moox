@@ -196,7 +196,7 @@ func TestMemoryEstimateMatchesExecution(t *testing.T) {
 	panel := purityPanel(t, 8, length, 4)
 	program := compileProgram(t, expressionSet(nil))
 	for _, target := range [][2]int{{program.Lookback - 1, length - 1}, {length - 1, length - 1}, {250, 260}} {
-		estimate, err := EstimateMemory(program, len(panel.series), length, target[0], target[1])
+		estimate, err := EstimateMemory(program, nil, len(panel.series), length, target[0], target[1])
 		if err != nil {
 			t.Fatal(err)
 		}

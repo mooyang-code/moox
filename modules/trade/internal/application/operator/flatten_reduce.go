@@ -189,7 +189,7 @@ func (s *Service) reduceTargetsForAccount(
 	if err != nil {
 		return nil, err
 	}
-	index := newInstrumentIndex(instruments, account.SettlementAsset)
+	index := exposure.Index(instruments, account.SettlementAsset)
 	add := func(instrument store.InstrumentRecord, current shared.Decimal) error {
 		step, minimum, ruleErr := instrument.BaseQuantityRules()
 		if ruleErr != nil {
@@ -212,17 +212,16 @@ func (s *Service) reduceTargetsForAccount(
 		if err != nil {
 			return nil, err
 		}
-		for _, position := range positions {
-			quantity, err := decimalOrZero(position.SignedQuantity)
-			if err != nil {
-				return nil, err
-			}
-			instrument, found := index.bySymbol[exchange.NewSymbolKey(position.MarketType, position.ExchangeSymbol)]
-			// 套利底仓的永续对冲腿不参与清仓和减仓，与执行器一致：平掉它会留下没对冲的底仓现货。
-			if quantity.IsZero() || !found || !exposure.Tradable(instrument, account.SettlementAsset) || settings.IsArbitrageBase(instrument.BaseAsset) {
+		// 套利底仓的永续对冲腿不参与清仓和减仓，与执行器一致：平掉它会留下没对冲的底仓现货。
+		strategyPositions, err := exposure.ManagedSwapPositions(positions, index, settings)
+		if err != nil {
+			return nil, err
+		}
+		for _, position := range strategyPositions {
+			if !position.Found || !exposure.Tradable(position.Instrument, account.SettlementAsset) {
 				continue
 			}
-			if err := add(instrument, quantity); err != nil {
+			if err := add(position.Instrument, position.Quantity); err != nil {
 				return nil, err
 			}
 		}
@@ -232,19 +231,16 @@ func (s *Service) reduceTargetsForAccount(
 		if err != nil {
 			return nil, err
 		}
-		for _, balance := range account.SpotBalances() {
-			if _, ok := managed[balance.Asset]; !ok || balance.Asset == account.SettlementAsset {
+		holdings, err := exposure.ManagedSpotHoldings(account, managed)
+		if err != nil {
+			return nil, err
+		}
+		for _, holding := range holdings {
+			instrument, found := index.TradableSpot(holding.Asset)
+			if !found {
 				continue
 			}
-			total, err := decimalOrZero(balance.Total)
-			if err != nil {
-				return nil, err
-			}
-			instrument, found := index.spot[balance.Asset]
-			if total.Cmp(shared.Zero()) <= 0 || !found || !exposure.Tradable(instrument, account.SettlementAsset) {
-				continue
-			}
-			if err := add(instrument, total); err != nil {
+			if err := add(instrument, holding.Total); err != nil {
 				return nil, err
 			}
 		}

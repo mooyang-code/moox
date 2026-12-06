@@ -1,5 +1,6 @@
 import type { Page, PageResult } from "@/api/page";
 import type { RetInfo } from "@/api/ret-info";
+import type { FundSettings, OrderSettings } from "./settings";
 
 export type { Page, PageResult, RetInfo };
 
@@ -171,6 +172,14 @@ export interface LogicalAccount {
   nav_sparkline?: string[];
   /** 距成立以来历史高点的当前回撤（非负小数，0.12 表示回撤 12%）；只在列表接口里返回 */
   current_drawdown?: string;
+  /** 保证金率监控是否适用于这个组合（只读，由 Trade 按成员判断）；资金设置据此显示监控区块 */
+  margin_monitor_applicable?: boolean;
+  /** 只读：当前生效的下单设置和资金设置（没写的项已填上默认值），父组件取到后传给设置表单 */
+  order_settings?: OrderSettings;
+  fund_settings?: FundSettings;
+  /** 存的设置读不出来时的说明（此时对应的设置为空）：界面提示并禁止保存，不能按默认值显示 */
+  order_settings_error?: string;
+  fund_settings_error?: string;
 }
 
 export interface Order {
@@ -278,16 +287,16 @@ export interface ShadowTarget {
   logical_account_id: string;
   instance_id: string;
   session_id: string;
-  session_started_at?: number | string;
+  session_started_at?: string;
   strategy_id: string;
-  bar_end_time: number | string;
-  valid_until?: number | string;
+  bar_end_time: string;
+  valid_until?: string;
   weights?: ShadowWeight[];
   equity?: string;
-  equity_source_time?: number | string;
+  equity_source_time?: string;
   reference_prices?: Record<string, string>;
   targets?: InstrumentQuantity[];
-  recorded_at?: number | string;
+  recorded_at?: string;
 }
 
 export interface TradableInstrument {
@@ -298,7 +307,9 @@ export interface TradableInstrument {
   price_tick: string;
 }
 
-export interface BlockedTarget extends InstrumentQuantity {
+export interface BlockedTarget {
+  instrument_id: string;
+  quantity: string;
   reason: string;
   reason_code?: string;
   /** 不是未执行，而是被单币每小时上限顺延到下一个整点：用中性色显示“顺延”，不计入“未执行” */
@@ -350,8 +361,8 @@ export interface LogicalAccountTarget {
   instance_id?: string;
   session_id?: string;
   strategy_id?: string;
-  bar_end_time?: number | string;
-  valid_until?: number | string;
+  bar_end_time?: string;
+  valid_until?: string;
 }
 
 export interface OperatorRemainingPosition {
@@ -550,7 +561,7 @@ export interface ExchangeInspection {
   available_markets?: MarketType[];
   blockers?: InspectionFinding[];
   warnings?: InspectionFinding[];
-  inspected_at?: number | string;
+  inspected_at?: string;
   consecutive_failures?: number;
   last_failure?: string;
 }
@@ -576,7 +587,7 @@ export interface SummarizeAccountPnlReq {
   end_time?: string;
 }
 
-/** 收益拆解。proto3 的零值不出现在 JSON 里：没有的数组就是空，没有的布尔就是 false */
+/** 收益拆解。 */
 export interface SummarizeAccountPnlRsp {
   ret_info: RetInfo;
   /** 手续费，按手续费资产分别汇总，不折算；正数是支付 */

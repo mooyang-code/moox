@@ -156,7 +156,8 @@ func TestAcceptanceSchemaFormattingOnlyChangeAllowed(t *testing.T) {
 	require.NoError(t, sqlitedb.EnsureSchemaGORM(reopened, dbPath, "admin", reformatted, nil))
 }
 
-// 验收 3：改一个事件负载字段，EventBus 与 storage-primary 被列出；改 lifecycle.json 版本常量，用到它的组件都被列出。
+// 验收 3：改 DatasetPeriodCompleted 负载字段，EventBus 与 storage-primary 被列出；改别的事件只列出 EventBus；
+// 改 lifecycle.json 版本常量，用到它的组件都被列出。
 func TestAcceptanceEventPayloadAndLifecycleVersionSensitivity(t *testing.T) {
 	baseExpected, err := Expected()
 	require.NoError(t, err)
@@ -173,25 +174,35 @@ func TestAcceptanceEventPayloadAndLifecycleVersionSensitivity(t *testing.T) {
 		}
 	}
 
-	// 3a：给事件负载消息增加一个字段，用真实 proto descriptor 重算事件摘要。
-	mutatedEventsDigest := buildMutatedEventsDigest(t)
-	eventInputs, err := DefaultInputs()
-	require.NoError(t, err)
-	require.NotEqual(t, eventInputs.EventsDigest, mutatedEventsDigest)
-	eventInputs.EventsDigest = mutatedEventsDigest
-	eventExpected, err := ExpectedWith(eventInputs)
-	require.NoError(t, err)
+	// 3a：给事件负载消息增加一个字段，用真实 proto descriptor 重算两份事件摘要。
+	// storage-primary 只落盘 DatasetPeriodCompleted：改它两边都列出，改别的事件只列出 EventBus。
+	for _, tc := range []struct {
+		event events.Event
+		want  []string
+	}{
+		{event: events.DatasetPeriodCompleted, want: []string{"eventbus", "storage-primary"}},
+		{event: events.ViewDataReady, want: []string{"eventbus"}},
+	} {
+		eventInputs, err := DefaultInputs()
+		require.NoError(t, err)
+		mutatedEvents, mutatedStorageEvents := buildMutatedEventsDigests(t, tc.event)
+		require.NotEqual(t, eventInputs.EventsDigest, mutatedEvents)
+		eventInputs.EventsDigest = mutatedEvents
+		eventInputs.StorageEventsDigest = mutatedStorageEvents
+		eventExpected, err := ExpectedWith(eventInputs)
+		require.NoError(t, err)
 
-	eventReport := CheckHost("all", components, allObserved, eventExpected)
-	require.False(t, eventReport.CanKeep)
-	gotEventChanged := make([]string, 0, len(eventReport.Incompatible))
-	for _, item := range eventReport.Incompatible {
-		gotEventChanged = append(gotEventChanged, item.Component)
-		require.Equal(t, StatusChanged, item.Status)
-		require.Equal(t, []string{pkgdataformat.PartEvents}, item.ChangedParts)
+		eventReport := CheckHost("all", components, allObserved, eventExpected)
+		require.False(t, eventReport.CanKeep)
+		gotEventChanged := make([]string, 0, len(eventReport.Incompatible))
+		for _, item := range eventReport.Incompatible {
+			gotEventChanged = append(gotEventChanged, item.Component)
+			require.Equal(t, StatusChanged, item.Status)
+			require.Equal(t, []string{pkgdataformat.PartEvents}, item.ChangedParts)
+		}
+		slices.Sort(gotEventChanged)
+		require.Equal(t, tc.want, gotEventChanged, tc.event.Name())
 	}
-	slices.Sort(gotEventChanged)
-	require.Equal(t, []string{"eventbus", "storage-primary"}, gotEventChanged)
 
 	// 3a-2：只改 Stream 的容量与保留期运行参数，不触发格式变化，允许保留数据。
 	tunedStreams := events.Streams()
@@ -360,13 +371,15 @@ func TestCheckHostRejectsUnknownAndMismatchedComponentFormat(t *testing.T) {
 	require.ErrorContains(t, IncompatibleError(report), "格式未知")
 }
 
-func buildMutatedEventsDigest(t *testing.T) string {
+// buildMutatedEventsDigests 给 mutatedEvent 的负载加一个字段，返回全量摘要（EventBus）与 storage-primary 摘要
+// （只覆盖信封与 DatasetPeriodCompleted）。
+func buildMutatedEventsDigests(t *testing.T, mutatedEvent events.Event) (string, string) {
 	t.Helper()
 	reg, err := events.DefaultRegistry()
 	require.NoError(t, err)
 	envelope := (&eventpb.EventMessage{}).ProtoReflect().Descriptor()
 
-	origDesc := events.DatasetPeriodCompleted.NewPayload().ProtoReflect().Descriptor()
+	origDesc := mutatedEvent.NewPayload().ProtoReflect().Descriptor()
 	origFile := protodesc.ToFileDescriptorProto(origDesc.ParentFile())
 	withExtraField := proto.Clone(origFile).(*descriptorpb.FileDescriptorProto)
 	mutated := false
@@ -392,21 +405,29 @@ func buildMutatedEventsDigest(t *testing.T) string {
 
 	registered := reg.Events()
 	specs := make([]events.EventDescriptorSpec, 0, len(registered))
+	var storageSpecs []events.EventDescriptorSpec
 	for _, ev := range registered {
 		desc := ev.NewPayload().ProtoReflect().Descriptor()
-		if ev.Name() == events.DatasetPeriodCompleted.Name() {
+		if ev.Name() == mutatedEvent.Name() {
 			desc = modDesc
 		}
-		specs = append(specs, events.EventDescriptorSpec{
+		spec := events.EventDescriptorSpec{
 			Name:       ev.Name(),
 			Version:    ev.Version(),
 			Stream:     ev.Stream(),
 			Descriptor: desc,
-		})
+		}
+		specs = append(specs, spec)
+		if ev.Name() == events.DatasetPeriodCompleted.Name() {
+			storageSpecs = append(storageSpecs, spec)
+		}
 	}
+	require.Len(t, storageSpecs, 1)
 	digest, err := events.MessagesFormatDigestFromSpecs(envelope, specs)
 	require.NoError(t, err)
-	return digest
+	storageDigest, err := events.MessagesFormatDigestFromSpecs(envelope, storageSpecs)
+	require.NoError(t, err)
+	return digest, storageDigest
 }
 
 // localInspectSSH 在本机用 python3 运行 inspect.py，把声明的部署根映射到本地临时目录。

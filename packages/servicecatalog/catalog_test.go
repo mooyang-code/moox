@@ -147,6 +147,7 @@ func TestCatalogRejectsInvalidDefinitions(t *testing.T) {
 		{"identity uses an operator ID", func(c *Catalog) { c.Identities = append(c.Identities, Identity{ID: "moox-cli"}) }},
 		{"host gateway on business service", func(c *Catalog) { methodPtr(c, cloud, "GetTaskList").Callers = []string{"host-gateway"} }},
 		{"host gateway on log queries", func(c *Catalog) { methodPtr(c, LogCenterPath, "Query").Callers = []string{"host-gateway"} }},
+		{"host gateway on monitor queries", func(c *Catalog) { methodPtr(c, MonitorPath, "GetHealthOverview").Callers = []string{"host-gateway"} }},
 		{"invalid doctor transport", func(c *Catalog) { c.Components[0].Doctor.Transport = "push" }},
 		{"identity shares an external program ID", func(c *Catalog) { c.Identities = append(c.Identities, Identity{ID: "factor-engine"}) }},
 		{"external program declares a port", func(c *Catalog) { componentPtr(c, "archive-worker").Ports = []int{11999} }},
@@ -189,12 +190,9 @@ func TestCatalogRejectsInvalidDefinitions(t *testing.T) {
 		}},
 		{"after unknown component", func(c *Catalog) { componentPtr(c, "monitor").After = []string{"nobody"} }},
 		{"after itself", func(c *Catalog) { componentPtr(c, "monitor").After = []string{"monitor"} }},
-		{"after cycle", func(c *Catalog) { componentPtr(c, "eventbus").After = []string{"monitor"} }},
+		{"after cycle", func(c *Catalog) { componentPtr(c, "host-gateway").After = []string{"monitor"} }},
 		{"stop timeout too long", func(c *Catalog) { componentPtr(c, "monitor").StopTimeoutSec = 3600 }},
 		{"unknown credential", func(c *Catalog) { componentPtr(c, "monitor").Credentials = []string{"ssh"} }},
-		{"explicit metrics publisher", func(c *Catalog) {
-			componentPtr(c, "monitor").Credentials = []string{"eventbus:metrics-publisher"}
-		}},
 		{"port 0 service with machine caller", func(c *Catalog) {
 			methodPtr(c, "trpc.moox.infra.Auth", "Login").Callers = []string{"monitor"}
 		}},
@@ -288,6 +286,14 @@ func TestACLSeparatesConsoleMachinesAndExternalPrincipals(t *testing.T) {
 		{"console", LogCenterPath, "Query", true},
 		{"console", LogCenterPath, "Ingest", false},
 		{"trade", LogCenterPath, "Ingest", true},
+		// 常驻组件经网关上报指标；因子引擎、归档 worker 由管理端代报，host-agent 的主机快照走 SyncHostAgent，云函数不上报。
+		{"host-gateway", MonitorPath, "ReportMetrics", true},
+		{"storage-view", MonitorPath, "ReportMetrics", true},
+		{"monitor", MonitorPath, "ReportMetrics", true},
+		{"factor-engine", MonitorPath, "ReportMetrics", false},
+		{"host-agent", MonitorPath, "ReportMetrics", false},
+		{"scf-collector", MonitorPath, "ReportMetrics", false},
+		{"console", MonitorPath, "ReportMetrics", false},
 		{"host-gateway@control", GatewayControlPath, "PullSnapshot", false},
 		{"host-gateway@*", GatewayControlPath, "PullSnapshot", false},
 		{"host-gateway@../escape", GatewayControlPath, "PullSnapshot", false},
@@ -306,6 +312,7 @@ func TestExternalPrincipalWhitelistIsExact(t *testing.T) {
 	c := mustCatalog(t)
 	want := map[string]map[string][]string{
 		"scf-collector": {
+			"trpc.moox.storage.Metadata":     {"ListSubjects"},
 			"trpc.moox.storage.PrimaryStore": {"CommitTimeSeriesBatch", "UpsertFields"},
 			"trpc.moox.logcenter.LogCenter":  {"Ingest"},
 		},
@@ -456,7 +463,7 @@ func TestOnlyReadOnlyAndDeclaredIdempotentMethodsAreRetryable(t *testing.T) {
 func TestFactorInternalStorageMethodsHaveCompleteAndBoundedACL(t *testing.T) {
 	c := mustCatalog(t)
 	for service, methods := range map[string][]string{
-		"PrimaryStore": {"ReadTimeSeriesRows", "UpsertFields", "ReportDatasetPeriodCompleted"},
+		"PrimaryStore": {"ReadTimeSeriesRows"},
 		"Metadata":     {"GetDataset", "ListDatasetColumns", "UpsertDataset", "UpsertDatasetColumn", "DeleteDataset", "ListDatasetSubjects"},
 	} {
 		for _, method := range methods {
@@ -466,7 +473,7 @@ func TestFactorInternalStorageMethodsHaveCompleteAndBoundedACL(t *testing.T) {
 		}
 	}
 	for service, methods := range map[string][]string{
-		"PrimaryStore": {"CommitTimeSeriesBatch", "ReadDatasetChanges", "GetDatasetPeriodCompleted"},
+		"PrimaryStore": {"UpsertFields", "ReportDatasetPeriodCompleted", "CommitTimeSeriesBatch", "ReadDatasetChanges", "GetDatasetPeriodCompleted"},
 		"Metadata":     {"CreateSpace", "DeleteSpace"},
 	} {
 		for _, method := range methods {
@@ -569,13 +576,15 @@ func TestDeployFieldsOrderAndCredentials(t *testing.T) {
 		t.Fatal("seaweedfs component must be removed")
 	}
 	collector, _ := c.Component("collector")
-	if !slices.Equal(collector.EventBusRoles(), []string{"collector-eventbus", "metrics-publisher"}) {
+	if !slices.Equal(collector.EventBusRoles(), []string{"collector-eventbus"}) {
 		t.Fatalf("collector credentials = %v", collector.Credentials)
 	}
-	agent, _ := c.Component("host-agent")
-	// host-agent 不连 EventBus：主机快照随拉取主机策略经网关报给 Monitor。
-	if len(agent.EventBusRoles()) != 0 {
-		t.Fatalf("host-agent roles = %v", agent.EventBusRoles())
+	// 观测数据不走 EventBus：服务指标经网关调 Monitor 的 ReportMetrics，主机快照随拉取主机策略报给 Monitor。
+	for _, id := range []string{"host-agent", "monitor", "admin", "logcenter"} {
+		component, _ := c.Component(id)
+		if roles := component.EventBusRoles(); len(roles) != 0 {
+			t.Fatalf("%s roles = %v", id, roles)
+		}
 	}
 	primary, _ := c.Component("storage-primary")
 	targets := []string{}
@@ -681,16 +690,10 @@ func TestLifecycleMethodsAndTimeoutsCoverQuiesce(t *testing.T) {
 		if server := serverTimeouts[path]; server < route {
 			t.Fatalf("%s 的 tRPC 服务端超时 %d 毫秒短于 ControlLifecycle 的路由超时 %d 毫秒", path, server, route)
 		}
-		// GetLifecycle 带 refresh_catchup 时同步算一次追赶进度（system resume 每次轮询都带），服务端超时同样不能更短。
+		// 读状态只回报内存快照、用默认超时，服务端超时同样不能比它的路由超时更短。
 		if read := service.TimeoutFor("GetLifecycle"); serverTimeouts[path] < read {
 			t.Fatalf("%s 的 tRPC 服务端超时 %d 毫秒短于 GetLifecycle 的路由超时 %d 毫秒", path, serverTimeouts[path], read)
 		}
-	}
-	// 采集的追赶进度要逐个空间把暂停区间跑一遍 K 线核对，与 CheckKline 同一量级：读取的路由超时不能短于它，
-	// 否则暂停较长、空间较多时 system resume 在采集这一步整体报错退出。
-	collect, _ := c.Service("trpc.moox.collector.CollectMgr")
-	if read, check := collect.TimeoutFor("GetLifecycle"), collect.TimeoutFor("CheckKline"); read < check {
-		t.Fatalf("CollectMgr/GetLifecycle 路由超时 %d 毫秒短于 CheckKline 的 %d 毫秒", read, check)
 	}
 }
 
@@ -850,7 +853,7 @@ func TestConsoleSpacePolicyChecksConsoleAllowed(t *testing.T) {
 		{"secret", "GetSecretValue", SpacePolicyRequired},
 		{"collector", "GetLifecycle", SpacePolicyGlobal},
 		{"collector", "ControlLifecycle", SpacePolicyRequired},
-		{"strategy", "GetStrategy", SpacePolicyOptional},
+		{"strategy", "GetStrategy", SpacePolicyGlobal},
 		{"", "ListSpaces", SpacePolicyRequired},
 	} {
 		if got := c.ConsoleSpacePolicy(tc.service, tc.method); got != tc.want {

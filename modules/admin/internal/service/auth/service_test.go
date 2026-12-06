@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 	"trpc.group/trpc-go/trpc-go"
+	"trpc.group/trpc-go/trpc-go/log"
 )
 
 const testPassword = "abc123"
@@ -131,20 +133,28 @@ func TestContextAndSafeUserInfoHelpers(t *testing.T) {
 	assert.Equal(t, lastLogin, info.GetLastLoginAt())
 	assert.Zero(t, BuildSafeUserInfo(&User{UserID: "u2", Username: "a", CreatedAt: created}).GetLastLoginAt())
 
+	// 用户名规则与首次录入页写进 moox.toml 的 checkText 一致：录入页允许的，登录时也要能用。
 	assert.NoError(t, ValidateStringFormat("abc123", "用户名"))
+	assert.NoError(t, ValidateStringFormat("abcdefghijklmnopqrstuvwxyz", "用户名"))
+	assert.NoError(t, ValidateStringFormat("user_name", "用户名"))
+	assert.NoError(t, ValidateStringFormat("管理员 A", "用户名"))
 	assert.Error(t, ValidateStringFormat("", "用户名"))
-	assert.Error(t, ValidateStringFormat("abcdefghijklmnopqrstuvwxyz", "用户名"))
-	assert.Error(t, ValidateStringFormat("user_name", "用户名"))
+	assert.Error(t, ValidateStringFormat(strings.Repeat("a", 513), "用户名"))
+	assert.Error(t, ValidateStringFormat("admin\nroot", "用户名"))
+	assert.Error(t, ValidateStringFormat("admin\x7f", "用户名"))
+	assert.Error(t, ValidateStringFormat("admin\xff", "用户名"))
 }
 
-type recordedLogin struct {
-	userID, username, ip, ua string
+// recordedEvent 是夹具记下的一条关键事件。
+type recordedEvent struct {
+	name, message string
+	fields        map[string]any
 }
 
 type loginFixture struct {
-	svc      *Service
-	now      time.Time
-	recorded []recordedLogin
+	svc    *Service
+	now    time.Time
+	events []recordedEvent
 }
 
 func newLoginFixture(t *testing.T) *loginFixture {
@@ -161,9 +171,12 @@ func newLoginFixture(t *testing.T) *loginFixture {
 		userDAO:  NewUserDAO(db),
 		sessions: sessions,
 		failures: newLoginFailures(),
-		record: func(_ context.Context, userID, username, ip, ua string) error {
-			f.recorded = append(f.recorded, recordedLogin{userID: userID, username: username, ip: ip, ua: ua})
-			return nil
+		event: func(_ context.Context, name, message string, fields ...log.Field) {
+			recorded := recordedEvent{name: name, message: message, fields: map[string]any{}}
+			for _, field := range fields {
+				recorded.fields[field.Key] = field.Value
+			}
+			f.events = append(f.events, recorded)
 		},
 		now: func() time.Time { return f.now },
 	}
@@ -191,7 +204,9 @@ func TestLoginWithPlainPasswordIssuesSessionOutsideResponse(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "admin", stored.Username)
 
-	require.Equal(t, []recordedLogin{{userID: "user-login-1", username: "admin", ip: "203.0.113.7", ua: "test-agent"}}, f.recorded)
+	// 登录成功写一条关键事件 admin_login，日志中心按事件名能查到。
+	require.Equal(t, []recordedEvent{{name: EventLogin, message: "用户 admin 登录（来自 203.0.113.7）",
+		fields: map[string]any{"username": "admin", "ip": "203.0.113.7", "user_agent": "test-agent"}}}, f.events)
 	user, err := f.svc.userDAO.GetUserByID(context.Background(), "user-login-1")
 	require.NoError(t, err)
 	assert.Equal(t, "203.0.113.7", user.LastLoginIP)

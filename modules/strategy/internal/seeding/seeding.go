@@ -13,6 +13,7 @@ import (
 	collectorpb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
 	"github.com/mooyang-code/moox/modules/strategy/internal/input"
 	"github.com/mooyang-code/moox/packages/gatewayclient"
+	"github.com/mooyang-code/moox/packages/report"
 	"github.com/mooyang-code/moox/packages/tracecontext"
 )
 
@@ -125,6 +126,16 @@ func (t *Tracker) Active(spaceID, datasetID, freq string) bool {
 	defer t.mu.RUnlock()
 	_, ok := t.running[key(spaceID, datasetID, freq)]
 	return ok
+}
+
+// PendingReason 返回已启用实例本期暂不求值的原因（空表示没有）：绑定解析能解出、且绑定的数据集（或它的源 K 线数据集）
+// 在历史补齐中时返回 report.PauseHistorySeeding。监控的暂停标记与管理台的“待生效”都用它，只有这一处判断。
+func (t *Tracker) PendingReason(spaceID string, resolvedJSON []byte) string {
+	resolved, err := input.ParseResolved(resolvedJSON)
+	if err != nil || !t.Bound(spaceID, resolved) {
+		return ""
+	}
+	return report.PauseHistorySeeding
 }
 
 // Bound 报告实例绑定的主数据集是否在补齐中：任一绑定任务的结果数据集或其源 K 线数据集在补齐中即算。

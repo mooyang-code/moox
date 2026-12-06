@@ -64,9 +64,6 @@ func (s *Service) resampleSourceOf(ctx context.Context, spaceID, sourceTaskID st
 		}
 		out.Dataset = info
 		out.Provider = strings.TrimSpace(info.DataSourceID)
-		if out.Provider == "" {
-			out.Provider = strings.TrimSpace(info.Attributes["source_data_source_id"])
-		}
 		out.MarketType = strings.ToLower(strings.TrimSpace(info.Attributes["market_type"]))
 		subjects, subjectsErr := s.datasetSrc.ResolveSubjects(ctx, task.SpaceID, info.SubjectTags)
 		if subjectsErr == nil {

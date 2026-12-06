@@ -153,12 +153,14 @@ func (r *runner) udfBatch(udf *factorexpr.UDF, args []values, out values, interv
 }
 
 // udfCopyBytes 估算一个自定义算子节点每次调用的拷贝缓冲：输入窗口、参数与输出，上界是单批字节预算。
-func udfCopyBytes(node *factorexpr.ProgramNode, series, length int) int64 {
+// 窗口按参数取值下的实际扩展算（执行时每条序列按自己的参数取窗口，见 computeUDF），没有给出取值时按编译期的最坏扩展。
+func udfCopyBytes(node *factorexpr.ProgramNode, params map[string][]float64, series, length int) int64 {
 	udf := node.Function.UDF()
 	if udf == nil {
 		return 0
 	}
-	inLen := int64(length + node.Back)
+	back, _ := actualExtent(node, params)
+	inLen := int64(length + back)
 	per := (int64(len(node.Args))*inLen + int64(len(udf.Params)) + int64(length)) * 8
 	total := per * int64(series)
 	if total > DefaultUDFBatchBytes || total < 0 {

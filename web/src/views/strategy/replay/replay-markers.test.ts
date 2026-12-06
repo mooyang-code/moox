@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ReplayInstrumentEvent } from "@/api/strategy-types";
+import type { ReplayInstrumentEvent } from "@/api/strategy/types";
 import type { KlineChartRecord } from "@/views/data/view-browse/view-browse-utils";
 import { SIGNAL_ACTION_META, alignReplayEventsToKline, signalActionMeta } from "./replay-markers";
 

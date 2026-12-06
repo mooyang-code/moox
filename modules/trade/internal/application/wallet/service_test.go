@@ -630,13 +630,8 @@ func TestCollectSkipsExcessBelowThreshold(t *testing.T) {
 
 func TestCollectThresholdScalesWithEquity(t *testing.T) {
 	e := newEnv(t, "500", "1000")
-	// 最近一次权益采样 10 万：阈值 max(100, 1000) = 1000，多出 499 不归集。
-	require.NoError(t, e.store.Transaction(context.Background(), func(tx *store.Tx) error {
-		return tx.UpsertAccountEquityPoint(store.EquityPointRecord{
-			SpaceID: "space-1", TradingAccountID: "account-1", BucketTime: e.now.Truncate(time.Minute).UnixMilli(),
-			Equity: "100000", AvailableFunds: "1000", UsedMargin: "0", SourceTime: e.now.UnixMilli(),
-		})
-	}))
+	// 账户快照里落库的权益 10 万：阈值 max(100, 1000) = 1000，多出 499 不归集。
+	e.account.Snapshot.Equity = "100000"
 	pending, err := e.service.Collect(context.Background(), "space-1", e.target, []store.TradingAccountRecord{e.account})
 	require.NoError(t, err)
 	require.False(t, pending)

@@ -7,32 +7,7 @@ import (
 
 	"github.com/mooyang-code/moox/modules/storage/internal/storeerr"
 	pb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
-	"github.com/mooyang-code/moox/packages/sqlitedb"
 )
-
-func (s *Store) UpsertSpace(ctx context.Context, item *pb.Space) (*pb.Space, error) {
-	if item == nil || item.GetSpaceId() == "" || item.GetName() == "" {
-		return nil, storeerr.Invalidf("space_id and name are required")
-	}
-	item.Status = defaultStatus(item.GetStatus())
-	raw, err := marshal(item)
-	if err != nil {
-		return nil, err
-	}
-	_, err = s.db.ExecContext(ctx, `
-		INSERT INTO t_spaces (c_space_id, c_name, c_owner, c_status, c_item_json)
-		VALUES (?, ?, ?, ?, ?)
-		ON CONFLICT(c_space_id) DO UPDATE SET
-			c_name = excluded.c_name,
-			c_owner = excluded.c_owner,
-			c_status = excluded.c_status,
-			c_item_json = excluded.c_item_json
-	`, item.GetSpaceId(), item.GetName(), item.GetOwner(), item.GetStatus(), raw)
-	if err != nil {
-		return nil, err
-	}
-	return s.GetSpace(ctx, item.GetSpaceId())
-}
 
 // CreateSpace inserts a new Space without overwriting an existing one. The
 // catalog CreateSpace RPC uses this path so concurrent acceptance runs cannot
@@ -50,9 +25,15 @@ func (s *Store) CreateSpace(ctx context.Context, item *pb.Space) (*pb.Space, err
 		return nil, err
 	}
 	if _, err := s.db.ExecContext(ctx, `
-		INSERT INTO t_spaces (c_space_id, c_name, c_owner, c_status, c_item_json, c_ctime, c_mtime)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
-	`, item.GetSpaceId(), item.GetName(), item.GetOwner(), item.GetStatus(), raw, nowMs, nowMs); err != nil {
+		INSERT INTO t_spaces (c_space_id, c_name, c_status, c_item_json, c_ctime, c_mtime)
+		VALUES (?, ?, ?, ?, ?, ?)
+	`, item.GetSpaceId(), item.GetName(), item.GetStatus(), raw, nowMs, nowMs); err != nil {
+		if violated, onName := uniqueViolation(err, "c_name"); violated {
+			if onName {
+				return nil, storeerr.Conflictf("空间名称 %q 已被其他空间使用：%w", item.GetName(), err)
+			}
+			return nil, storeerr.Conflictf("空间 %s 已存在：%w", item.GetSpaceId(), err)
+		}
 		return nil, err
 	}
 	// The INSERT is committed by the SQLite connection. Do not perform a
@@ -74,12 +55,15 @@ func (s *Store) UpdateSpace(ctx context.Context, item *pb.Space) (*pb.Space, err
 	result, err := s.db.ExecContext(ctx, `
 		UPDATE t_spaces SET
 			c_name = ?,
-			c_owner = ?,
 			c_status = ?,
 			c_item_json = ?
 		WHERE c_space_id = ?
-	`, item.GetName(), item.GetOwner(), item.GetStatus(), raw, item.GetSpaceId())
+	`, item.GetName(), item.GetStatus(), raw, item.GetSpaceId())
 	if err != nil {
+		// 更新不改主键，唯一约束冲突只会是改名撞上其他空间。
+		if violated, _ := uniqueViolation(err, "c_name"); violated {
+			return nil, storeerr.Conflictf("空间名称 %q 已被其他空间使用：%w", item.GetName(), err)
+		}
 		return nil, err
 	}
 	affected, err := result.RowsAffected()
@@ -119,10 +103,10 @@ func (s *Store) DeleteSpace(ctx context.Context, spaceID string) error {
 	return tx.Commit()
 }
 
-func (s *Store) ListSpaces(ctx context.Context, owner, status string, page *pb.Page) ([]*pb.Space, *pb.PageResult, error) {
+func (s *Store) ListSpaces(ctx context.Context, status string, page *pb.Page) ([]*pb.Space, *pb.PageResult, error) {
 	pageNo, size, offset := normalizePage(page)
-	const where = `WHERE (? = '' OR c_owner = ?) AND (? = '' OR c_status = ?)`
-	rows, err := s.queryDB(ctx).QueryContext(ctx, `SELECT c_item_json, c_ctime, c_mtime FROM t_spaces `+where+` ORDER BY c_space_id LIMIT ? OFFSET ?`, owner, owner, status, status, size, offset)
+	const where = `WHERE (? = '' OR c_status = ?)`
+	rows, err := s.queryDB(ctx).QueryContext(ctx, `SELECT c_item_json, c_ctime, c_mtime FROM t_spaces `+where+` ORDER BY c_space_id LIMIT ? OFFSET ?`, status, status, size, offset)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -139,7 +123,7 @@ func (s *Store) ListSpaces(ctx context.Context, owner, status string, page *pb.P
 		return nil, nil, err
 	}
 	var total uint32
-	if err := s.queryDB(ctx).QueryRowContext(ctx, `SELECT COUNT(*) FROM t_spaces `+where, owner, owner, status, status).Scan(&total); err != nil {
+	if err := s.queryDB(ctx).QueryRowContext(ctx, `SELECT COUNT(*) FROM t_spaces `+where, status, status).Scan(&total); err != nil {
 		return nil, nil, err
 	}
 	return items, &pb.PageResult{Page: pageNo, Size: size, Total: total, HasMore: uint64(offset)+uint64(len(items)) < uint64(total)}, nil
@@ -188,8 +172,8 @@ func (s *Store) CreateDataSource(ctx context.Context, item *pb.DataSource) (*pb.
 }
 
 func mapDataSourceUniqueConflict(item *pb.DataSource, err error) error {
-	if code, ok := sqlitedb.ErrorCode(err); ok && code == 2067 {
-		if strings.Contains(strings.ToLower(err.Error()), "c_name") {
+	if violated, onName := uniqueViolation(err, "c_name"); violated {
+		if onName {
 			return storeerr.Conflictf("数据来源名称 %q 在空间 %s 中已存在：%w", item.GetName(), item.GetSpaceId(), err)
 		}
 		return storeerr.Conflictf("数据来源 %s/%s 已存在：%w", item.GetSpaceId(), item.GetDataSourceId(), err)

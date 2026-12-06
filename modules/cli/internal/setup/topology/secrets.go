@@ -9,6 +9,7 @@ import (
 	"github.com/BurntSushi/toml"
 
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/configcrypt"
+	"github.com/mooyang-code/moox/packages/security"
 )
 
 // Secrets 是 moox.secrets.toml 的内容：部署阶段所需的初始秘密（管理员与云账号）。
@@ -25,11 +26,11 @@ type Admin struct {
 	Password string `toml:"password"`
 }
 
-// Validate 规整并检查管理员账号。
+// Validate 规整并检查管理员账号。用户名按公共包的口径校验：这里写得进去的用户名，建管理员与登录都必须能用。
 func (a *Admin) Validate() error {
 	a.Username = strings.TrimSpace(a.Username)
-	if a.Username == "" {
-		return errors.New("config_invalid: admin.username is required")
+	if err := security.ValidateTextField(a.Username, "admin.username"); err != nil {
+		return fmt.Errorf("config_invalid: %w", err)
 	}
 	if a.Password == "" {
 		return errors.New("config_invalid: admin.password is required")

@@ -65,18 +65,18 @@ func TestConfigInitCommandPassesFlagsAndErrors(t *testing.T) {
 	}
 }
 
-func TestConfigCommandRegistersInitEditAndEncrypt(t *testing.T) {
+func TestConfigCommandRegistersInitEncryptGetAndSet(t *testing.T) {
 	cmd := newConfigCommand()
 	names := map[string]bool{}
 	for _, sub := range cmd.Commands() {
 		names[sub.Name()] = true
 	}
-	for _, want := range []string{"init", "edit", "encrypt", "get", "set"} {
+	for _, want := range []string{"init", "encrypt", "get", "set"} {
 		if !names[want] {
 			t.Fatalf("config 命令下应有 %s", want)
 		}
 	}
-	for _, removed := range []string{"migrate", "notification", "backup", "restore"} {
+	for _, removed := range []string{"edit", "migrate", "notification", "backup", "restore"} {
 		if names[removed] {
 			t.Fatalf("config %s 已删除", removed)
 		}

@@ -1,4 +1,4 @@
-import type { SftpFileItem } from "@/api/modules/ssh";
+import type { SftpFileItem } from "@/api/ssh";
 
 /** SFTP 删除前的说明：写清在哪台主机、删的是什么。目录会连同里面的全部内容一起删（后端 RemoveAll）。 */
 export function deleteConfirmText(item: Pick<SftpFileItem, "type" | "path">, hostLabel: string): string {

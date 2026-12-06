@@ -52,6 +52,7 @@
               :uncertain="controlUncertain"
               :health="detail.instance.health"
               :trial="isTrialInstance(detail.instance)"
+              :pending-seed="Boolean(detail.instance.pending_reason)"
           /></a-descriptions-item>
           <a-descriptions-item label="模式"
             ><a-tag :color="detail.instance.logical_account_id ? 'orange' : 'blue'">{{

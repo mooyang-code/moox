@@ -12,7 +12,6 @@ import (
 	metadatastore "github.com/mooyang-code/moox/modules/storage/internal/service/metadata"
 	"github.com/mooyang-code/moox/modules/storage/internal/storeerr"
 	pb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
-	"github.com/mooyang-code/moox/packages/sqlitedb"
 )
 
 var tagIDPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
@@ -62,6 +61,10 @@ func (s *Store) UpsertTag(ctx context.Context, item *pb.Tag) (*pb.Tag, error) {
 			c_mode = excluded.c_mode,
 			c_item_json = excluded.c_item_json
 	`, item.GetSpaceId(), item.GetTagId(), item.GetTagName(), item.GetMode(), boolInt(item.GetBuiltin()), raw); err != nil {
+		// 按 tag_id 新建或覆盖，唯一约束冲突只会是名称撞上同空间的其他标签。
+		if violated, _ := uniqueViolation(err, "c_tag_name"); violated {
+			return nil, storeerr.Conflictf("标签名称 %q 在空间 %s 中已被其他标签使用：%w", item.GetTagName(), item.GetSpaceId(), err)
+		}
 		return nil, err
 	}
 	return s.GetTag(ctx, item.GetSpaceId(), item.GetTagId())
@@ -80,8 +83,8 @@ func (s *Store) CreateTag(ctx context.Context, item *pb.Tag) (*pb.Tag, error) {
 		INSERT INTO t_tags (c_space_id, c_tag_id, c_tag_name, c_mode, c_builtin, c_item_json)
 		VALUES (?, ?, ?, ?, ?, ?)
 	`, item.GetSpaceId(), item.GetTagId(), item.GetTagName(), item.GetMode(), boolInt(item.GetBuiltin()), raw); err != nil {
-		if code, ok := sqlitedb.ErrorCode(err); ok && code == 2067 {
-			if strings.Contains(strings.ToLower(err.Error()), "c_tag_name") {
+		if violated, onName := uniqueViolation(err, "c_tag_name"); violated {
+			if onName {
 				return nil, storeerr.Conflictf("tag name %q already exists in space %s: %w", item.GetTagName(), item.GetSpaceId(), err)
 			}
 			return nil, storeerr.Conflictf("tag %s/%s already exists: %w", item.GetSpaceId(), item.GetTagId(), err)

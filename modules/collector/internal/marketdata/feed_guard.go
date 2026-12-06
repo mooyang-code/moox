@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -237,7 +236,19 @@ func (s *InvocationBreakerSession) Admit(ctx context.Context, providerID string)
 	}
 }
 
-func (s *InvocationBreakerSession) Observe(providerID string, err error) {
+// Observe 记一次取数结果，失败按 K 线的口径判定（见 isBreakerFailure）。
+// ctx 要传调用方自己的上下文，不能传 FeedGuard 给单次请求派生的那个：被调用方撤销的那次不算这家的账（见 record）。
+func (s *InvocationBreakerSession) Observe(ctx context.Context, providerID string, err error) {
+	s.record(ctx, providerID, err, isBreakerFailure(err))
+}
+
+// ObserveFailure 记一次取数结果，任何错误都算这家失败：附加字段来源的接口地址是固定的（标的代码在参数里），
+// 4xx 说明接口本身不可用或者出口被拒，和 5xx 一样该停下换备源，判定与 K 线不同（见 sources/stockcn 的 FieldHTTP）。
+func (s *InvocationBreakerSession) ObserveFailure(ctx context.Context, providerID string, err error) {
+	s.record(ctx, providerID, err, err != nil)
+}
+
+func (s *InvocationBreakerSession) record(ctx context.Context, providerID string, err error, failure bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer func() {
@@ -247,13 +258,19 @@ func (s *InvocationBreakerSession) Observe(providerID string, err error) {
 	if s.inFlight[providerID] > 0 {
 		s.inFlight[providerID]--
 	}
+	if err != nil && errors.Is(ctx.Err(), context.Canceled) {
+		// 调用方自己把上下文撤销了（取数项的 K 线没取到，就撤销了它那份附加字段的上下文），这次的结果说明不了
+		// 这家好不好：既不记成它的失败，也不把已经攒下的连续失败清零，只把在途名额还回去。
+		// 只认撤销，不认到期：到期是这家真的太慢（单次请求超时、整批的取数窗口用完），那本来就该算它失败。
+		return
+	}
 	if err == nil {
 		s.streaks[providerID] = 0
 		delete(s.lastErrors, providerID)
 		return
 	}
 	s.lastErrors[providerID] = err
-	if isBreakerFailure(err) {
+	if failure {
 		s.streaks[providerID]++
 		return
 	}
@@ -274,28 +291,12 @@ func isBreakerFailure(err error) bool {
 	case errors.Is(err, ErrProtocol):
 		return true
 	case errors.Is(err, ErrHTTPStatus):
-		status, ok := httpStatusCode(err)
+		// 5xx 是对方自己出问题，连续失败要换下一家；4xx 是这次请求本身的问题（代码不存在、参数不对），换一家也一样。
+		status, ok := HTTPStatus(err)
 		return ok && status >= 500 && status <= 599
 	default:
 		return false
 	}
-}
-
-var httpStatusPattern = regexp.MustCompile(`(?i)\bstatus=(\d{3})\b`)
-
-func httpStatusCode(err error) (int, bool) {
-	if err == nil {
-		return 0, false
-	}
-	matches := httpStatusPattern.FindStringSubmatch(err.Error())
-	if len(matches) != 2 {
-		return 0, false
-	}
-	status, err := strconv.Atoi(matches[1])
-	if err != nil {
-		return 0, false
-	}
-	return status, true
 }
 
 type Router struct {
@@ -385,7 +386,7 @@ func (s *RouterSession) FetchKlines(ctx context.Context, req KlineRequest, candi
 			fetcher, err = s.router.registry.KlineFetcher(providerID)
 		}
 		if err != nil {
-			s.breaker.Observe(providerID, err)
+			s.breaker.Observe(ctx, providerID, err)
 			if sourceID := strings.TrimSpace(req.SourceID); sourceID != "" {
 				return nil, fmt.Errorf("%w: provider=%s source=%s", err, providerID, sourceID)
 			}
@@ -398,18 +399,18 @@ func (s *RouterSession) FetchKlines(ctx context.Context, req KlineRequest, candi
 			// A provider may cover only part of a market, such as Tencent's
 			// SH/SZ endpoint. This is a routing decision, not a provider fault,
 			// and must not consume an invocation breaker or an HTTP attempt.
-			s.breaker.Observe(providerID, nil)
+			s.breaker.Observe(ctx, providerID, nil)
 			lastErr = fmt.Errorf("%w: provider %s does not support market=%s exchange=%s frequency=%s", ErrProviderNotFound, providerID, req.MarketID, req.ExchangeID, req.Frequency)
 			continue
 		}
 		if err := spec.HistoryFor(req.Frequency).ValidateRange(req.Now, providerReq.StartTime, providerReq.EndTime); err != nil {
-			s.breaker.Observe(providerID, err)
+			s.breaker.Observe(ctx, providerID, err)
 			lastErr = err
 			continue
 		}
 		guard, err := s.router.feedGuard(providerID, spec.RateLimit, req.Adaptive)
 		if err != nil {
-			s.breaker.Observe(providerID, err)
+			s.breaker.Observe(ctx, providerID, err)
 			return nil, err
 		}
 
@@ -419,7 +420,7 @@ func (s *RouterSession) FetchKlines(ctx context.Context, req KlineRequest, candi
 			rows, fetchErr = fetcher.FetchKlines(requestCtx, providerReq)
 			return fetchErr
 		})
-		s.breaker.Observe(providerID, err)
+		s.breaker.Observe(ctx, providerID, err)
 
 		if err == nil {
 			return rows, nil

@@ -52,7 +52,16 @@ func (b Builder) Build(ctx context.Context, spaceID string) (*Overview, error) {
 			return nil, err
 		}
 	}
-	out := projectFacts(facts)
+	// 检查表先读出来：采集类数据集的入库、视图两行要用上一轮 K 线新鲜度的结论当状态（见 projectPipeline），
+	// 链路环节状态与「需关注」计数都按投影后的状态算。
+	var checkRows []domain.Check
+	if b.Checks != nil {
+		var err error
+		if checkRows, err = b.Checks.List(ctx, spaceID); err != nil {
+			return nil, err
+		}
+	}
+	out := projectFacts(facts, klineFreshnessVerdicts(checkRows))
 	out.GeneratedAt = stamp(now)
 	if b.ComponentHealth != nil {
 		states, err := b.ComponentHealth.List(ctx)
@@ -70,17 +79,13 @@ func (b Builder) Build(ctx context.Context, spaceID string) (*Overview, error) {
 		}
 	}
 	active := make(map[incidentKey]bool)
+	for _, row := range checkRows {
+		if check := projectBusinessCheck(row); check != nil {
+			out.BusinessChecks = append(out.BusinessChecks, check)
+			countSummary(out.Summary, check.Status)
+		}
+	}
 	if b.Checks != nil {
-		rows, err := b.Checks.List(ctx, spaceID)
-		if err != nil {
-			return nil, err
-		}
-		for _, row := range rows {
-			if check := projectBusinessCheck(row); check != nil {
-				out.BusinessChecks = append(out.BusinessChecks, check)
-				countSummary(out.Summary, check.Status)
-			}
-		}
 		firing, err := b.Checks.ListFiring(ctx, spaceID, maxActiveAlerts+1)
 		if err != nil {
 			return nil, err
@@ -127,7 +132,7 @@ func (b Builder) Build(ctx context.Context, spaceID string) (*Overview, error) {
 	return out, nil
 }
 
-func projectFacts(facts observability.Overview) *Overview {
+func projectFacts(facts observability.Overview, klineVerdicts map[string]klineVerdict) *Overview {
 	out := &Overview{GeneratedAt: stamp(facts.GeneratedAt), TopologyKnown: facts.TopologyKnown, Summary: &pb.HealthSummary{Components: &pb.HealthCounts{}}, Notification: &pb.NotificationSummary{}}
 	for _, service := range facts.Services {
 		component := projectComponent(service, facts)
@@ -146,7 +151,7 @@ func projectFacts(facts observability.Overview) *Overview {
 	}
 	out.Summary.UnregisteredCount = int32(len(out.Unregistered))
 	out.Summary.AttentionCount += out.Summary.UnregisteredCount
-	out.Pipeline = projectPipeline(facts)
+	out.Pipeline = projectPipeline(facts, klineVerdicts)
 	for _, stage := range out.Pipeline {
 		for _, dataset := range stage.Datasets {
 			countSummary(out.Summary, dataset.Status)

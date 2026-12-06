@@ -80,7 +80,7 @@
         </a-table-column>
         <a-table-column title="大小" data-index="size" :width="70">
           <template #cell="{ record }">
-            {{ record.type === "d" ? "-" : formatFileSize(record.size) }}
+            {{ record.type === "d" ? "-" : formatFileSize(Number(record.size)) }}
           </template>
         </a-table-column>
         <a-table-column title="权限" data-index="mode" :width="130">
@@ -147,7 +147,7 @@ import { ref, computed, onBeforeUnmount, watch } from "vue";
 import { useRoute } from "vue-router";
 import { Message } from "@arco-design/web-vue";
 import { AuthSessionExpiredError } from "@/api/admin/auth-errors";
-import { sftpList, sftpMkdir, sftpDelete, sftpDownload, sftpUpload, type SftpFileItem } from "@/api/modules/ssh";
+import { sftpList, sftpMkdir, sftpDelete, sftpDownload, sftpUpload, type SftpFileItem } from "@/api/ssh";
 import { saveBlob } from "@/utils/download";
 import { createLatestRequestGuard } from "@/utils/latest-request";
 import { deleteConfirmText, mkdirTitle } from "./file-actions";
@@ -180,7 +180,7 @@ const mkdirLoading = ref(false);
 const newDirName = ref("");
 
 // ---------- 上传相关 ----------
-// 会话 ID 只放在地址栏参数里（控制台按它核对会话归属），表单里只有目标目录。
+// 会话 ID 只放在地址栏参数里（控制台按它核对会话还在），表单里只有目标目录。
 const uploadFormData = computed(() => ({
   path: currentDir.value
 }));
@@ -438,7 +438,7 @@ defineExpose({ uploadFile, cancelUploads, cancelDownload, downloadFile });
   flex: 1;
   padding: var(--moox-space-5);
   overflow-y: auto;
-  background: #fff;
+  background: var(--color-bg-2);
 
   .path-input-bar {
     margin-bottom: var(--moox-space-3);

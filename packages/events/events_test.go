@@ -17,18 +17,16 @@ func TestBuiltInEvents(t *testing.T) {
 	want := []string{
 		"event.collector.instrument.delist_scheduled@1",
 		"event.collector.kline.backfilled@1",
-		"event.observability.metrics.snapshot.reported@1",
 		"event.storage.dataset.period.completed@1",
 		"event.storage.view.data.ready@2",
 		"event.trade.target.weight_requested@1",
 	}
 	wantOwners := map[string]string{
-		"event.collector.instrument.delist_scheduled@1":   "collector",
-		"event.collector.kline.backfilled@1":              "collector",
-		"event.observability.metrics.snapshot.reported@1": "service",
-		"event.storage.dataset.period.completed@1":        "storage",
-		"event.storage.view.data.ready@2":                 "storage",
-		"event.trade.target.weight_requested@1":           "strategy",
+		"event.collector.instrument.delist_scheduled@1": "collector",
+		"event.collector.kline.backfilled@1":            "collector",
+		"event.storage.dataset.period.completed@1":      "storage",
+		"event.storage.view.data.ready@2":               "storage",
+		"event.trade.target.weight_requested@1":         "strategy",
 	}
 	events := registry.Events()
 	if len(events) != len(want) {
@@ -114,20 +112,6 @@ func TestStorageCompletionEventsRoundTrip(t *testing.T) {
 			require.NoError(t, err)
 			require.True(t, proto.Equal(tt.payload, decoded), "decoded payload = %v", decoded)
 		})
-	}
-}
-
-func TestObservabilityEventsShareOneStream(t *testing.T) {
-	registry, err := DefaultRegistry()
-	require.NoError(t, err)
-	require.Equal(t, "MOOX_OBSERVABILITY", ObservabilityMetricsSnapshotReported.Stream())
-	family, err := registry.FamilyPattern(ObservabilityMetricsSnapshotReported)
-	require.NoError(t, err)
-	require.Contains(t, family, "moox.event.observability.")
-	for _, event := range registry.Events() {
-		require.NotEqual(t, "MOOX_METRICS", event.Stream())
-		require.NotEqual(t, "metrics.host.reported", event.Name())
-		require.NotEqual(t, "metrics.snapshot.reported", event.Name())
 	}
 }
 

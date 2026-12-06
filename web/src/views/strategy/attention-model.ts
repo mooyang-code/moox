@@ -1,4 +1,4 @@
-import type { Replay, StrategyInstance, StrategyTargetSnapshot } from "@/api/strategy-types";
+import type { Replay, StrategyInstance, StrategyTargetSnapshot } from "@/api/strategy/types";
 import { tradingAccountDetailLink } from "@/router/links";
 import { toInstantMs } from "@/utils/time-zone";
 import { deriveTargetState, type TargetState } from "@/views/strategy/model";

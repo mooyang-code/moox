@@ -68,7 +68,6 @@ func TestHandlerTimerBuildsRequestsFromThePlanWithoutClaimOrCompletion(t *testin
 	require.Equal(t, "2026-10-11T12:59:00Z", minute.Items[0].TargetDataTime)
 	require.Equal(t, "2026-10-11T12:00:00Z", hour.Items[0].TargetDataTime)
 	require.True(t, minute.RequirePeriodCommit)
-	require.True(t, minute.PlanRequest)
 	require.Len(t, minute.Items, 2)
 	require.Len(t, minute.Targets, 2)
 	require.Equal(t, "h1", minute.Targets[0].SeriesHash)

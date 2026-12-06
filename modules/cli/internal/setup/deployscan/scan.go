@@ -42,7 +42,7 @@ const (
 )
 
 // Notice 是清空预览里固定的提醒：归档文件会一起清掉且可能补不回来，密钥与告警渠道会自动备份，交易账户不纳入备份。
-const Notice = "归档文件（archive/）在部署根下会一起清掉，它是唯一可能补不回来的数据；非系统密钥与告警渠道会在清空前自动备份（moox.backup），交易账户与组合账户不纳入备份"
+const Notice = "归档文件（archive/）在部署根下会一起清掉，它是唯一可能补不回来的数据；全部密钥与告警渠道会在清空前自动备份（moox.backup），交易账户与组合账户不纳入备份"
 
 // ComponentDataFormat 是目标机上单个有状态组件的本地数据存在性与 data-format 文件原文。
 type ComponentDataFormat struct {

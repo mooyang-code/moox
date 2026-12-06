@@ -1,4 +1,4 @@
-# 默认因子任务：setup start --space-id <空间> 导入这个空间的任务（定义是全局的，一起导入），只建不改。
+# 默认因子任务：setup start-space --space-id <空间> 导入这个空间的任务（定义是全局的，一起导入），只建不改。
 # 自己的任务写成同样格式的文件，用 moox-cli factor task apply --file <文件> 导入；线上已有同 ID 且内容不同时逐项列出差异、不写入。
 #
 # 定义（definitions）引用 source_dir 下 YAML 因子库文件里的一个因子（factor_id + file）；source_dir 相对这个文件所在的目录。

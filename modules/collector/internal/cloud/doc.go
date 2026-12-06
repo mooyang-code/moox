@@ -1,5 +1,5 @@
 // Package cloud 是 Collector 内部调腾讯云的包（原 CloudFunction 模块）：云函数的读回与幂等部署、定时器、调用与清点，
-// 代码包与云账号，以及经网关读 Admin 的云账号密钥。
+// 代码包，以及经网关读 Admin 的云密钥。操作哪个账号由配置里那一份云配置（scf_plan.cloud_account）决定，见 account.go。
 //
 // 只有控制面（采集计划的对账器）引用它；云函数程序与 collector-stream 不得引用（见 internal/depcheck）。
 //
@@ -12,8 +12,6 @@
 //     旧包也可能已被清理（每个包名只留最新 3 个）。
 //   - Ensure 因为空间正在暂停（FunctionSpec.Pausing 返回 true）把定时器设成停用时仍返回成功；操作表不能把这次成功
 //     当成本阶段已确认，恢复后要重新推一次。
-//   - 删云账号之前除了看 scf_plan 配置与代码包（Accounts.Delete 只看代码包），还要考虑云上仍有这个账号建的函数：
-//     账号删掉后这些函数没人管，定时器会一直开着。
 //   - 配额超限返回 ErrQuota（只认 LimitExceeded.Function、LimitExceeded.Namespace、LimitExceeded.FunctionReservedConcurrencyMemory），
 //     失败原因报 quota；其他 LimitExceeded.* 是参数越界，按 cloud 报。
 //   - 读回（Describe、DescribeCode）带出的环境已经去掉密钥项；不要拿它当底去写函数，写入只经本包的 Ensure、UpgradeCode。
@@ -44,6 +42,6 @@
 //
 // 其他实测：函数不存在时 GetFunction、ListTriggers、GetFunctionEventInvokeConfig、GetReservedConcurrencyConfig、DeleteFunction
 // 都返回 ResourceNotFound.Function，命名空间不存在时返回 ResourceNotFound.Namespace；改配置时环境整份替换（只带 {A=1} 时
-// 云上原有的 B 被删掉），所以废弃键第一次写就会删掉。耗时：建函数约 8.5 秒到 Active，只改环境时 Updating 约 2.7～5.2 秒，
+// 云上原有的 B 被删掉）。耗时：建函数约 8.5 秒到 Active，只改环境时 Updating 约 2.7～5.2 秒，
 // 换代码约 2 秒。
 package cloud

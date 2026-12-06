@@ -99,6 +99,29 @@ func TestWatchPushesMonitorRestartLoopAndRecovers(t *testing.T) {
 	require.Equal(t, "【MooX】Monitor 不再反复重启（由 storage 观测）", h.sent[1].Title)
 }
 
+// “Monitor 反复重启”之后 Monitor 停死（拉取一直失败）：窗口滑过 10 分钟也不推“不再反复重启”，
+// 期间只按连续失败推“不可达”；之后第一次拉取成功才推两条恢复。
+func TestWatchDoesNotRecoverMonitorRestartWhileUnreachable(t *testing.T) {
+	h := newWatchHarness()
+	for i := int64(1); i <= 4; i++ {
+		h.tick(startedMs+i, nil)
+	}
+	require.Equal(t, []string{"【MooX】Monitor 反复重启（由 storage 观测）"}, h.titles())
+	down := errors.New("dial control:11003: connection refused")
+	for i := 0; i < int(RestartWindow/time.Minute)+5; i++ {
+		h.tick(0, down)
+	}
+	require.Equal(t, []string{"【MooX】Monitor 反复重启（由 storage 观测）", "【MooX】控制机或 Monitor 不可达（由 storage 观测）"}, h.titles(),
+		"失联期间窗口滑过也不推“不再反复重启”")
+	h.tick(startedMs+4, nil)
+	require.Equal(t, []string{
+		"【MooX】Monitor 反复重启（由 storage 观测）",
+		"【MooX】控制机或 Monitor 不可达（由 storage 观测）",
+		"【MooX】控制机与 Monitor 已恢复可达（由 storage 观测）",
+		"【MooX】Monitor 不再反复重启（由 storage 观测）",
+	}, h.titles(), "恢复应答后两条恢复各推一次")
+}
+
 // 拉取的结果交给直推判断：响应里的 Monitor 启动时间传过去，失败时传错误。
 func TestSyncerHandsFetchResultToWatch(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "host-agent", "host-policy.json")
@@ -148,6 +171,90 @@ func TestWatchRecoversOnlyAfterTheAlertWasDelivered(t *testing.T) {
 	}
 	h.tick(startedMs, nil)
 	require.Equal(t, []string{"【MooX】控制机或 Monitor 不可达（由 storage 观测）", "【MooX】控制机与 Monitor 已恢复可达（由 storage 观测）"}, h.titles())
+}
+
+// flakySend 让推送按 deliver 决定成败，每次尝试都记下标题；送达的另记一份。
+func (h *watchHarness) flakySend(deliver *bool, attempts *[]string) {
+	h.watch.send = func(_ context.Context, message notification.Message) error {
+		*attempts = append(*attempts, message.Title)
+		if !*deliver {
+			return errors.New("全部渠道推送失败：wecom：timeout")
+		}
+		h.sent = append(h.sent, message)
+		return nil
+	}
+}
+
+// 第 3 次失败时的“不可达”没送达：之后每分钟重推，送达后不再推；恢复同样没送达就在下一次成功时重推，送达后不再推。
+func TestWatchRetriesUnreachableAndRecoveryUntilDelivered(t *testing.T) {
+	h := newWatchHarness()
+	deliver := false
+	var attempts []string
+	h.flakySend(&deliver, &attempts)
+	down := errors.New("dial control:11003: connection refused")
+	for i := 0; i < UnreachableAfter; i++ {
+		h.tick(0, down)
+	}
+	require.Equal(t, []string{"【MooX】控制机或 Monitor 不可达（由 storage 观测）"}, attempts, "第 3 次失败推送一次")
+	require.Empty(t, h.sent)
+	deliver = true
+	h.tick(0, down)
+	require.Len(t, attempts, 2, "第 3 次推送失败后，第 4 次失败重推")
+	require.Equal(t, []string{"【MooX】控制机或 Monitor 不可达（由 storage 观测）"}, h.titles())
+	require.Contains(t, h.sent[0].Body, "连续 4 次")
+	h.tick(0, down)
+	require.Len(t, attempts, 2, "送达后持续失败不再推")
+
+	deliver = false
+	h.tick(startedMs, nil)
+	require.Len(t, attempts, 3, "恢复推送一次")
+	require.Len(t, h.sent, 1)
+	deliver = true
+	h.tick(startedMs, nil)
+	require.Equal(t, []string{"【MooX】控制机或 Monitor 不可达（由 storage 观测）", "【MooX】控制机与 Monitor 已恢复可达（由 storage 观测）"}, h.titles(),
+		"恢复没送达，下一次成功时重推")
+	h.tick(startedMs, nil)
+	require.Len(t, attempts, 4, "恢复送达后不再推")
+}
+
+// 恢复没送达时又开始失败：用户还没收到恢复，失败满 3 次也不再重复告警；之后成功时推恢复。
+func TestWatchKeepsTheAlertUntilTheRecoveryIsDelivered(t *testing.T) {
+	h := newWatchHarness()
+	deliver := true
+	var attempts []string
+	h.flakySend(&deliver, &attempts)
+	down := errors.New("dial control:11003: connection refused")
+	for i := 0; i < UnreachableAfter; i++ {
+		h.tick(0, down)
+	}
+	deliver = false
+	h.tick(startedMs, nil)
+	require.Len(t, attempts, 2, "恢复推送失败")
+	for i := 0; i < UnreachableAfter+1; i++ {
+		h.tick(0, down)
+	}
+	require.Len(t, attempts, 2, "失败期间不推恢复，也不重复告警")
+	deliver = true
+	h.tick(startedMs, nil)
+	require.Equal(t, []string{"【MooX】控制机或 Monitor 不可达（由 storage 观测）", "【MooX】控制机与 Monitor 已恢复可达（由 storage 观测）"}, h.titles())
+}
+
+// “Monitor 反复重启”没送达：窗口里的变化仍不少于 3 次时下一分钟重推，送达后不再推。
+func TestWatchRetriesMonitorRestartUntilDelivered(t *testing.T) {
+	h := newWatchHarness()
+	deliver := false
+	var attempts []string
+	h.flakySend(&deliver, &attempts)
+	for i := int64(1); i <= 4; i++ {
+		h.tick(startedMs+i, nil)
+	}
+	require.Equal(t, []string{"【MooX】Monitor 反复重启（由 storage 观测）"}, attempts)
+	require.Empty(t, h.sent)
+	deliver = true
+	h.tick(startedMs+4, nil)
+	require.Equal(t, []string{"【MooX】Monitor 反复重启（由 storage 观测）"}, h.titles(), "下一分钟重推并送达")
+	h.tick(startedMs+4, nil)
+	require.Len(t, attempts, 2, "送达后不再推")
 }
 
 // 本机写主机策略缓存失败时 Monitor 是可达的：不算拉取失败，不推“不可达”。

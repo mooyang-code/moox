@@ -17,7 +17,7 @@ func TestPeriodTriggerResamplesBucketOnLastSourcePeriodOnly(t *testing.T) {
 	mgr := openState(t)
 	storage := newFakeStorage()
 	seedTask(t, mgr, storage, []string{"BTC", "ETH", "SOL"}, utc("2026-10-21T10:00:00Z"), utc("2026-10-21T10:30:00Z"))
-	trigger := &PeriodTrigger{Index: &TaskIndex{Tasks: mgr.Tasks(), Source: fakeSource{subjects: []string{"BTC", "ETH", "SOL"}}}, Engine: &Engine{Primary: storage, State: mgr.Resample()}}
+	trigger := &PeriodTrigger{Index: &TaskIndex{Tasks: mgr.Tasks(), Source: fakeSource{subjects: []string{"BTC", "ETH", "SOL"}}}, Engine: &Engine{Primary: storage, Markers: storage, State: mgr.Resample()}}
 
 	// XRP 的源任务换过主来源：源行记在另一个 tag 下，与合成任务的 SourceSeriesTag 不同。
 	for at := utc("2026-10-21T10:00:00Z"); at.Before(utc("2026-10-21T10:30:00Z")); at = at.Add(5 * time.Minute) {
@@ -43,6 +43,17 @@ func TestPeriodTriggerResamplesBucketOnLastSourcePeriodOnly(t *testing.T) {
 	for _, tag := range []string{"venue:binance", "venue:okx"} {
 		require.Nil(t, storage.target("crypto", "dataset_task", "XRP", "15m", tag, utc("2026-10-21T10:00:00Z")), "源 tag 与合成任务不同：读不到源窗口，跳过且不报错")
 	}
+	// 目标这一期的完成标记：全集取自源事件，源失败的 SOL 与合不出的 XRP 都在失败名单里。
+	require.Len(t, storage.reported, 1)
+	marker := storage.reported[0]
+	require.Equal(t, utc("2026-10-21T10:00:00Z").Unix(), marker.GetPeriodTime())
+	require.Equal(t, []string{"BTC", "ETH", "SOL", "XRP"}, marker.GetUniverseSubjectIds())
+	require.Equal(t, []string{"SOL", "XRP"}, marker.GetFailedSubjects())
+	require.Equal(t, "degraded", marker.GetStatus())
+
+	// 事件重投：标记已在，只补标记里失败的标的，不重复上报。
+	require.NoError(t, trigger.OnPeriod(ctx, "crypto", payload(utc("2026-10-21T10:10:00Z"), "degraded", "SOL")))
+	require.Len(t, storage.reported, 1, "同一期不重复上报完成标记")
 }
 
 func TestBackfillTriggerSubmitsSourceBackfillJobWithSettleDelay(t *testing.T) {

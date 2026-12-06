@@ -1,8 +1,6 @@
 /**
- * 归档（ArchiveMgr）接口类型，按 modules/archive/proto/archive.proto 写。
- * - 字段都可选：protojson 省略零值；
- * - uint64 经 protojson 是字符串，写成 number | string，显示前用 toNum 转换；uint32 是数字；
- * - 时间是 RFC3339（UTC）字符串，空串表示没有。
+ * 归档（ArchiveMgr）接口类型，按 modules/archive/proto/archive.proto 写；JSON 约定见 src/api/http.ts 开头。
+ * 时间是 RFC3339（UTC）字符串，空串表示没有。
  */
 import type { Page, PageResult } from "@/api/page";
 
@@ -38,12 +36,12 @@ export interface ArchiveRun {
   started_at?: string;
   finished_at?: string;
   lease_until?: string;
-  subjects_done?: number | string;
-  request_count?: number | string;
-  bytes_read?: number | string;
-  rows_read?: number | string;
-  rows_added?: number | string;
-  rows_changed?: number | string;
+  subjects_done?: string;
+  request_count?: string;
+  bytes_read?: string;
+  rows_read?: string;
+  rows_added?: string;
+  rows_changed?: string;
   partitions_exported?: number;
   partitions_finalized?: number;
   partitions_uploaded?: number;
@@ -71,8 +69,8 @@ export interface ArchiveTask {
   health_reason?: string;
   partition_count?: number;
   file_count?: number;
-  total_rows?: number | string;
-  total_file_bytes?: number | string;
+  total_rows?: string;
+  total_file_bytes?: string;
   min_data_time?: string;
   max_data_time?: string;
   last_run?: ArchiveRun;
@@ -104,12 +102,12 @@ export interface ArchivePartition {
   range_start?: string;
   range_end?: string;
   status?: ArchivePartitionStatus;
-  row_count?: number | string;
-  subject_count?: number | string;
+  row_count?: string;
+  subject_count?: string;
   min_data_time?: string;
   max_data_time?: string;
   file_path?: string;
-  file_bytes?: number | string;
+  file_bytes?: string;
   file_sha256?: string;
   columns?: string[];
   /** 表头加前 20 行的 CSV */
@@ -123,6 +121,9 @@ export interface ArchivePartition {
   remote_state?: ArchiveRemoteState;
   remote_key?: string;
   remote_sha256?: string;
+  remote_etag?: string;
+  /** 上传到远端的时刻：Unix 毫秒的数字字符串，没上传过为 "0" */
+  remote_uploaded_at?: string;
   remote_verified_at?: string;
   remote_error?: string;
 }
@@ -142,18 +143,22 @@ export interface ArchiveObjectStore {
 
 export interface ArchiveWorkerInfo {
   worker_id?: string;
+  /** 所在主机的 ID，worker 心跳自报 */
+  host_id?: string;
   version?: string;
   root_dir?: string;
   /** 磁盘总量（statfs Blocks） */
-  disk_total_bytes?: number | string;
+  disk_total_bytes?: string;
   /** 可用量（statfs Bavail），worker 按它和 min_free_bytes 判断是否暂停领取新运行 */
-  disk_free_bytes?: number | string;
+  disk_free_bytes?: string;
   /** 已用量（Blocks − Bfree）；已用 + 可用小于总量，差额是 root 保留空间 */
-  disk_used_bytes?: number | string;
+  disk_used_bytes?: string;
   /** 可用量下限（worker 配置） */
-  min_free_bytes?: number | string;
-  staging_bytes?: number | string;
+  min_free_bytes?: string;
+  staging_bytes?: string;
   maintaining?: boolean;
+  /** worker 自报：可用量低于下限，已暂停跟随与领取新运行（维护中另见 maintaining） */
+  claim_paused?: boolean;
   pacing_json?: string;
   running_run_ids?: string[];
   /** 最近一次心跳的时刻：Unix 毫秒的数字字符串 */

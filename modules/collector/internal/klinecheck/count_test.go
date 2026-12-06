@@ -94,8 +94,8 @@ func TestCheckCountsFirstAndReadsOnlySubjectsWithMissingBars(t *testing.T) {
 	require.Equal(t, 60, result.Expected)
 }
 
-// 已确认的行情源缺失计入“应有 - 缺失”的比对：只缺这些 K 线的标的同样不读行。
-func TestCheckCountsSubtractConfirmedAbsences(t *testing.T) {
+// 区间内有已确认行情源缺失的标的不走计数快路径，读行后扣除确实缺失的已确认 K 线，只报其余缺口。
+func TestCheckSubtractsConfirmedAbsencesAfterReadingRows(t *testing.T) {
 	base := time.Date(2026, 10, 12, 8, 0, 0, 0, time.UTC)
 	records := []*store.FetchPlanRecord{record(t, 1, store.FetchPlanApplied, base.Unix(), "BTC-USDT", "ETH-USDT")}
 	missing := map[string]map[int64]bool{}
@@ -110,11 +110,39 @@ func TestCheckCountsSubtractConfirmedAbsences(t *testing.T) {
 	result, err := (&Checker{Timeline: fakePlans{records}, Rows: counted, Absences: repo, Now: func() time.Time { return base.Add(time.Hour) }}).Check(context.Background(),
 		Request{SpaceID: "crypto", From: base, To: base.Add(10 * time.Minute)})
 	require.NoError(t, err)
-	require.Equal(t, []string{"ETH-USDT"}, counted.readSubjects(), "BTC 只缺已确认的那根，不用读行")
+	require.Equal(t, []string{"BTC-USDT", "ETH-USDT"}, counted.readSubjects(), "两个标的都有已确认缺失，都读行")
 	require.Equal(t, 2, result.Absent)
 	require.Equal(t, 1, result.Missing)
 	require.Len(t, result.Gaps, 1)
 	require.True(t, result.Gaps[0].From.Equal(base.Add(3*time.Minute)))
+}
+
+// 已确认缺失的那根后来补上了（收市后整天重取、强制重拉），同一标的另一根真的缺：根数恰好等于“应有 - 已确认缺失”。
+// 有已确认缺失的标的一律读行，不能按根数判齐全，否则这处真实缺口被漏掉，自动补采随即推进水位、以后再也发现不了。
+func TestCheckReadsRowsWhenConfirmedAbsenceWasRefilled(t *testing.T) {
+	base := time.Date(2026, 10, 12, 8, 0, 0, 0, time.UTC)
+	records := []*store.FetchPlanRecord{record(t, 1, store.FetchPlanApplied, base.Unix(), "BTC-USDT")}
+	missing := map[string]map[int64]bool{}
+	markMissingIn(missing, "BTC-USDT", base.Add(5*time.Minute), base.Add(6*time.Minute))
+	repo := openBackfillStore(t)
+	require.NoError(t, repo.AddAbsences(context.Background(), []store.SourceAbsence{
+		{SpaceID: "crypto", DatasetID: "ds", Frequency: "1m", SubjectID: "BTC-USDT", From: base.Add(2 * time.Minute), To: base.Add(3 * time.Minute), Bars: 1},
+	}))
+	request := Request{SpaceID: "crypto", From: base, To: base.Add(10 * time.Minute)}
+	now := func() time.Time { return base.Add(time.Hour) }
+
+	counted := newCountingRows(missing)
+	result, err := (&Checker{Timeline: fakePlans{records}, Rows: counted, Absences: repo, Now: now}).Check(context.Background(), request)
+	require.NoError(t, err)
+	require.Equal(t, []string{"BTC-USDT"}, counted.readSubjects(), "有已确认缺失的标的读行")
+	require.Equal(t, 1, result.Missing)
+	require.Zero(t, result.Absent, "补上的那根不再算已确认缺失")
+	require.Len(t, result.Gaps, 1)
+	require.True(t, result.Gaps[0].From.Equal(base.Add(5*time.Minute)))
+
+	expected, err := (&Checker{Timeline: fakePlans{records}, Rows: &fakeRows{missing: missing}, Absences: repo, Now: now}).Check(context.Background(), request)
+	require.NoError(t, err)
+	require.Equal(t, expected, result, "与逐行比对的结果一致")
 }
 
 // 计数失败（例如 Storage 还没升级）时退回逐行比对，检查照常完成。

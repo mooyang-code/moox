@@ -62,7 +62,7 @@ const klineDataset: Dataset = {
   dataset_id: "dataset_cn_kline_1d",
   data_source_id: "tdx",
   name: "A 股日线",
-  data_kind: "DATA_KIND_TIME_SERIES",
+  data_kind: 2,
   frequency: "1d",
   status: "active"
 };
@@ -72,7 +72,7 @@ const financialRecordDataset: Dataset = {
   dataset_id: "dataset_stockcn_financial_summary",
   data_source_id: "quantclass",
   name: "财务摘要",
-  data_kind: "DATA_KIND_RECORD",
+  data_kind: 1,
   status: "active"
 };
 
@@ -81,7 +81,7 @@ const klineColumns: DatasetColumn[] = [
     space_id: "stockcn",
     dataset_id: "dataset_cn_kline_1d",
     column_name: "close",
-    value_type: "FIELD_VALUE_TYPE_DOUBLE",
+    value_type: 3,
     display_name: "收盘价",
     group: "行情价格",
     status: "active"
@@ -90,7 +90,7 @@ const klineColumns: DatasetColumn[] = [
     space_id: "stockcn",
     dataset_id: "dataset_cn_kline_1d",
     column_name: "adj_factor",
-    value_type: "FIELD_VALUE_TYPE_DOUBLE",
+    value_type: 3,
     display_name: "后复权因子",
     group: "复权",
     status: "active",
@@ -103,7 +103,7 @@ const recordColumns: DatasetColumn[] = [
     space_id: "stockcn",
     dataset_id: "dataset_stockcn_financial_summary",
     column_name: "report_date",
-    value_type: "FIELD_VALUE_TYPE_TIME",
+    value_type: 5,
     display_name: "报告期",
     group: "财务数据",
     status: "active",
@@ -113,7 +113,7 @@ const recordColumns: DatasetColumn[] = [
     space_id: "stockcn",
     dataset_id: "dataset_stockcn_financial_summary",
     column_name: "custom_note",
-    value_type: "FIELD_VALUE_TYPE_STRING",
+    value_type: 1,
     display_name: "备注",
     group: "",
     status: "disabled",
@@ -382,7 +382,7 @@ describe("mergeFieldCatalog", () => {
               space_id: "stockcn",
               dataset_id: "ds_old",
               column_name: "net_margin",
-              value_type: "FIELD_VALUE_TYPE_STRING",
+              value_type: 1,
               display_name: "旧净利率",
               group: "旧分组",
               status: "disabled",
@@ -397,7 +397,7 @@ describe("mergeFieldCatalog", () => {
               space_id: "stockcn",
               dataset_id: "ds_new",
               column_name: "net_margin",
-              value_type: "FIELD_VALUE_TYPE_DOUBLE",
+              value_type: 3,
               display_name: "销售净利率",
               group: "财务数据",
               status: "active",
@@ -431,7 +431,7 @@ describe("mergeFieldCatalog", () => {
               space_id: "stockcn",
               dataset_id: "ds_a",
               column_name: "roe",
-              value_type: "FIELD_VALUE_TYPE_DOUBLE",
+              value_type: 3,
               display_name: "净资产收益率",
               group: "财务数据",
               status: "disabled"
@@ -445,7 +445,7 @@ describe("mergeFieldCatalog", () => {
               space_id: "stockcn",
               dataset_id: "ds_b",
               column_name: "roe",
-              value_type: "FIELD_VALUE_TYPE_DOUBLE",
+              value_type: 3,
               display_name: "",
               group: "",
               status: "active"

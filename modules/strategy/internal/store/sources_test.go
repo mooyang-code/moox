@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// 附加来源与参考市场的任务按（来源, 市场）登记：读回的任务键不变；启用握手按会话快照里的主帧、参考市场与来源一起核对；
+// 附加来源的任务按（来源, 市场）登记：读回的任务键不变；启用握手按会话快照里的主帧与来源一起核对；
 // 来源 View 的事件也能路由到实例。
 func TestInstanceSourceTasksRoundTrip(t *testing.T) {
 	repo := openTestStore(t)
@@ -14,7 +14,7 @@ func TestInstanceSourceTasksRoundTrip(t *testing.T) {
 	if err := repo.CreateDefinition(ctx, Definition{StrategyID: "s1", Name: "demo", DSLYaml: "name: demo", DSLHash: testHash, CreatedAt: testNow}); err != nil {
 		t.Fatal(err)
 	}
-	tasks := map[string]string{"swap": "ftask_main", "spot": "ftask_ref", "daily:swap": "ftask_daily"}
+	tasks := map[string]string{"swap": "ftask_main", "spot": "ftask_spot", "daily:swap": "ftask_daily"}
 	if err := repo.CreateInstance(ctx, Instance{InstanceID: "i1", StrategyID: "s1", SpaceID: "space", FactorTasks: tasks, CreatedAt: testNow}); err != nil {
 		t.Fatal(err)
 	}
@@ -26,8 +26,8 @@ func TestInstanceSourceTasksRoundTrip(t *testing.T) {
 	if err != nil || len(listed) != 1 || !SameTasks(listed[0].FactorTasks, tasks) {
 		t.Fatalf("列表里的任务键：%+v err=%v", listed, err)
 	}
-	resolved := `{"market":{"select":"swap","prefer":"swap"},"tasks":{"swap":{"dataset_id":"dataset_factor_main","factor_task_id":"ftask_main"}},` +
-		`"references":{"spot":{"dataset_id":"dataset_factor_ref","factor_task_id":"ftask_ref"}},` +
+	resolved := `{"market":{"select":"both","prefer":"swap"},"tasks":{"swap":{"dataset_id":"dataset_factor_main","factor_task_id":"ftask_main"},` +
+		`"spot":{"dataset_id":"dataset_factor_spot","factor_task_id":"ftask_spot"}},` +
 		`"sources":{"daily":{"bar":"1d","calendar":"crypto_24x7","tasks":{"swap":{"dataset_id":"dataset_factor_daily","factor_task_id":"ftask_daily"}}}}}`
 	if got := SessionTasks([]byte(resolved)); !SameTasks(got, tasks) {
 		t.Fatalf("会话快照里的全部任务：%v", got)

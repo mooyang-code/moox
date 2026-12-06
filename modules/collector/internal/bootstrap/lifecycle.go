@@ -12,6 +12,7 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
 	"github.com/mooyang-code/moox/packages/lifecycle"
 	"github.com/mooyang-code/moox/packages/report/logsink"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -20,10 +21,12 @@ import (
 //
 //	暂停      ：模块阶段进入 StagePaused（对账器停用全部 SCF 定时器、collector-stream 下发空计划、补采循环停跑），
 //	           并等定时器停用确认、在途补采分块结束才算停下；
-//	恢复追赶  ：模块阶段进入 StageResuming——独立补采循环以更短间隔只推进补采作业（手工暂停的空间不补采），
-//	           实时定时器与推送订阅保持关闭；
-//	放行      ：暂停区间补齐后回到 StageRunning，对账器重新启用未手工暂停空间的定时器，恢复实时采集与常规补采。
+//	恢复追赶  ：模块阶段进入 StageResuming——实时采集（SCF 定时器、推送订阅、推送缺期立即补采）照常运行，
+//	           同时独立补采循环以更短间隔补齐暂停区间（手工暂停的空间不补采）；
+//	放行      ：暂停区间补齐后回到 StageRunning，追赶目标与补采节奏回到常规。
 //
+// 恢复追赶阶段不关实时采集：采集没有副作用，关着的话追赶期间的实时根又成了新缺口，
+// 下游因子的追赶目标按当前时刻取，会被一直推远（CA2）。
 // 恢复模式只在进程内存里：重启后回到暂停，再 resume 即可。
 
 const (
@@ -31,6 +34,50 @@ const (
 	recoveryTickEvery         = 20 * time.Second
 	collectorQuiesceTimeout   = 5 * time.Minute
 )
+
+// collectionStopped 报告实时采集（SCF 定时器、推送订阅、推送缺期立即补采）是否停下：只有模块处于暂停阶段才停，
+// 恢复追赶阶段照常采集。life 为空（没有生命周期）时从不停。
+func collectionStopped(life *lifecycle.Controller) bool {
+	return life != nil && life.Stage() == lifecycle.StagePaused
+}
+
+// lifecycleRefresher 按请求推进生命周期（容量 1，多次请求合并）。追赶进度只在推进生命周期时重新评估
+// （GetLifecycle 只回报快照），不请求就要等下一次周期刷新（30 秒）：追赶的补采分块是在补采轮里跑完的，
+// 补完马上请求一次，采集就能立刻自行放行，下游（因子）也跟着早开始。只在恢复追赶阶段请求。
+type lifecycleRefresher struct {
+	life *lifecycle.Controller
+	kick chan struct{}
+}
+
+func newLifecycleRefresher(life *lifecycle.Controller) *lifecycleRefresher {
+	return &lifecycleRefresher{life: life, kick: make(chan struct{}, 1)}
+}
+
+// Soon 请求推进一次生命周期；不在恢复追赶阶段时什么都不做。
+func (r *lifecycleRefresher) Soon() {
+	if r == nil || r.life == nil || r.life.Stage() != lifecycle.StageResuming {
+		return
+	}
+	select {
+	case r.kick <- struct{}{}:
+	default:
+	}
+}
+
+// Run 消费刷新请求，直到 ctx 结束。一次推进是一轮，各有一个链路号（与 Controller.Run 的周期刷新一致）。
+func (r *lifecycleRefresher) Run(ctx context.Context) {
+	if r == nil || r.life == nil {
+		return
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-r.kick:
+			r.life.Refresh(tracecontext.Start(ctx, ""))
+		}
+	}
+}
 
 // collectorControl 把生命周期钩子和 registerFetchPlanManager 里建好的组件连起来：生命周期在启动早期先创建，
 // 对账管理器与补采循环就绪后由 registerFetchPlanManager 调用 bind 填入。

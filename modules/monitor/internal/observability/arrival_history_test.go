@@ -20,9 +20,6 @@ import (
 // taskMetadata 是 Storage 元数据的替身：只会列出数据集。
 type taskMetadata struct{ datasets []*storagepb.Dataset }
 
-func (m taskMetadata) GetDataset(context.Context, *storagepb.GetDatasetReq, ...client.Option) (*storagepb.GetDatasetRsp, error) {
-	return &storagepb.GetDatasetRsp{RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS}}, nil
-}
 func (m taskMetadata) ListDatasetSubjects(context.Context, *storagepb.ListDatasetSubjectsReq, ...client.Option) (*storagepb.ListDatasetSubjectsRsp, error) {
 	return &storagepb.ListDatasetSubjectsRsp{RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS}}, nil
 }
@@ -32,7 +29,7 @@ func (m taskMetadata) ListTags(context.Context, *storagepb.ListTagsReq, ...clien
 func (m taskMetadata) ListDatasets(_ context.Context, req *storagepb.ListDatasetsReq, _ ...client.Option) (*storagepb.ListDatasetsRsp, error) {
 	var out []*storagepb.Dataset
 	for _, dataset := range m.datasets {
-		if dataset.GetSpaceId() == req.GetSpaceId() && dataset.GetFrequency() == req.GetFrequency() {
+		if dataset.GetSpaceId() == req.GetSpaceId() && (req.GetFrequency() == "" || dataset.GetFrequency() == req.GetFrequency()) {
 			out = append(out, dataset)
 		}
 	}
@@ -134,6 +131,33 @@ func TestArrivalHistoryGroupsTheChainByStageInUTCDays(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, old.RetentionTruncated)
 	require.Empty(t, old.Series)
+}
+
+// 到达曲线的各环节带上数据集名称（Storage 里的登记）：页面不用再按 ID 自己查名，任务暂停或看前几天也照样有名称。
+// View 行记的就是源数据集 ID（见 detectBarArrivals），所以入库、视图两行同名。
+func TestArrivalHistoryFillsDisplayName(t *testing.T) {
+	day := time.Date(2026, 10, 16, 0, 0, 0, 0, time.UTC)
+	bar := day.Add(18 * time.Hour)
+	query := openArrivalMetrics(t, func(db *gorm.DB) {
+		rows := []monmetrics.BarArrival{
+			arrivalRow("storage", "crypto", "dataset_spot_1m", "", bar, bar.Add(61*time.Second), nil),
+			arrivalRow("storage_view", "crypto", "dataset_spot_1m", "dataset_spot_1m", bar, bar.Add(63*time.Second), nil),
+			arrivalRow("factor", "crypto", "dataset_factor_spot_1m", "", bar, bar.Add(69*time.Second), nil),
+		}
+		require.NoError(t, db.Create(&rows).Error)
+	},
+		&storagepb.Dataset{SpaceId: "crypto", DatasetId: "dataset_spot_1m", Name: "现货1分钟K线", Frequency: "1m"},
+		factorResult("crypto", "dataset_factor_spot_1m", "现货因子", "dataset_spot_1m", "1m"))
+	builder := Builder{Metrics: query, Inventory: cryptoInventory, Policy: testRealtimePolicy(),
+		Now: func() time.Time { return day.Add(20 * time.Hour) }}
+
+	got, err := builder.ArrivalHistory(t.Context(), ArrivalHistoryQuery{SpaceID: "crypto", DatasetID: "dataset_spot_1m", Freq: "1m"})
+	require.NoError(t, err)
+	names := map[string]string{}
+	for _, series := range got.Series {
+		names[series.Stage] = series.DisplayName
+	}
+	require.Equal(t, map[string]string{"storage": "现货1分钟K线", "view": "现货1分钟K线", "factor": "现货因子"}, names)
 }
 
 func TestArrivalHistoryUsesBeijingDaysForAShares(t *testing.T) {

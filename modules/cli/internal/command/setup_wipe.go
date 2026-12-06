@@ -11,7 +11,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	setupbackup "github.com/mooyang-code/moox/modules/cli/internal/setup/backup"
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/deploy"
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/deployscan"
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/identitybundle"
@@ -26,11 +25,11 @@ func newSetupWipeCommand(deps setupDeps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "wipe",
 		Short: "卸载：自动备份密钥与告警渠道后，彻底清空 moox.toml 所列主机上的 MooX 部署（默认只预览，不可恢复）",
-		Long: `卸载 MooX：先自动把全部非系统密钥与告警渠道加密备份到 moox.toml 同目录的 moox.backup 并打上“卸载后待导入”标记（交易账户、组合账户不纳入；备份失败则停下不清，除非带 --no-backup），
+		Long: `卸载 MooX：控制机是装好的状态时，先自动把全部密钥与告警渠道加密备份到 moox.toml 同目录的 moox.backup，覆盖已有备份（交易账户、组合账户不纳入；备份失败则停下不清，除非带 --no-backup），
 再逐台停用并删除全部 moox-* 用户服务，杀掉可执行文件在部署根里的全部进程，清空部署根下的内容（保留目录本身），并删掉这台电脑上的操作员身份。
 归档文件（archive/）在部署根下，会一起清掉，它是唯一可能补不回来的数据，预览里单独列出它的大小。
 不带 --yes 只预览（包含将备份的密钥与告警渠道条数）；执行要带 --yes --expect <预览里的 digest>，范围变了会拒绝。
-本机已有“卸载后待导入”备份、控制机又没装好（没装完或已清空）时沿用这份备份，不重新导出；控制机仍是装好的状态时，这个标记按过期处理，照常重新导出并覆盖它。带 --no-backup 卸载时，本机已有的备份同样会打上待导入标记，下次重装自动导入。
+控制机没装好（没装完或已清空）时不重新导出，本机已有的 moox.backup 原样沿用、不覆盖；带 --no-backup 时同样沿用本机已有备份。之后完整安装时本机有 moox.backup 就自动导入，不想导入先把它移走。
 云函数默认不清理（--clean-functions 才清）；不在 moox.toml 里的主机也不清理。中途失败后再运行一次会接着清。
 预览的 left_behind 列出卸载不会动的东西（防火墙规则、SSH 密钥、本机配置与备份文件等）。卸载后要重新安装用 setup install。`,
 		Args: cobra.NoArgs,
@@ -92,7 +91,7 @@ func newSetupWipeCommand(deps setupDeps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			results, err := executeSetupWipe(cmd.Context(), deps, snapshot, plan, source.operatorDir, backupSummary)
+			results, err := executeSetupWipe(cmd.Context(), deps, snapshot, plan, source.operatorDir)
 			if err != nil {
 				return err
 			}
@@ -110,7 +109,7 @@ func newSetupWipeCommand(deps setupDeps) *cobra.Command {
 	cmd.Flags().StringVar(&source.operatorDir, "operator-dir", "", "这台电脑的操作员身份目录（默认 ~/.config/moox）")
 	cmd.Flags().BoolVar(&yes, "yes", false, "确认清除，不加只预览")
 	cmd.Flags().StringVar(&expect, "expect", "", "预览输出的 digest，范围变了会拒绝")
-	cmd.Flags().BoolVar(&noBackup, "no-backup", false, "跳过清空前的在线自动备份（备份失败仍要清空时使用；本机已有备份会沿用并标记待导入）")
+	cmd.Flags().BoolVar(&noBackup, "no-backup", false, "跳过清空前的在线自动备份（备份失败仍要清空时使用；本机已有的 moox.backup 会留着，重装时导入）")
 	cmd.Flags().BoolVar(&cleanFunctions, "clean-functions", false, "同时清理云上的采集计划函数：预览单列，同一云账号可能有其他环境，要用户单独确认")
 	cmd.Flags().StringVar(&expectFunctions, "expect-functions", "", "预览输出的 functions_digest，清单变了会拒绝")
 	return cmd
@@ -149,15 +148,10 @@ func wipeTradeNote(manifest *topology.Config, plan deployscan.Plan) string {
 	return "主机 " + strings.Join(hosts, "、") + " 上有 Trade：清空会删除 Trade 库（交易账户与组合账户不纳入重装备份），先确认没有持仓和挂单"
 }
 
-// executeSetupWipe 在真正开始清空主机前给备份打上“卸载后待导入”标记，随后并行清空清除范围里的全部主机并确认结果，setup wipe 和 setup install 共用。
+// executeSetupWipe 并行清空清除范围里的全部主机并确认结果，setup wipe 和 setup install 共用。
 // 一台失败时全部重跑，清空脚本可重复执行。
 // 全部清空之后删掉这台电脑上的操作员身份（moox-cli 的私钥、控制机根证书与它的指纹）与缓存的管理台证书：重装的控制机会生成新的 CA，moox-cli 的密钥也重新生成。
-func executeSetupWipe(ctx context.Context, deps setupDeps, snapshot *setupSnapshot, plan deployscan.Plan, operatorDir string, backupSummary *setupWipeBackupSummary) ([]deployscan.HostResult, error) {
-	if len(plan.Hosts) > 0 && backupSummary != nil && backupSummary.Status != "skipped" && backupSummary.Status != "reused_pending" {
-		if _, _, err := setupbackup.MarkPendingImport(backupSummary.Path); err != nil {
-			return nil, fmt.Errorf("backup_mark_failed: 开始清空前标记本机备份为待导入失败：%w；没有清空任何主机", err)
-		}
-	}
+func executeSetupWipe(ctx context.Context, deps setupDeps, snapshot *setupSnapshot, plan deployscan.Plan, operatorDir string) ([]deployscan.HostResult, error) {
 	manifest := snapshot.Manifest
 	results := make([]deployscan.HostResult, len(plan.Hosts))
 	errs := make([]error, len(plan.Hosts))

@@ -46,7 +46,7 @@ func newPrimaryViewEnv(t *testing.T, datasets []readyBenchDataset) *followEnv {
 	t.Cleanup(cancel)
 	meta := openLifecycleStore(t, ctx)
 	t.Cleanup(func() { _ = meta.Close() })
-	if _, err := meta.UpsertSpace(ctx, &pb.Space{SpaceId: readyBenchSpace, Name: "压测空间"}); err != nil {
+	if _, err := meta.CreateSpace(ctx, &pb.Space{SpaceId: readyBenchSpace, Name: "压测空间"}); err != nil {
 		t.Fatal(err)
 	}
 	cache, err := metacache.NewDatasetCache(ctx, meta)

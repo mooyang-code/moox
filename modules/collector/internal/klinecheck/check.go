@@ -42,7 +42,7 @@ type AbsenceSource interface {
 
 // RowCounter 按标的统计时间范围内已存在的行数，只回传计数。生产里是 Storage 主服务的 PrimaryStore.CountTimeSeriesRows，
 // 在 Pebble 的序列索引上数键，看得到全部保留期内的数据（historyStarts 据此判断范围之前有没有数据）。
-// Rows 实现了它时，检查先比对根数，只有根数对不上的标的才读行定位缺口。
+// Rows 实现了它时，检查先比对根数，只有根数对不上或区间内有已确认缺失的标的才读行定位缺口。
 type RowCounter interface {
 	CountTimeSeriesRows(context.Context, *storagepb.CountTimeSeriesRowsReq, ...client.Option) (*storagepb.CountTimeSeriesRowsRsp, error)
 }
@@ -514,16 +514,17 @@ func (c *Checker) checkSubjects(ctx context.Context, request Request, datasetID,
 		}
 		detail := subjects
 		if counter, ok := c.counter(request); ok {
-			// 先比对根数：根数正好等于“应有 - 已确认缺失”的标的没有缺口，不用读行。
+			// 先比对根数：区间内没有已确认缺失、根数正好等于应有根数的标的没有缺口，不用读行。
+			// 有已确认缺失的标的一律读行：那几根可能已被补上（收市后整天重取、强制重拉），补上的根数恰好抵消
+			// 另一处真实缺口时，按“应有 - 已确认缺失”比对会判成齐全，这处缺口就被漏掉了。
 			if counts, err := countPresent(ctx, counter, request.SpaceID, datasetID, frequencyName, subjects, bars[0], end); err != nil {
 				// 计数失败（例如 Storage 还没升级）不影响检查，退回逐行比对。
 				log.WarnContextf(ctx, "collector kline count failed, falling back to row reads space=%s dataset=%s|%s: %v", request.SpaceID, datasetID, frequencyName, err)
 			} else {
 				detail = nil
 				for _, subject := range subjects {
-					if counts[subject] == len(bars)-len(absentBars[subject]) {
+					if len(absentBars[subject]) == 0 && counts[subject] == len(bars) {
 						complete[subject] = true
-						absent += len(absentBars[subject])
 						continue
 					}
 					detail = append(detail, subject)

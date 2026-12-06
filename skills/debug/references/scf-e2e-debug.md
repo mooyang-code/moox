@@ -6,7 +6,7 @@ MooX collector 的云函数没有按 Timer 运行，或者没有把 K 线数据�
 
 1. Collector（每个空间一个对账器）计算采集计划，在 Storage 登记序列快照，并把计划写进每个函数的 SCF 环境（`MOOX_*` 变量）。函数的 Timer 触发器保持启用。
 2. 每次 Timer 触发时，函数根据计划和事件时间得出要处理的（数据集，标的），并发请求各数据源，然后以 `scf-collector` 外部身份经入口主机网关的外部入口（`11004`）写入：`CommitTimeSeriesBatch`（补采的行用 `UpsertFields`）。入口地址和入口主机 ID（`MOOX_ENTRY_ADDRESS`、`MOOX_ENTRY_HOST`）由部署清单推导。
-3. 默认的计划 / 补采路径不调用 Collector，也不需要 EventBus；显式配置的指标 Reporter 可以向 EventBus 发布。数据源请求可以在单次调用的时间预算内重试或切换端点。最终失败随这次调用的日志报给日志中心（组件 `scf-collector`，`log_type` 为 `market_fetch_item_failure`、`market_fetch_batch` 等）；剩下的缺口由 Collector 通过补采修复，不会重新下发旧的补全批次。
+3. 计划 / 补采路径不调用 Collector，也不连 EventBus（函数环境里出现任何 EventBus 变量，Collector 都拒绝创建或更新）；云函数不上报指标，不经 `packages/report`。数据源请求可以在单次调用的时间预算内重试或切换端点。最终失败随这次调用的日志报给日志中心（组件 `scf-collector`，`log_type` 为 `market_fetch_item_failure`、`market_fetch_batch` 等）；剩下的缺口由 Collector 通过补采修复，不会重新下发旧的补全批次。
 4. 缺口用 `moox-cli collector kline check` 查找，用 `kline backfill` 或 Collector 的自动补采修复。
 5. Storage 在一个周期收到第一笔有效提交时才创建该周期，预期的序列全部到齐就立刻标记完成，到截止时间还没到齐则按 degraded 结束；完成时发布 `DatasetPeriodCompleted`（`source=ledger`）。一笔提交都没有的周期没有账本记录，也没有完成事件。Crypto 默认走 `stream`（经 collector-stream 的 WS 推送）；只有实际分配给 SCF 的数据集才用这套 Timer 流程。
 
@@ -15,7 +15,7 @@ MooX collector 的云函数没有按 Timer 运行，或者没有把 K 线数据�
 动手前先收集：
 
 - 函数名、命名空间、地域和 Timer cron（`moox-cli collector function list`）。
-- 云账号 ID、COS 桶 / 地域、代码包 ID 和版本。
+- 云账号 ID、COS 桶 / 地域（看 `moox.toml` 的 `[scf_plan.cloud_account]`）、代码包 ID 和版本。
 - 空间、采集任务 ID、结果 Dataset / View、频率，以及出问题的周期时间。
 - 出问题的那次 Timer 触发前后的一小段时间范围，以及函数的请求 ID（日志中心里的链路号）。
 

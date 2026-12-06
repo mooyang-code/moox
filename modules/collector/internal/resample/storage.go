@@ -37,7 +37,7 @@ func sourceFields(rules []FieldRule) []string {
 // resample worker; rewriting the same bucket simply overwrites it. The interface is intentionally small for deterministic
 // unit tests and to keep the remote adapter independent of control-plane state.
 type PrimaryStorage interface {
-	ReadRows(context.Context, []*storagepb.RowKey, []string, []string) ([]*storagepb.Row, error)
+	ReadRows(context.Context, []*storagepb.RowKey, []string) ([]*storagepb.Row, error)
 	UpsertFields(context.Context, []*storagepb.Row) error
 }
 
@@ -84,13 +84,6 @@ func resultRowWithSpec(result Result, spec TaskSpec) *storagepb.Row {
 	return &storagepb.Row{
 		Key:    rowKey(result.SpaceID, result.DatasetID, result.SubjectID, result.Frequency, result.DataTime, result.SeriesTag),
 		Fields: fields,
-		Attributes: map[string]*storagepb.TypedValue{
-			"resample_task_id":  stringValue(spec.TaskID),
-			"source_dataset_id": stringValue(spec.SourceDatasetID),
-			"source_freq":       stringValue(spec.SourceFrequency.Storage),
-			"source_window_end": stringValue(result.SourceWindowEnd.UTC().Format(time.RFC3339Nano)),
-			"source_hash":       stringValue(result.SourceHash),
-		},
 	}
 }
 
@@ -188,10 +181,6 @@ func fieldValue(row *storagepb.Row, name string) (*storagepb.TypedValue, bool) {
 		}
 	}
 	return nil, false
-}
-
-func stringValue(value string) *storagepb.TypedValue {
-	return &storagepb.TypedValue{Value: &storagepb.TypedValue_StringValue{StringValue: value}}
 }
 
 func doubleField(name string, value float64) *storagepb.FieldValue {

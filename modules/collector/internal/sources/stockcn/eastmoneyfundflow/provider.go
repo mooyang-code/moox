@@ -1,7 +1,7 @@
 // Package eastmoneyfundflow 从东方财富接口取沪深两市大盘五档资金流向，作为 A 股日线的市场级附加字段。
 //
 // 接口返回最近约 120 个交易日的沪深合并资金流向（主力、超大单、大单、中单、小单净流入额与净占比）。
-// 每个函数实例内按 sync.Mutex + loaded 仅发 1 次 HTTP 请求，随后广播到该次调用覆盖的全部沪深股票日线行。
+// 接口是全市场一份、与标的无关：管线在每个批次开始时调一次 PrepareBatch 取下来，随后广播到这一批覆盖的全部沪深股票日线行。
 package eastmoneyfundflow
 
 import (
@@ -14,7 +14,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
@@ -70,11 +69,10 @@ type Provider struct {
 	baseURL string
 	http    *commonsrc.FieldHTTP
 
-	// 一个实例（一次函数调用）内接口只请求一次，供本批次全部沪深股票复用；下载失败也记下来，不再重复轰炸东财。
-	mu      sync.Mutex
-	loaded  bool
-	data    *snapshot
-	loadErr error
+	// data 是这一批的大盘资金流，由 PrepareBatch 在批次开始时写一次，之后只读（并发的 FetchFields 都在它之后）。
+	// err 是那次取数的错误：留到 FetchFields 判过这只标的本来有没有值之后再报。
+	data *snapshot
+	err  error
 }
 
 func New(cfg Config) *Provider {
@@ -85,6 +83,9 @@ func New(cfg Config) *Provider {
 	client := commonsrc.NewFieldHTTP(cfg.HTTPClient, cfg.RateLimit, fallback, 2<<20).WithHeaders(commonsrc.EastMoneyHeaders())
 	return &Provider{baseURL: strings.TrimRight(cfg.BaseURL, "/"), http: client}
 }
+
+// 装配时按这个能力认出全市场一份的来源（见 marketwiring.FieldSources）：接口没实现上，管线就不会在批次开始时取。
+var _ marketdata.BatchFieldSource = (*Provider)(nil)
 
 func (p *Provider) Descriptor() marketdata.ProviderDescriptor {
 	return marketdata.ProviderDescriptor{
@@ -132,9 +133,12 @@ func (p *Provider) FetchFields(ctx context.Context, req marketdata.FieldRequest)
 	if !hasTradingDay {
 		return nil, nil
 	}
-	snap, err := p.load(ctx)
-	if err != nil {
-		return nil, err
+	snap := p.data
+	if snap == nil {
+		if p.err != nil {
+			return nil, p.err
+		}
+		return nil, fmt.Errorf("取东方财富大盘资金流：批次开始时没有取到全市场数据")
 	}
 	if snap.latestDay.Before(expectedLastDay) {
 		// 普通错误，严禁包 ErrNoClosedBar：补采会把 ErrNoClosedBar 记成已确认缺失、不再补。
@@ -152,19 +156,12 @@ func (p *Provider) FetchFields(ctx context.Context, req marketdata.FieldRequest)
 	return values, nil
 }
 
-func (p *Provider) load(ctx context.Context) (*snapshot, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.loaded {
-		return p.data, p.loadErr
+// PrepareBatch 取这一批的大盘资金流（见 marketdata.BatchFieldSource）：全市场一份，一个批次只请求一次。
+func (p *Provider) PrepareBatch(ctx context.Context, subjects []string) {
+	if !commonsrc.AnyFieldSymbol(subjects) {
+		return
 	}
-	snap, err := p.download(ctx)
-	if err != nil && ctx.Err() != nil {
-		// 当前标的上下文已撤销（例如其 K 线失败），不把这次取消缓存给后续标的。
-		return nil, err
-	}
-	p.loaded, p.data, p.loadErr = true, snap, err
-	return snap, err
+	p.data, p.err = p.download(ctx)
 }
 
 func (p *Provider) download(ctx context.Context) (*snapshot, error) {
@@ -176,12 +173,9 @@ func (p *Provider) download(ctx context.Context) (*snapshot, error) {
 		"fields1": {"f1,f2,f3,f7"},
 		"fields2": {"f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61,f62,f63,f64,f65"},
 	}
-	body, found, err := p.http.Get(ctx, p.baseURL+"/api/qt/stock/fflow/daykline/get?"+query.Encode())
+	body, err := p.http.Get(ctx, p.baseURL+"/api/qt/stock/fflow/daykline/get?"+query.Encode())
 	if err != nil {
 		return nil, fmt.Errorf("取东方财富大盘资金流：%w", err)
-	}
-	if !found {
-		return nil, fmt.Errorf("取东方财富大盘资金流：%w: status=404", marketdata.ErrHTTPStatus)
 	}
 	snap, err := parseFundFlow(body)
 	if err != nil {

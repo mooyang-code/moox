@@ -14,9 +14,7 @@ import (
 	"github.com/mooyang-code/moox/modules/strategy/internal/engine"
 	"github.com/mooyang-code/moox/modules/strategy/internal/input"
 	"github.com/mooyang-code/moox/modules/strategy/internal/paramsubmit"
-	"github.com/mooyang-code/moox/modules/strategy/internal/readiness"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
-	"github.com/mooyang-code/moox/modules/strategy/internal/trigger"
 	"github.com/mooyang-code/moox/packages/frequency"
 	"github.com/mooyang-code/moox/packages/report"
 	"github.com/prometheus/client_golang/prometheus"
@@ -25,17 +23,19 @@ import (
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
 )
 
-const (
-	moduleStage       = "evaluate"
-	moduleHealthCheck = "strategy-targets"
-)
-
-// accumulatingReasons 是“数据还没攒够”的跳过原因：View 的历史不足以判断 min_age_bars，或上游因子这期被跳过（例如截面因子的全集缺数）。
-// 数据重置、新建因子任务之后必然出现一段，数据攒够自动恢复。只要还在积累期上限之内，这类跳过记为 partial（Monitor 显示“积累中”，
-// 不告警，也不计模块失败）；超过上限仍然不足，说明不是在积累（例如 min_age_bars 超过 View 保留根数），回到失败处理。
+// accumulatingReasons 是“数据还没攒够”的跳过原因：View 的历史不足以判断 min_age_bars。数据重置、新建因子任务之后必然出现一段，
+// 数据攒够自动恢复。只要还在积累期上限之内，这类跳过记为 partial（Monitor 显示“积累中”，不告警，也不计模块失败）；
+// 超过上限仍然不足，说明不是在积累（例如 min_age_bars 超过 View 保留根数），回到失败处理。
 var accumulatingReasons = map[string]bool{
 	upstream.SkipHistoryInsufficient: true,
-	readiness.ReasonFactorSkipped:    true,
+}
+
+// warmingReasons 是只在本次会话还没产出过 ok 之前才算积累期的跳过原因：实例刚启用、前几根因子还是空的，
+// too_many_missing 与 market_failed（本期没有可用的市场，多数是上游因子这期被整体跳过）都属于这种。
+// 出过 ok 之后再出现就是真的缺数，照常走数据集告警，不再当积累期（见 warmingUp）。
+var warmingReasons = map[string]bool{
+	engine.SkipTooManyMissing: true,
+	upstream.SkipMarketFailed: true,
 }
 
 // minAccumulationLimit 是积累期上限的下限：上游因子的回看窗口可达两三天（1h 因子任务），min_age_bars 对应的时长更短时也要给足。
@@ -47,15 +47,6 @@ const (
 	warmupPeriods = 20
 )
 
-// failureReasons 是计入模块健康检查失败的跳过原因；其余跳过是业务上的"本期不能求值"，只通过实例的数据集新鲜度告警。
-// market_missing（绑定两个因子任务的实例里另一个市场的数据没到）属于后者：数据未到，不是模块故障。
-var failureReasons = map[string]bool{
-	trigger.SkipInfraRetryExhausted:  true,
-	upstream.SkipConfigError:         true,
-	upstream.SkipHistoryInsufficient: true,
-	upstream.SkipAmbiguousSeries:     true,
-}
-
 var metricLabelPattern = regexp.MustCompile(`^[a-z0-9_-]{1,64}$`)
 
 // instanceObserver 把每个启用实例登记为 Monitor 的期望数据集（间隔见 runIntervalLocked），每期上报一次运行；
@@ -63,7 +54,6 @@ var metricLabelPattern = regexp.MustCompile(`^[a-z0-9_-]{1,64}$`)
 type instanceObserver struct {
 	store    *store.Store
 	datasets *report.DatasetMetrics
-	module   *report.ModuleMetrics
 	periods  *prometheus.CounterVec
 	// paramSubmits 统计可变成员参数投递的终态；attention 上报关注项 param_delivery_stale（实例的参数投递已连续多期没有送达）。
 	paramSubmits *prometheus.CounterVec
@@ -98,10 +88,6 @@ func newInstanceObserver(repo *store.Store, registerer prometheus.Registerer, lo
 	if err != nil {
 		return nil, fmt.Errorf("创建策略数据集指标失败：%w", err)
 	}
-	module, err := report.NewModuleMetrics(registerer, "strategy", report.HealthCheckIDsForModule("strategy"))
-	if err != nil {
-		return nil, fmt.Errorf("创建策略模块指标失败：%w", err)
-	}
 	periods := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "moox_strategy_period_total", Help: "策略实例处理的周期数，按结果与跳过原因分类。"}, []string{"instance_id", "result", "reason"})
 	if err := registerer.Register(periods); err != nil {
 		return nil, fmt.Errorf("注册策略周期指标失败：%w", err)
@@ -133,7 +119,7 @@ func newInstanceObserver(repo *store.Store, registerer prometheus.Registerer, lo
 	if err != nil {
 		return nil, fmt.Errorf("注册策略关注项指标失败：%w", err)
 	}
-	return &instanceObserver{store: repo, datasets: datasets, module: module, periods: periods, paramSubmits: paramSubmits, attention: attention, now: time.Now, logf: logf, expected: map[string]report.DatasetExpectation{}, lastBarEnd: map[string]time.Time{}, lastOkBarEnd: map[string]time.Time{}, restored: map[string]string{}, accumulatingSince: map[string]time.Time{}}, nil
+	return &instanceObserver{store: repo, datasets: datasets, periods: periods, paramSubmits: paramSubmits, attention: attention, now: time.Now, logf: logf, expected: map[string]report.DatasetExpectation{}, lastBarEnd: map[string]time.Time{}, lastOkBarEnd: map[string]time.Time{}, restored: map[string]string{}, accumulatingSince: map[string]time.Time{}}, nil
 }
 
 // datasetKey 由实例派生 Monitor 的数据集标识；不合法的空间或周期返回 false。数据集标识只接受小写：实例 ID 区分大小写，
@@ -360,7 +346,8 @@ func (o *instanceObserver) restoreLocked(instances []store.Instance, points map[
 //     一致。最近一个 ok 的一根记 success（输入、输出水位都是这根的 bar_start）；本会话还没有 ok（新实例在预热、或重新启用后只有
 //     跳过）时，重启前在它之后还有启用时刻的那次空运行，照样补上（库里的 ok 来自旧会话、启用时刻已收线的那一根更晚时，带上那根的
 //     输出水位）；最近处理的一根更晚时再记一次非成功运行（输入水位是它的 bar_start；跳过原因属于积累类，或本会话还没有 ok 时的
-//     too_many_missing（与 warmingUp 一致），记 partial，其余记 incomplete）。完成时间取记录的写入时间，拿不到时用这根的收线时间。
+//     too_many_missing 与 market_failed（与 warmingUp 一致），记 partial，其余记 incomplete）。完成时间取记录的写入时间，
+//     拿不到时用这根的收线时间。
 //     本进程处理过比库里最近一条更晚的周期时不补（ObservePeriod 都在结果写入成功之后调用，正常情况下库里最近一条不会更早）。
 //     本进程处理过的就是库里最近一条（积压事件先到、或恢复追赶期间处理过而 Monitor 没收）时照常补：补报的时间是那条记录的写入时间，
 //     与进程内上报的时间只差这一期的处理耗时。
@@ -414,7 +401,7 @@ func (o *instanceObserver) restoreObservations(id string, point *restorePoint, k
 	}
 	if point.processed.BarEnd.After(point.ok.BarEnd) {
 		result := "incomplete"
-		if accumulatingReasons[point.processed.SkipReason] || (!okInSession && point.processed.SkipReason == engine.SkipTooManyMissing) {
+		if accumulatingReasons[point.processed.SkipReason] || (!okInSession && warmingReasons[point.processed.SkipReason]) {
 			result = "partial"
 		}
 		mark(point.processed, result)
@@ -508,30 +495,15 @@ func (o *instanceObserver) ObservePeriod(ctx context.Context, instance store.Ins
 	}
 	finishedAt := o.now().UTC()
 	observation := report.DatasetObservation{Key: expectation.Key, Result: "incomplete", FinishedAt: finishedAt, InputWatermark: barStart}
-	accumulating := false
 	if result == store.StatusOK {
 		observation.Result = "success"
 		observation.OutputWatermark = barStart
 		delete(o.accumulatingSince, instance.InstanceID)
 	} else if (accumulatingReasons[reason] || warming) && o.accumulatingLocked(instance, bar, finishedAt, warming) {
 		observation.Result = "partial"
-		accumulating = true
 	}
 	if err := o.datasets.ObserveRun(observation); err != nil {
 		o.log("上报实例 %s 的周期运行失败：%v", instance.InstanceID, err)
-	}
-	switch {
-	case result == store.StatusOK:
-		_ = o.module.ObserveRun(moduleStage, "success", moduleHealthCheck, finishedAt)
-	case accumulating:
-		// 数据积累中：策略模块在正常处理事件，只是数据还没攒够无需求值，不是模块故障；记一次成功，模块健康检查
-		// 才不会因为长时间没有“成功”而报过期。
-		_ = o.module.ObserveRun(moduleStage, "success", moduleHealthCheck, finishedAt)
-	case failureReasons[reason]:
-		_ = o.module.ObserveRun(moduleStage, "error", moduleHealthCheck, finishedAt)
-	case reason == readiness.ReasonFactorChanged:
-		// 因子定义变化需要人工重新启用，计入模块失败以便提醒。
-		_ = o.module.ObserveRun(moduleStage, "error", moduleHealthCheck, finishedAt)
 	}
 }
 
@@ -568,10 +540,10 @@ func (o *instanceObserver) accumulatingLocked(instance store.Instance, bar strin
 	return at.Sub(since) <= limit+time.Hour
 }
 
-// warmingUp 报告这次 too_many_missing 发生在本次会话第一个 ok 之前：实例刚启用，前几根因子还是空的。
-// 按会话查库，策略重启后判断不变；放在加锁之前，查询不占观察器的锁。查询失败时按原样告警。
+// warmingUp 报告这次跳过（warmingReasons：too_many_missing、market_failed）发生在本次会话第一个 ok 之前：
+// 实例刚启用，前几根因子还是空的。按会话查库，策略重启后判断不变；放在加锁之前，查询不占观察器的锁。查询失败时按原样告警。
 func (o *instanceObserver) warmingUp(ctx context.Context, instance store.Instance, result, reason string) bool {
-	if result == store.StatusOK || reason != engine.SkipTooManyMissing || o.store == nil || instance.SessionID == nil {
+	if result == store.StatusOK || !warmingReasons[reason] || o.store == nil || instance.SessionID == nil {
 		return false
 	}
 	_, found, err := o.store.LatestOk(ctx, instance.InstanceID, *instance.SessionID)

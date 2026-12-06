@@ -12,7 +12,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/collector/internal/adminrpc"
 	"github.com/mooyang-code/moox/modules/collector/internal/cloud"
 	"github.com/mooyang-code/moox/modules/collector/internal/domain"
 	"github.com/mooyang-code/moox/modules/collector/internal/egressbalance"
@@ -68,17 +67,8 @@ type PlanLatenessSetter interface {
 	EnsureAllowedLateness(ctx context.Context, spaceID, datasetID string, seconds int) error
 }
 
-// ActivityEntry 是写入全局活动日志的一条记录。
-type ActivityEntry = adminrpc.ActivityEntry
-
-// ActivityLogger 写入全局活动日志；相同 DedupKey 的重放必须被忽略。
-type ActivityLogger interface {
-	AppendActivityLogs(ctx context.Context, spaceID string, entries []ActivityEntry) error
-}
-
 // PlanDeploy 是创建与配置函数所需的部署参数。
 type PlanDeploy struct {
-	CloudAccountID string
 	// PackageName 是代码包的包名：每轮取这个包名最新的可用代码包，上传新版本后函数自动升级，不需要改配置。
 	PackageName string
 	MemoryMB    int
@@ -102,7 +92,6 @@ type PlanReconciler struct {
 	Cloud    planCloud
 	Entry    func(region string) (map[string]string, error)
 	Lateness PlanLatenessSetter
-	Activity ActivityLogger
 	Metrics  *ControlMetrics
 	Now      func() time.Time
 	// Workers 读取推送与本地执行端（collector-stream）的确认。
@@ -139,7 +128,7 @@ type PlanReconciler struct {
 	// deletedFunctions 是 RPC 删掉的计划内函数（键是 refKey：地域/命名空间/函数名，受 readMu 保护）：未生效计划里已经确认的函数被删后，
 	// 下一轮去掉它的确认、按 Target 重推。只在内存里，重启就丢，那时由计划生效后的读回修复重建。
 	deletedFunctions map[string]bool
-	// 操作表（第一次用时创建）与“正在暂停”的标记：暂停时置位，空间的对账协程重新启动（恢复）时随新的对账器清掉。
+	// 操作表（第一次用时创建）与“正在暂停”的标记：暂停时置位，空间的对账协程重新启动（恢复）时由管理器清掉。
 	opsOnce    sync.Once
 	operations *functionOps
 	pausing    atomic.Bool

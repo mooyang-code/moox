@@ -135,8 +135,11 @@ func evaluateHold(rule *dsl.CompiledRule, frame Frame, sets ruleSets, previous R
 	entered := make(map[string]int64, len(previous.Held))
 	entries := make(map[string]StopEntry)
 	exited := make(map[string]struct{})
+	// exit 记下本根出场（止损另行处理）。止损判断可能已把这个标的更新后的入场记录放进 entries：出场时删掉，
+	// 允许当根补回（allow_reentry）时按新入场记入场价与最有利价格，不沿用旧仓的。
 	exit := func(id string) {
 		exited[id] = struct{}{}
+		delete(entries, id)
 		if !hold.AllowReentry {
 			cooldown[id] = bar + int64(hold.CooldownBars)
 		}

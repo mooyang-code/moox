@@ -87,7 +87,7 @@ func TestSoftDeleteDefinitionRequiresNoInstances(t *testing.T) {
 	}
 }
 
-// 同一 ID 新建：未删除的返回 ErrDefinitionExists；已软删除的就地重建（删除默认示例后重跑 setup start 靠它），旧版本保留。
+// 同一 ID 新建：未删除的返回 ErrDefinitionExists；已软删除的就地重建（删除默认示例后重跑 setup start-space 靠它），旧版本保留。
 func TestCreateDefinitionRevivesSoftDeletedID(t *testing.T) {
 	repo := openTestStore(t)
 	ctx := context.Background()

@@ -338,10 +338,10 @@ func TestReadRowsSkipsMissingKeysAndKeepsRequestOrder(t *testing.T) {
 	at := time.Date(2026, 8, 16, 0, 0, 0, 0, time.UTC)
 	require.NoError(t, upsertTestRows(store, context.Background(), []*pb.Row{
 		tsRow("A", "", at, 1), tsRow("B", "", at, 2),
-		{Key: tsRow("C", "", at, 0).Key, Attributes: map[string]*pb.TypedValue{"source": {Value: &pb.TypedValue_StringValue{StringValue: "x"}}}},
+		{Key: tsRow("C", "", at, 0).Key, Fields: []*pb.FieldValue{{FieldId: "volume", Value: &pb.TypedValue{Value: &pb.TypedValue_DoubleValue{DoubleValue: 9}}}}},
 	}))
 	key := func(subject string) *pb.RowKey { return tsRow(subject, "", at, 0).Key }
-	rows, err := store.ReadRows(context.Background(), []*pb.RowKey{key("B"), key("missing"), key("A"), key("C"), key("A")}, []string{"close"}, []string{"source"})
+	rows, err := store.ReadRows(context.Background(), []*pb.RowKey{key("B"), key("missing"), key("A"), key("C"), key("A")}, []string{"close"})
 	require.NoError(t, err)
 	var order []string
 	for _, row := range rows {
@@ -350,14 +350,12 @@ func TestReadRowsSkipsMissingKeysAndKeepsRequestOrder(t *testing.T) {
 	require.Equal(t, []string{"B", "A", "C", "A"}, order)
 	require.Len(t, rows[0].GetFields(), 1)
 	require.Equal(t, 2.0, rows[0].GetFields()[0].GetValue().GetDoubleValue())
-	require.Empty(t, rows[2].GetFields(), "属性行没有请求的字段")
-	require.Equal(t, "x", rows[2].GetAttributes()["source"].GetStringValue())
-	require.Empty(t, rows[0].GetAttributes()["source"])
+	require.Empty(t, rows[2].GetFields(), "行存在但没有请求的列时只返回键")
 }
 
 func TestReadRowsHandlesMoreThanTenThousandRowsOverTheKeyLimit(t *testing.T) {
 	store := openReadStore(t)
-	_, err := store.ReadRows(context.Background(), make([]*pb.RowKey, maxReadRowsKeys+1), []string{"close"}, nil)
+	_, err := store.ReadRows(context.Background(), make([]*pb.RowKey, maxReadRowsKeys+1), []string{"close"})
 	require.Error(t, err)
 }
 

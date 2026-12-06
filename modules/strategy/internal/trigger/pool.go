@@ -73,14 +73,15 @@ func (h *Handler) checkPoolReady(ctx context.Context, p *periodContext) (mergedR
 }
 
 // evaluatePool 读取各成员的输入并独立求值，再交给 pool.Step。成员本期没通过（就绪判断没过、输入配置类问题、求值被跳过）时
-// 沿用它上一期的目标权重；基础设施错误按（事件, 实例）计尝试预算，与普通策略一致。返回 nil 决策表示本期已作为 skipped 落库。
-func (h *Handler) evaluatePool(ctx context.Context, p *periodContext, key string, ready mergedReadiness) (*engine.Decision, input.Loaded, error) {
+// 沿用它上一期的目标权重；基础设施错误按（事件, 实例）计尝试预算，与普通策略一致。
+// 返回值与 evaluate 一致：非空 skip 表示本期没有可用输入、还没落库；decision 与 skip 都为 nil 表示本期已作为 skipped 落库。
+func (h *Handler) evaluatePool(ctx context.Context, p *periodContext, key string, ready mergedReadiness) (*engine.Decision, input.Loaded, *upstream.SkipError, error) {
 	rt := p.runtime
 	evalStart := h.now()
 	defer func() { p.timing.eval = h.now().Sub(evalStart) }()
 	previous, ok, err := h.previousState(ctx, p)
 	if err != nil || !ok {
-		return nil, input.Loaded{}, err
+		return nil, input.Loaded{}, nil, err
 	}
 	results := make([]pool.MemberResult, len(rt.pool.members))
 	var steps []input.Step
@@ -93,7 +94,7 @@ func (h *Handler) evaluatePool(ctx context.Context, p *periodContext, key string
 		}
 		loaded, skip, terminal, err := h.loadInput(ctx, p, key, member.Resolved, rt.pool.programs[i], memberReady, previous.Members[member.ID])
 		if terminal || err != nil {
-			return nil, input.Loaded{}, err
+			return nil, input.Loaded{}, nil, err
 		}
 		if skip != nil {
 			results[i] = pool.MemberResult{ID: member.ID, Reason: skip.Reason, Detail: skip.Detail}
@@ -108,29 +109,33 @@ func (h *Handler) evaluatePool(ctx context.Context, p *periodContext, key string
 		results[i] = pool.MemberResult{ID: member.ID, Decision: &decision}
 	}
 	p.timing.evalRun = h.now().Sub(runStart)
-	keys, err := pool.PriceKeys(previous, results)
-	if err != nil {
-		return nil, input.Loaded{}, h.commitSkipped(ctx, p, upstream.SkipConfigError, err.Error())
-	}
 	var prices, funding map[string]float64
-	skip, terminal, err := h.withReads(ctx, p, key, func() error {
-		var readErr error
-		prices, funding, readErr = p.loader.LoadPrices(ctx, p.instance.SpaceID, rt.resolved, input.Bar{BarStart: p.boundary.StorageStart}, keys, rt.pool.config.Spec.Fees.FundingColumn)
-		return readErr
-	})
-	if terminal || err != nil {
-		return nil, input.Loaded{}, err
-	}
-	if skip != nil {
-		return nil, input.Loaded{}, h.commitSkipped(ctx, p, skip.Reason, skip.Detail)
+	// 没有任何成员通过时 pool.Step 直接给出跳过决策，用不上价格与资金费：这一期不读 Storage，
+	// 免得白读一次，也免得读取抖动把本该直接落库的 skipped 放大成重试失败。
+	if pool.AnyPassed(results) {
+		keys, err := pool.PriceKeys(previous, results)
+		if err != nil {
+			return nil, input.Loaded{}, nil, h.commitSkipped(ctx, p, upstream.SkipConfigError, err.Error())
+		}
+		skip, terminal, err := h.withReads(ctx, p, key, func() error {
+			var readErr error
+			prices, funding, readErr = p.loader.LoadPrices(ctx, p.instance.SpaceID, rt.resolved, input.Bar{BarStart: p.boundary.StorageStart}, keys, rt.pool.config.Spec.Fees.FundingColumn)
+			return readErr
+		})
+		if terminal || err != nil {
+			return nil, input.Loaded{}, nil, err
+		}
+		if skip != nil {
+			return nil, input.Loaded{}, skip, nil
+		}
 	}
 	stepStart := h.now()
 	decision, err := pool.Step(rt.pool.config, previous, pool.Input{BarIndex: p.boundary.BarIndex, Prices: prices, Funding: funding, Members: results})
 	p.timing.evalRun += h.now().Sub(stepStart)
 	if err != nil {
-		return nil, input.Loaded{}, h.commitSkipped(ctx, p, upstream.SkipConfigError, err.Error())
+		return nil, input.Loaded{}, nil, h.commitSkipped(ctx, p, upstream.SkipConfigError, err.Error())
 	}
-	return &decision, input.Loaded{Boundary: p.boundary, Steps: steps}, nil
+	return &decision, input.Loaded{Boundary: p.boundary, Steps: steps}, nil, nil
 }
 
 // carriedSummary 是策略池 skipped 记录里写的摘要：成员的状态与原因（就绪判断阶段各成员的原因；没有逐成员原因时所有成员都记这条跳过原因），

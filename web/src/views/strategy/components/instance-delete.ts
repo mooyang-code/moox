@@ -3,8 +3,9 @@ import { Message, Modal } from "@arco-design/web-vue";
 import { getFactorTask } from "@/api/factor";
 import type { FactorTask } from "@/api/factor/types";
 import { RequestError } from "@/api/http";
+import { ErrorCode } from "@/api/ret-info";
 import { deleteInstance } from "@/api/strategy";
-import type { StrategyInstance } from "@/api/strategy-types";
+import type { StrategyInstance } from "@/api/strategy/types";
 import { instanceTasks, taskKeyLabel } from "@/views/strategy/market-mode";
 
 export const DELETE_INCOMPLETE_TIP = "删除未完成，请稍后重试";
@@ -66,8 +67,7 @@ export function isDeleteIncomplete(error: unknown): boolean {
 }
 
 function isNotFound(error: unknown): boolean {
-  const code = error instanceof RequestError ? error.response?.ret_info?.code : undefined;
-  return code === 5 || code === "5" || code === "NOT_FOUND";
+  return error instanceof RequestError && error.hasCode(ErrorCode.NOT_FOUND);
 }
 
 /** 逐个读实例登记的计算任务；因子服务里已经没有的返回空。 */

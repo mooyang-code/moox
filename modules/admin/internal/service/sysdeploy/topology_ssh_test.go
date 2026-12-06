@@ -5,12 +5,10 @@ import (
 	"errors"
 	"testing"
 
-	secretdao "github.com/mooyang-code/moox/modules/admin/internal/service/secret/dao"
-	secretmodel "github.com/mooyang-code/moox/modules/admin/internal/service/secret/model"
+	sshmodel "github.com/mooyang-code/moox/modules/admin/internal/service/ssh/model"
 	pb "github.com/mooyang-code/moox/modules/admin/proto/admingen"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
-	"gorm.io/gorm"
 )
 
 const sshTestKey = "0123456789abcdef0123456789abcdef"
@@ -33,6 +31,13 @@ func readHost(t *testing.T, dao *TopologyDAO, hostID string) HostRecord {
 	return HostRecord{}
 }
 
+func openCredential(t *testing.T, host HostRecord) sshmodel.Credential {
+	t.Helper()
+	credential, err := sshmodel.OpenCredential(host.SSHCredential, sshTestKey)
+	require.NoError(t, err)
+	return credential
+}
+
 func TestSyncWritesLabelSSHColumnsAndEncryptedCredential(t *testing.T) {
 	dao := sshTopologyDAO(t)
 	spec := withSSH(topologySpecs()[1], 2222, "ubuntu", "private_key", "-----PRIVATE KEY-----", "phrase")
@@ -43,28 +48,17 @@ func TestSyncWritesLabelSSHColumnsAndEncryptedCredential(t *testing.T) {
 	require.Equal(t, "存储机", host.Label)
 	require.Equal(t, 2222, host.SSHPort)
 	require.Equal(t, "ubuntu", host.SSHUser)
+	require.NotContains(t, host.SSHCredential, "PRIVATE KEY", "凭据必须加密存储")
+	require.NotContains(t, host.SSHCredential, "phrase", "凭据必须加密存储")
+	require.Equal(t, sshmodel.Credential{PrivateKey: "-----PRIVATE KEY-----", Passphrase: "phrase"}, openCredential(t, host))
 
-	var stored secretmodel.Secret
-	require.NoError(t, dao.db.Where("c_secret_id = ?", secretmodel.SSHHostSecretID("storage")).First(&stored).Error)
-	require.Equal(t, secretmodel.SSHCategory, stored.Category)
-	require.Equal(t, secretmodel.SSHSecretTypeKey, stored.SecretType)
-	require.Equal(t, "ubuntu", stored.KeyID)
-	require.NotContains(t, stored.SecretValue, "PRIVATE KEY", "凭据必须加密存储")
-	plain, err := secretdao.GetSystemSecret(dao.db, sshTestKey, secretmodel.SSHHostSecretID("storage"))
-	require.NoError(t, err)
-	credential, err := secretmodel.DecodeSSHCredential(plain.SecretValue)
-	require.NoError(t, err)
-	require.Equal(t, "-----PRIVATE KEY-----", credential.PrivateKey)
-	require.Equal(t, "phrase", credential.Passphrase)
-
-	// 换成密码：整条记录被替换，类型随之改变。
+	// 换成密码：凭据整体替换，原来的私钥与口令不残留。
 	spec = withSSH(topologySpecs()[1], 22, "ops", "password", "p4ss", "")
 	spec.Label = "存储机"
 	require.NoError(t, syncHost(dao, spec))
-	plain, err = secretdao.GetSystemSecret(dao.db, sshTestKey, secretmodel.SSHHostSecretID("storage"))
-	require.NoError(t, err)
-	require.Equal(t, secretmodel.SSHSecretTypePassword, plain.SecretType)
-	require.Equal(t, "ops", plain.KeyID)
+	host = readHost(t, dao, "storage")
+	require.Equal(t, "ops", host.SSHUser)
+	require.Equal(t, sshmodel.Credential{Password: "p4ss"}, openCredential(t, host))
 }
 
 func TestSyncWithoutSSHClearsPortUserAndCredentialButKeepsFingerprint(t *testing.T) {
@@ -77,8 +71,7 @@ func TestSyncWithoutSSHClearsPortUserAndCredentialButKeepsFingerprint(t *testing
 	require.Zero(t, host.SSHPort)
 	require.Empty(t, host.SSHUser)
 	require.Equal(t, "198.51.100.7:22 SHA256:abc", host.SSHFingerprint, "同步不改指纹；指纹按地址端口记录，换端点后自然失效")
-	_, err := secretdao.GetSystemSecret(dao.db, sshTestKey, secretmodel.SSHHostSecretID("storage"))
-	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
+	require.Empty(t, host.SSHCredential)
 }
 
 func TestSyncRejectsInvalidSSHAndLabel(t *testing.T) {
@@ -118,19 +111,22 @@ func TestInvalidSSHRollsBackWholeSync(t *testing.T) {
 	bad := withSSH(topologySpecs()[2], 22, "u", "password", "", "")
 	_, err := dao.ReplaceTopology(ctx, &pb.SyncTopologyReq{Hosts: []*pb.SyncTopologyHost{topologySpecs()[0], valid, bad}})
 	require.ErrorIs(t, err, ErrInvalidTopology)
-	require.Zero(t, readHost(t, dao, "storage").SSHPort, "同一批里有非法 SSH 信息时，整批不写入")
-	_, err = secretdao.GetSystemSecret(dao.db, sshTestKey, secretmodel.SSHHostSecretID("storage"))
-	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
+	storage := readHost(t, dao, "storage")
+	require.Zero(t, storage.SSHPort, "同一批里有非法 SSH 信息时，整批不写入")
+	require.Empty(t, storage.SSHCredential)
 }
 
+// 凭据是主机行的一列：主机从声明里去掉，凭据随主机行一起删除。
 func TestUndeclaredHostLosesSSHCredential(t *testing.T) {
 	dao, ctx := sshTopologyDAO(t), context.Background()
 	spec := withSSH(topologySpecs()[2], 22, "u", "password", "p", "")
 	require.NoError(t, syncHost(dao, spec))
+	require.NotEmpty(t, readHost(t, dao, "trading").SSHCredential)
 	_, err := dao.ReplaceTopology(ctx, &pb.SyncTopologyReq{Hosts: topologySpecs()[:2]})
 	require.NoError(t, err)
-	_, err = secretdao.GetSystemSecret(dao.db, sshTestKey, secretmodel.SSHHostSecretID("trading"))
-	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
+	var sealed int64
+	require.NoError(t, dao.db.Table("t_hosts").Where("c_host_id = ? OR c_ssh_credential <> ''", "trading").Count(&sealed).Error)
+	require.Zero(t, sealed)
 }
 
 func TestLazyEncryptionKeyIsNotRequestedWithoutCredentials(t *testing.T) {

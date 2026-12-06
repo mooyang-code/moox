@@ -84,7 +84,7 @@ func (h *StreamHeartbeatAttention) lost(ctx context.Context, spaces []string) ([
 	sort.Strings(lost)
 	// 合成一条：对象按序在前、处理提示在后（多条会被重新排序）。
 	detail := strings.Join(lost, "；") + "。推送/本地采集（collector-stream）没有写入方，用 moox-cli setup logs --component collector-stream 查原因；" +
-		"配了云函数时也可用 moox-cli collector ingest-mode set --ingest scf 切回（心跳已超时，交接不等它确认）"
+		"配了云函数时也可用 moox-cli collector ingest-mode set --space-id <上面的空间> --ingest scf 切回（心跳已超时，交接不等它确认）"
 	return []string{detail}, nil
 }
 

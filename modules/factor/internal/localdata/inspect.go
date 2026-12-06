@@ -126,7 +126,8 @@ func (d *Data) SubjectsWithoutData(taskID string, src seriesstore.Source) ([]str
 	return noDataSubjects(subjects, local, nil), len(subjects)
 }
 
-// Short 是回看根数不足的标的：本地连续数据的根数不到任务要求的回看，而 Storage 在本地最早一根之前还有数据（不是新上市的标的）。
+// Short 是回看根数不足的标的：本地连续数据的根数不到任务要求的回看，且不能按新上市豁免
+// （豁免没开，或 Storage 在本地最早一根之前还有数据）。
 type Short struct {
 	Subject string
 	// Have 是本地连续的根数，Want 是要求的回看根数。
@@ -137,6 +138,7 @@ type Short struct {
 
 // Coverage 检查数据源每个标的的本地数据是否满足回看要求（设计 6.2）：根数 ≥ 最大回看根数，或者本地最早一根就是 Storage 的首根
 // （在 Storage 保留期内上市、Storage 有多少本地就有多少的新标的）。不满足的列出来，提示导入。
+// 新上市豁免没开（保留期装不下回看）时根数不足直接判不足，不再逐个标的查 Storage 首根。
 // 没有本地数据的标的不在此列（同步失败由同步状态体现）。
 func (d *Data) Coverage(ctx context.Context, src seriesstore.Source) ([]Short, error) {
 	st := d.lookup(src)
@@ -171,11 +173,15 @@ func (d *Data) Coverage(ctx context.Context, src seriesstore.Source) ([]Short, e
 		if known {
 			continue
 		}
+		if !exempt {
+			short = append(short, Short{Subject: subject, Have: have, Want: lookback, Earliest: b.Earliest})
+			continue
+		}
 		first, has, err := d.cfg.Storage.EarliestPeriod(ctx, src.SpaceID, src.DatasetID, src.Freq, []string{subject}, spec.Names())
 		if err != nil {
 			return nil, err
 		}
-		if exempt && (!has || !first.Before(b.Earliest)) {
+		if !has || !first.Before(b.Earliest) {
 			st.mu.Lock()
 			if st.covered == nil {
 				st.covered = map[coverageKey]struct{}{}

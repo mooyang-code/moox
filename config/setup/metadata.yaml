@@ -5,28 +5,24 @@ spaces:
 - space_id: stockcn
   name: A股市场
   description: A股、ETF、可转债、指数及基本面数据
-  owner: quant
   status: active
   market: CN
   timezone: Asia/Shanghai
 - space_id: stockhk
   name: 港股市场
   description: 港股股票行情数据
-  owner: quant
   status: active
   market: HK
   timezone: Asia/Hong_Kong
 - space_id: stockus
   name: 美股市场
   description: 美股股票行情数据
-  owner: quant
   status: active
   market: US
   timezone: America/New_York
 - space_id: crypto
   name: 加密货币市场
   description: 加密货币现货与永续合约行情数据
-  owner: quant
   status: active
   market: crypto
   timezone: UTC
@@ -35,10 +31,6 @@ data_sources:
 - space_id: stockcn
   data_source_id: stockcn
   name: A股聚合行情
-  status: active
-- space_id: stockcn
-  data_source_id: quantclass_stock
-  name: QuantClass股票数据
   status: active
 - space_id: stockcn
   data_source_id: eastmoney
@@ -55,10 +47,6 @@ data_sources:
 - space_id: stockcn
   data_source_id: sina
   name: 新浪财经
-  status: active
-- space_id: stockcn
-  data_source_id: ths
-  name: 同花顺
   status: active
 - space_id: stockcn
   data_source_id: market_data
@@ -158,7 +146,7 @@ tags:
     sync.index: "000300"
     sync.cron: "40 8 * * *"
     sync.timezone: Asia/Shanghai
-# 港股恒指：行情源是东方财富（sync.source），成分名单来自腾讯（sync.index_source）。
+# 港股恒指：行情源是东方财富（sync.source），成分名单来自腾讯（sync.index_source）。香港 08:20 同步，要排在 Trade 港股模拟盘每天 08:30 刷新标的表之前。
 - space_id: stockhk
   tag_id: hk_hsi
   tag_name: 恒生指数
@@ -170,7 +158,7 @@ tags:
     sync.source: eastmoney
     sync.index_source: tencent
     sync.index: HSI
-    sync.cron: "40 8 * * *"
+    sync.cron: "20 8 * * *"
     sync.timezone: Asia/Hong_Kong
 # 美股标普 500 与纳斯达克 100：sync.source 是东方财富，只用它的美股列表给成分对交易所（K 线按路由取 CNBC，不看它），成分名单分别来自 datahub 的开源数据集与纳斯达克官网接口（sync.index_source）。
 # 成分在纽约开盘前（08:00，周一到周五）同步；sync.cron 不写时是每小时一次（UTC），所以必须写 cron 和时区。
@@ -200,133 +188,3 @@ tags:
     sync.index: NDX
     sync.cron: "0 8 * * 1-5"
     sync.timezone: America/New_York
-
-datasets:
-- space_id: stockcn
-  dataset_id: dataset_stockcn_financial_statement_metric
-  data_source_id: quantclass_stock
-  name: 财报指标明细
-  data_kind: record
-  frequency: quarter
-  attributes:
-    source_directories: 邢不行财务数据
-    storage_model: long_form
-- space_id: stockcn
-  dataset_id: dataset_stockcn_financial_summary
-  data_source_id: quantclass_stock
-  name: 财务摘要
-  data_kind: record
-  frequency: quarter
-  attributes:
-    source_directories: 财务预处理数据
-    storage_model: wide_common_metrics
-
-dataset_columns:
-- space_id: stockcn
-  dataset_id: dataset_stockcn_financial_statement_metric
-  column_name: report_date
-  display_name: 报告期
-  group: 财务数据
-  value_type: time
-  required: true
-  status: active
-- space_id: stockcn
-  dataset_id: dataset_stockcn_financial_statement_metric
-  column_name: publish_date
-  display_name: 发布日期
-  group: 财务数据
-  value_type: time
-  status: active
-- space_id: stockcn
-  dataset_id: dataset_stockcn_financial_statement_metric
-  column_name: statement_format
-  display_name: 报表格式
-  group: 财务数据
-  value_type: string
-  status: active
-- space_id: stockcn
-  dataset_id: dataset_stockcn_financial_statement_metric
-  column_name: metric_id
-  display_name: 财务指标ID
-  group: 财务数据
-  value_type: string
-  required: true
-  status: active
-- space_id: stockcn
-  dataset_id: dataset_stockcn_financial_statement_metric
-  column_name: metric_name
-  display_name: 财务指标名
-  group: 财务数据
-  value_type: string
-  status: active
-- space_id: stockcn
-  dataset_id: dataset_stockcn_financial_statement_metric
-  column_name: metric_value
-  display_name: 财务指标值
-  group: 财务数据
-  value_type: double
-  status: active
-- space_id: stockcn
-  dataset_id: dataset_stockcn_financial_statement_metric
-  column_name: raw_payload
-  display_name: 原始扩展字段
-  group: 标识信息
-  value_type: json
-  status: active
-- space_id: stockcn
-  dataset_id: dataset_stockcn_financial_summary
-  column_name: report_date
-  display_name: 报告期
-  group: 财务数据
-  value_type: time
-  required: true
-  status: active
-- space_id: stockcn
-  dataset_id: dataset_stockcn_financial_summary
-  column_name: revenue
-  display_name: 营业收入
-  group: 财务数据
-  value_type: double
-  status: active
-- space_id: stockcn
-  dataset_id: dataset_stockcn_financial_summary
-  column_name: net_profit_parent
-  display_name: 归母净利润
-  group: 财务数据
-  value_type: double
-  status: active
-- space_id: stockcn
-  dataset_id: dataset_stockcn_financial_summary
-  column_name: total_assets
-  display_name: 总资产
-  group: 财务数据
-  value_type: double
-  status: active
-- space_id: stockcn
-  dataset_id: dataset_stockcn_financial_summary
-  column_name: total_liabilities
-  display_name: 总负债
-  group: 财务数据
-  value_type: double
-  status: active
-- space_id: stockcn
-  dataset_id: dataset_stockcn_financial_summary
-  column_name: operating_cash_flow
-  display_name: 经营现金流
-  group: 财务数据
-  value_type: double
-  status: active
-- space_id: stockcn
-  dataset_id: dataset_stockcn_financial_summary
-  column_name: roe_ttm
-  display_name: 净资产收益率
-  group: 财务数据
-  value_type: double
-  status: active
-- space_id: stockcn
-  dataset_id: dataset_stockcn_financial_summary
-  column_name: raw_payload
-  display_name: 原始扩展字段
-  group: 标识信息
-  value_type: json
-  status: active

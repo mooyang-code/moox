@@ -2,6 +2,7 @@ package schema
 
 import (
 	"database/sql"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -123,7 +124,8 @@ func TestAdminSchemaExcludesRetiredSingleUserAndSSHTables(t *testing.T) {
 		}
 	}
 	for _, column := range []string{"c_role", "c_nickname", "c_email", "c_avatar", "c_last_used_at", "c_last_used_by"} {
-		if strings.Contains(raw, column) {
+		// 按完整列名匹配：t_eventbus_tokens.c_role_key 不是已退役的 c_role。
+		if regexp.MustCompile(`\b` + column + `\b`).MatchString(raw) {
 			t.Fatalf("retired column remains in admin schema: %s", column)
 		}
 	}
@@ -139,19 +141,62 @@ func TestHostSchemaCarriesLabelAndSSHColumns(t *testing.T) {
 	if _, err := db.Exec(AdminSQL()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO t_hosts (c_host_id, c_label, c_address, c_ssh_port, c_ssh_user) VALUES ('control', '控制机', 'control.example.test', 22, 'ubuntu')`); err != nil {
+	if _, err := db.Exec(`INSERT INTO t_hosts (c_host_id, c_label, c_address, c_ssh_port, c_ssh_user, c_ssh_credential) VALUES ('control', '控制机', 'control.example.test', 22, 'ubuntu', 'sealed')`); err != nil {
 		t.Fatal(err)
 	}
 	var port int
-	var fingerprint string
-	if err := db.QueryRow(`SELECT c_ssh_port, c_ssh_fingerprint FROM t_hosts WHERE c_host_id = 'control'`).Scan(&port, &fingerprint); err != nil {
+	var credential, fingerprint string
+	if err := db.QueryRow(`SELECT c_ssh_port, c_ssh_credential, c_ssh_fingerprint FROM t_hosts WHERE c_host_id = 'control'`).Scan(&port, &credential, &fingerprint); err != nil {
 		t.Fatal(err)
 	}
-	if port != 22 || fingerprint != "" {
-		t.Fatalf("unexpected ssh columns: port=%d fingerprint=%q", port, fingerprint)
+	if port != 22 || credential != "sealed" || fingerprint != "" {
+		t.Fatalf("unexpected ssh columns: port=%d credential=%q fingerprint=%q", port, credential, fingerprint)
 	}
-	if _, err := db.Exec(`INSERT INTO t_hosts (c_host_id, c_address, c_ssh_port) VALUES ('bad', 'bad.example.test', 70000)`); err == nil {
-		t.Fatal("schema accepted an out-of-range ssh port")
+	for _, statement := range []string{
+		`INSERT INTO t_hosts (c_host_id, c_address, c_ssh_port, c_ssh_credential) VALUES ('bad', 'bad.example.test', 70000, 'sealed')`,
+		// 端口与凭据必须同时有或同时没有。
+		`INSERT INTO t_hosts (c_host_id, c_address, c_ssh_port) VALUES ('nocred', 'nocred.example.test', 22)`,
+		`INSERT INTO t_hosts (c_host_id, c_address, c_ssh_credential) VALUES ('noport', 'noport.example.test', 'sealed')`,
+	} {
+		if _, err := db.Exec(statement); err == nil {
+			t.Fatalf("schema accepted invalid ssh columns: %s", statement)
+		}
+	}
+}
+
+// t_secrets 只放用户秘钥（交易所、云厂商、其他）；EventBus 角色令牌在单独的 t_eventbus_tokens 里，一个角色一行。
+func TestSecretSchemaOnlyKeepsUserSecrets(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec(AdminSQL()); err != nil {
+		t.Fatal(err)
+	}
+	for i, category := range []string{"exchange", "cloud", "other"} {
+		if _, err := db.Exec(`INSERT INTO t_secrets (c_secret_id, c_name, c_category, c_secret_value) VALUES (?, 'n', ?, 'enc')`, "ok-"+category, category); err != nil {
+			t.Fatalf("category %s (#%d) rejected: %v", category, i, err)
+		}
+	}
+	for _, category := range []string{"ssh", "eventbus", "database", "jwt", ""} {
+		if _, err := db.Exec(`INSERT INTO t_secrets (c_secret_id, c_name, c_category, c_secret_value) VALUES (?, 'n', ?, 'enc')`, "bad-"+category, category); err == nil {
+			t.Fatalf("t_secrets accepted category %q", category)
+		}
+	}
+	if _, err := db.Exec(`INSERT INTO t_eventbus_tokens (c_role_key, c_token) VALUES ('eventbus_internal_admin', 'sealed')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO t_eventbus_tokens (c_role_key, c_token) VALUES ('eventbus_internal_admin', 'again')`); err == nil {
+		t.Fatal("t_eventbus_tokens accepted a second token for the same role")
+	}
+	var mtime int64
+	if err := db.QueryRow(`SELECT c_mtime FROM t_eventbus_tokens WHERE c_role_key = 'eventbus_internal_admin'`).Scan(&mtime); err != nil {
+		t.Fatal(err)
+	}
+	if mtime < 1_000_000_000_000 {
+		t.Fatalf("t_eventbus_tokens.c_mtime = %d, want unix millis", mtime)
 	}
 }
 

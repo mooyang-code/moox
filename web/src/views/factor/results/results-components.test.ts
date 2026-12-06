@@ -158,7 +158,7 @@ describe("因子值弹窗", () => {
     expect(first.space_id).toBe("crypto");
     expect(first.dataset_id).toBe("d");
     expect(first.selectors).toEqual([{ subject_id: "BTC", frequency: "1m", series_tag: "" }]);
-    expect(first.total_mode).toBe("NONE");
+    expect(first.total_mode).toBe(1);
     expect(first.page).toEqual({ page: 1, size: 1 });
     expect(first.column_names).toHaveLength(20);
     expect(first.column_names).not.toContain("__params");

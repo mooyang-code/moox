@@ -224,7 +224,7 @@ export const layoutRoutes = [
         component: () => import("@/views/ops/host-workbench/index.vue"),
         meta: { title: "主机工作台", scope: "global" as RouteScope }
       },
-      // 系统动态与程序日志是同一页的两个页签（?tab=activity|search）；程序日志另认 ?trace=&at=，按链路号查。
+      // 关键事件与程序日志是同一页的两个页签（?tab=events|search）；程序日志另认 ?trace=&at=，按链路号查。
       {
         path: "/ops/logs",
         name: "ops-logs",

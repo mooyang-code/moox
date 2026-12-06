@@ -89,7 +89,8 @@ type GapEntry struct {
 	Reason         string
 }
 
-// GapSink 接收每次跳过的记录（引擎的永久账本）。写入失败不影响周期推进，调用方记日志与指标。
+// GapSink 接收每次跳过的记录（引擎的跳过账本：恢复的待办来源，启动时只回放当月与上月，审计看日志中心）。
+// 写入失败不影响周期推进，调用方记日志与指标。
 type GapSink interface {
 	RecordGaps(ctx context.Context, entries []GapEntry) error
 }

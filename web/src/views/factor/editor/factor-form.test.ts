@@ -28,7 +28,7 @@ const column = (name: string, patch: Partial<DatasetColumn> = {}): DatasetColumn
   space_id: "crypto",
   dataset_id: "d",
   column_name: name,
-  value_type: "FIELD_VALUE_TYPE_DOUBLE",
+  value_type: 3,
   display_name: name,
   status: "active",
   ...patch

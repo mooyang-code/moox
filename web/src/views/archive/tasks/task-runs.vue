@@ -119,8 +119,7 @@ import { reportError } from "@/api/http";
 import { computed, ref, watch } from "vue";
 import { Message, Modal } from "@arco-design/web-vue";
 import { cancelArchiveRun, listArchiveRuns, type ArchiveRun } from "@/api/archive";
-import { StaleSpaceRequestError } from "@/api/admin/stale-space";
-import { formatBytes } from "@/api/modules/host-monitor";
+import { formatBytes } from "@/utils/bytes";
 import { usePolling } from "@/hooks/usePolling";
 import { createLatestRequestGuard } from "@/utils/latest-request";
 import { formatInstant } from "@/utils/time-zone";
@@ -179,7 +178,7 @@ async function load() {
     loaded.value = true;
     error.value = "";
   } catch (cause) {
-    if (cause instanceof StaleSpaceRequestError || !token.isLatest()) return;
+    if (!token.isLatest()) return;
     error.value = cause instanceof Error && cause.message ? cause.message : "请稍后重试";
   } finally {
     if (token.isLatest()) loading.value = false;

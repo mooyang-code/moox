@@ -201,7 +201,7 @@
                 </span>
               </template>
             </div>
-            <arrival-chart v-if="pipelineView === 'chart'" :overview="overview" :names="names" :now-ms="nowMs" />
+            <arrival-chart v-if="pipelineView === 'chart'" :overview="overview" :now-ms="nowMs" />
             <div v-else-if="datasetGroups.length" class="table-scroll">
               <table class="dataset-table">
                 <thead>
@@ -393,7 +393,7 @@
 </template>
 
 <script setup lang="ts">
-import { isSystemSpace, useSpaceStore } from "@/store/modules/space";
+import { useSpaceStore } from "@/store/modules/space";
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { Message, Modal } from "@arco-design/web-vue";
 import { useRoute, useRouter } from "vue-router";
@@ -404,12 +404,11 @@ import {
   type NotificationChannel,
   type NotificationPurpose
 } from "@/api/monitor";
-import { listAllDatasets } from "@/api/storage/metadata";
 import { usePolling } from "@/hooks/usePolling";
 import { createLatestRequestGuard } from "@/utils/latest-request";
 import { createSubmitScope } from "@/utils/submit-scope";
-import { fullTime, relativeTime, toneIcon, type NameBook } from "@/views/home/home-model";
-import { statusLabel } from "./health-display";
+import { statusLabel, toneIcon } from "./health-display";
+import { formatInstant, fullTime, relativeTime } from "@/utils/time-zone";
 import {
   alertGroups,
   businessKinds,
@@ -426,7 +425,6 @@ import {
 } from "./monitor-model";
 import ArrivalChart from "./arrival-chart.vue";
 import RawError from "./raw-error.vue";
-import { formatInstant } from "@/utils/time-zone";
 import { useDisplayZone } from "@/hooks/useDisplayZone";
 
 // 页面时间按 UTC显示
@@ -438,7 +436,6 @@ const loaded = ref(false);
 const error = ref("");
 const loadedAt = ref("");
 const clockMs = ref(Date.now());
-const names = reactive<NameBook>({ datasets: {} });
 // 展开状态写进 URL（?expand=pipeline,business&alert=<key>）：切到别的标签页再回来、刷新后仍是展开的
 const route = useRoute();
 const router = useRouter();
@@ -497,7 +494,7 @@ let notificationSession = 0;
 const refreshGuard = createLatestRequestGuard();
 
 const nowMs = computed(() => serverNow(overview.value, clockMs.value));
-const groups = computed(() => alertGroups(overview.value, names, nowMs.value));
+const groups = computed(() => alertGroups(overview.value, nowMs.value));
 const layerList = computed(() => layerSummaries(overview.value));
 const layers = computed(
   () => Object.fromEntries(layerList.value.map(item => [item.key, item])) as Record<LayerKey, LayerSummary>
@@ -507,12 +504,10 @@ const conclusion = computed(() =>
     overview: overview.value,
     loaded: loaded.value,
     error: error.value,
-    groups: groups.value,
-    layers: layerList.value,
     nowMs: clockMs.value
   })
 );
-const timeline = computed(() => incidentTimeline(overview.value, names, nowMs.value));
+const timeline = computed(() => incidentTimeline(overview.value, nowMs.value));
 // 默认只看最近几条非闪断的经过；其余（含 1 分钟内自愈的闪断）收起，避免长列表把分层健康挤到很远。
 const INCIDENT_PREVIEW_ROWS = 8;
 const visibleIncidents = computed(() =>
@@ -536,7 +531,7 @@ const componentHosts = computed(() => componentsByHost(overview.value));
 const componentIssues = computed(() => componentHosts.value.flatMap(host => host.chips.filter(chip => chip.attention)));
 const unregistered = computed(() => overview.value.unregistered || []);
 const hosts = computed(() => hostCards(overview.value, nowMs.value));
-const stages = computed(() => pipelineStages(overview.value, names, nowMs.value));
+const stages = computed(() => pipelineStages(overview.value, nowMs.value));
 const allDatasetRows = computed(() => stages.value.flatMap(stage => stage.rows));
 // 数据集按环节分组：展开时列出全部，收起时只列需要关注的行，没有需要关注的环节不出现。
 const datasetGroups = computed(() =>
@@ -555,7 +550,7 @@ const datasetGroups = computed(() =>
 const pipelineQuiet = computed(() =>
   allDatasetRows.value.length ? `${allDatasetRows.value.length} 条数据链路都在按时更新` : "暂无数据集观测"
 );
-const business = computed(() => businessKinds(overview.value, names, nowMs.value));
+const business = computed(() => businessKinds(overview.value, nowMs.value));
 const businessCount = computed(() => business.value.reduce((sum, kind) => sum + kind.total, 0));
 const businessRows = computed(() =>
   business.value.flatMap(kind => (expanded.value.business ? kind.items : kind.items.filter(item => item.attention)))
@@ -600,31 +595,6 @@ async function refresh() {
     if (request.isLatest()) loading.value = false;
   }
 }
-
-// 数据集、View 名称按概览里出现的空间加载：每个空间只读一次，显式带上该空间的请求头（概览不限于当前所选空间）；
-// 读取失败的空间保留内部 ID，不随轮询重试。
-const nameSpaces = computed(() => {
-  const spaces = new Set<string>();
-  for (const stage of overview.value.pipeline || [])
-    for (const item of stage.datasets || []) if (item.space_id) spaces.add(item.space_id);
-  for (const item of [...(overview.value.alerts || []), ...(overview.value.incidents || [])])
-    if (item.object?.space_id) spaces.add(item.object.space_id);
-  for (const item of overview.value.business_checks || []) if (item.space_id) spaces.add(item.space_id);
-  return [...spaces].sort();
-});
-const requestedNameSpaces = new Set<string>();
-watch(nameSpaces, spaces => {
-  for (const space of spaces) {
-    // 系统空间只是“不属于任何市场”的范围标签，Storage 里没有它，去读只会被拒绝。
-    if (isSystemSpace(space) || requestedNameSpaces.has(space)) continue;
-    requestedNameSpaces.add(space);
-    void listAllDatasets(space, { spaceId: space })
-      .then(datasets => {
-        for (const item of datasets) if (item.dataset_id) names.datasets[item.dataset_id] = item.name || item.dataset_id;
-      })
-      .catch(() => undefined);
-  }
-});
 
 function openComponent(item: HealthComponent) {
   selected.value = item;

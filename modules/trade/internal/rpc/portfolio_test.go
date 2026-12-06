@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	equityapp "github.com/mooyang-code/moox/modules/trade/internal/application/equity"
 	portfolioapp "github.com/mooyang-code/moox/modules/trade/internal/application/portfolio"
 	positionapp "github.com/mooyang-code/moox/modules/trade/internal/application/position"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
@@ -56,7 +57,13 @@ func TestPortfolioTagAndCrossAccountExposureRPCs(t *testing.T) {
 					SpaceID: "crypto", LogicalAccountID: spec.id, TradingAccountID: spec.taID, Enabled: true, Priority: 1,
 				}))
 				require.NoError(t, tx.UpdateTradingAccountSnapshot("crypto", spec.taID, store.TradingAccountSnapshot{
-					Equity: spec.eq, AvailableFunds: spec.eq, UsedMargin: "0", MaintenanceMargin: "0", UnrealizedPnL: "0",
+					// 结算币余额与快照权益一致：组合权益按余额用统一公式重算。
+					Balances:          []store.AssetBalance{{Wallet: "UNIFIED", Asset: spec.asset, Total: spec.eq, Available: spec.eq}},
+					Equity:            spec.eq,
+					AvailableFunds:    spec.eq,
+					UsedMargin:        "0",
+					MaintenanceMargin: "0",
+					UnrealizedPnL:     "0",
 					ExchangeUpdatedAt: now.UnixMilli(),
 				}))
 			}
@@ -73,6 +80,7 @@ func TestPortfolioTagAndCrossAccountExposureRPCs(t *testing.T) {
 		Portfolio: &portfolioapp.Service{
 			Store:                         s,
 			Positions:                     posStub,
+			Equity:                        &equityapp.Service{Store: s, Now: func() time.Time { return now }},
 			ConcentrationWarningThreshold: 0.30,
 			Now:                           func() time.Time { return now },
 		},

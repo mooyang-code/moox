@@ -49,30 +49,23 @@ export interface FundSettings {
   margin_monitor_disabled?: boolean;
 }
 
-/** 带当前生效设置的组合账户（Trade 在 LogicalAccount 里只读返回两组设置，父组件取到后传给设置表单）。 */
-export type LogicalAccountWithSettings = LogicalAccount & {
-  order_settings?: OrderSettings;
-  fund_settings?: FundSettings;
-  /** 存的设置读不出来时的说明（此时对应的设置为空）：界面提示并禁止保存，不能按默认值显示 */
-  order_settings_error?: string;
-  fund_settings_error?: string;
-};
-
 interface SettingsResponse {
   ret_info: RetInfo;
-  logical_account: LogicalAccountWithSettings;
+  logical_account: LogicalAccount;
 }
 
-export function updateLogicalAccountOrderSettings(logical_account_id: string, settings: OrderSettings) {
-  return call<{ logical_account_id: string; settings: OrderSettings }, SettingsResponse>(
+/** 提交空设置（{}）即按 Trade 的默认值重置。 */
+export function updateLogicalAccountOrderSettings(logical_account_id: string, settings: Partial<OrderSettings>) {
+  return call<{ logical_account_id: string; settings: Partial<OrderSettings> }, SettingsResponse>(
     "trade",
     "UpdateLogicalAccountOrderSettings",
     { logical_account_id, settings }
   );
 }
 
-export function updateLogicalAccountFundSettings(logical_account_id: string, settings: FundSettings) {
-  return call<{ logical_account_id: string; settings: FundSettings }, SettingsResponse>(
+/** 提交空设置（{}）即按 Trade 的默认值重置。 */
+export function updateLogicalAccountFundSettings(logical_account_id: string, settings: Partial<FundSettings>) {
+  return call<{ logical_account_id: string; settings: Partial<FundSettings> }, SettingsResponse>(
     "trade",
     "UpdateLogicalAccountFundSettings",
     { logical_account_id, settings }

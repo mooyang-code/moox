@@ -17,11 +17,13 @@ const (
 )
 
 type backfillLoopConfig struct {
-	Spaces         func(context.Context) ([]string, error)
-	ManualPaused   func(context.Context) (map[string]bool, error)
-	Stage          func() lifecycle.Stage
-	RunRunning     func(ctx context.Context, spaceID string)
-	RunResuming    func(ctx context.Context, spaceID string)
+	Spaces       func(context.Context) ([]string, error)
+	ManualPaused func(context.Context) (map[string]bool, error)
+	Stage        func() lifecycle.Stage
+	// Run 是一轮补采：收市重取、历史补齐、补采推进与异步自动扫描。恢复追赶阶段做的事和运行阶段一样，只是节奏更快。
+	Run func(ctx context.Context, spaceID string)
+	// AfterRun 在一轮补采结束后调用：追赶的分块就是在这一轮里跑完的，用来请求立刻推进一次生命周期（见 lifecycleRefresher）。
+	AfterRun       func()
 	SyncInterval   time.Duration
 	RunInterval    time.Duration
 	ResumeInterval time.Duration
@@ -34,8 +36,8 @@ type backfillSpaceWorker struct {
 
 // backfillLoop 为管理集合里的每个空间维持独立的补采定时循环，不再挂在采集计划对账协程的 AfterTick 上：
 //   - StagePaused 或手工暂停：不跑；
-//   - StageResuming（未手工暂停）：按较短间隔只推进补采作业；
-//   - StageRunning（未手工暂停）：按常规分钟间隔执行收市重取、历史补齐、补采推进与异步自动扫描。
+//   - StageResuming（未手工暂停）：按较短间隔跑一轮补采，把暂停区间尽快补齐；
+//   - StageRunning（未手工暂停）：按常规分钟间隔跑同样的一轮。
 type backfillLoop struct {
 	cfg     backfillLoopConfig
 	wake    chan struct{}
@@ -186,14 +188,12 @@ func (l *backfillLoop) step(ctx context.Context, spaceID string) {
 			return
 		}
 	}
-	switch stage {
-	case lifecycle.StageResuming:
-		if l.cfg.RunResuming != nil {
-			l.cfg.RunResuming(ctx, spaceID)
-		}
-	case lifecycle.StageRunning:
-		if l.cfg.RunRunning != nil {
-			l.cfg.RunRunning(ctx, spaceID)
-		}
+	if l.cfg.Run != nil {
+		l.cfg.Run(ctx, spaceID)
+	}
+	// 这一轮可能把追赶的最后一个分块跑完了：请求推进一次生命周期（只在恢复追赶阶段有效），补齐后立刻放行，
+	// 不用等下一次周期刷新（30 秒）。
+	if l.cfg.AfterRun != nil {
+		l.cfg.AfterRun()
 	}
 }

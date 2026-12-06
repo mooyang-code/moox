@@ -10,6 +10,7 @@ import (
 	monitordeployment "github.com/mooyang-code/moox/modules/monitor/internal/deployment"
 	"github.com/mooyang-code/moox/modules/monitor/internal/healthview"
 	"github.com/mooyang-code/moox/modules/monitor/internal/hostmetrics"
+	monmetrics "github.com/mooyang-code/moox/modules/monitor/internal/metrics"
 	monitorrpc "github.com/mooyang-code/moox/modules/monitor/internal/rpc"
 	monitorpb "github.com/mooyang-code/moox/modules/monitor/proto/monitorgen"
 	"trpc.group/trpc-go/trpc-database/timer"
@@ -23,6 +24,10 @@ func registerMonitorService(s *server.Server, cfg *config.Config, runtime *Runti
 		log.Warn("MonitorMgr service is not configured, skip register")
 		return
 	}
+	var metricMessages *monmetrics.MetricMessageStore
+	if runtime.MetricStores != nil {
+		metricMessages = runtime.MetricStores.Messages
+	}
 	monitorpb.RegisterMonitorMgrService(service, monitorrpc.New(runtime.Repositories, monitorrpc.Options{
 		StartedAt:  runtime.StartedAt,
 		HostStore:  hostStore,
@@ -32,7 +37,8 @@ func registerMonitorService(s *server.Server, cfg *config.Config, runtime *Runti
 			_, reason := evaluationFresh(runtime, time.Now().UTC())
 			return reason
 		},
-		HostReports: hostReportIngest(hostStore, runtime),
+		HostReports:   hostReportIngest(hostStore, runtime),
+		MetricReports: metricReportIngest(metricMessages, runtime, cfg.Metrics.Enabled),
 	}))
 }
 

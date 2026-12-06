@@ -40,7 +40,7 @@ type Metrics interface {
 }
 
 // EquityValuer 按统一权益公式（与权益采样同一个实现）算账户快照的权益。适配器给的 Equity 各按各的口径
-// （币安现货没有、合约是 totalMarginBalance、统一账户是 accountEquity、OKX 只有结算币 cashBal），不能直接落库展示。
+// （币安现货和模拟盘没有、合约是 totalMarginBalance、统一账户是 accountEquity、OKX 只有结算币 cashBal），不能直接落库展示。
 type EquityValuer interface {
 	ValueEquity(ctx context.Context, account store.TradingAccountRecord, snapshot store.TradingAccountSnapshot, prices execution.ReferencePriceSource) (string, error)
 }
@@ -640,20 +640,53 @@ func (s *Service) ApplySnapshot(
 }
 
 // unifiedEquity 用统一公式重算刚采用的完整快照的权益。估值失败（例如受管现货暂时取不到价）不让同步失败：
-// 沿用上一次落库的权益，没有就保留适配器给的值，并写日志；下一轮同步再算。
+// 写日志，沿用上一次落库的权益，下一轮同步再算；没有估值服务或价格源（只有测试和测试网冒烟这样装配）时同样沿用上一次的值。
+// 还没有上一次的值时只能用适配器给的权益（OKX、币安统一账户、只开合约的币安普通账户，口径各不相同）；
+// 模拟盘、币安现货和同时开现货与合约的币安普通账户不给（合约钱包的权益不是整户总权益），留空表示尚未同步权益。
 func (s *Service) unifiedEquity(ctx context.Context, account store.TradingAccountRecord, previous string, prices execution.ReferencePriceSource) string {
-	if s.Equity == nil || prices == nil {
-		return account.Snapshot.Equity
+	if s.Equity != nil && prices != nil {
+		equity, err := s.Equity.ValueEquity(ctx, account, account.Snapshot, prices)
+		if err == nil {
+			return equity
+		}
+		log.WarnContextf(ctx, "账户 %s 按统一公式估算权益失败，沿用上一次的值：%v", account.TradingAccountID, err)
 	}
-	equity, err := s.Equity.ValueEquity(ctx, account, account.Snapshot, prices)
-	if err == nil {
-		return equity
-	}
-	log.WarnContextf(ctx, "账户 %s 按统一公式估算权益失败，沿用上一次的值：%v", account.TradingAccountID, err)
 	if previous != "" {
 		return previous
 	}
 	return account.Snapshot.Equity
+}
+
+// RefreshPaperSnapshot 在模拟盘撮合出成交之后刷新已落库的账户快照：余额、冻结、合约保证金和浮盈亏取模拟盘适配器
+// 按库里事实现算的结果，权益和完整同步一样按统一公式算（估值失败沿用上一次的值，见 unifiedEquity）。
+// 同步水位一起推进到快照时间：下一笔订单不会把快照里已经扣过的挂单冻结再算一遍，刷新之后新建的订单仍按未反映的冻结计入。
+// 调用方（模拟盘撮合）已持有账户锁。
+func (s *Service) RefreshPaperSnapshot(ctx context.Context, tradingAccountID string) error {
+	if s == nil || s.Store == nil || s.Adapters == nil {
+		return ErrServiceConfig
+	}
+	adapter, err := s.Adapters.Adapter(tradingAccountID)
+	if err != nil {
+		return err
+	}
+	snapshot, err := adapter.GetAccountSnapshot(ctx)
+	if err != nil {
+		return err
+	}
+	account, err := s.Store.GetTradingAccountByID(ctx, tradingAccountID)
+	if err != nil {
+		return execution.InfrastructureError{Err: err}
+	}
+	previousEquity := account.Snapshot.Equity
+	account.Snapshot = store.SnapshotFromExchange(snapshot)
+	account.Snapshot.Equity = s.unifiedEquity(ctx, account, previousEquity, adapter)
+	at := snapshot.ExchangeUpdatedAt.UnixMilli()
+	if err := s.Store.Transaction(ctx, func(tx *store.Tx) error {
+		return tx.UpdateTradingAccountFacts(account.SpaceID, tradingAccountID, account.FillCursors, account.Snapshot, at, at)
+	}); err != nil {
+		return execution.InfrastructureError{Err: err}
+	}
+	return nil
 }
 
 func (s *Service) applySnapshot(

@@ -108,12 +108,11 @@ import { useUnsavedGuard } from "@/hooks/useUnsavedGuard";
 import { goBackOr } from "@/utils/navigate-back";
 import { createLatestRequestGuard } from "@/utils/latest-request";
 import { createSubmitScope } from "@/utils/submit-scope";
-import { StaleSpaceRequestError } from "@/api/admin/stale-space";
 import { computed, onMounted, ref, watch, onBeforeUnmount } from "vue";
 import { Message } from "@arco-design/web-vue";
 import { useRoute, useRouter } from "vue-router";
 import { createStrategy, getStrategy, updateStrategy, validateStrategy } from "@/api/strategy";
-import type { StrategyTaskRequirement } from "@/api/strategy-types";
+import type { StrategyTaskRequirement } from "@/api/strategy/types";
 import { AsyncCodeEditor } from "@/components/code-editor/async";
 import { useSpaceStore } from "@/store/modules/space";
 import { useStrategyStore } from "@/store/modules/strategy";
@@ -234,7 +233,7 @@ async function validateNow() {
       validation.value = { status: "valid", source: snapshot, requirement: result.requirement };
     }
   } catch (err) {
-    if (!token.isLatest() || err instanceof StaleSpaceRequestError) return;
+    if (!token.isLatest()) return;
     validation.value = { status: "error", message: err instanceof Error ? err.message : "校验接口调用失败" };
   }
 }
@@ -254,10 +253,8 @@ async function load() {
     original.value = source.value;
     loaded.value = true;
   } catch (err) {
-    // 切换空间造成的取消不是失败：空间监听会重新加载
-    if (requestId === loadRequest && !(err instanceof StaleSpaceRequestError)) {
-      error.value = err instanceof Error ? err.message : "策略定义加载失败";
-    }
+    // 切换空间造成的取消落到这里时，空间监听已重新加载，旧请求不再是最新的
+    if (requestId === loadRequest) error.value = err instanceof Error ? err.message : "策略定义加载失败";
   } finally {
     if (requestId === loadRequest) loading.value = false;
   }
@@ -337,8 +334,8 @@ watch(
   }
 );
 watch(() => [source.value, loaded.value], scheduleValidate, { immediate: true });
-// GetStrategy / ValidateStrategy 是空间可选接口（D7 space_optional），无选中空间时可直接加载与校验；
-// 切换空间若取消了在途的定义读取则补载一次，并重跑服务端校验以刷新策略池成员要求。
+// GetStrategy 不分空间（global），ValidateStrategy 空间可选（space_optional），无选中空间时可直接加载与校验；
+// 切换空间时重跑服务端校验以刷新策略池成员要求，定义没读到的（例如上次读取失败）顺带再读一次。
 onMounted(() => {
   if (editing.value) void load();
 });

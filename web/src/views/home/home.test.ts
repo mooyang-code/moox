@@ -16,19 +16,21 @@ vi.mock("@/store/modules/space", () => ({
 }));
 vi.mock("@/store/modules/user-info", () => ({ useUserInfoStore: () => ({ account: { user: { userName: "admin123" } } }) }));
 vi.mock("@/api/monitor", () => ({ monitorApi: { getOverview: vi.fn(async () => ({ overview: ctx.overview })) } }));
-vi.mock("@/api/http", () => ({ call: vi.fn(async () => ({ page_result: { total: 4 } })) }));
-vi.mock("@/api/admin/activity", () => ({
-  listActivityLogs: vi.fn(async () => ({
-    items: [
-      {
-        id: 1,
-        category: "collector.subject_change",
-        level: "info",
-        title: "dataset_abc 1h：新增 1 个",
-        created_at: String(Date.now())
-      }
-    ]
-  }))
+vi.mock("@/api/http", () => ({ call: vi.fn(async () => ({ page_result: { total: 4 } })), serverNow: () => null }));
+vi.mock("@/api/logcenter", () => ({
+  logCenterApi: {
+    query: vi.fn(async () => ({
+      rows: [
+        {
+          cursor: "c1",
+          event: "collector_subject_change",
+          level: "info",
+          message: "dataset_abc 1h：新增 1 个",
+          logged_at: String(Date.now())
+        }
+      ]
+    }))
+  }
 }));
 vi.mock("@/api/collector/runtime-status", () => ({
   getCollectorStatus: vi.fn(async () => ({
@@ -37,34 +39,39 @@ vi.mock("@/api/collector/runtime-status", () => ({
   listHistorySeeds: vi.fn(async () => ({ seeds: [] }))
 }));
 vi.mock("@/api/factor", () => ({
-  listFactorTasks: vi.fn(async () => ({
-    factor_tasks: [
-      {
-        factor_task: { task_id: "f1", space_id: "crypto", source_dataset_id: "dataset_abc", frequency: "1m", status: "enabled" },
-        members: [{ status: "enabled" }],
-        last_run: {
-          task_id: "f1",
-          last_period_time: String(Math.floor(Date.now() / 1000) - 60),
-          last_status: "ok",
-          lag_seconds: "8"
-        }
+  listAllFactorTasks: vi.fn(async () => [
+    {
+      factor_task: {
+        task_id: "f1",
+        space_id: "crypto",
+        name: "现货K线",
+        source_dataset_id: "dataset_abc",
+        frequency: "1m",
+        status: "enabled"
+      },
+      members: [{ status: "enabled" }],
+      last_run: {
+        task_id: "f1",
+        last_period_time: String(Math.floor(Date.now() / 1000) - 60),
+        last_status: "ok",
+        lag_seconds: "8"
       }
-    ]
-  }))
+    }
+  ])
 }));
 vi.mock("@/api/storage/metadata", () => ({
   listAllDatasets: vi.fn(async () => [{ dataset_id: "dataset_abc", name: "现货K线", attributes: {} }]),
   listDataSources: vi.fn(async () => ({ data_sources: [], page_result: { total: 3 } }))
 }));
 vi.mock("@/api/strategy", () => ({
-  listInstances: vi.fn(async () => ({ items: ctx.instances, page: { total: ctx.instances.length } })),
+  listAllInstances: vi.fn(async () => ctx.instances),
   listStrategyTargets: vi.fn(async (id: string) => ctx.targets[id])
 }));
 vi.mock("@/api/trade", () => ({ listTradingAccounts: vi.fn(async () => ({ accounts: [], page_result: { total: 0 } })) }));
 
 import Home from "./home.vue";
 import { getCollectorStatus, listHistorySeeds } from "@/api/collector/runtime-status";
-import { listFactorTasks } from "@/api/factor";
+import { listAllFactorTasks } from "@/api/factor";
 import { monitorApi } from "@/api/monitor";
 
 const iconNames = [
@@ -146,15 +153,15 @@ describe("home page", () => {
   it("states that everything runs normally, with no slogan and an all-clear tile", async () => {
     const wrapper = await render();
     const text = wrapper.text();
-    expect(text).toContain("运行正常");
+    expect(text).toContain("全部正常");
     // 首页只回答“有没有问题、去哪处理”：没有问候语和日期、没有健康卡和横幅事实行、“一切正常”只用文字
     expect(wrapper.find(".health-card").exists()).toBe(false);
     expect(wrapper.find(".banner-facts").exists()).toBe(false);
     expect(text).not.toMatch(/早上好|下午好|晚上好|凌晨好|星期/);
     expect(wrapper.find(".tile-attention .all-clear").text()).toContain("一切正常");
     // 新鲜度、主机两格只列不正常的行：都正常时写一句
-    expect(wrapper.find('[aria-label="数据新鲜度"]').text()).toContain("1 条数据链路都正常");
-    expect(wrapper.find('[aria-label="主机工作台"]').text()).toContain("1 台主机都正常");
+    expect(wrapper.find('[aria-label="数据新鲜度"]').text()).toContain("没有需要关注的数据链路");
+    expect(wrapper.find('[aria-label="主机工作台"]').text()).toContain("没有需要关注的主机");
     expect(wrapper.find(".tile-attention .all-clear svg, .tile-attention .all-clear [class*='icon-']").exists()).toBe(false);
     expect(wrapper.findAll(".attention-line")).toHaveLength(0);
     expect(text).not.toMatch(/驾驶舱|Quant\.|Think\.|Pattern\./);
@@ -186,17 +193,17 @@ describe("home page", () => {
     expect(text).toContain("现金");
     expect(wrapper.findAll(".weights .meter")).toHaveLength(2);
     expect(text).toContain("现货K线 · 1m");
-    expect(text).toContain("现货K线 1h：新增 1 个");
+    expect(text).toContain("dataset_abc 1h：新增 1 个");
     expect(text).toContain("云函数 3");
   });
 
   it("lists problems in a fixed-size tile and links each one to where it is handled", async () => {
     ctx.overview.alerts = [
-      { id: "a1", severity: "critical", title: "dataset_abc 延迟", object: { type: "dataset", producer: "storage" } }
+      { id: "a1", severity: "critical", title: "现货K线 延迟", object: { type: "dataset", producer: "storage" } }
     ];
     ctx.instances = [instance("i1", { health: "degraded" })];
     const wrapper = await render();
-    expect(wrapper.text()).toContain("2 项需要处理");
+    expect(wrapper.text()).toContain("1 项告警进行中，1 项策略待处理");
     const rows = wrapper.findAll(".attention-line");
     expect(rows.map(row => row.find(".ellipsis").text())).toEqual([
       "现货K线 延迟",
@@ -241,10 +248,10 @@ describe("home page", () => {
   });
 
   it("does not claim everything is normal when a tile fails to load, and keeps the last update time", async () => {
-    vi.mocked(listFactorTasks).mockRejectedValueOnce(new Error("因子服务不可用"));
+    vi.mocked(listAllFactorTasks).mockRejectedValueOnce(new Error("因子服务不可用"));
     const wrapper = await render();
     expect(wrapper.text()).toContain("1 项读取失败");
-    expect(wrapper.text()).not.toContain("运行正常");
+    expect(wrapper.text()).not.toContain("全部正常更新于");
     expect(wrapper.find(".tile-attention .all-clear").text()).not.toContain("一切正常");
     expect(wrapper.find(".tile-attention .all-clear").text()).toContain("另有 1 项读取失败");
     expect(wrapper.text()).toContain("读取失败 · 重试");
@@ -278,6 +285,7 @@ describe("home page", () => {
           {
             producer: "storage",
             dataset_id: "dataset_abc",
+            display_name: "现货K线",
             frequency: "1m",
             status: "degraded",
             latest_bar_close_at: String(Date.now() - 52980_000),
@@ -288,12 +296,13 @@ describe("home page", () => {
       }
     ];
     const wrapper = await render();
-    expect(wrapper.text()).toContain("1 项需要处理");
-    expect(wrapper.text()).not.toContain("运行正常");
-    expect(wrapper.find(".tile-attention .attention-line").text()).toContain("入库 · 现货K线 · 1m");
-    expect(wrapper.find(".tile-attention .attention-line").text()).toContain("14 小时 42 分");
+    // 没有告警时数据落后不进待处理（由 Monitor 判断是否告警），但顶部结论按 Monitor 的分层状态写“需要关注”
+    expect(wrapper.text()).toContain("没有告警，1 项需要关注");
+    expect(wrapper.find(".tile-attention .attention-line").exists()).toBe(false);
+    expect(wrapper.find(".tile-attention .all-clear").text()).toContain("没有告警与策略待办");
     // 新鲜度磁贴只列不正常的行
     expect(wrapper.find('[aria-label="数据新鲜度"]').text()).toContain("现货K线");
+    expect(wrapper.find('[aria-label="数据新鲜度"]').text()).toContain("14 小时 42 分");
     expect(wrapper.find('[aria-label="数据新鲜度"]').text()).not.toContain("都正常");
   });
 
@@ -305,9 +314,9 @@ describe("home page", () => {
     ];
     vi.mocked(listHistorySeeds).mockResolvedValue({
       seeds: [
-        { space_id: "crypto", dataset_id: "ds_1", status: "running", done_chunks: 2, total_chunks: 10, eta_seconds: 120 },
-        { space_id: "stockcn", dataset_id: "ds_2", status: "running", done_chunks: 5, total_chunks: 8, eta_seconds: 60 },
-        { space_id: "stockus", dataset_id: "ds_3", status: "done", done_chunks: 4, total_chunks: 4, eta_seconds: 0 }
+        { space_id: "crypto", dataset_id: "ds_1", status: "running", done_chunks: 2, total_chunks: 10, eta_seconds: "120" },
+        { space_id: "stockcn", dataset_id: "ds_2", status: "running", done_chunks: 5, total_chunks: 8, eta_seconds: "60" },
+        { space_id: "stockus", dataset_id: "ds_3", status: "done", done_chunks: 4, total_chunks: 4, eta_seconds: "0" }
       ]
     });
 

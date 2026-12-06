@@ -50,7 +50,7 @@ func runConfirmCommand(t *testing.T, gateway *confirmGateway, args ...string) st
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&bytes.Buffer{})
-	cmd.SetArgs(append([]string{"--instance-id", "i1"}, args...))
+	cmd.SetArgs(append([]string{"--space-id", "crypto", "--instance-id", "i1"}, args...))
 	require.NoError(t, cmd.Execute())
 	return out.String()
 }

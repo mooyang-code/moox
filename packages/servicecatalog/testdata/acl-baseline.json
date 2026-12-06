@@ -2,33 +2,14 @@
   "note": "批 4 T0 记下的服务目录访问控制基线：callers 是 Allowed(调用方, 服务, 方法) 为真的“服务/方法”集合，principals 是 PrincipalAllowed 为真的集合；host-gateway 是每台主机的网关（签名主机另由签名头给出）。改服务目录后重新生成并人工看差异，访问控制不得变宽。",
   "summary": {
     "components": 17,
-    "services": 24,
-    "methods": 311,
-    "read_only_methods": 142,
-    "retryable_methods": 146,
+    "services": 23,
+    "methods": 303,
+    "read_only_methods": 137,
+    "retryable_methods": 142,
     "callers": 20,
     "principals": 1
   },
   "services": [
-    {
-      "path": "trpc.moox.admin.ActivityLog",
-      "component": "admin",
-      "console_name": "activity",
-      "methods": [
-        {
-          "name": "AppendActivityLogs",
-          "read_only": false,
-          "retryable": false,
-          "timeout_ms": 5000
-        },
-        {
-          "name": "ListActivityLogs",
-          "read_only": true,
-          "retryable": true,
-          "timeout_ms": 5000
-        }
-      ]
-    },
     {
       "path": "trpc.moox.admin.GatewayControl",
       "component": "admin",
@@ -228,22 +209,10 @@
           "timeout_ms": 330000
         },
         {
-          "name": "CreateCloudAccount",
-          "read_only": false,
-          "retryable": false,
-          "timeout_ms": 5000
-        },
-        {
           "name": "CreateTask",
           "read_only": false,
           "retryable": false,
           "timeout_ms": 5000
-        },
-        {
-          "name": "DeleteCloudAccount",
-          "read_only": false,
-          "retryable": false,
-          "timeout_ms": 25000
         },
         {
           "name": "DeleteCloudFunctions",
@@ -297,7 +266,7 @@
           "name": "GetLifecycle",
           "read_only": true,
           "retryable": true,
-          "timeout_ms": 330000
+          "timeout_ms": 5000
         },
         {
           "name": "GetTaskDetail",
@@ -324,22 +293,10 @@
           "timeout_ms": 5000
         },
         {
-          "name": "ListCloudAccounts",
-          "read_only": true,
-          "retryable": true,
-          "timeout_ms": 5000
-        },
-        {
           "name": "ListCloudFunctions",
           "read_only": true,
           "retryable": true,
           "timeout_ms": 120000
-        },
-        {
-          "name": "ListCloudRegions",
-          "read_only": true,
-          "retryable": true,
-          "timeout_ms": 5000
         },
         {
           "name": "ListFunctionPackages",
@@ -457,12 +414,6 @@
         },
         {
           "name": "TriggerFetchPlan",
-          "read_only": false,
-          "retryable": false,
-          "timeout_ms": 5000
-        },
-        {
-          "name": "UpdateCloudAccount",
           "read_only": false,
           "retryable": false,
           "timeout_ms": 5000
@@ -1030,6 +981,12 @@
           "timeout_ms": 5000
         },
         {
+          "name": "ReportMetrics",
+          "read_only": false,
+          "retryable": true,
+          "timeout_ms": 10000
+        },
+        {
           "name": "SendDigest",
           "read_only": false,
           "retryable": false,
@@ -1225,12 +1182,6 @@
       "component": "storage-view",
       "console_name": "storage",
       "methods": [
-        {
-          "name": "CountTimeSeriesRows",
-          "read_only": true,
-          "retryable": true,
-          "timeout_ms": 25000
-        },
         {
           "name": "GetViewState",
           "read_only": true,
@@ -1562,7 +1513,7 @@
           "name": "GetLifecycle",
           "read_only": true,
           "retryable": true,
-          "timeout_ms": 60000
+          "timeout_ms": 5000
         },
         {
           "name": "GetReplay",
@@ -1761,7 +1712,7 @@
           "name": "GetLifecycle",
           "read_only": true,
           "retryable": true,
-          "timeout_ms": 60000
+          "timeout_ms": 5000
         },
         {
           "name": "GetLogicalAccount",
@@ -1914,12 +1865,6 @@
           "timeout_ms": 10000
         },
         {
-          "name": "QueryEquityCurve",
-          "read_only": true,
-          "retryable": true,
-          "timeout_ms": 5000
-        },
-        {
           "name": "QueryPositionPnlLeaders",
           "read_only": true,
           "retryable": true,
@@ -2038,10 +1983,12 @@
   ],
   "callers": {
     "admin": [
-      "trpc.moox.logcenter.LogCenter/Ingest"
+      "trpc.moox.logcenter.LogCenter/Ingest",
+      "trpc.moox.monitor.MonitorMgr/ReportMetrics"
     ],
     "archive-mgr": [
       "trpc.moox.logcenter.LogCenter/Ingest",
+      "trpc.moox.monitor.MonitorMgr/ReportMetrics",
       "trpc.moox.storage.Metadata/GetDataset",
       "trpc.moox.storage.Metadata/GetSpace",
       "trpc.moox.storage.Metadata/ListDatasets"
@@ -2059,10 +2006,10 @@
       "trpc.moox.storage.PrimaryStore/ReadTimeSeriesRows"
     ],
     "collector": [
-      "trpc.moox.admin.ActivityLog/AppendActivityLogs",
       "trpc.moox.collector.MarketFetchExecutor/Invoke",
       "trpc.moox.egress.Proxy/Do",
       "trpc.moox.logcenter.LogCenter/Ingest",
+      "trpc.moox.monitor.MonitorMgr/ReportMetrics",
       "trpc.moox.ops.SecretMgr/GetCloudCredential",
       "trpc.moox.ops.SecretMgr/GetReadonlyExchangeKey",
       "trpc.moox.storage.DataView/GetViewState",
@@ -2072,7 +2019,6 @@
       "trpc.moox.storage.Metadata/GetTag",
       "trpc.moox.storage.Metadata/ListDatasetColumns",
       "trpc.moox.storage.Metadata/ListSpaces",
-      "trpc.moox.storage.Metadata/ListSubjects",
       "trpc.moox.storage.Metadata/ListTagMembers",
       "trpc.moox.storage.Metadata/ListTags",
       "trpc.moox.storage.Metadata/ResolveSubjects",
@@ -2080,11 +2026,12 @@
       "trpc.moox.storage.Metadata/UpdateSubjectAttributes",
       "trpc.moox.storage.Metadata/UpsertDataset",
       "trpc.moox.storage.Metadata/UpsertDatasetColumn",
-      "trpc.moox.storage.PrimaryStore/CommitTimeSeriesBatch",
       "trpc.moox.storage.PrimaryStore/CountTimeSeriesRows",
+      "trpc.moox.storage.PrimaryStore/GetDatasetPeriodCompleted",
       "trpc.moox.storage.PrimaryStore/ReadRows",
       "trpc.moox.storage.PrimaryStore/ReadTimeSeriesRows",
       "trpc.moox.storage.PrimaryStore/RegisterSeriesSnapshot",
+      "trpc.moox.storage.PrimaryStore/ReportDatasetPeriodCompleted",
       "trpc.moox.storage.PrimaryStore/UpsertFields",
       "trpc.moox.strategy.StrategyMgr/ListStrategyInstances",
       "trpc.moox.strategy.StrategyMgr/ListStrategyTargets"
@@ -2094,12 +2041,12 @@
       "trpc.moox.collector.StreamCollector/ReportStreamPeriods",
       "trpc.moox.collector.StreamCollector/StreamHeartbeat",
       "trpc.moox.logcenter.LogCenter/Ingest",
+      "trpc.moox.monitor.MonitorMgr/ReportMetrics",
       "trpc.moox.storage.Metadata/ListSubjects",
       "trpc.moox.storage.PrimaryStore/CommitTimeSeriesBatch",
       "trpc.moox.storage.PrimaryStore/UpsertFields"
     ],
     "console": [
-      "trpc.moox.admin.ActivityLog/ListActivityLogs",
       "trpc.moox.archive.ArchiveMgr/BackfillArchiveRange",
       "trpc.moox.archive.ArchiveMgr/CancelArchiveRun",
       "trpc.moox.archive.ArchiveMgr/ClearArchiveUnrecoverable",
@@ -2120,9 +2067,7 @@
       "trpc.moox.collector.CollectMgr/ClearSourceAbsences",
       "trpc.moox.collector.CollectMgr/ClearSubjectExclusions",
       "trpc.moox.collector.CollectMgr/CompletePackageUpload",
-      "trpc.moox.collector.CollectMgr/CreateCloudAccount",
       "trpc.moox.collector.CollectMgr/CreateTask",
-      "trpc.moox.collector.CollectMgr/DeleteCloudAccount",
       "trpc.moox.collector.CollectMgr/DeleteFunctionPackage",
       "trpc.moox.collector.CollectMgr/DeleteTask",
       "trpc.moox.collector.CollectMgr/DisableTask",
@@ -2135,9 +2080,7 @@
       "trpc.moox.collector.CollectMgr/GetTaskList",
       "trpc.moox.collector.CollectMgr/GetTaskResultInventory",
       "trpc.moox.collector.CollectMgr/InitPackageUpload",
-      "trpc.moox.collector.CollectMgr/ListCloudAccounts",
       "trpc.moox.collector.CollectMgr/ListCloudFunctions",
-      "trpc.moox.collector.CollectMgr/ListCloudRegions",
       "trpc.moox.collector.CollectMgr/ListFunctionPackages",
       "trpc.moox.collector.CollectMgr/ListHistorySeeds",
       "trpc.moox.collector.CollectMgr/ListKlineBackfills",
@@ -2151,7 +2094,6 @@
       "trpc.moox.collector.CollectMgr/SetSubjectExclusions",
       "trpc.moox.collector.CollectMgr/SubmitKlineBackfill",
       "trpc.moox.collector.CollectMgr/SubmitKlineResampleJob",
-      "trpc.moox.collector.CollectMgr/UpdateCloudAccount",
       "trpc.moox.collector.CollectMgr/UpdateTask",
       "trpc.moox.factor.FactorMgr/ActivateUdf",
       "trpc.moox.factor.FactorMgr/AddTaskMember",
@@ -2216,7 +2158,6 @@
       "trpc.moox.ops.SysDeploy/GetHostRoutes",
       "trpc.moox.ops.SysDeploy/ListDeployments",
       "trpc.moox.ops.SysDeploy/ListHosts",
-      "trpc.moox.storage.DataView/CountTimeSeriesRows",
       "trpc.moox.storage.DataView/GetViewState",
       "trpc.moox.storage.DataView/QueryTimeSeriesRows",
       "trpc.moox.storage.DataView/SearchRecordRows",
@@ -2312,7 +2253,6 @@
       "trpc.moox.trade.TradeConsoleService/ListTradingAccounts",
       "trpc.moox.trade.TradeConsoleService/PauseLogicalAccount",
       "trpc.moox.trade.TradeConsoleService/QueryCrossAccountExposure",
-      "trpc.moox.trade.TradeConsoleService/QueryEquityCurve",
       "trpc.moox.trade.TradeConsoleService/QueryPositionPnlLeaders",
       "trpc.moox.trade.TradeConsoleService/ReinspectTradingAccount",
       "trpc.moox.trade.TradeConsoleService/RemoveLogicalAccountMember",
@@ -2334,10 +2274,12 @@
       "trpc.moox.trade.TradeConsoleService/UpsertDigestSchedule"
     ],
     "egress-proxy": [
-      "trpc.moox.logcenter.LogCenter/Ingest"
+      "trpc.moox.logcenter.LogCenter/Ingest",
+      "trpc.moox.monitor.MonitorMgr/ReportMetrics"
     ],
     "eventbus": [
-      "trpc.moox.logcenter.LogCenter/Ingest"
+      "trpc.moox.logcenter.LogCenter/Ingest",
+      "trpc.moox.monitor.MonitorMgr/ReportMetrics"
     ],
     "factor-engine": [
       "trpc.moox.factor.FactorEngine/EngineHeartbeat",
@@ -2359,15 +2301,14 @@
     "factor-mgr": [
       "trpc.moox.collector.CollectMgr/ListHistorySeeds",
       "trpc.moox.logcenter.LogCenter/Ingest",
+      "trpc.moox.monitor.MonitorMgr/ReportMetrics",
       "trpc.moox.storage.Metadata/DeleteDataset",
       "trpc.moox.storage.Metadata/GetDataset",
       "trpc.moox.storage.Metadata/ListDatasetColumns",
       "trpc.moox.storage.Metadata/ListDatasetSubjects",
       "trpc.moox.storage.Metadata/UpsertDataset",
       "trpc.moox.storage.Metadata/UpsertDatasetColumn",
-      "trpc.moox.storage.PrimaryStore/ReadTimeSeriesRows",
-      "trpc.moox.storage.PrimaryStore/ReportDatasetPeriodCompleted",
-      "trpc.moox.storage.PrimaryStore/UpsertFields"
+      "trpc.moox.storage.PrimaryStore/ReadTimeSeriesRows"
     ],
     "host-agent": [
       "trpc.moox.logcenter.LogCenter/Ingest",
@@ -2375,24 +2316,22 @@
     ],
     "host-gateway": [
       "trpc.moox.admin.GatewayControl/PullSnapshot",
-      "trpc.moox.logcenter.LogCenter/Ingest"
+      "trpc.moox.logcenter.LogCenter/Ingest",
+      "trpc.moox.monitor.MonitorMgr/ReportMetrics"
     ],
-    "logcenter": [],
+    "logcenter": [
+      "trpc.moox.monitor.MonitorMgr/ReportMetrics"
+    ],
     "monitor": [
       "trpc.moox.collector.CollectMgr/GetTaskResultInventory",
-      "trpc.moox.collector.CollectMgr/ListTagSyncStatus",
       "trpc.moox.logcenter.LogCenter/Ingest",
-      "trpc.moox.ops.SysDeploy/GetCatalog",
+      "trpc.moox.monitor.MonitorMgr/ReportMetrics",
       "trpc.moox.ops.SysDeploy/ListDeployments",
       "trpc.moox.ops.SysDeploy/ListHosts",
-      "trpc.moox.storage.Metadata/GetDataset",
       "trpc.moox.storage.Metadata/ListDatasetSubjects",
-      "trpc.moox.storage.Metadata/ListDatasets",
-      "trpc.moox.storage.Metadata/ListTags",
-      "trpc.moox.storage.PrimaryStore/ReadRows"
+      "trpc.moox.storage.Metadata/ListDatasets"
     ],
     "moox-cli": [
-      "trpc.moox.admin.ActivityLog/ListActivityLogs",
       "trpc.moox.archive.ArchiveMgr/BackfillArchiveRange",
       "trpc.moox.archive.ArchiveMgr/CancelArchiveRun",
       "trpc.moox.archive.ArchiveMgr/ClearArchiveUnrecoverable",
@@ -2415,9 +2354,7 @@
       "trpc.moox.collector.CollectMgr/ClearSubjectExclusions",
       "trpc.moox.collector.CollectMgr/CompletePackageUpload",
       "trpc.moox.collector.CollectMgr/ControlLifecycle",
-      "trpc.moox.collector.CollectMgr/CreateCloudAccount",
       "trpc.moox.collector.CollectMgr/CreateTask",
-      "trpc.moox.collector.CollectMgr/DeleteCloudAccount",
       "trpc.moox.collector.CollectMgr/DeleteCloudFunctions",
       "trpc.moox.collector.CollectMgr/DeleteFunctionPackage",
       "trpc.moox.collector.CollectMgr/DeleteTask",
@@ -2431,9 +2368,7 @@
       "trpc.moox.collector.CollectMgr/GetTaskList",
       "trpc.moox.collector.CollectMgr/GetTaskResultInventory",
       "trpc.moox.collector.CollectMgr/InitPackageUpload",
-      "trpc.moox.collector.CollectMgr/ListCloudAccounts",
       "trpc.moox.collector.CollectMgr/ListCloudFunctions",
-      "trpc.moox.collector.CollectMgr/ListCloudRegions",
       "trpc.moox.collector.CollectMgr/ListFunctionPackages",
       "trpc.moox.collector.CollectMgr/ListHistorySeeds",
       "trpc.moox.collector.CollectMgr/ListKlineBackfills",
@@ -2454,7 +2389,6 @@
       "trpc.moox.collector.CollectMgr/SubmitKlineResampleJob",
       "trpc.moox.collector.CollectMgr/SyncSubjects",
       "trpc.moox.collector.CollectMgr/TriggerFetchPlan",
-      "trpc.moox.collector.CollectMgr/UpdateCloudAccount",
       "trpc.moox.collector.CollectMgr/UpdateTask",
       "trpc.moox.eventbus.EventBusMgr/GetConsumer",
       "trpc.moox.eventbus.EventBusMgr/GetOverview",
@@ -2533,7 +2467,6 @@
       "trpc.moox.ops.SysDeploy/ListDeployments",
       "trpc.moox.ops.SysDeploy/ListHosts",
       "trpc.moox.ops.SysDeploy/SyncTopology",
-      "trpc.moox.storage.DataView/CountTimeSeriesRows",
       "trpc.moox.storage.DataView/GetViewState",
       "trpc.moox.storage.DataView/QueryTimeSeriesRows",
       "trpc.moox.storage.DataView/SearchRecordRows",
@@ -2638,7 +2571,6 @@
       "trpc.moox.trade.TradeConsoleService/ListTradingAccounts",
       "trpc.moox.trade.TradeConsoleService/PauseLogicalAccount",
       "trpc.moox.trade.TradeConsoleService/QueryCrossAccountExposure",
-      "trpc.moox.trade.TradeConsoleService/QueryEquityCurve",
       "trpc.moox.trade.TradeConsoleService/QueryPositionPnlLeaders",
       "trpc.moox.trade.TradeConsoleService/ReinspectTradingAccount",
       "trpc.moox.trade.TradeConsoleService/RemoveLogicalAccountMember",
@@ -2660,10 +2592,12 @@
     ],
     "scf-collector": [],
     "storage-primary": [
-      "trpc.moox.logcenter.LogCenter/Ingest"
+      "trpc.moox.logcenter.LogCenter/Ingest",
+      "trpc.moox.monitor.MonitorMgr/ReportMetrics"
     ],
     "storage-view": [
-      "trpc.moox.logcenter.LogCenter/Ingest"
+      "trpc.moox.logcenter.LogCenter/Ingest",
+      "trpc.moox.monitor.MonitorMgr/ReportMetrics"
     ],
     "strategy": [
       "trpc.moox.collector.CollectMgr/ListHistorySeeds",
@@ -2677,6 +2611,7 @@
       "trpc.moox.factor.FactorMgr/ListFactorTasks",
       "trpc.moox.factor.FactorMgr/SubmitFactorParams",
       "trpc.moox.logcenter.LogCenter/Ingest",
+      "trpc.moox.monitor.MonitorMgr/ReportMetrics",
       "trpc.moox.storage.DataView/GetViewState",
       "trpc.moox.storage.DataView/QueryTimeSeriesRows",
       "trpc.moox.storage.Metadata/GetDataset",
@@ -2690,6 +2625,7 @@
     ],
     "trade": [
       "trpc.moox.logcenter.LogCenter/Ingest",
+      "trpc.moox.monitor.MonitorMgr/ReportMetrics",
       "trpc.moox.monitor.MonitorMgr/SendDigest",
       "trpc.moox.ops.SecretMgr/GetExchangeCredential",
       "trpc.moox.storage.Metadata/ListTagMembers"
@@ -2698,6 +2634,7 @@
   "principals": {
     "scf-collector": [
       "trpc.moox.logcenter.LogCenter/Ingest",
+      "trpc.moox.storage.Metadata/ListSubjects",
       "trpc.moox.storage.PrimaryStore/CommitTimeSeriesBatch",
       "trpc.moox.storage.PrimaryStore/UpsertFields"
     ]

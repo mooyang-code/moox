@@ -184,7 +184,7 @@ func TestDeciderQuoteFailureRemainsRetryableForEveryPolicy(t *testing.T) {
 			d, adapter, order := deciderFixture(t, "spot")
 			limit := "102"
 			order.OrderType, order.TimeInForce, order.LimitPrice = "LIMIT", policy, &limit
-			failure := errors.New("quote provider unavailable")
+			failure := errors.New("报价源暂时不可用")
 			adapter.quoteErr = failure
 			decision, err := d.Decide(context.Background(), order)
 			require.ErrorIs(t, err, failure)

@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -210,6 +213,27 @@ func TestTencentSourceMapsStatusesBatchByBatch(t *testing.T) {
 	require.NotContains(t, out, ids[3], "上游不认识：保留原值")
 	require.NotContains(t, out, ids[60], "失败的一批：保留原值")
 	require.Equal(t, Trading, out[ids[120]], "失败的批次之后照常")
+}
+
+// 美股走真实的腾讯客户端：同一代码多处挂牌（转板前后的 GM.XNAS、GM.XNYS 都还在标签里）时两个标的 ID 都拿到这一行的状态，
+// 不会一个被另一个覆盖掉、留下原值；第 40 个字段 S 停牌、D 退市、C 当正常。
+func TestTencentSourceUSSharesStatusAcrossExchanges(t *testing.T) {
+	line := func(symbol, status string) string {
+		fields := make([]string, 73)
+		fields[0], fields[40] = "200", status
+		return "v_" + symbol + `="` + strings.Join(fields, "~") + `";`
+	}
+	body := line("usGM", "S") + "\n" + line("usGONE", "D") + "\n" + line("usIPFX", "C") + "\n" + line("usAAPL", "")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(body))
+	}))
+	defer server.Close()
+	source := TencentSource{Client: stockquote.TencentClient{BaseURL: server.URL}, Market: MarketUS}
+	out, err := source.Check(context.Background(), []string{"GM.XNAS", "GM.XNYS", "GONE.XNYS", "IPFX.XNAS", "AAPL.XNAS"})
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{
+		"GM.XNAS": Suspended, "GM.XNYS": Suspended, "GONE.XNYS": Delisted, "IPFX.XNAS": Trading, "AAPL.XNAS": Trading,
+	}, out)
 }
 
 // 币安：TRADING 优先（在下架名单里也不标）；永续交割、结算记退市；现货非 TRADING 且下架时间已过记退市（PAPER_ONLY 由查询排除）；

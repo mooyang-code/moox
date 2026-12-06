@@ -49,13 +49,7 @@ ON t_logical_account_target_history (c_space_id, c_logical_account_id, c_recorde
 WHERE c_shadow = 0;
 -- 同一会话同一根 K 线只接受一个正式目标。
 CREATE UNIQUE INDEX IF NOT EXISTS ux_target_history_session_bar
-ON t_logical_account_target_history (
-    c_space_id,
-    c_logical_account_id,
-    c_instance_id,
-    c_session_id,
-    c_bar_end_time
-)
+ON t_logical_account_target_history (c_space_id, c_logical_account_id, c_instance_id, c_session_id, c_bar_end_time)
 WHERE c_shadow = 0;
 -- 管理台按实例看最近的影子目标。
 CREATE INDEX IF NOT EXISTS idx_target_history_shadow_instance

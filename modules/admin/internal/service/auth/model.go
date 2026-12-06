@@ -30,12 +30,6 @@ type User struct {
 
 func (u *User) TableName() string { return "t_users" }
 
-// 登录日志在活动日志里的来源与类别。
-const (
-	LoginLogSource   = "admin"
-	LoginLogCategory = "auth.login"
-)
-
 // 上下文元数据键常量。
 const (
 	CtxUserID    = "X-User-ID"

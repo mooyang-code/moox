@@ -26,6 +26,9 @@ const (
 	KindStreamPeriodsMissing = "stream_periods_missing"
 	// KindCoordinationFailing 是采集计划协调失败，或最近一次对账成功超过 plan_health.stale_after。
 	KindCoordinationFailing = "fetch_coordination_failing"
+	// KindSubjectTagUnhealthy 是内置标的标签（种子导入的 binance_spot、cn_hs300、hk_hsi 等）同步失败、
+	// 没有可用的采集对象，或上次同步距今超过 3 个同步周期。
+	KindSubjectTagUnhealthy = "subject_tag_unhealthy"
 )
 
 // Kinds 是 Collector 声明的全部关注项。warning 只需提醒、不算故障：缺币安只读 Key 时只是现货下架改为手工登记；
@@ -39,6 +42,7 @@ var Kinds = []report.AttentionKind{
 	{Kind: KindStreamHeartbeatLost, Name: "行情推送 collector-stream 心跳中断", Severity: report.AttentionCritical},
 	{Kind: KindStreamPeriodsMissing, Name: "行情推送连续缺失", Severity: report.AttentionCritical},
 	{Kind: KindCoordinationFailing, Name: "采集计划协调异常", Severity: report.AttentionCritical},
+	{Kind: KindSubjectTagUnhealthy, Name: "内置采集对象标签异常", Severity: report.AttentionCritical},
 }
 
 // Attention 是 Collector 的关注项上报器。

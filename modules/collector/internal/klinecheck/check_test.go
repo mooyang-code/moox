@@ -332,8 +332,6 @@ func TestMonthlyBarsUseCalendarArithmetic(t *testing.T) {
 	require.Equal(t, time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC), alignUp("crypto", month, from))
 	require.Equal(t, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), alignDown("crypto", month, from))
 	require.Equal(t, 3, barCount(month, time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)))
-	parts := splitGap(Gap{From: time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC), To: time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)}, month)
-	require.Len(t, parts, 1)
 }
 
 func TestWeeklyBarsAlignOnMonday(t *testing.T) {

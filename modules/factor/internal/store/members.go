@@ -234,31 +234,42 @@ func (s *Store) ListMembers(ctx context.Context, taskID, status string) ([]domai
 	return members, nil
 }
 
-// ListUsages maps each definition to the set members that reference it. With no
-// factor ids it returns the usages of every definition.
+// usageRow 是一个成员行连同它所在任务的空间（只用于 ListUsages 读取）。
+type usageRow struct {
+	FactorID  string `gorm:"column:c_factor_id"`
+	TaskID    string `gorm:"column:c_task_id"`
+	SpaceID   string `gorm:"column:c_space_id"`
+	MemberKey string `gorm:"column:c_member_key"`
+	Status    string `gorm:"column:c_status"`
+	Params    string `gorm:"column:c_params"`
+}
+
+// ListUsages 返回每个定义被哪些任务成员引用，每条带任务所属的空间；不给因子 ID 时返回全部定义的引用。
 func (s *Store) ListUsages(ctx context.Context, factorIDs ...string) (map[string][]domain.FactorUsage, error) {
 	if s == nil || s.db == nil {
 		return nil, fmt.Errorf("factor database is not open")
 	}
-	query := "SELECT " + memberColumns + " FROM t_factor_task_members"
+	query := `SELECT m.c_factor_id AS c_factor_id, m.c_task_id AS c_task_id, t.c_space_id AS c_space_id,
+		m.c_member_key AS c_member_key, m.c_status AS c_status, m.c_params AS c_params
+		FROM t_factor_task_members m JOIN t_factor_tasks t ON t.c_task_id = m.c_task_id`
 	var args []any
 	if len(factorIDs) > 0 {
-		query += " WHERE c_factor_id IN ?"
+		query += " WHERE m.c_factor_id IN ?"
 		args = append(args, factorIDs)
 	}
-	query += " ORDER BY c_factor_id, c_task_id, c_member_key"
-	var rows []memberRow
+	query += " ORDER BY m.c_factor_id, m.c_task_id, m.c_member_key"
+	var rows []usageRow
 	if err := s.db.WithContext(ctx).Raw(query, args...).Scan(&rows).Error; err != nil {
 		return nil, err
 	}
 	usages := make(map[string][]domain.FactorUsage)
 	for _, row := range rows {
-		member, err := row.domain()
+		params, err := decodeMemberParams(row.Params)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("member %s/%s: %w", row.TaskID, row.MemberKey, err)
 		}
 		usages[row.FactorID] = append(usages[row.FactorID], domain.FactorUsage{
-			TaskID: row.TaskID, MemberKey: row.MemberKey, Status: row.Status, Params: member.Params,
+			TaskID: row.TaskID, SpaceID: row.SpaceID, MemberKey: row.MemberKey, Status: row.Status, Params: params,
 		})
 	}
 	return usages, nil

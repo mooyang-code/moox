@@ -87,7 +87,7 @@ func TestDefaultProvidesOnlyProcessDefaults(t *testing.T) {
 // Stream 来自拓扑声明：配置文件里不再写 streams。
 func TestRepositoryConfigTakesStreamsFromTopology(t *testing.T) {
 	cfg := loadRepositoryConfig(t)
-	want := map[string]bool{"MOOX_COLLECTOR": false, "MOOX_OBSERVABILITY": false, "MOOX_STORAGE": false, "MOOX_TRADE": true}
+	want := map[string]bool{"MOOX_COLLECTOR": false, "MOOX_STORAGE": false, "MOOX_TRADE": true}
 	require.Len(t, cfg.Streams, len(want))
 	for _, stream := range cfg.Streams {
 		workQueue, ok := want[stream.Name]

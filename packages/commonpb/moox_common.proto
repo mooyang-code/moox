@@ -108,8 +108,8 @@ enum ErrorCode {
 
 // ---- 模块级生命周期（批 4 设计 3.7）
 //
-// 采集、因子引擎、策略、Trade、因子管理、归档管理的服务各有 GetLifecycle、ControlLifecycle 两个方法，请求与响应都用下面这组消息，
-// 服务端由 packages/lifecycle 的控制器实现，调用方（moox-cli lifecycle、system）经网关调用。前四个参与系统暂停，后两个不参与。
+// 采集、因子引擎、策略、Trade 的服务各有 GetLifecycle、ControlLifecycle 两个方法，请求与响应都用下面这组消息，
+// 服务端由 packages/lifecycle 的控制器实现，调用方（moox-cli lifecycle、system）经网关调用。这四个模块都参与系统暂停。
 // 时刻都是 Unix 毫秒，0 表示没有。
 
 // LifecyclePause 是暂停详情。
@@ -159,12 +159,8 @@ message LifecycleSnapshot {
   CatchupProgress catchup = 9;
 }
 
-// GetLifecycleReq 读模块的生命周期状态。
-message GetLifecycleReq {
-  // refresh_catchup 为真时先推进一次恢复追赶（重读追赶进度，追平且设为自动放行的模块就此放行），返回的进度是最新的；
-  // 为假时只读当前状态，不推进（追赶进度是最近一次推进的结果）。系统级恢复轮询各模块追赶进度时为真。
-  bool refresh_catchup = 1;
-}
+// GetLifecycleReq 读模块的生命周期状态：只读当前状态，不推进恢复追赶（追赶由模块自己的周期刷新推进）。
+message GetLifecycleReq {}
 
 message GetLifecycleRsp {
   RetInfo ret_info = 1;

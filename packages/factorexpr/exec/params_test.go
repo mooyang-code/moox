@@ -4,6 +4,7 @@ import (
 	"context"
 	"math"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/mooyang-code/moox/packages/factorexpr"
@@ -197,5 +198,85 @@ func TestRunRejectsWrongParamLength(t *testing.T) {
 	if _, err := Run(context.Background(), program, panel, Options{Start: 40, End: 49,
 		Params: map[string][]float64{factorexpr.ParamSlot("m", "w"): {3}}}); err == nil {
 		t.Fatal("wrong length should fail")
+	}
+}
+
+// 内存估算与执行用同一个需求区间求法：给出本次的参数取值时，估算的缓冲区峰值与执行时完全一致；只列出现过的取值组合
+// （不逐序列展开）结果相同；不给取值时按声明范围的最坏扩展，只会更大。
+func TestEstimateMemoryUsesParamValues(t *testing.T) {
+	const length = 700
+	panel := purityPanel(t, 6, length, 7)
+	factor := compileFactor(t, "params: {w: {type: int, min: 2, max: 40, default: 10}}\noutput: ts_std(abs(x), w) + ema(abs(x), w)\n")
+	program := buildProgram(t, factorexpr.ProgramInput{Key: "m", FactorID: "f", Factor: factor})
+	slot := factorexpr.ParamSlot("m", "w")
+	windows := []float64{2, 10, 20, 10, 5, 3}
+	result, err := Run(context.Background(), program, panel, Options{Start: 600, End: 699, Params: map[string][]float64{slot: windows}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	exact, err := EstimateMemory(program, map[string][]float64{slot: windows}, len(windows), length, 600, 699)
+	if err != nil || exact.PeakBuffers != result.PeakBufferBytes {
+		t.Fatalf("estimate = %+v, actual peak %d, err = %v", exact, result.PeakBufferBytes, err)
+	}
+	combos, err := EstimateMemory(program, map[string][]float64{slot: {10, 2, 20, 5, 3}}, len(windows), length, 600, 699)
+	if err != nil || combos != exact {
+		t.Fatalf("combos = %+v, exact = %+v, err = %v", combos, exact, err)
+	}
+	worst, err := EstimateMemory(program, nil, len(windows), length, 600, 699)
+	if err != nil || worst.PeakBuffers <= exact.PeakBuffers {
+		t.Fatalf("worst = %+v, exact = %+v, err = %v", worst, exact, err)
+	}
+}
+
+// 同一节点的多个整数参数槽按下标配对：各槽取值个数不同（配不成组）时按编译期的最坏扩展，不能只算到第一组而低估。
+func TestEstimateMemoryMismatchedParamSlotsUseWorst(t *testing.T) {
+	const series, length = 10, 6000
+	factor := compileFactor(t, "params:\n  s: {type: int, min: 2, max: 100, default: 20}\n  k: {type: int, min: 0, max: 5000, default: 0}\noutput: ema(abs(x), s, k)\n")
+	program := buildProgram(t, factorexpr.ProgramInput{Key: "m", FactorID: "f", Factor: factor})
+	span, warmup := factorexpr.ParamSlot("m", "s"), factorexpr.ParamSlot("m", "k")
+	estimate := func(params map[string][]float64) Estimate {
+		t.Helper()
+		got, err := EstimateMemory(program, params, series, length, length-1, length-1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	paired := estimate(map[string][]float64{span: {20, 20}, warmup: {0, 3000}})
+	mismatched := estimate(map[string][]float64{span: {20}, warmup: {0, 3000}})
+	worst := estimate(nil)
+	if mismatched != worst || mismatched.PeakBuffers <= paired.PeakBuffers {
+		t.Fatalf("mismatched = %+v, worst = %+v, paired = %+v", mismatched, worst, paired)
+	}
+}
+
+// 自定义算子的拷贝缓冲与执行同一口径，按参数取值下的实际窗口估算：参数上限很大、本次取值小时，与直接写常量窗口的估算完全一致，
+// 不按上限的窗口虚占；不给取值时仍按上限，只会更大。
+func TestEstimateMemoryUDFCopyUsesParamValues(t *testing.T) {
+	const series, length = 100, 60
+	env := factorexpr.UDFs{"trend": {Name: "trend", Hash: strings.Repeat("a", 64), Inputs: []string{"x"},
+		Params: []factorexpr.UDFParam{{Name: "n", Int: true, Min: 2, Max: 50000}}, LookbackA: 1, LookbackParam: "n"}}
+	compile := func(text string) *factorexpr.Program {
+		t.Helper()
+		factor, err := factorexpr.CompileWith(text, env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return buildProgram(t, factorexpr.ProgramInput{Key: "m", FactorID: "f", Factor: factor})
+	}
+	tuned := compile("params: {w: {type: int, min: 2, max: 50000, default: 20}}\noutput: udf.trend(x, w)\n")
+	fixed := compile("output: udf.trend(x, 30)\n")
+	slot := factorexpr.ParamSlot("m", "w")
+	got, err := EstimateMemory(tuned, map[string][]float64{slot: {20, 30}}, series, length, 40, 59)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := EstimateMemory(fixed, nil, series, length, 40, 59)
+	if err != nil || got != want {
+		t.Fatalf("按取值 {20, 30} 估算 %+v，常量窗口 30 估算 %+v，err = %v", got, want, err)
+	}
+	worst, err := EstimateMemory(tuned, nil, series, length, 40, 59)
+	if err != nil || worst.PeakBuffers <= want.PeakBuffers {
+		t.Fatalf("worst = %+v, want = %+v, err = %v", worst, want, err)
 	}
 }

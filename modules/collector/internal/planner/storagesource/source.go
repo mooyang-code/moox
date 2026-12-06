@@ -31,6 +31,8 @@ type datasetColumnClient interface {
 
 // DatasetInfo is the minimal Dataset contract required by Collector rules.
 type DatasetInfo struct {
+	// Name 是 Storage 里数据集的显示名。
+	Name         string
 	DataSourceID string
 	DataKind     storagepb.DataKind
 	Status       string
@@ -103,6 +105,7 @@ func (s *DatasetSource) GetDataset(ctx context.Context, spaceID, datasetID strin
 		return DatasetInfo{}, fmt.Errorf("get dataset: empty dataset")
 	}
 	info := DatasetInfo{
+		Name:         strings.TrimSpace(dataset.GetName()),
 		DataSourceID: strings.TrimSpace(dataset.GetDataSourceId()),
 		DataKind:     dataset.GetDataKind(),
 		Status:       strings.ToLower(strings.TrimSpace(dataset.GetStatus())),
@@ -190,14 +193,6 @@ func (s *DatasetSource) ListSubjects(ctx context.Context, spaceID, datasetID, _ 
 		result = append(result, domain.DatasetSubject{SubjectID: item.SubjectID, SubjectName: item.Name, Status: item.Status})
 	}
 	return result, nil
-}
-
-func (s *DatasetSource) ListResampleSubjects(ctx context.Context, spaceID, datasetID string) ([]domain.DatasetSubject, error) {
-	return s.ListSubjects(ctx, spaceID, datasetID, "")
-}
-
-func (s *DatasetSource) ListResampleSubjectsForTask(ctx context.Context, spaceID, datasetID, _, _ string) ([]domain.DatasetSubject, error) {
-	return s.ListSubjects(ctx, spaceID, datasetID, "")
 }
 
 // NewDatasetSource uses the caller-owned Metadata adapter. Routing, cancellation

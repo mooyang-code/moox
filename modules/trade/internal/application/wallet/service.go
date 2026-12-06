@@ -864,11 +864,7 @@ func (s *Service) collectForAccount(ctx context.Context, spaceID string, targetR
 		return false, err
 	}
 	excess := spotAvailable.Sub(keep).RoundDown(8)
-	threshold, err := s.collectThreshold(ctx, spaceID, account, snapshot)
-	if err != nil {
-		return false, err
-	}
-	if excess.Cmp(threshold) < 0 {
+	if excess.Cmp(s.collectThreshold(account, snapshot)) < 0 {
 		return false, nil
 	}
 	refKey := targetRecord.TargetID
@@ -938,19 +934,13 @@ func (s *Service) collectKeep(
 	return keep, true, nil
 }
 
-// collectThreshold 是归集阈值 max(100U, 权益 × 1%)。权益取最近一次权益采样；没有采样时用两个钱包的结算资产合计估算。
-func (s *Service) collectThreshold(ctx context.Context, spaceID string, account store.TradingAccountRecord, snapshot exchange.AccountSnapshot) (shared.Decimal, error) {
+// collectThreshold 是归集阈值 max(100U, 权益 × 1%)。权益取账户快照里落库的权益（完整同步和模拟盘成交后刷新时
+// 按统一公式重算，与原先的权益采样同一个口径）；快照还没有权益时用两个钱包的结算资产合计估算。
+func (s *Service) collectThreshold(account store.TradingAccountRecord, snapshot exchange.AccountSnapshot) shared.Decimal {
 	threshold := dec(collectMinThreshold)
 	equity := shared.Zero()
-	now := s.now()
-	points, err := s.Store.ListAccountEquityPoints(ctx, spaceID, account.TradingAccountID, now.Add(-time.Hour).Truncate(time.Minute).UnixMilli(), now.UnixMilli())
-	if err != nil {
-		return shared.Zero(), err
-	}
-	if len(points) > 0 {
-		if parsed, parseErr := shared.ParseDecimal(points[len(points)-1].Equity); parseErr == nil {
-			equity = parsed
-		}
+	if parsed, err := shared.ParseDecimal(account.Snapshot.Equity); err == nil {
+		equity = parsed
 	}
 	if equity.IsZero() {
 		for _, balance := range snapshot.Balances {
@@ -962,5 +952,5 @@ func (s *Service) collectThreshold(ctx context.Context, spaceID string, account 
 	if scaled := equity.Mul(dec(collectEquityRatio)); scaled.Cmp(threshold) > 0 {
 		threshold = scaled
 	}
-	return threshold, nil
+	return threshold
 }

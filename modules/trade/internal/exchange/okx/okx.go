@@ -211,13 +211,15 @@ func (a *Adapter) rateLimited(err error, order bool) error {
 	return err
 }
 
+// privateStreamEndpoint 是私有推送地址，走默认的 443 端口：OKX 自 2026-10-31 起停用公网 8443 端口，
+// 生产 ws.okx.com 和模拟盘 wspap.okx.com 都在内（更新日志 Upcoming Changes：WebSocket port 8443 discontinuation）。
 func privateStreamEndpoint(
 	environment exchange.AccountEnvironment,
 ) string {
 	if environment == exchange.AccountEnvironmentTestnet {
-		return "wss://wspap.okx.com:8443/ws/v5/private"
+		return "wss://wspap.okx.com/ws/v5/private"
 	}
-	return "wss://ws.okx.com:8443/ws/v5/private"
+	return "wss://ws.okx.com/ws/v5/private"
 }
 
 func signature(secret, timestamp, method, path, body string) string {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -93,6 +94,31 @@ func TestCollectorLifecycleDrivesPauseRecoveryAndRelease(t *testing.T) {
 	require.Empty(t, paused())
 }
 
+// CA2：实时采集只在模块暂停时停下。恢复追赶期间 SCF 定时器、推送订阅与推送缺期立即补采照常运行，
+// 否则追赶用了多久，放行时就漏掉多久的实时根（下游因子的追赶目标按当前时刻取，会被一直推远）。
+func TestCollectorRealtimeCollectionOnlyStopsWhilePaused(t *testing.T) {
+	life, _, _ := newLifecycleFixture(t)
+	ctx := context.Background()
+	require.Equal(t, lifecycle.StageRunning, life.Stage())
+	require.False(t, collectionStopped(life))
+
+	_, err := life.Execute(ctx, lifecycle.Request{Command: lifecycle.CmdPause, PauseKind: lifecycle.PauseSystem, ManualRelease: true})
+	require.NoError(t, err)
+	require.Equal(t, lifecycle.StagePaused, life.Stage())
+	require.True(t, collectionStopped(life), "暂停时停下实时采集")
+
+	_, err = life.Execute(ctx, lifecycle.Request{Command: lifecycle.CmdResume, PauseKind: lifecycle.PauseSystem, ManualRelease: true})
+	require.NoError(t, err)
+	require.Equal(t, lifecycle.StageResuming, life.Stage())
+	require.False(t, collectionStopped(life), "恢复追赶期间实时采集照常运行")
+
+	_, err = life.Execute(ctx, lifecycle.Request{Command: lifecycle.CmdRelease})
+	require.NoError(t, err)
+	require.Equal(t, lifecycle.StageRunning, life.Stage())
+	require.False(t, collectionStopped(life))
+	require.False(t, collectionStopped(nil), "没有生命周期时从不停")
+}
+
 // 系统暂停再放行，不碰手工暂停的空间。
 func TestCollectorLifecycleReleaseKeepsManuallyPausedSpaces(t *testing.T) {
 	life, _, db := newLifecycleFixture(t)
@@ -163,4 +189,41 @@ func TestCollectorLifecyclePauseDuringRecoveryLeavesRecoveryMode(t *testing.T) {
 	_, _ = life.Execute(ctx, lifecycle.Request{Command: lifecycle.CmdPause})
 	require.True(t, control.recoveryTo.IsZero())
 	require.Equal(t, lifecycle.StagePaused, life.Stage())
+}
+
+// 中1：追赶的补采分块是在补采轮里跑完的，一轮结束就请求推进一次生命周期（backfillLoopConfig.AfterRun →
+// lifecycleRefresher.Soon），补齐后立刻自行放行，不用等 30 秒的周期刷新；运行与暂停阶段不请求。
+func TestLifecycleRefresherReleasesAsSoonAsBackfillCatchesUp(t *testing.T) {
+	var caught atomic.Bool
+	life, err := lifecycle.New(lifecycle.Options{
+		Module: "collector", StateFile: filepath.Join(t.TempDir(), "lifecycle.json"),
+		Hooks: lifecycle.Hooks{Catchup: func(context.Context, time.Time) (lifecycle.Catchup, error) {
+			return lifecycle.Catchup{Total: 1, CaughtUp: caught.Load()}, nil
+		}},
+	})
+	require.NoError(t, err)
+	refresher := newLifecycleRefresher(life)
+	ctx := context.Background()
+
+	refresher.Soon()
+	require.Empty(t, refresher.kick, "运行阶段不请求刷新")
+	_, err = life.Execute(ctx, lifecycle.Request{Command: lifecycle.CmdPause, PauseKind: lifecycle.PauseSystem})
+	require.NoError(t, err)
+	refresher.Soon()
+	require.Empty(t, refresher.kick, "暂停阶段不请求刷新")
+
+	_, err = life.Execute(ctx, lifecycle.Request{Command: lifecycle.CmdResume, PauseKind: lifecycle.PauseSystem})
+	require.NoError(t, err)
+	require.Equal(t, lifecycle.StageResuming, life.Stage(), "暂停区间还没补齐")
+	refresher.Soon()
+	refresher.Soon()
+	require.Len(t, refresher.kick, 1, "多次请求合并成一次")
+
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go refresher.Run(runCtx)
+	caught.Store(true) // 这一轮补采把最后一个分块跑完了
+	refresher.Soon()
+	require.Eventually(t, func() bool { return life.Stage() == lifecycle.StageRunning }, 5*time.Second, 5*time.Millisecond,
+		"补齐后应当自己推进生命周期并放行")
 }

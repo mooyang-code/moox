@@ -99,12 +99,11 @@ func RunBootstrap(ctx context.Context, options BootstrapOptions) (Report, error)
 			runner.deployments[row.ComponentID] = row
 		}
 	}
-	specs := bootstrapSpecs(manifest, options.NodeID)
-	specs, err = selectSpecs(specs, options.CheckIDs)
+	wanted, err := selectChecks(manifest, options.NodeID, options.CheckIDs)
 	if err != nil {
 		return Report{}, err
 	}
-	if needsMonitorOverview(specs) {
+	if needsMonitorOverview(wanted) {
 		if options.MonitorClient == nil {
 			runner.overviewErr = fmt.Errorf("Monitor 客户端不可用")
 		} else {
@@ -116,119 +115,195 @@ func RunBootstrap(ctx context.Context, options BootstrapOptions) (Report, error)
 			}
 		}
 	}
-	report, err := (Engine{Now: options.Now}).Run(ctx, specs, RunnerFunc(runner.run))
-	if err != nil {
-		return Report{}, err
-	}
+	report := runner.runChecks(ctx, wanted, options.Now)
 	report.RunID = newRunID()
 	report.ManifestChecksum = manifest.Checksum
 	return report, nil
 }
 
-func needsMonitorOverview(specs []CheckSpec) bool {
-	for _, spec := range specs {
-		if spec.ID == "monitor.overview" || strings.HasPrefix(spec.ID, "monitor.component:") || strings.HasPrefix(spec.ID, "monitor.alerts:") {
+// componentCheckKinds 是每个组件在本机的探测项，按执行顺序。
+var componentCheckKinds = []string{"service_identity", "network", "path_permissions", "service_autostart", "health"}
+
+// componentCheckID 是组件级自检项的 ID：本机探测是 bootstrap.<项>，就绪端口与 Monitor 结论另有前缀。
+func componentCheckID(kind, componentID, nodeID string) string {
+	prefix := "bootstrap." + kind
+	switch kind {
+	case "health":
+		prefix = "service.health"
+	case "monitor_component":
+		prefix = "monitor.component"
+	}
+	return prefix + ":" + componentID + "@" + nodeID
+}
+
+// runChecks 按固定顺序跑完这台主机的自检：
+//  1. 发布契约（部署记录里的服务目录摘要）；
+//  2. 主机部署清单；
+//  3. 每个组件在本机的探测：服务身份、健康端口、数据目录、自启与托管、就绪端口；
+//  4. Monitor 健康概览；
+//  5. 每个组件在 Monitor 里的结论；
+//  6. 本节点的严重告警。
+//
+// 先后关系只有三处：清单要发布契约先通过，本机探测要清单先通过，Monitor 的几项要清单与概览先通过；
+// 上游没通过的项记为 BLOCKED，不再去探测。
+func (r *bootstrapRunner) runChecks(parent context.Context, wanted map[string]bool, now func() time.Time) Report {
+	if now == nil {
+		now = time.Now
+	}
+	ctx, cancel := context.WithTimeout(parent, bootstrapTotalTimeout)
+	defer cancel()
+	run := newCheckRun(now, wanted)
+	nodeID := r.options.NodeID
+
+	release := run.step(ctx, "bootstrap.release_contract", nil,
+		func(context.Context) CheckResult { return r.checkReleaseContract() })
+	inventory := run.step(ctx, "bootstrap.inventory", []upstream{required(release)},
+		func(context.Context) CheckResult { return r.checkInventory() })
+
+	health := map[string]*CheckResult{}
+	for _, component := range r.manifest.Components {
+		for _, kind := range componentCheckKinds {
+			outcome := run.step(ctx, componentCheckID(kind, component.ComponentID, nodeID), []upstream{required(inventory)},
+				func(ctx context.Context) CheckResult { return r.checkComponent(ctx, component, kind) })
+			if kind == "health" {
+				health[component.ComponentID] = outcome
+			}
+		}
+	}
+
+	// Monitor 概览读不到时，组件结论与严重告警都没有依据；monitor 组件自己的就绪检查只作参考（写进 dependency_context）。
+	overview := run.step(ctx, "monitor.overview", []upstream{optional(health["monitor"])},
+		func(context.Context) CheckResult { return r.checkMonitorOverview() })
+	for _, component := range r.manifest.Components {
+		run.step(ctx, componentCheckID("monitor_component", component.ComponentID, nodeID),
+			[]upstream{required(inventory), required(overview), optional(health[component.ComponentID])},
+			func(ctx context.Context) CheckResult { return r.checkComponent(ctx, component, "monitor_component") })
+	}
+	run.step(ctx, "monitor.alerts:"+nodeID, []upstream{required(overview)},
+		func(context.Context) CheckResult { return r.checkMonitorAlerts("monitor.alerts:" + nodeID) })
+	return run.finish()
+}
+
+// needsMonitorOverview 判断这轮要不要读 Monitor 健康概览：概览本身、组件结论、严重告警都要。
+func needsMonitorOverview(wanted map[string]bool) bool {
+	if wanted == nil {
+		return true
+	}
+	for id := range wanted {
+		if id == "monitor.overview" || strings.HasPrefix(id, "monitor.component:") || strings.HasPrefix(id, "monitor.alerts:") {
 			return true
 		}
 	}
 	return false
 }
 
-func bootstrapSpecs(manifest Manifest, nodeID string) []CheckSpec {
-	specs := []CheckSpec{
-		{ID: "bootstrap.release_contract"},
-		{ID: "bootstrap.inventory", RequiredDependencies: []string{"bootstrap.release_contract"}},
+// selectChecks 把 --check 选中的自检项展开成这轮实际要跑的集合（返回 nil 表示全跑）：
+// 选中任何一项都连带跑它的上游，否则那一项没有判断依据。
+func selectChecks(manifest Manifest, nodeID string, selected []string) (map[string]bool, error) {
+	if len(selected) == 0 {
+		return nil, nil
 	}
-	healthChecks := map[string]string{}
+	known := map[string]bool{"bootstrap.release_contract": true, "bootstrap.inventory": true, "monitor.overview": true, "monitor.alerts:" + nodeID: true}
 	for _, component := range manifest.Components {
-		scope := component.ComponentID + "@" + nodeID
-		inventory := []string{"bootstrap.inventory"}
-		specs = append(specs,
-			CheckSpec{ID: "bootstrap.service_identity:" + scope, RequiredDependencies: inventory},
-			CheckSpec{ID: "bootstrap.network:" + scope, RequiredDependencies: inventory},
-			CheckSpec{ID: "bootstrap.path_permissions:" + scope, RequiredDependencies: inventory},
-			CheckSpec{ID: "bootstrap.service_autostart:" + scope, RequiredDependencies: inventory},
-			CheckSpec{ID: "service.health:" + scope, RequiredDependencies: inventory},
-		)
-		healthChecks[component.ComponentID] = "service.health:" + scope
+		for _, kind := range append(componentCheckKinds, "monitor_component") {
+			known[componentCheckID(kind, component.ComponentID, nodeID)] = true
+		}
 	}
-	overviewSpec := CheckSpec{ID: "monitor.overview"}
-	if healthChecks["monitor"] != "" {
-		overviewSpec.OptionalDependencies = []string{healthChecks["monitor"]}
+	wanted := map[string]bool{}
+	for _, id := range selected {
+		if !known[id] {
+			return nil, fmt.Errorf("未知的自检项 %q", id)
+		}
+		wanted[id] = true
 	}
-	specs = append(specs, overviewSpec)
+	// 按先后倒着补上游：组件的 Monitor 结论 → 概览与该组件的就绪检查 → 主机清单 → 发布契约。
 	for _, component := range manifest.Components {
-		scope := component.ComponentID + "@" + nodeID
-		specs = append(specs, CheckSpec{
-			ID:                   "monitor.component:" + scope,
-			RequiredDependencies: []string{"bootstrap.inventory", "monitor.overview"},
-			OptionalDependencies: []string{healthChecks[component.ComponentID]},
-		})
+		if wanted[componentCheckID("monitor_component", component.ComponentID, nodeID)] {
+			wanted["monitor.overview"] = true
+			wanted[componentCheckID("health", component.ComponentID, nodeID)] = true
+		}
 	}
-	specs = append(specs, CheckSpec{
-		ID:                   "monitor.alerts:" + nodeID,
-		RequiredDependencies: []string{"monitor.overview"},
-	})
-	return specs
+	if wanted["monitor.alerts:"+nodeID] {
+		wanted["monitor.overview"] = true
+	}
+	if wanted["monitor.overview"] && known[componentCheckID("health", "monitor", nodeID)] {
+		wanted[componentCheckID("health", "monitor", nodeID)] = true
+	}
+	for _, component := range manifest.Components {
+		for _, kind := range componentCheckKinds {
+			if wanted[componentCheckID(kind, component.ComponentID, nodeID)] {
+				wanted["bootstrap.inventory"] = true
+			}
+		}
+	}
+	if wanted["bootstrap.inventory"] {
+		wanted["bootstrap.release_contract"] = true
+	}
+	return wanted, nil
 }
 
-func (r *bootstrapRunner) run(ctx context.Context, spec CheckSpec, _ []DependencyContext) CheckResult {
-	switch spec.ID {
-	case "bootstrap.release_contract":
-		if r.manifestErr != nil {
-			return checkResult(spec.ID, StatusFail, "部署记录版本摘要校验未通过", r.manifestErr, "sync_host_deployments")
-		}
-		return checkResult(spec.ID, StatusPass, "部署记录的服务目录摘要与当前 CLI 一致", nil)
-	case "bootstrap.inventory":
-		if r.loadErr != nil {
-			return checkResult(spec.ID, StatusFail, "无法读取 SysDeploy 主机部署清单", r.loadErr, "sync_host_deployments")
-		}
-		missing := []string{}
-		required := []string{"host-gateway", "host-agent"}
-		if _, control := r.deployments["admin"]; control {
-			required = append(required, "admin")
-		}
-		for _, id := range required {
-			if _, exists := r.deployments[id]; !exists {
-				missing = append(missing, id)
-			}
-		}
-		if len(missing) > 0 {
-			return checkResult(spec.ID, StatusFail, "主机部署清单缺少必需组件："+strings.Join(missing, ", "), nil, "sync_host_deployments")
-		}
-		return checkResult(spec.ID, StatusPass, "主机部署清单与组件目录一致", nil)
-	case "monitor.overview":
-		if r.overviewErr != nil || r.overview == nil {
-			err := r.overviewErr
-			if err == nil {
-				err = fmt.Errorf("未请求 Monitor 健康概览")
-			}
-			return checkResult(spec.ID, StatusUnknown, "无法读取 Monitor 健康概览", err, "run_bootstrap")
-		}
-		return checkResult(spec.ID, StatusPass, "已读取 Monitor 健康概览", nil)
+// checkReleaseContract 核对部署记录里的服务目录摘要与这个 CLI 内嵌的一致。
+func (r *bootstrapRunner) checkReleaseContract() CheckResult {
+	const id = "bootstrap.release_contract"
+	if r.manifestErr != nil {
+		return checkResult(id, StatusFail, "部署记录版本摘要校验未通过", r.manifestErr, "sync_host_deployments")
 	}
-	if spec.ID == "monitor.alerts:"+r.options.NodeID {
-		return r.checkMonitorAlerts(spec.ID)
+	return checkResult(id, StatusPass, "部署记录的服务目录摘要与当前 CLI 一致", nil)
+}
+
+// checkInventory 核对 SysDeploy 里这台主机的部署清单有没有必需组件。
+func (r *bootstrapRunner) checkInventory() CheckResult {
+	const id = "bootstrap.inventory"
+	if r.loadErr != nil {
+		return checkResult(id, StatusFail, "无法读取 SysDeploy 主机部署清单", r.loadErr, "sync_host_deployments")
 	}
-	component, kind, ok := r.componentForCheck(spec.ID)
-	if !ok {
-		return checkResult(spec.ID, StatusFail, "未知的自检项", nil)
+	missing := []string{}
+	required := []string{"host-gateway", "host-agent"}
+	if _, control := r.deployments["admin"]; control {
+		required = append(required, "admin")
 	}
+	for _, componentID := range required {
+		if _, exists := r.deployments[componentID]; !exists {
+			missing = append(missing, componentID)
+		}
+	}
+	if len(missing) > 0 {
+		return checkResult(id, StatusFail, "主机部署清单缺少必需组件："+strings.Join(missing, ", "), nil, "sync_host_deployments")
+	}
+	return checkResult(id, StatusPass, "主机部署清单与组件目录一致", nil)
+}
+
+// checkMonitorOverview 看 Monitor 健康概览读到了没有，后面几项都以它为依据。
+func (r *bootstrapRunner) checkMonitorOverview() CheckResult {
+	const id = "monitor.overview"
+	if r.overviewErr != nil || r.overview == nil {
+		err := r.overviewErr
+		if err == nil {
+			err = fmt.Errorf("未请求 Monitor 健康概览")
+		}
+		return checkResult(id, StatusUnknown, "无法读取 Monitor 健康概览", err, "run_bootstrap")
+	}
+	return checkResult(id, StatusPass, "已读取 Monitor 健康概览", nil)
+}
+
+// checkComponent 跑一个组件的一项检查：组件没部署在本机或已停用时整项跳过。
+func (r *bootstrapRunner) checkComponent(ctx context.Context, component Component, kind string) CheckResult {
+	id := componentCheckID(kind, component.ComponentID, r.options.NodeID)
 	deployment, placed := r.deployments[component.ComponentID]
 	if !placed || deployment.Status != "enabled" {
-		return checkResult(spec.ID, StatusSkipped, "该组件未部署在本机或已停用", nil)
+		return checkResult(id, StatusSkipped, "该组件未部署在本机或已停用", nil)
 	}
 	switch kind {
 	case "service_identity":
 		if component.Transport != TransportReporter {
-			return checkResult(spec.ID, StatusSkipped, "该组件不走 Reporter 身份契约", nil)
+			return checkResult(id, StatusSkipped, "该组件不走 Reporter 身份契约", nil)
 		}
 		probe, err := r.probe(ctx, component, "/readyz")
 		if err != nil {
 			if errors.Is(err, ErrNodeUnreachable) {
-				return checkResult(spec.ID, StatusUnknown, "无法经 SSH 连到节点以核对服务身份", err, "verify_service_identity")
+				return checkResult(id, StatusUnknown, "无法经 SSH 连到节点以核对服务身份", err, "verify_service_identity")
 			}
-			return checkResult(spec.ID, StatusFail, "服务身份探测失败", err, "verify_service_identity")
+			return checkResult(id, StatusFail, "服务身份探测失败", err, "verify_service_identity")
 		}
 		var identity struct {
 			Service    string `json:"service"`
@@ -237,64 +312,64 @@ func (r *bootstrapRunner) run(ctx context.Context, spec CheckSpec, _ []Dependenc
 			BootID     string `json:"boot_id"`
 		}
 		if err := json.Unmarshal(probe.Body, &identity); err != nil {
-			return checkResult(spec.ID, StatusFail, "服务身份响应不是合法的 JSON", err, "verify_service_identity")
+			return checkResult(id, StatusFail, "服务身份响应不是合法的 JSON", err, "verify_service_identity")
 		}
 		want := component.ServiceName + "@" + r.options.NodeID
 		if identity.Service != component.ServiceName ||
 			identity.InstanceID != want ||
 			identity.NodeID != r.options.NodeID ||
 			identity.BootID == "" {
-			return checkResult(spec.ID, StatusFail, "服务身份与规范的 service@node 不一致", nil, "verify_service_identity")
+			return checkResult(id, StatusFail, "服务身份与规范的 service@node 不一致", nil, "verify_service_identity")
 		}
-		result := checkResult(spec.ID, StatusPass, "服务身份与规范契约一致", nil)
+		result := checkResult(id, StatusPass, "服务身份与规范契约一致", nil)
 		result.Observations = []Observation{{Source: "health", ObservedAt: probe.ObservedAt, Summary: "本机服务身份响应", Digest: probe.Digest}}
 		return result
 	case "network":
 		probe, err := r.probe(ctx, component, "/healthz")
 		if err != nil {
 			if errors.Is(err, ErrNodeUnreachable) {
-				return checkResult(spec.ID, StatusUnknown, "无法经 SSH 连到节点以探测健康端口", err, "restart_service_manually")
+				return checkResult(id, StatusUnknown, "无法经 SSH 连到节点以探测健康端口", err, "restart_service_manually")
 			}
-			return checkResult(spec.ID, StatusFail, "本机健康端口 /healthz 不可达", err, "restart_service_manually")
+			return checkResult(id, StatusFail, "本机健康端口 /healthz 不可达", err, "restart_service_manually")
 		}
-		result := checkResult(spec.ID, StatusPass, "本机健康端口 /healthz 可达", nil)
+		result := checkResult(id, StatusPass, "本机健康端口 /healthz 可达", nil)
 		result.Observations = []Observation{{Source: "health", ObservedAt: probe.ObservedAt, Summary: "本机 /healthz 响应", Digest: probe.Digest}}
 		return result
 	case "health":
 		probe, err := r.probe(ctx, component, "/readyz")
 		if err != nil {
 			if errors.Is(err, ErrNodeUnreachable) {
-				return checkResult(spec.ID, StatusUnknown, "无法经 SSH 连到节点以探测就绪端口", err, "restart_service_manually")
+				return checkResult(id, StatusUnknown, "无法经 SSH 连到节点以探测就绪端口", err, "restart_service_manually")
 			}
-			return checkResult(spec.ID, StatusFail, "本机就绪端口 /readyz 未就绪或不可达", err, "restart_service_manually")
+			return checkResult(id, StatusFail, "本机就绪端口 /readyz 未就绪或不可达", err, "restart_service_manually")
 		}
-		result := checkResult(spec.ID, StatusPass, "本机就绪端口 /readyz 已就绪", nil)
+		result := checkResult(id, StatusPass, "本机就绪端口 /readyz 已就绪", nil)
 		result.Observations = []Observation{{Source: "health", ObservedAt: probe.ObservedAt, Summary: "本机 /readyz 响应", Digest: probe.Digest}}
 		return result
 	case "path_permissions":
 		// 每个组件的可写目录固定是 <部署根>/data/<组件>（systemd 单元的 WorkingDirectory），不用声明。
 		if r.options.DeployRoot == "" {
-			return checkResult(spec.ID, StatusWarn, "无法确定部署根目录，没有检查数据目录", nil, "repair_path_permissions")
+			return checkResult(id, StatusWarn, "无法确定部署根目录，没有检查数据目录", nil, "repair_path_permissions")
 		}
 		probeWritable := r.options.ProbeWritable
 		if probeWritable == nil {
 			probeWritable = ProbeWritablePath
 		}
 		if err := probeWritable(ctx, r.options.DeployRoot, joinNodePath(isRemoteNode(r.options), "data", component.ComponentID)); err != nil {
-			return checkResult(spec.ID, StatusFail, "数据目录可写探测失败", err, "repair_path_permissions")
+			return checkResult(id, StatusFail, "数据目录可写探测失败", err, "repair_path_permissions")
 		}
-		return checkResult(spec.ID, StatusPass, "数据目录可写探测通过", nil)
+		return checkResult(id, StatusPass, "数据目录可写探测通过", nil)
 	case "service_autostart":
 		unit := servicecatalog.UnitName(component.ComponentID)
 		if r.options.Systemd == nil {
-			return checkResult(spec.ID, StatusUnknown, "未提供 systemd 状态检查器，无法核对自启与托管状态", nil, "restart_service_manually")
+			return checkResult(id, StatusUnknown, "未提供 systemd 状态检查器，无法核对自启与托管状态", nil, "restart_service_manually")
 		}
 		state, err := r.options.Systemd(ctx, r.options.NodeID, unit)
-		return supervisorResult(spec.ID, unit, state, err)
+		return supervisorResult(id, unit, state, err)
 	case "monitor_component":
-		return r.checkMonitorComponent(spec.ID, component.ComponentID)
+		return r.checkMonitorComponent(id, component.ComponentID)
 	}
-	return checkResult(spec.ID, StatusFail, "未知的自检项", nil)
+	return checkResult(id, StatusFail, "未知的自检项", nil)
 }
 
 // checkMonitorComponent 直接读取 Monitor 健康概览里的组件检查结论：是否已在上报、是否就绪。
@@ -331,29 +406,29 @@ func (r *bootstrapRunner) checkMonitorComponent(checkID, componentID string) Che
 		if reason == "" {
 			reason = "组件不可用或停止上报"
 		}
-		return checkResult(checkID, StatusFail, "Monitor 报告组件异常："+reason, nil, "verify_eventbus_credentials", "restart_service_manually")
+		return checkResult(checkID, StatusFail, "Monitor 报告组件异常："+reason, nil, "verify_host_gateway_and_host_key", "restart_service_manually")
 	}
 	if status == "degraded" {
 		reason := strings.TrimSpace(entry.GetReason())
 		if reason == "" {
 			reason = "组件降级"
 		}
-		return checkResult(checkID, StatusWarn, "Monitor 报告组件降级："+reason, nil, "verify_eventbus_credentials")
+		return checkResult(checkID, StatusWarn, "Monitor 报告组件降级："+reason, nil, "verify_host_gateway_and_host_key")
 	}
 	if status == "unknown" {
 		reason := strings.TrimSpace(entry.GetReason())
 		if reason == "" {
 			reason = "尚未收到监控上报"
 		}
-		return checkResult(checkID, StatusUnknown, "Monitor 尚未确认组件状态："+reason, nil, "verify_eventbus_credentials")
+		return checkResult(checkID, StatusUnknown, "Monitor 尚未确认组件状态："+reason, nil, "verify_host_gateway_and_host_key")
 	}
 	if reporter := entry.GetReporter(); reporter != nil {
 		switch reporter.GetStatus() {
 		case "", "healthy", "unchecked":
 		case "unknown":
-			return checkResult(checkID, StatusFail, "Monitor 尚未收到该组件上报："+strings.TrimSpace(reporter.GetReason()), nil, "verify_eventbus_credentials")
+			return checkResult(checkID, StatusFail, "Monitor 尚未收到该组件上报："+strings.TrimSpace(reporter.GetReason()), nil, "verify_host_gateway_and_host_key")
 		default:
-			return checkResult(checkID, StatusWarn, "Monitor 报告上报异常："+strings.TrimSpace(reporter.GetReason()), nil, "verify_eventbus_credentials")
+			return checkResult(checkID, StatusWarn, "Monitor 报告上报异常："+strings.TrimSpace(reporter.GetReason()), nil, "verify_host_gateway_and_host_key")
 		}
 	}
 	if status == "unchecked" {
@@ -415,24 +490,6 @@ func (r *bootstrapRunner) alertAppliesToNode(object *monitorpb.HealthObject) boo
 	return true
 }
 
-func (r *bootstrapRunner) componentForCheck(id string) (Component, string, bool) {
-	for _, component := range r.manifest.Components {
-		suffix := ":" + component.ComponentID + "@" + r.options.NodeID
-		for _, kind := range []string{"service_identity", "network", "path_permissions", "service_autostart"} {
-			if id == "bootstrap."+kind+suffix {
-				return component, kind, true
-			}
-		}
-		if id == "service.health"+suffix {
-			return component, "health", true
-		}
-		if id == "monitor.component"+suffix {
-			return component, "monitor_component", true
-		}
-	}
-	return Component{}, "", false
-}
-
 // probe 请求 --node 所指节点上组件的健康端口（远端节点经 SSH 转发）。
 func (r *bootstrapRunner) probe(ctx context.Context, component Component, path string) (ProbeResult, error) {
 	if r.options.Probe == nil {
@@ -455,46 +512,6 @@ func newRunID() string {
 		return fmt.Sprintf("doctor-%d", time.Now().UnixNano())
 	}
 	return hex.EncodeToString(raw[:])
-}
-
-func selectSpecs(specs []CheckSpec, selected []string) ([]CheckSpec, error) {
-	if len(selected) == 0 {
-		return specs, nil
-	}
-	byID := map[string]CheckSpec{}
-	for _, spec := range specs {
-		byID[spec.ID] = spec
-	}
-	wanted := map[string]bool{}
-	var add func(string) error
-	add = func(id string) error {
-		spec, ok := byID[id]
-		if !ok {
-			return fmt.Errorf("未知的自检项 %q", id)
-		}
-		if wanted[id] {
-			return nil
-		}
-		wanted[id] = true
-		for _, dependency := range append(append([]string{}, spec.RequiredDependencies...), spec.OptionalDependencies...) {
-			if err := add(dependency); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	for _, id := range selected {
-		if err := add(id); err != nil {
-			return nil, err
-		}
-	}
-	out := make([]CheckSpec, 0, len(wanted))
-	for _, spec := range specs {
-		if wanted[spec.ID] {
-			out = append(out, spec)
-		}
-	}
-	return out, nil
 }
 
 // verifyDeployedCatalog 核对节点上 <部署根>/version.json 记的服务目录摘要与这个 moox-cli 内嵌的一致：

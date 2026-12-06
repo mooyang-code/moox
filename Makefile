@@ -1,15 +1,12 @@
-.PHONY: check-timer-startup build build-host-gateway build-storage-linux check-boundaries check-factor-split check-module-boundaries check-proto-time-fields check-package-boundaries check-format check-lint test-quality-gates test-docs-architecture test-greenfield-contract test-trpc-plugin-config test-go-workspace-shard-contract test-check-build-env test-build-factor test-storage-boundary test-storage-consistency test-storage-seed-contract test-build-linux-local-contract test-build-version-contract test-collector-scf-package-contract test-release-bundle-manifest test-event-contracts test-script-contracts test-script-e2e test-scripts test-skill-contracts proto-check test test-go test-web verify-pr verify verify-custom-setup test-moox-ca package-skill clean proto
+.PHONY: check-timer-startup build build-storage-linux check-boundaries check-factor-split check-module-boundaries check-proto-time-fields check-package-boundaries check-logship check-format check-lint test-docs-architecture test-greenfield-contract test-trpc-plugin-config test-go-workspace-shard-contract test-check-build-env test-build-factor test-storage-boundary test-build-linux-local-contract test-build-version-contract test-release-bundle-manifest test-event-contracts test-skill-contracts proto-check test test-go test-web verify-pr verify test-moox-ca proto
 
 build:
 	./scripts/build/build.sh
 
-build-host-gateway:
-	./scripts/build/build.sh host-gateway
-
 build-storage-linux:
 	bash scripts/build/build-linux-local.sh storage
 
-check-boundaries: check-module-boundaries check-package-boundaries check-factor-split check-timer-startup
+check-boundaries: check-module-boundaries check-package-boundaries check-factor-split check-timer-startup check-logship
 
 check-factor-split:
 	bash scripts/test/contract/test-check-factor-split.sh
@@ -28,14 +25,12 @@ check-proto-time-fields:
 check-package-boundaries:
 	./scripts/check/check-package-boundaries.sh
 
+# modules/*/cmd 下的常驻组件 main 都直接引入 packages/logship。
+check-logship:
+	./scripts/check/check-logship.sh
+
 test-storage-boundary:
 	bash scripts/test/contract/test-storage-boundary-contract.sh
-
-test-storage-consistency:
-	bash scripts/test/contract/test-storage-consistency-contract.sh
-
-test-storage-seed-contract:
-	bash scripts/test/contract/test-storage-seed-contract.sh
 
 test-build-linux-local-contract:
 	bash scripts/test/contract/test-build-linux-local.sh
@@ -70,9 +65,6 @@ check-format:
 
 check-lint:
 	pnpm --dir web run lint:eslint:check
-
-test-quality-gates:
-	bash scripts/test/contract/test-quality-gates.sh
 
 test-docs-architecture:
 	bash scripts/test/contract/test-docs-architecture.sh
@@ -122,9 +114,9 @@ PROTO_CHECK := $(if $(SKIP_PROTO_CHECK),,proto-check)
 # make verify 由下面几组检查组成，PR 上的 CI 按组并行运行（make verify-ci-<组>）；本机和自托管运行器的 make verify 仍然依次全跑。
 # 新增检查时放进某一组，verify 与各组自动保持一致。组之间互不依赖：需要前端依赖的检查都放在 web 组，由 test-web 先安装。
 VERIFY_PR_UNITS := check-go-module-graph $(PROTO_CHECK) test-greenfield-contract
-VERIFY_PR_CONTRACTS := test-event-contracts test-storage-seed-contract test-build-linux-local-contract test-build-version-contract test-check-build-env test-build-factor test-collector-scf-package-contract test-release-bundle-manifest test-e2e-gates
-VERIFY_CORE_CHECKS := check-boundaries check-proto-time-fields test-quality-gates test-trpc-plugin-config test-go-workspace-shard-contract test-docs-architecture test-moox-ca test-skill-contracts
-VERIFY_STORAGE_CHECKS := test-storage-boundary test-storage-consistency
+VERIFY_PR_CONTRACTS := test-event-contracts test-build-linux-local-contract test-build-version-contract test-check-build-env test-build-factor test-release-bundle-manifest test-e2e-gates
+VERIFY_CORE_CHECKS := check-boundaries check-proto-time-fields test-trpc-plugin-config test-go-workspace-shard-contract test-docs-architecture test-moox-ca test-skill-contracts
+VERIFY_STORAGE_CHECKS := test-storage-boundary
 
 verify-pr: $(VERIFY_PR_UNITS) $(VERIFY_PR_CONTRACTS) test
 
@@ -139,36 +131,15 @@ verify-ci-web: test-web check-format check-lint
 # Go 工作区测试不属于任何一组：CI 里按 MOOX_GO_SHARD 切成几片并行跑，完整的 make verify 通过 test 目标运行它。
 verify: verify-ci-core verify-ci-contracts verify-ci-storage test verify-ci-web
 
-verify-custom-setup:
-	go test -count=1 ./packages/tencentenv/... ./modules/cli/internal/tencentcloud/...
-	(cd modules/admin && go test -count=1 ./internal/service/secret/... ./internal/bootstrap ./schema && go test -count=1 ./test -run Setup)
-	(cd modules/cli && go test -count=1 ./internal/setup/... ./internal/command && go test -count=1 ./test -run Setup)
-	bash skills/moox/scripts/test-private-network-contract.sh
-
 test-moox-ca:
 	bash scripts/test/contract/test-install-moox-ca.sh
 
-test-collector-scf-package-contract:
-	bash scripts/build/build-collector-scf-package_test.sh
-
-test-script-contracts:
-	@set -e; for script in scripts/test/contract/*.sh; do bash "$$script"; done
-
 test-skill-contracts:
-	bash scripts/build/package-skill_test.sh
 	bash skills/moox/scripts/test-private-network-contract.sh
 	bash skills/moox/scripts/test-eventbus-credentials-contract.sh
 	bash skills/moox/scripts/test-factor-convert-contract.sh
 	bash skills/moox/scripts/test-strategy-check-contract.sh
 	bash skills/moox/scripts/test-monitor-db-check.sh
-
-test-script-e2e:
-	@set -e; for script in scripts/test/e2e/*.sh; do bash "$$script"; done
-
-test-scripts: test-script-contracts test-script-e2e
-
-package-skill:
-	./scripts/build/package-skill.sh
 
 proto:
 	$(MAKE) -C packages/commonpb all
@@ -189,10 +160,6 @@ proto:
 	$(MAKE) -C modules/strategy/proto all
 	$(MAKE) -C modules/archive/proto all
 	$(MAKE) -C modules/logcenter/proto all
-
-clean:
-	rm -rf bin release dist
-	find modules -type d \( -name bin -o -name release -o -name .cache \) -prune -exec rm -rf {} +
 
 .PHONY: test-deployment-packages
 test-deployment-packages:

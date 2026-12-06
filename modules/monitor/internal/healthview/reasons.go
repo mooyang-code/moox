@@ -22,10 +22,8 @@ func ChineseReason(raw string) string {
 		return ChineseReason(base) + "（认证失败）"
 	}
 	switch text {
-	case "eventbus connection unavailable":
-		return "无法连接消息总线"
-	case "metrics history write to Storage failed":
-		return "指标历史写入存储服务失败"
+	case "metrics report failed":
+		return "指标上报失败"
 	case "metrics catalog write failed":
 		return "指标目录写入监控数据库失败"
 	case "host metrics write failed":
@@ -42,12 +40,6 @@ func ChineseReason(raw string) string {
 		return "主机连接正常"
 	case "agent unreachable":
 		return "主机无法连接"
-	case "balance sync fresh":
-		return "账户余额同步正常"
-	case "balance sync stale":
-		return "账户余额同步延迟"
-	case "balance sync failed 3 consecutive runs":
-		return "账户余额已连续三次同步失败"
 	case "run stale":
 		return "任务运行结果已过期"
 	case "success stale":

@@ -40,7 +40,6 @@ type Store struct {
 	backfill   *BackfillRepository
 	resample   *ResampleStateRepository
 	delist     *DelistNoticeRepository
-	accounts   *CloudAccountRepository
 	packages   *FunctionPackageRepository
 }
 
@@ -52,10 +51,7 @@ func (s *Store) DeleteTaskRuntime(ctx context.Context, spaceID, taskID string) e
 	}
 	spaceID, taskID = strings.TrimSpace(spaceID), strings.TrimSpace(taskID)
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// 合成任务的目标快照与历史作业属于任务本身。
-		if err := tx.Exec(`DELETE FROM t_collector_resample_snapshots WHERE c_space_id = ? AND c_task_id = ?`, spaceID, taskID).Error; err != nil {
-			return err
-		}
+		// 合成任务的历史作业属于任务本身。
 		if err := tx.Exec(`DELETE FROM t_collector_resample_jobs WHERE c_space_id = ? AND c_task_id = ?`, spaceID, taskID).Error; err != nil {
 			return err
 		}
@@ -139,7 +135,6 @@ func Open(opts *Options) (*Store, error) {
 	s.backfill = NewBackfillRepository(db)
 	s.resample = NewResampleStateRepository(db)
 	s.delist = NewDelistNoticeRepository(db)
-	s.accounts = NewCloudAccountRepository(db)
 	s.packages = NewFunctionPackageRepository(db)
 	log.Infof("初始化 Collector SQLite 数据库: %s", dbPath)
 	return s, nil
@@ -207,14 +202,6 @@ func (s *Store) DelistNotices() *DelistNoticeRepository {
 		return nil
 	}
 	return s.delist
-}
-
-// CloudAccounts 返回云账号仓库。
-func (s *Store) CloudAccounts() *CloudAccountRepository {
-	if s == nil {
-		return nil
-	}
-	return s.accounts
 }
 
 // FunctionPackages 返回云函数代码包仓库。

@@ -28,18 +28,10 @@ func invoke[T any](ctx context.Context, c *Client, service, method string, reque
 	return response, nil
 }
 
-func (c *Client) GetDataset(ctx context.Context, request *storagepb.GetDatasetReq, options ...client.Option) (*storagepb.GetDatasetRsp, error) {
-	return invoke[storagepb.GetDatasetRsp](ctx, c, "Metadata", "GetDataset", request, options)
-}
-
 func (c *Client) ListDatasetSubjects(ctx context.Context, request *storagepb.ListDatasetSubjectsReq, options ...client.Option) (*storagepb.ListDatasetSubjectsRsp, error) {
 	return invoke[storagepb.ListDatasetSubjectsRsp](ctx, c, "Metadata", "ListDatasetSubjects", request, options)
 }
 
 func (c *Client) ListDatasets(ctx context.Context, request *storagepb.ListDatasetsReq, options ...client.Option) (*storagepb.ListDatasetsRsp, error) {
 	return invoke[storagepb.ListDatasetsRsp](ctx, c, "Metadata", "ListDatasets", request, options)
-}
-
-func (c *Client) ListTags(ctx context.Context, request *storagepb.ListTagsReq, options ...client.Option) (*storagepb.ListTagsRsp, error) {
-	return invoke[storagepb.ListTagsRsp](ctx, c, "Metadata", "ListTags", request, options)
 }

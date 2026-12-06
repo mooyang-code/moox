@@ -24,14 +24,20 @@ vi.mock("@visactor/vchart", () => ({
 }));
 const mockedCallControl = vi.mocked(call);
 
-const names = { datasets: { dataset_spot_1m: "现货分钟K线" } };
 const nowMs = Date.parse("2026-10-16T19:00:00Z");
 const overview: HealthOverview = {
   pipeline: [
     {
       id: "storage",
       datasets: [
-        { producer: "storage", space_id: "crypto", dataset_id: "dataset_spot_1m", frequency: "1m", timezone: "UTC" },
+        {
+          producer: "storage",
+          space_id: "crypto",
+          dataset_id: "dataset_spot_1m",
+          frequency: "1m",
+          timezone: "UTC",
+          display_name: "现货分钟K线"
+        },
         { producer: "storage", space_id: "stockcn", dataset_id: "dataset_stockcn_1m", frequency: "1m", timezone: "Asia/Shanghai" }
       ]
     }
@@ -54,12 +60,13 @@ describe("arrival chart", () => {
         {
           stage: "storage",
           dataset_id: "dataset_spot_1m",
+          display_name: "现货分钟K线",
           lateness_limit_seconds: "30",
           points: [{ close_at: ms("2026-10-16T18:55:00Z"), delay_seconds: "1" }]
         }
       ]
     });
-    const page = mount(ArrivalChart, { props: { overview, names, nowMs } });
+    const page = mount(ArrivalChart, { props: { overview, nowMs } });
     await flushPromises();
     expect(mockedCallControl).toHaveBeenCalledWith("monitor", "QueryPipelineArrivalHistory", {
       space_id: "crypto",
@@ -100,7 +107,7 @@ describe("arrival chart", () => {
 
   it("reloads today's curves on page refresh but not past days", async () => {
     mockedCallControl.mockResolvedValue({ timezone: "UTC", day: "2026-10-16", series: [] });
-    const page = mount(ArrivalChart, { props: { overview, names, nowMs } });
+    const page = mount(ArrivalChart, { props: { overview, nowMs } });
     await flushPromises();
     expect(mockedCallControl).toHaveBeenCalledTimes(1);
     await page.setProps({ nowMs: nowMs + 30_000 });
@@ -124,7 +131,7 @@ describe("arrival chart", () => {
 
   it("follows today across midnight", async () => {
     mockedCallControl.mockResolvedValue({ timezone: "UTC", series: [] });
-    const page = mount(ArrivalChart, { props: { overview, names, nowMs: Date.parse("2026-10-16T23:59:50Z") } });
+    const page = mount(ArrivalChart, { props: { overview, nowMs: Date.parse("2026-10-16T23:59:50Z") } });
     await flushPromises();
     await page.setProps({ nowMs: Date.parse("2026-10-17T00:00:20Z") });
     await flushPromises();
@@ -145,7 +152,7 @@ describe("arrival chart", () => {
       end_at: ms("2026-10-17T00:00:00Z"),
       series: []
     });
-    const page = mount(ArrivalChart, { props: { overview, names, nowMs } });
+    const page = mount(ArrivalChart, { props: { overview, nowMs } });
     await flushPromises();
     expect(charts.created).toBe(1);
     expect((page.find(".arrival-canvas").element as HTMLElement).style.display).not.toBe("none");
@@ -155,7 +162,7 @@ describe("arrival chart", () => {
 
   it("shows the query error instead of an empty chart", async () => {
     mockedCallControl.mockRejectedValue(new Error("到达历史查询参数无效"));
-    const page = mount(ArrivalChart, { props: { overview, names, nowMs } });
+    const page = mount(ArrivalChart, { props: { overview, nowMs } });
     await flushPromises();
     expect(page.find(".arrival-error").text()).toBe("到达历史查询参数无效");
     expect(charts.created).toBe(0);

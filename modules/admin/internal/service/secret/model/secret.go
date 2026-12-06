@@ -1,38 +1,10 @@
 package model
 
-import "strings"
-
-// 主机的 SSH 登录凭据（密码或私钥）由 SSH 服务按主机维护，不经过通用的 SecretMgr API。
-// 秘钥 ID 为 SSHHostIDPrefix + 主机 ID，c_key_id 存登录用户名。
-const (
-	SSHHostIDPrefix = "moox:ssh-host:"
-	SSHCategory     = "ssh"
-)
-
-// SSHHostSecretID 返回主机 SSH 凭据的秘钥 ID。
-func SSHHostSecretID(hostID string) string { return SSHHostIDPrefix + hostID }
-
-// IsSystem 判断秘钥是否由系统内部服务维护（主机 SSH 凭据），通用秘钥接口看不到也改不了。
-func (s *Secret) IsSystem() bool {
-	return strings.HasPrefix(s.SecretID, SSHHostIDPrefix)
-}
-
-// EventBus 内部凭据（各角色令牌）的分类与提供方，由 eventbus-credentials ensure 生成，按 key_id 读取。
-const (
-	EventBusCategory = "eventbus"
-	EventBusProvider = "moox_eventbus"
-)
-
-// EnvironmentBound 判断秘钥是否属于本环境（主机 SSH 凭据、EventBus 内部凭据）：
-// 这些秘钥由部署工具生成并按固定标识读取，迁移到另一套环境会和那里自己的同名凭据冲突，所以不导出也不导入。
-func (s *Secret) EnvironmentBound() bool {
-	return s.IsSystem() || (s.Category == EventBusCategory && s.Provider == EventBusProvider)
-}
-
 // setup init 管理的固定初始云账号密钥标识。
 const TencentDefaultSecretID = "tencent-default"
 
-// Secret 秘钥管理表（物理硬删除，c_secret_value 与 c_extra_config 均 AES-GCM 加密存储）。
+// Secret 用户密钥表（物理硬删除，c_secret_value 与 c_extra_config 均 AES-GCM 加密存储）。
+// 这里只放用户在管理台录入的密钥：主机 SSH 凭据在 t_hosts，EventBus 角色令牌在 t_eventbus_tokens。
 type Secret struct {
 	ID          int    `gorm:"primaryKey;column:c_id;autoIncrement" json:"id"`
 	SecretID    string `gorm:"column:c_secret_id;not null" json:"secret_id"`

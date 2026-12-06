@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/factor/internal/domain"
+	"github.com/mooyang-code/moox/modules/factor/internal/periodclock"
 	"github.com/mooyang-code/moox/modules/factor/internal/pipeline"
 	"github.com/stretchr/testify/require"
 )
@@ -143,7 +144,7 @@ func TestParamSegmentIgnoresFixedMembers(t *testing.T) {
 	seg := paramSegment(selection, newParamRows(rows), window.Start, window.End, time.Minute)
 	require.Equal(t, window.End, seg.end, "只按可变成员切段")
 	require.Equal(t, 30.0, seg.params[key].Value("window", "BTC"))
-	require.Equal(t, 7.0, seg.params[fixed.Key].Value("window", "BTC"), "固定成员用自己的参数")
+	require.NotContains(t, seg.params, fixed.Key, "固定成员不放快照：管线按成员自己的参数计算")
 	require.NotContains(t, seg.defaultFilled, fixed.Key)
 	require.Len(t, seg.base, 4)
 
@@ -152,5 +153,24 @@ func TestParamSegmentIgnoresFixedMembers(t *testing.T) {
 	only := paramSegment(fixedOnly, paramRows{}, window.Start, window.End, time.Minute)
 	require.Equal(t, window.End, only.end)
 	require.Nil(t, only.base, "只有固定成员时不带已有行的 __params")
+	require.Empty(t, only.params)
 	require.Empty(t, only.defaultFilled)
+}
+
+// 补算与实时同一口径备回看（审查 FA1）：默认 ema(span=20) 固定成员的读取窗口是自己参数下的 208 根，
+// 不是定义按 warmup 上限的 50000 根。
+func TestRecalcPlanUsesFixedMemberLookback(t *testing.T) {
+	window := testWindow(5)
+	selection := executorSelection("BTC")
+	ema := domain.MustDefinition("ema", "ema", "params:\n  span: {type: int, min: 2, max: 4825, default: 20}\n  warmup: {type: int, min: 0, max: 50000, default: 0}\noutput: ema(close, span, warmup)\n")
+	selection.Members = []domain.MemberDef{{Key: "ema", Factor: ema, Kind: domain.MemberKindFixed, Params: map[string]float64{"span": 20, "warmup": 0}}}
+	runner := &recordingRunner{}
+	executor := NewExecutor(runner, WithChunkPeriods(100))
+	_, err := executor.RunChunkWith(context.Background(), fixedSource(selection), window.Start, window.End, nil)
+	require.NoError(t, err)
+	plans := runner.snapshot()
+	require.Len(t, plans, 1)
+	start, err := pipeline.ReadStart(periodclock.Continuous{}, plans[0])
+	require.NoError(t, err)
+	require.Equal(t, window.Start.Add(-207*time.Minute), start)
 }

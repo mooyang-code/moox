@@ -10,8 +10,6 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/monitor/internal/domain"
-	"github.com/mooyang-code/moox/modules/monitor/internal/store"
-	"github.com/mooyang-code/moox/packages/events/eventpb"
 	metricspb "github.com/mooyang-code/moox/packages/metricspb"
 	"google.golang.org/protobuf/encoding/protojson"
 	"gorm.io/gorm"
@@ -19,10 +17,9 @@ import (
 )
 
 type MetricMessageStore struct {
-	db              *gorm.DB
-	DedupeRetention time.Duration
-	limits          SeriesLimits
-	diag            *ingestDiagnostics
+	db     *gorm.DB
+	limits SeriesLimits
+	diag   *ingestDiagnostics
 }
 
 const (
@@ -49,37 +46,24 @@ var viewDatasetMetricNames = map[string]struct{}{
 }
 
 func NewMetricMessageStore(db *gorm.DB) *MetricMessageStore {
-	return &MetricMessageStore{db: db, DedupeRetention: 7 * 24 * time.Hour, diag: newIngestDiagnostics()}
+	return &MetricMessageStore{db: db, diag: newIngestDiagnostics()}
 }
 
-// CommitIngest atomically records dedupe, service heartbeat/catalog, and latest metric state in one transaction.
-func (r *MetricMessageStore) CommitIngest(ctx context.Context, msg *eventpb.EventMessage, report *metricspb.MetricReport, samples []Sample) (bool, error) {
+// CommitIngest 在一个事务里写入一份上报：服务心跳与就绪（最后上报时间记 seenAt，即收到这份上报的时刻）、限额内的新序列、
+// K 线到达记录与各序列的最新值。各项都是按键 upsert，最后上报时间只前进、最新值只换成更新的观测，
+// 所以同一份上报重复提交（网关超时后重发）不会多出数据，不需要按消息去重。
+func (r *MetricMessageStore) CommitIngest(ctx context.Context, seenAt time.Time, report *metricspb.MetricReport, samples []Sample) error {
 	if r == nil || r.db == nil {
-		return false, errors.New("metrics store is not initialized")
+		return errors.New("metrics store is not initialized")
 	}
-	if msg == nil || msg.GetEventId() == "" || report == nil {
-		return false, errors.New("message_id is required")
-	}
-	retention := r.DedupeRetention
-	if retention <= 0 {
-		retention = 7 * 24 * time.Hour
+	if report == nil {
+		return errors.New("metric report is required")
 	}
 	now := time.Now().UTC()
-	expires := now.Add(retention)
-	var duplicate bool
 	var dropped []droppedSeries
 	var hourNew, dayNew int64
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		row := &MetricIngestMessage{MessageID: msg.GetEventId(), ExpiresAt: domain.ToUnixMilli(expires)}
-		res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(row)
-		if res.Error != nil {
-			return res.Error
-		}
-		if res.RowsAffected == 0 {
-			duplicate = true
-			return nil
-		}
-		if err := upsertMetricService(tx, report, reportSeenAt(msg, now)); err != nil {
+		if err := upsertMetricService(tx, report, seenAt.UTC()); err != nil {
 			return err
 		}
 		// 新序列限额：已有序列照常更新，超出限额的新序列丢弃，快照里的其余样本照常入库。
@@ -95,12 +79,10 @@ func (r *MetricMessageStore) CommitIngest(ctx context.Context, msg *eventpb.Even
 		return upsertSamples(tx, samples)
 	})
 	if err != nil {
-		return false, fmt.Errorf("commit metrics ingest: %w", err)
+		return fmt.Errorf("commit metrics ingest: %w", err)
 	}
-	if !duplicate {
-		r.recordSeriesLimit(report.GetServiceName(), dropped, hourNew, dayNew, now)
-	}
-	return duplicate, nil
+	r.recordSeriesLimit(report.GetServiceName(), dropped, hourNew, dayNew, now)
+	return nil
 }
 
 // recordSeriesLimit 在入库事务提交之后记录限额的使用与丢弃情况（回滚的事务不计入）。
@@ -114,13 +96,6 @@ func (r *MetricMessageStore) recordSeriesLimit(service string, dropped []dropped
 		seriesDropped.WithLabelValues(item.service).Add(float64(item.count))
 		r.diag.recordDropped(item.service, item.metric, item.count, now)
 	}
-}
-
-func reportSeenAt(msg *eventpb.EventMessage, receivedAt time.Time) time.Time {
-	if at := msg.GetOccurredAt(); at > 0 && time.UnixMilli(at).Before(receivedAt) {
-		return time.UnixMilli(at).UTC()
-	}
-	return receivedAt
 }
 
 func upsertMetricService(tx *gorm.DB, report *metricspb.MetricReport, seenAt time.Time) error {
@@ -154,7 +129,7 @@ func upsertMetricService(tx *gorm.DB, report *metricspb.MetricReport, seenAt tim
 			CreatedAt: heartbeatMs, UpdatedAt: heartbeatMs,
 		})
 	}
-	// 就绪与生命周期只跟着更新的上报走：重投递的旧上报不覆盖它们，也不让 last_seen 后退。
+	// 就绪与生命周期只跟着更新的上报走：迟到的旧上报不覆盖它们，也不让 last_seen 后退。
 	newer := func(column string) clause.Expr {
 		return gorm.Expr("CASE WHEN excluded.c_last_seen_at >= c_last_seen_at THEN excluded." + column + " ELSE " + column + " END")
 	}
@@ -278,18 +253,7 @@ func monotonicMetric(name string) bool {
 		name == ViewOutputLatestMetric ||
 		strings.HasSuffix(name, "_view_output_watermark_timestamp_seconds") ||
 		strings.HasSuffix(name, "_last_success_timestamp_seconds") ||
-		strings.HasSuffix(name, "_last_error_timestamp_seconds") ||
-		strings.HasSuffix(name, "_metrics_errors_total")
-}
-
-func (r *MetricMessageStore) PruneDedupe(ctx context.Context, now time.Time) (int64, error) {
-	if r == nil || r.db == nil {
-		return 0, errors.New("message store is not initialized")
-	}
-	if now.IsZero() {
-		now = time.Now().UTC()
-	}
-	return store.DeleteBefore(ctx, r.db, "t_monitor_metric_ingest_messages", "c_expires_at", now)
+		strings.HasSuffix(name, "_last_error_timestamp_seconds")
 }
 
 // RetiredSeriesAfter is how long a series or reporter may go unreported before

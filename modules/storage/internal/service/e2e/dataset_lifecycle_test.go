@@ -97,7 +97,7 @@ func TestDatasetLifecycleInPrimaryProcess(t *testing.T) {
 	if err != nil || deleted.GetRetInfo().GetCode() != pb.ErrorCode_SUCCESS {
 		t.Fatalf("delete Dataset rsp=%v err=%v", deleted, err)
 	}
-	rows, err := process.store.ReadRows(ctx, []*pb.RowKey{row.GetKey()}, []string{"value"}, nil)
+	rows, err := process.store.ReadRows(ctx, []*pb.RowKey{row.GetKey()}, []string{"value"})
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("rows after delete=%v err=%v, want none", rows, err)
 	}
@@ -153,7 +153,7 @@ func openLifecycleStore(t *testing.T, ctx context.Context) *metasqlite.Store {
 
 func seedLifecycleParents(t *testing.T, ctx context.Context, store *metasqlite.Store) {
 	t.Helper()
-	if _, err := store.UpsertSpace(ctx, &pb.Space{SpaceId: "quant", Name: "量化空间"}); err != nil {
+	if _, err := store.CreateSpace(ctx, &pb.Space{SpaceId: "quant", Name: "量化空间"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.UpsertDataSource(ctx, &pb.DataSource{SpaceId: "quant", DataSourceId: "source_a", Name: "内部行情"}); err != nil {
@@ -236,9 +236,9 @@ func (s *countingPanicStore) GetSpace(ctx context.Context, id string) (*pb.Space
 	s.guard("GetSpace")
 	return s.Store.GetSpace(ctx, id)
 }
-func (s *countingPanicStore) ListSpaces(ctx context.Context, owner, status string, page *pb.Page) ([]*pb.Space, *pb.PageResult, error) {
+func (s *countingPanicStore) ListSpaces(ctx context.Context, status string, page *pb.Page) ([]*pb.Space, *pb.PageResult, error) {
 	s.guard("ListSpaces")
-	return s.Store.ListSpaces(ctx, owner, status, page)
+	return s.Store.ListSpaces(ctx, status, page)
 }
 func (s *countingPanicStore) GetDataSource(ctx context.Context, space, source string) (*pb.DataSource, error) {
 	s.guard("GetDataSource")

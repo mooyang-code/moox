@@ -63,12 +63,13 @@ func TestLoadSetupInitBundleUsesDefaultMetadata(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"crypto", "stockcn", "stockhk", "stockus"}, bundle.SpaceIDs)
 	require.NotEmpty(t, bundle.Calls)
-	// 种子只剩 A 股财务两个数据集：行情数据集由采集任务派生，主机快照改存 Monitor。
+	// 种子不建数据集：行情数据集由采集任务派生，因子结果由因子任务派生，主机快照改存 Monitor。
 	resources := map[string]int{}
 	for _, call := range bundle.Calls {
 		resources[call.Resource]++
 	}
-	require.Equal(t, 2, resources["datasets"])
+	require.Zero(t, resources["datasets"])
+	require.Zero(t, resources["dataset_columns"])
 }
 
 func TestSetupInitRunsStagesInOrder(t *testing.T) {
@@ -101,10 +102,6 @@ func TestSetupInitRunsStagesInOrder(t *testing.T) {
 			stages = append(stages, "notification")
 			return &setupNotificationSummary{Status: notificationConfigured, Existing: 1}, nil
 		},
-		registerCloudAccounts: func(context.Context, *setupSnapshot) (*setupCloudAccountSummary, error) {
-			stages = append(stages, "cloud-accounts")
-			return &setupCloudAccountSummary{Enabled: true, Planned: 1, Registered: 1}, nil
-		},
 		login: func(context.Context, *setupSnapshot) (setupclient.LoginResult, error) {
 			stages = append(stages, "login")
 			return setupclient.LoginResult{LoginAPI: "valid"}, nil
@@ -124,7 +121,6 @@ func TestSetupInitRunsStagesInOrder(t *testing.T) {
 		"firewall",
 		"admin-apply",
 		"notification",
-		"cloud-accounts",
 		"login",
 		"storage-apply",
 		"verify",
@@ -147,7 +143,6 @@ func TestSetupInitRunsStagesInOrder(t *testing.T) {
 		"business_space_ids":["crypto"],
 		"admin":{"action":"created","secret_id":"tencent-default"},
 		"notification":{"status":"configured","existing":1},
-		"cloud_accounts":{"enabled":true,"planned":1,"registered":1,"unchanged":0},
 		"login_api":"valid",
 		"metadata":{"planned":3,"applied":3,"unchanged":0},
 		"verification":{"planned":3,"unchanged":3}
@@ -197,6 +192,38 @@ func TestSetupInitStopsOnPartialFirewall(t *testing.T) {
 	cmd.SetArgs([]string{"init", "--storage-host", "compute"})
 	require.ErrorContains(t, cmd.Execute(), "firewall_incomplete")
 	assert.False(t, adminApplied)
+}
+
+// 代码包构建或上传失败时 setup init 直接报错并给出单独重传的命令，不再往下登录、写元数据
+// （全新安装的第 10 步也走这里：不拦的话后面要白等采集启动，crypto 空间甚至会假装装完）。
+func TestSetupInitStopsWhenSCFPackageFails(t *testing.T) {
+	snapshot := testSetupSnapshot(t)
+	loggedIn := false
+	cmd := newSetupCommand(setupDeps{
+		loadInitBundle: func(string) (setupInitBundle, error) { return setupInitBundle{}, nil },
+		load:           func(string) (*setupSnapshot, error) { return snapshot, nil },
+		ensureFirewall: func(context.Context, *setupSnapshot) (setupFirewallSummary, error) {
+			return setupFirewallSummary{Status: "ready"}, nil
+		},
+		applySecrets: func(context.Context, *setupSnapshot) (setupclient.ApplyResult, error) {
+			return setupclient.ApplyResult{}, nil
+		},
+		checkNotification: func(context.Context, *setupSnapshot) (*setupNotificationSummary, error) {
+			return &setupNotificationSummary{Status: notificationConfigured}, nil
+		},
+		ensureSCFPlan: func(context.Context, *setupSnapshot, string) (*setupSCFPlanSummary, error) {
+			return &setupSCFPlanSummary{Enabled: true, Status: "failed", Spaces: []setupSCFPlanSpaceResult{{SpaceID: "stockcn", Action: "failed", Warning: "构建或上传代码包失败：boom"}}}, nil
+		},
+		login: func(context.Context, *setupSnapshot) (setupclient.LoginResult, error) {
+			loggedIn = true
+			return setupclient.LoginResult{}, nil
+		},
+	})
+	cmd.SetArgs([]string{"init", "--storage-host", "compute"})
+	err := cmd.Execute()
+	require.ErrorContains(t, err, "scf_package_failed: 构建或上传代码包失败：boom")
+	require.ErrorContains(t, err, "moox-cli collector function upload --package-name ")
+	assert.False(t, loggedIn)
 }
 
 func TestSetupInitJSONDoesNotExposeSecretsAndWarnsWhenNoChannels(t *testing.T) {

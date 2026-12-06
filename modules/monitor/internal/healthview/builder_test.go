@@ -39,7 +39,7 @@ func TestOverviewV2MixedFactsSnapshot(t *testing.T) {
 		Hosts:        []observability.HostStatus{{HostID: "offline", Hostname: "offline-host", Status: "down", Reason: "agent unreachable", LastSeenAt: now.Add(-10 * time.Minute)}},
 		Datasets:     []observability.DatasetFrequencyStatus{{Producer: "storage", SpaceID: "crypto", DatasetID: "bars", Freq: "1m", Status: "degraded", Reason: "输出水位已落后", LastRunAt: now, LastSuccessAt: now.Add(-time.Minute), InputWatermarkAt: now, OutputWatermarkAt: now.Add(-2 * time.Minute), LastReportedAt: now, LatestBarClose: now.Add(-time.Minute), OutputArrivedAt: now.Add(-time.Minute + 3*time.Second), DelaySeconds: 3, DelayKnown: true, ExpectedBarAt: now.Add(-2 * time.Minute), ExpectedBarClose: now.Add(-time.Minute), LatenessLimitSeconds: 600, Timezone: "UTC"}},
 	}
-	view := projectFacts(facts)
+	view := projectFacts(facts, nil)
 	nowMs := now.UnixMilli()
 	hostAlert, err := (Builder{}).projectAlert(t.Context(), domain.Check{CheckID: "host:offline:cpu", Name: "主机 offline · CPU 使用率", Severity: domain.SeverityWarning, Status: domain.CheckStatusDown, AlertStatus: domain.AlertStatusFiring, TriggeredAt: &nowMs, CheckedAt: nowMs}, facts)
 	require.NoError(t, err)
@@ -135,17 +135,17 @@ func TestUnknownTopologyNeverInventsComponentsAndNamesNeverMatchSubstrings(t *te
 
 func TestDisabledHostAgentDoesNotTurnAnEnabledHostIntoSilenceFailure(t *testing.T) {
 	facts := observability.Overview{TopologyKnown: true, Topology: &domain.TopologySnapshot{Hosts: []domain.TopologyHost{{HostID: "control", Status: "enabled"}}, Deployments: []domain.TopologyDeployment{{HostID: "control", ComponentID: "host-agent", Status: "disabled"}}}, Hosts: []observability.HostStatus{{HostID: "control", Status: "down", LastSeenAt: time.Now().Add(-time.Hour)}}, Services: []observability.ServiceStatus{{NodeID: "control", ServiceName: "host-gateway", Source: observability.SourceReporter, Enabled: true, ReporterStatus: "healthy"}}}
-	view := projectFacts(facts)
+	view := projectFacts(facts, nil)
 	require.Equal(t, "healthy", view.Hosts[0].Status)
 	// 采集部署启用后停报：主机网关仍在上报时主机仍在线，只是 host-agent 停了，显示需关注；网关也停报才是主机失联。
 	facts.Topology.Deployments[0].Status = "enabled"
-	view = projectFacts(facts)
+	view = projectFacts(facts, nil)
 	require.Equal(t, "degraded", view.Hosts[0].Status)
 	facts.Services[0].ReporterStatus = "stale"
-	view = projectFacts(facts)
+	view = projectFacts(facts, nil)
 	require.Equal(t, "down", view.Hosts[0].Status)
 	facts.Topology.Hosts[0].Status = "disabled"
-	view = projectFacts(facts)
+	view = projectFacts(facts, nil)
 	require.Equal(t, "disabled", view.Hosts[0].Status)
 }
 
@@ -155,12 +155,12 @@ func TestAgentOfRemovedHostIsNeitherListedNorAlerted(t *testing.T) {
 		{HostID: "legacy-1", Status: "down", LastSeenAt: time.Now().Add(-time.Hour)},
 		{HostID: "trading", Status: "healthy", LastSeenAt: time.Now()},
 	}}
-	view := projectFacts(facts)
+	view := projectFacts(facts, nil)
 	require.Len(t, view.Hosts, 1)
 	require.Equal(t, "trading", view.Hosts[0].HostId)
 
 	facts.Topology = nil
-	view = projectFacts(facts)
+	view = projectFacts(facts, nil)
 	require.Len(t, view.Hosts, 2)
 }
 
@@ -180,7 +180,7 @@ func TestEachRegisteredHostIsOneRow(t *testing.T) {
 		{HostID: "control", Status: "healthy", LastSeenAt: now},
 		{HostID: "legacy-1", Status: "down", LastSeenAt: now.Add(-time.Hour)},
 	}}
-	view := projectFacts(facts)
+	view := projectFacts(facts, nil)
 	require.Len(t, view.Hosts, 2)
 	require.Equal(t, "control", view.Hosts[0].HostId)
 	require.Equal(t, "healthy", view.Hosts[0].Status)
@@ -191,10 +191,10 @@ func TestEachRegisteredHostIsOneRow(t *testing.T) {
 	// host-agent 停报：没有主机网关的上报可确认时按主机失联显示异常；网关仍在上报时主机仍在线，只显示需关注。
 	facts.Hosts[0].Status = "down"
 	facts.Hosts[0].LastSeenAt = now.Add(-10 * time.Minute)
-	view = projectFacts(facts)
+	view = projectFacts(facts, nil)
 	require.Equal(t, "down", view.Hosts[0].Status)
 	facts.Services = []observability.ServiceStatus{{NodeID: "control", ServiceName: "host-gateway", Source: observability.SourceReporter, Enabled: true, ReporterStatus: "healthy"}}
-	view = projectFacts(facts)
+	view = projectFacts(facts, nil)
 	require.Equal(t, "degraded", view.Hosts[0].Status)
 	require.Contains(t, view.Hosts[0].Reason, "主机网关仍在上报")
 	require.EqualValues(t, 80, view.Hosts[0].CpuThreshold)

@@ -333,6 +333,9 @@ func (l *Ledger) rebalance(outcome Outcome, step Step) Outcome {
 			break
 		}
 	}
+	// 扣掉费用与滑点后权益可能变负：这时按空仓处理，不能让负的权益乘上目标权重，反向开出一笔小仓
+	// （下一根必然判为爆仓，中间这一期的方向却是错的）。
+	adjusted = math.Max(adjusted, 0)
 	desired := make(map[string]float64, len(ids))
 	for _, id := range ids {
 		desired[id] = want(id, adjusted)

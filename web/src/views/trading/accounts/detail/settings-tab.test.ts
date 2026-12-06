@@ -7,7 +7,7 @@ import type { FundSettings } from "@/api/trade/settings";
 import type { Environment } from "@/components/trade-confirm/environment";
 
 const mocks = vi.hoisted(() => ({
-  listLogicalAccounts: vi.fn(),
+  listAllLogicalAccounts: vi.fn(),
   listPortfolioTags: vi.fn(),
   listDigestSchedules: vi.fn(),
   upsertDigestSchedule: vi.fn(),
@@ -20,7 +20,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("vue-router", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("@/api/trade", async () => ({
   ...(await vi.importActual<typeof import("@/api/trade")>("@/api/trade")),
-  listLogicalAccounts: mocks.listLogicalAccounts,
+  listAllLogicalAccounts: mocks.listAllLogicalAccounts,
   listPortfolioTags: mocks.listPortfolioTags,
   listDigestSchedules: mocks.listDigestSchedules,
   upsertDigestSchedule: mocks.upsertDigestSchedule,
@@ -51,7 +51,7 @@ function mountTab(
   env: Environment,
   stored: Partial<FundSettings> = {},
   accountMode?: string,
-  opts: { exchange?: string; markets?: string[] } = {}
+  opts: { exchange?: string; markets?: string[]; marginMonitorApplicable?: boolean } = {}
 ) {
   // 带 accountMode 时组合里有一个实盘成员，交易所与市场可按需覆盖
   const members = accountMode ? [{ trading_account_id: "t-1", enabled: true, priority: 1 }] : [];
@@ -72,7 +72,8 @@ function mountTab(
     execution_mode: env === "paper" ? 1 : 2,
     settlement_asset: "USDT",
     members,
-    fund_settings: { ...saved, ...stored }
+    fund_settings: { ...saved, ...stored },
+    margin_monitor_applicable: opts.marginMonitorApplicable
   } as unknown as LogicalAccount);
   wrapper = mount(
     defineComponent({
@@ -108,7 +109,7 @@ function dialogButton(text: string) {
 const marginDialog = () => wrapper.findAllComponents(ConfirmDialog).find(item => item.props("title") === "关闭保证金率监控");
 
 beforeEach(() => {
-  mocks.listLogicalAccounts.mockReset().mockResolvedValue({ logical_accounts: [] });
+  mocks.listAllLogicalAccounts.mockReset().mockResolvedValue([]);
   mocks.listPortfolioTags.mockReset().mockResolvedValue({ tags: [] });
   mocks.listDigestSchedules.mockReset().mockResolvedValue({ schedules: [] });
   mocks.upsertDigestSchedule.mockReset().mockResolvedValue({ schedule: { schedule_id: "sch-1" } });
@@ -264,9 +265,9 @@ describe("设置页资产日报读取失败与并发互斥防护", () => {
   });
 });
 
-describe("设置页对纯 OKX 实盘组合开放保证金率监控", () => {
-  it("纯 OKX 生产实盘永续组合显示保证金率监控设置，同时隐藏仅币安生效的 BNB 与稳定币区块", async () => {
-    mountTab("prod", {}, "OKX_UNIFIED", { exchange: "okx", markets: ["spot", "swap"] });
+describe("设置页的保证金率监控按 Trade 给出的适用范围显示", () => {
+  it("纯 OKX 组合在范围内时显示保证金率监控设置，同时隐藏仅币安生效的 BNB 与稳定币区块", async () => {
+    mountTab("prod", {}, "OKX_UNIFIED", { exchange: "okx", markets: ["spot", "swap"], marginMonitorApplicable: true });
     await flushPromises();
     expect(wrapper.text()).toContain("保证金率监控");
     expect(wrapper.text()).toContain("统一账户触发阈值（uniMMR）");
@@ -275,10 +276,11 @@ describe("设置页对纯 OKX 实盘组合开放保证金率监控", () => {
     expect(wrapper.text()).not.toContain("稳定币保证金（币安统一账户）");
   });
 
-  it("纯 OKX 仅现货生产实盘组合不显示保证金率监控表单", async () => {
-    mountTab("prod", {}, "OKX_UNIFIED", { exchange: "okx", markets: ["spot"] });
+  it("不在范围内（或 Trade 没给出）时不显示保证金率监控表单，前端不再按成员自己推算", async () => {
+    // 成员看起来满足条件（生产实盘、开通永续），但以 Trade 的结论为准
+    mountTab("prod", {}, "OKX_UNIFIED", { exchange: "okx", markets: ["spot", "swap"], marginMonitorApplicable: false });
     await flushPromises();
     expect(wrapper.text()).not.toContain("统一账户触发阈值（uniMMR）");
-    expect(wrapper.text()).toContain("没有会被监控的实盘账户（币安或 OKX 生产实盘、已启用、开通了永续）");
+    expect(wrapper.text()).toContain("这个组合不在保证金率监控的范围内");
   });
 });

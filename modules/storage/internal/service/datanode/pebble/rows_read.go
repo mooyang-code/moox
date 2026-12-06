@@ -164,7 +164,7 @@ func (s *Store) ReadTimeSeriesRows(ctx context.Context, req *pb.ReadTimeSeriesRo
 	rows := make([]*pb.Row, 0, len(keys))
 	for from := 0; from < len(keys); from += maxReadRowsKeys {
 		to := min(from+maxReadRowsKeys, len(keys))
-		part, readErr := s.readRowsAt(ctx, snapshot, keys[from:to], req.GetColumnNames(), nil)
+		part, readErr := s.readRowsAt(ctx, snapshot, keys[from:to], req.GetColumnNames())
 		if readErr != nil {
 			return nil, readErr
 		}
@@ -689,34 +689,33 @@ func (s *Store) CountTimeSeriesRows(ctx context.Context, req *pb.CountTimeSeries
 
 // ---- 精确读取 ----
 
-// ReadRows 按精确键读取，只返回存在的行（有任意字段或属性）：存在但请求的列都没有值时返回只有键的行，不存在的键不返回。
+// ReadRows 按精确键读取，只返回存在的行（有任意字段）：存在但请求的列都没有值时返回只有键的行，不存在的键不返回。
 // 返回顺序与请求一致，记录型键没有版本时解析为最大版本。整个请求使用同一个快照，成组字段由一次提交原子写入，不会读到混合值。
-func (s *Store) ReadRows(ctx context.Context, keys []*pb.RowKey, columns, attributeKeys []string) ([]*pb.Row, error) {
+func (s *Store) ReadRows(ctx context.Context, keys []*pb.RowKey, columns []string) ([]*pb.Row, error) {
 	if s == nil || s.db == nil {
 		return nil, errors.New("pebble store is closed")
 	}
 	if len(keys) == 0 {
 		return nil, invalid("keys are required")
 	}
-	if len(columns) == 0 && len(attributeKeys) == 0 {
-		return nil, invalid("column_names or attribute_keys are required")
+	if len(columns) == 0 {
+		return nil, invalid("column_names are required")
 	}
 	if len(keys) > maxReadRowsKeys {
 		return nil, invalidf("read request exceeds the limit of %d keys", maxReadRowsKeys)
 	}
 	snapshot := s.db.NewSnapshot()
 	defer snapshot.Close()
-	return s.readRowsAt(ctx, snapshot, keys, columns, attributeKeys)
+	return s.readRowsAt(ctx, snapshot, keys, columns)
 }
 
 type rowRead struct {
 	index  int
 	key    *pb.RowKey
 	fields []byte // 字段命名空间的行前缀
-	attrs  []byte // 属性命名空间的行前缀
 }
 
-func (s *Store) readRowsAt(ctx context.Context, snap pebbleReader, keys []*pb.RowKey, columns, attributeKeys []string) ([]*pb.Row, error) {
+func (s *Store) readRowsAt(ctx context.Context, snap pebbleReader, keys []*pb.RowKey, columns []string) ([]*pb.Row, error) {
 	reads := make([]rowRead, len(keys))
 	for index, key := range keys {
 		resolved := key
@@ -730,11 +729,7 @@ func (s *Store) readRowsAt(ctx context.Context, snap pebbleReader, keys []*pb.Ro
 		if err != nil {
 			return nil, err
 		}
-		attrPrefix, err := encodeNamespacePrefix(attributeNamespace, resolved)
-		if err != nil {
-			return nil, err
-		}
-		reads[index] = rowRead{index: index, key: resolved, fields: fieldPrefix, attrs: attrPrefix}
+		reads[index] = rowRead{index: index, key: resolved, fields: fieldPrefix}
 	}
 	// 按物理编码排序后顺序读取，同一行的字段在物理上连续。
 	order := make([]*rowRead, len(reads))
@@ -746,21 +741,11 @@ func (s *Store) readRowsAt(ctx context.Context, snap pebbleReader, keys []*pb.Ro
 	for _, column := range columns {
 		wantField[column] = struct{}{}
 	}
-	wantAttr := make(map[string]struct{}, len(attributeKeys))
-	for _, name := range attributeKeys {
-		wantAttr[name] = struct{}{}
-	}
 	fieldIter, err := snap.NewIter(nil)
 	if err != nil {
 		return nil, err
 	}
 	defer fieldIter.Close()
-	var attrIter *cpebble.Iterator
-	defer func() {
-		if attrIter != nil {
-			_ = attrIter.Close()
-		}
-	}()
 	result := make([]*pb.Row, len(keys))
 	for n, item := range order {
 		if n&255 == 0 {
@@ -787,37 +772,6 @@ func (s *Store) readRowsAt(ctx context.Context, snap pebbleReader, keys []*pb.Ro
 		}
 		if err := fieldIter.Error(); err != nil {
 			return nil, err
-		}
-		if len(wantAttr) > 0 || !present {
-			if attrIter == nil {
-				if attrIter, err = snap.NewIter(nil); err != nil {
-					return nil, err
-				}
-			}
-			for valid := attrIter.SeekGE(item.attrs); valid && bytes.HasPrefix(attrIter.Key(), item.attrs); valid = attrIter.Next() {
-				present = true
-				if len(wantAttr) == 0 {
-					break
-				}
-				name, _, err := decodePart(attrIter.Key()[len(item.attrs):])
-				if err != nil {
-					return nil, err
-				}
-				if _, ok := wantAttr[name]; !ok {
-					continue
-				}
-				value := &pb.TypedValue{}
-				if err := proto.Unmarshal(attrIter.Value(), value); err != nil {
-					return nil, err
-				}
-				if row.Attributes == nil {
-					row.Attributes = make(map[string]*pb.TypedValue)
-				}
-				row.Attributes[name] = value
-			}
-			if err := attrIter.Error(); err != nil {
-				return nil, err
-			}
 		}
 		if present {
 			result[item.index] = row

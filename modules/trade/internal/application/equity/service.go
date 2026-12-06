@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/trade/internal/application/exposure"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/fundsettings"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/tradingaccount"
@@ -22,6 +23,16 @@ import (
 
 // ErrMemberValuationFailed 表示组合结构变更期间某成员受管资产行情暂不可用，无法精确计算结构性现金流。
 var ErrMemberValuationFailed = errors.New("成员受管资产估值失败")
+
+// DisplayQuoteMaxAge 是展示口径（组合列表与详情、持仓集中度、资产日报）能接受的报价缓存的最长时间。
+// 和持仓页“是否到位”取同一个量级：页面要的是一个能看的数，缓存里的价够用，不值得为它向交易所发请求。
+// 展示用的 Service 把 SourceMaxAge 也设成它，余额快照与报价的有效期才对得上。
+const DisplayQuoteMaxAge = 5 * time.Minute
+
+// ErrLogicalEquityIncomplete 表示组合受管权益现在算不出来：没有启用成员，或有成员还没同步出有效权益；
+// 换算目标与净值曲线采样这两个口径还要求成员已启用、已就绪且余额快照未过期。
+// 换算目标据此拒绝，采样据此跳过不写，展示据此不显示占比，都不退回不完整的权益。
+var ErrLogicalEquityIncomplete = errors.New("组合受管权益暂时算不出来")
 
 type memberValuationError struct {
 	label string
@@ -117,30 +128,102 @@ func (s *Service) quoteFresh(account store.TradingAccountRecord) func(time.Time)
 
 func MinuteBucket(at time.Time) int64 { return at.UTC().Truncate(time.Minute).UnixMilli() }
 
-// ResolveLogicalAccountEquity returns the most recent persisted logical
-// equity snapshot and its source timestamp. Target conversion uses this
-// method rather than live account balances so retries are auditable.
+// LogicalAccountEquity 是组合受管权益在**展示**场景（持仓集中度占比、资产日报）的入口：
+// 调唯一的组合权益算法，但不要求输入新鲜——某成员一时取不到价就沿用它最后确认快照里的权益，
+// 只有成员还没同步出有效权益时才返回 ErrLogicalEquityIncomplete（区分“还没同步”和“权益为零”）。
+// 页面与日报要的是一个能看的数，交易所抖一下不该让整屏权益变成“暂无”；要拿它去换算下单量的走 ResolveLogicalAccountEquity。
+func (s *Service) LogicalAccountEquity(ctx context.Context, spaceID, logicalAccountID string) (LogicalValuation, error) {
+	if s == nil || s.Store == nil {
+		return LogicalValuation{}, fmt.Errorf("equity: store is not configured")
+	}
+	// 展示口径只读已有的报价缓存，不向交易所发请求：组合列表和详情页每 5 秒刷一次，
+	// 不能为一次页面刷新占交易所的限频额度（和持仓页的“是否到位”同一个做法）。缓存里没有就按取不到价降级。
+	ctx = exchange.WithCachedQuotes(ctx, DisplayQuoteMaxAge)
+	logical, err := s.Store.GetLogicalAccount(ctx, spaceID, logicalAccountID)
+	if err != nil {
+		return LogicalValuation{}, err
+	}
+	valuation, _, err := s.logicalAccountEquity(ctx, logical, true)
+	return valuation, err
+}
+
+// logicalAccountEquity 是组合受管权益的唯一算法本体：按库里当前的启用成员与资金设置，逐个成员用统一公式重算权益后求和，
+// 再加一次组合层的保证金币固定值（保证金币是组合层的数，不在每个成员里各加一遍）。
+// 另外返回这次求和用到的启用成员（供采样复核用）。allowDegradedFallback 区分两种调用口径：
+//
+//	false（换算目标、净值曲线采样）：要求每个启用成员都已启用、已就绪、完成过首次同步，余额快照未过期，
+//	  取价失败直接报错——宁可不给数，也不拿一个不准的权益去换算下单量或写进曲线。
+//	true（展示）：不要求新鲜，取价失败时沿用成员最后确认快照里的权益。
+func (s *Service) logicalAccountEquity(
+	ctx context.Context,
+	logical store.LogicalAccountRecord,
+	allowDegradedFallback bool,
+) (LogicalValuation, []string, error) {
+	// 停用成员不可执行，不能为组合提供资金，一律不计入。
+	members, err := s.Store.ListLogicalAccountMembers(ctx, logical.SpaceID, logical.LogicalAccountID, false)
+	if err != nil {
+		return LogicalValuation{}, nil, err
+	}
+	if len(members) == 0 {
+		return LogicalValuation{}, nil, fmt.Errorf("%w：组合 %s 没有启用的成员", ErrLogicalEquityIncomplete, logical.LogicalAccountID)
+	}
+	settings, err := s.Store.ResolveFundSettings(logical)
+	if err != nil {
+		return LogicalValuation{}, nil, err
+	}
+	memberIDs := sortedMemberIDs(members)
+	accounts, priceCaches, err := s.freezeMembers(ctx, memberIDs)
+	if err != nil {
+		return LogicalValuation{}, nil, err
+	}
+	for _, accountID := range memberIDs {
+		account := accounts[accountID]
+		if allowDegradedFallback {
+			// 展示口径：降级要沿用快照里的权益，成员从未同步出有效权益时沿用不了，总权益就是不完整的。
+			if _, parseErr := shared.ParseDecimal(strings.TrimSpace(account.Snapshot.Equity)); parseErr != nil {
+				return LogicalValuation{}, nil, fmt.Errorf("%w：成员 %s 尚未同步出有效权益", ErrLogicalEquityIncomplete, accountLabelOrID(account))
+			}
+			continue
+		}
+		if account.Status != string(exchange.AccountStatusEnabled) || !account.Ready {
+			return LogicalValuation{}, nil, fmt.Errorf("%w：成员 %s 未启用或未就绪", ErrLogicalEquityIncomplete, accountLabelOrID(account))
+		}
+		if confirmedSnapshot(account).ExchangeUpdatedAt <= 0 {
+			return LogicalValuation{}, nil, fmt.Errorf("%w：成员 %s 尚未完成首次同步", ErrLogicalEquityIncomplete, accountLabelOrID(account))
+		}
+	}
+	valuation, err := s.sumMembers(ctx, logical.SpaceID, logical.LogicalAccountID, memberIDs, settings, accounts, priceCaches, allowDegradedFallback)
+	if err != nil {
+		return LogicalValuation{}, nil, err
+	}
+	// 新鲜度取最旧的输入：有一个成员的余额快照过期，整个组合的权益就不能拿去换算或写进曲线。
+	if !allowDegradedFallback && !s.sourceFresh(valuation.SourceTime) {
+		return LogicalValuation{}, nil, fmt.Errorf("%w：成员余额快照已过期", ErrLogicalEquityIncomplete)
+	}
+	return valuation, memberIDs, nil
+}
+
+// ResolveLogicalAccountEquity 是策略目标换算的权益入口：调同一个组合权益算法，并要求所有输入都新鲜，
+// 还要求权益为正——账户里只有不受管的币、没有结算资产时权益为 0，要先准备结算资产。
 func (s *Service) ResolveLogicalAccountEquity(ctx context.Context, spaceID, logicalAccountID string) (shared.Decimal, int64, error) {
 	if s == nil || s.Store == nil {
 		return shared.Zero(), 0, fmt.Errorf("equity: store is not configured")
 	}
-	point, err := s.Store.LatestLogicalAccountEquityPoint(ctx, spaceID, logicalAccountID)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return shared.Zero(), 0, fmt.Errorf("equity: no logical account snapshot")
-	}
+	logical, err := s.Store.GetLogicalAccount(ctx, spaceID, logicalAccountID)
 	if err != nil {
 		return shared.Zero(), 0, err
 	}
-	equity, err := shared.ParseDecimal(point.Equity)
-	if err != nil || equity.Cmp(shared.Zero()) <= 0 {
-		return shared.Zero(), point.SourceTime, fmt.Errorf("equity: 组合账户权益为 0，请先准备结算资产")
+	valuation, _, err := s.logicalAccountEquity(ctx, logical, false)
+	if err != nil {
+		return shared.Zero(), 0, err
 	}
-	if !s.sourceFresh(point.SourceTime) {
-		return shared.Zero(), point.SourceTime, fmt.Errorf("equity: latest logical snapshot is stale")
+	if valuation.Equity.Cmp(shared.Zero()) <= 0 {
+		return shared.Zero(), valuation.SourceTime, fmt.Errorf("equity: 组合账户权益为 0，请先准备结算资产")
 	}
-	return equity, point.SourceTime, nil
+	return valuation.Equity, valuation.SourceTime, nil
 }
 
+// SampleAccount 为执行账户所属的组合写一个分钟净值点。执行账户不在任何组合里时什么都不做。
 func (s *Service) SampleAccount(ctx context.Context, accountID string) error {
 	if s == nil || s.Store == nil {
 		return fmt.Errorf("equity: store is not configured")
@@ -149,61 +232,14 @@ func (s *Service) SampleAccount(ctx context.Context, accountID string) error {
 	if err != nil {
 		return err
 	}
-	basis, settings, err := s.sampleBasis(ctx, account)
-	if err != nil {
-		return err
-	}
-	var valued store.TradingAccountSnapshot
-	var valueErr error
-	if basis.logicalAccountID != "" {
-		valued, valueErr = s.valueSnapshotWithBasis(ctx, account, confirmedSnapshot(account), basis.logicalAccountID, settings)
-	} else {
-		valued, valueErr = s.valueSnapshot(ctx, account, confirmedSnapshot(account))
-	}
-	if valueErr != nil {
-		return valueErr
-	}
-	snapshot := valued
-	var pnl *string
-	if strings.TrimSpace(snapshot.UnrealizedPnL) != "" {
-		value := snapshot.UnrealizedPnL
-		pnl = &value
-	}
-	sourceTime := snapshot.ExchangeUpdatedAt
-	if sourceTime <= 0 {
-		sourceTime = s.now().UnixMilli()
-	}
-	point := store.EquityPointRecord{SpaceID: account.SpaceID, TradingAccountID: accountID, BucketTime: MinuteBucket(s.now()), Equity: snapshot.Equity, AvailableFunds: snapshot.AvailableFunds, UsedMargin: snapshot.UsedMargin, UnrealizedPnL: pnl, SourceTime: sourceTime}
-	if err := s.Store.Transaction(ctx, func(tx *store.Tx) error { return tx.UpsertAccountEquityPoint(point) }); err != nil {
-		return err
-	}
-	return s.sampleLogicalAccounts(ctx, account.SpaceID, accountID, &snapshot, basis)
-}
-
-// sampledAccountBasis 记录 SampleAccount 估值执行账户时所依据的组合与资金设置，
-// 防止并发发生 AddMember/UpdateFundSettings 后 sampleLogicalAccount 误复用旧设置口径的 *sampled 覆盖新权益点。
-type sampledAccountBasis struct {
-	logicalAccountID string
-	fundSettingsJSON string
-}
-
-func (s *Service) sampleBasis(ctx context.Context, account store.TradingAccountRecord) (sampledAccountBasis, fundsettings.Settings, error) {
-	logical, _, err := s.Store.FindLogicalAccountByTradingAccount(ctx, account.SpaceID, account.TradingAccountID)
+	logical, _, err := s.Store.FindLogicalAccountByTradingAccount(ctx, account.SpaceID, accountID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		settings, _, _ := fundsettings.ParseLenient("")
-		return sampledAccountBasis{}, settings, nil
+		return nil
 	}
 	if err != nil {
-		return sampledAccountBasis{}, fundsettings.Settings{}, err
+		return err
 	}
-	settings, err := s.Store.ResolveFundSettings(logical)
-	if err != nil {
-		return sampledAccountBasis{}, fundsettings.Settings{}, err
-	}
-	return sampledAccountBasis{
-		logicalAccountID: logical.LogicalAccountID,
-		fundSettingsJSON: logical.FundSettingsJSON,
-	}, settings, nil
+	return s.sampleLogicalAccount(ctx, logical)
 }
 
 // shouldWarnMissingSettlement 限频：同一个账户一小时只告警一次（权益采样每 20 秒一次，不能刷屏）。
@@ -245,7 +281,17 @@ func (s *Service) lastPrice(accountID, asset string) execution.LastPrice {
 
 // noteDegraded 记一条估值降级的关注项并限频写日志。关注项标签只带账户和资产，不带数量和价格（带变化的数字会让指标序列不断增长）。
 // 暂时取价失败、用最后已知价顶上的（value.Transient）只写日志。
-func (s *Service) noteDegraded(ctx context.Context, account store.TradingAccountRecord, asset, reason string, value execution.DegradedValue) {
+// 展示口径只读报价缓存，缓存里没有价是设计内的常态（cause 是 exchange.ErrQuoteNotCached），既不记关注项也不写日志。
+func (s *Service) noteDegraded(
+	ctx context.Context,
+	account store.TradingAccountRecord,
+	asset, reason string,
+	value execution.DegradedValue,
+	cause error,
+) {
+	if errors.Is(cause, exchange.ErrQuoteNotCached) {
+		return
+	}
 	how := value.How
 	if !value.Transient {
 		telemetry.Note(telemetry.AttentionValuationDegraded, account.Name+"："+strings.ToUpper(asset)+" 取不到价，权益"+how, s.now())
@@ -275,36 +321,6 @@ func (s *Service) fundSettings(ctx context.Context, account store.TradingAccount
 	return s.Store.ResolveFundSettings(logical)
 }
 
-// valueSnapshot 按统一公式计算执行账户的权益（plan 4.6）：
-//
-//	权益 = 结算资产在各钱包的净额（含负债为负）+ 永续未实现盈亏 + 受管现货市值 + 套利底仓现货市值
-//
-// 保证金币的配置值是组合层的数，由组合权益加一次，不在这里加。底仓对冲腿的未实现盈亏已包含在永续未实现盈亏里，底仓净值 = 底仓现货市值 + 对冲腿盈亏，所以公式只多加底仓现货市值。
-// 交易所给的总权益不参与计算，只在 ExchangeEquity 里留作展示核对。没有报价时不写入，避免留下误导的零值曲线。
-func (s *Service) valueSnapshot(ctx context.Context, account store.TradingAccountRecord, snapshot store.TradingAccountSnapshot) (store.TradingAccountSnapshot, error) {
-	if account.HasBalanceMarket() && !s.sourceFresh(snapshot.ExchangeUpdatedAt) {
-		return store.TradingAccountSnapshot{}, fmt.Errorf("equity: stale Spot balance snapshot")
-	}
-	return s.unifiedSnapshot(ctx, account, snapshot, nil)
-}
-
-func (s *Service) valueSnapshotWithBasis(
-	ctx context.Context,
-	account store.TradingAccountRecord,
-	snapshot store.TradingAccountSnapshot,
-	logicalAccountID string,
-	settings fundsettings.Settings,
-) (store.TradingAccountSnapshot, error) {
-	if account.HasBalanceMarket() && !s.sourceFresh(snapshot.ExchangeUpdatedAt) {
-		return store.TradingAccountSnapshot{}, fmt.Errorf("equity: stale Spot balance snapshot")
-	}
-	managed, err := s.Store.ManagedAssetsForLogical(ctx, account.SpaceID, logicalAccountID, account.TradingAccountID, settings)
-	if err != nil {
-		return store.TradingAccountSnapshot{}, err
-	}
-	return s.unifiedSnapshotCore(ctx, account, snapshot, settings, managed, nil)
-}
-
 // ValueEquity 按统一公式算执行账户快照的权益，给账户同步写库用：不做新鲜度检查（币安现货余额的时间是最后变更时间，
 // 可能很旧），只返回权益，快照的时间和可用资金由同步自己决定。prices 为空时按执行账户取适配器。
 func (s *Service) ValueEquity(ctx context.Context, account store.TradingAccountRecord, snapshot store.TradingAccountSnapshot, prices execution.ReferencePriceSource) (string, error) {
@@ -319,15 +335,13 @@ func (s *Service) ValueEquity(ctx context.Context, account store.TradingAccountR
 }
 
 // LogicalValuation 描述在给定启用成员集合与资金设置下的组合受管权益估值（在数据库事务外完成）。
+// SourceTime 是最旧的那个输入的时间（成员余额快照、受管现货报价），没有启用成员时为 0。
 type LogicalValuation struct {
 	Equity         shared.Decimal
 	AvailableFunds shared.Decimal
 	UsedMargin     shared.Decimal
 	UnrealizedPnL  *shared.Decimal
 	SourceTime     int64
-	// TradableFresh 仅在存在启用成员且所有成员均已启用、就绪、估值无降级且拥有正的确认快照时间时为 true；
-	// 否则调用方写结构性刷新权益点时不得写入新鲜 SourceTime，以免绕过 ResolveLogicalAccountEquity 的 90 秒新鲜度检查。
-	TradableFresh bool
 }
 
 // ChangeValuationRequest 描述一次结构性变更（成员变更或资金设置变更）前后的成对估值参数。
@@ -352,14 +366,33 @@ func (s *Service) EvaluateLogicalAccountChange(
 	}
 	beforeIDs := dedupeIDs(req.BeforeMemberIDs)
 	afterIDs := dedupeIDs(req.AfterMemberIDs)
-	allIDs := dedupeIDs(append(append([]string(nil), beforeIDs...), afterIDs...))
+	accounts, priceCaches, err := s.freezeMembers(ctx, dedupeIDs(append(append([]string(nil), beforeIDs...), afterIDs...)))
+	if err != nil {
+		return LogicalValuation{}, LogicalValuation{}, err
+	}
+	before, err := s.sumMembers(ctx, req.SpaceID, req.LogicalAccountID, beforeIDs, req.BeforeSettings, accounts, priceCaches, req.AllowDegradedFallback)
+	if err != nil {
+		return LogicalValuation{}, LogicalValuation{}, err
+	}
+	after, err := s.sumMembers(ctx, req.SpaceID, req.LogicalAccountID, afterIDs, req.AfterSettings, accounts, priceCaches, req.AllowDegradedFallback)
+	if err != nil {
+		return LogicalValuation{}, LogicalValuation{}, err
+	}
+	return before, after, nil
+}
 
-	accounts := make(map[string]store.TradingAccountRecord, len(allIDs))
-	priceCaches := make(map[string]*cachedPriceSource, len(allIDs))
-	for _, accountID := range allIDs {
+// freezeMembers 一次性读出这些执行账户的记录，并给每个账户建一轮报价缓存：
+// 同一次计算里前后两种成员集合、各个成员共享同一份余额快照与同一轮报价，不让并发同步或行情抖动串进结果。
+func (s *Service) freezeMembers(
+	ctx context.Context,
+	accountIDs []string,
+) (map[string]store.TradingAccountRecord, map[string]*cachedPriceSource, error) {
+	accounts := make(map[string]store.TradingAccountRecord, len(accountIDs))
+	priceCaches := make(map[string]*cachedPriceSource, len(accountIDs))
+	for _, accountID := range accountIDs {
 		account, err := s.Store.GetTradingAccountByID(ctx, accountID)
 		if err != nil {
-			return LogicalValuation{}, LogicalValuation{}, err
+			return nil, nil, err
 		}
 		accounts[accountID] = account
 		if s.Adapters != nil {
@@ -368,19 +401,14 @@ func (s *Service) EvaluateLogicalAccountChange(
 			}
 		}
 	}
-
-	before, err := s.evaluateFrozenMembers(ctx, req.SpaceID, req.LogicalAccountID, beforeIDs, req.BeforeSettings, accounts, priceCaches, req.AllowDegradedFallback)
-	if err != nil {
-		return LogicalValuation{}, LogicalValuation{}, err
-	}
-	after, err := s.evaluateFrozenMembers(ctx, req.SpaceID, req.LogicalAccountID, afterIDs, req.AfterSettings, accounts, priceCaches, req.AllowDegradedFallback)
-	if err != nil {
-		return LogicalValuation{}, LogicalValuation{}, err
-	}
-	return before, after, nil
+	return accounts, priceCaches, nil
 }
 
-func (s *Service) evaluateFrozenMembers(
+// sumMembers 是组合受管权益的求和本体：成员逐个按统一公式重算权益后相加，再加一次组合层的保证金币固定值。
+// allowDegradedFallback 为真时（展示，以及移除成员、停用成员这类必须做成的变更）某成员估值失败就沿用它最后确认的
+// 快照权益，否则直接报错。调用方负责新鲜度要求：严格口径（logicalAccountEquity(..., false)，也就是
+// ResolveLogicalAccountEquity 与净值曲线采样）要求全部新鲜，展示与结构变更估值只要求算得出来。
+func (s *Service) sumMembers(
 	ctx context.Context,
 	spaceID string,
 	logicalAccountID string,
@@ -395,7 +423,6 @@ func (s *Service) evaluateFrozenMembers(
 			Equity:         shared.Zero(),
 			AvailableFunds: shared.Zero(),
 			UsedMargin:     shared.Zero(),
-			TradableFresh:  false,
 		}, nil
 	}
 
@@ -404,7 +431,6 @@ func (s *Service) evaluateFrozenMembers(
 	usedSum := shared.Zero()
 	unrealizedSum := shared.Zero()
 	allPnl := true
-	tradableFresh := true
 	var sourceTime int64
 
 	for _, accountID := range memberIDs {
@@ -421,15 +447,21 @@ func (s *Service) evaluateFrozenMembers(
 		valued, valueErr := s.unifiedSnapshotCore(ctx, account, snap, settings, managed, prices)
 		if valueErr != nil {
 			if !allowDegradedFallback {
-				log.WarnContextf(ctx, "组合结构变更估值失败：组合 %s 成员 %s（%s）受管资产估值失败：%v", logicalAccountID, accountLabelOrID(account), accountID, valueErr)
+				// 只读缓存的查询（持仓页的“是否到位”）也走严格口径，报价不在缓存里一样是常态，不刷 WARN。
+				if errors.Is(valueErr, exchange.ErrQuoteNotCached) {
+					log.DebugContextf(ctx, "组合权益算不出来：组合 %s 成员 %s 的报价不在缓存里", logicalAccountID, accountID)
+				} else {
+					log.WarnContextf(ctx, "组合权益估值失败：组合 %s 成员 %s（%s）受管资产估值失败：%v", logicalAccountID, accountLabelOrID(account), accountID, valueErr)
+				}
 				return LogicalValuation{}, &memberValuationError{label: accountLabelOrID(account), cause: valueErr}
 			}
-			log.WarnContextf(ctx, "组合结构变更估值降级：组合 %s 成员 %s 现货估值失败，沿用最后确认快照权益：%v", logicalAccountID, accountID, valueErr)
+			// 报价不在缓存里是展示口径的设计内常态（页面每 5 秒刷一次，不向交易所发请求），不当关注项刷屏。
+			if errors.Is(valueErr, exchange.ErrQuoteNotCached) {
+				log.DebugContextf(ctx, "组合权益沿用快照：组合 %s 成员 %s 的报价不在缓存里", logicalAccountID, accountID)
+			} else {
+				log.WarnContextf(ctx, "组合权益估值降级：组合 %s 成员 %s 现货估值失败，沿用最后确认快照权益：%v", logicalAccountID, accountID, valueErr)
+			}
 			valued = snap
-			tradableFresh = false
-		}
-		if account.Status != string(exchange.AccountStatusEnabled) || !account.Ready || valued.ExchangeUpdatedAt <= 0 {
-			tradableFresh = false
 		}
 		equitySum = equitySum.Add(decimal(valued.Equity))
 		availableSum = availableSum.Add(decimal(valued.AvailableFunds))
@@ -443,13 +475,13 @@ func (s *Service) evaluateFrozenMembers(
 		}
 	}
 
+	// 保证金币的配置值是组合层的数，在组合层只加一次。
 	equitySum = equitySum.Add(settings.MarginCoinValue())
 	out := LogicalValuation{
 		Equity:         equitySum,
 		AvailableFunds: availableSum,
 		UsedMargin:     usedSum,
 		SourceTime:     sourceTime,
-		TradableFresh:  tradableFresh && sourceTime > 0,
 	}
 	if allPnl {
 		pnl := unrealizedSum
@@ -520,7 +552,7 @@ func accountLabelOrID(account store.TradingAccountRecord) string {
 	return account.TradingAccountID
 }
 
-// unifiedSnapshot 是统一权益公式本身（见 valueSnapshot），不检查余额新鲜度。
+// unifiedSnapshot 是统一权益公式本身（按资金设置筛受管资产、取价、求和），不检查余额新鲜度。
 func (s *Service) unifiedSnapshot(ctx context.Context, account store.TradingAccountRecord, snapshot store.TradingAccountSnapshot, prices execution.ReferencePriceSource) (store.TradingAccountSnapshot, error) {
 	settings, err := s.fundSettings(ctx, account)
 	if err != nil {
@@ -592,23 +624,19 @@ func (s *Service) unifiedSnapshotCore(
 		if err != nil {
 			return store.TradingAccountSnapshot{}, err
 		}
-		// 只有现货标的给持有的币估值：同名的合约标的有自己的报价，不能顶替现货价。
-		byAsset := make(map[string]store.InstrumentRecord)
-		for _, instrument := range instruments {
-			if exchange.RuleFor(instrument.MarketType).PositionFromBalance && strings.EqualFold(instrument.QuoteAsset, settlement) {
-				byAsset[strings.ToUpper(instrument.BaseAsset)] = instrument
-			}
-		}
+		// 资产卖哪个标的（也就是按哪个标的的报价估值）与执行器、清仓同一份口径：只有现货标的给持有的币估值，
+		// 同名的合约标的有自己的报价，不能顶替现货价。
+		index := exposure.Index(instruments, settlement)
 		inSession := execution.InSession(s.Exchanges, account.Exchange, s.now())
 		keys := make([]exchange.SymbolKey, 0, len(held))
 		for _, balance := range held {
-			if instrument, ok := byAsset[strings.ToUpper(balance.Asset)]; ok {
+			if instrument, ok := index.Spot(balance.Asset); ok {
 				keys = append(keys, exchange.NewSymbolKey(instrument.MarketType, instrument.ExchangeSymbol))
 			}
 		}
 		execution.PrefetchQuotes(ctx, prices, keys)
 		for _, balance := range held {
-			price, quoteTime, err := s.heldPrice(ctx, prices, account, byAsset, balance.Asset)
+			price, quoteTime, err := s.heldPrice(ctx, prices, account, index, balance.Asset)
 			if err != nil {
 				return store.TradingAccountSnapshot{}, err
 			}
@@ -643,10 +671,10 @@ func (s *Service) heldPrice(
 	ctx context.Context,
 	prices execution.ReferencePriceSource,
 	account store.TradingAccountRecord,
-	byAsset map[string]store.InstrumentRecord,
+	index exposure.Instruments,
 	asset string,
 ) (shared.Decimal, int64, error) {
-	instrument, found := byAsset[strings.ToUpper(asset)]
+	instrument, found := index.Spot(asset)
 	if !found {
 		return s.degradedPrice(ctx, account, asset, nil, execution.ValuationMissingInstrument,
 			fmt.Errorf("没有 %s/%s 现货标的", asset, account.SettlementAsset))
@@ -704,7 +732,7 @@ func (s *Service) degradedPrice(
 	if err != nil {
 		return shared.Zero(), 0, err
 	}
-	s.noteDegraded(ctx, account, asset, reason, value)
+	s.noteDegraded(ctx, account, asset, reason, value, cause)
 	return value.Price, 0, nil
 }
 
@@ -744,151 +772,64 @@ func (s *Service) stablecoinPrice(ctx context.Context, account store.TradingAcco
 	if err != nil {
 		return one
 	}
-	for _, instrument := range instruments {
-		if !exchange.RuleFor(instrument.MarketType).PositionFromBalance ||
-			!strings.EqualFold(instrument.BaseAsset, asset) || !strings.EqualFold(instrument.QuoteAsset, account.SettlementAsset) {
-			continue
-		}
-		if prices == nil {
-			adapter, adapterErr := s.Adapters.Adapter(account.TradingAccountID)
-			if adapterErr != nil {
-				return one
-			}
-			prices = adapter
-		}
-		quote, quoteErr := prices.GetReferencePrice(ctx, exchange.NewSymbolKey(instrument.MarketType, instrument.ExchangeSymbol))
-		if quoteErr != nil || quote.Price.Cmp(shared.Zero()) <= 0 || !s.sourceFresh(quote.UpdatedAt.UnixMilli()) {
+	// 稳定币折价读哪个标的与估值、清仓同一份口径。
+	instrument, found := exposure.Index(instruments, account.SettlementAsset).Spot(asset)
+	if !found {
+		return one
+	}
+	if prices == nil {
+		adapter, adapterErr := s.Adapters.Adapter(account.TradingAccountID)
+		if adapterErr != nil {
 			return one
 		}
-		return quote.Price
+		prices = adapter
 	}
-	return one
+	quote, quoteErr := prices.GetReferencePrice(ctx, exchange.NewSymbolKey(instrument.MarketType, instrument.ExchangeSymbol))
+	if quoteErr != nil || quote.Price.Cmp(shared.Zero()) <= 0 || !s.sourceFresh(quote.UpdatedAt.UnixMilli()) {
+		return one
+	}
+	return quote.Price
 }
 
-func (s *Service) sampleLogicalAccounts(ctx context.Context, spaceID, accountID string, sampled *store.TradingAccountSnapshot, basis sampledAccountBasis) error {
-	logicals, err := s.Store.ListLogicalAccounts(ctx, spaceID)
+// sampleLogicalAccount 把组合当前的受管权益写成这一分钟的净值点。算不出来（没有启用成员、成员未就绪或余额快照过期）
+// 时不写：净值曲线上宁可留空，也不写不完整的点。
+func (s *Service) sampleLogicalAccount(ctx context.Context, logical store.LogicalAccountRecord) error {
+	// 曲线是一条时间序列：输入不新鲜时这一分钟没有可信的权益，跳过不写，不往新桶里塞旧数。
+	valuation, memberIDs, err := s.logicalAccountEquity(ctx, logical, false)
+	if errors.Is(err, ErrLogicalEquityIncomplete) {
+		return nil
+	}
 	if err != nil {
-		return err
+		return fmt.Errorf("equity: logical account %s: %w", logical.LogicalAccountID, err)
 	}
-	// 单个组合账户失败不影响其他组合账户。
-	var sampleErrors []error
-	for _, logical := range logicals {
-		if err := s.sampleLogicalAccount(ctx, spaceID, accountID, logical, sampled, basis); err != nil {
-			sampleErrors = append(sampleErrors, fmt.Errorf("equity: logical account %s: %w", logical.LogicalAccountID, err))
-		}
-	}
-	return errors.Join(sampleErrors...)
-}
-
-func (s *Service) sampleLogicalAccount(
-	ctx context.Context,
-	spaceID string,
-	accountID string,
-	logical store.LogicalAccountRecord,
-	sampled *store.TradingAccountSnapshot,
-	basis sampledAccountBasis,
-) error {
-	// Disabled memberships are not executable and must not contribute
-	// capital to a logical account target conversion.
-	members, memberErr := s.Store.ListLogicalAccountMembers(ctx, spaceID, logical.LogicalAccountID, false)
-	if memberErr != nil {
-		return memberErr
-	}
-	contains := false
-	for _, member := range members {
-		if member.TradingAccountID == accountID {
-			contains = true
-			break
-		}
-	}
-	if !contains {
-		return nil
-	}
-	settings, settingsErr := s.Store.ResolveFundSettings(logical)
-	if settingsErr != nil {
-		return settingsErr
-	}
-	equity, available, used, unrealized := shared.Zero(), shared.Zero(), shared.Zero(), shared.Zero()
-	allPnl := true
-	logicalValid := true
-	var sourceTime int64
-	// Store ordering is priority/account ID, which is not the same as the
-	// account that produced this fresh sample. Prefer that member so its
-	// newest snapshot is used.
-	orderedMembers := append([]store.LogicalAccountMemberRecord(nil), members...)
-	for i := range orderedMembers {
-		if orderedMembers[i].TradingAccountID == accountID {
-			orderedMembers[0], orderedMembers[i] = orderedMembers[i], orderedMembers[0]
-			break
-		}
-	}
-	canReuseSampled := sampled != nil &&
-		basis.logicalAccountID == logical.LogicalAccountID &&
-		basis.fundSettingsJSON == logical.FundSettingsJSON
-	for _, member := range orderedMembers {
-		memberAccount, accountErr := s.Store.GetTradingAccountByID(ctx, member.TradingAccountID)
-		if accountErr != nil {
-			return accountErr
-		}
-		if memberAccount.Status != string(exchange.AccountStatusEnabled) || !memberAccount.Ready {
-			logicalValid = false
-			break
-		}
-		memberSnapshot := confirmedSnapshot(memberAccount)
-		if member.TradingAccountID == accountID && canReuseSampled {
-			memberSnapshot = *sampled
-		} else {
-			valued, valueErr := s.valueSnapshotWithBasis(ctx, memberAccount, memberSnapshot, logical.LogicalAccountID, settings)
-			if valueErr != nil {
-				return valueErr
-			}
-			memberSnapshot = valued
-		}
-		if !s.sourceFresh(memberSnapshot.ExchangeUpdatedAt) {
-			logicalValid = false
-			break
-		}
-		equity = equity.Add(decimal(memberSnapshot.Equity))
-		available = available.Add(decimal(memberSnapshot.AvailableFunds))
-		used = used.Add(decimal(memberSnapshot.UsedMargin))
-		unrealized = unrealized.Add(decimal(memberSnapshot.UnrealizedPnL))
-		if strings.TrimSpace(memberSnapshot.UnrealizedPnL) == "" {
-			allPnl = false
-		}
-		memberSourceTime := memberSnapshot.ExchangeUpdatedAt
-		if sourceTime == 0 || memberSourceTime < sourceTime {
-			sourceTime = memberSourceTime
-		}
-	}
-	if !logicalValid || sourceTime <= 0 {
-		return nil
-	}
-	equity = equity.Add(settings.MarginCoinValue())
 	var pnl *string
-	if allPnl {
-		value := unrealized.String()
+	if valuation.UnrealizedPnL != nil {
+		value := valuation.UnrealizedPnL.String()
 		pnl = &value
 	}
-	point := store.EquityPointRecord{SpaceID: spaceID, LogicalAccountID: logical.LogicalAccountID, BucketTime: MinuteBucket(s.now()), Equity: equity.String(), AvailableFunds: available.String(), UsedMargin: used.String(), UnrealizedPnL: pnl, SourceTime: sourceTime}
-	expectedMembers := sortedMemberIDs(members)
-	expectedFundSettings := logical.FundSettingsJSON
+	point := store.EquityPointRecord{
+		SpaceID: logical.SpaceID, LogicalAccountID: logical.LogicalAccountID, BucketTime: MinuteBucket(s.now()),
+		Equity: valuation.Equity.String(), AvailableFunds: valuation.AvailableFunds.String(),
+		UsedMargin: valuation.UsedMargin.String(), UnrealizedPnL: pnl, SourceTime: valuation.SourceTime,
+	}
 	return s.Store.Transaction(ctx, func(tx *store.Tx) error {
-		// 事务内快速复核启用成员与资金设置未在采样期间发生结构性变更，防止旧快照覆盖刚提交的变更后权益点。
-		currentLogical, getErr := tx.GetLogicalAccount(spaceID, logical.LogicalAccountID)
+		// 事务内复核启用成员与资金设置没在取价期间变过：变更自己已经把这一分钟桶刷成了变更后的权益，
+		// 旧口径的采样不能覆盖回去（同桶里现金流与权益必须对得上，否则净值会留下一个假跳变）。
+		currentLogical, getErr := tx.GetLogicalAccount(logical.SpaceID, logical.LogicalAccountID)
 		if getErr != nil {
 			if errors.Is(getErr, gorm.ErrRecordNotFound) {
 				return nil
 			}
 			return getErr
 		}
-		if currentLogical.FundSettingsJSON != expectedFundSettings {
+		if currentLogical.FundSettingsJSON != logical.FundSettingsJSON {
 			return nil
 		}
-		currentMembers, listErr := tx.ListLogicalAccountMembers(spaceID, logical.LogicalAccountID, false)
+		currentMembers, listErr := tx.ListLogicalAccountMembers(logical.SpaceID, logical.LogicalAccountID, false)
 		if listErr != nil {
 			return listErr
 		}
-		if !slices.Equal(sortedMemberIDs(currentMembers), expectedMembers) {
+		if !slices.Equal(sortedMemberIDs(currentMembers), memberIDs) {
 			return nil
 		}
 		return tx.UpsertLogicalAccountEquityPoint(point)

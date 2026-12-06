@@ -2,11 +2,9 @@
 package deployment
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
+
 	"github.com/mooyang-code/moox/modules/monitor/internal/domain"
 
 	adminpb "github.com/mooyang-code/moox/modules/admin/proto/admingen"
@@ -53,24 +51,10 @@ func responseError(info *commonpb.RetInfo) error {
 	return nil
 }
 
+// Snapshot 用 Monitor 自己内嵌的服务目录，不向 Admin 要目录：组件目录是编译进每个二进制的单一来源，
+// 两边逐字节比对只会让单个组件先升级时整次同步失败。内嵌目录里没有的组件照网关 Compile 的做法忽略。
 func (s *ClientSource) Snapshot(ctx context.Context) (Snapshot, error) {
-	var response adminpb.GetCatalogRsp
-	if err := s.invoke(ctx, "GetCatalog", &adminpb.GetCatalogReq{}, &response); err != nil {
-		return Snapshot{}, err
-	}
-	if err := responseError(response.GetRetInfo()); err != nil {
-		return Snapshot{}, err
-	}
-	raw := []byte(response.GetCatalogYaml())
-	hash := sha256.Sum256(raw)
-	if hex.EncodeToString(hash[:]) != response.GetSha256() {
-		return Snapshot{}, fmt.Errorf("SysDeploy component catalog hash mismatch")
-	}
-	localHash := sha256.Sum256(servicecatalog.EmbeddedYAML())
-	if hash != localHash {
-		return Snapshot{}, fmt.Errorf("SysDeploy catalog differs from this Monitor release")
-	}
-	catalog, err := servicecatalog.Decode(bytes.NewReader(raw))
+	catalog, err := servicecatalog.LoadEmbedded()
 	if err != nil {
 		return Snapshot{}, err
 	}

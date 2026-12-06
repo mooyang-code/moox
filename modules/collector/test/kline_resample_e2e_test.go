@@ -77,13 +77,13 @@ func e2eKeyText(key *storagepb.RowKey) string {
 	return fmt.Sprintf("%s|%s|%s|%s|%s|%s", key.GetSpaceId(), key.GetDatasetId(), ts.GetSubjectId(), ts.GetFrequency(), ts.GetDataTime(), ts.GetSeriesTag())
 }
 
-func (p *e2ePrimary) ReadRows(_ context.Context, keys []*storagepb.RowKey, _ []string, _ []string) ([]*storagepb.Row, error) {
+func (p *e2ePrimary) ReadRows(_ context.Context, keys []*storagepb.RowKey, _ []string) ([]*storagepb.Row, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	var out []*storagepb.Row
 	for _, key := range keys {
 		if row := p.rows[e2eKeyText(key)]; row != nil {
-			out = append(out, &storagepb.Row{Key: row.Key, Fields: row.Fields, Attributes: row.Attributes})
+			out = append(out, &storagepb.Row{Key: row.Key, Fields: row.Fields})
 		}
 	}
 	return out, nil

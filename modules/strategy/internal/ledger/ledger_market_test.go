@@ -273,3 +273,17 @@ func TestEmptyZeroEquityLedgerIsNotBankrupt(t *testing.T) {
 		t.Fatalf("空账户不是爆仓：%+v", outcome)
 	}
 }
+
+// G20：手续费与滑点很高时，迭代扣费后的权益会算成负数。负权益不能乘上目标权重开出反向持仓
+// （下一根必然判为爆仓，中间这一期的方向却是反的）：按空仓处理。
+func TestLedgerNegativeAdjustedEquityOpensNothing(t *testing.T) {
+	// 永续单边费率 2.0（20000 基点）：目标名义价值 100 时费用 200，扣完权益是 −100。
+	ledger := NewLedger(100, 0, 20000, 3)
+	outcome := ledger.Step(Step{OK: true, Prices: map[string]float64{swapA: 10}, Targets: map[string]float64{swapA: 1}})
+	if position, held := ledger.Positions[swapA]; held {
+		t.Fatalf("扣费后权益为负时不应开仓：数量 %f", position.Quantity)
+	}
+	near(t, "成交额", outcome.Traded, 0)
+	near(t, "手续费", outcome.Fee, 0)
+	near(t, "现金不变", ledger.Cash, 100)
+}

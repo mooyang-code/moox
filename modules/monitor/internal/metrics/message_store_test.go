@@ -9,37 +9,33 @@ import (
 
 	"github.com/mooyang-code/moox/modules/monitor/internal/store"
 	"github.com/mooyang-code/moox/modules/monitor/schema"
-	"github.com/mooyang-code/moox/packages/events/eventpb"
 	metricspb "github.com/mooyang-code/moox/packages/metricspb"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
 
 func TestMetricMessageStoreNilGuards(t *testing.T) {
 	var store *MetricMessageStore
-	_, err := store.CommitIngest(context.Background(), &eventpb.EventMessage{EventId: "m"}, &metricspb.MetricReport{}, nil)
+	err := store.CommitIngest(context.Background(), time.Now(), &metricspb.MetricReport{}, nil)
 	require.Error(t, err)
 
 	empty := NewMetricMessageStore(nil)
 	require.NotNil(t, empty)
-	_, err = empty.CommitIngest(context.Background(), nil, nil, nil)
+	err = empty.CommitIngest(context.Background(), time.Now(), nil, nil)
 	require.Error(t, err)
-	_, err = empty.CommitIngest(context.Background(), &eventpb.EventMessage{}, &metricspb.MetricReport{}, nil)
+	err = empty.CommitIngest(context.Background(), time.Now(), &metricspb.MetricReport{}, nil)
 	require.Error(t, err)
-	assert.Equal(t, empty.DedupeRetention.Hours(), float64(7*24))
 }
 
 func TestMonotonicMetricRecognizesCanonicalModuleNames(t *testing.T) {
 	for _, name := range []string{
-		"moox_factor_last_success_timestamp_seconds",
-		"moox_trade_metrics_errors_total",
-		"moox_archive_metrics_last_error_timestamp_seconds",
+		"moox_factor_dataset_last_success_timestamp_seconds",
+		"moox_archive_report_last_error_timestamp_seconds",
 		ViewOutputLatestMetric,
 	} {
 		require.True(t, monotonicMetric(name), name)
 	}
-	require.False(t, monotonicMetric("moox_factor_runs_total"))
+	require.False(t, monotonicMetric("moox_factor_dataset_runs_total"))
 	require.False(t, monotonicMetric("moox_monitor_business_watermark_timestamp_seconds"))
 	require.False(t, monotonicMetric("moox_strategy_input_watermark_timestamp_seconds"))
 }
@@ -54,12 +50,12 @@ func TestMetricMessageStoreViewDatasetTimestampsIgnoreOutOfOrderSnapshot(t *test
 	report := &metricspb.MetricReport{ServiceName: "storage", InstanceId: "storage@node-a", BootId: "boot-a"}
 	for index, name := range []string{ViewOutputLatestMetric} {
 		seriesID := fmt.Sprintf("kline-series-%d", index)
-		_, err := r.CommitIngest(context.Background(), &eventpb.EventMessage{EventId: fmt.Sprintf("new-%d", index)}, report, []Sample{{
+		err := r.CommitIngest(context.Background(), time.Now(), report, []Sample{{
 			SeriesID: seriesID, ServiceName: report.ServiceName, InstanceID: report.InstanceId, MetricName: name,
 			MetricType: "gauge", Value: 200, ObservedAt: newer, MessageID: fmt.Sprintf("new-%d", index),
 		}})
 		require.NoError(t, err)
-		_, err = r.CommitIngest(context.Background(), &eventpb.EventMessage{EventId: fmt.Sprintf("old-%d", index)}, report, []Sample{{
+		err = r.CommitIngest(context.Background(), time.Now(), report, []Sample{{
 			SeriesID: seriesID, ServiceName: report.ServiceName, InstanceID: report.InstanceId, MetricName: name,
 			MetricType: "gauge", Value: 100, ObservedAt: newer.Add(time.Second), MessageID: fmt.Sprintf("old-%d", index),
 		}})
@@ -169,11 +165,11 @@ func TestMetricMessageStoreCommitsLargeReportInBatches(t *testing.T) {
 		}
 		return out
 	}
-	_, err = r.CommitIngest(context.Background(), &eventpb.EventMessage{EventId: "m1"}, report, samples("m1", at, 50))
+	err = r.CommitIngest(context.Background(), time.Now(), report, samples("m1", at, 50))
 	require.NoError(t, err)
 	// A newer report with smaller values: plain gauges follow it, monotonic
 	// watermarks keep their committed value.
-	_, err = r.CommitIngest(context.Background(), &eventpb.EventMessage{EventId: "m2"}, report, samples("m2", at.Add(time.Second), 40))
+	err = r.CommitIngest(context.Background(), time.Now(), report, samples("m2", at.Add(time.Second), 40))
 	require.NoError(t, err)
 
 	var seriesCount, latestCount int64
@@ -203,14 +199,14 @@ func TestMetricMessageStorePrunesRetiredSeriesAndReporters(t *testing.T) {
 		id string
 		at time.Time
 	}{{"retired", now.Add(-RetiredSeriesAfter - time.Minute)}, {"live", now.Add(-time.Minute)}} {
-		_, err := r.CommitIngest(context.Background(), &eventpb.EventMessage{EventId: item.id}, report, []Sample{{
+		err := r.CommitIngest(context.Background(), time.Now(), report, []Sample{{
 			SeriesID: item.id, ServiceName: report.ServiceName, InstanceID: report.InstanceId,
 			MetricName: "g", MetricType: "gauge", Value: 1, ObservedAt: item.at, MessageID: item.id,
 		}})
 		require.NoError(t, err)
 	}
 	retiredReport := &metricspb.MetricReport{ServiceName: "renamed-service", InstanceId: "renamed-service@a", BootId: "b"}
-	_, err = r.CommitIngest(context.Background(), &eventpb.EventMessage{EventId: "renamed"}, retiredReport, nil)
+	err = r.CommitIngest(context.Background(), time.Now(), retiredReport, nil)
 	require.NoError(t, err)
 	require.NoError(t, r.db.Model(&MetricService{}).Where("c_service_name = ?", retiredReport.ServiceName).
 		Update("c_last_seen_at", now.Add(-RetiredSeriesAfter-time.Minute).UnixMilli()).Error)

@@ -6,12 +6,6 @@
 说明里写“默认只预览，--yes 才执行”的是破坏性命令：不带 `--yes` 只输出将要发出的请求，把预览给用户确认后再加 `--yes`。
 用法速查与场景见 [`modules.md`](modules.md)，管理台页面到命令的对照见 [`api-recipes.md`](api-recipes.md)。
 
-## activity：系统动态（采集标的变更、计划生效、登录等）
-
-| 命令 | 说明 |
-| --- | --- |
-| `activity list` | 查看系统动态（如采集标的变更），按时间倒序 |
-
 ## archive：数据归档：任务、运行与分区（调用 ArchiveMgr）
 
 | 命令 | 说明 |
@@ -31,13 +25,10 @@
 | `archive tasks run` | 整段重读线上保留期内的全部数据（之后每分钟的跟随分段读完，数据量大时要几个小时） |
 | `archive tasks update` | 启停归档任务 |
 
-## collector：采集：任务、运行状态、补采与合成、标的、采集方式、云函数、云账号与代码包
+## collector：采集：任务、运行状态、补采与合成、标的、采集方式、云函数与代码包
 
 | 命令 | 说明 |
 | --- | --- |
-| `collector account delete` | 删除云账号登记（默认只预览，--yes 才执行；还被 scf_plan 引用、还有代码包或名下还有函数时拒绝。旧账号下建的函数 collector function delete 删不到，要用 collector function inspect 查出来再到腾讯云控制台手工删） |
-| `collector account list` | 列出云账号（不含密钥明文） |
-| `collector account regions` | 列出腾讯云函数可用的地域 |
 | `collector data-type list` | 列出采集数据类型及其频率与输出字段 |
 | `collector delist register` | 手工登记标的下架，补漏报或演练（会发布“标的即将下架”事件，Trade 随即禁止买入，到 T−24h 自动卖出策略持有的仓位；默认只预览，--yes 前向用户确认标的和下架时间；演练用 --paper-only） |
 | `collector fetch-plan pause` | 暂停空间的采集：停用全部 SCF 定时器，并停止采集计划对账与补采（默认只预览，--yes 才执行） |
@@ -90,11 +81,11 @@
 
 | 命令 | 说明 |
 | --- | --- |
-| `config edit` | 在本机打开配置页，查看并修改两份配置 |
 | `config encrypt` | 把明文保存的 moox.secrets.toml 加密保存 |
 | `config get` | 读取 moox.toml 或 moox.secrets.toml 里的配置（--file 指定哪一份，密钥类默认打码） |
 | `config init` | 在本机打开一次性表单，填写部署信息，生成 moox.toml 与 moox.secrets.toml |
 | `config set` | 修改 moox.toml 或 moox.secrets.toml 里一个已有的单值配置（默认只预览） |
+| `config unset` | 删掉 moox.toml 或 moox.secrets.toml 里若干已有的单值配置（默认只预览） |
 
 ## data：量化数据读写工具
 
@@ -102,7 +93,7 @@
 | --- | --- |
 | `data kline get` | 获取 K 线数据 |
 | `data records search` | 检索记录型数据集（Bleve 索引）的数据 |
-| `data rows count` | 按数据集统计查询索引里的时序行数（selectors 与时间范围写在 --data 里） |
+| `data rows count` | 按标的统计主库里时间范围内已有的时序行数（同一时间点多个序列只计一次，一次至多 2000 个标的） |
 | `data rows export` | 导出 Dataset 行为 JSON |
 | `data view query` | 按数据集查询时序行（读它的查询索引；管理台看采集结果、因子结果用的接口；selectors、过滤与排序写在 --data 或对应参数里） |
 | `data view state` | 查看数据集查询索引（View）的状态：活动索引、代次、已建列、覆盖范围与跟随变更日志的进度 |
@@ -148,7 +139,7 @@
 | `factor recalc list` | 列出补算作业 |
 | `factor recalc show` | 查看一个补算作业 |
 | `factor recalc submit` | 提交历史补算（时间左闭右开；不给 --job-id 时自动生成；--avoid 必填，避开正在运行的策略收线时刻） |
-| `factor show` | 查看一个因子定义 |
+| `factor show` | 查看一个因子定义（含各空间计算任务对它的引用） |
 | `factor status` | 因子运行状态（各任务的预热、排队、暂停与计算前检查；单个任务的检查看 factor task status） |
 | `factor task apply` | 按因子任务文件新建因子定义、任务与成员（只建不改；线上已有且内容不同时逐项列出差异，一项都不写） |
 | `factor task create` | 创建计算任务（源数据集 + 频率 → 结果数据集）；批量配置优先写成因子任务文件后用 factor task apply |
@@ -265,7 +256,7 @@
 
 | 命令 | 说明 |
 | --- | --- |
-| `setup backup` | 把全部非系统密钥与告警渠道加密备份到 moox.toml 同目录的 moox.backup |
+| `setup backup` | 把全部密钥与告警渠道加密备份到 moox.toml 同目录的 moox.backup |
 | `setup deploy` | 把一台主机部署成 moox.toml 描述的样子：放二进制、渲染配置、按顺序重启有变化的组件，等它们就绪 |
 | `setup firewall` | 初始化所有目标主机的腾讯云防火墙端口（默认只预览，--yes 才执行） |
 | `setup hosts` | 列出可选的部署主机（不输出密码） |
@@ -275,8 +266,8 @@
 | `setup operator` | 准备这台电脑的操作身份：生成 moox-cli 的签名私钥；--register 把公钥登记到已经装好的控制机 |
 | `setup package-components` | 按服务目录把编译好的 Linux 二进制打成每个组件一个包（发布脚本用） |
 | `setup restart` | 重启一个组件（systemctl --user restart；已被停用的组件会被拉起但不恢复开机自启，要恢复用 start-component）（默认只预览） |
-| `setup start` | 启动一个空间：启用采集任务，导入默认因子任务，创建默认示例策略；部署了 Trade 时 crypto、A 股、港股、美股的示例挂默认模拟组合并直接按目标下单 |
 | `setup start-component` | 恢复一个被停掉的组件并开机自启（systemctl --user enable --now）（默认只预览） |
+| `setup start-space` | 启动一个空间：启用采集任务，导入默认因子任务，创建默认示例策略；部署了 Trade 时 crypto、A 股、港股、美股的示例挂默认模拟组合并直接按目标下单 |
 | `setup status` | 只读查看各主机的部署状态：version.json 里的版本，以及每个组件的用户服务是否在运行 |
 | `setup stop` | 临时停掉一个组件并不再开机自启（systemctl --user disable --now）；不改登记，下次部署按 moox.toml 的声明重新拉起，长期停用写进 [deployments_disabled]（默认只预览） |
 | `setup trust-browser` | 检查并安装管理台浏览器证书信任 |
@@ -314,7 +305,7 @@
 | `strategy instance delete` | 删除已停用的策略实例，连同绑定到它的因子任务和结果数据集（默认只预览，--yes 才执行） |
 | `strategy instance disable` | 停用策略实例；对已停用的实例再执行一次会重新通知 Trade 关闭最近一次挂账户的会话（默认只预览，--yes 才执行） |
 | `strategy instance enable` | 启用策略实例（挂了账户的实例启用后先试运行：目标只记为影子目标、不下单，确认实盘后才下单；默认只预览，--yes 才执行） |
-| `strategy instance list` | 列出策略实例（--space-id 过滤空间，默认 crypto） |
+| `strategy instance list` | 列出一个空间的策略实例 |
 | `strategy instance show` | 查看一个策略实例 |
 | `strategy instance update` | 修改停用中的策略实例绑定的策略定义与账户（因子任务创建时写定，不能改） |
 | `strategy list` | 列出策略定义 |
@@ -364,7 +355,6 @@
 | `trade digest list` | 列出当前空间的资产日报计划 |
 | `trade digest trigger` | 立即试发一条资产日报（不修改当日定时发送标记） |
 | `trade digest upsert` | 新建或整条覆盖更新资产日报计划（需显式指定 --enabled 与 --redact-amount；默认只预览，--yes 才执行） |
-| `trade equity` | 查询权益曲线（跨度超过 2 天按 15 分钟、超过 30 天按小时降采样，最多 3000 点） |
 | `trade exposure` | 查询某环境或标签下跨组合的净敞口与集中度占比 |
 | `trade fills` | 列出成交 |
 | `trade holders` | 列出策略持有某个标的的执行账户（跨空间，全局；零头和模拟盘有标记） |

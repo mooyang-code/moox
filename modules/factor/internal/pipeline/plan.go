@@ -63,8 +63,9 @@ func BuildLivePlan(clock periodclock.Clock, input LiveInput) (Plan, error) {
 	}, nil
 }
 
-// planLookback 返回一次计算要备的回看根数：成员回看的最大值（固定成员按自己的参数）。本次快照给了参数的成员
-// 按定义的最坏情况：可变成员本来如此；试算把请求参数作为快照传给固定成员，参数可能比成员自己的长。
+// planLookback 返回一次计算要备的回看根数：成员回看的最大值（固定成员按自己的参数）。读取窗口、计算网格与内存估算都按它。
+// 本次快照（Plan.Params）给了参数的成员按定义的最坏情况：实时与补算只给可变成员快照，可变成员本来如此；试算把请求参数
+// 作为快照传给固定成员，参数可能比成员自己的长。
 func planLookback(members []domain.MemberDef, params map[string]domain.ParamSnapshot) int {
 	n := 1
 	for _, member := range members {

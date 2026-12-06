@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/trade/internal/application/portfolioscope"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
 	"github.com/mooyang-code/moox/packages/perfmetrics"
@@ -99,21 +100,6 @@ func (s *Service) GetPerformance(ctx context.Context, q Query) (Result, error) {
 		return Result{}, ErrServiceConfig
 	}
 	spaceID := strings.TrimSpace(q.SpaceID)
-	logicalID := strings.TrimSpace(q.LogicalAccountID)
-	tagID := strings.TrimSpace(q.TagID)
-	envScope := strings.ToUpper(strings.TrimSpace(q.Environment))
-	if spaceID == "" {
-		return Result{}, fmt.Errorf("%w: space_id 不能为空", store.ErrInvalidRecord)
-	}
-	scopes := 0
-	for _, v := range []string{logicalID, tagID, envScope} {
-		if v != "" {
-			scopes++
-		}
-	}
-	if scopes != 1 {
-		return Result{}, fmt.Errorf("%w: logical_account_id、tag_id 与 environment 必须三选一", store.ErrInvalidRecord)
-	}
 	if q.StartTime < 0 || q.EndTime < 0 {
 		return Result{}, fmt.Errorf("%w: 时间范围不能为负", store.ErrInvalidRecord)
 	}
@@ -125,79 +111,20 @@ func (s *Service) GetPerformance(ctx context.Context, q Query) (Result, error) {
 	}
 
 	ro := s.Store.ReadOnly()
-	var (
-		memberIDs       []string
-		settlementAsset string
-		environment     string
-	)
-
-	switch {
-	case envScope != "":
-		ids, asset, err := environmentMembers(ctx, ro, spaceID, envScope, q.SettlementAsset)
-		if err != nil {
-			return Result{}, err
-		}
-		memberIDs, settlementAsset, environment = ids, asset, envScope
-	case logicalID != "":
-		logical, err := ro.GetLogicalAccount(ctx, spaceID, logicalID)
-		if err != nil {
-			return Result{}, err
-		}
-		settlementAsset = logical.SettlementAsset
-		environment = logical.Environment
-		memberIDs = []string{logicalID}
-	default:
-		if _, err := ro.GetPortfolioTag(ctx, spaceID, tagID); err != nil {
-			return Result{}, err
-		}
-		ids, err := ro.ListPortfolioTagMembers(ctx, spaceID, tagID)
-		if err != nil {
-			return Result{}, err
-		}
-		memberIDs = ids
-		if len(memberIDs) > 0 {
-			first, err := ro.GetLogicalAccount(ctx, spaceID, memberIDs[0])
-			if err != nil {
-				return Result{}, err
-			}
-			settlementAsset = first.SettlementAsset
-			environment = first.Environment
-		}
-	}
-
-	return s.EvaluateAccounts(ctx, spaceID, memberIDs, environment, settlementAsset, q.StartTime, q.EndTime, q.BTCDenominated)
-}
-
-// environmentMembers 列出某个环境里结算币为 settlementAsset 的全部组合；settlementAsset 为空且环境里只有一种结算币时取那一种。
-func environmentMembers(ctx context.Context, ro *store.Store, spaceID, environment, settlementAsset string) ([]string, string, error) {
-	all, err := ro.ListLogicalAccounts(ctx, spaceID)
+	// 范围解析与跨组合敞口、现金流同一处（见 portfolioscope.Resolve）。
+	scope, err := portfolioscope.Resolve(ctx, ro, portfolioscope.Query{
+		SpaceID: q.SpaceID, LogicalAccountID: q.LogicalAccountID, TagID: q.TagID,
+		Environment: q.Environment, SettlementAsset: q.SettlementAsset,
+		Accepts: []portfolioscope.Kind{portfolioscope.KindLogical, portfolioscope.KindTag, portfolioscope.KindEnvironment},
+	})
 	if err != nil {
-		return nil, "", err
+		return Result{}, err
 	}
-	byAsset := make(map[string][]string)
-	for _, la := range all {
-		if !strings.EqualFold(la.Environment, environment) {
-			continue
-		}
-		asset := strings.ToUpper(strings.TrimSpace(la.SettlementAsset))
-		byAsset[asset] = append(byAsset[asset], la.LogicalAccountID)
-	}
-	asset := strings.ToUpper(strings.TrimSpace(settlementAsset))
-	if asset == "" {
-		switch len(byAsset) {
-		case 0:
-			return nil, "", nil
-		case 1:
-			for only := range byAsset {
-				asset = only
-			}
-		default:
-			return nil, "", fmt.Errorf("%w: 这个环境里有多种结算币，请指定 settlement_asset", store.ErrInvalidRecord)
-		}
-	}
-	ids := byAsset[asset]
-	slices.Sort(ids)
-	return ids, asset, nil
+
+	return s.EvaluateAccounts(
+		ctx, spaceID, scope.IDs, scope.Environment, scope.SettlementAsset,
+		q.StartTime, q.EndTime, q.BTCDenominated,
+	)
 }
 
 // EvaluateAccounts 对同环境、同结算币的一组组合账户计算聚合净值曲线、多周期收益、日频指标与当前回撤，

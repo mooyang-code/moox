@@ -3,7 +3,6 @@ package cloud
 import (
 	"context"
 	"errors"
-	"maps"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -72,15 +71,13 @@ func TestEnsureCreatesMissingFunctionAndIsIdempotent(t *testing.T) {
 	require.Empty(t, writes, "云上已经和期望一致，第二次调用不能有写请求")
 }
 
-// 接管同名旧函数：代码包、环境、超时、VPC 都和期望不同，还带着旧部署的创建预留号。
-// 先换代码、后写包 ID，环境以云上为底合并（人工加的键保留，预留号与废弃键删掉），定时器最后设。
+// 接管同名旧函数：代码包、环境、超时、VPC 都和期望不同。
+// 先换代码、后写包 ID，环境以云上为底合并（人工加的键保留），定时器最后设。
 func TestEnsureTakesOverSameNameFunctionWithDifferentPackageAndEnvironment(t *testing.T) {
 	ctx := context.Background()
 	fake := newBaselineSCF()
 	fake.PendingReads = 1
 	old := timerEnvironment(`{"v":1,"plan":"old-deploy"}`, "hash-old", "7", "scf-key-0")
-	old["MOOX_CREATE_RESERVATION_ID"] = "old-reservation"
-	old["MOOX_MARKET_FETCH_DNS_HASH"] = "retired"
 	old["OPERATOR_EXTRA"] = "kept"
 	seedTimerFunction(fake, "Active", "moox-collector_v0", old, &tencentscf.TimerTriggerInfo{Name: timerTriggerName, Type: "timer", Cron: "0 * * * * * *", Enabled: true, AvailableStatus: "Available", Qualifier: timerTriggerQualifier, Message: timerTriggerMessage})
 	fake.Mutate(baselineRef, func(function *baselineFunction) {
@@ -101,8 +98,6 @@ func TestEnsureTakesOverSameNameFunctionWithDifferentPackageAndEnvironment(t *te
 	require.Equal(t, "packages/collector-v2.zip", function.Code.COSObject)
 	require.Equal(t, "hash-final", function.Environment["MOOX_MARKET_FETCH_ASSIGNMENT_HASH"])
 	require.Equal(t, "kept", function.Environment["OPERATOR_EXTRA"])
-	require.NotContains(t, function.Environment, "MOOX_CREATE_RESERVATION_ID")
-	require.NotContains(t, function.Environment, "MOOX_MARKET_FETCH_DNS_HASH")
 	require.Equal(t, int64(60), function.Timeout)
 	require.Equal(t, int64(64), function.MemorySize)
 	require.Equal(t, int64(1), function.MaxInstanceConcurrency)
@@ -279,7 +274,7 @@ func TestSetTimerRefusesToEnableFunctionOnOutdatedPackage(t *testing.T) {
 	timer := functionState(t, fake, baselineRef).Timer
 	require.False(t, timer.Enabled)
 	require.Equal(t, DisabledTimerCron, timer.Cron)
-	require.ErrorIs(t, functions.SetTimer(ctx, FunctionRef{AccountID: baselineAccount, Region: "ap-singapore", Namespace: "moox-collector", Name: "absent"}, Timer{}, ""), ErrFunctionNotFound)
+	require.ErrorIs(t, functions.SetTimer(ctx, FunctionRef{Region: "ap-singapore", Namespace: "moox-collector", Name: "absent"}, Timer{}, ""), ErrFunctionNotFound)
 }
 
 // 配额超限单独成为 ErrQuota，不重试；限频（RequestLimitExceeded）不算配额。
@@ -424,8 +419,6 @@ func TestDescribeStripsSecretsAndReadsTimer(t *testing.T) {
 		function.Info.Environment["LEGACY_DB_PASSWORD"] = "p"
 		function.Info.Environment["LEGACY_CLIENT_SECRET"] = "s"
 		function.Info.Environment["LEGACY_CREDENTIALS"] = "c"
-		// Storage 鉴权删除前注入的写入密钥：_JSON 结尾，靠名单而不是后缀认出来。
-		function.Info.Environment["MOOX_STORAGE_PRIMARY_AUTH_APP_KEYS_JSON"] = `{"scf":"k"}`
 		function.ReservedMem = 320
 	})
 	client := newScriptedSCF(fake)
@@ -437,7 +430,7 @@ func TestDescribeStripsSecretsAndReadsTimer(t *testing.T) {
 	require.Equal(t, baselineOldPackage, state.PackageID)
 	require.Equal(t, "hash-final", state.Environment["MOOX_MARKET_FETCH_ASSIGNMENT_HASH"])
 	require.Equal(t, "scf-key-2", state.Environment["MOOX_CALLER_KEY_ID"])
-	for _, key := range []string{"MOOX_CALLER_KEY", "OPERATOR_API_TOKEN", "LEGACY_DB_PASSWORD", "LEGACY_CLIENT_SECRET", "LEGACY_CREDENTIALS", "MOOX_STORAGE_PRIMARY_AUTH_APP_KEYS_JSON"} {
+	for _, key := range []string{"MOOX_CALLER_KEY", "OPERATOR_API_TOKEN", "LEGACY_DB_PASSWORD", "LEGACY_CLIENT_SECRET", "LEGACY_CREDENTIALS"} {
 		require.NotContains(t, state.Environment, key)
 	}
 	require.Equal(t, &AsyncRetryState{RetryNum: 0, MsgTTL: 60}, state.AsyncRetry)
@@ -452,7 +445,7 @@ func TestDescribeStripsSecretsAndReadsTimer(t *testing.T) {
 	require.Nil(t, code.Timer)
 	require.Equal(t, reads, client.Count("GetTimerTrigger"), "DescribeCode 只调 GetFunction")
 
-	missing, err := functions.Describe(ctx, FunctionRef{AccountID: baselineAccount, Region: "ap-singapore", Namespace: "moox-collector", Name: "absent"})
+	missing, err := functions.Describe(ctx, FunctionRef{Region: "ap-singapore", Namespace: "moox-collector", Name: "absent"})
 	require.NoError(t, err)
 	require.False(t, missing.Exists)
 }
@@ -476,11 +469,11 @@ func TestListCoversShardNamespacesAndUnplannedFunctionsCanBeStoppedWithoutDeleti
 		fake.Seed(ref, &baselineFunction{Info: tencentscf.FunctionInfo{Status: "Active", Environment: env}, Timer: enabledTimer("0 * * * * * *")})
 	}
 	functions := newTestFunctions(t, fake)
-	refs, err := functions.List(ctx, baselineAccount, "ap-singapore", "moox-fetch-plan-crypto-")
+	refs, err := functions.List(ctx, "ap-singapore", "moox-fetch-plan-crypto-")
 	require.NoError(t, err)
 	require.Equal(t, []FunctionRef{
-		{AccountID: baselineAccount, Region: "ap-singapore", Namespace: "moox-collector", Name: "moox-fetch-plan-crypto-crypto-singapore-007"},
-		{AccountID: baselineAccount, Region: "ap-singapore", Namespace: "moox-collector-2", Name: "moox-fetch-plan-crypto-crypto-singapore-130"},
+		{Region: "ap-singapore", Namespace: "moox-collector", Name: "moox-fetch-plan-crypto-crypto-singapore-007"},
+		{Region: "ap-singapore", Namespace: "moox-collector-2", Name: "moox-fetch-plan-crypto-crypto-singapore-130"},
 	}, refs)
 	for _, ref := range refs {
 		require.NoError(t, functions.SetTimer(ctx, ref, Timer{}, ""))
@@ -717,30 +710,11 @@ func TestOnlyFunctionAndNamespaceLimitsAreQuota(t *testing.T) {
 	require.Equal(t, 1, client.Count("PutReservedConcurrencyConfig"), "配额超限不重试")
 }
 
-// 接管的旧函数还带着 Storage 鉴权删除前注入的 Storage 写入密钥：只差这一项也算不一致，写一次把它删掉，其余键保留。
-func TestEnsureRemovesRetiredStorageAuthKey(t *testing.T) {
+// 云上只有环境里的一项不同：Ensure 写一次改好，之后不再写；环境单独变化时改配置只带环境与超时。
+func TestEnsureEnvironmentOnlyUpdate(t *testing.T) {
 	ctx := context.Background()
 	fake := newBaselineSCF()
-	environment := timerEnvironment(`{"v":1,"plan":"final"}`, "hash-final", "42", "scf-key-2")
-	desired := maps.Clone(environment)
-	environment["MOOX_STORAGE_PRIMARY_AUTH_APP_KEYS_JSON"] = `{"moox-collector":"retired"}`
-	environment["OPERATOR_EXTRA"] = "kept"
-	require.False(t, environmentMatches(environment, desired), "带着旧的 Storage 写入密钥不算一致")
-	seedTimerFunction(fake, "Active", baselineOldPackage, environment, enabledTimer("5 * * * * * *"))
-	functions := newTestFunctions(t, fake)
-	require.NoError(t, functions.Ensure(ctx, finalSpec("v1")))
-	function := functionState(t, fake, baselineRef)
-	require.NotContains(t, function.Environment, "MOOX_STORAGE_PRIMARY_AUTH_APP_KEYS_JSON")
-	require.Equal(t, "kept", function.Environment["OPERATOR_EXTRA"])
-	require.True(t, environmentMatches(function.Environment, desired))
-}
-
-// 云上只剩废弃键（旧的创建预留号）不同：Ensure 写一次把它删掉，之后不再写；环境单独变化时改配置只带环境与超时。
-func TestEnsureRemovesStaleKeysWithEnvironmentOnlyUpdate(t *testing.T) {
-	ctx := context.Background()
-	fake := newBaselineSCF()
-	environment := timerEnvironment(`{"v":1,"plan":"final"}`, "hash-final", "42", "scf-key-2")
-	environment["MOOX_CREATE_RESERVATION_ID"] = "old-reservation"
+	environment := timerEnvironment(`{"v":1,"plan":"final"}`, "hash-old", "42", "scf-key-2")
 	seedTimerFunction(fake, "Active", baselineOldPackage, environment, enabledTimer("5 * * * * * *"))
 	client := newScriptedSCF(fake)
 	functions := newTestFunctions(t, client)
@@ -753,7 +727,7 @@ func TestEnsureRemovesStaleKeysWithEnvironmentOnlyUpdate(t *testing.T) {
 	require.Empty(t, request.PublicNetStatus)
 	require.Empty(t, request.VpcID)
 	require.False(t, request.DisableNativeLogs)
-	require.NotContains(t, functionState(t, fake, baselineRef).Environment, "MOOX_CREATE_RESERVATION_ID")
+	require.Equal(t, "hash-final", functionState(t, fake, baselineRef).Environment["MOOX_MARKET_FETCH_ASSIGNMENT_HASH"])
 
 	fake.ResetWrites()
 	require.NoError(t, functions.Ensure(ctx, finalSpec("v1")))

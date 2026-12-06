@@ -10,8 +10,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/admin/internal/service/keys"
-	secretdao "github.com/mooyang-code/moox/modules/admin/internal/service/secret/dao"
-	secretmodel "github.com/mooyang-code/moox/modules/admin/internal/service/secret/model"
+	sshmodel "github.com/mooyang-code/moox/modules/admin/internal/service/ssh/model"
 	pb "github.com/mooyang-code/moox/modules/admin/proto/admingen"
 	"github.com/mooyang-code/moox/packages/servicecatalog"
 	"gorm.io/gorm"
@@ -19,6 +18,9 @@ import (
 )
 
 var ErrInvalidTopology = errors.New("invalid host topology")
+
+// errMissingEncryptionKey 没有配置主密钥却要写主机 SSH 凭据。
+var errMissingEncryptionKey = errors.New("没有配置 Admin 主密钥，不能加密主机 SSH 凭据")
 
 // TopologyDAO is shared by the live API and offline bootstrap/recovery commands.
 // It never creates schema or seeds deployments during Admin startup.
@@ -51,7 +53,7 @@ func (d *TopologyDAO) WithEncryptionKey(key string) *TopologyDAO {
 	trimmed := strings.TrimSpace(key)
 	d.encryptionKey = func() (string, error) {
 		if trimmed == "" {
-			return "", secretdao.ErrMissingEncryptionKey
+			return "", errMissingEncryptionKey
 		}
 		return trimmed, nil
 	}
@@ -130,7 +132,7 @@ func (d *TopologyDAO) mutate(ctx context.Context, fn func(*gorm.DB) error) error
 }
 
 // ReplaceTopology 用 moox.toml 的整份 SyncTopologyReq 覆盖登记（在线 SyncTopology RPC 与离线 bootstrap 共用）：
-// 主机与部署的启停状态都取自声明；声明里没有的部署与主机删除（连同部署与控制台 SSH 凭据）；
+// 主机与部署的启停状态、SSH 端口用户与凭据都取自声明；声明里没有的部署与主机删除（SSH 凭据是主机行的列，随行删除）；
 // 签名公钥与 SSH 指纹不是声明的内容，保留库里的值。返回连接信息变了或被删除的主机，调用方据此关掉它们的控制台会话。
 func (d *TopologyDAO) ReplaceTopology(ctx context.Context, req *pb.SyncTopologyReq) ([]string, error) {
 	specs := req.GetHosts()
@@ -194,12 +196,13 @@ func (d *TopologyDAO) ReplaceTopology(ctx context.Context, req *pb.SyncTopologyR
 				touched = append(touched, host.HostID)
 			}
 			host.UpdatedAt = now
-			if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "c_host_id"}}, DoUpdates: clause.AssignmentColumns([]string{
-				"c_label", "c_address", "c_private_address", "c_region", "c_status", "c_reachability", "c_external_entry", "c_description", "c_ssh_port", "c_ssh_user", "c_mtime",
-			})}).Create(&host).Error; err != nil {
+			// 拓扑校验通过之后才加密凭据：拓扑非法时不取主密钥。
+			if host.SSHCredential, err = d.sealSSHCredential(specByHost[host.HostID]); err != nil {
 				return err
 			}
-			if err := d.writeSSHCredential(tx, specByHost[host.HostID]); err != nil {
+			if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "c_host_id"}}, DoUpdates: clause.AssignmentColumns([]string{
+				"c_label", "c_address", "c_private_address", "c_region", "c_status", "c_reachability", "c_external_entry", "c_description", "c_ssh_port", "c_ssh_user", "c_ssh_credential", "c_mtime",
+			})}).Create(&host).Error; err != nil {
 				return err
 			}
 			var componentIDs []string
@@ -295,25 +298,22 @@ func (d *TopologyDAO) declare(spec *pb.SyncTopologyHost, previous map[string]Hos
 	return host, out, nil
 }
 
-// deleteHostRows 删一台主机的全部登记：部署、控制台 SSH 凭据与主机行。
+// deleteHostRows 删一台主机的全部登记：部署与主机行（SSH 凭据是主机行的列，随行删除）。
 func deleteHostRows(tx *gorm.DB, hostID string) error {
 	if err := tx.Where("c_host_id = ?", hostID).Delete(&DeploymentRecord{}).Error; err != nil {
-		return err
-	}
-	if err := secretdao.DeleteSystemSecret(tx, secretmodel.SSHHostSecretID(hostID)); err != nil {
 		return err
 	}
 	return tx.Where("c_host_id = ?", hostID).Delete(&HostRecord{}).Error
 }
 
-func sshCredentialFromHost(spec *pb.SyncTopologyHost) (secretmodel.SSHCredential, error) {
+func sshCredentialFromHost(spec *pb.SyncTopologyHost) (sshmodel.Credential, error) {
 	switch spec.GetSshAuthType() {
 	case "password":
-		return secretmodel.SSHCredential{Password: spec.GetSshSecret(), Passphrase: spec.GetSshPassphrase()}, nil
+		return sshmodel.Credential{Password: spec.GetSshSecret(), Passphrase: spec.GetSshPassphrase()}, nil
 	case "private_key":
-		return secretmodel.SSHCredential{PrivateKey: spec.GetSshSecret(), Passphrase: spec.GetSshPassphrase()}, nil
+		return sshmodel.Credential{PrivateKey: spec.GetSshSecret(), Passphrase: spec.GetSshPassphrase()}, nil
 	default:
-		return secretmodel.SSHCredential{}, fmt.Errorf("%w: SSH auth type must be password or private_key", ErrInvalidTopology)
+		return sshmodel.Credential{}, fmt.Errorf("%w: SSH auth type must be password or private_key", ErrInvalidTopology)
 	}
 }
 
@@ -342,31 +342,22 @@ func (d *TopologyDAO) validateSSH(spec *pb.SyncTopologyHost, reachability string
 	return port, user, nil
 }
 
-// writeSSHCredential 在同一事务里写入或清除主机的 SSH 凭据；凭据不进日志和错误信息。
-func (d *TopologyDAO) writeSSHCredential(tx *gorm.DB, spec *pb.SyncTopologyHost) error {
-	hostID := spec.GetHostId()
-	secretID := secretmodel.SSHHostSecretID(hostID)
+// sealSSHCredential 加密一台主机声明里的 SSH 凭据，得到 c_ssh_credential 的值；没有 SSH（端口为 0）时为空串，旧凭据随之清除。
+// 凭据已在 validateSSH 校验过；凭据不进日志和错误信息。
+func (d *TopologyDAO) sealSSHCredential(spec *pb.SyncTopologyHost) (string, error) {
 	if spec.GetSshPort() == 0 {
-		return secretdao.DeleteSystemSecret(tx, secretID)
+		return "", nil
 	}
 	credential, err := sshCredentialFromHost(spec)
 	if err != nil {
-		return err
-	}
-	plain, err := credential.Encode()
-	if err != nil {
-		return fmt.Errorf("%w: %v", ErrInvalidTopology, err)
+		return "", err
 	}
 	if d.encryptionKey == nil {
-		return secretdao.ErrMissingEncryptionKey
+		return "", errMissingEncryptionKey
 	}
 	key, err := d.encryptionKey()
 	if err != nil {
-		return err
+		return "", err
 	}
-	return secretdao.PutSystemSecret(tx, key, &secretmodel.Secret{
-		SecretID: secretID, Name: "SSH " + hostID, Category: secretmodel.SSHCategory,
-		SecretType: credential.Type(), KeyID: strings.TrimSpace(spec.GetSshUser()), SecretValue: plain,
-		ExtraConfig: "{}", Status: "active", Creator: "moox-cli",
-	})
+	return credential.Seal(key)
 }

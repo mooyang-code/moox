@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/trade/internal/application/exposure"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/execution"
@@ -247,20 +248,18 @@ func TestBalanceInstrumentIgnoresSwapInstrumentOfSameCoin(t *testing.T) {
 		Exchange: "binance", MarketType: "swap", ExchangeSymbol: "BTCUSDT", InstrumentID: "BTC-USDT-SWAP",
 		BaseAsset: "BTC", QuoteAsset: "USDT", SettlementAsset: "USDT",
 	}
-	markets := []string{"spot", "swap"}
 	for name, records := range map[string][]store.InstrumentRecord{
 		"现货在前": {spot, swap},
 		"永续在前": {swap, spot},
 	} {
-		index := balanceInstrumentIndex(records, "USDT")
-		got, found := balanceInstrument(index, markets, "btc")
+		got, found := exposure.Index(records, "USDT").Spot("btc")
 		require.True(t, found, name)
 		require.Equal(t, "BTC-USDT-SPOT", got.InstrumentID, name)
-		require.Equal(t, exchange.MarketTypeSpot, got.MarketType, name)
+		require.Equal(t, string(exchange.MarketTypeSpot), got.MarketType, name)
 	}
-	_, found := balanceInstrument(balanceInstrumentIndex([]store.InstrumentRecord{swap}, "USDT"), markets, "BTC")
+	_, found := exposure.Index([]store.InstrumentRecord{swap}, "USDT").Spot("BTC")
 	require.False(t, found, "只有永续标的时，现货余额不应该配上永续标的")
-	_, found = balanceInstrument(balanceInstrumentIndex([]store.InstrumentRecord{spot}, "USDC"), markets, "BTC")
+	_, found = exposure.Index([]store.InstrumentRecord{spot}, "USDC").Spot("BTC")
 	require.False(t, found, "计价币不是结算资产的标的不应该被收进索引")
 }
 

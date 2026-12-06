@@ -46,12 +46,8 @@ func RegisterAll(
 	if console.Performance == nil && console.Store != nil {
 		console.Performance = &performanceapp.Service{Store: console.Store}
 	}
-	if console.Portfolio == nil && console.Store != nil {
-		var posLister portfolioapp.PositionLister
-		if execution != nil && execution.Positions != nil {
-			posLister = execution.Positions
-		}
-		console.Portfolio = &portfolioapp.Service{Store: console.Store, Positions: posLister}
+	if console.Portfolio == nil {
+		console.Portfolio = console.portfolioService()
 	}
 	if console.Digest == nil && console.Store != nil {
 		console.Digest = &digestapp.Service{
@@ -62,6 +58,11 @@ func RegisterAll(
 	}
 	if logicalAccounts != nil && logicalAccounts.Performance == nil {
 		logicalAccounts.Performance = console.Performance
+	}
+	// 组合列表与详情的总权益和净敞口占比的分母是同一个数：没单独接权益源时取净敞口那一个，
+	// 不然列表的总权益会一直显示“暂无”。
+	if logicalAccounts != nil && logicalAccounts.Equity == nil && console.Portfolio != nil {
+		logicalAccounts.Equity = console.Portfolio.Equity
 	}
 	tradepb.RegisterTradeConsoleServiceService(consoleService, console)
 }

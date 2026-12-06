@@ -178,61 +178,6 @@ func TestMatcherSkipsOutsideSession(t *testing.T) {
 	require.ErrorIs(t, placeErr, execution.ErrOutOfSession)
 }
 
-type stockPublicData struct {
-	price exchange.ReferencePrice
-}
-
-func (d stockPublicData) LoadInstruments(context.Context) ([]exchange.Instrument, error) {
-	return nil, nil
-}
-func (d stockPublicData) GetQuote(context.Context, exchange.SymbolKey) (execution.MarketQuote, error) {
-	return execution.MarketQuote{Last: d.price.Price, SourceTime: d.price.UpdatedAt}, nil
-}
-func (d stockPublicData) GetReferencePrice(context.Context, exchange.SymbolKey) (exchange.ReferencePrice, error) {
-	return d.price, nil
-}
-
-// 模拟盘估值：周六用周五收盘价，账户快照照常算出来（不触发 valuation_degraded）；时段内照原来的 10 秒。
-func TestStockValuationQuoteUsesCloseOutsideSession(t *testing.T) {
-	adapter := &Adapter{
-		Account:    store.TradingAccountRecord{Exchange: "ashare"},
-		MarketData: stockPublicData{price: exchange.ReferencePrice{Price: shared.MustDecimal("1453"), UpdatedAt: beijingTime("2026-11-06 16:14:58")}},
-		Exchanges:  ashareCatalog(t),
-		Now:        func() time.Time { return beijingTime("2026-11-07 10:00:00") },
-	}
-	key := exchange.NewSymbolKey(exchange.MarketTypeEquity, "600519.XSHG")
-	price, err := adapter.valuationQuote(context.Background(), key)
-	require.NoError(t, err)
-	require.Equal(t, "1453", price.String())
-
-	adapter.Now = func() time.Time { return beijingTime("2026-11-09 09:31:00") }
-	_, err = adapter.valuationQuote(context.Background(), key)
-	require.ErrorContains(t, err, "stale")
-}
-
-// 降级用的最后已知价：时段外按收盘价规则判断，夜里不会过了 90 秒就失效。
-func TestDegradedLastPriceFollowsSession(t *testing.T) {
-	catalog := ashareCatalog(t)
-	fresh := func(now time.Time) func(time.Time) bool {
-		return func(at time.Time) bool {
-			return execution.QuoteFresh(catalog, "ashare", at, now, execution.LastPriceMaxAge)
-		}
-	}
-	last := execution.LastPrice{Price: shared.MustDecimal("10"), At: beijingTime("2026-11-06 15:00:03")}
-	value, err := execution.DegradedPrice(context.Background(), execution.ValuationQuoteFailed, last,
-		fresh(beijingTime("2026-11-07 03:00:00")), nil, context.DeadlineExceeded)
-	require.NoError(t, err)
-	require.Equal(t, "10", value.Price.String())
-	require.True(t, value.Transient, "仍在交易、暂时取价失败时用最后已知价顶上，不发关注项")
-	halted, err := execution.DegradedPrice(context.Background(), execution.ValuationNotTrading, last,
-		fresh(beijingTime("2026-11-07 03:00:00")), nil, context.DeadlineExceeded)
-	require.NoError(t, err)
-	require.False(t, halted.Transient, "停止交易照旧发关注项")
-	_, err = execution.DegradedPrice(context.Background(), execution.ValuationQuoteFailed, last,
-		fresh(beijingTime("2026-11-09 10:00:00")), nil, context.DeadlineExceeded)
-	require.ErrorIs(t, err, context.DeadlineExceeded)
-}
-
 type t1Store struct {
 	FactStore
 	bought map[string]shared.Decimal

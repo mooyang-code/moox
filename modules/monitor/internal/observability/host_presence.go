@@ -53,8 +53,7 @@ func (o Overview) HostPresences() []HostPresence {
 		}
 		hosts = append(hosts, item)
 	}
-	// 主机网关的组件上报（经 EventBus）正常才算主机在线，按它区分“采集代理停了”与“主机失联”。
-	// EventBus 不可达时各网关的上报一起过期，这时采集代理停报的主机会被判成失联（见监控.md 已知差别）。
+	// 主机网关的组件上报（经网关直达控制机的 Monitor）正常才算主机在线，按它区分“采集代理停了”与“主机失联”。
 	gateway := map[string]string{}
 	for _, service := range o.Services {
 		if service.ServiceName == "host-gateway" && service.Source == SourceReporter {

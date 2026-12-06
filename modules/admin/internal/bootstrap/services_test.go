@@ -33,7 +33,6 @@ func TestCreateCoreServices_ValidDB_ShouldCreateServices(t *testing.T) {
 	require.NotNil(t, services.SSHService)
 	require.NotNil(t, services.SecretDAO)
 	require.NotNil(t, services.SysDeploy)
-	require.NotNil(t, services.ActivityLog)
 }
 
 func TestCreateCoreServices_MissingEncryptionKey_ShouldError(t *testing.T) {
@@ -66,7 +65,6 @@ func TestStartBackgroundServices_FullFlow_ShouldPass(t *testing.T) {
 	require.NotNil(t, services.SSHService)
 	require.NotNil(t, services.SecretDAO)
 	require.NotNil(t, services.SysDeploy)
-	require.NotNil(t, services.ActivityLog)
 }
 
 var _ = sqlite.Open

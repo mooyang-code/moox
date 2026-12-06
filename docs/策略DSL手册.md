@@ -70,7 +70,7 @@ universe: {min_age_bars: 24}   # 可选：策略级默认标的池
 rules: [...]                   # 至少一条规则（或写 strategy_pool，二选一）
 portfolio: {leverage: 1}       # 可选：组合级约束
 factor_params: {...}           # 可选：可变成员的逐期调参（见策略模块文档“动态调参”）
-sources: {daily: {bar: 1d}}    # 可选：附加列来源（见策略模块文档“附加列来源与参考市场”）
+sources: {daily: {bar: 1d}}    # 可选：附加列来源（见策略模块文档“附加列来源”）
 ```
 
 - 解析严格：重复键、未知字段、多文档一律拒绝，错误信息是中文，会指出出错的路径。
@@ -101,7 +101,7 @@ market:
 - 上期已持有的币，本期沿用它所在的市场，直到权重归零；这样永续偶尔缺数时不会来回倒仓。
 - 一个市场本期整体不可用（因子被跳过、整体晚到、失败的标的占比超过 `max_missing`）时：这个市场已持有的仓位保持不动，新开仓用另一个市场。
 - 规则里写 `market: spot` 或 `market: swap`，这条规则只用该市场的因子值选择，目标也落在该市场；用于“现货做多一组、永续做空另一组”。写了它的策略必须显式写 `market`。
-- 想要只用一个市场下单、另一个市场只用来判断上市年龄，写 `market: {select: swap, reference: [spot]}`，细节见策略模块文档。
+- 想要只用一个市场下单、年龄却要两个市场都够：写两个市场（`market: {select: both, prefer: swap}`）再给规则写规则级 `market`，两个市场都绑任务、都判年龄，目标只落在规则写的那个市场。
 - 不写 `market` 时，现货任务就是 spot/spot；绑定了两个任务必须写。股票策略不写 `market`。
 
 ## 3. 标的池与年龄
@@ -134,7 +134,7 @@ universe: {min_age_bars: 720}     # 1h 周期：上市满 30 天才参与
 | `age_markets` | `min_age_bars` 的口径 |
 | --- | --- |
 | `each`（默认） | 任一市场通过就算通过 |
-| `all` | 标的必须在绑定的**每个**市场都有数据，年龄按最晚上线的那个市场算；`min_age_bars: 1` 配 `all` 就是“各市场都已上线” |
+| `all` | 标的必须在绑定的**每个**市场都有数据，年龄按最晚上线的那个市场算；`min_age_bars: 1` 配 `all` 就是“各市场都已上线”。要求实例绑定两个市场，只绑一个市场时写 `all` 启用即拒绝 |
 
 ### 3.3 年龄上限与 allow_empty：只做新币
 
@@ -516,7 +516,7 @@ on_missing: {keep_bars: 3}     # 持有标的连续缺数不超过 3 根时冻�
 | `ambiguous_series` | 同一标的同一根出现多个序列 | 查数据集，同一标的只保留一个序列 |
 | `history_insufficient` | View 的历史不够判断年龄 | 等数据积累，或降低 `min_age_bars` |
 | `factor_changed` | 绑定的因子定义变了 | 重新启用实例 |
-| `market_failed` | 选币的市场本期整体不可用 | 数据类原因，查因子与采集 |
+| `market_failed` | 本期没有可用的市场：选币市场（单市场策略就是它自己）或全部市场的因子被整体跳过、或失败比例超限 | 数据类原因，查因子与采集；数据重置、新建任务后通常自动恢复 |
 | `market_missing` | 双任务策略只来了一个 View 的事件 | 等另一个 View，持续出现查因子任务 |
 | `catchup`、`expired` | 事件晚到：追赶补算或已过有效期，只推进规则状态、不出目标 | 正常现象，持续出现查链路延迟 |
 
@@ -635,7 +635,7 @@ strategy_pool:
 portfolio: {leverage: 1}
 ```
 
-**成员约束**：成员最多 20 个，是已有的策略定义；不能是池（不嵌套），不能写 `factor_params`、`sources`、`market.reference`；现货、永续成员必须显式写 `market`（股票成员不写）；池本身不写 `market`、`universe`、`factor_params`。池要绑定的因子任务是**成员所需市场的并集**（现货、永续各最多一个），每个绑定的 View 都要有 `close` 列，因为成员账本按收盘价估值。
+**成员约束**：成员最多 20 个，是已有的策略定义；不能是池（不嵌套），不能写 `factor_params`、`sources`；现货、永续成员必须显式写 `market`（股票成员不写）；池本身不写 `market`、`universe`、`factor_params`。池要绑定的因子任务是**成员所需市场的并集**（现货、永续各最多一个），每个绑定的 View 都要有 `close` 列，因为成员账本按收盘价估值。
 
 **每期怎么算**（一句话版）：每个成员各自求值、得到成员目标 → 成员账本按本根收盘价估值 → 算本期分配比例 → 成员账本按成员目标调仓、追加期末净值 → 每个成员的目标乘各自的比例后按（标的, 市场）相加，得到池目标，再走组合约束（`limits`、`max_weight`、`leverage`）。没通过的成员（缺因子、被跳过）沿用它上期的目标；只有所有成员都没通过时，池才整期跳过。
 
@@ -644,7 +644,7 @@ portfolio: {leverage: 1}
 | `method` | 比例怎么来 | 适合 |
 | --- | --- | --- |
 | `fixed` | 直接用 `ratios`，不随业绩变；可配 `timing`、`step` | 固定比例 |
-| `rotation` | 每期按成员净值上的因子排名，取前 `top` 名平分 | 业绩轮动 |
+| `rotation` | 每期按成员净值上的因子排名，取前 `top` 名平分；可配 `timing`、`step` | 业绩轮动 |
 | `drift` | 比例随各成员持仓价值的自然变化漂移，再按两侧各自的规则拉回目标构成 | 多空长期持有、让盈利成员自然变大 |
 
 `ratios` 要覆盖所有成员（不分配的写 0），可以不归一，总敞口受 `portfolio.leverage` 约束。
@@ -877,7 +877,7 @@ scale: {expr: "close > ma__120 ? 1 : 0.5"}                  # 长均线上方满
 **1. 先校验语法与列名**
 
 ```bash
-moox-cli strategy validate --dsl-file s.yaml --factor-task swap=<永续因子任务>
+moox-cli strategy validate --space-id <空间> --dsl-file s.yaml --factor-task swap=<永续因子任务>
 ```
 
 只校验语法与结构，并在选定任务的结果 View 最近一期上试算一次，结果不落库。引用了不存在的列时，报错带最接近的列名和该任务的全部列。
@@ -885,9 +885,9 @@ moox-cli strategy validate --dsl-file s.yaml --factor-task swap=<永续因子任
 **2. 历史回放，看策略在历史上的表现**
 
 ```bash
-moox-cli strategy replay start --dsl-file s.yaml --factor-task swap=<永续因子任务> \
+moox-cli strategy replay start --space-id <空间> --dsl-file s.yaml --factor-task swap=<永续因子任务> \
   --from 2026-01-01T00:00:00Z --to 2026-03-01T00:00:00Z --spot-fee-bps 10 --swap-fee-bps 6 --slippage-bps 2
-moox-cli strategy replay show --replay-id <回放ID>
+moox-cli strategy replay show --space-id <空间> --replay-id <回放ID>
 ```
 
 - 回放默认在 View 的历史数据上逐期求值；`--input compute`（因子现算）改为调因子引擎按因子机本地 K 线现算主帧的因子，不受 View 保留根数限制，声明了 `factor_params` 的策略只能这样回放（每期求出的参数交给下一期的因子计算，逐期记录里有生效的参数），不支持策略池与股票；现货加永续两个任务时每个任务各开一个引擎会话、同步推进。其余与 View 来源相同，用理论账本按收盘价成交；`--slippage-bps` 让成交价在收盘价上按方向加减这个比例（买入上浮、卖出下浮），不写为 0。**默认不计资金费，不模拟强平与保证金率**；加 `--funding-column <列名>` 才计资金费（策略池写在池的 `fees.funding_column` 里）。
@@ -899,15 +899,15 @@ moox-cli strategy replay show --replay-id <回放ID>
 
 ```bash
 moox-cli strategy create --dsl-file s.yaml
-moox-cli strategy instance create --strategy-id <ID> --factor-task swap=<永续因子任务>
-moox-cli strategy instance enable --instance-id <实例ID> --yes
+moox-cli strategy instance create --space-id <空间> --strategy-id <ID> --factor-task swap=<永续因子任务>
+moox-cli strategy instance enable --space-id <空间> --instance-id <实例ID> --yes
 ```
 
-不挂账户的实例是**观察实例**：只计算目标权重、不投递，适合先验证。挂账户的实例启用后先试运行（只发带影子标记的目标，Trade 不下单），用户在管理台“确认实盘”或执行 `moox-cli strategy instance confirm --instance-id <实例ID> --session-id <会话> --yes` 之后才下单，确认前可以用 `moox-cli trade shadow list --instance-id <实例ID>` 看影子目标。完整流程与注意事项见 `skills/moox/references/strategy-dsl.md` 第 5 节。
+不挂账户的实例是**观察实例**：只计算目标权重、不投递，适合先验证。挂账户的实例启用后先试运行（只发带影子标记的目标，Trade 不下单），用户在管理台“确认实盘”或执行 `moox-cli strategy instance confirm --space-id <空间> --instance-id <实例ID> --session-id <会话> --yes` 之后才下单，确认前可以用 `moox-cli trade shadow list --space-id <空间> --instance-id <实例ID>` 看影子目标。完整流程与注意事项见 `skills/moox/references/strategy-dsl.md` 第 5 节。
 
 ## 12. 示例配方
 
-下面每个例子都是完整的策略，列名换成你的因子任务里的列即可。仓库的 `examples/strategies/` 里另有几份可以直接创建的策略，`setup start` 给各空间建的默认双均线策略就取自那里。
+下面每个例子都是完整的策略，列名换成你的因子任务里的列即可。仓库的 `examples/strategies/` 里另有几份可以直接创建的策略，`setup start-space` 给各空间建的默认双均线策略就取自那里。
 
 ### 12.1 动量 Top N，现货做多
 
@@ -1152,7 +1152,7 @@ portfolio: {max_missing: 0.2}
   需要前复权价本身时，以当前这一根为基准换算：k 根之前的前复权收盘价是 `delay(close, k) * delay(adj_factor, k) / adj_factor`。不要在策略表达式里拿不复权的 `close` 跨除权日比较。
 - **日线次日 08:00 才到**：交易日 D 的日线在北京时间 D+1 日 08:00 采集。D 日盘中每一根 5m 读的是 D−1 日的日线（当天 08:00 已到齐）；D 日 15:00 收盘的那一根要读 D 日的日线，会等到 D+1 日 08:00 之后才求值，结果在次日开盘前给出。
   所以这个例子里“每 5 个交易日的第一根”用的是上一交易日收盘后的日线数据。
-- **日线缺了一天**：日线实时采集失败时，自动补采要再过一天才补上，这期间来源列按缺数处理。不想因此清仓的规则配 `on_missing: {keep_bars: N}`（7.3 节），或者手工补采。
+- **日线缺了一天**：日线实时采集失败时，下一轮自动补采扫描（D+1 日 08:00 过允许迟到后几分钟内）就会建补采作业，补采失败的每 5 分钟重新发现、重新补；补上之前来源列按缺数处理。不想因此清仓的规则配 `on_missing: {keep_bars: N}`（7.3 节），或者手工补采。
 - **绑定**：创建实例时给两个因子任务，`--factor-task equity=<5m 因子任务> --factor-task daily:equity=<日线因子任务>`。A 股的来源只能是 `1d`，主帧必须是日内周期。
 - **市值、估值、筹码**：内置因子库里有 `total_mv`、`float_mv`、`pe_ttm`、`pb`、`ps_ttm`、`dv_ratio` 和 `chip_profit_ratio`、`chip_avg_cost`、`chip_concentration`（清单与口径见 `skills/moox/references/ashare-daily.md` 第 4 节），加进日线因子任务后同样用 `daily.因子名` 读。例如在上面的规则里选小市值、剔除亏损股、只要多数筹码获利的：
 
@@ -1177,6 +1177,33 @@ portfolio: {max_missing: 0.2}
   ```
 
   大盘资金流接口仅提供最近约 120 个交易日历史（上线初期引用 `mkt_*` 的策略只能回放该窗口扣除因子回看后的区间）；宏观货币供应量自 `2008-02-16` 起有值、按统计月次月 16 日生效。`scale` 引用的列缺数时持有标的按缺数出场，需要容忍偶发缺数可配合 `on_missing: {keep_bars: N}`。
+
+### 12.12 业绩轮动，叠加择时与步长
+
+```yaml
+name: rotation_timing_step_pool
+bar: 1h
+strategy_pool:
+  members:
+    - {id: trend, strategy: strategy_trend}
+    - {id: reversal, strategy: strategy_reversal}
+    - {id: carry, strategy: strategy_carry}
+  allocation:
+    method: rotation
+    rotation:
+      factors:
+        - {name: return, window: 72, weight: 2}
+        - {name: drawdown, window: 168, weight: 1}
+      top: 2
+  timing: {window: 48}
+  step: 0.25
+  fees: {spot_bps: 10, swap_bps: 6}
+portfolio: {leverage: 1}
+```
+
+- 每期先按成员净值排名，取前 2 名各分 0.5（9.3 节）；再乘择时系数，净值没站上 48 期均线的成员这一期比例为 0（9.2 节）；最后按步长把每个成员相对上期比例的变化限制在 0.25 以内。
+- 推演：上期 `trend` 0.5、`reversal` 0.5、`carry` 0；本期排名换成 `trend`、`carry`，但 `carry` 的净值在均线之下，择时后目标是 `trend` 0.5、`reversal` 0、`carry` 0；步长之后实际是 `trend` 0.5、`reversal` 0.25、`carry` 0，总敞口降到 0.75，余下留现金。
+- `timing`、`step` 写在 `strategy_pool` 下、与 `allocation` 同级；`drift` 不能写这两项。
 
 ## 13. 报错速查
 

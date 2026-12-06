@@ -20,9 +20,8 @@ import (
 // exportPageSize 是导出时分页读取秘钥的批量。
 const exportPageSize = 200
 
-// ExportSecrets 把全部秘钥（含明文）加密成迁移包，方便迁移到另一套环境。属于本环境的秘钥（系统空间里的网关密钥环、
-// EventBus 内部凭据，以及配置备份，见 model.Secret.EnvironmentBound）不导出。
-// 调用权限由服务目录控制（console 与 moox-cli）。
+// ExportSecrets 把全部用户密钥（含明文）加密成迁移包，方便迁移到另一套环境。主机 SSH 凭据与 EventBus 角色令牌
+// 属于本环境、不在 t_secrets 里，不会被导出。调用权限由服务目录控制（console 与 moox-cli）。
 func (s *Service) ExportSecrets(ctx context.Context, req *pb.ExportSecretsReq) (*pb.ExportSecretsRsp, error) {
 	actor := migrationActor(ctx)
 	if utf8.RuneCountInString(req.GetPassphrase()) < minPassphraseRunes {
@@ -35,9 +34,6 @@ func (s *Service) ExportSecrets(ctx context.Context, req *pb.ExportSecretsReq) (
 	}
 	items := make([]bundleSecret, 0, len(records))
 	for _, record := range records {
-		if record.EnvironmentBound() {
-			continue
-		}
 		items = append(items, bundleSecret{
 			SecretID: record.SecretID, Name: record.Name, Description: record.Description, Category: record.Category,
 			Provider: record.Provider, SecretType: record.SecretType, KeyID: record.KeyID, SecretValue: record.SecretValue,
@@ -110,6 +106,10 @@ func (s *Service) ImportSecrets(ctx context.Context, req *pb.ImportSecretsReq) (
 	}
 	log.InfoContextf(ctx, "[Secret] ImportSecrets actor=%s total=%d created=%d updated=%d skipped=%d failed=%d overwrite=%t",
 		actor, len(items), rsp.Created, rsp.Updated, len(rsp.Skipped), len(rsp.Failed), req.GetOverwrite())
+	if len(rsp.Failed) > 0 {
+		// moox-cli 装后自动导入失败时不在终端列名称，只提示查看 Admin 日志；这里记下名称与原因（不含秘钥值）。
+		log.WarnContextf(ctx, "[Secret] ImportSecrets 导入失败的秘钥：%s", strings.Join(rsp.Failed, "；"))
+	}
 	return rsp, nil
 }
 
@@ -127,7 +127,7 @@ func migrationActor(ctx context.Context) string {
 	return servicecatalog.OperatorMooxCLI
 }
 
-// allSecrets 分页读出全部（未删除、非系统）秘钥的明文，按 secret_id 去重。
+// allSecrets 分页读出全部秘钥的明文，按 secret_id 去重。
 func (s *Service) allSecrets(ctx context.Context) ([]model.Secret, error) {
 	var out []model.Secret
 	seen := make(map[string]struct{})
@@ -152,38 +152,21 @@ func (s *Service) allSecrets(ctx context.Context) ([]model.Secret, error) {
 // importRecord 校验迁移包里的一个秘钥并转成待写入的记录；不合法时返回原因。
 func importRecord(item bundleSecret) (*model.Secret, string) {
 	record := &model.Secret{
-		SecretID: strings.TrimSpace(item.SecretID), Name: strings.TrimSpace(item.Name), Description: item.Description,
+		SecretID: strings.TrimSpace(item.SecretID), Name: item.Name, Description: item.Description,
 		Category: item.Category, Provider: item.Provider, SecretType: item.SecretType, KeyID: item.KeyID,
 		SecretValue: item.SecretValue, ExtraConfig: item.ExtraConfig, Status: item.Status,
 	}
 	switch {
-	case record.Name == "":
-		return nil, "名称为空"
 	case record.SecretValue == "":
 		return nil, "秘钥值为空"
 	case isMaskedSecret(record.SecretValue):
 		return nil, "秘钥值是脱敏后的值"
-	case !validCategories[record.Category]:
-		return nil, "分类无效"
-	case record.SecretType != "" && !validSecretTypes[record.SecretType]:
-		return nil, "类型无效"
-	case record.Status != "" && record.Status != "active" && record.Status != "inactive":
-		return nil, "状态无效"
+	}
+	if err := normalizeSecret(record); err != nil {
+		return nil, err.Error()
 	}
 	if record.SecretID == "" {
 		record.SecretID = dao.GenerateSecretID()
-	}
-	if record.EnvironmentBound() {
-		return nil, "系统秘钥不导入"
-	}
-	if record.SecretType == "" {
-		record.SecretType = "api_key"
-	}
-	if record.Status == "" {
-		record.Status = "active"
-	}
-	if strings.TrimSpace(record.ExtraConfig) == "" {
-		record.ExtraConfig = "{}"
 	}
 	return record, ""
 }

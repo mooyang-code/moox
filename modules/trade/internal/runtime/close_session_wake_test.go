@@ -53,6 +53,9 @@ func (o *cancelRecordingOrders) Cancel(_ context.Context, _ string, orderID stri
 	o.canceled = append(o.canceled, orderID)
 	return orderdomain.Order{ID: shared.OrderID(orderID), State: orderdomain.Canceled}, nil
 }
+func (o *cancelRecordingOrders) RecoverCancel(context.Context, string, string) (orderdomain.Order, error) {
+	return orderdomain.Order{}, errUnexpectedOrderCall
+}
 func (o *cancelRecordingOrders) canceledOrders() []string {
 	o.mu.Lock()
 	defer o.mu.Unlock()

@@ -3,6 +3,7 @@ package target
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
@@ -326,4 +327,64 @@ func TestLaneStatusesTryEveryCandidateMember(t *testing.T) {
 			require.Equal(t, c.wantAccount, f.orders.specs[0].TradingAccountID, "执行器换到另一家交易所下单")
 		})
 	}
+}
+
+// notCachedEquityStub 的权益因为“报价不在缓存里”而取不到：只读缓存的查询才会这样。
+type notCachedEquityStub struct{}
+
+func (notCachedEquityStub) ResolveLogicalAccountEquity(context.Context, string, string) (shared.Decimal, int64, error) {
+	return shared.Zero(), 0, fmt.Errorf("组合受管权益暂时算不出来：%w", exchange.ErrQuoteNotCached)
+}
+
+// 按组合权益比例的阈值：标的自己的报价在缓存里，但某个成员的报价不在，权益算不出来。
+// 这时阈值的结论说不准，页面必须给“未知”，不能显示“还会下单”；执行器自己（HasDifference）照旧按还有差额处理。
+func TestLaneStatusesUnknownWhenEquityQuoteNotCached(t *testing.T) {
+	const equityRatio = `{"order_mode":"MARKET","min_notional_swap":"0","rebalance_threshold_mode":"EQUITY_RATIO","rebalance_threshold_ratio":"0.05"}`
+	f := swapPolicyFixture(t, equityRatio)
+	f.position(t, "account-a", "BTCUSDT", "100")
+	f.target(t, []store.InstrumentQuantity{{InstrumentID: swapID, Quantity: "104"}})
+	target, err := f.store.GetLogicalAccountTarget(context.Background(), "space-1", "logical-1")
+	require.NoError(t, err)
+
+	executor := f.executor()
+	executor.Equity = notCachedEquityStub{}
+
+	statuses, err := executor.LaneStatuses(context.Background(), target)
+	require.NoError(t, err)
+	require.Len(t, statuses, 1)
+	require.Equal(t, LaneUnknown, statuses[0].State, "权益因为缓存缺价算不出来时不能充成“还会下单”")
+
+	different, err := executor.HasDifference(context.Background(), target)
+	require.NoError(t, err)
+	require.True(t, different, "执行器照旧按还有差额处理，宁可多调")
+
+	// 权益算得出来时按阈值判断：差额 4 个 = 400，低于权益 10000 的 5%，到位。
+	executor.Equity = policyEquityStub{equity: "10000"}
+	statuses, err = executor.LaneStatuses(context.Background(), target)
+	require.NoError(t, err)
+	require.Equal(t, LaneInPlace, statuses[0].State)
+}
+
+// staleEquityStub 的权益因为缓存里的价已超龄而取不到（返回的不是 ErrQuoteNotCached）。
+type staleEquityStub struct{}
+
+func (staleEquityStub) ResolveLogicalAccountEquity(context.Context, string, string) (shared.Decimal, int64, error) {
+	return shared.Zero(), 0, errors.New("报价过期")
+}
+
+// 只读缓存的查询里取不到权益，不管是缓存缺价还是缓存里的价已超龄，结论都是“未知”。
+func TestLaneStatusesUnknownWhenEquityQuoteStale(t *testing.T) {
+	const equityRatio = `{"order_mode":"MARKET","min_notional_swap":"0","rebalance_threshold_mode":"EQUITY_RATIO","rebalance_threshold_ratio":"0.05"}`
+	f := swapPolicyFixture(t, equityRatio)
+	f.position(t, "account-a", "BTCUSDT", "100")
+	f.target(t, []store.InstrumentQuantity{{InstrumentID: swapID, Quantity: "104"}})
+	target, err := f.store.GetLogicalAccountTarget(context.Background(), "space-1", "logical-1")
+	require.NoError(t, err)
+
+	executor := f.executor()
+	executor.Equity = staleEquityStub{}
+	statuses, err := executor.LaneStatuses(context.Background(), target)
+	require.NoError(t, err)
+	require.Len(t, statuses, 1)
+	require.Equal(t, LaneUnknown, statuses[0].State)
 }

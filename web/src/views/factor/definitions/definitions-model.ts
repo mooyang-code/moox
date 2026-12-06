@@ -2,10 +2,13 @@ import {
   UNCATEGORIZED,
   type FactorCategory,
   type FactorInfo,
+  type FactorTask,
+  type FactorTaskInfo,
   type FactorType,
   type FactorUsage,
   type MemberStatus
 } from "@/api/factor/types";
+import type { Space } from "@/api/storage/spaces";
 import { memberStatusTag } from "@/views/factor/shared/status";
 import { categoryName, paramsText } from "@/views/factor/shared/params";
 
@@ -26,20 +29,14 @@ export interface ActionState {
 
 const allowed: ActionState = { disabled: false, reason: "" };
 
-/** 在用：本空间有引用，或其他空间有引用（只知道数量）。 */
-function inUse(item: Pick<FactorInfo, "usages" | "other_space_usage_count">) {
-  return item.usages.length > 0 || (item.other_space_usage_count ?? 0) > 0;
+/** 在用：任一空间有引用。 */
+function inUse(item: Pick<FactorInfo, "usages">) {
+  return item.usages.length > 0;
 }
 
 export function usageCounts(items: FactorInfo[]) {
   const using = items.filter(inUse).length;
   return { all: items.length, using, idle: items.length - using };
-}
-
-/** 没有本空间引用、但有其他空间引用时的说明；否则为空串。 */
-export function otherSpaceUsageText(item: Pick<FactorInfo, "usages" | "other_space_usage_count">) {
-  const other = item.other_space_usage_count ?? 0;
-  return !item.usages.length && other > 0 ? `其他空间有 ${other} 个成员在用` : "";
 }
 
 export function filterDefinitions(items: FactorInfo[], filters: DefinitionFilters) {
@@ -59,6 +56,10 @@ export interface UsageChip {
   /** 列表项的唯一键：同一定义在一个任务里可以用不同参数多次出现，成员键各不相同。 */
   key: string;
   taskId: string;
+  /** 引用所在的空间。 */
+  spaceId: string;
+  /** 引用在其他空间时是那个空间的名称：当前空间里没有这个任务，页面不跳过去、也不查它的结果。 */
+  otherSpace?: string;
   /** 成员键；与定义 ID 相同时为空。 */
   memberKey?: string;
   label: string;
@@ -68,34 +69,80 @@ export interface UsageChip {
   paramsText?: string;
 }
 
-/** 使用情况 chip：「数据集名 · 频率」+ 状态点（labelOf 由页面用 store 拼出）。 */
-export function usageChips(usages: FactorUsage[], labelOf: (taskId: string) => string): UsageChip[] {
-  return usages.map(usage => ({
-    key: `${usage.task_id}/${usage.member_key}`,
-    taskId: usage.task_id,
-    memberKey: usage.member_key && usage.member_key !== "" ? usage.member_key : undefined,
-    label: labelOf(usage.task_id),
-    status: usage.status,
-    statusLabel: memberStatusTag(usage.status).label,
-    paramsText: paramsText(usage.params) || undefined
-  }));
+/** 引用的展示口径：当前空间、当前空间里任务的显示名、空间名。 */
+export interface UsageScope {
+  /** 当前空间；还没选空间时为空，全部引用都按其他空间展示。 */
+  spaceId: string;
+  /** 当前空间里任务的显示名（「数据集名 · 频率」）；找不到时返回任务 ID。 */
+  taskLabel: (taskId: string) => string;
+  /** 空间的显示名；找不到时返回空间 ID。 */
+  spaceName: (spaceId: string) => string;
 }
 
-type UsageCounts = Pick<FactorInfo, "usages" | "other_space_usage_count" | "other_space_enabled_count">;
+/** 按当前空间、空间列表和当前空间的计算任务拼出引用的展示口径。 */
+export function usageScope(
+  spaceId: string,
+  spaces: Pick<Space, "space_id" | "name">[],
+  tasks: FactorTaskInfo[],
+  taskLabel: (task: FactorTask) => string
+): UsageScope {
+  return {
+    spaceId,
+    taskLabel: taskId => {
+      const info = tasks.find(item => item.factor_task.task_id === taskId);
+      return info ? taskLabel(info.factor_task) : taskId;
+    },
+    spaceName: id => spaces.find(space => space.space_id === id)?.name || id
+  };
+}
 
-/** 被任一已启用成员引用时不能编辑（后端规则 D20）：其他空间的启用成员也算，只是看不到是哪个任务。 */
-export function definitionEditState(item: UsageCounts): ActionState {
-  if (item.usages.some(usage => usage.status === "enabled"))
+/** 使用情况 chip + 状态点：当前空间的引用显示「数据集名 · 频率」，其他空间的显示「空间名 · 任务 ID」。 */
+export function usageChips(usages: FactorUsage[], scope: UsageScope): UsageChip[] {
+  return usages.map(usage => {
+    const otherSpace = usage.space_id === scope.spaceId ? undefined : scope.spaceName(usage.space_id);
+    return {
+      key: `${usage.task_id}/${usage.member_key}`,
+      taskId: usage.task_id,
+      spaceId: usage.space_id,
+      otherSpace,
+      memberKey: usage.member_key && usage.member_key !== "" ? usage.member_key : undefined,
+      label: otherSpace ? `${otherSpace} · ${usage.task_id}` : scope.taskLabel(usage.task_id),
+      status: usage.status,
+      statusLabel: memberStatusTag(usage.status).label,
+      paramsText: paramsText(usage.params) || undefined
+    };
+  });
+}
+
+type SpaceNames = Pick<UsageScope, "spaceId" | "spaceName">;
+
+/** 引用所在的其他空间，写成「空间「A」「B」」；没有其他空间的引用时为空串。 */
+export function otherSpacesText(usages: FactorUsage[], scope: SpaceNames) {
+  const names = new Set(usages.filter(usage => usage.space_id !== scope.spaceId).map(usage => scope.spaceName(usage.space_id)));
+  return names.size ? `空间${[...names].map(name => `「${name}」`).join("")}` : "";
+}
+
+/** 被任一已启用成员引用时不能编辑（后端规则 D20），其他空间的启用成员也算。 */
+export function definitionEditState(item: Pick<FactorInfo, "usages">, scope: SpaceNames): ActionState {
+  const enabled = item.usages.filter(usage => usage.status === "enabled");
+  if (enabled.some(usage => usage.space_id === scope.spaceId))
     return { disabled: true, reason: "被启用中的计算任务使用，需先停用" };
-  const other = item.other_space_enabled_count ?? 0;
-  return other > 0 ? { disabled: true, reason: `其他空间有 ${other} 个启用中的成员在用，需先在那个空间停用` } : allowed;
+  if (!enabled.length) return allowed;
+  return {
+    disabled: true,
+    reason: `${otherSpacesText(enabled, scope)}有 ${enabled.length} 个启用中的成员在用，需先到对应空间停用`
+  };
 }
 
-/** 仍被任一计算任务引用时不能删除（D21）：其他空间的引用（启用、停用都算）也挡住删除。 */
-export function definitionDeleteState(item: UsageCounts): ActionState {
-  if (item.usages.length > 0) return { disabled: true, reason: "仍被计算任务使用，需先从计算任务中移除" };
-  const other = item.other_space_usage_count ?? 0;
-  return other > 0 ? { disabled: true, reason: `其他空间有 ${other} 个成员在用，需先在那个空间移除` } : allowed;
+/** 仍被任一计算任务引用时不能删除（D21），其他空间的引用（启用、停用都算）也挡住删除。 */
+export function definitionDeleteState(item: Pick<FactorInfo, "usages">, scope: SpaceNames): ActionState {
+  if (item.usages.some(usage => usage.space_id === scope.spaceId))
+    return { disabled: true, reason: "仍被计算任务使用，需先从计算任务中移除" };
+  if (!item.usages.length) return allowed;
+  return {
+    disabled: true,
+    reason: `${otherSpacesText(item.usages, scope)}有 ${item.usages.length} 个成员在用，需先到对应空间移除`
+  };
 }
 
 /** 分类 ID 合法形式：小写字母开头，只含小写字母、数字、下划线，最长 32 位。 */
@@ -159,27 +206,20 @@ export interface DefinitionRow {
   category: string;
   paramNames: string;
   chips: UsageChip[];
-  /** 只有其他空间在用时的说明。 */
-  otherUsage: string;
   edit: ActionState;
   remove: ActionState;
 }
 
-export function definitionRows(
-  items: FactorInfo[],
-  categories: FactorCategory[],
-  labelOf: (taskId: string) => string
-): DefinitionRow[] {
+export function definitionRows(items: FactorInfo[], categories: FactorCategory[], scope: UsageScope): DefinitionRow[] {
   return items.map(item => ({
     factor_id: item.factor.factor_id,
     updated_at: item.factor.updated_at,
     factor: item.factor,
     category: categoryName(categories, item.factor.category_id),
     paramNames: (item.factor.params ?? []).map(param => param.name).join(", ") || "-",
-    chips: usageChips(item.usages, labelOf),
-    otherUsage: otherSpaceUsageText(item),
-    edit: definitionEditState(item),
-    remove: definitionDeleteState(item)
+    chips: usageChips(item.usages, scope),
+    edit: definitionEditState(item, scope),
+    remove: definitionDeleteState(item, scope)
   }));
 }
 

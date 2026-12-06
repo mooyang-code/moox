@@ -82,6 +82,29 @@ func TestWarningAttentionIsDegraded(t *testing.T) {
 	require.Equal(t, "critical", checks["attention:collector:delist_source_failed"].Severity)
 }
 
+// 关注项 detail 里的数据集 ID 换成 Storage 登记的名称：只换 ID、保留空间前缀与其余文字，查不到的留原 ID；
+// 没带空间的 ID 按同一条 detail 里上一个空间查。换在检查的原因上，所以页面与站外推送同时受益。
+func TestAttentionDetailShowsDatasetNames(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	metadata := &catalogMetadata{
+		datasets: map[string]string{"dataset_kline5m": "active", "dataset_daily": "active"},
+		names:    map[string]string{"dataset_kline5m": "A股5分钟K线", "dataset_daily": "A股日线"},
+	}
+	query := openOverviewWithStorage(t, metadata, func(db *gorm.DB) {
+		seedOverviewMetricForInstance(t, db, "ar", "archive-mgr", "archive-mgr@factor", "moox_attention_active",
+			`{"kind":"task_ensure_failed","name":"归档任务自动补齐失败","severity":"critical","detail":"stockcn/dataset_kline5m：目录名 kline 已被 dataset_daily 使用；stockcn/dataset_absent：写库失败"}`, 1, now)
+	})
+	overview, err := (Builder{Metrics: query, Now: func() time.Time { return now }}).buildForTest(t.Context(), "")
+	require.NoError(t, err)
+	var reason string
+	for _, item := range overview.BusinessChecks {
+		if item.CheckID == "attention:archive-mgr:task_ensure_failed" {
+			reason = item.Reason
+		}
+	}
+	require.Equal(t, "stockcn/A股5分钟K线：目录名 kline 已被 A股日线 使用；stockcn/dataset_absent：写库失败", reason)
+}
+
 func TestParseAttentionCheckID(t *testing.T) {
 	service, kind, ok := ParseAttentionCheckID("attention:collector:delist_source_failed")
 	require.True(t, ok)

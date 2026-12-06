@@ -1,7 +1,7 @@
 # EventBus 证书与口令同步
 
 每个 NATS role token 是**一份权威材料、多台机器上的多份副本**。云函数不连 EventBus，没有它的副本。
-权威材料由 Admin 保存；每次 `setup deploy` 从 Admin 导出这台主机上各组件需要的角色，写到 `<部署根>/secrets/eventbus/`。
+权威材料由 Admin 保存在 `t_eventbus_tokens` 表里（一个角色一行，主密钥加密；管理台的密钥页和密钥接口看不到，也不进 `moox.backup`）；每次 `setup deploy` 从 Admin 导出这台主机上各组件需要的角色，写到 `<部署根>/secrets/eventbus/`。
 **单角色 token 轮换必须同步 broker 与所有使用该角色的客户端（包括同机使用 `tls://127.0.0.1:4222` 的服务），每一个都拿到自己的 role 文件并成功重连才算完成。**
 
 EventBus 没有自己的证书和 CA：服务端证书就是它所在主机的主机证书（`<部署根>/secrets/host.crt`、`host.tls.key`，和主机网关用的是同一张），
@@ -27,7 +27,7 @@ EventBus 没有自己的证书和 CA：服务端证书就是它所在主机的�
 
 `rotate --credential <NATS用户名> --confirm` 立即替换 Admin 中该角色的 token，不保留双 token 过渡期；运行中的 broker 仍使用已加载的用户表，新 token 要在导出并安装新的 `users.yaml`、重启 EventBus 后才实际生效。因此必须同时安排 broker 与使用方更新。
 
-参数名称不要混用：`rotate --credential` 使用 NATS 用户名（例如 `eventbus-internal-admin`、`monitor-observability-consumer`）；`export-clients --roles` 使用凭据文件去掉 `.yaml` 的名称（对应 `internal-admin`、`monitor-observability`；其余角色通常同名）。
+参数名称不要混用：`rotate --credential` 使用 NATS 用户名（例如 `eventbus-internal-admin`、`storage-eventbus`）；`export-clients --roles` 使用凭据文件去掉 `.yaml` 的名称（对应 `internal-admin`、`storage-eventbus`；只有 `eventbus-internal-admin` 的文件名与用户名不同）。
 
 broker 的用户表只随 `eventbus` 组件下发（`export-clients --server`）。
 
@@ -49,7 +49,7 @@ broker 的用户表只随 `eventbus` 组件下发（`export-clients --server`）
 | 程序 | 副本 | 同步方式 |
 |---|---|---|
 | EventBus 自己 | EventBus 所在主机的 `users.yaml`、`internal-admin.yaml`，以及这台主机的主机证书 | `setup deploy --host <EventBus 所在主机>` |
-| 控制机、存储机、交易机上的服务 | 各自的 `<角色>.yaml` 与人人都有的 `metrics-publisher.yaml` | 每台主机 `setup deploy --host <主机>` |
+| 控制机、存储机、交易机上连 EventBus 的服务 | 各自的 `<角色>.yaml`（不连 EventBus 的组件没有角色文件；指标上报经网关，不用 EventBus 凭据） | 每台主机 `setup deploy --host <主机>` |
 | 因子引擎 | 因子机的 `factor-eventbus.yaml` | `setup deploy --host <因子机>` |
 
 `setup deploy` 每次都重新导出并写入凭据：凭据变了的组件会被重启，没变的不动。只部署个别组件（`--component`）时只更新这些组件的角色文件。
@@ -76,7 +76,7 @@ Collector 的发布权限也会随版本多一个主题（`moox.event.collector.
 ## 验收（禁止凭“进程在跑”收工）
 
 - 每台主机的 `secrets/moox-ca.crt` 的 SHA-256 与控制机的根证书一致。
-- 各服务：日志没有 `Authorization Violation` / `certificate signature failure`，Monitor 的组件上报继续前进。
+- 各服务：日志没有 `Authorization Violation` / `certificate signature failure`，Monitor 里连 EventBus 的组件没有报未就绪（如策略的“出站 EventBus 未连接”）。组件上报经网关、不经 EventBus，“上报还在前进”不说明连上了 EventBus。
 - EventBus `ss`：`FIN-WAIT-2` 不因某一客户端 IP 持续堆积。
 - Storage View（只向 EventBus 发布就绪事件，不消费）：日志里没有 `View 就绪事件发布器重连 EventBus 失败`。
 - Monitor：View 水位在轮换后继续前进。
@@ -88,7 +88,7 @@ Collector 的发布权限也会随版本多一个主题（`moox.event.collector.
 | 只换了二进制 | 手工换二进制不会带上新的 token，要 `setup deploy` |
 | control 已经 export | 那只是导出；副本还在别的机器 |
 | 上次能连，证书不用动 | EventBus 重启后用磁盘上当前的主机证书；客户端手里的根证书不是签它的那张（控制机重装过）就会 `signature failure` |
-| 某台主机不是这次发布目标 | 它上面的服务仍连同一 EventBus；漏同步的那台连不上、反复重连，组件上报断掉，Monitor 判它们停止上报 |
+| 某台主机不是这次发布目标 | 它上面的服务仍连同一 EventBus；漏同步的那台连不上、反复重连，收发事件停摆，下游数据停更 |
 | 代码里已经有 trackingDialer | 它只是让每个 JetStream 客户端重连前先关掉上一条 TCP 连接，EventBus 一侧不再堆积 `FIN-WAIT-2`；凭据不对的客户端照样连不上 |
 
 ## 禁止

@@ -41,16 +41,6 @@ var (
 	ErrResampleJobFinished = errors.New("resample job is already finished")
 )
 
-// ResampleSnapshot 是合成目标数据集登记过的一份标的快照。
-type ResampleSnapshot struct {
-	SpaceID       string
-	TaskID        string
-	EffectiveFrom int64
-	SeriesHash    string
-	// Subjects 是快照里的全部标的（去重、升序）。
-	Subjects []string
-}
-
 // ResampleJob 是一个历史合成作业。Subjects 为空表示全部标的。
 type ResampleJob struct {
 	JobID          string
@@ -104,18 +94,6 @@ type OutboxEvent struct {
 	Payload      []byte
 	CreatedAt    time.Time
 }
-
-type resampleSnapshotRow struct {
-	ID            int64  `gorm:"column:c_id;primaryKey;autoIncrement"`
-	SpaceID       string `gorm:"column:c_space_id"`
-	TaskID        string `gorm:"column:c_task_id"`
-	EffectiveFrom int64  `gorm:"column:c_effective_from"`
-	SeriesHash    string `gorm:"column:c_series_hash"`
-	Subjects      string `gorm:"column:c_subjects"`
-	CreatedAt     int64  `gorm:"column:c_ctime;autoCreateTime:milli"`
-}
-
-func (resampleSnapshotRow) TableName() string { return "t_collector_resample_snapshots" }
 
 type resampleJobRow struct {
 	ID             int64  `gorm:"column:c_id;primaryKey;autoIncrement"`
@@ -211,83 +189,6 @@ func (r *ResampleStateRepository) ready() error {
 		return fmt.Errorf("resample state repository is not initialized")
 	}
 	return nil
-}
-
-// AddSnapshot 追加一份快照；同一生效点已存在时忽略（登记是幂等的）。
-func (r *ResampleStateRepository) AddSnapshot(ctx context.Context, snapshot ResampleSnapshot) error {
-	if err := r.ready(); err != nil {
-		return err
-	}
-	subjects, _ := json.Marshal(snapshot.Subjects)
-	row := resampleSnapshotRow{SpaceID: snapshot.SpaceID, TaskID: snapshot.TaskID, EffectiveFrom: snapshot.EffectiveFrom, SeriesHash: snapshot.SeriesHash, Subjects: string(subjects), CreatedAt: nowUnixMilli()}
-	return r.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&row).Error
-}
-
-// DeleteSnapshotsBySpace 删除该空间全部合成目标快照：Storage 数据被清空后重新登记时调用，
-// 避免 EnsureSnapshot 见本地快照与当前标的集合一致而跳过向 Storage 重新登记。
-func (r *ResampleStateRepository) DeleteSnapshotsBySpace(ctx context.Context, spaceID string) (int64, error) {
-	if err := r.ready(); err != nil {
-		return 0, err
-	}
-	spaceID = strings.TrimSpace(spaceID)
-	if spaceID == "" {
-		return 0, fmt.Errorf("space_id is required")
-	}
-	result := r.db.WithContext(ctx).Where("c_space_id = ?", spaceID).Delete(&resampleSnapshotRow{})
-	return result.RowsAffected, result.Error
-}
-
-// CleanupSnapshots 清理早于 before 的已被替代的历史标的快照，每个任务至少保留 before 之前最新的一份基线快照，
-// 确保对 [before, +∞) 任意时刻的 SnapshotFor 查询结果不变。
-func (r *ResampleStateRepository) CleanupSnapshots(ctx context.Context, before time.Time) (int64, error) {
-	if err := r.ready(); err != nil {
-		return 0, err
-	}
-	cutoff := before.UTC().Unix()
-	result := r.db.WithContext(ctx).Exec(`
-		DELETE FROM t_collector_resample_snapshots
-		WHERE c_effective_from < ?
-		  AND c_effective_from < (
-		      SELECT MAX(s2.c_effective_from)
-		      FROM t_collector_resample_snapshots AS s2
-		      WHERE s2.c_space_id = t_collector_resample_snapshots.c_space_id
-		        AND s2.c_task_id = t_collector_resample_snapshots.c_task_id
-		        AND s2.c_effective_from < ?
-		  )
-	`, cutoff, cutoff)
-	return result.RowsAffected, result.Error
-}
-
-// SnapshotFor 返回对时刻 at（Unix 秒）生效的快照：生效点不晚于 at 的最新一份。
-func (r *ResampleStateRepository) SnapshotFor(ctx context.Context, spaceID, taskID string, at int64) (ResampleSnapshot, bool, error) {
-	if err := r.ready(); err != nil {
-		return ResampleSnapshot{}, false, err
-	}
-	var row resampleSnapshotRow
-	err := r.db.WithContext(ctx).Where("c_space_id = ? AND c_task_id = ? AND c_effective_from <= ?", spaceID, taskID, at).Order("c_effective_from DESC").Take(&row).Error
-	return snapshotFromRow(row, err)
-}
-
-// LatestSnapshot 返回生效点最晚的快照（包括尚未生效的）。
-func (r *ResampleStateRepository) LatestSnapshot(ctx context.Context, spaceID, taskID string) (ResampleSnapshot, bool, error) {
-	if err := r.ready(); err != nil {
-		return ResampleSnapshot{}, false, err
-	}
-	var row resampleSnapshotRow
-	err := r.db.WithContext(ctx).Where("c_space_id = ? AND c_task_id = ?", spaceID, taskID).Order("c_effective_from DESC").Take(&row).Error
-	return snapshotFromRow(row, err)
-}
-
-func snapshotFromRow(row resampleSnapshotRow, err error) (ResampleSnapshot, bool, error) {
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return ResampleSnapshot{}, false, nil
-	}
-	if err != nil {
-		return ResampleSnapshot{}, false, err
-	}
-	snapshot := ResampleSnapshot{SpaceID: row.SpaceID, TaskID: row.TaskID, EffectiveFrom: row.EffectiveFrom, SeriesHash: row.SeriesHash}
-	_ = json.Unmarshal([]byte(row.Subjects), &snapshot.Subjects)
-	return snapshot, true, nil
 }
 
 // SubmitJob 提交历史合成作业。同一任务的 request_id 重复提交返回已有作业（created 为假）；

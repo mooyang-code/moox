@@ -79,22 +79,18 @@ func TestSampleAccountEquityUnchangedAfterPruningManagedOrders(t *testing.T) {
 		return nil
 	}))
 	adapter := &delistingPriceAdapter{at: time.UnixMilli(sourceMillisDegraded + 1)}
-	sample := func(at time.Time) (string, string) {
+	sample := func(at time.Time) string {
 		// 每次换一个服务实例：内存里没有最后已知价，降级只能靠标的汇总里的最近成交价。
 		service := &Service{Store: tradeStore, Adapters: equityTestAdapters{adapter: adapter}, Now: func() time.Time { return at }}
 		require.NoError(t, service.SampleAccount(ctx, "paper-1"))
-		points, err := tradeStore.ListAccountEquityPoints(ctx, "space-1", "paper-1", 0, 0)
-		require.NoError(t, err)
-		require.NotEmpty(t, points)
 		logical, err := allLogicalEquityPoints(tradeStore)
 		require.NoError(t, err)
 		require.NotEmpty(t, logical)
-		return points[len(points)-1].Equity, logical[len(logical)-1].Equity
+		return logical[len(logical)-1].Equity
 	}
 
-	account, logical := sample(now)
-	require.Equal(t, "1028", account, "USDT 500 + BTC 0.01×50000（报价）+ HALT 4×7（最近成交价）")
-	require.Equal(t, "1028", logical)
+	logical := sample(now)
+	require.Equal(t, "1028", logical, "USDT 500 + BTC 0.01×50000（报价）+ HALT 4×7（最近成交价）")
 	require.NotContains(t, adapter.seen, "HALTUSDT", "停止交易的标的不取价")
 
 	orders, fills, err := tradeStore.DeleteFinishedOrdersBefore(ctx, "space-1", "paper-1", now.UnixMilli(), 100)
@@ -105,7 +101,6 @@ func TestSampleAccountEquityUnchangedAfterPruningManagedOrders(t *testing.T) {
 	require.NoError(t, err)
 	require.Zero(t, total)
 
-	account, logical = sample(now.Add(time.Minute))
-	require.Equal(t, "1028", account, "清理后受管判断与降级估值不变")
-	require.Equal(t, "1028", logical)
+	logical = sample(now.Add(time.Minute))
+	require.Equal(t, "1028", logical, "清理后受管判断与降级估值不变")
 }

@@ -34,7 +34,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import type VChart from "@visactor/vchart";
-import type { ReplayBar } from "@/api/strategy-types";
+import type { ReplayBar } from "@/api/strategy/types";
 import { formatInstant, msToWallClock, zoneSuffix } from "@/utils/time-zone";
 import { drawdownSeries, equityExposureSeries, equitySummary, returnDistribution } from "@/views/strategy/replay/model";
 

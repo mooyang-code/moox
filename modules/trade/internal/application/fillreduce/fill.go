@@ -1,3 +1,4 @@
+// Package fillreduce 把成交、撤单确认归并进本地账本（订单累计与终态、资金预留、持仓投影）；名字里的 reduce 是“归并”，与减仓无关。
 package fillreduce
 
 import (

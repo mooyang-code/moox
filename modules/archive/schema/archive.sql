@@ -145,12 +145,13 @@ BEGIN
     UPDATE t_archive_partitions SET c_mtime = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE c_id = OLD.c_id;
 END;
 
--- 归档 worker：部署里只有一个 worker，表里只留最近心跳的那一行；心跳刷新磁盘、暂存库、正在执行的运行与对象存储摘要
+-- 归档 worker：部署里只有一个 worker，表里只留最近心跳的那一行；心跳刷新所在主机、磁盘、暂存库、正在执行的运行与对象存储摘要
 -- 磁盘取自 statfs：c_disk_total_bytes 总量、c_disk_used_bytes 已用、c_disk_free_bytes 可用（不含 root 保留空间）；
--- c_min_free_bytes 是 worker 配置的下限，可用低于它时 worker 停止跟随与领取新运行
+-- c_min_free_bytes 是 worker 配置的下限，可用低于它时 worker 停止跟随与领取新运行，c_claim_paused 是 worker 自报的这一结论
 CREATE TABLE IF NOT EXISTS t_archive_workers (
     c_id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
     c_worker_id TEXT NOT NULL,
+    c_host_id TEXT NOT NULL DEFAULT '',
     c_version TEXT NOT NULL DEFAULT '',
     c_root_dir TEXT NOT NULL DEFAULT '',
     c_disk_total_bytes INTEGER NOT NULL DEFAULT 0,
@@ -159,6 +160,7 @@ CREATE TABLE IF NOT EXISTS t_archive_workers (
     c_min_free_bytes INTEGER NOT NULL DEFAULT 0,
     c_staging_bytes INTEGER NOT NULL DEFAULT 0,
     c_maintaining INTEGER NOT NULL DEFAULT 0,
+    c_claim_paused INTEGER NOT NULL DEFAULT 0,
     c_pacing_json TEXT NOT NULL DEFAULT '{}',
     c_running_json TEXT NOT NULL DEFAULT '[]',
     c_last_heartbeat_at INTEGER NOT NULL DEFAULT 0,
@@ -171,6 +173,7 @@ CREATE TABLE IF NOT EXISTS t_archive_workers (
     CHECK (c_min_free_bytes >= 0),
     CHECK (c_staging_bytes >= 0),
     CHECK (c_maintaining IN (0, 1)),
+    CHECK (c_claim_paused IN (0, 1)),
     UNIQUE (c_worker_id)
 );
 

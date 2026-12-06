@@ -14,12 +14,12 @@ import (
 	"context"
 	"encoding/csv"
 	"fmt"
-	"io"
 	"net/http"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/collector/internal/httpclient"
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
 	"github.com/mooyang-code/moox/modules/collector/internal/markets/stockus"
 	"github.com/mooyang-code/moox/modules/collector/internal/sources/stockus/exchangelist"
@@ -185,28 +185,14 @@ func (p *Provider) FetchIndexConstituents(ctx context.Context, indexCode string)
 // 代码的合法性在拼出标的 ID 之后统一用 ParseSubject 校验（这里先用 XNAS 占位校验，以便在对照交易所
 // 之前就拒绝明显有问题的名单，不白白发出大量东方财富请求）。
 func (p *Provider) fetchConstituents(ctx context.Context) ([]constituent, error) {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, p.baseURL+listPath, nil)
-	if err != nil {
-		return nil, err
-	}
-	request.Header.Set("User-Agent", "Mozilla/5.0")
-	response, err := p.client.Do(request)
+	body, err := marketdata.FetchBody(ctx, p.client, httpclient.Request{
+		URL: p.baseURL + listPath, Headers: map[string]string{"User-Agent": "Mozilla/5.0"}, MaxBody: maxBodyBytes,
+	})
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, fmt.Errorf("%w: 请求已取消或超时：%w（%v）", marketdata.ErrTimeout, ctxErr, err)
 		}
-		return nil, fmt.Errorf("%w: %v", marketdata.ErrTimeout, err)
-	}
-	defer response.Body.Close()
-	switch {
-	case response.StatusCode == http.StatusTooManyRequests:
-		return nil, marketdata.ErrRateLimited
-	case response.StatusCode != http.StatusOK:
-		return nil, fmt.Errorf("%w: status=%d", marketdata.ErrHTTPStatus, response.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(response.Body, maxBodyBytes))
-	if err != nil {
-		return nil, fmt.Errorf("%w: 读返回内容：%v", marketdata.ErrProtocol, err)
+		return nil, err
 	}
 	reader := csv.NewReader(strings.NewReader(strings.TrimPrefix(string(body), "\ufeff")))
 	reader.FieldsPerRecord = -1

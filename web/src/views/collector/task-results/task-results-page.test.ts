@@ -154,7 +154,7 @@ describe("collector task result page deep links", () => {
     wrapper.unmount();
   });
 
-  it("跳回采集任务页签时只去掉 tab，resultTask 等参数保留，切回来还是同一个任务", async () => {
+  it("跳回采集任务页签时 tab 写成 tasks，resultTask 等参数保留，切回来还是同一个任务", async () => {
     mocks.routeQuery.resultTask = "known";
     mocks.routeQuery.keyword = "btc";
     mocks.getTaskDetail.mockResolvedValue({
@@ -168,12 +168,12 @@ describe("collector task result page deep links", () => {
     vm.goToTaskDetail();
     expect(mocks.routerReplace).toHaveBeenLastCalledWith({
       path: "/collector/tasks",
-      query: { resultTask: "known", keyword: "btc", detail: "known" }
+      query: { resultTask: "known", keyword: "btc", tab: "tasks", detail: "known" }
     });
     vm.goToTasks();
     expect(mocks.routerReplace).toHaveBeenLastCalledWith({
       path: "/collector/tasks",
-      query: { resultTask: "known", keyword: "btc" }
+      query: { resultTask: "known", keyword: "btc", tab: "tasks" }
     });
     wrapper.unmount();
   });

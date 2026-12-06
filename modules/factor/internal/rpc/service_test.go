@@ -130,7 +130,7 @@ func TestListFactorsIncludeSpecWhenRequested(t *testing.T) {
 func TestGetFactorAlwaysIncludesSourceAndUsages(t *testing.T) {
 	catalog := &catalogFake{infos: []domain.FactorInfo{{
 		Factor: domain.FactorDef{FactorID: "a", Spec: "src-a", SpecHash: "h-a"},
-		Usages: []domain.FactorUsage{{TaskID: "s1", Status: "enabled"}},
+		Usages: []domain.FactorUsage{{TaskID: "s1", SpaceID: "crypto", Status: "enabled"}},
 	}}}
 	svc := NewService(catalog, &recalcFake{})
 
@@ -140,6 +140,7 @@ func TestGetFactorAlwaysIncludesSourceAndUsages(t *testing.T) {
 	require.Equal(t, "src-a", rsp.GetFactor().GetSpec())
 	require.Len(t, rsp.GetUsages(), 1)
 	require.Equal(t, "enabled", rsp.GetUsages()[0].GetStatus())
+	require.Equal(t, "crypto", rsp.GetUsages()[0].GetSpaceId(), "引用带任务所属的空间")
 }
 
 func TestListFactorTasksMembersOmitSource(t *testing.T) {
@@ -317,7 +318,6 @@ type catalogFake struct {
 	addStatus         string
 	deletedBound      []string
 	checkedBound      []string
-	getTaskCalls      int
 	getTaskMetaCalls  int
 }
 
@@ -343,7 +343,6 @@ func (f *catalogFake) GetTaskMeta(_ context.Context, taskID string) (domain.Fact
 	return f.set, nil
 }
 func (f *catalogFake) GetTask(context.Context, string) (domain.FactorTask, []domain.TaskMember, error) {
-	f.getTaskCalls++
 	if f.set.TaskID == "" {
 		return domain.FactorTask{}, nil, gorm.ErrRecordNotFound
 	}

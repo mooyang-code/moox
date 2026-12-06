@@ -123,6 +123,10 @@ func (p *KlinePipeline) Execute(ctx context.Context, req Request) (*BatchComplet
 	}
 	results := make([]domain.ItemResult, len(req.Items))
 	rows := make([]*storagepb.Row, 0, len(req.Items)*MaxRealtimeRows)
+	// 附加字段里全市场一份的那几个来源（大盘资金流、货币供应量、行业分类、巨潮股票对照表）在批次开始时各取一次，
+	// 这一批全部标的复用；取数项等它取完再取自己的字段。
+	realtimeBatch := req.BatchKind == "" || req.BatchKind == domain.BatchKindRealtime
+	fieldLoads := startBatchFields(ctx, realtimeBatch, itemSubjectIDs(req.Items), p.batchFieldSources(req))
 	routerSession := p.Router.NewSession()
 	marketdata.TakeUsedWeight() // 丢弃上一批次残留，批次结束时读到的就是本批次内的最大值
 	timeoutFloor := attemptTimeoutFloor(req.FetchLimits)
@@ -209,12 +213,12 @@ func (p *KlinePipeline) Execute(ctx context.Context, req Request) (*BatchComplet
 			fieldReq := marketdata.FieldRequest{
 				MarketID: marketdata.MarketID(marketID), InstrumentType: instrumentType, SubjectID: item.SubjectID, ProviderSymbol: providerSymbol,
 				Frequency: req.Frequency, Start: coverageStart, End: coverageEnd,
-				Realtime:     req.BatchKind == "" || req.BatchKind == domain.BatchKindRealtime,
+				Realtime:     realtimeBatch,
 				NoticeGroups: selectedNoticeGroups(req, item),
 			}
 			var fieldResult func() fieldOutcome
 			if len(fieldFetches) > 0 && !coverageStart.IsZero() && !coverageEnd.IsZero() {
-				fieldResult = startFields(fieldCtx, fieldReq, fieldFetches)
+				fieldResult = startFields(fieldCtx, fieldReq, fieldFetches, fieldLoads)
 			}
 			fetchStarted := time.Now()
 			trace := &httpclient.Trace{}
@@ -234,7 +238,7 @@ func (p *KlinePipeline) Execute(ctx context.Context, req Request) (*BatchComplet
 			if len(fieldFetches) > 0 {
 				if fieldResult == nil {
 					fieldReq.Start, fieldReq.End = klineSpan(fetched)
-					fieldResult = startFields(fieldCtx, fieldReq, fieldFetches)
+					fieldResult = startFields(fieldCtx, fieldReq, fieldFetches, fieldLoads)
 				}
 				outcome := fieldResult()
 				deriveFields(fetched, outcome.values, fieldFetches)
@@ -739,9 +743,8 @@ func loadInstrumentNames(ctx context.Context, storage Storage, spaceID string, i
 	}
 	names, err := reader.ListInstrumentNames(ctx, spaceID, subjectIDs)
 	if err != nil {
-		// Instrument names are presentation metadata. A metadata outage must not
-		// discard an otherwise valid market bar; stockKlineRow falls back to the
-		// canonical subject ID.
+		// 标的名称只用于展示：查不到不丢行，stockKlineRow 退回用标的代码；每批记一条日志，免得名称长期退化无人察觉。
+		log.WarnContextf(ctx, "查询标的名称失败，本批股票行的 instrument_name 用标的代码代替 space=%s subjects=%d: %v", spaceID, len(subjectIDs), err)
 		return nil
 	}
 	return names

@@ -224,6 +224,10 @@ func (s *Service) resolveSubjects(ctx context.Context, set domain.FactorTask, re
 //   - 7×24 市场：起点、终点都必须按周期对齐（严格校验，不吸附）。
 //   - 有交易时段的市场（A 股）：前端按 7×24 的网格给出的区间会落在午休、收盘后、周末，这里吸附到交易 K 线上：
 //     起点取不早于它的第一根交易 K 线的开盘时刻，终点取不晚于它的最近一次收盘时刻；吸附后区间里没有 K 线才报错。
+//
+// 日线的“开盘时刻”是桶起点 Key（交易日的 UTC 零点），排他终点是 Key + 24h（Axis.FromAxisEnd），
+// 都不是 barclock 的真实开收盘；按左闭右开两者自洽。所以日线的 start 要按交易日期给：落在 Key 与真实开盘之间
+// （A 股、港股是北京时间 08:00～09:30）的 start 会被当作落在这根的盘中，吸附到下一个交易日。
 func AlignRange(spaceID, freq string, start, end time.Time) (time.Time, time.Time, error) {
 	if start.IsZero() || end.IsZero() || !start.Before(end) {
 		return time.Time{}, time.Time{}, errors.New("recalc start must be before end")

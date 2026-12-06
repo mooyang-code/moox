@@ -28,7 +28,7 @@ moox.secrets.toml（管理员与腾讯云密钥，解密密钥存放在系统钥
 
 两份目标文件任何一份已存在时都不会覆盖：请先自行改名备份旧文件，或用 --output 指定新的路径。
 页面超过 --timeout（默认 1 小时，页面上有倒计时）没有提交会自动关闭，不写任何文件。
-示例里的其余配置（保留期、日志等）保持默认值，之后直接编辑 moox.toml，或用 moox-cli config edit 查看和修改。`,
+示例里的其余配置（保留期、日志等）保持默认值，之后直接编辑 moox.toml，或用 moox-cli config get / config set 查看和修改。`,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {

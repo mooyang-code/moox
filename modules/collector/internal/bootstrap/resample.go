@@ -49,22 +49,14 @@ func newResampleRuntime(process *Runtime, dbm *store.Store, cfg *Config, source 
 	k := cfg.KlineResample
 	metrics := collectorresample.NewMetrics(prometheus.DefaultRegisterer)
 	engine := &collectorresample.Engine{
-		Primary: localStorage, State: dbm.Resample(), Absences: dbm.Backfill(), Metrics: metrics,
+		Primary: localStorage, Markers: localStorage, State: dbm.Resample(), Absences: dbm.Backfill(), Metrics: metrics,
 		ExecTimeout: k.ExecTimeout, MaxReadKeys: k.MaxReadKeys,
-	}
-	if period, ok := localStorage.(collectorresample.PeriodStorage); ok {
-		engine.Period = period
-	}
-	if registrar, regErr := marketstorage.NewGatewaySnapshotRegistrar(process.gateway); regErr == nil {
-		engine.Snapshots = registrar
-	} else {
-		log.WarnContextf(process.ctx, "collector kline resample snapshot registration disabled: %v", regErr)
 	}
 	runtime := &resampleRuntime{
 		cfg:      k,
 		preparer: &collectorresample.Preparer{Tasks: dbm.Tasks(), Source: source, Catalog: catalog, Limit: 50},
 		fallback: &collectorresample.Fallback{
-			Tasks: dbm.Tasks(), Source: source, Engine: engine, Metrics: metrics,
+			Tasks: dbm.Tasks(), Source: source, Exclusions: dbm.SubjectExclusions(), Engine: engine, Metrics: metrics,
 			Config: collectorresample.FallbackConfig{LookbackBars: k.FallbackLookbackBars, Grace: k.FallbackGrace, MaxBucketsPerTick: k.FallbackMaxBuckets},
 		},
 	}
@@ -132,7 +124,7 @@ func (r *resampleRuntime) tick(ctx context.Context) {
 	}
 }
 
-// cleanupNoticeState 清理过期的补写通知、已发布事件、已结束的历史合成作业与被替代的旧目标快照。补写通知也由补采写入，
+// cleanupNoticeState 清理过期的补写通知、已发布事件与已结束的历史合成作业。补写通知也由补采写入，
 // 所以每个维护轮都做，不看合成开没开。
 func cleanupNoticeState(ctx context.Context, state *store.ResampleStateRepository, now time.Time) error {
 	var errs []error
@@ -142,23 +134,19 @@ func cleanupNoticeState(ctx context.Context, state *store.ResampleStateRepositor
 	if _, err := state.CleanupFinishedJobs(ctx, now.Add(-resampleJobRetention)); err != nil {
 		errs = append(errs, fmt.Errorf("cleanup resample jobs: %w", err))
 	}
-	if _, err := state.CleanupSnapshots(ctx, now.Add(-resampleSnapshotRetention)); err != nil {
-		errs = append(errs, fmt.Errorf("cleanup resample snapshots: %w", err))
-	}
 	return errors.Join(errs...)
 }
 
-// sealStaleNotices 是维护轮的兜底封存：只封存创建超过 noticeSealAfter 的通知，时限就是维护轮自己的。
-// 进行中的补采作业刚写下的通知不动，等作业结束时一并封存（否则长的历史补采期间每轮出一个事件，各带一份确认缺失）；
-// 系统暂停期间新写下的通知也不会立刻发出去。
+// sealStaleNotices 是维护轮的兜底封存：只封存创建超过 noticeSealAfter 的通知。
+// 合成关闭时只有它和补采作业结束时的封存两处，进行中的补采作业刚写下的通知留到作业结束时一并封存；
+// 合成开启时 tick 每分钟用 Flush 封存全部未成批的通知，长的历史补采期间每分钟出一个事件，这里实际只兜合成关闭的情况。
 func sealStaleNotices(ctx context.Context, publisher *collectorresample.NoticePublisher, now time.Time) error {
 	return publisher.FlushOlderThan(ctx, now.Add(-noticeSealAfter))
 }
 
-// 补写通知（含未成批的）、已结束历史作业与历史标的快照的保留期；noticeSealAfter 是维护轮兜底封存的通知最小年龄。
+// 补写通知（含未成批的）与已结束历史作业的保留期；noticeSealAfter 是维护轮兜底封存的通知最小年龄。
 const (
-	noticeSealAfter           = time.Hour
-	noticeRetention           = 7 * 24 * time.Hour
-	resampleJobRetention      = 30 * 24 * time.Hour
-	resampleSnapshotRetention = 30 * 24 * time.Hour
+	noticeSealAfter      = time.Hour
+	noticeRetention      = 7 * 24 * time.Hour
+	resampleJobRetention = 30 * 24 * time.Hour
 )

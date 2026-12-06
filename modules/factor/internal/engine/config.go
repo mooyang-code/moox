@@ -110,7 +110,7 @@ type EventBusConfig struct {
 type ComputeConfig struct {
 	// Workers 是一次程序执行的并行度，默认 min(4, 核数)。
 	Workers int `yaml:"workers"`
-	// MaxMemory 是一个计算分块（实时周期视为 1 个周期的分块）估算峰值内存的上限，例如 "1GiB"、"512MiB"，默认 4GiB（默认因子 EMA 回看 5 万根，500 多个标的一期约需 1.1GB）。
+	// MaxMemory 是一个计算分块（实时周期视为 1 个周期的分块）估算峰值内存的上限，例如 "1GiB"、"512MiB"，默认 4GiB（固定成员按实际参数算回看，例如 ema(span=20, warmup=50000) 回看 5 万根时 500 多个标的一期约需 1.1GB）。
 	MaxMemory ByteSize `yaml:"max_memory"`
 }
 
@@ -215,20 +215,25 @@ type RecalcConfig struct {
 }
 
 // GapConfig 是跳过账本与恢复：实时周期里标的本期数据取不到（上游失败、同步失败）、或内存窗口还没载入完成而跳过的结果，
-// 账本永久记录，定时只填充重算。本地数据写入时保证连续，窗口里不会再有空洞。
+// 记进账本，定时只填充重算；跳过的审计看日志中心。本地数据写入时保证连续，窗口里不会再有空洞。
 type GapConfig struct {
-	// LedgerDir 是账本目录（按月一个 JSONL 文件，永不自动删除，纳入备份）。
+	// LedgerDir 是账本目录（按 UTC 月份一个 JSONL 文件；启动时只回放当月与上月，更早的文件删除，不纳入备份）。
 	LedgerDir string `yaml:"ledger_dir"`
 	// SweepInterval 是恢复轮询间隔；Settle 是发现后至少等多久才尝试恢复（给自动补采留时间）。
 	SweepInterval time.Duration `yaml:"sweep_interval"`
 	Settle        time.Duration `yaml:"settle"`
-	// GiveUpAfter 是超过多久仍补不上就记 gave_up 并告警，交给人工。
+	// GiveUpAfter 是超过多久仍补不上就记 gave_up 并告警，交给人工。上限 MaxGapGiveUpAfter：
+	// 启动时只回放当月与上月的账本，待办必须在它所在的文件被删除之前放弃。
 	GiveUpAfter time.Duration `yaml:"give_up_after"`
 	// MaxGroupsPerSweep 与 MaxSpan 限制一轮恢复的工作量：一轮最多运行 MaxGroupsPerSweep 批（恢复区间相同的时序分组合并成一批），
 	// 每个组一次最多处理 MaxSpan 个周期，避免一次运行占住锁太久。
 	MaxGroupsPerSweep int `yaml:"max_groups_per_sweep"`
 	MaxSpan           int `yaml:"max_span"`
 }
+
+// MaxGapGiveUpAfter 是 gap.give_up_after 的上限：账本文件最短只留约 28 天（月末记的待办，到下下个月的 1 日启动时随文件删除），
+// 7 天远在其内，引擎停机几天再启动也还来得及记 gave_up。
+const MaxGapGiveUpAfter = 7 * 24 * time.Hour
 
 // Load reads the engine config; relative paths resolve against the directory
 // that contains the config directory.
@@ -381,6 +386,7 @@ func (c *Config) Validate() error {
 	require(c.UDF.CallTimeout > 0 && c.UDF.InstanceMemory >= 1<<20 && c.UDF.BatchBytes >= 1<<20 && c.UDF.BatchBytes <= 64<<20 && c.UDF.IdleTimeout > 0 && strings.TrimSpace(c.UDF.Dir) != "",
 		"udf.dir、udf.call_timeout、udf.idle_timeout must be set, udf.instance_memory must be at least 1MiB, udf.batch_bytes must be between 1MiB and 64MiB")
 	require(c.Gap.SweepInterval > 0 && c.Gap.Settle >= 0 && c.Gap.GiveUpAfter > 0, "gap.sweep_interval, gap.settle and gap.give_up_after must be positive")
+	require(c.Gap.GiveUpAfter <= MaxGapGiveUpAfter, "gap.give_up_after 不能超过 7 天：启动时只回放当月与上月的账本，更早的待办会随文件删除、来不及记 gave_up")
 	require(c.Gap.MaxGroupsPerSweep > 0 && c.Gap.MaxSpan > 0, "gap.max_groups_per_sweep and gap.max_span must be positive")
 	require(strings.TrimSpace(c.SeriesStore.Dir) != "" && c.SeriesStore.BlockCache > 0, "seriesstore.dir and seriesstore.block_cache are required")
 	require(c.Sync.Workers > 0 && c.Sync.BatchSubjects > 0 && c.Sync.BatchSubjects <= 100 && c.Sync.FollowInterval > 0,

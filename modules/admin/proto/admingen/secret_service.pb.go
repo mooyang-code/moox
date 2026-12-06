@@ -32,7 +32,7 @@ type Secret struct {
 	SecretId    string `protobuf:"bytes,2,opt,name=secret_id,json=secretId,proto3" json:"secret_id,omitempty"`           // 唯一标识
 	Name        string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`                                   // 名称
 	Description string `protobuf:"bytes,4,opt,name=description,proto3" json:"description,omitempty"`                     // 描述
-	Category    string `protobuf:"bytes,5,opt,name=category,proto3" json:"category,omitempty"`                           // 分类: ssh/exchange/database/jwt/other
+	Category    string `protobuf:"bytes,5,opt,name=category,proto3" json:"category,omitempty"`                           // 分类: exchange/cloud/other
 	Provider    string `protobuf:"bytes,6,opt,name=provider,proto3" json:"provider,omitempty"`                           // 提供方
 	SecretType  string `protobuf:"bytes,7,opt,name=secret_type,json=secretType,proto3" json:"secret_type,omitempty"`     // 类型: api_key/password/token/certificate/ssh_key/other
 	KeyId       string `protobuf:"bytes,8,opt,name=key_id,json=keyId,proto3" json:"key_id,omitempty"`                    // 公开标识，不脱敏
@@ -744,6 +744,8 @@ func (x *CreateSecretRsp) GetSecretId() string {
 	return ""
 }
 
+// UpdateSecretReq 整体更新一条秘钥：除 secret_value 外各字段都按请求写入（description、key_id、provider 可以清空）；
+// name、category 必填，secret_type 为空记为 api_key。状态用 ToggleSecretStatus 修改。
 type UpdateSecretReq struct {
 	state         protoimpl.MessageState
 	sizeCache     protoimpl.SizeCache
@@ -754,7 +756,7 @@ type UpdateSecretReq struct {
 	Description string `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
 	KeyId       string `protobuf:"bytes,4,opt,name=key_id,json=keyId,proto3" json:"key_id,omitempty"`
 	SecretValue string `protobuf:"bytes,5,opt,name=secret_value,json=secretValue,proto3" json:"secret_value,omitempty"` // 为空表示不修改秘钥值
-	ExtraConfig string `protobuf:"bytes,6,opt,name=extra_config,json=extraConfig,proto3" json:"extra_config,omitempty"`
+	ExtraConfig string `protobuf:"bytes,6,opt,name=extra_config,json=extraConfig,proto3" json:"extra_config,omitempty"` // JSON 对象，为空记为 {}；敏感项仍是脱敏占位 ****** 时沿用原值
 	Category    string `protobuf:"bytes,7,opt,name=category,proto3" json:"category,omitempty"`
 	Provider    string `protobuf:"bytes,8,opt,name=provider,proto3" json:"provider,omitempty"`
 	SecretType  string `protobuf:"bytes,9,opt,name=secret_type,json=secretType,proto3" json:"secret_type,omitempty"`
@@ -1098,7 +1100,7 @@ func (x *ToggleSecretStatusRsp) GetRetInfo() *commonpb.RetInfo {
 	return nil
 }
 
-// ExportSecretsReq 把全部秘钥（含明文，不含系统秘钥与配置备份）用导出口令加密成一个迁移包，供另一套环境导入。
+// ExportSecretsReq 把全部用户秘钥（含明文，不含配置备份）用导出口令加密成一个迁移包，供另一套环境导入。
 // 明文只在 Admin 进程内出现：口令经 PBKDF2-SHA256 派生 AES-256-GCM 密钥，响应里只有密文。调用权限由服务目录控制（console 与 moox-cli）。
 type ExportSecretsReq struct {
 	state         protoimpl.MessageState

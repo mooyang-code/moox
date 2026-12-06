@@ -72,6 +72,11 @@ func (g *deleteGateway) Close() error { return nil }
 
 func runStrategyDeleteCommand(t *testing.T, gateway *deleteGateway, args ...string) (string, error) {
 	t.Helper()
+	return runStrategyDeleteArgs(t, gateway, append([]string{"--space-id", "crypto", "--instance-id", "i1"}, args...)...)
+}
+
+func runStrategyDeleteArgs(t *testing.T, gateway *deleteGateway, args ...string) (string, error) {
+	t.Helper()
 	previous := openCommandGateway
 	openCommandGateway = func(context.Context, string, *topology.Config) (commandGateway, error) { return gateway, nil }
 	t.Cleanup(func() { openCommandGateway = previous })
@@ -79,9 +84,17 @@ func runStrategyDeleteCommand(t *testing.T, gateway *deleteGateway, args ...stri
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&bytes.Buffer{})
-	cmd.SetArgs(append([]string{"--instance-id", "i1"}, args...))
+	cmd.SetArgs(args)
 	err := cmd.Execute()
 	return out.String(), err
+}
+
+// 没有默认空间：漏写 --space-id 时报错，连预览都不取，不会落到 crypto。
+func TestStrategyInstanceDeleteRequiresSpaceID(t *testing.T) {
+	gateway := &deleteGateway{}
+	_, err := runStrategyDeleteArgs(t, gateway, "--instance-id", "i1", "--yes")
+	require.ErrorContains(t, err, "缺少 --space-id")
+	assert.Empty(t, gateway.methods)
 }
 
 // 不带 --yes 只列出将要删除的任务和数据集，不发删除请求。

@@ -32,8 +32,8 @@ func (cleanupGatewayWire) GetDirectory(context.Context, *directorypb.GetDirector
 		Hosts:       []*directorypb.DirectoryHost{{HostId: "control", Address: "unused.example.test", Reachability: "direct", Enabled: true}},
 		Deployments: []*directorypb.DirectoryDeployment{{HostId: "control", ComponentId: "admin", Enabled: true}, {HostId: "control", ComponentId: "collector", Enabled: true}}}, nil
 }
-func (cleanupGatewayWire) ListCloudAccounts(context.Context, *collectorpb.ListCloudAccountsReq) (*collectorpb.ListCloudAccountsRsp, error) {
-	return &collectorpb.ListCloudAccountsRsp{RetInfo: &commonpb.RetInfo{}, Accounts: []*collectorpb.CloudAccount{{AccountId: "account-1", Provider: "tencent"}}}, nil
+func (cleanupGatewayWire) ListFunctionPackages(context.Context, *collectorpb.ListFunctionPackagesReq) (*collectorpb.ListFunctionPackagesRsp, error) {
+	return &collectorpb.ListFunctionPackagesRsp{RetInfo: &commonpb.RetInfo{}, Packages: []*collectorpb.FunctionPackage{{PackageId: "pkg-1", PackageName: "moox-collector-plan"}}}, nil
 }
 
 // 命令自己的网关：一次调用被取消不影响之后的调用（收尾调用用 WithoutCancel 的上下文），关闭之后调用失败。
@@ -62,12 +62,12 @@ func TestCommandGatewaySurvivesCanceledOperationAndThenCloses(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, gateway.Close()) })
 	client := &rpcclient.Client{Gateway: gateway}
 	cancel()
-	_, err = client.ListCloudAccounts(ctx, "")
+	_, err = client.ListFunctionPackages(ctx)
 	require.Error(t, err)
-	accounts, err := client.ListCloudAccounts(context.WithoutCancel(ctx), "")
+	packages, err := client.ListFunctionPackages(context.WithoutCancel(ctx))
 	require.NoError(t, err)
-	require.Equal(t, "account-1", accounts[0].GetAccountId())
+	require.Equal(t, "pkg-1", packages[0].GetPackageId())
 	require.NoError(t, gateway.Close())
-	_, err = client.ListCloudAccounts(context.WithoutCancel(ctx), "")
+	_, err = client.ListFunctionPackages(context.WithoutCancel(ctx))
 	require.Error(t, err)
 }

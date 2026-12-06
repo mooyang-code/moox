@@ -1,4 +1,4 @@
-import type { ReplayInstrumentAction, ReplayInstrumentEvent } from "@/api/strategy-types";
+import type { ReplayInstrumentAction, ReplayInstrumentEvent } from "@/api/strategy/types";
 import { toInstantMs } from "@/utils/time-zone";
 import type { KlineSignalMarker } from "@/views/data/view-browse/kline-markers";
 import type { KlineChartRecord } from "@/views/data/view-browse/view-browse-utils";

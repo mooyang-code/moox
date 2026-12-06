@@ -2,7 +2,7 @@
 // 页面代码不再解析 DSL，组件测试用它代替 useTaskRequirement，按测试里登记的定义给出要求。
 import { computed, ref, type Ref } from "vue";
 import { parseDocument } from "yaml";
-import type { StrategyTaskRequirement } from "@/api/strategy-types";
+import type { StrategyTaskRequirement } from "@/api/strategy/types";
 import type { RequirementSource } from "@/views/strategy/use-task-requirement";
 
 const MARKET_ORDER = ["spot", "swap", "equity"];
@@ -30,24 +30,21 @@ function marketRequirement(dslYaml: string): MarketRequirement {
   return { declared: false, markets: [] };
 }
 
-/** 附加来源与参考市场：sources 是 DSL 声明的附加来源（名字与周期，声明顺序），references 是 market.reference 写出的参考市场。 */
+/** 附加来源：DSL 声明的附加来源（名字与周期，声明顺序）。 */
 interface SourceRequirement {
   sources: { name: string; frequency: string }[];
-  references: string[];
 }
 
-/** 从 DSL 文本读出附加来源与参考市场；解析失败或都没写时为空（后端校验写法）。 */
+/** 从 DSL 文本读出附加来源；解析失败或没写时为空（后端校验写法）。 */
 function sourceRequirement(dslYaml: string): SourceRequirement {
   try {
     const document = parseDocument(dslYaml).toJS();
     const sources = document?.sources && typeof document.sources === "object" ? document.sources : {};
-    const reference = Array.isArray(document?.market?.reference) ? document.market.reference : [];
     return {
-      sources: Object.entries(sources).map(([name, value]: [string, any]) => ({ name, frequency: String(value?.bar ?? "") })),
-      references: reference.map((item: unknown) => String(item)).filter((item: string) => item === "spot" || item === "swap")
+      sources: Object.entries(sources).map(([name, value]: [string, any]) => ({ name, frequency: String(value?.bar ?? "") }))
     };
   } catch {
-    return { sources: [], references: [] };
+    return { sources: [] };
   }
 }
 
@@ -149,7 +146,6 @@ export function fixtureRequirement(
       taskKeys: pool.markets,
       sources: [],
       problems: pool.problems,
-      referenceMarkets: [],
       tuned: false,
       poolAllocationMethod: pool.method,
       poolDriftStart: pool.driftStart
@@ -164,20 +160,17 @@ export function fixtureRequirement(
       taskKeys: [],
       sources: extra.sources,
       problems: [],
-      referenceMarkets: [],
       tuned,
       poolAllocationMethod: "",
       poolDriftStart: ""
     };
-  const references = extra.references.filter(item => !market.markets.includes(item));
   const sourceKeys = extra.sources.flatMap(source => market.markets.map(item => `${source.name}:${item}`));
   return {
     pool: false,
     marketDeclared: true,
-    taskKeys: [...market.markets, ...references, ...sourceKeys],
+    taskKeys: [...market.markets, ...sourceKeys],
     sources: extra.sources,
     problems: [],
-    referenceMarkets: references,
     tuned,
     poolAllocationMethod: "",
     poolDriftStart: ""

@@ -22,44 +22,14 @@ func spaceTestClient(server *httptest.Server, spaceID string) *Client {
 	return &Client{Gateway: testfixture.HandlerGateway{Handler: server.Config.Handler}, SpaceID: spaceID}
 }
 
-// 云账号走 Collector；provider 在客户端过滤（Collector 只登记腾讯云）。
-func TestListCloudAccountsCallsCollectorAndFiltersProvider(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "/api/admin/collector/ListCloudAccounts", r.URL.Path)
-		_, _ = w.Write([]byte(`{"ret_info":{"code":0},"accounts":[{"account_id":"a1","provider":"tencent"},{"account_id":"a2","provider":"other"}]}`))
-	}))
-	defer server.Close()
-	accounts, err := collectorTestClient(server).ListCloudAccounts(context.Background(), "tencent")
-	require.NoError(t, err)
-	require.Len(t, accounts, 1)
-	assert.Equal(t, "a1", accounts[0].GetAccountId())
-}
-
-func TestCreateCloudAccountSendsTheWholeAccount(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "/api/admin/collector/CreateCloudAccount", r.URL.Path)
-		var body struct {
-			Account map[string]any `json:"account"`
-		}
-		require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
-		assert.Equal(t, "tencent-scf", body.Account["account_id"])
-		assert.Equal(t, "ap-singapore", body.Account["cos_region"])
-		_, _ = w.Write([]byte(`{"ret_info":{"code":0},"account":{"account_id":"tencent-scf"}}`))
-	}))
-	defer server.Close()
-	account, err := collectorTestClient(server).CreateCloudAccount(context.Background(), &collectorpb.CloudAccount{AccountId: "tencent-scf", CosRegion: "ap-singapore"})
-	require.NoError(t, err)
-	assert.Equal(t, "tencent-scf", account.GetAccountId())
-}
-
 // 返回码非 0 或缺 ret_info 都是错误，消息里带上 Collector 给的原因。
 func TestCollectorCloudCallsRejectFailedOrIncompleteResponses(t *testing.T) {
 	for response, want := range map[string]string{
-		`{"ret_info":{"code":409,"msg":"云账号 a1 已存在"}}`: "已存在",
-		`{"accounts":[]}`: "ret_info",
+		`{"ret_info":{"code":409,"msg":"代码包 pkg-1 不在等待上传"}}`: "不在等待上传",
+		`{"packages":[]}`: "ret_info",
 	} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(response)) }))
-		_, err := collectorTestClient(server).ListCloudAccounts(context.Background(), "")
+		_, err := collectorTestClient(server).ListFunctionPackages(context.Background())
 		server.Close()
 		require.ErrorContains(t, err, want)
 	}
@@ -75,18 +45,19 @@ func TestLatestPackagePicksTheNewestAvailablePackageWithTheExactName(t *testing.
 		_, _ = w.Write([]byte(`{"ret_info":{"code":0},"packages":[
 			{"package_id":"pending-1","package_name":"moox-collector-plan","status":"pending"},
 			{"package_id":"other-1","package_name":"moox-collector-plan-experimental","status":"available"},
-			{"package_id":"exact-1","package_name":"moox-collector-plan","status":"available"},
-			{"package_id":"exact-0","package_name":"moox-collector-plan","status":"available"}]}`))
+			{"package_id":"exact-1","package_name":"moox-collector-plan","version":"v0.0.7-1d303518","status":"available"},
+			{"package_id":"exact-0","package_name":"moox-collector-plan","version":"v0.0.6-0a1b2c3d","status":"available"}]}`))
 	}))
 	defer server.Close()
 	client := collectorTestClient(server)
-	id, found, err := client.LatestPackage(context.Background(), "moox-collector-plan")
+	pkg, err := client.LatestPackage(context.Background(), "moox-collector-plan")
 	require.NoError(t, err)
-	require.True(t, found)
-	assert.Equal(t, "exact-1", id)
-	_, found, err = client.LatestPackage(context.Background(), "moox-collector-missing")
+	require.NotNil(t, pkg)
+	assert.Equal(t, "exact-1", pkg.GetPackageId())
+	assert.Equal(t, "v0.0.7-1d303518", pkg.GetVersion())
+	pkg, err = client.LatestPackage(context.Background(), "moox-collector-missing")
 	require.NoError(t, err)
-	assert.False(t, found)
+	assert.Nil(t, pkg)
 }
 
 // 上传：Init 拿地址 → PUT 到 COS → Complete 核对大小与 MD5；代码包全局共享，不带 space_id 或 cloud_account_id。

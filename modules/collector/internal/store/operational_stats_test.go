@@ -99,9 +99,6 @@ func TestOperationalStatsCoversAllCoreLargeTablesAndSpaceIsolation(t *testing.T)
 		{SpaceID: "crypto", SubjectID: "BTC-USDT", Reason: "test", CreatedAt: start},
 		{SpaceID: "other", SubjectID: "SOL-USDT", Reason: "test", CreatedAt: start},
 	}))
-	require.NoError(t, s.Resample().AddSnapshot(ctx, ResampleSnapshot{
-		SpaceID: "crypto", TaskID: "t1", EffectiveFrom: start.Unix(), SeriesHash: "h1", Subjects: []string{"BTC"},
-	}))
 	require.NoError(t, s.db.Exec(`INSERT INTO t_collector_series_timeline (c_space_id, c_dataset_id, c_frequency, c_effective_from) VALUES ('crypto', 'ds1', '1m', ?), ('other', 'ds1', '1m', ?)`, start.Unix(), start.Unix()).Error)
 	require.NoError(t, s.db.Exec(`INSERT INTO t_collector_event_outbox (c_event_id, c_space_id, c_event_name, c_subject_token, c_payload) VALUES ('e1', 'crypto', 'evt', 'tok', X'01'), ('e2', 'other', 'evt', 'tok', X'01')`).Error)
 
@@ -111,7 +108,6 @@ func TestOperationalStatsCoversAllCoreLargeTablesAndSpaceIsolation(t *testing.T)
 	require.Equal(t, OperationalRowCount{Count: 2, Capped: false}, stats.Rows["backfill_chunks"])
 	require.Equal(t, OperationalRowCount{Count: 1, Capped: false}, stats.Rows["source_absences"])
 	require.Equal(t, OperationalRowCount{Count: 1, Capped: false}, stats.Rows["subject_exclusions"])
-	require.Equal(t, OperationalRowCount{Count: 1, Capped: false}, stats.Rows["resample_snapshots"])
 	require.Equal(t, OperationalRowCount{Count: 1, Capped: false}, stats.Rows["series_timeline"])
 	require.Equal(t, OperationalRowCount{Count: 1, Capped: false}, stats.Rows["event_outbox"])
 
@@ -120,7 +116,7 @@ func TestOperationalStatsCoversAllCoreLargeTablesAndSpaceIsolation(t *testing.T)
 	require.NoError(t, err)
 	require.Equal(t, OperationalRowCount{Count: 1, Capped: true}, capped.Rows["backfill_chunks"])
 
-	// 验证全部 9 张受监控大表的按空间计数查询均命中索引，不走全表 SCAN。
+	// 验证全部 8 张受监控大表的按空间计数查询均命中索引，不走全表 SCAN。
 	assertUsesIndex := func(kind, query string) {
 		t.Helper()
 		var planRows []struct {

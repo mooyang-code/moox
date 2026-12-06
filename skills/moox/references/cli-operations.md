@@ -22,11 +22,11 @@ Factor 的实时入口是 durable `factor_collector_period_v1`。积压时查看
 来丢弃尚未处理的周期；恢复服务后由 JetStream 重投，历史修正通过显式 Recalc job 完成。
 
 ```bash
-./bin/moox-cli factor recalc submit --avoid auto --task-id ftask_spot_1m \
+./bin/moox-cli factor recalc submit --space-id crypto --avoid auto --task-id ftask_spot_1m \
   --from 2026-10-04T00:00:00Z --to 2026-10-04T01:00:00Z
-./bin/moox-cli factor recalc list --task-id ftask_spot_1m      # 查看作业
-./bin/moox-cli factor recalc show --job-id <作业>
-./bin/moox-cli factor recalc cancel --job-id <作业>
+./bin/moox-cli factor recalc list --space-id crypto --task-id ftask_spot_1m      # 查看作业
+./bin/moox-cli factor recalc show --space-id crypto --job-id <作业>
+./bin/moox-cli factor recalc cancel --space-id crypto --job-id <作业>
 ```
 
 ### 补采、补算的避让
@@ -40,7 +40,7 @@ Factor 的实时入口是 durable `factor_collector_period_v1`。积压时查看
 3. 作业的 `avoid` 字段（`backfill-status`、`factor recalc show`）可以核对。
 
 系统自建的作业：巡检补缺口、收市后整天重取、系统恢复追赶不避让（补的是策略要用的最新数据，或恢复期间策略也停着）；首次接入的补历史按正在运行的策略每分钟现算，
-系统初始化时没有策略在跑就全速补齐，之后启用的策略出了目标，下一分钟起开始避让；`setup start` 自动提交的补算按同一规则在提交时算一次。
+系统初始化时没有策略在跑就全速补齐，之后启用的策略出了目标，下一分钟起开始避让；`setup start-space` 自动提交的补算按同一规则在提交时算一次。
 已知差别：补采只在认领分块前避让，已在执行的分块（云函数里几秒到几十秒）不打断，1m 策略下只能部分避开；补算只在写入前等待，读历史不避让；
 补算分块写到连续水位之后（持任务锁）时不等，免得拖住同任务的实时计算；补算在窗口里等待时仍占着补算锁和在途登记，
 同任务的缺口恢复会多等一个窗口，`system pause` 收敛因子引擎最长要等约 85 秒（引擎的收敛时限因此放到 2 分钟）。
@@ -93,7 +93,7 @@ View 自己跟随 Primary 的变更日志，落后时先按 [`view-catchup.md`](
 
 ## 下线一个数据集的 View
 
-View 没有单独的元数据，随数据集建删：不再需要某个 View 时删除（或停用）它的数据集。在线删除用 `moox-cli metadata dataset delete --space-id <空间> --dataset-id <数据集>`（默认只预览，`--yes` 执行；采集结果用 `collector task delete-result`），storage-view 下一轮维护停跟随、删索引文件；只想暂时不让它占资源时用 `metadata dataset update --status disabled`，索引文件保留，启用后挂回、不重建。
+View 没有单独的元数据，随数据集建删：不再需要某个 View 时删除（或停用）它的数据集。在线删除用 `moox-cli metadata dataset delete --space-id <空间> --dataset-id <数据集>`（默认只预览，`--yes` 执行；采集结果用 `collector task delete-result`），storage-view 下一轮维护停跟随、删索引文件；只想暂时不让它占资源时用 `metadata dataset update --space-id <空间> --dataset-id <数据集> --status disabled`，索引文件保留，启用后挂回、不重建。
 
 
 Storage 服务的时序 View 每个序列保留最近 `10000` 根，更旧的行每 2 分钟定时删除一轮（偶数分钟第 10 秒执行，每批行数见 `storage.view.delete_oldest_batch_size`）。

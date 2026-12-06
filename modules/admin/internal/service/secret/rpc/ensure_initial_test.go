@@ -96,16 +96,16 @@ func TestEnsureInitialSecret_Validation(t *testing.T) {
 	ctx := context.Background()
 
 	cases := map[string]*pb.EnsureInitialSecretReq{
-		"空请求":      {},
-		"缺少ID":     {Secret: &pb.Secret{Name: "n", Category: "cloud", SecretValue: "v"}},
-		"缺少名称":     {Secret: &pb.Secret{SecretId: "id", Category: "cloud", SecretValue: "v"}},
-		"缺少密文":     {Secret: &pb.Secret{SecretId: "id", Name: "n", Category: "cloud"}},
-		"脱敏密文":     {Secret: &pb.Secret{SecretId: "id", Name: "n", Category: "cloud", SecretValue: "ab••cd"}},
-		"无效分类":     {Secret: &pb.Secret{SecretId: "id", Name: "n", Category: "unknown", SecretValue: "v"}},
-		"无效类型":     {Secret: &pb.Secret{SecretId: "id", Name: "n", Category: "cloud", SecretType: "bad", SecretValue: "v"}},
-		"无效状态":     {Secret: &pb.Secret{SecretId: "id", Name: "n", Category: "cloud", Status: "bad", SecretValue: "v"}},
-		"系统SSH密钥":  {Secret: &pb.Secret{SecretId: model.SSHHostSecretID("control"), Name: "ssh", Category: "ssh", SecretValue: "v"}},
-		"EventBus": {Secret: &pb.Secret{SecretId: "eb-1", Name: "eb", Category: model.EventBusCategory, Provider: model.EventBusProvider, SecretValue: "v"}},
+		"空请求":         {},
+		"缺少ID":        {Secret: &pb.Secret{Name: "n", Category: "cloud", SecretValue: "v"}},
+		"缺少名称":        {Secret: &pb.Secret{SecretId: "id", Category: "cloud", SecretValue: "v"}},
+		"缺少密文":        {Secret: &pb.Secret{SecretId: "id", Name: "n", Category: "cloud"}},
+		"脱敏密文":        {Secret: &pb.Secret{SecretId: "id", Name: "n", Category: "cloud", SecretValue: "ab••cd"}},
+		"无效分类":        {Secret: &pb.Secret{SecretId: "id", Name: "n", Category: "unknown", SecretValue: "v"}},
+		"无效类型":        {Secret: &pb.Secret{SecretId: "id", Name: "n", Category: "cloud", SecretType: "bad", SecretValue: "v"}},
+		"无效状态":        {Secret: &pb.Secret{SecretId: "id", Name: "n", Category: "cloud", Status: "bad", SecretValue: "v"}},
+		"旧SSH分类":      {Secret: &pb.Secret{SecretId: "ssh-1", Name: "ssh", Category: "ssh", SecretValue: "v"}},
+		"旧EventBus分类": {Secret: &pb.Secret{SecretId: "eb-1", Name: "eb", Category: "eventbus", Provider: "moox_eventbus", SecretValue: "v"}},
 	}
 	for name, req := range cases {
 		rsp, err := svc.EnsureInitialSecret(ctx, req)

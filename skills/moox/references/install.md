@@ -133,7 +133,7 @@ cd moox-${VER}
 
 - 命令结束后立即告诉用户：配置已保存，页面可以关，之后不用重填。
 - Agent **不打开、不填写、不读取**这个页面和 `moox.secrets.toml`；页面地址没能自动打开时，把命令打印的地址原样转给用户。`moox.toml` 是明文拓扑，可以直接看和改。
-- 之后要看或改配置用 `./bin/moox-cli config edit`（同样由用户在浏览器里操作）。
+- 之后看配置用 `./bin/moox-cli config get`，改单个值用 `config set`（见 [`config-access.md`](config-access.md)）；`moox.toml` 也可以直接编辑。秘密值由用户自己跑 `config set --file ./moox.secrets.toml <表.键>`（终端提示输入、不回显），Agent 不代填。
 - 交易所密钥与告警通知渠道都不在配置文件里填写，安装完成后把 `setup install` / `setup init` 输出的 `console` 入口地址交给用户在管理台页面录入：
   - **交易所密钥**（`https://<管理台地址>:9527/#/settings/secrets`）：在「系统设置 › 密钥管理」新增，类别选“交易所”，填交易所（`binance` / `okx`）、环境（生产 / 测试网）、是否只读与 OKX 口令。录入后可在页面点「测试连接」或运行 `moox-cli trade inspect-credential --exchange <交易所> --environment <环境> --credential-secret-id <密钥 ID>` 检测（只读密钥不检测）；输出里有阻断项就告诉用户原因，`检测没有完成` 是交易所接口暂时不可用，稍后重试。
   - **币安只读 Key**（可选）：Collector 的下架检测用它读币安现货下架计划，按属性自动匹配任一把启用的币安生产环境只读密钥（类别“交易所”、厂商 `binance`、环境“生产”、勾选“只读”，不依赖固定 ID）。不配也能装完：Monitor 只报一条 warning“下架检测缺少币安只读 Key”，不挡 `setup verify`；缺 Key 期间现货下架只能手工登记（`moox-cli collector delist register`，默认只预览、`--yes` 才执行，或管理台“交易管理 › 下架名单”页的“手工登记下架”；登记后到下架前 24 小时自动卖出实盘持仓，`--yes` 前先向用户确认标的和下架时间；演练用 `--paper-only`）。之后在管理台「系统设置 › 密钥管理」补建或启用，下一轮轮询即自动恢复。
@@ -181,10 +181,10 @@ cd moox-${VER}
 
 > 检测到目标机已经装过 MooX（状态：`<没装完 / 已装好>`，涉及 `<主机、IP、版本、组件>`）。数据格式比对结果：`<全部兼容 / 以下组件格式已变化或未知：...>`。请确认选择哪种方式：
 > 1. **保留数据（`--keep`）**：`<若为已装好>`只换新版本的二进制与配置，K 线、因子、策略、交易记录、管理台账号等数据全部保留，不重新初始化，也不重新启用手工停掉的任务（需更新/新装/删掉的组件与换主机列表见预检 `options.keep.hosts` / `moves`）；`<若为没装完>`保留已有数据，接着跑完剩余安装步骤并验收；`<若 data_format.can_keep 为 false>`**本次不可选**，因格式已变化或未知。
-> 2. **全部覆盖（`--wipe`）**：先自动将全部非系统密钥与告警渠道加密备份到本机 `moox.backup`（预计备份 `<secret_count>` 把密钥、`<channel_count>` 个告警渠道；**交易账户与组合账户不纳入备份**），再清空全部主机的部署根——**归档文件（`archive/`，当前 `<大小>`）会一起清掉，它是唯一可能补不回来的数据**（外部 `[archive_object_store]` 远端桶不删）——然后全新安装，在控制机 Admin 起来后先自动覆盖导入密钥，全部组件就绪后再导入告警渠道。
+> 2. **全部覆盖（`--wipe`）**：先自动将全部密钥与告警渠道加密备份到本机 `moox.backup`（预计备份 `<secret_count>` 把密钥、`<channel_count>` 个告警渠道；**交易账户与组合账户不纳入备份**），再清空全部主机的部署根——**归档文件（`archive/`，当前 `<大小>`）会一起清掉，它是唯一可能补不回来的数据**（外部 `[archive_object_store]` 远端桶不删）——然后全新安装，在控制机 Admin 起来后先自动覆盖导入密钥，全部组件就绪后再导入告警渠道。
 
 - 用户选**保留数据**：带 `--keep --yes` 执行（`installed` 不要求 `--space-id`；`incomplete` 带 `--space-id <空间>`）。
-- 用户选**全部覆盖**：带 `--space-id <空间> --wipe <预检里的 wipe.digest> --yes` 执行；若清空前自动备份失败，命令会立即停下不清空任何主机，修好后重试，或经用户明确同意加 `--no-backup` 跳过在线备份（本机已有 `moox.backup` 时会自动沿用并打上待导入标记）。
+- 用户选**全部覆盖**：带 `--space-id <空间> --wipe <预检里的 wipe.digest> --yes` 执行；若清空前自动备份失败，命令会立即停下不清空任何主机，修好后重试，或经用户明确同意加 `--no-backup` 跳过在线备份（本机已有 `moox.backup` 时原样沿用，重装时导入）。
 - 用户只想**单独卸载**（不马上重装）：走下面的 `setup wipe`。
 - 带 `--yes` 但既没给 `--keep` 也没给 `--wipe` 时，CLI 会直接报错（`install_choice_required`），不动任何主机。
 
@@ -198,14 +198,14 @@ cd moox-${VER}
 
 预览会输出清空范围（`plan.hosts`，含每台主机的 `archive_kb` 归档目录大小与 `plan.digest`）、不会动的东西（`left_behind`），以及清空前将自动备份的密钥与告警渠道条数（`backup`）。按以下内容向用户确认，不能只问“要覆盖吗”：
 
-> 卸载会先自动把全部非系统密钥与告警渠道加密备份到本机 `moox.backup`（预计备份 `<secret_count>` 把密钥、`<channel_count>` 个告警渠道；交易账户与组合账户不纳入备份；若在线备份失败会停下不清，除非带 `--no-backup`）。
+> 卸载会先自动把全部密钥与告警渠道加密备份到本机 `moox.backup`（预计备份 `<secret_count>` 把密钥、`<channel_count>` 个告警渠道；交易账户与组合账户不纳入备份；若在线备份失败会停下不清，除非带 `--no-backup`）。
 > 随后停掉并删除这些机器上全部 MooX 服务：`<主机、IP>`，删除部署目录里的全部内容：程序、配置、K 线、因子、策略、任务、交易记录、管理台账号与操作记录，
 > 以及本地归档文件（`<大小>`；**它是唯一可能补不回来的数据**；配了 `[archive_object_store]` 外部对象存储时，远端桶里的归档不删）。删除后无法恢复。
 > 如果启用过云函数采集，请你到腾讯云控制台删除命名空间 `moox-<空间>-plan` 里 `moox-` 开头的函数（或者让我带 `--clean-functions` 一起删）；不删会继续运行并产生费用，以后启用云函数时同名函数也会创建失败。
 > 卸载不会动这些：`<left_behind>`，需要时你自己处理。
 
 - **用户同意卸载**：`./bin/moox-cli setup wipe --yes --expect <预览里的 plan.digest>`。卸载后马上重装的，也可以直接用 `setup install --space-id <空间> --wipe <预检里的 wipe.digest> --yes`，卸载和重装合并在一次确认内。
-  - 卸载开始清空前会给 `moox.backup` 打上“卸载后待导入”标记（直到重装自动导入成功后才清掉）：标记在、控制机又没装好（没装完或已清空）的时候，任何自动或手动备份都不会覆盖该文件，防止中途失败再卸载时用半成品盖掉完好备份；控制机仍是装好的状态时，这个标记按过期处理，备份照常覆盖它。带 `--no-backup` 卸载时，本机已有的 `moox.backup` 同样会被打上该标记，下次重装自动导入的就是它。
+  - `moox.backup` 只在控制机是装好的状态（有完成标记）时才被覆盖：控制机没装完或已清空时，卸载不重新导出，原样沿用本机已有备份（预览 `backup.status` 为 `reuse_existing`），防止中途失败再卸载时用半成品盖掉完好备份。带 `--no-backup` 卸载时同样沿用本机已有备份。之后完整安装时本机有 `moox.backup` 就导入，不想导入先把它移走。
   - 卸载会同时删掉这台电脑上的操作员身份（`~/.config/moox` 下 `moox-cli` 的签名私钥、控制机根证书与它的指纹）：重装的控制机会生成新的 CA，`moox-cli` 的密钥也在下一次安装的第一步重新生成。
   - 中途失败后再运行一次会接着清：重新取预览，范围变了要重新询问。
   - 云上的采集计划函数默认不删：同一云账号可能有其他环境。要清理时加 `--clean-functions` 预览，用户确认后再带 `--clean-functions --expect-functions <functions_digest>`。
@@ -245,26 +245,32 @@ cd moox-${VER}
 
 ### 全新安装 / 没装完续装 / `--wipe` 全部覆盖
 
-带 `--yes` 后按顺序执行，进度逐行输出到标准错误：
+带 `--yes` 后按顺序执行，进度逐行输出到标准错误。
 
-0. （仅 `--wipe`）先自动备份全部非系统密钥与告警渠道到 `moox.backup` 并打上“卸载后待导入”标记（已有待导入备份、控制机又没装好时沿用它、不覆盖；控制机仍是装好的状态时标记按过期处理，照常重新导出），再清空全部主机的部署根与本机操作员身份；
+**`--space-id` 的预检在动任何主机之前做完**（含 `--wipe` 的备份与清空）：先按本机种子 `config/setup/metadata.yaml` 查这个空间存不存在（拼错的空间名在这里就被拒，错误码 `unknown_space`），
+再查它有没有采集的去处——`[scf_plan]` 里配了它就是走云函数，否则部署了 collector-stream 与出口代理就是走推送；两种都没有才拒。
+预检输出和执行时的第一行都写明推断出的去处（`space_route`）。**已知差别**：带交易机的拓扑上后一个条件与空间无关，所以本该走云函数的股票空间在漏配 `[scf_plan]` 时也会推断成 `stream` 并放行；
+任务实际走哪种由第 12 步 `setup start-space` 按任务记录（`ingest`）逐个核对，对不上就报 `start_prerequisite_missing`，按提示补 `[scf_plan]` 后先 `setup install --keep`（部署会重新渲染 Collector 的采集计划配置）、再重跑 `setup start-space`。
+它按空间里全部 K 线任务判断，包含停用的和种子里 `start: manual` 的任务（内置种子都走市场默认值，不受影响）。
+
+0. （仅 `--wipe`）控制机是装好的状态时先自动备份全部密钥与告警渠道到 `moox.backup`（覆盖已有备份）；控制机没装好时不重新导出，沿用本机已有备份、不覆盖（没有备份才导出线上已有的）。再清空全部主机的部署根与本机操作员身份；
 1. 准备这台电脑的操作身份（`setup operator`）：没有 `~/.config/moox/moox-cli.key` 就生成一把签名私钥，有就复用；它的公钥在下一步部署控制机时登记；
 2. 放行防火墙端口；
 3. 控制机先装 Admin、主机网关和 HostAgent（其余主机要向 Admin 要身份材料）；
-4. **自动导入待恢复的密钥备份**（在控制机 Admin 起来之后、部署其余主机之前）：若本机有带“卸载后待导入”标记的 `moox.backup`，先按覆盖导入密钥（`SecretMgr.ImportSecrets`，保留原密钥 ID），使部署 `archive-worker` 等组件时能从 Admin 读到 `[archive_object_store]` 等外部密钥；此时保留“待导入”标记，中途失败重跑幂等；
+4. **导入本机备份里的密钥**（在控制机 Admin 起来之后、部署其余主机之前）：本机有 `moox.backup` 就先导入密钥（`SecretMgr.ImportSecrets`，保留原密钥 ID），使部署 `archive-worker` 等组件时能从 Admin 读到 `[archive_object_store]` 等外部密钥；新装与 `--wipe` 重装按密钥 ID 覆盖已有的，没装完时的 `--keep` 续装只补缺、不覆盖用户在管理台改过的（上一轮导入后删掉的会被补回来）；导入不改备份文件，中途失败重跑幂等。不想导入就先把 `moox.backup` 移走（预检 `backup_restore.status` 为 `will_import` 时会导入）；
 5. 带 EventBus、Storage 的主机（默认是存储机）；
 6. `setup init --stage storage`：业务空间、默认云账号密钥、元数据（控制机上的 Collector 启动时要核对元数据）；
 7. 控制机其余组件；
 8. 其余主机，因子机排最后；
 9. 统一等一次全部组件就绪；
-10. **自动导入待恢复的告警渠道备份**（在全部组件就绪之后、完整初始化之前）：若本机有带“卸载后待导入”标记的 `moox.backup`，按地址幂等覆盖导入告警渠道（`MonitorMgr.ImportNotificationChannels`），两部分都完成后清掉待导入标记；没有备份则提示去管理台录入；
-11. `setup init`：写入默认云账号密钥（只建不改）、只读检查告警渠道（为空时提醒）、登记云账号、采集计划，并输出管理台及密钥/监控入口地址；
-12. `setup start` 启动空间，先跑安装后自检（`doctor bootstrap --node <主机>`，逐台核对本机/SSH 事实与 Monitor 总览，失败报 `doctor_failed`），再跑逐空间验收（`setup verify`）；自检与验收通过后在控制机部署根下单独写出完成标记 `install-complete.json`。
+10. **导入本机备份里的告警渠道**（在全部组件就绪之后、完整初始化之前）：本机有 `moox.backup` 就按地址导入告警渠道（`MonitorMgr.ImportNotificationChannels`；新装与重装覆盖同地址的，续装只补还没有的地址）；没有备份则提示去管理台录入；
+11. `setup init`：写入默认云账号密钥（只建不改）、只读检查告警渠道（为空时提醒）、采集计划，并输出管理台及密钥/监控入口地址；
+12. `setup start-space` 启动空间，先跑安装后自检（`doctor bootstrap --node <主机>`，逐台核对本机/SSH 事实与 Monitor 总览，失败报 `doctor_failed`），再跑逐空间验收（`setup verify`）；自检与验收通过后在控制机部署根下单独写出完成标记 `install-complete.json`。
 
 - 每台主机的部署做的事：把登记同步到 Admin，预检本机组件的数据格式，目标机按产物包清单下载组件包（下载不了时由这台电脑下载再推送），向控制机要身份材料，
   渲染配置、环境文件和单元文件，装好后按启动顺序重启有变化的组件，写 `version.json`，再等这次装的组件就绪。
   每台主机有一把签名私钥（`<部署根>/secrets/host.key`，本机组件共用）：例行部署不换它，只重新签发主机证书；私钥丢了或和控制机登记的对不上时会自动签发新的。
-- **中途失败修好后继续**：重新预检后带 `--keep --yes`（保留已有数据续装），或带 `--wipe <新 digest> --yes`（全部覆盖，不会覆盖之前已写好的待导入备份）。
+- **中途失败修好后继续**：重新预检后带 `--keep --yes`（保留已有数据续装），或带 `--wipe <新 digest> --yes`（全部覆盖；控制机没装好，所以沿用之前已写好的备份，不会覆盖它）。
 
 ### 已装好系统的保留数据更新（`setup install --keep`）
 
@@ -272,17 +278,19 @@ cd moox-${VER}
   `options.keep.moves` 是换了主机的组件：旧主机上停掉删除，新主机上从空数据开始，**数据不迁移**。把它们、`data_format` 结果和 `steps`、`note` 一起给用户确认；`remove`、`moves` 不为空时单独说明。
 - 只有 `data_format.can_keep` 为 `true` 时才能选 `--keep`；数据格式变化或未知时会拒绝并列出不兼容组件，改走 `--wipe`。
 - 执行步骤与安装顺序相同，但**不做初始化、不导入备份、不启动空间、不验收**：手工停用的任务保持停用，不重建云函数，数据目录（`data/`）与控制机完成标记 `install-complete.json` 都不碰；每台主机只重启二进制或配置有变化的组件，组件按 `moox.toml` 的声明启停（`setup stop` 临时停掉的会被重新拉起）。
-- 新版本带来的业务空间、数据集、内置采集任务和云函数代码包不会随保留更新到位；`moox.toml` 里新开了云函数采集（`[scf_plan]`）或换了云账号也不会生效。需要时再运行一次 `setup init`（只建不改）。
+- 开了云函数采集时，最后一步（全部组件就绪之后）检查云函数代码包：最新可用包不是这次的版本（发布版本加提交号；本地构建的 `dev-` 版本每次都上传）就上传，Collector 会把函数自动换成新包；这一步失败时报错里带单独上传的命令。
+- 新版本带来的业务空间、数据集和内置采集任务不会随保留更新到位；`moox.toml` 里新开了云函数采集（`[scf_plan]`）时再运行一次 `setup init`（只建不改）。
+  `[scf_plan.cloud_account]` 改了的话保留更新自己会重新渲染配置并重启 Collector；但换了云账号或 COS 桶、地域时要手工跑一次 `$CLI collector function upload`（桶与地域不入库，库里已有这次版本的可用代码包会让检查跳过上传，而它的 COS 路径指向旧桶，建函数会一直失败）。
 - 更新后对用户启动的空间跑一次 `setup verify --space-id <空间>` 验收。
 
 ### 随时手动备份（`setup backup`）
 
 ```bash
-./bin/moox-cli setup backup                    # 导出全部非系统密钥与告警渠道到 moox.backup（不设待导入标记）
+./bin/moox-cli setup backup                    # 导出全部密钥与告警渠道到 moox.backup（覆盖已有备份）
 ./bin/moox-cli setup backup --verify           # 写完后读回校验渠道解密并以 overwrite=false 验收密钥导入
 ```
 
-平时随时可以手动跑一次，防止 Admin 故障起不来时无备份可用；它不设“卸载后待导入”标记，不影响之后卸载时的自动备份。若当前已有未导入的待导入备份，只有确认控制机是装好的状态时才按过期标记覆盖它；控制机没装完、已清空或连不上时，手动备份会被拒绝覆盖（`backup_pending_import`）。
+平时随时可以手动跑一次，防止 Admin 故障起不来时无备份可用。只在控制机是装好的状态时执行：控制机没装完、已清空或连不上时直接拒绝（`backup_not_installed`），不会用不全的内容盖掉之前的好备份。之后完整安装时会导入这份备份。
 
 **分步命令用于修复和日常运维：**
 
@@ -309,8 +317,8 @@ cd moox-${VER}
 启用 SCF 采集（`[scf_plan] enabled = true`）时，先按 `references/private-network.md` 为每个采集地域配置同地域的入口主机（`external_entry = true`）与 VPC。
 
 `setup install` 已经包含初始化；单独运行时：`setup init --stage storage` 写入默认云账号密钥（`tencent-default`，只建不改）并把业务空间与元数据导入 Storage（数据集建好即为 active，不需要另外激活）；
-不带 `--stage` 的 `setup init` 在全部组件装好后运行，依次完成防火墙核对、默认云账号密钥写入、告警渠道只读检查（为空时提醒）、云账户登记、采集计划、登录与元数据核对，并输出管理台入口地址（`console.url`、`console.secrets_url`、`console.monitor_url`），已经做过的不会重复写入。`setup init` 会用秘密文件里的管理员密码核对登录，在管理台改过密码后要同步修改 `moox.secrets.toml`。
-因子任务和默认策略在 `setup start` 里按空间导入。
+不带 `--stage` 的 `setup init` 在全部组件装好后运行，依次完成防火墙核对、默认云账号密钥写入、告警渠道只读检查（为空时提醒）、采集计划、登录与元数据核对，并输出管理台入口地址（`console.url`、`console.secrets_url`、`console.monitor_url`），已经做过的不会重复写入。`setup init` 会用秘密文件里的管理员密码核对登录，在管理台改过密码后要同步修改 `moox.secrets.toml`。
+因子任务和默认策略在 `setup start-space` 里按空间导入。
 
 管理台用内部证书。信任要这台电脑的管理员授权，Agent 做不了，也不阻塞安装：安装结束时把下面的命令交给用户在自己的终端运行，不要替用户清理钥匙串里的这张证书。
 
@@ -329,6 +337,10 @@ sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keyc
    新数据集第一次接入时 Collector 自动补历史（`collector status` 的“历史补齐”显示进度与预计剩余时间）：补齐期间因子任务显示“历史补齐中”、不计算，策略不下单，监控显示“待生效”，都不是故障，补齐结束自动放行；
    `setup verify` 把补历史中的因子任务算通过，因子检查的 `detail` 写“因子任务 … 补历史中，下游待生效”，交付时如实告诉用户这些任务要等补齐结束才开始计算；
    不想等用 `moox-cli collector history-seed skip --space-id <空间>`。美股、港股几十分钟，A 股、crypto 要几小时。要加快 crypto：在 `moox.toml` 给 crypto 配几个境外 public 地域（见 `moox.toml.example`）。
+   **有交易时段的空间（stockcn、stockhk、stockus）自动放行只接上后续的实时期数**：因子任务从放行后的第一根实时 K 线起连续计算，补进来的那段历史要用补算作业才会算。
+   `setup install` 的最终输出里带 `recalc`：`submitted` 表示补算已经提交（进度看 `moox-cli factor recalc list --space-id <空间> --task-id <任务>`）；
+   `waiting` 表示补历史还没结束，`start_notes` 里逐条写了待办——**补齐结束后重跑一次 `moox-cli setup start-space --space-id <空间>`** 即可（不用填参数），这一步要交付给用户。
+   crypto 是 7×24 的市场，不需要补算。
 3. 把 `setup install` / `setup init` 输出的管理台入口地址交给用户：
    - 管理台首页：`https://<管理台地址>:9527`（告知管理员用户名，密码在用户自己填的配置里）；
    - 交易所密钥录入：`https://<管理台地址>:9527/#/settings/secrets`（在「系统设置 › 密钥管理」新增交易与币安只读密钥；装完实盘/测试网密钥后可用「测试连接」或 `moox-cli trade inspect-credential` 检测）；
@@ -394,17 +406,17 @@ sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keyc
 | `doctor_failed` | 安装末尾逐主机自检（`doctor bootstrap --node <主机>`）未通过：本机探查（服务目录、身份、`/healthz`、`/readyz` 等）失败或 Monitor 视角存在未上报、未就绪或严重告警 | 按报错列出的主机和检查项排查，用 `moox-cli doctor bootstrap --node <主机>` 单独复检，修好后重跑 `setup install --space-id <空间> --keep --yes` |
 | `install_choice_required`、`install_choice_conflict` | 目标机装过（`incomplete` 或 `installed`）时带 `--yes` 却未明确选 `--keep` / `--wipe`，或两者同时指定 | 先不带 `--yes` 跑 `setup install` 看预检，把结果给用户确认后明确二选一 |
 | `data_format_incompatible` | 已有数据组件的格式与新版本不兼容或缺少 `data-format`（格式未知），拒绝保留数据 | 把不兼容组件列表给用户看，确认后走 `setup install --space-id <空间> --wipe <摘要> --yes` |
-| `backup_failed` | 清空前自动备份密钥与告警渠道失败，已中止且未清空任何主机 | 先排查 Admin/Monitor 连通性后重试；若旧服务已无法恢复，经用户确认后加 `--no-backup`（本机已有 `moox.backup` 会被沿用并标记待导入） |
-| `backup_pending_import` | 本机 `moox.backup` 带有“卸载后待导入”标记，拒绝被新备份覆盖 | 先完成安装导入该备份，防止半成品状态盖掉完好备份 |
+| `backup_failed` | 清空前自动备份密钥与告警渠道失败，已中止且未清空任何主机 | 先排查 Admin/Monitor 连通性后重试；若旧服务已无法恢复，经用户确认后加 `--no-backup`（本机已有 `moox.backup` 会被沿用，重装时导入） |
+| `backup_not_installed` | 手动 `setup backup` 时控制机没装完、已清空或连不上，拒绝写备份 | 装完（或排查好控制机连接）后再备份；本机已有的 `moox.backup` 没有被动过 |
 | `update_core_missing` | 已装好系统出现控制机或存储机缺少 `version.json`，拒绝只做保留更新 | 排查该主机或改走 `--wipe` 全部覆盖 |
 | `keep_not_needed` | 目标机没装过却带了 `--keep` | 去掉 `--keep` 直接运行 `setup install --space-id <空间> --yes` |
-| `start_prerequisite_missing` | crypto 缺 collector-stream 或出口代理，其他空间没配 `[scf_plan]` | 告诉用户缺什么，按 `setup validate` 处理 |
+| `start_prerequisite_missing` | 安装预检：这个空间既没配 `[scf_plan]` 也没有 collector-stream 与出口代理；启动空间时：走推送的任务缺 collector-stream 或出口代理，走云函数的任务没配 `[scf_plan]` | 告诉用户缺什么，按 `setup validate` 处理 |
 | `no_collection_tasks` | 这个空间没有任何 K 线任务，`--space-id` 写错或种子没写入（任务都停用时验收跳过，不报错） | 核对空间，看 `collector task list`；不要手工改数据库 |
 | `verify_read_failed` | 到超时还读不到验收数据，组件没起来或连接不通 | 看错误里的组件，用 `setup logs` 查 |
 | `browser_trust_manual` | 信任要管理员授权，没有终端或安装失败 | 把错误里的命令交给用户在自己的终端运行，不影响继续安装 |
 | `browser_ca_trust_failed` | 从管理台服务器取不回 MooX CA 根证书 | 检查 SSH 和控制机是否已装好（根证书在 `<部署根>/secrets/moox-ca.crt`），用 `setup logs --host <控制机> --component admin` 查 |
 | `component_operation_failed` | `setup restart`、`stop`、`start-component` 失败 | 看错误原因；用 `setup logs --journal` 查 |
-| `collection_not_started` | 还没运行 `setup start`（任务默认停用）；或到超时还没有采集计划、collector-stream 不在线 | 看 `collector status` 给出的原因，不要删任务、不要手工改数据 |
+| `collection_not_started` | 还没运行 `setup start-space`（任务默认停用）；或到超时还没有采集计划、collector-stream 不在线 | 看 `collector status` 给出的原因，不要删任务、不要手工改数据 |
 | `monitor_unhealthy` | 到超时 Monitor 还有 critical 问题，报错里列出了主机和组件 | 看 `doctor alerts`，再用 `doctor bootstrap --node <主机>` 经 SSH 看那台主机上组件的本机 `/readyz` 与 Monitor 上报状态（健康端口只听本机，防火墙不放行它）。组件都正常但告警不解除时，检查告警通知渠道：恢复通知发不出去时告警会保持触发 |
 | `monitor_unreadable` | 到超时还读不到 Monitor | 用 `setup logs --host <控制机> --component monitor` 查 Monitor |
 | `kline_not_arrived` | 到超时还没有 K 线，或缺失超过 5% | 看 `collector status` 和 `setup logs --host <交易机> --component collector-stream` |
@@ -424,5 +436,5 @@ sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keyc
 | `host_key_unknown` | 某台服务器的主机指纹没确认（例如后来新加的主机） | 请用户经可信渠道（腾讯云控制台登录该机执行 `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`）核对指纹后，执行 `setup trust-host --host <主机ID> --fingerprint <指纹>` |
 | `ssh_auth_failed` | 免密登录没开通或公钥被删 | 让用户在终端执行 `ssh-copy-id -i ~/.ssh/moox_ed25519.pub -p <端口> <用户>@<地址>` |
 | 腾讯云接口报权限不足 | 子用户缺策略 | 核对子用户的 5 个预设策略 |
-| `setup start` 报某个因子任务的源数据集不存在 | 该任务指向还没创建的采集数据集 | 先建采集任务；默认任务在 `config/setup/factor-tasks.yaml`，自己的任务用 `factor task apply --file` |
+| `setup start-space` 报某个因子任务的源数据集不存在 | 该任务指向还没创建的采集数据集 | 先建采集任务；默认任务在 `config/setup/factor-tasks.yaml`，自己的任务用 `factor task apply --file` |
 | 产物包只有 linux/amd64 | ARM 服务器暂不支持 | 换 x86_64 服务器 |

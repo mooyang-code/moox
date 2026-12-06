@@ -239,7 +239,7 @@ func TestTraceIDHeaderFallsBackToContext(t *testing.T) {
 		WithCallMetadata(traced, CallMetadata{TraceID: "explicit-1"}),
 		context.Background(),
 	} {
-		_, err := c.Forward(ctx, sysDeployService, "GetCatalog", codec.SerializationTypeJSON, []byte(`{}`))
+		_, err := c.Forward(ctx, sysDeployService, "ListHosts", codec.SerializationTypeJSON, []byte(`{}`))
 		require.NoError(t, err)
 	}
 	require.Equal(t, []string{"round-1", "round-1", "explicit-1", ""}, seen)
@@ -249,13 +249,13 @@ func TestLocalServiceIsCalledDirectlyWithoutSignature(t *testing.T) {
 	const sysDeployService = "trpc.moox.ops.SysDeploy"
 	source := &sourceStub{directory: testDirectory(t, "b", "a")}
 	c := newTestClient(t, internalConfig(t, source, "b"))
-	// monitor 在 SysDeploy.GetCatalog/ListHosts 的调用方名单里，不在 SecretMgr.UpdateSecret 与 SysDeploy.SyncTopology 名单里。
-	require.True(t, c.catalog.Allowed("monitor", sysDeployService, "GetCatalog"))
+	// monitor 在 SysDeploy.ListHosts/ListDeployments 的调用方名单里，不在 SecretMgr.UpdateSecret 与 SysDeploy.SyncTopology 名单里。
+	require.True(t, c.catalog.Allowed("monitor", sysDeployService, "ListDeployments"))
 	require.True(t, c.catalog.Allowed("monitor", sysDeployService, "ListHosts"))
 	require.False(t, c.catalog.Allowed("monitor", secretService, "UpdateSecret"))
 	require.False(t, c.catalog.Allowed("monitor", sysDeployService, "SyncTopology"))
 	body := []byte(`{"key":"value"}`)
-	metadata := CallMetadata{SpaceID: "space-1", UserID: "user-1", TraceID: "trace-1"}
+	metadata := CallMetadata{SpaceID: "space-1", TraceID: "trace-1"}
 	var endpoints []endpoint
 	var seen []http.Header
 	c.invoke = func(_ context.Context, ep endpoint, service, method string, _ int, raw []byte, headers http.Header) ([]byte, error) {
@@ -275,7 +275,7 @@ func TestLocalServiceIsCalledDirectlyWithoutSignature(t *testing.T) {
 	require.Empty(t, endpoints, "同机直连未放行调用不得到达传输层")
 
 	// 同机直连已放行的方法直接连回环端口，不签名、不压缩，只转发调用元数据。
-	for _, method := range []string{"GetCatalog", "ListHosts"} {
+	for _, method := range []string{"ListDeployments", "ListHosts"} {
 		response, err := c.Forward(WithCallMetadata(context.Background(), metadata), sysDeployService, method, codec.SerializationTypeJSON, body)
 		require.NoError(t, err, method)
 		require.Equal(t, body, response)
@@ -286,10 +286,10 @@ func TestLocalServiceIsCalledDirectlyWithoutSignature(t *testing.T) {
 		require.False(t, ep.compress, "本机直连不压缩")
 		require.Empty(t, ep.caFile, "本机直连不用 TLS")
 		require.Empty(t, signatureHeaders(seen[i]), "本机直连不带任何签名头")
-		require.Equal(t, http.Header{"X-Space-Id": {"space-1"}, "X-User-Id": {"user-1"}, "X-Trace-Id": {"trace-1"}}, seen[i])
+		require.Equal(t, http.Header{"X-Space-Id": {"space-1"}, "X-Trace-Id": {"trace-1"}}, seen[i])
 	}
 	// 没有调用元数据时一个头也不带。
-	_, err := c.Forward(context.Background(), sysDeployService, "GetCatalog", codec.SerializationTypeJSON, body)
+	_, err := c.Forward(context.Background(), sysDeployService, "ListHosts", codec.SerializationTypeJSON, body)
 	require.NoError(t, err)
 	require.Empty(t, seen[2])
 
@@ -298,7 +298,7 @@ func TestLocalServiceIsCalledDirectlyWithoutSignature(t *testing.T) {
 		require.Equal(t, 11109, port, "传入的是服务目录里的服务端口")
 		return "127.0.0.1:1"
 	})
-	_, err = c.Forward(context.Background(), sysDeployService, "GetCatalog", codec.SerializationTypeJSON, body)
+	_, err = c.Forward(context.Background(), sysDeployService, "ListHosts", codec.SerializationTypeJSON, body)
 	restore()
 	require.NoError(t, err)
 	require.Equal(t, endpoint{address: "127.0.0.1:1", target: "b", direct: true}, endpoints[3])
@@ -312,31 +312,31 @@ func TestLocalServiceIsCalledDirectlyWithoutSignature(t *testing.T) {
 	_, err = c.Forward(remote, secretService, "UpdateSecret", codec.SerializationTypeJSON, body)
 	require.ErrorContains(t, err, "not allowed")
 	require.Len(t, endpoints, calls, "被拦下的调用不发出")
-	require.True(t, c.catalog.Allowed("monitor", sysDeployService, "GetCatalog"))
+	require.True(t, c.catalog.Allowed("monitor", sysDeployService, "ListHosts"))
 	c.invoke = func(_ context.Context, ep endpoint, service, method string, _ int, raw []byte, headers http.Header) ([]byte, error) {
 		require.Equal(t, endpoint{address: "a.example.test:11003", target: "a", caFile: c.config.CAFile, serverName: "a", compress: true}, ep)
 		_, err := authtest.Verify(c.config.Credentials, gatewayauth.Request{TargetNode: "a", Callee: service, Func: method, Body: raw}, headers, time.Now())
 		require.NoError(t, err)
 		return raw, nil
 	}
-	_, err = c.Forward(remote, sysDeployService, "GetCatalog", codec.SerializationTypeJSON, body)
+	_, err = c.Forward(remote, sysDeployService, "ListHosts", codec.SerializationTypeJSON, body)
 	require.NoError(t, err)
 }
 
 // 直连本机服务的调用没有签名，本机服务返回与网关拒签同码的错误时不重签重发；写方法只发一次。
 func TestLocalDirectCallNeverResendsOnRejectionCode(t *testing.T) {
-	const activityService = "trpc.moox.admin.ActivityLog"
+	const controlService = "trpc.moox.admin.GatewayControl"
 	source := &sourceStub{directory: testDirectory(t, "a")}
 	cfg := internalConfig(t, source, "a")
-	cfg.Credentials = authtest.Component("collector", "a")
+	cfg.Credentials = authtest.Component("host-gateway", "a")
 	c := newTestClient(t, cfg)
-	require.True(t, c.catalog.Allowed("collector", activityService, "AppendActivityLogs"))
+	require.True(t, c.catalog.Allowed("host-gateway", controlService, "PullSnapshot"))
 	calls, fetches := 0, source.calls
 	c.invoke = func(context.Context, endpoint, string, string, int, []byte, http.Header) ([]byte, error) {
 		calls++
 		return nil, gatewayRejection()
 	}
-	_, err := c.Forward(context.Background(), activityService, "AppendActivityLogs", codec.SerializationTypeJSON, []byte(`{}`))
+	_, err := c.Forward(context.Background(), controlService, "PullSnapshot", codec.SerializationTypeJSON, []byte(`{}`))
 	require.Equal(t, gatewayauth.RetRejected, int(errs.Code(err)))
 	require.Equal(t, 1, calls)
 	require.Equal(t, fetches, source.calls, "不为重发刷新目录")

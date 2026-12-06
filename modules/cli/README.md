@@ -27,7 +27,7 @@ make test-deployment-packages
 
 `data kline get --file ./moox.toml --space-id <空间> (--dataset-id <数据集> | --tag-id <标签>) --symbol <标的> [--interval 1m]` 经操作员 SSH 网关读取 K 线：可直接传数据集 ID，或按空间、标签、周期现查 Collector 的 K 线任务结果；Collector 清单使用对象调用，任务 CRUD 使用原始 JSON 转发，均复用命令持有的同一个隧道客户端。
 
-云账号、代码包与云函数的命令（`collector account`、`collector package`、`collector function`）调 Collector 的 CollectMgr，走同一条 SSH 隧道进主机网关。相关命令的 `--file` 默认 `./moox.toml`，用于选择可信 SSH 主机；COS 文件上传仍使用返回的预签名 HTTPS 地址。读回、删除与出口探测采用服务目录中的方法超时，命令退出统一关闭连接。
+代码包与云函数的命令（`collector package`、`collector function`）调 Collector 的 CollectMgr，走同一条 SSH 隧道进主机网关。相关命令的 `--file` 默认 `./moox.toml`，用于选择可信 SSH 主机；COS 文件上传仍使用返回的预签名 HTTPS 地址。读回、删除与出口探测采用服务目录中的方法超时，命令退出统一关闭连接。
 
 Admin 的密钥与部署诊断复用命令持有的隧道客户端。`doctor bootstrap --file <moox.toml>` 从同一操作员身份访问 SysDeploy 与 Monitor；Storage 管理入口同样复用这一客户端，命令结束时统一释放。
 

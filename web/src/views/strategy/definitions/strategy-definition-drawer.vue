@@ -21,7 +21,7 @@
             ><span class="mono" :title="definition.dsl_hash">{{ shortHash(definition.dsl_hash) }}</span></a-descriptions-item
           >
           <a-descriptions-item label="更新时间">{{
-            formatInstant(definition.updated_at || definition.created_at, displayZone)
+            formatInstant(hasInt64(definition.updated_at) ? definition.updated_at : definition.created_at, displayZone)
           }}</a-descriptions-item>
           <a-descriptions-item label="摘要" :span="2">{{ summarizeDSL(definition.dsl_yaml) }}</a-descriptions-item>
         </a-descriptions>
@@ -40,16 +40,15 @@
 
 <script setup lang="ts">
 import { ref, watch } from "vue";
-import { StaleSpaceRequestError } from "@/api/admin/stale-space";
 import { getStrategy } from "@/api/strategy";
-import type { Strategy } from "@/api/strategy-types";
+import type { Strategy } from "@/api/strategy/types";
 import CodeBlock from "@/components/code-block/index.vue";
-import { useSpaceStore } from "@/store/modules/space";
 import { createLatestRequestGuard } from "@/utils/latest-request";
 import { summarizeDSL } from "@/views/strategy/dsl";
 import { shortHash } from "@/views/strategy/model";
 import { formatInstant } from "@/utils/time-zone";
 import { useDisplayZone } from "@/hooks/useDisplayZone";
+import { hasInt64 } from "@/utils/int64";
 
 // 页面时间按当前空间登记的时区显示
 const displayZone = useDisplayZone();
@@ -82,21 +81,14 @@ async function load() {
     const loaded = await getStrategy(props.definitionId);
     if (token.isLatest()) definition.value = loaded;
   } catch (err) {
-    // 切空间造成的取消不是失败：空间监听会重新读取。
-    if (err instanceof StaleSpaceRequestError) return;
     if (token.isLatest()) error.value = err instanceof Error ? `策略定义读取失败：${err.message}` : "策略定义读取失败";
   } finally {
     if (token.isLatest()) loading.value = false;
   }
 }
 
-const spaceStore = useSpaceStore();
+// 策略定义不分空间（GetStrategy 是 global），切空间不取消、也不重新读取。
 watch(() => props.definitionId, load, { immediate: true });
-// 请求按空间授权：切空间后要重新读取（旧请求已被请求层取消）。
-watch(
-  () => spaceStore.selectedSpaceId,
-  () => void load()
-);
 </script>
 
 <style scoped>

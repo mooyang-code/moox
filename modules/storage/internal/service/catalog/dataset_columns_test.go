@@ -22,7 +22,7 @@ func newDatasetFixture(t *testing.T) (*sqlite.Store, *Service, *pb.Dataset) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	require.NoError(t, store.InitSchema(ctx))
-	_, err = store.UpsertSpace(ctx, &pb.Space{SpaceId: "factor-space", Name: "因子空间"})
+	_, err = store.CreateSpace(ctx, &pb.Space{SpaceId: "factor-space", Name: "因子空间"})
 	require.NoError(t, err)
 	_, err = store.UpsertDataSource(ctx, &pb.DataSource{SpaceId: "factor-space", DataSourceId: "factor", Name: "因子计算"})
 	require.NoError(t, err)

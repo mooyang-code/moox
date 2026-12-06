@@ -47,6 +47,10 @@ type AddMemberCommand struct {
 type Readiness struct {
 	Ready   bool
 	Reasons []string
+	// MarginMonitorApplicable 报告保证金率监控对这个组合是否生效：实盘组合，且有启用成员被监控
+	// （生产实盘、已启用、开通永续，账户类型是币安普通账户、币安统一账户或 OKX 统一账户）。
+	// 设置页按它决定是否显示保证金率监控那一组，不再自己推导。
+	MarginMonitorApplicable bool
 }
 
 type Service struct {
@@ -408,7 +412,7 @@ func (s *Service) putDisabledMember(ctx context.Context, command AddMemberComman
 		return "", lockErr
 	}
 	defer unlockAll()
-	exposed, err := s.managedExposure(ctx, command.SpaceID, command.TradingAccountID, syncErr == nil)
+	exposed, err := s.managedExposure(ctx, command.SpaceID, command.LogicalAccountID, command.TradingAccountID, syncErr == nil)
 	if err != nil {
 		return "", errors.Join(syncErr, err)
 	}
@@ -570,7 +574,7 @@ func (s *Service) RemoveMember(
 		return "", lockErr
 	}
 	defer unlockAll()
-	exposed, err := s.managedExposure(ctx, spaceID, tradingAccountID, syncErr == nil)
+	exposed, err := s.managedExposure(ctx, spaceID, logicalAccountID, tradingAccountID, syncErr == nil)
 	if err != nil {
 		return "", errors.Join(syncErr, err)
 	}
@@ -891,6 +895,7 @@ func (s *Service) ReadinessBatch(
 		enabled := enabledByLogical[record.LogicalAccountID]
 		marketSets := make([][]exchange.MarketType, 0, len(enabled))
 		reasons := make([]string, 0)
+		marginMonitored := false
 		if len(enabled) == 0 {
 			reasons = append(reasons, "没有启用的成员")
 		}
@@ -900,6 +905,9 @@ func (s *Service) ReadinessBatch(
 				return nil, nil, gorm.ErrRecordNotFound
 			}
 			marketSets = append(marketSets, account.MarketTypes())
+			if account.MarginMonitored() {
+				marginMonitored = true
+			}
 			// 原因会显示在页面上、拼进恢复被拒的报错，用账户名称。
 			label := accountLabel(account)
 			switch {
@@ -954,7 +962,11 @@ func (s *Service) ReadinessBatch(
 			}
 		}
 		sort.Strings(reasons)
-		readinessByLogical[record.LogicalAccountID] = Readiness{Ready: len(reasons) == 0, Reasons: reasons}
+		readinessByLogical[record.LogicalAccountID] = Readiness{
+			Ready:                   len(reasons) == 0,
+			Reasons:                 reasons,
+			MarginMonitorApplicable: marginMonitored && record.ExecutionMode() == string(exchange.ExecutionModeLive),
+		}
 	}
 	return marketsByLogical, readinessByLogical, nil
 }
@@ -1075,7 +1087,10 @@ func (s *Service) exposure(
 }
 
 // managedExposure 用于移除和停用成员：非受管资产不归 MooX 管，不挡移除和停用。
-func (s *Service) managedExposure(ctx context.Context, spaceID, tradingAccountID string, requireFresh bool) (bool, error) {
+// 合约持仓与现货余额都按清仓同一套视图判断（exposure.ManagedSwapPositions、ManagedSpotHoldings）：
+// 套利底仓的现货腿与对冲腿、BNB 保留等排除资产不算敞口。资金设置按 logicalAccountID 这个组合读，
+// 以停用状态新加入的成员还不在组合里，也按要加入的组合的排除设置算。
+func (s *Service) managedExposure(ctx context.Context, spaceID, logicalAccountID, tradingAccountID string, requireFresh bool) (bool, error) {
 	exposed, facts, err := s.exposure(ctx, spaceID, tradingAccountID, requireFresh)
 	if err != nil || !exposed {
 		return false, err
@@ -1085,21 +1100,7 @@ func (s *Service) managedExposure(ctx context.Context, spaceID, tradingAccountID
 	if len(facts.orders) > 0 {
 		return true, nil
 	}
-	if account.HasPositionMarket() {
-		for _, position := range facts.positions {
-			quantity, parseErr := shared.ParseDecimal(position.SignedQuantity)
-			if parseErr != nil {
-				return false, parseErr
-			}
-			if !quantity.IsZero() {
-				return true, nil
-			}
-		}
-	}
-	if !account.HasBalanceMarket() {
-		return true, nil
-	}
-	managed, err := s.Store.ManagedAssets(ctx, spaceID, tradingAccountID)
+	settings, err := s.exposureFundSettings(ctx, spaceID, logicalAccountID)
 	if err != nil {
 		return false, err
 	}
@@ -1107,17 +1108,39 @@ func (s *Service) managedExposure(ctx context.Context, spaceID, tradingAccountID
 	if err != nil {
 		return false, err
 	}
+	index := exposure.Index(instruments, account.SettlementAsset)
+	if account.HasPositionMarket() {
+		swaps, swapErr := exposure.ManagedSwapPositions(facts.positions, index, settings)
+		if swapErr != nil {
+			return false, swapErr
+		}
+		if len(swaps) > 0 {
+			return true, nil
+		}
+	}
+	if !account.HasBalanceMarket() {
+		return false, nil
+	}
+	// 目标里的标的只在成员启用时并入受管资产，和 Store.ManagedAssets 同一口径。
+	targetsFrom := ""
+	current, _, findErr := s.Store.FindLogicalAccountByTradingAccount(ctx, spaceID, tradingAccountID)
+	switch {
+	case findErr == nil && current.LogicalAccountID == logicalAccountID:
+		targetsFrom = logicalAccountID
+	case findErr != nil && !errors.Is(findErr, gorm.ErrRecordNotFound):
+		return false, findErr
+	}
+	managed, err := s.Store.ManagedAssetsForLogical(ctx, spaceID, targetsFrom, tradingAccountID, settings)
+	if err != nil {
+		return false, err
+	}
 	// 与清仓同一套规则：按总量判断，卖出后留下的零头下不了单，不挡移除。
-	byAsset := exposure.SpotInstruments(instruments, account.SettlementAsset)
-	for _, balance := range account.SpotBalances() {
-		total, parseErr := shared.ParseDecimal(balance.Total)
-		if parseErr != nil {
-			return false, parseErr
-		}
-		if _, ok := managed[balance.Asset]; !ok || balance.Asset == account.SettlementAsset || total.IsZero() {
-			continue
-		}
-		instrument, found := byAsset[balance.Asset]
+	holdings, err := exposure.ManagedSpotHoldings(account, managed)
+	if err != nil {
+		return false, err
+	}
+	for _, holding := range holdings {
+		instrument, found := index.TradableSpot(holding.Asset)
 		if !found {
 			return true, nil
 		}
@@ -1127,11 +1150,25 @@ func (s *Service) managedExposure(ctx context.Context, spaceID, tradingAccountID
 				price = quote.Price
 			}
 		}
-		if !exposure.SpotDust(total, price, instrument) {
+		if !exposure.SpotDust(holding.Total, price, instrument) {
 			return true, nil
 		}
 	}
 	return false, nil
+}
+
+// exposureFundSettings 读判断受管敞口用的资金设置：组合已经不在了（移除成员时允许）按默认设置；
+// 排除字段读不出来时报错，不能凭默认设置把排除资产当成受管资产或反过来。
+func (s *Service) exposureFundSettings(ctx context.Context, spaceID, logicalAccountID string) (fundsettings.Settings, error) {
+	logical, err := s.Store.GetLogicalAccount(ctx, spaceID, logicalAccountID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		settings, _, _ := fundsettings.ParseLenient("")
+		return settings, nil
+	}
+	if err != nil {
+		return fundsettings.Settings{}, err
+	}
+	return s.Store.ResolveFundSettings(logical)
 }
 
 func (s *Service) snapshotStale(now time.Time, lastSyncAt int64) bool {
@@ -1223,24 +1260,18 @@ func (s *Service) writeStructuralCashflowAndPoint(
 	if bucketTime <= 0 {
 		return nil
 	}
-	var sourceTime int64
-	switch {
-	case !hasAfterMembers:
-		// 无启用成员时权益恒为 0，ResolveLogicalAccountEquity 已按 <= 0 拦截，写入 occurredAt 可挡住同桶更旧采样。
-		sourceTime = occurredAt
-	case afterVal.TradableFresh && afterVal.SourceTime > 0:
+	// 来源时间写这次估值用的成员快照时间；没有启用成员时无快照可言，写变更时刻。
+	// 它只是记录，同一分钟桶按写入顺序覆盖，不比较来源时间（换算目标也不读这张表，见 equity.ResolveLogicalAccountEquity）。
+	sourceTime := occurredAt
+	if hasAfterMembers && afterVal.SourceTime > 0 {
 		sourceTime = afterVal.SourceTime
-	default:
-		// 存在未启用/未就绪/未同步或降级估值的成员时，写入明确过期的正时间戳 1：
-		// 既保证绩效曲线当前桶同步更新，又绝不会绕过 ResolveLogicalAccountEquity 的 90 秒新鲜度检查。
-		sourceTime = 1
 	}
 	var pnlPtr *string
 	if hasAfterMembers && afterVal.UnrealizedPnL != nil {
 		v := afterVal.UnrealizedPnL.String()
 		pnlPtr = &v
 	}
-	return tx.ForceUpsertLogicalAccountEquityPoint(store.EquityPointRecord{
+	return tx.UpsertLogicalAccountEquityPoint(store.EquityPointRecord{
 		SpaceID:          logical.SpaceID,
 		LogicalAccountID: logical.LogicalAccountID,
 		BucketTime:       bucketTime,

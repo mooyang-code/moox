@@ -29,7 +29,7 @@ type Request struct {
 	// 以下由 normalize 算出，供渲染使用。
 	hosts  []Host
 	region string
-	// appID 是密钥所属账号的 AppId，渲染 A 股云函数（SCF）的云账号与代码包桶名用。
+	// appID 是密钥所属账号的 AppId，渲染 A 股云函数（SCF）的代码包桶名用。
 	appID string
 }
 

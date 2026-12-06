@@ -44,12 +44,9 @@
               <span :class="record.status === 'available' ? '' : 'warn-text'">{{ packageStatusLabel(record.status) }}</span>
             </template>
           </a-table-column>
-          <a-table-column title="云账号" :width="160">
-            <template #cell="{ record }">{{ accountName(record.cloud_account_id) }}</template>
-          </a-table-column>
-          <a-table-column title="COS 位置">
+          <a-table-column title="COS 对象">
             <template #cell="{ record }">
-              <span class="mono-text single-line" :title="cosLocation(record)">{{ cosLocation(record) }}</span>
+              <span class="mono-text single-line" :title="record.cos_path">{{ record.cos_path || "-" }}</span>
             </template>
           </a-table-column>
           <a-table-column title="MD5" :width="140">
@@ -128,7 +125,6 @@ import {
   uploadFunctionPackage,
   type FunctionPackage
 } from "@/api/function-package";
-import { getCloudAccountList, type CloudAccount } from "@/api/cloud-account";
 import { createLatestRequestGuard } from "@/utils/latest-request";
 import { formatInstant } from "@/utils/time-zone";
 
@@ -147,7 +143,6 @@ let uploadSubmitToken = 0;
 const visible = ref(Boolean(props.modelValue));
 const loading = ref(false);
 const packageList = ref<FunctionPackage[]>([]);
-const cloudAccountOptions = ref<CloudAccount[]>([]);
 const keyword = ref("");
 const uploadVisible = ref(false);
 const uploading = ref(false);
@@ -166,7 +161,7 @@ watch(
   () => props.modelValue,
   open => {
     visible.value = Boolean(open);
-    if (open) void Promise.all([loadPackageList(), loadCloudAccounts()]);
+    if (open) void loadPackageList();
   }
 );
 
@@ -204,23 +199,6 @@ async function loadPackageList() {
     if (request.isLatest()) loading.value = false;
   }
 }
-
-async function loadCloudAccounts() {
-  try {
-    cloudAccountOptions.value = await getCloudAccountList();
-  } catch (error) {
-    cloudAccountOptions.value = [];
-    Message.error(`加载云账号失败：${errorText(error)}`);
-  }
-}
-
-const accountName = (accountId: string) => {
-  const account = cloudAccountOptions.value.find(item => item.account_id === accountId);
-  return account?.account_name || accountId || "-";
-};
-
-const cosLocation = (record: FunctionPackage) =>
-  record.cos_path ? `${record.cos_bucket}/${record.cos_path}（${record.cos_region}）` : "-";
 
 function onAdd() {
   Object.assign(uploadForm, {

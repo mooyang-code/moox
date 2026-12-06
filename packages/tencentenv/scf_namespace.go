@@ -4,7 +4,7 @@ import "strings"
 
 // 采集计划云函数的命名空间：每个空间一个 moox-<空间>-plan，放满后的分片依次是 moox-<空间>-plan-2、-3……
 // （Collector 按函数名末尾的序号分片）。这些命名空间只由 Collector 为对应空间建，里面的函数都归这个空间：
-// Collector 判断函数归属、删云账号前的检查、moox-cli 清理云函数都按这里的规则认命名空间。
+// Collector 判断函数归属、moox-cli 清理云函数都按这里的规则认命名空间。
 const (
 	planNamespacePrefix = "moox-"
 	planNamespaceSuffix = "-plan"

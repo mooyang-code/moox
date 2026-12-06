@@ -150,7 +150,14 @@ func (s *Service) ClosePaperAccount(ctx context.Context, spaceID, accountID stri
 		if err := rejectAccountInLogicalAccount(tx, spaceID, accountID); err != nil {
 			return err
 		}
-		return tx.ClosePaperAccount(spaceID, accountID, s.now())
+		latest, err := tx.GetTradingAccount(spaceID, accountID)
+		if err != nil {
+			return err
+		}
+		if latest.ExecutionMode != string(exchange.ExecutionModePaper) {
+			return fmt.Errorf("%w: 只有模拟盘执行账户能走关户流程", store.ErrInvalidRecord)
+		}
+		return tx.ClosePaperAccount(latest, s.now())
 	}); err != nil {
 		return store.TradingAccountRecord{}, err
 	}

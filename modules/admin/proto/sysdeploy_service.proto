@@ -91,9 +91,6 @@ message ComponentCatalog {
 message GetCatalogReq {}
 message GetCatalogRsp {
   trpc.moox.common.RetInfo ret_info = 1;
-  // Exact embedded shared catalog bytes, including Doctor metadata.
-  string catalog_yaml = 2;
-  string sha256 = 3;
   // Authoritative protected host; browsers must not infer it from its name.
   string control_host_id = 4;
   // 结构化组件目录，供前端部署页与拓扑图直接使用，不再在浏览器解析 YAML。

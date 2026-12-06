@@ -40,16 +40,17 @@ export interface CreateSecretRsp {
   secret_id: string;
 }
 
+/** 整体更新一条密钥：除 secret_value（留空表示不修改）外各字段都按请求写入，description、key_id、provider 可以清空。 */
 export interface UpdateSecretReq {
   secret_id: string;
-  name?: string;
-  description?: string;
-  key_id?: string;
+  name: string;
+  description: string;
+  key_id: string;
   secret_value?: string;
-  extra_config?: string;
-  category?: string;
-  provider?: string;
-  secret_type?: string;
+  extra_config: string;
+  category: string;
+  provider: string;
+  secret_type: string;
 }
 
 export interface ToggleSecretStatusReq {

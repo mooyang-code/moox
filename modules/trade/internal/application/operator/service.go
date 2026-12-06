@@ -595,12 +595,6 @@ func (s *Service) manualProgress(ctx context.Context, action *store.OperatorActi
 	return progress, nil
 }
 
-// Recover the durable child before cancellation or fresh market-data work. Place
-// is idempotent and compares the complete client spec, including operator owner.
-func (s *Service) recoverManualChild(ctx context.Context, action store.OperatorActionRecord, command ManualOrderCommand) (ManualOrderResult, bool, error) {
-	return s.recoverChild(ctx, action, command, true)
-}
-
 func (s *Service) recoverChild(ctx context.Context, action store.OperatorActionRecord, command ManualOrderCommand, advance bool) (result ManualOrderResult, handled bool, retErr error) {
 	var trustedChild *store.OrderRecord
 	persistedAction := action
@@ -1129,31 +1123,15 @@ func equalJSON(left, right string) bool {
 	return reflect.DeepEqual(leftValue, rightValue)
 }
 
+// stopOrder 结束一笔还没成交完的单，状态分支由订单服务统一处理（见 orderapp.Stop）：
+// 提交结果或上一次撤单结果还没确认下来的单，这里翻译成本模块的“撤单还没得到交易所确认”，
+// 这样它只算这个动作的错误（ActionScopedError）、对外是 CONFLICT，重试照旧。
 func (s *Service) stopOrder(ctx context.Context, current store.OrderRecord) error {
-	switch orderdomain.State(current.State) {
-	case orderdomain.Pending:
-		_, err := s.Orders.DiscardPending(ctx, current.SpaceID, current.OrderID)
-		return err
-	case orderdomain.Submitting, orderdomain.SubmitUnknown:
-		resolved, err := s.Orders.ResolveUnknown(ctx, current.SpaceID, current.OrderID)
-		if err != nil || resolved.State.Terminal() {
-			return err
-		}
-		latest, err := s.Store.GetOrder(ctx, current.SpaceID, current.OrderID)
-		if err != nil {
-			return err
-		}
-		if latest.State == string(orderdomain.Submitting) || latest.State == string(orderdomain.SubmitUnknown) {
-			return ErrCancelUnconfirmed
-		}
-		return s.stopOrder(ctx, latest)
-	case orderdomain.Canceling, orderdomain.CancelUnknown:
-		_, err := s.Orders.RecoverCancel(ctx, current.SpaceID, current.OrderID)
-		return err
-	default:
-		_, err := s.Orders.Cancel(ctx, current.SpaceID, current.OrderID)
-		return err
+	_, err := orderapp.Stop(ctx, s.Store, s.Orders, current.SpaceID, current.OrderID, orderapp.StopOptions{})
+	if errors.Is(err, orderapp.ErrSubmitUnconfirmed) || errors.Is(err, orderapp.ErrCancelUnresolved) {
+		return ErrCancelUnconfirmed
 	}
+	return err
 }
 
 func blank(value string) bool {

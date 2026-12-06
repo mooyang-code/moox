@@ -257,7 +257,7 @@ func TestDatasetMetricsObserveFactDoesNotDeclareEnabledInventory(t *testing.T) {
 	requireMetricFamily(t, families, "moox_storage_dataset_output_watermark_timestamp_seconds")
 }
 
-func TestDatasetMetricsAcceptsEmptyWithoutExpandingModuleResults(t *testing.T) {
+func TestDatasetMetricsAcceptsEmptyResult(t *testing.T) {
 	metrics, err := NewDatasetMetrics(prometheus.NewRegistry(), "collector")
 	if err != nil {
 		t.Fatal(err)
@@ -272,13 +272,6 @@ func TestDatasetMetricsAcceptsEmptyWithoutExpandingModuleResults(t *testing.T) {
 	}
 	if got := testutil.ToFloat64(metrics.lastSuccess.WithLabelValues("crypto", "market_kline", "1m")); got != float64(finishedAt.Unix()) {
 		t.Fatalf("empty last success = %v, want %d", got, finishedAt.Unix())
-	}
-	module, err := NewModuleMetrics(prometheus.NewRegistry(), "collector", []string{"market-data"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := module.ObserveRun("collect", "empty", "market-data", time.Now()); err == nil {
-		t.Fatal("module metrics accepted dataset-only empty result")
 	}
 }
 

@@ -8,7 +8,7 @@ import (
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 )
 
-// 受管现货取不到新鲜报价时的估值规则，权益采样（application/equity）和模拟盘账户快照（execution/paper）共用：
+// 受管现货取不到新鲜报价时的估值规则，由统一权益公式（application/equity）使用；实盘和模拟盘的现货、股票持仓都只在那里估值：
 //  1. 有不超龄的最后已知价就用它；
 //  2. 否则只有三种情况按 0 计：标的表里没有这个标的、交易所确认标的不存在、标的已不在交易状态又在下架名单里——
 //     这些资产已经卖不掉或很快归零；
@@ -36,10 +36,6 @@ const (
 func (f ValuationFailure) ZeroAllowed() bool {
 	return f == ValuationMissingInstrument || f == ValuationDelisted || f == ValuationInstrumentGone
 }
-
-// LastPriceMaxAge 是最后已知价的保留时间，和权益采样的过期阈值一致（equity.Service 的默认 SourceMaxAge）：
-// 超过它的最后已知价不再拿来估值，否则一次长时间限流会让旧价格冒充新鲜的权益。
-const LastPriceMaxAge = 90 * time.Second
 
 // LastPrice 是最近一次取到的新鲜报价和取价时间。
 type LastPrice struct {
@@ -69,8 +65,8 @@ type DegradedValue struct {
 type LastFillPrice func(context.Context) (price shared.Decimal, found bool, err error)
 
 // DegradedPrice 按文件开头的规则给一笔取不到新鲜报价的受管现货定价。fresh 判断最后已知价的取价时间还新不新鲜
-// （时段内按 LastPriceMaxAge，A 股时段外按收盘价规则）。cause 是取不到价的原因，报错时原样返回
-// （标的仍在交易时就是取价错误本身，调用方可以按错误类型判断）。
+// （时段内按权益的过期阈值，默认 90 秒，超过就不再沿用，免得一次长时间限流让旧价格冒充新鲜的权益；A 股时段外按收盘价规则）。
+// cause 是取不到价的原因，报错时原样返回（标的仍在交易时就是取价错误本身，调用方可以按错误类型判断）。
 func DegradedPrice(
 	ctx context.Context,
 	failure ValuationFailure,
