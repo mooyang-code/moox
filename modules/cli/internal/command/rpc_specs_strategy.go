@@ -10,7 +10,7 @@ import (
 
 const strategyMgr = "trpc.moox.strategy.StrategyMgr"
 
-// 策略定义（list/create/update/delete）全局生效，show/validate 空间可选，实例、结果与回放按 --space-id 隔离（默认 crypto）。
+// 策略定义（list/show/create/update/delete）全局生效，不带 --space-id；validate、实例、结果与回放按 --space-id 隔离，必须写明空间。
 func init() {
 	rpcGroupShort["strategy"] = "策略定义、实例、结果、历史回放与展示设置（调用 StrategyMgr）"
 	rpcGroupShort["strategy instance"] = "策略实例"
@@ -34,7 +34,7 @@ func init() {
 	}
 	registerRPCSpecs(
 		rpcSpec{Path: []string{"strategy", "list"}, Short: "列出策略定义", Service: strategyMgr, Method: "ListStrategies", NoSpace: true, Page: rpcPageSize},
-		rpcSpec{Path: []string{"strategy", "show"}, Short: "查看一个策略定义", Service: strategyMgr, Method: "GetStrategy",
+		rpcSpec{Path: []string{"strategy", "show"}, Short: "查看一个策略定义", Service: strategyMgr, Method: "GetStrategy", NoSpace: true,
 			Flags: []rpcFlag{reqFlag("strategy-id", "strategy_id", "策略 ID")}},
 		rpcSpec{Path: []string{"strategy", "validate"}, Short: "试算策略 DSL（不落库）", Service: strategyMgr, Method: "ValidateStrategy",
 			Flags: []rpcFlag{fileFlag("dsl-file", "dsl_yaml", "策略 DSL YAML 文件；- 为标准输入", true), mapFlag("factor-task", "factor_tasks", "用这些因子任务校验列引用并试算，写成 市场=任务 ID，可重复（混合市场策略给 spot= 和 swap= 两个；参考市场的任务按市场给；附加来源写 来源名:市场=任务 ID）")}},
@@ -45,7 +45,7 @@ func init() {
 		rpcSpec{Path: []string{"strategy", "delete"}, Short: "删除策略定义（默认只预览，--yes 才执行）", Service: strategyMgr, Method: "DeleteStrategy", NoSpace: true, Destructive: true,
 			Flags: []rpcFlag{reqFlag("strategy-id", "strategy_id", "策略 ID")}},
 
-		rpcSpec{Path: []string{"strategy", "instance", "list"}, Short: "列出策略实例（--space-id 过滤空间，默认 crypto）", Service: strategyMgr, Method: "ListStrategyInstances", Page: rpcPageSize,
+		rpcSpec{Path: []string{"strategy", "instance", "list"}, Short: "列出一个空间的策略实例", Service: strategyMgr, Method: "ListStrategyInstances", Page: rpcPageSize,
 			Flags: []rpcFlag{strFlag("strategy-id", "strategy_id", "只列这个策略的实例"), boolFlag("enabled", "enabled", "按启用状态过滤（--enabled=false 只列停用的）")}},
 		rpcSpec{Path: []string{"strategy", "instance", "show"}, Short: "查看一个策略实例", Service: strategyMgr, Method: "GetStrategyInstance",
 			Flags: []rpcFlag{reqFlag("instance-id", "instance_id", "实例 ID")}},

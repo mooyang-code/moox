@@ -10,7 +10,7 @@
 - 删除、重启、改防火墙、切换线上版本这类破坏性命令，不带 `--yes` 只预览（输出 `preview: true` 的 JSON），把预览给用户确认后再加 `--yes`。
 - 命令输出是 JSON；业务失败（`ret_info.code` 非 0）时退出码非 0。
 - 每个命令的 `--help` 写明对应的接口；字段多的写操作可以用 `--data @文件` 给出完整请求，各参数优先于它。
-- 带 `--space-id` 的命令默认空间是 `crypto`。
+- 按空间隔离的命令都要写 `--space-id`，没有默认空间，漏写直接报错。
 
 ## 数据模型（先理解这几个词）
 
@@ -31,7 +31,7 @@
 
 ```bash
 ./bin/moox-cli collector status --space-id crypto                     # 总体健康、各数据集巡检进度与缺口
-./bin/moox-cli collector task list|show|update|disable|inventory      # 任务查询、改名与启停
+./bin/moox-cli collector task list|show|update|disable|inventory --space-id <空间>   # 任务查询、改名与启停
 ./bin/moox-cli collector task create --help                           # 新建 K 线采集任务
 # 币安永续 1h/1d 可选资金费率：--output-field 会替换默认字段，要把默认字段一起列出，例如
 # --output-field open,high,low,close,volume,quote_volume,trade_num,funding_rate；采集方式不填用市场默认值（crypto 是 stream），要指定加 --ingest stream|scf|local；建完用 ingest-mode get 确认
@@ -95,7 +95,7 @@
   - 补算与状态：`factor recalc submit|list|show|cancel`（左闭右开）、`factor status`；
   - 任务能不能计算：`./bin/moox-cli factor task status [--task-id <任务>]`，列出引擎计算前的逐项检查与处理办法；任务不需要生命周期命令，检查通过就自动计算；
   - 模块级生命周期：`./bin/moox-cli lifecycle status|pause|resume|release|catchup`，默认连因子引擎，`--module` 换模块；`resume --manual-release` 追平后停在待放行，等 `release`；
-  - 试运行实例的影子目标用 `trade shadow list --instance-id <实例>` 看，确认实盘用 `strategy instance confirm --instance-id <实例> --session-id <会话> --yes`（不带 `--yes` 只预览，会话号从预览里取），见 [`strategy-dsl.md`](strategy-dsl.md)；
+  - 试运行实例的影子目标用 `trade shadow list --space-id <空间> --instance-id <实例>` 看，确认实盘用 `strategy instance confirm --space-id <空间> --instance-id <实例> --session-id <会话> --yes`（不带 `--yes` 只预览，会话号从预览里取），见 [`strategy-dsl.md`](strategy-dsl.md)；
     没有单个模块或整套系统的重置命令，清空数据只用 `setup wipe`（破坏性，必须先得到用户明确同意）；
   - 自定义算子 `./bin/moox-cli udf new|build|publish|preview|activate|list|show`（[`udf.md`](udf.md)；`activate` 默认只看影响清单，`--yes` 才切换）。
 - **注意**：被启用成员引用的定义不能改；长回看因子受保留期、`window.lookback`、`compute.max_memory` 三道限制。
@@ -123,16 +123,16 @@
 - **常用**（查询；写操作见 `command-index.md` 的 trade 一节，默认只预览，`--yes` 才执行）：
 
 ```bash
-./bin/moox-cli trade logical list|show|target                      # 组合账户与当前策略目标
-./bin/moox-cli trade order list --logical-account-id <ID> [--owner-type TARGET|OPERATOR|EXTERNAL|SYSTEM]   # 订单，可按来源过滤
-./bin/moox-cli trade actions --logical-account-id <ID> [--action-type REDUCE]   # 人工操作记录（清仓、减仓、下架清仓…）
-./bin/moox-cli trade pnl --logical-account-id <ID>                 # 收益拆解：手续费、已实现盈亏、资金费（时间范围最长 90 天，取不全时标明截断）
+./bin/moox-cli trade logical list|show|target --space-id <空间>     # 组合账户与当前策略目标
+./bin/moox-cli trade order list --space-id <空间> --logical-account-id <ID> [--owner-type TARGET|OPERATOR|EXTERNAL|SYSTEM]   # 订单，可按来源过滤
+./bin/moox-cli trade actions --space-id <空间> --logical-account-id <ID> [--action-type REDUCE]   # 人工操作记录（清仓、减仓、下架清仓…）
+./bin/moox-cli trade pnl --space-id <空间> --logical-account-id <ID>   # 收益拆解：手续费、已实现盈亏、资金费（时间范围最长 90 天，取不全时标明截断）
 ./bin/moox-cli trade blocked list                                  # 下架名单（全局）
 ./bin/moox-cli trade holders --exchange binance --market-type spot --exchange-symbol FOOUSDT   # 策略持有某标的的执行账户（跨空间）
 ./bin/moox-cli trade delist list [--active-only]                   # 下架记录：状态、已规划轮次、各轮各组合的清仓动作
 ./bin/moox-cli collector delist register --exchange binance --market spot --symbol FOOUSDT --delist-at <RFC3339，如 2026-12-10T08:00:00Z> [--paper-only] --yes   # 手工登记下架
-./bin/moox-cli trade logical fund-settings --logical-account-id <ID> --reserve-ratio 0.05 --yes   # 改资金预留比例（先取回已有设置再合并）
-./bin/moox-cli trade logical pause|resume --logical-account-id <ID> --yes   # 暂停、恢复组合的自动执行
+./bin/moox-cli trade logical fund-settings --space-id <空间> --logical-account-id <ID> --reserve-ratio 0.05 --yes   # 改资金预留比例（先取回已有设置再合并）
+./bin/moox-cli trade logical pause|resume --space-id <空间> --logical-account-id <ID> --yes   # 暂停、恢复组合的自动执行
 ```
 
 - **注意**：实盘账户上的写操作（建账户、下单、撤单、清仓、暂停恢复、改设置）执行前先得到用户在对话里的明确同意，模拟账户可以直接做；下单或清仓超时后先用 `trade actions`、`trade order list` 查是否已执行，重试用 `--data` 带上原 `action_id`、`client_order_id`，避免重复下单。解除下架禁止由用户在管理台“交易管理 › 下架名单”里操作（会一并取消进行中的下架处理，含演练）。手工登记下架的后果：登记后立即禁止买入，到下架前 24 小时（已不足 24 小时的立即）自动卖出策略持有的仓位；`--yes` 前先向用户确认标的和下架时间；演练用 `--paper-only`，名单与清仓都只对模拟盘生效，演练核对结束后名单行自动删掉。Trade 暂停期间照常收事件、写名单，但时间线不推进（不清仓）。保证金率监控的阈值在组合的资金设置里，触发后组合会自动暂停，等用户确认安全后再恢复（`trade logical resume` 或管理台）。

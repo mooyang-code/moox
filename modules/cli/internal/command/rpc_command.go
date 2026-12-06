@@ -153,19 +153,20 @@ const (
 )
 
 type rpcSpec struct {
-	Path          []string // 命令路径，如 {"factor", "task", "list"}
-	Short         string
-	Service       string // 完整服务名，如 trpc.moox.factor.FactorMgr
-	Method        string
-	Flags         []rpcFlag
-	Page          rpcPageStyle
-	SpaceField    string   // 非空时 --space-id 也写入这个请求字段（通常是 space_id）
-	SpaceRequired bool     // --space-id 必填且不设默认值（避免漏写时静默落到 crypto）
-	NoSpace       bool     // 空间无关的方法不加 --space-id
-	Host          bool     // 加 --host，指定调用哪台主机上的服务
-	HostRequired  bool     // --host 必填：服务部署在多台主机上、不指定会静默落到别的主机时用
-	Destructive   bool     // 默认只预览，--yes 才执行
-	AutoIDs       []string // 请求里缺省时自动生成随机 ID 的字段
+	Path    []string // 命令路径，如 {"factor", "task", "list"}
+	Short   string
+	Service string // 完整服务名，如 trpc.moox.factor.FactorMgr
+	Method  string
+	Flags   []rpcFlag
+	Page    rpcPageStyle
+	// SpaceField 非空时 --space-id 也写入这个请求字段（通常是 space_id），这时也可以只在 --data 里给出空间。
+	SpaceField string
+	// NoSpace 是空间无关的方法：不加 --space-id。其余规格一律必须写明空间，没有默认空间。
+	NoSpace      bool
+	Host         bool     // 加 --host，指定调用哪台主机上的服务
+	HostRequired bool     // --host 必填：服务部署在多台主机上、不指定会静默落到别的主机时用
+	Destructive  bool     // 默认只预览，--yes 才执行
+	AutoIDs      []string // 请求里缺省时自动生成随机 ID 的字段
 	// Fixed 是固定写入请求的字段（如启用/停用命令里的 status）。
 	Fixed map[string]any
 	// Merge 非空时，在发请求（和预览）之前先取回现有对象，把用户给的字段合并进去再提交：
@@ -459,19 +460,12 @@ func (s rpcSpec) buildRequest(cmd *cobra.Command, stdin io.Reader) (map[string]a
 	if err != nil {
 		return nil, err
 	}
-	// 默认值（空间 crypto、分页 1/50）不能覆盖 --data 里显式给的值；用户显式传了参数才覆盖。
-	if !s.NoSpace && s.SpaceField != "" {
-		space, _ := cmd.Flags().GetString("space-id")
-		space = strings.TrimSpace(space)
-		if space != "" && (cmd.Flags().Changed("space-id") || !hasRequestPath(request, s.SpaceField)) {
-			setRequestPath(request, s.SpaceField, space)
-		}
-		if s.SpaceRequired {
-			if v, ok := lookupRequestString(request, s.SpaceField); !ok || strings.TrimSpace(v) == "" {
-				return nil, fmt.Errorf("缺少 --space-id（也可以在 --data 里提供 %s）", s.SpaceField)
-			}
+	if !s.NoSpace {
+		if _, err := s.requestSpace(cmd, request); err != nil {
+			return nil, err
 		}
 	}
+	// 参数默认值（如分页 1/50）不能覆盖 --data 里显式给的值；用户显式传了参数才覆盖。
 	for _, flag := range s.Flags {
 		value, ok, err := flag.value(cmd, stdin)
 		if err != nil {
@@ -518,6 +512,26 @@ func (s rpcSpec) buildRequest(cmd *cobra.Command, stdin io.Reader) (map[string]a
 	return request, nil
 }
 
+// requestSpace 返回请求所属的空间：--space-id 优先；规格有空间字段时也认 --data 里的值，并把结果写进这个字段。
+// 两处都没有就报错：带空间的规格没有默认空间，漏写时不能静默落到某个空间。
+func (s rpcSpec) requestSpace(cmd *cobra.Command, request map[string]any) (string, error) {
+	space, _ := cmd.Flags().GetString("space-id")
+	space = strings.TrimSpace(space)
+	if s.SpaceField == "" {
+		if space == "" {
+			return "", errors.New("缺少 --space-id")
+		}
+		return space, nil
+	}
+	if space != "" {
+		setRequestPath(request, s.SpaceField, space)
+	}
+	if fromData, ok := lookupRequestString(request, s.SpaceField); ok && strings.TrimSpace(fromData) != "" {
+		return strings.TrimSpace(fromData), nil
+	}
+	return "", fmt.Errorf("缺少 --space-id（也可以在 --data 里提供 %s）", s.SpaceField)
+}
+
 // kind 是帮助文本里的接口性质：破坏性命令默认只预览；其余按内嵌服务目录区分只读与写操作，目录里查不到的按写操作标。
 func (s rpcSpec) kind() string {
 	if s.Destructive {
@@ -544,16 +558,9 @@ func buildRPCCommand(spec rpcSpec) *cobra.Command {
 			file, _ := cmd.Flags().GetString("file")
 			inv := rpcInvocation{File: file, Service: spec.Service, Method: spec.Method, Request: request}
 			if !spec.NoSpace {
-				inv.SpaceID, _ = cmd.Flags().GetString("space-id")
-				inv.SpaceID = strings.TrimSpace(inv.SpaceID)
-				// 没显式给 --space-id 时，--data 里的空间就是请求所属的空间。
-				if !cmd.Flags().Changed("space-id") && spec.SpaceField != "" {
-					if fromData, ok := lookupRequestString(request, spec.SpaceField); ok {
-						inv.SpaceID = strings.TrimSpace(fromData)
-					}
-				}
-				if spec.SpaceRequired && inv.SpaceID == "" {
-					return errors.New("缺少 --space-id")
+				// buildRequest 已核对过空间：没给 --space-id 时，--data 里的空间就是请求所属的空间。
+				if inv.SpaceID, err = spec.requestSpace(cmd, request); err != nil {
+					return err
 				}
 			}
 			if spec.Host {
@@ -595,11 +602,7 @@ func buildRPCCommand(spec rpcSpec) *cobra.Command {
 	cmd.Flags().String("file", "./moox.toml", "部署配置文件；用于解析操作员 SSH 网关")
 	cmd.Flags().String("data", "", "完整请求 JSON；@文件 读取文件，- 读取标准输入。各参数优先于它")
 	if !spec.NoSpace {
-		if spec.SpaceRequired {
-			cmd.Flags().String("space-id", "", "空间 ID（必填）")
-		} else {
-			cmd.Flags().String("space-id", "crypto", "空间 ID")
-		}
+		cmd.Flags().String("space-id", "", "空间 ID（必填）")
 	}
 	if spec.Host {
 		cmd.Flags().String("host", "", "主机 ID：只调用这台主机上的服务（moox.toml 里的主机名）")

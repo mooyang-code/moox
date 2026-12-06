@@ -4,7 +4,7 @@
 只有少数接口（Storage 数据面的底层读写、人工结束钱包划转记录）没有专用命令，才用 `moox-cli gateway call` 直接调用内部服务（见文末）。
 交易模块已支持现货、永续多市场执行与人工下单。`trade` 命令覆盖查询和写操作，写操作默认只预览，`--yes` 才执行；实盘账户上的写操作（下单、撤单、清仓、暂停恢复、改设置、改杠杆）执行前要先得到用户在对话里的明确同意，模拟账户可以直接做。解除下架禁止仍由用户在管理台操作。
 
-改组合的资金预留比例（换算目标时从权益里扣掉的比例）：`moox-cli trade logical fund-settings --logical-account-id <组合> --reserve-ratio 0.05 --yes`。命令先取回已有资金设置再合并，其余设置不变。
+改组合的资金预留比例（换算目标时从权益里扣掉的比例）：`moox-cli trade logical fund-settings --space-id <空间> --logical-account-id <组合> --reserve-ratio 0.05 --yes`。命令先取回已有资金设置再合并，其余设置不变。
 
 ## 通用约定
 
@@ -13,7 +13,7 @@
 - 输出是 JSON；`ret_info.code` 非 0 时先打印响应、再以非 0 退出。分页命令用 `--page`、`--page-size`（默认 1、50）。
 - **破坏性命令默认只预览**：不带 `--yes` 输出 `preview: true` 的 JSON（将要发出的请求），**把预览给用户看，确认后再加 `--yes`**。
 - 带 DSL、长文本的参数用文件：`--spec-file`、`--dsl-file`（`-` 读标准输入），不要在命令行里拼多行 YAML。
-- 带 `--space-id` 的命令默认空间是 `crypto`；策略服务按请求头里的空间取上下文，这些命令也都带 `--space-id`。
+- 按空间隔离的命令都要写 `--space-id`，没有默认空间，漏写直接报错（也可以写在 `--data` 的空间字段里）；因子定义、策略定义这类不分空间的命令没有这个参数。
 
 ## 对照表
 
@@ -44,22 +44,22 @@
 # 因子：校验表达式、创建定义、加成员、启用、补算
 ./bin/moox-cli factor validate --spec-file my.yaml
 ./bin/moox-cli factor create --factor-id ma --name 均线 --spec-file my.yaml
-./bin/moox-cli factor member add --task-id <任务> --factor-id ma --param window=20
-./bin/moox-cli factor member enable --task-id <任务> --member-key ma__60
-./bin/moox-cli factor recalc submit --avoid auto --task-id <任务> --from 2026-10-01T00:00:00Z --to 2026-10-02T00:00:00Z
+./bin/moox-cli factor member add --space-id <空间> --task-id <任务> --factor-id ma --param window=20
+./bin/moox-cli factor member enable --space-id <空间> --task-id <任务> --member-key ma__60
+./bin/moox-cli factor recalc submit --space-id <空间> --avoid auto --task-id <任务> --from 2026-10-01T00:00:00Z --to 2026-10-02T00:00:00Z
 
 # 策略：校验 DSL、创建定义与实例（实例新建后停用，确认无误再启用）
-./bin/moox-cli strategy validate --dsl-file s.yaml --factor-task spot=<任务>
+./bin/moox-cli strategy validate --space-id <空间> --dsl-file s.yaml --factor-task spot=<任务>
 ./bin/moox-cli strategy create --dsl-file s.yaml
-./bin/moox-cli strategy instance create --strategy-id <ID> --factor-task spot=<任务>   # 混合市场再加 --factor-task swap=<任务>
-./bin/moox-cli strategy instance enable --instance-id <ID>        # 先预览，确认后加 --yes
+./bin/moox-cli strategy instance create --space-id <空间> --strategy-id <ID> --factor-task spot=<任务>   # 混合市场再加 --factor-task swap=<任务>
+./bin/moox-cli strategy instance enable --space-id <空间> --instance-id <ID>        # 先预览，确认后加 --yes
 
 # 模拟盘串联：建模拟账户 → 建组合 → 加成员（默认只预览，加 --yes 执行）
-./bin/moox-cli trade paper create --account-name paper-swap --exchange binance --markets '["swap"]' --margin-mode CROSS --initial-balance 10000 --yes
-./bin/moox-cli trade logical create --name paper-main --environment ACCOUNT_ENVIRONMENT_PAPER --yes
+./bin/moox-cli trade paper create --space-id crypto --account-name paper-swap --exchange binance --markets '["swap"]' --margin-mode CROSS --initial-balance 10000 --yes
+./bin/moox-cli trade logical create --space-id crypto --name paper-main --environment ACCOUNT_ENVIRONMENT_PAPER --yes
 # 若新账户会话尚未完成首次同步，add-member 会被拒绝；先执行 trade account sync 或稍后重试：
-./bin/moox-cli trade account sync --account-id <账户ID>
-./bin/moox-cli trade logical add-member --logical-account-id <组合ID> --account-id <账户ID> --enabled --priority 1 --yes
+./bin/moox-cli trade account sync --space-id crypto --account-id <账户ID>
+./bin/moox-cli trade logical add-member --space-id crypto --logical-account-id <组合ID> --account-id <账户ID> --enabled --priority 1 --yes
 
 # 日志：最近 1 小时的错误与关键事件；按管理台报错里的追踪号查一次调用经过的日志；持续看某个组件的新日志
 ./bin/moox-cli logs query --important --component trade --since 1h
@@ -73,8 +73,8 @@
 ./bin/moox-cli logs query '{component="scf-collector"} log_type:=market_fetch_batch batch_kind:=realtime | stats by (host, frequency) count() as n, quantile(0.5, since_close_fetch_end_ms) as p50, quantile(0.9, since_close_fetch_end_ms) as p90, max(since_close_fetch_end_ms) as max' --since 1h
 
 # 破坏性：先预览，给用户确认后再加 --yes
-./bin/moox-cli factor task delete --task-id <任务>
-./bin/moox-cli factor task delete --task-id <任务> --yes
+./bin/moox-cli factor task delete --space-id <空间> --task-id <任务>
+./bin/moox-cli factor task delete --space-id <空间> --task-id <任务> --yes
 ```
 
 ## gateway call（兜底）
@@ -86,7 +86,7 @@
 ./bin/moox-cli gateway methods
 ./bin/moox-cli gateway methods storage
 
-# 调用：服务写完整名称；--data 是 JSON，@文件 读文件，- 读标准输入；--space-id 是请求携带的空间（默认 crypto）；--host 只调用指定主机上的服务
+# 调用：服务写完整名称；--data 是 JSON，@文件 读文件，- 读标准输入；--space-id 是请求携带的空间（必填，不分空间的方法服务端忽略）；--host 只调用指定主机上的服务
 ./bin/moox-cli gateway call trpc.moox.storage.PrimaryStore ReadRows --space-id crypto --data @请求.json
 ```
 

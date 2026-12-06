@@ -342,7 +342,7 @@ python3 -I "$SKILL_ROOT/scripts/strategy_check.py" summary --instance <策略名
   - 读历史期间不要从存储机大批导出数据（第 7 节）。
 - **补算期间**：新任务（还没有连续水位）或补算终点跨过水位的那一块，与该任务的实时周期串行，实时要等它算完；只写水位之前历史的补算块不挡实时（`docs/模块/因子.md`“补算与实时”）。耗时参考：1h 频率、约 70 个成员、约 520 个标的、11 个月，约 2 小时（每块 340 期约 4 分钟，写入占一半以上）；期间看现有任务的单期耗时有没有变慢。
 - **行数核对**：不能只看补算作业的状态。
-  - View 覆盖范围内：`moox-cli data view query --dataset-id <结果数据集> --from <月初> --to <下月初> --page-size 1` 返回的 `page_result.total` 是这段时间全部标的的行数，按月与源数据行数比，必须相等。
+  - View 覆盖范围内：`moox-cli data view query --space-id <空间> --dataset-id <结果数据集> --from <月初> --to <下月初> --page-size 1` 返回的 `page_result.total` 是这段时间全部标的的行数，按月与源数据行数比，必须相等。
     View 每个序列只保留最近一段（响应里的 `retained_rows_per_series`，默认 1 万根：1h 约 417 天，5m 约 35 天，1m 约 7 天），先看响应里的 `min_data_time` 和 `complete`，超出覆盖范围的月份不能这样核。
   - `--column` 只决定返回哪些列，不过滤空值，行数相等不代表每个成员列都写出了；成员列是否非空靠下面的抽查。View 覆盖不到的时段用 `data rows export`（读 Primary）抽样核对。
 - **线上抽查**（[factor-dsl.md](factor-dsl.md) 第 9 节第 4 条的批量做法）：

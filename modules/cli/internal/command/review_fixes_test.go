@@ -61,7 +61,7 @@ func TestCollectorTaskUpdateKeepsNameAndDescriptionWhenOnlyTogglingEnabled(t *te
 		"UpdateTask":    `{"ret_info":{"code":0}}`,
 	}}
 	useRPCGateway(t, gateway)
-	_, _, err := runSpecCommand(t, specByPath(t, "collector", "task", "update"), "--task-id", "t1", "--enabled=false")
+	_, _, err := runSpecCommand(t, specByPath(t, "collector", "task", "update"), "--space-id", "crypto", "--task-id", "t1", "--enabled=false")
 	require.NoError(t, err)
 	var request map[string]any
 	require.NoError(t, json.Unmarshal(gateway.bodies["UpdateTask"], &request))
@@ -76,7 +76,7 @@ func TestDatasetUpdateMergesNameAndKeepsImmutableFieldsOut(t *testing.T) {
 		"UpsertDataset": `{"ret_info":{"code":0}}`,
 	}}
 	useRPCGateway(t, gateway)
-	_, _, err := runSpecCommand(t, specByPath(t, "metadata", "dataset", "update"), "--dataset-id", "d1", "--description", "新说明")
+	_, _, err := runSpecCommand(t, specByPath(t, "metadata", "dataset", "update"), "--space-id", "crypto", "--dataset-id", "d1", "--description", "新说明")
 	require.NoError(t, err)
 	var request struct {
 		Dataset map[string]any `json:"dataset"`
@@ -96,20 +96,21 @@ func TestMergeFailureStopsBeforeAnyWrite(t *testing.T) {
 		"UpdateTask":    `{"ret_info":{"code":0}}`,
 	}}
 	useRPCGateway(t, gateway)
-	_, _, err := runSpecCommand(t, specByPath(t, "collector", "task", "update"), "--task-id", "ghost", "--name", "x")
+	_, _, err := runSpecCommand(t, specByPath(t, "collector", "task", "update"), "--space-id", "crypto", "--task-id", "ghost", "--name", "x")
 	require.ErrorContains(t, err, "取回现有对象失败")
 	assert.NotContains(t, gateway.methods, "UpdateTask")
 }
 
 // ---- --data 里显式给的值不能被默认值覆盖 ----
 
-func TestDataValuesSurviveDefaultSpaceAndPaging(t *testing.T) {
+func TestDataValuesSurviveDefaultPaging(t *testing.T) {
 	gateway := &rpcFakeGateway{response: `{"ret_info":{"code":0}}`}
 	useRPCGateway(t, gateway)
 	spec := rpcSpec{Path: []string{"x", "list"}, Short: "t", Service: "trpc.moox.factor.FactorMgr", Method: "ListFactors", SpaceField: "space_id", Page: rpcPageSize}
 	_, _, err := runSpecCommand(t, spec, "--data", `{"space_id":"stockcn","page":{"page":3,"size":7}}`)
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"space_id":"stockcn","page":{"page":3,"size":7}}`, string(gateway.body), "没显式传参数时不能用默认值覆盖 --data")
+	assert.Equal(t, "stockcn", gateway.spaceID)
 
 	_, _, err = runSpecCommand(t, spec, "--data", `{"space_id":"stockcn"}`, "--space-id", "crypto", "--page-size", "9")
 	require.NoError(t, err)
@@ -139,7 +140,7 @@ func TestStateChangingSpecsOnlyPreviewWithoutYes(t *testing.T) {
 	}
 	gateway := &rpcFakeGateway{response: `{"ret_info":{"code":0}}`}
 	useRPCGateway(t, gateway)
-	out, _, err := runSpecCommand(t, specByPath(t, "strategy", "instance", "enable"), "--instance-id", "i-1")
+	out, _, err := runSpecCommand(t, specByPath(t, "strategy", "instance", "enable"), "--space-id", "crypto", "--instance-id", "i-1")
 	require.NoError(t, err)
 	assert.Zero(t, gateway.calls)
 	assert.Equal(t, "SetStrategyInstanceEnabled", parsePreview(t, out)["method"])
@@ -190,16 +191,18 @@ func TestGatewayCallWriteMethodsPreviewAndSecretWritesAreRefused(t *testing.T) {
 		err := cmd.Execute()
 		return out.String(), err
 	}
-	out, err := run("trpc.moox.strategy.StrategyMgr", "DeleteStrategy", "--data", `{"strategy_id":"x"}`)
+	_, err := run("trpc.moox.strategy.StrategyMgr", "DeleteStrategy", "--data", `{"strategy_id":"x"}`)
+	require.ErrorContains(t, err, "缺少 --space-id", "没有默认空间")
+	out, err := run("trpc.moox.strategy.StrategyMgr", "DeleteStrategy", "--space-id", "crypto", "--data", `{"strategy_id":"x"}`)
 	require.NoError(t, err)
 	assert.Equal(t, "DeleteStrategy", parsePreview(t, out)["method"])
 	assert.Zero(t, gateway.calls, "写方法不带 --yes 不能发出请求")
 
-	_, err = run("trpc.moox.strategy.StrategyMgr", "DeleteStrategy", "--data", `{"strategy_id":"x"}`, "--yes")
+	_, err = run("trpc.moox.strategy.StrategyMgr", "DeleteStrategy", "--space-id", "crypto", "--data", `{"strategy_id":"x"}`, "--yes")
 	require.NoError(t, err)
 	assert.Equal(t, 1, gateway.calls)
 
-	_, err = run("trpc.moox.strategy.StrategyMgr", "ListStrategies")
+	_, err = run("trpc.moox.strategy.StrategyMgr", "ListStrategies", "--space-id", "crypto")
 	require.NoError(t, err)
 	assert.Equal(t, 2, gateway.calls, "只读方法不受影响")
 
@@ -267,15 +270,15 @@ func TestFlagDefaultsDoNotOverrideData(t *testing.T) {
 	useRPCGateway(t, gateway)
 	spec := rpcSpec{Path: []string{"x", "submit"}, Short: "t", Service: "trpc.moox.trade.TradeConsoleService", Method: "SubmitOrder",
 		Flags: []rpcFlag{{Name: "order-type", Field: "order_type", Kind: rpcString, Default: "ORDER_TYPE_MARKET"}, {Name: "reason", Field: "reason", Kind: rpcString, Default: "默认原因"}}}
-	_, _, err := runSpecCommand(t, spec, "--data", `{"order_type":"ORDER_TYPE_LIMIT","reason":"原始原因"}`)
+	_, _, err := runSpecCommand(t, spec, "--space-id", "crypto", "--data", `{"order_type":"ORDER_TYPE_LIMIT","reason":"原始原因"}`)
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"order_type":"ORDER_TYPE_LIMIT","reason":"原始原因"}`, string(gateway.body))
 
-	_, _, err = runSpecCommand(t, spec, "--data", `{"order_type":"ORDER_TYPE_LIMIT"}`)
+	_, _, err = runSpecCommand(t, spec, "--space-id", "crypto", "--data", `{"order_type":"ORDER_TYPE_LIMIT"}`)
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"order_type":"ORDER_TYPE_LIMIT","reason":"默认原因"}`, string(gateway.body), "--data 没给的字段用默认值")
 
-	_, _, err = runSpecCommand(t, spec, "--data", `{"order_type":"ORDER_TYPE_LIMIT"}`, "--order-type", "ORDER_TYPE_MARKET")
+	_, _, err = runSpecCommand(t, spec, "--space-id", "crypto", "--data", `{"order_type":"ORDER_TYPE_LIMIT"}`, "--order-type", "ORDER_TYPE_MARKET")
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"order_type":"ORDER_TYPE_MARKET","reason":"默认原因"}`, string(gateway.body), "显式传的参数照常优先")
 }

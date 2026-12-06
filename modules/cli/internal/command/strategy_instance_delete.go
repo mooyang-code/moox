@@ -45,6 +45,9 @@ func newStrategyInstanceDeleteCommand() *cobra.Command {
 			"对应接口：trpc.moox.strategy.StrategyMgr DeleteStrategyInstance（破坏性，默认只预览）。",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if strings.TrimSpace(spaceID) == "" {
+				return errors.New("缺少 --space-id")
+			}
 			if strings.TrimSpace(instanceID) == "" {
 				return errors.New("缺少 --instance-id")
 			}
@@ -54,11 +57,11 @@ func newStrategyInstanceDeleteCommand() *cobra.Command {
 				return err
 			}
 			defer gateway.Close()
-			return runStrategyInstanceDelete(cmd.Context(), cmd, gateway, spaceID, strings.TrimSpace(instanceID), yes)
+			return runStrategyInstanceDelete(cmd.Context(), cmd, gateway, strings.TrimSpace(spaceID), strings.TrimSpace(instanceID), yes)
 		},
 	}
 	cmd.Flags().StringVar(&file, "file", "./moox.toml", "部署配置文件；用于解析操作员 SSH 网关")
-	cmd.Flags().StringVar(&spaceID, "space-id", "crypto", "空间 ID")
+	cmd.Flags().StringVar(&spaceID, "space-id", "", "空间 ID（必填）")
 	cmd.Flags().StringVar(&instanceID, "instance-id", "", "实例 ID（必填）")
 	cmd.Flags().BoolVar(&yes, "yes", false, "确认执行；不加只列出将要删除的内容")
 	return cmd
