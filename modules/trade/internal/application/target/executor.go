@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/trade/internal/application/exposure"
 	orderapp "github.com/mooyang-code/moox/modules/trade/internal/application/order"
 	orderdomain "github.com/mooyang-code/moox/modules/trade/internal/domain/order"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/ordersettings"
@@ -522,6 +523,8 @@ func (e *Executor) loadMembers(
 		if err != nil {
 			return nil, err
 		}
+		// 账户标的索引：资产到现货卖出标的的对应与清仓、估值同一份口径（见 exposure.Index）。
+		index := exposure.Index(instrumentRecords, account.SettlementAsset)
 		instruments := make(map[string]store.InstrumentRecord)
 		// 现货和合约的交易所代码相同（BTCUSDT），按（市场，代码）找标的。
 		symbols := make(map[exchange.SymbolKey]string)
@@ -573,54 +576,38 @@ func (e *Executor) loadMembers(
 			if managedErr != nil {
 				return nil, managedErr
 			}
-			for _, balance := range account.SpotBalances() {
-				if _, ok := managed[balance.Asset]; !ok || balance.Asset == account.SettlementAsset {
-					continue
-				}
-				quantity, parseErr := shared.ParseDecimal(balance.Total)
-				if parseErr != nil {
-					return nil, parseErr
-				}
-				if quantity.Cmp(shared.Zero()) <= 0 {
-					continue
-				}
-				instrumentID, mapped := spotInstrumentID(
-					balance.Asset,
-					instruments,
-				)
+			holdings, holdingsErr := exposure.ManagedSpotHoldings(account, managed)
+			if holdingsErr != nil {
+				return nil, holdingsErr
+			}
+			for _, holding := range holdings {
+				instrument, mapped := index.TradableSpot(holding.Asset)
 				if !mapped {
 					// 名单里已经不能交易的现货标的：下架后剩下的余额不阻塞组合，整项跳过。
-					if _, delisted := blockedAssets[balance.Asset]; delisted {
+					if _, delisted := blockedAssets[holding.Asset]; delisted {
 						continue
 					}
-					if suspendedID, suspended := suspendedAssets[balance.Asset]; suspended {
+					if suspendedID, suspended := suspendedAssets[holding.Asset]; suspended {
 						e.warnSuspended(logicalAccountID, account.TradingAccountID, suspendedID)
 						continue
 					}
 					blocked = append(blocked, store.BlockedTarget{
-						InstrumentID: balance.Asset,
-						Quantity:     quantity.String(),
+						InstrumentID: holding.Asset,
+						Quantity:     holding.Total.String(),
 						Reason: account.TradingAccountID +
-							"：资产没有唯一可交易的标的",
+							"：资产没有对应结算资产的可交易标的",
 						ReasonCode: store.BlockedReasonInstrumentUnavailable,
 					})
 					continue
 				}
+				instrumentID := instrument.InstrumentID
 				if skip[instrumentID] {
 					continue
 				}
-				positions[instrumentID] = positions[instrumentID].Add(quantity)
-				available, parseErr := shared.ParseDecimal(balance.Available)
-				if parseErr != nil {
-					return nil, parseErr
-				}
-				sellable[instrumentID] = sellable[instrumentID].Add(available)
-				if instrument := instruments[instrumentID]; exchange.RuleAt(instrument.Exchange, instrument.MarketType).T1 {
-					locked, lockedErr := shared.ParseDecimal(balance.Locked)
-					if lockedErr != nil {
-						locked = shared.Zero()
-					}
-					if bought := quantity.Sub(locked).Sub(available); bought.Cmp(shared.Zero()) > 0 {
+				positions[instrumentID] = positions[instrumentID].Add(holding.Total)
+				sellable[instrumentID] = sellable[instrumentID].Add(holding.Available)
+				if exchange.RuleAt(instrument.Exchange, instrument.MarketType).T1 {
+					if bought := holding.Total.Sub(holding.Locked).Sub(holding.Available); bought.Cmp(shared.Zero()) > 0 {
 						t1[instrumentID] = t1[instrumentID].Add(bought)
 					}
 				}
@@ -633,30 +620,24 @@ func (e *Executor) loadMembers(
 			if listErr != nil {
 				return nil, listErr
 			}
-			for _, position := range positionRecords {
-				quantity, parseErr := shared.ParseDecimal(position.SignedQuantity)
-				if parseErr != nil {
-					return nil, parseErr
-				}
-				if quantity.IsZero() {
-					continue
-				}
-				instrumentID := symbols[exchange.NewSymbolKey(position.MarketType, position.ExchangeSymbol)]
-				// 套利底仓的对冲腿不参与策略持仓：不在目标里也不能按 0 平掉。
-				if instrument, known := instruments[instrumentID]; known && settings.IsArbitrageBase(instrument.BaseAsset) {
-					continue
-				}
-				if instrumentID == "" && blockedSet.Contains(account, position.MarketType, position.ExchangeSymbol) {
+			// 套利底仓的对冲腿在这里就被排除：不在目标里也不能按 0 平掉。
+			strategyPositions, posErr := exposure.ManagedSwapPositions(positionRecords, index, settings)
+			if posErr != nil {
+				return nil, posErr
+			}
+			for _, position := range strategyPositions {
+				instrumentID := symbols[position.Symbol]
+				if instrumentID == "" && blockedSet.Contains(account, string(position.Symbol.Market), position.Symbol.Symbol) {
 					continue // 名单里已经不能交易的永续：不阻塞组合，整项跳过
 				}
 				if instrumentID == "" {
-					if suspendedID, suspended := suspendedSymbols[exchange.NewSymbolKey(position.MarketType, position.ExchangeSymbol)]; suspended {
+					if suspendedID, suspended := suspendedSymbols[position.Symbol]; suspended {
 						e.warnSuspended(logicalAccountID, account.TradingAccountID, suspendedID)
 						continue
 					}
 					blocked = append(blocked, store.BlockedTarget{
-						InstrumentID: position.ExchangeSymbol,
-						Quantity:     quantity.String(),
+						InstrumentID: position.Symbol.Symbol,
+						Quantity:     position.Quantity.String(),
 						Reason: account.TradingAccountID +
 							"：持仓没有对应的可交易标的",
 						ReasonCode: store.BlockedReasonInstrumentUnavailable,
@@ -666,7 +647,7 @@ func (e *Executor) loadMembers(
 				if skip[instrumentID] {
 					continue
 				}
-				positions[instrumentID] = positions[instrumentID].Add(quantity)
+				positions[instrumentID] = positions[instrumentID].Add(position.Quantity)
 			}
 		}
 		members = append(members, memberState{
@@ -684,23 +665,6 @@ func (e *Executor) warnSuspended(logicalAccountID, tradingAccountID, instrumentI
 		"suspended|"+logicalAccountID+"|"+tradingAccountID+"|"+instrumentID+"|"+e.now().Format("2006-01-02"),
 		fmt.Sprintf("组合 %s 的账户 %s 持有的标的 %s 暂不可交易，本轮跳过，其余照常执行", logicalAccountID, tradingAccountID, instrumentID),
 	)
-}
-
-func spotInstrumentID(
-	asset string,
-	instruments map[string]store.InstrumentRecord,
-) (string, bool) {
-	instrumentID := ""
-	for candidateID, instrument := range instruments {
-		if instrument.BaseAsset != asset || !exchange.RuleFor(instrument.MarketType).PositionFromBalance {
-			continue
-		}
-		if instrumentID != "" && instrumentID != candidateID {
-			return "", false
-		}
-		instrumentID = candidateID
-	}
-	return instrumentID, instrumentID != ""
 }
 
 func blockedExposures(members []memberState) []store.BlockedTarget {

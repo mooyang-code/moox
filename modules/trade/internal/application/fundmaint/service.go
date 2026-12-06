@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/trade/internal/application/exposure"
 	orderdomain "github.com/mooyang-code/moox/modules/trade/internal/domain/order"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
@@ -312,21 +313,14 @@ func (s *Service) ensureBNBDiscount(ctx context.Context, account store.TradingAc
 	return nil
 }
 
-// spotInstrument 找账户上 base/结算币的现货标的。
+// spotInstrument 找账户上 base/结算币的可交易现货标的，口径与执行器、清仓、估值一致（见 exposure.Index）。
 func (s *Service) spotInstrument(ctx context.Context, account store.TradingAccountRecord, base string) (store.InstrumentRecord, bool, error) {
 	instruments, err := s.Store.ListInstrumentsForAccount(ctx, account.TradingAccountID)
 	if err != nil {
 		return store.InstrumentRecord{}, false, err
 	}
-	for _, instrument := range instruments {
-		if exchange.RuleFor(instrument.MarketType).PositionFromBalance &&
-			strings.EqualFold(instrument.BaseAsset, base) &&
-			strings.EqualFold(instrument.QuoteAsset, account.SettlementAsset) &&
-			exchange.StatusTradable(instrument.Status) {
-			return instrument, true, nil
-		}
-	}
-	return store.InstrumentRecord{}, false, nil
+	instrument, found := exposure.Index(instruments, account.SettlementAsset).TradableSpot(base)
+	return instrument, found, nil
 }
 
 // referencePrice 取标的的参考价；要求报价不超过 maxQuoteAge。

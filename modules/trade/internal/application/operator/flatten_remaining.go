@@ -39,7 +39,7 @@ func (s *Service) remainingForAccount(
 		return []RemainingPosition{{Quantity: "unknown", Reason: listErr.Error()}}
 	}
 	// 标的表索引和平仓用同一份：持仓所属标的按（市场，代码）查表，不用持仓记录里可能对不上的标的 ID。
-	index := newInstrumentIndex(instruments, account.SettlementAsset)
+	index := exposure.Index(instruments, account.SettlementAsset)
 	settings := scope.settings
 	if account.HasPositionMarket() {
 		positions, listErr := s.Store.ListPositions(
@@ -61,7 +61,7 @@ func (s *Service) remainingForAccount(
 				continue
 			}
 			instrumentID := ""
-			if instrument, found := index.bySymbol[exchange.NewSymbolKey(position.MarketType, position.ExchangeSymbol)]; found {
+			if instrument, found := index.Symbol(exchange.NewSymbolKey(position.MarketType, position.ExchangeSymbol)); found {
 				if settings.IsArbitrageBase(instrument.BaseAsset) {
 					// 对冲腿不算整组清仓和减仓的剩余；只平这个标的而它正是对冲腿时，要作为剩余报出来。
 					if scope.instrumentID == "" || !scope.includes(instrument.InstrumentID) {
@@ -103,19 +103,13 @@ func (s *Service) remainingForAccount(
 			result.addError(managedErr)
 		}
 		result.Dust = nil
-		for _, balance := range account.SpotBalances() {
-			if _, ok := managed[balance.Asset]; !ok || balance.Asset == account.SettlementAsset {
-				continue
-			}
-			quantity, parseErr := decimalOrZero(balance.Total)
-			if parseErr != nil {
-				result.addError(parseErr)
-				continue
-			}
-			if quantity.Cmp(shared.Zero()) <= 0 {
-				continue
-			}
-			instrument, found := index.spot[balance.Asset]
+		holdings, holdingsErr := exposure.ManagedSpotHoldings(account, managed)
+		if holdingsErr != nil {
+			result.addError(holdingsErr)
+		}
+		for _, holding := range holdings {
+			quantity := holding.Total
+			instrument, found := index.Spot(holding.Asset)
 			if !found && scope.narrow() {
 				continue // 没有对应的现货标的，收窄范围时不算范围内
 			}
@@ -133,18 +127,18 @@ func (s *Service) remainingForAccount(
 				}
 				// 只用本轮已拿到的报价；没有报价时只按最小数量判断，收尾不再发请求。
 				if exposure.Tradable(instrument, account.SettlementAsset) &&
-					exposure.SpotDust(quantity, result.quotes[balance.Asset], instrument) {
+					exposure.SpotDust(quantity, result.quotes[holding.Asset], instrument) {
 					result.Dust = append(result.Dust, RemainingPosition{
-						Asset: balance.Asset, Quantity: quantity.String(), Reason: "零头，低于交易所最小数量或最小金额",
+						Asset: holding.Asset, Quantity: quantity.String(), Reason: "零头，低于交易所最小数量或最小金额",
 					})
 					continue
 				}
 			}
 			reason := reasonFor(
-				reasons, "asset:"+balance.Asset, "最后一次同步后仍有余额",
+				reasons, "asset:"+holding.Asset, "最后一次同步后仍有余额",
 			)
 			remaining = append(remaining, RemainingPosition{
-				Asset: balance.Asset, Quantity: quantity.String(), Reason: reason.text, final: reason.final,
+				Asset: holding.Asset, Quantity: quantity.String(), Reason: reason.text, final: reason.final,
 			})
 		}
 	}
