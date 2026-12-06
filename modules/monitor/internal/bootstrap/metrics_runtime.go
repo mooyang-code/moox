@@ -14,26 +14,18 @@ import (
 	"github.com/mooyang-code/moox/packages/metricspb"
 	"github.com/mooyang-code/moox/packages/report"
 	"github.com/mooyang-code/moox/packages/timerjob"
-	"github.com/prometheus/client_golang/prometheus"
 	"trpc.group/trpc-go/trpc-database/timer"
 	trpc "trpc.group/trpc-go/trpc-go"
 	"trpc.group/trpc-go/trpc-go/log"
 	"trpc.group/trpc-go/trpc-go/server"
 )
 
-func registerMetricsReporter(s *server.Server, runtime *Runtime) *report.ModuleMetrics {
+func registerMetricsReporter(s *server.Server, runtime *Runtime) {
 	if s == nil {
 		if runtime != nil {
 			runtime.setMetricsReporterState(false, fmt.Errorf("monitor server is unavailable"))
 		}
-		return nil
-	}
-	moduleMetrics, err := report.NewModuleMetrics(prometheus.DefaultRegisterer, "monitor", report.HealthCheckIDsForModule("monitor"))
-	if err != nil {
-		if runtime != nil {
-			runtime.setMetricsReporterState(false, err)
-		}
-		return nil
+		return
 	}
 	h, err := report.NewHandler(report.DefaultConfig("monitor", "monitor"))
 	if err != nil {
@@ -41,7 +33,7 @@ func registerMetricsReporter(s *server.Server, runtime *Runtime) *report.ModuleM
 			runtime.setMetricsReporterState(false, err)
 		}
 		log.WarnContextf(trpc.BackgroundContext(), "monitor metrics reporter disabled: %v", err)
-		return moduleMetrics
+		return
 	}
 	if runtime != nil {
 		h.SetReadiness(runtime.readiness)
@@ -53,7 +45,7 @@ func registerMetricsReporter(s *server.Server, runtime *Runtime) *report.ModuleM
 			runtime.setMetricsReporterState(false, fmt.Errorf("metrics timer service is not configured"))
 		}
 		log.Warn("monitor metrics timer service is not configured, skip register")
-		return moduleMetrics
+		return
 	}
 	timer.RegisterHandlerService(service, timerjob.KeepRunning("monitor_metrics", func(ctx context.Context) error {
 		err := h.Handle(ctx)
@@ -67,7 +59,6 @@ func registerMetricsReporter(s *server.Server, runtime *Runtime) *report.ModuleM
 		}
 		return err
 	}))
-	return moduleMetrics
 }
 
 func maxInt(a, b int) int {
@@ -82,7 +73,6 @@ func maxInt(a, b int) int {
 // 上报本身不合法时返回包着 monitorrpc.ErrInvalidReport 的错误，写库失败原样返回。
 func metricReportIngest(
 	messageStore *monmetrics.MetricMessageStore,
-	moduleMetrics *report.ModuleMetrics,
 	runtime *Runtime,
 	enabled bool,
 ) func(context.Context, *metricspb.MetricReport) error {
@@ -94,7 +84,7 @@ func metricReportIngest(
 			return errors.New("服务指标库没有初始化")
 		}
 		if strings.TrimSpace(metricReport.GetServiceName()) == "" || strings.TrimSpace(metricReport.GetInstanceId()) == "" || metricReport.GetSnapshot() == nil {
-			monmetrics.RecordIngestRejected(moduleMetrics, monmetrics.RejectParse)
+			monmetrics.RecordIngestRejected(monmetrics.RejectParse)
 			return fmt.Errorf("%w：缺少服务名、实例或指标快照", monitorrpc.ErrInvalidReport)
 		}
 		receivedAt := time.Now().UTC()
@@ -104,7 +94,7 @@ func metricReportIngest(
 			ObservedAt: receivedAt,
 		}, monmetrics.DefaultLimits())
 		if err != nil {
-			monmetrics.RecordIngestRejected(moduleMetrics, monmetrics.RejectReason(err))
+			monmetrics.RecordIngestRejected(monmetrics.RejectReason(err))
 			return fmt.Errorf("%w：%w", monitorrpc.ErrInvalidReport, err)
 		}
 		parsed := len(samples)
@@ -117,7 +107,7 @@ func metricReportIngest(
 		// 过滤数在入库成功之后才计：失败重发不会把同一批过滤样本反复累加。
 		monmetrics.RecordSamplesFiltered(metricReport.GetServiceName(), parsed-len(samples))
 		runtime.recordObservabilityWriteSuccess()
-		monmetrics.RecordIngest(moduleMetrics)
+		monmetrics.RecordIngest()
 		return nil
 	}
 }

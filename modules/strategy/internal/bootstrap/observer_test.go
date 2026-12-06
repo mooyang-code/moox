@@ -115,7 +115,7 @@ func TestInstanceObserverRegistersEnabledInstancesAndCountsPeriods(t *testing.T)
 	for _, family := range families {
 		found[family.GetName()] = true
 	}
-	for _, name := range []string{"moox_strategy_dataset_enabled", "moox_strategy_dataset_info", "moox_strategy_dataset_last_success_timestamp_seconds", "moox_strategy_dataset_output_watermark_timestamp_seconds", "moox_strategy_dataset_output_arrival_timestamp_seconds", "moox_strategy_period_total", "moox_strategy_runs_total"} {
+	for _, name := range []string{"moox_strategy_dataset_enabled", "moox_strategy_dataset_info", "moox_strategy_dataset_last_success_timestamp_seconds", "moox_strategy_dataset_output_watermark_timestamp_seconds", "moox_strategy_dataset_output_arrival_timestamp_seconds", "moox_strategy_period_total"} {
 		if !found[name] {
 			t.Fatalf("缺少指标 %s", name)
 		}

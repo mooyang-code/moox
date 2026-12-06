@@ -13,7 +13,6 @@ import (
 	"github.com/mooyang-code/moox/modules/monitor/internal/store"
 	"github.com/mooyang-code/moox/packages/events"
 	"github.com/mooyang-code/moox/packages/lifecycle"
-	"github.com/mooyang-code/moox/packages/report"
 )
 
 // klineCheckPrefix 是 K 线新鲜度检查的前缀：K 线本轮没有评估（没到评估时间、Collector 暂停、评估失败）时整类冻结。
@@ -26,7 +25,7 @@ func unixSeconds(value time.Time) float64 {
 	return float64(value.Unix())
 }
 
-// NewBusinessReporter 返回业务域每轮的评估：按本轮指标算出组件、模块健康、数据集、K 线、关注项与
+// NewBusinessReporter 返回业务域每轮的评估：按本轮指标算出组件、数据集、K 线、关注项与
 // Monitor 自己的检查的事实和冻结集合，交给 Applier 推进检查表。本轮不再产出且没有冻结的检查当轮删除，
 // 所以产出方读不到依赖、无法判断时必须把它负责的检查冻结，不能省略不报。
 // startupFrozen 为 true 的时刻（Monitor 刚启动）本域检查全部保持原状态，见下文。
@@ -65,7 +64,7 @@ func NewBusinessReporter(
 		}
 		// Monitor 刚启动时库里的服务指标（含各主机网关的组件上报与 storage-view 视图摘要）都是停机前的旧值，
 		// 这时判“停止上报”、K 线逾期只会整批误报：本域检查（含 K 线新鲜度）全部保持原状态，既不新增告警，也不恢复已有告警，
-		// 等各上报方重新报过再判定。内置标签巡检与交易日历到期检查在常驻巡检域，照常判定。
+		// 等各上报方重新报过再判定。交易日历到期检查在常驻巡检域，照常判定。
 		if startupFrozen != nil && startupFrozen(overview.GeneratedAt) {
 			return nil
 		}
@@ -152,13 +151,6 @@ func NewBusinessReporter(
 			}
 			add(Fact{SpaceID: item.SpaceID, CheckID: item.CheckID, Name: item.Name, Severity: item.Severity,
 				Status: PassStatus(item.Status == "healthy"), Reason: item.Reason, RawError: item.RawError})
-		}
-		moduleFacts, err := moduleHealthItems(ctx, builder.Metrics, report.BuiltInModuleHealthChecks(), overview.GeneratedAt)
-		if err != nil {
-			return err
-		}
-		for _, fact := range moduleFacts {
-			add(fact)
 		}
 		// 上报方停止上报（本轮有它的 reporter: 失败事实）时，它的关注项、数据集检查保持原状态，
 		// 以组件“停止上报”为准，不推假恢复；组件停用后 reporter: 不再产出，这些检查随之删除。
@@ -271,18 +263,10 @@ func addDatasetFacts(
 		if dataset.Reason == "producer stale" {
 			continue
 		}
-		// 名称优先取生产者随清单上报的（策略实例名等），再取 Storage 里登记的数据集名称，都没有时用数据集 ID。
-		displayName := dataset.DisplayName
-		if displayName == "" {
-			nameDatasetID := dataset.DatasetID
-			if dataset.Producer == "storage_view" && dataset.PrimaryDatasetID != "" {
-				nameDatasetID = dataset.PrimaryDatasetID
-			}
-			displayName = builder.Metrics.DatasetDisplayName(ctx, dataset.SpaceID, nameDatasetID)
-		}
+		// 名称在组装概览时已经填好（生产者随清单上报的，否则 Storage 里登记的数据集名称），都没有时用数据集 ID。
 		add(Fact{
 			SpaceID: dataset.SpaceID, CheckID: checkID,
-			Name:   datasetCheckName(dataset.Producer, datasetSubject(displayName, dataset.DatasetID, dataset.Freq)),
+			Name:   datasetCheckName(dataset.Producer, datasetSubject(dataset.DisplayName, dataset.DatasetID, dataset.Freq)),
 			Status: PassStatus(datasetCheckPasses(dataset)), Reason: datasetReasonText(dataset, overview.GeneratedAt),
 		})
 	}

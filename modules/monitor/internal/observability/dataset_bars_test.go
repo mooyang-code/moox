@@ -7,11 +7,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/monitor/internal/config"
 	"github.com/mooyang-code/moox/modules/monitor/internal/kline"
 	"github.com/mooyang-code/moox/modules/monitor/internal/marketclock"
 	"github.com/mooyang-code/moox/packages/barclock"
 	"github.com/mooyang-code/moox/packages/marketcalendar"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 // staticInventory 是测试用的采集任务清单。
@@ -22,6 +24,25 @@ func (s staticInventory) GetAllowStale(context.Context, time.Time) (kline.TaskRe
 }
 
 var cryptoInventory = staticInventory{{SpaceID: "crypto", MarketID: "crypto", Timezone: "UTC"}}
+
+// 允许迟到取健康策略与采集任务声明中较大的那个，与 K 线新鲜度检查同一口径；同一数据集多个任务取最大。
+func TestInventoryDeclaredLatenessTakesLargest(t *testing.T) {
+	builder := Builder{Inventory: staticInventory{
+		{SpaceID: "stockcn", DatasetID: "dataset_a", Frequency: "5m", AllowedLatenessSeconds: 90},
+		{SpaceID: "stockcn", DatasetID: "dataset_a", Frequency: "5m", AllowedLatenessSeconds: 30},
+		{SpaceID: "crypto", DatasetID: "dataset_b", Frequency: "1m"},
+	}}
+	declared := builder.inventoryDeclaredLateness(context.Background(), time.Now().UTC())
+	require.Equal(t, 90*time.Second, declared[datasetScopeKey("stockcn", "dataset_a", "5m")])
+	require.Zero(t, declared[datasetScopeKey("crypto", "dataset_b", "1m")], "没有声明的不收")
+
+	item := datasetStatus(cst("2026-12-07", "10:00:00").UTC(),
+		datasetKey{producer: "storage", spaceID: "stockcn", datasetID: "dataset_a", freq: "5m"},
+		datasetValues{interval: 300, declaredLateness: 90 * time.Second},
+		config.RealtimeTimeSeriesPolicy{Defaults: config.RealtimeTimeSeriesDefaults{MinuteLateness: 10 * time.Second}},
+		stockSpaceClock(t, fakeStockDays{from: "2026-12-01", through: "2026-12-31"}))
+	require.Equal(t, int64(90), item.LatenessLimitSeconds, "页面「允许迟到」要用任务声明的 90 秒，不是分钟级默认的 10 秒")
+}
 
 var shanghaiZone = time.FixedZone("Asia/Shanghai", 8*60*60)
 
@@ -392,4 +413,33 @@ func TestClockIssueTextForUnregisteredMarket(t *testing.T) {
 	clock := builder.spaceClocks(t.Context(), time.Now())["nomarket"]
 	require.ErrorIs(t, clock.err, barclock.ErrUnknownMarket)
 	require.Equal(t, "市场 nomarket 没有登记，无法判断交易时段", clockIssueText(clock.err))
+}
+
+// 概览行与采集任务清单按（空间, 数据集, 周期）对上：指标标签里的 freq 和清单里的 Frequency 是同一种写法
+// （K 线新鲜度检查也按这三个字段把清单对到 View 水位上），对不上时页面会退回分钟级默认值。
+func TestBuildDatasetsJoinsDeclaredLatenessByScope(t *testing.T) {
+	now := time.Date(2026, 8, 20, 15, 0, 0, 0, time.UTC)
+	labels := `{"dataset_id":"dataset_crypto_kline_5m","freq":"5m","space_id":"crypto"}`
+	query := openOverviewMetrics(t, func(db *gorm.DB) {
+		seedOverviewMetric(t, db, "collector-enabled", "moox_collector_dataset_enabled", labels, 1, now)
+		seedOverviewMetric(t, db, "collector-interval", "moox_collector_dataset_expected_interval_seconds", labels, 300, now)
+		seedOverviewMetric(t, db, "collector-run", "moox_collector_dataset_last_run_timestamp_seconds", labels, float64(now.Unix()), now)
+		seedOverviewMetric(t, db, "collector-success", "moox_collector_dataset_last_success_timestamp_seconds", labels, float64(now.Unix()), now)
+	})
+	builder := Builder{
+		Metrics: query, Now: func() time.Time { return now },
+		Policy: config.RealtimeTimeSeriesPolicy{Defaults: config.RealtimeTimeSeriesDefaults{
+			RunMissedIntervals: 2, SuccessMissedIntervals: 3, MinuteLateness: 10 * time.Second, HourLateness: time.Hour,
+		}},
+		Inventory: staticInventory{{
+			SpaceID: "crypto", MarketID: "crypto", Timezone: "UTC",
+			DatasetID: "dataset_crypto_kline_5m", Frequency: "5m", AllowedLatenessSeconds: 90,
+		}},
+	}
+	got, err := builder.Build(t.Context(), "")
+	require.NoError(t, err)
+	require.NotEmpty(t, got.Datasets)
+	for _, item := range got.Datasets {
+		require.Equal(t, int64(90), item.LatenessLimitSeconds, "行 %+v 的允许迟到应取任务声明的 90 秒", item)
+	}
 }

@@ -84,6 +84,21 @@ func (f *applyFixture) fire(checkID string) {
 	require.True(f.t, f.row(checkID).Firing())
 }
 
+// 站外推送的正文就是检查事实里的原因：关注项的 detail 在 Monitor 消费时已经把数据集 ID 换成名称
+// （见 observability.datasetNamesInDetail），推送文案跟着一起带名称，不用在推送侧再翻译一遍。
+func TestNotificationBodyCarriesFactReason(t *testing.T) {
+	f := newApplyFixture(t)
+	reason := "stockcn/A股5分钟K线：目录名 kline 已被 A股日线 使用"
+	for range 3 {
+		require.NoError(t, f.apply(Round{Domain: DomainBusiness, Facts: []Fact{{
+			SpaceID: "s", CheckID: "attention:archive-mgr:task_ensure_failed", Name: "归档任务自动补齐失败",
+			Status: domain.CheckStatusDown, Reason: reason,
+		}}}))
+	}
+	require.Len(t, f.sender.sent, 1)
+	require.Contains(t, f.sender.sent[0].Body, reason)
+}
+
 // 本轮不再产出的告警检查写恢复事件、推送恢复并删行；冻结的行不动；有事实的冻结行照常推进；别的域的行不删。
 func TestApplyRemovesFreezesAndKeepsOtherDomains(t *testing.T) {
 	f := newApplyFixture(t)

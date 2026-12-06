@@ -20,10 +20,9 @@ import (
 type MetadataClient interface {
 	ListDatasetSubjects(context.Context, *storagepb.ListDatasetSubjectsReq, ...client.Option) (*storagepb.ListDatasetSubjectsRsp, error)
 	ListDatasets(context.Context, *storagepb.ListDatasetsReq, ...client.Option) (*storagepb.ListDatasetsRsp, error)
-	ListTags(context.Context, *storagepb.ListTagsReq, ...client.Option) (*storagepb.ListTagsRsp, error)
 }
 
-// StorageAdapter 只读 Storage 元数据：数据集的有效标的、展示名称、存活状态和标签，带短期缓存。
+// StorageAdapter 只读 Storage 元数据：数据集的有效标的、展示名称和存活状态，带短期缓存。
 // 控制台的健康概览与后台定时检查共用同一个实例，所以调用方自己取消时不写缓存。
 type StorageAdapter struct {
 	metadata MetadataClient
@@ -274,36 +273,6 @@ func (a *StorageAdapter) loadDatasetCatalog(ctx context.Context, spaceID string)
 		}
 	}
 	return nil, fmt.Errorf("monitored dataset catalog exceeds %d pages", maxDatasetPages)
-}
-
-// ListTags returns the tag definitions and live member counters used by the
-// subject tag inspection. Tags are deliberately read through Metadata rather than
-// inferred from collector configuration so Monitor observes the same state as
-// the collector and the management UI.
-func (a *StorageAdapter) ListTags(ctx context.Context, spaceID string) ([]*storagepb.Tag, error) {
-	if a == nil || a.metadata == nil {
-		return nil, errors.New("metrics storage metadata client is not initialized")
-	}
-	items := make([]*storagepb.Tag, 0)
-	for page := uint32(1); ; page++ {
-		rsp, err := readMetadata(ctx, a.readTimeout, a.metadata.ListTags, &storagepb.ListTagsReq{
-			SpaceId: strings.TrimSpace(spaceID),
-			Page:    &commonpb.Page{Page: page, Size: datasetSubjectPageSize},
-		})
-		if err != nil {
-			return nil, fmt.Errorf("list monitored tags: %w", err)
-		}
-		if err := storageOK("list monitored tags", rsp.GetRetInfo()); err != nil {
-			return nil, err
-		}
-		items = append(items, rsp.GetTags()...)
-		if rsp.GetPageResult() == nil || !rsp.GetPageResult().GetHasMore() {
-			return items, nil
-		}
-		if len(rsp.GetTags()) == 0 {
-			return nil, errors.New("monitored tag pagination did not advance")
-		}
-	}
 }
 
 func cloneSubjectSet(input map[string]struct{}) map[string]struct{} {

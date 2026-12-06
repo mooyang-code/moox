@@ -8,7 +8,7 @@ import (
 
 func TestRecordIngestUpdatesBoundedTelemetry(t *testing.T) {
 	before := testutil.ToFloat64(ingestTotal.WithLabelValues("success", ""))
-	RecordIngest(nil)
+	RecordIngest()
 	if got := testutil.ToFloat64(ingestTotal.WithLabelValues("success", "")); got != before+1 {
 		t.Fatalf("success total = %v", got)
 	}

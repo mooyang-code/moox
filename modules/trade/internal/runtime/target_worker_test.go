@@ -3,12 +3,15 @@ package runtime
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	targetapp "github.com/mooyang-code/moox/modules/trade/internal/application/target"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
+	"github.com/mooyang-code/moox/modules/trade/internal/telemetry"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
@@ -219,20 +222,6 @@ func (s *logicalTargetConvergerStub) Converge(
 	return s.result, nil
 }
 
-type targetMetricsStub struct {
-	runs []string
-}
-
-func (s *targetMetricsStub) ObserveRun(
-	stage string,
-	result string,
-	healthCheck string,
-	_ time.Time,
-) error {
-	s.runs = append(s.runs, stage+"/"+result+"/"+healthCheck)
-	return nil
-}
-
 func TestTargetWorkerRunsLogicalAccountsInStableOrder(t *testing.T) {
 	targets := &logicalTargetStoreStub{records: []store.LogicalAccountTargetRecord{
 		{SpaceID: "space-1", LogicalAccountID: "logical-1", Status: targetapp.StatusPending},
@@ -241,42 +230,83 @@ func TestTargetWorkerRunsLogicalAccountsInStableOrder(t *testing.T) {
 	converger := &logicalTargetConvergerStub{
 		result: targetapp.Result{Status: targetapp.StatusConverged},
 	}
-	metrics := &targetMetricsStub{}
-	worker := &TargetWorker{Store: targets, Executor: converger, Metrics: metrics}
+	worker := &TargetWorker{Store: targets, Executor: converger}
 
 	require.NoError(t, worker.runOnce(context.Background()))
 	require.Equal(t, []string{
 		"space-1/logical-1",
 		"space-1/logical-2",
 	}, converger.calls)
-	require.Equal(t, []string{
-		"target_commit/success/trade-rebalance",
-		"target_commit/success/trade-rebalance",
-	}, metrics.runs)
 	require.Contains(t, targets.statuses, targetapp.StatusConverged)
 }
 
-func TestTargetWorkerReportsAcceptedAndRejectedOutcomes(t *testing.T) {
-	metrics := &targetMetricsStub{}
-	worker := &TargetWorker{Metrics: metrics}
+// rebalanceDetails 取某个组合的调仓失败详情：telemetry.Rebalance 是进程内共享的，同包其他用例也会写进去。
+func rebalanceDetails(now time.Time, logicalAccountID string) []string {
+	var out []string
+	for _, detail := range telemetry.Rebalance.Details(now, nil) {
+		if strings.HasPrefix(detail, logicalAccountID+"：") {
+			out = append(out, detail)
+		}
+	}
+	return out
+}
+
+// 收敛出错记进关注项（调仓运行失败），再跑完一次即消除；持续失败期间 detail 不变（它是指标标签）；
+// 暂停没有调仓可做，把记录清掉；会话授权变化不判结果，记录原样留着。
+func TestTargetWorkerNotesRebalanceFailures(t *testing.T) {
+	const logicalAccountID = "logical-rebalance"
+	telemetry.Rebalance.Succeeded(logicalAccountID)
+	t.Cleanup(func() { telemetry.Rebalance.Succeeded(logicalAccountID) })
+	worker := &TargetWorker{}
 	now := time.Date(2026, 7, 30, 12, 0, 0, 0, time.UTC)
 
-	worker.observe(targetapp.Result{Status: targetapp.StatusConverging}, nil, now)
-	worker.observe(targetapp.Result{Status: targetapp.StatusBlocked}, nil, now)
-	worker.observe(targetapp.Result{}, errors.New("failed"), now)
-	// 暂停（组合暂停自动执行、时段外、目标未生效）不算一次运行，不上报；过期、被取代按正常结束计。
-	worker.observe(targetapp.Result{Status: targetapp.StatusPaused}, nil, now)
-	worker.observe(targetapp.Result{Status: targetapp.StatusPaused, Action: "stop"}, nil, now)
-	worker.observe(targetapp.Result{Status: targetapp.StatusExpired}, nil, now)
-	worker.observe(targetapp.Result{Status: targetapp.StatusSuperseded}, nil, now)
+	worker.observe(logicalAccountID, targetapp.Result{}, errors.New("取价失败"), now)
+	require.Len(t, rebalanceDetails(now, logicalAccountID), 1)
+	first := rebalanceDetails(now, logicalAccountID)[0]
+	require.Contains(t, first, "取价失败")
+	require.Contains(t, first, "自 07-30 12:00 UTC 起")
 
-	require.Equal(t, []string{
-		"target_commit/success/trade-rebalance",
-		"target_commit/rejected/trade-rebalance",
-		"target_commit/error/trade-rebalance",
-		"target_commit/success/trade-rebalance",
-		"target_commit/success/trade-rebalance",
-	}, metrics.runs)
+	// 目标工人每秒重试：持续失败期间 detail 必须一字不变，否则每分钟换一条新序列，
+	// 触及 Monitor 的序列上限后仍在失败的关注项会被当成已恢复。
+	for _, at := range []time.Time{now.Add(time.Minute), now.Add(10 * time.Minute)} {
+		worker.observe(logicalAccountID, targetapp.Result{}, errors.New("交易所超时"), at)
+		require.Equal(t, []string{first}, rebalanceDetails(at, logicalAccountID))
+	}
+
+	// 会话授权变化这一次没判出结果：既不记失败也不当成跑完，已有记录原样留着（故障仍在，不能推“已恢复”）。
+	worker.observe(logicalAccountID, targetapp.Result{},
+		fmt.Errorf("收敛：%w", targetapp.ErrTargetSession), now.Add(20*time.Minute))
+	require.Equal(t, []string{first}, rebalanceDetails(now.Add(20*time.Minute), logicalAccountID))
+
+	// 暂停（组合暂停自动执行、时段外、目标未生效）之后不会再有新的运行来清记录，就地清掉，不让告警提醒到满 1 小时。
+	worker.observe(logicalAccountID, targetapp.Result{Status: targetapp.StatusPaused}, nil, now)
+	require.Empty(t, rebalanceDetails(now, logicalAccountID))
+
+	// 被拒绝（目标被挡）由 target_blocked 单独上报，这里只看运行是否跑完。
+	worker.observe(logicalAccountID, targetapp.Result{}, errors.New("落库失败"), now)
+	worker.observe(logicalAccountID, targetapp.Result{Status: targetapp.StatusBlocked}, nil, now)
+	require.Empty(t, rebalanceDetails(now, logicalAccountID))
+
+	// 最近一次失败之后 1 小时没有新的失败：组合不再有调仓可做，记录清掉。
+	worker.observe(logicalAccountID, targetapp.Result{}, errors.New("落库失败"), now)
+	require.Empty(t, rebalanceDetails(now.Add(2*time.Hour), logicalAccountID))
+}
+
+// 上报时组合 ID 换成组合名；没有名字的退回 ID。
+func TestRebalanceDetailsUsesLogicalAccountName(t *testing.T) {
+	const logicalAccountID = "logical-rebalance-name"
+	telemetry.Rebalance.Succeeded(logicalAccountID)
+	t.Cleanup(func() { telemetry.Rebalance.Succeeded(logicalAccountID) })
+	now := time.Date(2026, 7, 30, 12, 0, 0, 0, time.UTC)
+	telemetry.Rebalance.Failed(logicalAccountID, "取价失败", now)
+
+	var named []string
+	for _, detail := range telemetry.Rebalance.Details(now, map[string]string{logicalAccountID: "双均线组合"}) {
+		if strings.HasPrefix(detail, "双均线组合：") {
+			named = append(named, detail)
+		}
+	}
+	require.Equal(t, []string{"双均线组合：自 07-30 12:00 UTC 起调仓运行失败，取价失败"}, named)
 }
 
 // 全量扫描列出目标之后、收敛之前目标被删掉（会话释放、组合解绑）：不算运行失败，也不让模块显示未就绪。
@@ -284,15 +314,15 @@ func TestTargetWorkerFullScanSkipsTargetDeletedBeforeConverge(t *testing.T) {
 	targets := &logicalTargetStoreStub{records: []store.LogicalAccountTargetRecord{
 		{SpaceID: "space-1", LogicalAccountID: "logical-1", Status: targetapp.StatusPending},
 	}}
-	metrics := &targetMetricsStub{}
-	worker := &TargetWorker{Store: targets, Metrics: metrics, Executor: targetConvergeFunc(
+	telemetry.Rebalance.Succeeded("logical-1")
+	worker := &TargetWorker{Store: targets, Executor: targetConvergeFunc(
 		func(context.Context, string, string) (targetapp.Result, error) {
 			return targetapp.Result{}, gorm.ErrRecordNotFound
 		},
 	)}
 
 	require.NoError(t, worker.runActive(context.Background()))
-	require.Empty(t, metrics.runs)
+	require.Empty(t, rebalanceDetails(time.Now().UTC(), "logical-1"))
 	require.Empty(t, worker.Snapshot().TargetErrors)
 }
 

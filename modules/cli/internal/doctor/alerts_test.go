@@ -164,3 +164,42 @@ func TestBuildAlertsReportDedupIncludesSpaceIDAndProducer(t *testing.T) {
 	require.Contains(t, datasetItems[0].Title, "storage_view")
 	require.Contains(t, datasetItems[1].Title, "storage_primary")
 }
+
+// 一个采集数据集的 K 线迟到只列一条：kline_freshness 检查已经说了，链路里入库、视图、采集三行不再重复，
+// 已经作为告警列出的检查也不在业务检查那一段再列一遍。
+func TestBuildAlertsReportCollapsesKlineFreshnessRows(t *testing.T) {
+	overview, stage := healthyOverview()
+	overview.BusinessChecks = append(overview.BusinessChecks, &monitorpb.HealthBusinessCheck{
+		CheckId: "kline_freshness:crypto:dataset_kline_5m:5m", SpaceId: "crypto", Kind: "kline_freshness",
+		Name: "crypto 现货5分钟K线 5m", Status: "down", Reason: "最新一根超过允许迟到仍未到达",
+	})
+	stage.Datasets = append(stage.Datasets,
+		&monitorpb.HealthDataset{SpaceId: "crypto", Producer: "storage", DatasetId: "dataset_kline_5m", Frequency: "5m", Status: "down", Reason: "最新一根超过允许迟到仍未到达"},
+		&monitorpb.HealthDataset{SpaceId: "crypto", Producer: "storage_view", DatasetId: "dataset_kline_5m", Frequency: "5m", Status: "down", Reason: "最新一根超过允许迟到仍未到达"},
+		&monitorpb.HealthDataset{SpaceId: "crypto", Producer: "collector", DatasetId: "dataset_kline_5m", Frequency: "5m", Status: "down", Reason: "最新一根超过允许迟到仍未到达"},
+		// 因子数据集不是采集类，照常各自列出。
+		&monitorpb.HealthDataset{SpaceId: "crypto", Producer: "factor", DatasetId: "dataset_f1", Frequency: "5m", Status: "degraded", Reason: "任务运行结果已过期"},
+	)
+
+	report := BuildAlertsReport(overview)
+	var sources []string
+	for _, item := range report.Items {
+		sources = append(sources, item.Source+"|"+item.Object)
+	}
+	require.Equal(t, []string{
+		"dataset|crypto/dataset_f1/5m",
+		"business_check|kline_freshness:crypto:dataset_kline_5m:5m",
+	}, sources)
+
+	// 同一条检查已经在告警里：业务检查那一段不再重复列。
+	overview.Alerts = []*monitorpb.HealthAlert{{
+		Id: "crypto/kline_freshness:crypto:dataset_kline_5m:5m", Severity: "critical", Title: "crypto 现货5分钟K线 5m",
+		Reason: "最新一根超过允许迟到仍未到达", Object: &monitorpb.HealthObject{Type: "business", SpaceId: "crypto", Kind: "kline_freshness"},
+	}}
+	report = BuildAlertsReport(overview)
+	counts := map[string]int{}
+	for _, item := range report.Items {
+		counts[item.Source]++
+	}
+	require.Equal(t, map[string]int{AlertSourceAlert: 1, AlertSourceDataset: 1}, counts)
+}

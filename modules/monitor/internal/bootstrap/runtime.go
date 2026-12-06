@@ -14,7 +14,6 @@ import (
 	"github.com/mooyang-code/moox/modules/monitor/internal/storagegateway"
 	"github.com/mooyang-code/moox/modules/monitor/internal/store"
 	"github.com/mooyang-code/moox/packages/gatewayclient"
-	"github.com/mooyang-code/moox/packages/report"
 )
 
 // Runtime owns monitor's process-scoped resources and shutdown ordering.
@@ -51,7 +50,6 @@ type Runtime struct {
 	hostWriteFailed          atomic.Int64
 	hostWriteOK              atomic.Int64
 	metricsReporterError     atomic.Value
-	ModuleMetrics            *report.ModuleMetrics
 }
 
 // recordObservabilityWriteFailure 记录服务指标写入失败；reason 指明失败的环节。

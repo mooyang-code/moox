@@ -38,7 +38,7 @@ func registerMonitorService(s *server.Server, cfg *config.Config, runtime *Runti
 			return reason
 		},
 		HostReports:   hostReportIngest(hostStore, runtime),
-		MetricReports: metricReportIngest(metricMessages, runtime.ModuleMetrics, runtime, cfg.Metrics.Enabled),
+		MetricReports: metricReportIngest(metricMessages, runtime, cfg.Metrics.Enabled),
 	}))
 }
 
