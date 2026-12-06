@@ -2,7 +2,6 @@ package cloud
 
 import (
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -20,40 +19,15 @@ const (
 	timeoutKey = "MOOX_FETCH_TIMEOUT_SECONDS"
 )
 
-// removedEnvironmentKeys 是写入时从云上现有环境里删掉的键：创建预留号（预留机制已删除）、已经废弃的 DNS 受管键、
-// Storage 鉴权删除前注入的 Storage 写入密钥，以及云函数日志改报日志中心之前下发的 7 个 MOOX_CLS_* 上报键（含写入密钥）。
-// 写入以云上环境为底合并，不显式删掉的话会一直留在按函数名接管的旧函数上。
-var removedEnvironmentKeys = []string{
-	"MOOX_CREATE_RESERVATION_ID",
-	"MOOX_MARKET_FETCH_DNS_ROUTES_JSON",
-	"MOOX_MARKET_FETCH_DNS_HASH",
-	"MOOX_MARKET_FETCH_DNS_UPDATED_AT",
-	"MOOX_STORAGE_PRIMARY_AUTH_APP_KEYS_JSON",
-	"MOOX_CLS_ENABLED",
-	"MOOX_CLS_ENDPOINT",
-	"MOOX_CLS_LOGSET_ID",
-	"MOOX_CLS_TOPIC_ID",
-	"MOOX_CLS_SECRET_ID",
-	"MOOX_CLS_SECRET_KEY",
-	"MOOX_CLS_TIMEOUT_MS",
-}
+// secretEnvironmentSuffixes 是读回结果带出包外之前要去掉的密钥项后缀：调用方密钥（MOOX_CALLER_KEY），
+// 以及名字按后缀看像密钥的项（基础环境文件里可能带着别的密钥）。
+var secretEnvironmentSuffixes = []string{"_KEY", "_SECRET", "_PASSWORD", "_TOKEN", "_CREDENTIALS"}
 
-// secretEnvironmentKeys 与 secretEnvironmentSuffixes 是读回结果带出包外之前去掉的密钥项：调用方密钥、
-// Storage 鉴权删除前注入的 Storage 写入密钥（名字是 _JSON 结尾，后缀认不出来；按函数名接管的旧函数上可能还带着），
-// 以及名字按后缀看像密钥的项（接管的旧函数或基础环境文件里可能带着别的密钥）。
-var (
-	secretEnvironmentKeys     = []string{"MOOX_CALLER_KEY", "MOOX_STORAGE_PRIMARY_AUTH_APP_KEYS_JSON"}
-	secretEnvironmentSuffixes = []string{"_KEY", "_SECRET", "_PASSWORD", "_TOKEN", "_CREDENTIALS"}
-)
-
-// mergeEnvironment 以云上现有环境为底，删掉废弃键，再覆盖期望值。
+// mergeEnvironment 以云上现有环境为底（人工加的键保留），再覆盖期望值。
 func mergeEnvironment(current, desired map[string]string) map[string]string {
 	out := make(map[string]string, len(current)+len(desired))
 	for key, value := range current {
 		out[key] = value
-	}
-	for _, key := range removedEnvironmentKeys {
-		delete(out, key)
 	}
 	for key, value := range desired {
 		out[key] = value
@@ -71,18 +45,6 @@ func environmentCovers(current, want map[string]string) bool {
 	return true
 }
 
-// environmentMatches 判断云上环境已经是期望的样子：期望的每一项都在且相等，并且没有要删掉的废弃键（创建预留号、DNS 键、旧的 Storage 写入密钥、MOOX_CLS_*）。
-// 云上还带着废弃键时算不一致，让 Ensure 写一次把它们删掉。
-// 只用于决定要不要写；写后读回校验用 environmentCovers，免得云上按键合并环境时废弃键删不掉而永远校验失败。
-func environmentMatches(current, want map[string]string) bool {
-	for _, key := range removedEnvironmentKeys {
-		if _, ok := current[key]; ok {
-			return false
-		}
-	}
-	return environmentCovers(current, want)
-}
-
 // publicEnvironment 返回去掉密钥项的环境副本，供包外比对与展示。
 func publicEnvironment(values map[string]string) map[string]string {
 	out := make(map[string]string, len(values))
@@ -95,9 +57,6 @@ func publicEnvironment(values map[string]string) map[string]string {
 }
 
 func isSecretEnvironmentKey(key string) bool {
-	if slices.Contains(secretEnvironmentKeys, key) {
-		return true
-	}
 	upper := strings.ToUpper(key)
 	for _, suffix := range secretEnvironmentSuffixes {
 		if strings.HasSuffix(upper, suffix) {

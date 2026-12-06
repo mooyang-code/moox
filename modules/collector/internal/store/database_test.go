@@ -53,9 +53,6 @@ func TestApplySchemaCreatesCurrentTables(t *testing.T) {
 	for _, table := range []string{"t_collector_tasks", "t_collector_task_tags", "t_collector_resample_jobs", "t_collector_backfill_notices", "t_collector_event_outbox"} {
 		require.EqualValues(t, 1, count("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?", table), table)
 	}
-	for _, table := range []string{"t_collector_task_instances", "t_collector_instance_write_targets", "t_period_readiness", "t_period_readiness_items", "t_collector_run_tasks", "t_collector_run_series", "t_collector_task_series", "t_collector_resample_snapshots"} {
-		require.Zero(t, count("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?", table), "removed table %s must not exist", table)
-	}
 	for table, columns := range map[string][]string{
 		"t_collector_tasks":     {"c_definition_hash", "c_result_dataset_id"},
 		"t_collector_task_tags": {"c_task_id", "c_tag_id"},

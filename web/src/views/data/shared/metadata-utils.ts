@@ -62,10 +62,6 @@ export function statusLabel(status?: string) {
   }
 }
 
-export function jsonText(value?: string) {
-  return value?.trim() || "{}";
-}
-
 export const statusOptions: SelectOption[] = [
   { label: "启用", value: "active" },
   { label: "禁用", value: "disabled" }

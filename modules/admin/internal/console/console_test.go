@@ -110,9 +110,9 @@ func TestConsoleThreeTierSpacePolicyRouting(t *testing.T) {
 		{"factor ListFactorFunctions no space", "/api/admin/factor-mgr/ListFactorFunctions", "", `{}`, http.StatusOK, true, ""},
 		{"factor ListUdfs no space", "/api/admin/factor-mgr/ListUdfs", "", `{}`, http.StatusOK, true, ""},
 
+		{"strategy GetStrategy strips header space", "/api/admin/strategy/GetStrategy", "crypto", `{"strategy_id":"s1"}`, http.StatusOK, true, ""},
+
 		// 2. space_optional：无空间放行；有空间校验一致性并透传
-		{"strategy GetStrategy no space", "/api/admin/strategy/GetStrategy", "", `{"strategy_id":"s1"}`, http.StatusOK, true, ""},
-		{"strategy GetStrategy with space", "/api/admin/strategy/GetStrategy", "crypto", `{"strategy_id":"s1"}`, http.StatusOK, true, "crypto"},
 		{"strategy ValidateStrategy no space", "/api/admin/strategy/ValidateStrategy", "", `{"dsl_yaml":"name: a"}`, http.StatusOK, true, ""},
 		{"strategy ValidateStrategy with space", "/api/admin/strategy/ValidateStrategy", "crypto", `{"dsl_yaml":"name: a"}`, http.StatusOK, true, "crypto"},
 		{"strategy ValidateStrategy mismatched body space", "/api/admin/strategy/ValidateStrategy", "crypto", `{"space_id":"stockcn"}`, http.StatusBadRequest, false, ""},

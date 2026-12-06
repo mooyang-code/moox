@@ -166,10 +166,12 @@ type rpcSpec struct {
 	// SpaceRequiredBy 非空时只有请求里有这个字段才必须写明空间，没有时可以省略 --space-id、请求不带空间头：
 	// 用于服务目录里 space_optional、只有部分请求要空间的方法（strategy validate 给了因子任务才要空间）。
 	SpaceRequiredBy string
-	Host            bool     // 加 --host，指定调用哪台主机上的服务
-	HostRequired    bool     // --host 必填：服务部署在多台主机上、不指定会静默落到别的主机时用
-	Destructive     bool     // 默认只预览，--yes 才执行
-	AutoIDs         []string // 请求里缺省时自动生成随机 ID 的字段
+	// SpaceOptional 是服务目录里 space_optional、空间只走请求头的方法：--space-id 可省略，给了就带空间头按空间裁剪。
+	SpaceOptional bool
+	Host          bool     // 加 --host，指定调用哪台主机上的服务
+	HostRequired  bool     // --host 必填：服务部署在多台主机上、不指定会静默落到别的主机时用
+	Destructive   bool     // 默认只预览，--yes 才执行
+	AutoIDs       []string // 请求里缺省时自动生成随机 ID 的字段
 	// Fixed 是固定写入请求的字段（如启用/停用命令里的 status）。
 	Fixed map[string]any
 	// Merge 非空时，在发请求（和预览）之前先取回现有对象，把用户给的字段合并进去再提交：
@@ -533,6 +535,8 @@ func (s rpcSpec) requestSpace(cmd *cobra.Command, request map[string]any) (strin
 		return space, nil
 	}
 	switch {
+	case s.SpaceOptional:
+		return "", nil
 	case s.SpaceRequiredBy != "" && !hasRequestPath(request, s.SpaceRequiredBy):
 		return "", nil
 	case s.SpaceRequiredBy != "":
@@ -623,6 +627,8 @@ func buildRPCCommand(spec rpcSpec) *cobra.Command {
 	cmd.Flags().String("file", "./moox.toml", "部署配置文件；用于解析操作员 SSH 网关")
 	cmd.Flags().String("data", "", "完整请求 JSON；@文件 读取文件，- 读取标准输入。各参数优先于它")
 	switch {
+	case spec.SpaceOptional:
+		cmd.Flags().String("space-id", "", "空间 ID（可省略；给了就只在这个空间里查看或操作）")
 	case spec.SpaceRequiredBy != "":
 		cmd.Flags().String("space-id", "", "空间 ID（给了 "+spec.spaceRequiredByLabel()+" 时必填，否则可省略）")
 	case !spec.NoSpace:

@@ -49,14 +49,14 @@ func (g *gate) waitEntered(t *testing.T) {
 	}
 }
 
-// 自动接管：云上已有同名函数（环境是旧部署的、带旧的创建预留号），计划照样走到已生效，没有 already exists，也不删不重建。
+// 自动接管：云上已有同名函数（环境是旧部署的），计划照样走到已生效，没有 already exists，也不删不重建。
 func TestReconcilerTakesOverExistingFunctionsByName(t *testing.T) {
 	h := newPlanHarness(t, 60)
 	for _, name := range planFunctionNames(t, 60) {
 		h.scf.Seed(scfRef(name), &cloudtest.Function{
 			Info: tencentscf.FunctionInfo{Status: "Active", Runtime: "Go1", Type: "Event", MemorySize: 64, Timeout: 60, MaxInstanceConcurrency: 1,
 				PublicNetStatus: "ENABLE", VpcID: "vpc-1", SubnetID: "subnet-1", Environment: map[string]string{
-					"MOOX_CREATE_RESERVATION_ID": "old-reservation", "MOOX_MARKET_FETCH_PLAN": `{"v":1}`, "MOOX_CODE_PACKAGE_ID": "pkg-old",
+					"MOOX_MARKET_FETCH_PLAN": `{"v":1}`, "MOOX_CODE_PACKAGE_ID": "pkg-old",
 				}},
 			Handler: "main", COSObject: "packages/pkg-old.zip",
 			Timer: &tencentscf.TimerTriggerInfo{Name: "moox-market-fetch-timer", Type: "timer", Cron: "0 */5 * * * * *", Enabled: true, AvailableStatus: "Available", Qualifier: "$LATEST", Message: "market_fetch_timer_v1"},
@@ -68,7 +68,6 @@ func TestReconcilerTakesOverExistingFunctionsByName(t *testing.T) {
 	require.Zero(t, h.cloud.client.Count("DeleteFunction"))
 	for _, name := range planFunctionNames(t, 60) {
 		function := h.mustFunction(name)
-		require.NotContains(t, function.Info.Environment, "MOOX_CREATE_RESERVATION_ID", name)
 		require.Equal(t, "pkg", function.Info.Environment["MOOX_CODE_PACKAGE_ID"])
 		require.Equal(t, "packages/pkg.zip", function.COSObject)
 		require.Equal(t, "0 * * * * * *", function.Timer.Cron)

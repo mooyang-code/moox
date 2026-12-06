@@ -123,7 +123,7 @@ func (b *Backfiller) hasTask(spaceID string) func(ctx context.Context, datasetID
 func (b *Backfiller) checkCatchupWindow(ctx context.Context, spaceID string, from, to time.Time, includeOpen bool) (*Result, time.Time, error) {
 	end := to
 	for {
-		result, err := b.Checker.Check(ctx, Request{SpaceID: spaceID, From: from, To: end, IncludeOpenBar: includeOpen, Include: b.hasTask(spaceID)})
+		result, err := b.Checker.Check(ctx, Request{SpaceID: spaceID, From: from, To: end, IncludeOpenBar: includeOpen, Include: b.hasTask(spaceID), MaxGapBars: MaxChunkBars})
 		if errors.Is(err, errTooManyChunks) {
 			if span := end.Sub(from); span > time.Second {
 				if next := from.Add(span / 2); next.After(from) {

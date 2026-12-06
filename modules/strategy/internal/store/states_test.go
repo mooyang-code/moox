@@ -32,7 +32,7 @@ func TestCommitResultWritesStateInSameTransaction(t *testing.T) {
 		t.Fatalf("重复提交应返回已有记录：%v %v", created, err)
 	}
 	// 没有求值的跳过记录不带状态，状态与它推进到的那一期都不动。
-	if _, created, err := repo.CommitResult(ctx, CommitRequest{Result: skippedResult("r2", "i1", "session-1", 2, "factor_skipped"), Now: testNow}); err != nil || !created {
+	if _, created, err := repo.CommitResult(ctx, CommitRequest{Result: skippedResult("r2", "i1", "session-1", 2, "market_failed"), Now: testNow}); err != nil || !created {
 		t.Fatalf("提交失败：%v %v", created, err)
 	}
 	state, _, _ = repo.GetState(ctx, "i1")

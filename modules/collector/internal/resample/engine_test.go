@@ -513,6 +513,36 @@ func TestCompleteBucketSessionDailyReportsOnBucketKey(t *testing.T) {
 	require.Equal(t, "1d", marker.GetFrequency())
 }
 
+// 交易时段的日线补写通知从桶的键（交易日零点）算起、长一个周期，与完成标记和直采补写同口径，
+// 不用真实开收盘时刻（下游按键在时间轴上定位，开盘时刻不是日线的格点）。
+func TestRunBucketSessionDailyNoticeStartsAtBucketKey(t *testing.T) {
+	mgr := openState(t)
+	storage := newFakeStorage()
+	task := makeTask(t, "stockcn", "1h", "1d")
+	bucket, ok, err := task.Clock.BucketAt(utc("2026-10-21T02:00:00Z"))
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, utc("2026-10-21T01:30:00Z"), bucket.Start)
+	for _, at := range []time.Time{
+		utc("2026-10-21T01:30:00Z"), utc("2026-10-21T02:30:00Z"),
+		utc("2026-10-21T05:00:00Z"), utc("2026-10-21T06:00:00Z"),
+	} {
+		storage.putSource("stockcn", "dataset_src", "600000", "1h", "venue:binance", at, 10, 11, 9, 10.5, 100, 1000, 5)
+	}
+	engine := &Engine{Primary: storage, State: mgr.Resample()}
+
+	result, err := engine.RunBucket(context.Background(), task, bucket, []string{"600000"}, "")
+	require.NoError(t, err)
+	require.Equal(t, 1, result.Written)
+	notices, err := mgr.Resample().UnsealedNotices(context.Background(), 10)
+	require.NoError(t, err)
+	require.Len(t, notices, 1)
+	require.Equal(t, utc("2026-10-21T00:00:00Z"), notices[0].Start.UTC())
+	require.Equal(t, utc("2026-10-22T00:00:00Z"), notices[0].End.UTC())
+	_, err = task.Clock.Ordinal(barclock.Bucket{Key: notices[0].Start})
+	require.NoError(t, err, "通知起点要落在日线的格点上")
+}
+
 func TestWithoutTimes(t *testing.T) {
 	base := utc("2026-10-21T10:00:00Z")
 	times := []time.Time{base, base.Add(time.Minute), base.Add(2 * time.Minute)}

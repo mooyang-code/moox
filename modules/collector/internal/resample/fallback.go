@@ -43,11 +43,13 @@ func (c FallbackConfig) withDefaults() FallbackConfig {
 // （记为补写通知）；过了迟到容忍还没有标记的桶（源周期事件没来或没处理完）由它按源数据集当前的标的合成并上报完成标记。
 // 它不保存任何状态，“该合成没合成”只看目标数据集里有没有行与有没有标记；事件主路径正常时它几乎什么都不用做。
 type Fallback struct {
-	Tasks   *store.TaskRepository
-	Source  subjectSource
-	Engine  *Engine
-	Config  FallbackConfig
-	Metrics *Metrics
+	Tasks  *store.TaskRepository
+	Source subjectSource
+	// Exclusions 是采集名单排除（store.SubjectExclusionRepository）：自建全集时扣掉，与实时采集计划同口径；为空表示没有排除。
+	Exclusions exclusionSource
+	Engine     *Engine
+	Config     FallbackConfig
+	Metrics    *Metrics
 
 	mu sync.Mutex
 }
@@ -110,7 +112,10 @@ func (f *Fallback) checkTask(ctx context.Context, collection domain.CollectionTa
 		return 0, err
 	}
 	subjects, err := resolveSubjectIDs(ctx, f.Source, task.Spec.SpaceID, sourceInfo.SubjectTags)
-	if err != nil || len(subjects) == 0 {
+	if err != nil {
+		return 0, err
+	}
+	if subjects, err = f.withoutExcluded(ctx, task.Spec.SpaceID, sourceInfo.Attributes["market_type"], subjects, now); err != nil || len(subjects) == 0 {
 		return 0, err
 	}
 	buckets, err := task.Clock.ClosedBefore(now.Add(-cfg.Grace), cfg.LookbackBars)
@@ -160,6 +165,39 @@ func (f *Fallback) checkTask(ctx context.Context, collection domain.CollectionTa
 			task.Spec.TaskID, bucket.Key.Format(time.RFC3339), result.Written, len(result.Skipped), !found)
 	}
 	return used, nil
+}
+
+// exclusionSource 读取生效中的采集名单排除。
+type exclusionSource interface {
+	Active(context.Context, string, time.Time) ([]store.SubjectExclusion, error)
+}
+
+// withoutExcluded 去掉采集名单排除里的标的（按源数据集的市场类型匹配，与采集计划的 excludeSubjects 同口径）：
+// 被排除的标的实时不采，兜底自建全集时不能把它们算进失败名单。
+func (f *Fallback) withoutExcluded(ctx context.Context, spaceID, marketType string, subjects []string, now time.Time) ([]string, error) {
+	if f.Exclusions == nil {
+		return subjects, nil
+	}
+	exclusions, err := f.Exclusions.Active(ctx, spaceID, now)
+	if err != nil {
+		return nil, fmt.Errorf("read subject exclusions: %w", err)
+	}
+	excluded := map[string]bool{}
+	for _, exclusion := range exclusions {
+		if exclusion.Excludes(marketType) {
+			excluded[exclusion.SubjectID] = true
+		}
+	}
+	if len(excluded) == 0 {
+		return subjects, nil
+	}
+	kept := make([]string, 0, len(subjects))
+	for _, subject := range subjects {
+		if !excluded[strings.ToUpper(subject)] {
+			kept = append(kept, subject)
+		}
+	}
+	return kept, nil
 }
 
 // missing 读目标数据集，返回每个桶（以键的 Unix 秒索引）里还没有行的标的。

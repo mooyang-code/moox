@@ -194,6 +194,38 @@ func TestSetupInitStopsOnPartialFirewall(t *testing.T) {
 	assert.False(t, adminApplied)
 }
 
+// 代码包构建或上传失败时 setup init 直接报错并给出单独重传的命令，不再往下登录、写元数据
+// （全新安装的第 10 步也走这里：不拦的话后面要白等采集启动，crypto 空间甚至会假装装完）。
+func TestSetupInitStopsWhenSCFPackageFails(t *testing.T) {
+	snapshot := testSetupSnapshot(t)
+	loggedIn := false
+	cmd := newSetupCommand(setupDeps{
+		loadInitBundle: func(string) (setupInitBundle, error) { return setupInitBundle{}, nil },
+		load:           func(string) (*setupSnapshot, error) { return snapshot, nil },
+		ensureFirewall: func(context.Context, *setupSnapshot) (setupFirewallSummary, error) {
+			return setupFirewallSummary{Status: "ready"}, nil
+		},
+		applySecrets: func(context.Context, *setupSnapshot) (setupclient.ApplyResult, error) {
+			return setupclient.ApplyResult{}, nil
+		},
+		checkNotification: func(context.Context, *setupSnapshot) (*setupNotificationSummary, error) {
+			return &setupNotificationSummary{Status: notificationConfigured}, nil
+		},
+		ensureSCFPlan: func(context.Context, *setupSnapshot, string) (*setupSCFPlanSummary, error) {
+			return &setupSCFPlanSummary{Enabled: true, Status: "failed", Spaces: []setupSCFPlanSpaceResult{{SpaceID: "stockcn", Action: "failed", Warning: "构建或上传代码包失败：boom"}}}, nil
+		},
+		login: func(context.Context, *setupSnapshot) (setupclient.LoginResult, error) {
+			loggedIn = true
+			return setupclient.LoginResult{}, nil
+		},
+	})
+	cmd.SetArgs([]string{"init", "--storage-host", "compute"})
+	err := cmd.Execute()
+	require.ErrorContains(t, err, "scf_package_failed: 构建或上传代码包失败：boom")
+	require.ErrorContains(t, err, "moox-cli collector function upload --package-name ")
+	assert.False(t, loggedIn)
+}
+
 func TestSetupInitJSONDoesNotExposeSecretsAndWarnsWhenNoChannels(t *testing.T) {
 	snapshot := testSetupSnapshot(t)
 	storage := &fakeSetupInitStorage{}

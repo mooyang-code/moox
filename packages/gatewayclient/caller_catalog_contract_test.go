@@ -35,9 +35,9 @@ type gatewayCallSiteSpec struct {
 	methodCallers map[string][]string
 }
 
-// TestInternalGatewayCallersAreAllowedInCatalog 静态枚举全仓所有经 gatewayclient 发起内部 RPC 调用的代码点，
-// 对照 packages/servicecatalog/catalog.yaml 校验每一条 (caller, service, method) 都已放行，
-// 防止同机直连开启放行校验后出现漏登记而在运行时报错。
+// TestInternalGatewayCallersAreAllowedInCatalog 静态枚举全仓所有经 gatewayclient 发起 RPC 调用的代码点，
+// 对照 packages/servicecatalog/catalog.yaml 双向核对：每一条 (caller, service, method) 都已放行（防漏登记在运行时被拒），
+// 目录里写给内部组件与外部身份的 callers 都能在代码里找到对应调用（防多余权限）。
 func TestInternalGatewayCallersAreAllowedInCatalog(t *testing.T) {
 	catalog, err := servicecatalog.LoadEmbedded()
 	require.NoError(t, err)
@@ -64,9 +64,6 @@ func TestInternalGatewayCallersAreAllowedInCatalog(t *testing.T) {
 		// SCF 云函数调用器（非 gatewayclient.Invoker）
 		"modules/collector/internal/fetchplan/plan_cloud.go": true,
 		"modules/collector/internal/klinecheck/backfill.go":  true,
-		// 云函数以外部身份 scf-collector 调日志中心的 Ingest：外部身份不走这里的内部调用方核对，
-		// 由 servicecatalog 的 catalog_test.go（scf-collector 能调的方法表）核对。
-		"modules/collector/internal/serverless/market_data/runlog.go": true,
 	}
 
 	// logship 由全部常驻组件空白引入（scripts/check/check-logship.sh 检查），调用方随所在组件变化：
@@ -117,10 +114,15 @@ func TestInternalGatewayCallersAreAllowedInCatalog(t *testing.T) {
 		"modules/collector/internal/httpclient/egress_transport.go": {
 			caller: "collector",
 		},
+		// 云函数以外部身份 scf-collector 调日志中心的 Ingest。
+		"modules/collector/internal/serverless/market_data/runlog.go": {
+			caller: "scf-collector",
+		},
 		"modules/collector/internal/storageio/gateway.go": {
-			// collector 使用 storageio 全部方法（K 线合成是目标数据集唯一的写入方，所以也上报、读取完成标记）；
-			// collector-stream 经 streamapp -> marketfetch.NewMarketStorage -> marketstorage.storageWriter
-			// 调用 PrimaryStore.{UpsertFields, CommitTimeSeriesBatch} 以及股票行标的名称查询 Metadata.ListSubjects。
+			// collector 主进程做计划、标签同步与 K 线合成（合成是目标数据集唯一的写入方，所以也上报、读取完成标记），不直采行情；
+			// 直采走 marketfetch.NewMarketStorage -> marketstorage.storageWriter：collector-stream 在本机执行，
+			// 云函数以外部身份 scf-collector 执行，都调 PrimaryStore.{UpsertFields, CommitTimeSeriesBatch}
+			// 以及股票行标的名称查询 Metadata.ListSubjects。
 			wrapperFunc:   "invoke",
 			serviceArgIdx: 2,
 			methodArgIdx:  3,
@@ -138,12 +140,12 @@ func TestInternalGatewayCallersAreAllowedInCatalog(t *testing.T) {
 				"UpdateSubjectAttributes":      {"collector"},
 				"ListTagMembers":               {"collector"},
 				"SetTagMemberTradingStatus":    {"collector"},
-				"ListSubjects":                 {"collector", "collector-stream"},
+				"ListSubjects":                 {"collector-stream", "scf-collector"},
 				"RegisterSeriesSnapshot":       {"collector"},
 				"CountTimeSeriesRows":          {"collector"},
 				"ReadTimeSeriesRows":           {"collector"},
-				"CommitTimeSeriesBatch":        {"collector", "collector-stream"},
-				"UpsertFields":                 {"collector", "collector-stream"},
+				"CommitTimeSeriesBatch":        {"collector-stream", "scf-collector"},
+				"UpsertFields":                 {"collector", "collector-stream", "scf-collector"},
 				"ReadRows":                     {"collector"},
 				"ReportDatasetPeriodCompleted": {"collector"},
 				"GetDatasetPeriodCompleted":    {"collector"},
@@ -178,7 +180,7 @@ func TestInternalGatewayCallersAreAllowedInCatalog(t *testing.T) {
 			methodArgIdx:  1,
 		},
 		"modules/factor/internal/storageio/gateway.go": {
-			// factor-mgr 负责结果数据集元数据维护与预览/结果写入；factor-engine 负责源数据读取、变更日志跟随、结果写入与周期完成标记。
+			// factor-mgr 负责结果数据集元数据维护与试算读取（试算不写结果）；factor-engine 负责源数据读取、变更日志跟随、结果写入与周期完成标记。
 			wrapperFunc:   "invokeStorage",
 			servicePrefix: "trpc.moox.storage.",
 			serviceArgIdx: 2,
@@ -186,8 +188,8 @@ func TestInternalGatewayCallersAreAllowedInCatalog(t *testing.T) {
 			methodCallers: map[string][]string{
 				"ReadTimeSeriesRows":           {"factor-mgr", "factor-engine"},
 				"ReadDatasetChanges":           {"factor-engine"},
-				"UpsertFields":                 {"factor-mgr", "factor-engine"},
-				"ReportDatasetPeriodCompleted": {"factor-mgr", "factor-engine"},
+				"UpsertFields":                 {"factor-engine"},
+				"ReportDatasetPeriodCompleted": {"factor-engine"},
 				"GetDatasetPeriodCompleted":    {"factor-engine"},
 				"GetDataset":                   {"factor-mgr", "factor-engine"},
 				"ListDatasetColumns":           {"factor-mgr", "factor-engine"},
@@ -330,21 +332,44 @@ func TestInternalGatewayCallersAreAllowedInCatalog(t *testing.T) {
 		allCalls = append(allCalls, extracted...)
 	}
 
-	// 3. 核对全部内部调用方组件都至少提取出一条调用。
-	expectedInternalCallers := []string{
+	// 3. 核对全部调用方都至少提取出一条调用；外部身份按 PrincipalAllowed 判断。
+	auditedCallers := []string{
 		"archive-mgr", "archive-worker", "collector", "collector-stream",
 		"factor-mgr", "factor-engine", "host-agent", "monitor", "strategy", "trade",
+		"scf-collector",
 	}
 	seenCallers := map[string]int{}
+	seenCalls := map[internalGatewayCall]bool{}
 	for _, call := range allCalls {
 		seenCallers[call.caller]++
-		if !catalog.Allowed(call.caller, call.service, call.method) {
-			t.Errorf("内部调用未在 servicecatalog/catalog.yaml 中放行：caller=%q service=%q method=%q (at %s)",
+		seenCalls[internalGatewayCall{caller: call.caller, service: call.service, method: call.method}] = true
+		allowed := catalog.Allowed(call.caller, call.service, call.method)
+		if catalog.ExternalIdentity(call.caller) {
+			allowed = catalog.PrincipalAllowed(call.caller, call.service, call.method)
+		}
+		if !allowed {
+			t.Errorf("调用未在 servicecatalog/catalog.yaml 中放行：caller=%q service=%q method=%q (at %s)",
 				call.caller, call.service, call.method, call.source)
 		}
 	}
-	for _, caller := range expectedInternalCallers {
-		require.Greater(t, seenCallers[caller], 0, "未枚举到内部组件 %q 的任何 gatewayclient 调用", caller)
+	for _, caller := range auditedCallers {
+		require.Greater(t, seenCallers[caller], 0, "未枚举到调用方 %q 的任何 gatewayclient 调用", caller)
+	}
+	// 4. 反向核对：目录里写给上面这些调用方的 callers，代码里都要有对应调用。
+	// 多组件共用的适配器按 methodCallers 手写分配，反向核对的精度以这张表为准。
+	for _, component := range catalog.Components {
+		for _, service := range component.Services {
+			for _, method := range service.Methods {
+				for _, caller := range method.Callers {
+					if !slices.Contains(auditedCallers, caller) {
+						continue
+					}
+					if !seenCalls[internalGatewayCall{caller: caller, service: service.Path, method: method.Name}] {
+						t.Errorf("servicecatalog/catalog.yaml 给 %q 开了 %s/%s，但代码里没有这条调用，请删掉多余的 callers", caller, service.Path, method.Name)
+					}
+				}
+			}
+		}
 	}
 	// 全部常驻组件（含 host-gateway、host-agent）都在 LogCenter.Ingest 的调用方里，logcenter 自己不在（设计 5.6）。
 	require.Contains(t, logshipCallers, "host-gateway")

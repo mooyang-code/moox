@@ -10,6 +10,7 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/subjectsync"
 	pb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
 	"github.com/stretchr/testify/require"
+	"trpc.group/trpc-go/trpc-go/codec"
 )
 
 type fakeSyncer struct {
@@ -105,6 +106,37 @@ func TestListTagSyncStatusReadsCollectorRuns(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, all.GetItems(), 3, "空间为空表示所有空间")
 	require.Empty(t, all.GetItems()[2].GetLastSuccessAt(), "从未成功过")
+
+	// 管理台与 gateway call --space-id 只带请求头：按请求头的空间查，不落到全部空间。
+	scoped, err := service.ListTagSyncStatus(withSpaceHeader("stockcn"), &pb.ListTagSyncStatusReq{})
+	require.NoError(t, err)
+	require.Len(t, scoped.GetItems(), 1)
+	require.Equal(t, "cn_a_share", scoped.GetItems()[0].GetTagId())
+	conflict, err := service.ListTagSyncStatus(withSpaceHeader("stockcn"), &pb.ListTagSyncStatusReq{SpaceId: "crypto"})
+	require.NoError(t, err)
+	require.Equal(t, pb.ErrorCode_INVALID_PARAM, conflict.GetRetInfo().GetCode(), "请求头与请求体的空间不一致")
+}
+
+// 只带请求头的同步按请求头的空间同步；与请求体不一致时拒绝，不调同步。
+func TestSyncSubjectsMergesHeaderSpace(t *testing.T) {
+	syncer := &fakeSyncer{report: subjectsync.Report{Tags: []subjectsync.TagResult{{SpaceID: "crypto", TagID: "binance_spot", Status: subjectsync.StatusSuccess}}}}
+	svc := &Service{}
+	svc.SetSubjectSyncer(syncer)
+	rsp, err := svc.SyncSubjects(withSpaceHeader("crypto"), &pb.SyncSubjectsReq{})
+	require.NoError(t, err)
+	require.Equal(t, pb.ErrorCode_SUCCESS, rsp.GetRetInfo().GetCode())
+	require.Equal(t, subjectsync.Filter{SpaceID: "crypto"}, syncer.filter)
+
+	syncer.called = false
+	rsp, _ = svc.SyncSubjects(withSpaceHeader("crypto"), &pb.SyncSubjectsReq{SpaceId: "stockcn"})
+	require.Equal(t, pb.ErrorCode_INVALID_PARAM, rsp.GetRetInfo().GetCode())
+	require.False(t, syncer.called)
+}
+
+func withSpaceHeader(space string) context.Context {
+	ctx, msg := codec.WithNewMessage(context.Background())
+	msg.WithServerMetaData(codec.MetaData{"X-Space-Id": []byte(space)})
+	return ctx
 }
 
 func TestListSubjectListersSortsSourcesAndTypes(t *testing.T) {

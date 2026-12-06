@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/packages/servicecatalog"
+	"github.com/mooyang-code/moox/packages/spacecontext"
 	"github.com/spf13/cobra"
 )
 
@@ -46,6 +47,13 @@ func newGatewayCallCommand() *cobra.Command {
 			var request any
 			if err := json.Unmarshal(body, &request); err != nil {
 				return fmt.Errorf("--data 不是合法的 JSON: %w", err)
+			}
+			// Storage 只认请求体的 space_id（空串当作全部空间），--space-id 只进请求头管不住它：
+			// 分空间的 Storage 方法要求请求体写明同一个空间，与管理台转发 Storage 的校验相同。
+			if space != "" && gatewayStorageSpaceScoped(args[0], args[1]) {
+				if _, err := spacecontext.RequestBodySpace(space, body); err != nil {
+					return fmt.Errorf("%w（在 --data 里写 \"space_id\":\"%s\"）", err, space)
+				}
 			}
 			if readOnly, known := gatewayMethodReadOnly(args[0], args[1]); known && !readOnly && !yes {
 				preview := map[string]any{"service": args[0], "method": args[1], "host": host, "request": request, "note": "写方法默认只预览"}
@@ -136,6 +144,20 @@ func gatewayMethodReadOnly(service, method string) (readOnly, known bool) {
 		return false, false
 	}
 	return catalog.ReadOnly(service, method), true
+}
+
+// gatewayStorageSpaceScoped 判断方法是不是分空间的 Storage 方法（控制台名 storage、空间策略不是 global）。
+func gatewayStorageSpaceScoped(service, method string) bool {
+	catalog, err := embeddedCatalog()
+	if err != nil {
+		return false
+	}
+	item, ok := catalog.Service(service)
+	if !ok || item.ConsoleName != "storage" {
+		return false
+	}
+	policy, known := gatewayMethodSpacePolicy(service, method)
+	return known && policy != servicecatalog.SpacePolicyGlobal
 }
 
 // gatewayCallSpaceOptional 判断 gateway call 能否省略 --space-id：服务目录里标 global 或 space_optional 的方法可以。

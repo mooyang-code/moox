@@ -366,20 +366,6 @@ func (g *workerGroup) WaitContext(ctx context.Context) error {
 // Wait 等待所有异步分块结束（进程退出时调用）。
 func (b *Backfiller) Wait() { b.workers.Wait() }
 
-// splitGap 把一段缺口拆成每块至多 MaxChunkBars 根的分块。
-func splitGap(gap Gap, frequency marketdata.Frequency) [][2]time.Time {
-	var parts [][2]time.Time
-	for from := gap.From; from.Before(gap.To); {
-		to := advanceBars(frequency, from, MaxChunkBars)
-		if to.After(gap.To) {
-			to = gap.To
-		}
-		parts = append(parts, [2]time.Time{from, to})
-		from = to
-	}
-	return parts
-}
-
 // chunkID 是分块的稳定标识。
 func chunkID(jobID, datasetID, frequency, subject string, from time.Time) string {
 	return fmt.Sprintf("bf|%s|%s|%s|%s|%d", jobID, datasetID, frequency, subject, from.Unix())
@@ -430,7 +416,7 @@ func (b *Backfiller) submit(ctx context.Context, request JobRequest, source stri
 	if b == nil || b.Checker == nil || b.Store == nil {
 		return "", 0, fmt.Errorf("backfiller is not initialized")
 	}
-	result, err := b.Checker.Check(ctx, Request{SpaceID: request.SpaceID, DatasetID: request.DatasetID, SubjectID: request.SubjectID, From: request.From, To: request.To, AssumeMissing: request.Force, IncludeOpenBar: request.IncludeOpenBar})
+	result, err := b.Checker.Check(ctx, Request{SpaceID: request.SpaceID, DatasetID: request.DatasetID, SubjectID: request.SubjectID, From: request.From, To: request.To, AssumeMissing: request.Force, IncludeOpenBar: request.IncludeOpenBar, MaxGapBars: MaxChunkBars})
 	if err != nil {
 		return "", 0, err
 	}
@@ -480,31 +466,17 @@ func (b *Backfiller) gapsWithTask(ctx context.Context, request JobRequest, gaps 
 	return kept, nil
 }
 
-// createJob 把缺口拆成分块并保存作业，返回作业 ID 与分块数。作业没写频率时，若全部缺口属于同一频率就补上。
+// createJob 把缺口保存成作业，一个缺口一个分块，返回作业 ID 与分块数。作业没写频率时，若全部缺口属于同一频率就补上。
+// 缺口由检查按 MaxGapBars = MaxChunkBars 截好（每段至多这么多根应有的 K 线），分块起点都是应有的 K 线，
+// 不按墙上时间再拆：交易时段市场的日线按墙上天数拆会让分块起点落在周末，补写通知在因子时间轴上找不到格点。
 func (b *Backfiller) createJob(ctx context.Context, job store.BackfillJob, gaps []Gap, maxChunks int) (string, int, error) {
-	return b.createJobWith(ctx, job, gaps, maxChunks, false)
-}
-
-// createJobWith 的 merged 为真表示缺口已按分块拆好（历史补齐跨休市区间合并，每段至多 MaxChunkBars 根应有的 K 线），
-// 一个缺口就是一个分块，不再按墙上时间拆。
-func (b *Backfiller) createJobWith(ctx context.Context, job store.BackfillJob, gaps []Gap, maxChunks int, merged bool) (string, int, error) {
 	jobID := uuid.NewString()
 	job.JobID = jobID
 	frequencies := map[string]bool{}
-	var chunks []store.BackfillChunk
+	chunks := make([]store.BackfillChunk, 0, len(gaps))
 	for _, gap := range gaps {
 		frequencies[gap.Frequency] = true
-		frequency, err := marketdata.ParseFrequency(gap.Frequency)
-		if err != nil {
-			return "", 0, err
-		}
-		parts := [][2]time.Time{{gap.From, gap.To}}
-		if !merged {
-			parts = splitGap(gap, frequency)
-		}
-		for _, part := range parts {
-			chunks = append(chunks, store.BackfillChunk{DatasetID: gap.DatasetID, Frequency: gap.Frequency, SubjectID: gap.SubjectID, From: part[0], To: part[1], ChunkID: chunkID(jobID, gap.DatasetID, gap.Frequency, gap.SubjectID, part[0])})
-		}
+		chunks = append(chunks, store.BackfillChunk{DatasetID: gap.DatasetID, Frequency: gap.Frequency, SubjectID: gap.SubjectID, From: gap.From, To: gap.To, ChunkID: chunkID(jobID, gap.DatasetID, gap.Frequency, gap.SubjectID, gap.From)})
 	}
 	if len(chunks) > maxChunks {
 		return "", 0, fmt.Errorf("%w: %d chunks (limit %d)", errTooManyChunks, len(chunks), maxChunks)
@@ -688,8 +660,9 @@ func (b *Backfiller) Tick(ctx context.Context, spaceID string) error {
 // 另外三种作业不等：
 //   - 历史补齐：区间是早已定稿的历史，分块成千上万、冷门标的多有没成交的根，每块都等会把补齐拖长很多，补齐期间下游一直不放行。
 //   - 强制重拉：重取的多是收市后已定稿的整段，由用户或收市后整天重取发起，要尽快结束。
-//   - 恢复追赶：补的都是暂停区间里早已收盘定稿的根，没有晚出数的可能；等下去只会让放行白晚一个复查间隔
-//     （长暂停切成多个子窗口时还会逐段叠加），而下游因子、策略在放行之前一直停着。
+//   - 恢复追赶：区间里绝大多数根早已收盘定稿，下游因子、策略在放行之前一直停着，等下去会让放行晚一个复查间隔
+//     （长暂停切成多个子窗口时还会逐段叠加）。T0 前最后一两根仍可能赶上上游晚出数，两次检查只隔几秒就可能写成永久缺失，
+//     这是为早放行接受的代价。
 func (b *Backfiller) claimChunksFromJob(ctx context.Context, job store.BackfillJob, limit int) ([]store.BackfillChunk, error) {
 	now := b.now()
 	latestEnd := now.Add(chunkInvokeLimit + chunkSafetyMargin)

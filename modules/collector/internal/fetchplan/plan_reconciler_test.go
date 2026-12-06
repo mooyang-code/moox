@@ -107,7 +107,6 @@ func TestPlanReconcilerFullLifecycle(t *testing.T) {
 		require.Len(t, h.cloudPlan(name).Datasets[0].Copies, 1)
 		require.Equal(t, "storage", function.Info.Environment["MOOX_ENTRY_HOST"])
 		require.Equal(t, "pkg", function.Info.Environment["MOOX_CODE_PACKAGE_ID"])
-		require.NotContains(t, function.Info.Environment, "MOOX_CREATE_RESERVATION_ID")
 	}
 
 	require.Len(t, h.events(EventSubjectChange), 1)

@@ -317,10 +317,12 @@ components:
           - name: PreviewKlineResampleSource
             read_only: true
           # SyncSubjects 在服务端最多等 170 秒（交易所标的清单约 17MB），路由预算要大于它。
+          # 空间取请求头（X-Space-Id）与请求体 space_id 的合并，都不带时同步全部空间。
           - name: SyncSubjects
+            space_policy: space_optional
             operators: [moox-cli]
             timeout_ms: 180000
-          # 标签同步的运行状态：管理台的标签页与 moox-cli 读（内置标签的巡检在 Collector 自己进程里，不经这个接口）；
+          # 标签同步的运行状态：管理台的标签页与 moox-cli 读（内置标签的巡检在 Collector 自己进程里，不经这个接口），空间同样合并请求头与请求体；
           # 可选的（来源，市场类型）组合给管理台新建自动标签用。
           - name: ListTagSyncStatus
             read_only: true
@@ -479,8 +481,9 @@ components:
             space_policy: global
           - name: DeleteFactor
             space_policy: global
+          # 因子定义不分空间，引用（usages）一律返回全部空间的、每条带空间。
           - name: GetFactor
-            space_policy: space_optional
+            space_policy: global
             read_only: true
             callers: [strategy]
           - name: AddTaskMember
@@ -655,7 +658,7 @@ components:
           - name: UpdateStrategy
             space_policy: global
           - name: GetStrategy
-            space_policy: space_optional
+            space_policy: global
             read_only: true
           - name: ListStrategies
             space_policy: global
@@ -752,9 +755,10 @@ components:
           - name: UpsertSubject
           - name: GetSubject
             read_only: true
+          # 云函数（scf-collector）与 collector-stream 写股票 K 线时按标的查名称，填进 K 线行的 instrument_name。
           - name: ListSubjects
             read_only: true
-            callers: [collector, collector-stream, strategy]
+            callers: [collector-stream, scf-collector, strategy]
           - name: UpsertTag
           - name: GetTag
             read_only: true
@@ -809,18 +813,18 @@ components:
         max_body_bytes: 33554432
         methods:
           - name: UpsertFields
-            callers: [collector, collector-stream, factor-engine, factor-mgr, scf-collector]
+            callers: [collector, collector-stream, factor-engine, scf-collector]
           - name: RegisterSeriesSnapshot
             callers: [collector]
             operators: []
           # 周期提交按（数据集，周期，序列）覆盖行并幂等置位完成位图，周期封口后返回回执而不再写入，重复提交安全。
           - name: CommitTimeSeriesBatch
             idempotent: true
-            callers: [collector, collector-stream, scf-collector]
+            callers: [collector-stream, scf-collector]
             operators: [moox-cli]
           - name: ReadRows
             read_only: true
-            callers: [collector, monitor]
+            callers: [collector]
             operators: [moox-cli]
           - name: ReadTimeSeriesRows
             read_only: true
@@ -835,7 +839,7 @@ components:
             callers: [archive-worker, factor-engine]
             operators: [moox-cli]
           - name: ReportDatasetPeriodCompleted
-            callers: [collector, factor-engine, factor-mgr]
+            callers: [collector, factor-engine]
             operators: [moox-cli]
           - name: GetDatasetPeriodCompleted
             read_only: true
