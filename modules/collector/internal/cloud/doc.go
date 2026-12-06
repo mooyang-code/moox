@@ -42,6 +42,6 @@
 //
 // 其他实测：函数不存在时 GetFunction、ListTriggers、GetFunctionEventInvokeConfig、GetReservedConcurrencyConfig、DeleteFunction
 // 都返回 ResourceNotFound.Function，命名空间不存在时返回 ResourceNotFound.Namespace；改配置时环境整份替换（只带 {A=1} 时
-// 云上原有的 B 被删掉），所以废弃键第一次写就会删掉。耗时：建函数约 8.5 秒到 Active，只改环境时 Updating 约 2.7～5.2 秒，
+// 云上原有的 B 被删掉）。耗时：建函数约 8.5 秒到 Active，只改环境时 Updating 约 2.7～5.2 秒，
 // 换代码约 2 秒。
 package cloud

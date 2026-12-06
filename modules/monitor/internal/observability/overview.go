@@ -1059,12 +1059,6 @@ func datasetTolerances(key datasetKey, interval float64, policy config.RealtimeT
 	return runLag, successLag, policy.Lateness(key.spaceID, key.datasetID, key.freq)
 }
 
-func sameDatasetFrequency(left, right string) bool {
-	left, leftErr := frequencypkg.Normalize(left)
-	right, rightErr := frequencypkg.Normalize(right)
-	return leftErr == nil && rightErr == nil && left == right
-}
-
 func parseOverviewFrequency(raw string) time.Duration {
 	parsed, err := frequencypkg.Parse(raw)
 	if err != nil {
