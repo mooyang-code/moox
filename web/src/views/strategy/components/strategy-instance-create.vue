@@ -182,7 +182,6 @@
 </template>
 
 <script setup lang="ts">
-import { StaleSpaceRequestError } from "@/api/admin/stale-space";
 import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { Message } from "@arco-design/web-vue";
 import { createInstance, getInstance, listInstances, validateStrategy } from "@/api/strategy";
@@ -546,8 +545,8 @@ async function submit() {
         if (requestId !== submitRequest) return;
         error.value = "创建请求结果未知，但实例 ID 已存在，请返回列表确认，不要重复创建";
         return;
-      } catch (lookupErr) {
-        if (lookupErr instanceof StaleSpaceRequestError || requestId !== submitRequest) return;
+      } catch {
+        if (requestId !== submitRequest) return;
         // 实例不存在，展示原始错误。
       }
     }

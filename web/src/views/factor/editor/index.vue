@@ -274,7 +274,6 @@ import { goBackOr } from "@/utils/navigate-back";
 import { useDisplayZone } from "@/hooks/useDisplayZone";
 import { formatInstant } from "@/utils/time-zone";
 import { createSubmitScope } from "@/utils/submit-scope";
-import { StaleSpaceRequestError } from "@/api/admin/stale-space";
 import { computed, onMounted, reactive, ref, watch, onBeforeUnmount } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { Message } from "@arco-design/web-vue";
@@ -486,10 +485,8 @@ async function load() {
     usages.value = rsp.usages || [];
     otherSpaceEnabled.value = rsp.other_space_enabled_count ?? 0;
   } catch (error) {
-    // 切换空间造成的取消不是失败：空间监听会重新加载
-    if (token.isLatest() && !(error instanceof StaleSpaceRequestError)) {
-      loadError.value = error instanceof Error ? error.message : "因子加载失败";
-    }
+    // 切换空间造成的取消落到这里时，空间监听已重新加载，旧请求不再是最新的
+    if (token.isLatest()) loadError.value = error instanceof Error ? error.message : "因子加载失败";
   } finally {
     if (token.isLatest()) loading.value = false;
   }

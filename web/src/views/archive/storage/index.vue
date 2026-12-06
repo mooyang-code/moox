@@ -104,7 +104,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { getArchiveOverview, type GetArchiveOverviewRsp } from "@/api/archive";
-import { StaleSpaceRequestError } from "@/api/admin/stale-space";
 import { formatBytes } from "@/api/modules/host-monitor";
 import { usePolling } from "@/hooks/usePolling";
 import { useSpaceStore } from "@/store/modules/space";
@@ -139,7 +138,7 @@ async function load() {
     error.value = "";
     lastOkAt.value = Date.now();
   } catch (cause) {
-    if (cause instanceof StaleSpaceRequestError || !token.isLatest()) return;
+    if (!token.isLatest()) return;
     error.value = cause instanceof Error && cause.message ? cause.message : "请稍后重试";
   } finally {
     if (token.isLatest()) nowMs.value = Date.now();

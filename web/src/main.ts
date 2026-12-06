@@ -1,4 +1,4 @@
-import { installStaleSpaceToastFilter } from "@/api/admin/stale-space";
+import { installStaleSpaceToastFilter, StaleSpaceRequestError } from "@/api/admin/stale-space";
 import { RequestError, reportError } from "@/api/http";
 import { installMessageDedupe } from "@/utils/message-dedupe";
 import { createApp } from "vue";
@@ -40,7 +40,9 @@ installMessageDedupe();
 const app = createApp(App);
 
 // 请求层不弹提示，页面自己处理失败；页面没有处理、一路抛到这里的请求失败在这里提示一次，不会无声无息。
+// 切换空间造成的取消不是失败，抛到这里也只是吞掉。
 function reportUnhandledRequest(error: unknown): boolean {
+  if (error instanceof StaleSpaceRequestError) return true;
   if (!(error instanceof RequestError)) return false;
   reportError(error);
   return true;

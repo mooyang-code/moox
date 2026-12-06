@@ -40,7 +40,6 @@
 
 <script setup lang="ts">
 import { ref, watch } from "vue";
-import { StaleSpaceRequestError } from "@/api/admin/stale-space";
 import { getStrategy } from "@/api/strategy";
 import type { Strategy } from "@/api/strategy-types";
 import CodeBlock from "@/components/code-block/index.vue";
@@ -82,8 +81,7 @@ async function load() {
     const loaded = await getStrategy(props.definitionId);
     if (token.isLatest()) definition.value = loaded;
   } catch (err) {
-    // 切空间造成的取消不是失败：空间监听会重新读取。
-    if (err instanceof StaleSpaceRequestError) return;
+    // 切空间造成的取消落到这里时，空间监听已重新读取，旧请求不再是最新的
     if (token.isLatest()) error.value = err instanceof Error ? `策略定义读取失败：${err.message}` : "策略定义读取失败";
   } finally {
     if (token.isLatest()) loading.value = false;
