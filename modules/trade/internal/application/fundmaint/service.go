@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/trade/internal/application/exposure"
+	orderapp "github.com/mooyang-code/moox/modules/trade/internal/application/order"
 	orderdomain "github.com/mooyang-code/moox/modules/trade/internal/domain/order"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
@@ -31,9 +32,9 @@ type AdapterSource interface {
 type OrderService interface {
 	Place(ctx context.Context, spaceID string, spec orderdomain.OrderSpec) (orderdomain.Order, error)
 	Submit(ctx context.Context, spaceID, orderID string) (orderdomain.Order, error)
-	Cancel(ctx context.Context, spaceID, orderID string) (orderdomain.Order, error)
 	DiscardPending(ctx context.Context, spaceID, orderID string) (orderdomain.Order, error)
 	ResolveUnknown(ctx context.Context, spaceID, orderID string) (orderdomain.Order, error)
+	Cancel(ctx context.Context, spaceID, orderID string) (orderdomain.Order, error)
 	RecoverCancel(ctx context.Context, spaceID, orderID string) (orderdomain.Order, error)
 }
 
@@ -397,50 +398,23 @@ func (s *Service) placeSystemOrder(
 	return err
 }
 
-// advanceUnconfirmed 推进还没有交易所结果的旧系统单：待提交的丢弃；提交中、结果未知的先解析，
-// 解析后退回待提交的接着丢弃。系统单由组合锁串行下出，在锁里看到这样的旧单，要么是提交失败留下的，
-// 要么是进程中途退出留下的，没有别的代码会推进它们；不处理的话它们一直算“未结束”，补买和调平永远让路。
-// 解析后仍然未知（还在查询窗口内）的不报错，下一轮再解析。
+// advanceUnconfirmed 推进还没有交易所结果的旧系统单，状态分支由订单服务统一处理（见 orderapp.Service.Advance）。
+// 系统单由组合锁串行下出，在锁里看到这样的旧单，要么是提交失败留下的，要么是进程中途退出留下的，
+// 没有别的代码会推进它们；不处理的话它们一直算“未结束”，补买和调平永远让路。
+// 推进后仍然未知（还在查单窗口内）的不报错，下一轮再推进。
 func (s *Service) advanceUnconfirmed(ctx context.Context, record store.OrderRecord) error {
-	switch orderdomain.State(record.State) {
-	case orderdomain.Pending:
-		_, err := s.Orders.DiscardPending(ctx, record.SpaceID, record.OrderID)
-		return err
-	case orderdomain.Submitting, orderdomain.SubmitUnknown:
-		resolved, err := s.Orders.ResolveUnknown(ctx, record.SpaceID, record.OrderID)
-		if err != nil || resolved.State != orderdomain.Pending {
-			return err
-		}
-		_, err = s.Orders.DiscardPending(ctx, record.SpaceID, record.OrderID)
-		return err
-	}
-	return nil
+	_, err := orderapp.Advance(ctx, s.Store, s.Orders, record.SpaceID, record.OrderID)
+	return err
 }
 
-// stopOrder 结束一笔还没成交完的系统单，写法与人工操作的 stopOrder 一致：待提交丢弃；提交中、结果未知先解析
-// （解析成挂单的接着撤）；撤单中走撤单恢复；其余才撤。提交结果未知的单不能直接撤，撤单被拒后会得到一个没有交易所单号的挂单。
+// stopOrder 结束一笔还没成交完的系统单，状态分支由订单服务统一处理（见 orderapp.Service.Stop）。
+// 提交结果还没确认下来的单不能直接撤，这一轮就不再动它，下一轮再推进。
 func (s *Service) stopOrder(ctx context.Context, record store.OrderRecord) error {
-	switch orderdomain.State(record.State) {
-	case orderdomain.Pending, orderdomain.Submitting, orderdomain.SubmitUnknown:
-		if err := s.advanceUnconfirmed(ctx, record); err != nil {
-			return err
-		}
-		latest, err := s.Store.GetOrder(ctx, record.SpaceID, record.OrderID)
-		if err != nil {
-			return err
-		}
-		switch orderdomain.State(latest.State) {
-		case orderdomain.Open, orderdomain.PartiallyFilled, orderdomain.Canceling, orderdomain.CancelUnknown:
-			return s.stopOrder(ctx, latest)
-		}
+	_, err := orderapp.Stop(ctx, s.Store, s.Orders, record.SpaceID, record.OrderID, orderapp.StopOptions{})
+	if errors.Is(err, orderapp.ErrSubmitUnconfirmed) {
 		return nil
-	case orderdomain.Canceling, orderdomain.CancelUnknown:
-		_, err := s.Orders.RecoverCancel(ctx, record.SpaceID, record.OrderID)
-		return err
-	default:
-		_, err := s.Orders.Cancel(ctx, record.SpaceID, record.OrderID)
-		return err
 	}
+	return err
 }
 
 // openSystemOrders 返回账户上这类系统单里还没结束的订单。

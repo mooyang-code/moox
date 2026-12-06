@@ -141,6 +141,12 @@ func (s *targetOrderServiceStub) ResolveUnknown(
 	return orderdomain.Order{ID: shared.OrderID(orderID)}, nil
 }
 
+// RecoverCancel 默认确认不了撤单结果：过期路径遇到撤单结果未知的挂单时必须报错，不能当作已经撤掉放行。
+// 能确认结果的用例换 recoveringOrders。
+func (s *targetOrderServiceStub) RecoverCancel(context.Context, string, string) (orderdomain.Order, error) {
+	return orderdomain.Order{}, errTargetOrderUnresolved
+}
+
 type targetPriceStub struct {
 	price shared.Decimal
 	err   error
