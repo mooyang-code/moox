@@ -2,9 +2,8 @@
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
-PORT=${MOOX_E2E_NATS_PORT:-44222}
 WORK_DIR=$(mktemp -d)
-NATS_URL="nats://127.0.0.1:${PORT}"
+NATS_URL=""
 NATS_PID=""
 TRADE_PID=""
 
@@ -24,31 +23,32 @@ trap cleanup EXIT
 # 端口探测用 bash 自带的 /dev/tcp：编译镜像和精简的 CI 环境里没有 nc。
 port_open() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
 
-if port_open "$PORT"; then
-  echo "port ${PORT} is already in use" >&2
-  exit 1
-fi
-
 (
   cd "$ROOT/modules/eventbus"
   go build -o "$WORK_DIR/nats-server" github.com/nats-io/nats-server/v2
 )
+# 端口由 nats-server 自选（-p -1），实际地址从它写出的端口文件读回：CI runner 就在本机，
+# 固定端口会和本地同时跑的 make verify 撞上。
 "$WORK_DIR/nats-server" \
-  -js -a 127.0.0.1 -p "$PORT" -sd "$WORK_DIR/jetstream" \
+  -js -a 127.0.0.1 -p -1 --ports_file_dir "$WORK_DIR" -sd "$WORK_DIR/jetstream" \
   >"$WORK_DIR/nats.log" 2>&1 &
 NATS_PID=$!
+PORTS_FILE="$WORK_DIR/nats-server_${NATS_PID}.ports"
 
 for _ in $(seq 1 120); do
-  if port_open "$PORT"; then
+  # 端口文件形如 {"nats":["nats://127.0.0.1:54321"]}；连同右引号一起匹配，不会读到写了一半的端口号。
+  NATS_URL=$(grep -o '"nats://127\.0\.0\.1:[0-9]*"' "$PORTS_FILE" 2>/dev/null | tr -d '"' || true)
+  if [[ -n "$NATS_URL" ]] && port_open "${NATS_URL##*:}"; then
     break
   fi
+  NATS_URL=""
   if ! kill -0 "$NATS_PID" 2>/dev/null; then
     cat "$WORK_DIR/nats.log" >&2
     exit 1
   fi
   sleep 0.1
 done
-if ! port_open "$PORT"; then
+if [[ -z "$NATS_URL" ]]; then
   cat "$WORK_DIR/nats.log" >&2
   echo "embedded NATS did not become ready" >&2
   exit 1
