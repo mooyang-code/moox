@@ -125,6 +125,17 @@ type MemberResult struct {
 
 func (r MemberResult) passed() bool { return r.Decision != nil && r.Decision.Status == engine.StatusOK }
 
+// AnyPassed 说明本期是否有成员通过（给出 ok 决策）。都没通过时 Step 直接给出跳过决策，用不上价格与资金费，
+// 调用方据此免掉这一期的价格读取。
+func AnyPassed(members []MemberResult) bool {
+	for _, member := range members {
+		if member.passed() {
+			return true
+		}
+	}
+	return false
+}
+
 // Input 是池一期的输入。
 type Input struct {
 	// BarIndex 是这根 bar 在日历中的序号。
