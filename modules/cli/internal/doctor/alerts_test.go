@@ -89,6 +89,8 @@ func TestBuildAlertsReportCollectsEveryUnhealthySource(t *testing.T) {
 	require.Len(t, bySource[AlertSourceBusinessCheck], 1)
 	require.Equal(t, AlertSeverityCritical, bySource[AlertSourceBusinessCheck][0].Severity)
 	require.Equal(t, "行情采集", bySource[AlertSourceBusinessCheck][0].Title)
+	require.Contains(t, bySource[AlertSourceBusinessCheck][0].Hint, "到控制机的网关链路", "指标经网关直达 Monitor，不再提 EventBus")
+	require.NotContains(t, bySource[AlertSourceBusinessCheck][0].Hint, "EventBus")
 	require.Len(t, bySource[AlertSourceComponent], 1)
 	require.Len(t, bySource[AlertSourceHost], 1)
 

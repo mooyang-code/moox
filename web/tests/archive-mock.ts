@@ -157,7 +157,7 @@ async function gateway(route: Route) {
     case "ListSpaces":
       return route.fulfill({
         json: ok({
-          spaces: [{ space_id: "crypto", name: "Crypto", owner: "e2e", status: "active", timezone: "UTC" }],
+          spaces: [{ space_id: "crypto", name: "Crypto", status: "active", timezone: "UTC" }],
           page_result: { total: 1 }
         })
       });

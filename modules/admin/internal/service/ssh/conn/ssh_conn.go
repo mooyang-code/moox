@@ -23,7 +23,7 @@ const (
 )
 
 // SSHConn SSH 连接封装
-// 注意：这个类型没有 JSON 脱敏。内嵌的 model.Credential 的 Password、PrivateKey、Passphrase
+// 注意：这个类型没有 JSON 脱敏。Target.Credential（model.Credential）的 Password、PrivateKey、Passphrase
 // 是导出字段且带普通 json tag（Seal 需要），整体 json.Marshal 会把它们原样写出去。
 // 要序列化会话信息就自己挑字段，别直接 marshal 这个类型。
 type SSHConn struct {
