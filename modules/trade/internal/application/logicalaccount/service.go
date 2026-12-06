@@ -47,6 +47,10 @@ type AddMemberCommand struct {
 type Readiness struct {
 	Ready   bool
 	Reasons []string
+	// MarginMonitorApplicable 报告保证金率监控对这个组合是否生效：实盘组合，且有启用成员被监控
+	// （生产实盘、已启用、开通永续，账户类型是币安普通账户、币安统一账户或 OKX 统一账户）。
+	// 设置页按它决定是否显示保证金率监控那一组，不再自己推导。
+	MarginMonitorApplicable bool
 }
 
 type Service struct {
@@ -891,6 +895,7 @@ func (s *Service) ReadinessBatch(
 		enabled := enabledByLogical[record.LogicalAccountID]
 		marketSets := make([][]exchange.MarketType, 0, len(enabled))
 		reasons := make([]string, 0)
+		marginMonitored := false
 		if len(enabled) == 0 {
 			reasons = append(reasons, "没有启用的成员")
 		}
@@ -900,6 +905,9 @@ func (s *Service) ReadinessBatch(
 				return nil, nil, gorm.ErrRecordNotFound
 			}
 			marketSets = append(marketSets, account.MarketTypes())
+			if account.MarginMonitored() {
+				marginMonitored = true
+			}
 			// 原因会显示在页面上、拼进恢复被拒的报错，用账户名称。
 			label := accountLabel(account)
 			switch {
@@ -954,7 +962,11 @@ func (s *Service) ReadinessBatch(
 			}
 		}
 		sort.Strings(reasons)
-		readinessByLogical[record.LogicalAccountID] = Readiness{Ready: len(reasons) == 0, Reasons: reasons}
+		readinessByLogical[record.LogicalAccountID] = Readiness{
+			Ready:                   len(reasons) == 0,
+			Reasons:                 reasons,
+			MarginMonitorApplicable: marginMonitored && record.ExecutionMode() == string(exchange.ExecutionModeLive),
+		}
 	}
 	return marketsByLogical, readinessByLogical, nil
 }
