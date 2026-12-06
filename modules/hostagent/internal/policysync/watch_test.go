@@ -99,6 +99,29 @@ func TestWatchPushesMonitorRestartLoopAndRecovers(t *testing.T) {
 	require.Equal(t, "【MooX】Monitor 不再反复重启（由 storage 观测）", h.sent[1].Title)
 }
 
+// “Monitor 反复重启”之后 Monitor 停死（拉取一直失败）：窗口滑过 10 分钟也不推“不再反复重启”，
+// 期间只按连续失败推“不可达”；之后第一次拉取成功才推两条恢复。
+func TestWatchDoesNotRecoverMonitorRestartWhileUnreachable(t *testing.T) {
+	h := newWatchHarness()
+	for i := int64(1); i <= 4; i++ {
+		h.tick(startedMs+i, nil)
+	}
+	require.Equal(t, []string{"【MooX】Monitor 反复重启（由 storage 观测）"}, h.titles())
+	down := errors.New("dial control:11003: connection refused")
+	for i := 0; i < int(RestartWindow/time.Minute)+5; i++ {
+		h.tick(0, down)
+	}
+	require.Equal(t, []string{"【MooX】Monitor 反复重启（由 storage 观测）", "【MooX】控制机或 Monitor 不可达（由 storage 观测）"}, h.titles(),
+		"失联期间窗口滑过也不推“不再反复重启”")
+	h.tick(startedMs+4, nil)
+	require.Equal(t, []string{
+		"【MooX】Monitor 反复重启（由 storage 观测）",
+		"【MooX】控制机或 Monitor 不可达（由 storage 观测）",
+		"【MooX】控制机与 Monitor 已恢复可达（由 storage 观测）",
+		"【MooX】Monitor 不再反复重启（由 storage 观测）",
+	}, h.titles(), "恢复应答后两条恢复各推一次")
+}
+
 // 拉取的结果交给直推判断：响应里的 Monitor 启动时间传过去，失败时传错误。
 func TestSyncerHandsFetchResultToWatch(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "host-agent", "host-policy.json")

@@ -96,7 +96,8 @@ func (w *Watch) Observe(ctx context.Context, startedAt int64, err error) {
 		messages = append(messages, w.message(kindRestart, notification.SeverityCritical, "Monitor 反复重启",
 			fmt.Sprintf("主机 %s 的采集器看到 Monitor 的启动时间在 %d 分钟内变了 %d 次（最近一次启动 %s）：Monitor 可能在崩溃后被反复拉起，期间告警可能漏发。查看控制机上 monitor 的日志。10 分钟内连续部署控制机三次也会出现这一条。",
 				w.host, int(RestartWindow/time.Minute), len(w.changes), time.UnixMilli(w.lastStart).UTC().Format(time.RFC3339))))
-	case !looping && w.alerted[kindRestart]:
+	case err == nil && !looping && w.alerted[kindRestart]:
+		// 恢复要看到 Monitor 正常应答：拉取失败期间窗口照样按墙钟滑过，变化数降到 3 次以下不说明它好了（可能已经停死）。
 		messages = append(messages, w.message(kindRestart, notification.SeverityInfo, "Monitor 不再反复重启",
 			fmt.Sprintf("最近 %d 分钟里 Monitor 的启动时间变化少于 %d 次。", int(RestartWindow/time.Minute), RestartChanges)))
 	}
