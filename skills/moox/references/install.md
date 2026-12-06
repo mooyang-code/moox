@@ -251,13 +251,13 @@ cd moox-${VER}
 1. 准备这台电脑的操作身份（`setup operator`）：没有 `~/.config/moox/moox-cli.key` 就生成一把签名私钥，有就复用；它的公钥在下一步部署控制机时登记；
 2. 放行防火墙端口；
 3. 控制机先装 Admin、主机网关和 HostAgent（其余主机要向 Admin 要身份材料）；
-4. **导入本机备份里的密钥**（在控制机 Admin 起来之后、部署其余主机之前）：本机有 `moox.backup` 就先按覆盖导入密钥（`SecretMgr.ImportSecrets`，保留原密钥 ID），使部署 `archive-worker` 等组件时能从 Admin 读到 `[archive_object_store]` 等外部密钥；导入不改备份文件，中途失败重跑幂等。不想导入就先把 `moox.backup` 移走（预检 `backup_restore.status` 为 `will_import` 时会导入）；
+4. **导入本机备份里的密钥**（在控制机 Admin 起来之后、部署其余主机之前）：本机有 `moox.backup` 就先导入密钥（`SecretMgr.ImportSecrets`，保留原密钥 ID），使部署 `archive-worker` 等组件时能从 Admin 读到 `[archive_object_store]` 等外部密钥；新装与 `--wipe` 重装按密钥 ID 覆盖已有的，没装完时的 `--keep` 续装只补缺、不覆盖用户在管理台改过的（上一轮导入后删掉的会被补回来）；导入不改备份文件，中途失败重跑幂等。不想导入就先把 `moox.backup` 移走（预检 `backup_restore.status` 为 `will_import` 时会导入）；
 5. 带 EventBus、Storage 的主机（默认是存储机）；
 6. `setup init --stage storage`：业务空间、默认云账号密钥、元数据（控制机上的 Collector 启动时要核对元数据）；
 7. 控制机其余组件；
 8. 其余主机，因子机排最后；
 9. 统一等一次全部组件就绪；
-10. **导入本机备份里的告警渠道**（在全部组件就绪之后、完整初始化之前）：本机有 `moox.backup` 就按地址幂等覆盖导入告警渠道（`MonitorMgr.ImportNotificationChannels`）；没有备份则提示去管理台录入；
+10. **导入本机备份里的告警渠道**（在全部组件就绪之后、完整初始化之前）：本机有 `moox.backup` 就按地址导入告警渠道（`MonitorMgr.ImportNotificationChannels`；新装与重装覆盖同地址的，续装只补还没有的地址）；没有备份则提示去管理台录入；
 11. `setup init`：写入默认云账号密钥（只建不改）、只读检查告警渠道（为空时提醒）、登记云账号、采集计划，并输出管理台及密钥/监控入口地址；
 12. `setup start` 启动空间，先跑安装后自检（`doctor bootstrap --node <主机>`，逐台核对本机/SSH 事实与 Monitor 总览，失败报 `doctor_failed`），再跑逐空间验收（`setup verify`）；自检与验收通过后在控制机部署根下单独写出完成标记 `install-complete.json`。
 

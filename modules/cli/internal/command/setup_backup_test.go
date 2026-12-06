@@ -421,7 +421,7 @@ func TestImportBackupSecretsAndChannelsSplitAndLeaveFileUnchanged(t *testing.T) 
 		require.Equal(t, raw, after, "导入不改备份文件")
 	}
 
-	// 1. 控制机 Admin 就绪后先按 overwrite=true 覆盖导入密钥，重跑幂等。
+	// 1. 新装与 --wipe 重装：控制机 Admin 就绪后按 overwrite=true 覆盖导入密钥。
 	secretsGateway := &fakeBackupGateway{
 		importRsp: &adminpb.ImportSecretsRsp{
 			RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS},
@@ -429,46 +429,49 @@ func TestImportBackupSecretsAndChannelsSplitAndLeaveFileUnchanged(t *testing.T) 
 			Updated: 0,
 		},
 	}
-	secretsSummary, err := importBackupSecrets(context.Background(), secretsGateway, backupPath)
+	secretsSummary, err := importBackupSecrets(context.Background(), secretsGateway, backupPath, true)
 	require.NoError(t, err)
 	assert.True(t, secretsGateway.importCalled)
-	assert.True(t, secretsGateway.importOverwrite, "重装自动导入密钥必须覆盖已有初始密钥")
+	assert.True(t, secretsGateway.importOverwrite, "新装与重装导入密钥要覆盖部署时生成的初始值")
 	assert.Equal(t, creds.Passphrase(), secretsGateway.importPassphrase)
 	assert.False(t, secretsGateway.importChannelsCalled, "密钥导入阶段不得请求 Monitor 导入告警渠道")
 	assert.Equal(t, "secrets_imported", secretsSummary.Status)
 	assert.EqualValues(t, 2, secretsSummary.SecretsCreated)
 	requireBackupUnchanged()
 
-	// 重跑密钥导入（如中途失败后 --keep 续装）照常覆盖成功。
-	rerunGateway := &fakeBackupGateway{
+	// 续装（中途失败后 --keep）按 overwrite=false 只补缺：管理台里已有的密钥保持不变。
+	resumeGateway := &fakeBackupGateway{
 		importRsp: &adminpb.ImportSecretsRsp{
 			RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS},
 			Created: 0,
-			Updated: 2,
+			Skipped: []string{"binance", "okx"},
 		},
 	}
-	rerunSummary, err := importBackupSecrets(context.Background(), rerunGateway, backupPath)
+	resumeSummary, err := importBackupSecrets(context.Background(), resumeGateway, backupPath, false)
 	require.NoError(t, err)
-	assert.True(t, rerunGateway.importOverwrite)
-	assert.EqualValues(t, 2, rerunSummary.SecretsUpdated)
+	assert.True(t, resumeGateway.importCalled)
+	assert.False(t, resumeGateway.importOverwrite, "续装不得覆盖用户在管理台改过的密钥")
+	assert.Equal(t, 2, resumeSummary.SecretsSkipped)
+	assert.Contains(t, resumeSummary.Note, "新建 0、覆盖 0、保留已有 2")
 
 	// 2. 告警渠道导入失败时报错，重跑继续恢复。
 	failingGateway := &fakeBackupGateway{
 		importChannelsErr: errors.New("monitor unreachable"),
 	}
-	_, err = importBackupChannels(context.Background(), failingGateway, backupPath)
+	_, err = importBackupChannels(context.Background(), failingGateway, backupPath, true)
 	require.ErrorContains(t, err, "导入告警渠道备份失败")
 	requireBackupUnchanged()
 
-	// 3. 告警渠道导入成功：按 ImportNotificationChannels 导入。
+	// 3. 告警渠道导入成功：新装与重装整批交给 ImportNotificationChannels 按地址覆盖，不先查已有渠道。
 	channelsGateway := &fakeBackupGateway{
+		channelErr: errors.New("覆盖导入不该查询已有渠道"),
 		importChannelsRsp: &monitorpb.ImportNotificationChannelsRsp{
 			RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS},
 			Created: 1,
 			Updated: 1,
 		},
 	}
-	channelsSummary, err := importBackupChannels(context.Background(), channelsGateway, backupPath)
+	channelsSummary, err := importBackupChannels(context.Background(), channelsGateway, backupPath, true)
 	require.NoError(t, err)
 	assert.False(t, channelsGateway.importCalled)
 	assert.True(t, channelsGateway.importChannelsCalled)
@@ -482,11 +485,42 @@ func TestImportBackupSecretsAndChannelsSplitAndLeaveFileUnchanged(t *testing.T) 
 	assert.EqualValues(t, 1, channelsSummary.ChannelsCreated)
 	assert.EqualValues(t, 1, channelsSummary.ChannelsUpdated)
 
-	merged := mergeRestoreBackupSummary(rerunSummary, channelsSummary)
+	merged := mergeRestoreBackupSummary(secretsSummary, channelsSummary)
 	assert.Equal(t, "imported", merged.Status)
-	assert.EqualValues(t, 2, merged.SecretsUpdated)
+	assert.EqualValues(t, 2, merged.SecretsCreated)
 	assert.EqualValues(t, 1, merged.ChannelsCreated)
 	assert.EqualValues(t, 1, merged.ChannelsUpdated)
+	assert.Equal(t, "已自动从备份恢复密钥（新建 2、覆盖 0、保留已有 0）与告警渠道（新建 1、覆盖 1、保留已有 0）", merged.Note)
+	requireBackupUnchanged()
+
+	// 4. 续装只补缺：Monitor 里已有的地址（用户可能改过用途或密钥）跳过，只导入缺的。
+	resumeChannels := &fakeBackupGateway{
+		listChannels: []*monitorpb.NotificationChannel{{ChannelId: "new-id", ChannelType: "feishu", WebhookUrl: "https://open.feishu.cn/hook/abc", Purpose: "all"}},
+		importChannelsRsp: &monitorpb.ImportNotificationChannelsRsp{
+			RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS},
+			Created: 1,
+		},
+	}
+	resumeChannelsSummary, err := importBackupChannels(context.Background(), resumeChannels, backupPath, false)
+	require.NoError(t, err)
+	require.Len(t, resumeChannels.importedChannels, 1)
+	assert.Equal(t, "https://qyapi.weixin.qq.com/hook/def", resumeChannels.importedChannels[0].GetWebhookUrl())
+	assert.EqualValues(t, 1, resumeChannelsSummary.ChannelsCreated)
+	assert.Equal(t, 1, resumeChannelsSummary.ChannelsSkipped)
+	merged = mergeRestoreBackupSummary(resumeSummary, resumeChannelsSummary)
+	assert.Equal(t, "已自动从备份恢复密钥（新建 0、覆盖 0、保留已有 2）与告警渠道（新建 1、覆盖 0、保留已有 1）", merged.Note)
+
+	// 地址全都已有时不调用导入；查询已有渠道失败就报错，不盲目导入。
+	allExisting := &fakeBackupGateway{listChannels: []*monitorpb.NotificationChannel{
+		{WebhookUrl: "https://open.feishu.cn/hook/abc"},
+		{WebhookUrl: "https://qyapi.weixin.qq.com/hook/def"},
+	}}
+	allSummary, err := importBackupChannels(context.Background(), allExisting, backupPath, false)
+	require.NoError(t, err)
+	assert.False(t, allExisting.importChannelsCalled)
+	assert.Equal(t, 2, allSummary.ChannelsSkipped)
+	_, err = importBackupChannels(context.Background(), &fakeBackupGateway{channelErr: errors.New("monitor unreachable")}, backupPath, false)
+	require.ErrorContains(t, err, "查询已有告警渠道失败")
 	requireBackupUnchanged()
 }
 
@@ -508,10 +542,10 @@ func TestDefaultRestoreImportsAnyExistingBackup(t *testing.T) {
 	}
 	t.Cleanup(func() { openCommandGateway = previous })
 
-	summary, err := defaultSetupRestoreBackupSecrets(context.Background(), manifest, snapshot)
+	summary, err := defaultSetupRestoreBackupSecrets(context.Background(), manifest, snapshot, true)
 	require.NoError(t, err)
 	assert.Equal(t, "no_backup", summary.Status)
-	summary, err = defaultSetupRestoreBackupChannels(context.Background(), manifest, snapshot)
+	summary, err = defaultSetupRestoreBackupChannels(context.Background(), manifest, snapshot, true)
 	require.NoError(t, err)
 	assert.Equal(t, "no_backup", summary.Status)
 	assert.Zero(t, opened, "没有备份时不连网关")
@@ -525,11 +559,11 @@ func TestDefaultRestoreImportsAnyExistingBackup(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, setupbackup.WriteAtomic(topology.BackupPathFor(manifest), raw))
 
-	summary, err = defaultSetupRestoreBackupSecrets(context.Background(), manifest, snapshot)
+	summary, err = defaultSetupRestoreBackupSecrets(context.Background(), manifest, snapshot, true)
 	require.NoError(t, err)
 	assert.Equal(t, "secrets_imported", summary.Status)
 	assert.True(t, gateway.importCalled)
-	summary, err = defaultSetupRestoreBackupChannels(context.Background(), manifest, snapshot)
+	summary, err = defaultSetupRestoreBackupChannels(context.Background(), manifest, snapshot, true)
 	require.NoError(t, err)
 	assert.Equal(t, "imported", summary.Status)
 	assert.True(t, gateway.importChannelsCalled)

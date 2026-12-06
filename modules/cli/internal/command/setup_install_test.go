@@ -91,6 +91,8 @@ type installHarness struct {
 	// restoreSecretsErr/restoreChannelsErr 控制安装自动导入密钥/告警渠道失败。
 	restoreSecretsErr  error
 	restoreChannelsErr error
+	// restoreOverwrite 依次记下每次导入（密钥、告警渠道）收到的 overwrite：新装与 --wipe 为 true，续装为 false。
+	restoreOverwrite []bool
 	// scfPackageWarning 不为空时代码包检查失败，内容是摘要里的警告。
 	scfPackageWarning string
 	// seedDirs 是读种子用过的目录，initSources 是完整初始化收到的源目录。
@@ -247,10 +249,11 @@ func newInstallHarness(t *testing.T) *installHarness {
 			return setupBackupOutput{Path: backupPath, SecretCount: h.previewSecrets, ChannelCount: h.previewChannels}, nil
 		},
 		// 两步导入与真实依赖一致：本机有备份就导入，没有就跳过；导入不改备份文件。
-		restoreBackupSecrets: func(_ context.Context, file string, snapshot *setupSnapshot) (*setupRestoreBackupSummary, error) {
+		restoreBackupSecrets: func(_ context.Context, file string, snapshot *setupSnapshot, overwrite bool) (*setupRestoreBackupSummary, error) {
 			if err := record("restore-secrets"); err != nil {
 				return nil, err
 			}
+			h.restoreOverwrite = append(h.restoreOverwrite, overwrite)
 			if h.restoreSecretsErr != nil {
 				return nil, h.restoreSecretsErr
 			}
@@ -269,10 +272,11 @@ func newInstallHarness(t *testing.T) *installHarness {
 				Note:           fmt.Sprintf("已导入 %d 把密钥", meta.Secrets.Count),
 			}, nil
 		},
-		restoreBackupChannels: func(_ context.Context, file string, snapshot *setupSnapshot) (*setupRestoreBackupSummary, error) {
+		restoreBackupChannels: func(_ context.Context, file string, snapshot *setupSnapshot, overwrite bool) (*setupRestoreBackupSummary, error) {
 			if err := record("restore-channels"); err != nil {
 				return nil, err
 			}
+			h.restoreOverwrite = append(h.restoreOverwrite, overwrite)
 			if h.restoreChannelsErr != nil {
 				return nil, h.restoreChannelsErr
 			}
@@ -696,6 +700,7 @@ func TestSetupInstallFreshImportsExistingBackup(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, h.calls, "restore-secrets")
 	require.Contains(t, h.calls, "restore-channels")
+	require.Equal(t, []bool{true, true}, h.restoreOverwrite, "新装覆盖导入（盖掉部署时生成的初始值）")
 	require.Contains(t, out, `"secrets_created":2`)
 	require.Contains(t, out, `"channels_created":1`)
 	require.Equal(t, raw, h.backupBytes(), "导入不改备份文件")
@@ -769,6 +774,7 @@ func TestSetupInstallWipesBacksUpAndAutoRestores(t *testing.T) {
 	require.Less(t, slices.IndexFunc(h.calls, func(call string) bool { return strings.HasPrefix(call, "wipe:") }), slices.Index(h.calls, "firewall"))
 	require.Less(t, slices.Index(h.calls, "restore-secrets"), slices.Index(h.calls, "deploy:factor"))
 	require.Less(t, slices.Index(h.calls, "restore-channels"), slices.Index(h.calls, "init"))
+	require.Equal(t, []bool{true, true}, h.restoreOverwrite, "--wipe 重装覆盖导入")
 	require.Contains(t, h.calls, "mark-complete")
 	require.Contains(t, out, `"secrets_created":3`)
 	require.Contains(t, out, `"channels_created":2`)
@@ -1360,14 +1366,16 @@ func TestSetupInstallSplitRestoreResumesIdempotentlyAfterFactorFailure(t *testin
 	require.ErrorContains(t, err, "install_step_failed")
 	require.Contains(t, h.calls, "restore-secrets", "部署因子机之前已导入密钥")
 	require.NotContains(t, h.calls, "restore-channels")
+	require.Equal(t, []bool{true}, h.restoreOverwrite, "--wipe 重装覆盖导入")
 	written := h.backupBytes()
 
-	h.fail, h.calls = "", nil
+	h.fail, h.calls, h.restoreOverwrite = "", nil, nil
 	h.markIncomplete()
 	out, err = h.run("install", "--space-id", "crypto", "--keep", "--yes")
 	require.NoError(t, err)
 	require.Contains(t, h.calls, "restore-secrets")
 	require.Contains(t, h.calls, "restore-channels")
+	require.Equal(t, []bool{false, false}, h.restoreOverwrite, "续装只补缺，不覆盖用户在管理台改过的密钥与渠道")
 	require.Less(t, slices.Index(h.calls, "restore-secrets"), slices.Index(h.calls, "deploy:factor"))
 	require.Contains(t, out, `"secrets_created":4`)
 	require.Contains(t, out, `"channels_created":2`)

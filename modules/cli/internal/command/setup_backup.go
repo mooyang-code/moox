@@ -61,7 +61,13 @@ type setupRestoreBackupSummary struct {
 	SecretsSkipped  int    `json:"secrets_skipped,omitempty"`
 	ChannelsCreated int32  `json:"channels_created,omitempty"`
 	ChannelsUpdated int32  `json:"channels_updated,omitempty"`
+	ChannelsSkipped int    `json:"channels_skipped,omitempty"`
 	Note            string `json:"note"`
+}
+
+// restoreCountsText 把一类条目的导入结果写成“新建 N、覆盖 N、保留已有 N”，续装只补缺时覆盖数为 0、保留数是跳过的已有条目。
+func restoreCountsText(created, updated int32, skipped int) string {
+	return fmt.Sprintf("新建 %d、覆盖 %d、保留已有 %d", created, updated, skipped)
 }
 
 // setupBackupPath 返回 moox.toml 同目录的备份文件路径；测试里未经过 topology.Load 时回退到命令行 --file。
@@ -273,9 +279,9 @@ func findBackupToImport(file string, snapshot *setupSnapshot) (backupPath string
 	return backupPath, nil, nil
 }
 
-// defaultSetupRestoreBackupSecrets 在控制机 Admin 就绪后、部署其余主机之前，本机有备份就按覆盖导入其中的密钥；
-// 导入不改备份文件，中途失败重跑幂等。
-func defaultSetupRestoreBackupSecrets(ctx context.Context, file string, snapshot *setupSnapshot) (*setupRestoreBackupSummary, error) {
+// defaultSetupRestoreBackupSecrets 在控制机 Admin 就绪后、部署其余主机之前，本机有备份就导入其中的密钥；
+// overwrite 见 importBackupSecrets。导入不改备份文件，中途失败重跑幂等。
+func defaultSetupRestoreBackupSecrets(ctx context.Context, file string, snapshot *setupSnapshot, overwrite bool) (*setupRestoreBackupSummary, error) {
 	backupPath, skipped, err := findBackupToImport(file, snapshot)
 	if err != nil || skipped != nil {
 		return skipped, err
@@ -285,11 +291,11 @@ func defaultSetupRestoreBackupSecrets(ctx context.Context, file string, snapshot
 		return nil, err
 	}
 	defer gateway.Close()
-	return importBackupSecrets(ctx, gateway, backupPath)
+	return importBackupSecrets(ctx, gateway, backupPath, overwrite)
 }
 
-// defaultSetupRestoreBackupChannels 在全部组件就绪后、完整初始化之前，本机有备份就按地址幂等覆盖导入其中的告警渠道。
-func defaultSetupRestoreBackupChannels(ctx context.Context, file string, snapshot *setupSnapshot) (*setupRestoreBackupSummary, error) {
+// defaultSetupRestoreBackupChannels 在全部组件就绪后、完整初始化之前，本机有备份就按地址导入其中的告警渠道；overwrite 见 importBackupChannels。
+func defaultSetupRestoreBackupChannels(ctx context.Context, file string, snapshot *setupSnapshot, overwrite bool) (*setupRestoreBackupSummary, error) {
 	backupPath, skipped, err := findBackupToImport(file, snapshot)
 	if err != nil || skipped != nil {
 		return skipped, err
@@ -299,7 +305,7 @@ func defaultSetupRestoreBackupChannels(ctx context.Context, file string, snapsho
 		return nil, err
 	}
 	defer gateway.Close()
-	return importBackupChannels(ctx, gateway, backupPath)
+	return importBackupChannels(ctx, gateway, backupPath, overwrite)
 }
 
 // openBackupForImport 读取、校验并用本机钥匙串密钥解开要导入的备份文件；调用方负责在用完后调用 creds.Clear()。
@@ -320,8 +326,11 @@ func openBackupForImport(backupPath string) (*setupbackup.Opened, *setupbackup.C
 	return opened, creds, nil
 }
 
-// importBackupSecrets 解开本机备份，按覆盖导入其中全部非系统密钥（保留原密钥 ID）。
-func importBackupSecrets(ctx context.Context, gateway gatewayclient.Invoker, backupPath string) (*setupRestoreBackupSummary, error) {
+// importBackupSecrets 解开本机备份，导入其中全部非系统密钥（保留原密钥 ID）。
+// overwrite 为 true（新装、--wipe 重装）时覆盖同 ID 的已有密钥，比如部署时生成的初始值；
+// 为 false（--keep 续装）时同 ID 已存在就跳过：上一轮可能已导入过，用户随后又在管理台改过。
+// 已知差别：续装时，上一轮导入后又在管理台删掉的密钥会被补回来。
+func importBackupSecrets(ctx context.Context, gateway gatewayclient.Invoker, backupPath string, overwrite bool) (*setupRestoreBackupSummary, error) {
 	opened, creds, err := openBackupForImport(backupPath)
 	if err != nil {
 		return nil, err
@@ -332,7 +341,7 @@ func importBackupSecrets(ctx context.Context, gateway gatewayclient.Invoker, bac
 	secretReq := &adminpb.ImportSecretsReq{
 		Bundle:     opened.File.Secrets.Bundle,
 		Passphrase: creds.Passphrase(),
-		Overwrite:  true,
+		Overwrite:  overwrite,
 	}
 	if err := invokeSecretMgr(ctx, gateway, "ImportSecrets", secretReq, secretRsp, secretRsp.GetRetInfo); err != nil {
 		return nil, fmt.Errorf("导入密钥备份失败：%w", err)
@@ -346,30 +355,48 @@ func importBackupSecrets(ctx context.Context, gateway gatewayclient.Invoker, bac
 		SecretsCreated: secretRsp.GetCreated(),
 		SecretsUpdated: secretRsp.GetUpdated(),
 		SecretsSkipped: len(secretRsp.GetSkipped()),
-		Note: fmt.Sprintf("已自动从备份恢复密钥（新建 %d、覆盖 %d）；告警渠道将在全部组件就绪后导入",
-			secretRsp.GetCreated(), secretRsp.GetUpdated()),
+		Note: fmt.Sprintf("已自动从备份恢复密钥（%s）；告警渠道将在全部组件就绪后导入",
+			restoreCountsText(secretRsp.GetCreated(), secretRsp.GetUpdated(), len(secretRsp.GetSkipped()))),
 	}, nil
 }
 
-// importBackupChannels 解开本机备份，按地址幂等覆盖导入其中全部告警渠道。
-func importBackupChannels(ctx context.Context, gateway gatewayclient.Invoker, backupPath string) (*setupRestoreBackupSummary, error) {
+// importBackupChannels 解开本机备份，按地址导入其中的告警渠道。
+// overwrite 为 true（新装、--wipe 重装）时整批交给 Monitor 按地址幂等覆盖；
+// 为 false（--keep 续装）时先列出 Monitor 里已有的渠道，地址已存在的跳过，只补缺。
+// 已知差别：续装时，上一轮导入后又在管理台删掉的渠道会被补回来。
+func importBackupChannels(ctx context.Context, gateway gatewayclient.Invoker, backupPath string, overwrite bool) (*setupRestoreBackupSummary, error) {
 	opened, creds, err := openBackupForImport(backupPath)
 	if err != nil {
 		return nil, err
 	}
 	defer creds.Clear()
 
-	var channelsCreated, channelsUpdated int32
-	if len(opened.Channels) > 0 {
-		items := make([]*monitorpb.ImportNotificationChannel, 0, len(opened.Channels))
-		for _, ch := range opened.Channels {
-			items = append(items, &monitorpb.ImportNotificationChannel{
-				ChannelType: ch.ChannelType,
-				WebhookUrl:  ch.WebhookURL,
-				Secret:      ch.Secret,
-				Purpose:     ch.Purpose,
-			})
+	existing := map[string]bool{}
+	if !overwrite && len(opened.Channels) > 0 {
+		listRsp := &monitorpb.ListNotificationChannelsRsp{}
+		if err := invokeMonitor(ctx, gateway, "ListNotificationChannels", &monitorpb.ListNotificationChannelsReq{}, listRsp, listRsp.GetRetInfo); err != nil {
+			return nil, fmt.Errorf("查询已有告警渠道失败：%w", err)
 		}
+		for _, ch := range listRsp.GetChannels() {
+			existing[strings.TrimSpace(ch.GetWebhookUrl())] = true
+		}
+	}
+	items := make([]*monitorpb.ImportNotificationChannel, 0, len(opened.Channels))
+	channelsSkipped := 0
+	for _, ch := range opened.Channels {
+		if existing[strings.TrimSpace(ch.WebhookURL)] {
+			channelsSkipped++
+			continue
+		}
+		items = append(items, &monitorpb.ImportNotificationChannel{
+			ChannelType: ch.ChannelType,
+			WebhookUrl:  ch.WebhookURL,
+			Secret:      ch.Secret,
+			Purpose:     ch.Purpose,
+		})
+	}
+	var channelsCreated, channelsUpdated int32
+	if len(items) > 0 {
 		channelRsp := &monitorpb.ImportNotificationChannelsRsp{}
 		if err := invokeMonitor(ctx, gateway, "ImportNotificationChannels", &monitorpb.ImportNotificationChannelsReq{Channels: items}, channelRsp, channelRsp.GetRetInfo); err != nil {
 			return nil, fmt.Errorf("导入告警渠道备份失败：%w", err)
@@ -383,7 +410,8 @@ func importBackupChannels(ctx context.Context, gateway gatewayclient.Invoker, ba
 		Path:            backupPath,
 		ChannelsCreated: channelsCreated,
 		ChannelsUpdated: channelsUpdated,
-		Note:            fmt.Sprintf("已自动从备份恢复告警渠道（新建 %d、覆盖 %d）", channelsCreated, channelsUpdated),
+		ChannelsSkipped: channelsSkipped,
+		Note:            fmt.Sprintf("已自动从备份恢复告警渠道（%s）", restoreCountsText(channelsCreated, channelsUpdated, channelsSkipped)),
 	}, nil
 }
 
