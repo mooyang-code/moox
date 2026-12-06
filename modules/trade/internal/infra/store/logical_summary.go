@@ -8,34 +8,24 @@ import (
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 )
 
-// LogicalAccountEquitySummary 是组合账户启用成员的受管权益合计（不扫描权益曲线表或持仓表，供净敞口等路径使用）。
-type LogicalAccountEquitySummary struct {
-	EnabledMemberIDs []string
-	TotalEquity      *string
-}
-
-// BatchLogicalAccountEquities 按分片批量读取组合启用成员集合、对应执行账户快照及启用成员受管权益合计（含保证金币固定值）。
-// 无启用成员的组合 EnabledMemberIDs 为空且 TotalEquity 为 nil；有启用成员但任一成员缺有效权益时 TotalEquity 为 nil。
-func (s *Store) BatchLogicalAccountEquities(
+// BatchLogicalAccountMembers 按分片批量读取一组组合账户的启用成员集合与对应的执行账户记录（含快照）。
+// 无启用成员的组合在返回的 map 里没有条目。
+func (s *Store) BatchLogicalAccountMembers(
 	ctx context.Context,
 	spaceID string,
 	logicalIDs []string,
-) (map[string]LogicalAccountEquitySummary, map[string]TradingAccountRecord, error) {
-	result := make(map[string]LogicalAccountEquitySummary, len(logicalIDs))
+) (map[string]map[string]struct{}, map[string]TradingAccountRecord, error) {
+	members := make(map[string]map[string]struct{}, len(logicalIDs))
 	accounts := make(map[string]TradingAccountRecord)
 	if len(logicalIDs) == 0 {
-		return result, accounts, nil
+		return members, accounts, nil
 	}
 	ids := dedupeNonEmptyStrings(logicalIDs)
-	for _, id := range ids {
-		result[id] = LogicalAccountEquitySummary{}
-	}
 
 	type memberRow struct {
 		LogicalAccountID string `gorm:"column:c_logical_account_id"`
 		TradingAccountID string `gorm:"column:c_trading_account_id"`
 	}
-	memberToLogical := make(map[string]string)
 	accountIDs := make([]string, 0)
 	for _, chunk := range chunkStrings(ids, inClauseChunkSize) {
 		var rows []memberRow
@@ -47,19 +37,19 @@ func (s *Store) BatchLogicalAccountEquities(
 			return nil, nil, err
 		}
 		for _, row := range rows {
-			summary := result[row.LogicalAccountID]
-			summary.EnabledMemberIDs = append(summary.EnabledMemberIDs, row.TradingAccountID)
-			result[row.LogicalAccountID] = summary
-			memberToLogical[row.TradingAccountID] = row.LogicalAccountID
+			set := members[row.LogicalAccountID]
+			if set == nil {
+				set = make(map[string]struct{})
+				members[row.LogicalAccountID] = set
+			}
+			set[row.TradingAccountID] = struct{}{}
 			accountIDs = append(accountIDs, row.TradingAccountID)
 		}
 	}
 	if len(accountIDs) == 0 {
-		return result, accounts, nil
+		return members, accounts, nil
 	}
 
-	equitySums := make(map[string]shared.Decimal, len(ids))
-	syncedMembers := make(map[string]int, len(ids))
 	for _, chunk := range chunkStrings(dedupeNonEmptyStrings(accountIDs), inClauseChunkSize) {
 		var accountRows []tradingAccountRow
 		if err := s.db.WithContext(ctx).Table("t_trading_accounts").
@@ -73,108 +63,41 @@ func (s *Store) BatchLogicalAccountEquities(
 				return nil, nil, err
 			}
 			accounts[account.TradingAccountID] = account
-			if logicalID, ok := memberToLogical[account.TradingAccountID]; ok {
-				if raw := strings.TrimSpace(account.Snapshot.Equity); raw != "" {
-					if val, parseErr := shared.ParseDecimal(raw); parseErr == nil {
-						if syncedMembers[logicalID] > 0 {
-							equitySums[logicalID] = equitySums[logicalID].Add(val)
-						} else {
-							equitySums[logicalID] = val
-						}
-						syncedMembers[logicalID]++
-					}
-				}
-			}
 		}
 	}
-
-	marginCoinByLogical := make(map[string]shared.Decimal)
-	for _, chunk := range chunkStrings(ids, inClauseChunkSize) {
-		var logicalRows []struct {
-			LogicalAccountID string `gorm:"column:c_logical_account_id"`
-			FundSettingsJSON string `gorm:"column:c_fund_settings_json"`
-		}
-		if err := s.db.WithContext(ctx).Table("t_logical_accounts").
-			Select("c_logical_account_id, c_fund_settings_json").
-			Where("c_space_id = ? AND c_logical_account_id IN ?", spaceID, chunk).
-			Scan(&logicalRows).Error; err != nil {
-			return nil, nil, err
-		}
-		for _, row := range logicalRows {
-			settings, err := s.ResolveFundSettings(LogicalAccountRecord{
-				SpaceID:          spaceID,
-				LogicalAccountID: row.LogicalAccountID,
-				FundSettingsJSON: row.FundSettingsJSON,
-			})
-			if err != nil {
-				continue
-			}
-			if v := settings.MarginCoinValue(); !v.IsZero() {
-				marginCoinByLogical[row.LogicalAccountID] = v
-			}
-		}
-	}
-
-	for id, summary := range result {
-		total := len(summary.EnabledMemberIDs)
-		if total > 0 && syncedMembers[id] == total {
-			sum := equitySums[id]
-			if marginCoin, ok := marginCoinByLogical[id]; ok {
-				sum = sum.Add(marginCoin)
-			}
-			str := sum.String()
-			summary.TotalEquity = &str
-			result[id] = summary
-		}
-	}
-	return result, accounts, nil
+	return members, accounts, nil
 }
 
-// LogicalAccountSummary 是组合账户列表与详情直接携带的聚合摘要：持仓标的数与成员权益合计。
-type LogicalAccountSummary struct {
-	PositionCount int32
-	// TotalEquity 是启用成员的权益合计；没有启用成员，或存在任一启用成员尚未同步有效权益时为 nil，以区分“还没同步”与“权益为零”。
-	TotalEquity *string
-}
-
-// BatchLogicalAccountSummaries 批量计算一组组合账户的持仓标的数（去重后的基础资产/股票代码数，
-// 现货/股票余额与永续持仓口径一致，不发外部交易所请求）与启用成员权益合计。
-func (s *Store) BatchLogicalAccountSummaries(
+// BatchLogicalAccountPositionCounts 批量计算一组组合账户的持仓标的数（去重后的基础资产/股票代码数，
+// 现货/股票余额与永续持仓口径一致，不发外部交易所请求）。没有持仓的组合计 0。
+// 组合权益不在这里求和：权益只有一个算法本体（application/equity 的组合权益函数），列表与详情都调它。
+func (s *Store) BatchLogicalAccountPositionCounts(
 	ctx context.Context,
 	spaceID string,
 	logicalIDs []string,
-) (map[string]LogicalAccountSummary, error) {
-	result := make(map[string]LogicalAccountSummary, len(logicalIDs))
+) (map[string]int32, error) {
+	result := make(map[string]int32, len(logicalIDs))
 	if len(logicalIDs) == 0 {
 		return result, nil
 	}
 	for _, id := range logicalIDs {
-		result[id] = LogicalAccountSummary{}
+		result[id] = 0
 	}
-
-	counts, equities, err := s.batchLogicalMemberStats(ctx, spaceID, logicalIDs)
+	counts, err := s.batchLogicalPositionCounts(ctx, spaceID, logicalIDs)
 	if err != nil {
 		return nil, err
 	}
 	for id, count := range counts {
-		summary := result[id]
-		summary.PositionCount = count
-		result[id] = summary
+		result[id] = count
 	}
-	for id, equity := range equities {
-		summary := result[id]
-		summary.TotalEquity = equity
-		result[id] = summary
-	}
-
 	return result, nil
 }
 
-func (s *Store) batchLogicalMemberStats(
+func (s *Store) batchLogicalPositionCounts(
 	ctx context.Context,
 	spaceID string,
 	logicalIDs []string,
-) (map[string]int32, map[string]*string, error) {
+) (map[string]int32, error) {
 	var members []struct {
 		LogicalAccountID string `gorm:"column:c_logical_account_id"`
 		TradingAccountID string `gorm:"column:c_trading_account_id"`
@@ -183,18 +106,16 @@ func (s *Store) batchLogicalMemberStats(
 		Select("c_logical_account_id, c_trading_account_id").
 		Where("c_space_id = ? AND c_logical_account_id IN ? AND c_enabled = 1", spaceID, logicalIDs).
 		Scan(&members).Error; err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if len(members) == 0 {
-		return map[string]int32{}, map[string]*string{}, nil
+		return map[string]int32{}, nil
 	}
 
 	memberToLogical := make(map[string]string, len(members))
-	expectedMembers := make(map[string]int, len(logicalIDs))
 	accountIDs := make([]string, 0, len(members))
 	for _, m := range members {
 		memberToLogical[m.TradingAccountID] = m.LogicalAccountID
-		expectedMembers[m.LogicalAccountID]++
 		accountIDs = append(accountIDs, m.TradingAccountID)
 	}
 
@@ -202,28 +123,14 @@ func (s *Store) batchLogicalMemberStats(
 	if err := s.db.WithContext(ctx).Table("t_trading_accounts").
 		Where("c_space_id = ? AND c_trading_account_id IN ?", spaceID, accountIDs).
 		Find(&accountRows).Error; err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	swapAccountIDs := make([]string, 0, len(accountRows))
 	balanceAccounts := make([]TradingAccountRecord, 0, len(accountRows))
-	equitySums := make(map[string]shared.Decimal, len(logicalIDs))
-	syncedMembers := make(map[string]int, len(logicalIDs))
 	for _, row := range accountRows {
 		account, err := decodeAccountRow(row)
 		if err != nil {
-			return nil, nil, err
-		}
-		if logicalID, ok := memberToLogical[account.TradingAccountID]; ok {
-			if raw := strings.TrimSpace(account.Snapshot.Equity); raw != "" {
-				if val, parseErr := shared.ParseDecimal(raw); parseErr == nil {
-					if syncedMembers[logicalID] > 0 {
-						equitySums[logicalID] = equitySums[logicalID].Add(val)
-					} else {
-						equitySums[logicalID] = val
-					}
-					syncedMembers[logicalID]++
-				}
-			}
+			return nil, err
 		}
 		if account.SupportsMarket(string(exchange.MarketTypeSwap)) {
 			swapAccountIDs = append(swapAccountIDs, account.TradingAccountID)
@@ -257,7 +164,7 @@ func (s *Store) batchLogicalMemberStats(
 			Select("c_trading_account_id, c_instrument_id, c_signed_quantity").
 			Where("c_space_id = ? AND c_trading_account_id IN ? AND c_market_type = ?", spaceID, swapAccountIDs, string(exchange.MarketTypeSwap)).
 			Scan(&positions).Error; err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		for _, pos := range positions {
 			qty, err := shared.ParseDecimal(pos.SignedQuantity)
@@ -292,7 +199,7 @@ func (s *Store) batchLogicalMemberStats(
 			Select("c_exchange, c_environment, c_market_type, c_instrument_id, c_base_asset, c_quote_asset").
 			Where("c_exchange IN ? AND c_market_type IN ?", exchanges, []string{string(exchange.MarketTypeSpot), string(exchange.MarketTypeEquity)}).
 			Scan(&instruments).Error; err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		type scopeKey struct {
 			exchange string
@@ -368,40 +275,5 @@ func (s *Store) batchLogicalMemberStats(
 	for logicalID, coins := range coinsByLogical {
 		counts[logicalID] = int32(len(coins))
 	}
-	var logicalRows []struct {
-		LogicalAccountID string `gorm:"column:c_logical_account_id"`
-		FundSettingsJSON string `gorm:"column:c_fund_settings_json"`
-	}
-	if err := s.db.WithContext(ctx).Table("t_logical_accounts").
-		Select("c_logical_account_id, c_fund_settings_json").
-		Where("c_space_id = ? AND c_logical_account_id IN ?", spaceID, logicalIDs).
-		Scan(&logicalRows).Error; err != nil {
-		return nil, nil, err
-	}
-	marginCoinByLogical := make(map[string]shared.Decimal, len(logicalRows))
-	for _, row := range logicalRows {
-		settings, err := s.ResolveFundSettings(LogicalAccountRecord{
-			SpaceID:          spaceID,
-			LogicalAccountID: row.LogicalAccountID,
-			FundSettingsJSON: row.FundSettingsJSON,
-		})
-		if err != nil {
-			continue
-		}
-		if v := settings.MarginCoinValue(); !v.IsZero() {
-			marginCoinByLogical[row.LogicalAccountID] = v
-		}
-	}
-	equities := make(map[string]*string, len(expectedMembers))
-	for logicalID, total := range expectedMembers {
-		if total > 0 && syncedMembers[logicalID] == total {
-			sum := equitySums[logicalID]
-			if marginCoin, ok := marginCoinByLogical[logicalID]; ok {
-				sum = sum.Add(marginCoin)
-			}
-			str := sum.String()
-			equities[logicalID] = &str
-		}
-	}
-	return counts, equities, nil
+	return counts, nil
 }

@@ -7,32 +7,28 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestUpsertAccountEquityPointRejectsOlderSource(t *testing.T) {
+// 同一分钟桶后写覆盖：来源时间更早也照样覆盖（来源时间只是记录，不参与取舍）。
+func TestUpsertLogicalAccountEquityPointOverwritesBucket(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()
+	seedPortfolioLogicalAccount(t, s, "space", "la-1", "组合一", "PAPER", "USDT")
 	require.NoError(t, s.Transaction(ctx, func(tx *Tx) error {
-		if err := tx.CreateTradingAccount(TradingAccountRecord{
-			SpaceID: "space", TradingAccountID: "account", Name: "Paper",
-			Exchange: "binance", Markets: []string{"spot"}, ExecutionMode: "PAPER",
-			SettlementAsset: "USDT", Status: "ENABLED",
-		}); err != nil {
-			return err
-		}
-		return tx.UpsertAccountEquityPoint(EquityPointRecord{
-			SpaceID: "space", TradingAccountID: "account", BucketTime: 60_000,
+		return tx.UpsertLogicalAccountEquityPoint(EquityPointRecord{
+			SpaceID: "space", LogicalAccountID: "la-1", BucketTime: 60_000,
 			Equity: "100", AvailableFunds: "90", UsedMargin: "10", SourceTime: 200,
 		})
 	}))
 	require.NoError(t, s.Transaction(ctx, func(tx *Tx) error {
-		return tx.UpsertAccountEquityPoint(EquityPointRecord{
-			SpaceID: "space", TradingAccountID: "account", BucketTime: 60_000,
+		return tx.UpsertLogicalAccountEquityPoint(EquityPointRecord{
+			SpaceID: "space", LogicalAccountID: "la-1", BucketTime: 60_000,
 			Equity: "1", AvailableFunds: "1", UsedMargin: "0", SourceTime: 100,
 		})
 	}))
-	points, err := s.ListAccountEquityPoints(ctx, "space", "account", 0, 0)
+	points, err := s.ListLogicalAccountEquityPoints(ctx, "space", "la-1", 0, 0)
 	require.NoError(t, err)
 	require.Len(t, points, 1)
-	require.Equal(t, "100", points[0].Equity)
+	require.Equal(t, "1", points[0].Equity)
+	require.Equal(t, int64(100), points[0].SourceTime)
 }
 
 func TestListLogicalAccountEquityPointsBatch(t *testing.T) {
@@ -81,39 +77,4 @@ func TestListLogicalAccountEquityPointsBatch(t *testing.T) {
 	empty2, err := s.ReadOnly().ListLogicalAccountEquityPointsBatch(ctx, "crypto", []string{"  ", ""}, 0, 0)
 	require.NoError(t, err)
 	require.Empty(t, empty2)
-}
-
-func TestForceUpsertLogicalAccountEquityPointOverwritesNewerSourceTime(t *testing.T) {
-	s := openTestStore(t)
-	ctx := context.Background()
-	seedPortfolioLogicalAccount(t, s, "crypto", "la-1", "组合一", "PAPER", "USDT")
-
-	require.NoError(t, s.Transaction(ctx, func(tx *Tx) error {
-		return tx.UpsertLogicalAccountEquityPoint(EquityPointRecord{
-			SpaceID: "crypto", LogicalAccountID: "la-1", BucketTime: 60_000,
-			Equity: "10000", AvailableFunds: "10000", UsedMargin: "0", SourceTime: 90_000,
-		})
-	}))
-	// 普通 Upsert 遇到更旧 SourceTime 时拒绝覆写。
-	require.NoError(t, s.Transaction(ctx, func(tx *Tx) error {
-		return tx.UpsertLogicalAccountEquityPoint(EquityPointRecord{
-			SpaceID: "crypto", LogicalAccountID: "la-1", BucketTime: 60_000,
-			Equity: "1", AvailableFunds: "1", UsedMargin: "0", SourceTime: 70_000,
-		})
-	}))
-	pt, err := s.LatestLogicalAccountEquityPoint(ctx, "crypto", "la-1")
-	require.NoError(t, err)
-	require.Equal(t, "10000", pt.Equity)
-
-	// ForceUpsert 在更旧 SourceTime 下仍必须强制覆盖（用于结构性变更刷新同桶权益点）。
-	require.NoError(t, s.Transaction(ctx, func(tx *Tx) error {
-		return tx.ForceUpsertLogicalAccountEquityPoint(EquityPointRecord{
-			SpaceID: "crypto", LogicalAccountID: "la-1", BucketTime: 60_000,
-			Equity: "15000", AvailableFunds: "15000", UsedMargin: "0", SourceTime: 70_000,
-		})
-	}))
-	pt, err = s.LatestLogicalAccountEquityPoint(ctx, "crypto", "la-1")
-	require.NoError(t, err)
-	require.Equal(t, "15000", pt.Equity)
-	require.Equal(t, int64(70_000), pt.SourceTime)
 }

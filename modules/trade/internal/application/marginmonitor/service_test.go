@@ -153,7 +153,7 @@ func TestEvaluateUsesTheConfiguredThresholds(t *testing.T) {
 
 func TestMonitoredBinanceAndOKXProductionLiveAccountsWithAKnownType(t *testing.T) {
 	account := standardAccount("1")
-	require.True(t, monitored(account))
+	require.True(t, account.MarginMonitored())
 	require.Empty(t, unsupportedNote(account))
 	for name, mutate := range map[string]func(*store.TradingAccountRecord){
 		"模拟盘":  func(a *store.TradingAccountRecord) { a.ExecutionMode = "PAPER" },
@@ -163,30 +163,30 @@ func TestMonitoredBinanceAndOKXProductionLiveAccountsWithAKnownType(t *testing.T
 	} {
 		changed := account
 		mutate(&changed)
-		require.False(t, monitored(changed), name)
+		require.False(t, changed.MarginMonitored(), name)
 		require.Empty(t, unsupportedNote(changed), name+"：不在监控范围，也不用提示")
 	}
 
 	// OKX 统一账户已接入监控；模拟盘/测试网/仅现货仍不监控。
 	okxAccount := account
 	okxAccount.Exchange, okxAccount.AccountMode = "okx", "OKX_UNIFIED"
-	require.True(t, monitored(okxAccount))
+	require.True(t, okxAccount.MarginMonitored())
 	require.Empty(t, unsupportedNote(okxAccount))
 	okxTestnet := okxAccount
 	okxTestnet.Environment = "TESTNET"
-	require.False(t, monitored(okxTestnet))
+	require.False(t, okxTestnet.MarginMonitored())
 	okxSpotOnly := okxAccount
 	okxSpotOnly.Markets = []string{"spot"}
-	require.False(t, monitored(okxSpotOnly))
+	require.False(t, okxSpotOnly.MarginMonitored())
 
 	// 币安和 OKX 账户类型还没有检测写入时：不监控，说明原因。
 	unknown := account
 	unknown.AccountMode = ""
-	require.False(t, monitored(unknown))
+	require.False(t, unknown.MarginMonitored())
 	require.Contains(t, unsupportedNote(unknown), "账户类型")
 	unknownOKX := okxAccount
 	unknownOKX.AccountMode = ""
-	require.False(t, monitored(unknownOKX))
+	require.False(t, unknownOKX.MarginMonitored())
 	require.Contains(t, unsupportedNote(unknownOKX), "账户类型")
 }
 

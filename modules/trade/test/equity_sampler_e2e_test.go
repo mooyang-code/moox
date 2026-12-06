@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestEquitySamplerPersistsOneMonotonicAccountPointE2E(t *testing.T) {
+func TestEquitySamplerPersistsOneLogicalPointPerBucketE2E(t *testing.T) {
 	ctx := context.Background()
 	f := newPaperFixture(t, exchange.MarketTypeSpot)
 	seedLogicalAccount(t, f.store)
@@ -27,13 +27,12 @@ func TestEquitySamplerPersistsOneMonotonicAccountPointE2E(t *testing.T) {
 	sampler.Enqueue(testAccount)
 	require.NoError(t, sampler.RunPending(ctx))
 
-	points, err := f.store.ListAccountEquityPoints(ctx, testSpace, testAccount, 0, 0)
+	points, err := f.store.ListLogicalAccountEquityPoints(ctx, testSpace, testLogicalAccount, 0, 0)
 	require.NoError(t, err)
 	require.Len(t, points, 1)
 	require.Equal(t, "550000", points[0].Equity)
 
-	// A newer source wins, while a later write carrying an older exchange
-	// watermark cannot overwrite the same minute bucket.
+	// 同一分钟桶按写入顺序后写覆盖：后一次采样的权益是最终值，来源时间更早也一样覆盖。
 	require.NoError(t, f.store.Transaction(ctx, func(tx *store.Tx) error {
 		return tx.UpdateTradingAccountSnapshot(testSpace, testAccount, store.TradingAccountSnapshot{
 			Balances:          []store.AssetBalance{{Wallet: "UNIFIED", Asset: "USDT", Available: "200000", Total: "200000"}},
@@ -52,8 +51,8 @@ func TestEquitySamplerPersistsOneMonotonicAccountPointE2E(t *testing.T) {
 	}))
 	require.NoError(t, newer.SampleAccount(ctx, testAccount))
 
-	points, err = f.store.ListAccountEquityPoints(ctx, testSpace, testAccount, 0, 0)
+	points, err = f.store.ListLogicalAccountEquityPoints(ctx, testSpace, testLogicalAccount, 0, 0)
 	require.NoError(t, err)
 	require.Len(t, points, 1)
-	require.Equal(t, "200000", points[0].Equity)
+	require.Equal(t, "1", points[0].Equity, "后写覆盖同一分钟桶")
 }

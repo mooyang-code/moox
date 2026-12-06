@@ -366,7 +366,6 @@
         {"service":"trpc.moox.trade.TradeConsoleService","method":"ListTradingAccounts","component":"trade","port":11200,"max_body_bytes":4194304,"timeout_ms":5000,"read_only":true,"callers":["console","moox-cli"]},
         {"service":"trpc.moox.trade.TradeConsoleService","method":"PauseLogicalAccount","component":"trade","port":11200,"max_body_bytes":4194304,"timeout_ms":5000,"read_only":false,"callers":["console","moox-cli"]},
         {"service":"trpc.moox.trade.TradeConsoleService","method":"QueryCrossAccountExposure","component":"trade","port":11200,"max_body_bytes":4194304,"timeout_ms":10000,"read_only":true,"callers":["console","moox-cli"]},
-        {"service":"trpc.moox.trade.TradeConsoleService","method":"QueryEquityCurve","component":"trade","port":11200,"max_body_bytes":4194304,"timeout_ms":5000,"read_only":true,"callers":["console","moox-cli"]},
         {"service":"trpc.moox.trade.TradeConsoleService","method":"QueryPositionPnlLeaders","component":"trade","port":11200,"max_body_bytes":4194304,"timeout_ms":15000,"read_only":true,"callers":["console","moox-cli"]},
         {"service":"trpc.moox.trade.TradeConsoleService","method":"ReinspectTradingAccount","component":"trade","port":11200,"max_body_bytes":4194304,"timeout_ms":15000,"read_only":false,"callers":["console","moox-cli"]},
         {"service":"trpc.moox.trade.TradeConsoleService","method":"RemoveLogicalAccountMember","component":"trade","port":11200,"max_body_bytes":4194304,"timeout_ms":5000,"read_only":false,"callers":["console","moox-cli"]},

@@ -55,7 +55,7 @@ type Position struct {
 }
 
 // Query 查询组合或执行账户的实际持仓：永续读库内持仓表，余额类市场结合余额快照与实时参考价（或模拟盘最后成交价）估值。
-// 列表页的批量持仓计数仍走 store.BatchLogicalAccountSummaries，两边共用 exchange.CoinOf 按币归一。
+// 列表页的批量持仓计数仍走 store.BatchLogicalAccountPositionCounts，两边共用 exchange.CoinOf 按币归一。
 type Query struct {
 	Store    *store.Store
 	Adapters AdapterSource

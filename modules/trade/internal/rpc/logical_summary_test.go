@@ -6,6 +6,7 @@ import (
 	"time"
 
 	accountapp "github.com/mooyang-code/moox/modules/trade/internal/application/account"
+	equityapp "github.com/mooyang-code/moox/modules/trade/internal/application/equity"
 	logicalapp "github.com/mooyang-code/moox/modules/trade/internal/application/logicalaccount"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
@@ -23,8 +24,11 @@ func TestListLogicalAccountsIncludesAggregatedPositionCountAnd24hChange(t *testi
 
 	logicalSrv := &LogicalAccountServer{
 		LogicalAccounts: &logicalapp.Service{Store: st, Syncer: noopSyncer{}, Now: func() time.Time { return clock }},
-		Store:           st,
-		Now:             func() time.Time { return now },
+		// 总权益调唯一的组合权益算法。用例里这 2 个 ETH 不是受管资产（不是系统买入、也没配成保证金币或套利底仓），
+		// 不计入权益、也不用取价，所以总权益就是结算币的 1000。
+		Equity: &equityapp.Service{Store: st, Now: func() time.Time { return now }},
+		Store:  st,
+		Now:    func() time.Time { return now },
 	}
 	accountSrv := &AccountServer{
 		Accounts: &accountapp.Service{Store: st},
@@ -114,7 +118,8 @@ func TestListLogicalAccountsIncludesAggregatedPositionCountAnd24hChange(t *testi
 	item := listed.GetLogicalAccounts()[0]
 	require.Equal(t, int32(2), item.GetPositionCount(), "ETH 现货 + BTC 永续 = 2 个持仓标的")
 	require.NotNil(t, item.TotalEquity)
-	require.Equal(t, "1200", item.GetTotalEquity())
+	// 总权益是受管权益：这个 ETH 不是系统买入的受管现货，不计入权益（持仓标的数仍然按余额计它）。
+	require.Equal(t, "1000", item.GetTotalEquity())
 	// 列表带最近的收盘净值走势与当前回撤（没有出入金记录时首点口径重置，以首日收盘为起点）。
 	require.NotEmpty(t, item.GetNavSparkline())
 	require.NotNil(t, item.CurrentDrawdown)

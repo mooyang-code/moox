@@ -170,6 +170,9 @@ message LogicalAccount {
   repeated string nav_sparkline = 36;
   // 只读：距成立以来历史高点的当前回撤（非负小数，0.12 表示回撤 12%），与绩效接口同一口径；只在 ListLogicalAccounts 里返回。
   optional string current_drawdown = 37;
+  // 只读：保证金率监控对这个组合是否生效（实盘组合，且有启用成员是生产实盘、已启用、开通永续的币安普通账户、
+  // 币安统一账户或 OKX 统一账户）。设置页按它决定是否显示保证金率监控那一组，不要自己推导。
+  bool margin_monitor_applicable = 38;
 }
 
 // 组合账户的下单设置，数值用字符串；写入时的校验见 domain/ordersettings。
@@ -880,27 +883,6 @@ message ListTradableInstrumentsRsp {
   repeated TradableInstrument instruments = 2;
 }
 
-message EquityPoint {
-  int64 bucket_time = 1;
-  string equity = 2;
-  string available_funds = 3;
-  string used_margin = 4;
-  optional string unrealized_pnl = 5;
-  int64 source_time = 6;
-}
-
-message QueryEquityCurveReq {
-  string trading_account_id = 1;
-  string logical_account_id = 2;
-  int64 start_time = 3;
-  int64 end_time = 4;
-}
-
-message QueryEquityCurveRsp {
-  common.RetInfo ret_info = 1;
-  repeated EquityPoint points = 2;
-}
-
 service TradeConsoleService {
   rpc CreateTradingAccount(CreateTradingAccountReq) returns (CreateTradingAccountRsp);
   rpc UpdateTradingAccount(UpdateTradingAccountReq) returns (UpdateTradingAccountRsp);
@@ -934,7 +916,6 @@ service TradeConsoleService {
   rpc ListPositions(ListPositionsReq) returns (ListPositionsRsp);
   rpc GetExecutionCapabilities(GetExecutionCapabilitiesReq) returns (GetExecutionCapabilitiesRsp);
   rpc ListTradableInstruments(ListTradableInstrumentsReq) returns (ListTradableInstrumentsRsp);
-  rpc QueryEquityCurve(QueryEquityCurveReq) returns (QueryEquityCurveRsp);
   rpc ListAccountLedger(ListAccountLedgerReq) returns (ListAccountLedgerRsp);
   rpc FlattenTradingAccount(FlattenTradingAccountReq) returns (FlattenTradingAccountRsp);
   rpc UnblockInstrument(UnblockInstrumentReq) returns (UnblockInstrumentRsp);

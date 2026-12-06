@@ -161,6 +161,8 @@ func initialize(
 		return balanceMetrics.Attention(telemetry.AttentionBalanceSyncFailing, balanceLimit, now)
 	})
 	equityService := &equityapp.Service{Store: tradeStore, Adapters: manager, Exchanges: registry}
+	// 只读查询（持仓页的“是否到位”）用的权益源：和执行器同一套严格口径，只是挂在只读连接上。
+	queryEquity := &equityapp.Service{Store: tradeStore.ReadOnly(), Adapters: manager, Exchanges: registry}
 	equitySampler := traderuntime.NewEquitySampler(equityService)
 	registerEquitySamplerTimer(serverInstance, equitySampler)
 	fillReducer := &fillreduce.Reducer{Store: tradeStore, Enqueue: equitySampler.Enqueue}
@@ -191,6 +193,10 @@ func initialize(
 		// 模拟盘没有交易所限频，批间隔缩短到 0.3 秒。
 		PaperMinBatchInterval: 300 * time.Millisecond,
 		RateStatus:            adapterRateStatus(manager),
+		// 按组合权益比例的调仓阈值与换算目标用同一个权益函数。
+		Equity: equityService,
+		// 持仓页的“是否到位”只读库，权益也走只读连接。
+		QueryEquity: queryEquity,
 		// 普通账户的第 4、6 阶段：钱包划转与归集；统一账户、OKX、模拟盘不会调用。
 		Transfers: &walletapp.Service{
 			Store: tradeStore, Adapters: manager,
@@ -472,9 +478,16 @@ func initialize(
 		DrawdownWarningThreshold: cfg.Portfolio.DrawdownWarningThreshold,
 	}
 	positionQuery := &positionapp.Query{Store: tradeStore.ReadOnly(), Adapters: manager}
+	// 净敞口占比的分母调同一个组合权益函数，但走只读连接：管理台的查询不占写连接（和持仓查询一致）。
+	// 余额与报价的有效期都放到展示口径的 5 分钟，和它只读的报价缓存对得上。
+	displayEquity := &equityapp.Service{
+		Store: tradeStore.ReadOnly(), Adapters: manager, Exchanges: registry,
+		SourceMaxAge: equityapp.DisplayQuoteMaxAge,
+	}
 	portfolioService := &portfolioapp.Service{
 		Store:                         tradeStore,
 		Positions:                     positionQuery,
+		Equity:                        displayEquity,
 		Klines:                        publicKlines,
 		ConcentrationWarningThreshold: cfg.Portfolio.ConcentrationWarningThreshold,
 	}
@@ -491,6 +504,7 @@ func initialize(
 		&rpc.LogicalAccountServer{
 			LogicalAccounts: logicalAccounts,
 			Performance:     performanceService,
+			Equity:          displayEquity,
 			Store:           tradeStore,
 			Flatten: func(
 				callCtx context.Context,
