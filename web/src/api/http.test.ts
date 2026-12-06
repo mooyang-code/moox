@@ -105,20 +105,11 @@ describe("call：请求层不弹提示，失败抛给页面", () => {
   });
 });
 
-describe("Storage 读缓存", () => {
-  it("短时读取合并，写入后作废", async () => {
-    const req = { space_id: "cache-space" };
+describe("Storage 读取", () => {
+  it("不缓存：手动刷新时同样的读取照样发到服务端", async () => {
+    const req = { space_id: "crypto" };
     await call("storage", "ListDataSources", req);
     await call("storage", "ListDataSources", req);
-    expect(transport.post).toHaveBeenCalledTimes(1);
-    await call("storage", "UpsertDataSource", { space_id: "cache-space" });
-    await call("storage", "ListDataSources", req);
-    expect(transport.post).toHaveBeenCalledTimes(3);
-  });
-
-  it("别的服务不缓存", async () => {
-    await call("collector", "ListDataSources", {});
-    await call("collector", "ListDataSources", {});
     expect(transport.post).toHaveBeenCalledTimes(2);
   });
 });

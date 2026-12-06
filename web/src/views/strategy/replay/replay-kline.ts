@@ -1,6 +1,5 @@
 import { ref } from "vue";
 import { Message } from "@arco-design/web-vue";
-import { StaleSpaceRequestError } from "@/api/admin/stale-space";
 import { getFactorTask } from "@/api/factor";
 import type { FactorTask } from "@/api/factor/types";
 import { reportError } from "@/api/http";
@@ -366,7 +365,7 @@ export function useReplayKline(options: UseReplayKlineOptions) {
       focusTimestamp.value = findFocusKlineTimestamp(klineRecords, focusBarEndTime);
       visible.value = true;
     } catch (error) {
-      if (!req.isLatest() || error instanceof StaleSpaceRequestError) return;
+      if (!req.isLatest()) return;
       if (isViewNotFoundError(error)) {
         Message.warning("回放区间已超出 K 线 View 保留范围");
         return;
