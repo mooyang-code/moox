@@ -106,6 +106,10 @@ func (s *Service) ImportSecrets(ctx context.Context, req *pb.ImportSecretsReq) (
 	}
 	log.InfoContextf(ctx, "[Secret] ImportSecrets actor=%s total=%d created=%d updated=%d skipped=%d failed=%d overwrite=%t",
 		actor, len(items), rsp.Created, rsp.Updated, len(rsp.Skipped), len(rsp.Failed), req.GetOverwrite())
+	if len(rsp.Failed) > 0 {
+		// moox-cli 装后自动导入失败时不在终端列名称，只提示查看 Admin 日志；这里记下名称与原因（不含秘钥值）。
+		log.WarnContextf(ctx, "[Secret] ImportSecrets 导入失败的秘钥：%s", strings.Join(rsp.Failed, "；"))
+	}
 	return rsp, nil
 }
 
