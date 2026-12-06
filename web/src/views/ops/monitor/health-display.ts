@@ -39,7 +39,9 @@ export function toneIcon(tone: Tone): string {
  * 只用于给数字标色；主机本身的状态只看 Monitor 的 status/reason，资源超限由主机类告警报出。
  */
 export function overThreshold(value: number | null | undefined, threshold: number | null | undefined): boolean {
-  return typeof value === "number" && Number.isFinite(value) && typeof threshold === "number" && threshold > 0 && value >= threshold;
+  return (
+    typeof value === "number" && Number.isFinite(value) && typeof threshold === "number" && threshold > 0 && value >= threshold
+  );
 }
 
 export function statusLabel(status?: string) {

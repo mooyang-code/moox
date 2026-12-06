@@ -108,8 +108,7 @@ describe("verdict without alerts", () => {
     ],
     hosts: [{ host_id: "control", status: "healthy" }]
   };
-  const run = (overview: HealthOverview, error = "") =>
-    verdict({ overview, loaded: true, error, nowMs: now });
+  const run = (overview: HealthOverview, error = "") => verdict({ overview, loaded: true, error, nowMs: now });
 
   it("is green only with a known topology and nothing to watch", () => {
     expect(run(healthy)).toEqual({ tone: "ok", title: "全部正常", detail: "1 个组件 · 1 台主机" });
@@ -135,7 +134,9 @@ describe("verdict without alerts", () => {
       title: "2 项策略待处理",
       detail: ""
     });
-    expect(verdict({ overview: healthy, loaded: true, error: "", nowMs: now, pending: { count: 1, bad: true } }).tone).toBe("bad");
+    expect(verdict({ overview: healthy, loaded: true, error: "", nowMs: now, pending: { count: 1, bad: true } }).tone).toBe(
+      "bad"
+    );
   });
 
   it("never says everything is fine while other reads failed", () => {
@@ -150,7 +151,9 @@ describe("verdict without alerts", () => {
       detail: "boom · 1 项读取失败"
     });
     const degraded = { ...healthy, pipeline: [{ id: "factor", datasets: [{ status: "degraded" }] }] };
-    expect(verdict({ overview: degraded, loaded: true, error: "", nowMs: now, failed: 1 }).detail).toBe("数据链路 1 · 1 项读取失败");
+    expect(verdict({ overview: degraded, loaded: true, error: "", nowMs: now, failed: 1 }).detail).toBe(
+      "数据链路 1 · 1 项读取失败"
+    );
   });
 
   it("keeps disabled components out of the healthy ratio", () => {
@@ -491,7 +494,7 @@ describe("layers", () => {
     );
     expect(card.meters.map(meter => [meter.label, meter.tone, meter.threshold])).toEqual([
       ["CPU", "bad", 80],
-      ["内存", "warn", 90],
+      ["内存", "ok", 90],
       ["磁盘", "idle", null]
     ]);
     expect(card.href).toBe("#/ops/hosts?tab=monitor&host_id=control");
@@ -528,28 +531,26 @@ describe("layers", () => {
   });
 
   it("puts strategy results after factors and names rows by the producer's display name", () => {
-    const stages = pipelineStages(
-      {
-        pipeline: [
-          { id: "factor", status: "healthy", datasets: [] },
-          {
-            id: "strategy",
-            status: "healthy",
-            datasets: [
-              {
-                producer: "strategy",
-                space_id: "crypto",
-                dataset_id: "strategy_26d51f7e-4c40-4e33-b637-4ec72d4cd7e6",
-                display_name: "binance_spot_momentum（26d51f7e）",
-                frequency: "1m",
-                status: "healthy"
-              }
-            ]
-          },
-          { id: "trade", status: "healthy", datasets: [] }
-        ]
-      }
-    );
+    const stages = pipelineStages({
+      pipeline: [
+        { id: "factor", status: "healthy", datasets: [] },
+        {
+          id: "strategy",
+          status: "healthy",
+          datasets: [
+            {
+              producer: "strategy",
+              space_id: "crypto",
+              dataset_id: "strategy_26d51f7e-4c40-4e33-b637-4ec72d4cd7e6",
+              display_name: "binance_spot_momentum（26d51f7e）",
+              frequency: "1m",
+              status: "healthy"
+            }
+          ]
+        },
+        { id: "trade", status: "healthy", datasets: [] }
+      ]
+    });
     expect(stages.map(stage => stage.label)).toEqual(["因子", "策略计算", "交易"]);
     expect(stages[1].rows[0]).toMatchObject({ name: "binance_spot_momentum（26d51f7e）", producer: "策略" });
   });

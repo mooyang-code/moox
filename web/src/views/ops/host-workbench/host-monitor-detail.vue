@@ -18,8 +18,8 @@
       >该主机未上报监控数据，请通过 moox skill 确认 host-agent 已部署并运行。</a-alert
     >
     <template v-else>
-      <a-alert v-if="row.state !== 'online'" type="warning" show-icon class="detail-alert"
-        >主机当前离线，设备明细来自最后一次成功上报。</a-alert
+      <a-alert v-if="row.monitor.status !== 'online'" type="warning" show-icon class="detail-alert"
+        >主机资源采集已停止上报，设备明细来自最后一次成功上报。</a-alert
       >
       <a-alert v-if="historyNotice" type="warning" show-icon class="detail-alert">{{ historyNotice }}</a-alert>
 
@@ -227,14 +227,8 @@
 import { msToWallClock, toInstantMs } from "@/utils/time-zone";
 import { nextTick, onUnmounted, ref, watch } from "vue";
 import { default as VChart } from "@visactor/vchart";
-import {
-  formatBytes,
-  formatBytesPerSecond,
-  getHistoryMetrics,
-  historyHasRenderableData,
-  type HistoryPoint
-} from "@/api/modules/host-monitor";
-import type { HostMonitorRow } from "./host-monitor-mapping";
+import { formatBytes, formatBytesPerSecond, getHistoryMetrics, type HistoryPoint } from "@/api/modules/host-monitor";
+import { historyHasRenderableData, type HostMonitorRow } from "./host-monitor-mapping";
 
 const props = defineProps<{ row: HostMonitorRow | null; refreshKey?: number }>();
 const duration = ref("1h");

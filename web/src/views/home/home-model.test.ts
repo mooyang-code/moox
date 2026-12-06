@@ -15,7 +15,7 @@ import {
   seedSummary,
   seedSummaryText,
   strategyRows,
-  systemStage,
+  systemStage
 } from "./home-model";
 import { toneIcon, toneOf } from "@/views/ops/monitor/health-display";
 import { freqSeconds } from "@/views/factor/shared/health";
@@ -87,7 +87,9 @@ describe("home data rows", () => {
         },
         {
           name: "视图",
-          datasets: [{ producer: "storage_view", dataset_id: "dataset_xyz", display_name: "因子宽表", frequency: "1m", status: "healthy" }]
+          datasets: [
+            { producer: "storage_view", dataset_id: "dataset_xyz", display_name: "因子宽表", frequency: "1m", status: "healthy" }
+          ]
         }
       ]
     };
@@ -103,7 +105,14 @@ describe("home data rows", () => {
   it("summarizes factor tasks of the current space with health and lag", () => {
     const sets = [
       {
-        factor_task: { task_id: "a", space_id: "crypto", name: "现货K线", source_dataset_id: "dataset_abc", frequency: "1m", status: "enabled" },
+        factor_task: {
+          task_id: "a",
+          space_id: "crypto",
+          name: "现货K线",
+          source_dataset_id: "dataset_abc",
+          frequency: "1m",
+          status: "enabled"
+        },
         members: [{ status: "enabled" }, { status: "enabled" }, { status: "disabled" }],
         last_run: {
           task_id: "a",
@@ -113,7 +122,14 @@ describe("home data rows", () => {
         }
       },
       {
-        factor_task: { task_id: "b", space_id: "crypto", name: "现货K线", source_dataset_id: "dataset_abc", frequency: "1m", status: "enabled" },
+        factor_task: {
+          task_id: "b",
+          space_id: "crypto",
+          name: "现货K线",
+          source_dataset_id: "dataset_abc",
+          frequency: "1m",
+          status: "enabled"
+        },
         members: [],
         last_run: {
           task_id: "b",
@@ -189,22 +205,28 @@ describe("home data rows", () => {
     expect(items[2].when).toBe("10 分钟前");
   });
 
-  it("flags hot hosts and formats resource percentages", () => {
-    const [host] = hostRows([
+  it("takes the host tone from Monitor and flags values at the backend threshold", () => {
+    const [host, noRule] = hostRows([
       {
         host_id: "h",
         hostname: "vm-1",
         status: "healthy",
         cpu_available: true,
         cpu_percent: 91.2,
+        cpu_threshold: 90,
         memory_available: true,
         memory_percent: 30,
-        disk_available: false
-      }
+        memory_threshold: 90,
+        disk_available: false,
+        disk_threshold: 85
+      },
+      { host_id: "g", status: "degraded", cpu_available: true, cpu_percent: 99 }
     ]);
+    // 占用高不改变主机状态：状态只看 Monitor 的 status，资源超限由主机类告警报出
+    expect(noRule).toMatchObject({ tone: "warn", hot: { cpu: false, memory: false, disk: false } });
     expect(host).toMatchObject({
       name: "vm-1",
-      tone: "warn",
+      tone: "ok",
       cpu: "91%",
       memory: "30%",
       disk: "—",
@@ -228,7 +250,6 @@ describe("home data rows", () => {
     );
     expect(row).toMatchObject({ when: "09:00 UTC", category: "标的变更", title: "dataset_abc 1h：新增 1 个", tone: "idle" });
   });
-
 });
 
 describe("home tiles", () => {
@@ -310,7 +331,14 @@ describe("home tiles", () => {
 
   it("writes the close time on the factor and freshness cards and keeps the abnormal count", () => {
     const set = (id: string, openedSecondsAgo: number, status = "ok") => ({
-      factor_task: { task_id: id, space_id: "crypto", name: "现货K线", source_dataset_id: "dataset_abc", frequency: "1m", status: "enabled" },
+      factor_task: {
+        task_id: id,
+        space_id: "crypto",
+        name: "现货K线",
+        source_dataset_id: "dataset_abc",
+        frequency: "1m",
+        status: "enabled"
+      },
       members: [{ status: "enabled" }, { status: "enabled" }],
       last_run: {
         task_id: id,

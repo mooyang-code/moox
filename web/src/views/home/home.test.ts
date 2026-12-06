@@ -42,7 +42,14 @@ vi.mock("@/api/factor", () => ({
   listFactorTasks: vi.fn(async () => ({
     factor_tasks: [
       {
-        factor_task: { task_id: "f1", space_id: "crypto", name: "现货K线", source_dataset_id: "dataset_abc", frequency: "1m", status: "enabled" },
+        factor_task: {
+          task_id: "f1",
+          space_id: "crypto",
+          name: "现货K线",
+          source_dataset_id: "dataset_abc",
+          frequency: "1m",
+          status: "enabled"
+        },
         members: [{ status: "enabled" }],
         last_run: {
           task_id: "f1",
