@@ -36,7 +36,8 @@ func init() {
 		rpcSpec{Path: []string{"strategy", "list"}, Short: "列出策略定义", Service: strategyMgr, Method: "ListStrategies", NoSpace: true, Page: rpcPageSize},
 		rpcSpec{Path: []string{"strategy", "show"}, Short: "查看一个策略定义", Service: strategyMgr, Method: "GetStrategy", NoSpace: true,
 			Flags: []rpcFlag{reqFlag("strategy-id", "strategy_id", "策略 ID")}},
-		rpcSpec{Path: []string{"strategy", "validate"}, Short: "试算策略 DSL（不落库）", Service: strategyMgr, Method: "ValidateStrategy",
+		// 不给因子任务时只做 DSL 语法与策略池校验，服务端不要空间；给了才按空间解析任务并试算。
+		rpcSpec{Path: []string{"strategy", "validate"}, Short: "试算策略 DSL（不落库）", Service: strategyMgr, Method: "ValidateStrategy", SpaceRequiredBy: "factor_tasks",
 			Flags: []rpcFlag{fileFlag("dsl-file", "dsl_yaml", "策略 DSL YAML 文件；- 为标准输入", true), mapFlag("factor-task", "factor_tasks", "用这些因子任务校验列引用并试算，写成 市场=任务 ID，可重复（混合市场策略给 spot= 和 swap= 两个；参考市场的任务按市场给；附加来源写 来源名:市场=任务 ID）")}},
 		rpcSpec{Path: []string{"strategy", "create"}, Short: "创建策略定义（DSL 写在 --dsl-file 里，写法见 skill 的 strategy-dsl）", Service: strategyMgr, Method: "CreateStrategy", NoSpace: true,
 			Flags: []rpcFlag{fileFlag("dsl-file", "strategy.dsl_yaml", "策略 DSL YAML 文件；- 为标准输入", true), strFlag("strategy-id", "strategy.strategy_id", "策略 ID；不给由服务端生成"), strFlag("name", "strategy.name", "策略名称")}},

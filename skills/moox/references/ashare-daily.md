@@ -67,7 +67,7 @@ A 股日线任务可以在每根日线上带九组附加字段，共 118 个：�
    ./bin/moox-cli setup restart --host <控制机> --component collector --yes
    ```
 
-3. **启用。** 用 2a 的 `collector task update --enabled=true`。
+3. **启用。** 用 2a 的 `collector task update --space-id stockcn --task-id <任务> --enabled=true`。
 
 不要改用 `collector task create` 新建同名任务：新建的任务 ID 是随机的，和内置任务的固定 ID 不同，结果数据集 ID 也就不同，文档、因子配置里按固定 ID 写的地方都对不上。只有需要“字段组合与内置任务不同”的日线任务时才新建（`--output-field` 会替换默认字段，要的字段列全；这个参数可以重复写，每次用逗号分隔）：
 
@@ -124,7 +124,7 @@ A 股日线任务可以在每根日线上带九组附加字段，共 118 个：�
 
 ```bash
 ./bin/moox-cli factor task create --space-id stockcn --source-dataset-id dataset_<task_id> --frequency 1d --name "A 股日线"
-./bin/moox-cli factor task list --space-id stockcn          # 记下任务 ID，确认状态；停用的话 factor task enable --task-id <ID>
+./bin/moox-cli factor task list --space-id stockcn          # 记下任务 ID，确认状态；停用的话 factor task enable --space-id stockcn --task-id <ID>
 ```
 
 需要用到复权价、财务比率的因子时，再建因子定义并加为成员（表达式写法、核对与确认流程见 [`factor-dsl.md`](factor-dsl.md)）：

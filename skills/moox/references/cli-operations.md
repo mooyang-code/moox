@@ -93,7 +93,7 @@ View 自己跟随 Primary 的变更日志，落后时先按 [`view-catchup.md`](
 
 ## 下线一个数据集的 View
 
-View 没有单独的元数据，随数据集建删：不再需要某个 View 时删除（或停用）它的数据集。在线删除用 `moox-cli metadata dataset delete --space-id <空间> --dataset-id <数据集>`（默认只预览，`--yes` 执行；采集结果用 `collector task delete-result`），storage-view 下一轮维护停跟随、删索引文件；只想暂时不让它占资源时用 `metadata dataset update --status disabled`，索引文件保留，启用后挂回、不重建。
+View 没有单独的元数据，随数据集建删：不再需要某个 View 时删除（或停用）它的数据集。在线删除用 `moox-cli metadata dataset delete --space-id <空间> --dataset-id <数据集>`（默认只预览，`--yes` 执行；采集结果用 `collector task delete-result`），storage-view 下一轮维护停跟随、删索引文件；只想暂时不让它占资源时用 `metadata dataset update --space-id <空间> --dataset-id <数据集> --status disabled`，索引文件保留，启用后挂回、不重建。
 
 
 Storage 服务的时序 View 每个序列保留最近 `10000` 根，更旧的行每 2 分钟定时删除一轮（偶数分钟第 10 秒执行，每批行数见 `storage.view.delete_oldest_batch_size`）。
