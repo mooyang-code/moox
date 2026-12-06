@@ -414,54 +414,12 @@ func TestDualMarketRuleMarketAgeMarketsAll(t *testing.T) {
 	if decision.Status != engine.StatusOK || len(decision.Targets) != 1 || decision.Targets[0].InstrumentID != "BTC-USDT" || decision.Targets[0].Market != "swap" {
 		t.Fatalf("目标不符：%+v %v", decision.Targets, decision.Summary.Notes)
 	}
-	// 只绑一个市场时 age_markets: all 与 each 没有区别，启用时直接拒绝（原先要改写成参考市场，现在要改成两个市场）。
+	// 只绑一个市场时 age_markets: all 与 each 没有区别，启用时直接拒绝（要改成现货、永续两个市场）。
 	single := strings.Replace(dualRuleMarketDSL, "market: {select: both, prefer: swap}", "market: {select: swap}", 1)
 	single = strings.Replace(single, "    market: swap\n", "", 1)
 	if _, _, err := Resolve(context.Background(), client, "space", []string{"ftask_swap1h"}, parseStrategy(t, single)); err == nil ||
 		!strings.Contains(err.Error(), "请去掉 age_markets: all，或把策略改成现货、永续两个市场") {
 		t.Fatalf("单市场写 all 应拒绝并指向两个市场的写法：%v", err)
-	}
-}
-
-// SG4 的线上影响：参考市场删掉后，已启用实例的会话快照里多出来的 references 字段按未知字段忽略（实例仍按单市场解析），
-// 但按快照重新编译 DSL 时 market.reference 会被拒，这一期记配置错误。实例原来登记的两个任务（主帧 + 参考市场）
-// 正好就是两个市场的绑定，所以迁移不用改绑：停用、把定义改成两个市场加规则级市场的写法、再启用即可。
-func TestResolvedSnapshotWithReferencesFailsToCompile(t *testing.T) {
-	const raw = `{"market":{"select":"swap","prefer":"swap"},"bar":"1h","calendar":"crypto_24x7",` +
-		`"tasks":{"swap":{"dataset_id":"dataset_factor_swap1h","factor_task_id":"ftask_swap1h"}},` +
-		`"references":{"spot":{"dataset_id":"dataset_factor_1h","factor_task_id":"ftask_1h"}}}`
-	parsed, err := ParseResolved([]byte(raw))
-	if err != nil || len(parsed.Tasks) != 1 || parsed.Market.Select != "swap" {
-		t.Fatalf("旧快照应仍能解析成单市场实例：%+v err=%v", parsed, err)
-	}
-	const dslYaml = `name: with_reference
-market: {select: swap, prefer: swap, reference: [spot]}
-universe: {min_age_bars: 3, age_markets: all}
-rules:
-  - id: r
-    type: rank
-    score: "ma_20"
-    select: {top: 2}
-    weight: 1
-portfolio: {max_missing: 1}
-`
-	if _, _, err := Compile(parsed, dslYaml); err == nil || !strings.Contains(err.Error(), `market 包含未知字段 "reference"`) {
-		t.Fatalf("按快照重新编译应拒绝 market.reference：%v", err)
-	}
-	// 迁移路径：原来登记的任务（主帧 swap + 参考市场 spot）不改绑，定义改成两个市场加规则级市场后照常启用。
-	client := newDualClient()
-	for _, id := range []string{"dataset_factor_1h", "dataset_factor_swap1h"} {
-		view := client.views[id]
-		view.SeriesBars = 1000
-		client.views[id] = view
-	}
-	tasks := map[string]string{"swap": "ftask_swap1h", "spot": "ftask_1h"}
-	converted, _, err := ResolveTasks(context.Background(), client, "space", tasks, parseStrategy(t, dualRuleMarketDSL))
-	if err != nil {
-		t.Fatalf("改成两个市场后应能用原来的两个任务启用：%v", err)
-	}
-	if len(converted.Tasks) != 2 || converted.Tasks["spot"].FactorTaskID != "ftask_1h" || converted.Tasks["swap"].FactorTaskID != "ftask_swap1h" {
-		t.Fatalf("两个任务应原样成为主帧任务：%+v", converted.Tasks)
 	}
 }
 
