@@ -17,8 +17,7 @@ import type {
 import { formatBytes } from "@/api/modules/host-monitor";
 import type { Dataset } from "@/api/storage/types";
 import { formatInstant, toInstantMs } from "@/utils/time-zone";
-
-const DAY_SECONDS = 86_400;
+import { durationText } from "@/utils/duration";
 
 /** uint64 经 protojson 是字符串：统一转成数字，读不出时为 0。 */
 export function toNum(value: number | string | undefined | null): number {
@@ -105,19 +104,6 @@ export function lastFollowText(task: ArchiveTask, zone: string): string {
 export function rescanProgressText(task: Pick<ArchiveTask, "rescan_from" | "rescan_until">, zone: string): string {
   if (!task.rescan_from || !task.rescan_until) return "";
   return `整段重读：已读到 ${formatInstant(task.rescan_from, zone, "minute")}，截止 ${formatInstant(task.rescan_until, zone, "minute")}`;
-}
-
-/** 时长：45 秒、2 分 13 秒、1 小时 16 分、2 天 3 小时。 */
-export function durationText(seconds: number): string {
-  const s = Math.max(0, Math.round(seconds));
-  if (s < 60) return `${s} 秒`;
-  if (s < 3600) return `${Math.floor(s / 60)} 分${s % 60 ? ` ${s % 60} 秒` : ""}`;
-  if (s < DAY_SECONDS) {
-    const minutes = Math.floor((s % 3600) / 60);
-    return `${Math.floor(s / 3600)} 小时${minutes ? ` ${minutes} 分` : ""}`;
-  }
-  const hours = Math.floor((s % DAY_SECONDS) / 3600);
-  return `${Math.floor(s / DAY_SECONDS)} 天${hours ? ` ${hours} 小时` : ""}`;
 }
 
 /** 一次运行的耗时：结束了用结束 − 开始，运行中用现在 − 开始；没开始为 “—”。 */

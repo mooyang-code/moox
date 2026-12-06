@@ -12,6 +12,36 @@ import {
   tradingBlockedPath
 } from "@/router/links";
 
+/** 健康状态的统一色调：正常、需要关注、异常、无观测（未知、停用、不检查）。首页、监控页、主机工作台共用。 */
+export type Tone = "ok" | "warn" | "bad" | "idle";
+
+/** Monitor 给出的状态（healthy、degraded、down 等）换成色调。 */
+export function toneOf(status?: string): Tone {
+  if (status === "healthy") return "ok";
+  if (status === "degraded") return "warn";
+  if (status === "down") return "bad";
+  return "idle";
+}
+
+const TONE_ICON: Record<Tone, string> = {
+  ok: "icon-check-circle-fill",
+  warn: "icon-exclamation-circle-fill",
+  bad: "icon-close-circle-fill",
+  idle: "icon-minus-circle-fill"
+};
+
+export function toneIcon(tone: Tone): string {
+  return TONE_ICON[tone];
+}
+
+/**
+ * 主机资源是否到了 Monitor 的告警阈值：阈值由后端随主机一起返回（0 或缺省表示没有规则）。
+ * 只用于给数字标色；主机本身的状态只看 Monitor 的 status/reason，资源超限由主机类告警报出。
+ */
+export function overThreshold(value: number | null | undefined, threshold: number | null | undefined): boolean {
+  return typeof value === "number" && Number.isFinite(value) && typeof threshold === "number" && threshold > 0 && value >= threshold;
+}
+
 export function statusLabel(status?: string) {
   switch (status) {
     case "healthy":

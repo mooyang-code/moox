@@ -3,7 +3,6 @@ import type { FactorTaskInfo } from "@/api/factor/types";
 import type { HealthOverview } from "@/api/monitor";
 import type { StrategyInstance, StrategyTargetSnapshot } from "@/api/strategy-types";
 import {
-  toneIcon,
   TILE_LIMITS,
   activityRows,
   attentionItems,
@@ -11,20 +10,16 @@ import {
   fold,
   freshnessRows,
   hostRows,
-  humanizeDuration,
   kpiCards,
   prettifyIds,
-  fullTime,
-  relativeTime,
   scopeOverviewToSpace,
   seedSummary,
   seedSummaryText,
   statusLine,
   strategyRows,
   systemStage,
-  toSeconds,
-  toneOf
 } from "./home-model";
+import { toneIcon, toneOf } from "@/views/ops/monitor/health-display";
 import { freqSeconds } from "@/views/factor/shared/health";
 
 // 引擎在心跳里报的 lag_seconds：落后的已收盘根数 × 周期（crypto 按 7×24 小时数，收盘后留不超过半个周期、最多 30 秒的计算宽限）。
@@ -68,35 +63,6 @@ function snapshot(validUntil: string, weights: Record<string, string>): Strategy
 }
 
 describe("home formatting", () => {
-  it("humanizes durations in Chinese", () => {
-    expect(humanizeDuration(null)).toBe("—");
-    expect(humanizeDuration(42)).toBe("42 秒");
-    expect(humanizeDuration(95)).toBe("1 分钟");
-    expect(humanizeDuration(3600)).toBe("1 小时");
-    expect(humanizeDuration(51035)).toBe("14 小时 10 分");
-    expect(humanizeDuration(90000)).toBe("1.0 天");
-    expect(toSeconds("51035")).toBe(51035);
-    expect(toSeconds("")).toBeNull();
-  });
-
-  it("writes relative and short times", () => {
-    expect(relativeTime(new Date(NOW - 2_000).toISOString(), NOW)).toBe("刚刚");
-    expect(relativeTime(new Date(NOW - 10_000).toISOString(), NOW)).toBe("10 秒前");
-    expect(relativeTime(new Date(NOW - 5 * 60_000).toISOString(), NOW)).toBe("5 分钟前");
-    expect(relativeTime(new Date(NOW - 3 * 3600_000).toISOString(), NOW)).toBe("3 小时前");
-    expect(relativeTime(undefined, NOW)).toBe("—");
-    // 晚于现在（时钟偏差）时写绝对时间，带时区后缀
-    expect(relativeTime(new Date(NOW + 60_000).toISOString(), NOW)).toBe("10:01 UTC");
-    expect(relativeTime(new Date(NOW + 60_000).toISOString(), NOW, "Asia/Shanghai")).toBe("18:01 UTC+8");
-  });
-
-  it("相对时间悬停显示的完整时间：数字和 relativeTime 一样按 Unix 毫秒", () => {
-    expect(fullTime(String(NOW), "UTC")).toBe("2026-10-13 10:00:00 UTC");
-    expect(relativeTime(String(NOW - 10_000), NOW)).toBe("10 秒前");
-    expect(fullTime(new Date(NOW).toISOString(), "Asia/Shanghai")).toBe("2026-10-13 18:00:00 UTC+8");
-    expect(fullTime(undefined)).toBe("—");
-  });
-
   it("replaces internal dataset ids with names", () => {
     expect(prettifyIds("dataset_abc 1h：新增 1 个；dataset_xyz 已刷新；dataset_zzz 未知", names)).toBe(
       "现货K线 1h：新增 1 个；因子宽表 已刷新；dataset_zzz 未知"

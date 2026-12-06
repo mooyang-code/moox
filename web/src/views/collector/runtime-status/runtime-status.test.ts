@@ -7,7 +7,6 @@ import {
   datasetFunctions,
   datasetLabel,
   datasetNameMap,
-  durationText,
   executorText,
   streamPeriodText,
   filterFunctions,
@@ -55,13 +54,6 @@ describe("collector runtime status helpers", () => {
     expect(levelInfo(undefined).text).toBe("正常");
     expect(functionStateInfo("pending").text).toBe("下发中");
     expect(functionStateInfo("custom").text).toBe("custom");
-  });
-
-  it("formats durations", () => {
-    expect(durationText(42 * 60)).toBe("42 分钟");
-    expect(durationText(65 * 60)).toBe("1 小时 5 分钟");
-    expect(durationText("7200")).toBe("2 小时");
-    expect(durationText(50 * 3600)).toBe("2 天");
   });
 
   it("describes the auto inspection by where it has reached, with a duration only when it falls behind", () => {
@@ -332,7 +324,7 @@ describe("历史补齐", () => {
     expect(seedEtaText(undefined)).toBe("估算中");
     expect(seedEtaText(20)).toBe("约 1 分钟");
     expect(seedEtaText(1800)).toBe("约 30 分钟");
-    expect(seedEtaText("5400")).toBe("约 1 小时 30 分钟");
+    expect(seedEtaText("5400")).toBe("约 1 小时 30 分");
     expect(seedPercent({ done_chunks: 1, total_chunks: 3 })).toBe(33);
     expect(seedPercent({ done_chunks: 0, total_chunks: 0 })).toBe(0);
   });

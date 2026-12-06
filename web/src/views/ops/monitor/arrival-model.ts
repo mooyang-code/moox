@@ -1,6 +1,7 @@
 import type { ArrivalHistory, HealthOverview } from "@/api/monitor";
-import { humanizeDuration, toMillis, toSeconds, type NameBook } from "@/views/home/home-model";
-import { marketClock, marketTime, resolveZone, zoneSuffix } from "@/utils/time-zone";
+import type { NameBook } from "@/views/home/home-model";
+import { marketClock, marketTime, resolveZone, toInstantMs, zoneSuffix } from "@/utils/time-zone";
+import { durationText, toSeconds } from "@/utils/duration";
 
 /** 一条数据链路：入库环节的源数据集加周期；时间按它的市场时区。 */
 export interface ArrivalChain {
@@ -100,8 +101,8 @@ export function arrivalModel(
   displayNames: Record<string, string> = {}
 ): ArrivalModel {
   const timezone = resolveZone(history?.timezone);
-  const startMs = toMillis(history?.start_at) ?? 0;
-  const endMs = toMillis(history?.end_at) ?? 0;
+  const startMs = toInstantMs(history?.start_at) ?? 0;
+  const endMs = toInstantMs(history?.end_at) ?? 0;
   const series = (history?.series || []).map(item => {
     const id = item.dataset_id || "";
     const stage = item.stage || "";
@@ -110,7 +111,7 @@ export function arrivalModel(
       .map(point => {
         const delay = toSeconds(point.delay_seconds) || 0;
         return {
-          x: toMillis(point.close_at) ?? 0,
+          x: toInstantMs(point.close_at) ?? 0,
           delay,
           skipped: Number(point.skipped_bars) || 0,
           late: limitSeconds > 0 && delay > limitSeconds
@@ -122,8 +123,8 @@ export function arrivalModel(
     const skipped = points.reduce((sum, point) => sum + point.skipped, 0);
     const parts = [
       `${points.length} 根`,
-      `中位延迟 ${humanizeDuration(median(delays))}`,
-      `最大 ${humanizeDuration(delays.length ? Math.max(...delays) : 0)}`
+      `中位延迟 ${durationText(median(delays))}`,
+      `最大 ${durationText(delays.length ? Math.max(...delays) : 0)}`
     ];
     if (lateCount) parts.push(`超过允许迟到 ${lateCount} 根`);
     if (skipped) parts.push(`补数据跳过 ${skipped} 根`);
@@ -234,7 +235,7 @@ export function arrivalChartSpec(model: ArrivalModel, nowMs: number, window?: Ar
   const delayLine = {
     key: (datum: ArrivalPointModel & { series: string }) => datum.series,
     value: (datum: ArrivalPointModel) =>
-      `延迟 ${humanizeDuration(datum.delay)}${datum.skipped ? `（此前补数据跳过 ${datum.skipped} 根）` : ""}`
+      `延迟 ${durationText(datum.delay)}${datum.skipped ? `（此前补数据跳过 ${datum.skipped} 根）` : ""}`
   };
   return {
     type: "line",
@@ -275,7 +276,7 @@ export function arrivalChartSpec(model: ArrivalModel, nowMs: number, window?: Ar
     markLine: limits.map(limit => ({
       y: limit,
       line: { style: { stroke: "#f53f3f", lineDash: [4, 4], lineWidth: 1 } },
-      label: { visible: true, text: `允许迟到 ${humanizeDuration(limit)}`, position: "insideEndTop" }
+      label: { visible: true, text: `允许迟到 ${durationText(limit)}`, position: "insideEndTop" }
     })),
     tooltip: {
       dimension: { title: { value: closeTitle }, content: [delayLine] },

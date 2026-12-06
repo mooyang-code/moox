@@ -280,7 +280,7 @@ describe("incident timeline", () => {
       now
     );
     expect(timeline.rows.map(row => [row.key, row.outcome])).toEqual([
-      ["ongoing", "进行中 · 已持续 29 分钟"],
+      ["ongoing", "进行中 · 已持续 29 分 40 秒"],
       ["revoked", "已撤销（检查停用或移除）"],
       ["resolved", "5 分钟后恢复"]
     ]);
@@ -594,7 +594,7 @@ describe("expected bar", () => {
     // 上报确认已晚超过允许迟到（后端判为过期，概览里投影为 degraded）：标红，写“未到”。
     const confirmed = { ...waiting, status: "degraded" as const, late_confirmed: true, waiting_bars: 2 };
     const stale = barDelay(confirmed, later(65));
-    expect(stale).toMatchObject({ text: "未到，已晚 1 分钟（缺 2 根）", tone: "bad" });
+    expect(stale).toMatchObject({ text: "未到，已晚 1 分 5 秒（缺 2 根）", tone: "bad" });
     expect(stale.title).not.toContain("等生产者下次上报确认");
     expect(expectedBar(confirmed, stale, later(65)).tone).toBe("bad");
     // 数据集因别的原因降级（例如数据积累中），后端没有确认迟到：不标红。
