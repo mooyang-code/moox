@@ -236,18 +236,16 @@ type PlanManager struct {
 	// Configured 返回管理集合：有启用任务、有采集计划、配置了云函数或处于暂停的空间。其中当前不在 Spaces 里的空间
 	// （停用、暂停或在停机期间被停用）会先做一次停用收尾，确保旧的定时器不再运行；确认后不再重复。
 	Configured func(ctx context.Context) ([]string, error)
-	// Factory 为空间创建对账器，每个空间只调用一次（见 reconciler）。
+	// Factory 返回空间的对账器：同一个空间每次都要返回同一个（协程退出又重新启动时复用，
+	// 云端操作表与各项缓存接着用），所以实现要先查 Reconcilers 登记表，没有才新建。
 	Factory  func(spaceID string) (*PlanReconciler, error)
 	Interval time.Duration
 	Offset   time.Duration
 	// Timeout 是单轮对账的超时。
 	Timeout time.Duration
 
-	mu      sync.Mutex
-	workers map[string]*planWorker
-	// built 是每个空间的对账器：协程退出又重新启动（暂停后恢复、空间移出又加回）时复用同一个，
-	// 云端操作表与各项缓存（读回、代码包解析、补采函数就绪）都接着用。
-	built    map[string]*PlanReconciler
+	mu       sync.Mutex
+	workers  map[string]*planWorker
 	disabled map[string]bool
 	wg       sync.WaitGroup
 
@@ -432,7 +430,7 @@ func (m *PlanManager) sync(ctx context.Context) {
 		if _, running := m.workers[space]; running {
 			return
 		}
-		reconciler, err := m.reconciler(space)
+		reconciler, err := m.Factory(space)
 		if err != nil {
 			log.WarnContextf(roundCtx, "collector fetch plan reconciler for space %s is unavailable: %v", space, err)
 			return
@@ -458,24 +456,6 @@ func (m *PlanManager) sync(ctx context.Context) {
 			start(space, true)
 		}
 	}
-}
-
-// reconciler 返回空间的对账器：第一次用时由 Factory 建好并记住，之后对账协程重新启动时复用同一个。
-// 不复用的话，恢复采集后的新对账器要重新读一遍云端（读回、代码包、补采函数就绪），
-// 还会丢掉暂停期间在旧操作表上的在途操作。调用方持有 m.mu。
-func (m *PlanManager) reconciler(space string) (*PlanReconciler, error) {
-	if r := m.built[space]; r != nil {
-		return r, nil
-	}
-	r, err := m.Factory(space)
-	if err != nil {
-		return nil, err
-	}
-	if m.built == nil {
-		m.built = map[string]*PlanReconciler{}
-	}
-	m.built[space] = r
-	return r, nil
 }
 
 // runSpace 是一个空间的对账协程；上一轮未结束时下一轮自然被推迟，不会重叠。
