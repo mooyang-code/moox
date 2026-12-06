@@ -99,8 +99,8 @@ func TestMethodSpacePolicyThreeTierMatrix(t *testing.T) {
 		{"factor-mgr", "RecalcFactors", servicecatalog.SpacePolicyRequired},
 		{"factor-mgr", "PreviewFactor", servicecatalog.SpacePolicyRequired},
 
-		// Archive space_required
-		{"archive", "GetArchiveOverview", servicecatalog.SpacePolicyRequired},
+		// Archive：概览不带空间时看全部空间；任务列表与写操作必须带空间
+		{"archive", "GetArchiveOverview", servicecatalog.SpacePolicyOptional},
 		{"archive", "ListArchiveTasks", servicecatalog.SpacePolicyRequired},
 		{"archive", "ClearArchiveUnrecoverable", servicecatalog.SpacePolicyRequired},
 	}

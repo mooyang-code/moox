@@ -11,15 +11,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// noSpaceOnSpaceRequired 是标 NoSpace、但服务目录里是 space_required 的规格。目录的空间策略写的是控制台的调用方式
-// （控制台总带当前空间）；这些方法的服务端不带空间头也能调：按请求体的 space_id 过滤，或汇总全部空间、按 ID 查单条。
+// noSpaceOnSpaceRequired 是标 NoSpace、但服务目录里是 space_required 的规格：目录按管理台的调用方式写（管理台总带当前空间），
+// 服务端不带空间也能调。
 var noSpaceOnSpaceRequired = map[string]string{
-	"archive overview":            "不带空间时汇总全部空间",
-	"archive tasks list":          "请求体 space_id 留空表示全部空间",
-	"archive runs list":           "请求体 space_id 留空表示全部空间",
-	"archive runs get":            "按运行 ID 查",
-	"archive runs cancel":         "按运行 ID 取消",
-	"collector history-seed list": "请求体 space_id 留空表示全部空间",
+	"archive tasks list": "请求体 space_id 留空表示全部空间",
 }
 
 // CLI 规格的空间写法要与服务目录 catalog.yaml 的 space_policy 对得上（目录只给带控制台名的服务写空间策略，其余服务不比）：
