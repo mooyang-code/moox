@@ -114,7 +114,7 @@
         {"service":"trpc.moox.collector.CollectMgr","method":"GetDataTypeConfigs","component":"collector","port":11402,"max_body_bytes":4194304,"timeout_ms":5000,"read_only":true,"callers":["console","moox-cli"]},
         {"service":"trpc.moox.collector.CollectMgr","method":"GetKlineBackfill","component":"collector","port":11402,"max_body_bytes":4194304,"timeout_ms":5000,"read_only":true,"callers":["console","moox-cli"]},
         {"service":"trpc.moox.collector.CollectMgr","method":"GetKlineResampleJob","component":"collector","port":11402,"max_body_bytes":4194304,"timeout_ms":5000,"read_only":true,"callers":["console","moox-cli"]},
-        {"service":"trpc.moox.collector.CollectMgr","method":"GetLifecycle","component":"collector","port":11402,"max_body_bytes":4194304,"timeout_ms":330000,"read_only":true,"callers":["console","moox-cli"]},
+        {"service":"trpc.moox.collector.CollectMgr","method":"GetLifecycle","component":"collector","port":11402,"max_body_bytes":4194304,"timeout_ms":5000,"read_only":true,"callers":["console","moox-cli"]},
         {"service":"trpc.moox.collector.CollectMgr","method":"GetTaskDetail","component":"collector","port":11402,"max_body_bytes":4194304,"timeout_ms":5000,"read_only":true,"callers":["console","moox-cli"]},
         {"service":"trpc.moox.collector.CollectMgr","method":"GetTaskList","component":"collector","port":11402,"max_body_bytes":4194304,"timeout_ms":5000,"read_only":true,"callers":["console","moox-cli"]},
         {"service":"trpc.moox.collector.CollectMgr","method":"GetTaskResultInventory","component":"collector","port":11402,"max_body_bytes":4194304,"timeout_ms":5000,"read_only":true,"callers":["console","monitor","moox-cli"]},

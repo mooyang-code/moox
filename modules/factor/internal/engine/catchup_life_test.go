@@ -186,7 +186,10 @@ func TestTasksFailingChecksDoNotBlockTheModuleRelease(t *testing.T) {
 	require.Nil(t, r.catchups.get("ftask_b", state.Catchup.Since), "除窗口外还有不通过项的任务不参与追赶")
 
 	close(release)
-	require.Eventually(t, func() bool { return r.life.Settled(ctx).CaughtUp() }, 15*time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool {
+		r.life.Refresh(ctx)
+		return r.life.State().CaughtUp()
+	}, 15*time.Second, 10*time.Millisecond)
 	require.True(t, r.preload.Ready("ftask_a"), "追赶载入了窗口")
 	require.True(t, r.catchupGate("ftask_a"), "载入后立即重查，允许追赶写入")
 	require.False(t, r.catchupGate("ftask_b"), "不参与追赶的任务不做追赶写")
@@ -225,7 +228,10 @@ func TestRestartDuringSystemPauseLoadsWindowsBeforeRelease(t *testing.T) {
 	require.Error(t, err, "没追平不能放行")
 
 	close(release)
-	require.Eventually(t, func() bool { return r.life.Settled(ctx).CaughtUp() }, 15*time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool {
+		r.life.Refresh(ctx)
+		return r.life.State().CaughtUp()
+	}, 15*time.Second, 10*time.Millisecond)
 	require.True(t, r.preload.Ready("ftask_a"), "恢复追赶载入了窗口")
 	require.True(t, r.catchupGate("ftask_a"), "检查通过，任务开始追赶计算")
 	_, err = r.life.Execute(ctx, lifecycle.Request{Command: lifecycle.CmdRelease})
