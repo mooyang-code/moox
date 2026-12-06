@@ -58,8 +58,8 @@ var updateStepKinds = []string{installOperator, installFirewall, installDeploy, 
 
 // setupUpdateNote 是已装好系统保留数据更新时固定的说明。
 const setupUpdateNote = "数据保留；只换二进制与配置，不重新初始化、不启动空间：手工停用的任务保持停用，组件按 moox.toml 的声明启停（setup stop 临时停掉的会被重新拉起）。" +
-	"开了云函数采集时最后检查云函数代码包：最新包不是这个版本（发布版本加提交号）就上传，Collector 按包名取最新包，函数自动换成新包。" +
-	"新版本带来的业务空间、数据集和内置采集任务不会随保留更新到位，在 moox.toml 里新开了云函数采集或换了云账号也不会生效，需要时再运行 setup init（只建不改）。" +
+	"开了云函数采集时最后检查云函数代码包：最新包不是这个版本（发布版本加提交号；本地构建每次都算新版本）就上传，Collector 按包名取最新包，函数自动换成新包。" +
+	"新版本带来的业务空间、数据集和内置采集任务不会随保留更新到位，在 moox.toml 里新开了云函数采集或换了云账号也不会生效（云账号还没登记时跳过代码包上传），需要时再运行 setup init（只建不改）。" +
 	"配置每次部署都从这个版本的模板重新渲染，手工调过的值要写在 [overrides] 里才会保留"
 
 // setupInstallStep 是安装或更新的一步。Components 为空表示这台主机的全部组件。
@@ -792,8 +792,15 @@ func executeSetupInstallStep(cmd *cobra.Command, deps setupDeps, snapshot *setup
 		if state != nil {
 			state.scfPlan = summary
 		}
-		if summary != nil && summary.Status == "failed" && len(summary.Spaces) != 0 {
+		if summary == nil || len(summary.Spaces) == 0 {
+			return nil
+		}
+		switch summary.Status {
+		case "failed":
 			return fmt.Errorf("scf_package_failed: %s", summary.Spaces[0].Warning)
+		case "skipped":
+			// 新开云函数采集或换了云账号时，云账号要由 setup init 登记；这里不算失败，只提示。
+			fmt.Fprintln(cmd.ErrOrStderr(), "提示：", summary.Spaces[0].Warning)
 		}
 		return nil
 	}
