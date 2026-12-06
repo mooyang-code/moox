@@ -13,6 +13,10 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     globals: true,
+    // 超时只用来抓卡死，不当性能断言：本机 CI runner 与多个开发会话共用一台机器，全量并行时 CPU 争抢严重，
+    // 单条用例可慢十几倍（单跑 0.4 秒的用例在 CI 上超过默认的 5 秒）。钩子同理：懒加载登录页的 beforeEach 单跑就要 2 秒多。
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
     setupFiles: ["tests/setup-clock.ts", "tests/setup-pinia.ts"],
     include: ["src/**/*.test.ts", "src/views/factor/__tests__/factor-contract.spec.ts", "tests/**/*.test.ts"]
   }
