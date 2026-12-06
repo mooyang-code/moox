@@ -8,7 +8,16 @@ import type {
   HealthHost,
   HealthOverview
 } from "@/api/monitor";
-import { alertLink, alertNote, hostHref, overThreshold, statusLabel, type Tone } from "./health-display";
+import {
+  alertLink,
+  alertNote,
+  classify,
+  hostHref,
+  overThreshold,
+  statusLabel,
+  type Classified,
+  type Tone
+} from "./health-display";
 import { fullTime, marketTime, relativeTime, toInstantMs } from "@/utils/time-zone";
 import { durationText, toSeconds } from "@/utils/duration";
 import { formatBytes } from "@/utils/bytes";
@@ -278,29 +287,6 @@ export interface LayerSummary {
   /** 已停用或不检查，不计入正常比例。 */
   inactive: number;
   tone: Tone;
-}
-
-interface Classified {
-  tone: Tone;
-  attention: boolean;
-  inactive: boolean;
-}
-
-/** 状态分类：异常、需关注、未知算需要关注；已停用、不检查不计入正常比例。 */
-export function classify(status?: string): Classified {
-  switch (status) {
-    case "healthy":
-      return { tone: "ok", attention: false, inactive: false };
-    case "degraded":
-      return { tone: "warn", attention: true, inactive: false };
-    case "down":
-      return { tone: "bad", attention: true, inactive: false };
-    case "disabled":
-    case "unchecked":
-      return { tone: "idle", attention: false, inactive: true };
-    default:
-      return { tone: "idle", attention: true, inactive: false };
-  }
 }
 
 function summarize(key: LayerKey, title: string, unit: string, items: Classified[]): LayerSummary {

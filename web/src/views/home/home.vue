@@ -178,7 +178,7 @@
               <p v-if="!freshness.length" class="tile-empty">
                 {{ monitorError ? "监控数据暂不可用" : overview ? "暂无数据链路观测" : "读取中…" }}
               </p>
-              <p v-else-if="!foldedFreshness.shown.length" class="tile-empty">{{ freshness.length }} 条数据链路都正常</p>
+              <p v-else-if="!foldedFreshness.shown.length" class="tile-empty">没有需要关注的数据链路</p>
               <button
                 v-for="row in foldedFreshness.shown"
                 :key="row.key"
@@ -210,7 +210,7 @@
               <p v-if="!hosts.length" class="tile-empty">
                 {{ monitorError ? "监控数据暂不可用" : overview ? "没有上报的主机" : "读取中…" }}
               </p>
-              <p v-else-if="!foldedHosts.shown.length" class="tile-empty">{{ hosts.length }} 台主机都正常</p>
+              <p v-else-if="!foldedHosts.shown.length" class="tile-empty">没有需要关注的主机</p>
               <template v-else>
                 <div class="line line-head host-cols"><span>主机</span><span>CPU</span><span>内存</span><span>磁盘</span></div>
                 <button
@@ -221,9 +221,9 @@
                   @click="go(row.path)"
                 >
                   <span class="ellipsis" :title="row.name"><span class="dot" :class="`is-${row.tone}`" />{{ row.name }}</span>
-                  <span :class="{ 'is-warn': row.hot.cpu }">{{ row.cpu }}</span>
-                  <span :class="{ 'is-warn': row.hot.memory }">{{ row.memory }}</span>
-                  <span :class="{ 'is-warn': row.hot.disk }">{{ row.disk }}</span>
+                  <span>{{ row.cpu }}</span>
+                  <span>{{ row.memory }}</span>
+                  <span>{{ row.disk }}</span>
                 </button>
               </template>
             </div>
@@ -373,17 +373,17 @@ const strategies = computed(() => strategyRows(instances.value, targets.value, n
 // 监控概览取的是全部空间：告警、主机、组件看全局，数据新鲜度只看当前空间。
 const freshness = computed(() => freshnessRows(scopeOverviewToSpace(overview.value, selectedSpaceId.value || ""), nowMs.value));
 const hosts = computed(() => hostRows(overview.value?.hosts || []));
-// 新鲜度和主机两格只列不正常的行：首页只回答“有没有问题、去哪处理”
+// 新鲜度和主机两格只列需要关注的行（classify 判断，已停用、不检查的不占位）：首页只回答“有没有问题、去哪处理”
 const foldedFreshness = computed(() =>
   fold(
-    freshness.value.filter(row => row.tone !== "ok"),
+    freshness.value.filter(row => row.attention),
     TILE_LIMITS.freshness
   )
 );
 const foldedFactors = computed(() => fold(factors.value, TILE_LIMITS.factors));
 const foldedHosts = computed(() =>
   fold(
-    hosts.value.filter(row => row.tone !== "ok"),
+    hosts.value.filter(row => row.attention),
     TILE_LIMITS.hosts
   )
 );

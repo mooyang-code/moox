@@ -13,7 +13,7 @@ import { pendingItems, sortInstancesByPriority, stateOf } from "@/views/strategy
 import { isTrialInstance } from "@/views/strategy/running/running-model";
 import { formatInstant, fullTime, marketTime, relativeMs, relativeTime, toInstantMs } from "@/utils/time-zone";
 import { durationText, toSeconds } from "@/utils/duration";
-import { overThreshold, statusLabel, toneOf, type Tone } from "@/views/ops/monitor/health-display";
+import { classify, statusLabel, type Tone } from "@/views/ops/monitor/health-display";
 import { severityTone } from "@/views/ops/monitor/monitor-model";
 
 export type HomeTarget = string | StrategyLink;
@@ -36,6 +36,10 @@ export interface FreshnessRow {
   freq: string;
   lag: string;
   tone: Tone;
+  /** 需要关注（异常、需关注、未知），按 classify 判断 */
+  attention: boolean;
+  /** 已停用、不检查：不计入分母 */
+  inactive: boolean;
   status: string;
   reason: string;
   path: string;
@@ -60,7 +64,7 @@ export function freshnessRows(overview: HealthOverview | undefined, nowMs: numbe
     (stage.datasets || []).map(item => {
       const id = item.dataset_id || "";
       const producer = item.producer || "";
-      const tone = toneOf(item.status);
+      const { tone, attention, inactive } = classify(item.status);
       const waiting = Number(item.waiting_bars) || 0;
       const since = toInstantMs(item.waiting_since);
       // 状态未知时不下“已追平”的结论；有还没到的根时写已等待多久（按服务端时钟），否则已追平。
@@ -85,6 +89,8 @@ export function freshnessRows(overview: HealthOverview | undefined, nowMs: numbe
         freq: item.frequency || "",
         lag: behind === null ? "—" : waiting > 0 ? `等待 ${durationText(behind)}` : "已追平",
         tone,
+        attention,
+        inactive,
         status: statusLabel(item.status),
         reason: item.reason || "",
         path: producer === "factor" ? factorTasksPath({ tab: "results" }) : collectorTasksPath({ tab: "results" }),
@@ -276,10 +282,11 @@ export interface HostRow {
   key: string;
   name: string;
   tone: Tone;
+  /** 需要关注（异常、需关注、未知），按 classify 判断 */
+  attention: boolean;
   cpu: string;
   memory: string;
   disk: string;
-  hot: { cpu: boolean; memory: boolean; disk: boolean };
   path: string;
 }
 
@@ -287,20 +294,16 @@ function percentText(value: number | undefined, available: boolean | undefined) 
   return available && typeof value === "number" && Number.isFinite(value) ? `${Math.round(value)}%` : "—";
 }
 
-/** 主机：状态只取 Monitor 的 status；占用到了后端告警阈值的数字标色（资源超限由主机类告警报出）。 */
+/** 主机：状态只取 Monitor 的 status；资源超限由主机类告警报出、进“待处理”，这里不另标色。 */
 export function hostRows(hosts: HealthHost[]): HostRow[] {
   return hosts.map(host => ({
     key: host.host_id || "",
     name: host.hostname || host.host_id || "",
-    tone: toneOf(host.status),
+    tone: classify(host.status).tone,
+    attention: classify(host.status).attention,
     cpu: percentText(host.cpu_percent, host.cpu_available),
     memory: percentText(host.memory_percent, host.memory_available),
     disk: percentText(host.disk_percent, host.disk_available),
-    hot: {
-      cpu: Boolean(host.cpu_available) && overThreshold(host.cpu_percent, host.cpu_threshold),
-      memory: Boolean(host.memory_available) && overThreshold(host.memory_percent, host.memory_threshold),
-      disk: Boolean(host.disk_available) && overThreshold(host.disk_percent, host.disk_threshold)
-    },
     path: opsHostsPath({ tab: "monitor", hostId: host.host_id || undefined })
   }));
 }
@@ -519,9 +522,10 @@ export function kpiCards(input: {
   const only = enabled.length === 1 ? enabled[0] : undefined;
   const factorCount = input.factors.reduce((total, row) => total + row.factors, 0);
   const factorBad = input.factors.filter(row => row.tone === "warn" || row.tone === "bad").length;
-  const observed = input.freshness.filter(row => row.tone !== "idle");
+  // 分母和监控页一样只去掉已停用、不检查的；未知计入分母并算需关注
+  const observed = input.freshness.filter(row => !row.inactive);
   const fresh = observed.filter(row => row.tone === "ok").length;
-  const stale = observed.filter(row => row.tone === "warn" || row.tone === "bad").length;
+  const stale = observed.filter(row => row.attention).length;
   const monitorDown = Boolean(input.monitorError);
   const factorTime = closeClock(factorFact(input.factors), input.nowMs, input.zone);
   const dataTime = closeClock(dataFact(input.freshness), input.nowMs, input.zone);
@@ -567,7 +571,7 @@ export function kpiCards(input: {
         : !observed.length
           ? "暂无数据链路观测"
           : stale
-            ? `${stale} 条落后 · 收盘 ${dataTime}`
+            ? `${stale} 条需关注 · 收盘 ${dataTime}`
             : `收盘 ${dataTime}`,
       hint: "数据链路已写到的最近一根 K 线的收盘时间；有落后的数据集时是落后最多的那一个",
       target: collectorTasksPath({ tab: "results" })

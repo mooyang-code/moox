@@ -1,7 +1,7 @@
 import { aggregateNetworkRate, maxAvailableFilesystemUsage, type HostMetrics } from "@/api/monitor/host-metrics";
 import type { DeploymentHost } from "@/api/admin/types";
 import type { HealthHost } from "@/api/monitor";
-import { overThreshold, statusLabel, toneOf, type Tone } from "@/views/ops/monitor/health-display";
+import { classify, overThreshold, statusLabel, type Tone } from "@/views/ops/monitor/health-display";
 
 export type MonitorViewMode = "cards" | "master";
 
@@ -76,7 +76,7 @@ export function buildHostMonitorRows(
   return hosts.map(host => {
     const monitor = byHost.get(host.host_id);
     const health = healthByHost.get(host.host_id);
-    const tone = toneOf(health?.status);
+    const { tone, attention } = classify(health?.status);
     return {
       key: host.host_id,
       hostId: host.host_id,
@@ -87,7 +87,7 @@ export function buildHostMonitorRows(
       tone,
       statusText: statusLabel(health?.status),
       reason: health?.reason || "",
-      attention: tone === "warn" || tone === "bad",
+      attention,
       ...metrics(monitor, health)
     };
   });
