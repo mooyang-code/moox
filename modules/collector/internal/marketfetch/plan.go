@@ -464,8 +464,8 @@ func (p *Plan) buildFrequencyRequest(spaceID, functionName, requestID, frequency
 	request := Request{
 		BatchID: fmt.Sprintf("%s|%s|%d", functionName, frequencyName, period.Unix()), BatchKind: domain.BatchKindRealtime, SpaceID: spaceID,
 		MarketID: p.Market.MarketID, InstrumentType: p.Market.InstrumentType, DatasetID: firstDataset, Frequency: frequencyName,
-		Provider: provider, SourceID: sourceID, MarketType: p.Market.MarketType, NodeID: functionName, FunctionName: functionName,
-		RequestID: requestID, RequirePeriodCommit: true, PlanRequest: true, Concurrency: p.Fetch.Concurrency, Items: items, Targets: targets,
+		Provider: provider, SourceID: sourceID, MarketType: p.Market.MarketType, FunctionName: functionName,
+		RequestID: requestID, RequirePeriodCommit: true, Concurrency: p.Fetch.Concurrency, Items: items, Targets: targets,
 	}
 	bindRequestTargetPeriodIdentity(&request)
 	deadline := frequency.BarEnd(period.UTC()).Add(time.Duration(lateness) * time.Second)

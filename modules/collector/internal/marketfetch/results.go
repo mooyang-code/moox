@@ -17,12 +17,9 @@ import (
 // 包含已被 Storage 确认的逐项结果。
 type BatchCompleted struct {
 	BatchID              string       `json:"batch_id,omitempty"`
-	ScheduleID           string       `json:"schedule_id,omitempty"`
 	BatchKind            string       `json:"batch_kind,omitempty"`
 	DatasetID            string       `json:"dataset_id,omitempty"`
 	Frequency            string       `json:"frequency,omitempty"`
-	Region               string       `json:"region,omitempty"`
-	NodeID               string       `json:"node_id,omitempty"`
 	RequestID            string       `json:"request_id,omitempty"`
 	PlannedCount         int32        `json:"planned_count,omitempty"`
 	SuccessCount         int32        `json:"success_count,omitempty"`
@@ -68,8 +65,8 @@ func failureResult(item domain.CollectionItem, outcome domain.ItemOutcome, error
 
 func buildCompletion(req Request, results []domain.ItemResult, completed time.Time, duration time.Duration) *BatchCompleted {
 	payload := &BatchCompleted{
-		BatchID: req.BatchID, ScheduleID: req.ScheduleID, BatchKind: string(req.BatchKind),
-		DatasetID: req.DatasetID, Frequency: req.Frequency, Region: req.Region, NodeID: req.NodeID,
+		BatchID: req.BatchID, BatchKind: string(req.BatchKind),
+		DatasetID: req.DatasetID, Frequency: req.Frequency,
 		RequestID: req.RequestID, PlannedCount: int32(len(results)), DurationMS: duration.Milliseconds(),
 		CompletedAt: completed.UTC().UnixMilli(),
 	}
