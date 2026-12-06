@@ -169,7 +169,7 @@ func (e *Engine) RunBucket(ctx context.Context, task *Task, bucket barclock.Buck
 // 再上报标记，失败名单是源失败的与这次合不出的标的，有失败时为 degraded。上报撞上另一路刚写下的标记时按已上报处理，这次写的行记补写通知。
 func (e *Engine) CompleteBucket(ctx context.Context, task *Task, bucket barclock.Bucket, universe, failed []string) (BucketResult, error) {
 	if e == nil || e.Primary == nil || e.Markers == nil {
-		return BucketResult{}, errors.New("resample engine Primary and marker storage are required")
+		return BucketResult{}, errors.New("合成引擎缺少主库读写或完成标记存储")
 	}
 	ctx, cancel := context.WithTimeout(ctx, e.execTimeout())
 	defer cancel()
@@ -212,7 +212,7 @@ func (e *Engine) CompleteBucket(ctx context.Context, task *Task, bucket barclock
 // PeriodMarker 查目标桶这一期的完成标记；没有时 found 为 false。
 func (e *Engine) PeriodMarker(ctx context.Context, task *Task, bucket barclock.Bucket) (*storagepb.DatasetPeriodCompletedMarker, bool, error) {
 	if e == nil || e.Markers == nil {
-		return nil, false, errors.New("resample engine marker storage is required")
+		return nil, false, errors.New("合成引擎缺少完成标记存储")
 	}
 	period := bucket.Key.Unix()
 	marker, found, err := e.Markers.GetPeriodMarker(ctx, task.Spec.SpaceID, task.Spec.TargetDatasetID, periodCauseID(task.Spec.TargetDatasetID, period), period)
