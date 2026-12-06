@@ -231,7 +231,8 @@ func exportBackupToFile(ctx context.Context, gateway gatewayclient.Invoker, back
 	}, nil
 }
 
-// defaultSetupPreviewBackup 只读查询当前线上非系统密钥与告警渠道条数，供卸载与全部覆盖预览展示。
+// defaultSetupPreviewBackup 只读查询当前线上的密钥与告警渠道条数，供卸载与全部覆盖预览展示。
+// 密钥接口只列用户密钥（主机 SSH 凭据与 EventBus 令牌不在其中），条数与导出的迁移包一致。
 // 不派生口令、不传输明文或密文迁移包。
 func defaultSetupPreviewBackup(ctx context.Context, file string, snapshot *setupSnapshot) (int, int, error) {
 	if snapshot == nil || snapshot.Manifest == nil {
@@ -255,9 +256,6 @@ func countBackupItems(ctx context.Context, gateway gatewayclient.Invoker) (int, 
 			return 0, 0, err
 		}
 		for _, item := range rsp.GetSecrets() {
-			if isEnvironmentBoundSecret(item) {
-				continue
-			}
 			seen[item.GetSecretId()] = struct{}{}
 		}
 		if !rsp.GetPageResult().GetHasMore() || len(rsp.GetSecrets()) == 0 {
@@ -269,17 +267,6 @@ func countBackupItems(ctx context.Context, gateway gatewayclient.Invoker) (int, 
 		return 0, 0, err
 	}
 	return len(seen), len(channelRsp.GetChannels()), nil
-}
-
-// isEnvironmentBoundSecret 与 Admin 侧 Secret.EnvironmentBound 口径一致：排除主机 SSH 凭据与 EventBus 内部凭据。
-func isEnvironmentBoundSecret(secret *adminpb.Secret) bool {
-	if secret == nil {
-		return true
-	}
-	if strings.HasPrefix(secret.GetSecretId(), "moox:ssh-host:") {
-		return true
-	}
-	return secret.GetCategory() == "eventbus" && secret.GetProvider() == "moox_eventbus"
 }
 
 func defaultSetupBackupBeforeWipe(ctx context.Context, file string, snapshot *setupSnapshot, backupPath string, overwritePending bool) (setupBackupOutput, error) {

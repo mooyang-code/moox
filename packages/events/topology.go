@@ -134,7 +134,7 @@ type Role struct {
 	Username string
 	// File 是凭据文件名（不带 .yaml）；服务目录里写作 eventbus:<File>。
 	File string
-	// SecretKey 是令牌在 Admin 秘钥表里的 key_id。
+	// SecretKey 是令牌在 Admin 的 t_eventbus_tokens 表里的键（c_role_key）。
 	SecretKey string
 	// Admin 为真时拥有全部 JetStream 接口，只给 EventBus 自己建 Stream 用。
 	Admin bool

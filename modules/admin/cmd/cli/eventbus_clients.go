@@ -14,7 +14,6 @@ import (
 	"unicode"
 
 	"github.com/mooyang-code/moox/modules/admin/internal/privatefiles"
-	"github.com/mooyang-code/moox/modules/admin/internal/service/secret/dao"
 	"github.com/mooyang-code/moox/packages/servicecatalog/hostbundle"
 	"gopkg.in/yaml.v3"
 	"gorm.io/gorm"
@@ -52,26 +51,23 @@ func exportEventBusClients(ctx context.Context, db *gorm.DB, encryptionKey, node
 		if err != nil {
 			return err
 		}
-		rows, err := listEventbus(dao.NewSecretDAO(tx, encryptionKey), ctx)
+		stored, err := loadEventBusTokens(tx, encryptionKey)
 		if err != nil {
 			return err
 		}
 		result = eventBusClientsResult{Version: 1, Status: "ok", OutputDir: directory, Roles: roles, Server: server}
 		if server {
-			tokens := map[string]string{}
-			for _, role := range eventBusRoles {
-				row, ok := rows[eventBusKeys[role]]
-				if !ok {
-					return errors.New("server export requires every EventBus role; run ensure first")
-				}
-				tokens[role] = row.SecretValue
+			// broker 的用户表要列出全部角色。
+			tokens, err := roleTokens(stored)
+			if err != nil {
+				return err
 			}
 			payloads[hostbundle.UsersFile] = []byte(usersYAML(tokens))
 		}
 		for _, name := range roles {
 			role := canonical[name]
-			row, ok := rows[eventBusKeys[role]]
-			if !ok || len(row.SecretValue) < 32 || len(row.SecretValue) > 4096 || strings.ContainsFunc(row.SecretValue, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+			token, ok := stored[eventBusKeys[role]]
+			if !ok || len(token) < 32 || len(token) > 4096 || strings.ContainsFunc(token, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
 				return errors.New("selected EventBus client credential is missing or invalid")
 			}
 			credential := struct {
@@ -80,7 +76,7 @@ func exportEventBusClients(ctx context.Context, db *gorm.DB, encryptionKey, node
 				Username string   `yaml:"username"`
 				Token    string   `yaml:"token"`
 				CAFile   string   `yaml:"ca_file"`
-			}{Version: 1, URLs: []string{endpoint}, Username: role, Token: row.SecretValue, CAFile: eventBusCAFile}
+			}{Version: 1, URLs: []string{endpoint}, Username: role, Token: token, CAFile: eventBusCAFile}
 			raw, err := yaml.Marshal(credential)
 			if err != nil {
 				return err

@@ -306,6 +306,57 @@ func TestBootstrapRejectsLostTrustRootAndRollsBack(t *testing.T) {
 	require.False(t, runBootstrapFixture(t, opts).SignKeyIssued)
 }
 
+// 主密钥文件丢了、库里却已有用它加密的数据（只有主机 SSH 凭据，或只有 EventBus 令牌）：不生成新的主密钥，库里的内容也不动。
+func TestBootstrapRefusesNewMasterKeyWhenSealedDataExists(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		ssh    bool
+		tokens bool
+	}{
+		{name: "只有主机 SSH 凭据", ssh: true},
+		{name: "只有 EventBus 令牌", tokens: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := newBootstrapFixture(t)
+			if tc.ssh {
+				topology := bootstrapFixtureTopology()
+				storage := topology.GetHosts()[1]
+				storage.SshPort, storage.SshUser, storage.SshAuthType, storage.SshSecret = 22, "ubuntu", "password", "fixture-password"
+				writeBootstrapTopology(t, opts, topology)
+			}
+			first := runBootstrapFixture(t, opts)
+			if tc.tokens {
+				args := []string{"eventbus-credentials", "ensure", "--db-path", opts.dbPath, "--encryption-key-file", opts.masterFile}
+				require.NoError(t, runEventBusCredentialsCommand(args, &bytes.Buffer{}, &bytes.Buffer{}))
+			}
+			sealedRows := func() (secrets, credentials, tokens int64, storageCredential string) {
+				db, err := openAdminCLIDB(opts.dbPath)
+				require.NoError(t, err)
+				defer closeAdminCLIDB(db)
+				require.NoError(t, db.Table("t_secrets").Count(&secrets).Error)
+				require.NoError(t, db.Table("t_hosts").Where("c_ssh_credential <> ''").Count(&credentials).Error)
+				require.NoError(t, db.Table("t_eventbus_tokens").Count(&tokens).Error)
+				var values []string
+				require.NoError(t, db.Table("t_hosts").Where("c_host_id = 'storage'").Pluck("c_ssh_credential", &values).Error)
+				require.Len(t, values, 1)
+				return secrets, credentials, tokens, values[0]
+			}
+			secrets, credentials, tokens, storageCredential := sealedRows()
+			require.Zero(t, secrets, "用户秘钥表是空的，拒绝只能来自另外两类加密数据")
+			require.Equal(t, tc.ssh, credentials > 0)
+			require.Equal(t, tc.tokens, tokens > 0)
+
+			require.NoError(t, os.Remove(opts.masterFile))
+			opts.current = currentKeys{host: first.SignPublicKey, scfCollector: first.SCFCollectorPublicKey}
+			require.ErrorIs(t, runBootstrapCommand(bootstrapArguments(opts), nil, nil), errMasterKeyLost)
+			_, err := os.Lstat(opts.masterFile)
+			require.True(t, os.IsNotExist(err), "不生成新的主密钥")
+			_, againCredentials, againTokens, againStorage := sealedRows()
+			require.Equal(t, []any{credentials, tokens, storageCredential}, []any{againCredentials, againTokens, againStorage})
+		})
+	}
+}
+
 // 身份包没写出去（输出目录不可用）：这次生成的私钥就丢了。重跑时目标机上的公钥和登记的对不上，会再签发一把，能自己恢复。
 func TestBootstrapBundleFailureRecoversOnRetry(t *testing.T) {
 	opts := newBootstrapFixture(t)

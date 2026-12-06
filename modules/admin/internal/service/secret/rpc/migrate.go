@@ -20,9 +20,8 @@ import (
 // exportPageSize 是导出时分页读取秘钥的批量。
 const exportPageSize = 200
 
-// ExportSecrets 把全部秘钥（含明文）加密成迁移包，方便迁移到另一套环境。属于本环境的秘钥（系统空间里的网关密钥环、
-// EventBus 内部凭据，以及配置备份，见 model.Secret.EnvironmentBound）不导出。
-// 调用权限由服务目录控制（console 与 moox-cli）。
+// ExportSecrets 把全部用户密钥（含明文）加密成迁移包，方便迁移到另一套环境。主机 SSH 凭据与 EventBus 角色令牌
+// 属于本环境、不在 t_secrets 里，不会被导出。调用权限由服务目录控制（console 与 moox-cli）。
 func (s *Service) ExportSecrets(ctx context.Context, req *pb.ExportSecretsReq) (*pb.ExportSecretsRsp, error) {
 	actor := migrationActor(ctx)
 	if utf8.RuneCountInString(req.GetPassphrase()) < minPassphraseRunes {
@@ -35,9 +34,6 @@ func (s *Service) ExportSecrets(ctx context.Context, req *pb.ExportSecretsReq) (
 	}
 	items := make([]bundleSecret, 0, len(records))
 	for _, record := range records {
-		if record.EnvironmentBound() {
-			continue
-		}
 		items = append(items, bundleSecret{
 			SecretID: record.SecretID, Name: record.Name, Description: record.Description, Category: record.Category,
 			Provider: record.Provider, SecretType: record.SecretType, KeyID: record.KeyID, SecretValue: record.SecretValue,
@@ -127,7 +123,7 @@ func migrationActor(ctx context.Context) string {
 	return servicecatalog.OperatorMooxCLI
 }
 
-// allSecrets 分页读出全部（未删除、非系统）秘钥的明文，按 secret_id 去重。
+// allSecrets 分页读出全部秘钥的明文，按 secret_id 去重。
 func (s *Service) allSecrets(ctx context.Context) ([]model.Secret, error) {
 	var out []model.Secret
 	seen := make(map[string]struct{})
@@ -172,9 +168,6 @@ func importRecord(item bundleSecret) (*model.Secret, string) {
 	}
 	if record.SecretID == "" {
 		record.SecretID = dao.GenerateSecretID()
-	}
-	if record.EnvironmentBound() {
-		return nil, "系统秘钥不导入"
 	}
 	if record.SecretType == "" {
 		record.SecretType = "api_key"

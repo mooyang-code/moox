@@ -22,14 +22,14 @@ func TestEventBusIssuanceIsAtomic(t *testing.T) {
 	require.NoError(t, err)
 	defer closeAdminCLIDB(db)
 	last := eventBusKeys[eventBusRoles[len(eventBusRoles)-1]]
-	require.NoError(t, db.Exec("CREATE TRIGGER reject_synthetic_role BEFORE INSERT ON t_secrets WHEN NEW.c_key_id = '"+last+"' BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END").Error)
+	require.NoError(t, db.Exec("CREATE TRIGGER reject_synthetic_role BEFORE INSERT ON t_eventbus_tokens WHEN NEW.c_role_key = '"+last+"' BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END").Error)
 	args := []string{"eventbus-credentials", "ensure", "--db-path", database, "--encryption-key-file", master}
 	var output bytes.Buffer
 	require.Error(t, runEventBusCredentialsCommand(args, &output, &bytes.Buffer{}))
 	require.Empty(t, output.String(), "success metadata must follow the commit")
 	count := func() int64 {
 		var count int64
-		require.NoError(t, db.Table("t_secrets").Where("c_category = ?", "eventbus").Count(&count).Error)
+		require.NoError(t, db.Table("t_eventbus_tokens").Count(&count).Error)
 		return count
 	}
 	require.Zero(t, count(), "最后一个角色写失败时，前面的角色令牌也要回滚")

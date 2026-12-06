@@ -27,7 +27,7 @@ BEGIN
 END;
 
 -- 主机登记表：唯一的主机来源，只能通过 moox-cli 维护
--- 部署配置存 t_deployments，网关运行态保存在 Admin 进程内存中；SSH 的端口、用户和指纹是本表的列，密码或私钥存在 t_secrets（moox:ssh-host:<主机ID>）
+-- 部署配置存 t_deployments，网关运行态保存在 Admin 进程内存中；SSH 的端口、用户、加密凭据和指纹都是本表的列，随主机行一起增删
 CREATE TABLE IF NOT EXISTS t_hosts (
     c_host_id TEXT NOT NULL PRIMARY KEY,
     -- 控制台展示用的中文名，如“控制机”
@@ -44,6 +44,8 @@ CREATE TABLE IF NOT EXISTS t_hosts (
     -- 0 表示控制台不能 SSH 到这台主机
     c_ssh_port INTEGER NOT NULL DEFAULT 0,
     c_ssh_user TEXT NOT NULL DEFAULT '',
+    -- 用 Admin 主密钥加密的 SSH 凭据（密码，或私钥及口令）；端口为 0 时为空，主机同步时按声明整体改写
+    c_ssh_credential TEXT NOT NULL DEFAULT '',
     -- 首次连接记录的主机密钥指纹，格式为“地址:端口 指纹”，地址或端口变化后自然失效
     c_ssh_fingerprint TEXT NOT NULL DEFAULT '',
     -- 这台主机的签名公钥（base64 的 32 字节 ed25519 公钥），本机全部组件共用；空表示还没签发过身份包，私钥只在主机上
@@ -54,6 +56,7 @@ CREATE TABLE IF NOT EXISTS t_hosts (
     CHECK (c_reachability IN ('direct', 'outbound')),
     CHECK (c_external_entry IN (0, 1)),
     CHECK (c_ssh_port BETWEEN 0 AND 65535),
+    CHECK ((c_ssh_port = 0) = (c_ssh_credential = '')),
     UNIQUE (c_address)
 );
 
@@ -69,6 +72,14 @@ END;
 CREATE TABLE IF NOT EXISTS t_identity_keys (
     c_identity TEXT NOT NULL PRIMARY KEY,
     c_sign_public_key TEXT NOT NULL,
+    c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))
+);
+
+-- EventBus 角色令牌：一个角色一枚（c_role_key 是拓扑里角色的 SecretKey），只由 admin-cli eventbus-credentials 读写；
+-- c_token 用 Admin 主密钥加密，通用秘钥接口看不到这张表
+CREATE TABLE IF NOT EXISTS t_eventbus_tokens (
+    c_role_key TEXT NOT NULL PRIMARY KEY,
+    c_token TEXT NOT NULL,
     c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))
 );
 
@@ -94,15 +105,15 @@ BEGIN
     WHERE c_host_id = OLD.c_host_id AND c_component_id = OLD.c_component_id;
 END;
 
--- 秘钥管理表：物理硬删除，c_secret_value 与 c_extra_config 均使用 AES-GCM 加密存储
+-- 用户秘钥表：只放用户在管理台录入的秘钥；物理硬删除，c_secret_value 与 c_extra_config 均使用 AES-GCM 加密存储
 CREATE TABLE IF NOT EXISTS t_secrets (
     c_id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
     c_secret_id TEXT NOT NULL,
     c_name TEXT NOT NULL,
     c_description TEXT NOT NULL DEFAULT '',
-    -- 秘钥分类：ssh=SSH凭证, exchange=交易所, cloud=云厂商凭据, database=数据库, jwt=系统令牌, eventbus=事件总线, other=其他
+    -- 秘钥分类：exchange=交易所, cloud=云厂商凭据, other=其他
     c_category TEXT NOT NULL,
-    -- 提供方/来源（binance/okx/tencent/moox_eventbus 等）
+    -- 提供方/来源（binance/okx/tencent 等）
     c_provider TEXT NOT NULL DEFAULT '',
     -- 秘钥类型：api_key/password/token/certificate/ssh_key/other
     c_secret_type TEXT NOT NULL DEFAULT 'api_key',
@@ -116,13 +127,10 @@ CREATE TABLE IF NOT EXISTS t_secrets (
     c_creator TEXT NOT NULL DEFAULT '',
     c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     c_mtime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
+    CHECK (c_category IN ('exchange', 'cloud', 'other')),
     CHECK (c_status IN ('active', 'inactive')),
     UNIQUE (c_secret_id)
 );
-
-CREATE UNIQUE INDEX IF NOT EXISTS idx_secrets_eventbus_active_key
-ON t_secrets (c_category, c_provider, c_key_id)
-WHERE c_status = 'active' AND c_category = 'eventbus';
 
 CREATE TRIGGER IF NOT EXISTS trg_t_secrets_mtime
 AFTER UPDATE ON t_secrets
