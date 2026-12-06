@@ -695,20 +695,32 @@ func TestCreateTaskKeepsDirNamesUniquePerSpaceAndPurpose(t *testing.T) {
 	}
 }
 
-func TestHeartbeatStoresDiskUsageAndTheFreeSpaceFloor(t *testing.T) {
+// 心跳记下磁盘用量、下限、所在主机与 worker 自报的暂停领取，后一次心跳覆盖前一次。
+func TestHeartbeatStoresDiskUsageTheFreeSpaceFloorAndTheClaimPause(t *testing.T) {
 	s := openTest(t)
 	ctx := context.Background()
-	w := Worker{WorkerID: "w1", DiskTotalBytes: 2000, DiskFreeBytes: 1600, DiskUsedBytes: 300, MinFreeBytes: 500}
+	w := Worker{WorkerID: "w1", HostID: "factor", DiskTotalBytes: 2000, DiskFreeBytes: 1600, DiskUsedBytes: 300, MinFreeBytes: 500}
 	if _, err := s.Heartbeat(ctx, w, t0, false); err != nil {
 		t.Fatal(err)
 	}
-	w.DiskFreeBytes, w.DiskUsedBytes = 400, 1500
+	if got, _, _ := s.GetWorker(ctx); got.HostID != "factor" || got.ClaimPaused {
+		t.Fatalf("worker = %+v", got)
+	}
+	w.DiskFreeBytes, w.DiskUsedBytes, w.ClaimPaused = 400, 1500, true
 	if _, err := s.Heartbeat(ctx, w, t0.Add(time.Second), false); err != nil {
 		t.Fatal(err)
 	}
 	got, ok, _ := s.GetWorker(ctx)
-	if !ok || got.DiskTotalBytes != 2000 || got.DiskFreeBytes != 400 || got.DiskUsedBytes != 1500 || got.MinFreeBytes != 500 {
+	if !ok || got.DiskTotalBytes != 2000 || got.DiskFreeBytes != 400 || got.DiskUsedBytes != 1500 || got.MinFreeBytes != 500 ||
+		got.HostID != "factor" || !got.ClaimPaused {
 		t.Fatalf("worker = %+v", got)
+	}
+	w.ClaimPaused = false
+	if _, err := s.Heartbeat(ctx, w, t0.Add(2*time.Second), false); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, _ := s.GetWorker(ctx); got.ClaimPaused {
+		t.Fatalf("空间恢复后的心跳应清掉暂停领取: %+v", got)
 	}
 }
 

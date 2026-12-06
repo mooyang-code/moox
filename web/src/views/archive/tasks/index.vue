@@ -16,8 +16,7 @@
         :last-ok-at="lastOkAt"
         :tasks="tasks"
         :now-ms="nowMs"
-        :host="workerHost"
-        @retry="retryMain"
+        @retry="loadMain"
       />
 
       <TaskTable
@@ -35,7 +34,7 @@
         @backfill="openBackfill"
         @toggle="toggleTask"
         @remove="removeTask"
-        @retry="retryMain"
+        @retry="loadMain"
       />
     </div>
 
@@ -113,7 +112,6 @@ import BackfillDialog from "./backfill-dialog.vue";
 import TaskDetailDrawer from "./task-detail-drawer.vue";
 import TaskEditorDrawer from "./task-editor-drawer.vue";
 import TaskTable from "./task-table.vue";
-import { useArchiveWorkerHost } from "../shared/use-archive-worker-host";
 import WorkerLine from "./worker-line.vue";
 
 /**
@@ -182,14 +180,6 @@ async function loadDatasets() {
 }
 
 const { tick } = usePolling(loadMain, 30_000, () => Boolean(spaceId.value));
-// 执行器所在主机与空间无关，打开页面时读一次；读取失败时状态行不写主机，重试时一并重读
-const { host: workerHost, load: loadWorkerHost } = useArchiveWorkerHost();
-void loadWorkerHost();
-
-function retryMain() {
-  void loadMain();
-  if (!workerHost.value) void loadWorkerHost();
-}
 
 onMounted(() => {
   void loadMain();

@@ -19,7 +19,7 @@
             >离线（最后心跳 {{ relativeTime(worker.last_heartbeat_at, nowMs) }}）</span
           >
         </span>
-        <span v-if="hostLabel">所在主机 {{ hostLabel }}</span>
+        <span v-if="worker.host_id">所在主机 {{ worker.host_id }}</span>
         <span v-if="worker.maintaining" class="is-warn">维护中</span>
         <span v-if="disk?.insufficient" class="is-bad" :title="disk.title">{{ disk.warning }}</span>
         <span>本空间运行中 {{ overview.running_runs?.length || 0 }} · 排队 {{ overview.queued_run_count || 0 }}</span>
@@ -39,10 +39,10 @@ import { computed } from "vue";
 import type { ArchiveTask, GetArchiveOverviewRsp } from "@/api/archive";
 import { formatInstant } from "@/utils/time-zone";
 import { relativeTime } from "@/views/home/home-model";
-import { archiveUnavailableHint, diskStatus, systemAlerts, workerHostText, type WorkerHost } from "../shared/archive-model";
+import { archiveUnavailableHint, diskStatus, systemAlerts } from "../shared/archive-model";
 
 /**
- * 归档任务页顶部的执行器状态：一行文字，在线与否、所在主机，磁盘不足时标出；存放位置、磁盘在“归档存储”页。
+ * 归档任务页顶部的执行器状态：一行文字，在线与否、所在主机（worker 心跳自报），暂停领取时标出；存放位置、磁盘在“归档存储”页。
  * 首次读取失败只显示失败和重试；成功过之后失败保留上次的数据，末尾写“读取失败 · 上次成功”。
  */
 const props = defineProps<{
@@ -53,8 +53,6 @@ const props = defineProps<{
   lastOkAt: number | null;
   tasks: ArchiveTask[];
   nowMs: number;
-  /** 执行器所在主机；读不到时为 null，不显示 */
-  host: WorkerHost | null;
 }>();
 const emit = defineEmits<{ retry: [] }>();
 
@@ -62,7 +60,6 @@ const worker = computed(() => props.overview?.worker);
 const alerts = computed(() => systemAlerts(props.overview?.alerts, props.tasks));
 const unavailableHint = computed(() => archiveUnavailableHint(props.error));
 const disk = computed(() => diskStatus(worker.value));
-const hostLabel = computed(() => workerHostText(props.host));
 </script>
 
 <style scoped>

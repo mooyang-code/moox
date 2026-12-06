@@ -14,7 +14,6 @@ import type {
   ArchiveTask,
   ArchiveWorkerInfo
 } from "@/api/archive";
-import type { ComponentDeployment, DeploymentHost } from "@/api/admin/types";
 import { formatBytes } from "@/api/modules/host-monitor";
 import type { Dataset } from "@/api/storage/types";
 import { formatInstant, toInstantMs } from "@/utils/time-zone";
@@ -187,50 +186,10 @@ export function downloadBlockedReason(
 
 // ---- 执行器与存放位置 ----
 
-/** 归档执行器在服务目录里的组件 ID。 */
-export const ARCHIVE_WORKER_COMPONENT = "archive-worker";
-
-export type WorkerHost =
-  | { state: "ok"; host: DeploymentHost }
-  | { state: "none" | "many"; host?: undefined }
-  | { state: "unknown"; host?: undefined; hostId: string };
-
-/**
- * 执行器所在主机：拓扑里唯一启用的 archive-worker 部署（部署和主机都启用）的主机，和 Admin 的归档转发同一口径。
- * 没有、多于一条、主机不在登记里分别给出状态，由页面写说明。
- */
-export function resolveWorkerHost(deployments: ComponentDeployment[], hosts: DeploymentHost[]): WorkerHost {
-  const byId = new Map(hosts.map(host => [host.host_id, host]));
-  const enabled = deployments.filter(item => item.component_id === ARCHIVE_WORKER_COMPONENT && item.status === "enabled");
-  const found = enabled.flatMap(item => {
-    const host = byId.get(item.host_id);
-    return host && host.status === "enabled" ? [host] : [];
-  });
-  if (found.length === 1) return { state: "ok", host: found[0] };
-  if (found.length > 1) return { state: "many" };
-  // 部署启用了但主机不在登记里（或主机停用）：只能写主机 ID
-  return enabled.length ? { state: "unknown", hostId: enabled[0].host_id } : { state: "none" };
-}
-
-/** 主机的显示：名称（地址）。名称缺省时用主机 ID，地址缺省时用内网地址。 */
-export function hostText(host: Pick<DeploymentHost, "host_id" | "label" | "address" | "private_address">): string {
-  const name = host.label || host.host_id;
-  const address = host.address || host.private_address || "";
-  return address ? `${name}（${address}）` : name;
-}
-
-export function workerHostText(info: WorkerHost | null): string {
-  if (!info) return "";
-  if (info.state === "ok") return hostText(info.host);
-  if (info.state === "unknown") return info.hostId;
-  if (info.state === "many") return "拓扑里有多条启用的部署";
-  return "拓扑里没有启用的部署";
-}
-
 export interface DiskStatus {
   /** “已用 137 GB / 共 1.8 TB，可用 1.6 TB” */
   text: string;
-  /** 可用量低于下限：worker 已暂停领取新运行 */
+  /** worker 自报已暂停领取新运行（可用量低于下限） */
   insufficient: boolean;
   /** insufficient 时的说明 */
   warning: string;
@@ -238,17 +197,15 @@ export interface DiskStatus {
   title: string;
 }
 
-/**
- * 磁盘状态。是否不足由页面判断：可用量（statfs Bavail）低于下限，和 worker 停止领取新运行用同一个数、同一个下限。
- * 下限为 0（没上报）时不判断。
- */
+/** 磁盘状态。是否暂停领取以 worker 心跳自报的 claim_paused 为准，页面不按下限自己推算。 */
 export function diskStatus(worker: ArchiveWorkerInfo | undefined): DiskStatus | null {
   const total = toNum(worker?.disk_total_bytes);
   if (!worker || total <= 0) return null;
   const used = toNum(worker.disk_used_bytes);
   const free = toNum(worker.disk_free_bytes);
   const minFree = toNum(worker.min_free_bytes);
-  const insufficient = minFree > 0 && free < minFree;
+  const insufficient = Boolean(worker.claim_paused);
+  const floor = minFree > 0 ? ` ${formatBytes(minFree)}` : "";
   const reserved = total - used - free;
   const title = [
     `总量 ${formatBytes(total)}，已用 ${formatBytes(used)}，可用 ${formatBytes(free)}`,
@@ -260,7 +217,7 @@ export function diskStatus(worker: ArchiveWorkerInfo | undefined): DiskStatus | 
   return {
     text: `已用 ${formatBytes(used)} / 共 ${formatBytes(total)}，可用 ${formatBytes(free)}`,
     insufficient,
-    warning: insufficient ? `磁盘空间不足（可用低于下限 ${formatBytes(minFree)}），已暂停领取新运行` : "",
+    warning: insufficient ? `磁盘空间不足（可用低于下限${floor}），已暂停领取新运行` : "",
     title
   };
 }
