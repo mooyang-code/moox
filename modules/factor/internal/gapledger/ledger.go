@@ -1,6 +1,8 @@
-// Package gapledger 是因子引擎的跳过账本：每次因回看窗口空洞、或实时周期里标的还在预热而跳过的 (标的, 周期, 因子)
-// 都追加一行到按月的 JSONL 文件，永不自动删除。它同时是永久审计（可用 DuckDB 的 read_json_auto 或 jq 分析空洞的频率、
-// 集中的标的与时段、从发现到补齐的耗时；预热跳过的行带 reason=warming）和恢复的待办来源：启动时回放全部账本重建待恢复任务。
+// Package gapledger 是因子引擎的跳过账本：实时周期里因窗口还没载入完成（reason=warming）、或本期数据取不到
+// （reason=upstream_failed）而跳过的 (标的, 周期, 因子) 都追加一行到按 UTC 月份的 JSONL 文件，作为恢复的待办来源。
+// 待办超过 give_up_after（默认 6 小时）就放弃，所以启动时只回放当月与上月的账本重建待恢复任务，更早的文件随即删除。
+// 跳过的审计看日志中心：每次记账按 (任务, 周期, 原因) 写一行 factor_gap_recorded，恢复与放弃另有 factor_gap_repaired、
+// factor_gap_gave_up；账本文件不长期保存，也不用备份。
 package gapledger
 
 import (
@@ -24,7 +26,7 @@ import (
 
 // 账本事件。
 const (
-	EventSkip      = "skip"      // 因空洞（reason 为空）或预热中（reason=warming）跳过
+	EventSkip      = "skip"      // 跳过：预热中（reason=warming）或本期数据取不到（reason=upstream_failed）
 	EventRepaired  = "repaired"  // 已补齐并写入
 	EventCancelled = "cancelled" // 因子定义已变更或因子、标的已不在范围，不再恢复
 	EventGaveUp    = "gave_up"   // 超过期限仍补不上，交给人工
@@ -122,8 +124,9 @@ func Reset(dir string) (int, error) {
 	return removed, nil
 }
 
-// Open 打开账本目录并回放全部账本文件重建待恢复任务；giveUp > 0 时，已超过期限的待恢复项立即追加 gave_up
-// 并返回它们（停机期间超期的项不会无声消失，调用方应告警）。
+// Open 打开账本目录：删掉早于上个月的账本文件，回放当月与上月的文件重建待恢复任务；giveUp > 0 时，已超过期限的待恢复项
+// 立即追加 gave_up 并返回它们（停机期间超期的项不会无声消失，调用方应告警）。
+// 已知差别：停机超过一个多月再启动时，更早月份里还没终结的待办随文件一起删掉，不再补报 gave_up。
 func Open(dir string, now func() time.Time, giveUp time.Duration) (*Ledger, []Entry, error) {
 	if strings.TrimSpace(dir) == "" {
 		return nil, nil, fmt.Errorf("gap ledger directory is required")
@@ -148,13 +151,32 @@ func Open(dir string, now func() time.Time, giveUp time.Duration) (*Ledger, []En
 	return l, expired, nil
 }
 
+// oldestKeptMonth 是启动时保留的最早账本月份：UTC 的上个月（YYYYMM）。从当月 1 日往回推一个月，
+// 避免 3 月 31 日减一个月进位回 3 月、把上月的文件当成旧文件。
+func oldestKeptMonth(now time.Time) string {
+	now = now.UTC()
+	return time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, -1, 0).Format("200601")
+}
+
+// replay 回放当月与上月的账本文件；更早的文件直接删除，删除失败只记日志，不挡启动。
 func (l *Ledger) replay() error {
 	files, err := filepath.Glob(filepath.Join(l.dir, "factor-gap-*.jsonl"))
 	if err != nil {
 		return err
 	}
 	sort.Strings(files)
+	oldest := oldestKeptMonth(l.now())
+	removed := 0
 	for _, path := range files {
+		month := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(path), "factor-gap-"), ".jsonl")
+		if month < oldest {
+			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				log.Errorf("factor_gap_ledger_remove_failed file=%s error=%v", path, err)
+			} else {
+				removed++
+			}
+			continue
+		}
 		file, err := os.Open(path)
 		if err != nil {
 			return fmt.Errorf("open gap ledger %s: %w", path, err)
@@ -178,6 +200,9 @@ func (l *Ledger) replay() error {
 			}
 		}
 		_ = file.Close()
+	}
+	if removed > 0 {
+		log.Infof("factor_gap_ledger_old_removed dir=%s files=%d before=%s", l.dir, removed, oldest)
 	}
 	return nil
 }
@@ -239,6 +264,7 @@ func (l *Ledger) RecordGaps(_ context.Context, entries []pipeline.GapEntry) erro
 	for _, gk := range order {
 		lines = append(lines, *groups[gk])
 	}
+	logRecorded(lines)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for _, row := range lines {
@@ -248,6 +274,36 @@ func (l *Ledger) RecordGaps(_ context.Context, entries []pipeline.GapEntry) erro
 		}
 	}
 	return l.appendLocked(lines)
+}
+
+// logRecorded 按 (任务, 周期, 原因) 各写一行汇总日志，带标的数、条目数和前几个标的：账本文件只留当月与上月，跳过的审计看日志中心。
+func logRecorded(lines []line) {
+	const sampleSize = 5
+	type summary struct {
+		row               line
+		subjects, entries int
+		sample            []string
+	}
+	var order []*summary
+	index := make(map[string]*summary)
+	for _, row := range lines {
+		k := row.Set + "\x00" + row.Reason + "\x00" + row.Period.Format(time.RFC3339)
+		s := index[k]
+		if s == nil {
+			s = &summary{row: row}
+			index[k] = s
+			order = append(order, s)
+		}
+		s.subjects++
+		s.entries += len(row.Factors)
+		if len(s.sample) < sampleSize {
+			s.sample = append(s.sample, row.Subject)
+		}
+	}
+	for _, s := range order {
+		log.Infof("factor_gap_recorded task_id=%s period=%s reason=%s subjects=%d entries=%d sample=%s",
+			s.row.Set, s.row.Period.Format(time.RFC3339), s.row.Reason, s.subjects, s.entries, strings.Join(s.sample, ","))
+	}
 }
 
 // Pending 返回当前全部待恢复项的快照（按任务、标的、周期、因子排序）。
