@@ -172,23 +172,15 @@ func TestTradeTablesStoreUnixMilliTimestampsOnCreateAndUpdate(t *testing.T) {
 	require.True(t, found)
 	require.GreaterOrEqual(t, gotPos.UpdatedAt.UnixMilli(), minUnixMilli)
 
-	// 5. t_account_equity_points + t_logical_account_equity_points
+	// 5. t_logical_account_equity_points
 	upnl := "100"
 	require.NoError(t, s.Transaction(ctx, func(tx *Tx) error {
-		if err := tx.UpsertAccountEquityPoint(EquityPointRecord{
-			SpaceID: paper.SpaceID, TradingAccountID: paper.TradingAccountID,
-			BucketTime: nowMS, Equity: "100000", AvailableFunds: "50000", UsedMargin: "50000", UnrealizedPnL: &upnl,
-			SourceTime: nowMS,
-		}); err != nil {
-			return err
-		}
 		return tx.UpsertLogicalAccountEquityPoint(EquityPointRecord{
 			SpaceID: paper.SpaceID, LogicalAccountID: "logical-milli",
 			BucketTime: nowMS, Equity: "100000", AvailableFunds: "50000", UsedMargin: "50000", UnrealizedPnL: &upnl,
 			SourceTime: nowMS,
 		})
 	}))
-	assertMilliColumn(t, s, "t_account_equity_points", "c_mtime", "c_space_id = ? AND c_trading_account_id = ?", paper.SpaceID, paper.TradingAccountID)
 	assertMilliColumn(t, s, "t_logical_account_equity_points", "c_mtime", "c_space_id = ? AND c_logical_account_id = ?", paper.SpaceID, "logical-milli")
 
 	// 6. t_trade_wallet_transfers

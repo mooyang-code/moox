@@ -40,7 +40,6 @@ func TestAllSQLCreatesLogicalAccountTargetAndOperatorTablesWithoutLedger(t *test
 		"t_paper_asset_balances",
 		"t_paper_corporate_actions",
 		"t_paper_funding_fees",
-		"t_account_equity_points",
 		"t_logical_account_equity_points",
 		"t_logical_account_target_history",
 		"t_trade_wallet_transfers",
@@ -385,7 +384,6 @@ func TestAllSQLDefinesMtimeTriggersAndNewIndexes(t *testing.T) {
 		ORDER BY name
 	`).Scan(&triggers).Error)
 	wantTriggers := []string{
-		"trg_t_account_equity_points_mtime",
 		"trg_t_cashflows_mtime",
 		"trg_t_logical_account_equity_points_mtime",
 		"trg_t_logical_account_members_mtime",

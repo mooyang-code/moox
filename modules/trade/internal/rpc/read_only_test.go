@@ -111,10 +111,6 @@ func TestConsoleQueriesDoNotWaitForReadWriteConnection(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, tradepb.ErrorCode_SUCCESS, orders.GetRetInfo().GetCode(), orders.GetRetInfo())
 
-		curve, err := server.QueryEquityCurve(ctx, &tradepb.QueryEquityCurveReq{LogicalAccountId: "logical-1"})
-		require.NoError(t, err)
-		require.Equal(t, tradepb.ErrorCode_SUCCESS, curve.GetRetInfo().GetCode(), curve.GetRetInfo())
-
 		blocked, err := server.ListBlockedInstruments(ctx, &tradepb.ListBlockedInstrumentsReq{})
 		require.NoError(t, err)
 		require.Equal(t, tradepb.ErrorCode_SUCCESS, blocked.GetRetInfo().GetCode(), blocked.GetRetInfo())
