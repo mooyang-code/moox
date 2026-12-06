@@ -158,9 +158,13 @@ func (s *Service) CancelOrder(
 		err := s.stopOrder(ctx, orderRecord)
 		// 提交结果查了很久仍未知的订单没有别的出口：人工撤单时强制结束它，否则它会一直挡住后续目标、清仓和减仓。
 		// 只在人工撤单这里做，自动流程（清仓、目标收敛）遇到未知订单仍然等待。
+		// ExpireUnknown 只处理提交结果未知的单，别的状态（撤单结果未知、还在提交）原样返回且不报错，
+		// 所以要看它是不是真把单结束了：没结束就保持错误，否则下面会白跑一次全量账户同步。
 		if errors.Is(err, ErrCancelUnconfirmed) {
-			if _, expireErr := s.Orders.ExpireUnknown(ctx, command.SpaceID, command.OrderID, command.Reason); expireErr == nil {
-				err = nil
+			if expired, expireErr := s.Orders.ExpireUnknown(ctx, command.SpaceID, command.OrderID, command.Reason); expireErr == nil {
+				if expired.State.Terminal() {
+					err = nil
+				}
 			} else if errors.Is(expireErr, orderapp.ErrUnknownTooRecent) {
 				err = fmt.Errorf("%w：%v", ErrCancelUnconfirmed, expireErr)
 			}

@@ -52,7 +52,9 @@ func (run *stageRun) holdCollect(stage int, action laneAction) {
 	}
 }
 
-// stopWhenInactive 处理组合已暂停（自动执行不是 ACTIVE）：撤掉本目标留下的一笔在途单，原因写进目标；没有在途单就只报暂停。
+// stopWhenInactive 处理组合已暂停（自动执行不是 ACTIVE）：撤掉本目标留下的在途单，原因写进目标；没有在途单就只报暂停。
+// 一个目标可能在多个标的上都有挂单，所以一轮里逐笔都撤：某一笔这一轮确认不下来（stopOrder 不报错、下一轮再确认）
+// 不能挡住后面那些还挂在盘口上的单。
 // 每份目标（每期）在文件日志里记一条说明：目标已接受但不下单，否则只看日志会以为目标丢了。
 func (e *Executor) stopWhenInactive(
 	ctx context.Context,
@@ -77,6 +79,7 @@ func (e *Executor) stopWhenInactive(
 	if listErr != nil {
 		return Result{}, listErr
 	}
+	stopped := false
 	for _, current := range orders {
 		if current.OwnerType != string(orderdomain.OwnerTarget) {
 			continue
@@ -84,13 +87,16 @@ func (e *Executor) stopWhenInactive(
 		if err := e.stopOrder(ctx, *target, current); err != nil {
 			return Result{}, err
 		}
-		target.LastError = logicalAccount.PauseReason
-		if err := e.updateTarget(ctx, target, StatusPending); err != nil {
-			return Result{}, err
-		}
-		return Result{Status: StatusPaused, Action: "stop"}, nil
+		stopped = true
 	}
-	return Result{Status: StatusPaused}, nil
+	if !stopped {
+		return Result{Status: StatusPaused}, nil
+	}
+	target.LastError = logicalAccount.PauseReason
+	if err := e.updateTarget(ctx, target, StatusPending); err != nil {
+		return Result{}, err
+	}
+	return Result{Status: StatusPaused, Action: "stop"}, nil
 }
 
 // releaseConflictsAndStale 处理成员账户上的在途单：来历说不清的单（外部单、操作单、别的组合或别的实例的目标单）暂停组合；
@@ -161,12 +167,14 @@ func (e *Executor) releaseConflictsAndStale(
 }
 
 // stopForBlockedExposure 处理成员账户有阻塞敞口（不能交易的持仓）：撤掉本目标的在途单后定为 BLOCKED。
+// 同样逐笔都撤，不让某一笔确认不下来的单挡住后面还挂在盘口上的单。
 func (e *Executor) stopForBlockedExposure(
 	ctx context.Context,
 	target *store.LogicalAccountTargetRecord,
 	orders []store.OrderRecord,
 	blocked []store.BlockedTarget,
 ) (Result, error) {
+	stopped := false
 	for _, current := range orders {
 		if current.OwnerType != string(orderdomain.OwnerTarget) ||
 			current.OwnerID != target.TargetID {
@@ -175,17 +183,15 @@ func (e *Executor) stopForBlockedExposure(
 		if err := e.stopOrder(ctx, *target, current); err != nil {
 			return Result{}, err
 		}
-		target.BlockedTargets = blocked
-		target.LastError = ""
-		if err := e.updateTarget(ctx, target, StatusBlocked); err != nil {
-			return Result{}, err
-		}
-		return Result{Status: StatusBlocked, Action: "stop"}, nil
+		stopped = true
 	}
 	target.BlockedTargets = blocked
 	target.LastError = ""
 	if err := e.updateTarget(ctx, target, StatusBlocked); err != nil {
 		return Result{}, err
+	}
+	if stopped {
+		return Result{Status: StatusBlocked, Action: "stop"}, nil
 	}
 	return Result{Status: StatusBlocked}, nil
 }
