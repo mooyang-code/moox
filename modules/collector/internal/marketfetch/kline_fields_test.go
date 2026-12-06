@@ -3,6 +3,7 @@ package marketfetch
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -342,15 +343,21 @@ func TestKlinePipelineDerivedFieldFailsWithItsInputAndIsReported(t *testing.T) {
 }
 
 // fakeBatchFieldSource 是全市场一份的假来源（marketdata.BatchFieldSource）：PrepareBatch 取一次，
-// 之后各标的只读这一份；没取到时各标的直接报错。
+// 之后各标的只读这一份；没取到时把错误记在自己身上，由 FetchFields 报（照真来源的做法）。
 type fakeBatchFieldSource struct {
 	*fakeFieldSource
 	prepareErr error
 	// block 非空时 PrepareBatch 等它关闭才返回，用来观察取数期间的上下文。
 	block chan struct{}
+	// skipUnless 非空时，这一批的标的里没有它才不取数（照 stockcn.AnyFieldSymbol 的做法）。
+	skipUnless string
 
 	prepares atomic.Int32
 	ready    atomic.Bool
+	failure  atomic.Pointer[error]
+
+	subjectsMu sync.Mutex
+	subjects   []string
 }
 
 func newBatchFieldSource(id, fieldID string) *fakeBatchFieldSource {
@@ -359,26 +366,44 @@ func newBatchFieldSource(id, fieldID string) *fakeBatchFieldSource {
 	return &fakeBatchFieldSource{fakeFieldSource: inner}
 }
 
-func (s *fakeBatchFieldSource) PrepareBatch(ctx context.Context) error {
+func (s *fakeBatchFieldSource) PrepareBatch(ctx context.Context, subjects []string) {
+	s.subjectsMu.Lock()
+	s.subjects = append([]string(nil), subjects...)
+	s.subjectsMu.Unlock()
+	if s.skipUnless != "" && !slices.Contains(subjects, s.skipUnless) {
+		return // 这一批一个用得上的标的都没有：一次请求都不发。
+	}
 	s.prepares.Add(1)
 	if s.block != nil {
 		<-s.block
 	}
-	// 与真来源一样：上下文废了就取不到。
+	// 与真来源一样：上下文废了就取不到，失败记在自己身上。
 	if err := ctx.Err(); err != nil {
-		return err
+		s.failure.Store(&err)
+		return
 	}
 	if s.prepareErr != nil {
-		return s.prepareErr
+		s.failure.Store(&s.prepareErr)
+		return
 	}
 	s.ready.Store(true)
-	return nil
+}
+
+// preparedSubjects 返回 PrepareBatch 收到的这一批标的。
+func (s *fakeBatchFieldSource) preparedSubjects() []string {
+	s.subjectsMu.Lock()
+	defer s.subjectsMu.Unlock()
+	return append([]string(nil), s.subjects...)
 }
 
 func (s *fakeBatchFieldSource) FetchFields(ctx context.Context, req marketdata.FieldRequest) (map[time.Time]map[string]marketdata.FieldValue, error) {
 	// 与真来源一样：这一项的上下文废了就取不到。
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	// 照真来源的做法：预取失败在判过这只标的本来有没有值之后才报。
+	if failure := s.failure.Load(); failure != nil {
+		return nil, *failure
 	}
 	if !s.ready.Load() {
 		return nil, errors.New("批次开始时没有取到全市场数据")
@@ -390,7 +415,8 @@ func (s *fakeBatchFieldSource) FetchFields(ctx context.Context, req marketdata.F
 func TestStartBatchFieldsLoadsEachSourceOncePerBatch(t *testing.T) {
 	flow, macro := newBatchFieldSource("fake_flow", "mkt_flow"), newBatchFieldSource("fake_macro", "mkt_money")
 	plain := adjSource() // 不是全市场来源：不预取、await 直接过
-	loads := startBatchFields(context.Background(), false, []marketdata.FieldSource{flow, macro, plain})
+	subjects := []string{"600000.XSHG", "000001.XSHE"}
+	loads := startBatchFields(context.Background(), false, subjects, []marketdata.FieldSource{flow, macro, plain})
 	require.Len(t, loads, 2, "只有全市场数据来源需要批次开始时取一次")
 
 	var wg sync.WaitGroup
@@ -398,19 +424,31 @@ func TestStartBatchFieldsLoadsEachSourceOncePerBatch(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			require.NoError(t, loads.await(flow))
-			require.NoError(t, loads.await(macro))
-			require.NoError(t, loads.await(plain))
+			loads.await(flow)
+			loads.await(macro)
+			loads.await(plain)
 		}()
 	}
 	wg.Wait()
 	require.Equal(t, int32(1), flow.prepares.Load())
 	require.Equal(t, int32(1), macro.prepares.Load())
+	require.Equal(t, subjects, flow.preparedSubjects(), "来源要拿到这一批的标的，自己判断用不用得上")
 
 	// 下一批重新取一次。
-	next := startBatchFields(context.Background(), false, []marketdata.FieldSource{flow})
-	require.NoError(t, next.await(flow))
+	next := startBatchFields(context.Background(), false, subjects, []marketdata.FieldSource{flow})
+	next.await(flow)
 	require.Equal(t, int32(2), flow.prepares.Load())
+}
+
+// 整批没有一个用得上的标的（例如整批都是北交所）：这个来源一次请求都不发，本来该留空的标的也不算取数失败。
+// 补采是一块一只标的，否则每块都要白取一次全市场数据。
+func TestBatchFieldSourceSkipsWhenNoSubjectApplies(t *testing.T) {
+	flow := newBatchFieldSource("fake_flow", "adj_factor")
+	flow.skipUnless = "600000.XSHG"
+	loads := startBatchFields(context.Background(), false, []string{"830799.XBSE"}, []marketdata.FieldSource{flow})
+	loads.await(flow)
+	require.Equal(t, int32(0), flow.prepares.Load(), "整批都用不上就不该取数")
+	require.Equal(t, []string{"830799.XBSE"}, flow.preparedSubjects())
 }
 
 // 全市场数据用的是批次的上下文，不是某一项的：第一项取数失败、撤销自己的子 ctx（见 KlinePipeline 里的 fieldCtx）
@@ -420,7 +458,7 @@ func TestItemCancelDoesNotBreakTheSharedBatchLoad(t *testing.T) {
 	flow.block = make(chan struct{})
 	batchCtx, cancelBatch := context.WithCancel(context.Background())
 	defer cancelBatch()
-	loads := startBatchFields(batchCtx, false, []marketdata.FieldSource{flow})
+	loads := startBatchFields(batchCtx, false, []string{"600000.XSHG"}, []marketdata.FieldSource{flow})
 
 	fetches := []fieldFetch{{source: flow, fields: []string{"adj_factor"}}}
 	req := marketdata.FieldRequest{SubjectID: "600000.XSHG", Frequency: "1h", Start: fundingBarBase, End: fundingBarBase.Add(time.Hour)}

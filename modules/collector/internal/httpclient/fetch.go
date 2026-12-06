@@ -32,8 +32,9 @@ type Request struct {
 	MaxBody int64
 }
 
-// Fetch 用 client 发一次请求并读回响应体。各行情源的 HTTP 取数都走这里：请求头、响应体上限、状态码判断、
-// 请求阶段跟踪只有这一份实现。超时、重试、出口代理仍由调用方给的 client 与 ctx 决定。
+// Fetch 用 client 发一次请求并读回响应体：请求头、响应体上限、状态码判断、请求阶段跟踪只有这一份实现。
+// 股票与附加字段这类直读响应体的 HTTP 行情源都走这里（经 marketdata.FetchBody 归错）。
+// 超时、重试、出口代理仍由调用方给的 client 与 ctx 决定。
 //
 // 状态码不是 2xx 时返回 *StatusError（结构化状态码，调用方据此区分 404、429 与 5xx），不读响应体；
 // 响应体超过 MaxBody 时返回 ErrBodyTooLarge。Go 的 HTTP 客户端默认带 Accept-Encoding: gzip 并自动解压，这里不手工设置。

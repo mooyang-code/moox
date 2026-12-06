@@ -126,7 +126,7 @@ func (p *KlinePipeline) Execute(ctx context.Context, req Request) (*BatchComplet
 	// 附加字段里全市场一份的那几个来源（大盘资金流、货币供应量、行业分类、巨潮股票对照表）在批次开始时各取一次，
 	// 这一批全部标的复用；取数项等它取完再取自己的字段。
 	realtimeBatch := req.BatchKind == "" || req.BatchKind == domain.BatchKindRealtime
-	fieldLoads := startBatchFields(ctx, realtimeBatch, p.batchFieldSources(req))
+	fieldLoads := startBatchFields(ctx, realtimeBatch, itemSubjectIDs(req.Items), p.batchFieldSources(req))
 	routerSession := p.Router.NewSession()
 	marketdata.TakeUsedWeight() // 丢弃上一批次残留，批次结束时读到的就是本批次内的最大值
 	timeoutFloor := attemptTimeoutFloor(req.FetchLimits)

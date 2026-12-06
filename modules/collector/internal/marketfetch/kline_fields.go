@@ -9,7 +9,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/domain"
@@ -139,37 +138,50 @@ func fetchedFieldIDs(fetches []fieldFetch) map[string]marketdata.FieldValue {
 	return ids
 }
 
-// batchFieldLoads 是这一批里全市场数据来源取的那一份数据：键是来源 ID，值等这个来源取完并给出结果。
-type batchFieldLoads map[string]func() error
+// batchFieldLoads 是这一批里全市场数据来源取的那一份数据：键是来源 ID，值等这个来源取完。
+type batchFieldLoads map[string]func()
 
 // startBatchFields 给这一批用到的全市场数据来源（大盘资金流、货币供应量、行业分类、巨潮股票对照表）各起一个协程取一次，
 // 各取数项等它取完再取自己的字段，不再由各来源自己加锁做“第一次用到时取、取完缓存”。
+// subjects 是这一批的全部标的，由来源自己判断用不用得上、要不要请求（见 marketdata.BatchFieldSource.PrepareBatch）。
 //
 // 用的是批次的上下文，不是某一项的：某只标的 K 线失败、撤销自己的上下文时，不能把这一份全市场数据连带废掉。
-func startBatchFields(ctx context.Context, realtime bool, sources []marketdata.FieldSource) batchFieldLoads {
+//
+// 取数失败不在这里判：来源把失败记在自己身上，由它的 FetchFields 在判过这只标的本来有没有值之后再报，
+// 本来该留空的标的（例如北交所）不会被记成取数失败。
+func startBatchFields(ctx context.Context, realtime bool, subjects []string, sources []marketdata.FieldSource) batchFieldLoads {
 	loads := batchFieldLoads{}
 	for _, source := range sources {
 		batch, ok := source.(marketdata.BatchFieldSource)
 		if !ok {
 			continue
 		}
-		done := make(chan error, 1)
+		done := make(chan struct{})
 		go func() {
+			defer close(done)
 			loadCtx, cancel := fieldFetchContext(ctx, realtime)
 			defer cancel()
-			done <- batch.PrepareBatch(loadCtx)
+			batch.PrepareBatch(loadCtx, subjects)
 		}()
-		loads[source.Descriptor().ID] = sync.OnceValue(func() error { return <-done })
+		loads[source.Descriptor().ID] = func() { <-done }
 	}
 	return loads
 }
 
 // await 等这个来源的全市场数据取完；不是全市场数据来源时直接返回。
-func (l batchFieldLoads) await(source marketdata.FieldSource) error {
+func (l batchFieldLoads) await(source marketdata.FieldSource) {
 	if wait, ok := l[source.Descriptor().ID]; ok {
-		return wait()
+		wait()
 	}
-	return nil
+}
+
+// itemSubjectIDs 返回这一批的全部标的，给全市场数据来源判断用不用得上。
+func itemSubjectIDs(items []domain.CollectionItem) []string {
+	ids := make([]string, 0, len(items))
+	for _, item := range items {
+		ids = append(ids, item.SubjectID)
+	}
+	return ids
 }
 
 // batchFieldSources 返回这一批会用到的附加字段来源（有取数项选了它提供的字段）。
@@ -203,10 +215,7 @@ func startFields(ctx context.Context, req marketdata.FieldRequest, fetches []fie
 		request := req
 		request.Fields = fetch.fields
 		go func(fetch fieldFetch, out chan<- result) {
-			if err := loads.await(fetch.source); err != nil {
-				out <- result{err: err}
-				return
-			}
+			loads.await(fetch.source)
 			fetchCtx, cancel := fieldFetchContext(ctx, request.Realtime)
 			defer cancel()
 			values, err := fetch.source.FetchFields(fetchCtx, request)

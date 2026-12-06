@@ -239,13 +239,10 @@ func (p *Provider) FetchFields(ctx context.Context, req marketdata.FieldRequest)
 		"filter": {`(SECURITY_CODE="` + symbol[2:] + `")`},
 		"p":      {"1"}, "ps": {"50"}, "source": {"SELECT_SECURITIES"}, "client": {"WEB"},
 	}
-	body, found, err := p.http.Get(ctx, p.baseURL+"/dataapi/xuangu/list?"+query.Encode())
+	// 接口地址是固定的，股票代码在参数里；查不到股票时返回的是 200，404 说明接口本身不可用（由 FieldHTTP 按错误计入熔断）。
+	body, err := p.http.Get(ctx, p.baseURL+"/dataapi/xuangu/list?"+query.Encode())
 	if err != nil {
 		return nil, fmt.Errorf("取 %s 股本：%w", req.SubjectID, err)
-	}
-	if !found {
-		// 接口地址是固定的，股票代码在参数里；查不到股票时返回的是 200。404 说明接口本身不可用。
-		return nil, fmt.Errorf("取 %s 股本：%w", req.SubjectID, marketdata.HTTPStatusError(http.StatusNotFound))
 	}
 	item, err := parseRecord(body)
 	if err != nil {

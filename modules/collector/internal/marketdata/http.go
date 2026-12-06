@@ -14,7 +14,9 @@ import (
 // 读取失败、响应体超限 → ErrProtocol。调用方取消也归到 ErrTimeout（与各来源原先的写法一致）；
 // 要区分“是不是调用方自己停了”的地方自己看 ctx.Err()。
 //
-// 全部 HTTP 行情源的取数都走这里：请求头、响应体上限、状态码判断与请求阶段跟踪只有 httpclient.Fetch 一份实现。
+// 股票与附加字段这类直读响应体的 HTTP 行情源统一走这里：请求头、响应体上限、状态码判断与请求阶段跟踪
+// 只有 httpclient.Fetch 一份实现。加密货币的币安、OKX 自己用 httpclient.HTTPClient 做签名与解包，
+// 东方财富的标的列表走 packages/stockquote，这两处只共用同一套错误类别。
 func FetchBody(ctx context.Context, client *http.Client, req httpclient.Request) ([]byte, error) {
 	body, err := httpclient.Fetch(ctx, client, req)
 	if err == nil {

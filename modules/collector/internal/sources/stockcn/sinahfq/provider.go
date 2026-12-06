@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -36,7 +37,7 @@ func New(cfg Config) *Provider {
 		cfg.BaseURL = "https://finance.sina.com.cn"
 	}
 	fallback := marketdata.RateLimitPolicy{RequestsPerSecond: 50, Burst: 20, MaxConcurrent: 16, Cooldown: time.Second, RequestTimeout: 5 * time.Second}
-	return &Provider{baseURL: strings.TrimRight(cfg.BaseURL, "/"), http: commonsrc.NewFieldHTTP(cfg.HTTPClient, cfg.RateLimit, fallback, 1<<20)}
+	return &Provider{baseURL: strings.TrimRight(cfg.BaseURL, "/"), http: commonsrc.NewFieldHTTP(cfg.HTTPClient, cfg.RateLimit, fallback, 1<<20).WithSubjectNotFound()}
 }
 
 func (p *Provider) Descriptor() marketdata.ProviderDescriptor {
@@ -68,12 +69,13 @@ func (p *Provider) FetchFields(ctx context.Context, req marketdata.FieldRequest)
 	if !ok {
 		return nil, nil
 	}
-	body, found, err := p.http.Get(ctx, p.baseURL+"/realstock/company/"+symbol+"/hfq.js")
+	body, err := p.http.Get(ctx, p.baseURL+"/realstock/company/"+symbol+"/hfq.js")
+	if errors.Is(err, commonsrc.ErrSubjectNotFound) {
+		// 地址里带股票代码：404 就是新浪没有这只股票（新上市、退市），按没有值处理。
+		return nil, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("取 %s 复权因子：%w", symbol, err)
-	}
-	if !found {
-		return nil, nil
 	}
 	factors, err := parseFactors(body)
 	if err != nil {

@@ -2,6 +2,7 @@ package stockcn
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -19,6 +20,17 @@ func FieldSymbol(subjectID string) (string, bool) {
 		return "", false
 	}
 	return symbol, true
+}
+
+// AnyFieldSymbol 报告这一批里有没有本来源能取的沪深股票。全市场一份的来源据此决定要不要取数：
+// 整批都是北交所或认不出的标的时一次请求都不发（补采一块只有一只标的，否则每块都白取一次全市场数据）。
+func AnyFieldSymbol(subjectIDs []string) bool {
+	for _, id := range subjectIDs {
+		if _, ok := FieldSymbol(id); ok {
+			return true
+		}
+	}
+	return false
 }
 
 // DayKeys 返回 [start, end) 覆盖的各个 UTC 零点（A 股日线的行键是交易日期的 UTC 零点）。
@@ -60,7 +72,12 @@ type FieldHTTP struct {
 	breaker *marketdata.InvocationBreakerSession
 	maxBody int64
 	headers map[string]string
+	// subjectNotFound 为真时 404 按“来源没有这只标的”处理（见 WithSubjectNotFound）。
+	subjectNotFound bool
 }
+
+// ErrSubjectNotFound 表示来源没有这只标的（只有声明了 WithSubjectNotFound 的来源会返回它）：按“没有值”处理，不是故障。
+var ErrSubjectNotFound = errors.New("来源没有这只标的")
 
 // NewFieldHTTP 构造取数客户端；policy 里没配的项取 fallback，maxBody 是响应体的大小上限。
 func NewFieldHTTP(client *http.Client, policy, fallback marketdata.RateLimitPolicy, maxBody int64) *FieldHTTP {
@@ -85,43 +102,54 @@ func (h *FieldHTTP) WithHeaders(headers map[string]string) *FieldHTTP {
 	return h
 }
 
-// Get 发一次 GET。404 时 found 为 false（来源没有这个标的）；其他非 2xx、超时、响应体不完整都返回错误。
-func (h *FieldHTTP) Get(ctx context.Context, rawURL string) (body []byte, found bool, err error) {
+// WithSubjectNotFound 声明这个来源的接口地址里带标的代码（例如新浪复权因子 /realstock/company/sh600519/hfq.js）：
+// 404 是“来源没有这只股票”（新上市、退市常见），返回 ErrSubjectNotFound 且不算这家故障。
+// 地址固定、代码在参数里的来源不要用它：那种 404 说明接口本身不可用，要计入熔断。
+func (h *FieldHTTP) WithSubjectNotFound() *FieldHTTP {
+	h.subjectNotFound = true
+	return h
+}
+
+// Get 发一次 GET。非 2xx、超时、响应体不完整都返回错误（404 见 WithSubjectNotFound）。
+func (h *FieldHTTP) Get(ctx context.Context, rawURL string) ([]byte, error) {
 	return h.do(ctx, httpclient.Request{URL: rawURL, Headers: h.headers, MaxBody: h.maxBody})
 }
 
 // PostForm 发一次 application/x-www-form-urlencoded POST；状态码、超时与大小上限处理与 Get 一致。
-func (h *FieldHTTP) PostForm(ctx context.Context, rawURL string, form url.Values) (body []byte, found bool, err error) {
+func (h *FieldHTTP) PostForm(ctx context.Context, rawURL string, form url.Values) ([]byte, error) {
 	return h.do(ctx, httpclient.Request{URL: rawURL, Form: form, Headers: h.headers, MaxBody: h.maxBody})
 }
 
 // breakerLeg 是熔断里这条腿的名字；一个 FieldHTTP 只有一条腿，取个固定名字即可。
 const breakerLeg = "field"
 
-func (h *FieldHTTP) do(ctx context.Context, req httpclient.Request) (body []byte, found bool, err error) {
+func (h *FieldHTTP) do(ctx context.Context, req httpclient.Request) ([]byte, error) {
 	if !h.breaker.Admit(ctx, breakerLeg) {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, false, ctxErr
+			return nil, ctxErr
 		}
 		last := h.breaker.LastError(breakerLeg)
 		if last == nil {
 			last = marketdata.ErrTimeout
 		}
-		return nil, false, fmt.Errorf("本批次这个来源已连续失败，不再请求：%w", last)
+		return nil, fmt.Errorf("本批次这个来源已连续失败，不再请求：%w", last)
 	}
-	err = h.guard.Do(ctx, func(requestCtx context.Context) error {
+	var body []byte
+	err := h.guard.Do(ctx, func(requestCtx context.Context) error {
 		var fetchErr error
 		body, fetchErr = marketdata.FetchBody(requestCtx, h.client, req)
 		return fetchErr
 	})
-	h.breaker.Observe(breakerLeg, err)
-	if status, ok := marketdata.HTTPStatus(err); ok && status == http.StatusNotFound {
-		return nil, false, nil
+	if status, ok := marketdata.HTTPStatus(err); ok && status == http.StatusNotFound && h.subjectNotFound {
+		// 对方明确答了“没有这只标的”，这家是活的：清零连续失败，按没有值处理。
+		h.breaker.Observe(ctx, breakerLeg, nil)
+		return nil, ErrSubjectNotFound
 	}
+	h.breaker.ObserveFailure(ctx, breakerLeg, err)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
-	return body, true, nil
+	return body, nil
 }
 
 // EastMoneyHeaders 是东方财富接口要的请求头：它只对浏览器的 User-Agent 和来自行情页的 Referer 稳定返回数据。

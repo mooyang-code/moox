@@ -49,7 +49,9 @@ type Provider struct {
 	http    *commonsrc.FieldHTTP
 
 	// periods 是这一批的月度货币供应量，由 PrepareBatch 在批次开始时写一次，之后只读（并发的 FetchFields 都在它之后）。
+	// err 是那次取数的错误：留到 FetchFields 判过这只标的本来有没有值之后再报。
 	periods []periodRecord
+	err     error
 }
 
 func New(cfg Config) *Provider {
@@ -97,6 +99,9 @@ func (p *Provider) FetchFields(ctx context.Context, req marketdata.FieldRequest)
 	}
 	periods := p.periods
 	if len(periods) == 0 {
+		if p.err != nil {
+			return nil, p.err
+		}
 		return nil, fmt.Errorf("取东方财富货币供应量：批次开始时没有取到全市场数据")
 	}
 	values := make(map[time.Time]map[string]marketdata.FieldValue)
@@ -115,13 +120,11 @@ func (p *Provider) FetchFields(ctx context.Context, req marketdata.FieldRequest)
 }
 
 // PrepareBatch 取这一批的月度货币供应量（见 marketdata.BatchFieldSource）：全市场一份，一个批次只请求一次。
-func (p *Provider) PrepareBatch(ctx context.Context) error {
-	periods, err := p.download(ctx)
-	if err != nil {
-		return err
+func (p *Provider) PrepareBatch(ctx context.Context, subjects []string) {
+	if !commonsrc.AnyFieldSymbol(subjects) {
+		return
 	}
-	p.periods = periods
-	return nil
+	p.periods, p.err = p.download(ctx)
 }
 
 func (p *Provider) download(ctx context.Context) ([]periodRecord, error) {
@@ -135,12 +138,9 @@ func (p *Provider) download(ctx context.Context) ([]periodRecord, error) {
 		"source":      {"WEB"},
 		"client":      {"WEB"},
 	}
-	body, found, err := p.http.Get(ctx, p.baseURL+"/api/data/v1/get?"+query.Encode())
+	body, err := p.http.Get(ctx, p.baseURL+"/api/data/v1/get?"+query.Encode())
 	if err != nil {
 		return nil, fmt.Errorf("取东方财富货币供应量：%w", err)
-	}
-	if !found {
-		return nil, fmt.Errorf("取东方财富货币供应量：%w", marketdata.HTTPStatusError(http.StatusNotFound))
 	}
 	periods, err := parseMacroMoney(body)
 	if err != nil {

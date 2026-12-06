@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"net/http"
 	"regexp"
 	"strings"
 
@@ -43,12 +42,9 @@ func (p *Provider) fetchSinaFallback(ctx context.Context, code string, windowSta
 		if page > 1 {
 			endpoint += fmt.Sprintf("?Page=%d", page)
 		}
-		body, found, err := p.sinaHTTP.Get(ctx, endpoint)
+		body, err := p.sinaHTTP.Get(ctx, endpoint)
 		if err != nil {
 			return nil, fmt.Errorf("取新浪公告第 %d 页：%w", page, err)
-		}
-		if !found {
-			return nil, fmt.Errorf("取新浪公告第 %d 页：%w", page, marketdata.HTTPStatusError(http.StatusNotFound))
 		}
 		parsed, err := parseSinaBulletinHTML(body)
 		if err != nil {
