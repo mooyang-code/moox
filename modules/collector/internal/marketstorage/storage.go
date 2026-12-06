@@ -26,7 +26,7 @@ type periodStorageAccess interface {
 }
 
 // ErrPeriodMarkerConflict 表示这一期在同一 cause 下已有内容不同的完成标记（另一路先上报了），按“已上报”处理。
-var ErrPeriodMarkerConflict = errors.New("dataset period marker conflict")
+var ErrPeriodMarkerConflict = errors.New("这一期已有内容不同的完成标记")
 
 // ResampleStorage is the narrow exact-read/write surface used by the local
 // derived-kline worker. It lives beside the common market writer so resampling
@@ -124,7 +124,8 @@ func (w *storageWriter) CommitTimeSeriesBatch(ctx context.Context, expectation *
 	})
 }
 
-// GetPeriodMarker 读一期的写入方完成标记；没有时 found 为 false。
+// GetPeriodMarker 读一期的写入方完成标记。Storage 查不到标记时回 SUCCESS 且 found 为 false，只有这种情况算“没有标记”；
+// 其他返回码一律按错误返回，包括目标数据集不在元数据快照里时的 NOT_FOUND（数据集已删或刚建、缓存还没刷新）。
 func (w *storageWriter) GetPeriodMarker(ctx context.Context, spaceID, datasetID, causeEventID string, periodTime int64) (*storagepb.DatasetPeriodCompletedMarker, bool, error) {
 	var response *storagepb.GetDatasetPeriodCompletedRsp
 	err := w.runRPC(ctx, func() error {
@@ -133,16 +134,15 @@ func (w *storageWriter) GetPeriodMarker(ctx context.Context, spaceID, datasetID,
 			SpaceId: spaceID, DatasetId: datasetID, CauseEventId: causeEventID, PeriodTime: periodTime,
 		})
 		if err != nil {
-			return fmt.Errorf("get dataset period marker: %w", err)
+			return fmt.Errorf("查询周期完成标记：%w", err)
 		}
-		if ret := response.GetRetInfo(); ret.GetCode() == storagepb.ErrorCode_NOT_FOUND {
-			response = nil
-			return nil
-		}
-		return ensureStorageOK("get dataset period marker", response.GetRetInfo())
+		return ensureStorageOK("查询周期完成标记", response.GetRetInfo())
 	})
-	if err != nil || response == nil || !response.GetFound() {
+	if err != nil {
 		return nil, false, err
+	}
+	if !response.GetFound() {
+		return nil, false, nil
 	}
 	return response.GetMarker(), true, nil
 }
@@ -150,17 +150,17 @@ func (w *storageWriter) GetPeriodMarker(ctx context.Context, spaceID, datasetID,
 // ReportPeriodCompleted 上报写入方的周期完成标记；内容与已有标记不一致（CONFLICT）时返回 ErrPeriodMarkerConflict。
 func (w *storageWriter) ReportPeriodCompleted(ctx context.Context, spaceID string, marker *storagepb.DatasetPeriodCompletedMarker) error {
 	if marker == nil {
-		return fmt.Errorf("report dataset period completed: marker is required")
+		return fmt.Errorf("上报周期完成标记：缺少标记")
 	}
 	return w.runRPC(ctx, func() error {
 		response, err := w.access.ReportDatasetPeriodCompleted(ctx, &storagepb.ReportDatasetPeriodCompletedReq{SpaceId: spaceID, Marker: marker})
 		if err != nil {
-			return fmt.Errorf("report dataset period completed: %w", err)
+			return fmt.Errorf("上报周期完成标记：%w", err)
 		}
 		if ret := response.GetRetInfo(); ret.GetCode() == storagepb.ErrorCode_CONFLICT {
-			return fmt.Errorf("%w: %s", ErrPeriodMarkerConflict, ret.GetMsg())
+			return fmt.Errorf("%w：%s", ErrPeriodMarkerConflict, ret.GetMsg())
 		}
-		return ensureStorageOK("report dataset period completed", response.GetRetInfo())
+		return ensureStorageOK("上报周期完成标记", response.GetRetInfo())
 	})
 }
 
