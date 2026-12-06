@@ -245,10 +245,12 @@ func (s *Store) ApplyPaperCorporateAction(ctx context.Context, req PaperCorporat
 //
 // 改哪些目标：一个组合只有一行当前目标（执行器每轮经 GetLogicalAccountTarget 重新读 c_targets_json）。状态不是 EXPIRED、
 // 有效期晚于调整时刻的都改：已收敛、已阻塞的目标被唤醒时也会重新收敛，同样会卖掉送转股。保持标的、数量不为正的标的不动；
-// 目标状态与阻断项不改。数量按 LogicalTargetQuantityStep 向下取整，与权重换算同一精度。
+// 目标状态与阻断项不改。放大后的数量按 LogicalTargetQuantityStep 向下取整，算法在
+// tradingaccount.PaperCorporateActionScaledQuantity，与权重换算同一精度。
 //
 // 防重复乘：一个执行账户最多属于一个组合；组合的多个子账户都持有这只股票时，每个子账户各调一次持仓，但目标只能乘一次。
-// 判断依据只有一个：目标历史（c_shadow = 0）里这只标的的换算参考价 R。R 离 P0 严格更近才乘，乘完把 R 改成 P1、
+// 判断依据只有一个：目标历史（c_shadow = 0）里这只标的的换算参考价 R，判断口径在
+// tradingaccount.PaperCorporateActionTargetStale。R 离 P0 严格更近才乘，乘完把 R 改成 P1、
 // 历史里的数量也同步放大（换手告警按“数量 × 参考价”计算，两者要一起改）。交易库读写只有一个连接，事务严格串行，
 // 后一个子账户的事务一定读到前一个写入的 P1，不会再乘；接收时已按除权后价格换算（R 接近 P1）的目标也不会被乘。
 // 正式目标里换算过数量的标的都带参考价，历史在目标有效期截止 7 天后才清理，所以未过期目标总能找到 R；万一找不到就跳过不乘。
@@ -300,13 +302,11 @@ func (tx *Tx) scaleTargetsForPaperCorporateAction(req PaperCorporateActionApply,
 			continue
 		}
 		refPrice, err := shared.ParseDecimal(priceText)
-		if err != nil || refPrice.Cmp(shared.Zero()) <= 0 {
+		if err != nil || !tradingaccount.PaperCorporateActionTargetStale(refPrice, req.PrevClose, req.ExRefPrice) {
 			continue
 		}
-		if refPrice.Sub(req.PrevClose).Abs().Cmp(refPrice.Sub(req.ExRefPrice).Abs()) >= 0 {
-			continue
-		}
-		scaled := shared.FloorToStep(quantity.Mul(req.PrevClose).Div(req.ExRefPrice), LogicalTargetQuantityStep)
+		scaled := tradingaccount.PaperCorporateActionScaledQuantity(
+			quantity, req.PrevClose, req.ExRefPrice, LogicalTargetQuantityStep)
 		targets[index].Quantity = scaled.String()
 		targetsJSON, err := encodeInstrumentTargets(targets)
 		if err != nil {

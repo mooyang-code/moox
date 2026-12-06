@@ -10,6 +10,9 @@ import (
 // ErrPaperCorporateActionReserved 表示反向拆股/缩股会导致持仓余额低于活跃卖单冻结量，暂不调整。
 var ErrPaperCorporateActionReserved = errors.New("模拟盘除权除息缩股受活跃卖单冻结限制")
 
+// ErrPaperCorporateActionPrice 表示前收盘价或除权参考价不是正数，没法算除权比例。
+var ErrPaperCorporateActionPrice = errors.New("模拟盘除权除息的前收盘价与除权参考价必须为正")
+
 // paperEquityShareStep 是股票持仓的最小单位：除权除息后的股数按整股向下取整。
 var paperEquityShareStep = shared.MustDecimal("1")
 
@@ -54,6 +57,11 @@ type PaperCorporateActionPlan struct {
 // 调整后股数 = floor(开盘前持仓 × P0 ÷ P1)，变动量 delta 为零时不调整；
 // 缩股（delta 为负）时严守 afterTotal >= 活跃卖单冻结量，避免产生负余额或卖不出的冻结量。
 func PlanPaperCorporateAction(in PaperCorporateActionInput) (PaperCorporateActionPlan, error) {
+	// 价格不是正数时 P0÷P1 会除零崩掉，这里自己把住，不依赖调用方先校验。
+	if in.PrevClose.Cmp(shared.Zero()) <= 0 || in.ExRefPrice.Cmp(shared.Zero()) <= 0 {
+		return PaperCorporateActionPlan{}, fmt.Errorf("%w：标的 %s 的前收盘价 %s、除权参考价 %s",
+			ErrPaperCorporateActionPrice, in.InstrumentID, in.PrevClose.String(), in.ExRefPrice.String())
+	}
 	opening := PaperOpeningQuantity(in.CurrentTotal, in.TodayBought, in.TodaySold)
 	if opening.Cmp(shared.Zero()) <= 0 {
 		return PaperCorporateActionPlan{}, nil
@@ -65,11 +73,11 @@ func PlanPaperCorporateAction(in PaperCorporateActionInput) (PaperCorporateActio
 	}
 	afterTotal := in.CurrentTotal.Add(delta)
 	if delta.IsNegative() && afterTotal.Cmp(in.Reserved) < 0 {
-		return PaperCorporateActionPlan{}, fmt.Errorf("%w: symbol=%s after=%s reserved=%s",
+		return PaperCorporateActionPlan{}, fmt.Errorf("%w：标的 %s 调整后持仓 %s 低于活跃卖单冻结量 %s",
 			ErrPaperCorporateActionReserved, in.InstrumentID, afterTotal.String(), in.Reserved.String())
 	}
 	if afterTotal.IsNegative() {
-		return PaperCorporateActionPlan{}, fmt.Errorf("%w: symbol=%s after=%s",
+		return PaperCorporateActionPlan{}, fmt.Errorf("%w：标的 %s 调整后持仓 %s 为负",
 			ErrPaperCorporateActionReserved, in.InstrumentID, afterTotal.String())
 	}
 	return PaperCorporateActionPlan{
@@ -77,4 +85,26 @@ func PlanPaperCorporateAction(in PaperCorporateActionInput) (PaperCorporateActio
 		AfterTotal: afterTotal,
 		Delta:      afterTotal.Sub(in.CurrentTotal),
 	}, nil
+}
+
+// PaperCorporateActionTargetStale 判断一个数量目标是不是除权前按旧价换算出来的：
+// 换算参考价 refPrice 离除权前收盘价 P0 严格比离除权参考价 P1 更近的算除权前的，要按 P0/P1 放大；
+// 一样近、更接近 P1、或者参考价不可用（非正数）的都算不用放大。
+// 一个组合的多个子账户各调一次持仓、目标却只能放大一次，靠的就是这条判断：
+// 放大时参考价会被改写成 P1，后一个子账户再看就不满足了。
+func PaperCorporateActionTargetStale(refPrice, prevClose, exRefPrice shared.Decimal) bool {
+	if refPrice.Cmp(shared.Zero()) <= 0 ||
+		prevClose.Cmp(shared.Zero()) <= 0 || exRefPrice.Cmp(shared.Zero()) <= 0 {
+		return false
+	}
+	return refPrice.Sub(prevClose).Abs().Cmp(refPrice.Sub(exRefPrice).Abs()) < 0
+}
+
+// PaperCorporateActionScaledQuantity 按除权比例 P0/P1 放大一个数量目标，并按 step 向下取整
+// （与权重换算成数量同一精度）。价格不可用时返回零，由调用方当作不放大。
+func PaperCorporateActionScaledQuantity(quantity, prevClose, exRefPrice, step shared.Decimal) shared.Decimal {
+	if prevClose.Cmp(shared.Zero()) <= 0 || exRefPrice.Cmp(shared.Zero()) <= 0 {
+		return shared.Zero()
+	}
+	return shared.FloorToStep(quantity.Mul(prevClose).Div(exRefPrice), step)
 }

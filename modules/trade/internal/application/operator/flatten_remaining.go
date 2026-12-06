@@ -51,6 +51,8 @@ func (s *Service) remainingForAccount(
 				Quantity: "unknown", Reason: listErr.Error(),
 			}}
 		}
+		// 同样不走 exposure.ManagedSwapPositions（理由见 flattenSwap）：剩余统计要把套利对冲腿按范围报成剩余项，
+		// 直接丢掉它会让“只平对冲腿”的动作看起来已经平完。
 		for _, position := range positions {
 			quantity, parseErr := decimalOrZero(position.SignedQuantity)
 			if parseErr != nil {

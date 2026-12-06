@@ -18,6 +18,8 @@ type inflightFake struct {
 	// resolveTo 是解析结果未知之后的状态；为空表示解析不出来，状态不变。
 	resolveTo  orderdomain.State
 	resolveErr error
+	// recoverTo 是确认撤单结果之后的状态；为空表示确认不出来，状态不变（真实的订单服务有这种路径）。
+	recoverTo orderdomain.State
 }
 
 func (f *inflightFake) GetOrder(_ context.Context, _, _ string) (store.OrderRecord, error) {
@@ -53,6 +55,9 @@ func (f *inflightFake) CancelWithoutSync(_ context.Context, _, _ string) (orderd
 
 func (f *inflightFake) RecoverCancel(_ context.Context, _, _ string) (orderdomain.Order, error) {
 	f.calls = append(f.calls, "recover_cancel")
+	if f.recoverTo != "" {
+		f.record.State = string(f.recoverTo)
+	}
 	return orderdomain.Order{}, nil
 }
 
@@ -111,40 +116,56 @@ func TestStopNeverCancelsAnUnconfirmedSubmit(t *testing.T) {
 func TestStopTailByState(t *testing.T) {
 	ctx := context.Background()
 	for _, test := range []struct {
-		name     string
-		record   store.OrderRecord
-		opts     StopOptions
-		calls    []string
-		canceled bool
+		name      string
+		record    store.OrderRecord
+		recoverTo orderdomain.State
+		opts      StopOptions
+		calls     []string
+		canceled  bool
 	}{
-		{"挂着的单撤掉", restingRecord(orderdomain.Open), StopOptions{}, []string{"cancel"}, true},
-		{"部分成交的也撤", restingRecord(orderdomain.PartiallyFilled), StopOptions{}, []string{"cancel"}, true},
-		{"撤单中的去确认撤单结果", restingRecord(orderdomain.Canceling), StopOptions{}, []string{"recover_cancel"}, false},
-		{"撤单结果未知的去确认，不直接再撤", restingRecord(orderdomain.CancelUnknown), StopOptions{}, []string{"recover_cancel"}, false},
-		{"已结束的什么也不做", restingRecord(orderdomain.Filled), StopOptions{}, nil, false},
+		{"挂着的单撤掉", restingRecord(orderdomain.Open), "", StopOptions{}, []string{"cancel"}, true},
+		{"部分成交的也撤", restingRecord(orderdomain.PartiallyFilled), "", StopOptions{}, []string{"cancel"}, true},
+		{"撤单中的去确认撤单结果", restingRecord(orderdomain.Canceling), "", StopOptions{}, []string{"recover_cancel"}, false},
+		{
+			"撤单结果未知的去确认，确认下来已撤掉就收工",
+			restingRecord(orderdomain.CancelUnknown), orderdomain.Canceled,
+			StopOptions{}, []string{"recover_cancel"}, false,
+		},
+		{
+			"确认下来订单又挂回簿上：再撤一次",
+			restingRecord(orderdomain.CancelUnknown), orderdomain.Open,
+			StopOptions{}, []string{"recover_cancel", "cancel"}, true,
+		},
+		{
+			"确认下来订单又挂回簿上：撤一批单时同样不逐笔同步",
+			restingRecord(orderdomain.CancelUnknown), orderdomain.Open,
+			StopOptions{WithoutSync: true}, []string{"recover_cancel", "cancel_without_sync"}, true,
+		},
+		{"已结束的什么也不做", restingRecord(orderdomain.Filled), "", StopOptions{}, nil, false},
 		{
 			"先推进再撤：待提交的只丢弃",
-			restingRecord(orderdomain.Pending), StopOptions{}, []string{"discard"}, false,
+			restingRecord(orderdomain.Pending), "", StopOptions{}, []string{"discard"}, false,
 		},
 		{
 			"只管挂着的单时，市价单不撤",
-			marketRecord(orderdomain.Open), StopOptions{RestingOnly: true}, nil, false,
+			marketRecord(orderdomain.Open), "", StopOptions{RestingOnly: true}, nil, false,
 		},
 		{
 			"只管挂着的单时，交易所已受理的撤单不碰",
-			restingRecord(orderdomain.Canceling), StopOptions{RestingOnly: true}, nil, false,
+			restingRecord(orderdomain.Canceling), "", StopOptions{RestingOnly: true}, nil, false,
 		},
 		{
 			"只管挂着的单时，撤单结果未知的限价单仍要确认",
-			restingRecord(orderdomain.CancelUnknown), StopOptions{RestingOnly: true}, []string{"recover_cancel"}, false,
+			restingRecord(orderdomain.CancelUnknown), orderdomain.Canceled,
+			StopOptions{RestingOnly: true}, []string{"recover_cancel"}, false,
 		},
 		{
 			"撤一批单时不逐笔同步账户",
-			restingRecord(orderdomain.Open), StopOptions{WithoutSync: true}, []string{"cancel_without_sync"}, true,
+			restingRecord(orderdomain.Open), "", StopOptions{WithoutSync: true}, []string{"cancel_without_sync"}, true,
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			fake := &inflightFake{record: test.record}
+			fake := &inflightFake{record: test.record, recoverTo: test.recoverTo}
 			result, err := Stop(ctx, fake, fake, "space-1", "order-1", test.opts)
 			require.NoError(t, err)
 			require.Equal(t, test.calls, fake.calls)
@@ -170,4 +191,37 @@ func TestRestingOrderCoversUnknownCancelResult(t *testing.T) {
 	require.True(t, RestingOrder(restingRecord(orderdomain.CancelUnknown)))
 	require.False(t, RestingOrder(restingRecord(orderdomain.Canceling)))
 	require.False(t, RestingOrder(marketRecord(orderdomain.Open)))
+}
+
+// 确认撤单结果不报错，不等于撤掉了：订单仍是撤单结果未知时不能当作已收尾放行，
+// 否则过期目标一置为已过期就没人再撤它，限价 GTC 单会一直挂在簿上。
+func TestStopRejectsUnresolvedCancelResult(t *testing.T) {
+	for _, opts := range []StopOptions{{}, {RestingOnly: true}, {WithoutSync: true}} {
+		fake := &inflightFake{record: restingRecord(orderdomain.CancelUnknown)}
+		result, err := Stop(context.Background(), fake, fake, "space-1", "order-1", opts)
+		require.ErrorIs(t, err, ErrCancelUnresolved)
+		require.False(t, result.Canceled)
+		require.Equal(t, []string{"recover_cancel"}, fake.calls, "确认一次，不再撤单")
+	}
+}
+
+// 本轮已经批量确认过提交结果时不再逐笔查单：待提交的照常丢弃，仍然未知的直接报错。
+func TestStopSkipsResolveWhenAlreadyResolved(t *testing.T) {
+	ctx := context.Background()
+	unknown := &inflightFake{record: restingRecord(orderdomain.SubmitUnknown), resolveTo: orderdomain.Open}
+	_, err := Stop(ctx, unknown, unknown, "space-1", "order-1", StopOptions{AlreadyResolved: true})
+	require.ErrorIs(t, err, ErrSubmitUnconfirmed)
+	require.Empty(t, unknown.calls, "一次查单都不发")
+
+	pending := &inflightFake{record: restingRecord(orderdomain.Pending)}
+	result, err := Stop(ctx, pending, pending, "space-1", "order-1", StopOptions{AlreadyResolved: true})
+	require.NoError(t, err)
+	require.False(t, result.Canceled)
+	require.Equal(t, []string{"discard"}, pending.calls)
+
+	open := &inflightFake{record: restingRecord(orderdomain.Open)}
+	result, err = Stop(ctx, open, open, "space-1", "order-1", StopOptions{AlreadyResolved: true})
+	require.NoError(t, err)
+	require.True(t, result.Canceled)
+	require.Equal(t, []string{"cancel"}, open.calls)
 }

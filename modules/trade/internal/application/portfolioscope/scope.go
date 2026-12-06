@@ -61,32 +61,33 @@ func Resolve(ctx context.Context, ro *store.Store, q Query) (Scope, error) {
 		return Scope{}, fmt.Errorf("%w: space_id 不能为空", store.ErrInvalidRecord)
 	}
 	given := map[Kind]string{KindLogical: logicalID, KindTag: tagID, KindEnvironment: env}
-	if err := checkExactlyOne(q.Accepts, given); err != nil {
+	selected, err := checkExactlyOne(q.Accepts, given)
+	if err != nil {
 		return Scope{}, err
 	}
 	if env != "" && !validEnvironment(env) {
 		return Scope{}, fmt.Errorf("%w: 无效的账户环境 %q", store.ErrInvalidRecord, env)
 	}
 
-	var (
-		logicals []store.LogicalAccountRecord
-		err      error
-	)
-	switch {
-	case logicalID != "":
+	// 按 checkExactlyOne 选中的写法解析，避免这里再排一遍优先级、和校验对不上。
+	var logicals []store.LogicalAccountRecord
+	switch selected {
+	case KindLogical:
 		var logical store.LogicalAccountRecord
 		if logical, err = ro.GetLogicalAccount(ctx, spaceID, logicalID); err != nil {
 			return Scope{}, err
 		}
 		logicals = []store.LogicalAccountRecord{logical}
-	case tagID != "":
+	case KindTag:
 		if logicals, err = tagMembers(ctx, ro, spaceID, tagID); err != nil {
 			return Scope{}, err
 		}
-	default:
+	case KindEnvironment:
 		if logicals, err = environmentMembers(ctx, ro, spaceID, env, settlementFilter); err != nil {
 			return Scope{}, err
 		}
+	default:
+		return Scope{}, fmt.Errorf("%w: 不支持的范围写法 %q", store.ErrInvalidRecord, selected)
 	}
 
 	slices.SortFunc(logicals, func(left, right store.LogicalAccountRecord) int {
@@ -112,24 +113,41 @@ func Resolve(ctx context.Context, ro *store.Store, q Query) (Scope, error) {
 	return scope, nil
 }
 
-// checkExactlyOne 要求入参正好给了 accepts 里的一种写法，提示文案按 accepts 的顺序拼。
-func checkExactlyOne(accepts []Kind, given map[Kind]string) error {
+// allKinds 是全部范围写法，按固定顺序，用来给出稳定的报错文案。
+var allKinds = []Kind{KindLogical, KindTag, KindEnvironment}
+
+// checkExactlyOne 要求入参正好给了 accepts 里的一种写法，并返回给的是哪一种，供调用方按它解析。
+// accepts 之外的写法填了也报错：默默忽略会让人以为按它过滤过了。提示文案按 accepts 的顺序拼。
+func checkExactlyOne(accepts []Kind, given map[Kind]string) (Kind, error) {
 	if len(accepts) == 0 {
-		return fmt.Errorf("%w: 没有可用的范围写法", store.ErrInvalidRecord)
+		return "", fmt.Errorf("%w: 没有可用的范围写法", store.ErrInvalidRecord)
 	}
+	var selected Kind
 	count := 0
 	names := make([]string, 0, len(accepts))
 	for _, kind := range accepts {
 		names = append(names, string(kind))
 		if given[kind] != "" {
+			selected = kind
 			count++
 		}
 	}
+	for _, kind := range allKinds {
+		if given[kind] != "" && !slices.Contains(accepts, kind) {
+			return "", fmt.Errorf(
+				"%w: 这里不支持按 %s 查询，只支持 %s",
+				store.ErrInvalidRecord, kind, strings.Join(names, "、"),
+			)
+		}
+	}
 	if count == 1 {
-		return nil
+		return selected, nil
+	}
+	if len(names) == 1 {
+		return "", fmt.Errorf("%w: %s 不能为空", store.ErrInvalidRecord, names[0])
 	}
 	last := len(names) - 1
-	return fmt.Errorf(
+	return "", fmt.Errorf(
 		"%w: %s 与 %s 必须%s选一",
 		store.ErrInvalidRecord,
 		strings.Join(names[:last], "、"), names[last], chineseCount(len(names)),

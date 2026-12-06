@@ -190,6 +190,8 @@ func (s *Service) flattenSwap(
 	}
 	index := exposure.Index(instruments, account.SettlementAsset)
 	settings := scope.settings
+	// 这里不走 exposure.ManagedSwapPositions：那份口径直接丢掉数量为零、套利对冲腿和找不到标的的持仓，
+	// 而清仓要为后两种各记一条原因（只平对冲腿时还要告警），单笔数量解析失败也只跳过这一笔，所以逐笔自己过滤。
 	for _, position := range positions {
 		quantity, parseErr := shared.ParseDecimal(position.SignedQuantity)
 		if parseErr != nil {
@@ -279,10 +281,11 @@ func (s *Service) flattenSpot(
 		return
 	}
 	index := exposure.Index(instruments, account.SettlementAsset)
-	holdings, err := exposure.ManagedSpotHoldings(account, managed)
-	if err != nil {
-		result.addError(err)
-		return
+	// 某个资产的余额读不出来只记一笔错误：其余受管现货照常清仓，
+	// 不然一笔脏余额会让整个账户在清仓里整批跳过、看起来像已经平完了。
+	holdings, holdingsErr := exposure.ManagedSpotHoldings(account, managed)
+	if holdingsErr != nil {
+		result.addError(holdingsErr)
 	}
 	for _, holding := range holdings {
 		key := "asset:" + holding.Asset

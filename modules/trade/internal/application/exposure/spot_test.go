@@ -1,6 +1,7 @@
 package exposure
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/fundsettings"
@@ -65,13 +66,69 @@ func TestIndexSpotTieBreakIsStableAcrossOrder(t *testing.T) {
 			t.Fatalf("TradableSpot(600519) = %+v, %v", tradable, found)
 		}
 	}
-	// 只剩不可交易的标的时，Spot 照样返回（下架后剩下的余额要能判断对应哪个标的），TradableSpot 报告找不到。
+	// 只剩不可交易的标的时，Spot 照样返回（下架后剩下的余额要能判断对应哪个标的），TradableSpot 报告找不到，
+	// SuspendedSpot 认出它只是暂时不可交易。
 	index := Index([]store.InstrumentRecord{halted}, "CNY")
 	if instrument, found := index.Spot("600519"); !found || instrument.InstrumentID != halted.InstrumentID {
 		t.Fatalf("Spot(600519) = %+v, %v", instrument, found)
 	}
 	if _, found := index.TradableSpot("600519"); found {
 		t.Fatalf("不可交易的标的不该算可交易")
+	}
+	if _, found := index.SuspendedSpot("600519"); !found {
+		t.Fatalf("状态不可交易的标的应算暂时不可交易")
+	}
+	// 标的 ID 相同、只是交易所代码不同时按代码小的挑（标的表的唯一索引不允许这种数据，这里只是让挑法不依赖输入顺序）。
+	renamed := store.InstrumentRecord{InstrumentID: "600519.XSHE", MarketType: "equity", ExchangeSymbol: "600519B", BaseAsset: "600519", QuoteAsset: "CNY", Status: "TRADING"}
+	original := renamed
+	original.ExchangeSymbol = "600519A"
+	for _, order := range [][]store.InstrumentRecord{{renamed, original}, {original, renamed}} {
+		if instrument, found := Index(order, "CNY").Spot("600519"); !found || instrument.ExchangeSymbol != "600519A" {
+			t.Fatalf("Spot(600519) = %+v, %v（输入顺序 %v）", instrument, found, order)
+		}
+	}
+}
+
+// 结算资产对不上的标的不算“暂时不可交易”：那是真的没有能卖的标的，调用方要阻断而不是跳过。
+func TestSuspendedSpotIgnoresSettlementMismatch(t *testing.T) {
+	instrument := store.InstrumentRecord{
+		InstrumentID: "BTC-USDT-SPOT", MarketType: "spot", ExchangeSymbol: "BTCUSDT",
+		BaseAsset: "BTC", QuoteAsset: "USDT", SettlementAsset: "FDUSD", Status: "TRADING",
+	}
+	index := Index([]store.InstrumentRecord{instrument}, "USDT")
+	if _, found := index.TradableSpot("BTC"); found {
+		t.Fatalf("结算资产对不上的标的不该算可交易")
+	}
+	if _, found := index.SuspendedSpot("BTC"); found {
+		t.Fatalf("结算资产对不上的标的不该算暂时不可交易")
+	}
+}
+
+// 同一资产有多个标的 ID 不同的可交易标的时报告说不清：调用方（执行器）阻断，不猜该卖哪个。
+func TestAmbiguousSpotOnlyCountsDistinctTradableIDs(t *testing.T) {
+	spot := func(id, symbol, status string) store.InstrumentRecord {
+		return store.InstrumentRecord{
+			InstrumentID: id, MarketType: "spot", ExchangeSymbol: symbol,
+			BaseAsset: "DUP", QuoteAsset: "USDT", SettlementAsset: "USDT", Status: status,
+		}
+	}
+	if Index([]store.InstrumentRecord{spot("DUP-USDT-SPOT", "DUPUSDT", "TRADING")}, "USDT").AmbiguousSpot("DUP") {
+		t.Fatalf("只有一个标的不该说不清")
+	}
+	// 另一个标的不可交易：挑得出唯一的可交易标的，不算说不清。
+	one := Index([]store.InstrumentRecord{
+		spot("DUP-USDT-SPOT", "DUPUSDT", "TRADING"),
+		spot("DUPALT-USDT-SPOT", "DUP2USDT", "BREAK"),
+	}, "USDT")
+	if one.AmbiguousSpot("dup") {
+		t.Fatalf("只有一个可交易标的不该说不清")
+	}
+	two := Index([]store.InstrumentRecord{
+		spot("DUP-USDT-SPOT", "DUPUSDT", "TRADING"),
+		spot("DUPALT-USDT-SPOT", "DUP2USDT", "TRADING"),
+	}, "USDT")
+	if !two.AmbiguousSpot("DUP") {
+		t.Fatalf("两个可交易标的应报告说不清")
 	}
 }
 
@@ -96,6 +153,31 @@ func TestManagedSpotHoldingsMergesWalletsAndSkipsSettlement(t *testing.T) {
 	if len(holdings) != 1 || holdings[0].Asset != "BTC" ||
 		holdings[0].Total.String() != "3" || holdings[0].Available.String() != "2.4" || holdings[0].Locked.String() != "0.1" {
 		t.Fatalf("holdings = %+v", holdings)
+	}
+}
+
+// 一笔余额不是合法数字时只跳过那个资产：其余受管现货照常返回，清仓与剩余统计才不会整批漏掉。
+// 可用量、冻结量没填按零处理（有的钱包只给总量）。
+func TestManagedSpotHoldingsSkipsOnlyTheBadAsset(t *testing.T) {
+	account := store.TradingAccountRecord{
+		SettlementAsset: "USDT",
+		Markets:         []string{"spot"},
+		Snapshot: store.TradingAccountSnapshot{Balances: []store.AssetBalance{
+			{Asset: "BAD", Total: "abc", Available: "0"},
+			{Asset: "BTC", Total: "1", Available: ""},
+			{Asset: "ETH", Total: "2", Available: "2", Locked: "x"},
+		}},
+	}
+	managed := map[string]struct{}{"BAD": {}, "BTC": {}, "ETH": {}}
+	holdings, err := ManagedSpotHoldings(account, managed)
+	if err == nil || !strings.Contains(err.Error(), "BAD") {
+		t.Fatalf("err = %v，应报告读不出来的那个资产", err)
+	}
+	if len(holdings) != 2 || holdings[0].Asset != "BTC" || holdings[1].Asset != "ETH" {
+		t.Fatalf("holdings = %+v", holdings)
+	}
+	if holdings[0].Available.String() != "0" || holdings[1].Locked.String() != "0" {
+		t.Fatalf("没填的可用量、读不出来的冻结量都该按零：%+v", holdings)
 	}
 }
 
