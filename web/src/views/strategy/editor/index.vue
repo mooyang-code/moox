@@ -108,7 +108,6 @@ import { useUnsavedGuard } from "@/hooks/useUnsavedGuard";
 import { goBackOr } from "@/utils/navigate-back";
 import { createLatestRequestGuard } from "@/utils/latest-request";
 import { createSubmitScope } from "@/utils/submit-scope";
-import { StaleSpaceRequestError } from "@/api/admin/stale-space";
 import { computed, onMounted, ref, watch, onBeforeUnmount } from "vue";
 import { Message } from "@arco-design/web-vue";
 import { useRoute, useRouter } from "vue-router";
@@ -234,7 +233,7 @@ async function validateNow() {
       validation.value = { status: "valid", source: snapshot, requirement: result.requirement };
     }
   } catch (err) {
-    if (!token.isLatest() || err instanceof StaleSpaceRequestError) return;
+    if (!token.isLatest()) return;
     validation.value = { status: "error", message: err instanceof Error ? err.message : "校验接口调用失败" };
   }
 }
@@ -254,10 +253,8 @@ async function load() {
     original.value = source.value;
     loaded.value = true;
   } catch (err) {
-    // 切换空间造成的取消不是失败：空间监听会重新加载
-    if (requestId === loadRequest && !(err instanceof StaleSpaceRequestError)) {
-      error.value = err instanceof Error ? err.message : "策略定义加载失败";
-    }
+    // 切换空间造成的取消落到这里时，空间监听已重新加载，旧请求不再是最新的
+    if (requestId === loadRequest) error.value = err instanceof Error ? err.message : "策略定义加载失败";
   } finally {
     if (requestId === loadRequest) loading.value = false;
   }

@@ -93,7 +93,6 @@ import {
   type GetArchiveOverviewRsp
 } from "@/api/archive";
 import type { Dataset } from "@/api/storage/types";
-import { StaleSpaceRequestError } from "@/api/admin/stale-space";
 import { useDisplayZone } from "@/hooks/useDisplayZone";
 import { usePolling } from "@/hooks/usePolling";
 import { useSpaceStore } from "@/store/modules/space";
@@ -158,7 +157,7 @@ async function loadMain() {
     mainError.value = "";
     lastOkAt.value = Date.now();
   } catch (error) {
-    if (error instanceof StaleSpaceRequestError || !token.isLatest()) return;
+    if (!token.isLatest()) return;
     mainError.value = errorText(error);
   } finally {
     if (token.isLatest()) nowMs.value = Date.now();
@@ -172,10 +171,9 @@ async function loadDatasets() {
   const token = datasetGate.begin();
   try {
     const all = await listAllDatasets(space);
-    if (!token.isLatest()) return;
-    datasets.value = all;
-  } catch (error) {
-    if (error instanceof StaleSpaceRequestError || !token.isLatest()) return;
+    if (token.isLatest()) datasets.value = all;
+  } catch {
+    // 读不到数据集时任务表退回显示数据集 ID，不另外提示
   }
 }
 

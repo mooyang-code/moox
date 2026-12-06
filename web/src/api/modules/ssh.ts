@@ -9,7 +9,8 @@ export interface SftpFileItem {
   path: string;
   name: string;
   mode: string;
-  size: number;
+  /** 字节数：int64 被控制台编码成数字字符串，显示前用 Number() 转换 */
+  size: string;
   /** 修改时刻：Unix 毫秒的数字字符串 */
   modified_at: string;
   type: "d" | "f";

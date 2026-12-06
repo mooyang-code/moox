@@ -31,7 +31,7 @@ describe("跨模块跳转链接", () => {
     expect(collectorTasksPath({ tab: "results", dataset: "ds_1", freq: "1m" })).toBe(
       "/collector/tasks?tab=results&dataset=ds_1&freq=1m"
     );
-    expect(collectorTaskDetailHref("ct_1")).toBe("#/collector/tasks?detail=ct_1");
+    expect(collectorTaskDetailHref("ct_1")).toBe("#/collector/tasks?tab=tasks&detail=ct_1");
     expect(factorTasksPath({ tab: "results", task: "ft_1" })).toBe("/factor/tasks?tab=results&task=ft_1");
     expect(factorTasksLocation({ tab: "results", task: "ft_1" })).toEqual({
       path: "/factor/tasks",

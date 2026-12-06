@@ -80,7 +80,7 @@
         </a-table-column>
         <a-table-column title="大小" data-index="size" :width="70">
           <template #cell="{ record }">
-            {{ record.type === "d" ? "-" : formatFileSize(record.size) }}
+            {{ record.type === "d" ? "-" : formatFileSize(Number(record.size)) }}
           </template>
         </a-table-column>
         <a-table-column title="权限" data-index="mode" :width="130">
@@ -438,7 +438,7 @@ defineExpose({ uploadFile, cancelUploads, cancelDownload, downloadFile });
   flex: 1;
   padding: var(--moox-space-5);
   overflow-y: auto;
-  background: #fff;
+  background: var(--color-bg-2);
 
   .path-input-bar {
     margin-bottom: var(--moox-space-3);

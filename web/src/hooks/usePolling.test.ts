@@ -1,15 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import { createApp, defineComponent, h, KeepAlive, ref } from "vue";
-import { setSelectedSpaceIdCache } from "@/api/admin/space-header";
 import { usePolling } from "./usePolling";
 
 describe("usePolling", () => {
-  it("不会被切换空间前永不落定的在途任务永久卡住", async () => {
-    setSelectedSpaceIdCache("space-a");
+  it("上一次未结束不叠加；结束后（失败也算，例如切换空间被取消）照常继续", async () => {
+    let failFirst!: () => void;
     let calls = 0;
     const task = vi.fn(() => {
       calls += 1;
-      return calls === 1 ? new Promise<void>(() => undefined) : Promise.resolve();
+      return calls === 1 ? new Promise<void>((_, reject) => (failFirst = () => reject(new Error("已取消")))) : Promise.resolve();
     });
     let tick: () => Promise<void> = async () => undefined;
     const app = createApp(
@@ -21,16 +20,15 @@ describe("usePolling", () => {
       })
     );
     app.mount(document.createElement("div"));
-    void tick(); // 第一次：旧空间请求被请求层丢弃，永不落定
-    await Promise.resolve();
+    const first = tick();
     await tick();
-    expect(task).toHaveBeenCalledTimes(1); // 同一空间内仍受“不叠加”保护
+    expect(task).toHaveBeenCalledTimes(1); // 在途时不叠加
 
-    setSelectedSpaceIdCache("space-b");
+    failFirst();
+    await first;
     await tick();
-    expect(task).toHaveBeenCalledTimes(2); // 切换空间后释放，轮询恢复
+    expect(task).toHaveBeenCalledTimes(2);
     app.unmount();
-    setSelectedSpaceIdCache("");
   });
 
   it("在页面内部的 keep-alive 里失活时暂停，重新激活时立即补一次", async () => {
