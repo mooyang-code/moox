@@ -84,8 +84,6 @@ type TradeConsoleServiceService interface {
 
 	ListTradableInstruments(ctx context.Context, req *ListTradableInstrumentsReq) (*ListTradableInstrumentsRsp, error)
 
-	QueryEquityCurve(ctx context.Context, req *QueryEquityCurveReq) (*QueryEquityCurveRsp, error)
-
 	ListAccountLedger(ctx context.Context, req *ListAccountLedgerReq) (*ListAccountLedgerRsp, error)
 
 	FlattenTradingAccount(ctx context.Context, req *FlattenTradingAccountReq) (*FlattenTradingAccountRsp, error)
@@ -715,24 +713,6 @@ func TradeConsoleServiceService_ListTradableInstruments_Handler(svr interface{},
 	return rsp, nil
 }
 
-func TradeConsoleServiceService_QueryEquityCurve_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
-	req := &QueryEquityCurveReq{}
-	filters, err := f(req)
-	if err != nil {
-		return nil, err
-	}
-	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(TradeConsoleServiceService).QueryEquityCurve(ctx, reqbody.(*QueryEquityCurveReq))
-	}
-
-	var rsp interface{}
-	rsp, err = filters.Filter(ctx, req, handleFunc)
-	if err != nil {
-		return nil, err
-	}
-	return rsp, nil
-}
-
 func TradeConsoleServiceService_ListAccountLedger_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &ListAccountLedgerReq{}
 	filters, err := f(req)
@@ -1335,10 +1315,6 @@ var TradeConsoleServiceServer_ServiceDesc = server.ServiceDesc{
 			Func: TradeConsoleServiceService_ListTradableInstruments_Handler,
 		},
 		{
-			Name: "/trpc.moox.trade.TradeConsoleService/QueryEquityCurve",
-			Func: TradeConsoleServiceService_QueryEquityCurve_Handler,
-		},
-		{
 			Name: "/trpc.moox.trade.TradeConsoleService/ListAccountLedger",
 			Func: TradeConsoleServiceService_ListAccountLedger_Handler,
 		},
@@ -1552,9 +1528,6 @@ func (s *UnimplementedTradeConsoleService) GetExecutionCapabilities(ctx context.
 func (s *UnimplementedTradeConsoleService) ListTradableInstruments(ctx context.Context, req *ListTradableInstrumentsReq) (*ListTradableInstrumentsRsp, error) {
 	return nil, errors.New("rpc ListTradableInstruments of service TradeConsoleService is not implemented")
 }
-func (s *UnimplementedTradeConsoleService) QueryEquityCurve(ctx context.Context, req *QueryEquityCurveReq) (*QueryEquityCurveRsp, error) {
-	return nil, errors.New("rpc QueryEquityCurve of service TradeConsoleService is not implemented")
-}
 func (s *UnimplementedTradeConsoleService) ListAccountLedger(ctx context.Context, req *ListAccountLedgerReq) (*ListAccountLedgerRsp, error) {
 	return nil, errors.New("rpc ListAccountLedger of service TradeConsoleService is not implemented")
 }
@@ -1717,8 +1690,6 @@ type TradeConsoleServiceClientProxy interface {
 	GetExecutionCapabilities(ctx context.Context, req *GetExecutionCapabilitiesReq, opts ...client.Option) (rsp *GetExecutionCapabilitiesRsp, err error)
 
 	ListTradableInstruments(ctx context.Context, req *ListTradableInstrumentsReq, opts ...client.Option) (rsp *ListTradableInstrumentsRsp, err error)
-
-	QueryEquityCurve(ctx context.Context, req *QueryEquityCurveReq, opts ...client.Option) (rsp *QueryEquityCurveRsp, err error)
 
 	ListAccountLedger(ctx context.Context, req *ListAccountLedgerReq, opts ...client.Option) (rsp *ListAccountLedgerRsp, err error)
 
@@ -2416,26 +2387,6 @@ func (c *TradeConsoleServiceClientProxyImpl) ListTradableInstruments(ctx context
 	callopts = append(callopts, c.opts...)
 	callopts = append(callopts, opts...)
 	rsp := &ListTradableInstrumentsRsp{}
-	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
-		return nil, err
-	}
-	return rsp, nil
-}
-
-func (c *TradeConsoleServiceClientProxyImpl) QueryEquityCurve(ctx context.Context, req *QueryEquityCurveReq, opts ...client.Option) (*QueryEquityCurveRsp, error) {
-	ctx, msg := codec.WithCloneMessage(ctx)
-	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.trade.TradeConsoleService/QueryEquityCurve")
-	msg.WithCalleeServiceName(TradeConsoleServiceServer_ServiceDesc.ServiceName)
-	msg.WithCalleeApp("moox")
-	msg.WithCalleeServer("trade")
-	msg.WithCalleeService("TradeConsoleService")
-	msg.WithCalleeMethod("QueryEquityCurve")
-	msg.WithSerializationType(codec.SerializationTypePB)
-	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
-	callopts = append(callopts, c.opts...)
-	callopts = append(callopts, opts...)
-	rsp := &QueryEquityCurveRsp{}
 	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
 		return nil, err
 	}

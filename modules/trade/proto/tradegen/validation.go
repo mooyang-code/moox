@@ -156,17 +156,6 @@ func (r *GetExecutionCapabilitiesReq) Validate() error {
 	}), "trading_account_id")
 }
 
-func (r *QueryEquityCurveReq) Validate() error {
-	if r == nil || (strings.TrimSpace(r.TradingAccountId) == "" && strings.TrimSpace(r.LogicalAccountId) == "") ||
-		(strings.TrimSpace(r.TradingAccountId) != "" && strings.TrimSpace(r.LogicalAccountId) != "") {
-		return fmt.Errorf("exactly one equity curve target is required")
-	}
-	if r.StartTime < 0 || r.EndTime < 0 || (r.EndTime > 0 && r.StartTime > r.EndTime) {
-		return fmt.Errorf("invalid equity curve time range")
-	}
-	return nil
-}
-
 func (r *CreateLogicalAccountReq) Validate() error {
 	if r == nil || strings.TrimSpace(r.Name) == "" ||
 		!validLogicalEnvironment(r.Environment) ||

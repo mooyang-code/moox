@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	equityapp "github.com/mooyang-code/moox/modules/trade/internal/application/equity"
 	"github.com/mooyang-code/moox/modules/trade/internal/application/position"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
@@ -89,7 +90,13 @@ func seedLogicalWithSyncedEquity(
 			}))
 			if equity != "" {
 				require.NoError(t, tx.UpdateTradingAccountSnapshot(spaceID, tradingID, store.TradingAccountSnapshot{
-					Equity: equity, AvailableFunds: equity, UsedMargin: "0", MaintenanceMargin: "0", UnrealizedPnL: "0",
+					// 结算币余额与快照权益一致：线上快照里的权益就是按余额用统一公式算出来的。
+					Balances:          []store.AssetBalance{{Wallet: "UNIFIED", Asset: settlement, Total: equity, Available: equity}},
+					Equity:            equity,
+					AvailableFunds:    equity,
+					UsedMargin:        "0",
+					MaintenanceMargin: "0",
+					UnrealizedPnL:     "0",
 					ExchangeUpdatedAt: now.UnixMilli(),
 				}))
 			}
@@ -221,6 +228,7 @@ func TestQueryCrossAccountExposure_RealPositionQueryAndManagedAlignment(t *testi
 				SpaceID: "crypto", TradingAccountID: taID, Name: taID,
 				Exchange: "binance", Markets: []string{"spot", "swap"}, ExecutionMode: "PAPER",
 				Environment: "PAPER", SettlementAsset: "USDT", Status: "ENABLED",
+				Ready: true, LastSyncAt: now.UnixMilli(),
 				PaperConfig: &store.PaperAccountConfigRecord{
 					SpaceID: "crypto", TradingAccountID: taID,
 					InitialBalance: "10000", MakerFeeRate: "0", TakerFeeRate: "0", SlippageBPS: "0", OrderRetentionDays: 5,
@@ -294,13 +302,15 @@ func TestQueryCrossAccountExposure_RealPositionQueryAndManagedAlignment(t *testi
 		}))
 
 		// 三个股票空间（A 股、港股、美股含 BRK.B.XNYS）。
+		// cash 取“声明权益 − 持仓市值”，让按余额重算的权益与 eq 一致：
+		// A 股 100×500=50000、港股 200×400=80000、美股 100×200+50×450=42500。
 		for _, sp := range []struct {
-			space, la, ta, exch, asset, eq string
-			holdings                       []struct{ sym, qty string }
+			space, la, ta, exch, asset, eq, cash string
+			holdings                             []struct{ sym, qty string }
 		}{
-			{"stockcn", "cn-1", "ta-cn", "ashare", "CNY", "100000", []struct{ sym, qty string }{{"600519.XSHG", "100"}}},
-			{"stockhk", "hk-1", "ta-hk", "hkex", "HKD", "200000", []struct{ sym, qty string }{{"00700.XHKG", "200"}}},
-			{"stockus", "us-1", "ta-us", "usstock", "USD", "100000", []struct{ sym, qty string }{{"AAPL.XNAS", "100"}, {"BRK.B.XNYS", "50"}}},
+			{"stockcn", "cn-1", "ta-cn", "ashare", "CNY", "100000", "50000", []struct{ sym, qty string }{{"600519.XSHG", "100"}}},
+			{"stockhk", "hk-1", "ta-hk", "hkex", "HKD", "200000", "120000", []struct{ sym, qty string }{{"00700.XHKG", "200"}}},
+			{"stockus", "us-1", "ta-us", "usstock", "USD", "100000", "57500", []struct{ sym, qty string }{{"AAPL.XNAS", "100"}, {"BRK.B.XNYS", "50"}}},
 		} {
 			require.NoError(t, tx.CreateLogicalAccount(store.LogicalAccountRecord{
 				SpaceID: sp.space, LogicalAccountID: sp.la, Name: sp.la,
@@ -310,6 +320,7 @@ func TestQueryCrossAccountExposure_RealPositionQueryAndManagedAlignment(t *testi
 				SpaceID: sp.space, TradingAccountID: sp.ta, Name: sp.ta,
 				Exchange: sp.exch, Markets: []string{"equity"}, ExecutionMode: "PAPER",
 				Environment: "PAPER", SettlementAsset: sp.asset, Status: "ENABLED",
+				Ready: true, LastSyncAt: now.UnixMilli(),
 				PaperConfig: &store.PaperAccountConfigRecord{
 					SpaceID: sp.space, TradingAccountID: sp.ta,
 					InitialBalance: sp.eq, MakerFeeRate: "0", TakerFeeRate: "0", SlippageBPS: "0", OrderRetentionDays: 5,
@@ -318,7 +329,7 @@ func TestQueryCrossAccountExposure_RealPositionQueryAndManagedAlignment(t *testi
 			require.NoError(t, tx.PutLogicalAccountMember(store.LogicalAccountMemberRecord{
 				SpaceID: sp.space, LogicalAccountID: sp.la, TradingAccountID: sp.ta, Enabled: true, Priority: 1,
 			}))
-			bals := []store.AssetBalance{{Wallet: "UNIFIED", Asset: sp.asset, Total: "10000", Available: "10000"}}
+			bals := []store.AssetBalance{{Wallet: "UNIFIED", Asset: sp.asset, Total: sp.cash, Available: sp.cash}}
 			for _, h := range sp.holdings {
 				bals = append(bals, store.AssetBalance{Wallet: "UNIFIED", Asset: h.sym, Total: h.qty, Available: h.qty})
 				require.NoError(t, tx.SeedInstrumentSummaryForTest(store.InstrumentSummaryRecord{
@@ -329,7 +340,7 @@ func TestQueryCrossAccountExposure_RealPositionQueryAndManagedAlignment(t *testi
 				}))
 			}
 			require.NoError(t, tx.UpdateTradingAccountSnapshot(sp.space, sp.ta, store.TradingAccountSnapshot{
-				Balances: bals, Equity: sp.eq, AvailableFunds: "10000", UsedMargin: "0", MaintenanceMargin: "0", UnrealizedPnL: "0",
+				Balances: bals, Equity: sp.eq, AvailableFunds: sp.cash, UsedMargin: "0", MaintenanceMargin: "0", UnrealizedPnL: "0",
 				ExchangeUpdatedAt: now.UnixMilli(),
 			}))
 		}
@@ -360,10 +371,10 @@ func TestQueryCrossAccountExposure_RealPositionQueryAndManagedAlignment(t *testi
 	svc := &Service{
 		Store:                         s,
 		Positions:                     &position.Query{Store: s.ReadOnly(), Adapters: adapters},
+		Equity:                        &equityapp.Service{Store: s, Adapters: adapters, Now: func() time.Time { return now }},
 		ConcentrationWarningThreshold: 0.30,
 		Now:                           func() time.Time { return now },
 	}
-
 	cryptoRes, err := svc.QueryCrossAccountExposure(ctx, CrossAccountExposureQuery{
 		SpaceID: "crypto", Environment: "PAPER",
 	})
@@ -448,6 +459,7 @@ func TestQueryCrossAccountExposure_IncompleteValuationEquityAndEdgeCases(t *test
 	svc := &Service{
 		Store:                         s,
 		Positions:                     posStub,
+		Equity:                        &equityapp.Service{Store: s, Now: func() time.Time { return now }},
 		ConcentrationWarningThreshold: 0.30,
 		Now:                           func() time.Time { return now },
 	}

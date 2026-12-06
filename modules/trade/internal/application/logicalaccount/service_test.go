@@ -331,6 +331,72 @@ func acceptModernSessionTarget(t *testing.T, tradeStore *store.Store, session st
 	return target
 }
 
+// 保证金率监控对组合是否生效由 Trade 判断、随组合只读返回（margin_monitor_applicable），
+// 设置页按它决定要不要显示保证金率监控那一组，不再自己按交易所推导。
+func TestReadinessReportsWhetherMarginMonitorApplies(t *testing.T) {
+	ctx := context.Background()
+	tradeStore, err := store.Open(filepath.Join(t.TempDir(), "trade.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, tradeStore.Close()) })
+
+	// account-prod：生产实盘、已启用、开通永续的币安普通账户，被监控；account-testnet：测试网，不监控。
+	prodAccount := logicalFixtureAccount("account-prod")
+	prodAccount.Environment = "PRODUCTION"
+	prodAccount.AccountMode = "BINANCE_STANDARD"
+	require.NoError(t, tradeStore.Transaction(ctx, func(tx *store.Tx) error {
+		for _, account := range []store.TradingAccountRecord{prodAccount, logicalFixtureAccount("account-testnet")} {
+			if err := tx.CreateTradingAccount(account); err != nil {
+				return err
+			}
+		}
+		for _, spec := range []struct{ logicalID, environment, accountID string }{
+			{"la-prod", "PRODUCTION", "account-prod"},
+			{"la-testnet", "TESTNET", "account-testnet"},
+		} {
+			if err := tx.CreateLogicalAccount(store.LogicalAccountRecord{
+				SpaceID: "space-1", LogicalAccountID: spec.logicalID, Name: spec.logicalID,
+				Environment: spec.environment, SettlementAsset: "USDT", PauseReason: "configure",
+			}); err != nil {
+				return err
+			}
+			if err := tx.PutLogicalAccountMember(store.LogicalAccountMemberRecord{
+				SpaceID: "space-1", LogicalAccountID: spec.logicalID,
+				TradingAccountID: spec.accountID, Enabled: true, Priority: 1,
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+
+	service := &Service{
+		Store: tradeStore, Syncer: noopAccountSyncer{},
+		Now:            func() time.Time { return time.UnixMilli(2_000).UTC() },
+		MaxSnapshotAge: time.Minute,
+	}
+	records := make([]store.LogicalAccountRecord, 0, 2)
+	membersByLogical := make(map[string][]store.LogicalAccountMemberRecord, 2)
+	for _, logicalID := range []string{"la-prod", "la-testnet"} {
+		record, getErr := tradeStore.GetLogicalAccount(ctx, "space-1", logicalID)
+		require.NoError(t, getErr)
+		records = append(records, record)
+		members, listErr := tradeStore.ListLogicalAccountMembers(ctx, "space-1", logicalID, true)
+		require.NoError(t, listErr)
+		membersByLogical[logicalID] = members
+	}
+
+	_, readiness, err := service.ReadinessBatch(ctx, tradeStore, records, membersByLogical)
+	require.NoError(t, err)
+	require.True(t, readiness["la-prod"].MarginMonitorApplicable, "生产实盘的币安普通账户成员：监控生效")
+	require.False(t, readiness["la-testnet"].MarginMonitorApplicable, "测试网成员不在监控范围")
+
+	// 只看启用成员：成员被停用（仍留在组合里）后监控不再生效。
+	membersByLogical["la-prod"][0].Enabled = false
+	_, readiness, err = service.ReadinessBatch(ctx, tradeStore, records, membersByLogical)
+	require.NoError(t, err)
+	require.False(t, readiness["la-prod"].MarginMonitorApplicable, "成员未启用：监控不生效")
+}
+
 func logicalAccountServiceFixture(t *testing.T) (*Service, *store.Store) {
 	t.Helper()
 	tradeStore, err := store.Open(filepath.Join(t.TempDir(), "trade.db"))

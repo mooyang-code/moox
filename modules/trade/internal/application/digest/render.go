@@ -109,12 +109,13 @@ func (s *Service) BuildDigest(
 			return "", "", fmt.Errorf("计算日报净敞口失败：%w", expErr)
 		}
 
-		// 1. 总权益（脱敏时绝不输出金额）与当前单位净值。
+		// 1. 总权益（脱敏时绝不输出金额）与当前单位净值。总权益与下面净敞口占比的分母是同一个数，
+		// 都来自唯一的组合权益函数，同一屏里不会出现两个口径的总权益。
 		if !sched.RedactAmount {
-			if perf.CurrentEquity != nil {
-				fmt.Fprintf(&b, "- 总权益：%s %s\n", formatAmount(*perf.CurrentEquity), group.settlementAsset)
+			if exposure.TotalEquityIncomplete {
+				b.WriteString("- 总权益：暂无（没有启用成员，或有成员还没同步出有效权益）\n")
 			} else {
-				b.WriteString("- 总权益：暂无净值数据\n")
+				fmt.Fprintf(&b, "- 总权益：%s %s\n", formatAmount(exposure.TotalEquity), group.settlementAsset)
 			}
 		}
 		if perf.CurrentNAV != nil {
@@ -160,11 +161,9 @@ func (s *Service) BuildDigest(
 			b.WriteString(ddLine + "\n")
 		}
 
-		// 4. 待核对现金流条数（条数非金额，脱敏时照常提醒核对）。
+		// 4. 待核对现金流条数（条数非金额，脱敏时照常提醒核对）：没有待核对的不占一行。
 		if perf.PendingCashflowCount > 0 {
 			fmt.Fprintf(&b, "- 待核对现金流：%d 笔（请前往出入金页面核对）\n", perf.PendingCashflowCount)
-		} else {
-			b.WriteString("- 待核对现金流：0 笔\n")
 		}
 
 		// 5. 主要净敞口（前 5 个标的）与集中度阈值标记。

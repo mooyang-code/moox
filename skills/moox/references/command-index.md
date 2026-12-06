@@ -355,7 +355,6 @@
 | `trade digest list` | 列出当前空间的资产日报计划 |
 | `trade digest trigger` | 立即试发一条资产日报（不修改当日定时发送标记） |
 | `trade digest upsert` | 新建或整条覆盖更新资产日报计划（需显式指定 --enabled 与 --redact-amount；默认只预览，--yes 才执行） |
-| `trade equity` | 查询权益曲线（跨度超过 2 天按 15 分钟、超过 30 天按小时降采样，最多 3000 点） |
 | `trade exposure` | 查询某环境或标签下跨组合的净敞口与集中度占比 |
 | `trade fills` | 列出成交 |
 | `trade holders` | 列出策略持有某个标的的执行账户（跨空间，全局；零头和模拟盘有标记） |

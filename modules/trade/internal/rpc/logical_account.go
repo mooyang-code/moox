@@ -2,12 +2,15 @@ package rpc
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	gonanoid "github.com/matoous/go-nanoid/v2"
+	equityapp "github.com/mooyang-code/moox/modules/trade/internal/application/equity"
 	logicalapp "github.com/mooyang-code/moox/modules/trade/internal/application/logicalaccount"
 	performanceapp "github.com/mooyang-code/moox/modules/trade/internal/application/performance"
+	portfolioapp "github.com/mooyang-code/moox/modules/trade/internal/application/portfolio"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
 	tradepb "github.com/mooyang-code/moox/modules/trade/proto/tradegen"
 	"trpc.group/trpc-go/trpc-go/log"
@@ -16,10 +19,12 @@ import (
 type LogicalAccountServer struct {
 	LogicalAccounts *logicalapp.Service
 	Performance     *performanceapp.Service
-	Store           *store.Store
-	NewID           func() string
-	Now             func() time.Time
-	Flatten         func(
+	// Equity 是组合受管权益的唯一算法（展示口径），列表与详情的总权益调它；为空时总权益留空。
+	Equity  portfolioapp.LogicalEquitySource
+	Store   *store.Store
+	NewID   func() string
+	Now     func() time.Time
+	Flatten func(
 		context.Context,
 		string,
 		string,
@@ -77,11 +82,12 @@ func (h *LogicalAccountServer) GetLogicalAccount(
 	)
 	pb := h.logicalAccount(ctx, st, record)
 	if err == nil && pb != nil {
-		summaries, summaryErr := st.BatchLogicalAccountSummaries(ctx, spaceID, []string{record.LogicalAccountID})
-		if summaryErr != nil {
-			return &tradepb.GetLogicalAccountRsp{RetInfo: errorInfo(summaryErr)}, nil
+		counts, countErr := st.BatchLogicalAccountPositionCounts(ctx, spaceID, []string{record.LogicalAccountID})
+		if countErr != nil {
+			return &tradepb.GetLogicalAccountRsp{RetInfo: errorInfo(countErr)}, nil
 		}
-		applyLogicalAccountSummary(pb, summaries[record.LogicalAccountID])
+		pb.PositionCount = counts[record.LogicalAccountID]
+		pb.TotalEquity = h.totalEquity(ctx, spaceID, record.LogicalAccountID)
 		// 详情只带所属标签与待核对现金流条数：这个接口被详情页每 5 秒轮询，Strategy 绑定实例时也调用，
 		// 不在这里读全部权益点算净值（净值与多周期收益看列表和 GetPortfolioPerformance）。取不到时留空，不让主接口失败。
 		labels, labelErr := h.performanceService().BatchLogicalLabels(ctx, spaceID, []string{record.LogicalAccountID})
@@ -128,9 +134,9 @@ func (h *LogicalAccountServer) ListLogicalAccounts(
 	for index, record := range slice {
 		ids[index] = record.LogicalAccountID
 	}
-	summaries, summaryErr := st.BatchLogicalAccountSummaries(ctx, spaceID, ids)
-	if summaryErr != nil {
-		return &tradepb.ListLogicalAccountsRsp{RetInfo: errorInfo(summaryErr)}, nil
+	counts, countErr := st.BatchLogicalAccountPositionCounts(ctx, spaceID, ids)
+	if countErr != nil {
+		return &tradepb.ListLogicalAccountsRsp{RetInfo: errorInfo(countErr)}, nil
 	}
 	// 净值摘要算不出来时这几列留空，列表照常返回。
 	perfSummaries, perfErr := h.performanceService().BatchLogicalSummaries(ctx, spaceID, ids)
@@ -154,7 +160,8 @@ func (h *LogicalAccountServer) ListLogicalAccounts(
 			readiness = readinessByLogical[record.LogicalAccountID]
 		}
 		pb := logicalAccountToPB(record, members, markets, readiness)
-		applyLogicalAccountSummary(pb, summaries[record.LogicalAccountID])
+		pb.PositionCount = counts[record.LogicalAccountID]
+		pb.TotalEquity = h.totalEquity(ctx, spaceID, record.LogicalAccountID)
 		applyLogicalAccountPerformance(pb, perfSummaries[record.LogicalAccountID])
 		values = append(values, pb)
 	}
@@ -402,12 +409,21 @@ func (h *LogicalAccountServer) now() time.Time {
 	return time.Now()
 }
 
-func applyLogicalAccountSummary(pb *tradepb.LogicalAccount, summary store.LogicalAccountSummary) {
-	if pb == nil {
-		return
+// totalEquity 取组合受管权益（展示口径，调唯一的组合权益算法）填进列表与详情的总权益。
+// 还有成员没同步出有效权益时留空，前端显示“暂无”，以区分“还没同步”与“权益为零”；其它错误记日志后同样留空，不让主接口失败。
+func (h *LogicalAccountServer) totalEquity(ctx context.Context, spaceID, logicalAccountID string) *string {
+	if h == nil || h.Equity == nil {
+		return nil
 	}
-	pb.PositionCount = summary.PositionCount
-	pb.TotalEquity = summary.TotalEquity
+	valuation, err := h.Equity.LogicalAccountEquity(ctx, spaceID, logicalAccountID)
+	if err != nil {
+		if !errors.Is(err, equityapp.ErrLogicalEquityIncomplete) {
+			log.WarnContextf(ctx, "组合 %s 的总权益计算失败：%v", logicalAccountID, err)
+		}
+		return nil
+	}
+	value := valuation.Equity.String()
+	return &value
 }
 
 func applyLogicalAccountPerformance(pb *tradepb.LogicalAccount, summary performanceapp.ListSummary) {
