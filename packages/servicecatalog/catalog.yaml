@@ -752,7 +752,7 @@ components:
           - name: UpsertSubject
           - name: GetSubject
             read_only: true
-          # 云函数（scf-collector）与 collector-stream 写股票 K 线时按标的查名称，填进行的 instrument_name。
+          # 云函数（scf-collector）与 collector-stream 写股票 K 线时按标的查名称，填进 K 线行的 instrument_name。
           - name: ListSubjects
             read_only: true
             callers: [collector-stream, scf-collector, strategy]
