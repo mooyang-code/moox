@@ -180,7 +180,7 @@ const mkdirLoading = ref(false);
 const newDirName = ref("");
 
 // ---------- 上传相关 ----------
-// 会话 ID 只放在地址栏参数里（控制台按它核对会话归属），表单里只有目标目录。
+// 会话 ID 只放在地址栏参数里（控制台按它核对会话还在），表单里只有目标目录。
 const uploadFormData = computed(() => ({
   path: currentDir.value
 }));
