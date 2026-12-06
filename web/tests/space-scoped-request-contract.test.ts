@@ -28,7 +28,7 @@ describe("space-scoped request ownership", () => {
     expect(spacePolicyForUrl("/api/admin/strategy/CreateStrategy")).toBe("global");
     expect(spacePolicyForUrl("/api/admin/strategy/UpdateStrategy")).toBe("global");
     expect(spacePolicyForUrl("/api/admin/strategy/DeleteStrategy")).toBe("global");
-    expect(spacePolicyForUrl("/api/admin/strategy/GetStrategy")).toBe("space_optional");
+    expect(spacePolicyForUrl("/api/admin/strategy/GetStrategy")).toBe("global");
     expect(spacePolicyForUrl("/api/admin/strategy/ValidateStrategy")).toBe("space_optional");
     expect(spacePolicyForUrl("/api/admin/factor-mgr/ListFactorTasks")).toBe("space_optional");
     expect(spacePolicyForUrl("/api/admin/trade/ListOrders")).toBe("space_required");
