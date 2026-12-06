@@ -61,18 +61,12 @@ func addVaryHeader(w http.ResponseWriter, value string) {
 	w.Header().Set("Vary", current+", "+value)
 }
 
-// writeForwardError 把 trpc 框架错误转写为前端可读的响应。
-// 与 trpc-go 有协议 http 服务端错误协议一致：HTTP 200 + trpc-ret(框架码) + trpc-func-ret(业务码)，
-// 同时写入与业务错误同结构的 JSON body（ret_info），避免前端拿到空 body 无法识别错误。
+// writeForwardError 把 trpc 框架错误转写为前端可读的响应：HTTP 200 加一份与业务错误同结构的
+// JSON body（ret_info），错误码与文案只写在 body 里，前端只认这一处。
 func writeForwardError(ctx context.Context, w http.ResponseWriter, err error) {
 	w.Header().Set("Content-Type", "application/json")
 	code := errs.Code(err)
 	msg := errs.Msg(err)
-	w.Header().Set("trpc-ret", strconv.Itoa(int(code)))
-	if msg != "" {
-		// trpc-func-ret 头不允许换行，扁平化
-		w.Header().Set("trpc-func-ret", strings.ReplaceAll(msg, "\n", " "))
-	}
 	log.WarnContextf(ctx, "console RPC 错误: code=%d msg=%s err=%v", code, msg, err)
 	w.WriteHeader(http.StatusOK)
 	_ = json.NewEncoder(w).Encode(middlewareResp{

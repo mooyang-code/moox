@@ -85,12 +85,14 @@ func TestWriteForwardResponseKeepsSmallOrUnsupportedResponsesPlain(t *testing.T)
 	}
 }
 
-func TestWriteForwardError_ShouldWriteRetInfo(t *testing.T) {
+// 错误码与文案只写在 body 里，不另写响应头。
+func TestWriteForwardError_ShouldWriteRetInfoOnly(t *testing.T) {
 	rr := httptest.NewRecorder()
 	writeForwardError(context.Background(), rr, errs.New(10001, "forward failed"))
 	assert.Equal(t, http.StatusOK, rr.Code)
-	assert.Contains(t, rr.Body.String(), "ret_info")
-	assert.Equal(t, "10001", rr.Header().Get("trpc-ret"))
+	assert.JSONEq(t, `{"ret_info":{"code":10001,"msg":"forward failed"}}`, rr.Body.String())
+	assert.Empty(t, rr.Header().Get("trpc-ret"))
+	assert.Empty(t, rr.Header().Get("trpc-func-ret"))
 }
 
 func TestAddVaryHeader_ExistingValue_ShouldAppend(t *testing.T) {
