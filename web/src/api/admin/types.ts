@@ -71,8 +71,6 @@ export interface ComponentCatalog {
   components?: CatalogComponent[];
 }
 export interface CatalogResponse {
-  catalog_yaml?: string;
-  sha256: string;
   control_host_id: string;
   catalog?: ComponentCatalog;
 }

@@ -2,8 +2,6 @@ package deployment
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"testing"
 
@@ -26,10 +24,6 @@ func TestClientSourceOnlyUsesV2AndReadsAllPages(t *testing.T) {
 		require.Equal(t, "trpc.moox.ops.SysDeploy", service)
 		methods = append(methods, method)
 		switch method {
-		case "GetCatalog":
-			raw := servicecatalog.EmbeddedYAML()
-			sum := sha256.Sum256(raw)
-			*response.(*adminpb.GetCatalogRsp) = adminpb.GetCatalogRsp{RetInfo: &commonpb.RetInfo{}, CatalogYaml: string(raw), Sha256: hex.EncodeToString(sum[:])}
 		case "ListHosts":
 			page := request.(*adminpb.ListDeploymentHostsReq).GetPage().GetPage()
 			*response.(*adminpb.ListDeploymentHostsRsp) = adminpb.ListDeploymentHostsRsp{RetInfo: &commonpb.RetInfo{}, Hosts: []*adminpb.DeploymentHost{{HostId: fmt.Sprint(page)}}, PageResult: &commonpb.PageResult{HasMore: page < 2}}
@@ -45,17 +39,21 @@ func TestClientSourceOnlyUsesV2AndReadsAllPages(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, snapshot.Hosts, 2)
 	require.Len(t, snapshot.Deployments, 2)
-	require.Equal(t, []string{"GetCatalog", "ListHosts", "ListHosts", "ListDeployments", "ListDeployments"}, methods)
+	// 目录来自内嵌的那份，不向 Admin 要：只读主机与部署两张表。
+	require.Equal(t, []string{"ListHosts", "ListHosts", "ListDeployments", "ListDeployments"}, methods)
+	embedded, err := servicecatalog.LoadEmbedded()
+	require.NoError(t, err)
+	require.Equal(t, embedded.Version, snapshot.Catalog.Version)
 }
 
-func TestClientSourceRejectsUnverifiedCatalogAndFailedResponses(t *testing.T) {
+// 主机清单读不回来（状态缺失、Admin 报错）时整次同步失败，不写半份拓扑。
+func TestClientSourceRejectsFailedResponses(t *testing.T) {
 	for _, test := range []struct {
 		name     string
-		response *adminpb.GetCatalogRsp
+		response *adminpb.ListDeploymentHostsRsp
 	}{
-		{"missing_status", &adminpb.GetCatalogRsp{}},
-		{"unavailable", &adminpb.GetCatalogRsp{RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_INNER_ERR}}},
-		{"hash_mismatch", &adminpb.GetCatalogRsp{RetInfo: &commonpb.RetInfo{}, CatalogYaml: string(servicecatalog.EmbeddedYAML()), Sha256: "invalid"}},
+		{"missing_status", &adminpb.ListDeploymentHostsRsp{}},
+		{"unavailable", &adminpb.ListDeploymentHostsRsp{RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_INNER_ERR}}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			calls := 0

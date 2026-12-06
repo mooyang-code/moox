@@ -291,7 +291,7 @@ func TestRealTRPCLocalDirectCallCarriesNoSignature(t *testing.T) {
 	c := newTestClient(t, internalConfig(t, &sourceStub{directory: testDirectory(t, "storage")}, "storage"))
 	require.False(t, c.catalog.Allowed("monitor", secretService, "UpdateSecret"))
 	require.False(t, c.catalog.Allowed("monitor", sysDeployService, "SyncTopology"))
-	require.True(t, c.catalog.Allowed("monitor", sysDeployService, "GetCatalog"))
+	require.True(t, c.catalog.Allowed("monitor", sysDeployService, "ListDeployments"))
 
 	body := []byte(`{"rows":"` + strings.Repeat("kline-row-0123456789,", 400) + `"}`)
 	ctx := WithCallMetadata(context.Background(), CallMetadata{SpaceID: "space-1", TraceID: "trace-1"})
@@ -304,14 +304,14 @@ func TestRealTRPCLocalDirectCallCarriesNoSignature(t *testing.T) {
 	require.Empty(t, ports, "被拒绝的同机调用不得拨号")
 
 	// 已放行调用直连本机回环端口，不签名、不压缩，透传调用元数据。
-	response, err := c.Forward(ctx, sysDeployService, "GetCatalog", codec.SerializationTypeJSON, body)
+	response, err := c.Forward(ctx, sysDeployService, "ListDeployments", codec.SerializationTypeJSON, body)
 	require.NoError(t, err)
 	require.Equal(t, body, response)
 	require.Equal(t, []int{11109}, ports, "按服务目录里的服务端口取直连地址")
 	mu.Lock()
 	defer mu.Unlock()
 	require.Len(t, calls, 1)
-	require.Equal(t, "/"+sysDeployService+"/GetCatalog", calls[0].rpc)
+	require.Equal(t, "/"+sysDeployService+"/ListDeployments", calls[0].rpc)
 	require.Empty(t, signatureHeaders(calls[0].headers), "本机直连的线上请求不带签名头")
 	require.Equal(t, "space-1", calls[0].headers.Get("X-Space-Id"))
 	require.Equal(t, "trace-1", calls[0].headers.Get("X-Trace-Id"))
