@@ -346,19 +346,15 @@ async function refreshActiveTask() {
   if (ownershipVerified && taskId === activeTaskId.value) resultRefreshKey.value += 1;
 }
 
-/** 切回采集任务页签：只去掉 tab，其余参数（包括本页的 resultTask）保留，切回来还是同一个任务。 */
-function withoutTab() {
-  return Object.fromEntries(Object.entries(route.query).filter(([key]) => key !== "tab"));
-}
-
+/** 切回采集任务页签：tab 写成 tasks（不能省，见页签容器），其余参数（包括本页的 resultTask）保留，切回来还是同一个任务。 */
 function goToTasks() {
-  void router.replace({ path: "/collector/tasks", query: withoutTab() });
+  void router.replace({ path: "/collector/tasks", query: { ...route.query, tab: "tasks" } });
 }
 
 function goToTaskDetail() {
   void router.replace({
     path: "/collector/tasks",
-    query: { ...withoutTab(), ...(activeTaskId.value ? { detail: activeTaskId.value } : {}) }
+    query: { ...route.query, tab: "tasks", ...(activeTaskId.value ? { detail: activeTaskId.value } : {}) }
   });
 }
 
