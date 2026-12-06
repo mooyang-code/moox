@@ -242,7 +242,7 @@ func TestInvocationBreakerAdmissionIsAtomic(t *testing.T) {
 			admitted := session.Admit(context.Background(), "alpha")
 			results <- admitted
 			if admitted {
-				session.Observe("alpha", ErrTimeout)
+				session.Observe(context.Background(), "alpha", ErrTimeout)
 			}
 		}()
 	}
@@ -262,9 +262,9 @@ func TestInvocationBreakerAdmissionIsAtomic(t *testing.T) {
 func TestInvocationBreakerCountsTimeoutFailures(t *testing.T) {
 	session := NewInvocationBreaker(2).NewSession()
 	require.True(t, session.Admit(context.Background(), "alpha"))
-	session.Observe("alpha", ErrTimeout)
+	session.Observe(context.Background(), "alpha", ErrTimeout)
 	require.True(t, session.Admit(context.Background(), "alpha"))
-	session.Observe("alpha", context.DeadlineExceeded)
+	session.Observe(context.Background(), "alpha", context.DeadlineExceeded)
 	require.False(t, session.Admit(context.Background(), "alpha"))
 }
 
@@ -273,9 +273,9 @@ func TestInvocationBreakerSuccessWakesWaitingAdmission(t *testing.T) {
 	require.True(t, session.Admit(context.Background(), "alpha"))
 	admitted := make(chan bool, 1)
 	go func() { admitted <- session.Admit(context.Background(), "alpha") }()
-	session.Observe("alpha", nil)
+	session.Observe(context.Background(), "alpha", nil)
 	require.True(t, <-admitted)
-	session.Observe("alpha", nil)
+	session.Observe(context.Background(), "alpha", nil)
 }
 
 func TestInvocationBreakerAdmissionWaitIsCancelable(t *testing.T) {
@@ -284,7 +284,7 @@ func TestInvocationBreakerAdmissionWaitIsCancelable(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	require.False(t, session.Admit(ctx, "alpha"))
-	session.Observe("alpha", nil)
+	session.Observe(context.Background(), "alpha", nil)
 }
 
 func TestRouterSessionSharesInvocationBreakerAcrossSubjects(t *testing.T) {
@@ -550,4 +550,102 @@ func TestRouterStopsImmediatelyWhenFallbackIsNotAllowed(t *testing.T) {
 
 func (r *Router) FetchKlines(ctx context.Context, req KlineRequest, candidateChain []string) ([]NormalizedKline, error) {
 	return r.NewSession().FetchKlines(ctx, req, candidateChain)
+}
+
+// admitBreakerWithin 取一个在途名额：名额用满时 Admit 会一直等，所以等不到就按“取消的那次没把名额还回来”报错。
+func admitBreakerWithin(t *testing.T, session *InvocationBreakerSession, providerID string) bool {
+	t.Helper()
+	got := make(chan bool, 1)
+	go func() { got <- session.Admit(context.Background(), providerID) }()
+	select {
+	case admitted := <-got:
+		return admitted
+	case <-time.After(5 * time.Second):
+		t.Fatalf("等 %s 的在途名额超时：取消的那次没把名额还回来", providerID)
+		return false
+	}
+}
+
+// TestInvocationBreakerCallerCancelIsNotAFailure 锁住方向一：调用方自己取消的那次不记成这家的失败。
+// 共用的熔断在一个批次里被几百只标的共用，某只标的的 K 线没取到就撤销自己的上下文时，
+// 在途的附加字段请求会跟着返回超时错误；把这些算成来源故障会把熔断推向断开，后面的标的全都白白留空。
+func TestInvocationBreakerCallerCancelIsNotAFailure(t *testing.T) {
+	session := NewInvocationBreaker(2).NewSession()
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	// 取数侧看到的是 FetchBody 归过类的错误（调用方取消也归 ErrTimeout），不是裸的 context.Canceled。
+	canceledFetch := fmt.Errorf("%w: 调用方取消", ErrTimeout)
+
+	for attempt := 0; attempt < 2; attempt++ {
+		require.True(t, admitBreakerWithin(t, session, "alpha"))
+		session.Observe(canceled, "alpha", canceledFetch)
+	}
+	require.NoError(t, session.LastError("alpha"), "调用方取消不该记成这家的错误")
+	require.True(t, session.Admit(context.Background(), "alpha"), "两次都是调用方取消，这家不该被判成连续失败")
+}
+
+// TestInvocationBreakerCallerCancelKeepsStreak 锁住方向二：取消的那次也不能把已经攒下的连续失败清零，
+// 否则真失败与取消交替出现时熔断永远到不了阈值，每只标的都要先等满一次超时。
+func TestInvocationBreakerCallerCancelKeepsStreak(t *testing.T) {
+	session := NewInvocationBreaker(2).NewSession()
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	require.True(t, admitBreakerWithin(t, session, "alpha"))
+	session.Observe(context.Background(), "alpha", ErrTimeout) // 真失败第 1 次
+
+	// 在等名额时被调用方取消：这次既没发出请求，也说明不了这家好不好。
+	require.True(t, admitBreakerWithin(t, session, "alpha"))
+	session.Observe(canceled, "alpha", context.Canceled)
+	require.ErrorIs(t, session.LastError("alpha"), ErrTimeout, "取消那次不该顶掉上一次真失败的错误")
+
+	require.True(t, admitBreakerWithin(t, session, "alpha"))
+	session.Observe(context.Background(), "alpha", ErrTimeout) // 真失败第 2 次，到阈值
+	require.False(t, session.Admit(context.Background(), "alpha"), "两次真失败之后这家这一批不该再请求")
+}
+
+// TestInvocationBreakerObserveFailureCountsAnyError 锁住附加字段来源的判定：地址固定的接口回 403、404
+// 也算这家不可用（K 线的 Observe 不这么判，4xx 是这次请求本身的问题，不换下一家）。
+func TestInvocationBreakerObserveFailureCountsAnyError(t *testing.T) {
+	notFound := HTTPStatusError(404)
+
+	kline := NewInvocationBreaker(2).NewSession()
+	require.True(t, kline.Admit(context.Background(), "alpha"))
+	kline.Observe(context.Background(), "alpha", notFound)
+	require.True(t, kline.Admit(context.Background(), "alpha"))
+	kline.Observe(context.Background(), "alpha", notFound)
+	require.True(t, kline.Admit(context.Background(), "alpha"), "K 线口径下 4xx 不计连续失败")
+
+	fields := NewInvocationBreaker(2).NewSession()
+	require.True(t, fields.Admit(context.Background(), "alpha"))
+	fields.ObserveFailure(context.Background(), "alpha", notFound)
+	require.True(t, fields.Admit(context.Background(), "alpha"))
+	fields.ObserveFailure(context.Background(), "alpha", notFound)
+	require.False(t, fields.Admit(context.Background(), "alpha"), "附加字段口径下 4xx 两次就该停下")
+
+	// 调用方取消在这条口径上同样不算账。
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	another := NewInvocationBreaker(2).NewSession()
+	require.True(t, admitBreakerWithin(t, another, "alpha"))
+	another.ObserveFailure(canceled, "alpha", context.Canceled)
+	require.NoError(t, another.LastError("alpha"))
+	require.True(t, admitBreakerWithin(t, another, "alpha"))
+}
+
+// TestInvocationBreakerCountsDeadlineAsFailure 锁住“只认撤销、不认到期”：单次请求超时与取数窗口用完
+// 是这家真的太慢，仍然要计连续失败。K 线的每次尝试本来就带自己的超时上下文（见 fetchKlinesFromChain），
+// 把到期也当成“调用方停了”会让慢到不可用的来源永远不跳闸，整批标的都要各等一次超时。
+func TestInvocationBreakerCountsDeadlineAsFailure(t *testing.T) {
+	session := NewInvocationBreaker(2).NewSession()
+	expired, cancel := context.WithTimeout(context.Background(), -time.Second)
+	defer cancel()
+	require.ErrorIs(t, expired.Err(), context.DeadlineExceeded)
+
+	for range 2 {
+		require.True(t, admitBreakerWithin(t, session, "alpha"))
+		session.Observe(expired, "alpha", fmt.Errorf("%w: 等上游响应超时", ErrTimeout))
+	}
+	require.False(t, session.Admit(context.Background(), "alpha"), "两次超时之后这家这一批不该再请求")
+	require.ErrorIs(t, session.LastError("alpha"), ErrTimeout)
 }

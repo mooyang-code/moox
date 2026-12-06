@@ -79,7 +79,7 @@ func fundingPipeline(t *testing.T, bars []marketdata.NormalizedKline, funding *F
 func fundingBackfillRequest(kind domain.BatchKind) Request {
 	item := domain.CollectionItem{InstanceID: "i1", SubjectID: "BTC-USDT", Provider: "binance", SourceID: "swap_http", MarketType: "swap", DataType: "kline",
 		DatasetID: "with_funding", Frequency: "1h", StartTime: fundingBarBase.Format(time.RFC3339), EndTime: fundingBarBase.Add(3 * time.Hour).Format(time.RFC3339), BarLimit: 3}
-	return Request{BatchID: "funding-batch", BatchKind: kind, SpaceID: "crypto", DatasetID: "with_funding", Frequency: "1h", Provider: "binance", SourceID: "swap_http", MarketType: "swap", PlanRequest: true,
+	return Request{BatchID: "funding-batch", BatchKind: kind, SpaceID: "crypto", DatasetID: "with_funding", Frequency: "1h", Provider: "binance", SourceID: "swap_http", MarketType: "swap",
 		Items: []domain.CollectionItem{item},
 		Targets: []domain.WriteTarget{
 			{ID: "t-funding", SpaceID: "crypto", InstanceID: "i1", TaskID: "t1", DatasetID: "with_funding", Frequency: "1h", OutputFields: `["close","funding_rate"]`},

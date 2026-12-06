@@ -58,9 +58,9 @@ func classifyHTTPError(err error) error {
 	var status *httpclient.StatusError
 	if errors.As(err, &status) {
 		if status.StatusCode == http.StatusTooManyRequests {
-			return fmt.Errorf("%w: %v", marketdata.ErrRateLimited, err)
+			return fmt.Errorf("%w: %w", marketdata.ErrRateLimited, err)
 		}
-		return fmt.Errorf("%w: %v", marketdata.ErrHTTPStatus, err)
+		return fmt.Errorf("%w: %w", marketdata.ErrHTTPStatus, err)
 	}
 	var network net.Error
 	if errors.As(err, &network) {

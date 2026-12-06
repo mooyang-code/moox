@@ -928,7 +928,7 @@ func chunkRequest(spaceID, functionName string, plan *marketfetch.Plan, chunk st
 	return marketfetch.Request{
 		BatchID: chunk.ChunkID, BatchKind: domain.BatchKindBackfill, SpaceID: spaceID, MarketID: plan.Market.MarketID, InstrumentType: plan.Market.InstrumentType,
 		DatasetID: chunk.DatasetID, Frequency: chunk.Frequency, Provider: provider, SourceID: sourceID, MarketType: plan.Market.MarketType,
-		NodeID: functionName, FunctionName: functionName, RequestID: chunk.ChunkID, PlanRequest: true, Concurrency: 1, FetchLimits: limits,
+		FunctionName: functionName, RequestID: chunk.ChunkID, Concurrency: 1, FetchLimits: limits,
 		Items: []domain.CollectionItem{item}, Targets: []domain.WriteTarget{target}, CompleteOnly: force,
 	}, nil
 }

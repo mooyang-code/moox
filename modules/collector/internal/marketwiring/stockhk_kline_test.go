@@ -379,7 +379,7 @@ func TestStockHKForcedBackfillSkipsTheApproximateFallback(t *testing.T) {
 		from := hkTime("2026-11-23 09:30:00")
 		payload, err := pipeline.Execute(context.Background(), marketfetch.Request{
 			BatchID: "force", BatchKind: domain.BatchKindBackfill, SpaceID: "stockhk", MarketID: "stockhk", InstrumentType: "equity",
-			DatasetID: dataset, Frequency: "5m", MarketType: "equity", RequestID: "force", Concurrency: 1, FetchLimits: limits, PlanRequest: true,
+			DatasetID: dataset, Frequency: "5m", MarketType: "equity", RequestID: "force", Concurrency: 1, FetchLimits: limits,
 			CompleteOnly: completeOnly,
 			Items: []domain.CollectionItem{{
 				InstanceID: "i1", SubjectID: "00700.XHKG", Provider: "eastmoney", MarketType: "equity", DataType: "kline", DatasetID: dataset, Frequency: "5m",

@@ -15,6 +15,9 @@ import (
 	"golang.org/x/text/encoding/simplifiedchinese"
 )
 
+// shSubjects 是一批普通的沪深标的：PrepareBatch 据此判断这一批用不用得上本来源。
+var shSubjects = []string{"600519.XSHG"}
+
 func loadFixture(t *testing.T, name string) []byte {
 	t.Helper()
 	raw, err := os.ReadFile("testdata/" + name)
@@ -86,6 +89,7 @@ func TestFetchPrimaryRecordedSampleWeekendAndGroups(t *testing.T) {
 	defer srv.Close()
 
 	p := New(Config{CNINFOBaseURL: srv.URL, SinaBaseURL: srv.URL})
+	p.PrepareBatch(context.Background(), shSubjects) // 对照表由管线在批次开始时取一次
 	// 2026-11-30 为周一，前一交易日为 2026-11-27（周五）；窗口应为 2026-11-28~2026-11-30，吸收周六 11-28 的两条公告。
 	mon := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
 	tue := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
@@ -191,6 +195,7 @@ func TestHolidayRolloverAndPaginationAndOverlap(t *testing.T) {
 	defer srv.Close()
 
 	p := New(Config{CNINFOBaseURL: srv.URL, SinaBaseURL: srv.URL})
+	p.PrepareBatch(context.Background(), shSubjects) // 对照表由管线在批次开始时取一次
 	// 2026-09-30（节前最后交易日）到 2026-10-08（节后首交易日；2026 国庆 10-01~10-07 休市）。
 	sep30 := time.Date(2026, 9, 30, 0, 0, 0, 0, time.UTC)
 	oct08 := time.Date(2026, 10, 8, 0, 0, 0, 0, time.UTC)
@@ -252,6 +257,7 @@ func TestSinaFallbackRecordedAndCapitalPagePagination(t *testing.T) {
 	defer srv.Close()
 
 	p := New(Config{CNINFOBaseURL: srv.URL, SinaBaseURL: srv.URL})
+	p.PrepareBatch(context.Background(), shSubjects) // 对照表由管线在批次开始时取一次
 	// 查 2026-05-20 到 2026-12-01，确保第一页（最早 2026-05-22）翻到第二页（Page=2，含 2026-05-20 与更早的 2026-05-15 后停止）。
 	got, err := p.FetchFields(context.Background(), marketdata.FieldRequest{
 		SubjectID:    "600519.XSHG",
@@ -301,6 +307,7 @@ func TestPaginationCapTruncationAndCancelIsolation(t *testing.T) {
 		defer srv.Close()
 
 		p := New(Config{CNINFOBaseURL: srv.URL, SinaBaseURL: srv.URL, MaxPages: 2})
+		p.PrepareBatch(context.Background(), shSubjects) // 对照表由管线在批次开始时取一次
 		_, err := p.FetchFields(context.Background(), marketdata.FieldRequest{
 			SubjectID: "600519.XSHG",
 			Start:     time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC),
@@ -309,7 +316,7 @@ func TestPaginationCapTruncationAndCancelIsolation(t *testing.T) {
 		require.ErrorIs(t, err, marketdata.ErrProtocol)
 	})
 
-	t.Run("单标的 ctx 取消不污染对照表缓存", func(t *testing.T) {
+	t.Run("单标的 ctx 取消不影响这一批其他标的", func(t *testing.T) {
 		var listHits atomic.Int32
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
@@ -323,6 +330,7 @@ func TestPaginationCapTruncationAndCancelIsolation(t *testing.T) {
 		defer srv.Close()
 
 		p := New(Config{CNINFOBaseURL: srv.URL, SinaBaseURL: srv.URL})
+		p.PrepareBatch(context.Background(), shSubjects)
 		cancelledCtx, cancel := context.WithCancel(context.Background())
 		cancel()
 		_, err := p.FetchFields(cancelledCtx, marketdata.FieldRequest{
@@ -332,7 +340,7 @@ func TestPaginationCapTruncationAndCancelIsolation(t *testing.T) {
 		})
 		require.Error(t, err)
 
-		// 下一个正常标的仍能加载对照表并成功返回 0 计数行。
+		// 下一个正常标的仍读批次开始时取好的对照表，成功返回 0 计数行（不重新请求对照表）。
 		got, err := p.FetchFields(context.Background(), marketdata.FieldRequest{
 			SubjectID: "600519.XSHG",
 			Start:     time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC),
@@ -391,6 +399,7 @@ func TestPaginationCapTruncationAndCancelIsolation(t *testing.T) {
 		defer srv.Close()
 
 		p := New(Config{CNINFOBaseURL: srv.URL, SinaBaseURL: srv.URL})
+		p.PrepareBatch(context.Background(), shSubjects) // 对照表由管线在批次开始时取一次
 		mon := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
 		got, err := p.FetchFields(context.Background(), marketdata.FieldRequest{
 			SubjectID:    "600519.XSHG",
@@ -424,6 +433,7 @@ func TestPaginationCapTruncationAndCancelIsolation(t *testing.T) {
 				}
 			}))
 			p := New(Config{CNINFOBaseURL: srv.URL, SinaBaseURL: srv.URL})
+			p.PrepareBatch(context.Background(), shSubjects) // 对照表由管线在批次开始时取一次
 			_, err := p.FetchFields(context.Background(), marketdata.FieldRequest{SubjectID: "600519.XSHG", Start: mon, End: tue})
 			srv.Close()
 			require.ErrorIs(t, err, marketdata.ErrProtocol, name)
@@ -458,6 +468,7 @@ func TestPaginationCapTruncationAndCancelIsolation(t *testing.T) {
 				handler(w, r)
 			}))
 			p := New(Config{CNINFOBaseURL: srv.URL, SinaBaseURL: srv.URL, MaxPages: 2})
+			p.PrepareBatch(context.Background(), shSubjects) // 对照表由管线在批次开始时取一次
 			_, err := p.FetchFields(context.Background(), marketdata.FieldRequest{SubjectID: "600519.XSHG", Start: mon, End: tue})
 			srv.Close()
 			require.ErrorIs(t, err, marketdata.ErrProtocol, name)
@@ -509,6 +520,7 @@ func TestPrimarySplitsMultiYearBackfillIntoAnnualWindows(t *testing.T) {
 	defer srv.Close()
 
 	p := New(Config{CNINFOBaseURL: srv.URL, SinaBaseURL: srv.URL, MaxPages: 2})
+	p.PrepareBatch(context.Background(), shSubjects) // 对照表由管线在批次开始时取一次
 	got, err := p.FetchFields(context.Background(), marketdata.FieldRequest{
 		SubjectID:    "600519.XSHG",
 		Frequency:    "1d",
@@ -532,20 +544,72 @@ func TestPrimarySplitsMultiYearBackfillIntoAnnualWindows(t *testing.T) {
 	}
 }
 
-// 巨潮查询接口整体失败时：连续失败 primaryFailureLimit 次后，本实例后面的股票不再试主源、直接走新浪，
+// 巨潮查询接口整体失败时：连续失败到熔断阈值后，这一批后面的股票不再试主源、直接走新浪，
 // 避免每只都先等满超时、实时批次只能走完一半。
+// 两种失败都要算：HTTP 层失败（502），以及 200 但响应体不是能解的内容（熔断按整条主源腿的结果记，不只看状态码）。
 func TestPrimaryIsSkippedAfterConsecutiveFailures(t *testing.T) {
 	stockList := loadFixture(t, "cninfo_szse_stock.json")
 	sinaPage := loadFixture(t, "sina_bulletin_600519.html")
-	var queries int
+	for name, respond := range map[string]http.HandlerFunc{
+		"查询接口 502":   func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) },
+		"200 但内容解不了": func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("{bad")) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			var queries atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/new/data/szse_stock.json":
+					_, _ = w.Write(stockList)
+				case "/new/hisAnnouncement/query":
+					queries.Add(1)
+					respond(w, r)
+				case "/corp/go.php/vCB_AllBulletin/stockid/600519.phtml":
+					_, _ = w.Write(sinaPage)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+
+			p := New(Config{CNINFOBaseURL: srv.URL, SinaBaseURL: srv.URL})
+			fetch := func() {
+				t.Helper()
+				got, err := p.FetchFields(context.Background(), marketdata.FieldRequest{
+					SubjectID: "600519.XSHG", Frequency: "1d",
+					Start: time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC), End: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
+				})
+				require.NoError(t, err, "主源失败时由新浪备源取到")
+				require.Positive(t, got[time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)][FieldNoticeCount].Int, "备源的公告数照常写出")
+			}
+			p.PrepareBatch(context.Background(), shSubjects)
+			// 熔断阈值取并发名额（没配限速时是来源默认的 4）。
+			for range 4 {
+				fetch()
+			}
+			require.Positive(t, queries.Load())
+			before := queries.Load()
+			fetch()
+			fetch()
+			require.Equal(t, before, queries.Load(), "连续失败到上限后不再请求巨潮查询接口")
+		})
+	}
+}
+
+// 整批都是北交所：不下载约 0.6 MB 的巨潮股票对照表（补采是一块一只标的，否则每块都白下一次）。
+// 万一还是有沪深股票问到这儿，照“没取到对照表”走新浪备源，不能当成“对照表里查不到”静默留空。
+func TestPrepareBatchSkipsMappingWhenNoShenzhenShanghaiSubject(t *testing.T) {
+	sinaPage := loadFixture(t, "sina_bulletin_600519.html")
+	var mappings, queries, sinaPages atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/new/data/szse_stock.json":
-			_, _ = w.Write(stockList)
+			mappings.Add(1)
+			_, _ = w.Write(loadFixture(t, "cninfo_szse_stock.json"))
 		case "/new/hisAnnouncement/query":
-			queries++
+			queries.Add(1)
 			w.WriteHeader(http.StatusBadGateway)
 		case "/corp/go.php/vCB_AllBulletin/stockid/600519.phtml":
+			sinaPages.Add(1)
 			_, _ = w.Write(sinaPage)
 		default:
 			http.NotFound(w, r)
@@ -554,20 +618,26 @@ func TestPrimaryIsSkippedAfterConsecutiveFailures(t *testing.T) {
 	defer srv.Close()
 
 	p := New(Config{CNINFOBaseURL: srv.URL, SinaBaseURL: srv.URL})
-	fetch := func() {
-		t.Helper()
-		_, err := p.FetchFields(context.Background(), marketdata.FieldRequest{
-			SubjectID: "600519.XSHG", Frequency: "1d",
-			Start: time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC), End: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
-		})
-		require.NoError(t, err, "主源失败时由新浪备源取到")
-	}
-	for range primaryFailureLimit {
-		fetch()
-	}
-	require.Positive(t, queries)
-	before := queries
-	fetch()
-	fetch()
-	require.Equal(t, before, queries, "连续失败到上限后不再请求巨潮查询接口")
+	p.PrepareBatch(context.Background(), []string{"830799.XBSE", "920992.XBSE"})
+	require.Equal(t, int32(0), mappings.Load(), "整批没有沪深股票就不该下载对照表")
+
+	// 北交所标的本来就没有这些字段：留空、不报错、不请求。
+	got, err := p.FetchFields(context.Background(), marketdata.FieldRequest{
+		SubjectID: "830799.XBSE", Frequency: "1d",
+		Start: time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC), End: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
+	})
+	require.NoError(t, err)
+	require.Nil(t, got)
+	require.Equal(t, int32(0), mappings.Load()+queries.Load()+sinaPages.Load())
+
+	// 掺进来的沪深股票：没有对照表就直接走新浪备源，公告数照常写出。
+	got, err = p.FetchFields(context.Background(), marketdata.FieldRequest{
+		SubjectID: "600519.XSHG", Frequency: "1d",
+		Start: time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC), End: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
+	})
+	require.NoError(t, err)
+	require.Positive(t, got[time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)][FieldNoticeCount].Int, "备源的公告数照常写出")
+	require.Equal(t, int32(0), mappings.Load(), "补取对照表也不该发生")
+	require.Equal(t, int32(0), queries.Load(), "没有对照表就不该去问巨潮查询接口")
+	require.Equal(t, int32(1), sinaPages.Load())
 }
