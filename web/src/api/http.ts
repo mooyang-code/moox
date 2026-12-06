@@ -97,7 +97,9 @@ export function reportError(error: unknown, fallback = "请求失败") {
   if (traceId) {
     // 用服务端的现在：日志时间是服务端时钟，浏览器时钟偏了会让前后 1 小时的窗口错开。
     const href = hashHref(opsLogTracePath(traceId, serverNow() ?? Date.now()));
+    // 内容是渲染函数，全局去重认不出文案：按文字给同一个 id，同一批失败只留一条（追踪号取最后一条的）。
     Message.error({
+      id: `dedupe:${text}`,
       content: () => h("span", [text, "（追踪号 ", h("a", { href, title: "在程序日志里按追踪号查" }, traceId), "）"]),
       duration: TRACE_MESSAGE_DURATION_MS,
       closable: true
