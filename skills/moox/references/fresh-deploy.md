@@ -36,13 +36,12 @@ WT=<worktree 绝对路径>          # 代码所在目录
 # Mac 版 CLI（来自要发布的提交）
 cd $WT && env -u HTTP_PROXY -u HTTPS_PROXY ./scripts/build/build.sh cli
 # 全部组件的 Linux 二进制（纯 Go 交叉编译；Storage 与前端在本机 Docker 里，macOS 先 colima start），产物在 $WT/bin-linux
-cd $WT && env -u HTTP_PROXY -u HTTPS_PROXY bash scripts/build/build-linux-local.sh --out $WT/bin-linux \
-  admin host-gateway hostagent eventbus egress-proxy logcenter collector collector-stream factor-mgr factor-engine \
-  archive-mgr archive-worker strategy trade monitor storage-cli storage
+# 目标清单只有一份：scripts/build/targets.sh（storage 目标连带编出 moox-storage-cli）
+cd $WT && source scripts/build/targets.sh && env -u HTTP_PROXY -u HTTPS_PROXY \
+  bash scripts/build/build-linux-local.sh --out $WT/bin-linux "${MOOX_SERVER_TARGETS[@]}"
 ```
 
-- 目标清单和 `scripts/release/build-release.sh` 里的 `server_targets` 一致（去掉 `collector-scf`）。
-  部署时缺哪个组件的哪个文件，`setup deploy` 会直接报出来（`binary_missing`）。
+- 部署时缺哪个组件的哪个文件，`setup deploy` 会直接报出来（`binary_missing`）。
 - **前端随 admin 现场构建**：`build.sh admin` 编译时按当前源码构建前端并内嵌；`web/dist` 缺少 `static/js` 时构建直接失败。
   想先跑前端测试和代码检查：`cd $WT && bash scripts/build/build-web-docker.sh --check`。
 - 不要在模块目录里 `go build ./cmd/...`（不带 `-o` 会把二进制留在目录里，`git add -A` 会把它们提交）。

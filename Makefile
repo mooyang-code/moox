@@ -1,4 +1,4 @@
-.PHONY: check-timer-startup build build-storage-linux check-boundaries check-factor-split check-module-boundaries check-proto-time-fields check-package-boundaries check-logship check-format check-lint test-docs-architecture test-greenfield-contract test-trpc-plugin-config test-go-workspace-shard-contract test-check-build-env test-build-factor test-storage-boundary test-build-linux-local-contract test-build-version-contract test-collector-scf-package-contract test-release-bundle-manifest test-event-contracts test-skill-contracts proto-check test test-go test-web verify-pr verify test-moox-ca proto
+.PHONY: check-timer-startup build build-storage-linux check-boundaries check-factor-split check-module-boundaries check-proto-time-fields check-package-boundaries check-logship check-format check-lint test-docs-architecture test-greenfield-contract test-trpc-plugin-config test-go-workspace-shard-contract test-check-build-env test-build-factor test-storage-boundary test-build-linux-local-contract test-build-version-contract test-release-bundle-manifest test-event-contracts test-skill-contracts proto-check test test-go test-web verify-pr verify test-moox-ca proto
 
 build:
 	./scripts/build/build.sh
@@ -114,7 +114,7 @@ PROTO_CHECK := $(if $(SKIP_PROTO_CHECK),,proto-check)
 # make verify 由下面几组检查组成，PR 上的 CI 按组并行运行（make verify-ci-<组>）；本机和自托管运行器的 make verify 仍然依次全跑。
 # 新增检查时放进某一组，verify 与各组自动保持一致。组之间互不依赖：需要前端依赖的检查都放在 web 组，由 test-web 先安装。
 VERIFY_PR_UNITS := check-go-module-graph $(PROTO_CHECK) test-greenfield-contract
-VERIFY_PR_CONTRACTS := test-event-contracts test-build-linux-local-contract test-build-version-contract test-check-build-env test-build-factor test-collector-scf-package-contract test-release-bundle-manifest test-e2e-gates
+VERIFY_PR_CONTRACTS := test-event-contracts test-build-linux-local-contract test-build-version-contract test-check-build-env test-build-factor test-release-bundle-manifest test-e2e-gates
 VERIFY_CORE_CHECKS := check-boundaries check-proto-time-fields test-trpc-plugin-config test-go-workspace-shard-contract test-docs-architecture test-moox-ca test-skill-contracts
 VERIFY_STORAGE_CHECKS := test-storage-boundary
 
@@ -133,9 +133,6 @@ verify: verify-ci-core verify-ci-contracts verify-ci-storage test verify-ci-web
 
 test-moox-ca:
 	bash scripts/test/contract/test-install-moox-ca.sh
-
-test-collector-scf-package-contract:
-	bash scripts/build/build-collector-scf-package_test.sh
 
 test-skill-contracts:
 	bash skills/moox/scripts/test-private-network-contract.sh
