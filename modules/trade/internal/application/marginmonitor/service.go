@@ -148,29 +148,9 @@ func (r Reading) Describe() string {
 }
 
 // inScope 报告账户是否是监控关心的账户：实盘生产环境、已启用、开通了永续（不管类型是否已知、是否就绪）。
-func inScope(account store.TradingAccountRecord) bool {
-	return account.ExecutionMode == string(exchange.ExecutionModeLive) && account.Environment == string(exchange.AccountEnvironmentProduction) &&
-		account.Status == string(exchange.AccountStatusEnabled) && account.SupportsMarket(string(exchange.MarketTypeSwap))
-}
-
-// monitored 报告账户是否是被监控的类型（币安普通账户、币安统一账户、OKX 统一账户），不管是否就绪：
-// 没就绪的账户虽然这一轮不判断，快照太久没更新的告警照发。
-func monitored(account store.TradingAccountRecord) bool {
-	if !inScope(account) {
-		return false
-	}
-	switch exchange.AccountMode(account.AccountMode) {
-	case exchange.AccountModeBinanceStandard, exchange.AccountModeBinancePortfolioMargin:
-		return account.Exchange == string(exchange.ExchangeBinance)
-	case exchange.AccountModeOKXUnified:
-		return account.Exchange == string(exchange.ExchangeOKX)
-	}
-	return false
-}
-
 // unsupportedNote 说明范围内的账户为什么没有被监控（固定文字，没有被跳过时为空串）。
 func unsupportedNote(account store.TradingAccountRecord) string {
-	if !inScope(account) {
+	if !account.MarginMonitorScope() {
 		return ""
 	}
 	if exchange.AccountMode(account.AccountMode) == exchange.AccountModeUnspecified {
@@ -344,7 +324,7 @@ func (s *Service) RunLogicalAccount(ctx context.Context, logical store.LogicalAc
 	var triggered []Reading
 	safe := false // 有账户读出了数、且没跌破阈值
 	for _, account := range accounts {
-		if !monitored(account) {
+		if !account.MarginMonitored() {
 			continue
 		}
 		if age := s.now().Sub(time.UnixMilli(account.LastSyncAt)); account.LastSyncAt <= 0 || age > s.maxSnapshotAge() {
@@ -467,7 +447,7 @@ func (s *Service) collectAfterReduce(ctx context.Context, logical store.LogicalA
 	}
 	var standard []store.TradingAccountRecord
 	for _, account := range accounts {
-		if inScope(account) && exchange.AccountMode(account.AccountMode) == exchange.AccountModeBinanceStandard && account.HasBalanceMarket() {
+		if account.MarginMonitorScope() && exchange.AccountMode(account.AccountMode) == exchange.AccountModeBinanceStandard && account.HasBalanceMarket() {
 			if !account.Ready {
 				return nil // 账户这一分钟没就绪：不记完成，下一轮再归集
 			}
