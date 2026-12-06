@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/monitor/internal/config"
 	"github.com/mooyang-code/moox/modules/monitor/internal/kline"
 	"github.com/mooyang-code/moox/modules/monitor/internal/marketclock"
 	"github.com/mooyang-code/moox/packages/barclock"
@@ -22,6 +23,25 @@ func (s staticInventory) GetAllowStale(context.Context, time.Time) (kline.TaskRe
 }
 
 var cryptoInventory = staticInventory{{SpaceID: "crypto", MarketID: "crypto", Timezone: "UTC"}}
+
+// 允许迟到取健康策略与采集任务声明中较大的那个，与 K 线新鲜度检查同一口径；同一数据集多个任务取最大。
+func TestInventoryDeclaredLatenessTakesLargest(t *testing.T) {
+	builder := Builder{Inventory: staticInventory{
+		{SpaceID: "stockcn", DatasetID: "dataset_a", Frequency: "5m", AllowedLatenessSeconds: 90},
+		{SpaceID: "stockcn", DatasetID: "dataset_a", Frequency: "5m", AllowedLatenessSeconds: 30},
+		{SpaceID: "crypto", DatasetID: "dataset_b", Frequency: "1m"},
+	}}
+	declared := builder.inventoryDeclaredLateness(context.Background(), time.Now().UTC())
+	require.Equal(t, 90*time.Second, declared[datasetScopeKey("stockcn", "dataset_a", "5m")])
+	require.Zero(t, declared[datasetScopeKey("crypto", "dataset_b", "1m")], "没有声明的不收")
+
+	item := datasetStatus(cst("2026-12-07", "10:00:00").UTC(),
+		datasetKey{producer: "storage", spaceID: "stockcn", datasetID: "dataset_a", freq: "5m"},
+		datasetValues{interval: 300, declaredLateness: 90 * time.Second},
+		config.RealtimeTimeSeriesPolicy{Defaults: config.RealtimeTimeSeriesDefaults{MinuteLateness: 10 * time.Second}},
+		stockSpaceClock(t, fakeStockDays{from: "2026-12-01", through: "2026-12-31"}))
+	require.Equal(t, int64(90), item.LatenessLimitSeconds, "页面「允许迟到」要用任务声明的 90 秒，不是分钟级默认的 10 秒")
+}
 
 var shanghaiZone = time.FixedZone("Asia/Shanghai", 8*60*60)
 

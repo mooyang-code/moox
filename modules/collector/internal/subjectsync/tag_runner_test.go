@@ -28,6 +28,12 @@ type fakeTagStore struct {
 func (f *fakeTagStore) ListTags(context.Context) ([]*pb.Tag, error) { return f.tags, nil }
 func (f *fakeTagStore) ApplyTagSnapshot(_ context.Context, _, tagID string, items []*pb.TagSnapshotItem) error {
 	f.applied[tagID] = len(items)
+	// Storage 应用快照后标签的有效成员数就变了，再读清单能看到：替身照着做，否则看不出同步前后的差别。
+	for _, tag := range f.tags {
+		if tag.GetTagId() == tagID {
+			tag.ActiveCount = uint32(len(items))
+		}
+	}
 	if f.lastItems == nil {
 		f.lastItems = map[string][]string{}
 	}

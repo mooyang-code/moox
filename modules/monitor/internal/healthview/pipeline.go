@@ -88,7 +88,7 @@ func projectPipeline(facts observability.Overview, verdicts map[string]klineVerd
 				continue
 			}
 			dataset := projectDataset(item)
-			if verdict, ok := verdicts[key(item)]; ok && (item.Producer == "storage" || item.Producer == "storage_view") {
+			if verdict, ok := verdicts[key(item)]; ok && collectionProducer(item.Producer) {
 				applyKlineVerdict(dataset, verdict)
 			}
 			stage.Datasets = append(stage.Datasets, dataset)
@@ -104,11 +104,20 @@ func projectPipeline(facts observability.Overview, verdicts map[string]klineVerd
 	return out
 }
 
-// applyKlineVerdict 把 K 线新鲜度检查的结论写到数据集行上，事实（水位、延迟、等待根数）保持原样。
+// collectionProducer 报告这个生产者的数据集行可能是采集类数据集：采集、入库、视图三行说的是同一份 K 线，
+// 结论都取 K 线新鲜度检查。有那条检查才会套用，所以因子、策略的行不受影响。
+func collectionProducer(producer string) bool {
+	return producer == "collector" || producer == "storage" || producer == "storage_view"
+}
+
+// applyKlineVerdict 把 K 线新鲜度检查的结论写到数据集行上，水位、延迟、等待根数这些事实保持原样。
+// late_confirmed 是“这一根确认迟到了”的判定而不是事实（页面按它把预期 K 线、到达两列标红），
+// 结论不是失败时一并清掉：补历史追赶中、源站正常的发布延迟内，不能一边说正常一边标红。
 func applyKlineVerdict(dataset *pb.HealthDataset, verdict klineVerdict) {
 	dataset.Status = domain.HealthStatus(verdict.status)
 	dataset.Reason = ChineseReason(verdict.reason)
 	dataset.RawError = unhealthyRaw(dataset.Status, verdict.reason, verdict.rawError)
+	dataset.LateConfirmed = dataset.LateConfirmed && verdict.status == domain.CheckStatusDown
 }
 
 func projectDataset(item observability.DatasetFrequencyStatus) *pb.HealthDataset {

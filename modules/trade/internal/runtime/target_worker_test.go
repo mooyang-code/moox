@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -242,7 +243,7 @@ func TestTargetWorkerRunsLogicalAccountsInStableOrder(t *testing.T) {
 // rebalanceDetails 取某个组合的调仓失败详情：telemetry.Rebalance 是进程内共享的，同包其他用例也会写进去。
 func rebalanceDetails(now time.Time, logicalAccountID string) []string {
 	var out []string
-	for _, detail := range telemetry.Rebalance.Details(now) {
+	for _, detail := range telemetry.Rebalance.Details(now, nil) {
 		if strings.HasPrefix(detail, logicalAccountID+"：") {
 			out = append(out, detail)
 		}
@@ -250,7 +251,8 @@ func rebalanceDetails(now time.Time, logicalAccountID string) []string {
 	return out
 }
 
-// 收敛出错记进关注项（调仓运行失败），再跑完一次即消除；暂停不算一次运行，不动已有的记录。
+// 收敛出错记进关注项（调仓运行失败），再跑完一次即消除；持续失败期间 detail 不变（它是指标标签）；
+// 暂停与会话授权变化没有调仓可做，把记录清掉。
 func TestTargetWorkerNotesRebalanceFailures(t *testing.T) {
 	const logicalAccountID = "logical-rebalance"
 	telemetry.Rebalance.Succeeded(logicalAccountID)
@@ -260,19 +262,51 @@ func TestTargetWorkerNotesRebalanceFailures(t *testing.T) {
 
 	worker.observe(logicalAccountID, targetapp.Result{}, errors.New("取价失败"), now)
 	require.Len(t, rebalanceDetails(now, logicalAccountID), 1)
-	require.Contains(t, rebalanceDetails(now, logicalAccountID)[0], "取价失败")
+	first := rebalanceDetails(now, logicalAccountID)[0]
+	require.Contains(t, first, "取价失败")
+	require.Contains(t, first, "自 07-30 12:00 UTC 起")
 
-	// 暂停（组合暂停自动执行、时段外、目标未生效）没有调仓可做，不算一次运行。
+	// 目标工人每秒重试：持续失败期间 detail 必须一字不变，否则每分钟换一条新序列，
+	// 触及 Monitor 的序列上限后仍在失败的关注项会被当成已恢复。
+	for _, at := range []time.Time{now.Add(time.Minute), now.Add(10 * time.Minute)} {
+		worker.observe(logicalAccountID, targetapp.Result{}, errors.New("交易所超时"), at)
+		require.Equal(t, []string{first}, rebalanceDetails(at, logicalAccountID))
+	}
+
+	// 暂停（组合暂停自动执行、时段外、目标未生效）与会话授权变化（策略停用释放会话）之后不会再有新的运行来清记录，
+	// 就地清掉，不让告警提醒到满 1 小时。
 	worker.observe(logicalAccountID, targetapp.Result{Status: targetapp.StatusPaused}, nil, now)
-	require.Len(t, rebalanceDetails(now, logicalAccountID), 1)
+	require.Empty(t, rebalanceDetails(now, logicalAccountID))
+	worker.observe(logicalAccountID, targetapp.Result{}, errors.New("取价失败"), now)
+	worker.observe(logicalAccountID, targetapp.Result{Status: targetapp.StatusPaused},
+		fmt.Errorf("收敛：%w", targetapp.ErrTargetSession), now)
+	require.Empty(t, rebalanceDetails(now, logicalAccountID))
 
 	// 被拒绝（目标被挡）由 target_blocked 单独上报，这里只看运行是否跑完。
+	worker.observe(logicalAccountID, targetapp.Result{}, errors.New("落库失败"), now)
 	worker.observe(logicalAccountID, targetapp.Result{Status: targetapp.StatusBlocked}, nil, now)
 	require.Empty(t, rebalanceDetails(now, logicalAccountID))
 
 	// 最近一次失败之后 1 小时没有新的失败：组合不再有调仓可做，记录清掉。
 	worker.observe(logicalAccountID, targetapp.Result{}, errors.New("落库失败"), now)
 	require.Empty(t, rebalanceDetails(now.Add(2*time.Hour), logicalAccountID))
+}
+
+// 上报时组合 ID 换成组合名；没有名字的退回 ID。
+func TestRebalanceDetailsUsesLogicalAccountName(t *testing.T) {
+	const logicalAccountID = "logical-rebalance-name"
+	telemetry.Rebalance.Succeeded(logicalAccountID)
+	t.Cleanup(func() { telemetry.Rebalance.Succeeded(logicalAccountID) })
+	now := time.Date(2026, 7, 30, 12, 0, 0, 0, time.UTC)
+	telemetry.Rebalance.Failed(logicalAccountID, "取价失败", now)
+
+	var named []string
+	for _, detail := range telemetry.Rebalance.Details(now, map[string]string{logicalAccountID: "双均线组合"}) {
+		if strings.HasPrefix(detail, "双均线组合：") {
+			named = append(named, detail)
+		}
+	}
+	require.Equal(t, []string{"双均线组合：自 07-30 12:00 UTC 起调仓运行失败，取价失败"}, named)
 }
 
 // 全量扫描列出目标之后、收敛之前目标被删掉（会话释放、组合解绑）：不算运行失败，也不让模块显示未就绪。

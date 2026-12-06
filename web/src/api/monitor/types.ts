@@ -291,6 +291,8 @@ export interface ArrivalHistorySeries {
   producer?: string;
   dataset_id?: string;
   primary_dataset_id?: string;
+  /** 数据集名称，后端按 Storage 里的登记填好；为空时按 dataset_id 展示。 */
+  display_name?: string;
   lateness_limit_seconds?: number | string;
   points?: ArrivalHistoryPoint[];
 }

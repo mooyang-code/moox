@@ -133,6 +133,33 @@ func TestArrivalHistoryGroupsTheChainByStageInUTCDays(t *testing.T) {
 	require.Empty(t, old.Series)
 }
 
+// 到达曲线的各环节带上数据集名称（Storage 里的登记）：页面不用再按 ID 自己查名，任务暂停或看前几天也照样有名称。
+// View 行记的就是源数据集 ID（见 detectBarArrivals），所以入库、视图两行同名。
+func TestArrivalHistoryFillsDisplayName(t *testing.T) {
+	day := time.Date(2026, 10, 16, 0, 0, 0, 0, time.UTC)
+	bar := day.Add(18 * time.Hour)
+	query := openArrivalMetrics(t, func(db *gorm.DB) {
+		rows := []monmetrics.BarArrival{
+			arrivalRow("storage", "crypto", "dataset_spot_1m", "", bar, bar.Add(61*time.Second), nil),
+			arrivalRow("storage_view", "crypto", "dataset_spot_1m", "dataset_spot_1m", bar, bar.Add(63*time.Second), nil),
+			arrivalRow("factor", "crypto", "dataset_factor_spot_1m", "", bar, bar.Add(69*time.Second), nil),
+		}
+		require.NoError(t, db.Create(&rows).Error)
+	},
+		&storagepb.Dataset{SpaceId: "crypto", DatasetId: "dataset_spot_1m", Name: "现货1分钟K线", Frequency: "1m"},
+		factorResult("crypto", "dataset_factor_spot_1m", "现货因子", "dataset_spot_1m", "1m"))
+	builder := Builder{Metrics: query, Inventory: cryptoInventory, Policy: testRealtimePolicy(),
+		Now: func() time.Time { return day.Add(20 * time.Hour) }}
+
+	got, err := builder.ArrivalHistory(t.Context(), ArrivalHistoryQuery{SpaceID: "crypto", DatasetID: "dataset_spot_1m", Freq: "1m"})
+	require.NoError(t, err)
+	names := map[string]string{}
+	for _, series := range got.Series {
+		names[series.Stage] = series.DisplayName
+	}
+	require.Equal(t, map[string]string{"storage": "现货1分钟K线", "view": "现货1分钟K线", "factor": "现货因子"}, names)
+}
+
 func TestArrivalHistoryUsesBeijingDaysForAShares(t *testing.T) {
 	// 2026-10-16 北京时间是周五；前一天 15:00 收盘，这一天 09:30 开盘。
 	friday := cst("2026-10-16", "09:30:00")

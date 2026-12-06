@@ -291,6 +291,8 @@ func (w *TargetWorker) runRecords(ctx context.Context, records []store.LogicalAc
 			// 列出目标之后、收敛之前目标被删掉（会话释放、组合解绑）：没有目标可收敛，不算失败。
 			// 只认没包装过的 ErrRecordNotFound：包在 AccountError 里的是成员账户读不到，要留着诊断。
 			if convergeErr == gorm.ErrRecordNotFound {
+				// 没有目标可收敛，也不会再有新的运行来清记录：这个组合之前的失败记录就地清掉。
+				telemetry.Rebalance.Succeeded(record.LogicalAccountID)
 				continue
 			}
 			if accountErr, ok := convergeErr.(*targetapp.AccountError); ok {
@@ -347,13 +349,12 @@ func (w *TargetWorker) stopRetryTimers() {
 }
 
 // observe 记下一次目标收敛的结果，供关注项 rebalance_failed 上报：收敛出错时记下组合与原因，跑完即清掉。
-// 暂停（组合暂停自动执行、时段外、目标未生效、成员未就绪等）是没有调仓可做，不算一次运行，不动已有的记录；
+// 暂停（组合暂停自动执行、时段外、目标未生效、成员未就绪等）与会话授权变化（策略停用释放会话，和正在执行的
+// 收敛并发交错时出现）都是没有调仓可做，不是运行失败：这两种情况把已有记录清掉，否则用户暂停、解绑之后
+// 告警还会提醒到满 1 小时，而且不会再有新的运行来清它。
 // 目标被拒绝、持续阻塞、组合自动暂停各有自己的关注项，这里只管运行出错。
 func (w *TargetWorker) observe(logicalAccountID string, result targetapp.Result, err error, at time.Time) {
-	if err == nil && result.Status == targetapp.StatusPaused {
-		return
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, targetapp.ErrTargetSession) {
 		telemetry.Rebalance.Failed(logicalAccountID, err.Error(), at)
 		return
 	}

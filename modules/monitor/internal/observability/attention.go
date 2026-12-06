@@ -3,6 +3,7 @@ package observability
 import (
 	"context"
 	"encoding/json"
+	"regexp"
 	"strings"
 	"time"
 
@@ -67,7 +68,7 @@ func (b Builder) buildAttentionStatuses(ctx context.Context, now time.Time) ([]B
 			Severity: severity, Status: "healthy", Reason: "正常", LastCheckedAt: domain.FromUnixMilli(item.LastSeenAt),
 		}
 		if item.Value > 0 {
-			status.Status, status.Reason = "down", labelValue(item.LabelsJSON, "detail")
+			status.Status, status.Reason = "down", b.datasetNamesInDetail(ctx, labelValue(item.LabelsJSON, "detail"))
 			if severity == report.AttentionWarning {
 				status.Status = "degraded"
 			}
@@ -81,6 +82,35 @@ func (b Builder) buildAttentionStatuses(ctx context.Context, now time.Time) ([]B
 		out = append(out, status)
 	}
 	return out, nil
+}
+
+// datasetMention 匹配关注项 detail 里提到的数据集：ID 前面可能带 <空间>/ 前缀（归档、截止拒绝、View 跟随落后都这么写）。
+var datasetMention = regexp.MustCompile(`(?:([a-z0-9_-]+)/)?(dataset_[a-z0-9_]+)`)
+
+// datasetNamesInDetail 把 detail 里的数据集 ID 换成 Storage 里登记的名称，只换 ID、保留 <空间>/ 前缀与其余文字
+// （数据集 ID 形如 dataset_dasftksvjhj2jom4vhd0，由任务 ID 派生，对人没有意义）。detail 是生产者打在指标标签上的，
+// 不能在生产端换成名称：数据集改名会变成新序列。这里换完写进检查的原因，页面与站外推送读的都是它。
+// 名称取按空间缓存 1 分钟的数据集清单（与概览判 View 存活共用），查不到就留原 ID；不带空间的 ID（归档的
+// 「目录名已被占用」会写一个）按同一条 detail 里上一个出现过的空间查。
+func (b Builder) datasetNamesInDetail(ctx context.Context, detail string) string {
+	if b.Metrics == nil || !strings.Contains(detail, "dataset_") {
+		return detail
+	}
+	lastSpaceID := ""
+	return datasetMention.ReplaceAllStringFunc(detail, func(match string) string {
+		groups := datasetMention.FindStringSubmatch(match)
+		spaceID, datasetID := groups[1], groups[2]
+		if spaceID != "" {
+			lastSpaceID = spaceID
+		} else {
+			spaceID = lastSpaceID
+		}
+		name := b.Metrics.DatasetDisplayName(ctx, spaceID, datasetID)
+		if name == "" {
+			return match
+		}
+		return strings.TrimSuffix(match, datasetID) + name
+	})
 }
 
 // labelValue 取序列标签里的一项；标签不是合法 JSON 时返回空。
