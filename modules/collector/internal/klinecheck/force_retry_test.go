@@ -20,7 +20,7 @@ func TestForcedChunkIsRetriedUntilTheAttemptsRunOut(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, chunks)
 
-	for attempt := 1; attempt <= maxChunkAttempts; attempt++ {
+	for attempt := 1; attempt < maxChunkAttempts; attempt++ {
 		require.NoError(t, backfiller.Tick(ctx, "crypto"))
 		backfiller.Wait()
 		require.Len(t, invoker.events, attempt, "一次对账只执行一次，失败后不自己触发补位")
@@ -34,9 +34,17 @@ func TestForcedChunkIsRetriedUntilTheAttemptsRunOut(t *testing.T) {
 		require.NotEqual(t, store.BackfillFailed, status.Job.Status)
 	}
 
-	// 次数用完：下一次认领不再调用函数，分块和作业记失败，带着最后一次的错误。
-	step(t, backfiller, 2)
+	// 最后一次仍失败：分块当场记失败，不再退回等下一次认领（退回的话下次认领一进来就按超限记失败，白拖一轮）。
+	require.NoError(t, backfiller.Tick(ctx, "crypto"))
+	backfiller.Wait()
 	require.Len(t, invoker.events, maxChunkAttempts)
+	_, stored, err := backfiller.Store.GetJob(ctx, jobID)
+	require.NoError(t, err)
+	require.Equal(t, store.BackfillFailed, stored[0].Status)
+	require.Equal(t, maxChunkAttempts, stored[0].Attempts)
+	// 作业状态在下一轮对账里结算。
+	require.NoError(t, backfiller.Tick(ctx, "crypto"))
+	require.Len(t, invoker.events, maxChunkAttempts, "记失败之后不再调用函数")
 	status, err := backfiller.Status(ctx, jobID)
 	require.NoError(t, err)
 	require.Equal(t, store.BackfillFailed, status.Job.Status)

@@ -50,6 +50,12 @@ const (
 	maxChunkAttempts  = 5
 	chunkInvokeLimit  = 90 * time.Second
 	chunkSafetyMargin = 30 * time.Second
+	// missingRecheckDelay 是补缺口的分块复查仍缺、退回之后到下一次执行至少隔开的时间：连续两次缺的一样会写进永久的
+	// 行情源缺失，两次只隔几秒时分不清来源确实没有还是晚出数、暂时没有（见 claimChunksFromJob）。
+	// 取 3 分钟：各市场的行情源在收盘后 0.5～6 秒内给出定稿值，允许迟到是 15～90 秒，自动扫描在槽内 2 分 30 秒扫，
+	// 首次补采约在收盘后 3 分钟，再隔 3 分钟复查时距收盘已 6～7 分钟、跨过了一整根 5m，足以区分上游晚出数与来源确实不出这根；
+	// 再长（例如 15 分钟）会让作业一直不结束，同一数据集的自动扫描跟着跳过好几个槽，巡检落后超过告警线。
+	missingRecheckDelay = 3 * time.Minute
 )
 
 // JobRequest 是补采作业的范围。
@@ -84,13 +90,13 @@ type BackfillStore interface {
 	SetJobStatus(context.Context, string, string, string) error
 	CancelJob(context.Context, string) error
 	RetryJob(context.Context, string) (int, error)
-	ClaimChunks(context.Context, string, int, time.Time) ([]store.BackfillChunk, error)
+	ClaimChunks(context.Context, string, int, time.Time, time.Time) ([]store.BackfillChunk, error)
 	InFlightChunks(context.Context, string) (int, error)
 	FinishChunk(context.Context, int64, int, string, int, string) error
 	FinishChunkWithoutNotice(context.Context, int64, int, string, int, string) error
 	RequeueChunk(context.Context, int64, int, string, string) error
 	RenewChunk(context.Context, int64, int, time.Time) error
-	ReleaseChunk(context.Context, int64, int) error
+	ReleaseChunk(context.Context, int64, int, time.Time) error
 	ChunkStatusCounts(context.Context, string) (map[string]int, error)
 	ChunkStatusCountsOf(context.Context, []string) (map[string]map[string]int, error)
 	Watermark(context.Context, string, string, string) (time.Time, error)
@@ -162,6 +168,9 @@ type Backfiller struct {
 	CloseRefetch func(spaceID string, after, until time.Time) (from, to time.Time, due bool, err error)
 	// RefetchFrequency 非空时，收市后整天重取只对它返回真的周期提交（市场的数据源声明支持的周期）。
 	RefetchFrequency func(spaceID, frequency string) bool
+	// Wake 非空时唤醒补采循环（与推送缺期立即补采同一个唤醒）：自动扫描建出作业后立刻认领它的分块，
+	// 不等下一分钟的调度节拍。
+	Wake func()
 
 	mu       sync.Mutex
 	lastScan map[string]time.Time
@@ -672,9 +681,25 @@ func (b *Backfiller) Tick(ctx context.Context, spaceID string) error {
 
 // claimChunksFromJob 从单个作业认领至多 limit 个分块并将作业置为 running，但不立即启动协程；
 // 这样调用方可在完成本轮收尾（settleJob）后再统一启动协程，避免刚启动的协程与同一轮的 SQLite 读/写竞争。
+//
+// 自动与手工补缺口的作业里复查仍缺、退回的分块，要等最后一次退回过了 missingRecheckDelay 才再认领：
+// 上游晚出数、暂时缺的根有时间出来，第二次复查仍一样缺才确认是行情源没有。等待中的分块不挡同一作业的其他分块，
+// 但作业要等它结束，期间这个数据集的自动扫描与推送缺期的立即补采都跳过（同一互斥）。
+// 另外三种作业不等：
+//   - 历史补齐：区间是早已定稿的历史，分块成千上万、冷门标的多有没成交的根，每块都等会把补齐拖长很多，补齐期间下游一直不放行。
+//   - 强制重拉：重取的多是收市后已定稿的整段，由用户或收市后整天重取发起，要尽快结束。
+//   - 恢复追赶：补的都是暂停区间里早已收盘定稿的根，没有晚出数的可能；而生命周期是模块级的，一根等下去会把全部空间的实时采集
+//     多关一个复查间隔，反过来制造新缺口（长暂停切成多个子窗口时还会逐段叠加）。
 func (b *Backfiller) claimChunksFromJob(ctx context.Context, job store.BackfillJob, limit int) ([]store.BackfillChunk, error) {
-	latestEnd := b.now().Add(chunkInvokeLimit + chunkSafetyMargin)
-	claimed, err := b.Store.ClaimChunks(ctx, job.JobID, limit, latestEnd)
+	now := b.now()
+	latestEnd := now.Add(chunkInvokeLimit + chunkSafetyMargin)
+	waitsRecheck := job.Kind != store.BackfillKindForce &&
+		job.Source != store.BackfillSourceSeed && job.Source != store.BackfillSourceCatchup
+	var recheckBefore time.Time
+	if waitsRecheck {
+		recheckBefore = now.Add(-missingRecheckDelay)
+	}
+	claimed, err := b.Store.ClaimChunks(ctx, job.JobID, limit, latestEnd, recheckBefore)
 	if err != nil {
 		return nil, err
 	}
@@ -920,12 +945,21 @@ func (b *Backfiller) runChunk(ctx context.Context, spaceID string, chunk store.B
 			log.WarnContextf(ctx, "collector backfill chunk state write failed chunk=%s: %v", chunk.ChunkID, finishErr)
 		}
 	}
-	if chunk.Attempts > maxChunkAttempts {
-		reason := fmt.Sprintf("gave up after %d attempts", chunk.Attempts-1)
-		if chunk.LastError != "" {
-			reason += ": " + chunk.LastError
+	// requeueOrGiveUp 把分块退回待执行等下一次认领；这已经是最后一次尝试时直接记失败：退回的话要再等一个复查间隔
+	// 才被认领，而下一次认领一进来就按超限记失败，白拖一轮。
+	requeueOrGiveUp := func(missing, note string) {
+		if chunk.Attempts >= maxChunkAttempts {
+			fail(errors.New(giveUpReason(chunk.Attempts, note)))
+			return
 		}
-		fail(errors.New(reason))
+		if err := b.Store.RequeueChunk(ctx, chunk.ID, chunk.Attempts, missing, note); err != nil {
+			log.WarnContextf(ctx, "collector backfill chunk requeue failed chunk=%s: %v", chunk.ChunkID, err)
+		}
+	}
+	if chunk.Attempts > maxChunkAttempts {
+		// 只有一种情况会到这里：正在执行的分块名额过期（进程退出、函数超时没回执），
+		// 被重新认领时次数加到了第 6 次。
+		fail(errors.New(giveUpReason(chunk.Attempts-1, chunk.LastError)))
 		return
 	}
 	plan, err := b.chunkPlan(ctx, spaceID, chunk)
@@ -952,7 +986,7 @@ func (b *Backfiller) runChunk(ctx context.Context, spaceID string, chunk store.B
 	release := func(reason error) {
 		// 执行端暂时不可用（补采函数还在创建或升级、本地执行端离线）：不算执行失败，分块退回待认领并退回这次尝试。
 		log.WarnContextf(ctx, "collector backfill executor is not ready space=%s chunk=%s: %v", spaceID, chunk.ChunkID, reason)
-		if releaseErr := b.Store.ReleaseChunk(ctx, chunk.ID, chunk.Attempts); releaseErr != nil {
+		if releaseErr := b.Store.ReleaseChunk(ctx, chunk.ID, chunk.Attempts, chunk.UpdatedAt); releaseErr != nil {
 			log.WarnContextf(ctx, "collector backfill chunk release failed chunk=%s: %v", chunk.ChunkID, releaseErr)
 		}
 	}
@@ -1063,7 +1097,7 @@ func (b *Backfiller) runChunk(ctx context.Context, spaceID string, chunk store.B
 					b.notePausedSeed(seedKey(spaceID, chunk.DatasetID, chunk.Frequency), coolingUntil)
 				}
 				log.InfoContextf(ctx, "collector backfill function is cooling down space=%s chunk=%s: 补采函数冷却中，%s 再试", spaceID, chunk.ChunkID, coolingUntil.Format(time.RFC3339))
-				if releaseErr := b.Store.ReleaseChunk(ctx, chunk.ID, chunk.Attempts); releaseErr != nil {
+				if releaseErr := b.Store.ReleaseChunk(ctx, chunk.ID, chunk.Attempts, chunk.UpdatedAt); releaseErr != nil {
 					log.WarnContextf(ctx, "collector backfill chunk release failed chunk=%s: %v", chunk.ChunkID, releaseErr)
 				}
 				return
@@ -1127,9 +1161,7 @@ func (b *Backfiller) runChunk(ctx context.Context, spaceID string, chunk store.B
 			noteOutcome(disconnected)
 		}
 		log.WarnContextf(ctx, "collector backfill chunk failed and is requeued space=%s chunk=%s attempt=%d: %v", spaceID, chunk.ChunkID, chunk.Attempts, failure)
-		if err := b.Store.RequeueChunk(ctx, chunk.ID, chunk.Attempts, chunk.Missing, failure.Error()); err != nil {
-			log.WarnContextf(ctx, "collector backfill chunk requeue failed chunk=%s: %v", chunk.ChunkID, err)
-		}
+		requeueOrGiveUp(chunk.Missing, failure.Error())
 		return seed
 	}
 	// 函数成功执行（含行情源确认没有已收盘 K 线）：行情源是通的。
@@ -1148,13 +1180,12 @@ func (b *Backfiller) runChunk(ctx context.Context, spaceID string, chunk store.B
 	if check.Missing > 0 {
 		missing := missingKey(check.Gaps)
 		if missing != chunk.Missing {
-			// 函数已成功执行，但复查仍缺：可能是行情源没有，也可能是上游晚出数、暂时缺失。记下这次缺的 K 线退回重跑，
+			// 函数已成功执行，但复查仍缺：可能是行情源没有，也可能是上游晚出数、暂时缺失。记下这次缺的 K 线退回重跑
+			// （自动与手工补缺口的分块隔 missingRecheckDelay 以上才重跑，见 claimChunksFromJob），
 			// 连续两次缺的完全一样才认定是行情源没有（单根分块也一样：缺失记录是永久的，只有港美股收市后整天重取会补回）；
-			// 超过最大尝试次数仍不一致时由下一次认领标记失败。
+			// 试满次数仍不一致时直接记失败。
 			note = fmt.Sprintf("%d bars are still missing after the backfill", check.Missing)
-			if err := b.Store.RequeueChunk(ctx, chunk.ID, chunk.Attempts, missing, note); err != nil {
-				log.WarnContextf(ctx, "collector backfill chunk requeue failed chunk=%s: %v", chunk.ChunkID, err)
-			}
+			requeueOrGiveUp(missing, note)
 			return finished
 		}
 		// 连续两次缺的一样：这些 K 线是行情源本身没有的（没有成交的分钟、停牌等）。
@@ -1171,6 +1202,15 @@ func (b *Backfiller) runChunk(ctx context.Context, spaceID string, chunk store.B
 		log.WarnContextf(ctx, "collector backfill chunk state write failed chunk=%s: %v", chunk.ChunkID, err)
 	}
 	return finished
+}
+
+// giveUpReason 是分块试满次数后记失败的说明：attempts 是已经执行过的次数，note 是最后一次的原因。
+func giveUpReason(attempts int, note string) string {
+	reason := fmt.Sprintf("gave up after %d attempts", attempts)
+	if note != "" {
+		reason += ": " + note
+	}
+	return reason
 }
 
 // sourceReportedEmpty 判断函数的失败是否仅因行情源返回了空结果（没有已收盘的 K 线）。
@@ -1197,15 +1237,16 @@ func absencesOf(spaceID string, gaps []Gap) []store.SourceAbsence {
 	return out
 }
 
-// chunkBars 是分块内应有的 K 线根数。日内分块可能跨休市区间（历史补齐把连续多个交易日合成一块），
-// 按市场日历数交易时段内的根数，不能按墙上时间算；没有日历、日线以上或日历出错时按墙上时间。
+// chunkBars 是分块内应有的 K 线根数，与检查的 tradingBars 同一套数法：日内分块可能跨休市区间（历史补齐把连续多个交易日合成一块），
+// 按市场日历数交易时段内的根数；日线分块里夹着周末与节假日，按交易日数。都不能按墙上时间算。
+// 没有日历、周线与月线或日历出错时按墙上时间。
 func (b *Backfiller) chunkBars(spaceID string, chunk store.BackfillChunk) int {
 	frequency, err := marketdata.ParseFrequency(chunk.Frequency)
 	if err != nil {
 		return 0
 	}
 	wall := barCount(frequency, chunk.From, chunk.To)
-	if frequency.Duration() <= 0 || frequency.Duration() >= 24*time.Hour {
+	if frequency.Duration() <= 0 || frequency.Duration() > 24*time.Hour {
 		return wall
 	}
 	if clock, ok, err := markets.SessionIntradayClock(spaceID, frequency); err == nil && ok {
@@ -1262,6 +1303,18 @@ func (b *Backfiller) advanceWatermark(ctx context.Context, job store.BackfillJob
 	if err := b.Store.SetWatermark(ctx, job.SpaceID, job.DatasetID, job.Frequency, job.To); err != nil {
 		log.WarnContextf(ctx, "collector auto backfill watermark update failed job=%s: %v", job.JobID, err)
 	}
+}
+
+// scanLateness 是自动扫描终点扣掉的允许迟到：取与 [from, 现在) 相交的各计划段里最大的那个。检查按每根 K 线所在段
+// 自己的允许迟到跳过还没到期的根，改小过允许迟到时，只按最后一段扣会让窗口里含着旧段还没到期、没被检查的根。
+func scanLateness(segments []Segment, from time.Time) time.Duration {
+	lateness := 0
+	for _, segment := range segments {
+		if segment.To == 0 || segment.To > from.Unix() {
+			lateness = max(lateness, segment.LatenessS)
+		}
+	}
+	return time.Duration(lateness) * time.Second
 }
 
 // AutoScan 每 autoScanInterval 一次：从扫描水位（向前重叠 autoScanOverlap）起，检查已过截止时间的周期，发现缺口就建立自动补采作业。
@@ -1328,8 +1381,6 @@ func (b *Backfiller) AutoScan(ctx context.Context, spaceID string) error {
 		if err != nil {
 			continue
 		}
-		lateness := time.Duration(segments[len(segments)-1].LatenessS) * time.Second
-		to := alignDown(spaceID, frequency, now.Add(-lateness-frequency.NominalDuration()))
 		watermark, err := b.Store.Watermark(ctx, spaceID, datasetID, frequencyName)
 		if err != nil {
 			return err
@@ -1338,6 +1389,9 @@ func (b *Backfiller) AutoScan(ctx context.Context, spaceID string) error {
 		if !watermark.IsZero() {
 			from = watermark.Add(-autoScanOverlap)
 		}
+		// 扫到“现在 - 允许迟到”向下对齐（不含）：窗口里的根都已收盘并过了允许迟到，检查不会因还没到期而跳过其中任何一根，
+		// “窗口内没有缺口就推进水位”不会越过没检查的根。实时采集失败的根在收盘加允许迟到之后的下一轮扫描就会被发现。
+		to := alignDown(spaceID, frequency, now.Add(-scanLateness(segments, from)))
 		if from.Before(to.Add(-autoScanWindow - autoScanOverlap)) {
 			// 追赶：每次只向前推进一个窗口。判断时扣掉向前重叠的部分，否则 1h 等低频数据集每到新的整点都会被误判为落后，
 			// 先扫到“整点 - 重叠”、下一轮再补到整点。
@@ -1374,6 +1428,10 @@ func (b *Backfiller) AutoScan(ctx context.Context, spaceID string) error {
 			continue
 		}
 		log.InfoContextf(ctx, "collector auto backfill job created space=%s dataset=%s job=%s chunks=%d", spaceID, key, jobID, chunks)
+		// 扫描跑在自己的协程里、可能持续几分钟：建出作业就唤醒补采循环去认领，不等下一分钟的调度节拍。
+		if b.Wake != nil {
+			b.Wake()
+		}
 	}
 	return nil
 }
