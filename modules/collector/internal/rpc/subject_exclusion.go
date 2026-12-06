@@ -2,7 +2,6 @@ package rpc
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -10,17 +9,12 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/fetchplan"
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
 	pb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
+	"github.com/mooyang-code/moox/packages/report/logsink"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
 // maxExclusionSubjects 是一次设置或移除的标的数上限。
 const maxExclusionSubjects = 1000
-
-// activityLogger 写入全局活动日志（fetchplan.ActivityLogger）。
-type activityLogger = fetchplan.ActivityLogger
-
-// SetActivityLogger 注入全局活动日志（采集名单干预写 collector.subject_change）。
-func (s *Service) SetActivityLogger(activity fetchplan.ActivityLogger) { s.activity = activity }
 
 // SetSubjectExclusions 按空间加入一批排除：下一轮对账（≤1 分钟）生成新计划，按提前量生效。
 func (s *Service) SetSubjectExclusions(ctx context.Context, req *pb.SetSubjectExclusionsReq) (*pb.SetSubjectExclusionsRsp, error) {
@@ -50,13 +44,17 @@ func (s *Service) SetSubjectExclusions(ctx context.Context, req *pb.SetSubjectEx
 		return &pb.SetSubjectExclusionsRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, err.Error())}, nil
 	}
 	market := strings.ToLower(strings.TrimSpace(req.GetMarketType()))
-	// 活动日志属性里的到期时间仍写 RFC3339 文本，空表示不过期。
+	// 事件属性里的到期时间写 RFC3339 文本，空表示不过期。
 	expiresText := ""
 	if !expires.IsZero() {
 		expiresText = expires.Format(time.RFC3339)
 	}
-	title := fmt.Sprintf("采集名单排除 %d 个标的（%s）：%s", len(subjects), marketLabel(market), reason)
-	s.logExclusion(ctx, spaceID, "set", title, map[string]any{"subject_ids": subjects, "market_type": market, "reason": reason, "operator": operator, "expires_at": expiresText}, now)
+	logsink.Event(ctx, fetchplan.EventSubjectChange,
+		fmt.Sprintf("采集名单排除 %d 个标的（%s）：%s", len(subjects), marketLabel(market), reason),
+		log.Field{Key: "space_id", Value: spaceID}, log.Field{Key: "action", Value: "exclude"},
+		log.Field{Key: "market_type", Value: market}, log.Field{Key: "count", Value: len(subjects)},
+		log.Field{Key: "reason", Value: reason}, log.Field{Key: "operator", Value: operator},
+		log.Field{Key: "expires_at", Value: expiresText})
 	exclusions, err := s.activeExclusions(ctx, spaceID)
 	if err != nil {
 		return &pb.SetSubjectExclusionsRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, err.Error())}, nil
@@ -77,9 +75,12 @@ func (s *Service) ClearSubjectExclusions(ctx context.Context, req *pb.ClearSubje
 	}
 	if removed > 0 {
 		market := strings.ToLower(strings.TrimSpace(req.GetMarketType()))
-		operator := exclusionOperator(req.GetOperator())
-		title := fmt.Sprintf("采集名单解除排除 %d 个标的（%s）", len(subjects), marketLabel(market))
-		s.logExclusion(ctx, spaceID, "clear", title, map[string]any{"subject_ids": subjects, "market_type": market, "operator": operator, "removed": removed}, time.Now().UTC())
+		logsink.Event(ctx, fetchplan.EventSubjectChange,
+			fmt.Sprintf("采集名单解除排除 %d 个标的（%s）", len(subjects), marketLabel(market)),
+			log.Field{Key: "space_id", Value: spaceID}, log.Field{Key: "action", Value: "include"},
+			log.Field{Key: "market_type", Value: market}, log.Field{Key: "count", Value: len(subjects)},
+			log.Field{Key: "operator", Value: exclusionOperator(req.GetOperator())},
+			log.Field{Key: "removed", Value: removed})
 	}
 	return &pb.ClearSubjectExclusionsRsp{RetInfo: retOK(), Removed: removed}, nil
 }
@@ -108,21 +109,6 @@ func (s *Service) activeExclusions(ctx context.Context, spaceID string) ([]*pb.S
 		result = append(result, entry)
 	}
 	return result, nil
-}
-
-// logExclusion 写活动日志 collector.subject_change；写入失败只记日志，排除已经生效。
-func (s *Service) logExclusion(ctx context.Context, spaceID, action, title string, detail map[string]any, at time.Time) {
-	if s.activity == nil {
-		return
-	}
-	raw, _ := json.Marshal(detail)
-	entry := fetchplan.ActivityEntry{
-		SpaceID: spaceID, Source: "collector", Category: "collector.subject_change", Level: "info",
-		Title: title, Detail: string(raw), DedupKey: fmt.Sprintf("collector.subject_exclusion.%s.%s.%d", spaceID, action, at.UnixNano()),
-	}
-	if err := s.activity.AppendActivityLogs(ctx, spaceID, []fetchplan.ActivityEntry{entry}); err != nil {
-		log.WarnContextf(ctx, "collector subject exclusion activity log not written space=%s action=%s: %v", spaceID, action, err)
-	}
 }
 
 func exclusionSubjects(spaceID string, raw []string) ([]string, error) {

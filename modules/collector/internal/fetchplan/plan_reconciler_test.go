@@ -92,7 +92,8 @@ func TestPlanReconcilerFullLifecycle(t *testing.T) {
 		require.NotContains(t, function.Info.Environment, "MOOX_CREATE_RESERVATION_ID")
 	}
 
-	require.Len(t, h.activity.entries, 2)
+	require.Len(t, h.events(EventSubjectChange), 1)
+	require.Len(t, h.events(EventPlanApplied), 1)
 	h.now = time.Unix(change.P, 0).Add(30 * time.Second)
 	require.NoError(t, h.reconcile(r))
 	require.Nil(t, h.open())
@@ -135,16 +136,9 @@ func TestPlanReconcilerSubjectChangeUsesTwoCopies(t *testing.T) {
 	for _, name := range h.cloudTimers() {
 		require.Len(t, h.cloudPlan(name).Datasets[0].Copies, 1, name)
 	}
-	logged := 0
-	for key := range h.activity.entries {
-		if strings.Contains(key, ".2.") {
-			logged++
-		}
-	}
-	require.Equal(t, 2, logged, "second plan writes a created and an applied entry")
-	for key := range h.activity.entries {
-		require.NotContains(t, key, ".3.", "只裁剪的计划不写活动日志")
-	}
+	// 第一份与第二份计划各写一条标的变化、一条已生效；第三份只裁剪，两条都不写。
+	require.Len(t, h.events(EventSubjectChange), 2)
+	require.Len(t, h.events(EventPlanApplied), 2)
 	require.Len(t, h.store.records, 3)
 }
 
@@ -221,31 +215,29 @@ func TestPlanReconcilerWithdrawsADatasetOnExplicitStaleRejection(t *testing.T) {
 	}
 }
 
-func TestPlanReconcilerActivityLogFailureDoesNotBlockApplied(t *testing.T) {
+// 标的变化的关键事件在登记完成后写一次，跨轮下发（中途失败重试）不会重复写；计划生效后才写已生效。
+func TestPlanReconcilerWritesSubjectChangeEventOncePerPlan(t *testing.T) {
 	h := newPlanHarness(t, 60)
-	h.activity.failures = 10
 	r := h.reconciler()
 	require.NoError(t, h.reconcile(r))
-	require.Nil(t, h.open(), "Admin 活动日志故障不得阻塞计划落库为 applied")
+	require.Nil(t, h.open())
 	require.Equal(t, store.FetchPlanApplied, h.lastRecord().Status)
-	require.Empty(t, h.activity.entries)
-	for _, name := range h.cloudTimers() {
-		require.True(t, h.timerEnabled(name), name)
-	}
+	require.Len(t, h.events(EventSubjectChange), 1)
+	require.Len(t, h.events(EventPlanApplied), 1)
 
-	// Admin 恢复后，下一次跨轮下发照常写两条日志且不重复写 start 日志。
-	h.activity.failures = 0
 	h.setSubjects(120)
 	names := h.cloudTimers()
 	recover := h.failWrites("UpdateFunctionConfiguration", names[0])
 	require.Error(t, h.reconcile(r))
 	require.NotNil(t, h.open())
-	require.Len(t, h.activity.entries, 1)
+	require.Len(t, h.events(EventSubjectChange), 2, "下发失败这一轮已写过标的变化")
+	require.Len(t, h.events(EventPlanApplied), 1, "计划还没生效")
 	recover()
 	require.NoError(t, h.reconcile(r))
 	require.Nil(t, h.open())
 	require.Equal(t, store.FetchPlanApplied, h.lastRecord().Status)
-	require.Len(t, h.activity.entries, 2)
+	require.Len(t, h.events(EventSubjectChange), 2, "重试的那一轮不重复写")
+	require.Len(t, h.events(EventPlanApplied), 2)
 }
 
 func TestPlanReconcilerRetiresFunctionsWhenSubjectsShrink(t *testing.T) {
