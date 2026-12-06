@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	secretmodel "github.com/mooyang-code/moox/modules/admin/internal/service/secret/model"
 	"github.com/mooyang-code/moox/modules/admin/internal/service/ssh/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -54,7 +53,7 @@ func TestSSHConn_MarshalJSON_ShouldHideSensitiveFields(t *testing.T) {
 	conn := &SSHConn{
 		SessionID: "s4",
 		Target: model.Target{
-			HostID: "storage", Address: "10.0.0.4", Port: 22, User: "dba", Credential: secretmodel.SSHCredential{Password: "secret"},
+			HostID: "storage", Address: "10.0.0.4", Port: 22, User: "dba", Credential: model.Credential{Password: "secret"},
 		},
 		StartTime:      start,
 		LastActiveTime: start.Add(time.Second),

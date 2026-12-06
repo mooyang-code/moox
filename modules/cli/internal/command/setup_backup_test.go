@@ -389,13 +389,11 @@ func TestSetupBackupOverwritesStalePendingImportWhenInstalled(t *testing.T) {
 	assert.Equal(t, 1, meta.NotificationChannels.Count)
 }
 
-func TestCountBackupItemsExcludesEnvironmentBoundSecrets(t *testing.T) {
+func TestCountBackupItemsCountsListedSecretsAndChannels(t *testing.T) {
 	gateway := &fakeBackupGateway{
 		listSecrets: []*adminpb.Secret{
 			{SecretId: "tencent-default", Category: "cloud", Provider: "tencent"},
 			{SecretId: "exchange-binance-production-main", Category: "exchange", Provider: "binance"},
-			{SecretId: "moox:ssh-host:control", Category: "ssh", Provider: "host"},
-			{SecretId: "eb-token-1", Category: "eventbus", Provider: "moox_eventbus"},
 		},
 		listChannels: []*monitorpb.NotificationChannel{
 			{ChannelId: "c1", ChannelType: "wecom", WebhookUrl: "https://example.com/1"},

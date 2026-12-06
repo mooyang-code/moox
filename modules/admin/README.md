@@ -26,7 +26,7 @@ go test -count=1 ./modules/admin/...
 部署了 collector 的主机另管 `scf-collector` 的私钥，规则相同。输出只有包目录、公钥、证书摘要和逐文件摘要等元数据，包中的 `bundle.json` 保存同一份清单。主密钥与 CA 始终留在持久目录。
 Admin 启动时将 `MOOX_ADMIN_ENCRYPTION_KEY_FILE` 指向同一份持久主密钥，`MOOX_ADMIN_HOST_KEY_FILE` 指向控制机的主机签名私钥（管理台以 `console` 的身份用它签名）。
 
-重跑复用 CA、主密钥和已登记的公钥，保留主机与组件启停状态；每次部署重新签发主机证书。已存在加密记录却丢失主密钥，或已经登记过签名公钥却丢失 CA 时，必须恢复原件。
+重跑复用 CA、主密钥和已登记的公钥，保留主机与组件启停状态；每次部署重新签发主机证书。库里已有加密数据（用户密钥、主机 SSH 凭据或 EventBus 令牌）却丢失主密钥，或已经登记过签名公钥却丢失 CA 时，必须恢复原件。
 数据库提交后的输出错误可直接重跑：这次生成的私钥没有送到目标机，下一次目标机上的公钥和登记的对不上，会再签发一把。失败暂存目录不会成为可安装包。
 
 后续主机部署先通过 `SyncTopology` 按 `moox.toml` 整份覆盖登记，再经 control 的可信 SSH 执行 `moox-admin-cli host-bundle --host-id <目标主机> --control-host-id <控制主机> --db-path <现有数据库> --encryption-key-file <持久主密钥> --pki-dir <持久CA目录> --output-dir <私密输出父目录> [--current-sign-public-key <公钥>] [--rotate-sign-key]`。
