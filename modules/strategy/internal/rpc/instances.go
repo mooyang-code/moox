@@ -116,7 +116,7 @@ func (s *Service) CreateStrategyInstance(ctx context.Context, req *strategypb.Cr
 			done = "已创建并启用"
 		}
 		return &strategypb.CreateStrategyInstanceRsp{
-			RetInfo:  failure(fmt.Errorf("实例 %q %s，但读不出它的状态；不要再次 create，用 moox-cli strategy instance show 查看：%w", instanceID, done, err)),
+			RetInfo:  failure(fmt.Errorf("实例 %q %s，但读不出它的状态；不要再次 create，用 moox-cli strategy instance show --space-id %s --instance-id %s 查看：%w", instanceID, done, instance.SpaceID, instanceID, err)),
 			Instance: &strategypb.StrategyInstance{InstanceId: instanceID, StrategyId: instance.StrategyID, StrategyName: def.Name, SpaceId: instance.SpaceID, FactorTasks: instance.FactorTasks},
 		}, nil
 	}

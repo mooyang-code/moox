@@ -41,6 +41,8 @@ moox-cli config set --file ./moox.secrets.toml admin.password --yes   # 不写�
 
 ## 删：`moox-cli config unset`
 
+下面的例子删掉 `[scf_plan.cloud_account]` 里已取消的两个旧键（云账号不再入库之后，旧配置里留着它们会让严格解析失败）：
+
 ```bash
 moox-cli config unset scf_plan.cloud_account.account_name scf_plan.cloud_account.app_id          # 只预览，不写回
 moox-cli config unset scf_plan.cloud_account.account_name scf_plan.cloud_account.app_id --yes    # 校验通过后写回
