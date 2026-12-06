@@ -49,7 +49,7 @@ type Runner struct {
 	MaxBars                   int
 	InitialEquity             float64
 	Now                       func() time.Time
-	// Logf 写回放日志（生产用 log.InfoContextf）：ctx 是这个回放的上下文，日志带它的追踪号。
+	// Logf 写回放日志（生产用 log.InfoContextf）：ctx 是这个回放的上下文，日志带它的链路号。
 	Logf func(ctx context.Context, format string, args ...any)
 	// FinishRetryDelay 是终态写入失败后的初始重试间隔；零值取默认值。
 	FinishRetryDelay time.Duration
@@ -93,7 +93,7 @@ func (r *Runner) Run(ctx context.Context) {
 	}
 }
 
-// drain 依次执行全部 pending 回放：一个回放是一轮，各有一个追踪号。
+// drain 依次执行全部 pending 回放：一个回放是一轮，各有一个链路号。
 func (r *Runner) drain(ctx context.Context) {
 	for ctx.Err() == nil {
 		jobCtx := tracecontext.Start(ctx, "")

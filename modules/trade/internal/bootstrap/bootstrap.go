@@ -634,7 +634,7 @@ func runSessionClose(ctx context.Context, closer *orderapp.SessionCloser, gate f
 	defer ticker.Stop()
 	for {
 		if gate == nil || gate() {
-			// 每次收盘处理是一轮，各有一个追踪号。
+			// 每次收盘处理是一轮，各有一个链路号。
 			roundCtx := tracecontext.Start(ctx, "")
 			runCtx, cancel := context.WithTimeout(roundCtx, 2*time.Minute)
 			if err := closer.Run(runCtx); err != nil && ctx.Err() == nil {

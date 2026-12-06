@@ -29,7 +29,7 @@ type LedgerPeriodCompleted struct {
 }
 
 // BuildLedgerPeriodCompletedMessage 把账本的判定结果构造成 DatasetPeriodCompleted（source=ledger）事件；
-// traceID 写进信封（封口这次请求、这一轮的追踪号，可以为空），不参与事件 ID。
+// traceID 写进信封（封口这次请求、这一轮的链路号，可以为空），不参与事件 ID。
 func BuildLedgerPeriodCompletedMessage(spaceID, traceID string, completed *LedgerPeriodCompleted) ([]byte, string, error) {
 	if completed == nil {
 		return nil, "", invalid("ledger period completion is required")
@@ -51,7 +51,7 @@ func BuildLedgerPeriodCompletedMessage(spaceID, traceID string, completed *Ledge
 }
 
 // BuildProducerPeriodCompletedMessage 把写入方报告的周期完成构造成 DatasetPeriodCompleted（source=producer）事件；
-// 明细（detail）是不透明字节，原样带入事件；traceID 写进信封（报告这次请求的追踪号，可以为空），不参与事件 ID。
+// 明细（detail）是不透明字节，原样带入事件；traceID 写进信封（报告这次请求的链路号，可以为空），不参与事件 ID。
 func BuildProducerPeriodCompletedMessage(spaceID, traceID string, marker *pb.DatasetPeriodCompletedMarker) ([]byte, string, error) {
 	if marker == nil {
 		return nil, "", invalid("dataset period marker is required")

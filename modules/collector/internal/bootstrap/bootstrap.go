@@ -458,7 +458,7 @@ func registerCollectorBackground(ctx context.Context, s *server.Server, cfg *Con
 				log.WarnContextf(ctx, "collector kline resample timer tick skipped because the previous tick is still running")
 				return nil
 			}
-			// 合成在进程上下文里异步执行：取消跟着进程，追踪号跟着这次定时触发。
+			// 合成在进程上下文里异步执行：取消跟着进程，链路号跟着这次定时触发。
 			traceID := tracecontext.FromContext(ctx)
 			process.launch(func() {
 				defer resampleTickRunning.Store(false)

@@ -88,7 +88,7 @@ func ResultItems(items []engine.Item) []store.ResultItem {
 }
 
 // MarshalTargetEvent 构造发给 Trade 的目标权重事件；sessionStartedAt 是结果所属会话的开始时刻（毫秒），
-// shadow 为真表示预热中的影子目标。每个目标带自己的市场。信封带 ctx 里这次处理的追踪号。
+// shadow 为真表示预热中的影子目标。每个目标带自己的市场。信封带 ctx 里这次处理的链路号。
 func MarshalTargetEvent(ctx context.Context, instance store.Instance, result store.Result, sessionStartedAt int64, targets []TargetJSON, shadow bool) ([]byte, error) {
 	if instance.LogicalAccountID == nil {
 		return nil, fmt.Errorf("观察实例没有组合账户，不能构造目标事件")

@@ -44,7 +44,7 @@ func TestNoticePublisherMergesNoticesIntoOneEventPerGroup(t *testing.T) {
 		value := decodePayload(t, registry, message)
 		byJob[value.GetJobId()] = value
 		require.Equal(t, value.GetDatasetId(), message.GetSubjectId())
-		require.Equal(t, "seal-round-1", message.GetTraceId(), "outbox 里存的是封存这一轮的追踪号")
+		require.Equal(t, "seal-round-1", message.GetTraceId(), "outbox 里存的是封存这一轮的链路号")
 	}
 	merged := byJob["job-1"]
 	require.Equal(t, []string{"BTC", "ETH"}, merged.GetSubjectIds())

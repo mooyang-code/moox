@@ -91,7 +91,7 @@ func Open(cfg Config) (*App, error) {
 }
 
 // maintain 做一次每小时检查，并记下此后是否拒收（拒收状态只在检查时变化）。检查不在写入路径上，出错可以写日志。
-// 每次检查是一轮，ctx 带这一轮的追踪号。
+// 每次检查是一轮，ctx 带这一轮的链路号。
 func (a *App) maintain(ctx context.Context) {
 	if err := a.Store.Maintain(); err != nil {
 		log.WarnContextf(ctx, "日志存储每小时检查出错（下一次检查时重试）：%v", err)

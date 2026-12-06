@@ -57,7 +57,7 @@ func (w *PeriodicWorker) WakeOnce(key string) {
 
 var errPeriodicWorkerConfig = errors.New("trade runtime: PeriodicWorker is not configured")
 
-// Run 启动时先运行一次，之后每个间隔和每次唤醒各运行一次，直到 ctx 结束。每次运行是一轮，各有一个追踪号。
+// Run 启动时先运行一次，之后每个间隔和每次唤醒各运行一次，直到 ctx 结束。每次运行是一轮，各有一个链路号。
 func (w *PeriodicWorker) Run(ctx context.Context) error {
 	if w == nil || w.Task == nil {
 		return errPeriodicWorkerConfig

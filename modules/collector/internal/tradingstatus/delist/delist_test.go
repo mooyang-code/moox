@@ -190,7 +190,7 @@ func TestRegisterPublishesEachNoticeOnlyOnce(t *testing.T) {
 	require.Equal(t, events.SystemSpaceID, message.GetSpaceId())
 	require.Equal(t, "binance:spot:FOOUSDT", message.GetSubjectId())
 	require.Equal(t, eventID, message.GetEventId())
-	require.Equal(t, "detect-round-1", message.GetTraceId(), "outbox 里存的是登记时这一轮的追踪号")
+	require.Equal(t, "detect-round-1", message.GetTraceId(), "outbox 里存的是登记时这一轮的链路号")
 	event, err := registry.ValidateMessage(message)
 	require.NoError(t, err)
 	require.Equal(t, events.InstrumentDelistScheduled.Name(), event.Name())
@@ -199,7 +199,7 @@ func TestRegisterPublishesEachNoticeOnlyOnce(t *testing.T) {
 	require.Equal(t, events.DelistScopeAll, payload.GetScope())
 	require.Equal(t, notice.DelistAt, time.UnixMilli(payload.GetDelistAt()).UTC())
 
-	// 同一条（来源换了也一样）再次被报告：只更新最后报告时间，不再发布；换了一轮、追踪号不同也一样。
+	// 同一条（来源换了也一样）再次被报告：只更新最后报告时间，不再发布；换了一轮、链路号不同也一样。
 	again := notice
 	again.Source = events.DelistSourceManual
 	created, _, err = registrar.Register(tracecontext.Start(ctx, "detect-round-2"), again)

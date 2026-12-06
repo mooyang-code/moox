@@ -86,7 +86,7 @@ func (m *moduleCheck) Reason() string {
 	return m.reason
 }
 
-// runModuleCheck 启动后先快速检查（见 refreshUntilReady），之后按常规周期刷新，直到 ctx 结束。每次检查是一轮，各有一个追踪号。
+// runModuleCheck 启动后先快速检查（见 refreshUntilReady），之后按常规周期刷新，直到 ctx 结束。每次检查是一轮，各有一个链路号。
 func runModuleCheck(ctx context.Context, check *moduleCheck) {
 	check.Refresh(tracecontext.Start(ctx, ""))
 	refreshUntilReady(ctx, check, lifecycleStartupRefreshEvery, lifecycleStartupWindow)
