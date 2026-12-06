@@ -50,7 +50,7 @@ func runBootstrapCommand(args []string, stdout, stderr io.Writer) error {
 	var opts bootstrapOptions
 	fs.StringVar(&opts.topologyFile, "topology-file", "", "normalized 0600 topology JSON from moox-cli")
 	fs.StringVar(&opts.dbPath, "db-path", defaultInitDBPath, "Admin SQLite database")
-	fs.StringVar(&opts.masterFile, "encryption-key-file", "", "persistent 0600 Admin encryption key; generated only for an empty secret table")
+	fs.StringVar(&opts.masterFile, "encryption-key-file", "", "持久的 0600 Admin 主密钥文件；只在库里还没有任何加密数据时生成")
 	fs.StringVar(&opts.pkiDir, "pki-dir", "", "persistent 0700 control CA directory")
 	fs.StringVar(&opts.outputDir, "output-dir", "", "0700 parent directory for a complete new bootstrap bundle")
 	fs.StringVar(&opts.operatorPublicKey, "operator-public-key", "", "操作电脑的 moox-cli 公钥（base64）；还没登记时写入")
@@ -153,13 +153,18 @@ func bootstrapAdmin(ctx context.Context, opts bootstrapOptions, topology *pb.Syn
 	}
 	material := hostBundleMaterial{host: controlBundle, control: controlBundle}
 	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// 改写拓扑之前先看库里有没有用主密钥加密过的数据：主密钥文件丢了时据此拒绝生成新的。
+		sealed, err := hasSealedData(tx)
+		if err != nil {
+			return err
+		}
 		// 主机的 SSH 凭据加密要用主密钥：同步校验通过、要写凭据时才取得（没有则创建），拓扑非法时不会创建它。
 		var master string
 		masterKey := func() (string, error) {
 			if master != "" {
 				return master, nil
 			}
-			value, err := bootstrapMaster(tx, masterRoot, filepath.Base(opts.masterFile))
+			value, err := bootstrapMaster(masterRoot, filepath.Base(opts.masterFile), sealed)
 			master = value
 			return value, err
 		}
@@ -221,7 +226,29 @@ func bootstrapAdmin(ctx context.Context, opts bootstrapOptions, topology *pb.Syn
 	return writeJSON(stdout, result)
 }
 
-func bootstrapMaster(tx *gorm.DB, root *os.Root, name string) (string, error) {
+// errMasterKeyLost 主密钥文件不见了，库里却有用它加密的数据：不能换一把新密钥，那些数据会再也解不开。
+var errMasterKeyLost = errors.New("Admin 主密钥文件不存在，但库里已有用它加密的数据（用户秘钥、主机 SSH 凭据或 EventBus 令牌）；请先恢复原来的主密钥文件")
+
+// hasSealedData 报告库里是否已有用主密钥加密的数据：用户秘钥、主机 SSH 凭据或 EventBus 令牌。
+func hasSealedData(tx *gorm.DB) (bool, error) {
+	for _, query := range []*gorm.DB{
+		tx.Table("t_secrets"),
+		tx.Table("t_hosts").Where("c_ssh_credential <> ''"),
+		tx.Table("t_eventbus_tokens"),
+	} {
+		var count int64
+		if err := query.Count(&count).Error; err != nil {
+			return false, err
+		}
+		if count > 0 {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// bootstrapMaster 读出主密钥；文件不存在且库里没有加密数据（sealed 为假）时生成一把新的。
+func bootstrapMaster(root *os.Root, name string, sealed bool) (string, error) {
 	master, err := privatefiles.ReadAt(root, name, 8192)
 	if err == nil {
 		value := strings.TrimSpace(string(master))
@@ -233,12 +260,8 @@ func bootstrapMaster(tx *gorm.DB, root *os.Root, name string) (string, error) {
 	if !os.IsNotExist(err) {
 		return "", err
 	}
-	var count int64
-	if err := tx.Table("t_secrets").Count(&count).Error; err != nil {
-		return "", err
-	}
-	if count != 0 {
-		return "", errors.New("Admin encryption key is missing but encrypted secrets exist; restore the original key")
+	if sealed {
+		return "", errMasterKeyLost
 	}
 	value, err := security.RandomHex(32)
 	if err != nil {

@@ -2,9 +2,13 @@ package gatewayclient
 
 import (
 	"context"
+	"crypto/tls"
+	"io"
 	"net"
 	"net/http"
+	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -285,23 +289,125 @@ func TestCallFailureObserverSeesEveryFailedAttempt(t *testing.T) {
 	require.Len(t, seen, 2, "取消观察者之后不再回调")
 }
 
+// acceptingListener 接受连接并保持打开直到测试结束：明文空闲连接取用前会做存活探测，
+// 服务端连接若被 GC 关掉，连接池会改为新建连接，计数断言就不稳定了。
 func acceptingListener(t *testing.T) (string, *atomic.Int64) {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = listener.Close() })
 	var accepted atomic.Int64
+	var mu sync.Mutex
+	var held []net.Conn
+	t.Cleanup(func() {
+		_ = listener.Close()
+		mu.Lock()
+		defer mu.Unlock()
+		for _, conn := range held {
+			_ = conn.Close()
+		}
+	})
 	go func() {
 		for {
 			conn, err := listener.Accept()
 			if err != nil {
 				return
 			}
+			mu.Lock()
+			held = append(held, conn)
+			mu.Unlock()
 			accepted.Add(1)
-			_ = conn
 		}
 	}()
 	return listener.Addr().String(), &accepted
+}
+
+// 服务端空闲回收或重启后，明文空闲连接已经死了：连接池取用前的存活探测要发现它并新建连接，
+// 不能把请求发到死连接上（读响应时只会得到 EOF，即 tRPC 171）。
+func TestPlainPoolDropsPeerClosedIdleConnection(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+	accepted := make(chan net.Conn, 8)
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			accepted <- conn
+		}
+	}()
+	t.Cleanup(func() {
+		for {
+			select {
+			case conn := <-accepted:
+				_ = conn.Close()
+			default:
+				return
+			}
+		}
+	})
+	address := listener.Addr().String()
+	pool := newRPCPool(tunedPoolSettings(PoolConfig{}))
+	t.Cleanup(func() { _ = pool.Close() })
+
+	first := getAs(t, pool, address, 0)
+	firstLocal := first.LocalAddr().String()
+	require.NoError(t, first.Close(), "放回连接池")
+	server := <-accepted
+	require.NoError(t, server.Close(), "服务端主动关掉这条空闲连接")
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		next := getAs(t, pool, address, 0)
+		reused := next.LocalAddr().String() == firstLocal
+		require.NoError(t, next.Close())
+		if !reused {
+			return
+		}
+		// 对端的 FIN 可能还没到达本端套接字，等一下再取；超时说明连接池没能识别死连接。
+		require.False(t, time.Now().After(deadline), "连接池复用了已被服务端关闭的空闲连接")
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// 只有明文连接透出原始套接字；TLS 连接不能透出（直接读套接字会吞掉 TLS 记录），也不能报错（否则 TLS 连接再也不能复用，
+// 复用由 TestRealTRPCTLSRejectsWrongCAAndHostAfterSuccessfulCall 的 accepted == 1 断言覆盖）。
+func TestDialExposesSyscallConnOnlyForPlaintext(t *testing.T) {
+	address, _ := acceptingListener(t)
+	pool := newRPCPool()
+	t.Cleanup(func() { _ = pool.Close() })
+	plain, err := pool.dial(&connpool.DialOptions{Network: "tcp", Address: address, Timeout: time.Second})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = plain.Close() })
+	_, ok := plain.(syscall.Conn)
+	require.True(t, ok, "明文连接要透出原始套接字，供连接池探测对端关闭")
+
+	ca, cert, key := testCertificates(t)
+	pair, err := tls.LoadX509KeyPair(cert, key)
+	require.NoError(t, err)
+	secureListener, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS12})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = secureListener.Close() })
+	go func() {
+		for {
+			conn, err := secureListener.Accept()
+			if err != nil {
+				return
+			}
+			// 完成握手后保持打开，直到客户端关闭。
+			go func() { _, _ = io.Copy(io.Discard, conn); _ = conn.Close() }()
+		}
+	}()
+	secure, err := pool.dial(&connpool.DialOptions{Network: "tcp", Address: secureListener.Addr().String(), Timeout: time.Second, CACertFile: ca, TLSServerName: "storage"})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = secure.Close() })
+	_, ok = secure.(syscall.Conn)
+	require.False(t, ok, "TLS 连接不能透出原始套接字")
+	pool.mu.Lock()
+	tracked := len(pool.conns)
+	pool.mu.Unlock()
+	require.Equal(t, 2, tracked, "两种连接都登记在连接池里，Close 时一并关闭")
 }
 
 func getAs(t *testing.T, pool *rpcPool, address string, attempt int) net.Conn {

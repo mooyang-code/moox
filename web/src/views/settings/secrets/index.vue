@@ -222,8 +222,7 @@
         @close="resetExport"
       >
         <a-alert type="warning" class="transfer-alert">
-          迁移包包含全部密钥的明文（系统密钥除外），用下面的口令加密；在新环境“导入”时需要同一口令。
-          口令丢失无法找回，迁移包和口令请分开保管。
+          迁移包包含全部密钥的明文，用下面的口令加密；在新环境“导入”时需要同一口令。 口令丢失无法找回，迁移包和口令请分开保管。
         </a-alert>
         <a-form :model="exportForm" auto-label-width>
           <a-form-item field="passphrase" label="导出口令" required :help="`至少 ${MIN_PASSPHRASE_LENGTH} 个字符`">
@@ -301,6 +300,7 @@ import { canTestConnection, isReadonlySecret } from "@/components/trade-inspecti
 import { defaultPagination } from "@/views/data/shared/metadata-utils";
 import { formatInstant } from "@/utils/time-zone";
 import { buildExchangeExtra, exchangeEnvironmentDisplay, parseExchangeExtra, type ExchangeExtraState } from "./exchange-extra";
+import { extraConfigError } from "./extra-config";
 import { secretDeleteText, secretToggleText } from "./secret-actions";
 import { MIN_PASSPHRASE_LENGTH, exportFileName, importSummary, passphraseError, saveTextFile } from "./secret-transfer";
 
@@ -318,12 +318,10 @@ const filters = reactive({
   status: ""
 });
 
+// 这里只有用户录入的密钥；主机 SSH 凭据随主机登记保存，EventBus 令牌由部署工具管理，都不在本页。
 const categoryOptions = [
   { label: "交易所", value: "exchange" },
   { label: "云账号", value: "cloud" },
-  { label: "SSH 凭证", value: "ssh" },
-  { label: "数据库", value: "database" },
-  { label: "系统令牌", value: "jwt" },
   { label: "其他", value: "other" }
 ];
 
@@ -335,9 +333,6 @@ function categoryColor(value: string) {
   const map: Record<string, string> = {
     exchange: "orange",
     cloud: "blue",
-    ssh: "cyan",
-    database: "purple",
-    jwt: "red",
     other: "gray"
   };
   return map[value] || "gray";
@@ -491,17 +486,17 @@ async function submit(): Promise<boolean> {
       hasPassphrase: exchangeExtra.hasPassphrase,
       other: exchangeExtra.other
     });
-  } else if (extraConfig) {
-    // 非交易所类别沿用 JSON 文本校验
-    try {
-      JSON.parse(extraConfig);
-    } catch {
-      Message.warning("额外配置不是有效的 JSON 格式");
+  } else {
+    // 非交易所类别：额外配置留空或是 JSON 对象
+    const problem = extraConfigError(extraConfig);
+    if (problem) {
+      Message.warning(problem);
       return false;
     }
   }
   try {
     if (editing.value) {
+      // 整体更新：除密钥值外各字段都按表单写入，描述、标识清空即清空；密钥值留空表示不修改。
       await updateSecret({
         secret_id: form.secret_id,
         name: form.name,

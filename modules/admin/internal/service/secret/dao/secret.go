@@ -20,15 +20,12 @@ var ErrSecretNotFound = errors.New("secret not found or already deleted")
 // ErrMaskedValue 秘钥值包含脱敏字符，拒绝加密。
 var ErrMaskedValue = errors.New("secret_value is a masked value, refusing to encrypt")
 
-// ErrSystemSecret 系统秘钥不允许通过通用 SecretDAO 读写。
-var ErrSystemSecret = errors.New("system secret is managed by its owning service")
-
 // ErrMissingEncryptionKey 未提供主密钥。
 var ErrMissingEncryptionKey = errors.New("admin encryption key is not configured")
 
-// EncryptSecretFields 是 t_secrets 全部写入口统一的 AES-GCM 加密函数：
+// encryptSecretFields 是 t_secrets 写入时统一的 AES-GCM 加密函数：
 // 同时加密 c_secret_value 与 c_extra_config，拒绝脱敏占位串落库。
-func EncryptSecretFields(secret *model.Secret, encryptionKey string) error {
+func encryptSecretFields(secret *model.Secret, encryptionKey string) error {
 	if secret == nil {
 		return errors.New("secret is nil")
 	}
@@ -57,9 +54,9 @@ func EncryptSecretFields(secret *model.Secret, encryptionKey string) error {
 	return nil
 }
 
-// DecryptSecretFields 是 t_secrets 全部读入口统一的 AES-GCM 解密函数：
+// decryptSecretFields 是 t_secrets 读出时统一的 AES-GCM 解密函数：
 // 同时解密 c_secret_value 与 c_extra_config。
-func DecryptSecretFields(secret *model.Secret, encryptionKey string) error {
+func decryptSecretFields(secret *model.Secret, encryptionKey string) error {
 	if secret == nil {
 		return errors.New("secret is nil")
 	}
@@ -83,7 +80,7 @@ func DecryptSecretFields(secret *model.Secret, encryptionKey string) error {
 	return nil
 }
 
-// SecretDAO 秘钥数据访问层（物理硬删除，显式传入主密钥）。
+// SecretDAO 用户密钥数据访问层（物理硬删除，显式传入主密钥）。
 type SecretDAO struct {
 	db            *gorm.DB
 	encryptionKey string
@@ -99,11 +96,8 @@ func (d *SecretDAO) Create(ctx context.Context, secret *model.Secret) error {
 	if secret == nil {
 		return errors.New("secret is nil")
 	}
-	if isSystemSecret(secret) {
-		return ErrSystemSecret
-	}
 	record := *secret
-	if err := EncryptSecretFields(&record, d.encryptionKey); err != nil {
+	if err := encryptSecretFields(&record, d.encryptionKey); err != nil {
 		return err
 	}
 	now := time.Now().UnixMilli()
@@ -123,15 +117,12 @@ func (d *SecretDAO) Update(ctx context.Context, secret *model.Secret) error {
 	if secret == nil {
 		return errors.New("secret is nil")
 	}
-	if isSystemSecret(secret) {
-		return ErrSystemSecret
-	}
 	record := *secret
-	if err := EncryptSecretFields(&record, d.encryptionKey); err != nil {
+	if err := encryptSecretFields(&record, d.encryptionKey); err != nil {
 		return err
 	}
 	record.ModifyTime = time.Now().UnixMilli()
-	result := d.db.WithContext(ctx).Scopes(userSecrets).Model(&record).Where("c_secret_id = ?", record.SecretID).
+	result := d.db.WithContext(ctx).Model(&record).Where("c_secret_id = ?", record.SecretID).
 		Select("*").Omit("c_id", "c_ctime", "c_secret_id").Updates(&record)
 	if result.Error != nil {
 		return result.Error
@@ -145,7 +136,7 @@ func (d *SecretDAO) Update(ctx context.Context, secret *model.Secret) error {
 
 // Delete 物理硬删除秘钥。
 func (d *SecretDAO) Delete(ctx context.Context, secretID string) error {
-	result := d.db.WithContext(ctx).Scopes(userSecrets).Where("c_secret_id = ?", secretID).Delete(&model.Secret{})
+	result := d.db.WithContext(ctx).Where("c_secret_id = ?", secretID).Delete(&model.Secret{})
 	if result.Error != nil {
 		return result.Error
 	}
@@ -158,11 +149,11 @@ func (d *SecretDAO) Delete(ctx context.Context, secretID string) error {
 // FindByID 根据唯一标识查询。
 func (d *SecretDAO) FindByID(ctx context.Context, secretID string) (*model.Secret, error) {
 	var secret model.Secret
-	err := d.db.WithContext(ctx).Scopes(userSecrets).Where("c_secret_id = ?", secretID).First(&secret).Error
+	err := d.db.WithContext(ctx).Where("c_secret_id = ?", secretID).First(&secret).Error
 	if err != nil {
 		return nil, err
 	}
-	if err := DecryptSecretFields(&secret, d.encryptionKey); err != nil {
+	if err := decryptSecretFields(&secret, d.encryptionKey); err != nil {
 		return nil, err
 	}
 	return &secret, nil
@@ -173,7 +164,7 @@ func (d *SecretDAO) List(ctx context.Context, offset, limit int, filters *Secret
 	var secrets []model.Secret
 	var total int64
 
-	db := d.db.WithContext(ctx).Scopes(userSecrets).Model(&model.Secret{})
+	db := d.db.WithContext(ctx).Model(&model.Secret{})
 	db = d.applyFilters(db, filters)
 
 	if err := db.Count(&total).Error; err != nil {
@@ -185,7 +176,7 @@ func (d *SecretDAO) List(ctx context.Context, offset, limit int, filters *Secret
 	}
 
 	for i := range secrets {
-		if err := DecryptSecretFields(&secrets[i], d.encryptionKey); err != nil {
+		if err := decryptSecretFields(&secrets[i], d.encryptionKey); err != nil {
 			log.ErrorContextf(ctx, "[Secret DAO] 解密秘钥 %s 的敏感字段失败: %v", secrets[i].SecretID, err)
 			return nil, 0, fmt.Errorf("解密秘钥 %s 失败: %w", secrets[i].SecretID, err)
 		}
@@ -222,7 +213,7 @@ func (d *SecretDAO) applyFilters(db *gorm.DB, f *SecretFilters) *gorm.DB {
 
 // UpdateStatus 更新秘钥状态。
 func (d *SecretDAO) UpdateStatus(ctx context.Context, secretID, status string) error {
-	result := d.db.WithContext(ctx).Scopes(userSecrets).Model(&model.Secret{}).
+	result := d.db.WithContext(ctx).Model(&model.Secret{}).
 		Where("c_secret_id = ?", secretID).
 		Updates(map[string]any{"c_status": status, "c_mtime": time.Now().UnixMilli()})
 	if result.Error != nil {
@@ -237,12 +228,4 @@ func (d *SecretDAO) UpdateStatus(ctx context.Context, secretID, status string) e
 // GenerateSecretID 生成秘钥唯一标识。
 func GenerateSecretID() string {
 	return uuid.New().String()
-}
-
-func isSystemSecret(secret *model.Secret) bool {
-	return secret != nil && secret.IsSystem()
-}
-
-func userSecrets(db *gorm.DB) *gorm.DB {
-	return db.Where("substr(c_secret_id, 1, ?) <> ?", len(model.SSHHostIDPrefix), model.SSHHostIDPrefix)
 }

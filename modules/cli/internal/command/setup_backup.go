@@ -78,7 +78,7 @@ func newSetupBackupCommand(deps setupDeps) *cobra.Command {
 	var verify bool
 	cmd := &cobra.Command{
 		Use:   "backup",
-		Short: "把全部非系统密钥与告警渠道加密备份到 moox.toml 同目录的 moox.backup",
+		Short: "把全部密钥与告警渠道加密备份到 moox.toml 同目录的 moox.backup",
 		Long: "调用 SecretMgr.ExportSecrets 与 MonitorMgr.ExportNotificationChannels，用本机钥匙串密钥在进程内派生口令与加密密钥，" +
 			"把加密迁移包与加密后的告警渠道合并原子写入 moox.toml 同目录的 moox.backup（权限 0600）。" +
 			"若本机已有带“卸载后待导入”标记的备份文件，仅在控制机仍处于已装好状态（该标记已过期）时直接重新导出并覆盖，否则拒绝覆盖以防半成品状态覆写完好备份。" +
@@ -177,7 +177,7 @@ func pendingImportError(backupPath string, meta *setupbackup.File) error {
 		setupbackup.ErrPendingImport, backupPath, meta.Secrets.Count, meta.NotificationChannels.Count)
 }
 
-// exportBackupToFile 经已打开的操作员网关导出全部非系统密钥与告警渠道，原子落盘为不带待导入标记的备份文件。
+// exportBackupToFile 经已打开的操作员网关导出全部密钥与告警渠道，原子落盘为不带待导入标记的备份文件。
 // overwritePending 为 false 时若本机备份已带待导入标记则拒绝覆盖；为 true 时允许覆盖（仅用于系统仍处于已装好状态时覆盖过期的待导入备份）。
 func exportBackupToFile(ctx context.Context, gateway gatewayclient.Invoker, backupPath string, overwritePending bool) (setupBackupOutput, error) {
 	if !overwritePending {
@@ -231,7 +231,8 @@ func exportBackupToFile(ctx context.Context, gateway gatewayclient.Invoker, back
 	}, nil
 }
 
-// defaultSetupPreviewBackup 只读查询当前线上非系统密钥与告警渠道条数，供卸载与全部覆盖预览展示。
+// defaultSetupPreviewBackup 只读查询当前线上的密钥与告警渠道条数，供卸载与全部覆盖预览展示。
+// 密钥接口只列用户密钥（主机 SSH 凭据与 EventBus 令牌不在其中），条数与导出的迁移包一致。
 // 不派生口令、不传输明文或密文迁移包。
 func defaultSetupPreviewBackup(ctx context.Context, file string, snapshot *setupSnapshot) (int, int, error) {
 	if snapshot == nil || snapshot.Manifest == nil {
@@ -255,9 +256,6 @@ func countBackupItems(ctx context.Context, gateway gatewayclient.Invoker) (int, 
 			return 0, 0, err
 		}
 		for _, item := range rsp.GetSecrets() {
-			if isEnvironmentBoundSecret(item) {
-				continue
-			}
 			seen[item.GetSecretId()] = struct{}{}
 		}
 		if !rsp.GetPageResult().GetHasMore() || len(rsp.GetSecrets()) == 0 {
@@ -269,17 +267,6 @@ func countBackupItems(ctx context.Context, gateway gatewayclient.Invoker) (int, 
 		return 0, 0, err
 	}
 	return len(seen), len(channelRsp.GetChannels()), nil
-}
-
-// isEnvironmentBoundSecret 与 Admin 侧 Secret.EnvironmentBound 口径一致：排除主机 SSH 凭据与 EventBus 内部凭据。
-func isEnvironmentBoundSecret(secret *adminpb.Secret) bool {
-	if secret == nil {
-		return true
-	}
-	if strings.HasPrefix(secret.GetSecretId(), "moox:ssh-host:") {
-		return true
-	}
-	return secret.GetCategory() == "eventbus" && secret.GetProvider() == "moox_eventbus"
 }
 
 func defaultSetupBackupBeforeWipe(ctx context.Context, file string, snapshot *setupSnapshot, backupPath string, overwritePending bool) (setupBackupOutput, error) {
@@ -377,7 +364,7 @@ func openBackupForImport(backupPath string) (*setupbackup.Opened, *setupbackup.C
 	return opened, creds, nil
 }
 
-// importBackupSecrets 解开待导入的备份文件，仅按覆盖导入全部非系统密钥（保留原密钥 ID），不清除待导入标记。
+// importBackupSecrets 解开待导入的备份文件，仅按覆盖导入全部密钥（保留原密钥 ID），不清除待导入标记。
 func importBackupSecrets(ctx context.Context, gateway gatewayclient.Invoker, backupPath string) (*setupRestoreBackupSummary, error) {
 	opened, creds, err := openBackupForImport(backupPath)
 	if err != nil {

@@ -248,7 +248,7 @@ func newSetupInstallCommand(deps setupDeps) *cobra.Command {
 2. 没装完（incomplete）：预检并排列出 --keep（保留数据接着装完）与 --wipe <摘要>（全部覆盖重装），并附带数据格式比对结果；带 --yes 时必须明确二选一。
 3. 已装好（installed）：预检并排列出 --keep（保留数据更新二进制与配置，不重新初始化、不重新启用手工停掉的任务，不要求 --space-id）与 --wipe <摘要>（全部覆盖重装）；带 --yes 时必须明确二选一。
 数据格式有变化或未知时，--keep 会被拒绝并列出不兼容的组件。
---wipe 会先自动备份全部非系统密钥与告警渠道（moox.backup，交易账户不纳入），再清空全部主机的部署根（含归档文件 archive/，它是唯一可能补不回来的数据），然后全新安装：控制机 Admin 就绪后立即自动覆盖导入密钥，全部组件就绪后、完整初始化之前再导入告警渠道并清除待导入标记。备份失败会停下不清，除非明确带 --no-backup。
+--wipe 会先自动备份全部密钥与告警渠道（moox.backup，交易账户不纳入），再清空全部主机的部署根（含归档文件 archive/，它是唯一可能补不回来的数据），然后全新安装：控制机 Admin 就绪后立即自动覆盖导入密钥，全部组件就绪后、完整初始化之前再导入告警渠道并清除待导入标记。备份失败会停下不清，除非明确带 --no-backup。
 配置模板、云函数代码包、元数据种子、默认因子任务和默认策略都从 --source-dir（默认当前目录）取；进度逐行输出到标准错误。`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -436,7 +436,7 @@ func previewSetupInstall(
 		stateDesc = "已完成安装（已装好）"
 	}
 	note := fmt.Sprintf("目标机已装过（%s），带 --yes 执行时必须明确二选一：--keep（保留数据）或 --wipe <摘要>（全部覆盖），没有默认值。"+
-		"选择 --wipe 时归档文件（archive/）会随部署根一起清掉，它是唯一可能补不回来的数据；非系统密钥与告警渠道会在清空前自动备份、重装后自动导入，交易账户与组合账户不纳入备份", stateDesc)
+		"选择 --wipe 时归档文件（archive/）会随部署根一起清掉，它是唯一可能补不回来的数据；全部密钥与告警渠道会在清空前自动备份、重装后自动导入，交易账户与组合账户不纳入备份", stateDesc)
 	if wipeScanErr == nil {
 		if tradeNote := wipeTradeNote(snapshot.Manifest, wipePlan); tradeNote != "" {
 			note += "。" + tradeNote
@@ -534,7 +534,7 @@ func buildWipeOptionPreview(
 		spaceArg = "<空间>"
 	}
 	note := "全部覆盖会清空全部主机的部署根（含归档文件 archive/，它是唯一可能补不回来的数据；数据全部删除，不分模块）。" +
-		"清空前自动备份全部非系统密钥与告警渠道，重装控制机 Admin 就绪后先覆盖导入密钥、全部组件就绪后再导入告警渠道；交易账户与组合账户不纳入备份"
+		"清空前自动备份全部密钥与告警渠道，重装控制机 Admin 就绪后先覆盖导入密钥、全部组件就绪后再导入告警渠道；交易账户与组合账户不纳入备份"
 	if spaceID == "" {
 		note += "。执行 --wipe 时必须带 --space-id <空间>"
 	}

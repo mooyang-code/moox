@@ -88,7 +88,7 @@ https://github.com/user-attachments/assets/15d26aac-b36c-480d-bb44-db1a1dadb400
 
 ### 升级与卸载
 
-- **升级**：下载新版本产物包与 CLI，将原有 `moox.toml`、`moox.secrets.toml` 放入新版本目录，运行 `moox-cli setup install` 预检。数据格式兼容时执行 `setup install --keep --yes` 保留数据更新（`setup deploy` 仅重启有变更的组件并等待就绪）；数据格式变更时预检拒绝保留更新，须执行 `setup install --wipe <摘要> --yes`，先自动加密备份非系统密钥与告警渠道，再清空重装并导入备份。`--keep` 更新不会写入新版本新增的业务空间、数据集、内置采集任务与云函数代码包，需要时再运行 `setup init`（详见 [部署与运维](docs/部署与运维.md) 与 [安装与初始化](skills/moox/references/install.md)）。
+- **升级**：下载新版本产物包与 CLI，将原有 `moox.toml`、`moox.secrets.toml` 放入新版本目录，运行 `moox-cli setup install` 预检。数据格式兼容时执行 `setup install --keep --yes` 保留数据更新（`setup deploy` 仅重启有变更的组件并等待就绪）；数据格式变更时预检拒绝保留更新，须执行 `setup install --wipe <摘要> --yes`，先自动加密备份全部密钥与告警渠道，再清空重装并导入备份。`--keep` 更新不会写入新版本新增的业务空间、数据集、内置采集任务与云函数代码包，需要时再运行 `setup init`（详见 [部署与运维](docs/部署与运维.md) 与 [安装与初始化](skills/moox/references/install.md)）。
 - **卸载**：执行 `moox-cli setup wipe`（默认仅预览，确认后执行且不可恢复），自动加密备份密钥与告警渠道后清空 `moox.toml` 所列主机上的全部 MooX 服务与数据；加 `--clean-functions` 同步删除云上采集函数。操作本机上的配置、证书与 SSH 密钥清理步骤见 [安装与初始化](skills/moox/references/install.md)。
 
 ---
