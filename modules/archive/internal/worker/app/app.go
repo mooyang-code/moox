@@ -334,9 +334,10 @@ func (a *App) heartbeatOnce(ctx context.Context, includeTasks bool) map[string]s
 	callCtx, cancel := context.WithTimeout(ctx, rpcTimeout)
 	defer cancel()
 	rsp, err := a.opts.Manager.Heartbeat(callCtx, &archivepb.ArchiveWorkerHeartbeatReq{
-		WorkerId: cfg.Worker.WorkerID, Version: a.opts.Version, RootDir: cfg.Worker.RootDir,
+		WorkerId: cfg.Worker.WorkerID, HostId: cfg.GatewayClient.HostID, Version: a.opts.Version, RootDir: cfg.Worker.RootDir,
 		DiskTotalBytes: total, DiskFreeBytes: free, DiskUsedBytes: used, MinFreeBytes: uint64(cfg.Worker.MinFreeBytes),
-		StagingBytes: uint64(a.opts.Staging.FileBytes()), Maintaining: maintaining, PacingJson: string(pacingJSON), RunningRunIds: a.runningIDs(),
+		StagingBytes: uint64(a.opts.Staging.FileBytes()), Maintaining: maintaining, ClaimPaused: nowInsufficient,
+		PacingJson: string(pacingJSON), RunningRunIds: a.runningIDs(),
 		ObjectStore: a.objectStoreInfo(), IncludeTasks: includeTasks, JustStarted: justStarted,
 	})
 	a.mu.Lock()

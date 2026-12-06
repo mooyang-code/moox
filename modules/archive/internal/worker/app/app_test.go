@@ -327,6 +327,7 @@ func (h *harness) canPull(ctx context.Context) bool {
 func TestHeartbeatReportsStateAndAppliesTheManagersInstructions(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
+	h.cfg.GatewayClient.HostID = "factor"
 	cancelled := false
 	h.app.mu.Lock()
 	h.app.running["r1"] = &activeRun{assignment: assignment("r1", nil), cancel: func() { cancelled = true }}
@@ -335,9 +336,9 @@ func TestHeartbeatReportsStateAndAppliesTheManagersInstructions(t *testing.T) {
 		Tasks: []*archivepb.TaskRef{{SpaceId: "crypto", DatasetId: "ds_1m", TaskId: "7"}}}
 	tasks := h.app.heartbeatOnce(ctx, true)
 	req := h.mgr.heartbeats[0]
-	if req.GetWorkerId() != "w1" || req.GetVersion() != "test" || req.GetRootDir() != h.root || req.GetDiskTotalBytes() != 200<<30 ||
+	if req.GetWorkerId() != "w1" || req.GetHostId() != "factor" || req.GetVersion() != "test" || req.GetRootDir() != h.root || req.GetDiskTotalBytes() != 200<<30 ||
 		req.GetDiskFreeBytes() != 100<<30 || req.GetDiskUsedBytes() != 90<<30 || req.GetMinFreeBytes() != uint64(h.cfg.Worker.MinFreeBytes) || h.cfg.Worker.MinFreeBytes <= 0 ||
-		len(req.GetRunningRunIds()) != 1 || !strings.Contains(req.GetPacingJson(), "max_concurrent_runs") || !req.GetIncludeTasks() {
+		req.GetClaimPaused() || len(req.GetRunningRunIds()) != 1 || !strings.Contains(req.GetPacingJson(), "max_concurrent_runs") || !req.GetIncludeTasks() {
 		t.Fatalf("heartbeat = %v", req)
 	}
 	if !cancelled || !h.app.running["r1"].stop.Load() {
@@ -356,23 +357,30 @@ func TestHeartbeatReportsStateAndAppliesTheManagersInstructions(t *testing.T) {
 	if h.app.Snapshot().DiskInsufficient {
 		t.Fatal("可用空间高于下限时不算磁盘不足")
 	}
-	// 可用空间低于下限：心跳照常只报数值（由 mgr 与页面按同一下限判断），worker 自己记为磁盘不足、停止领取。
+	// 可用空间低于下限：worker 记为磁盘不足、停止领取，心跳带上 claim_paused（页面直接用它，不再按下限自己推算）。
 	h.free = 1 << 30
 	h.app.heartbeatOnce(ctx, false)
-	if last := h.mgr.heartbeats[len(h.mgr.heartbeats)-1]; last.GetDiskFreeBytes() != 1<<30 || last.GetMinFreeBytes() <= last.GetDiskFreeBytes() {
+	if last := h.mgr.heartbeats[len(h.mgr.heartbeats)-1]; last.GetDiskFreeBytes() != 1<<30 || last.GetMinFreeBytes() <= last.GetDiskFreeBytes() || !last.GetClaimPaused() {
 		t.Fatalf("heartbeat = %v", last)
 	}
 	if !h.app.Snapshot().DiskInsufficient {
 		t.Fatal("可用空间低于 min_free_bytes 应记为磁盘不足")
 	}
-	// 读不到磁盘用量时沿用上一次的数值与判断，心跳不报 0（否则页面会按“可用低于下限”误报）。
+	// 读不到磁盘用量时沿用上一次的数值与判断，心跳不报 0，claim_paused 也不变。
 	h.diskErr = errors.New("statfs failed")
 	h.app.heartbeatOnce(ctx, false)
-	if last := h.mgr.heartbeats[len(h.mgr.heartbeats)-1]; last.GetDiskTotalBytes() != 200<<30 || last.GetDiskUsedBytes() != 90<<30 || last.GetDiskFreeBytes() != 1<<30 {
+	if last := h.mgr.heartbeats[len(h.mgr.heartbeats)-1]; last.GetDiskTotalBytes() != 200<<30 || last.GetDiskUsedBytes() != 90<<30 || last.GetDiskFreeBytes() != 1<<30 ||
+		!last.GetClaimPaused() {
 		t.Fatalf("读取失败时应沿用上一次的数值: %v", last)
 	}
 	if !h.app.Snapshot().DiskInsufficient {
 		t.Fatal("读取失败时沿用上一次的判断")
+	}
+	// 空间恢复后 claim_paused 随之清掉。
+	h.diskErr, h.free = nil, 100<<30
+	h.app.heartbeatOnce(ctx, false)
+	if last := h.mgr.heartbeats[len(h.mgr.heartbeats)-1]; last.GetClaimPaused() {
+		t.Fatalf("空间恢复后不再暂停领取: %v", last)
 	}
 }
 

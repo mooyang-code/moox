@@ -257,14 +257,24 @@ func filesystemMetrics() ([]*hostmetricpb.FilesystemMetric, error) {
 	if err != nil {
 		return nil, err
 	}
+	return mountMetrics(mounts, unix.Statfs)
+}
+
+// mountMetrics 逐个挂载点取容量。某个挂载点 statfs 报错（例如挂载点刚被卸载、句柄失效 ESTALE、无权限）只跳过它，
+// 其余照常返回，不让一个挂载点拖掉整机的文件系统指标；一个都没取到时才报错。
+func mountMetrics(mounts []Mount, statfs func(string, *unix.Statfs_t) error) ([]*hostmetricpb.FilesystemMetric, error) {
 	var out []*hostmetricpb.FilesystemMetric
+	var firstErr error
 	for _, mount := range mounts {
 		if excludedFS(mount.FSType) {
 			continue
 		}
 		var st unix.Statfs_t
-		if err := unix.Statfs(mount.Mountpoint, &st); err != nil {
-			return nil, fmt.Errorf("statfs %q: %w", mount.Mountpoint, err)
+		if err := statfs(mount.Mountpoint, &st); err != nil {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("statfs %q: %w", mount.Mountpoint, err)
+			}
+			continue
 		}
 		blockSize := uint64(st.Bsize)
 		total := st.Blocks * blockSize
@@ -282,8 +292,12 @@ func filesystemMetrics() ([]*hostmetricpb.FilesystemMetric, error) {
 		}
 		out = append(out, metric)
 	}
+	if len(out) == 0 && firstErr != nil {
+		return nil, firstErr
+	}
 	return out, nil
 }
+
 func excludedFS(fs string) bool {
 	switch fs {
 	case "proc", "sysfs", "devtmpfs", "devpts", "tmpfs", "cgroup", "cgroup2", "overlay", "squashfs", "pstore", "securityfs", "debugfs", "tracefs", "configfs", "fusectl", "mqueue", "hugetlbfs", "autofs", "binfmt_misc", "efivarfs", "bpf", "rpc_pipefs", "nsfs":

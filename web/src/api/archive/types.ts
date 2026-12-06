@@ -142,6 +142,8 @@ export interface ArchiveObjectStore {
 
 export interface ArchiveWorkerInfo {
   worker_id?: string;
+  /** 所在主机的 ID，worker 心跳自报 */
+  host_id?: string;
   version?: string;
   root_dir?: string;
   /** 磁盘总量（statfs Blocks） */
@@ -154,6 +156,8 @@ export interface ArchiveWorkerInfo {
   min_free_bytes?: number | string;
   staging_bytes?: number | string;
   maintaining?: boolean;
+  /** worker 自报：可用量低于下限，已暂停跟随与领取新运行（维护中另见 maintaining） */
+  claim_paused?: boolean;
   pacing_json?: string;
   running_run_ids?: string[];
   /** 最近一次心跳的时刻：Unix 毫秒的数字字符串 */

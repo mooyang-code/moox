@@ -12,7 +12,7 @@ test("归档任务页：执行器一行（在线、所在主机）、任务表�
   await page.goto("/#/archive/tasks");
   const line = page.locator(".worker-line");
   await expect(line).toContainText("归档执行器 在线");
-  await expect(line).toContainText("所在主机 因子机（192.168.0.103）");
+  await expect(line).toContainText("所在主机 factor");
   await expect(line).toContainText("本空间运行中 0 · 排队 1");
   await expect(page.getByRole("heading", { name: "未归档的数据集" })).toHaveCount(0);
   await expect(page.getByText("每分钟跟随变更日志")).toBeVisible();
@@ -114,7 +114,7 @@ test("归档任务页：归档服务返回 500 时显示失败和重试、没有
 test("归档存储页：所在主机、根目录、磁盘、外部对象存储", async ({ page }) => {
   await page.goto("/#/archive/storage");
   const main = page.locator(".moox-page");
-  await expect(main).toContainText("因子机（192.168.0.103）");
+  await expect(main).toContainText("所在主机factor");
   await expect(main).toContainText("/data/moox/archive");
   await expect(main).toContainText("已用 137 GB / 共 1.76 TB，可用 1.53 TB");
   await expect(main).toContainText("外部 S3 兼容存储");

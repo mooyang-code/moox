@@ -25,10 +25,10 @@ func (w *WorkerService) ArchiveWorkerHeartbeat(ctx context.Context, req *archive
 		return &archivepb.ArchiveWorkerHeartbeatRsp{RetInfo: invalid(errors.New("worker_id 不能为空"))}, nil
 	}
 	reclaimed, err := s.store.Heartbeat(ctx, store.Worker{
-		WorkerID: req.GetWorkerId(), Version: req.GetVersion(), RootDir: req.GetRootDir(),
+		WorkerID: req.GetWorkerId(), HostID: req.GetHostId(), Version: req.GetVersion(), RootDir: req.GetRootDir(),
 		DiskTotalBytes: req.GetDiskTotalBytes(), DiskFreeBytes: req.GetDiskFreeBytes(), DiskUsedBytes: req.GetDiskUsedBytes(), MinFreeBytes: req.GetMinFreeBytes(),
-		StagingBytes: req.GetStagingBytes(), Maintaining: req.GetMaintaining(), PacingJSON: req.GetPacingJson(), RunningRunIDs: req.GetRunningRunIds(),
-		ObjectStoreJSON: objectStoreToJSON(req.GetObjectStore()),
+		StagingBytes: req.GetStagingBytes(), Maintaining: req.GetMaintaining(), ClaimPaused: req.GetClaimPaused(), PacingJSON: req.GetPacingJson(),
+		RunningRunIDs: req.GetRunningRunIds(), ObjectStoreJSON: objectStoreToJSON(req.GetObjectStore()),
 	}, s.clock(), req.GetJustStarted())
 	if err != nil {
 		return &archivepb.ArchiveWorkerHeartbeatRsp{RetInfo: inner(err)}, nil
