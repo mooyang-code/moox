@@ -218,13 +218,13 @@ describe("collector runtime status page", () => {
     expect(page).toContain('tab: "backfills"');
   });
 
-  it("函数区上方有云账号、代码包两个入口，打开原来的两个对话框", () => {
+  it("函数区上方只有代码包一个入口：云配置在 moox.toml 里，页面不改", () => {
     const toolbarStart = page.indexOf('<div class="pane-toolbar">');
     const toolbar = page.slice(toolbarStart, page.indexOf("</div>", toolbarStart));
-    expect(toolbar).toContain('@click="accountVisible = true">云账号</a-button>');
     expect(toolbar).toContain('@click="packageVisible = true">代码包</a-button>');
-    expect(page).toContain('<CloudAccountManage v-model="accountVisible" />');
     expect(page).toContain('<FunctionPackageManage v-model="packageVisible" />');
+    expect(page).not.toContain("云账号");
+    expect(page).not.toContain("CloudAccountManage");
   });
 
   it("函数表有云上状态列；计划外的函数单列一组，没有时不显示", () => {

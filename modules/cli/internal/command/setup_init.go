@@ -7,10 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/mooyang-code/moox/modules/cli/internal/rpcclient"
 	setupclient "github.com/mooyang-code/moox/modules/cli/internal/setup/client"
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/tlstrust"
-	collectorpb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
 	"github.com/spf13/cobra"
 )
 
@@ -32,13 +30,6 @@ type setupInitMetadataCounts struct {
 	Planned   int `json:"planned"`
 	Applied   int `json:"applied,omitempty"`
 	Unchanged int `json:"unchanged"`
-}
-
-type setupCloudAccountSummary struct {
-	Enabled    bool `json:"enabled"`
-	Planned    int  `json:"planned"`
-	Registered int  `json:"registered"`
-	Unchanged  int  `json:"unchanged"`
 }
 
 // setupConsoleLinks 给出管理台入口与安装后需要在页面完成的引导地址（交易所密钥、告警渠道）。
@@ -73,14 +64,13 @@ type setupInitSummary struct {
 	BusinessSpaceIDs []string                `json:"business_space_ids"`
 	Admin            setupclient.ApplyResult `json:"admin"`
 	// Notification 是 Monitor 告警渠道的只读检查结果；尚未配置渠道时附带提醒。
-	Notification  *setupNotificationSummary `json:"notification,omitempty"`
-	CloudAccounts *setupCloudAccountSummary `json:"cloud_accounts,omitempty"`
-	SCFPlan       *setupSCFPlanSummary      `json:"scf_plan,omitempty"`
-	LoginAPI      string                    `json:"login_api"`
-	Metadata      setupInitMetadataCounts   `json:"metadata"`
-	Verification  setupInitMetadataCounts   `json:"verification"`
-	Console       *setupConsoleLinks        `json:"console,omitempty"`
-	BrowserTrust  *setupBrowserTrustSummary `json:"browser_trust,omitempty"`
+	Notification *setupNotificationSummary `json:"notification,omitempty"`
+	SCFPlan      *setupSCFPlanSummary      `json:"scf_plan,omitempty"`
+	LoginAPI     string                    `json:"login_api"`
+	Metadata     setupInitMetadataCounts   `json:"metadata"`
+	Verification setupInitMetadataCounts   `json:"verification"`
+	Console      *setupConsoleLinks        `json:"console,omitempty"`
+	BrowserTrust *setupBrowserTrustSummary `json:"browser_trust,omitempty"`
 }
 
 // setupInitStorageSummary 是 setup init --stage storage 的结果。
@@ -100,7 +90,7 @@ func newSetupInitCommand(deps setupDeps) *cobra.Command {
 		Long: `--stage storage 在控制机只装了 Admin、存储机装好之后运行：写入默认云账号密钥、把业务空间与元数据导入 Storage，控制机上的 Collector 等要这些就绪才能启动。
 不带 --stage 在全部组件装好后运行：完成全部初始化。初始秘密只含秘密文件 moox.secrets.toml 里的腾讯云默认密钥（tencent-default），规则为只建不改，管理台已有时以管理台为准。
 业务空间已在 Storage 时以管理台为准，不比对；告警通知渠道与交易所密钥不在配置文件里填写，这里只检查 Monitor 是否已有告警渠道并在为空时提醒，安装完成后在管理台页面录入。
-还会登记云账户；因子任务由 setup start 导入；部署了数据归档时由 ArchiveMgr 自动为有限保留期的时序数据集补齐归档任务。已经做过的步骤不会重复写入。
+因子任务由 setup start 导入；部署了数据归档时由 ArchiveMgr 自动为有限保留期的时序数据集补齐归档任务。已经做过的步骤不会重复写入。
 云函数代码包从 --source-dir（默认当前目录）下的 modules/collector 构建，元数据种子默认读它下面的 config/setup：
 要装哪个分支或工作副本的代码，就把 --source-dir 指到那里，并和 setup deploy、setup start 用同一个目录。`,
 		Args: cobra.NoArgs,
@@ -217,10 +207,6 @@ func runSetupInit(
 	if err != nil {
 		return setupInitSummary{}, fmt.Errorf("notification: %w", err)
 	}
-	cloudAccounts, err := deps.registerCloudAccounts(ctx, snapshot)
-	if err != nil {
-		return setupInitSummary{}, err
-	}
 	// Timer 采集计划：保证每个空间有可用代码包（没有则构建上传）。Collector 的采集计划配置由部署渲染，
 	// 代码包按名称取最新版本，所以这里不需要改任何配置；失败不阻断，记入摘要。
 	scfPlan, err := deps.ensureSCFPlan(ctx, snapshot, sourceRoot)
@@ -238,7 +224,7 @@ func runSetupInit(
 	}
 	return setupInitSummary{
 		Status: "ready", Firewall: firewall, BusinessSpaces: len(bundle.SpaceIDs), BusinessSpaceIDs: bundle.SpaceIDs,
-		Admin: admin, Notification: notification, CloudAccounts: cloudAccounts, SCFPlan: scfPlan, LoginAPI: login.LoginAPI,
+		Admin: admin, Notification: notification, SCFPlan: scfPlan, LoginAPI: login.LoginAPI,
 		Metadata: setupInitMetadataCounts{
 			Planned: metadata.Planned, Applied: metadata.Applied, Unchanged: metadata.Unchanged,
 		},
@@ -248,65 +234,6 @@ func runSetupInit(
 		Console:      describeSetupConsoleLinks(snapshot),
 		BrowserTrust: describeSetupBrowserTrust(snapshot),
 	}, nil
-}
-
-// defaultSetupRegisterCloudAccounts 把 moox.toml 里 scf_plan 的云账号登记进 Collector。腾讯云密钥本身在 Admin，
-// Collector 只存密钥 ID 与 COS 桶，不存 SecretKey。SCF 的各地域是执行目标，不是不同的云账号。
-func defaultSetupRegisterCloudAccounts(ctx context.Context, snapshot *setupSnapshot) (*setupCloudAccountSummary, error) {
-	if snapshot == nil {
-		return nil, fmt.Errorf("cloud_accounts: setup configuration is missing")
-	}
-	if !snapshot.Manifest.SCFEnabled() {
-		return nil, nil
-	}
-
-	gateway, err := openCommandGateway(ctx, "", snapshot.Manifest)
-	if err != nil {
-		return nil, fmt.Errorf("cloud_accounts: open gateway: %w", err)
-	}
-	defer gateway.Close()
-	client := &rpcclient.Client{Gateway: gateway}
-	existingAccounts, err := client.ListCloudAccounts(ctx, "tencent")
-	if err != nil {
-		return nil, fmt.Errorf("cloud_accounts: list Tencent cloud accounts: %w", err)
-	}
-	existing := make(map[string]*collectorpb.CloudAccount, len(existingAccounts))
-	for _, account := range existingAccounts {
-		if account.GetProvider() == "tencent" && strings.TrimSpace(account.GetAccountId()) != "" {
-			existing[account.GetAccountId()] = account
-		}
-	}
-
-	account := snapshot.Manifest.SCFCloudAccount()
-	input := &collectorpb.CloudAccount{
-		AccountId: account.AccountID, AccountName: account.AccountName,
-		Provider: "tencent", CredentialSecretId: account.CredentialSecretID,
-		AppId: account.AppID, CosRegion: account.COSRegion, CosBucket: account.COSBucket,
-	}
-	if strings.TrimSpace(input.AccountId) == "" || strings.TrimSpace(input.AccountName) == "" || strings.TrimSpace(input.CredentialSecretId) == "" || strings.TrimSpace(input.AppId) == "" || strings.TrimSpace(input.CosRegion) == "" || strings.TrimSpace(input.CosBucket) == "" {
-		return nil, fmt.Errorf("cloud_accounts: incomplete Tencent account in scf_plan.cloud_account")
-	}
-
-	summary := &setupCloudAccountSummary{Enabled: true, Planned: 1}
-	if existingAccount, ok := existing[input.AccountId]; ok {
-		if !sameSetupCloudAccount(existingAccount, input) {
-			return nil, fmt.Errorf("cloud_accounts: existing Tencent account %q differs from moox.toml", input.AccountId)
-		}
-		summary.Unchanged++
-		return summary, nil
-	}
-	if _, err := client.CreateCloudAccount(ctx, input); err != nil {
-		return nil, fmt.Errorf("cloud_accounts: register Tencent account %q: %w", input.AccountId, err)
-	}
-	summary.Registered++
-	return summary, nil
-}
-
-// sameSetupCloudAccount 比较登记内容；时间戳不算。
-func sameSetupCloudAccount(account, input *collectorpb.CloudAccount) bool {
-	return account.GetAccountId() == input.GetAccountId() && account.GetAccountName() == input.GetAccountName() &&
-		account.GetProvider() == input.GetProvider() && account.GetCredentialSecretId() == input.GetCredentialSecretId() &&
-		account.GetAppId() == input.GetAppId() && account.GetCosRegion() == input.GetCosRegion() && account.GetCosBucket() == input.GetCosBucket()
 }
 
 func loadSetupInitBundle(configDir string) (setupInitBundle, error) {

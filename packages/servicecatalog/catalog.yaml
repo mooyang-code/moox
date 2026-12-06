@@ -352,18 +352,8 @@ components:
           # 手工登记标的下架（补漏报和演练）：交易的下架名单页（经控制台）和 moox-cli。
           - name: RegisterDelistNotice
             space_policy: global
-          # 云账号与代码包（管理台运行状态页“函数”区的两个对话框、moox-cli）；列出云函数的期望与读回。
-          - name: ListCloudAccounts
-            space_policy: global
-            read_only: true
-          - name: CreateCloudAccount
-            space_policy: global
-          - name: UpdateCloudAccount
-            space_policy: global
-          # 删云账号前要确认它在配置的各地域里没有建过的函数（取凭证、列命名空间、逐个命名空间列函数）；小于管理台的 30 秒请求超时。
-          - name: DeleteCloudAccount
-            space_policy: global
-            timeout_ms: 25000
+          # 代码包（管理台运行状态页“函数”区的对话框、moox-cli）；列出云函数的期望与读回。
+          # 云账号不在这里：全系统只有 moox.toml 的 [scf_plan.cloud_account] 那一份云配置，改完重新部署。
           - name: ListCloudRegions
             space_policy: global
             read_only: true

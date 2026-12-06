@@ -17,7 +17,6 @@ func TestCollectorTimestampsTRPCJSONRoundTrip(t *testing.T) {
 	assertTRPCJSONRoundTrip(t, &CollectionTask{TaskId: "task", CreatedAt: a, UpdatedAt: b}, new(CollectionTask), both)
 	assertTRPCJSONRoundTrip(t, &ResampleJob{JobId: "j", NotBefore: a, CreatedAt: a, UpdatedAt: b}, new(ResampleJob), map[string]int64{"not_before": a, "created_at": a, "updated_at": b})
 	assertTRPCJSONRoundTrip(t, &KlineBackfillJob{JobId: "j", CreatedAt: a, UpdatedAt: b}, new(KlineBackfillJob), both)
-	assertTRPCJSONRoundTrip(t, &CloudAccount{AccountId: "acc", CreatedAt: a, UpdatedAt: b}, new(CloudAccount), both)
 	assertTRPCJSONRoundTrip(t, &FunctionPackage{PackageId: "pkg", CreatedAt: a, UpdatedAt: b}, new(FunctionPackage), both)
 	assertTRPCJSONRoundTrip(t, &InitPackageUploadRsp{UploadUrl: "u", ExpiresAt: a}, new(InitPackageUploadRsp), map[string]int64{"expires_at": a})
 	assertTRPCJSONRoundTrip(t, &CloudFunction{Name: "f", ReadAt: a}, new(CloudFunction), map[string]int64{"read_at": a})

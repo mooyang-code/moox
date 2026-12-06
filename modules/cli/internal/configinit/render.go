@@ -131,11 +131,10 @@ func renderHost(host Host) []string {
 	return append(out, "ssh = { port = "+strconv.Itoa(host.SSHPort)+", username = "+tomlString(host.SSHUser)+", private_key_file = "+tomlString(sshKeyTOMLPath)+" }")
 }
 
-// scfAccountID、scfAccountName 是渲染进 [scf_plan.cloud_account] 的云函数账号登记；scfCredentialSecretID 是 Admin 保存
-// 第一步那把腾讯云密钥用的密钥 ID（modules/admin/internal/service/secret/model 的 TencentDefaultSecretID），云函数账号只引用它。
+// scfAccountID 是渲染进 [scf_plan.cloud_account] 的云账号标识（限流与函数归属按它区分）；scfCredentialSecretID 是 Admin 保存
+// 第一步那把腾讯云密钥用的密钥 ID（modules/admin/internal/service/secret/model 的 TencentDefaultSecretID），云配置只引用它。
 const (
 	scfAccountID          = "tencent-scf"
-	scfAccountName        = "Tencent SCF"
 	scfCredentialSecretID = "tencent-default"
 )
 
@@ -147,7 +146,7 @@ var cryptoSeedSCFRegions = []string{"ap-seoul", "ap-tokyo"}
 // renderSCFPlan 生成 [scf_plan] 子表：
 // 1. A 股（stockcn）：函数绑定入口主机所在地域的 VPC 与子网，经入口主机的私网地址访问外部入口（11004），优先选存储机；
 // 2. 加密货币（crypto）：配了交易机且存储机开着外部入口时，默认配首尔、东京公网地域直写存储机 11004，加速首次接入历史补齐（不经交易机带宽）。
-// 代码包放在管理台所在地域、按 AppId 命名的 COS 桶（首次上传时自动创建）。
+// 代码包放在管理台所在地域、按 AppId 命名的 COS 桶（首次上传时自动创建；AppId 只进桶名，不单独落配置）。
 // 拿不到 AppId、管理台地域不支持 SCF，或两类空间都不满足条件时返回 nil，[scf_plan] 保持关闭。
 func renderSCFPlan(request *Request) []string {
 	if request.appID == "" || !tencentenv.IsSCFRegion(request.region) {
@@ -176,9 +175,7 @@ func renderSCFPlan(request *Request) []string {
 		"# 云函数采集与历史补齐计划（由 config init 按第一步密钥与主机拓扑自动生成）。",
 		"[scf_plan.cloud_account]",
 		"account_id = " + tomlString(scfAccountID),
-		"account_name = " + tomlString(scfAccountName),
 		"credential_secret_id = " + tomlString(scfCredentialSecretID),
-		"app_id = " + tomlString(request.appID),
 		"cos_region = " + tomlString(request.region),
 		"cos_bucket = " + tomlString(bucket),
 		"",

@@ -9,7 +9,7 @@ import (
 )
 
 func scfPlanTestConfig() *Config {
-	account := SCFCloudAccountConfig{AccountID: "tencent-scf", AccountName: "Tencent SCF", CredentialSecretID: "secret", AppID: "1", COSRegion: "ap-guangzhou", COSBucket: "bucket"}
+	account := SCFCloudAccountConfig{AccountID: "tencent-scf", CredentialSecretID: "secret", COSRegion: "ap-guangzhou", COSBucket: "bucket"}
 	return &Config{
 		HostCatalog: map[string]HostDefinition{
 			"control": {Address: "1.1.1.1", Region: "ap-guangzhou", PrivateAddress: "10.0.0.1"},
@@ -40,7 +40,7 @@ func TestSCFPlanDefaultsAndRenderedCollectorConfig(t *testing.T) {
 	require.Equal(t, map[string]any{"ap-hongkong": map[string]any{"vpc_id": "vpc-hk", "subnet_id": "subnet-hk"}}, got["scf_regions"])
 	require.Equal(t, map[string]any{"crypto": map[string]any{"spot": []any{"ap-hongkong"}, "swap": []any{"ap-hongkong"}}}, got["scf_markets"])
 	plan := got["scf_plan"].(map[string]any)
-	require.Equal(t, "tencent-scf", plan["cloud_account_id"])
+	require.Equal(t, map[string]any{"account_id": "tencent-scf", "credential_secret_id": "secret", "cos_region": "ap-guangzhou", "cos_bucket": "bucket"}, plan["cloud_account"])
 	require.Equal(t, DefaultSCFPackageName, plan["package_name"])
 	require.Equal(t, 128, plan["memory_mb"])
 	require.Equal(t, 50, plan["symbols_per_function"])

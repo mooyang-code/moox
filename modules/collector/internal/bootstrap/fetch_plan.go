@@ -3,8 +3,6 @@ package bootstrap
 import (
 	"context"
 	"fmt"
-	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -30,7 +28,6 @@ import (
 	storagepb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
 	"github.com/mooyang-code/moox/packages/avoidwin"
 	"github.com/mooyang-code/moox/packages/lifecycle"
-	"github.com/mooyang-code/moox/packages/tencentenv"
 	"github.com/mooyang-code/moox/packages/tracecontext"
 	"trpc.group/trpc-go/trpc-go/log"
 )
@@ -75,10 +72,11 @@ func registerFetchPlanManager(cfg *Config, dbm *store.Store, process *Runtime, r
 	if err := tencentscf.ConfigureRateLimits(cfg.Cloud.TencentSCF.APIRateLimits); err != nil {
 		return fmt.Errorf("cloud.tencent_scf.api_rate_limits: %w", err)
 	}
-	// 腾讯云直接在 Collector 里调：云账号密钥经网关读 Admin 的 GetCloudCredential。
+	// 腾讯云直接在 Collector 里调：账号来自配置 scf_plan.cloud_account，密钥经网关读 Admin 的 GetCloudCredential。
 	credentials := &cloud.GatewayCredentials{Gateway: process.gateway}
-	functions := cloud.NewFunctions(dbm, credentials)
-	packages := cloud.NewPackages(dbm, credentials, cfg.SCFPlan.CloudAccountID)
+	account := cfg.SCFPlan.CloudAccount.account()
+	functions := cloud.NewFunctions(account, credentials)
+	packages := cloud.NewPackages(dbm, account, credentials)
 	backend := cloudBackend{TencentFunctions: functions, packages: packages}
 	source := storagesource.NewDatasetSource(storageio.NewGatewayClient(process.gateway))
 	operations := make(chan struct{}, cfg.SCFPlan.MaxConcurrentOperations)
@@ -161,12 +159,7 @@ func registerFetchPlanManager(cfg *Config, dbm *store.Store, process *Runtime, r
 	process.beforeClose = append(process.beforeClose, func() error { backfiller.Wait(); return nil }, func() error { reconcilers.Close(); return nil })
 	svc.SetKlineOps(backfiller)
 	svc.SetActivityLogger(admin)
-	svc.SetCloud(collectsvc.CloudDeps{
-		Accounts: cloud.NewAccounts(dbm), Packages: packages, Reconcilers: reconcilers,
-		AccountInUse: func(ctx context.Context, accountID string) error {
-			return cfg.cloudAccountInUse(ctx, functions, accountID)
-		},
-	})
+	svc.SetCloud(collectsvc.CloudDeps{Packages: packages, Reconcilers: reconcilers})
 	manager := &fetchplan.PlanManager{
 		Configured: managed,
 		Spaces: func(ctx context.Context) ([]string, error) {
@@ -373,32 +366,6 @@ type cloudBackend struct {
 
 func (b cloudBackend) LatestPackage(ctx context.Context, packageName string) (*cloud.Package, error) {
 	return b.packages.Latest(ctx, packageName)
-}
-
-// cloudAccountInUse 判断云账号还在不在用：被 scf_plan.cloud_account_id 引用，或者云上（配置过的地域里）还有它建的采集函数
-// （在某个空间的命名空间 moox-<空间>-plan 里）。
-// 账号删掉后这些函数没人管，定时器会一直开着，所以有函数时也拒绝；读不了云上时同样拒绝。代码包由 cloud.Accounts.Delete 检查。
-func (c *Config) cloudAccountInUse(ctx context.Context, functions cloud.Functions, accountID string) error {
-	if strings.EqualFold(strings.TrimSpace(c.SCFPlan.CloudAccountID), strings.TrimSpace(accountID)) {
-		return fmt.Errorf("%w：scf_plan.cloud_account_id 引用了它", cloud.ErrAccountInUse)
-	}
-	regions := make([]string, 0, len(c.SCFRegions))
-	for region := range c.SCFRegions {
-		regions = append(regions, region)
-	}
-	sort.Strings(regions)
-	for _, region := range regions {
-		listed, err := functions.List(ctx, accountID, region, tencentenv.FunctionNamePrefix)
-		if err != nil {
-			return fmt.Errorf("%w：无法确认 %s 里没有它建的函数：%v", cloud.ErrAccountInUse, region, err)
-		}
-		refs := slices.DeleteFunc(listed, func(ref cloud.FunctionRef) bool { return !tencentenv.IsPlanNamespace(ref.Namespace) })
-		if len(refs) > 0 {
-			return fmt.Errorf("%w：%s 里还有 %d 个它建的函数（例如 %s）。collector function delete 只删当前配置账号下的函数，"+
-				"删不到这个账号的：用 moox-cli collector function inspect 查出这些函数，在腾讯云控制台手工删除后再删账号", cloud.ErrAccountInUse, region, len(refs), refs[0].Name)
-		}
-	}
-	return nil
 }
 
 // packageCleanupInterval 是代码包清理的间隔：每个包名只留最新 3 个可用包，上传超过 6 小时仍没完成的删除。

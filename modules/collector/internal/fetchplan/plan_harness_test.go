@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -20,7 +19,6 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/marketstorage"
 	"github.com/mooyang-code/moox/modules/collector/internal/planner/storagesource"
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
-	"github.com/mooyang-code/moox/modules/collector/schema"
 	storagepb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
 	"github.com/mooyang-code/moox/packages/seriesset"
 	"github.com/stretchr/testify/require"
@@ -315,27 +313,23 @@ type cloudCall struct {
 
 func testPackage(id string) cloud.Package {
 	return cloud.Package{
-		PackageID: id, PackageName: testPackageName, Version: id, Runtime: "Go1", CloudAccountID: testAccount,
-		COSRegion: "ap-guangzhou", COSBucket: "fake-bucket", COSPath: "/packages/" + id + ".zip", Status: store.FunctionPackageAvailable,
+		PackageID: id, PackageName: testPackageName, Version: id, Runtime: "Go1",
+		COSPath: "/packages/" + id + ".zip", Status: store.FunctionPackageAvailable,
 	}
 }
 
 type testCredentials struct{}
 
-func (testCredentials) Resolve(_ context.Context, account store.CloudAccount) (cloud.Credential, error) {
+func (testCredentials) Resolve(_ context.Context, account cloud.Account) (cloud.Credential, error) {
 	return cloud.Credential{AccountID: account.AccountID, SecretID: "fake-secret-id", SecretKey: "fake-secret-key"}, nil
 }
 
-// newTestCloud 用临时库（登记云账号 acct）、假密钥构造接在 scf 上的云端；clock 给操作记录打时间。
+// newTestCloud 用配置里那一份云配置（账号 acct）、假密钥构造接在 scf 上的云端；clock 给操作记录打时间。
 func newTestCloud(t *testing.T, scf *cloudtest.SCF, clock func() time.Time) *testCloud {
 	t.Helper()
-	db, err := store.Open(&store.Options{Path: filepath.Join(t.TempDir(), "collector.db")})
-	require.NoError(t, err)
-	require.NoError(t, db.ApplySchema(schema.AllSQL()))
-	t.Cleanup(func() { _ = db.Close() })
-	require.NoError(t, db.CloudAccounts().Upsert(context.Background(), store.CloudAccount{AccountID: testAccount, Provider: "tencent", CredentialSecretID: "fake-secret", COSRegion: "ap-guangzhou", COSBucket: "fake-bucket"}))
+	account := cloud.Account{AccountID: testAccount, CredentialSecretID: "fake-secret", COSRegion: "ap-guangzhou", COSBucket: "fake-bucket"}
 	client := cloudtest.NewScripted(scf)
-	functions := cloud.NewFunctionsWithClient(db, testCredentials{}, func(cloud.Credential) cloud.SCFClient { return client })
+	functions := cloud.NewFunctionsWithClient(account, testCredentials{}, func(cloud.Credential) cloud.SCFClient { return client })
 	return &testCloud{TencentFunctions: functions, scf: scf, client: client, clock: clock, packages: []cloud.Package{testPackage("pkg")}}
 }
 
