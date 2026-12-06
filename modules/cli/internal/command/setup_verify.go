@@ -36,7 +36,7 @@ func newSetupVerifyCommand(deps setupDeps) *cobra.Command {
 		Short: "验收一个空间：K 线入库、因子前进、策略在运行才算通过，只读",
 		Long: `按已启用的任务逐项检查，等到通过或超时。开头没有计划、第一根 K 线还没收盘时算等待，到超时才失败。
 K 线缺失不超过 5% 算通过：到截止时间就带缺口结算，缺口靠之后补采。因子预热期状态是 degraded，也算通过。
-没有部署因子引擎、没有启用的策略实例时，对应的检查跳过。空间没有任何 K 线任务，或任务都停用（还没运行 setup start）时直接失败。
+没有部署因子引擎、没有启用的策略实例时，对应的检查跳过。空间没有任何 K 线任务，或任务都停用（还没运行 setup start-space）时直接失败。
 休市时 K 线检查跳过，因子只看最近一期没有失败。源数据集在首次接入的补历史中的因子任务不计算，算通过，说明里写“补历史中，下游待生效”。`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -245,7 +245,7 @@ const klineVerifyBars = 4
 
 // klineVerifyFrom 返回检查区间 [from, now) 的起点：now − 4 根周期，周期解析不了时按 1m 处理。
 // 起点截到采集计划生效时刻：CheckKline 会把最早一段计划向前延伸到请求起点，生效之前本来没采的 K 线会被算成缺失，
-// 刚 setup start 时验收就会一直等。生效时刻还没到（区间为空）时 ok 为 false，不用查。
+// 刚 setup start-space 时验收就会一直等。生效时刻还没到（区间为空）时 ok 为 false，不用查。
 func klineVerifyFrom(now time.Time, raw string, effectiveFrom time.Time) (time.Time, bool) {
 	step := time.Minute
 	if parsed, err := frequency.Parse(raw); err == nil && parsed.NominalDuration() > 0 {

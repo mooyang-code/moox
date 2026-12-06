@@ -23,8 +23,6 @@ type Report struct {
 	BlockingCheckIDs    []string      `json:"blocking_check_ids"`
 	MissingObservations []Observation `json:"missing_observations"`
 	ManifestChecksum    string        `json:"manifest_checksum"`
-
-	executionErr error
 }
 
 func (r Report) CheckByID(id string) *CheckResult {
@@ -34,10 +32,6 @@ func (r Report) CheckByID(id string) *CheckResult {
 		}
 	}
 	return nil
-}
-
-func (r Report) ExecutionError() error {
-	return r.executionErr
 }
 
 func (r Report) Validate() error {
@@ -71,6 +65,8 @@ func (r Report) Validate() error {
 	return nil
 }
 
+// MarshalJSONBounded 输出 JSON，空列表写成 []。自己也校验一遍（失败就不输出）：它是导出的，
+// 不靠调用方先校验。三种格式的统一校验在 Render 入口。
 func (r Report) MarshalJSONBounded() ([]byte, error) {
 	if err := r.Validate(); err != nil {
 		return nil, err

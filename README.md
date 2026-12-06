@@ -248,7 +248,7 @@ MooX 的日志由自己开发的日志中心收存与检索，不依赖腾讯云
 
 Web 管理台与 `moox-cli` 共用同一套管理接口。`moox-cli` 默认输出 JSON，删除、停用、重启等破坏性操作默认仅输出预览，须加 `--yes` 才执行；部署、主机与组件启停、创建补采与补算作业统一通过 CLI 执行，管理台提供只读视图。发布包附带 `skills/moox` 技能定义，`moox-cli doctor alerts` 将 Monitor 的健康结论与活动告警（来源、原因、开始时间、处置提示）整理为结构化 JSON 供脚本或 Agent 消费。
 
-`moox-cli config init` 在本机启动一次性网页表单，校验腾讯云密钥、按 IP 识别服务器地域与规格、测试 SSH 连通性、配置免密登录并记录主机指纹，生成明文 `moox.toml` 与整份加密的 `moox.secrets.toml`；后续通过 `config get`、`config set` 读写，敏感字段默认脱敏。空间初始化通过 `moox-cli setup start --space-id <空间>` 完成（启用默认采集任务、导入默认因子任务并创建示例策略，部署了 Trade 时示例策略自动绑定默认模拟组合；港股、美股须先在 `moox.toml` 配置采集计划段），可通过 `moox-cli setup verify` 执行只读验收。
+`moox-cli config init` 在本机启动一次性网页表单，校验腾讯云密钥、按 IP 识别服务器地域与规格、测试 SSH 连通性、配置免密登录并记录主机指纹，生成明文 `moox.toml` 与整份加密的 `moox.secrets.toml`；后续通过 `config get`、`config set` 读写，敏感字段默认脱敏。空间初始化通过 `moox-cli setup start-space --space-id <空间>` 完成（启用默认采集任务、导入默认因子任务并创建示例策略，部署了 Trade 时示例策略自动绑定默认模拟组合；港股、美股须先在 `moox.toml` 配置采集计划段），可通过 `moox-cli setup verify` 执行只读验收。
 
 ---
 

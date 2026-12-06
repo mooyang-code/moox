@@ -119,30 +119,8 @@ build_collector_market_data_scf() {
   build_go modules/collector ./cmd/scf/market_data moox-collector-scf 0
 }
 
-case "${TARGET_MODULE}" in
-  all)
-    build_go modules/cli ./cmd/moox-cli moox-cli 0
-    build_admin_server
-    build_go modules/admin ./cmd/cli moox-admin-cli 0
-    build_go modules/hostgateway ./cmd/server moox-host-gateway 0
-    build_go modules/hostgateway ./cmd/cli moox-host-gateway-cli 0
-    build_go modules/eventbus ./cmd/server moox-eventbus 0
-    build_go modules/egressproxy ./cmd/server moox-egress-proxy 0
-    build_go modules/logcenter ./cmd/logcenter moox-logcenter 0
-    build_go modules/collector ./cmd/server moox-collector 0
-    build_go modules/collector ./cmd/cli moox-collector-cli 0
-    build_go modules/collector ./cmd/stream moox-collector-stream 0
-    build_go modules/factor ./cmd/mgr moox-factor-mgr 0
-    build_go modules/factor ./cmd/engine moox-factor-engine 0
-    build_go modules/archive ./cmd/mgr moox-archive-mgr 0
-    build_go modules/archive ./cmd/worker moox-archive-worker 0
-    build_go modules/strategy ./cmd/server moox-strategy 0
-    build_go modules/trade ./cmd/server moox-trade 0
-    build_go modules/monitor ./cmd/server moox-monitor 0
-    if [[ "${TARGET_GOOS}" == "linux" ]]; then build_hostagent; fi
-    build_storage
-    build_storage_cli
-    ;;
+build_target() {
+  case "$1" in
   cli)
     build_go modules/cli ./cmd/moox-cli moox-cli 0
     ;;
@@ -203,9 +181,6 @@ case "${TARGET_MODULE}" in
     build_storage
     build_storage_cli
     ;;
-  storage-cgo)
-    build_storage
-    ;;
   storage-primary)
     build_go modules/storage ./cmd/server moox-storage-primary 1
     ;;
@@ -219,9 +194,23 @@ case "${TARGET_MODULE}" in
     build_hostagent
     ;;
   *)
-    echo "unknown build target: ${TARGET_MODULE}" >&2
+    echo "unknown build target: $1" >&2
     exit 1
     ;;
-esac
+  esac
+}
+
+if [[ "${TARGET_MODULE}" == "all" ]]; then
+  # 目标清单只有一份：scripts/build/targets.sh。
+  source "${ROOT}/scripts/build/targets.sh"
+  build_target cli
+  for target in "${MOOX_SERVER_TARGETS[@]}"; do
+    # host-agent 只有 Linux 版，在别的系统上跳过。
+    if [[ "${target}" == "hostagent" && "${TARGET_GOOS}" != "linux" ]]; then continue; fi
+    build_target "${target}"
+  done
+else
+  build_target "${TARGET_MODULE}"
+fi
 
 echo "==> binaries written to ${BIN_DIR}"

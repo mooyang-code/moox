@@ -80,7 +80,7 @@ func TestDefaultStockCNCollectorTasksRequireExplicitActivation(t *testing.T) {
 		}
 	}
 	assert.Equal(t, []string{"kline/cn_hs300/5m/", "kline/cn_hs300/1d/manual", "kline/cn_hs300/1d/manual", "kline/cn_hs300/1h/manual"}, stock,
-		"A 股有沪深 300 的 5m 任务、纯日线任务、全字段日线任务和 1h 任务，都默认停用；日线与 1h 任务 setup start 不启用")
+		"A 股有沪深 300 的 5m 任务、纯日线任务、全字段日线任务和 1h 任务，都默认停用；日线与 1h 任务 setup start-space 不启用")
 	assert.Len(t, fullDailyFields, 140, "全字段 A 股日线任务应包含 22 基础字段 + 118 附加字段")
 	assert.Contains(t, fullDailyFields, "mkt_main_net_inflow")
 	assert.Contains(t, fullDailyFields, "cn_money_report_month")
@@ -92,7 +92,7 @@ func TestDefaultStockCNCollectorTasksRequireExplicitActivation(t *testing.T) {
 	assert.Len(t, hourlyFields, 23, "A 股 1h 任务应包含 22 基础字段 + adj_factor")
 	assert.Contains(t, hourlyFields, "adj_factor")
 
-	// setup start 跳过两条日线任务与 1h 任务。
+	// setup start-space 跳过两条日线任务与 1h 任务。
 	path := filepath.Join("..", "..", "..", "..", "config", "setup", "collection-tasks.yaml")
 	manual, err := manualStartTasks(path, "stockcn")
 	require.NoError(t, err)

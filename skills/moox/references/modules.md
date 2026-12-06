@@ -183,7 +183,7 @@
 导入（`import --target archive`）：CLI 先整份校验全部文件（与写 Storage 同一套规则），再建一条占住任务的导入运行，行经 worker 数据端口（只出站主机经 control 中转，较慢）写进暂存区，命令结束时统一导出；同键已归档的一律覆盖，`series_tag` 必须非空；只写归档时可用带 `subject_id` 列的多标的文件、不检查标签范围。
 预检按行数估算 worker 暂存库要的磁盘，不够时按时间拆成几次导入。导入不自动清无法补齐区间，补齐历史缺口后确认再用 `clear-unrecoverable` 清。规则细节见 `docs/模块/归档.md` 第 9 节“导入运行”。
 
-对象存储副本（可选）：未配 `[archive_object_store]` 时仅保留因子机本地带 SHA-256 的 `.csv.gz` 归档目录（支持管理台直接做 SHA-256 校验下载）；需要异地副本防坏盘时在 `moox.toml` 写 `[archive_object_store]` 接入外部 S3（如 COS / R2，只写 endpoint、region、bucket、url_style、storage_class 与管理台密钥的 `secret_id`，不写密钥值；第一次加只能用 `config edit` 的“归档对象存储”一组）。
+对象存储副本（可选）：未配 `[archive_object_store]` 时仅保留因子机本地带 SHA-256 的 `.csv.gz` 归档目录（支持管理台直接做 SHA-256 校验下载）；需要异地副本防坏盘时在 `moox.toml` 写 `[archive_object_store]` 接入外部 S3（如 COS / R2，只写 endpoint、region、bucket、url_style、storage_class 与管理台密钥的 `secret_id`，不写密钥值；第一次加这一段直接编辑 `moox.toml`，`config set` 只改已有的键）。
 worker 每次导出就把分区单次 PUT 到对象存储、读回时本地缺文件从远端取回；用外部 S3 时换机器不用拷目录。对象存储连续不可用超过 5 分钟，Monitor 推送“归档对象存储”告警。看状态：`archive tasks list` 的 `remote_pending_count` / `remote_verified_count`，
 `archive partitions get` 的 `remote_state`（off / none / verified / failed / pending），`archive runs list` 的 `partitions_uploaded`。导出超过 24 小时没有已校验的远端副本算需关注、超过 3 天算异常。
 密钥、桶与权限的准备见 `docs/部署与运维.md` 的“归档对象存储”；worker 侧细节见 `docs/模块/归档.md` 第 9 节。
@@ -200,4 +200,4 @@ worker 每次导出就把分区单次 PUT 到对象存储、读回时本地缺�
 
 - 空间：`space list|show|create|update|delete`（空间只登记在 Storage；`space delete` 会清空该空间全部数据，执行前必须向用户说明）；建好后用 `metadata apply` 从 `config/setup/metadata.yaml` 的写法导入数据来源、数据集、字段。
 - 密钥（交易所、云账户等）：请用户在管理台“系统设置 › 密钥管理”自己填写，Agent 只用 `secret list|show` 看清单（值已打码）；手动备份密钥与告警渠道用 `setup backup`（进程内由本机钥匙串派生口令并加密落盘到 `moox.backup`，不输出明文与口令）。`gateway call` 拒绝返回明文与密钥迁移的方法。
-- `moox.toml`：Agent 用 `config get` / `config set` / `config unset`（删键，一次可删多个）读写（[`config-access.md`](config-access.md)），不直接读文件；用户要看或改时运行 `config edit`，让用户在自己的浏览器里操作；换电脑时把两份文件连同解密密钥一起拷过去。
+- `moox.toml`：Agent 用 `config get` / `config set` / `config unset`（删键，一次可删多个）读写（[`config-access.md`](config-access.md)），不直接读文件；秘密值由用户自己跑 `config set --file ./moox.secrets.toml <表.键>`（终端提示输入、不回显）；换电脑时把两份文件连同解密密钥一起拷过去。

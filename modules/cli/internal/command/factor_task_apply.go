@@ -27,7 +27,7 @@ import (
 	"github.com/mooyang-code/moox/packages/storagepolicy"
 )
 
-// defaultFactorSeed 是仓库里默认因子任务的种子文件，setup start 按空间导入一次。
+// defaultFactorSeed 是仓库里默认因子任务的种子文件，setup start-space 按空间导入一次。
 const defaultFactorSeed = "config/setup/factor-tasks.yaml"
 
 // factorSeed 是因子任务文件（yaml）。默认任务在 config/setup/factor-tasks.yaml，自己的任务写成同样格式的文件，
@@ -99,7 +99,7 @@ type setupFactorPlan struct {
 	Definitions []setupFactorDefinition
 	// Warnings 是不阻止导入但用户应该知道的配置关联问题。
 	Warnings []string
-	// ResumeDisabled 只给 setup start 导入默认种子用（命令行不暴露）：线上成员停用、文件里启用、参数一致时，
+	// ResumeDisabled 只给 setup start-space 导入默认种子用（命令行不暴露）：线上成员停用、文件里启用、参数一致时，
 	// 当作上次加了成员但启用那一步没做完，补调一次启用，而不是记冲突。用户手动执行的 factor task apply 保持 false，
 	// 不会把在管理台里手工停用的成员重新启用。
 	ResumeDisabled bool
@@ -440,7 +440,7 @@ const (
 	itemConflict   = "conflict"    // 与线上的不一致
 	itemOrphan     = "orphan"      // 线上任务里有、文件里没有的成员：只报告，不移除
 	itemNotWritten = "not_written" // 线上没有，但因为有冲突整份没有写入
-	itemEnabled    = "enabled"     // 已加入但停用的成员，这次接着启用（只在 setup start 导入默认种子时出现）
+	itemEnabled    = "enabled"     // 已加入但停用的成员，这次接着启用（只在 setup start-space 导入默认种子时出现）
 )
 
 // setupFactorItem 是一项的处理结果：分类、定义、任务或成员。成员项带成员键与全部列名。

@@ -30,7 +30,7 @@ type taskSeedItem struct {
 	DataType    string   `yaml:"data_type"`
 	TagIDs      []string `yaml:"tag_ids"`
 	Enabled     bool     `yaml:"enabled"`
-	// Start 只给 moox-cli setup start 用：manual 表示不随空间启动自动启用。不进任务表。
+	// Start 只给 moox-cli setup start-space 用：manual 表示不随空间启动自动启用。不进任务表。
 	Start         string         `yaml:"start"`
 	Creator       string         `yaml:"creator"`
 	CollectParams map[string]any `yaml:"collect_params"`

@@ -10,7 +10,7 @@
 ./scripts/build/build.sh collector          # moox-collector 与 moox-collector-cli（只有 init，初始化数据库）
 ./scripts/build/build.sh collector-stream
 TARGET_GOOS=linux TARGET_GOARCH=amd64 ./scripts/build/build.sh collector-scf
-SCF_SPACE_ID=crypto ./scripts/build/build-collector-scf-package.sh
+moox-cli collector function package --version dev   # 云函数代码包（zip，只含单一 main）
 go test -count=1 ./modules/collector/...
 ```
 

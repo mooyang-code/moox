@@ -42,9 +42,9 @@ BUNDLE="moox-${VERSION}"
 mkdir -p "${STAGE}/${BUNDLE}"
 git -C "${ROOT}" archive "${COMMIT}" | tar -x -C "${STAGE}/${BUNDLE}"
 
-server_targets=(admin host-gateway eventbus egress-proxy logcenter collector collector-stream collector-scf
-  factor-mgr factor-engine archive-mgr archive-worker strategy trade monitor
-  hostagent storage-cli storage)
+# 组件目标清单只有一份（scripts/build/targets.sh，storage 目标连带编出 moox-storage-cli）；发布另外要云函数程序。
+source "${ROOT}/scripts/build/targets.sh"
+server_targets=("${MOOX_SERVER_TARGETS[@]}" collector-scf)
 VERSION="${VERSION}" GIT_COMMIT="${COMMIT:0:8}" \
   bash "${ROOT}/scripts/build/build-linux-local.sh" --out "${STAGE}/binaries" "${server_targets[@]}"
 

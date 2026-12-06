@@ -28,7 +28,7 @@ func readCollectionTaskSeed(path string) (setupCollectionTaskSeed, error) {
 	return seed, nil
 }
 
-// manualStartTasks 返回种子里标了 start: manual 的任务 ID：setup start 不启用它们，由用户显式启用。
+// manualStartTasks 返回种子里标了 start: manual 的任务 ID：setup start-space 不启用它们，由用户显式启用。
 func manualStartTasks(path, spaceID string) (map[string]bool, error) {
 	seed, err := readCollectionTaskSeed(path)
 	if err != nil {
