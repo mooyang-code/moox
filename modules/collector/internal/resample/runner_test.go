@@ -122,6 +122,21 @@ func TestFallbackReportsUnmarkedBucketOnlyAfterLateness(t *testing.T) {
 	require.Empty(t, marker.GetFailedSubjects())
 }
 
+// 兜底自建全集时扣掉采集名单排除：被排除的标的实时不采，不能算进失败名单。
+func TestFallbackSkipsExcludedSubjects(t *testing.T) {
+	mgr := openState(t)
+	storage := newFakeStorage()
+	seedTask(t, mgr, storage, []string{"BTC"}, utc("2026-10-21T10:00:00Z"), utc("2026-10-21T10:15:00Z"))
+	require.NoError(t, mgr.SubjectExclusions().Set(context.Background(), []store.SubjectExclusion{{SpaceID: "crypto", SubjectID: "eth", Reason: "公告下架", Caller: "test"}}))
+	engine := &Engine{Primary: storage, Markers: storage, State: mgr.Resample()}
+	fallback := &Fallback{Tasks: mgr.Tasks(), Source: fakeSource{subjects: []string{"BTC", "ETH"}}, Exclusions: mgr.SubjectExclusions(), Engine: engine, Config: FallbackConfig{SpaceID: "crypto", LookbackBars: 1}}
+
+	require.NoError(t, fallback.Tick(context.Background(), utc("2026-10-21T10:17:01Z")))
+	require.Len(t, storage.reported, 1)
+	require.Equal(t, []string{"BTC"}, storage.reported[0].GetUniverseSubjectIds())
+	require.Empty(t, storage.reported[0].GetFailedSubjects(), "被排除的 ETH 不算失败")
+}
+
 // 宽限内（收盘不到 60 秒）的桶兜底检查不看：即使已有标记、还缺失败标的的行，也留给事件主路径，过了宽限才补；没有就绪的任务不检查。
 func TestFallbackSkipsGraceWindowAndUnpreparedTasks(t *testing.T) {
 	ctx := context.Background()

@@ -56,7 +56,7 @@ func newResampleRuntime(process *Runtime, dbm *store.Store, cfg *Config, source 
 		cfg:      k,
 		preparer: &collectorresample.Preparer{Tasks: dbm.Tasks(), Source: source, Catalog: catalog, Limit: 50},
 		fallback: &collectorresample.Fallback{
-			Tasks: dbm.Tasks(), Source: source, Engine: engine, Metrics: metrics,
+			Tasks: dbm.Tasks(), Source: source, Exclusions: dbm.SubjectExclusions(), Engine: engine, Metrics: metrics,
 			Config: collectorresample.FallbackConfig{LookbackBars: k.FallbackLookbackBars, Grace: k.FallbackGrace, MaxBucketsPerTick: k.FallbackMaxBuckets},
 		},
 	}
