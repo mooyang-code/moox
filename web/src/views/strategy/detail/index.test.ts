@@ -28,6 +28,7 @@ vi.mock("@/views/strategy/components/strategy-result-table.vue", () => ({
   })
 }));
 import DetailPage from "./index.vue";
+import { PENDING_SEED_LABEL } from "@/views/strategy/running/running-model";
 
 const stubs = {
   "a-button": { props: ["disabled"], template: '<button :disabled="disabled"><slot /></button>' },
@@ -123,6 +124,15 @@ describe("strategy detail page result paging", () => {
     await flushPromises();
     const replay = wrapper.findAll("button").find(item => item.text() === "回放")!;
     expect(replay.attributes("disabled")).toBeUndefined();
+  });
+
+  it("WA3：后端给出待生效原因时，状态徽标显示“待生效”（前端不再自己推导）", async () => {
+    ctx.store.instance.enabled = true;
+    ctx.store.instance.pending_reason = "history_seeding";
+    // a-tag 换成渲染插槽的替身，才能看到徽标文字。
+    const wrapper = mount(DetailPage, { global: { stubs: { ...stubs, "a-tag": { template: "<span><slot /></span>" } } } });
+    await flushPromises();
+    expect(wrapper.text()).toContain(PENDING_SEED_LABEL);
   });
 
   it("does not treat a result read error as an instance detail failure", async () => {

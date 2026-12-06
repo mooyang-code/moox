@@ -3,10 +3,8 @@ package input
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
 )
@@ -202,21 +200,8 @@ func TestAgeProbeCacheSkipsQueryUntilIndexChanges(t *testing.T) {
 	}
 }
 
-// memoryAgeStore 是内存里的 AgeStore，用来模拟跨重启的持久化。
-type memoryAgeStore struct{ saved map[string][]string }
-
-func (m *memoryAgeStore) LoadAgePassed(_ context.Context, spaceID, datasetID, indexID string, minAgeBars int, market string) ([]string, error) {
-	return m.saved[fmt.Sprintf("%s|%s|%s|%d|%s", spaceID, datasetID, indexID, minAgeBars, market)], nil
-}
-
-func (m *memoryAgeStore) SaveAgePassed(_ context.Context, spaceID, datasetID, indexID string, minAgeBars int, market string, ids []string, _ time.Time) error {
-	key := fmt.Sprintf("%s|%s|%s|%d|%s", spaceID, datasetID, indexID, minAgeBars, market)
-	m.saved[key] = append(m.saved[key], ids...)
-	return nil
-}
-
-// 持久化后“重启”（新的 MetaCache）第一期也不再探针。
-func TestAgeProbePersistsAcrossRestart(t *testing.T) {
+// SG5：年龄探针通过的标的只记在进程内。同一份缓存里不再探针，“重启”（新的 MetaCache）第一期要重新探针一次。
+func TestAgeProbeCacheIsProcessLocal(t *testing.T) {
 	client := newFakeClient("spot")
 	strategy := parseStrategy(t, strings.Replace(exampleDSL, "universe:\n", "universe:\n  min_age_bars: 24\n", 1))
 	resolved, program, err := Resolve(context.Background(), client, "space", []string{"ftask_1h"}, strategy)
@@ -229,7 +214,6 @@ func TestAgeProbePersistsAcrossRestart(t *testing.T) {
 		}
 		return rowsAt(query.Start, map[string]map[string]float64{"ETH-USDT": {"close": 10, "ma_20": 9, "bias_q_20": 0.5, "quote_volume_mean_20": 3e6, "quote_volume_mean_q_20": 0.4}}), 11, nil
 	}
-	store := &memoryAgeStore{saved: map[string][]string{}}
 	probes := func() int {
 		count := 0
 		for _, query := range client.queries {
@@ -246,16 +230,17 @@ func TestAgeProbePersistsAcrossRestart(t *testing.T) {
 		}
 	}
 	first := NewMetaCache()
-	first.Ages = store
 	load(first)
-	if probes() != 1 || len(store.saved) != 1 {
-		t.Fatalf("第一期应探针一次并持久化：probes=%d saved=%v", probes(), store.saved)
-	}
-	restarted := NewMetaCache()
-	restarted.Ages = store
-	load(restarted)
 	if probes() != 1 {
-		t.Fatalf("重启后应从持久化读回，不再探针：%d", probes())
+		t.Fatalf("第一期应探针一次：%d", probes())
+	}
+	load(first)
+	if probes() != 1 {
+		t.Fatalf("同一份缓存里不应再探针：%d", probes())
+	}
+	load(NewMetaCache())
+	if probes() != 2 {
+		t.Fatalf("重启后第一期应重新探针一次：%d", probes())
 	}
 }
 

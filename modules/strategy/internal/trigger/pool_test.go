@@ -13,6 +13,7 @@ import (
 	"github.com/mooyang-code/moox/modules/strategy/internal/input"
 	"github.com/mooyang-code/moox/modules/strategy/internal/pool"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
+	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
 	"github.com/mooyang-code/moox/modules/strategy/schema"
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/period"
@@ -285,7 +286,8 @@ func TestPoolMemberNeedingManualFixMarksInstanceDegraded(t *testing.T) {
 	}
 }
 
-// 所有成员都没通过时池 skipped，实例的规则状态不动（这里是预热完成时的状态）；之后正常求值时从它接着算。
+// 所有成员都没通过时池 skipped，实例的规则状态内容与它所在的期都不动（这里是预热完成时的状态）；之后正常求值时从它接着算。
+// SG2 起成员“市场不可用”由输入层判出，这一期走的是 pool.Step（摘要里带每个成员的原因），但跳过的期不写状态行。
 func TestPoolSkippedRecordKeepsState(t *testing.T) {
 	h := newPoolHarness(t, poolDSL("{a: 0.5, b: 0.5}"), standardMembers(), nil)
 	// 预热状态：成员 a 持有 {A: 1}，池目标 {A: 0.5}。
@@ -295,17 +297,17 @@ func TestPoolSkippedRecordKeepsState(t *testing.T) {
 	h.frame(2, abcFrame(3, 2, 1))
 	expectAck(t, h.deliverWith(2, map[string]string{"f": "h1", "g": "hg"}, "skipped"))
 	skipped := h.resultAt(2)
-	if skipped.Status != store.StatusSkipped || skipped.SkipReason != "factor_skipped" {
+	if skipped.Status != store.StatusSkipped || skipped.SkipReason != upstream.SkipMarketFailed {
 		t.Fatalf("所有成员都没通过：%+v", skipped)
 	}
 	if got := h.state(); got.Targets["A|spot"] != "0.5" || got.Members["a"].Targets["A|spot"] != "1" {
 		t.Fatalf("跳过的期不应动预热出的状态：%+v", got)
 	}
 	if row, _, _ := h.repo.GetState(context.Background(), "i1"); !row.BarEndTime.Equal(barStart(1)) {
-		t.Fatalf("跳过的期不推进状态所在的期：%s", row.BarEndTime)
+		t.Fatalf("跳过的期不应推进状态所在的期：%s", row.BarEndTime)
 	}
 	// 摘要也写成员状态（池详情里这些期不缺）：每个成员都记没通过的原因。
-	if pooled := h.summary(skipped).Pool; pooled == nil || len(pooled.Members) != 2 || pooled.Members[0].Status != engine.StatusSkipped || pooled.Members[0].Reason != "factor_skipped" || pooled.Members[1].ID != "b" {
+	if pooled := h.summary(skipped).Pool; pooled == nil || len(pooled.Members) != 2 || pooled.Members[0].Status != engine.StatusSkipped || pooled.Members[0].Reason != upstream.SkipMarketFailed || pooled.Members[1].ID != "b" {
 		t.Fatalf("skipped 记录的摘要要带池的成员状态：%s", skipped.SummaryJSON)
 	}
 	// 下一期恢复：从实例的规则状态接着算（成员 a 的上期持有 A 仍在）。

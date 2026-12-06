@@ -83,7 +83,6 @@ const skipReasons: Record<string, string> = {
   factor_missing: "因子状态缺失",
   factor_changed: "因子定义已变化",
   previous_version_unknown: "上一根版本未知",
-  factor_skipped: "因子本期跳过",
   universe_too_small: "可用标的太少",
   too_many_missing: "缺数比例过高",
   config_error: "配置错误",
@@ -94,7 +93,7 @@ const skipReasons: Record<string, string> = {
   expired: "周期已过期",
   infra_retry_exhausted: "读取重试耗尽",
   market_missing: "另一个市场的数据未到",
-  market_failed: "市场整体失败（因子失败比例过高）",
+  market_failed: "本期没有可用的市场（因子被跳过或失败过多）",
   catchup: "恢复追赶中，不发目标（就绪时照常求值、只推进规则状态）",
   pool_warmup_failed: "策略池预热失败"
 };
@@ -104,9 +103,8 @@ const skipNextSteps: Record<string, string> = {
   factor_changed: "停用再启用实例，按新的因子定义重新固化",
   previous_version_unknown: "通常下一期自动恢复；持续出现时停用再启用实例",
   factor_missing: "等上游计算任务产出，通常自动恢复；持续出现时查看计算任务",
-  factor_skipped: "上游因子本期跳过，通常自动恢复；持续出现时查看计算任务",
   market_missing: "等另一个市场的计算任务产出，通常自动恢复",
-  market_failed: "上游因子失败比例过高，查看计算任务的失败原因",
+  market_failed: "看计算任务本期的跳过与失败原因；数据重置、新建任务后通常自动恢复",
   no_data: "本期没有数据，通常自动恢复；持续出现时查看采集和计算任务",
   universe_too_small: "可用标的太少：检查数据覆盖，或调整策略的标的池",
   too_many_missing: "缺数比例过高：检查采集和计算任务的覆盖",

@@ -69,27 +69,18 @@ export function replayDeclared(form: ReplayFormState): boolean {
 }
 
 /**
- * 回放要读取任务的市场（现货、永续、股票先后），含参考市场（后端要求参考市场的任务也登记）：从实例发起时原样是实例任务的键
- * （后端要求与实例登记的任务一致）；其余按后端推出的任务键，没写 market 时只读一个任务，市场取用户选的。
+ * 回放要读取任务的市场（现货、永续、股票先后）：从实例发起时原样是实例任务的键（后端要求与实例登记的任务一致）；
+ * 其余按后端推出的任务键，没写 market 时只读一个任务，市场取用户选的。
  */
 export function replayMarkets(form: ReplayFormState): string[] {
   if (form.instance_id) return MARKET_ORDER.filter(market => form.tasks[market]);
   return taskKeyMarkets(requirementTaskKeys(form.requirement, form.single_market));
 }
 
-/**
- * 主帧市场：回放读的市场去掉参考市场（参考市场只用于年龄判定，不交易）。股票判断、资金费列与手续费按它判断；
- * 从实例发起时参考市场按实例引用的定义读出，还没读到时按全部市场算。
- */
+/** 主帧市场：股票判断、资金费列与手续费按它判断。 */
 export function replayMainMarkets(form: ReplayFormState): string[] {
   if (!form.instance_id) return mainMarkets(form.requirement, form.single_market);
-  const references = form.requirement?.referenceMarkets ?? [];
-  return replayMarkets(form).filter(market => !references.includes(market));
-}
-
-/** 这个市场在回放里是不是参考市场。 */
-export function replayIsReference(form: ReplayFormState, market: string): boolean {
-  return (form.requirement?.referenceMarkets ?? []).includes(market);
+  return replayMarkets(form);
 }
 
 /** drift 池的回放起点说明：直接读后端 requirement 的池分配方式与漂移起点；不是 drift 池或从实例发起时为空串。 */

@@ -52,6 +52,8 @@ type fakeResolver struct {
 	calendar string
 	// series 是“因子现算”提交校验返回的主帧序列数（为 0 时按 3 个标的 × 市场数）。
 	series int
+	// sourceDataset 非空时每个任务的结果数据集都带这个源数据集（模拟绑定合成目标的实例）。
+	sourceDataset string
 }
 
 // TaskMarket：后缀 swap 的任务是永续，其余现货；taskMarkets 里登记的优先。
@@ -103,7 +105,7 @@ func (f *fakeResolver) Resolve(_ context.Context, _ string, registered map[strin
 			market = []string{"spot", "swap"}[i]
 			mode = dsl.Market{Select: dsl.MarketBoth, Prefer: dsl.MarketSpot}
 		}
-		tasks[market] = input.TaskBinding{FactorTaskID: id, DatasetID: datasetID}
+		tasks[market] = input.TaskBinding{FactorTaskID: id, DatasetID: datasetID, SourceDatasetID: f.sourceDataset}
 	}
 	strategy.Market = mode
 	program, err := dsl.Compile(strategy, columns)

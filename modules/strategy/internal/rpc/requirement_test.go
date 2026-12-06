@@ -8,7 +8,7 @@ import (
 	strategypb "github.com/mooyang-code/moox/modules/strategy/proto/strategygen"
 )
 
-// 建实例要绑定的任务由后端从 DSL 推出：写了 market 的给出主帧市场、参考市场与 来源名:市场；没写 market 的只说明市场待定；
+// 建实例要绑定的任务由后端从 DSL 推出：写了 market 的给出主帧市场与 来源名:市场；没写 market 的只说明市场待定；
 // 策略池取成员市场的并集，成员不存在、股票成员与现货永续成员混放记问题。ValidateStrategy 与 GetStrategy 都带上。
 func TestStrategyTaskRequirement(t *testing.T) {
 	h := newHarness(t)
@@ -29,13 +29,6 @@ func TestStrategyTaskRequirement(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got.GetSources(), []*strategypb.StrategySourceRequirement{{Name: "daily", Frequency: "1d"}}) {
 		t.Fatalf("来源：%+v", got.GetSources())
-	}
-	reference := "name: r\nbar: 1h\nmarket: {select: swap, reference: [spot]}\nuniverse: {min_age_bars: 3, age_markets: all}\nrules:\n  - {id: r, type: rank, score: close, select: {top: 1}, weight: 1}\n"
-	if got := validate(reference); keys(got) != "swap,spot" || strings.Join(got.GetReferenceMarkets(), ",") != "spot" {
-		t.Fatalf("参考市场：%+v", got)
-	}
-	if got := validate(demoDSL); len(got.GetReferenceMarkets()) != 0 {
-		t.Fatalf("没写参考市场时为空：%+v", got)
 	}
 	if got := validate(demoDSL); got.GetMarketDeclared() || len(got.GetTaskKeys()) != 0 {
 		t.Fatalf("没写 market 时市场待定：%+v", got)

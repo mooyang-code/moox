@@ -44,15 +44,18 @@ func TestHandlerPassesPreviousHoldingsToLoadBar(t *testing.T) {
 	if len(rec.bars) != 1 || len(rec.bars[0].Held) != 0 {
 		t.Fatalf("首期没有上期状态，Held 应为空：%+v", rec.bars)
 	}
-	// 第 3 期因子被跳过（不装配），第 4 期的 Held 仍是第 2 期的持仓。
+	// 第 3 期因子被跳过：仍走一次装配（唯一的市场不可用，装配里整期跳过），第 4 期的 Held 仍是第 2 期的持仓。
 	h.now = start.Add(time.Hour)
 	message, payload := h.event(3, map[string]string{"f": "h1"}, "skipped")
 	expectAck(t, h.handler.Handle(context.Background(), message, payload))
 	h.now = start.Add(2 * time.Hour)
 	h.frame(4, map[string]map[string]float64{"A": {"m": 1}, "B": {"m": 2}, "C": {"m": 3}})
 	expectAck(t, h.deliver(4))
-	if len(rec.bars) != 2 || !reflect.DeepEqual(rec.bars[1].Held, heldSet("spot", "A", "B")) {
+	if len(rec.bars) != 3 || !reflect.DeepEqual(rec.bars[2].Held, heldSet("spot", "A", "B")) {
 		t.Fatalf("第 4 期应带第 2 期的持仓：%+v", rec.bars)
+	}
+	if rec.bars[1].Unavailable["spot"] == "" || !reflect.DeepEqual(rec.bars[1].Held, heldSet("spot", "A", "B")) {
+		t.Fatalf("被跳过的第 3 期也带着第 2 期的持仓与不可用市场：%+v", rec.bars[1])
 	}
 }
 

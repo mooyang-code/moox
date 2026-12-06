@@ -43,24 +43,14 @@ export function requirementTaskKeys(requirement: StrategyTaskRequirement | null 
   return [singleMarket, ...requirement.sources.map(source => sourceTaskKey(source.name, singleMarket))];
 }
 
-/** 参考市场（只用于年龄判定）：要求里给出、并且在任务键里的。 */
-export function requirementReferenceMarkets(
-  requirement: StrategyTaskRequirement | null | undefined,
-  keys: readonly string[]
-): string[] {
-  return (requirement?.referenceMarkets ?? []).filter(market => keys.includes(market));
-}
-
-/** 任务键里的市场（不带来源的键，含参考市场），顺序同任务键。 */
+/** 任务键里的市场（不带来源的键），顺序同任务键。 */
 export function taskKeyMarkets(keys: readonly string[]): string[] {
   return keys.filter(key => !splitTaskKey(key).source);
 }
 
-/** 主帧市场：任务键里不带来源、也不是参考市场的键，顺序同任务键。建实例的账户筛选、股票判断与资金费列按它判断。 */
+/** 主帧市场：任务键里不带来源的键，顺序同任务键。建实例的账户筛选、股票判断与资金费列按它判断。 */
 export function mainMarkets(requirement: StrategyTaskRequirement | null | undefined, singleMarket: string): string[] {
-  const keys = requirementTaskKeys(requirement, singleMarket);
-  const references = requirementReferenceMarkets(requirement, keys);
-  return keys.filter(key => !splitTaskKey(key).source && !references.includes(key));
+  return taskKeyMarkets(requirementTaskKeys(requirement, singleMarket));
 }
 
 /** 实例绑定的计算任务，按市场先后排列，附加来源的任务（来源名:市场）按键排在最后。 */

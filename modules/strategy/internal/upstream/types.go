@@ -61,8 +61,9 @@ func (e *SkipError) Error() string {
 const (
 	SkipConfigError     = "config_error"
 	SkipAmbiguousSeries = "ambiguous_series"
-	// SkipMarketFailed 表示多市场策略里选币市场、或所有市场本期整体失败（某个因子在市场里失败的标的占比超过 max_missing）：
-	// 没有可用的市场。属于数据类原因，不计实例故障；它不是“数据还在积累”，持续出现要走数据集新鲜度告警，不归入积累中。
+	// SkipMarketFailed 表示本期没有可用的市场：选币市场、或全部市场本期整体不可用（因子被整体跳过，或某个因子在这个市场里失败的
+	// 标的占比超过 max_missing）。单市场策略的因子被整体跳过也记这个原因。属于数据类原因，不计实例故障；在积累期上限之内
+	// 记为积累中（数据重置、新建因子任务后必然有一段），超过上限回到失败处理、走数据集新鲜度告警。
 	SkipMarketFailed = "market_failed"
 	// SkipHistoryInsufficient 表示 View 当前覆盖的历史不足以判断 min_age_bars，不能把标的当作新上市剔除。
 	SkipHistoryInsufficient = "history_insufficient"

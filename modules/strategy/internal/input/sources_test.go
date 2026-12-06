@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/strategy/internal/dsl"
 	"github.com/mooyang-code/moox/modules/strategy/internal/engine"
 	"github.com/mooyang-code/moox/modules/strategy/internal/readiness"
 
@@ -211,7 +212,7 @@ func TestLoadBarReadsSourceAsOf(t *testing.T) {
 	}
 	// 汇合 bar 上来源的因子被整体跳过：本期不读来源，来源列按缺数处理（全部缺数，max_missing=1 时没有可选的标的）。
 	sourceStarts = nil
-	loaded, err := Loader{Client: client}.LoadBar(context.Background(), "space", resolved, program, Bar{BarStart: day.Add(23 * time.Hour), SourceDown: map[string]string{"daily": "因子被跳过"}})
+	loaded, err := Loader{Client: client}.LoadBar(context.Background(), "space", resolved, program, Bar{BarStart: day.Add(23 * time.Hour), SourceDown: map[string]string{dsl.TaskKey("daily", "spot"): "因子被跳过"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,6 +221,50 @@ func TestLoadBarReadsSourceAsOf(t *testing.T) {
 	}
 	if _, has := loaded.Frame.Markets["spot"].Rows["BTC-USDT"].Values["daily.close"]; has {
 		t.Fatal("来源不可用时来源列应缺数")
+	}
+}
+
+// G22：附加来源按（来源, 市场）判不可用。现货的来源因子本期被跳过时只有现货的来源列按缺数处理，
+// 永续的来源照常读；原来按来源名记，另一个市场的来源列也被一并当成缺数（偏保守）。
+func TestLoadBarSourceDownPerMarket(t *testing.T) {
+	client := newDualClient()
+	withDailySource(client, "spot", "")
+	// 永续也绑一个日线来源任务（ftask_swapd1d），列与现货的一致。
+	swapDaily := client.views["dataset_factor_d1d"]
+	swapDaily.DatasetID = "dataset_factor_swapd1d"
+	client.views["dataset_factor_swapd1d"] = swapDaily
+	client.datasets["dataset_factor_swapd1d"] = upstream.DatasetInfo{DatasetID: "dataset_factor_swapd1d", Status: "active", Frequency: "1d", Retention: "forever", Attributes: map[string]string{"source_dataset_id": "ds_kline_swapd"}}
+	client.datasets["ds_kline_swapd"] = upstream.DatasetInfo{DatasetID: "ds_kline_swapd", Status: "active", Frequency: "1d", Retention: "forever", Attributes: map[string]string{}, SubjectTags: []string{"binance_swap"}}
+	tasks := map[string]string{"spot": "ftask_1h", "swap": "ftask_swap1h", "daily:spot": "ftask_d1d", "daily:swap": "ftask_swapd1d"}
+	strategy := parseStrategy(t, strings.Replace(sourceDSL, "bar: 1h\n", "bar: 1h\nmarket: {select: both, prefer: swap}\n", 1))
+	resolved, program, err := ResolveTasks(context.Background(), client, "space", tasks, strategy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	day := time.Date(2026, 9, 30, 0, 0, 0, 0, time.UTC) // 2026-10-01 00:00 收盘的日线
+	var sourceReads []string
+	client.rows = func(query upstream.Query) ([]upstream.Row, uint64, error) {
+		if strings.HasSuffix(query.DatasetID, "d1d") {
+			sourceReads = append(sourceReads, query.DatasetID)
+			return rowsAt(day, map[string]map[string]float64{"BTC-USDT": {"close": 10, "ma__20": 9}, "ETH-USDT": {"close": 10, "ma__20": 9}}), 7, nil
+		}
+		return rowsAt(query.End.Add(-time.Nanosecond), map[string]map[string]float64{"BTC-USDT": {"ma_20": 1}, "ETH-USDT": {"ma_20": 3}}), 1, nil
+	}
+	loaded, err := Loader{Client: client}.LoadBar(context.Background(), "space", resolved, program, Bar{
+		BarStart: day.Add(23 * time.Hour), Readiness: map[string]readiness.Result{},
+		SourceDown: map[string]string{dsl.TaskKey("daily", "spot"): "成员 dma 本期被跳过"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sourceReads) != 1 || sourceReads[0] != "dataset_factor_swapd1d" {
+		t.Fatalf("只应读永续的来源 View：%v", sourceReads)
+	}
+	if _, has := loaded.Frame.Markets["spot"].Rows["BTC-USDT"].Values["daily.close"]; has {
+		t.Fatal("现货的来源列应按缺数处理")
+	}
+	if got := loaded.Frame.Markets["swap"].Rows["BTC-USDT"].Values["daily.close"]; got != 10 {
+		t.Fatalf("永续的来源列应照常读到：%+v", loaded.Frame.Markets["swap"].Rows["BTC-USDT"].Values)
 	}
 }
 
@@ -301,45 +346,41 @@ func TestExpectedViewsBySourceAlignment(t *testing.T) {
 	if err != nil || strings.Join(other, ",") != "dataset_factor_1h" {
 		t.Fatalf("其余时刻只等主帧：%v %v", other, err)
 	}
-	if key, source, reference, ok := resolved.RoleOfDataset("dataset_factor_d1d"); !ok || source != "daily" || key != "spot" || reference {
-		t.Fatalf("来源 View 的角色：%s %s %v %v", key, source, reference, ok)
+	if key, source, ok := resolved.RoleOfDataset("dataset_factor_d1d"); !ok || source != "daily" || key != "spot" {
+		t.Fatalf("来源 View 的角色：%s %s %v", key, source, ok)
 	}
 }
 
-// referenceDSL 是永续单市场加现货参考市场的策略：age_markets: all 要求两个市场都满 3 根。
-const referenceDSL = `name: with_reference
-market: {select: swap, prefer: swap, reference: [spot]}
+// dualRuleMarketDSL 用两个市场加规则级市场表达“只在永续下单、但年龄要在现货、永续都满 3 根”：
+// 原先这类需求写成单市场加 market.reference，参考市场已删除（SG4）。
+const dualRuleMarketDSL = `name: dual_rule_market
+market: {select: both, prefer: swap}
 universe: {min_age_bars: 3, age_markets: all}
 rules:
   - id: r
     type: rank
+    market: swap
     score: "ma_20"
     select: {top: 2}
     weight: 1
 portfolio: {max_missing: 1}
 `
 
-// S3 参考市场：单市场加参考市场时 age_markets: all 读参考市场的历史判年龄；参考市场不进帧、不参与选择与下单。
-func TestReferenceMarketAgeJudgement(t *testing.T) {
+// SG4：两个市场都读行、都判年龄，规则级市场让目标只落在永续——与原先的参考市场效果一致，
+// 区别是另一个市场的行也会读进帧（参考市场只判年龄、不读行）。
+func TestDualMarketRuleMarketAgeMarketsAll(t *testing.T) {
 	client := newDualClient()
 	for _, id := range []string{"dataset_factor_1h", "dataset_factor_swap1h"} {
 		view := client.views[id]
 		view.SeriesBars = 1000
 		client.views[id] = view
 	}
-	tasks := map[string]string{"swap": "ftask_swap1h", "spot": "ftask_1h"}
-	resolved, program, err := ResolveTasks(context.Background(), client, "space", tasks, parseStrategy(t, referenceDSL))
+	resolved, program, err := Resolve(context.Background(), client, "space", []string{"ftask_1h", "ftask_swap1h"}, parseStrategy(t, dualRuleMarketDSL))
 	if err != nil {
 		t.Fatalf("解析失败：%v", err)
 	}
-	if resolved.Market.Select != "swap" || len(resolved.Tasks) != 1 || resolved.References["spot"].DatasetID != "dataset_factor_1h" || resolved.HasSources() {
-		t.Fatalf("参考市场不进主帧：%+v", resolved)
-	}
-	if err := CheckResolvedMarkets(resolved, tasks); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, reference, ok := resolved.RoleOfDataset("dataset_factor_1h"); !ok || !reference {
-		t.Fatal("现货 View 是参考市场")
+	if len(resolved.Tasks) != 2 || resolved.RuleAges["r"] != (AgeRule{MinBars: 3, AllMarkets: true, Market: "swap"}) {
+		t.Fatalf("两个市场加规则级市场：%+v", resolved)
 	}
 	client.rows = func(query upstream.Query) ([]upstream.Row, uint64, error) {
 		if len(query.Columns) == 1 && query.Columns[0] == "close" && query.End.Before(barStart) {
@@ -350,16 +391,14 @@ func TestReferenceMarketAgeJudgement(t *testing.T) {
 			return rowsAt(query.Start, map[string]map[string]float64{"BTC-USDT": {"close": 1}}), 1, nil
 		}
 		if query.DatasetID == "dataset_factor_1h" {
-			t.Fatalf("参考市场不读行：%+v", query)
+			return rowsAt(barStart, map[string]map[string]float64{"BTC-USDT": {"ma_20": 1}, "ETH-USDT": {"ma_20": 2}}), 1, nil
 		}
 		return rowsAt(barStart, map[string]map[string]float64{"BTC-USDT": {"ma_20": 1}, "ETH-USDT": {"ma_20": 2}, "DOGE-USDT": {"ma_20": 3}}), 1, nil
 	}
-	loaded, err := Loader{Client: client}.LoadBar(context.Background(), "space", resolved, program, Bar{BarStart: barStart, Readiness: map[string]readiness.Result{}})
+	universes := map[string][]string{"spot": {"BTC-USDT", "ETH-USDT"}, "swap": {"BTC-USDT", "ETH-USDT", "DOGE-USDT"}}
+	loaded, err := Loader{Client: client}.LoadBar(context.Background(), "space", resolved, program, Bar{BarStart: barStart, EventUniverse: universes, Readiness: map[string]readiness.Result{}})
 	if err != nil {
 		t.Fatal(err)
-	}
-	if _, inFrame := loaded.Frame.Markets["spot"]; inFrame || len(loaded.Frame.Markets) != 1 {
-		t.Fatalf("参考市场不进帧：%+v", loaded.Frame.Markets)
 	}
 	aged := strings.Join(loaded.Sets.AgedOut["r"], ",")
 	if aged != "DOGE-USDT,ETH-USDT" {
@@ -375,16 +414,12 @@ func TestReferenceMarketAgeJudgement(t *testing.T) {
 	if decision.Status != engine.StatusOK || len(decision.Targets) != 1 || decision.Targets[0].InstrumentID != "BTC-USDT" || decision.Targets[0].Market != "swap" {
 		t.Fatalf("目标不符：%+v %v", decision.Targets, decision.Summary.Notes)
 	}
-	// 参考市场的绑定校验：DSL 写了参考市场却没登记任务；单市场写了 all 但没有参考市场照旧拒绝。
-	if _, _, err := ResolveTasks(context.Background(), client, "space", map[string]string{"swap": "ftask_swap1h"}, parseStrategy(t, referenceDSL)); err == nil || !strings.Contains(err.Error(), "需要绑定这个市场的因子任务") {
-		t.Fatalf("没登记参考任务应拒绝：%v", err)
-	}
-	noReference := strings.Replace(referenceDSL, ", reference: [spot]", "", 1)
-	if _, _, err := ResolveTasks(context.Background(), client, "space", map[string]string{"swap": "ftask_swap1h"}, parseStrategy(t, noReference)); err == nil || !strings.Contains(err.Error(), "market.reference") {
-		t.Fatalf("单市场写 all 又没有参考市场应拒绝：%v", err)
-	}
-	if _, _, err := ResolveTasks(context.Background(), client, "space", map[string]string{"swap": "ftask_swap1h", "spot": "ftask_swap1h"}, parseStrategy(t, referenceDSL)); err == nil || !strings.Contains(err.Error(), "源数据集是 swap 市场") {
-		t.Fatalf("参考任务的市场不对应拒绝：%v", err)
+	// 只绑一个市场时 age_markets: all 与 each 没有区别，启用时直接拒绝（要改成现货、永续两个市场）。
+	single := strings.Replace(dualRuleMarketDSL, "market: {select: both, prefer: swap}", "market: {select: swap}", 1)
+	single = strings.Replace(single, "    market: swap\n", "", 1)
+	if _, _, err := Resolve(context.Background(), client, "space", []string{"ftask_swap1h"}, parseStrategy(t, single)); err == nil ||
+		!strings.Contains(err.Error(), "请去掉 age_markets: all，或把策略改成现货、永续两个市场") {
+		t.Fatalf("单市场写 all 应拒绝并指向两个市场的写法：%v", err)
 	}
 }
 

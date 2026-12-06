@@ -275,12 +275,8 @@ func (h *Handler) process(ctx context.Context, loader Loader, instance store.Ins
 		}
 	}
 	calendar, bar := rt.resolved.Calendar, rt.resolved.Bar
-	_, sourceName, reference, bound := rt.resolved.RoleOfDataset(payload.GetDatasetId())
-	switch {
-	case bound && reference:
-		// 参考市场只用于年龄判定，按需读取，不等它的就绪事件。
-		return nil
-	case bound && sourceName != "":
+	_, sourceName, bound := rt.resolved.RoleOfDataset(payload.GetDatasetId())
+	if bound && sourceName != "" {
 		return h.sourceArrival(ctx, loader, instance, rt, message, payload, sourceName, periodTime)
 	}
 	if !bound {
@@ -402,9 +398,12 @@ func (h *Handler) process(ctx context.Context, loader Loader, instance store.Ins
 		expected = latest.ResultID
 	}
 	for attempt := 0; ; attempt++ {
-		decision, loaded, err := h.evaluate(ctx, p, ready)
+		decision, loaded, skip, err := h.evaluate(ctx, p, ready)
 		if err != nil {
 			return err
+		}
+		if skip != nil {
+			return h.commitSkipped(ctx, p, skip.Reason, skip.Detail)
 		}
 		if decision == nil {
 			return nil
@@ -469,8 +468,9 @@ func (h *Handler) process(ctx context.Context, loader Loader, instance store.Ins
 	}
 }
 
-// evaluate 读取输入并求值。返回 nil 决策表示本期已作为 skipped 落库。
-func (h *Handler) evaluate(ctx context.Context, p *periodContext, ready mergedReadiness) (*engine.Decision, input.Loaded, error) {
+// evaluate 读取输入并求值。返回非空 skip 表示本期没有可用输入、还没落库，由调用方决定记成哪个原因码
+// （正常周期按输入层给出的原因，迟到/追赶周期统一记 expired/catchup）；decision 与 skip 都为 nil 表示本期已作为 skipped 落库。
+func (h *Handler) evaluate(ctx context.Context, p *periodContext, ready mergedReadiness) (*engine.Decision, input.Loaded, *upstream.SkipError, error) {
 	rt := p.runtime
 	key := p.eventID + "\x00" + p.instance.InstanceID
 	if detail, done := h.exhausted[key]; done {
@@ -479,7 +479,7 @@ func (h *Handler) evaluate(ctx context.Context, p *periodContext, ready mergedRe
 		if err == nil {
 			delete(h.exhausted, key)
 		}
-		return nil, input.Loaded{}, err
+		return nil, input.Loaded{}, nil, err
 	}
 	if rt.pool != nil {
 		return h.evaluatePool(ctx, p, key, ready)
@@ -490,14 +490,14 @@ func (h *Handler) evaluate(ctx context.Context, p *periodContext, ready mergedRe
 	stateTook := h.now().Sub(stateStart)
 	if err != nil || !ok {
 		p.timing.eval = stateTook
-		return nil, input.Loaded{}, err
+		return nil, input.Loaded{}, nil, err
 	}
 	loaded, skip, terminal, err := h.loadInput(ctx, p, key, rt.resolved, rt.program, ready, previous)
 	if terminal || err != nil {
-		return nil, input.Loaded{}, err
+		return nil, input.Loaded{}, nil, err
 	}
 	if skip != nil {
-		return nil, input.Loaded{}, h.commitSkipped(ctx, p, skip.Reason, skip.Detail)
+		return nil, input.Loaded{}, skip, nil
 	}
 	// “求值”耗时从装配输入之后算起，再加上读上期状态的时间（不与“读取”重叠）。
 	evalStart := h.now().Add(-stateTook)
@@ -506,9 +506,9 @@ func (h *Handler) evaluate(ctx context.Context, p *periodContext, ready mergedRe
 	decision, err := engine.Evaluate(rt.program, loaded.Frame, previous)
 	p.timing.evalRun = h.now().Sub(runStart)
 	if err != nil {
-		return nil, input.Loaded{}, h.commitSkipped(ctx, p, upstream.SkipConfigError, err.Error())
+		return nil, input.Loaded{}, nil, h.commitSkipped(ctx, p, upstream.SkipConfigError, err.Error())
 	}
-	return &decision, loaded, nil
+	return &decision, loaded, nil, nil
 }
 
 // previousState 读取实例的规则状态（每个实例一行，见 store.State）作为本期求值的起点；还没有状态时从零开始。
@@ -603,23 +603,60 @@ func (h *Handler) loadInput(ctx context.Context, p *periodContext, key string, r
 }
 
 // advanceState 对不发目标的迟到周期（追赶、有效期已过）求值并只记录推进后的规则状态，记为 skipped(reason)。
-// 求值没有给出 ok 决策时与原来一致，只记 skipped(reason)。
+// 求值没有给出 ok 决策时只记 skipped：原因码按 lateSkipReason 定（数据类原因统一记 expired/catchup，
+// 普通策略与策略池一个口径）。
 func (h *Handler) advanceState(ctx context.Context, p *periodContext, ready mergedReadiness, reason, detail string) error {
-	decision, loaded, err := h.evaluate(ctx, p, ready)
-	if err != nil || decision == nil {
+	decision, loaded, skip, err := h.evaluate(ctx, p, ready)
+	if err != nil {
 		return err
+	}
+	if skip != nil {
+		lateReason, lateDetail := lateSkipReason(reason, detail, skip.Reason, skip.Detail)
+		return h.commitSkipped(ctx, p, lateReason, lateDetail)
+	}
+	if decision == nil {
+		return nil
 	}
 	return h.commitStateOnly(ctx, p, *decision, loaded, reason, detail)
 }
 
+// lateSkipReason 决定迟到周期（有效期已过 expired、恢复追赶 catchup）落库的原因码与说明：
+//   - 需要人工处理的原因（配置错误、历史不足、同一标的多个序列、因子定义已变）保留自己的原因码，
+//     记成 catchup/expired 会让实例的 degraded 与模块健康失败都看不见；
+//   - 其余数据类原因（本期没有可用的市场、守门跳过等本来就会自动恢复的）统一记 expired/catchup，
+//     本来的原因写进说明。普通策略与策略池同一个口径，不会一边记 market_failed、一边记 catchup。
+func lateSkipReason(late, lateDetail, actual, actualDetail string) (string, string) {
+	if degradingReasons[actual] {
+		if actualDetail != "" {
+			return actual, actualDetail
+		}
+		return actual, lateDetail
+	}
+	if actual == "" {
+		return late, lateDetail
+	}
+	note := actual
+	if actualDetail != "" {
+		note += "：" + actualDetail
+	}
+	return late, lateDetail + "（" + note + "）"
+}
+
 // commitStateOnly 把一次求值只当作状态推进写成 skipped(reason)：不带目标、不投递，推进后的规则状态与这条记录同事务写进实例的状态行。
-// 决策不是 ok（守门跳过）时只记 skipped(reason)。
+// 决策不是 ok（守门跳过、策略池全员没通过）时不写状态行，只记 skipped，原因码按 lateSkipReason 定。
 func (h *Handler) commitStateOnly(ctx context.Context, p *periodContext, decision engine.Decision, loaded input.Loaded, reason, detail string) error {
 	if decision.Status != engine.StatusOK {
-		return h.commitSkipped(ctx, p, reason, detail)
+		// 求值出的跳过：原因与摘要里的说明都带上（要人工处理的原因保留自己的原因码，详见 lateSkipReason）。
+		lateReason, lateDetail := lateSkipReason(reason, detail, decision.SkipReason, strings.Join(decision.Summary.Notes, "；"))
+		return h.commitSkipped(ctx, p, lateReason, lateDetail)
+	}
+	// 这一期确实求值出了新状态，要随记录写进状态行：先序列化，再把决策转成 skipped（buildResult 对 skipped 的决策不写状态行）。
+	state, err := json.Marshal(decision.State)
+	if err != nil {
+		return h.commitSkipped(ctx, p, upstream.SkipConfigError, err.Error())
 	}
 	decision.Status, decision.SkipReason, decision.Targets = engine.StatusSkipped, reason, nil
-	result, _, state, err := h.buildResult(ctx, p, decision, loaded)
+	result, _, _, err := h.buildResult(ctx, p, decision, loaded)
 	if err != nil {
 		return h.commitSkipped(ctx, p, upstream.SkipConfigError, err.Error())
 	}
@@ -632,6 +669,7 @@ func (h *Handler) commitStateOnly(ctx context.Context, p *periodContext, decisio
 }
 
 // buildResult 把决策转成存储行与求值之后的规则状态（随结果同事务写进实例的状态行）；ok 且绑定账户的结果携带目标事件。
+// 跳过的决策不返回状态（状态与状态行所在的期都不动）。
 func (h *Handler) buildResult(ctx context.Context, p *periodContext, decision engine.Decision, loaded input.Loaded) (store.Result, []store.ResultItem, json.RawMessage, error) {
 	resultID, err := store.NewID()
 	if err != nil {
@@ -641,9 +679,14 @@ func (h *Handler) buildResult(ctx context.Context, p *periodContext, decision en
 	if err != nil {
 		return store.Result{}, nil, nil, err
 	}
-	states, err := json.Marshal(decision.State)
-	if err != nil {
-		return store.Result{}, nil, nil, err
+	// 跳过的期不写状态行：这类决策的状态是原样沿用的上期状态（规则状态里的入场序号、池的成员账本与 last_bar_index 都还停在更早那一期），
+	// 把状态行的期推进到本期会让停用后重开的续预热从这一期之后起算，漏掉中间那些 View 里已经补齐的真实周期。
+	// 只有把原本 ok 的迟到/追赶结果转成 skipped 的 commitStateOnly 才写状态行，它自己序列化推进后的状态。
+	var states json.RawMessage
+	if decision.Status != engine.StatusSkipped {
+		if states, err = json.Marshal(decision.State); err != nil {
+			return store.Result{}, nil, nil, err
+		}
 	}
 	summary, err := EncodeSummary(decision.Summary, loaded.Sets.Notes)
 	if err != nil {

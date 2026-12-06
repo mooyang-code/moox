@@ -12,55 +12,10 @@ import (
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
 )
 
-// referenceLoad 是一期里一个参考市场的年龄判定输入：参考 View（带覆盖统计）与参考数据集的活跃标的。
-type referenceLoad struct {
-	market string
-	view   upstream.ViewInfo
-	active map[string]upstream.Subject
-}
-
-// loadReferences 读取参考市场的 View 与活跃标的：参考市场只做年龄探针（修订号不固定），不读行、不进帧。
-func (l Loader) loadReferences(ctx context.Context, spaceID string, resolved Resolved) ([]*referenceLoad, error) {
-	if len(resolved.References) == 0 {
-		return nil, nil
-	}
-	loads := make([]*referenceLoad, 0, len(resolved.References))
-	for _, market := range sortedKeys(resolved.References) {
-		task := resolved.References[market]
-		view, err := l.Client.GetView(ctx, spaceID, task.DatasetID)
-		if err != nil {
-			return nil, err
-		}
-		if view.Status != "" && view.Status != "active" {
-			return nil, &upstream.SkipError{Reason: upstream.SkipConfigError, Detail: fmt.Sprintf("参考市场的 View %s 的状态是 %s，不再提供数据，请重新绑定实例", task.DatasetID, view.Status)}
-		}
-		if view.ActiveIndexID == "" {
-			return nil, fmt.Errorf("参考市场的 View %s 没有活动索引", task.DatasetID)
-		}
-		if !strings.EqualFold(view.Frequency, resolved.Bar) {
-			return nil, &upstream.SkipError{Reason: upstream.SkipConfigError, Detail: fmt.Sprintf("参考市场的 View %s 的周期已变化，请重新启用实例", task.DatasetID)}
-		}
-		if view, err = WithCoverage(ctx, l.Client, spaceID, view, false); err != nil {
-			return nil, err
-		}
-		subjects, err := l.Client.ListDatasetSubjects(ctx, spaceID, view.DatasetID)
-		if err != nil {
-			return nil, err
-		}
-		active := make(map[string]upstream.Subject, len(subjects))
-		for _, subject := range subjects {
-			if subject.Active {
-				active[subject.SubjectID] = subject
-			}
-		}
-		loads = append(loads, &referenceLoad{market: market, view: view, active: active})
-	}
-	return loads, nil
-}
-
 // mergeSources 按 as-of 读附加来源，把来源列以 来源名.列名 并进帧里各市场的行（见 MergeSourceRows）。每个来源在每个主帧市场上
 // 读一次：只读应读的那一根（ClosedPeriod(来源日历, 来源周期, 主帧 BarEnd)），修订号不固定、读回服务端当前的修订号。
-// down 里的来源本期不读（汇合 bar 上来源的因子被整体跳过），它的列按缺数处理。返回各来源 View 读到的修订号（View → 修订号）。
+// down 里的来源任务本期不读（汇合 bar 上来源的因子被整体跳过），它的列按缺数处理；键是 dsl.TaskKey(来源名, 市场)，
+// 只有被跳过的那个市场不读。返回各来源 View 读到的修订号（View → 修订号）。
 func (l Loader) mergeSources(ctx context.Context, spaceID string, resolved Resolved, program *dsl.Program, barEnd time.Time, down map[string]string, frame *engine.Frame, unavailable map[string]string) (map[string]uint64, error) {
 	if !resolved.HasSources() {
 		return nil, nil
@@ -68,7 +23,7 @@ func (l Loader) mergeSources(ctx context.Context, spaceID string, resolved Resol
 	revisions := map[string]uint64{}
 	for _, name := range resolved.SourceNames() {
 		columns := program.SourceColumns[name]
-		if len(columns) == 0 || down[name] != "" {
+		if len(columns) == 0 {
 			continue
 		}
 		source := resolved.Sources[name]
@@ -77,7 +32,7 @@ func (l Loader) mergeSources(ctx context.Context, spaceID string, resolved Resol
 			return nil, &upstream.SkipError{Reason: upstream.SkipConfigError, Detail: fmt.Sprintf("来源 %s 的周期无法换算：%v", name, err)}
 		}
 		for _, market := range resolved.Markets() {
-			if unavailable[market] != "" || len(frame.Markets[market].Rows) == 0 {
+			if unavailable[market] != "" || down[dsl.TaskKey(name, market)] != "" || len(frame.Markets[market].Rows) == 0 {
 				continue
 			}
 			subjects := frame.Markets[market].Rows

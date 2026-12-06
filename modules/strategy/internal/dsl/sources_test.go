@@ -174,39 +174,11 @@ func TestSourcesRejected(t *testing.T) {
 	}
 }
 
-// S3 参考市场：单市场策略可以写另一个市场作参考，要求有规则写 age_markets: all；写法与取值非法时保存即拒绝。
-func TestReferenceMarkets(t *testing.T) {
+// SG4 参考市场已删除：market 下写 reference 按未知字段拒绝（同样的需求用两个市场加规则级市场、age_markets: all 表达）。
+func TestMarketRejectsReference(t *testing.T) {
 	t.Parallel()
-	ok := "name: x\nmarket: {select: swap, prefer: swap, reference: [spot]}\nuniverse: {min_age_bars: 10, age_markets: all}\nrules:\n  - {id: a, type: rank, score: close, select: {top: 1}, weight: 1, side: short}\n"
-	strategy, err := Parse([]byte(ok))
-	if err != nil {
-		t.Fatalf("Parse：%v", err)
-	}
-	if !reflect.DeepEqual(strategy.ReferenceMarkets, []string{MarketSpot}) || strategy.Market != SingleMarket(MarketSwap) {
-		t.Fatalf("reference=%v market=%+v", strategy.ReferenceMarkets, strategy.Market)
-	}
-	plain, err := Parse([]byte("name: x\nmarket: {select: swap}\nrules:\n  - {id: a, type: rank, score: close, select: {top: 1}, weight: 1}\n"))
-	if err != nil || plain.ReferenceMarkets != nil {
-		t.Fatalf("不写 reference 时应为空：%v %v", plain.ReferenceMarkets, err)
-	}
-	rule := "rules:\n  - {id: a, type: rank, score: close, select: {top: 1}, weight: 1, universe: {min_age_bars: 5, age_markets: all}}\n"
-	runOptionCases(t, map[string]optionCase{
-		"取值 equity":  {"name: x\nmarket: {select: spot, reference: [equity]}\n" + rule, "只能是 spot 或 swap"},
-		"已在模式里":      {"name: x\nmarket: {select: spot, reference: [spot]}\n" + rule, "已在 select/prefer 里"},
-		"双市场模式":      {"name: x\nmarket: {select: both, prefer: spot, reference: [swap]}\n" + rule, "已在 select/prefer 里"},
-		"重复":         {"name: x\nmarket: {select: spot, reference: [swap, swap]}\n" + rule, "重复项"},
-		"不是列表":       {"name: x\nmarket: {select: spot, reference: swap}\n" + rule, "字符串列表"},
-		"没有 all 的规则": {"name: x\nmarket: {select: spot, reference: [swap]}\nrules:\n  - {id: a, type: rank, score: close, select: {top: 1}, weight: 1}\n", "没有规则使用 age_markets: all"},
-	})
-	pool, err := Parse([]byte("name: p\nbar: 1h\nstrategy_pool:\n  members: [{id: a, strategy: s1}]\n  allocation: {method: fixed, ratios: {a: 1}}\n"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	member, err := Parse([]byte(ok))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := ValidatePoolMember(pool, "a", member); err == nil || !strings.Contains(err.Error(), "参考市场") {
-		t.Fatalf("池成员写 reference 应拒绝：%v", err)
+	raw := "name: x\nmarket: {select: swap, prefer: swap, reference: [spot]}\nrules:\n  - {id: a, type: rank, score: close, select: {top: 1}, weight: 1}\n"
+	if _, err := Parse([]byte(raw)); err == nil || !strings.Contains(err.Error(), `market 包含未知字段 "reference"`) {
+		t.Fatalf("写 reference 应报未知字段：%v", err)
 	}
 }

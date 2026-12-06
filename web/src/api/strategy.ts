@@ -46,7 +46,6 @@ function normalizeRequirement(value: any): StrategyTaskRequirement | null {
       frequency: String(item?.frequency ?? "")
     })),
     problems: (value.problems ?? []).map(String),
-    referenceMarkets: (value.reference_markets ?? []).map(String),
     tuned: Boolean(value.tuned),
     poolAllocationMethod: value.pool_allocation_method ?? "",
     poolDriftStart: value.pool_drift_start ?? ""
@@ -68,7 +67,8 @@ function normalizeInstance(value: any): StrategyInstance {
     created_at: instant(value?.created_at),
     updated_at: instant(value?.updated_at),
     missing_factor_tasks: [...(value?.missing_factor_tasks ?? [])],
-    confirmed_at: instant(value?.confirmed_at)
+    confirmed_at: instant(value?.confirmed_at),
+    pending_reason: value?.pending_reason ?? ""
   };
 }
 
