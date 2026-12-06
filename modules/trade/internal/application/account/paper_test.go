@@ -305,3 +305,19 @@ func TestClosePaperAccountSpaceMismatchAndConcurrentMembershipChange(t *testing.
 		require.NoError(t, memberErr)
 	}
 }
+
+// 关户流程只认模拟盘执行账户：实盘账户走到这里要被拒。
+func TestClosePaperAccountRejectsLiveAccount(t *testing.T) {
+	ctx := context.Background()
+	db, err := store.Open(filepath.Join(t.TempDir(), "trade.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	live := validAccount()
+	setLive(&live, exchange.AccountEnvironmentProduction, "secret-1")
+	require.NoError(t, db.Transaction(ctx, func(tx *store.Tx) error { return tx.CreateTradingAccount(live) }))
+
+	s := Service{Store: db}
+	_, err = s.ClosePaperAccount(ctx, live.SpaceID, live.TradingAccountID)
+	require.ErrorIs(t, err, store.ErrInvalidRecord)
+	require.ErrorContains(t, err, "只有模拟盘执行账户")
+}

@@ -1108,16 +1108,13 @@ func (s *Service) managedExposure(ctx context.Context, spaceID, tradingAccountID
 		return false, err
 	}
 	// 与清仓同一套规则：按总量判断，卖出后留下的零头下不了单，不挡移除。
-	byAsset := exposure.SpotInstruments(instruments, account.SettlementAsset)
-	for _, balance := range account.SpotBalances() {
-		total, parseErr := shared.ParseDecimal(balance.Total)
-		if parseErr != nil {
-			return false, parseErr
-		}
-		if _, ok := managed[balance.Asset]; !ok || balance.Asset == account.SettlementAsset || total.IsZero() {
-			continue
-		}
-		instrument, found := byAsset[balance.Asset]
+	index := exposure.Index(instruments, account.SettlementAsset)
+	holdings, err := exposure.ManagedSpotHoldings(account, managed)
+	if err != nil {
+		return false, err
+	}
+	for _, holding := range holdings {
+		instrument, found := index.TradableSpot(holding.Asset)
 		if !found {
 			return true, nil
 		}
@@ -1127,7 +1124,7 @@ func (s *Service) managedExposure(ctx context.Context, spaceID, tradingAccountID
 				price = quote.Price
 			}
 		}
-		if !exposure.SpotDust(total, price, instrument) {
+		if !exposure.SpotDust(holding.Total, price, instrument) {
 			return true, nil
 		}
 	}

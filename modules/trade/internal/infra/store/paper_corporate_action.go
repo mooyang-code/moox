@@ -3,18 +3,15 @@ package store
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
+	"github.com/mooyang-code/moox/modules/trade/internal/domain/tradingaccount"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 )
-
-// ErrPaperCorporateActionReserved 表示反向拆股/缩股会导致持仓余额低于活跃卖单冻结量，暂不调整。
-var ErrPaperCorporateActionReserved = errors.New("模拟盘除权除息缩股受活跃卖单冻结限制")
 
 var shanghaiTZ = time.FixedZone("CST", 8*3600)
 
@@ -62,9 +59,8 @@ func (s *Store) LatestPaperCorporateActionDates(ctx context.Context, spaceID, tr
 	return out, nil
 }
 
-// PaperOpeningEquityHoldings 还原账户在 tradeDate（YYYY-MM-DD，北京时间）开盘前的股票过夜持仓：
-// openingQty = currentTotal - todayBought + todaySold。
-// 即使盘中兜底前已将某只股票部分卖出甚至清仓，也能还原其开盘前应享除权红利的股数；当日除权后新买股数则自动排除。
+// PaperOpeningEquityHoldings 还原账户在 tradeDate（YYYY-MM-DD，北京时间）开盘前的股票过夜持仓，
+// 还原口径见 tradingaccount.PaperOpeningQuantity；只返回过夜持仓为正的股票。
 func (s *Store) PaperOpeningEquityHoldings(ctx context.Context, spaceID, tradingAccountID, tradeDate string) (map[string]shared.Decimal, error) {
 	dayStartMS, err := shanghaiDayStartMilli(tradeDate)
 	if err != nil {
@@ -97,7 +93,7 @@ func (s *Store) PaperOpeningEquityHoldings(ctx context.Context, spaceID, trading
 			}
 		}
 		for symbol := range seen {
-			opening := snap.Totals[symbol].Sub(bought[symbol]).Add(sold[symbol])
+			opening := tradingaccount.PaperOpeningQuantity(snap.Totals[symbol], bought[symbol], sold[symbol])
 			if opening.Cmp(shared.Zero()) > 0 {
 				holdings[symbol] = opening
 			}
@@ -109,11 +105,10 @@ func (s *Store) PaperOpeningEquityHoldings(ctx context.Context, spaceID, trading
 
 // ApplyPaperCorporateAction 在单个事务里执行一只 A 股模拟盘持仓的除权除息调整：
 //   - 校验 TradeDate、PrevCloseDate（YYYY-MM-DD 且 PrevCloseDate < TradeDate）；
-//   - 核对表内该标的最大已调交易日 lastTradeDate：若 TradeDate <= lastTradeDate（同日防重复）
-//     或 PrevCloseDate < lastTradeDate（停牌间隙或日线接口滞后返回了上次除权前的旧日线），幂等返回 applied=false；
-//   - 按 openingQty = currentTotal - todayBought + todaySold 精确还原开盘前过夜持仓，
-//     计算 delta = floor(openingQty * PrevClose / ExRefPrice) - openingQty；delta 为 0 时不落表；
-//   - 缩股（delta < 0）时严守 afterTotal >= reserved（活跃卖单冻结量），避免产生负余额；
+//   - 核对表内该标的最大已调交易日，判重复的口径见 tradingaccount.PaperCorporateActionAdjustedBefore，
+//     已调过的幂等返回 applied=false；
+//   - 还原开盘前过夜持仓、算调整量、守住活跃卖单冻结量的规则都在 tradingaccount.PlanPaperCorporateAction，
+//     算出不用调整时不落表；
 //   - 同一事务内插入 t_paper_corporate_actions、更新 t_paper_asset_balances.c_total，
 //     并按实际生效变动量同步更新 t_account_instrument_summaries.c_quantity（总成本 c_cost 不动）；
 //   - 同一事务内把所属组合当前未过期目标里这只标的的目标数量同步乘以 PrevClose/ExRefPrice（见 scaleTargetsForPaperCorporateAction）。
@@ -153,8 +148,7 @@ func (s *Store) ApplyPaperCorporateAction(ctx context.Context, req PaperCorporat
 		if err := tx.db.Raw(queryLatestPaperCorporateActionDateForInstrument, req.SpaceID, req.TradingAccountID, req.InstrumentID).Scan(&lastTradeDate).Error; err != nil {
 			return err
 		}
-		// 同日已调或前收日线早于上次除权日（停牌间隙/接口滞后）一律拒绝重复调整。
-		if lastTradeDate != "" && (req.TradeDate <= lastTradeDate || req.PrevCloseDate < lastTradeDate) {
+		if tradingaccount.PaperCorporateActionAdjustedBefore(req.TradeDate, req.PrevCloseDate, lastTradeDate) {
 			return nil
 		}
 		snap, err := tx.GetPaperBalanceSnapshot(req.SpaceID, req.TradingAccountID)
@@ -167,23 +161,22 @@ func (s *Store) ApplyPaperCorporateAction(ctx context.Context, req PaperCorporat
 		if err != nil {
 			return err
 		}
-		openingQty := currentTotal.Sub(bought[req.InstrumentID]).Add(sold[req.InstrumentID])
-		if openingQty.Cmp(shared.Zero()) <= 0 {
+		plan, err := tradingaccount.PlanPaperCorporateAction(tradingaccount.PaperCorporateActionInput{
+			InstrumentID: req.InstrumentID,
+			CurrentTotal: currentTotal,
+			Reserved:     reserved,
+			TodayBought:  bought[req.InstrumentID],
+			TodaySold:    sold[req.InstrumentID],
+			PrevClose:    req.PrevClose,
+			ExRefPrice:   req.ExRefPrice,
+		})
+		if err != nil {
+			return err
+		}
+		if !plan.Adjust {
 			return nil
 		}
-		adjustedOpening := shared.FloorToStep(openingQty.Mul(req.PrevClose).Div(req.ExRefPrice), shared.MustDecimal("1"))
-		delta := adjustedOpening.Sub(openingQty)
-		if delta.IsZero() {
-			return nil
-		}
-		afterTotal := currentTotal.Add(delta)
-		if delta.IsNegative() && afterTotal.Cmp(reserved) < 0 {
-			return fmt.Errorf("%w: symbol=%s after=%s reserved=%s", ErrPaperCorporateActionReserved, req.InstrumentID, afterTotal.String(), reserved.String())
-		}
-		if afterTotal.IsNegative() {
-			return fmt.Errorf("%w: symbol=%s after=%s", ErrPaperCorporateActionReserved, req.InstrumentID, afterTotal.String())
-		}
-		effectiveDelta := afterTotal.Sub(currentTotal)
+		afterTotal, effectiveDelta := plan.AfterTotal, plan.Delta
 		candidate := PaperCorporateActionRecord{
 			SpaceID:          req.SpaceID,
 			TradingAccountID: req.TradingAccountID,
@@ -252,10 +245,12 @@ func (s *Store) ApplyPaperCorporateAction(ctx context.Context, req PaperCorporat
 //
 // 改哪些目标：一个组合只有一行当前目标（执行器每轮经 GetLogicalAccountTarget 重新读 c_targets_json）。状态不是 EXPIRED、
 // 有效期晚于调整时刻的都改：已收敛、已阻塞的目标被唤醒时也会重新收敛，同样会卖掉送转股。保持标的、数量不为正的标的不动；
-// 目标状态与阻断项不改。数量按 LogicalTargetQuantityStep 向下取整，与权重换算同一精度。
+// 目标状态与阻断项不改。放大后的数量按 LogicalTargetQuantityStep 向下取整，算法在
+// tradingaccount.PaperCorporateActionScaledQuantity，与权重换算同一精度。
 //
 // 防重复乘：一个执行账户最多属于一个组合；组合的多个子账户都持有这只股票时，每个子账户各调一次持仓，但目标只能乘一次。
-// 判断依据只有一个：目标历史（c_shadow = 0）里这只标的的换算参考价 R。R 离 P0 严格更近才乘，乘完把 R 改成 P1、
+// 判断依据只有一个：目标历史（c_shadow = 0）里这只标的的换算参考价 R，判断口径在
+// tradingaccount.PaperCorporateActionTargetStale。R 离 P0 严格更近才乘，乘完把 R 改成 P1、
 // 历史里的数量也同步放大（换手告警按“数量 × 参考价”计算，两者要一起改）。交易库读写只有一个连接，事务严格串行，
 // 后一个子账户的事务一定读到前一个写入的 P1，不会再乘；接收时已按除权后价格换算（R 接近 P1）的目标也不会被乘。
 // 正式目标里换算过数量的标的都带参考价，历史在目标有效期截止 7 天后才清理，所以未过期目标总能找到 R；万一找不到就跳过不乘。
@@ -307,13 +302,11 @@ func (tx *Tx) scaleTargetsForPaperCorporateAction(req PaperCorporateActionApply,
 			continue
 		}
 		refPrice, err := shared.ParseDecimal(priceText)
-		if err != nil || refPrice.Cmp(shared.Zero()) <= 0 {
+		if err != nil || !tradingaccount.PaperCorporateActionTargetStale(refPrice, req.PrevClose, req.ExRefPrice) {
 			continue
 		}
-		if refPrice.Sub(req.PrevClose).Abs().Cmp(refPrice.Sub(req.ExRefPrice).Abs()) >= 0 {
-			continue
-		}
-		scaled := shared.FloorToStep(quantity.Mul(req.PrevClose).Div(req.ExRefPrice), LogicalTargetQuantityStep)
+		scaled := tradingaccount.PaperCorporateActionScaledQuantity(
+			quantity, req.PrevClose, req.ExRefPrice, LogicalTargetQuantityStep)
 		targets[index].Quantity = scaled.String()
 		targetsJSON, err := encodeInstrumentTargets(targets)
 		if err != nil {

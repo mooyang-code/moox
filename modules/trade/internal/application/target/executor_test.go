@@ -141,6 +141,13 @@ func (s *targetOrderServiceStub) ResolveUnknown(
 	return orderdomain.Order{ID: shared.OrderID(orderID)}, nil
 }
 
+// RecoverCancel 默认确认不出结果：不报错，但订单状态留在撤单结果未知——真实的订单服务就有这种路径
+// （补发的撤单请求得到不确定响应、或者同步没把订单推进终态）。过期路径遇到这种挂单必须报错重试，
+// 不能当作已经撤掉放行，否则限价 GTC 单会留在簿上没人管。能确认结果的用例换 recoveringOrders。
+func (s *targetOrderServiceStub) RecoverCancel(context.Context, string, string) (orderdomain.Order, error) {
+	return orderdomain.Order{}, nil
+}
+
 type targetPriceStub struct {
 	price shared.Decimal
 	err   error

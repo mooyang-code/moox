@@ -10,6 +10,7 @@ import (
 	"time"
 
 	performanceapp "github.com/mooyang-code/moox/modules/trade/internal/application/performance"
+	"github.com/mooyang-code/moox/modules/trade/internal/application/portfolioscope"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
@@ -87,15 +88,19 @@ func (s *Service) QueryPositionPnlLeaders(
 	}
 
 	ro := s.Store.ReadOnly()
-	scope, err := resolvePortfolioScope(ctx, ro, spaceID, q.LogicalAccountID, q.TagID, q.Environment, q.SettlementAsset, true)
+	scope, err := portfolioscope.Resolve(ctx, ro, portfolioscope.Query{
+		SpaceID: spaceID, LogicalAccountID: q.LogicalAccountID, TagID: q.TagID,
+		Environment: q.Environment, SettlementAsset: q.SettlementAsset,
+		Accepts: []portfolioscope.Kind{portfolioscope.KindLogical, portfolioscope.KindTag, portfolioscope.KindEnvironment},
+	})
 	if err != nil {
 		return PositionPnlLeadersResult{}, err
 	}
 	nowMS := s.now().UnixMilli()
-	if len(scope.logicalIDs) == 0 {
+	if len(scope.IDs) == 0 {
 		return PositionPnlLeadersResult{
-			Environment:     scope.environment,
-			SettlementAsset: scope.settlement,
+			Environment:     scope.Environment,
+			SettlementAsset: scope.SettlementAsset,
 			WindowHours:     windowHours,
 			AsOf:            nowMS,
 			Note:            PnlLeadersDisclaimer,
@@ -153,13 +158,13 @@ func (s *Service) QueryPositionPnlLeaders(
 	}
 
 	// 测试网的标记价与正式环境的公开 K 线不是同一个市场，不能相减：测试网组合的现价也取公开 K 线，两端同源。
-	if strings.EqualFold(scope.environment, string(exchange.AccountEnvironmentTestnet)) {
+	if strings.EqualFold(scope.Environment, string(exchange.AccountEnvironmentTestnet)) {
 		for _, a := range byAsset {
 			a.hasCurPrice = false
 		}
 	}
 
-	quoteAsset := scope.settlement
+	quoteAsset := scope.SettlementAsset
 	if quoteAsset == "" {
 		quoteAsset = "USDT"
 	}
@@ -176,8 +181,8 @@ func (s *Service) QueryPositionPnlLeaders(
 	}
 	if len(candidates) == 0 {
 		return PositionPnlLeadersResult{
-			Environment:     scope.environment,
-			SettlementAsset: scope.settlement,
+			Environment:     scope.Environment,
+			SettlementAsset: scope.SettlementAsset,
 			WindowHours:     windowHours,
 			AsOf:            nowMS,
 			Note:            PnlLeadersDisclaimer,
@@ -338,8 +343,8 @@ func (s *Service) QueryPositionPnlLeaders(
 	slices.Sort(skipped)
 
 	return PositionPnlLeadersResult{
-		Environment:     scope.environment,
-		SettlementAsset: scope.settlement,
+		Environment:     scope.Environment,
+		SettlementAsset: scope.SettlementAsset,
 		WindowHours:     windowHours,
 		AsOf:            nowMS,
 		Note:            PnlLeadersDisclaimer,

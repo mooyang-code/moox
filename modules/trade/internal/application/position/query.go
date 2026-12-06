@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/mooyang-code/moox/modules/trade/internal/application/exposure"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/execution"
@@ -240,7 +241,8 @@ func (q *Query) listBalancePositions(
 	if err != nil && account.ExecutionMode != string(exchange.ExecutionModePaper) {
 		return nil, err
 	}
-	index := balanceInstrumentIndex(records, account.SettlementAsset)
+	// 资产对应哪个标的和执行器、清仓、估值同一处口径（见 exposure.Index）。
+	index := exposure.Index(records, account.SettlementAsset)
 	paper := account.ExecutionMode == string(exchange.ExecutionModePaper)
 	defaultMarket := balanceMarketOf(account.Markets)
 	// 只看放着现货/股票的钱包：普通账户合约钱包里的币是保证金，不是持币。
@@ -265,13 +267,13 @@ func (q *Query) listBalancePositions(
 		if available, availErr := shared.ParseDecimal(balance.Available); availErr == nil {
 			item.Sellable = available.String()
 		}
-		var matched exchange.Instrument
+		var matched store.InstrumentRecord
 		var found bool
 		if strings.EqualFold(balance.Asset, account.SettlementAsset) {
 			item.MarkPrice = "1"
 			item.MarketValue = quantity.String()
-		} else if matched, found = balanceInstrument(index, account.Markets, balance.Asset); found {
-			item.MarketType = string(matched.MarketType)
+		} else if matched, found = index.Spot(balance.Asset); found {
+			item.MarketType = matched.MarketType
 			item.InstrumentID = matched.InstrumentID
 			item.ExchangeSymbol = matched.ExchangeSymbol
 		}
@@ -325,39 +327,6 @@ func (q *Query) listBalancePositions(
 		}
 	}
 	return result, nil
-}
-
-type balanceKey struct {
-	market exchange.MarketType
-	asset  string
-}
-
-func balanceInstrumentIndex(records []store.InstrumentRecord, settlementAsset string) map[balanceKey]exchange.Instrument {
-	index := make(map[balanceKey]exchange.Instrument)
-	for _, record := range records {
-		if !strings.EqualFold(record.QuoteAsset, settlementAsset) {
-			continue
-		}
-		market := exchange.MarketType(record.MarketType)
-		index[balanceKey{market: market, asset: strings.ToUpper(record.BaseAsset)}] = exchange.Instrument{
-			Exchange: exchange.Exchange(record.Exchange), MarketType: market,
-			ExchangeSymbol: record.ExchangeSymbol, InstrumentID: record.InstrumentID,
-			BaseAsset: record.BaseAsset, QuoteAsset: record.QuoteAsset, SettlementAsset: record.SettlementAsset,
-		}
-	}
-	return index
-}
-
-func balanceInstrument(index map[balanceKey]exchange.Instrument, markets []string, asset string) (exchange.Instrument, bool) {
-	for _, market := range markets {
-		if !exchange.RuleFor(market).PositionFromBalance {
-			continue
-		}
-		if instrument, found := index[balanceKey{market: exchange.MarketType(market), asset: strings.ToUpper(asset)}]; found {
-			return instrument, true
-		}
-	}
-	return exchange.Instrument{}, false
 }
 
 func balanceMarketOf(markets []string) string {

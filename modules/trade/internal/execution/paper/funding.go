@@ -10,6 +10,7 @@ import (
 	"trpc.group/trpc-go/trpc-go/log"
 
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
+	"github.com/mooyang-code/moox/modules/trade/internal/domain/tradingaccount"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/execution"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
@@ -34,7 +35,7 @@ const (
 // fundingStore 是结算资金费要用的事实存储（*store.Store 实现）；测试替身没有实现时不结算。
 type fundingStore interface {
 	LatestPaperFundingSettlement(ctx context.Context, spaceID, tradingAccountID string) (int64, error)
-	PaperSwapActivity(ctx context.Context, spaceID, tradingAccountID string, since int64) (store.PaperSwapActivity, error)
+	PaperSwapActivity(ctx context.Context, spaceID, tradingAccountID string, since int64) (tradingaccount.PaperSwapActivity, error)
 	SettlePaperFunding(ctx context.Context, spaceID, tradingAccountID string, rates []exchange.FundingRate) ([]store.PaperFundingFeeRecord, error)
 }
 
@@ -236,7 +237,7 @@ func splitWindows(windows []fundingWindow, limit time.Duration) []fundingWindow 
 }
 
 // exposedWindows 把 [from, until] 按整点切段，只留下段内有永续持仓（段首持仓不为零，或段内有成交）的段，相邻的合并。
-func exposedWindows(activity store.PaperSwapActivity, from, until time.Time) []fundingWindow {
+func exposedWindows(activity tradingaccount.PaperSwapActivity, from, until time.Time) []fundingWindow {
 	if until.Before(from) {
 		return nil
 	}
