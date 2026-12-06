@@ -43,6 +43,9 @@ type TagRunner struct {
 	FetchTimeout time.Duration
 	Now          func() time.Time
 	Metrics      *Metrics
+	// Attention 上报内置标签的巡检结果（见 tagAttentionItems），为空时不上报；AttentionKind 是上报用的种类。
+	Attention     AttentionReporter
+	AttentionKind string
 	// KeepHaltedMembers 表示交易状态检测在管带交易所原始状态的市场（crypto）：已是成员、临时不可交易（BREAK 等）的交易对留在
 	// 标签里交给它标成停牌。关掉时快照只留正常交易的，否则这些成员会留在标签里却没人标成停牌、照常被采集。
 	KeepHaltedMembers bool
@@ -120,6 +123,12 @@ func (r *TagRunner) RunOnce(ctx context.Context) error {
 			_, runErr := r.runTag(ctx, tag, now)
 			failures = errors.Join(failures, runErr)
 		}
+	}
+	// 关注项按本轮开始时读到的标签清单与运行记录算：本轮刚跑完的标签要到下一轮（1 分钟）才反映出来，
+	// 全新安装后第一次同步完成前会先报一次「没有可用的采集对象、长时间没有刷新」，同步完即消除。
+	// 读标签或运行记录失败时上面已经返回，保持上一轮的结论，不会因为 Storage 暂时读不到就报一轮正常或异常。
+	if r.Attention != nil {
+		r.Attention.Set("subject_tags", tagAttentionItems(r.AttentionKind, tags, runs, now))
 	}
 	return failures
 }

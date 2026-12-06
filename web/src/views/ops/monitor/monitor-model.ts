@@ -672,9 +672,7 @@ const KIND_LABELS: Record<string, string> = {
   kline_freshness: "K 线新鲜度",
   calendar_expiry: "交易日历",
   metrics_ingest: "指标入库",
-  module: "模块运行",
-  attention: "关注项",
-  subject_tag: "标的标签巡检"
+  attention: "关注项"
 };
 
 export interface BusinessItem {

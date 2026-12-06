@@ -89,12 +89,7 @@ func Initialize(ctx context.Context, s *server.Server, configPath string) (*serv
 	}
 	// 三个评估域（主机、常驻巡检、业务）共用一个推进器：在检查定时器的同一个 goroutine 里顺序执行，互不删除对方的检查。
 	applier := &checks.Applier{Checks: runtime.Repositories.Checks, Sender: runtime.alertSender, KlineInterval: cfg.KlineFreshness.EvaluationInterval}
-	collectorStatus, err := kline.NewCollectorInventoryGatewayClient(runtime.Gateway)
-	if err != nil {
-		_ = runtime.Close()
-		return nil, err
-	}
-	inspection, err := buildMonitorInspection(applier, storageMetadata, collectorStatus)
+	inspection, err := buildMonitorInspection(applier)
 	if err != nil {
 		_ = runtime.Close()
 		return nil, err

@@ -142,7 +142,7 @@ func Initialize(ctx context.Context, s *server.Server, configPath string) (*Runt
 	svc.SetLifecycle(life)
 	marketFetchMetrics := fetchplan.NewControlMetrics(prometheus.DefaultRegisterer)
 	attn.AddSource("coordination", marketFetchMetrics.CoordinationAttention(attention.KindCoordinationFailing, cfg.PlanHealth.StaleAfter, cfg.PlanHealth.PendingGrace))
-	subjectSyncer, tradingStatus, err := registerSubjectSyncRuntime(s, cfg, process, dbm)
+	subjectSyncer, tradingStatus, err := registerSubjectSyncRuntime(s, cfg, process, dbm, attn)
 	if err != nil {
 		return nil, err
 	}

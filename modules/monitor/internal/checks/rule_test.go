@@ -27,9 +27,7 @@ func TestRuleForAndSeverityMatchPreviousDefaults(t *testing.T) {
 		{"ready:control:collector", 0, 3, 1, "critical"},
 		{"restart:control:collector", 0, 3, 1, "critical"},
 		{"dataset:storage:ds:1m", 0, 3, 1, "critical"},
-		{"module:collector_fetch", 0, 3, 1, "critical"},
 		{"calendar_expiry:stockcn", 0, 3, 1, "critical"},
-		{"subject_tag:crypto:binance_spot", 0, 3, 1, "critical"},
 		{"metrics_ingest:series_limit", 0, 3, 1, "warning"},
 		{"attention:trade:auto_paused", 0, 3, 1, "critical"},
 		// 不是合法主机检查的 host: 前缀按普通检查算。
@@ -47,12 +45,11 @@ func TestRuleForAndSeverityMatchPreviousDefaults(t *testing.T) {
 
 func TestDomainOf(t *testing.T) {
 	for checkID, want := range map[string]Domain{
-		"host:control:presence":           DomainHost,
-		"host:control:cpu":                DomainHost,
-		"calendar_expiry:stockcn":         DomainInspection,
-		"subject_tag:crypto:binance_spot": DomainInspection,
-		"reporter:control:collector":      DomainBusiness,
-		"attention:trade:auto_paused":     DomainBusiness,
+		"host:control:presence":       DomainHost,
+		"host:control:cpu":            DomainHost,
+		"calendar_expiry:stockcn":     DomainInspection,
+		"reporter:control:collector":  DomainBusiness,
+		"attention:trade:auto_paused": DomainBusiness,
 	} {
 		if got := DomainOf(checkID); got != want {
 			t.Errorf("%s 属于域 %d，应为 %d", checkID, got, want)

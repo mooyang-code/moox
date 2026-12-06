@@ -27,7 +27,6 @@ type fakeMetadata struct {
 	blackhole    bool
 	subjectCalls int
 	datasetCalls int
-	tagCalls     int
 }
 
 func (f *fakeMetadata) wait(ctx context.Context) error {
@@ -68,26 +67,16 @@ func (f *fakeMetadata) ListDatasetSubjects(ctx context.Context, req *storagepb.L
 	}
 	return &storagepb.ListDatasetSubjectsRsp{RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS}, DatasetSubjects: f.subjects}, nil
 }
-func (f *fakeMetadata) ListTags(ctx context.Context, _ *storagepb.ListTagsReq, _ ...client.Option) (*storagepb.ListTagsRsp, error) {
-	f.mu.Lock()
-	f.tagCalls++
-	f.mu.Unlock()
-	if err := f.wait(ctx); err != nil {
-		return nil, err
-	}
-	return &storagepb.ListTagsRsp{RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS}}, nil
-}
-
 func (f *fakeMetadata) setBlackhole(on bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.blackhole = on
 }
 
-func (f *fakeMetadata) calls() (datasets, subjects, tags int) {
+func (f *fakeMetadata) calls() (datasets, subjects int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.datasetCalls, f.subjectCalls, f.tagCalls
+	return f.datasetCalls, f.subjectCalls
 }
 
 func TestStorageAdapterListsAndCachesActiveDatasetSubjects(t *testing.T) {
@@ -225,11 +214,11 @@ func TestStorageAdapterDoesNotCacheCallerCancellation(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, map[string]struct{}{"BTC": {}}, ids)
 	assert.Equal(t, "现货小时K线", adapter.DatasetDisplayName(cancelled, "crypto", "dataset"))
-	datasetsBefore, subjectsBefore, _ := f.calls()
+	datasetsBefore, subjectsBefore := f.calls()
 	_, err = adapter.ListActiveDatasetSubjects(ctx, "crypto", "dataset")
 	require.NoError(t, err)
 	adapter.DatasetDisplayName(ctx, "crypto", "dataset")
-	datasetsAfter, subjectsAfter, _ := f.calls()
+	datasetsAfter, subjectsAfter := f.calls()
 	assert.Equal(t, subjectsBefore+1, subjectsAfter, "取消没有刷新缓存时间")
 	assert.Equal(t, datasetsBefore+1, datasetsAfter, "取消没有刷新缓存时间")
 }
@@ -253,7 +242,7 @@ func TestStorageAdapterRejectedReadDoesNotDelayOtherEntries(t *testing.T) {
 	assert.Equal(t, 6, f.subjectCalls, "被拒的那一条不推迟其余数据集的刷新")
 }
 
-// 存储机黑洞时一轮评估仍在预算内完成：模拟检查定时器一轮里对元数据的全部读取（标签巡检一次、概览逐条 View 判存活、
+// 存储机黑洞时一轮评估仍在预算内完成：模拟检查定时器一轮里对元数据的全部读取（概览逐条 View 判存活、
 // K 线逐个数据集读有效标的、告警文案逐个取名称），三个空间 45 个 View、17 个采集数据集。缓存到期后每份缓存只等一次超时，
 // 不随数据集个数增长；到期的结论沿用上次的。
 func TestStorageAdapterRoundStaysWithinBudgetWhenStorageIsBlackHole(t *testing.T) {
@@ -274,7 +263,6 @@ func TestStorageAdapterRoundStaysWithinBudgetWhenStorageIsBlackHole(t *testing.T
 		ctx, cancel := context.WithTimeout(context.Background(), budget)
 		defer cancel()
 		started := time.Now()
-		_, _ = adapter.ListTags(ctx, "")
 		for i := range views {
 			space, id := spaces[i%len(spaces)], fmt.Sprintf("view_%02d", i)
 			assert.False(t, adapter.DatasetGone(ctx, space, id), id)
@@ -294,21 +282,21 @@ func TestStorageAdapterRoundStaysWithinBudgetWhenStorageIsBlackHole(t *testing.T
 	}
 
 	round(t)
-	datasetCalls, subjectCalls, tagCalls := f.calls()
-	require.Equal(t, []int{3, klineDatasets, 1}, []int{datasetCalls, subjectCalls, tagCalls})
+	datasetCalls, subjectCalls := f.calls()
+	require.Equal(t, []int{3, klineDatasets}, []int{datasetCalls, subjectCalls})
 
-	// 存储机变成黑洞，缓存全部到期：标签巡检、数据集清单、有效标的清单各等一次超时。
+	// 存储机变成黑洞，缓存全部到期：数据集清单、有效标的清单各等一次超时。
 	f.setBlackhole(true)
 	expireCaches(adapter)
 	elapsed := round(t)
-	datasetCalls, subjectCalls, tagCalls = f.calls()
-	assert.Equal(t, []int{4, klineDatasets + 1, 2}, []int{datasetCalls, subjectCalls, tagCalls}, "每份缓存只读一次")
+	datasetCalls, subjectCalls = f.calls()
+	assert.Equal(t, []int{4, klineDatasets + 1}, []int{datasetCalls, subjectCalls}, "每份缓存只读一次")
 	assert.Less(t, elapsed, 6*adapter.readTimeout, "耗时不随数据集个数增长")
 
-	// 下一轮：缓存期内只剩标签巡检本身的一次超时。
+	// 下一轮：缓存期内一次都不读。
 	elapsed = round(t)
-	datasetCalls, subjectCalls, tagCalls = f.calls()
-	assert.Equal(t, []int{4, klineDatasets + 1, 3}, []int{datasetCalls, subjectCalls, tagCalls})
+	datasetCalls, subjectCalls = f.calls()
+	assert.Equal(t, []int{4, klineDatasets + 1}, []int{datasetCalls, subjectCalls})
 	assert.Less(t, elapsed, 3*adapter.readTimeout)
 }
 
@@ -329,14 +317,14 @@ func TestStorageAdapterColdStartWithBlackHoleConvergesNextRound(t *testing.T) {
 		assert.Empty(t, adapter.DatasetDisplayName(ctx, "crypto", "view"))
 	}
 	round()
-	datasetCalls, subjectCalls, _ := f.calls()
+	datasetCalls, subjectCalls := f.calls()
 	assert.Equal(t, []int{1, klineDatasets}, []int{datasetCalls, subjectCalls})
 	round()
-	datasetCalls, subjectCalls, _ = f.calls()
+	datasetCalls, subjectCalls = f.calls()
 	assert.Equal(t, []int{1, klineDatasets}, []int{datasetCalls, subjectCalls}, "失败结论在缓存期内不再请求 Storage")
 	expireCaches(adapter)
 	round()
-	datasetCalls, subjectCalls, _ = f.calls()
+	datasetCalls, subjectCalls = f.calls()
 	assert.Equal(t, []int{2, klineDatasets + 1}, []int{datasetCalls, subjectCalls}, "缓存到期后每份缓存只等一次超时")
 }
 

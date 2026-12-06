@@ -330,10 +330,10 @@ components:
           - name: SyncSubjects
             operators: [moox-cli]
             timeout_ms: 180000
-          # 标签同步的运行状态：Monitor 的标签检查读；可选的（来源，市场类型）组合给管理台新建自动标签用。
+          # 标签同步的运行状态：管理台的标签页与 moox-cli 读（内置标签的巡检在 Collector 自己进程里，不经这个接口）；
+          # 可选的（来源，市场类型）组合给管理台新建自动标签用。
           - name: ListTagSyncStatus
             read_only: true
-            callers: [monitor]
           - name: ListSubjectListers
             space_policy: global
             read_only: true
@@ -763,7 +763,7 @@ components:
             callers: [collector, strategy]
           - name: ListTags
             read_only: true
-            callers: [collector, monitor]
+            callers: [collector]
           - name: DeleteTag
           # Trade 读三个股票标签（cn_a_share、hk_hsi、us_spx）的启用成员做 A 股、港股、美股模拟盘的标的表，与策略目标同一个来源。
           - name: ListTagMembers
