@@ -1232,24 +1232,15 @@ func (s *Service) writeStructuralCashflowAndPoint(
 	if bucketTime <= 0 {
 		return nil
 	}
-	var sourceTime int64
-	switch {
-	case !hasAfterMembers:
-		// 无启用成员时权益恒为 0，ResolveLogicalAccountEquity 已按 <= 0 拦截，写入 occurredAt 可挡住同桶更旧采样。
-		sourceTime = occurredAt
-	case afterVal.TradableFresh && afterVal.SourceTime > 0:
-		sourceTime = afterVal.SourceTime
-	default:
-		// 存在未启用/未就绪/未同步或降级估值的成员时，写入明确过期的正时间戳 1：
-		// 既保证绩效曲线当前桶同步更新，又绝不会绕过 ResolveLogicalAccountEquity 的 90 秒新鲜度检查。
-		sourceTime = 1
-	}
+	// 来源时间写变更时刻：变更后的权益就是这一刻的事实，比任何成员快照都新，能挡住同一分钟桶里采样写入的旧值。
+	// 换算目标不读这张表（见 equity.LogicalAccountEquity），所以这里不需要哨兵时间，也不需要无条件覆盖。
+	sourceTime := occurredAt
 	var pnlPtr *string
 	if hasAfterMembers && afterVal.UnrealizedPnL != nil {
 		v := afterVal.UnrealizedPnL.String()
 		pnlPtr = &v
 	}
-	return tx.ForceUpsertLogicalAccountEquityPoint(store.EquityPointRecord{
+	return tx.UpsertLogicalAccountEquityPoint(store.EquityPointRecord{
 		SpaceID:          logical.SpaceID,
 		LogicalAccountID: logical.LogicalAccountID,
 		BucketTime:       bucketTime,

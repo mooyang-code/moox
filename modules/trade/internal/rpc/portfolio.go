@@ -3,6 +3,7 @@ package rpc
 import (
 	"context"
 
+	equityapp "github.com/mooyang-code/moox/modules/trade/internal/application/equity"
 	portfolioapp "github.com/mooyang-code/moox/modules/trade/internal/application/portfolio"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	tradepb "github.com/mooyang-code/moox/modules/trade/proto/tradegen"
@@ -357,7 +358,13 @@ func (s *ConsoleServer) portfolioService() *portfolioapp.Service {
 	if s.ExecutionServer != nil && s.ExecutionServer.Positions != nil {
 		posLister = s.ExecutionServer.Positions
 	}
-	return &portfolioapp.Service{Store: s.Store, Positions: posLister}
+	// 净敞口占比的分母要调唯一的组合权益函数：少了它页面只会显示“暂无”，所以兜底构造也必须带上。
+	// 权益走只读连接：管理台的查询不占写连接。
+	return &portfolioapp.Service{
+		Store:     s.Store,
+		Positions: posLister,
+		Equity:    &equityapp.Service{Store: s.Store.ReadOnly(), Adapters: s.Adapters, Exchanges: s.Exchanges},
+	}
 }
 
 func portfolioTagToPB(tag portfolioapp.Tag) *tradepb.PortfolioTag {

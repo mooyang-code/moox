@@ -2,6 +2,7 @@ package target
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -58,7 +59,18 @@ func TestThresholdPositionRatioUsesHoldingNotional(t *testing.T) {
 	}
 }
 
-func TestThresholdEquityRatioUsesLatestEquityPoint(t *testing.T) {
+// policyEquityStub 是按组合权益比例的阈值要用的权益来源：和换算目标同一个接口。
+// equity 为空表示算不出来（成员未就绪、快照过期或权益为 0），这种阈值就不生效。
+type policyEquityStub struct{ equity string }
+
+func (s policyEquityStub) ResolveLogicalAccountEquity(context.Context, string, string) (shared.Decimal, int64, error) {
+	if s.equity == "" {
+		return shared.Zero(), 0, errors.New("组合受管权益暂时算不出来")
+	}
+	return shared.MustDecimal(s.equity), 1_000, nil
+}
+
+func TestThresholdEquityRatioUsesPortfolioEquity(t *testing.T) {
 	settings := `{"order_mode":"MARKET","min_notional_swap":"0","rebalance_threshold_mode":"EQUITY_RATIO","rebalance_threshold_ratio":"0.01"}`
 	for _, c := range []struct {
 		name   string
@@ -71,21 +83,17 @@ func TestThresholdEquityRatioUsesLatestEquityPoint(t *testing.T) {
 		{"权益小，阈值低", "20000", 1},
 		// 金额恰好等于阈值：调。
 		{"等于阈值", "30000", 1},
-		// 没有权益采样点：阈值不生效，宁可多调。
+		// 取不到组合权益：阈值不生效，宁可多调。
 		{"取不到权益", "", 1},
 	} {
 		f := swapPolicyFixture(t, settings)
-		if c.equity != "" {
-			require.NoError(t, f.store.Transaction(context.Background(), func(tx *store.Tx) error {
-				return tx.UpsertLogicalAccountEquityPoint(store.EquityPointRecord{
-					SpaceID: "space-1", LogicalAccountID: "logical-1", BucketTime: 1_000, SourceTime: 1_000,
-					Equity: c.equity, AvailableFunds: c.equity, UsedMargin: "0",
-				})
-			}))
-		}
 		f.position(t, "account-a", "BTCUSDT", "100")
 		f.target(t, []store.InstrumentQuantity{{InstrumentID: "BTC-USDT-SWAP", Quantity: "103"}})
-		f.converge(t)
+		executor := f.executor()
+		executor.MinBatchInterval = 0
+		executor.Equity = policyEquityStub{equity: c.equity}
+		_, err := executor.Converge(context.Background(), "space-1", "logical-1")
+		require.NoError(t, err)
 		require.Len(t, f.orders.specs, c.orders, c.name)
 	}
 }

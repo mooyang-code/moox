@@ -99,15 +99,12 @@ func seedDelistingAccount(t *testing.T, haltStatus string) *store.Store {
 
 const sourceMillisDegraded = int64(1_700_000_000_000)
 
-func latestEquity(t *testing.T, tradeStore *store.Store) (string, string) {
+func latestEquity(t *testing.T, tradeStore *store.Store) string {
 	t.Helper()
-	points, err := tradeStore.ListAccountEquityPoints(context.Background(), "space-1", "account-1", 0, 0)
-	require.NoError(t, err)
-	require.NotEmpty(t, points)
 	logical, err := allLogicalEquityPoints(tradeStore)
 	require.NoError(t, err)
-	require.NotEmpty(t, logical, "组合权益也要照常写入")
-	return points[len(points)-1].Equity, logical[len(logical)-1].Equity
+	require.NotEmpty(t, logical, "组合权益要照常写入")
+	return logical[len(logical)-1].Equity
 }
 
 // haltFill 给 HALT 记一笔成交（价格 7，写进标的汇总）：标的停止交易后按它估值。
@@ -137,23 +134,19 @@ func TestSampleAccountDegradesUnvaluableManagedAssets(t *testing.T) {
 
 	// 第一次：DEAD 还能取到价 2；HALT 停止交易，不发请求、没有最后已知价，按最近一笔成交价 7 计。
 	require.NoError(t, service.SampleAccount(context.Background(), "account-1"))
-	account, logical := latestEquity(t, tradeStore)
-	require.Equal(t, "1034", account, "USDT 500 + BTC 0.01×50000 + DEAD 3×2 + HALT 4×7")
-	require.Equal(t, "1034", logical)
+	require.Equal(t, "1034", latestEquity(t, tradeStore), "USDT 500 + BTC 0.01×50000 + DEAD 3×2 + HALT 4×7")
 	require.NotContains(t, adapter.seen, "HALTUSDT")
 	require.NotEmpty(t, telemetry.Recent(telemetry.AttentionValuationDegraded, time.UnixMilli(now), time.Minute))
 
 	// 之后 DEAD 下架：交易所回 -1121，沿用最后已知价 2，采样照常。
 	adapter.delisted = true
 	require.NoError(t, service.SampleAccount(context.Background(), "account-1"))
-	account, _ = latestEquity(t, tradeStore)
-	require.Equal(t, "1034", account)
+	require.Equal(t, "1034", latestEquity(t, tradeStore))
 
 	// 换一个没有最后已知价的服务实例：DEAD 按 0 计。
 	fresh := &Service{Store: tradeStore, Adapters: equityTestAdapters{adapter: adapter}, Now: func() time.Time { return time.UnixMilli(now) }}
 	require.NoError(t, fresh.SampleAccount(context.Background(), "account-1"))
-	account, _ = latestEquity(t, tradeStore)
-	require.Equal(t, "1028", account)
+	require.Equal(t, "1028", latestEquity(t, tradeStore))
 }
 
 // 停止交易、不在下架名单里、没有最后已知价也没有成交记录：照旧报错，不按 0 计。
@@ -169,7 +162,10 @@ func TestSampleAccountFailsOnHaltedAssetWithoutAnyPrice(t *testing.T) {
 	adapter := &delistingPriceAdapter{at: time.UnixMilli(sourceMillisDegraded + 1)}
 	service := &Service{Store: tradeStore, Adapters: equityTestAdapters{adapter: adapter}, Now: func() time.Time { return time.UnixMilli(sourceMillisDegraded + 2) }}
 	err := service.SampleAccount(context.Background(), "account-1")
-	require.ErrorContains(t, err, "HALTUSDT 状态为 BREAK")
+	// 对外是“成员暂时无法估值”，技术原因挂在里层，日志与排查看里层。
+	var memberErr *memberValuationError
+	require.ErrorAs(t, err, &memberErr)
+	require.ErrorContains(t, memberErr.cause, "HALTUSDT 状态为 BREAK")
 }
 
 // 停止交易而且在下架名单里：可以按 0 计，采样照常。
@@ -182,8 +178,7 @@ func TestSampleAccountZeroesBlockedHaltedAsset(t *testing.T) {
 	adapter := &delistingPriceAdapter{at: time.UnixMilli(sourceMillisDegraded + 1)}
 	service := &Service{Store: tradeStore, Adapters: equityTestAdapters{adapter: adapter}, Now: func() time.Time { return time.UnixMilli(sourceMillisDegraded + 2) }}
 	require.NoError(t, service.SampleAccount(context.Background(), "account-1"))
-	account, _ := latestEquity(t, tradeStore)
-	require.Equal(t, "1006", account, "HALT 在下架名单里按 0 计")
+	require.Equal(t, "1006", latestEquity(t, tradeStore), "HALT 在下架名单里按 0 计")
 }
 
 // 在下架名单里但还在交易（状态 TRADING）、这次取价被限流、没有最后已知价：照旧报错，不因为在名单里就按 0 计
