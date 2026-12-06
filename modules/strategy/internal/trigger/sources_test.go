@@ -174,8 +174,8 @@ func TestSourceReadinessOnAlignedBar(t *testing.T) {
 	if result := down.resultAt(alignedBar); result.Status != store.StatusOK {
 		t.Fatalf("来源的因子被跳过时照常求值：%+v", result)
 	}
-	if down.loader.lastBar.SourceDown["daily"] == "" {
-		t.Fatalf("来源应本期不可用：%+v", down.loader.lastBar.SourceDown)
+	if down.loader.lastBar.SourceDown[dsl.TaskKey("daily", "spot")] == "" {
+		t.Fatalf("来源在现货市场应本期不可用：%+v", down.loader.lastBar.SourceDown)
 	}
 }
 
