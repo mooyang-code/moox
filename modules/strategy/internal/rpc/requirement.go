@@ -11,18 +11,17 @@ import (
 
 // taskRequirement 由 DSL 推出建实例要绑定的因子任务（管理台据此列出要选的任务）：
 //   - 普通策略：写了 market 时主帧市场就是模式涉及的市场；没写时只绑一个主帧任务，市场由所选任务决定（股票策略不写 market）。
-//   - 参考市场（market.reference）各绑一个任务，键是市场；附加来源按主帧的每个市场各绑一个，键是 来源名:市场。
+//   - 附加来源按主帧的每个市场各绑一个，键是 来源名:市场。
 //   - 策略池：主帧市场取各成员所需市场的并集；没写 market 的成员按股票成员处理，不能与现货、永续成员混放。
 //
 // 读不到成员定义等问题记进 problems，不报错：页面照常展示定义，只是不能据此建实例。
 func (s *Service) taskRequirement(ctx context.Context, strategy dsl.Strategy) *strategypb.StrategyTaskRequirement {
 	requirement := &strategypb.StrategyTaskRequirement{
-		Pool:             strategy.IsPool(),
-		Tuned:            len(strategy.FactorParams) > 0,
-		TaskKeys:         []string{},
-		Sources:          []*strategypb.StrategySourceRequirement{},
-		Problems:         []string{},
-		ReferenceMarkets: []string{},
+		Pool:     strategy.IsPool(),
+		Tuned:    len(strategy.FactorParams) > 0,
+		TaskKeys: []string{},
+		Sources:  []*strategypb.StrategySourceRequirement{},
+		Problems: []string{},
 	}
 	if strategy.IsPool() {
 		requirement.PoolAllocationMethod = strategy.Pool.Allocation.Method
@@ -44,8 +43,6 @@ func (s *Service) taskRequirement(ctx context.Context, strategy dsl.Strategy) *s
 	}
 	requirement.MarketDeclared = true
 	requirement.TaskKeys = append(requirement.TaskKeys, markets...)
-	requirement.TaskKeys = append(requirement.TaskKeys, strategy.ReferenceMarkets...)
-	requirement.ReferenceMarkets = append(requirement.ReferenceMarkets, strategy.ReferenceMarkets...)
 	for _, source := range strategy.Sources {
 		for _, market := range markets {
 			requirement.TaskKeys = append(requirement.TaskKeys, dsl.TaskKey(source.Name, market))

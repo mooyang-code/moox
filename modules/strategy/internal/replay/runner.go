@@ -370,7 +370,6 @@ func (r *Runner) replay(ctx context.Context, job store.Replay) (Metrics, error) 
 	}
 	var (
 		source barSource
-		refs   []*replayMarket
 		acc    *accumulator
 	)
 	chunk := r.chunkBars()
@@ -379,7 +378,7 @@ func (r *Runner) replay(ctx context.Context, job store.Replay) (Metrics, error) 
 		if err != nil {
 			return Metrics{}, err
 		}
-		source, refs, bars, chunk = computeInput, computeInput.references(), computeInput.bars, computeInput.stepPeriods
+		source, bars, chunk = computeInput, computeInput.bars, computeInput.stepPeriods
 		acc = r.newAccumulator(resolved, freq.NominalDuration(), job, end, bars)
 		acc.setNote(noteCompute, computeInput.note)
 	} else {
@@ -388,7 +387,7 @@ func (r *Runner) replay(ctx context.Context, job store.Replay) (Metrics, error) 
 		if err != nil {
 			return Metrics{}, err
 		}
-		source, refs = viewInput, viewInput.references()
+		source = viewInput
 	}
 	defer func() { _ = source.Close(ctx) }()
 	acc.metrics.Factors = resolved.Factors
@@ -417,7 +416,7 @@ func (r *Runner) replay(ctx context.Context, job store.Replay) (Metrics, error) 
 		next = nil
 		bars, segment = truncateBars(bars, start, chunk, source.End(), resolved, acc)
 		for _, bar := range segment {
-			decision, frame, err := evaluateBarFn(ctx, program, resolved, replayMarkets, refs, members, segments, bar, state)
+			decision, frame, err := evaluateBarFn(ctx, program, resolved, replayMarkets, members, segments, bar, state)
 			if err != nil {
 				return exitWith(err)
 			}
@@ -871,8 +870,7 @@ var evaluateBarFn = evaluateBar
 // evaluate 装配一期的帧并求值。与实时一致：基础集合只由选币市场的行构成，另一个市场只提供可用标记；只有策略涉及的标的
 // （∪E(r)，年龄剔除之前）在本期（用到 bars[-1] 时还有上一根）出现多个序列才整期跳过，无关标的的歧义不影响本期，只是它们的价格
 // 不用于估值。年龄判定按市场各自的历史；多个市场时，年龄没通过的市场不用它的行。
-// refs 是参考市场的读取器：只参与 age_markets: all 的年龄判定（列出的标的与探针）。
-func evaluateBar(ctx context.Context, program *dsl.Program, resolved input.Resolved, readers, refs []*replayMarket, members input.Membership, segments map[string]marketSegment, bar period.PeriodBoundaries, state engine.State) (engine.Decision, engine.Frame, error) {
+func evaluateBar(ctx context.Context, program *dsl.Program, resolved input.Resolved, readers []*replayMarket, members input.Membership, segments map[string]marketSegment, bar period.PeriodBoundaries, state engine.State) (engine.Decision, engine.Frame, error) {
 	key := bar.StorageStart.Unix()
 	manyMarkets := len(readers) > 1
 	// 基础集合与标的绑定只取选币市场：基础集合是选币市场本期有行的标的（回放与实时的已知差别见 docs/模块/策略.md 第 10 节）。
@@ -904,13 +902,13 @@ func evaluateBar(ctx context.Context, program *dsl.Program, resolved input.Resol
 		}
 	}
 	// 每个市场列出的标的取它的全部标的绑定（与实时的市场基础集合一致：本根没有行也算列出），探针候选也按它收窄。
-	listed := make(input.AgeListed, len(readers)+len(refs))
-	for _, reader := range append(append([]*replayMarket(nil), readers...), refs...) {
+	listed := make(input.AgeListed, len(readers))
+	for _, reader := range readers {
 		listed[reader.market] = reader.listed
 	}
 	probe := func(ctx context.Context, n int, ids []string) (map[string]map[string]struct{}, error) {
-		passed := make(map[string]map[string]struct{}, len(readers)+len(refs))
-		for _, reader := range append(append([]*replayMarket(nil), readers...), refs...) {
+		passed := make(map[string]map[string]struct{}, len(readers))
+		for _, reader := range readers {
 			inMarket := make([]string, 0, len(ids))
 			for _, id := range ids {
 				if _, ok := listed[reader.market][id]; ok {

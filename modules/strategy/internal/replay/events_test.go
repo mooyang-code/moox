@@ -419,12 +419,12 @@ func TestReplayBarsEventsAndMetricsConsistency(t *testing.T) {
 		}
 		prevEval := evaluateBarFn
 		calls := 0
-		evaluateBarFn = func(ctx context.Context, program *dsl.Program, resolved input.Resolved, readers, refs []*replayMarket, members input.Membership, segments map[string]marketSegment, bar period.PeriodBoundaries, state engine.State) (engine.Decision, engine.Frame, error) {
+		evaluateBarFn = func(ctx context.Context, program *dsl.Program, resolved input.Resolved, readers []*replayMarket, members input.Membership, segments map[string]marketSegment, bar period.PeriodBoundaries, state engine.State) (engine.Decision, engine.Frame, error) {
 			calls++
 			if calls == 3 {
 				return engine.Decision{}, engine.Frame{}, errors.New("模拟段中途求值失败")
 			}
-			return prevEval(ctx, program, resolved, readers, refs, members, segments, bar, state)
+			return prevEval(ctx, program, resolved, readers, members, segments, bar, state)
 		}
 		t.Cleanup(func() { evaluateBarFn = prevEval })
 
@@ -481,12 +481,12 @@ func TestReplayBarsEventsAndMetricsConsistency(t *testing.T) {
 		}
 		prevEval := evaluateBarFn
 		calls := 0
-		evaluateBarFn = func(ctx context.Context, program *dsl.Program, resolved input.Resolved, readers, refs []*replayMarket, members input.Membership, segments map[string]marketSegment, bar period.PeriodBoundaries, state engine.State) (engine.Decision, engine.Frame, error) {
+		evaluateBarFn = func(ctx context.Context, program *dsl.Program, resolved input.Resolved, readers []*replayMarket, members input.Membership, segments map[string]marketSegment, bar period.PeriodBoundaries, state engine.State) (engine.Decision, engine.Frame, error) {
 			calls++
 			if calls == 3 {
 				return engine.Decision{}, engine.Frame{}, errors.New("模拟策略池段中途求值失败")
 			}
-			return prevEval(ctx, program, resolved, readers, refs, members, segments, bar, state)
+			return prevEval(ctx, program, resolved, readers, members, segments, bar, state)
 		}
 		t.Cleanup(func() { evaluateBarFn = prevEval })
 

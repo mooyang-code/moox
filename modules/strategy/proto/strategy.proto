@@ -18,7 +18,7 @@ message Strategy {
   int64 updated_at = 6;
 }
 
-// StrategyInstance 把定义绑定到一个空间、一个或多个因子任务（按市场及可选的附加来源、参考市场登记）和可选的组合账户。
+// StrategyInstance 把定义绑定到一个空间、一个或多个因子任务（按市场及可选的附加来源登记）和可选的组合账户。
 // 因子任务在创建时写定、不能修改；一个任务可被多个实例引用，只有声明了 factor_params 的实例在首次启用时才与主帧任务独占关联（直到随实例删除）；
 // 读取的 View 是任务结果数据集的默认 View，由任务 ID 推导。
 message StrategyInstance {
@@ -159,10 +159,9 @@ message StrategyTaskRequirement {
   // 已确定主帧市场：DSL 写了 market，或策略池的成员能推出市场。为 false 时只绑一个主帧任务，市场由所选任务决定
   // （股票策略不写 market），附加来源的任务键按所选任务的市场拼出（来源名:市场）
   bool market_declared = 2;
-  repeated string task_keys = 3;                   // 要绑定的任务键（市场确定时才有）：主帧市场（现货在前），参考市场，附加来源的 来源名:市场
+  repeated string task_keys = 3;                   // 要绑定的任务键（市场确定时才有）：主帧市场（现货在前），附加来源的 来源名:市场
   repeated StrategySourceRequirement sources = 4;  // 附加来源（声明顺序）
   repeated string problems = 5;                    // 据此建不了实例的问题（中文），例如策略池成员不存在、股票成员与现货永续成员混放
-  repeated string reference_markets = 6;           // 参考市场（market.reference）：也在 task_keys 里，只用于年龄判定，不是主帧市场
   bool tuned = 7;                                  // 策略声明了 factor_params（动态调参）
   string pool_allocation_method = 8;               // 策略池的分配方式：fixed | rotation | drift，非池为空
   string pool_drift_start = 9;                     // 策略池为 drift 时的 allocation.start 或 allocation.initial.at，其余为空

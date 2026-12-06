@@ -275,12 +275,8 @@ func (h *Handler) process(ctx context.Context, loader Loader, instance store.Ins
 		}
 	}
 	calendar, bar := rt.resolved.Calendar, rt.resolved.Bar
-	_, sourceName, reference, bound := rt.resolved.RoleOfDataset(payload.GetDatasetId())
-	switch {
-	case bound && reference:
-		// 参考市场只用于年龄判定，按需读取，不等它的就绪事件。
-		return nil
-	case bound && sourceName != "":
+	_, sourceName, bound := rt.resolved.RoleOfDataset(payload.GetDatasetId())
+	if bound && sourceName != "" {
 		return h.sourceArrival(ctx, loader, instance, rt, message, payload, sourceName, periodTime)
 	}
 	if !bound {

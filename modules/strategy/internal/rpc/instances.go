@@ -387,7 +387,7 @@ func checkLiveCalendar(resolved input.Resolved, now time.Time) error {
 }
 
 // normalizeFactorTasks 校验并规范化请求里的 factor_tasks（任务键 → 因子任务）：键是市场（spot、swap、equity），附加来源的任务写
-// 来源名:市场；主帧与参考市场的任务里股票不能与其他市场混用，任务 ID 必须合法且不重复，个数见
+// 来源名:市场；主帧的任务里股票不能与其他市场混用，任务 ID 必须合法且不重复，个数见
 // store.ValidateTaskKeys。
 func normalizeFactorTasks(raw map[string]string) (map[string]string, error) {
 	if len(raw) == 0 {

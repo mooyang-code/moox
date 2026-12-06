@@ -54,7 +54,7 @@ func Resolve(ctx context.Context, client upstream.Client, spaceID string, taskID
 	return bindViews(ctx, client, spaceID, views, strategy)
 }
 
-// bindViews 在已解析的主帧 View 上绑定并编译一个没有附加来源、参考市场的策略（见 bindViewsWith）。
+// bindViews 在已解析的主帧 View 上绑定并编译一个没有附加来源的策略（见 bindViewsWith）。
 func bindViews(ctx context.Context, client upstream.Client, spaceID string, views []resolvedView, strategy dsl.Strategy) (Resolved, *dsl.Program, error) {
 	return bindViewsWith(ctx, client, spaceID, views, strategy, boundTasks{})
 }
@@ -79,11 +79,11 @@ func resolveViews(ctx context.Context, client upstream.Client, spaceID string, t
 	return views, nil
 }
 
-// bindViewsWith 在已解析的主帧 View 上绑定并编译一个策略：校验周期与日历一致、确定市场模式、校验列与成员契约；bound 里的参考市场与
+// bindViewsWith 在已解析的主帧 View 上绑定并编译一个策略：校验周期与日历一致、确定市场模式、校验列与成员契约；bound 里的
 // 附加来源任务一并解析（DSL 声明了却没有登记任务时报错）。
 func bindViewsWith(ctx context.Context, client upstream.Client, spaceID string, views []resolvedView, strategy dsl.Strategy, bound boundTasks) (Resolved, *dsl.Program, error) {
-	if len(bound.references) != len(strategy.ReferenceMarkets) || len(bound.sources) != len(strategy.Sources) {
-		return Resolved{}, nil, errors.New("DSL 写了附加来源或参考市场，需要按任务键登记它们的因子任务")
+	if len(bound.sources) != len(strategy.Sources) {
+		return Resolved{}, nil, errors.New("DSL 写了附加来源，需要按任务键登记它们的因子任务")
 	}
 	resolved := Resolved{Tasks: map[string]TaskBinding{}, Columns: map[string]ColumnBinding{}, Factors: map[string]string{}, MinAgeBars: strategy.Universe.MinAgeBars, RuleAges: ruleAges(strategy)}
 	for _, item := range views {
@@ -123,15 +123,11 @@ func bindViewsWith(ctx context.Context, client upstream.Client, spaceID string, 
 	if err := period.CheckHoldingAnchors(resolved.Calendar, resolved.Bar, strategy); err != nil {
 		return Resolved{}, nil, err
 	}
-	referenceViews, err := bindReferences(ctx, client, spaceID, &resolved, bound.references)
-	if err != nil {
-		return Resolved{}, nil, err
-	}
 	if err := resolved.CheckAgeMarkets(); err != nil {
 		return Resolved{}, nil, err
 	}
 	longest := resolved.LongestAge()
-	for _, item := range append(append([]resolvedView(nil), views...), referenceViews...) {
+	for _, item := range views {
 		if bars, ok := period.RetentionBars(item.dataset.Retention, resolved.Calendar, resolved.Bar); ok && longest > bars {
 			return Resolved{}, nil, fmt.Errorf("年龄判定需要 %d 根（min_age_bars、max_age_bars 的最大值），超过 View 的保留根数 %d", longest, bars)
 		}
@@ -467,12 +463,6 @@ func CheckCoverage(ctx context.Context, client upstream.Client, spaceID string, 
 			return err
 		}
 	}
-	// 参考市场只用于年龄判定：它的历史同样要够，否则运行期按 history_insufficient 跳过。
-	for _, market := range sortedKeys(resolved.References) {
-		if err := checkViewCoverage(ctx, client, spaceID, resolved, resolved.References[market].DatasetID, now); err != nil {
-			return err
-		}
-	}
 	return nil
 }
 
@@ -656,11 +646,6 @@ func ParseResolved(raw []byte) (Resolved, error) {
 	for market, task := range resolved.Tasks {
 		if task.DatasetID == "" || task.FactorTaskID == "" {
 			return Resolved{}, fmt.Errorf("resolved_json 的 %s 任务缺少 dataset_id 或 factor_task_id", market)
-		}
-	}
-	for market, task := range resolved.References {
-		if task.DatasetID == "" || task.FactorTaskID == "" {
-			return Resolved{}, fmt.Errorf("resolved_json 的参考市场 %s 任务缺少 dataset_id 或 factor_task_id", market)
 		}
 	}
 	for name, source := range resolved.Sources {

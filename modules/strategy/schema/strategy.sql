@@ -45,7 +45,7 @@ WHERE c_session_id IS NOT NULL AND c_logical_account_id IS NOT NULL;
 
 -- 实例登记的因子任务：每个市场（spot、swap、equity）一个。
 -- 一个任务可以被多个实例引用；只有声明了 factor_params 的实例启用时把主帧任务独占关联（关联记在 Factor 侧）。
--- c_source 是附加列来源名，空串表示主帧（参考市场的任务也登记在主帧下，由 DSL 的 market.reference 区分）
+-- c_source 是附加列来源名，空串表示主帧
 CREATE TABLE IF NOT EXISTS t_strategy_instance_tasks (
     c_instance_id TEXT NOT NULL,
     c_source TEXT NOT NULL DEFAULT '',
@@ -178,7 +178,7 @@ CREATE INDEX IF NOT EXISTS idx_t_strategy_result_items_ctime ON t_strategy_resul
 -- view_generation 是提交时校验区间所用的活动索引代次；
 -- 费率分两列：c_spot_fee_bps 用于现货与股票，c_swap_fee_bps 用于永续；c_slippage_bps 是滑点（成交价在收盘价上按方向加减的比例）；
 -- c_members_json 是策略池回放固化的成员快照（单策略回放为 NULL），c_funding_column 是单策略回放计资金费用的列名（空串表示不计）；
--- c_input 是主帧的输入来源：view 读结果 View，compute 是“因子现算”（经主机网关调因子引擎现算，附加来源与参考市场仍读 View）
+-- c_input 是主帧的输入来源：view 读结果 View，compute 是“因子现算”（经主机网关调因子引擎现算，附加来源仍读 View）
 CREATE TABLE IF NOT EXISTS t_strategy_replays (
     c_replay_id TEXT NOT NULL PRIMARY KEY,
     c_strategy_id TEXT,
