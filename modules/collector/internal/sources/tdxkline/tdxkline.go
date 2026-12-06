@@ -146,7 +146,7 @@ func barWindow(req marketdata.KlineRequest, now time.Time, clock barclock.Clock)
 // 而覆盖校验只看最旧一根，照样通过。只要窗口最新一根不早于区间内最后一根，区间就取全了（服务端恰好还没生成
 // 正在形成的那根时就是这样，不必重取）；更旧时偏旧的根数 = 区间内最后一根的序号 − 实际最新一根的序号。
 // offset 为 0（已经从最新取起）时不判断：标的从区间末尾一直停牌到现在，区间之后本来就没有 K 线。
-// 最新一根不在交易桶上（换算不出序号）时也不判断，交给写入边界过滤。
+// 最新一根不在交易桶上（换算不出序号）时也不判断：只影响这一次要不要再往新取，不影响写出去的根。
 //
 // 取回为空时返回 offset（改为从最新一根取起）：偏移超过了标的自己的总根数（例如新股上市不久就长期停牌，停牌的根数多于
 // 区间终点前它已有的根数），窗口整体落在它的历史之前。不能直接报“没有已收盘的 K 线”，补采会把它当成行情源确认没有、
@@ -213,7 +213,9 @@ func fetchRange(ctx context.Context, src Source, offset, count int) ([]tdxwire.B
 //
 // 标签恰好是某个交易时段的开盘时刻时，它表示同一交易日里前一根，而不是落在休市里的桶：
 // A 股午休期间上午最后一根被标成下午开盘的 13:00（2026-11-04 实测，其 OHLCV 与东方财富 11:30 那根一致）。
-// 换不出交易桶的标签原样减一个周期返回，由调用方或写入边界过滤。
+// 换不出交易桶的标签原样减一个周期返回，要不要丢掉由调用方自己定：港股 provider 丢掉这样的根（半日市下午的补根），
+// A 股 provider 不丢。公共写入边界（marketfetch 的 KlinePipeline）只按请求区间裁剪，不认交易日历，
+// 所以落在请求区间里的非交易桶会照常写成一行；上游极少返回这样的根。
 func IntradayBarStart(clock barclock.Clock, location *time.Location, label time.Time) (time.Time, error) {
 	start := label.Add(-clock.Period()).UTC()
 	if bucket, ok, err := clock.BucketAt(start); err != nil {
@@ -223,7 +225,7 @@ func IntradayBarStart(clock barclock.Clock, location *time.Location, label time.
 	}
 	bucket, ok, err := clock.BucketAt(label)
 	if err != nil || !ok || !bucket.Start.Equal(label.UTC()) {
-		// 不是交易桶：原样换算，交给调用方或公共写入边界过滤。
+		// 不是交易桶：原样换算，要不要丢掉由调用方自己定（公共写入边界只按请求区间裁剪，不过滤非交易桶）。
 		return start, err
 	}
 	previous, err := clock.Prev(bucket)
