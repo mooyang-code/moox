@@ -67,7 +67,7 @@ func TestSeedDeclaresTheStockHKTagAndTask(t *testing.T) {
 		require.True(t, tag.Builtin)
 		require.Equal(t, map[string]string{
 			"market_type": "equity", "sync.source": "eastmoney", "sync.index_source": "tencent", "sync.index": "HSI",
-			"sync.cron": "40 8 * * *", "sync.timezone": "Asia/Hong_Kong",
+			"sync.cron": "20 8 * * *", "sync.timezone": "Asia/Hong_Kong",
 		}, tag.Attributes)
 		found = true
 	}

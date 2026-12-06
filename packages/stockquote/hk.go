@@ -3,19 +3,15 @@ package stockquote
 import (
 	"bytes"
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"log"
-	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
 )
 
-// 港股：标的 ID 与腾讯代码的互转、腾讯实时快照、恒生指数成分列表。Trade 的港股模拟盘用它做行情和标的规则。
+// 港股：标的 ID 与腾讯代码的互转、腾讯实时快照（含每手股数）。Collector 用它判交易状态；Trade 的港股模拟盘用它做行情和
+// 每手股数（标的范围读采集标签 hk_hsi，不在这里）。
 
 // ExchangeHongKong 是香港交易所的后缀，与采集、策略使用的标的 ID 一致（00700.XHKG）。
 const ExchangeHongKong = "XHKG"
@@ -181,124 +177,4 @@ func (c TencentClient) SnapshotHK(ctx context.Context, instrumentIDs []string) (
 		}
 	}
 	return result, nil
-}
-
-// 恒生指数成分：腾讯恒生指数网页（gu.qq.com/hkHSI/zs/cfg）自己用的成分列表接口，与 Collector 同步港股标的范围
-// 用的是同一个接口（modules/collector/internal/sources/stockhk/tencent）。必须同时带 offset 和 count=20 才能翻页。
-const (
-	// DefaultHKIndexBaseURL 是成分列表接口的地址。
-	DefaultHKIndexBaseURL = "https://proxy.finance.qq.com"
-	hkIndexListPath       = "/cgi/cgi-bin/rank/hk/getList"
-	hkIndexBoard          = "hkHSI"
-	hkIndexPageSize       = 20
-	// hkIndexMaxPages 防止上游一直返回数据时无限翻页：恒生指数最多 100 只成分（5 页）。
-	hkIndexMaxPages = 20
-)
-
-// HSIConstituents 翻页取恒生指数的全部成分，返回标的 ID（00700.XHKG）。名单必须完整才返回：条数等于接口报的 total、
-// total 大于一页（等于一页说明翻页参数没生效）、没有重复。baseURL 为空用默认地址，client 为空用 15 秒超时。
-func HSIConstituents(ctx context.Context, client *http.Client, baseURL string) ([]string, error) {
-	base := strings.TrimRight(baseURL, "/")
-	if base == "" {
-		base = DefaultHKIndexBaseURL
-	}
-	if client == nil {
-		client = &http.Client{Timeout: 15 * time.Second}
-	}
-	total := 0
-	seen := map[string]struct{}{}
-	var instrumentIDs []string
-	for page, offset := 0, 0; ; page, offset = page+1, offset+hkIndexPageSize {
-		if page >= hkIndexMaxPages {
-			return nil, fmt.Errorf("%w：恒生指数成分翻页超过 %d 页", ErrProtocol, hkIndexMaxPages)
-		}
-		codes, pageTotal, err := fetchHSIPage(ctx, client, base, offset)
-		if err != nil {
-			return nil, fmt.Errorf("恒生指数成分（offset=%d）：%w", offset, err)
-		}
-		switch {
-		case page == 0 && pageTotal <= hkIndexPageSize:
-			return nil, fmt.Errorf("%w：恒生指数成分接口报的总数是 %d，不超过一页 %d 条，翻页参数没有生效", ErrProtocol, pageTotal, hkIndexPageSize)
-		case page == 0:
-			total = pageTotal
-		case pageTotal != total:
-			return nil, fmt.Errorf("%w：恒生指数成分接口报的总数从 %d 变成 %d（offset=%d）", ErrProtocol, total, pageTotal, offset)
-		}
-		if len(codes) == 0 {
-			return nil, fmt.Errorf("%w：恒生指数成分 offset=%d 这一页为空，已取到 %d 只，接口报的总数是 %d", ErrProtocol, offset, len(instrumentIDs), total)
-		}
-		for _, raw := range codes {
-			code, ok := strings.CutPrefix(strings.TrimSpace(raw), "hk")
-			instrumentID, err := HKInstrumentID(code)
-			if !ok || err != nil {
-				return nil, fmt.Errorf("%w：恒生指数成分代码 %q 不是 hk 加五位数字", ErrProtocol, raw)
-			}
-			if _, dup := seen[instrumentID]; dup {
-				return nil, fmt.Errorf("%w：恒生指数成分里 %s 重复出现", ErrProtocol, instrumentID)
-			}
-			seen[instrumentID] = struct{}{}
-			instrumentIDs = append(instrumentIDs, instrumentID)
-		}
-		if len(instrumentIDs) >= total {
-			break
-		}
-	}
-	if len(instrumentIDs) != total {
-		return nil, fmt.Errorf("%w：恒生指数成分取到 %d 只，接口报的总数是 %d", ErrProtocol, len(instrumentIDs), total)
-	}
-	return instrumentIDs, nil
-}
-
-func fetchHSIPage(ctx context.Context, client *http.Client, base string, offset int) ([]string, int, error) {
-	values := url.Values{
-		"board_type": {hkIndexBoard},
-		"sort_type":  {"price"},
-		"direct":     {"down"},
-		"offset":     {strconv.Itoa(offset)},
-		"count":      {strconv.Itoa(hkIndexPageSize)},
-	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, base+hkIndexListPath+"?"+values.Encode(), nil)
-	if err != nil {
-		return nil, 0, err
-	}
-	request.Header.Set("User-Agent", "Mozilla/5.0")
-	response, err := client.Do(request)
-	if err != nil {
-		if errors.Is(err, context.Canceled) {
-			return nil, 0, err
-		}
-		return nil, 0, fmt.Errorf("%w：%v", ErrTimeout, err)
-	}
-	defer response.Body.Close()
-	if err := statusError(response.StatusCode); err != nil {
-		return nil, 0, err
-	}
-	body, err := io.ReadAll(io.LimitReader(response.Body, 4<<20))
-	if err != nil {
-		return nil, 0, fmt.Errorf("%w：读取响应：%v", ErrProtocol, err)
-	}
-	var payload struct {
-		Code *int   `json:"code"`
-		Msg  string `json:"msg"`
-		Data *struct {
-			RankList []struct {
-				Code string `json:"code"`
-			} `json:"rank_list"`
-			Total *int `json:"total"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(body, &payload); err != nil {
-		return nil, 0, fmt.Errorf("%w：%v", ErrProtocol, err)
-	}
-	if payload.Code == nil || *payload.Code != 0 {
-		return nil, 0, fmt.Errorf("%w：接口返回失败 msg=%q", ErrProtocol, payload.Msg)
-	}
-	if payload.Data == nil || payload.Data.Total == nil {
-		return nil, 0, fmt.Errorf("%w：返回内容里没有 data.total", ErrProtocol)
-	}
-	codes := make([]string, len(payload.Data.RankList))
-	for i, item := range payload.Data.RankList {
-		codes[i] = item.Code
-	}
-	return codes, *payload.Data.Total, nil
 }

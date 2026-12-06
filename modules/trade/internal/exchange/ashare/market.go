@@ -3,17 +3,23 @@ package ashare
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"time"
 
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange/stockfeed"
+	"github.com/mooyang-code/moox/packages/gatewayclient"
 	"github.com/mooyang-code/moox/packages/stockquote"
 )
 
 // SettlementAsset 是 A 股的计价和结算资产。
 const SettlementAsset = "CNY"
+
+// 标的范围取自采集维护的 A 股标签：空间 stockcn 的 cn_a_share（沪深北全部股票），采集每小时第 23 分同步。
+const (
+	memberSpaceID = "stockcn"
+	memberTagID   = "cn_a_share"
+)
 
 var (
 	priceTick     = shared.MustDecimal("0.01")
@@ -21,38 +27,30 @@ var (
 	cageSellRatio = shared.MustDecimal("0.98")
 )
 
-// stockList 读完整的 A 股标的列表（东方财富）。
-type stockList func(context.Context) ([]stockquote.Stock, error)
-
-// NewMarket 用腾讯快照、新浪不复权日线和东方财富列表构造 A 股公共行情；client 为空时用各自的默认超时。
-func NewMarket(client *http.Client, seed stockfeed.Seed) *stockfeed.Market {
-	tencent := stockquote.TencentClient{HTTPClient: client}
-	sinaDaily := stockquote.SinaDailyClient{HTTPClient: client}
-	market := newMarket(tencent.Snapshot, func(ctx context.Context) ([]stockquote.Stock, error) { return stockquote.ListAllStocks(ctx, client) }, seed)
-	market.PrevDailyClose = sinaDaily.PrevTradingDayClose
+// NewMarket 用腾讯快照、新浪不复权日线和采集的 cn_a_share 标签成员（经网关读 Storage）构造 A 股公共行情。
+func NewMarket(gateway gatewayclient.Invoker, seed stockfeed.Seed) *stockfeed.Market {
+	market := newMarket(stockquote.TencentClient{}.Snapshot, stockfeed.TagMembers(gateway, memberSpaceID, memberTagID), seed)
+	market.PrevDailyClose = stockquote.SinaDailyClient{}.PrevTradingDayClose
 	return market
 }
 
-func newMarket(quotes stockfeed.QuoteSource, list stockList, seed stockfeed.Seed) *stockfeed.Market {
+// newMarket 用给定的快照和标的范围来源构造 A 股公共行情（NewMarket 用腾讯和 Storage；测试换成替身）。
+//
+// 标的表 = 标签成员加库里已有的 A 股标的：停用、退市但还有持仓的标的不能从表里消失（见 stockfeed.MemberInstruments）。
+func newMarket(quotes stockfeed.QuoteSource, members stockfeed.MemberSource, seed stockfeed.Seed) *stockfeed.Market {
 	market := &stockfeed.Market{Exchange: exchange.ExchangeAShare, Label: "A 股", Quotes: quotes, Seed: seed}
 	market.List = func(ctx context.Context) ([]exchange.Instrument, error) {
-		stocks, err := list(ctx)
-		if err != nil {
-			return nil, err
-		}
 		at := time.Now().UTC()
 		if market.Now != nil {
 			at = market.Now().UTC()
 		}
-		instruments := make([]exchange.Instrument, 0, len(stocks))
-		for _, stock := range stocks {
-			instrument, err := stockInstrument(stock.InstrumentID, at)
+		return stockfeed.MemberInstruments(ctx, members, seed, func(instrumentID string) (exchange.Instrument, error) {
+			instrument, err := stockInstrument(instrumentID, at)
 			if err != nil {
-				return nil, err
+				return exchange.Instrument{}, fmt.Errorf("A 股标签成员 %q：%w", instrumentID, err)
 			}
-			instruments = append(instruments, instrument)
-		}
-		return instruments, nil
+			return instrument, nil
+		})
 	}
 	return market
 }
