@@ -35,12 +35,11 @@ type SCFPlan struct {
 	Spaces  []SCFPlanSpace           `toml:"spaces"`
 }
 
-// SCFCloudAccountConfig 是 [scf_plan.cloud_account]：云函数账号的登记，credential_secret_id 引用管理台里的腾讯云密钥。
+// SCFCloudAccountConfig 是 [scf_plan.cloud_account]：全系统唯一的一份云配置，credential_secret_id 引用管理台里的腾讯云密钥。
+// 它整块渲染进 Collector 的 scf_plan.cloud_account，Collector 不再入库登记云账号。
 type SCFCloudAccountConfig struct {
 	AccountID          string `toml:"account_id"`
-	AccountName        string `toml:"account_name"`
 	CredentialSecretID string `toml:"credential_secret_id"`
-	AppID              string `toml:"app_id"`
 	COSRegion          string `toml:"cos_region"`
 	COSBucket          string `toml:"cos_bucket"`
 }
@@ -82,18 +81,13 @@ const (
 
 var scfPlanNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 
-// SCFCloudAccount 返回 SCF 使用的云账号。
-func (c *Config) SCFCloudAccount() SCFCloudAccountConfig { return c.SCFPlan.CloudAccount }
-
-// SCFEnabled 表示是否启用 SCF 采集：云账号登记用它。
+// SCFEnabled 表示是否启用 SCF 采集。
 func (c *Config) SCFEnabled() bool { return c.SCFPlan.Enabled }
 
 // Normalize 去掉首尾空白、小写化地域与空间，并补上缺省的代码包名、命名空间、内存与每函数标的数。
 func (p *SCFPlan) Normalize() {
 	p.CloudAccount.AccountID = strings.TrimSpace(p.CloudAccount.AccountID)
-	p.CloudAccount.AccountName = strings.TrimSpace(p.CloudAccount.AccountName)
 	p.CloudAccount.CredentialSecretID = strings.TrimSpace(p.CloudAccount.CredentialSecretID)
-	p.CloudAccount.AppID = strings.TrimSpace(p.CloudAccount.AppID)
 	p.CloudAccount.COSRegion = strings.TrimSpace(p.CloudAccount.COSRegion)
 	p.CloudAccount.COSBucket = strings.TrimSpace(p.CloudAccount.COSBucket)
 	p.PackageName = strings.TrimSpace(p.PackageName)
@@ -144,8 +138,8 @@ func (c *Config) CheckSCFPlan() error {
 		return nil
 	}
 	account := plan.CloudAccount
-	if account.AccountID == "" || account.AccountName == "" || account.CredentialSecretID == "" || account.AppID == "" || account.COSRegion == "" || account.COSBucket == "" {
-		return fmt.Errorf("config_invalid: scf_plan requires scf_plan.cloud_account with account_id, account_name, credential_secret_id, app_id, cos_region, and cos_bucket")
+	if account.AccountID == "" || account.CredentialSecretID == "" || account.COSRegion == "" || account.COSBucket == "" {
+		return fmt.Errorf("config_invalid: scf_plan requires scf_plan.cloud_account with account_id, credential_secret_id, cos_region, and cos_bucket")
 	}
 	if !tencentenv.IsSCFRegion(account.COSRegion) {
 		return fmt.Errorf("config_invalid: scf_plan cloud account cos_region %q is not supported", account.COSRegion)

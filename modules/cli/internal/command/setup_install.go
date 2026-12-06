@@ -59,7 +59,9 @@ var updateStepKinds = []string{installOperator, installFirewall, installDeploy, 
 // setupUpdateNote 是已装好系统保留数据更新时固定的说明。
 const setupUpdateNote = "数据保留；只换二进制与配置，不重新初始化、不启动空间：手工停用的任务保持停用，组件按 moox.toml 的声明启停（setup stop 临时停掉的会被重新拉起）。" +
 	"开了云函数采集时最后检查云函数代码包：最新包不是这个版本（发布版本加提交号；本地构建每次都算新版本）就上传，Collector 按包名取最新包，函数自动换成新包。" +
-	"新版本带来的业务空间、数据集和内置采集任务不会随保留更新到位，在 moox.toml 里新开了云函数采集或换了云账号也不会生效（云账号还没登记时跳过代码包上传），需要时再运行 setup init（只建不改）。" +
+	"新版本带来的业务空间、数据集和内置采集任务不会随保留更新到位，在 moox.toml 里新开了云函数采集时再运行一次 setup init（只建不改）；" +
+	"[scf_plan.cloud_account] 的配置这次就会重新渲染并重启 Collector，但换了云账号或 COS 桶、地域时要手工跑一次 moox-cli collector function upload" +
+	"（桶与地域不入库，版本号没变时库里同名的可用代码包会让 setup init 跳过上传，而它指向旧桶，建函数会一直失败）。" +
 	"配置每次部署都从这个版本的模板重新渲染，手工调过的值要写在 [overrides] 里才会保留"
 
 // setupInstallStep 是安装或更新的一步。Components 为空表示这台主机的全部组件。
@@ -106,7 +108,7 @@ func hostHasAny(manifest *topology.Config, host string, components []string) boo
 // setupInstallSteps 排出完整安装顺序：这台电脑的 moox-cli 签名私钥（已有就复用，重跑不换）；防火墙；控制机先装 Admin 与主机级组件（别的主机要向它要身份）；
 // 控制机 Admin 就绪后，本机有 moox.backup 就立即导入其中的密钥（使后续部署 archive-worker 等组件时能从 Admin 读到对象存储等密钥）；
 // 再装带 EventBus、Storage 的主机；导入业务空间与元数据（Collector 启动要它）；控制机其余组件；其余主机（外部程序所在的排最后）；
-// 统一等一次全部就绪；本机有 moox.backup 就按地址导入其中的告警渠道（没有备份则跳过并提示）；完整初始化（默认云密钥、云账号、采集计划、告警渠道检查）；启动空间；逐主机自检；按空间验收。
+// 统一等一次全部就绪；本机有 moox.backup 就按地址导入其中的告警渠道（没有备份则跳过并提示）；完整初始化（默认云密钥、采集计划、告警渠道检查）；启动空间；逐主机自检；按空间验收。
 // 两步导入在新装与 --wipe 重装时覆盖已有条目，续装时只补缺（见 executeSetupInstallStep）。
 func setupInstallSteps(manifest *topology.Config, spaceID string) []setupInstallStep {
 	spaceLabel := strings.TrimSpace(spaceID)

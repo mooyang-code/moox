@@ -133,7 +133,7 @@ func TestHostRequiredFlagRejectsMissingHost(t *testing.T) {
 func TestStateChangingSpecsOnlyPreviewWithoutYes(t *testing.T) {
 	for _, path := range [][]string{
 		{"strategy", "instance", "enable"}, {"strategy", "instance", "disable"}, {"collector", "task", "disable"},
-		{"factor", "task", "disable"}, {"factor", "member", "disable"}, {"collector", "account", "delete"}, {"collector", "package", "delete"},
+		{"factor", "task", "disable"}, {"factor", "member", "disable"}, {"collector", "package", "delete"},
 	} {
 		spec := specByPath(t, path...)
 		assert.True(t, spec.Destructive, "%v 应默认只预览", path)

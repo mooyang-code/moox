@@ -246,13 +246,14 @@ test("data sources hosts field definitions tab with sidebar groups and provider 
   await expect(drawer.getByText("补零")).toBeVisible();
 });
 
-test("runtime status hosts cloud accounts and code packages, not an executors tab", async ({ page }) => {
+test("runtime status hosts code packages, not an executors tab", async ({ page }) => {
   await page.goto("/#/collector/tasks?tab=executors");
   await expect(page.getByLabel("采集运行")).toBeVisible();
   await expect(page.getByText("执行器", { exact: true })).toHaveCount(0);
   await page.goto("/#/collector/tasks?tab=status");
-  await expect(page.getByRole("button", { name: "云账号", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "代码包", exact: true })).toBeVisible();
+  // 云配置只在 moox.toml 的 [scf_plan.cloud_account] 里，页面上没有云账号入口。
+  await expect(page.getByRole("button", { name: "云账号", exact: true })).toHaveCount(0);
 });
 
 test("shows task-owned real data and the K-line modal", async ({ page }) => {

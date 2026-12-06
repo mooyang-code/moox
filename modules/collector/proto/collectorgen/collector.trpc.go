@@ -220,16 +220,6 @@ type CollectMgrService interface {
 	ListSubjectExclusions(ctx context.Context, req *ListSubjectExclusionsReq) (*ListSubjectExclusionsRsp, error)
 	// RegisterDelistNotice ----- 下架检测 -----
 	RegisterDelistNotice(ctx context.Context, req *RegisterDelistNoticeReq) (*RegisterDelistNoticeRsp, error)
-	// ListCloudAccounts ----- 云账号（密钥本身在 Admin 的 SecretMgr，这里只登记密钥 ID 与 COS 桶） -----
-	ListCloudAccounts(ctx context.Context, req *ListCloudAccountsReq) (*ListCloudAccountsRsp, error)
-
-	CreateCloudAccount(ctx context.Context, req *CreateCloudAccountReq) (*CreateCloudAccountRsp, error)
-
-	UpdateCloudAccount(ctx context.Context, req *UpdateCloudAccountReq) (*UpdateCloudAccountRsp, error)
-	// DeleteCloudAccount DeleteCloudAccount 在账号还被 scf_plan 引用、还有代码包、云上还有它建的函数时拒绝（CONFLICT），msg 是原因。
-	DeleteCloudAccount(ctx context.Context, req *DeleteCloudAccountReq) (*DeleteCloudAccountRsp, error)
-
-	ListCloudRegions(ctx context.Context, req *ListCloudRegionsReq) (*ListCloudRegionsRsp, error)
 	// InitPackageUpload ----- 云函数代码包（COS 预签名直传） -----
 	InitPackageUpload(ctx context.Context, req *InitPackageUploadReq) (*InitPackageUploadRsp, error)
 
@@ -864,96 +854,6 @@ func CollectMgrService_RegisterDelistNotice_Handler(svr interface{}, ctx context
 	return rsp, nil
 }
 
-func CollectMgrService_ListCloudAccounts_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
-	req := &ListCloudAccountsReq{}
-	filters, err := f(req)
-	if err != nil {
-		return nil, err
-	}
-	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(CollectMgrService).ListCloudAccounts(ctx, reqbody.(*ListCloudAccountsReq))
-	}
-
-	var rsp interface{}
-	rsp, err = filters.Filter(ctx, req, handleFunc)
-	if err != nil {
-		return nil, err
-	}
-	return rsp, nil
-}
-
-func CollectMgrService_CreateCloudAccount_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
-	req := &CreateCloudAccountReq{}
-	filters, err := f(req)
-	if err != nil {
-		return nil, err
-	}
-	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(CollectMgrService).CreateCloudAccount(ctx, reqbody.(*CreateCloudAccountReq))
-	}
-
-	var rsp interface{}
-	rsp, err = filters.Filter(ctx, req, handleFunc)
-	if err != nil {
-		return nil, err
-	}
-	return rsp, nil
-}
-
-func CollectMgrService_UpdateCloudAccount_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
-	req := &UpdateCloudAccountReq{}
-	filters, err := f(req)
-	if err != nil {
-		return nil, err
-	}
-	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(CollectMgrService).UpdateCloudAccount(ctx, reqbody.(*UpdateCloudAccountReq))
-	}
-
-	var rsp interface{}
-	rsp, err = filters.Filter(ctx, req, handleFunc)
-	if err != nil {
-		return nil, err
-	}
-	return rsp, nil
-}
-
-func CollectMgrService_DeleteCloudAccount_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
-	req := &DeleteCloudAccountReq{}
-	filters, err := f(req)
-	if err != nil {
-		return nil, err
-	}
-	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(CollectMgrService).DeleteCloudAccount(ctx, reqbody.(*DeleteCloudAccountReq))
-	}
-
-	var rsp interface{}
-	rsp, err = filters.Filter(ctx, req, handleFunc)
-	if err != nil {
-		return nil, err
-	}
-	return rsp, nil
-}
-
-func CollectMgrService_ListCloudRegions_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
-	req := &ListCloudRegionsReq{}
-	filters, err := f(req)
-	if err != nil {
-		return nil, err
-	}
-	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
-		return svr.(CollectMgrService).ListCloudRegions(ctx, reqbody.(*ListCloudRegionsReq))
-	}
-
-	var rsp interface{}
-	rsp, err = filters.Filter(ctx, req, handleFunc)
-	if err != nil {
-		return nil, err
-	}
-	return rsp, nil
-}
-
 func CollectMgrService_InitPackageUpload_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &InitPackageUploadReq{}
 	filters, err := f(req)
@@ -1258,26 +1158,6 @@ var CollectMgrServer_ServiceDesc = server.ServiceDesc{
 			Func: CollectMgrService_RegisterDelistNotice_Handler,
 		},
 		{
-			Name: "/trpc.moox.collector.CollectMgr/ListCloudAccounts",
-			Func: CollectMgrService_ListCloudAccounts_Handler,
-		},
-		{
-			Name: "/trpc.moox.collector.CollectMgr/CreateCloudAccount",
-			Func: CollectMgrService_CreateCloudAccount_Handler,
-		},
-		{
-			Name: "/trpc.moox.collector.CollectMgr/UpdateCloudAccount",
-			Func: CollectMgrService_UpdateCloudAccount_Handler,
-		},
-		{
-			Name: "/trpc.moox.collector.CollectMgr/DeleteCloudAccount",
-			Func: CollectMgrService_DeleteCloudAccount_Handler,
-		},
-		{
-			Name: "/trpc.moox.collector.CollectMgr/ListCloudRegions",
-			Func: CollectMgrService_ListCloudRegions_Handler,
-		},
-		{
 			Name: "/trpc.moox.collector.CollectMgr/InitPackageUpload",
 			Func: CollectMgrService_InitPackageUpload_Handler,
 		},
@@ -1461,25 +1341,6 @@ func (s *UnimplementedCollectMgr) ListSubjectExclusions(ctx context.Context, req
 // RegisterDelistNotice ----- 下架检测 -----
 func (s *UnimplementedCollectMgr) RegisterDelistNotice(ctx context.Context, req *RegisterDelistNoticeReq) (*RegisterDelistNoticeRsp, error) {
 	return nil, errors.New("rpc RegisterDelistNotice of service CollectMgr is not implemented")
-}
-
-// ListCloudAccounts ----- 云账号（密钥本身在 Admin 的 SecretMgr，这里只登记密钥 ID 与 COS 桶） -----
-func (s *UnimplementedCollectMgr) ListCloudAccounts(ctx context.Context, req *ListCloudAccountsReq) (*ListCloudAccountsRsp, error) {
-	return nil, errors.New("rpc ListCloudAccounts of service CollectMgr is not implemented")
-}
-func (s *UnimplementedCollectMgr) CreateCloudAccount(ctx context.Context, req *CreateCloudAccountReq) (*CreateCloudAccountRsp, error) {
-	return nil, errors.New("rpc CreateCloudAccount of service CollectMgr is not implemented")
-}
-func (s *UnimplementedCollectMgr) UpdateCloudAccount(ctx context.Context, req *UpdateCloudAccountReq) (*UpdateCloudAccountRsp, error) {
-	return nil, errors.New("rpc UpdateCloudAccount of service CollectMgr is not implemented")
-}
-
-// DeleteCloudAccount DeleteCloudAccount 在账号还被 scf_plan 引用、还有代码包、云上还有它建的函数时拒绝（CONFLICT），msg 是原因。
-func (s *UnimplementedCollectMgr) DeleteCloudAccount(ctx context.Context, req *DeleteCloudAccountReq) (*DeleteCloudAccountRsp, error) {
-	return nil, errors.New("rpc DeleteCloudAccount of service CollectMgr is not implemented")
-}
-func (s *UnimplementedCollectMgr) ListCloudRegions(ctx context.Context, req *ListCloudRegionsReq) (*ListCloudRegionsRsp, error) {
-	return nil, errors.New("rpc ListCloudRegions of service CollectMgr is not implemented")
 }
 
 // InitPackageUpload ----- 云函数代码包（COS 预签名直传） -----
@@ -1713,16 +1574,6 @@ type CollectMgrClientProxy interface {
 	ListSubjectExclusions(ctx context.Context, req *ListSubjectExclusionsReq, opts ...client.Option) (rsp *ListSubjectExclusionsRsp, err error)
 	// RegisterDelistNotice ----- 下架检测 -----
 	RegisterDelistNotice(ctx context.Context, req *RegisterDelistNoticeReq, opts ...client.Option) (rsp *RegisterDelistNoticeRsp, err error)
-	// ListCloudAccounts ----- 云账号（密钥本身在 Admin 的 SecretMgr，这里只登记密钥 ID 与 COS 桶） -----
-	ListCloudAccounts(ctx context.Context, req *ListCloudAccountsReq, opts ...client.Option) (rsp *ListCloudAccountsRsp, err error)
-
-	CreateCloudAccount(ctx context.Context, req *CreateCloudAccountReq, opts ...client.Option) (rsp *CreateCloudAccountRsp, err error)
-
-	UpdateCloudAccount(ctx context.Context, req *UpdateCloudAccountReq, opts ...client.Option) (rsp *UpdateCloudAccountRsp, err error)
-	// DeleteCloudAccount DeleteCloudAccount 在账号还被 scf_plan 引用、还有代码包、云上还有它建的函数时拒绝（CONFLICT），msg 是原因。
-	DeleteCloudAccount(ctx context.Context, req *DeleteCloudAccountReq, opts ...client.Option) (rsp *DeleteCloudAccountRsp, err error)
-
-	ListCloudRegions(ctx context.Context, req *ListCloudRegionsReq, opts ...client.Option) (rsp *ListCloudRegionsRsp, err error)
 	// InitPackageUpload ----- 云函数代码包（COS 预签名直传） -----
 	InitPackageUpload(ctx context.Context, req *InitPackageUploadReq, opts ...client.Option) (rsp *InitPackageUploadRsp, err error)
 
@@ -2428,106 +2279,6 @@ func (c *CollectMgrClientProxyImpl) RegisterDelistNotice(ctx context.Context, re
 	callopts = append(callopts, c.opts...)
 	callopts = append(callopts, opts...)
 	rsp := &RegisterDelistNoticeRsp{}
-	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
-		return nil, err
-	}
-	return rsp, nil
-}
-
-func (c *CollectMgrClientProxyImpl) ListCloudAccounts(ctx context.Context, req *ListCloudAccountsReq, opts ...client.Option) (*ListCloudAccountsRsp, error) {
-	ctx, msg := codec.WithCloneMessage(ctx)
-	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.collector.CollectMgr/ListCloudAccounts")
-	msg.WithCalleeServiceName(CollectMgrServer_ServiceDesc.ServiceName)
-	msg.WithCalleeApp("moox")
-	msg.WithCalleeServer("collector")
-	msg.WithCalleeService("CollectMgr")
-	msg.WithCalleeMethod("ListCloudAccounts")
-	msg.WithSerializationType(codec.SerializationTypePB)
-	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
-	callopts = append(callopts, c.opts...)
-	callopts = append(callopts, opts...)
-	rsp := &ListCloudAccountsRsp{}
-	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
-		return nil, err
-	}
-	return rsp, nil
-}
-
-func (c *CollectMgrClientProxyImpl) CreateCloudAccount(ctx context.Context, req *CreateCloudAccountReq, opts ...client.Option) (*CreateCloudAccountRsp, error) {
-	ctx, msg := codec.WithCloneMessage(ctx)
-	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.collector.CollectMgr/CreateCloudAccount")
-	msg.WithCalleeServiceName(CollectMgrServer_ServiceDesc.ServiceName)
-	msg.WithCalleeApp("moox")
-	msg.WithCalleeServer("collector")
-	msg.WithCalleeService("CollectMgr")
-	msg.WithCalleeMethod("CreateCloudAccount")
-	msg.WithSerializationType(codec.SerializationTypePB)
-	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
-	callopts = append(callopts, c.opts...)
-	callopts = append(callopts, opts...)
-	rsp := &CreateCloudAccountRsp{}
-	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
-		return nil, err
-	}
-	return rsp, nil
-}
-
-func (c *CollectMgrClientProxyImpl) UpdateCloudAccount(ctx context.Context, req *UpdateCloudAccountReq, opts ...client.Option) (*UpdateCloudAccountRsp, error) {
-	ctx, msg := codec.WithCloneMessage(ctx)
-	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.collector.CollectMgr/UpdateCloudAccount")
-	msg.WithCalleeServiceName(CollectMgrServer_ServiceDesc.ServiceName)
-	msg.WithCalleeApp("moox")
-	msg.WithCalleeServer("collector")
-	msg.WithCalleeService("CollectMgr")
-	msg.WithCalleeMethod("UpdateCloudAccount")
-	msg.WithSerializationType(codec.SerializationTypePB)
-	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
-	callopts = append(callopts, c.opts...)
-	callopts = append(callopts, opts...)
-	rsp := &UpdateCloudAccountRsp{}
-	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
-		return nil, err
-	}
-	return rsp, nil
-}
-
-func (c *CollectMgrClientProxyImpl) DeleteCloudAccount(ctx context.Context, req *DeleteCloudAccountReq, opts ...client.Option) (*DeleteCloudAccountRsp, error) {
-	ctx, msg := codec.WithCloneMessage(ctx)
-	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.collector.CollectMgr/DeleteCloudAccount")
-	msg.WithCalleeServiceName(CollectMgrServer_ServiceDesc.ServiceName)
-	msg.WithCalleeApp("moox")
-	msg.WithCalleeServer("collector")
-	msg.WithCalleeService("CollectMgr")
-	msg.WithCalleeMethod("DeleteCloudAccount")
-	msg.WithSerializationType(codec.SerializationTypePB)
-	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
-	callopts = append(callopts, c.opts...)
-	callopts = append(callopts, opts...)
-	rsp := &DeleteCloudAccountRsp{}
-	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
-		return nil, err
-	}
-	return rsp, nil
-}
-
-func (c *CollectMgrClientProxyImpl) ListCloudRegions(ctx context.Context, req *ListCloudRegionsReq, opts ...client.Option) (*ListCloudRegionsRsp, error) {
-	ctx, msg := codec.WithCloneMessage(ctx)
-	defer codec.PutBackMessage(msg)
-	msg.WithClientRPCName("/trpc.moox.collector.CollectMgr/ListCloudRegions")
-	msg.WithCalleeServiceName(CollectMgrServer_ServiceDesc.ServiceName)
-	msg.WithCalleeApp("moox")
-	msg.WithCalleeServer("collector")
-	msg.WithCalleeService("CollectMgr")
-	msg.WithCalleeMethod("ListCloudRegions")
-	msg.WithSerializationType(codec.SerializationTypePB)
-	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
-	callopts = append(callopts, c.opts...)
-	callopts = append(callopts, opts...)
-	rsp := &ListCloudRegionsRsp{}
 	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
 		return nil, err
 	}

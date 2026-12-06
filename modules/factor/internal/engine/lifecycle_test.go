@@ -87,6 +87,7 @@ func newLifecycleRuntimeAt(t *testing.T, stateFile string, tasks ...domain.Engin
 		catalog: cache, lease: &leaseState{}, data: data, sources: data,
 	}
 	r.preload = r.newGatedPreloader(lifecycleSourceFake{}, fake, nil)
+	r.lifeKick = make(chan struct{}, 1)
 	r.life, err = r.newLifecycle()
 	require.NoError(t, err)
 	return r, fake

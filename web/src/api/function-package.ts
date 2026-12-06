@@ -12,9 +12,6 @@ export interface FunctionPackage {
   runtime: string;
   file_size: number | string;
   file_md5: string;
-  cloud_account_id: string;
-  cos_region: string;
-  cos_bucket: string;
   cos_path: string;
   status: PackageStatus | string;
   /** 创建、更新时刻：Unix 毫秒（数字字符串）。 */

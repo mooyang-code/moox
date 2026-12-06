@@ -203,7 +203,6 @@ func mapErrorCode(err error) pb.ErrorCode {
 		errors.Is(err, cloud.ErrNotFound):
 		return pb.ErrorCode_NOT_FOUND
 	case errors.Is(err, errConflict),
-		errors.Is(err, cloud.ErrAccountInUse),
 		errors.Is(err, cloud.ErrConflict):
 		return pb.ErrorCode_CONFLICT
 	case errors.Is(err, errInvalidParam),

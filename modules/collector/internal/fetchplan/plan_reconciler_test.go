@@ -397,6 +397,74 @@ func TestPlanManagerRunsOneWorkerPerSpaceAndDisablesRemovedSpace(t *testing.T) {
 	}
 }
 
+// CA3：空间的对账协程退出后又重新启动（暂停后恢复、空间移出又加回）时复用同一个对账器：
+// Factory 只调用一次，操作表与各项缓存接着用，“正在暂停”的标记在重新启动时清掉。
+func TestPlanManagerReusesTheReconcilerWhenTheWorkerRestarts(t *testing.T) {
+	h := newPlanHarness(t, 60)
+	var mu sync.Mutex
+	spaces := []string{"crypto"}
+	created := 0
+	// 与线上一样：工厂先查登记表，没有才新建（见 bootstrap 的 Factory）。
+	registry := &Reconcilers{}
+	manager := &PlanManager{
+		Spaces: func(context.Context) ([]string, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			return append([]string(nil), spaces...), nil
+		},
+		Factory: func(space string) (*PlanReconciler, error) {
+			if existing := registry.Get(space); existing != nil {
+				return existing, nil
+			}
+			mu.Lock()
+			created++
+			mu.Unlock()
+			r := h.reconciler()
+			r.Now = time.Now
+			registry.Store(space, r)
+			return r, nil
+		},
+		Interval: 40 * time.Millisecond, Offset: 5 * time.Millisecond, Timeout: time.Second,
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	finished := make(chan struct{})
+	go func() { manager.Run(ctx); close(finished) }()
+	defer func() {
+		cancel()
+		<-finished
+	}()
+
+	workers := func() int {
+		manager.mu.Lock()
+		defer manager.mu.Unlock()
+		return len(manager.workers)
+	}
+	require.Eventually(t, func() bool { return len(h.cloudTimers()) == 2 }, 5*time.Second, 10*time.Millisecond, "空间协程建出函数")
+	reconciler := registry.Get("crypto")
+	require.NotNil(t, reconciler)
+	mu.Lock()
+	spaces = nil // 空间移出：协程做停用收尾后退出
+	mu.Unlock()
+	ops := reconciler.ops()
+	require.Eventually(t, func() bool { return workers() == 0 }, 5*time.Second, 10*time.Millisecond, "定时器确认停用后协程才退出")
+	require.True(t, reconciler.pausing.Load(), "停用收尾时置位“正在暂停”")
+
+	mu.Lock()
+	spaces = []string{"crypto"} // 空间加回来：协程重新启动
+	mu.Unlock()
+	require.Eventually(t, func() bool { return workers() == 1 }, 5*time.Second, 10*time.Millisecond)
+	manager.mu.Lock()
+	worker := manager.workers["crypto"]
+	manager.mu.Unlock()
+	mu.Lock()
+	require.Equal(t, 1, created, "对账器只建一次")
+	mu.Unlock()
+	require.Same(t, reconciler, worker.reconciler, "复用同一个对账器")
+	require.Same(t, reconciler, registry.Get("crypto"), "对账器只在登记表里有一份")
+	require.Same(t, ops, reconciler.ops(), "操作表也是同一个")
+	require.False(t, reconciler.pausing.Load(), "重新启动时清掉“正在暂停”")
+}
+
 func TestPlanReconcilerCreateFailureDoesNotBlockExistingFunctions(t *testing.T) {
 	h := newPlanHarness(t, 120)
 	r := h.reconciler()

@@ -31,13 +31,10 @@
 | `archive tasks run` | 整段重读线上保留期内的全部数据（之后每分钟的跟随分段读完，数据量大时要几个小时） |
 | `archive tasks update` | 启停归档任务 |
 
-## collector：采集：任务、运行状态、补采与合成、标的、采集方式、云函数、云账号与代码包
+## collector：采集：任务、运行状态、补采与合成、标的、采集方式、云函数与代码包
 
 | 命令 | 说明 |
 | --- | --- |
-| `collector account delete` | 删除云账号登记（默认只预览，--yes 才执行；还被 scf_plan 引用、还有代码包或名下还有函数时拒绝。旧账号下建的函数 collector function delete 删不到，要用 collector function inspect 查出来再到腾讯云控制台手工删） |
-| `collector account list` | 列出云账号（不含密钥明文） |
-| `collector account regions` | 列出腾讯云函数可用的地域 |
 | `collector data-type list` | 列出采集数据类型及其频率与输出字段 |
 | `collector delist register` | 手工登记标的下架，补漏报或演练（会发布“标的即将下架”事件，Trade 随即禁止买入，到 T−24h 自动卖出策略持有的仓位；默认只预览，--yes 前向用户确认标的和下架时间；演练用 --paper-only） |
 | `collector fetch-plan pause` | 暂停空间的采集：停用全部 SCF 定时器，并停止采集计划对账与补采（默认只预览，--yes 才执行） |

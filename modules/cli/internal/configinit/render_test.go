@@ -455,9 +455,9 @@ func TestRenderPlansStockCNCloudFunctionsInTheStorageVPC(t *testing.T) {
 	if !manifest.SCFEnabled() {
 		t.Fatal("应打开 [scf_plan]")
 	}
-	account := manifest.SCFCloudAccount()
-	if account.AppID != "1250000001" || account.CredentialSecretID != "tencent-default" || account.COSRegion != "ap-guangzhou" || account.COSBucket != "moox-scf-guangzhou-1250000001" {
-		t.Fatalf("云账号 = %+v", account)
+	account := manifest.SCFPlan.CloudAccount
+	if account.AccountID != "tencent-scf" || account.CredentialSecretID != "tencent-default" || account.COSRegion != "ap-guangzhou" || account.COSBucket != "moox-scf-guangzhou-1250000001" {
+		t.Fatalf("云配置 = %+v", account)
 	}
 	region := manifest.SCFPlan.Regions["ap-nanjing"]
 	if region.VPCID != "vpc-abc" || region.SubnetID != "subnet-def" || region.EntryHost != "storage" {

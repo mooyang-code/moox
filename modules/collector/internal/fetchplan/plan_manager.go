@@ -236,7 +236,8 @@ type PlanManager struct {
 	// Configured 返回管理集合：有启用任务、有采集计划、配置了云函数或处于暂停的空间。其中当前不在 Spaces 里的空间
 	// （停用、暂停或在停机期间被停用）会先做一次停用收尾，确保旧的定时器不再运行；确认后不再重复。
 	Configured func(ctx context.Context) ([]string, error)
-	// Factory 为空间创建对账器。
+	// Factory 返回空间的对账器：同一个空间每次都要返回同一个（协程退出又重新启动时复用，
+	// 云端操作表与各项缓存接着用），所以实现要先查 Reconcilers 登记表，没有才新建。
 	Factory  func(spaceID string) (*PlanReconciler, error)
 	Interval time.Duration
 	Offset   time.Duration
@@ -433,6 +434,10 @@ func (m *PlanManager) sync(ctx context.Context) {
 		if err != nil {
 			log.WarnContextf(roundCtx, "collector fetch plan reconciler for space %s is unavailable: %v", space, err)
 			return
+		}
+		if !stopping {
+			// 空间重新开始对账（恢复采集）：清掉“正在暂停”，操作表重新放行可能打开定时器的操作。
+			reconciler.pausing.Store(false)
 		}
 		workerCtx, cancel := context.WithCancel(ctx)
 		worker := &planWorker{reconciler: reconciler, cancel: cancel, stop: make(chan struct{}, 1), wake: make(chan struct{}, 1), done: make(chan struct{})}

@@ -11,7 +11,7 @@ var functionLocks = struct {
 
 // lockFunction 拿到一个函数的写锁，返回释放函数。
 func lockFunction(ref FunctionRef) func() {
-	key := ref.AccountID + "\x00" + ref.Region + "\x00" + ref.Namespace + "\x00" + ref.Name
+	key := ref.Region + "\x00" + ref.Namespace + "\x00" + ref.Name
 	functionLocks.mu.Lock()
 	lock := functionLocks.locks[key]
 	if lock == nil {

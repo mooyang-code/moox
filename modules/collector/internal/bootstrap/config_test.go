@@ -274,13 +274,19 @@ func TestLoadSubjectSyncFromCollectorConfig(t *testing.T) {
 	}
 }
 
+// testSCFCloudAccount 是配置里那一份云配置（scf_plan.cloud_account）。
+func testSCFCloudAccount() SCFCloudAccountConfig {
+	return SCFCloudAccountConfig{AccountID: "acct", CredentialSecretID: "tencent-default", COSRegion: "ap-guangzhou", COSBucket: "moox-scf"}
+}
+
 func TestSCFPlanConfigValidation(t *testing.T) {
 	valid := func() *Config {
 		cfg := Default()
 		cfg.SCFRegions = map[string]fetchplan.PlanNetwork{"ap-nanjing": {VPCID: "vpc-1", SubnetID: "subnet-1"}}
 		cfg.SCFPlan.EntryRoutes = map[string]SCFEntryEndpoint{"ap-nanjing": {Address: "10.0.0.5:11004", Host: "storage"}}
 		cfg.SCFMarkets = map[string]map[string][]string{"crypto": {"spot": {"ap-nanjing"}}}
-		cfg.SCFPlan.CloudAccountID, cfg.SCFPlan.PackageName, cfg.SCFPlan.BaseEnvironmentFile = "acct", "pkg", "scf-env.json"
+		cfg.SCFPlan.CloudAccount = testSCFCloudAccount()
+		cfg.SCFPlan.PackageName, cfg.SCFPlan.BaseEnvironmentFile = "pkg", "scf-env.json"
 		return cfg
 	}
 	require.NoError(t, valid().validateSCFPlan())
@@ -302,6 +308,17 @@ func TestSCFPlanConfigValidation(t *testing.T) {
 	noDeploy := valid()
 	noDeploy.SCFPlan.PackageName = ""
 	require.ErrorContains(t, noDeploy.validateSCFPlan(), "package_name")
+	// 云配置只有一份，四项都必填。
+	for _, clear := range []func(*SCFCloudAccountConfig){
+		func(a *SCFCloudAccountConfig) { a.AccountID = "" },
+		func(a *SCFCloudAccountConfig) { a.CredentialSecretID = "" },
+		func(a *SCFCloudAccountConfig) { a.COSRegion = "" },
+		func(a *SCFCloudAccountConfig) { a.COSBucket = "" },
+	} {
+		incomplete := valid()
+		clear(&incomplete.SCFPlan.CloudAccount)
+		require.ErrorContains(t, incomplete.validateSCFPlan(), "scf_plan.cloud_account.")
+	}
 	require.NoError(t, Default().validateSCFPlan(), "spaces without scf_markets keep the Invoke scheduler only")
 	// 补采地域要有自己的网络与入口。
 	backfill := valid()
@@ -343,7 +360,8 @@ func TestFetchPlanDeployForcesTheSpaceIdentity(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "env.json"), []byte(`{"MOOX_SPACE_ID":"crypto","OTHER":"x"}`), 0o600))
 	cfg := Default()
 	cfg.sourcePath = filepath.Join(dir, "app.yaml")
-	cfg.SCFPlan.CloudAccountID, cfg.SCFPlan.PackageName, cfg.SCFPlan.BaseEnvironmentFile = "acct", "pkg", "env.json"
+	cfg.SCFPlan.CloudAccount = testSCFCloudAccount()
+	cfg.SCFPlan.PackageName, cfg.SCFPlan.BaseEnvironmentFile = "pkg", "env.json"
 	deploy, err := cfg.fetchPlanDeploy("stockcn")
 	require.NoError(t, err)
 	require.Equal(t, "stockcn", deploy.BaseEnvironment["MOOX_SPACE_ID"])
@@ -357,7 +375,8 @@ func TestFetchPlanDeployForcesTheSpaceIdentity(t *testing.T) {
 func TestFetchPlanDeployBuildsTheBaseEnvironmentWithoutAFile(t *testing.T) {
 	cfg := Default()
 	cfg.sourcePath = filepath.Join(t.TempDir(), "app.yaml")
-	cfg.SCFPlan.CloudAccountID, cfg.SCFPlan.PackageName = "acct", "moox-collector-crypto-plan"
+	cfg.SCFPlan.CloudAccount = testSCFCloudAccount()
+	cfg.SCFPlan.PackageName = "moox-collector-crypto-plan"
 	deploy, err := cfg.fetchPlanDeploy("crypto")
 	require.NoError(t, err)
 	require.Equal(t, "crypto", deploy.BaseEnvironment["MOOX_SPACE_ID"])
@@ -381,7 +400,7 @@ const renderedTimerRegions = `scf_regions:
 
 func renderedTimerPlan(markets, spaces string) string {
 	return renderedTimerRegions + "scf_markets:\n" + markets + `scf_plan:
-  cloud_account_id: acct
+  cloud_account: {account_id: acct, credential_secret_id: tencent-default, cos_region: ap-guangzhou, cos_bucket: moox-scf}
   memory_mb: 128
   symbols_per_function: 50
   entry_routes:

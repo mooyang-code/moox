@@ -88,7 +88,7 @@ func (r *PlanReconciler) confirmedTargets(ctx context.Context) (map[string]funct
 
 // functionRef 返回定时函数在云上的位置。
 func (r *PlanReconciler) functionRef(name, region string) cloud.FunctionRef {
-	return cloud.FunctionRef{AccountID: r.Deploy.CloudAccountID, Region: region, Namespace: r.namespaceFor(name), Name: name}
+	return cloud.FunctionRef{Region: region, Namespace: r.namespaceFor(name), Name: name}
 }
 
 // namespaceFor 返回函数所在的命名空间：本空间的 moox-<空间>-plan，每个命名空间最多 NamespaceCapacity 个函数，
@@ -405,12 +405,10 @@ func (r *PlanReconciler) plannedNames(ctx context.Context) (map[string]cloud.Fun
 // scanUnplanned 列出本空间各地域、本空间命名空间（含分片）里的函数，返回不在计划里的那些
 // （改名、退役或补采地域改过之后留下的旧函数）。
 func (r *PlanReconciler) scanUnplanned(ctx context.Context, planned map[string]cloud.FunctionRef) ([]cloud.FunctionRef, error) {
-	if strings.TrimSpace(r.Deploy.CloudAccountID) == "" {
-		return nil, nil
-	}
 	var out []cloud.FunctionRef
+	// 没有配云函数（scf_markets 为空、也没有补采地域）时 planRegions 为空，不会去调腾讯云。
 	for _, region := range r.planRegions() {
-		refs, err := r.Cloud.List(ctx, r.Deploy.CloudAccountID, region, tencentenv.FunctionNamePrefix)
+		refs, err := r.Cloud.List(ctx, region, tencentenv.FunctionNamePrefix)
 		if err != nil {
 			return nil, err
 		}
@@ -608,7 +606,7 @@ func (r *PlanReconciler) DeleteCloudFunctions(ctx context.Context, req DeleteClo
 		if listPrefix == "" {
 			listPrefix = tencentenv.FunctionNamePrefix
 		}
-		listed, err := r.Cloud.List(ctx, r.Deploy.CloudAccountID, region, listPrefix)
+		listed, err := r.Cloud.List(ctx, region, listPrefix)
 		if err != nil {
 			return nil, err
 		}

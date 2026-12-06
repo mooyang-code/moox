@@ -1,6 +1,6 @@
 # moox-collector
 
-采集控制面、SCF 运行时与 `collector-stream`：采集任务、采集计划对账、云账号与代码包、云函数的创建与升级、Timer 自主拉取、WS 收盘推送、本地补采、标的同步、交易状态与下架检测和 K 线合成。市场有加密货币（`crypto`）、A 股（`stockcn`）、港股（`stockhk`）、美股（`stockus`）。
+采集控制面、SCF 运行时与 `collector-stream`：采集任务、采集计划对账、代码包、云函数的创建与升级、Timer 自主拉取、WS 收盘推送、本地补采、标的同步、交易状态与下架检测和 K 线合成。市场有加密货币（`crypto`）、A 股（`stockcn`）、港股（`stockhk`）、美股（`stockus`）。
 
 设计文档：[采集](../../docs/模块/采集.md)
 

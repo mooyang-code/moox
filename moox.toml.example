@@ -95,10 +95,10 @@ max_rows_per_pass = 50000
 # secret_id = "<管理台密钥的 secret_id>"
 
 # SCF 定时触发采集（Timer 模式）：声明哪些空间、市场在哪些地域运行，以及这些地域的函数网络。
-# 部署据此渲染 Collector 的 scf_regions / scf_markets / scf_plan；setup init 登记云账号、
-# 为每个空间上传代码包。函数的数量、标的分配与定时器由 Collector 按任务与标签成员自动创建和维护，
+# 部署据此渲染 Collector 的 scf_regions / scf_markets / scf_plan；setup init 为每个空间上传代码包。
+# 函数的数量、标的分配与定时器由 Collector 按任务与标签成员自动创建和维护，
 # 代码包按名称取最新版本：升级时执行 `moox-cli collector function upload`，不需要改配置或重启。
-# 云账号在 [scf_plan.cloud_account] 声明（account_id、account_name、credential_secret_id、app_id、cos_region、cos_bucket）；
+# 云配置全系统只有这一份，在 [scf_plan.cloud_account] 声明（account_id、credential_secret_id、cos_region、cos_bucket）：
 # credential_secret_id 引用管理台里那把腾讯云密钥的 ID（setup init 写入的是 tencent-default），这里不写密钥。
 [scf_plan]
 enabled = false
@@ -108,9 +108,7 @@ enabled = false
 
 # [scf_plan.cloud_account]
 # account_id = "tencent-scf"
-# account_name = "Tencent SCF"
 # credential_secret_id = "tencent-default"
-# app_id = "1255..."
 # cos_region = "ap-guangzhou"
 # cos_bucket = "moox-scf-guangzhou-<app_id>"
 
