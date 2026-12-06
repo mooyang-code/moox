@@ -99,10 +99,20 @@ func TestReleaseStockCNRouteWeights5mTowardsTdxWithTencentAsFallback(t *testing.
 	require.Equal(t, []RouteSource{{Provider: "tdx", SourceID: "normal_7709", Weight: 1}}, daily.PrimarySources())
 }
 
+// routeAssignmentForTest 按装配口径取（市场，品种）某个频率实时候选链的路由 ID 与 primary 来源（流水线的 RouteID、PrimarySources）。
+func routeAssignmentForTest(t *testing.T, marketID string, instrumentType marketdata.InstrumentType, frequency string) (string, []RouteSource) {
+	t.Helper()
+	route, found, err := RouteFor(marketID, instrumentType)
+	require.NoError(t, err)
+	require.True(t, found)
+	kline, err := route.Kline(frequency)
+	require.NoError(t, err)
+	return kline.RouteID(), kline.PrimarySources()
+}
+
 // 按标的固定分配：同一路由、同一标的每次都分到同一来源；沪深 300 量级的标的在两家 primary 之间按权重 4:2 分配，新浪、腾讯不分到标的。
 func TestRouteAssignmentIsStablePerSubjectAndSpreadsLoad(t *testing.T) {
-	routeID, sources, err := routeAssignment("stockcn", marketdata.InstrumentEquity, "5m")
-	require.NoError(t, err)
+	routeID, sources := routeAssignmentForTest(t, "stockcn", marketdata.InstrumentEquity, "5m")
 	require.Equal(t, "stockcn_equity_kline_5m", routeID)
 	counts := map[string]int{}
 	for index := 0; index < 300; index++ {
@@ -130,8 +140,7 @@ func TestStockCNSubjectsKeepTheirPrimarySource(t *testing.T) {
 		"1d": {"600000.XSHG": "tdx", "600519.XSHG": "tdx", "430047.XBSE": "tdx"},
 	}
 	for frequency, subjects := range want {
-		routeID, sources, err := routeAssignment("stockcn", marketdata.InstrumentEquity, frequency)
-		require.NoError(t, err)
+		routeID, sources := routeAssignmentForTest(t, "stockcn", marketdata.InstrumentEquity, frequency)
 		for subject, provider := range subjects {
 			selected, ok := assignedSource(sources, routeID, subject)
 			require.True(t, ok)

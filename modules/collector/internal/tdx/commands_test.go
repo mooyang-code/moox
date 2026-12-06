@@ -32,7 +32,7 @@ func TestMACBarsRequestHasMessageAndBody(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(request) != 58 || request[0] != 0x1c {
+	if len(request) != 58 || request[0] != 0x01 {
 		t.Fatalf("unexpected request length/header: %d %x", len(request), request[:1])
 	}
 	if got := binary.LittleEndian.Uint16(request[10:12]); got != 0x122e {

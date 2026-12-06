@@ -12,7 +12,6 @@ type SourceSettings struct {
 	BaseURL           string
 	KlineEndpoint     string
 	Hosts             []string
-	Port              int
 	MaxBarsPerRequest int
 	RateLimit         RateLimitPolicy
 }

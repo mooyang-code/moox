@@ -1,0 +1,22 @@
+provider:
+  id: tdx
+  market: stockhk
+  # 通达信扩展行情的 MAC 协议（端口 7727），只给港股 5m 的补缺口、补历史用（route.yaml 的 backfill_providers）。
+  enabled_feeds: [kline]
+  # 只有这两台 MAC 服务器能取 K 线：普通扩展行情站能登录，但一取 K 线就断开（2026-12-06 实测）。
+  # 每次取数按进程内计数轮流选一台；一台失败时流水线的每源重试会换到另一台。
+  hosts: [116.205.135.205, 121.37.232.167]
+  kline:
+    # 协议每页最多返回 700 根。
+    max_bars_per_request: 700
+  rate_limit:
+    scope: egress_ip
+    # 补采每次只有一只标的，实际受补齐限速和补采函数并发约束。2026-12-06 本机三路并行约每秒 50 次建连全部成功，
+    # 这里留足余量；盘中从补采函数出口的限流还没测。
+    requests_per_second: 5
+    burst: 2
+    max_concurrent: 2
+    cooldown: 1s
+    # 一次取数含建连、登录和最多两三页（实测建连 33～55ms、一页 700 根 71～105ms）。
+    # 补采函数里每次尝试的实际时限比这里短，约 6 秒：函数 60 秒减去写入预留后，按补采链 3 家 × 每家 3 次平分。正常一块 1 秒内取完。
+    request_timeout: 10s

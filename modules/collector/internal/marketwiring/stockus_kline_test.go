@@ -161,7 +161,7 @@ func usSameMinutes(minutes []usMinute) func(string) []usMinute {
 
 func TestStockUSKlinePipelineComesFromTheRouteFiles(t *testing.T) {
 	// 请求里写别的数据源也不影响：来源按路由分配。
-	pipeline, err := NewKlinePipeline(timerHandlerStorage{}, "stockus", marketdata.InstrumentEquity, "5m", "sina", nil)
+	pipeline, err := NewKlinePipeline(timerHandlerStorage{}, "stockus", marketdata.InstrumentEquity, "5m", "sina", nil, false)
 	require.NoError(t, err)
 	require.Equal(t, []string{"cnbc"}, pipeline.CandidateChain)
 	require.True(t, pipeline.AutoBindSource)
@@ -184,7 +184,7 @@ func TestStockUSKlinePipelineComesFromTheRouteFiles(t *testing.T) {
 	// 实时采集的定时函数随请求字段 fetch_limits.request_timeout_ms 覆盖它，仍是 3 秒。
 	require.Equal(t, marketdata.RateLimitPolicy{RequestsPerSecond: 50, Burst: 20, MaxConcurrent: 16, Cooldown: time.Second, RequestTimeout: 15 * time.Second}, spec.RateLimit)
 	require.Equal(t, 3000, usPlanOptions().Fetch.RequestTimeoutMS, "实时采集的单次超时不变")
-	realtimePipeline, err := NewKlinePipeline(timerHandlerStorage{}, "stockus", marketdata.InstrumentEquity, "5m", "", &marketfetch.FeedLimits{RequestTimeoutMS: 3000})
+	realtimePipeline, err := NewKlinePipeline(timerHandlerStorage{}, "stockus", marketdata.InstrumentEquity, "5m", "", &marketfetch.FeedLimits{RequestTimeoutMS: 3000}, false)
 	require.NoError(t, err)
 	realtimeSpec, err := realtimePipeline.Router.NewSession().KlineSpec("cnbc")
 	require.NoError(t, err)
@@ -196,7 +196,7 @@ func TestStockUSKlinePipelineComesFromTheRouteFiles(t *testing.T) {
 
 	// 只有 5m 的路由。
 	for _, frequency := range []string{"1m", "1d"} {
-		_, err = NewKlinePipeline(timerHandlerStorage{}, "stockus", marketdata.InstrumentEquity, frequency, "", nil)
+		_, err = NewKlinePipeline(timerHandlerStorage{}, "stockus", marketdata.InstrumentEquity, frequency, "", nil, false)
 		require.ErrorContains(t, err, "stockus 没有 "+frequency+" 的 K 线路由")
 	}
 	require.Equal(t, "stockus_equity_kline_5m", marketfetch.KlineRouteID("stockus", marketdata.InstrumentEquity, "5m"))
@@ -211,7 +211,7 @@ func TestStockUSKlinePipelineComesFromTheRouteFiles(t *testing.T) {
 // 熔断阈值沿用装配出来的，请求交给 handler，时钟固定在 now。limits 是请求带的限速，可以为空。
 func stockUSPipeline(t *testing.T, storage marketfetch.Storage, now time.Time, limits *marketfetch.FeedLimits, handler http.Handler) *marketfetch.KlinePipeline {
 	t.Helper()
-	pipeline, err := NewKlinePipeline(storage, "stockus", marketdata.InstrumentEquity, "5m", "", limits)
+	pipeline, err := NewKlinePipeline(storage, "stockus", marketdata.InstrumentEquity, "5m", "", limits, false)
 	require.NoError(t, err)
 	spec, err := pipeline.Router.NewSession().KlineSpec("cnbc")
 	require.NoError(t, err)
@@ -521,7 +521,7 @@ func TestStockUSSingleSourceBreakerThreshold(t *testing.T) {
 	require.Equal(t, 16, planned.FeedConcurrency, "采集计划给美股的源并发")
 	require.Equal(t, 16, planned.Concurrency, "一个函数内同时处理的标的数")
 	threshold := func(limits *marketfetch.FeedLimits) int {
-		pipeline, err := NewKlinePipeline(timerHandlerStorage{}, "stockus", marketdata.InstrumentEquity, "5m", "", limits)
+		pipeline, err := NewKlinePipeline(timerHandlerStorage{}, "stockus", marketdata.InstrumentEquity, "5m", "", limits, false)
 		require.NoError(t, err)
 		return pipeline.Router.BreakerThreshold()
 	}
