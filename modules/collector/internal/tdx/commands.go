@@ -105,14 +105,17 @@ func MACExLoginRequest() ([]byte, error) {
 		0x1f, 0x32, 0xc6, 0xe5, 0xd5, 0x3d, 0xfb, 0x41, 0x1f, 0x32, 0xc6, 0xe5, 0xd5, 0x3d, 0xfb, 0x41,
 		0xa9, 0x32, 0x5a, 0xc9, 0x35, 0xdc, 0x08, 0x37, 0x33, 0x5a, 0x16, 0xe4, 0xce, 0x17, 0xc1, 0xbb,
 	}
-	return EncodeMACRequest(0x2454, loginBody, 0x01)
+	return EncodeMACRequest(0x2454, loginBody)
 }
+
+// MACMaxBarsPerRequest 是 MAC 扩展行情单次取 K 线的根数上限（2026-12-06 实测每页最多返回 700 根）。
+const MACMaxBarsPerRequest = 700
 
 func MACBarsRequest(market uint16, code string, period, times, start, count int, adjustment int8) ([]byte, error) {
 	if len([]byte(code)) > 22 || strings.TrimSpace(code) == "" {
 		return nil, fmt.Errorf("tdx: MAC code must be 1-22 bytes")
 	}
-	if period < 0 || times <= 0 || start < 0 || count < 0 {
+	if period < 0 || times <= 0 || start < 0 || count < 0 || count > MACMaxBarsPerRequest {
 		return nil, fmt.Errorf("tdx: invalid MAC bars range")
 	}
 	body := make([]byte, 46)
@@ -127,7 +130,7 @@ func MACBarsRequest(market uint16, code string, period, times, start, count int,
 	body[37] = 1
 	body[38] = 0
 	body[39] = 1
-	return EncodeMACRequest(0x122e, body, 0x1c)
+	return EncodeMACRequest(0x122e, body)
 }
 
 func parseDateTime(category KlineCategory, data []byte, pos *int) (time.Time, error) {

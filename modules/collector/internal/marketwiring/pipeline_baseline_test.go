@@ -11,15 +11,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// 比对测试（路由与流水线通用化）：各市场各品种装出来的 K 线流水线——候选链、来源绑定、结算延迟、熔断阈值、
-// 每个数据源的限速——必须与 testdata 里记录的逐项相同。记录文件是在合并流水线构造函数之前的代码上生成的；
+// 比对测试（路由与流水线通用化）：各市场各品种装出来的 K 线流水线——候选链、路由 ID、来源绑定、结算延迟、熔断阈值、
+// 每个数据源的限速——必须与 testdata 里记录的逐项相同；补采（补缺口、补历史）与实时各记一份。
 // 要重新生成时设 MOOX_UPDATE_GOLDEN=1。
 const pipelineBaselineFile = "testdata/pipeline_baseline.json"
 
 // baselinePipeline 按请求里的（市场，品种，频率，数据源，限速）装一条流水线，与 Handler 的装配相同。
 // 记录时三种流水线各有一个构造函数（NewStockKlinePipeline、NewCryptoKlinePipeline、NewMarketKlinePipeline），现在是同一个。
-func baselinePipeline(marketID string, instrument marketdata.InstrumentType, frequency, provider string, limits *marketfetch.FeedLimits) (*marketfetch.KlinePipeline, error) {
-	return NewKlinePipeline(timerHandlerStorage{}, marketID, instrument, frequency, provider, limits)
+func baselinePipeline(marketID string, instrument marketdata.InstrumentType, frequency, provider string, limits *marketfetch.FeedLimits, backfill bool) (*marketfetch.KlinePipeline, error) {
+	return NewKlinePipeline(timerHandlerStorage{}, marketID, instrument, frequency, provider, limits, backfill)
 }
 
 type baselineSource struct {
@@ -55,19 +55,24 @@ func TestPipelineBaseline(t *testing.T) {
 		frequency  string
 		provider   string
 		limits     *marketfetch.FeedLimits
+		backfill   bool
 	}{
-		{"stockcn/equity/1m", "stockcn", marketdata.InstrumentEquity, "1m", "", limits},
-		{"stockcn/equity/5m", "stockcn", marketdata.InstrumentEquity, "5m", "", limits},
-		{"stockcn/equity/1d", "stockcn", marketdata.InstrumentEquity, "1d", "", nil},
-		{"stockcn/equity/15m（没有这个频率的路由）", "stockcn", marketdata.InstrumentEquity, "15m", "", nil},
-		{"crypto/spot/带限速", "crypto", marketdata.InstrumentSpot, "1m", "binance", limits},
-		{"crypto/swap/带限速", "crypto", marketdata.InstrumentSwap, "1h", "binance", limits},
-		{"crypto/spot/不带限速", "crypto", marketdata.InstrumentSpot, "1m", "binance", nil},
-		{"crypto/swap/不带限速", "crypto", marketdata.InstrumentSwap, "1m", "binance", nil},
+		{"stockcn/equity/1m", "stockcn", marketdata.InstrumentEquity, "1m", "", limits, false},
+		{"stockcn/equity/5m", "stockcn", marketdata.InstrumentEquity, "5m", "", limits, false},
+		{"stockcn/equity/5m/补采（没配补采链，与实时相同）", "stockcn", marketdata.InstrumentEquity, "5m", "", limits, true},
+		{"stockcn/equity/1d", "stockcn", marketdata.InstrumentEquity, "1d", "", nil, false},
+		{"stockcn/equity/15m（没有这个频率的路由）", "stockcn", marketdata.InstrumentEquity, "15m", "", nil, false},
+		{"stockhk/equity/5m", "stockhk", marketdata.InstrumentEquity, "5m", "", limits, false},
+		{"stockhk/equity/5m/补采", "stockhk", marketdata.InstrumentEquity, "5m", "", limits, true},
+		{"crypto/spot/带限速", "crypto", marketdata.InstrumentSpot, "1m", "binance", limits, false},
+		{"crypto/swap/带限速", "crypto", marketdata.InstrumentSwap, "1h", "binance", limits, false},
+		{"crypto/spot/不带限速", "crypto", marketdata.InstrumentSpot, "1m", "binance", nil, false},
+		{"crypto/swap/不带限速", "crypto", marketdata.InstrumentSwap, "1m", "binance", nil, false},
+		{"crypto/swap/不带限速/补采（单一来源不看补采）", "crypto", marketdata.InstrumentSwap, "1m", "binance", nil, true},
 	}
 	got := map[string]baselinePipelineView{}
 	for _, item := range cases {
-		pipeline, err := baselinePipeline(item.marketID, item.instrument, item.frequency, item.provider, item.limits)
+		pipeline, err := baselinePipeline(item.marketID, item.instrument, item.frequency, item.provider, item.limits, item.backfill)
 		if err != nil {
 			got[item.name] = baselinePipelineView{Error: err.Error()}
 			continue

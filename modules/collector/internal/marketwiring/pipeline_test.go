@@ -25,31 +25,44 @@ func TestNewRoutedProviderCarriesSourceIdentity(t *testing.T) {
 	require.Equal(t, "stockcn_minute_http", provider.Descriptor().SourceID)
 }
 
+// TCP 来源的端口不进配置：各自的工厂用自己的默认端口（A 股通达信 7709、港股通达信扩展行情 7727）。
 func TestNewRoutedProviderSupportsNormalTDX(t *testing.T) {
 	provider, err := newRoutedProvider("stockcn", marketdata.InstrumentEquity, "tdx", "normal_7709", marketfetch.SourceRuntime{
 		Hosts:     []string{"quotes.example"},
-		Port:      7709,
 		KlineSpec: marketfetch.SourceKlineConfig{MaxBarsPerRequest: 800},
 	})
 	require.NoError(t, err)
 	require.Equal(t, "tdx", provider.Descriptor().ID)
 	require.Equal(t, "normal_7709", provider.Descriptor().SourceID)
+	require.Equal(t, 7709, provider.Descriptor().Port)
+}
+
+func TestNewRoutedProviderSupportsHKTDX(t *testing.T) {
+	provider, err := newRoutedProvider("stockhk", marketdata.InstrumentEquity, "tdx", "mac_7727", marketfetch.SourceRuntime{
+		Hosts:     []string{"116.205.135.205", "121.37.232.167"},
+		KlineSpec: marketfetch.SourceKlineConfig{MaxBarsPerRequest: 700},
+	})
+	require.NoError(t, err)
+	require.Equal(t, "tdx", provider.Descriptor().ID)
+	require.Equal(t, "mac_7727", provider.Descriptor().SourceID)
+	require.Equal(t, 7727, provider.Descriptor().Port)
+	require.Equal(t, []string{"116.205.135.205", "121.37.232.167"}, provider.Descriptor().Hosts)
 }
 
 // 来源按路由分配的（市场，品种）：候选链按频率取路由，不看请求里的数据源；结算延迟取路由文件。
 func TestNewKlinePipelineUsesTheFrequencyRoute(t *testing.T) {
-	minute, err := NewKlinePipeline(timerHandlerStorage{}, "stockcn", marketdata.InstrumentEquity, "1m", "eastmoney", nil)
+	minute, err := NewKlinePipeline(timerHandlerStorage{}, "stockcn", marketdata.InstrumentEquity, "1m", "eastmoney", nil, false)
 	require.NoError(t, err)
 	require.Equal(t, []string{"sina", "tencent", "tdx", "eastmoney"}, minute.CandidateChain)
 	require.True(t, minute.AutoBindSource)
 	require.Empty(t, minute.SourceID)
 	require.Equal(t, 800*time.Millisecond, minute.SettleDelay)
 
-	five, err := NewKlinePipeline(timerHandlerStorage{}, "stockcn", marketdata.InstrumentEquity, "5m", "", nil)
+	five, err := NewKlinePipeline(timerHandlerStorage{}, "stockcn", marketdata.InstrumentEquity, "5m", "", nil, false)
 	require.NoError(t, err)
 	require.Equal(t, []string{"tdx", "eastmoney", "sina", "tencent"}, five.CandidateChain)
 
-	_, err = NewKlinePipeline(timerHandlerStorage{}, "stockcn", marketdata.InstrumentEquity, "15m", "", nil)
+	_, err = NewKlinePipeline(timerHandlerStorage{}, "stockcn", marketdata.InstrumentEquity, "15m", "", nil, false)
 	require.ErrorContains(t, err, "没有 15m 的 K 线路由")
 }
 
@@ -64,7 +77,7 @@ func TestNewKlinePipelineBindsTheSingleSource(t *testing.T) {
 		{"crypto", marketdata.InstrumentSpot, "binance", "spot_http"},
 		{"crypto", marketdata.InstrumentSwap, "binance", "swap_http"},
 	} {
-		pipeline, err := NewKlinePipeline(timerHandlerStorage{}, tc.marketID, tc.instrument, "1d", tc.provider, nil)
+		pipeline, err := NewKlinePipeline(timerHandlerStorage{}, tc.marketID, tc.instrument, "1d", tc.provider, nil, false)
 		require.NoError(t, err, "%+v", tc)
 		require.Equal(t, tc.marketID, pipeline.SpaceID)
 		require.Equal(t, tc.marketID, pipeline.MarketID)
@@ -81,7 +94,7 @@ func TestNewKlinePipelineBindsTheSingleSource(t *testing.T) {
 func TestNewKlinePipelineKeepsTheRequestLimitsForTheSingleSource(t *testing.T) {
 	limits := &marketfetch.FeedLimits{RPS: 40, Burst: 60, FeedConcurrency: 16, RequestTimeoutMS: 3000}
 	for _, instrument := range []marketdata.InstrumentType{marketdata.InstrumentSpot, marketdata.InstrumentSwap} {
-		pipeline, err := NewKlinePipeline(timerHandlerStorage{}, "crypto", instrument, "1m", "binance", limits)
+		pipeline, err := NewKlinePipeline(timerHandlerStorage{}, "crypto", instrument, "1m", "binance", limits, false)
 		require.NoError(t, err)
 		spec, err := pipeline.Router.NewSession().KlineSpec("binance")
 		require.NoError(t, err)
@@ -92,7 +105,7 @@ func TestNewKlinePipelineKeepsTheRequestLimitsForTheSingleSource(t *testing.T) {
 		require.Equal(t, marketfetch.KlineProviderAttemptBudget*16, pipeline.Router.BreakerThreshold())
 
 		// 不带限速时数据源用自己的默认值，熔断阈值按默认并发 1。
-		plain, err := NewKlinePipeline(timerHandlerStorage{}, "crypto", instrument, "1m", "binance", nil)
+		plain, err := NewKlinePipeline(timerHandlerStorage{}, "crypto", instrument, "1m", "binance", nil, false)
 		require.NoError(t, err)
 		spec, err = plain.Router.NewSession().KlineSpec("binance")
 		require.NoError(t, err)
@@ -115,10 +128,10 @@ func TestNewKlinePipelineRejectsSourcesMissingFromTheCatalog(t *testing.T) {
 		{"stockcn", "futures", "eastmoney"},
 		{"stockjp", marketdata.InstrumentEquity, "eastmoney"},
 	} {
-		_, err := NewKlinePipeline(timerHandlerStorage{}, tc.marketID, tc.instrument, "1d", tc.provider, nil)
+		_, err := NewKlinePipeline(timerHandlerStorage{}, tc.marketID, tc.instrument, "1d", tc.provider, nil, false)
 		require.ErrorContains(t, err, "行情源目录里没有", "%+v", tc)
 	}
-	_, err := NewKlinePipeline(nil, "crypto", marketdata.InstrumentSpot, "1m", "binance", nil)
+	_, err := NewKlinePipeline(nil, "crypto", marketdata.InstrumentSpot, "1m", "binance", nil, false)
 	require.ErrorContains(t, err, "缺少 Storage")
 }
 

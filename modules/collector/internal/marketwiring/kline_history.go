@@ -10,10 +10,10 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/sources/catalog"
 )
 
-// KlineLookback 返回计划市场这个频率的 K 线最多能往回取多久（按调用时刻算，见 KlineHistoryCapability.ValidateStart），
-// 与取数时的装配口径一致（见 NewKlinePipeline）：按路由分配来源的取候选链上各来源的最大值（起点超出一家的回看时，
-// 取数沿候选链换下一家），否则取任务指定的那一个来源。有来源支持任意区间时 bounded 为假（不限）。
-// 只读能力声明：不注入 HTTP 客户端，构造不发请求。
+// KlineLookback 返回计划市场这个频率的 K 线最多能往回取多久（按调用时刻算，见 KlineHistoryCapability.ValidateRange），
+// 只给补历史用，与补历史取数时的装配口径一致（见 NewKlinePipeline）：按路由分配来源的取补采候选链（见 KlineRoute.For）
+// 上各来源的最大值（起点超出一家的回看时，取数沿候选链换下一家），否则取任务指定的那一个来源。
+// 有来源支持任意区间时 bounded 为假（不限）。只读能力声明：不注入 HTTP 客户端，构造不发请求。
 func KlineLookback(market marketfetch.PlanMarket, frequency string) (lookback time.Duration, bounded bool, err error) {
 	marketID := strings.ToLower(strings.TrimSpace(market.MarketID))
 	instrument := marketdata.InstrumentType(strings.ToLower(strings.TrimSpace(market.InstrumentType)))
@@ -35,7 +35,7 @@ func KlineLookback(market marketfetch.PlanMarket, frequency string) (lookback ti
 		if err != nil {
 			return 0, false, err
 		}
-		for _, item := range kline.Sources() {
+		for _, item := range kline.For(true).Sources() {
 			sources = append(sources, source{provider: item.Provider, sourceID: item.SourceID})
 		}
 	} else {

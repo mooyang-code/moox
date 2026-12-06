@@ -23,7 +23,7 @@ import (
 
 // 任务 4.1 & 4.4：A 股 1h 流水线（通达信主源 + 东方财富备源 + adj_factor）可正常装配并产出含 adj_factor 的 1h 行。
 func TestStockCN1hPipelineWiresRouteAndWritesAdjFactor(t *testing.T) {
-	pipeline, err := NewKlinePipeline(timerHandlerStorage{}, "stockcn", marketdata.InstrumentEquity, "1h", "", nil)
+	pipeline, err := NewKlinePipeline(timerHandlerStorage{}, "stockcn", marketdata.InstrumentEquity, "1h", "", nil, false)
 	require.NoError(t, err)
 	require.Equal(t, []string{"tdx", "eastmoney"}, pipeline.CandidateChain)
 	require.True(t, pipeline.AutoBindSource)

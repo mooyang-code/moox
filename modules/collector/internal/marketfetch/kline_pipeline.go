@@ -23,14 +23,17 @@ import (
 const klineProviderAttemptBudget = 3
 
 // KlinePipeline 是与数据源无关的 K 线写入边界：数据源返回完整的 K 线，流水线把每根写成一行。
-// K 线来源有两种装配：按路由分配（AutoBindSource 为真，CandidateChain 是路由的候选链，每只标的分到一个主源、失败沿链回落），
-// 或单一来源（SourceID 绑定任务或标签指定的那一个数据源）。
+// K 线来源有两种装配：按路由分配（AutoBindSource 为真，CandidateChain 是路由的候选链，每只标的在 PrimarySources 之间
+// 分到一个主源、失败沿链回落），或单一来源（SourceID 绑定任务或标签指定的那一个数据源）。
 type KlinePipeline struct {
 	Router         *marketdata.Router
 	Storage        Storage
 	CandidateChain []string
-	// RouteID 是单一来源流水线自带的路由 ID（<市场>_<品种>_kline）；只有市场有路由文件、而这个品种不归路由管时才用到，见 klineRouteID。
-	RouteID        string
+	// RouteID：按路由分配的流水线是该频率的路由 ID（<市场>_<品种>_kline_<频率>），同时是按标的分配来源的哈希种子；
+	// 单一来源流水线是自带的 <市场>_<品种>_kline，只有市场有路由文件、而这个品种不归路由管时才用到，见 klineRouteID。
+	RouteID string
+	// PrimarySources 是按路由分配的流水线参与按标的分配的来源（装配时选定的那条候选链里的 primary）。
+	PrimarySources []RouteSource
 	SpaceID        string
 	MarketID       string
 	InstrumentType marketdata.InstrumentType
@@ -84,21 +87,19 @@ func (p *KlinePipeline) Execute(ctx context.Context, req Request) (*BatchComplet
 	if len(chain) == 0 {
 		return nil, fmt.Errorf("kline pipeline requires at least one candidate provider")
 	}
-	// routeID 是写进行与指标的路由 ID，一次调用里只算一次。按路由分配来源时它同时是哈希种子：
+	// routeID 是写进行与指标的路由 ID，一次调用里只算一次。按路由分配来源时它取装配时定好的，同时是哈希种子：
 	// 每只标的按（路由 ID，标的）分到一个主源。
-	var (
-		routeID        string
-		primarySources []RouteSource
-		routeErr       error
-	)
+	routeID := p.RouteID
 	assignSource := p.AutoBindSource && sourceID == ""
 	if assignSource {
-		routeID, primarySources, routeErr = routeAssignment(marketID, instrumentType, req.Frequency)
+		if routeID == "" || len(p.PrimarySources) == 0 {
+			return nil, fmt.Errorf("按路由分配来源的流水线缺少路由 ID 或 primary 来源")
+		}
 	} else {
-		routeID, routeErr = klineRouteID(marketID, instrumentType, chain[0], p.RouteID, req.Frequency)
-	}
-	if routeErr != nil {
-		return nil, routeErr
+		var routeErr error
+		if routeID, routeErr = klineRouteID(marketID, instrumentType, chain[0], p.RouteID, req.Frequency); routeErr != nil {
+			return nil, routeErr
+		}
 	}
 	if req.CompleteOnly {
 		if chain = completeChain(p.Router.NewSession(), chain); len(chain) == 0 {
@@ -173,7 +174,7 @@ func (p *KlinePipeline) Execute(ctx context.Context, req Request) (*BatchComplet
 			itemSourceID := firstNonEmptyString(item.SourceID, sourceID)
 			itemChain := chain
 			if assignSource && itemSourceID == "" {
-				selectedSource, ok := assignedSource(primarySources, routeID, item.SubjectID)
+				selectedSource, ok := assignedSource(p.PrimarySources, routeID, item.SubjectID)
 				if !ok {
 					results[index] = failureResult(item, domain.ItemOutcomeInvalid, "source_binding", fmt.Errorf("%s 没有给标的 %s 分配到来源", marketID, item.SubjectID))
 					return

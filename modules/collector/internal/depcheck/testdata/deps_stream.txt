@@ -52,9 +52,11 @@ github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn/sinahfq
 github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn/sinamoneyflow
 github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn/swsresearch
 github.com/mooyang-code/moox/modules/collector/internal/tdx
+github.com/mooyang-code/moox/modules/collector/internal/sources/tdxkline
 github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn/tdx
 github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn/tencent
 github.com/mooyang-code/moox/modules/collector/internal/sources/stockhk/eastmoney
+github.com/mooyang-code/moox/modules/collector/internal/sources/stockhk/tdx
 github.com/mooyang-code/moox/modules/collector/internal/sources/stockhk/tencent
 github.com/mooyang-code/moox/modules/collector/internal/sources/stockus/cnbc
 github.com/mooyang-code/moox/modules/collector/internal/sources/stockus/exchangelist
