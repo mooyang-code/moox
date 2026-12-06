@@ -49,9 +49,11 @@ const (
 	datasetGoneTTL         = time.Minute
 )
 
+// cachedSubjectCatalog 是一次读取清单的结论：读到的有效标的，或者读不到时的错误。
 type cachedSubjectCatalog struct {
 	loadedAt time.Time
 	ids      map[string]struct{}
+	err      error
 }
 
 func NewStorageAdapter(metadata MetadataClient) *StorageAdapter {
@@ -69,11 +71,10 @@ func storageOK(action string, ret *commonpb.RetInfo) error {
 	return nil
 }
 
-// ListActiveDatasetSubjects returns the authoritative active subject set for a
-// monitored dataset. Monitor uses this to ignore metric series left behind by
-// retired instruments instead of treating their old watermarks as failures.
-// Successful catalogs are cached briefly so a 30-second monitor evaluation does
-// not turn metadata into another high-frequency dependency.
+// ListActiveDatasetSubjects 返回受监控数据集的有效标的清单，Monitor 用它忽略已下架标的留下的指标序列，
+// 不把它们的旧水位当成故障。结论缓存 subjectCatalogTTL，30 秒一轮的评估不会把元数据变成又一个高频依赖。
+// 读取失败时把上次读到的清单连同这次的时间写回缓存；没有上次的清单就把这次的失败记进缓存，调用方照旧按“清单读不到”处理。
+// 存储机无应答时，每个数据集一个缓存周期内只等一次超时，不会一轮里逐个等超时把整轮评估拖过期限。
 func (a *StorageAdapter) ListActiveDatasetSubjects(ctx context.Context, spaceID, datasetID string) (map[string]struct{}, error) {
 	if a == nil || a.metadata == nil {
 		return nil, errors.New("metrics storage metadata client is not initialized")
@@ -83,13 +84,26 @@ func (a *StorageAdapter) ListActiveDatasetSubjects(ctx context.Context, spaceID,
 	a.subjectRefreshMu.Lock()
 	defer a.subjectRefreshMu.Unlock()
 	a.subjectMu.Lock()
-	if cached, ok := a.subjects[key]; ok && now.Sub(cached.loadedAt) < subjectCatalogTTL {
-		ids := cloneSubjectSet(cached.ids)
-		a.subjectMu.Unlock()
-		return ids, nil
-	}
+	cached, ok := a.subjects[key]
 	a.subjectMu.Unlock()
+	if !ok || now.Sub(cached.loadedAt) >= subjectCatalogTTL {
+		ids, err := a.loadActiveDatasetSubjects(ctx, spaceID, datasetID)
+		if err != nil && ok && cached.err == nil {
+			ids, err = cached.ids, nil
+		}
+		cached = cachedSubjectCatalog{loadedAt: now, ids: ids, err: err}
+		a.subjectMu.Lock()
+		a.subjects[key] = cached
+		a.subjectMu.Unlock()
+	}
+	if cached.err != nil {
+		return nil, cached.err
+	}
+	return cloneSubjectSet(cached.ids), nil
+}
 
+// loadActiveDatasetSubjects 分页读取数据集的全部有效标的。
+func (a *StorageAdapter) loadActiveDatasetSubjects(ctx context.Context, spaceID, datasetID string) (map[string]struct{}, error) {
 	ids := make(map[string]struct{})
 	rowCount := 0
 	for page := uint32(1); ; page++ {
@@ -123,9 +137,6 @@ func (a *StorageAdapter) ListActiveDatasetSubjects(ctx context.Context, spaceID,
 			return nil, errors.New("monitored dataset subject catalog pagination did not advance")
 		}
 	}
-	a.subjectMu.Lock()
-	a.subjects[key] = cachedSubjectCatalog{loadedAt: now, ids: cloneSubjectSet(ids)}
-	a.subjectMu.Unlock()
 	return ids, nil
 }
 
@@ -137,13 +148,16 @@ func (a *StorageAdapter) DatasetDisplayName(ctx context.Context, spaceID, datase
 
 // DatasetGone 报告数据集在 Storage 里已经不存在（被删除）或已停用：停用的数据集 Storage 不再导出它的视图水位，
 // 冻结的水位不能拿去判迟到。只有 Storage 明确回答“数据集不存在”或返回的状态是 disabled 才为真：
-// 读取失败、超时、没有配置元数据时都按“还在”处理，不会因为 Storage 暂时不可达就把数据集从监控里藏起来。结果缓存 datasetGoneTTL。
+// 读取失败、超时时沿用上次的结论，从没读到过或没有配置元数据时按“还在”处理，不会因为 Storage 暂时不可达就把数据集从监控里藏起来。
+// 结果缓存 datasetGoneTTL。
 func (a *StorageAdapter) DatasetGone(ctx context.Context, spaceID, datasetID string) bool {
 	return a.datasetMeta(ctx, spaceID, datasetID, datasetGoneTTL).gone
 }
 
 // datasetMeta 统一查询并缓存 GetDataset 结果，共享单份缓存以减少重复元数据 RPC：
-// 展示名称按 datasetInfoTTL 复用，存活状态按 datasetGoneTTL 刷新；网络异常时退回上次缓存（无缓存则按还在处理）。
+// 展示名称按 datasetInfoTTL 复用，存活状态按 datasetGoneTTL 刷新。读取失败（网络异常、超时、Storage 返回其他错误）时
+// 把上次的结论连同这次的时间写回缓存，没有上次的结论就记“名称未知、未删除”：存储机无应答时，每个数据集一个缓存周期内
+// 只等一次超时，不会一轮里逐个等超时把整轮评估拖过期限。
 func (a *StorageAdapter) datasetMeta(ctx context.Context, spaceID, datasetID string, ttl time.Duration) cachedDataset {
 	if a == nil || a.metadata == nil || strings.TrimSpace(datasetID) == "" {
 		return cachedDataset{}
@@ -156,32 +170,21 @@ func (a *StorageAdapter) datasetMeta(ctx context.Context, spaceID, datasetID str
 	if ok && now.Sub(cached.loadedAt) < ttl {
 		return cached
 	}
+	entry := cachedDataset{loadedAt: now, name: cached.name, gone: cached.gone}
 	rsp, err := a.metadata.GetDataset(ctx, &storagepb.GetDatasetReq{SpaceId: spaceID, DatasetId: datasetID})
-	if err != nil || rsp == nil || rsp.GetRetInfo() == nil {
-		return cached
-	}
-	code := rsp.GetRetInfo().GetCode()
-	switch code {
-	case commonpb.ErrorCode_NOT_FOUND, commonpb.ErrorCode_DATASET_NOT_FOUND:
-		entry := cachedDataset{loadedAt: now, name: cached.name, gone: true}
-		a.datasetMu.Lock()
-		a.datasets[key] = entry
-		a.datasetMu.Unlock()
-		return entry
-	case commonpb.ErrorCode_SUCCESS:
-		entry := cachedDataset{
-			loadedAt: now,
-			name:     strings.TrimSpace(rsp.GetDataset().GetName()),
-			gone:     rsp.GetDataset() != nil && rsp.GetDataset().GetStatus() == "disabled",
+	if err == nil && rsp.GetRetInfo() != nil {
+		switch rsp.GetRetInfo().GetCode() {
+		case commonpb.ErrorCode_NOT_FOUND, commonpb.ErrorCode_DATASET_NOT_FOUND:
+			entry.gone = true
+		case commonpb.ErrorCode_SUCCESS:
+			entry.name = strings.TrimSpace(rsp.GetDataset().GetName())
+			entry.gone = rsp.GetDataset() != nil && rsp.GetDataset().GetStatus() == "disabled"
 		}
-		a.datasetMu.Lock()
-		a.datasets[key] = entry
-		a.datasetMu.Unlock()
-		return entry
-	default:
-		// 其他业务/内部错误：不能确定数据集已不存在，按还在处理，名称沿用上次读到的值。
-		return cachedDataset{name: cached.name, gone: false}
 	}
+	a.datasetMu.Lock()
+	a.datasets[key] = entry
+	a.datasetMu.Unlock()
+	return entry
 }
 
 // ListTags returns the tag definitions and live member counters used by the
