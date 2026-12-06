@@ -252,7 +252,7 @@ func rebalanceDetails(now time.Time, logicalAccountID string) []string {
 }
 
 // 收敛出错记进关注项（调仓运行失败），再跑完一次即消除；持续失败期间 detail 不变（它是指标标签）；
-// 暂停与会话授权变化没有调仓可做，把记录清掉。
+// 暂停没有调仓可做，把记录清掉；会话授权变化不判结果，记录原样留着。
 func TestTargetWorkerNotesRebalanceFailures(t *testing.T) {
 	const logicalAccountID = "logical-rebalance"
 	telemetry.Rebalance.Succeeded(logicalAccountID)
@@ -273,13 +273,13 @@ func TestTargetWorkerNotesRebalanceFailures(t *testing.T) {
 		require.Equal(t, []string{first}, rebalanceDetails(at, logicalAccountID))
 	}
 
-	// 暂停（组合暂停自动执行、时段外、目标未生效）与会话授权变化（策略停用释放会话）之后不会再有新的运行来清记录，
-	// 就地清掉，不让告警提醒到满 1 小时。
+	// 会话授权变化这一次没判出结果：既不记失败也不当成跑完，已有记录原样留着（故障仍在，不能推“已恢复”）。
+	worker.observe(logicalAccountID, targetapp.Result{},
+		fmt.Errorf("收敛：%w", targetapp.ErrTargetSession), now.Add(20*time.Minute))
+	require.Equal(t, []string{first}, rebalanceDetails(now.Add(20*time.Minute), logicalAccountID))
+
+	// 暂停（组合暂停自动执行、时段外、目标未生效）之后不会再有新的运行来清记录，就地清掉，不让告警提醒到满 1 小时。
 	worker.observe(logicalAccountID, targetapp.Result{Status: targetapp.StatusPaused}, nil, now)
-	require.Empty(t, rebalanceDetails(now, logicalAccountID))
-	worker.observe(logicalAccountID, targetapp.Result{}, errors.New("取价失败"), now)
-	worker.observe(logicalAccountID, targetapp.Result{Status: targetapp.StatusPaused},
-		fmt.Errorf("收敛：%w", targetapp.ErrTargetSession), now)
 	require.Empty(t, rebalanceDetails(now, logicalAccountID))
 
 	// 被拒绝（目标被挡）由 target_blocked 单独上报，这里只看运行是否跑完。
