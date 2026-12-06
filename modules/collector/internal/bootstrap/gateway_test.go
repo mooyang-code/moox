@@ -186,7 +186,7 @@ func (w *collectorGatewayWire) ReadRows(ctx context.Context, request *storagepb.
 	return &storagepb.PrimaryReadRowsRsp{RetInfo: &storagepb.RetInfo{Code: storagepb.ErrorCode_SUCCESS}}, nil
 }
 
-// collectorDataViewWire 单独实现 DataView：它和 PrimaryStore 都有 CountTimeSeriesRows，放进同一个类型会有歧义。
+// collectorDataViewWire 实现 DataView 的 GetViewState，调用记在同一个 wire 上。
 type collectorDataViewWire struct {
 	storagepb.UnimplementedDataView
 	wire *collectorGatewayWire

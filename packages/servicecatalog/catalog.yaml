@@ -860,8 +860,6 @@ components:
           - name: QueryTimeSeriesRows
             read_only: true
             callers: [strategy]
-          - name: CountTimeSeriesRows
-            read_only: true
           - name: SearchRecordRows
             read_only: true
           - name: GetViewState

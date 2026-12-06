@@ -284,6 +284,26 @@ func TestMetadataStoreErrorsCarryKinds(t *testing.T) {
 	}
 }
 
+// 改名撞上同空间的其他数据集返回 CONFLICT，原名称保持不变。
+func TestDatasetRenameToExistingNameIsConflict(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t, ctx)
+	seedDatasetParents(t, ctx, store)
+	createTestDataset(t, ctx, store, "first")
+	second := createTestDataset(t, ctx, store, "second")
+	_, err := store.UpdateDataset(ctx, &pb.Dataset{SpaceId: "space", DatasetId: "second", Name: "first", Revision: second.GetRevision()})
+	if retinfo.Code(err) != pb.ErrorCode_CONFLICT || !strings.Contains(err.Error(), "数据集名称") {
+		t.Fatalf("改名撞上其他数据集 = %v（%v），想要 CONFLICT", retinfo.Code(err), err)
+	}
+	got, err := store.GetDataset(ctx, "space", "second")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.GetName() != "second" || got.GetRevision() != second.GetRevision() {
+		t.Fatalf("改名失败后数据集 = %q/r%d，应保持 second/r%d", got.GetName(), got.GetRevision(), second.GetRevision())
+	}
+}
+
 // 数据集的 created_at 是查询索引的归属标识：停用、启用、改优先级之后列出时必须不变，否则索引会被当成不属于它而重建。
 func TestDatasetCreatedAtSurvivesUpdates(t *testing.T) {
 	ctx := context.Background()

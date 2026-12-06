@@ -272,7 +272,6 @@
       "routes": [
         {"service":"trpc.moox.hostagent.HostAgentMgr","method":"GetStatus","component":"host-agent","port":11426,"max_body_bytes":4194304,"timeout_ms":30000,"read_only":true,"callers":["moox-cli"]},
         {"service":"trpc.moox.hostagent.HostAgentMgr","method":"RunOnce","component":"host-agent","port":11426,"max_body_bytes":4194304,"timeout_ms":30000,"read_only":false,"callers":["moox-cli"]},
-        {"service":"trpc.moox.storage.DataView","method":"CountTimeSeriesRows","component":"storage-view","port":20103,"max_body_bytes":33554432,"timeout_ms":25000,"read_only":true,"callers":["console","moox-cli"]},
         {"service":"trpc.moox.storage.DataView","method":"GetViewState","component":"storage-view","port":20103,"max_body_bytes":33554432,"timeout_ms":25000,"read_only":true,"callers":["collector","console","moox-cli","strategy"]},
         {"service":"trpc.moox.storage.DataView","method":"QueryTimeSeriesRows","component":"storage-view","port":20103,"max_body_bytes":33554432,"timeout_ms":25000,"read_only":true,"callers":["console","moox-cli","strategy"]},
         {"service":"trpc.moox.storage.DataView","method":"SearchRecordRows","component":"storage-view","port":20103,"max_body_bytes":33554432,"timeout_ms":25000,"read_only":true,"callers":["console","moox-cli"]},

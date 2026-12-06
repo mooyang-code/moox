@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/storage/internal/retinfo"
 	pb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
 )
 
@@ -34,6 +36,36 @@ func TestCreateSpaceDoesNotOverwriteExistingSpace(t *testing.T) {
 	}
 	if space.GetCreatedAt() != wantTime.UnixMilli() || space.GetUpdatedAt() != wantTime.UnixMilli() {
 		t.Fatalf("persisted timestamps = %d/%d", space.GetCreatedAt(), space.GetUpdatedAt())
+	}
+}
+
+// 重复 space_id、新建重名、改名撞上其他空间都返回 CONFLICT，重名与 ID 已存在分开说明。
+func TestSpaceUniqueViolationsAreConflicts(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t, ctx)
+	for _, item := range []*pb.Space{{SpaceId: "crypto", Name: "加密货币"}, {SpaceId: "stockcn", Name: "A股"}} {
+		if _, err := store.CreateSpace(ctx, item); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := store.CreateSpace(ctx, &pb.Space{SpaceId: "crypto", Name: "另一个名字"})
+	if retinfo.Code(err) != pb.ErrorCode_CONFLICT || !strings.Contains(err.Error(), "空间 crypto 已存在") {
+		t.Fatalf("重复 space_id = %v（%v），想要 CONFLICT 且说明 ID 已存在", retinfo.Code(err), err)
+	}
+	_, err = store.CreateSpace(ctx, &pb.Space{SpaceId: "stockhk", Name: "A股"})
+	if retinfo.Code(err) != pb.ErrorCode_CONFLICT || !strings.Contains(err.Error(), "空间名称") {
+		t.Fatalf("新建重名 = %v（%v），想要 CONFLICT 且说明重名", retinfo.Code(err), err)
+	}
+	_, err = store.UpdateSpace(ctx, &pb.Space{SpaceId: "stockcn", Name: "加密货币"})
+	if retinfo.Code(err) != pb.ErrorCode_CONFLICT || !strings.Contains(err.Error(), "空间名称") {
+		t.Fatalf("改名撞上其他空间 = %v（%v），想要 CONFLICT", retinfo.Code(err), err)
+	}
+	got, err := store.GetSpace(ctx, "stockcn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.GetName() != "A股" {
+		t.Fatalf("改名失败后名称 = %q，应保持 A股", got.GetName())
 	}
 }
 
