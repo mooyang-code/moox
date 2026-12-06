@@ -3,6 +3,7 @@ package resample
 import (
 	"context"
 	"errors"
+	"maps"
 	"testing"
 	"time"
 
@@ -350,14 +351,14 @@ func TestValidateTargetDatasetChecksImmutableLineage(t *testing.T) {
 		DataKind:     storagepb.DataKind_DATA_KIND_TIME_SERIES,
 		DataSourceId: "binance",
 		Frequency:    "5m",
-		Attributes:   cloneStringMap(want),
+		Attributes:   maps.Clone(want),
 	}
 	require.NoError(t, validateTargetDataset(dataset, "binance", want, "5m"))
 
 	for key, value := range want {
 		t.Run("attribute/"+key, func(t *testing.T) {
 			copy := proto.Clone(dataset).(*storagepb.Dataset)
-			copy.Attributes = cloneStringMap(dataset.Attributes)
+			copy.Attributes = maps.Clone(dataset.Attributes)
 			copy.Attributes[key] = value + "-drift"
 			require.ErrorContains(t, validateTargetDataset(copy, "binance", want, "5m"), "immutable lineage attribute")
 		})
@@ -391,7 +392,7 @@ func TestPrepareTargetInheritsSourceDataSourceForChainedResample(t *testing.T) {
 // PrepareTarget 直接从源数据集的 alignment + Attributes["calendar"] 派生并透传至目标数据集（与 space_id 无关）：
 // 交易时段源数据集（即使在自定义空间）必须写入对应 calendar 属性；
 // 连续交易源数据集（如 5 列外部导入 OHLCV）不写 calendar 属性且只建源数据集实际具备的 5 列；
-// 已有目标数据集仅缺失 calendar 时原地 UpdateDataset 回填成功，calendar 非空且不匹配时按血缘冲突拒绝。
+// calendar 与其他血缘属性一样：已有目标数据集缺了它或与源不一致都按血缘冲突拒绝，不改写已有的数据集。
 func TestPrepareTargetInheritsAlignmentCalendarAndColumnsFromSourceDataset(t *testing.T) {
 	cases := []struct {
 		name         string
@@ -448,17 +449,13 @@ func TestPrepareTargetInheritsAlignmentCalendarAndColumnsFromSourceDataset(t *te
 			} else {
 				require.Equal(t, tc.wantCalendar, dataset.GetAttributes()["calendar"])
 
-				// 1. 已有目标数据集仅缺失 calendar（存量历史数据集）：自动调用 UpdateDataset 原地回填成功。
-				delete(dataset.Attributes, "calendar")
-				require.NoError(t, catalog.PrepareTarget(context.Background(), rule, params, source))
-				require.Equal(t, 1, metadata.updateDatasets, "历史缺失 calendar 应原地 UpdateDataset 回填")
-				require.Equal(t, tc.wantCalendar, metadata.datasets[ids.DatasetID].GetAttributes()["calendar"])
-
-				// 2. 已有目标数据集 calendar 非空且不匹配（真实血缘冲突）：必须拒绝且不调用 UpdateDataset。
-				metadata.datasets[ids.DatasetID].Attributes["calendar"] = "us_stock"
-				err := catalog.PrepareTarget(context.Background(), rule, params, source)
-				require.ErrorContains(t, err, "immutable lineage attribute calendar")
-				require.Equal(t, 1, metadata.updateDatasets, "真实血缘冲突不得覆盖写入")
+				// 已有目标数据集缺了 calendar 或与源不一致：都按血缘冲突拒绝，不改写已有的数据集。
+				for _, calendar := range []string{"", "us_stock"} {
+					metadata.datasets[ids.DatasetID].Attributes["calendar"] = calendar
+					err := catalog.PrepareTarget(context.Background(), rule, params, source)
+					require.ErrorContains(t, err, "immutable lineage attribute calendar", "calendar=%q", calendar)
+				}
+				require.Zero(t, metadata.updateDatasets, "血缘冲突不得改写已有的数据集")
 			}
 		})
 	}

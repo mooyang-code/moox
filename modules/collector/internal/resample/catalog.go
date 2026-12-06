@@ -15,7 +15,6 @@ import (
 	storagepb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
 	"github.com/mooyang-code/moox/packages/barclock"
 	frequencypkg "github.com/mooyang-code/moox/packages/frequency"
-	"google.golang.org/protobuf/proto"
 	"trpc.group/trpc-go/trpc-go/client"
 )
 
@@ -57,22 +56,18 @@ func (c *Catalog) PrepareTarget(ctx context.Context, task domain.CollectionTask,
 	if err != nil {
 		return err
 	}
-	sessionAttrs := map[string]string{}
-	if market.CalendarID != "" {
-		sessionAttrs["calendar"] = market.CalendarID
-	}
 	ids := taskresult.PersistedResultIDs(task.TaskID, task.ResultDatasetID)
 	targetDatasetID := ids.DatasetID
-	immutableAttrs := map[string]string{
+	// 目标数据集的血缘属性：建数据集时写入，已有的目标逐项比对，不一致按血缘冲突拒绝。
+	attrs := map[string]string{
 		"owner_module": "collector", "managed_by": "collector", "collector_task_id": task.TaskID,
 		"storage_model": "wide_common_metrics", "dataset_role": "kline_resample_result",
 		"source_dataset_id": params.SourceDatasetID, "source_freq": params.SourceFrequency,
 		"source_series_tag": params.SourceSeriesTag, "target_freq": targetFreq.Storage,
 	}
-	attrs := cloneStringMap(immutableAttrs)
 	// 交易时段数据集透传源数据集的 calendar 属性，避免下游策略因缺省回退到 crypto_24x7 日历。
-	for key, value := range sessionAttrs {
-		attrs[key] = value
+	if market.CalendarID != "" {
+		attrs["calendar"] = market.CalendarID
 	}
 	createdDataset := false
 	compensate := func(original error) error {
@@ -103,7 +98,7 @@ func (c *Catalog) PrepareTarget(ctx context.Context, task domain.CollectionTask,
 			SpaceId: task.SpaceID, DatasetId: targetDatasetID, DataSourceId: source.DataSourceID,
 			// 数据集名称在空间内唯一且必须含中文：用目标 ID 派生一个稳定的短后缀，避免不同合成目标重名。
 			Name: uniqueResampleDisplayName(targetDatasetID), Description: "Collector生成的K线重采样结果", DataKind: storagepb.DataKind_DATA_KIND_TIME_SERIES,
-			// 周期的迟到容忍（收盘后 2 分钟）：Storage 据此算周期截止，写入目标与引擎的截止判断一致。
+			// 周期的迟到容忍（收盘后 2 分钟）与兜底检查替没有完成标记的桶上报的时刻一致，任务结果清单与 Monitor 据此判断这一期该到没到。
 			Frequency: targetFreq.Storage, Alignment: market.Alignment, AllowedLatenessSeconds: TargetLatenessSeconds,
 			Attributes: attrs, SubjectTags: append([]string(nil), source.SubjectTags...),
 		}, Columns: columns})
@@ -123,45 +118,6 @@ func (c *Catalog) PrepareTarget(ctx context.Context, task domain.CollectionTask,
 	}
 	if target.GetDataset().GetAlignment() != market.Alignment {
 		return compensate(fmt.Errorf("目标数据集的 alignment %q 与源数据集的 %q 不一致", target.GetDataset().GetAlignment(), market.Alignment))
-	}
-	// 先校验除派生属性（如 calendar）外的全部不可变血缘契约，确保不会误修改其他任务的数据集。
-	if err := validateTargetDataset(target.GetDataset(), source.DataSourceID, immutableAttrs, targetFreq.Storage); err != nil {
-		return compensate(err)
-	}
-	// 存量交易时段目标数据集仅缺失 calendar 时原地回填；非空且不匹配时按血缘冲突拒绝。
-	if !createdDataset && len(sessionAttrs) > 0 {
-		missing := map[string]string{}
-		for key, expected := range sessionAttrs {
-			actual := strings.TrimSpace(target.GetDataset().GetAttributes()[key])
-			if actual == "" {
-				missing[key] = expected
-				continue
-			}
-			if actual != expected {
-				return compensate(fmt.Errorf("target Dataset immutable lineage attribute %s does not match task", key))
-			}
-		}
-		if len(missing) > 0 {
-			updated := proto.Clone(target.GetDataset()).(*storagepb.Dataset)
-			if updated.Attributes == nil {
-				updated.Attributes = map[string]string{}
-			}
-			for key, value := range missing {
-				updated.Attributes[key] = value
-			}
-			resp, updateErr := c.Metadata.UpsertDataset(ctx, &storagepb.UpsertDatasetReq{Dataset: updated})
-			if updateErr != nil {
-				return fmt.Errorf("update target Dataset attributes: %w", updateErr)
-			}
-			if err := ensureMetadataSuccess("update target Dataset attributes", resp.GetRetInfo()); err != nil {
-				return err
-			}
-			if resp.GetDataset() != nil {
-				target.Dataset = resp.GetDataset()
-			} else {
-				target.Dataset = updated
-			}
-		}
 	}
 	if err := validateTargetDataset(target.GetDataset(), source.DataSourceID, attrs, targetFreq.Storage); err != nil {
 		return compensate(err)
@@ -305,14 +261,6 @@ func targetViewColumnsReady(state *storagepb.GetViewStateRsp, columns []*storage
 		}
 	}
 	return true
-}
-
-func cloneStringMap(input map[string]string) map[string]string {
-	output := make(map[string]string, len(input)+1)
-	for key, value := range input {
-		output[key] = value
-	}
-	return output
 }
 
 func validateTargetDataset(dataset *storagepb.Dataset, dataSourceID string, want map[string]string, frequency string) error {
