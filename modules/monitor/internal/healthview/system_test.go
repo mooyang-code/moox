@@ -67,7 +67,7 @@ func reportedSystem(t *testing.T, reports ...moduleReport) *pb.HealthSystem {
 	require.NoError(t, repos.Topology.Reconcile(t.Context(), topology))
 	facts, err := (&observability.Builder{Metrics: monmetrics.NewQueryService(messages, nil), Topology: repos.Topology, Now: func() time.Time { return now }}).Build(t.Context(), "")
 	require.NoError(t, err)
-	return projectSystem(projectFacts(facts).Components)
+	return projectSystem(projectFacts(facts, nil).Components)
 }
 
 func TestProjectSystemRunning(t *testing.T) {

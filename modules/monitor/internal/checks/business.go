@@ -263,18 +263,10 @@ func addDatasetFacts(
 		if dataset.Reason == "producer stale" {
 			continue
 		}
-		// 名称优先取生产者随清单上报的（策略实例名等），再取 Storage 里登记的数据集名称，都没有时用数据集 ID。
-		displayName := dataset.DisplayName
-		if displayName == "" {
-			nameDatasetID := dataset.DatasetID
-			if dataset.Producer == "storage_view" && dataset.PrimaryDatasetID != "" {
-				nameDatasetID = dataset.PrimaryDatasetID
-			}
-			displayName = builder.Metrics.DatasetDisplayName(ctx, dataset.SpaceID, nameDatasetID)
-		}
+		// 名称在组装概览时已经填好（生产者随清单上报的，否则 Storage 里登记的数据集名称），都没有时用数据集 ID。
 		add(Fact{
 			SpaceID: dataset.SpaceID, CheckID: checkID,
-			Name:   datasetCheckName(dataset.Producer, datasetSubject(displayName, dataset.DatasetID, dataset.Freq)),
+			Name:   datasetCheckName(dataset.Producer, datasetSubject(dataset.DisplayName, dataset.DatasetID, dataset.Freq)),
 			Status: PassStatus(datasetCheckPasses(dataset)), Reason: datasetReasonText(dataset, overview.GeneratedAt),
 		})
 	}
