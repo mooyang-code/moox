@@ -2,14 +2,11 @@ package console
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -71,7 +68,7 @@ func TestConsoleNamesResolveToCatalogAndPreserveExactJSON(t *testing.T) {
 				require.Equal(t, tc.path, service)
 				require.Equal(t, tc.method, method)
 				require.Equal(t, codec.SerializationTypeJSON, serialization)
-				// 请求体已声明空间，不需要回填，Storage 与其他服务一样原样转发；纯全局方法不向下游透传空间元数据。
+				// 请求体原样转发，控制台不改写 JSON；纯全局方法不向下游透传空间元数据。
 				require.Equal(t, body, raw)
 				require.Equal(t, gatewayclient.CallMetadata{SpaceID: tc.wantSpace, UserID: "u1"}, gatewayclient.CallMetadataFromContext(ctx))
 				require.Equal(t, "trace-1", tracecontext.FromContext(ctx), "浏览器带的合格追踪号沿用到下游")
@@ -526,23 +523,34 @@ func TestConsoleRateLimitsConfiguredMethodsOnRealRoute(t *testing.T) {
 	}
 }
 
-// Storage 方法的授权空间必须由请求体声明，防止请求头授权 S 而后端按空 space_id 查询全部空间。
+// Storage 方法的授权空间必须由请求体自己声明，防止请求头授权 S 而后端按空 space_id 查询全部空间。
+// 控制台不替调用方写入空间，请求体原样转发。
 func TestConsoleStorageBindsAuthorizedSpace(t *testing.T) {
 	for _, tc := range []struct {
 		name, path, space, body string
 		status                  int
 	}{
-		{"header space injected when body has none", "/api/admin/storage/ListDatasets", "space-1", `{}`, http.StatusOK},
-		{"empty space id is replaced by header space", "/api/admin/storage/ListDatasets", "space-1", `{"space_id":""}`, http.StatusOK},
-		{"body space ok", "/api/admin/storage/ListDatasets", "space-1", `{"space_id":"space-1"}`, http.StatusOK},
+		{"顶层空间", "/api/admin/storage/ListDatasets", "space-1", `{"space_id":"space-1"}`, http.StatusOK},
+		{"嵌套空间", "/api/admin/storage/UpsertDataset", "space-1", `{"dataset":{"space_id":"space-1","dataset_id":"ds_v1"}}`, http.StatusOK},
+		{"请求体没有空间", "/api/admin/storage/ListDatasets", "space-1", `{}`, http.StatusBadRequest},
+		{"空间是空串", "/api/admin/storage/ListDatasets", "space-1", `{"space_id":""}`, http.StatusBadRequest},
+		{"嵌套消息没有空间", "/api/admin/storage/UpsertDataset", "space-1", `{"dataset":{"dataset_id":"ds_v1"}}`, http.StatusBadRequest},
+		{"与请求头不一致", "/api/admin/storage/ListDatasets", "space-1", `{"space_id":"space-2"}`, http.StatusBadRequest},
 		{"null body", "/api/admin/storage/ListDatasets", "", `null`, http.StatusBadRequest},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store, current := setupSessionTest(t)
-			gateway := forwardFunc(func(context.Context, string, string, int, []byte) ([]byte, error) { return []byte(`{}`), nil })
+			var raw []byte
+			gateway := forwardFunc(func(_ context.Context, _, _ string, _ int, body []byte) ([]byte, error) {
+				raw = body
+				return []byte(`{}`), nil
+			})
 			rr := httptest.NewRecorder()
 			newTestRouter(t, store, nil, gateway).buildControlRouter().ServeHTTP(rr, browserRequest(t, current, tc.path, tc.space, []byte(tc.body)))
 			require.Equal(t, tc.status, rr.Code, rr.Body.String())
+			if tc.status == http.StatusOK {
+				require.JSONEq(t, tc.body, string(raw))
+			}
 		})
 	}
 }
@@ -559,81 +567,6 @@ func TestConsolePropagatesBodyDeclaredSpaceToDownstream(t *testing.T) {
 	newTestRouter(t, store, nil, gateway).buildControlRouter().ServeHTTP(rr, browserRequest(t, current, "/api/admin/collector/GetTaskList", "", []byte(`{"space_id":"space-9"}`)))
 	require.Equal(t, http.StatusOK, rr.Code)
 	require.Equal(t, "space-9", got.SpaceID)
-}
-
-// 空间回填对 camelCase 别名只输出一份 space_id；请求体不是 JSON 对象时报 400 用的错误。
-func TestInjectStorageSpaceNormalizesProtoJSONAlias(t *testing.T) {
-	for _, body := range []string{``, `{"spaceId":"","page":{"page":1}}`, `{"page":{"page":1}}`} {
-		out, err := injectStorageSpace([]byte(body), "s")
-		require.NoError(t, err)
-		var got map[string]json.RawMessage
-		require.NoError(t, json.Unmarshal(out, &got))
-		require.NotContains(t, got, "spaceId")
-		require.JSONEq(t, `"s"`, string(got["space_id"]))
-	}
-	_, err := injectStorageSpace([]byte(`null`), "s")
-	require.ErrorIs(t, err, errInvalidStorageBody)
-}
-
-func TestConsoleInjectsHeaderSpaceIntoStorageBodyWhenAbsent(t *testing.T) {
-	store, current := setupSessionTest(t)
-	var raw []byte
-	gateway := forwardFunc(func(_ context.Context, _, _ string, _ int, body []byte) ([]byte, error) {
-		raw = body
-		return []byte(`{}`), nil
-	})
-	rr := httptest.NewRecorder()
-	newTestRouter(t, store, nil, gateway).buildControlRouter().ServeHTTP(rr, browserRequest(t, current, "/api/admin/storage/ListDatasets", "space-1", []byte(`{"page":{"page":1}}`)))
-	require.Equal(t, http.StatusOK, rr.Code)
-	// 空间在嵌套消息里的方法（dataset.space_id）不能回填顶层字段，缺省时直接 400。
-	rr = httptest.NewRecorder()
-	newTestRouter(t, store, nil, gateway).buildControlRouter().ServeHTTP(rr, browserRequest(t, current, "/api/admin/storage/UpsertDataset", "space-1", []byte(`{"dataset":{"dataset_id":"dataset_v1"}}`)))
-	require.Equal(t, http.StatusBadRequest, rr.Code)
-	var got map[string]any
-	require.NoError(t, json.Unmarshal(raw, &got))
-	require.Equal(t, "space-1", got["space_id"])
-}
-
-// 回填清单必须与 .proto 一致：只有请求消息带顶层 space_id 的方法才允许回填。
-func TestStorageTopLevelSpaceMethodsMatchProto(t *testing.T) {
-	root := filepath.Join("..", "..", "..", "storage", "proto")
-	files, err := filepath.Glob(filepath.Join(root, "*.proto"))
-	require.NoError(t, err)
-	messages := map[string]bool{}
-	requests := map[string]string{}
-	messageStart := regexp.MustCompile(`message\s+(\w+)\s*\{`)
-	rpcRe := regexp.MustCompile(`rpc\s+(\w+)\s*\(\s*(\w+)\s*\)`)
-	spaceField := regexp.MustCompile(`\bspace_id\s*=\s*\d+`)
-	for _, file := range files {
-		raw, err := os.ReadFile(file)
-		require.NoError(t, err)
-		text := string(raw)
-		for _, match := range messageStart.FindAllStringSubmatchIndex(text, -1) {
-			depth, top := 1, strings.Builder{}
-			for i := match[1]; i < len(text) && depth > 0; i++ {
-				switch text[i] {
-				case '{':
-					depth++
-				case '}':
-					depth--
-				default:
-					if depth == 1 {
-						top.WriteByte(text[i])
-					}
-				}
-			}
-			messages[text[match[2]:match[3]]] = spaceField.MatchString(top.String())
-		}
-		for _, match := range rpcRe.FindAllStringSubmatch(text, -1) {
-			requests[match[1]] = match[2]
-		}
-	}
-	for method, allowed := range storageTopLevelSpaceMethods {
-		require.True(t, allowed)
-		request, ok := requests[method]
-		require.True(t, ok, "%s 不在 storage proto 中", method)
-		require.True(t, messages[request], "%s 的请求消息 %s 没有顶层 space_id，不能回填", method, request)
-	}
 }
 
 // 部署与归档 worker 的写操作只留给 moox-cli：控制台没有这些路由，一律 404。
