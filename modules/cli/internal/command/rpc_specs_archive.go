@@ -14,7 +14,7 @@ func init() {
 	runID := reqFlag("run-id", "run_id", "运行 ID")
 
 	registerRPCSpecs(
-		rpcSpec{Path: []string{"archive", "overview"}, Short: "worker、正在执行的运行与告警总览", Service: archiveMgrService, Method: "GetArchiveOverview", NoSpace: true},
+		rpcSpec{Path: []string{"archive", "overview"}, Short: "worker、正在执行的运行与告警总览", Service: archiveMgrService, Method: "GetArchiveOverview", SpaceOptional: true},
 
 		rpcSpec{Path: []string{"archive", "tasks", "list"}, Short: "列出归档任务（--space-id 为空表示全部空间）", Service: archiveMgrService, Method: "ListArchiveTasks", NoSpace: true, Page: rpcPageSize,
 			Flags: []rpcFlag{strFlag("space-id", "space_id", "空间 ID（留空表示全部空间）")}},
@@ -44,9 +44,9 @@ func init() {
 		rpcSpec{Path: []string{"archive", "runs", "list"}, Short: "列出归档运行记录（manual、range、import）", Service: archiveMgrService, Method: "ListArchiveRuns", NoSpace: true, Page: rpcPageSize,
 			Flags: []rpcFlag{strFlag("space-id", "space_id", "空间 ID（留空表示全部空间）"), strFlag("dataset-id", "dataset_id", "数据集 ID"),
 				strFlag("status", "status", "queued、running、succeeded、failed、cancelled")}},
-		rpcSpec{Path: []string{"archive", "runs", "get"}, Short: "查看一次运行（含无法补齐的区间）", Service: archiveMgrService, Method: "GetArchiveRun", NoSpace: true,
+		rpcSpec{Path: []string{"archive", "runs", "get"}, Short: "查看一次运行（含无法补齐的区间）", Service: archiveMgrService, Method: "GetArchiveRun", SpaceOptional: true,
 			Flags: []rpcFlag{runID}},
-		rpcSpec{Path: []string{"archive", "runs", "cancel"}, Short: "取消排队中或运行中的运行", Service: archiveMgrService, Method: "CancelArchiveRun", NoSpace: true,
+		rpcSpec{Path: []string{"archive", "runs", "cancel"}, Short: "取消排队中或运行中的运行", Service: archiveMgrService, Method: "CancelArchiveRun", SpaceOptional: true,
 			Flags: []rpcFlag{runID}},
 
 		rpcSpec{Path: []string{"archive", "partitions", "list"}, Short: "列出分区", Service: archiveMgrService, Method: "ListArchivePartitions", SpaceField: "space_id", Page: rpcPageSize,

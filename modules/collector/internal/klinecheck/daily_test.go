@@ -64,7 +64,40 @@ func TestStockDailyCheckExpectsTradingDaysAndMergesAcrossWeekends(t *testing.T) 
 	require.Len(t, year.Gaps, 1)
 	require.Greater(t, year.Expected, 235)
 	require.Less(t, year.Expected, 250)
-	require.Len(t, splitGap(year.Gaps[0], marketdata.FrequencyDay), 1)
+}
+
+// 手动补采跨一千多个交易日的日线：检查按每段至多 MaxChunkBars 根应有的 K 线截好缺口，一个缺口一个分块，
+// 每块起点都是交易日的日期键（不按墙上天数切到周末），应有根数不超过单块上限。
+func TestSubmitSplitsLongStockDailyGapOnTradingDays(t *testing.T) {
+	ctx := context.Background()
+	db, err := store.Open(&store.Options{Path: filepath.Join(t.TempDir(), "collector.db")})
+	require.NoError(t, err)
+	require.NoError(t, db.ApplySchema(schema.AllSQL()))
+	t.Cleanup(func() { _ = db.Close() })
+
+	from := time.Date(2021, 1, 4, 0, 0, 0, 0, time.UTC)
+	timeline := staticTimeline{{
+		SpaceID: "stockcn", DatasetID: "ds_1d", Frequency: "1d", EffectiveFrom: from.Unix(), LatenessS: 90,
+		Series: []seriesset.Series{{SubjectID: "600519.XSHG", SeriesTag: "t"}},
+	}}
+	now := time.Date(2026, 11, 11, 0, 5, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+	checker := &Checker{Timeline: timeline, Rows: &fakeRows{}, Absences: db.Backfill(), Calendar: markets.TradingBar, Now: clock}
+	b := &Backfiller{Checker: checker, Store: db.Backfill(), Routes: fakeRoutes{}, Now: clock}
+
+	jobID, count, err := b.Submit(ctx, JobRequest{SpaceID: "stockcn", DatasetID: "ds_1d", From: from, To: time.Date(2026, 11, 11, 0, 0, 0, 0, time.UTC), Force: true}, store.BackfillSourceManual)
+	require.NoError(t, err)
+	require.Equal(t, 2, count, "将近 1400 个交易日拆成两块")
+	_, chunks, err := db.Backfill().GetJob(ctx, jobID)
+	require.NoError(t, err)
+	require.Len(t, chunks, 2)
+	for _, chunk := range chunks {
+		require.NotEqual(t, time.Saturday, chunk.From.Weekday())
+		require.NotEqual(t, time.Sunday, chunk.From.Weekday())
+		require.LessOrEqual(t, b.chunkBars("stockcn", chunk), MaxChunkBars)
+	}
+	require.False(t, chunks[1].From.Before(chunks[0].To), "两块不重叠")
+	require.Equal(t, MaxChunkBars, b.chunkBars("stockcn", chunks[0]))
 }
 
 // 日线实时采集失败的那一天：到期（北京时间次日 08:00）加允许迟到之后的第一轮自动扫描就发现缺口、建自动补采作业，

@@ -196,11 +196,13 @@ describe("runWithSpaceContext", () => {
       expect(spacePolicyForUrl(url), url).toBe("global");
     }
 
+    for (const url of ["/api/admin/strategy/GetStrategy", "/api/admin/factor-mgr/GetFactor"]) {
+      expect(spacePolicyForUrl(url), url).toBe("global");
+    }
+
     for (const url of [
-      "/api/admin/strategy/GetStrategy",
       "/api/admin/strategy/ValidateStrategy",
       "/api/admin/factor-mgr/ListFactorTasks",
-      "/api/admin/factor-mgr/GetFactor",
       "/api/admin/factor-mgr/ListFactors"
     ]) {
       expect(spacePolicyForUrl(url), url).toBe("space_optional");
@@ -226,10 +228,9 @@ describe("runWithSpaceContext", () => {
     });
 
     for (const url of [
-      "/api/admin/strategy/GetStrategy",
       "/api/admin/strategy/ValidateStrategy",
       "/api/admin/factor-mgr/ListFactorTasks",
-      "/api/admin/factor-mgr/GetFactor"
+      "/api/admin/factor-mgr/ListFactors"
     ]) {
       let seenSpace: string | undefined;
       await runWithSpaceContext({ url }, async ctx => {
@@ -242,7 +243,7 @@ describe("runWithSpaceContext", () => {
 
     setSelectedSpaceIdCache("space-a");
     const seen: Array<{ spaceId?: string; signal?: AbortSignal }> = [];
-    const scopedRead = runWithSpaceContext({ url: "/api/admin/strategy/GetStrategy" }, ctx => {
+    const scopedRead = runWithSpaceContext({ url: "/api/admin/strategy/ValidateStrategy" }, ctx => {
       seen.push(ctx);
       return new Promise(() => undefined);
     });

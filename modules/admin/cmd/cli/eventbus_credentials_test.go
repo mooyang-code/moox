@@ -153,10 +153,6 @@ func TestEventBusCredentialsExportAndRotate(t *testing.T) {
 	for _, name := range []string{"ca.pem", "server.pem", "server-key.pem"} {
 		assert.NoFileExists(t, filepath.Join(exportDir, name))
 	}
-	// 观测数据不走 EventBus：主机快照、服务指标都经网关报给 Monitor，没有对应的账号。
-	for _, name := range []string{"hostagent-publisher.yaml", "metrics-publisher.yaml", "monitor-observability.yaml"} {
-		assert.NoFileExists(t, filepath.Join(exportDir, name))
-	}
 	assert.FileExists(t, filepath.Join(exportDir, "trade-eventbus.yaml"))
 	assert.FileExists(t, filepath.Join(exportDir, "factor-eventbus.yaml"))
 	for _, filename := range eventBusRoleFiles() {
@@ -188,9 +184,6 @@ func TestEventBusCredentialsExportAndRotate(t *testing.T) {
 	})
 	assert.Contains(t, yaml, "eventbus-internal-admin")
 	assert.Contains(t, yaml, "factor-eventbus")
-	for _, absent := range []string{"moox.event.observability.", "MOOX_OBSERVABILITY", "hostagent-publisher", "metrics-publisher", "monitor-observability"} {
-		assert.NotContains(t, yaml, absent)
-	}
 	internalAdminACL := eventBusACLBlock(yaml, "eventbus-internal-admin")
 	assert.Equal(t, `subscribe: {allow: ["_INBOX.>", "$JS.EVENT.ADVISORY.API"]}`, aclLine(internalAdminACL, "subscribe:"))
 	assert.NotContains(t, aclLine(internalAdminACL, "subscribe:"), "$JS.EVENT.ADVISORY.API.>")

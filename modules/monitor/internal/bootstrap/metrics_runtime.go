@@ -50,8 +50,7 @@ func registerMetricsReporter(s *server.Server, runtime *Runtime) {
 	timer.RegisterHandlerService(service, timerjob.KeepRunning("monitor_metrics", func(ctx context.Context) error {
 		err := h.Handle(ctx)
 		if errors.Is(err, report.ErrInFlight) {
-			// A slow snapshot is still active. Keep the previous readiness state;
-			// a skipped tick is neither a fresh success nor a new failure.
+			// 上一轮快照还没跑完：本轮跳过，不算新的成功也不算新的失败，保持原来的就绪状态。
 			return nil
 		}
 		if runtime != nil {
@@ -59,6 +58,11 @@ func registerMetricsReporter(s *server.Server, runtime *Runtime) {
 		}
 		return err
 	}))
+	// 与服务指标写入的就绪判断一致：注册好就算就绪，首轮自报（30 秒后）失败再置为未就绪，
+	// 免得 Monitor 一启动的头 30 秒自己报未就绪。
+	if runtime != nil {
+		runtime.setMetricsReporterState(true, nil)
+	}
 }
 
 func maxInt(a, b int) int {

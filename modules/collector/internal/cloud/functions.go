@@ -293,8 +293,8 @@ func (f *TencentFunctions) describe(ctx context.Context, ref FunctionRef, withTi
 //  5. 读回校验代码包、环境、配置都对。
 //  6. 最后才设定时器（cron、开关），设之前看一眼空间是否正在暂停。
 //
-// 环境比对的口径：期望的每一项在云上都有且值相等就算一致，云上多出来的项不算不一致；写入时以云上环境为底合并期望值，
-// 并删掉创建预留号与废弃的 DNS 键。任何写请求之前先校验合并后的完整环境，不合规就一条都不发。
+// 环境比对的口径：期望的每一项在云上都有且值相等就算一致，云上多出来的项不算不一致；写入时以云上环境为底合并期望值。
+// 任何写请求之前先校验合并后的完整环境，不合规就一条都不发。
 func (f *TencentFunctions) Ensure(ctx context.Context, spec FunctionSpec) error {
 	if err := validateSpec(spec); err != nil {
 		return err
@@ -377,7 +377,7 @@ func (f *TencentFunctions) ensureOnce(ctx context.Context, s session, spec Funct
 
 	// 第 4 步：环境与配置。换过代码时必须写一次（包 ID 跟这一步一起写），UpdateFailed 也必须重做一次。
 	// 环境单独变化时只带环境与超时；配置（内存、并发、公网、VPC）不一致时才一起带上。
-	if fullConfig := configDiffers(info, spec); repairUpdate || codeReplaced || fullConfig || !environmentMatches(info.Environment, environment) {
+	if fullConfig := configDiffers(info, spec); repairUpdate || codeReplaced || fullConfig || !environmentCovers(info.Environment, environment) {
 		request := tencentscf.UpdateFunctionConfigurationRequest{
 			FunctionRef: ref, Environment: environment, Timeout: spec.TimeoutS,
 			// 只在紧跟换代码的这次关掉腾讯云自带的日志投递（函数日志经入口网关报日志中心）。

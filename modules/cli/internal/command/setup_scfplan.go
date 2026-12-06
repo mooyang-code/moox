@@ -60,6 +60,16 @@ func scfPackageUploadCommand(manifest *topology.Config) string {
 	return "moox-cli collector function upload --package-name " + scfPlanPackageName(manifest) + " --version " + scfPackageVersion()
 }
 
+// scfPackageFailure 把代码包构建或上传失败转成报错，带上单独重传的命令；没开 scf_plan 或成功时返回 nil。
+// 代码包这一步只有成功与失败两种结果：云账号只在 moox.toml 里配、不入库，没有"等登记"这种中间态。
+// 全新安装的 setup init 与保留更新的代码包一步共用它：失败不拦的话，后面要白等采集启动、甚至假装装完。
+func scfPackageFailure(summary *setupSCFPlanSummary, manifest *topology.Config) error {
+	if summary == nil || summary.Status != "failed" || len(summary.Spaces) == 0 {
+		return nil
+	}
+	return fmt.Errorf("scf_package_failed: %s；单独重传代码包：%s", summary.Spaces[0].Warning, scfPackageUploadCommand(manifest))
+}
+
 // defaultSetupEnsureSCFPlan 保证 Timer 采集用的代码包是这个版本：最新可用包的版本就是 scfPackageVersion() 时沿用，
 // 不是或还没有就构建并上传。Collector 按包名取最新包，落后的函数自动换成新包，不需要改配置。
 // setup init 与已装好系统的保留更新（setup install --keep 的最后一步）都调它。

@@ -140,7 +140,7 @@ func TestCollectorFunctionProbeSummarisesDistinctEgressIPs(t *testing.T) {
 	assert.Equal(t, []any{"a", "b"}, body["names"])
 }
 
-// 代码包命令是全局规格命令：删除默认只预览，不携带 space_id；云账号已经没有接口命令。
+// 代码包命令是全局规格命令：删除默认只预览，不携带 space_id。
 func TestCollectorPackageCommandsPreviewDeletes(t *testing.T) {
 	gateway := &rpcFakeGateway{response: `{"ret_info":{"code":0}}`}
 	useRPCGateway(t, gateway)
@@ -148,8 +148,6 @@ func TestCollectorPackageCommandsPreviewDeletes(t *testing.T) {
 	for _, spec := range allRPCSpecs() {
 		specs[spec.key()] = spec
 	}
-	_, hasAccount := specs[collectMgr+"/DeleteCloudAccount"]
-	assert.False(t, hasAccount, "云账号不再由接口管理：只有 moox.toml 里那一份云配置")
 	stdout, _, err := runSpecCommand(t, specs[collectMgr+"/DeleteFunctionPackage"], "--package-id", "pkg-1")
 	require.NoError(t, err)
 	deleteReq := parsePreview(t, stdout)["request"].(map[string]any)

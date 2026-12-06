@@ -31,12 +31,3 @@ func barCount(frequency marketdata.Frequency, from, to time.Time) int {
 	}
 	return count
 }
-
-// advanceBars 从 from 起前进 count 根 K 线后的时间。
-func advanceBars(frequency marketdata.Frequency, from time.Time, count int) time.Time {
-	t := from
-	for i := 0; i < count; i++ {
-		t = frequency.BarEnd(t)
-	}
-	return t
-}

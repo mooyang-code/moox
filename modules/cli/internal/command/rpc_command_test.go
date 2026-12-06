@@ -157,6 +157,30 @@ func TestGatewayCallBusinessFailurePrintsResponseAndFails(t *testing.T) {
 	assert.True(t, gateway.closed)
 }
 
+// 直调分空间的 Storage 方法：--space-id 只进请求头管不住 Storage（它只认请求体、空串是全部空间），
+// 请求体要写明同一个空间，否则不发请求；Collector 等读请求头的服务不受影响。
+func TestGatewayCallStorageRequiresMatchingBodySpace(t *testing.T) {
+	gateway := &rpcFakeGateway{response: `{"ret_info":{"code":0}}`}
+	useRPCGateway(t, gateway)
+	run := func(args ...string) error {
+		cmd := newGatewayCallCommand()
+		cmd.SetOut(&bytes.Buffer{})
+		cmd.SetErr(&bytes.Buffer{})
+		cmd.SetArgs(args)
+		cmd.SetContext(context.Background())
+		return cmd.Execute()
+	}
+	err := run("trpc.moox.storage.Metadata", "ListDatasets", "--space-id", "crypto")
+	require.ErrorContains(t, err, "请求体缺少 space_id")
+	require.ErrorContains(t, err, `"space_id":"crypto"`)
+	require.ErrorContains(t, run("trpc.moox.storage.Metadata", "ListDatasets", "--space-id", "crypto", "--data", `{"space_id":"stockcn"}`), "不一致")
+	assert.Zero(t, gateway.calls)
+
+	require.NoError(t, run("trpc.moox.storage.Metadata", "ListDatasets", "--space-id", "crypto", "--data", `{"space_id":"crypto"}`))
+	require.NoError(t, run("trpc.moox.collector.CollectMgr", "ListTagSyncStatus", "--space-id", "crypto"))
+	assert.Equal(t, 2, gateway.calls)
+}
+
 func TestGatewayCallSuccessWithoutRetInfo(t *testing.T) {
 	gateway := &rpcFakeGateway{response: `{"ret_info":{"code":0},"agent_id":"a"}`}
 	useRPCGateway(t, gateway)

@@ -330,7 +330,7 @@ func baselinePoolScenarios() []baselinePoolScenario {
 				b := baselinePoolMember{ID: "b", Targets: map[string]string{"Y|spot": "0.4", "W|spot": []string{"0.1", "0.2", "0.3", "0.1", "0.2", "0.3", "0.1"}[i]}}
 				switch i {
 				case 2, 3:
-					b = baselinePoolMember{ID: "b", Reason: "factor_skipped"}
+					b = baselinePoolMember{ID: "b", Reason: "market_failed"}
 				case 4:
 					a, b = baselinePoolMember{ID: "a", Reason: "no_data"}, baselinePoolMember{ID: "b", Reason: "config_error"}
 				case 5:

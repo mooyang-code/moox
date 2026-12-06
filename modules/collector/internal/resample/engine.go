@@ -449,16 +449,19 @@ func (e *Engine) countError() {
 	}
 }
 
-// recordNotices 把补写记为补写通知，通知下游（因子等）这些标的在 [bucket.Start, bucket.End) 被改写过。
+// recordNotices 把补写记为补写通知，通知下游（因子等）这些标的在这个桶上被改写过。
+// 范围从桶的键算起（与完成标记的期、直采补写的 [Key, Key+周期) 同一口径）：交易时段市场的日线桶键是交易日零点，
+// 真实开收盘时刻（bucket.Start/End）不在因子时间轴的格点上，用它会被下游判为非法范围丢掉。
 func (e *Engine) recordNotices(ctx context.Context, task *Task, bucket barclock.Bucket, results []Result, jobID string) error {
 	if e.State == nil || len(results) == 0 {
 		return nil
 	}
+	end := maxTime(bucket.End, bucket.Key.Add(task.Spec.TargetFrequency.Duration))
 	notices := make([]store.BackfillNotice, len(results))
 	for i, result := range results {
 		notices[i] = store.BackfillNotice{
 			SpaceID: task.Spec.SpaceID, DatasetID: task.Spec.TargetDatasetID, Frequency: task.Spec.TargetFrequency.Storage,
-			SubjectID: result.SubjectID, Start: bucket.Start, End: bucket.End, Origin: store.NoticeOriginResample, JobID: jobID,
+			SubjectID: result.SubjectID, Start: bucket.Key, End: end, Origin: store.NoticeOriginResample, JobID: jobID,
 		}
 	}
 	if err := e.State.AddNotices(ctx, notices); err != nil {

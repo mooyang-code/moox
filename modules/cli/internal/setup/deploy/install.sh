@@ -107,17 +107,6 @@ if [[ -f "${stage}/units.keep" ]]; then
     fi
   done
 fi
-# 历史残留清理：早期版本在因子机随 archive-worker 安装过内置 moox-seaweedfs.service，重部署时自动停用并删掉旧单元。
-cleanup_legacy_seaweedfs() {
-  local legacy_unit="moox-seaweedfs.service"
-  if [[ -f "${units_dir}/${legacy_unit}" ]] || systemctl_user is-active --quiet "${legacy_unit}" >/dev/null 2>&1; then
-    systemctl_user disable --now "${legacy_unit}" >/dev/null 2>&1 || true
-    rm -f -- "${units_dir}/${legacy_unit}"
-    echo "removed moox-seaweedfs"
-  fi
-}
-
-cleanup_legacy_seaweedfs
 systemctl_user daemon-reload
 
 # Storage 主库启动前建好元数据库（已有时只补缺的表）。

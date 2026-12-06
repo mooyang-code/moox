@@ -301,13 +301,14 @@ func TestCollectorGatewayUsesDeploymentIdentityForAllStorageCapabilities(t *test
 		_, err := adapter.UpdateSubjectAttributes(t.Context(), &storagepb.UpdateSubjectAttributesReq{})
 		require.NoError(t, err)
 	})
+	// 直采（标的名称查询与周期提交）只由 collector-stream 和云函数做，collector 主进程调用在本地就被拒绝。
 	t.Run("ListSubjects", func(t *testing.T) {
 		_, err := adapter.ListSubjects(t.Context(), &storagepb.ListSubjectsReq{})
-		require.NoError(t, err)
+		require.Error(t, err)
 	})
 	t.Run("CommitTimeSeriesBatch", func(t *testing.T) {
 		_, err := adapter.CommitTimeSeriesBatch(t.Context(), &storagepb.PrimaryCommitTimeSeriesBatchReq{})
-		require.NoError(t, err)
+		require.Error(t, err)
 	})
 	t.Run("UpsertFields", func(t *testing.T) {
 		_, err := adapter.UpsertFields(t.Context(), &storagepb.PrimaryUpsertFieldsReq{})
@@ -332,7 +333,7 @@ func TestCollectorGatewayUsesDeploymentIdentityForAllStorageCapabilities(t *test
 	wire.mu.Lock()
 	require.Equal(t, 2, wire.calls["GetDataset"])
 	require.Equal(t, 1, wire.calls["ApplyTagSnapshot"])
-	require.Len(t, wire.calls, 17)
+	require.Len(t, wire.calls, 15)
 	wire.mu.Unlock()
 	// 云账号密钥经网关读 Admin 的专用方法 GetCloudCredential。
 	credential, err := (&cloud.GatewayCredentials{Gateway: gateway}).Resolve(t.Context(), cloud.Account{AccountID: "account-a", CredentialSecretID: "secret-1"})
