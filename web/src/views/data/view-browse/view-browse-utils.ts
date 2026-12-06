@@ -9,6 +9,7 @@ import type {
   SortSpec,
   TypedValue
 } from "@/api/storage/types";
+import { frequencyMinutes, parseFrequency } from "@/utils/frequency";
 import { formatInstant, toInstantMs, wallClockToMs } from "@/utils/time-zone";
 
 export type ViewBrowseMode = "none" | "time_series" | "record" | "missing";
@@ -64,6 +65,25 @@ export interface KlineChartRecord {
 export const DEFAULT_KLINE_LIMIT = 200;
 export const MIN_KLINE_LIMIT = 1;
 export const MAX_KLINE_LIMIT = 5000;
+
+/**
+ * 时序预览窗至少覆盖的周期根数。1440 根 1 分钟线正好 1 天，和 1 分钟线原来的窗口一样，每个序列最多扫这么多行；
+ * 5 分钟线因此是 5 天，能跨过股票的周末和三天的小长假，日线约 4 年。
+ */
+export const PREVIEW_MIN_BARS = 1440;
+const MINUTES_PER_DAY = 24 * 60;
+
+/**
+ * 没按数据时间筛选时预览窗的天数：未指定标的 1 天、指定标的 7 天，且至少覆盖 PREVIEW_MIN_BARS 根周期。
+ * 行键 data_time 是周期开始时刻：日线最新一根要到次日才写入，股票分钟线周末停更，只看固定的 1 天会查不到数据。
+ * 周线按 7 天、月线按 31 天算一根；频率为空或解析不了时只用前面的下限。
+ */
+export function previewWindowDays(frequency: string | undefined, scoped: boolean): number {
+  const canonical = parseFrequency(frequency || "");
+  const barMinutes =
+    canonical === "1w" ? 7 * MINUTES_PER_DAY : canonical === "1mo" ? 31 * MINUTES_PER_DAY : frequencyMinutes(canonical || "");
+  return Math.max(scoped ? 7 : 1, Math.ceil((PREVIEW_MIN_BARS * barMinutes) / MINUTES_PER_DAY));
+}
 
 const systemViewLabels: Record<string, string> = {
   subject_id: "数据ID",
@@ -238,10 +258,6 @@ export function klineSubjectIdFromFilters(filters: ViewFilterState[]) {
     return "";
   }
   return (filter.value || "").trim();
-}
-
-export function klineRowsHaveFreq(rows: KlineTableRow[]) {
-  return rows.some(row => isMeaningfulKlineText(row.freq));
 }
 
 export function buildKlineChartRecords(rows: KlineTableRow[], subjectId: string, seriesTag: string): KlineChartRecord[] {

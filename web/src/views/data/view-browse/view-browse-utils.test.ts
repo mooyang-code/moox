@@ -7,6 +7,8 @@ import {
   buildViewFilterFieldOptions,
   defaultSeriesTag,
   exactSeriesTagFromFilters,
+  PREVIEW_MIN_BARS,
+  previewWindowDays,
   rowsToColumnNames,
   timeSeriesRowsToTableRows,
   typedValueText,
@@ -236,5 +238,35 @@ describe("时间值的显示", () => {
     );
     expect(row.version).toBe("2026-11-07T01:30:00Z");
     expect(row.values.close_time).toBe("2026-11-07 01:31:00 UTC");
+  });
+});
+
+describe("previewWindowDays 按频率放宽预览窗", () => {
+  it("1 分钟线保持未指定标的 1 天、指定标的 7 天", () => {
+    expect(previewWindowDays("1m", false)).toBe(1);
+    expect(previewWindowDays("1m", true)).toBe(7);
+  });
+
+  it("5 分钟线放宽到 5 天，能跨过周末与三天小长假", () => {
+    expect(previewWindowDays("5m", false)).toBe(5);
+    expect(previewWindowDays("5m", true)).toBe(7);
+  });
+
+  it("小时线、日线、周线、月线按至少 PREVIEW_MIN_BARS 根放宽，指定与否一样长", () => {
+    expect(PREVIEW_MIN_BARS).toBe(1440);
+    expect(previewWindowDays("1h", false)).toBe(60);
+    expect(previewWindowDays("1d", false)).toBe(1440);
+    expect(previewWindowDays("1d", true)).toBe(1440);
+    expect(previewWindowDays("1w", false)).toBe(1440 * 7);
+    expect(previewWindowDays("1mo", false)).toBe(1440 * 31);
+    // 别名先归一：1D 即日线
+    expect(previewWindowDays("1D", false)).toBe(1440);
+  });
+
+  it("频率为空、秒级或解析不了时只用下限", () => {
+    expect(previewWindowDays(undefined, false)).toBe(1);
+    expect(previewWindowDays("", true)).toBe(7);
+    expect(previewWindowDays("30s", false)).toBe(1);
+    expect(previewWindowDays("7m", false)).toBe(1);
   });
 });
