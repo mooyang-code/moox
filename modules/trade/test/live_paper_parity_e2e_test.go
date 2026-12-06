@@ -226,10 +226,15 @@ func paperSnapshotRecordForTest(snapshot exchange.AccountSnapshot) store.Trading
 			Locked: balance.Locked.String(), Total: balance.Total.String(), Borrowed: balance.Borrowed.String(),
 		})
 	}
-	return store.TradingAccountSnapshot{
-		Balances: balances, Equity: snapshot.Equity.String(),
+	record := store.TradingAccountSnapshot{
+		Balances:       balances,
 		AvailableFunds: snapshot.AvailableFunds.String(), UsedMargin: snapshot.UsedMargin.String(),
 		MaintenanceMargin: snapshot.MaintenanceMargin.String(), UnrealizedPnL: snapshot.UnrealizedPnL.String(),
 		ExchangeUpdatedAt: snapshot.ExchangeUpdatedAt.UnixMilli(),
 	}
+	// 与 store.SnapshotFromExchange 一致：适配器没给权益（模拟盘）时留空，不写成 "0"。
+	if !snapshot.Equity.IsZero() {
+		record.Equity = snapshot.Equity.String()
+	}
+	return record
 }

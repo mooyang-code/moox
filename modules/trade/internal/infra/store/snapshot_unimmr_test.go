@@ -26,3 +26,12 @@ func TestSnapshotKeepsTheExchangeUniMMR(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, string(data), "uni_mmr")
 }
+
+// 适配器给了权益就照写；没给（模拟盘、币安现货）时留空表示尚未同步权益，不写成 "0"。
+func TestSnapshotLeavesEquityEmptyWhenAdapterGivesNone(t *testing.T) {
+	require.Empty(t, SnapshotFromExchange(exchange.AccountSnapshot{}).Equity)
+
+	given := SnapshotFromExchange(exchange.AccountSnapshot{Equity: shared.MustDecimal("1234.5")})
+	require.Equal(t, "1234.5", given.Equity)
+	require.Equal(t, "1234.5", given.ToExchange().Equity.String())
+}
