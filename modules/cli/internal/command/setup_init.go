@@ -208,9 +208,12 @@ func runSetupInit(
 		return setupInitSummary{}, fmt.Errorf("notification: %w", err)
 	}
 	// Timer 采集计划：保证代码包是这次的版本（不是或没有就构建上传）。Collector 的采集计划配置由部署渲染，
-	// 代码包按名称取最新版本，所以这里不需要改任何配置；失败不阻断，记入摘要。
+	// 代码包按名称取最新版本，所以这里不需要改任何配置；构建或上传失败直接报错（与保留更新的代码包一步相同）。
 	scfPlan, err := deps.ensureSCFPlan(ctx, snapshot, sourceRoot)
 	if err != nil {
+		return setupInitSummary{}, err
+	}
+	if err := scfPackageFailure(scfPlan, snapshot.Manifest); err != nil {
 		return setupInitSummary{}, err
 	}
 	login, err := deps.login(ctx, snapshot)
