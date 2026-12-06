@@ -364,3 +364,27 @@ func TestLaneStatusesUnknownWhenEquityQuoteNotCached(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, LaneInPlace, statuses[0].State)
 }
+
+// staleEquityStub 的权益因为缓存里的价已超龄而取不到（返回的不是 ErrQuoteNotCached）。
+type staleEquityStub struct{}
+
+func (staleEquityStub) ResolveLogicalAccountEquity(context.Context, string, string) (shared.Decimal, int64, error) {
+	return shared.Zero(), 0, errors.New("报价过期")
+}
+
+// 只读缓存的查询里取不到权益，不管是缓存缺价还是缓存里的价已超龄，结论都是“未知”。
+func TestLaneStatusesUnknownWhenEquityQuoteStale(t *testing.T) {
+	const equityRatio = `{"order_mode":"MARKET","min_notional_swap":"0","rebalance_threshold_mode":"EQUITY_RATIO","rebalance_threshold_ratio":"0.05"}`
+	f := swapPolicyFixture(t, equityRatio)
+	f.position(t, "account-a", "BTCUSDT", "100")
+	f.target(t, []store.InstrumentQuantity{{InstrumentID: swapID, Quantity: "104"}})
+	target, err := f.store.GetLogicalAccountTarget(context.Background(), "space-1", "logical-1")
+	require.NoError(t, err)
+
+	executor := f.executor()
+	executor.Equity = staleEquityStub{}
+	statuses, err := executor.LaneStatuses(context.Background(), target)
+	require.NoError(t, err)
+	require.Len(t, statuses, 1)
+	require.Equal(t, LaneUnknown, statuses[0].State)
+}
