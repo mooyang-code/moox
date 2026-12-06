@@ -35,6 +35,9 @@ control = ["admin", "eventbus", "storage-primary"]
 // 命令行上只写 表名.键 时，新值从标准输入读（去掉结尾的换行），输出里不出现这个值。
 func TestConfigSetReadsTheValueFromStdin(t *testing.T) {
 	path := configSetFixture(t)
+	t.Cleanup(func() { stdinIsTerminal = isTerminalStdin })
+	stdinIsTerminal = func() bool { return false }
+
 	cmd := newConfigSetCommand()
 	var stdout, stderr bytes.Buffer
 	cmd.SetOut(&stdout)
@@ -82,4 +85,22 @@ func TestConfigSetRefusesAValueOfAnotherType(t *testing.T) {
 	err := cmd.Execute()
 	require.ErrorContains(t, err, "原来是整数")
 	assert.NotContains(t, err.Error(), "四千")
+}
+
+// 不是终端、标准输入又是空的（Agent 的 shell、定时任务）时报错不写回，不把原值悄悄清空。
+func TestConfigSetRefusesEmptyStdin(t *testing.T) {
+	path := configSetFixture(t)
+	t.Cleanup(func() { stdinIsTerminal = isTerminalStdin })
+	stdinIsTerminal = func() bool { return false }
+
+	cmd := newConfigSetCommand()
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetErr(&bytes.Buffer{})
+	cmd.SetIn(strings.NewReader(""))
+	cmd.SetArgs([]string{"hosts.control.label", "--file", path, "--yes"})
+	require.ErrorContains(t, cmd.Execute(), "标准输入是空的")
+
+	after, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Contains(t, string(after), `label = "控制机"`, "原值没有被清空")
 }
