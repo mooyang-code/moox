@@ -199,3 +199,30 @@ func TestRunRejectsWrongParamLength(t *testing.T) {
 		t.Fatal("wrong length should fail")
 	}
 }
+
+// 内存估算与执行用同一个需求区间求法：给出本次的参数取值时，估算的缓冲区峰值与执行时完全一致；只列出现过的取值组合
+// （不逐序列展开）结果相同；不给取值时按声明范围的最坏扩展，只会更大。
+func TestEstimateMemoryUsesParamValues(t *testing.T) {
+	const length = 700
+	panel := purityPanel(t, 6, length, 7)
+	factor := compileFactor(t, "params: {w: {type: int, min: 2, max: 40, default: 10}}\noutput: ts_std(abs(x), w) + ema(abs(x), w)\n")
+	program := buildProgram(t, factorexpr.ProgramInput{Key: "m", FactorID: "f", Factor: factor})
+	slot := factorexpr.ParamSlot("m", "w")
+	windows := []float64{2, 10, 20, 10, 5, 3}
+	result, err := Run(context.Background(), program, panel, Options{Start: 600, End: 699, Params: map[string][]float64{slot: windows}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	exact, err := EstimateMemory(program, map[string][]float64{slot: windows}, len(windows), length, 600, 699)
+	if err != nil || exact.PeakBuffers != result.PeakBufferBytes {
+		t.Fatalf("estimate = %+v, actual peak %d, err = %v", exact, result.PeakBufferBytes, err)
+	}
+	combos, err := EstimateMemory(program, map[string][]float64{slot: {10, 2, 20, 5, 3}}, len(windows), length, 600, 699)
+	if err != nil || combos != exact {
+		t.Fatalf("combos = %+v, exact = %+v, err = %v", combos, exact, err)
+	}
+	worst, err := EstimateMemory(program, nil, len(windows), length, 600, 699)
+	if err != nil || worst.PeakBuffers <= exact.PeakBuffers {
+		t.Fatalf("worst = %+v, exact = %+v, err = %v", worst, exact, err)
+	}
+}

@@ -264,7 +264,7 @@ func pipelineSelection(factors ...recalcMember) Selection {
 func TestChunkNarrowsToMemoryBudget(t *testing.T) {
 	start := time.Date(2026, 10, 4, 0, 10, 0, 0, time.UTC)
 	selection := pipelineSelection(testRecalcFactor("mean", domain.MemberStatusEnabled, 3))
-	full, err := pipeline.EstimateChunkMemory(selection.Members, len(selection.Subjects), 6, len(selection.Columns))
+	full, err := pipeline.EstimateChunkMemory(selection.Members, nil, len(selection.Subjects), 6, len(selection.Columns))
 	require.NoError(t, err)
 	fit, err := pipeline.MaxPeriodsWithin(selection.Members, len(selection.Subjects), len(selection.Columns), 6, full.Total()/2)
 	require.NoError(t, err)
@@ -292,7 +292,7 @@ func TestChunkNarrowsToMemoryBudget(t *testing.T) {
 func TestRunChunkWithNarrowsToMemoryBudget(t *testing.T) {
 	start := time.Date(2026, 10, 4, 0, 10, 0, 0, time.UTC)
 	selection := pipelineSelection(testRecalcFactor("mean", domain.MemberStatusEnabled, 3))
-	full, err := pipeline.EstimateChunkMemory(selection.Members, len(selection.Subjects), 6, len(selection.Columns))
+	full, err := pipeline.EstimateChunkMemory(selection.Members, nil, len(selection.Subjects), 6, len(selection.Columns))
 	require.NoError(t, err)
 	fit, err := pipeline.MaxPeriodsWithin(selection.Members, len(selection.Subjects), len(selection.Columns), 6, full.Total()/2)
 	require.NoError(t, err)

@@ -110,7 +110,7 @@ type EventBusConfig struct {
 type ComputeConfig struct {
 	// Workers 是一次程序执行的并行度，默认 min(4, 核数)。
 	Workers int `yaml:"workers"`
-	// MaxMemory 是一个计算分块（实时周期视为 1 个周期的分块）估算峰值内存的上限，例如 "1GiB"、"512MiB"，默认 4GiB（默认因子 EMA 回看 5 万根，500 多个标的一期约需 1.1GB）。
+	// MaxMemory 是一个计算分块（实时周期视为 1 个周期的分块）估算峰值内存的上限，例如 "1GiB"、"512MiB"，默认 4GiB（固定成员按实际参数算回看，例如 ema(span=20, warmup=50000) 回看 5 万根时 500 多个标的一期约需 1.1GB）。
 	MaxMemory ByteSize `yaml:"max_memory"`
 }
 

@@ -82,9 +82,7 @@ func Run(ctx context.Context, program *factorexpr.Program, panel *Panel, opts Op
 	if err != nil {
 		return nil, err
 	}
-	need, err := program.NeedWith(opts.Start, opts.End, func(node *factorexpr.ProgramNode) (int, int) {
-		return actualExtent(node, params, len(panel.series))
-	})
+	need, err := needFor(program, opts.Start, opts.End, params)
 	if err != nil {
 		return nil, err
 	}
@@ -125,27 +123,36 @@ func Run(ctx context.Context, program *factorexpr.Program, panel *Panel, opts Op
 	return run.result(opts.Start, opts.End), nil
 }
 
-// actualExtent 返回节点在本次参数取值下的实际扩展：各序列中最大的 back 与最小的 shift。没有参数槽的节点就是编译期的值。
-func actualExtent(node *factorexpr.ProgramNode, params map[string][]float64, seriesCount int) (int, int) {
+// needFor 返回各节点在给定参数取值下的需求区间。执行与内存估算（EstimateMemory）共用，两者口径相同。
+func needFor(program *factorexpr.Program, start, end int, params map[string][]float64) ([]factorexpr.Interval, error) {
+	return program.NeedWith(start, end, func(node *factorexpr.ProgramNode) (int, int) { return actualExtent(node, params) })
+}
+
+// actualExtent 返回节点在给定参数取值下的实际扩展：各取值中最大的 back 与最小的 shift。没有参数槽的节点就是编译期的值。
+// 取值向量的每一项是一组取值（执行时每条序列一项）；整数参数槽没有给出取值时按编译期的最坏扩展
+// （执行时 bindParams 已给全部参数槽赋值，只有内存估算会遇到还不知道参数的可变成员）。
+func actualExtent(node *factorexpr.ProgramNode, params map[string][]float64) (int, int) {
 	if !node.HasParamSlots() || node.Function == nil {
 		return node.Back, node.Shift
 	}
-	if seriesCount == 0 {
-		return node.Back, node.Shift
+	count, uniform := math.MaxInt, true
+	for _, slot := range node.IntParams {
+		if slot == "" {
+			continue
+		}
+		vector := params[slot]
+		if len(vector) == 0 {
+			return node.Back, node.Shift
+		}
+		count, uniform = min(count, len(vector)), uniform && uniformVector(vector)
+	}
+	if uniform {
+		// 各项取值相同（默认值、统一值），或者没有整数参数槽：算一次即可。
+		count = 1
 	}
 	back, shift := 0, math.MaxInt
 	ints := make([]int, len(node.Ints))
-	uniform := true
-	for _, slot := range node.IntParams {
-		if slot != "" && !uniformVector(params[slot]) {
-			uniform = false
-		}
-	}
-	if uniform {
-		// 各序列取值相同（默认值、统一值）：算一次即可。
-		seriesCount = 1
-	}
-	for s := 0; s < seriesCount; s++ {
+	for s := 0; s < count; s++ {
 		for i, value := range node.Ints {
 			if slot := node.IntParams[i]; slot != "" {
 				value = int(params[slot][s])

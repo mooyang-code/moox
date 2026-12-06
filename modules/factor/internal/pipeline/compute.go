@@ -150,9 +150,9 @@ func memberState(member domain.MemberDef, status string, failed []string) storag
 	}
 }
 
-// snapshotOf 返回成员本次计算用的参数快照。
-func snapshotOf(plan Plan, member domain.MemberDef) domain.ParamSnapshot {
-	if snapshot, ok := plan.Params[member.Key]; ok && snapshot != nil {
+// snapshotOf 返回成员本次计算用的参数快照：本次快照（Plan.Params）里有就用它，否则用成员自己的参数。
+func snapshotOf(params map[string]domain.ParamSnapshot, member domain.MemberDef) domain.ParamSnapshot {
+	if snapshot, ok := params[member.Key]; ok && snapshot != nil {
 		return snapshot
 	}
 	return domain.MemberSnapshot(member)
@@ -201,22 +201,19 @@ func (r *Runner) run(ctx context.Context, plan Plan, members []domain.MemberDef,
 	// 面板的标的：只有 current 成员时就是本期可用的标的；有 observed 成员时还要放进本期不可用、但本地有历史的标的
 	// （计划里的全部标的，加上历史截面的标的），observed 成员的历史截面按它们组成。
 	panelSubjects := subjects
-	observed := false
-	for _, member := range members {
-		observed = observed || member.Factor.ObservedHistory()
-	}
+	observed := observedMembers(members)
 	if observed {
 		panelSubjects = uniqueSorted(append(append(append([]string(nil), subjects...), plan.Available...), plan.HistorySubjects...))
 	}
 	series := countSeries(panelSubjects, view)
 	if r.cfg.MaxMemory > 0 {
 		// 读取后按实际的序列数（标的 × series_tag）复核：读取前的预检只能按标的数估计。
-		if err := withinBudget(members, series, planPeriods(r.clock, plan), len(plan.CarryColumns), r.cfg.MaxMemory); err != nil {
+		if err := CheckChunkMemory(members, plan.Params, series, planPeriods(r.clock, plan), len(plan.CarryColumns), r.cfg.MaxMemory); err != nil {
 			return nil, computeGrid{}, err
 		}
 	}
 	if r.cfg.MemoryAdmission != nil {
-		estimate, err := EstimateChunkMemory(members, series, planPeriods(r.clock, plan), len(plan.CarryColumns))
+		estimate, err := EstimateChunkMemory(members, plan.Params, series, planPeriods(r.clock, plan), len(plan.CarryColumns))
 		if err != nil {
 			return nil, computeGrid{}, err
 		}
@@ -231,20 +228,7 @@ func (r *Runner) run(ctx context.Context, plan Plan, members []domain.MemberDef,
 		}
 		defer release()
 	}
-	inputs := make([]factorexpr.ProgramInput, 0, len(members))
-	for _, member := range members {
-		input := factorexpr.ProgramInput{Key: member.ProgramKey(plan.Set.TaskID), FactorID: member.Factor.FactorID,
-			Factor: member.Factor.Compiled()}
-		if observed {
-			// 两种口径的截面节点按不同的标的范围区分，不会被去重成同一个节点。
-			input.Universe = universeCurrent
-			if member.Factor.ObservedHistory() {
-				input.Universe = universeObserved
-			}
-		}
-		inputs = append(inputs, input)
-	}
-	program, err := factorexpr.NewProgram(inputs)
+	program, err := newProgram(members, plan.Set.TaskID)
 	if err != nil {
 		return nil, computeGrid{}, err
 	}
@@ -260,8 +244,9 @@ func (r *Runner) run(ctx context.Context, plan Plan, members []domain.MemberDef,
 	if plan.Mode == ModeRecalc {
 		first = plan.TargetStart.UTC()
 	}
-	// 网格按本次要备的回看建，不按程序合并的最坏回看：执行器按实际参数确定每个节点的需求区间（固定成员按自己的参数）。
-	window, err := r.clock.Window(first, plan.Set.Freq, planLookback(plan.Members, plan.Params))
+	// 网格按参与程序的成员要备的回看建（固定成员按自己的参数），不按程序合并的最坏回看：执行器按实际参数确定每个节点的
+	// 需求区间。内存估算用同一个 planLookback 定网格长度。
+	window, err := r.clock.Window(first, plan.Set.Freq, planLookback(members, plan.Params))
 	if err != nil {
 		return nil, computeGrid{}, err
 	}
@@ -286,7 +271,7 @@ func (r *Runner) run(ctx context.Context, plan Plan, members []domain.MemberDef,
 	params := make(map[string][]float64, len(program.Params))
 	keys := panel.Series()
 	for _, member := range members {
-		snapshot := snapshotOf(plan, member)
+		snapshot := snapshotOf(plan.Params, member)
 		for _, name := range member.ParamNames() {
 			vector := make([]float64, len(keys))
 			for i, key := range keys {
@@ -308,6 +293,34 @@ const (
 	universeCurrent  = "current"
 	universeObserved = "observed"
 )
+
+// newProgram 把成员编成一个程序，成员在程序里的身份是 ProgramKey(taskID)（参数槽与告警按它区分）。有 observed 成员时
+// 两种口径的截面节点按不同的标的范围区分，不会被去重成同一个节点。执行与内存估算共用，节点结构相同。
+func newProgram(members []domain.MemberDef, taskID string) (*factorexpr.Program, error) {
+	observed := observedMembers(members)
+	inputs := make([]factorexpr.ProgramInput, 0, len(members))
+	for _, member := range members {
+		input := factorexpr.ProgramInput{Key: member.ProgramKey(taskID), FactorID: member.Factor.FactorID, Factor: member.Factor.Compiled()}
+		if observed {
+			input.Universe = universeCurrent
+			if member.Factor.ObservedHistory() {
+				input.Universe = universeObserved
+			}
+		}
+		inputs = append(inputs, input)
+	}
+	return factorexpr.NewProgram(inputs)
+}
+
+// observedMembers 报告成员里有没有写了 cross_section_history: observed 的。
+func observedMembers(members []domain.MemberDef) bool {
+	for _, member := range members {
+		if member.Factor.ObservedHistory() {
+			return true
+		}
+	}
+	return false
+}
 
 // availableMask 是面板序列里属于本期可用标的的掩码。
 func availableMask(panel *exec.Panel, subjects []string) []bool {
@@ -351,7 +364,7 @@ func (r *Runner) precheckMemory(plan Plan) error {
 	series := len(plan.Available)
 	// observed 成员的面板还要放进历史截面的标的（每个按一条序列估计）。
 	series += len(plan.HistorySubjects)
-	return withinBudget(plan.Members, series, planPeriods(r.clock, plan), len(plan.CarryColumns), r.cfg.MaxMemory)
+	return CheckChunkMemory(plan.Members, plan.Params, series, planPeriods(r.clock, plan), len(plan.CarryColumns), r.cfg.MaxMemory)
 }
 
 // failAll 返回本期全部成员对全部预期标的计算失败的结果（内存预检不通过时使用，没有读取）。
