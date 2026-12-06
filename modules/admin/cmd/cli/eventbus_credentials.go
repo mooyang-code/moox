@@ -3,8 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -14,14 +12,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/google/uuid"
-	"github.com/mooyang-code/moox/modules/admin/internal/service/secret/dao"
-	"github.com/mooyang-code/moox/modules/admin/internal/service/secret/model"
 	"github.com/mooyang-code/moox/modules/admin/internal/service/sysdeploy"
 	"github.com/mooyang-code/moox/packages/servicecatalog/hostbundle"
 	"github.com/mooyang-code/moox/packages/sqlitedb"
 	"gorm.io/gorm"
-	trpc "trpc.group/trpc-go/trpc-go"
 )
 
 // eventBusCAFile 是角色文件里写的根证书位置：角色文件在 secrets/eventbus/ 下，MooX CA 根证书在上一级的 secrets/ 下。
@@ -66,14 +60,13 @@ func runEventBusCredentialsCommand(args []string, stdout, stderr io.Writer) erro
 		return err
 	}
 	defer closeAdminCLIDB(db)
-	secretDAO := dao.NewSecretDAO(db, encryptionKey)
 	switch sub {
 	case "export-clients":
 		return exportEventBusClients(context.Background(), db, encryptionKey, nodeID, outputDir, roles, server, stdout)
 	case "ensure":
 		var metadata bytes.Buffer
 		if err := db.Transaction(func(tx *gorm.DB) error {
-			return ensureEventBus(dao.NewSecretDAO(tx, encryptionKey), &metadata)
+			return ensureEventBus(tx, encryptionKey, &metadata)
 		}); err != nil {
 			return err
 		}
@@ -87,9 +80,9 @@ func runEventBusCredentialsCommand(args []string, stdout, stderr io.Writer) erro
 		if err != nil {
 			return err
 		}
-		return exportEventBus(secretDAO, outputDir, natsURL, stdout)
+		return exportEventBus(db, encryptionKey, outputDir, natsURL, stdout)
 	case "rotate":
-		return rotateEventBus(secretDAO, credential, confirm, stdout)
+		return rotateEventBus(db, encryptionKey, credential, confirm, stdout)
 	default:
 		return fmt.Errorf("unknown eventbus-credentials subcommand %q", sub)
 	}
@@ -143,60 +136,49 @@ func loadCLIKey(keyFile string) (string, error) {
 	return key, nil
 }
 
-// ensureEventBus 给缺少的角色生成令牌，已有的原样保留。EventBus 没有自己的证书：服务端用所在主机的主机证书。
-func ensureEventBus(d *dao.SecretDAO, out io.Writer) error {
-	ctx := trpc.BackgroundContext()
+// ensureEventBus 给缺少令牌的角色生成令牌，已有的原样保留；调用方把它放在一个事务里。
+// EventBus 没有自己的证书：服务端用所在主机的主机证书。
+func ensureEventBus(tx *gorm.DB, encryptionKey string, out io.Writer) error {
+	existing, err := loadEventBusTokens(tx, encryptionKey)
+	if err != nil {
+		return err
+	}
 	for _, role := range eventBusRoles {
-		if _, err := ensureToken(ctx, d, eventBusKeys[role], role); err != nil {
+		key := eventBusKeys[role]
+		if _, ok := existing[key]; ok {
+			continue
+		}
+		if _, err := issueEventBusToken(tx, encryptionKey, key); err != nil {
 			return err
 		}
 	}
 	return writeJSON(out, map[string]any{"status": "ok", "roles": eventBusRoles})
 }
-func ensureToken(ctx context.Context, d *dao.SecretDAO, key, role string) (string, error) {
-	records, err := listEventbus(d, ctx)
-	if err != nil {
-		return "", err
+
+// roleTokens 按账号取出全部角色的令牌；缺任何一个都报错，要先 ensure。
+func roleTokens(stored map[string]string) (map[string]string, error) {
+	tokens := make(map[string]string, len(eventBusRoles))
+	for _, role := range eventBusRoles {
+		token, ok := stored[eventBusKeys[role]]
+		if !ok {
+			return nil, fmt.Errorf("EventBus 角色 %s 还没有令牌，请先执行 ensure", role)
+		}
+		tokens[role] = token
 	}
-	if existing, ok := records[key]; ok {
-		return existing.SecretValue, nil
-	}
-	raw := make([]byte, 32)
-	if _, err := rand.Read(raw); err != nil {
-		return "", err
-	}
-	value := base64.RawURLEncoding.EncodeToString(raw)
-	err = d.Create(ctx, &model.Secret{SecretID: uuid.New().String(), Name: "EventBus " + role, Description: "permanent EventBus role token", Category: "eventbus", Provider: "moox_eventbus", SecretType: "token", KeyID: key, SecretValue: value, ExtraConfig: `{}`})
-	return value, err
-}
-func listEventbus(d *dao.SecretDAO, ctx context.Context) (map[string]model.Secret, error) {
-	rows, _, err := d.List(ctx, 0, 100, &dao.SecretFilters{Category: "eventbus", Provider: "moox_eventbus", Status: "active"})
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[string]model.Secret, len(rows))
-	for _, row := range rows {
-		out[row.KeyID] = row
-	}
-	return out, nil
+	return tokens, nil
 }
 
-func exportEventBus(d *dao.SecretDAO, dir, natsURL string, out io.Writer) error {
-	ctx := trpc.BackgroundContext()
-	rows, err := listEventbus(d, ctx)
+func exportEventBus(db *gorm.DB, encryptionKey, dir, natsURL string, out io.Writer) error {
+	stored, err := loadEventBusTokens(db, encryptionKey)
+	if err != nil {
+		return err
+	}
+	tokens, err := roleTokens(stored)
 	if err != nil {
 		return err
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
-	}
-	tokens := map[string]string{}
-	for _, role := range eventBusRoles {
-		row, ok := rows[eventBusKeys[role]]
-		if !ok {
-			return fmt.Errorf("missing EventBus role %s; run ensure first", role)
-		}
-		tokens[role] = row.SecretValue
 	}
 	users := usersYAML(tokens)
 	if err := atomicSecretFile(filepath.Join(dir, "users.yaml"), []byte(users)); err != nil {
@@ -240,28 +222,27 @@ func atomicSecretFile(path string, data []byte) error {
 }
 func writeJSON(w io.Writer, value any) error { return json.NewEncoder(w).Encode(value) }
 
-func rotateEventBus(d *dao.SecretDAO, credential string, confirm bool, out io.Writer) error {
+// rotateEventBus 给一个已有令牌的角色换一枚新令牌，旧令牌立即作废。
+func rotateEventBus(db *gorm.DB, encryptionKey, credential string, confirm bool, out io.Writer) error {
 	if !confirm {
-		return errors.New("rotation requires --confirm; old token is invalidated immediately")
+		return errors.New("轮换需要加 --confirm：旧令牌会立即作废")
 	}
 	key, ok := eventBusKeys[credential]
 	if !ok {
-		return fmt.Errorf("unsupported credential %q", credential)
+		return fmt.Errorf("不认识的 EventBus 账号 %q", credential)
 	}
-	rows, err := listEventbus(d, trpc.BackgroundContext())
+	err := db.Transaction(func(tx *gorm.DB) error {
+		stored, err := loadEventBusTokens(tx, encryptionKey)
+		if err != nil {
+			return err
+		}
+		if _, ok := stored[key]; !ok {
+			return fmt.Errorf("EventBus 账号 %q 还没有令牌，请先执行 ensure", credential)
+		}
+		_, err = issueEventBusToken(tx, encryptionKey, key)
+		return err
+	})
 	if err != nil {
-		return err
-	}
-	row, ok := rows[key]
-	if !ok {
-		return fmt.Errorf("credential %q is not provisioned", credential)
-	}
-	raw := make([]byte, 32)
-	if _, err := rand.Read(raw); err != nil {
-		return err
-	}
-	row.SecretValue = base64.RawURLEncoding.EncodeToString(raw)
-	if err := d.Update(trpc.BackgroundContext(), &row); err != nil {
 		return err
 	}
 	return writeJSON(out, map[string]any{"status": "ok", "rotated": credential, "warning": "redeploy affected clients now; old token is invalid"})

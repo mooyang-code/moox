@@ -21,14 +21,10 @@ import (
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
-// 合法的秘钥分类
+// 合法的秘钥分类：只有用户录入的密钥。主机 SSH 凭据在 t_hosts，EventBus 角色令牌在 t_eventbus_tokens，都不经过本服务。
 var validCategories = map[string]bool{
-	"ssh":      true,
 	"exchange": true,
-	"database": true,
 	"cloud":    true,
-	"jwt":      true,
-	"eventbus": true,
 	"other":    true,
 }
 
@@ -269,9 +265,6 @@ func (s *Service) EnsureInitialSecret(ctx context.Context, req *pb.EnsureInitial
 	}
 	if secretRecord.Status != "" && secretRecord.Status != "active" && secretRecord.Status != "inactive" {
 		return &pb.EnsureInitialSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "状态值无效，仅支持 active/inactive")}, nil
-	}
-	if secretRecord.EnvironmentBound() {
-		return &pb.EnsureInitialSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "不允许通过初始密钥接口写入系统或本环境秘钥")}, nil
 	}
 	if secretRecord.SecretType == "" {
 		secretRecord.SecretType = "api_key"

@@ -9,8 +9,6 @@ import (
 	"strconv"
 	"strings"
 
-	secretdao "github.com/mooyang-code/moox/modules/admin/internal/service/secret/dao"
-	secretmodel "github.com/mooyang-code/moox/modules/admin/internal/service/secret/model"
 	"github.com/mooyang-code/moox/modules/admin/internal/service/ssh/model"
 	"gorm.io/gorm"
 )
@@ -18,7 +16,7 @@ import (
 var (
 	// ErrHostNotFound 主机没有登记。
 	ErrHostNotFound = errors.New("主机未登记")
-	// ErrSSHUnavailable 主机没有登记控制台可用的 SSH 信息（只能出站的主机，或没有配置密码、私钥）。
+	// ErrSSHUnavailable 主机没有登记控制台可用的 SSH 信息（只能出站的主机，或没有配置 SSH）。
 	ErrSSHUnavailable = errors.New("该主机没有登记控制台 SSH 信息，请通过 moox skill 配置后再同步")
 )
 
@@ -28,12 +26,13 @@ type hostRow struct {
 	Reachability   string `gorm:"column:c_reachability"`
 	SSHPort        int    `gorm:"column:c_ssh_port"`
 	SSHUser        string `gorm:"column:c_ssh_user"`
+	SSHCredential  string `gorm:"column:c_ssh_credential"`
 	SSHFingerprint string `gorm:"column:c_ssh_fingerprint"`
 }
 
 func (hostRow) TableName() string { return "t_hosts" }
 
-// HostDAO 读取 t_hosts 里的 SSH 列与 t_secrets 里的凭据。
+// HostDAO 读取 t_hosts 里的 SSH 列（端口、用户、加密的凭据与指纹）。
 type HostDAO struct {
 	db            *gorm.DB
 	encryptionKey string
@@ -52,20 +51,11 @@ func (d *HostDAO) Target(ctx context.Context, hostID string) (model.Target, erro
 		}
 		return model.Target{}, err
 	}
+	// 表约束保证端口不为 0 时一定有凭据。
 	if row.SSHPort == 0 || row.Reachability == "outbound" {
 		return model.Target{}, ErrSSHUnavailable
 	}
-	if d.encryptionKey == "" {
-		return model.Target{}, secretdao.ErrMissingEncryptionKey
-	}
-	secret, err := secretdao.GetSystemSecret(d.db.WithContext(ctx), d.encryptionKey, secretmodel.SSHHostSecretID(hostID))
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return model.Target{}, ErrSSHUnavailable
-	}
-	if err != nil {
-		return model.Target{}, fmt.Errorf("读取主机 SSH 凭据: %w", err)
-	}
-	credential, err := secretmodel.DecodeSSHCredential(secret.SecretValue)
+	credential, err := model.OpenCredential(row.SSHCredential, d.encryptionKey)
 	if err != nil {
 		return model.Target{}, err
 	}

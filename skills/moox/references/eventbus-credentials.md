@@ -1,7 +1,7 @@
 # EventBus 证书与口令同步
 
 每个 NATS role token 是**一份权威材料、多台机器上的多份副本**。云函数不连 EventBus，没有它的副本。
-权威材料由 Admin 保存；每次 `setup deploy` 从 Admin 导出这台主机上各组件需要的角色，写到 `<部署根>/secrets/eventbus/`。
+权威材料由 Admin 保存在 `t_eventbus_tokens` 表里（一个角色一行，主密钥加密；管理台的密钥页和密钥接口看不到，也不进 `moox.backup`）；每次 `setup deploy` 从 Admin 导出这台主机上各组件需要的角色，写到 `<部署根>/secrets/eventbus/`。
 **单角色 token 轮换必须同步 broker 与所有使用该角色的客户端（包括同机使用 `tls://127.0.0.1:4222` 的服务），每一个都拿到自己的 role 文件并成功重连才算完成。**
 
 EventBus 没有自己的证书和 CA：服务端证书就是它所在主机的主机证书（`<部署根>/secrets/host.crt`、`host.tls.key`，和主机网关用的是同一张），

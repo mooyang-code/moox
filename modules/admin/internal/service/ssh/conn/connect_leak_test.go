@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	secretmodel "github.com/mooyang-code/moox/modules/admin/internal/service/secret/model"
 	"github.com/mooyang-code/moox/modules/admin/internal/service/ssh/model"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/ssh"
@@ -45,7 +44,7 @@ func TestConnectClosesSSHConnectionWhenSessionIsRejected(t *testing.T) {
 	}()
 	address := listener.Addr().(*net.TCPAddr)
 	conn := &SSHConn{
-		Target:   model.Target{HostID: "storage", Address: "127.0.0.1", Port: address.Port, User: "u", Credential: secretmodel.SSHCredential{Password: "p"}},
+		Target:   model.Target{HostID: "storage", Address: "127.0.0.1", Port: address.Port, User: "u", Credential: model.Credential{Password: "p"}},
 		HostKeys: &memoryPins{pins: map[string]string{}},
 	}
 	require.Error(t, conn.Connect("127.0.0.1"))

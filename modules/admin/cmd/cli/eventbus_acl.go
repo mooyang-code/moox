@@ -8,7 +8,7 @@ import (
 	"github.com/mooyang-code/moox/packages/events"
 )
 
-// EventBus 的账号、令牌在秘钥表里的 key_id、凭据文件名与权限都从 events.Roles 推出，这里不再另记一份。
+// EventBus 的账号、令牌在 t_eventbus_tokens 里的键、凭据文件名与权限都从 events.Roles 推出，这里不再另记一份。
 
 // eventBusRoles 是全部账号的 NATS 用户名，顺序与 events.Roles 一致。
 var eventBusRoles = func() []string {
@@ -19,7 +19,7 @@ var eventBusRoles = func() []string {
 	return out
 }()
 
-// eventBusKeys 是账号 → 令牌在秘钥表里的 key_id。
+// eventBusKeys 是账号 → 令牌在 t_eventbus_tokens 里的键（c_role_key）。
 var eventBusKeys = func() map[string]string {
 	out := make(map[string]string, len(events.Roles))
 	for _, role := range events.Roles {

@@ -53,11 +53,18 @@ func TestEventBusCredentialsEnsureIsIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 	var count int64
-	if err := db.Table("t_secrets").Where("c_category = ? AND c_provider = ?", "eventbus", "moox_eventbus").Count(&count).Error; err != nil {
+	if err := db.Table("t_eventbus_tokens").Count(&count).Error; err != nil {
 		t.Fatal(err)
 	}
 	if count != int64(len(eventBusRoles)) {
-		t.Fatalf("eventbus records=%d, want %d（只有角色令牌，没有证书）", count, len(eventBusRoles))
+		t.Fatalf("eventbus tokens=%d, want %d（只有角色令牌，没有证书）", count, len(eventBusRoles))
+	}
+	// 令牌不进用户秘钥表，管理台的秘钥接口看不到它们。
+	if err := db.Table("t_secrets").Count(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("t_secrets rows=%d, want 0", count)
 	}
 }
 
@@ -255,6 +262,13 @@ func TestEventBusCredentialsExportAndRotate(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "--confirm")
 
+	db, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{})
+	require.NoError(t, err)
+	encryptionKey, err := loadCLIKey(keyPath)
+	require.NoError(t, err)
+	before, err := loadEventBusTokens(db, encryptionKey)
+	require.NoError(t, err)
+
 	rotateArgs = append(rotateArgs, "--confirm")
 	out.Reset()
 	require.NoError(t, runEventBusCredentialsCommand(rotateArgs, &out, &bytes.Buffer{}))
@@ -262,12 +276,21 @@ func TestEventBusCredentialsExportAndRotate(t *testing.T) {
 	out.Reset()
 	require.NoError(t, runEventBusCredentialsCommand(storageRotateArgs, &out, &bytes.Buffer{}))
 	assert.Contains(t, out.String(), `"rotated":"storage-eventbus"`)
+	unknownArgs := []string{"eventbus-credentials", "rotate", "--db-path", dbPath, "--encryption-key-file", keyPath, "--credential", "nobody", "--confirm"}
+	require.Error(t, runEventBusCredentialsCommand(unknownArgs, &bytes.Buffer{}, &bytes.Buffer{}))
 
-	db, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{})
+	// 只换了指定的两个角色，其余令牌原样保留，行数不变。
+	after, err := loadEventBusTokens(db, encryptionKey)
 	require.NoError(t, err)
-	var count int64
-	require.NoError(t, db.Table("t_secrets").Where("c_category = ? AND c_provider = ?", "eventbus", "moox_eventbus").Count(&count).Error)
-	assert.EqualValues(t, len(eventBusRoles), count)
+	require.Len(t, after, len(eventBusRoles))
+	for _, role := range eventBusRoles {
+		key := eventBusKeys[role]
+		if role == "metrics-publisher" || role == "storage-eventbus" {
+			assert.NotEqual(t, before[key], after[key], role)
+		} else {
+			assert.Equal(t, before[key], after[key], role)
+		}
+	}
 }
 
 func seedEventBusDeployment(t *testing.T, dbPath string) {

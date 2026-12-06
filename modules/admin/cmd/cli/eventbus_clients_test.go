@@ -28,7 +28,8 @@ func TestEventBusClientExportContainsOnlyRequestedRolesAndDoesNotRotate(t *testi
 	require.NoError(t, err)
 	defer closeAdminCLIDB(db)
 	var before []map[string]any
-	require.NoError(t, db.Table("t_secrets").Order("c_id").Find(&before).Error)
+	require.NoError(t, db.Table("t_eventbus_tokens").Order("c_role_key").Find(&before).Error)
+	require.Len(t, before, len(eventBusRoles))
 	clientDir := filepath.Join(directory, "clients")
 	args := append([]string{"eventbus-credentials", "export-clients"}, base...)
 	args = append(args, "--roles", "metrics-publisher,trade-eventbus", "--output-dir", clientDir)
@@ -53,7 +54,7 @@ func TestEventBusClientExportContainsOnlyRequestedRolesAndDoesNotRotate(t *testi
 		require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 	}
 	var after []map[string]any
-	require.NoError(t, db.Table("t_secrets").Order("c_id").Find(&after).Error)
+	require.NoError(t, db.Table("t_eventbus_tokens").Order("c_role_key").Find(&after).Error)
 	require.Equal(t, before, after)
 	require.Error(t, runEventBusCredentialsCommand(args, &bytes.Buffer{}, &bytes.Buffer{}))
 	for _, roles := range []string{"server", "ca-private", "trade-eventbus,trade-eventbus", ""} {
