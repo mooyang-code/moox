@@ -344,7 +344,7 @@ heartbeatDone:
 	return result, inProgressErr, actionErr
 }
 
-// deliveryContext 给一条消息的处理建上下文（tracecontext.Start）：追踪号用消息头里的号，没有或不合格就生成，
+// deliveryContext 给一条消息的处理建上下文（tracecontext.Start）：链路号用消息头里的号，没有或不合格就生成，
 // 日志另带 event_id（消息 ID 就是事件 ID）。处理函数、确认动作与 ActionReporter 用的是同一个上下文，日志里是同一个号。
 func deliveryContext(ctx context.Context, delivery *Delivery) context.Context {
 	if delivery == nil {

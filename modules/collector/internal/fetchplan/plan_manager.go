@@ -377,7 +377,7 @@ func (m *PlanManager) Run(ctx context.Context) {
 	}
 }
 
-// sync 是一轮：求运行中的空间并启停各空间的对账协程。这一轮的调用与日志用本轮的追踪号，
+// sync 是一轮：求运行中的空间并启停各空间的对账协程。这一轮的调用与日志用本轮的链路号，
 // 对账协程仍从长期上下文派生（它们每一轮各设一个号）。
 func (m *PlanManager) sync(ctx context.Context) {
 	roundCtx := tracecontext.Start(ctx, "")

@@ -13,7 +13,7 @@ import (
 const ContentType = "application/vnd.moox.event+protobuf"
 
 // RawPublisher 是事件发布用的传输层：PublishRaw(ctx, subject, messageID, traceID, payload, contentType)，
-// traceID 是信封里的追踪号，写进消息头 X-Trace-Id。
+// traceID 是信封里的链路号，写进消息头 X-Trace-Id。
 type RawPublisher interface {
 	PublishRaw(ctx context.Context, subject, messageID, traceID string, payload []byte, contentType string) (*jetstream.PublishAck, error)
 }

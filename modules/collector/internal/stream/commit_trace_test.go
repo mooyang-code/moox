@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// traceCommitter 记下每次提交的批次与上下文里的追踪号；fail 里的批次先失败对应的次数。
+// traceCommitter 记下每次提交的批次与上下文里的链路号；fail 里的批次先失败对应的次数。
 type traceCommitter struct {
 	mu      sync.Mutex
 	fail    map[string]int

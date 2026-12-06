@@ -52,7 +52,7 @@ type PlanMarket struct {
 // 指标、连接状态、云函数名都用它区分同一空间里品种相同的不同数据源。
 func (m PlanMarket) Key() string { return MarketKey(m.Provider, m.MarketType) }
 
-// MarketKey 拼行情市场键。不用 /：它会进追踪号、写入来源与云函数名。数据源与品种都是不含 - 的小写标识。
+// MarketKey 拼行情市场键。不用 /：它会进链路号、写入来源与云函数名。数据源与品种都是不含 - 的小写标识。
 func MarketKey(provider, marketType string) string {
 	return strings.ToLower(strings.TrimSpace(provider)) + "-" + strings.ToLower(strings.TrimSpace(marketType))
 }

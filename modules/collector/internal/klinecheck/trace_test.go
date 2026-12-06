@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// traceInvoker 记下调用补采函数时上下文里的追踪号。
+// traceInvoker 记下调用补采函数时上下文里的链路号。
 type traceInvoker struct {
 	next   Invoker
 	traces []string
@@ -23,7 +23,7 @@ func (i *traceInvoker) Invoke(ctx context.Context, spaceID, functionName string,
 	return i.next.Invoke(ctx, spaceID, functionName, event)
 }
 
-// 每一块用块 ID 作追踪号：盖过这一轮的号，日志、对补采函数的调用与发给函数的 request_id 都是块 ID。
+// 每一块用块 ID 作链路号：盖过这一轮的号，日志、对补采函数的调用与发给函数的 request_id 都是块 ID。
 func TestRunChunkUsesChunkIDAsTraceID(t *testing.T) {
 	logs := tracetest.Observe(t)
 	b, healing, _, base := newBackfillFixture(t)

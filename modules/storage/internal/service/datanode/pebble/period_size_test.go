@@ -18,7 +18,7 @@ func seriesExpectationForTest(period time.Time, series []DatasetPeriodSeries) Da
 	return DatasetPeriodExpectation{SpaceID: "crypto", DatasetID: "bars", Frequency: "1m", PeriodTime: period.Unix(), SeriesHash: "series-hash", ExpectedCount: uint32(len(series)), SeriesSnapshot: series}
 }
 
-// 周期完成事件的体积预检按每个标的都失败估算（全集与失败名单各一份），追踪号按最长 256 字节估算：事件上限能容纳时通过，放不下时拒绝。
+// 周期完成事件的体积预检按每个标的都失败估算（全集与失败名单各一份），链路号按最长 256 字节估算：事件上限能容纳时通过，放不下时拒绝。
 func TestPeriodUniverseSizeChecksWorstCase(t *testing.T) {
 	series := make([]DatasetPeriodSeries, 0, 400)
 	for i := 0; i < 200; i++ {
@@ -41,7 +41,7 @@ func TestPeriodUniverseSizeChecksWorstCase(t *testing.T) {
 	})
 	require.NoError(t, err)
 	store.maxEventBytes = len(untraced)
-	require.Error(t, store.validatePeriodUniverseSize(exp), "不带追踪号刚好放得下的上限，加上最长的追踪号就放不下")
+	require.Error(t, store.validatePeriodUniverseSize(exp), "不带链路号刚好放得下的上限，加上最长的链路号就放不下")
 	store.maxEventBytes = len(untraced) + tracecontext.MaxLength + 8
 	require.NoError(t, store.validatePeriodUniverseSize(exp))
 }

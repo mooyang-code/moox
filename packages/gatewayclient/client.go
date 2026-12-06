@@ -446,7 +446,7 @@ func (c *Client) Forward(ctx context.Context, service, method string, serializat
 		metadata := CallMetadataFromContext(ctx)
 		traceID := metadata.TraceID
 		if traceID == "" {
-			// 没显式填追踪号时用上下文里这次请求、这一轮的号（过滤器 tracectx 或 tracecontext.Start 放进去的）。
+			// 没显式填链路号时用上下文里这次请求、这一轮的号（过滤器 tracectx 或 tracecontext.Start 放进去的）。
 			traceID = tracecontext.FromContext(ctx)
 		}
 		for name, value := range map[string]string{

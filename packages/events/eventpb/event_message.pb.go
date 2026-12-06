@@ -36,7 +36,7 @@ type EventMessage struct {
 	// occurred_at 是事件发生的时刻（Unix 毫秒，必须为正）。
 	OccurredAt int64  `protobuf:"varint,6,opt,name=occurred_at,json=occurredAt,proto3" json:"occurred_at,omitempty"`
 	Payload    []byte `protobuf:"bytes,7,opt,name=payload,proto3" json:"payload,omitempty"`
-	// trace_id 是发布这条事件的那次请求、那一轮的追踪号（日志中心设计 5.7），可以为空；
+	// trace_id 是发布这条事件的那次请求、那一轮的链路号（日志中心设计 5.7），可以为空；
 	// 发布时同时写进 NATS 消息头 X-Trace-Id，消费方按它给这条消息的处理建上下文。
 	TraceId string `protobuf:"bytes,8,opt,name=trace_id,json=traceId,proto3" json:"trace_id,omitempty"`
 }

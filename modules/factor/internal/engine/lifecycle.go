@@ -320,7 +320,7 @@ func (r *Runtime) recheckTask(taskID string) {
 	r.checks.put(taskID, r.checkTask(ctx, taskID))
 }
 
-// runTaskChecks 启动时检查一次，之后每隔 interval 重查；每次检查是一轮，各有一个追踪号。
+// runTaskChecks 启动时检查一次，之后每隔 interval 重查；每次检查是一轮，各有一个链路号。
 func (r *Runtime) runTaskChecks(ctx context.Context, interval time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()

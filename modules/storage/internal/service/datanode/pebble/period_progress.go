@@ -157,7 +157,7 @@ func (s *Store) validatePeriodUniverseSize(exp DatasetPeriodExpectation) error {
 	if s.maxEventBytes <= 0 {
 		return nil
 	}
-	// 最坏情况：每个标的都失败，按标的的全集与失败名单各一份；追踪号按最长的 256 字节算。
+	// 最坏情况：每个标的都失败，按标的的全集与失败名单各一份；链路号按最长的 256 字节算。
 	universe, _ := periodMarkerSubjects(exp, nil)
 	completed := &LedgerPeriodCompleted{
 		DatasetID: exp.DatasetID, Frequency: exp.Frequency, PeriodTime: exp.PeriodTime,
@@ -382,7 +382,7 @@ func (s *Store) finalizePeriod(ctx context.Context, key []byte, now time.Time) (
 
 // startPeriodFinalizer 每秒扫一遍未完成的周期并判定。启动后第一遍和之后每小时一遍扫全部记录（补判定停机期间到期、
 // 或连续判定失败落出窗口的周期），其余每遍每个（数据集、频率）只扫最近一段：等待中的周期截止时间不晚于收盘后 24 小时。
-// 每一遍是一轮，各有一个追踪号：这一轮判定出的完成标记带它（汇聚点开新号）。
+// 每一遍是一轮，各有一个链路号：这一轮判定出的完成标记带它（汇聚点开新号）。
 func (s *Store) startPeriodFinalizer() {
 	if s == nil || s.backgroundCtx == nil {
 		return

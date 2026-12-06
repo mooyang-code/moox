@@ -126,14 +126,14 @@ describe("reportError", () => {
   });
 });
 
-describe("追踪号", () => {
+describe("链路号", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-04T08:00:00Z"));
   });
   afterEach(() => vi.useRealTimers());
 
-  /** 提示里的文字与链接：渲染函数返回 span，子节点是 [文字, "（追踪号 ", a, "）"]。 */
+  /** 提示里的文字与链接：渲染函数返回 span，子节点是 [文字, "（链路号 ", a, "）"]。 */
   function shown(config: { content: () => VNode }) {
     const children = config.content().children as Array<string | VNode>;
     const link = children.find((child): child is VNode => typeof child === "object");
@@ -156,7 +156,7 @@ describe("追踪号", () => {
     // 与全局去重同一个 id：同一批请求带着同样的文字失败时只显示一条
     expect(config).toMatchObject({ closable: true, id: "dedupe:下单被拒" });
     const { text, link } = shown(config);
-    expect(text).toBe("下单被拒（追踪号 ）");
+    expect(text).toBe("下单被拒（链路号 ）");
     expect(link?.children).toBe("9f3c1a7e5b2d4c60");
     expect(link?.props?.href).toBe(`#/ops/logs?tab=search&trace=9f3c1a7e5b2d4c60&at=${Date.parse("2026-12-04T08:00:30Z")}`);
   });

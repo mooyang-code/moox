@@ -42,7 +42,7 @@ type Filter struct {
 	Caller string `protobuf:"bytes,6,opt,name=caller,proto3" json:"caller,omitempty"`
 	// event 是事件名，精确匹配。
 	Event string `protobuf:"bytes,7,opt,name=event,proto3" json:"event,omitempty"`
-	// trace_id 是追踪号，精确匹配。
+	// trace_id 是链路号，精确匹配。
 	TraceId string `protobuf:"bytes,8,opt,name=trace_id,json=traceId,proto3" json:"trace_id,omitempty"`
 	// fields 是“字段等于”：键为字段名，值精确匹配。
 	Fields map[string]string `protobuf:"bytes,9,rep,name=fields,proto3" json:"fields,omitempty" protobuf_key:"bytes,1,opt,name=key,proto3" protobuf_val:"bytes,2,opt,name=value,proto3"`
@@ -158,7 +158,7 @@ type QueryReq struct {
 	Limit uint32 `protobuf:"varint,4,opt,name=limit,proto3" json:"limit,omitempty"`
 	// cursor 是上一页的 next_cursor 或某一行的 cursor：从它之后接着取；为空从头取。
 	Cursor string `protobuf:"bytes,5,opt,name=cursor,proto3" json:"cursor,omitempty"`
-	// order 是方向：desc（默认，新的在前）或 asc（按追踪号查、实时模式用）。
+	// order 是方向：desc（默认，新的在前）或 asc（按链路号查、实时模式用）。
 	Order string `protobuf:"bytes,6,opt,name=order,proto3" json:"order,omitempty"`
 	// logsql 是 LogsQL 查询（日志中心设计 6.5），与 filter 二选一，都没有就查全部；_time 只能在请求的时间范围里再收窄。
 	Logsql string `protobuf:"bytes,7,opt,name=logsql,proto3" json:"logsql,omitempty"`

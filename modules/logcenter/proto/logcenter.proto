@@ -22,7 +22,7 @@ message Filter {
   string caller = 6;
   // event 是事件名，精确匹配。
   string event = 7;
-  // trace_id 是追踪号，精确匹配。
+  // trace_id 是链路号，精确匹配。
   string trace_id = 8;
   // fields 是“字段等于”：键为字段名，值精确匹配。
   map<string, string> fields = 9;
@@ -39,7 +39,7 @@ message QueryReq {
   uint32 limit = 4;
   // cursor 是上一页的 next_cursor 或某一行的 cursor：从它之后接着取；为空从头取。
   string cursor = 5;
-  // order 是方向：desc（默认，新的在前）或 asc（按追踪号查、实时模式用）。
+  // order 是方向：desc（默认，新的在前）或 asc（按链路号查、实时模式用）。
   string order = 6;
   // logsql 是 LogsQL 查询（日志中心设计 6.5），与 filter 二选一，都没有就查全部；_time 只能在请求的时间范围里再收窄。
   string logsql = 7;

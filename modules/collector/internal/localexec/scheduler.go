@@ -69,7 +69,7 @@ func (s *Scheduler) Run(ctx context.Context) {
 	}
 }
 
-// run 是一个计划项的一次拉取（函数名就是项名 local-<空间>-<市场键>），一轮一个追踪号：号就是拼出的 RequestID。
+// run 是一个计划项的一次拉取（函数名就是项名 local-<空间>-<市场键>），一轮一个链路号：号就是拼出的 RequestID。
 func (s *Scheduler) run(ctx context.Context, name string, plan *marketfetch.Plan, scheduled time.Time) {
 	requestID := name + "-" + scheduled.UTC().Format("200601021504")
 	ctx = tracecontext.Start(ctx, requestID)

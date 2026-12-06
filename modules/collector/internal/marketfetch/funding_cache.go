@@ -277,7 +277,7 @@ func (c *FundingCache) startFetch(hour time.Time, slot *fundingHour) {
 	go c.fetch(hour, slot)
 }
 
-// fetch 取一个小时槽，一次取数一轮、一个追踪号（由 AfterFunc 链触发，没有上游上下文）。
+// fetch 取一个小时槽，一次取数一轮、一个链路号（由 AfterFunc 链触发，没有上游上下文）。
 func (c *FundingCache) fetch(hour time.Time, slot *fundingHour) {
 	roundCtx := tracecontext.Start(context.Background(), "")
 	ctx, cancel := context.WithTimeout(marketdata.WithRealtimeFunding(roundCtx), fundingFetchTimeout)

@@ -56,7 +56,7 @@ func (w *InspectionWorker) Run(ctx context.Context) error {
 			return ctx.Err()
 		case <-ticker.C:
 		}
-		// 每次复查是一轮，各有一个追踪号。
+		// 每次复查是一轮，各有一个链路号。
 		roundCtx := tracecontext.Start(ctx, "")
 		if err := w.CheckAll(roundCtx); err != nil && ctx.Err() == nil {
 			log.ErrorContextf(roundCtx, "交易账户密钥复查失败：%v", err)

@@ -36,7 +36,7 @@
 | 资源与运维 › 监控告警 | 总览、到达历史、主机资源、告警屏蔽 | `monitor health|arrival|hosts|host-metrics|mute|unmute|mute-status`、`doctor alerts`、`eventbus overview|streams|consumers|consumer|events` |
 | 资源与运维 › 主机工作台、服务管理 | 查询、诊断与重启；增删启停只走 setup | `host list|deployments|routes|catalog|diagnostics|reboot`、`host agent status|run-once --host`、`setup hosts|deploy …`（启停与移除改 `moox.toml` 后部署） |
 | 资源与运维 › 日志中心（“关键事件”页签） | 采集标的变更、计划生效、登录等关键事件 | `logs query 'event:*'`（按事件名 `logs query 'event:=collector_subject_change'`） |
-| 资源与运维 › 日志中心（“程序日志”页签） | 按条件或 LogsQL 查日志、统计、持续看新日志、按级别分桶计数、各字段常见取值、按追踪号查 | `logs query|tail|hits|facets [LogsQL]`（写法见 [`logs-query.md`](logs-query.md)；日志中心不可用时 `setup logs`） |
+| 资源与运维 › 日志中心（“程序日志”页签） | 按条件或 LogsQL 查日志、统计、持续看新日志、按级别分桶计数、各字段常见取值、按链路号查 | `logs query|tail|hits|facets [LogsQL]`（写法见 [`logs-query.md`](logs-query.md)；日志中心不可用时 `setup logs`） |
 
 常用写法：
 
@@ -61,11 +61,11 @@
 ./bin/moox-cli trade account sync --space-id crypto --account-id <账户ID>
 ./bin/moox-cli trade logical add-member --space-id crypto --logical-account-id <组合ID> --account-id <账户ID> --enabled --priority 1 --yes
 
-# 日志：最近 1 小时的错误与关键事件；按管理台报错里的追踪号查一次调用经过的日志；持续看某个组件的新日志
+# 日志：最近 1 小时的错误与关键事件；按管理台报错里的链路号查一次调用经过的日志；持续看某个组件的新日志
 ./bin/moox-cli logs query --important --component trade --since 1h
-./bin/moox-cli logs query --trace <追踪号> --since 2h --order asc
+./bin/moox-cli logs query --trace <链路号> --since 2h --order asc
 # 一页没看完（has_more 为 true）时接着翻：start、end、next_cursor 取上一次的输出，不能再用 --since
-./bin/moox-cli logs query --trace <追踪号> --order asc --start <start> --end <end> --cursor <next_cursor>
+./bin/moox-cli logs query --trace <链路号> --order asc --start <start> --end <end> --cursor <next_cursor>
 ./bin/moox-cli logs tail --component storage-primary --level warn,error,fatal
 # LogsQL（整段单引号；写法与更多例子见 logs-query.md）：按组件、主机统计错误；某组件的错误按调用位置排前几；云函数各空间距收盘的取数耗时分位数
 ./bin/moox-cli logs query 'level:error | stats by (component, host) count() as n | sort by (n desc) limit 20' --since 6h

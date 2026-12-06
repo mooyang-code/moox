@@ -935,7 +935,7 @@ func chunkRequest(spaceID, functionName string, plan *marketfetch.Plan, chunk st
 
 // runChunk 调用补采函数执行一个分块，随后复查该块的缺口。force 表示分块属于强制重拉作业，seed 表示分块属于历史补齐作业：
 // 这两种分块在函数报失败时退回重试（见下文），而不是直接记失败；补齐分块还按地域轮流派发、按根数限速，在补采函数上少占一个并发。
-// 每一块用块 ID 作追踪号：这里的日志与对补采函数的调用都带它，函数那边也用块 ID（请求的 request_id），一块在两边的日志按一个号查。
+// 每一块用块 ID 作链路号：这里的日志与对补采函数的调用都带它，函数那边也用块 ID（请求的 request_id），一块在两边的日志按一个号查。
 func (b *Backfiller) runChunk(ctx context.Context, spaceID string, chunk store.BackfillChunk, force, seed bool) (finished bool) {
 	ctx = tracecontext.Start(ctx, chunk.ChunkID)
 	fail := func(err error) {

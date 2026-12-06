@@ -158,7 +158,7 @@ func (a *App) Start() error {
 }
 
 // Run 运行主循环，直到 ctx 结束；退出时取消进行中的运行与跟随并等待它们收尾。
-// 心跳、探测、调度、维护的每一轮各有一个追踪号；派发出去的运行与跟随沿用派发那一轮的号。
+// 心跳、探测、调度、维护的每一轮各有一个链路号；派发出去的运行与跟随沿用派发那一轮的号。
 func (a *App) Run(ctx context.Context) error {
 	if err := a.Start(); err != nil {
 		return err
@@ -486,7 +486,7 @@ func (a *App) ScheduleOnce(ctx context.Context, followDue bool) {
 		a.mu.Lock()
 		runs := make([]*activeRun, 0, len(pullRsp.GetRuns()))
 		for _, assignment := range pullRsp.GetRuns() {
-			// 运行沿用这一轮的追踪号：本轮上下文没有自己的取消，取消仍跟着调度循环的上下文。
+			// 运行沿用这一轮的链路号：本轮上下文没有自己的取消，取消仍跟着调度循环的上下文。
 			runCtx, runCancel := context.WithCancel(ctx)
 			run := &activeRun{assignment: assignment, cancel: runCancel, ctx: runCtx}
 			if assignment.GetKind() == "import" {
@@ -569,7 +569,7 @@ func (a *App) ScheduleOnce(ctx context.Context, followDue bool) {
 				remaining = append(remaining, a.pendingFollow[i:]...)
 				break
 			}
-			followCtx, followCancel := context.WithCancel(ctx) // 同上，跟随沿用这一轮的追踪号
+			followCtx, followCancel := context.WithCancel(ctx) // 同上，跟随沿用这一轮的链路号
 			f := &activeFollow{task: task, cancel: followCancel, ctx: followCtx}
 			a.following[key] = f
 			a.lastFollowStart[key] = a.opts.Now().UTC()

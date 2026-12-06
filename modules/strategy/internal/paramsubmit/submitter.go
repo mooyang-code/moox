@@ -50,7 +50,7 @@ type Submitter struct {
 	Allowed func(instanceID string) bool
 	// OnResult 在每条记录有了终态时调用（指标）：delivered、rejected。
 	OnResult func(result string)
-	// OnError 记录投递的异常（同一条记录每次失败都会调用，由调用方决定如何降噪）；ctx 是这一轮的上下文，带追踪号。
+	// OnError 记录投递的异常（同一条记录每次失败都会调用，由调用方决定如何降噪）；ctx 是这一轮的上下文，带链路号。
 	OnError func(ctx context.Context, resultID string, err error)
 
 	mu sync.Mutex
@@ -70,7 +70,7 @@ func (s *Submitter) now() time.Time {
 	return time.Now().UTC()
 }
 
-// Run 循环投递直到 ctx 结束；每次投递是一轮，各有一个追踪号。
+// Run 循环投递直到 ctx 结束；每次投递是一轮，各有一个链路号。
 func (s *Submitter) Run(ctx context.Context) {
 	interval := s.Interval
 	if interval <= 0 {

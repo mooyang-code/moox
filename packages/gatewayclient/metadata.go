@@ -7,7 +7,7 @@ import "context"
 // signing credentials cannot be overridden here.
 type CallMetadata struct {
 	SpaceID string
-	// TraceID 显式指定发给下游的追踪号；为空时取 tracecontext.FromContext(ctx)。
+	// TraceID 显式指定发给下游的链路号；为空时取 tracecontext.FromContext(ctx)。
 	TraceID string
 	// HostID 指定把调用发到哪台主机；为空时按默认规则选择（本机优先，其次按主机 ID 排序）。
 	// 只在隧道与直连模式下生效，不会作为请求头发送。

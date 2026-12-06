@@ -122,7 +122,7 @@ func TestRunLogDropsOldestBeyondLimits(t *testing.T) {
 	require.Less(t, len(gateway.batches[1].GetRecords()), 150)
 }
 
-// 放进缓冲时按日志中心的上限整理：非法 UTF-8（GBK 行情源的错误文字）换掉，否则整批编码失败；消息与字段值截断；不合格的追踪号去掉。
+// 放进缓冲时按日志中心的上限整理：非法 UTF-8（GBK 行情源的错误文字）换掉，否则整批编码失败；消息与字段值截断；不合格的链路号去掉。
 func TestRunLogSanitizesRecords(t *testing.T) {
 	logs := newRunLog("crypto", "boot-1")
 	logs.Report(&logshippb.LogRecord{
@@ -161,7 +161,7 @@ func TestRunLogColdStartOncePerInstance(t *testing.T) {
 	require.Empty(t, records[0].GetEvent(), "冷启动也不写 event 列")
 }
 
-// 函数里打的 Warn 进这次调用的同一批并带追踪号；Info 不进。
+// 函数里打的 Warn 进这次调用的同一批并带链路号；Info 不进。
 func TestWarnLogsGoIntoTheBatchWithTraceID(t *testing.T) {
 	previous := log.GetDefaultLogger()
 	t.Cleanup(func() { log.SetLogger(previous) })
@@ -238,7 +238,7 @@ func TestHandlerSendsLogsBeforeClosingGatewayAndRecordsPanic(t *testing.T) {
 			traced = record.GetTraceId() == "bf|chunk-1"
 		}
 	}
-	require.True(t, traced, "函数里的 Warn 带这次调用的追踪号（补采的块 ID）")
+	require.True(t, traced, "函数里的 Warn 带这次调用的链路号（补采的块 ID）")
 	require.Equal(t, "cold_start", batch.GetRecords()[0].GetFields()["log_type"], "第一次调用带上冷启动记录")
 
 	gateway.closed = 0

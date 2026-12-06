@@ -386,7 +386,7 @@ func (c *Controller) Refresh(ctx context.Context) {
 }
 
 // Run 先按载入的状态通知一次模块（见 Hooks.OnChange），再按 interval 周期调用 Refresh，直到 ctx 结束。
-// 每次 Refresh 是一轮，各有一个追踪号。
+// 每次 Refresh 是一轮，各有一个链路号。
 func (c *Controller) Run(ctx context.Context, interval time.Duration) {
 	c.mu.Lock()
 	restored := c.rec

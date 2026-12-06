@@ -11,7 +11,7 @@ import (
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
-// 求值日志带这条消息的追踪号与 event_id；结果落库之后的日志（ok 的耗时、skipped 的跳过）另带 result_id。
+// 求值日志带这条消息的链路号与 event_id；结果落库之后的日志（ok 的耗时、skipped 的跳过）另带 result_id。
 func TestHandleLogsCarryTraceAndResultID(t *testing.T) {
 	logs := tracetest.Observe(t)
 	h := newHarness(t, rankDSL, nil)

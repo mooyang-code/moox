@@ -25,7 +25,7 @@ const (
 )
 
 // skillPlaceholders 是示例里的占位符与样本里的取值。
-var skillPlaceholders = map[string]string{"<追踪号>": skillTrace, "<块ID>": skillChunk, "<空间>": "crypto"}
+var skillPlaceholders = map[string]string{"<链路号>": skillTrace, "<块ID>": skillChunk, "<空间>": "crypto"}
 
 // skillRows 生成样本：testNow 之前 50 分钟内（最后一段是最近 5 分钟），各流交替写入。
 func skillRows() []storage.Row {
@@ -44,7 +44,7 @@ func skillRows() []storage.Row {
 	}
 	tick := func(ms int64) { at += ms }
 
-	// 常驻组件：启动、暂停事件，错误与告警，一次请求经过 admin → strategy → trade 的追踪号
+	// 常驻组件：启动、暂停事件，错误与告警，一次请求经过 admin → strategy → trade 的链路号
 	for _, s := range []string{"storage-view@storage", "trade@trading", "strategy@control", "admin@control", "collector@control"} {
 		component, _, _ := strings.Cut(s, "@")
 		add(s, "info", "logsink/logsink.go:265", "process_started", "", component+" 启动（版本 v0.0.7，启动号 boot-"+s+"）", "version", "v0.0.7")
@@ -78,7 +78,7 @@ func skillRows() []storage.Row {
 	add("trade@trading", "error", "target/receive.go:64", "", skillTrace, "接收交易目标被拒绝：组合已暂停", "event_id", "msg-target-1")
 	tick(60_000)
 
-	// 补采一块：Collector 与云函数用块 ID 作追踪号
+	// 补采一块：Collector 与云函数用块 ID 作链路号
 	add("collector@control", "info", "klinecheck/backfill.go:914", "", skillChunk, "补采分块开始")
 	add("scf-collector@crypto", "info", "", "", skillChunk, "取数批次 ds_kline_5m 5m：1 项，失败 1 项，取数 2300ms",
 		"log_type", "market_fetch_batch", "function", "moox-crypto-plan-1", "batch_kind", "backfill", "dataset_id", "ds_kline_5m", "frequency", "5m",

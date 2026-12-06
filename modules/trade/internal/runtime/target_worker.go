@@ -131,7 +131,7 @@ func (w *TargetWorker) Run(ctx context.Context) error {
 	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
-	// 全量、只算活跃、指定目标各算一轮，各有一个追踪号。
+	// 全量、只算活跃、指定目标各算一轮，各有一个链路号。
 	w.setResult(w.runOnce(tracecontext.Start(ctx, "")))
 	for {
 		select {
