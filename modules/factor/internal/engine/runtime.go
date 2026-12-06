@@ -476,7 +476,7 @@ func (r *Runtime) cleanupDeletedTask(taskID string) {
 
 // reconcileConsumer 按引擎是否在运行启停事件消费者：变为运行时启动，租约冲突时停掉，其余情况刷新集合过滤；
 // 运行期间还会触发预载，让新的租约持有者或新启用的集合在第一个实时周期之前开始加载窗口。
-// ctx 只用来写日志（带调用方那一轮的追踪号）：新建的消费者活得比这一轮久，仍用长期上下文。
+// ctx 只用来写日志（带调用方那一轮的链路号）：新建的消费者活得比这一轮久，仍用长期上下文。
 func (r *Runtime) reconcileConsumer(ctx context.Context) {
 	r.reconcileMu.Lock()
 	defer r.reconcileMu.Unlock()
@@ -515,7 +515,7 @@ func (r *Runtime) reconcileConsumer(ctx context.Context) {
 	}
 }
 
-// superviseConsumer 在启动消费者失败（EventBus 不可用）后定时重试。每次重试是一轮，各有一个追踪号。
+// superviseConsumer 在启动消费者失败（EventBus 不可用）后定时重试。每次重试是一轮，各有一个链路号。
 func (r *Runtime) superviseConsumer(ctx context.Context) {
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()

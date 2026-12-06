@@ -93,7 +93,7 @@ export function rangeWindow(range: LogRange, endMs: number): LogWindow {
   return { startMs: endMs - RANGE_MS[range], endMs };
 }
 
-/** “前后日志”看同一条流前后各 1 分钟；按追踪号查看前后各 1 小时。 */
+/** “前后日志”看同一条流前后各 1 分钟；按链路号查看前后各 1 小时。 */
 export const CONTEXT_MINUTES = 1;
 export const TRACE_MINUTES = 60;
 
@@ -147,7 +147,7 @@ export function defaultForm(): LogForm {
   return { components: [], hosts: [], levels: [], important: true, keyword: "", caller: "", event: "", traceId: "", fields: "" };
 }
 
-/** 只看一条流或一个追踪号时用的空条件：关掉“只看错误与关键事件”，免得把上下文筛掉。 */
+/** 只看一条流或一个链路号时用的空条件：关掉“只看错误与关键事件”，免得把上下文筛掉。 */
 export function blankForm(): LogForm {
   return { ...defaultForm(), important: false };
 }

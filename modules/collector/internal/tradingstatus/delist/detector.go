@@ -41,7 +41,7 @@ type Detector struct {
 	rejected map[string]string
 }
 
-// Run 一直轮询到 ctx 结束。第一轮在启动后马上进行。每一轮一个追踪号，这一轮登记的退市通知带它。
+// Run 一直轮询到 ctx 结束。第一轮在启动后马上进行。每一轮一个链路号，这一轮登记的退市通知带它。
 func (d *Detector) Run(ctx context.Context) error {
 	interval := d.Interval
 	if interval <= 0 {

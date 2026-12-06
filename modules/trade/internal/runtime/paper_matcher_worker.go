@@ -100,7 +100,7 @@ func (w *PaperMatcherWorker) Run(ctx context.Context) error {
 	defer w.setReady(false)
 	ticker := time.NewTicker(w.Interval)
 	defer ticker.Stop()
-	// 每次扫描是一轮，各有一个追踪号。
+	// 每次扫描是一轮，各有一个链路号。
 	for {
 		select {
 		case <-ctx.Done():

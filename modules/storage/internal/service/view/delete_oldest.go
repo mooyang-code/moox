@@ -62,7 +62,7 @@ func (s *Service) StartMinuteTasks(ctx context.Context, opts DeleteOldestOptions
 				timer.Stop()
 				return
 			case fired := <-timer.C:
-				// 一分钟的任务是一轮，加列与删除最旧数据共用这一轮的追踪号。
+				// 一分钟的任务是一轮，加列与删除最旧数据共用这一轮的链路号。
 				roundCtx := tracecontext.Start(loopCtx, "")
 				s.extendViewSchemasRound(roundCtx)
 				if deleteOldestRoundDue(fired) {

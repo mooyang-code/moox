@@ -100,7 +100,7 @@ func (l *backfillLoop) stopAll() {
 	l.mu.Unlock()
 }
 
-// sync 是一轮：启停各空间的协程。这一轮的调用与日志用本轮的追踪号，空间协程仍从长期上下文派生（它们每一步各设一个号）。
+// sync 是一轮：启停各空间的协程。这一轮的调用与日志用本轮的链路号，空间协程仍从长期上下文派生（它们每一步各设一个号）。
 func (l *backfillLoop) sync(ctx context.Context, wakeExisting bool) {
 	if l.cfg.Spaces == nil {
 		return

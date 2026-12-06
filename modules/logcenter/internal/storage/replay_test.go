@@ -11,7 +11,7 @@ package storage
 //
 //	LOGCENTER_REPLAY_DURATION B、C 回放多长的样本（Go 时长写法），默认 B 为 2h、C 为 24h
 //	LOGCENTER_REPLAY_FROM     从样本开头往后多久开始回放，默认 0
-//	LOGCENTER_REPLAY_SEED     合成启动号与追踪号的随机种子，默认 1
+//	LOGCENTER_REPLAY_SEED     合成启动号与链路号的随机种子，默认 1
 //	LOGCENTER_REPLAY_OUT      摘要另写一份到这个文件（追加）
 //
 // 例：LOGCENTER_REPLAY_SAMPLE=… LOGCENTER_REPLAY_WORKDIR=… LOGCENTER_REPLAY_MODE=A \
@@ -49,7 +49,7 @@ var sampleZone = time.FixedZone("CST", 8*3600)
 
 const (
 	sampleTimeLayout = "2006-01-02 15:04:05.000"
-	traceFieldBytes  = len(`"trace_id":"0123456789abcdef"`) // 合成的追踪号按这么多字节计入原文
+	traceFieldBytes  = len(`"trace_id":"0123456789abcdef"`) // 合成的链路号按这么多字节计入原文
 	replayASCII      = "enabled memb"                       // ASCII 子串：故意不是完整的词，结果不靠布隆过滤器
 	replayHanRare    = "关注项扫描失败"                            // 两字以上的汉字子串（少见）
 	replayHanHot     = "跟随应用"                               // 两字以上的汉字子串（几乎每块都有）
@@ -59,9 +59,9 @@ const (
 // sampleRecord 是解析出的一条记录及它在原文里占的字节。
 type sampleRecord struct {
 	Row
-	orig   int64 // 原文字节：原始行（含续行与换行）加合成追踪号
+	orig   int64 // 原文字节：原始行（含续行与换行）加合成链路号
 	noSvc  int64 // 同上，但去掉第三阶段会删掉的 service_name 字段
-	newRun bool  // 这一条开始了一段新的追踪号
+	newRun bool  // 这一条开始了一段新的链路号
 }
 
 // sampleStats 是解析与合成的计数：前一段由各组件的读取器在读样本时记，后一段在记录交给存储时记。
@@ -93,7 +93,7 @@ func (st *sampleStats) add(o *sampleStats) {
 	st.orphans += o.orphans
 }
 
-// sampleReader 逐条读一个组件的样本文件：解析行、合并续行、丢掉 DEBUG，按计划 1.9 合成启动号、序号与追踪号。
+// sampleReader 逐条读一个组件的样本文件：解析行、合并续行、丢掉 DEBUG，按计划 1.9 合成启动号、序号与链路号。
 type sampleReader struct {
 	stream string
 	file   *os.File
@@ -156,7 +156,7 @@ func (sr *sampleReader) next() (*sampleRecord, error) {
 	}
 }
 
-// synthesize 合成启动号、序号与追踪号：遇到 process_started 换新的启动号；同一组件连续 1～20 行（随机）共用一个号，约六成的行带号。
+// synthesize 合成启动号、序号与链路号：遇到 process_started 换新的启动号；同一组件连续 1～20 行（随机）共用一个号，约六成的行带号。
 func (sr *sampleReader) synthesize(rec *sampleRecord) {
 	if rec.Event == replayEvent {
 		sr.boot = sr.randomHex(16)
@@ -346,7 +346,7 @@ func (h *sampleHeap) Pop() any {
 	return x
 }
 
-// traceProbe 选一个用来按精确值查的追踪号：storage-view 在 after 之后开始的第一段带号的记录，并数出它的行数。
+// traceProbe 选一个用来按精确值查的链路号：storage-view 在 after 之后开始的第一段带号的记录，并数出它的行数。
 type traceProbe struct {
 	after int64
 	id    string
@@ -524,7 +524,7 @@ func TestReplay(t *testing.T) {
 
 func writeSampleSummary(w io.Writer, env replayEnv, st sampleStats, probe *traceProbe) {
 	fmt.Fprintf(w, "样本：%d 行（解压后 %.1f MB），上报 %d 条；丢弃 DEBUG %d 条，续行 %d，解析不了整行当消息 %d，孤立续行 %d。"+
-		"合成追踪号（种子 %d）：%d 条带号（%.1f%%）。按精确值查的号 `%s`（%d 行）。\n\n",
+		"合成链路号（种子 %d）：%d 条带号（%.1f%%）。按精确值查的号 `%s`（%d 行）。\n\n",
 		st.lines, mb(st.fileBytes), st.records, st.debugDropped, st.continuations, st.unparsed, st.orphans,
 		env.seed, st.traced, 100*float64(st.traced)/float64(max(st.records, 1)), probe.id, probe.count)
 }
@@ -541,7 +541,7 @@ type benchScan struct {
 func benchScans(st sampleStats, probe *traceProbe) []benchScan {
 	contains := func(sub string) func(string) bool { return func(v string) bool { return strings.Contains(v, sub) } }
 	return []benchScan{
-		{name: "追踪号精确值", conds: []Cond{{Column: ColTraceID, Tokens: Tokens(probe.id)}}, col: ColTraceID,
+		{name: "链路号精确值", conds: []Cond{{Column: ColTraceID, Tokens: Tokens(probe.id)}}, col: ColTraceID,
 			accept: func(v string) bool { return v == probe.id }, want: probe.count},
 		{name: "event:=process_started", conds: []Cond{{Column: ColEvent, Tokens: Tokens(replayEvent)}}, col: ColEvent,
 			accept: func(v string) bool { return v == replayEvent }, want: st.events},
@@ -688,8 +688,8 @@ func replayA(t *testing.T, env replayEnv, root string, w io.Writer) {
 	fmt.Fprintf(w, "| 指标 | 结果 | 目标 |\n| --- | --- | --- |\n")
 	fmt.Fprintf(w, "| 写成 part 的耗时（GOMAXPROCS=1，编码、写文件、fsync） | 墙钟 %s，CPU %s | ≤ 60 秒 |\n", wall.Round(time.Millisecond), cpu.Round(time.Millisecond))
 	fmt.Fprintf(w, "| part 总字节 | %.2f MB（%d 个 part） | — |\n", mb(ss.Size), len(ss.Partitions))
-	fmt.Fprintf(w, "| 压缩比（原文去掉 service_name、加追踪号：%.1f MB） | %.2f 倍 | ≥ 5 倍 |\n", mb(st.noSvcBytes), float64(st.noSvcBytes)/float64(ss.Size))
-	fmt.Fprintf(w, "| 压缩比（原文含 service_name、加追踪号：%.1f MB） | %.2f 倍 | — |\n\n", mb(st.origBytes), float64(st.origBytes)/float64(ss.Size))
+	fmt.Fprintf(w, "| 压缩比（原文去掉 service_name、加链路号：%.1f MB） | %.2f 倍 | ≥ 5 倍 |\n", mb(st.noSvcBytes), float64(st.noSvcBytes)/float64(ss.Size))
+	fmt.Fprintf(w, "| 压缩比（原文含 service_name、加链路号：%.1f MB） | %.2f 倍 | — |\n\n", mb(st.origBytes), float64(st.origBytes)/float64(ss.Size))
 	writeLayout(w, s)
 	runBenchScans(t, w, s, dayStart, benchScans(st, set.probe), "单日扫描（合成一个 part 之后，GOMAXPROCS=1）：")
 	runtime.GOMAXPROCS(prev)

@@ -29,7 +29,7 @@ func TestPublishRawAndFetchLeavesBusinessDecodingToCaller(t *testing.T) {
 	if err := delivery.Ack(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	// 不合格的追踪号不写消息头。
+	// 不合格的链路号不写消息头。
 	if _, err := client.PublishRaw(context.Background(), "moox.test.raw.v1", "raw-2", "bad id", []byte("x"), "application/octet-stream"); err != nil {
 		t.Fatal(err)
 	}

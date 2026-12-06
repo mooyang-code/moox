@@ -233,7 +233,7 @@ func (r *Relay) Wake() {
 	}
 }
 
-// Run 一直运行到 ctx 结束：未连上时按间隔重试连接，连上后发布发件箱。每一轮（连接检查与发布）一个追踪号；
+// Run 一直运行到 ctx 结束：未连上时按间隔重试连接，连上后发布发件箱。每一轮（连接检查与发布）一个链路号；
 // 发出的事件带信封里生成时的号，本轮的号只在转发自己的日志里。
 func (r *Relay) Run(ctx context.Context) error {
 	ticker := time.NewTicker(r.Interval)

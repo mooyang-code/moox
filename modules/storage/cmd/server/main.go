@@ -176,7 +176,7 @@ type bucketCleaner interface {
 	ChangeLogRetention() time.Duration
 }
 
-// runCleanupLoop 启动时清理一次，之后每隔 interval 清理一次；每次清理是一轮，各有一个追踪号。
+// runCleanupLoop 启动时清理一次，之后每隔 interval 清理一次；每次清理是一轮，各有一个链路号。
 func runCleanupLoop(ctx context.Context, cleanup datasetCleanup, interval time.Duration) {
 	if interval <= 0 {
 		interval = time.Hour

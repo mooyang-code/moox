@@ -12,8 +12,8 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// 写入方报告的周期完成：明细是不透明字节，Storage 按字节原样保存、查询和发布，不解析；重报幂等（追踪号不同也一样），内容不同报冲突。
-// 事件信封带第一次报告那次请求的追踪号。
+// 写入方报告的周期完成：明细是不透明字节，Storage 按字节原样保存、查询和发布，不解析；重报幂等（链路号不同也一样），内容不同报冲突。
+// 事件信封带第一次报告那次请求的链路号。
 func TestDatasetPeriodCompletedMarkerRoundTripPreservesOpaqueDetail(t *testing.T) {
 	ctx := context.Background()
 	store := openTestStore(t)

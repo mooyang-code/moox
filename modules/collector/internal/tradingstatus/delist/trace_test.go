@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// traceSource 记下每次 Fetch 时上下文里的追踪号；第 1 次返回 notices，第 2 次之后取消 Run 的上下文。
+// traceSource 记下每次 Fetch 时上下文里的链路号；第 1 次返回 notices，第 2 次之后取消 Run 的上下文。
 type traceSource struct {
 	notices []Notice
 	cancel  context.CancelFunc
@@ -29,7 +29,7 @@ func (s *traceSource) Fetch(ctx context.Context) ([]Notice, error) {
 	return nil, nil
 }
 
-// 退市检测每一轮一个追踪号：同一轮里取数、登记的通知与日志同号，相邻两轮不同。
+// 退市检测每一轮一个链路号：同一轮里取数、登记的通知与日志同号，相邻两轮不同。
 func TestDetectorRunStartsTracePerRound(t *testing.T) {
 	logs := tracetest.Observe(t)
 	db := openStore(t)

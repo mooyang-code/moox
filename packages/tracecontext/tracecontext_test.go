@@ -45,7 +45,7 @@ func TestNewAndValid(t *testing.T) {
 			t.Errorf("%q 应合格", id)
 		}
 	}
-	for _, id := range []string{"", strings.Repeat("x", MaxLength+1), "a b", " a", "a\t", "追踪号", "a\x7f"} {
+	for _, id := range []string{"", strings.Repeat("x", MaxLength+1), "a b", " a", "a\t", "链路号", "a\x7f"} {
 		if Valid(id) {
 			t.Errorf("%q 不应合格", id)
 		}

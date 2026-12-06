@@ -242,7 +242,7 @@ func (s *ExchangeSession) Run(ctx context.Context) error {
 	defer instrumentTicker.Stop()
 	light := newLightSyncSchedule()
 	defer light.stop()
-	// 会话建立与断开属于会话的生命周期，不设号；下面对账、轻量同步、刷新标的各算一轮，各有一个追踪号。
+	// 会话建立与断开属于会话的生命周期，不设号；下面对账、轻量同步、刷新标的各算一轮，各有一个链路号。
 	for {
 		select {
 		case <-ctx.Done():
@@ -425,7 +425,7 @@ func (s *ExchangeSession) runPaper(ctx context.Context) error {
 	defer refresh.Stop()
 	instrumentTicker := time.NewTicker(instrumentRefreshInterval)
 	defer instrumentTicker.Stop()
-	// 会话建立属于会话的生命周期，不设号；下面就绪变化、刷新标的、同步各算一轮，各有一个追踪号。
+	// 会话建立属于会话的生命周期，不设号；下面就绪变化、刷新标的、同步各算一轮，各有一个链路号。
 	for {
 		matcherReady := s.PaperMatcherReady != nil && s.PaperMatcherReady()
 		if s.PaperAccountState != nil {
@@ -536,7 +536,7 @@ func (s *ExchangeSession) runPaperCorporateActions(ctx context.Context) {
 	ticker := time.NewTicker(paperCorporateActionInterval)
 	defer ticker.Stop()
 	for {
-		// 每次检查是一轮，各有一个追踪号。
+		// 每次检查是一轮，各有一个链路号。
 		roundCtx := tracecontext.Start(ctx, "")
 		count, err := adjuster.AdjustCorporateActions(roundCtx)
 		if err != nil && ctx.Err() == nil {
@@ -568,7 +568,7 @@ func (s *ExchangeSession) runPaperFunding(ctx context.Context) {
 	ticker := time.NewTicker(paperFundingInterval)
 	defer ticker.Stop()
 	for {
-		// 每次结算是一轮，各有一个追踪号。
+		// 每次结算是一轮，各有一个链路号。
 		roundCtx := tracecontext.Start(ctx, "")
 		count, err := settler.SettleFunding(roundCtx)
 		switch {
@@ -608,7 +608,7 @@ func (s *ExchangeSession) runPolling(ctx context.Context) error {
 	defer ticker.Stop()
 	instrumentTicker := time.NewTicker(instrumentRefreshInterval)
 	defer instrumentTicker.Stop()
-	// 刷新标的、同步各算一轮，各有一个追踪号。
+	// 刷新标的、同步各算一轮，各有一个链路号。
 	for {
 		select {
 		case <-ctx.Done():

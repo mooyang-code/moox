@@ -1,6 +1,6 @@
-// Package tracecontext 生成、校验并传递追踪号（trace_id，日志中心设计 5.7）。
+// Package tracecontext 生成、校验并传递链路号（trace_id，日志中心设计 5.7）。
 //
-// 一次请求、一轮后台任务、一条事件的处理各有一个追踪号，写进这一段的日志字段 trace_id，
+// 一次请求、一轮后台任务、一条事件的处理各有一个链路号，写进这一段的日志字段 trace_id，
 // 经网关客户端（请求头 X-Trace-Id）与 EventBus（事件信封与消息头）传给下游，日志中心按它查出经过的各组件的日志。
 //
 //   - 服务端过滤器 tracectx（init 里注册）：上下文里已有号就沿用；否则取元数据 X-Trace-Id（键名不区分大小写），
@@ -22,13 +22,13 @@ import (
 )
 
 const (
-	// Header 是网关请求头、tRPC 元数据与 EventBus 消息头里追踪号的键名。
+	// Header 是网关请求头、tRPC 元数据与 EventBus 消息头里链路号的键名。
 	Header = "X-Trace-Id"
-	// Field 是日志里追踪号的字段名（logsink 把它单独成列）。
+	// Field 是日志里链路号的字段名（logsink 把它单独成列）。
 	Field = "trace_id"
 	// FilterName 是注册到 tRPC 服务端的过滤器名，有服务端过滤器列表的 trpc_go.yaml 都要列上。
 	FilterName = "tracectx"
-	// MaxLength 是追踪号的最大字节数：云函数的 RequestId（36 位 UUID）与补采的块 ID 都要能原样沿用。
+	// MaxLength 是链路号的最大字节数：云函数的 RequestId（36 位 UUID）与补采的块 ID 都要能原样沿用。
 	MaxLength = 256
 )
 
@@ -56,7 +56,7 @@ func Valid(id string) bool {
 	return true
 }
 
-// FromContext 返回上下文里的追踪号，没有时为空。号只来自过滤器 tracectx 与 Start。
+// FromContext 返回上下文里的链路号，没有时为空。号只来自过滤器 tracectx 与 Start。
 func FromContext(ctx context.Context) string {
 	if ctx == nil {
 		return ""
@@ -65,7 +65,7 @@ func FromContext(ctx context.Context) string {
 	return id
 }
 
-// Start 建一个带追踪号的上下文：id 不合格（含为空）时生成新号；fields 是追加到日志的键值对（键、值、键、值…），
+// Start 建一个带链路号的上下文：id 不合格（含为空）时生成新号；fields 是追加到日志的键值对（键、值、键、值…），
 // 键或值为空的一对、键为 trace_id 的一对不加。
 //
 // 新上下文保留 base 的取消、截止时间与上下文值，但用一条新的 tRPC 消息（codec.WithNewMessage）：

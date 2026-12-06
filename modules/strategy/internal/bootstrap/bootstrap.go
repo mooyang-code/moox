@@ -243,7 +243,7 @@ func retentionLoop(ctx context.Context, repo *store.Store, cfg RetentionConfig) 
 	ticker := time.NewTicker(retentionInterval)
 	defer ticker.Stop()
 	for {
-		// 每次清理是一轮，各有一个追踪号。
+		// 每次清理是一轮，各有一个链路号。
 		roundCtx := tracecontext.Start(ctx, "")
 		now := time.Now().UTC()
 		if deleted, err := repo.DeleteResultItemsBefore(roundCtx, now.AddDate(0, 0, -cfg.ResultItemsDays)); err != nil {

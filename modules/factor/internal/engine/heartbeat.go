@@ -61,7 +61,7 @@ type heartbeater struct {
 	lease    *leaseState
 	status   func() domain.EngineStatus
 	interval time.Duration
-	// onChange 在租约冲突状态变化时调用，ctx 是这次心跳的上下文（带这一轮的追踪号）。
+	// onChange 在租约冲突状态变化时调用，ctx 是这次心跳的上下文（带这一轮的链路号）。
 	onChange func(context.Context)
 	now      func() time.Time
 	// wake 让心跳循环不等定时器立刻发一次（容量 1，多次唤醒合并）：每算完一期就唤醒，

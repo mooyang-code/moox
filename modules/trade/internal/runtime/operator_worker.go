@@ -66,7 +66,7 @@ func (w *OperatorWorker) Run(ctx context.Context) error {
 	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
-	// 每次处理是一轮，各有一个追踪号。
+	// 每次处理是一轮，各有一个链路号。
 	w.setResult(w.runOnce(tracecontext.Start(ctx, "")))
 	for {
 		select {

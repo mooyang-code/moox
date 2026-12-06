@@ -60,7 +60,7 @@ type Tracker struct {
 	running map[string]struct{}
 }
 
-// New 构造 Tracker；logf 为空时不记日志（生产用 log.WarnContextf，日志带这一轮的追踪号）。
+// New 构造 Tracker；logf 为空时不记日志（生产用 log.WarnContextf，日志带这一轮的链路号）。
 func New(lister Lister, logf func(ctx context.Context, format string, args ...any)) *Tracker {
 	return &Tracker{lister: lister, logf: logf, running: map[string]struct{}{}}
 }
@@ -93,7 +93,7 @@ func (t *Tracker) Refresh(ctx context.Context) error {
 	return nil
 }
 
-// Run 按间隔刷新直到 ctx 结束；启动时先取一次。取不到只记日志，沿用上一次。每次刷新是一轮，各有一个追踪号。
+// Run 按间隔刷新直到 ctx 结束；启动时先取一次。取不到只记日志，沿用上一次。每次刷新是一轮，各有一个链路号。
 func (t *Tracker) Run(ctx context.Context, every time.Duration) {
 	if t == nil {
 		return
