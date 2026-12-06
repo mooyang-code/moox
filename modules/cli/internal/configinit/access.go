@@ -249,10 +249,13 @@ func backupAndReplace(path string, raw, edited []byte, keys configcrypt.KeyStore
 	return backup, nil
 }
 
-// structuralAdvice 是 config set 改不了时的去处：moox.toml 是明文，直接编辑；秘密文件是加密的，走录入页重新生成。
+// structuralAdvice 是 config set 改不了时的去处。两条路都走得通：moox.toml 是明文，直接编辑；
+// 秘密文件是加密的，没法手工编辑，要么改名备份后用 config init 重新生成（它拒绝覆盖已存在的文件），
+// 要么自己写一份明文的 moox.secrets.toml 再用 config encrypt 加密（docs/部署与运维.md 的升级说明就是这么做的）。
 func structuralAdvice(path string) string {
 	if isSecretsFile(path) {
-		return "；moox.secrets.toml 是加密保存的，这类改动用 moox-cli config init 的录入页重新生成"
+		return "；moox.secrets.toml 是加密的、没法手工编辑：这类结构性改动要么把两份文件改名备份后用 moox-cli config init 重新生成（它不覆盖已存在的文件），" +
+			"要么自己写一份明文的 moox.secrets.toml 再用 moox-cli config encrypt 加密"
 	}
 	return "；moox.toml 是明文，这类改动直接编辑文件"
 }
