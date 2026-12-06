@@ -27,10 +27,6 @@ func TestRunMonitorDataCleanupAttemptsEveryStore(t *testing.T) {
 			assert.Equal(t, time.Date(2026, 7, 16, 0, 0, 0, 0, time.UTC), cutoff)
 			return wantErr
 		},
-		pruneDedupe: func(context.Context, time.Time) error {
-			calls = append(calls, "dedupe")
-			return nil
-		},
 		pruneSeries: func(context.Context, time.Time) error {
 			calls = append(calls, "series")
 			return nil
@@ -43,7 +39,7 @@ func TestRunMonitorDataCleanupAttemptsEveryStore(t *testing.T) {
 		},
 	})
 	require.ErrorIs(t, err, wantErr)
-	assert.Equal(t, []string{"alerts", "dedupe", "series", "arrivals"}, calls)
+	assert.Equal(t, []string{"alerts", "series", "arrivals"}, calls)
 }
 
 func TestRunMonitorDataCleanupAllowsUnavailableStores(t *testing.T) {

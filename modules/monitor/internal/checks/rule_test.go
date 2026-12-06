@@ -30,7 +30,6 @@ func TestRuleForAndSeverityMatchPreviousDefaults(t *testing.T) {
 		{"module:collector_fetch", 0, 3, 1, "critical"},
 		{"calendar_expiry:stockcn", 0, 3, 1, "critical"},
 		{"subject_tag:crypto:binance_spot", 0, 3, 1, "critical"},
-		{"observation:ingest", 0, 3, 1, "critical"},
 		{"metrics_ingest:series_limit", 0, 3, 1, "warning"},
 		{"attention:trade:auto_paused", 0, 3, 1, "critical"},
 		// 不是合法主机检查的 host: 前缀按普通检查算。

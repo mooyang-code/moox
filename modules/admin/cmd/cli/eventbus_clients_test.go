@@ -32,12 +32,12 @@ func TestEventBusClientExportContainsOnlyRequestedRolesAndDoesNotRotate(t *testi
 	require.Len(t, before, len(eventBusRoles))
 	clientDir := filepath.Join(directory, "clients")
 	args := append([]string{"eventbus-credentials", "export-clients"}, base...)
-	args = append(args, "--roles", "metrics-publisher,trade-eventbus", "--output-dir", clientDir)
+	args = append(args, "--roles", "storage-eventbus,trade-eventbus", "--output-dir", clientDir)
 	output.Reset()
 	require.NoError(t, runEventBusCredentialsCommand(args, &output, &bytes.Buffer{}))
 	var metadata eventBusClientsResult
 	require.NoError(t, json.Unmarshal(output.Bytes(), &metadata))
-	require.Equal(t, []string{"metrics-publisher", "trade-eventbus"}, metadata.Roles)
+	require.Equal(t, []string{"storage-eventbus", "trade-eventbus"}, metadata.Roles)
 	// 只有两个角色文件，没有证书；目录里另有清单 clients.json。
 	require.Len(t, metadata.Files, 2)
 	entries, err := os.ReadDir(clientDir)
@@ -79,7 +79,7 @@ func TestEventBusClientExportServerFlagAddsBrokerMaterial(t *testing.T) {
 
 	export := func(name string, extra ...string) (eventBusClientsResult, string, error) {
 		dir := filepath.Join(directory, name)
-		args := append(append([]string{"eventbus-credentials", "export-clients"}, base...), "--roles", "internal-admin,metrics-publisher", "--output-dir", dir)
+		args := append(append([]string{"eventbus-credentials", "export-clients"}, base...), "--roles", "internal-admin,storage-eventbus", "--output-dir", dir)
 		args = append(args, extra...)
 		var out bytes.Buffer
 		err := runEventBusCredentialsCommand(args, &out, &bytes.Buffer{})

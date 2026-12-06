@@ -19,19 +19,19 @@ func (m *manualTimer) after(delay time.Duration, run func()) {
 	m.runs = append(m.runs, run)
 }
 
-func subscribedHandler(t *testing.T) (*Handler, *fakePublisher, *manualTimer) {
+func subscribedHandler(t *testing.T) (*Handler, *fakeInvoker, *manualTimer) {
 	t.Helper()
-	publisher := &fakePublisher{}
-	h, err := NewHandlerWithPublisher(validConfig("moox-storage"), publisher, prometheus.NewRegistry())
+	invoker := &fakeInvoker{}
+	h, err := newTestHandler(validConfig("moox-storage"), invoker, prometheus.NewRegistry())
 	require.NoError(t, err)
 	timer := &manualTimer{}
 	h.afterFunc = timer.after
 	t.Cleanup(h.FlushOnOutputAdvance())
-	return h, publisher, timer
+	return h, invoker, timer
 }
 
 func TestOutputAdvanceFlushesOnceWithinTheWindow(t *testing.T) {
-	_, publisher, timer := subscribedHandler(t)
+	_, invoker, timer := subscribedHandler(t)
 
 	// 同一时刻写完的几个数据集合并成一次补报，1 秒后发出。
 	NotifyOutputAdvanced()
@@ -39,7 +39,7 @@ func TestOutputAdvanceFlushesOnceWithinTheWindow(t *testing.T) {
 	NotifyOutputAdvanced()
 	require.Equal(t, []time.Duration{time.Second}, timer.delays)
 	timer.runs[0]()
-	require.Len(t, publisher.events, 1)
+	require.Len(t, invoker.reports, 1)
 
 	// 补报之后再前进，再安排一次。
 	NotifyOutputAdvanced()
@@ -47,21 +47,21 @@ func TestOutputAdvanceFlushesOnceWithinTheWindow(t *testing.T) {
 }
 
 func TestOutputAdvanceRetriesWhileTheTimerReportIsInFlight(t *testing.T) {
-	h, publisher, timer := subscribedHandler(t)
+	h, invoker, timer := subscribedHandler(t)
 	NotifyOutputAdvanced()
 	// 定时上报正在进行：它的快照可能早于这次前进，补报稍后再试一次。
 	h.inFlight.Store(true)
 	timer.runs[0]()
-	require.Empty(t, publisher.events)
+	require.Empty(t, invoker.reports)
 	require.Len(t, timer.runs, 2)
 	h.inFlight.Store(false)
 	timer.runs[1]()
-	require.Len(t, publisher.events, 1)
+	require.Len(t, invoker.reports, 1)
 }
 
 func TestOnlySubscribedHandlersFlush(t *testing.T) {
 	_, _, timer := subscribedHandler(t)
-	other, err := NewHandlerWithPublisher(validConfig("moox-other"), &fakePublisher{}, prometheus.NewRegistry())
+	other, err := newTestHandler(validConfig("moox-other"), &fakeInvoker{}, prometheus.NewRegistry())
 	require.NoError(t, err)
 	otherTimer := &manualTimer{}
 	other.afterFunc = otherTimer.after

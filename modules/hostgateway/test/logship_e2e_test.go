@@ -253,7 +253,7 @@ func startGatewayProcess(t *testing.T, cfg hostgatewayconfig.Config, nodeID stri
 	require.NoError(t, err)
 	process := exec.Command(executable, "-test.run=^TestGatewayProcess$")
 	process.Env = append(os.Environ(), "MOOX_HOST_GATEWAY_TEST_CONFIG="+configFile, "MOOX_HOST_GATEWAY_TEST_TRPC="+trpcConfig,
-		"MOOX_INSTANCE_ID="+nodeID, "MOOX_NODE_ID="+nodeID, "MOOX_BOOT_ID=gateway-boot", "MOOX_METRICS_EVENTBUS_URL=nats://127.0.0.1:1")
+		"MOOX_INSTANCE_ID="+nodeID, "MOOX_NODE_ID="+nodeID, "MOOX_BOOT_ID=gateway-boot")
 	handle := startProcess(t, process)
 	t.Cleanup(func() { handle.stop(t) })
 	source, err := gatewayclient.NewLocalDirectorySource(cfg.Server.LocalAddr, time.Second)

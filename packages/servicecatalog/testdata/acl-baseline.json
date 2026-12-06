@@ -3,9 +3,9 @@
   "summary": {
     "components": 17,
     "services": 24,
-    "methods": 311,
+    "methods": 312,
     "read_only_methods": 142,
-    "retryable_methods": 146,
+    "retryable_methods": 147,
     "callers": 20,
     "principals": 1
   },
@@ -1030,6 +1030,12 @@
           "timeout_ms": 5000
         },
         {
+          "name": "ReportMetrics",
+          "read_only": false,
+          "retryable": true,
+          "timeout_ms": 10000
+        },
+        {
           "name": "SendDigest",
           "read_only": false,
           "retryable": false,
@@ -2038,10 +2044,12 @@
   ],
   "callers": {
     "admin": [
-      "trpc.moox.logcenter.LogCenter/Ingest"
+      "trpc.moox.logcenter.LogCenter/Ingest",
+      "trpc.moox.monitor.MonitorMgr/ReportMetrics"
     ],
     "archive-mgr": [
       "trpc.moox.logcenter.LogCenter/Ingest",
+      "trpc.moox.monitor.MonitorMgr/ReportMetrics",
       "trpc.moox.storage.Metadata/GetDataset",
       "trpc.moox.storage.Metadata/GetSpace",
       "trpc.moox.storage.Metadata/ListDatasets"
@@ -2063,6 +2071,7 @@
       "trpc.moox.collector.MarketFetchExecutor/Invoke",
       "trpc.moox.egress.Proxy/Do",
       "trpc.moox.logcenter.LogCenter/Ingest",
+      "trpc.moox.monitor.MonitorMgr/ReportMetrics",
       "trpc.moox.ops.SecretMgr/GetCloudCredential",
       "trpc.moox.ops.SecretMgr/GetReadonlyExchangeKey",
       "trpc.moox.storage.DataView/GetViewState",
@@ -2094,6 +2103,7 @@
       "trpc.moox.collector.StreamCollector/ReportStreamPeriods",
       "trpc.moox.collector.StreamCollector/StreamHeartbeat",
       "trpc.moox.logcenter.LogCenter/Ingest",
+      "trpc.moox.monitor.MonitorMgr/ReportMetrics",
       "trpc.moox.storage.Metadata/ListSubjects",
       "trpc.moox.storage.PrimaryStore/CommitTimeSeriesBatch",
       "trpc.moox.storage.PrimaryStore/UpsertFields"
@@ -2334,10 +2344,12 @@
       "trpc.moox.trade.TradeConsoleService/UpsertDigestSchedule"
     ],
     "egress-proxy": [
-      "trpc.moox.logcenter.LogCenter/Ingest"
+      "trpc.moox.logcenter.LogCenter/Ingest",
+      "trpc.moox.monitor.MonitorMgr/ReportMetrics"
     ],
     "eventbus": [
-      "trpc.moox.logcenter.LogCenter/Ingest"
+      "trpc.moox.logcenter.LogCenter/Ingest",
+      "trpc.moox.monitor.MonitorMgr/ReportMetrics"
     ],
     "factor-engine": [
       "trpc.moox.factor.FactorEngine/EngineHeartbeat",
@@ -2359,6 +2371,7 @@
     "factor-mgr": [
       "trpc.moox.collector.CollectMgr/ListHistorySeeds",
       "trpc.moox.logcenter.LogCenter/Ingest",
+      "trpc.moox.monitor.MonitorMgr/ReportMetrics",
       "trpc.moox.storage.Metadata/DeleteDataset",
       "trpc.moox.storage.Metadata/GetDataset",
       "trpc.moox.storage.Metadata/ListDatasetColumns",
@@ -2375,13 +2388,17 @@
     ],
     "host-gateway": [
       "trpc.moox.admin.GatewayControl/PullSnapshot",
-      "trpc.moox.logcenter.LogCenter/Ingest"
+      "trpc.moox.logcenter.LogCenter/Ingest",
+      "trpc.moox.monitor.MonitorMgr/ReportMetrics"
     ],
-    "logcenter": [],
+    "logcenter": [
+      "trpc.moox.monitor.MonitorMgr/ReportMetrics"
+    ],
     "monitor": [
       "trpc.moox.collector.CollectMgr/GetTaskResultInventory",
       "trpc.moox.collector.CollectMgr/ListTagSyncStatus",
       "trpc.moox.logcenter.LogCenter/Ingest",
+      "trpc.moox.monitor.MonitorMgr/ReportMetrics",
       "trpc.moox.ops.SysDeploy/GetCatalog",
       "trpc.moox.ops.SysDeploy/ListDeployments",
       "trpc.moox.ops.SysDeploy/ListHosts",
@@ -2660,10 +2677,12 @@
     ],
     "scf-collector": [],
     "storage-primary": [
-      "trpc.moox.logcenter.LogCenter/Ingest"
+      "trpc.moox.logcenter.LogCenter/Ingest",
+      "trpc.moox.monitor.MonitorMgr/ReportMetrics"
     ],
     "storage-view": [
-      "trpc.moox.logcenter.LogCenter/Ingest"
+      "trpc.moox.logcenter.LogCenter/Ingest",
+      "trpc.moox.monitor.MonitorMgr/ReportMetrics"
     ],
     "strategy": [
       "trpc.moox.collector.CollectMgr/ListHistorySeeds",
@@ -2677,6 +2696,7 @@
       "trpc.moox.factor.FactorMgr/ListFactorTasks",
       "trpc.moox.factor.FactorMgr/SubmitFactorParams",
       "trpc.moox.logcenter.LogCenter/Ingest",
+      "trpc.moox.monitor.MonitorMgr/ReportMetrics",
       "trpc.moox.storage.DataView/GetViewState",
       "trpc.moox.storage.DataView/QueryTimeSeriesRows",
       "trpc.moox.storage.Metadata/GetDataset",
@@ -2690,6 +2710,7 @@
     ],
     "trade": [
       "trpc.moox.logcenter.LogCenter/Ingest",
+      "trpc.moox.monitor.MonitorMgr/ReportMetrics",
       "trpc.moox.monitor.MonitorMgr/SendDigest",
       "trpc.moox.ops.SecretMgr/GetExchangeCredential",
       "trpc.moox.storage.Metadata/ListTagMembers"

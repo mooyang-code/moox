@@ -165,7 +165,7 @@ func Run(ctx context.Context, cfg Config, build BuildInfo) (err error) {
 	if err := healthz.RegisterNoProtocolServiceMux(health, healthz.StandardMux(state.Snapshot, promhttp.Handler())); err != nil {
 		return err
 	}
-	// 组件健康只看上报：每 30 秒经 EventBus 把指标快照与就绪判断报给 Monitor（照 egress-proxy）。
+	// 组件健康只看上报：每 30 秒经网关把指标快照与就绪判断报给 Monitor（照 egress-proxy），网关客户端自己建（见 connectReportGateway）。
 	// 部署总会注入运行身份；没有身份时（本机测试）只记一条日志，不上报。
 	if reporter, err := report.NewHandler(report.DefaultConfig(Component, Component)); err != nil {
 		log.Warnf("日志中心的指标上报没有启用：%v", err)
@@ -173,6 +173,7 @@ func Run(ctx context.Context, cfg Config, build BuildInfo) (err error) {
 		reporter.SetReadiness(healthz.Readiness(state.Snapshot))
 		reportCtx, stopReport := context.WithCancel(ctx)
 		defer stopReport()
+		go connectReportGateway(reportCtx, reportGatewayEnvFromOS(), dialReportGateway)
 		go reporter.Run(reportCtx)
 	}
 

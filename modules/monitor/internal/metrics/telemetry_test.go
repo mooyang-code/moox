@@ -2,14 +2,13 @@ package metrics
 
 import (
 	"testing"
-	"time"
 
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
 func TestRecordIngestUpdatesBoundedTelemetry(t *testing.T) {
 	before := testutil.ToFloat64(ingestTotal.WithLabelValues("success", ""))
-	recordIngest(nil, "success", time.Now().Add(-time.Second))
+	RecordIngest(nil)
 	if got := testutil.ToFloat64(ingestTotal.WithLabelValues("success", "")); got != before+1 {
 		t.Fatalf("success total = %v", got)
 	}

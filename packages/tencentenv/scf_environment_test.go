@@ -67,8 +67,7 @@ func TestCollectorMarketFetchEnvironmentRejectsIncompleteOrInvalidValues(t *test
 	}
 	// 函数不连 EventBus：出现任何 EventBus 变量都拒绝，报错里带变量名、不带值。
 	for _, key := range []string{
-		"MOOX_EVENTBUS_NATS_URL", "MOOX_EVENTBUS_NATS_PASSWORD", "MOOX_EVENTBUS_NATS_TLS_CA_FILE", "MOOX_EVENTBUS_NATS_TLS_CA_PEM_B64",
-		"MOOX_METRICS_EVENTBUS_URL", "MOOX_METRICS_EVENTBUS_CREDENTIAL_FILE", "NATS_URL",
+		"MOOX_EVENTBUS_NATS_URL", "MOOX_EVENTBUS_NATS_PASSWORD", "MOOX_EVENTBUS_NATS_TLS_CA_FILE", "MOOX_EVENTBUS_NATS_TLS_CA_PEM_B64", "NATS_URL",
 	} {
 		t.Run("eventbus "+key, func(t *testing.T) {
 			copy := clone()

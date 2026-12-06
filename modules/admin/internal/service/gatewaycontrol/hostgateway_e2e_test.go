@@ -425,7 +425,7 @@ func startGatewayExecutable(t *testing.T, binary, framework string, cfg hostgate
 	output, err := os.OpenFile(filepath.Join(dir, "process.log"), os.O_CREATE|os.O_WRONLY, 0o600)
 	require.NoError(t, err)
 	cmd := exec.Command(binary, "--config", path, "--conf", framework)
-	cmd.Env = append(os.Environ(), "MOOX_INSTANCE_ID="+cfg.Host.ID, "MOOX_NODE_ID="+cfg.Host.ID, "MOOX_BOOT_ID=synthetic-boot", "MOOX_METRICS_EVENTBUS_URL=nats://127.0.0.1:1", "MOOX_GATEWAY_ROUTE_SYNC_STALE_AFTER_SECONDS=90")
+	cmd.Env = append(os.Environ(), "MOOX_INSTANCE_ID="+cfg.Host.ID, "MOOX_NODE_ID="+cfg.Host.ID, "MOOX_BOOT_ID=synthetic-boot", "MOOX_GATEWAY_ROUTE_SYNC_STALE_AFTER_SECONDS=90")
 	cmd.Stdout, cmd.Stderr = output, output
 	require.NoError(t, cmd.Start())
 	p := &gatewayExecutable{cmd: cmd, done: make(chan error, 1), log: output.Name(), host: cfg.Host.ID}

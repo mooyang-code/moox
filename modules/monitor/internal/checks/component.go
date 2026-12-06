@@ -22,7 +22,7 @@ type componentItem struct {
 //   - 未就绪 ready:{主机}:{组件}：上报新鲜时按上报里的就绪判断；停止上报期间保持原状态，由停止上报那一条说明；
 //   - 反复重启 restart:{主机}:{组件}：10 分钟内启动标识变了 3 次（全新部署的第一次启动不算变化）。
 //
-// 三类都依赖观测输入：观测输入中断或刚恢复时随其余依赖观测输入的检查一起冻结（见 ObservationIndependent）。
+// 三类都按上报判断：Monitor 刚启动时库里的上报都是停机前的旧值，三类随业务域其余检查一起冻结（见 NewBusinessReporter）。
 func componentHealthItems(services []monitorobservability.ServiceStatus) []componentItem {
 	var out []componentItem
 	for _, service := range services {

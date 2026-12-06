@@ -60,9 +60,6 @@ func eventBusRoleACL(role events.Role) (publish, subscribe []string) {
 			fmt.Sprintf("$JS.API.CONSUMER.MSG.NEXT.%s.%s", stream, name),
 			fmt.Sprintf("$JS.ACK.%s.%s.>", stream, name),
 		)
-		if consumer.Deletable() {
-			publish = append(publish, fmt.Sprintf("$JS.API.CONSUMER.DELETE.%s.%s", stream, name))
-		}
 	}
 	return publish, []string{"_INBOX.>"}
 }
