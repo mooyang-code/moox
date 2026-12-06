@@ -85,7 +85,7 @@ async function mockGateway(route: Route) {
   if (method === "ListSpaces") {
     return route.fulfill({
       json: ok({
-        spaces: [{ space_id: "crypto", name: "加密货币", owner: "e2e", status: "active" }],
+        spaces: [{ space_id: "crypto", name: "加密货币", status: "active" }],
         page_result: { page: 1, size: 20, total: 1, has_more: false }
       })
     });
