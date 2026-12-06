@@ -144,7 +144,7 @@ env -u HTTP_PROXY -u HTTPS_PROXY moox-cli import --pack <包目录> --target sto
 ## 8. 等本数据集的 View 追平
 
 - `moox-cli doctor alerts --file ./moox.toml` 里该 View 不再报“等待中”（屏蔽期间告警仍照常评估与记录，只是不推送）；
-- 对比 View 与 Primary 的输出水位指标，或通过 DataView 按数据集查询（`data view state --dataset-id <数据集>`）；`data kline get --limit 1` 只读 Primary，不能证明 View 已追平。
+- 对比 View 与 Primary 的输出水位指标，或通过 DataView 按数据集查询（`data view state --space-id <空间> --dataset-id <数据集>`）；`data kline get --limit 1` 只读 Primary，不能证明 View 已追平。
 - 历史行已超过 View 年龄上限时，缺行属于预期；查看 `moox_storage_view_expired_rows_dropped_total{space,freq}`，用未超期的补采或实时行验证 View 追平，不要求 View 与整个 Primary 导入尾窗行数相等。
 
 追不平就停下汇报，不要靠重启或重建 View 解决（`repair-view` 是破坏性运维，需要用户确认，见 `cli-operations.md`）。
@@ -160,7 +160,7 @@ env -u HTTP_PROXY -u HTTPS_PROXY moox-cli import --pack <包目录> --target sto
 
   退出码非零或有“行数不一致 / 读取失败”的标的就停下汇报（读取失败多半是 Storage 忙，稍后重跑脚本即可）。
 - **因子机本地**：每个标的本地最早一根等于 `manifest.json` 的 `first_utc`；因子机同步器接上之后本地最晚一根等于 Storage 最晚一根；
-  `[文件末根, 现在]` 内没有填充行（有说明缺口没补全）。本地边界用引擎接口：`moox-cli gateway call trpc.moox.factor.EngineControl GetSeriesBounds --file ./moox.toml --data '{"space_id":"…","dataset_id":"…","frequency":"…","subject_id":"…"}'`。
+  `[文件末根, 现在]` 内没有填充行（有说明缺口没补全）。本地边界用引擎接口：`moox-cli gateway call trpc.moox.factor.EngineControl GetSeriesBounds --file ./moox.toml --space-id … --data '{"space_id":"…","dataset_id":"…","frequency":"…","subject_id":"…"}'`。
 
 ## 10. 解除屏蔽
 
@@ -186,7 +186,7 @@ env -u HTTP_PROXY -u HTTPS_PROXY moox-cli monitor unmute --file ./moox.toml
 
 - 策略 `min_age_bars` 按关联因子任务的结果 View 的覆盖判断：任务可以先于策略运行积累历史，结果 View 的覆盖不够时启用被拒绝。
 - 用到 `bars[-1]` 因子列的规则，启用后的第一期会以 `previous_version_unknown` 整期跳过，第二期起正常（新实例没有持仓，不会触发退出）。
-- 需要历史因子值时再手动补算：`moox-cli factor recalc submit --avoid auto --task-id <任务> --from … --to …` 指定范围。每个补算块会往 Storage 写几十万行因子结果，
+- 需要历史因子值时再手动补算：`moox-cli factor recalc submit --space-id <空间> --avoid auto --task-id <任务> --from … --to …` 指定范围。每个补算块会往 Storage 写几十万行因子结果，
   Storage 的 View 约 1 万行/秒才消化得完，范围按需、一次不要太大。
 
 ## 常见问题

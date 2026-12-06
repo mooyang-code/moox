@@ -22,11 +22,11 @@ Factor 的实时入口是 durable `factor_collector_period_v1`。积压时查看
 来丢弃尚未处理的周期；恢复服务后由 JetStream 重投，历史修正通过显式 Recalc job 完成。
 
 ```bash
-./bin/moox-cli factor recalc submit --avoid auto --task-id ftask_spot_1m \
+./bin/moox-cli factor recalc submit --space-id crypto --avoid auto --task-id ftask_spot_1m \
   --from 2026-10-04T00:00:00Z --to 2026-10-04T01:00:00Z
-./bin/moox-cli factor recalc list --task-id ftask_spot_1m      # 查看作业
-./bin/moox-cli factor recalc show --job-id <作业>
-./bin/moox-cli factor recalc cancel --job-id <作业>
+./bin/moox-cli factor recalc list --space-id crypto --task-id ftask_spot_1m      # 查看作业
+./bin/moox-cli factor recalc show --space-id crypto --job-id <作业>
+./bin/moox-cli factor recalc cancel --space-id crypto --job-id <作业>
 ```
 
 ### 补采、补算的避让

@@ -3,6 +3,7 @@ package command
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -32,6 +33,11 @@ func newGatewayCallCommand() *cobra.Command {
 			if reason, denied := gatewayCallDenied[args[0]+"/"+args[1]]; denied {
 				return fmt.Errorf("gateway call 不允许调用 %s %s：%s", args[0], args[1], reason)
 			}
+			// 没有默认空间：漏写时不能静默落到某个空间。不分空间的方法服务端忽略这个值。
+			space = strings.TrimSpace(space)
+			if space == "" {
+				return errors.New("缺少 --space-id")
+			}
 			body, err := readGatewayCallBody(data)
 			if err != nil {
 				return err
@@ -50,7 +56,7 @@ func newGatewayCallCommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&file, "file", defaultSetupFile, "初始化配置文件")
-	cmd.Flags().StringVar(&space, "space-id", "crypto", "请求携带的空间 ID")
+	cmd.Flags().StringVar(&space, "space-id", "", "请求携带的空间 ID（必填；不分空间的方法服务端忽略）")
 	cmd.Flags().StringVar(&data, "data", "{}", "请求 JSON；@文件 读取文件，- 读取标准输入")
 	cmd.Flags().StringVar(&host, "host", "", "只调用这台主机上的服务（moox.toml 里的主机名）；默认本机优先")
 	cmd.Flags().BoolVar(&yes, "yes", false, "确认执行写方法；不加只预览（只读方法不受影响）")
