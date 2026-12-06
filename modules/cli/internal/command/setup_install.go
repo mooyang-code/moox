@@ -58,7 +58,8 @@ var updateStepKinds = []string{installOperator, installFirewall, installDeploy, 
 
 // setupUpdateNote 是已装好系统保留数据更新时固定的说明。
 const setupUpdateNote = "数据保留；只换二进制与配置，不重新初始化、不启动空间：手工停用的任务保持停用，组件按 moox.toml 的声明启停（setup stop 临时停掉的会被重新拉起）。新版本带来的业务空间、数据集、内置采集任务和云函数代码包不会随保留更新到位，" +
-	"在 moox.toml 里新开了云函数采集或换了 [scf_plan.cloud_account] 要重新部署 Collector 才生效，需要时再运行 setup init（只建不改）。" +
+	"在 moox.toml 里新开了云函数采集时再运行一次 setup init（只建不改）；[scf_plan.cloud_account] 的配置这次就会重新渲染并重启 Collector，但换了云账号或 COS 桶、地域时要手工跑一次 " +
+	"moox-cli collector function upload（桶与地域不入库，库里同名的可用代码包会让 setup init 跳过上传，而它指向旧桶，建函数会一直失败）。" +
 	"配置每次部署都从这个版本的模板重新渲染，手工调过的值要写在 [overrides] 里才会保留"
 
 // setupInstallStep 是安装或更新的一步。Components 为空表示这台主机的全部组件。

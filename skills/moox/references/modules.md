@@ -54,7 +54,7 @@
 - 云函数由 Collector 的对账器按采集计划自动建、自动修，不需要手工创建或部署：`collector function package`（构建代码包）、`upload`（构建或使用现成的包并只上传，落后的函数自动升级）、
   `list`（现场读回计划里的函数与期望比对，`--drift` 只看不一致的；本空间命名空间 `moox-<空间>-plan` 里不在计划中的函数单列为计划外，定时器已被停掉）、`delete`（按名字或前缀删函数，只在本空间的命名空间里找，默认只预览；`--namespace`、`--region` 只删这个命名空间、地域里的；计划里的函数删掉后下一轮重建）、
   `probe-egress`（取各采集函数此刻的公网出口 IP）、`inspect|attach-vpc|invoke`（直调腾讯云 SCF 检查网络配置、绑定 VPC 子网或直接调用函数）。
-- 代码包：`collector package list|delete`；可用地域是编在二进制里的静态表（`packages/tencentenv`），没有命令也没有接口。云配置全系统只有 `moox.toml` 的 `[scf_plan.cloud_account]` 那一份（账号 ID、密钥 ID、COS 地域与桶），改完重新部署 Collector 生效，没有接口也没有页面能改。
+- 代码包：`collector package list|delete`；可用地域是编在二进制里的静态表（`packages/tencentenv`），没有命令也没有接口。云配置全系统只有 `moox.toml` 的 `[scf_plan.cloud_account]` 那一份（账号 ID、密钥 ID、COS 地域与桶），改完重新部署 Collector 生效，没有接口也没有页面能改；换账号或换 COS 桶、地域后要手工 `collector function upload` 上传一次代码包。从云账号还有库表的旧版本升级过来要先改配置、重建 Collector 库，见 `docs/模块/采集.md` 第 10 节“云配置与密钥”。
   换过云账号之后，旧账号下建的函数 Collector 管不到，`collector function delete` 也删不到，用 `collector function inspect` 查出来再到腾讯云控制台手工删。
 - **OKX 行情**（crypto，内置数据源，但没有默认标签与任务）：先建自动标签，再按标签建任务。标签属性 `market_type` 写 `spot` 或 `swap`、`sync.source=okx`、`sync.exclude_categories=non_crypto,stablecoin`（去掉股票、商品合约与稳定币），例如
 

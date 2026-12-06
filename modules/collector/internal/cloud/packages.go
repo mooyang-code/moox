@@ -206,7 +206,8 @@ func (p *Packages) remove(ctx context.Context, pkg Package) error {
 }
 
 // objectStore 用配置里云账号的桶、地域与密钥打开 COS。
-// 换过账号或桶的话，旧对象删不掉（云上留几个旧代码包，记录照常删），上线注意事项里写明。
+// 换过账号或桶的话，旧对象删不掉（云上留几个旧代码包，记录照常删），要手工清；
+// 换桶后还要手工上传一次代码包，见 docs/模块/采集.md 第 10 节“云配置与密钥”。
 func (p *Packages) objectStore(ctx context.Context) (objectStore, error) {
 	if err := p.account.Validate(); err != nil {
 		return nil, err
