@@ -18,15 +18,15 @@
         <dl>
           <div>
             <dt>CPU</dt>
-            <dd>{{ percent(row.cpuUsage) }}</dd>
+            <dd :class="{ exceeded: row.cpuExceeded }">{{ percent(row.cpuUsage) }}</dd>
           </div>
           <div>
             <dt>内存</dt>
-            <dd>{{ percent(row.memoryUsage) }}</dd>
+            <dd :class="{ exceeded: row.memoryExceeded }">{{ percent(row.memoryUsage) }}</dd>
           </div>
           <div>
             <dt>文件系统</dt>
-            <dd>{{ percent(row.filesystemUsage) }}</dd>
+            <dd :class="{ exceeded: row.filesystemExceeded }">{{ percent(row.filesystemUsage) }}</dd>
           </div>
         </dl>
       </button>
@@ -133,6 +133,10 @@ const percent = (value: number | null) => (value === null ? "--" : `${value}%`);
   margin: 2px 0 0;
   font-size: 12px;
   font-weight: 600;
+}
+/* 占用到了 Monitor 的告警阈值：和卡片视图一样标红 */
+.rail-item dd.exceeded {
+  color: #dc2626;
 }
 .detail-pane {
   min-width: 0;

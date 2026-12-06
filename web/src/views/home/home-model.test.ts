@@ -205,7 +205,7 @@ describe("home data rows", () => {
     expect(items[2].when).toBe("10 分钟前");
   });
 
-  it("takes the host tone from Monitor and flags values at the backend threshold", () => {
+  it("takes the host tone and attention from Monitor; high usage does not change the host state", () => {
     const [host, noRule] = hostRows([
       {
         host_id: "h",
@@ -222,15 +222,15 @@ describe("home data rows", () => {
       },
       { host_id: "g", status: "degraded", cpu_available: true, cpu_percent: 99 }
     ]);
-    // 占用高不改变主机状态：状态只看 Monitor 的 status，资源超限由主机类告警报出
-    expect(noRule).toMatchObject({ tone: "warn", hot: { cpu: false, memory: false, disk: false } });
+    // 占用高不改变主机状态：状态只看 Monitor 的 status，资源超限由主机类告警报出、进“待处理”
+    expect(noRule).toMatchObject({ tone: "warn", attention: true });
     expect(host).toMatchObject({
       name: "vm-1",
       tone: "ok",
+      attention: false,
       cpu: "91%",
       memory: "30%",
-      disk: "—",
-      hot: { cpu: true, memory: false, disk: false }
+      disk: "—"
     });
   });
 
@@ -324,7 +324,7 @@ describe("home tiles", () => {
     expect(cards.map(card => [card.key, card.value, card.unit, card.note, card.tone])).toEqual([
       ["strategy", "1", " / 1 有效", "2 个标的 · 40% 仓位", "ok"],
       ["factor", "0", " 个任务", "0 个因子 · 收盘 —", "idle"],
-      ["freshness", "1", " / 2 正常", "1 条落后 · 收盘 09:46:00 UTC", "warn"],
+      ["freshness", "1", " / 2 正常", "1 条需关注 · 收盘 09:46:00 UTC", "warn"],
       ["alerts", "0", "", "组件、数据与主机", "idle"]
     ]);
   });
@@ -403,7 +403,7 @@ describe("home tiles", () => {
     );
     // 异常的任务 / 数据集排在前面：卡片上的时间就是它们自己的收盘时间，不会被正常的覆盖。
     expect(bad[1]).toMatchObject({ note: "1 个异常 · 收盘 09:30:00 UTC", tone: "warn" });
-    expect(bad[2]).toMatchObject({ note: "1 条落后 · 收盘 08:01:00 UTC", tone: "warn" });
+    expect(bad[2]).toMatchObject({ note: "1 条需关注 · 收盘 08:01:00 UTC", tone: "warn" });
     expect(bad[1].hint).toContain("收盘时间");
     expect(bad[2].hint).toContain("收盘时间");
   });

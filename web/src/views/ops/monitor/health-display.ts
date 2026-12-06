@@ -15,12 +15,37 @@ import {
 /** 健康状态的统一色调：正常、需要关注、异常、无观测（未知、停用、不检查）。首页、监控页、主机工作台共用。 */
 export type Tone = "ok" | "warn" | "bad" | "idle";
 
-/** Monitor 给出的状态（healthy、degraded、down 等）换成色调。 */
+export interface Classified {
+  tone: Tone;
+  /** 需要关注：异常、需关注与未知 */
+  attention: boolean;
+  /** 已停用、不检查：不计入正常比例的分母 */
+  inactive: boolean;
+}
+
+/**
+ * Monitor 状态的唯一分类：异常、需关注、未知算需要关注；已停用、不检查不算需要关注，也不计入分母。
+ * 首页、监控页、主机工作台的“需关注”与分母都按它算。
+ */
+export function classify(status?: string): Classified {
+  switch (status) {
+    case "healthy":
+      return { tone: "ok", attention: false, inactive: false };
+    case "degraded":
+      return { tone: "warn", attention: true, inactive: false };
+    case "down":
+      return { tone: "bad", attention: true, inactive: false };
+    case "disabled":
+    case "unchecked":
+      return { tone: "idle", attention: false, inactive: true };
+    default:
+      return { tone: "idle", attention: true, inactive: false };
+  }
+}
+
+/** 只取颜色；“需关注”和分母用 classify。 */
 export function toneOf(status?: string): Tone {
-  if (status === "healthy") return "ok";
-  if (status === "degraded") return "warn";
-  if (status === "down") return "bad";
-  return "idle";
+  return classify(status).tone;
 }
 
 const TONE_ICON: Record<Tone, string> = {
