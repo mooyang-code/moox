@@ -4,7 +4,7 @@
       <div class="toolbar-right">
         <a-space>
           <a-tooltip content="重连">
-            <a-button size="small" type="text" :disabled="!sessionId" @click="reconnect">
+            <a-button size="small" type="text" :disabled="!sessionId && !connectFailed" @click="reconnect">
               <template #icon><icon-sync /></template>
               重连
             </a-button>
@@ -36,7 +36,7 @@
       <div v-if="!sessionId" class="terminal-placeholder">
         <div class="placeholder-content">
           <icon-desktop style="font-size: 48px; color: var(--color-text-4)" />
-          <p>请从主机列表点击连接以建立 SSH 连接</p>
+          <p>{{ connectFailed ? "连接失败，点“重连”再试" : "正在连接…" }}</p>
         </div>
       </div>
     </div>
@@ -73,6 +73,8 @@ const props = defineProps<{ hostId: string }>();
 const terminalEl = ref<HTMLElement>();
 const sessionId = ref("");
 const connected = ref(false);
+// 最近一次建会话失败（这时还没有会话）：占位提示改成点“重连”再试，重连按钮可用
+const connectFailed = ref(false);
 const fileManagerVisible = ref(false);
 let terminal: Terminal | undefined;
 let fitAddon: FitAddon | undefined;
@@ -80,10 +82,11 @@ let ws: WebSocket | undefined;
 let resizeObserver: ResizeObserver | undefined;
 // 每次建连开一个新请求：重连或卸载会作废进行中的建连，迟到的会话被断开，旧 WebSocket 的事件不再写终端
 const connection = createLatestRequestGuard();
+// 卸载后不再建连：点了重连、旧会话还没断开就关掉弹窗时，重连不能再建一个没人断开的会话
+let unmounted = false;
 
-// The terminal is mounted inside an Arco modal. During the modal transition
-// the wrapper can briefly report a zero-sized layout, which makes xterm's
-// first fit produce invalid PTY dimensions for the WebSocket handshake.
+// 终端挂在 Arco 弹窗里，弹窗过渡期间容器可能短暂量出零尺寸：先等容器有了尺寸再 fit，
+// 否则首次 fit 算出的行列不能用作建连尺寸。最多等 30 帧。
 const waitForTerminalLayout = async (el: HTMLElement) => {
   for (let attempt = 0; attempt < 30; attempt += 1) {
     const rect = el.getBoundingClientRect();
@@ -100,7 +103,7 @@ const waitForTerminalLayout = async (el: HTMLElement) => {
   return false;
 };
 
-// The server rejects dimensions below 40x2.
+// 服务端拒绝小于 40×2 的尺寸，这里按下限取；行列还没算出来时用 80×24
 const terminalDimensions = (term: Terminal) => ({
   width: Math.max(Number.isFinite(term.cols) ? term.cols : 80, 40),
   height: Math.max(Number.isFinite(term.rows) ? term.rows : 24, 2)
@@ -109,20 +112,25 @@ const terminalDimensions = (term: Terminal) => ({
 const errorText = (error: unknown) => (error instanceof Error && error.message ? error.message : "");
 
 async function connect() {
+  if (unmounted) return;
   const attempt = connection.begin();
+  connectFailed.value = false;
   let id = "";
   try {
     id = (await createSSHSession({ host_id: props.hostId })).session_id || "";
   } catch (error) {
-    if (attempt.isLatest()) Message.error(`创建 SSH 会话失败：${errorText(error) || "未知错误"}`);
+    if (!attempt.isLatest()) return;
+    connectFailed.value = true;
+    Message.error(`创建 SSH 会话失败：${errorText(error) || "未知错误"}`);
     return;
   }
   if (!attempt.isLatest()) {
-    // 建连期间卸载了：这个会话没有人用，直接断开
+    // 建连期间重连或卸载了：这个会话没有人用，直接断开
     if (id) void disconnectSSHSession(id).catch(() => undefined);
     return;
   }
   if (!id) {
+    connectFailed.value = true;
     Message.error("创建会话失败：无法获取 session_id");
     return;
   }
@@ -152,11 +160,14 @@ async function openTerminal(id: string, attempt: LatestRequest) {
   term.open(container);
   terminal = term;
   fitAddon = fit;
-  // 行列真的变了才调整服务端的 PTY；连接建立前的变化不发，初始尺寸由连接地址带上
+  // 把当前行列告诉服务端的 PTY。失败（会话刚关闭、网络抖动）不弹错：PTY 保持原尺寸，下次行列变化再发
+  const sendSize = () => {
+    const size = terminalDimensions(term);
+    void resizeSSHTerminal(id, size.width, size.height).catch(() => undefined);
+  };
+  // 行列真的变了才调整；连接建立前的变化不发，由下面 onopen 补发
   term.onResize(() => {
-    if (ws?.readyState !== WebSocket.OPEN) return;
-    const { width, height } = terminalDimensions(term);
-    void resizeSSHTerminal(id, width, height);
+    if (ws?.readyState === WebSocket.OPEN) sendSize();
   });
 
   const hasLayout = await waitForTerminalLayout(container);
@@ -165,7 +176,7 @@ async function openTerminal(id: string, attempt: LatestRequest) {
   try {
     fit.fit();
   } catch {
-    // ignore initial fit error
+    // 首次 fit 失败就按兜底尺寸建连
   }
   // 弹窗过渡太慢时先用兜底尺寸连上，布局好了由 ResizeObserver 再 fit、调整 PTY
   const { width, height } = terminalDimensions(term);
@@ -191,6 +202,10 @@ async function openTerminal(id: string, attempt: LatestRequest) {
     connected.value = true;
     term.loadAddon(new AttachAddon(socket));
     term.focus();
+    // 握手期间行列变了（弹窗过渡慢时按兜底尺寸建连，布局好了才 fit）：那时 onResize 没发，这里补发一次，
+    // 免得本地终端和服务端 PTY 的尺寸一直对不上
+    const size = terminalDimensions(term);
+    if (size.width !== width || size.height !== height) sendSize();
   };
   socket.onclose = () => {
     if (!attempt.isLatest()) return;
@@ -249,7 +264,7 @@ onMounted(() => {
       try {
         fitAddon.fit();
       } catch {
-        // ignore fit errors during transition
+        // 弹窗过渡中 fit 失败忽略，下次尺寸变化再 fit
       }
     });
     resizeObserver.observe(el);
@@ -258,6 +273,7 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  unmounted = true;
   resizeObserver?.disconnect();
   void closeSession();
 });
@@ -272,7 +288,7 @@ onUnmounted(() => {
   overflow: hidden;
 }
 
-/* ---------- Toolbar ---------- */
+/* ---------- 工具栏 ---------- */
 
 .toolbar {
   display: flex;
@@ -303,7 +319,7 @@ onUnmounted(() => {
   align-items: center;
 }
 
-/* ---------- Terminal area ---------- */
+/* ---------- 终端区域 ---------- */
 
 .terminal-area {
   flex: 1;
