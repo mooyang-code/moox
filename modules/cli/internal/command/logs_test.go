@@ -681,6 +681,56 @@ func TestLogsHitsAndFacetsSendLogsQL(t *testing.T) {
 	assert.Equal(t, now.Add(-30*time.Minute).UnixMilli(), gateway.facets.GetStartAt())
 }
 
+// 一轮取完（没有 has_more）就把起点推到这一轮的终点：长时间没有新的匹配行时，每次查询的窗口仍只有一个轮询间隔。
+func TestLogsTailAdvancesWindowWhenNothingMatches(t *testing.T) {
+	start := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	now := start
+	gateway := &logsFakeGateway{now: func() time.Time { return now }}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	clock := logsClock{now: func() time.Time { return now }, wait: func(ctx context.Context, d time.Duration) error {
+		if now.Sub(start) >= time.Hour {
+			cancel()
+			return ctx.Err()
+		}
+		now = now.Add(d)
+		return nil
+	}}
+	previous := openCommandGateway
+	openCommandGateway = func(context.Context, string, *topology.Config) (commandGateway, error) { return gateway, nil }
+	t.Cleanup(func() { openCommandGateway = previous })
+	require.NoError(t, runLogsTail(ctx, &bytes.Buffer{}, &bytes.Buffer{}, logsTailFlags{Since: time.Hour}, clock))
+	require.Greater(t, len(gateway.queries), 1000)
+	for i, q := range gateway.queries {
+		assert.Equal(t, logsTailInterval.Milliseconds(), q.GetEndAt()-q.GetStartAt(), "第 %d 次查询的窗口", i)
+		assert.Empty(t, q.GetCursor())
+		if i > 0 {
+			assert.Equal(t, gateway.queries[i-1].GetEndAt(), q.GetStartAt(), "接着上一轮的终点取，不重不漏")
+		}
+	}
+
+	// 有新行时照常输出，之后的起点推到那一轮的终点。
+	gateway.queries = nil
+	ms := now.Add(time.Second).UnixMilli()
+	gateway.rows = append(gateway.rows, logsFakeRow{row: &logcenterpb.LogRow{LoggedAt: ms, Seq: 1, Cursor: logsCursor(ms, 1)}, arrive: now.Add(time.Second)})
+	ctx2, cancel2 := context.WithCancel(t.Context())
+	defer cancel2()
+	stop := now.Add(20 * time.Second)
+	clock.wait = func(ctx context.Context, d time.Duration) error {
+		if !now.Before(stop) {
+			cancel2()
+			return ctx.Err()
+		}
+		now = now.Add(d)
+		return nil
+	}
+	var out bytes.Buffer
+	require.NoError(t, runLogsTail(ctx2, &out, &bytes.Buffer{}, logsTailFlags{Since: time.Hour}, clock))
+	assert.Equal(t, 1, strings.Count(out.String(), logsCursor(ms, 1)), "新行只输出一次")
+	last := gateway.queries[len(gateway.queries)-1]
+	assert.Equal(t, logsTailInterval.Milliseconds(), last.GetEndAt()-last.GetStartAt())
+}
+
 // tail 的每一次请求都带着 LogsQL。
 func TestLogsTailSendsLogsQLEveryRound(t *testing.T) {
 	start := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
