@@ -8,6 +8,7 @@ package period
 import (
 	"errors"
 	"fmt"
+	"math"
 	"testing"
 	"time"
 
@@ -20,7 +21,7 @@ import (
 type legacyFixedClock struct{ duration time.Duration }
 
 func legacyBarsDuration(n int, duration time.Duration) (time.Duration, error) {
-	if n < 0 || duration <= 0 {
+	if n < 0 || duration <= 0 || int64(n) > math.MaxInt64/int64(duration) {
 		return 0, fmt.Errorf("%d 根 %s 的 bar 超出可表示的时间范围", n, duration)
 	}
 	return time.Duration(n) * duration, nil
