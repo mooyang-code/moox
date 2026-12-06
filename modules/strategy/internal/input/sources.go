@@ -60,10 +60,6 @@ func (r Resolved) HasSources() bool { return len(r.Sources) > 0 }
 // SourceNames 返回绑定的附加来源名（排序）。
 func (r Resolved) SourceNames() []string { return sortedKeys(r.Sources) }
 
-// Gathers 报告实例要先记下到达的事件、到齐再求值：绑定了多个主帧任务，或绑定了附加来源。只绑一个主帧任务、没有来源的实例
-// 到达即求值，不写到达记录。
-func (r Resolved) Gathers() bool { return len(r.Tasks) > 1 || r.HasSources() }
-
 // RoleOfDataset 说明一个 View 在绑定里的角色：主帧（source 为空、reference 为假）、附加来源（source 是来源名）或参考市场（reference 为真）。
 // key 是主帧、来源与参考市场的任务键（市场）。
 func (r Resolved) RoleOfDataset(datasetID string) (key, source string, reference, ok bool) {

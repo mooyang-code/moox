@@ -413,7 +413,7 @@ func MemberParamValues(plan Plan, member domain.MemberDef, subject string) map[s
 	if len(names) == 0 {
 		return values
 	}
-	snapshot := snapshotOf(plan, member)
+	snapshot := snapshotOf(plan.Params, member)
 	for _, name := range names {
 		values[name] = snapshot.Value(name, subject)
 	}

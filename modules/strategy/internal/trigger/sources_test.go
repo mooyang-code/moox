@@ -179,17 +179,17 @@ func TestSourceReadinessOnAlignedBar(t *testing.T) {
 	}
 }
 
-// 只绑一个主帧任务、没有来源的实例走原路径：到达即求值，不写到达记录。
-func TestSingleTaskInstanceWritesNoArrival(t *testing.T) {
+// 只绑一个主帧任务、没有来源的实例也先写到达记录（审查 SG1）：记下即到齐，照常求值。
+func TestSingleTaskInstanceWritesArrival(t *testing.T) {
 	h := newHarness(t, rankDSL, nil)
 	h.frame(1, map[string]map[string]float64{"A": {"m": 3}, "B": {"m": 1}})
 	expectAck(t, h.deliver(1))
 	if h.resultAt(1).Status != store.StatusOK {
-		t.Fatal("应直接求值")
+		t.Fatal("记下即到齐，应照常求值")
 	}
 	records, err := h.repo.ReadyEventsAt(context.Background(), "i1", h.session, barStart(1).Add(time.Hour))
-	if err != nil || len(records) != 0 {
-		t.Fatalf("单任务实例不应写到达记录：%d %v", len(records), err)
+	if err != nil || len(records) != 1 || records[0].DatasetID != "dataset_factor_a" {
+		t.Fatalf("单任务实例应写一条到达记录：%+v %v", records, err)
 	}
 }
 

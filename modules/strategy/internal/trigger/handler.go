@@ -202,7 +202,8 @@ type periodContext struct {
 	eventID  string
 	// after 是处理本期时实例已处理到的那一期（零值表示没有）：补记与补处理只看它之后的期。
 	after time.Time
-	// events 是本期各市场 View 的就绪事件（市场 → 事件）：只绑一个任务的实例就是到达的这一条，绑定两个任务的实例是汇合后的两条。
+	// events 是本期各市场 View 的就绪事件（市场 → 事件），取自到达记录（同一 View 同一期保留最先到达的一条）：只绑一个任务的实例
+	// 是一条，绑定两个任务的实例是汇合后的两条。
 	events     map[string]*eventpb.ViewDataReady
 	boundary   period.PeriodBoundaries
 	validUntil time.Time
@@ -242,8 +243,8 @@ func (h *Handler) process(ctx context.Context, loader Loader, instance store.Ins
 	periodTime := time.Unix(payload.GetPeriodTime(), 0).UTC()
 	rt, rtErr := h.runtimeFor(ctx, instance)
 	if mode == ModeWait {
-		// ModeWait：事件返回重投，不确认；绑定多个 View 的实例仍把这条事件幂等记下，这样不会出现
-		// “最后一个到达的事件在等待中被确认掉，这一期再也不求值”。
+		// ModeWait：事件返回重投，不确认；仍把这条事件幂等记下。回到 ModeLive 后不论哪一期先重投，记下的期都按 bar 顺序补处理，
+		// 也不会出现“最后一个到达的事件在等待中被确认掉，这一期再也不求值”。
 		h.recordArrival(ctx, instance, rt, message, payload, periodTime)
 		return ErrModuleNotReady
 	}
@@ -274,7 +275,7 @@ func (h *Handler) process(ctx context.Context, loader Loader, instance store.Ins
 		}
 	}
 	calendar, bar := rt.resolved.Calendar, rt.resolved.Bar
-	taskKey, sourceName, reference, bound := rt.resolved.RoleOfDataset(payload.GetDatasetId())
+	_, sourceName, reference, bound := rt.resolved.RoleOfDataset(payload.GetDatasetId())
 	switch {
 	case bound && reference:
 		// 参考市场只用于年龄判定，按需读取，不等它的就绪事件。
@@ -332,17 +333,15 @@ func (h *Handler) process(ctx context.Context, loader Loader, instance store.Ins
 		}
 		return h.commitSkipped(ctx, p, store.SkipOutOfOrder, fmt.Sprintf("已处理到 %s", period.BarEndLabel(calendar, bar, latest.BarEndTime)))
 	}
-	if rt.resolved.Gathers() || rt.pool != nil {
-		// 更早的期各 View 都已记下、只是还没求值（例如 ModeWait 期间都被记下，回到 ModeLive 后先重投了较晚的一期；策略池预热期间到达的事件）：
-		// 按 bar 顺序先把它们求值，再处理当期。
-		if err := h.processPending(ctx, loader, instance, rt, processedThrough(rt, latest, hasLatest), boundary.BarEnd); err != nil {
-			return err
-		}
+	// 更早的期要等的 View 都已记下、只是还没求值（例如 ModeWait 期间都被记下，回到 ModeLive 后先重投了较晚的一期；策略池预热期间
+	// 到达的事件）：按 bar 顺序先把它们求值，再处理当期。
+	if err := h.processPending(ctx, loader, instance, rt, processedThrough(rt, latest, hasLatest), boundary.BarEnd); err != nil {
+		return err
 	}
 	// 补记与补处理只看已处理到的那一期（策略池再加上预热终点）之后的期（补处理完的期已有结果，不会再被查到）。
 	p.after = processedThrough(rt, latest, hasLatest)
-	// 汇合：绑定两个因子任务的实例等两个 View 的事件都到齐再求值（见 gather）。
-	events, complete, err := h.gather(ctx, p, payload, taskKey, periodTime)
+	// 汇合：先记下这条事件，本期要等的 View 都到齐再求值（见 gather）。
+	events, complete, err := h.gather(ctx, p, payload)
 	if err != nil {
 		return err
 	}
@@ -350,12 +349,10 @@ func (h *Handler) process(ctx context.Context, loader Loader, instance store.Ins
 		return nil
 	}
 	p.events = events
-	if rt.resolved.Gathers() {
-		// 汇合之后再取上一条结果：补处理更早的期、补记 market_missing 都发生在汇合里，当期提交的比较交换要对着它们之后的状态，
-		// 否则会冲突并把当期多求值一次（例如“第 1 期齐、第 2 期缺、第 3 期齐”应只装配 2 次）。
-		if latest, hasLatest, err = h.Store.LatestProcessed(ctx, instance.InstanceID, rt.sessionID); err != nil {
-			return err
-		}
+	// 汇合之后再取上一条结果：补处理更早的期、补记 market_missing 都发生在这之前，当期提交的比较交换要对着它们之后的状态，
+	// 否则会冲突并把当期多求值一次（例如“第 1 期齐、第 2 期缺、第 3 期齐”应只装配 2 次）。
+	if latest, hasLatest, err = h.Store.LatestProcessed(ctx, instance.InstanceID, rt.sessionID); err != nil {
+		return err
 	}
 	expired := mode != ModeCatchup && !validUntil.After(h.now())
 	var ready mergedReadiness
@@ -386,14 +383,14 @@ func (h *Handler) process(ctx context.Context, loader Loader, instance store.Ins
 		if ready.Reason != "" {
 			return h.commitSkipped(ctx, p, store.SkipExpired, detail)
 		}
-		return h.advanceState(ctx, p, payload, ready, store.SkipExpired, detail)
+		return h.advanceState(ctx, p, ready, store.SkipExpired, detail)
 	}
 	if mode == ModeCatchup && ready.Reason != readiness.ReasonFactorChanged {
 		// 追赶中的周期统一记为 catchup（附上 readiness 的结论供排查）：它们的作用是留下因子指纹，让放行后的第一个周期有相邻记录；
 		// 追赶期的周期也求值、推进规则状态（不发目标），不然放行后的持仓状态就缺了追赶期里的变化；
 		// 因子定义变了（factor_changed）仍按原因记录，那需要人工重新启用实例。
 		if ready.Reason == "" {
-			return h.advanceState(ctx, p, payload, ready, store.SkipCatchup, "恢复追赶：不发目标，只推进规则状态")
+			return h.advanceState(ctx, p, ready, store.SkipCatchup, "恢复追赶：不发目标，只推进规则状态")
 		}
 		return h.commitSkipped(ctx, p, store.SkipCatchup, "恢复追赶：只记录周期，不求值、不发目标（"+ready.Reason+"："+ready.Detail+"）")
 	}
@@ -405,7 +402,7 @@ func (h *Handler) process(ctx context.Context, loader Loader, instance store.Ins
 		expected = latest.ResultID
 	}
 	for attempt := 0; ; attempt++ {
-		decision, loaded, err := h.evaluate(ctx, p, payload, ready)
+		decision, loaded, err := h.evaluate(ctx, p, ready)
 		if err != nil {
 			return err
 		}
@@ -473,7 +470,7 @@ func (h *Handler) process(ctx context.Context, loader Loader, instance store.Ins
 }
 
 // evaluate 读取输入并求值。返回 nil 决策表示本期已作为 skipped 落库。
-func (h *Handler) evaluate(ctx context.Context, p *periodContext, payload *eventpb.ViewDataReady, ready mergedReadiness) (*engine.Decision, input.Loaded, error) {
+func (h *Handler) evaluate(ctx context.Context, p *periodContext, ready mergedReadiness) (*engine.Decision, input.Loaded, error) {
 	rt := p.runtime
 	key := p.eventID + "\x00" + p.instance.InstanceID
 	if detail, done := h.exhausted[key]; done {
@@ -607,8 +604,8 @@ func (h *Handler) loadInput(ctx context.Context, p *periodContext, key string, r
 
 // advanceState 对不发目标的迟到周期（追赶、有效期已过）求值并只记录推进后的规则状态，记为 skipped(reason)。
 // 求值没有给出 ok 决策时与原来一致，只记 skipped(reason)。
-func (h *Handler) advanceState(ctx context.Context, p *periodContext, payload *eventpb.ViewDataReady, ready mergedReadiness, reason, detail string) error {
-	decision, loaded, err := h.evaluate(ctx, p, payload, ready)
+func (h *Handler) advanceState(ctx context.Context, p *periodContext, ready mergedReadiness, reason, detail string) error {
+	decision, loaded, err := h.evaluate(ctx, p, ready)
 	if err != nil || decision == nil {
 		return err
 	}

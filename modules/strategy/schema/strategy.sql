@@ -135,8 +135,9 @@ CREATE INDEX IF NOT EXISTS idx_t_strategy_results_params_pending
 ON t_strategy_results (c_instance_id, c_session_id, c_bar_end_time)
 WHERE c_next_params_json <> '' AND c_params_delivered_at IS NULL AND c_params_error = '';
 
--- 汇合求值用的到达记录：绑定两个因子任务的实例要等两个结果数据集的就绪事件都到齐才求值；写了附加来源的实例在主帧收盘时刻等于来源
--- 收盘时刻的那一根还要等来源的事件（c_bar_end_time 是主帧的 bar_end）。每个数据集的原始 ViewDataReady 事件
+-- 到达记录：每个实例收到结果数据集的就绪事件都先记下，再按周期顺序处理已记下、还没有结果的期；绑定两个因子任务的实例要等两个
+-- 结果数据集的就绪事件都到齐才求值；写了附加来源的实例在主帧收盘时刻等于来源收盘时刻的那一根还要等来源的事件
+-- （c_bar_end_time 是主帧的 bar_end）。每个数据集的原始 ViewDataReady 事件
 -- 按字节保存（就绪判断要用整条事件）；(实例, 会话, bar_end, 数据集) 唯一，重复投递幂等。c_ctime 是到达时间，按天数清理
 CREATE TABLE IF NOT EXISTS t_strategy_ready_events (
     c_instance_id TEXT NOT NULL,
