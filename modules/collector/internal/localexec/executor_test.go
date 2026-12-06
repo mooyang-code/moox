@@ -26,7 +26,7 @@ func backfillEvent(t *testing.T) []byte {
 	item := domain.CollectionItem{InstanceID: "backfill|1m|BTC-USDT", SubjectID: "BTC-USDT", StartTime: from.Format(time.RFC3339), EndTime: from.Add(10 * time.Minute).Format(time.RFC3339), BarLimit: 10,
 		Provider: "binance", SourceID: "spot_http", MarketID: "crypto", InstrumentType: "spot", MarketType: "spot", DataType: "kline", DatasetID: "bars_1m", Frequency: "1m"}
 	request := marketfetch.Request{BatchID: "bf|1", BatchKind: domain.BatchKindBackfill, SpaceID: "crypto", MarketID: "crypto", InstrumentType: "spot", DatasetID: "bars_1m", Frequency: "1m",
-		Provider: "binance", SourceID: "spot_http", MarketType: "spot", NodeID: "n", FunctionName: "n", RequestID: "bf|1", PlanRequest: true, Concurrency: 1,
+		Provider: "binance", SourceID: "spot_http", MarketType: "spot", FunctionName: "n", RequestID: "bf|1", Concurrency: 1,
 		Items: []domain.CollectionItem{item}, Targets: []domain.WriteTarget{{ID: "bars_1m|1m|BTC-USDT", SpaceID: "crypto", InstanceID: item.InstanceID, TaskID: "bars_1m", DatasetID: "bars_1m", Frequency: "1m"}}}
 	event, err := marketfetch.MarketFetchEvent(request)
 	require.NoError(t, err)

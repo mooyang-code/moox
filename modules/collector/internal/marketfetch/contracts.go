@@ -17,10 +17,8 @@ import (
 const (
 	DefaultConcurrency = 5
 	MaxConcurrency     = 64
-	// MaxRealtimeItems bounds the work accepted by one short-lived SCF. The
-	// assignment planner keeps each non-stock function at or below this limit.
-	MaxRealtimeItems = 40
-	// MaxPlanItems 是由采集计划构造的请求的条目上限；Collector 按容量校验每函数标的数。
+	// MaxPlanItems 是一次周期提交请求的条目上限；Collector 按容量校验每函数标的数。
+	// 市场的 realtime_batch_no_cap 为真时不限（A 股一个函数带几千只）。
 	MaxPlanItems = 200
 	// MaxStreamPlanItems 是推送与本地执行端一份计划（一个市场的全部标的）的条目上限，不受 SCF 环境变量限制。
 	MaxStreamPlanItems = 4000
@@ -34,7 +32,6 @@ const (
 //   - 区间补写：BatchKind=backfill 且 RequirePeriodCommit=false，由补采分块构造，单标的带 start_time/bar_limit 与 WriteTarget。
 type Request struct {
 	BatchID             string           `json:"batch_id"`
-	ScheduleID          string           `json:"schedule_id,omitempty"`
 	BatchKind           domain.BatchKind `json:"batch_kind"`
 	SpaceID             string           `json:"space_id"`
 	MarketID            string           `json:"market_id,omitempty"`
@@ -42,11 +39,8 @@ type Request struct {
 	DatasetID           string           `json:"dataset_id,omitempty"`
 	Frequency           string           `json:"frequency,omitempty"`
 	Provider            string           `json:"provider"`
-	RouteProvider       string           `json:"route_provider,omitempty"`
 	SourceID            string           `json:"source_id,omitempty"`
 	MarketType          string           `json:"market_type"`
-	Region              string           `json:"region"`
-	NodeID              string           `json:"node_id"`
 	FunctionName        string           `json:"function_name,omitempty"`
 	RequestID           string           `json:"request_id,omitempty"`
 	RequirePeriodCommit bool             `json:"require_period_commit,omitempty"`
@@ -60,8 +54,6 @@ type Request struct {
 	Items       []domain.CollectionItem `json:"items"`
 	// Targets 是写入目标（数据集与输出字段）；一次取数结果按它扇出到各个目标数据集。
 	Targets []domain.WriteTarget `json:"targets"`
-	// PlanRequest 表示由采集计划（或补采）构造的请求：标的上限为 MaxPlanItems，否则为 MaxRealtimeItems。
-	PlanRequest bool `json:"plan_request,omitempty"`
 	// CompleteOnly 表示只用开高低收完整的来源（KlineSpec.CompleteOHLCV），不回落到近似值的来源：强制补采（收市后整天重取、
 	// 手工 --force）重写的是已经写好的行，用近似值（港股腾讯分时合成）覆盖完整来源写好的行是降级；这时分块失败、退回重试，
 	// 保留原来的行。其余备源（A 股的东方财富等）照常回落。
@@ -200,10 +192,7 @@ func (r *Request) validate() error {
 			}
 		}
 	}
-	maxItems := MaxRealtimeItems
-	if r.PlanRequest {
-		maxItems = MaxPlanItems
-	}
+	maxItems := MaxPlanItems
 	if r.BatchKind == domain.BatchKindBackfill {
 		maxItems = 1
 	}
