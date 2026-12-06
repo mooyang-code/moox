@@ -12,7 +12,8 @@ import (
 	"github.com/mooyang-code/moox/packages/stockquote"
 )
 
-// 股票的三个市场都用腾讯实时快照第 40 个字段判定（A 股、美股：S 停牌，D、C 退市；港股：非空即停牌）。
+// 股票的三个市场都用腾讯实时快照第 40 个字段判定：A 股 S 停牌，D、C（北交所旧代码换号）退市；美股 S 停牌，D 退市，
+// 其他值（含 C）当正常，同一代码多处挂牌的几个标的 ID（转板前后）共用一行状态；港股非空即停牌。
 const (
 	MarketCN = "cn"
 	MarketHK = "hk"

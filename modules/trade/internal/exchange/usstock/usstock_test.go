@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	storagepb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange/stockfeed"
 	"github.com/mooyang-code/moox/modules/trade/internal/execution"
@@ -103,11 +104,25 @@ func TestListInstrumentsUsesTagMembers(t *testing.T) {
 	require.Equal(t, old, byID["GM.XNAS"], "转板前的旧 ID 照旧保留")
 }
 
+// emptyTag 是只回空成员列表的网关替身，记下请求的空间和标签。
+type emptyTag struct{ space, tag string }
+
+func (e *emptyTag) Invoke(_ context.Context, _, _ string, request, response any) error {
+	req := request.(*storagepb.ListTagMembersReq)
+	e.space, e.tag = req.GetSpaceId(), req.GetTagId()
+	response.(*storagepb.ListTagMembersRsp).RetInfo = &storagepb.RetInfo{Code: storagepb.ErrorCode_SUCCESS}
+	return nil
+}
+
 // 没有启用成员、成员格式不对、读取失败时刷新失败，沿用已有列表（第一次就失败时报“还没有加载完”）。
 func TestListInstrumentsFailsWithoutMembers(t *testing.T) {
-	empty := NewMarketFrom(nil, func(context.Context) ([]string, error) { return nil, nil }, nil)
-	require.ErrorContains(t, empty.RefreshList(context.Background()), "标签 us_spx 没有启用成员")
-	_, err := empty.LoadInstruments(context.Background())
+	gateway := &emptyTag{}
+	empty, err := NewMarket(gateway, nil)
+	require.NoError(t, err)
+	require.ErrorContains(t, empty.RefreshList(context.Background()), "标签 stockus/us_spx 没有启用成员")
+	require.Equal(t, "stockus", gateway.space)
+	require.Equal(t, "us_spx", gateway.tag)
+	_, err = empty.LoadInstruments(context.Background())
 	require.ErrorIs(t, err, stockfeed.ErrListPending)
 	require.ErrorContains(t, err, "美股标的列表还没有加载完")
 
@@ -119,13 +134,14 @@ func TestListInstrumentsFailsWithoutMembers(t *testing.T) {
 }
 
 func TestMarketIsUSStockWithFilledBook(t *testing.T) {
-	market, err := NewMarket(nil, nil, nil)
+	market, err := NewMarket(nil, nil)
 	require.NoError(t, err)
 	require.Equal(t, exchange.ExchangeUSStock, market.Exchange)
 	require.True(t, market.FillEmptyBook)
 	require.True(t, market.QuoteTimeIsLastTrade)
 	require.Equal(t, "America/New_York", market.RefreshLocation.String(), "标的列表按纽约 08:30 刷新")
 	require.Equal(t, exchange.ExchangeUSStock, stockfeed.NewAdapter(market).Exchange())
+	require.ErrorContains(t, market.RefreshList(context.Background()), "网关客户端未配置", "没有网关时刷新报错，不空指针崩溃")
 }
 
 // 腾讯美股行情时间比请求时刻落后约 10 秒：报价时间按取到快照的时刻算，盘中不判过期；没有盘口时买一卖一用现价；停牌照旧。

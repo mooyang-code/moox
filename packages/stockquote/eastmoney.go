@@ -15,7 +15,8 @@ import (
 	"time"
 )
 
-// 东方财富 clist 列表接口（/api/qt/clist/get）。
+// 东方财富 clist 列表接口（/api/qt/clist/get），只有 Collector 同步标的时用（Trade 的标的范围读采集标签）。
+
 // BrowserUserAgent 是发往东方财富等网页接口的 User-Agent：用完整的浏览器标识，不带脚本特征（只写 Mozilla/5.0、
 // 或写程序名，容易被风控当成脚本）。Referer 另按子域名对齐行情页。
 const BrowserUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -495,35 +496,4 @@ func toString(value any) string {
 	default:
 		return strings.TrimSpace(fmt.Sprint(v))
 	}
-}
-
-// Stock 是 A 股标的列表里的一只股票。
-type Stock struct {
-	InstrumentID string
-	Name         string
-}
-
-// ListAllStocks 读沪深北全部 A 股（含科创板、北交所）的标的列表，约 60 页。
-func ListAllStocks(ctx context.Context, client *http.Client) ([]Stock, error) {
-	var stocks []Stock
-	seen := make(map[string]struct{})
-	_, err := FetchClist(ctx, ClistQuery{Filter: EastMoneyAllAShareFilter, HTTPClient: client}, func(item ClistItem) error {
-		instrumentID, err := InstrumentID(item.Code)
-		if err != nil {
-			return fmt.Errorf("%w：%v", ErrProtocol, err)
-		}
-		if _, duplicate := seen[instrumentID]; duplicate {
-			return fmt.Errorf("%w：标的 %s 重复出现", ErrProtocol, instrumentID)
-		}
-		seen[instrumentID] = struct{}{}
-		stocks = append(stocks, Stock{InstrumentID: instrumentID, Name: item.Name})
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	if len(stocks) == 0 {
-		return nil, fmt.Errorf("%w：标的列表为空", ErrProtocol)
-	}
-	return stocks, nil
 }

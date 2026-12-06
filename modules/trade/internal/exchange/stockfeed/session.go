@@ -1,5 +1,6 @@
 // Package stockfeed 是股票场所（A 股 ASHARE、港股 HKEX、美股 USSTOCK）共用的实现：按交易日历的交易时段、公共行情的快照缓存、
-// 标的列表的后台刷新，以及只提供行情、不下单的适配器。各场所自己的包（ashare、hkex、usstock）只给出行情来源、标的规则和时段参数。
+// 标的列表的后台刷新、按采集标签的启用成员读标的范围，以及只提供行情、不下单的适配器。各场所自己的包（ashare、hkex、usstock）
+// 只给出行情来源、对应的采集标签、标的规则和时段参数。
 package stockfeed
 
 import (
