@@ -1,6 +1,7 @@
 package command
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -13,16 +14,35 @@ import (
 )
 
 // stdinIsTerminal 与 readHiddenInput 在测试里替换掉，免得要一个真终端。
+// 两者都认 cmd.InOrStdin()：判断的和读的必须是同一个输入，否则调用方用 SetIn 传了流、而宿主的
+// os.Stdin 又是终端时，会去终端上等输入。
 var (
-	stdinIsTerminal = isTerminalStdin
-	readHiddenInput = readHiddenStdin
+	stdinIsTerminal = isTerminalInput
+	readHiddenInput = readHiddenInputFrom
 )
 
-func isTerminalStdin() bool { return term.IsTerminal(int(os.Stdin.Fd())) }
+// terminalFd 取出输入对应的终端描述符；输入不是终端（管道、文件、内存里的流）时返回 false。
+func terminalFd(in io.Reader) (int, bool) {
+	file, ok := in.(*os.File)
+	if !ok {
+		return 0, false
+	}
+	fd := int(file.Fd())
+	return fd, term.IsTerminal(fd)
+}
 
-// readHiddenStdin 从终端读一行，输入期间不回显。
-func readHiddenStdin() (string, error) {
-	value, err := term.ReadPassword(int(os.Stdin.Fd()))
+func isTerminalInput(in io.Reader) bool {
+	_, ok := terminalFd(in)
+	return ok
+}
+
+// readHiddenInputFrom 从终端读一行，输入期间不回显。
+func readHiddenInputFrom(in io.Reader) (string, error) {
+	fd, ok := terminalFd(in)
+	if !ok {
+		return "", errors.New("标准输入不是终端，读不了隐藏输入")
+	}
+	value, err := term.ReadPassword(fd)
 	return string(value), err
 }
 
@@ -30,9 +50,9 @@ func readHiddenStdin() (string, error) {
 // 标准输入是管道或文件时，整段内容就是新值，只去掉结尾的换行。
 func readSetValue(cmd *cobra.Command, target string) (string, error) {
 	var value string
-	if stdinIsTerminal() {
+	if stdinIsTerminal(cmd.InOrStdin()) {
 		fmt.Fprintf(cmd.ErrOrStderr(), "请输入 %s 的新值（不回显）：", target)
-		read, err := readHiddenInput()
+		read, err := readHiddenInput(cmd.InOrStdin())
 		fmt.Fprintln(cmd.ErrOrStderr())
 		if err != nil {
 			return "", fmt.Errorf("读取新值失败：%w", err)
@@ -93,7 +113,8 @@ func newConfigSetCommand() *cobra.Command {
 读到的新值是空的就报错不写回（粘贴失败不会把原值清掉），确实要清空就写成 表名.键= 。
 新值按原来那个值的类型写入：原来是数字、布尔就写成数字、布尔，对不上就报错；原来是字符串就加引号，首尾空格原样保留。
 数组、数组表（[[...]]）、不存在的表或键不能用它改，直接编辑 moox.toml。
-默认只预览；加 --yes 才写回：原文件备份为 <文件名>.bak-<时间>，moox.toml 写回明文，秘密文件重新加密。输出和报错里都不含任何配置值。`,
+默认只预览；加 --yes 才写回：原文件备份为 <文件名>.bak-<时间>，moox.toml 写回明文，秘密文件重新加密。
+输出不含配置值；秘密文件的报错也不含值（moox.toml 是明文、不放秘密，它的格式校验会把不合法的新值原样带出来）。`,
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {

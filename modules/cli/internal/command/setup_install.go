@@ -91,6 +91,7 @@ type setupInstallState struct {
 	restoreBackup *setupRestoreBackupSummary
 	initSummary   *setupInitSummary
 	scfPlan       *setupSCFPlanSummary
+	start         *setupStartSummary
 }
 
 // dependencyComponents 是控制机上其余组件启动前就要在的组件：Collector 等启动时要连 EventBus 与 Storage 核对元数据。
@@ -303,6 +304,20 @@ func (w *lockedWriter) Write(raw []byte) (int, error) {
 	return w.out.Write(raw)
 }
 
+// setupInstallCheckSpace 核对 --space-id：先按本机种子 metadata.yaml 查这个空间存不存在（纯存在性校验，
+// 拼错的空间名在这里就拒掉），再查它有没有采集的去处，并把推断出的去处返回给调用方显示。
+func setupInstallCheckSpace(cmd *cobra.Command, deps setupDeps, snapshot *setupSnapshot, options setupInstallOptions) (string, error) {
+	bundle, err := deps.loadInitBundle(options.source.configDir(cmd, options.configDir))
+	if err != nil {
+		return "", err
+	}
+	if !slices.Contains(bundle.SpaceIDs, options.spaceID) {
+		return "", fmt.Errorf("unknown_space: 种子 metadata.yaml 里没有空间 %q，没有动任何主机；可选的空间：%s",
+			options.spaceID, strings.Join(bundle.SpaceIDs, "、"))
+	}
+	return setupInstallSpaceRoute(snapshot.Manifest, options.spaceID)
+}
+
 func runSetupInstall(cmd *cobra.Command, deps setupDeps, snapshot *setupSnapshot, options setupInstallOptions) error {
 	// 在不动任何主机（含备份、清空）之前，对全部主机与组件做一次纯试渲染（含 [overrides] 应用），
 	// 提前暴露旧配置键路径或缺失模板，避免清空后才报 config_invalid。
@@ -317,8 +332,21 @@ func runSetupInstall(cmd *cobra.Command, deps setupDeps, snapshot *setupSnapshot
 	formatReport := *status.DataFormat
 	fullSteps := setupInstallSteps(snapshot.Manifest, options.spaceID)
 
+	// 在动任何目标机（含清空前的备份与 executeSetupWipe）之前核对 --space-id：
+	// 拼错的空间名、没有采集去处的空间都在这里拒掉，不会清空了全集群才在第 10 步报错。
+	// 已装好时的 --keep 不启动空间，不用核对。
+	var spaceRoute string
+	if options.spaceID != "" && !(status.Route == deployscan.RouteInstalled && options.keep) {
+		if spaceRoute, err = setupInstallCheckSpace(cmd, deps, snapshot, options); err != nil {
+			return err
+		}
+		if options.yes {
+			fmt.Fprintf(cmd.ErrOrStderr(), "空间 %s 按部署配置推断的采集去处：%s（任务实际走哪种由第 10 步按任务记录核对）\n", options.spaceID, spaceRoute)
+		}
+	}
+
 	if !options.yes {
-		return previewSetupInstall(cmd, deps, snapshot, options, status, formatReport, fullSteps)
+		return previewSetupInstall(cmd, deps, snapshot, options, status, formatReport, fullSteps, spaceRoute)
 	}
 
 	// 执行前先做状态与参数校验，任何拒绝都不动目标机。
@@ -335,9 +363,6 @@ func runSetupInstall(cmd *cobra.Command, deps setupDeps, snapshot *setupSnapshot
 		}
 		if options.spaceID == "" {
 			return errors.New("setup install 新安装要带 --space-id（例如 --space-id crypto）")
-		}
-		if err := setupInstallSpaceRoute(snapshot.Manifest, options.spaceID); err != nil {
-			return err
 		}
 		if len(status.ManualSteps) != 0 {
 			return fmt.Errorf("manual_steps_required: 先做完这些再重跑：%s", strings.Join(status.ManualSteps, "；"))
@@ -369,14 +394,10 @@ func previewSetupInstall(
 	status *setupDeployment,
 	formatReport setupdataformat.Report,
 	fullSteps []setupInstallStep,
+	spaceRoute string,
 ) error {
 	// 没装过：干净主机直接展示新安装预检；若发现残留数据或无格式文件的数据目录，同时给出 --wipe 预检与摘要。
 	if status.Route == deployscan.RouteFresh {
-		if options.spaceID != "" {
-			if err := setupInstallSpaceRoute(snapshot.Manifest, options.spaceID); err != nil {
-				return err
-			}
-		}
 		preview := map[string]any{
 			"action":         "install",
 			"route":          status.Route,
@@ -409,18 +430,15 @@ func previewSetupInstall(
 		}
 		if options.spaceID == "" {
 			note += "（执行时要带 --space-id <空间>）"
+		} else {
+			preview["space_route"] = spaceRoute
+			note += fmt.Sprintf("。空间 %s 按部署配置推断的采集去处是 %s；任务实际走哪种由启动空间那一步按任务记录核对，对不上就在 moox.toml 里补 [scf_plan]", options.spaceID, spaceRoute)
 		}
 		preview["note"] = note
 		return writePreview(cmd, preview)
 	}
 
 	// 装过（没装完或已装好）：并排列出 --keep 与 --wipe 两个选项各自会做什么，并带上数据格式比对结果。
-	if options.spaceID != "" && !(status.Route == deployscan.RouteInstalled && options.keep) {
-		if err := setupInstallSpaceRoute(snapshot.Manifest, options.spaceID); err != nil {
-			return err
-		}
-	}
-
 	keepOption := buildKeepOptionPreview(snapshot.Manifest, options.spaceID, status, formatReport, fullSteps)
 
 	var wipePlan deployscan.Plan
@@ -461,6 +479,9 @@ func previewSetupInstall(
 		"warnings":     status.Warnings,
 		"notes":        status.Notes,
 		"note":         note,
+	}
+	if spaceRoute != "" {
+		preview["space_route"] = spaceRoute
 	}
 	if wipeScanErr == nil {
 		preview["wipe"] = wipePlan
@@ -603,9 +624,6 @@ func executeKeepInstall(
 	if options.spaceID == "" {
 		return errors.New("setup install 续装（--keep）要带 --space-id（例如 --space-id crypto）")
 	}
-	if err := setupInstallSpaceRoute(snapshot.Manifest, options.spaceID); err != nil {
-		return err
-	}
 	return executeFullInstall(cmd, deps, snapshot, options, fullSteps, "resume", nil)
 }
 
@@ -620,9 +638,6 @@ func executeWipeInstall(
 	ctx := cmd.Context()
 	if options.spaceID == "" {
 		return errors.New("setup install --wipe 要带 --space-id（例如 --space-id crypto）")
-	}
-	if err := setupInstallSpaceRoute(snapshot.Manifest, options.spaceID); err != nil {
-		return err
 	}
 	if len(status.ManualSteps) != 0 {
 		return fmt.Errorf("manual_steps_required: 先做完这些再重跑：%s", strings.Join(status.ManualSteps, "；"))
@@ -681,6 +696,16 @@ func executeFullInstall(
 	if state.initSummary != nil && state.initSummary.Notification != nil {
 		output["notification"] = state.initSummary.Notification
 	}
+	// 启动空间那一步的待办（补算历史）要透出到最终结果：它在第 10 步，后面还有自检与验收两步，
+	// 那时打的提示已经被淹掉，而自检与验收对补历史中的因子判通过，看不出还有一步要做。
+	if state.start != nil {
+		if state.start.Recalc != "" {
+			output["recalc"] = state.start.Recalc
+		}
+		if len(state.start.Notes) != 0 {
+			output["start_notes"] = state.start.Notes
+		}
+	}
 	if console != nil {
 		fmt.Fprintf(cmd.ErrOrStderr(), "安装完成。管理台入口：%s\n", console.URL)
 		fmt.Fprintf(cmd.ErrOrStderr(), "录入交易所密钥（系统设置 › 密钥管理）：%s\n", console.SecretsURL)
@@ -688,6 +713,11 @@ func executeFullInstall(
 	}
 	if state.initSummary != nil && state.initSummary.Notification != nil && state.initSummary.Notification.Warning != "" {
 		fmt.Fprintln(cmd.ErrOrStderr(), "提示：", state.initSummary.Notification.Warning)
+	}
+	if state.start != nil {
+		for _, note := range state.start.Notes {
+			fmt.Fprintln(cmd.ErrOrStderr(), "待办：", note)
+		}
 	}
 	return writeSetupJSON(cmd, output)
 }
@@ -778,6 +808,10 @@ func executeSetupInstallStep(cmd *cobra.Command, deps setupDeps, snapshot *setup
 		summary, err := runSetupStart(ctx, deps, client, snapshot, options.source.root, options.spaceID, setupStartPollDefault)
 		for _, note := range summary.Notes {
 			fmt.Fprintln(cmd.ErrOrStderr(), note)
+		}
+		// 留着给最终输出：后面还有自检与验收两步，这里打的提示会被它们的输出淹掉。
+		if state != nil {
+			state.start = &summary
 		}
 		return err
 	case installDoctor:

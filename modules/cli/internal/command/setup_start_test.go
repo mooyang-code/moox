@@ -307,11 +307,26 @@ func TestSetupStartPrerequisitesFollowTaskIngest(t *testing.T) {
 	require.ErrorContains(t, setupStartPrerequisites(planned, "stockhk", scf), "scf_plan")
 }
 
-// setup install 装之前线上还没有任务：按部署配置查这个空间有没有采集的去处。
+// setup install 装之前线上还没有任务：按部署配置查这个空间有没有采集的去处，并给出推断的去处。
 func TestSetupInstallSpaceRouteChecksDeploymentConfig(t *testing.T) {
-	require.ErrorContains(t, setupInstallSpaceRoute(&topology.Config{}, "crypto"), "没有采集的去处")
-	require.NoError(t, setupInstallSpaceRoute(&topology.Config{Deployments: map[string][]string{"trading": {"collector-stream", "egress-proxy"}}}, "crypto"))
-	require.NoError(t, setupInstallSpaceRoute(&topology.Config{SCFPlan: topology.SCFPlan{Enabled: true, Spaces: []topology.SCFPlanSpace{{SpaceID: "stockcn"}}}}, "stockcn"))
+	_, err := setupInstallSpaceRoute(&topology.Config{}, "crypto")
+	require.ErrorContains(t, err, "没有采集的去处")
+
+	streamOnly := &topology.Config{Deployments: map[string][]string{"trading": {"collector-stream", "egress-proxy"}}}
+	route, err := setupInstallSpaceRoute(streamOnly, "crypto")
+	require.NoError(t, err)
+	require.Equal(t, "stream", route)
+
+	planned := &topology.Config{SCFPlan: topology.SCFPlan{Enabled: true, Spaces: []topology.SCFPlanSpace{{SpaceID: "stockcn"}}}}
+	route, err = setupInstallSpaceRoute(planned, "stockcn")
+	require.NoError(t, err)
+	require.Equal(t, "scf", route)
+
+	// 带交易机的拓扑上第二个条件与空间无关：本该走云函数的空间也会推断成 stream，所以要把推断结果显示出来。
+	planned.Deployments = streamOnly.Deployments
+	route, err = setupInstallSpaceRoute(planned, "stockhk")
+	require.NoError(t, err)
+	require.Equal(t, "stream", route)
 }
 
 // 走推送的任务要等 collector-stream 在线；任务不走推送时不等。

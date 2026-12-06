@@ -12,33 +12,23 @@ const (
 	bootstrapTotalTimeout = 2 * time.Minute
 )
 
-// checkOutcome 是一项检查跑完后的结果，另外记着上游里有没有失败或无法判断的项：
-// 上游已经坏了的时候，下游的同类结论不再记进根因与阻塞项，报告里只留第一现场。
-type checkOutcome struct {
-	result       CheckResult
-	failAbove    bool
-	unknownAbove bool
-}
-
 // upstream 是一项检查的上游。必需的上游没通过时这一项不探测，记为 BLOCKED；
 // 可选的上游只在没通过时写进报告的 dependency_context，不拦着这一项跑。
-// outcome 为 nil 表示那一项这轮没跑（--check 没选中它，或清单里没有那个组件）。
+// result 为 nil 表示那一项这轮没跑（--check 没选中它，或清单里没有那个组件）。
 type upstream struct {
-	outcome  *checkOutcome
+	result   *CheckResult
 	required bool
 }
 
-func required(outcome *checkOutcome) upstream { return upstream{outcome: outcome, required: true} }
+func required(result *CheckResult) upstream { return upstream{result: result, required: true} }
 
-func optional(outcome *checkOutcome) upstream { return upstream{outcome: outcome} }
+func optional(result *CheckResult) upstream { return upstream{result: result} }
 
 // checkRun 按固定顺序攒出一份自检报告。
 type checkRun struct {
 	now    func() time.Time
 	wanted map[string]bool // nil 表示全跑；非 nil 时只跑里面的项（--check）
 	report Report
-	// stopped 表示整轮时限已到，后面的项不再探测。
-	stopped bool
 }
 
 func newCheckRun(now func() time.Time, wanted map[string]bool) *checkRun {
@@ -46,60 +36,53 @@ func newCheckRun(now func() time.Time, wanted map[string]bool) *checkRun {
 }
 
 // step 跑一项检查并记进报告：--check 没选中就跳过（返回 nil，下游当它没跑）；
-// 必需上游没通过记 BLOCKED；整轮时限已到记为无法判断；其余情况执行 check。
-func (r *checkRun) step(ctx context.Context, id string, upstreams []upstream, check func(context.Context) CheckResult) *checkOutcome {
+// 必需上游没通过记 BLOCKED；整轮时限已到记为无法判断（整轮超时之后，上游没通过的仍先记 BLOCKED）；
+// 其余情况执行 check。
+// 只有真跑过的项才可能是 FAIL 或 UNKNOWN，而真跑过就说明必需上游全通过了，所以根因与阻塞项直接按本项的
+// 结论记：上游坏了的下游一律是 BLOCKED，不会和第一现场重复。
+func (r *checkRun) step(ctx context.Context, id string, upstreams []upstream, check func(context.Context) CheckResult) *CheckResult {
 	if r.wanted != nil && !r.wanted[id] {
 		return nil
 	}
-	outcome := &checkOutcome{}
 	var dependencies []DependencyContext
 	blocked := false
 	for _, up := range upstreams {
-		if up.outcome == nil {
+		if up.result == nil {
 			continue
 		}
-		status := up.outcome.result.Status
+		status := up.result.Status
 		if !up.required && status == StatusPass {
 			continue
 		}
 		dependencies = append(dependencies, DependencyContext{
-			CheckID:  up.outcome.result.ID,
+			CheckID:  up.result.ID,
 			Status:   status,
-			Summary:  up.outcome.result.Summary,
+			Summary:  up.result.Summary,
 			Required: up.required,
 		})
-		if !up.required {
-			continue
-		}
 		// 上游都是前面几项固定的检查，取值只有 PASS、FAIL、UNKNOWN、BLOCKED：没通过就不再往下探测。
-		blocked = blocked || status != StatusPass
-		outcome.failAbove = outcome.failAbove || up.outcome.failAbove || status == StatusFail || status == StatusUnknown
-		outcome.unknownAbove = outcome.unknownAbove || up.outcome.unknownAbove || status == StatusUnknown
+		blocked = blocked || (up.required && status != StatusPass)
 	}
 	at := r.now().UTC()
+	var result CheckResult
 	switch {
 	case blocked:
-		outcome.result = CheckResult{ID: id, Status: StatusBlocked, Summary: "required dependency did not pass",
+		result = CheckResult{ID: id, Status: StatusBlocked, Summary: "required dependency did not pass",
 			DependencyContext: dependencies, StartedAt: at, FinishedAt: at}
-	case r.stopped:
-		outcome.result = CheckResult{ID: id, Status: StatusUnknown, Summary: "doctor execution deadline reached before check started",
+	case ctx.Err() != nil:
+		result = CheckResult{ID: id, Status: StatusUnknown, Summary: "doctor execution deadline reached before check started",
 			Error: ctx.Err().Error(), StartedAt: at, FinishedAt: at}
 	default:
-		outcome.result = runCheck(ctx, id, dependencies, check, r.now)
-		r.stopped = ctx.Err() != nil
+		result = runCheck(ctx, id, dependencies, check, r.now)
 	}
-	r.report.Checks = append(r.report.Checks, outcome.result)
-	switch outcome.result.Status {
+	r.report.Checks = append(r.report.Checks, result)
+	switch result.Status {
 	case StatusFail:
-		if !outcome.failAbove {
-			r.report.RootCauseCheckIDs = append(r.report.RootCauseCheckIDs, outcome.result.ID)
-		}
+		r.report.RootCauseCheckIDs = append(r.report.RootCauseCheckIDs, result.ID)
 	case StatusUnknown:
-		if !outcome.unknownAbove {
-			r.report.BlockingCheckIDs = append(r.report.BlockingCheckIDs, outcome.result.ID)
-		}
+		r.report.BlockingCheckIDs = append(r.report.BlockingCheckIDs, result.ID)
 	}
-	return outcome
+	return &result
 }
 
 // finish 收尾：有根因就是故障，只有判断不了的项就是结论不确定，其余看有没有降级项。

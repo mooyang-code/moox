@@ -195,7 +195,7 @@ func SetConfig(path, target, value string, write bool, keys configcrypt.KeyStore
 	if key == "" {
 		return report, errors.New("config set 需要写成 表名.键=值，例如 hosts.storage.label=存储机")
 	}
-	edited, err := setScalarKey(plain, table, key, value)
+	edited, err := setScalarKey(plain, table, key, value, structuralAdvice(path))
 	if err != nil {
 		return report, fmt.Errorf("%w%s", err, secretSectionHint(path, target))
 	}
@@ -249,9 +249,18 @@ func backupAndReplace(path string, raw, edited []byte, keys configcrypt.KeyStore
 	return backup, nil
 }
 
+// structuralAdvice 是 config set 改不了时的去处：moox.toml 是明文，直接编辑；秘密文件是加密的，走录入页重新生成。
+func structuralAdvice(path string) string {
+	if isSecretsFile(path) {
+		return "；moox.secrets.toml 是加密保存的，这类改动用 moox-cli config init 的录入页重新生成"
+	}
+	return "；moox.toml 是明文，这类改动直接编辑文件"
+}
+
 // setScalarKey 把 [table] 里已有的 key 的值换成 value（只换那一行，保留行尾注释）；
 // 表或键不存在、表是 [[数组表]]、键的现值是数组时报错，不凭空创建。
-func setScalarKey(plain []byte, table, key, value string) ([]byte, error) {
+// advice 是拒绝时告诉用户去哪里改（按改的是哪一份文件给话）。
+func setScalarKey(plain []byte, table, key, value, advice string) ([]byte, error) {
 	lines := strings.Split(string(plain), "\n")
 	blocks := splitBlocks(lines)
 	found := false
@@ -261,7 +270,7 @@ func setScalarKey(plain []byte, table, key, value string) ([]byte, error) {
 			continue
 		}
 		if b.array {
-			return nil, fmt.Errorf("[[%s]] 是数组表，config set 不能改；请直接编辑 moox.toml", table)
+			return nil, fmt.Errorf("[[%s]] 是数组表，config set 不能改%s", table, advice)
 		}
 		found = true
 		for i := range b.lines {
@@ -270,9 +279,9 @@ func setScalarKey(plain []byte, table, key, value string) ([]byte, error) {
 				continue
 			}
 			if valueEnd(b.lines, i) != i || strings.HasPrefix(strings.TrimSpace(old), "[") || strings.HasPrefix(strings.TrimSpace(old), "{") {
-				return nil, fmt.Errorf("%s 的现值是数组或多行值，config set 不能改；请直接编辑 moox.toml", joinPath(table, key))
+				return nil, fmt.Errorf("%s 的现值是数组或多行值，config set 不能改%s", joinPath(table, key), advice)
 			}
-			scalar, err := tomlScalarLike(old, value)
+			scalar, err := tomlScalarLike(old, value, advice)
 			if err != nil {
 				return nil, fmt.Errorf("%s %w", joinPath(table, key), err)
 			}
@@ -297,16 +306,18 @@ func joinPath(table, key string) string {
 	return table + "." + key
 }
 
-// errNotScalar 是原值不是单值（日期、数组表等）时的说法，前面会补上键名。
-var errNotScalar = errors.New("的现值不是单个的字符串、数字或布尔值，config set 不能改；请直接编辑 moox.toml")
+// notScalarError 是原值不是单值（日期、数组表等）时的说法，前面会补上键名。
+func notScalarError(advice string) error {
+	return fmt.Errorf("的现值不是单个的字符串、数字或布尔值，config set 不能改%s", advice)
+}
 
 // tomlScalarLike 把新值写成 TOML，类型取自原来那个值（old 是原来等号后面的原文，可能带行尾注释）：
 // 原来是整数、小数、布尔就还写成整数、小数、布尔，新值对不上类型就报错；原来是字符串就加引号，首尾空格原样保留。
 // 写出来的字面量再解析一遍，和新值不一致就不写回。报错不带值，秘密值不会出现在输出里。
-func tomlScalarLike(old, value string) (string, error) {
+func tomlScalarLike(old, value, advice string) (string, error) {
 	current, err := decodeScalar(old)
 	if err != nil {
-		return "", errNotScalar
+		return "", notScalarError(advice)
 	}
 	var scalar string
 	var want any
@@ -334,7 +345,7 @@ func tomlScalarLike(old, value string) (string, error) {
 			scalar += ".0"
 		}
 	default:
-		return "", errNotScalar
+		return "", notScalarError(advice)
 	}
 	// strconv.Quote 的 \a、\v 这些不是合法的 TOML 转义，靠回读兜住。
 	back, err := decodeScalar(scalar)
@@ -359,16 +370,24 @@ func decodeScalar(value string) (any, error) {
 }
 
 // trailingComment 取出值后面的行尾注释（含前导空格）；没有则为空。
+// 基本字符串（"..."）里的 \" 不是结束引号：按它算会把 password = "ab\"cd#ef" 的 #ef" 当成行尾注释，
+// 旧值的片段就跟着新值一起写回文件了。字面字符串（'...'）里没有转义，照原样找结束引号。
 func trailingComment(old string) string {
 	old = strings.TrimSpace(old)
 	if len(old) > 0 && (old[0] == '"' || old[0] == '\'') {
-		if end := strings.IndexByte(old[1:], old[0]); end >= 0 {
-			old = old[end+2:]
+		quote, rest := old[0], ""
+		for i := 1; i < len(old); i++ {
+			if quote == '"' && old[i] == '\\' {
+				i++ // 跳过被转义的那个字符
+				continue
+			}
+			if old[i] == quote {
+				rest = old[i+1:]
+				break
+			}
 		}
-		if i := strings.Index(old, "#"); i >= 0 {
-			return "  " + strings.TrimSpace(old[i:])
-		}
-		return ""
+		// 没找到结束引号（值不完整）就当没有注释，不拿值里的内容拼行尾。
+		old = rest
 	}
 	if i := strings.Index(old, "#"); i >= 0 {
 		return "  " + strings.TrimSpace(old[i:])

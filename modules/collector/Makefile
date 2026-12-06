@@ -23,9 +23,8 @@ build-darwin:
 build-scf:
 	@cd $(ROOT) && TARGET_GOOS=linux TARGET_GOARCH=amd64 ./scripts/build/build.sh collector-scf
 
-
 clean:
-	@rm -rf bin release scf-build collector-scf-*.zip
+	@rm -rf bin release
 
 deps:
 	@go mod download

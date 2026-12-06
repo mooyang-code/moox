@@ -160,7 +160,7 @@ func (r *bootstrapRunner) runChecks(parent context.Context, wanted map[string]bo
 	inventory := run.step(ctx, "bootstrap.inventory", []upstream{required(release)},
 		func(context.Context) CheckResult { return r.checkInventory() })
 
-	health := map[string]*checkOutcome{}
+	health := map[string]*CheckResult{}
 	for _, component := range r.manifest.Components {
 		for _, kind := range componentCheckKinds {
 			outcome := run.step(ctx, componentCheckID(kind, component.ComponentID, nodeID), []upstream{required(inventory)},

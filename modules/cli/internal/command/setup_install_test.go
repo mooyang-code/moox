@@ -138,7 +138,8 @@ func newInstallHarness(t *testing.T) *installHarness {
 		preflightRender: func(*setupSnapshot, string) error { return nil },
 		loadInitBundle: func(dir string) (setupInitBundle, error) {
 			h.seedDirs = append(h.seedDirs, dir)
-			return setupInitBundle{}, nil
+			// 种子里有哪些空间：--space-id 的存在性校验按它判。
+			return setupInitBundle{SpaceIDs: []string{"crypto", "stockcn"}}, nil
 		},
 		scanDeployment: func(_ context.Context, _ *setupSnapshot, options deployscan.Options) ([]deployscan.HostReport, error) {
 			h.mu.Lock()
@@ -1195,7 +1196,11 @@ func TestSetupInstallUsesOneSourceDirectory(t *testing.T) {
 	root, err := filepath.Abs(h.source)
 	require.NoError(t, err)
 	require.Equal(t, []string{root}, h.initSources)
-	require.Equal(t, []string{filepath.Join(root, "config", "setup"), filepath.Join(root, "config", "setup")}, h.seedDirs)
+	// 每次读种子都取自 --source-dir；读几次不重要（--space-id 的存在性校验也要读一次）。
+	require.NotEmpty(t, h.seedDirs)
+	for _, dir := range h.seedDirs {
+		require.Equal(t, filepath.Join(root, "config", "setup"), dir)
+	}
 
 	for _, step := range setupInstallSteps(h.snapshot.Manifest, "crypto") {
 		if step.Kind == installStart {
@@ -1391,4 +1396,47 @@ func TestSetupInstallSplitRestoreResumesIdempotentlyAfterFactorFailure(t *testin
 	require.Contains(t, out, `"secrets_created":4`)
 	require.Contains(t, out, `"channels_created":2`)
 	require.Equal(t, written, h.backupBytes())
+}
+
+// --space-id 在动任何主机之前核对：拼错的空间名连 --wipe 的备份与清空都不会发生。
+func TestSetupInstallRejectsAnUnknownSpaceBeforeTouchingHosts(t *testing.T) {
+	h := newInstallHarness(t)
+	h.markInstalled()
+
+	out, err := h.run("install", "--space-id", "crypto")
+	require.NoError(t, err)
+	digest := parsePreview(t, out)["wipe"].(map[string]any)["digest"].(string)
+	h.calls = nil
+
+	for _, args := range [][]string{
+		{"install", "--space-id", "stock_hk"},
+		{"install", "--space-id", "stock_hk", "--yes", "--wipe", digest},
+	} {
+		_, err := h.run(args...)
+		require.ErrorContains(t, err, "unknown_space", args)
+		require.ErrorContains(t, err, "crypto、stockcn", "报错里列出可选的空间")
+		require.Empty(t, h.calls, "拒绝时不得动任何主机：%v", args)
+	}
+
+	// 种子里有的空间照常放行，并把推断出的采集去处写进预检。
+	out, err = h.run("install", "--space-id", "stockcn")
+	require.NoError(t, err)
+	require.Contains(t, out, `"space_route"`)
+
+	// 已装好时的 --keep 不启动空间，不核对 --space-id。
+	_, err = h.run("install", "--space-id", "stock_hk", "--yes", "--keep")
+	require.NoError(t, err)
+
+	// 没装完时的 --keep 要续装到启动空间那一步，所以照样核对。
+	resume := newInstallHarness(t)
+	resume.markIncomplete()
+	_, err = resume.run("install", "--space-id", "stock_hk", "--yes", "--keep")
+	require.ErrorContains(t, err, "unknown_space")
+	require.Empty(t, resume.calls, "拒绝时不得动任何主机")
+
+	// 全新安装同样在动主机之前拒。
+	fresh := newInstallHarness(t)
+	_, err = fresh.run("install", "--space-id", "stock_hk", "--yes")
+	require.ErrorContains(t, err, "unknown_space")
+	require.Empty(t, fresh.calls, "拒绝时不得动任何主机")
 }
