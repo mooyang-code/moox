@@ -222,6 +222,115 @@ func SetConfig(path, target, value string, write bool, keys configcrypt.KeyStore
 	return report, nil
 }
 
+// UnsetConfigReport 是 config unset 的结果；不含任何配置值。
+type UnsetConfigReport struct {
+	Path       string   `json:"path"`
+	Keys       []string `json:"keys"`
+	Valid      bool     `json:"valid"`
+	Written    bool     `json:"written"`
+	Backup     string   `json:"backup,omitempty"`
+	NextAction string   `json:"next_action,omitempty"`
+}
+
+// UnsetConfig 删掉 moox.toml 或 moox.secrets.toml 里若干已有的单值键。targets 里每项写成 表名.键
+// （根部的键直接写键名），只删那一行，注释与其余内容原样保留。
+// 全部删完之后才按这份文件的格式校验一次：一组已取消的字段只删一半时配置往往仍然过不了校验，
+// 分几次删就谁也写不回去。校验通过且 write 为 true 才备份并写回：moox.toml 写明文，秘密文件重新加密。
+func UnsetConfig(path string, targets []string, write bool, keys configcrypt.KeyStore, now func() time.Time) (UnsetConfigReport, error) {
+	report := UnsetConfigReport{Path: path}
+	if now == nil {
+		now = time.Now
+	}
+	if keys == nil {
+		keys = configcrypt.Default()
+	}
+	if len(targets) == 0 {
+		return report, errors.New("config unset 至少要给一个路径，例如 scf_plan.cloud_account.app_id")
+	}
+	raw, plain, err := loadPlain(path, keys)
+	if err != nil {
+		return report, err
+	}
+	edited, seen := plain, map[string]bool{}
+	for _, target := range targets {
+		target = strings.TrimSpace(target)
+		if strings.Contains(target, "=") {
+			return report, errors.New("config unset 只写路径、不带值，例如 scf_plan.cloud_account.app_id")
+		}
+		table, key := "", target
+		if i := strings.LastIndex(key, "."); i >= 0 {
+			table, key = key[:i], key[i+1:]
+		}
+		if key == "" {
+			return report, errors.New("config unset 需要写成 表名.键，例如 scf_plan.cloud_account.app_id")
+		}
+		if seen[target] {
+			return report, fmt.Errorf("路径 %s 写了两次", target)
+		}
+		seen[target] = true
+		report.Keys = append(report.Keys, target)
+		if edited, err = unsetScalarKey(edited, table, key); err != nil {
+			return report, fmt.Errorf("%w%s", err, secretSectionHint(path, target))
+		}
+	}
+	if isSecretsFile(path) {
+		_, err = topology.ParseSecrets(edited)
+	} else {
+		_, err = topology.Parse(edited)
+	}
+	if err != nil {
+		return report, fmt.Errorf("删除后的配置校验没有通过，未写回：%w", err)
+	}
+	report.Valid = true
+	if !write {
+		report.NextAction = "确认无误后加 --yes 写回"
+		return report, nil
+	}
+	backup, err := backupAndReplace(path, raw, edited, keys, now)
+	if err != nil {
+		return report, err
+	}
+	report.Backup, report.Written = backup, true
+	return report, nil
+}
+
+// unsetScalarKey 删掉 [table] 里已有的 key 那一行（连同行尾注释）。
+// 表或键不存在、表是 [[数组表]]、键的现值是数组或多行值时报错，不静默跳过：删不掉的键会在写回前的校验里再次拦住整次修改，
+// 静默成功只会让人以为已经删干净了。键上方的注释不动。
+func unsetScalarKey(plain []byte, table, key string) ([]byte, error) {
+	blocks := splitBlocks(strings.Split(string(plain), "\n"))
+	found := false
+	for bi := range blocks {
+		b := &blocks[bi]
+		if b.header != table {
+			continue
+		}
+		if b.array {
+			return nil, fmt.Errorf("[[%s]] 是数组表，config unset 不能删；请直接编辑 moox.toml", table)
+		}
+		found = true
+		for i := range b.lines {
+			k, old, ok := keyValue(b.lines[i])
+			if !ok || k != key {
+				continue
+			}
+			if valueEnd(b.lines, i) != i || strings.HasPrefix(strings.TrimSpace(old), "[") || strings.HasPrefix(strings.TrimSpace(old), "{") {
+				return nil, fmt.Errorf("%s 的现值是数组或多行值，config unset 不能删", joinPath(table, key))
+			}
+			b.lines = append(b.lines[:i], b.lines[i+1:]...)
+			var out []string
+			for _, blk := range blocks {
+				out = append(out, blk.lines...)
+			}
+			return []byte(strings.Join(out, "\n")), nil
+		}
+	}
+	if !found {
+		return nil, fmt.Errorf("文件里没有 [%s]；config unset 只删已有的键", table)
+	}
+	return nil, fmt.Errorf("[%s] 里没有 %s；config unset 只删已有的键", table, key)
+}
+
 // backupAndReplace 备份原文件，再把新内容写回（秘密文件加密后写）；写回前确认文件没被别人改过。
 func backupAndReplace(path string, raw, edited []byte, keys configcrypt.KeyStore, now func() time.Time) (string, error) {
 	current, err := readConfigFile(path, isSecretsFile(path))
