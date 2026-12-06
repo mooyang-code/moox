@@ -257,19 +257,6 @@ CREATE TABLE IF NOT EXISTS t_strategy_replay_events (
     FOREIGN KEY (c_replay_id) REFERENCES t_strategy_replays (c_replay_id) ON DELETE CASCADE
 );
 
--- 年龄探针通过的标的：上市时间只会越来越久，通过一次后跨周期、跨重启复用；c_index_id 是 View 的活动索引，索引重建后旧行作废；
--- c_market 是数据集所属的市场
-CREATE TABLE IF NOT EXISTS t_strategy_age_passed (
-    c_space_id TEXT NOT NULL,
-    c_dataset_id TEXT NOT NULL,
-    c_index_id TEXT NOT NULL,
-    c_min_age_bars INTEGER NOT NULL,
-    c_market TEXT NOT NULL,
-    c_subject_id TEXT NOT NULL,
-    c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
-    PRIMARY KEY (c_space_id, c_dataset_id, c_index_id, c_min_age_bars, c_market, c_subject_id)
-);
-
 -- 实例的外显设置：只存隐藏的内容（默认全部展示）。只影响控制台展示与默认导出，不影响 View 的列和策略能读到的数据，
 -- 不进会话快照与哈希，改了立即生效。c_hidden_json 形如 {"categories": [...], "members": [...], "columns": [...]}，members 是成员键。
 CREATE TABLE IF NOT EXISTS t_strategy_display_settings (

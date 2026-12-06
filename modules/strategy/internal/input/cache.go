@@ -4,7 +4,6 @@ import (
 	"context"
 	"strconv"
 	"sync"
-	"time"
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
 )
@@ -17,9 +16,8 @@ type MetaCache struct {
 
 	// ages 缓存已证明“年龄足够”的标的：上市时间只会越来越久，探针通过一次后不必每期重查。
 	// 键是（View、min_age_bars、市场），槽里记着当时的活动索引，索引重建（换了活动索引）后自动作废。
+	// 只在进程内记：重启后第一期多发几条探针查询（每个 min_age_bars 一条，只查还没通过的标的），之后不再查。
 	ages map[string]*ageSlot
-	// Ages 非空时，年龄探针通过的标的会持久化，重启后第一期也不必重新探针；读写失败只影响缓存效果，不影响探针结果。
-	Ages AgeStore
 }
 
 // spaceMeta 保存单个空间在某一 subjects_revision 下的标的绑定、标签与标签成员缓存。
@@ -54,12 +52,6 @@ type AgeKey struct {
 	IndexID    string
 	MinAgeBars int
 	Market     string
-}
-
-// AgeStore 持久化年龄探针通过的标的。
-type AgeStore interface {
-	LoadAgePassed(ctx context.Context, spaceID, datasetID, indexID string, minAgeBars int, market string) ([]string, error)
-	SaveAgePassed(ctx context.Context, spaceID, datasetID, indexID string, minAgeBars int, market string, subjectIDs []string, at time.Time) error
 }
 
 // NewMetaCache 创建空缓存；Loader 不带缓存时每个事件使用一份新的，等同于事件内缓存。
@@ -244,12 +236,11 @@ func (c *eventClient) ListTagMembers(ctx context.Context, spaceID, tagID string)
 	return append([]upstream.TagMember(nil), members...), nil
 }
 
-// ageSplit 把候选标的按是否已证明年龄足够拆成两组；键变化（换了活动索引或 min_age_bars）时换一份缓存，
-// 并从持久化里读回这个键已通过的标的。
-func (m *MetaCache) ageSplit(ctx context.Context, key AgeKey, ids []string) (hit, miss []string) {
+// ageSplit 把候选标的按是否已证明年龄足够拆成两组；键变化（换了活动索引或 min_age_bars）时换一份缓存。
+func (m *MetaCache) ageSplit(key AgeKey, ids []string) (hit, miss []string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	slot := m.ageSlotLocked(ctx, key)
+	slot := m.ageSlotLocked(key)
 	for _, id := range ids {
 		if _, ok := slot.ok[id]; ok {
 			hit = append(hit, id)
@@ -260,26 +251,21 @@ func (m *MetaCache) ageSplit(ctx context.Context, key AgeKey, ids []string) (hit
 	return hit, miss
 }
 
-// ageRecord 登记本期探针通过的标的，并写入持久化。
-func (m *MetaCache) ageRecord(ctx context.Context, key AgeKey, ids []string) {
+// ageRecord 登记本期探针通过的标的。
+func (m *MetaCache) ageRecord(key AgeKey, ids []string) {
 	if len(ids) == 0 {
 		return
 	}
 	m.mu.Lock()
-	slot := m.ageSlotLocked(ctx, key)
+	defer m.mu.Unlock()
+	slot := m.ageSlotLocked(key)
 	for _, id := range ids {
 		slot.ok[id] = struct{}{}
 	}
-	ages := m.Ages
-	m.mu.Unlock()
-	// 持久化不在全局锁里做：写库慢时不能挡住其他实例读缓存。
-	if ages != nil {
-		_ = ages.SaveAgePassed(ctx, key.SpaceID, key.DatasetID, key.IndexID, key.MinAgeBars, key.Market, ids, time.Now())
-	}
 }
 
-// ageSlotLocked 返回键对应的槽；槽不存在或属于旧的活动索引时换一份新的，并从持久化里读回这个键已通过的标的。
-func (m *MetaCache) ageSlotLocked(ctx context.Context, key AgeKey) *ageSlot {
+// ageSlotLocked 返回键对应的槽；槽不存在或属于旧的活动索引时换一份新的。调用方持有 m.mu。
+func (m *MetaCache) ageSlotLocked(key AgeKey) *ageSlot {
 	label := key.SpaceID + "\x00" + key.DatasetID + "\x00" + strconv.Itoa(key.MinAgeBars) + "\x00" + key.Market
 	if slot := m.ages[label]; slot != nil && slot.indexID == key.IndexID {
 		return slot
@@ -289,13 +275,5 @@ func (m *MetaCache) ageSlotLocked(ctx context.Context, key AgeKey) *ageSlot {
 		m.ages = map[string]*ageSlot{}
 	}
 	m.ages[label] = slot
-	if m.Ages == nil {
-		return slot
-	}
-	if ids, err := m.Ages.LoadAgePassed(ctx, key.SpaceID, key.DatasetID, key.IndexID, key.MinAgeBars, key.Market); err == nil {
-		for _, id := range ids {
-			slot.ok[id] = struct{}{}
-		}
-	}
 	return slot
 }
