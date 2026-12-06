@@ -734,28 +734,46 @@ func TestSetupStartRecalcSubmitsWhenSeedDone(t *testing.T) {
 	require.Equal(t, []string{"ftask_cn_5m|setup-start-ftask_cn_5m|2026-02-03T01:35:00Z|2026-11-29T02:30:00Z"}, client.recalcs)
 }
 
-// 还在补历史、还没有补齐记录、记录读不出来：都不等，只输出补完后执行的命令。
+// 还在补历史、还没有补齐记录、记录读不出来：都不等，提示里先给不用填参数的重跑，再给手工命令。
 func TestSetupStartRecalcDoesNotWaitAndPrintsCommand(t *testing.T) {
 	clock := func() time.Time { return time.Date(2026, 11, 29, 2, 30, 0, 0, time.UTC) }
 	tasks := []setupFactorTask{{TaskID: "ftask_hk_5m", SourceDatasetID: "ds_hk", Freq: "5m"}}
+	// 补齐起点已知：直接填进 --from，不留占位符。
 	running := &fakeStartClient{seeds: []*collectorpb.HistorySeed{{DatasetId: "ds_hk", Frequency: "5m", Status: "running", TargetFrom: "2026-11-02T01:35:00Z"}}}
 	recalc, notes := setupStartRecalc(context.Background(), running, "stockhk", tasks, clock)
 	require.Equal(t, "waiting", recalc)
 	require.Empty(t, running.recalcs)
 	require.Len(t, notes, 1)
 	require.Contains(t, notes[0], "还在补历史")
-	require.Contains(t, notes[0], "factor recalc submit --avoid auto --space-id stockhk --task-id ftask_hk_5m --job-id setup-start-ftask_hk_5m")
+	require.Contains(t, notes[0], "factor recalc submit --avoid auto --space-id stockhk --task-id ftask_hk_5m --job-id setup-start-ftask_hk_5m --from 2026-11-02T01:35:00Z")
+	require.NotContains(t, notes[0], "<补齐起点")
+	// 不用填参数的做法排在手工命令之前。
+	require.Less(t, strings.Index(notes[0], "重跑 moox-cli setup start-space --space-id stockhk"), strings.Index(notes[0], "factor recalc submit"))
 
+	// 补齐中的合成数据集 target_from 还是空的：不能当成「没有可算的历史」静默跳过。
+	noFrom := &fakeStartClient{seeds: []*collectorpb.HistorySeed{{DatasetId: "ds_hk", Frequency: "5m", Status: "running"}}}
+	recalc, notes = setupStartRecalc(context.Background(), noFrom, "stockhk", tasks, clock)
+	require.Equal(t, "waiting", recalc)
+	require.Empty(t, noFrom.recalcs)
+	require.Len(t, notes, 1)
+	require.Contains(t, notes[0], "还在补历史")
+	require.Contains(t, notes[0], "重跑 moox-cli setup start-space --space-id stockhk")
+	require.Contains(t, notes[0], "<补齐起点", "起点不知道时才留占位符")
+
+	// 还没有补齐记录：可能是巡检还没建，也可能这个数据集本来就不补历史，单独给话。
 	missing := &fakeStartClient{}
 	recalc, notes = setupStartRecalc(context.Background(), missing, "stockhk", tasks, clock)
 	require.Equal(t, "waiting", recalc)
 	require.Empty(t, missing.recalcs)
 	require.Contains(t, notes[0], "还没有补齐记录")
+	require.Contains(t, notes[0], "不补历史")
+	require.Contains(t, notes[0], "重跑 moox-cli setup start-space --space-id stockhk")
 
 	flaky := &flakySeedClient{fakeStartClient: &fakeStartClient{}, fails: 1}
 	recalc, notes = setupStartRecalc(context.Background(), flaky, "stockhk", tasks, clock)
 	require.Equal(t, "waiting", recalc)
 	require.Contains(t, notes[0], "补齐记录读不出来")
+	require.Contains(t, notes[0], "重跑 moox-cli setup start-space --space-id stockhk")
 }
 
 // 源数据集没有补进来的历史（没有起点、补齐失败）：跳过，不提交也不提示。
