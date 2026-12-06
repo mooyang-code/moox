@@ -354,9 +354,7 @@ components:
             space_policy: global
           # 代码包（管理台运行状态页“函数”区的对话框、moox-cli）；列出云函数的期望与读回。
           # 云账号不在这里：全系统只有 moox.toml 的 [scf_plan.cloud_account] 那一份云配置，改完重新部署。
-          - name: ListCloudRegions
-            space_policy: global
-            read_only: true
+          # 可用地域也没有接口：它是编在二进制里的静态表（packages/tencentenv），要用的进程直接读。
           - name: InitPackageUpload
             space_policy: global
           - name: CompletePackageUpload
@@ -682,10 +680,10 @@ components:
             read_only: true
           - name: SetStrategyDisplaySettings
           # 模块生命周期：管理台与命令行都能读；暂停、恢复、放行只给命令行。暂停要等在途求值结束、目标发布完（最长 30 秒）。
+          # 读状态只回报内存里的快照，用默认超时。
           - name: GetLifecycle
             space_policy: global
             read_only: true
-            timeout_ms: 60000
           - name: ControlLifecycle
             space_policy: global
             operators: [moox-cli]
@@ -1016,10 +1014,10 @@ components:
           - name: TriggerDigestNow
             timeout_ms: 25000
           # 模块生命周期：管理台与命令行都能读；暂停、恢复、放行只给命令行。暂停要等在途订单提交结束（最长 30 秒）。
+          # 读状态只回报内存里的快照，用默认超时。
           - name: GetLifecycle
             space_policy: global
             read_only: true
-            timeout_ms: 60000
           - name: ControlLifecycle
             space_policy: global
             operators: [moox-cli]

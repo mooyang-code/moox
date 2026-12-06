@@ -35,7 +35,6 @@
 
 | 命令 | 说明 |
 | --- | --- |
-| `collector cloud regions` | 列出腾讯云函数可用的地域 |
 | `collector data-type list` | 列出采集数据类型及其频率与输出字段 |
 | `collector delist register` | 手工登记标的下架，补漏报或演练（会发布“标的即将下架”事件，Trade 随即禁止买入，到 T−24h 自动卖出策略持有的仓位；默认只预览，--yes 前向用户确认标的和下架时间；演练用 --paper-only） |
 | `collector fetch-plan pause` | 暂停空间的采集：停用全部 SCF 定时器，并停止采集计划对账与补采（默认只预览，--yes 才执行） |

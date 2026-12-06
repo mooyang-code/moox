@@ -9,7 +9,6 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/marketfetch"
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
 	pb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
-	"github.com/mooyang-code/moox/packages/tencentenv"
 )
 
 // CloudDeps 是代码包、云函数相关方法用到的能力（Collector 直接调腾讯云，见 internal/cloud）。
@@ -27,17 +26,6 @@ const (
 	errNoCloudPackages = "Collector 没有配置代码包管理"
 	errNoReconcilers   = "Collector 没有配置采集计划对账器"
 )
-
-// ----- 云地域 -----
-
-// ListCloudRegions 返回腾讯云函数可用的地域。
-func (s *Service) ListCloudRegions(context.Context, *pb.ListCloudRegionsReq) (*pb.ListCloudRegionsRsp, error) {
-	regions := make([]*pb.CloudRegion, 0, len(tencentenv.SCFRegions()))
-	for _, region := range tencentenv.SCFRegions() {
-		regions = append(regions, &pb.CloudRegion{Code: region.Code, Name: region.Name, Tag: region.Tag})
-	}
-	return &pb.ListCloudRegionsRsp{RetInfo: retOK(), Regions: regions}, nil
-}
 
 // ----- 代码包 -----
 

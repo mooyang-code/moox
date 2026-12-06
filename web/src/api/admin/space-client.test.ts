@@ -155,7 +155,6 @@ describe("runWithSpaceContext", () => {
       "/api/admin/storage/CreateSpace",
       "/api/admin/storage/UpdateSpace",
       "/api/admin/storage/DeleteSpace",
-      "/api/admin/collector/ListCloudRegions",
       "/api/admin/collector/InitPackageUpload",
       "/api/admin/collector/CompletePackageUpload",
       "/api/admin/collector/ListFunctionPackages",

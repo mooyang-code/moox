@@ -1012,9 +1012,6 @@ service CollectMgr {
   // ----- 下架检测 -----
   rpc RegisterDelistNotice(RegisterDelistNoticeReq) returns (RegisterDelistNoticeRsp);
 
-  // ----- 云地域（建函数时可选的地域，供管理台下拉） -----
-  rpc ListCloudRegions(ListCloudRegionsReq) returns (ListCloudRegionsRsp);
-
   // ----- 云函数代码包（COS 预签名直传） -----
   rpc InitPackageUpload(InitPackageUploadReq) returns (InitPackageUploadRsp);
   rpc CompletePackageUpload(CompletePackageUploadReq) returns (CompletePackageUploadRsp);
@@ -1034,21 +1031,6 @@ service CollectMgr {
   rpc GetLifecycle(common.GetLifecycleReq) returns (common.GetLifecycleRsp);
   // ControlLifecycle 暂停、恢复与放行采集模块：暂停要等每个空间的 SCF 定时器停用确认、在途补采分块结束（最长 5 分钟）。
   rpc ControlLifecycle(common.ControlLifecycleReq) returns (common.ControlLifecycleRsp);
-}
-
-// ===== 云地域 =====
-
-message CloudRegion {
-  string code = 1;
-  string name = 2;
-  string tag = 3;
-}
-
-message ListCloudRegionsReq {}
-
-message ListCloudRegionsRsp {
-  common.RetInfo ret_info = 1;
-  repeated CloudRegion regions = 2;
 }
 
 // ===== 云函数代码包 =====
