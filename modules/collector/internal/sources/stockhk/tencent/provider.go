@@ -5,13 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/collector/internal/httpclient"
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
 )
 
@@ -162,25 +162,9 @@ func (p *Provider) fetchPage(ctx context.Context, board string, offset int) (lis
 		"offset":     {strconv.Itoa(offset)},
 		"count":      {strconv.Itoa(pageSize)},
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, p.baseURL+listPath+"?"+values.Encode(), nil)
+	body, err := marketdata.FetchBody(ctx, p.client, httpclient.Request{URL: p.baseURL + listPath + "?" + values.Encode(), MaxBody: 4 << 20})
 	if err != nil {
 		return listPage{}, err
-	}
-	request.Header.Set("User-Agent", "moox-collector/1.0")
-	response, err := p.client.Do(request)
-	if err != nil {
-		return listPage{}, fmt.Errorf("%w: %v", marketdata.ErrTimeout, err)
-	}
-	defer response.Body.Close()
-	switch {
-	case response.StatusCode == http.StatusTooManyRequests:
-		return listPage{}, marketdata.ErrRateLimited
-	case response.StatusCode != http.StatusOK:
-		return listPage{}, fmt.Errorf("%w: status=%d", marketdata.ErrHTTPStatus, response.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(response.Body, 4<<20))
-	if err != nil {
-		return listPage{}, fmt.Errorf("%w: 读返回内容：%v", marketdata.ErrProtocol, err)
 	}
 	var payload struct {
 		Code *int   `json:"code"`

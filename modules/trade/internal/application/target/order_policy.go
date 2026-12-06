@@ -24,9 +24,11 @@ type laneEnv struct {
 	settings         ordersettings.Settings
 	// quotes 是按需预取的标的报价（键：内部标的 ID）；阈值模式要用金额时才取，取不到的标的没有条目。
 	quotes map[string]Quote
-	// equity 是组合最近一个权益采样点的权益；equityKnown 为假表示取不到，EQUITY_RATIO 阈值不生效。
-	equity      shared.Decimal
-	equityKnown bool
+	// equity 是现算的组合受管权益（严格口径）；equityKnown 为假表示取不到，EQUITY_RATIO 阈值不生效。
+	// equityUncertain 表示只读缓存的查询里取不到权益（缓存缺价、缓存里的价已超龄等），查询据此把结论标成“未知”。
+	equity          shared.Decimal
+	equityKnown     bool
+	equityUncertain bool
 	// hourly 是本自然小时已提交的目标子单金额（键：内部标的 ID），配置了每小时上限、第一次要用时才查订单表。
 	hourly       map[string]shared.Decimal
 	hourlyLoaded bool
@@ -62,12 +64,16 @@ func (e *Executor) newLaneEnv(
 	if !needsValue {
 		return env
 	}
-	if settings.ThresholdMode == ordersettings.ThresholdEquityRatio {
-		// 没有采样点（新组合）时取不到权益，阈值不生效。
-		if point, err := e.Store.LatestLogicalAccountEquityPoint(ctx, spaceID, logicalAccountID); err == nil {
-			if equity, parseErr := shared.ParseDecimal(point.Equity); parseErr == nil && equity.Cmp(shared.Zero()) > 0 {
-				env.equity, env.equityKnown = equity, true
-			}
+	if settings.ThresholdMode == ordersettings.ThresholdEquityRatio && e.Equity != nil {
+		// 与换算目标同一个权益函数：成员未就绪、快照过期或权益为 0 时取不到权益，这种阈值就不生效。
+		equity, _, err := e.Equity.ResolveLogicalAccountEquity(ctx, spaceID, logicalAccountID)
+		switch {
+		case err == nil:
+			env.equity, env.equityKnown = equity, true
+		default:
+			// 只读缓存的查询里取不到权益（缓存缺价，或缓存里的价已超过严格口径的有效期）：阈值的结论说不准，
+			// 不能让页面显示“还会下单”。执行器自己取实时价，取不到就是取不到，按阈值不生效处理。
+			_, env.equityUncertain = exchange.CachedQuotesOnly(ctx)
 		}
 	}
 	// 只有目标和持仓都不为 0 的标的才会用到阈值，其余标的不取报价。
@@ -134,6 +140,9 @@ func (env *laneEnv) withinRebalanceThreshold(
 		return diff.Mul(quote.Price).Cmp(confirmed.Abs().Mul(quote.Price).Mul(settings.ThresholdRatio)) < 0
 	case ordersettings.ThresholdEquityRatio:
 		if !env.equityKnown {
+			if env.equityUncertain {
+				env.noteQuoteMissing(instrumentID)
+			}
 			return false
 		}
 		quote, ok := env.quotes[instrumentID]

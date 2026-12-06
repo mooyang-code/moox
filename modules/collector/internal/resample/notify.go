@@ -60,8 +60,7 @@ func (p *NoticePublisher) Flush(ctx context.Context) error {
 	return p.flush(ctx, time.Time{})
 }
 
-// FlushOlderThan 只封存创建时间早于 before 的通知（维护轮的兜底用）：进行中的补采作业刚写下的通知留给作业结束时一并封存，
-// 不会在长的历史补采期间每轮出一个事件。
+// FlushOlderThan 只封存创建时间早于 before 的通知（维护轮的兜底用），比 before 新的留给作业结束时或下一次 Flush。
 func (p *NoticePublisher) FlushOlderThan(ctx context.Context, before time.Time) error {
 	return p.flush(ctx, before)
 }

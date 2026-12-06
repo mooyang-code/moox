@@ -5,9 +5,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/x509"
-	"encoding/hex"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -84,8 +82,8 @@ func (w *monitorGatewayWire) verify(ctx context.Context, _, _ string, _ proto.Me
 	return nil
 }
 
-func (w *monitorGatewayWire) GetDataset(ctx context.Context, req *storagepb.GetDatasetReq) (*storagepb.GetDatasetRsp, error) {
-	if err := w.verify(ctx, "trpc.moox.storage.Metadata", "GetDataset", req); err != nil {
+func (w *monitorGatewayWire) ListDatasets(ctx context.Context, req *storagepb.ListDatasetsReq) (*storagepb.ListDatasetsRsp, error) {
+	if err := w.verify(ctx, "trpc.moox.storage.Metadata", "ListDatasets", req); err != nil {
 		return nil, err
 	}
 	if req.GetSpaceId() != "crypto" {
@@ -98,7 +96,7 @@ func (w *monitorGatewayWire) GetDataset(ctx context.Context, req *storagepb.GetD
 	if reads == 1 {
 		return nil, errs.NewFrameError(errs.RetServerNoService, "refresh this read")
 	}
-	return &storagepb.GetDatasetRsp{RetInfo: &storagepb.RetInfo{Code: storagepb.ErrorCode_SUCCESS}, Dataset: &storagepb.Dataset{SpaceId: "crypto", DatasetId: req.GetDatasetId()}}, nil
+	return &storagepb.ListDatasetsRsp{RetInfo: &storagepb.RetInfo{Code: storagepb.ErrorCode_SUCCESS}, Datasets: []*storagepb.Dataset{{SpaceId: "crypto", DatasetId: "dataset_crypto_kline_1m"}}}, nil
 }
 
 func (w *monitorGatewayWire) GetTaskResultInventory(ctx context.Context, req *collectorpb.GetTaskResultInventoryReq) (*collectorpb.GetTaskResultInventoryRsp, error) {
@@ -163,9 +161,9 @@ func TestMonitorStorageUsesDeploymentIdentityAndClosesOwnedClient(t *testing.T) 
 	require.NoError(t, err)
 	runtime := &Runtime{Gateway: gateway, StorageGateway: storagegateway.New(gateway)}
 	t.Cleanup(func() { require.NoError(t, runtime.Close()) })
-	rsp, err := runtime.StorageGateway.GetDataset(t.Context(), &storagepb.GetDatasetReq{SpaceId: "crypto", DatasetId: "dataset_crypto_kline_1m"})
+	rsp, err := runtime.StorageGateway.ListDatasets(t.Context(), &storagepb.ListDatasetsReq{SpaceId: "crypto"})
 	require.NoError(t, err)
-	require.Equal(t, "crypto", rsp.GetDataset().GetSpaceId())
+	require.Equal(t, "crypto", rsp.GetDatasets()[0].GetSpaceId())
 	inventory, err := kline.NewCollectorInventoryGatewayClient(runtime.Gateway)
 	require.NoError(t, err)
 	inventoryResponse, err := inventory.GetTaskResultInventory(t.Context(), &collectorpb.GetTaskResultInventoryReq{SpaceId: "crypto"})
@@ -186,19 +184,19 @@ func TestMonitorStorageUsesDeploymentIdentityAndClosesOwnedClient(t *testing.T) 
 	reads, calls, refreshes, statusChanges := wire.reads, wire.calls, wire.refreshes, wire.statusChanges
 	wire.mu.Unlock()
 	require.Equal(t, 2, reads)
-	require.Equal(t, 6, calls)
+	require.Equal(t, 5, calls) // 目录读内嵌的那份，不再调 GetCatalog
 	require.Equal(t, 0, statusChanges)
 	require.GreaterOrEqual(t, refreshes, 2)
-	_, err = runtime.StorageGateway.GetDataset(t.Context(), &storagepb.GetDatasetReq{SpaceId: "crypto"}, client.WithTarget("ip://192.0.2.99:20200"))
+	_, err = runtime.StorageGateway.ListDatasets(t.Context(), &storagepb.ListDatasetsReq{SpaceId: "crypto"}, client.WithTarget("ip://192.0.2.99:20200"))
 	require.ErrorContains(t, err, "instead of tRPC client options")
 	cache, err := os.Stat(filepath.Join(data, "gatewayclient", "directory.json"))
 	require.NoError(t, err)
 	require.Equal(t, os.FileMode(0o600), cache.Mode().Perm())
 	require.NoError(t, runtime.Close())
 	require.NoError(t, runtime.Close())
-	_, err = runtime.StorageGateway.GetDataset(t.Context(), &storagepb.GetDatasetReq{SpaceId: "crypto"})
+	_, err = runtime.StorageGateway.ListDatasets(t.Context(), &storagepb.ListDatasetsReq{SpaceId: "crypto"})
 	require.Error(t, err)
-	_, err = storagegateway.New(nil).GetDataset(t.Context(), &storagepb.GetDatasetReq{})
+	_, err = storagegateway.New(nil).ListDatasets(t.Context(), &storagepb.ListDatasetsReq{})
 	require.ErrorContains(t, err, "unavailable")
 }
 
@@ -215,15 +213,6 @@ func (w monitorSysDeployWire) SyncTopology(ctx context.Context, req *adminpb.Syn
 	w.wire.statusChanges++
 	w.wire.mu.Unlock()
 	return &adminpb.SyncTopologyRsp{RetInfo: &adminpb.RetInfo{}}, nil
-}
-
-func (w monitorSysDeployWire) GetCatalog(ctx context.Context, req *adminpb.GetCatalogReq) (*adminpb.GetCatalogRsp, error) {
-	if err := w.wire.verify(ctx, "trpc.moox.ops.SysDeploy", "GetCatalog", req); err != nil {
-		return nil, err
-	}
-	raw := servicecatalog.EmbeddedYAML()
-	hash := sha256.Sum256(raw)
-	return &adminpb.GetCatalogRsp{RetInfo: &adminpb.RetInfo{}, CatalogYaml: string(raw), Sha256: hex.EncodeToString(hash[:])}, nil
 }
 
 func (w monitorSysDeployWire) GetHostRoutes(ctx context.Context, req *adminpb.GetHostRoutesReq) (*adminpb.GetHostRoutesRsp, error) {

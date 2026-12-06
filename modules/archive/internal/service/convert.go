@@ -128,8 +128,9 @@ func objectStoreFromJSON(text string) *archivepb.ObjectStoreInfo {
 
 func workerToPB(w store.Worker, now time.Time) *archivepb.ArchiveWorkerInfo {
 	return &archivepb.ArchiveWorkerInfo{
-		WorkerId: w.WorkerID, Version: w.Version, RootDir: w.RootDir, DiskTotalBytes: w.DiskTotalBytes,
-		DiskFreeBytes: w.DiskFreeBytes, DiskUsedBytes: w.DiskUsedBytes, MinFreeBytes: w.MinFreeBytes, StagingBytes: w.StagingBytes, Maintaining: w.Maintaining, PacingJson: w.PacingJSON,
+		WorkerId: w.WorkerID, HostId: w.HostID, Version: w.Version, RootDir: w.RootDir, DiskTotalBytes: w.DiskTotalBytes,
+		DiskFreeBytes: w.DiskFreeBytes, DiskUsedBytes: w.DiskUsedBytes, MinFreeBytes: w.MinFreeBytes, StagingBytes: w.StagingBytes,
+		Maintaining: w.Maintaining, ClaimPaused: w.ClaimPaused, PacingJson: w.PacingJSON,
 		RunningRunIds: append([]string(nil), w.RunningRunIDs...), LastHeartbeatAt: millisOf(w.LastHeartbeat), Active: workerOnline(w, now),
 		ObjectStore: objectStoreFromJSON(w.ObjectStoreJSON),
 	}

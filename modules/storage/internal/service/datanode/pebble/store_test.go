@@ -29,11 +29,11 @@ func TestCleanupExpiredBucketsRemovesOnlyOldTimeSeries(t *testing.T) {
 	if err != nil || deleted == 0 {
 		t.Fatalf("cleanup deleted_ranges=%d err=%v", deleted, err)
 	}
-	removed, err := s.ReadRows(context.Background(), []*pb.RowKey{rows[0].GetKey(), rows[1].GetKey()}, []string{"f"}, nil)
+	removed, err := s.ReadRows(context.Background(), []*pb.RowKey{rows[0].GetKey(), rows[1].GetKey()}, []string{"f"})
 	if err != nil || len(removed) != 0 {
 		t.Fatalf("old bucket series were not removed: rows=%v err=%v", removed, err)
 	}
-	remaining, err := s.ReadRows(context.Background(), []*pb.RowKey{rows[2].GetKey()}, []string{"f"}, nil)
+	remaining, err := s.ReadRows(context.Background(), []*pb.RowKey{rows[2].GetKey()}, []string{"f"})
 	if err != nil || len(remaining) != 1 || len(remaining[0].GetFields()) != 1 {
 		t.Fatalf("newer bucket was removed: rows=%v err=%v", remaining, err)
 	}
@@ -93,7 +93,7 @@ func TestCleanupExpiredBucketsIsolatedBySpace(t *testing.T) {
 	if err != nil || deleted == 0 {
 		t.Fatalf("cleanup deleted_ranges=%d err=%v", deleted, err)
 	}
-	rows, err := s.ReadRows(context.Background(), []*pb.RowKey{row("b").GetKey()}, []string{"f"}, nil)
+	rows, err := s.ReadRows(context.Background(), []*pb.RowKey{row("b").GetKey()}, []string{"f"})
 	if err != nil || len(rows) != 1 || len(rows[0].GetFields()) != 1 {
 		t.Fatalf("space b row removed: rows=%v err=%v", rows, err)
 	}
@@ -114,7 +114,7 @@ func TestUpsertFieldsUpsertsIndependentlyAndReadsOnlyRequestedFields(t *testing.
 	if err := upsertTestRows(store, context.Background(), []*pb.Row{row}); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := store.ReadRows(context.Background(), []*pb.RowKey{key}, []string{"close", "volume", "missing"}, nil)
+	rows, err := store.ReadRows(context.Background(), []*pb.RowKey{key}, []string{"close", "volume", "missing"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ func TestUpsertFieldsUpsertsIndependentlyAndReadsOnlyRequestedFields(t *testing.
 	if err := upsertTestRows(store, context.Background(), []*pb.Row{row}); err != nil {
 		t.Fatal(err)
 	}
-	rows, err = store.ReadRows(context.Background(), []*pb.RowKey{key}, []string{"close"}, nil)
+	rows, err = store.ReadRows(context.Background(), []*pb.RowKey{key}, []string{"close"})
 	if err != nil || len(rows) != 1 || rows[0].GetFields()[0].GetValue().GetDoubleValue() != 2 {
 		t.Fatalf("updated rows=%v err=%v", rows, err)
 	}
@@ -154,7 +154,7 @@ func TestUpsertFieldsExplicitNullReplacesStoredValue(t *testing.T) {
 	write(&pb.TypedValue{Value: &pb.TypedValue_DoubleValue{DoubleValue: 1}})
 	write(&pb.TypedValue{Value: &pb.TypedValue_NullValue{NullValue: pb.NullValue_NULL_VALUE_NULL}})
 
-	rows, err := store.ReadRows(context.Background(), []*pb.RowKey{key}, []string{"close"}, nil)
+	rows, err := store.ReadRows(context.Background(), []*pb.RowKey{key}, []string{"close"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,20 +187,19 @@ func TestSeriesTagsKeepSameTimestampRowsDistinct(t *testing.T) {
 	}
 	rows := []*pb.Row{
 		{Key: key(""), Fields: []*pb.FieldValue{{FieldId: "venue", Value: &pb.TypedValue{Value: &pb.TypedValue_StringValue{StringValue: "default"}}}}},
-		{Key: key("venue:binance"), Fields: []*pb.FieldValue{{FieldId: "venue", Value: &pb.TypedValue{Value: &pb.TypedValue_StringValue{StringValue: "binance"}}}}, Attributes: map[string]*pb.TypedValue{"source": {Value: &pb.TypedValue_StringValue{StringValue: "stream-binance"}}}},
+		{Key: key("venue:binance"), Fields: []*pb.FieldValue{{FieldId: "venue", Value: &pb.TypedValue{Value: &pb.TypedValue_StringValue{StringValue: "binance"}}}}},
 		{Key: key("venue:okx"), Fields: []*pb.FieldValue{{FieldId: "venue", Value: &pb.TypedValue{Value: &pb.TypedValue_StringValue{StringValue: "okx"}}}}},
 	}
 	if err := upsertTestRows(store, context.Background(), rows); err != nil {
 		t.Fatal(err)
 	}
-	got, err := store.ReadRows(context.Background(), []*pb.RowKey{key(""), key("venue:binance"), key("venue:okx")}, []string{"venue"}, []string{"source"})
+	got, err := store.ReadRows(context.Background(), []*pb.RowKey{key(""), key("venue:binance"), key("venue:okx")}, []string{"venue"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(got) != 3 ||
 		got[0].GetFields()[0].GetValue().GetStringValue() != "default" ||
 		got[1].GetFields()[0].GetValue().GetStringValue() != "binance" ||
-		got[1].GetAttributes()["source"].GetStringValue() != "stream-binance" ||
 		got[2].GetFields()[0].GetValue().GetStringValue() != "okx" {
 		t.Fatalf("series-tagged rows collided: %v", got)
 	}
@@ -222,7 +221,7 @@ func TestSeriesTagSymbolsRoundTripWithoutRewriting(t *testing.T) {
 		}}); err != nil {
 			t.Fatal(err)
 		}
-		got, err := store.ReadRows(context.Background(), []*pb.RowKey{key}, []string{"tag"}, nil)
+		got, err := store.ReadRows(context.Background(), []*pb.RowKey{key}, []string{"tag"})
 		if err != nil || len(got) != 1 || got[0].GetKey().GetTimeSeries().GetSeriesTag() != tag ||
 			got[0].GetFields()[0].GetValue().GetStringValue() != tag {
 			t.Fatalf("tag %q round trip: rows=%v err=%v", tag, got, err)
@@ -241,7 +240,7 @@ func TestReadRowsReturnsOnlyExistingRowsEvenWithoutRequestedField(t *testing.T) 
 	if err := upsertTestRows(store, context.Background(), []*pb.Row{{Key: present, Fields: []*pb.FieldValue{{FieldId: "stored", Value: &pb.TypedValue{Value: &pb.TypedValue_StringValue{StringValue: "v"}}}}}}); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := store.ReadRows(context.Background(), []*pb.RowKey{present, missing}, []string{"not_stored"}, nil)
+	rows, err := store.ReadRows(context.Background(), []*pb.RowKey{present, missing}, []string{"not_stored"})
 	if err != nil || len(rows) != 1 || rows[0].GetKey().GetRecord().GetRecordId() != "present" || len(rows[0].GetFields()) != 0 {
 		t.Fatalf("rows=%v err=%v", rows, err)
 	}
@@ -261,7 +260,7 @@ func TestRecordEmptyVersionResolvesCharacterMaximum(t *testing.T) {
 		}
 	}
 	key := &pb.RowKey{SpaceId: "s", DatasetId: "d", Kind: &pb.RowKey_Record{Record: &pb.RecordRowKey{RecordId: "r"}}}
-	rows, err := store.ReadRows(context.Background(), []*pb.RowKey{key}, []string{"value"}, nil)
+	rows, err := store.ReadRows(context.Background(), []*pb.RowKey{key}, []string{"value"})
 	if err != nil || len(rows) != 1 || rows[0].GetKey().GetRecord().GetVersion() != "2" {
 		t.Fatalf("rows=%v err=%v", rows, err)
 	}

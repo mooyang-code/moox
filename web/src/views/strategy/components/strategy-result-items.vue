@@ -75,7 +75,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import type { StrategyResult, StrategyResultItem } from "@/api/strategy-types";
+import type { StrategyResult, StrategyResultItem } from "@/api/strategy/types";
 import { marketLabel } from "@/views/strategy/market-mode";
 import {
   itemReasonLabel,

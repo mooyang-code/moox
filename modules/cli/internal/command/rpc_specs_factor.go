@@ -1,6 +1,7 @@
 package command
 
 // 因子（FactorMgr）：定义、分类、计算任务、成员、补算与状态。
+// 因子定义、分类、函数清单与运行状态不分空间（NoSpace）；计算任务、成员与补算按 --space-id 隔离，必须写明空间。
 
 const factorMgr = "trpc.moox.factor.FactorMgr"
 
@@ -19,15 +20,15 @@ func init() {
 		boolFlag("allow-partial-universe", "factor.allow_partial_universe", "截面因子允许标的不完整"),
 	}
 	registerRPCSpecs(
-		rpcSpec{Path: []string{"factor", "list"}, Short: "列出因子定义", Service: factorMgr, Method: "ListFactors", Page: rpcPageSize,
+		rpcSpec{Path: []string{"factor", "list"}, Short: "列出因子定义", Service: factorMgr, Method: "ListFactors", NoSpace: true, Page: rpcPageSize,
 			Flags: []rpcFlag{strFlag("task-id", "task_id", "只列这个计算任务的成员因子"), strFlag("status", "status", "按状态过滤"), boolFlag("include-spec", "include_spec", "返回表达式原文")}},
-		rpcSpec{Path: []string{"factor", "show"}, Short: "查看一个因子定义", Service: factorMgr, Method: "GetFactor",
+		rpcSpec{Path: []string{"factor", "show"}, Short: "查看一个因子定义（含各空间计算任务对它的引用）", Service: factorMgr, Method: "GetFactor", NoSpace: true,
 			Flags: []rpcFlag{reqFlag("factor-id", "factor_id", "因子 ID")}},
-		rpcSpec{Path: []string{"factor", "create"}, Short: "创建因子定义（表达式写在 --spec-file 里，写法见 skill 的 factor-dsl）", Service: factorMgr, Method: "CreateFactor", Flags: factorFlags},
-		rpcSpec{Path: []string{"factor", "update"}, Merge: mergeViaGet("GetFactor", map[string]string{"factor_id": "factor.factor_id"}, "factor", "factor", "factor_id", "name", "factor_type", "input_columns", "outputs", "lookback_periods", "allow_partial_universe", "spec", "category_id", "params", "udfs"), Short: "修改因子定义（被启用成员引用的定义不能改）", Service: factorMgr, Method: "UpdateFactor", Flags: factorFlags},
-		rpcSpec{Path: []string{"factor", "delete"}, Short: "删除因子定义（默认只预览，--yes 才执行）", Service: factorMgr, Method: "DeleteFactor", Destructive: true,
+		rpcSpec{Path: []string{"factor", "create"}, Short: "创建因子定义（表达式写在 --spec-file 里，写法见 skill 的 factor-dsl）", Service: factorMgr, Method: "CreateFactor", NoSpace: true, Flags: factorFlags},
+		rpcSpec{Path: []string{"factor", "update"}, Merge: mergeViaGet("GetFactor", map[string]string{"factor_id": "factor.factor_id"}, "factor", "factor", "factor_id", "name", "factor_type", "input_columns", "outputs", "lookback_periods", "allow_partial_universe", "spec", "category_id", "params", "udfs"), Short: "修改因子定义（被启用成员引用的定义不能改）", Service: factorMgr, Method: "UpdateFactor", NoSpace: true, Flags: factorFlags},
+		rpcSpec{Path: []string{"factor", "delete"}, Short: "删除因子定义（默认只预览，--yes 才执行）", Service: factorMgr, Method: "DeleteFactor", NoSpace: true, Destructive: true,
 			Flags: []rpcFlag{reqFlag("factor-id", "factor_id", "因子 ID")}},
-		rpcSpec{Path: []string{"factor", "validate"}, Short: "线上校验因子表达式（不落库）", Service: factorMgr, Method: "ValidateFactorSpec",
+		rpcSpec{Path: []string{"factor", "validate"}, Short: "线上校验因子表达式（不落库）", Service: factorMgr, Method: "ValidateFactorSpec", NoSpace: true,
 			Flags: []rpcFlag{fileFlag("spec-file", "spec", "因子表达式 YAML 文件；- 为标准输入", true), strFlag("factor-id", "factor_id", "因子 ID（校验修改时带上）"),
 				boolFlag("allow-partial-universe", "allow_partial_universe", "截面因子允许标的不完整"), jsonFlag("udf-versions", "udf_versions", "自定义算子版本 JSON，如 '{\"name\":\"hash\"}'")}},
 		rpcSpec{Path: []string{"factor", "preview"}, Short: "在真实数据上试算因子表达式（不落库）", Service: factorMgr, Method: "PreviewFactor",
@@ -36,19 +37,19 @@ func init() {
 				boolFlag("allow-partial-universe", "allow_partial_universe", "截面因子允许标的不完整"), jsonFlag("params", "params", "成员参数 JSON"), jsonFlag("udf-versions", "udf_versions", "自定义算子版本 JSON")}},
 		rpcSpec{Path: []string{"factor", "purge-dataset"}, Short: "删除没有因子任务引用的孤立因子结果数据集（行与元数据，不可恢复；默认只预览，--yes 才执行）", Service: factorMgr, Method: "PurgeResultDataset", Destructive: true, SpaceField: "space_id",
 			Flags: []rpcFlag{reqFlag("dataset-id", "dataset_id", "因子结果数据集 ID")}},
-		rpcSpec{Path: []string{"factor", "functions"}, Short: "列出表达式里可用的函数", Service: factorMgr, Method: "ListFactorFunctions"},
-		rpcSpec{Path: []string{"factor", "status"}, Short: "因子运行状态（各任务的预热、排队、暂停与计算前检查；单个任务的检查看 factor task status）", Service: factorMgr, Method: "GetStatus"},
+		rpcSpec{Path: []string{"factor", "functions"}, Short: "列出表达式里可用的函数", Service: factorMgr, Method: "ListFactorFunctions", NoSpace: true},
+		rpcSpec{Path: []string{"factor", "status"}, Short: "因子运行状态（各任务的预热、排队、暂停与计算前检查；单个任务的检查看 factor task status）", Service: factorMgr, Method: "GetStatus", NoSpace: true},
 
-		rpcSpec{Path: []string{"factor", "category", "list"}, Short: "列出因子分类", Service: factorMgr, Method: "ListFactorCategories"},
-		rpcSpec{Path: []string{"factor", "category", "upsert"}, Short: "新建或修改因子分类", Service: factorMgr, Method: "UpsertFactorCategory",
+		rpcSpec{Path: []string{"factor", "category", "list"}, Short: "列出因子分类", Service: factorMgr, Method: "ListFactorCategories", NoSpace: true},
+		rpcSpec{Path: []string{"factor", "category", "upsert"}, Short: "新建或修改因子分类", Service: factorMgr, Method: "UpsertFactorCategory", NoSpace: true,
 			Flags: []rpcFlag{reqFlag("category-id", "category.category_id", "分类 ID"), reqFlag("name", "category.name", "分类名称"), intFlag("sort-order", "category.sort_order", "排序")}},
-		rpcSpec{Path: []string{"factor", "category", "delete"}, Short: "删除因子分类（默认只预览，--yes 才执行）", Service: factorMgr, Method: "DeleteFactorCategory", Destructive: true,
+		rpcSpec{Path: []string{"factor", "category", "delete"}, Short: "删除因子分类（默认只预览，--yes 才执行）", Service: factorMgr, Method: "DeleteFactorCategory", NoSpace: true, Destructive: true,
 			Flags: []rpcFlag{reqFlag("category-id", "category_id", "分类 ID")}},
-		rpcSpec{Path: []string{"factor", "category", "assign"}, Short: "把因子归入分类", Service: factorMgr, Method: "SetFactorCategory",
+		rpcSpec{Path: []string{"factor", "category", "assign"}, Short: "把因子归入分类", Service: factorMgr, Method: "SetFactorCategory", NoSpace: true,
 			Flags: []rpcFlag{reqFlag("factor-id", "factor_id", "因子 ID"), reqFlag("category-id", "category_id", "分类 ID")}},
 
-		rpcSpec{Path: []string{"factor", "task", "list"}, Short: "列出因子计算任务", Service: factorMgr, Method: "ListFactorTasks", Page: rpcPageSize,
-			Flags: []rpcFlag{strFlag("status", "status", "按状态过滤：enabled、disabled")}},
+		rpcSpec{Path: []string{"factor", "task", "list"}, Short: "列出因子计算任务", Service: factorMgr, Method: "ListFactorTasks", NoSpace: true, Page: rpcPageSize,
+			Flags: []rpcFlag{strFlag("space-id", "space_id", "空间 ID（留空表示全部空间）"), strFlag("status", "status", "按状态过滤：enabled、disabled")}},
 		rpcSpec{Path: []string{"factor", "task", "show"}, Short: "查看一个计算任务", Service: factorMgr, Method: "GetFactorTask",
 			Flags: []rpcFlag{reqFlag("task-id", "task_id", "任务 ID")}},
 		rpcSpec{Path: []string{"factor", "task", "create"}, Short: "创建计算任务（源数据集 + 频率 → 结果数据集）；批量配置优先写成因子任务文件后用 factor task apply", Service: factorMgr, Method: "CreateFactorTask",

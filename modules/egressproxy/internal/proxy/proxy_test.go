@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -21,6 +22,7 @@ import (
 	egresspb "github.com/mooyang-code/moox/modules/egressproxy/proto/egressgen"
 	"github.com/mooyang-code/moox/packages/commonpb"
 	"github.com/stretchr/testify/require"
+	"trpc.group/trpc-go/trpc-go/log"
 )
 
 func tlsFixture(t *testing.T, handler http.HandlerFunc) (*Proxy, *http.Transport) {
@@ -171,6 +173,43 @@ func TestTLSVerificationAndContextDeadline(t *testing.T) {
 type roundTripper func(*http.Request) (*http.Response, error)
 
 func (f roundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// warnCapture 记下 Warnf 写的日志，其余方法沿用原来的默认日志器。
+type warnCapture struct {
+	log.Logger
+	warns []string
+}
+
+func (c *warnCapture) Warnf(format string, args ...any) {
+	c.warns = append(c.warns, fmt.Sprintf(format, args...))
+}
+
+// 上游请求失败：日志带方法、主机和底层原因，返回的 msg 带底层原因；两处都不带路径和查询串（查询串里可能有签名）。
+func TestUpstreamFailureLogsAndReturnsTheCauseWithoutTheURL(t *testing.T) {
+	original := log.GetDefaultLogger()
+	capture := &warnCapture{Logger: original}
+	log.Register("default", capture)
+	t.Cleanup(func() { log.Register("default", original) })
+
+	p, err := New(Options{Domains: []string{"*.binance.com"}, HTTPClient: &http.Client{Transport: roundTripper(func(*http.Request) (*http.Response, error) {
+		return nil, errors.New("read: connection reset by peer")
+	})}})
+	require.NoError(t, err)
+	t.Cleanup(p.Close)
+	req := request()
+	req.Query = "symbol=BTCUSDT&signature=SECRET"
+	rsp, err := p.Do(context.Background(), req)
+	require.NoError(t, err)
+	require.Equal(t, commonpb.ErrorCode_INNER_ERR, rsp.GetRetInfo().GetCode())
+	require.Equal(t, "出站 HTTPS 请求失败：read: connection reset by peer", rsp.GetRetInfo().GetMsg())
+	require.Len(t, capture.warns, 1)
+	require.Contains(t, capture.warns[0], "GET api.binance.com")
+	require.Contains(t, capture.warns[0], "read: connection reset by peer")
+	for _, text := range []string{rsp.GetRetInfo().GetMsg(), capture.warns[0]} {
+		require.NotContains(t, text, "SECRET")
+		require.NotContains(t, text, req.Path)
+	}
+}
 
 type zeroReader struct{}
 

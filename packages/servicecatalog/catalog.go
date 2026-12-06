@@ -27,6 +27,7 @@ const (
 	SpacePolicyRequired       = "space_required"
 	GatewayControlPath        = "trpc.moox.admin.GatewayControl"
 	LogCenterPath             = "trpc.moox.logcenter.LogCenter"
+	MonitorPath               = "trpc.moox.monitor.MonitorMgr"
 	DefaultTimeoutMS    int64 = 5000
 	DefaultMaxBodyBytes int64 = 4 << 20
 )
@@ -76,8 +77,7 @@ type Component struct {
 	After []string `yaml:"after,omitempty" json:"after,omitempty"`
 	// StopTimeoutSec 是停止的最长等待（TimeoutStopSec），省略为 DefaultStopTimeoutSec。
 	StopTimeoutSec int `yaml:"stop_timeout_sec,omitempty" json:"stop_timeout_sec,omitempty"`
-	// Credentials 是部署要给它的凭据：只有 eventbus:<角色>，即 EventBus 角色文件。
-	// 除 host-agent（不连 EventBus）外，每个组件还隐含一个 eventbus:metrics-publisher（上报指标）。
+	// Credentials 是部署要给它的凭据：只有 eventbus:<角色>，即 EventBus 角色文件；不连 EventBus 的组件不写。
 	Credentials []string `yaml:"credentials,omitempty" json:"credentials,omitempty"`
 }
 
@@ -113,16 +113,13 @@ func (c Component) StopTimeout() int {
 	return DefaultStopTimeoutSec
 }
 
-// EventBusRoles 是组件要的 EventBus 角色（含隐含的 metrics-publisher），已排序。
+// EventBusRoles 是组件要的 EventBus 角色，已排序。
 func (c Component) EventBusRoles() []string {
 	roles := []string{}
 	for _, credential := range c.Credentials {
 		if role, ok := strings.CutPrefix(credential, "eventbus:"); ok {
 			roles = append(roles, role)
 		}
-	}
-	if c.ID != "host-agent" {
-		roles = append(roles, "metrics-publisher")
 	}
 	sort.Strings(roles)
 	return slices.Compact(roles)

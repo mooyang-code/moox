@@ -22,6 +22,8 @@ var (
 	ErrConflict = errors.New("archive store conflict")
 	// ErrHasPartitions 表示任务已有分区登记，不能删除。
 	ErrHasPartitions = errors.New("archive task has partitions")
+	// ErrSourceMissing 表示任务的源数据集已从 Storage 删除（任务标了源数据集不存在），不能再建运行。
+	ErrSourceMissing = errors.New("源数据集在 Storage 中不存在")
 )
 
 // DirNameTakenError 表示目录名已被同空间同用途的另一个任务使用。

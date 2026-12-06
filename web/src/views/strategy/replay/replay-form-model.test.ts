@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Strategy } from "@/api/strategy-types";
+import type { Strategy } from "@/api/strategy/types";
 import { fixtureRequirement } from "../../../../tests/strategy-requirement";
 import * as model from "./replay-form-model";
 import { replaySourceOf, wholeDays, type ReplayFormState } from "./replay-form-model";
@@ -150,35 +150,6 @@ describe("replay form model", () => {
     // 已经是整天的不变
     const aligned: [number, number] = [Date.parse("2026-10-08T00:00:00Z"), Date.parse("2026-11-08T00:00:00Z")];
     expect(wholeDays(aligned, "UTC")).toEqual(aligned);
-  });
-});
-
-describe("写了参考市场的策略", () => {
-  // 主帧只有现货，参考市场永续只用于年龄判定：回放也要登记参考市场的任务，资金费与股票判断只看主帧
-  const withReference = [
-    {
-      strategy_id: "r",
-      dsl_yaml: "name: r\nbar: 1h\nmarket: {select: spot, reference: [swap]}\nuniverse: {min_age_bars: 3, age_markets: all}\n"
-    }
-  ] as Strategy[];
-  const form = { ...base, strategy_id: "r", tasks: { spot: "ftask_spot", swap: "ftask_swap" }, funding_column: "funding_rate" };
-
-  it("参考市场的任务也提交，因子现算可用，不带资金费列", () => {
-    expect(replayMarkets(form, withReference)).toEqual(["spot", "swap"]);
-    expect(replayFactorTasks(form, withReference)).toEqual({ spot: "ftask_spot", swap: "ftask_swap" });
-    expect(model.replayMainMarkets(withRequirement(form, withReference))).toEqual(["spot"]);
-    expect(model.replayIsReference(withRequirement(form, withReference), "swap")).toBe(true);
-    expect(validateReplayForm({ ...form, input: "compute" }, withReference)).toBe("");
-    expect(replayFundingColumn(form, withReference)).toBe("");
-  });
-
-  it("从实例发起时原样提交实例的任务键，资金费列只看主帧", () => {
-    const instanceForm = { ...form, instance_id: "i1", instance_strategy_id: "r" };
-    expect(replayFactorTasks(instanceForm, withReference)).toEqual({ spot: "ftask_spot", swap: "ftask_swap" });
-    expect(validateReplayForm({ ...instanceForm, input: "compute" }, withReference)).toBe("");
-    expect(replayFundingColumn(instanceForm, withReference)).toBe("");
-    // 实例引用的定义还没读到时按全部市场算，永续在内就带资金费列
-    expect(replayFundingColumn({ ...instanceForm, instance_strategy_id: "" }, withReference)).toBe("funding_rate");
   });
 });
 

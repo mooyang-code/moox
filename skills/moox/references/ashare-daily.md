@@ -7,13 +7,13 @@ A 股日线任务可以在每根日线上带九组附加字段，共 118 个：�
 动手前先跟用户说清这几件事：
 
 - **输出字段只能在建任务时选全。** 任务建好后只能减少输出字段，不能新增；要加字段只能新建采集任务和对应的因子任务。当前目录可选 118 个附加字段，内置全量日线任务 `dasftksvjhj2jom4vhj0` 已带齐全部 118 个附加字段共 140 列（不含内置公告关键词，需按需在任务参数里配置 `notice_groups`）；内置 `1h` 任务 `dasftksvjhj2jom4vhn0` 带 22 个基础字段加 `adj_factor` 共 23 列。
-- **三条内置手动任务，按需要选。** “A 股日线（全量附加字段）”（`dasftksvjhj2jom4vhj0`）带全部 118 个附加字段，任一附加来源当天报错，这只股票当天整行不写；“A 股 K 线 1d”（`dasftksvjhj2jom4vhi0`）只有日线行情，不受附加来源影响；“A 股 K 线 1h（含复权因子）”（`dasftksvjhj2jom4vhn0`）直采 1h（通达信主源回看 365 天，东方财富备源回看 30 天，按交易时钟每天 4 根 `09:30`/`10:30`/`13:00`/`14:00`）并携带 `adj_factor`（适用频率 `1d`、`1h`），因子任务可直接写 `close * adj_factor`。三条都默认停用，`setup start` 不会启用它们。
+- **三条内置手动任务，按需要选。** “A 股日线（全量附加字段）”（`dasftksvjhj2jom4vhj0`）带全部 118 个附加字段，任一附加来源当天报错，这只股票当天整行不写；“A 股 K 线 1d”（`dasftksvjhj2jom4vhi0`）只有日线行情，不受附加来源影响；“A 股 K 线 1h（含复权因子）”（`dasftksvjhj2jom4vhn0`）直采 1h（通达信主源回看 365 天，东方财富备源回看 30 天，按交易时钟每天 4 根 `09:30`/`10:30`/`13:00`/`14:00`）并携带 `adj_factor`（适用频率 `1d`、`1h`），因子任务可直接写 `close * adj_factor`。三条都默认停用，`setup start-space` 不会启用它们。
 - **日线在北京时间次日 08:00 才采集。** 交易日 D 的日线在 D+1 日 08:00 到。用它做来源的日内策略，D 日 15:00 收盘那一根的结果在次日开盘前给出。
 - **内置任务只覆盖沪深 300（标签 `cn_hs300`）。** 自建日线任务（2b）可以绑别的 A 股股票标签，例如 `cn_a_sh_sz`（沪深两市全部股票，不含北交所，经 `sync.boards: sh_main,sz_main,chinext,star` 筛选）或 `cn_a_share`（沪深北全部股票），建任务时不按标签限制附加字段。除 `limit_pct` 外，附加字段只对沪深两个交易所的股票取数；北交所股票照常有日线行情与 `limit_pct`（0.3），其余附加列为空，用到它们的市值、估值、筹码、大盘资金流与宏观因子也为空。
 - **各附加来源历史覆盖与限制不同。** 总股本与流通股本在补历史与补采时自动切到新浪股本变动历史页（`TotalStock`/`LiuTongA`），可补上市以来的历史股本；换手率不单独取数，用这一根的成交量 ÷ 流通股本 × 100 算出，随股本一起有完整历史（补历史用新浪流通股本，个别股票与东方财富口径不同，例如宁德时代补出的换手率偏小约 3.4%）（`dividend_per_share` 与 `is_st` 补历史仍为空）；`limit_pct` 对区间内每天都算出值，只按板块给出（主板风险警示股票自 2026-07-06 起也是 10%，此前主板 ST 的 5% 不还原），且不判断新股上市初期无涨跌幅限制的那几天（涨停价在因子里用 `round((delay(close * adj_factor, 1) / adj_factor) * (1 + limit_pct) * 100) / 100` 计算，与收盘价比较留 `0.005` 余量）；宏观货币自 `2008-02-16` 起有值（按统计月次月 16 日保守生效）；大盘资金流仅提供最近约 120 个交易日（约半年，更早日期留空）；个股资金流来自新浪，回溯约 6 年；公司公告关键词写在任务的 `collect_params.notice_groups`（最多 4 组、序列化 ≤ 400 字节、同空间仅允许一条任务配置，`UpdateTask` 允许修改并自动触发采集计划重推），改关键词后旧历史不会自动重算需对需要的区间执行 `kline backfill --force` 强制重拉，且个股停牌期间的公告会丢。
 - **沪深 300 里没有 ST 股**，`is_st` 在这个股票池里基本恒为 0。
 
-全部命令在产物包目录（或源码仓库根目录）执行，默认读当前目录的 `moox.toml`。`--space-id` 在多数规格命令里默认值是 `crypto`（但 `collector status`、`collector fetch-plan show|pause|resume|reregister`、`collector kline`、`collector resample`、`collector subjects exclude|unexclude|exclusions`、`collector history-seed skip`、`collector task create/delete` 以及 `archive tasks|partitions` 等没有默认值，必须写），下面带这个参数的命令（`collector`、`factor`、`strategy`）都要写 `--space-id stockcn`；`metadata apply`（用 `--spaces`）、`host`、`setup restart` 没有这个参数。
+全部命令在产物包目录（或源码仓库根目录）执行，默认读当前目录的 `moox.toml`。按空间隔离的命令 `--space-id` 必填、没有默认值，下面带这个参数的命令（`collector`、因子任务与成员、策略实例）都写 `--space-id stockcn`；因子定义（`factor create`、`factor status` 等）、`metadata apply`（用 `--spaces`）、`host`、`setup restart` 没有这个参数。
 
 ## 0. 前提
 
@@ -44,7 +44,7 @@ A 股日线任务可以在每根日线上带九组附加字段，共 118 个：�
 
 - `collector task update` 没有预览，执行即生效，不需要也不接受 `--yes`；它先取回现有任务再合并，只改启用状态。执行前先跟用户确认。
 - 写成 `--enabled=true`（带等号）。停用用 `collector task disable --space-id stockcn --task-id <ID>`，不带 `--yes` 只预览。
-- `./bin/moox-cli setup start --space-id stockcn` 不启用这三条任务（种子里标了 `start: manual`），只在输出的 `notes` 里提示“需手动启用”。必须用上面的 `task update` 显式启用。
+- `./bin/moox-cli setup start-space --space-id stockcn` 不启用这三条任务（种子里标了 `start: manual`），只在输出的 `notes` 里提示“需手动启用”。必须用上面的 `task update` 显式启用。
 
 ### 2b. 已有部署：补写内置任务再启用
 
@@ -67,7 +67,7 @@ A 股日线任务可以在每根日线上带九组附加字段，共 118 个：�
    ./bin/moox-cli setup restart --host <控制机> --component collector --yes
    ```
 
-3. **启用。** 用 2a 的 `collector task update --enabled=true`。
+3. **启用。** 用 2a 的 `collector task update --space-id stockcn --task-id <任务> --enabled=true`。
 
 不要改用 `collector task create` 新建同名任务：新建的任务 ID 是随机的，和内置任务的固定 ID 不同，结果数据集 ID 也就不同，文档、因子配置里按固定 ID 写的地方都对不上。只有需要“字段组合与内置任务不同”的日线任务时才新建（`--output-field` 会替换默认字段，要的字段列全；这个参数可以重复写，每次用逗号分隔）：
 
@@ -124,7 +124,7 @@ A 股日线任务可以在每根日线上带九组附加字段，共 118 个：�
 
 ```bash
 ./bin/moox-cli factor task create --space-id stockcn --source-dataset-id dataset_<task_id> --frequency 1d --name "A 股日线"
-./bin/moox-cli factor task list --space-id stockcn          # 记下任务 ID，确认状态；停用的话 factor task enable --task-id <ID>
+./bin/moox-cli factor task list --space-id stockcn          # 记下任务 ID，确认状态；停用的话 factor task enable --space-id stockcn --task-id <ID>
 ```
 
 需要用到复权价、财务比率的因子时，再建因子定义并加为成员（表达式写法、核对与确认流程见 [`factor-dsl.md`](factor-dsl.md)）：
@@ -144,8 +144,8 @@ output: fin_net_profit_parent_ttm / fin_equity_parent
 ```
 
 ```bash
-./bin/moox-cli factor create --space-id stockcn --factor-id mom_adj --name "复权20日涨幅" --spec-file mom_adj.yaml
-./bin/moox-cli factor create --space-id stockcn --factor-id roe_ttm --name "净资产收益率TTM" --spec-file roe_ttm.yaml
+./bin/moox-cli factor create --factor-id mom_adj --name "复权20日涨幅" --spec-file mom_adj.yaml
+./bin/moox-cli factor create --factor-id roe_ttm --name "净资产收益率TTM" --spec-file roe_ttm.yaml
 ./bin/moox-cli factor member add --space-id stockcn --task-id <日线因子任务> --factor-id mom_adj
 ./bin/moox-cli factor member add --space-id stockcn --task-id <日线因子任务> --factor-id roe_ttm
 ./bin/moox-cli factor member enable --space-id stockcn --task-id <日线因子任务> --member-key mom_adj
@@ -182,7 +182,7 @@ output: fin_net_profit_parent_ttm / fin_equity_parent
 
 ### 内置的估值、筹码、宏观与市场资金因子
 
-内置因子库 `stockcn_daily.yaml` 里另有 12 个因子，源数据集要带对应的附加字段（内置任务 `dasftksvjhj2jom4vhj0` 都带）。用法与上面相同：在自己的因子任务文件（或仓库的种子 `config/setup/factor-tasks.yaml`）的 `definitions` 里加一行（`file: stockcn_daily.yaml`），任务的 `members` 里加成员，再用 `factor task apply --file` 导入（改的是种子时由 `setup start` 导入），或用 `factor create --spec-file` 手工建。
+内置因子库 `stockcn_daily.yaml` 里另有 12 个因子，源数据集要带对应的附加字段（内置任务 `dasftksvjhj2jom4vhj0` 都带）。用法与上面相同：在自己的因子任务文件（或仓库的种子 `config/setup/factor-tasks.yaml`）的 `definitions` 里加一行（`file: stockcn_daily.yaml`），任务的 `members` 里加成员，再用 `factor task apply --file` 导入（改的是种子时由 `setup start-space` 导入），或用 `factor create --spec-file` 手工建。
 
 | 因子 ID | 含义 | 用到的附加字段 |
 | --- | --- | --- |
@@ -233,7 +233,7 @@ portfolio: {max_missing: 0.2}
 
 - A 股的来源只能是 `1d`，主帧必须是日内周期。一个因子任务可以被多个实例引用；实例绑定的因子任务创建后不能改。
 - 申万行业只有代码（`sw_l1` 如 `480000`），没有中文名。没有申万记录的股票分组列为空，按缺数处理，计入 `max_missing`。
-- 日线实时采集失败时，要到再下一天 08:00 之后才自动补上，这期间来源列按缺数处理；不想因此清仓的规则配 `on_missing: {keep_bars: N}`，或者按第 3 节手工补采那一天。
+- 日线实时采集（次日 08:00）失败时，08:02:30 那轮自动补采就补；补采也失败（例如附加来源还没更新到这一天）时每 5 分钟重试一次，补上之前来源列按缺数处理。不想因此清仓的规则配 `on_missing: {keep_bars: N}`，或者按第 3 节手工补采那一天。
 - 完整的创建、启用、试运行流程见 [`strategy-dsl.md`](strategy-dsl.md)；例子的逐条说明见 `docs/策略DSL手册.md` 12.11。
 
 ## 6. 确认
@@ -241,11 +241,11 @@ portfolio: {max_missing: 0.2}
 ```bash
 ./bin/moox-cli collector status --space-id stockcn
 ./bin/moox-cli collector kline check --space-id stockcn --dataset-id dataset_<task_id> --from 2025-11-01 --to 2026-11-11
-./bin/moox-cli factor status --space-id stockcn
+./bin/moox-cli factor status
 ```
 
 - `collector status`：日线数据集 `level: ok`，没有失败分块。
-- `kline check`：`status: complete`、`missing: 0`。`--to` 不要晚于“已经采过的最后一个交易日的下一天”，今天的日线明天 08:00 才有。停牌的交易日来源没有数据，补采确认后记在 `absent_at_source`，不算缺口。
+- `kline check`：`status: complete`、`missing: 0`。`--to` 不要晚于“已经采过的最后一个交易日的下一天”，今天的日线明天 08:00 才有。停牌的交易日来源没有数据，补采复查两次缺的一样后记在 `absent_at_source`，不算缺口（历史补齐立即复查；手工补采的两次复查至少隔 3 分钟，这期间作业是运行中）。
 - 用 `moox-cli data kline get`（[`data-query.md`](data-query.md)）查询 A 股日线时：若同时启用了纯日线与带附加字段两条 1d 任务，直接传 `--dataset-id` 区分（要看附加字段则显式加上 `--columns`）。
 - `kline check --deep` 不检查附加字段（它们允许为空）。要看附加字段有没有值，在管理台数据页打开带附加字段那条任务的结果数据集取几行看（或用 `moox-cli data kline get --space-id stockcn --dataset-id <结果数据集ID> --interval 1d --symbol <标的> --columns open,close,adj_factor,sw_l1,turnover_rate`）：抽一只近期除过权的股票看 `adj_factor` 在除权日变化；抽一只银行股，`fin_total_revenue` 为空是正常的。
 - 管理台“数据采集 › 数据源”页下方的“附加字段来源”应列出复权因子、申万行业、财务报表、股本与股利（含换手率）、大盘资金流、货币供应量、个股资金流、公司公告八个来源和它们的字段。
@@ -257,7 +257,7 @@ portfolio: {max_missing: 0.2}
 | --- | --- | --- |
 | `collector task update` 报“输出字段只能减少，不能新增” | 想给已有任务加字段 | 新建采集任务（2b）和因子任务；原来的任务按需停用或删除 |
 | 管理台新建任务时看不到复权、行业、财务、换手率、股本、大盘资金流、宏观、个股资金流或公告字段 | 标签不是 A 股股票，或频率不在字段支持范围内（大多数附加字段只支持 `1d`，仅 `adj_factor` 同时支持 `1d` 与 `1h`） | 检查标签和频率（第 1 步看 `extra_fields` 的适用范围） |
-| 某天的日线整只股票没有行 | 所选的附加来源里有一个当时报错，带附加字段的任务整行不写（纯日线任务不受影响）。其中“选股器的数据还停在某天”或“东方财富大盘资金流数据还停在某天”表示取数时东方财富还没更新到这个交易日 | 等自动补采（隔一天），或手工 `kline backfill` 那一天 |
+| 某天的日线整只股票没有行 | 所选的附加来源里有一个当时报错，带附加字段的任务整行不写（纯日线任务不受影响）。其中“选股器的数据还停在某天”或“东方财富大盘资金流数据还停在某天”表示取数时东方财富还没更新到这个交易日 | 等自动补采（次日 08:02:30 起每 5 分钟一轮），或手工 `kline backfill` 那一天 |
 | 补采较早历史时 `mkt_*` 列为空 | 东方财富大盘资金流接口固定只返回最近约 120 个交易日 | 正常；引用 `mkt_*` 的策略回放区间限定在该窗口内 |
 | 某只股票 `adj_factor` 一直为空 | 新浪复权接口对少数标的返回空列表 | 目前没有别的来源；因子里按缺数处理 |
 | 启用或停用日线任务后几分钟了 `collector fetch-plan show` 还是未生效 | 计划在等下发确认（云函数操作慢、失败），或数据集在等旧份过窗口 | 看 `collector status` 的等待原因与失败原因 |

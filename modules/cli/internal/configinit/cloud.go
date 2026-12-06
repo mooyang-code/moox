@@ -33,7 +33,7 @@ func (k Keys) normalize() (Keys, error) {
 	return k, nil
 }
 
-// Account 是密钥所属的腾讯云账号：AccountID 是主账号 UIN，AppID 是 COS 桶名与云函数账号登记用的 AppId（两者不同）。
+// Account 是密钥所属的腾讯云账号：AccountID 是主账号 UIN，AppID 是 COS 桶名用的 AppId（两者不同）。
 type Account struct {
 	AccountID string `json:"account_id"`
 	AppID     string `json:"app_id"`

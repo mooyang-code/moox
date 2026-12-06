@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 
+	metricspb "github.com/mooyang-code/moox/packages/metricspb"
 	_ "trpc.group/trpc-go/trpc-go"
 	"trpc.group/trpc-go/trpc-go/client"
 	"trpc.group/trpc-go/trpc-go/codec"
@@ -42,6 +43,8 @@ type MonitorMgrService interface {
 	QueryPipelineArrivalHistory(ctx context.Context, req *QueryPipelineArrivalHistoryReq) (*QueryPipelineArrivalHistoryRsp, error)
 
 	SyncHostAgent(ctx context.Context, req *SyncHostAgentReq) (*SyncHostAgentRsp, error)
+	// ReportMetrics ReportMetrics 收各常驻组件经 packages/report 每 30 秒一次的指标上报（经网关），只保存最新值。
+	ReportMetrics(ctx context.Context, req *metricspb.MetricReport) (*metricspb.ReportMetricsRsp, error)
 
 	MuteAlerts(ctx context.Context, req *MuteAlertsReq) (*MuteAlertsRsp, error)
 
@@ -266,6 +269,24 @@ func MonitorMgrService_SyncHostAgent_Handler(svr interface{}, ctx context.Contex
 	return rsp, nil
 }
 
+func MonitorMgrService_ReportMetrics_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
+	req := &metricspb.MetricReport{}
+	filters, err := f(req)
+	if err != nil {
+		return nil, err
+	}
+	handleFunc := func(ctx context.Context, reqbody interface{}) (interface{}, error) {
+		return svr.(MonitorMgrService).ReportMetrics(ctx, reqbody.(*metricspb.MetricReport))
+	}
+
+	var rsp interface{}
+	rsp, err = filters.Filter(ctx, req, handleFunc)
+	if err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
 func MonitorMgrService_MuteAlerts_Handler(svr interface{}, ctx context.Context, f server.FilterFunc) (interface{}, error) {
 	req := &MuteAlertsReq{}
 	filters, err := f(req)
@@ -374,6 +395,10 @@ var MonitorMgrServer_ServiceDesc = server.ServiceDesc{
 			Func: MonitorMgrService_SyncHostAgent_Handler,
 		},
 		{
+			Name: "/trpc.moox.monitor.MonitorMgr/ReportMetrics",
+			Func: MonitorMgrService_ReportMetrics_Handler,
+		},
+		{
 			Name: "/trpc.moox.monitor.MonitorMgr/MuteAlerts",
 			Func: MonitorMgrService_MuteAlerts_Handler,
 		},
@@ -435,6 +460,11 @@ func (s *UnimplementedMonitorMgr) QueryPipelineArrivalHistory(ctx context.Contex
 func (s *UnimplementedMonitorMgr) SyncHostAgent(ctx context.Context, req *SyncHostAgentReq) (*SyncHostAgentRsp, error) {
 	return nil, errors.New("rpc SyncHostAgent of service MonitorMgr is not implemented")
 }
+
+// ReportMetrics ReportMetrics 收各常驻组件经 packages/report 每 30 秒一次的指标上报（经网关），只保存最新值。
+func (s *UnimplementedMonitorMgr) ReportMetrics(ctx context.Context, req *metricspb.MetricReport) (*metricspb.ReportMetricsRsp, error) {
+	return nil, errors.New("rpc ReportMetrics of service MonitorMgr is not implemented")
+}
 func (s *UnimplementedMonitorMgr) MuteAlerts(ctx context.Context, req *MuteAlertsReq) (*MuteAlertsRsp, error) {
 	return nil, errors.New("rpc MuteAlerts of service MonitorMgr is not implemented")
 }
@@ -476,6 +506,8 @@ type MonitorMgrClientProxy interface {
 	QueryPipelineArrivalHistory(ctx context.Context, req *QueryPipelineArrivalHistoryReq, opts ...client.Option) (rsp *QueryPipelineArrivalHistoryRsp, err error)
 
 	SyncHostAgent(ctx context.Context, req *SyncHostAgentReq, opts ...client.Option) (rsp *SyncHostAgentRsp, err error)
+	// ReportMetrics ReportMetrics 收各常驻组件经 packages/report 每 30 秒一次的指标上报（经网关），只保存最新值。
+	ReportMetrics(ctx context.Context, req *metricspb.MetricReport, opts ...client.Option) (rsp *metricspb.ReportMetricsRsp, err error)
 
 	MuteAlerts(ctx context.Context, req *MuteAlertsReq, opts ...client.Option) (rsp *MuteAlertsRsp, err error)
 
@@ -727,6 +759,26 @@ func (c *MonitorMgrClientProxyImpl) SyncHostAgent(ctx context.Context, req *Sync
 	callopts = append(callopts, c.opts...)
 	callopts = append(callopts, opts...)
 	rsp := &SyncHostAgentRsp{}
+	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
+		return nil, err
+	}
+	return rsp, nil
+}
+
+func (c *MonitorMgrClientProxyImpl) ReportMetrics(ctx context.Context, req *metricspb.MetricReport, opts ...client.Option) (*metricspb.ReportMetricsRsp, error) {
+	ctx, msg := codec.WithCloneMessage(ctx)
+	defer codec.PutBackMessage(msg)
+	msg.WithClientRPCName("/trpc.moox.monitor.MonitorMgr/ReportMetrics")
+	msg.WithCalleeServiceName(MonitorMgrServer_ServiceDesc.ServiceName)
+	msg.WithCalleeApp("moox")
+	msg.WithCalleeServer("monitor")
+	msg.WithCalleeService("MonitorMgr")
+	msg.WithCalleeMethod("ReportMetrics")
+	msg.WithSerializationType(codec.SerializationTypePB)
+	callopts := make([]client.Option, 0, len(c.opts)+len(opts))
+	callopts = append(callopts, c.opts...)
+	callopts = append(callopts, opts...)
+	rsp := &metricspb.ReportMetricsRsp{}
 	if err := c.client.Invoke(ctx, req, rsp, callopts...); err != nil {
 		return nil, err
 	}

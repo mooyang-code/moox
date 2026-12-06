@@ -23,7 +23,7 @@ func TestTradeRPCExposesOnlyApprovedServicesAndMethods(t *testing.T) {
 			"SubmitOrder", "CancelOrder", "GetOperatorAction",
 			"GetLogicalAccountTarget", "ListShadowTargets", "GetOrder", "ListOrders", "ListFills",
 			"ListPositions",
-			"GetExecutionCapabilities", "ListTradableInstruments", "QueryEquityCurve",
+			"GetExecutionCapabilities", "ListTradableInstruments",
 			"ListAccountLedger", "FlattenTradingAccount",
 			"UnblockInstrument", "ListBlockedInstruments", "ListInstrumentHolders",
 			"ListDelists", "SummarizeAccountPnl", "ListOperatorActions",
@@ -425,12 +425,28 @@ func TestLogicalOperationValidationRequiresActionAndReason(t *testing.T) {
 }
 
 func TestPortfolioPerformanceAndCashflowValidation(t *testing.T) {
-	// GetPortfolioPerformanceReq: logical_account_id 与 tag_id 互斥，时间范围不能负或反转。
+	// GetPortfolioPerformanceReq: logical_account_id、tag_id、environment 三选一，时间范围不能负或反转。
 	if err := (&GetPortfolioPerformanceReq{LogicalAccountId: "la-1"}).Validate(); err != nil {
 		t.Fatalf("valid GetPortfolioPerformanceReq rejected: %v", err)
 	}
 	if err := (&GetPortfolioPerformanceReq{LogicalAccountId: "la-1", TagId: "tag-1"}).Validate(); err == nil {
 		t.Fatal("both logical_account_id and tag_id accepted")
+	}
+	// 按环境汇总：只带 environment（可选结算币）要放行，总览页环境合计与 moox-cli trade perf --environment 走这条。
+	if err := (&GetPortfolioPerformanceReq{Environment: AccountEnvironment_ACCOUNT_ENVIRONMENT_PAPER}).Validate(); err != nil {
+		t.Fatalf("environment-only GetPortfolioPerformanceReq rejected: %v", err)
+	}
+	if err := (&GetPortfolioPerformanceReq{Environment: AccountEnvironment_ACCOUNT_ENVIRONMENT_PRODUCTION, SettlementAsset: "USDT", StartTime: 50, EndTime: 100}).Validate(); err != nil {
+		t.Fatalf("environment with settlement_asset rejected: %v", err)
+	}
+	if err := (&GetPortfolioPerformanceReq{LogicalAccountId: "la-1", Environment: AccountEnvironment_ACCOUNT_ENVIRONMENT_PAPER}).Validate(); err == nil {
+		t.Fatal("both logical_account_id and environment accepted")
+	}
+	if err := (&GetPortfolioPerformanceReq{Environment: AccountEnvironment(99)}).Validate(); err == nil {
+		t.Fatal("unknown environment accepted")
+	}
+	if err := (&GetPortfolioPerformanceReq{}).Validate(); err == nil {
+		t.Fatal("GetPortfolioPerformanceReq without any scope accepted")
 	}
 	if err := (&GetPortfolioPerformanceReq{LogicalAccountId: "la-1", StartTime: 100, EndTime: 50}).Validate(); err == nil {
 		t.Fatal("reversed time range accepted")

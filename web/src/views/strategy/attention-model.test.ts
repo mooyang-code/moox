@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Replay, StrategyInstance, StrategyTargetSnapshot } from "@/api/strategy-types";
+import type { Replay, StrategyInstance, StrategyTargetSnapshot } from "@/api/strategy/types";
 import { activeReplays, pendingItems, sortInstancesByPriority, stateOf, type AttentionInput } from "./attention-model";
 
 const NOW = Date.parse("2026-10-10T12:00:00Z");

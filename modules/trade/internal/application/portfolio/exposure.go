@@ -3,12 +3,12 @@ package portfolio
 import (
 	"cmp"
 	"context"
-	"fmt"
 	"slices"
 	"strconv"
 	"strings"
 
 	performanceapp "github.com/mooyang-code/moox/modules/trade/internal/application/performance"
+	"github.com/mooyang-code/moox/modules/trade/internal/application/portfolioscope"
 	"github.com/mooyang-code/moox/modules/trade/internal/application/position"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/fundsettings"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
@@ -51,14 +51,6 @@ type CrossAccountExposureResult struct {
 	Items                  []AssetExposure
 }
 
-type resolvedPortfolioScope struct {
-	logicals    []store.LogicalAccountRecord
-	logicalByID map[string]store.LogicalAccountRecord
-	logicalIDs  []string
-	environment string
-	settlement  string
-}
-
 type managedPositionLeg struct {
 	logical        store.LogicalAccountRecord
 	tradingAccount store.TradingAccountRecord
@@ -70,190 +62,54 @@ type managedPositionLeg struct {
 	hasMarkPrice   bool
 }
 
-// resolvePortfolioScope 解析组合查询范围：
-// allowLogical 为 false 时仅接受 Environment / TagID 二选一；为 true 时接受 LogicalAccountID / TagID / Environment 三选一。
-func resolvePortfolioScope(
-	ctx context.Context,
-	ro *store.Store,
-	spaceID string,
-	logicalID string,
-	tagID string,
-	env string,
-	settlementFilter string,
-	allowLogical bool,
-) (resolvedPortfolioScope, error) {
-	spaceID = strings.TrimSpace(spaceID)
-	logicalID = strings.TrimSpace(logicalID)
-	tagID = strings.TrimSpace(tagID)
-	env = strings.ToUpper(strings.TrimSpace(env))
-	settlementFilter = strings.ToUpper(strings.TrimSpace(settlementFilter))
-	if spaceID == "" {
-		return resolvedPortfolioScope{}, fmt.Errorf("%w: space_id 不能为空", store.ErrInvalidRecord)
-	}
-	if !allowLogical {
-		if (env == "") == (tagID == "") {
-			return resolvedPortfolioScope{}, fmt.Errorf("%w: environment 与 tag_id 必须二选一", store.ErrInvalidRecord)
-		}
-	} else {
-		specified := 0
-		if logicalID != "" {
-			specified++
-		}
-		if tagID != "" {
-			specified++
-		}
-		if env != "" {
-			specified++
-		}
-		if specified != 1 {
-			return resolvedPortfolioScope{}, fmt.Errorf("%w: logical_account_id、tag_id 与 environment 必须三选一", store.ErrInvalidRecord)
-		}
-	}
-	if env != "" && !validEnvironment(env) {
-		return resolvedPortfolioScope{}, fmt.Errorf("%w: 无效的账户环境 %q", store.ErrInvalidRecord, env)
-	}
-
-	var (
-		logicals      []store.LogicalAccountRecord
-		resolvedEnv   string
-		resolvedAsset string
-	)
-	switch {
-	case logicalID != "":
-		la, err := ro.GetLogicalAccount(ctx, spaceID, logicalID)
-		if err != nil {
-			return resolvedPortfolioScope{}, err
-		}
-		logicals = []store.LogicalAccountRecord{la}
-		resolvedEnv = la.Environment
-		resolvedAsset = strings.ToUpper(strings.TrimSpace(la.SettlementAsset))
-	case tagID != "":
-		if _, err := ro.GetPortfolioTag(ctx, spaceID, tagID); err != nil {
-			return resolvedPortfolioScope{}, err
-		}
-		memberIDs, err := ro.ListPortfolioTagMembers(ctx, spaceID, tagID)
-		if err != nil {
-			return resolvedPortfolioScope{}, err
-		}
-		if len(memberIDs) > 0 {
-			allLogicals, err := ro.ListLogicalAccounts(ctx, spaceID)
-			if err != nil {
-				return resolvedPortfolioScope{}, err
-			}
-			memberSet := make(map[string]struct{}, len(memberIDs))
-			for _, id := range memberIDs {
-				memberSet[id] = struct{}{}
-			}
-			for _, la := range allLogicals {
-				if _, ok := memberSet[la.LogicalAccountID]; ok {
-					logicals = append(logicals, la)
-				}
-			}
-			if len(logicals) > 0 {
-				resolvedEnv = logicals[0].Environment
-				resolvedAsset = strings.ToUpper(strings.TrimSpace(logicals[0].SettlementAsset))
-			}
-		}
-	default:
-		resolvedEnv = env
-		allLogicals, err := ro.ListLogicalAccounts(ctx, spaceID)
-		if err != nil {
-			return resolvedPortfolioScope{}, err
-		}
-		for _, la := range allLogicals {
-			if la.Environment != env {
-				continue
-			}
-			if settlementFilter != "" && !strings.EqualFold(strings.TrimSpace(la.SettlementAsset), settlementFilter) {
-				continue
-			}
-			logicals = append(logicals, la)
-		}
-		if len(logicals) == 0 {
-			resolvedAsset = settlementFilter
-		} else {
-			assetSet := make(map[string]struct{}, 2)
-			for _, la := range logicals {
-				assetSet[strings.ToUpper(strings.TrimSpace(la.SettlementAsset))] = struct{}{}
-			}
-			if len(assetSet) > 1 {
-				assets := make([]string, 0, len(assetSet))
-				for a := range assetSet {
-					assets = append(assets, a)
-				}
-				slices.Sort(assets)
-				return resolvedPortfolioScope{}, fmt.Errorf(
-					"%w: 该环境下存在多种结算资产（%s），请指定 settlement_asset 或按标签查询",
-					store.ErrInvalidRecord,
-					strings.Join(assets, "/"),
-				)
-			}
-			resolvedAsset = strings.ToUpper(strings.TrimSpace(logicals[0].SettlementAsset))
-		}
-	}
-
-	logicalByID := make(map[string]store.LogicalAccountRecord, len(logicals))
-	logicalIDs := make([]string, 0, len(logicals))
-	for _, la := range logicals {
-		logicalByID[la.LogicalAccountID] = la
-		logicalIDs = append(logicalIDs, la.LogicalAccountID)
-	}
-	slices.Sort(logicalIDs)
-	return resolvedPortfolioScope{
-		logicals:    logicals,
-		logicalByID: logicalByID,
-		logicalIDs:  logicalIDs,
-		environment: resolvedEnv,
-		settlement:  resolvedAsset,
-	}, nil
-}
-
 // collectManagedPositionLegs 按与 equity.Service 完全一致的受管口径收集范围内启用成员的现货/股票余额与合约持仓腿，
 // 排除结算币现金、稳定币保证金、BNB 保留、保证金币、非受管持币与停用成员，并扣减统一账户借币。
 func (s *Service) collectManagedPositionLegs(
 	ctx context.Context,
 	ro *store.Store,
 	spaceID string,
-	scope resolvedPortfolioScope,
+	scope portfolioscope.Scope,
 ) (shared.Decimal, bool, map[string]store.TradingAccountRecord, []managedPositionLeg, error) {
 	zero := shared.Zero()
-	if len(scope.logicalIDs) == 0 {
+	if len(scope.IDs) == 0 {
 		return zero, false, map[string]store.TradingAccountRecord{}, nil, nil
 	}
 
-	equitySummaries, accountsByID, err := ro.BatchLogicalAccountEquities(ctx, spaceID, scope.logicalIDs)
+	enabledMembersByLogical, accountsByID, err := ro.BatchLogicalAccountMembers(ctx, spaceID, scope.IDs)
 	if err != nil {
 		return zero, false, nil, nil, err
 	}
+	// 范围总权益逐个组合调唯一的组合权益函数（展示口径：取价失败沿用成员快照权益）：
+	// 有成员还没同步出有效权益的组合标为不完整，不输出占比。
 	totalEquity := zero
 	totalEquityIncomplete := false
-	enabledMembersByLogical := make(map[string]map[string]struct{}, len(scope.logicalIDs))
-	for _, id := range scope.logicalIDs {
-		summary := equitySummaries[id]
-		if len(summary.EnabledMemberIDs) > 0 {
-			mset := make(map[string]struct{}, len(summary.EnabledMemberIDs))
-			for _, taID := range summary.EnabledMemberIDs {
-				mset[taID] = struct{}{}
-			}
-			enabledMembersByLogical[id] = mset
+	hasEnabledLogical := false
+	for _, id := range scope.IDs {
+		if len(enabledMembersByLogical[id]) == 0 {
+			continue
 		}
-		if summary.TotalEquity != nil {
-			eq, parseErr := shared.ParseDecimal(*summary.TotalEquity)
-			if parseErr == nil {
-				totalEquity = totalEquity.Add(eq)
-				continue
-			}
-		}
-		if len(summary.EnabledMemberIDs) > 0 {
+		hasEnabledLogical = true
+		if s.Equity == nil {
 			totalEquityIncomplete = true
+			continue
 		}
+		valuation, equityErr := s.Equity.LogicalAccountEquity(ctx, spaceID, id)
+		if equityErr != nil {
+			totalEquityIncomplete = true
+			continue
+		}
+		totalEquity = totalEquity.Add(valuation.Equity)
+	}
+	// 范围内没有一个组合有启用成员：总权益不是 0，是没有，和列表、详情一样报“暂无”。
+	if !hasEnabledLogical {
+		totalEquityIncomplete = true
 	}
 
 	posLister := s.positionLister()
 	legs := make([]managedPositionLeg, 0)
 
-	for _, id := range scope.logicalIDs {
-		la := scope.logicalByID[id]
+	for _, id := range scope.IDs {
+		la := scope.ByID[id]
 		settings, settingsErr := ro.ResolveFundSettings(la)
 		if settingsErr != nil {
 			return zero, false, nil, nil, settingsErr
@@ -330,7 +186,7 @@ func (s *Service) collectManagedPositionLegs(
 			if rawAsset == "" {
 				rawAsset = asset
 			}
-			if asset == "" || strings.EqualFold(asset, scope.settlement) || strings.EqualFold(rawAsset, scope.settlement) {
+			if asset == "" || strings.EqualFold(asset, scope.SettlementAsset) || strings.EqualFold(rawAsset, scope.SettlementAsset) {
 				continue
 			}
 			if isStablecoinMargin(settings, asset, rawAsset) {
@@ -402,7 +258,7 @@ func (s *Service) collectManagedPositionLegs(
 				if borrowed.Cmp(zero) <= 0 || borrowedApplied[taID][rawAsset] {
 					continue
 				}
-				if strings.EqualFold(rawAsset, scope.settlement) || isStablecoinMargin(settings, rawAsset, rawAsset) {
+				if strings.EqualFold(rawAsset, scope.SettlementAsset) || isStablecoinMargin(settings, rawAsset, rawAsset) {
 					continue
 				}
 				_, isManaged := managed[rawAsset]
@@ -447,7 +303,10 @@ func (s *Service) QueryCrossAccountExposure(
 		return CrossAccountExposureResult{}, ErrServiceConfig
 	}
 	ro := s.Store.ReadOnly()
-	scope, err := resolvePortfolioScope(ctx, ro, q.SpaceID, "", q.TagID, q.Environment, q.SettlementAsset, false)
+	scope, err := portfolioscope.Resolve(ctx, ro, portfolioscope.Query{
+		SpaceID: q.SpaceID, TagID: q.TagID, Environment: q.Environment, SettlementAsset: q.SettlementAsset,
+		Accepts: []portfolioscope.Kind{portfolioscope.KindEnvironment, portfolioscope.KindTag},
+	})
 	if err != nil {
 		return CrossAccountExposureResult{}, err
 	}
@@ -464,7 +323,10 @@ func (s *Service) QueryLogicalAccountExposure(
 		return CrossAccountExposureResult{}, ErrServiceConfig
 	}
 	ro := s.Store.ReadOnly()
-	scope, err := resolvePortfolioScope(ctx, ro, spaceID, logicalAccountID, "", "", "", true)
+	scope, err := portfolioscope.Resolve(ctx, ro, portfolioscope.Query{
+		SpaceID: spaceID, LogicalAccountID: logicalAccountID,
+		Accepts: []portfolioscope.Kind{portfolioscope.KindLogical},
+	})
 	if err != nil {
 		return CrossAccountExposureResult{}, err
 	}
@@ -475,14 +337,14 @@ func (s *Service) queryExposureWithScope(
 	ctx context.Context,
 	ro *store.Store,
 	spaceID string,
-	scope resolvedPortfolioScope,
+	scope portfolioscope.Scope,
 ) (CrossAccountExposureResult, error) {
 	threshold := s.concentrationThreshold()
-	if len(scope.logicalIDs) == 0 {
+	if len(scope.IDs) == 0 {
 		return CrossAccountExposureResult{
 			SpaceID:                spaceID,
-			Environment:            scope.environment,
-			SettlementAsset:        scope.settlement,
+			Environment:            scope.Environment,
+			SettlementAsset:        scope.SettlementAsset,
 			TotalEquity:            shared.Zero(),
 			ConcentrationThreshold: threshold,
 			Items:                  []AssetExposure{},
@@ -581,9 +443,9 @@ func (s *Service) queryExposureWithScope(
 
 	return CrossAccountExposureResult{
 		SpaceID:                spaceID,
-		Environment:            scope.environment,
-		SettlementAsset:        scope.settlement,
-		LogicalAccountCount:    int32(len(scope.logicalIDs)),
+		Environment:            scope.Environment,
+		SettlementAsset:        scope.SettlementAsset,
+		LogicalAccountCount:    int32(len(scope.IDs)),
 		TotalEquity:            totalEquity,
 		TotalEquityIncomplete:  totalEquityIncomplete,
 		ConcentrationThreshold: threshold,
@@ -604,15 +466,4 @@ func isStablecoinMargin(settings fundsettings.Settings, asset, rawAsset string) 
 		return true
 	}
 	return false
-}
-
-func validEnvironment(env string) bool {
-	switch env {
-	case string(exchange.AccountEnvironmentPaper),
-		string(exchange.AccountEnvironmentTestnet),
-		string(exchange.AccountEnvironmentProduction):
-		return true
-	default:
-		return false
-	}
 }

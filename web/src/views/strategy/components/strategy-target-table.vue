@@ -86,7 +86,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import type { InstrumentWeight, StrategyTargetSnapshot } from "@/api/strategy-types";
+import type { InstrumentWeight, StrategyTargetSnapshot } from "@/api/strategy/types";
 import { percent, rankTargets, targetStateTag, targetWeightPercent, type TargetState } from "@/views/strategy/model";
 import { marketLabel, targetKey } from "@/views/strategy/market-mode";
 import { formatInstant, toInstantMs } from "@/utils/time-zone";

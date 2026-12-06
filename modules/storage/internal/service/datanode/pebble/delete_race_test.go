@@ -64,7 +64,7 @@ func TestDeleteDatasetRowsRemovesRowsOfAWriteAdmittedBeforeIt(t *testing.T) {
 	if err := <-deleteErr; err != nil {
 		t.Fatal(err)
 	}
-	rows, err := store.ReadRows(ctx, []*pb.RowKey{row.GetKey()}, []string{"value"}, nil)
+	rows, err := store.ReadRows(ctx, []*pb.RowKey{row.GetKey()}, []string{"value"})
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("rows after delete=%v err=%v, want the admitted write removed", rows, err)
 	}

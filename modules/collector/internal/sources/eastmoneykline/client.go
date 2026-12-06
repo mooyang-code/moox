@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"slices"
@@ -205,37 +204,18 @@ func (c *Client) FetchKlines(ctx context.Context, req marketdata.KlineRequest) (
 func (c *Client) get(ctx context.Context, pathAndQuery string) ([]byte, error) {
 	index := c.current.Load()
 	baseURL := c.baseURLs[int(index)%len(c.baseURLs)]
-	host := strings.TrimPrefix(strings.TrimPrefix(baseURL, "https://"), "http://")
-	ctx, finish := httpclient.TraceRequest(ctx, host)
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+pathAndQuery, nil)
+	body, err := marketdata.FetchBody(ctx, c.cfg.HTTPClient, httpclient.Request{
+		URL: baseURL + pathAndQuery, MaxBody: 4 << 20,
+		Headers: map[string]string{"User-Agent": stockquote.BrowserUserAgent, "Accept": "*/*", "Referer": "https://quote.eastmoney.com/"},
+	})
 	if err != nil {
-		finish(nil, err)
-		return nil, err
-	}
-	httpReq.Header.Set("User-Agent", stockquote.BrowserUserAgent)
-	httpReq.Header.Set("Accept", "*/*")
-	httpReq.Header.Set("Referer", "https://quote.eastmoney.com/")
-	resp, err := c.cfg.HTTPClient.Do(httpReq)
-	if err != nil {
-		finish(nil, err)
-		c.networkFailure(ctx, index)
-		return nil, fmt.Errorf("%w: %v", marketdata.ErrTimeout, err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 400 {
-		c.failures.Store(0)
-		// Trace 按 StatusError 归类，日志中心里失败项的 attempt_trace 才是 status_<码>。
-		finish(resp, &httpclient.StatusError{StatusCode: resp.StatusCode})
-		if resp.StatusCode == http.StatusTooManyRequests {
-			return nil, marketdata.ErrRateLimited
+		if _, responded := marketdata.HTTPStatus(err); responded {
+			// 收到了响应（含状态码错误）说明连接是通的。
+			c.failures.Store(0)
+		} else {
+			c.networkFailure(ctx, index)
 		}
-		return nil, fmt.Errorf("%w: status=%d", marketdata.ErrHTTPStatus, resp.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	finish(resp, err)
-	if err != nil {
-		c.networkFailure(ctx, index)
-		return nil, fmt.Errorf("%w: 读取返回内容：%v", marketdata.ErrProtocol, err)
+		return nil, err
 	}
 	c.failures.Store(0)
 	return body, nil

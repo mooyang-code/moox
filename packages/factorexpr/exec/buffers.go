@@ -38,8 +38,12 @@ type Estimate struct {
 func (e Estimate) Total() int64 { return e.Panel + e.PeakBuffers + e.Result }
 
 // EstimateMemory 估算在 series 条序列、长度为 length 的网格上计算目标区间 [start, end] 的内存（设计 7.5 的计算阶段）。
-func EstimateMemory(program *factorexpr.Program, series, length, start, end int) (Estimate, error) {
-	need, err := program.Need(start, end)
+// 节点的需求区间与自定义算子的拷贝窗口都与执行同一个求法（actualExtent）：params 是参数槽的取值，形状同 Options.Params，
+// 但每个向量只需列出实际出现的取值组合（例如默认值加每个覆盖标的的值），不必逐序列展开。同一节点的多个参数槽按下标配对，
+// 各向量的第 i 项合起来是一组取值，所以这些向量要一样长；长度不同时这个节点按编译期的最坏扩展。
+// 没有给出取值的整数参数槽同样按最坏扩展。
+func EstimateMemory(program *factorexpr.Program, params map[string][]float64, series, length, start, end int) (Estimate, error) {
+	need, err := needFor(program, start, end, params)
 	if err != nil {
 		return Estimate{}, err
 	}
@@ -54,7 +58,7 @@ func EstimateMemory(program *factorexpr.Program, series, length, start, end int)
 			sizes[index] = int64(series) * int64(need[index].Len()) * 8
 			live += sizes[index]
 			// 自定义算子每次调用要把窗口拷进暂存缓冲（设计 11.3）：只在这个节点计算期间存在。
-			estimate.PeakBuffers = max(estimate.PeakBuffers, live+udfCopyBytes(node, series, need[index].Len()))
+			estimate.PeakBuffers = max(estimate.PeakBuffers, live+udfCopyBytes(node, params, series, need[index].Len()))
 		}
 		for _, arg := range node.Args {
 			if program.Nodes[arg].LastUse == index && sizes[arg] > 0 {

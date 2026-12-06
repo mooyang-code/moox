@@ -94,7 +94,7 @@ describe("strategy DSL editor contract", () => {
       resolved_json: "",
       trial: null,
       trial_items: [],
-      requirement: { pool: false, marketDeclared: false, taskKeys: [], sources: [], problems: [], referenceMarkets: [] }
+      requirement: { pool: false, marketDeclared: false, taskKeys: [], sources: [], problems: [] }
     });
     mocks.invalidateStrategyCatalog.mockReset();
     mocks.space = reactive({ selectedSpaceId: "" });
@@ -189,8 +189,7 @@ describe("strategy DSL editor contract", () => {
       marketDeclared: true,
       taskKeys: ["binance:spot:1h"],
       sources: [],
-      problems: [],
-      referenceMarkets: []
+      problems: []
     };
     mocks.validateStrategy.mockResolvedValueOnce({
       diagnostics: [],

@@ -25,12 +25,17 @@ type periodStorageAccess interface {
 	CommitTimeSeriesBatch(context.Context, *storagepb.PrimaryCommitTimeSeriesBatchReq, ...client.Option) (*storagepb.PrimaryCommitTimeSeriesBatchRsp, error)
 }
 
+// ErrPeriodMarkerConflict 表示这一期在同一 cause 下已有内容不同的完成标记（另一路先上报了），按“已上报”处理。
+var ErrPeriodMarkerConflict = errors.New("这一期已有内容不同的完成标记")
+
 // ResampleStorage is the narrow exact-read/write surface used by the local
 // derived-kline worker. It lives beside the common market writer so resampling
 // does not need to import a particular exchange package.
 type ResampleStorage interface {
-	ReadRows(context.Context, []*storagepb.RowKey, []string, []string) ([]*storagepb.Row, error)
+	ReadRows(context.Context, []*storagepb.RowKey, []string) ([]*storagepb.Row, error)
 	UpsertFields(context.Context, []*storagepb.Row) error
+	GetPeriodMarker(ctx context.Context, spaceID, datasetID, causeEventID string, periodTime int64) (*storagepb.DatasetPeriodCompletedMarker, bool, error)
+	ReportPeriodCompleted(ctx context.Context, spaceID string, marker *storagepb.DatasetPeriodCompletedMarker) error
 }
 
 type ResampleMetadataClient struct {
@@ -119,7 +124,47 @@ func (w *storageWriter) CommitTimeSeriesBatch(ctx context.Context, expectation *
 	})
 }
 
-func (w *storageWriter) ReadRows(ctx context.Context, keys []*storagepb.RowKey, fieldIDs, attributeKeys []string) ([]*storagepb.Row, error) {
+// GetPeriodMarker 读一期的写入方完成标记。Storage 查不到标记时回 SUCCESS 且 found 为 false，只有这种情况算“没有标记”；
+// 其他返回码一律按错误返回，包括目标数据集不在元数据快照里时的 NOT_FOUND（数据集已删或刚建、缓存还没刷新）。
+func (w *storageWriter) GetPeriodMarker(ctx context.Context, spaceID, datasetID, causeEventID string, periodTime int64) (*storagepb.DatasetPeriodCompletedMarker, bool, error) {
+	var response *storagepb.GetDatasetPeriodCompletedRsp
+	err := w.runRPC(ctx, func() error {
+		var err error
+		response, err = w.access.GetDatasetPeriodCompleted(ctx, &storagepb.GetDatasetPeriodCompletedReq{
+			SpaceId: spaceID, DatasetId: datasetID, CauseEventId: causeEventID, PeriodTime: periodTime,
+		})
+		if err != nil {
+			return fmt.Errorf("查询周期完成标记：%w", err)
+		}
+		return ensureStorageOK("查询周期完成标记", response.GetRetInfo())
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	if !response.GetFound() {
+		return nil, false, nil
+	}
+	return response.GetMarker(), true, nil
+}
+
+// ReportPeriodCompleted 上报写入方的周期完成标记；内容与已有标记不一致（CONFLICT）时返回 ErrPeriodMarkerConflict。
+func (w *storageWriter) ReportPeriodCompleted(ctx context.Context, spaceID string, marker *storagepb.DatasetPeriodCompletedMarker) error {
+	if marker == nil {
+		return fmt.Errorf("上报周期完成标记：缺少标记")
+	}
+	return w.runRPC(ctx, func() error {
+		response, err := w.access.ReportDatasetPeriodCompleted(ctx, &storagepb.ReportDatasetPeriodCompletedReq{SpaceId: spaceID, Marker: marker})
+		if err != nil {
+			return fmt.Errorf("上报周期完成标记：%w", err)
+		}
+		if ret := response.GetRetInfo(); ret.GetCode() == storagepb.ErrorCode_CONFLICT {
+			return fmt.Errorf("%w：%s", ErrPeriodMarkerConflict, ret.GetMsg())
+		}
+		return ensureStorageOK("上报周期完成标记", response.GetRetInfo())
+	})
+}
+
+func (w *storageWriter) ReadRows(ctx context.Context, keys []*storagepb.RowKey, fieldIDs []string) ([]*storagepb.Row, error) {
 	if len(keys) == 0 {
 		return nil, fmt.Errorf("read fields: keys are required")
 	}
@@ -127,7 +172,7 @@ func (w *storageWriter) ReadRows(ctx context.Context, keys []*storagepb.RowKey, 
 	var response *storagepb.PrimaryReadRowsRsp
 	err := w.runRPC(ctx, func() error {
 		var err error
-		response, err = w.access.ReadRows(ctx, &storagepb.PrimaryReadRowsReq{Keys: keys, ColumnNames: fieldIDs, AttributeKeys: attributeKeys})
+		response, err = w.access.ReadRows(ctx, &storagepb.PrimaryReadRowsReq{Keys: keys, ColumnNames: fieldIDs})
 		if err != nil {
 			return fmt.Errorf("read fields: %w", err)
 		}

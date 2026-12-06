@@ -4,7 +4,6 @@ package period
 import (
 	"errors"
 	"fmt"
-	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -89,13 +88,14 @@ func stockDayError(market *sessionMarket, day marketcalendar.CivilDate, err erro
 }
 
 // periodClock 是一种“日历 + 周期”组合的周期换算。对外的周期函数（ClosedPeriod、FromStorageStart 等）只做参数
-// 规范化与提前返回，具体换算都委托给它。三种实现：crypto 定长（fixedClock）、股票市场日线（stockDailyClock，bar_start
-// 是交易日期的 UTC 零点）、股票市场日内（stockSessionClock，按 barclock 的交易时段分桶，午休、隔夜、休市不占根数）。
-// 股票市场（A 股、港股、美股）按日历 ID 从 barclock 的市场表查，见 sessionMarketFor。
+// 规范化与提前返回，具体换算都委托给它。两种实现，桶都由 packages/barclock 切分：crypto 定长（epochPeriodClock，
+// 从 Unix 零点起按周期对齐）、股票市场（stockSessionClock，按交易时段分桶，午休、隔夜、休市不占根数；日线一个交易日
+// 一根，bar_start 是交易日期的 UTC 零点）。股票市场（A 股、港股、美股）按日历 ID 从 barclock 的市场表查，见 sessionMarketFor。
 type periodClock interface {
 	// closed 返回 trigger 时刻最近一根已闭合的 bar。
 	closed(trigger time.Time) (PeriodBoundaries, error)
-	// fromStorageStart 把 Storage 行键（bar_start）映射为周期边界，行键不是周期起点时报错。
+	// fromStorageStart 把 Storage 行键（bar_start）映射为周期边界：crypto 的定长周期按行键所在的那一根算
+	// （行键落在一根之内就行），股票市场要求行键正好是周期起点（日线是交易日的 UTC 零点），否则报错。
 	fromStorageStart(start time.Time) (PeriodBoundaries, error)
 	// fromBarEnd 把 bar_end 映射为周期边界。
 	fromBarEnd(end time.Time) (PeriodBoundaries, error)
@@ -115,18 +115,12 @@ func clockFor(calendarID, frequency string) (periodClock, error) {
 	calendarID = normalizeCalendar(calendarID)
 	frequency = strings.ToLower(strings.TrimSpace(frequency))
 	if calendarID == DefaultCalendar {
-		duration, err := ParseBarDuration(frequency)
-		if err != nil {
-			return nil, err
-		}
-		return fixedClock{duration: duration}, nil
+		return epochClockFor(frequency)
 	}
 	market, ok, err := sessionMarketFor(calendarID)
 	switch {
 	case err != nil:
 		return nil, err
-	case ok && frequency == "1d":
-		return stockDailyClock{market: market, calendar: market.calendar, location: market.location}, nil
 	case ok:
 		return stockSessionClockFor(market, frequency)
 	}
@@ -209,7 +203,8 @@ func HistoryStart(calendarID, frequency string, storageStart time.Time, count in
 }
 
 // FloorStorageStart 把一个 Storage 行键规整为不晚于它的周期起点：股票市场取不晚于它的交易日（日内取不晚于它的交易时段 bar），
-// 并夹到内嵌日历的最后一个交易日之内（索引里可能有误写在节假日或日历之外的行）；crypto 原样返回。用于映射索引统计的最新一根。
+// 并夹到内嵌日历的最后一个交易日之内（索引里可能有误写在节假日或日历之外的行）；crypto 取它所在那一根的起点（已对齐的原样返回）。
+// 用于映射索引统计的最新一根。
 func FloorStorageStart(calendarID, frequency string, at time.Time) (time.Time, error) {
 	clock, err := clockFor(calendarID, frequency)
 	if err != nil {
@@ -219,7 +214,7 @@ func FloorStorageStart(calendarID, frequency string, at time.Time) (time.Time, e
 }
 
 // CeilStorageStart 把一个 Storage 行键规整为不早于它的周期起点：股票市场取不早于它的交易日（日内取不早于它的交易时段 bar）；
-// crypto 原样返回。用于映射索引统计的最早一根。
+// crypto 已对齐的原样返回，否则取下一根的起点。用于映射索引统计的最早一根。
 func CeilStorageStart(calendarID, frequency string, at time.Time) (time.Time, error) {
 	clock, err := clockFor(calendarID, frequency)
 	if err != nil {
@@ -239,234 +234,18 @@ func TradingDayBars(calendarID, frequency string) int {
 	return clock.tradingDayBars()
 }
 
-// WarmClock 返回估算预热期数用的每日根数（见 dsl.BarClock）：股票市场取交易日的根数，加密取一天的根数（周期长于一天时按 1）。
+// WarmClock 返回估算预热期数用的每日根数（见 dsl.BarClock）：股票市场取交易日的根数，加密取一天的根数（周期为一天时按 1）。
 func WarmClock(calendarID, frequency string) dsl.BarClock {
 	if perDay := TradingDayBars(calendarID, frequency); perDay > 0 {
 		return dsl.BarClock{PerDay: perDay, Stock: true}
 	}
 	if clock, err := clockFor(calendarID, frequency); err == nil {
-		if fixed, ok := clock.(fixedClock); ok && fixed.duration > 0 && fixed.duration < 24*time.Hour {
-			return dsl.BarClock{PerDay: int(24 * time.Hour / fixed.duration)}
+		if fixed, ok := clock.(epochPeriodClock); ok && fixed.period < 24*time.Hour {
+			return dsl.BarClock{PerDay: int(24 * time.Hour / fixed.period)}
 		}
 	}
 	return dsl.BarClock{PerDay: 1}
 }
-
-// fixedClock 是 crypto 24x7 的定长周期：bar 按 Unix 纪元对齐。
-type fixedClock struct{ duration time.Duration }
-
-func (c fixedClock) boundaries(end time.Time) PeriodBoundaries {
-	start := end.Add(-c.duration)
-	return PeriodBoundaries{StorageStart: start, PreviousStart: start.Add(-c.duration), BarEnd: end, NextEnd: end.Add(c.duration), BarIndex: end.UnixNano() / c.duration.Nanoseconds()}
-}
-
-func (c fixedClock) closed(trigger time.Time) (PeriodBoundaries, error) {
-	// 最近闭合的 bar_end 是 trigger 向下取整到 bar 时长的整数倍。
-	end := time.Unix(0, (trigger.UTC().UnixNano()/c.duration.Nanoseconds())*c.duration.Nanoseconds()).UTC()
-	return c.boundaries(end), nil
-}
-
-func (c fixedClock) fromStorageStart(start time.Time) (PeriodBoundaries, error) {
-	return c.boundaries(start.UTC().Add(c.duration)), nil
-}
-
-func (c fixedClock) fromBarEnd(end time.Time) (PeriodBoundaries, error) {
-	return c.boundaries(end.UTC()), nil
-}
-
-func (c fixedClock) advance(end time.Time, n int) (time.Time, error) {
-	shift, err := barsDuration(absInt(n), c.duration)
-	if err != nil {
-		return time.Time{}, err
-	}
-	if n < 0 {
-		shift = -shift
-	}
-	return end.UTC().Add(shift), nil
-}
-
-func (c fixedClock) historyStart(last PeriodBoundaries, count int) (time.Time, error) {
-	shift, err := barsDuration(count-1, c.duration)
-	if err != nil {
-		return time.Time{}, err
-	}
-	return last.StorageStart.Add(-shift), nil
-}
-
-func (c fixedClock) floor(at time.Time) (time.Time, error) { return at.UTC(), nil }
-func (c fixedClock) ceil(at time.Time) (time.Time, error)  { return at.UTC(), nil }
-func (c fixedClock) tradingDayBars() int                   { return 0 }
-
-// stockDailyClock 是股票市场的日线：bar_start 是日期键（交易日期的 UTC 零点，与 barclock 的 1d 键、采集写入的行键一致），
-// bar_end 是当日当地的收盘时刻（A 股是上海 15:00；半日市是当天实际的收市时刻），BarIndex 是交易日序号。日期键只表示日期，
-// 不是一个真实时刻：由键得日期按 UTC 取年月日，由 bar_end 或触发时刻得日期才按市场的时区。
-type stockDailyClock struct {
-	market   *sessionMarket
-	calendar marketcalendar.TradingCalendar
-	location *time.Location
-}
-
-func (c stockDailyClock) closed(trigger time.Time) (PeriodBoundaries, error) {
-	local := trigger.In(c.location)
-	day, err := marketcalendar.NewCivilDate(local.Year(), local.Month(), local.Day())
-	if err != nil {
-		return PeriodBoundaries{}, translateCalendarError(c.market, err)
-	}
-	closeAt := c.market.closeAt(day)
-	closed := day
-	if local.Before(closeAt) {
-		closed, err = c.calendar.PrevTradingDay(day)
-	} else if status, statusErr := c.calendar.Status(day); statusErr != nil {
-		return PeriodBoundaries{}, stockDayError(c.market, day, statusErr)
-	} else if status != marketcalendar.TradingDay {
-		closed, err = c.calendar.PrevTradingDay(day)
-	}
-	if err != nil {
-		return PeriodBoundaries{}, stockDayError(c.market, day, err)
-	}
-	return boundariesForStockDay(c.market, closed)
-}
-
-func (c stockDailyClock) fromStorageStart(storageStart time.Time) (PeriodBoundaries, error) {
-	if err := CheckStockRowKey(storageStart); err != nil {
-		return PeriodBoundaries{}, err
-	}
-	day, err := stockKeyDay(storageStart)
-	if err != nil {
-		return PeriodBoundaries{}, err
-	}
-	status, err := c.calendar.Status(day)
-	if err != nil {
-		return PeriodBoundaries{}, stockDayError(c.market, day, err)
-	}
-	if status != marketcalendar.TradingDay {
-		return PeriodBoundaries{}, fmt.Errorf("Storage 周期 %s 不是%s交易日", day, c.market.spacedName())
-	}
-	return boundariesForStockDay(c.market, day)
-}
-
-func (c stockDailyClock) fromBarEnd(end time.Time) (PeriodBoundaries, error) {
-	day, err := localDay(end, c.location)
-	if err != nil {
-		return PeriodBoundaries{}, err
-	}
-	if status, err := c.calendar.Status(day); err != nil {
-		return PeriodBoundaries{}, stockDayError(c.market, day, err)
-	} else if status != marketcalendar.TradingDay {
-		return PeriodBoundaries{}, fmt.Errorf("bar_end %s 不在%s交易日上", c.market.label(end), c.market.spacedName())
-	}
-	return boundariesForStockDay(c.market, day)
-}
-
-// boundariesForStockDay 计算交易日 day 的周期边界。上一根与下一根只在回看或推进 bar 时需要：日历的第一个交易日
-// 没有上一根、最后一个交易日没有下一根，对应字段留空，而不是让这一根本身也无法处理。
-func boundariesForStockDay(market *sessionMarket, day marketcalendar.CivilDate) (PeriodBoundaries, error) {
-	calendar := market.calendar
-	index, err := calendar.TradingDayIndex(day)
-	if err != nil {
-		return PeriodBoundaries{}, stockDayError(market, day, err)
-	}
-	boundaries := PeriodBoundaries{
-		StorageStart: stockDayKey(day),
-		BarEnd:       market.closeAt(day).UTC(),
-		BarIndex:     int64(index),
-	}
-	previous, err := calendar.PrevTradingDay(day)
-	switch {
-	case err == nil:
-		boundaries.PreviousStart = stockDayKey(previous)
-	case !errors.Is(err, marketcalendar.ErrNoPreviousTradingDay):
-		return PeriodBoundaries{}, stockDayError(market, day, err)
-	}
-	next, err := calendar.NextTradingDay(day)
-	switch {
-	case err == nil:
-		boundaries.NextEnd = market.closeAt(next).UTC()
-	case !errors.Is(err, marketcalendar.ErrNoNextTradingDay):
-		return PeriodBoundaries{}, stockDayError(market, day, err)
-	}
-	return boundaries, nil
-}
-
-func (c stockDailyClock) advance(end time.Time, n int) (time.Time, error) {
-	day, err := localDay(end, c.location)
-	if err != nil {
-		return time.Time{}, err
-	}
-	for i := 0; i < absInt(n); i++ {
-		var moved marketcalendar.CivilDate
-		if n > 0 {
-			moved, err = c.calendar.NextTradingDay(day)
-		} else {
-			moved, err = c.calendar.PrevTradingDay(day)
-		}
-		if err != nil {
-			return time.Time{}, stockDayError(c.market, day, err)
-		}
-		day = moved
-	}
-	return c.market.closeAt(day).UTC(), nil
-}
-
-func (c stockDailyClock) historyStart(last PeriodBoundaries, count int) (time.Time, error) {
-	day, err := stockKeyDay(last.StorageStart)
-	if err != nil {
-		return time.Time{}, err
-	}
-	for i := 1; i < count; i++ {
-		previous, err := c.calendar.PrevTradingDay(day)
-		if err != nil {
-			return time.Time{}, stockDayError(c.market, day, err)
-		}
-		day = previous
-	}
-	return stockDayKey(day), nil
-}
-
-func (c stockDailyClock) floor(at time.Time) (time.Time, error) {
-	day, err := stockKeyDay(at)
-	if err != nil {
-		return time.Time{}, err
-	}
-	if day.After(c.calendar.LastDate()) {
-		day = c.calendar.LastDate()
-	}
-	if day.Before(c.calendar.FirstDate()) {
-		return time.Time{}, stockDayError(c.market, day, marketcalendar.ErrOutOfCoverage)
-	}
-	if status, err := c.calendar.Status(day); err != nil {
-		return time.Time{}, stockDayError(c.market, day, err)
-	} else if status != marketcalendar.TradingDay {
-		previous, err := c.calendar.PrevTradingDay(day)
-		if err != nil {
-			return time.Time{}, stockDayError(c.market, day, err)
-		}
-		day = previous
-	}
-	return stockDayKey(day), nil
-}
-
-func (c stockDailyClock) ceil(at time.Time) (time.Time, error) {
-	day, err := stockKeyDay(at)
-	if err != nil {
-		return time.Time{}, err
-	}
-	if day.Before(c.calendar.FirstDate()) {
-		day = c.calendar.FirstDate()
-	}
-	if status, err := c.calendar.Status(day); err != nil {
-		return time.Time{}, stockDayError(c.market, day, err)
-	} else if status != marketcalendar.TradingDay {
-		next, err := c.calendar.NextTradingDay(day)
-		if err != nil {
-			return time.Time{}, stockDayError(c.market, day, err)
-		}
-		day = next
-	}
-	return stockDayKey(day), nil
-}
-
-func (c stockDailyClock) tradingDayBars() int { return 1 }
 
 // stockDayKey 返回交易日 day 的股票市场日线行键：交易日期的 UTC 零点。
 func stockDayKey(day marketcalendar.CivilDate) time.Time {
@@ -497,8 +276,9 @@ func localDay(at time.Time, location *time.Location) (marketcalendar.CivilDate, 
 	return day, nil
 }
 
-// CheckCalendar 校验日历与周期的组合受支持：crypto 支持定长的分钟、小时、日线周期；股票市场支持日线与 barclock 允许的
-// 日内周期（能整除每个交易时段），且内嵌日历可用。不依赖任何具体日期，避免拿一个恰好不是交易日的日期去探测。
+// CheckCalendar 校验日历与周期的组合受支持：crypto 只支持 1m～1d 之间、能整除一天的定长周期（7m、2d 这类拒绝，
+// 与采集、因子一致）；股票市场支持日线与 barclock 允许的日内周期（能整除每个交易时段），且内嵌日历可用。
+// 不依赖任何具体日期，避免拿一个恰好不是交易日的日期去探测。
 func CheckCalendar(calendarID, frequency string) error {
 	_, err := clockFor(calendarID, frequency)
 	return err
@@ -541,14 +321,6 @@ func StockCalendarReadiness(calendarID string, now time.Time, warning time.Durat
 		}
 	}
 	return nil
-}
-
-// barsDuration 返回 n 根定长 bar 的总时长；超出可表示范围时报错，而不是溢出成一个错误的时间。
-func barsDuration(n int, duration time.Duration) (time.Duration, error) {
-	if n < 0 || duration <= 0 || int64(n) > math.MaxInt64/int64(duration) {
-		return 0, fmt.Errorf("%d 根 %s 的 bar 超出可表示的时间范围", n, duration)
-	}
-	return time.Duration(n) * duration, nil
 }
 
 func ParseBarDuration(bar string) (time.Duration, error) {

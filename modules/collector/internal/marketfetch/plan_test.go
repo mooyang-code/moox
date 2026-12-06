@@ -103,7 +103,6 @@ func TestPlanBuildRequestsDueFrequenciesAndTargets(t *testing.T) {
 	require.Len(t, minute.Request.Targets, 4, "每个目标数据集各一条写入目标")
 	require.Equal(t, 15*time.Second, minute.StorageDeadline.Sub(scheduled))
 	require.Equal(t, 1, int(minute.Request.Items[0].BarLimit))
-	require.True(t, minute.Request.PlanRequest)
 	require.NoError(t, minute.Request.validate())
 	identities := map[string]string{}
 	for _, target := range minute.Request.Targets {

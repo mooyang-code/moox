@@ -8,28 +8,19 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/packages/buildinfo"
-	"github.com/mooyang-code/moox/packages/events"
 	"github.com/mooyang-code/moox/packages/report/logsink"
 )
 
-const (
-	DefaultSpace  = events.SystemSpaceID
-	DefaultBusURL = "nats://127.0.0.1:4222"
-)
-
-// Config controls one process-local metrics reporter. The timer schedule is
-// owned by tRPC; this config only controls gathering and publication.
+// Config 是一个进程的指标上报配置：上报方身份、上报周期与快照上限。定时由 tRPC 定时服务（或 Run）负责，
+// 上报经本进程的网关客户端（见 UseGateway）调 Monitor 的 ReportMetrics。
 type Config struct {
-	Module         string
-	ServiceName    string
-	InstanceID     string
-	NodeID         string
-	BootID         string
-	Version        string
-	EventBusURL    string
-	CredentialFile string
-	SpaceID        string
-	Interval       time.Duration
+	Module      string
+	ServiceName string
+	InstanceID  string
+	NodeID      string
+	BootID      string
+	Version     string
+	Interval    time.Duration
 
 	MaxUncompressedBytes int
 	MaxMetricFamilies    int
@@ -47,9 +38,6 @@ func DefaultConfig(module, serviceName string) Config {
 		NodeID:               firstEnv("MOOX_NODE_ID"),
 		BootID:               processBootID(),
 		Version:              buildinfo.Current(),
-		EventBusURL:          firstEnv("MOOX_METRICS_EVENTBUS_URL", "MOOX_EVENTBUS_URL", "NATS_URL"),
-		CredentialFile:       firstEnv("MOOX_METRICS_EVENTBUS_CREDENTIAL_FILE"),
-		SpaceID:              DefaultSpace,
 		Interval:             30 * time.Second,
 		MaxUncompressedBytes: 16 * 1024 * 1024,
 		MaxMetricFamilies:    2000,
@@ -64,12 +52,6 @@ func DefaultConfig(module, serviceName string) Config {
 	c.MaxLabelsPerSample = envInt("MOOX_METRICS_MAX_LABELS_PER_SAMPLE", c.MaxLabelsPerSample)
 	c.MaxLabelNameBytes = envInt("MOOX_METRICS_MAX_LABEL_NAME_BYTES", c.MaxLabelNameBytes)
 	c.MaxLabelValueBytes = envInt("MOOX_METRICS_MAX_LABEL_VALUE_BYTES", c.MaxLabelValueBytes)
-	if c.EventBusURL == "" {
-		c.EventBusURL = DefaultBusURL
-	}
-	if c.SpaceID == "" {
-		c.SpaceID = DefaultSpace
-	}
 	return c
 }
 
@@ -86,15 +68,6 @@ func (c Config) withDefaults() Config {
 	}
 	if c.Version == "" {
 		c.Version = d.Version
-	}
-	if c.EventBusURL == "" {
-		c.EventBusURL = d.EventBusURL
-	}
-	if c.CredentialFile == "" {
-		c.CredentialFile = d.CredentialFile
-	}
-	if c.SpaceID == "" {
-		c.SpaceID = d.SpaceID
 	}
 	if c.Interval <= 0 {
 		c.Interval = d.Interval

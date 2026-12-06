@@ -17,7 +17,8 @@ func init() {
 	rpcGroupShort["host agent"] = "主机代理：主机资源采集状态（用 --host 指定主机）"
 
 	registerRPCSpecs(
-		rpcSpec{Path: []string{"monitor", "health"}, Short: "健康总览：各模块、数据新鲜度与待处理项（排障先看 doctor alerts）", Service: monitorMgr, Method: "GetHealthOverview", SpaceField: "space_id"},
+		rpcSpec{Path: []string{"monitor", "health"}, Short: "健康总览：各模块、数据新鲜度与待处理项（排障先看 doctor alerts）", Service: monitorMgr, Method: "GetHealthOverview", NoSpace: true,
+			Flags: []rpcFlag{strFlag("space-id", "space_id", "只看这个空间的数据集（留空表示全部空间）")}},
 		rpcSpec{Path: []string{"monitor", "arrival"}, Short: "数据到达历史：某天每个周期何时到达", Service: monitorMgr, Method: "QueryPipelineArrivalHistory", SpaceField: "space_id",
 			Flags: []rpcFlag{reqFlag("dataset-id", "dataset_id", "数据集 ID"), reqFlag("frequency", "frequency", "频率，如 1m"), reqFlag("day", "day", "日期，如 2026-10-28"), strFlag("task-id", "task_id", "因子任务 ID（多因子任务时指定，只看该任务的结果数据集）")}},
 		rpcSpec{Path: []string{"monitor", "hosts"}, Short: "列出各主机最近一次资源上报（每台主机一行）", Service: monitorMgr, Method: "ListHostAgents", NoSpace: true},

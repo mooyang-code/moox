@@ -26,69 +26,53 @@ func TestValidateSnapshotAlignmentFollowsDatasetAlignment(t *testing.T) {
 	require.NoError(t, validateSnapshotAlignment(epoch, request("epoch", "1d", open)))
 }
 
-// 周期的真实结束时刻只取写入方声明的值：重采样结果带桶的收盘时刻；直采日线（下一交易日早上才采集）不带，
-// Storage 不能按数据集的日历自行推成收盘时刻，否则直采日线到达时早已过截止。
-func TestCommitTimeSeriesBatchUsesDeclaredPeriodEndAt(t *testing.T) {
+// 周期提交把数据集的 allowed_lateness_seconds 带给存储层：周期由首个有效批次懒建，截止时间按它算。
+func TestCommitTimeSeriesBatchPassesDatasetAllowedLateness(t *testing.T) {
 	periodDay := time.Date(2026, 10, 21, 0, 0, 0, 0, time.UTC)
-	closeAt := time.Date(2026, 10, 21, 7, 0, 0, 0, time.UTC).Unix() // A 股 15:00 CST
-
-	for _, tc := range []struct {
-		name     string
-		declared int64
-	}{
-		{name: "重采样结果声明收盘时刻", declared: closeAt},
-		{name: "直采日线不声明，沿用整周期长度", declared: 0},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var captured pebble.DatasetPeriodExpectation
-			store := &commitCaptureStore{
-				commitBatchFn: func(_ context.Context, exp pebble.DatasetPeriodExpectation, _ []pebble.TimeSeriesBatchItem) (pebble.DatasetPeriodResult, error) {
-					captured = exp
-					return pebble.DatasetPeriodResult{Status: "waiting", AcceptedSeriesIndexes: []uint32{0}}, nil
-				},
-			}
-			datasets := newTestDatasetCache(t,
-				[]*pb.Dataset{{
-					SpaceId: "stockcn", DatasetId: "dataset_kline_1d", Status: "active",
-					DataKind: pb.DataKind_DATA_KIND_TIME_SERIES, Frequency: "1d",
-					Alignment: "session", AllowedLatenessSeconds: 300,
-					Attributes: map[string]string{"calendar": "cn_stock"},
-				}},
-				[]*pb.DatasetColumn{{
-					SpaceId: "stockcn", DatasetId: "dataset_kline_1d", ColumnName: "close",
-					ValueType: pb.FieldValueType_FIELD_VALUE_TYPE_DOUBLE, Status: "active",
-				}},
-			)
-			svc, err := New(Options{
-				Store:    store,
-				Datasets: datasets,
-			})
-			require.NoError(t, err)
-
-			rsp, err := svc.CommitTimeSeriesBatch(context.Background(), &pb.PrimaryCommitTimeSeriesBatchReq{
-				Expectation: &pb.DatasetPeriodExpectation{
-					SpaceId: "stockcn", DatasetId: "dataset_kline_1d", Frequency: "1d",
-					PeriodTime: periodDay.Unix(), SeriesHash: "h1", ExpectedCount: 2, PeriodEndAt: tc.declared,
-				},
-				Items: []*pb.TimeSeriesBatchRow{{
-					SeriesIndex: 0,
-					Row: &pb.Row{
-						Key: &pb.RowKey{
-							SpaceId: "stockcn", DatasetId: "dataset_kline_1d",
-							Kind: &pb.RowKey_TimeSeries{TimeSeries: &pb.TimeSeriesRowKey{
-								SubjectId: "SH600519", Frequency: "1d", DataTime: periodDay.Format(time.RFC3339Nano), SeriesTag: "default",
-							}},
-						},
-						Fields: []*pb.FieldValue{{FieldId: "close", Value: &pb.TypedValue{Value: &pb.TypedValue_DoubleValue{DoubleValue: 1500}}}},
-					},
-				}},
-			})
-			require.NoError(t, err)
-			require.Equal(t, pb.ErrorCode_SUCCESS, rsp.GetRetInfo().GetCode(), rsp.GetRetInfo().GetMsg())
-			require.Equal(t, tc.declared, captured.PeriodEndAt)
-			require.Equal(t, int64(300), captured.AllowedLatenessSeconds)
-		})
+	var captured pebble.DatasetPeriodExpectation
+	store := &commitCaptureStore{
+		commitBatchFn: func(_ context.Context, exp pebble.DatasetPeriodExpectation, _ []pebble.TimeSeriesBatchItem) (pebble.DatasetPeriodResult, error) {
+			captured = exp
+			return pebble.DatasetPeriodResult{Status: "waiting", AcceptedSeriesIndexes: []uint32{0}}, nil
+		},
 	}
+	datasets := newTestDatasetCache(t,
+		[]*pb.Dataset{{
+			SpaceId: "stockcn", DatasetId: "dataset_kline_1d", Status: "active",
+			DataKind: pb.DataKind_DATA_KIND_TIME_SERIES, Frequency: "1d",
+			Alignment: "session", AllowedLatenessSeconds: 300,
+			Attributes: map[string]string{"calendar": "cn_stock"},
+		}},
+		[]*pb.DatasetColumn{{
+			SpaceId: "stockcn", DatasetId: "dataset_kline_1d", ColumnName: "close",
+			ValueType: pb.FieldValueType_FIELD_VALUE_TYPE_DOUBLE, Status: "active",
+		}},
+	)
+	svc, err := New(Options{Store: store, Datasets: datasets})
+	require.NoError(t, err)
+
+	rsp, err := svc.CommitTimeSeriesBatch(context.Background(), &pb.PrimaryCommitTimeSeriesBatchReq{
+		Expectation: &pb.DatasetPeriodExpectation{
+			SpaceId: "stockcn", DatasetId: "dataset_kline_1d", Frequency: "1d",
+			PeriodTime: periodDay.Unix(), SeriesHash: "h1", ExpectedCount: 2,
+		},
+		Items: []*pb.TimeSeriesBatchRow{{
+			SeriesIndex: 0,
+			Row: &pb.Row{
+				Key: &pb.RowKey{
+					SpaceId: "stockcn", DatasetId: "dataset_kline_1d",
+					Kind: &pb.RowKey_TimeSeries{TimeSeries: &pb.TimeSeriesRowKey{
+						SubjectId: "SH600519", Frequency: "1d", DataTime: periodDay.Format(time.RFC3339Nano), SeriesTag: "default",
+					}},
+				},
+				Fields: []*pb.FieldValue{{FieldId: "close", Value: &pb.TypedValue{Value: &pb.TypedValue_DoubleValue{DoubleValue: 1500}}}},
+			},
+		}},
+	})
+	require.NoError(t, err)
+	require.Equal(t, pb.ErrorCode_SUCCESS, rsp.GetRetInfo().GetCode(), rsp.GetRetInfo().GetMsg())
+	require.Equal(t, int64(300), captured.AllowedLatenessSeconds)
+	require.Equal(t, periodDay.Unix(), captured.PeriodTime)
 }
 
 type commitCaptureStore struct {

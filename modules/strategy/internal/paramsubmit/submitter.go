@@ -133,7 +133,7 @@ func (s *Submitter) deliver(ctx context.Context, delivery store.ParamDelivery) e
 		return err
 	}
 	// 参数提交给每个主帧任务（现货加永续时两个任务提交同一份参数，按现货、永续的先后）；附加来源的任务不接受参数
-	// （写了 sources 的策略，factor_params 只作用于主帧任务；写了参考市场的策略不支持 factor_params，保存时已拒绝）。
+	// （写了 sources 的策略，factor_params 只作用于主帧任务）。
 	// 全部任务都接受（或幂等重复）才算送达；任一任务拒绝就整条标为被拒绝，原因里写明此前已接受的任务（那些任务已用上新参数，
 	// 不撤回）；传输失败整条重试：FactorMgr 按（任务、成员）同期同 request_id 幂等，已接受的任务重投只是重复。
 	taskIDs := input.TaskIDs(mainTasks(instance.FactorTasks))

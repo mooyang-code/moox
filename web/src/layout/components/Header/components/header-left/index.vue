@@ -36,9 +36,6 @@
         <a-form-item label="描述">
           <a-input v-model="createForm.description" />
         </a-form-item>
-        <a-form-item label="负责人">
-          <a-input v-model="createForm.owner" />
-        </a-form-item>
         <a-form-item label="市场">
           <a-input v-model="createForm.market" placeholder="如 HK / US / CN" />
         </a-form-item>
@@ -90,7 +87,6 @@ const createForm = reactive({
   space_id: "",
   name: "",
   description: "",
-  owner: "",
   market: "",
   timezone: ""
 });
@@ -99,7 +95,6 @@ const resetCreate = () => {
   createForm.space_id = "";
   createForm.name = "";
   createForm.description = "";
-  createForm.owner = "";
   createForm.market = "";
   createForm.timezone = "";
 };

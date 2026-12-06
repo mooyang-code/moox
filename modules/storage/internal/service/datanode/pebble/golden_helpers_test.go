@@ -97,7 +97,7 @@ func goldenRow(spaceID, datasetID, frequency string, series seriesset.Series, at
 // goldenStoredClose 读一行的 close 值；行不存在时 found=false。
 func goldenStoredClose(t *testing.T, store *Store, key *pb.RowKey) (float64, bool) {
 	t.Helper()
-	rows, err := store.ReadRows(context.Background(), []*pb.RowKey{key}, []string{"close"}, nil)
+	rows, err := store.ReadRows(context.Background(), []*pb.RowKey{key}, []string{"close"})
 	require.NoError(t, err)
 	for _, row := range rows {
 		for _, field := range row.GetFields() {

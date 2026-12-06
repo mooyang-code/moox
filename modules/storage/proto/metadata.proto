@@ -16,8 +16,6 @@ message Space {
   string name = 2;
   // description 是说明文本。
   string description = 3;
-  // owner 是空间拥有者，可以是用户、团队或系统任务。
-  string owner = 4;
   // status 取值 active 或 disabled。
   string status = 5;
   // created_at 是创建时刻，Unix 毫秒。
@@ -259,8 +257,6 @@ message GetSpaceRsp {
 
 // ListSpacesReq 表示列出使用空间的请求。
 message ListSpacesReq {
-  // owner 是可选拥有者过滤条件。
-  string owner = 2;
   // page 是分页参数。
   common.Page page = 3;
   // status 是可选状态过滤条件：active、disabled。

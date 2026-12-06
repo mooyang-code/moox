@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/mooyang-code/moox/packages/gatewayclient/relay"
@@ -131,6 +132,12 @@ func (p *rpcPool) dial(opts *connpool.DialOptions) (net.Conn, error) {
 	p.conns[tracked] = struct{}{}
 	p.open[opts.Address]++
 	p.mu.Unlock()
+	// 明文 TCP 透出原始套接字：tRPC 连接池复用空闲连接前会对它做一次非阻塞读，发现对端已关闭（服务端空闲回收、重启）
+	// 就丢弃并重新建连，而不是把请求发到死连接上读到 EOF（tRPC 171）。TLS 连接（直连带 CA、经中转）都是 *tls.Conn，
+	// 不实现 syscall.Conn，不透出：直接读底层套接字会吞掉 TLS 记录；也不能让它返回错误，否则连接池每次都丢弃，TLS 连接无法复用。
+	if _, ok := conn.(syscall.Conn); ok {
+		return plainTrackedConn{tracked}, nil
+	}
 	return tracked, nil
 }
 
@@ -176,6 +183,15 @@ func (c *trackedConn) Close() error {
 		c.owner.mu.Unlock()
 	})
 	return c.err
+}
+
+// plainTrackedConn 是明文连接：在 trackedConn 的基础上实现 syscall.Conn，供连接池做存活探测。
+type plainTrackedConn struct {
+	*trackedConn
+}
+
+func (c plainTrackedConn) SyscallConn() (syscall.RawConn, error) {
+	return c.Conn.(syscall.Conn).SyscallConn()
 }
 
 func (p *rpcPool) invoke(ctx context.Context, ep endpoint, service, method string, serialization int, body []byte, headers http.Header) ([]byte, error) {

@@ -31,7 +31,7 @@ func (h *harness) rebindStock() {
 	h.handler = h.newHandler()
 }
 
-// A 股日历无法换算的周期（不在交易日上、超出内嵌日历的范围）只能 ACK：写日志并计入模块健康失败，不悄悄丢掉。
+// A 股日历无法换算的周期（不在交易日上、超出内嵌日历的范围）只能 ACK：写日志并记一期跳过，不悄悄丢掉。
 func TestHandleLogsUnmappablePeriods(t *testing.T) {
 	h := newHarness(t, rankDSL, nil)
 	h.rebindStock()
@@ -50,7 +50,7 @@ func TestHandleLogsUnmappablePeriods(t *testing.T) {
 		t.Fatalf("两期都应留下日志：%q", logs)
 	}
 	if len(h.observer.results) != 2 {
-		t.Fatalf("两期都应计入模块健康：%v", h.observer.results)
+		t.Fatalf("两期都应记为跳过：%v", h.observer.results)
 	}
 	for _, result := range h.observer.results {
 		if !strings.HasSuffix(result, ":skipped:config_error") {

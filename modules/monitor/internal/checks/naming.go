@@ -74,9 +74,9 @@ func reporterReasonText(status string) string {
 	case "healthy":
 		return "运行指标正常上报"
 	case "stale":
-		return "运行指标已中断：服务可能卡住、重启中，或无法连接消息总线"
+		return "运行指标已中断：服务可能卡住、重启中，或经网关连不上控制机"
 	case "missing":
-		return "没有收到该服务的运行指标：服务可能未启动，或无法连接消息总线"
+		return "没有收到该服务的运行指标：服务可能未启动，或经网关连不上控制机"
 	default:
 		return "还没有收到该服务的运行指标"
 	}

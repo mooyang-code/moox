@@ -1,6 +1,8 @@
 import { formatInstant } from "@/utils/time-zone";
 import type { FactorTask, TaskRunSummary } from "@/api/factor/types";
 import { taskStatusTag } from "./status";
+import { durationText } from "@/utils/duration";
+import { hasInt64 } from "@/utils/int64";
 
 export type TaskHealthKey = "pending" | "deleting" | "disabled" | "idle" | "failed" | "degraded" | "lagging" | "ok";
 
@@ -36,16 +38,16 @@ export interface BarLag {
 export function runBarLag(freq: string, lastRun?: Pick<TaskRunSummary, "last_period_time" | "lag_seconds">): BarLag {
   const period = freqSeconds(freq);
   const lag = Number(lastRun?.lag_seconds);
-  if (period <= 0 || !lastRun?.last_period_time || !Number.isFinite(lag)) return { bars: 0, seconds: 0 };
+  if (period <= 0 || !hasInt64(lastRun?.last_period_time) || !Number.isFinite(lag)) return { bars: 0, seconds: 0 };
   const bars = Math.max(0, Math.round(lag / period));
   return { bars, seconds: bars * period };
 }
 
 /** 展示用文案：已追平，或“落后 N 根（X 分钟）”；还没有周期时为空。 */
 export function barLagText(freq: string, lastRun?: Pick<TaskRunSummary, "last_period_time" | "lag_seconds">): string {
-  if (!lastRun?.last_period_time) return "";
+  if (!hasInt64(lastRun?.last_period_time)) return "";
   const { bars, seconds } = runBarLag(freq, lastRun);
-  return bars === 0 ? "已追平" : `落后 ${bars} 根（${formatLag(seconds)}）`;
+  return bars === 0 ? "已追平" : `落后 ${bars} 根（${durationText(seconds)}）`;
 }
 
 export function taskHealth(set: Pick<FactorTask, "status" | "frequency">, lastRun?: TaskRunSummary): TaskHealth {
@@ -53,22 +55,11 @@ export function taskHealth(set: Pick<FactorTask, "status" | "frequency">, lastRu
     const tag = taskStatusTag(set.status);
     return { key: set.status, ...tag };
   }
-  if (!lastRun || !lastRun.last_period_time) return { key: "idle", label: "暂无周期", color: "gray" };
+  if (!lastRun || !hasInt64(lastRun.last_period_time)) return { key: "idle", label: "暂无周期", color: "gray" };
   if (lastRun.last_status === "failed") return { key: "failed", label: "失败", color: "red" };
   if (lastRun.last_status === "degraded") return { key: "degraded", label: "降级", color: "orange" };
   if (runBarLag(set.frequency, lastRun).bars >= LAG_TOLERANCE_BARS) return { key: "lagging", label: "滞后", color: "red" };
   return { key: "ok", label: "正常", color: "green" };
-}
-
-// int64 字段在 ProtoJSON 里是字符串，这里统一转成数字再格式化。
-export function formatLag(raw?: number | string) {
-  const seconds = typeof raw === "string" && raw.trim() !== "" ? Number(raw) : raw;
-  if (typeof seconds !== "number" || !Number.isFinite(seconds)) return "-";
-  const value = Math.max(0, Math.floor(seconds));
-  if (value < 60) return `${value} 秒`;
-  if (value < 3600) return `${Math.floor(value / 60)} 分钟`;
-  if (value < 86400) return `${(value / 3600).toFixed(1)} 小时`;
-  return `${(value / 86400).toFixed(1)} 天`;
 }
 
 /** 因子周期（Unix 秒）按空间时区带后缀显示。 */

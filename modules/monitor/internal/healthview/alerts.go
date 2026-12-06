@@ -10,7 +10,6 @@ import (
 	"github.com/mooyang-code/moox/modules/monitor/internal/hostmetrics"
 	"github.com/mooyang-code/moox/modules/monitor/internal/observability"
 	pb "github.com/mooyang-code/moox/modules/monitor/proto/monitorgen"
-	"github.com/mooyang-code/moox/packages/report"
 )
 
 // Check IDs are code-owned namespaces. Parse their identity fields exactly;
@@ -33,14 +32,6 @@ func alertObject(spaceID, checkID string) *pb.HealthObject {
 	}
 	if len(parts) >= 4 && parts[0] == "dataset" {
 		object.Type, object.Producer, object.DatasetId, object.Frequency = "dataset", parts[1], strings.Join(parts[2:len(parts)-1], ":"), parts[len(parts)-1]
-	}
-	if len(parts) == 2 && parts[0] == "module" {
-		for _, check := range report.BuiltInModuleHealthChecks() {
-			if check.ID == parts[1] {
-				object.ComponentId = report.ModuleComponent(check.Module)
-				break
-			}
-		}
 	}
 	return object
 }

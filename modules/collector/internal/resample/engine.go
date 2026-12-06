@@ -15,32 +15,24 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
 	storagepb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
 	"github.com/mooyang-code/moox/packages/barclock"
-	"github.com/mooyang-code/moox/packages/seriesset"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
 // 引擎默认值：每次执行（读源到写完）的硬超时、目标周期的迟到容忍、单次读取的键数上限。
 const (
 	DefaultExecTimeout = 30 * time.Second
-	// TargetLatenessSeconds 是目标数据集周期的迟到容忍：收盘后这么久还没写满，Storage 按 degraded 结束周期。
+	// TargetLatenessSeconds 是目标周期的迟到容忍：桶收盘后这么久还没有完成标记（源周期事件没来或没处理完），
+	// 兜底检查按当时已有的源数据合成并上报，合不出的标的记为失败。目标数据集的 allowed_lateness_seconds 也取它。
 	TargetLatenessSeconds = 120
 	defaultMaxReadKeys    = 5000
-	// commitSafetyMargin 离周期截止这么近就不再尝试周期提交，直接普通写入，避免提交在途中越过截止时间。
-	commitSafetyMargin = 3 * time.Second
-	// snapshotLead 是登记快照时生效点至少领先当前时间的量。
-	snapshotLead = time.Minute
-	// maxSnapshotLead 不超过 Storage 允许的最远生效点（7 天）并留出余量。
-	maxSnapshotLead = 7*24*time.Hour - time.Hour
 )
 
-// PeriodStorage 是目标数据集的周期提交与快照登记接口。
-type PeriodStorage interface {
-	CommitTimeSeriesBatch(context.Context, *storagepb.DatasetPeriodExpectation, []*storagepb.TimeSeriesBatchRow) error
-}
-
-// SnapshotRegistrar 把数据集的标的集合登记到 Storage。
-type SnapshotRegistrar interface {
-	RegisterSeriesSnapshot(ctx context.Context, spaceID, datasetID, frequency string, series []seriesset.Series, effectiveFrom int64) (marketstorage.SnapshotRegistration, error)
+// MarkerStorage 是目标数据集完成标记的读写：合成是目标数据集唯一的写入方，和因子一样由它上报每一期的完成。
+type MarkerStorage interface {
+	// GetPeriodMarker 查一期在 cause 下的完成标记；没有时 found 为 false。
+	GetPeriodMarker(ctx context.Context, spaceID, datasetID, causeEventID string, periodTime int64) (marker *storagepb.DatasetPeriodCompletedMarker, found bool, err error)
+	// ReportPeriodCompleted 上报完成标记；同一期同一 cause 已有内容不同的标记时返回 marketstorage.ErrPeriodMarkerConflict。
+	ReportPeriodCompleted(ctx context.Context, spaceID string, marker *storagepb.DatasetPeriodCompletedMarker) error
 }
 
 // AbsenceSource 查询已确认“行情源没有”的 K 线区间。
@@ -105,19 +97,17 @@ type SkippedSubject struct {
 type BucketResult struct {
 	Written int
 	Skipped []SkippedSubject
-	// Committed 是用周期提交写入的标的数；其余用普通写入。
-	Committed int
 }
 
 // Engine 按“数据集 × 桶”批量合成：一次读出全部标的的源窗口，逐标的聚合，再批量写入目标数据集。
-// 事件主路径、兜底检查与历史作业共用它；它不加锁，重复执行读到同一份源数据时写出同一个值。
+// 事件主路径与兜底检查用 CompleteBucket（写行后上报这一期的完成标记），历史作业与标记之后的补写用 RunBucket（写行并记补写通知）。
+// 它不加锁，重复执行读到同一份源数据时写出同一个值。
 type Engine struct {
-	Primary   PrimaryStorage
-	Period    PeriodStorage
-	Snapshots SnapshotRegistrar
-	State     *store.ResampleStateRepository
-	Absences  AbsenceSource
-	Metrics   *Metrics
+	Primary  PrimaryStorage
+	Markers  MarkerStorage
+	State    *store.ResampleStateRepository
+	Absences AbsenceSource
+	Metrics  *Metrics
 
 	ExecTimeout time.Duration
 	MaxReadKeys int
@@ -138,8 +128,14 @@ func (e *Engine) execTimeout() time.Duration {
 	return DefaultExecTimeout
 }
 
-// RunBucket 合成一个目标桶：读源、聚合、写目标的 series_tag 都是任务的源序列（task.Spec.SourceSeriesTag）。subjects 是要合成的标的；源窗口不完整的标的跳过（不写、不等待），由调用方决定后续。
-// jobID 非空表示来自历史作业，会记入补写通知。
+// periodCauseID 是目标周期完成标记的确定性幂等键（由目标数据集与这一期唯一确定）：事件主路径、事件重投与兜底检查
+// 现算同一个键，同一期只会留下一份标记。期取桶的键（目标行的 data_time），交易时段的日线是交易日零点，不是开盘时刻。
+func periodCauseID(datasetID string, periodTime int64) string {
+	return fmt.Sprintf("resample:%s:%d", datasetID, periodTime)
+}
+
+// RunBucket 合成一个目标桶并补写：写入 subjects 里源窗口完整的标的，记为补写通知，不碰完成标记；源窗口不完整的标的跳过（不写、不等待）。
+// 历史作业与完成标记已经上报之后的补写走这里；jobID 非空表示来自历史作业，会记入补写通知。
 func (e *Engine) RunBucket(ctx context.Context, task *Task, bucket barclock.Bucket, subjects []string, jobID string) (BucketResult, error) {
 	if e == nil || e.Primary == nil {
 		return BucketResult{}, errors.New("resample engine Primary storage is required")
@@ -150,21 +146,150 @@ func (e *Engine) RunBucket(ctx context.Context, task *Task, bucket barclock.Buck
 	// 每次执行（读源到写完）都有硬超时，写请求带同一个截止时间：补采触发的作业等 2×超时再开始，就不会被还没写完的旧执行覆盖。
 	ctx, cancel := context.WithTimeout(ctx, e.execTimeout())
 	defer cancel()
-
-	expected, err := task.Clock.SourceTimes(bucket, task.Source.Duration)
+	results, skipped, err := e.compute(ctx, task, bucket, subjects)
 	if err != nil {
 		return BucketResult{}, err
 	}
+	result := BucketResult{Skipped: skipped}
+	if err := e.write(ctx, task, results); err != nil {
+		return result, err
+	}
+	// 通知落库失败时整个桶算失败：事件不确认、作业不推进游标，重试时写入是幂等的，下游不会漏掉这次改写。
+	if err := e.recordNotices(ctx, task, bucket, results, jobID); err != nil {
+		e.countError()
+		return result, err
+	}
+	result.Written = len(results)
+	return result, nil
+}
+
+// CompleteBucket 合成一个已收盘的目标桶并上报这一期的完成标记。universe 是这一期的标的全集，failed 是其中源已判定失败的标的；
+// 其余标的按任务的 SourceSeriesTag 读源行，不按 tag 过滤：源任务换过主来源、tag 变了的标的读不到源窗口，按“源窗口不完整”跳过。
+// 先查标记：已经上报过（事件重投，或兜底检查先做了）就只补写标记里没算成功的标的（记补写通知）；否则先写入源窗口完整的标的，
+// 再上报标记，失败名单是源失败的与这次合不出的标的，有失败时为 degraded。上报撞上另一路刚写下的标记时按已上报处理，这次写的行记补写通知。
+func (e *Engine) CompleteBucket(ctx context.Context, task *Task, bucket barclock.Bucket, universe, failed []string) (BucketResult, error) {
+	if e == nil || e.Primary == nil || e.Markers == nil {
+		return BucketResult{}, errors.New("合成引擎缺少主库读写或完成标记存储")
+	}
+	ctx, cancel := context.WithTimeout(ctx, e.execTimeout())
+	defer cancel()
+	universe = uniqueSorted(universe)
+	eligible := subtract(universe, failed)
+	marker, found, err := e.PeriodMarker(ctx, task, bucket)
+	if err != nil {
+		return BucketResult{}, err
+	}
+	if found {
+		return e.RunBucket(ctx, task, bucket, subtract(eligible, succeededSubjects(marker)), "")
+	}
+	results, skipped, err := e.compute(ctx, task, bucket, eligible)
+	if err != nil {
+		return BucketResult{}, err
+	}
+	result := BucketResult{Skipped: skipped}
+	if err := e.write(ctx, task, results); err != nil {
+		return result, err
+	}
+	result.Written = len(results)
+	failedAll := append(append([]string(nil), failed...), skippedIDs(skipped)...)
+	reportErr := e.Markers.ReportPeriodCompleted(ctx, task.Spec.SpaceID, periodMarker(task, bucket, universe, failedAll, e.now()))
+	switch {
+	case reportErr == nil:
+		return result, nil
+	case errors.Is(reportErr, marketstorage.ErrPeriodMarkerConflict):
+		// 另一路已经上报了这一期：按已上报处理，这次写的行落在它之后，记为补写通知，下游据此重算。
+		if err := e.recordNotices(ctx, task, bucket, results, ""); err != nil {
+			e.countError()
+			return result, err
+		}
+		return result, nil
+	default:
+		e.countError()
+		return result, fmt.Errorf("上报合成目标 %s 第 %d 期的完成标记：%w", task.Spec.TargetDatasetID, bucket.Key.Unix(), reportErr)
+	}
+}
+
+// PeriodMarker 查目标桶这一期的完成标记；没有时 found 为 false。
+func (e *Engine) PeriodMarker(ctx context.Context, task *Task, bucket barclock.Bucket) (*storagepb.DatasetPeriodCompletedMarker, bool, error) {
+	if e == nil || e.Markers == nil {
+		return nil, false, errors.New("合成引擎缺少完成标记存储")
+	}
+	period := bucket.Key.Unix()
+	marker, found, err := e.Markers.GetPeriodMarker(ctx, task.Spec.SpaceID, task.Spec.TargetDatasetID, periodCauseID(task.Spec.TargetDatasetID, period), period)
+	if err != nil {
+		return nil, false, fmt.Errorf("查询合成目标 %s 第 %d 期的完成标记：%w", task.Spec.TargetDatasetID, period, err)
+	}
+	return marker, found, nil
+}
+
+// periodMarker 组装目标桶这一期的完成标记：失败名单只留全集里的标的，有失败时为 degraded。
+func periodMarker(task *Task, bucket barclock.Bucket, universe, failed []string, completedAt time.Time) *storagepb.DatasetPeriodCompletedMarker {
+	inUniverse := make(map[string]struct{}, len(universe))
+	for _, subject := range universe {
+		inUniverse[subject] = struct{}{}
+	}
+	failedInUniverse := make([]string, 0, len(failed))
+	for _, subject := range uniqueSorted(failed) {
+		if _, ok := inUniverse[subject]; ok {
+			failedInUniverse = append(failedInUniverse, subject)
+		}
+	}
+	status := "complete"
+	if len(failedInUniverse) > 0 {
+		status = "degraded"
+	}
+	period := bucket.Key.Unix()
+	return &storagepb.DatasetPeriodCompletedMarker{
+		DatasetId: task.Spec.TargetDatasetID, Frequency: task.Spec.TargetFrequency.Storage, PeriodTime: period, Status: status,
+		UniverseSubjectIds: universe, FailedSubjects: failedInUniverse,
+		CauseEventId: periodCauseID(task.Spec.TargetDatasetID, period), CompletedAt: completedAt.UnixMilli(),
+	}
+}
+
+// succeededSubjects 返回标记里算成功的标的：全集减去失败名单。
+func succeededSubjects(marker *storagepb.DatasetPeriodCompletedMarker) []string {
+	return subtract(marker.GetUniverseSubjectIds(), marker.GetFailedSubjects())
+}
+
+func skippedIDs(skipped []SkippedSubject) []string {
+	ids := make([]string, len(skipped))
+	for i, item := range skipped {
+		ids[i] = item.SubjectID
+	}
+	return ids
+}
+
+// subtract 返回 values 里不在 drop 中的值（去重、升序）。
+func subtract(values, drop []string) []string {
+	dropped := make(map[string]struct{}, len(drop))
+	for _, value := range drop {
+		dropped[value] = struct{}{}
+	}
+	out := make([]string, 0, len(values))
+	for _, value := range values {
+		if _, ok := dropped[value]; !ok {
+			out = append(out, value)
+		}
+	}
+	return uniqueSorted(out)
+}
+
+// compute 读源并逐标的聚合：返回可写的目标 K 线与没有产出的标的（源窗口不完整、无法解析、整个桶都已确认行情源没有）。
+func (e *Engine) compute(ctx context.Context, task *Task, bucket barclock.Bucket, subjects []string) ([]Result, []SkippedSubject, error) {
+	if len(subjects) == 0 {
+		return nil, nil, nil
+	}
+	expected, err := task.Clock.SourceTimes(bucket, task.Source.Duration)
+	if err != nil {
+		return nil, nil, err
+	}
 	if len(expected) == 0 {
-		return BucketResult{}, fmt.Errorf("bucket %s has no source bars", bucket.Key.Format(time.RFC3339))
+		return nil, nil, fmt.Errorf("bucket %s has no source bars", bucket.Key.Format(time.RFC3339))
 	}
 	rows, decodeErrs, err := e.readSource(ctx, task, expected, subjects)
 	if err != nil {
-		return BucketResult{}, err
+		return nil, nil, err
 	}
-
-	var result BucketResult
-	var aggregated []Result
 	pending := make([]string, 0)
 	for _, subject := range subjects {
 		if len(rows[subject]) != len(expected) {
@@ -173,47 +298,36 @@ func (e *Engine) RunBucket(ctx context.Context, task *Task, bucket barclock.Buck
 	}
 	absent, err := e.absentTimes(ctx, task, bucket, pending)
 	if err != nil {
-		return BucketResult{}, err
+		return nil, nil, err
 	}
+	var (
+		aggregated []Result
+		skipped    []SkippedSubject
+	)
 	for _, subject := range subjects {
 		want := expected
 		if skip := absent[subject]; len(skip) > 0 {
 			want = withoutTimes(expected, skip)
 			if len(want) == 0 {
-				result.Skipped = append(result.Skipped, SkippedSubject{SubjectID: subject, Reason: "整个桶的源 K 线都已确认行情源没有"})
+				skipped = append(skipped, SkippedSubject{SubjectID: subject, Reason: "整个桶的源 K 线都已确认行情源没有"})
 				continue
 			}
 		}
 		if decodeErr := decodeErrs[subject]; decodeErr != nil {
-			result.Skipped = append(result.Skipped, SkippedSubject{SubjectID: subject, Reason: "源 K 线无法解析：" + decodeErr.Error()})
+			skipped = append(skipped, SkippedSubject{SubjectID: subject, Reason: "源 K 线无法解析：" + decodeErr.Error()})
 			continue
 		}
 		aggregate, aggErr := Aggregate(task.Spec, subject, bucket, want, rows[subject])
 		if aggErr != nil {
-			result.Skipped = append(result.Skipped, SkippedSubject{SubjectID: subject, Reason: aggErr.Error()})
+			skipped = append(skipped, SkippedSubject{SubjectID: subject, Reason: aggErr.Error()})
 			continue
 		}
 		aggregated = append(aggregated, aggregate)
 	}
 	if e.Metrics != nil {
-		e.Metrics.Skipped.Add(float64(len(result.Skipped)))
+		e.Metrics.Skipped.Add(float64(len(skipped)))
 	}
-	if len(aggregated) == 0 {
-		return result, nil
-	}
-	committed, err := e.write(ctx, task, bucket, aggregated, jobID)
-	if err != nil {
-		if e.Metrics != nil {
-			e.Metrics.Errors.Inc()
-		}
-		return result, err
-	}
-	result.Written, result.Committed = len(aggregated), committed
-	if e.Metrics != nil {
-		e.Metrics.Buckets.Inc()
-		e.Metrics.Writes.Add(float64(len(aggregated)))
-	}
-	return result, nil
+	return aggregated, skipped, nil
 }
 
 // withoutTimes 返回 expected 去掉 skip 里时刻之后的列表。
@@ -282,7 +396,7 @@ func (e *Engine) readSource(ctx context.Context, task *Task, expected []time.Tim
 	decodeErrs := map[string]error{}
 	for start := 0; start < len(keys); start += limit {
 		chunk := keys[start:min(start+limit, len(keys))]
-		rows, err := e.Primary.ReadRows(ctx, chunk, fields, nil)
+		rows, err := e.Primary.ReadRows(ctx, chunk, fields)
 		if err != nil {
 			return nil, nil, fmt.Errorf("read source rows: %w", err)
 		}
@@ -309,175 +423,51 @@ func (e *Engine) readSource(ctx context.Context, task *Task, expected []time.Tim
 	return groups, decodeErrs, nil
 }
 
-// write 把一个桶的结果写入目标数据集：落在已登记快照内且周期还没截止的标的用周期提交（Storage 跟踪到齐并发出完成事件），
-// 其余（首次生效点之前的桶、截止之后的补写、快照之外的标的、周期提交失败）用普通写入，并记为补写通知。
-func (e *Engine) write(ctx context.Context, task *Task, bucket barclock.Bucket, results []Result, jobID string) (int, error) {
+// write 把一个桶的结果写入目标数据集。
+func (e *Engine) write(ctx context.Context, task *Task, results []Result) error {
+	if len(results) == 0 {
+		return nil
+	}
 	rows := make([]*storagepb.Row, len(results))
 	for i, result := range results {
 		rows[i] = resultRowWithSpec(result, task.Spec)
 	}
-	committed := 0
-	plain := rows
-	plainResults := results
-	// 历史作业是对已有结果的重算：周期已经完成时 Storage 只回执历史终态、不会写入新值，所以一律用普通写入。
-	if commitRows, commitResults, plainRows, others := e.splitForCommit(ctx, task, bucket, rows, results); jobID == "" && len(commitRows) > 0 {
-		if err := e.commit(ctx, task, bucket, commitRows, commitResults); err == nil {
-			committed = len(commitRows)
-			plain, plainResults = plainRows, others
-		} else {
-			log.WarnContextf(ctx, "[Collector] resample period commit failed, falling back to plain write task=%s bucket=%s: %v", task.Spec.TaskID, bucket.Key.Format(time.RFC3339), err)
-		}
+	if err := e.Primary.UpsertFields(ctx, rows); err != nil {
+		e.countError()
+		return fmt.Errorf("write resample rows: %w", err)
 	}
-	if len(plain) == 0 {
-		return committed, nil
+	if e.Metrics != nil {
+		e.Metrics.Buckets.Inc()
+		e.Metrics.Writes.Add(float64(len(results)))
 	}
-	if err := e.Primary.UpsertFields(ctx, plain); err != nil {
-		return committed, fmt.Errorf("write resample rows: %w", err)
-	}
-	// 通知落库失败时整个桶算失败：事件不确认、作业不推进游标，重试时写入是幂等的，下游不会漏掉这次改写。
-	if err := e.recordNotices(ctx, task, bucket, plainResults, jobID); err != nil {
-		return committed, err
-	}
-	return committed, nil
+	return nil
 }
 
-// splitForCommit 按快照把结果分成周期提交部分与普通写入部分；不能周期提交时 commitRows 为空。
-func (e *Engine) splitForCommit(ctx context.Context, task *Task, bucket barclock.Bucket, rows []*storagepb.Row, results []Result) (commit []*storagepb.Row, commitResults []Result, plain []*storagepb.Row, plainResults []Result) {
-	if e.Period == nil || e.State == nil {
-		return nil, nil, rows, results
+func (e *Engine) countError() {
+	if e.Metrics != nil {
+		e.Metrics.Errors.Inc()
 	}
-	snapshot, ok, err := e.State.SnapshotFor(ctx, task.Spec.SpaceID, task.Spec.TaskID, bucket.Key.Unix())
-	if err != nil || !ok {
-		return nil, nil, rows, results
-	}
-	deadline := bucket.End.Add(time.Duration(TargetLatenessSeconds) * time.Second)
-	if !e.now().Add(commitSafetyMargin).Before(deadline) {
-		return nil, nil, rows, results
-	}
-	in := map[string]bool{}
-	for _, series := range snapshotSeries(task, snapshot.Subjects) {
-		in[series.Key()] = true
-	}
-	for i, result := range results {
-		if in[seriesset.CanonicalKey(result.SubjectID, result.SeriesTag)] {
-			commit, commitResults = append(commit, rows[i]), append(commitResults, results[i])
-		} else {
-			plain, plainResults = append(plain, rows[i]), append(plainResults, results[i])
-		}
-	}
-	return commit, commitResults, plain, plainResults
 }
 
-// commit 用周期提交写入落在快照内的标的。
-func (e *Engine) commit(ctx context.Context, task *Task, bucket barclock.Bucket, rows []*storagepb.Row, results []Result) error {
-	snapshot, ok, err := e.State.SnapshotFor(ctx, task.Spec.SpaceID, task.Spec.TaskID, bucket.Key.Unix())
-	if err != nil || !ok {
-		return fmt.Errorf("resample snapshot is unavailable: %v", err)
-	}
-	set, err := seriesset.Canonicalize(snapshotSeries(task, snapshot.Subjects))
-	if err != nil {
-		return err
-	}
-	if set.Hash != snapshot.SeriesHash {
-		return fmt.Errorf("resample snapshot hash changed: want %s got %s", snapshot.SeriesHash, set.Hash)
-	}
-	index := make(map[string]uint32, len(set.Series))
-	for i, series := range set.Series {
-		index[series.Key()] = uint32(i)
-	}
-	items := make([]*storagepb.TimeSeriesBatchRow, 0, len(rows))
-	for i, result := range results {
-		position, found := index[seriesset.CanonicalKey(result.SubjectID, result.SeriesTag)]
-		if !found {
-			return fmt.Errorf("subject %s (series_tag %q) is not in the resample snapshot", result.SubjectID, result.SeriesTag)
-		}
-		items = append(items, &storagepb.TimeSeriesBatchRow{SeriesIndex: position, Row: rows[i]})
-	}
-	expectation := &storagepb.DatasetPeriodExpectation{
-		SpaceId: task.Spec.SpaceID, DatasetId: task.Spec.TargetDatasetID, Frequency: task.Spec.TargetFrequency.Storage,
-		PeriodTime: bucket.Key.Unix(), SeriesHash: set.Hash, ExpectedCount: uint32(len(set.Series)),
-		// 桶的真实收盘时刻：Storage 按它加迟到容忍算截止，与 splitForCommit 的判断一致（交易时段的日线、半日市都不是整周期长度）。
-		PeriodEndAt: bucket.End.Unix(),
-	}
-	return e.Period.CommitTimeSeriesBatch(ctx, expectation, items)
-}
-
-// snapshotSeries 返回一组标的在目标数据集里的序列：series_tag 都是任务的源序列。
-func snapshotSeries(task *Task, subjects []string) []seriesset.Series {
-	out := make([]seriesset.Series, 0, len(subjects))
-	for _, subject := range subjects {
-		out = append(out, seriesset.Series{SubjectID: subject, SeriesTag: task.Spec.SourceSeriesTag})
-	}
-	return out
-}
-
-// recordNotices 把普通写入记为补写通知，通知下游（因子等）这些标的在 [bucket.Start, bucket.End) 被写入过。
+// recordNotices 把补写记为补写通知，通知下游（因子等）这些标的在这个桶上被改写过。
+// 范围从桶的键算起（与完成标记的期、直采补写的 [Key, Key+周期) 同一口径）：交易时段市场的日线桶键是交易日零点，
+// 真实开收盘时刻（bucket.Start/End）不在因子时间轴的格点上，用它会被下游判为非法范围丢掉。
 func (e *Engine) recordNotices(ctx context.Context, task *Task, bucket barclock.Bucket, results []Result, jobID string) error {
 	if e.State == nil || len(results) == 0 {
 		return nil
 	}
+	end := maxTime(bucket.End, bucket.Key.Add(task.Spec.TargetFrequency.Duration))
 	notices := make([]store.BackfillNotice, len(results))
 	for i, result := range results {
 		notices[i] = store.BackfillNotice{
 			SpaceID: task.Spec.SpaceID, DatasetID: task.Spec.TargetDatasetID, Frequency: task.Spec.TargetFrequency.Storage,
-			SubjectID: result.SubjectID, Start: bucket.Start, End: bucket.End, Origin: store.NoticeOriginResample, JobID: jobID,
+			SubjectID: result.SubjectID, Start: bucket.Key, End: end, Origin: store.NoticeOriginResample, JobID: jobID,
 		}
 	}
 	if err := e.State.AddNotices(ctx, notices); err != nil {
 		return fmt.Errorf("record resample notices: %w", err)
 	}
 	return nil
-}
-
-// EnsureSnapshot 保证目标数据集登记了与当前序列集合一致的快照：集合变化时登记一份新的，从下一个目标桶起生效。
-// subjects 是源数据集当前的标的。生效点之前的桶用普通写入。登记失败不影响合成本身（只是不由 Storage 跟踪周期）。
-func (e *Engine) EnsureSnapshot(ctx context.Context, task *Task, subjects []string) error {
-	subjects = uniqueSorted(subjects)
-	if e.Snapshots == nil || e.State == nil || len(subjects) == 0 {
-		return nil
-	}
-	latest, ok, err := e.State.LatestSnapshot(ctx, task.Spec.SpaceID, task.Spec.TaskID)
-	if err != nil {
-		return err
-	}
-	if ok && sameStrings(uniqueSorted(latest.Subjects), subjects) {
-		return nil
-	}
-	set, err := seriesset.Canonicalize(snapshotSeries(task, subjects))
-	if err != nil {
-		return err
-	}
-	now := e.now()
-	from := now.Add(snapshotLead)
-	buckets, err := task.Clock.Between(from, from.Add(maxSnapshotLead), 64)
-	if err != nil {
-		return err
-	}
-	var effective barclock.Bucket
-	found := false
-	for _, bucket := range buckets {
-		if bucket.Key.After(from) {
-			effective, found = bucket, true
-			break
-		}
-	}
-	if !found || effective.Key.Sub(now) > maxSnapshotLead {
-		return nil // 近期没有合适的生效点（例如长假），下次再登记
-	}
-	if ok && effective.Key.Unix() <= latest.EffectiveFrom {
-		return nil // 上一份快照还没生效，等它生效后再登记新的
-	}
-	registration, err := e.Snapshots.RegisterSeriesSnapshot(ctx, task.Spec.SpaceID, task.Spec.TargetDatasetID, task.Spec.TargetFrequency.Storage, set.Series, effective.Key.Unix())
-	if err != nil {
-		if errors.Is(err, marketstorage.ErrStaleEffectiveFrom) {
-			return nil // 生效点已不在未来，下一轮重新选择
-		}
-		return fmt.Errorf("register resample snapshot: %w", err)
-	}
-	snapshot := store.ResampleSnapshot{
-		SpaceID: task.Spec.SpaceID, TaskID: task.Spec.TaskID, EffectiveFrom: effective.Key.Unix(), SeriesHash: registration.Hash, Subjects: subjects,
-	}
-	return e.State.AddSnapshot(ctx, snapshot)
 }
 
 func uniqueSorted(values []string) []string {
@@ -496,16 +486,4 @@ func uniqueSorted(values []string) []string {
 	}
 	sort.Strings(out)
 	return out
-}
-
-func sameStrings(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
 }

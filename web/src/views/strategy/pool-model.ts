@@ -1,4 +1,4 @@
-import type { StrategyResult } from "@/api/strategy-types";
+import type { StrategyResult } from "@/api/strategy/types";
 import { toInstantMs } from "@/utils/time-zone";
 
 // 策略池详情的纯函数：从每期结果的 summary_json 里取出 pool 段，整理成按时间正序的期列表，再构造净值、比例、择时序列。

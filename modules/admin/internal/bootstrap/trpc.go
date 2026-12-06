@@ -12,6 +12,7 @@ import (
 	secretrpc "github.com/mooyang-code/moox/modules/admin/internal/service/secret/rpc"
 	sshrpc "github.com/mooyang-code/moox/modules/admin/internal/service/ssh/rpc"
 	adminpb "github.com/mooyang-code/moox/modules/admin/proto/admingen"
+	"github.com/mooyang-code/moox/packages/report/logsink"
 
 	"trpc.group/trpc-go/trpc-go/log"
 	"trpc.group/trpc-go/trpc-go/server"
@@ -20,7 +21,7 @@ import (
 // RegisterTRPCServices 注册所有 TRPC 服务与控制台本地分派器：
 // - 纯控制台服务（Auth、Ssh）仅注册到进程内 LocalDispatcher，不开多余回环 TCP 端口；
 // - 纯机器服务（GatewayControl）仅注册到回环 tRPC 端口，不暴露给控制台；
-// - 同时面向控制台与机器的服务（SecretMgr、SysDeploy、ActivityLog）双边注册，复用同一实例。
+// - 同时面向控制台与机器的服务（SecretMgr、SysDeploy）双边注册，复用同一实例。
 func RegisterTRPCServices(s *server.Server, cfg *Config, services *Services) error {
 	local, err := console.NewLocalDispatcher()
 	if err != nil {
@@ -53,7 +54,8 @@ func RegisterTRPCServices(s *server.Server, cfg *Config, services *Services) err
 	if err != nil {
 		return err
 	}
-	authImp, err := auth.NewService(cfg.Auth, services.DBManager, sessions, services.ActivityLog.RecordLogin)
+	// 登录成功写关键事件 admin_login（日志中心保存 7 天，按事件名检索）。
+	authImp, err := auth.NewService(cfg.Auth, services.DBManager, sessions, logsink.Event)
 	if err != nil {
 		return err
 	}
@@ -73,7 +75,7 @@ func RegisterTRPCServices(s *server.Server, cfg *Config, services *Services) err
 		return err
 	}
 
-	// 3. 纯控制台服务：SSH 管理服务（RPC 走进程内 LocalDispatcher，流式端点走 rawhandler 并在 SSH 处理器内校验会话归属）。
+	// 3. 纯控制台服务：SSH 管理服务（RPC 走进程内 LocalDispatcher，流式端点走 rawhandler 并在 SSH 处理器内核对会话存在）。
 	sshSvc := sshrpc.NewService(services.SSHService)
 	if err := registerLocalOnly(&adminpb.SshServer_ServiceDesc, sshSvc); err != nil {
 		return err
@@ -82,15 +84,12 @@ func RegisterTRPCServices(s *server.Server, cfg *Config, services *Services) err
 	console.RegisterRawHandler("ssh", "SftpDownload", console.RawHandler(sshrpc.SftpDownloadHandler(services.SSHService)))
 	console.RegisterRawHandler("ssh", "SftpUpload", console.RawHandler(sshrpc.SftpUploadHandler(services.SSHService)))
 
-	// 4. 控制台 + 机器回环服务：SecretMgr、SysDeploy、ActivityLog。
+	// 4. 控制台 + 机器回环服务：SecretMgr、SysDeploy。
 	secretSvc := secretrpc.NewService(services.SecretDAO)
 	if err := registerRPCAndLocal(&adminpb.SecretMgrServer_ServiceDesc, secretSvc); err != nil {
 		return err
 	}
 	if err := registerRPCAndLocal(&adminpb.SysDeployServer_ServiceDesc, services.SysDeploy); err != nil {
-		return err
-	}
-	if err := registerRPCAndLocal(&adminpb.ActivityLogServer_ServiceDesc, services.ActivityLog); err != nil {
 		return err
 	}
 

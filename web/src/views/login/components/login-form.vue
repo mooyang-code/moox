@@ -30,11 +30,11 @@
 </template>
 
 <script setup lang="ts">
-import { validatePasswordInput } from "./login-validation";
+import { validatePasswordInput, validateUsernameInput } from "./login-validation";
 import { useRoute, useRouter } from "vue-router";
 import { safeRedirect } from "@/utils/safe-redirect";
 import { useUserInfoStore } from "@/store/modules/user-info";
-import { loginAPI } from "@/api/modules/user/index";
+import { loginAPI } from "@/api/auth";
 import { Message } from "@arco-design/web-vue";
 import { errorMessage } from "@/api/http";
 import RootCaDialog from "@/components/root-ca/root-ca-dialog.vue";
@@ -52,26 +52,6 @@ const form = ref({
   password: ""
 });
 
-// 验证字符串格式的函数（类似后端的validateStringFormat）
-const validateStringFormat = (value: string, fieldName: string): Promise<boolean> => {
-  return new Promise((resolve, reject) => {
-    // 检查长度
-    if (value.length < 1 || value.length > 20) {
-      reject(`${fieldName}长度必须在1-20个字符之间`);
-      return;
-    }
-
-    // 检查字符类型（仅支持大小写字母和数字）
-    const regex = /^[a-zA-Z0-9]+$/;
-    if (!regex.test(value)) {
-      reject(`${fieldName}只能包含大小写字母和数字`);
-      return;
-    }
-
-    resolve(true);
-  });
-};
-
 const rules = ref({
   username: [
     {
@@ -85,16 +65,9 @@ const rules = ref({
           return;
         }
 
-        // 检查长度
-        if (value.length < 1 || value.length > 20) {
-          callback("账号长度必须在1-20个字符之间");
-          return;
-        }
-
-        // 检查字符类型（仅支持大小写字母和数字）
-        const regex = /^[a-zA-Z0-9]+$/;
-        if (!regex.test(value)) {
-          callback("账号只能包含大小写字母和数字");
+        const usernameError = validateUsernameInput(value);
+        if (usernameError) {
+          callback(usernameError);
           return;
         }
 
@@ -160,23 +133,10 @@ const onLogin = async () => {
       return;
     }
 
-    // 检查必填字段
-    if (!form.value.username.trim()) {
-      Message.error("请输入账号");
-      return;
-    }
-    if (!form.value.password.trim()) {
-      Message.error("请输入密码");
-      return;
-    }
-
-    // 执行字符串格式验证
-    try {
-      await validateStringFormat(form.value.username, "账号");
-      const passwordError = validatePasswordInput(form.value.password);
-      if (passwordError) throw passwordError;
-    } catch (error: any) {
-      Message.error(error);
+    // 账号与密码用与表单规则同一套校验：账号的规则和首次录入页写进 moox.toml 的一致
+    const formatError = validateUsernameInput(form.value.username) ?? validatePasswordInput(form.value.password);
+    if (formatError) {
+      Message.error(formatError);
       return;
     }
 

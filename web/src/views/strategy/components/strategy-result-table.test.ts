@@ -2,7 +2,7 @@ import { mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { defineComponent, h, inject, provide } from "vue";
 import { beforeEach, describe, expect, it } from "vitest";
-import type { StrategyResult } from "@/api/strategy-types";
+import type { StrategyResult } from "@/api/strategy/types";
 import ResultTable from "./strategy-result-table.vue";
 
 const stubs = {

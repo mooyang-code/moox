@@ -43,7 +43,7 @@ const collectPath = "trpc.moox.collector.CollectMgr"
 
 // This gate runs production gateway executables against the real Admin service,
 // SQLite topology/public-key store and deployment PKI. 调用方用所在主机的测试密钥签名：control 上是 collector，
-// storage 上是 monitor。 Separate Linux
+// storage 上是 archive-worker。 Separate Linux
 // loopback IPs preserve the canonical remote port without endpoint overrides.
 // 快照只带主机、部署与公钥，路由、调用名单由网关进程按内嵌目录自己算。客户端的目标服务在本机时直连服务端口
 // （不签名、不经本机网关，但仍按服务目录校验调用名单），跨主机才经对端网关的 11003 验签；本机网关的回环端口仍然验签转发，这里用原始请求覆盖它。
@@ -71,7 +71,7 @@ func TestHostGatewayRealAdminE2E(t *testing.T) {
 	// 控制机登记成外部入口：它的网关多开 11004，接外部身份的请求。外部身份能调的方法都在存储机上，
 	// 入口放在控制机，外部请求都要由控制机网关带来源头转到存储机，跨主机转发因此有真实进程覆盖。
 	controlSpec := &pb.SyncTopologyHost{HostId: "control", Enabled: true, Address: "127.0.0.1", ExternalEntry: true, ComponentIds: []string{"admin", "collector"}}
-	storageSpec := &pb.SyncTopologyHost{HostId: "storage", Enabled: true, Address: "127.0.0.2", ComponentIds: []string{"storage-primary", "storage-view", "monitor"}}
+	storageSpec := &pb.SyncTopologyHost{HostId: "storage", Enabled: true, Address: "127.0.0.2", ComponentIds: []string{"storage-primary", "storage-view", "archive-worker"}}
 	f.specs = []*pb.SyncTopologyHost{controlSpec, storageSpec}
 	require.NoError(t, f.declare())
 	for _, identity := range []string{"scf-collector"} {
@@ -121,7 +121,7 @@ func TestHostGatewayRealAdminE2E(t *testing.T) {
 	})
 
 	collector, console := authtest.Component("collector", "control"), authtest.Component("console", "control")
-	local := map[string]gatewayauth.Credentials{"control": collector, "storage": authtest.Component("monitor", "storage")}
+	local := map[string]gatewayauth.Credentials{"control": collector, "storage": authtest.Component("archive-worker", "storage")}
 	clients := map[string]*gatewayclient.Client{}
 	for _, host := range []string{"control", "storage"} {
 		cfg := configs[host]
@@ -130,11 +130,11 @@ func TestHostGatewayRealAdminE2E(t *testing.T) {
 		t.Cleanup(func() { closeE2EClient(t, c) })
 		clients[host] = c
 		// PrimaryStore 在 storage 上：control 的客户端跨主机经 storage 网关的 11003 验签转发；
-		// storage 的客户端直连本机服务端口，不经网关，但仍按服务目录校验调用名单（collector 与 monitor 均在 ReadRows 名单内）。
+		// storage 的客户端直连本机服务端口，不经网关，但仍按服务目录校验调用名单（collector 与 archive-worker 均在 ReadTimeSeriesRows 名单内）。
 		require.Equal(t, []string{"storage"}, c.Directory().Services[primaryPath])
 		reached := backendCalls.Load()
 		var result wrapperspb.StringValue
-		require.NoError(t, c.Invoke(ctx, primaryPath, "ReadRows", wrapperspb.String("object through "+host), &result))
+		require.NoError(t, c.Invoke(ctx, primaryPath, "ReadTimeSeriesRows", wrapperspb.String("object through "+host), &result))
 		require.Equal(t, "object through "+host, result.Value)
 		require.Equal(t, reached+1, backendCalls.Load())
 		for _, payload := range []struct {
@@ -144,7 +144,7 @@ func TestHostGatewayRealAdminE2E(t *testing.T) {
 			{codec.SerializationTypePB, []byte{0x0a, 1, 'a', 0x0a, 1, 'b'}},
 			{codec.SerializationTypeJSON, []byte(" { \"value\" : \"raw JSON\" }\n")},
 		} {
-			result, err := c.Forward(ctx, primaryPath, "ReadRows", payload.serialization, payload.raw)
+			result, err := c.Forward(ctx, primaryPath, "ReadTimeSeriesRows", payload.serialization, payload.raw)
 			require.NoError(t, err)
 			require.Equal(t, payload.raw, result)
 		}
@@ -174,8 +174,8 @@ func TestHostGatewayRealAdminE2E(t *testing.T) {
 	require.NoError(t, direct.Close())
 	_, err = e2eRawCall(configs["storage"].Server.LocalAddr, nil, primaryPath, "ReadTimeSeriesRows", codec.SerializationTypePB, body, signedE2E(t, agent, "storage", primaryPath, "ReadTimeSeriesRows", body))
 	require.EqualValues(t, gatewayauth.RetRejected, errs.Code(err), "本机网关仍按调用名单拒绝")
-	// 本机网关的回环端口仍然验签转发：monitor 用 storage 的主机密钥签名，调它真实使用的 ReadRows。
-	echoed, err := e2eRawCall(configs["storage"].Server.LocalAddr, nil, primaryPath, "ReadRows", codec.SerializationTypePB, body, signedE2E(t, local["storage"], "storage", primaryPath, "ReadRows", body))
+	// 本机网关的回环端口仍然验签转发：archive-worker 用 storage 的主机密钥签名，调它真实使用的 ReadTimeSeriesRows。
+	echoed, err := e2eRawCall(configs["storage"].Server.LocalAddr, nil, primaryPath, "ReadTimeSeriesRows", codec.SerializationTypePB, body, signedE2E(t, local["storage"], "storage", primaryPath, "ReadTimeSeriesRows", body))
 	require.NoError(t, err)
 	require.Equal(t, body, echoed)
 	require.Equal(t, reached+1, backendCalls.Load())
@@ -198,7 +198,9 @@ func TestHostGatewayRealAdminE2E(t *testing.T) {
 	require.NoError(t, wrongCA.Close())
 	_, err = e2eRawCall(configs["storage"].Server.RemoteAddr, e2eTrust(t, filepath.Join(root, "wrong-public", "moox-ca.crt"), "storage"), primaryPath, "ReadTimeSeriesRows", codec.SerializationTypePB, body, headers)
 	require.Error(t, err, "a different CA must not reuse the successful TLS connection")
-	_, err = e2eRawCall(configs["control"].Server.LocalAddr, nil, "trpc.moox.admin.ActivityLog", "AppendActivityLogs", codec.SerializationTypePB, nil, signedE2E(t, console, "control", "trpc.moox.admin.ActivityLog", "AppendActivityLogs", nil))
+	// 只给业务组件的方法（交易所密钥明文）即使签名正确，控制台身份也在网关这一层就被拒。
+	const secretPath = "trpc.moox.ops.SecretMgr"
+	_, err = e2eRawCall(configs["control"].Server.LocalAddr, nil, secretPath, "GetExchangeCredential", codec.SerializationTypePB, nil, signedE2E(t, console, "control", secretPath, "GetExchangeCredential", nil))
 	require.EqualValues(t, gatewayauth.RetRejected, errs.Code(err), "console must be denied at the gateway itself")
 	// 别的主机的密钥不能冒充：用存储机的密钥自称控制机上的 collector，或自称部署在存储机上的 collector，都被拒。
 	for _, forged := range []gatewayauth.Credentials{
@@ -303,16 +305,16 @@ func TestHostGatewayRealAdminE2E(t *testing.T) {
 		return err != nil && (strings.Contains(err.Error(), "no enabled deployment") || strings.Contains(err.Error(), "not deployed"))
 	})
 	f.specs[0] = &pb.SyncTopologyHost{HostId: "control", Enabled: true, Address: "127.0.0.1", ExternalEntry: true, ComponentIds: append(slices.Clone(controlSpec.GetComponentIds()), "storage-primary")}
-	f.specs[1] = &pb.SyncTopologyHost{HostId: "storage", Enabled: true, Address: "127.0.0.2", ComponentIds: []string{"storage-view", "monitor"}}
+	f.specs[1] = &pb.SyncTopologyHost{HostId: "storage", Enabled: true, Address: "127.0.0.2", ComponentIds: []string{"storage-view", "archive-worker"}}
 	require.NoError(t, f.declare())
 	// PrimaryStore 换到 control：control 的客户端改成直连本机服务端口，storage 的客户端改成跨主机经 control 网关的 11003。
-	// storage 的客户端是 monitor 身份，跨主机要过调用名单，所以这里和之后经网关的调用都用 monitor 真实使用的 ReadRows（collector 也在名单上）。
+	// storage 的客户端是 archive-worker 身份，跨主机要过调用名单，所以这里和之后经网关的调用都用它真实使用的 ReadTimeSeriesRows（collector 也在名单上）。
 	waitForE2E(t, 15*time.Second, "existing clients automatically switch deployment target", func() bool {
 		for _, c := range clients {
 			if !slices.Equal(c.Directory().Services[primaryPath], []string{"control"}) {
 				return false
 			}
-			result, err := c.Forward(ctx, primaryPath, "ReadRows", codec.SerializationTypePB, body)
+			result, err := c.Forward(ctx, primaryPath, "ReadTimeSeriesRows", codec.SerializationTypePB, body)
 			if err != nil || !slices.Equal(result, body) {
 				return false
 			}
@@ -345,14 +347,14 @@ func TestHostGatewayRealAdminE2E(t *testing.T) {
 	opened.closeAccepted()
 	require.Equal(t, http.StatusOK, e2eHealth(t, configs["control"].Server.HealthAddr))
 	before := backendCalls.Load()
-	result, err := clients["storage"].Forward(ctx, primaryPath, "ReadRows", codec.SerializationTypePB, body)
+	result, err := clients["storage"].Forward(ctx, primaryPath, "ReadTimeSeriesRows", codec.SerializationTypePB, body)
 	require.NoError(t, err)
 	require.Equal(t, body, result)
 	require.Greater(t, backendCalls.Load(), before)
 	waitForE2E(t, 94*time.Second, "90-second stale control readiness", func() bool {
 		return e2eHealth(t, configs["control"].Server.HealthAddr) == http.StatusServiceUnavailable
 	})
-	result, err = clients["storage"].Forward(ctx, primaryPath, "ReadRows", codec.SerializationTypePB, body)
+	result, err = clients["storage"].Forward(ctx, primaryPath, "ReadTimeSeriesRows", codec.SerializationTypePB, body)
 	require.NoError(t, err)
 	require.Equal(t, body, result)
 	controlProcess.stop(t)
@@ -371,11 +373,11 @@ func TestHostGatewayRealAdminE2E(t *testing.T) {
 	// 不在名单里的调用方照样被拒。
 	before = backendCalls.Load()
 	waitForE2E(t, 10*time.Second, "existing client reconnects to the restarted control gateway", func() bool {
-		result, err := clients["storage"].Forward(ctx, primaryPath, "ReadRows", codec.SerializationTypePB, body)
+		result, err := clients["storage"].Forward(ctx, primaryPath, "ReadTimeSeriesRows", codec.SerializationTypePB, body)
 		return err == nil && slices.Equal(result, body)
 	})
 	controlTLS := e2eTrust(t, configs["control"].TLS.CAFile, "control")
-	result, err = e2eRawCall(configs["control"].Server.RemoteAddr, controlTLS, primaryPath, "ReadRows", codec.SerializationTypePB, body, signedE2E(t, local["storage"], "control", primaryPath, "ReadRows", body))
+	result, err = e2eRawCall(configs["control"].Server.RemoteAddr, controlTLS, primaryPath, "ReadTimeSeriesRows", codec.SerializationTypePB, body, signedE2E(t, local["storage"], "control", primaryPath, "ReadTimeSeriesRows", body))
 	require.NoError(t, err)
 	require.Equal(t, body, result)
 	require.GreaterOrEqual(t, backendCalls.Load(), before+2)
@@ -425,7 +427,7 @@ func startGatewayExecutable(t *testing.T, binary, framework string, cfg hostgate
 	output, err := os.OpenFile(filepath.Join(dir, "process.log"), os.O_CREATE|os.O_WRONLY, 0o600)
 	require.NoError(t, err)
 	cmd := exec.Command(binary, "--config", path, "--conf", framework)
-	cmd.Env = append(os.Environ(), "MOOX_INSTANCE_ID="+cfg.Host.ID, "MOOX_NODE_ID="+cfg.Host.ID, "MOOX_BOOT_ID=synthetic-boot", "MOOX_METRICS_EVENTBUS_URL=nats://127.0.0.1:1", "MOOX_GATEWAY_ROUTE_SYNC_STALE_AFTER_SECONDS=90")
+	cmd.Env = append(os.Environ(), "MOOX_INSTANCE_ID="+cfg.Host.ID, "MOOX_NODE_ID="+cfg.Host.ID, "MOOX_BOOT_ID=synthetic-boot", "MOOX_GATEWAY_ROUTE_SYNC_STALE_AFTER_SECONDS=90")
 	cmd.Stdout, cmd.Stderr = output, output
 	require.NoError(t, cmd.Start())
 	p := &gatewayExecutable{cmd: cmd, done: make(chan error, 1), log: output.Name(), host: cfg.Host.ID}

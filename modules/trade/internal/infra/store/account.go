@@ -31,7 +31,8 @@ type AssetBalance struct {
 }
 
 type TradingAccountSnapshot struct {
-	Balances          []AssetBalance
+	Balances []AssetBalance
+	// Equity 是账户权益，空表示尚未同步权益。
 	Equity            string
 	AvailableFunds    string
 	UsedMargin        string
@@ -127,13 +128,17 @@ func SnapshotFromExchange(snapshot exchange.AccountSnapshot) TradingAccountSnaps
 		})
 	}
 	record := TradingAccountSnapshot{
-		Balances: balances, Equity: snapshot.Equity.String(),
+		Balances:          balances,
 		AvailableFunds:    snapshot.AvailableFunds.String(),
 		UsedMargin:        snapshot.UsedMargin.String(),
 		MaintenanceMargin: snapshot.MaintenanceMargin.String(),
 		UnrealizedPnL:     snapshot.UnrealizedPnL.String(),
 		ExchangeEquity:    snapshot.ExchangeEquity.String(),
 		ExchangeUpdatedAt: shared.UnixMilli(snapshot.ExchangeUpdatedAt),
+	}
+	// 适配器没给权益（模拟盘、币安现货、同时开现货与合约的币安普通账户）时留空，表示尚未同步权益，不落成 "0"。
+	if !snapshot.Equity.IsZero() {
+		record.Equity = snapshot.Equity.String()
 	}
 	if !snapshot.UniMMR.IsZero() {
 		record.UniMMR = snapshot.UniMMR.String()
@@ -242,6 +247,30 @@ func (r TradingAccountRecord) FundMaintenanceApplies() bool {
 	return r.Exchange == string(exchange.ExchangeBinance) &&
 		r.ExecutionMode == string(exchange.ExecutionModeLive) &&
 		r.Environment == string(exchange.AccountEnvironmentProduction)
+}
+
+// MarginMonitorScope 报告保证金率监控会不会看这个账户：生产环境、已启用、开通了永续的实盘账户。
+// 测试网和模拟盘不监控。
+func (r TradingAccountRecord) MarginMonitorScope() bool {
+	return r.ExecutionMode == string(exchange.ExecutionModeLive) &&
+		r.Environment == string(exchange.AccountEnvironmentProduction) &&
+		r.Status == string(exchange.AccountStatusEnabled) &&
+		r.SupportsMarket(string(exchange.MarketTypeSwap))
+}
+
+// MarginMonitored 报告保证金率监控对这个账户是否生效（不管是否就绪：没就绪的账户这一轮不判断，
+// 但快照太久没更新的告警照发）：在监控范围内，且账户类型已检测出是币安普通账户、币安统一账户或 OKX 统一账户。
+func (r TradingAccountRecord) MarginMonitored() bool {
+	if !r.MarginMonitorScope() {
+		return false
+	}
+	switch exchange.AccountMode(r.AccountMode) {
+	case exchange.AccountModeBinanceStandard, exchange.AccountModeBinancePortfolioMargin:
+		return r.Exchange == string(exchange.ExchangeBinance)
+	case exchange.AccountModeOKXUnified:
+		return r.Exchange == string(exchange.ExchangeOKX)
+	}
+	return false
 }
 
 // HasBalanceMarket 报告账户是否开通了持仓来自余额的市场（现货、股票）。

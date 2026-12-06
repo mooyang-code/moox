@@ -57,7 +57,6 @@ components:
     config_files:
       - from: modules/admin/config/app.yaml
       - from: modules/admin/config/trpc_go.yaml
-    after: [eventbus]
     # 9527 是浏览器入口（HTTPS、静态页面与根证书下载），由 Admin 自己监听。
     ports:
       - 9527
@@ -138,9 +137,9 @@ components:
         console_name: sysdeploy
         space_policy: global
         methods:
+          # 只给管理台部署页与 moox-cli：组件目录编译在每个二进制里，组件自己读内嵌的那份。
           - name: GetCatalog
             read_only: true
-            callers: [monitor]
           - name: ListHosts
             read_only: true
             callers: [monitor]
@@ -152,16 +151,6 @@ components:
           # 按 moox.toml 整份覆盖主机与部署的登记（setup deploy、setup install 部署每台主机前调用）。
           - name: SyncTopology
             operators: [moox-cli]
-      - path: trpc.moox.admin.ActivityLog
-        port: 11113
-        console_name: activity
-        methods:
-          - name: AppendActivityLogs
-            callers: [collector]
-            operators: []
-          - name: ListActivityLogs
-            space_policy: space_optional
-            read_only: true
       - path: trpc.moox.admin.GatewayControl
         port: 11112
         methods:
@@ -214,8 +203,7 @@ components:
     config_files:
       - from: modules/monitor/config/app.yaml
       - from: modules/monitor/config/trpc_go.yaml
-    after: [host-gateway, eventbus]
-    credentials: ["eventbus:monitor-observability"]
+    after: [host-gateway]
     health:
       port: 11409
     services:
@@ -223,6 +211,8 @@ components:
         port: 11410
         console_name: monitor
         space_policy: global
+        # 指标上报（ReportMetrics）的快照上限是 16 MiB（packages/report 的 MaxUncompressedBytes），另留 1 MiB 给上报里的其他字段。
+        max_body_bytes: 17825792
         methods:
           - name: GetHealthOverview
             read_only: true
@@ -254,6 +244,27 @@ components:
             # 带着主机快照写入 Monitor 并拉回告警渠道；按上报 ID 去重，重发安全。
             idempotent: true
             callers: [host-agent]
+            operators: []
+          # 全部常驻组件经 packages/report 每 30 秒上报一次指标（Monitor 自己也是调用方；因子引擎、归档 worker 由管理端代报，
+          # 云函数不上报）。各项按键写入，重发安全；时限与上报方每一轮的 10 秒对齐，留给带宽小的主机。
+          - name: ReportMetrics
+            idempotent: true
+            timeout_ms: 10000
+            callers:
+              - host-gateway
+              - admin
+              - eventbus
+              - monitor
+              - logcenter
+              - collector
+              - collector-stream
+              - factor-mgr
+              - archive-mgr
+              - strategy
+              - storage-primary
+              - storage-view
+              - egress-proxy
+              - trade
             operators: []
           - name: MuteAlerts
             operators: [moox-cli]
@@ -306,13 +317,15 @@ components:
           - name: PreviewKlineResampleSource
             read_only: true
           # SyncSubjects 在服务端最多等 170 秒（交易所标的清单约 17MB），路由预算要大于它。
+          # 空间取请求头（X-Space-Id）与请求体 space_id 的合并，都不带时同步全部空间。
           - name: SyncSubjects
+            space_policy: space_optional
             operators: [moox-cli]
             timeout_ms: 180000
-          # 标签同步的运行状态：Monitor 的标签检查读；可选的（来源，市场类型）组合给管理台新建自动标签用。
+          # 标签同步的运行状态：管理台的标签页与 moox-cli 读（内置标签的巡检在 Collector 自己进程里，不经这个接口），空间同样合并请求头与请求体；
+          # 可选的（来源，市场类型）组合给管理台新建自动标签用。
           - name: ListTagSyncStatus
             read_only: true
-            callers: [monitor]
           - name: ListSubjectListers
             space_policy: global
             read_only: true
@@ -331,7 +344,9 @@ components:
           - name: GetCollectorStatus
             read_only: true
           # 历史补齐：factor-mgr 与 strategy 据此判断数据集是否在补齐中（补齐期间不计算、不求值）。
+          # 服务端只认请求体的 space_id（留空列全部空间），不读空间头，所以标 global，管理台不注入空间头。
           - name: ListHistorySeeds
+            space_policy: global
             read_only: true
             callers: [factor-mgr, strategy]
           - name: SkipHistorySeed
@@ -352,21 +367,9 @@ components:
           # 手工登记标的下架（补漏报和演练）：交易的下架名单页（经控制台）和 moox-cli。
           - name: RegisterDelistNotice
             space_policy: global
-          # 云账号与代码包（管理台运行状态页“函数”区的两个对话框、moox-cli）；列出云函数的期望与读回。
-          - name: ListCloudAccounts
-            space_policy: global
-            read_only: true
-          - name: CreateCloudAccount
-            space_policy: global
-          - name: UpdateCloudAccount
-            space_policy: global
-          # 删云账号前要确认它在配置的各地域里没有建过的函数（取凭证、列命名空间、逐个命名空间列函数）；小于管理台的 30 秒请求超时。
-          - name: DeleteCloudAccount
-            space_policy: global
-            timeout_ms: 25000
-          - name: ListCloudRegions
-            space_policy: global
-            read_only: true
+          # 代码包（管理台运行状态页“函数”区的对话框、moox-cli）；列出云函数的期望与读回。
+          # 云账号不在这里：全系统只有 moox.toml 的 [scf_plan.cloud_account] 那一份云配置，改完重新部署。
+          # 可用地域也没有接口：它是编在二进制里的静态表（packages/tencentenv），要用的进程直接读。
           - name: InitPackageUpload
             space_policy: global
           - name: CompletePackageUpload
@@ -388,12 +391,11 @@ components:
             operators: [moox-cli]
             timeout_ms: 120000
           # 模块生命周期：管理台与命令行都能读；暂停、恢复、放行只给命令行（moox-cli lifecycle、system）。
-          # 读追赶进度（system resume 每次轮询都带 refresh_catchup）要对每个空间把整个暂停区间跑一遍 K 线核对，
-          # 与 CheckKline、SubmitKlineBackfill 同一量级，给 330 秒；暂停要等 SCF 定时器停用确认与在途补采分块结束（最长 5 分钟）。
+          # 读状态只回报内存里的快照，用默认超时；恢复与放行要跑一遍 K 线核对，暂停还要等 SCF 定时器停用确认
+          # 与在途补采分块结束（最长 5 分钟），所以 ControlLifecycle 给 330 秒。
           - name: GetLifecycle
             space_policy: global
             read_only: true
-            timeout_ms: 330000
           - name: ControlLifecycle
             space_policy: global
             operators: [moox-cli]
@@ -479,8 +481,9 @@ components:
             space_policy: global
           - name: DeleteFactor
             space_policy: global
+          # 因子定义不分空间，引用（usages）一律返回全部空间的、每条带空间。
           - name: GetFactor
-            space_policy: space_optional
+            space_policy: global
             read_only: true
             callers: [strategy]
           - name: AddTaskMember
@@ -578,9 +581,12 @@ components:
         console_name: archive
         timeout_ms: 30000
         methods:
+          # 概览、任务列表、运行列表与单个运行的查看、取消：不带空间时看全部空间，带空间时只看该空间。
           - name: GetArchiveOverview
+            space_policy: space_optional
             read_only: true
           - name: ListArchiveTasks
+            space_policy: space_optional
             read_only: true
           - name: PrepareArchiveTask
             read_only: true
@@ -590,9 +596,12 @@ components:
           - name: RunArchiveTaskNow
           - name: BackfillArchiveRange
           - name: CancelArchiveRun
+            space_policy: space_optional
           - name: ListArchiveRuns
+            space_policy: space_optional
             read_only: true
           - name: GetArchiveRun
+            space_policy: space_optional
             read_only: true
           - name: ListArchivePartitions
             read_only: true
@@ -649,7 +658,7 @@ components:
           - name: UpdateStrategy
             space_policy: global
           - name: GetStrategy
-            space_policy: space_optional
+            space_policy: global
             read_only: true
           - name: ListStrategies
             space_policy: global
@@ -693,10 +702,10 @@ components:
             read_only: true
           - name: SetStrategyDisplaySettings
           # 模块生命周期：管理台与命令行都能读；暂停、恢复、放行只给命令行。暂停要等在途求值结束、目标发布完（最长 30 秒）。
+          # 读状态只回报内存里的快照，用默认超时。
           - name: GetLifecycle
             space_policy: global
             read_only: true
-            timeout_ms: 60000
           - name: ControlLifecycle
             space_policy: global
             operators: [moox-cli]
@@ -746,18 +755,19 @@ components:
           - name: UpsertSubject
           - name: GetSubject
             read_only: true
+          # 云函数（scf-collector）与 collector-stream 写股票 K 线时按标的查名称，填进 K 线行的 instrument_name。
           - name: ListSubjects
             read_only: true
-            callers: [collector, collector-stream, strategy]
+            callers: [collector-stream, scf-collector, strategy]
           - name: UpsertTag
           - name: GetTag
             read_only: true
             callers: [collector, strategy]
           - name: ListTags
             read_only: true
-            callers: [collector, monitor]
+            callers: [collector]
           - name: DeleteTag
-          # Trade 读美股标签 us_spx 的成员做美股模拟盘的标的表（交易所以采集为准）。
+          # Trade 读三个股票标签（cn_a_share、hk_hsi、us_spx）的启用成员做 A 股、港股、美股模拟盘的标的表，与策略目标同一个来源。
           - name: ListTagMembers
             read_only: true
             callers: [collector, strategy, trade]
@@ -782,7 +792,7 @@ components:
             callers: [collector, factor-mgr]
           - name: GetDataset
             read_only: true
-            callers: [archive-mgr, collector, factor-engine, factor-mgr, monitor, strategy]
+            callers: [archive-mgr, collector, factor-engine, factor-mgr, strategy]
           - name: ListDatasets
             read_only: true
             callers: [archive-mgr, monitor]
@@ -803,18 +813,18 @@ components:
         max_body_bytes: 33554432
         methods:
           - name: UpsertFields
-            callers: [collector, collector-stream, factor-engine, factor-mgr, scf-collector]
+            callers: [collector, collector-stream, factor-engine, scf-collector]
           - name: RegisterSeriesSnapshot
             callers: [collector]
             operators: []
           # 周期提交按（数据集，周期，序列）覆盖行并幂等置位完成位图，周期封口后返回回执而不再写入，重复提交安全。
           - name: CommitTimeSeriesBatch
             idempotent: true
-            callers: [collector, collector-stream, scf-collector]
+            callers: [collector-stream, scf-collector]
             operators: [moox-cli]
           - name: ReadRows
             read_only: true
-            callers: [collector, monitor]
+            callers: [collector]
             operators: [moox-cli]
           - name: ReadTimeSeriesRows
             read_only: true
@@ -829,11 +839,11 @@ components:
             callers: [archive-worker, factor-engine]
             operators: [moox-cli]
           - name: ReportDatasetPeriodCompleted
-            callers: [factor-engine, factor-mgr]
+            callers: [collector, factor-engine]
             operators: [moox-cli]
           - name: GetDatasetPeriodCompleted
             read_only: true
-            callers: [factor-engine]
+            callers: [collector, factor-engine]
             operators: [moox-cli]
     doctor:
       transport: reporter
@@ -860,8 +870,6 @@ components:
           - name: QueryTimeSeriesRows
             read_only: true
             callers: [strategy]
-          - name: CountTimeSeriesRows
-            read_only: true
           - name: SearchRecordRows
             read_only: true
           - name: GetViewState
@@ -968,8 +976,6 @@ components:
             read_only: true
           - name: ListTradableInstruments
             read_only: true
-          - name: QueryEquityCurve
-            read_only: true
           - name: ListAccountLedger
             read_only: true
             timeout_ms: 15000
@@ -1027,10 +1033,10 @@ components:
           - name: TriggerDigestNow
             timeout_ms: 25000
           # 模块生命周期：管理台与命令行都能读；暂停、恢复、放行只给命令行。暂停要等在途订单提交结束（最长 30 秒）。
+          # 读状态只回报内存里的快照，用默认超时。
           - name: GetLifecycle
             space_policy: global
             read_only: true
-            timeout_ms: 60000
           - name: ControlLifecycle
             space_policy: global
             operators: [moox-cli]

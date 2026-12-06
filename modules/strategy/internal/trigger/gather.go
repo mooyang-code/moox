@@ -16,8 +16,8 @@ import (
 	"github.com/mooyang-code/moox/modules/strategy/internal/period"
 )
 
-// 本文件实现绑定两个因子任务（现货、永续各一个）的实例的汇合求值（设计 3.2.1）：每个 View 的就绪事件到达时先记下并确认，
-// 两个 View 本期都到齐才求值一次。只绑一个任务的实例到达即算到齐，用手上的这条事件，不写到达记录。
+// 本文件实现到达记录与汇合求值（设计 3.2.1）：每个实例收到 View 的就绪事件都先幂等地记下，本期要等的 View 都到齐才求值一次
+// （只绑一个任务的实例记下即到齐，绑定现货、永续两个任务的实例要等两个 View）。更早已记下、还没有结果的期先按 bar 顺序补处理。
 
 // mergedReadiness 是各市场 View 就绪判断的合并结论。
 type mergedReadiness struct {
@@ -29,14 +29,15 @@ type mergedReadiness struct {
 	Members map[string]mergedReadiness
 	// Unavailable 是本期整体不可用的市场（数据类原因，市场 → 说明）：只让这个市场不可用，不整期跳过。
 	Unavailable map[string]string
-	// SourceDown 是汇合 bar 上因子被整体跳过的附加来源（来源名 → 说明）：本期不读它，它的列按缺数处理。
+	// SourceDown 是汇合 bar 上因子被整体跳过的附加来源（任务键 dsl.TaskKey(来源名, 市场) → 说明）：本期不读它，它的列按缺数处理。
+	// 按市场记：一个来源在每个主帧市场各有一个任务，只有被跳过的那个市场本期按缺数处理。
 	SourceDown map[string]string
 }
 
 // checkReady 对每个 View 的事件各跑一次就绪判断，再合并结论（设计 3.2.1 第 3 步）：
 //   - 配置、契约类原因（成员契约变了、事件缺失、没有上一根的版本证据）：整期按那个原因处理；
-//   - 数据类原因（该市场的因子本期被跳过）：需要的市场全部不可用时仍按原因整期跳过（只绑一个任务的实例就是这种情况）；
-//     只有一部分市场不可用时，只让这些市场本期不可用。
+//   - 数据类原因（该市场的因子本期被跳过）：只记下这个市场本期不可用。要不要整期跳过由输入层一处判断
+//     （input.skipWhenSelectionUnavailable：选币市场或全部市场不可用时整期 market_failed）。
 //
 // 各 View 的因子指纹写进本期输入记录，下一期据此核对相邻周期。
 func (h *Handler) checkReady(p *periodContext, adjacent *store.InputRecord) mergedReadiness {
@@ -46,7 +47,6 @@ func (h *Handler) checkReady(p *periodContext, adjacent *store.InputRecord) merg
 // checkReadyFor 按一个绑定（普通策略的绑定，或策略池一个成员的绑定）做就绪判断，只看这个绑定用到的市场与因子。
 func (h *Handler) checkReadyFor(p *periodContext, resolved input.Resolved, adjacent *store.InputRecord) mergedReadiness {
 	merged := mergedReadiness{Results: map[string]readiness.Result{}, Unavailable: map[string]string{}}
-	var dataReason, dataDetail string
 	markets := resolved.Markets()
 	for _, market := range markets {
 		datasetID := resolved.TaskOf(market).DatasetID
@@ -69,21 +69,8 @@ func (h *Handler) checkReadyFor(p *periodContext, resolved input.Resolved, adjac
 		case result.Reason == "":
 		case readiness.IsDataReason(result.Reason):
 			merged.Unavailable[market] = result.Detail
-			if dataReason == "" {
-				dataReason, dataDetail = result.Reason, result.Detail
-			}
 		case merged.Reason == "":
 			merged.Reason, merged.Detail = result.Reason, result.Detail
-		}
-	}
-	if merged.Reason == "" && len(merged.Unavailable) == len(markets) {
-		merged.Reason, merged.Detail = dataReason, dataDetail
-	}
-	// 选币市场整体不可用时没有候选池（select 为单个市场，另一个市场只决定下单市场）：按数据类原因整期跳过，
-	// 不能让它走“预期标的全部缺数”的 too_many_missing。
-	if selectMarket := resolved.Market.Select; merged.Reason == "" && selectMarket != dsl.MarketBoth {
-		if detail, down := merged.Unavailable[selectMarket]; down {
-			merged.Reason, merged.Detail = merged.Results[selectMarket].Reason, detail
 		}
 	}
 	if merged.Reason != "" {
@@ -95,7 +82,8 @@ func (h *Handler) checkReadyFor(p *periodContext, resolved input.Resolved, adjac
 }
 
 // checkSourcesReady 在汇合 bar 上对到达的附加来源事件做就绪判断（非汇合 bar 没有来源事件，不判断）：来源的因子指纹写进本期输入记录；
-// 成员契约变了（factor_changed）等配置、契约类原因整期按原因处理；来源的因子被跳过时只让这个来源本期不可用，它的列按缺数处理。
+// 成员契约变了（factor_changed）等配置、契约类原因整期按原因处理；来源的因子被跳过时只让这个来源在这个市场本期不可用，
+// 它在这个市场的列按缺数处理（另一个市场的来源照常读）。
 func (h *Handler) checkSourcesReady(p *periodContext, resolved input.Resolved, merged *mergedReadiness) {
 	for _, name := range resolved.SourceNames() {
 		source := resolved.Sources[name]
@@ -117,7 +105,7 @@ func (h *Handler) checkSourcesReady(p *periodContext, resolved input.Resolved, m
 				if merged.SourceDown == nil {
 					merged.SourceDown = map[string]string{}
 				}
-				merged.SourceDown[name] = result.Detail
+				merged.SourceDown[dsl.TaskKey(name, key)] = result.Detail
 			case merged.Reason == "":
 				merged.Reason, merged.Detail = result.Reason, fmt.Sprintf("来源 %s：%s", name, result.Detail)
 			}
@@ -140,13 +128,10 @@ func (p *periodContext) eventUniverses() map[string][]string {
 	return universes
 }
 
-// gather 汇合本期各 View 的就绪事件，返回各市场的事件与是否到齐（设计 3.2.1 第 2～4 步）。绑定两个任务的实例先把到达的
-// 这条事件幂等地记下，再检查本期的两个 View 是否都到了；之后把更早还不会再等到齐的期补记为 skipped。
-func (h *Handler) gather(ctx context.Context, p *periodContext, payload *eventpb.ViewDataReady, taskKey string, periodTime time.Time) (map[string]*eventpb.ViewDataReady, bool, error) {
+// gather 汇合本期各 View 的就绪事件，返回各市场的事件与是否到齐（设计 3.2.1 第 2～4 步）：先把到达的这条事件幂等地记下，
+// 再检查本期要等的 View 是否都到了；之后把更早还不会再等到齐的期补记为 skipped。
+func (h *Handler) gather(ctx context.Context, p *periodContext, payload *eventpb.ViewDataReady) (map[string]*eventpb.ViewDataReady, bool, error) {
 	resolved := p.runtime.resolved
-	if !resolved.Gathers() {
-		return map[string]*eventpb.ViewDataReady{taskKey: payload}, true, nil
-	}
 	if err := h.putArrival(ctx, p.instance, p.runtime.sessionID, p.boundary.BarEnd, p.eventID, payload); err != nil {
 		return nil, false, err
 	}
@@ -157,8 +142,8 @@ func (h *Handler) gather(ctx context.Context, p *periodContext, payload *eventpb
 	events := make(map[string]*eventpb.ViewDataReady, len(records))
 	arrived := make([]string, 0, len(records))
 	for _, record := range records {
-		recordKey, source, reference, ok := resolved.RoleOfDataset(record.DatasetID)
-		if !ok || reference {
+		recordKey, source, ok := resolved.RoleOfDataset(record.DatasetID)
+		if !ok {
 			continue
 		}
 		recordKey = dsl.TaskKey(source, recordKey)
@@ -254,7 +239,7 @@ func mainRecord(resolved input.Resolved, records []store.ReadyEvent) (store.Read
 // 先按来源的日历与周期换算出来源的收盘时刻，它必须正好也是一根主帧的收盘时刻。
 func (h *Handler) arrivalBarEnd(rt *runtime, datasetID string, periodTime time.Time) (time.Time, error) {
 	resolved := rt.resolved
-	_, source, _, _ := resolved.RoleOfDataset(datasetID)
+	_, source, _ := resolved.RoleOfDataset(datasetID)
 	if source == "" {
 		boundary, err := period.FromStorageStart(resolved.Calendar, resolved.Bar, periodTime)
 		if err != nil {
@@ -292,10 +277,7 @@ func (h *Handler) putArrival(ctx context.Context, instance store.Instance, sessi
 
 // recordArrival 在本期暂不处理、事件等待重投时把到达的事件记下（尽力而为，失败只记日志；事件本身会重投）。
 func (h *Handler) recordArrival(ctx context.Context, instance store.Instance, rt *runtime, message *eventpb.EventMessage, payload *eventpb.ViewDataReady, periodTime time.Time) {
-	if rt == nil || rt.sessionID == "" || (!rt.resolved.Gathers() && rt.pool == nil) || rt.resolved.Calendar == "" {
-		return
-	}
-	if _, _, reference, _ := rt.resolved.RoleOfDataset(payload.GetDatasetId()); reference {
+	if rt == nil || rt.sessionID == "" || rt.resolved.Calendar == "" {
 		return
 	}
 	barEnd, err := h.arrivalBarEnd(rt, payload.GetDatasetId(), periodTime)
@@ -307,22 +289,18 @@ func (h *Handler) recordArrival(ctx context.Context, instance store.Instance, rt
 	}
 }
 
-// processPending 把早于 before、晚于 after（已处理到的那一期）、两个 View 都已记下但还没有结果的期，按 bar 顺序用已存的原始事件求值。
+// processPending 把早于 before、晚于 after（已处理到的那一期）、要等的 View 都已记下但还没有结果的期，按 bar 顺序用已存的原始事件求值。
 func (h *Handler) processPending(ctx context.Context, loader Loader, instance store.Instance, rt *runtime, after, before time.Time) error {
 	arrived, periods, err := h.Store.UnprocessedReadyPeriods(ctx, instance.InstanceID, rt.sessionID, after, before)
 	if err != nil {
 		return err
 	}
 	for _, barEnd := range periods {
-		if rt.pool == nil {
-			complete, err := arrivedAll(rt.resolved, barEnd, arrived[barEnd])
-			if err != nil {
-				return err
-			}
-			if !complete {
-				continue
-			}
-		} else if len(arrived[barEnd]) < len(rt.resolved.Tasks) {
+		complete, err := arrivedAll(rt.resolved, barEnd, arrived[barEnd])
+		if err != nil {
+			return err
+		}
+		if !complete {
 			continue
 		}
 		records, err := h.Store.ReadyEventsAt(ctx, instance.InstanceID, rt.sessionID, barEnd)

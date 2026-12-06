@@ -4,6 +4,7 @@ package trpc.moox.monitor;
 
 import "moox_common.proto";
 import "host_metric.proto";
+import "metrics.proto";
 
 option go_package = "github.com/mooyang-code/moox/modules/monitor/proto/monitorgen;monitorpb";
 
@@ -117,7 +118,8 @@ message HealthDataset {
   int64 last_success_at = 10;
   int64 last_run_at = 11;
   int64 last_reported_at = 12;
-  // 生产者随期望清单上报的展示名称（例如策略实例名）；为空时由页面按 Storage 名称或数据集 ID 展示。
+  // 数据集名称，组装时填好：优先生产者随期望清单上报的名称（例如策略实例名），其次 Storage 里登记的名称；
+  // 两边都没有时为空，由页面退回数据集 ID。
   string display_name = 13;
   // 最新一根 K 线：output_watermark_at 是它的 data_time（开盘时间），latest_bar_close_at 是按市场交易日历算出的收线时刻（毫秒），
   // arrived_at 是生产者写完它的时刻（毫秒）。延迟 = 到达 − 收线，到达那一刻定值；生产者没上报到达时间时 delay_known 为 false。
@@ -364,10 +366,6 @@ message ListHostAgentsReq {}
 message ListHostAgentsRsp {
   common.RetInfo ret_info = 1;
   repeated HostAgentInfo agents = 2;
-  // 主机资源告警阈值（百分比），与主机告警规则和 GetHealthOverview 的 HealthHost 一致。
-  double cpu_threshold = 3;
-  double memory_threshold = 4;
-  double disk_threshold = 5;
 }
 message HostMetricHistoryPoint {
   string host_id = 1;
@@ -412,6 +410,9 @@ message ArrivalHistorySeries {
   string primary_dataset_id = 4;
   int64 lateness_limit_seconds = 5;
   repeated ArrivalHistoryPoint points = 6;
+  // 数据集名称，组装时按 Storage 里的登记填好（曲线看的是过去的记录，任务暂停、实例停用后名称照样有）；
+  // 读不到时为空，由页面退回数据集 ID。
+  string display_name = 7;
 }
 message QueryPipelineArrivalHistoryRsp {
   common.RetInfo ret_info = 1;
@@ -474,6 +475,8 @@ service MonitorMgr {
   rpc QueryHostMetricHistory(QueryHostMetricHistoryReq) returns (QueryHostMetricHistoryRsp);
   rpc QueryPipelineArrivalHistory(QueryPipelineArrivalHistoryReq) returns (QueryPipelineArrivalHistoryRsp);
   rpc SyncHostAgent(SyncHostAgentReq) returns (SyncHostAgentRsp);
+  // ReportMetrics 收各常驻组件经 packages/report 每 30 秒一次的指标上报（经网关），只保存最新值。
+  rpc ReportMetrics(trpc.moox.metrics.MetricReport) returns (trpc.moox.metrics.ReportMetricsRsp);
   rpc MuteAlerts(MuteAlertsReq) returns (MuteAlertsRsp);
   rpc UnmuteAlerts(UnmuteAlertsReq) returns (UnmuteAlertsRsp);
   rpc GetAlertMute(GetAlertMuteReq) returns (GetAlertMuteRsp);

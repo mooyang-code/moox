@@ -1,5 +1,5 @@
 import { parseDocument } from "yaml";
-import type { Replay, ReplayBar } from "@/api/strategy-types";
+import type { Replay, ReplayBar } from "@/api/strategy/types";
 import { positionLabel, tasksText } from "@/views/strategy/market-mode";
 import { parsePoolSummary, type PoolPeriod } from "@/views/strategy/pool-model";
 import { formatInstant, msToWallClock, toInstantMs } from "@/utils/time-zone";

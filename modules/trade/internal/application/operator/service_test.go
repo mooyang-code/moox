@@ -84,6 +84,26 @@ func TestStopOrderYieldsAfterUnresolvedLookup(t *testing.T) {
 	require.Equal(t, 1, orders.calls)
 }
 
+// unresolvedCancelStub 确认撤单结果不报错，但订单仍停在撤单结果未知（真实订单服务有这种路径）。
+type unresolvedCancelStub struct{ OrderService }
+
+func (unresolvedCancelStub) RecoverCancel(context.Context, string, string) (orderdomain.Order, error) {
+	return orderdomain.Order{State: orderdomain.CancelUnknown}, nil
+}
+
+// 撤单结果确认不下来时同样翻译成“撤单还没得到交易所确认”：只算这个动作的错误，不拖垮整个 Trade 的就绪。
+func TestStopOrderMapsUnresolvedCancel(t *testing.T) {
+	f := newOperatorFixture(t, exchange.MarketTypeSpot)
+	child := activeOrder(f, "cancel-unknown", "TARGET")
+	child.State = string(orderdomain.CancelUnknown)
+	f.order(t, child)
+	s := f.service()
+	s.Orders = unresolvedCancelStub{OrderService: f.orders}
+	err := s.stopOrder(context.Background(), child)
+	require.ErrorIs(t, err, ErrCancelUnconfirmed)
+	require.True(t, ActionScopedError(err))
+}
+
 func TestManualMissingInstrumentFailsAction(t *testing.T) {
 	f := newOperatorFixture(t, exchange.MarketTypeSpot)
 	command := ManualOrderCommand{SpaceID: "space-1", LogicalAccountID: "logical-1", ActionID: "missing-instrument", TradingAccountID: "account-a", ClientOrderID: "missing-client", InstrumentID: "does-not-exist", Type: exchange.OrderTypeMarket, Side: exchange.SideBuy, Quantity: shared.MustDecimal("1"), Reason: "invalid instrument test"}

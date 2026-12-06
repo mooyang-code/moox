@@ -34,7 +34,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { getArchivePartition, type ArchivePartition } from "@/api/archive";
-import { StaleSpaceRequestError } from "@/api/admin/stale-space";
 import { createLatestRequestGuard } from "@/utils/latest-request";
 import { formatInstant } from "@/utils/time-zone";
 import { parsePreviewCsv } from "../shared/archive-model";
@@ -55,7 +54,7 @@ async function load() {
     const rsp = await getArchivePartition(props.datasetId, props.partitionKey);
     if (token.isLatest()) partition.value = rsp.partition || {};
   } catch (cause) {
-    if (cause instanceof StaleSpaceRequestError || !token.isLatest()) return;
+    if (!token.isLatest()) return;
     error.value = cause instanceof Error && cause.message ? cause.message : "请稍后重试";
   }
 }

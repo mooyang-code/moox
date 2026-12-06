@@ -56,7 +56,6 @@
 import { computed, nextTick, onUnmounted, ref, watch } from "vue";
 import { default as VChart } from "@visactor/vchart";
 import { monitorApi, type ArrivalHistory, type HealthOverview } from "@/api/monitor";
-import type { NameBook } from "@/views/home/home-model";
 import {
   ARRIVAL_WINDOWS,
   arrivalChains,
@@ -67,16 +66,15 @@ import {
   defaultArrivalAnchor,
   defaultArrivalScale,
   needsTaskChoice,
-  pipelineDisplayNames,
   shiftArrivalAnchor,
   type ArrivalScale
 } from "./arrival-model";
 import { marketClock, marketDay, zoneSuffix } from "@/utils/time-zone";
 
-const props = defineProps<{ overview?: HealthOverview; names: NameBook; nowMs: number }>();
+const props = defineProps<{ overview?: HealthOverview; nowMs: number }>();
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const chains = computed(() => arrivalChains(props.overview, props.names));
+const chains = computed(() => arrivalChains(props.overview));
 const chainKey = ref("");
 const chain = computed(() => chains.value.find(item => item.key === chainKey.value));
 const zone = computed(() => zoneSuffix(props.nowMs, chain.value?.timezone));
@@ -91,7 +89,7 @@ const taskOptions = computed(() => arrivalTaskOptions(history.value));
 const choosingTask = computed(() => needsTaskChoice(history.value, taskId.value));
 const loading = ref(false);
 const error = ref("");
-const model = computed(() => arrivalModel(history.value, props.names, pipelineDisplayNames(props.overview)));
+const model = computed(() => arrivalModel(history.value));
 // 时间范围：分钟级链路默认 1 小时（锚点前 45 分钟、后 15 分钟），小时线及以上默认全天；跨天以当天界限为准。
 // 锚点默认跟随（今天是当前时间，随页面刷新向后走；历史日期是当天延迟最大的那一根），前后挪动后固定在 pinnedAnchor。
 const SCALE_OPTIONS: Array<{ value: ArrivalScale; label: string }> = [

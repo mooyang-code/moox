@@ -61,10 +61,25 @@ func TestSyncWritesTopologyWithoutProbeChecks(t *testing.T) {
 
 	source.err = errors.New("directory temporarily unavailable")
 	require.Error(t, syncer.Sync(t.Context()))
-	source.err = nil
-	source.snapshot.Deployments[0].ComponentId = "unknown-component"
-	require.Error(t, syncer.Sync(t.Context()))
 	preserved, err := repos.Topology.Snapshot(t.Context())
 	require.NoError(t, err)
-	require.Equal(t, topology, preserved)
+	require.Equal(t, topology, preserved, "读不回部署清单时保留上一份拓扑")
+}
+
+// Admin 先升级、登记了 Monitor 这版还不认识的组件时：那条部署忽略，其余照常同步（照网关 Compile 的做法）。
+func TestSyncIgnoresComponentsMissingFromEmbeddedCatalog(t *testing.T) {
+	manager, err := store.Open(filepath.Join(t.TempDir(), "monitor.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, manager.Close()) })
+	require.NoError(t, manager.ApplySchema(schema.SQL()))
+	repos := manager.Repositories()
+	snapshot := testSnapshot(t)
+	snapshot.Deployments = append(snapshot.Deployments, &adminpb.ComponentDeployment{HostId: "control", ComponentId: "moox-next", Status: "enabled"})
+	require.NoError(t, NewSyncer(repos.Topology, &memorySource{snapshot: snapshot}).Sync(t.Context()))
+	topology, err := repos.Topology.Snapshot(t.Context())
+	require.NoError(t, err)
+	require.Len(t, topology.Deployments, 2)
+	for _, deployment := range topology.Deployments {
+		require.NotEqual(t, "moox-next", deployment.ComponentID)
+	}
 }

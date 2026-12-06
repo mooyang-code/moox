@@ -79,7 +79,8 @@ func RenderCollectorRuntimeConfig(cfg *Config, existing []byte) ([]byte, error) 
 }
 
 // renderSCFPlanBlocks 渲染 Timer 采集计划的 Collector 配置：scf_regions（地域网络：vpc 或 public）、scf_markets（空间与市场的运行地域）、
-// scf_plan（云账号、代码包名称、各地域外部入口的地址：vpc 地域是私网地址，public 地域是公网地址；命名空间固定为 moox-<空间>-plan，不渲染）。未启用时三块一并移除：这只关掉云函数，推送采集不受影响。
+// scf_plan（云配置、代码包名称、各地域外部入口的地址：vpc 地域是私网地址，public 地域是公网地址；命名空间固定为 moox-<空间>-plan，不渲染）。未启用时三块一并移除：这只关掉云函数，推送采集不受影响。
+// 云配置整块渲染进 scf_plan.cloud_account：全系统只有这一份，Collector 用到时现取，不入库。
 // 代码包只写名称：Collector 总是使用该名称的最新可用版本，上传新版本后不需要改配置或重启。
 func renderSCFPlanBlocks(cfg *Config, rendered []byte) ([]byte, error) {
 	plan := cfg.SCFPlan
@@ -127,8 +128,14 @@ func renderSCFPlanBlocks(cfg *Config, rendered []byte) ([]byte, error) {
 	if rendered, err = replaceYAMLMapping(rendered, "scf_markets", valueNode(markets)); err != nil {
 		return nil, err
 	}
+	account := plan.CloudAccount
 	fields := []mappingField{
-		{"cloud_account_id", plan.CloudAccount.AccountID},
+		{"cloud_account", orderedMapping(
+			mappingField{"account_id", account.AccountID},
+			mappingField{"credential_secret_id", account.CredentialSecretID},
+			mappingField{"cos_region", account.COSRegion},
+			mappingField{"cos_bucket", account.COSBucket},
+		)},
 		{"package_name", plan.PackageName},
 		{"memory_mb", plan.MemoryMB},
 		{"symbols_per_function", plan.SymbolsPerFunction},

@@ -59,6 +59,14 @@ func TestStockFieldSourcesComeFromTheSourceCatalog(t *testing.T) {
 		"eastmoney_fund_flow", "eastmoney_macro_money", "sina_money_flow", "cninfo_notice",
 	}, providers)
 
+	// 全市场一份的来源（行业分类、大盘资金流、宏观货币、巨潮对照表）要在真实装配出来的实例上认得出
+	// marketdata.BatchFieldSource，否则管线不会在批次开始时取、每只标的都取不到值；按标的取的来源不能实现它。
+	batchSources := map[string]bool{"swsresearch": true, "eastmoney_fund_flow": true, "eastmoney_macro_money": true, "cninfo_notice": true}
+	for _, source := range sources {
+		_, isBatch := source.(marketdata.BatchFieldSource)
+		require.Equal(t, batchSources[source.Descriptor().ID], isBatch, source.Descriptor().ID)
+	}
+
 	offers := FieldOffers()
 	specs := offers.Specs("stockcn")
 	require.Len(t, specs, 118)

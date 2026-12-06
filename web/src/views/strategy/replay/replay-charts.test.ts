@@ -1,6 +1,6 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ReplayBar } from "@/api/strategy-types";
+import type { ReplayBar } from "@/api/strategy/types";
 
 const chartMocks = vi.hoisted(() => ({
   specs: [] as any[],

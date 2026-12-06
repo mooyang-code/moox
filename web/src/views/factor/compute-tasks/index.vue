@@ -175,6 +175,7 @@ import {
 import TaskCreateModal from "./task-create-modal.vue";
 import TaskDetailDrawer from "./task-detail-drawer.vue";
 import EngineStatusStrip from "./engine-status-strip.vue";
+import { hasInt64 } from "@/utils/int64";
 
 defineOptions({ name: "FactorComputeTasks" });
 
@@ -216,7 +217,10 @@ const rows = computed(() =>
     statusTag: taskStatusTag(info.factor_task.status),
     action: taskActionKind(info.factor_task),
     remove: deleteState(info),
-    lastPeriod: info.last_run?.last_period_time ? formatPeriod(info.last_run.last_period_time, displayZone.value) : "-",
+    lastPeriod:
+      info.last_run && hasInt64(info.last_run.last_period_time)
+        ? formatPeriod(info.last_run.last_period_time, displayZone.value)
+        : "-",
     lag: barLagText(info.factor_task.frequency, info.last_run)
   }))
 );

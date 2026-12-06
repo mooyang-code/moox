@@ -49,6 +49,31 @@ func (b Builder) spaceClocks(ctx context.Context, now time.Time) map[string]spac
 	return out
 }
 
+// inventoryDeclaredLateness 返回采集任务声明的允许迟到（数据源自身的发布延迟，例如 A 股 5m 的 90 秒），
+// 按（空间, 数据集, 周期）索引；没有声明的不收。同一个数据集有多个任务时取最大的那个。
+// 与 K 线新鲜度检查读的是同一份清单、同一个字段（见 kline 包的 inventoryRule），所以页面上的「允许迟到」
+// 与那条检查的判定不会各算一套。
+func (b Builder) inventoryDeclaredLateness(ctx context.Context, now time.Time) map[string]time.Duration {
+	out := map[string]time.Duration{}
+	if b.Inventory == nil {
+		return out
+	}
+	snapshot, _, err := b.Inventory.GetAllowStale(ctx, now)
+	if err != nil {
+		return out
+	}
+	for _, entry := range snapshot.Entries {
+		if entry.AllowedLatenessSeconds <= 0 {
+			continue
+		}
+		key := datasetScopeKey(entry.SpaceID, entry.DatasetID, strings.ToLower(strings.TrimSpace(entry.Frequency)))
+		if declared := time.Duration(entry.AllowedLatenessSeconds) * time.Second; declared > out[key] {
+			out[key] = declared
+		}
+	}
+	return out
+}
+
 // unknownMarketError 是采集任务声明的市场没有在 barclock 登记时给人看的提示。
 type unknownMarketError struct{ marketID string }
 

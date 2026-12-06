@@ -4,13 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/collector/internal/httpclient"
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
 	"github.com/mooyang-code/moox/modules/collector/internal/markets"
 	"github.com/mooyang-code/moox/packages/barclock"
@@ -191,25 +191,11 @@ func sameDay(t, day time.Time) bool {
 
 // fetchMinutes 请求一只标的的分时（接口一次只认一个代码），返回分时所属的交易日（香港时间零点）和各行。
 func (p *KlineProvider) fetchMinutes(ctx context.Context, symbol string) (time.Time, []minuteRow, error) {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, p.baseURL+minutePath+"?"+url.Values{"code": {symbol}}.Encode(), nil)
+	body, err := marketdata.FetchBody(ctx, p.client, httpclient.Request{
+		URL: p.baseURL + minutePath + "?" + url.Values{"code": {symbol}}.Encode(), MaxBody: 4 << 20,
+	})
 	if err != nil {
 		return time.Time{}, nil, err
-	}
-	request.Header.Set("User-Agent", "moox-collector/1.0")
-	response, err := p.client.Do(request)
-	if err != nil {
-		return time.Time{}, nil, fmt.Errorf("%w: %v", marketdata.ErrTimeout, err)
-	}
-	defer response.Body.Close()
-	switch {
-	case response.StatusCode == http.StatusTooManyRequests:
-		return time.Time{}, nil, marketdata.ErrRateLimited
-	case response.StatusCode != http.StatusOK:
-		return time.Time{}, nil, fmt.Errorf("%w: status=%d", marketdata.ErrHTTPStatus, response.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(response.Body, 4<<20))
-	if err != nil {
-		return time.Time{}, nil, fmt.Errorf("%w: 读返回内容：%v", marketdata.ErrProtocol, err)
 	}
 	return parseMinutes(body, symbol)
 }

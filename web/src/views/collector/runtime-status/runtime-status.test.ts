@@ -7,7 +7,6 @@ import {
   datasetFunctions,
   datasetLabel,
   datasetNameMap,
-  durationText,
   executorText,
   streamPeriodText,
   filterFunctions,
@@ -57,32 +56,25 @@ describe("collector runtime status helpers", () => {
     expect(functionStateInfo("custom").text).toBe("custom");
   });
 
-  it("formats durations", () => {
-    expect(durationText(42 * 60)).toBe("42 分钟");
-    expect(durationText(65 * 60)).toBe("1 小时 5 分钟");
-    expect(durationText("7200")).toBe("2 小时");
-    expect(durationText(50 * 3600)).toBe("2 天");
-  });
-
   it("describes the auto inspection by where it has reached, with a duration only when it falls behind", () => {
     const now = Date.parse("2026-10-15T15:10:00Z");
     const until = "2026-10-15T15:06:00Z";
-    expect(inspectionInfo({ inspected_until: until, inspect_lag_seconds: 120 }, "UTC", now)).toEqual({
+    expect(inspectionInfo({ inspected_until: until, inspect_lag_seconds: "120" }, "UTC", now)).toEqual({
       text: "已查至 15:06 UTC",
       color: "var(--color-text-3)"
     });
-    expect(inspectionInfo({ inspected_until: until, inspect_lag_seconds: 42 * 60 }, "UTC", now).text).toBe(
+    expect(inspectionInfo({ inspected_until: until, inspect_lag_seconds: "2520" }, "UTC", now).text).toBe(
       "已查至 15:06 UTC · 落后 42 分钟"
     );
-    expect(inspectionInfo({ inspected_until: until, inspect_lag_seconds: 42 * 60 }, "UTC", now).color).toContain("warning");
-    const stopped = inspectionInfo({ inspected_until: "2026-10-14T13:00:00Z", inspect_lag_seconds: 7200 }, "UTC", now);
+    expect(inspectionInfo({ inspected_until: until, inspect_lag_seconds: "2520" }, "UTC", now).color).toContain("warning");
+    const stopped = inspectionInfo({ inspected_until: "2026-10-14T13:00:00Z", inspect_lag_seconds: "7200" }, "UTC", now);
     expect(stopped.text).toBe("已查至 10-14 13:00 UTC · 已停 2 小时");
     expect(stopped.color).toContain("danger");
     // A 股空间按 UTC+8：同一时刻已经是第二天
     expect(inspectionInfo({ inspected_until: "2026-10-15T16:30:00Z" }, "Asia/Shanghai", now).text).toBe(
       "已查至 10-16 00:30 UTC+8"
     );
-    expect(inspectionInfo({ inspect_lag_seconds: 0 }, "UTC", now).text).toBe("尚未巡检");
+    expect(inspectionInfo({ inspect_lag_seconds: "0" }, "UTC", now).text).toBe("尚未巡检");
   });
 
   it("translates cron expressions into Chinese and keeps the raw text when it cannot", () => {
@@ -159,7 +151,7 @@ describe("collector runtime status page", () => {
     expect(page).toContain("getCollectorStatus(spaceId)");
     expect(page.indexOf('class="status-card"')).toBeLessThan(page.indexOf("<h3>数据集健康</h3>"));
     expect(page.indexOf("<h3>数据集健康</h3>")).toBeLessThan(page.indexOf('class="function-section"'));
-    expect(page).toContain('category="collector.subject_change"');
+    expect(page).toContain(':events="SUBJECT_CHANGE_EVENTS"');
     expect(page).not.toContain("a-tab-pane");
     expect(page).not.toContain("hash");
   });
@@ -218,12 +210,10 @@ describe("collector runtime status page", () => {
     expect(page).toContain('tab: "backfills"');
   });
 
-  it("函数区上方有云账号、代码包两个入口，打开原来的两个对话框", () => {
+  it("函数区上方只有代码包一个入口：云配置在 moox.toml 里，页面不改", () => {
     const toolbarStart = page.indexOf('<div class="pane-toolbar">');
     const toolbar = page.slice(toolbarStart, page.indexOf("</div>", toolbarStart));
-    expect(toolbar).toContain('@click="accountVisible = true">云账号</a-button>');
     expect(toolbar).toContain('@click="packageVisible = true">代码包</a-button>');
-    expect(page).toContain('<CloudAccountManage v-model="accountVisible" />');
     expect(page).toContain('<FunctionPackageManage v-model="packageVisible" />');
   });
 
@@ -332,7 +322,9 @@ describe("历史补齐", () => {
     expect(seedEtaText(undefined)).toBe("估算中");
     expect(seedEtaText(20)).toBe("约 1 分钟");
     expect(seedEtaText(1800)).toBe("约 30 分钟");
-    expect(seedEtaText("5400")).toBe("约 1 小时 30 分钟");
+    // 先取整到分钟，不出现“约 2 分 13 秒”这种过细的估计
+    expect(seedEtaText(133)).toBe("约 2 分钟");
+    expect(seedEtaText("5400")).toBe("约 1 小时 30 分");
     expect(seedPercent({ done_chunks: 1, total_chunks: 3 })).toBe(33);
     expect(seedPercent({ done_chunks: 0, total_chunks: 0 })).toBe(0);
   });
@@ -348,10 +340,10 @@ describe("历史补齐", () => {
           done_chunks: 5,
           total_chunks: 20,
           failed_chunks: 2,
-          eta_seconds: 600,
+          eta_seconds: "600",
           target_from: "2026-01-01T00:00:00Z"
         },
-        { dataset_id: "ds_b", frequency: "1h", status: "done", done_chunks: 4, total_chunks: 4, eta_seconds: 0 }
+        { dataset_id: "ds_b", frequency: "1h", status: "done", done_chunks: 4, total_chunks: 4, eta_seconds: "0" }
       ],
       names
     );

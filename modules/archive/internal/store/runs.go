@@ -112,7 +112,7 @@ func runStatusText(status string) string {
 }
 
 // CreateRun 为任务生成一条 manual、range 或 import 运行：
-// 本任务已有排队中或运行中的运行时返回 *ConflictError。
+// 任务的源数据集已从 Storage 删除时返回 ErrSourceMissing（这样的运行领不走）；本任务已有排队中或运行中的运行时返回 *ConflictError。
 func (s *Store) CreateRun(ctx context.Context, spaceID, datasetID string, spec RunSpec, now time.Time) (Run, error) {
 	switch spec.Kind {
 	case KindManual, KindRange, KindImport:
@@ -121,12 +121,15 @@ func (s *Store) CreateRun(ctx context.Context, spaceID, datasetID string, spec R
 	}
 	var run Run
 	err := s.tx(ctx, func(tx *sql.Tx) error {
-		var exists int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM t_archive_tasks WHERE c_space_id = ? AND c_dataset_id = ?`, spaceID, datasetID).Scan(&exists); err != nil {
-			return err
-		}
-		if exists == 0 {
+		var sourceMissing int
+		err := tx.QueryRowContext(ctx, `SELECT c_source_missing FROM t_archive_tasks WHERE c_space_id = ? AND c_dataset_id = ?`, spaceID, datasetID).Scan(&sourceMissing)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
 			return ErrNotFound
+		case err != nil:
+			return err
+		case sourceMissing == 1:
+			return fmt.Errorf("%w，不能新建运行：%s/%s", ErrSourceMissing, spaceID, datasetID)
 		}
 		blocking, err := scanRun(tx.QueryRowContext(ctx, queryRunsBlocking, spaceID, datasetID))
 		switch {

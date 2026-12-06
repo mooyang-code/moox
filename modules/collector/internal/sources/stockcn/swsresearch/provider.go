@@ -13,7 +13,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
@@ -44,11 +43,10 @@ type Provider struct {
 	baseURL string
 	http    *commonsrc.FieldHTTP
 
-	// 一个实例（一次函数调用）内文件只下载一次，供这次调用的全部标的使用；下载失败也记下来，不再重试。
-	mu      sync.Mutex
-	loaded  bool
-	table   map[string][]change
-	loadErr error
+	// table 是这一批的行业分类表，由 PrepareBatch 在批次开始时写一次，之后只读（并发的 FetchFields 都在它之后）。
+	// err 是那次下载的错误：留到 FetchFields 判过这只标的本来有没有值之后再报。
+	table map[string][]change
+	err   error
 }
 
 func New(cfg Config) *Provider {
@@ -91,6 +89,9 @@ func tlsConfig() *tls.Config {
 	}
 }
 
+// 装配时按这个能力认出全市场一份的来源（见 marketwiring.FieldSources）：接口没实现上，管线就不会在批次开始时取。
+var _ marketdata.BatchFieldSource = (*Provider)(nil)
+
 func (p *Provider) Descriptor() marketdata.ProviderDescriptor {
 	return marketdata.ProviderDescriptor{ID: "swsresearch", SourceID: "sw_class_http", DisplayName: "申万行业分类", Hosts: []string{"www.swsresearch.com"}, ProtocolVariant: "http", Transport: "https", Port: 443}
 }
@@ -115,11 +116,13 @@ func (p *Provider) FetchFields(ctx context.Context, req marketdata.FieldRequest)
 	if !ok {
 		return nil, nil
 	}
-	table, err := p.load(ctx)
-	if err != nil {
-		return nil, err
+	if p.table == nil {
+		if p.err != nil {
+			return nil, p.err
+		}
+		return nil, fmt.Errorf("取申万行业分类：批次开始时没有下载到分类文件")
 	}
-	changes := table[symbol[2:]]
+	changes := p.table[symbol[2:]]
 	values := make(map[time.Time]map[string]marketdata.FieldValue)
 	for _, day := range commonsrc.DayKeys(req.Start, req.End) {
 		date := commonsrc.DateInt(day)
@@ -137,28 +140,26 @@ func (p *Provider) FetchFields(ctx context.Context, req marketdata.FieldRequest)
 	return values, nil
 }
 
-func (p *Provider) load(ctx context.Context) (map[string][]change, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.loaded {
-		return p.table, p.loadErr
+// PrepareBatch 下载这一批用的申万行业分类文件（见 marketdata.BatchFieldSource）：全市场一份，一个批次只下载一次。
+func (p *Provider) PrepareBatch(ctx context.Context, subjects []string) {
+	if !commonsrc.AnyFieldSymbol(subjects) {
+		return
 	}
 	table, err := p.download(ctx)
-	if err != nil && ctx.Err() != nil {
-		// 这一项自己被撤销（它的 K 线失败了），不算文件取不到，留给下一个标的再取。
-		return nil, err
+	if err != nil {
+		p.err = err
+		return
 	}
-	p.loaded, p.table, p.loadErr = true, table, err
-	return table, err
+	if table == nil {
+		table = map[string][]change{}
+	}
+	p.table = table
 }
 
 func (p *Provider) download(ctx context.Context) (map[string][]change, error) {
-	body, found, err := p.http.Get(ctx, p.baseURL+"/swindex/pdf/SwClass2021/StockClassifyUse_stock.xls")
+	body, err := p.http.Get(ctx, p.baseURL+"/swindex/pdf/SwClass2021/StockClassifyUse_stock.xls")
 	if err != nil {
 		return nil, fmt.Errorf("下载申万行业分类文件：%w", err)
-	}
-	if !found {
-		return nil, fmt.Errorf("%w: 申万行业分类文件不存在（404）", marketdata.ErrHTTPStatus)
 	}
 	table, err := parseClassification(body)
 	if err != nil {

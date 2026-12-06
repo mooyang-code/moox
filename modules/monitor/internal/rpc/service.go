@@ -9,6 +9,7 @@ import (
 	"github.com/mooyang-code/moox/modules/monitor/internal/store"
 	monitorpb "github.com/mooyang-code/moox/modules/monitor/proto/monitorgen"
 	"github.com/mooyang-code/moox/packages/lifecycle"
+	"github.com/mooyang-code/moox/packages/metricspb"
 	"github.com/mooyang-code/moox/packages/notification"
 )
 
@@ -27,6 +28,8 @@ type Options struct {
 	EvaluationStale func() string
 	// HostReports 处理 HostAgent 随 SyncHostAgent 带来的主机快照；为 nil 时丢弃快照。
 	HostReports func(context.Context, *monitorpb.HostReport) error
+	// MetricReports 处理各组件经 ReportMetrics 送来的指标上报，不合法的上报返回包着 ErrInvalidReport 的错误；为 nil 时丢弃上报。
+	MetricReports func(context.Context, *metricspb.MetricReport) error
 	// DigestSenderFactory 构造日报渠道发送器；为空时默认使用 notification.NewSender（单测可注入桩发送器）。
 	DigestSenderFactory func(notification.ChannelConfig) (notification.Sender, error)
 }
@@ -40,6 +43,7 @@ type Service struct {
 	lifecycle           func() *lifecycle.Controller
 	evalStale           func() string
 	hostReports         func(context.Context, *monitorpb.HostReport) error
+	metricReports       func(context.Context, *metricspb.MetricReport) error
 	digestSenderFactory func(notification.ChannelConfig) (notification.Sender, error)
 }
 
@@ -56,6 +60,7 @@ func New(repos *store.Repositories, opts Options) *Service {
 		lifecycle:           opts.Lifecycle,
 		evalStale:           opts.EvaluationStale,
 		hostReports:         opts.HostReports,
+		metricReports:       opts.MetricReports,
 		digestSenderFactory: opts.DigestSenderFactory,
 	}
 }

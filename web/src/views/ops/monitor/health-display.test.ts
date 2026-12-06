@@ -51,7 +51,6 @@ describe("health display", () => {
     expect(missing).toContain("只读密钥");
     expect(manual).toContain("moox-cli collector delist register");
     expect(manual).toContain("下架名单页");
-    expect(note?.lines.join("")).not.toContain("config edit");
     expect(note?.lines.join("")).not.toContain("setup init");
     expect(
       alertNote({ type: "business", kind: "attention", component_id: "collector", attention_kind: "delist_source_failed" })

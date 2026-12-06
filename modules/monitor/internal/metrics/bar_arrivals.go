@@ -117,7 +117,7 @@ func unixSecondsTime(value float64) (time.Time, bool) {
 }
 
 // recordBarArrivals 在指标入库的事务里记下水位前进：先读这些水位序列已提交的值，再写入新的到达记录。
-// 与消息去重同一事务，重复投递不会重复记录，入库失败重试时也不会漏记；同一根已有记录时保留最早那条。
+// 与最新值的写入同一事务：同一份上报重复提交（网关超时后重发）不会重复记录，入库失败重试时也不会漏记；同一根已有记录时保留最早那条。
 func recordBarArrivals(tx *gorm.DB, samples []Sample) error {
 	var seriesIDs []string
 	for _, sample := range samples {

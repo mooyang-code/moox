@@ -11,8 +11,10 @@ type HostRecord struct {
 	ExternalEntry  bool   `gorm:"column:c_external_entry"`
 	Description    string `gorm:"column:c_description"`
 	// SSHPort 为 0 表示控制台不能 SSH；指纹由 SSH 服务首次连接时写回，同步不会改它。
-	SSHPort        int    `gorm:"column:c_ssh_port"`
-	SSHUser        string `gorm:"column:c_ssh_user"`
+	SSHPort int    `gorm:"column:c_ssh_port"`
+	SSHUser string `gorm:"column:c_ssh_user"`
+	// SSHCredential 是用主密钥加密的 SSH 凭据（ssh 服务 model.Credential 的密文），端口为 0 时为空；每次同步按声明整体改写。
+	SSHCredential  string `gorm:"column:c_ssh_credential" json:"-"`
 	SSHFingerprint string `gorm:"column:c_ssh_fingerprint"`
 	// SignPublicKey 是这台主机的签名公钥（base64）；主机同步不改它，只有签发身份包时写入。
 	SignPublicKey string `gorm:"column:c_sign_public_key"`

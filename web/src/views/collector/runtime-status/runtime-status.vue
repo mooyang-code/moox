@@ -281,7 +281,6 @@
             </a-select>
             <a-checkbox v-model="functionFilters.abnormalOnly">只看异常</a-checkbox>
             <span class="muted toolbar-count">共 {{ filteredFunctions.length }} 个</span>
-            <a-button size="small" @click="accountVisible = true">云账号</a-button>
             <a-button size="small" @click="packageVisible = true">代码包</a-button>
           </div>
           <div ref="functionArea" class="function-area">
@@ -403,11 +402,10 @@
 
     <FunctionDetailDialog :fn="selectedFunction" :dataset-names="datasetNames" @close="selectedFunction = null" />
 
-    <CloudAccountManage v-model="accountVisible" />
     <FunctionPackageManage v-model="packageVisible" />
 
     <a-drawer v-model:visible="logVisible" :width="860" :footer="false" title="标的变更记录" unmount-on-close>
-      <ActivityLog :space-id="selectedSpaceId" :zone="displayZone" category="collector.subject_change" :page-size="20" />
+      <KeyEvents :space-id="selectedSpaceId" :zone="displayZone" :events="SUBJECT_CHANGE_EVENTS" :page-size="20" />
     </a-drawer>
   </div>
 </template>
@@ -418,7 +416,8 @@ import { useRoute, useRouter } from "vue-router";
 import { usePolling } from "@/hooks/usePolling";
 import { Message } from "@arco-design/web-vue";
 import { storeToRefs } from "pinia";
-import ActivityLog from "@/components/activity-log/index.vue";
+import KeyEvents from "@/components/key-events/index.vue";
+import { SUBJECT_CHANGE_EVENTS } from "@/components/key-events/key-events";
 import {
   clearSourceAbsences,
   getCollectorStatus,
@@ -430,7 +429,6 @@ import { useSpaceStore } from "@/store/modules/space";
 import { createLatestRequestGuard } from "@/utils/latest-request";
 import KlineRangeDialog from "@/views/collector/backfill-jobs/kline-range-dialog.vue";
 import FunctionDetailDialog from "./function-detail-dialog.vue";
-import CloudAccountManage from "@/views/collector/cloud-account/cloud-account-manage.vue";
 import FunctionPackageManage from "@/views/collector/cloud-function/function-package-manage.vue";
 import {
   CLOUD_STATE_TIP,
@@ -475,7 +473,6 @@ const functionPageSize = ref(20);
 const rangeVisible = ref(false);
 const rangeDataset = ref("");
 const logVisible = ref(false);
-const accountVisible = ref(false);
 const packageVisible = ref(false);
 
 const summary = computed(() => statusSummary(status.value));

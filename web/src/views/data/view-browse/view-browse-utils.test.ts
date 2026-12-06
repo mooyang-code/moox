@@ -7,13 +7,16 @@ import {
   buildViewFilterFieldOptions,
   defaultSeriesTag,
   exactSeriesTagFromFilters,
+  PREVIEW_MIN_BARS,
+  previewWindowDays,
+  SESSION_PREVIEW_MIN_DAYS,
   rowsToColumnNames,
   timeSeriesRowsToTableRows,
   typedValueText,
   viewModeFromDataset
 } from "./view-browse-utils";
 
-const double = "FIELD_VALUE_TYPE_DOUBLE" as const;
+const double = 3 as const;
 
 describe("buildViewFilterExprs 数值比较", () => {
   it("四个比较算子与区间都生成 double_value，并与其他条件合成单个“且”组", () => {
@@ -25,17 +28,17 @@ describe("buildViewFilterExprs 数值比较", () => {
       { fieldName: "atr", operator: "lte", value: "2", valueType: double },
       { fieldName: "boll_pctb", operator: "range", startValue: "0", endValue: "1", valueType: double }
     ]);
-    expect(spec?.group_logical).toBe("FILTER_LOGICAL_AND");
+    expect(spec?.group_logical).toBe(0);
     expect(spec?.groups).toHaveLength(1);
-    expect(spec?.groups[0].logical).toBe("FILTER_LOGICAL_AND");
+    expect(spec?.groups[0].logical).toBe(0);
     expect(spec?.groups[0].conds).toEqual([
-      { column: "subject_id", op: "FILTER_OP_EQ", values: [{ string_value: "BTC" }] },
-      { column: "rsi", op: "FILTER_OP_GT", values: [{ double_value: 70 }] },
-      { column: "rsi", op: "FILTER_OP_GTE", values: [{ double_value: 70.5 }] },
-      { column: "atr", op: "FILTER_OP_LT", values: [{ double_value: -0.001 }] },
-      { column: "atr", op: "FILTER_OP_LTE", values: [{ double_value: 2 }] },
-      { column: "boll_pctb", op: "FILTER_OP_GTE", values: [{ double_value: 0 }] },
-      { column: "boll_pctb", op: "FILTER_OP_LTE", values: [{ double_value: 1 }] }
+      { column: "subject_id", op: 1, values: [{ string_value: "BTC" }] },
+      { column: "rsi", op: 3, values: [{ double_value: 70 }] },
+      { column: "rsi", op: 4, values: [{ double_value: 70.5 }] },
+      { column: "atr", op: 5, values: [{ double_value: -0.001 }] },
+      { column: "atr", op: 6, values: [{ double_value: 2 }] },
+      { column: "boll_pctb", op: 4, values: [{ double_value: 0 }] },
+      { column: "boll_pctb", op: 6, values: [{ double_value: 1 }] }
     ]);
   });
 
@@ -45,9 +48,20 @@ describe("buildViewFilterExprs 数值比较", () => {
         { fieldName: "rsi", operator: "gt", value: "12abc", valueType: double },
         { fieldName: "rsi", operator: "eq", value: "NaN", valueType: double },
         { fieldName: "rsi", operator: "lt", value: "Infinity", valueType: double },
-        { fieldName: "trade_num", operator: "eq", value: "1.5", valueType: "FIELD_VALUE_TYPE_INT" }
+        { fieldName: "trade_num", operator: "eq", value: "1.5", valueType: 2 }
       ])
     ).toBeUndefined();
+  });
+
+  it("整数列的纯整数原样发送，超过 2^53 也不丢精度", () => {
+    const spec = buildViewFilterExprs([
+      { fieldName: "trade_num", operator: "gt", value: " 9007199254740993 ", valueType: 2 },
+      { fieldName: "trade_num", operator: "lt", value: "1e3", valueType: 2 }
+    ]);
+    expect(spec?.groups[0].conds).toEqual([
+      { column: "trade_num", op: 3, values: [{ int_value: "9007199254740993" }] },
+      { column: "trade_num", op: 5, values: [{ int_value: "1000" }] }
+    ]);
   });
 });
 
@@ -85,13 +99,13 @@ describe("defaultSeriesTag", () => {
 });
 
 describe("buildViewFilterExprs 时间列", () => {
-  const time = "FIELD_VALUE_TYPE_TIME" as const;
+  const time = 5 as const;
   const conds = (value: string, zone: string) =>
     buildViewFilterExprs([{ fieldName: "data_time", operator: "gte", value, valueType: time }], zone)?.groups[0].conds;
 
   it("墙钟按所给时区解析，提交 UTC 的 RFC3339", () => {
     expect(conds("2026-11-07 09:30", "Asia/Shanghai")).toEqual([
-      { column: "data_time", op: "FILTER_OP_GTE", values: [{ time_value: "2026-11-07T01:30:00Z" }] }
+      { column: "data_time", op: 4, values: [{ time_value: "2026-11-07T01:30:00Z" }] }
     ]);
     expect(conds("2026-11-07", "UTC")?.[0].values).toEqual([{ time_value: "2026-11-07T00:00:00Z" }]);
   });
@@ -143,11 +157,11 @@ describe("Kline series tag isolation", () => {
     expect(buildViewFilterExprs([{ fieldName: "series_tag", operator: "empty" }])).toEqual({
       groups: [
         {
-          conds: [{ column: "series_tag", op: "FILTER_OP_EQ", values: [{ string_value: "" }] }],
-          logical: "FILTER_LOGICAL_AND"
+          conds: [{ column: "series_tag", op: 1, values: [{ string_value: "" }] }],
+          logical: 0
         }
       ],
-      group_logical: "FILTER_LOGICAL_AND"
+      group_logical: 0
     });
   });
 });
@@ -184,8 +198,8 @@ describe("buildViewFilterFieldOptions", () => {
     const options = buildViewFilterFieldOptions(
       "time_series",
       [
-        { column_name: "open", value_type: "FIELD_VALUE_TYPE_DOUBLE" },
-        { column_name: "close", value_type: "FIELD_VALUE_TYPE_DOUBLE" }
+        { column_name: "open", value_type: 3 },
+        { column_name: "close", value_type: 3 }
       ],
       { open: "开盘价", close: "收盘价" }
     );
@@ -206,9 +220,9 @@ describe("buildColumnLabels", () => {
 });
 
 describe("viewModeFromDataset", () => {
-  it("treats SQL time_series data_kind as a time-series dataset", () => {
-    expect(viewModeFromDataset({ data_kind: "time_series" as never })).toBe("time_series");
-    expect(viewModeFromDataset({ data_kind: "DATA_KIND_RECORD" })).toBe("record");
+  it("treats DATA_KIND_TIME_SERIES (2) as a time-series dataset", () => {
+    expect(viewModeFromDataset({ data_kind: 2 })).toBe("time_series");
+    expect(viewModeFromDataset({ data_kind: 1 })).toBe("record");
     expect(viewModeFromDataset(undefined)).toBe("missing");
   });
 });
@@ -236,5 +250,45 @@ describe("时间值的显示", () => {
     );
     expect(row.version).toBe("2026-11-07T01:30:00Z");
     expect(row.values.close_time).toBe("2026-11-07 01:31:00 UTC");
+  });
+});
+
+describe("previewWindowDays 按频率放宽预览窗", () => {
+  it("1 分钟线保持未指定标的 1 天、指定标的 7 天", () => {
+    expect(previewWindowDays("1m")).toBe(1);
+    expect(previewWindowDays("1m", { scoped: true })).toBe(7);
+  });
+
+  it("5 分钟线放宽到 5 天，能跨过周末与三天小长假", () => {
+    expect(previewWindowDays("5m")).toBe(5);
+    expect(previewWindowDays("5m", { scoped: true })).toBe(7);
+  });
+
+  it("小时线、日线、周线、月线按至少 PREVIEW_MIN_BARS 根放宽，指定与否一样长", () => {
+    expect(PREVIEW_MIN_BARS).toBe(1440);
+    expect(previewWindowDays("1h")).toBe(60);
+    expect(previewWindowDays("1d")).toBe(1440);
+    expect(previewWindowDays("1d", { scoped: true })).toBe(1440);
+    expect(previewWindowDays("1w")).toBe(1440 * 7);
+    expect(previewWindowDays("1mo")).toBe(1440 * 31);
+    // 别名先归一：1D 即日线
+    expect(previewWindowDays("1D")).toBe(1440);
+  });
+
+  it("频率为空、秒级或解析不了时只用下限", () => {
+    expect(previewWindowDays(undefined)).toBe(1);
+    expect(previewWindowDays("", { scoped: true })).toBe(7);
+    expect(previewWindowDays("30s")).toBe(1);
+    expect(previewWindowDays("7m")).toBe(1);
+  });
+
+  it("按交易时段开市的分钟线至少 12 天，能跨过春节、国庆长假；指定标的也不少于它，更长的频率不受影响", () => {
+    expect(SESSION_PREVIEW_MIN_DAYS).toBe(12);
+    expect(previewWindowDays("1m", { session: true })).toBe(12);
+    expect(previewWindowDays("1m", { scoped: true, session: true })).toBe(12);
+    expect(previewWindowDays("5m", { session: true })).toBe(12);
+    expect(previewWindowDays("15m", { session: true })).toBe(15);
+    expect(previewWindowDays("1d", { session: true })).toBe(1440);
+    expect(previewWindowDays(undefined, { session: true })).toBe(12);
   });
 });

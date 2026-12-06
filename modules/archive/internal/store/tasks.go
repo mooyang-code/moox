@@ -224,15 +224,36 @@ func (s *Store) DeleteTask(ctx context.Context, spaceID, datasetID string) (int6
 	return deleted, err
 }
 
-// SetTaskSourceMissing 更新任务的“源数据集不存在”标记（不修改 c_status，也不覆盖 c_blocked_reason）。
-func (s *Store) SetTaskSourceMissing(ctx context.Context, spaceID, datasetID string, missing bool) error {
-	val := 0
-	if missing {
-		val = 1
-	}
-	_, err := s.db.ExecContext(ctx, `UPDATE t_archive_tasks SET c_source_missing = ?
-WHERE c_space_id = ? AND c_dataset_id = ? AND c_source_missing != ?`,
-		val, spaceID, datasetID, val)
+// SourceMissingCancelled 是源数据集被删时取消排队中运行记下的原因。
+const SourceMissingCancelled = "源数据集已从 Storage 删除"
+
+// MarkSourceMissing 把任务标为“源数据集在 Storage 中不存在”，并在同一事务里取消它排队中的运行：
+// 领取前解析不到数据集元数据，这些运行永远领不走，不取消就一直挂着。运行中的不动，由 worker 读 Storage 失败后自己结束。
+// 可以重复调用：已标记时只取消后来又进入排队的运行（例如 worker 重启把运行中的运行退回排队）。
+// 返回取消的运行数；不修改 c_status，也不覆盖 c_blocked_reason。
+func (s *Store) MarkSourceMissing(ctx context.Context, spaceID, datasetID string, now time.Time) (int, error) {
+	var cancelled int
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE t_archive_tasks SET c_source_missing = 1
+WHERE c_space_id = ? AND c_dataset_id = ? AND c_source_missing = 0`, spaceID, datasetID); err != nil {
+			return err
+		}
+		result, err := tx.ExecContext(ctx, `UPDATE t_archive_runs SET c_status = 'cancelled', c_finished_at = ?, c_message = ?
+WHERE c_space_id = ? AND c_dataset_id = ? AND c_status = 'queued'`, millisOf(now), SourceMissingCancelled, spaceID, datasetID)
+		if err != nil {
+			return err
+		}
+		affected, err := result.RowsAffected()
+		cancelled = int(affected)
+		return err
+	})
+	return cancelled, err
+}
+
+// ClearSourceMissing 清掉任务的“源数据集不存在”标记（数据集在 Storage 中重新出现），不覆盖 c_blocked_reason。
+func (s *Store) ClearSourceMissing(ctx context.Context, spaceID, datasetID string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE t_archive_tasks SET c_source_missing = 0
+WHERE c_space_id = ? AND c_dataset_id = ? AND c_source_missing = 1`, spaceID, datasetID)
 	return err
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -65,6 +66,23 @@ func (h *planHarness) failWrites(request, function string) func() {
 	}
 }
 
+// 标的变更事件的消息开头用数据集显示名（首页“最近动态”直接显示消息），dataset_id 字段保留原 ID；没有名称时退回 ID。
+func TestPlanSubjectChangeEventNamesDataset(t *testing.T) {
+	named := newPlanHarness(t, 120)
+	named.symbols.name = "现货分钟K线"
+	require.NoError(t, named.reconcile(named.reconciler()))
+	messages := named.events(EventSubjectChange)
+	require.Len(t, messages, 1)
+	require.True(t, strings.HasPrefix(messages[0], "现货分钟K线 1m："), messages[0])
+	require.Equal(t, "ds_spot", named.eventFields(EventSubjectChange)["dataset_id"])
+
+	unnamed := newPlanHarness(t, 120)
+	require.NoError(t, unnamed.reconcile(unnamed.reconciler()))
+	messages = unnamed.events(EventSubjectChange)
+	require.Len(t, messages, 1)
+	require.True(t, strings.HasPrefix(messages[0], "ds_spot 1m："), messages[0])
+}
+
 func TestPlanReconcilerFullLifecycle(t *testing.T) {
 	h := newPlanHarness(t, 120)
 	r := h.reconciler()
@@ -89,10 +107,17 @@ func TestPlanReconcilerFullLifecycle(t *testing.T) {
 		require.Len(t, h.cloudPlan(name).Datasets[0].Copies, 1)
 		require.Equal(t, "storage", function.Info.Environment["MOOX_ENTRY_HOST"])
 		require.Equal(t, "pkg", function.Info.Environment["MOOX_CODE_PACKAGE_ID"])
-		require.NotContains(t, function.Info.Environment, "MOOX_CREATE_RESERVATION_ID")
 	}
 
-	require.Len(t, h.activity.entries, 2)
+	require.Len(t, h.events(EventSubjectChange), 1)
+	require.Len(t, h.events(EventPlanApplied), 1)
+	// 换了哪些标的没有任何接口能查（fetch-plan show 只给计划 id 与状态），所以要写进事件。
+	fields := h.eventFields(EventSubjectChange)
+	require.Equal(t, "crypto", fields["space_id"])
+	require.Equal(t, "ds_spot", fields["dataset_id"])
+	require.Equal(t, strings.Join(h.symbols.subjects, ","), fields["added_subjects"])
+	require.Equal(t, strconv.Itoa(len(h.symbols.subjects)), fields["added"])
+	require.Equal(t, "", fields["removed_subjects"])
 	h.now = time.Unix(change.P, 0).Add(30 * time.Second)
 	require.NoError(t, h.reconcile(r))
 	require.Nil(t, h.open())
@@ -135,16 +160,9 @@ func TestPlanReconcilerSubjectChangeUsesTwoCopies(t *testing.T) {
 	for _, name := range h.cloudTimers() {
 		require.Len(t, h.cloudPlan(name).Datasets[0].Copies, 1, name)
 	}
-	logged := 0
-	for key := range h.activity.entries {
-		if strings.Contains(key, ".2.") {
-			logged++
-		}
-	}
-	require.Equal(t, 2, logged, "second plan writes a created and an applied entry")
-	for key := range h.activity.entries {
-		require.NotContains(t, key, ".3.", "只裁剪的计划不写活动日志")
-	}
+	// 第一份与第二份计划各写一条标的变化、一条已生效；第三份只裁剪，两条都不写。
+	require.Len(t, h.events(EventSubjectChange), 2)
+	require.Len(t, h.events(EventPlanApplied), 2)
 	require.Len(t, h.store.records, 3)
 }
 
@@ -221,31 +239,29 @@ func TestPlanReconcilerWithdrawsADatasetOnExplicitStaleRejection(t *testing.T) {
 	}
 }
 
-func TestPlanReconcilerActivityLogFailureDoesNotBlockApplied(t *testing.T) {
+// 标的变化的关键事件在登记完成后写一次，跨轮下发（中途失败重试）不会重复写；计划生效后才写已生效。
+func TestPlanReconcilerWritesSubjectChangeEventOncePerPlan(t *testing.T) {
 	h := newPlanHarness(t, 60)
-	h.activity.failures = 10
 	r := h.reconciler()
 	require.NoError(t, h.reconcile(r))
-	require.Nil(t, h.open(), "Admin 活动日志故障不得阻塞计划落库为 applied")
+	require.Nil(t, h.open())
 	require.Equal(t, store.FetchPlanApplied, h.lastRecord().Status)
-	require.Empty(t, h.activity.entries)
-	for _, name := range h.cloudTimers() {
-		require.True(t, h.timerEnabled(name), name)
-	}
+	require.Len(t, h.events(EventSubjectChange), 1)
+	require.Len(t, h.events(EventPlanApplied), 1)
 
-	// Admin 恢复后，下一次跨轮下发照常写两条日志且不重复写 start 日志。
-	h.activity.failures = 0
 	h.setSubjects(120)
 	names := h.cloudTimers()
 	recover := h.failWrites("UpdateFunctionConfiguration", names[0])
 	require.Error(t, h.reconcile(r))
 	require.NotNil(t, h.open())
-	require.Len(t, h.activity.entries, 1)
+	require.Len(t, h.events(EventSubjectChange), 2, "下发失败这一轮已写过标的变化")
+	require.Len(t, h.events(EventPlanApplied), 1, "计划还没生效")
 	recover()
 	require.NoError(t, h.reconcile(r))
 	require.Nil(t, h.open())
 	require.Equal(t, store.FetchPlanApplied, h.lastRecord().Status)
-	require.Len(t, h.activity.entries, 2)
+	require.Len(t, h.events(EventSubjectChange), 2, "重试的那一轮不重复写")
+	require.Len(t, h.events(EventPlanApplied), 2)
 }
 
 func TestPlanReconcilerRetiresFunctionsWhenSubjectsShrink(t *testing.T) {
@@ -395,6 +411,74 @@ func TestPlanManagerRunsOneWorkerPerSpaceAndDisablesRemovedSpace(t *testing.T) {
 	for _, name := range h.cloudTimers() {
 		require.False(t, h.timerEnabled(name), "every function of the removed space is disabled: %s", name)
 	}
+}
+
+// CA3：空间的对账协程退出后又重新启动（暂停后恢复、空间移出又加回）时复用同一个对账器：
+// Factory 只调用一次，操作表与各项缓存接着用，“正在暂停”的标记在重新启动时清掉。
+func TestPlanManagerReusesTheReconcilerWhenTheWorkerRestarts(t *testing.T) {
+	h := newPlanHarness(t, 60)
+	var mu sync.Mutex
+	spaces := []string{"crypto"}
+	created := 0
+	// 与线上一样：工厂先查登记表，没有才新建（见 bootstrap 的 Factory）。
+	registry := &Reconcilers{}
+	manager := &PlanManager{
+		Spaces: func(context.Context) ([]string, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			return append([]string(nil), spaces...), nil
+		},
+		Factory: func(space string) (*PlanReconciler, error) {
+			if existing := registry.Get(space); existing != nil {
+				return existing, nil
+			}
+			mu.Lock()
+			created++
+			mu.Unlock()
+			r := h.reconciler()
+			r.Now = time.Now
+			registry.Store(space, r)
+			return r, nil
+		},
+		Interval: 40 * time.Millisecond, Offset: 5 * time.Millisecond, Timeout: time.Second,
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	finished := make(chan struct{})
+	go func() { manager.Run(ctx); close(finished) }()
+	defer func() {
+		cancel()
+		<-finished
+	}()
+
+	workers := func() int {
+		manager.mu.Lock()
+		defer manager.mu.Unlock()
+		return len(manager.workers)
+	}
+	require.Eventually(t, func() bool { return len(h.cloudTimers()) == 2 }, 5*time.Second, 10*time.Millisecond, "空间协程建出函数")
+	reconciler := registry.Get("crypto")
+	require.NotNil(t, reconciler)
+	mu.Lock()
+	spaces = nil // 空间移出：协程做停用收尾后退出
+	mu.Unlock()
+	ops := reconciler.ops()
+	require.Eventually(t, func() bool { return workers() == 0 }, 5*time.Second, 10*time.Millisecond, "定时器确认停用后协程才退出")
+	require.True(t, reconciler.pausing.Load(), "停用收尾时置位“正在暂停”")
+
+	mu.Lock()
+	spaces = []string{"crypto"} // 空间加回来：协程重新启动
+	mu.Unlock()
+	require.Eventually(t, func() bool { return workers() == 1 }, 5*time.Second, 10*time.Millisecond)
+	manager.mu.Lock()
+	worker := manager.workers["crypto"]
+	manager.mu.Unlock()
+	mu.Lock()
+	require.Equal(t, 1, created, "对账器只建一次")
+	mu.Unlock()
+	require.Same(t, reconciler, worker.reconciler, "复用同一个对账器")
+	require.Same(t, reconciler, registry.Get("crypto"), "对账器只在登记表里有一份")
+	require.Same(t, ops, reconciler.ops(), "操作表也是同一个")
+	require.False(t, reconciler.pausing.Load(), "重新启动时清掉“正在暂停”")
 }
 
 func TestPlanReconcilerCreateFailureDoesNotBlockExistingFunctions(t *testing.T) {

@@ -19,7 +19,8 @@ const (
 )
 
 const (
-	// lagWarn、lagError 是自动巡检落后的告警阈值：正常情况下滞后不超过一个扫描槽（5 分钟）加偏移。
+	// lagWarn、lagError 是自动巡检落后的告警阈值。来源会给出没有成交的根时，正常滞后只有一个扫描槽（5 分钟）加偏移；
+	// 来源不给、要等一次复查间隔（3 分钟）才能确认缺失时，稳态滞后封顶约 11～12 分钟，阈值取在它之上。
 	lagWarn  = 15 * time.Minute
 	lagError = time.Hour
 	// healthWindow 是统计实时缺口与失败分块的时间窗口。
@@ -41,7 +42,8 @@ type DatasetHealth struct {
 	DatasetID string
 	Frequency string
 	Subjects  int
-	// EffectiveFrom 是时间线的起点（最早一次采集计划生效的周期，重新登记后是重新登记的生效周期）；
+	// EffectiveFrom 是时间线现存最早一行的生效点：维护任务清掉超出保留期的旧行后只留一行作基线（见 maintenance），
+	// 所以它会随清理逐步前移，不能当首次采集的时间看；重新登记后是重新登记的生效周期。
 	// InspectedUntil 是自动巡检已查到的时间（不含），没有巡检过为零值。
 	EffectiveFrom  time.Time
 	InspectedUntil time.Time
@@ -114,14 +116,14 @@ func Health(ctx context.Context, source TimelineSource, repo HealthStore, spaceI
 			DatasetID: datasetID, Frequency: frequencyName, Subjects: len(last.Subjects), EffectiveFrom: time.Unix(segments[0].From, 0).UTC(),
 			InspectedUntil: watermarks[key], FailedChunks: failed[key], AbsentBars: absent[key],
 		}
-		// 巡检落后是“超出预期多久”：自动补采只扫到 alignDown(now - 迟到容忍 - 一个周期)（不含），水位之后第一根未检查的
-		// K 线从 alignUp(水位) 开始，要到 它 + 两个周期 + 迟到容忍 才进入扫描范围，从那一刻起算。不能直接用
+		// 巡检落后是“超出预期多久”：自动补采只扫到 alignDown(now - 迟到容忍)（不含），水位之后第一根未检查的
+		// K 线从 alignUp(水位) 开始，要到它收盘加迟到容忍才进入扫描范围，从那一刻起算。不能直接用
 		// “应扫到的时间 - 水位”，否则 1h 等低频数据集每个整点刚过、下一个扫描槽到来之前都会一下子“滞后”一个周期。
 		baseline := health.InspectedUntil
 		if baseline.IsZero() {
 			baseline = health.EffectiveFrom
 		}
-		expected := alignUp(spaceID, frequency, baseline).Add(2*frequency.NominalDuration() + time.Duration(last.LatenessS)*time.Second)
+		expected := frequency.BarEnd(alignUp(spaceID, frequency, baseline)).Add(scanLateness(segments, baseline))
 		health.InspectLag = max(now.Sub(expected), 0)
 		if stat := gaps[key]; stat != nil {
 			health.GapBars, health.GapSubjects = stat.bars, len(stat.subjects)

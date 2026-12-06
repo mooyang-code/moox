@@ -90,7 +90,7 @@ import PageTitleTabs from "@/components/page-title-tabs/index.vue";
 import { computed, reactive, ref, watch } from "vue";
 import { listAllFactorTasks } from "@/api/factor";
 import { validateStrategy } from "@/api/strategy";
-import type { StrategyTaskRequirement, ValidateStrategyResult } from "@/api/strategy-types";
+import type { StrategyTaskRequirement, ValidateStrategyResult } from "@/api/strategy/types";
 import ResolvedTable from "@/views/strategy/components/strategy-resolved-table.vue";
 import ResultItems from "@/views/strategy/components/strategy-result-items.vue";
 import { enabledTasks, type TaskOption } from "@/views/strategy/components/task-options";
@@ -141,7 +141,7 @@ const { requirement: fetchedRequirement, reload: reloadRequirement } = useTaskRe
 );
 const requirement = computed(() => (props.managedRequirement ? (props.requirement ?? null) : fetchedRequirement.value));
 const pool = computed(() => Boolean(requirement.value?.pool));
-// 试算只绑主帧市场的任务（不含参考市场与附加来源）
+// 试算只绑主帧市场的任务（不含附加来源）
 const activeMarkets = computed(() => mainMarkets(requirement.value, singleMarket.value || ""));
 const tasksChosen = computed(() => activeMarkets.value.some(market => selected[market]));
 // 选了任务就要把需要的市场都选全；一个都不选只校验 DSL。

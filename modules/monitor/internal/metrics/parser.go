@@ -64,11 +64,18 @@ func (l Limits) normalized() Limits {
 	return l
 }
 
+// Envelope 是一份上报里样本共用的身份：上报方、上报标识（ReportMessageID）与观测时刻（Monitor 收到这份上报的时刻）。
 type Envelope struct {
 	ServiceName string
 	InstanceID  string
 	MessageID   string
 	ObservedAt  time.Time
+}
+
+// ReportMessageID 是一份上报的标识：启动标识加上报序号。它记在这份上报写入的每条序列上（c_message_id），
+// 概览按前缀判断序列的最新值是不是上报方当前这次启动报的。
+func ReportMessageID(bootID string, sequence uint64) string {
+	return fmt.Sprintf("%s-%020d", bootID, sequence)
 }
 
 type Sample struct {
@@ -90,7 +97,6 @@ const (
 	RejectChecksum      = "checksum"
 	RejectLimitExceeded = "limit_exceeded"
 	RejectParse         = "parse"
-	RejectSpace         = "space"
 )
 
 type rejectError struct {
@@ -121,7 +127,7 @@ func DecodeSnapshot(snapshot *metricspb.MetricSnapshot, limits Limits) ([]byte, 
 		return nil, fmt.Errorf("unsupported metric snapshot schema_version %d", snapshot.GetSchemaVersion())
 	}
 	limits = limits.normalized()
-	// 传输压缩由事件信封层完成，快照里的 Data 恒为 Prometheus 文本原文。
+	// 上报方不压缩快照（跨主机时由网关客户端压缩），快照里的 Data 恒为 Prometheus 文本原文。
 	if int64(len(snapshot.GetData())) > limits.MaxUncompressedBytes {
 		return nil, rejected(RejectLimitExceeded, fmt.Errorf("snapshot exceeds %d bytes", limits.MaxUncompressedBytes))
 	}

@@ -36,11 +36,8 @@ type Strategy struct {
 	Market Market
 	// MarketDeclared 为真表示 DSL 里显式写了 market。
 	MarketDeclared bool
-	// ReferenceMarkets 是 market.reference 写出的参考市场（S3）：单市场策略额外绑定的另一个市场的任务，只用于 age_markets: all
-	// 的年龄判定，不参与选择与下单。
-	ReferenceMarkets []string
-	Universe         Universe
-	Rules            []Rule
+	Universe       Universe
+	Rules          []Rule
 	// Pool 非空表示策略池：与 Rules 互斥（见 pool.go）。
 	Pool      *StrategyPool
 	Portfolio Portfolio

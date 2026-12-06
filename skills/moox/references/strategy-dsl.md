@@ -46,13 +46,13 @@ market:
 - 不写 `market` 时按实例唯一绑定的因子任务的市场取默认值（现货任务就是 spot/spot）；绑定了两个任务必须写。`select` 为 spot 或 swap 时可省略 `prefer`。股票（A 股、港股）不允许写 `market`。
 - 同一个币的现货和永续是两个独立的目标，不互相抵消；空头一律在永续。
 - 上期已持有正权重目标的币，本期沿用它所在的市场（避免永续偶尔缺数时来回倒仓），直到权重归零。
-- 一个市场的因子本期被跳过，或失败（时序因子在该市场整体晚到、读取的标的全部失败；失败的标的占比超过 `portfolio.max_missing`，已持仓的币即使年龄没通过也计入）时，这个市场的币本期不可用：已持仓的保持不动（包括永续空头），新开仓用另一个市场。选币市场、或所有市场都这样不可用时整期按 `market_failed` 跳过（数据类原因，不是“积累中”，持续出现要看数据集新鲜度告警）。只涉及单个市场的策略仍按普通缺数处理。
+- 一个市场的因子本期被跳过，或失败（时序因子在该市场整体晚到、读取的标的全部失败；失败的标的占比超过 `portfolio.max_missing`，已持仓的币即使年龄没通过也计入）时，这个市场的币本期不可用：已持仓的保持不动（包括永续空头），新开仓用另一个市场。选币市场、或所有市场都这样不可用时整期按 `market_failed` 跳过（数据类原因，积累期之内显示“积累中”，持续出现要看数据集新鲜度告警）。单市场策略的因子被整体跳过也记这个原因；失败比例超限仍按普通缺数处理（`too_many_missing`）。
 - **输入方式**：涉及现货和永续的模式，现货、永续各绑一个因子任务（`--factor-task spot=… --factor-task swap=…`）；永续上失败的币现货照常，永续的因子被跳过时永续不可用、已持仓的永续保持不动。
 - **规则级市场**：模式含两个市场（`both/*`、`spot/swap`）时，规则可写 `market: spot` 或 `market: swap`，这条规则只用该市场的因子值选择、目标也落在该市场，同一个币在两条规则里可以落在不同市场（不互相抵消）；不沿用上期持仓市场，缺数与年龄按这个市场判断，这个市场不可用时只冻结它在这个市场的持仓。写了它的策略必须显式写 `market`；单市场模式下只能写与策略相同的市场；`market: spot` 的规则不能做空。
 - 现货、永续两个任务的策略也可以写 `factor_params`：同一份参数提交给两个任务，可变成员在两个任务里都要有。
 - 现货权重之和超过 1、总敞口超过 `leverage` 时，按比例缩小并在摘要注明，不会整期跳过。
 
-- **参考市场**：单市场策略可写 `market: {select: swap, reference: [spot]}`，额外绑定另一个市场的任务（`--factor-task spot=…`），只用于 `age_markets: all` 的年龄判定，不参与选择与下单。只能写模式不涉及的市场；必须有规则写 `age_markets: all`；不支持 `factor_params`、池成员不能写。
+- **只在一个市场下单、年龄两个市场都要够**：写两个市场（`market: {select: both, prefer: swap}`）并给规则写规则级 `market`（例如 `market: swap`）：两个市场都绑任务、都判年龄，`age_markets: all` 要求两边都满 N 根，目标只落在规则写的那个市场。
 
 ### sources：附加列来源
 
@@ -97,7 +97,7 @@ strategy_pool:
 portfolio: {leverage: 1, max_weight: 0.1}
 ```
 
-- 现货、永续成员必须显式写 `market`；股票策略不写 `market`，池绑定 `equity` 任务时按股票成员处理（股票与现货、永续成员不能混用，股票池只做多、`leverage ≤ 1`，停牌不清算）。成员不能是池、不能用 `factor_params`、不能写 `sources` 与 `market.reference`，写了 `bar` 的要与池一致（这些保存池定义时就检查）；没写 `market` 的现货、永续成员保存时放行，启用时拒绝。池不写 `market`、`universe`、`factor_params`。
+- 现货、永续成员必须显式写 `market`；股票策略不写 `market`，池绑定 `equity` 任务时按股票成员处理（股票与现货、永续成员不能混用，股票池只做多、`leverage ≤ 1`，停牌不清算）。成员不能是池、不能用 `factor_params`、不能写 `sources`，写了 `bar` 的要与池一致（这些保存池定义时就检查）；没写 `market` 的现货、永续成员保存时放行，启用时拒绝。池不写 `market`、`universe`、`factor_params`。
 - 组合约束（按成员汇总的分配比例，要求每个成员单方向：规则全部做多或全部做空）：
   ```yaml
   strategy_pool:
@@ -244,25 +244,25 @@ stop:
 
 写入生产的策略定义和实例属于外部写操作，每一步先告诉用户并等确认。
 
-1. **本地先看语法**：用 `moox-cli strategy validate`（只校验语法与结构，并在选定因子任务的结果 View 最近一期上试算一次，结果不落库；引用了不存在的列时报错带最接近的列名和该任务的全部列）。
+1. **本地先看语法**：用 `moox-cli strategy validate`（只校验语法与结构，并在选定因子任务的结果 View 最近一期上试算一次，结果不落库；引用了不存在的列时报错带最接近的列名和该任务的全部列）。只看语法和策略池时可以不带 `--factor-task` 与 `--space-id`；给了 `--factor-task` 就要写明空间。
 
    ```bash
-   moox-cli strategy validate --dsl-file s.yaml --factor-task spot=<现货任务> [--factor-task swap=<永续任务>]
+   moox-cli strategy validate --space-id <空间> --dsl-file s.yaml --factor-task spot=<现货任务> [--factor-task swap=<永续任务>]
    ```
 
 2. **创建定义**：`moox-cli strategy create --dsl-file s.yaml`；已有定义用 `strategy update --strategy-id <ID> --dsl-file s.yaml` 修改；删除用 `strategy delete`（默认只预览）。创建后用 `strategy show --strategy-id <ID>` 读回 DSL 核对。
-3. **创建实例**：`strategy instance create --strategy-id <ID> --factor-task <市场>=<因子任务>`（可重复：市场模式含现货和永续时 `spot=…` 与 `swap=…` 两个都要给；股票策略 `equity=…`；默认停用；加 `--enable` 创建即启用）。市场必须是任务源数据集真实的市场。因子任务要是本空间里运行中的任务（启用时核对），**创建后不能改**；一个任务可以被多个实例引用，只有 DSL 写了 `factor_params` 的实例启用时独占关联主帧任务：创建时不检查，主帧任务已关联到别的实例时启用被拒（“关联的是实例 X，不是本实例”）。已停用的实例可以用 `strategy instance delete --instance-id <实例>` 删除，关联到它的因子任务和结果数据集一起删除、不可恢复（还被别的实例引用时拒绝，先删引用方）；没关联到它的任务保留，只有固定成员的任务不随任何实例删除，不用了要手动停用；停用期间可以用 `strategy instance update` 改绑策略定义与账户。
+3. **创建实例**：`strategy instance create --space-id <空间> --strategy-id <ID> --factor-task <市场>=<因子任务>`（可重复：市场模式含现货和永续时 `spot=…` 与 `swap=…` 两个都要给；股票策略 `equity=…`；默认停用；加 `--enable` 创建即启用）。市场必须是任务源数据集真实的市场。因子任务要是本空间里运行中的任务（启用时核对），**创建后不能改**；一个任务可以被多个实例引用，只有 DSL 写了 `factor_params` 的实例启用时独占关联主帧任务：创建时不检查，主帧任务已关联到别的实例时启用被拒（“关联的是实例 X，不是本实例”）。已停用的实例可以用 `strategy instance delete --space-id <空间> --instance-id <实例>` 删除，关联到它的因子任务和结果数据集一起删除、不可恢复（还被别的实例引用时拒绝，先删引用方）；没关联到它的任务保留，只有固定成员的任务不随任何实例删除，不用了要手动停用；停用期间可以用 `strategy instance update` 改绑策略定义与账户。
    不挂账户的是观察实例：只计算目标权重、不投递，适合先验证。
    需要先看历史表现时用 `strategy replay start`（与 `validate` 同样给 `--factor-task`，加 `--from`、`--to`、费率与可选的 `--slippage-bps`）；声明了 `factor_params` 的策略只能加 `--input compute`（因子现算），它不支持策略池与股票。
-4. **启用**：`strategy instance enable --instance-id <ID>`（`disable` 停用；两者不带 `--yes` 只预览，确认后加 `--yes`）。启用时才解析列、成员契约和市场类型，列不存在或现货做空等问题在这一步被拒绝；
+4. **启用**：`strategy instance enable --space-id <空间> --instance-id <ID>`（`disable` 停用；两者不带 `--yes` 只预览，确认后加 `--yes`）。启用时才解析列、成员契约和市场类型，列不存在或现货做空等问题在这一步被拒绝；
    任务刚建、结果 View 还没数据时可能因“还没有数据（覆盖范围未知）”被拒，等任务算出几个周期后再启用。
    挂账户的实例停用后，Strategy 调一次 Trade 关闭会话，Trade 撤掉最后一份目标的挂单（持仓不动）。返回“实例已停用，但 Trade 未确认”时实例已经停用，
    等 Trade 可用后对它再执行一次 `disable --yes` 重试；没确认期间最后一份目标最多执行到有效期结束（2 根 K 线），要立刻停手就请用户在管理台暂停这个组合账户的自动执行。
-5. **看结果**：`strategy result list --instance-id <ID>`、`strategy target list --instance-id <ID>`（当前会话最新的 ok 目标）；控制台 `/strategy/detail/<实例ID>`。
+5. **看结果**：`strategy result list --space-id <空间> --instance-id <ID>`、`strategy target list --space-id <空间> --instance-id <ID>`（当前会话最新的 ok 目标）；控制台 `/strategy/detail/<实例ID>`。
    挂账户的实例启用后先试运行（只发带影子标记的目标，Trade 不下单），观察实例启用即确认。确认实盘要用户决定：
-   1. 先 `trade shadow list --instance-id <ID>` 把影子目标给用户看；
-   2. `strategy instance confirm --instance-id <ID>` 预览，拿到预览里的 `session_id`；
-   3. 用户确认后执行 `strategy instance confirm --instance-id <ID> --session-id <预览里的 session_id> --yes`，也可以请用户在管理台点“确认实盘”。
+   1. 先 `trade shadow list --space-id <空间> --instance-id <ID>` 把影子目标给用户看；
+   2. `strategy instance confirm --space-id <空间> --instance-id <ID>` 预览，拿到预览里的 `session_id`；
+   3. 用户确认后执行 `strategy instance confirm --space-id <空间> --instance-id <ID> --session-id <预览里的 session_id> --yes`，也可以请用户在管理台点“确认实盘”。
 
    `lifecycle` 命令只管模块级的暂停与恢复，不能确认实例。
 
@@ -275,7 +275,7 @@ stop:
     - 原样提交一次实例修改，只清这一个实例：
         1. 停用实例（停用的实例上没有会话，停用之后马上能 update）；
         2. `moox-cli strategy instance show --space-id <空间> --instance-id <ID>`，记下 `strategy_id` 和 `logical_account_id`；
-        3. `moox-cli strategy instance update --space-id <空间> --instance-id <ID> --strategy-id <原值> --logical-account-id <原值>`。两条命令的 `--space-id` 默认是 `crypto`，别的空间的实例不写会报“实例不在当前空间”。
+        3. `moox-cli strategy instance update --space-id <空间> --instance-id <ID> --strategy-id <原值> --logical-account-id <原值>`。两条命令都要写实例所在的空间。
            **漏写 `--logical-account-id` 等于解绑组合账户**（这个参数是整体替换，留空表示观察实例）；原来就是观察实例的不写；
     - 改一下 DSL 文本（`strategy update`）：代价是共用这个定义的所有实例下次启用都会清空。
 - 引用的因子定义哈希变了（见 [factor-dsl.md](factor-dsl.md)“修改已有因子的定义”），引用它的实例同样要重新启用。
@@ -289,7 +289,7 @@ stop:
 | 保存即拒绝，提示 type 只能是 rank | 规则类型只有 `rank` | 固定标的择时写成显式 `pool` 加 `hold`（第 2 节“固定标的择时”）；每根开一批写成 `holding: {bars, offsets: all}` |
 | “因子现算”回放报本地数据覆盖不足或多数标的预热不足 | 因子机本地只按成员回看补历史，新装或新进名单的标的本地很浅 | 先对该因子任务在回放区间上执行一次 `factor recalc`（会把本地历史从 Storage 补到区间之前），再重新发起回放 |
 | 回放被拒，提示声明了 `factor_params` 的策略只能用“因子现算”来源 | View 里的历史因子值是按当时提交的参数算的 | 加 `--input compute`；策略池与股票不支持现算，这类调参策略不能回放 |
-| 池定义保存被拒，提示成员不存在或不能进池 | 成员是池、用了 `factor_params`、写了 `sources` 或 `market.reference`，或 `bar` 与池不一致 | 先修好成员策略再引用 |
+| 池定义保存被拒，提示成员不存在或不能进池 | 成员是池、用了 `factor_params`、写了 `sources`，或 `bar` 与池不一致 | 先修好成员策略再引用 |
 | 池实例启用被拒，提示成员没有显式写 market | 现货、永续成员必须写 `market`；只有池绑定 `equity` 任务时，成员按股票成员处理、可以不写 | 给成员策略补上 `market` |
 | 提示 `cap × 选中数量 < total` | 预算分不完 | 调大 `cap` 或 `select.top`，或调小 `total` |
 | 提示使用了 `max_age_bars` 必须写 `allow_empty: true` | 只保留新标的的规则经常没有候选，不写会让整期守门跳过 | 在这条规则上写 `allow_empty: true` |

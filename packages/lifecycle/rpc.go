@@ -10,7 +10,7 @@ import (
 	"github.com/mooyang-code/moox/packages/commonpb"
 )
 
-// 生命周期的 RPC（设计 3.7）：采集、因子引擎、策略、Trade、因子管理、归档管理的服务各有 GetLifecycle、ControlLifecycle
+// 生命周期的 RPC（设计 3.7）：采集、因子引擎、策略、Trade 的服务各有 GetLifecycle、ControlLifecycle
 // 两个方法，请求与响应是 commonpb 里同一组消息。服务端每个模块只写一行转给控制器（下面两个方法）；调用方用 Remote 经网关调用。
 
 // 两个方法的方法名。
@@ -22,12 +22,6 @@ const (
 // errNotReady 是控制器还没建好时的回答（模块启动中）。
 const errNotReady = "模块的生命周期还没有就绪，稍后重试"
 
-// Settled 先推进一次恢复追赶（重新读取追赶进度，追平且设为自动放行的就此放行），再返回状态。
-func (c *Controller) Settled(ctx context.Context) State {
-	c.settle(ctx)
-	return c.State()
-}
-
 // CaughtUp 报告模块是否已追平：不在恢复追赶中为真；恢复追赶中要有追赶进度且已追平。
 func (s State) CaughtUp() bool {
 	if s.Stage != StageResuming {
@@ -36,16 +30,12 @@ func (s State) CaughtUp() bool {
 	return s.Catchup != nil && s.Catchup.CaughtUp
 }
 
-// GetLifecycle 实现各模块服务的 GetLifecycle：refresh_catchup 为真时先推进一次恢复追赶；控制器为 nil（模块启动中）时返回 INNER_ERR。
-func (c *Controller) GetLifecycle(ctx context.Context, req *commonpb.GetLifecycleReq) (*commonpb.GetLifecycleRsp, error) {
+// GetLifecycle 实现各模块服务的 GetLifecycle：只读当前状态，不推进恢复追赶；控制器为 nil（模块启动中）时返回 INNER_ERR。
+func (c *Controller) GetLifecycle(_ context.Context, _ *commonpb.GetLifecycleReq) (*commonpb.GetLifecycleRsp, error) {
 	if c == nil {
 		return &commonpb.GetLifecycleRsp{RetInfo: retInfo(commonpb.ErrorCode_INNER_ERR, errNotReady)}, nil
 	}
-	state := c.State()
-	if req.GetRefreshCatchup() {
-		state = c.Settled(ctx)
-	}
-	return &commonpb.GetLifecycleRsp{RetInfo: retInfo(commonpb.ErrorCode_SUCCESS, ""), Lifecycle: Snapshot(state)}, nil
+	return &commonpb.GetLifecycleRsp{RetInfo: retInfo(commonpb.ErrorCode_SUCCESS, ""), Lifecycle: Snapshot(c.State())}, nil
 }
 
 // ControlLifecycle 实现各模块服务的 ControlLifecycle：请求不合法为 INVALID_PARAM，当前状态不允许为 CONFLICT，
@@ -89,15 +79,10 @@ type Remote struct {
 	Service string
 }
 
-// Status 读模块的当前状态，不推进恢复追赶。
-func (r *Remote) Status(ctx context.Context) (State, error) { return r.get(ctx, false) }
-
-// Catchup 先让模块推进一次恢复追赶再读状态：进度是最新的，追平且设为自动放行的模块就此放行。
-func (r *Remote) Catchup(ctx context.Context) (State, error) { return r.get(ctx, true) }
-
-func (r *Remote) get(ctx context.Context, refresh bool) (State, error) {
+// Status 读模块的当前状态：模块只回报最近一次周期刷新的结果，这里不推进恢复追赶。
+func (r *Remote) Status(ctx context.Context) (State, error) {
 	rsp := &commonpb.GetLifecycleRsp{}
-	if err := r.Gateway.Invoke(ctx, r.Service, GetMethod, &commonpb.GetLifecycleReq{RefreshCatchup: refresh}, rsp); err != nil {
+	if err := r.Gateway.Invoke(ctx, r.Service, GetMethod, &commonpb.GetLifecycleReq{}, rsp); err != nil {
 		return State{}, fmt.Errorf("调用 %s/%s：%w", r.Service, GetMethod, err)
 	}
 	if code := rsp.GetRetInfo().GetCode(); code != commonpb.ErrorCode_SUCCESS {

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	storagepb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange/stockfeed"
 	"github.com/mooyang-code/moox/modules/trade/internal/execution"
@@ -79,7 +80,7 @@ func (c catalog) Descriptor(name exchange.Exchange) (execution.ExchangeDescripto
 	return descriptor, ok
 }
 
-// 标的表：恒生指数成分加库里已有的标的；每手股数取自快照、逐只不同；取不到每手股数的新标的不收录，库里已有的沿用原规则。
+// 标的表：hk_hsi 标签成员（恒生指数成分）加库里已有的标的；每手股数取自快照、逐只不同；取不到每手股数的新标的不收录，库里已有的沿用原规则。
 func TestListInstrumentsUsesLotSizeFromSnapshot(t *testing.T) {
 	now := hkt("2026-11-17 08:30:00")
 	var asked []string
@@ -92,17 +93,17 @@ func TestListInstrumentsUsesLotSizeFromSnapshot(t *testing.T) {
 			"00011.XHKG": {InstrumentID: "00011.XHKG", Last: "120.000"},
 		}, nil
 	}
-	constituents := func(context.Context) ([]string, error) {
+	members := func(context.Context) ([]string, error) {
 		return []string{"00700.XHKG", "00005.XHKG", "09988.XHKG", "01810.XHKG"}, nil
 	}
 	old := stockInstrument("00011.XHKG", 200, hkt("2026-11-01 08:30:00"))
 	seed := func(context.Context) ([]exchange.Instrument, error) {
 		return []exchange.Instrument{old, stockInstrument("00700.XHKG", 50, hkt("2026-11-01 08:30:00"))}, nil
 	}
-	market := NewMarketFrom(quotes, constituents, seed)
+	market := NewMarketFrom(quotes, members, seed)
 	market.Now = func() time.Time { return now }
 	require.NoError(t, market.RefreshList(context.Background()))
-	require.Equal(t, []string{"00700.XHKG", "00005.XHKG", "09988.XHKG", "01810.XHKG", "00011.XHKG"}, asked, "成分与库里已有的标的都要取快照，重复的只取一次")
+	require.Equal(t, []string{"00700.XHKG", "00005.XHKG", "09988.XHKG", "01810.XHKG", "00011.XHKG"}, asked, "成员与库里已有的标的都要取快照，重复的只取一次")
 	instruments, err := market.LoadInstruments(context.Background())
 	require.NoError(t, err)
 	byID := map[string]exchange.Instrument{}
@@ -128,7 +129,7 @@ func TestListInstrumentsUsesLotSizeFromSnapshot(t *testing.T) {
 	require.NotContains(t, byID, "01810.XHKG")
 }
 
-// 一只都取不到每手股数时刷新失败，沿用已有列表；成分接口失败同样不替换。
+// 一只都取不到每手股数时刷新失败，沿用已有列表；读成员失败同样不替换。
 func TestListInstrumentsFailsWithoutAnyLotSize(t *testing.T) {
 	market := NewMarketFrom(
 		func(context.Context, []string) (map[string]stockquote.Quote, error) {
@@ -144,12 +145,36 @@ func TestListInstrumentsFailsWithoutAnyLotSize(t *testing.T) {
 	require.True(t, errors.Is(failing.RefreshList(context.Background()), stockquote.ErrTimeout))
 }
 
+// emptyTag 是只回空成员列表的网关替身，记下请求的空间和标签。
+type emptyTag struct{ space, tag string }
+
+func (e *emptyTag) Invoke(_ context.Context, _, _ string, request, response any) error {
+	req := request.(*storagepb.ListTagMembersReq)
+	e.space, e.tag = req.GetSpaceId(), req.GetTagId()
+	response.(*storagepb.ListTagMembersRsp).RetInfo = &storagepb.RetInfo{Code: storagepb.ErrorCode_SUCCESS}
+	return nil
+}
+
+// NewMarket 读 stockhk/hk_hsi 的启用成员；标签没有启用成员时刷新失败（库里已有的标的不能顶替名单），不取快照。
+func TestNewMarketReadsHSITagAndRejectsEmptyTag(t *testing.T) {
+	gateway := &emptyTag{}
+	seed := func(context.Context) ([]exchange.Instrument, error) {
+		return []exchange.Instrument{stockInstrument("00700.XHKG", 100, hkt("2026-11-01 08:30:00"))}, nil
+	}
+	market := NewMarket(gateway, seed)
+	require.ErrorContains(t, market.RefreshList(context.Background()), "标签 stockhk/hk_hsi 没有启用成员")
+	require.Equal(t, "stockhk", gateway.space)
+	require.Equal(t, "hk_hsi", gateway.tag)
+}
+
 func TestMarketIsHKEXWithFilledBook(t *testing.T) {
 	market := NewMarket(nil, nil)
 	require.Equal(t, exchange.ExchangeHKEX, market.Exchange)
 	require.True(t, market.FillEmptyBook)
 	require.True(t, market.QuoteTimeIsLastTrade)
 	require.Equal(t, exchange.ExchangeHKEX, stockfeed.NewAdapter(market).Exchange())
+	require.ErrorContains(t, market.RefreshList(context.Background()), "网关客户端未配置", "没有网关时刷新报错，不空指针崩溃")
+	require.ErrorContains(t, NewMarketFrom(nil, nil, nil).RefreshList(context.Background()), "港股标的范围来源未配置")
 }
 
 // 腾讯 r_hk 第 30 字段是最后一笔成交的时间（2026-11-18 盘中实测：00027 相隔 22 秒两次都是 09:42:43）。

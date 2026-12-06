@@ -64,8 +64,9 @@ type DatasetFrequencyStatus struct {
 	Producer, SpaceID, DatasetID, Freq, Status, Reason string
 	// ServiceName 是上报这项数据集指标的服务（组件 ID）。
 	ServiceName string
-	// DisplayName 是生产者随期望清单上报的展示名称（moox_<模块>_dataset_info 的 name 标签，例如策略实例名），
-	// 没有上报时为空，由调用方退回 Storage 里的数据集名称或数据集 ID。
+	// DisplayName 是数据集在页面与告警里的名称：优先生产者随期望清单上报的（moox_<模块>_dataset_info 的 name 标签，
+	// 例如策略实例名），没有上报时取 Storage 里登记的数据集名称（见 Builder.datasetDisplayName），两者都没有才为空，
+	// 由调用方退回数据集 ID。
 	DisplayName string
 	// PrimaryDatasetID 只对 Storage View 填写，等于 View 所属的数据集（每个数据集恰好一个 View），
 	// 用来把 View 的事实连回产出它输入的数据集；其他生产者为空。
@@ -384,6 +385,8 @@ type datasetValues struct {
 	reportedAt    time.Time
 	// confirmedAt 是能确认最新一根“到此刻还没更新”的时刻，即生产者上报快照的时刻；多个实例合并后见 confirmedUntil。
 	confirmedAt time.Time
+	// declaredLateness 是采集任务声明的允许迟到（见 inventoryDeclaredLateness），只有采集类数据集有；0 表示没有声明。
+	declaredLateness time.Duration
 }
 
 const (
@@ -527,7 +530,8 @@ func (b Builder) buildDatasets(ctx context.Context, spaceID string, now time.Tim
 			}
 		}
 	}
-	// 名称只用于给检查起名：若某个服务单独上报了 _dataset_info，补读出错也不让概览失败。
+	// 名称用于给检查起名和填数据集行的展示名，缺了不影响状态判断：若某个服务单独上报了 _dataset_info，
+	// 补读出错也不让概览失败。
 	for pk := range infoOnlyPrefixes {
 		rows, err := b.Metrics.Catalog().ListSeriesByNames(ctx, pk.service, []string{pk.prefix + "info"}, maxDatasetNameSeries)
 		if err != nil {
@@ -739,21 +743,35 @@ func (b Builder) buildDatasets(ctx context.Context, spaceID string, now time.Tim
 	}
 	displayNames := datasetDisplayNames(index.infoRows, spaceID)
 	clocks := b.spaceClocks(ctx, now)
+	declaredLateness := b.inventoryDeclaredLateness(ctx, now)
 	out := make([]DatasetFrequencyStatus, 0, len(aggregated))
 	for identity, current := range aggregated {
 		clock, ok := clocks[current.key.spaceID]
 		if !ok {
 			clock = spaceClock{err: marketclock.ErrNoTradingCalendar}
 		}
+		current.value.declaredLateness = declaredLateness[datasetScopeKey(
+			current.key.spaceID, current.key.datasetID, strings.ToLower(current.key.freq))]
 		item := datasetStatus(now, current.key, current.value, b.Policy, clock)
-		item.DisplayName = displayNames[identity]
+		item.DisplayName = b.datasetDisplayName(ctx, displayNames[identity], item)
 		out = append(out, item)
 	}
 	for identity, item := range seedingPending {
-		item.DisplayName = displayNames[identity]
+		item.DisplayName = b.datasetDisplayName(ctx, displayNames[identity], item)
 		out = append(out, item)
 	}
 	return out, nil
+}
+
+// datasetDisplayName 给数据集行填展示名：优先生产者随期望清单上报的名称（策略实例名等），没有上报就取 Storage 里登记的
+// 数据集名称。名称来自按空间缓存 1 分钟的数据集清单（同一轮里 View 判存活、告警取名称读的是同一份），不会逐个数据集去问 Storage；
+// Storage 里也查不到时留空，由调用方退回数据集 ID。View 行的 DatasetID 就是它所属数据集的 ID（见上面建 storage_view 键处），
+// 不用再按 PrimaryDatasetID 换一次。
+func (b Builder) datasetDisplayName(ctx context.Context, reported string, item DatasetFrequencyStatus) string {
+	if reported != "" {
+		return reported
+	}
+	return b.Metrics.DatasetDisplayName(ctx, item.SpaceID, item.DatasetID)
 }
 
 // maxDatasetNameSeries 是读取数据集名称序列的总条数上限。名称序列随改名留下历史身份，过期后由指标保留期清理；
@@ -936,6 +954,9 @@ func datasetStatus(now time.Time, key datasetKey, value datasetValues, policy co
 		LastReportedAt: value.reportedAt, ServiceName: key.service,
 	}
 	runLag, successLag, lateness := datasetTolerances(key, value.interval, policy)
+	// 采集任务声明的允许迟到比健康策略按周期给出的值大时取它：A 股 5m 任务声明 90 秒，而分钟级默认只有 10 秒，
+	// 按默认值算会在源站正常的发布延迟内就说“未到，已晚”，与 K 线新鲜度那条检查的结论对不上。
+	lateness = max(lateness, value.declaredLateness)
 	item.LatenessLimitSeconds = int64(lateness / time.Second)
 	bars := evaluateBars(clock, key.freq, item.OutputWatermarkAt, unixTime(value.arrival), value.confirmedAt, now)
 	if clock.err == nil && clock.clock.Exchange() {
@@ -1036,12 +1057,6 @@ func datasetTolerances(key datasetKey, interval float64, policy config.RealtimeT
 	}
 	// 允许迟到按周期分级（分钟级、小时级、日线及以上），由健康策略统一给出；应收的最新一根已按交易日历确定，周末、长假不需要放大。
 	return runLag, successLag, policy.Lateness(key.spaceID, key.datasetID, key.freq)
-}
-
-func sameDatasetFrequency(left, right string) bool {
-	left, leftErr := frequencypkg.Normalize(left)
-	right, rightErr := frequencypkg.Normalize(right)
-	return leftErr == nil && rightErr == nil && left == right
 }
 
 func parseOverviewFrequency(raw string) time.Duration {

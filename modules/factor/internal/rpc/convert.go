@@ -22,7 +22,9 @@ func factorDefToPBListed(factor domain.FactorDef, includeSpec bool) *factorpb.Fa
 func usagesToPB(usages []domain.FactorUsage) []*factorpb.FactorUsage {
 	out := make([]*factorpb.FactorUsage, 0, len(usages))
 	for _, usage := range usages {
-		out = append(out, &factorpb.FactorUsage{TaskId: usage.TaskID, MemberKey: usage.MemberKey, Status: usage.Status, Params: factorwire.CloneParams(usage.Params)})
+		out = append(out, &factorpb.FactorUsage{
+			TaskId: usage.TaskID, SpaceId: usage.SpaceID, MemberKey: usage.MemberKey, Status: usage.Status, Params: factorwire.CloneParams(usage.Params),
+		})
 	}
 	return out
 }

@@ -46,11 +46,7 @@ func (p *Preparer) RunOnce(ctx context.Context) error {
 		}
 		source, sourceErr := p.Source.GetDataset(ctx, task.SpaceID, params.SourceDatasetID)
 		if sourceErr == nil {
-			subjects, resolveErr := p.Source.ResolveSubjects(ctx, task.SpaceID, source.SubjectTags)
-			sourceErr = resolveErr
-			if sourceErr == nil {
-				sourceErr = p.Catalog.PrepareTarget(ctx, task, params, source, subjects)
-			}
+			sourceErr = p.Catalog.PrepareTarget(ctx, task, params, source)
 		}
 		if sourceErr != nil {
 			state := domain.PrepareStateError

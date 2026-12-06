@@ -75,9 +75,6 @@ func TestUnifiedRowAndKeyTRPCJSONRoundTrip(t *testing.T) {
 			}},
 		},
 		Fields: []*FieldValue{{FieldId: "close", Value: &TypedValue{Value: &TypedValue_DoubleValue{DoubleValue: 100.5}}}},
-		Attributes: map[string]*TypedValue{
-			"source": {Value: &TypedValue_StringValue{StringValue: "spot"}},
-		},
 	}
 	raw, err = serializer.Marshal(row)
 	if err != nil {

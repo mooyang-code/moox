@@ -15,7 +15,7 @@ import type {
   VersionRange
 } from "./types";
 
-/** Storage 的调用；读取带短时缓存，见 @/api/http。 */
+/** Storage 的调用。 */
 const callStorage = <TReq extends object, TRsp>(method: string, req: TReq, options?: CallOptions) =>
   call<TReq, TRsp>("storage", method, req, options);
 
@@ -44,19 +44,36 @@ export interface SearchRecordRowsReq {
   page?: Page;
 }
 
+/** 检索、查询的共同响应。min_data_time、max_data_time 是回答本次查询的索引里最早、最晚一行的 data_time；
+ *  complete 表示请求区间完全落在这两者之间。 */
+export interface RowsRsp {
+  ret_info: RetInfo;
+  columns: ResultColumn[];
+  rows: Row[];
+  page_result: PageResult;
+  min_data_time: string;
+  max_data_time: string;
+  complete: boolean;
+}
+
+/** 回答查询的活动索引版本；revision 是 uint64 的数字字符串。 */
+export interface IndexVersion {
+  index_id: string;
+  revision: string;
+}
+
+export interface QueryTimeSeriesRowsRsp extends RowsRsp {
+  index?: IndexVersion;
+  /** 活动索引每条序列至少保留的最近行数（uint64 的数字字符串），"0" 表示未知 */
+  retained_rows_per_series: string;
+}
+
 export function queryTimeSeriesRows(req: QueryTimeSeriesRowsReq, options: CallOptions = {}) {
-  return callStorage<
-    QueryTimeSeriesRowsReq,
-    { ret_info: RetInfo; columns: ResultColumn[]; rows: Row[]; page_result: PageResult }
-  >("QueryTimeSeriesRows", req, options);
+  return callStorage<QueryTimeSeriesRowsReq, QueryTimeSeriesRowsRsp>("QueryTimeSeriesRows", req, options);
 }
 
 export function searchRecordRows(req: SearchRecordRowsReq, options: CallOptions = {}) {
-  return callStorage<SearchRecordRowsReq, { ret_info: RetInfo; columns: ResultColumn[]; rows: Row[]; page_result: PageResult }>(
-    "SearchRecordRows",
-    req,
-    options
-  );
+  return callStorage<SearchRecordRowsReq, RowsRsp>("SearchRecordRows", req, options);
 }
 
 export interface GetViewStateReq {
@@ -67,8 +84,8 @@ export interface GetViewStateReq {
 /** View 跟随数据集变更日志已扫描到的位置。 */
 export interface DatasetChangeCursor {
   store_id?: string;
-  /** uint64，JSON 里可能是字符串。 */
-  sequence?: number | string;
+  /** uint64 的数字字符串 */
+  sequence?: string;
 }
 
 /** View 当前的索引状态（DataView.GetViewState）。 */
@@ -76,9 +93,9 @@ export interface GetViewStateRsp {
   ret_info: RetInfo;
   /** 可读的活动索引；为空表示还没建好或正在重建，View 暂不可读。 */
   index_id?: string;
-  /** 索引代次（uint64，JSON 里可能是字符串）。 */
-  generation?: number | string;
-  view_revision?: number | string;
+  /** 索引代次、视图修订号：uint64 的数字字符串 */
+  generation?: string;
+  view_revision?: string;
   view_schema_hash?: string;
   /** 已建进活动索引的列。 */
   columns?: ResultColumn[];
@@ -94,15 +111,15 @@ export function getViewState(req: GetViewStateReq, options: CallOptions = {}) {
 
 /** storage-view 还没有这个数据集的查询索引（ret_info.code 为 VIEW_NOT_FOUND）。 */
 export function isViewNotFoundError(error: unknown): boolean {
-  return error instanceof RequestError && error.hasCode(ErrorCode.VIEW_NOT_FOUND, "VIEW_NOT_FOUND");
+  return error instanceof RequestError && error.hasCode(ErrorCode.VIEW_NOT_FOUND);
 }
 
 /** 查询视图尚未就绪（ret_info.code 为 VIEW_NOT_READY）。 */
 export function isViewNotReadyError(error: unknown): boolean {
-  return error instanceof RequestError && error.hasCode(ErrorCode.VIEW_NOT_READY, "VIEW_NOT_READY");
+  return error instanceof RequestError && error.hasCode(ErrorCode.VIEW_NOT_READY);
 }
 
 /** 查询投影中存在 View 未建索引的列（ret_info.code 为 VIEW_COLUMN_NOT_FOUND）。 */
 export function isViewColumnNotFoundError(error: unknown): boolean {
-  return error instanceof RequestError && error.hasCode(ErrorCode.VIEW_COLUMN_NOT_FOUND, "VIEW_COLUMN_NOT_FOUND");
+  return error instanceof RequestError && error.hasCode(ErrorCode.VIEW_COLUMN_NOT_FOUND);
 }

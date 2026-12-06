@@ -16,7 +16,7 @@ const SPACE_INIT_TIMEOUT_MS = 10_000;
 /**
  * 空间契约三档策略（构建时由 packages/servicecatalog/catalog.yaml 生成，与 Admin Console 同源）：
  * - global：纯全局接口，永不等空间初始化、不注入 X-Space-Id、不参与“切换空间即取消”；
- * - space_optional：空间可选接口，无选中空间时不阻塞；有选中空间且未显式指定空间、请求体未传 global: true 时透传 X-Space-Id，
+ * - space_optional：空间可选接口，无选中空间时不阻塞；有选中空间且未显式指定空间时透传 X-Space-Id，
  *   并在自动注入空间时随切空间取消旧读取；
  * - space_required：空间内接口，无选中空间时等待空间初始化、注入 X-Space-Id，并随切空间取消旧读取。
  */
@@ -30,22 +30,6 @@ export function spacePolicyForUrl(url: string | undefined): SpacePolicy {
   const [, service, method] = match;
   // 与后端 Catalog.ConsoleSpacePolicy 一致：方法级优先于服务级，未声明默认 space_required。
   return METHOD_SPACE_POLICIES[service]?.[method] ?? SERVICE_SPACE_POLICIES[service] ?? "space_required";
-}
-
-function isGlobalPayload(data: unknown): boolean {
-  if (typeof data === "string") {
-    try {
-      const parsed = JSON.parse(data) as Record<string, unknown> | null;
-      return Boolean(parsed && parsed.global === true);
-    } catch {
-      return false;
-    }
-  }
-  return typeof data === "object" && data !== null && (data as Record<string, unknown>).global === true;
-}
-
-function shouldSkipSpaceContext(policy: SpacePolicy, data: unknown): boolean {
-  return policy === "global" || (policy === "space_optional" && isGlobalPayload(data));
 }
 
 let lastSpaceInitFinished = 0;
@@ -101,7 +85,6 @@ onSpaceGenerationChange(() => {
 
 export interface SpaceAwareRequestOptions {
   url: string;
-  data?: unknown;
   /** 调用方显式指定的空间；指定后不自动注入当前所选空间，也不随切空间取消。 */
   explicitSpaceId?: string;
   signal?: AbortSignal;
@@ -121,9 +104,9 @@ export async function runWithSpaceContext<T>(
   options: SpaceAwareRequestOptions,
   run: (ctx: SpaceAwareRequestContext) => Promise<T>
 ): Promise<T> {
-  const { url, data, explicitSpaceId, signal: userSignal } = options;
+  const { url, explicitSpaceId, signal: userSignal } = options;
   const policy = spacePolicyForUrl(url);
-  if (shouldSkipSpaceContext(policy, data)) {
+  if (policy === "global") {
     return run({ spaceId: explicitSpaceId || undefined, signal: userSignal });
   }
   if (explicitSpaceId) {

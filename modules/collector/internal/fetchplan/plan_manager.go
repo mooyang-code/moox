@@ -18,7 +18,7 @@ import (
 // 顺序写死（暂停后不能有后台操作再把定时器打开，暂停的收敛靠这个信号）：
 //
 //  1. 把空间标成“正在暂停”：之后操作表拒绝为它起可能打开定时器的操作（定时函数的 Ensure、启用定时器）；
-//     补采函数与删除照常放行（恢复追赶时系统暂停还开着，补采却要跑）。
+//     补采函数与删除照常放行（它们不会打开定时器）。
 //  2. 取消还没拿到并发名额的这类操作。
 //  3. 等正在跑的这类操作结束（不取消，避免留下建到一半的函数）；还没结束就返回未完成，空间协程每分钟重试。
 //  4. 清掉这些操作留下的结果，免得恢复后被当成计划的确认。
@@ -236,7 +236,8 @@ type PlanManager struct {
 	// Configured 返回管理集合：有启用任务、有采集计划、配置了云函数或处于暂停的空间。其中当前不在 Spaces 里的空间
 	// （停用、暂停或在停机期间被停用）会先做一次停用收尾，确保旧的定时器不再运行；确认后不再重复。
 	Configured func(ctx context.Context) ([]string, error)
-	// Factory 为空间创建对账器。
+	// Factory 返回空间的对账器：同一个空间每次都要返回同一个（协程退出又重新启动时复用，
+	// 云端操作表与各项缓存接着用），所以实现要先查 Reconcilers 登记表，没有才新建。
 	Factory  func(spaceID string) (*PlanReconciler, error)
 	Interval time.Duration
 	Offset   time.Duration
@@ -433,6 +434,10 @@ func (m *PlanManager) sync(ctx context.Context) {
 		if err != nil {
 			log.WarnContextf(roundCtx, "collector fetch plan reconciler for space %s is unavailable: %v", space, err)
 			return
+		}
+		if !stopping {
+			// 空间重新开始对账（恢复采集）：清掉“正在暂停”，操作表重新放行可能打开定时器的操作。
+			reconciler.pausing.Store(false)
 		}
 		workerCtx, cancel := context.WithCancel(ctx)
 		worker := &planWorker{reconciler: reconciler, cancel: cancel, stop: make(chan struct{}, 1), wake: make(chan struct{}, 1), done: make(chan struct{})}

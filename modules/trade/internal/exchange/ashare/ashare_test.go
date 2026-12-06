@@ -8,7 +8,6 @@ import (
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange/stockfeed"
 	"github.com/mooyang-code/moox/modules/trade/internal/execution"
-	"github.com/mooyang-code/moox/packages/stockquote"
 	"github.com/stretchr/testify/require"
 )
 
@@ -81,8 +80,8 @@ func TestQuoteFreshOutsideSessionAcceptsCloseQuotes(t *testing.T) {
 
 func TestLoadInstrumentsUsesSeedUntilListLoads(t *testing.T) {
 	seedCalls := 0
-	market := newMarket(nil, func(context.Context) ([]stockquote.Stock, error) {
-		return []stockquote.Stock{{InstrumentID: "600519.XSHG"}, {InstrumentID: "688981.XSHG"}, {InstrumentID: "920045.XBSE"}}, nil
+	market := newMarket(nil, func(context.Context) ([]string, error) {
+		return []string{"600519.XSHG", "688981.XSHG", "920045.XBSE"}, nil
 	}, func(context.Context) ([]exchange.Instrument, error) {
 		seedCalls++
 		return nil, nil
@@ -92,6 +91,7 @@ func TestLoadInstrumentsUsesSeedUntilListLoads(t *testing.T) {
 	require.ErrorContains(t, err, "A 股标的列表还没有加载完")
 	require.Equal(t, 1, seedCalls)
 	require.NoError(t, market.RefreshList(context.Background()))
+	require.Equal(t, 2, seedCalls, "刷新时并入库里已有的标的")
 	instruments, err := market.LoadInstruments(context.Background())
 	require.NoError(t, err)
 	require.Len(t, instruments, 3)
@@ -112,5 +112,47 @@ func TestLoadInstrumentsUsesSeedUntilListLoads(t *testing.T) {
 	require.Equal(t, "1", byID["688981.XSHG"].ExchangeQuantityStep.String())
 	require.Equal(t, "200", byID["688981.XSHG"].MinExchangeQuantity.String())
 	require.Equal(t, "100", byID["920045.XBSE"].MinExchangeQuantity.String())
-	require.Equal(t, 1, seedCalls, "列表加载后不再读库")
+	require.Equal(t, 2, seedCalls, "列表加载后取标的不再读库")
+}
+
+// 标的表：cn_a_share 启用成员加库里已有的标的；停用、退市但还有持仓的旧标的不在成员里，照旧保留、沿用库里的规则。
+// 成员里有定不了板块的代码时整次刷新失败，沿用已有列表。
+func TestListInstrumentsMergesSeededAndRejectsBadMember(t *testing.T) {
+	now := cst("2026-12-07 08:30:00")
+	delisted, err := stockInstrument("600087.XSHG", cst("2026-11-01 08:30:00"))
+	require.NoError(t, err)
+	stale, err := stockInstrument("600519.XSHG", cst("2026-11-01 08:30:00"))
+	require.NoError(t, err)
+	seed := func(context.Context) ([]exchange.Instrument, error) {
+		return []exchange.Instrument{delisted, stale}, nil
+	}
+	market := newMarket(nil, func(context.Context) ([]string, error) {
+		return []string{"600519.XSHG", "000001.XSHE", "600519.XSHG"}, nil
+	}, seed)
+	market.Now = func() time.Time { return now }
+	require.NoError(t, market.RefreshList(context.Background()))
+	instruments, err := market.LoadInstruments(context.Background())
+	require.NoError(t, err)
+	byID := map[string]exchange.Instrument{}
+	for _, instrument := range instruments {
+		byID[instrument.InstrumentID] = instrument
+	}
+	require.Len(t, instruments, 3, "重复的成员只取一次")
+	require.Equal(t, now, byID["600519.XSHG"].ExchangeUpdatedAt, "成员里的用新取的规则")
+	require.Contains(t, byID, "000001.XSHE")
+	require.Equal(t, delisted, byID["600087.XSHG"], "不在成员里的旧标的照旧保留")
+
+	bad := newMarket(nil, func(context.Context) ([]string, error) { return []string{"600519.XSHG", "510300"}, nil }, nil)
+	require.ErrorContains(t, bad.RefreshList(context.Background()), `A 股标签成员 "510300"`)
+	_, err = bad.LoadInstruments(context.Background())
+	require.ErrorIs(t, err, stockfeed.ErrListPending)
+}
+
+func TestMarketIsAShareWithPrevDailyClose(t *testing.T) {
+	market := NewMarket(nil, nil)
+	require.Equal(t, exchange.ExchangeAShare, market.Exchange)
+	require.False(t, market.FillEmptyBook, "A 股没有卖一就是涨停，不补盘口")
+	require.NotNil(t, market.PrevDailyClose, "除权除息要取上一交易日收盘价")
+	require.Equal(t, exchange.ExchangeAShare, stockfeed.NewAdapter(market).Exchange())
+	require.ErrorContains(t, market.RefreshList(context.Background()), "网关客户端未配置", "没有网关时刷新报错，不空指针崩溃")
 }

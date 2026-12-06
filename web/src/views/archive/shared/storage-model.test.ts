@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import type { ComponentDeployment, DeploymentHost } from "@/api/admin/types";
 import type { ArchiveRemoteState } from "@/api/archive";
 import {
   archiveQueryFor,
@@ -7,12 +6,9 @@ import {
   dirNameOwner,
   diskStatus,
   downloadBlockedReason,
-  hostText,
   parseArchiveQuery,
   partitionPathPreview,
-  recentCellText,
-  resolveWorkerHost,
-  workerHostText
+  recentCellText
 } from "./archive-model";
 
 const GiB = 1024 ** 3;
@@ -43,45 +39,6 @@ describe("分区下载按钮", () => {
   });
 });
 
-describe("执行器所在主机", () => {
-  const host = (over: Partial<DeploymentHost> = {}): DeploymentHost => ({
-    host_id: "factor",
-    label: "因子机",
-    address: "192.168.0.103",
-    status: "enabled",
-    ...over
-  });
-  const deployment = (over: Partial<ComponentDeployment> = {}): ComponentDeployment => ({
-    host_id: "factor",
-    component_id: "archive-worker",
-    status: "enabled",
-    ...over
-  });
-
-  it("唯一启用的部署且主机启用：名称（地址）", () => {
-    const info = resolveWorkerHost([deployment(), deployment({ host_id: "control", status: "disabled" })], [host()]);
-    expect(info.state).toBe("ok");
-    expect(workerHostText(info)).toBe("因子机（192.168.0.103）");
-  });
-
-  it("没有、多条、主机停用或不在登记里", () => {
-    expect(resolveWorkerHost([], [host()]).state).toBe("none");
-    expect(resolveWorkerHost([deployment({ component_id: "collector" })], [host()]).state).toBe("none");
-    expect(
-      resolveWorkerHost([deployment(), deployment({ host_id: "control" })], [host(), host({ host_id: "control" })]).state
-    ).toBe("many");
-    const stopped = resolveWorkerHost([deployment()], [host({ status: "disabled" })]);
-    expect(stopped).toEqual({ state: "unknown", hostId: "factor" });
-    expect(workerHostText(stopped)).toBe("factor");
-    expect(workerHostText(null)).toBe("");
-  });
-
-  it("名称缺省用主机 ID，地址缺省用内网地址", () => {
-    expect(hostText({ host_id: "h1", address: "", private_address: "10.0.0.2" })).toBe("h1（10.0.0.2）");
-    expect(hostText({ host_id: "h1", address: "" })).toBe("h1");
-  });
-});
-
 describe("磁盘", () => {
   it("已用 / 总量、可用；差额是 root 保留空间", () => {
     const disk = diskStatus({
@@ -95,20 +52,27 @@ describe("磁盘", () => {
     expect(disk?.title).toContain("比总量少 5 GB，是文件系统给 root 的保留空间");
   });
 
-  it("可用低于下限时不足，和 worker 用同一个数", () => {
-    const disk = diskStatus({
-      disk_total_bytes: 100 * GiB,
-      disk_used_bytes: 96 * GiB,
-      disk_free_bytes: 4 * GiB,
-      min_free_bytes: 5 * GiB
-    });
-    expect(disk?.insufficient).toBe(true);
-    expect(disk?.warning).toBe("磁盘空间不足（可用低于下限 5 GB），已暂停领取新运行");
+  it("暂停领取以 worker 自报为准", () => {
+    const low = {
+      disk_total_bytes: String(100 * GiB),
+      disk_used_bytes: String(96 * GiB),
+      disk_free_bytes: String(4 * GiB),
+      min_free_bytes: String(5 * GiB)
+    };
+    const paused = diskStatus({ ...low, claim_paused: true });
+    expect(paused?.insufficient).toBe(true);
+    expect(paused?.warning).toBe("磁盘空间不足（可用低于下限 5 GB），已暂停领取新运行");
+    // 可用低于下限但 worker 没报暂停：页面不自己推算
+    expect(diskStatus(low)?.insufficient).toBe(false);
+    expect(diskStatus(low)?.warning).toBe("");
   });
 
-  it("下限没上报时不判断；总量为 0 时不显示", () => {
-    expect(diskStatus({ disk_total_bytes: 100, disk_free_bytes: 0 })?.insufficient).toBe(false);
-    expect(diskStatus({ disk_total_bytes: 0 })).toBeNull();
+  it("下限没上报时提示不带数值；总量为 0 时不显示", () => {
+    expect(diskStatus({ disk_total_bytes: "100", disk_free_bytes: "0" })?.insufficient).toBe(false);
+    expect(diskStatus({ disk_total_bytes: "100", disk_free_bytes: "0", claim_paused: true })?.warning).toBe(
+      "磁盘空间不足（可用低于下限），已暂停领取新运行"
+    );
+    expect(diskStatus({ disk_total_bytes: "0" })).toBeNull();
     expect(diskStatus(undefined)).toBeNull();
   });
 });

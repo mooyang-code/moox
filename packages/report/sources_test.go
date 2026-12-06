@@ -12,8 +12,8 @@ import (
 
 // 上报带上就绪判断、模块级生命周期与代报的外部程序；就绪时不带原因。
 func TestHandleCarriesReadinessLifecycleAndDelegates(t *testing.T) {
-	publisher := &fakePublisher{}
-	h, err := NewHandlerWithPublisher(validConfig("strategy"), publisher, prometheus.NewRegistry())
+	invoker := &fakeInvoker{}
+	h, err := newTestHandler(validConfig("strategy"), invoker, prometheus.NewRegistry())
 	require.NoError(t, err)
 	ready, reason := false, "数据库不可用"
 	h.SetReadiness(func(context.Context) (bool, string) { return ready, reason })
@@ -25,7 +25,7 @@ func TestHandleCarriesReadinessLifecycleAndDelegates(t *testing.T) {
 	})
 
 	require.NoError(t, h.Handle(t.Context()))
-	report := publisher.payloads[0].(*metricspb.MetricReport)
+	report := invoker.reports[0]
 	require.NotNil(t, report.Ready)
 	require.False(t, report.GetReady())
 	require.Equal(t, "数据库不可用", report.GetNotReadyReason())
@@ -34,18 +34,18 @@ func TestHandleCarriesReadinessLifecycleAndDelegates(t *testing.T) {
 
 	ready = true
 	require.NoError(t, h.Handle(t.Context()))
-	report = publisher.payloads[1].(*metricspb.MetricReport)
+	report = invoker.reports[1]
 	require.True(t, report.GetReady())
 	require.Empty(t, report.GetNotReadyReason(), "就绪时不带原因")
 }
 
 // 没有登记就绪判断的上报方（云函数）不带就绪字段：Monitor 不能把它当成未就绪。
 func TestHandleWithoutReadinessOmitsReadyField(t *testing.T) {
-	publisher := &fakePublisher{}
-	h, err := NewHandlerWithPublisher(validConfig("moox-collector-scf"), publisher, prometheus.NewRegistry())
+	invoker := &fakeInvoker{}
+	h, err := newTestHandler(validConfig("moox-collector-scf"), invoker, prometheus.NewRegistry())
 	require.NoError(t, err)
 	require.NoError(t, h.Handle(t.Context()))
-	report := publisher.payloads[0].(*metricspb.MetricReport)
+	report := invoker.reports[0]
 	require.Nil(t, report.Ready)
 	require.Nil(t, report.GetLifecycle())
 }

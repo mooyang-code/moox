@@ -31,7 +31,7 @@ describe("跨模块跳转链接", () => {
     expect(collectorTasksPath({ tab: "results", dataset: "ds_1", freq: "1m" })).toBe(
       "/collector/tasks?tab=results&dataset=ds_1&freq=1m"
     );
-    expect(collectorTaskDetailHref("ct_1")).toBe("#/collector/tasks?detail=ct_1");
+    expect(collectorTaskDetailHref("ct_1")).toBe("#/collector/tasks?tab=tasks&detail=ct_1");
     expect(factorTasksPath({ tab: "results", task: "ft_1" })).toBe("/factor/tasks?tab=results&task=ft_1");
     expect(factorTasksLocation({ tab: "results", task: "ft_1" })).toEqual({
       path: "/factor/tasks",
@@ -56,7 +56,7 @@ describe("跨模块跳转链接", () => {
     expect(opsDeploymentsPath({ tab: "services", hostId: "h1", componentId: "c1" })).toBe(
       "/ops/deployments?tab=services&host_id=h1&component_id=c1"
     );
-    expect(opsLogsPath("activity")).toBe("/ops/logs?tab=activity");
+    expect(opsLogsPath("events")).toBe("/ops/logs?tab=events");
     expect(opsLogsPath("search")).toBe("/ops/logs?tab=search");
     expect(hashHref(opsLogTracePath("a1b2|c 3", 1764842400000.5))).toBe(
       "#/ops/logs?tab=search&trace=a1b2%7Cc+3&at=1764842400000"

@@ -36,7 +36,7 @@ func TestMetadataTimestampsRoundTripAsMillis(t *testing.T) {
 	if gotSpace.GetCreatedAt() != space.GetCreatedAt() || gotSpace.GetUpdatedAt() != space.GetUpdatedAt() {
 		t.Fatalf("GetSpace 读回 %d/%d，创建返回 %d/%d", gotSpace.GetCreatedAt(), gotSpace.GetUpdatedAt(), space.GetCreatedAt(), space.GetUpdatedAt())
 	}
-	listed, _, err := store.ListSpaces(ctx, "", "", nil)
+	listed, _, err := store.ListSpaces(ctx, "", nil)
 	if err != nil || len(listed) != 1 || listed[0].GetCreatedAt() != space.GetCreatedAt() {
 		t.Fatalf("ListSpaces = %v, %v", listed, err)
 	}
@@ -74,24 +74,29 @@ func TestMetadataTimestampsRoundTripAsMillis(t *testing.T) {
 	}
 }
 
-// 库列由 SQLite 毫秒默认值与 mtime 触发器写入时，创建和更新后都是 Unix 毫秒量级。
-func TestUpsertAndUpdateSpaceDefaultTimestampsAsMillis(t *testing.T) {
+// 空间的创建时间与更新时间都是 Unix 毫秒：创建按写入方的时钟写入、读回一致，更新后由 mtime 触发器刷新。
+func TestCreateAndUpdateSpaceTimestampsAsMillis(t *testing.T) {
 	ctx := context.Background()
 	store := openTestStore(t, ctx)
-	before := time.Now().Add(-2 * time.Second).UnixMilli()
-	space, err := store.UpsertSpace(ctx, &pb.Space{SpaceId: "space", Name: "Space"})
+	// 创建时刻取两秒前：创建用写入方的时钟，更新由触发器取 SQLite 的时钟，同一毫秒内两边可能差 1 毫秒。
+	created := time.Now().Add(-2 * time.Second).Truncate(time.Millisecond)
+	store.now = func() time.Time { return created }
+	if _, err := store.CreateSpace(ctx, &pb.Space{SpaceId: "space", Name: "Space"}); err != nil {
+		t.Fatal(err)
+	}
+	space, err := store.GetSpace(ctx, "space")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if space.GetCreatedAt() < minUnixMilli || space.GetCreatedAt() < before || space.GetUpdatedAt() < before {
-		t.Fatalf("UpsertSpace 读回 %d/%d，应不早于 %d", space.GetCreatedAt(), space.GetUpdatedAt(), before)
+	if space.GetCreatedAt() < minUnixMilli || space.GetCreatedAt() != created.UnixMilli() || space.GetUpdatedAt() != created.UnixMilli() {
+		t.Fatalf("CreateSpace 后读回 %d/%d，期望都是 %d", space.GetCreatedAt(), space.GetUpdatedAt(), created.UnixMilli())
 	}
 	updated, err := store.UpdateSpace(ctx, &pb.Space{SpaceId: "space", Name: "SpaceRenamed"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if updated.GetUpdatedAt() < minUnixMilli || updated.GetUpdatedAt() < space.GetUpdatedAt() {
-		t.Fatalf("UpdateSpace 读回 updated_at=%d，应 >= %d", updated.GetUpdatedAt(), space.GetUpdatedAt())
+	if updated.GetUpdatedAt() < minUnixMilli || updated.GetUpdatedAt() <= space.GetUpdatedAt() || updated.GetCreatedAt() != space.GetCreatedAt() {
+		t.Fatalf("UpdateSpace 读回 %d/%d，期望创建时间不变、更新时间晚于 %d", updated.GetCreatedAt(), updated.GetUpdatedAt(), space.GetUpdatedAt())
 	}
 }
 

@@ -38,7 +38,7 @@ const (
 		WHERE rowid IN (SELECT rowid FROM t_strategy_ready_events WHERE c_ctime < ? LIMIT ?)`
 )
 
-// ReadyEvent 是绑定多个因子任务的实例收到的一个结果数据集的就绪事件（原始 ViewDataReady 按字节保存）。
+// ReadyEvent 是实例收到的一个结果数据集的就绪事件（原始 ViewDataReady 按字节保存）：每个实例都先记下再按周期顺序处理。
 type ReadyEvent struct {
 	InstanceID string
 	SessionID  string

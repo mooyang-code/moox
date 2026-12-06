@@ -28,7 +28,11 @@ scf_markets:
       - ap-hongkong
       - ap-shanghai
 scf_plan:
-  cloud_account_id: tencent-scf
+  cloud_account:
+    account_id: tencent-scf
+    credential_secret_id: secret
+    cos_region: ap-guangzhou
+    cos_bucket: bucket
   package_name: moox-collector-plan
   memory_mb: 128
   symbols_per_function: 50

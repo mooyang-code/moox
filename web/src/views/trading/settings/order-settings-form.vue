@@ -7,12 +7,6 @@
     :wrapper-col-props="{ flex: '1' }"
     class="order-settings-form"
   >
-    <p v-if="!props.error" class="changed">
-      <template v-if="changedFields.length"
-        >与默认不同：<b>{{ changedFields.join("、") }}</b></template
-      >
-      <template v-else>全部为默认值</template>
-    </p>
     <section class="settings-group">
       <h4>调仓</h4>
       <a-form-item label="调仓阈值模式">
@@ -54,7 +48,7 @@
         <a-switch v-model="model.randomize_split" />
       </a-form-item>
       <a-form-item label="批间隔（秒）" extra="0 表示用默认值：实盘 1 秒，模拟盘 0.3 秒">
-        <a-input-number v-model="model.batch_interval_seconds" :min="0" :max="3600" :precision="0" />
+        <a-input-number v-model="model.batch_interval_seconds" :min="0" :precision="0" />
       </a-form-item>
     </section>
 
@@ -71,7 +65,7 @@
           <a-input v-model="model.slippage_max" />
         </a-form-item>
         <a-form-item label="最多尝试次数" extra="用满次数仍没成交完的标的记为未到位，等下一份目标重算">
-          <a-input-number v-model="model.max_attempts" :min="1" :max="10" :precision="0" />
+          <a-input-number v-model="model.max_attempts" :min="1" :precision="0" />
         </a-form-item>
       </template>
     </section>
@@ -82,7 +76,7 @@
         <a-input v-model="model.resting_ratio" />
       </a-form-item>
       <a-form-item label="挂单寿命（秒）" extra="0 表示保留到下一份目标到达为止；到期撤单，剩余量重新计入差额">
-        <a-input-number v-model="model.resting_ttl_seconds" :min="0" :max="604800" :precision="0" />
+        <a-input-number v-model="model.resting_ttl_seconds" :min="0" :precision="0" />
       </a-form-item>
     </section>
 
@@ -107,7 +101,6 @@ import { computed, reactive, ref, watch } from "vue";
 import type { OrderSettings } from "@/api/trade/settings";
 import {
   buildOrderSettingsRequest,
-  defaultOrderSettings,
   orderModeOptions,
   orderSettingsToModel,
   thresholdModeOptions,
@@ -130,7 +123,7 @@ const props = defineProps<{
   /** 嵌在设置页里时不显示自己的保存、还原按钮，由页面统一的保存条调用 submit */
   embedded?: boolean;
 }>();
-const emit = defineEmits<{ save: [settings: OrderSettings]; refresh: []; dirty: [value: boolean] }>();
+const emit = defineEmits<{ save: [settings: Partial<OrderSettings>]; refresh: []; dirty: [value: boolean] }>();
 
 // A 股组合只有一组上限（走 hourly_cap_spot），标的写股票代码
 const capMarkets = computed(() =>
@@ -154,9 +147,9 @@ function reset() {
 // 详情页每 5 秒整体换一次组合对象：只有保存的设置内容真的变了才重置表单，否则正在改的内容会被悄悄还原。
 watch(() => JSON.stringify(props.settings ?? null), reset);
 
-// 已保存的设置读不出来时的出路：用户确认后按默认值整个覆盖（由父组件调保存接口）。
+// 已保存的设置读不出来时的出路：用户确认后提交空设置整个覆盖（由父组件调保存接口），Trade 对空设置按默认值生效。
 function resetToDefault() {
-  emit("save", buildOrderSettingsRequest(orderSettingsToModel(defaultOrderSettings())));
+  emit("save", {});
 }
 
 function restore() {
@@ -166,7 +159,7 @@ function restore() {
 
 /** 校验通过时发出 save 并返回 true；页面统一的保存条用返回值判断这一段有没有提交。 */
 function submit(): boolean {
-  // 已保存的设置读不出来时表单里是默认值，不能拿它覆盖原设置；出路只有“按默认值重置”
+  // 已保存的设置读不出来时表单是空的，不能拿它覆盖原设置；出路只有“按默认值重置”
   if (props.error) return false;
   formError.value = validateOrderSettingsModel(model, props.stockOnly);
   if (formError.value) return false;
@@ -177,32 +170,6 @@ function submit(): boolean {
 // 有没有没保存的改动：和已保存的设置比较（详情页轮询换来的同内容对象不算改动）
 const dirty = computed(() => !props.error && JSON.stringify(model) !== JSON.stringify(orderSettingsToModel(props.settings)));
 watch(dirty, value => emit("dirty", value), { immediate: true });
-
-// 已保存的设置里与默认值不同的项，写在表单最上面
-const FIELD_LABELS: Partial<Record<keyof ReturnType<typeof orderSettingsToModel>, string>> = {
-  rebalance_threshold_mode: "调仓阈值模式",
-  rebalance_threshold_ratio: "调仓阈值比例",
-  min_notional_spot: "最小下单额",
-  min_notional_swap: "合约最小下单额",
-  hourly_cap_spot: "每小时上限",
-  hourly_cap_swap: "合约每小时上限",
-  max_child_notional: "单笔上限",
-  randomize_split: "拆单随机化",
-  batch_interval_seconds: "批间隔",
-  order_mode: "下单方式",
-  slippage_step: "滑点",
-  slippage_max: "滑点上限",
-  max_attempts: "最多尝试次数",
-  resting_ratio: "挂单比例",
-  resting_ttl_seconds: "挂单寿命"
-};
-const changedFields = computed(() => {
-  const saved = orderSettingsToModel(props.settings);
-  const defaults = orderSettingsToModel(defaultOrderSettings());
-  return (Object.keys(FIELD_LABELS) as (keyof typeof saved)[])
-    .filter(key => JSON.stringify(saved[key]) !== JSON.stringify(defaults[key]))
-    .map(key => FIELD_LABELS[key]!);
-});
 
 defineExpose({ submit, reset });
 </script>
@@ -254,16 +221,5 @@ defineExpose({ submit, reset });
 
 :deep(.arco-select-view-single) {
   max-width: 420px;
-}
-
-.changed {
-  margin: 0 0 14px;
-  color: var(--color-text-3);
-  font-size: 12px;
-}
-
-.changed b {
-  color: rgb(var(--orange-6));
-  font-weight: 400;
 }
 </style>

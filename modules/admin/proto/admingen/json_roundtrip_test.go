@@ -13,10 +13,6 @@ import (
 // Admin 接口里的时刻都是 Unix 毫秒；经 trpc 的 JSON 序列化往返不变，JSON 里是数字字符串。
 func TestAdminTRPCJSONRoundTrip(t *testing.T) {
 	const at = int64(1700000000123)
-	assertTRPCJSONRoundTrip(t, &ListActivityLogsRsp{Items: []*ActivityLogItem{{Id: 1, Title: "t", CreatedAt: at}}}, new(ListActivityLogsRsp),
-		map[string]int64{"items.0.created_at": at})
-	assertTRPCJSONRoundTrip(t, &ListActivityLogsReq{SpaceId: "crypto", Since: at, Until: at + 1}, new(ListActivityLogsReq),
-		map[string]int64{"since": at, "until": at + 1})
 	assertTRPCJSONRoundTrip(t, &LoginRsp{UserInfo: &UserInfo{UserId: "u", CreatedAt: at, LastLoginAt: at + 1}, ExpiresAt: at + 2}, new(LoginRsp),
 		map[string]int64{"user_info.created_at": at, "user_info.last_login_at": at + 1, "expires_at": at + 2})
 	assertTRPCJSONRoundTrip(t, &SftpListRsp{Files: []*SftpFileItem{{Name: "a", ModifiedAt: at}}}, new(SftpListRsp),

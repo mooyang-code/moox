@@ -1,6 +1,6 @@
 import { UNCATEGORIZED, type FactorCategory, type FactorMember } from "@/api/factor/types";
-import type { DisplayHidden } from "@/api/strategy-types";
-import type { DatasetColumn, RowKey } from "@/api/storage/types";
+import type { DisplayHidden } from "@/api/strategy/types";
+import { TotalMode, type DatasetColumn, type RowKey } from "@/api/storage/types";
 import type { QueryTimeSeriesRowsReq } from "@/api/storage/view";
 import { PARAMS_COLUMN, parseParams } from "@/utils/factor-name";
 
@@ -200,7 +200,7 @@ export function rowValuesRequest(datasetId: string, key: RowKey, columns: string
     time_range: { start_time: start.toISOString(), end_time: end.toISOString() },
     column_names: columns,
     page: { page: 1, size: 1 },
-    total_mode: "NONE"
+    total_mode: TotalMode.NONE
   };
 }
 

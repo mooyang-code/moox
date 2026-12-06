@@ -7,7 +7,6 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/mooyang-code/moox/modules/admin/internal/service/auth"
 	"github.com/pkg/sftp"
 	"github.com/stretchr/testify/require"
 )
@@ -27,22 +26,22 @@ func TestSftpDownloadHandlerDecodesPathOnce(t *testing.T) {
 	for _, original := range []string{"/tmp/a+b.txt", "/tmp/100%.txt", "/tmp/a%2Fb.txt", "/tmp/空 格.txt"} {
 		svc := &pathCapture{}
 		request := httptest.NewRequest(http.MethodGet, "/x?session_id=s&path="+url.QueryEscape(original), nil)
-		request = request.WithContext(context.WithValue(request.Context(), auth.CtxUserID, "u1"))
 		SftpDownloadHandler(svc)(httptest.NewRecorder(), request)
 		require.Equal(t, original, svc.path)
 	}
 }
 
-func TestSftpDownloadAndWebSocketRejectForeignSession(t *testing.T) {
+// 会话已经不在（断开、超时清理）时裸处理器一律 403，不往下走。
+func TestSftpDownloadAndWebSocketRejectClosedSession(t *testing.T) {
 	svc := &pathCapture{}
 	for name, handler := range map[string]http.HandlerFunc{
 		"download":  SftpDownloadHandler(svc),
 		"websocket": WebSocketConnectHandler(svc),
 	} {
-		req := httptest.NewRequest(http.MethodGet, "/x?session_id=someone-else&path=/tmp/a", nil)
-		req = req.WithContext(context.WithValue(req.Context(), auth.CtxUserID, "u1"))
-		rr := httptest.NewRecorder()
-		handler(rr, req)
-		require.Equal(t, http.StatusForbidden, rr.Code, name)
+		for _, query := range []string{"?session_id=gone&path=/tmp/a", "?path=/tmp/a"} {
+			rr := httptest.NewRecorder()
+			handler(rr, httptest.NewRequest(http.MethodGet, "/x"+query, nil))
+			require.Equal(t, http.StatusForbidden, rr.Code, name+query)
+		}
 	}
 }

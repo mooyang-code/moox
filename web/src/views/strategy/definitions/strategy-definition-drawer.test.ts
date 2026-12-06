@@ -1,6 +1,6 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { nextTick, reactive } from "vue";
+import { reactive } from "vue";
 
 const api = vi.hoisted(() => ({ getStrategy: vi.fn() }));
 vi.mock("@/api/strategy", () => api);
@@ -82,16 +82,13 @@ describe("strategy definition drawer", () => {
     expect(wrapper.text()).toContain("策略-s2");
     expect(wrapper.text()).not.toContain("策略-s1");
   });
-  it("re-reads the definition after a space switch and ignores a stale-space cancellation", async () => {
-    const { StaleSpaceRequestError } = await import("@/api/admin/stale-space");
-    api.getStrategy.mockRejectedValueOnce(new StaleSpaceRequestError()).mockResolvedValueOnce(definition("s1"));
+  it("does not re-read the global definition after a space switch", async () => {
+    api.getStrategy.mockResolvedValue(definition("s1"));
     const wrapper = mount(Drawer, { props: { definitionId: "s1" }, global: { stubs } });
     await flushPromises();
-    expect(wrapper.find(".alert").exists()).toBe(false);
     space.store.selectedSpaceId = "hk";
-    await nextTick();
     await flushPromises();
-    expect(api.getStrategy).toHaveBeenCalledTimes(2);
+    expect(api.getStrategy).toHaveBeenCalledTimes(1);
     expect(wrapper.text()).toContain("策略-s1");
   });
 });

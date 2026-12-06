@@ -38,14 +38,10 @@ message FieldValue {
   TypedValue value = 2;
 }
 
-// Row 是 Storage 读写共用的行消息。
-// 写入时作为字段级增量更新（省略的字段与属性保持不变）；
-// PrimaryStore.ReadRows 按请求返回字段与属性；
-// PrimaryStore.ReadTimeSeriesRows 与 DataView 的查询响应不带 attributes（View 索引不保存行属性）。
+// Row 是 Storage 读写共用的行消息。写入时作为字段级增量更新（省略的字段保持不变），读取时按请求的列返回字段。
 message Row {
   RowKey key = 1;
   repeated FieldValue fields = 2;
-  map<string, TypedValue> attributes = 3;
 }
 
 // TimeSeriesSelector 是时序范围查询条件（空间与数据集由外层请求指定）。
@@ -157,7 +153,7 @@ message ReadDatasetChangesRsp {
 
 message ReadTimeSeriesRowsRsp {
   common.RetInfo ret_info = 1;
-  // rows 是读取到的时序数据行（不带 attributes）。
+  // rows 是读取到的时序数据行。
   repeated Row rows = 2;
   // page_result.next_cursor 非空表示还有下一页，原样放进下一次请求的 page.cursor。
   common.PageResult page_result = 3;

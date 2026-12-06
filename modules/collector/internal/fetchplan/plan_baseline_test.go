@@ -104,7 +104,6 @@ type planDispatch struct {
 
 type planDispatchCreate struct {
 	Name                string            `json:"name"`
-	CloudAccountID      string            `json:"cloud_account_id"`
 	FunctionType        string            `json:"function_type"`
 	TriggerType         string            `json:"trigger_type"`
 	Runtime             string            `json:"runtime"`

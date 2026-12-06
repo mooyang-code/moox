@@ -27,15 +27,6 @@ deployment:
   # 从 Admin 同步部署拓扑（每台主机应该有哪些组件）；组件健康只看各组件的上报。
   enabled: true
 
-observability:
-  enabled: true
-  deliver_policy: all
-
-eventbus:
-  urls:
-    - nats://127.0.0.1:4222
-  credential_file: ~/.config/moox/eventbus/monitor-observability.yaml
-
 kline_freshness:
   evaluation_interval: 30s
   inventory_refresh_interval: 1m

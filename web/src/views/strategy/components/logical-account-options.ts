@@ -1,4 +1,4 @@
-import type { StrategyInstance } from "@/api/strategy-types";
+import type { StrategyInstance } from "@/api/strategy/types";
 import { ControlMode, type LogicalAccount, type MarketType } from "@/api/trade/types";
 import { environmentLabel, logicalEnvironment } from "@/components/trade-confirm/environment";
 

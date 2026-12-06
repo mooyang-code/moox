@@ -19,24 +19,16 @@ func TestBlockedTargetReasonCodesPopulatedAcrossAllMainPaths(t *testing.T) {
 	t.Run("无对应可交易标的的受管现货与永续持仓记INSTRUMENT_UNAVAILABLE", func(t *testing.T) {
 		f := newMixedExecutorFixture(t)
 		f.now = time.Now().UTC()
-		// 写入两个同 BaseAsset="ORPHAN" 的现货标的使 spotInstrumentID 找不到唯一标的，
-		// 并写入无对应可交易标的的永续持仓 GHOSTUSDT。
+		// ORPHAN 的现货标的都按 BUSD 计价，账户按 USDT 结算：这个资产没有能卖的标的。
+		// 再写入无对应可交易标的的永续持仓 GHOSTUSDT。
 		f.setSpotBalance("ORPHAN", "5")
 		f.setSwapPosition("GHOSTUSDT", "1")
 		require.NoError(t, f.store.Transaction(ctx, func(tx *store.Tx) error {
-			for _, sym := range []struct{ symbol, id string }{
-				{"ORPHANUSDT", "ORPHAN-USDT-SPOT"},
-				{"ORPHAN2USDT", "ORPHAN2-USDT-SPOT"},
-			} {
-				if err := tx.UpsertInstrument(store.InstrumentRecord{
-					Exchange: "binance", MarketType: "spot", ExchangeSymbol: sym.symbol,
-					InstrumentID: sym.id, BaseAsset: "ORPHAN", QuoteAsset: "USDT", SettlementAsset: "USDT",
-					ExchangeQuantityStep: "0.001", MinExchangeQuantity: "0.001", PriceTick: "0.1", Status: "TRADING",
-				}); err != nil {
-					return err
-				}
-			}
-			return nil
+			return tx.UpsertInstrument(store.InstrumentRecord{
+				Exchange: "binance", MarketType: "spot", ExchangeSymbol: "ORPHANBUSD",
+				InstrumentID: "ORPHAN-USDT-SPOT", BaseAsset: "ORPHAN", QuoteAsset: "BUSD", SettlementAsset: "BUSD",
+				ExchangeQuantityStep: "0.001", MinExchangeQuantity: "0.001", PriceTick: "0.1", Status: "TRADING",
+			})
 		}))
 		f.target(t, []store.InstrumentQuantity{
 			{InstrumentID: "ETH-USDT-SPOT", Quantity: "10"},
@@ -56,6 +48,47 @@ func TestBlockedTargetReasonCodesPopulatedAcrossAllMainPaths(t *testing.T) {
 		}
 		require.Equal(t, store.BlockedReasonInstrumentUnavailable, byID["ORPHAN"].ReasonCode)
 		require.Equal(t, store.BlockedReasonInstrumentUnavailable, byID["GHOSTUSDT"].ReasonCode)
+	})
+
+	// 同一资产有多个标的 ID 不同的可交易现货标的时阻断：标的 ID 由（基础资产、计价资产、市场）唯一决定，
+	// 现有适配器产不出这种数据，真出现了说明标的表有问题，猜一个卖会和目标里的另一条标的来回对倒。
+	// 目标指向哪一条都一样阻断，一单都不下。
+	t.Run("同一资产有多个可交易标的时阻断", func(t *testing.T) {
+		for _, targetInstrument := range []string{"DUP-USDT-SPOT", "DUPALT-USDT-SPOT"} {
+			t.Run("目标指向 "+targetInstrument, func(t *testing.T) {
+				f := newMixedExecutorFixture(t)
+				f.now = time.Now().UTC()
+				f.setSpotBalance("DUP", "5")
+				require.NoError(t, f.store.Transaction(ctx, func(tx *store.Tx) error {
+					for _, sym := range []struct{ symbol, id string }{
+						{"DUPUSDT", "DUP-USDT-SPOT"},
+						{"DUP2USDT", "DUPALT-USDT-SPOT"},
+					} {
+						if err := tx.UpsertInstrument(store.InstrumentRecord{
+							Exchange: "binance", MarketType: "spot", ExchangeSymbol: sym.symbol,
+							InstrumentID: sym.id, BaseAsset: "DUP", QuoteAsset: "USDT", SettlementAsset: "USDT",
+							ExchangeQuantityStep: "0.001", MinExchangeQuantity: "0.001", PriceTick: "0.1", Status: "TRADING",
+						}); err != nil {
+							return err
+						}
+					}
+					return nil
+				}))
+				f.target(t, []store.InstrumentQuantity{{InstrumentID: targetInstrument, Quantity: "5"}})
+
+				result, err := f.executor().Converge(ctx, "space-1", "logical-1")
+				require.NoError(t, err)
+				require.Equal(t, StatusBlocked, result.Status)
+
+				stored, err := f.store.GetLogicalAccountTarget(ctx, "space-1", "logical-1")
+				require.NoError(t, err)
+				require.Len(t, stored.BlockedTargets, 1)
+				require.Equal(t, "DUP", stored.BlockedTargets[0].InstrumentID)
+				require.Equal(t, store.BlockedReasonInstrumentUnavailable, stored.BlockedTargets[0].ReasonCode)
+				require.NotContains(t, placedInstruments(f), "DUP-USDT-SPOT:SELL", "不猜该卖哪个，一单都不下")
+				require.NotContains(t, placedInstruments(f), "DUPALT-USDT-SPOT:SELL")
+			})
+		}
 	})
 
 	t.Run("目标中无成员支持的标的通过laneAction记INSTRUMENT_UNAVAILABLE", func(t *testing.T) {

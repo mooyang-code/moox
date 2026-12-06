@@ -87,7 +87,7 @@ func TestEvaluateLogicalAccountChangeWithSettingsAndEmptyMembers(t *testing.T) {
 	}, "USDT")
 	require.NoError(t, err)
 
-	// 无启用成员（Before）即便配置了保证金币也返回 0 且 TradableFresh=false；有启用成员（After）返回 1550 且 TradableFresh=true。
+	// 无启用成员（Before）即便配置了保证金币也返回 0；有启用成员（After）返回 1550。
 	emptyVal, val, err := svc.EvaluateLogicalAccountChange(ctx, ChangeValuationRequest{
 		SpaceID:          "crypto",
 		LogicalAccountID: "la-1",
@@ -99,11 +99,9 @@ func TestEvaluateLogicalAccountChangeWithSettingsAndEmptyMembers(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "0", emptyVal.Equity.String())
 	require.Zero(t, emptyVal.SourceTime)
-	require.False(t, emptyVal.TradableFresh)
 
 	require.Equal(t, "1550", val.Equity.String())
 	require.Equal(t, now.UnixMilli(), val.SourceTime)
-	require.True(t, val.TradableFresh)
 	require.NotNil(t, val.UnrealizedPnL)
 	require.Equal(t, "50", val.UnrealizedPnL.String())
 }
@@ -214,7 +212,6 @@ func TestEvaluateLogicalAccountChangeSpotSettingsAndCaching(t *testing.T) {
 	// After: 10000 USDT + 10 SOL (2000) + 2 ETH (6000) + 500 USDC (500) + BTC margin coin (1000) = 19500 (BNB excluded)
 	require.Equal(t, "19500", after.Equity.String())
 	require.Equal(t, "6900", after.Equity.Sub(before.Equity).String())
-	require.True(t, after.TradableFresh)
 
 	// 冷启动无最后已知价时，严格模式（AllowDegradedFallback=false）下报价失败直接报错，不能静默降级为旧快照。
 	failAdapter := &stubSpotAdapter{err: errors.New("exchange unreachable")}
@@ -234,7 +231,7 @@ func TestEvaluateLogicalAccountChangeSpotSettingsAndCaching(t *testing.T) {
 	})
 	require.Error(t, err)
 
-	// 允许降级模式（RemoveMember/Disable）下返回降级值且 TradableFresh=false。
+	// 允许降级模式（RemoveMember/Disable）下沿用最后确认的快照权益，不报错。
 	_, degradedAfter, err := coldSvc.EvaluateLogicalAccountChange(ctx, ChangeValuationRequest{
 		SpaceID:               "crypto",
 		LogicalAccountID:      "la-live",
@@ -245,7 +242,8 @@ func TestEvaluateLogicalAccountChangeSpotSettingsAndCaching(t *testing.T) {
 		AllowDegradedFallback: true,
 	})
 	require.NoError(t, err)
-	require.False(t, degradedAfter.TradableFresh)
+	// 降级后成员按最后确认快照里的权益 12600 计，组合层再加保证金币 BTC 的配置值 1000。
+	require.Equal(t, "13600", degradedAfter.Equity.String(), "降级后沿用最后确认快照里的权益")
 }
 
 func TestSampleLogicalAccountProtectionAgainstConcurrentStructuralChanges(t *testing.T) {
@@ -284,13 +282,25 @@ func TestSampleLogicalAccountProtectionAgainstConcurrentStructuralChanges(t *tes
 		require.NoError(t, tx.PutLogicalAccountMember(store.LogicalAccountMemberRecord{
 			SpaceID: "crypto", LogicalAccountID: "la-1", TradingAccountID: "ta-1", Enabled: true, Priority: 1,
 		}))
-		// 模拟 UpdateFundSettings 刚刚提交的新权益点 13000。
-		return tx.ForceUpsertLogicalAccountEquityPoint(store.EquityPointRecord{
+		// 模拟 UpdateFundSettings 刚刚提交的新权益点 13000（来源时间是变更时刻）。
+		return tx.UpsertLogicalAccountEquityPoint(store.EquityPointRecord{
 			SpaceID: "crypto", LogicalAccountID: "la-1", BucketTime: MinuteBucket(now),
 			Equity: "13000", AvailableFunds: "10000", UsedMargin: "0", SourceTime: now.UnixMilli(),
 		})
 	}))
 
+	logical, err := s.GetLogicalAccount(ctx, "crypto", "la-1")
+	require.NoError(t, err)
+	latest := func() store.EquityPointRecord {
+		t.Helper()
+		points, listErr := s.ListLogicalAccountEquityPoints(ctx, "crypto", "la-1", 0, 0)
+		require.NoError(t, listErr)
+		require.NotEmpty(t, points)
+		return points[len(points)-1]
+	}
+
+	// 场景 1（事务内设置复核拦截）：采样开始时读到的 logical 仍是旧设置 "{}"，库里已并发提交新设置与 13000；
+	// 事务内复核发现 FundSettingsJSON 变化后直接放弃写入，桶内保持 13000。
 	adapter := &stubSpotAdapter{
 		quotes: map[exchange.SymbolKey]exchange.ReferencePrice{
 			exchange.NewSymbolKey(exchange.MarketTypeSpot, "ETHUSDT"): {Price: shared.MustDecimal("3000"), UpdatedAt: now},
@@ -301,38 +311,12 @@ func TestSampleLogicalAccountProtectionAgainstConcurrentStructuralChanges(t *tes
 		Adapters: stubAdapterRegistry{adapters: map[string]execution.ExecutionAdapter{"ta-1": adapter}},
 		Now:      func() time.Time { return now },
 	}
-	logical, err := s.GetLogicalAccount(ctx, "crypto", "la-1")
-	require.NoError(t, err)
-
-	// 场景 1（basis 拦截）：传入按旧设置（"{}"）算出来的 staleSampled (Equity=10000)，
-	// sampleLogicalAccount 必须识别 basis 不匹配并按新设置重估为 13000，绝不把桶覆回 10000。
-	staleSampled := store.TradingAccountSnapshot{
-		Equity:            "10000",
-		AvailableFunds:    "10000",
-		UsedMargin:        "0",
-		ExchangeUpdatedAt: now.UnixMilli(),
-	}
-	require.NoError(t, svc.sampleLogicalAccount(ctx, "crypto", "ta-1", logical, &staleSampled, sampledAccountBasis{
-		logicalAccountID: "la-1",
-		fundSettingsJSON: "{}",
-	}))
-	pt, err := s.LatestLogicalAccountEquityPoint(ctx, "crypto", "la-1")
-	require.NoError(t, err)
-	require.Equal(t, "13000", pt.Equity)
-
-	// 场景 2（事务内设置复核拦截）：采样开始时读到的 logical 仍是旧设置 "{}"，库里已并发提交新设置与 13000；
-	// 事务内复核发现 FundSettingsJSON 变化后直接放弃写入，桶内保持 13000 不被覆回 10000。
 	staleLogical := logical
 	staleLogical.FundSettingsJSON = "{}"
-	require.NoError(t, svc.sampleLogicalAccount(ctx, "crypto", "ta-1", staleLogical, &staleSampled, sampledAccountBasis{
-		logicalAccountID: "la-1",
-		fundSettingsJSON: "{}",
-	}))
-	pt, err = s.LatestLogicalAccountEquityPoint(ctx, "crypto", "la-1")
-	require.NoError(t, err)
-	require.Equal(t, "13000", pt.Equity)
+	require.NoError(t, svc.sampleLogicalAccount(ctx, staleLogical))
+	require.Equal(t, "13000", latest().Equity)
 
-	// 场景 3（事务内成员复核拦截）：在采样取价期间，并发移出最后一个成员并把当前桶刷新为 0；
+	// 场景 2（事务内成员复核拦截）：在采样取价期间，并发移出最后一个成员并把当前桶刷新为 0；
 	// 事务内复核发现启用成员集合已变，放弃写入，桶内保持 0 不被覆回 13000。
 	mutatingAdapter := &stubSpotAdapter{
 		onQuote: func(key exchange.SymbolKey, _ int) (exchange.ReferencePrice, error) {
@@ -340,7 +324,7 @@ func TestSampleLogicalAccountProtectionAgainstConcurrentStructuralChanges(t *tes
 				if err := tx.DeleteLogicalAccountMember("crypto", "la-1", "ta-1"); err != nil {
 					return err
 				}
-				return tx.ForceUpsertLogicalAccountEquityPoint(store.EquityPointRecord{
+				return tx.UpsertLogicalAccountEquityPoint(store.EquityPointRecord{
 					SpaceID: "crypto", LogicalAccountID: "la-1", BucketTime: MinuteBucket(now),
 					Equity: "0", AvailableFunds: "0", UsedMargin: "0", SourceTime: now.UnixMilli(),
 				})
@@ -355,8 +339,6 @@ func TestSampleLogicalAccountProtectionAgainstConcurrentStructuralChanges(t *tes
 		Adapters: stubAdapterRegistry{adapters: map[string]execution.ExecutionAdapter{"ta-1": mutatingAdapter}},
 		Now:      func() time.Time { return now },
 	}
-	require.NoError(t, svcMut.sampleLogicalAccount(ctx, "crypto", "ta-1", logical, nil, sampledAccountBasis{}))
-	pt, err = s.LatestLogicalAccountEquityPoint(ctx, "crypto", "la-1")
-	require.NoError(t, err)
-	require.Equal(t, "0", pt.Equity, "并发移出最后成员归零后，采样事务内复核必须拦截并保持 0")
+	require.NoError(t, svcMut.sampleLogicalAccount(ctx, logical))
+	require.Equal(t, "0", latest().Equity, "并发移出最后成员归零后，采样事务内复核必须拦截并保持 0")
 }

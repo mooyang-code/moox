@@ -10,6 +10,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 
+	moox "github.com/mooyang-code/moox"
 	"github.com/mooyang-code/moox/packages/security/domainpolicy"
 	"github.com/mooyang-code/moox/packages/servicecatalog"
 	"github.com/mooyang-code/moox/packages/storagepolicy"
@@ -36,20 +37,16 @@ type StorageView struct {
 	MaxViewFileBytes         int64      `toml:"max_view_file_bytes" json:"max_view_file_bytes"`
 }
 
-// RecommendedSpaceRetention 是各空间推荐的保留期，只用于没写 spaces 时的缺省与配置页的「恢复推荐值」；
-// Storage 不认识这些空间。交易时段市场同样的根数要保留更多自然天。
+// RecommendedSpaceRetention 是各空间推荐的保留期，取自 moox.toml.example 的 [storage_retention.spaces]
+// （各市场的推荐值只写在那一份配置里，CLI 不另存一张表）：配置没写 spaces 时用它兜底。Storage 不认识这些空间。
 func RecommendedSpaceRetention() map[string]map[string]string {
-	sessionMarket := func(minute string) map[string]string {
-		return map[string]string{
-			"1m": minute, "5m": "300d", "15m": "900d",
-			"30m": storagepolicy.Forever, "1h": storagepolicy.Forever, "4h": storagepolicy.Forever,
-		}
+	var example struct {
+		StorageRetention StorageRetention `toml:"storage_retention"`
 	}
-	return map[string]map[string]string{
-		"stockcn": sessionMarket("60d"),
-		"stockhk": sessionMarket("45d"),
-		"stockus": sessionMarket("40d"),
+	if _, err := toml.Decode(moox.ExampleConfigTemplate, &example); err != nil {
+		return nil
 	}
+	return example.StorageRetention.Spaces
 }
 
 // StoragePolicyFor 把保留期与 View 设置拼成 storage-policy.json 的内容（storage-primary 与 storage-view 启动时读它）。

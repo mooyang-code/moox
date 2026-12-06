@@ -189,71 +189,9 @@ func TestSecretDAO_TimestampsMilliAndRangeQuery(t *testing.T) {
 	require.Equal(t, s1.SecretID, rows[0].SecretID)
 }
 
-func TestSystemSecretEncryptsExtraConfigToo(t *testing.T) {
-	db := setupSecretDAOTestDB(t)
-	id := model.SSHHostSecretID("storage")
-	require.NoError(t, PutSystemSecret(db, testSecretKey, &model.Secret{
-		SecretID: id, Name: "SSH storage", Category: model.SSHCategory, SecretType: "password",
-		KeyID: "ubuntu", SecretValue: "ssh-pass", ExtraConfig: `{"note":"sensitive-meta"}`, Status: "active",
-	}))
-	var raw model.Secret
-	require.NoError(t, db.Where("c_secret_id = ?", id).First(&raw).Error)
-	assert.NotContains(t, raw.SecretValue, "ssh-pass")
-	assert.NotContains(t, raw.ExtraConfig, "sensitive-meta")
-
-	got, err := GetSystemSecret(db, testSecretKey, id)
-	require.NoError(t, err)
-	assert.Equal(t, "ssh-pass", got.SecretValue)
-	assert.Equal(t, `{"note":"sensitive-meta"}`, got.ExtraConfig)
-}
-
 func TestGenerateSecretID_ShouldReturnUUID(t *testing.T) {
 	id1 := GenerateSecretID()
 	id2 := GenerateSecretID()
 	assert.NotEmpty(t, id1)
 	assert.NotEqual(t, id1, id2)
-}
-
-func TestSystemGatewayKeysAreInvisibleAndImmutableThroughGenericDAO(t *testing.T) {
-	db := setupSecretDAOTestDB(t)
-	d := NewSecretDAO(db, testSecretKey)
-	ctx := context.Background()
-	regular := sampleSecret()
-	regular.Description = "visible description"
-	require.NoError(t, d.Create(ctx, regular))
-	for _, row := range []*model.Secret{
-		{SecretID: model.SSHHostSecretID("storage"), SecretType: "password"},
-	} {
-		row.Name = "system"
-		row.Description = "visible description"
-		row.Category = "gateway"
-		row.Status = "active"
-		row.SecretValue = "deliberately-not-decryptable"
-		require.ErrorIs(t, d.Create(ctx, row), ErrSystemSecret)
-		require.NoError(t, db.Create(row).Error)
-		_, err := d.FindByID(ctx, row.SecretID)
-		require.ErrorIs(t, err, gorm.ErrRecordNotFound)
-		require.ErrorIs(t, d.Update(ctx, row), ErrSystemSecret)
-		require.ErrorIs(t, d.Delete(ctx, row.SecretID), ErrSecretNotFound)
-		require.ErrorIs(t, d.UpdateStatus(ctx, row.SecretID, "inactive"), ErrSecretNotFound)
-		forged := sampleSecret()
-		forged.SecretID = row.SecretID
-		err = d.Update(ctx, forged)
-		require.ErrorIs(t, err, ErrSystemSecret)
-		var actual model.Secret
-		require.NoError(t, db.First(&actual, row.ID).Error)
-		require.Equal(t, row.SecretValue, actual.SecretValue)
-		require.Equal(t, "active", actual.Status)
-	}
-	for _, filters := range []*SecretFilters{nil, {Keyword: "visible"}, {Category: "gateway"}} {
-		rows, total, err := d.List(ctx, 0, 100, filters)
-		require.NoError(t, err, "system rows must be excluded before decryption")
-		if filters != nil && filters.Category == "gateway" {
-			require.Zero(t, total)
-			require.Empty(t, rows)
-		} else {
-			require.Equal(t, int64(1), total)
-			require.Equal(t, regular.SecretID, rows[0].SecretID)
-		}
-	}
 }

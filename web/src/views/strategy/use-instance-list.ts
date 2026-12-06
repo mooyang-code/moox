@@ -1,6 +1,6 @@
 import { reactive, ref } from "vue";
 import { listInstances } from "@/api/strategy";
-import type { StrategyInstance } from "@/api/strategy-types";
+import type { StrategyInstance } from "@/api/strategy/types";
 import { errorMessage } from "@/api/http";
 
 /** 策略运行页的实例列表：分页读取、后台刷新与切空间清空。只在用到它的页面里存在，换页面即释放。 */

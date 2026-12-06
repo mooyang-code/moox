@@ -60,9 +60,9 @@ var alertHints = []struct{ keyword, hint string }{
 	{"success stale", "生产者在运行但一直没有成功：看它日志里的错误。"},
 	{"late_confirmed", "应收的最新一根 K 线晚于允许迟到仍没到：按 view-catchup.md 分别量 Primary、View、Factor 三段。"},
 	{"inventory_stale", "期望的数据集清单读取失败：看 Collector、Factor 是否可用。"},
-	{"尚未上报", "还没收到过上报：新对象等一个周期；一直如此就看生产端是否启动、EventBus 是否通。"},
-	{"已停止上报", "指标上报停了：看对应组件进程和 EventBus。"},
-	{"运行指标已中断", "运行指标上报中断：服务可能卡住、重启中，或连不上消息总线，看对应组件进程。"},
+	{"尚未上报", "还没收到过上报：新对象等一个周期；一直如此就看生产端是否启动，以及本机主机网关、签名私钥和到控制机的网关链路是否正常。"},
+	{"已停止上报", "指标上报停了：看组件进程、本机主机网关与签名私钥、到控制机的网关链路。"},
+	{"运行指标已中断", "运行指标上报中断：服务可能卡住、重启中，或经网关连不上控制机；看组件进程、本机主机网关与签名私钥、到控制机的网关链路。"},
 	{"采集代理", "主机采集代理停止上报：看主机是否在线、host-agent 进程是否在。"},
 	{"失联", "主机失联：看主机是否在线、host-agent 进程是否在。"},
 	{"暂不可用", "依赖的服务暂时不可用：多半是对方重启或发布中，等它恢复；持续不恢复再看对方进程和日志。"},
@@ -119,6 +119,21 @@ func newDatasetAlertKey(spaceID, producer, datasetID, freq string) datasetAlertK
 	}
 }
 
+// klineFreshnessScope 从 kline_freshness:<空间>:<数据集>:<周期> 取出它判的那个（空间, 数据集, 周期）；
+// 不是这类检查（例如 kline_freshness:task_result_inventory）时 ok 为 false。生产者留空，只按数据集对应。
+func klineFreshnessScope(checkID string) (datasetAlertKey, bool) {
+	parts := strings.Split(checkID, ":")
+	if len(parts) < 4 || parts[0] != "kline_freshness" {
+		return datasetAlertKey{}, false
+	}
+	return newDatasetAlertKey(parts[1], "", strings.Join(parts[2:len(parts)-1], ":"), parts[len(parts)-1]), true
+}
+
+// collectionProducer 是采集类数据集在链路里的三个生产者：它们的行都展示同一份 K 线的结论。
+func collectionProducer(producer string) bool {
+	return producer == "collector" || producer == "storage" || producer == "storage_view"
+}
+
 // BuildAlertsReport 把健康概览整理成需要处理的问题清单。不读取任何配置或凭据，也不输出主机地址。
 func BuildAlertsReport(overview *monitorpb.HealthOverview) AlertsReport {
 	alerts := AlertsReport{Conclusion: ConclusionHealthy, Items: []AlertItem{}}
@@ -130,6 +145,25 @@ func BuildAlertsReport(overview *monitorpb.HealthOverview) AlertsReport {
 	alerts.GeneratedAt = msText(overview.GetGeneratedAt())
 	alerts.SystemState = overview.GetSystem().GetHealth()
 	alerts.AlertCount = overview.GetSummary().GetAlertCount()
+
+	// 采集类数据集的 K 线结论只由 kline_freshness 检查给出，链路里的入库、视图（以及没有入库行时兜底的采集）
+	// 三行都是同一条结论的展示：清单里已经有那条检查时跳过这些派生行，一件事不列三遍。
+	klineChecked := map[datasetAlertKey]bool{}
+	// firingChecks 是已经作为告警列出的检查，业务检查那一段不再重复列。
+	firingChecks := map[string]bool{}
+	for _, alert := range overview.GetAlerts() {
+		firingChecks[alert.GetId()] = true
+		if _, checkID, ok := strings.Cut(alert.GetId(), "/"); ok {
+			if scope, isKline := klineFreshnessScope(checkID); isKline {
+				klineChecked[scope] = true
+			}
+		}
+	}
+	for _, check := range overview.GetBusinessChecks() {
+		if scope, ok := klineFreshnessScope(check.GetCheckId()); ok {
+			klineChecked[scope] = true
+		}
+	}
 
 	alerted := map[datasetAlertKey]bool{}
 	for _, alert := range overview.GetAlerts() {
@@ -152,6 +186,10 @@ func BuildAlertsReport(overview *monitorpb.HealthOverview) AlertsReport {
 			if severity == "" || alerted[newDatasetAlertKey(dataset.GetSpaceId(), dataset.GetProducer(), dataset.GetDatasetId(), dataset.GetFrequency())] {
 				continue
 			}
+			if collectionProducer(dataset.GetProducer()) &&
+				klineChecked[newDatasetAlertKey(dataset.GetSpaceId(), "", dataset.GetDatasetId(), dataset.GetFrequency())] {
+				continue
+			}
 			if dataset.GetReason() == datasetWarmingReason {
 				severity = AlertSeverityInfo
 			}
@@ -164,6 +202,9 @@ func BuildAlertsReport(overview *monitorpb.HealthOverview) AlertsReport {
 		}
 	}
 	for _, check := range overview.GetBusinessChecks() {
+		if firingChecks[check.GetSpaceId()+"/"+check.GetCheckId()] {
+			continue
+		}
 		if severity := statusSeverity(check.GetStatus()); severity != "" {
 			title := check.GetName()
 			if title == "" {

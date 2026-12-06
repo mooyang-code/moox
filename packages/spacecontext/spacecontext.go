@@ -4,7 +4,8 @@
 // 各业务模块读取空间的分界如下：
 //   - Strategy、Trade：只读请求头（X-Space-Id），业务方法必须携带空间，由本包统一提取。
 //   - Collector、Storage、Archive：读请求体（space_id），那里的空间同时是数据标识或过滤条件
-//     （Archive 额外读请求头做范围校验）。
+//     （Archive 额外读请求头做范围校验；Collector 的标签同步两个接口合并请求头与请求体，请求头优先）。
+//     Storage 不读请求头：管理台与 gateway call 转发分空间的 Storage 方法前用 RequestBodySpace 核对请求体。
 //   - Factor：请求头为可选的范围限定，有头按头限定、无头不限（内部服务、因子引擎与 setup verify
 //     跨空间列任务走无头）；任务对象中的 space_id 是对象属性，有头时与头比对。
 package spacecontext

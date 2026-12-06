@@ -37,8 +37,7 @@ type setupDeps struct {
 	validate       func(context.Context, *setupSnapshot) (setupvalidate.Result, error)
 	trustHost      func(context.Context, *setupSnapshot, string, string) error
 	// applySecrets 把秘密文件里的默认腾讯云密钥写进管理台（只建不改）。
-	applySecrets          func(context.Context, *setupSnapshot) (setupclient.ApplyResult, error)
-	registerCloudAccounts func(context.Context, *setupSnapshot) (*setupCloudAccountSummary, error)
+	applySecrets func(context.Context, *setupSnapshot) (setupclient.ApplyResult, error)
 	// ensureSCFPlan 的最后一个参数是源码或产物包目录：云函数代码包从它下面的 modules/collector 构建。
 	ensureSCFPlan   func(context.Context, *setupSnapshot, string) (*setupSCFPlanSummary, error)
 	login           func(context.Context, *setupSnapshot) (setupclient.LoginResult, error)
@@ -75,12 +74,14 @@ type setupDeps struct {
 	markInstallComplete func(context.Context, *setupSnapshot, string) error
 	// previewBackup 只读统计清空前将备份的密钥与告警渠道条数（不落盘、不解密）。
 	previewBackup func(context.Context, string, *setupSnapshot) (int, int, error)
-	// backupBeforeWipe 在清空前自动导出密钥与告警渠道到 moox.backup（写出时不带待导入标记，overwritePending 允许覆盖已过期的待导入备份）。
-	backupBeforeWipe func(context.Context, string, *setupSnapshot, string, bool) (setupBackupOutput, error)
-	// restoreBackupSecrets 在控制机 Admin 就绪后、部署其余主机前按覆盖自动导入待恢复密钥（不清除待导入标记）。
-	restoreBackupSecrets func(context.Context, string, *setupSnapshot) (*setupRestoreBackupSummary, error)
-	// restoreBackupChannels 在全部组件（含 Monitor）就绪之后、完整初始化之前按地址幂等覆盖导入告警渠道，完成后清除待导入标记。
-	restoreBackupChannels func(context.Context, string, *setupSnapshot) (*setupRestoreBackupSummary, error)
+	// backupBeforeWipe 在清空已装好的系统前自动导出密钥与告警渠道，原子覆盖写入 moox.backup。
+	backupBeforeWipe func(context.Context, string, *setupSnapshot, string) (setupBackupOutput, error)
+	// restoreBackupSecrets 在控制机 Admin 就绪后、部署其余主机前，本机有 moox.backup 就导入其中的密钥；
+	// 最后一个参数 overwrite 为 false（续装）时同一密钥 ID 已存在就跳过，不覆盖。
+	restoreBackupSecrets func(context.Context, string, *setupSnapshot, bool) (*setupRestoreBackupSummary, error)
+	// restoreBackupChannels 在全部组件（含 Monitor）就绪之后、完整初始化之前，本机有 moox.backup 就按地址导入其中的告警渠道；
+	// 最后一个参数 overwrite 为 false（续装）时地址已存在的渠道跳过，不覆盖。
+	restoreBackupChannels func(context.Context, string, *setupSnapshot, bool) (*setupRestoreBackupSummary, error)
 	regionCloud           func(*setupSnapshot, string) (setupFunctionCloud, error)
 }
 
@@ -101,7 +102,7 @@ func newSetupCommand(deps setupDeps) *cobra.Command {
 		newSetupOperatorCommand(deps),
 		newSetupDeployCommand(deps),
 		newSetupInitCommand(deps),
-		newSetupStartCommand(deps),
+		newSetupStartSpaceCommand(deps),
 		newSetupVerifyCommand(deps),
 		newSetupValidateCommand(deps),
 		newSetupStatusCommand(deps),
@@ -214,7 +215,6 @@ func completeSetupDeps(deps setupDeps) setupDeps {
 	fillSetupDep(&deps.validate, defaults.validate)
 	fillSetupDep(&deps.trustHost, defaults.trustHost)
 	fillSetupDep(&deps.applySecrets, defaults.applySecrets)
-	fillSetupDep(&deps.registerCloudAccounts, defaults.registerCloudAccounts)
 	fillSetupDep(&deps.ensureSCFPlan, defaults.ensureSCFPlan)
 	fillSetupDep(&deps.login, defaults.login)
 	fillSetupDep(&deps.openInitStorage, defaults.openInitStorage)
@@ -299,7 +299,6 @@ func defaultSetupDeps() setupDeps {
 		validate:              defaultSetupValidate,
 		trustHost:             defaultSetupTrustHost,
 		applySecrets:          defaultSetupApplySecrets,
-		registerCloudAccounts: defaultSetupRegisterCloudAccounts,
 		ensureSCFPlan:         defaultSetupEnsureSCFPlan,
 		openInitStorage:       defaultOpenSetupInitStorage,
 		openInitFactor: func(ctx context.Context, snapshot *setupSnapshot) (setupInitFactor, error) {

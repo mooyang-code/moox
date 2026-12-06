@@ -119,7 +119,7 @@ import {
   searchRecordRows,
   type GetViewStateRsp
 } from "@/api/storage/view";
-import type { Dataset, DatasetColumn, FieldValueType } from "@/api/storage/types";
+import { FieldValueType, TotalMode, type Dataset, type DatasetColumn } from "@/api/storage/types";
 import { useSpaceStore } from "@/store/modules/space";
 import { formatRetention, retentionSourceLabel } from "@/utils/retention";
 import {
@@ -129,6 +129,7 @@ import {
   buildViewSorts,
   datasetDisplayName,
   defaultSeriesTag,
+  previewWindowDays,
   recordRowsToTableRows,
   rowsToColumnNames,
   timeSeriesRowsToTableRows,
@@ -256,8 +257,6 @@ const viewIndexCoverageText = computed(() => {
 
 const hasQueried = ref(false);
 const previewHasMore = ref(false);
-const VIEW_BROWSE_UNSCOPED_PREVIEW_WINDOW_HOURS = 24;
-const VIEW_BROWSE_SCOPED_PREVIEW_WINDOW_DAYS = 7;
 const DEFAULT_VIEW_PAGE_SIZE = 25;
 const KLINE_COLUMN_BASENAMES = ["open_time", "open", "high", "low", "close", "volume"];
 
@@ -307,8 +306,7 @@ const {
   zone: () => props.zone,
   filters,
   columnNames: () => klineColumnNames.value,
-  ownFilterExprs: () => activeFilterExprs(false),
-  previewRange: () => defaultTimeSeriesPreviewRange()
+  ownFilterExprs: () => activeFilterExprs(false)
 });
 
 async function loadMeta() {
@@ -537,7 +535,7 @@ async function loadTimeSeriesRows(retainRowsOnError = false, { background = fals
       filter: activeFilterExprs(),
       sorts: buildViewSorts(sortState),
       page: { page: pagination.current, size: DEFAULT_VIEW_PAGE_SIZE },
-      total_mode: "NONE"
+      total_mode: TotalMode.NONE
     });
     if (!rowsRequestIsCurrent(requestSequence, space_id, dataset_id)) return;
     const rows = rsp.rows || [];
@@ -635,7 +633,7 @@ function createFilterState(option?: ViewFilterFieldOption): ViewFilterState {
   return {
     fieldName: option?.value || "",
     operator: option?.value === "series_tag" ? "eq" : "contains",
-    valueType: option?.valueType || "FIELD_VALUE_TYPE_STRING",
+    valueType: option?.valueType || FieldValueType.STRING,
     value: option?.value === "series_tag" ? defaultSeriesTag(tableRows.value) : "",
     startValue: "",
     endValue: ""
@@ -674,16 +672,25 @@ watch(projectionKey, () => {
   void reloadRows();
 });
 
+/**
+ * 按交易时段开市（不是 7×24）的数据集：数据集标了 session 对齐，或空间时区不是 UTC（股票空间按市场时区显示；
+ * 因子结果数据集不带 alignment，只能看空间）。
+ */
+const sessionDataset = computed(() => activeDataset.value?.alignment === "session" || props.zone !== "UTC");
+
+/** 预览窗天数：查询和查询区的提示都用它，两处不会对不上。 */
+function previewDays(scoped: boolean) {
+  return previewWindowDays(activeDataset.value?.frequency, { scoped, session: sessionDataset.value });
+}
+
+/** 表格的预览窗：没按数据时间筛选时只查最近一段，长短按数据集频率与是否全天交易放宽（见 previewWindowDays）；K 线不用它。 */
 function defaultTimeSeriesPreviewRange() {
   if (hasActiveDataTimeFilter()) return undefined;
-  const end = new Date(Date.now() + 5 * 60 * 1000);
-  const windowHours = hasExactSubjectIDFilter()
-    ? VIEW_BROWSE_SCOPED_PREVIEW_WINDOW_DAYS * 24
-    : VIEW_BROWSE_UNSCOPED_PREVIEW_WINDOW_HOURS;
-  const start = new Date(end.getTime() - windowHours * 60 * 60 * 1000);
+  const end = Date.now() + 5 * 60 * 1000;
+  const days = previewDays(hasExactSubjectIDFilter());
   return {
-    start_time: start.toISOString(),
-    end_time: end.toISOString()
+    start_time: new Date(end - days * 24 * 60 * 60 * 1000).toISOString(),
+    end_time: new Date(end).toISOString()
   };
 }
 
@@ -699,9 +706,10 @@ const hasAnyFilter = computed(() => Boolean(activeFilterExprs()) || Boolean(reco
 /** 时序数据没有按数据时间筛选时，只查最近一段时间：写在查询区，免得以为“查不到”就是没有数据。 */
 const previewRangeText = computed(() => {
   if (mode.value !== "time_series" || hasActiveDataTimeFilter()) return "";
-  return hasExactSubjectIDFilter()
-    ? `没有指定数据时间，只查最近 ${VIEW_BROWSE_SCOPED_PREVIEW_WINDOW_DAYS} 天`
-    : `未指定标的时只查最近 ${VIEW_BROWSE_UNSCOPED_PREVIEW_WINDOW_HOURS} 小时；指定标的（subject_id 等于）后查最近 ${VIEW_BROWSE_SCOPED_PREVIEW_WINDOW_DAYS} 天`;
+  const scopedDays = previewDays(true);
+  const unscopedDays = previewDays(false);
+  if (hasExactSubjectIDFilter() || unscopedDays === scopedDays) return `没有指定数据时间，只查最近 ${scopedDays} 天`;
+  return `未指定标的时只查最近 ${unscopedDays} 天；指定标的（subject_id 等于）后查最近 ${scopedDays} 天`;
 });
 
 function hasActiveDataTimeFilter() {
@@ -719,7 +727,7 @@ function hasFilterInput(filter: ViewFilterState) {
 }
 
 function filterValueType(fieldName: string): FieldValueType {
-  return filterFieldOptions.value.find(item => item.value === fieldName)?.valueType || "FIELD_VALUE_TYPE_STRING";
+  return filterFieldOptions.value.find(item => item.value === fieldName)?.valueType || FieldValueType.STRING;
 }
 
 async function onPreviewPrevPage() {

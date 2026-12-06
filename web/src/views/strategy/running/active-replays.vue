@@ -17,9 +17,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
-import { StaleSpaceRequestError } from "@/api/admin/stale-space";
 import { listReplays } from "@/api/strategy";
-import type { Replay } from "@/api/strategy-types";
+import type { Replay } from "@/api/strategy/types";
 import { useDisplayZone } from "@/hooks/useDisplayZone";
 import { usePolling } from "@/hooks/usePolling";
 import { useSpaceStore } from "@/store/modules/space";
@@ -48,7 +47,7 @@ async function load() {
     replays.value = page.items;
     replayError.value = "";
   } catch (error) {
-    if (!token.isLatest() || error instanceof StaleSpaceRequestError) return;
+    if (!token.isLatest()) return;
     replayError.value = error instanceof Error && error.message ? error.message : "请稍后重试";
   }
 }

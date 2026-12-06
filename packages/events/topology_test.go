@@ -72,7 +72,7 @@ func TestTradeRoleConsumesTargetsAndDelists(t *testing.T) {
 	require.Equal(t, []DurableConsumer{TradeTargetConsumer, TradeDelistConsumer}, role.Consumers)
 	require.Equal(t, "trade_instrument_delist_v1", TradeDelistConsumer.Name())
 	require.Equal(t, StreamCollector, InstrumentDelistScheduled.Stream())
-	require.Len(t, Roles, 8, "内置管理、指标、Monitor、Storage、因子、策略、Trade、Collector 八个账号")
+	require.Len(t, Roles, 6, "内置管理、Storage、因子、策略、Trade、Collector 六个账号")
 }
 
 func TestCollectorResampleConsumersAreWildcard(t *testing.T) {

@@ -319,7 +319,7 @@ python3 -I "$SKILL_ROOT/scripts/strategy_check.py" summary --instance <策略名
 
 - **通用化**：同一因子在各套里只是参数不同时，写一个定义、加多个固定参数成员；各套都相同的阈值直接写进 spec，只把不同的部分做成参数。
 - **默认值取各套都不用的值**：参数全等于默认值时成员键会省略参数段（[factor-dsl.md](factor-dsl.md)“成员键与列名”），混在一批成员里不好对应。默认值取一个用不到的值，成员键就总带参数段。
-- **参数上限收紧到实际用到的范围**：引擎的回看按成员实际参数推导，但内存估算按参数范围的上限算，上限放太宽会让估算超过 `compute.max_memory`。
+- **可变成员的参数上限收紧到实际用到的范围**：固定成员的回看与内存估算都按成员实际参数算；只有可变成员（参数由策略逐期提交）按参数范围的上限备回看、估内存，上限放太宽会让估算超过 `compute.max_memory`。所以只有可变成员才需要收紧上限。
 - **因子 ID 最长 24 个字符**，超长时 `factor task apply` 会拒绝。
 - **截面全集**：原框架“本期有多少标的算多少”时写 `allow_partial_universe: true`。
 - **历史截面**：时序套截面的因子（滞后的截面名次、“过去 N 根进过前 10%”）看原框架的历史截面是否包含后来下架、本期不可用的标的：包含就写 `cross_section_history: observed`，不包含用默认的 `current`。
@@ -342,7 +342,7 @@ python3 -I "$SKILL_ROOT/scripts/strategy_check.py" summary --instance <策略名
   - 读历史期间不要从存储机大批导出数据（第 7 节）。
 - **补算期间**：新任务（还没有连续水位）或补算终点跨过水位的那一块，与该任务的实时周期串行，实时要等它算完；只写水位之前历史的补算块不挡实时（`docs/模块/因子.md`“补算与实时”）。耗时参考：1h 频率、约 70 个成员、约 520 个标的、11 个月，约 2 小时（每块 340 期约 4 分钟，写入占一半以上）；期间看现有任务的单期耗时有没有变慢。
 - **行数核对**：不能只看补算作业的状态。
-  - View 覆盖范围内：`moox-cli data view query --dataset-id <结果数据集> --from <月初> --to <下月初> --page-size 1` 返回的 `page_result.total` 是这段时间全部标的的行数，按月与源数据行数比，必须相等。
+  - View 覆盖范围内：`moox-cli data view query --space-id <空间> --dataset-id <结果数据集> --from <月初> --to <下月初> --page-size 1` 返回的 `page_result.total` 是这段时间全部标的的行数，按月与源数据行数比，必须相等。
     View 每个序列只保留最近一段（响应里的 `retained_rows_per_series`，默认 1 万根：1h 约 417 天，5m 约 35 天，1m 约 7 天），先看响应里的 `min_data_time` 和 `complete`，超出覆盖范围的月份不能这样核。
   - `--column` 只决定返回哪些列，不过滤空值，行数相等不代表每个成员列都写出了；成员列是否非空靠下面的抽查。View 覆盖不到的时段用 `data rows export`（读 Primary）抽样核对。
 - **线上抽查**（[factor-dsl.md](factor-dsl.md) 第 9 节第 4 条的批量做法）：

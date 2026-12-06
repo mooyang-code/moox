@@ -61,8 +61,13 @@ type setupRestoreBackupSummary struct {
 	SecretsSkipped  int    `json:"secrets_skipped,omitempty"`
 	ChannelsCreated int32  `json:"channels_created,omitempty"`
 	ChannelsUpdated int32  `json:"channels_updated,omitempty"`
-	ImportedAt      string `json:"imported_at,omitempty"`
+	ChannelsSkipped int    `json:"channels_skipped,omitempty"`
 	Note            string `json:"note"`
+}
+
+// restoreCountsText 把一类条目的导入结果写成“新建 N、覆盖 N、保留已有 N”，续装只补缺时覆盖数为 0、保留数是跳过的已有条目。
+func restoreCountsText(created, updated int32, skipped int) string {
+	return fmt.Sprintf("新建 %d、覆盖 %d、保留已有 %d", created, updated, skipped)
 }
 
 // setupBackupPath 返回 moox.toml 同目录的备份文件路径；测试里未经过 topology.Load 时回退到命令行 --file。
@@ -78,10 +83,11 @@ func newSetupBackupCommand(deps setupDeps) *cobra.Command {
 	var verify bool
 	cmd := &cobra.Command{
 		Use:   "backup",
-		Short: "把全部非系统密钥与告警渠道加密备份到 moox.toml 同目录的 moox.backup",
+		Short: "把全部密钥与告警渠道加密备份到 moox.toml 同目录的 moox.backup",
 		Long: "调用 SecretMgr.ExportSecrets 与 MonitorMgr.ExportNotificationChannels，用本机钥匙串密钥在进程内派生口令与加密密钥，" +
-			"把加密迁移包与加密后的告警渠道合并原子写入 moox.toml 同目录的 moox.backup（权限 0600）。" +
-			"若本机已有带“卸载后待导入”标记的备份文件，仅在控制机仍处于已装好状态（该标记已过期）时直接重新导出并覆盖，否则拒绝覆盖以防半成品状态覆写完好备份。" +
+			"把加密迁移包与加密后的告警渠道合并原子写入 moox.toml 同目录的 moox.backup（权限 0600），覆盖已有备份。" +
+			"只在控制机是装好的状态（有完成标记）时执行：没装完或已清空时导出的内容不全，会盖掉之前的好备份，所以直接拒绝；连不上控制机确认状态时同样拒绝。" +
+			"之后完整安装（新装、续装、--wipe 重装）时本机有 moox.backup 就会自动导入。" +
 			"不接受口令参数，不输出任何密钥内容或口令；--verify 在写入后读回备份并校验渠道解密与不覆盖导入。",
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
@@ -101,12 +107,8 @@ func runSetupBackup(cmd *cobra.Command, deps setupDeps, file string, verify bool
 		return err
 	}
 	backupPath := topology.BackupPathFor(cfg.Path())
-	overwritePending, err := checkManualBackupWritable(cmd.Context(), deps, cfg, backupPath)
-	if err != nil {
+	if err := checkControlInstalledForBackup(cmd.Context(), deps, cfg, backupPath); err != nil {
 		return err
-	}
-	if overwritePending {
-		fmt.Fprintf(cmd.ErrOrStderr(), "提示：本机备份 %s 上的待导入标记因控制机仍处于已装好状态已过期，本次手动备份将重新导出并覆盖\n", backupPath)
 	}
 
 	gateway, err := openCommandGateway(cmd.Context(), file, cfg)
@@ -115,7 +117,7 @@ func runSetupBackup(cmd *cobra.Command, deps setupDeps, file string, verify bool
 	}
 	defer gateway.Close()
 
-	output, err := exportBackupToFile(cmd.Context(), gateway, backupPath, overwritePending)
+	output, err := exportBackupToFile(cmd.Context(), gateway, backupPath)
 	if err != nil {
 		return err
 	}
@@ -137,54 +139,23 @@ func runSetupBackup(cmd *cobra.Command, deps setupDeps, file string, verify bool
 	return nil
 }
 
-// checkManualBackupWritable 在手动备份发起导出前核对本机备份文件是否被“卸载后待导入”标记锁定。
-// 若标记存在但控制机完成标记仍在（route == RouteInstalled），按定义该待导入标记已过期，允许直接重新导出并覆盖；
-// 否则（未装完、已清空或无法确认控制机状态）拒绝覆盖，避免半成品状态覆写完好备份。
-func checkManualBackupWritable(ctx context.Context, deps setupDeps, cfg *topology.Config, backupPath string) (bool, error) {
-	meta, exists, err := setupbackup.ReadMetadata(backupPath)
-	if err != nil {
-		return false, err
-	}
-	if !exists || !meta.PendingImport {
-		return false, nil
-	}
+// checkControlInstalledForBackup 在手动备份连网关导出之前核对控制机是装好的状态（有完成标记）。
+// 没装完或已清空时线上的密钥与告警渠道不全，导出来会盖掉本机之前的好备份；确认不了控制机状态时同样拒绝。
+func checkControlInstalledForBackup(ctx context.Context, deps setupDeps, cfg *topology.Config, backupPath string) error {
 	controlHost := cfg.ControlHost().Name
-	reports, scanErr := deps.scanDeployment(ctx, &setupSnapshot{Manifest: cfg}, deployscan.Options{Host: controlHost})
-	if scanErr != nil {
-		return false, fmt.Errorf("%w: 本机备份 %s 带有“卸载后待导入”标记（含 %d 把密钥、%d 个告警渠道），且无法确认控制机安装完成状态（%v），拒绝覆盖；请先完成安装导入该备份或排查控制机连接",
-			setupbackup.ErrPendingImport, backupPath, meta.Secrets.Count, meta.NotificationChannels.Count, scanErr)
-	}
-	if deployscan.RouteForControl(reports, controlHost) == deployscan.RouteInstalled {
-		return true, nil
-	}
-	return false, pendingImportError(backupPath, meta)
-}
-
-// checkBackupWritable 在发起导出前先核对本机备份文件是否被“卸载后待导入”标记锁定。
-func checkBackupWritable(backupPath string) error {
-	meta, exists, err := setupbackup.ReadMetadata(backupPath)
+	reports, err := deps.scanDeployment(ctx, &setupSnapshot{Manifest: cfg}, deployscan.Options{Host: controlHost})
 	if err != nil {
-		return err
+		return fmt.Errorf("backup_not_installed: 无法确认控制机 %s 已装完（%v），没有写备份 %s；排查控制机连接后重试", controlHost, err, backupPath)
 	}
-	if exists && meta.PendingImport {
-		return pendingImportError(backupPath, meta)
+	if route := deployscan.RouteForControl(reports, controlHost); route != deployscan.RouteInstalled {
+		return fmt.Errorf("backup_not_installed: 控制机 %s 不是装好的状态（%s），线上的密钥与告警渠道不全，没有写备份 %s；装完后再备份", controlHost, route, backupPath)
 	}
 	return nil
 }
 
-func pendingImportError(backupPath string, meta *setupbackup.File) error {
-	return fmt.Errorf("%w: 本机备份 %s 带有“卸载后待导入”标记（含 %d 把密钥、%d 个告警渠道），拒绝覆盖；请先完成安装导入该备份",
-		setupbackup.ErrPendingImport, backupPath, meta.Secrets.Count, meta.NotificationChannels.Count)
-}
-
-// exportBackupToFile 经已打开的操作员网关导出全部非系统密钥与告警渠道，原子落盘为不带待导入标记的备份文件。
-// overwritePending 为 false 时若本机备份已带待导入标记则拒绝覆盖；为 true 时允许覆盖（仅用于系统仍处于已装好状态时覆盖过期的待导入备份）。
-func exportBackupToFile(ctx context.Context, gateway gatewayclient.Invoker, backupPath string, overwritePending bool) (setupBackupOutput, error) {
-	if !overwritePending {
-		if err := checkBackupWritable(backupPath); err != nil {
-			return setupBackupOutput{}, err
-		}
-	}
+// exportBackupToFile 经已打开的操作员网关导出全部密钥与告警渠道，原子覆盖写入备份文件。
+// 只在控制机是装好的状态时调用（手动备份先核对，清空前的自动备份只在已装好时导出）。
+func exportBackupToFile(ctx context.Context, gateway gatewayclient.Invoker, backupPath string) (setupBackupOutput, error) {
 	creds, err := setupbackup.DeriveCredentials(configcrypt.Default(), true)
 	if err != nil {
 		return setupBackupOutput{}, fmt.Errorf("派生备份密钥失败：%w", err)
@@ -215,14 +186,8 @@ func exportBackupToFile(ctx context.Context, gateway gatewayclient.Invoker, back
 	if err != nil {
 		return setupBackupOutput{}, err
 	}
-	if overwritePending {
-		if err := setupbackup.WriteAtomic(backupPath, sealed); err != nil {
-			return setupBackupOutput{}, err
-		}
-	} else {
-		if err := setupbackup.WriteGuarded(backupPath, sealed); err != nil {
-			return setupBackupOutput{}, err
-		}
+	if err := setupbackup.WriteAtomic(backupPath, sealed); err != nil {
+		return setupBackupOutput{}, err
 	}
 	return setupBackupOutput{
 		Path:         backupPath,
@@ -231,7 +196,8 @@ func exportBackupToFile(ctx context.Context, gateway gatewayclient.Invoker, back
 	}, nil
 }
 
-// defaultSetupPreviewBackup 只读查询当前线上非系统密钥与告警渠道条数，供卸载与全部覆盖预览展示。
+// defaultSetupPreviewBackup 只读查询当前线上的密钥与告警渠道条数，供卸载与全部覆盖预览展示。
+// 密钥接口只列用户密钥（主机 SSH 凭据与 EventBus 令牌不在其中），条数与导出的迁移包一致。
 // 不派生口令、不传输明文或密文迁移包。
 func defaultSetupPreviewBackup(ctx context.Context, file string, snapshot *setupSnapshot) (int, int, error) {
 	if snapshot == nil || snapshot.Manifest == nil {
@@ -255,9 +221,6 @@ func countBackupItems(ctx context.Context, gateway gatewayclient.Invoker) (int, 
 			return 0, 0, err
 		}
 		for _, item := range rsp.GetSecrets() {
-			if isEnvironmentBoundSecret(item) {
-				continue
-			}
 			seen[item.GetSecretId()] = struct{}{}
 		}
 		if !rsp.GetPageResult().GetHasMore() || len(rsp.GetSecrets()) == 0 {
@@ -271,18 +234,7 @@ func countBackupItems(ctx context.Context, gateway gatewayclient.Invoker) (int, 
 	return len(seen), len(channelRsp.GetChannels()), nil
 }
 
-// isEnvironmentBoundSecret 与 Admin 侧 Secret.EnvironmentBound 口径一致：排除主机 SSH 凭据与 EventBus 内部凭据。
-func isEnvironmentBoundSecret(secret *adminpb.Secret) bool {
-	if secret == nil {
-		return true
-	}
-	if strings.HasPrefix(secret.GetSecretId(), "moox:ssh-host:") {
-		return true
-	}
-	return secret.GetCategory() == "eventbus" && secret.GetProvider() == "moox_eventbus"
-}
-
-func defaultSetupBackupBeforeWipe(ctx context.Context, file string, snapshot *setupSnapshot, backupPath string, overwritePending bool) (setupBackupOutput, error) {
+func defaultSetupBackupBeforeWipe(ctx context.Context, file string, snapshot *setupSnapshot, backupPath string) (setupBackupOutput, error) {
 	if snapshot == nil || snapshot.Manifest == nil {
 		return setupBackupOutput{}, fmt.Errorf("缺少拓扑配置")
 	}
@@ -291,18 +243,18 @@ func defaultSetupBackupBeforeWipe(ctx context.Context, file string, snapshot *se
 		return setupBackupOutput{}, err
 	}
 	defer gateway.Close()
-	return exportBackupToFile(ctx, gateway, backupPath, overwritePending)
+	return exportBackupToFile(ctx, gateway, backupPath)
 }
 
-// checkPendingBackup 检查本机备份是否存在且带有“卸载后待导入”标记；不需要导入时返回跳过的摘要。
-func checkPendingBackup(file string, snapshot *setupSnapshot) (backupPath string, skipped *setupRestoreBackupSummary, err error) {
+// findBackupToImport 找本机要导入的备份：完整安装时本机有 moox.backup 就导入；没有时返回跳过的摘要。
+func findBackupToImport(file string, snapshot *setupSnapshot) (backupPath string, skipped *setupRestoreBackupSummary, err error) {
 	if snapshot == nil || snapshot.Manifest == nil {
 		return "", nil, fmt.Errorf("缺少拓扑配置")
 	}
 	backupPath = setupBackupPath(file, snapshot.Manifest)
-	meta, exists, err := setupbackup.ReadMetadata(backupPath)
+	_, exists, err := setupbackup.ReadMetadata(backupPath)
 	if err != nil {
-		return "", nil, fmt.Errorf("读取本机备份文件 %s 失败：%w", backupPath, err)
+		return "", nil, fmt.Errorf("读取本机备份文件 %s 失败：%w；不想导入这份备份就把它移走再重跑", backupPath, err)
 	}
 	if !exists {
 		return backupPath, &setupRestoreBackupSummary{
@@ -311,28 +263,13 @@ func checkPendingBackup(file string, snapshot *setupSnapshot) (backupPath string
 			Note:   fmt.Sprintf("本机没有密钥与告警渠道备份文件（%s），安装完成后请到管理台录入交易所密钥和告警渠道", backupPath),
 		}, nil
 	}
-	if !meta.PendingImport {
-		if meta.ImportedAt != "" {
-			return backupPath, &setupRestoreBackupSummary{
-				Status:     "already_imported",
-				Path:       backupPath,
-				ImportedAt: meta.ImportedAt,
-				Note:       fmt.Sprintf("本机备份已于 %s 导入过，本次跳过", meta.ImportedAt),
-			}, nil
-		}
-		return backupPath, &setupRestoreBackupSummary{
-			Status: "not_pending",
-			Path:   backupPath,
-			Note:   fmt.Sprintf("本机备份 %s 未标记为卸载后待导入，本次跳过；如需新增密钥或告警渠道请在管理台录入", backupPath),
-		}, nil
-	}
 	return backupPath, nil, nil
 }
 
-// defaultSetupRestoreBackupSecrets 在控制机 Admin 就绪后、部署其余主机之前，按覆盖自动导入待恢复密钥备份；
-// 不清除“待导入”标记（等后续告警渠道也导入完成后再清），中途失败重跑幂等。
-func defaultSetupRestoreBackupSecrets(ctx context.Context, file string, snapshot *setupSnapshot) (*setupRestoreBackupSummary, error) {
-	backupPath, skipped, err := checkPendingBackup(file, snapshot)
+// defaultSetupRestoreBackupSecrets 在控制机 Admin 就绪后、部署其余主机之前，本机有备份就导入其中的密钥；
+// overwrite 见 importBackupSecrets。导入不改备份文件，中途失败重跑幂等。
+func defaultSetupRestoreBackupSecrets(ctx context.Context, file string, snapshot *setupSnapshot, overwrite bool) (*setupRestoreBackupSummary, error) {
+	backupPath, skipped, err := findBackupToImport(file, snapshot)
 	if err != nil || skipped != nil {
 		return skipped, err
 	}
@@ -341,13 +278,12 @@ func defaultSetupRestoreBackupSecrets(ctx context.Context, file string, snapshot
 		return nil, err
 	}
 	defer gateway.Close()
-	return importBackupSecrets(ctx, gateway, backupPath)
+	return importBackupSecrets(ctx, gateway, backupPath, overwrite)
 }
 
-// defaultSetupRestoreBackupChannels 在全部组件就绪后、完整初始化之前，按地址幂等覆盖导入待恢复告警渠道备份，
-// 成功后清除“待导入”标记。
-func defaultSetupRestoreBackupChannels(ctx context.Context, file string, snapshot *setupSnapshot) (*setupRestoreBackupSummary, error) {
-	backupPath, skipped, err := checkPendingBackup(file, snapshot)
+// defaultSetupRestoreBackupChannels 在全部组件就绪后、完整初始化之前，本机有备份就按地址导入其中的告警渠道；overwrite 见 importBackupChannels。
+func defaultSetupRestoreBackupChannels(ctx context.Context, file string, snapshot *setupSnapshot, overwrite bool) (*setupRestoreBackupSummary, error) {
+	backupPath, skipped, err := findBackupToImport(file, snapshot)
 	if err != nil || skipped != nil {
 		return skipped, err
 	}
@@ -356,10 +292,10 @@ func defaultSetupRestoreBackupChannels(ctx context.Context, file string, snapsho
 		return nil, err
 	}
 	defer gateway.Close()
-	return importBackupChannels(ctx, gateway, backupPath)
+	return importBackupChannels(ctx, gateway, backupPath, overwrite)
 }
 
-// openBackupForImport 读取、校验并用本机钥匙串密钥解开待导入的备份文件；调用方负责在用完后调用 creds.Clear()。
+// openBackupForImport 读取、校验并用本机钥匙串密钥解开要导入的备份文件；调用方负责在用完后调用 creds.Clear()。
 func openBackupForImport(backupPath string) (*setupbackup.Opened, *setupbackup.Credentials, error) {
 	raw, err := setupbackup.ReadFile(backupPath)
 	if err != nil {
@@ -367,18 +303,21 @@ func openBackupForImport(backupPath string) (*setupbackup.Opened, *setupbackup.C
 	}
 	creds, err := setupbackup.DeriveCredentials(configcrypt.Default(), false)
 	if err != nil {
-		return nil, nil, fmt.Errorf("读取本机备份密钥失败：%w", err)
+		return nil, nil, fmt.Errorf("读取本机备份密钥失败：%w；不想导入这份备份就把 %s 移走再重跑", err, backupPath)
 	}
 	opened, err := setupbackup.Open(raw, creds)
 	if err != nil {
 		creds.Clear()
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("解不开本机备份 %s：%w；不想导入这份备份就把它移走再重跑", backupPath, err)
 	}
 	return opened, creds, nil
 }
 
-// importBackupSecrets 解开待导入的备份文件，仅按覆盖导入全部非系统密钥（保留原密钥 ID），不清除待导入标记。
-func importBackupSecrets(ctx context.Context, gateway gatewayclient.Invoker, backupPath string) (*setupRestoreBackupSummary, error) {
+// importBackupSecrets 解开本机备份，导入其中全部密钥（保留原密钥 ID）。
+// overwrite 为 true（新装、--wipe 重装）时覆盖同 ID 的已有密钥，比如部署时生成的初始值；
+// 为 false（--keep 续装）时同 ID 已存在就跳过：上一轮可能已导入过，用户随后又在管理台改过。
+// 已知差别：续装时，上一轮导入后又在管理台删掉的密钥会被补回来。
+func importBackupSecrets(ctx context.Context, gateway gatewayclient.Invoker, backupPath string, overwrite bool) (*setupRestoreBackupSummary, error) {
 	opened, creds, err := openBackupForImport(backupPath)
 	if err != nil {
 		return nil, err
@@ -389,7 +328,7 @@ func importBackupSecrets(ctx context.Context, gateway gatewayclient.Invoker, bac
 	secretReq := &adminpb.ImportSecretsReq{
 		Bundle:     opened.File.Secrets.Bundle,
 		Passphrase: creds.Passphrase(),
-		Overwrite:  true,
+		Overwrite:  overwrite,
 	}
 	if err := invokeSecretMgr(ctx, gateway, "ImportSecrets", secretReq, secretRsp, secretRsp.GetRetInfo); err != nil {
 		return nil, fmt.Errorf("导入密钥备份失败：%w", err)
@@ -403,30 +342,48 @@ func importBackupSecrets(ctx context.Context, gateway gatewayclient.Invoker, bac
 		SecretsCreated: secretRsp.GetCreated(),
 		SecretsUpdated: secretRsp.GetUpdated(),
 		SecretsSkipped: len(secretRsp.GetSkipped()),
-		Note: fmt.Sprintf("已自动从备份恢复密钥（新建 %d、覆盖 %d）；告警渠道将在全部组件就绪后导入",
-			secretRsp.GetCreated(), secretRsp.GetUpdated()),
+		Note: fmt.Sprintf("已自动从备份恢复密钥（%s）；告警渠道将在全部组件就绪后导入",
+			restoreCountsText(secretRsp.GetCreated(), secretRsp.GetUpdated(), len(secretRsp.GetSkipped()))),
 	}, nil
 }
 
-// importBackupChannels 解开待导入的备份文件，按地址幂等覆盖导入全部告警渠道，完成后清除待导入标记并记录导入时刻。
-func importBackupChannels(ctx context.Context, gateway gatewayclient.Invoker, backupPath string) (*setupRestoreBackupSummary, error) {
+// importBackupChannels 解开本机备份，按地址导入其中的告警渠道。
+// overwrite 为 true（新装、--wipe 重装）时整批交给 Monitor 按地址幂等覆盖；
+// 为 false（--keep 续装）时先列出 Monitor 里已有的渠道，地址已存在的跳过，只补缺。
+// 已知差别：续装时，上一轮导入后又在管理台删掉的渠道会被补回来。
+func importBackupChannels(ctx context.Context, gateway gatewayclient.Invoker, backupPath string, overwrite bool) (*setupRestoreBackupSummary, error) {
 	opened, creds, err := openBackupForImport(backupPath)
 	if err != nil {
 		return nil, err
 	}
 	defer creds.Clear()
 
-	var channelsCreated, channelsUpdated int32
-	if len(opened.Channels) > 0 {
-		items := make([]*monitorpb.ImportNotificationChannel, 0, len(opened.Channels))
-		for _, ch := range opened.Channels {
-			items = append(items, &monitorpb.ImportNotificationChannel{
-				ChannelType: ch.ChannelType,
-				WebhookUrl:  ch.WebhookURL,
-				Secret:      ch.Secret,
-				Purpose:     ch.Purpose,
-			})
+	existing := map[string]bool{}
+	if !overwrite && len(opened.Channels) > 0 {
+		listRsp := &monitorpb.ListNotificationChannelsRsp{}
+		if err := invokeMonitor(ctx, gateway, "ListNotificationChannels", &monitorpb.ListNotificationChannelsReq{}, listRsp, listRsp.GetRetInfo); err != nil {
+			return nil, fmt.Errorf("查询已有告警渠道失败：%w", err)
 		}
+		for _, ch := range listRsp.GetChannels() {
+			existing[strings.TrimSpace(ch.GetWebhookUrl())] = true
+		}
+	}
+	items := make([]*monitorpb.ImportNotificationChannel, 0, len(opened.Channels))
+	channelsSkipped := 0
+	for _, ch := range opened.Channels {
+		if existing[strings.TrimSpace(ch.WebhookURL)] {
+			channelsSkipped++
+			continue
+		}
+		items = append(items, &monitorpb.ImportNotificationChannel{
+			ChannelType: ch.ChannelType,
+			WebhookUrl:  ch.WebhookURL,
+			Secret:      ch.Secret,
+			Purpose:     ch.Purpose,
+		})
+	}
+	var channelsCreated, channelsUpdated int32
+	if len(items) > 0 {
 		channelRsp := &monitorpb.ImportNotificationChannelsRsp{}
 		if err := invokeMonitor(ctx, gateway, "ImportNotificationChannels", &monitorpb.ImportNotificationChannelsReq{Channels: items}, channelRsp, channelRsp.GetRetInfo); err != nil {
 			return nil, fmt.Errorf("导入告警渠道备份失败：%w", err)
@@ -435,24 +392,19 @@ func importBackupChannels(ctx context.Context, gateway gatewayclient.Invoker, ba
 		channelsUpdated = channelRsp.GetUpdated()
 	}
 
-	importedAt := time.Now().UTC()
-	if err := setupbackup.MarkImported(backupPath, importedAt); err != nil {
-		return nil, fmt.Errorf("告警渠道已导入，但更新备份状态失败：%w", err)
-	}
 	return &setupRestoreBackupSummary{
 		Status:          "imported",
 		Path:            backupPath,
 		ChannelsCreated: channelsCreated,
 		ChannelsUpdated: channelsUpdated,
-		ImportedAt:      importedAt.Format(time.RFC3339),
-		Note: fmt.Sprintf("已自动从备份恢复告警渠道（新建 %d、覆盖 %d），并标记备份为已导入",
-			channelsCreated, channelsUpdated),
+		ChannelsSkipped: channelsSkipped,
+		Note:            fmt.Sprintf("已自动从备份恢复告警渠道（%s）", restoreCountsText(channelsCreated, channelsUpdated, channelsSkipped)),
 	}, nil
 }
 
-// previewWipeBackup 构造清空前自动备份的只读预览：线上不可达时不让预览失败，以便用户仍能拿到 digest 决定是否加 --no-backup。
-// 当控制机完成标记仍存在（route == RouteInstalled）时，本机带待导入标记的备份视为过期，将照常重新导出覆盖；
-// 沿用本机已有备份的两条路径会核对当前钥匙串主密钥指纹，不符时在预览中明确标出。
+// previewWipeBackup 构造清空前备份的只读预览：线上不可达时不让预览失败，以便用户仍能拿到 digest 决定是否加 --no-backup。
+// 控制机是装好的状态时，清空前重新导出并覆盖本机备份；没装好（没装完或已清空）或带 --no-backup 时，本机有备份就沿用、不覆盖。
+// 沿用本机已有备份时核对当前钥匙串主密钥指纹，不符时在预览中明确标出。
 func previewWipeBackup(ctx context.Context, deps setupDeps, file string, snapshot *setupSnapshot, route string, noBackup bool) setupBackupPreview {
 	backupPath := setupBackupPath(file, snapshot.Manifest)
 	meta, exists, err := setupbackup.ReadMetadata(backupPath)
@@ -464,8 +416,11 @@ func previewWipeBackup(ctx context.Context, deps setupDeps, file string, snapsho
 			Note:   fmt.Sprintf("本机已有备份文件 %s 无法读取或格式损坏（%v），执行前请先处理该文件", backupPath, err),
 		}
 	}
-	stalePending := exists && meta.PendingImport && route == deployscan.RouteInstalled
-	if exists && meta.PendingImport && !stalePending {
+	if exists && (noBackup || route != deployscan.RouteInstalled) {
+		reason := "控制机没装好（没装完或已清空），清空前不重新导出"
+		if noBackup {
+			reason = "已指定 --no-backup，跳过在线备份"
+		}
 		if fpErr := setupbackup.VerifyKeyFingerprint(meta, configcrypt.Default()); fpErr != nil {
 			return setupBackupPreview{
 				Status:       "key_mismatch",
@@ -474,58 +429,35 @@ func previewWipeBackup(ctx context.Context, deps setupDeps, file string, snapsho
 				ChannelCount: meta.NotificationChannels.Count,
 				ExportedAt:   meta.ExportedAt,
 				Error:        fpErr.Error(),
-				Note: fmt.Sprintf("本机已有“卸载后待导入”的备份（%d 把密钥、%d 个告警渠道），但钥匙串指纹校验未通过（%v），执行清空前会拒绝继续；请切回生成该备份的钥匙串或先处理该备份文件",
-					meta.Secrets.Count, meta.NotificationChannels.Count, fpErr),
+				Note: fmt.Sprintf("%s，要沿用本机已有备份（%d 把密钥、%d 个告警渠道），但钥匙串指纹校验未通过（%v），执行清空前会拒绝继续；请切回生成该备份的钥匙串，或移走该备份文件后再试",
+					reason, meta.Secrets.Count, meta.NotificationChannels.Count, fpErr),
 			}
 		}
 		return setupBackupPreview{
-			Status:       "reuse_pending",
+			Status:       "reuse_existing",
 			Path:         backupPath,
 			SecretCount:  meta.Secrets.Count,
 			ChannelCount: meta.NotificationChannels.Count,
 			ExportedAt:   meta.ExportedAt,
-			Note: fmt.Sprintf("本机已有“卸载后待导入”的备份（%d 把密钥、%d 个告警渠道），清空前不再重新导出、也不会覆盖该文件，重装后自动导入",
-				meta.Secrets.Count, meta.NotificationChannels.Count),
+			Note: fmt.Sprintf("%s，沿用本机已有备份（%d 把密钥、%d 个告警渠道），不会覆盖它，重装后自动导入",
+				reason, meta.Secrets.Count, meta.NotificationChannels.Count),
 		}
 	}
 	if noBackup {
-		if exists {
-			if fpErr := setupbackup.VerifyKeyFingerprint(meta, configcrypt.Default()); fpErr != nil {
-				return setupBackupPreview{
-					Status:       "key_mismatch",
-					Path:         backupPath,
-					SecretCount:  meta.Secrets.Count,
-					ChannelCount: meta.NotificationChannels.Count,
-					ExportedAt:   meta.ExportedAt,
-					Error:        fpErr.Error(),
-					Note: fmt.Sprintf("已指定 --no-backup 且本机已有备份（%d 把密钥、%d 个告警渠道），但钥匙串指纹校验未通过（%v），执行清空前会拒绝继续；请切回生成该备份的钥匙串，或移走该备份文件后再试",
-						meta.Secrets.Count, meta.NotificationChannels.Count, fpErr),
-				}
-			}
-			return setupBackupPreview{
-				Status:       "no_backup_reuse_existing",
-				Path:         backupPath,
-				SecretCount:  meta.Secrets.Count,
-				ChannelCount: meta.NotificationChannels.Count,
-				ExportedAt:   meta.ExportedAt,
-				Note: fmt.Sprintf("已指定 --no-backup：跳过在线备份，将在开始清空主机前沿用本机已有备份（%d 把密钥、%d 个告警渠道）并打上待导入标记，重装后自动导入",
-					meta.Secrets.Count, meta.NotificationChannels.Count),
-			}
-		}
 		return setupBackupPreview{
 			Status: "no_backup",
 			Path:   backupPath,
 			Note:   "已指定 --no-backup 且本机没有已有备份：清空前不备份，重装后需到管理台手动录入交易所密钥与告警渠道",
 		}
 	}
+	// 控制机装好时照常导出并覆盖；没装好但本机没有备份时，导出线上已有的那些。
 	secrets, channels, err := deps.previewBackup(ctx, file, snapshot)
 	if err != nil {
-		note := fmt.Sprintf("清空前自动备份暂时不可用（%v）；执行时会因备份失败而中止不清，确认跳过在线备份请加 --no-backup", err)
 		preview := setupBackupPreview{
 			Status: "unavailable",
 			Path:   backupPath,
 			Error:  err.Error(),
-			Note:   note,
+			Note:   fmt.Sprintf("清空前自动备份暂时不可用（%v）；执行时会因备份失败而中止不清，确认跳过在线备份请加 --no-backup", err),
 		}
 		if exists {
 			preview.SecretCount = meta.Secrets.Count
@@ -535,15 +467,15 @@ func previewWipeBackup(ctx context.Context, deps setupDeps, file string, snapsho
 				preview.Note += fmt.Sprintf("（本机已有上一次备份含 %d 把密钥、%d 个告警渠道，但与当前钥匙串指纹不符：%v；带 --no-backup 也会在清空前被拒绝）",
 					meta.Secrets.Count, meta.NotificationChannels.Count, fpErr)
 			} else {
-				preview.Note += fmt.Sprintf("（本机已有上一次备份含 %d 把密钥、%d 个告警渠道，带 --no-backup 卸载会沿用它并标记待导入）",
+				preview.Note += fmt.Sprintf("（本机已有上一次备份含 %d 把密钥、%d 个告警渠道，带 --no-backup 卸载会沿用它，重装后自动导入）",
 					meta.Secrets.Count, meta.NotificationChannels.Count)
 			}
 		}
 		return preview
 	}
 	note := fmt.Sprintf("清空前将自动备份 %d 把密钥、%d 个告警渠道到 %s（交易账户与组合账户不纳入，重装后自动导入）", secrets, channels, backupPath)
-	if stalePending {
-		note += "；本机已有的待导入备份因控制机仍处于已装好状态已过期，将被本次备份覆盖"
+	if exists {
+		note += "；会覆盖本机已有的备份"
 	}
 	return setupBackupPreview{
 		Status:       "will_backup",
@@ -554,7 +486,7 @@ func previewWipeBackup(ctx context.Context, deps setupDeps, file string, snapsho
 	}
 }
 
-// previewRestoreBackup 在新安装预览里检查本机是否已有卸载留下的待导入备份。
+// previewRestoreBackup 在新安装预览里检查本机有没有要导入的备份：有 moox.backup 就会在安装中自动导入。
 func previewRestoreBackup(file string, snapshot *setupSnapshot) setupBackupPreview {
 	backupPath := setupBackupPath(file, snapshot.Manifest)
 	meta, exists, err := setupbackup.ReadMetadata(backupPath)
@@ -563,41 +495,42 @@ func previewRestoreBackup(file string, snapshot *setupSnapshot) setupBackupPrevi
 			Status: "invalid_existing",
 			Path:   backupPath,
 			Error:  err.Error(),
-			Note:   fmt.Sprintf("本机已有备份文件 %s 无法读取（%v）", backupPath, err),
+			Note:   fmt.Sprintf("本机已有备份文件 %s 无法读取（%v），安装导入阶段将失败；不想导入就先把它移走", backupPath, err),
 		}
 	}
-	if exists && meta.PendingImport {
-		if fpErr := setupbackup.VerifyKeyFingerprint(meta, configcrypt.Default()); fpErr != nil {
-			return setupBackupPreview{
-				Status:       "key_mismatch",
-				Path:         backupPath,
-				SecretCount:  meta.Secrets.Count,
-				ChannelCount: meta.NotificationChannels.Count,
-				ExportedAt:   meta.ExportedAt,
-				Error:        fpErr.Error(),
-				Note:         fmt.Sprintf("本机待导入备份（%d 把密钥、%d 个告警渠道）与当前钥匙串指纹不符（%v），安装导入阶段将失败", meta.Secrets.Count, meta.NotificationChannels.Count, fpErr),
-			}
-		}
+	if !exists {
 		return setupBackupPreview{
-			Status:       "will_import",
+			Status: "no_backup",
+			Path:   backupPath,
+			Note:   "本机没有备份，安装完成后请到管理台录入交易所密钥和告警渠道",
+		}
+	}
+	if fpErr := setupbackup.VerifyKeyFingerprint(meta, configcrypt.Default()); fpErr != nil {
+		return setupBackupPreview{
+			Status:       "key_mismatch",
 			Path:         backupPath,
 			SecretCount:  meta.Secrets.Count,
 			ChannelCount: meta.NotificationChannels.Count,
 			ExportedAt:   meta.ExportedAt,
-			Note:         fmt.Sprintf("控制机 Admin 就绪后将先自动覆盖导入密钥（%d 把），全部组件就绪后再导入告警渠道（%d 个）", meta.Secrets.Count, meta.NotificationChannels.Count),
+			Error:        fpErr.Error(),
+			Note: fmt.Sprintf("本机备份（%d 把密钥、%d 个告警渠道）与当前钥匙串指纹不符（%v），安装导入阶段将失败；不想导入就先把它移走",
+				meta.Secrets.Count, meta.NotificationChannels.Count, fpErr),
 		}
 	}
 	return setupBackupPreview{
-		Status: "no_backup",
-		Path:   backupPath,
-		Note:   "本机没有待导入备份，安装完成后请到管理台录入交易所密钥和告警渠道",
+		Status:       "will_import",
+		Path:         backupPath,
+		SecretCount:  meta.Secrets.Count,
+		ChannelCount: meta.NotificationChannels.Count,
+		ExportedAt:   meta.ExportedAt,
+		Note: fmt.Sprintf("本机有备份：控制机 Admin 就绪后先覆盖导入密钥（%d 把），全部组件就绪后再导入告警渠道（%d 个）；不想导入就先把它移走",
+			meta.Secrets.Count, meta.NotificationChannels.Count),
 	}
 }
 
-// prepareBackupBeforeWipe 在清空任何主机之前完成自动备份或核验将要沿用的本机已有备份。
-// 备份写出时不带“卸载后待导入”标记；标记统一由 executeSetupWipe 在真正开始清空主机前写入。
-// 若系统仍处于已装好状态（route == RouteInstalled），已有待导入标记视为过期，照常重新导出覆盖。
-// 沿用本机已有备份时先核对当前钥匙串主密钥指纹，不符则立即报错、不清空任何主机。
+// prepareBackupBeforeWipe 在清空任何主机之前处理本机备份：
+// 控制机是装好的状态时重新导出并覆盖 moox.backup；没装好（没装完或已清空）时本机有备份就沿用、不覆盖，没有才导出线上已有的；
+// 带 --no-backup 时不导出，本机有备份就沿用。沿用前先核对当前钥匙串主密钥指纹，不符则立即报错、不清空任何主机。
 func prepareBackupBeforeWipe(ctx context.Context, deps setupDeps, file string, snapshot *setupSnapshot, route string, plan deployscan.Plan, noBackup bool) (*setupWipeBackupSummary, error) {
 	if len(plan.Hosts) == 0 {
 		return nil, nil
@@ -607,52 +540,39 @@ func prepareBackupBeforeWipe(ctx context.Context, deps setupDeps, file string, s
 	if err != nil {
 		return nil, fmt.Errorf("backup_invalid: 读取本机备份文件 %s 失败：%w；没有清空任何主机", backupPath, err)
 	}
-	stalePending := exists && meta.PendingImport && route == deployscan.RouteInstalled
-	if exists && meta.PendingImport && !stalePending {
+	if exists && (noBackup || route != deployscan.RouteInstalled) {
 		if fpErr := setupbackup.VerifyKeyFingerprint(meta, configcrypt.Default()); fpErr != nil {
-			return nil, fmt.Errorf("backup_key_mismatch: 本机待导入备份 %s 无法用当前钥匙串解密（%w）；没有清空任何主机。请切回生成该备份的钥匙串，或处理该备份文件后重试", backupPath, fpErr)
+			return nil, fmt.Errorf("backup_key_mismatch: 本机已有备份 %s 无法用当前钥匙串解密（%w）；没有清空任何主机。请切回生成该备份的钥匙串，或移走该备份文件后重试", backupPath, fpErr)
+		}
+		note := "控制机没装好，沿用本机已有备份、不覆盖它，重装后自动导入"
+		if noBackup {
+			note = "已跳过在线备份，沿用本机已有备份，重装后自动导入"
 		}
 		return &setupWipeBackupSummary{
-			Status:       "reused_pending",
+			Status:       "reused_existing",
 			Path:         backupPath,
 			SecretCount:  meta.Secrets.Count,
 			ChannelCount: meta.NotificationChannels.Count,
-			Note:         "本机备份已带待导入标记，保持原文件不被覆盖",
+			Note:         note,
 		}, nil
 	}
 	if noBackup {
-		if exists {
-			if fpErr := setupbackup.VerifyKeyFingerprint(meta, configcrypt.Default()); fpErr != nil {
-				return nil, fmt.Errorf("backup_key_mismatch: 本机已有备份 %s 无法用当前钥匙串解密（%w）；没有清空任何主机。请切回生成该备份的钥匙串，或移走该备份文件后再带 --no-backup 重试", backupPath, fpErr)
-			}
-			return &setupWipeBackupSummary{
-				Status:       "marked_existing",
-				Path:         backupPath,
-				SecretCount:  meta.Secrets.Count,
-				ChannelCount: meta.NotificationChannels.Count,
-				Note:         "已跳过在线备份，本机已有备份将在开始清空主机前标记为待导入，重装后自动导入",
-			}, nil
-		}
 		return &setupWipeBackupSummary{
 			Status: "skipped",
 			Path:   backupPath,
 			Note:   "已指定 --no-backup 且本机没有已有备份，清空前未备份",
 		}, nil
 	}
-	out, err := deps.backupBeforeWipe(ctx, file, snapshot, backupPath, stalePending)
+	out, err := deps.backupBeforeWipe(ctx, file, snapshot, backupPath)
 	if err != nil {
-		return nil, fmt.Errorf("backup_failed: 清空前自动备份失败：%w。没有清空任何主机；修好后重试，或加 --no-backup 跳过在线备份（本机已有备份会被沿用并标记待导入）", err)
-	}
-	note := fmt.Sprintf("已备份 %d 把密钥、%d 个告警渠道，并在开始清空主机前标记为待导入", out.SecretCount, out.ChannelCount)
-	if stalePending {
-		note = fmt.Sprintf("已覆盖过期的待导入备份（%d 把密钥、%d 个告警渠道），并在开始清空主机前标记为待导入", out.SecretCount, out.ChannelCount)
+		return nil, fmt.Errorf("backup_failed: 清空前自动备份失败：%w。没有清空任何主机；修好后重试，或加 --no-backup 跳过在线备份（本机已有备份会被沿用，重装后自动导入）", err)
 	}
 	return &setupWipeBackupSummary{
 		Status:       "backed_up",
 		Path:         out.Path,
 		SecretCount:  out.SecretCount,
 		ChannelCount: out.ChannelCount,
-		Note:         note,
+		Note:         fmt.Sprintf("已备份 %d 把密钥、%d 个告警渠道，重装后自动导入", out.SecretCount, out.ChannelCount),
 	}, nil
 }
 

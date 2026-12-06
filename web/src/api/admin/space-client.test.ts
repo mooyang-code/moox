@@ -12,7 +12,7 @@ describe("runWithSpaceContext", () => {
   it("空间内请求自动注入当前选中空间，不附带任何签名头或状态污染", async () => {
     setSelectedSpaceIdCache("space-1");
     let capturedSpace: string | undefined;
-    await runWithSpaceContext({ url: "/api/admin/collector/GetTaskDetail", data: {} }, async ctx => {
+    await runWithSpaceContext({ url: "/api/admin/collector/GetTaskDetail" }, async ctx => {
       capturedSpace = ctx.spaceId;
       return { ok: true };
     });
@@ -34,7 +34,7 @@ describe("runWithSpaceContext", () => {
     );
     const seen: Array<string | undefined> = [];
     const run = () =>
-      runWithSpaceContext({ url: "/api/admin/trade/ListOrders", data: {} }, async ctx => {
+      runWithSpaceContext({ url: "/api/admin/trade/ListOrders" }, async ctx => {
         seen.push(ctx.spaceId);
         return ctx.spaceId;
       });
@@ -62,11 +62,11 @@ describe("runWithSpaceContext", () => {
       "/api/admin/trade/ListDelists",
       "/api/admin/trade/UnblockInstrument",
       "/api/admin/strategy/ListStrategies",
-      "/api/admin/collector/DeleteCloudAccount",
+      "/api/admin/collector/DeleteFunctionPackage",
       "/api/admin/factor-mgr/ListFactorCategories"
     ]) {
       let seenCtx: { spaceId?: string; signal?: AbortSignal } = {};
-      await runWithSpaceContext({ url, data: {} }, async ctx => {
+      await runWithSpaceContext({ url }, async ctx => {
         seenCtx = ctx;
         return { ok: true };
       });
@@ -80,14 +80,14 @@ describe("runWithSpaceContext", () => {
     setSelectedSpaceIdCache("space-a");
     const seen: Array<{ url: string; spaceId?: string; signal?: AbortSignal }> = [];
     const hang = (url: string, explicitSpaceId?: string) =>
-      runWithSpaceContext({ url, data: {}, explicitSpaceId }, ctx => {
+      runWithSpaceContext({ url, explicitSpaceId }, ctx => {
         seen.push({ url, spaceId: ctx.spaceId, signal: ctx.signal });
         return new Promise(() => undefined);
       });
 
     const read = hang("/api/admin/collector/GetTaskDetail");
     void hang("/api/admin/sysdeploy/GetCatalog");
-    void hang("/api/admin/collector/ListCloudAccounts");
+    void hang("/api/admin/collector/ListFunctionPackages");
     void hang("/api/admin/collector/CreateTask");
     void hang("/api/admin/collector/GetTaskDetail", "other-space");
 
@@ -105,7 +105,7 @@ describe("runWithSpaceContext", () => {
   it("切走又切回原空间（A→B→A）时，旧代次的迟到响应与错误同样被判为 StaleSpaceRequestError", async () => {
     setSelectedSpaceIdCache("space-a");
     let resolveRead!: (value: string) => void;
-    const read = runWithSpaceContext({ url: "/api/admin/collector/GetTaskDetail", data: {} }, () => {
+    const read = runWithSpaceContext({ url: "/api/admin/collector/GetTaskDetail" }, () => {
       return new Promise<string>(resolve => {
         resolveRead = resolve;
       });
@@ -128,7 +128,7 @@ describe("runWithSpaceContext", () => {
         })
     );
     const seen: Array<{ signal?: AbortSignal }> = [];
-    const read = runWithSpaceContext({ url: "/api/admin/collector/GetTaskDetail", data: {} }, ctx => {
+    const read = runWithSpaceContext({ url: "/api/admin/collector/GetTaskDetail" }, ctx => {
       seen.push({ signal: ctx.signal });
       return new Promise(() => undefined);
     });
@@ -155,11 +155,6 @@ describe("runWithSpaceContext", () => {
       "/api/admin/storage/CreateSpace",
       "/api/admin/storage/UpdateSpace",
       "/api/admin/storage/DeleteSpace",
-      "/api/admin/collector/ListCloudAccounts",
-      "/api/admin/collector/CreateCloudAccount",
-      "/api/admin/collector/UpdateCloudAccount",
-      "/api/admin/collector/ListCloudRegions",
-      "/api/admin/collector/DeleteCloudAccount",
       "/api/admin/collector/InitPackageUpload",
       "/api/admin/collector/CompletePackageUpload",
       "/api/admin/collector/ListFunctionPackages",
@@ -201,12 +196,13 @@ describe("runWithSpaceContext", () => {
       expect(spacePolicyForUrl(url), url).toBe("global");
     }
 
+    for (const url of ["/api/admin/strategy/GetStrategy", "/api/admin/factor-mgr/GetFactor"]) {
+      expect(spacePolicyForUrl(url), url).toBe("global");
+    }
+
     for (const url of [
-      "/api/admin/strategy/GetStrategy",
       "/api/admin/strategy/ValidateStrategy",
-      "/api/admin/activity/ListActivityLogs",
       "/api/admin/factor-mgr/ListFactorTasks",
-      "/api/admin/factor-mgr/GetFactor",
       "/api/admin/factor-mgr/ListFactors"
     ]) {
       expect(spacePolicyForUrl(url), url).toBe("space_optional");
@@ -218,14 +214,13 @@ describe("runWithSpaceContext", () => {
       "/api/admin/trade/ListOrders",
       "/api/admin/strategy/ListStrategyInstances",
       "/api/admin/factor-mgr/CreateFactorTask",
-      "/api/admin/archive/ListArchiveTasks",
       "/api/admin/archive/ClearArchiveUnrecoverable"
     ]) {
       expect(spacePolicyForUrl(url), url).toBe("space_required");
     }
   });
 
-  it("space_optional 无空间时不阻塞，有空间时透传并在切空间时取消，global: true 时不注入也不取消", async () => {
+  it("space_optional 无空间时不阻塞，有空间时透传并在切空间时取消", async () => {
     let initCalls = 0;
     setSpaceInitializer(async () => {
       initCalls += 1;
@@ -233,13 +228,12 @@ describe("runWithSpaceContext", () => {
     });
 
     for (const url of [
-      "/api/admin/strategy/GetStrategy",
       "/api/admin/strategy/ValidateStrategy",
-      "/api/admin/activity/ListActivityLogs",
-      "/api/admin/factor-mgr/ListFactorTasks"
+      "/api/admin/factor-mgr/ListFactorTasks",
+      "/api/admin/factor-mgr/ListFactors"
     ]) {
       let seenSpace: string | undefined;
-      await runWithSpaceContext({ url, data: {} }, async ctx => {
+      await runWithSpaceContext({ url }, async ctx => {
         seenSpace = ctx.spaceId;
         return {};
       });
@@ -249,16 +243,11 @@ describe("runWithSpaceContext", () => {
 
     setSelectedSpaceIdCache("space-a");
     const seen: Array<{ spaceId?: string; signal?: AbortSignal }> = [];
-    const scopedRead = runWithSpaceContext({ url: "/api/admin/strategy/GetStrategy", data: { strategy_id: "s1" } }, ctx => {
-      seen.push(ctx);
-      return new Promise(() => undefined);
-    });
-    void runWithSpaceContext({ url: "/api/admin/activity/ListActivityLogs", data: { global: true } }, ctx => {
+    const scopedRead = runWithSpaceContext({ url: "/api/admin/strategy/ValidateStrategy" }, ctx => {
       seen.push(ctx);
       return new Promise(() => undefined);
     });
     expect(seen[0].spaceId).toBe("space-a");
-    expect(seen[1].spaceId).toBeUndefined();
 
     const outcome = scopedRead.then(
       () => "resolved",
@@ -267,7 +256,6 @@ describe("runWithSpaceContext", () => {
     setSelectedSpaceIdCache("space-b");
     expect(await outcome).toBe("stale");
     expect(seen[0].signal?.aborted).toBe(true);
-    expect(seen[1].signal).toBeUndefined();
   });
 
   it("只读方法表由 catalog.yaml 生成：非查询动词命名的只读方法切空间时同样取消，未标记 read_only 的方法不按正则误判", async () => {
@@ -279,7 +267,7 @@ describe("runWithSpaceContext", () => {
 
     setSelectedSpaceIdCache("space-a");
     let capturedSignal: AbortSignal | undefined;
-    const pnlRead = runWithSpaceContext({ url: "/api/admin/trade/SummarizeAccountPnl", data: {} }, ctx => {
+    const pnlRead = runWithSpaceContext({ url: "/api/admin/trade/SummarizeAccountPnl" }, ctx => {
       capturedSignal = ctx.signal;
       return new Promise(() => undefined);
     });

@@ -21,6 +21,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// shSubjects 是一批普通的沪深标的：PrepareBatch 据此判断这一批用不用得上本来源。
+var shSubjects = []string{"000001.XSHE"}
+
 func day(value string) time.Time {
 	parsed, err := time.Parse("2006-01-02", value)
 	if err != nil {
@@ -61,6 +64,8 @@ func TestFetchFieldsUsesLatestIndustryNotAfterTradeDate(t *testing.T) {
 		assert.Equal(t, "/swindex/pdf/SwClass2021/StockClassifyUse_stock.xls", r.URL.Path)
 		_, _ = w.Write(body)
 	})
+	// 分类文件全市场一份，由管线在批次开始时下载一次；之后各标的只读这一份。
+	provider.PrepareBatch(context.Background(), shSubjects)
 	values, err := provider.FetchFields(context.Background(), marketdata.FieldRequest{SubjectID: "000001.XSHE", Frequency: "1d", Start: day("2021-07-29"), End: day("2021-07-31")})
 	require.NoError(t, err)
 	require.Len(t, values, 2)
@@ -76,7 +81,7 @@ func TestFetchFieldsUsesLatestIndustryNotAfterTradeDate(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, values, subject)
 	}
-	assert.EqualValues(t, 1, downloads.Load(), "一个实例内文件只下载一次")
+	assert.EqualValues(t, 1, downloads.Load(), "一个批次只下载一次")
 }
 
 func TestParseClassificationReadsWholeFile(t *testing.T) {
@@ -131,28 +136,56 @@ func TestFetchFieldsFailsWhenDownloadIsTruncatedOrFails(t *testing.T) {
 				downloads.Add(1)
 				handler(w, r)
 			})
+			provider.PrepareBatch(context.Background(), shSubjects)
+			// 批次开始时下载不到，这一批后面每只标的都直接报错，不再重复下载。
 			for range 2 {
 				values, err := provider.FetchFields(context.Background(), req)
 				require.Error(t, err)
 				assert.Nil(t, values)
 			}
-			assert.EqualValues(t, 1, downloads.Load(), "失败后这个实例不再重试")
+			assert.EqualValues(t, 1, downloads.Load(), "一个批次只下载一次")
 		})
 	}
 }
 
-// 被撤销的那一项不算文件取不到，下一个标的还能取。
-func TestFetchFieldsRetriesAfterCallerCancelled(t *testing.T) {
+// 批次开始下载被取消：这一批的沪深标的取不到值，北交所标的照旧留空不报错；下一批新建一份实例，重新下载就能取到。
+func TestPrepareBatchCancelled(t *testing.T) {
 	body := classificationFile(t)
-	provider := serve(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(body) })
+	handler := func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(body) }
 	req := marketdata.FieldRequest{SubjectID: "000001.XSHE", Frequency: "1d", Start: day("2026-11-10"), End: day("2026-11-11")}
+	bjReq := marketdata.FieldRequest{SubjectID: "920992.XBSE", Frequency: "1d", Start: day("2026-11-10"), End: day("2026-11-11")}
+
+	cancelledBatch := serve(t, handler)
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err := provider.FetchFields(cancelled, req)
+	cancelledBatch.PrepareBatch(cancelled, shSubjects)
+	_, err := cancelledBatch.FetchFields(context.Background(), req)
 	require.Error(t, err)
-	values, err := provider.FetchFields(context.Background(), req)
+	values, err := cancelledBatch.FetchFields(context.Background(), bjReq)
+	require.NoError(t, err, "北交所标的本来就没有值，不能因为预取失败被判成取数失败")
+	assert.Empty(t, values)
+
+	next := serve(t, handler)
+	next.PrepareBatch(context.Background(), shSubjects)
+	values, err = next.FetchFields(context.Background(), req)
 	require.NoError(t, err)
 	assert.Equal(t, industry(480000, 480300, 480301), values[day("2026-11-10")])
+}
+
+// 整批都是北交所：一次下载都不发（申万的分类文件有 1 MB 出头，补采一块只有一只标的，每块都下一次吃不消）。
+func TestPrepareBatchSkipsWhenNoShenzhenShanghaiSubject(t *testing.T) {
+	var downloads atomic.Int32
+	provider := serve(t, func(w http.ResponseWriter, _ *http.Request) {
+		downloads.Add(1)
+		_, _ = w.Write(classificationFile(t))
+	})
+	provider.PrepareBatch(context.Background(), []string{"920992.XBSE", "830799.XBSE"})
+	assert.EqualValues(t, 0, downloads.Load(), "整批没有沪深标的就不该下载")
+
+	values, err := provider.FetchFields(context.Background(), marketdata.FieldRequest{SubjectID: "920992.XBSE", Frequency: "1d", Start: day("2026-11-10"), End: day("2026-11-11")})
+	require.NoError(t, err)
+	assert.Empty(t, values)
+	assert.EqualValues(t, 0, downloads.Load())
 }
 
 // 服务器不发中间证书时，带着内嵌的中间证书仍能按系统根证书校验通过；换一个主机名或别的证书就通不过。

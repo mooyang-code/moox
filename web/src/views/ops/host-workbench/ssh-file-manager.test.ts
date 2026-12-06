@@ -2,7 +2,7 @@ import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import ArcoVue from "@arco-design/web-vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthSessionExpiredError } from "@/api/admin/auth-errors";
-import type { SftpFileItem } from "@/api/modules/ssh";
+import type { SftpFileItem } from "@/api/ssh";
 
 const mocks = vi.hoisted(() => ({
   sftpList: vi.fn(),
@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("vue-router", () => ({ useRoute: () => ({ query: {} }) }));
-vi.mock("@/api/modules/ssh", () => ({
+vi.mock("@/api/ssh", () => ({
   sftpList: mocks.sftpList,
   sftpMkdir: mocks.sftpMkdir,
   sftpDelete: mocks.sftpDelete,
@@ -44,7 +44,7 @@ const fileRow: SftpFileItem = {
   path: "/home/app.log",
   name: "app.log",
   mode: "-rw-r--r--",
-  size: 2048,
+  size: "2048",
   modified_at: "1700000000000",
   type: "f"
 };
@@ -58,8 +58,8 @@ interface ManagerVM {
 }
 
 let wrapper: VueWrapper;
-async function mountManager() {
-  mocks.sftpList.mockResolvedValue({ files: [fileRow], paths: [], current_dir: "/home" });
+async function mountManager(files: SftpFileItem[] = [fileRow]) {
+  mocks.sftpList.mockResolvedValue({ files, paths: [], current_dir: "/home" });
   wrapper = mount(SshFileManager, {
     props: { sessionId: "ssh-1", hostLabel: "控制机" },
     global: {
@@ -123,6 +123,14 @@ afterEach(() => {
 });
 
 describe("SFTP 文件管理", () => {
+  it("大小按控制台给的数字字符串显示，0 字节写成 0 B", async () => {
+    await mountManager([fileRow, { ...fileRow, path: "/home/empty.log", name: "empty.log", size: "0" }]);
+    const text = wrapper.find("tbody").text();
+    expect(text).toContain("2 KB");
+    expect(text).toContain("0 B");
+    expect(text).not.toContain("NaN");
+  });
+
   it("下载成功时交给浏览器保存；401 会话过期不弹多余错误提示", async () => {
     const blob = new Blob(["log"]);
     mocks.sftpDownload.mockResolvedValueOnce({ blob, fileName: "app.log" });

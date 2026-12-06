@@ -153,6 +153,7 @@ func (m *MultiMarket) ListPositionSnapshots(ctx context.Context) ([]exchange.Pos
 
 // GetAccountSnapshot 合并各市场读到的余额：每个钱包的余额各记各的，每个钱包记自己的读取时间。
 // 总体的更新时间取各钱包里最早的，数值字段相加；统一权益由 T10 的公式另行计算。
+// 有市场不给权益（币安普通账户的现货）时，相加只得到部分钱包的权益，合并结果不报权益（置零，落库留空）。
 func (m *MultiMarket) GetAccountSnapshot(ctx context.Context) (exchange.AccountSnapshot, error) {
 	merged := exchange.AccountSnapshot{WalletUpdatedAt: map[exchange.Wallet]time.Time{}}
 	merged.Present = exchange.AccountSnapshotPresence{
@@ -191,6 +192,9 @@ func (m *MultiMarket) GetAccountSnapshot(ctx context.Context) (exchange.AccountS
 			UnrealizedPnL:     merged.Present.UnrealizedPnL && part.Present.UnrealizedPnL,
 		}
 		merged.RequiresSync = merged.RequiresSync || part.RequiresSync
+	}
+	if !merged.Present.Equity {
+		merged.Equity = shared.Zero()
 	}
 	return merged, nil
 }

@@ -53,11 +53,18 @@ func TestEventBusCredentialsEnsureIsIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 	var count int64
-	if err := db.Table("t_secrets").Where("c_category = ? AND c_provider = ?", "eventbus", "moox_eventbus").Count(&count).Error; err != nil {
+	if err := db.Table("t_eventbus_tokens").Count(&count).Error; err != nil {
 		t.Fatal(err)
 	}
 	if count != int64(len(eventBusRoles)) {
-		t.Fatalf("eventbus records=%d, want %d（只有角色令牌，没有证书）", count, len(eventBusRoles))
+		t.Fatalf("eventbus tokens=%d, want %d（只有角色令牌，没有证书）", count, len(eventBusRoles))
+	}
+	// 令牌不进用户秘钥表，管理台的秘钥接口看不到它们。
+	if err := db.Table("t_secrets").Count(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("t_secrets rows=%d, want 0", count)
 	}
 }
 
@@ -86,8 +93,7 @@ func TestEventbusCredentialsFactorConsumer(t *testing.T) {
 		require.Contains(t, aclLine(factorACL, "publish:"), permission)
 	}
 	require.Equal(t, []string{
-		"eventbus-internal-admin", "metrics-publisher", "monitor-observability-consumer",
-		"storage-eventbus",
+		"eventbus-internal-admin", "storage-eventbus",
 		"factor-eventbus", "strategy-eventbus", "trade-eventbus", "collector-eventbus",
 	}, eventBusRoles)
 	collectorACL := eventBusACLBlock(yaml, "collector-eventbus")
@@ -147,9 +153,6 @@ func TestEventBusCredentialsExportAndRotate(t *testing.T) {
 	for _, name := range []string{"ca.pem", "server.pem", "server-key.pem"} {
 		assert.NoFileExists(t, filepath.Join(exportDir, name))
 	}
-	assert.NoFileExists(t, filepath.Join(exportDir, "hostagent-publisher.yaml"))
-	assert.FileExists(t, filepath.Join(exportDir, "metrics-publisher.yaml"))
-	assert.FileExists(t, filepath.Join(exportDir, "monitor-observability.yaml"))
 	assert.FileExists(t, filepath.Join(exportDir, "trade-eventbus.yaml"))
 	assert.FileExists(t, filepath.Join(exportDir, "factor-eventbus.yaml"))
 	for _, filename := range eventBusRoleFiles() {
@@ -162,10 +165,9 @@ func TestEventBusCredentialsExportAndRotate(t *testing.T) {
 	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 	// 导出一律写对外地址；各单元安装时再按"与 EventBus 是否同机"改写成实际连接地址。
 	for name, wantURL := range map[string]string{
-		"internal-admin.yaml":    "tls://203.0.113.10:4222",
-		"metrics-publisher.yaml": "tls://203.0.113.10:4222",
-		"storage-eventbus.yaml":  "tls://203.0.113.10:4222",
-		"factor-eventbus.yaml":   "tls://203.0.113.10:4222",
+		"internal-admin.yaml":   "tls://203.0.113.10:4222",
+		"storage-eventbus.yaml": "tls://203.0.113.10:4222",
+		"factor-eventbus.yaml":  "tls://203.0.113.10:4222",
 	} {
 		credential, loadErr := jetstream.LoadCredentialFile(filepath.Join(exportDir, name))
 		require.NoError(t, loadErr, name)
@@ -174,47 +176,28 @@ func TestEventBusCredentialsExportAndRotate(t *testing.T) {
 	}
 
 	yaml := usersYAML(map[string]string{
-		"eventbus-internal-admin":        "a",
-		"metrics-publisher":              "c",
-		"monitor-observability-consumer": "d",
-		"storage-eventbus":               "f",
-		"factor-eventbus":                "h",
-		"strategy-eventbus":              "i",
-		"trade-eventbus":                 "k",
+		"eventbus-internal-admin": "a",
+		"storage-eventbus":        "f",
+		"factor-eventbus":         "h",
+		"strategy-eventbus":       "i",
+		"trade-eventbus":          "k",
 	})
 	assert.Contains(t, yaml, "eventbus-internal-admin")
 	assert.Contains(t, yaml, "factor-eventbus")
-	assert.Contains(t, yaml, "moox.event.observability.metrics.snapshot.reported.v1.>")
-	assert.NotContains(t, yaml, "moox.event.observability.health.")
-	assert.NotContains(t, yaml, "moox.event.observability.host.snapshot")
-	assert.NotContains(t, yaml, "hostagent-publisher")
 	internalAdminACL := eventBusACLBlock(yaml, "eventbus-internal-admin")
 	assert.Equal(t, `subscribe: {allow: ["_INBOX.>", "$JS.EVENT.ADVISORY.API"]}`, aclLine(internalAdminACL, "subscribe:"))
 	assert.NotContains(t, aclLine(internalAdminACL, "subscribe:"), "$JS.EVENT.ADVISORY.API.>")
 	for role, password := range map[string]string{
-		"eventbus-internal-admin":        "a",
-		"metrics-publisher":              "c",
-		"monitor-observability-consumer": "d",
-		"storage-eventbus":               "f",
-		"factor-eventbus":                "h",
-		"strategy-eventbus":              "i",
-		"trade-eventbus":                 "k",
+		"eventbus-internal-admin": "a",
+		"storage-eventbus":        "f",
+		"factor-eventbus":         "h",
+		"strategy-eventbus":       "i",
+		"trade-eventbus":          "k",
 	} {
 		assert.Contains(t, eventBusACLBlock(yaml, role), "password: "+password)
 	}
-	metricsPublisherACL := eventBusACLBlock(yaml, "metrics-publisher")
-	assert.NotContains(t, metricsPublisherACL, "$JS.API.>")
-	assert.Contains(t, metricsPublisherACL, "moox.event.observability.metrics.snapshot.reported.v1.>")
-	// 日志直接上报日志中心，不经 EventBus：这个账号只发指标快照。
-	assert.NotContains(t, metricsPublisherACL, "moox.event.observability.log.reported")
-	assert.NotContains(t, metricsPublisherACL, "moox.event.observability.host.snapshot")
-	assert.Equal(t, `subscribe: {allow: ["_INBOX.>"]}`, aclLine(metricsPublisherACL, "subscribe:"))
-	monitorACL := eventBusACLBlock(yaml, "monitor-observability-consumer")
-	assert.Contains(t, monitorACL, "$JS.API.CONSUMER.INFO.*.monitor_observability_ingest_v1")
-	assert.Contains(t, monitorACL, "$JS.API.CONSUMER.CREATE.MOOX_OBSERVABILITY.monitor_observability_ingest_v1")
-	assert.Contains(t, monitorACL, "$JS.API.CONSUMER.MSG.NEXT.MOOX_OBSERVABILITY.monitor_observability_ingest_v1")
-	assert.Contains(t, monitorACL, "$JS.ACK.MOOX_OBSERVABILITY.monitor_observability_ingest_v1.>")
-	assert.NotContains(t, monitorACL, "MOOX_METRICS")
+	// 没有任何账号能删消费者：配置冲突时由 EventBus 管理账号处理。
+	assert.NotContains(t, yaml, "$JS.API.CONSUMER.DELETE.")
 	assert.Contains(t, yaml, "moox.event.trade.target.weight_requested.v1.>")
 	strategyACL := eventBusACLBlock(yaml, "strategy-eventbus")
 	assert.NotContains(t, strategyACL, "$JS.API.>")
@@ -250,10 +233,17 @@ func TestEventBusCredentialsExportAndRotate(t *testing.T) {
 		assert.Contains(t, acl, `subscribe: {allow: ["_INBOX.>"]}`)
 	}
 
-	rotateArgs := []string{"eventbus-credentials", "rotate", "--db-path", dbPath, "--encryption-key-file", keyPath, "--credential", "metrics-publisher"}
+	rotateArgs := []string{"eventbus-credentials", "rotate", "--db-path", dbPath, "--encryption-key-file", keyPath, "--credential", "trade-eventbus"}
 	err = runEventBusCredentialsCommand(rotateArgs, &bytes.Buffer{}, &bytes.Buffer{})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "--confirm")
+
+	db, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{})
+	require.NoError(t, err)
+	encryptionKey, err := loadCLIKey(keyPath)
+	require.NoError(t, err)
+	before, err := loadEventBusTokens(db, encryptionKey)
+	require.NoError(t, err)
 
 	rotateArgs = append(rotateArgs, "--confirm")
 	out.Reset()
@@ -262,12 +252,21 @@ func TestEventBusCredentialsExportAndRotate(t *testing.T) {
 	out.Reset()
 	require.NoError(t, runEventBusCredentialsCommand(storageRotateArgs, &out, &bytes.Buffer{}))
 	assert.Contains(t, out.String(), `"rotated":"storage-eventbus"`)
+	unknownArgs := []string{"eventbus-credentials", "rotate", "--db-path", dbPath, "--encryption-key-file", keyPath, "--credential", "nobody", "--confirm"}
+	require.Error(t, runEventBusCredentialsCommand(unknownArgs, &bytes.Buffer{}, &bytes.Buffer{}))
 
-	db, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{})
+	// 只换了指定的两个角色，其余令牌原样保留，行数不变。
+	after, err := loadEventBusTokens(db, encryptionKey)
 	require.NoError(t, err)
-	var count int64
-	require.NoError(t, db.Table("t_secrets").Where("c_category = ? AND c_provider = ?", "eventbus", "moox_eventbus").Count(&count).Error)
-	assert.EqualValues(t, len(eventBusRoles), count)
+	require.Len(t, after, len(eventBusRoles))
+	for _, role := range eventBusRoles {
+		key := eventBusKeys[role]
+		if role == "trade-eventbus" || role == "storage-eventbus" {
+			assert.NotEqual(t, before[key], after[key], role)
+		} else {
+			assert.Equal(t, before[key], after[key], role)
+		}
+	}
 }
 
 func seedEventBusDeployment(t *testing.T, dbPath string) {
@@ -403,10 +402,6 @@ func TestGeneratedACLAllowsOwnedConsumerCreationAndStrategyPublish(t *testing.T)
 		Name: "MOOX_STORAGE", Subjects: []string{"moox.event.storage.>"},
 	})
 	require.NoError(t, err)
-	_, err = adminJS.AddStream(&nats.StreamConfig{
-		Name: "MOOX_OBSERVABILITY", Subjects: []string{"moox.event.observability.>"},
-	})
-	require.NoError(t, err)
 
 	strategy, err := nats.Connect(
 		server.ClientURL(),
@@ -444,43 +439,6 @@ func TestGeneratedACLAllowsOwnedConsumerCreationAndStrategyPublish(t *testing.T)
 	cfg.Durable = "not_owned"
 	_, err = trade.NewConsumer(ctx, cfg)
 	require.Error(t, err)
-
-	for role, subjects := range map[string][]string{
-		"metrics-publisher": {
-			"moox.event.observability.metrics.snapshot.reported.v1.mooxsys.trade/instance-1",
-		},
-	} {
-		publisher, connectErr := nats.Connect(
-			server.ClientURL(),
-			nats.UserInfo(role, tokens[role]),
-		)
-		require.NoError(t, connectErr)
-		t.Cleanup(publisher.Close)
-		publisherJS, jetStreamErr := publisher.JetStream()
-		require.NoError(t, jetStreamErr)
-		for _, subject := range subjects {
-			_, publishErr := publisherJS.Publish(subject, []byte("payload"))
-			require.NoError(t, publishErr, role, subject)
-		}
-	}
-
-	monitorCtx, monitorCancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer monitorCancel()
-	monitor, err := jetstream.Connect(monitorCtx, jetstream.Config{
-		URLs: []string{server.ClientURL()}, Name: "monitor-observability-auth-e2e",
-		Username: "monitor-observability-consumer",
-		Password: tokens["monitor-observability-consumer"],
-	})
-	require.NoError(t, err)
-	defer monitor.Close()
-	monitorConsumer, err := monitor.NewConsumer(monitorCtx, jetstream.ConsumerConfig{
-		Stream: "MOOX_OBSERVABILITY", Durable: "monitor_observability_ingest_v1",
-		FilterSubject: "moox.event.observability.>",
-		AckWait:       time.Second, MaxDeliver: 3, MaxAckPending: 8,
-		FetchMaxWait: time.Second, DeliverPolicy: nats.DeliverAllPolicy,
-	})
-	require.NoError(t, err)
-	require.NoError(t, monitorConsumer.Close())
 
 	storage, err := nats.Connect(
 		server.ClientURL(),

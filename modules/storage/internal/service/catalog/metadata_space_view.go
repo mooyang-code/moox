@@ -126,7 +126,7 @@ func (s *Service) GetSpace(ctx context.Context, req *pb.GetSpaceReq) (*pb.GetSpa
 }
 
 func (s *Service) ListSpaces(ctx context.Context, req *pb.ListSpacesReq) (*pb.ListSpacesRsp, error) {
-	items, page, err := s.metadata.ListSpaces(ctx, req.GetOwner(), req.GetStatus(), req.GetPage())
+	items, page, err := s.metadata.ListSpaces(ctx, req.GetStatus(), req.GetPage())
 	if err != nil {
 		return &pb.ListSpacesRsp{RetInfo: retinfo.FromError(err)}, nil
 	}

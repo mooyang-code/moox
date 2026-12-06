@@ -13,7 +13,6 @@ import (
 	"github.com/spf13/cobra"
 
 	doctorcli "github.com/mooyang-code/moox/modules/cli/internal/doctor"
-	setupbackup "github.com/mooyang-code/moox/modules/cli/internal/setup/backup"
 	setupdataformat "github.com/mooyang-code/moox/modules/cli/internal/setup/dataformat"
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/deploy"
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/deployscan"
@@ -46,19 +45,23 @@ const (
 	installReady           = "ready"
 	installRestoreChannels = "restore-channels"
 	installInit            = "init"
-	installStart           = "start"
+	installStart           = "start-space"
 	installDoctor          = "doctor"
 	installVerify          = "verify"
+	installSCFPackage      = "scf-package"
 )
 
-// updateStepKinds 是已装好系统选择 --keep（保留数据更新）时执行的步骤：
-// 去掉初始化、自动导入备份、启动空间与验收，部署顺序和安装一致。
-// 不跑 setup init（含 --stage storage）：不重写元数据与初始秘密；不跑 setup start：手工停用的任务保持停用，不重建云函数。
+// updateStepKinds 是已装好系统选择 --keep（保留数据更新）时从安装步骤里留下的步骤：
+// 去掉初始化、自动导入备份、启动空间与验收，部署顺序和安装一致；开了云函数采集时 setupUpdateSteps 再在最后补上代码包检查。
+// 不跑 setup init（含 --stage storage）：不重写元数据与初始秘密；不跑 setup start-space：手工停用的任务保持停用，不重建云函数。
 var updateStepKinds = []string{installOperator, installFirewall, installDeploy, installReady}
 
 // setupUpdateNote 是已装好系统保留数据更新时固定的说明。
-const setupUpdateNote = "数据保留；只换二进制与配置，不重新初始化、不启动空间：手工停用的任务保持停用，组件按 moox.toml 的声明启停（setup stop 临时停掉的会被重新拉起）。新版本带来的业务空间、数据集、内置采集任务和云函数代码包不会随保留更新到位，" +
-	"在 moox.toml 里新开了云函数采集或换了云账号也不会生效，需要时再运行 setup init（只建不改）。" +
+const setupUpdateNote = "数据保留；只换二进制与配置，不重新初始化、不启动空间：手工停用的任务保持停用，组件按 moox.toml 的声明启停（setup stop 临时停掉的会被重新拉起）。" +
+	"开了云函数采集时最后检查云函数代码包：最新包不是这个版本（发布版本加提交号；本地构建每次都算新版本）就上传，Collector 按包名取最新包，函数自动换成新包。" +
+	"新版本带来的业务空间、数据集和内置采集任务不会随保留更新到位，在 moox.toml 里新开了云函数采集时再运行一次 setup init（只建不改）；" +
+	"[scf_plan.cloud_account] 的配置这次就会重新渲染并重启 Collector，但换了云账号或 COS 桶、地域时要手工跑一次 moox-cli collector function upload" +
+	"（桶与地域不入库，版本号没变时库里同名的可用代码包会让 setup init 跳过上传，而它指向旧桶，建函数会一直失败）。" +
 	"配置每次部署都从这个版本的模板重新渲染，手工调过的值要写在 [overrides] 里才会保留"
 
 // setupInstallStep 是安装或更新的一步。Components 为空表示这台主机的全部组件。
@@ -85,10 +88,12 @@ type setupUpdateHost struct {
 	Remove  []string `json:"remove"`
 }
 
-// setupInstallState 保存一次 setup install 执行过程中产生的备份恢复与初始化摘要。
+// setupInstallState 保存一次 setup install 执行过程中产生的备份恢复、初始化与代码包检查摘要。
 type setupInstallState struct {
 	restoreBackup *setupRestoreBackupSummary
 	initSummary   *setupInitSummary
+	scfPlan       *setupSCFPlanSummary
+	start         *setupStartSummary
 }
 
 // dependencyComponents 是控制机上其余组件启动前就要在的组件：Collector 等启动时要连 EventBus 与 Storage 核对元数据。
@@ -102,9 +107,10 @@ func hostHasAny(manifest *topology.Config, host string, components []string) boo
 }
 
 // setupInstallSteps 排出完整安装顺序：这台电脑的 moox-cli 签名私钥（已有就复用，重跑不换）；防火墙；控制机先装 Admin 与主机级组件（别的主机要向它要身份）；
-// 控制机 Admin 就绪后立即自动按覆盖导入待恢复的密钥备份（使后续部署 archive-worker 等组件时能从 Admin 读到对象存储等密钥，待导入标记留到告警渠道也导入完再清）；
+// 控制机 Admin 就绪后，本机有 moox.backup 就立即导入其中的密钥（使后续部署 archive-worker 等组件时能从 Admin 读到对象存储等密钥）；
 // 再装带 EventBus、Storage 的主机；导入业务空间与元数据（Collector 启动要它）；控制机其余组件；其余主机（外部程序所在的排最后）；
-// 统一等一次全部就绪；自动按地址幂等覆盖导入待恢复的告警渠道备份并清除待导入标记（无待导入备份则跳过并提示）；完整初始化（默认云密钥、云账号、采集计划、告警渠道检查）；启动空间；逐主机自检；按空间验收。
+// 统一等一次全部就绪；本机有 moox.backup 就按地址导入其中的告警渠道（没有备份则跳过并提示）；完整初始化（默认云密钥、采集计划、告警渠道检查）；启动空间；逐主机自检；按空间验收。
+// 两步导入在新装与 --wipe 重装时覆盖已有条目，续装时只补缺（见 executeSetupInstallStep）。
 func setupInstallSteps(manifest *topology.Config, spaceID string) []setupInstallStep {
 	spaceLabel := strings.TrimSpace(spaceID)
 	if spaceLabel == "" {
@@ -128,7 +134,7 @@ func setupInstallSteps(manifest *topology.Config, spaceID string) []setupInstall
 		{Kind: installOperator, Command: "moox-cli setup operator"},
 		{Kind: installFirewall, Command: "moox-cli setup firewall --yes"},
 		deployStep(control, first),
-		{Kind: installRestoreSecrets, Command: "自动导入待恢复的密钥备份（moox.backup，按覆盖导入；不清除待导入标记）"},
+		{Kind: installRestoreSecrets, Command: "导入本机备份里的密钥（moox.backup，按密钥 ID 覆盖导入，续装时只补缺；没有备份就跳过）"},
 	}
 	var later, last []string
 	for _, host := range manifest.Hosts() {
@@ -149,9 +155,9 @@ func setupInstallSteps(manifest *topology.Config, spaceID string) []setupInstall
 	}
 	return append(steps,
 		setupInstallStep{Kind: installReady, Command: "moox-cli setup status"},
-		setupInstallStep{Kind: installRestoreChannels, Command: "自动导入待恢复的告警渠道备份（moox.backup，按地址幂等覆盖并清除待导入标记）"},
+		setupInstallStep{Kind: installRestoreChannels, Command: "导入本机备份里的告警渠道（moox.backup，按地址覆盖导入，续装时只补缺；没有备份就跳过）"},
 		setupInstallStep{Kind: installInit, Command: "moox-cli setup init --storage-host " + storage},
-		setupInstallStep{Kind: installStart, Command: "moox-cli setup start --space-id " + spaceLabel},
+		setupInstallStep{Kind: installStart, Command: "moox-cli setup start-space --space-id " + spaceLabel},
 		setupInstallStep{Kind: installDoctor, Command: setupDoctorStepCommand(manifest)},
 		setupInstallStep{Kind: installVerify, Command: "moox-cli setup verify --space-id " + spaceLabel},
 	)
@@ -172,9 +178,14 @@ func setupDoctorStepCommand(manifest *topology.Config) string {
 	return strings.Join(commands, " && ")
 }
 
-// setupUpdateSteps 排出已装好系统保留数据更新的顺序：与安装相同的部署顺序，去掉初始化、导入备份、启动空间与验收。
+// setupUpdateSteps 排出已装好系统保留数据更新的顺序：与安装相同的部署顺序，去掉初始化、导入备份、启动空间与验收；
+// 开了云函数采集时，全部组件就绪后再检查云函数代码包（完整安装由 setup init 检查）。
 func setupUpdateSteps(manifest *topology.Config) []setupInstallStep {
-	return slices.DeleteFunc(setupInstallSteps(manifest, ""), func(step setupInstallStep) bool { return !slices.Contains(updateStepKinds, step.Kind) })
+	steps := slices.DeleteFunc(setupInstallSteps(manifest, ""), func(step setupInstallStep) bool { return !slices.Contains(updateStepKinds, step.Kind) })
+	if manifest.SCFPlan.Enabled {
+		steps = append(steps, setupInstallStep{Kind: installSCFPackage, Command: scfPackageUploadCommand(manifest)})
+	}
+	return steps
 }
 
 func setupUpdateHosts(statuses []deploy.HostStatus) []setupUpdateHost {
@@ -248,7 +259,8 @@ func newSetupInstallCommand(deps setupDeps) *cobra.Command {
 2. 没装完（incomplete）：预检并排列出 --keep（保留数据接着装完）与 --wipe <摘要>（全部覆盖重装），并附带数据格式比对结果；带 --yes 时必须明确二选一。
 3. 已装好（installed）：预检并排列出 --keep（保留数据更新二进制与配置，不重新初始化、不重新启用手工停掉的任务，不要求 --space-id）与 --wipe <摘要>（全部覆盖重装）；带 --yes 时必须明确二选一。
 数据格式有变化或未知时，--keep 会被拒绝并列出不兼容的组件。
---wipe 会先自动备份全部非系统密钥与告警渠道（moox.backup，交易账户不纳入），再清空全部主机的部署根（含归档文件 archive/，它是唯一可能补不回来的数据），然后全新安装：控制机 Admin 就绪后立即自动覆盖导入密钥，全部组件就绪后、完整初始化之前再导入告警渠道并清除待导入标记。备份失败会停下不清，除非明确带 --no-backup。
+--wipe 会先自动备份全部密钥与告警渠道（moox.backup，交易账户不纳入；控制机没装好时不重新导出，沿用本机已有备份），再清空全部主机的部署根（含归档文件 archive/，它是唯一可能补不回来的数据），然后全新安装。备份失败会停下不清，除非明确带 --no-backup。
+完整安装（新装、没装完时的 --keep 续装、--wipe 重装）时本机有 moox.backup 就自动导入：控制机 Admin 就绪后先导入密钥，全部组件就绪后、完整初始化之前再导入告警渠道；新装与 --wipe 重装按密钥 ID、渠道地址覆盖已有条目，续装只补缺、不覆盖管理台里已有的（上一轮导入后删掉的会被补回来）；不想导入先把它移走。已装好时的 --keep 只更新程序与配置，不导入。
 配置模板、云函数代码包、元数据种子、默认因子任务和默认策略都从 --source-dir（默认当前目录）取；进度逐行输出到标准错误。`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -277,7 +289,7 @@ func newSetupInstallCommand(deps setupDeps) *cobra.Command {
 	cmd.Flags().BoolVar(&options.yes, "yes", false, "确认执行，不加只预检")
 	cmd.Flags().BoolVar(&options.keep, "keep", false, "目标机装过时保留数据：没装完则接着装完；已装好则只更新程序与配置（格式变化时拒绝）")
 	cmd.Flags().StringVar(&options.wipe, "wipe", "", "目标机装过时全部覆盖：传入预检输出的 wipe.digest，先备份再清空重装并自动导入，范围变了会拒绝")
-	cmd.Flags().BoolVar(&options.noBackup, "no-backup", false, "配合 --wipe 使用：跳过清空前的在线自动备份（本机已有备份会被沿用并标记待导入）")
+	cmd.Flags().BoolVar(&options.noBackup, "no-backup", false, "配合 --wipe 使用：跳过清空前的在线自动备份（本机已有的 moox.backup 会留着，重装时导入）")
 	options.source.flags(cmd)
 	return cmd
 }
@@ -294,6 +306,20 @@ func (w *lockedWriter) Write(raw []byte) (int, error) {
 	return w.out.Write(raw)
 }
 
+// setupInstallCheckSpace 核对 --space-id：先按本机种子 metadata.yaml 查这个空间存不存在（纯存在性校验，
+// 拼错的空间名在这里就拒掉），再查它有没有采集的去处，并把推断出的去处返回给调用方显示。
+func setupInstallCheckSpace(cmd *cobra.Command, deps setupDeps, snapshot *setupSnapshot, options setupInstallOptions) (string, error) {
+	bundle, err := deps.loadInitBundle(options.source.configDir(cmd, options.configDir))
+	if err != nil {
+		return "", err
+	}
+	if !slices.Contains(bundle.SpaceIDs, options.spaceID) {
+		return "", fmt.Errorf("unknown_space: 种子 metadata.yaml 里没有空间 %q，没有动任何主机；可选的空间：%s",
+			options.spaceID, strings.Join(bundle.SpaceIDs, "、"))
+	}
+	return setupInstallSpaceRoute(snapshot.Manifest, options.spaceID)
+}
+
 func runSetupInstall(cmd *cobra.Command, deps setupDeps, snapshot *setupSnapshot, options setupInstallOptions) error {
 	// 在不动任何主机（含备份、清空）之前，对全部主机与组件做一次纯试渲染（含 [overrides] 应用），
 	// 提前暴露旧配置键路径或缺失模板，避免清空后才报 config_invalid。
@@ -308,8 +334,21 @@ func runSetupInstall(cmd *cobra.Command, deps setupDeps, snapshot *setupSnapshot
 	formatReport := *status.DataFormat
 	fullSteps := setupInstallSteps(snapshot.Manifest, options.spaceID)
 
+	// 在动任何目标机（含清空前的备份与 executeSetupWipe）之前核对 --space-id：
+	// 拼错的空间名、没有采集去处的空间都在这里拒掉，不会清空了全集群才在启动空间那一步报错。
+	// 已装好时的 --keep 不启动空间，不用核对。
+	var spaceRoute string
+	if options.spaceID != "" && !(status.Route == deployscan.RouteInstalled && options.keep) {
+		if spaceRoute, err = setupInstallCheckSpace(cmd, deps, snapshot, options); err != nil {
+			return err
+		}
+		if options.yes {
+			fmt.Fprintf(cmd.ErrOrStderr(), "空间 %s 按部署配置推断的采集去处：%s（任务实际走哪种由启动空间那一步按任务记录核对）\n", options.spaceID, spaceRoute)
+		}
+	}
+
 	if !options.yes {
-		return previewSetupInstall(cmd, deps, snapshot, options, status, formatReport, fullSteps)
+		return previewSetupInstall(cmd, deps, snapshot, options, status, formatReport, fullSteps, spaceRoute)
 	}
 
 	// 执行前先做状态与参数校验，任何拒绝都不动目标机。
@@ -326,9 +365,6 @@ func runSetupInstall(cmd *cobra.Command, deps setupDeps, snapshot *setupSnapshot
 		}
 		if options.spaceID == "" {
 			return errors.New("setup install 新安装要带 --space-id（例如 --space-id crypto）")
-		}
-		if err := setupStartPrerequisites(snapshot.Manifest, options.spaceID); err != nil {
-			return err
 		}
 		if len(status.ManualSteps) != 0 {
 			return fmt.Errorf("manual_steps_required: 先做完这些再重跑：%s", strings.Join(status.ManualSteps, "；"))
@@ -360,14 +396,10 @@ func previewSetupInstall(
 	status *setupDeployment,
 	formatReport setupdataformat.Report,
 	fullSteps []setupInstallStep,
+	spaceRoute string,
 ) error {
 	// 没装过：干净主机直接展示新安装预检；若发现残留数据或无格式文件的数据目录，同时给出 --wipe 预检与摘要。
 	if status.Route == deployscan.RouteFresh {
-		if options.spaceID != "" {
-			if err := setupStartPrerequisites(snapshot.Manifest, options.spaceID); err != nil {
-				return err
-			}
-		}
 		preview := map[string]any{
 			"action":         "install",
 			"route":          status.Route,
@@ -400,18 +432,15 @@ func previewSetupInstall(
 		}
 		if options.spaceID == "" {
 			note += "（执行时要带 --space-id <空间>）"
+		} else {
+			preview["space_route"] = spaceRoute
+			note += fmt.Sprintf("。空间 %s 按部署配置推断的采集去处是 %s；任务实际走哪种由启动空间那一步按任务记录核对，对不上就在 moox.toml 里补 [scf_plan]", options.spaceID, spaceRoute)
 		}
 		preview["note"] = note
 		return writePreview(cmd, preview)
 	}
 
 	// 装过（没装完或已装好）：并排列出 --keep 与 --wipe 两个选项各自会做什么，并带上数据格式比对结果。
-	if options.spaceID != "" && !(status.Route == deployscan.RouteInstalled && options.keep) {
-		if err := setupStartPrerequisites(snapshot.Manifest, options.spaceID); err != nil {
-			return err
-		}
-	}
-
 	keepOption := buildKeepOptionPreview(snapshot.Manifest, options.spaceID, status, formatReport, fullSteps)
 
 	var wipePlan deployscan.Plan
@@ -436,7 +465,7 @@ func previewSetupInstall(
 		stateDesc = "已完成安装（已装好）"
 	}
 	note := fmt.Sprintf("目标机已装过（%s），带 --yes 执行时必须明确二选一：--keep（保留数据）或 --wipe <摘要>（全部覆盖），没有默认值。"+
-		"选择 --wipe 时归档文件（archive/）会随部署根一起清掉，它是唯一可能补不回来的数据；非系统密钥与告警渠道会在清空前自动备份、重装后自动导入，交易账户与组合账户不纳入备份", stateDesc)
+		"选择 --wipe 时归档文件（archive/）会随部署根一起清掉，它是唯一可能补不回来的数据；全部密钥与告警渠道会在清空前自动备份、重装后自动导入，交易账户与组合账户不纳入备份", stateDesc)
 	if wipeScanErr == nil {
 		if tradeNote := wipeTradeNote(snapshot.Manifest, wipePlan); tradeNote != "" {
 			note += "。" + tradeNote
@@ -452,6 +481,9 @@ func previewSetupInstall(
 		"warnings":     status.Warnings,
 		"notes":        status.Notes,
 		"note":         note,
+	}
+	if spaceRoute != "" {
+		preview["space_route"] = spaceRoute
 	}
 	if wipeScanErr == nil {
 		preview["wipe"] = wipePlan
@@ -534,7 +566,7 @@ func buildWipeOptionPreview(
 		spaceArg = "<空间>"
 	}
 	note := "全部覆盖会清空全部主机的部署根（含归档文件 archive/，它是唯一可能补不回来的数据；数据全部删除，不分模块）。" +
-		"清空前自动备份全部非系统密钥与告警渠道，重装控制机 Admin 就绪后先覆盖导入密钥、全部组件就绪后再导入告警渠道；交易账户与组合账户不纳入备份"
+		"清空前自动备份全部密钥与告警渠道，重装控制机 Admin 就绪后先覆盖导入密钥、全部组件就绪后再导入告警渠道；交易账户与组合账户不纳入备份"
 	if spaceID == "" {
 		note += "。执行 --wipe 时必须带 --space-id <空间>"
 	}
@@ -579,25 +611,20 @@ func executeKeepInstall(
 		if err := runSetupSteps(cmd, deps, snapshot, options, steps, len(steps), "install_step_failed", state); err != nil {
 			return err
 		}
-		backupPath := setupBackupPath(options.file, snapshot.Manifest)
-		if cleared, err := setupbackup.ClearPendingImport(backupPath); err != nil {
-			fmt.Fprintf(cmd.ErrOrStderr(), "提示：保留数据更新已完成，但清理本机备份 %s 上过期的待导入标记失败：%v\n", backupPath, err)
-		} else if cleared {
-			fmt.Fprintf(cmd.ErrOrStderr(), "已清除本机备份 %s 上过期的待导入标记\n", backupPath)
-		}
-		return writeSetupJSON(cmd, map[string]any{
+		output := map[string]any{
 			"status":  "updated",
 			"mode":    "keep",
 			"seconds": time.Since(started).Round(time.Second).Seconds(),
-		})
+		}
+		if state.scfPlan != nil {
+			output["scf_plan"] = state.scfPlan
+		}
+		return writeSetupJSON(cmd, output)
 	}
 
 	// RouteIncomplete：没装完，接着装完。
 	if options.spaceID == "" {
 		return errors.New("setup install 续装（--keep）要带 --space-id（例如 --space-id crypto）")
-	}
-	if err := setupStartPrerequisites(snapshot.Manifest, options.spaceID); err != nil {
-		return err
 	}
 	return executeFullInstall(cmd, deps, snapshot, options, fullSteps, "resume", nil)
 }
@@ -614,9 +641,6 @@ func executeWipeInstall(
 	if options.spaceID == "" {
 		return errors.New("setup install --wipe 要带 --space-id（例如 --space-id crypto）")
 	}
-	if err := setupStartPrerequisites(snapshot.Manifest, options.spaceID); err != nil {
-		return err
-	}
 	if len(status.ManualSteps) != 0 {
 		return fmt.Errorf("manual_steps_required: 先做完这些再重跑：%s", strings.Join(status.ManualSteps, "；"))
 	}
@@ -632,7 +656,7 @@ func executeWipeInstall(
 	if err != nil {
 		return err
 	}
-	if _, err := executeSetupWipe(ctx, deps, snapshot, plan, options.source.operatorDir, backupSummary); err != nil {
+	if _, err := executeSetupWipe(ctx, deps, snapshot, plan, options.source.operatorDir); err != nil {
 		return err
 	}
 	return executeFullInstall(cmd, deps, snapshot, options, fullSteps, "wipe", backupSummary)
@@ -674,6 +698,16 @@ func executeFullInstall(
 	if state.initSummary != nil && state.initSummary.Notification != nil {
 		output["notification"] = state.initSummary.Notification
 	}
+	// 启动空间那一步的待办（补算历史）要透出到最终结果：它在第 10 步，后面还有自检与验收两步，
+	// 那时打的提示已经被淹掉，而自检与验收对补历史中的因子判通过，看不出还有一步要做。
+	if state.start != nil {
+		if state.start.Recalc != "" {
+			output["recalc"] = state.start.Recalc
+		}
+		if len(state.start.Notes) != 0 {
+			output["start_notes"] = state.start.Notes
+		}
+	}
 	if console != nil {
 		fmt.Fprintf(cmd.ErrOrStderr(), "安装完成。管理台入口：%s\n", console.URL)
 		fmt.Fprintf(cmd.ErrOrStderr(), "录入交易所密钥（系统设置 › 密钥管理）：%s\n", console.SecretsURL)
@@ -681,6 +715,11 @@ func executeFullInstall(
 	}
 	if state.initSummary != nil && state.initSummary.Notification != nil && state.initSummary.Notification.Warning != "" {
 		fmt.Fprintln(cmd.ErrOrStderr(), "提示：", state.initSummary.Notification.Warning)
+	}
+	if state.start != nil {
+		for _, note := range state.start.Notes {
+			fmt.Fprintln(cmd.ErrOrStderr(), "启动空间提示：", note)
+		}
 	}
 	return writeSetupJSON(cmd, output)
 }
@@ -723,7 +762,8 @@ func executeSetupInstallStep(cmd *cobra.Command, deps setupDeps, snapshot *setup
 		_, err = deps.initMetadata(ctx, snapshot, storageHost, bundle)
 		return err
 	case installRestoreSecrets:
-		summary, err := deps.restoreBackupSecrets(ctx, options.file, snapshot)
+		// 导入步骤只在完整安装里出现，这时带 --keep 就是没装完时的续装：只补缺，不覆盖用户在管理台改过的密钥与渠道。
+		summary, err := deps.restoreBackupSecrets(ctx, options.file, snapshot, !options.keep)
 		if err != nil {
 			return err
 		}
@@ -737,7 +777,7 @@ func executeSetupInstallStep(cmd *cobra.Command, deps setupDeps, snapshot *setup
 	case installReady:
 		return waitSetupAllReady(ctx, deps, snapshot)
 	case installRestoreChannels:
-		summary, err := deps.restoreBackupChannels(ctx, options.file, snapshot)
+		summary, err := deps.restoreBackupChannels(ctx, options.file, snapshot, !options.keep)
 		if err != nil {
 			return err
 		}
@@ -771,11 +811,24 @@ func executeSetupInstallStep(cmd *cobra.Command, deps setupDeps, snapshot *setup
 		for _, note := range summary.Notes {
 			fmt.Fprintln(cmd.ErrOrStderr(), note)
 		}
+		// 留着给最终输出：后面还有自检与验收两步，这里打的提示会被它们的输出淹掉。
+		if state != nil {
+			state.start = &summary
+		}
 		return err
 	case installDoctor:
 		return deps.runDoctor(ctx, options.file, snapshot)
 	case installVerify:
 		return deps.verifySpace(ctx, options.file, snapshot, options.spaceID)
+	case installSCFPackage:
+		summary, err := deps.ensureSCFPlan(ctx, snapshot, options.source.root)
+		if err != nil {
+			return err
+		}
+		if state != nil {
+			state.scfPlan = summary
+		}
+		return scfPackageFailure(summary, snapshot.Manifest)
 	}
 	return fmt.Errorf("unknown install step %s", step.Kind)
 }
@@ -796,8 +849,9 @@ func mergeRestoreBackupSummary(prev, next *setupRestoreBackupSummary) *setupRest
 	merged.SecretsUpdated += prev.SecretsUpdated
 	merged.SecretsSkipped += prev.SecretsSkipped
 	if prev.Status == "secrets_imported" && next.Status == "imported" {
-		merged.Note = fmt.Sprintf("已自动从备份恢复密钥（新建 %d、覆盖 %d）与告警渠道（新建 %d、覆盖 %d），并标记备份为已导入",
-			merged.SecretsCreated, merged.SecretsUpdated, merged.ChannelsCreated, merged.ChannelsUpdated)
+		merged.Note = fmt.Sprintf("已自动从备份恢复密钥（%s）与告警渠道（%s）",
+			restoreCountsText(merged.SecretsCreated, merged.SecretsUpdated, merged.SecretsSkipped),
+			restoreCountsText(merged.ChannelsCreated, merged.ChannelsUpdated, merged.ChannelsSkipped))
 	}
 	return &merged
 }

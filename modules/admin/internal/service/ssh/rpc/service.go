@@ -3,19 +3,17 @@
 // 由控制台进程内 LocalDispatcher 调度。
 //
 // WebSocket 终端、SFTP 流式上传/下载（multipart）不经本 RPC 服务，
-// 由统一网关 rawhandler 分派并在 SSH rawhandler 中校验 session_id 归属。
+// 由统一网关 rawhandler 分派并在 SSH rawhandler 中核对 session_id 对应的会话存在。
 package rpc
 
 import (
 	"context"
 	"errors"
 
-	"github.com/mooyang-code/moox/modules/admin/internal/service/auth"
 	ssh "github.com/mooyang-code/moox/modules/admin/internal/service/ssh"
 	"github.com/mooyang-code/moox/modules/admin/internal/service/ssh/dao"
 	pb "github.com/mooyang-code/moox/modules/admin/proto/admingen"
 
-	"trpc.group/trpc-go/trpc-go"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -35,11 +33,7 @@ func (s *Service) CreateSession(ctx context.Context, req *pb.CreateSessionReq) (
 	if req.GetHostId() == "" {
 		return &pb.CreateSessionRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "host_id不能为空")}, nil
 	}
-	userID := string(trpc.GetMetaData(ctx, auth.CtxUserID))
-	if userID == "" {
-		return &pb.CreateSessionRsp{RetInfo: retErr(pb.ErrorCode_NO_AUTH, "用户身份验证失败")}, nil
-	}
-	sessionID, err := s.svc.CreateSession(ctx, req.GetHostId(), "", userID)
+	sessionID, err := s.svc.CreateSession(ctx, req.GetHostId())
 	if err != nil {
 		log.ErrorContextf(ctx, "[SSH] CreateSession failed: %v", err)
 		switch {

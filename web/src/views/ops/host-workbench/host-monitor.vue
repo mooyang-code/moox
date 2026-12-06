@@ -24,7 +24,7 @@
         <span>主机</span><strong>{{ hosts.length }}</strong>
       </div>
       <div>
-        <span>监控在线</span><strong class="healthy">{{ onlineCount }}</strong>
+        <span>正常</span><strong class="healthy">{{ healthyCount }}</strong>
       </div>
       <div>
         <span>需关注</span><strong :class="{ danger: attentionCount > 0 }">{{ attentionCount }}</strong>
@@ -59,7 +59,8 @@
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { usePolling } from "@/hooks/usePolling";
-import { getCurrentMetrics, type HostAlertThresholds, type HostMetrics } from "@/api/modules/host-monitor";
+import { getCurrentMetrics, getHostHealth, type HostMetrics } from "@/api/monitor/host-metrics";
+import type { HealthHost } from "@/api/monitor";
 import { listAllDeploymentHosts } from "@/api/admin/sysdeploy";
 import type { DeploymentHost } from "@/api/admin/types";
 import HostMonitorCardGrid from "./host-monitor-card-grid.vue";
@@ -74,7 +75,7 @@ const VIEW_MODE_KEY = "moox.host-monitor.view-mode";
 const loading = ref(false);
 const autoRefresh = ref(true);
 const monitors = ref<HostMetrics[]>([]);
-const thresholds = ref<HostAlertThresholds>();
+const healthHosts = ref<HealthHost[]>([]);
 const hosts = ref<DeploymentHost[]>([]);
 const loadError = ref("");
 const selectedKey = ref("");
@@ -82,25 +83,30 @@ const historyRefreshKey = ref(0);
 const viewMode = ref<MonitorViewMode>(normalizeMonitorViewMode(localStorage.getItem(VIEW_MODE_KEY)));
 let requestID = 0;
 
-const rows = computed(() => buildHostMonitorRows(hosts.value, monitors.value, thresholds.value));
+const rows = computed(() => buildHostMonitorRows(hosts.value, monitors.value, healthHosts.value));
 const selectedRow = computed(() => rows.value.find(row => row.key === selectedKey.value) || null);
-const onlineCount = computed(() => rows.value.filter(row => row.state === "online").length);
-const attentionCount = computed(() => rows.value.filter(row => row.attention || row.state === "offline").length);
-const unmonitoredCount = computed(() => rows.value.filter(row => row.state === "unmonitored").length);
+// 计数按 Monitor 给出的主机状态：正常、需关注（需关注与异常）；未上报是没有资源明细的主机。
+const healthyCount = computed(() => rows.value.filter(row => row.tone === "ok").length);
+const attentionCount = computed(() => rows.value.filter(row => row.attention).length);
+const unmonitoredCount = computed(() => rows.value.filter(row => !row.monitor).length);
 
 /** 自动刷新与手动刷新共用：失败写在页面上并保留上次的数据。 */
 async function refreshData(refreshHistory = false) {
   const currentRequestID = ++requestID;
   loading.value = true;
-  const results = await Promise.allSettled([getCurrentMetrics(), listAllDeploymentHosts()]);
+  const results = await Promise.allSettled([getCurrentMetrics(), listAllDeploymentHosts(), getHostHealth()]);
   if (currentRequestID !== requestID) return;
-  const [monitorResult, hostResult] = results;
+  const [monitorResult, hostResult, healthResult] = results;
   const errors: string[] = [];
   if (monitorResult.status === "fulfilled") {
-    monitors.value = monitorResult.value.metrics;
-    thresholds.value = monitorResult.value.thresholds;
+    monitors.value = monitorResult.value;
   } else {
     errors.push("Monitor 实时数据加载失败，继续显示上次成功结果");
+  }
+  if (healthResult.status === "fulfilled") {
+    healthHosts.value = healthResult.value;
+  } else {
+    errors.push("Monitor 主机状态加载失败，继续显示上次成功结果");
   }
   if (hostResult.status === "fulfilled") {
     hosts.value = hostResult.value;

@@ -37,6 +37,35 @@ func TestAdminUserEnsureCreatesSuperAdminAndIsIdempotent(t *testing.T) {
 	var count int64
 	require.NoError(t, db.Table("t_users").Where("c_username = ?", "admin").Count(&count).Error)
 	assert.Equal(t, int64(1), count)
+
+	// 按全表计数：秘密文件里换了用户名，ensure 也不再建第二个管理员。
+	renamed := runAdminUserForTest(t, []string{"user", "ensure", "--db-path", dbPath, "--username", "someone", "--password-stdin"}, "another password\n")
+	assert.Equal(t, "unchanged", renamed["action"])
+	assert.Equal(t, "admin", renamed["username"], "没有新建时回显表里那个用户名，不回显没生效的传入值")
+	require.NoError(t, db.Table("t_users").Count(&count).Error)
+	assert.Equal(t, int64(1), count)
+	assert.Equal(t, firstHash, readAdminUser(t, db, "admin").PasswordHash)
+}
+
+// 建管理员与登录是同一套用户名口径：登录会拒的用户名这里就不能建出来（ensure 只建不改，
+// 建错了改配置重跑也不会更新）。首尾空白去掉后再建。
+func TestAdminUserEnsureRejectsUsernamesLoginWouldReject(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "admin.db")
+	for _, username := range []string{"", "   ", "admin\nroot", "admin\x7f", strings.Repeat("a", 513)} {
+		var stdout, stderr bytes.Buffer
+		err := runAdminUserCommand([]string{"user", "ensure", "--db-path", dbPath, "--username", username, "--password-stdin"},
+			strings.NewReader("some password\n"), &stdout, &stderr)
+		require.Error(t, err, "用户名 %q 应当被拒", username)
+		assert.Empty(t, stdout.String())
+	}
+
+	created := runAdminUserForTest(t, []string{"user", "ensure", "--db-path", dbPath, "--username", "  admin  ", "--password-stdin"}, "first password\n")
+	assert.Equal(t, "created", created["action"])
+	assert.Equal(t, "admin", created["username"], "首尾空白去掉后再建")
+	db := openUserTestDB(t, dbPath)
+	var count int64
+	require.NoError(t, db.Table("t_users").Where("c_username = ?", "admin").Count(&count).Error)
+	assert.Equal(t, int64(1), count)
 }
 
 // 管理员密码可以改：set-password 只改已有管理员，ensure 仍然只建不改。

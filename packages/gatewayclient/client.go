@@ -450,7 +450,7 @@ func (c *Client) Forward(ctx context.Context, service, method string, serializat
 			traceID = tracecontext.FromContext(ctx)
 		}
 		for name, value := range map[string]string{
-			"X-Space-Id": metadata.SpaceID, "X-User-Id": metadata.UserID, tracecontext.Header: traceID,
+			"X-Space-Id": metadata.SpaceID, tracecontext.Header: traceID,
 		} {
 			if value != "" {
 				headers.Set(name, value)

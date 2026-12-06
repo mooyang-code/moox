@@ -89,16 +89,13 @@ func userCtx() context.Context {
 
 const testPassphrase = "迁移口令-correct-horse"
 
-// 导出全部秘钥（含明文、停用的也导出），不导出主机 SSH 凭据与 EventBus 内部凭据；迁移包里只有密文，换口令解不开。
+// 导出全部用户秘钥（含明文、停用的也导出）；迁移包里只有密文，换口令解不开。
 // 导入到另一套环境保留 secret_id 与状态，创建人记为导入的管理员。
 func TestExportThenImportSecretsKeepsIDsAndValues(t *testing.T) {
 	source := newMemSecrets(
 		model.Secret{SecretID: "sec_okx", Name: "OKX 主账户", Category: "exchange", Provider: "okx", SecretType: "api_key", KeyID: "ak-1",
 			SecretValue: "plain-okx-secret", ExtraConfig: `{"passphrase":"p@ss"}`, Status: "active", Creator: "alice"},
-		model.Secret{SecretID: "sec_ssh", Name: "跳板机", Category: "ssh", SecretType: "ssh_key", SecretValue: "-----BEGIN KEY-----", Status: "inactive"},
-		model.Secret{SecretID: model.SSHHostSecretID("storage"), Name: "SSH", Category: model.SSHCategory, SecretType: "password", SecretValue: "k"},
-		model.Secret{SecretID: "eb-admin", Name: "EventBus internal-admin", Category: "eventbus", Provider: "moox_eventbus",
-			SecretType: "token", KeyID: "eventbus_internal_admin", SecretValue: "source-env-token"},
+		model.Secret{SecretID: "sec_ssh", Name: "跳板机", Category: "other", SecretType: "ssh_key", SecretValue: "-----BEGIN KEY-----", Status: "inactive"},
 	)
 	exported, err := NewService(source).ExportSecrets(userCtx(), &pb.ExportSecretsReq{Passphrase: testPassphrase})
 	require.NoError(t, err)
@@ -107,7 +104,6 @@ func TestExportThenImportSecretsKeepsIDsAndValues(t *testing.T) {
 	require.NotContains(t, exported.GetBundle(), "plain-okx-secret", "迁移包里没有明文")
 	// 密文是随机 base64，短片段（如 "OKX"）会偶然出现；用含空格和中文的完整名称，base64 字母表里不可能有。
 	require.NotContains(t, exported.GetBundle(), "OKX 主账户")
-	// EventBus 内部凭据由部署工具生成、按 key_id 读取：带到另一套环境会和那里的同名令牌冲突，不导出。
 	var outer map[string]any
 	require.NoError(t, json.Unmarshal([]byte(exported.GetBundle()), &outer))
 	require.Equal(t, bundleFormat, outer["format"])
@@ -132,7 +128,6 @@ func TestExportThenImportSecretsKeepsIDsAndValues(t *testing.T) {
 	require.Equal(t, "ak-1", okx.KeyID)
 	require.Equal(t, "ops", okx.Creator)
 	require.Equal(t, "inactive", target.byID["sec_ssh"].Status)
-	require.NotContains(t, target.byID, "eb-admin")
 }
 
 // 同一 secret_id 已存在：默认跳过，overwrite 时用迁移包里的内容覆盖。
@@ -163,7 +158,7 @@ func TestImportSecretsSkipsOrOverwritesExisting(t *testing.T) {
 	require.Equal(t, "alice", updated.Creator, "覆盖不改创建人")
 }
 
-// 单个秘钥不合法或写入失败不影响其余，结果里列出原因；系统秘钥不导入。
+// 单个秘钥不合法或写入失败不影响其余，结果里列出原因；ssh、eventbus 这类旧分类不再接受。
 func TestImportSecretsReportsInvalidItems(t *testing.T) {
 	bundle, err := sealBundle([]bundleSecret{
 		{SecretID: "sec_ok", Name: "OK", Category: "exchange", SecretValue: "v"},
@@ -171,13 +166,14 @@ func TestImportSecretsReportsInvalidItems(t *testing.T) {
 		{SecretID: "sec_cat", Name: "BadCategory", Category: "nope", SecretValue: "v"},
 		{Name: "NoID", Category: "other", SecretValue: "v"},
 		{SecretID: "eb-admin", Name: "EventBus", Category: "eventbus", Provider: "moox_eventbus", KeyID: "eventbus_internal_admin", SecretValue: "t"},
+		{SecretID: "sec_extra", Name: "BadExtra", Category: "other", SecretValue: "v", ExtraConfig: `["not","object"]`},
 	}, testPassphrase, time.Now())
 	require.NoError(t, err)
 	target := newMemSecrets()
 	rsp, err := NewService(target).ImportSecrets(userCtx(), &pb.ImportSecretsReq{Bundle: bundle, Passphrase: testPassphrase})
 	require.NoError(t, err)
 	require.EqualValues(t, 2, rsp.GetCreated())
-	require.Equal(t, []string{"Masked：秘钥值是脱敏后的值", "BadCategory：分类无效", "EventBus：系统秘钥不导入"}, rsp.GetFailed())
+	require.Equal(t, []string{"Masked：秘钥值是脱敏后的值", "BadCategory：秘钥分类无效", "EventBus：秘钥分类无效", "BadExtra：extra_config 不是 JSON 对象"}, rsp.GetFailed())
 	require.Len(t, target.byID, 2)
 	require.Contains(t, target.byID, "sec_ok")
 	for id, record := range target.byID {

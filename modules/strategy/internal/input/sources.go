@@ -16,10 +16,8 @@ import (
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
 )
 
-// 本文件是附加列来源（S7）与参考市场（S3）的绑定：
-//   - 附加来源：实例为每个来源另外绑定一组因子任务，任务键与主帧相同（市场），登记为 来源名:市场。
-//     每根主帧按 as-of 读来源里收盘时刻不晚于这根主帧收盘时刻的最新一根，列以 来源名.列名 并进主帧的行。
-//   - 参考市场：单市场策略额外绑定另一个市场的任务，只用于 age_markets: all 的年龄判定，不读行、不参与选择与下单。
+// 本文件是附加列来源（S7）的绑定：实例为每个来源另外绑定一组因子任务，任务键与主帧相同（市场），登记为 来源名:市场。
+// 每根主帧按 as-of 读来源里收盘时刻不晚于这根主帧收盘时刻的最新一根，列以 来源名.列名 并进主帧的行。
 
 // SourceBinding 是一个附加来源的绑定解析。
 type SourceBinding struct {
@@ -60,29 +58,20 @@ func (r Resolved) HasSources() bool { return len(r.Sources) > 0 }
 // SourceNames 返回绑定的附加来源名（排序）。
 func (r Resolved) SourceNames() []string { return sortedKeys(r.Sources) }
 
-// Gathers 报告实例要先记下到达的事件、到齐再求值：绑定了多个主帧任务，或绑定了附加来源。只绑一个主帧任务、没有来源的实例
-// 到达即求值，不写到达记录。
-func (r Resolved) Gathers() bool { return len(r.Tasks) > 1 || r.HasSources() }
-
-// RoleOfDataset 说明一个 View 在绑定里的角色：主帧（source 为空、reference 为假）、附加来源（source 是来源名）或参考市场（reference 为真）。
-// key 是主帧、来源与参考市场的任务键（市场）。
-func (r Resolved) RoleOfDataset(datasetID string) (key, source string, reference, ok bool) {
+// RoleOfDataset 说明一个 View 在绑定里的角色：主帧（source 为空）或附加来源（source 是来源名）。
+// key 是主帧与来源的任务键（市场）。
+func (r Resolved) RoleOfDataset(datasetID string) (key, source string, ok bool) {
 	if key, ok := r.TaskKeyOfDataset(datasetID); ok {
-		return key, "", false, true
+		return key, "", true
 	}
 	for _, name := range r.SourceNames() {
 		for key, task := range r.Sources[name].Tasks {
 			if task.DatasetID == datasetID {
-				return key, name, false, true
+				return key, name, true
 			}
 		}
 	}
-	for market, task := range r.References {
-		if task.DatasetID == datasetID {
-			return market, "", true, true
-		}
-	}
-	return "", "", false, false
+	return "", "", false
 }
 
 // ExpectedViews 返回主帧收盘于 barEnd 的这一根要等到齐的 View：主帧的全部 View，加上收盘时刻正好也是 barEnd 的来源的 View。
@@ -104,7 +93,7 @@ func (r Resolved) ExpectedViews(barEnd time.Time) ([]string, error) {
 	return views, nil
 }
 
-// AllDatasetIDs 返回全部绑定的 View：主帧、附加来源与参考市场（就绪记录的到达查询用）。
+// AllDatasetIDs 返回全部绑定的 View：主帧与附加来源（就绪记录的到达查询用）。
 func (r Resolved) AllDatasetIDs() []string {
 	views := r.DatasetIDs()
 	for _, name := range r.SourceNames() {
@@ -112,20 +101,14 @@ func (r Resolved) AllDatasetIDs() []string {
 			views = append(views, r.Sources[name].Tasks[key].DatasetID)
 		}
 	}
-	for _, market := range sortedKeys(r.References) {
-		views = append(views, r.References[market].DatasetID)
-	}
 	return views
 }
 
-// AllTaskBindings 返回全部绑定（任务键 → 绑定）：主帧与参考市场的键是市场，附加来源的键是 来源名:市场。与实例登记的键一致。
+// AllTaskBindings 返回全部绑定（任务键 → 绑定）：主帧的键是市场，附加来源的键是 来源名:市场。与实例登记的键一致。
 func (r Resolved) AllTaskBindings() map[string]TaskBinding {
-	tasks := make(map[string]TaskBinding, len(r.Tasks)+len(r.References))
+	tasks := make(map[string]TaskBinding, len(r.Tasks))
 	for key, task := range r.Tasks {
 		tasks[key] = task
-	}
-	for market, task := range r.References {
-		tasks[market] = task
 	}
 	for name, source := range r.Sources {
 		for key, task := range source.Tasks {
@@ -159,17 +142,16 @@ func (r Resolved) CompileColumns() []string {
 	return columns
 }
 
-// boundTasks 是按任务键拆开的实例登记：主帧（市场 → 任务）、参考市场（市场 → 任务）与附加来源（来源名 → 市场 → 任务）。
+// boundTasks 是按任务键拆开的实例登记：主帧（市场 → 任务）与附加来源（来源名 → 市场 → 任务）。
 type boundTasks struct {
-	main       map[string]string
-	references map[string]string
-	sources    map[string]map[string]string
+	main    map[string]string
+	sources map[string]map[string]string
 }
 
-// splitTasks 按 DSL 拆开实例登记的任务：来源名:市场 是附加来源，DSL 的 market.reference 写出的市场是参考市场，其余是主帧。
-// 登记了 DSL 没声明的来源、或 DSL 声明的来源与参考市场没有登记任务都报错。
+// splitTasks 按 DSL 拆开实例登记的任务：来源名:市场 是附加来源，其余是主帧。
+// 登记了 DSL 没声明的来源、或 DSL 声明的来源没有登记任务都报错。
 func splitTasks(tasks map[string]string, strategy dsl.Strategy) (boundTasks, error) {
-	out := boundTasks{main: map[string]string{}, references: map[string]string{}, sources: map[string]map[string]string{}}
+	out := boundTasks{main: map[string]string{}, sources: map[string]map[string]string{}}
 	declared := make(map[string]struct{}, len(strategy.Sources))
 	for _, name := range strategy.SourceNames() {
 		declared[name] = struct{}{}
@@ -185,8 +167,6 @@ func splitTasks(tasks map[string]string, strategy dsl.Strategy) (boundTasks, err
 				out.sources[source] = map[string]string{}
 			}
 			out.sources[source][market] = taskID
-		case slicesContains(strategy.ReferenceMarkets, market):
-			out.references[market] = taskID
 		default:
 			out.main[market] = taskID
 		}
@@ -196,27 +176,13 @@ func splitTasks(tasks map[string]string, strategy dsl.Strategy) (boundTasks, err
 			return boundTasks{}, fmt.Errorf("DSL 声明了来源 %s，需要为它绑定因子任务（factor_tasks 写 %s:市场=任务）", name, name)
 		}
 	}
-	for _, market := range strategy.ReferenceMarkets {
-		if _, ok := out.references[market]; !ok {
-			return boundTasks{}, fmt.Errorf("DSL 写了参考市场 %s，需要绑定这个市场的因子任务（factor_tasks 写 %s=任务）", market, market)
-		}
-	}
 	if len(out.main) == 0 {
 		return boundTasks{}, errors.New("factor_tasks 没有主帧的因子任务")
 	}
 	return out, nil
 }
 
-func slicesContains(values []string, value string) bool {
-	for _, item := range values {
-		if item == value {
-			return true
-		}
-	}
-	return false
-}
-
-// ResolveTasks 按实例登记的任务（任务键 → 任务）解析绑定并编译策略：主帧按 Resolve 的规则，另外解析附加来源与参考市场。
+// ResolveTasks 按实例登记的任务（任务键 → 任务）解析绑定并编译策略：主帧按 Resolve 的规则，另外解析附加来源。
 func ResolveTasks(ctx context.Context, client upstream.Client, spaceID string, tasks map[string]string, strategy dsl.Strategy) (Resolved, *dsl.Program, error) {
 	if client == nil {
 		return Resolved{}, nil, errors.New("Storage 客户端未配置")
@@ -240,30 +206,6 @@ func ResolveTasks(ctx context.Context, client upstream.Client, spaceID string, t
 		return Resolved{}, nil, err
 	}
 	return bindViewsWith(ctx, client, spaceID, views, strategy, bound)
-}
-
-// bindReferences 解析参考市场：每个参考任务的市场必须就是登记的市场，周期、日历与主帧相同。
-func bindReferences(ctx context.Context, client upstream.Client, spaceID string, resolved *Resolved, references map[string]string) ([]resolvedView, error) {
-	if len(references) == 0 {
-		return nil, nil
-	}
-	views := make([]resolvedView, 0, len(references))
-	resolved.References = make(map[string]TaskBinding, len(references))
-	for _, market := range sortedKeys(references) {
-		item, err := resolveView(ctx, client, spaceID, strings.TrimSpace(references[market]), resolved.Bar)
-		if err != nil {
-			return nil, err
-		}
-		if item.market != market {
-			return nil, fmt.Errorf("参考市场 %s 的因子任务 %s 的源数据集是 %s 市场", market, item.taskID, item.market)
-		}
-		if calendarOf(item) != resolved.Calendar {
-			return nil, fmt.Errorf("参考市场的 View %s 的日历是 %s，与主帧的 %s 不一致", item.view.DatasetID, calendarOf(item), resolved.Calendar)
-		}
-		resolved.References[market] = TaskBinding{FactorTaskID: item.taskID, DatasetID: item.view.DatasetID, SourceDatasetID: sourceDatasetID(item)}
-		views = append(views, item)
-	}
-	return views, nil
 }
 
 // checkSourceBar 校验来源周期与主帧的关系：日历相同；加密（定长周期）要求来源周期是主帧的整数倍且更长，收盘时刻才能对齐；

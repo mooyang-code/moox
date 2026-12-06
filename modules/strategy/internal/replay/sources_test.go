@@ -189,15 +189,16 @@ func replaySourceAgainstLive(t *testing.T, dslYaml string) (*sourceClient, map[t
 	return client, bars
 }
 
-// S3 参考市场的研究回放：永续单市场加现货参考市场，age_markets: all 读现货的历史判年龄（现货的 D 前 6 根没有行），
-// 与逐期实时装配 + 同一引擎的结果逐期一致；参考市场不进帧、不出目标。
-func TestReplayReferenceMarketMatchesLive(t *testing.T) {
+// 两个市场加规则级市场的研究回放（SG4 删掉参考市场后，“只在永续下单、年龄两边都要够”改用这种写法）：
+// age_markets: all 也读现货的历史判年龄（现货的 D 前 6 根没有行），与逐期实时装配 + 同一引擎的结果逐期一致；目标只落在永续。
+func TestReplayRuleMarketAgeMarketsAllMatchesLive(t *testing.T) {
 	const dslYaml = `name: ref_replay
-market: {select: swap, prefer: swap, reference: [spot]}
+market: {select: both, prefer: swap}
 universe: {min_age_bars: 2, age_markets: all}
 rules:
   - id: r
     type: rank
+    market: swap
     score: "mom"
     select: {top: 2}
     weight: 1
@@ -211,7 +212,7 @@ portfolio: {max_missing: 1}
 	require.NoError(t, err)
 	resolved, program, err := input.ResolveTasks(context.Background(), client, "crypto", tasks, strategy)
 	require.NoError(t, err)
-	require.Len(t, resolved.Tasks, 1)
+	require.Len(t, resolved.Tasks, 2)
 	job := store.Replay{ReplayID: "r1", DSLYaml: dslYaml, DSLHash: dsl.Hash([]byte(dslYaml)), Calendar: resolved.Calendar, Bar: resolved.Bar, SpaceID: "crypto",
 		Tasks: map[string]store.ReplayTask{"swap": swapTask, "spot": spotTask}, StartTime: origin.Add(2 * time.Hour), EndTime: origin.Add(14 * time.Hour), SwapFeeBps: 5, Factors: resolved.Factors, CreatedAt: origin}
 	require.NoError(t, repo.CreateReplay(context.Background(), job))

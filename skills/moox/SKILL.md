@@ -10,8 +10,8 @@ MooX 是自托管、单用户的量化系统：行情采集 → 数据存储 →
 
 ## 安全边界（每次都要遵守）
 
-- **配置是两份文件**：`moox.toml` 是明文的拓扑与部署参数（没有秘密，可以直接看和改）；同目录的 `moox.secrets.toml` 是加密的秘密，Agent 不直接读取、打印、复制或 `source` 它；要看用 `moox-cli config get --file ./moox.secrets.toml <路径>`（默认打码），改单个值用 `moox-cli config set 表.键=值`（见 [`references/config-access.md`](references/config-access.md)）。Agent 也不打开 `config init` / `config edit` 的本机页面；
-  只有 `moox-cli` 自己读取其中的密钥。用户要看或改配置时运行 `./bin/moox-cli config edit`，让用户在自己的浏览器里操作。
+- **配置是两份文件**：`moox.toml` 是明文的拓扑与部署参数（没有秘密，可以直接看和改）；同目录的 `moox.secrets.toml` 是加密的秘密，Agent 不直接读取、打印、复制或 `source` 它；要看用 `moox-cli config get --file ./moox.secrets.toml <路径>`（默认打码），改单个值用 `moox-cli config set 表.键=值`、删键用 `moox-cli config unset 表.键 [更多路径...]`（见 [`references/config-access.md`](references/config-access.md)）。Agent 也不打开 `config init` 的本机页面；
+  只有 `moox-cli` 自己读取其中的密钥。秘密值由用户自己跑 `moox-cli config set --file ./moox.secrets.toml <表.键>`（只写键名，终端提示输入且不回显），Agent 不代填也不读回。
 - **密码与密钥不经过 Agent**：SSH 密码只在 `config init` 的免密登录页面里由用户输入一次；交易所、云账户等密钥由用户在管理台“设置 › 密钥”自己填写。
 - **写操作先预览、后执行**：删除、重启、改防火墙、切换线上版本这类破坏性命令（`setup firewall`、`host reboot`、`factor task delete`、`collector function delete`、`storage repair-view` 等）不带 `--yes` 只预览，把预览给用户确认后才加 `--yes`；
   `setup install` 不带 `--yes` 是只读预检：CLI 不做交互式提问；没装过时把输出的步骤、防火墙放行内容与 `manual_steps` 一次给用户确认后带 `--yes` 执行；装过（没装完或已装好）时把预检并排列出的两个选项（`--keep` 保留数据与 `--wipe <摘要>` 全部覆盖）、数据格式比对结果与待备份条数给用户看，问清保留还是覆盖后再带 `--keep --yes` 或 `--wipe <摘要> --yes` 执行，只在计划变化或失败时再问；单独的 `setup deploy`、`setup init` 没有预览，执行前同样先向用户说明会动哪台主机、哪些组件会重启；单独卸载（`setup wipe`）要按 [`references/install.md`](references/install.md) 第 3 节询问用户，并带预览里的 `--expect` 执行；`gateway call` 的写方法同样默认只预览，确认后加 `--yes`。删除、清空、重置、回滚等破坏性操作必须得到用户明确同意。
@@ -51,10 +51,10 @@ MooX 是自托管、单用户的量化系统：行情采集 → 数据存储 →
 
 - 用户解压的产物包目录（`moox-<版本>/`，或源码仓库根目录）就是工作目录：命令写成 `./bin/moox-cli …`，默认读取当前目录的 `moox.toml`。
 - 产物包里有 `moox-bundle.json`：`setup` 命令自动使用包内预编译的 linux/amd64 程序，不需要 git、Go、Docker 或 Node。
-- 管理台上的操作和各模块的主要操作都有专用命令（`factor`、`strategy`、`space`、`metadata`、`collector`（含云账号、代码包与云函数）、`monitor`、`eventbus`、`host`、`secret`、`trade`（查询与写操作）等），先用 `./bin/moox-cli <命令> --help` 看参数；命令对照表见 [`references/api-recipes.md`](references/api-recipes.md)。
-- 没有专用命令的底层接口：`./bin/moox-cli gateway methods [关键字]` 查有哪些方法，`./bin/moox-cli gateway call <服务> <方法> --data @请求.json` 调用；业务失败时退出码非 0。
+- 管理台上的操作和各模块的主要操作都有专用命令（`factor`、`strategy`、`space`、`metadata`、`collector`（含代码包与云函数）、`monitor`、`eventbus`、`host`、`secret`、`trade`（查询与写操作）等），先用 `./bin/moox-cli <命令> --help` 看参数；命令对照表见 [`references/api-recipes.md`](references/api-recipes.md)。
+- 没有专用命令的底层接口：`./bin/moox-cli gateway methods [关键字]` 查有哪些方法，`./bin/moox-cli gateway call <服务> <方法> --space-id <空间> --data @请求.json` 调用；业务失败时退出码非 0。
 - 命令按 `moox.toml` 里的 SSH 配置连接各台主机，以 `moox-cli` 的身份签名调各模块的 RPC；`lifecycle`、`system`、`import` 也一样，隧道由命令自己建。要在某台主机上执行命令或传文件用 `host exec|get|put`。
-- 带 `--space-id` 的命令默认空间是 `crypto`；时间范围用 `--from` / `--to`（RFC3339，左闭右开）。
+- 按空间隔离的命令都要写 `--space-id`（没有默认空间，漏写直接报错）；因子定义、策略定义这类不分空间的命令没有这个参数。时间范围用 `--from` / `--to`（RFC3339，左闭右开）。
 - 本机有 HTTP 代理时，执行前 `env -u HTTP_PROXY -u HTTPS_PROXY`，否则到主机的直连会被挡住。
 - 耗时的命令（部署、初始化、导入）放后台运行，盯输出里的 `*-ready` 与报错。
 

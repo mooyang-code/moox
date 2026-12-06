@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ErrorCode } from "@/api/ret-info";
 import type { FactorTask } from "@/api/factor/types";
-import type { Replay, ReplayBar } from "@/api/strategy-types";
+import type { Replay, ReplayBar } from "@/api/strategy/types";
 
 const mocks = vi.hoisted(() => ({
   getFactorTask: vi.fn(),
@@ -18,7 +18,7 @@ const mocks = vi.hoisted(() => ({
     ) {
       super(message);
     }
-    hasCode(...codes: Array<number | string>) {
+    hasCode(...codes: number[]) {
       return codes.includes(this.code);
     }
   }
@@ -44,10 +44,9 @@ vi.mock("@/api/storage/view", async () => {
   const { ErrorCode: retErrorCode } = await vi.importActual<typeof import("@/api/ret-info")>("@/api/ret-info");
   return {
     queryTimeSeriesRows: mocks.queryTimeSeriesRows,
-    isViewNotFoundError: (err: unknown) =>
-      err instanceof mocks.RequestError && err.hasCode(retErrorCode.VIEW_NOT_FOUND, "VIEW_NOT_FOUND"),
+    isViewNotFoundError: (err: unknown) => err instanceof mocks.RequestError && err.hasCode(retErrorCode.VIEW_NOT_FOUND),
     isViewColumnNotFoundError: (err: unknown) =>
-      err instanceof mocks.RequestError && err.hasCode(retErrorCode.VIEW_COLUMN_NOT_FOUND, "VIEW_COLUMN_NOT_FOUND")
+      err instanceof mocks.RequestError && err.hasCode(retErrorCode.VIEW_COLUMN_NOT_FOUND)
   };
 });
 
@@ -256,7 +255,7 @@ describe("replay-kline 纯逻辑与联动加载", () => {
         dataset_id: "ds_kline_swap",
         column_names: ["open", "high", "low", "close"],
         limit: 5001,
-        total_mode: "NONE"
+        total_mode: 1
       })
     );
     expect(mocks.loading).toHaveBeenCalledTimes(1);

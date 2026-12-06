@@ -94,13 +94,6 @@ type DependencyContext struct {
 	Required bool        `json:"required"`
 }
 
-type CheckSpec struct {
-	ID                   string
-	RequiredDependencies []string
-	OptionalDependencies []string
-	Timeout              time.Duration
-}
-
 type CheckResult struct {
 	ID                string              `json:"id"`
 	Status            CheckStatus         `json:"status"`

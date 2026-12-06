@@ -5,7 +5,8 @@ import (
 	"github.com/mooyang-code/moox/packages/seriesset"
 )
 
-// 标的时间线（t_collector_series_timeline）只在三处写入，都与采集计划记录在同一个事务里：
+// 标的时间线（t_collector_series_timeline）只在三处写入，都与采集计划记录在同一个事务里
+// （清理旧行是维护任务的事，见 bootstrap.cleanupSpaceSeriesTimeline）：
 //
 //	计划建立时：不用登记的行——停止行、hash 没变的原地替换与加一份（planCreatedTimeline）；
 //	Storage 确认登记后：要登记的数据集从 P 起的新序列（seriesTimelineEntry）；

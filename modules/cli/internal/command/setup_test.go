@@ -144,12 +144,12 @@ func TestSetupHelpListsWorkflowCommands(t *testing.T) {
 	cmd.SetOut(&output)
 	cmd.SetArgs([]string{"--help"})
 	require.NoError(t, cmd.Execute())
-	for _, name := range []string{"install", "backup", "operator", "deploy", "init", "start", "verify", "validate", "status", "logs", "restart", "stop", "start-component", "wipe", "hosts", "trust-host", "trust-browser", "firewall"} {
+	for _, name := range []string{"install", "backup", "operator", "deploy", "init", "start-space", "verify", "validate", "status", "logs", "restart", "stop", "start-component", "wipe", "hosts", "trust-host", "trust-browser", "firewall"} {
 		require.Contains(t, output.String(), "  "+name+" ")
 	}
 	// 已删除或移出的命令：setup update 已合并进 setup install；setup build-linux 已删除；
 	// 云运维命令 inspect-scf/attach-scf-vpc/invoke-scf 迁至 collector function，reboot-host/host-diagnostics 迁至 host；
-	// 初始秘密由 setup init 写入，因子任务由 setup start 与 factor task apply 导入，运行配置由部署渲染；
+	// 初始秘密由 setup init 写入，因子任务由 setup start-space 与 factor task apply 导入，运行配置由部署渲染；
 	// 旧部署路径的命令（bootstrap、deploy-host、deploy-unit、release、watchdog、package）及 export-skill-config 已从注册表摘掉。
 	for _, removed := range []string{"update ", "apply ", "factors ", "render-runtime-config", "bootstrap", "deploy-host", "deploy-unit", "release ", "watchdog", "package ", "metadata-import", "export-skill-config", "build-linux", "inspect-scf", "attach-scf-vpc", "invoke-scf", "reboot-host", "host-diagnostics"} {
 		require.NotContains(t, output.String(), "  "+removed)

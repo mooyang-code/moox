@@ -20,6 +20,7 @@ import (
 	"github.com/mooyang-code/moox/packages/commonpb"
 	_ "github.com/mooyang-code/moox/packages/gatewayauth/nativewire"
 	"github.com/mooyang-code/moox/packages/security/domainpolicy"
+	"trpc.group/trpc-go/trpc-go/log"
 )
 
 const (
@@ -149,7 +150,9 @@ func (p *Proxy) Do(ctx context.Context, req *egresspb.DoReq) (*egresspb.DoRsp, e
 	request.Header = headers
 	response, err := p.client.Do(request)
 	if err != nil {
-		return doError(commonpb.ErrorCode_INNER_ERR, "egress HTTPS request failed")
+		cause := requestFailureCause(err)
+		log.WarnContextf(ctx, "出站请求失败：%s %s：%v", req.Method, host, cause)
+		return doError(commonpb.ErrorCode_INNER_ERR, "出站 HTTPS 请求失败："+cause.Error())
 	}
 	defer response.Body.Close()
 	body, err := decodedBody(response)
@@ -172,6 +175,16 @@ func (p *Proxy) Do(ctx context.Context, req *egresspb.DoReq) (*egresspb.DoRsp, e
 	}
 	rsp := &egresspb.DoRsp{RetInfo: ret(commonpb.ErrorCode_SUCCESS, ""), Status: int32(response.StatusCode), Headers: rspHeaders, Body: body}
 	return rsp, nil
+}
+
+// requestFailureCause 取出 http.Client.Do 失败的底层原因（连不上、TLS 校验失败、超时等）。
+// Do 返回的 *url.Error 文字里带完整 URL，查询串里可能有签名，日志和返回里都只用它包着的原因。
+func requestFailureCause(err error) error {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) && urlErr.Err != nil {
+		return urlErr.Err
+	}
+	return err
 }
 
 func decodedBody(response *http.Response) ([]byte, error) {

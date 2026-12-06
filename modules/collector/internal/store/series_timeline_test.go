@@ -164,3 +164,55 @@ func TestSeriesTimelineStatsAndIncrementalQuery(t *testing.T) {
 	require.Equal(t, minID, gotMin)
 	require.Equal(t, lastID, gotMax)
 }
+
+// CA4：按保留期清理旧行——每个（数据集、频率）分组只留生效点最晚的那一行作基线，保留期内的行不动；
+// HistoryGroups 只报行数多于一行的分组；重写分组的最后一行（生产唯一的重写形态）后 c_id 的先后仍与生效点一致。
+func TestSeriesTimelineDeleteBeforeKeepsOneBaselineRow(t *testing.T) {
+	ctx := context.Background()
+	db, err := Open(&Options{Path: filepath.Join(t.TempDir(), "collector.db")})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	require.NoError(t, db.ApplySchema(schema.AllSQL()))
+	plans, timeline := db.FetchPlans(), db.SeriesTimeline()
+
+	record, err := plans.Create(ctx, "crypto", `{"v":1}`, "{}",
+		timelineEntry("crypto", "a", 100, "BTC-USDT"),
+		timelineEntry("crypto", "a", 200, "BTC-USDT", "ETH-USDT"),
+		timelineEntry("crypto", "a", 300, "ETH-USDT"),
+		timelineEntry("crypto", "a", 500, "SOL-USDT"),
+		timelineEntry("crypto", "b", 100, "BTC-USDT"),
+	)
+	require.NoError(t, err)
+	// 重写分组 a 的最后一行（生效点 500）：它拿到最大的 c_id，排在分组 b 的那一行后面，分组内的生效点仍然随 c_id 递增。
+	require.NoError(t, plans.Update(ctx, record.ID, FetchPlanApplying, "{}", "", timelineEntry("crypto", "a", 500, "SOL-USDT", "BTC-USDT")))
+
+	groups, err := timeline.HistoryGroups(ctx, "crypto")
+	require.NoError(t, err)
+	require.Equal(t, []SeriesTimelineGroup{{DatasetID: "a", Frequency: "1m"}}, groups, "只有一行的分组 b 不用清理")
+
+	// 截止点 400：生效点 100、200 删掉，300 作为基线保留，400 之后的照常保留。
+	deleted, err := timeline.DeleteBefore(ctx, "crypto", "a", "1m", 400)
+	require.NoError(t, err)
+	require.Equal(t, int64(2), deleted)
+	got, err := timeline.ListBySpace(ctx, "crypto")
+	require.NoError(t, err)
+	require.Equal(t, []SeriesTimelineEntry{
+		timelineEntry("crypto", "a", 300, "ETH-USDT"),
+		timelineEntry("crypto", "b", 100, "BTC-USDT"),
+		timelineEntry("crypto", "a", 500, "SOL-USDT", "BTC-USDT"),
+	}, got)
+
+	// 再清理一次：基线那一行不会被删掉。
+	deleted, err = timeline.DeleteBefore(ctx, "crypto", "a", "1m", 400)
+	require.NoError(t, err)
+	require.Zero(t, deleted)
+
+	// 停采行（空序列）同样可以当基线。
+	require.NoError(t, plans.Update(ctx, record.ID, FetchPlanApplying, "{}", "", timelineEntry("crypto", "a", 600)))
+	deleted, err = timeline.DeleteBefore(ctx, "crypto", "a", "1m", 1000)
+	require.NoError(t, err)
+	require.Equal(t, int64(2), deleted)
+	got, err = timeline.ListBySpace(ctx, "crypto")
+	require.NoError(t, err)
+	require.Equal(t, []SeriesTimelineEntry{timelineEntry("crypto", "b", 100, "BTC-USDT"), timelineEntry("crypto", "a", 600)}, got)
+}

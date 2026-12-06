@@ -45,18 +45,21 @@
 
         <section class="detail-section">
           <h3>使用情况</h3>
-          <span v-if="!chips.length" class="detail-empty">{{
-            otherUsage ? `其他空间有 ${otherUsage} 个成员在用` : "未被使用"
-          }}</span>
+          <span v-if="!chips.length" class="detail-empty">未被使用</span>
           <ul v-else class="usage-list">
             <li v-for="chip in chips" :key="chip.key">
-              <a-link @click="emit('openTask', chip.taskId)">{{ chip.label }}</a-link>
+              <!-- 其他空间的引用只标出空间名：当前空间里没有这个任务，不跳转、不查产出字段与结果 -->
+              <span v-if="chip.otherSpace">{{ chip.label }}</span>
+              <a-link v-else @click="emit('openTask', chip.taskId)">{{ chip.label }}</a-link>
               <span class="usage-meta"
                 >{{ chip.memberKey ? ` · ${chip.memberKey}` : "" }}{{ chip.paramsText ? ` · ${chip.paramsText}` : "" }} ·
                 {{ chip.statusLabel }}</span
               >
-              <a-link @click="emit('viewOutputs', chip.taskId, chip.memberKey || factor.factor_id)">产出字段</a-link>
-              <a-link @click="openResults(chip.taskId)">结果</a-link>
+              <span v-if="chip.otherSpace" class="usage-meta">切到该空间后可查看</span>
+              <template v-else>
+                <a-link @click="emit('viewOutputs', chip.taskId, chip.memberKey || factor.factor_id)">产出字段</a-link>
+                <a-link @click="openResults(chip.taskId)">结果</a-link>
+              </template>
             </li>
           </ul>
         </section>
@@ -86,10 +89,11 @@ import type { FactorCategory, FactorDef, FactorUsage } from "@/api/factor/types"
 import { categoryName, describeParam, describeParams } from "@/views/factor/shared/params";
 import { AsyncCodeEditor } from "@/components/code-editor/async";
 import { useFactorStore } from "@/store/modules/factor";
+import { useSpaceStore } from "@/store/modules/space";
 import { createLatestRequestGuard } from "@/utils/latest-request";
 import { formatInstant } from "@/utils/time-zone";
 import { factorTypeLabel } from "@/views/factor/shared/status";
-import { usageChips } from "./definitions-model";
+import { usageChips, usageScope } from "./definitions-model";
 import { useDisplayZone } from "@/hooks/useDisplayZone";
 
 // 页面时间按当前空间登记的时区显示
@@ -117,26 +121,22 @@ function openResults(taskId: string) {
 }
 
 const store = useFactorStore();
+const spaceStore = useSpaceStore();
 const factor = ref<FactorDef | null>(null);
+// 全部空间的引用：当前空间的显示任务名，其他空间的标出空间名
 const usages = ref<FactorUsage[]>([]);
-// 其他空间引用这个因子的成员数（只给数量）
-const otherUsage = ref(0);
 const loading = ref(false);
 const error = ref("");
 const gate = createLatestRequestGuard();
 
 const chips = computed(() =>
-  usageChips(usages.value, taskId => {
-    const info = store.tasks.find((item: { factor_task: { task_id: string } }) => item.factor_task.task_id === taskId);
-    return info ? store.taskLabel(info.factor_task) : taskId;
-  })
+  usageChips(usages.value, usageScope(spaceStore.selectedSpaceId, spaceStore.spaces, store.tasks, store.taskLabel))
 );
 
 async function load(factorId: string) {
   const token = gate.begin();
   factor.value = null;
   usages.value = [];
-  otherUsage.value = 0;
   error.value = "";
   if (!factorId) {
     loading.value = false;
@@ -148,7 +148,6 @@ async function load(factorId: string) {
     if (!token.isLatest()) return;
     factor.value = rsp.factor;
     usages.value = rsp.usages || [];
-    otherUsage.value = rsp.other_space_usage_count ?? 0;
   } catch (e) {
     if (token.isLatest()) error.value = e instanceof Error ? e.message : "因子详情加载失败";
   } finally {

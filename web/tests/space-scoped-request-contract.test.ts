@@ -17,8 +17,7 @@ describe("space-scoped request ownership", () => {
     expect(source).toContain("const spaceLoadGate = createLatestRequestGuard()");
     expect(source).toContain("const token = spaceLoadGate.begin()");
     expect(source).toContain("spaceLoadGate.invalidate()");
-    const ruleCall = source.indexOf('"GetTaskList"');
-    expect(source.slice(ruleCall, ruleCall + 180)).toContain("{ space_id: spaceId, page: { page: 1, size: 1 } }");
+    expect(source).toContain("GetTaskList({ space_id: spaceId, page: { page: 1, size: 1 } })");
   });
 
   it("keeps blocked instruments and strategy definitions working without a selected space or across space switches", () => {
@@ -29,9 +28,8 @@ describe("space-scoped request ownership", () => {
     expect(spacePolicyForUrl("/api/admin/strategy/CreateStrategy")).toBe("global");
     expect(spacePolicyForUrl("/api/admin/strategy/UpdateStrategy")).toBe("global");
     expect(spacePolicyForUrl("/api/admin/strategy/DeleteStrategy")).toBe("global");
-    expect(spacePolicyForUrl("/api/admin/strategy/GetStrategy")).toBe("space_optional");
+    expect(spacePolicyForUrl("/api/admin/strategy/GetStrategy")).toBe("global");
     expect(spacePolicyForUrl("/api/admin/strategy/ValidateStrategy")).toBe("space_optional");
-    expect(spacePolicyForUrl("/api/admin/activity/ListActivityLogs")).toBe("space_optional");
     expect(spacePolicyForUrl("/api/admin/factor-mgr/ListFactorTasks")).toBe("space_optional");
     expect(spacePolicyForUrl("/api/admin/trade/ListOrders")).toBe("space_required");
     expect(spacePolicyForUrl("/api/admin/strategy/ListStrategyInstances")).toBe("space_required");

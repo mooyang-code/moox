@@ -40,6 +40,7 @@ vi.mock("@/store/modules/space", async () => {
 vi.mock("@arco-design/web-vue", () => ({ Message: { error: mocks.messageError }, Modal: { confirm: vi.fn() } }));
 
 import { RequestError } from "@/api/http";
+import { DataKind } from "@/api/storage/types";
 import ViewBrowse from "./index.vue";
 
 function deferred<T>() {
@@ -50,7 +51,7 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-function mountPage() {
+function mountPage(extraProps: Record<string, unknown> = {}) {
   const stubs = Object.fromEntries(
     [
       "a-empty",
@@ -76,7 +77,7 @@ function mountPage() {
     ].map(name => [name, true])
   );
   return shallowMount(ViewBrowse, {
-    props: { datasetIds: ["dataset-known"], activeDatasetId: "dataset-known", refreshKey: 0 },
+    props: { datasetIds: ["dataset-known"], activeDatasetId: "dataset-known", refreshKey: 0, ...extraProps },
     global: {
       stubs: {
         ...stubs,
@@ -95,7 +96,7 @@ function rowKeys(wrapper: { vm: unknown }): string {
 
 describe("View result refresh", () => {
   beforeEach(() => {
-    mocks.catalog.mockReset().mockResolvedValue([{ dataset_id: "dataset-known", data_kind: "DATA_KIND_TIME_SERIES" }]);
+    mocks.catalog.mockReset().mockResolvedValue([{ dataset_id: "dataset-known", data_kind: DataKind.TIME_SERIES }]);
     mocks.columns.mockReset().mockResolvedValue([]);
     mocks.queryTimeSeries.mockReset().mockResolvedValue({
       rows: [{ key: { space_id: "crypto", dataset_id: "dataset-known", time_series: { subject_id: "BTC", frequency: "1m" } } }]
@@ -120,7 +121,7 @@ describe("View result refresh", () => {
 
   it.each(["time_series", "record"])("retains %s rows and marks them stale after a refresh error", async mode => {
     if (mode === "record") {
-      mocks.catalog.mockResolvedValue([{ dataset_id: "dataset-known", data_kind: "DATA_KIND_RECORD" }]);
+      mocks.catalog.mockResolvedValue([{ dataset_id: "dataset-known", data_kind: DataKind.RECORD }]);
     }
     const query = mode === "record" ? mocks.queryRecords : mocks.queryTimeSeries;
     const wrapper = mountPage();
@@ -234,6 +235,50 @@ describe("View result refresh", () => {
     wrapper.unmount();
   });
 
+  it("表格预览窗按数据集频率放宽：1 分钟线 1 天，日线约 4 年，股票分钟线至少 12 天，提示文字跟着变", async () => {
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const windowDays = () => {
+      const range = mocks.queryTimeSeries.mock.lastCall?.[0]?.time_range;
+      return Math.round((Date.parse(range.end_time) - Date.parse(range.start_time)) / DAY_MS);
+    };
+
+    mocks.catalog.mockResolvedValue([{ dataset_id: "dataset-known", data_kind: DataKind.TIME_SERIES, frequency: "1m" }]);
+    const minute = mountPage();
+    await flushPromises();
+    expect(windowDays()).toBe(1);
+    expect((minute.vm as unknown as { previewRangeText: string }).previewRangeText).toBe(
+      "未指定标的时只查最近 1 天；指定标的（subject_id 等于）后查最近 7 天"
+    );
+    minute.unmount();
+
+    mocks.catalog.mockResolvedValue([{ dataset_id: "dataset-known", data_kind: DataKind.TIME_SERIES, frequency: "1d" }]);
+    mocks.queryTimeSeries.mockClear();
+    const daily = mountPage();
+    await flushPromises();
+    expect(windowDays()).toBe(1440);
+    expect((daily.vm as unknown as { previewRangeText: string }).previewRangeText).toBe("没有指定数据时间，只查最近 1440 天");
+    daily.unmount();
+
+    // 股票分钟线（数据集标了 session 对齐）：至少 12 天，跨过周末与长假；提示用同一个天数
+    mocks.catalog.mockResolvedValue([
+      { dataset_id: "dataset-known", data_kind: DataKind.TIME_SERIES, frequency: "5m", alignment: "session" }
+    ]);
+    mocks.queryTimeSeries.mockClear();
+    const stock = mountPage();
+    await flushPromises();
+    expect(windowDays()).toBe(12);
+    expect((stock.vm as unknown as { previewRangeText: string }).previewRangeText).toBe("没有指定数据时间，只查最近 12 天");
+    stock.unmount();
+
+    // 因子结果数据集不带 alignment：按空间时区（股票空间不是 UTC）判断
+    mocks.catalog.mockResolvedValue([{ dataset_id: "dataset-known", data_kind: DataKind.TIME_SERIES, frequency: "5m" }]);
+    mocks.queryTimeSeries.mockClear();
+    const factor = mountPage({ zone: "Asia/Shanghai" });
+    await flushPromises();
+    expect(windowDays()).toBe(12);
+    factor.unmount();
+  });
+
   it("leaves an initial query failure empty without claiming previous data", async () => {
     mocks.queryTimeSeries.mockRejectedValue(new Error("Storage unavailable"));
     const wrapper = mountPage();
@@ -258,12 +303,12 @@ describe("View result refresh", () => {
   });
 
   it("queues a refresh requested while the View catalog is still loading", async () => {
-    const catalog = deferred<{ dataset_id: string; data_kind: string }[]>();
+    const catalog = deferred<{ dataset_id: string; data_kind: DataKind }[]>();
     mocks.catalog.mockReturnValueOnce(catalog.promise);
     const wrapper = mountPage();
     await wrapper.setProps({ refreshKey: 1 });
     expect(mocks.queryTimeSeries).not.toHaveBeenCalled();
-    catalog.resolve([{ dataset_id: "dataset-known", data_kind: "DATA_KIND_TIME_SERIES" }]);
+    catalog.resolve([{ dataset_id: "dataset-known", data_kind: DataKind.TIME_SERIES }]);
     await flushPromises();
     expect(mocks.queryTimeSeries).toHaveBeenCalledTimes(2);
     wrapper.unmount();
@@ -305,7 +350,7 @@ describe("View result refresh", () => {
 
 describe("View 索引状态", () => {
   beforeEach(() => {
-    mocks.catalog.mockReset().mockResolvedValue([{ dataset_id: "dataset-known", data_kind: "DATA_KIND_TIME_SERIES" }]);
+    mocks.catalog.mockReset().mockResolvedValue([{ dataset_id: "dataset-known", data_kind: DataKind.TIME_SERIES }]);
     mocks.columns.mockReset().mockResolvedValue([
       { column_name: "open", status: "active" },
       { column_name: "close", status: "active" }
@@ -342,9 +387,7 @@ describe("View 索引状态", () => {
     expect(tagText(wrapper)).toBe("构建中");
     expect(wrapper.text()).not.toContain("已建列");
 
-    mocks.viewState.mockRejectedValueOnce(
-      new RequestError("not found", { ret_info: { code: "VIEW_NOT_FOUND", msg: "not found" } })
-    );
+    mocks.viewState.mockRejectedValueOnce(new RequestError("not found", { ret_info: { code: 10, msg: "not found" } }));
     await wrapper.setProps({ refreshKey: 1 });
     await flushPromises();
     expect(tagText(wrapper)).toBe("未构建");
@@ -367,7 +410,7 @@ describe("卸载时作废在途读取", () => {
     mocks.catalog
       .mockReset()
       .mockImplementation((spaceId: string, ids: string[]) =>
-        Promise.resolve(ids.map(dataset_id => ({ space_id: spaceId, dataset_id, data_kind: "DATA_KIND_TIME_SERIES" })))
+        Promise.resolve(ids.map(dataset_id => ({ space_id: spaceId, dataset_id, data_kind: DataKind.TIME_SERIES })))
       );
     mocks.columns.mockReset().mockResolvedValue([]);
     mocks.queryTimeSeries.mockReset().mockResolvedValue({
@@ -378,11 +421,11 @@ describe("卸载时作废在途读取", () => {
   });
 
   it("卸载（含切空间重建）时作废在途的元数据读取，迟到的结果不再触发查询", async () => {
-    const pending = deferred<{ space_id: string; dataset_id: string; data_kind: string }[]>();
+    const pending = deferred<{ space_id: string; dataset_id: string; data_kind: DataKind }[]>();
     mocks.catalog.mockReturnValueOnce(pending.promise);
     const wrapper = mountPage();
     wrapper.unmount();
-    pending.resolve([{ space_id: "crypto", dataset_id: "dataset-known", data_kind: "DATA_KIND_TIME_SERIES" }]);
+    pending.resolve([{ space_id: "crypto", dataset_id: "dataset-known", data_kind: DataKind.TIME_SERIES }]);
     await flushPromises();
 
     expect(mocks.queryTimeSeries).not.toHaveBeenCalled();

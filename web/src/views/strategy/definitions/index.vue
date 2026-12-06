@@ -60,7 +60,7 @@
           >
           <a-table-column title="更新时间" :width="170"
             ><template #cell="{ record }">{{
-              formatInstant(record.updated_at || record.created_at, displayZone)
+              formatInstant(hasInt64(record.updated_at) ? record.updated_at : record.created_at, displayZone)
             }}</template></a-table-column
           >
           <a-table-column title="操作" :width="170" fixed="right">
@@ -105,7 +105,7 @@ import { computed, onMounted, reactive, ref, watch } from "vue";
 import { Message, Modal } from "@arco-design/web-vue";
 import { useRoute, useRouter } from "vue-router";
 import { useStrategyStore } from "@/store/modules/strategy";
-import type { Strategy } from "@/api/strategy-types";
+import type { Strategy } from "@/api/strategy/types";
 import { summarizeDSL } from "@/views/strategy/dsl";
 import { shortHash } from "@/views/strategy/model";
 import StrategyDefinitionDrawer from "@/views/strategy/definitions/strategy-definition-drawer.vue";
@@ -113,6 +113,7 @@ import { instancesLink, replayLink } from "@/views/strategy/links";
 import { buildQuery, queryPage, queryString } from "@/views/strategy/query";
 import { formatInstant } from "@/utils/time-zone";
 import { useDisplayZone } from "@/hooks/useDisplayZone";
+import { hasInt64 } from "@/utils/int64";
 
 // 页面时间按当前空间登记的时区显示
 const displayZone = useDisplayZone();

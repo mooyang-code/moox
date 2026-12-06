@@ -361,7 +361,7 @@ func TestPrimaryDoesNotObserveRecordDataset(t *testing.T) {
 
 func TestPrimaryReadPreservesRequestOrderAcrossDatasets(t *testing.T) {
 	store := newHookStore(t)
-	store.readRows = func(_ context.Context, keys []*pb.RowKey, _, _ []string) ([]*pb.Row, error) {
+	store.readRows = func(_ context.Context, keys []*pb.RowKey, _ []string) ([]*pb.Row, error) {
 		rows := make([]*pb.Row, 0, len(keys))
 		for _, key := range keys {
 			rows = append(rows, &pb.Row{Key: key})
@@ -402,7 +402,7 @@ func TestPrimaryReadRowsUsesOneSnapshotAcrossDatasetGroups(t *testing.T) {
 	}, nil)
 	var readOrder []string
 	store := newHookStore(t)
-	store.readRows = func(ctx context.Context, keys []*pb.RowKey, _, _ []string) ([]*pb.Row, error) {
+	store.readRows = func(ctx context.Context, keys []*pb.RowKey, _ []string) ([]*pb.Row, error) {
 		readOrder = append(readOrder, keys[0].GetDatasetId())
 		if keys[0].GetDatasetId() == "dataset-a" {
 			source.set([]*pb.Dataset{

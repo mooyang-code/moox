@@ -43,7 +43,8 @@ describe("call：请求层不弹提示，失败抛给页面", () => {
     expect(error.message).toBe("state unavailable");
     expect(error.response).toEqual(response);
     expect(error.code).toBe(1);
-    expect(error.hasCode("1")).toBe(true);
+    expect(error.hasCode(1)).toBe(true);
+    expect(error.hasCode(2, 5)).toBe(false);
     expect(messageError).not.toHaveBeenCalled();
   });
 
@@ -105,20 +106,11 @@ describe("call：请求层不弹提示，失败抛给页面", () => {
   });
 });
 
-describe("Storage 读缓存", () => {
-  it("短时读取合并，写入后作废", async () => {
-    const req = { space_id: "cache-space" };
+describe("Storage 读取", () => {
+  it("不缓存：手动刷新时同样的读取照样发到服务端", async () => {
+    const req = { space_id: "crypto" };
     await call("storage", "ListDataSources", req);
     await call("storage", "ListDataSources", req);
-    expect(transport.post).toHaveBeenCalledTimes(1);
-    await call("storage", "UpsertDataSource", { space_id: "cache-space" });
-    await call("storage", "ListDataSources", req);
-    expect(transport.post).toHaveBeenCalledTimes(3);
-  });
-
-  it("别的服务不缓存", async () => {
-    await call("collector", "ListDataSources", {});
-    await call("collector", "ListDataSources", {});
     expect(transport.post).toHaveBeenCalledTimes(2);
   });
 });
@@ -161,21 +153,23 @@ describe("链路号", () => {
     reportError(error);
     expect(messageError).toHaveBeenCalledOnce();
     const config = messageError.mock.calls[0][0];
-    expect(config).toMatchObject({ closable: true });
+    // 与全局去重同一个 id：同一批请求带着同样的文字失败时只显示一条
+    expect(config).toMatchObject({ closable: true, id: "dedupe:下单被拒" });
     const { text, link } = shown(config);
     expect(text).toBe("下单被拒（链路号 ）");
     expect(link?.children).toBe("9f3c1a7e5b2d4c60");
     expect(link?.props?.href).toBe(`#/ops/logs?tab=search&trace=9f3c1a7e5b2d4c60&at=${Date.parse("2026-12-04T08:00:30Z")}`);
   });
 
-  it("HTTP 失败与框架错误也带号；没有收到响应（断网）时没有号，提示只是文字", async () => {
+  it("HTTP 失败与转发错误也带号；没有收到响应（断网）时没有号，提示只是文字", async () => {
     transport.post.mockRejectedValueOnce({
       response: { status: 500, data: { ret_info: { code: 1, msg: "内部错误" } }, headers: { "x-trace-id": "a1" } }
     });
     expect((await call("strategy", "ListStrategies", {}).catch(cause => cause)).traceId).toBe("a1");
+    // 转发出错是 HTTP 200 + ret_info（控制台不再另写错误响应头）。
     transport.post.mockResolvedValueOnce({
-      data: {},
-      headers: { "trpc-ret": "21", "trpc-func-ret": "超时", "x-trace-id": "b2" }
+      data: { ret_info: { code: 21, msg: "超时" } },
+      headers: { "x-trace-id": "b2" }
     });
     expect((await call("collector", "GetTaskDetail", {}).catch(cause => cause)).traceId).toBe("b2");
 
@@ -210,7 +204,7 @@ describe("服务端时间", () => {
     expect(serverNow()).toBe(Date.parse("2026-10-09T08:01:10Z"));
   });
 
-  it("每个响应都记录 Date 头；trpc-ret 非 0 时按失败处理", async () => {
+  it("每个响应都记录 Date 头；ret_info 非 0 时按失败处理", async () => {
     transport.post.mockResolvedValueOnce({
       data: { ret_info: { code: 0 } },
       headers: { date: "Fri, 09 Oct 2026 08:20:00 GMT" }
@@ -218,11 +212,11 @@ describe("服务端时间", () => {
     await call("collector", "GetTaskDetail", {});
     expect(serverNow()).toBe(Date.parse("2026-10-09T08:20:00Z"));
 
-    transport.post.mockResolvedValueOnce({
-      data: {},
-      headers: { "trpc-ret": "21", "trpc-func-ret": "超时" }
-    });
+    transport.post.mockResolvedValueOnce({ data: { ret_info: { code: 21, msg: "超时" } } });
     await expect(call("collector", "GetTaskDetail", {})).rejects.toThrow("超时");
+    // body 里没有 ret_info 时按缺少 ret_info 报错，不会静默当成成功。
+    transport.post.mockResolvedValueOnce({ data: {} });
+    await expect(call("collector", "GetTaskDetail", {})).rejects.toThrow("缺少 ret_info");
   });
 });
 

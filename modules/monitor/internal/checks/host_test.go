@@ -18,7 +18,6 @@ import (
 	pb "github.com/mooyang-code/moox/modules/monitor/proto/monitorgen"
 	"github.com/mooyang-code/moox/modules/monitor/schema"
 	"github.com/mooyang-code/moox/packages/events"
-	"github.com/mooyang-code/moox/packages/events/eventpb"
 	"github.com/mooyang-code/moox/packages/hostmetricpb"
 	"github.com/mooyang-code/moox/packages/metricspb"
 	"github.com/mooyang-code/moox/packages/notification"
@@ -56,13 +55,14 @@ func (s *capturedSender) forCheck(checkID string) []notification.Message {
 
 // hostCheckHarness 把主机登记、评估（推进检查表、推送）和页面概览接在同一个库上，时间由 clock 控制。
 type hostCheckHarness struct {
-	t         *testing.T
-	repos     *store.Repositories
-	hosts     *hostmetrics.Store
-	messages  *monmetrics.MetricMessageStore
-	sender    *capturedSender
-	clock     time.Time
-	suspended bool
+	t        *testing.T
+	repos    *store.Repositories
+	hosts    *hostmetrics.Store
+	messages *monmetrics.MetricMessageStore
+	sender   *capturedSender
+	clock    time.Time
+	// frozen 模拟 Monitor 刚启动、还在启动冻结期内。
+	frozen bool
 	// hostRun 是独立先跑的主机类检查，businessRun 是业务评估；run 按线上的顺序各跑一遍。
 	hostRun     func(context.Context) error
 	businessRun func(context.Context) error
@@ -97,9 +97,9 @@ func newHostCheckHarness(t *testing.T) *hostCheckHarness {
 	now := func() time.Time { return h.clock }
 	facts := &observability.Builder{Metrics: monmetrics.NewQueryService(h.messages, nil), Hosts: h.hosts, Topology: h.repos.Topology, Now: now}
 	applier := &Applier{Checks: h.repos.Checks, Sender: func(context.Context) (notification.Sender, error) { return h.sender, nil }, Now: now}
-	observation := func(time.Time) ObservationState { return ObservationState{Ready: true, Suspended: h.suspended} }
-	h.hostRun = NewHostReporter(facts, applier, observation)
-	h.businessRun = NewBusinessReporter(facts, h.repos, applier, observation, 30*time.Second)
+	frozen := func(time.Time) bool { return h.frozen }
+	h.hostRun = NewHostReporter(facts, applier, frozen)
+	h.businessRun = NewBusinessReporter(facts, h.repos, applier, frozen, 30*time.Second)
 	h.run = func(ctx context.Context) error {
 		if err := h.hostRun(ctx); err != nil {
 			return err
@@ -133,7 +133,7 @@ func (h *hostCheckHarness) gateway(alive bool) {
 		seen = h.clock.Add(-5 * time.Minute)
 	}
 	h.sequence++
-	_, err := h.messages.CommitIngest(h.t.Context(), &eventpb.EventMessage{EventId: fmt.Sprintf("gateway-%d", h.sequence), OccurredAt: seen.UnixMilli()},
+	err := h.messages.CommitIngest(h.t.Context(), seen,
 		&metricspb.MetricReport{ServiceName: "host-gateway", InstanceId: "host-gateway@storage", NodeId: "storage", BootId: "boot", Ready: proto.Bool(true)}, nil)
 	require.NoError(h.t, err)
 }
@@ -320,26 +320,26 @@ func TestHostThresholdAlertCountsSamplesAndMatchesPage(t *testing.T) {
 	require.Zero(t, failures())
 }
 
-// 观测输入中断时主机类检查冻结：不新增失联告警，也不恢复已有告警；恢复后照常判定。
-func TestHostChecksFreezeWhileObservationIsSuspended(t *testing.T) {
+// Monitor 刚启动（启动冻结期内）时主机类检查冻结：不新增失联告警，也不恢复已有告警；冻结结束后照常判定。
+func TestHostChecksFreezeRightAfterMonitorStarts(t *testing.T) {
 	h := newHostCheckHarness(t)
 	presence := hostmetrics.CheckID("storage", hostmetrics.CheckKindPresence)
 	h.gateway(true)
 	h.report(20)
 	h.evaluate()
 
-	h.suspended = true
+	h.frozen = true
 	h.advance(10 * time.Minute)
 	h.gateway(false)
 	h.evaluate()
-	require.Empty(t, h.sender.forCheck(presence), "观测输入中断时所有 last_seen 都是旧的，不能判失联")
+	require.Empty(t, h.sender.forCheck(presence), "启动冻结期内所有 last_seen 都是停机前的旧值，不能判失联")
 	require.Nil(t, h.pageAlert(hostmetrics.CheckKindPresence))
 
-	h.suspended = false
+	h.frozen = false
 	h.evaluate()
 	require.Len(t, h.sender.forCheck(presence), 1)
 
-	h.suspended = true
+	h.frozen = true
 	h.advance(time.Minute)
 	h.gateway(true)
 	h.report(20)
@@ -439,18 +439,18 @@ func TestDisabledHostResolvesItsResourceAlert(t *testing.T) {
 	require.Len(t, h.sender.forCheck(hostmetrics.CheckID("storage", hostmetrics.CheckKindPresence)), 0, "停用的主机不报失联")
 }
 
-// 观测输入冻结期间到的超限采样不会被吃掉：解冻后照常计入。
-func TestSampleArrivingWhileSuspendedIsEvaluatedAfterwards(t *testing.T) {
+// 启动冻结期间到的超限采样不会被吃掉：冻结结束后照常计入。
+func TestSampleArrivingDuringStartupFreezeIsEvaluatedAfterwards(t *testing.T) {
 	h := newHostCheckHarness(t)
 	cpu := hostmetrics.CheckID("storage", hostmetrics.HostMetricCPU)
 	h.gateway(true)
 	h.report(20)
 	h.evaluate()
 	h.advance(time.Minute)
-	h.suspended = true
+	h.frozen = true
 	h.report(95)
 	h.evaluate()
-	h.suspended = false
+	h.frozen = false
 	h.advance(30 * time.Second)
 	h.evaluate()
 	row, err := h.repos.Checks.Get(t.Context(), events.SystemSpaceID, cpu)

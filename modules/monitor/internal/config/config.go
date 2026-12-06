@@ -21,8 +21,6 @@ type Config struct {
 	Instance       InstanceConfig           `yaml:"instance"`
 	Scheduler      SchedulerConfig          `yaml:"scheduler"`
 	Deployment     DeploymentConfig         `yaml:"deployment"`
-	Observability  ObservabilityConfig      `yaml:"observability"`
-	EventBus       EventBusConfig           `yaml:"eventbus"`
 	Metrics        MetricsConfig            `yaml:"metrics"`
 	KlineFreshness KlineFreshnessConfig     `yaml:"kline_freshness"`
 }
@@ -58,16 +56,6 @@ type MetricsConfig struct {
 	// 现状目录约 500 条序列，全新启动时一小时内要建全，所以默认值留足余量，只拦标签失控这种成倍增长。
 	MaxNewSeriesPerHour int `yaml:"max_new_series_per_hour"`
 	MaxNewSeriesPerDay  int `yaml:"max_new_series_per_day"`
-}
-
-type ObservabilityConfig struct {
-	Enabled       bool   `yaml:"enabled"`
-	DeliverPolicy string `yaml:"deliver_policy"`
-}
-
-type EventBusConfig struct {
-	URLs           []string `yaml:"urls"`
-	CredentialFile string   `yaml:"credential_file"`
 }
 
 type KlineFreshnessConfig struct {
@@ -123,9 +111,7 @@ func Default() *Config {
 		Scheduler: SchedulerConfig{
 			AlertEventRetentionDays: 14,
 		},
-		Deployment:    DeploymentConfig{Enabled: true},
-		Observability: ObservabilityConfig{Enabled: true, DeliverPolicy: "all"},
-		EventBus:      EventBusConfig{URLs: []string{"nats://127.0.0.1:4222"}},
+		Deployment: DeploymentConfig{Enabled: true},
 		KlineFreshness: KlineFreshnessConfig{
 			SpaceIDs: registeredMarketIDs(), EvaluationInterval: 30 * time.Second, InventoryRefreshInterval: time.Minute,
 			InventoryMaxEntries: 1000, MaxSubjectsPerAlert: 20,
@@ -161,14 +147,6 @@ func (c *Config) applyDefaults() {
 		c.Scheduler.AlertEventRetentionDays = defaults.Scheduler.AlertEventRetentionDays
 	}
 	metricsDefaults := Default().Metrics
-	observabilityDefaults := Default().Observability
-	c.Observability.DeliverPolicy = strings.ToLower(strings.TrimSpace(c.Observability.DeliverPolicy))
-	if c.Observability.DeliverPolicy == "" {
-		c.Observability.DeliverPolicy = observabilityDefaults.DeliverPolicy
-	}
-	if len(c.EventBus.URLs) == 0 {
-		c.EventBus.URLs = defaults.EventBus.URLs
-	}
 	klineDefaults := Default().KlineFreshness
 	if c.KlineFreshness.EvaluationInterval == 0 {
 		c.KlineFreshness.EvaluationInterval = klineDefaults.EvaluationInterval
@@ -203,33 +181,11 @@ func (c *Config) applyEnv() {
 	if v := os.Getenv("MOOX_MONITOR_INSTANCE_ID"); v != "" {
 		c.Instance.InstanceID = v
 	}
-	if v := firstEnv("MOOX_OBSERVABILITY_EVENTBUS_URL", "MOOX_EVENTBUS_NATS_URL", "MOOX_EVENTBUS_URL"); v != "" {
-		c.EventBus.URLs = strings.Split(v, ",")
-	}
-	if v := strings.TrimSpace(os.Getenv("MOOX_OBSERVABILITY_CREDENTIAL_FILE")); v != "" {
-		c.EventBus.CredentialFile = v
-	}
-	if v := strings.TrimSpace(os.Getenv("MOOX_OBSERVABILITY_DELIVER_POLICY")); v != "" {
-		c.Observability.DeliverPolicy = strings.ToLower(v)
-	}
 }
 
 func (c *Config) Validate() error {
-	if c.Observability.DeliverPolicy != "all" && c.Observability.DeliverPolicy != "new" {
-		return fmt.Errorf("observability.deliver_policy must be all or new")
-	}
 	if c.Instance.InstanceID == "" {
 		return fmt.Errorf("instance.instance_id must not be empty")
-	}
-	if c.Observability.Enabled {
-		if len(c.EventBus.URLs) == 0 {
-			return fmt.Errorf("eventbus.urls must not be empty")
-		}
-		for _, url := range c.EventBus.URLs {
-			if strings.TrimSpace(url) == "" {
-				return fmt.Errorf("eventbus.urls must not contain empty values")
-			}
-		}
 	}
 	if err := c.validateKlineFreshness(); err != nil {
 		return err
@@ -294,15 +250,6 @@ func defaultInstanceID() string {
 		host = "monitor"
 	}
 	return fmt.Sprintf("%s-%d", host, os.Getpid())
-}
-
-func firstEnv(names ...string) string {
-	for _, name := range names {
-		if value := strings.TrimSpace(os.Getenv(name)); value != "" {
-			return value
-		}
-	}
-	return ""
 }
 
 // OpenGateway owns the client shared by Storage, Collector and Admin consumers.

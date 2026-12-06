@@ -9,16 +9,12 @@ import {
   defaultArrivalAnchor,
   defaultArrivalScale,
   needsTaskChoice,
-  pipelineDisplayNames,
   shiftArrivalAnchor
 } from "./arrival-model";
 
 // Monitor 接口里的时刻是毫秒数字字符串。
 const ms = (text: string) => String(Date.parse(text));
 
-const names = {
-  datasets: { dataset_spot_1m: "现货分钟K线", dataset_factor_spot_1m: "现货分钟因子", dataset_spot_kline_1m: "现货分钟K线视图" }
-};
 const now = Date.parse("2026-10-16T19:00:00Z");
 
 const overview: HealthOverview = {
@@ -33,7 +29,14 @@ const overview: HealthOverview = {
           frequency: "1m",
           timezone: "Asia/Shanghai"
         },
-        { producer: "storage", space_id: "crypto", dataset_id: "dataset_spot_1m", frequency: "1m", timezone: "UTC" },
+        {
+          producer: "storage",
+          space_id: "crypto",
+          dataset_id: "dataset_spot_1m",
+          frequency: "1m",
+          timezone: "UTC",
+          display_name: "现货分钟K线"
+        },
         { producer: "storage", space_id: "crypto", dataset_id: "", frequency: "1m" }
       ]
     },
@@ -61,6 +64,7 @@ const history: ArrivalHistory = {
     {
       stage: "storage",
       dataset_id: "dataset_spot_1m",
+      display_name: "现货分钟K线",
       lateness_limit_seconds: "30",
       points: [
         { close_at: ms("2026-10-16T18:55:00Z"), delay_seconds: "1" },
@@ -71,12 +75,14 @@ const history: ArrivalHistory = {
     {
       stage: "view",
       dataset_id: "dataset_spot_kline_1m",
+      display_name: "现货分钟K线视图",
       lateness_limit_seconds: "30",
       points: [{ close_at: ms("2026-10-16T18:55:00Z"), delay_seconds: "3" }]
     },
     {
       stage: "strategy",
       dataset_id: "strategy_abc",
+      display_name: "动量轮动（26d51f7e）",
       lateness_limit_seconds: "60",
       points: [{ close_at: ms("2026-10-16T18:55:00Z"), delay_seconds: "15" }]
     }
@@ -85,7 +91,7 @@ const history: ArrivalHistory = {
 
 describe("arrival chains", () => {
   it("lists ingested datasets with their zone and skips incomplete entries", () => {
-    const chains = arrivalChains(overview, names);
+    const chains = arrivalChains(overview);
     expect(chains.map(chain => [chain.key, chain.label, chain.timezone])).toEqual([
       ["crypto/dataset_spot_1m/1m", "现货分钟K线 · 1m", "UTC"],
       ["stockcn/dataset_stockcn_1m/1m", "dataset_stockcn_1m · 1m", "Asia/Shanghai"]
@@ -94,8 +100,8 @@ describe("arrival chains", () => {
 });
 
 describe("arrival model", () => {
-  it("names each stage and summarizes delays, late bars and skipped bars", () => {
-    const model = arrivalModel(history, names, pipelineDisplayNames(overview));
+  it("names each stage by the backend display name and summarizes delays, late bars and skipped bars", () => {
+    const model = arrivalModel(history);
     expect(model.zone).toBe("UTC");
     expect(model.series.map(series => series.name)).toEqual([
       "入库：现货分钟K线",
@@ -110,17 +116,19 @@ describe("arrival model", () => {
   });
 
   it("explains empty days and days beyond the retention", () => {
-    expect(arrivalModel({ ...history, series: [] }, names).notice).toBe("这一天还没有到达记录");
-    expect(arrivalModel({ ...history, retention_truncated: true }, names).notice).toContain("7 天的保留期");
-    expect(arrivalModel({ ...history, truncated: true }, names).notice).toContain("超过一次查询的上限");
-    expect(arrivalModel(undefined, names).notice).toBe("");
+    expect(arrivalModel({ ...history, series: [] }).notice).toBe("这一天还没有到达记录");
+    expect(arrivalModel({ ...history, retention_truncated: true }).notice).toContain("7 天的保留期");
+    expect(arrivalModel({ ...history, truncated: true }).notice).toContain("超过一次查询的上限");
+    expect(arrivalModel(undefined).notice).toBe("");
   });
 
   it("builds a time axis in the market zone with the lateness limits marked", () => {
-    const model = arrivalModel(
-      { ...history, timezone: "Asia/Shanghai", start_at: ms("2026-10-16T16:00:00Z"), end_at: ms("2026-10-17T16:00:00Z") },
-      names
-    );
+    const model = arrivalModel({
+      ...history,
+      timezone: "Asia/Shanghai",
+      start_at: ms("2026-10-16T16:00:00Z"),
+      end_at: ms("2026-10-17T16:00:00Z")
+    });
     const spec = arrivalChartSpec(model, now) as any;
     expect(spec.data[0].values).toHaveLength(5);
     const bottom = spec.axes.find((axis: any) => axis.orient === "bottom");
@@ -134,23 +142,20 @@ describe("arrival model", () => {
     expect(spec.point.style.fill({ late: false, skipped: 0, series: model.series[1].name })).toBe("#16a34a");
     expect(spec.point.style.fill({ late: false, skipped: 2, series: model.series[1].name })).toBe("#ff7d00");
     // 分钟线一天上千个点：只画超时和补数据跳过的点。
-    const dense = arrivalModel(
-      {
-        ...history,
-        series: [
-          {
-            stage: "storage",
-            dataset_id: "dataset_spot_1m",
-            lateness_limit_seconds: "30",
-            points: Array.from({ length: 60 }, (_, i) => ({
-              close_at: String(Date.parse("2026-10-16T00:01:00Z") + i * 60_000),
-              delay_seconds: "1"
-            }))
-          }
-        ]
-      },
-      names
-    );
+    const dense = arrivalModel({
+      ...history,
+      series: [
+        {
+          stage: "storage",
+          dataset_id: "dataset_spot_1m",
+          lateness_limit_seconds: "30",
+          points: Array.from({ length: 60 }, (_, i) => ({
+            close_at: String(Date.parse("2026-10-16T00:01:00Z") + i * 60_000),
+            delay_seconds: "1"
+          }))
+        }
+      ]
+    });
     expect((arrivalChartSpec(dense, now) as any).point.style.size({ late: false, skipped: 0 })).toBe(0);
     expect(spec.tooltip.dimension.content[0].value({ delay: 45, skipped: 2 })).toBe("延迟 45 秒（此前补数据跳过 2 根）");
     expect(spec.tooltip.mark.title.value({ x: Date.parse("2026-10-16T01:31:00Z") })).toBe("10-16 09:31:00 UTC+8 收线");
@@ -158,7 +163,7 @@ describe("arrival model", () => {
 });
 
 describe("arrival window", () => {
-  const model = arrivalModel(history, names);
+  const model = arrivalModel(history);
   const at = (clock: string) => Date.parse(`2026-10-16T${clock}:00Z`);
   const dayEnd = Date.parse("2026-10-17T00:00:00Z");
   const window = (startMs: number, endMs: number) => ({ startMs, endMs });
@@ -173,7 +178,7 @@ describe("arrival window", () => {
     const later = Date.parse("2026-10-18T10:00:00Z");
     // 当天延迟最大的是 18:56 收线那根（45 秒）。
     expect(defaultArrivalAnchor(model, later)).toBe(at("18:56"));
-    expect(defaultArrivalAnchor(arrivalModel({ ...history, series: [] }, names), later)).toBe(dayEnd);
+    expect(defaultArrivalAnchor(arrivalModel({ ...history, series: [] }), later)).toBe(dayEnd);
   });
 
   it("shows 45 minutes before and 15 after the anchor, clipped to the day", () => {
@@ -214,7 +219,7 @@ describe("arrival window", () => {
   });
 
   it("still draws empty axes for a chain without records", () => {
-    const empty = arrivalModel({ ...history, series: [] }, names);
+    const empty = arrivalModel({ ...history, series: [] });
     const spec = arrivalChartSpec(empty, now, window(at("18:11"), at("19:11"))) as any;
     expect(spec.data[0].values).toEqual([]);
     expect(spec.axes.find((axis: any) => axis.orient === "left").max).toBe(12);

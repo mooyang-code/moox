@@ -145,7 +145,7 @@ func TestObservedMemoryPrecheckCountsHistorySubjects(t *testing.T) {
 	target := time.Date(2026, 10, 4, 0, 10, 0, 0, time.UTC)
 	plan := computePlan(target, []domain.FactorDef{rankMean("obs", true)}, []string{"BTC", "ETH", "SOL"})
 	members := plan.Members
-	three, err := EstimateChunkMemory(members, 3, 1, len(plan.CarryColumns))
+	three, err := EstimateChunkMemory(members, nil, 3, 1, len(plan.CarryColumns))
 	require.NoError(t, err)
 	runner := newComputeRunner(Config{MaxMemory: three.Total()})
 	require.NoError(t, runner.precheckMemory(plan))

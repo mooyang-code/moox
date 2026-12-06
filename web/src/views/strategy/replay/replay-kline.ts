@@ -1,12 +1,12 @@
 import { ref } from "vue";
 import { Message } from "@arco-design/web-vue";
-import { StaleSpaceRequestError } from "@/api/admin/stale-space";
 import { getFactorTask } from "@/api/factor";
 import type { FactorTask } from "@/api/factor/types";
 import { reportError } from "@/api/http";
+import { TotalMode } from "@/api/storage/types";
 import { isViewColumnNotFoundError, isViewNotFoundError, queryTimeSeriesRows } from "@/api/storage/view";
 import { listReplayInstrumentEvents } from "@/api/strategy";
-import type { Replay, ReplayBar } from "@/api/strategy-types";
+import type { Replay, ReplayBar } from "@/api/strategy/types";
 import { createLatestRequestGuard } from "@/utils/latest-request";
 import { toInstantMs } from "@/utils/time-zone";
 import type { KlineSignalMarker } from "@/views/data/view-browse/kline-markers";
@@ -236,7 +236,7 @@ export function useReplayKline(options: UseReplayKlineOptions) {
       params.seriesTag !== undefined
         ? { subject_id: params.instrumentId, frequency: params.frequency, series_tag: params.seriesTag }
         : { subject_id: params.instrumentId, frequency: params.frequency };
-    // 多取 1 行（MAX_KLINE_LIMIT + 1）精确判断是否超出单次上限，避免 total_mode="NONE" 下未传 page 时 page_result.has_more 按默认 100 行误判。
+    // 多取 1 行（MAX_KLINE_LIMIT + 1）精确判断是否超出单次上限，避免 total_mode 为 NONE 下未传 page 时 page_result.has_more 按默认 100 行误判。
     const baseReq = {
       space_id: params.spaceId,
       dataset_id: params.sourceDatasetId,
@@ -247,7 +247,7 @@ export function useReplayKline(options: UseReplayKlineOptions) {
       },
       sorts: [{ field_name: "data_time", desc: false }],
       limit: MAX_KLINE_LIMIT + 1,
-      total_mode: "NONE" as const
+      total_mode: TotalMode.NONE
     };
     try {
       return await queryTimeSeriesRows({ ...baseReq, column_names: ["open", "high", "low", "close", "volume"] });
@@ -366,7 +366,7 @@ export function useReplayKline(options: UseReplayKlineOptions) {
       focusTimestamp.value = findFocusKlineTimestamp(klineRecords, focusBarEndTime);
       visible.value = true;
     } catch (error) {
-      if (!req.isLatest() || error instanceof StaleSpaceRequestError) return;
+      if (!req.isLatest()) return;
       if (isViewNotFoundError(error)) {
         Message.warning("回放区间已超出 K 线 View 保留范围");
         return;

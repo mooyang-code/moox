@@ -62,7 +62,8 @@ type Storage struct {
 	nextID     uint64
 	fullMerge  map[int64]bool // 每小时检查标记的、等着整体合成一个的过去分区
 	merging    bool
-	mergeErrs  int64 // 合并失败次数，WaitMerges 用它判断等待期间有没有失败
+	mergeErrs  int64 // 合并失败次数
+	mergeSeen  int64 // WaitMerges 已经报出去的失败次数：两者不等就说明还有没报过的失败
 	lastErr    error
 	rejecting  bool
 	closed     bool

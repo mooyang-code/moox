@@ -456,7 +456,7 @@ SKILL_ROOT='/absolute/path/resolved-from-the-loaded-SKILL.md'
 python3 "$SKILL_ROOT/scripts/factor_py_check.py" rows-to-csv ./factor-convert/*.json --output ./factor-convert/bars.csv
 ```
 
-运维机上也可以用 `moox-cli data rows export --dataset-id <源数据集> --subject <标的> --columns open,high,low,close,volume,quote_volume ...` 导出后同样转换。
+运维机上也可以用 `moox-cli data rows export --space-id <空间> --dataset-id <源数据集> --subject <标的> --columns open,high,low,close,volume,quote_volume ...` 导出后同样转换。
 **合成数据必做一份**（覆盖收平、并列等边界，截面因子要多个标的）：
 
 ```bash
@@ -583,7 +583,7 @@ members:
 
 **流程**（运维机，用户的 `moox.toml`）：
 
-1. **查引用**：`factor show` 的返回里 `usages` 列出任务、成员键和状态，确认影响面（引用它的因子任务、策略实例）。
+1. **查引用**：`factor show` 的返回里 `usages` 列出全部空间的引用：任务、任务所属的空间（`space_id`）、成员键和状态，确认影响面（引用它的因子任务、策略实例）。
 
    ```bash
    moox-cli factor show --factor-id upper_shadow
@@ -593,8 +593,8 @@ members:
 3. **停用引用它的成员**：对 `usages` 里每个状态为 `enabled` 的成员执行 `factor member disable`。停用期间该成员的结果列不再产出，依赖它的策略实例拿不到这一列（实际表现未逐项验证），所以先告诉用户，并按需先停用相关策略实例。
 
    ```bash
-   moox-cli factor member disable --task-id ftask_xxx --member-key upper_shadow__12          # 只预览
-   moox-cli factor member disable --task-id ftask_xxx --member-key upper_shadow__12 --yes    # 确认后执行
+   moox-cli factor member disable --space-id <空间> --task-id ftask_xxx --member-key upper_shadow__12          # 只预览
+   moox-cli factor member disable --space-id <空间> --task-id ftask_xxx --member-key upper_shadow__12 --yes    # 确认后执行
    ```
 
 4. **更新定义**：先用 `factor show` 读回原定义，只改 `spec`，把整个 `factor` 对象原样放进 `--data @update.json`（`{"factor": {…}}`）再 `factor update --data @update.json`，避免丢字段；返回的 `definition_hash` 应与第 2 步一致。

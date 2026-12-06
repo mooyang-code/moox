@@ -84,8 +84,6 @@ type viewSource struct {
 	resolved input.Resolved
 	program  *dsl.Program
 	markets  []*viewMarket
-	// refs 是参考市场的读取器：只读年龄判定的历史，不读行。
-	refs []*viewMarket
 	// acc 记录换代的局限说明：每次换代成功后立即写入，回放失败或取消时保存的部分指标也带着它；abort 在退避前后确认
 	// 回放没有被取消。
 	acc      *accumulator
@@ -107,7 +105,7 @@ func mainColumns(program *dsl.Program) []string {
 	return uniqueStrings(columns)
 }
 
-// newViewSource 构造单策略回放的 View 来源：每个市场一个行读取器与一个年龄判定的历史读取器，加上附加来源与参考市场的读取器。
+// newViewSource 构造单策略回放的 View 来源：每个市场一个行读取器与一个年龄判定的历史读取器，加上附加来源的读取器。
 // 计资金费时永续的行另读费率列。
 func (r *Runner) newViewSource(ctx context.Context, job store.Replay, resolved input.Resolved, program *dsl.Program, views map[string]upstream.ViewInfo,
 	markets []*replayMarket, end time.Time, acc *accumulator, abort func(context.Context) error) (*viewSource, error) {
@@ -128,21 +126,7 @@ func (r *Runner) newViewSource(ctx context.Context, job store.Replay, resolved i
 	if err := attachSources(ctx, r.Client, job.SpaceID, resolved, program, source.markets, abort); err != nil {
 		return nil, err
 	}
-	refs, err := referenceReaders(ctx, r.Client, job, resolved, abort)
-	if err != nil {
-		return nil, err
-	}
-	source.refs = refs
 	return source, nil
-}
-
-// references 返回参考市场（只参与 age_markets: all 的年龄判定）。
-func (s *viewSource) references() []*replayMarket {
-	refs := make([]*replayMarket, 0, len(s.refs))
-	for _, ref := range s.refs {
-		refs = append(refs, ref.replayMarket)
-	}
-	return refs
 }
 
 func (s *viewSource) End() time.Time { return s.end }
@@ -236,14 +220,6 @@ reload:
 			s.acc.setNote(noteIndexSwitch, fmt.Sprintf("回放过程中 View 重建了 %d 次索引，每次都按新索引复查了剩余区间后继续", s.switches))
 			continue reload
 		}
-		// 参考市场只读年龄判定的历史（修订号不固定）。
-		for _, ref := range s.refs {
-			ages, err := agePresence(ctx, ref.history, s.resolved, segment, ref.passed)
-			if err != nil {
-				return nil, fmt.Errorf("参考市场 %s：%w", ref.market, err)
-			}
-			loaded[ref.market] = marketSegment{ages: ages}
-		}
 		return loaded, nil
 	}
 }
@@ -314,28 +290,4 @@ func loadSourceSegment(ctx context.Context, resolved input.Resolved, reader *vie
 		out[name] = rows
 	}
 	return out, nil
-}
-
-// referenceReaders 构造参考市场的读取器：只读年龄判定所需的 close 历史，列出的标的取参考数据集的全部标的绑定（回放中都视为活跃）。
-func referenceReaders(ctx context.Context, client upstream.Client, job store.Replay, resolved input.Resolved, abort func(context.Context) error) ([]*viewMarket, error) {
-	refs := make([]*viewMarket, 0, len(resolved.References))
-	for _, market := range sortedNames(resolved.References) {
-		task := resolved.References[market]
-		view, err := client.GetView(ctx, job.SpaceID, task.DatasetID)
-		if err != nil {
-			return nil, err
-		}
-		bindings, err := client.ListDatasetSubjects(ctx, job.SpaceID, view.DatasetID)
-		if err != nil {
-			return nil, err
-		}
-		subjects := make([]upstream.Subject, 0, len(bindings))
-		for _, subject := range bindings {
-			subject.Active = true
-			subjects = append(subjects, subject)
-		}
-		refs = append(refs, newViewMarket(newReplayMarket(market, subjects), job.Tasks[market], nil,
-			&input.RangeLoader{Client: client, SpaceID: job.SpaceID, View: view, Subjects: subjects, Columns: []string{"close"}, Abort: abort}))
-	}
-	return refs, nil
 }

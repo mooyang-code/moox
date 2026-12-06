@@ -16,7 +16,7 @@ vi.mock("@/api/factor", () => ({ getFactorTask: api.getFactorTask }));
 vi.mock("@arco-design/web-vue", () => ({ Message: api.Message, Modal: { confirm: api.confirm } }));
 
 import { RequestError } from "@/api/http";
-import type { StrategyInstance } from "@/api/strategy-types";
+import type { StrategyInstance } from "@/api/strategy/types";
 import { DELETE_INCOMPLETE_TIP, canDeleteInstance, confirmInstanceDelete, instanceDeleteLines } from "./instance-delete";
 
 const instance = {

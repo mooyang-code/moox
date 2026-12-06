@@ -8,6 +8,8 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"reflect"
 	"strings"
 
@@ -21,14 +23,10 @@ import (
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
-// 合法的秘钥分类
+// 合法的秘钥分类：只有用户录入的密钥。主机 SSH 凭据在 t_hosts，EventBus 角色令牌在 t_eventbus_tokens，都不经过本服务。
 var validCategories = map[string]bool{
-	"ssh":      true,
 	"exchange": true,
-	"database": true,
 	"cloud":    true,
-	"jwt":      true,
-	"eventbus": true,
 	"other":    true,
 }
 
@@ -40,6 +38,35 @@ var validSecretTypes = map[string]bool{
 	"certificate": true,
 	"ssh_key":     true,
 	"other":       true,
+}
+
+// normalizeSecret 校验并补齐一条要写入的用户密钥，创建、初始写入、更新与导入共用：名称与分类必填，分类、类型、状态取值合法，
+// extra_config 为空时记为 "{}"，否则必须是 JSON 对象。秘钥值各入口规则不同（更新时为空表示不改），由调用方自己校验。
+// 返回的错误信息可以直接给用户看。
+func normalizeSecret(record *model.Secret) error {
+	record.Name = strings.TrimSpace(record.Name)
+	switch {
+	case record.Name == "":
+		return errors.New("秘钥名称不能为空")
+	case !validCategories[record.Category]:
+		return errors.New("秘钥分类无效")
+	case record.SecretType != "" && !validSecretTypes[record.SecretType]:
+		return errors.New("秘钥类型无效")
+	case record.Status != "" && record.Status != "active" && record.Status != "inactive":
+		return errors.New("状态值无效，仅支持 active/inactive")
+	}
+	if record.SecretType == "" {
+		record.SecretType = "api_key"
+	}
+	if record.Status == "" {
+		record.Status = "active"
+	}
+	if strings.TrimSpace(record.ExtraConfig) == "" {
+		record.ExtraConfig = "{}"
+		return nil
+	}
+	_, err := decodeExtraConfig(record.ExtraConfig)
+	return err
 }
 
 // secretStore 由 *dao.SecretDAO 直接实现。
@@ -247,13 +274,9 @@ func (s *Service) EnsureInitialSecret(ctx context.Context, req *pb.EnsureInitial
 		return &pb.EnsureInitialSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "秘钥配置不能为空")}, nil
 	}
 	secretRecord.SecretID = strings.TrimSpace(secretRecord.SecretID)
-	secretRecord.Name = strings.TrimSpace(secretRecord.Name)
 	secretRecord.KeyID = strings.TrimSpace(secretRecord.KeyID)
 	if secretRecord.SecretID == "" {
 		return &pb.EnsureInitialSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "secret_id不能为空")}, nil
-	}
-	if secretRecord.Name == "" {
-		return &pb.EnsureInitialSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "秘钥名称不能为空")}, nil
 	}
 	if secretRecord.SecretValue == "" {
 		return &pb.EnsureInitialSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "秘钥值不能为空")}, nil
@@ -261,26 +284,8 @@ func (s *Service) EnsureInitialSecret(ctx context.Context, req *pb.EnsureInitial
 	if isMaskedSecret(secretRecord.SecretValue) {
 		return &pb.EnsureInitialSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "秘钥值疑似脱敏后的值，请输入明文")}, nil
 	}
-	if !validCategories[secretRecord.Category] {
-		return &pb.EnsureInitialSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "秘钥分类无效")}, nil
-	}
-	if secretRecord.SecretType != "" && !validSecretTypes[secretRecord.SecretType] {
-		return &pb.EnsureInitialSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "秘钥类型无效")}, nil
-	}
-	if secretRecord.Status != "" && secretRecord.Status != "active" && secretRecord.Status != "inactive" {
-		return &pb.EnsureInitialSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "状态值无效，仅支持 active/inactive")}, nil
-	}
-	if secretRecord.EnvironmentBound() {
-		return &pb.EnsureInitialSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "不允许通过初始密钥接口写入系统或本环境秘钥")}, nil
-	}
-	if secretRecord.SecretType == "" {
-		secretRecord.SecretType = "api_key"
-	}
-	if secretRecord.Status == "" {
-		secretRecord.Status = "active"
-	}
-	if strings.TrimSpace(secretRecord.ExtraConfig) == "" {
-		secretRecord.ExtraConfig = "{}"
+	if err := normalizeSecret(secretRecord); err != nil {
+		return &pb.EnsureInitialSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, err.Error())}, nil
 	}
 	if strings.TrimSpace(secretRecord.Creator) == "" {
 		secretRecord.Creator = "setup"
@@ -359,27 +364,14 @@ func (s *Service) CreateSecret(ctx context.Context, req *pb.CreateSecretReq) (*p
 	if secretRecord == nil {
 		return &pb.CreateSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "秘钥配置不能为空")}, nil
 	}
-	if secretRecord.Name == "" {
-		return &pb.CreateSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "秘钥名称不能为空")}, nil
-	}
 	if secretRecord.SecretValue == "" {
 		return &pb.CreateSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "秘钥值不能为空")}, nil
 	}
 	if isMaskedSecret(secretRecord.SecretValue) {
 		return &pb.CreateSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "秘钥值疑似脱敏后的值，请输入明文")}, nil
 	}
-	if !validCategories[secretRecord.Category] {
-		return &pb.CreateSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "秘钥分类无效")}, nil
-	}
-	if secretRecord.SecretType != "" && !validSecretTypes[secretRecord.SecretType] {
-		return &pb.CreateSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "秘钥类型无效")}, nil
-	}
-	// 确保默认值
-	if secretRecord.SecretType == "" {
-		secretRecord.SecretType = "api_key"
-	}
-	if secretRecord.Status == "" {
-		secretRecord.Status = "active"
+	if err := normalizeSecret(secretRecord); err != nil {
+		return &pb.CreateSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, err.Error())}, nil
 	}
 	// 从会话自动填充 creator，忽略客户端传入值
 	if userID, username, err := auth.GetUserInfoFromCtx(ctx); err == nil && username != "" {
@@ -398,7 +390,8 @@ func (s *Service) CreateSecret(ctx context.Context, req *pb.CreateSecretReq) (*p
 	return &pb.CreateSecretRsp{RetInfo: retOK(), SecretId: secretRecord.SecretID}, nil
 }
 
-// UpdateSecret 更新秘钥。
+// UpdateSecret 整体更新一条秘钥：除 secret_value（为空表示不修改）外，各字段都按请求写入，description、key_id、provider
+// 可以清空；规则与创建相同（名称、分类必填，extra_config 为空记为 "{}"，否则必须是 JSON 对象）。状态由 ToggleSecretStatus 修改。
 func (s *Service) UpdateSecret(ctx context.Context, req *pb.UpdateSecretReq) (*pb.UpdateSecretRsp, error) {
 	if req.GetSecretId() == "" {
 		return &pb.UpdateSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "secret_id不能为空")}, nil
@@ -414,38 +407,16 @@ func (s *Service) UpdateSecret(ctx context.Context, req *pb.UpdateSecretReq) (*p
 		return &pb.UpdateSecretRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "查询秘钥失败")}, nil
 	}
 
-	// 逐字段更新：空值表示不修改
-	if name := req.GetName(); name != "" {
-		existing.Name = name
+	next := *existing
+	next.Name, next.Description, next.KeyID = req.GetName(), req.GetDescription(), req.GetKeyId()
+	next.Category, next.Provider, next.SecretType = req.GetCategory(), req.GetProvider(), req.GetSecretType()
+	next.ExtraConfig = req.GetExtraConfig()
+	if err := normalizeSecret(&next); err != nil {
+		return &pb.UpdateSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, err.Error())}, nil
 	}
-	if description := req.GetDescription(); description != "" {
-		existing.Description = description
-	}
-	if keyID := req.GetKeyId(); keyID != "" {
-		existing.KeyID = keyID
-	}
-	if extraConfig := req.GetExtraConfig(); extraConfig != "" {
-		// 响应里敏感项（如 OKX passphrase）是脱敏占位，原样提交回来表示保持原值。
-		merged, err := mergeExtraConfig(existing.ExtraConfig, extraConfig)
-		if err != nil {
-			return &pb.UpdateSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, err.Error())}, nil
-		}
-		existing.ExtraConfig = merged
-	}
-	if category := req.GetCategory(); category != "" {
-		if !validCategories[category] {
-			return &pb.UpdateSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "秘钥分类无效")}, nil
-		}
-		existing.Category = category
-	}
-	if provider := req.GetProvider(); provider != "" {
-		existing.Provider = provider
-	}
-	if secretType := req.GetSecretType(); secretType != "" {
-		if !validSecretTypes[secretType] {
-			return &pb.UpdateSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "秘钥类型无效")}, nil
-		}
-		existing.SecretType = secretType
+	// 响应里敏感项（如 OKX passphrase）是脱敏占位，原样提交回来表示保持原值。
+	if next.ExtraConfig, err = mergeExtraConfig(existing.ExtraConfig, next.ExtraConfig); err != nil {
+		return &pb.UpdateSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, err.Error())}, nil
 	}
 
 	// secret_value 为空表示不修改秘钥值
@@ -454,10 +425,10 @@ func (s *Service) UpdateSecret(ctx context.Context, req *pb.UpdateSecretReq) (*p
 		if isMaskedSecret(secretValue) {
 			return &pb.UpdateSecretRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "秘钥值疑似脱敏后的值，请重新输入明文")}, nil
 		}
-		existing.SecretValue = secretValue
+		next.SecretValue = secretValue
 	}
 
-	if err := s.store.Update(ctx, existing); err != nil {
+	if err := s.store.Update(ctx, &next); err != nil {
 		log.ErrorContextf(ctx, "[Secret] UpdateSecret failed: %v", err)
 		if errors.Is(err, dao.ErrSecretNotFound) {
 			return &pb.UpdateSecretRsp{RetInfo: retErr(pb.ErrorCode_NOT_FOUND, "秘钥不存在")}, nil
@@ -616,19 +587,25 @@ func sensitiveExtraKey(key string) bool {
 	return false
 }
 
-// decodeExtraConfig 解析 extra_config（保留数字原样），顶层必须是 JSON 对象。
+// errExtraConfigNotObject extra_config 不是一个 JSON 对象（解析失败、是数组或标量、或对象后面还有别的内容）。
+var errExtraConfigNotObject = errors.New("extra_config 不是 JSON 对象")
+
+// decodeExtraConfig 解析 extra_config（保留数字原样），整段必须恰好是一个 JSON 对象。
 func decodeExtraConfig(raw string) (map[string]any, error) {
 	decoder := json.NewDecoder(strings.NewReader(raw))
 	decoder.UseNumber()
 	var object map[string]any
 	if err := decoder.Decode(&object); err != nil || object == nil {
-		return nil, errors.New("extra_config 不是 JSON 对象")
+		return nil, errExtraConfigNotObject
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		return nil, errExtraConfigNotObject
 	}
 	return object, nil
 }
 
 // redactExtraConfig 把 extra_config 里敏感项（口令、密码、令牌等，含嵌套对象与数组里的）的值替换为占位，只读接口不回显它们；
-// 交易模块等机器调用方通过受 ACL 保护的 GetSecretValue 读取明文。无法解析为 JSON 对象时整体隐藏。
+// 机器调用方通过各自的专用方法（如交易模块的 GetExchangeCredential）读取明文。无法解析为 JSON 对象时整体隐藏。
 func redactExtraConfig(raw string) string {
 	if strings.TrimSpace(raw) == "" {
 		return raw
@@ -665,12 +642,13 @@ func redactValue(value any) {
 var errUnresolvedMask = errors.New("extra_config 中的敏感项已脱敏且无法确定对应的原值，请重新填写这些凭据")
 
 // mergeExtraConfig 用提交的 extra_config 替换原值；提交值里仍是脱敏占位的敏感项沿用原值，避免保存时把口令改成占位。
+// 提交值必须是 JSON 对象，否则报错。
 // 数组元素没有稳定标识：只有数组长度不变且元素的非敏感内容与原值逐项一致时才按位置沿用；删除、插入、重排后
 // 无法确定对应关系，返回错误让用户重新填写，不能把别的元素的凭据存进来。
 func mergeExtraConfig(existing, submitted string) (string, error) {
 	next, err := decodeExtraConfig(submitted)
 	if err != nil {
-		return submitted, nil
+		return "", err
 	}
 	previous, _ := decodeExtraConfig(existing)
 	if err := mergeValue(next, previous); err != nil {
@@ -678,7 +656,7 @@ func mergeExtraConfig(existing, submitted string) (string, error) {
 	}
 	merged, err := json.Marshal(next)
 	if err != nil {
-		return submitted, nil
+		return "", fmt.Errorf("序列化 extra_config 失败: %w", err)
 	}
 	return string(merged), nil
 }

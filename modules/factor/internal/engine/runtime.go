@@ -60,10 +60,12 @@ type Runtime struct {
 	metrics  *observability.Metrics
 	locks    *setlock.Locks
 	gap      *gapledger.Ledger
-	// continuity 维护各任务的连续水位；advanceKick 唤醒追赶循环、kickGap 唤醒跳过恢复（收到 K 线补写事件时）。
+	// continuity 维护各任务的连续水位；advanceKick 唤醒追赶循环、kickGap 唤醒跳过恢复（收到 K 线补写事件时）、
+	// lifeKick 请求立刻推进一次生命周期（恢复追赶有进展时，见 refreshLifecycleSoon）。
 	continuity  *eventconsumer.Continuity
 	watermarks  *watermark.Store
 	advanceKick chan string
+	lifeKick    chan struct{}
 	kickGap     func()
 	// appCtx 是引擎运行期的上下文；catchups 记录恢复追赶中各任务的本地数据同步进展。
 	appCtx   context.Context
@@ -210,6 +212,7 @@ func Initialize(ctx context.Context, s *server.Server, cfg *Config, version stri
 	}
 	r.params.onStale = func(taskID, reason string) { r.metrics.ParamStale.WithLabelValues(taskID, reason).Inc() }
 	r.advanceKick, r.filled = make(chan string, 64), newFilledPeriods(time.Now)
+	r.lifeKick = make(chan struct{}, 1)
 	r.kickGap = kickGap
 	base := pipeline.NewRunner(&observedStore{Store: r.storage, health: r.monitor}, r.data, clock, pipelineConfig)
 	r.pipeline = base
@@ -292,6 +295,7 @@ func Initialize(ctx context.Context, s *server.Server, cfg *Config, version stri
 	})
 	r.goRun(appCtx, r.replays.Run)
 	r.goRun(appCtx, func(ctx context.Context) { r.life.Run(ctx, cfg.Lifecycle.Interval) })
+	r.goRun(appCtx, r.runLifecycleRefresh)
 	r.goRun(appCtx, func(ctx context.Context) { r.runTaskChecks(ctx, cfg.Lifecycle.Interval) })
 
 	r.health.SnapshotFunc = r.healthSnapshot

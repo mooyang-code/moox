@@ -1,6 +1,6 @@
 import { ref } from "vue";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Row } from "@/api/storage/types";
+import type { FilterSpec, Row } from "@/api/storage/types";
 
 const mocks = vi.hoisted(() => ({
   queryTimeSeriesRows: vi.fn(),
@@ -48,6 +48,20 @@ describe("useViewKline", () => {
     mocks.messageError.mockReset();
   });
 
+  function toolbarKline(ownFilterExprs: () => FilterSpec | undefined = () => undefined) {
+    return useViewKline({
+      spaceId: () => "stockcn",
+      datasetId: () => "ds_daily",
+      zone: () => "Asia/Shanghai",
+      filters: ref<ViewFilterState[]>([
+        { fieldName: "subject_id", operator: "eq", value: "600000.XSHG" },
+        { fieldName: "series_tag", operator: "empty" }
+      ]),
+      columnNames: () => ["open", "high", "low", "close", "volume"],
+      ownFilterExprs
+    });
+  }
+
   it("按 limit 单次请求且不重复行（即使返回行数不足 limit 且 has_more 为 true）", async () => {
     const thirtyRows = Array.from({ length: 30 }, (_, index) => makeKlineRow(30 - index));
     mocks.queryTimeSeriesRows.mockResolvedValue({
@@ -55,27 +69,14 @@ describe("useViewKline", () => {
       page_result: { page: 1, size: 30, total: 0, has_more: true }
     });
 
-    const filters = ref<ViewFilterState[]>([
-      { fieldName: "subject_id", operator: "eq", value: "600000.XSHG" },
-      { fieldName: "series_tag", operator: "empty" }
-    ]);
-    const kline = useViewKline({
-      spaceId: () => "stockcn",
-      datasetId: () => "ds_daily",
-      zone: () => "Asia/Shanghai",
-      filters,
-      columnNames: () => ["open", "high", "low", "close", "volume"],
-      ownFilterExprs: () => undefined,
-      previewRange: () => ({ start_time: "2026-01-29T00:00:00Z", end_time: "2026-01-30T00:00:00Z" })
-    });
-
+    const kline = toolbarKline();
     await kline.openKlineModal();
 
     expect(mocks.queryTimeSeriesRows).toHaveBeenCalledTimes(1);
     expect(mocks.queryTimeSeriesRows.mock.calls[0][0]).toMatchObject({
       limit: 200,
       page: { page: 1, size: 200 },
-      total_mode: "NONE"
+      total_mode: 1
     });
     expect(kline.klineVisible.value).toBe(true);
     expect(kline.klineRecords.value).toHaveLength(30);
@@ -83,25 +84,49 @@ describe("useViewKline", () => {
     expect(uniqueTimestamps.size).toBe(30);
   });
 
-  it("openRowKline 与行级刷新取消 24 小时预览窗截断，且不重复请求", async () => {
+  it("工具栏 K 线与行操作一样不带时间范围，只用查询区的筛选", async () => {
+    mocks.queryTimeSeriesRows.mockResolvedValue({ rows: [makeKlineRow(1)] });
+    const ownFilter: FilterSpec = {
+      groups: [{ conds: [{ column: "subject_id", op: 1, values: [{ string_value: "600000.XSHG" }] }] }]
+    };
+    const kline = toolbarKline(() => ownFilter);
+
+    await kline.openKlineModal();
+    expect(mocks.queryTimeSeriesRows.mock.calls[0][0].time_range).toBeUndefined();
+    expect(mocks.queryTimeSeriesRows.mock.calls[0][0].filter).toEqual(ownFilter);
+
+    mocks.queryTimeSeriesRows.mockClear();
+    await kline.reloadKlineRecords();
+    expect(mocks.queryTimeSeriesRows.mock.calls[0][0].time_range).toBeUndefined();
+  });
+
+  it("查到 0 行时提示没有数据，不再误报缺少 freq 字段", async () => {
+    mocks.queryTimeSeriesRows.mockResolvedValue({ rows: [] });
+    const kline = toolbarKline();
+
+    await kline.openKlineModal();
+
+    expect(kline.klineVisible.value).toBe(false);
+    expect(mocks.messageWarning).toHaveBeenCalledTimes(1);
+    expect(mocks.messageWarning.mock.calls[0][0]).toContain("没有查到 600000.XSHG 的 K 线数据");
+    expect(mocks.messageWarning.mock.calls[0][0]).not.toContain("freq");
+  });
+
+  it("openRowKline 与行级刷新不带时间范围，且不重复请求", async () => {
     const dailyRows = Array.from({ length: 10 }, (_, index) => makeKlineRow(10 - index));
     mocks.queryTimeSeriesRows.mockResolvedValue({
       rows: dailyRows,
       page_result: { page: 1, size: 10, total: 0, has_more: false }
     });
 
-    const previewRange = vi.fn(() => ({
-      start_time: "2026-01-29T00:00:00Z",
-      end_time: "2026-01-30T00:00:00Z"
-    }));
+    const ownFilterExprs = vi.fn(() => undefined);
     const kline = useViewKline({
       spaceId: () => "stockcn",
       datasetId: () => "ds_daily",
       zone: () => "Asia/Shanghai",
       filters: ref<ViewFilterState[]>([]),
       columnNames: () => ["open", "high", "low", "close", "volume"],
-      ownFilterExprs: () => undefined,
-      previewRange
+      ownFilterExprs
     });
 
     await kline.openRowKline({
@@ -111,10 +136,11 @@ describe("useViewKline", () => {
     expect(mocks.queryTimeSeriesRows).toHaveBeenCalledTimes(1);
     expect(mocks.queryTimeSeriesRows.mock.calls[0][0].time_range).toBeUndefined();
     expect(mocks.queryTimeSeriesRows.mock.calls[0][0].page).toEqual({ page: 1, size: 200 });
-    expect(previewRange).not.toHaveBeenCalled();
+    // 行操作只按那一行的标的和序列标签筛，不用查询区的筛选
+    expect(ownFilterExprs).not.toHaveBeenCalled();
     expect(kline.klineRecords.value).toHaveLength(10);
 
-    // 调整条数后弹窗内刷新同样不带预览窗截断，且单页大小跟随 limit
+    // 调整条数后弹窗内刷新同样不带时间范围，且单页大小跟随 limit
     kline.klineLimit.value = 500;
     mocks.queryTimeSeriesRows.mockClear();
     await kline.reloadKlineRecords();

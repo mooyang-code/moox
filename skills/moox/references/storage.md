@@ -11,7 +11,7 @@
 
 时序行情与因子结果共享逻辑行身份：`space + dataset + subject + freq + data_time + series_tag`。
 `series_tag` 是可选的不透明字符串。因子输出是结果数据集的列；定义 ID、成员键、定义哈希属于列元数据与周期标记，
-实际参数保存在行内 `__params` JSON 列，不属于时序主键。当前因子结果写入不携带行属性。
+实际参数保存在行内 `__params` JSON 列，不属于时序主键。
 
 Primary 的保留期按空间、频率解析；时序 View 每个序列保留最近 10000 根（`view_rows_per_series`），更旧的行每 2 分钟定时删除一轮（偶数分钟第 10 秒）；单个 View 文件超过 4GiB 只告警。View 另按 `[storage_view.max_age]` 过滤过旧的写入：默认 1m 为 7d（Primary 为 35d），5m 为 35d；股票空间等有覆盖值，完整默认值见[存储文档](../../../docs/模块/存储.md#51-变更日志)。配置统一生成到 Storage policy。
 

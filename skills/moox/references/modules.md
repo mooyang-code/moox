@@ -10,7 +10,7 @@
 - 删除、重启、改防火墙、切换线上版本这类破坏性命令，不带 `--yes` 只预览（输出 `preview: true` 的 JSON），把预览给用户确认后再加 `--yes`。
 - 命令输出是 JSON；业务失败（`ret_info.code` 非 0）时退出码非 0。
 - 每个命令的 `--help` 写明对应的接口；字段多的写操作可以用 `--data @文件` 给出完整请求，各参数优先于它。
-- 带 `--space-id` 的命令默认空间是 `crypto`。
+- 按空间隔离的命令都要写 `--space-id`，没有默认空间，漏写直接报错。
 
 ## 数据模型（先理解这几个词）
 
@@ -26,26 +26,26 @@
 ## 采集
 
 - **做什么**：按采集任务定时拉取或经 WebSocket 推送 K 线，写入 Storage；巡检缺口、补采、K 线合成（重采样）、每小时同步交易所标的。
-- **在哪**：Collector 在管理台机，云账号、代码包与云函数也由它管理（没有单独的云函数进程）；`collector-stream`（WS 推送与本地执行端）在交易机；可选的腾讯云 SCF 函数按地域部署。
+- **在哪**：Collector 在管理台机，代码包与云函数也由它管理（没有单独的云函数进程）；`collector-stream`（WS 推送与本地执行端）在交易机；可选的腾讯云 SCF 函数按地域部署。
 - **常用**：
 
 ```bash
 ./bin/moox-cli collector status --space-id crypto                     # 总体健康、各数据集巡检进度与缺口
-./bin/moox-cli collector task list|show|update|disable|inventory      # 任务查询、改名与启停
+./bin/moox-cli collector task list|show|update|disable|inventory --space-id <空间>   # 任务查询、改名与启停
 ./bin/moox-cli collector task create --help                           # 新建 K 线采集任务
 # 币安永续 1h/1d 可选资金费率：--output-field 会替换默认字段，要把默认字段一起列出，例如
 # --output-field open,high,low,close,volume,quote_volume,trade_num,funding_rate；采集方式不填用市场默认值（crypto 是 stream），要指定加 --ingest stream|scf|local；建完用 ingest-mode get 确认
 # 股票任务（A 股、港股、美股）不要用默认的 --output-field（那是现货、永续行的字段），带 --all-output-fields 输出股票行的全部字段
-# 合成任务：先 collector resample preview --source-task-id <源任务> --target-frequency 5m 看能否合成，再
+# 合成任务：先 collector resample preview --space-id <空间> --source-task-id <源任务> --target-frequency 5m 看能否合成，再
 # collector task create --space-id <空间> --name "<名称>" --source-task-id <源任务> --frequency 5m（不带 --tag-id；标的、源参数跟源任务走；
 # 不给 --output-field 就输出合成的全部固定字段，资金费率与附加字段不合成）；要历史数据再用 collector resample backfill
-./bin/moox-cli collector kline check|backfill|backfill-list|backfill-status ...   # 检查、补采与查看补采作业
-./bin/moox-cli collector kline backfill-cancel|backfill-retry ...     # 取消补采作业；重试失败的分块
-./bin/moox-cli collector kline absences-clear ...                    # 行情源后来补上数据时清除“行情源本来没有”的确认
-./bin/moox-cli collector resample preview|backfill|jobs|show|cancel ...    # 历史 K 线合成
+./bin/moox-cli collector kline check|backfill|backfill-list|backfill-status --space-id <空间> ...   # 检查、补采与查看补采作业
+./bin/moox-cli collector kline backfill-cancel|backfill-retry --space-id <空间> ...     # 取消补采作业；重试失败的分块
+./bin/moox-cli collector kline absences-clear --space-id <空间> ...    # 行情源后来补上数据时清除“行情源本来没有”的确认
+./bin/moox-cli collector resample preview|backfill|jobs|show|cancel --space-id <空间> ...    # 历史 K 线合成
 ./bin/moox-cli collector subjects exclude|unexclude|exclusions|sync|status|listers
 ./bin/moox-cli collector ingest-mode get|set                          # 采集方式 stream / scf / local（set --ingest ...，没有 --force）
-./bin/moox-cli collector fetch-plan show|pause|resume                 # 查看、暂停或恢复整个空间的采集（pause 默认只预览，--yes 才执行）
+./bin/moox-cli collector fetch-plan show|pause|resume --space-id <空间>  # 查看、暂停或恢复整个空间的采集（pause 默认只预览，--yes 才执行）
 ./bin/moox-cli collector data-type list                               # 可采集的数据类型、频率与输出字段
 ```
 
@@ -54,7 +54,7 @@
 - 云函数由 Collector 的对账器按采集计划自动建、自动修，不需要手工创建或部署：`collector function package`（构建代码包）、`upload`（构建或使用现成的包并只上传，落后的函数自动升级）、
   `list`（现场读回计划里的函数与期望比对，`--drift` 只看不一致的；本空间命名空间 `moox-<空间>-plan` 里不在计划中的函数单列为计划外，定时器已被停掉）、`delete`（按名字或前缀删函数，只在本空间的命名空间里找，默认只预览；`--namespace`、`--region` 只删这个命名空间、地域里的；计划里的函数删掉后下一轮重建）、
   `probe-egress`（取各采集函数此刻的公网出口 IP）、`inspect|attach-vpc|invoke`（直调腾讯云 SCF 检查网络配置、绑定 VPC 子网或直接调用函数）。
-- 云账号与代码包：`collector account list|regions|delete`、`collector package list|delete`；云账号的新建与修改在管理台“数据采集 › 采集运行”的“运行状态”页签里的“云账号”对话框，初始账号由 `setup init` 登记。
+- 代码包：`collector package list|delete`；可用地域是编在二进制里的静态表（`packages/tencentenv`），没有命令也没有接口。云配置全系统只有 `moox.toml` 的 `[scf_plan.cloud_account]` 那一份（账号 ID、密钥 ID、COS 地域与桶），改完重新部署 Collector 生效，没有接口也没有页面能改；换账号或换 COS 桶、地域后要手工 `collector function upload` 上传一次代码包。
   换过云账号之后，旧账号下建的函数 Collector 管不到，`collector function delete` 也删不到，用 `collector function inspect` 查出来再到腾讯云控制台手工删。
 - **OKX 行情**（crypto，内置数据源，但没有默认标签与任务）：先建自动标签，再按标签建任务。标签属性 `market_type` 写 `spot` 或 `swap`、`sync.source=okx`、`sync.exclude_categories=non_crypto,stablecoin`（去掉股票、商品合约与稳定币），例如
 
@@ -95,7 +95,7 @@
   - 补算与状态：`factor recalc submit|list|show|cancel`（左闭右开）、`factor status`；
   - 任务能不能计算：`./bin/moox-cli factor task status [--task-id <任务>]`，列出引擎计算前的逐项检查与处理办法；任务不需要生命周期命令，检查通过就自动计算；
   - 模块级生命周期：`./bin/moox-cli lifecycle status|pause|resume|release|catchup`，默认连因子引擎，`--module` 换模块；`resume --manual-release` 追平后停在待放行，等 `release`；
-  - 试运行实例的影子目标用 `trade shadow list --instance-id <实例>` 看，确认实盘用 `strategy instance confirm --instance-id <实例> --session-id <会话> --yes`（不带 `--yes` 只预览，会话号从预览里取），见 [`strategy-dsl.md`](strategy-dsl.md)；
+  - 试运行实例的影子目标用 `trade shadow list --space-id <空间> --instance-id <实例>` 看，确认实盘用 `strategy instance confirm --space-id <空间> --instance-id <实例> --session-id <会话> --yes`（不带 `--yes` 只预览，会话号从预览里取），见 [`strategy-dsl.md`](strategy-dsl.md)；
     没有单个模块或整套系统的重置命令，清空数据只用 `setup wipe`（破坏性，必须先得到用户明确同意）；
   - 自定义算子 `./bin/moox-cli udf new|build|publish|preview|activate|list|show`（[`udf.md`](udf.md)；`activate` 默认只看影响清单，`--yes` 才切换）。
 - **注意**：被启用成员引用的定义不能改；长回看因子受保留期、`window.lookback`、`compute.max_memory` 三道限制。
@@ -123,16 +123,16 @@
 - **常用**（查询；写操作见 `command-index.md` 的 trade 一节，默认只预览，`--yes` 才执行）：
 
 ```bash
-./bin/moox-cli trade logical list|show|target                      # 组合账户与当前策略目标
-./bin/moox-cli trade order list --logical-account-id <ID> [--owner-type TARGET|OPERATOR|EXTERNAL|SYSTEM]   # 订单，可按来源过滤
-./bin/moox-cli trade actions --logical-account-id <ID> [--action-type REDUCE]   # 人工操作记录（清仓、减仓、下架清仓…）
-./bin/moox-cli trade pnl --logical-account-id <ID>                 # 收益拆解：手续费、已实现盈亏、资金费（时间范围最长 90 天，取不全时标明截断）
+./bin/moox-cli trade logical list|show|target --space-id <空间>     # 组合账户与当前策略目标
+./bin/moox-cli trade order list --space-id <空间> --logical-account-id <ID> [--owner-type TARGET|OPERATOR|EXTERNAL|SYSTEM]   # 订单，可按来源过滤
+./bin/moox-cli trade actions --space-id <空间> --logical-account-id <ID> [--action-type REDUCE]   # 人工操作记录（清仓、减仓、下架清仓…）
+./bin/moox-cli trade pnl --space-id <空间> --logical-account-id <ID>   # 收益拆解：手续费、已实现盈亏、资金费（时间范围最长 90 天，取不全时标明截断）
 ./bin/moox-cli trade blocked list                                  # 下架名单（全局）
 ./bin/moox-cli trade holders --exchange binance --market-type spot --exchange-symbol FOOUSDT   # 策略持有某标的的执行账户（跨空间）
 ./bin/moox-cli trade delist list [--active-only]                   # 下架记录：状态、已规划轮次、各轮各组合的清仓动作
 ./bin/moox-cli collector delist register --exchange binance --market spot --symbol FOOUSDT --delist-at <RFC3339，如 2026-12-10T08:00:00Z> [--paper-only] --yes   # 手工登记下架
-./bin/moox-cli trade logical fund-settings --logical-account-id <ID> --reserve-ratio 0.05 --yes   # 改资金预留比例（先取回已有设置再合并）
-./bin/moox-cli trade logical pause|resume --logical-account-id <ID> --yes   # 暂停、恢复组合的自动执行
+./bin/moox-cli trade logical fund-settings --space-id <空间> --logical-account-id <ID> --reserve-ratio 0.05 --yes   # 改资金预留比例（先取回已有设置再合并）
+./bin/moox-cli trade logical pause|resume --space-id <空间> --logical-account-id <ID> --yes   # 暂停、恢复组合的自动执行
 ```
 
 - **注意**：实盘账户上的写操作（建账户、下单、撤单、清仓、暂停恢复、改设置）执行前先得到用户在对话里的明确同意，模拟账户可以直接做；下单或清仓超时后先用 `trade actions`、`trade order list` 查是否已执行，重试用 `--data` 带上原 `action_id`、`client_order_id`，避免重复下单。解除下架禁止由用户在管理台“交易管理 › 下架名单”里操作（会一并取消进行中的下架处理，含演练）。手工登记下架的后果：登记后立即禁止买入，到下架前 24 小时（已不足 24 小时的立即）自动卖出策略持有的仓位；`--yes` 前先向用户确认标的和下架时间；演练用 `--paper-only`，名单与清仓都只对模拟盘生效，演练核对结束后名单行自动删掉。Trade 暂停期间照常收事件、写名单，但时间线不推进（不清仓）。保证金率监控的阈值在组合的资金设置里，触发后组合会自动暂停，等用户确认安全后再恢复（`trade logical resume` 或管理台）。
@@ -175,7 +175,7 @@
 ./bin/moox-cli archive tasks create --space-id crypto --dataset-id <数据集> [--backfill-from <RFC3339>] [--disabled]
 ./bin/moox-cli archive tasks list
 ./bin/moox-cli archive overview | runs list|get|cancel | partitions list|get
-./bin/moox-cli archive tasks backfill|run|update|delete ...      # run 是整段重读线上保留期；update --status enabled|disabled
+./bin/moox-cli archive tasks backfill|run|update|delete --space-id <空间> ...      # run 是整段重读线上保留期；update --status enabled|disabled
 ./bin/moox-cli import --space-id crypto --dataset-id <数据集> --frequency 1m --path <文件.csv|.csv.gz|目录> --target archive --series-tag <tag> [--allow-missing] [--dry-run]
 ./bin/moox-cli archive tasks clear-unrecoverable --space-id crypto --dataset-id <数据集> [--start <RFC3339> --end <RFC3339>] --yes
 ```
@@ -183,7 +183,7 @@
 导入（`import --target archive`）：CLI 先整份校验全部文件（与写 Storage 同一套规则），再建一条占住任务的导入运行，行经 worker 数据端口（只出站主机经 control 中转，较慢）写进暂存区，命令结束时统一导出；同键已归档的一律覆盖，`series_tag` 必须非空；只写归档时可用带 `subject_id` 列的多标的文件、不检查标签范围。
 预检按行数估算 worker 暂存库要的磁盘，不够时按时间拆成几次导入。导入不自动清无法补齐区间，补齐历史缺口后确认再用 `clear-unrecoverable` 清。规则细节见 `docs/模块/归档.md` 第 9 节“导入运行”。
 
-对象存储副本（可选）：未配 `[archive_object_store]` 时仅保留因子机本地带 SHA-256 的 `.csv.gz` 归档目录（支持管理台直接做 SHA-256 校验下载）；需要异地副本防坏盘时在 `moox.toml` 写 `[archive_object_store]` 接入外部 S3（如 COS / R2，只写 endpoint、region、bucket、url_style、storage_class 与管理台密钥的 `secret_id`，不写密钥值；第一次加只能用 `config edit` 的“归档对象存储”一组）。
+对象存储副本（可选）：未配 `[archive_object_store]` 时仅保留因子机本地带 SHA-256 的 `.csv.gz` 归档目录（支持管理台直接做 SHA-256 校验下载）；需要异地副本防坏盘时在 `moox.toml` 写 `[archive_object_store]` 接入外部 S3（如 COS / R2，只写 endpoint、region、bucket、url_style、storage_class 与管理台密钥的 `secret_id`，不写密钥值；第一次加这一段直接编辑 `moox.toml`，`config set` 只改已有的键）。
 worker 每次导出就把分区单次 PUT 到对象存储、读回时本地缺文件从远端取回；用外部 S3 时换机器不用拷目录。对象存储连续不可用超过 5 分钟，Monitor 推送“归档对象存储”告警。看状态：`archive tasks list` 的 `remote_pending_count` / `remote_verified_count`，
 `archive partitions get` 的 `remote_state`（off / none / verified / failed / pending），`archive runs list` 的 `partitions_uploaded`。导出超过 24 小时没有已校验的远端副本算需关注、超过 3 天算异常。
 密钥、桶与权限的准备见 `docs/部署与运维.md` 的“归档对象存储”；worker 侧细节见 `docs/模块/归档.md` 第 9 节。
@@ -200,4 +200,4 @@ worker 每次导出就把分区单次 PUT 到对象存储、读回时本地缺�
 
 - 空间：`space list|show|create|update|delete`（空间只登记在 Storage；`space delete` 会清空该空间全部数据，执行前必须向用户说明）；建好后用 `metadata apply` 从 `config/setup/metadata.yaml` 的写法导入数据来源、数据集、字段。
 - 密钥（交易所、云账户等）：请用户在管理台“系统设置 › 密钥管理”自己填写，Agent 只用 `secret list|show` 看清单（值已打码）；手动备份密钥与告警渠道用 `setup backup`（进程内由本机钥匙串派生口令并加密落盘到 `moox.backup`，不输出明文与口令）。`gateway call` 拒绝返回明文与密钥迁移的方法。
-- `moox.toml`：Agent 用 `config get` / `config set` 读写（[`config-access.md`](config-access.md)），不直接读文件；用户要看或改时运行 `config edit`，让用户在自己的浏览器里操作；换电脑时把两份文件连同解密密钥一起拷过去。
+- `moox.toml`：Agent 用 `config get` / `config set` / `config unset`（删键，一次可删多个）读写（[`config-access.md`](config-access.md)），不直接读文件；秘密值由用户自己跑 `config set --file ./moox.secrets.toml <表.键>`（终端提示输入、不回显）；换电脑时把两份文件连同解密密钥一起拷过去。

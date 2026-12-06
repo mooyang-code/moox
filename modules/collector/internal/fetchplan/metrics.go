@@ -3,15 +3,13 @@ package fetchplan
 import (
 	"context"
 	"strings"
-	"sync"
 	"time"
 
-	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-// ControlMetrics 是 Collector 主进程的采集控制面指标：对账健康度、库与维护任务的运维统计、周期上报。
+// ControlMetrics 是 Collector 主进程的采集控制面指标：对账健康度、库与维护任务的运维统计。
 // 执行面（云函数程序、collector-stream）不注册这些指标。
 type ControlMetrics struct {
 	storeBytes             *prometheus.GaugeVec
@@ -24,29 +22,22 @@ type ControlMetrics struct {
 	maintenancePasses      *prometheus.CounterVec
 	maintenanceLastSuccess *prometheus.GaugeVec
 	// coordination 是各空间的采集计划协调状态，判断关注项 fetch_coordination_failing 用（见 coordination_attention.go）。
-	coordination             coordinationStates
-	assignmentErrors         *prometheus.CounterVec
-	periodPending            *prometheus.GaugeVec
-	periodPendingMu          sync.Mutex
-	periodPendingFrequencies map[string]map[string]struct{}
-	periodReportRetry        *prometheus.CounterVec
+	coordination     coordinationStates
+	assignmentErrors *prometheus.CounterVec
 }
 
 func NewControlMetrics(reg prometheus.Registerer) *ControlMetrics {
 	metrics := &ControlMetrics{
-		storeBytes:               prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "moox_collector_database_bytes", Help: "Collector SQLite database and WAL file bytes."}, []string{"kind"}),
-		storeRows:                prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "moox_collector_store_rows", Help: "Space-scoped Collector table rows; lower bound when store_rows_capped is one."}, []string{"space_id", "table"}),
-		storeRowsCapped:          prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "moox_collector_store_rows_capped", Help: "Whether the row observation exceeded its bounded scan limit."}, []string{"space_id", "table"}),
-		storeStatsHealthy:        prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "moox_collector_store_stats_healthy", Help: "Whether the latest complete store statistics observation succeeded."}, []string{"space_id"}),
-		storeStatsLastSuccess:    prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "moox_collector_store_stats_last_success_timestamp_seconds", Help: "Last complete store statistics observation timestamp."}, []string{"space_id"}),
-		maintenanceDeleted:       prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "moox_collector_maintenance_deleted_rows", Help: "Committed physical deletes in the latest maintenance pass, with readiness, snapshot, Storage state and Timer manifest rows counted separately."}, []string{"space_id", "table"}),
-		maintenanceDuration:      prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "moox_collector_maintenance_duration_seconds", Help: "Elapsed duration of the latest process-level maintenance pass."}, nil),
-		maintenancePasses:        prometheus.NewCounterVec(prometheus.CounterOpts{Name: "moox_collector_maintenance_passes_total", Help: "Process-level maintenance passes by bounded outcome."}, []string{"status"}),
-		maintenanceLastSuccess:   prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "moox_collector_maintenance_last_success_timestamp_seconds", Help: "Last fully successful process-level maintenance pass timestamp."}, nil),
-		assignmentErrors:         prometheus.NewCounterVec(prometheus.CounterOpts{Name: "moox_collector_market_fetch_assignment_errors_total", Help: "Timer assignment reconciliation errors."}, []string{"space_id", "reason"}),
-		periodPending:            prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "moox_collector_period_pending_total", Help: "Collector periods waiting to be reported."}, []string{"space_id", "frequency"}),
-		periodPendingFrequencies: make(map[string]map[string]struct{}),
-		periodReportRetry:        prometheus.NewCounterVec(prometheus.CounterOpts{Name: "moox_collector_period_report_retry_total", Help: "Collector period report attempts that need retry."}, []string{"space_id", "frequency"}),
+		storeBytes:             prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "moox_collector_database_bytes", Help: "Collector SQLite database and WAL file bytes."}, []string{"kind"}),
+		storeRows:              prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "moox_collector_store_rows", Help: "Space-scoped Collector table rows; lower bound when store_rows_capped is one."}, []string{"space_id", "table"}),
+		storeRowsCapped:        prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "moox_collector_store_rows_capped", Help: "Whether the row observation exceeded its bounded scan limit."}, []string{"space_id", "table"}),
+		storeStatsHealthy:      prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "moox_collector_store_stats_healthy", Help: "Whether the latest complete store statistics observation succeeded."}, []string{"space_id"}),
+		storeStatsLastSuccess:  prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "moox_collector_store_stats_last_success_timestamp_seconds", Help: "Last complete store statistics observation timestamp."}, []string{"space_id"}),
+		maintenanceDeleted:     prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "moox_collector_maintenance_deleted_rows", Help: "Committed physical deletes per table in the latest maintenance pass."}, []string{"space_id", "table"}),
+		maintenanceDuration:    prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "moox_collector_maintenance_duration_seconds", Help: "Elapsed duration of the latest process-level maintenance pass."}, nil),
+		maintenancePasses:      prometheus.NewCounterVec(prometheus.CounterOpts{Name: "moox_collector_maintenance_passes_total", Help: "Process-level maintenance passes by bounded outcome."}, []string{"status"}),
+		maintenanceLastSuccess: prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "moox_collector_maintenance_last_success_timestamp_seconds", Help: "Last fully successful process-level maintenance pass timestamp."}, nil),
+		assignmentErrors:       prometheus.NewCounterVec(prometheus.CounterOpts{Name: "moox_collector_market_fetch_assignment_errors_total", Help: "Timer assignment reconciliation errors."}, []string{"space_id", "reason"}),
 	}
 	metrics.storeBytes = registerGaugeVec(reg, metrics.storeBytes)
 	metrics.storeRows = registerGaugeVec(reg, metrics.storeRows)
@@ -58,8 +49,6 @@ func NewControlMetrics(reg prometheus.Registerer) *ControlMetrics {
 	metrics.maintenancePasses = registerCounterVec(reg, metrics.maintenancePasses)
 	metrics.maintenanceLastSuccess = registerGaugeVec(reg, metrics.maintenanceLastSuccess)
 	metrics.assignmentErrors = registerCounterVec(reg, metrics.assignmentErrors)
-	metrics.periodPending = registerGaugeVec(reg, metrics.periodPending)
-	metrics.periodReportRetry = registerCounterVec(reg, metrics.periodReportRetry)
 	return metrics
 }
 
@@ -68,7 +57,7 @@ type operationalStatsSource interface {
 }
 
 var operationalTableKinds = store.OperationalTableKinds
-var maintenanceTableKinds = []string{"backfill_notices", "backfill_jobs", "resample_jobs", "subject_exclusions", "source_absences"}
+var maintenanceTableKinds = []string{"backfill_notices", "backfill_jobs", "resample_jobs", "subject_exclusions", "source_absences", "series_timeline"}
 
 // RefreshOperationalStats publishes only a complete observation. On failure it
 // retains last-good values and marks them stale rather than inventing zeros.
@@ -210,62 +199,6 @@ func normalizeAssignmentFailureReason(reason string) string {
 		}
 	}
 	return "cloud"
-}
-
-// ObservePeriodPendingSnapshot aggregates pending reports without exposing
-// task-owned Dataset IDs as Prometheus labels and resets disappeared frequencies.
-func (m *ControlMetrics) ObservePeriodPendingSnapshot(spaceID string, pendingByFrequency map[string]int) {
-	spaceID = strings.TrimSpace(spaceID)
-	if m == nil || spaceID == "" {
-		return
-	}
-	current := make(map[string]int, len(pendingByFrequency))
-	for rawFrequency, count := range pendingByFrequency {
-		frequency := boundedPeriodFrequency(rawFrequency)
-		if frequency == "unknown" {
-			continue
-		}
-		current[frequency] += max(0, count)
-	}
-	m.periodPendingMu.Lock()
-	defer m.periodPendingMu.Unlock()
-	previous := m.periodPendingFrequencies[spaceID]
-	for frequency := range previous {
-		if _, exists := current[frequency]; !exists {
-			m.periodPending.WithLabelValues(spaceID, frequency).Set(0)
-		}
-	}
-	next := make(map[string]struct{}, len(current))
-	for frequency, count := range current {
-		m.periodPending.WithLabelValues(spaceID, frequency).Set(float64(count))
-		if count > 0 {
-			next[frequency] = struct{}{}
-		}
-	}
-	if len(next) == 0 {
-		delete(m.periodPendingFrequencies, spaceID)
-	} else {
-		m.periodPendingFrequencies[spaceID] = next
-	}
-}
-
-func (m *ControlMetrics) ObservePeriodReportRetry(spaceID, frequency string) {
-	if m == nil {
-		return
-	}
-	frequency = boundedPeriodFrequency(frequency)
-	if frequency == "unknown" || strings.TrimSpace(spaceID) == "" {
-		return
-	}
-	m.periodReportRetry.WithLabelValues(strings.TrimSpace(spaceID), frequency).Inc()
-}
-
-func boundedPeriodFrequency(value string) string {
-	frequency, err := marketdata.ParseFrequency(strings.TrimSpace(value))
-	if err != nil {
-		return "unknown"
-	}
-	return string(frequency)
 }
 
 func (m *ControlMetrics) ObserveAssignmentError(spaceID, reason string) {

@@ -3,7 +3,6 @@ package metrics
 import (
 	"time"
 
-	"github.com/mooyang-code/moox/packages/report"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -14,39 +13,28 @@ var (
 	seriesLimitCurrent = prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "moox_monitor_metrics_series_limit_current", Help: "Series created in the window, as seen by the last ingest."}, []string{"window"})
 	seriesLimitMax     = prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "moox_monitor_metrics_series_limit_max", Help: "Configured new-series limit of the window; absent when unlimited."}, []string{"window"})
 	ingestLastSuccess  = prometheus.NewGauge(prometheus.GaugeOpts{Name: "moox_monitor_metrics_ingest_last_success_timestamp_seconds", Help: "Last successful metric snapshot ingestion."})
-	ingestLatency      = prometheus.NewHistogram(prometheus.HistogramOpts{Name: "moox_monitor_metrics_ingest_latency_seconds", Help: "Delay between snapshot occurrence and ingestion."})
-	consumerPending    = prometheus.NewGauge(prometheus.GaugeOpts{Name: "moox_monitor_metrics_consumer_pending", Help: "Fetched metric deliveries awaiting handling."})
 )
 
 func init() {
-	prometheus.MustRegister(ingestTotal, samplesFiltered, seriesDropped, seriesLimitCurrent, seriesLimitMax, ingestLastSuccess, ingestLatency, consumerPending)
+	prometheus.MustRegister(ingestTotal, samplesFiltered, seriesDropped, seriesLimitCurrent, seriesLimitMax, ingestLastSuccess)
 }
 
-func recordIngest(moduleMetrics *report.ModuleMetrics, result string, observed time.Time) {
-	recordIngestReason(moduleMetrics, result, "", observed)
-}
-
-func recordIngestReason(moduleMetrics *report.ModuleMetrics, result, reason string, observed time.Time) {
+func recordIngest(result, reason string) {
 	now := time.Now().UTC()
 	ingestTotal.WithLabelValues(result, reason).Inc()
-	if moduleMetrics != nil {
-		_ = moduleMetrics.ObserveRun("ingest", result, "monitor-metrics", now)
-	}
 	if result == "success" {
 		ingestLastSuccess.Set(float64(now.Unix()))
-		if !observed.IsZero() && !observed.After(now) {
-			ingestLatency.Observe(now.Sub(observed).Seconds())
-		}
 	}
 }
 
-func RecordIngest(moduleMetrics *report.ModuleMetrics, result string, observed time.Time) {
-	recordIngest(moduleMetrics, result, observed)
+// RecordIngest 记录一份收下入库的快照。
+func RecordIngest() {
+	recordIngest("success", "")
 }
 
 // RecordIngestRejected 记录一份被拒收的快照（按原因计数）。
-func RecordIngestRejected(moduleMetrics *report.ModuleMetrics, reason string) {
-	recordIngestReason(moduleMetrics, "rejected", reason, time.Time{})
+func RecordIngestRejected(reason string) {
+	recordIngest("rejected", reason)
 }
 
 // RecordSamplesFiltered 记录按白名单被丢弃的样本数。生产者改了指标名而白名单没跟上时，靠它看出来。

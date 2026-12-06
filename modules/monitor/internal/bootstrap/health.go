@@ -65,26 +65,18 @@ func monitorHealthSnapshot(cfg *config.Config, runtime *Runtime) healthz.Snapsho
 		if runtime != nil && runtime.metricsReporterErrorMessage() != "" {
 			rsp.Details["metrics_reporter_error"] = runtime.metricsReporterErrorMessage()
 		}
-		ingestReady := !cfg.Observability.Enabled || (runtime != nil && runtime.ObservabilityIngestReady.Load())
-		writeReady, writeReason := true, ""
-		if cfg.Observability.Enabled {
-			writeReady, writeReason = runtime.observabilityWriteReady(time.Now().UTC())
-		}
-		ingestReady = ingestReady && writeReady
-		rsp.Details["observability_ingest_ready"] = ingestReady
-		rsp.Details["observability_storage_write_ready"] = writeReady
+		// 收到的服务指标与主机快照写库：最近一次写入失败、之后还没成功过时未就绪。
+		writeReady, writeReason := runtime.observabilityWriteReady(time.Now().UTC())
+		rsp.Details["metrics_write_ready"] = writeReady
 		if writeReason != "" {
-			rsp.Details["observability_storage_write_error"] = writeReason
-		}
-		if runtime != nil && runtime.observabilityIngestErrorMessage() != "" {
-			rsp.Details["observability_ingest_error"] = runtime.observabilityIngestErrorMessage()
+			rsp.Details["metrics_write_error"] = writeReason
 		}
 		evaluationReady, evaluationReason := evaluationFresh(runtime, time.Now().UTC())
 		rsp.Details["evaluation_ready"] = evaluationReady
 		if evaluationReason != "" {
 			rsp.Details["evaluation_error"] = evaluationReason
 		}
-		ready = databaseReady && ingestReady && reporterReady && evaluationReady
+		ready = databaseReady && writeReady && reporterReady && evaluationReady
 		rsp.Ready = ready
 		if ready {
 			rsp.Status = "ok"

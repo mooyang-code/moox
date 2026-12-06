@@ -23,7 +23,7 @@ import (
 )
 
 // “因子现算”来源（见 docs/模块/策略.md 第 10 节）：主帧不读 View，经主机网关调因子引擎的 EngineControl，按因子机本地 K 线
-// 逐步现算。回放开始时 OpenReplay 建会话并给出可回放的各期，之后按期 StepReplay 取行，结束时 CloseReplay。附加来源与参考市场
+// 逐步现算。回放开始时 OpenReplay 建会话并给出可回放的各期，之后按期 StepReplay 取行，结束时 CloseReplay。附加来源
 // 仍读 View。主帧每个市场（每个因子任务）各开一个会话，同步推进。
 
 const (
@@ -107,9 +107,7 @@ type computeSource struct {
 	sessions []*computeSession
 	// markets 是主帧的市场：只用到各附加来源的读取器与年龄判定的已通过集合，行与历史读取器为空（主帧的行来自引擎）。
 	markets []*viewMarket
-	// refs 是参考市场的读取器：只读 View 里年龄判定的历史，与 View 来源相同。
-	refs  []*viewMarket
-	abort func(context.Context) error
+	abort   func(context.Context) error
 	// periods 是各会话给出的各期的交集（data_time 的 Unix 秒，升序）；bars 是对应的周期。
 	periods []int64
 	bars    []period.PeriodBoundaries
@@ -148,7 +146,7 @@ func computeSessionID(replayID, market string, sessions int) string {
 
 // CloseInterruptedSessions 在进程启动、把遗留的运行中回放标成 interrupted 之前调用：逐个关掉“因子现算”回放留在因子引擎上的会话
 // （进程在回放中途退出时没人关，会话占着整段快照的内存与准入预留，要等引擎 6 小时闲置清理）。尽力而为：关不上只记日志，
-// 会话不存在时引擎返回 closed=false、不报错。回放登记了多个市场的任务时，加市场后缀的会话也逐个关（参考市场的任务没有会话，
+// 会话不存在时引擎返回 closed=false、不报错。回放登记了多个市场的任务时，加市场后缀的会话也逐个关（没有会话的任务多关一次无妨，
 // 多关一次无害）。返回读取运行中回放的错误。
 func CloseInterruptedSessions(ctx context.Context, repo *store.Store, engine upstream.EngineClient, logf func(format string, args ...any)) error {
 	if repo == nil || engine == nil {
@@ -204,11 +202,6 @@ func (r *Runner) newComputeSource(ctx context.Context, job store.Replay, resolve
 	if err := attachSources(ctx, r.Client, job.SpaceID, resolved, program, source.markets, abort); err != nil {
 		return nil, err
 	}
-	refs, err := referenceReaders(ctx, r.Client, job, resolved, abort)
-	if err != nil {
-		return nil, err
-	}
-	source.refs = refs
 	columns := ComputeColumns(program, job.FundingColumn)
 	extra := 0
 	// 年龄由引擎按本地数据里序列的第一根算，与快照长度无关；预热只需多算上一根（bars[-1]）。
@@ -243,15 +236,17 @@ func (r *Runner) newComputeSource(ctx context.Context, job store.Replay, resolve
 		_ = source.Close(ctx)
 		return nil, err
 	}
-	source.note = "因子现算：主帧的因子按因子机本地 K 线与回放中的参数重新计算，不读 View 的历史值；年龄按因子机本地数据的根数判断；附加来源与参考市场仍读 View；" + strings.Join(notes, "；")
+	source.note = "因子现算：主帧的因子按因子机本地 K 线与回放中的参数重新计算，不读 View 的历史值；年龄按因子机本地数据的根数判断；附加来源仍读 View；" + strings.Join(notes, "；")
 	series := 0
 	for _, market := range markets {
 		series += len(market.subjects)
 	}
-	if source.stepPeriods, err = ComputeStepPeriods(series, len(columns), len(program.Params) > 0, r.chunkBars()); err != nil {
+	stepPeriods, err := ComputeStepPeriods(series, len(columns), len(program.Params) > 0, r.chunkBars())
+	if err != nil {
 		_ = source.Close(ctx)
 		return nil, err
 	}
+	source.stepPeriods = stepPeriods
 	return source, nil
 }
 
@@ -356,15 +351,6 @@ func marketLabel(market string) string {
 	return market
 }
 
-// references 返回参考市场（只参与 age_markets: all 的年龄判定）。
-func (s *computeSource) references() []*replayMarket {
-	refs := make([]*replayMarket, 0, len(s.refs))
-	for _, ref := range s.refs {
-		refs = append(refs, ref.replayMarket)
-	}
-	return refs
-}
-
 // End 是最后一期之后：各期在会话期间不变。
 func (s *computeSource) End() time.Time {
 	return s.bars[len(s.bars)-1].StorageStart.Add(time.Nanosecond)
@@ -404,7 +390,7 @@ func (s *computeSource) Close(ctx context.Context) error {
 func (s *computeSource) Load(ctx context.Context, segment []period.PeriodBoundaries, nextParams engine.ParamSet) (map[string]marketSegment, error) {
 	s.applied = make(map[int64]engine.ParamSet, len(segment))
 	s.rejected = make(map[int64][]string)
-	loaded := make(map[string]marketSegment, len(s.markets)+len(s.refs))
+	loaded := make(map[string]marketSegment, len(s.markets))
 	applied := make([]map[int64]engine.ParamSet, 0, len(s.sessions))
 	for _, session := range s.sessions {
 		rows, ages, sessionApplied, err := s.loadSession(ctx, session, segment, nextParams)
@@ -419,13 +405,6 @@ func (s *computeSource) Load(ctx context.Context, segment []period.PeriodBoundar
 		loaded[session.market.market] = marketSegment{rows: input.GroupRows(rows), ages: &engineAges{ages: ages, passed: session.market.passed}, sources: sources}
 	}
 	s.mergeApplied(segment, applied)
-	for _, ref := range s.refs {
-		refAges, err := agePresence(ctx, ref.history, s.resolved, segment, ref.passed)
-		if err != nil {
-			return nil, fmt.Errorf("参考市场 %s：%w", ref.market, err)
-		}
-		loaded[ref.market] = marketSegment{ages: refAges}
-	}
 	return loaded, nil
 }
 

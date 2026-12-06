@@ -63,9 +63,6 @@ func Validate(s *Strategy) error {
 			return err
 		}
 	}
-	if err := validateReferenceMarkets(s); err != nil {
-		return err
-	}
 	if err := validateSources(s); err != nil {
 		return err
 	}

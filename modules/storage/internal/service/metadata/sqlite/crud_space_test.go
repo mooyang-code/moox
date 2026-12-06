@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/storage/internal/retinfo"
 	pb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
 )
 
@@ -15,25 +17,55 @@ func TestCreateSpaceDoesNotOverwriteExistingSpace(t *testing.T) {
 	store := openTestStore(t, ctx)
 	wantTime := time.Date(2026, time.September, 7, 1, 2, 3, 456000000, time.UTC)
 	store.now = func() time.Time { return wantTime }
-	created, err := store.CreateSpace(ctx, &pb.Space{SpaceId: "space", Name: "Original", Owner: "owner-a"})
+	created, err := store.CreateSpace(ctx, &pb.Space{SpaceId: "space", Name: "Original", Description: "desc-a"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if created.GetCreatedAt() != wantTime.UnixMilli() || created.GetUpdatedAt() != wantTime.UnixMilli() {
 		t.Fatalf("CreateSpace timestamps = %d/%d", created.GetCreatedAt(), created.GetUpdatedAt())
 	}
-	if _, err := store.CreateSpace(ctx, &pb.Space{SpaceId: "space", Name: "Replacement", Owner: "owner-b"}); err == nil {
+	if _, err := store.CreateSpace(ctx, &pb.Space{SpaceId: "space", Name: "Replacement", Description: "desc-b"}); err == nil {
 		t.Fatal("duplicate CreateSpace unexpectedly succeeded")
 	}
 	space, err := store.GetSpace(ctx, "space")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if space.GetName() != "Original" || space.GetOwner() != "owner-a" {
+	if space.GetName() != "Original" || space.GetDescription() != "desc-a" {
 		t.Fatalf("existing Space was overwritten: %+v", space)
 	}
 	if space.GetCreatedAt() != wantTime.UnixMilli() || space.GetUpdatedAt() != wantTime.UnixMilli() {
 		t.Fatalf("persisted timestamps = %d/%d", space.GetCreatedAt(), space.GetUpdatedAt())
+	}
+}
+
+// 重复 space_id、新建重名、改名撞上其他空间都返回 CONFLICT，重名与 ID 已存在分开说明。
+func TestSpaceUniqueViolationsAreConflicts(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t, ctx)
+	for _, item := range []*pb.Space{{SpaceId: "crypto", Name: "加密货币"}, {SpaceId: "stockcn", Name: "A股"}} {
+		if _, err := store.CreateSpace(ctx, item); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := store.CreateSpace(ctx, &pb.Space{SpaceId: "crypto", Name: "另一个名字"})
+	if retinfo.Code(err) != pb.ErrorCode_CONFLICT || !strings.Contains(err.Error(), "空间 crypto 已存在") {
+		t.Fatalf("重复 space_id = %v（%v），想要 CONFLICT 且说明 ID 已存在", retinfo.Code(err), err)
+	}
+	_, err = store.CreateSpace(ctx, &pb.Space{SpaceId: "stockhk", Name: "A股"})
+	if retinfo.Code(err) != pb.ErrorCode_CONFLICT || !strings.Contains(err.Error(), "空间名称") {
+		t.Fatalf("新建重名 = %v（%v），想要 CONFLICT 且说明重名", retinfo.Code(err), err)
+	}
+	_, err = store.UpdateSpace(ctx, &pb.Space{SpaceId: "stockcn", Name: "加密货币"})
+	if retinfo.Code(err) != pb.ErrorCode_CONFLICT || !strings.Contains(err.Error(), "空间名称") {
+		t.Fatalf("改名撞上其他空间 = %v（%v），想要 CONFLICT", retinfo.Code(err), err)
+	}
+	got, err := store.GetSpace(ctx, "stockcn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.GetName() != "A股" {
+		t.Fatalf("改名失败后名称 = %q，应保持 A股", got.GetName())
 	}
 }
 
@@ -49,14 +81,14 @@ func TestListSpacesFiltersByStatusAndKeepsMarketTimezone(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	active, page, err := store.ListSpaces(ctx, "", "active", nil)
+	active, page, err := store.ListSpaces(ctx, "active", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(active) != 1 || active[0].GetSpaceId() != "crypto" || page.GetTotal() != 1 {
 		t.Fatalf("active spaces = %+v total=%d", active, page.GetTotal())
 	}
-	all, _, err := store.ListSpaces(ctx, "", "", nil)
+	all, _, err := store.ListSpaces(ctx, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,14 +159,14 @@ func TestUpdateSpaceRejectsMissingSpaceWithoutCreatingIt(t *testing.T) {
 		t.Fatalf("missing space was unexpectedly created: err=%v", err)
 	}
 
-	if _, err := store.CreateSpace(ctx, &pb.Space{SpaceId: "crypto", Name: "Crypto", Owner: "owner-a"}); err != nil {
+	if _, err := store.CreateSpace(ctx, &pb.Space{SpaceId: "crypto", Name: "Crypto", Description: "desc-a"}); err != nil {
 		t.Fatal(err)
 	}
-	updated, err := store.UpdateSpace(ctx, &pb.Space{SpaceId: "crypto", Name: "Crypto V2", Owner: "owner-b", Status: "disabled"})
+	updated, err := store.UpdateSpace(ctx, &pb.Space{SpaceId: "crypto", Name: "Crypto V2", Description: "desc-b", Status: "disabled"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if updated.GetName() != "Crypto V2" || updated.GetOwner() != "owner-b" || updated.GetStatus() != "disabled" {
+	if updated.GetName() != "Crypto V2" || updated.GetDescription() != "desc-b" || updated.GetStatus() != "disabled" {
 		t.Fatalf("updated space = %+v", updated)
 	}
 }

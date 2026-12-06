@@ -188,16 +188,9 @@ func TestReconcilerPathsMatchTheCloudBaseline(t *testing.T) {
 	require.Nil(t, h.open())
 	h.scf.ResetWrites()
 
-	// 路径二：改环境与配置。云上的函数还留着日志改报日志中心之前的 MOOX_CLS_* 上报键、已废弃的受管键和一项人工加的键，
-	// 超时被改成了 30 秒；调用方密钥轮换后，下一次读回发现外部入口不一致，按已生效计划重推。写入后 MOOX_CLS_* 都没有了。
+	// 路径二：改环境与配置。云上的函数还带着一项人工加的键，超时被改成了 30 秒；
+	// 调用方密钥轮换后，下一次读回发现外部入口不一致，按已生效计划重推。
 	h.scf.Mutate(scfRefIn(name, "ap-singapore", testNamespace), func(function *cloudtest.Function) {
-		// 云函数日志改报日志中心之前下发的 7 个上报键：写入时要删掉（removedEnvironmentKeys）。
-		for _, key := range []string{"MOOX_CLS_ENABLED", "MOOX_CLS_ENDPOINT", "MOOX_CLS_LOGSET_ID", "MOOX_CLS_TOPIC_ID", "MOOX_CLS_SECRET_ID", "MOOX_CLS_SECRET_KEY", "MOOX_CLS_TIMEOUT_MS"} {
-			function.Info.Environment[key] = "legacy"
-		}
-		function.Info.Environment["MOOX_MARKET_FETCH_DNS_ROUTES_JSON"] = `{"retired":true}`
-		function.Info.Environment["MOOX_MARKET_FETCH_DNS_HASH"] = "retired-hash"
-		function.Info.Environment["MOOX_MARKET_FETCH_DNS_UPDATED_AT"] = "2026-01-01T00:00:00Z"
 		function.Info.Environment["OPERATOR_EXTRA"] = "kept"
 		function.Info.Timeout = 30
 	})

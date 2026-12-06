@@ -51,7 +51,6 @@ import (
 	"github.com/mooyang-code/moox/packages/lifecycle"
 	"github.com/mooyang-code/moox/packages/report"
 	"github.com/mooyang-code/moox/packages/tracecontext"
-	"github.com/prometheus/client_golang/prometheus"
 	"trpc.group/trpc-go/trpc-database/timer"
 	"trpc.group/trpc-go/trpc-go/log"
 	"trpc.group/trpc-go/trpc-go/server"
@@ -115,20 +114,20 @@ func initialize(
 			return instruments, nil
 		}
 	}
-	usMarket, err := usstock.NewMarket(nil, usstock.StorageMembers(gateway), stockSeed(exchange.ExchangeUSStock))
+	// 三个场所的标的范围都经网关读采集标签的启用成员（cn_a_share、hk_hsi、us_spx）。
+	usMarket, err := usstock.NewMarket(gateway, stockSeed(exchange.ExchangeUSStock))
 	if err != nil {
 		return nil, fmt.Errorf("美股行情：%w", err)
 	}
 	stockMarkets := wiring.StockMarkets{
-		AShare:  ashare.NewMarket(nil, stockSeed(exchange.ExchangeAShare)),
-		HKEX:    hkex.NewMarket(nil, stockSeed(exchange.ExchangeHKEX)),
+		AShare:  ashare.NewMarket(gateway, stockSeed(exchange.ExchangeAShare)),
+		HKEX:    hkex.NewMarket(gateway, stockSeed(exchange.ExchangeHKEX)),
 		USStock: usMarket,
 	}
 	if err := wiring.RegisterBuiltins(registry, stockMarkets); err != nil {
 		return nil, err
 	}
-	moduleMetrics, reporter := registerMetricsReporter(serverInstance)
-	tradeStore.SetModuleMetrics(moduleMetrics)
+	reporter := registerMetricsReporter(serverInstance)
 
 	manager := &traderuntime.Manager{
 		Accounts: tradeStore, PollInterval: 5 * time.Second,
@@ -162,6 +161,8 @@ func initialize(
 		return balanceMetrics.Attention(telemetry.AttentionBalanceSyncFailing, balanceLimit, now)
 	})
 	equityService := &equityapp.Service{Store: tradeStore, Adapters: manager, Exchanges: registry}
+	// 只读查询（持仓页的“是否到位”）用的权益源：和执行器同一套严格口径，只是挂在只读连接上。
+	queryEquity := &equityapp.Service{Store: tradeStore.ReadOnly(), Adapters: manager, Exchanges: registry}
 	equitySampler := traderuntime.NewEquitySampler(equityService)
 	registerEquitySamplerTimer(serverInstance, equitySampler)
 	fillReducer := &fillreduce.Reducer{Store: tradeStore, Enqueue: equitySampler.Enqueue}
@@ -174,45 +175,8 @@ func initialize(
 		Reducer:   fillReducer,
 		Enqueue:   equitySampler.Enqueue,
 		Exchanges: registry,
-	}
-	paperMatcher.Refresh = func(refreshCtx context.Context, tradingAccountID string) error {
-		adapter, adapterErr := manager.Adapter(tradingAccountID)
-		if adapterErr != nil {
-			return adapterErr
-		}
-		snapshot, snapshotErr := adapter.GetAccountSnapshot(refreshCtx)
-		if snapshotErr != nil {
-			return snapshotErr
-		}
-		account, accountErr := tradeStore.GetTradingAccountByID(refreshCtx, tradingAccountID)
-		if accountErr != nil {
-			return execution.InfrastructureError{Err: accountErr}
-		}
-		// 模拟盘快照的权益同样按统一公式落库（与实盘同步、权益采样一致）；估值失败保留适配器的值。
-		refreshed := store.SnapshotFromExchange(snapshot)
-		if equity, equityErr := equityService.ValueEquity(refreshCtx, account, refreshed, adapter); equityErr == nil {
-			refreshed.Equity = equity
-		}
-		err := tradeStore.Transaction(refreshCtx, func(tx *store.Tx) error {
-			// The paper snapshot is reconstructed from the same SQLite facts that
-			// back reservations. Advance the sync watermark together with it so
-			// the next order does not count already-reflected resting reservations
-			// a second time, while orders created after this refresh remain visible
-			// through GetUnreflectedReservation.
-			at := snapshot.ExchangeUpdatedAt.UnixMilli()
-			return tx.UpdateTradingAccountFacts(
-				account.SpaceID,
-				tradingAccountID,
-				account.FillCursors,
-				refreshed,
-				at,
-				at,
-			)
-		})
-		if err != nil {
-			return execution.InfrastructureError{Err: err}
-		}
-		return nil
+		// 成交后的快照刷新和实盘同步共用一套落库：权益按统一公式算。
+		Refresh: syncService.RefreshPaperSnapshot,
 	}
 	paperMatcher.DecideContext = (&executionpaper.Decider{Store: tradeStore, Adapters: manager, Exchanges: registry}).Decide
 	paperMatcherWorker := traderuntime.NewPaperMatcherWorker(paperMatcher, time.Second)
@@ -229,6 +193,10 @@ func initialize(
 		// 模拟盘没有交易所限频，批间隔缩短到 0.3 秒。
 		PaperMinBatchInterval: 300 * time.Millisecond,
 		RateStatus:            adapterRateStatus(manager),
+		// 按组合权益比例的调仓阈值与换算目标用同一个权益函数。
+		Equity: equityService,
+		// 持仓页的“是否到位”只读库，权益也走只读连接。
+		QueryEquity: queryEquity,
 		// 普通账户的第 4、6 阶段：钱包划转与归集；统一账户、OKX、模拟盘不会调用。
 		Transfers: &walletapp.Service{
 			Store: tradeStore, Adapters: manager,
@@ -246,7 +214,7 @@ func initialize(
 	lifeGate := &lifecycleGate{}
 	targetWorker := &traderuntime.TargetWorker{
 		Store: tradeStore, Executor: targetExecutor, Interval: time.Second,
-		Metrics: tradeStore.ModuleMetrics(), Gate: lifeGate.Open,
+		Gate: lifeGate.Open,
 	}
 	syncService.WakeTarget = targetWorker.WakeTarget
 	paperMatcher.WakeTarget = targetWorker.WakeTarget
@@ -510,9 +478,16 @@ func initialize(
 		DrawdownWarningThreshold: cfg.Portfolio.DrawdownWarningThreshold,
 	}
 	positionQuery := &positionapp.Query{Store: tradeStore.ReadOnly(), Adapters: manager}
+	// 净敞口占比的分母调同一个组合权益函数，但走只读连接：管理台的查询不占写连接（和持仓查询一致）。
+	// 余额与报价的有效期都放到展示口径的 5 分钟，和它只读的报价缓存对得上。
+	displayEquity := &equityapp.Service{
+		Store: tradeStore.ReadOnly(), Adapters: manager, Exchanges: registry,
+		SourceMaxAge: equityapp.DisplayQuoteMaxAge,
+	}
 	portfolioService := &portfolioapp.Service{
 		Store:                         tradeStore,
 		Positions:                     positionQuery,
+		Equity:                        displayEquity,
 		Klines:                        publicKlines,
 		ConcentrationWarningThreshold: cfg.Portfolio.ConcentrationWarningThreshold,
 	}
@@ -529,6 +504,7 @@ func initialize(
 		&rpc.LogicalAccountServer{
 			LogicalAccounts: logicalAccounts,
 			Performance:     performanceService,
+			Equity:          displayEquity,
 			Store:           tradeStore,
 			Flatten: func(
 				callCtx context.Context,
@@ -685,34 +661,25 @@ func recheckInspection(worker *traderuntime.InspectionWorker, spaceID, accountID
 }
 
 // registerMetricsReporter 注册指标上报；返回的处理器在健康检查注册时接上就绪判断与生命周期（见 registerHealth）。
-func registerMetricsReporter(serverInstance *server.Server) (*report.ModuleMetrics, *report.Handler) {
+func registerMetricsReporter(serverInstance *server.Server) *report.Handler {
 	if serverInstance == nil {
-		return nil, nil
-	}
-	moduleMetrics, err := report.NewModuleMetrics(
-		prometheus.DefaultRegisterer,
-		"trade",
-		report.HealthCheckIDsForModule("trade"),
-	)
-	if err != nil {
-		log.Warnf("trade module metrics disabled: %v", err)
-		return nil, nil
+		return nil
 	}
 	handler, err := report.NewHandler(report.DefaultConfig("trade", "trade"))
 	if err != nil {
 		log.Warnf("trade metrics reporter disabled: %v", err)
-		return moduleMetrics, nil
+		return nil
 	}
 	service := serverInstance.Service("trpc.moox.trade.metrics.timer")
 	if service == nil {
 		log.Warn("trade metrics timer service is not configured")
-		return moduleMetrics, nil
+		return nil
 	}
 	timer.RegisterHandlerService(
 		service,
 		handler.Handle,
 	)
-	return moduleMetrics, handler
+	return handler
 }
 
 func registerEquitySamplerTimer(

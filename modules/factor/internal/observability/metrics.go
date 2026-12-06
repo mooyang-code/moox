@@ -54,16 +54,16 @@ func NewMetrics(registerer prometheus.Registerer) (*Metrics, error) {
 			Name: "factor_last_period_time", Help: "Unix timestamp of the most recently computed period.",
 		}, []string{"task"}),
 		GapPending: prometheus.NewGauge(prometheus.GaugeOpts{
-			Name: "factor_gap_pending", Help: "Number of window-gap entries waiting to be repaired.",
+			Name: "factor_gap_pending", Help: "跳过账本里等待恢复的 (标的, 周期, 因子) 条目数（预热与取不到数都算）。",
 		}),
 		GapSkipped: prometheus.NewCounter(prometheus.CounterOpts{
-			Name: "factor_gap_skipped_total", Help: "Number of (subject, period, factor) entries skipped because of a window gap.",
+			Name: "factor_gap_skipped_total", Help: "实时周期里除预热以外跳过的 (标的, 周期, 因子) 条目数（例如本期数据取不到）；窗口还没载入完成的预热跳过不计入。",
 		}),
 		GapGaveUp: prometheus.NewCounter(prometheus.CounterOpts{
-			Name: "factor_gap_gave_up_total", Help: "Number of window-gap entries given up and left for manual repair.",
+			Name: "factor_gap_gave_up_total", Help: "超过 gap.give_up_after 仍补不上、交给人工的跳过条目数。",
 		}),
 		GapLedgerDegraded: prometheus.NewGauge(prometheus.GaugeOpts{
-			Name: "factor_gap_ledger_degraded", Help: "1 when the last window-gap ledger write failed.",
+			Name: "factor_gap_ledger_degraded", Help: "最近一次写跳过账本失败时为 1。",
 		}),
 		SeriesChangeGaps: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "factor_series_change_gaps_total", Help: "Number of times a local series source lost its change-log cursor and needs reconciliation.",

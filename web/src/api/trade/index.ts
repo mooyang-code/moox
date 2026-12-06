@@ -1,19 +1,20 @@
 import { call, RequestError } from "@/api/http";
 import { ErrorCode } from "@/api/ret-info";
+import { readAllPages } from "@/api/read-all-pages";
 
 /** 交易账户的交易所会话还没有启动（ErrorCode.TRADE_SESSION_NOT_READY = 19）：请求没有发到交易所，等几秒重试即可。 */
 export function isTradeSessionNotReady(error: unknown): boolean {
-  return error instanceof RequestError && error.hasCode(ErrorCode.TRADE_SESSION_NOT_READY, "TRADE_SESSION_NOT_READY");
+  return error instanceof RequestError && error.hasCode(ErrorCode.TRADE_SESSION_NOT_READY);
 }
 
 /** 执行账户上已有持仓或挂单，加入组合要确认接管（ErrorCode.TRADE_ADOPTION_REQUIRED = 20）。 */
 export function isTradeAdoptionRequired(error: unknown): boolean {
-  return error instanceof RequestError && error.hasCode(ErrorCode.TRADE_ADOPTION_REQUIRED, "TRADE_ADOPTION_REQUIRED");
+  return error instanceof RequestError && error.hasCode(ErrorCode.TRADE_ADOPTION_REQUIRED);
 }
 
 /** 对象不存在（ErrorCode.NOT_FOUND）。 */
 export function isTradeNotFound(error: unknown): boolean {
-  return error instanceof RequestError && error.hasCode(ErrorCode.NOT_FOUND, "NOT_FOUND");
+  return error instanceof RequestError && error.hasCode(ErrorCode.NOT_FOUND);
 }
 import type {
   AccountResponse,
@@ -88,6 +89,14 @@ export function listTradingAccounts(req: ListTradingAccountsReq = {}) {
     "ListTradingAccounts",
     req
   );
+}
+
+/** 读全部执行账户：按 has_more 逐页读完。 */
+export function listAllTradingAccounts(): Promise<TradingAccount[]> {
+  return readAllPages(async page => {
+    const rsp = await listTradingAccounts({ page: { page, size: 200 } });
+    return { items: rsp.accounts || [], hasMore: rsp.page_result?.has_more === true };
+  });
 }
 
 export function setLeverage(req: { trading_account_id: string; instrument_id: string; leverage: string }) {
@@ -189,6 +198,14 @@ export function listLogicalAccounts(page: Page = {}) {
     "ListLogicalAccounts",
     { page }
   );
+}
+
+/** 读全部组合：按 has_more 逐页读完，不靠写死的大页。 */
+export function listAllLogicalAccounts(): Promise<LogicalAccount[]> {
+  return readAllPages(async page => {
+    const rsp = await listLogicalAccounts({ page, size: 200 });
+    return { items: rsp.logical_accounts || [], hasMore: rsp.page_result?.has_more === true };
+  });
 }
 
 export function updateLogicalAccount(logical_account_id: string, name: string) {

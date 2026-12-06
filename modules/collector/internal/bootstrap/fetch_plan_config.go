@@ -13,6 +13,7 @@ import (
 	"github.com/mooyang-code/moox/packages/gatewayauth"
 	"gopkg.in/yaml.v3"
 
+	"github.com/mooyang-code/moox/modules/collector/internal/cloud"
 	"github.com/mooyang-code/moox/modules/collector/internal/egressbalance"
 	"github.com/mooyang-code/moox/modules/collector/internal/fetchplan"
 	"github.com/mooyang-code/moox/modules/collector/internal/marketfetch"
@@ -22,7 +23,8 @@ import (
 // SCFPlanConfig 是定时触发采集的函数部署参数。网络（VPC、子网）按地域放在 scf_regions，
 // 每个空间与市场使用的地域放在 scf_markets，函数访问外部入口的地址放在 entry_routes（vpc 地域是私网地址，public 地域是公网地址）。
 type SCFPlanConfig struct {
-	CloudAccountID string `yaml:"cloud_account_id"`
+	// CloudAccount 是 Collector 调腾讯云用的那一个账号：只有一份，没有接口能改，换账号就是改配置后重新部署。
+	CloudAccount SCFCloudAccountConfig `yaml:"cloud_account"`
 	// PackageName 是代码包的包名：每轮取这个包名最新的可用代码包（上传新版本后函数自动升级）。
 	PackageName string `yaml:"package_name"`
 	MemoryMB    int    `yaml:"memory_mb"`
@@ -39,6 +41,24 @@ type SCFPlanConfig struct {
 	Fetch       SCFPlanFetchConfig          `yaml:"fetch"`
 	// Spaces 是按空间的覆盖项：每函数标的数与拉取参数（stockcn 与 crypto 的限流、取数时刻不同）。
 	Spaces map[string]SCFPlanSpaceConfig `yaml:"spaces"`
+}
+
+// SCFCloudAccountConfig 是云账号：密钥 ID 指向 Admin SecretMgr 里类别 cloud、厂商 tencent 的那条密钥（这里不放密钥本身），
+// COS 地域与桶是代码包的存放位置。
+type SCFCloudAccountConfig struct {
+	// AccountID 是云账号标识：腾讯云按子账号限频，限流配额以它为准。
+	AccountID          string `yaml:"account_id"`
+	CredentialSecretID string `yaml:"credential_secret_id"`
+	COSRegion          string `yaml:"cos_region"`
+	COSBucket          string `yaml:"cos_bucket"`
+}
+
+// account 返回 internal/cloud 用的云账号。
+func (a SCFCloudAccountConfig) account() cloud.Account {
+	return cloud.Account{
+		AccountID: strings.TrimSpace(a.AccountID), CredentialSecretID: strings.TrimSpace(a.CredentialSecretID),
+		COSRegion: strings.TrimSpace(a.COSRegion), COSBucket: strings.TrimSpace(a.COSBucket),
+	}
 }
 
 // SCFPlanFetchConfig 是下发给函数的拉取参数（按数据源）。
@@ -328,8 +348,13 @@ func (c *Config) validateSCFPlan() error {
 		return nil
 	}
 	plan := c.SCFPlan
-	if plan.CloudAccountID == "" {
-		return fmt.Errorf("scf_plan requires cloud_account_id when scf_markets is configured")
+	for name, value := range map[string]string{
+		"account_id": plan.CloudAccount.AccountID, "credential_secret_id": plan.CloudAccount.CredentialSecretID,
+		"cos_region": plan.CloudAccount.COSRegion, "cos_bucket": plan.CloudAccount.COSBucket,
+	} {
+		if strings.TrimSpace(value) == "" {
+			return fmt.Errorf("scf_plan.cloud_account.%s is required when scf_markets is configured", name)
+		}
 	}
 	if plan.SymbolsPerFunction < 1 || plan.SymbolsPerFunction > 200 || plan.MemoryMB < 64 || plan.MaxConcurrentOperations < 1 {
 		return fmt.Errorf("scf_plan has an out-of-range symbols_per_function, memory_mb or max_concurrent_operations")
@@ -415,7 +440,7 @@ func (c *Config) fetchPlanDeploy(spaceID string) (fetchplan.PlanDeploy, error) {
 	environment["MOOX_SPACE_ID"] = strings.ToLower(spaceID)
 	// 命名空间不可配置：固定为 moox-<空间>-plan（对账器按 tencentenv.PlanNamespace 算），函数归属按它判断。
 	return fetchplan.PlanDeploy{
-		CloudAccountID: c.SCFPlan.CloudAccountID, PackageName: c.SCFPlan.PackageName, MemoryMB: c.SCFPlan.MemoryMB,
+		PackageName: c.SCFPlan.PackageName, MemoryMB: c.SCFPlan.MemoryMB,
 		BaseEnvironment: environment, Networks: c.SCFRegions, NamespaceCapacity: maxFunctionsPerNamespace,
 	}, nil
 }

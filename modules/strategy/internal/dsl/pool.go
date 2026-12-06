@@ -570,8 +570,6 @@ func ValidatePoolMember(pool Strategy, id string, member Strategy) error {
 		return fmt.Errorf("成员 %s 引用的策略用了 factor_params：多个成员可能给同一个可变成员写参数，池成员不能用", id)
 	case len(member.Sources) > 0:
 		return fmt.Errorf("成员 %s 引用的策略写了 sources：池成员第一版不能使用附加列来源", id)
-	case len(member.ReferenceMarkets) > 0:
-		return fmt.Errorf("成员 %s 引用的策略写了 market.reference：池成员不能绑定参考市场", id)
 	case member.Bar != "" && member.Bar != pool.Bar:
 		return fmt.Errorf("成员 %s 的 bar 是 %s，与池的 bar %s 不一致", id, member.Bar, pool.Bar)
 	}

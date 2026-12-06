@@ -1,4 +1,4 @@
-import type { DataKind, FieldValueType } from "@/api/storage/types";
+import { DataKind, type FieldValueType } from "@/api/storage/types";
 
 export interface AdminPagination {
   current: number;
@@ -12,7 +12,6 @@ export interface AdminPagination {
 export interface SelectOption<T extends string | number = string> {
   label: string;
   value: T;
-  aliases?: Array<string | number>;
 }
 
 export interface PageResultTotal {
@@ -63,18 +62,9 @@ export function statusLabel(status?: string) {
   }
 }
 
-export function jsonText(value?: string) {
-  return value?.trim() || "{}";
-}
-
 export const statusOptions: SelectOption[] = [
   { label: "启用", value: "active" },
   { label: "禁用", value: "disabled" }
-];
-
-export const dataKindOptions: SelectOption<DataKind>[] = [
-  { label: "记录", value: "DATA_KIND_RECORD", aliases: [1, "record"] },
-  { label: "时序", value: "DATA_KIND_TIME_SERIES", aliases: [2, "time_series"] }
 ];
 
 export type CanonicalFieldValueType = "string" | "int" | "double" | "bool" | "time" | "json" | "bytes";
@@ -92,28 +82,21 @@ export const canonicalFieldValueTypeOptions: SelectOption<CanonicalFieldValueTyp
 const VALUE_TYPE_MAP: Record<string, CanonicalFieldValueType> = {
   "1": "string",
   string: "string",
-  field_value_type_string: "string",
   "2": "int",
   int: "int",
-  field_value_type_int: "int",
   "3": "double",
   double: "double",
-  field_value_type_double: "double",
   "4": "bool",
   bool: "bool",
-  field_value_type_bool: "bool",
   "5": "time",
   time: "time",
-  field_value_type_time: "time",
   "6": "json",
   json: "json",
-  field_value_type_json: "json",
   "7": "bytes",
-  bytes: "bytes",
-  field_value_type_bytes: "bytes"
+  bytes: "bytes"
 };
 
-/** 统一 Collector 小写类型名与 Storage 枚举/数字到标准值类型键。 */
+/** 统一 Collector 小写类型名与 Storage 的枚举数字到标准值类型键。 */
 export function normalizeFieldValueType(value?: FieldValueType | string | null): CanonicalFieldValueType | "" {
   if (value === undefined || value === null) return "";
   const key = String(value).trim().toLowerCase();
@@ -123,7 +106,7 @@ export function normalizeFieldValueType(value?: FieldValueType | string | null):
 export function fieldValueTypeLabel(value?: FieldValueType | string | null): string {
   const normalized = normalizeFieldValueType(value);
   if (normalized) return optionLabel(canonicalFieldValueTypeOptions, normalized);
-  if (value === undefined || value === null || value === "" || value === 0 || value === "FIELD_VALUE_TYPE_UNSPECIFIED") {
+  if (value === undefined || value === null || value === "" || value === 0) {
     return "—";
   }
   return String(value);
@@ -140,10 +123,10 @@ export function fillStrategyLabel(fill?: string | null): string {
 
 export function optionLabel<T extends string | number>(options: SelectOption<T>[], value?: T | null) {
   if (value === undefined || value === null || value === "") return "-";
-  const matched = options.find(item => item.value === value || item.aliases?.some(alias => alias === value));
+  const matched = options.find(item => item.value === value);
   return matched?.label || String(value);
 }
 
-export function isTimeSeriesDataKind(value?: DataKind | string | number) {
-  return value === "DATA_KIND_TIME_SERIES" || value === "time_series" || value === 2;
+export function isTimeSeriesDataKind(value?: DataKind) {
+  return value === DataKind.TIME_SERIES;
 }

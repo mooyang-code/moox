@@ -421,13 +421,12 @@
 </template>
 
 <script setup lang="ts">
-import { StaleSpaceRequestError } from "@/api/admin/stale-space";
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { Message, Modal } from "@arco-design/web-vue";
 import { useRoute, useRouter } from "vue-router";
 import { cancelReplay, getInstance, getReplay, listReplayBars, listReplays, startReplay } from "@/api/strategy";
 import type { PagedList } from "@/api/strategy";
-import type { Replay, ReplayBar } from "@/api/strategy-types";
+import type { Replay, ReplayBar } from "@/api/strategy/types";
 import { reportError, serverNow } from "@/api/http";
 import { listAllFactorTasks } from "@/api/factor";
 import type { FactorTask } from "@/api/factor/types";
@@ -453,6 +452,8 @@ import { buildReplayQuery, parseReplayQuery, type ReplayQueryState } from "@/vie
 import ReplayRecordList from "@/views/strategy/replay/replay-record-list.vue";
 import PoolDetail from "@/views/strategy/components/strategy-pool-detail.vue";
 import { saveBlob } from "@/utils/download";
+import { createLatestRequestGuard, type LatestRequest } from "@/utils/latest-request";
+import { createSubmitScope } from "@/utils/submit-scope";
 import { formatInstant, toInstantMs } from "@/utils/time-zone";
 import { useDisplayZone } from "@/hooks/useDisplayZone";
 import { usePolling } from "@/hooks/usePolling";
@@ -551,18 +552,21 @@ const form = reactive<ReplayFormState>({
   funding_column: "",
   input: "view"
 });
-// generation 随空间切换递增：旧空间发出的请求返回后一律丢弃；selectRequest 让被新选择取代的详情请求作废。
-// listSeq 是列表请求的发出序号，listApplied 是已应用的最新序号：晚返回的旧请求（或旧页）不能覆盖新结果；
-// listLoadingSeq 只跟踪手动加载，决定加载状态何时结束；tableLoadingRequest 同样只跟踪表格的手动加载。
-let generation = 0;
-let selectRequest = 0;
-let tableRequest = 0;
-let tableLoadingRequest = 0;
-let listSeq = 0;
-let listApplied = 0;
-let listLoadingSeq = 0;
-// userPicks 是用户在列表里手动选择的次数：发起回放等待列表期间用户另选过，就不再切到新回放。
-let userPicks = 0;
+// 请求作废：被更晚发出的同类请求取代、或页面卸载（含切换空间整页重建）后，返回的结果与错误一律丢弃。
+// 列表：手动加载、翻页与轮询共用 listGuard，只应用最后发出的一次；加载态只跟踪手动加载（listLoadingGuard），
+// 手动加载进行中不发轮询（见 pollTick），所以轮询不会让手动加载的结果作废。
+const listGuard = createLatestRequestGuard();
+const listLoadingGuard = createLatestRequestGuard();
+// 选择：每次选择开始一个新令牌（selection），表格翻页、重试与轮询刷新都挂在当前选择上，换选择后一并作废。
+const selectGuard = createLatestRequestGuard();
+let selection: LatestRequest = selectGuard.begin();
+// 表格：只应用最后发出的表格请求；遮罩只跟踪手动加载（tableLoadingGuard）。
+const tableGuard = createLatestRequestGuard();
+const tableLoadingGuard = createLatestRequestGuard();
+// 发起回放后等列表期间用户另选过回放（列表点选、前进后退），就不再切到新回放：另选时作废发起时拿到的令牌。
+const autoSelectGuard = createLatestRequestGuard();
+// 页面作用域：卸载后，计算任务、发起与取消的返回不再操作界面。
+const pageScope = createSubmitScope();
 // tableRefreshPending 是表格落后于服务端、需要再静默刷新一次的回放：手动请求在途时被跳过的后台刷新、失败的后台刷新
 // 都记在这里；之后任何一次对它的表格请求发出时清除（读到的数据是此刻之后的），请求失败或又被跳过会重新记下。
 let tableRefreshPending = "";
@@ -659,18 +663,16 @@ async function loadStrategies() {
     await strategyStore.loadAllStrategies(200);
     errors.strategies = "";
   } catch (err) {
-    if (err instanceof StaleSpaceRequestError) return; // 切换空间时主视图会整页重建，忽略旧实例的取消错误
     errors.strategies = `策略定义加载失败：${err instanceof Error ? err.message : "未知错误"}`;
   }
 }
 
 /**
- * 应用一次列表响应：已有更新的响应、页码已变或空间已切换时丢弃，返回是否应用。
+ * 应用一次列表响应：之后又发出过列表请求（手动加载、翻页；翻页必然发出新请求）或页面已卸载时丢弃，返回是否应用。
  * 还没有选中回放时选中第一条：手动加载与轮询哪个先应用都会触发，选择在后台进行，不拖住列表的加载态。
  */
-function applyReplayList(gen: number, seq: number, page: number, result: PagedList<Replay>): boolean {
-  if (gen !== generation || seq <= listApplied || page !== replayPage.value) return false;
-  listApplied = seq;
+function applyReplayList(request: LatestRequest, result: PagedList<Replay>): boolean {
+  if (!request.isLatest()) return false;
   readAt.value = formatInstant(Date.now(), displayZone.value, "clock");
   replays.value = result.items;
   replayTotal.value = result.page.total;
@@ -681,19 +683,16 @@ function applyReplayList(gen: number, seq: number, page: number, result: PagedLi
 }
 
 async function loadReplays() {
-  const gen = generation;
-  const seq = ++listSeq;
-  const loadingSeq = ++listLoadingSeq;
-  const page = replayPage.value;
+  const request = listGuard.begin();
+  const loading = listLoadingGuard.begin();
   listLoading.value = true;
   try {
-    const result = await listReplays({ page, size: replayPageSize });
-    if (applyReplayList(gen, seq, page, result)) pollFailures.value = 0;
+    const result = await listReplays({ page: replayPage.value, size: replayPageSize });
+    if (applyReplayList(request, result)) pollFailures.value = 0;
   } catch (err) {
-    if (gen === generation && seq > listApplied)
-      errors.list = `回放列表加载失败：${err instanceof Error ? err.message : "未知错误"}`;
+    if (request.isLatest()) errors.list = `回放列表加载失败：${err instanceof Error ? err.message : "未知错误"}`;
   } finally {
-    if (gen === generation && loadingSeq === listLoadingSeq) listLoading.value = false;
+    if (loading.isLatest()) listLoading.value = false;
   }
 }
 
@@ -704,24 +703,24 @@ function changeReplayPage(page: number) {
 }
 
 async function loadTasks() {
-  const gen = generation;
   const spaceId = spaceStore.selectedSpaceId;
   if (!spaceId) return;
+  const mounted = pageScope.begin();
   tasksLoading.value = true;
   try {
     const items = (await listAllFactorTasks()).map(info => info.factor_task);
-    if (gen !== generation) return;
+    if (!mounted.isCurrent()) return;
     // 只列当前空间里已经建出结果数据集的任务（创建中的还没有结果 View）。
     tasks.value = items.filter(task => task.space_id === spaceId && task.status !== "pending");
     errors.tasks = "";
   } catch (err) {
-    if (gen === generation) errors.tasks = `计算任务列表加载失败：${err instanceof Error ? err.message : "未知错误"}`;
+    if (mounted.isCurrent()) errors.tasks = `计算任务列表加载失败：${err instanceof Error ? err.message : "未知错误"}`;
   } finally {
-    if (gen === generation) tasksLoading.value = false;
+    if (mounted.isCurrent()) tasksLoading.value = false;
   }
 }
 
-/** 从已加载的 brief 记录之后增量读取；isCurrent 为假表示请求已被新选择或空间切换取代，返回 null。 */
+/** 从已加载的 brief 记录之后增量读取；isCurrent 为假表示请求已被新选择取代或页面已卸载，返回 null。 */
 async function fetchSeries(replayId: string, known: ReplayBar[], isCurrent: () => boolean): Promise<ReplayBar[] | null> {
   let merged = known;
   for (let page = Math.floor(known.length / seriesPageSize) + 1; ; page += 1) {
@@ -733,17 +732,17 @@ async function fetchSeries(replayId: string, known: ReplayBar[], isCurrent: () =
 }
 
 /**
- * 读取表格当前页的完整记录（含目标与持仓）。被更新的表格请求、选择或空间切换取代时丢弃结果与错误；
+ * 读取表格当前页的完整记录（含目标与持仓）。被更新的表格请求或选择取代（含页面卸载）时丢弃结果与错误；
  * 成功时清除表格的错误。silent 用于后台轮询：失败交给轮询计数，不在页面上单独提示。
  */
 async function loadTablePage(replayId: string, isCurrent: () => boolean, silent = false) {
-  const requestId = ++tableRequest;
+  const request = tableGuard.begin();
   // 轮询刷新不显示加载遮罩：运行中的回放停在末页时，每 5 秒闪一次会很干扰。
-  const loadingId = silent ? 0 : ++tableLoadingRequest;
-  const live = () => isCurrent() && requestId === tableRequest;
+  const loading = silent ? null : tableLoadingGuard.begin();
+  const live = () => isCurrent() && request.isLatest();
   if (tableRefreshPending === replayId) tableRefreshPending = "";
   const page = tablePage.value;
-  if (!silent) tableLoading.value = true;
+  if (loading) tableLoading.value = true;
   try {
     const result = await listReplayBars(replayId, { page, size: tablePageSize });
     if (!live()) return;
@@ -766,7 +765,7 @@ async function loadTablePage(replayId: string, isCurrent: () => boolean, silent 
     tableRefreshPending = replayId;
     errors.table = `周期记录加载失败：${err instanceof Error ? err.message : "未知错误"}`;
   } finally {
-    if (!silent && loadingId === tableLoadingRequest) {
+    if (loading?.isLatest()) {
       tableLoading.value = false;
       // 手动请求在途时跳过了后台刷新：回放可能已经结束、轮询不会再刷新表格，这里补一次，免得表格停在手动请求读到的旧快照上。
       if (tableRefreshPending === replayId && isCurrent()) {
@@ -801,7 +800,7 @@ function maybeAwaitMetrics(replay: Replay, observedCancel: boolean) {
 
 /** 用户在列表里选择一个回放。 */
 function pick(replayId: string) {
-  userPicks += 1;
+  autoSelectGuard.invalidate();
   writeQuery({ replayId, barPage: 1 }, "push");
   void select(replayId);
 }
@@ -811,9 +810,8 @@ function pick(replayId: string) {
  * 当前页（取消后的整体重读）。
  */
 async function select(replayId: string, options: { observedCancel?: boolean; keepTablePage?: boolean; tablePage?: number } = {}) {
-  const requestId = ++selectRequest;
-  const gen = generation;
-  const isCurrent = () => requestId === selectRequest && gen === generation;
+  selection = selectGuard.begin();
+  const isCurrent = selection.isLatest;
   const page = options.tablePage ?? (options.keepTablePage && selectedId.value === replayId ? tablePage.value : 1);
   // 自动选择、发起后选择等没有经过 pick 的入口也要让 URL 指向当前对象（已指向时不动）。
   writeQuery({ replayId, barPage: page });
@@ -851,10 +849,7 @@ async function select(replayId: string, options: { observedCancel?: boolean; kee
 function changeTablePage(page: number) {
   tablePage.value = page;
   writeQuery({ barPage: page });
-  const replayId = selectedId.value;
-  const requestId = selectRequest;
-  const gen = generation;
-  void loadTablePage(replayId, () => requestId === selectRequest && gen === generation && selectedId.value === replayId);
+  void loadTablePage(selectedId.value, selection.isLatest);
 }
 
 function retryDetail() {
@@ -862,11 +857,7 @@ function retryDetail() {
 }
 
 function retryTable() {
-  const replayId = selectedId.value;
-  const requestId = selectRequest;
-  const gen = generation;
-  if (replayId)
-    void loadTablePage(replayId, () => requestId === selectRequest && gen === generation && selectedId.value === replayId);
+  if (selectedId.value) void loadTablePage(selectedId.value, selection.isLatest);
 }
 
 /** 所选回放是否还需要轮询：排队或运行中，或刚取消、部分指标尚未写入（最多等 2 分钟），或表格落后、待刷新。 */
@@ -886,9 +877,7 @@ async function refreshSelected() {
   const current = selected.value;
   if (!current || !selectedNeedsRefresh()) return;
   const replayId = current.replay_id;
-  const requestId = selectRequest;
-  const gen = generation;
-  const isCurrent = () => requestId === selectRequest && gen === generation && selectedId.value === replayId;
+  const isCurrent = selection.isLatest;
   const replay = await getReplay(replayId);
   if (!isCurrent()) return;
   const all = await fetchSeries(replayId, series.value, isCurrent);
@@ -915,8 +904,8 @@ async function start() {
   const source = replaySourceOf(form);
   if (errors.start || !source || !form.range) return;
   const [startTime, endTime] = form.range;
-  const gen = generation;
-  const picks = userPicks;
+  const mounted = pageScope.begin();
+  const autoSelect = autoSelectGuard.begin();
   const fundingColumn = replayFundingColumn(form);
   starting.value = true;
   try {
@@ -931,7 +920,7 @@ async function start() {
       ...(fundingColumn ? { funding_column: fundingColumn } : {}),
       input: form.input
     });
-    if (gen !== generation) return;
+    if (!mounted.isCurrent()) return;
     Message.success(
       `回放已排队：共 ${started.bar_count} 根，首根 ${formatInstant(started.first_bar_end, displayZone.value)}，末根 ${formatInstant(started.last_bar_end, displayZone.value)}`
     );
@@ -940,11 +929,11 @@ async function start() {
     writeQuery({ page: 1 });
     await loadReplays();
     // 等待期间用户在列表里另选了回放：尊重用户的选择，不再切到新回放。
-    if (gen !== generation || userPicks !== picks) return;
+    if (!mounted.isCurrent() || !autoSelect.isLatest()) return;
     // 列表原先为空时，列表加载会自动选中第一条（就是新回放），已经在加载，不必再选一次。
     if (selectedId.value !== started.replay.replay_id) await select(started.replay.replay_id);
   } catch (err) {
-    if (gen === generation) errors.start = `回放发起失败：${err instanceof Error ? err.message : "未知错误"}`;
+    if (mounted.isCurrent()) errors.start = `回放发起失败：${err instanceof Error ? err.message : "未知错误"}`;
   } finally {
     starting.value = false;
   }
@@ -964,19 +953,19 @@ function confirmCancel() {
 async function cancel() {
   // 只能取消正在显示的回放：切换选择后详情尚未加载完成时不能作用在旧回放上。
   if (!selected.value || selected.value.replay_id !== selectedId.value) return;
-  const gen = generation;
+  const mounted = pageScope.begin();
   const replayId = selected.value.replay_id;
   cancelling.value = true;
   try {
     await cancelReplay(replayId);
-    if (gen !== generation) return;
+    if (!mounted.isCurrent()) return;
     await loadReplays();
     // 取消后整体重读：补上取消前写入的最后几根，表格停在当前页；本页取消成功即进入等待部分指标。
-    if (gen === generation && selectedId.value === replayId)
+    if (mounted.isCurrent() && selectedId.value === replayId)
       await select(replayId, { observedCancel: true, keepTablePage: true });
   } catch (err) {
-    // 切换空间后，旧空间的取消失败不再提示。
-    if (gen === generation) reportError(err);
+    // 页面卸载（含切换空间整页重建）后，旧页面的取消失败不再提示。
+    if (mounted.isCurrent()) reportError(err);
   } finally {
     cancelling.value = false;
   }
@@ -1039,22 +1028,21 @@ function applyRouteSelection() {
 async function pollTick() {
   clock.value = Date.now();
   if (awaitingMetrics.value && clock.value > awaitingMetrics.value.until) awaitingMetrics.value = null;
+  // 手动加载、翻页还没返回时这一轮不发：轮询作为更晚发出的请求会让翻页的结果作废，轮询再失败时页码已是新页、
+  // 列表却还是旧页，翻页自己的错误也不显示。下一轮再刷新。
+  if (listLoading.value) return;
   // 所选回放不在当前列表页时也要刷新：轮询条件看列表与所选回放两处。
   if (!replays.value.some(item => item.status === "queued" || item.status === "running") && !selectedNeedsRefresh()) return;
-  {
-    const gen = generation;
-    const seq = ++listSeq;
-    const page = replayPage.value;
-    try {
-      // 轮询请求不弹全局错误：失败由下面的计数在页面上统一提示，断网时不会每 5 秒弹出一串错误。
-      const result = await listReplays({ page, size: replayPageSize });
-      if (gen !== generation) return;
-      applyReplayList(gen, seq, page, result);
-      await refreshSelected();
-      if (gen === generation) pollFailures.value = 0;
-    } catch {
-      if (gen === generation) pollFailures.value += 1;
-    }
+  const request = listGuard.begin();
+  try {
+    // 轮询请求不弹全局错误：失败由下面的计数在页面上统一提示，断网时不会每 5 秒弹出一串错误。
+    const result = await listReplays({ page: replayPage.value, size: replayPageSize });
+    // 之后又发出过列表请求（手动加载、翻页）或页面已卸载：这一轮作废，下一轮再刷新所选回放。
+    if (!applyReplayList(request, result)) return;
+    await refreshSelected();
+    pollFailures.value = 0;
+  } catch {
+    if (request.isLatest()) pollFailures.value += 1;
   }
 }
 usePolling(pollTick, 5000);
@@ -1091,18 +1079,18 @@ watch(
     }
     if (replayId !== selectedId.value) {
       // 外部导航（前进后退、深链接）等同用户另选：发起回放等待期间发生时，完成后不再抢选新回放。
-      userPicks += 1;
+      autoSelectGuard.invalidate();
       void select(replayId, { tablePage: barPage });
     } else if (barPage !== tablePage.value) changeTablePage(barPage);
   }
 );
 
 onBeforeUnmount(() => {
-  // 作废进行中的请求：返回后不再翻页读取。
+  // 作废进行中的请求：返回后不再写界面，也不再接着读取（列表自动选择、详情翻页、表格补刷新）。
   replayKline.reset();
-  generation += 1;
-  selectRequest += 1;
-  tableRequest += 1;
+  pageScope.invalidate();
+  listGuard.invalidate();
+  selectGuard.invalidate();
 });
 </script>
 

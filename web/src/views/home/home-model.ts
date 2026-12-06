@@ -1,87 +1,23 @@
-import type { ActivityLogItem } from "@/api/admin/activity";
+import type { LogRow } from "@/api/logcenter";
 import type { HistorySeed } from "@/api/collector/runtime-status";
-import { ACTIVITY_CATEGORY_LABELS } from "@/components/activity-log/activity-log";
+import { keyEventLabel } from "@/components/key-events/key-events";
 import type { FactorTaskInfo } from "@/api/factor/types";
 import type { HealthAlert, HealthHost, HealthOverview, LifecycleColor } from "@/api/monitor";
-import type { StrategyInstance, StrategyTargetSnapshot } from "@/api/strategy-types";
+import type { StrategyInstance, StrategyTargetSnapshot } from "@/api/strategy/types";
 import { seedEtaText } from "@/views/collector/runtime-status/runtime-status-model";
 import { freqSeconds, runBarLag, taskHealth } from "@/views/factor/shared/health";
-import { statusLabel } from "@/views/ops/monitor/health-display";
 import { collectorTasksPath, factorTasksPath, opsHostsPath, opsMonitorPath } from "@/router/links";
 import { detailLink, instancesLink, type StrategyLink } from "@/views/strategy/links";
 import { percent, rankTargets, targetStateTag } from "@/views/strategy/model";
 import { pendingItems, sortInstancesByPriority, stateOf } from "@/views/strategy/attention-model";
 import { isTrialInstance } from "@/views/strategy/running/running-model";
-import { formatInstant, marketTime, toInstantMs } from "@/utils/time-zone";
-
-/** 首页统一的状态色：正常、需要关注、异常、无观测。 */
-export type Tone = "ok" | "warn" | "bad" | "idle";
+import { formatInstant, fullTime, marketTime, relativeMs, relativeTime, toInstantMs } from "@/utils/time-zone";
+import { durationText, toSeconds } from "@/utils/duration";
+import { classify, statusLabel, type Tone } from "@/views/ops/monitor/health-display";
+import { severityTone } from "@/views/ops/monitor/monitor-model";
+import { hasInt64 } from "@/utils/int64";
 
 export type HomeTarget = string | StrategyLink;
-
-/** 数据集的显示名称，用来把监控、日志里的内部 ID 换成人能读的名字。 */
-export interface NameBook {
-  datasets: Record<string, string>;
-}
-
-export function toneOf(status?: string): Tone {
-  if (status === "healthy") return "ok";
-  if (status === "degraded") return "warn";
-  if (status === "down") return "bad";
-  return "idle";
-}
-
-/** int64 在 ProtoJSON 里是字符串：统一转成数字，无效时为 null。 */
-export function toSeconds(raw?: number | string | null): number | null {
-  if (raw === undefined || raw === null || (typeof raw === "string" && raw.trim() === "")) return null;
-  const value = Number(raw);
-  return Number.isFinite(value) ? Math.max(0, Math.floor(value)) : null;
-}
-
-/** 时长的中文写法：秒、分钟、小时（带分钟）、天。 */
-export function humanizeDuration(seconds: number | null): string {
-  if (seconds === null) return "—";
-  if (seconds < 60) return `${seconds} 秒`;
-  if (seconds < 3600) return `${Math.floor(seconds / 60)} 分钟`;
-  if (seconds < 86400) {
-    const hours = Math.floor(seconds / 3600);
-    const minutes = Math.floor((seconds % 3600) / 60);
-    return minutes ? `${hours} 小时 ${minutes} 分` : `${hours} 小时`;
-  }
-  return `${(seconds / 86400).toFixed(1)} 天`;
-}
-
-/** 时刻换成毫秒：数字与数字字符串按 Unix 毫秒（墙钟时刻的写法），文本按 RFC3339；无法解析返回 null。Unix 秒（数据坐标）由调用方先乘 1000。 */
-export function toMillis(value?: string | number | null): number | null {
-  return toInstantMs(value);
-}
-
-/** 相对时间旁的完整时间（悬停用）：和 relativeTime 一样，数字按 Unix 毫秒理解。 */
-export function fullTime(value: string | number | null | undefined, zone = "UTC"): string {
-  return formatInstant(toMillis(value), zone);
-}
-
-/** 相对时间：刚刚、N 分钟前、N 小时前、N 天前；晚于现在（时钟偏差）时写 zone 下的绝对时间。 */
-export function relativeTime(value: string | number | null | undefined, nowMs: number, zone = "UTC"): string {
-  return relativeMs(toMillis(value), nowMs, zone);
-}
-
-/** 同 relativeTime，入参是已解析好的 Unix 毫秒（null 表示没有）。 */
-export function relativeMs(at: number | null, nowMs: number, zone = "UTC"): string {
-  if (at === null) return "—";
-  const diff = Math.round((nowMs - at) / 1000);
-  if (diff < 0) return marketTime(at, zone, nowMs);
-  if (diff < 5) return "刚刚";
-  if (diff < 60) return `${diff} 秒前`;
-  if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`;
-  if (diff < 86400) return `${Math.floor(diff / 3600)} 小时前`;
-  return `${Math.floor(diff / 86400)} 天前`;
-}
-
-/** 把文本里的数据集内部 ID 换成名称（名称未知时保留原 ID）。 */
-export function prettifyIds(text: string, names: NameBook): string {
-  return text.replace(/\bdataset_[a-z0-9_]+\b/gi, id => names.datasets[id] || id);
-}
 
 const STAGE_LABELS: Record<string, string> = {
   collector: "采集",
@@ -101,6 +37,10 @@ export interface FreshnessRow {
   freq: string;
   lag: string;
   tone: Tone;
+  /** 需要关注（异常、需关注、未知），按 classify 判断 */
+  attention: boolean;
+  /** 已停用、不检查：不计入分母 */
+  inactive: boolean;
   status: string;
   reason: string;
   path: string;
@@ -119,15 +59,15 @@ const FRESHNESS_RANK: Record<Tone, number> = { bad: 0, warn: 1, ok: 2, idle: 3 }
  * 后端按市场交易日历算出此刻应已收线的最新一根：已经到了就是“已追平”；还没到的显示从它收线起已等待多久。
  * 不用“当前时间 − 最新 K 线时间”，休市、午休、节假日不会被当作落后。
  */
-export function freshnessRows(overview: HealthOverview | undefined, names: NameBook, nowMs: number = Date.now()): FreshnessRow[] {
-  const clockMs = toMillis(overview?.generated_at) ?? nowMs;
+export function freshnessRows(overview: HealthOverview | undefined, nowMs: number = Date.now()): FreshnessRow[] {
+  const clockMs = toInstantMs(overview?.generated_at) ?? nowMs;
   const entries = (overview?.pipeline || []).flatMap(stage =>
     (stage.datasets || []).map(item => {
       const id = item.dataset_id || "";
       const producer = item.producer || "";
-      const tone = toneOf(item.status);
+      const { tone, attention, inactive } = classify(item.status);
       const waiting = Number(item.waiting_bars) || 0;
-      const since = toMillis(item.waiting_since);
+      const since = toInstantMs(item.waiting_since);
       // 状态未知时不下“已追平”的结论；有还没到的根时写已等待多久（按服务端时钟），否则已追平。
       const behind =
         tone === "idle"
@@ -138,7 +78,7 @@ export function freshnessRows(overview: HealthOverview | undefined, names: NameB
               : Math.max(0, Math.floor((clockMs - since) / 1000))
             : 0;
       // 数据已写到的最近一根的收线时刻，由后端按交易日历算出。
-      const closeMs = tone === "idle" ? null : toMillis(item.latest_bar_close_at);
+      const closeMs = tone === "idle" ? null : toInstantMs(item.latest_bar_close_at);
       const spaceId = item.space_id || "";
       const row: FreshnessRow = {
         key: `${producer}/${spaceId}/${id}/${item.frequency}`,
@@ -146,10 +86,12 @@ export function freshnessRows(overview: HealthOverview | undefined, names: NameB
         producer,
         datasetId: id,
         stage: STAGE_LABELS[producer] || stage.name || producer,
-        name: names.datasets[id] || id,
+        name: item.display_name || id,
         freq: item.frequency || "",
-        lag: behind === null ? "—" : waiting > 0 ? `等待 ${humanizeDuration(behind)}` : "已追平",
+        lag: behind === null ? "—" : waiting > 0 ? `等待 ${durationText(behind)}` : "已追平",
         tone,
+        attention,
+        inactive,
         status: statusLabel(item.status),
         reason: item.reason || "",
         path: producer === "factor" ? factorTasksPath({ tab: "results" }) : collectorTasksPath({ tab: "results" }),
@@ -184,20 +126,20 @@ const FACTOR_TONE: Record<string, Tone> = { ok: "ok", lagging: "warn", degraded:
 
 /** 因子计算任务：任务名（没有时用数据集名称）· 频率、启用因子数、最近周期与滞后。 */
 /** zone 是当前空间的时区，最近周期按它显示。 */
-export function factorRows(sets: FactorTaskInfo[], spaceId: string, names: NameBook, nowMs: number, zone: string): FactorRow[] {
+export function factorRows(sets: FactorTaskInfo[], spaceId: string, nowMs: number, zone: string): FactorRow[] {
   return sets
     .filter(info => info.factor_task.space_id === spaceId)
     .map(info => {
       const set = info.factor_task;
       const health = taskHealth(set, info.last_run);
-      const behindSeconds = info.last_run?.last_period_time ? runBarLag(set.frequency, info.last_run).seconds : null;
+      const behindSeconds = hasInt64(info.last_run?.last_period_time) ? runBarLag(set.frequency, info.last_run).seconds : null;
       // last_period_time 是数据坐标的 Unix 秒
       const periodOpenSeconds = toSeconds(info.last_run?.last_period_time);
       const periodOpenMs = periodOpenSeconds ? periodOpenSeconds * 1000 : null;
       const periodEndMs = periodOpenMs === null ? null : periodOpenMs + freqSeconds(set.frequency) * 1000;
       return {
         taskId: set.task_id,
-        label: `${set.name || names.datasets[set.source_dataset_id] || set.source_dataset_id} · ${set.frequency}`,
+        label: `${set.name || set.source_dataset_id} · ${set.frequency}`,
         factors: (info.members || []).filter(member => member.status === "enabled").length,
         health,
         tone: FACTOR_TONE[health.key] || "idle",
@@ -296,17 +238,13 @@ export interface AttentionItem {
   spaceId?: string;
 }
 
-function alertTone(alert: HealthAlert): "warn" | "bad" {
-  return /critical|error|fatal|p0|p1|high|严重|紧急/i.test(alert.severity || "") ? "bad" : "warn";
-}
-
-/** 待处理：监控告警、策略实例与计算任务的问题合在一起，严重的在前。 */
+/**
+ * 待处理：只由 Monitor 的当前告警与策略待办组成，严重的在前。
+ * 数据落后、因子滞后、主机占用高等由 Monitor 判断并出告警，首页不另立口径。
+ */
 export function attentionItems(input: {
   alerts: HealthAlert[];
   strategy: { instances: StrategyInstance[]; targets: Record<string, StrategyTargetSnapshot> };
-  factors: FactorRow[];
-  freshness: FreshnessRow[];
-  names: NameBook;
   nowMs: number;
   alertTarget: (alert: HealthAlert) => string;
   /** 告警所属空间的显示名；属于当前空间或不属于任何空间时返回空串，不加前缀。 */
@@ -314,13 +252,13 @@ export function attentionItems(input: {
 }): AttentionItem[] {
   const items: AttentionItem[] = input.alerts.map(alert => {
     const space = alert.object?.space_id ? input.spaceLabel?.(alert.object.space_id) || "" : "";
-    const title = prettifyIds(alert.title || alert.id || "告警", input.names);
+    const title = alert.title || alert.id || "告警";
     return {
       key: `alert-${alert.id || alert.title}`,
-      tone: alertTone(alert),
+      tone: severityTone(alert.severity) === "warn" ? "warn" : "bad",
       source: "监控",
       title: space ? `${space} · ${title}` : title,
-      detail: prettifyIds(alert.reason || "", input.names),
+      detail: alert.reason || "",
       when: relativeTime(alert.triggered_at, input.nowMs),
       whenTitle: fullTime(alert.triggered_at),
       target: input.alertTarget(alert),
@@ -338,40 +276,6 @@ export function attentionItems(input: {
       target: item.target
     });
   }
-  // 数据落后：监控已为同一（空间、阶段、数据集、频率）出过告警的不重复列出。
-  const alerted = new Set(
-    input.alerts
-      .filter(alert => alert.object?.type === "dataset")
-      .map(
-        alert =>
-          `${alert.object?.space_id || ""}/${alert.object?.producer || ""}/${alert.object?.dataset_id || ""}/${alert.object?.frequency || ""}`
-      )
-  );
-  for (const row of input.freshness) {
-    if (row.tone !== "warn" && row.tone !== "bad") continue;
-    if (alerted.has(`${row.spaceId}/${row.producer}/${row.datasetId}/${row.freq}`)) continue;
-    items.push({
-      key: `data-${row.key}`,
-      tone: row.tone,
-      source: "数据",
-      title: `${row.stage} · ${row.name}${row.freq ? ` · ${row.freq}` : ""}`,
-      detail: row.lag === "已追平" || row.lag === "—" ? row.reason || row.status : row.lag,
-      when: "",
-      target: row.path
-    });
-  }
-  for (const row of input.factors) {
-    if (row.tone !== "warn" && row.tone !== "bad") continue;
-    items.push({
-      key: `factor-${row.taskId}`,
-      tone: row.tone,
-      source: "因子",
-      title: row.label,
-      detail: `计算${row.health.label}，最近周期 ${row.lastPeriod}，${row.lag}`,
-      when: "",
-      target: row.path
-    });
-  }
   return items.sort((a, b) => (a.tone === b.tone ? 0 : a.tone === "bad" ? -1 : 1));
 }
 
@@ -379,38 +283,30 @@ export interface HostRow {
   key: string;
   name: string;
   tone: Tone;
+  /** 需要关注（异常、需关注、未知），按 classify 判断 */
+  attention: boolean;
   cpu: string;
   memory: string;
   disk: string;
-  hot: { cpu: boolean; memory: boolean; disk: boolean };
   path: string;
 }
-
-const HOT_PERCENT = 85;
 
 function percentText(value: number | undefined, available: boolean | undefined) {
   return available && typeof value === "number" && Number.isFinite(value) ? `${Math.round(value)}%` : "—";
 }
 
+/** 主机：状态只取 Monitor 的 status；资源超限由主机类告警报出、进“待处理”，这里不另标色。 */
 export function hostRows(hosts: HealthHost[]): HostRow[] {
-  return hosts.map(host => {
-    const hot = {
-      cpu: Boolean(host.cpu_available && (host.cpu_percent ?? 0) >= HOT_PERCENT),
-      memory: Boolean(host.memory_available && (host.memory_percent ?? 0) >= HOT_PERCENT),
-      disk: Boolean(host.disk_available && (host.disk_percent ?? 0) >= HOT_PERCENT)
-    };
-    const status = toneOf(host.status);
-    return {
-      key: host.host_id || "",
-      name: host.hostname || host.host_id || "",
-      tone: status === "ok" && (hot.cpu || hot.memory || hot.disk) ? "warn" : status,
-      cpu: percentText(host.cpu_percent, host.cpu_available),
-      memory: percentText(host.memory_percent, host.memory_available),
-      disk: percentText(host.disk_percent, host.disk_available),
-      hot,
-      path: opsHostsPath({ tab: "monitor", hostId: host.host_id || undefined })
-    };
-  });
+  return hosts.map(host => ({
+    key: host.host_id || "",
+    name: host.hostname || host.host_id || "",
+    tone: classify(host.status).tone,
+    attention: classify(host.status).attention,
+    cpu: percentText(host.cpu_percent, host.cpu_available),
+    memory: percentText(host.memory_percent, host.memory_available),
+    disk: percentText(host.disk_percent, host.disk_available),
+    path: opsHostsPath({ tab: "monitor", hostId: host.host_id || undefined })
+  }));
 }
 
 export interface ActivityRow {
@@ -423,51 +319,28 @@ export interface ActivityRow {
   tone: Tone;
 }
 
-/** 标的变更里“新增 0 个、移除 0 个”的记录没有信息量，首页不展示。 */
-function isNoChange(item: ActivityLogItem): boolean {
-  return item.category === "collector.subject_change" && /新增 0 个、移除 0 个/.test(item.title || "");
+/** 标的变更里“新增 0 个、移除 0 个”的事件没有信息量，首页不展示。 */
+function isNoChange(row: LogRow): boolean {
+  return row.event === "collector_subject_change" && /新增 0 个、移除 0 个/.test(row.message || "");
 }
 
-/** 活动标题压短：生效时间去掉年份，“，将于 2026-10-13 09:00 生效”写成“，10-13 09:00 生效”。 */
+/** 事件内容压短：生效时间去掉年份，“，将于 2026-10-13 09:00 生效”写成“，10-13 09:00 生效”。 */
 function compactTitle(title: string): string {
   return title.replace(/，将于 \d{4}-(\d{2}-\d{2} \d{2}:\d{2}) 生效/, "，$1 生效");
 }
 
-/** zone 是当前空间的时区。 */
-export function activityRows(items: ActivityLogItem[], names: NameBook, nowMs: number, zone: string): ActivityRow[] {
-  return items
-    .filter(item => !isNoChange(item))
-    .map((item, index) => ({
-      key: String(item.id ?? index),
-      when: marketTime(toInstantMs(item.created_at), zone, nowMs),
-      whenTitle: formatInstant(item.created_at, zone),
-      category: ACTIVITY_CATEGORY_LABELS[item.category || ""] || item.category || item.source || "",
-      title: compactTitle(prettifyIds(item.title || "", names)),
-      tone: item.level === "error" ? "bad" : item.level === "warning" ? "warn" : "idle"
+/** 把日志中心的关键事件排成首页“最近动态”的行。zone 是当前空间的时区。 */
+export function activityRows(rows: LogRow[], nowMs: number, zone: string): ActivityRow[] {
+  return rows
+    .filter(row => !isNoChange(row))
+    .map((row, index) => ({
+      key: row.cursor || String(index),
+      when: marketTime(toInstantMs(row.logged_at), zone, nowMs),
+      whenTitle: formatInstant(row.logged_at, zone),
+      category: keyEventLabel(row.event),
+      title: compactTitle(row.message || ""),
+      tone: row.level === "error" || row.level === "fatal" ? "bad" : row.level === "warn" ? "warn" : "idle"
     }));
-}
-
-/**
- * 顶部状态句：有待处理时写“N 项需要处理”，否则写“运行正常”；监控不可用时如实说明。
- * failed 是监控以外读取失败的项数（因子、策略、动态）：读不到的部分不能算作正常。
- */
-export function statusLine(input: {
-  attention: AttentionItem[];
-  overview?: HealthOverview;
-  monitorError: string;
-  failed?: number;
-}): {
-  tone: Tone;
-  text: string;
-} {
-  const failed = input.failed ?? 0;
-  const suffix = failed ? ` · ${failed} 项读取失败` : "";
-  const bad = input.attention.filter(item => item.tone === "bad").length;
-  if (input.attention.length) return { tone: bad ? "bad" : "warn", text: `${input.attention.length} 项需要处理${suffix}` };
-  if (input.monitorError) return { tone: "idle", text: `监控数据暂不可用${suffix}` };
-  if (failed) return { tone: "warn", text: `${failed} 项读取失败` };
-  if (!input.overview) return { tone: "idle", text: "正在读取状态" };
-  return { tone: "ok", text: "运行正常" };
 }
 
 /**
@@ -580,18 +453,7 @@ export function fold<T>(items: T[], limit: number): { shown: T[]; hidden: number
 
 /** 落后量的写法：0 为“已追平”，否则“落后 X”。 */
 function behindText(seconds: number): string {
-  return seconds === 0 ? "已追平" : `落后 ${humanizeDuration(seconds)}`;
-}
-
-const TONE_ICON: Record<Tone, string> = {
-  ok: "icon-check-circle-fill",
-  warn: "icon-exclamation-circle-fill",
-  bad: "icon-close-circle-fill",
-  idle: "icon-minus-circle-fill"
-};
-
-export function toneIcon(tone: Tone): string {
-  return TONE_ICON[tone];
+  return seconds === 0 ? "已追平" : `落后 ${durationText(seconds)}`;
 }
 
 interface FactCandidate {
@@ -661,9 +523,10 @@ export function kpiCards(input: {
   const only = enabled.length === 1 ? enabled[0] : undefined;
   const factorCount = input.factors.reduce((total, row) => total + row.factors, 0);
   const factorBad = input.factors.filter(row => row.tone === "warn" || row.tone === "bad").length;
-  const observed = input.freshness.filter(row => row.tone !== "idle");
+  // 分母和监控页一样只去掉已停用、不检查的；未知计入分母并算需关注
+  const observed = input.freshness.filter(row => !row.inactive);
   const fresh = observed.filter(row => row.tone === "ok").length;
-  const stale = observed.filter(row => row.tone === "warn" || row.tone === "bad").length;
+  const stale = observed.filter(row => row.attention).length;
   const monitorDown = Boolean(input.monitorError);
   const factorTime = closeClock(factorFact(input.factors), input.nowMs, input.zone);
   const dataTime = closeClock(dataFact(input.freshness), input.nowMs, input.zone);
@@ -709,7 +572,7 @@ export function kpiCards(input: {
         : !observed.length
           ? "暂无数据链路观测"
           : stale
-            ? `${stale} 条落后 · 收盘 ${dataTime}`
+            ? `${stale} 条需关注 · 收盘 ${dataTime}`
             : `收盘 ${dataTime}`,
       hint: "数据链路已写到的最近一根 K 线的收盘时间；有落后的数据集时是落后最多的那一个",
       target: collectorTasksPath({ tab: "results" })

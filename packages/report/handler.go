@@ -11,8 +11,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/mooyang-code/moox/packages/events"
-	"github.com/mooyang-code/moox/packages/jetstream"
+	"github.com/mooyang-code/moox/packages/commonpb"
+	"github.com/mooyang-code/moox/packages/gatewayclient"
 	"github.com/mooyang-code/moox/packages/metricspb"
 	"github.com/mooyang-code/moox/packages/tracecontext"
 	"github.com/prometheus/client_golang/prometheus"
@@ -23,11 +23,29 @@ import (
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
-type Publisher interface {
-	Publish(context.Context, events.Event, proto.Message, events.PublishOptions) (*jetstream.PublishAck, error)
+// 指标上报调的是 Monitor 的 ReportMetrics（经网关，调用方见服务目录）。
+const (
+	monitorService = "trpc.moox.monitor.MonitorMgr"
+	reportMethod   = "ReportMetrics"
+)
+
+// processGateway 是本进程发指标上报用的网关客户端，见 UseGateway。
+var processGateway atomic.Pointer[gatewayHolder]
+
+type gatewayHolder struct{ invoker gatewayclient.Invoker }
+
+// UseGateway 交进本进程发指标上报用的网关客户端。常驻组件引入 logship，由它建好网关客户端后交进来，与日志上报共用一个；
+// logcenter 不引入 logship，自己建好后交进来。只有第一次生效，返回是否生效；交进来之前的上报按失败处理，下一周期再报。
+func UseGateway(invoker gatewayclient.Invoker) bool {
+	return invoker != nil && processGateway.CompareAndSwap(nil, &gatewayHolder{invoker: invoker})
 }
 
-type Connector func(context.Context, Config) (Publisher, error)
+func processInvoker() gatewayclient.Invoker {
+	if holder := processGateway.Load(); holder != nil {
+		return holder.invoker
+	}
+	return nil
+}
 
 // ErrInFlight means a timer tick was skipped because the previous snapshot
 // is still gathering or publishing. Callers should retain the previous
@@ -35,13 +53,11 @@ type Connector func(context.Context, Config) (Publisher, error)
 var ErrInFlight = errors.New("metrics report already in flight")
 
 type Handler struct {
-	cfg             Config
-	gatherer        prometheus.Gatherer
-	connector       Connector
-	handleMu        sync.Mutex
+	cfg      Config
+	gatherer prometheus.Gatherer
+	// invoker 返回发上报用的网关客户端，默认是本进程经 UseGateway 交进来的那个（测试里替换）。
+	invoker         func() gatewayclient.Invoker
 	inFlight        atomic.Bool
-	mu              sync.Mutex
-	client          Publisher
 	sequence        atomic.Uint64
 	bootID          string
 	reportErrors    prometheus.Counter
@@ -218,75 +234,39 @@ func newHandler(cfg Config, registerer prometheus.Registerer, gatherer prometheu
 		return nil, err
 	}
 	return &Handler{
-		cfg: cfg, gatherer: gatherer, connector: connect, bootID: cfg.BootID,
+		cfg: cfg, gatherer: gatherer, invoker: processInvoker, bootID: cfg.BootID,
 		reportErrors: reportErrors, reportLastError: reportLastError,
 	}, nil
 }
 
+// Handle 采集一份快照，经网关交给 Monitor 的 ReportMetrics。上一份还没报完时跳过这一轮（返回 ErrInFlight），
+// 不排队等它；失败只记日志与错误计数，下一周期再报。网关客户端可以在调用含糊失败后重发（ReportMetrics 幂等）。
 func (h *Handler) Handle(ctx context.Context) error {
-	// Cron invokes each tick in a new goroutine. Do not queue a second snapshot
-	// behind a slow gather/publish: the next tick can use the following cadence.
-	// The handle mutex below still serializes publisher state for manual calls
-	// that arrive after the current report has finished.
 	if !h.inFlight.CompareAndSwap(false, true) {
 		return ErrInFlight
 	}
 	defer h.inFlight.Store(false)
-
-	// A handler owns one monotonic report sequence and one reconnectable
-	// publisher. Serializing timer/manual invocations prevents a stale failing
-	// call from invalidating a publisher installed by a concurrent call.
-	h.handleMu.Lock()
-	defer h.handleMu.Unlock()
 	if ctx == nil {
 		ctx = trpc.BackgroundContext()
+	}
+	invoker := h.invoker()
+	if invoker == nil {
+		return h.reportError(ctx, errors.New("本进程的网关客户端还没建好，这一轮指标没有上报"))
 	}
 	snapshot, err := h.BuildSnapshot()
 	if err != nil {
 		return h.reportError(ctx, err)
 	}
-	seq := h.sequence.Add(1)
-	messageID := fmt.Sprintf("%s-%020d", h.bootID, seq)
-	client, err := h.publisher(ctx)
-	if err != nil {
-		return h.reportError(ctx, err)
-	}
-	report := &metricspb.MetricReport{ServiceName: h.cfg.ServiceName, InstanceId: h.cfg.InstanceID, NodeId: h.cfg.NodeID, BootId: h.bootID, ServiceVersion: h.cfg.Version, Sequence: seq, Snapshot: snapshot}
+	report := &metricspb.MetricReport{ServiceName: h.cfg.ServiceName, InstanceId: h.cfg.InstanceID, NodeId: h.cfg.NodeID, BootId: h.bootID, ServiceVersion: h.cfg.Version, Sequence: h.sequence.Add(1), Snapshot: snapshot}
 	h.fillReport(ctx, report)
-	options := events.PublishOptions{EventID: messageID, OccurredAt: time.Now().UTC(), SpaceID: h.cfg.SpaceID, SubjectID: h.cfg.ServiceName + "/" + h.cfg.InstanceID}
-	if _, err := client.Publish(ctx, events.ObservabilityMetricsSnapshotReported, report, options); err != nil {
-		if !isTransientPublishError(err) {
-			return h.reportError(ctx, fmt.Errorf("publish metrics snapshot: %w", err))
-		}
-		if ctx.Err() != nil {
-			return h.reportError(ctx, fmt.Errorf("publish metrics snapshot: %w", err))
-		}
-		h.invalidatePublisher(client)
-		client, reconnectErr := h.publisher(ctx)
-		if reconnectErr != nil {
-			return h.reportError(ctx, fmt.Errorf("publish metrics snapshot: reconnect after %v: %w", err, reconnectErr))
-		}
-		if _, retryErr := client.Publish(ctx, events.ObservabilityMetricsSnapshotReported, report, options); retryErr != nil {
-			if isTransientPublishError(retryErr) && ctx.Err() == nil {
-				h.invalidatePublisher(client)
-			}
-			return h.reportError(ctx, fmt.Errorf("publish metrics snapshot after reconnect: %w", retryErr))
-		}
+	rsp := &metricspb.ReportMetricsRsp{}
+	if err := invoker.Invoke(ctx, monitorService, reportMethod, report, rsp); err != nil {
+		return h.reportError(ctx, fmt.Errorf("指标上报调用失败：%w", err))
+	}
+	if info := rsp.GetRetInfo(); info.GetCode() != commonpb.ErrorCode_SUCCESS {
+		return h.reportError(ctx, fmt.Errorf("Monitor 没有收下这份指标上报（%s）：%s", info.GetCode(), info.GetMsg()))
 	}
 	return nil
-}
-
-func isTransientPublishError(err error) bool {
-	return errors.Is(err, jetstream.ErrConnection) || errors.Is(err, jetstream.ErrPublishTimeout)
-}
-
-func (h *Handler) invalidatePublisher(client Publisher) {
-	h.mu.Lock()
-	h.client = nil
-	h.mu.Unlock()
-	if closer, ok := client.(interface{ Close() error }); ok {
-		_ = closer.Close()
-	}
 }
 
 func (h *Handler) reportError(ctx context.Context, err error) error {
@@ -383,7 +363,7 @@ func (h *Handler) BuildSnapshot() (*metricspb.MetricSnapshot, error) {
 		}
 	}
 	checksum := sha256.Sum256(raw.Bytes())
-	// 传输压缩由事件信封层统一完成（zstd 字典），这里只发 Prometheus 文本原文。
+	// 跨主机时由网关客户端统一压缩，这里只发 Prometheus 文本原文。
 	if raw.Len() > h.cfg.MaxUncompressedBytes {
 		return nil, fmt.Errorf("uncompressed metric limit exceeded: %d", h.cfg.MaxUncompressedBytes)
 	}
@@ -393,41 +373,6 @@ func (h *Handler) BuildSnapshot() (*metricspb.MetricSnapshot, error) {
 		Format:                    metricspb.ExpositionFormat_EXPOSITION_FORMAT_PROMETHEUS_TEXT,
 		Data:                      raw.Bytes(), MetricFamilyCount: uint32(familyCount), SampleCount: uint32(sampleCount), DataSha256: checksum[:],
 	}, nil
-}
-
-func (h *Handler) publisher(ctx context.Context) (Publisher, error) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.client != nil {
-		return h.client, nil
-	}
-	p, err := h.connector(ctx, h.cfg)
-	if err != nil {
-		log.WarnContextf(ctx, "metrics eventbus unavailable for %s: %v", h.cfg.ServiceName, err)
-		return nil, err
-	}
-	h.client = p
-	return p, nil
-}
-
-// connect 用指标上报的地址与凭据建立一条连接。
-func connect(ctx context.Context, cfg Config) (Publisher, error) {
-	jsConfig := jetstream.ConfigFromEnv(strings.Split(cfg.EventBusURL, ","), "moox-"+cfg.ServiceName+"-metrics")
-	if strings.TrimSpace(cfg.CredentialFile) != "" {
-		if err := jsConfig.ApplyCredentialFile(jetstream.ExpandCredentialPath(cfg.CredentialFile)); err != nil {
-			return nil, fmt.Errorf("load metrics publisher credential: %w", err)
-		}
-	}
-	client, err := jetstream.Connect(ctx, jsConfig)
-	if err != nil {
-		return nil, err
-	}
-	registry, err := events.DefaultRegistry()
-	if err != nil {
-		_ = client.Close()
-		return nil, err
-	}
-	return events.NewPublisher(client, registry)
 }
 
 // Keep the generated client_model import in this module-owned implementation;

@@ -356,7 +356,7 @@ export function applyFacetToForm(form: LogForm, field: FacetField, value: string
 
 // ---------- 统计结果 ----------
 
-/** 统计结果表：列名与各行的值，每行补齐或截到列数（protojson 会省略空列表）。没有列时不是统计结果。 */
+/** 统计结果表：列名与各行的值，每行补齐或截到列数。没有列时不是统计结果。 */
 export function statsTable(rsp: LogQueryRsp | undefined): { columns: string[]; rows: string[][] } {
   const columns = rsp?.columns ?? [];
   if (!columns.length) return { columns: [], rows: [] };

@@ -113,7 +113,7 @@ func (s *Store) prepareRowsWrite(ctx context.Context, spaceID, datasetID string,
 		if err := ctx.Err(); err != nil {
 			return fail(err)
 		}
-		// Keep a single logical row marker alongside the field/attribute values.
+		// Keep a single logical row marker alongside the field values.
 		// The marker is an ordered, time-first index used by history backfills;
 		// writing it in the same batch makes a committed row immediately visible
 		// to the history reader.
@@ -139,19 +139,6 @@ func (s *Store) prepareRowsWrite(ctx context.Context, spaceID, datasetID string,
 				return fail(err)
 			}
 			data, err := proto.Marshal(field.GetValue())
-			if err != nil {
-				return fail(err)
-			}
-			if err := batch.Set(key, data, s.writeOptions); err != nil {
-				return fail(err)
-			}
-		}
-		for name, value := range row.GetAttributes() {
-			key, err := encodeAttributeKey(row.GetKey(), name)
-			if err != nil {
-				return fail(err)
-			}
-			data, err := proto.Marshal(value)
 			if err != nil {
 				return fail(err)
 			}

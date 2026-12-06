@@ -300,30 +300,6 @@ func TestEnsureFinishingDuringPauseSetsTheTimerDisabled(t *testing.T) {
 	require.False(t, h.timerEnabled(names[0]), "Ensure 设定时器时看到正在暂停，设成停用")
 }
 
-// 小项：同一空间换了新的对账器（恢复）之后，旧对账器上起的操作在进程退出时也被取消。
-func TestClosingAlsoStopsReplacedReconcilers(t *testing.T) {
-	h := newPlanHarness(t, 60)
-	old, current := h.reconciler(), h.reconciler()
-	op, err := old.ops().start("fn-backfill", opKeyBackfill, false, func(ctx context.Context, _ *functionOp) error {
-		<-ctx.Done()
-		return ctx.Err()
-	})
-	require.NoError(t, err)
-	waitHolding(t, old, op)
-	reconcilers := &Reconcilers{}
-	reconcilers.Store("crypto", old)
-	reconcilers.Store("crypto", current)
-	require.Same(t, current, reconcilers.Get("crypto"))
-	closed := make(chan struct{})
-	go func() { reconcilers.Close(); close(closed) }()
-	select {
-	case <-closed:
-	case <-time.After(5 * time.Second):
-		t.Fatal("关闭挂住了")
-	}
-	require.ErrorIs(t, op.err, context.Canceled)
-}
-
 // 小项：缺代码包时只看本空间命名空间里的函数，名字前缀相同的 crypto-x 的函数不挡住 crypto。
 func TestMissingPackageIgnoresFunctionsOfAnotherSpaceWithTheSamePrefix(t *testing.T) {
 	h := newPlanHarness(t, 60)

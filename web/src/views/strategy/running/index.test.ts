@@ -7,7 +7,6 @@ const api = vi.hoisted(() => ({
   loadInstances: vi.fn(),
   clearInstances: vi.fn(),
   listLogicalAccounts: vi.fn(),
-  getCollectorStatus: vi.fn(),
   store: null as any,
   space: null as any,
   warning: vi.fn(),
@@ -15,8 +14,10 @@ const api = vi.hoisted(() => ({
   enableOpen: vi.fn()
 }));
 vi.mock("@arco-design/web-vue", () => ({ Message: { success: vi.fn(), error: vi.fn() }, Modal: { warning: api.warning } }));
-vi.mock("@/api/trade", () => ({ listLogicalAccounts: api.listLogicalAccounts }));
-vi.mock("@/api/collector/runtime-status", () => ({ getCollectorStatus: api.getCollectorStatus }));
+vi.mock("@/api/trade", () => ({
+  listAllLogicalAccounts: () =>
+    api.listLogicalAccounts({ page: 1, size: 200 }).then((rsp: { logical_accounts?: unknown[] }) => rsp?.logical_accounts || [])
+}));
 vi.mock("@/views/strategy/components/instance-toggle", () => ({ confirmInstanceToggle: api.confirmToggle }));
 vi.mock("@/store/modules/space", () => ({ useSpaceStore: () => api.space }));
 vi.mock("@/store/modules/strategy", () => ({ useStrategyStore: () => api.store }));
@@ -80,7 +81,6 @@ describe("strategy running page", () => {
     api.loadInstances.mockReset().mockResolvedValue(undefined);
     api.clearInstances.mockReset();
     api.listLogicalAccounts.mockReset().mockResolvedValue({ logical_accounts: [] });
-    api.getCollectorStatus.mockReset().mockResolvedValue({ history_seeds: [] });
     api.warning.mockReset();
     api.confirmToggle.mockReset();
     api.space = reactive({ selectedSpaceId: "crypto" });

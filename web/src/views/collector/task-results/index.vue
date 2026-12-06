@@ -86,6 +86,7 @@ import { formatInstant } from "@/utils/time-zone";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { Message } from "@arco-design/web-vue";
 import { RequestError } from "@/api/http";
+import { ErrorCode } from "@/api/ret-info";
 import { AuthSessionExpiredError } from "@/api/admin/auth-errors";
 import { useRoute, useRouter } from "vue-router";
 import { GetTaskDetail, GetTaskList, listKlineResampleJobs, type CollectorTask } from "@/api/collector";
@@ -128,7 +129,7 @@ let loadSequence = 0;
 let detailSequence = 0;
 let unmounted = false;
 
-const permanentTaskDetailErrorCodes = new Set<unknown>([2, 3, 5, "2", "3", "5", "NO_AUTH", "NO_PERMISSION", "NOT_FOUND"]);
+const permanentTaskDetailErrorCodes = [ErrorCode.NO_AUTH, ErrorCode.NO_PERMISSION, ErrorCode.NOT_FOUND];
 class TaskDetailIdentityError extends Error {}
 
 const resultTabs = computed(() => buildTaskResultTabs(tasks.value));
@@ -190,8 +191,7 @@ function isPermanentTaskDetailError(error: unknown) {
   if (error instanceof TaskDetailIdentityError) return true;
   if (error instanceof AuthSessionExpiredError) return true;
   if (!(error instanceof RequestError)) return false;
-  const code = error.response?.ret_info?.code;
-  return permanentTaskDetailErrorCodes.has(code);
+  return error.hasCode(...permanentTaskDetailErrorCodes);
 }
 
 function clearTaskResultCache(taskId: string) {
@@ -346,19 +346,15 @@ async function refreshActiveTask() {
   if (ownershipVerified && taskId === activeTaskId.value) resultRefreshKey.value += 1;
 }
 
-/** 切回采集任务页签：只去掉 tab，其余参数（包括本页的 resultTask）保留，切回来还是同一个任务。 */
-function withoutTab() {
-  return Object.fromEntries(Object.entries(route.query).filter(([key]) => key !== "tab"));
-}
-
+/** 切回采集任务页签：tab 写成 tasks（不能省，见页签容器），其余参数（包括本页的 resultTask）保留，切回来还是同一个任务。 */
 function goToTasks() {
-  void router.replace({ path: "/collector/tasks", query: withoutTab() });
+  void router.replace({ path: "/collector/tasks", query: { ...route.query, tab: "tasks" } });
 }
 
 function goToTaskDetail() {
   void router.replace({
     path: "/collector/tasks",
-    query: { ...withoutTab(), ...(activeTaskId.value ? { detail: activeTaskId.value } : {}) }
+    query: { ...route.query, tab: "tasks", ...(activeTaskId.value ? { detail: activeTaskId.value } : {}) }
   });
 }
 

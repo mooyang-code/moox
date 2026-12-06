@@ -2,6 +2,7 @@ package view
 
 import (
 	"context"
+	"testing"
 
 	"github.com/mooyang-code/moox/modules/storage/internal/service/viewindex"
 	pb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
@@ -93,4 +94,18 @@ func builtStats(dataset string, revision uint64, hash string) viewindex.ViewInde
 
 func newTestService(engines map[string]viewindex.Engine) *Service {
 	return &Service{engines: engines, views: make(map[datasetRef]*viewRuntime)}
+}
+
+// prepareActiveIndex 在进程内准备空索引并把它转为数据集的活动索引，与建索引完成时相同。
+// 放在无构建标签的文件里：它只用假引擎与生产代码，不需要真 DuckDB，关掉 CGO 的构建也要能编过。
+func prepareActiveIndex(t *testing.T, svc *Service, spec *viewSpec, schema viewindex.ViewIndexSchema) *viewRuntime {
+	t.Helper()
+	runtime := testRuntime(svc, spec)
+	if _, err := svc.prepareIndex(context.Background(), runtime, viewPhaseBuilding, func(*viewRuntime) (viewindex.ViewIndexSchema, error) { return schema, nil }); err != nil {
+		t.Fatalf("prepare %s: %v", runtime.indexID, err)
+	}
+	if err := svc.activateBuiltIndex(runtime, spec, schema); err != nil {
+		t.Fatalf("activate %s: %v", runtime.indexID, err)
+	}
+	return runtime
 }
