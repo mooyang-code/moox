@@ -221,7 +221,7 @@ func runSetupInit(
 	if err != nil {
 		return setupInitSummary{}, err
 	}
-	// Timer 采集计划：保证每个空间有可用代码包（没有则构建上传）。Collector 的采集计划配置由部署渲染，
+	// Timer 采集计划：保证代码包是这次的版本（不是或没有就构建上传）。Collector 的采集计划配置由部署渲染，
 	// 代码包按名称取最新版本，所以这里不需要改任何配置；失败不阻断，记入摘要。
 	scfPlan, err := deps.ensureSCFPlan(ctx, snapshot, sourceRoot)
 	if err != nil {

@@ -75,18 +75,19 @@ func TestLatestPackagePicksTheNewestAvailablePackageWithTheExactName(t *testing.
 		_, _ = w.Write([]byte(`{"ret_info":{"code":0},"packages":[
 			{"package_id":"pending-1","package_name":"moox-collector-plan","status":"pending"},
 			{"package_id":"other-1","package_name":"moox-collector-plan-experimental","status":"available"},
-			{"package_id":"exact-1","package_name":"moox-collector-plan","status":"available"},
-			{"package_id":"exact-0","package_name":"moox-collector-plan","status":"available"}]}`))
+			{"package_id":"exact-1","package_name":"moox-collector-plan","version":"v0.0.7-1d303518","status":"available"},
+			{"package_id":"exact-0","package_name":"moox-collector-plan","version":"v0.0.6-0a1b2c3d","status":"available"}]}`))
 	}))
 	defer server.Close()
 	client := collectorTestClient(server)
-	id, found, err := client.LatestPackage(context.Background(), "moox-collector-plan")
+	pkg, err := client.LatestPackage(context.Background(), "moox-collector-plan")
 	require.NoError(t, err)
-	require.True(t, found)
-	assert.Equal(t, "exact-1", id)
-	_, found, err = client.LatestPackage(context.Background(), "moox-collector-missing")
+	require.NotNil(t, pkg)
+	assert.Equal(t, "exact-1", pkg.GetPackageId())
+	assert.Equal(t, "v0.0.7-1d303518", pkg.GetVersion())
+	pkg, err = client.LatestPackage(context.Background(), "moox-collector-missing")
 	require.NoError(t, err)
-	assert.False(t, found)
+	assert.Nil(t, pkg)
 }
 
 // 上传：Init 拿地址 → PUT 到 COS → Complete 核对大小与 MD5；代码包全局共享，不带 space_id 或 cloud_account_id。

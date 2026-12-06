@@ -38,8 +38,8 @@ moox-cli udf activate <名称>@<哈希>             # 默认只给影响清单�
 
 1. `moox-cli udf activate <名称>@<哈希>`（不带 `--yes` 只预览）：看影响清单（因子定义 → 成员 → 因子任务 → 策略实例）、新旧 `definition_hash` 与回看、前提检查；
    回看变长时按提示核对源数据保留期与引擎配置（`window.lookback`、`window.max_memory`、`memory.total_budget`、`compute.max_memory`）；
-2. 停用前提里列出的已启用成员（`moox-cli factor member disable --task-id <任务> --member-key <成员> --yes`，先告诉用户：停用期间这些结果列不产出），
-   取消列出的已经开始的补算作业（`moox-cli factor recalc cancel --job-id <作业>`）；
+2. 停用前提里列出的已启用成员（`moox-cli factor member disable --space-id <空间> --task-id <任务> --member-key <成员> --yes`，先告诉用户：停用期间这些结果列不产出），
+   取消列出的已经开始的补算作业（`moox-cli factor recalc cancel --space-id <空间> --job-id <作业>`）；
 3. `moox-cli udf activate <名称>@<哈希> --yes`；
 4. 重新启用成员（`factor member enable`），等引擎下一次同步目录并预热；停用期间没有产出的周期用 `moox-cli factor recalc submit` 按新版本补算；
 5. 引用它的因子定义 `definition_hash` 变了，关联的策略实例会进入 `factor_changed`，重新启用；需要更早的历史一致时显式补算。

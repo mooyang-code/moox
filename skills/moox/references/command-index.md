@@ -148,7 +148,7 @@
 | `factor recalc list` | 列出补算作业 |
 | `factor recalc show` | 查看一个补算作业 |
 | `factor recalc submit` | 提交历史补算（时间左闭右开；不给 --job-id 时自动生成；--avoid 必填，避开正在运行的策略收线时刻） |
-| `factor show` | 查看一个因子定义 |
+| `factor show` | 查看一个因子定义（含各空间计算任务对它的引用） |
 | `factor status` | 因子运行状态（各任务的预热、排队、暂停与计算前检查；单个任务的检查看 factor task status） |
 | `factor task apply` | 按因子任务文件新建因子定义、任务与成员（只建不改；线上已有且内容不同时逐项列出差异，一项都不写） |
 | `factor task create` | 创建计算任务（源数据集 + 频率 → 结果数据集）；批量配置优先写成因子任务文件后用 factor task apply |
@@ -314,7 +314,7 @@
 | `strategy instance delete` | 删除已停用的策略实例，连同绑定到它的因子任务和结果数据集（默认只预览，--yes 才执行） |
 | `strategy instance disable` | 停用策略实例；对已停用的实例再执行一次会重新通知 Trade 关闭最近一次挂账户的会话（默认只预览，--yes 才执行） |
 | `strategy instance enable` | 启用策略实例（挂了账户的实例启用后先试运行：目标只记为影子目标、不下单，确认实盘后才下单；默认只预览，--yes 才执行） |
-| `strategy instance list` | 列出策略实例（--space-id 过滤空间，默认 crypto） |
+| `strategy instance list` | 列出一个空间的策略实例 |
 | `strategy instance show` | 查看一个策略实例 |
 | `strategy instance update` | 修改停用中的策略实例绑定的策略定义与账户（因子任务创建时写定，不能改） |
 | `strategy list` | 列出策略定义 |

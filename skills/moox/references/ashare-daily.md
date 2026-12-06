@@ -13,7 +13,7 @@ A 股日线任务可以在每根日线上带九组附加字段，共 118 个：�
 - **各附加来源历史覆盖与限制不同。** 总股本与流通股本在补历史与补采时自动切到新浪股本变动历史页（`TotalStock`/`LiuTongA`），可补上市以来的历史股本；换手率不单独取数，用这一根的成交量 ÷ 流通股本 × 100 算出，随股本一起有完整历史（补历史用新浪流通股本，个别股票与东方财富口径不同，例如宁德时代补出的换手率偏小约 3.4%）（`dividend_per_share` 与 `is_st` 补历史仍为空）；`limit_pct` 对区间内每天都算出值，只按板块给出（主板风险警示股票自 2026-07-06 起也是 10%，此前主板 ST 的 5% 不还原），且不判断新股上市初期无涨跌幅限制的那几天（涨停价在因子里用 `round((delay(close * adj_factor, 1) / adj_factor) * (1 + limit_pct) * 100) / 100` 计算，与收盘价比较留 `0.005` 余量）；宏观货币自 `2008-02-16` 起有值（按统计月次月 16 日保守生效）；大盘资金流仅提供最近约 120 个交易日（约半年，更早日期留空）；个股资金流来自新浪，回溯约 6 年；公司公告关键词写在任务的 `collect_params.notice_groups`（最多 4 组、序列化 ≤ 400 字节、同空间仅允许一条任务配置，`UpdateTask` 允许修改并自动触发采集计划重推），改关键词后旧历史不会自动重算需对需要的区间执行 `kline backfill --force` 强制重拉，且个股停牌期间的公告会丢。
 - **沪深 300 里没有 ST 股**，`is_st` 在这个股票池里基本恒为 0。
 
-全部命令在产物包目录（或源码仓库根目录）执行，默认读当前目录的 `moox.toml`。`--space-id` 在多数规格命令里默认值是 `crypto`（但 `collector status`、`collector fetch-plan show|pause|resume|reregister`、`collector kline`、`collector resample`、`collector subjects exclude|unexclude|exclusions`、`collector history-seed skip`、`collector task create/delete` 以及 `archive tasks|partitions` 等没有默认值，必须写），下面带这个参数的命令（`collector`、`factor`、`strategy`）都要写 `--space-id stockcn`；`metadata apply`（用 `--spaces`）、`host`、`setup restart` 没有这个参数。
+全部命令在产物包目录（或源码仓库根目录）执行，默认读当前目录的 `moox.toml`。按空间隔离的命令 `--space-id` 必填、没有默认值，下面带这个参数的命令（`collector`、因子任务与成员、策略实例）都写 `--space-id stockcn`；因子定义（`factor create`、`factor status` 等）、`metadata apply`（用 `--spaces`）、`host`、`setup restart` 没有这个参数。
 
 ## 0. 前提
 
@@ -67,7 +67,7 @@ A 股日线任务可以在每根日线上带九组附加字段，共 118 个：�
    ./bin/moox-cli setup restart --host <控制机> --component collector --yes
    ```
 
-3. **启用。** 用 2a 的 `collector task update --enabled=true`。
+3. **启用。** 用 2a 的 `collector task update --space-id stockcn --task-id <任务> --enabled=true`。
 
 不要改用 `collector task create` 新建同名任务：新建的任务 ID 是随机的，和内置任务的固定 ID 不同，结果数据集 ID 也就不同，文档、因子配置里按固定 ID 写的地方都对不上。只有需要“字段组合与内置任务不同”的日线任务时才新建（`--output-field` 会替换默认字段，要的字段列全；这个参数可以重复写，每次用逗号分隔）：
 
@@ -124,7 +124,7 @@ A 股日线任务可以在每根日线上带九组附加字段，共 118 个：�
 
 ```bash
 ./bin/moox-cli factor task create --space-id stockcn --source-dataset-id dataset_<task_id> --frequency 1d --name "A 股日线"
-./bin/moox-cli factor task list --space-id stockcn          # 记下任务 ID，确认状态；停用的话 factor task enable --task-id <ID>
+./bin/moox-cli factor task list --space-id stockcn          # 记下任务 ID，确认状态；停用的话 factor task enable --space-id stockcn --task-id <ID>
 ```
 
 需要用到复权价、财务比率的因子时，再建因子定义并加为成员（表达式写法、核对与确认流程见 [`factor-dsl.md`](factor-dsl.md)）：
@@ -144,8 +144,8 @@ output: fin_net_profit_parent_ttm / fin_equity_parent
 ```
 
 ```bash
-./bin/moox-cli factor create --space-id stockcn --factor-id mom_adj --name "复权20日涨幅" --spec-file mom_adj.yaml
-./bin/moox-cli factor create --space-id stockcn --factor-id roe_ttm --name "净资产收益率TTM" --spec-file roe_ttm.yaml
+./bin/moox-cli factor create --factor-id mom_adj --name "复权20日涨幅" --spec-file mom_adj.yaml
+./bin/moox-cli factor create --factor-id roe_ttm --name "净资产收益率TTM" --spec-file roe_ttm.yaml
 ./bin/moox-cli factor member add --space-id stockcn --task-id <日线因子任务> --factor-id mom_adj
 ./bin/moox-cli factor member add --space-id stockcn --task-id <日线因子任务> --factor-id roe_ttm
 ./bin/moox-cli factor member enable --space-id stockcn --task-id <日线因子任务> --member-key mom_adj
@@ -241,7 +241,7 @@ portfolio: {max_missing: 0.2}
 ```bash
 ./bin/moox-cli collector status --space-id stockcn
 ./bin/moox-cli collector kline check --space-id stockcn --dataset-id dataset_<task_id> --from 2025-11-01 --to 2026-11-11
-./bin/moox-cli factor status --space-id stockcn
+./bin/moox-cli factor status
 ```
 
 - `collector status`：日线数据集 `level: ok`，没有失败分块。

@@ -877,7 +877,7 @@ scale: {expr: "close > ma__120 ? 1 : 0.5"}                  # 长均线上方满
 **1. 先校验语法与列名**
 
 ```bash
-moox-cli strategy validate --dsl-file s.yaml --factor-task swap=<永续因子任务>
+moox-cli strategy validate --space-id <空间> --dsl-file s.yaml --factor-task swap=<永续因子任务>
 ```
 
 只校验语法与结构，并在选定任务的结果 View 最近一期上试算一次，结果不落库。引用了不存在的列时，报错带最接近的列名和该任务的全部列。
@@ -885,9 +885,9 @@ moox-cli strategy validate --dsl-file s.yaml --factor-task swap=<永续因子任
 **2. 历史回放，看策略在历史上的表现**
 
 ```bash
-moox-cli strategy replay start --dsl-file s.yaml --factor-task swap=<永续因子任务> \
+moox-cli strategy replay start --space-id <空间> --dsl-file s.yaml --factor-task swap=<永续因子任务> \
   --from 2026-01-01T00:00:00Z --to 2026-03-01T00:00:00Z --spot-fee-bps 10 --swap-fee-bps 6 --slippage-bps 2
-moox-cli strategy replay show --replay-id <回放ID>
+moox-cli strategy replay show --space-id <空间> --replay-id <回放ID>
 ```
 
 - 回放默认在 View 的历史数据上逐期求值；`--input compute`（因子现算）改为调因子引擎按因子机本地 K 线现算主帧的因子，不受 View 保留根数限制，声明了 `factor_params` 的策略只能这样回放（每期求出的参数交给下一期的因子计算，逐期记录里有生效的参数），不支持策略池与股票；现货加永续两个任务时每个任务各开一个引擎会话、同步推进。其余与 View 来源相同，用理论账本按收盘价成交；`--slippage-bps` 让成交价在收盘价上按方向加减这个比例（买入上浮、卖出下浮），不写为 0。**默认不计资金费，不模拟强平与保证金率**；加 `--funding-column <列名>` 才计资金费（策略池写在池的 `fees.funding_column` 里）。
@@ -899,11 +899,11 @@ moox-cli strategy replay show --replay-id <回放ID>
 
 ```bash
 moox-cli strategy create --dsl-file s.yaml
-moox-cli strategy instance create --strategy-id <ID> --factor-task swap=<永续因子任务>
-moox-cli strategy instance enable --instance-id <实例ID> --yes
+moox-cli strategy instance create --space-id <空间> --strategy-id <ID> --factor-task swap=<永续因子任务>
+moox-cli strategy instance enable --space-id <空间> --instance-id <实例ID> --yes
 ```
 
-不挂账户的实例是**观察实例**：只计算目标权重、不投递，适合先验证。挂账户的实例启用后先试运行（只发带影子标记的目标，Trade 不下单），用户在管理台“确认实盘”或执行 `moox-cli strategy instance confirm --instance-id <实例ID> --session-id <会话> --yes` 之后才下单，确认前可以用 `moox-cli trade shadow list --instance-id <实例ID>` 看影子目标。完整流程与注意事项见 `skills/moox/references/strategy-dsl.md` 第 5 节。
+不挂账户的实例是**观察实例**：只计算目标权重、不投递，适合先验证。挂账户的实例启用后先试运行（只发带影子标记的目标，Trade 不下单），用户在管理台“确认实盘”或执行 `moox-cli strategy instance confirm --space-id <空间> --instance-id <实例ID> --session-id <会话> --yes` 之后才下单，确认前可以用 `moox-cli trade shadow list --space-id <空间> --instance-id <实例ID>` 看影子目标。完整流程与注意事项见 `skills/moox/references/strategy-dsl.md` 第 5 节。
 
 ## 12. 示例配方
 

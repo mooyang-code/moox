@@ -21,10 +21,10 @@
 
 ## 1. 清空前核对
 
-1. Trade 只有纸面账户：`moox-cli trade account list`、`trade order list --only-open` 看有没有实盘账户、持仓和未完成订单；有就停下来问用户。
+1. Trade 只有纸面账户：`moox-cli trade account list --space-id <空间>`、`trade order list --space-id <空间> --only-open`（每个空间各查一次）看有没有实盘账户、持仓和未完成订单；有就停下来问用户。
 2. 四台主机（control、storage、trading、factor）`setup validate` 都通过；控制机磁盘小，先确认有余量（部署盘可用空间不足 2 GB 时 `setup validate` 的 `warnings` 会提醒）。
 3. 记下要保留的东西：因子机 `/data/moox/import`（历史导入包，重新下载很贵，清空前挪到 `~/moox-import-keep`）。其余数据按用户说法全部删除。
-4. 全部密钥与告警渠道会在 `setup wipe` / `setup install --wipe` 清空前自动加密备份到同目录的 `moox.backup`（交易账户与组合账户不纳入备份），并在重装控制机 Admin 起来后先覆盖导入密钥（确保后续部署 `archive-worker` 等组件时能从 Admin 读到对象存储密钥）、全部组件就绪后再导入告警渠道并清除待导入标记；也可以提前跑一次 `moox-cli setup backup` 做手动备份。
+4. 全部密钥与告警渠道会在 `setup wipe` / `setup install --wipe` 清空前自动加密备份到同目录的 `moox.backup`（交易账户与组合账户不纳入备份），并在重装控制机 Admin 起来后先覆盖导入密钥（确保后续部署 `archive-worker` 等组件时能从 Admin 读到对象存储密钥）、全部组件就绪后再导入告警渠道（完整安装时本机有 `moox.backup` 就导入，不想导入先移走）；也可以提前跑一次 `moox-cli setup backup` 做手动备份（只在控制机装好时执行）。
 5. 手工调过的组件配置应该已经写在 `moox.toml` 的 `[overrides]` 里（重装自动带上，`setup install` 预检会先对全部主机和组件试渲染一次，键路径写错时在清空主机之前即拒绝）；没写进去的手工改动清空后会丢，汇报时一并说明。保留期以 `[storage_retention]` 为准。
 
 ## 2. 构建二进制（清空之前做完）
@@ -81,13 +81,13 @@ $CLI setup install --file ./moox.toml --source-dir $WT --binary-dir $WT/bin-linu
 | 0 | `setup operator` | 这台电脑没有 `~/.config/moox/moox-cli.key` 就生成一把签名私钥，有就复用（重跑不换） |
 | 1 | 防火墙 | 放行各主机对外的端口 |
 | 2 | `setup deploy --host control --component admin,host-gateway,host-agent` | 先在控制机上执行 `moox-admin-cli bootstrap`（建库、CA、主密钥、登记这台电脑的 `moox-cli` 公钥、签发控制机的签名密钥，只建不改；全部主机与部署连同启停状态按 `moox.toml` 整份覆盖），再执行 `eventbus-credentials ensure` 与 `user ensure`（EventBus 凭据、管理员只建不改），然后装这三个组件；控制机的根证书同时记到这台电脑 |
-| 3 | 自动导入待恢复的密钥备份 | 若本机存在带“卸载后待导入”标记的 `moox.backup`，在部署其余主机前先按覆盖导入密钥（`SecretMgr.ImportSecrets`，保留原密钥 ID），使部署 `archive-worker` 等组件时能读到 `[archive_object_store]` 等外部密钥；此时保留待导入标记，中途失败重跑幂等 |
+| 3 | 导入本机备份里的密钥 | 本机有 `moox.backup` 就在部署其余主机前先导入密钥（`SecretMgr.ImportSecrets`，保留原密钥 ID），使部署 `archive-worker` 等组件时能读到 `[archive_object_store]` 等外部密钥；新装与重装按密钥 ID 覆盖已有的，`--keep` 续装只补缺；导入不改备份文件，中途失败重跑幂等 |
 | 4 | `setup deploy --host storage` | Storage、EventBus，存储机的网关同时开外部入口（11004）；Storage 主库启动前自动初始化元数据库 |
 | 5 | `setup init --stage storage` | 业务空间、默认云账号密钥（`tencent-default`）、元数据。Collector 启动时要核对内置任务的元数据，所以排在控制机其余组件之前 |
 | 6 | `setup deploy --host control` | 控制机其余组件（Monitor、Collector、因子管理、归档管理、策略） |
 | 7 | `setup deploy --host trading`，再 `--host factor` | 交易机（Trade、出口代理、collector-stream，网关开外部入口）；因子机（因子引擎、归档 worker）排最后 |
 | 8 | 等全部组件就绪 | 各台的本机 `/readyz`，最长 5 分钟 |
-| 9 | 自动导入待恢复的告警渠道备份 | 若本机存在带“卸载后待导入”标记的 `moox.backup`，在完整初始化前按地址幂等覆盖导入告警渠道（`MonitorMgr.ImportNotificationChannels`），两部分都完成后清掉待导入标记；无备份则跳过并提示 |
+| 9 | 导入本机备份里的告警渠道 | 本机有 `moox.backup` 就在完整初始化前按地址导入告警渠道（`MonitorMgr.ImportNotificationChannels`；新装与重装覆盖同地址的，续装只补还没有的地址）；无备份则跳过并提示 |
 | 10 | `setup init` | 默认云账号密钥（只建不改）、告警渠道只读检查（为空时提醒）、云账户、云函数代码包、登录校验、输出管理台入口地址（这些要等 Collector、Monitor 起来） |
 | 11 | `setup start --space-id crypto` | 启动空间，导入默认因子任务与示例策略 |
 | 12 | `doctor bootstrap --node <主机>` | 逐台启用主机执行安装后自检（本机探测 + Monitor 上报、就绪与严重告警，失败报错 `doctor_failed` 并中止，不进入验收） |
@@ -125,7 +125,7 @@ sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keyc
 ## 5. 默认初始化的范围
 
 “系统默认配置”取字面意思：仓库 `config/setup/*.yaml` 的种子（Space、元数据、默认采集任务、数据集健康策略、默认因子任务 `factor-tasks.yaml`）。Collector 首次启动会把随部署放到 `<部署根>/config/collector/collection-tasks.yaml` 的种子写成默认采集任务
-（只在任务表为空时写，任务 ID 固定，因子任务的源数据集依赖这些 ID；不足时 `moox-collector-cli init --seed-file` 补种）。默认有币安现货 1m、币安合约 1m、合约 1m 合成 5m（crypto 空间；合成任务没有标签，`setup start` 启用完 K 线任务后再启用源任务已启用的合成任务）、A 股 5m 和两条 A 股日线（stockcn，沪深 300 成分股；一条纯日线，一条带复权、申万行业、财务、换手率、股本的附加字段，见 [`ashare-daily.md`](ashare-daily.md)）、港股 5m（stockhk，恒指成分 `hk_hsi`）和美股 5m（stockus，标普 500 成分 `us_spx`），都是停用状态，`setup start --space-id <空间>` 才启用（会启用这个空间里停用的 K 线任务；两条日线任务标了 `start: manual`，`setup start` 跳过并在输出里提示，要用 `collector task update --enabled=true` 显式启用），安装开始时问用户选哪个空间；不再默认采集 1h，要 1h 数据时用 `moox-cli collector task create` 自己建。内置任务只在 Collector 启动时检查，运行中删空任务不会重新写入。crypto 的内置任务采集方式是 `stream`（由 collector-stream 推送采集并补采，市场默认值），A 股与港美股是 `scf`，不需要手工切换；crypto 不依赖云函数，首份计划要等 collector-stream 在线，用 `moox-cli collector status` 和 `setup verify` 确认。`ingest-mode get` 建好任务就能查到。
+（只在任务表为空时写，任务 ID 固定，因子任务的源数据集依赖这些 ID；不足时 `moox-collector-cli init --seed-file` 补种）。默认有币安现货 1m、币安合约 1m、合约 1m 合成 5m（crypto 空间；合成任务没有标签，`setup start` 启用完 K 线任务后再启用源任务已启用的合成任务）、A 股 5m 和两条 A 股日线（stockcn，沪深 300 成分股；一条纯日线，一条带复权、申万行业、财务、换手率、股本的附加字段，见 [`ashare-daily.md`](ashare-daily.md)）、港股 5m（stockhk，恒指成分 `hk_hsi`）和美股 5m（stockus，标普 500 成分 `us_spx`），都是停用状态，`setup start --space-id <空间>` 才启用（会启用这个空间里停用的 K 线任务；两条日线任务标了 `start: manual`，`setup start` 跳过并在输出里提示，要用 `collector task update --space-id stockcn --task-id <任务> --enabled=true` 显式启用），安装开始时问用户选哪个空间；不再默认采集 1h，要 1h 数据时用 `moox-cli collector task create` 自己建。内置任务只在 Collector 启动时检查，运行中删空任务不会重新写入。crypto 的内置任务采集方式是 `stream`（由 collector-stream 推送采集并补采，市场默认值），A 股与港美股是 `scf`，不需要手工切换；crypto 不依赖云函数，首份计划要等 collector-stream 在线，用 `moox-cli collector status` 和 `setup verify` 确认。`ingest-mode get` 建好任务就能查到。
 
 ### 默认展示策略（合约双均线）
 
@@ -248,15 +248,15 @@ A 股按交易时段推进：每个交易日 48 期（09:30～11:25、13:00～14
     没有输出，`exit=1`。不要直接 grep `cloudfunction`：云函数程序引的第三方包 `scf-go-lib/cloudfunction` 是正常依赖。
 14. **策略定义**：`examples/strategies/` 的 6 个示例各用头部注释里说的因子任务试算一次（默认部署只有 `ftask_spot_1m`、`ftask_swap_1m`、`ftask_cn_5m`、`ftask_hk_5m`，其余按注释先建任务；`ma_var_5m` 写了 `factor_params`，试算只校验 DSL）：
     ```bash
-    $CLI strategy validate --dsl-file $WT/examples/strategies/dual_ma_swap_1m.yaml --factor-task swap=ftask_swap_1m
+    $CLI strategy validate --space-id crypto --dsl-file $WT/examples/strategies/dual_ma_swap_1m.yaml --factor-task swap=ftask_swap_1m
     ```
     再写一份带 `type: signal` 的规则、一份带 `tranche:` 字段的规则各试算一次，前者报 type“只能是 rank”，后者报未知字段；把 dual_ma 的规则改成 `holding: {bars: 24, offsets: all}` 能通过。
 15. **固定标的择时**：按 `docs/策略DSL手册.md` 第 6 节的 BTC 规则（列名换成任务里有的，例如 `ma__5`、`ma__10`）建一个定义和观察实例，跑过至少一次入场和一次出场后，
-    `$CLI strategy result show --result-id <结果>` 的明细里有 `hold_entered`、`exit_condition`。
+    `$CLI strategy result show --space-id crypto --result-id <结果>` 的明细里有 `hold_entered`、`exit_condition`。
 16. **共用任务与删除**：
-    - 两个不调参的实例选同一个任务都能启用：`$CLI strategy instance create --strategy-id default_dual_ma_swap_1m --factor-task swap=ftask_swap_1m --enable`，与默认示例 `default_dual_ma_swap_1m` 同时出结果（`strategy result list`）。
-      停用并删除新建的那个（`strategy instance disable`、`strategy instance delete`，预览里 `ftask_swap_1m` 在 `keep_factor_tasks`），之后 `$CLI factor task show --task-id ftask_swap_1m` 仍在，默认示例照常出结果。
-    - 建一个 crypto 5m 的因子任务，加可变成员 `$CLI factor member add --task-id <5m 任务> --factor-id ma --kind var`，用 `ma_var_5m` 建观察实例并启用；`factor task show` 里 `bound_instance_id` 是这个实例。
+    - 两个不调参的实例选同一个任务都能启用：`$CLI strategy instance create --space-id crypto --strategy-id default_dual_ma_swap_1m --factor-task swap=ftask_swap_1m --enable`，与默认示例 `default_dual_ma_swap_1m` 同时出结果（`strategy result list`）。
+      停用并删除新建的那个（`strategy instance disable`、`strategy instance delete`，预览里 `ftask_swap_1m` 在 `keep_factor_tasks`），之后 `$CLI factor task show --space-id crypto --task-id ftask_swap_1m` 仍在，默认示例照常出结果。
+    - 建一个 crypto 5m 的因子任务，加可变成员 `$CLI factor member add --space-id crypto --task-id <5m 任务> --factor-id ma --kind var`，用 `ma_var_5m` 建观察实例并启用；`factor task show` 里 `bound_instance_id` 是这个实例。
       再用同一份定义建第二个实例选这个任务，启用被拒（“关联的是实例 X，不是本实例”）；再建一个不调参的实例（例如 `dual_ma` 的规则换成 `ma__var` 列）引用它，能启用。
     - 这时删除 `ma_var_5m` 的实例被拒，提示里列出那个不调参的实例；先删引用方，再删 `ma_var_5m` 的实例，预览里这个任务在 `delete_factor_tasks`，删完 `factor task show` 返回不存在、结果数据集一起删掉。
 17. **`__params`**：默认合约任务只有固定成员，结果行的 `__params` 为空：
@@ -264,28 +264,28 @@ A 股按交易时段推进：每个交易日 48 期（09:30～11:25、13:00～14
     $CLI data view query --space-id crypto --dataset-id dataset_factor_swap_1m --column __params --limit 3 \
       --selectors '[{"subject_id":"BTC-USDT","frequency":"1m"}]'
     ```
-    第 16 步那个调参任务的 `__params` 只有 `ma__var` 一个键，`$CLI factor task params --task-id <5m 任务>` 有 `ma__var` 最近一次提交（`t_factor_member_params` 的一行）。
-    对固定成员发起一次补算（`factor recalc submit --avoid auto --task-id ftask_swap_1m --member ma__5 --from START --to END`），完成后同一区间的 `ma__5` 与补算前逐位相同，`__params` 仍为空。
+    第 16 步那个调参任务的 `__params` 只有 `ma__var` 一个键，`$CLI factor task params --space-id crypto --task-id <5m 任务>` 有 `ma__var` 最近一次提交（`t_factor_member_params` 的一行）。
+    对固定成员发起一次补算（`factor recalc submit --space-id crypto --avoid auto --task-id ftask_swap_1m --member ma__5 --from START --to END`），完成后同一区间的 `ma__5` 与补算前逐位相同，`__params` 仍为空。
 18. **标的全集**：周期完成事件只带按标的的 `universe_subject_ids` 与 `failed_subjects`（失败是全集的子集，不合格的事件发不出去），所以看下游：crypto 现货、合约与 A 股的因子任务都出结果
     （`$CLI factor status`，因子引擎的输出里 `factor_period_done ... status=complete`）；对 `ftask_cn_5m` 发起一段补算能算出结果。
 19. **方式 A 仍可用**：现货、永续各一个任务（`--factor-task spot=ftask_spot_1m --factor-task swap=ftask_swap_1m`）的 `market: {select: both, prefer: spot}` 观察实例能启用并出结果；用同样的 `--factor-task` 做一次 View 来源的回放能跑完。
 20. **回放**：
     ```bash
-    $CLI strategy replay start --strategy-id default_dual_ma_swap_1m --factor-task swap=ftask_swap_1m --from START --to END --swap-fee-bps 5
-    $CLI strategy replay start --strategy-id default_dual_ma_swap_1m --factor-task swap=ftask_swap_1m --from START --to END --swap-fee-bps 5 --slippage-bps 20
-    $CLI strategy replay show --replay-id <回放>
+    $CLI strategy replay start --space-id crypto --strategy-id default_dual_ma_swap_1m --factor-task swap=ftask_swap_1m --from START --to END --swap-fee-bps 5
+    $CLI strategy replay start --space-id crypto --strategy-id default_dual_ma_swap_1m --factor-task swap=ftask_swap_1m --from START --to END --swap-fee-bps 5 --slippage-bps 20
+    $CLI strategy replay show --space-id crypto --replay-id <回放>
     ```
     两次都完成，带滑点的累计收益更低。`ma_var_5m` 不加 `--input` 时提交被拒（只能用“因子现算”），加 `--input compute` 能跑完，`strategy replay bars` 每期的 `params_json` 里有 `ma__var`。
     选一个起点早于 View 保留根数的区间：View 来源提交即拒绝，`--input compute` 能跑（因子机本地数据要覆盖这段，必要时先做初始数据导入）。
 21. **归属（测试网或模拟盘账户，先问用户）**：
-    - 启用挂了这个组合账户的实例：确认之前 `$CLI trade shadow list --instance-id <实例>` 里有影子目标、没有订单；`$CLI strategy instance confirm --instance-id <实例>` 预览拿到会话号，再 `$CLI strategy instance confirm --instance-id <实例> --session-id <会话> --yes`（或管理台实例列表的“确认实盘”）之后，`$CLI trade logical target --logical-account-id <组合>` 里是这个实例的会话，Trade 下单。
-    - 停用：几秒内这份目标变为过期、目标挂单被撤（挑一份已收敛并带挂单的目标验证，`trade order list --logical-account-id <组合> --owner-type TARGET --only-open` 变空），持仓不动。
+    - 启用挂了这个组合账户的实例：确认之前 `$CLI trade shadow list --space-id crypto --instance-id <实例>` 里有影子目标、没有订单；`$CLI strategy instance confirm --space-id crypto --instance-id <实例>` 预览拿到会话号，再 `$CLI strategy instance confirm --space-id crypto --instance-id <实例> --session-id <会话> --yes`（或管理台实例列表的“确认实盘”）之后，`$CLI trade logical target --space-id crypto --logical-account-id <组合>` 里是这个实例的会话，Trade 下单。
+    - 停用：几秒内这份目标变为过期、目标挂单被撤（挑一份已收敛并带挂单的目标验证，`trade order list --space-id crypto --logical-account-id <组合> --owner-type TARGET --only-open` 变空），持仓不动。
     - 停用后把同一会话更晚的一份目标事件重放进 `MOOX_TRADE`：Trade 日志（`$CLI setup logs --host trading --component trade --lines 2000`）里这条投递的 `error_code` 是 `superseded`，没有新订单。
       仓库里没有重放单个事件的命令，做不了就在汇报里写明没有线上验证，这一条由 Trade 的单测与本机 e2e（`scripts/test/e2e/test-strategy-trade-event-e2e.sh`）覆盖。
     - 再启用：新会话的第一份目标被接受。
     - 停掉 Trade（`$CLI setup stop --host trading --component trade --yes`）后停用：实例显示已停用，并提示“Trade 未确认”；恢复 Trade（`$CLI setup start-component --host trading --component trade --yes`）后再执行一次 `strategy instance disable`，目标变为过期。
     - 停用后把实例改到另一个组合账户（`strategy instance update`），再执行一次 `disable`，关闭仍落在原组合上（原组合的目标过期，新组合没有变化）。
-    - 管理台的组合账户详情页能看到关联的实例；`$CLI trade logical show --logical-account-id <组合>` 的输出里没有归属相关的字段（归属只记在 Strategy）。
+    - 管理台的组合账户详情页能看到关联的实例；`$CLI trade logical show --space-id crypto --logical-account-id <组合>` 的输出里没有归属相关的字段（归属只记在 Strategy）。
 22. **因子侧**：新建因子任务后几分钟内 `$CLI factor task status --task-id <任务>` 显示计算中（检查全部通过）；第 17 步已看过 `t_factor_member_params`；
     补算作业开始后切换自定义算子版本（`udf activate`）或改定义（`factor update`）都被拒绝，前提检查列出这条作业：
     `$CLI udf activate <名称>@<哈希>` 不带 `--yes` 只预览，看“受影响任务没有已经开始的补算作业”这一项。
@@ -300,7 +300,7 @@ A 股按交易时段推进：每个交易日 48 期（09:30～11:25、13:00～14
     ```
 25. **管理台登录**（用户在浏览器里做）：装根证书后打开 `https://<控制机>:9527` 没有证书警告；登录响应带 `Set-Cookie`，有 HttpOnly、Secure、SameSite=Strict；接口响应带 gzip。
     打开控制机终端、下载一个归档分区都成功。重启 Admin 之后要重新登录（会话只在进程内存里）。
-26. **跨主机与出站主机**：`$CLI trade account list`、`$CLI data kline get …` 成功（经控制机到交易机、存储机）；
+26. **跨主机与出站主机**：`$CLI trade account list --space-id crypto`、`$CLI data kline get …` 成功（经控制机到交易机、存储机）；
     `$CLI host agent status --host factor`、`$CLI lifecycle status --module factor-engine` 成功（经控制机中转）。
 27. **外部入口**：`setup start --space-id stockcn` 之后等一期，A 股云函数以 `scf-collector` 身份经外部入口 11004 写入成功（第 6 步）。
 28. **隔离**：仓库里没有在真机上发伪造请求的命令，这一条由 `make test-e2e-gates` 的主机网关联调覆盖（场景 `external-entry-local-and-cross-host-forward-acl-and-origin-caller-rules`）。
