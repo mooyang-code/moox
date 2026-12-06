@@ -260,7 +260,7 @@ func filesystemMetrics() ([]*hostmetricpb.FilesystemMetric, error) {
 	return mountMetrics(mounts, unix.Statfs)
 }
 
-// mountMetrics 逐个挂载点取容量。某个挂载点 statfs 失败（例如网络盘卡住、挂载点刚被卸载）只跳过它，
+// mountMetrics 逐个挂载点取容量。某个挂载点 statfs 报错（例如挂载点刚被卸载、句柄失效 ESTALE、无权限）只跳过它，
 // 其余照常返回，不让一个挂载点拖掉整机的文件系统指标；一个都没取到时才报错。
 func mountMetrics(mounts []Mount, statfs func(string, *unix.Statfs_t) error) ([]*hostmetricpb.FilesystemMetric, error) {
 	var out []*hostmetricpb.FilesystemMetric
