@@ -61,6 +61,8 @@ func TestFetchFieldsUsesLatestIndustryNotAfterTradeDate(t *testing.T) {
 		assert.Equal(t, "/swindex/pdf/SwClass2021/StockClassifyUse_stock.xls", r.URL.Path)
 		_, _ = w.Write(body)
 	})
+	// 分类文件全市场一份，由管线在批次开始时下载一次；之后各标的只读这一份。
+	require.NoError(t, provider.PrepareBatch(context.Background()))
 	values, err := provider.FetchFields(context.Background(), marketdata.FieldRequest{SubjectID: "000001.XSHE", Frequency: "1d", Start: day("2021-07-29"), End: day("2021-07-31")})
 	require.NoError(t, err)
 	require.Len(t, values, 2)
@@ -76,7 +78,7 @@ func TestFetchFieldsUsesLatestIndustryNotAfterTradeDate(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, values, subject)
 	}
-	assert.EqualValues(t, 1, downloads.Load(), "一个实例内文件只下载一次")
+	assert.EqualValues(t, 1, downloads.Load(), "一个批次只下载一次")
 }
 
 func TestParseClassificationReadsWholeFile(t *testing.T) {
@@ -131,26 +133,34 @@ func TestFetchFieldsFailsWhenDownloadIsTruncatedOrFails(t *testing.T) {
 				downloads.Add(1)
 				handler(w, r)
 			})
+			require.Error(t, provider.PrepareBatch(context.Background()))
+			// 批次开始时下载不到，这一批后面每只标的都直接报错，不再重复下载。
 			for range 2 {
 				values, err := provider.FetchFields(context.Background(), req)
 				require.Error(t, err)
 				assert.Nil(t, values)
 			}
-			assert.EqualValues(t, 1, downloads.Load(), "失败后这个实例不再重试")
+			assert.EqualValues(t, 1, downloads.Load(), "一个批次只下载一次")
 		})
 	}
 }
 
-// 被撤销的那一项不算文件取不到，下一个标的还能取。
-func TestFetchFieldsRetriesAfterCallerCancelled(t *testing.T) {
+// 批次开始下载被取消：这一批取不到值；下一批新建一份实例，重新下载就能取到。
+func TestPrepareBatchCancelled(t *testing.T) {
 	body := classificationFile(t)
-	provider := serve(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(body) })
+	handler := func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(body) }
 	req := marketdata.FieldRequest{SubjectID: "000001.XSHE", Frequency: "1d", Start: day("2026-11-10"), End: day("2026-11-11")}
+
+	cancelledBatch := serve(t, handler)
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err := provider.FetchFields(cancelled, req)
+	require.Error(t, cancelledBatch.PrepareBatch(cancelled))
+	_, err := cancelledBatch.FetchFields(context.Background(), req)
 	require.Error(t, err)
-	values, err := provider.FetchFields(context.Background(), req)
+
+	next := serve(t, handler)
+	require.NoError(t, next.PrepareBatch(context.Background()))
+	values, err := next.FetchFields(context.Background(), req)
 	require.NoError(t, err)
 	assert.Equal(t, industry(480000, 480300, 480301), values[day("2026-11-10")])
 }

@@ -10,7 +10,6 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/httpclient"
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
 	"github.com/mooyang-code/moox/packages/stockquote"
-	"golang.org/x/time/rate"
 )
 
 // FieldSymbol 返回附加字段来源用的沪深股票代码（sh600519、sz000001）；北交所和无法识别的标的返回 false，按“没有值”处理。
@@ -38,27 +37,45 @@ func DateInt(day time.Time) int {
 	return day.Year()*10000 + int(day.Month())*100 + day.Day()
 }
 
-// FieldHTTP 是附加字段来源共用的取数客户端：按数据源配置文件里的限速参数控制节奏、并发和单次超时。
+// breakerAttemptsPerLeg 是一条取数腿（一个来源，或它一个备源主机）在一个批次里连续失败多少次之后不再请求：
+// 口径与单一来源的 K 线一致（每源尝试次数 × 并发），一次抖动正好打在全部在途请求上也不会误判。
+const breakerAttemptsPerLeg = 3
+
+// conservativeFieldPolicy 是限速参数不合法时的兜底（来源自己写死的默认值不完整属于编码错误）：
+// 退到最保守的一档，别让整条管线装不起来。
+var conservativeFieldPolicy = marketdata.RateLimitPolicy{
+	RequestsPerSecond: 1, Burst: 1, MaxConcurrent: 1, Cooldown: time.Second, RequestTimeout: 10 * time.Second,
+}
+
+// FieldHTTP 是附加字段来源共用的取数客户端，与 K 线走同一套限流、熔断：
+//   - 每次请求过 marketdata.FeedGuard：按数据源配置文件里的参数排队（每秒请求数、突发、并发、单次超时），
+//     被行情源限流（429）后整条腿进入冷却；
+//   - 每次请求计入 marketdata.InvocationBreaker：连续失败到阈值后，本批次这条腿不再发请求，直接返回上一次的错误，
+//     不让后面几百只标的各等一次超时。
+//
+// 一个 FieldHTTP 就是一条腿：来源每次调用（一个采集批次或一个补采分块）新建一份，主源与备源各用一份，各算各的。
 type FieldHTTP struct {
 	client  *http.Client
-	limiter *rate.Limiter
-	slots   chan struct{}
-	timeout time.Duration
+	guard   *marketdata.FeedGuard
+	breaker *marketdata.InvocationBreakerSession
 	maxBody int64
 	headers map[string]string
 }
 
-// NewFieldHTTP 构造取数客户端；policy 没有配置时用 fallback，maxBody 是响应体的大小上限。
+// NewFieldHTTP 构造取数客户端；policy 里没配的项取 fallback，maxBody 是响应体的大小上限。
 func NewFieldHTTP(client *http.Client, policy, fallback marketdata.RateLimitPolicy, maxBody int64) *FieldHTTP {
-	if policy.RequestsPerSecond <= 0 {
-		policy = fallback
+	policy = policy.WithDefaults(fallback)
+	if policy.Validate() != nil {
+		policy = conservativeFieldPolicy
 	}
 	if client == nil {
 		client = &http.Client{}
 	}
+	// policy 上面已经校验过，NewFeedGuard 只会因为参数不合法失败。
+	guard, _ := marketdata.NewFeedGuard(policy, nil, nil)
 	return &FieldHTTP{
-		client: client, limiter: rate.NewLimiter(rate.Limit(policy.RequestsPerSecond), max(policy.Burst, 1)),
-		slots: make(chan struct{}, max(policy.MaxConcurrent, 1)), timeout: policy.RequestTimeout, maxBody: maxBody,
+		client: client, guard: guard, maxBody: maxBody,
+		breaker: marketdata.NewInvocationBreaker(breakerAttemptsPerLeg * policy.MaxConcurrent).NewSession(),
 	}
 }
 
@@ -78,22 +95,29 @@ func (h *FieldHTTP) PostForm(ctx context.Context, rawURL string, form url.Values
 	return h.do(ctx, httpclient.Request{URL: rawURL, Form: form, Headers: h.headers, MaxBody: h.maxBody})
 }
 
+// Broken 报告这条腿本批次是不是已经连续失败到阈值、不再发请求：有备源的来源据此直接走备源，不白等一次超时。
+func (h *FieldHTTP) Broken() bool { return !h.breaker.Admitted(breakerLeg) }
+
+// breakerLeg 是熔断里这条腿的名字；一个 FieldHTTP 只有一条腿，取个固定名字即可。
+const breakerLeg = "field"
+
 func (h *FieldHTTP) do(ctx context.Context, req httpclient.Request) (body []byte, found bool, err error) {
-	if err := h.limiter.Wait(ctx); err != nil {
-		return nil, false, fmt.Errorf("%w: 等待限速：%v", marketdata.ErrTimeout, err)
+	if !h.breaker.Admit(ctx, breakerLeg) {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, false, ctxErr
+		}
+		last := h.breaker.LastError(breakerLeg)
+		if last == nil {
+			last = marketdata.ErrTimeout
+		}
+		return nil, false, fmt.Errorf("本批次这个来源已连续失败，不再请求：%w", last)
 	}
-	select {
-	case h.slots <- struct{}{}:
-		defer func() { <-h.slots }()
-	case <-ctx.Done():
-		return nil, false, fmt.Errorf("%w: 等待并发名额：%v", marketdata.ErrTimeout, ctx.Err())
-	}
-	if h.timeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, h.timeout)
-		defer cancel()
-	}
-	body, err = marketdata.FetchBody(ctx, h.client, req)
+	err = h.guard.Do(ctx, func(requestCtx context.Context) error {
+		var fetchErr error
+		body, fetchErr = marketdata.FetchBody(requestCtx, h.client, req)
+		return fetchErr
+	})
+	h.breaker.Observe(breakerLeg, err)
 	if status, ok := marketdata.HTTPStatus(err); ok && status == http.StatusNotFound {
 		return nil, false, nil
 	}

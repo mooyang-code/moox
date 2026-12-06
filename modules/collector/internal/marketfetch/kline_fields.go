@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/domain"
@@ -138,9 +139,60 @@ func fetchedFieldIDs(fetches []fieldFetch) map[string]marketdata.FieldValue {
 	return ids
 }
 
+// batchFieldLoads 是这一批里全市场数据来源取的那一份数据：键是来源 ID，值等这个来源取完并给出结果。
+type batchFieldLoads map[string]func() error
+
+// startBatchFields 给这一批用到的全市场数据来源（大盘资金流、货币供应量、行业分类、巨潮股票对照表）各起一个协程取一次，
+// 各取数项等它取完再取自己的字段，不再由各来源自己加锁做“第一次用到时取、取完缓存”。
+//
+// 用的是批次的上下文，不是某一项的：某只标的 K 线失败、撤销自己的上下文时，不能把这一份全市场数据连带废掉。
+func startBatchFields(ctx context.Context, realtime bool, sources []marketdata.FieldSource) batchFieldLoads {
+	loads := batchFieldLoads{}
+	for _, source := range sources {
+		batch, ok := source.(marketdata.BatchFieldSource)
+		if !ok {
+			continue
+		}
+		done := make(chan error, 1)
+		go func() {
+			loadCtx, cancel := fieldFetchContext(ctx, realtime)
+			defer cancel()
+			done <- batch.PrepareBatch(loadCtx)
+		}()
+		loads[source.Descriptor().ID] = sync.OnceValue(func() error { return <-done })
+	}
+	return loads
+}
+
+// await 等这个来源的全市场数据取完；不是全市场数据来源时直接返回。
+func (l batchFieldLoads) await(source marketdata.FieldSource) error {
+	if wait, ok := l[source.Descriptor().ID]; ok {
+		return wait()
+	}
+	return nil
+}
+
+// batchFieldSources 返回这一批会用到的附加字段来源（有取数项选了它提供的字段）。
+func (p *KlinePipeline) batchFieldSources(req Request) []marketdata.FieldSource {
+	var used []marketdata.FieldSource
+	seen := map[string]struct{}{}
+	for _, item := range req.Items {
+		fetches, _ := p.wantedFields(req, item)
+		for _, fetch := range fetches {
+			id := fetch.source.Descriptor().ID
+			if _, dup := seen[id]; dup {
+				continue
+			}
+			seen[id] = struct{}{}
+			used = append(used, fetch.source)
+		}
+	}
+	return used
+}
+
 // startFields 异步向各来源取 [req.Start, req.End) 内的附加字段，返回的函数等待并合并结果。
 // 一个来源报错只影响它提供的字段。
-func startFields(ctx context.Context, req marketdata.FieldRequest, fetches []fieldFetch) func() fieldOutcome {
+func startFields(ctx context.Context, req marketdata.FieldRequest, fetches []fieldFetch, loads batchFieldLoads) func() fieldOutcome {
 	type result struct {
 		values map[time.Time]map[string]marketdata.FieldValue
 		err    error
@@ -151,6 +203,10 @@ func startFields(ctx context.Context, req marketdata.FieldRequest, fetches []fie
 		request := req
 		request.Fields = fetch.fields
 		go func(fetch fieldFetch, out chan<- result) {
+			if err := loads.await(fetch.source); err != nil {
+				out <- result{err: err}
+				return
+			}
 			fetchCtx, cancel := fieldFetchContext(ctx, request.Realtime)
 			defer cancel()
 			values, err := fetch.source.FetchFields(fetchCtx, request)

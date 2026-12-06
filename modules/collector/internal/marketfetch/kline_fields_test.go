@@ -3,7 +3,9 @@ package marketfetch
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -338,4 +340,136 @@ func TestKlinePipelineDerivedFieldFailsWithItsInputAndIsReported(t *testing.T) {
 	require.Len(t, failures, 1, "附加字段失败也要记成失败项")
 	require.Equal(t, "turnover_rate", failures[0]["error_type"])
 	require.Contains(t, failures[0]["error"], "上游断开连接")
+}
+
+// fakeBatchFieldSource 是全市场一份的假来源（marketdata.BatchFieldSource）：PrepareBatch 取一次，
+// 之后各标的只读这一份；没取到时各标的直接报错。
+type fakeBatchFieldSource struct {
+	*fakeFieldSource
+	prepareErr error
+	// block 非空时 PrepareBatch 等它关闭才返回，用来观察取数期间的上下文。
+	block chan struct{}
+
+	prepares atomic.Int32
+	ready    atomic.Bool
+	// ctxErr 记下 PrepareBatch 返回时它自己的上下文状态。
+	ctxErr atomic.Value
+}
+
+func newBatchFieldSource(id, fieldID string) *fakeBatchFieldSource {
+	inner := &fakeFieldSource{id: id, specs: []marketdata.FieldSpec{{ID: fieldID, Type: marketdata.FieldTypeDouble, Fill: "prev", Frequencies: []string{"1h"}}},
+		values: everyHour(fieldID, func(int) marketdata.FieldValue { return marketdata.DoubleField(7) })}
+	return &fakeBatchFieldSource{fakeFieldSource: inner}
+}
+
+func (s *fakeBatchFieldSource) PrepareBatch(ctx context.Context) error {
+	s.prepares.Add(1)
+	if s.block != nil {
+		<-s.block
+	}
+	s.ctxErr.Store(fmt.Sprintf("%v", ctx.Err()))
+	if s.prepareErr != nil {
+		return s.prepareErr
+	}
+	s.ready.Store(true)
+	return nil
+}
+
+func (s *fakeBatchFieldSource) FetchFields(ctx context.Context, req marketdata.FieldRequest) (map[time.Time]map[string]marketdata.FieldValue, error) {
+	if !s.ready.Load() {
+		return nil, errors.New("批次开始时没有取到全市场数据")
+	}
+	return s.fakeFieldSource.FetchFields(ctx, req)
+}
+
+// 全市场数据来源在一个批次里只取一次：几十个标的并发等同一份，拿到的是同一个结果。
+func TestStartBatchFieldsLoadsEachSourceOncePerBatch(t *testing.T) {
+	flow, macro := newBatchFieldSource("fake_flow", "mkt_flow"), newBatchFieldSource("fake_macro", "mkt_money")
+	plain := adjSource() // 不是全市场来源：不预取、await 直接过
+	loads := startBatchFields(context.Background(), false, []marketdata.FieldSource{flow, macro, plain})
+	require.Len(t, loads, 2, "只有全市场数据来源需要批次开始时取一次")
+
+	var wg sync.WaitGroup
+	for range 40 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			require.NoError(t, loads.await(flow))
+			require.NoError(t, loads.await(macro))
+			require.NoError(t, loads.await(plain))
+		}()
+	}
+	wg.Wait()
+	require.Equal(t, int32(1), flow.prepares.Load())
+	require.Equal(t, int32(1), macro.prepares.Load())
+
+	// 下一批重新取一次。
+	next := startBatchFields(context.Background(), false, []marketdata.FieldSource{flow})
+	require.NoError(t, next.await(flow))
+	require.Equal(t, int32(2), flow.prepares.Load())
+}
+
+// 取数用的是批次的上下文：某一项自己超时、被撤销，不能把这一份全市场数据连带废掉。
+func TestStartBatchFieldsUsesBatchContextNotItemContext(t *testing.T) {
+	flow := newBatchFieldSource("fake_flow", "mkt_flow")
+	flow.block = make(chan struct{})
+	batchCtx, cancelBatch := context.WithCancel(context.Background())
+	defer cancelBatch()
+	loads := startBatchFields(batchCtx, false, []marketdata.FieldSource{flow})
+
+	itemCtx, cancelItem := context.WithCancel(batchCtx)
+	cancelItem()
+	<-itemCtx.Done()
+	close(flow.block)
+
+	require.NoError(t, loads.await(flow))
+	require.Equal(t, "<nil>", flow.ctxErr.Load(), "一项被撤销时全市场数据的上下文不受影响")
+}
+
+// 一批里多个标的选了同一个来源：只预取这一个来源一次，没被选的来源不预取。
+func TestBatchFieldSourcesDeduplicatesAcrossItems(t *testing.T) {
+	flow, unused := newBatchFieldSource("fake_flow", "adj_factor"), newBatchFieldSource("fake_unused", "sw_l1")
+	pipeline := fieldsPipeline(t, &datasetStorage{}, flow, unused)
+	req := fieldsRequest(map[string]string{"all": `["close","adj_factor"]`})
+	req.Items = append(req.Items, req.Items[0])
+	req.Items[1].InstanceID = "i2"
+	req.Items[1].SubjectID = "ETH-USDT"
+
+	sources := pipeline.batchFieldSources(req)
+	require.Len(t, sources, 1)
+	require.Equal(t, "fake_flow", sources[0].Descriptor().ID)
+}
+
+// 端到端：管线先取全市场数据，再取各标的的字段；写出的行带上这一份里的值。
+func TestKlinePipelineFetchesBatchFieldsBeforeItemFields(t *testing.T) {
+	flow := newBatchFieldSource("fake_flow", "adj_factor")
+	storage := &datasetStorage{}
+	payload, err := fieldsPipeline(t, storage, flow).Execute(context.Background(), fieldsRequest(map[string]string{
+		"all": `["close","adj_factor"]`, "plain": `["close"]`,
+	}))
+	require.NoError(t, err)
+	require.Equal(t, "succeeded", payload.Status)
+	require.Equal(t, int32(1), flow.prepares.Load())
+	require.Len(t, flow.requested(), 1)
+	require.Len(t, storage.rows["all"], 3)
+	for _, row := range storage.rows["all"] {
+		require.Equal(t, 7.0, findField(row, "adj_factor").GetDoubleValue())
+	}
+}
+
+// 全市场数据取不到：只有选了这个来源字段的目标失败（可重试），选了别的来源的目标照常写。
+func TestKlinePipelineBatchFieldFailureFailsOnlyThatSourcesFields(t *testing.T) {
+	flow, industry := newBatchFieldSource("fake_flow", "adj_factor"), industrySource()
+	flow.prepareErr = errors.New("上游 500")
+	storage := &datasetStorage{}
+	payload, err := fieldsPipeline(t, storage, flow, industry).Execute(context.Background(), fieldsRequest(map[string]string{
+		"with_flow": `["close","adj_factor"]`, "with_industry": `["close","sw_l1"]`,
+	}))
+	require.NoError(t, err)
+	require.Len(t, payload.Items, 1)
+	require.Equal(t, string(domain.ItemOutcomeProviderError), payload.Items[0].Outcome)
+	require.Equal(t, "adj_factor", payload.Items[0].ErrorType)
+	require.Empty(t, storage.rows["with_flow"])
+	require.Len(t, storage.rows["with_industry"], 3)
+	require.Empty(t, flow.requested(), "批次开始时就没取到，不再逐个标的去问")
 }

@@ -214,6 +214,13 @@ func (s *InvocationBreakerSession) LastError(providerID string) error {
 	return s.lastErrors[providerID]
 }
 
+// Admitted 报告这个数据源现在还放不放行（连续失败还没到阈值）；只读，不占在途名额。
+func (s *InvocationBreakerSession) Admitted(providerID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.streaks[providerID] < s.threshold
+}
+
 func (s *InvocationBreakerSession) Admit(ctx context.Context, providerID string) bool {
 	for {
 		s.mu.Lock()

@@ -23,7 +23,7 @@ func utcDay(y, m, d int) time.Time {
 	return time.Date(y, time.Month(m), d, 0, 0, 0, 0, time.UTC)
 }
 
-func TestFetchFieldsParsesSampleCachesOnceAndIsolatesMaps(t *testing.T) {
+func TestFetchFieldsParsesSampleOncePerBatchAndIsolatesMaps(t *testing.T) {
 	var hits atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
@@ -48,7 +48,8 @@ func TestFetchFieldsParsesSampleCachesOnceAndIsolatesMaps(t *testing.T) {
 		require.Equal(t, []string{"1d"}, spec.Frequencies)
 	}
 
-	// 并发多只沪深股票请求，整个实例仅发 1 次 HTTP
+	// 全市场数据由管线在批次开始时取一次；之后并发多只沪深股票只读这一份，一个批次仅 1 次 HTTP
+	require.NoError(t, provider.PrepareBatch(context.Background()))
 	subjects := []string{"600519.XSHG", "000001.XSHE", "300750.XSHE", "688981.XSHG"}
 	results := make([]map[time.Time]map[string]marketdata.FieldValue, len(subjects))
 	var wg sync.WaitGroup
@@ -67,7 +68,7 @@ func TestFetchFieldsParsesSampleCachesOnceAndIsolatesMaps(t *testing.T) {
 		}(i, subject)
 	}
 	wg.Wait()
-	require.Equal(t, int32(1), hits.Load(), "同一实例多标的并发只能请求 1 次东财接口")
+	require.Equal(t, int32(1), hits.Load(), "一个批次只能请求 1 次东财接口")
 
 	day1 := utcDay(2026, 6, 5)
 	row1 := results[0][day1]
@@ -136,6 +137,9 @@ func TestFetchFieldsBoundaryAndNotUpdatedSemantics(t *testing.T) {
 	}
 	require.Equal(t, int32(0), hits.Load())
 
+	require.NoError(t, provider.PrepareBatch(context.Background()))
+	require.Equal(t, int32(1), hits.Load())
+
 	// 3. 早于约 120 个交易日历史窗口的区间留空不报错
 	got, err = provider.FetchFields(context.Background(), marketdata.FieldRequest{
 		SubjectID: "600519.XSHG",
@@ -145,7 +149,7 @@ func TestFetchFieldsBoundaryAndNotUpdatedSemantics(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Nil(t, got)
-	require.Equal(t, int32(1), hits.Load())
+	require.Equal(t, int32(1), hits.Load(), "取各标的的字段不再发请求")
 
 	// 4. 请求区间内最后交易日（2026-12-01 周二）晚于接口 latestDay（2026-11-30）：
 	// 单日与多日补采均返回普通错误，且严禁包 ErrNoClosedBar。
@@ -173,6 +177,7 @@ func TestFetchFieldsPlaceholderLatestRowStillTreatedAsNotUpdated(t *testing.T) {
 	defer server.Close()
 
 	provider := New(Config{BaseURL: server.URL, HTTPClient: server.Client()})
+	require.NoError(t, provider.PrepareBatch(context.Background()))
 	_, err := provider.FetchFields(context.Background(), marketdata.FieldRequest{
 		SubjectID: "600519.XSHG",
 		Frequency: "1d",
@@ -203,7 +208,8 @@ func TestLastCNTradingDayOutsideEmbeddedCalendarBounds(t *testing.T) {
 	require.Equal(t, utcDay(2028, 7, 4), last)
 }
 
-func TestFetchFieldsCanceledContextDoesNotCacheFailure(t *testing.T) {
+// 批次开始取数被取消：PrepareBatch 报错，这一批的 FetchFields 都取不到值（下一批会重新取）。
+func TestPrepareBatchCanceled(t *testing.T) {
 	var hits atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		hits.Add(1)
@@ -214,8 +220,9 @@ func TestFetchFieldsCanceledContextDoesNotCacheFailure(t *testing.T) {
 	provider := New(Config{BaseURL: server.URL, HTTPClient: server.Client()})
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
+	require.Error(t, provider.PrepareBatch(canceled))
 
-	_, err := provider.FetchFields(canceled, marketdata.FieldRequest{
+	_, err := provider.FetchFields(context.Background(), marketdata.FieldRequest{
 		SubjectID: "600519.XSHG",
 		Frequency: "1d",
 		Start:     utcDay(2026, 11, 27),
@@ -223,8 +230,10 @@ func TestFetchFieldsCanceledContextDoesNotCacheFailure(t *testing.T) {
 	})
 	require.Error(t, err)
 
-	// 上一次因调用方 ctx 取消而失败，不能缓存失败，下一个标的必须能正常拉取成功
-	got, err := provider.FetchFields(context.Background(), marketdata.FieldRequest{
+	// 下一批新建一份实例，重新取就能成功
+	next := New(Config{BaseURL: server.URL, HTTPClient: server.Client()})
+	require.NoError(t, next.PrepareBatch(context.Background()))
+	got, err := next.FetchFields(context.Background(), marketdata.FieldRequest{
 		SubjectID: "000001.XSHE",
 		Frequency: "1d",
 		Start:     utcDay(2026, 11, 27),
@@ -264,17 +273,20 @@ func TestFetchFieldsStructuralErrors(t *testing.T) {
 			defer server.Close()
 
 			provider := New(Config{BaseURL: server.URL, HTTPClient: server.Client()})
+			err := provider.PrepareBatch(context.Background())
+			require.Error(t, err)
+			require.True(t, errors.Is(err, tc.wantErr), "got=%v want=%v", err, tc.wantErr)
+			// 批次开始时就取不到，这一批后面每只标的都直接报错，不再重复请求。
 			for range 2 {
-				_, err := provider.FetchFields(context.Background(), marketdata.FieldRequest{
+				_, fetchErr := provider.FetchFields(context.Background(), marketdata.FieldRequest{
 					SubjectID: "600519.XSHG",
 					Frequency: "1d",
 					Start:     utcDay(2026, 11, 27),
 					End:       utcDay(2026, 12, 1),
 				})
-				require.Error(t, err)
-				require.True(t, errors.Is(err, tc.wantErr), "got=%v want=%v", err, tc.wantErr)
+				require.Error(t, fetchErr)
 			}
-			require.Equal(t, int32(1), hits.Load(), "结构性失败后同一实例内缓存错误不再重复请求")
+			require.Equal(t, int32(1), hits.Load(), "一个批次只请求一次")
 		})
 	}
 }
