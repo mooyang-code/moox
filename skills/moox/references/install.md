@@ -184,7 +184,7 @@ cd moox-${VER}
 > 2. **全部覆盖（`--wipe`）**：先自动将全部非系统密钥与告警渠道加密备份到本机 `moox.backup`（预计备份 `<secret_count>` 把密钥、`<channel_count>` 个告警渠道；**交易账户与组合账户不纳入备份**），再清空全部主机的部署根——**归档文件（`archive/`，当前 `<大小>`）会一起清掉，它是唯一可能补不回来的数据**（外部 `[archive_object_store]` 远端桶不删）——然后全新安装，在控制机 Admin 起来后先自动覆盖导入密钥，全部组件就绪后再导入告警渠道。
 
 - 用户选**保留数据**：带 `--keep --yes` 执行（`installed` 不要求 `--space-id`；`incomplete` 带 `--space-id <空间>`）。
-- 用户选**全部覆盖**：带 `--space-id <空间> --wipe <预检里的 wipe.digest> --yes` 执行；若清空前自动备份失败，命令会立即停下不清空任何主机，修好后重试，或经用户明确同意加 `--no-backup` 跳过在线备份（本机已有 `moox.backup` 时会自动沿用并打上待导入标记）。
+- 用户选**全部覆盖**：带 `--space-id <空间> --wipe <预检里的 wipe.digest> --yes` 执行；若清空前自动备份失败，命令会立即停下不清空任何主机，修好后重试，或经用户明确同意加 `--no-backup` 跳过在线备份（本机已有 `moox.backup` 时原样沿用，重装时导入）。
 - 用户只想**单独卸载**（不马上重装）：走下面的 `setup wipe`。
 - 带 `--yes` 但既没给 `--keep` 也没给 `--wipe` 时，CLI 会直接报错（`install_choice_required`），不动任何主机。
 
@@ -205,7 +205,7 @@ cd moox-${VER}
 > 卸载不会动这些：`<left_behind>`，需要时你自己处理。
 
 - **用户同意卸载**：`./bin/moox-cli setup wipe --yes --expect <预览里的 plan.digest>`。卸载后马上重装的，也可以直接用 `setup install --space-id <空间> --wipe <预检里的 wipe.digest> --yes`，卸载和重装合并在一次确认内。
-  - 卸载开始清空前会给 `moox.backup` 打上“卸载后待导入”标记（直到重装自动导入成功后才清掉）：标记在、控制机又没装好（没装完或已清空）的时候，任何自动或手动备份都不会覆盖该文件，防止中途失败再卸载时用半成品盖掉完好备份；控制机仍是装好的状态时，这个标记按过期处理，备份照常覆盖它。带 `--no-backup` 卸载时，本机已有的 `moox.backup` 同样会被打上该标记，下次重装自动导入的就是它。
+  - `moox.backup` 只在控制机是装好的状态（有完成标记）时才被覆盖：控制机没装完或已清空时，卸载不重新导出，原样沿用本机已有备份（预览 `backup.status` 为 `reuse_existing`），防止中途失败再卸载时用半成品盖掉完好备份。带 `--no-backup` 卸载时同样沿用本机已有备份。之后完整安装时本机有 `moox.backup` 就导入，不想导入先把它移走。
   - 卸载会同时删掉这台电脑上的操作员身份（`~/.config/moox` 下 `moox-cli` 的签名私钥、控制机根证书与它的指纹）：重装的控制机会生成新的 CA，`moox-cli` 的密钥也在下一次安装的第一步重新生成。
   - 中途失败后再运行一次会接着清：重新取预览，范围变了要重新询问。
   - 云上的采集计划函数默认不删：同一云账号可能有其他环境。要清理时加 `--clean-functions` 预览，用户确认后再带 `--clean-functions --expect-functions <functions_digest>`。
@@ -247,24 +247,24 @@ cd moox-${VER}
 
 带 `--yes` 后按顺序执行，进度逐行输出到标准错误：
 
-0. （仅 `--wipe`）先自动备份全部非系统密钥与告警渠道到 `moox.backup` 并打上“卸载后待导入”标记（已有待导入备份、控制机又没装好时沿用它、不覆盖；控制机仍是装好的状态时标记按过期处理，照常重新导出），再清空全部主机的部署根与本机操作员身份；
+0. （仅 `--wipe`）控制机是装好的状态时先自动备份全部非系统密钥与告警渠道到 `moox.backup`（覆盖已有备份）；控制机没装好时不重新导出，沿用本机已有备份、不覆盖（没有备份才导出线上已有的）。再清空全部主机的部署根与本机操作员身份；
 1. 准备这台电脑的操作身份（`setup operator`）：没有 `~/.config/moox/moox-cli.key` 就生成一把签名私钥，有就复用；它的公钥在下一步部署控制机时登记；
 2. 放行防火墙端口；
 3. 控制机先装 Admin、主机网关和 HostAgent（其余主机要向 Admin 要身份材料）；
-4. **自动导入待恢复的密钥备份**（在控制机 Admin 起来之后、部署其余主机之前）：若本机有带“卸载后待导入”标记的 `moox.backup`，先按覆盖导入密钥（`SecretMgr.ImportSecrets`，保留原密钥 ID），使部署 `archive-worker` 等组件时能从 Admin 读到 `[archive_object_store]` 等外部密钥；此时保留“待导入”标记，中途失败重跑幂等；
+4. **导入本机备份里的密钥**（在控制机 Admin 起来之后、部署其余主机之前）：本机有 `moox.backup` 就先按覆盖导入密钥（`SecretMgr.ImportSecrets`，保留原密钥 ID），使部署 `archive-worker` 等组件时能从 Admin 读到 `[archive_object_store]` 等外部密钥；导入不改备份文件，中途失败重跑幂等。不想导入就先把 `moox.backup` 移走（预检 `backup_restore.status` 为 `will_import` 时会导入）；
 5. 带 EventBus、Storage 的主机（默认是存储机）；
 6. `setup init --stage storage`：业务空间、默认云账号密钥、元数据（控制机上的 Collector 启动时要核对元数据）；
 7. 控制机其余组件；
 8. 其余主机，因子机排最后；
 9. 统一等一次全部组件就绪；
-10. **自动导入待恢复的告警渠道备份**（在全部组件就绪之后、完整初始化之前）：若本机有带“卸载后待导入”标记的 `moox.backup`，按地址幂等覆盖导入告警渠道（`MonitorMgr.ImportNotificationChannels`），两部分都完成后清掉待导入标记；没有备份则提示去管理台录入；
+10. **导入本机备份里的告警渠道**（在全部组件就绪之后、完整初始化之前）：本机有 `moox.backup` 就按地址幂等覆盖导入告警渠道（`MonitorMgr.ImportNotificationChannels`）；没有备份则提示去管理台录入；
 11. `setup init`：写入默认云账号密钥（只建不改）、只读检查告警渠道（为空时提醒）、登记云账号、采集计划，并输出管理台及密钥/监控入口地址；
 12. `setup start` 启动空间，先跑安装后自检（`doctor bootstrap --node <主机>`，逐台核对本机/SSH 事实与 Monitor 总览，失败报 `doctor_failed`），再跑逐空间验收（`setup verify`）；自检与验收通过后在控制机部署根下单独写出完成标记 `install-complete.json`。
 
 - 每台主机的部署做的事：把登记同步到 Admin，预检本机组件的数据格式，目标机按产物包清单下载组件包（下载不了时由这台电脑下载再推送），向控制机要身份材料，
   渲染配置、环境文件和单元文件，装好后按启动顺序重启有变化的组件，写 `version.json`，再等这次装的组件就绪。
   每台主机有一把签名私钥（`<部署根>/secrets/host.key`，本机组件共用）：例行部署不换它，只重新签发主机证书；私钥丢了或和控制机登记的对不上时会自动签发新的。
-- **中途失败修好后继续**：重新预检后带 `--keep --yes`（保留已有数据续装），或带 `--wipe <新 digest> --yes`（全部覆盖，不会覆盖之前已写好的待导入备份）。
+- **中途失败修好后继续**：重新预检后带 `--keep --yes`（保留已有数据续装），或带 `--wipe <新 digest> --yes`（全部覆盖；控制机没装好，所以沿用之前已写好的备份，不会覆盖它）。
 
 ### 已装好系统的保留数据更新（`setup install --keep`）
 
@@ -279,11 +279,11 @@ cd moox-${VER}
 ### 随时手动备份（`setup backup`）
 
 ```bash
-./bin/moox-cli setup backup                    # 导出全部非系统密钥与告警渠道到 moox.backup（不设待导入标记）
+./bin/moox-cli setup backup                    # 导出全部非系统密钥与告警渠道到 moox.backup（覆盖已有备份）
 ./bin/moox-cli setup backup --verify           # 写完后读回校验渠道解密并以 overwrite=false 验收密钥导入
 ```
 
-平时随时可以手动跑一次，防止 Admin 故障起不来时无备份可用；它不设“卸载后待导入”标记，不影响之后卸载时的自动备份。若当前已有未导入的待导入备份，只有确认控制机是装好的状态时才按过期标记覆盖它；控制机没装完、已清空或连不上时，手动备份会被拒绝覆盖（`backup_pending_import`）。
+平时随时可以手动跑一次，防止 Admin 故障起不来时无备份可用。只在控制机是装好的状态时执行：控制机没装完、已清空或连不上时直接拒绝（`backup_not_installed`），不会用不全的内容盖掉之前的好备份。之后完整安装时会导入这份备份。
 
 **分步命令用于修复和日常运维：**
 
@@ -395,8 +395,8 @@ sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keyc
 | `doctor_failed` | 安装末尾逐主机自检（`doctor bootstrap --node <主机>`）未通过：本机探查（服务目录、身份、`/healthz`、`/readyz` 等）失败或 Monitor 视角存在未上报、未就绪或严重告警 | 按报错列出的主机和检查项排查，用 `moox-cli doctor bootstrap --node <主机>` 单独复检，修好后重跑 `setup install --space-id <空间> --keep --yes` |
 | `install_choice_required`、`install_choice_conflict` | 目标机装过（`incomplete` 或 `installed`）时带 `--yes` 却未明确选 `--keep` / `--wipe`，或两者同时指定 | 先不带 `--yes` 跑 `setup install` 看预检，把结果给用户确认后明确二选一 |
 | `data_format_incompatible` | 已有数据组件的格式与新版本不兼容或缺少 `data-format`（格式未知），拒绝保留数据 | 把不兼容组件列表给用户看，确认后走 `setup install --space-id <空间> --wipe <摘要> --yes` |
-| `backup_failed` | 清空前自动备份密钥与告警渠道失败，已中止且未清空任何主机 | 先排查 Admin/Monitor 连通性后重试；若旧服务已无法恢复，经用户确认后加 `--no-backup`（本机已有 `moox.backup` 会被沿用并标记待导入） |
-| `backup_pending_import` | 本机 `moox.backup` 带有“卸载后待导入”标记，拒绝被新备份覆盖 | 先完成安装导入该备份，防止半成品状态盖掉完好备份 |
+| `backup_failed` | 清空前自动备份密钥与告警渠道失败，已中止且未清空任何主机 | 先排查 Admin/Monitor 连通性后重试；若旧服务已无法恢复，经用户确认后加 `--no-backup`（本机已有 `moox.backup` 会被沿用，重装时导入） |
+| `backup_not_installed` | 手动 `setup backup` 时控制机没装完、已清空或连不上，拒绝写备份 | 装完（或排查好控制机连接）后再备份；本机已有的 `moox.backup` 没有被动过 |
 | `update_core_missing` | 已装好系统出现控制机或存储机缺少 `version.json`，拒绝只做保留更新 | 排查该主机或改走 `--wipe` 全部覆盖 |
 | `keep_not_needed` | 目标机没装过却带了 `--keep` | 去掉 `--keep` 直接运行 `setup install --space-id <空间> --yes` |
 | `start_prerequisite_missing` | crypto 缺 collector-stream 或出口代理，其他空间没配 `[scf_plan]` | 告诉用户缺什么，按 `setup validate` 处理 |

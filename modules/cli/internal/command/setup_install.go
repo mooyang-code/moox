@@ -13,7 +13,6 @@ import (
 	"github.com/spf13/cobra"
 
 	doctorcli "github.com/mooyang-code/moox/modules/cli/internal/doctor"
-	setupbackup "github.com/mooyang-code/moox/modules/cli/internal/setup/backup"
 	setupdataformat "github.com/mooyang-code/moox/modules/cli/internal/setup/dataformat"
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/deploy"
 	"github.com/mooyang-code/moox/modules/cli/internal/setup/deployscan"
@@ -105,9 +104,9 @@ func hostHasAny(manifest *topology.Config, host string, components []string) boo
 }
 
 // setupInstallSteps 排出完整安装顺序：这台电脑的 moox-cli 签名私钥（已有就复用，重跑不换）；防火墙；控制机先装 Admin 与主机级组件（别的主机要向它要身份）；
-// 控制机 Admin 就绪后立即自动按覆盖导入待恢复的密钥备份（使后续部署 archive-worker 等组件时能从 Admin 读到对象存储等密钥，待导入标记留到告警渠道也导入完再清）；
+// 控制机 Admin 就绪后，本机有 moox.backup 就立即按覆盖导入其中的密钥（使后续部署 archive-worker 等组件时能从 Admin 读到对象存储等密钥）；
 // 再装带 EventBus、Storage 的主机；导入业务空间与元数据（Collector 启动要它）；控制机其余组件；其余主机（外部程序所在的排最后）；
-// 统一等一次全部就绪；自动按地址幂等覆盖导入待恢复的告警渠道备份并清除待导入标记（无待导入备份则跳过并提示）；完整初始化（默认云密钥、云账号、采集计划、告警渠道检查）；启动空间；逐主机自检；按空间验收。
+// 统一等一次全部就绪；本机有 moox.backup 就按地址幂等覆盖导入其中的告警渠道（没有备份则跳过并提示）；完整初始化（默认云密钥、云账号、采集计划、告警渠道检查）；启动空间；逐主机自检；按空间验收。
 func setupInstallSteps(manifest *topology.Config, spaceID string) []setupInstallStep {
 	spaceLabel := strings.TrimSpace(spaceID)
 	if spaceLabel == "" {
@@ -131,7 +130,7 @@ func setupInstallSteps(manifest *topology.Config, spaceID string) []setupInstall
 		{Kind: installOperator, Command: "moox-cli setup operator"},
 		{Kind: installFirewall, Command: "moox-cli setup firewall --yes"},
 		deployStep(control, first),
-		{Kind: installRestoreSecrets, Command: "自动导入待恢复的密钥备份（moox.backup，按覆盖导入；不清除待导入标记）"},
+		{Kind: installRestoreSecrets, Command: "导入本机备份里的密钥（moox.backup，按覆盖导入；没有备份就跳过）"},
 	}
 	var later, last []string
 	for _, host := range manifest.Hosts() {
@@ -152,7 +151,7 @@ func setupInstallSteps(manifest *topology.Config, spaceID string) []setupInstall
 	}
 	return append(steps,
 		setupInstallStep{Kind: installReady, Command: "moox-cli setup status"},
-		setupInstallStep{Kind: installRestoreChannels, Command: "自动导入待恢复的告警渠道备份（moox.backup，按地址幂等覆盖并清除待导入标记）"},
+		setupInstallStep{Kind: installRestoreChannels, Command: "导入本机备份里的告警渠道（moox.backup，按地址幂等覆盖；没有备份就跳过）"},
 		setupInstallStep{Kind: installInit, Command: "moox-cli setup init --storage-host " + storage},
 		setupInstallStep{Kind: installStart, Command: "moox-cli setup start --space-id " + spaceLabel},
 		setupInstallStep{Kind: installDoctor, Command: setupDoctorStepCommand(manifest)},
@@ -256,7 +255,8 @@ func newSetupInstallCommand(deps setupDeps) *cobra.Command {
 2. 没装完（incomplete）：预检并排列出 --keep（保留数据接着装完）与 --wipe <摘要>（全部覆盖重装），并附带数据格式比对结果；带 --yes 时必须明确二选一。
 3. 已装好（installed）：预检并排列出 --keep（保留数据更新二进制与配置，不重新初始化、不重新启用手工停掉的任务，不要求 --space-id）与 --wipe <摘要>（全部覆盖重装）；带 --yes 时必须明确二选一。
 数据格式有变化或未知时，--keep 会被拒绝并列出不兼容的组件。
---wipe 会先自动备份全部非系统密钥与告警渠道（moox.backup，交易账户不纳入），再清空全部主机的部署根（含归档文件 archive/，它是唯一可能补不回来的数据），然后全新安装：控制机 Admin 就绪后立即自动覆盖导入密钥，全部组件就绪后、完整初始化之前再导入告警渠道并清除待导入标记。备份失败会停下不清，除非明确带 --no-backup。
+--wipe 会先自动备份全部非系统密钥与告警渠道（moox.backup，交易账户不纳入；控制机没装好时不重新导出，沿用本机已有备份），再清空全部主机的部署根（含归档文件 archive/，它是唯一可能补不回来的数据），然后全新安装。备份失败会停下不清，除非明确带 --no-backup。
+完整安装（新装、没装完时的 --keep 续装、--wipe 重装）时本机有 moox.backup 就自动导入：控制机 Admin 就绪后先覆盖导入密钥，全部组件就绪后、完整初始化之前再导入告警渠道；不想导入先把它移走。已装好时的 --keep 只更新程序与配置，不导入。
 配置模板、云函数代码包、元数据种子、默认因子任务和默认策略都从 --source-dir（默认当前目录）取；进度逐行输出到标准错误。`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -285,7 +285,7 @@ func newSetupInstallCommand(deps setupDeps) *cobra.Command {
 	cmd.Flags().BoolVar(&options.yes, "yes", false, "确认执行，不加只预检")
 	cmd.Flags().BoolVar(&options.keep, "keep", false, "目标机装过时保留数据：没装完则接着装完；已装好则只更新程序与配置（格式变化时拒绝）")
 	cmd.Flags().StringVar(&options.wipe, "wipe", "", "目标机装过时全部覆盖：传入预检输出的 wipe.digest，先备份再清空重装并自动导入，范围变了会拒绝")
-	cmd.Flags().BoolVar(&options.noBackup, "no-backup", false, "配合 --wipe 使用：跳过清空前的在线自动备份（本机已有备份会被沿用并标记待导入）")
+	cmd.Flags().BoolVar(&options.noBackup, "no-backup", false, "配合 --wipe 使用：跳过清空前的在线自动备份（本机已有的 moox.backup 会留着，重装时导入）")
 	options.source.flags(cmd)
 	return cmd
 }
@@ -587,12 +587,6 @@ func executeKeepInstall(
 		if err := runSetupSteps(cmd, deps, snapshot, options, steps, len(steps), "install_step_failed", state); err != nil {
 			return err
 		}
-		backupPath := setupBackupPath(options.file, snapshot.Manifest)
-		if cleared, err := setupbackup.ClearPendingImport(backupPath); err != nil {
-			fmt.Fprintf(cmd.ErrOrStderr(), "提示：保留数据更新已完成，但清理本机备份 %s 上过期的待导入标记失败：%v\n", backupPath, err)
-		} else if cleared {
-			fmt.Fprintf(cmd.ErrOrStderr(), "已清除本机备份 %s 上过期的待导入标记\n", backupPath)
-		}
 		output := map[string]any{
 			"status":  "updated",
 			"mode":    "keep",
@@ -644,7 +638,7 @@ func executeWipeInstall(
 	if err != nil {
 		return err
 	}
-	if _, err := executeSetupWipe(ctx, deps, snapshot, plan, options.source.operatorDir, backupSummary); err != nil {
+	if _, err := executeSetupWipe(ctx, deps, snapshot, plan, options.source.operatorDir); err != nil {
 		return err
 	}
 	return executeFullInstall(cmd, deps, snapshot, options, fullSteps, "wipe", backupSummary)
@@ -820,7 +814,7 @@ func mergeRestoreBackupSummary(prev, next *setupRestoreBackupSummary) *setupRest
 	merged.SecretsUpdated += prev.SecretsUpdated
 	merged.SecretsSkipped += prev.SecretsSkipped
 	if prev.Status == "secrets_imported" && next.Status == "imported" {
-		merged.Note = fmt.Sprintf("已自动从备份恢复密钥（新建 %d、覆盖 %d）与告警渠道（新建 %d、覆盖 %d），并标记备份为已导入",
+		merged.Note = fmt.Sprintf("已自动从备份恢复密钥（新建 %d、覆盖 %d）与告警渠道（新建 %d、覆盖 %d）",
 			merged.SecretsCreated, merged.SecretsUpdated, merged.ChannelsCreated, merged.ChannelsUpdated)
 	}
 	return &merged

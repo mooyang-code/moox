@@ -75,11 +75,11 @@ type setupDeps struct {
 	markInstallComplete func(context.Context, *setupSnapshot, string) error
 	// previewBackup 只读统计清空前将备份的密钥与告警渠道条数（不落盘、不解密）。
 	previewBackup func(context.Context, string, *setupSnapshot) (int, int, error)
-	// backupBeforeWipe 在清空前自动导出密钥与告警渠道到 moox.backup（写出时不带待导入标记，overwritePending 允许覆盖已过期的待导入备份）。
-	backupBeforeWipe func(context.Context, string, *setupSnapshot, string, bool) (setupBackupOutput, error)
-	// restoreBackupSecrets 在控制机 Admin 就绪后、部署其余主机前按覆盖自动导入待恢复密钥（不清除待导入标记）。
+	// backupBeforeWipe 在清空已装好的系统前自动导出密钥与告警渠道，原子覆盖写入 moox.backup。
+	backupBeforeWipe func(context.Context, string, *setupSnapshot, string) (setupBackupOutput, error)
+	// restoreBackupSecrets 在控制机 Admin 就绪后、部署其余主机前，本机有 moox.backup 就按覆盖导入其中的密钥。
 	restoreBackupSecrets func(context.Context, string, *setupSnapshot) (*setupRestoreBackupSummary, error)
-	// restoreBackupChannels 在全部组件（含 Monitor）就绪之后、完整初始化之前按地址幂等覆盖导入告警渠道，完成后清除待导入标记。
+	// restoreBackupChannels 在全部组件（含 Monitor）就绪之后、完整初始化之前，本机有 moox.backup 就按地址幂等覆盖导入其中的告警渠道。
 	restoreBackupChannels func(context.Context, string, *setupSnapshot) (*setupRestoreBackupSummary, error)
 	regionCloud           func(*setupSnapshot, string) (setupFunctionCloud, error)
 }
