@@ -61,7 +61,12 @@ function snapshot(validUntil: string, weights: Record<string, string>): Strategy
 
 describe("home formatting", () => {
   it("maps monitor statuses to tones", () => {
-    expect(["healthy", "degraded", "down", "unknown"].map(status => classify(status).tone)).toEqual(["ok", "warn", "bad", "idle"]);
+    expect(["healthy", "degraded", "down", "unknown"].map(status => classify(status).tone)).toEqual([
+      "ok",
+      "warn",
+      "bad",
+      "idle"
+    ]);
   });
 });
 
