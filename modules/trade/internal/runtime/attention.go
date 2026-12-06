@@ -62,7 +62,7 @@ func (w *AttentionWorker) Run(ctx context.Context) error {
 	ticker := time.NewTicker(attentionInterval)
 	defer ticker.Stop()
 	for {
-		// 每次扫描是一轮，各有一个追踪号。
+		// 每次扫描是一轮，各有一个链路号。
 		roundCtx := tracecontext.Start(ctx, "")
 		if err := w.Scan(roundCtx); err != nil && ctx.Err() == nil {
 			log.ErrorContextf(roundCtx, "交易关注项扫描失败：%v", err)

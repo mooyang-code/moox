@@ -74,7 +74,7 @@ func TestConsoleNamesResolveToCatalogAndPreserveExactJSON(t *testing.T) {
 				// 请求体已声明空间，不需要回填，Storage 与其他服务一样原样转发；纯全局方法不向下游透传空间元数据。
 				require.Equal(t, body, raw)
 				require.Equal(t, gatewayclient.CallMetadata{SpaceID: tc.wantSpace, UserID: "u1"}, gatewayclient.CallMetadataFromContext(ctx))
-				require.Equal(t, "trace-1", tracecontext.FromContext(ctx), "浏览器带的合格追踪号沿用到下游")
+				require.Equal(t, "trace-1", tracecontext.FromContext(ctx), "浏览器带的合格链路号沿用到下游")
 				return response, nil
 			})
 			router := newTestRouter(t, store, nil, gateway).buildControlRouter()
@@ -91,7 +91,7 @@ func TestConsoleNamesResolveToCatalogAndPreserveExactJSON(t *testing.T) {
 	}
 }
 
-// 每个响应都带追踪号：成功、提前返回的出错（没登录、不认识的方法、限流前的参数错误）、转发出错都一样；
+// 每个响应都带链路号：成功、提前返回的出错（没登录、不认识的方法、限流前的参数错误）、转发出错都一样；
 // 浏览器没带或带了不合格的号时生成新号，转发给下游的就是响应头里的那个号。
 func TestConsoleResponsesAlwaysCarryTraceID(t *testing.T) {
 	store, current := setupSessionTest(t)
@@ -131,7 +131,7 @@ func TestConsoleResponsesAlwaysCarryTraceID(t *testing.T) {
 		r.Header.Set(tracecontext.Header, "early-1")
 		rr := serve(r)
 		require.NotEqual(t, http.StatusOK, rr.Code)
-		require.Equal(t, "early-1", rr.Header().Get(tracecontext.Header), "提前返回 %s 也带追踪号", r.URL.Path)
+		require.Equal(t, "early-1", rr.Header().Get(tracecontext.Header), "提前返回 %s 也带链路号", r.URL.Path)
 	}
 
 	// 转发出错：仍是 HTTP 200 + ret_info，带同一个号。

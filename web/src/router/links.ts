@@ -154,7 +154,7 @@ export function opsLogsPath(tab?: "activity" | "search"): string {
   return withQuery("/ops/logs", { tab });
 }
 
-/** 程序日志按追踪号查：时间范围取 atMs（毫秒）前后各 1 小时，按时间正序。 */
+/** 程序日志按链路号查：时间范围取 atMs（毫秒）前后各 1 小时，按时间正序。 */
 export function opsLogTracePath(traceId: string, atMs: number): string {
   return withQuery("/ops/logs", { tab: "search", trace: traceId, at: String(Math.trunc(atMs)) });
 }

@@ -285,7 +285,7 @@ func startRecalcJobPruner(ctx context.Context, db *store.Store, interval, retent
 	}
 	pruneCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
-	// 每次清理是一轮，各有一个追踪号。
+	// 每次清理是一轮，各有一个链路号。
 	pruneOnce := func() {
 		roundCtx := tracecontext.Start(pruneCtx, "")
 		deleted, err := db.PruneRecalcJobs(roundCtx, time.Now().UTC(), retention, keepPerTask)

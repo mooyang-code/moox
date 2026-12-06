@@ -18,7 +18,7 @@ import (
 	"trpc.group/trpc-go/trpc-go/client"
 )
 
-// traceReader 记下跟随器每次读到变更的那次读取的追踪号（WaitApplied 扫描用的读取不带等待，不记）。
+// traceReader 记下跟随器每次读到变更的那次读取的链路号（WaitApplied 扫描用的读取不带等待，不记）。
 type traceReader struct {
 	store *pebble.Store
 	mu    sync.Mutex
@@ -35,7 +35,7 @@ func (r *traceReader) ReadDatasetChanges(ctx context.Context, req *pb.ReadDatase
 	return rsp, err
 }
 
-// traceTarget 记下应用的行、发布的标记与当时上下文里的追踪号；跟随进度存在内存里。
+// traceTarget 记下应用的行、发布的标记与当时上下文里的链路号；跟随进度存在内存里。
 type traceTarget struct {
 	mu     sync.Mutex
 	saved  viewindex.FollowState
@@ -88,7 +88,7 @@ func (t *traceTarget) snapshot() ([]string, []string) {
 	return append([]string(nil), t.events...), append([]string(nil), t.traces...)
 }
 
-// 跟随器每一步一个追踪号：同一步里读变更、应用行、发布完成标记与日志同号，相邻两步不同。
+// 跟随器每一步一个链路号：同一步里读变更、应用行、发布完成标记与日志同号，相邻两步不同。
 func TestFollowerStartsTracePerStep(t *testing.T) {
 	logs := tracetest.Observe(t)
 	store := openStore(t, filepath.Join(t.TempDir(), "db"))

@@ -64,7 +64,7 @@ func newRunLog(host, boot string) *runLog {
 	return &runLog{host: host, boot: boot}
 }
 
-// Report 放进一条记录：先按日志中心的上限整理（合法 UTF-8、消息与字段值截断、不合格的追踪号去掉），再取一个序号。
+// Report 放进一条记录：先按日志中心的上限整理（合法 UTF-8、消息与字段值截断、不合格的链路号去掉），再取一个序号。
 // 超过 200 条或 512KB 时丢最旧的：失败项在取数期间就上报，批次摘要与提交在最后，丢旧的留得住它们。
 func (l *runLog) Report(record *logshippb.LogRecord) {
 	if l == nil || record == nil {
@@ -159,7 +159,7 @@ func recordSize(record *logshippb.LogRecord) int {
 }
 
 // installWarnLogs 给默认 logger 加一个只收 Warn 及以上的输出，记录进缓冲：控制台输出照旧（tRPC 的默认配置），
-// 另加一项 moox_scf。tracecontext.Start 每次调用都取当时的默认 logger，所以这些日志带得上追踪号。
+// 另加一项 moox_scf。tracecontext.Start 每次调用都取当时的默认 logger，所以这些日志带得上链路号。
 // 只在云函数入口冷启动时调用一次（本地执行端也用本包的 Execute，不能放在 init 里）。
 func installWarnLogs(logs *runLog) {
 	log.RegisterWriter(warnWriterName, warnWriter{logs: logs})

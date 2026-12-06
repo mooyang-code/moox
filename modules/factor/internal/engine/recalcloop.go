@@ -417,7 +417,7 @@ func setSubjects(ctx context.Context, source SourceDataset, set domain.EngineTas
 	return subjects, nil
 }
 
-// Run 逐个领取并执行重算作业：一次领取（领到时连同执行这个作业）是一轮，各有一个追踪号。
+// Run 逐个领取并执行重算作业：一次领取（领到时连同执行这个作业）是一轮，各有一个链路号。
 func (l *recalcLoop) Run(ctx context.Context) {
 	for ctx.Err() == nil {
 		roundCtx := tracecontext.Start(ctx, "")

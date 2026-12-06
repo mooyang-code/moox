@@ -33,7 +33,7 @@ type catalogSyncer struct {
 	cache    *CatalogCache
 	interval time.Duration
 	offset   time.Duration
-	// onChange 在因子任务集合变化时调用，ctx 是这次同步的上下文（带这一轮的追踪号）。
+	// onChange 在因子任务集合变化时调用，ctx 是这次同步的上下文（带这一轮的链路号）。
 	onChange func(context.Context)
 	now      func() time.Time
 	// prepare 在新快照应用之前调用：把快照引用的自定义算子模块备齐（拉取、校验、编译）。返回错误时不应用快照、不记下快照哈希，

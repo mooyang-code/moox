@@ -25,7 +25,7 @@ type Delivery struct {
 	RawData      []byte
 	RawMessageID string
 	ContentType  string
-	// TraceID 取自消息头 X-Trace-Id（发布方写的事件信封追踪号），可能为空或不合格；Runner 用它给这条消息建上下文。
+	// TraceID 取自消息头 X-Trace-Id（发布方写的事件信封链路号），可能为空或不合格；Runner 用它给这条消息建上下文。
 	TraceID string
 
 	msg        *nats.Msg

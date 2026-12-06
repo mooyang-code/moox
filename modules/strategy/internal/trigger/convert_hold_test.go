@@ -48,7 +48,7 @@ func TestHoldFlagReachesTargetsJSONAndTradeEvent(t *testing.T) {
 		t.Fatal(err)
 	}
 	if message.GetTraceId() != "ready-evt-1" {
-		t.Fatalf("目标事件应带这次处理的追踪号：%q", message.GetTraceId())
+		t.Fatalf("目标事件应带这次处理的链路号：%q", message.GetTraceId())
 	}
 	subject, err := registry.SubjectForMessage(message)
 	if err != nil {

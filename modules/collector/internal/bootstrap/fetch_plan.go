@@ -262,7 +262,7 @@ func registerFetchPlanManager(cfg *Config, dbm *store.Store, process *Runtime, r
 			if _, running := autoScans.LoadOrStore(spaceID, struct{}{}); running {
 				return
 			}
-			// 扫描活得比这一轮久：取消跟着进程，追踪号跟着这一轮。
+			// 扫描活得比这一轮久：取消跟着进程，链路号跟着这一轮。
 			traceID := tracecontext.FromContext(ctx)
 			if !process.launch(func() {
 				defer autoScans.Delete(spaceID)

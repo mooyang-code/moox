@@ -80,8 +80,8 @@ func Execute() {
 	}
 }
 
-// execute 给这条命令生成一个追踪号放进上下文（命令经 cmd.Context() 发出的调用都带着它），返回进程退出码；
-// 出错时先打印错误，再打印“追踪号：…”，用 moox-cli logs query --trace 按它查经过的各组件的日志。
+// execute 给这条命令生成一个链路号放进上下文（命令经 cmd.Context() 发出的调用都带着它），返回进程退出码；
+// 出错时先打印错误，再打印“链路号：…”，用 moox-cli logs query --trace 按它查经过的各组件的日志。
 func execute(root *cobra.Command, stderr io.Writer) int {
 	ctx := tracecontext.Start(context.Background(), "")
 	err := root.ExecuteContext(ctx)
@@ -89,7 +89,7 @@ func execute(root *cobra.Command, stderr io.Writer) int {
 		return 0
 	}
 	fmt.Fprintln(stderr, err)
-	fmt.Fprintf(stderr, "追踪号：%s\n", tracecontext.FromContext(ctx))
+	fmt.Fprintf(stderr, "链路号：%s\n", tracecontext.FromContext(ctx))
 	var coded interface{ ExitCode() int }
 	if errors.As(err, &coded) {
 		return coded.ExitCode()
