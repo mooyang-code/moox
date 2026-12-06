@@ -40,6 +40,8 @@ export interface StrategyInstance {
   missing_factor_tasks?: string[];
   /** 确认实盘的时刻；"0" 表示试运行（挂了账户的实例启用后只发影子目标、不下单）。没挂账户的实例启用时写入，停用、修改都清空。 */
   confirmed_at: string;
+  /** 已启用但本期暂不求值的原因，空表示没有：目前只有 history_seeding（绑定的数据集或其源数据集正在历史补齐）。 */
+  pending_reason?: string;
 }
 
 /** 一个处理过的周期：ok 带目标，skipped 带原因。 */
