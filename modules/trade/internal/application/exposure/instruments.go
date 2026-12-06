@@ -50,9 +50,6 @@ func Index(instruments []store.InstrumentRecord, settlementAsset string) Instrum
 	return index
 }
 
-// SettlementAsset 返回建立索引时用的结算资产。
-func (i Instruments) SettlementAsset() string { return i.settlement }
-
 // Symbol 按（市场，交易所代码）找标的，不过滤状态。
 func (i Instruments) Symbol(key exchange.SymbolKey) (store.InstrumentRecord, bool) {
 	instrument, found := i.bySymbol[key]
@@ -97,14 +94,14 @@ func spotSellable(instrument store.InstrumentRecord, settlementAsset string) boo
 
 // AmbiguousSpot 报告这个资产有多个标的 ID 不同的可交易现货标的。标的 ID 由（基础资产、计价资产、市场）
 // 唯一决定，所以现有适配器产不出这种数据；真出现了说明标的表有问题，调用方宁可阻断也别猜该卖哪个。
-// 同一个标的 ID 有多个交易所代码（改过代码的标的只增不减）是真会出现的，那种由 preferSpot 挑一个，不算说不清。
+// 同一场所、同一市场里一个标的 ID 只有一个交易所代码（标的表 uk_exchange_instruments_id 唯一索引保证）。
 func (i Instruments) AmbiguousSpot(asset string) bool {
 	_, found := i.ambiguous[strings.ToUpper(asset)]
 	return found
 }
 
 // preferSpot 报告同一资产上 candidate 是否比 current 更该作为卖出标的：可交易的优先；
-// 都可交易或都不可交易时标的 ID 小的优先，标的 ID 相同（同一标的改过交易所代码）时交易所代码小的优先。
+// 都可交易或都不可交易时标的 ID 小的优先（ID 相同时再比交易所代码，只为结果确定）。
 // 只看标的本身，与它在列表里的先后无关，各处挑出的是同一个。
 func preferSpot(current, candidate store.InstrumentRecord, settlementAsset string) bool {
 	currentOK, candidateOK := Tradable(current, settlementAsset), Tradable(candidate, settlementAsset)

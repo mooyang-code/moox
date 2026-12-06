@@ -412,7 +412,7 @@ func (s *Service) putDisabledMember(ctx context.Context, command AddMemberComman
 		return "", lockErr
 	}
 	defer unlockAll()
-	exposed, err := s.managedExposure(ctx, command.SpaceID, command.TradingAccountID, syncErr == nil)
+	exposed, err := s.managedExposure(ctx, command.SpaceID, command.LogicalAccountID, command.TradingAccountID, syncErr == nil)
 	if err != nil {
 		return "", errors.Join(syncErr, err)
 	}
@@ -574,7 +574,7 @@ func (s *Service) RemoveMember(
 		return "", lockErr
 	}
 	defer unlockAll()
-	exposed, err := s.managedExposure(ctx, spaceID, tradingAccountID, syncErr == nil)
+	exposed, err := s.managedExposure(ctx, spaceID, logicalAccountID, tradingAccountID, syncErr == nil)
 	if err != nil {
 		return "", errors.Join(syncErr, err)
 	}
@@ -1087,7 +1087,10 @@ func (s *Service) exposure(
 }
 
 // managedExposure 用于移除和停用成员：非受管资产不归 MooX 管，不挡移除和停用。
-func (s *Service) managedExposure(ctx context.Context, spaceID, tradingAccountID string, requireFresh bool) (bool, error) {
+// 合约持仓与现货余额都按清仓同一套视图判断（exposure.ManagedSwapPositions、ManagedSpotHoldings）：
+// 套利底仓的现货腿与对冲腿、BNB 保留等排除资产不算敞口。资金设置按 logicalAccountID 这个组合读，
+// 以停用状态新加入的成员还不在组合里，也按要加入的组合的排除设置算。
+func (s *Service) managedExposure(ctx context.Context, spaceID, logicalAccountID, tradingAccountID string, requireFresh bool) (bool, error) {
 	exposed, facts, err := s.exposure(ctx, spaceID, tradingAccountID, requireFresh)
 	if err != nil || !exposed {
 		return false, err
@@ -1097,21 +1100,7 @@ func (s *Service) managedExposure(ctx context.Context, spaceID, tradingAccountID
 	if len(facts.orders) > 0 {
 		return true, nil
 	}
-	if account.HasPositionMarket() {
-		for _, position := range facts.positions {
-			quantity, parseErr := shared.ParseDecimal(position.SignedQuantity)
-			if parseErr != nil {
-				return false, parseErr
-			}
-			if !quantity.IsZero() {
-				return true, nil
-			}
-		}
-	}
-	if !account.HasBalanceMarket() {
-		return true, nil
-	}
-	managed, err := s.Store.ManagedAssets(ctx, spaceID, tradingAccountID)
+	settings, err := s.exposureFundSettings(ctx, spaceID, logicalAccountID)
 	if err != nil {
 		return false, err
 	}
@@ -1119,8 +1108,33 @@ func (s *Service) managedExposure(ctx context.Context, spaceID, tradingAccountID
 	if err != nil {
 		return false, err
 	}
-	// 与清仓同一套规则：按总量判断，卖出后留下的零头下不了单，不挡移除。
 	index := exposure.Index(instruments, account.SettlementAsset)
+	if account.HasPositionMarket() {
+		swaps, swapErr := exposure.ManagedSwapPositions(facts.positions, index, settings)
+		if swapErr != nil {
+			return false, swapErr
+		}
+		if len(swaps) > 0 {
+			return true, nil
+		}
+	}
+	if !account.HasBalanceMarket() {
+		return false, nil
+	}
+	// 目标里的标的只在成员启用时并入受管资产，和 Store.ManagedAssets 同一口径。
+	targetsFrom := ""
+	current, _, findErr := s.Store.FindLogicalAccountByTradingAccount(ctx, spaceID, tradingAccountID)
+	switch {
+	case findErr == nil && current.LogicalAccountID == logicalAccountID:
+		targetsFrom = logicalAccountID
+	case findErr != nil && !errors.Is(findErr, gorm.ErrRecordNotFound):
+		return false, findErr
+	}
+	managed, err := s.Store.ManagedAssetsForLogical(ctx, spaceID, targetsFrom, tradingAccountID, settings)
+	if err != nil {
+		return false, err
+	}
+	// 与清仓同一套规则：按总量判断，卖出后留下的零头下不了单，不挡移除。
 	holdings, err := exposure.ManagedSpotHoldings(account, managed)
 	if err != nil {
 		return false, err
@@ -1141,6 +1155,20 @@ func (s *Service) managedExposure(ctx context.Context, spaceID, tradingAccountID
 		}
 	}
 	return false, nil
+}
+
+// exposureFundSettings 读判断受管敞口用的资金设置：组合已经不在了（移除成员时允许）按默认设置；
+// 排除字段读不出来时报错，不能凭默认设置把排除资产当成受管资产或反过来。
+func (s *Service) exposureFundSettings(ctx context.Context, spaceID, logicalAccountID string) (fundsettings.Settings, error) {
+	logical, err := s.Store.GetLogicalAccount(ctx, spaceID, logicalAccountID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		settings, _, _ := fundsettings.ParseLenient("")
+		return settings, nil
+	}
+	if err != nil {
+		return fundsettings.Settings{}, err
+	}
+	return s.Store.ResolveFundSettings(logical)
 }
 
 func (s *Service) snapshotStale(now time.Time, lastSyncAt int64) bool {

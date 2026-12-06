@@ -578,7 +578,11 @@ func (a *Adapter) GetAccountSnapshot(ctx context.Context) (exchange.AccountSnaps
 		if snapshotTime <= 0 {
 			snapshotTime = time.Now().UTC().UnixMilli()
 		}
-		snapshot := exchange.AccountSnapshot{ExchangeUpdatedAt: millis(snapshotTime)}
+		// 现货接口只给余额，不给权益。
+		snapshot := exchange.AccountSnapshot{
+			ExchangeUpdatedAt: millis(snapshotTime),
+			Present:           exchange.AccountSnapshotPresence{Balances: true},
+		}
 		for _, balance := range payload.Balances {
 			available, err := exchange.DecimalOrZero(balance.Free)
 			if err != nil {
@@ -611,7 +615,12 @@ func (a *Adapter) GetAccountSnapshot(ctx context.Context) (exchange.AccountSnaps
 		// completion is the authoritative observation boundary.
 		snapshotTime = time.Now().UTC().UnixMilli()
 	}
-	snapshot := exchange.AccountSnapshot{ExchangeUpdatedAt: millis(snapshotTime)}
+	snapshot := exchange.AccountSnapshot{
+		ExchangeUpdatedAt: millis(snapshotTime),
+		Present: exchange.AccountSnapshotPresence{
+			Balances: true, Equity: true, AvailableFunds: true, UsedMargin: true, MaintenanceMargin: true, UnrealizedPnL: true,
+		},
+	}
 	snapshot.Equity, err = exchange.DecimalOrZero(payload.TotalMarginBalance)
 	snapshot.ExchangeEquity = snapshot.Equity
 	if err == nil {
