@@ -2,23 +2,32 @@ import { flushPromises, mount } from "@vue/test-utils";
 import ArcoVue from "@arco-design/web-vue";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+type ResizeListener = (size: { cols: number; rows: number }) => void;
+
 const mocks = vi.hoisted(() => ({
   createSSHSession: vi.fn(),
   disconnectSSHSession: vi.fn(),
   resizeSSHTerminal: vi.fn(),
   getSSHWebSocketUrl: vi.fn(),
-  query: {} as Record<string, unknown>
+  terminals: [] as Array<{ resize(cols: number, rows: number): void; disposed: boolean }>
 }));
 
-vi.mock("@/api/modules/ssh", () => mocks);
-vi.mock("vue-router", () => ({ useRoute: () => ({ query: mocks.query }) }));
+vi.mock("@/api/modules/ssh", () => ({
+  createSSHSession: mocks.createSSHSession,
+  disconnectSSHSession: mocks.disconnectSSHSession,
+  resizeSSHTerminal: mocks.resizeSSHTerminal,
+  getSSHWebSocketUrl: mocks.getSSHWebSocketUrl
+}));
 vi.mock("@xterm/xterm", () => ({
   Terminal: class {
     cols = 80;
     rows = 24;
+    disposed = false;
     options: unknown;
+    resizeListeners: ResizeListener[] = [];
     constructor(options: unknown) {
       this.options = options;
+      mocks.terminals.push(this);
     }
     loadAddon() {
       /* 测试桩 */
@@ -32,15 +41,25 @@ vi.mock("@xterm/xterm", () => ({
     clear() {
       /* 测试桩 */
     }
-    dispose() {
+    focus() {
       /* 测试桩 */
     }
-    onData() {
+    dispose() {
+      this.disposed = true;
+    }
+    onResize(listener: ResizeListener) {
+      this.resizeListeners.push(listener);
       return {
         dispose() {
           /* 测试桩 */
         }
       };
+    }
+    // xterm 只在行列真的变化时触发 onResize
+    resize(cols: number, rows: number) {
+      this.cols = cols;
+      this.rows = rows;
+      this.resizeListeners.forEach(listener => listener({ cols, rows }));
     }
   }
 }));
@@ -69,9 +88,9 @@ class FakeWebSocket {
 
 import SshTerminal from "./ssh-terminal.vue";
 
-function mountTerminal(props: Record<string, unknown> = {}) {
+function mountTerminal(hostId: string) {
   return mount(SshTerminal, {
-    props,
+    props: { hostId },
     global: {
       plugins: [ArcoVue],
       stubs: { "icon-sync": true, "icon-eraser": true, "icon-poweroff": true, "icon-folder": true, "icon-desktop": true }
@@ -79,13 +98,20 @@ function mountTerminal(props: Record<string, unknown> = {}) {
   });
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => (resolve = done));
+  return { promise, resolve };
+}
+
 describe("ssh terminal by registered host id", () => {
   let sessions = 0;
   beforeEach(() => {
     sessions = 0;
-    mocks.query = {};
+    mocks.terminals.length = 0;
     mocks.createSSHSession.mockReset().mockImplementation(async () => ({ session_id: `session-${++sessions}` }));
     mocks.disconnectSSHSession.mockReset().mockResolvedValue({});
+    mocks.resizeSSHTerminal.mockReset().mockResolvedValue({});
     mocks.getSSHWebSocketUrl.mockReset().mockReturnValue("ws://gateway/ws");
     vi.stubGlobal("WebSocket", FakeWebSocket);
     vi.stubGlobal(
@@ -102,30 +128,15 @@ describe("ssh terminal by registered host id", () => {
   });
 
   it("creates the session with the string host id and never fetches a host detail", async () => {
-    const wrapper = mountTerminal({ initialHostId: "control" });
+    const wrapper = mountTerminal("control");
     await flushPromises();
     expect(mocks.createSSHSession).toHaveBeenCalledTimes(1);
     expect(mocks.createSSHSession).toHaveBeenCalledWith({ host_id: "control" });
     wrapper.unmount();
   });
 
-  it("resolves the host id from the host_id query parameter", async () => {
-    mocks.query = { host_id: "storage" };
-    const wrapper = mountTerminal();
-    await flushPromises();
-    expect(mocks.createSSHSession).toHaveBeenCalledWith({ host_id: "storage" });
-    wrapper.unmount();
-  });
-
-  it("does not connect without a host id", async () => {
-    const wrapper = mountTerminal();
-    await flushPromises();
-    expect(mocks.createSSHSession).not.toHaveBeenCalled();
-    wrapper.unmount();
-  });
-
   it("reconnects to the same host id and drops the old session", async () => {
-    const wrapper = mountTerminal({ initialHostId: "trading" });
+    const wrapper = mountTerminal("trading");
     await flushPromises();
     await vi.waitFor(() => expect(mocks.getSSHWebSocketUrl).toHaveBeenCalled());
     const reconnect = wrapper.findAll("button").find(button => button.text().includes("重连"))!;
@@ -134,6 +145,57 @@ describe("ssh terminal by registered host id", () => {
     expect(mocks.disconnectSSHSession).toHaveBeenCalledWith("session-1");
     expect(mocks.createSSHSession).toHaveBeenCalledTimes(2);
     expect(mocks.createSSHSession).toHaveBeenLastCalledWith({ host_id: "trading" });
+    expect(mocks.terminals[0].disposed).toBe(true);
     wrapper.unmount();
+  });
+
+  it("行列变化时才通知服务端调整尺寸，不再监听窗口缩放", async () => {
+    const wrapper = mountTerminal("control");
+    await vi.waitFor(() => expect(mocks.getSSHWebSocketUrl).toHaveBeenCalled());
+    window.dispatchEvent(new Event("resize"));
+    expect(mocks.resizeSSHTerminal).not.toHaveBeenCalled();
+    mocks.terminals[0].resize(120, 40);
+    expect(mocks.resizeSSHTerminal).toHaveBeenCalledTimes(1);
+    expect(mocks.resizeSSHTerminal).toHaveBeenCalledWith("session-1", 120, 40);
+    // 服务端拒绝小于 40×2 的尺寸：按下限发
+    mocks.terminals[0].resize(20, 1);
+    expect(mocks.resizeSSHTerminal).toHaveBeenLastCalledWith("session-1", 40, 2);
+    wrapper.unmount();
+  });
+
+  it("卸载时断开会话；建连途中卸载也只断开一次", async () => {
+    const connected = mountTerminal("control");
+    await vi.waitFor(() => expect(mocks.getSSHWebSocketUrl).toHaveBeenCalled());
+    connected.unmount();
+    await flushPromises();
+    expect(mocks.disconnectSSHSession).toHaveBeenCalledTimes(1);
+    expect(mocks.disconnectSSHSession).toHaveBeenCalledWith("session-1");
+    expect(mocks.terminals[0].disposed).toBe(true);
+
+    // 会话还没建好就卸载：建好后立即断开这个没人用的会话，不再打开终端
+    mocks.disconnectSSHSession.mockClear();
+    const pending = deferred<{ session_id: string }>();
+    mocks.createSSHSession.mockReturnValueOnce(pending.promise);
+    const early = mountTerminal("storage");
+    await flushPromises();
+    early.unmount();
+    pending.resolve({ session_id: "session-late" });
+    await flushPromises();
+    expect(mocks.disconnectSSHSession).toHaveBeenCalledTimes(1);
+    expect(mocks.disconnectSSHSession).toHaveBeenCalledWith("session-late");
+    expect(mocks.terminals).toHaveLength(1);
+
+    // 会话建好、还在等弹窗布局时卸载：断开一次，等完布局也不再建 WebSocket
+    mocks.disconnectSSHSession.mockClear();
+    mocks.getSSHWebSocketUrl.mockClear();
+    const waiting = mountTerminal("factor");
+    await flushPromises();
+    expect(mocks.terminals).toHaveLength(2);
+    waiting.unmount();
+    await new Promise(resolve => setTimeout(resolve, 700));
+    expect(mocks.disconnectSSHSession).toHaveBeenCalledTimes(1);
+    expect(mocks.disconnectSSHSession).toHaveBeenCalledWith(expect.stringMatching(/^session-/));
+    expect(mocks.getSSHWebSocketUrl).not.toHaveBeenCalled();
+    expect(mocks.terminals[1].disposed).toBe(true);
   });
 });

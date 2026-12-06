@@ -22,7 +22,7 @@
         @close="clearTerminal"
       >
         <div class="terminal-modal-body">
-          <SshTerminal v-if="terminalHostId" :initial-host-id="terminalHostId" disconnect-on-unmount />
+          <SshTerminal v-if="terminalHostId" :host-id="terminalHostId" />
         </div>
       </a-modal>
 
