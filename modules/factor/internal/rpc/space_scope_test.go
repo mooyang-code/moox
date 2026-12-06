@@ -20,7 +20,7 @@ func spaceCtx(space string) context.Context {
 	return ctx
 }
 
-// 计算任务按全局 task_id 定位：一个空间的管理员不能读取、停用、删除或补算其他空间的任务；没有空间元数据的内部调用不受限。
+// 防误操作：计算任务按全局 task_id 定位，带空间头的调用不能读取、停用、删除或补算其他空间的任务；没有空间头的内部调用不受限。
 func TestFactorTaskOperationsAreScopedToTheCallerSpace(t *testing.T) {
 	catalog := &catalogFake{
 		set:  domain.FactorTask{TaskID: "ftask_b", SpaceID: "stockcn"},
@@ -116,92 +116,39 @@ func TestListFactorTasksSpaceFilterAndHeaderValidation(t *testing.T) {
 	require.Equal(t, "sentinel", catalog.listSpaceID, "跨空间过滤在查库前被拒绝")
 }
 
-// 因子定义是全局的，但引用关系（任务 ID、启停状态）属于各自空间：其他空间的调用方不能通过 GetFactor/ListFactors 看到。
-func TestFactorUsagesAreScopedToTheCallerSpace(t *testing.T) {
+// 因子定义是全局的：不管调用方在哪个空间、带不带空间头，GetFactor/ListFactors 都返回全部引用，每条带任务所属的空间，
+// 读引用时不逐个查任务；按任务列成员时仍核对任务的空间（防误操作）。
+func TestFactorUsagesListEverySpaceWithSpaceID(t *testing.T) {
 	catalog := &catalogFake{
 		set: domain.FactorTask{TaskID: "ftask_b", SpaceID: "stockcn"},
 		infos: []domain.FactorInfo{{
 			Factor: domain.FactorDef{FactorID: "f1"},
-			Usages: []domain.FactorUsage{{TaskID: "ftask_b", Status: domain.MemberStatusEnabled}},
-		}},
-	}
-	svc := NewService(catalog, &recalcFake{})
-
-	other, _ := svc.GetFactor(spaceCtx("crypto"), &factorpb.GetFactorReq{FactorId: "f1"})
-	require.Equal(t, commonpb.ErrorCode_SUCCESS, other.GetRetInfo().GetCode())
-	require.Empty(t, other.GetUsages(), "其他空间的引用关系不能外泄")
-	own, _ := svc.GetFactor(spaceCtx("stockcn"), &factorpb.GetFactorReq{FactorId: "f1"})
-	require.Len(t, own.GetUsages(), 1)
-	internal, _ := svc.GetFactor(spaceCtx(""), &factorpb.GetFactorReq{FactorId: "f1"})
-	require.Len(t, internal.GetUsages(), 1, "内部调用看到全量引用")
-
-	// 其他空间的引用只给数量：管理台据此挡住删除和编辑
-	require.Equal(t, uint32(1), other.GetOtherSpaceUsageCount())
-	require.Equal(t, uint32(1), other.GetOtherSpaceEnabledCount())
-	require.Zero(t, own.GetOtherSpaceUsageCount())
-	require.Zero(t, internal.GetOtherSpaceUsageCount(), "内部调用看到全量引用，不再另算其他空间")
-
-	list, _ := svc.ListFactors(spaceCtx("crypto"), &factorpb.ListFactorsReq{})
-	require.Len(t, list.GetFactors(), 1)
-	require.Empty(t, list.GetFactors()[0].GetUsages())
-	require.Equal(t, uint32(1), list.GetFactors()[0].GetOtherSpaceEnabledCount())
-	byForeignSet, _ := svc.ListFactors(spaceCtx("crypto"), &factorpb.ListFactorsReq{TaskId: "ftask_b"})
-	require.Equal(t, commonpb.ErrorCode_INVALID_PARAM, byForeignSet.GetRetInfo().GetCode(), "不能按其他空间的任务查询成员")
-}
-
-// 其他空间停用着的引用只计入总数，不计入启用数：停用的引用不挡编辑。
-func TestOtherSpaceUsageCountsSeparateEnabled(t *testing.T) {
-	catalog := &catalogFake{
-		set: domain.FactorTask{TaskID: "ftask_b", SpaceID: "crypto"},
-		infos: []domain.FactorInfo{{
-			Factor: domain.FactorDef{FactorID: "f1"},
 			Usages: []domain.FactorUsage{
-				{TaskID: "ftask_b", MemberKey: "f1", Status: domain.MemberStatusEnabled},
-				{TaskID: "ftask_b", MemberKey: "f1__n_5", Status: domain.MemberStatusDisabled},
+				{TaskID: "ftask_a", SpaceID: "crypto", MemberKey: "f1", Status: domain.MemberStatusEnabled},
+				{TaskID: "ftask_b", SpaceID: "stockcn", MemberKey: "f1__n_5", Status: domain.MemberStatusDisabled},
 			},
 		}},
 	}
 	svc := NewService(catalog, &recalcFake{})
-	rsp, _ := svc.GetFactor(spaceCtx("stockcn"), &factorpb.GetFactorReq{FactorId: "f1"})
-	require.Equal(t, commonpb.ErrorCode_SUCCESS, rsp.GetRetInfo().GetCode())
-	require.Empty(t, rsp.GetUsages())
-	require.Equal(t, uint32(2), rsp.GetOtherSpaceUsageCount())
-	require.Equal(t, uint32(1), rsp.GetOtherSpaceEnabledCount())
-}
-
-// 1D-4：ListFactors 裁剪空间引用走轻量 GetTaskMeta，不再调用编译全成员的 GetTask，且单次请求内缓存同一任务的空间查询。
-func TestListFactorsUsesLightweightTaskMetaAndCachesPerRequest(t *testing.T) {
-	fake := &catalogFake{
-		sets: []domain.FactorTask{
-			{TaskID: "ftask_a", SpaceID: "crypto"},
-			{TaskID: "ftask_b", SpaceID: "stockcn"},
-		},
-		infos: []domain.FactorInfo{
-			{
-				Factor: domain.FactorDef{FactorID: "f1"},
-				Usages: []domain.FactorUsage{
-					{TaskID: "ftask_a", MemberKey: "f1", Status: domain.MemberStatusEnabled},
-					{TaskID: "ftask_b", MemberKey: "f1", Status: domain.MemberStatusEnabled},
-				},
-			},
-			{
-				Factor: domain.FactorDef{FactorID: "f2"},
-				Usages: []domain.FactorUsage{
-					{TaskID: "ftask_a", MemberKey: "f2", Status: domain.MemberStatusEnabled},
-					{TaskID: "ftask_b", MemberKey: "f2", Status: domain.MemberStatusDisabled},
-				},
-			},
-		},
+	usageKeys := func(usages []*factorpb.FactorUsage) []string {
+		out := make([]string, 0, len(usages))
+		for _, usage := range usages {
+			out = append(out, usage.GetSpaceId()+"/"+usage.GetTaskId()+"/"+usage.GetMemberKey()+"/"+usage.GetStatus())
+		}
+		return out
 	}
-	svc := NewService(fake, &recalcFake{})
-	rsp, err := svc.ListFactors(spaceCtx("crypto"), &factorpb.ListFactorsReq{})
-	require.NoError(t, err)
-	require.Equal(t, commonpb.ErrorCode_SUCCESS, rsp.GetRetInfo().GetCode())
-	require.Len(t, rsp.GetFactors(), 2)
-	require.Zero(t, fake.getTaskCalls, "ListFactors 不能触发带成员编译的 GetTask")
-	require.Equal(t, 2, fake.getTaskMetaCalls, "2 个不同任务在单次 ListFactors 内各只查询 1 次")
-	require.Len(t, rsp.GetFactors()[0].GetUsages(), 1)
-	require.Equal(t, uint32(1), rsp.GetFactors()[0].GetOtherSpaceEnabledCount())
-	require.Equal(t, uint32(0), rsp.GetFactors()[1].GetOtherSpaceEnabledCount())
-	require.Equal(t, uint32(1), rsp.GetFactors()[1].GetOtherSpaceUsageCount())
+	want := []string{"crypto/ftask_a/f1/enabled", "stockcn/ftask_b/f1__n_5/disabled"}
+	for _, space := range []string{"crypto", "stockcn", ""} {
+		get, _ := svc.GetFactor(spaceCtx(space), &factorpb.GetFactorReq{FactorId: "f1"})
+		require.Equal(t, commonpb.ErrorCode_SUCCESS, get.GetRetInfo().GetCode())
+		require.Equal(t, want, usageKeys(get.GetUsages()), "空间 %q 的调用方看到全部引用", space)
+		list, _ := svc.ListFactors(spaceCtx(space), &factorpb.ListFactorsReq{})
+		require.Equal(t, commonpb.ErrorCode_SUCCESS, list.GetRetInfo().GetCode())
+		require.Len(t, list.GetFactors(), 1)
+		require.Equal(t, want, usageKeys(list.GetFactors()[0].GetUsages()), "空间 %q 的调用方看到全部引用", space)
+	}
+	require.Zero(t, catalog.getTaskMetaCalls, "读引用不逐个查任务的空间")
+
+	byForeignSet, _ := svc.ListFactors(spaceCtx("crypto"), &factorpb.ListFactorsReq{TaskId: "ftask_b"})
+	require.Equal(t, commonpb.ErrorCode_INVALID_PARAM, byForeignSet.GetRetInfo().GetCode(), "按其他空间的任务列成员按参数错误拒绝")
 }

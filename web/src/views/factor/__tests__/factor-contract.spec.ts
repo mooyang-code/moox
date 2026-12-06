@@ -40,7 +40,10 @@ describe("factor API contract", () => {
       created_at: "1791072000000",
       updated_at: "1791072000000"
     };
-    const info: FactorInfo = { factor, usages: [{ task_id: "factor_task_crypto_1m", status: "enabled" }] };
+    const info: FactorInfo = {
+      factor,
+      usages: [{ task_id: "factor_task_crypto_1m", space_id: "crypto", member_key: "bias", status: "enabled" }]
+    };
     const member: FactorMember = {
       task_id: "factor_task_crypto_1m",
       factor_id: "Bias",

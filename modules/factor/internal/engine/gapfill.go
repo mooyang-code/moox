@@ -200,6 +200,7 @@ func (g *gapFiller) tick(ctx context.Context) {
 	var order []groupKey
 	setCache := make(map[string]domain.EngineTask)
 	lookups := make(map[string]SetLookup)
+	var gone []gapledger.Entry
 	for _, entry := range g.ledger.Pending() {
 		if !settled(entry, cutoff, ready, g.filled) {
 			continue // 刚发现，给自动补采一点时间
@@ -213,7 +214,7 @@ func (g *gapFiller) tick(ctx context.Context) {
 		case SetNotReady:
 			continue // 目录未加载或结果表未就绪：等待，不能当作任务已经不存在
 		case SetGone:
-			g.cancel([]gapledger.Entry{entry}, "task_gone")
+			gone = append(gone, entry) // 循环后一次取消，按任务汇总记日志
 			continue
 		}
 		cross := memberIsCross(set, entry.Member)
@@ -228,6 +229,7 @@ func (g *gapFiller) tick(ctx context.Context) {
 		}
 		groups[gk] = append(groups[gk], entry)
 	}
+	g.cancel(ctx, gone, "task_gone")
 	if g.lastTried == nil {
 		g.lastTried = make(map[string]time.Time)
 	}
@@ -345,11 +347,11 @@ func memberIsCross(set domain.EngineTask, alias string) bool {
 
 // refresh 在补算执行器的锁内按最新的任务与账本重读一组待办：丢掉已终结的，定义哈希与当前不同的记为 cancelled（definition_changed），
 // 成员已不在任务里的记为 cancelled（factor_removed）。返回仍可恢复的待办与对应的成员。
-func (g *gapFiller) refresh(taskID string, entries []gapledger.Entry, cross bool) (domain.EngineTask, SetLookup, []gapledger.Entry, []domain.MemberDef) {
+func (g *gapFiller) refresh(ctx context.Context, taskID string, entries []gapledger.Entry, cross bool) (domain.EngineTask, SetLookup, []gapledger.Entry, []domain.MemberDef) {
 	set, lookup := g.sets.SetByID(taskID)
 	if lookup != SetFound {
 		if lookup == SetGone {
-			g.cancel(entries, "task_gone")
+			g.cancel(ctx, entries, "task_gone")
 		}
 		return set, lookup, nil, nil
 	}
@@ -374,8 +376,8 @@ func (g *gapFiller) refresh(taskID string, entries []gapledger.Entry, cross bool
 			members[entry.Member] = member
 		}
 	}
-	g.cancel(removed, "factor_removed")
-	g.cancel(changed, "definition_changed")
+	g.cancel(ctx, removed, "factor_removed")
+	g.cancel(ctx, changed, "definition_changed")
 	list := make([]domain.MemberDef, 0, len(members))
 	for _, member := range members {
 		list = append(list, member)
@@ -384,7 +386,9 @@ func (g *gapFiller) refresh(taskID string, entries []gapledger.Entry, cross bool
 	return set, SetFound, use, list
 }
 
-func (g *gapFiller) cancel(entries []gapledger.Entry, reason string) {
+// cancel 把不再恢复的待办记为 cancelled，成功后按任务各写一行 factor_gap_cancelled：账本文件只留当月与上月，
+// “为什么没有恢复”要在日志中心查得到。
+func (g *gapFiller) cancel(ctx context.Context, entries []gapledger.Entry, reason string) {
 	if len(entries) == 0 {
 		return
 	}
@@ -393,7 +397,19 @@ func (g *gapFiller) cancel(entries []gapledger.Entry, reason string) {
 		refs = append(refs, entry.Ref())
 	}
 	if err := g.ledger.MarkCancelled(refs, reason); err != nil {
-		log.Errorf("factor_gap_ledger_cancel_failed reason=%s error=%v", reason, err)
+		log.ErrorContextf(ctx, "factor_gap_ledger_cancel_failed reason=%s error=%v", reason, err)
+		return
+	}
+	var order []string
+	byTask := make(map[string]int)
+	for _, entry := range entries {
+		if byTask[entry.Set] == 0 {
+			order = append(order, entry.Set)
+		}
+		byTask[entry.Set]++
+	}
+	for _, taskID := range order {
+		log.InfoContextf(ctx, "factor_gap_cancelled task_id=%s reason=%s entries=%d", taskID, reason, byTask[taskID])
 	}
 }
 
@@ -451,7 +467,7 @@ func (g *gapFiller) fillRun(ctx context.Context, taskID string, pending func() [
 		if g.active != nil && !g.active() {
 			return recalcexec.Selection{}, nil // 取得锁后租约已丢失：不运行
 		}
-		current, lookup, use, members := g.refresh(taskID, pending(), false)
+		current, lookup, use, members := g.refresh(ctx, taskID, pending(), false)
 		if lookup != SetFound || len(use) == 0 {
 			return recalcexec.Selection{}, nil
 		}
@@ -643,7 +659,7 @@ func (g *gapFiller) fillCross(ctx context.Context, set domain.EngineTask, entrie
 				pending = append(pending, entry)
 			}
 		}
-		current, lookup, use, members := g.refresh(taskID, pending, true)
+		current, lookup, use, members := g.refresh(ctx, taskID, pending, true)
 		if lookup != SetFound || len(use) == 0 {
 			return recalcexec.Selection{}, nil
 		}

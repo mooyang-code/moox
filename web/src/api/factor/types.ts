@@ -147,6 +147,8 @@ export interface ListFactorFunctionsRsp {
 
 export interface FactorUsage {
   task_id: string;
+  /** 任务所属的空间。 */
+  space_id: string;
   status: MemberStatus;
   /** 成员在这个任务里的成员键（因子 ID 加参数段，规则见 utils/factor-name）。 */
   member_key: string;
@@ -156,11 +158,8 @@ export interface FactorUsage {
 
 export interface FactorInfo {
   factor: FactorDef;
-  /** 只含当前空间的引用。 */
+  /** 全部空间的引用，每条带任务所属的空间。 */
   usages: FactorUsage[];
-  /** 其他空间引用这个因子的成员数，以及其中启用着的成员数（只给数量）。 */
-  other_space_usage_count?: number;
-  other_space_enabled_count?: number;
 }
 
 export interface FactorMember {
@@ -308,9 +307,8 @@ export interface ListRecalcJobsRsp {
 
 export interface GetFactorRsp {
   factor: FactorDef;
+  /** 全部空间的引用，每条带任务所属的空间。 */
   usages: FactorUsage[];
-  other_space_usage_count?: number;
-  other_space_enabled_count?: number;
 }
 
 export interface SetTaskMemberStatusResult {
