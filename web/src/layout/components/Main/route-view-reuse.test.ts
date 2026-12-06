@@ -5,6 +5,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h } from "vue";
 import { createMemoryHistory, createRouter, RouterView } from "vue-router";
 import { setSelectedSpaceIdCache } from "@/api/admin/space-header";
+// 主视图在顶层导入（vi.mock 仍先生效）：放到用例里动态导入时，冷启动的编译和加载会算进第一条用例的 5 秒超时，机器忙时超时。
+import Main from "./index.vue";
 import { routeViewKey } from "./route-view-key";
 
 // 主题配置用了自动导入的 ref，测试里换成一个只有主视图要用的字段的 store
@@ -81,8 +83,7 @@ describe("route view reuse with a real router", () => {
     return { counts, seenQueries, router, App };
   }
 
-  async function mountMain(router: ReturnType<typeof setup>["router"]) {
-    const { default: Main } = await import("./index.vue");
+  function mountMain(router: ReturnType<typeof setup>["router"]) {
     return mount(Main, {
       global: { plugins: [router, ArcoVue], stubs: { Tabs: true, MainTransition: { template: "<div><slot /></div>" } } }
     });
@@ -115,7 +116,7 @@ describe("route view reuse with a real router", () => {
     let release: () => void = () => undefined;
     router.beforeEach(to => (to.path === "/plain" ? new Promise<void>(resolve => (release = resolve)) : undefined));
     await router.push("/reuse");
-    const wrapper = await mountMain(router);
+    const wrapper = mountMain(router);
     await flushPromises();
     expect(wrapper.text()).toContain("reuse");
     const navigation = router.push("/plain");
@@ -132,7 +133,7 @@ describe("route view reuse with a real router", () => {
   it("切空间时全局页面不重建，保留当前实例与 URL 参数", async () => {
     const { counts, router } = setup();
     await router.push({ path: "/ops/hosts", query: { host: "h1" } });
-    const wrapper = await mountMain(router);
+    const wrapper = mountMain(router);
     await flushPromises();
     expect(counts.global).toBe(1);
 
@@ -146,7 +147,7 @@ describe("route view reuse with a real router", () => {
   it("切空间时空间内列表页保留 tab 页签并清空其余 URL 参数，再按新空间整页重建一次", async () => {
     const { counts, seenQueries, router } = setup();
     await router.push({ path: "/strategy/tasks", query: { tab: "replay", replay_id: "r1" } });
-    const wrapper = await mountMain(router);
+    const wrapper = mountMain(router);
     await flushPromises();
     expect(counts.spaceList).toBe(1);
     expect(seenQueries.spaceList).toEqual([{ tab: "replay", replay_id: "r1" }]);
@@ -163,7 +164,7 @@ describe("route view reuse with a real router", () => {
   it("切空间时带对象 ID 的空间内详情页跳回列表且不重挂载旧详情", async () => {
     const { counts, router } = setup();
     await router.push("/strategy/detail/i1");
-    const wrapper = await mountMain(router);
+    const wrapper = mountMain(router);
     await flushPromises();
     expect(counts.spaceDetail).toBe(1);
     expect(counts.spaceList).toBe(0);
@@ -182,7 +183,7 @@ describe("route view reuse with a real router", () => {
     spaceStore.selectedSpaceId = "";
     setSelectedSpaceIdCache("");
     await router.push({ path: "/strategy/tasks", query: { page: "2", create: "1" } });
-    const wrapper = await mountMain(router);
+    const wrapper = mountMain(router);
     await flushPromises();
     expect(counts.spaceList).toBe(1);
 
@@ -200,7 +201,7 @@ describe("route view reuse with a real router", () => {
   it("程序化跨空间跳转（全局页切空间后立刻 router.push）不会误清目标页参数", async () => {
     const { counts, seenQueries, router } = setup();
     await router.push("/ops/hosts");
-    const wrapper = await mountMain(router);
+    const wrapper = mountMain(router);
     await flushPromises();
 
     useSpaceStore().setSelectedSpace("stockcn");
