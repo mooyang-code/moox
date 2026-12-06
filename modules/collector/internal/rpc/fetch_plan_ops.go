@@ -34,12 +34,7 @@ func (s *Service) ReregisterFetchPlan(ctx context.Context, req *pb.ReregisterFet
 		log.ErrorContextf(ctx, "reset backfill state failed space=%s: %v", spaceID, err)
 		return &pb.ReregisterFetchPlanRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "采集计划已标记重新登记，但清理补采状态失败："+err.Error())}, nil
 	}
-	snapshots, err := s.persistence.Resample().DeleteSnapshotsBySpace(ctx, spaceID)
-	if err != nil {
-		log.ErrorContextf(ctx, "clear resample snapshots failed space=%s: %v", spaceID, err)
-		return &pb.ReregisterFetchPlanRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "采集计划已标记重新登记，但清理合成快照失败："+err.Error())}, nil
-	}
-	log.InfoContextf(ctx, "collector fetch plan marked for re-registration space=%s datasets=%d backfill_jobs=%d resample_snapshots=%d", spaceID, len(datasets), jobs, snapshots)
+	log.InfoContextf(ctx, "collector fetch plan marked for re-registration space=%s datasets=%d backfill_jobs=%d", spaceID, len(datasets), jobs)
 	return &pb.ReregisterFetchPlanRsp{RetInfo: retOK(), Datasets: datasets, BackfillJobs: int32(jobs)}, nil
 }
 

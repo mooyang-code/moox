@@ -137,9 +137,9 @@ func TestServiceUsesDatasetCacheSnapshotWithoutStoreAccess(t *testing.T) {
 		writes++
 		return store.Store.UpsertFields(ctx, spaceID, datasetID, rows)
 	}
-	store.readRows = func(ctx context.Context, keys []*pb.RowKey, columns, attributeKeys []string) ([]*pb.Row, error) {
+	store.readRows = func(ctx context.Context, keys []*pb.RowKey, columns []string) ([]*pb.Row, error) {
 		reads++
-		return store.Store.ReadRows(ctx, keys, columns, attributeKeys)
+		return store.Store.ReadRows(ctx, keys, columns)
 	}
 	src := &onceSource{
 		datasets: []*pb.Dataset{{SpaceId: "space", DatasetId: "dataset", DataKind: pb.DataKind_DATA_KIND_RECORD, Status: "active"}},

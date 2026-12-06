@@ -344,16 +344,9 @@ func (s *Store) planLazyPeriod(exp DatasetPeriodExpectation, allowedLatenessSeco
 	if uint32(len(snapshot)) != exp.ExpectedCount {
 		return exp, invalid("expected_count does not match the registered series snapshot")
 	}
-	if exp.PeriodEndAt < 0 {
-		return exp, invalid("period_end_at must be non-negative")
-	}
+	// 周期结束时刻按 period_time 加一个周期长度算：Storage 不按数据集的日历推收盘时刻，
+	// 交易时段的日线（A 股在下一交易日早上才采集）套用收盘时刻会让它到达时早已过截止。
 	periodEnd := frequency.BarEnd(time.Unix(exp.PeriodTime, 0).UTC())
-	if exp.PeriodEndAt > 0 {
-		if exp.PeriodEndAt < exp.PeriodTime {
-			return exp, invalid("period_end_at must not precede period_time")
-		}
-		periodEnd = time.Unix(exp.PeriodEndAt, 0).UTC()
-	}
 	deadline := periodEnd.Add(time.Duration(allowedLatenessSeconds) * time.Second).Unix()
 	if now.Unix() >= deadline {
 		return exp, PeriodDeadlinePassedError{Deadline: deadline}

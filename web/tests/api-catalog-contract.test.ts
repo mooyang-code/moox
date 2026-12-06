@@ -655,7 +655,7 @@ describe("frontend API catalog contract", () => {
           callFactor("BindFactorTask", {});
           callArchive("ListArchiveTasks", {});
           callStrategy("NonExistentReplay", {});
-          storageCall("CountTimeSeriesRows", {});
+          storageCall("QueryTimeSeriesRows", {});
           storageCall("ReadRows", {});
           callCollector(flag ? "GetTaskList" : "SyncSubjects", {});
           callMonitor("GetHealthOverview", {});
@@ -682,9 +682,9 @@ describe("frontend API catalog contract", () => {
     expect(result.unresolved).toHaveLength(1);
     expect(result.unresolved[0]?.callee).toBe("callCollector");
 
-    // storage/CountTimeSeriesRows 在 PrimaryStore 仅限 moox-cli，但在 DataView 对 console 放行，应通过。
+    // storage/QueryTimeSeriesRows 是 DataView 对 console 放行的方法，应通过。
     const extractedPairs = result.calls.map(c => `${c.service}/${c.method}`);
-    expect(extractedPairs).toContain("storage/CountTimeSeriesRows");
+    expect(extractedPairs).toContain("storage/QueryTimeSeriesRows");
     expect(extractedPairs).toContain("sysdeploy/ListHosts");
     expect(extractedPairs).toContain("auth/GetUserInfo");
     expect(extractedPairs).toContain("factor-mgr/ListFactors");

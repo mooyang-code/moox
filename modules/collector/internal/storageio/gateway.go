@@ -32,6 +32,8 @@ type Primary interface {
 	CommitTimeSeriesBatch(context.Context, *storagepb.PrimaryCommitTimeSeriesBatchReq, ...client.Option) (*storagepb.PrimaryCommitTimeSeriesBatchRsp, error)
 	UpsertFields(context.Context, *storagepb.PrimaryUpsertFieldsReq, ...client.Option) (*storagepb.PrimaryUpsertFieldsRsp, error)
 	ReadRows(context.Context, *storagepb.PrimaryReadRowsReq, ...client.Option) (*storagepb.PrimaryReadRowsRsp, error)
+	ReportDatasetPeriodCompleted(context.Context, *storagepb.ReportDatasetPeriodCompletedReq, ...client.Option) (*storagepb.ReportDatasetPeriodCompletedRsp, error)
+	GetDatasetPeriodCompleted(context.Context, *storagepb.GetDatasetPeriodCompletedReq, ...client.Option) (*storagepb.GetDatasetPeriodCompletedRsp, error)
 }
 
 // View 是 Collector 用到的 DataView 方法：建合成目标时等查询索引的列建好，任务结果读查询索引的覆盖范围。
@@ -137,6 +139,16 @@ func (c *Client) UpsertFields(ctx context.Context, request *storagepb.PrimaryUps
 
 func (c *Client) ReadRows(ctx context.Context, request *storagepb.PrimaryReadRowsReq, options ...client.Option) (*storagepb.PrimaryReadRowsRsp, error) {
 	return invoke[storagepb.PrimaryReadRowsRsp](ctx, c.gateway, "trpc.moox.storage.PrimaryStore", "ReadRows", request, options)
+}
+
+// ReportDatasetPeriodCompleted 上报写入方的周期完成标记（K 线合成是目标数据集唯一的写入方）。
+func (c *Client) ReportDatasetPeriodCompleted(ctx context.Context, request *storagepb.ReportDatasetPeriodCompletedReq, options ...client.Option) (*storagepb.ReportDatasetPeriodCompletedRsp, error) {
+	return invoke[storagepb.ReportDatasetPeriodCompletedRsp](ctx, c.gateway, "trpc.moox.storage.PrimaryStore", "ReportDatasetPeriodCompleted", request, options)
+}
+
+// GetDatasetPeriodCompleted 读一期的写入方完成标记（合成的事件主路径与兜底检查据此判断这期是否已上报）。
+func (c *Client) GetDatasetPeriodCompleted(ctx context.Context, request *storagepb.GetDatasetPeriodCompletedReq, options ...client.Option) (*storagepb.GetDatasetPeriodCompletedRsp, error) {
+	return invoke[storagepb.GetDatasetPeriodCompletedRsp](ctx, c.gateway, "trpc.moox.storage.PrimaryStore", "GetDatasetPeriodCompleted", request, options)
 }
 
 func (c *Client) GetViewState(ctx context.Context, request *storagepb.GetViewStateReq, options ...client.Option) (*storagepb.GetViewStateRsp, error) {

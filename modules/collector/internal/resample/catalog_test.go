@@ -3,6 +3,7 @@ package resample
 import (
 	"context"
 	"errors"
+	"maps"
 	"testing"
 	"time"
 
@@ -196,7 +197,7 @@ func ohlcvColumnTypes() map[string]storagepb.FieldValueType {
 	}
 }
 
-func newPrepareTargetFixture(failAt string) (*catalogMetadataFake, *Catalog, domain.CollectionTask, *domain.CollectParams, storagesource.DatasetInfo, []domain.Subject) {
+func newPrepareTargetFixture(failAt string) (*catalogMetadataFake, *Catalog, domain.CollectionTask, *domain.CollectParams, storagesource.DatasetInfo) {
 	metadata := newCatalogMetadataFake(failAt)
 	catalog := &Catalog{Metadata: metadata, View: catalogViewStateFake{metadata: metadata}}
 	rule := domain.CollectionTask{SpaceID: "crypto", TaskID: "task-resample", DataType: "kline_resample"}
@@ -205,20 +206,19 @@ func newPrepareTargetFixture(failAt string) (*catalogMetadataFake, *Catalog, dom
 		TargetFrequency: "5m",
 	}
 	source := storagesource.DatasetInfo{DataSourceID: "crypto", Alignment: "epoch_utc", ColumnTypes: cryptoColumnTypes()}
-	subjects := []domain.Subject{{SubjectID: "BTC", Status: "active"}}
-	return metadata, catalog, rule, params, source, subjects
+	return metadata, catalog, rule, params, source
 }
 
 // 新建目标数据集时列随 CreateDataset 一次写入；已有的目标数据集按同一份列定义补列，不再新建。
 func TestPrepareTargetCreatesDatasetWithColumnsInOneCall(t *testing.T) {
-	metadata, catalog, rule, params, source, subjects := newPrepareTargetFixture("")
+	metadata, catalog, rule, params, source := newPrepareTargetFixture("")
 
-	require.NoError(t, catalog.PrepareTarget(context.Background(), rule, params, source, subjects))
+	require.NoError(t, catalog.PrepareTarget(context.Background(), rule, params, source))
 	want := []string{"open", "high", "low", "close", "volume", "quote_volume", "trade_num"}
 	require.Equal(t, want, metadata.createColumns)
 	require.Zero(t, metadata.upsertColumns)
 
-	require.NoError(t, catalog.PrepareTarget(context.Background(), rule, params, source, subjects))
+	require.NoError(t, catalog.PrepareTarget(context.Background(), rule, params, source))
 	require.Equal(t, want, metadata.createColumns, "已有的目标数据集不再新建")
 	require.Equal(t, len(want), metadata.upsertColumns)
 }
@@ -246,10 +246,10 @@ func TestTargetDatasetColumnsTakeNamesFromKlineOutputFields(t *testing.T) {
 
 // 查询索引的列就是目标数据集的列，准备目标时等这些列都建进索引才放行。
 func TestPrepareTargetWaitsUntilDatasetColumnsAreIndexed(t *testing.T) {
-	metadata, catalog, rule, params, source, subjects := newPrepareTargetFixture("")
+	metadata, catalog, rule, params, source := newPrepareTargetFixture("")
 	metadata.buildingPolls = 2
 
-	require.NoError(t, catalog.PrepareTarget(context.Background(), rule, params, source, subjects))
+	require.NoError(t, catalog.PrepareTarget(context.Background(), rule, params, source))
 	require.Zero(t, metadata.buildingPolls, "索引建好之前一直在等")
 	ids := taskresult.ResultIDs(rule.TaskID)
 	declared := metadata.datasetColumns[ids.DatasetID]
@@ -261,40 +261,39 @@ func TestPrepareTargetWaitsUntilDatasetColumnsAreIndexed(t *testing.T) {
 }
 
 func TestPrepareTargetCompensatesCreatedDatasetAfterLaterFailure(t *testing.T) {
-	metadata, catalog, rule, params, source, subjects := newPrepareTargetFixture("view_state")
+	metadata, catalog, rule, params, source := newPrepareTargetFixture("view_state")
 
-	err := catalog.PrepareTarget(context.Background(), rule, params, source, subjects)
+	err := catalog.PrepareTarget(context.Background(), rule, params, source)
 	require.Error(t, err)
 	require.Empty(t, metadata.datasets)
 	require.Equal(t, []string{"dataset"}, metadata.deleteOrder)
 }
 
 func TestPrepareTargetNeverDeletesExistingResourcesOnFailure(t *testing.T) {
-	metadata, catalog, rule, params, source, subjects := newPrepareTargetFixture("view_state")
+	metadata, catalog, rule, params, source := newPrepareTargetFixture("view_state")
 	ids := taskresult.ResultIDs(rule.TaskID)
 	metadata.datasets[ids.DatasetID] = &storagepb.Dataset{
-		SpaceId: rule.SpaceID, DatasetId: ids.DatasetID,
+		SpaceId: rule.SpaceID, DatasetId: ids.DatasetID, DataSourceId: source.DataSourceID,
 		DataKind: storagepb.DataKind_DATA_KIND_TIME_SERIES, Frequency: "5m", Status: "active", Alignment: "epoch_utc",
 		Attributes: map[string]string{
 			"owner_module": "collector", "managed_by": "collector", "collector_task_id": rule.TaskID,
 			"storage_model": "wide_common_metrics", "dataset_role": "kline_resample_result",
-			"source_dataset_id": params.SourceDatasetID, "source_data_source_id": source.DataSourceID,
-			"source_freq": params.SourceFrequency, "source_series_tag": params.SourceSeriesTag,
-			"target_freq": "5m",
+			"source_dataset_id": params.SourceDatasetID, "source_freq": params.SourceFrequency,
+			"source_series_tag": params.SourceSeriesTag, "target_freq": "5m",
 		},
 	}
 
-	err := catalog.PrepareTarget(context.Background(), rule, params, source, subjects)
+	err := catalog.PrepareTarget(context.Background(), rule, params, source)
 	require.Error(t, err)
 	require.Empty(t, metadata.deleteOrder)
 	require.Contains(t, metadata.datasets, ids.DatasetID)
 }
 
 func TestPrepareTargetMergesOriginalAndCompensationErrors(t *testing.T) {
-	metadata, catalog, rule, params, source, subjects := newPrepareTargetFixture("view_state")
+	metadata, catalog, rule, params, source := newPrepareTargetFixture("view_state")
 	metadata.failCleanup = true
 
-	err := catalog.PrepareTarget(context.Background(), rule, params, source, subjects)
+	err := catalog.PrepareTarget(context.Background(), rule, params, source)
 	require.Error(t, err)
 	require.ErrorContains(t, err, "get target View state")
 	require.ErrorContains(t, err, "cleanup dataset failed")
@@ -337,59 +336,63 @@ func TestWaitTargetViewColumnsFailsOnOtherErrors(t *testing.T) {
 
 func TestValidateTargetDatasetChecksImmutableLineage(t *testing.T) {
 	want := map[string]string{
-		"owner_module":          "collector",
-		"managed_by":            "collector",
-		"collector_task_id":     "rule-5m",
-		"market_type":           "spot",
-		"storage_model":         "wide_common_metrics",
-		"dataset_role":          "kline_resample_result",
-		"source_dataset_id":     "dataset_binance_kline_1m",
-		"source_data_source_id": "binance",
-		"source_freq":           "1m",
-		"source_series_tag":     "venue:binance",
-		"target_freq":           "5m",
+		"owner_module":      "collector",
+		"managed_by":        "collector",
+		"collector_task_id": "rule-5m",
+		"market_type":       "spot",
+		"storage_model":     "wide_common_metrics",
+		"dataset_role":      "kline_resample_result",
+		"source_dataset_id": "dataset_binance_kline_1m",
+		"source_freq":       "1m",
+		"source_series_tag": "venue:binance",
+		"target_freq":       "5m",
 	}
 	dataset := &storagepb.Dataset{
-		DataKind:   storagepb.DataKind_DATA_KIND_TIME_SERIES,
-		Frequency:  "5m",
-		Attributes: cloneStringMap(want),
+		DataKind:     storagepb.DataKind_DATA_KIND_TIME_SERIES,
+		DataSourceId: "binance",
+		Frequency:    "5m",
+		Attributes:   maps.Clone(want),
 	}
-	require.NoError(t, validateTargetDataset(dataset, want, "5m"))
+	require.NoError(t, validateTargetDataset(dataset, "binance", want, "5m"))
 
 	for key, value := range want {
 		t.Run("attribute/"+key, func(t *testing.T) {
 			copy := proto.Clone(dataset).(*storagepb.Dataset)
-			copy.Attributes = cloneStringMap(dataset.Attributes)
+			copy.Attributes = maps.Clone(dataset.Attributes)
 			copy.Attributes[key] = value + "-drift"
-			require.ErrorContains(t, validateTargetDataset(copy, want, "5m"), "immutable lineage attribute")
+			require.ErrorContains(t, validateTargetDataset(copy, "binance", want, "5m"), "immutable lineage attribute")
 		})
 	}
-	wrongSource := proto.Clone(dataset).(*storagepb.Dataset)
-	wrongSource.DataSourceId = "binance"
-	require.ErrorContains(t, validateTargetDataset(wrongSource, want, "5m"), "must not declare a single data source")
+	require.ErrorContains(t, validateTargetDataset(dataset, "okx", want, "5m"), "数据来源")
 	monthly := proto.Clone(dataset).(*storagepb.Dataset)
 	monthly.Frequency = "1mo"
-	require.ErrorContains(t, validateTargetDataset(monthly, want, "5m"), `freq is "1mo", not 5m`)
+	require.ErrorContains(t, validateTargetDataset(monthly, "binance", want, "5m"), `freq is "1mo", not 5m`)
 }
 
-// 逐级合成：源是上一级合成结果、没有数据来源时，目标沿用它记下的原始 K 线来源，因子任务才能以它为源。
+// 目标沿用源数据集的数据来源：逐级合成时源是上一级合成结果，它同样带着原始 K 线的来源，因子任务能以任一级为源。
+// 已有目标的数据来源与源数据集不一致时按血缘冲突拒绝。
 func TestPrepareTargetInheritsSourceDataSourceForChainedResample(t *testing.T) {
-	metadata, catalog, rule, params, _, subjects := newPrepareTargetFixture("")
+	metadata, catalog, rule, params, _ := newPrepareTargetFixture("")
 	source := storagesource.DatasetInfo{
-		Alignment:   "epoch_utc",
-		ColumnTypes: cryptoColumnTypes(),
-		Attributes:  map[string]string{"dataset_role": "kline_resample_result", "source_data_source_id": "binance"},
+		DataSourceID: "binance",
+		Alignment:    "epoch_utc",
+		ColumnTypes:  cryptoColumnTypes(),
+		Attributes:   map[string]string{"dataset_role": "kline_resample_result"},
 	}
 
-	require.NoError(t, catalog.PrepareTarget(context.Background(), rule, params, source, subjects))
+	require.NoError(t, catalog.PrepareTarget(context.Background(), rule, params, source))
 	ids := taskresult.ResultIDs(rule.TaskID)
-	require.Equal(t, "binance", metadata.datasets[ids.DatasetID].GetAttributes()["source_data_source_id"])
+	require.Equal(t, "binance", metadata.datasets[ids.DatasetID].GetDataSourceId())
+	require.NotContains(t, metadata.datasets[ids.DatasetID].GetAttributes(), "source_data_source_id")
+
+	source.DataSourceID = "okx"
+	require.ErrorContains(t, catalog.PrepareTarget(context.Background(), rule, params, source), "数据来源")
 }
 
 // PrepareTarget 直接从源数据集的 alignment + Attributes["calendar"] 派生并透传至目标数据集（与 space_id 无关）：
 // 交易时段源数据集（即使在自定义空间）必须写入对应 calendar 属性；
 // 连续交易源数据集（如 5 列外部导入 OHLCV）不写 calendar 属性且只建源数据集实际具备的 5 列；
-// 已有目标数据集仅缺失 calendar 时原地 UpdateDataset 回填成功，calendar 非空且不匹配时按血缘冲突拒绝。
+// calendar 与其他血缘属性一样：已有目标数据集缺了它或与源不一致都按血缘冲突拒绝，不改写已有的数据集。
 func TestPrepareTargetInheritsAlignmentCalendarAndColumnsFromSourceDataset(t *testing.T) {
 	cases := []struct {
 		name         string
@@ -424,7 +427,7 @@ func TestPrepareTargetInheritsAlignmentCalendarAndColumnsFromSourceDataset(t *te
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			metadata, catalog, rule, params, source, subjects := newPrepareTargetFixture("")
+			metadata, catalog, rule, params, source := newPrepareTargetFixture("")
 			rule.SpaceID = tc.spaceID
 			source.DataSourceID = tc.spaceID
 			source.Alignment = tc.sourceAlign
@@ -433,7 +436,7 @@ func TestPrepareTargetInheritsAlignmentCalendarAndColumnsFromSourceDataset(t *te
 				source.Attributes = map[string]string{"calendar": tc.sourceCal}
 			}
 
-			require.NoError(t, catalog.PrepareTarget(context.Background(), rule, params, source, subjects))
+			require.NoError(t, catalog.PrepareTarget(context.Background(), rule, params, source))
 			ids := taskresult.ResultIDs(rule.TaskID)
 			dataset := metadata.datasets[ids.DatasetID]
 			require.NotNil(t, dataset)
@@ -446,17 +449,13 @@ func TestPrepareTargetInheritsAlignmentCalendarAndColumnsFromSourceDataset(t *te
 			} else {
 				require.Equal(t, tc.wantCalendar, dataset.GetAttributes()["calendar"])
 
-				// 1. 已有目标数据集仅缺失 calendar（存量历史数据集）：自动调用 UpdateDataset 原地回填成功。
-				delete(dataset.Attributes, "calendar")
-				require.NoError(t, catalog.PrepareTarget(context.Background(), rule, params, source, subjects))
-				require.Equal(t, 1, metadata.updateDatasets, "历史缺失 calendar 应原地 UpdateDataset 回填")
-				require.Equal(t, tc.wantCalendar, metadata.datasets[ids.DatasetID].GetAttributes()["calendar"])
-
-				// 2. 已有目标数据集 calendar 非空且不匹配（真实血缘冲突）：必须拒绝且不调用 UpdateDataset。
-				metadata.datasets[ids.DatasetID].Attributes["calendar"] = "us_stock"
-				err := catalog.PrepareTarget(context.Background(), rule, params, source, subjects)
-				require.ErrorContains(t, err, "immutable lineage attribute calendar")
-				require.Equal(t, 1, metadata.updateDatasets, "真实血缘冲突不得覆盖写入")
+				// 已有目标数据集缺了 calendar 或与源不一致：都按血缘冲突拒绝，不改写已有的数据集。
+				for _, calendar := range []string{"", "us_stock"} {
+					metadata.datasets[ids.DatasetID].Attributes["calendar"] = calendar
+					err := catalog.PrepareTarget(context.Background(), rule, params, source)
+					require.ErrorContains(t, err, "immutable lineage attribute calendar", "calendar=%q", calendar)
+				}
+				require.Zero(t, metadata.updateDatasets, "血缘冲突不得改写已有的数据集")
 			}
 		})
 	}

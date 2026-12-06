@@ -426,7 +426,7 @@ func TestRunMetadataApplyFindsDatasetColumnOnLaterPage(t *testing.T) {
 func TestRunMetadataApplySecondPassIsUnchanged(t *testing.T) {
 	seed := metadataSeed{
 		Spaces: []seedSpace{{
-			SpaceID: "crypto", Name: "加密货币", Description: "数字资产", Owner: "quant",
+			SpaceID: "crypto", Name: "加密货币", Description: "数字资产",
 			seedCommon: seedCommon{Status: "active", Attributes: map[string]string{"managed_by": "moox-cli"}},
 		}},
 		DataSources: []seedDataSource{{

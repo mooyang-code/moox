@@ -58,11 +58,13 @@ func TestFallbackFillsOnlyMissingSubjectsOfRecentClosedBuckets(t *testing.T) {
 	storage := newFakeStorage()
 	now := utc("2026-10-21T10:36:30Z")
 	seedTask(t, mgr, storage, []string{"BTC", "ETH"}, utc("2026-10-21T09:00:00Z"), utc("2026-10-21T10:30:00Z"))
-	engine := &Engine{Primary: storage, State: mgr.Resample(), Now: func() time.Time { return now }}
+	engine := &Engine{Primary: storage, Markers: storage, State: mgr.Resample(), Now: func() time.Time { return now }}
 	fallback := &Fallback{Tasks: mgr.Tasks(), Source: fakeSource{subjects: []string{"BTC", "ETH"}}, Engine: engine, Config: FallbackConfig{SpaceID: "crypto", LookbackBars: 3}}
 
 	// 最近 3 个已收盘的桶（收盘不晚于 now−60s）：10:00、10:15 已收盘；10:30 的桶 10:45 才收盘。再往前是 09:45。
+	// 三个桶都已过迟到容忍且没有完成标记：按源数据集当前的标的合成并上报标记。
 	require.NoError(t, fallback.Tick(context.Background(), now))
+	require.Len(t, storage.reported, 3, "三个桶各上报一次完成标记")
 	for _, start := range []string{"2026-10-21T09:45:00Z", "2026-10-21T10:00:00Z", "2026-10-21T10:15:00Z"} {
 		for _, subject := range []string{"BTC", "ETH"} {
 			require.NotNil(t, storage.target("crypto", "dataset_task", subject, "15m", "venue:binance", utc(start)), "%s %s", subject, start)
@@ -71,32 +73,95 @@ func TestFallbackFillsOnlyMissingSubjectsOfRecentClosedBuckets(t *testing.T) {
 	require.Nil(t, storage.target("crypto", "dataset_task", "BTC", "15m", "venue:binance", utc("2026-10-21T10:30:00Z")), "未收盘的桶不合成")
 	require.Nil(t, storage.target("crypto", "dataset_task", "BTC", "15m", "venue:binance", utc("2026-10-21T09:30:00Z")), "超出最近 3 根的不管")
 
+	notices, err := mgr.Resample().UnsealedNotices(context.Background(), 10)
+	require.NoError(t, err)
+	require.Empty(t, notices, "上报完成标记的那次写入不记补写通知")
+
 	// 再检查一次：已经有行，不再写。
 	before := len(storage.upserts)
 	require.NoError(t, fallback.Tick(context.Background(), now))
 	require.Equal(t, before, len(storage.upserts), "兜底检查没有缺口时什么都不写")
 
-	// 删掉一行，只补这一个标的。
+	// 删掉一行：已有标记的桶只补这一个标的，不重复上报，补写记为补写通知。
 	delete(storage.rows, keyText(rowKey("crypto", "dataset_task", "ETH", "15m", utc("2026-10-21T10:00:00Z"), "venue:binance")))
 	require.NoError(t, fallback.Tick(context.Background(), now))
 	last := storage.upserts[len(storage.upserts)-1]
 	require.Len(t, last, 1)
 	require.Equal(t, "ETH", last[0].GetKey().GetTimeSeries().GetSubjectId())
+	require.Len(t, storage.reported, 3, "已有标记的桶补写时不重复上报")
+	notices, err = mgr.Resample().UnsealedNotices(context.Background(), 10)
+	require.NoError(t, err)
+	require.Len(t, notices, 1)
+	require.Equal(t, "ETH", notices[0].SubjectID)
+	require.True(t, notices[0].Start.Equal(utc("2026-10-21T10:00:00Z")))
+	require.Equal(t, store.NoticeOriginResample, notices[0].Origin)
 }
 
-func TestFallbackSkipsGraceWindowAndUnpreparedTasks(t *testing.T) {
+// 没有完成标记的桶：收盘后过了宽限（60 秒）、还没过迟到容忍（120 秒）时仍留给事件主路径，既不写行也不上报；
+// 过了迟到容忍兜底检查才按源数据集当前的标的合成并上报。
+func TestFallbackReportsUnmarkedBucketOnlyAfterLateness(t *testing.T) {
 	mgr := openState(t)
 	storage := newFakeStorage()
-	seedTask(t, mgr, storage, []string{"BTC"}, utc("2026-10-21T10:00:00Z"), utc("2026-10-21T10:30:00Z"))
-	now := utc("2026-10-21T10:15:30Z") // 10:00 桶刚收盘 30 秒，在事件主路径的宽限内
-	engine := &Engine{Primary: storage, State: mgr.Resample(), Now: func() time.Time { return now }}
+	seedTask(t, mgr, storage, []string{"BTC"}, utc("2026-10-21T10:00:00Z"), utc("2026-10-21T10:15:00Z"))
+	engine := &Engine{Primary: storage, Markers: storage, State: mgr.Resample()}
 	fallback := &Fallback{Tasks: mgr.Tasks(), Source: fakeSource{subjects: []string{"BTC"}}, Engine: engine, Config: FallbackConfig{SpaceID: "crypto", LookbackBars: 1}}
-	require.NoError(t, fallback.Tick(context.Background(), now))
-	require.Empty(t, storage.upserts, "收盘后 1 分钟内留给事件主路径")
 
-	require.NoError(t, mgr.Tasks().SetPrepareState(context.Background(), "crypto", "task", domain.PrepareStateWaitingView, ""))
-	require.NoError(t, fallback.Tick(context.Background(), now.Add(2*time.Minute)))
-	require.Empty(t, storage.upserts, "没有就绪的任务不检查")
+	// 10:00 桶 10:15 收盘：10:16:30 已过宽限、未过迟到容忍（10:17:00）。
+	require.NoError(t, fallback.Tick(context.Background(), utc("2026-10-21T10:16:30Z")))
+	require.Empty(t, storage.upserts, "迟到容忍内不写行")
+	require.Empty(t, storage.reported, "迟到容忍内不上报完成标记")
+
+	// 收盘后 121 秒：合成并上报。
+	require.NoError(t, fallback.Tick(context.Background(), utc("2026-10-21T10:17:01Z")))
+	require.NotNil(t, storage.target("crypto", "dataset_task", "BTC", "15m", "venue:binance", utc("2026-10-21T10:00:00Z")))
+	require.Len(t, storage.reported, 1)
+	marker := storage.reported[0]
+	require.Equal(t, utc("2026-10-21T10:00:00Z").Unix(), marker.GetPeriodTime())
+	require.Equal(t, "complete", marker.GetStatus())
+	require.Equal(t, []string{"BTC"}, marker.GetUniverseSubjectIds())
+	require.Empty(t, marker.GetFailedSubjects())
+}
+
+// 宽限内（收盘不到 60 秒）的桶兜底检查不看：即使已有标记、还缺失败标的的行，也留给事件主路径，过了宽限才补；没有就绪的任务不检查。
+func TestFallbackSkipsGraceWindowAndUnpreparedTasks(t *testing.T) {
+	ctx := context.Background()
+	mgr := openState(t)
+	storage := newFakeStorage()
+	seedTask(t, mgr, storage, []string{"BTC"}, utc("2026-10-21T09:45:00Z"), utc("2026-10-21T10:15:00Z"))
+	engine := &Engine{Primary: storage, Markers: storage, State: mgr.Resample()}
+	fallback := &Fallback{Tasks: mgr.Tasks(), Source: fakeSource{subjects: []string{"BTC"}}, Engine: engine, Config: FallbackConfig{SpaceID: "crypto", LookbackBars: 1}}
+	task := makeTask(t, "crypto", "5m", "15m")
+	early, _, err := task.Clock.BucketAt(utc("2026-10-21T09:45:00Z"))
+	require.NoError(t, err)
+	bucket, _, err := task.Clock.BucketAt(utc("2026-10-21T10:00:00Z"))
+	require.NoError(t, err)
+	// 09:45 桶事件主路径已经做完（有行也有标记）；10:00 桶事件主路径上报时 BTC 的源还不全，记为失败、没有行。
+	_, err = engine.CompleteBucket(ctx, task, early, []string{"BTC"}, nil)
+	require.NoError(t, err)
+	storage.putMarker(task, bucket, []string{"BTC"}, []string{"BTC"})
+	upserts, reported := len(storage.upserts), len(storage.reported)
+
+	// 10:15:30：10:00 桶刚收盘 30 秒，在宽限内，兜底检查只看到已经齐了的 09:45 桶。
+	require.NoError(t, fallback.Tick(ctx, utc("2026-10-21T10:15:30Z")))
+	require.Equal(t, upserts, len(storage.upserts), "宽限内的桶不补")
+	require.Equal(t, reported, len(storage.reported), "宽限内不上报")
+
+	// 10:16:30：过了宽限，按已有标记只补 BTC，不重复上报，补写记为补写通知。
+	require.NoError(t, fallback.Tick(ctx, utc("2026-10-21T10:16:30Z")))
+	require.NotNil(t, storage.target("crypto", "dataset_task", "BTC", "15m", "venue:binance", bucket.Key))
+	require.Equal(t, reported, len(storage.reported), "已有标记的桶不重复上报")
+	notices, err := mgr.Resample().UnsealedNotices(ctx, 10)
+	require.NoError(t, err)
+	require.Len(t, notices, 1)
+	require.Equal(t, "BTC", notices[0].SubjectID)
+	require.True(t, notices[0].Start.Equal(bucket.Key))
+
+	// 任务没有就绪时不检查：同一个缺口不再补。
+	delete(storage.rows, keyText(rowKey("crypto", "dataset_task", "BTC", "15m", bucket.Key, "venue:binance")))
+	upserts = len(storage.upserts)
+	require.NoError(t, mgr.Tasks().SetPrepareState(ctx, "crypto", "task", domain.PrepareStateWaitingView, ""))
+	require.NoError(t, fallback.Tick(ctx, utc("2026-10-21T10:18:30Z")))
+	require.Equal(t, upserts, len(storage.upserts), "没有就绪的任务不检查")
 }
 
 // SpaceID 为空时兜底检查自动覆盖全部存在启用重采样任务的空间（含自定义空间），不再写死 4 个市场。
@@ -112,7 +177,7 @@ func TestFallbackAcrossAllSpacesCoversCustomSpace(t *testing.T) {
 	for at := utc("2026-10-21T10:00:00Z"); at.Before(utc("2026-10-21T10:30:00Z")); at = at.Add(5 * time.Minute) {
 		storage.putSource("sandbox", "dataset_src", "EXT", "5m", "venue:ext", at, 1, 2, 0.5, 1.5, 10, 0, 0)
 	}
-	engine := &Engine{Primary: storage, State: mgr.Resample(), Now: func() time.Time { return now }}
+	engine := &Engine{Primary: storage, Markers: storage, State: mgr.Resample(), Now: func() time.Time { return now }}
 	fallback := &Fallback{Tasks: mgr.Tasks(), Source: fakeSource{subjects: []string{"EXT"}}, Engine: engine, Config: FallbackConfig{LookbackBars: 2}}
 	require.NoError(t, fallback.Tick(context.Background(), now))
 	require.NotNil(t, storage.target("sandbox", "dataset_sandbox_15m", "EXT", "15m", "venue:ext", utc("2026-10-21T10:15:00Z")))

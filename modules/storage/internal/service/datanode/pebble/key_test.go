@@ -7,21 +7,6 @@ import (
 	pb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
 )
 
-func TestFieldAndAttributeNamespacesDoNotCollide(t *testing.T) {
-	key := &pb.RowKey{SpaceId: "空间|%/\x00", DatasetId: "dataset", Kind: &pb.RowKey_TimeSeries{TimeSeries: &pb.TimeSeriesRowKey{SubjectId: "BTC-USDT", Frequency: "1m", DataTime: "2026-07-19T10:01:02Z"}}}
-	field, err := encodeFieldKey(key, "volume")
-	if err != nil {
-		t.Fatal(err)
-	}
-	attribute, err := encodeAttributeKey(key, "source")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if bytes.Equal(field, attribute) || field[0] != fieldNamespace || attribute[0] != attributeNamespace {
-		t.Fatalf("field=%x attribute=%x", field, attribute)
-	}
-}
-
 func TestTimeSeriesKeyContainsBucketStart(t *testing.T) {
 	key := &pb.RowKey{SpaceId: "s", DatasetId: "d", Kind: &pb.RowKey_TimeSeries{TimeSeries: &pb.TimeSeriesRowKey{SubjectId: "x", Frequency: "1m", DataTime: "2026-07-19T23:59:59Z"}}}
 	a, err := encodeFieldKey(key, "close")
@@ -75,30 +60,6 @@ func TestTimeSeriesBucketPrecedesSubjectInPhysicalKey(t *testing.T) {
 	}
 	if parts[6] != "venue:okx" {
 		t.Fatalf("series tag identity=%q, want venue:okx", parts[6])
-	}
-}
-
-func TestFieldAndAttributeKeysShareCompleteRowIdentity(t *testing.T) {
-	key := &pb.RowKey{SpaceId: "s", DatasetId: "d", Kind: &pb.RowKey_TimeSeries{TimeSeries: &pb.TimeSeriesRowKey{
-		SubjectId: "BTC-USDT", Frequency: "1m", DataTime: "2026-07-19T10:14:59Z", SeriesTag: "venue:binance",
-	}}}
-	field, err := encodeFieldKey(key, "close")
-	if err != nil {
-		t.Fatal(err)
-	}
-	attribute, err := encodeAttributeKey(key, "source")
-	if err != nil {
-		t.Fatal(err)
-	}
-	fieldParts, fieldOK := decodePhysicalParts(field[2:])
-	attributeParts, attributeOK := decodePhysicalParts(attribute[2:])
-	if !fieldOK || !attributeOK || len(fieldParts) != 8 || len(attributeParts) != 8 {
-		t.Fatalf("field=%v attribute=%v", fieldParts, attributeParts)
-	}
-	for i := 0; i < 7; i++ {
-		if fieldParts[i] != attributeParts[i] {
-			t.Fatalf("row identity differs: field=%v attribute=%v", fieldParts, attributeParts)
-		}
 	}
 }
 

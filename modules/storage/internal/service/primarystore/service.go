@@ -22,7 +22,7 @@ import (
 // Store 是 PrimaryStore 读写的事实存储，即同进程的 Pebble 库。
 type Store interface {
 	UpsertFields(ctx context.Context, spaceID, datasetID string, rows []*pb.Row) error
-	ReadRows(ctx context.Context, keys []*pb.RowKey, columns, attributeKeys []string) ([]*pb.Row, error)
+	ReadRows(ctx context.Context, keys []*pb.RowKey, columns []string) ([]*pb.Row, error)
 	ReadTimeSeriesRows(ctx context.Context, req *pb.ReadTimeSeriesRowsReq) (*pb.ReadTimeSeriesRowsRsp, error)
 	CountTimeSeriesRows(ctx context.Context, req *pb.CountTimeSeriesRowsReq) ([]*pb.SubjectRowCount, error)
 	ReadDatasetChanges(ctx context.Context, req *pb.ReadDatasetChangesReq) (*pb.ReadDatasetChangesRsp, error)
@@ -189,8 +189,8 @@ func (s *Service) ReadRows(ctx context.Context, req *pb.PrimaryReadRowsReq) (*pb
 	if len(req.GetKeys()) > maxReadRowsKeys {
 		return &pb.PrimaryReadRowsRsp{RetInfo: retinfo.Error(pb.ErrorCode_INVALID_PARAM, fmt.Errorf("keys exceed the limit of %d", maxReadRowsKeys))}, nil
 	}
-	if len(req.GetColumnNames()) == 0 && len(req.GetAttributeKeys()) == 0 {
-		return &pb.PrimaryReadRowsRsp{RetInfo: retinfo.Error(pb.ErrorCode_INVALID_PARAM, errors.New("column_names or attribute_keys are required"))}, nil
+	if len(req.GetColumnNames()) == 0 {
+		return &pb.PrimaryReadRowsRsp{RetInfo: retinfo.Error(pb.ErrorCode_INVALID_PARAM, errors.New("column_names are required"))}, nil
 	}
 	groups := make(map[routeKey][]*pb.RowKey)
 	order := make([]routeKey, 0)
@@ -212,7 +212,7 @@ func (s *Service) ReadRows(ctx context.Context, req *pb.PrimaryReadRowsReq) (*pb
 		if _, err := activeDataset(snapshot, group.spaceID, group.datasetID); err != nil {
 			return &pb.PrimaryReadRowsRsp{RetInfo: retinfo.FromError(err)}, nil
 		}
-		found, err := s.store.ReadRows(ctx, keys, req.GetColumnNames(), req.GetAttributeKeys())
+		found, err := s.store.ReadRows(ctx, keys, req.GetColumnNames())
 		if err != nil {
 			return &pb.PrimaryReadRowsRsp{RetInfo: retinfo.FromError(err)}, nil
 		}

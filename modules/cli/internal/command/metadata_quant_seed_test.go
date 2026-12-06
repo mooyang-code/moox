@@ -37,7 +37,7 @@ func TestDefaultMetadataUsesUnifiedCryptoMarket(t *testing.T) {
 		}
 	}
 	require.ElementsMatch(t, []string{
-		"stockcn", "quantclass_stock", "eastmoney", "tdx", "tencent", "sina", "ths", "market_data",
+		"stockcn", "eastmoney", "tdx", "tencent", "sina", "market_data",
 	}, stockCNSources)
 	// Crypto results are task-owned Datasets that Collector creates.
 	require.Empty(t, datasetIDs)

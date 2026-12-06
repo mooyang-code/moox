@@ -219,7 +219,7 @@ func openTestStore(t *testing.T, ctx context.Context) *Store {
 
 func seedDatasetParents(t *testing.T, ctx context.Context, store *Store) {
 	t.Helper()
-	if _, err := store.UpsertSpace(ctx, &pb.Space{SpaceId: "space", Name: "Space"}); err != nil {
+	if _, err := store.CreateSpace(ctx, &pb.Space{SpaceId: "space", Name: "Space"}); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"source", "other"} {
@@ -281,6 +281,26 @@ func TestMetadataStoreErrorsCarryKinds(t *testing.T) {
 	}
 	if _, err := store.GetDataset(ctx, "space", "missing"); retinfo.Code(err) != pb.ErrorCode_NOT_FOUND {
 		t.Fatalf("不存在的数据集 = %v（%v），想要 NOT_FOUND", retinfo.Code(err), err)
+	}
+}
+
+// 改名撞上同空间的其他数据集返回 CONFLICT，原名称保持不变。
+func TestDatasetRenameToExistingNameIsConflict(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t, ctx)
+	seedDatasetParents(t, ctx, store)
+	createTestDataset(t, ctx, store, "first")
+	second := createTestDataset(t, ctx, store, "second")
+	_, err := store.UpdateDataset(ctx, &pb.Dataset{SpaceId: "space", DatasetId: "second", Name: "first", Revision: second.GetRevision()})
+	if retinfo.Code(err) != pb.ErrorCode_CONFLICT || !strings.Contains(err.Error(), "数据集名称") {
+		t.Fatalf("改名撞上其他数据集 = %v（%v），想要 CONFLICT", retinfo.Code(err), err)
+	}
+	got, err := store.GetDataset(ctx, "space", "second")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.GetName() != "second" || got.GetRevision() != second.GetRevision() {
+		t.Fatalf("改名失败后数据集 = %q/r%d，应保持 second/r%d", got.GetName(), got.GetRevision(), second.GetRevision())
 	}
 }
 

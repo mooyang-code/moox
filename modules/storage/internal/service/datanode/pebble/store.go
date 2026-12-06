@@ -144,8 +144,8 @@ func validateUpsert(row *pb.Row) error {
 	if row == nil || row.GetKey() == nil {
 		return invalid("row key is required")
 	}
-	if len(row.GetFields()) == 0 && len(row.GetAttributes()) == 0 {
-		return invalid("at least one field or attribute is required")
+	if len(row.GetFields()) == 0 {
+		return invalid("at least one field is required")
 	}
 	seen := make(map[string]struct{}, len(row.GetFields()))
 	for _, field := range row.GetFields() {
@@ -157,11 +157,6 @@ func validateUpsert(row *pb.Row) error {
 		}
 		seen[field.GetFieldId()] = struct{}{}
 	}
-	for name, value := range row.GetAttributes() {
-		if name == "" || value == nil {
-			return invalid("attribute key and value are required")
-		}
-	}
 	return nil
 }
 
@@ -172,29 +167,26 @@ type pebbleReader interface {
 }
 
 func (s *Store) resolveMaxRecordVersion(reader pebbleReader, key *pb.RowKey) (*pb.RowKey, error) {
-	// The tuple codec preserves UTF-8 byte order, so the last key under each
-	// namespace prefix contains that namespace's largest record version.
+	// 元组编码保持 UTF-8 字节序，记录的字段前缀下最后一个键就是最大版本。
 	base, err := recordBasePrefix(key)
 	if err != nil {
 		return nil, err
 	}
+	prefix := append([]byte{fieldNamespace}, base...)
+	iter, err := reader.NewIter(&cpebble.IterOptions{LowerBound: prefix, UpperBound: nextPrefix(prefix)})
+	if err != nil {
+		return nil, err
+	}
 	max := ""
-	for _, namespace := range []byte{fieldNamespace, attributeNamespace} {
-		iter, err := reader.NewIter(&cpebble.IterOptions{LowerBound: append([]byte{namespace}, base...), UpperBound: nextPrefix(append([]byte{namespace}, base...))})
-		if err != nil {
-			return nil, err
+	if iter.Last() {
+		if parts, ok := parseRecordValueKey(iter.Key()); ok {
+			max = parts.version
 		}
-		if valid := iter.Last(); valid {
-			parts, ok := parseRecordValueKey(iter.Key())
-			if ok && parts.version > max {
-				max = parts.version
-			}
-		}
-		iterErr := iter.Error()
-		_ = iter.Close()
-		if iterErr != nil {
-			return nil, iterErr
-		}
+	}
+	iterErr := iter.Error()
+	_ = iter.Close()
+	if iterErr != nil {
+		return nil, iterErr
 	}
 	if max == "" {
 		return key, nil
@@ -217,7 +209,7 @@ func recordBasePrefix(key *pb.RowKey) ([]byte, error) {
 type recordKeyParts struct{ version string }
 
 func parseRecordValueKey(key []byte) (recordKeyParts, bool) {
-	if len(key) < 2 || (key[0] != fieldNamespace && key[0] != attributeNamespace) || key[1] != recordKind {
+	if len(key) < 2 || key[0] != fieldNamespace || key[1] != recordKind {
 		return recordKeyParts{}, false
 	}
 	rest := key[2:]

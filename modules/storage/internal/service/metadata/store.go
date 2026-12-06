@@ -20,7 +20,7 @@ type DatasetQuery struct {
 // Reader 定义元数据存储的只读查询接口。
 type Reader interface {
 	GetSpace(ctx context.Context, spaceID string) (*pb.Space, error)
-	ListSpaces(ctx context.Context, owner, status string, page *pb.Page) ([]*pb.Space, *pb.PageResult, error)
+	ListSpaces(ctx context.Context, status string, page *pb.Page) ([]*pb.Space, *pb.PageResult, error)
 
 	GetDataSource(ctx context.Context, spaceID string, dataSourceID string) (*pb.DataSource, error)
 	ListDataSources(ctx context.Context, spaceID string, keyword string, page *pb.Page) ([]*pb.DataSource, *pb.PageResult, error)
@@ -39,7 +39,6 @@ type Reader interface {
 
 // Writer 定义元数据存储的写入与状态变更接口。
 type Writer interface {
-	UpsertSpace(ctx context.Context, space *pb.Space) (*pb.Space, error)
 	// CreateSpace 原子地创建空间，已存在时返回冲突。
 	CreateSpace(ctx context.Context, space *pb.Space) (*pb.Space, error)
 	// UpdateSpace 更新已存在的空间，不存在时返回 sql.ErrNoRows。

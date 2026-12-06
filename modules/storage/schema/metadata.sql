@@ -17,7 +17,6 @@ CREATE TABLE IF NOT EXISTS t_spaces (
     c_id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
     c_space_id TEXT NOT NULL,
     c_name TEXT NOT NULL,
-    c_owner TEXT NOT NULL DEFAULT '',
     c_status TEXT NOT NULL DEFAULT 'active',
     c_item_json TEXT NOT NULL DEFAULT '{}',
     c_ctime INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
@@ -28,7 +27,6 @@ CREATE TABLE IF NOT EXISTS t_spaces (
 );
 
 CREATE INDEX IF NOT EXISTS idx_t_spaces_status ON t_spaces (c_status);
-CREATE INDEX IF NOT EXISTS idx_t_spaces_owner ON t_spaces (c_owner);
 
 CREATE TRIGGER IF NOT EXISTS trg_t_spaces_mtime
 AFTER UPDATE ON t_spaces

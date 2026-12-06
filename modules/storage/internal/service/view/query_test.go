@@ -1106,8 +1106,8 @@ func TestViewRuntimePhaseTransitions(t *testing.T) {
 	}
 }
 
-// 验证 SearchRecordRows 使用内层 RecordRowKey（空间与数据集取自请求顶层，version 可为空表示按范围）并返回不带 attributes 的 Row。
-func TestSearchRecordRowsUsesInnerRecordRowKeysAndOmitsAttributes(t *testing.T) {
+// 验证 SearchRecordRows 使用内层 RecordRowKey（空间与数据集取自请求顶层，version 可为空表示按范围）。
+func TestSearchRecordRowsUsesInnerRecordRowKeys(t *testing.T) {
 	recordKey := &pb.RowKey{
 		SpaceId: "space", DatasetId: "records",
 		Kind: &pb.RowKey_Record{Record: &pb.RecordRowKey{RecordId: "r1", Version: "v2"}},
@@ -1116,9 +1116,6 @@ func TestSearchRecordRowsUsesInnerRecordRowKeysAndOmitsAttributes(t *testing.T) 
 		rows: []*pb.Row{{
 			Key:    recordKey,
 			Fields: []*pb.FieldValue{{FieldId: "title", Value: &pb.TypedValue{Value: &pb.TypedValue_StringValue{StringValue: "hello"}}}},
-			Attributes: map[string]*pb.TypedValue{
-				"should_omit": {Value: &pb.TypedValue_StringValue{StringValue: "x"}},
-			},
 		}},
 		stats: viewindex.ViewIndexStats{Exists: true},
 	}
@@ -1150,7 +1147,7 @@ func TestSearchRecordRowsUsesInnerRecordRowKeysAndOmitsAttributes(t *testing.T) 
 		engine.spec.Keys[1].GetRecord().GetRecordId() != "r2" || engine.spec.Keys[1].GetRecord().GetVersion() != "" {
 		t.Fatalf("second key=%v", engine.spec.Keys[1])
 	}
-	if len(rsp.GetRows()) != 1 || rsp.GetRows()[0].GetKey().GetRecord().GetRecordId() != "r1" || len(rsp.GetRows()[0].GetAttributes()) != 0 {
+	if len(rsp.GetRows()) != 1 || rsp.GetRows()[0].GetKey().GetRecord().GetRecordId() != "r1" {
 		t.Fatalf("rows=%v", rsp.GetRows())
 	}
 }

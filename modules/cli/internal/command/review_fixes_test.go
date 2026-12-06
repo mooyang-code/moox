@@ -36,7 +36,7 @@ func specByPath(t *testing.T, path ...string) rpcSpec {
 
 func TestSpaceUpdateMergesExistingSpaceInsteadOfClearingFields(t *testing.T) {
 	gateway := &rpcFakeGateway{responses: map[string]string{
-		"GetSpace":    `{"ret_info":{"code":0},"space":{"space_id":"crypto","name":"加密货币","description":"行情","owner":"quant","market":"crypto","timezone":"UTC","status":"disabled","attributes":{"k":"1"},"created_at":"1767225600000","updated_at":"1767312000000"}}`,
+		"GetSpace":    `{"ret_info":{"code":0},"space":{"space_id":"crypto","name":"加密货币","description":"行情","market":"crypto","timezone":"UTC","status":"disabled","attributes":{"k":"1"},"created_at":"1767225600000","updated_at":"1767312000000"}}`,
 		"UpdateSpace": `{"ret_info":{"code":0}}`,
 	}}
 	useRPCGateway(t, gateway)
@@ -50,7 +50,7 @@ func TestSpaceUpdateMergesExistingSpaceInsteadOfClearingFields(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(gateway.bodies["UpdateSpace"], &request))
 	assert.Equal(t, map[string]any{
-		"space_id": "crypto", "name": "新名", "description": "行情", "owner": "quant", "market": "crypto",
+		"space_id": "crypto", "name": "新名", "description": "行情", "market": "crypto",
 		"timezone": "UTC", "status": "disabled", "attributes": map[string]any{"k": "1"},
 	}, request.Space, "只改名称：其余字段原样带回，停用状态不能被重置成 active，时间戳不回传")
 }

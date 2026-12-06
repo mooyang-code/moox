@@ -26,7 +26,6 @@ var operationalTables = map[string]string{
 	"backfill_jobs":      "t_collector_kline_backfill_jobs",
 	"source_absences":    "t_collector_source_absences",
 	"series_timeline":    "t_collector_series_timeline",
-	"resample_snapshots": "t_collector_resample_snapshots",
 	"event_outbox":       "t_collector_event_outbox",
 	"subject_exclusions": "t_collector_subject_exclusions",
 }
@@ -47,7 +46,6 @@ var OperationalTableKinds = []string{
 	"backfill_notices",
 	"event_outbox",
 	"resample_jobs",
-	"resample_snapshots",
 	"series_timeline",
 	"source_absences",
 	"subject_exclusions",

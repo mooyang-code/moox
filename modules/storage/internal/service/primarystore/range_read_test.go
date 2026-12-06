@@ -131,7 +131,7 @@ func TestCountTimeSeriesRowsReachesTheStore(t *testing.T) {
 func TestReadRowsOmitsMissingRowsAndKeepsRequestOrder(t *testing.T) {
 	var asked []*pb.RowKey
 	store := newHookStore(t)
-	store.readRows = func(_ context.Context, keys []*pb.RowKey, _, _ []string) ([]*pb.Row, error) {
+	store.readRows = func(_ context.Context, keys []*pb.RowKey, _ []string) ([]*pb.Row, error) {
 		asked = keys
 		// 存储层只返回存在的行（第二个键不存在）。
 		return []*pb.Row{{Key: keys[0]}, {Key: keys[2]}}, nil

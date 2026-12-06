@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mooyang-code/moox/modules/storage/internal/retinfo"
 	"github.com/mooyang-code/moox/modules/storage/internal/service/metadata"
 	pb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
 )
@@ -77,6 +78,28 @@ func TestCreateTagReportsDuplicateNameSeparatelyFromDuplicateID(t *testing.T) {
 	second.TagName = "Shared name"
 	if _, err := store.CreateTag(ctx, second); err == nil || !strings.Contains(err.Error(), "tag name") {
 		t.Fatalf("err = %v, want duplicate tag name", err)
+	}
+}
+
+// UpsertTag 新建或修改时名称撞上同空间的其他标签，返回 CONFLICT 而不是内部错误。
+func TestUpsertTagDuplicateNameIsConflict(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t, ctx)
+	seedDatasetParents(t, ctx, store)
+	for _, id := range []string{"first_tag", "second_tag"} {
+		if _, err := store.UpsertTag(ctx, testAutoTag(id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	renamed := testAutoTag("second_tag")
+	renamed.TagName = "first_tag"
+	if _, err := store.UpsertTag(ctx, renamed); retinfo.Code(err) != pb.ErrorCode_CONFLICT || !strings.Contains(err.Error(), "标签名称") {
+		t.Fatalf("改名撞上其他标签 = %v（%v），想要 CONFLICT", retinfo.Code(err), err)
+	}
+	created := testAutoTag("third_tag")
+	created.TagName = "first_tag"
+	if _, err := store.UpsertTag(ctx, created); retinfo.Code(err) != pb.ErrorCode_CONFLICT {
+		t.Fatalf("新建重名标签 = %v（%v），想要 CONFLICT", retinfo.Code(err), err)
 	}
 }
 
