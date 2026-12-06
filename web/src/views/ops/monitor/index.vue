@@ -504,8 +504,6 @@ const conclusion = computed(() =>
     overview: overview.value,
     loaded: loaded.value,
     error: error.value,
-    groups: groups.value,
-    layers: layerList.value,
     nowMs: clockMs.value
   })
 );

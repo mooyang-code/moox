@@ -347,18 +347,27 @@ export interface Verdict {
   detail: string;
 }
 
+/**
+ * 系统状态的结论句：首页顶部与监控页顶部共用这一份。依据只有 Monitor 概览（当前告警、各层状态）；
+ * 首页另外传入策略待办数与监控以外读取失败的项数，前者计入“需要处理”，后者不能算作正常。
+ */
 export function verdict(input: {
   overview?: HealthOverview;
   loaded: boolean;
   error: string;
-  groups: AlertGroup[];
-  layers: LayerSummary[];
+  /** 浏览器时钟；告警持续时长按概览的服务端时钟算。 */
   nowMs: number;
+  /** 首页的策略待办：条数与其中是否有异常。 */
+  pending?: { count: number; bad: boolean };
+  /** 监控以外读取失败的项数（首页的因子、策略、动态）。 */
+  failed?: number;
 }): Verdict {
-  const { overview, loaded, error, groups, layers, nowMs } = input;
+  const { overview, loaded, error, nowMs } = input;
+  const failed = input.failed ?? 0;
+  const failedText = failed ? `${failed} 项读取失败` : "";
   if (!loaded)
     return error
-      ? { tone: "idle", title: "监控数据暂不可用", detail: error }
+      ? { tone: "idle", title: "监控数据暂不可用", detail: [error, failedText].filter(Boolean).join(" · ") }
       : { tone: "idle", title: "正在读取监控数据…", detail: "" };
   if (error) {
     return {
@@ -367,15 +376,38 @@ export function verdict(input: {
       detail: `${error}。下面是 ${relativeTime(overview?.generated_at, nowMs)}读取的数据，不代表当前状态`
     };
   }
+  const result = monitorVerdict(overview, serverNow(overview, nowMs), input.pending);
+  if (!failed) return result;
+  if (result.tone === "ok") return { tone: "warn", title: `监控全部正常，${failedText}`, detail: result.detail };
+  return { ...result, detail: [result.detail, failedText].filter(Boolean).join(" · ") };
+}
+
+function monitorVerdict(
+  overview: HealthOverview | undefined,
+  nowMs: number,
+  pending: { count: number; bad: boolean } = { count: 0, bad: false }
+): Verdict {
+  const groups = alertGroups(overview, nowMs);
+  const layers = layerSummaries(overview);
   const count = groups.reduce((sum, group) => sum + group.lines.length, 0);
-  if (count) {
-    const parts = [`最长已持续 ${groups[0].duration}`];
-    const shared = groups.filter(group => group.lines.length > 1);
-    if (shared.length) {
-      const sharedCount = shared.reduce((sum, group) => sum + group.lines.length, 0);
-      parts.push(`其中 ${sharedCount} 项同一时间触发，可能是同一个原因`);
+  if (count || pending.count) {
+    const titles: string[] = [];
+    const parts: string[] = [];
+    const tones: Tone[] = groups.map(group => group.tone);
+    if (count) {
+      titles.push(`${count} 项告警进行中`);
+      parts.push(`最长已持续 ${groups[0].duration}`);
+      const shared = groups.filter(group => group.lines.length > 1);
+      if (shared.length) {
+        const sharedCount = shared.reduce((sum, group) => sum + group.lines.length, 0);
+        parts.push(`其中 ${sharedCount} 项同一时间触发，可能是同一个原因`);
+      }
     }
-    return { tone: worst(groups.map(group => group.tone)), title: `${count} 项告警进行中`, detail: parts.join(" · ") };
+    if (pending.count) {
+      titles.push(`${pending.count} 项策略待处理`);
+      tones.push(pending.bad ? "bad" : "warn");
+    }
+    return { tone: worst(tones), title: titles.join("，"), detail: parts.join(" · ") };
   }
   if (!overview?.topology_known) {
     return { tone: "idle", title: "部署清单尚未同步", detail: "暂时无法判断完整的组件健康状态" };

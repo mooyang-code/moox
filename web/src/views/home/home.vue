@@ -11,7 +11,7 @@
         <section class="banner" :class="`is-${status.tone}`">
           <div class="banner-main">
             <div class="banner-status">
-              <h2>{{ status.text }}</h2>
+              <h2 :title="status.detail || undefined">{{ status.title }}</h2>
               <span class="banner-time"
                 >更新于 {{ updatedAt || "—" }}
                 <a class="refresh" :class="{ 'is-busy': refreshing }" @click="manualRefresh">刷新</a></span
@@ -287,6 +287,7 @@ import { isSystemSpace, useSpaceStore } from "@/store/modules/space";
 import { createLatestRequestGuard } from "@/utils/latest-request";
 import { datasetMatchesAttribution, isFactorResultDataset } from "@/views/data/shared/module-attribution";
 import { alertHref } from "@/views/ops/monitor/health-display";
+import { verdict } from "@/views/ops/monitor/monitor-model";
 import {
   collectorTasksPath,
   dataSourcesPath,
@@ -310,7 +311,6 @@ import {
   hostRows,
   kpiCards,
   scopeOverviewToSpace,
-  statusLine,
   strategyRows,
   seedSummary,
   seedSummaryText,
@@ -397,27 +397,30 @@ const attention = computed(() =>
   attentionItems({
     alerts: monitorError.value ? [] : overview.value?.alerts || [],
     strategy: { instances: instances.value, targets: targets.value },
-    factors: factors.value,
-    freshness: freshness.value,
     nowMs: nowMs.value,
     alertTarget: alert => alertHref(alert).replace(/^#/, ""),
     spaceLabel
   })
 );
-const status = computed(() =>
-  statusLine({
-    attention: attention.value,
+// 顶部结论与监控页同一个函数：依据 Monitor 概览，另计策略待办与监控以外的读取失败。
+const status = computed(() => {
+  const pending = attention.value.filter(item => item.source === "策略");
+  return verdict({
     overview: overview.value,
-    monitorError: monitorError.value,
+    loaded: Boolean(overview.value),
+    error: monitorError.value,
+    nowMs: nowMs.value,
+    pending: { count: pending.length, bad: pending.some(item => item.tone === "bad") },
     failed: failedCount.value
-  })
-);
+  });
+});
 const stage = computed(() => (monitorError.value ? undefined : systemStage(overview.value, instances.value)));
-// 监控没有关注项时这一格的说明：别的格子读取失败时不能写“一切正常”
+// 没有告警与策略待办时这一格的说明：别的格子读取失败、或监控有需要关注的项时不能写“一切正常”
 const allClearText = computed(() => {
   if (monitorError.value) return "监控数据暂不可用";
   if (!overview.value) return "读取中…";
-  return failedCount.value ? `监控没有关注项，另有 ${failedCount.value} 项读取失败` : "一切正常";
+  if (failedCount.value) return `监控没有告警，另有 ${failedCount.value} 项读取失败`;
+  return status.value.tone === "ok" ? "一切正常" : "没有告警与策略待办";
 });
 const kpis = computed(() =>
   kpiCards({

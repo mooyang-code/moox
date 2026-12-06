@@ -89,8 +89,7 @@ describe("current alerts", () => {
   });
 
   it("summarizes the verdict from alerts first", () => {
-    const groups = alertGroups(overview, now);
-    const result = verdict({ overview, loaded: true, error: "", groups, layers: layerSummaries(overview), nowMs: now });
+    const result = verdict({ overview, loaded: true, error: "", nowMs: now });
     expect(result).toEqual({
       tone: "bad",
       title: "3 项告警进行中",
@@ -110,7 +109,7 @@ describe("verdict without alerts", () => {
     hosts: [{ host_id: "control", status: "healthy" }]
   };
   const run = (overview: HealthOverview, error = "") =>
-    verdict({ overview, loaded: true, error, groups: [], layers: layerSummaries(overview), nowMs: now });
+    verdict({ overview, loaded: true, error, nowMs: now });
 
   it("is green only with a known topology and nothing to watch", () => {
     expect(run(healthy)).toEqual({ tone: "ok", title: "全部正常", detail: "1 个组件 · 1 台主机" });
@@ -127,6 +126,31 @@ describe("verdict without alerts", () => {
     expect(result.tone).toBe("idle");
     expect(result.title).toBe("监控数据刷新失败");
     expect(result.detail).toContain("不代表当前状态");
+  });
+
+  it("counts the home page's strategy items together with alerts", () => {
+    const pending = { count: 2, bad: false };
+    expect(verdict({ overview: healthy, loaded: true, error: "", nowMs: now, pending })).toEqual({
+      tone: "warn",
+      title: "2 项策略待处理",
+      detail: ""
+    });
+    expect(verdict({ overview: healthy, loaded: true, error: "", nowMs: now, pending: { count: 1, bad: true } }).tone).toBe("bad");
+  });
+
+  it("never says everything is fine while other reads failed", () => {
+    expect(verdict({ overview: healthy, loaded: true, error: "", nowMs: now, failed: 2 })).toEqual({
+      tone: "warn",
+      title: "监控全部正常，2 项读取失败",
+      detail: "1 个组件 · 1 台主机"
+    });
+    expect(verdict({ overview: undefined, loaded: false, error: "boom", nowMs: now, failed: 1 })).toEqual({
+      tone: "idle",
+      title: "监控数据暂不可用",
+      detail: "boom · 1 项读取失败"
+    });
+    const degraded = { ...healthy, pipeline: [{ id: "factor", datasets: [{ status: "degraded" }] }] };
+    expect(verdict({ overview: degraded, loaded: true, error: "", nowMs: now, failed: 1 }).detail).toBe("数据链路 1 · 1 项读取失败");
   });
 
   it("keeps disabled components out of the healthy ratio", () => {
