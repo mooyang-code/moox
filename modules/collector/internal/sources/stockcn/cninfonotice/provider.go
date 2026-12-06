@@ -81,9 +81,6 @@ const primaryLeg = "cninfo"
 // errPrimarySkipped 表示巨潮已连续失败、这一批不再试主源，直接走新浪备源。
 var errPrimarySkipped = errors.New("巨潮已连续失败，本批次直接用新浪备源")
 
-// errBatchNotPrepared 表示这一批没有沪深股票、批次开始时没取巨潮股票对照表（见 PrepareBatch）。
-var errBatchNotPrepared = errors.New("本批次没有沪深股票，未取巨潮股票对照表")
-
 func New(cfg Config) *Provider {
 	if cfg.CNINFOBaseURL == "" {
 		cfg.CNINFOBaseURL = "https://www.cninfo.com.cn"
@@ -244,8 +241,8 @@ func noticeWindow(start, end time.Time) (slots []tradingDaySlot, windowStart, wi
 // 这一批没有沪深股票时不请求；取不到也只记在自己身上，由 FetchFields 决定怎么走（这个来源自己能回落到新浪备源）。
 func (p *Provider) PrepareBatch(ctx context.Context, subjects []string) {
 	if !commonsrc.AnyFieldSymbol(subjects) {
-		// 对照表用不上。万一还是有股票问到这儿，按“没取到”走新浪备源，不能被当成“已加载但查无此股”而静默留空。
-		p.orgErr = errBatchNotPrepared
+		// 对照表用不上，一次请求都不发。万一还是有沪深股票问到这儿，fetchPrimary 会因为没有对照表报错、
+		// 走新浪备源，不会被当成“对照表里查不到这只股票”而静默留空。
 		return
 	}
 	p.orgByCode, p.orgErr = p.downloadOrgIDs(ctx)
