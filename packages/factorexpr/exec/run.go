@@ -129,22 +129,22 @@ func needFor(program *factorexpr.Program, start, end int, params map[string][]fl
 }
 
 // actualExtent 返回节点在给定参数取值下的实际扩展：各取值中最大的 back 与最小的 shift。没有参数槽的节点就是编译期的值。
-// 取值向量的每一项是一组取值（执行时每条序列一项）；整数参数槽没有给出取值时按编译期的最坏扩展
-// （执行时 bindParams 已给全部参数槽赋值，只有内存估算会遇到还不知道参数的可变成员）。
+// 多个整数参数槽按下标配对，各向量的第 i 项合起来是一组取值（执行时每条序列一项）。整数参数槽没有给出取值，或各槽取值个数不同
+// （配不成组）时按编译期的最坏扩展：执行时 bindParams 已给全部参数槽按序列数赋值，只有内存估算会遇到这两种情况。
 func actualExtent(node *factorexpr.ProgramNode, params map[string][]float64) (int, int) {
 	if !node.HasParamSlots() || node.Function == nil {
 		return node.Back, node.Shift
 	}
-	count, uniform := math.MaxInt, true
+	count, uniform := -1, true
 	for _, slot := range node.IntParams {
 		if slot == "" {
 			continue
 		}
 		vector := params[slot]
-		if len(vector) == 0 {
+		if len(vector) == 0 || (count >= 0 && len(vector) != count) {
 			return node.Back, node.Shift
 		}
-		count, uniform = min(count, len(vector)), uniform && uniformVector(vector)
+		count, uniform = len(vector), uniform && uniformVector(vector)
 	}
 	if uniform {
 		// 各项取值相同（默认值、统一值），或者没有整数参数槽：算一次即可。
