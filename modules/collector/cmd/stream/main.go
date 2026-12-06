@@ -75,7 +75,7 @@ func run(ctx context.Context, cfg *streamapp.Config) error {
 	if err := healthz.RegisterNoProtocolServiceMux(healthService, health); err != nil {
 		return err
 	}
-	// 运行指标经消息总线上报 Monitor（服务目录 transport: reporter）：没有上报时 Monitor 判定该组件“没有收到运行指标”。
+	// 运行指标经网关调 Monitor 的 ReportMetrics 上报（服务目录 transport: reporter，网关客户端由 logship 建好交进来）：没有上报时 Monitor 判定该组件“没有收到运行指标”。
 	reporter, err := report.NewHandler(report.DefaultConfig("collector", "collector-stream"))
 	if err != nil {
 		return fmt.Errorf("create collector-stream metrics reporter: %w", err)

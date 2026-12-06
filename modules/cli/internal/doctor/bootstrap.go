@@ -331,29 +331,29 @@ func (r *bootstrapRunner) checkMonitorComponent(checkID, componentID string) Che
 		if reason == "" {
 			reason = "组件不可用或停止上报"
 		}
-		return checkResult(checkID, StatusFail, "Monitor 报告组件异常："+reason, nil, "verify_eventbus_credentials", "restart_service_manually")
+		return checkResult(checkID, StatusFail, "Monitor 报告组件异常："+reason, nil, "verify_host_gateway_and_host_key", "restart_service_manually")
 	}
 	if status == "degraded" {
 		reason := strings.TrimSpace(entry.GetReason())
 		if reason == "" {
 			reason = "组件降级"
 		}
-		return checkResult(checkID, StatusWarn, "Monitor 报告组件降级："+reason, nil, "verify_eventbus_credentials")
+		return checkResult(checkID, StatusWarn, "Monitor 报告组件降级："+reason, nil, "verify_host_gateway_and_host_key")
 	}
 	if status == "unknown" {
 		reason := strings.TrimSpace(entry.GetReason())
 		if reason == "" {
 			reason = "尚未收到监控上报"
 		}
-		return checkResult(checkID, StatusUnknown, "Monitor 尚未确认组件状态："+reason, nil, "verify_eventbus_credentials")
+		return checkResult(checkID, StatusUnknown, "Monitor 尚未确认组件状态："+reason, nil, "verify_host_gateway_and_host_key")
 	}
 	if reporter := entry.GetReporter(); reporter != nil {
 		switch reporter.GetStatus() {
 		case "", "healthy", "unchecked":
 		case "unknown":
-			return checkResult(checkID, StatusFail, "Monitor 尚未收到该组件上报："+strings.TrimSpace(reporter.GetReason()), nil, "verify_eventbus_credentials")
+			return checkResult(checkID, StatusFail, "Monitor 尚未收到该组件上报："+strings.TrimSpace(reporter.GetReason()), nil, "verify_host_gateway_and_host_key")
 		default:
-			return checkResult(checkID, StatusWarn, "Monitor 报告上报异常："+strings.TrimSpace(reporter.GetReason()), nil, "verify_eventbus_credentials")
+			return checkResult(checkID, StatusWarn, "Monitor 报告上报异常："+strings.TrimSpace(reporter.GetReason()), nil, "verify_host_gateway_and_host_key")
 		}
 	}
 	if status == "unchecked" {
