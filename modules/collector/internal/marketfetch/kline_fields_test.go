@@ -3,7 +3,6 @@ package marketfetch
 import (
 	"context"
 	"errors"
-	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -352,8 +351,6 @@ type fakeBatchFieldSource struct {
 
 	prepares atomic.Int32
 	ready    atomic.Bool
-	// ctxErr 记下 PrepareBatch 返回时它自己的上下文状态。
-	ctxErr atomic.Value
 }
 
 func newBatchFieldSource(id, fieldID string) *fakeBatchFieldSource {
@@ -367,7 +364,10 @@ func (s *fakeBatchFieldSource) PrepareBatch(ctx context.Context) error {
 	if s.block != nil {
 		<-s.block
 	}
-	s.ctxErr.Store(fmt.Sprintf("%v", ctx.Err()))
+	// 与真来源一样：上下文废了就取不到。
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if s.prepareErr != nil {
 		return s.prepareErr
 	}
@@ -376,6 +376,10 @@ func (s *fakeBatchFieldSource) PrepareBatch(ctx context.Context) error {
 }
 
 func (s *fakeBatchFieldSource) FetchFields(ctx context.Context, req marketdata.FieldRequest) (map[time.Time]map[string]marketdata.FieldValue, error) {
+	// 与真来源一样：这一项的上下文废了就取不到。
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if !s.ready.Load() {
 		return nil, errors.New("批次开始时没有取到全市场数据")
 	}
@@ -409,21 +413,30 @@ func TestStartBatchFieldsLoadsEachSourceOncePerBatch(t *testing.T) {
 	require.Equal(t, int32(2), flow.prepares.Load())
 }
 
-// 取数用的是批次的上下文：某一项自己超时、被撤销，不能把这一份全市场数据连带废掉。
-func TestStartBatchFieldsUsesBatchContextNotItemContext(t *testing.T) {
-	flow := newBatchFieldSource("fake_flow", "mkt_flow")
+// 全市场数据用的是批次的上下文，不是某一项的：第一项取数失败、撤销自己的子 ctx（见 KlinePipeline 里的 fieldCtx）
+// 之后，这一批后面的标的仍能读到这一份。
+func TestItemCancelDoesNotBreakTheSharedBatchLoad(t *testing.T) {
+	flow := newBatchFieldSource("fake_flow", "adj_factor")
 	flow.block = make(chan struct{})
 	batchCtx, cancelBatch := context.WithCancel(context.Background())
 	defer cancelBatch()
 	loads := startBatchFields(batchCtx, false, []marketdata.FieldSource{flow})
 
-	itemCtx, cancelItem := context.WithCancel(batchCtx)
-	cancelItem()
-	<-itemCtx.Done()
-	close(flow.block)
+	fetches := []fieldFetch{{source: flow, fields: []string{"adj_factor"}}}
+	req := marketdata.FieldRequest{SubjectID: "600000.XSHG", Frequency: "1h", Start: fundingBarBase, End: fundingBarBase.Add(time.Hour)}
 
-	require.NoError(t, loads.await(flow))
-	require.Equal(t, "<nil>", flow.ctxErr.Load(), "一项被撤销时全市场数据的上下文不受影响")
+	// 第一项：K 线失败，撤销自己的子 ctx。
+	itemCtx, cancelItem := context.WithCancel(batchCtx)
+	failed := startFields(itemCtx, req, fetches, loads)
+	cancelItem()
+	close(flow.block)
+	require.NotEmpty(t, failed().failed, "被撤销的这一项取不到值")
+
+	// 第二项：照常拿到全市场数据里的值，并且没有重新取。
+	outcome := startFields(batchCtx, req, fetches, loads)()
+	require.Empty(t, outcome.failed)
+	require.Equal(t, 7.0, outcome.values[fundingBarBase.UnixNano()]["adj_factor"].Double)
+	require.Equal(t, int32(1), flow.prepares.Load())
 }
 
 // 一批里多个标的选了同一个来源：只预取这一个来源一次，没被选的来源不预取。
