@@ -317,10 +317,12 @@ components:
           - name: PreviewKlineResampleSource
             read_only: true
           # SyncSubjects 在服务端最多等 170 秒（交易所标的清单约 17MB），路由预算要大于它。
+          # 空间取请求头（X-Space-Id）与请求体 space_id 的合并，都不带时同步全部空间。
           - name: SyncSubjects
+            space_policy: space_optional
             operators: [moox-cli]
             timeout_ms: 180000
-          # 标签同步的运行状态：管理台的标签页与 moox-cli 读（内置标签的巡检在 Collector 自己进程里，不经这个接口）；
+          # 标签同步的运行状态：管理台的标签页与 moox-cli 读（内置标签的巡检在 Collector 自己进程里，不经这个接口），空间同样合并请求头与请求体；
           # 可选的（来源，市场类型）组合给管理台新建自动标签用。
           - name: ListTagSyncStatus
             read_only: true

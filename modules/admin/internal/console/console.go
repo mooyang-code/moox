@@ -10,6 +10,7 @@ import (
 	"github.com/mooyang-code/moox/modules/admin/internal/service/auth"
 	"github.com/mooyang-code/moox/packages/gatewayclient"
 	"github.com/mooyang-code/moox/packages/servicecatalog"
+	"github.com/mooyang-code/moox/packages/spacecontext"
 	"github.com/mooyang-code/moox/packages/tracecontext"
 	"trpc.group/trpc-go/trpc-go"
 	"trpc.group/trpc-go/trpc-go/codec"
@@ -210,7 +211,7 @@ func (hr *HTTPRouter) authorizeRequest(r *http.Request, serviceID, method string
 	var err error
 	switch {
 	case serviceID == "storage":
-		spaceID, err = requestBodySpace(r.Header.Get("X-Space-Id"), body)
+		spaceID, err = spacecontext.RequestBodySpace(r.Header.Get("X-Space-Id"), body)
 	default:
 		spaceID, err = effectiveSpaceID(r.Header.Get("X-Space-Id"), body)
 	}
@@ -219,7 +220,7 @@ func (hr *HTTPRouter) authorizeRequest(r *http.Request, serviceID, method string
 	}
 	if spaceID == "" {
 		if policy == servicecatalog.SpacePolicyRequired {
-			return "", http.StatusForbidden, errors.New("space_id is required")
+			return "", http.StatusForbidden, errors.New("这个方法要指定空间（请求头 X-Space-Id 或请求体 space_id）")
 		}
 		return "", 0, nil
 	}

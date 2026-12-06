@@ -3,12 +3,14 @@ package rpc
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/subjectsync"
 	pb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
+	"github.com/mooyang-code/moox/packages/spacecontext"
 	"trpc.group/trpc-go/trpc-go/log"
 )
 
@@ -34,6 +36,23 @@ type TradingStatusRunner interface {
 // SetTradingStatus 注入交易状态检测：手工同步标的之后顺带刷新。
 func (s *Service) SetTradingStatus(runner TradingStatusRunner) { s.tradingStatus = runner }
 
+// requestSpace 是标签同步两个接口作用的空间：合并请求头（X-Space-Id，管理台与 gateway call --space-id 只带它）
+// 与请求体的 space_id，请求头优先；两边都有而不一致、或请求头非法时报错。两边都没有时为空，表示全部空间。
+func requestSpace(ctx context.Context, body string) (string, error) {
+	body = strings.TrimSpace(body)
+	header, scoped, err := spacecontext.CallerSpace(ctx)
+	if err != nil {
+		return "", err
+	}
+	if !scoped {
+		return body, nil
+	}
+	if body != "" && body != header {
+		return "", fmt.Errorf("请求体的 space_id %q 与请求头的空间 %q 不一致", body, header)
+	}
+	return header, nil
+}
+
 // SyncSubjects synchronizes subject tags (and optionally attributes) now, for
 // first deployments and recovery without waiting for the hourly timer. A
 // failed tag is reported in the response; the call itself still succeeds so
@@ -42,7 +61,11 @@ func (s *Service) SyncSubjects(ctx context.Context, req *pb.SyncSubjectsReq) (*p
 	if req == nil {
 		return &pb.SyncSubjectsRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "request is required")}, nil
 	}
-	filter := subjectsync.Filter{SpaceID: strings.TrimSpace(req.GetSpaceId()), TagID: strings.TrimSpace(req.GetTagId())}
+	spaceID, err := requestSpace(ctx, req.GetSpaceId())
+	if err != nil {
+		return &pb.SyncSubjectsRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, err.Error())}, nil
+	}
+	filter := subjectsync.Filter{SpaceID: spaceID, TagID: strings.TrimSpace(req.GetTagId())}
 	if filter.TagID != "" && filter.SpaceID == "" {
 		return &pb.SyncSubjectsRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, "space_id is required with tag_id")}, nil
 	}
@@ -79,12 +102,16 @@ func (s *Service) SyncSubjects(ctx context.Context, req *pb.SyncSubjectsReq) (*p
 }
 
 // ListTagSyncStatus 返回标签的标的同步运行结果（Collector 自己的库）。没有运行记录的标签不在其中，
-// 调用方（Monitor、管理台）把它们按“从未运行”处理。
+// 调用方（管理台、moox-cli）把它们按“从未运行”处理。
 func (s *Service) ListTagSyncStatus(ctx context.Context, req *pb.ListTagSyncStatusReq) (*pb.ListTagSyncStatusRsp, error) {
 	if s.persistence == nil || s.persistence.TagSyncRuns() == nil {
 		return &pb.ListTagSyncStatusRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, "tag sync status is not configured")}, nil
 	}
-	runs, err := s.persistence.TagSyncRuns().List(ctx, strings.TrimSpace(req.GetSpaceId()))
+	spaceID, err := requestSpace(ctx, req.GetSpaceId())
+	if err != nil {
+		return &pb.ListTagSyncStatusRsp{RetInfo: retErr(pb.ErrorCode_INVALID_PARAM, err.Error())}, nil
+	}
+	runs, err := s.persistence.TagSyncRuns().List(ctx, spaceID)
 	if err != nil {
 		return &pb.ListTagSyncStatusRsp{RetInfo: retErr(pb.ErrorCode_INNER_ERR, err.Error())}, nil
 	}
