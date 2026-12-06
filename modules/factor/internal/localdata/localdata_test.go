@@ -40,6 +40,8 @@ type fakeStorage struct {
 	retention string
 	// readErr 不为空时 ReadWindow 一律失败。
 	readErr error
+	// earliestCalls 是 EarliestPeriod 被调用的次数（覆盖检查查首根的次数）。
+	earliestCalls int
 }
 
 func newFakeStorage() *fakeStorage {
@@ -153,6 +155,7 @@ func (f *fakeStorage) ReadDatasetChanges(_ context.Context, _, _ string, cursor 
 func (f *fakeStorage) EarliestPeriod(_ context.Context, _, _, _ string, subjects, _ []string) (time.Time, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.earliestCalls++
 	var best time.Time
 	for _, s := range subjects {
 		for _, r := range f.rows[s] {
@@ -557,7 +560,8 @@ func TestPrepareBackfillsShortSubjectsAndCoverageAllowsNewListings(t *testing.T)
 	require.Equal(t, at(7), n.Earliest, "新上市的标的 Storage 里也只有这些，没有可补的")
 }
 
-// 窗口回看超过数据集保留期能容纳的根数时，Storage 的首根可能是被保留期截断的，新上市豁免不成立（设计 6.2）。
+// 窗口回看超过数据集保留期能容纳的根数时，Storage 的首根可能是被保留期截断的，新上市豁免不成立（设计 6.2）：
+// 根数不足直接判不足，不再逐个标的查 Storage 首根（结果反正用不上）。
 func TestCoverageDoesNotExemptWhenLookbackExceedsRetention(t *testing.T) {
 	fx := newFixture(t, mean3())
 	fx.st.retention = "1h" // 1m 频率下只能容纳 60 根
@@ -565,17 +569,28 @@ func TestCoverageDoesNotExemptWhenLookbackExceedsRetention(t *testing.T) {
 	fx.st.put("NEW", 100, 7, 8, 9)
 	require.NoError(t, fx.data.Prepare(context.Background(), fx.set, []string{"NEW"}))
 	src := seriesstore.Source{SpaceID: "crypto", DatasetID: "spot", Freq: "1m"}
-	short, err := fx.data.Coverage(context.Background(), src)
-	require.NoError(t, err)
-	require.Len(t, short, 1, "N=100 超过保留期容量 60 根，不能把不足 N 根当作新上市")
-	require.Equal(t, 100, short[0].Want)
+	// 预载自己也会查首根（往前补历史），只数覆盖检查查的次数。
+	prepared := fx.st.earliestCalls
+	for range 2 {
+		short, err := fx.data.Coverage(context.Background(), src)
+		require.NoError(t, err)
+		require.Len(t, short, 1, "N=100 超过保留期容量 60 根，不能把不足 N 根当作新上市")
+		require.Equal(t, 100, short[0].Want)
+	}
+	require.Equal(t, prepared, fx.st.earliestCalls, "豁免没开时不查 Storage 首根")
 
-	// 保留期放宽到能容纳 N 之后豁免成立。
+	// 保留期放宽到能容纳 N 之后豁免成立：查一次首根确认是新上市，之后走缓存。
 	fx.st.retention = "7d"
 	require.NoError(t, fx.data.Prepare(context.Background(), fx.set, []string{"NEW"}))
+	prepared = fx.st.earliestCalls
+	short, err := fx.data.Coverage(context.Background(), src)
+	require.NoError(t, err)
+	require.Empty(t, short)
+	require.Equal(t, prepared+1, fx.st.earliestCalls)
 	short, err = fx.data.Coverage(context.Background(), src)
 	require.NoError(t, err)
 	require.Empty(t, short)
+	require.Equal(t, prepared+1, fx.st.earliestCalls, "已确认的新上市标的不再重复查首根")
 }
 
 // 强制补采把比本地最新一根更晚的周期写进了 Storage（不发实时事件）：补算只读本地，不先拉一次就读不到这些周期。

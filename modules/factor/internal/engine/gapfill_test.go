@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -14,7 +16,9 @@ import (
 	"github.com/mooyang-code/moox/modules/factor/internal/pipeline"
 	"github.com/mooyang-code/moox/modules/factor/internal/recalcexec"
 	"github.com/mooyang-code/moox/modules/factor/internal/storageio"
+	"github.com/mooyang-code/moox/packages/tracecontext"
 	"github.com/stretchr/testify/require"
+	"trpc.group/trpc-go/trpc-go/log"
 )
 
 var gapT0 = time.Date(2026, 10, 14, 6, 0, 0, 0, time.UTC)
@@ -203,6 +207,87 @@ func TestGapFillerTaskGoneCancelsButNotReadyWaits(t *testing.T) {
 	f.sets.lookups["fset"] = SetGone
 	f.filler.tick(context.Background())
 	require.Zero(t, f.ledger.PendingCount(), "任务已不再启用：取消")
+}
+
+// infoLogs 收集 Info 级日志的文本与字段（含上下文带的 trace_id），用来核对写进日志中心的审计行。
+type infoLogs struct {
+	mu    sync.Mutex
+	lines []infoLine
+}
+
+type infoLine struct {
+	msg    string
+	fields map[string]any
+}
+
+func (s *infoLogs) find(event string) []infoLine {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []infoLine
+	for _, line := range s.lines {
+		if strings.HasPrefix(line.msg, event+" ") {
+			out = append(out, line)
+		}
+	}
+	return out
+}
+
+// infoCapture 只截下 Infof 与 With，其余级别照常交给原来的默认日志。
+type infoCapture struct {
+	log.Logger
+	fields []log.Field
+	sink   *infoLogs
+}
+
+func (c infoCapture) Infof(format string, args ...any) {
+	fields := make(map[string]any, len(c.fields))
+	for _, field := range c.fields {
+		fields[field.Key] = field.Value
+	}
+	c.sink.mu.Lock()
+	defer c.sink.mu.Unlock()
+	c.sink.lines = append(c.sink.lines, infoLine{msg: fmt.Sprintf(format, args...), fields: fields})
+}
+
+func (c infoCapture) With(fields ...log.Field) log.Logger {
+	return infoCapture{Logger: c.Logger.With(fields...), fields: append(append([]log.Field(nil), c.fields...), fields...), sink: c.sink}
+}
+
+func captureInfoLogs(t *testing.T) *infoLogs {
+	t.Helper()
+	previous := log.GetDefaultLogger()
+	sink := &infoLogs{}
+	log.SetLogger(infoCapture{Logger: previous, sink: sink})
+	t.Cleanup(func() { log.SetLogger(previous) })
+	return sink
+}
+
+// 账本文件只留当月与上月，审计看日志中心：记账的 factor_gap_recorded 带这一期计算的追踪号，
+// 取消的 factor_gap_cancelled 按 (任务, 原因) 汇总成一行、带这一轮恢复的追踪号。
+func TestGapAuditLogsCarryTraceAndCancellationsAreSummarized(t *testing.T) {
+	logs := captureInfoLogs(t)
+	factor := gapFactor("ma", domain.FactorTypeTimeSeries, false)
+	f := newGapFixture(t, fakeUniverse{}, factor)
+	f.now = gapT0
+	var entries []pipeline.GapEntry
+	for _, subject := range []string{"BTC", "ETH", "SOL"} {
+		entries = append(entries, pipeline.GapEntry{TaskID: "fset", Subject: subject, Period: gapT0, Member: "ma",
+			DefinitionHash: domain.DefinitionHash(factor), Reason: pipeline.SkipReasonUpstream})
+	}
+	require.NoError(t, f.ledger.RecordGaps(tracecontext.Start(context.Background(), "period-1"), entries))
+	recorded := logs.find("factor_gap_recorded")
+	require.Len(t, recorded, 1, "同一任务、周期、原因汇总成一行")
+	require.Contains(t, recorded[0].msg, "reason=upstream_failed subjects=3 entries=3")
+	require.Equal(t, "period-1", recorded[0].fields[tracecontext.Field])
+
+	f.sets.lookups["fset"] = SetGone
+	f.now = gapT0.Add(6 * time.Minute)
+	f.filler.tick(tracecontext.Start(context.Background(), "sweep-1"))
+	require.Zero(t, f.ledger.PendingCount())
+	cancelled := logs.find("factor_gap_cancelled")
+	require.Len(t, cancelled, 1, "同一任务的三条待办只写一行")
+	require.Equal(t, "factor_gap_cancelled task_id=fset reason=task_gone entries=3", cancelled[0].msg)
+	require.Equal(t, "sweep-1", cancelled[0].fields[tracecontext.Field])
 }
 
 // 超过 give_up_after 仍补不上：gave_up 并通知；执行出错保持待恢复。

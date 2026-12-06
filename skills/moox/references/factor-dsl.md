@@ -583,7 +583,7 @@ members:
 
 **流程**（运维机，用户的 `moox.toml`）：
 
-1. **查引用**：`factor show` 的返回里 `usages` 列出任务、成员键和状态，确认影响面（引用它的因子任务、策略实例）。
+1. **查引用**：`factor show` 的返回里 `usages` 列出全部空间的引用：任务、任务所属的空间（`space_id`）、成员键和状态，确认影响面（引用它的因子任务、策略实例）。
 
    ```bash
    moox-cli factor show --factor-id upper_shadow

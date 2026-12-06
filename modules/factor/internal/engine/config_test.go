@@ -121,8 +121,14 @@ func TestEngineConfigLedgerAndSeriesStoreDefaults(t *testing.T) {
 	require.Equal(t, ByteSize(12<<30), cfg.Memory.TotalBudget)
 	require.Equal(t, 50, cfg.Sync.BatchSubjects)
 
+	// give_up_after 最多 7 天：启动时只回放当月与上月的账本，待办要在文件被删除之前放弃。
+	cfg, err = Load(writeEngineConfig(t, minimalEngineConfig+"gap:\n  give_up_after: 168h\n"))
+	require.NoError(t, err)
+	require.Equal(t, MaxGapGiveUpAfter, cfg.Gap.GiveUpAfter)
+
 	for _, bad := range []struct{ body, want string }{
 		{"\ngap:\n  max_span: -1\n", "gap.max_groups_per_sweep and gap.max_span"},
+		{"\ngap:\n  give_up_after: 169h\n", "gap.give_up_after 不能超过 7 天"},
 		{"\nsync:\n  batch_subjects: 101\n", "sync.batch_subjects"},
 		{"\nwindow:\n  headroom: -1\n", "window.headroom"},
 		{"\npipeline:\n  read_workers: 4\n", "read_workers"}, // 旧的读取配置已经删除：严格解析拒绝未知字段
