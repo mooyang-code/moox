@@ -3,9 +3,9 @@
   "summary": {
     "components": 17,
     "services": 24,
-    "methods": 311,
-    "read_only_methods": 142,
-    "retryable_methods": 146,
+    "methods": 310,
+    "read_only_methods": 141,
+    "retryable_methods": 145,
     "callers": 20,
     "principals": 1
   },
@@ -1226,12 +1226,6 @@
       "console_name": "storage",
       "methods": [
         {
-          "name": "CountTimeSeriesRows",
-          "read_only": true,
-          "retryable": true,
-          "timeout_ms": 25000
-        },
-        {
           "name": "GetViewState",
           "read_only": true,
           "retryable": true,
@@ -2216,7 +2210,6 @@
       "trpc.moox.ops.SysDeploy/GetHostRoutes",
       "trpc.moox.ops.SysDeploy/ListDeployments",
       "trpc.moox.ops.SysDeploy/ListHosts",
-      "trpc.moox.storage.DataView/CountTimeSeriesRows",
       "trpc.moox.storage.DataView/GetViewState",
       "trpc.moox.storage.DataView/QueryTimeSeriesRows",
       "trpc.moox.storage.DataView/SearchRecordRows",
@@ -2533,7 +2526,6 @@
       "trpc.moox.ops.SysDeploy/ListDeployments",
       "trpc.moox.ops.SysDeploy/ListHosts",
       "trpc.moox.ops.SysDeploy/SyncTopology",
-      "trpc.moox.storage.DataView/CountTimeSeriesRows",
       "trpc.moox.storage.DataView/GetViewState",
       "trpc.moox.storage.DataView/QueryTimeSeriesRows",
       "trpc.moox.storage.DataView/SearchRecordRows",

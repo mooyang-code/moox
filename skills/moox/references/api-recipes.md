@@ -79,7 +79,7 @@
 
 ## gateway call（兜底）
 
-没有专用命令的底层接口，用 `gateway call` 直接调用。目前是 Storage 数据面（`trpc.moox.storage.PrimaryStore` 的 `ReadRows`、`ReadDatasetChanges`、`CountTimeSeriesRows` 等底层读写）和下面的人工结束钱包划转记录：
+没有专用命令的底层接口，用 `gateway call` 直接调用。目前是 Storage 数据面（`trpc.moox.storage.PrimaryStore` 的 `ReadRows`、`ReadDatasetChanges` 等底层读写；按标的计数用 `data rows count`）和下面的人工结束钱包划转记录：
 
 ```bash
 # 列出可调用的服务与方法（读内嵌服务目录，不连网），可带关键字过滤；会标出只读/写、moox-cli 是否有权调用、是否被 gateway call 禁用

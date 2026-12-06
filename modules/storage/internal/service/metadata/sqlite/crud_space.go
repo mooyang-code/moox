@@ -7,7 +7,6 @@ import (
 
 	"github.com/mooyang-code/moox/modules/storage/internal/storeerr"
 	pb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
-	"github.com/mooyang-code/moox/packages/sqlitedb"
 )
 
 func (s *Store) UpsertSpace(ctx context.Context, item *pb.Space) (*pb.Space, error) {
@@ -52,6 +51,12 @@ func (s *Store) CreateSpace(ctx context.Context, item *pb.Space) (*pb.Space, err
 		INSERT INTO t_spaces (c_space_id, c_name, c_status, c_item_json, c_ctime, c_mtime)
 		VALUES (?, ?, ?, ?, ?, ?)
 	`, item.GetSpaceId(), item.GetName(), item.GetStatus(), raw, nowMs, nowMs); err != nil {
+		if violated, onName := uniqueViolation(err, "c_name"); violated {
+			if onName {
+				return nil, storeerr.Conflictf("空间名称 %q 已被其他空间使用：%w", item.GetName(), err)
+			}
+			return nil, storeerr.Conflictf("空间 %s 已存在：%w", item.GetSpaceId(), err)
+		}
 		return nil, err
 	}
 	// The INSERT is committed by the SQLite connection. Do not perform a
@@ -78,6 +83,10 @@ func (s *Store) UpdateSpace(ctx context.Context, item *pb.Space) (*pb.Space, err
 		WHERE c_space_id = ?
 	`, item.GetName(), item.GetStatus(), raw, item.GetSpaceId())
 	if err != nil {
+		// 更新不改主键，唯一约束冲突只会是改名撞上其他空间。
+		if violated, _ := uniqueViolation(err, "c_name"); violated {
+			return nil, storeerr.Conflictf("空间名称 %q 已被其他空间使用：%w", item.GetName(), err)
+		}
 		return nil, err
 	}
 	affected, err := result.RowsAffected()
@@ -186,8 +195,8 @@ func (s *Store) CreateDataSource(ctx context.Context, item *pb.DataSource) (*pb.
 }
 
 func mapDataSourceUniqueConflict(item *pb.DataSource, err error) error {
-	if code, ok := sqlitedb.ErrorCode(err); ok && code == 2067 {
-		if strings.Contains(strings.ToLower(err.Error()), "c_name") {
+	if violated, onName := uniqueViolation(err, "c_name"); violated {
+		if onName {
 			return storeerr.Conflictf("数据来源名称 %q 在空间 %s 中已存在：%w", item.GetName(), item.GetSpaceId(), err)
 		}
 		return storeerr.Conflictf("数据来源 %s/%s 已存在：%w", item.GetSpaceId(), item.GetDataSourceId(), err)
