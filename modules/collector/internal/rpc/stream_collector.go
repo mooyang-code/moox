@@ -44,7 +44,7 @@ type StreamService struct {
 	tradingStatus TradingStatusRunner
 	// attention 上报推送连续缺失（stream_periods_missing，见 stream_attention.go；可为空）。
 	attention *report.Attention
-	// systemPaused 判断系统生命周期是否处于非运行阶段（暂停或恢复追赶）；为真时下发空计划。
+	// systemPaused 判断模块是否处于暂停阶段（恢复追赶不算，那时推送采集照常跑）；为真时下发空计划。
 	systemPaused func() bool
 	// periodGap 在某一期没提交成功或缺了标的（不含疑似下架）时调用，立即补这一期（可为空）。
 	// 不等自动补采每 5 分钟一次的扫描：链路一时超时后，这一期在几秒内就由补采补齐。
@@ -78,7 +78,7 @@ type streamWorkerStatus struct {
 
 func normalizeSpace(spaceID string) string { return strings.ToLower(strings.TrimSpace(spaceID)) }
 
-// SetSystemPaused 注入系统生命周期暂停判断；暂停或恢复追赶期间对推送采集下发空计划。
+// SetSystemPaused 注入模块暂停判断；暂停期间对推送采集下发空计划，恢复追赶期间照常下发。
 func (s *StreamService) SetSystemPaused(fn func() bool) { s.systemPaused = fn }
 
 // SetPeriodGapHandler 注入单期缺口的立即补采；回调必须很快返回（耗时的工作自己放到协程里）。

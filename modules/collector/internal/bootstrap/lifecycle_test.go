@@ -93,6 +93,31 @@ func TestCollectorLifecycleDrivesPauseRecoveryAndRelease(t *testing.T) {
 	require.Empty(t, paused())
 }
 
+// CA2：实时采集只在模块暂停时停下。恢复追赶期间 SCF 定时器、推送订阅与推送缺期立即补采照常运行，
+// 否则追赶用了多久，放行时就漏掉多久的实时根（下游因子的追赶目标按当前时刻取，会被一直推远）。
+func TestCollectorRealtimeCollectionOnlyStopsWhilePaused(t *testing.T) {
+	life, _, _ := newLifecycleFixture(t)
+	ctx := context.Background()
+	require.Equal(t, lifecycle.StageRunning, life.Stage())
+	require.False(t, collectionStopped(life))
+
+	_, err := life.Execute(ctx, lifecycle.Request{Command: lifecycle.CmdPause, PauseKind: lifecycle.PauseSystem, ManualRelease: true})
+	require.NoError(t, err)
+	require.Equal(t, lifecycle.StagePaused, life.Stage())
+	require.True(t, collectionStopped(life), "暂停时停下实时采集")
+
+	_, err = life.Execute(ctx, lifecycle.Request{Command: lifecycle.CmdResume, PauseKind: lifecycle.PauseSystem, ManualRelease: true})
+	require.NoError(t, err)
+	require.Equal(t, lifecycle.StageResuming, life.Stage())
+	require.False(t, collectionStopped(life), "恢复追赶期间实时采集照常运行")
+
+	_, err = life.Execute(ctx, lifecycle.Request{Command: lifecycle.CmdRelease})
+	require.NoError(t, err)
+	require.Equal(t, lifecycle.StageRunning, life.Stage())
+	require.False(t, collectionStopped(life))
+	require.False(t, collectionStopped(nil), "没有生命周期时从不停")
+}
+
 // 系统暂停再放行，不碰手工暂停的空间。
 func TestCollectorLifecycleReleaseKeepsManuallyPausedSpaces(t *testing.T) {
 	life, _, db := newLifecycleFixture(t)

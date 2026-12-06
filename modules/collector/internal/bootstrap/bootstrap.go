@@ -150,7 +150,7 @@ func Initialize(ctx context.Context, s *server.Server, configPath string) (*Runt
 	svc.SetTradingStatus(tradingStatus)
 	streamService := collectsvc.NewStreamService(dbm, collectsvc.StreamSettings{HeartbeatTimeout: time.Duration(cfg.Stream.HeartbeatTimeoutSeconds) * time.Second, CommitReserveMS: cfg.Stream.CommitReserveMS},
 		fetchplan.NewStreamMetrics(prometheus.DefaultRegisterer), subjectSyncer)
-	streamService.SetSystemPaused(func() bool { return life.Stage() != lifecycle.StageRunning })
+	streamService.SetSystemPaused(func() bool { return collectionStopped(life) })
 	streamServer := s.Service("trpc.moox.collector.StreamCollector")
 	if streamServer == nil {
 		return nil, fmt.Errorf("trpc_go.yaml 缺少 trpc.moox.collector.StreamCollector 服务")

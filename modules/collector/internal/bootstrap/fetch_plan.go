@@ -170,8 +170,8 @@ func registerFetchPlanManager(cfg *Config, dbm *store.Store, process *Runtime, r
 	manager := &fetchplan.PlanManager{
 		Configured: managed,
 		Spaces: func(ctx context.Context) ([]string, error) {
-			// 模块不在运行阶段（暂停或恢复追赶）时，实时采集计划全部停用。
-			if life != nil && life.Stage() != lifecycle.StageRunning {
+			// 模块暂停时实时采集计划全部停用；恢复追赶阶段照常采集。
+			if collectionStopped(life) {
 				return nil, nil
 			}
 			// 运行集合：管理集合 ∩ Storage 中仍启用的空间 − 手工暂停的空间；空间被停用或删除后，管理器先停定时器再退出该空间的协程。
@@ -245,7 +245,7 @@ func registerFetchPlanManager(cfg *Config, dbm *store.Store, process *Runtime, r
 			}
 			return life.Stage()
 		},
-		RunRunning: func(ctx context.Context, spaceID string) {
+		Run: func(ctx context.Context, spaceID string) {
 			// 先提交收市后的整天重取（只在“收市 + 延迟”的那一轮有事可做），紧接着的 Tick 就能认领它的分块；失败不挡住补采推进。
 			if err := backfiller.RefetchAfterClose(ctx, spaceID); err != nil {
 				log.WarnContextf(ctx, "collector close refetch failed space=%s: %v", spaceID, err)
@@ -275,16 +275,11 @@ func registerFetchPlanManager(cfg *Config, dbm *store.Store, process *Runtime, r
 				autoScans.Delete(spaceID)
 			}
 		},
-		RunResuming: func(ctx context.Context, spaceID string) {
-			if err := backfiller.Tick(ctx, spaceID); err != nil {
-				log.WarnContextf(ctx, "collector recovery tick failed space=%s: %v", spaceID, err)
-			}
-		},
 	})
 	// 推送采集某一期没提交成功（例如到存储机的链路一时超时）时立即补这一期，不等自动补采每 5 分钟的扫描。
-	// 与补采循环同样的前提：系统在运行、空间没有手工暂停。
+	// 与补采循环同样的前提：模块没有暂停、空间没有手工暂停。
 	stream.SetPeriodGapHandler(func(spaceID, datasetID, frequency string, period time.Time) {
-		if life != nil && life.Stage() != lifecycle.StageRunning {
+		if collectionStopped(life) {
 			return
 		}
 		process.launch(func() {

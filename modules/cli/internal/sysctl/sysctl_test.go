@@ -226,7 +226,7 @@ func TestResumeWaitsForUpstreamAndReleasesBehindABarrier(t *testing.T) {
 	require.Less(t, f.index("trade:resume"), f.index("factor-engine:resume"), "Trade 一开始就追赶")
 	require.Less(t, f.index("collector:resume"), f.index("factor-engine:resume"))
 	require.Less(t, f.index("strategy:resume"), f.index("factor-engine:resume"), "策略一开始就追赶")
-	// 采集没有副作用，补齐暂停区间就自己放行（恢复实时采集），不发 release，也不等其他模块追平。
+	// 采集没有副作用，补齐暂停区间就自己放行，不发 release，也不等其他模块追平。
 	require.Equal(t, -1, f.index("collector:release"), "采集自行放行")
 	// 等全部追平：所有有副作用的模块都 resume 并追平之后才有 release，release 之间按顺序。
 	lastResume := max(f.index("factor-engine:resume"), f.index("strategy:resume"), f.index("trade:resume"))
@@ -256,7 +256,7 @@ func TestResumeTimeoutReleasesNothingByDefault(t *testing.T) {
 }
 
 // 采集只拉取行情、没有副作用：补齐暂停区间就自己放行，不等其他模块；即使其他模块一直追不平，
-// 采集也已经恢复实时采集（否则等待期间的行情又成了新缺口，下游的追赶目标会一直被推远）。
+// 采集也已经回到运行。
 func TestCollectorReleasesItselfWithoutWaitingForTheBarrier(t *testing.T) {
 	f := newFixture(t, Collector, Trade)
 	ctx := context.Background()
