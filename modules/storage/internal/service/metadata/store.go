@@ -39,7 +39,6 @@ type Reader interface {
 
 // Writer 定义元数据存储的写入与状态变更接口。
 type Writer interface {
-	UpsertSpace(ctx context.Context, space *pb.Space) (*pb.Space, error)
 	// CreateSpace 原子地创建空间，已存在时返回冲突。
 	CreateSpace(ctx context.Context, space *pb.Space) (*pb.Space, error)
 	// UpdateSpace 更新已存在的空间，不存在时返回 sql.ErrNoRows。
