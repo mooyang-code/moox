@@ -160,11 +160,9 @@ func (s *Service) BuildDigest(
 			b.WriteString(ddLine + "\n")
 		}
 
-		// 4. 待核对现金流条数（条数非金额，脱敏时照常提醒核对）。
+		// 4. 待核对现金流条数（条数非金额，脱敏时照常提醒核对）：没有待核对的不占一行。
 		if perf.PendingCashflowCount > 0 {
 			fmt.Fprintf(&b, "- 待核对现金流：%d 笔（请前往出入金页面核对）\n", perf.PendingCashflowCount)
-		} else {
-			b.WriteString("- 待核对现金流：0 笔\n")
 		}
 
 		// 5. 主要净敞口（前 5 个标的）与集中度阈值标记。
