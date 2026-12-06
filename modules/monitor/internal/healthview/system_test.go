@@ -1,7 +1,6 @@
 package healthview
 
 import (
-	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -13,7 +12,6 @@ import (
 	pb "github.com/mooyang-code/moox/modules/monitor/proto/monitorgen"
 	"github.com/mooyang-code/moox/modules/monitor/schema"
 	"github.com/mooyang-code/moox/packages/commonpb"
-	"github.com/mooyang-code/moox/packages/events/eventpb"
 	"github.com/mooyang-code/moox/packages/metricspb"
 	"github.com/mooyang-code/moox/packages/servicecatalog"
 	"github.com/stretchr/testify/require"
@@ -45,7 +43,7 @@ func reportedSystem(t *testing.T, reports ...moduleReport) *pb.HealthSystem {
 	require.NoError(t, err)
 	topology := domain.TopologySnapshot{Catalog: catalog, ObservedAt: now, Hosts: []domain.TopologyHost{{HostID: "control", Address: "control.test", Status: "enabled"}}}
 	var delegated []*metricspb.DelegatedReport
-	for i, r := range reports {
+	for _, r := range reports {
 		topology.Deployments = append(topology.Deployments, domain.TopologyDeployment{HostID: "control", ComponentID: r.id, Status: "enabled"})
 		if r.silent {
 			continue
@@ -55,13 +53,13 @@ func reportedSystem(t *testing.T, reports ...moduleReport) *pb.HealthSystem {
 				Ready: proto.Bool(r.notReady == ""), NotReadyReason: r.notReady, Lifecycle: r.lifecycle})
 			continue
 		}
-		_, err := messages.CommitIngest(t.Context(), &eventpb.EventMessage{EventId: fmt.Sprint("report-", i), OccurredAt: now.UnixMilli()},
+		err := messages.CommitIngest(t.Context(), now,
 			&metricspb.MetricReport{ServiceName: r.id, InstanceId: r.id + "@control", NodeId: "control", BootId: "boot", Ready: proto.Bool(r.notReady == ""), NotReadyReason: r.notReady, Lifecycle: r.lifecycle}, nil)
 		require.NoError(t, err)
 	}
 	if delegated != nil {
 		topology.Deployments = append(topology.Deployments, domain.TopologyDeployment{HostID: "control", ComponentID: "factor-mgr", Status: "enabled"})
-		_, err := messages.CommitIngest(t.Context(), &eventpb.EventMessage{EventId: "factor-mgr", OccurredAt: now.UnixMilli()},
+		err := messages.CommitIngest(t.Context(), now,
 			&metricspb.MetricReport{ServiceName: "factor-mgr", InstanceId: "factor-mgr@control", NodeId: "control", BootId: "boot", Ready: proto.Bool(true), Delegated: delegated}, nil)
 		require.NoError(t, err)
 	}

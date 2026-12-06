@@ -107,8 +107,7 @@ CREATE INDEX IF NOT EXISTS idx_t_monitor_alert_events_created_at ON t_monitor_al
 CREATE INDEX IF NOT EXISTS idx_t_monitor_alert_events_check
 ON t_monitor_alert_events (c_space_id, c_check_id, c_created_at DESC);
 
--- Application metrics catalog and ingestion state. Historical samples are kept
--- in Storage; SQLite deliberately stores only bounded catalog/latest metadata.
+-- 服务指标：各常驻组件经网关调用 ReportMetrics 上报，只保存上报方、序列目录与最新值，不保存历史。
 -- 每个进程启动（c_boot_id）一行：c_ctime 是这次启动第一次上报的时间，反复重启按它数；
 -- 就绪（ready、not_ready，空表示上报方没有就绪判断）与模块级生命周期取最近一次上报。
 CREATE TABLE IF NOT EXISTS t_monitor_metric_services (
@@ -153,15 +152,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_monitor_metric_series_key ON t_monitor_metr
 CREATE INDEX IF NOT EXISTS idx_monitor_metric_series_name
 ON t_monitor_metric_series (c_service_name, c_metric_name, c_observed_at DESC);
 CREATE INDEX IF NOT EXISTS idx_monitor_metric_series_last_seen ON t_monitor_metric_series (c_last_seen_at);
-
-CREATE TABLE IF NOT EXISTS t_monitor_metric_ingest_messages (
-    c_id INTEGER PRIMARY KEY AUTOINCREMENT,
-    c_message_id TEXT NOT NULL,
-    c_expires_at INTEGER NOT NULL
-);
-
-CREATE UNIQUE INDEX IF NOT EXISTS uk_monitor_metric_ingest_message ON t_monitor_metric_ingest_messages (c_message_id);
-CREATE INDEX IF NOT EXISTS idx_monitor_metric_ingest_expiry ON t_monitor_metric_ingest_messages (c_expires_at);
 
 -- 数据链路逐根到达记录：生产者的输出水位每前进一次记一行（新的最新一根；一批写完的更早几根不单独记），
 -- 与指标入库在同一事务里写入；按空间、周期与开盘时间查询，按到达时间清理（保留 7 天）。

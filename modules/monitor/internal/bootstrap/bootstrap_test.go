@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/monitor/internal/config"
-	"github.com/mooyang-code/moox/modules/monitor/internal/hostmetrics"
 	"github.com/mooyang-code/moox/modules/monitor/internal/store"
 	"github.com/mooyang-code/moox/modules/monitor/schema"
 	"github.com/stretchr/testify/assert"
@@ -89,19 +88,7 @@ func TestRuntimeCloseAndGo(t *testing.T) {
 func TestStartHelpersEarlyReturn(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	cfg := config.Default()
 	rt := &Runtime{}
-
-	disabled := *cfg
-	disabled.Observability.Enabled = false
-
-	startObservabilityConsumer(ctx, nil, rt, nil, nil)
-	startObservabilityConsumer(ctx, &disabled, rt, hostmetrics.NewStore(nil), nil)
-	cfg.Observability.Enabled = false
-	startObservabilityConsumer(ctx, cfg, rt, hostmetrics.NewStore(nil), nil)
-	cfg.Observability.Enabled = true
-	startObservabilityConsumer(ctx, cfg, nil, nil, nil)
-	startObservabilityConsumer(ctx, cfg, &Runtime{}, hostmetrics.NewStore(nil), nil)
 
 	assert.Nil(t, monitorSyncFunc(ctx, nil, &config.Config{Deployment: config.DeploymentConfig{Enabled: false}}, rt))
 	assert.Nil(t, monitorSyncFunc(ctx, nil, nil, rt))
@@ -192,14 +179,6 @@ func TestMonitorMgrUsesGoNetTransport(t *testing.T) {
 	t.Fatal("missing trpc.moox.monitor.MonitorMgr service")
 }
 
-func TestWaitObservabilityRespectsCancel(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	start := time.Now()
-	waitObservabilityRetry(ctx)
-	assert.Less(t, time.Since(start), 2*time.Second)
-}
-
 func TestMonitorHealthSnapshotMetricsBranches(t *testing.T) {
 	mgr, err := store.Open(filepath.Join(t.TempDir(), "monitor.db"))
 	require.NoError(t, err)
@@ -211,12 +190,11 @@ func TestMonitorHealthSnapshotMetricsBranches(t *testing.T) {
 	cfg := config.Default()
 	cfg.Instance.InstanceID = "monitor-ready"
 	cfg.Metrics.Enabled = false
-	cfg.Observability.Enabled = false
 	rsp := monitorHealthSnapshot(cfg, rt)(context.Background())
 	assert.True(t, rsp.Ready)
 
+	// 启用服务指标后，Monitor 自己的上报还没成功过：未就绪。
 	cfg.Metrics.Enabled = true
-	cfg.Observability.Enabled = true
 	rsp = monitorHealthSnapshot(cfg, rt)(context.Background())
 	assert.False(t, rsp.Ready)
 	assert.Equal(t, "degraded", rsp.Status)
@@ -259,40 +237,23 @@ func TestStoreWriteStateSequenceDoesNotRegress(t *testing.T) {
 
 func TestFailureReasonNamesTheFailingStepWithoutTheRawError(t *testing.T) {
 	assert.Equal(t, "host metrics write failed", failureReason(reasonHostMetrics, errors.New("write host metrics: dial tcp 10.0.0.8:20102: connection refused")))
-	assert.Equal(t, "eventbus connection unavailable: authentication failed", failureReason(reasonEventbus, errors.New("nats: Authorization Violation")))
-	assert.Empty(t, failureReason(reasonEventbus, nil))
+	assert.Equal(t, "metrics report failed: authentication failed", failureReason(reasonReport, errors.New("gateway: authorization rejected")))
+	assert.Empty(t, failureReason(reasonReport, nil))
 
 	rt := &Runtime{}
 	rt.recordObservabilityWriteFailure(reasonMetricsCatalog, errors.New("database is locked"))
 	ready, reason := rt.observabilityWriteReady(time.Now())
 	assert.False(t, ready)
-	assert.Equal(t, "metrics catalog write failed", reason, "a catalog failure must not be reported as an eventbus problem")
+	assert.Equal(t, "metrics catalog write failed", reason, "a catalog failure must not be reported as a report problem")
 }
 
-// 观测输入的状态：没连上就冻结；刚连上的宽限期内冻结；宽限结束或没有启用观测输入时不冻结。
-func TestRuntimeObservationStateFollowsIngestAndGrace(t *testing.T) {
-	r := &Runtime{}
-	now := time.Now()
-	require.False(t, r.observationState(false, now).Suspended, "没有启用观测输入时永远不冻结")
-
-	state := r.observationState(true, now)
-	require.True(t, state.Suspended)
-	require.False(t, state.Ready)
-
-	r.setObservabilityIngestState(false, errors.New("dial timeout"))
-	require.NotEmpty(t, r.observationState(true, now).Reason, "未连接时带上失败原因（已脱敏归类）")
-
-	r.setObservabilityIngestState(true, nil)
-	state = r.observationState(true, time.Now())
-	require.True(t, state.Ready)
-	require.True(t, state.Suspended, "刚连上，处在恢复宽限期内")
-	require.False(t, r.observationState(true, time.Now().Add(observationRecoveryGrace+time.Second)).Suspended, "宽限期结束")
-
-	// 重复的就绪回调不能重置宽限起点。
-	since := r.ingestReadySince.Load()
-	r.setObservabilityIngestState(true, nil)
-	require.Equal(t, since, r.ingestReadySince.Load())
-
-	r.setObservabilityIngestState(false, errors.New("lost"))
-	require.True(t, r.observationState(true, time.Now().Add(time.Hour)).Suspended, "断开之后重新进入冻结")
+// 启动冻结只在 Monitor 启动后的 startupFreeze 之内生效。
+func TestRuntimeStartupFrozenOnlyRightAfterStart(t *testing.T) {
+	started := time.Now()
+	r := &Runtime{StartedAt: started}
+	require.True(t, r.startupFrozen(started))
+	require.True(t, r.startupFrozen(started.Add(startupFreeze-time.Second)))
+	require.False(t, r.startupFrozen(started.Add(startupFreeze)))
+	var missing *Runtime
+	require.False(t, missing.startupFrozen(started))
 }

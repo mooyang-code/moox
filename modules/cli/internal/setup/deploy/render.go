@@ -164,7 +164,8 @@ func (r *renderer) component(component servicecatalog.Component, unitTemplate *t
 		"MOOX_NODE_ID":      r.Host.Name,
 		"MOOX_SERVICE_NAME": id,
 		"MOOX_INSTANCE_ID":  id + "@" + r.Host.Name,
-		// logship 建网关客户端用（日志中心设计 5.4）：每个组件都以自己的组件 ID、用本机的主机签名私钥、连本机主机网关。
+		// logship 建网关客户端用（日志中心设计 5.4）：每个组件都以自己的组件 ID、用本机的主机签名私钥、连本机主机网关；
+		// 指标上报（调 Monitor 的 ReportMetrics）共用这个客户端，logcenter 照同样的变量自己建。
 		"MOOX_HOST_KEY_FILE":         r.layout.Secret("host.key"),
 		"MOOX_CA_FILE":               r.layout.Secret("moox-ca.crt"),
 		"MOOX_GATEWAY_LOCAL_ADDRESS": localGatewayAddress,
@@ -220,7 +221,7 @@ func (r *renderer) secretsOf(component servicecatalog.Component) []string {
 	return names
 }
 
-// eventBus 把组件要的 EventBus 角色文件写到 secrets/eventbus/，并在环境里写上连接地址与凭据位置。
+// eventBus 把组件要的 EventBus 角色文件写到 secrets/eventbus/，并在环境里写上连接地址与凭据位置；不连 EventBus 的组件什么都不写。
 func (r *renderer) eventBus(component servicecatalog.Component, environment map[string]string) error {
 	roles := component.EventBusRoles()
 	if len(roles) == 0 {
@@ -246,16 +247,11 @@ func (r *renderer) eventBus(component servicecatalog.Component, environment map[
 		}
 		r.put(component.ID, "secrets/eventbus/"+role+".yaml", rendered, 0o600)
 	}
-	environment["MOOX_METRICS_EVENTBUS_URL"] = url
-	environment["MOOX_METRICS_EVENTBUS_CREDENTIAL_FILE"] = path.Join(directory, "metrics-publisher.yaml")
 	if role := primaryRole(component); role != "" {
 		credential := path.Join(directory, role+".yaml")
 		environment["MOOX_EVENTBUS_URL"], environment["MOOX_EVENTBUS_CREDENTIAL_FILE"] = url, credential
-		switch component.ID {
-		case "storage-primary", "storage-view":
+		if component.ID == "storage-primary" || component.ID == "storage-view" {
 			environment["MOOX_STORAGE_EVENTBUS_URL"], environment["MOOX_STORAGE_EVENTBUS_CREDENTIAL_FILE"] = url, credential
-		case "monitor":
-			environment["MOOX_OBSERVABILITY_EVENTBUS_URL"], environment["MOOX_OBSERVABILITY_CREDENTIAL_FILE"] = url, credential
 		}
 	}
 	if component.ID == "eventbus" {
@@ -268,7 +264,7 @@ func (r *renderer) eventBus(component servicecatalog.Component, environment map[
 	return nil
 }
 
-// primaryRole 是组件自己声明的 EventBus 角色（不含人人都有的 metrics-publisher）。
+// primaryRole 是组件声明的第一个 EventBus 角色，环境变量里的凭据位置指向它。
 func primaryRole(component servicecatalog.Component) string {
 	for _, credential := range component.Credentials {
 		if role, ok := strings.CutPrefix(credential, "eventbus:"); ok {

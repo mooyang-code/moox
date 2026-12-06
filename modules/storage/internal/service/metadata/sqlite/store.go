@@ -101,13 +101,13 @@ func (s *Store) ValidateSchema(ctx context.Context) error {
 }
 
 // RecordPrimaryFormat 在元数据库与 Pebble 布局都校验通过后，核对并把 storage-primary 的复合格式写入数据目录。
-// storage-primary 的事件摘要仅覆盖已注册事件的名称、版本与负载描述（不含 EventBus Stream 与消费者声明）。
+// storage-primary 的事件摘要只覆盖事件信封与 DatasetPeriodCompleted（Pebble 里只落盘这一种事件），别的事件增删不影响它。
 // hasExistingData 为真且已有格式文件但格式值不符时拒绝启动并提示全新部署。
 func RecordPrimaryFormat(storageRoot string, hasExistingData bool) error {
 	if strings.TrimSpace(storageRoot) == "" {
 		return nil
 	}
-	eventsDigest, err := events.MessagesFormatDigest()
+	eventsDigest, err := events.StorageMessagesFormatDigest()
 	if err != nil {
 		return fmt.Errorf("计算事件格式摘要失败：%w", err)
 	}

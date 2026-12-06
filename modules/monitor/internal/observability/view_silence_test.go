@@ -25,7 +25,7 @@ func TestOverviewJudgesViewSilenceByReporterProcess(t *testing.T) {
 		seedOverviewMetricForInstance(t, db, "wm-"+id, "storage-view", instance, "moox_storage_view_output_watermark_timestamp_seconds", view(id, freq), float64(watermark.Unix()), seen)
 		seedOverviewMetricForInstance(t, db, "arr-"+id, "storage-view", instance, "moox_storage_view_output_arrival_timestamp_seconds", view(id, freq), float64(watermark.Add(bar+time.Second).Unix()), seen)
 	}
-	query := openOverviewWithStorage(t, &goneMetadata{}, func(db *gorm.DB) {
+	query := openOverviewWithStorage(t, nil, func(db *gorm.DB) {
 		// 重启后的新进程在上报，但这几个视图还没有新提交。
 		require.NoError(t, db.Create(&monmetrics.MetricService{ServiceName: "storage-view", NodeID: "storage", InstanceID: "storage-view@storage", BootID: "new", LastSeenAt: now.UnixMilli(), CreatedAt: now.UnixMilli()}).Error)
 		seedView(db, "storage-view@storage", "hour_quiet", "1h", 40*time.Minute, time.Hour)
@@ -53,7 +53,7 @@ func TestOverviewQuietStockViewAfterRestartIsNormal(t *testing.T) {
 	lastBar := time.Date(2026, 11, 27, 14, 55, 0, 0, cst).UTC()
 	seen := time.Date(2026, 11, 27, 15, 0, 5, 0, cst).UTC()
 	labels := `{"dataset_id":"dataset_stockcn_kline_5m","freq":"5m","space_id":"stockcn"}`
-	query := openOverviewWithStorage(t, &goneMetadata{}, func(db *gorm.DB) {
+	query := openOverviewWithStorage(t, nil, func(db *gorm.DB) {
 		require.NoError(t, db.Create(&monmetrics.MetricService{ServiceName: "storage-view", NodeID: "storage", InstanceID: "storage-view@storage", BootID: "new", LastSeenAt: now.UnixMilli(), CreatedAt: now.UnixMilli()}).Error)
 		seedOverviewMetricForInstance(t, db, "wm-cn", "storage-view", "storage-view@storage", "moox_storage_view_output_watermark_timestamp_seconds", labels, float64(lastBar.Unix()), seen)
 		seedOverviewMetricForInstance(t, db, "arr-cn", "storage-view", "storage-view@storage", "moox_storage_view_output_arrival_timestamp_seconds", labels, float64(seen.Unix()), seen)

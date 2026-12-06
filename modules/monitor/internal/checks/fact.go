@@ -36,7 +36,7 @@ type Domain int
 const (
 	// DomainHost 是主机类检查（host:<主机>:<种类>）。
 	DomainHost Domain = iota
-	// DomainInspection 是不依赖观测输入的常驻巡检（内置标签巡检 subject_tag:、交易日历到期 calendar_expiry:）。
+	// DomainInspection 是不依赖服务指标上报的常驻巡检（内置标签巡检 subject_tag:、交易日历到期 calendar_expiry:）。
 	DomainInspection
 	// DomainBusiness 是其余全部：组件、模块健康、数据集、K 线、关注项与 Monitor 自己的检查。
 	DomainBusiness
@@ -69,8 +69,6 @@ type Round struct {
 	Frozen map[store.CheckKey]bool
 	// FrozenPrefixes 是整类冻结的检查 ID 前缀，例如 K 线本轮没有评估时的 "kline_freshness:"。
 	FrozenPrefixes []string
-	// FrozenAll 表示本域没有事实的行全部冻结（例如观测输入暂停时的业务域：只推进有事实的那几项）。
-	FrozenAll bool
 	// FreezeWhen 按行判断是否冻结（例如负责产出它的服务本轮停止上报）；为空时不用。
 	FreezeWhen func(store.CheckKey) bool
 }
@@ -84,7 +82,7 @@ func (r *Round) Freeze(key store.CheckKey) {
 }
 
 func (r Round) frozen(key store.CheckKey) bool {
-	if r.FrozenAll || r.Frozen[key] || (r.FreezeWhen != nil && r.FreezeWhen(key)) {
+	if r.Frozen[key] || (r.FreezeWhen != nil && r.FreezeWhen(key)) {
 		return true
 	}
 	for _, prefix := range r.FrozenPrefixes {

@@ -36,10 +36,9 @@ func Consumers() []DurableConsumer {
 	return out
 }
 
-// MessagesFormatDigest 计算磁盘上持久化事件消息的格式摘要：
-// 覆盖事件信封描述符以及全部已注册事件的名称、版本与负载消息描述符。
-// storage-primary 与 EventBus 都依赖它；Stream 与消费者声明只进 TopologyFormatDigest，
-// 调整 Stream 或消费者拓扑声明不会让 storage-primary 被判格式变化。
+// MessagesFormatDigest 计算 EventBus 持久化事件消息的格式摘要：
+// 覆盖事件信封描述符以及全部已注册事件的名称、版本与负载消息描述符，只用于 EventBus 的数据格式。
+// Stream 与消费者声明只进 TopologyFormatDigest；storage-primary 只落盘一种事件，用 StorageMessagesFormatDigest。
 func MessagesFormatDigest() (string, error) {
 	reg, err := DefaultRegistry()
 	if err != nil {
@@ -56,19 +55,41 @@ func MessagesFormatDigestFor(reg *Registry) (string, error) {
 	registered := reg.Events()
 	specs := make([]EventDescriptorSpec, 0, len(registered))
 	for _, ev := range registered {
-		payload := ev.NewPayload()
-		if payload == nil {
-			return "", fmt.Errorf("事件 %s 缺少负载定义", eventKey(ev))
+		spec, err := eventDescriptorSpec(ev)
+		if err != nil {
+			return "", err
 		}
-		specs = append(specs, EventDescriptorSpec{
-			Name:       ev.Name(),
-			Version:    ev.Version(),
-			Stream:     ev.Stream(),
-			Descriptor: payload.ProtoReflect().Descriptor(),
-		})
+		specs = append(specs, spec)
 	}
-	envelope := (&eventpb.EventMessage{}).ProtoReflect().Descriptor()
-	return MessagesFormatDigestFromSpecs(envelope, specs)
+	return MessagesFormatDigestFromSpecs(eventEnvelopeDescriptor(), specs)
+}
+
+// StorageMessagesFormatDigest 计算 storage-primary 落盘事件的格式摘要，只覆盖事件信封与 DatasetPeriodCompleted：
+// Pebble 的完成标记与变更日志里只存这一种事件（编码与读回校验见 storage 的 datanode/pebble/marker_message.go），
+// 别的模块增删或修改业务事件不会让 storage-primary 被判格式变化。
+func StorageMessagesFormatDigest() (string, error) {
+	spec, err := eventDescriptorSpec(DatasetPeriodCompleted)
+	if err != nil {
+		return "", err
+	}
+	return MessagesFormatDigestFromSpecs(eventEnvelopeDescriptor(), []EventDescriptorSpec{spec})
+}
+
+func eventEnvelopeDescriptor() protoreflect.MessageDescriptor {
+	return (&eventpb.EventMessage{}).ProtoReflect().Descriptor()
+}
+
+func eventDescriptorSpec(ev Event) (EventDescriptorSpec, error) {
+	payload := ev.NewPayload()
+	if payload == nil {
+		return EventDescriptorSpec{}, fmt.Errorf("事件 %s 缺少负载定义", eventKey(ev))
+	}
+	return EventDescriptorSpec{
+		Name:       ev.Name(),
+		Version:    ev.Version(),
+		Stream:     ev.Stream(),
+		Descriptor: payload.ProtoReflect().Descriptor(),
+	}, nil
 }
 
 // MessagesFormatDigestFromSpecs 由给定的信封描述符与事件描述符列表计算事件消息的确定性 SHA-256 摘要。
@@ -86,7 +107,7 @@ func MessagesFormatDigestFromSpecs(
 	fmt.Fprint(h, "envelope\x00")
 	writeMessageDescriptor(h, envelope, map[protoreflect.FullName]bool{})
 
-	// 2. 全部已注册事件的名称、版本与负载消息描述符（按名称、版本排序）。
+	// 2. 给定事件的名称、版本与负载消息描述符（按名称、版本排序）。
 	sortedSpecs := append([]EventDescriptorSpec(nil), specs...)
 	sort.Slice(sortedSpecs, func(i, j int) bool {
 		if sortedSpecs[i].Name != sortedSpecs[j].Name {

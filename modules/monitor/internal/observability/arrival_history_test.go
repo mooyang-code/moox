@@ -20,9 +20,6 @@ import (
 // taskMetadata 是 Storage 元数据的替身：只会列出数据集。
 type taskMetadata struct{ datasets []*storagepb.Dataset }
 
-func (m taskMetadata) GetDataset(context.Context, *storagepb.GetDatasetReq, ...client.Option) (*storagepb.GetDatasetRsp, error) {
-	return &storagepb.GetDatasetRsp{RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS}}, nil
-}
 func (m taskMetadata) ListDatasetSubjects(context.Context, *storagepb.ListDatasetSubjectsReq, ...client.Option) (*storagepb.ListDatasetSubjectsRsp, error) {
 	return &storagepb.ListDatasetSubjectsRsp{RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS}}, nil
 }
@@ -32,7 +29,7 @@ func (m taskMetadata) ListTags(context.Context, *storagepb.ListTagsReq, ...clien
 func (m taskMetadata) ListDatasets(_ context.Context, req *storagepb.ListDatasetsReq, _ ...client.Option) (*storagepb.ListDatasetsRsp, error) {
 	var out []*storagepb.Dataset
 	for _, dataset := range m.datasets {
-		if dataset.GetSpaceId() == req.GetSpaceId() && dataset.GetFrequency() == req.GetFrequency() {
+		if dataset.GetSpaceId() == req.GetSpaceId() && (req.GetFrequency() == "" || dataset.GetFrequency() == req.GetFrequency()) {
 			out = append(out, dataset)
 		}
 	}

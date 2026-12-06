@@ -7,7 +7,6 @@ import (
 
 	"github.com/mooyang-code/moox/packages/events/eventpb"
 	"github.com/mooyang-code/moox/packages/jetstream"
-	"github.com/mooyang-code/moox/packages/metricspb"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 )
@@ -130,54 +129,17 @@ func validationOptions(eventID, spaceID, subjectID string) PublishOptions {
 	}
 }
 
-func TestEncodeRejectsEveryBuiltInEventIdentityMismatch(t *testing.T) {
-	tests := []struct {
-		name    string
-		event   Event
-		payload proto.Message
-		opts    PublishOptions
-		mutate  func(proto.Message)
-	}{
-		{
-			name: "metrics producer", event: ObservabilityMetricsSnapshotReported,
-			payload: &metricspb.MetricReport{ServiceName: "storage", InstanceId: "storage-1", Snapshot: &metricspb.MetricSnapshot{}},
-			opts:    validationOptions("metric-event-1", "mooxsys", "storage/storage-1"),
-			mutate:  func(value proto.Message) { value.(*metricspb.MetricReport).InstanceId = "other" },
-		},
-	}
-	registry, err := DefaultRegistry()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			if _, err := registry.Encode(test.event, test.payload, test.opts); err != nil {
-				t.Fatalf("valid event rejected: %v", err)
-			}
-			invalid := proto.Clone(test.payload)
-			test.mutate(invalid)
-			if _, err := registry.Encode(test.event, invalid, test.opts); err == nil {
-				t.Fatal("identity mismatch was accepted")
-			}
-		})
-	}
-}
-
 func TestDecodeAndPublishMessageRejectSemanticIdentityMismatch(t *testing.T) {
 	registry, err := DefaultRegistry()
 	if err != nil {
 		t.Fatal(err)
 	}
-	payload := &metricspb.MetricReport{ServiceName: "storage", InstanceId: "storage-1", Snapshot: &metricspb.MetricSnapshot{}}
-	encoded, err := registry.Encode(
-		ObservabilityMetricsSnapshotReported,
-		payload,
-		validationOptions("metric-event-1", "mooxsys", "storage/storage-1"),
-	)
+	payload := validLedgerPeriodCompleted(time.Now().UnixMilli())
+	encoded, err := registry.Encode(DatasetPeriodCompleted, payload, validationOptions("period-event-1", "space", "dataset"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	payload.InstanceId = "other"
+	payload.DatasetId = "other"
 	encoded.Message.Payload, err = proto.Marshal(payload)
 	if err != nil {
 		t.Fatal(err)
@@ -186,7 +148,7 @@ func TestDecodeAndPublishMessageRejectSemanticIdentityMismatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := DecodeRaw(registry, raw, encoded.Subject, "metric-event-1", ContentType); err == nil {
+	if _, _, err := DecodeRaw(registry, raw, encoded.Subject, "period-event-1", ContentType); err == nil {
 		t.Fatal("DecodeRaw accepted mismatched payload identity")
 	}
 	if _, err := registry.SubjectForMessage(encoded.Message); err == nil {
