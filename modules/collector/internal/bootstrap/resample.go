@@ -137,9 +137,9 @@ func cleanupNoticeState(ctx context.Context, state *store.ResampleStateRepositor
 	return errors.Join(errs...)
 }
 
-// sealStaleNotices 是维护轮的兜底封存：只封存创建超过 noticeSealAfter 的通知，时限就是维护轮自己的。
-// 进行中的补采作业刚写下的通知不动，等作业结束时一并封存（否则长的历史补采期间每轮出一个事件，各带一份确认缺失）；
-// 系统暂停期间新写下的通知也不会立刻发出去。
+// sealStaleNotices 是维护轮的兜底封存：只封存创建超过 noticeSealAfter 的通知。
+// 合成关闭时只有它和补采作业结束时的封存两处，进行中的补采作业刚写下的通知留到作业结束时一并封存；
+// 合成开启时 tick 每分钟用 Flush 封存全部未成批的通知，长的历史补采期间每分钟出一个事件，这里实际只兜合成关闭的情况。
 func sealStaleNotices(ctx context.Context, publisher *collectorresample.NoticePublisher, now time.Time) error {
 	return publisher.FlushOlderThan(ctx, now.Add(-noticeSealAfter))
 }

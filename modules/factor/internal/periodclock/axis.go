@@ -75,7 +75,8 @@ func (a Axis) FromAxisEnd(x time.Time) (time.Time, error) {
 	return last.Add(a.step), nil
 }
 
-// EndToAxis 把真实的排他终点换到轴上：t 必须是某个桶的起点或终点（7×24 市场即按周期对齐）。
+// EndToAxis 把真实的排他终点换到轴上：t 必须是某个桶的起点或 FromAxisEnd 给出的终点（7×24 市场即按周期对齐）。
+// 有交易时段的日线，终点是桶起点 Key + 24h，不是 barclock 的真实收盘时刻；不改成真实收盘：CLI 导入里以周五结尾的一批会因此报错。
 func (a Axis) EndToAxis(t time.Time) (time.Time, error) {
 	t = t.UTC()
 	if x, err := a.ToAxis(t); err == nil {
