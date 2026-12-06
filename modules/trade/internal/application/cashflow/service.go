@@ -9,6 +9,7 @@ import (
 	"time"
 
 	gonanoid "github.com/matoous/go-nanoid/v2"
+	"github.com/mooyang-code/moox/modules/trade/internal/application/portfolioscope"
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
 	"gorm.io/gorm"
@@ -59,14 +60,6 @@ func (s *Service) List(ctx context.Context, query ListQuery) ([]store.CashflowRe
 		return nil, ErrServiceConfig
 	}
 	spaceID := strings.TrimSpace(query.SpaceID)
-	logicalID := strings.TrimSpace(query.LogicalAccountID)
-	tagID := strings.TrimSpace(query.TagID)
-	if spaceID == "" {
-		return nil, fmt.Errorf("%w: space_id 不能为空", store.ErrInvalidRecord)
-	}
-	if (logicalID == "") == (tagID == "") {
-		return nil, fmt.Errorf("%w: logical_account_id 与 tag_id 必须二选一", store.ErrInvalidRecord)
-	}
 	if query.FromMS < 0 || query.ToMS < 0 || query.Limit < 0 {
 		return nil, fmt.Errorf("%w: 时间范围与条数上限不能为负", store.ErrInvalidRecord)
 	}
@@ -75,26 +68,18 @@ func (s *Service) List(ctx context.Context, query ListQuery) ([]store.CashflowRe
 	}
 
 	ro := s.Store.ReadOnly()
-	var accountIDs []string
-	if logicalID != "" {
-		if _, err := ro.GetLogicalAccount(ctx, spaceID, logicalID); err != nil {
-			return nil, err
-		}
-		accountIDs = []string{logicalID}
-	} else {
-		if _, err := ro.GetPortfolioTag(ctx, spaceID, tagID); err != nil {
-			return nil, err
-		}
-		members, err := ro.ListPortfolioTagMembers(ctx, spaceID, tagID)
-		if err != nil {
-			return nil, err
-		}
-		accountIDs = members
+	// 范围解析与跨组合敞口、绩效净值同一处（见 portfolioscope.Resolve）。
+	scope, err := portfolioscope.Resolve(ctx, ro, portfolioscope.Query{
+		SpaceID: query.SpaceID, LogicalAccountID: query.LogicalAccountID, TagID: query.TagID,
+		Accepts: []portfolioscope.Kind{portfolioscope.KindLogical, portfolioscope.KindTag},
+	})
+	if err != nil {
+		return nil, err
 	}
 
 	return ro.ListCashflows(ctx, store.CashflowListQuery{
 		SpaceID:           spaceID,
-		LogicalAccountIDs: accountIDs,
+		LogicalAccountIDs: scope.IDs,
 		Status:            query.Status,
 		FromMS:            query.FromMS,
 		ToMS:              query.ToMS,
