@@ -26,7 +26,7 @@ func TestHandlerWiresMetricsIntoCommonStockKlinePipeline(t *testing.T) {
 	pipeline := &KlinePipeline{Router: router, CandidateChain: []string{"sina", "tencent"}, MarketID: StockCNSpaceID, SpaceID: StockCNSpaceID, DatasetID: testStockDatasetID, Now: func() time.Time { return now }}
 	handler := &Handler{
 		NewStorage: func() (Storage, error) { return storage, nil },
-		NewKlinePipeline: func(s Storage, marketID string, instrument marketdata.InstrumentType, frequency, _ string, _ *FeedLimits) (*KlinePipeline, error) {
+		NewKlinePipeline: func(s Storage, marketID string, instrument marketdata.InstrumentType, frequency, _ string, _ *FeedLimits, _ bool) (*KlinePipeline, error) {
 			require.Equal(t, StockCNSpaceID, marketID)
 			require.Equal(t, marketdata.InstrumentEquity, instrument, "请求没写品种时按市场的标的规则由 market_type 决定")
 			require.Equal(t, "1m", frequency)
@@ -62,7 +62,7 @@ func TestHandleRequestUsesCryptoSwapPipeline(t *testing.T) {
 	var gotLimits *FeedLimits
 	handler := &Handler{
 		NewStorage: func() (Storage, error) { return storage, nil },
-		NewKlinePipeline: func(s Storage, marketID string, got marketdata.InstrumentType, _, provider string, limits *FeedLimits) (*KlinePipeline, error) {
+		NewKlinePipeline: func(s Storage, marketID string, got marketdata.InstrumentType, _, provider string, limits *FeedLimits, _ bool) (*KlinePipeline, error) {
 			require.Equal(t, "crypto", marketID)
 			require.Equal(t, "binance", provider)
 			product, gotLimits = got, limits
@@ -102,7 +102,7 @@ func TestHandleRequestAlignsStaleSpotSourceOntoSwapPipeline(t *testing.T) {
 	storage := &pipelineStorage{}
 	handler := &Handler{
 		NewStorage: func() (Storage, error) { return storage, nil },
-		NewKlinePipeline: func(s Storage, _ string, got marketdata.InstrumentType, _, _ string, _ *FeedLimits) (*KlinePipeline, error) {
+		NewKlinePipeline: func(s Storage, _ string, got marketdata.InstrumentType, _, _ string, _ *FeedLimits, _ bool) (*KlinePipeline, error) {
 			return &KlinePipeline{
 				Router: router, Storage: s, CandidateChain: []string{"binance"}, MarketID: "crypto",
 				InstrumentType: got, DatasetID: "dataset_binance_kline_1m",

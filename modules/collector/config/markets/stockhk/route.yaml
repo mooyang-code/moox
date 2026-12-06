@@ -17,3 +17,10 @@ klines:
     providers:
       - {id: eastmoney, source_id: stockhk_http, weight: 1, role: primary}
       - {id: tencent, source_id: stockhk_minute_http, weight: 1, role: fallback}
+    # 补缺口、补历史用的候选链（强制重取仍用上面的 providers）：通达信扩展行情（MAC 协议，端口 7727）是主源，回看超过 3 年。
+    # 收盘约 96% 与东方财富一致，成交量偏大（中位 3%，含碎股），时间逐根对齐（2026-12-06 实测，见 docs/模块/采集.md 第 4c 节）。
+    # 通达信声明 60 分钟数据延迟：终点在最近 60 分钟内的区间跳过它，由东方财富取，东方财富失败再由腾讯取当天分时合成的近似值。
+    backfill_providers:
+      - {id: tdx, source_id: mac_7727, weight: 1, role: primary}
+      - {id: eastmoney, source_id: stockhk_http, weight: 1, role: fallback}
+      - {id: tencent, source_id: stockhk_minute_http, weight: 1, role: fallback}

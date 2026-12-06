@@ -23,6 +23,7 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn/tdx"
 	"github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn/tencent"
 	hkeastmoney "github.com/mooyang-code/moox/modules/collector/internal/sources/stockhk/eastmoney"
+	hktdx "github.com/mooyang-code/moox/modules/collector/internal/sources/stockhk/tdx"
 	hktencent "github.com/mooyang-code/moox/modules/collector/internal/sources/stockhk/tencent"
 	uscnbc "github.com/mooyang-code/moox/modules/collector/internal/sources/stockus/cnbc"
 	usdatahub "github.com/mooyang-code/moox/modules/collector/internal/sources/stockus/datahub"
@@ -105,11 +106,7 @@ func build() *marketdata.Catalog {
 			if len(s.Hosts) > 0 {
 				host = s.Hosts[0]
 			}
-			port := s.Port
-			if port <= 0 {
-				port = 7709
-			}
-			return tdx.New(tdx.Config{Host: host, Port: port, Timeout: s.RateLimit.RequestTimeout, RateLimit: s.RateLimit, MaxBarsPerRequest: s.MaxBarsPerRequest}), nil
+			return tdx.New(tdx.Config{Host: host, Timeout: s.RateLimit.RequestTimeout, RateLimit: s.RateLimit, MaxBarsPerRequest: s.MaxBarsPerRequest}), nil
 		}),
 		// A 股日线的附加字段来源（复权、行业、财务、股本与换手率、大盘资金流、宏观货币、个股资金流、公司公告）：不取 K 线、不进路由配置，限速参数来自各自的数据源配置文件。
 		entry(stockcn, marketdata.InstrumentEquity, "sina_hfq", "hfq_http", func(deps marketdata.Deps) (marketdata.MarketProvider, error) {
@@ -136,10 +133,15 @@ func build() *marketdata.Catalog {
 		entry(stockcn, marketdata.InstrumentEquity, "cninfo_notice", "notice_http", func(deps marketdata.Deps) (marketdata.MarketProvider, error) {
 			return cninfonotice.New(cninfonotice.Config{RateLimit: deps.Settings.RateLimit}), nil
 		}),
-		// 港股股票：K 线来源按 config/markets/stockhk/route.yaml 分配，东方财富是主源，只取 K 线；腾讯备源在下面。
+		// 港股股票：K 线来源按 config/markets/stockhk/route.yaml 分配，实时采集东方财富是主源，只取 K 线；补采的通达信、腾讯备源在下面。
 		routedEntry(stockhk, marketdata.InstrumentEquity, "eastmoney", hkeastmoney.DefaultSourceID, func(deps marketdata.Deps) (marketdata.MarketProvider, error) {
 			s := deps.Settings
 			return hkeastmoney.New(hkeastmoney.Config{BaseURL: s.BaseURL, KlineEndpoint: s.KlineEndpoint, SourceID: deps.SourceID, RateLimit: s.RateLimit, MaxBarsPerRequest: s.MaxBarsPerRequest}), nil
+		}),
+		// 港股 5m K 线的补采来源（通达信扩展行情 MAC 协议）：只在补缺口、补历史的候选链里（route.yaml 的 backfill_providers）。
+		routedEntry(stockhk, marketdata.InstrumentEquity, "tdx", hktdx.SourceID, func(deps marketdata.Deps) (marketdata.MarketProvider, error) {
+			s := deps.Settings
+			return hktdx.New(hktdx.Config{Hosts: s.Hosts, Timeout: s.RateLimit.RequestTimeout, RateLimit: s.RateLimit, MaxBarsPerRequest: s.MaxBarsPerRequest}), nil
 		}),
 		// 港股：恒生指数成分来源（腾讯），只取指数成分，不取 K 线、不取全部标的。
 		entry(stockhk, marketdata.InstrumentEquity, "tencent", hktencent.DefaultSourceID, fixed(func() marketdata.MarketProvider { return hktencent.New(hktencent.Config{}) })),

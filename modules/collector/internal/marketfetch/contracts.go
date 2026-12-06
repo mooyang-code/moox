@@ -68,6 +68,12 @@ type Request struct {
 	CompleteOnly bool `json:"complete_only,omitempty"`
 }
 
+// UsesBackfillChain 报告这次请求用不用路由的补采候选链（KlineRoute.BackfillProviders）：只有补缺口、补历史用。
+// 强制重取（收市后整天重取、手工 --force，CompleteOnly）改写的是实时采集写好、策略已经用过的行，要和实时同一条链。
+func (r Request) UsesBackfillChain() bool {
+	return r.BatchKind == domain.BatchKindBackfill && !r.CompleteOnly
+}
+
 func bindRequestTargetPeriodIdentity(request *Request) {
 	if request == nil || !request.RequirePeriodCommit || len(request.Targets) == 0 {
 		return
