@@ -4,7 +4,24 @@ import { describe, expect, it, vi } from "vitest";
 import FundSettingsForm from "./fund-settings-form.vue";
 import OrderSettingsForm from "./order-settings-form.vue";
 import { defaultFundSettings } from "./fund-settings-form";
-import { defaultOrderSettings } from "./order-settings-form";
+import type { OrderSettings } from "@/api/trade/settings";
+
+// Trade 返回的有效设置（已补齐默认值）
+const servedOrder = (): OrderSettings => ({
+  rebalance_threshold_mode: "TARGET_RATIO",
+  rebalance_threshold_ratio: "0.05",
+  min_notional_spot: "10",
+  min_notional_swap: "5",
+  max_child_notional: "100000",
+  randomize_split: false,
+  batch_interval_seconds: 0,
+  order_mode: "PSEUDO_MARKET",
+  slippage_step: "0.015",
+  slippage_max: "0.06",
+  max_attempts: 4,
+  resting_ratio: "0",
+  resting_ttl_seconds: 0
+});
 
 Object.defineProperty(window, "matchMedia", {
   writable: true,
@@ -20,7 +37,7 @@ function inputOf(wrapper: ReturnType<typeof mount>, label: string): HTMLInputEle
 // 详情页每 5 秒整体换一次组合对象：内容没变的新对象不能把正在改的输入还原；内容真的变了（保存后重读）才重置。
 describe("设置表单被轮询刷新时", () => {
   it("下单设置：内容相同的新对象不冲掉未保存的修改，内容变了才重置", async () => {
-    const wrapper = mount(OrderSettingsForm, { props: { settings: defaultOrderSettings() }, global: { plugins: [ArcoVue] } });
+    const wrapper = mount(OrderSettingsForm, { props: { settings: servedOrder() }, global: { plugins: [ArcoVue] } });
     const input = inputOf(wrapper, "现货最小下单额");
     const original = input.value;
     await wrapper
@@ -30,10 +47,10 @@ describe("设置表单被轮询刷新时", () => {
       .setValue("20");
     expect(input.value).toBe("20");
 
-    await wrapper.setProps({ settings: { ...defaultOrderSettings() } });
+    await wrapper.setProps({ settings: { ...servedOrder() } });
     expect(input.value, "内容相同的新对象").toBe("20");
 
-    await wrapper.setProps({ settings: { ...defaultOrderSettings(), min_notional_spot: "33" } });
+    await wrapper.setProps({ settings: { ...servedOrder(), min_notional_spot: "33" } });
     expect(input.value, "已保存的内容变了").toBe("33");
     expect(original).not.toBe("33");
   });

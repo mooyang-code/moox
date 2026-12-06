@@ -25,22 +25,15 @@ export interface FundSettingsModel {
 
 /**
  * 哪些项在表单里显示：BNB、小额兑换、稳定币保证金只对币安实盘组合生效，模拟盘和含非币安成员的组合不显示；
- * 保证金率监控只要组合里有币安或 OKX 生产实盘永续成员就生效，
- * 模拟盘、测试网和没有被监控成员的组合不显示。
+ * 保证金率监控是否适用由 Trade 在 LogicalAccount.margin_monitor_applicable 上给出，前端不另判。
  */
 export interface FundFormScope {
   /** 模拟盘组合没有资金维护任务 */
   paper?: boolean;
   /** 含非币安成员：BNB 与稳定币相关项只适用于币安 */
   nonBinance?: boolean;
-  /** 测试网组合：保证金率监控不监控测试网 */
-  testnet?: boolean;
-  /**
-   * 组合里有会被监控的实盘账户：启用的成员、执行账户已启用、生产实盘、**开通了永续**、交易所是币安或 OKX
-   * （后端 marginmonitor 就按这个口径监控；停用的成员、只开现货的账户、测试网都不被监控，不算）。
-   * 不传按有处理，只有明确传 false（没有这样的账户，例如只开现货）才隐藏。
-   */
-  hasMonitoredLive?: boolean;
+  /** LogicalAccount.margin_monitor_applicable：只有明确为 true 时显示保证金率监控 */
+  marginMonitorApplicable?: boolean;
   /** 组合的结算币，默认 USDT：稳定币保证金必须含它，保证金币和套利底仓不能写它 */
   settlementAsset?: string;
   /** 组合里有币安普通账户（现货、合约两个钱包；统一账户不算）：BNB 保留金额旁要说明补买只到现货钱包 */
@@ -67,16 +60,15 @@ export function showsLiveOnlyFields(scope: FundFormScope = {}): boolean {
   return !scope.paper && !scope.nonBinance;
 }
 
-/** 保证金率监控：模拟盘、测试网不监控；没有币安或 OKX 生产实盘永续成员的组合也不监控。纯 OKX 与混合实盘组合照常显示。 */
+/** 保证金率监控是否显示：只看 Trade 给出的适用范围。 */
 export function showsMarginMonitor(scope: FundFormScope = {}): boolean {
-  return !scope.paper && !scope.testnet && scope.hasMonitoredLive !== false;
+  return scope.marginMonitorApplicable === true;
 }
 
 /** 保证金率监控不显示时给用户的说明；显示时返回空串。模拟盘的整体说明由表单另给，这里也返回空串。 */
 export function marginMonitorHiddenNote(scope: FundFormScope = {}): string {
   if (showsMarginMonitor(scope) || scope.paper) return "";
-  if (scope.testnet) return "保证金率监控只对生产环境的实盘组合生效，测试网组合不显示";
-  return "这个组合没有会被监控的实盘账户（币安或 OKX 生产实盘、已启用、开通了永续），保证金率监控不生效";
+  return "这个组合不在保证金率监控的范围内（只监控生产环境已启用、开通了永续的币安或 OKX 实盘账户），保证金率监控不生效";
 }
 
 /** 监控区块不显示时，这四项不可编辑也不校验，提交时沿用库里已存的值，不能用默认值把它们悄悄重置。 */
@@ -97,7 +89,7 @@ export function withStoredMarginMonitor(
 }
 
 /** 这次保存会把保证金率监控从开着改成关闭：生产、测试网组合要先确认；模拟盘不监控，不用确认。 */
-export function turnsOffMarginMonitor(stored: FundSettings | undefined, next: FundSettings, paper: boolean): boolean {
+export function turnsOffMarginMonitor(stored: FundSettings | undefined, next: Partial<FundSettings>, paper: boolean): boolean {
   return !paper && Boolean(next.margin_monitor_disabled) && !stored?.margin_monitor_disabled;
 }
 
@@ -269,19 +261,18 @@ function recordOf(list: AssetRow[]): Record<string, string> | undefined {
 const orUndefined = (value: string): string | undefined => value.trim() || undefined;
 
 /**
- * 币安实盘专属项（BNB、小额兑换、稳定币保证金）不显示时按默认值提交，不带过期的旧值；
+ * 币安实盘专属项（BNB、小额兑换、稳定币保证金）不显示时不带（Trade 对缺省项按默认值生效），不带过期的旧值；
  * 保证金率监控四项一律按 model 提交，不显示时调用方先用 withStoredMarginMonitor 换成库里已存的值。
  */
 export function buildFundSettingsRequest(model: FundSettingsModel, scope: FundFormScope = {}): FundSettings {
   const base = parseAssetList(model.arbitrage_base_assets);
   const liveOnly = showsLiveOnlyFields(scope);
-  const defaults = defaultFundSettings();
   return {
     reserve_ratio: model.reserve_ratio.trim(),
-    bnb_discount: liveOnly ? model.bnb_discount : defaults.bnb_discount,
-    bnb_reserve_amount: liveOnly ? model.bnb_reserve_amount.trim() : defaults.bnb_reserve_amount,
-    dust_convert_enabled: liveOnly ? model.dust_convert_enabled : defaults.dust_convert_enabled,
-    dust_convert_interval_days: liveOnly ? model.dust_convert_interval_days : defaults.dust_convert_interval_days,
+    bnb_discount: liveOnly && model.bnb_discount,
+    bnb_reserve_amount: liveOnly ? model.bnb_reserve_amount.trim() : "",
+    dust_convert_enabled: liveOnly && model.dust_convert_enabled,
+    dust_convert_interval_days: liveOnly ? model.dust_convert_interval_days : 0,
     stablecoin_margin: liveOnly ? recordOf(model.stablecoin_margin) : undefined,
     margin_coins: recordOf(model.margin_coins),
     arbitrage_base_assets: base.length > 0 ? base : undefined,

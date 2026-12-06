@@ -152,8 +152,8 @@ import {
 /**
  * 资金设置表单，可以独立挂载：当前设置由父组件传入，点保存只发出 save 事件（带校验过的设置），
  * 由父组件调用 updateLogicalAccountFundSettings 并重新取组合账户；点还原发出 refresh，让父组件重新取数。
- * paper、nonBinance 为真时不显示仅币安实盘生效的项；保证金率监控只对生产环境的币安、OKX 实盘永续生效，
- * paper、testnet 为真或 hasMonitoredLive 为 false 时不显示（不校验，提交库里已存的值，不重置）。
+ * paper、nonBinance 为真时不显示仅币安实盘生效的项；保证金率监控只在 marginMonitorApplicable 为 true 时显示
+ * （不显示时不校验，提交库里已存的值，不重置）。
  */
 const props = defineProps<{
   settings?: FundSettings;
@@ -164,10 +164,8 @@ const props = defineProps<{
   paper?: boolean;
   /** 组合里有非币安成员。父组件要把停用成员也算上（后端按全部成员判断，包括停用的） */
   nonBinance?: boolean;
-  /** 测试网组合（不监控保证金率）。父组件按交易账户的环境传入 */
-  testnet?: boolean;
-  /** 组合里有会被监控的实盘账户：启用的成员、账户已启用、生产实盘、币安或 OKX、开通了永续（停用成员、只开现货的账户不算）；不传按有处理 */
-  hasMonitoredLive?: boolean;
+  /** LogicalAccount.margin_monitor_applicable：Trade 给出的保证金率监控适用范围 */
+  marginMonitorApplicable?: boolean;
   /** 组合的结算币，默认 USDT：稳定币保证金必须含它，保证金币和底仓不能写它 */
   settlementAsset?: string;
   /** 组合里有币安普通账户（不含统一账户）：BNB 保留金额旁显示补买范围的说明 */
@@ -177,13 +175,12 @@ const props = defineProps<{
   /** 嵌在设置页里时不显示自己的保存、还原按钮，由页面统一的保存条调用 submit */
   embedded?: boolean;
 }>();
-const emit = defineEmits<{ save: [settings: FundSettings]; refresh: []; dirty: [value: boolean] }>();
+const emit = defineEmits<{ save: [settings: Partial<FundSettings>]; refresh: []; dirty: [value: boolean] }>();
 
 const scope = computed(() => ({
   paper: props.paper,
   nonBinance: props.nonBinance,
-  testnet: props.testnet,
-  hasMonitoredLive: props.hasMonitoredLive,
+  marginMonitorApplicable: props.marginMonitorApplicable,
   settlementAsset: props.settlementAsset,
   standardAccount: props.standardAccount
 }));
@@ -205,9 +202,9 @@ function reset() {
 // 详情页每 5 秒整体换一次组合对象：只有保存的设置内容真的变了才重置表单，否则正在改的内容会被悄悄还原。
 watch(() => JSON.stringify(props.settings ?? null), reset);
 
-// 已保存的设置读不出来（或个别数值读不出来）时的出路：用户确认后按默认值整个覆盖（由父组件调保存接口）。
+// 已保存的设置读不出来（或个别数值读不出来）时的出路：用户确认后提交空设置整个覆盖（由父组件调保存接口），Trade 对空设置按默认值生效。
 function resetToDefault() {
-  emit("save", buildFundSettingsRequest(fundSettingsToModel(defaultFundSettings()), scope.value));
+  emit("save", {});
 }
 
 function restore() {

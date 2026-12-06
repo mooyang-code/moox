@@ -134,8 +134,9 @@ describe("fund settings form", () => {
       expect(request).toMatchObject({
         reserve_ratio: "0.05",
         bnb_discount: false,
-        bnb_reserve_amount: "0",
-        dust_convert_enabled: false
+        bnb_reserve_amount: "",
+        dust_convert_enabled: false,
+        dust_convert_interval_days: 0
       });
       expect(request.stablecoin_margin).toBeUndefined();
     }
@@ -174,6 +175,8 @@ describe("fund settings form", () => {
 
   describe("保证金率监控", () => {
     const withMargin = (extra: Partial<ReturnType<typeof fundSettingsToModel>>) => ({ ...fundSettingsToModel(), ...extra });
+    /** Trade 判定这个组合在保证金率监控范围内 */
+    const shown: FundFormScope = { marginMonitorApplicable: true };
 
     it("读不到的字段按默认值显示：三个阈值留空、监控开着", () => {
       const model = fundSettingsToModel({ reserve_ratio: "0" } as Parameters<typeof fundSettingsToModel>[0]);
@@ -204,74 +207,66 @@ describe("fund settings form", () => {
     });
 
     it("留空取默认值，校验通过", () => {
-      expect(validateFundSettingsModel(withMargin({}))).toBe("");
-      expect(validateFundSettingsModel(withMargin({ margin_ratio_threshold: "  " }))).toBe("");
+      expect(validateFundSettingsModel(withMargin({}), shown)).toBe("");
+      expect(validateFundSettingsModel(withMargin({ margin_ratio_threshold: "  " }), shown)).toBe("");
     });
 
     it("保证金率阈值必须大于 0 且不超过 10", () => {
       for (const value of ["0", "10.01", "-1", "abc", "1e-1"]) {
-        expect(validateFundSettingsModel(withMargin({ margin_ratio_threshold: value }))).toContain("普通账户触发阈值");
+        expect(validateFundSettingsModel(withMargin({ margin_ratio_threshold: value }), shown)).toContain("普通账户触发阈值");
       }
       for (const value of ["0.01", "0.5", "10"]) {
-        expect(validateFundSettingsModel(withMargin({ margin_ratio_threshold: value }))).toBe("");
+        expect(validateFundSettingsModel(withMargin({ margin_ratio_threshold: value }), shown)).toBe("");
       }
     });
 
     it("uniMMR 阈值必须大于 1 且不超过 100", () => {
       for (const value of ["1", "0.9", "100.5", "x"]) {
-        expect(validateFundSettingsModel(withMargin({ unified_mmr_threshold: value }))).toContain("统一账户触发阈值");
+        expect(validateFundSettingsModel(withMargin({ unified_mmr_threshold: value }), shown)).toContain("统一账户触发阈值");
       }
       for (const value of ["1.01", "1.5", "100"]) {
-        expect(validateFundSettingsModel(withMargin({ unified_mmr_threshold: value }))).toBe("");
+        expect(validateFundSettingsModel(withMargin({ unified_mmr_threshold: value }), shown)).toBe("");
       }
     });
 
     it("减仓比例必须大于 0 且小于 1", () => {
       for (const value of ["0", "1", "1.5", "-0.1", "x"]) {
-        expect(validateFundSettingsModel(withMargin({ margin_reduce_ratio: value }))).toContain("触发后减仓比例");
+        expect(validateFundSettingsModel(withMargin({ margin_reduce_ratio: value }), shown)).toContain("触发后减仓比例");
       }
       for (const value of ["0.0001", "0.1", "0.9999"]) {
-        expect(validateFundSettingsModel(withMargin({ margin_reduce_ratio: value }))).toBe("");
+        expect(validateFundSettingsModel(withMargin({ margin_reduce_ratio: value }), shown)).toBe("");
       }
     });
 
     it("监控关闭时填了不合法的值也照样拒绝，和后端一致", () => {
-      expect(validateFundSettingsModel(withMargin({ margin_monitor_disabled: true, margin_reduce_ratio: "1" }))).toContain(
+      expect(validateFundSettingsModel(withMargin({ margin_monitor_disabled: true, margin_reduce_ratio: "1" }), shown)).toContain(
         "触发后减仓比例"
       );
     });
 
-    it("显示条件：模拟盘、测试网、没有被监控的生产实盘永续成员隐藏；纯币安、纯 OKX 与混合组合都显示", () => {
-      expect(showsMarginMonitor()).toBe(true);
-      expect(showsMarginMonitor({ nonBinance: false, testnet: false, hasMonitoredLive: true })).toBe(true);
+    it("显示条件只看 Trade 给出的 margin_monitor_applicable：明确为 true 才显示", () => {
+      expect(showsMarginMonitor(shown)).toBe(true);
       // 纯 OKX 或混合生产实盘永续组合：隐藏币安专属项，但显示保证金率监控
-      expect(showsMarginMonitor({ nonBinance: true, hasMonitoredLive: true })).toBe(true);
-      expect(showsLiveOnlyFields({ nonBinance: true, hasMonitoredLive: true })).toBe(false);
-      expect(showsMarginMonitor({ paper: true, hasMonitoredLive: true })).toBe(false);
-      expect(showsMarginMonitor({ testnet: true, hasMonitoredLive: true })).toBe(false);
-      // 没有开通永续的生产实盘成员（如纯现货组合）
-      expect(showsMarginMonitor({ nonBinance: true, hasMonitoredLive: false })).toBe(false);
-      expect(showsMarginMonitor({ nonBinance: false, hasMonitoredLive: false })).toBe(false);
-      expect(showsMarginMonitor({ paper: true, testnet: true, nonBinance: true, hasMonitoredLive: false })).toBe(false);
+      expect(showsMarginMonitor({ nonBinance: true, marginMonitorApplicable: true })).toBe(true);
+      expect(showsLiveOnlyFields({ nonBinance: true, marginMonitorApplicable: true })).toBe(false);
+      expect(showsMarginMonitor()).toBe(false);
+      expect(showsMarginMonitor({ marginMonitorApplicable: false })).toBe(false);
     });
 
     it("校验：隐藏时不拦截保存，显示时照常拦截", () => {
       const bad = withMargin({ margin_reduce_ratio: "1" });
-      expect(validateFundSettingsModel(bad, { hasMonitoredLive: true, nonBinance: true })).toContain("触发后减仓比例");
-      for (const scope of [{ paper: true }, { testnet: true }, { nonBinance: true, hasMonitoredLive: false }]) {
+      expect(validateFundSettingsModel(bad, { marginMonitorApplicable: true, nonBinance: true })).toContain("触发后减仓比例");
+      for (const scope of [{ paper: true }, {}, { nonBinance: true, marginMonitorApplicable: false }]) {
         expect(validateFundSettingsModel(bad, scope)).toBe("");
       }
     });
 
-    it("隐藏时的说明按原因分别写；模拟盘由整体说明负责", () => {
-      expect(marginMonitorHiddenNote()).toBe("");
+    it("隐藏时给出说明；模拟盘由整体说明负责", () => {
+      expect(marginMonitorHiddenNote(shown)).toBe("");
       expect(marginMonitorHiddenNote({ paper: true })).toBe("");
-      expect(marginMonitorHiddenNote({ hasMonitoredLive: true, nonBinance: true })).toBe("");
-      expect(marginMonitorHiddenNote({ testnet: true, hasMonitoredLive: true })).toContain("只对生产环境的实盘组合生效");
-      expect(marginMonitorHiddenNote({ testnet: true, hasMonitoredLive: false })).toContain("只对生产环境");
-      expect(marginMonitorHiddenNote({ nonBinance: true, hasMonitoredLive: false })).toContain(
-        "没有会被监控的实盘账户（币安或 OKX 生产实盘、已启用、开通了永续），保证金率监控不生效"
-      );
+      expect(marginMonitorHiddenNote({ marginMonitorApplicable: true, nonBinance: true })).toBe("");
+      expect(marginMonitorHiddenNote({ nonBinance: true, marginMonitorApplicable: false })).toContain("保证金率监控不生效");
+      expect(marginMonitorHiddenNote()).toContain("只监控生产环境已启用、开通了永续的币安或 OKX 实盘账户");
     });
 
     it("提交时去掉空白，空值不带字段；开关按所填提交", () => {
@@ -302,7 +297,7 @@ describe("fund settings form", () => {
       buildFundSettingsRequest(withStoredMarginMonitor(edited ?? fundSettingsToModel(stored), stored, scope), scope);
 
     it("隐藏时提交库里已存的值，不重置为默认值", () => {
-      const scopes: FundFormScope[] = [{ paper: true }, { testnet: true }, { nonBinance: true, hasMonitoredLive: false }];
+      const scopes: FundFormScope[] = [{ paper: true }, {}, { nonBinance: true, marginMonitorApplicable: false }];
       for (const scope of scopes) {
         expect(submitWith(scope)).toMatchObject({
           margin_ratio_threshold: "0.2",
@@ -315,7 +310,7 @@ describe("fund settings form", () => {
 
     it("隐藏时即使表单里的值被改过（显示状态切到隐藏），也只提交库里已存的值", () => {
       const edited = { ...fundSettingsToModel(stored), margin_ratio_threshold: "9", margin_monitor_disabled: false };
-      const request = submitWith({ testnet: true }, edited);
+      const request = submitWith({ marginMonitorApplicable: false }, edited);
       expect(request.margin_ratio_threshold).toBe("0.2");
       expect(request.margin_monitor_disabled).toBe(true);
     });
@@ -330,7 +325,7 @@ describe("fund settings form", () => {
     });
 
     it("纯 OKX 与混合组合保存不重置阈值：已存 0.2 且关闭监控，改别的项保存后原样提交", () => {
-      const scope: FundFormScope = { nonBinance: true, hasMonitoredLive: true };
+      const scope: FundFormScope = { nonBinance: true, marginMonitorApplicable: true };
       const model = { ...fundSettingsToModel({ ...stored, margin_ratio_threshold: "0.2" }), reserve_ratio: "0.1" };
       expect(validateFundSettingsModel(model, scope)).toBe("");
       expect(submitWith(scope, model)).toMatchObject({
