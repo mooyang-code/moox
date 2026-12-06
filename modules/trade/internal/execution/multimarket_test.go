@@ -9,6 +9,7 @@ import (
 
 	"github.com/mooyang-code/moox/modules/trade/internal/domain/shared"
 	"github.com/mooyang-code/moox/modules/trade/internal/exchange"
+	"github.com/mooyang-code/moox/modules/trade/internal/infra/store"
 	"github.com/stretchr/testify/require"
 )
 
@@ -17,6 +18,8 @@ type marketStub struct {
 	market exchange.MarketType
 	wallet exchange.Wallet
 	at     time.Time
+	// noEquity 模拟币安现货：只给余额，不给权益。
+	noEquity bool
 
 	mu     sync.Mutex
 	placed []exchange.OrderRequest
@@ -44,11 +47,15 @@ func (s *marketStub) GetOrderByExchangeID(_ context.Context, key exchange.Symbol
 	return exchange.Order{Market: s.market, ExchangeSymbol: key.Symbol, ExchangeOrderID: id}, nil
 }
 func (s *marketStub) GetAccountSnapshot(context.Context) (exchange.AccountSnapshot, error) {
-	return exchange.AccountSnapshot{
+	snapshot := exchange.AccountSnapshot{
 		Balances: []exchange.AssetBalance{{Wallet: s.wallet, Asset: "USDT", Total: shared.MustDecimal("10")}},
 		Equity:   shared.MustDecimal("10"), AvailableFunds: shared.MustDecimal("5"), ExchangeUpdatedAt: s.at,
 		Present: exchange.AccountSnapshotPresence{Balances: true, Equity: true, AvailableFunds: true, UsedMargin: true, MaintenanceMargin: true, UnrealizedPnL: true},
-	}, nil
+	}
+	if s.noEquity {
+		snapshot.Equity, snapshot.Present.Equity = shared.Zero(), false
+	}
+	return snapshot, nil
 }
 func (s *marketStub) ListPositionSnapshots(context.Context) ([]exchange.Position, error) {
 	return []exchange.Position{{Market: s.market, ExchangeSymbol: "BTCUSDT"}}, nil
@@ -218,4 +225,16 @@ func TestRegistryBindsOneAdapterPerMarketAndWrapsMultiMarket(t *testing.T) {
 		_, err := registry.Bind(invalid, exchange.Credential{APIKey: "k", APISecret: "s"})
 		require.Error(t, err, name)
 	}
+}
+
+// 币安普通账户现货不给权益：合约钱包的权益不能冒充整户总权益，合并结果不报权益，落库留空。
+func TestMultiMarketDropsPartialEquity(t *testing.T) {
+	router, spot, _ := newTwoMarket(t)
+	spot.noEquity = true
+	snapshot, err := router.GetAccountSnapshot(context.Background())
+	require.NoError(t, err)
+	require.False(t, snapshot.Present.Equity)
+	require.True(t, snapshot.Equity.IsZero())
+	require.Len(t, snapshot.Balances, 2, "余额照常合并")
+	require.Empty(t, store.SnapshotFromExchange(snapshot).Equity)
 }
