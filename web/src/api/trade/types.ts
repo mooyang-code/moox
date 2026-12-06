@@ -171,6 +171,8 @@ export interface LogicalAccount {
   nav_sparkline?: string[];
   /** 距成立以来历史高点的当前回撤（非负小数，0.12 表示回撤 12%）；只在列表接口里返回 */
   current_drawdown?: string;
+  /** 保证金率监控是否适用于这个组合（只读，由 Trade 按成员判断）；资金设置据此显示监控区块 */
+  margin_monitor_applicable?: boolean;
 }
 
 export interface Order {
