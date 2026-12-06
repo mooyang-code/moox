@@ -77,10 +77,12 @@ type setupDeps struct {
 	previewBackup func(context.Context, string, *setupSnapshot) (int, int, error)
 	// backupBeforeWipe 在清空已装好的系统前自动导出密钥与告警渠道，原子覆盖写入 moox.backup。
 	backupBeforeWipe func(context.Context, string, *setupSnapshot, string) (setupBackupOutput, error)
-	// restoreBackupSecrets 在控制机 Admin 就绪后、部署其余主机前，本机有 moox.backup 就按覆盖导入其中的密钥。
-	restoreBackupSecrets func(context.Context, string, *setupSnapshot) (*setupRestoreBackupSummary, error)
-	// restoreBackupChannels 在全部组件（含 Monitor）就绪之后、完整初始化之前，本机有 moox.backup 就按地址幂等覆盖导入其中的告警渠道。
-	restoreBackupChannels func(context.Context, string, *setupSnapshot) (*setupRestoreBackupSummary, error)
+	// restoreBackupSecrets 在控制机 Admin 就绪后、部署其余主机前，本机有 moox.backup 就导入其中的密钥；
+	// 最后一个参数 overwrite 为 false（续装）时同一密钥 ID 已存在就跳过，不覆盖。
+	restoreBackupSecrets func(context.Context, string, *setupSnapshot, bool) (*setupRestoreBackupSummary, error)
+	// restoreBackupChannels 在全部组件（含 Monitor）就绪之后、完整初始化之前，本机有 moox.backup 就按地址导入其中的告警渠道；
+	// 最后一个参数 overwrite 为 false（续装）时地址已存在的渠道跳过，不覆盖。
+	restoreBackupChannels func(context.Context, string, *setupSnapshot, bool) (*setupRestoreBackupSummary, error)
 	regionCloud           func(*setupSnapshot, string) (setupFunctionCloud, error)
 }
 
