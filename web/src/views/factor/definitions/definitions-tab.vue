@@ -109,6 +109,7 @@ import { Message, Modal } from "@arco-design/web-vue";
 import { deleteFactor, deleteFactorCategory, listFactors, setFactorCategory, upsertFactorCategory } from "@/api/factor";
 import { readAllPages } from "@/api/read-all-pages";
 import type { FactorCategory, FactorInfo, FactorTask, FactorTaskInfo } from "@/api/factor/types";
+import { useSpaceStore } from "@/store/modules/space";
 import { createLatestRequestGuard } from "@/utils/latest-request";
 import DefinitionBatchBar from "./definition-batch-bar.vue";
 import DefinitionTable from "./definition-table.vue";
@@ -121,6 +122,7 @@ import {
   moveFactorsToCategory,
   orderedCategories,
   usageCounts,
+  usageScope,
   type DefinitionFilters,
   type UsageFilter
 } from "./definitions-model";
@@ -146,6 +148,7 @@ const PAGE_SIZE = 500;
 
 const route = useRoute();
 const router = useRouter();
+const spaceStore = useSpaceStore();
 
 const filters = reactive<DefinitionFilters>({ type: "", usage: "all", keyword: "" });
 const searchKeyword = ref("");
@@ -177,16 +180,14 @@ const emptyText = computed(() =>
   filters.keyword || filters.type || filters.usage !== "all" ? "没有符合条件的因子定义" : "当前范围暂无因子定义"
 );
 
-function labelOfTask(taskId: string) {
-  const info = props.tasks.find((item: FactorTaskInfo) => item.factor_task.task_id === taskId);
-  return info ? props.taskLabelOf(info.factor_task) : taskId;
-}
+/** 引用是全部空间的：当前空间的显示任务名，其他空间的标出空间名；编辑、删除按全部引用判断。 */
+const scope = computed(() => usageScope(props.spaceId, spaceStore.spaces, props.tasks, props.taskLabelOf));
 
 const rows = computed(() =>
   definitionRows(
     filteredWithoutCategory.value.filter(item => !selectedCategory.value || categoryOf(item.factor) === selectedCategory.value),
     props.categories,
-    labelOfTask
+    scope.value
   )
 );
 

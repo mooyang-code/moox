@@ -37,23 +37,20 @@
         saveError
       }}</a-alert>
       <a-alert v-if="readOnly" type="warning" show-icon class="editor-alert">
-        <template v-if="enabledUsages.length">
-          该因子在 {{ enabledUsages.length }} 个计算任务中处于启用状态，需要先停用后才能编辑。
+        <template v-if="localEnabled.length">
+          该因子在当前空间有 {{ localEnabled.length }} 个启用中的成员，需要先停用后才能编辑。
         </template>
-        <template v-if="otherSpaceEnabled">
-          其他空间有 {{ otherSpaceEnabled }} 个启用中的成员在用这个因子，需要先在那个空间停用后才能编辑。
+        <template v-if="otherEnabled.length">
+          {{ otherSpacesText(enabledUsages, scope) }}有 {{ otherEnabled.length }}
+          个启用中的成员在用这个因子，需要先到对应空间停用后才能编辑。
         </template>
         <div class="usage-row">
-          <button
-            v-for="chip in enabledUsages"
-            :key="chip.taskId"
-            type="button"
-            class="usage-chip"
-            @click="openTask(chip.taskId)"
-          >
+          <button v-for="chip in localEnabled" :key="chip.key" type="button" class="usage-chip" @click="openTask(chip.taskId)">
             {{ chip.label }}
           </button>
-          <a-button v-if="enabledUsages.length" size="mini" type="primary" @click="openTask('')">去计算任务</a-button>
+          <!-- 其他空间的引用只标出空间名，不跳转：当前空间里没有这个任务 -->
+          <span v-for="chip in otherEnabled" :key="chip.key" class="usage-chip usage-chip--other">{{ chip.label }}</span>
+          <a-button v-if="localEnabled.length" size="mini" type="primary" @click="openTask('')">去计算任务</a-button>
           <a-button size="mini" @click="saveAsNew">另存为新因子</a-button>
         </div>
       </a-alert>
@@ -328,6 +325,7 @@ import { isTimeSeriesDataKind } from "@/views/data/shared/metadata-utils";
 import { useSpaceStore } from "@/store/modules/space";
 import AddFactorModal from "@/views/factor/compute-tasks/add-factor-modal.vue";
 import { addFactorState } from "@/views/factor/compute-tasks/compute-tasks-model";
+import { otherSpacesText, usageChips, usageScope } from "@/views/factor/definitions/definitions-model";
 
 defineOptions({ name: "FactorEditor" });
 
@@ -435,19 +433,14 @@ const functionGroups = computed(() => {
     .filter(group => group.items.length);
 });
 
-function taskLabelOf(taskId: string) {
-  const info = store.tasks.find((item: FactorTaskInfo) => item.factor_task.task_id === taskId);
-  return info ? store.taskLabel(info.factor_task) : taskId;
-}
-
-const enabledUsages = computed(() =>
-  usages.value
-    .filter(usage => usage.status === "enabled")
-    .map(usage => ({ taskId: usage.task_id, label: taskLabelOf(usage.task_id) }))
-);
-// 其他空间启用着的成员也挡住编辑（后端按全量引用校验），只是看不到是哪个任务。
-const otherSpaceEnabled = ref(0);
-const readOnly = computed(() => editing.value && (enabledUsages.value.length > 0 || otherSpaceEnabled.value > 0));
+// 引用是全部空间的：任一空间有启用中的成员都挡住编辑（与后端校验一致）。芯片按当前空间与它的计算任务现算，
+// 切换空间后跟着刷新，不重读定义（已加载的定义可能有未保存的修改）。
+const scope = computed(() => usageScope(spaceStore.selectedSpaceId, spaceStore.spaces, store.tasks, store.taskLabel));
+const enabledUsages = computed(() => usages.value.filter(usage => usage.status === "enabled"));
+const enabledChips = computed(() => usageChips(enabledUsages.value, scope.value));
+const localEnabled = computed(() => enabledChips.value.filter(chip => !chip.otherSpace));
+const otherEnabled = computed(() => enabledChips.value.filter(chip => chip.otherSpace));
+const readOnly = computed(() => editing.value && enabledChips.value.length > 0);
 
 function formatCell(value: number | null) {
   if (value === null) return "null";
@@ -459,7 +452,6 @@ function resetForm(next = blankFactorForm()) {
   Object.assign(form, next);
   original.value = JSON.stringify(form);
   usages.value = [];
-  otherSpaceEnabled.value = 0;
   saveError.value = "";
   previewResult.value = null;
   previewDone.value = false;
@@ -484,7 +476,6 @@ async function load() {
     if (!token.isLatest()) return;
     resetForm(formFromDefinition(rsp.factor));
     usages.value = rsp.usages || [];
-    otherSpaceEnabled.value = rsp.other_space_enabled_count ?? 0;
   } catch (error) {
     // 切换空间造成的取消不是失败：空间监听会重新加载
     if (token.isLatest() && !(error instanceof StaleSpaceRequestError)) {
@@ -710,7 +701,6 @@ async function onAddedToTask() {
     const rsp = await getFactor(id);
     if (id !== factorId.value) return;
     usages.value = rsp.usages || [];
-    otherSpaceEnabled.value = rsp.other_space_enabled_count ?? 0;
   } catch {
     // 只用于刷新使用情况；读不到时保留原样，下次进入页面再读。
   }
@@ -842,6 +832,11 @@ watch(factorId, () => saveScope.invalidate());
   border: 1px solid var(--color-border-2);
   border-radius: 10px;
   cursor: pointer;
+}
+
+.usage-chip--other {
+  border-style: dashed;
+  cursor: default;
 }
 
 .mono {

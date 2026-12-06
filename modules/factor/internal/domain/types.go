@@ -187,7 +187,9 @@ func (m MemberDef) ProgramKey(taskID string) string { return taskID + "/" + m.Ke
 
 // FactorUsage 是引用某个定义的一个任务成员。
 type FactorUsage struct {
-	TaskID    string
+	TaskID string
+	// SpaceID 是任务所属的空间。
+	SpaceID   string
 	MemberKey string
 	Status    string
 	// Params 是成员的固定参数，或可变成员的默认参数。

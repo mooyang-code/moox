@@ -67,6 +67,7 @@ vi.mock("@arco-design/web-vue", () => ({
   Modal: { confirm: (options: { onOk: () => unknown }) => options.onOk() }
 }));
 
+import { useSpaceStore } from "@/store/modules/space";
 import DefinitionsPage from "./index.vue";
 
 const info = (id: string, category?: string): FactorInfo => ({
@@ -204,7 +205,7 @@ describe("factor definitions page", () => {
     await flushPromises();
     expect(wrapper.text()).toContain("请先在顶部选择空间");
 
-    // 切回因子定义后，选择/切换空间仍会重新加载列表以同步当前空间的使用情况
+    // 切回因子定义后，选择/切换空间仍会重新加载列表，使用情况按新的当前空间区分本空间与其他空间
     const defTab = wrapper.findAll("[role='tab']").find(btn => btn.text().includes("因子定义"));
     await defTab!.trigger("click");
     await flushPromises();
@@ -249,6 +250,42 @@ describe("factor definitions page", () => {
     await flushPromises();
     expect(rowIds(wrapper)).toEqual(["Ma", "Ema"]);
     expect((wrapper.get("input.keyword").element as HTMLInputElement).value).toBe("ma");
+  });
+
+  it("使用情况列出全部空间的引用：其他空间的标出空间名且不能点，编辑和删除照样被挡住", async () => {
+    const spaceStore = useSpaceStore();
+    spaceStore.spaces = [
+      { space_id: "crypto", name: "加密货币" },
+      { space_id: "stockcn", name: "A股" }
+    ] as typeof spaceStore.spaces;
+    mocks.storeTasks!.value = [
+      { factor_task: { task_id: "ftask_a", space_id: "crypto", name: "合约一分钟", frequency: "1m" }, members: [] }
+    ];
+    const ma = info("Ma", "trend");
+    ma.usages = [
+      { task_id: "ftask_a", space_id: "crypto", member_key: "ma", status: "disabled" },
+      { task_id: "ftask_b", space_id: "stockcn", member_key: "ma__5", status: "enabled" }
+    ];
+    mocks.listFactors.mockResolvedValue({ factors: [ma, info("Ema", "trend")], page_result: { has_more: false } });
+    mocks.spaceId!.value = "crypto";
+    const wrapper = mountPage();
+    await flushPromises();
+
+    const [row, idleRow] = wrapper.findAll(".row");
+    const other = row.get(".usage-chip--other");
+    expect(other.element.tagName).toBe("SPAN");
+    expect(other.text()).toBe("A股 · ftask_b");
+    expect(row.get("button[aria-label='编辑定义']").attributes("disabled")).toBeDefined();
+    expect(row.get("button[aria-label='删除定义']").attributes("disabled")).toBeDefined();
+    expect(idleRow.text()).toContain("未被使用");
+    expect(idleRow.get("button[aria-label='编辑定义']").attributes("disabled")).toBeUndefined();
+
+    const local = row.get("button.usage-chip");
+    expect(local.text()).toBe("合约一分钟 · 1m");
+    await local.trigger("click");
+    expect(mocks.push).toHaveBeenCalledWith({ path: "/factor/tasks", query: { detail: "ftask_a" } });
+    wrapper.unmount();
+    spaceStore.spaces = [];
   });
 
   it("点行打开详情抽屉，点编辑不打开", async () => {
