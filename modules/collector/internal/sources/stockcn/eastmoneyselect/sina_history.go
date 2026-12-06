@@ -7,6 +7,7 @@ import (
 	"html"
 	"io"
 	"math"
+	"net/http"
 	"regexp"
 	"sort"
 	"strconv"
@@ -72,7 +73,7 @@ func (p *Provider) fetchSinaShareHistory(ctx context.Context, code, stockType st
 		return nil, fmt.Errorf("取 %s 历史股本（%s）：%w", code, stockType, err)
 	}
 	if !found {
-		return nil, fmt.Errorf("取 %s 历史股本（%s）：%w: status=404", code, stockType, marketdata.ErrHTTPStatus)
+		return nil, fmt.Errorf("取 %s 历史股本（%s）：%w", code, stockType, marketdata.HTTPStatusError(http.StatusNotFound))
 	}
 	changes, err := parseSinaShareHistory(body)
 	if err != nil {

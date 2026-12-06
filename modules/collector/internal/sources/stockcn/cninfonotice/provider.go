@@ -252,7 +252,7 @@ func (p *Provider) downloadOrgIDs(ctx context.Context) (map[string]string, error
 		return nil, fmt.Errorf("拉取巨潮股票对照表：%w", err)
 	}
 	if !found {
-		return nil, fmt.Errorf("拉取巨潮股票对照表：%w: status=404", marketdata.ErrHTTPStatus)
+		return nil, fmt.Errorf("拉取巨潮股票对照表：%w", marketdata.HTTPStatusError(http.StatusNotFound))
 	}
 	var payload struct {
 		StockList []struct {
@@ -312,7 +312,7 @@ func (p *Provider) fetchPrimary(ctx context.Context, symbol, code string, window
 				return nil, true, fmt.Errorf("查询巨潮公告 %s 第 %d 页：%w", seDate, page, reqErr)
 			}
 			if !found {
-				return nil, true, fmt.Errorf("查询巨潮公告 %s 第 %d 页：%w: status=404", seDate, page, marketdata.ErrHTTPStatus)
+				return nil, true, fmt.Errorf("查询巨潮公告 %s 第 %d 页：%w", seDate, page, marketdata.HTTPStatusError(http.StatusNotFound))
 			}
 			resp, parseErr := parseCNINFOQueryResp(body)
 			if parseErr != nil {

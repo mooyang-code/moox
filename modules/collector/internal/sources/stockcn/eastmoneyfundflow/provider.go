@@ -181,7 +181,7 @@ func (p *Provider) download(ctx context.Context) (*snapshot, error) {
 		return nil, fmt.Errorf("取东方财富大盘资金流：%w", err)
 	}
 	if !found {
-		return nil, fmt.Errorf("取东方财富大盘资金流：%w: status=404", marketdata.ErrHTTPStatus)
+		return nil, fmt.Errorf("取东方财富大盘资金流：%w", marketdata.HTTPStatusError(http.StatusNotFound))
 	}
 	snap, err := parseFundFlow(body)
 	if err != nil {

@@ -4,13 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/collector/internal/httpclient"
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
 	commonsrc "github.com/mooyang-code/moox/modules/collector/internal/sources/stockcn"
 )
@@ -111,25 +111,9 @@ func (p *Provider) FetchKlines(ctx context.Context, req marketdata.KlineRequest)
 		"_var":  {period + "_today"},
 		"param": {strings.Join([]string{req.ProviderSymbol, period, "", strconv.Itoa(requestLimit)}, ",")},
 	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, p.baseURL+p.klineEndpoint+"?"+query.Encode(), nil)
+	body, err := marketdata.FetchBody(ctx, p.client, httpclient.Request{URL: p.baseURL + p.klineEndpoint + "?" + query.Encode(), MaxBody: 4 << 20})
 	if err != nil {
 		return nil, err
-	}
-	httpReq.Header.Set("User-Agent", "moox-collector/1.0")
-	resp, err := p.client.Do(httpReq)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", marketdata.ErrTimeout, err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusTooManyRequests {
-		return nil, marketdata.ErrRateLimited
-	}
-	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("%w: status=%d", marketdata.ErrHTTPStatus, resp.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil {
-		return nil, fmt.Errorf("%w: read response body: %v", marketdata.ErrProtocol, err)
 	}
 	raw := strings.TrimSpace(string(body))
 	if index := strings.Index(raw, "="); index >= 0 {

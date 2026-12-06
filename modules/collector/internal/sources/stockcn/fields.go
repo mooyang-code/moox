@@ -2,14 +2,12 @@ package stockcn
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
-	"strings"
 	"time"
 
+	"github.com/mooyang-code/moox/modules/collector/internal/httpclient"
 	"github.com/mooyang-code/moox/modules/collector/internal/marketdata"
 	"github.com/mooyang-code/moox/packages/stockquote"
 	"golang.org/x/time/rate"
@@ -71,17 +69,16 @@ func (h *FieldHTTP) WithHeaders(headers map[string]string) *FieldHTTP {
 }
 
 // Get 发一次 GET。404 时 found 为 false（来源没有这个标的）；其他非 2xx、超时、响应体不完整都返回错误。
-// Go 的 HTTP 客户端默认带 Accept-Encoding: gzip 并自动解压，这里不手工设置。
 func (h *FieldHTTP) Get(ctx context.Context, rawURL string) (body []byte, found bool, err error) {
-	return h.do(ctx, http.MethodGet, rawURL, "", "")
+	return h.do(ctx, httpclient.Request{URL: rawURL, Headers: h.headers, MaxBody: h.maxBody})
 }
 
 // PostForm 发一次 application/x-www-form-urlencoded POST；状态码、超时与大小上限处理与 Get 一致。
 func (h *FieldHTTP) PostForm(ctx context.Context, rawURL string, form url.Values) (body []byte, found bool, err error) {
-	return h.do(ctx, http.MethodPost, rawURL, "application/x-www-form-urlencoded; charset=UTF-8", form.Encode())
+	return h.do(ctx, httpclient.Request{URL: rawURL, Form: form, Headers: h.headers, MaxBody: h.maxBody})
 }
 
-func (h *FieldHTTP) do(ctx context.Context, method, rawURL, contentType, payload string) (body []byte, found bool, err error) {
+func (h *FieldHTTP) do(ctx context.Context, req httpclient.Request) (body []byte, found bool, err error) {
 	if err := h.limiter.Wait(ctx); err != nil {
 		return nil, false, fmt.Errorf("%w: 等待限速：%v", marketdata.ErrTimeout, err)
 	}
@@ -96,43 +93,12 @@ func (h *FieldHTTP) do(ctx context.Context, method, rawURL, contentType, payload
 		ctx, cancel = context.WithTimeout(ctx, h.timeout)
 		defer cancel()
 	}
-	var bodyReader io.Reader
-	if payload != "" {
-		bodyReader = strings.NewReader(payload)
+	body, err = marketdata.FetchBody(ctx, h.client, req)
+	if status, ok := marketdata.HTTPStatus(err); ok && status == http.StatusNotFound {
+		return nil, false, nil
 	}
-	req, err := http.NewRequestWithContext(ctx, method, rawURL, bodyReader)
 	if err != nil {
 		return nil, false, err
-	}
-	req.Header.Set("User-Agent", "moox-collector/1.0")
-	for name, value := range h.headers {
-		req.Header.Set(name, value)
-	}
-	if contentType != "" {
-		req.Header.Set("Content-Type", contentType)
-	}
-	resp, err := h.client.Do(req)
-	if err != nil {
-		return nil, false, fmt.Errorf("%w: %v", marketdata.ErrTimeout, err)
-	}
-	defer resp.Body.Close()
-	switch {
-	case resp.StatusCode == http.StatusNotFound:
-		return nil, false, nil
-	case resp.StatusCode == http.StatusTooManyRequests:
-		return nil, false, marketdata.ErrRateLimited
-	case resp.StatusCode < 200 || resp.StatusCode >= 300:
-		return nil, false, fmt.Errorf("%w: status=%d", marketdata.ErrHTTPStatus, resp.StatusCode)
-	}
-	body, err = io.ReadAll(io.LimitReader(resp.Body, h.maxBody+1))
-	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-			return nil, false, fmt.Errorf("%w: 读取响应：%v", marketdata.ErrTimeout, err)
-		}
-		return nil, false, fmt.Errorf("%w: 读取响应：%v", marketdata.ErrProtocol, err)
-	}
-	if int64(len(body)) > h.maxBody {
-		return nil, false, fmt.Errorf("%w: 响应超过 %d 字节", marketdata.ErrProtocol, h.maxBody)
 	}
 	return body, true, nil
 }

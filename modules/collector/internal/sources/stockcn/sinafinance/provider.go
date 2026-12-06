@@ -155,7 +155,7 @@ func (p *Provider) FetchFields(ctx context.Context, req marketdata.FieldRequest)
 		query := url.Values{"paperCode": {symbol}, "source": {table}, "type": {"0"}, "page": {"1"}, "num": {strconv.Itoa(periods)}}
 		body, found, err := p.http.Get(ctx, p.baseURL+"/cn/api/openapi.php/CompanyFinanceService.getFinanceReport2022?"+query.Encode())
 		if err == nil && !found {
-			err = fmt.Errorf("%w: status=404", marketdata.ErrHTTPStatus)
+			err = marketdata.HTTPStatusError(http.StatusNotFound)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("取 %s 财务报表 %s：%w", symbol, table, err)

@@ -18,7 +18,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"slices"
@@ -245,31 +244,11 @@ func (p *Provider) fetchMinutes(ctx context.Context, symbol string, start, end t
 		return nil, nil
 	}
 	path := barsPath + "/" + url.PathEscape(symbol) + "/1M/" + start.In(newYork).Format("20060102150405") + "/" + end.In(newYork).Format("20060102150405") + "/unadjusted/EST5EDT.json"
-	ctx, finish := httpclient.TraceRequest(ctx, Host)
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, p.baseURL+path, nil)
+	body, err := marketdata.FetchBody(ctx, p.client, httpclient.Request{
+		URL: p.baseURL + path, Headers: map[string]string{"User-Agent": userAgent, "Accept": "application/json"}, MaxBody: maxBody,
+	})
 	if err != nil {
-		finish(nil, err)
 		return nil, err
-	}
-	request.Header.Set("User-Agent", userAgent)
-	request.Header.Set("Accept", "application/json")
-	response, err := p.client.Do(request)
-	if err != nil {
-		finish(nil, err)
-		return nil, fmt.Errorf("%w: %v", marketdata.ErrTimeout, err)
-	}
-	defer response.Body.Close()
-	if response.StatusCode >= 400 {
-		finish(response, &httpclient.StatusError{StatusCode: response.StatusCode})
-		if response.StatusCode == http.StatusTooManyRequests {
-			return nil, marketdata.ErrRateLimited
-		}
-		return nil, fmt.Errorf("%w: status=%d", marketdata.ErrHTTPStatus, response.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(response.Body, maxBody))
-	finish(response, err)
-	if err != nil {
-		return nil, fmt.Errorf("%w: 读取返回内容：%v", marketdata.ErrProtocol, err)
 	}
 	minutes, err := parseMinutes(body, symbol)
 	if err != nil {
