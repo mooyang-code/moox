@@ -11,7 +11,7 @@ func init() {
 	rpcGroupShort["factor task"] = "因子计算任务"
 	rpcGroupShort["factor member"] = "计算任务的因子成员"
 	rpcGroupShort["factor recalc"] = "历史补算作业"
-	rpcGroupShort["factor engine"] = "因子引擎：本地时序边界与字段探查（经网关访问 EngineControl）"
+	rpcGroupShort["factor engine"] = "因子引擎：本地时序探查与离线维护（EngineControl / moox-factor-engine）"
 
 	factorFlags := []rpcFlag{
 		reqFlag("factor-id", "factor.factor_id", "因子 ID"),

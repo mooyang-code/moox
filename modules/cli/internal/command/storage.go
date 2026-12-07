@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
@@ -80,55 +79,17 @@ func (a storageMaintenanceAction) command() *cobra.Command {
 	}
 }
 
-// hasCLIFlag 判断参数里是否给了某个 flag（--name、--name=v、-name、-name=v）。
-func hasCLIFlag(args []string, name string) bool {
-	bare := strings.TrimPrefix(name, "--")
-	for _, arg := range args {
-		if arg == "--" {
-			return false
-		}
-		for _, prefix := range []string{"--", "-"} {
-			if arg == prefix+bare || strings.HasPrefix(arg, prefix+bare+"=") {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // storageRemoteArgs 组装存储机上执行的参数：补路径默认值；支持预览的动作没给 --yes 时加 --dry-run。
 func storageRemoteArgs(action storageMaintenanceAction, deployRoot string, args []string) []string {
-	remote := append([]string{}, args...)
+	var defaults map[string]string
 	if action.Defaults != nil {
-		defaults := action.Defaults(deployRoot)
-		names := make([]string, 0, len(defaults))
-		for name := range defaults {
-			names = append(names, name)
-		}
-		sort.Strings(names)
-		for _, name := range names {
-			if !hasCLIFlag(remote, name) {
-				remote = append(remote, name, defaults[name])
-			}
-		}
+		defaults = action.Defaults(deployRoot)
 	}
+	remote := appendDefaultFlags(args, defaults)
 	if action.DryRun && !hasCLIFlag(remote, "--yes") && !hasCLIFlag(remote, "--dry-run") {
 		remote = append(remote, "--dry-run")
 	}
 	return remote
-}
-
-// takeFlag 取出并移除参数里的 --name value 或 --name=value；没有时返回空串与原参数。
-func takeFlag(args []string, name string) (value string, rest []string, found bool) {
-	for i, arg := range args {
-		switch {
-		case arg == name && i+1 < len(args):
-			return args[i+1], append(append([]string{}, args[:i]...), args[i+2:]...), true
-		case strings.HasPrefix(arg, name+"="):
-			return strings.TrimPrefix(arg, name+"="), append(append([]string{}, args[:i]...), args[i+1:]...), true
-		}
-	}
-	return "", args, false
 }
 
 // storageRemoteScript 在存储机上执行动作：输出先落到维护日志再回显，SSH 中断时结果（如 repair-view 的进度）不会丢；退出码原样返回。
@@ -146,28 +107,15 @@ func runStorageMaintenance(cmd *cobra.Command, action storageMaintenanceAction, 
 		return err
 	}
 	defer remote.Close()
-	root := remote.manifest.Paths.DeployRoot
-	if hostID == "" {
-		hostID = remote.manifest.ComponentHost("storage-primary")
-	}
-	if hostID == "" {
-		return errors.New("moox.toml 里没有部署 storage-primary，请用 --host 指定存储机")
-	}
-	argv := []string{"sh", "-c", storageRemoteScript, "sh", path.Join(root, "logs", "storage-maintenance"), action.Action,
-		path.Join(root, "bin", "moox-storage-cli"), action.Action}
-	argv = append(argv, storageRemoteArgs(action, root, args)...)
-	ctx, cancel := context.WithTimeout(cmd.Context(), 2*time.Hour)
-	defer cancel()
-	result, err := remote.Exec(ctx, hostID, argv, nil)
-	_, _ = io.WriteString(cmd.OutOrStdout(), result.Stdout)
-	_, _ = io.WriteString(cmd.ErrOrStderr(), result.Stderr)
+	hostID, err = resolveRemoteHost(remote.manifest, hostID, "storage-primary", false)
 	if err != nil {
-		if result.ExitCode != 0 {
-			return &hostExitError{code: result.ExitCode}
-		}
 		return err
 	}
-	return nil
+	root := resolveDeployRoot(remote.manifest)
+	argv := []string{"sh", "-c", storageRemoteScript, "sh", path.Join(root, "logs", "storage-maintenance"), action.Action,
+		remoteBinaryPath(remote.manifest, "moox-storage-cli"), action.Action}
+	argv = append(argv, storageRemoteArgs(action, root, args)...)
+	return execRemoteTool(cmd.Context(), cmd, remote, hostID, argv, nil, 2*time.Hour)
 }
 
 func runStorageMaintenanceBinaryAction(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, action string, args []string) error {

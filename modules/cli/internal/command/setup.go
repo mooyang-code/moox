@@ -100,6 +100,7 @@ func newSetupCommand(deps setupDeps) *cobra.Command {
 		newSetupInstallCommand(deps),
 		newSetupBackupCommand(deps),
 		newSetupRestoreCommand(deps),
+		newSetupSetPasswordCommand(),
 		newSetupOperatorCommand(deps),
 		newSetupDeployCommand(deps),
 		newSetupInitCommand(deps),
