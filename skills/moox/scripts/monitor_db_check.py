@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""只读检查 Monitor 的 SQLite（在控制机上运行，由 monitor-db-check.sh 经 SSH 送过去执行）。
+"""只读检查 Monitor 的 SQLite（在控制机上运行，由 monitor-db-check.sh 经 moox-cli host exec 或 SSH 执行）。
 
-这是 moox-cli doctor alerts 的补充深挖，回答“首页为什么提示有问题需要处理”时概览之外的几个问题：哪些告警还没恢复、最近一次检查结果是什么、
-检查表里各类检查有多少、哪些视图的指标序列静默了、最近的告警事件。
+这是 moox-cli doctor alerts 的补充深挖，回答“首页为什么提示有问题需要处理”时概览之外的几个问题：
+哪些告警还没恢复、最近一次检查结果是什么、检查表里各类检查有多少、哪些视图的指标序列静默了、
+最近的告警事件与推送失败记录（send_failed 事件与日志）。
 只用标准库，以只读方式打开数据库，不写任何东西。
 """
 import datetime
@@ -14,6 +15,12 @@ import sys
 DB = os.environ.get("MOOX_MONITOR_DB", "/data/moox/data/monitor/monitor.db")
 LOG = os.environ.get("MOOX_MONITOR_LOG", "/data/moox/logs/monitor/trpc.log")
 NO_DATA_AFTER = datetime.timedelta(minutes=2)
+NOTIFY_FAIL_PATTERNS = (
+    "monitor alert notification failed",
+    "monitor alert send failure not recorded",
+    "send alert notification",
+    "alert notification partially failed",
+)
 
 
 def parse(ts):
@@ -77,6 +84,17 @@ def main():
     for created, event_type, space, check_id, title in events:
         print(f"- {ago(created, now)} {event_type} {space}/{check_id}（{title}）")
 
+    section("告警推送失败事件（t_monitor_alert_events 中 c_event_type = send_failed）")
+    send_failed = list(db.execute(
+        "SELECT c_created_at, c_space_id, c_check_id, c_title, c_message FROM t_monitor_alert_events "
+        "WHERE c_event_type = 'send_failed' ORDER BY c_created_at DESC, c_id DESC LIMIT 10"
+    ))
+    if not send_failed:
+        print("没有。")
+    for created, space, check_id, title, message in send_failed:
+        detail = f"：{message}" if message else ""
+        print(f"- {ago(created, now)} send_failed {space}/{check_id}（{title}）{detail}")
+
     section("静默超过 2 分钟的视图输出水位序列")
     quiet = 0
     try:
@@ -95,13 +113,13 @@ def main():
     if not quiet and series:
         print("没有。")
     elif quiet:
-        print("周期不短于 5 分钟的视图容忍一个周期加 5 分钟；分钟级视图静默超过 2 分钟会判停止上报。"
-              "最后上报停在很久以前的多半是已删除或停用的视图。")
+        print("单条视图序列在休市或无新数据时静默不会触发停报告警；仅当 storage-view 整体长时间停止上报时才触发 producer stale。"
+              "最后上报停在很久以前的多半是已删除、停用或当前处于休市的视图序列。")
 
     section("Monitor 日志里的告警推送失败（最近几条）")
     if os.path.exists(LOG):
         lines = [l.rstrip() for l in open(LOG, encoding="utf-8", errors="replace")
-                 if "send alert notification" in l or "alert notification partially failed" in l]
+                 if any(pat in l for pat in NOTIFY_FAIL_PATTERNS)]
         for line in lines[-5:]:
             print(line[:400])
         if not lines:

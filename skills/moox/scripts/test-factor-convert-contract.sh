@@ -120,4 +120,81 @@ python3 "${CHECK}" rows-to-csv "${TMP}/rows.json" --output "${TMP}/rows.csv" 2>/
 expected=$'data_time,subject_id,series_tag,close,volume\n2026-10-18T00:00:00Z,BTC-USDT,t,100.0,\n2026-10-18T00:01:00Z,BTC-USDT,t,101.5,12.0'
 [[ "$(tr -d '\r' < "${TMP}/rows.csv")" == "${expected}" ]] || fail "rows-to-csv 输出不符合约定"
 
+# 回归 1：factor-expr.sh 优先调用 MOOX_CLI factor local（不依赖 Go 工具链）
+cat > "${TMP}/fake-moox-cli" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$*"
+SH
+chmod +x "${TMP}/fake-moox-cli"
+fake_out="$(MOOX_CLI="${TMP}/fake-moox-cli" "${FX}" check --library demo.yaml)"
+[[ "${fake_out}" == "factor local check --library demo.yaml" ]] || fail "MOOX_CLI 应透传给 factor local：${fake_out}"
+
+# 回归 2：rows-to-csv 遇到 string_value / bool_value / __params 不崩溃，且默认跳过 __params
+cat > "${TMP}/rows_mixed.json" <<'EOF'
+{
+  "rows": [
+    {
+      "key": {
+        "time_series": {
+          "subject_id": "600519.SH",
+          "data_time": "2026-10-18T07:00:00+00:00",
+          "series_tag": ""
+        }
+      },
+      "fields": [
+        {"field_id": "close", "value": {"double_value": 1500.5}},
+        {"field_id": "instrument_name", "value": {"string_value": "贵州茅台"}},
+        {"field_id": "is_st", "value": {"bool_value": false}},
+        {"field_id": "__params", "value": {"string_value": "{\"w\":20}"}}
+      ]
+    }
+  ]
+}
+EOF
+python3 "${CHECK}" rows-to-csv "${TMP}/rows_mixed.json" --output "${TMP}/rows_mixed.csv" 2>/dev/null
+mixed_expected=$'data_time,subject_id,series_tag,close,instrument_name,is_st\n2026-10-18T07:00:00Z,600519.SH,,1500.5,贵州茅台,false'
+[[ "$(tr -d '\r' < "${TMP}/rows_mixed.csv")" == "${mixed_expected}" ]] || fail "rows-to-csv 混合类型输出不对：$(cat "${TMP}/rows_mixed.csv")"
+
+# 回归 3：生产复核假阴性防护（actual 含 --start 之前预热行时，--start 处突然为空不能当暖机放行）+ --no-warmup-null + max_rel_error 含 mismatch + 编译失败 check.jsonl 清晰报错 + 45m 规范周期
+python3 "${CHECK}" synthetic --subjects 1 --bars 10 --freq 45m --output "${TMP}/bars45.csv"
+[[ "$(wc -l < "${TMP}/bars45.csv" | tr -d ' ')" == 11 ]] || fail "45m 规范频率应被支持"
+
+cat > "${TMP}/prod_exp.csv" <<'EOF'
+data_time,subject_id,series_tag,f1
+2026-10-01T00:05:00Z,S0,t,10.0
+2026-10-01T00:06:00Z,S0,t,11.0
+EOF
+cat > "${TMP}/prod_act_null.csv" <<'EOF'
+data_time,subject_id,series_tag,f1
+2026-10-01T00:00:00Z,S0,t,5.0
+2026-10-01T00:01:00Z,S0,t,6.0
+2026-10-01T00:02:00Z,S0,t,7.0
+2026-10-01T00:03:00Z,S0,t,8.0
+2026-10-01T00:04:00Z,S0,t,9.0
+2026-10-01T00:05:00Z,S0,t,
+2026-10-01T00:06:00Z,S0,t,11.0
+EOF
+if python3 "${CHECK}" compare --expected "${TMP}/prod_exp.csv" --actual "${TMP}/prod_act_null.csv" --freq 1m --lookback 5 --start 2026-10-01T00:05:00Z >/dev/null; then
+  fail "actual 已有预热数据时，--start 处的新空不得被当暖机放行"
+fi
+if python3 "${CHECK}" compare --expected "${TMP}/prod_exp.csv" --actual "${TMP}/prod_exp.csv" --freq 1m --lookback 5 --no-warmup-null --report "${TMP}/ok_rep.json" >/dev/null; then
+  :
+else
+  fail "完全一致时 --no-warmup-null 应通过"
+fi
+cat > "${TMP}/prod_act_bad.csv" <<'EOF'
+data_time,subject_id,series_tag,f1
+2026-10-01T00:05:00Z,S0,t,15.0
+2026-10-01T00:06:00Z,S0,t,11.0
+EOF
+python3 "${CHECK}" compare --expected "${TMP}/prod_exp.csv" --actual "${TMP}/prod_act_bad.csv" --freq 1m --lookback 2 --report "${TMP}/bad_rep.json" >/dev/null && fail "超差必须失败" || true
+python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["columns"]["f1"]["max_rel_error"] >= 0.49, r' "${TMP}/bad_rep.json" || fail "max_rel_error 应包含 mismatch 点"
+
+printf '{"factor_id":"broken","ok":false,"error":{"message":"syntax boom"}}\n' > "${TMP}/bad_check.jsonl"
+set +e
+bad_check_out="$(python3 "${CHECK}" compare --expected "${TMP}/prod_exp.csv" --actual "${TMP}/prod_exp.csv" --freq 1m --check "${TMP}/bad_check.jsonl" --factor-id broken 2>&1)"
+rc=$?
+set -e
+[[ ${rc} -ne 0 ]] && grep -q "编译失败" <<<"${bad_check_out}" || fail "编译失败的 check.jsonl 应清晰报错而非 KeyError：${bad_check_out}"
+
 echo "factor convert contract passed"
