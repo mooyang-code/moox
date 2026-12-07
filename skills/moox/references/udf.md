@@ -6,7 +6,7 @@ DSL 表达不了的**那一步算法**，用 Rust 写成自定义算子，编译
 
 ## 流程
 
-> **在独立私有 UDF 仓库中运行时**：`publish`、`preview`、`activate`、`list`、`show` 需要连接集群，**必须通过 `--file <moox.toml 绝对路径>` 指定部署配置**（默认读当前目录 `./moox.toml` 会找不到）。首次建空目录需先 `git init`，并在首次 `udf build` 生成 `Cargo.lock` 后把 `Cargo.lock` 一并提交。
+> **在独立私有 UDF 仓库中运行时**：`publish`、`preview`、`activate`、`list`、`show` 需要连接集群，**必须通过 `--file <moox.toml 绝对路径>` 指定部署配置**（默认读当前目录 `./moox.toml` 会找不到）。首次建工作区必须在**完全为空的目录**先运行 `moox-cli udf new`（自动生成工作区与 `Cargo.lock`；若先执行了 `git init`，会因存在 `.git` 非空目录被拒绝），生成后再执行 `git init` 把源码与 `Cargo.lock` 一并提交，最后运行 `moox-cli udf build`。
 
 ```bash
 moox-cli udf new <名称> --sdk-path <moox 目录>/sdk/rust   # 空目录生成工作区（当前尚未打 SDK git tag 时须传 --sdk-path）；已有工作区只添加 crate（名称 ^[a-z][a-z0-9_]{0,47}$）

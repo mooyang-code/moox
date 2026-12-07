@@ -97,8 +97,10 @@ python3 -I "${CHECK}" compare --targets "${TMP}/targets.json" --name A --referen
 set -e
 
 cat > "${TMP}/engine.log" <<'EOF'
-2026-10-27 02:00:01.000	INFO	trpclog/service_name.go:66	factor_period_start task_id=task-a period_time=2026-10-26T17:55:00Z mode=0	{"service_name": "factor-engine"}
+2026-10-27 02:00:01.000	INFO	trpclog/service_name.go:66	factor_period_start task_id=task-a period_time=2026-10-26T17:55:00Z mode=1	{"service_name": "factor-engine"}
 2026-10-27 02:00:05.000	INFO	trpclog/service_name.go:66	factor_period_done task_id=task-a period_time=2026-10-26T17:55:00Z status=complete rows=501 warming=0 duration=4s plan=0s load=200ms compute=3.3s assemble=100ms write=300ms report=50ms	{"service_name": "factor-engine"}
+2026-10-27 05:00:00.000	INFO	trpclog/service_name.go:66	factor_period_start task_id=task-a period_time=2026-10-26T17:55:00Z mode=2	{"service_name": "factor-engine"}
+2026-10-27 05:00:02.000	INFO	trpclog/service_name.go:66	factor_period_done task_id=task-a period_time=2026-10-26T17:55:00Z status=complete rows=501 warming=0 duration=2s plan=0s load=100ms compute=1.5s assemble=100ms write=200ms report=50ms	{"service_name": "factor-engine"}
 2026-10-27 02:00:02.500	INFO	trpclog/service_name.go:66	factor_period_done task_id=task-1m period_time=2026-10-26T17:59:00Z status=complete rows=523 warming=0 duration=1.5s plan=0s load=300ms compute=700ms assemble=70ms write=400ms report=40ms	{"service_name": "factor-engine"}
 2026-10-27 02:01:03.000	INFO	trpclog/service_name.go:66	factor_period_done task_id=task-1m period_time=2026-10-26T18:00:00Z status=degraded rows=523 warming=0 duration=1m2.5s plan=0s load=300ms compute=600ms assemble=70ms write=400ms report=40ms	{"service_name": "factor-engine"}
 EOF
@@ -166,12 +168,16 @@ rc=$?
 set -e
 [[ ${rc} == 1 ]] && grep -q "hold 状态不同" <<<"${hold_bad}" || fail "hold 状态不一致必须报错：${hold_bad}"
 
-# 回归 3：负 Go 时长（跨机时钟偏差）不崩溃 + --factor-logs-json + 股票日线同日匹配
+# 回归 3：负 Go 时长（跨机时钟偏差）不崩溃 + logs query 默认倒序 JSON + 首次失败重试成功不污染耗时 + 股票日线同日匹配
 cat > "${TMP}/factor_logs.json" <<'EOF'
 {
   "rows": [
-    {"logged_at": 1793084401000, "message": "factor_period_start task_id=task-cn period_time=2026-10-27T00:00:00Z mode=0"},
-    {"logged_at": 1793084404000, "message": "factor_period_done task_id=task-cn period_time=2026-10-27T00:00:00Z status=complete rows=300 duration=3s plan=0s load=100ms compute=2.5s assemble=100ms write=200ms report=100ms"}
+    {"logged_at": 1793095200000, "message": "factor_period_done task_id=task-cn period_time=2026-10-27T00:00:00Z status=complete rows=300 duration=1s plan=0s load=50ms compute=800ms assemble=50ms write=50ms report=50ms"},
+    {"logged_at": 1793095199000, "message": "factor_period_start task_id=task-cn period_time=2026-10-27T00:00:00Z mode=2"},
+    {"logged_at": 1793084404000, "message": "factor_period_done task_id=task-cn period_time=2026-10-27T00:00:00Z status=complete rows=300 duration=3s plan=0s load=100ms compute=2.5s assemble=100ms write=200ms report=100ms"},
+    {"logged_at": 1793084401000, "message": "factor_period_start task_id=task-cn period_time=2026-10-27T00:00:00Z mode=1"},
+    {"logged_at": 1793084392000, "message": "factor_period_failed task_id=task-cn period_time=2026-10-27T00:00:00Z error=storage timeout"},
+    {"logged_at": 1793084390000, "message": "factor_period_start task_id=task-cn period_time=2026-10-27T00:00:00Z mode=1"}
   ]
 }
 EOF
@@ -181,7 +187,43 @@ EOF
 cn_lat="$(python3 -I "${CHECK}" latency --factor-logs-json "${TMP}/factor_logs.json" --strategy-log "${TMP}/strategy_neg.log" \
   --pair CN=inst-cn:task-cn --bar-minutes 1440 --since 2026-10-27T07:00:00Z --cold 0 --min-steady 1 --table)"
 grep -q "稳态 1 期" <<<"${cn_lat}" || fail "股票日线与 --factor-logs-json 及负时长解析失败：${cn_lat}"
+grep -q "因子合计=3.00" <<<"${cn_lat}" || fail "倒序日志中首次失败+重试及 mode=2 补算不应污染实时 3.00s 耗时：${cn_lat}"
 cn_lag="$(python3 -I "${CHECK}" task-lag --factor-logs-json "${TMP}/factor_logs.json" --task task-cn --bar-minutes 1440 --close-offset-minutes 420 --boundary 0)"
 grep -q "收盘→完成 p50 4.00" <<<"${cn_lag}" || fail "task-lag --close-offset-minutes 420 应按 07:00Z 收盘计时：${cn_lag}"
+
+# 回归 4：t_strategy_sessions 随机 UUIDv4 字典序逆序时不选旧会话、新开空会话不串旧持仓与跨会话 state，且 compare --trunc 容忍 0.7-0.3 IEEE-754 噪声
+python3 -I - "${TMP}/strategy.sqlite" <<'PY'
+import json, sqlite3, sys
+c = sqlite3.connect(sys.argv[1])
+base = 1793037600000
+c.execute("INSERT INTO t_strategy_defs (c_strategy_id, c_name, c_dsl_yaml, c_dsl_hash) VALUES ('def-1', 'demo', 'name: demo', 'sha256:demo')")
+c.execute("INSERT INTO t_strategy_def_versions (c_dsl_hash, c_dsl_yaml) VALUES ('sha256:demo', 'name: demo')")
+# 同 bar 下旧会话 UUID 字典序更大 ('f999...')，新会话字典序更小 ('1111...') 但 c_started_at 更新且挂载在 t_strategy_instances
+c.execute("INSERT INTO t_strategy_instances (c_instance_id, c_strategy_id, c_space_id, c_session_id) VALUES ('inst-uuid', 'def-1', 'crypto', '11111111-1111-4111-8111-111111111111')")
+c.execute("INSERT INTO t_strategy_sessions (c_session_id, c_instance_id, c_dsl_hash, c_resolved_json, c_started_at, c_closed_at) "
+          "VALUES ('f9999999-9999-4999-8999-999999999999', 'inst-uuid', 'sha256:demo', '{}', 1000, 1500)")
+c.execute("INSERT INTO t_strategy_sessions (c_session_id, c_instance_id, c_dsl_hash, c_resolved_json, c_started_at) "
+          "VALUES ('11111111-1111-4111-8111-111111111111', 'inst-uuid', 'sha256:demo', '{}', 2000)")
+c.execute("INSERT INTO t_strategy_results (c_result_id, c_instance_id, c_session_id, c_bar_end_time, c_valid_until, c_status, c_skip_reason, c_input_json, c_targets_json, c_summary_json) "
+          "VALUES ('r-uuid-old', 'inst-uuid', 'f9999999-9999-4999-8999-999999999999', ?, ?, 'ok', '', '{}', ?, '{}')",
+          (base, base + 300000, json.dumps([{"instrument_id": "OLD-BTC", "market": "spot", "target_weight": "0.5"}])))
+c.execute("INSERT INTO t_strategy_results (c_result_id, c_instance_id, c_session_id, c_bar_end_time, c_valid_until, c_status, c_skip_reason, c_input_json, c_targets_json, c_summary_json) "
+          "VALUES ('r-uuid-new', 'inst-uuid', '11111111-1111-4111-8111-111111111111', ?, ?, 'ok', '', '{}', ?, '{}')",
+          (base, base + 300000, json.dumps([{"instrument_id": "NEW-ETH", "market": "spot", "target_weight": "0.4"}])))
+c.execute("INSERT INTO t_strategy_results (c_result_id, c_instance_id, c_session_id, c_bar_end_time, c_valid_until, c_status, c_skip_reason, c_input_json, c_targets_json, c_summary_json) "
+          "VALUES ('r-uuid-new2', 'inst-uuid', '11111111-1111-4111-8111-111111111111', ?, ?, 'ok', '', '{}', ?, '{}')",
+          (base + 300000, base + 600000, json.dumps([{"instrument_id": "NEW-ETH", "market": "spot", "target_weight": "0.3"}])))
+c.commit()
+PY
+python3 -I "${CHECK}" targets --db "${TMP}/strategy.sqlite" --instance U=inst-uuid --output "${TMP}/targets_uuid.json" 2>/dev/null
+python3 -I -c 'import json,sys; t=json.load(open(sys.argv[1]))["U"]; assert t["2026-10-26T18:00:00Z"]=={"spot:NEW-ETH":"0.4"}, t' "${TMP}/targets_uuid.json" \
+  || fail "应按 t_strategy_instances / c_started_at 选最新会话而非随机 UUIDv4 字典序"
+cat > "${TMP}/ref_noise.csv" <<'EOF'
+bar_end,market,instrument_id,weight
+2026-10-26T18:00:00Z,spot,NEW-ETH,0.39999999999999997
+2026-10-26T18:05:00Z,spot,NEW-ETH,0.30000000000000004
+EOF
+python3 -I "${CHECK}" compare --targets "${TMP}/targets_uuid.json" --name U --reference "${TMP}/ref_noise.csv" --trunc 1e-4 >/dev/null 2>&1 \
+  || fail "compare --trunc 1e-4 应与引擎 precision.go 对齐容忍 1e-13 浮点表示噪声（0.7-0.3=0.4）"
 
 echo "strategy check contract passed"

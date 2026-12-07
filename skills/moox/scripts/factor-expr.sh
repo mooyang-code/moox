@@ -11,8 +11,8 @@
 #   4. 仅在源码仓库且未找到支持 factor local 的 moox-cli 时回退 go build ./packages/factorexpr/cmd/factorexpr。
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "${BASH_SOURCE[0]%/*}" && pwd -P)"
-REPO_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd -P)"
+SCRIPT_DIR="$(CDPATH="" cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+REPO_ROOT="$(CDPATH="" cd -P -- "${SCRIPT_DIR}/../../.." && pwd -P)"
 
 if [[ -n "${MOOX_CLI:-}" ]]; then
   [[ -x "${MOOX_CLI}" ]] || { echo "MOOX_CLI 指向的文件不可执行：${MOOX_CLI}" >&2; exit 1; }
@@ -20,7 +20,9 @@ if [[ -n "${MOOX_CLI:-}" ]]; then
 fi
 
 supports_factor_local() {
-  "$1" factor local check --help 2>&1 | grep -q -- '--library'
+  local help_out
+  help_out="$("$1" factor local check --help 2>/dev/null || true)"
+  [[ "${help_out}" == *"--library"* ]]
 }
 
 if [[ -f "${SCRIPT_DIR}/../find_bin.sh" ]]; then
@@ -28,27 +30,30 @@ if [[ -f "${SCRIPT_DIR}/../find_bin.sh" ]]; then
   if [[ -n "${resolved_cli}" && -x "${resolved_cli}" ]] && supports_factor_local "${resolved_cli}"; then
     exec "${resolved_cli}" factor local "$@"
   fi
-fi
-
-for candidate in "./bin/moox-cli" "${REPO_ROOT}/bin/moox-cli"; do
-  if [[ -x "${candidate}" ]] && supports_factor_local "${candidate}"; then
-    exec "${candidate}" factor local "$@"
+  if [[ -x "${REPO_ROOT}/bin/moox-cli" ]] && supports_factor_local "${REPO_ROOT}/bin/moox-cli"; then
+    exec "${REPO_ROOT}/bin/moox-cli" factor local "$@"
   fi
-done
-
-if command -v moox-cli >/dev/null 2>&1 && supports_factor_local moox-cli; then
-  exec moox-cli factor local "$@"
+else
+  for candidate in "./bin/moox-cli" "${REPO_ROOT}/bin/moox-cli"; do
+    if [[ -x "${candidate}" ]] && supports_factor_local "${candidate}"; then
+      exec "${candidate}" factor local "$@"
+    fi
+  done
+  if command -v moox-cli >/dev/null 2>&1 && supports_factor_local moox-cli; then
+    exec moox-cli factor local "$@"
+  fi
 fi
 
 if [[ ! -f "${REPO_ROOT}/packages/factorexpr/cmd/factorexpr/main.go" ]]; then
-  echo "找不到支持 factor local 的 moox-cli（可设置 MOOX_CLI=./bin/moox-cli 或将 moox-cli 放在 ./bin/moox-cli）" >&2
+  echo "找不到支持 factor local 的 moox-cli（可先 source ${SCRIPT_DIR}/../find_bin.sh 或设置 MOOX_CLI）" >&2
   exit 1
 fi
 command -v go >/dev/null || { echo "需要支持 factor local 的 moox-cli 或 Go 工具链（版本见仓库 .go-version）" >&2; exit 1; }
 
-BIN_DIR="${XDG_CACHE_HOME:-${HOME}/.cache}/moox"
+BIN_DIR="${XDG_CACHE_HOME:-${HOME:-${TMPDIR:-/tmp}}/.cache}/moox"
 mkdir -p "${BIN_DIR}"
 BIN="${BIN_DIR}/factorexpr"
-# 源码仓回退构建：有构建缓存时不到一秒，保证与仓库里的编译器、执行器一致。
-(cd "${REPO_ROOT}" && go build -o "${BIN}" ./packages/factorexpr/cmd/factorexpr)
+# 源码仓回退构建：有构建缓存时不到一秒，先编译到临时路径再原子替换避免并发调用 ETXTBSY。
+(cd "${REPO_ROOT}" && go build -o "${BIN}.tmp.$$" ./packages/factorexpr/cmd/factorexpr)
+mv -f "${BIN}.tmp.$$" "${BIN}"
 exec "${BIN}" "$@"

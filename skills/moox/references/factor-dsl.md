@@ -625,7 +625,7 @@ members:
    python3 "$SKILL_ROOT/scripts/factor_py_check.py" rows-to-csv src.json --output src.csv
    python3 "$SKILL_ROOT/scripts/factor_py_check.py" rows-to-csv prod.json --output prod.csv
    ./bin/moox-cli factor local eval --library lib.yaml --factor-id zf_abs_mean --input src.csv --freq 1m --output local.csv
-   # 生产复核加 --strict-start（严禁把比较区间前 lookback-1 根当暖机新空放行）；宽松算子另加 --no-warmup-null
+   # 生产复核加 --strict-start（严禁把比较区间前 lookback-1 根当暖机新空放行）；宽松算子另加 --no-warmup-null；股票日线/分时市场在 eval 与 compare 两侧都必须加 --observed-grid
    python3 "$SKILL_ROOT/scripts/factor_py_check.py" compare --expected prod.csv --actual local.csv \
      --freq 1m --lookback 40 --start <比较区间起点> --end <止> --strict-start
    ```

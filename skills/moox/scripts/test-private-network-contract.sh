@@ -35,14 +35,17 @@ for required in \
   'public_net_status' \
   'ModifyInstancesVpcAttribute' \
   'EventBus' \
-  'collector function inspect' \
-  './bin/moox-cli setup validate --file ./moox.toml'
+  'collector function inspect'
 do
   grep -Fq -- "${required}" "${REFERENCE}" || fail "reference is missing ${required}"
 done
 
-if grep -Eq 'cat moox.toml|source moox.toml' "${REFERENCE}"; then
-  fail "reference must not instruct agents to dump moox.toml"
+if ! grep -Eq '(\./bin/moox-cli|"\$MOOX_CLI") setup validate --file \./moox\.toml' "${REFERENCE}"; then
+  fail "reference is missing setup validate --file ./moox.toml example"
+fi
+
+if grep -Eq '(cat|source)[[:space:]]+(\./)?moox\.secrets\.toml' "${REFERENCE}" "${SKILL}" "${INSTALL}"; then
+  fail "docs must never instruct agents to cat or source moox.secrets.toml"
 fi
 
 echo 'PASS: skill private-network contract'
