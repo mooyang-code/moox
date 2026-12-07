@@ -5,9 +5,12 @@ import (
 	"context"
 	"crypto/md5"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	collectorpb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
@@ -26,7 +29,22 @@ var newPackageUploadHTTPClient = func() *http.Client {
 	// “server gave HTTP response to HTTPS client”。上传固定走 HTTP/1.1，地址仍是 HTTPS，证书校验不变。
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.ForceAttemptHTTP2 = false
+	// COS 是腾讯云境内地址，直连即可，不看 HTTP(S)_PROXY：本机代理多半是为访问境外服务设的，经它转发 MB 级的 PUT
+	// 会一直卡到超时（v0.0.7 保留更新实测：走代理 2 分钟超时，直连 3 秒）。CLI 到各主机的 SSH 网关本来也是直连。
+	transport.Proxy = nil
 	return &http.Client{Timeout: packageUploadTimeout, Transport: transport}
+}
+
+// redactUploadError 去掉 net/http 报错里带出的完整请求地址，只留协议、主机与路径：COS 预签名地址的查询串里有
+// q-ak（腾讯云 SecretId）与 q-signature，报错会进终端、Agent 上下文和日志。原始 *url.Error 不能留在返回的错误链里。
+// 用 strings.Cut 而不是 url.Parse：地址本身解析失败时（NewRequest 返回的 parse 错误），原串同样要去掉查询串。
+func redactUploadError(err error) error {
+	var urlErr *url.Error
+	if !errors.As(err, &urlErr) {
+		return err
+	}
+	base, _, _ := strings.Cut(urlErr.URL, "?")
+	return &url.Error{Op: urlErr.Op, URL: base, Err: urlErr.Err}
 }
 
 // functionPackageAvailable 是 COS 对象已核对、可以部署的代码包状态（与 Collector 的 store.FunctionPackageAvailable 一致）。
@@ -76,11 +94,11 @@ func (c *Client) UploadPackage(ctx context.Context, req *collectorpb.InitPackage
 
 	putReq, err := http.NewRequestWithContext(ctx, http.MethodPut, initRsp.GetUploadUrl(), bytes.NewReader(data))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("上传到 COS 失败：%w", redactUploadError(err))
 	}
 	putResp, err := newPackageUploadHTTPClient().Do(putReq)
 	if err != nil {
-		return nil, fmt.Errorf("上传到 COS 失败：%w", err)
+		return nil, fmt.Errorf("上传到 COS 失败：%w", redactUploadError(err))
 	}
 	defer putResp.Body.Close()
 	if putResp.StatusCode < 200 || putResp.StatusCode >= 300 {
