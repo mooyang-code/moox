@@ -1,0 +1,637 @@
+<title>实盘组合页面重设计原型</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* 版式：沿用管理台现有的 Arco 配色与表格风格；每页“先一行结论数字，再图，再表”，不用带框的数字卡片堆叠 */
+:root {
+  --bg: #f2f3f5; --surface: #ffffff; --surface-2: #f7f8fa; --line: #e5e6eb;
+  --text-1: #1d2129; --text-2: #4e5969; --text-3: #86909c;
+  --accent: #165dff; --accent-soft: #e8f3ff;
+  --up: #00a870; --down: #e5484d; --warn: #d97706; --warn-soft: #fff7e8;
+  --note: #5b4a1e; --note-bg: #fdf6e3; --note-line: #ecdfb8;
+  --font: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #17171a; --surface: #232324; --surface-2: #2a2a2c; --line: #3a3a3d;
+  --text-1: #f2f3f5; --text-2: #c9cdd4; --text-3: #8e939b;
+  --accent: #5b93ff; --accent-soft: #1b2944;
+  --up: #2cc98a; --down: #f76965; --warn: #f0a23b; --warn-soft: #3a2b16;
+  --note: #e6d7a8; --note-bg: #2e2a1c; --note-line: #4a4226; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #17171a; --surface: #232324; --surface-2: #2a2a2c; --line: #3a3a3d;
+  --text-1: #f2f3f5; --text-2: #c9cdd4; --text-3: #8e939b;
+  --accent: #5b93ff; --accent-soft: #1b2944;
+  --up: #2cc98a; --down: #f76965; --warn: #f0a23b; --warn-soft: #3a2b16;
+  --note: #e6d7a8; --note-bg: #2e2a1c; --note-line: #4a4226; color-scheme: dark }
+
+body { background: var(--bg); color: var(--text-1); font: 14px/1.5 var(--font);
+  padding-block: 0 48px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.num { font-variant-numeric: tabular-nums; }
+.up { color: var(--up); } .down { color: var(--down); } .muted { color: var(--text-3); } .warn { color: var(--warn); }
+a { color: var(--accent); text-decoration: none; cursor: pointer; }
+button { font: inherit; color: inherit; }
+button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* 原型自身的导航，不属于设计稿 */
+.proto-nav { display: flex; flex-wrap: wrap; gap: 4px 20px; align-items: baseline; padding: 14px 0 10px; max-width: 1280px; margin: 0 auto; }
+.proto-nav strong { font-size: 13px; color: var(--text-3); font-weight: 500; margin-right: 4px; }
+.proto-nav a { color: var(--text-2); padding: 2px 0; border-bottom: 2px solid transparent; }
+.proto-nav a.on { color: var(--text-1); border-color: var(--accent); font-weight: 600; }
+.page { max-width: 1280px; margin: 0 auto; display: grid; gap: 12px; }
+.note { background: var(--note-bg); border: 1px solid var(--note-line); color: var(--note); border-radius: 4px; padding: 10px 14px; font-size: 13px; }
+.note summary { cursor: pointer; font-weight: 600; }
+.note ul { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 4px; }
+.sample { font-size: 12px; color: var(--text-3); }
+
+.card { background: var(--surface); border-radius: 4px; padding: 16px 20px; min-width: 0; }
+.subtabs { display: flex; flex-wrap: wrap; gap: 4px 24px; font-size: 20px; color: var(--text-3); }
+.subtabs span { padding-bottom: 4px; border-bottom: 2px solid transparent; cursor: default; }
+.subtabs .on { color: var(--text-1); font-weight: 600; border-color: var(--accent); }
+.h { font-size: 15px; font-weight: 600; margin: 0; }
+.h small { font-weight: 400; color: var(--text-3); font-size: 12px; margin-left: 8px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+.spread { justify-content: space-between; }
+.btn { background: var(--surface-2); border: 0; border-radius: 3px; padding: 5px 14px; cursor: pointer; }
+.btn.primary { background: var(--accent); color: #fff; }
+.seg { display: inline-flex; background: var(--surface-2); border-radius: 3px; padding: 2px; }
+.seg button { border: 0; background: none; padding: 3px 12px; border-radius: 2px; cursor: pointer; color: var(--text-2); font-size: 13px; }
+.seg button.on { background: var(--surface); color: var(--accent); }
+
+/* 一行结论数字：用竖线分隔的普通数字，不加边框卡片 */
+.facts { display: flex; flex-wrap: wrap; gap: 14px 0; }
+.facts > div { padding: 0 24px; border-left: 1px solid var(--line); min-width: 0; }
+.facts > div:first-child { padding-left: 0; border-left: 0; }
+.facts dt { font-size: 12px; color: var(--text-3); margin: 0; }
+.facts dd { margin: 2px 0 0; font-size: 20px; font-weight: 600; line-height: 1.3; }
+.facts dd small { font-size: 12px; font-weight: 400; color: var(--text-3); margin-left: 4px; }
+.facts .sub { font-size: 12px; color: var(--text-3); }
+
+.tbl-wrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th { text-align: left; font-weight: 500; color: var(--text-3); font-size: 12px; padding: 8px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+td { padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; white-space: nowrap; }
+tr:last-child td { border-bottom: 0; }
+th.r, td.r { text-align: right; }
+tbody tr.link:hover { background: var(--surface-2); cursor: pointer; }
+.name { font-weight: 600; color: var(--text-1); }
+.under { font-size: 12px; color: var(--text-3); }
+.dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+svg text { font: 11px var(--font); fill: var(--text-3); }
+
+.grid2 { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 12px; }
+.grid-eq { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; }
+@media (max-width: 900px) { .grid2 { grid-template-columns: minmax(0, 1fr); } }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; font-size: 13px; margin: 12px 0 0; }
+.kv dt { color: var(--text-3); } .kv dd { margin: 0; text-align: right; }
+.banner { background: var(--warn-soft); border-radius: 4px; padding: 10px 14px; font-size: 13px; }
+.tabs { display: flex; flex-wrap: wrap; gap: 4px 22px; font-size: 16px; color: var(--text-3); border-bottom: 1px solid var(--line); }
+.tabs a { color: inherit; padding-bottom: 8px; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.tabs a.on { color: var(--text-1); font-weight: 600; border-color: var(--accent); }
+.picker { display: grid; gap: 2px; margin-top: 8px; }
+.picker label { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; padding: 6px 8px; border-radius: 3px; cursor: pointer; font-size: 13px; }
+.picker label:hover { background: var(--surface-2); }
+.picker .grp { font-size: 12px; color: var(--text-3); padding: 10px 8px 2px; }
+.bar-cell { min-width: 220px; }
+table.set td { white-space: normal; vertical-align: top; }
+table.set td:first-child { white-space: nowrap; width: 150px; }
+table.set td:nth-child(2) { white-space: nowrap; width: 300px; }
+table.set th { padding-top: 16px; color: var(--text-1); font-size: 13px; font-weight: 600; }
+table.set input:not([type]) { border: 1px solid var(--line); background: var(--surface); color: var(--text-1); border-radius: 3px; padding: 3px 8px; font: inherit; text-align: right; }
+</style>
+
+<nav class="proto-nav" aria-label="原型页面切换">
+  <strong>原型页面</strong>
+  <a href="#list">组合列表</a><a href="#detail">组合详情·概览</a><a href="#cashflows">组合详情·出入金</a><a href="#positions">组合详情·持仓</a><a href="#trades">组合详情·交易记录</a><a href="#settings">组合详情·设置</a><a href="#compare">组合对比</a><a href="#exposure">持仓集中度</a><a href="#tags">管理标签</a>
+  <span class="sample">数字均为示例数据</span>
+</nav>
+
+<!-- ============ 组合列表 ============ -->
+<main class="page" id="p-list" hidden>
+  <details class="note" open><summary>这一页改了什么</summary><ul>
+    <li>现在净值、收益率、标签三列被挤到表格横向滚动之外，首屏看不到。改为把交易所、执行账户数、策略并进“组合”一列的副行，腾出位置给收益。</li>
+    <li>顶部加一行环境合计：合计权益、今日盈亏、待核对出入金。</li>
+    <li>每行加 30 天净值走势小图和当前回撤（需要列表接口多返回两项：约 30 个点的净值序列、当前回撤）。</li>
+    <li>标签筛选从下拉改成一行文字筛选；标签的新建、编辑、日报收进“管理标签”，不再和“对比”混在一个页签里。</li>
+  </ul></details>
+  <section class="card">
+    <div class="subtabs"><span class="on">组合账户</span><span>执行账户</span><span>组合对比</span><span>持仓集中度</span></div>
+    <dl class="facts" style="margin: 16px 0 4px">
+      <div><dt>合计权益（3 个组合）</dt><dd class="num">152,340.55<small>USDT</small></dd></div>
+      <div><dt>今日</dt><dd class="num up">+0.42%<small class="up">+638.20</small></dd></div>
+      <div><dt>近 7 天</dt><dd class="num up">+2.18%</dd></div>
+      <div><dt>待核对出入金</dt><dd class="num warn">1<small>条，在「趋势一号」</small></dd></div>
+    </dl>
+  </section>
+  <section class="card">
+    <div class="row spread" style="margin-bottom: 8px">
+      <div class="row" style="font-size: 13px">
+        <span class="muted">标签</span>
+        <a class="on" style="font-weight:600;color:var(--text-1)">全部</a><a>趋势组</a><a>套利组</a>
+        <span class="muted">·</span><a href="#tags">管理标签</a>
+      </div>
+      <div class="row"><button class="btn">刷新</button><button class="btn primary">新建账户</button></div>
+    </div>
+    <div class="tbl-wrap"><table id="list-table">
+      <thead><tr><th>组合</th><th>自动执行</th><th class="r">权益</th><th>净值 · 近 30 天</th><th class="r">今日</th><th class="r">7 天</th><th class="r">30 天</th><th class="r">成立以来</th><th class="r">当前回撤</th></tr></thead>
+      <tbody></tbody>
+    </table></div>
+  </section>
+</main>
+
+<!-- ============ 组合详情·概览 ============ -->
+<main class="page" id="p-detail" hidden>
+  <details class="note" open><summary>这一页改了什么</summary><ul>
+    <li>顶部数字换成先回答“赚了多少、回撤多少”：权益、单位净值、今日、7 天、30 天、成立以来、当前回撤。可用资金、保证金占用等运行数字降到下面一行小字。原来的“近 24 小时”是含出入金的权益变化，与净值口径并存容易混淆，去掉。</li>
+    <li>净值曲线和水下回撤上下同屏、共用时间轴，不用再切视图才能看到回撤发生在哪一段。视图切换只留净值、收益率、权益三种。</li>
+    <li>绩效指标从 6 个带框块（“夏普 / 索提诺 / 卡玛 — / — / —”三合一）改成一张两列表，每个指标一行；样本不足时整组只显示一句话。</li>
+    <li>页签从 7 个减到 5 个：订单、成交、资金流水合并成“交易记录”。</li>
+    <li>多周期收益从整行大块改成小表，和指标并排放在图的右侧；策略目标、执行账户移到图下面，图不再被右栏挤窄。</li>
+  </ul></details>
+  <section class="card">
+    <div class="row spread">
+      <div><a class="under" href="#list">‹ 实盘账户</a>
+        <h1 style="font-size:20px;margin:2px 0 2px">趋势一号</h1>
+        <div class="under">实盘 · 币安 · 结算 USDT · 策略 <a>动量轮动</a> · 标签 趋势组 · 成立于 2026-08-14</div></div>
+      <div class="row"><button class="btn">暂停自动执行</button><button class="btn">同步</button><button class="btn">下单</button><button class="btn" style="color:var(--down)">清仓</button></div>
+    </div>
+    <dl class="facts" style="margin: 16px 0 10px">
+      <div><dt>权益</dt><dd class="num">86,412.30<small>USDT</small></dd></div>
+      <div><dt>单位净值</dt><dd class="num" id="d-nav">—</dd></div>
+      <div><dt>今日</dt><dd class="num up">+0.61%<small class="up">+523.90</small></dd></div>
+      <div><dt>近 7 天</dt><dd class="num up">+3.05%</dd></div>
+      <div><dt>近 30 天</dt><dd class="num down">−1.84%</dd></div>
+      <div><dt>成立以来</dt><dd class="num up" id="d-all">—</dd></div>
+      <div><dt>当前回撤</dt><dd class="num down" id="d-dd">—</dd><div class="sub" id="d-mdd"></div></div>
+    </dl>
+    <div class="under num">可用资金 61,205.10 · 保证金占用 9,870.00（占权益 11.4%）· 未实现盈亏 <span class="up">+412.60</span> · 持仓 12 / 目标 12 · 同步于 2 秒前</div>
+  </section>
+  <div class="banner">有 1 条出入金待核对：12-01 09:14 权益变化 +5,000.00 USDT 没有对应记录。<a href="#cashflows">去处理</a></div>
+  <section class="card" style="padding-bottom:0">
+    <div class="tabs" data-tabs="detail"></div>
+  </section>
+  <div class="grid2">
+    <section class="card">
+      <div class="row spread">
+        <h2 class="h">净值与回撤<small>已剔除出入金</small></h2>
+        <div class="row">
+          <div class="seg" id="d-view"><button class="on" data-v="nav">单位净值</button><button data-v="ret">收益率</button><button data-v="eq">权益</button></div>
+          <div class="seg" id="d-range"><button data-r="30">30 天</button><button class="on" data-r="90">90 天</button><button data-r="0">全部</button></div>
+          <label class="under"><input type="checkbox" id="d-btc"> BTC 本位</label>
+        </div>
+      </div>
+      <div id="d-chart" style="margin-top:8px"></div>
+      <div class="under">▲▼ 是出入金发生的位置；下方红色区域是距历史高点的回撤，时间轴与上图对齐。</div>
+    </section>
+    <section class="card">
+      <h2 class="h">收益</h2>
+      <div class="tbl-wrap"><table style="margin-top:4px">
+        <thead><tr><th>周期</th><th class="r">收益率</th><th class="r">盈亏（USDT）</th></tr></thead>
+        <tbody class="num">
+          <tr><td>今日</td><td class="r up">+0.61%</td><td class="r up">+523.90</td></tr>
+          <tr><td>近 7 天</td><td class="r up">+3.05%</td><td class="r up">+2,558.40</td></tr>
+          <tr><td>近 30 天</td><td class="r down">−1.84%</td><td class="r down">−1,620.15</td></tr>
+          <tr><td>近 90 天</td><td class="r up">+6.92%</td><td class="r up">+5,480.70</td></tr>
+          <tr><td>成立以来</td><td class="r up" id="d-all2">—</td><td class="r up">+11,412.30</td></tr>
+        </tbody></table></div>
+      <h2 class="h" style="margin-top:18px">风险与指标<small>成立以来 109 个交易日</small></h2>
+      <dl class="kv num">
+        <dt>年化收益</dt><dd class="up">+58.3%</dd>
+        <dt>年化波动</dt><dd>31.6%</dd>
+        <dt>夏普</dt><dd>1.72</dd>
+        <dt>索提诺</dt><dd>2.41</dd>
+        <dt>卡玛</dt><dd id="d-calmar">—</dd>
+        <dt>最大回撤</dt><dd class="down" id="d-mdd2">—</dd>
+        <dt>日胜率</dt><dd>56.0%（盈 61 · 亏 48）</dd>
+        <dt>日盈亏比</dt><dd>1.18</dd>
+      </dl>
+      <p class="under" style="margin:12px 0 0">指标按成立以来的每日收盘净值计算，不随左侧时间范围变化。运行不足 30 个交易日时，年化与比率类只显示一句“样本不足”。</p>
+    </section>
+  </div>
+  <div class="grid-eq">
+    <section class="card"><div class="row spread"><h2 class="h">策略目标</h2><a>看未到位的标的</a></div>
+      <dl class="kv num"><dt>状态</dt><dd>已到位</dd><dt>目标</dt><dd>12 个币</dd><dt>未到位 / 未执行</dt><dd>0 / 0</dd><dt>有效至</dt><dd>12-02 04:00 UTC</dd></dl></section>
+    <section class="card"><div class="row spread"><h2 class="h">执行账户<small>1 个</small></h2><a>管理</a></div>
+      <dl class="kv num"><dt>币安主账户</dt><dd>86,412.30</dd><dt>市场</dt><dd>现货、永续</dd><dt>状态</dt><dd><span class="dot" style="background:var(--up)"></span>就绪</dd></dl></section>
+    <section class="card"><div class="row spread"><h2 class="h">收益拆解<small>近 7 天</small></h2></div>
+      <dl class="kv num"><dt>已实现盈亏</dt><dd class="up">+2,310.40</dd><dt>资金费</dt><dd class="down">−86.20</dd><dt>手续费</dt><dd>41.75 USDT · 0.0312 BNB</dd></dl></section>
+  </div>
+</main>
+
+<!-- ============ 组合详情·出入金 ============ -->
+<main class="page" id="p-cashflows" hidden>
+  <details class="note" open><summary>这一页改了什么</summary><ul>
+    <li>待核对的记录单独放在最上面，一条一行，直接给出“这是出入金”“这是盈亏”两个按钮，不用到表格里找。</li>
+    <li>表格从 9 列减到 6 列：资产与数量并进金额的副行，折算方式并进来源的副行，备注只在有内容时显示。现在空表的列头已经挤到“备注”竖排。</li>
+    <li>说明文字从一长句缩成一句：已确认的记录会从净值里剔除。</li>
+  </ul></details>
+  <section class="card">
+    <a class="under" href="#detail">‹ 趋势一号</a>
+    <div class="tabs" style="margin-top:8px" data-tabs="cashflows"></div>
+    <div class="banner" style="margin-top:14px">
+      <div class="row spread">
+        <div><strong>待核对 1 条</strong> · 12-01 09:14 UTC 权益变化 <span class="num up">+5,000.00 USDT</span>，交易所流水里没有对应的充值或划转。</div>
+        <div class="row"><button class="btn primary">这是出入金</button><button class="btn">这是盈亏</button></div>
+      </div>
+      <div class="under" style="margin-top:4px">选“这是出入金”会把这笔金额从净值里剔除；选“这是盈亏”则计入收益。之后都可以在下表里改回来。</div>
+    </div>
+    <div class="row spread" style="margin:16px 0 4px">
+      <div class="row"><h2 class="h">出入金记录<small>已确认的记录会从净值里剔除</small></h2></div>
+      <div class="row"><div class="seg"><button class="on">全部 5</button><button>已确认 4</button><button>已忽略 1</button></div><button class="btn primary">手工补录</button></div>
+    </div>
+    <div class="tbl-wrap"><table>
+      <thead><tr><th>时间（UTC）</th><th>来源</th><th>执行账户</th><th class="r">金额（USDT）</th><th>状态</th><th class="r">操作</th></tr></thead>
+      <tbody class="num">
+        <tr><td>11-18 02:40</td><td>提现<div class="under">交易所流水</div></td><td>币安主账户</td><td class="r down">−8,000.00</td><td>已确认</td><td class="r"><a>忽略</a> · <a>备注</a></td></tr>
+        <tr><td>10-30 11:05</td><td>充值<div class="under">0.25 BTC · 按当时 K 线价折算</div></td><td>币安主账户</td><td class="r up">+17,480.00</td><td>已确认</td><td class="r"><a>忽略</a> · <a>备注</a></td></tr>
+        <tr><td>10-12 08:00</td><td>资金设置变更<div class="under">保证金币固定值 0 → 2,000</div></td><td class="muted">—</td><td class="r up">+2,000.00</td><td>已确认</td><td class="r"><a>忽略</a> · <a>备注</a></td></tr>
+        <tr><td>09-03 15:22</td><td>手工补录<div class="under">备注：测试转入，已转回</div></td><td>币安主账户</td><td class="r up">+500.00</td><td class="muted">已忽略</td><td class="r"><a>恢复</a> · <a>备注</a></td></tr>
+        <tr><td>08-14 06:10</td><td>成员加入<div class="under">初始资金</div></td><td>币安主账户</td><td class="r up">+70,000.00</td><td>已确认</td><td class="r"><a>忽略</a> · <a>备注</a></td></tr>
+      </tbody></table></div>
+  </section>
+</main>
+
+<!-- ============ 组合详情·持仓与目标 ============ -->
+<main class="page" id="p-positions" hidden>
+  <details class="note" open><summary>这一页改了什么</summary><ul>
+    <li>现在目标和实际各占两列数量，要自己心算差多少。改为直接给一列“差额”，按金额显示还差多少、方向是买还是卖；已到位的写“已到位”。</li>
+    <li>加“占权益”一列和一行汇总：多头、空头各占权益多少，未到位几个。</li>
+    <li>现货和永续同时有的币，在持仓数量下用一行小字拆开，不再用四列并排。</li>
+    <li>操作从“下单·现货”“下单·永续”两个链接合成一个“下单”，点开再选市场；加密货币多一个“复盘”。</li>
+  </ul></details>
+  <section class="card">
+    <a class="under" href="#detail">‹ 趋势一号</a>
+    <div class="tabs" style="margin-top:8px" data-tabs="positions"></div>
+    <dl class="facts" style="margin: 16px 0 12px">
+      <div><dt>持仓</dt><dd class="num">12<small>个币</small></dd></div>
+      <div><dt>多头名义</dt><dd class="num">78,450.00<small>占权益 90.8%</small></dd></div>
+      <div><dt>空头名义</dt><dd class="num">9,870.00<small>占权益 11.4%</small></dd></div>
+      <div><dt>未到位</dt><dd class="num warn">2<small>个，还差 1,840.00 USDT</small></dd></div>
+    </dl>
+    <div class="row spread" style="margin-bottom:6px">
+      <div class="seg"><button class="on">全部 12</button><button>未到位 2</button><button>只看现货</button><button>只看永续</button></div>
+      <input id="pos-search" placeholder="搜索币" style="border:1px solid var(--line);background:var(--surface);color:var(--text-1);border-radius:3px;padding:4px 10px;font:inherit;width:130px">
+    </div>
+    <div class="tbl-wrap"><table>
+      <thead><tr><th>币</th><th class="r">市值（USDT）</th><th class="r">占权益</th><th class="r">持仓</th><th class="r">目标</th><th class="r">差额</th><th class="r">开仓均价</th><th class="r">未实现盈亏</th><th class="r">操作</th></tr></thead>
+      <tbody class="num">
+        <tr><td><span class="name">BTC</span><div class="under">现货 + 永续</div></td><td class="r">26,880.00</td><td class="r">31.1%</td><td class="r">0.42<div class="under">现货 0.20 · 永续 多 0.22</div></td><td class="r">0.42</td><td class="r muted">已到位</td><td class="r">63,120.5</td><td class="r up">+368.20</td><td class="r"><a>下单</a> · <a>复盘</a></td></tr>
+        <tr><td><span class="name">ETH</span><div class="under">永续</div></td><td class="r">14,210.00</td><td class="r">16.4%</td><td class="r">多 4.60</td><td class="r">多 5.00</td><td class="r warn">还差买 1,236.00<div class="under">0.40 ETH，执行中</div></td><td class="r">3,065.2</td><td class="r down">−74.60</td><td class="r"><a>下单</a> · <a>复盘</a></td></tr>
+        <tr><td><span class="name">SOL</span><div class="under">永续</div></td><td class="r">9,640.00</td><td class="r">11.2%</td><td class="r">多 62.0</td><td class="r">多 62.0</td><td class="r muted">已到位</td><td class="r">148.82</td><td class="r up">+412.30</td><td class="r"><a>下单</a> · <a>复盘</a></td></tr>
+        <tr><td><span class="name">DOGE</span><div class="under">永续</div></td><td class="r">9,870.00</td><td class="r">11.4%</td><td class="r">空 62,000</td><td class="r">空 65,800</td><td class="r warn">还差卖 604.00<div class="under">3,800 DOGE，执行中</div></td><td class="r">0.1568</td><td class="r down">−152.80</td><td class="r"><a>下单</a> · <a>复盘</a></td></tr>
+        <tr><td><span class="name">LINK</span><div class="under">现货</div></td><td class="r">6,120.00</td><td class="r">7.1%</td><td class="r">412.0</td><td class="r">412.0</td><td class="r muted">已到位</td><td class="r muted">—<div class="under">实盘现货无成本价</div></td><td class="r muted">—</td><td class="r"><a>下单</a> · <a>复盘</a></td></tr>
+        <tr><td colspan="9" class="muted">其余 7 个币省略</td></tr>
+      </tbody></table></div>
+  </section>
+</main>
+
+<!-- ============ 组合详情·交易记录 ============ -->
+<main class="page" id="p-trades" hidden>
+  <details class="note" open><summary>这一页改了什么</summary><ul>
+    <li>订单、成交、资金流水三个页签合成一个“交易记录”，共用一组筛选（时间、市场、币），在三种记录之间切换时筛选条件保留。</li>
+    <li>每种记录上面加一行汇总：订单看成交了多少、失败几单；成交看成交额、手续费、已实现盈亏；资金流水看资金费合计。点“只看失败”直接筛出失败的。</li>
+    <li>时间从每行写“2026-12-02 04:11:21 UTC”改成“12-02 04:11:21”，时区写在列头。</li>
+  </ul></details>
+  <section class="card">
+    <a class="under" href="#detail">‹ 趋势一号</a>
+    <div class="tabs" style="margin-top:8px" data-tabs="trades"></div>
+    <div class="row spread" style="margin:14px 0 10px">
+      <div class="seg" id="tr-kind"><button class="on" data-k="orders">订单</button><button data-k="fills">成交</button><button data-k="ledger">资金流水</button></div>
+      <div class="row"><div class="seg"><button>24 小时</button><button class="on">7 天</button><button>30 天</button></div>
+        <div class="seg"><button class="on">全部市场</button><button>现货</button><button>永续</button></div>
+        <input id="tr-search" placeholder="币，如 BTC" style="border:1px solid var(--line);background:var(--surface);color:var(--text-1);border-radius:3px;padding:4px 10px;font:inherit;width:130px"></div>
+    </div>
+    <div id="tr-body"></div>
+  </section>
+</main>
+
+<!-- ============ 组合详情·成员与设置 ============ -->
+<main class="page" id="p-settings" hidden>
+  <details class="note" open><summary>这一页改了什么</summary><ul>
+    <li>现在每个输入框都占满整行，下单设置要滚两三屏。改为每项一行：名称、当前值、一句说明，输入框只有内容那么宽。</li>
+    <li>和默认值不同的项标“已改”，一眼看出这个组合改过什么。</li>
+    <li>每一段各自的“保存”改成整页一个保存条：有改动时出现，写明改了哪几项。</li>
+    <li>成员、所属标签、资产日报、组合名称这些不常动的放在右侧窄栏，下单和资金设置在左侧主栏。</li>
+  </ul></details>
+  <section class="card">
+    <a class="under" href="#detail">‹ 趋势一号</a>
+    <div class="tabs" style="margin-top:8px" data-tabs="settings"></div>
+  </section>
+  <div class="grid2">
+    <section class="card">
+      <h2 class="h">下单设置<small>2 项与默认不同</small></h2>
+      <div class="tbl-wrap"><table class="set"><tbody>
+        <tr><th colspan="3">调仓</th></tr>
+        <tr><td>调仓阈值</td><td><input id="s1" value="5" size="4"> % <span class="under">按目标数量</span></td><td class="under">差额不超过目标数量的这个比例就不调；建仓和清仓不受限</td></tr>
+        <tr><td>最小下单额</td><td>现货 <input id="s2" value="10" size="4">　合约 <input id="s3" value="10" size="4"> USDT</td><td class="under">合约减仓和清仓低于这个额度也能下</td></tr>
+        <tr><td>单币每小时上限</td><td><span class="muted">不限</span> · <a>添加</a></td><td class="under">每个币每小时累计下单金额的上限，超出部分留到下一个整点</td></tr>
+        <tr><th colspan="3">拆单</th></tr>
+        <tr><td>单笔上限 <span class="warn under">已改</span></td><td><input id="s4" value="5000" size="6"> USDT <span class="under">默认 10000</span></td><td class="under">超过就拆成多笔</td></tr>
+        <tr><td>拆单随机化</td><td><label><input type="checkbox" id="s5"> 开启</label></td><td class="under">每笔金额在单笔上限的 50%～100% 之间随机</td></tr>
+        <tr><td>批间隔</td><td><input id="s6" value="1" size="4"> 秒</td><td class="under">两批订单之间等待的时间</td></tr>
+        <tr><th colspan="3">下单方式</th></tr>
+        <tr><td>方式</td><td><div class="seg"><button class="on">市价单</button><button>限价追单</button></div></td><td class="under"></td></tr>
+        <tr><td>挂单比例 <span class="warn under">已改</span></td><td><input id="s7" value="30" size="4"> % <span class="under">默认 0</span></td><td class="under">加仓、减仓、调仓里按这个比例改成挂单；建仓和清仓不挂单</td></tr>
+        <tr><td>挂单保留</td><td><span class="muted">到下一份目标为止</span> · <a>改为固定秒数</a></td><td class="under">到期撤单，剩余量重新计入差额</td></tr>
+      </tbody></table></div>
+      <h2 class="h" style="margin-top:20px">资金设置<small>全部为默认</small></h2>
+      <div class="tbl-wrap"><table class="set"><tbody>
+        <tr><td>资金预留</td><td><input id="s8" value="5" size="4"> %</td><td class="under">换算目标时从权益里扣掉的比例</td></tr>
+        <tr><td>保证金币</td><td><span class="muted">无</span> · <a>添加</a></td><td class="under">统一账户里当保证金的币，按固定金额计入权益，不参与策略持仓。修改会自动记一笔出入金，净值不受影响</td></tr>
+        <tr><td>套利底仓</td><td><span class="muted">无</span> · <a>添加</a></td><td class="under">这些币的现货和对应永续不参与策略持仓，按市值计入权益</td></tr>
+        <tr><td>BNB 抵扣手续费</td><td><label><input type="checkbox" id="s9" checked> 开启</label>　保留 <input id="s10" value="20" size="4"> USDT</td><td class="under">低于保留额时自动补买</td></tr>
+      </tbody></table></div>
+    </section>
+    <div style="display:grid;gap:12px;align-content:start">
+      <section class="card"><div class="row spread"><h2 class="h">成员<small>1 个执行账户</small></h2><a>添加</a></div>
+        <dl class="kv"><dt>币安主账户</dt><dd>现货、永续 · 启用</dd></dl>
+        <p class="under" style="margin:8px 0 0">增删成员、启用停用前要先暂停自动执行。<a>编辑</a> · <a>移出</a></p></section>
+      <section class="card"><div class="row spread"><h2 class="h">所属标签</h2><a href="#tags">管理标签</a></div>
+        <p style="margin:10px 0 0">趋势组 <a class="under">移除</a>　<a class="under">加入其他标签</a></p></section>
+      <section class="card"><div class="row spread"><h2 class="h">资产日报</h2><a>立即试发</a></div>
+        <dl class="kv"><dt>发送</dt><dd>每天 08:00（Asia/Shanghai）</dd><dt>金额脱敏</dt><dd>关闭</dd><dt>最近发送</dt><dd>12-02 成功</dd></dl>
+        <p class="under" style="margin:8px 0 0"><a>修改</a> · <a>停用</a></p></section>
+      <section class="card"><h2 class="h">组合</h2>
+        <dl class="kv"><dt>名称</dt><dd>趋势一号 <a class="under">改名</a></dd><dt>运行方式</dt><dd>策略驱动</dd><dt>结算资产</dt><dd>USDT</dd></dl></section>
+    </div>
+  </div>
+  <div class="banner row spread"><span>有 2 项改动未保存：单笔上限、挂单比例</span><span class="row"><button class="btn">还原</button><button class="btn primary">保存</button></span></div>
+</main>
+
+<!-- ============ 管理标签 ============ -->
+<main class="page" id="p-tags" hidden>
+  <details class="note" open><summary>这一页改了什么</summary><ul>
+    <li>标签的新建、编辑、成员、日报集中在这一处，从组合列表的“管理标签”打开（实际做成弹窗，这里按整页画出内容）。</li>
+    <li>每个标签一行：成员、合计权益、当前净值、日报状态。</li>
+    <li>标签不再需要选颜色：颜色只在对比图里有用，由图自动分配。</li>
+  </ul></details>
+  <section class="card">
+    <div class="row spread"><h2 class="h">标签<small>把几个组合归成一组，看合计净值，也可以按标签发日报。同一标签里的组合要在同一环境、用同一结算币</small></h2><button class="btn primary">新建标签</button></div>
+    <div class="tbl-wrap"><table style="margin-top:6px">
+      <thead><tr><th>标签</th><th>成员组合</th><th class="r">合计权益（USDT）</th><th class="r">当前净值</th><th>资产日报</th><th class="r">操作</th></tr></thead>
+      <tbody class="num">
+        <tr><td><span class="name">趋势组</span><div class="under">趋势类策略</div></td><td>趋势一号、趋势二号 <a class="under">改成员</a></td><td class="r">127,440.55</td><td class="r up">1.1294</td><td>每天 08:00 <a class="under">修改</a></td><td class="r"><a>改名</a> · <a href="#compare">对比</a> · <a style="color:var(--down)">删除</a></td></tr>
+        <tr><td><span class="name">套利组</span></td><td>资金费套利 <a class="under">改成员</a></td><td class="r">24,900.00</td><td class="r up">1.0331</td><td class="muted">未设置 <a class="under">设置</a></td><td class="r"><a>改名</a> · <a href="#compare">对比</a> · <a style="color:var(--down)">删除</a></td></tr>
+      </tbody></table></div>
+    <p class="under" style="margin:10px 0 0">删除标签不影响组合本身，该标签的日报计划会一并删除。</p>
+  </section>
+</main>
+
+<!-- ============ 对比 ============ -->
+<main class="page" id="p-compare" hidden>
+  <details class="note" open><summary>这一页改了什么</summary><ul>
+    <li>现在这一页内容比容器宽，整页出现横向滚动，图和表的右侧被切掉。改为左侧固定宽度的对象列表、右侧图表，两栏各自收缩。</li>
+    <li>对象从多选下拉改成常驻的勾选列表：标签在上、组合在下，每项直接显示当前净值，勾选即加入对比，颜色由系统分配、不会重复。</li>
+    <li>对照表从一行 12 列拆成“收益”和“风险”两张，不再需要横向滚动。</li>
+    <li>标签的新建与编辑从这页移走（在组合列表的“管理标签”里）；页签改名“组合对比”，标题下加一句说明。</li>
+  </ul></details>
+  <section class="card"><div class="subtabs"><span>组合账户</span><span>执行账户</span><span class="on">组合对比</span><span>持仓集中度</span></div><p class="under" style="margin:8px 0 0">把几个组合或标签放在同一张图上，比较谁赚得多、谁回撤大。标签是把几个组合归成一组，看它们合计的净值。</p></section>
+  <div class="grid2" style="grid-template-columns: minmax(220px, 280px) minmax(0, 1fr)">
+    <section class="card">
+      <h2 class="h">对比对象<small>最多 8 个</small></h2>
+      <div class="picker" id="c-picker"></div>
+    </section>
+    <section class="card">
+      <div class="row spread">
+        <h2 class="h">累计收益率<small>各自从所选范围的第一天算起</small></h2>
+        <div class="row"><div class="seg"><button class="on">收益率</button><button>单位净值</button><button>水下回撤</button></div>
+          <div class="seg"><button>30 天</button><button class="on">90 天</button><button>全部</button></div></div>
+      </div>
+      <div id="c-chart" style="margin-top:8px"></div>
+      <div class="grid-eq" style="margin-top:12px">
+        <div class="tbl-wrap"><table id="c-ret"><thead><tr><th>收益</th><th class="r">今日</th><th class="r">7 天</th><th class="r">30 天</th><th class="r">成立以来</th></tr></thead><tbody class="num"></tbody></table></div>
+        <div class="tbl-wrap"><table id="c-risk"><thead><tr><th>风险</th><th class="r">当前回撤</th><th class="r">最大回撤</th><th class="r">年化波动</th><th class="r">夏普</th></tr></thead><tbody class="num"></tbody></table></div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<!-- ============ 净敞口 ============ -->
+<main class="page" id="p-exposure" hidden>
+  <details class="note" open><summary>这一页改了什么</summary><ul>
+    <li>现在上面一张横条图、下面一张表，同一批数据画了两遍；只有一个标的时是一根占满屏幕的绿条。改为表格每行内嵌一条以 0 为中线的横条：多头向右、空头向左，长度是占权益比例，虚线是集中度阈值。</li>
+    <li>四个带框的统计块改成一行文字；页签从“净敞口”改名“持仓集中度”，标题下加一句说明。</li>
+    <li>盈亏贡献榜放在右侧，盈利和亏损各一列，点标的打开 K 线复盘。</li>
+  </ul></details>
+  <section class="card"><div class="subtabs"><span>组合账户</span><span>执行账户</span><span>组合对比</span><span class="on">持仓集中度</span></div><p class="under" style="margin:8px 0 0">把所有组合的持仓按币种加总，看你在每个币上总共押了多少、方向是多还是空，找出几个策略同时押同一个币的情况。</p></section>
+  <div class="grid2">
+    <section class="card">
+      <div class="row spread">
+        <h2 class="h">净敞口<small>实盘 3 个组合 · 合计权益 152,340.55 USDT · 阈值 30% · <span class="warn">1 个标的超阈值</span></small></h2>
+        <div class="seg"><button class="on">当前环境</button><button>按标签</button></div>
+      </div>
+      <div class="tbl-wrap"><table id="e-table" style="margin-top:6px">
+        <thead><tr><th>标的</th><th class="r">净名义（USDT）</th><th class="r">占权益</th><th>空 ← 0 → 多</th><th class="r">多头</th><th class="r">空头</th><th class="r">组合</th></tr></thead>
+        <tbody class="num"></tbody></table></div>
+    </section>
+    <section class="card">
+      <div class="row spread"><h2 class="h">盈亏贡献<small>按当前持仓估算</small></h2>
+        <div class="seg"><button>4 小时</button><button class="on">24 小时</button><button>7 天</button></div></div>
+      <div class="grid-eq" style="grid-template-columns: 1fr 1fr; margin-top: 6px">
+        <table><thead><tr><th>盈利</th><th class="r">USDT</th></tr></thead><tbody class="num">
+          <tr><td><a>SOL</a></td><td class="r up">+412.30</td></tr><tr><td><a>BTC</a></td><td class="r up">+288.10</td></tr><tr><td><a>LINK</a></td><td class="r up">+96.45</td></tr><tr><td><a>AVAX</a></td><td class="r up">+41.20</td></tr></tbody></table>
+        <table><thead><tr><th>亏损</th><th class="r">USDT</th></tr></thead><tbody class="num">
+          <tr><td><a>DOGE</a></td><td class="r down">−152.80</td></tr><tr><td><a>ETH</a></td><td class="r down">−74.60</td></tr><tr><td><a>XRP</a></td><td class="r down">−22.15</td></tr></tbody></table>
+      </div>
+      <p class="under" style="margin:10px 0 0">不含这段时间内已经平掉的部分。</p>
+    </section>
+  </div>
+</main>
+
+<script>
+// ---------- 示例数据 ----------
+function series(seed, n, drift, vol) {
+  let s = seed, v = 1; const out = [1];
+  const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  for (let i = 1; i < n; i++) { v *= 1 + drift + (rnd() - 0.5) * vol; out.push(v); }
+  return out;
+}
+const pct = (x, d = 2) => (x >= 0 ? "+" : "−") + Math.abs(x * 100).toFixed(d) + "%";
+const cls = x => (x > 0 ? "up" : x < 0 ? "down" : "muted");
+const cssVar = name => `var(--${name})`;
+const drawdowns = nav => { let peak = -Infinity; return nav.map(v => { peak = Math.max(peak, v); return v / peak - 1; }); };
+
+const PORTFOLIOS = [
+  { id: "t1", name: "趋势一号", sub: "币安 · 动量轮动 · 趋势组", state: "运行中", equity: 86412.30, nav: series(7, 110, 0.0013, 0.036), d1: 0.0061, d7: 0.0305, pending: 1 },
+  { id: "t2", name: "趋势二号", sub: "OKX · 双均线 · 趋势组", state: "运行中", equity: 41028.25, nav: series(23, 76, 0.0006, 0.03), d1: 0.0034, d7: 0.0121 },
+  { id: "a1", name: "资金费套利", sub: "币安 · 期现套利 · 套利组", state: "已暂停", equity: 24900.00, nav: series(51, 48, 0.0007, 0.006), d1: -0.0002, d7: 0.0041 }
+];
+const TAGS = [
+  { id: "g1", name: "趋势组", members: "趋势一号、趋势二号", nav: series(11, 110, 0.001, 0.03) },
+  { id: "g2", name: "套利组", members: "资金费套利", nav: series(51, 48, 0.0007, 0.006) }
+];
+const PALETTE = ["#165dff", "#d97706", "#00a870", "#8b5cf6", "#0ea5b7", "#e5484d", "#c026a3", "#64748b"];
+
+// ---------- 画图 ----------
+function path(vals, x, y) { return vals.map((v, i) => (i ? "L" : "M") + x(i).toFixed(1) + " " + y(v).toFixed(1)).join(""); }
+function spark(nav) {
+  const w = 120, h = 28, lo = Math.min(...nav), hi = Math.max(...nav);
+  const x = i => 1 + (i / (nav.length - 1)) * (w - 2), y = v => h - 2 - ((v - lo) / (hi - lo || 1)) * (h - 4);
+  const color = nav[nav.length - 1] >= nav[0] ? cssVar("up") : cssVar("down");
+  return `<svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img" aria-label="近 30 天净值走势"><path d="${path(nav, x, y)}" fill="none" stroke="${color}" stroke-width="1.5"/><circle cx="${x(nav.length - 1)}" cy="${y(nav[nav.length - 1])}" r="2.2" fill="${color}"/></svg>`;
+}
+function ticks(lo, hi, n) { const out = []; for (let i = 0; i <= n; i++) out.push(lo + ((hi - lo) * i) / n); return out; }
+
+function navChart(el, nav, view, btc) {
+  const W = 760, top = 10, hMain = 210, gap = 18, hDD = 64, left = 46, right = 8, bottom = 22;
+  const H = top + hMain + gap + hDD + bottom;
+  let vals = nav.slice();
+  if (btc) { const b = series(99, nav.length, 0.0009, 0.03); vals = vals.map((v, i) => v / b[i]); }
+  const dd = drawdowns(vals);
+  let shown = vals, fmt = v => v.toFixed(3);
+  if (view === "ret") { shown = vals.map(v => v / vals[0] - 1); fmt = v => (v * 100).toFixed(1) + "%"; }
+  if (view === "eq") { shown = vals.map(v => v * 75000); fmt = v => (v / 1000).toFixed(1) + "k"; }
+  const lo = Math.min(...shown), hi = Math.max(...shown), pad = (hi - lo) * 0.08 || 0.01;
+  const x = i => left + (i / (vals.length - 1)) * (W - left - right);
+  const y = v => top + hMain - ((v - (lo - pad)) / (hi - lo + 2 * pad)) * hMain;
+  const ddLo = Math.min(...dd, -0.01), y2 = v => top + hMain + gap + (v / ddLo) * hDD;
+  let g = "";
+  ticks(lo, hi, 4).forEach(t => { g += `<line x1="${left}" x2="${W - right}" y1="${y(t)}" y2="${y(t)}" stroke="${cssVar("line")}"/><text x="${left - 6}" y="${y(t) + 4}" text-anchor="end">${fmt(t)}</text>`; });
+  [0, ddLo].forEach(t => { g += `<text x="${left - 6}" y="${y2(t) + 4}" text-anchor="end">${(t * 100).toFixed(0)}%</text>`; });
+  const n = vals.length, end = new Date(Date.UTC(2026, 11, 2));
+  [0, 0.25, 0.5, 0.75, 1].forEach(f => { const i = Math.round(f * (n - 1)), d = new Date(end - (n - 1 - i) * 864e5);
+    g += `<text x="${x(i)}" y="${H - 6}" text-anchor="${f === 0 ? "start" : f === 1 ? "end" : "middle"}">${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}</text>`; });
+  const area = `M${x(0)} ${y2(0)}` + dd.map((v, i) => `L${x(i).toFixed(1)} ${y2(v).toFixed(1)}`).join("") + `L${x(n - 1)} ${y2(0)}Z`;
+  let marks = "";
+  if (view !== "eq") [[n - 78, 1], [n - 15, -1]].forEach(([i, dir]) => { if (i <= 0) return; const cx = x(i), cy = y(shown[i]);
+    marks += dir > 0 ? `<path d="M${cx} ${cy - 12}l5 8h-10z" fill="${cssVar("up")}"/>` : `<path d="M${cx} ${cy + 12}l5 -8h-10z" fill="${cssVar("down")}"/>`; });
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="净值曲线与水下回撤">${g}
+    <path d="${path(shown, x, y)}" fill="none" stroke="${cssVar("accent")}" stroke-width="1.8"/>${marks}
+    <circle cx="${x(n - 1)}" cy="${y(shown[n - 1])}" r="3" fill="${cssVar("accent")}"/>
+    <line x1="${left}" x2="${W - right}" y1="${y2(0)}" y2="${y2(0)}" stroke="${cssVar("line")}"/>
+    <path d="${area}" fill="${cssVar("down")}" fill-opacity="0.22" stroke="${cssVar("down")}" stroke-width="1"/></svg>`;
+}
+
+function compareChart(el, items) {
+  const W = 760, H = 250, left = 46, right = 8, top = 10, bottom = 22, N = 90;
+  const lines = items.map(it => { const s = it.nav.slice(-N); return { color: it.color, vals: s.map(v => v / s[0] - 1) }; });
+  const all = lines.flatMap(l => l.vals), lo = Math.min(0, ...all), hi = Math.max(0.01, ...all);
+  const y = v => top + (H - top - bottom) * (1 - (v - lo) / (hi - lo));
+  let g = "";
+  ticks(lo, hi, 4).forEach(t => { g += `<line x1="${left}" x2="${W - right}" y1="${y(t)}" y2="${y(t)}" stroke="${cssVar("line")}"/><text x="${left - 6}" y="${y(t) + 4}" text-anchor="end">${(t * 100).toFixed(0)}%</text>`; });
+  lines.forEach(l => { const off = N - l.vals.length, x = i => left + ((i + off) / (N - 1)) * (W - left - right);
+    g += `<path d="${path(l.vals, x, y)}" fill="none" stroke="${l.color}" stroke-width="1.8"/><circle cx="${x(l.vals.length - 1)}" cy="${y(l.vals[l.vals.length - 1])}" r="3" fill="${l.color}"/>`; });
+  el.innerHTML = lines.length ? `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="累计收益率对比">${g}</svg>` : `<p class="muted" style="padding:40px 0;text-align:center">在左侧勾选要对比的标签或组合</p>`;
+}
+
+// ---------- 组合列表 ----------
+document.querySelector("#list-table tbody").innerHTML = PORTFOLIOS.map(p => {
+  const n = p.nav, last = n[n.length - 1], d30 = last / n[Math.max(0, n.length - 31)] - 1, dd = drawdowns(n).pop();
+  return `<tr class="link" onclick="location.hash='detail'"><td><div class="name">${p.name}${p.pending ? ` <span class="warn under">待核对 ${p.pending}</span>` : ""}</div><div class="under">${p.sub}</div></td>
+    <td><span class="dot" style="background:${p.state === "运行中" ? cssVar("accent") : cssVar("text-3")}"></span>${p.state}</td>
+    <td class="r num"><strong>${p.equity.toLocaleString("en-US", { minimumFractionDigits: 2 })}</strong></td>
+    <td><div class="row" style="gap:10px;flex-wrap:nowrap">${spark(n.slice(-30))}<span class="num">${last.toFixed(4)}</span></div></td>
+    <td class="r num ${cls(p.d1)}">${pct(p.d1)}</td><td class="r num ${cls(p.d7)}">${pct(p.d7)}</td><td class="r num ${cls(d30)}">${pct(d30)}</td>
+    <td class="r num ${cls(last - 1)}">${pct(last - 1)}</td><td class="r num ${dd < -0.15 ? "down" : ""}">${dd < -0.0005 ? pct(dd) : "0.00%"}</td></tr>`;
+}).join("");
+
+// ---------- 组合详情 ----------
+const detailNav = PORTFOLIOS[0].nav;
+const state = { view: "nav", range: 90, btc: false };
+function renderDetail() {
+  const s = state.range ? detailNav.slice(-state.range) : detailNav;
+  navChart(document.getElementById("d-chart"), s, state.view, state.btc);
+}
+(function fillDetail() {
+  const dd = drawdowns(detailNav), last = detailNav[detailNav.length - 1], mdd = Math.min(...dd), cur = dd[dd.length - 1];
+  document.getElementById("d-nav").textContent = last.toFixed(4);
+  document.getElementById("d-all").textContent = document.getElementById("d-all2").textContent = pct(last - 1);
+  document.getElementById("d-dd").textContent = cur < -0.0005 ? pct(cur) : "0.00%";
+  document.getElementById("d-mdd").textContent = "最大 " + pct(mdd);
+  document.getElementById("d-mdd2").textContent = pct(mdd) + "（10-21 → 11-09，已恢复）";
+  document.getElementById("d-calmar").textContent = (0.583 / Math.abs(mdd)).toFixed(2);
+})();
+function seg(id, key, attr, num) {
+  document.getElementById(id).addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return;
+    [...b.parentNode.children].forEach(c => c.classList.toggle("on", c === b));
+    state[key] = num ? Number(b.dataset[attr]) : b.dataset[attr]; renderDetail(); });
+}
+seg("d-view", "view", "v"); seg("d-range", "range", "r", true);
+document.getElementById("d-btc").addEventListener("change", e => { state.btc = e.target.checked; renderDetail(); });
+renderDetail();
+
+// ---------- 对比 ----------
+const TARGETS = [...TAGS.map(t => ({ ...t, kind: "标签" })), ...PORTFOLIOS.map(p => ({ ...p, kind: "组合" }))];
+const picked = new Set(["g1", "t1", "a1"]);
+function renderCompare() {
+  let c = 0; const items = TARGETS.filter(t => picked.has(t.id)).map(t => ({ ...t, color: PALETTE[c++ % PALETTE.length] }));
+  const colorOf = Object.fromEntries(items.map(i => [i.id, i.color]));
+  let html = "", lastKind = "";
+  TARGETS.forEach(t => { if (t.kind !== lastKind) { html += `<div class="grp">${t.kind}</div>`; lastKind = t.kind; }
+    const nav = t.nav[t.nav.length - 1];
+    html += `<label><input type="checkbox" id="pick-${t.id}" data-id="${t.id}" ${picked.has(t.id) ? "checked" : ""}><span><span class="dot" style="background:${colorOf[t.id] || "transparent"};outline:1px solid ${cssVar("line")}"></span>${t.name}${t.members ? `<div class="under">${t.members}</div>` : ""}</span><span class="num ${cls(nav - 1)}">${nav.toFixed(3)}</span></label>`; });
+  document.getElementById("c-picker").innerHTML = html;
+  compareChart(document.getElementById("c-chart"), items);
+  const dot = i => `<span class="dot" style="background:${i.color}"></span>${i.name}`;
+  document.querySelector("#c-ret tbody").innerHTML = items.map(i => { const n = i.nav, l = n[n.length - 1];
+    const r = k => l / n[Math.max(0, n.length - 1 - k)] - 1;
+    return `<tr><td>${dot(i)}</td>${[r(1), r(7), r(30), l - 1].map(v => `<td class="r ${cls(v)}">${pct(v)}</td>`).join("")}</tr>`; }).join("");
+  document.querySelector("#c-risk tbody").innerHTML = items.map(i => { const dd = drawdowns(i.nav), n = i.nav;
+    const rets = n.slice(1).map((v, k) => v / n[k] - 1), m = rets.reduce((a, b) => a + b, 0) / rets.length;
+    const sd = Math.sqrt(rets.reduce((a, b) => a + (b - m) ** 2, 0) / (rets.length - 1));
+    return `<tr><td>${dot(i)}</td><td class="r">${pct(dd[dd.length - 1])}</td><td class="r down">${pct(Math.min(...dd))}</td><td class="r">${(sd * Math.sqrt(365) * 100).toFixed(1)}%</td><td class="r">${((m / sd) * Math.sqrt(365)).toFixed(2)}</td></tr>`; }).join("");
+}
+document.getElementById("c-picker").addEventListener("change", e => { const id = e.target.dataset.id; if (!id) return;
+  if (e.target.checked) { if (picked.size >= 8) { e.target.checked = false; return; } picked.add(id); } else picked.delete(id);
+  renderCompare(); });
+renderCompare();
+
+// ---------- 净敞口 ----------
+const EXPO = [["BTC", 52800, 61200, 8400, 3], ["ETH", 21450, 21450, 0, 2], ["SOL", 12300, 12300, 0, 2], ["DOGE", -9800, 0, 9800, 1], ["LINK", 6120, 6120, 0, 1], ["XRP", -3350, 1200, 4550, 2], ["AVAX", 2980, 2980, 0, 1]];
+const TOTAL = 152340.55, LIMIT = 0.3, SCALE = 0.4;
+document.querySelector("#e-table tbody").innerHTML = EXPO.map(([sym, net, lng, sht, cnt]) => {
+  const r = net / TOTAL, w = 220, mid = w / 2, len = Math.min(Math.abs(r) / SCALE, 1) * mid, over = Math.abs(r) > LIMIT, lim = (LIMIT / SCALE) * mid;
+  const bar = `<svg viewBox="0 0 ${w} 16" width="${w}" height="16" role="img" aria-label="占权益 ${pct(r, 1)}">
+    <line x1="${mid}" x2="${mid}" y1="0" y2="16" stroke="${cssVar("text-3")}"/>
+    <line x1="${mid + lim}" x2="${mid + lim}" y1="0" y2="16" stroke="${cssVar("warn")}" stroke-dasharray="2 2"/><line x1="${mid - lim}" x2="${mid - lim}" y1="0" y2="16" stroke="${cssVar("warn")}" stroke-dasharray="2 2"/>
+    <rect x="${r >= 0 ? mid : mid - len}" y="4" width="${len}" height="8" fill="${r >= 0 ? cssVar("up") : cssVar("down")}"/></svg>`;
+  const f = v => v.toLocaleString("en-US");
+  return `<tr><td><a class="name">${sym}</a></td><td class="r ${cls(net)}">${net > 0 ? "+" : "−"}${f(Math.abs(net))}</td><td class="r ${over ? "warn" : ""}">${pct(r, 1)}${over ? " 超阈值" : ""}</td><td class="bar-cell">${bar}</td><td class="r">${f(lng)}</td><td class="r">${f(sht)}</td><td class="r">${cnt}</td></tr>`;
+}).join("");
+
+// ---------- 详情页签 ----------
+const DETAIL_TABS = [["detail", "概览"], ["positions", "持仓与目标"], ["trades", "交易记录"], ["cashflows", "出入金"], ["settings", "成员与设置"]];
+document.querySelectorAll("[data-tabs]").forEach(el => {
+  el.innerHTML = DETAIL_TABS.map(([id, label]) => `<a href="#${id}" class="${id === el.dataset.tabs ? "on" : ""}">${label}${id === "cashflows" ? ' <span class="warn" style="font-size:12px">1</span>' : ""}</a>`).join("");
+});
+
+// ---------- 交易记录 ----------
+const TRADES = {
+  orders: { facts: `<div><dt>订单</dt><dd class="num">132<small>单</small></dd></div><div><dt>已成交</dt><dd class="num">128</dd></div><div><dt>挂单中</dt><dd class="num">2</dd></div><div><dt>失败</dt><dd class="num down">2<small><a>只看失败</a></small></dd></div>`,
+    head: ["提交时间（UTC）", "标的", "方向", "类型", "r:数量", "r:已成交", "r:均价", "状态", "来源", "r:操作"],
+    rows: [["12-02 04:20:21", "<b>ETH-USDT</b> <span class='under'>永续</span>", "<span class='up'>买入</span>", "限价", "0.40", "0.12", "3,089.5", "挂单中", "策略", "<a style='color:var(--down)'>撤单</a>"],
+      ["12-02 04:11:21", "<b>BTC-USDT</b> <span class='under'>永续</span>", "<span class='up'>买入</span>", "市价", "0.05", "0.05", "64,010.0", "已成交", "策略", "<a>详情</a>"],
+      ["12-02 04:11:20", "<b>DOGE-USDT</b> <span class='under'>永续</span>", "<span class='down'>卖出</span>", "市价", "12,000", "0", "—", "<span class='down'>失败</span> <span class='under'>保证金不足</span>", "策略", "<a>详情</a>"],
+      ["12-01 22:03:02", "<b>LINK-USDT</b> <span class='under'>现货</span>", "<span class='up'>买入</span>", "市价", "40.0", "40.0", "14.82", "已成交", "人工", "<a>详情</a>"]] },
+  fills: { facts: `<div><dt>成交</dt><dd class="num">341<small>笔</small></dd></div><div><dt>成交额</dt><dd class="num">412,680.00<small>USDT</small></dd></div><div><dt>手续费</dt><dd class="num">41.75<small>USDT · 0.0312 BNB</small></dd></div><div><dt>已实现盈亏</dt><dd class="num up">+2,310.40</dd></div>`,
+    head: ["成交时间（UTC）", "标的", "方向", "r:数量", "r:价格", "r:成交额", "r:手续费", "r:已实现盈亏", "来源"],
+    rows: [["12-02 04:20:25", "<b>ETH-USDT</b> <span class='under'>永续</span>", "<span class='up'>买入</span>", "0.12", "3,089.5", "370.74", "0.15 USDT", "—", "策略"],
+      ["12-02 04:11:21", "<b>BTC-USDT</b> <span class='under'>永续</span>", "<span class='up'>买入</span>", "0.05", "64,010.0", "3,200.50", "1.28 USDT", "—", "策略"],
+      ["12-01 22:03:02", "<b>LINK-USDT</b> <span class='under'>现货</span>", "<span class='up'>买入</span>", "40.0", "14.82", "592.80", "0.0008 BNB", "—", "人工"],
+      ["12-01 20:00:04", "<b>SOL-USDT</b> <span class='under'>永续</span>", "<span class='down'>卖出</span>", "8.0", "155.40", "1,243.20", "0.50 USDT", "<span class='up'>+52.64</span>", "策略"]] },
+  ledger: { facts: `<div><dt>资金费</dt><dd class="num down">−86.20<small>USDT</small></dd></div><div><dt>手续费</dt><dd class="num">41.75<small>USDT</small></dd></div><div><dt>划转</dt><dd class="num">3<small>笔，现货与合约之间</small></dd></div>`,
+    head: ["时间（UTC）", "类型", "标的", "r:金额", "资产", "说明"],
+    rows: [["12-02 00:00:00", "资金费", "BTC-USDT", "<span class='down'>−4.12</span>", "USDT", "费率 0.0100%"],
+      ["12-02 00:00:00", "资金费", "DOGE-USDT", "<span class='up'>+1.86</span>", "USDT", "费率 0.0188%"],
+      ["12-01 22:02:58", "划转", "—", "600.00", "USDT", "合约钱包 → 现货钱包，买入 LINK 用"],
+      ["12-01 20:00:04", "已实现盈亏", "SOL-USDT", "<span class='up'>+52.64</span>", "USDT", ""]] }
+};
+function renderTrades(kind) {
+  const t = TRADES[kind];
+  const th = t.head.map(h => h.startsWith("r:") ? `<th class="r">${h.slice(2)}</th>` : `<th>${h}</th>`).join("");
+  const body = t.rows.map(r => "<tr>" + r.map((c, i) => `<td class="${t.head[i].startsWith("r:") ? "r" : ""}">${c}</td>`).join("") + "</tr>").join("");
+  document.getElementById("tr-body").innerHTML = `<dl class="facts" style="margin:4px 0 12px">${t.facts}</dl><div class="tbl-wrap"><table><thead><tr>${th}</tr></thead><tbody class="num">${body}</tbody></table></div><p class="under" style="margin:10px 0 0">示例只列 4 行</p>`;
+}
+document.getElementById("tr-kind").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return;
+  [...b.parentNode.children].forEach(c => c.classList.toggle("on", c === b)); renderTrades(b.dataset.k); });
+renderTrades("orders");
+
+// ---------- 页面切换 ----------
+const VIEWS = ["list", "detail", "positions", "trades", "cashflows", "settings", "compare", "exposure", "tags"];
+function route() {
+  const cur = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "list";
+  VIEWS.forEach(v => { document.getElementById("p-" + v).hidden = v !== cur; });
+  document.querySelectorAll(".proto-nav a").forEach(a => a.classList.toggle("on", a.getAttribute("href") === "#" + cur));
+  window.scrollTo(0, 0);
+}
+window.addEventListener("hashchange", route); route();
+</script>
