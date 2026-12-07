@@ -48,11 +48,15 @@ sha256_of() {
   python3 -I -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1"
 }
 
-# 1. VERSION 格式及与 install.md 的 VER 一致性
+# 1. VERSION 格式及与 install.md / cli-bootstrap.md 的 VER 一致性
 version_val="$(tr -d '[:space:]' < "${SKILL_SRC}/VERSION")"
 [[ "${version_val}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "VERSION 格式非法：${version_val}"
-install_ver="$(grep -Eo '^VER=v[0-9]+\.[0-9]+\.[0-9]+' "${SKILL_SRC}/references/install.md" | head -n 1 | cut -d= -f2)"
+install_ver="$(grep -Eo '^VER=v[0-9]+\.[0-9]+\.[0-9]+$' "${SKILL_SRC}/references/install.md" | head -n 1 | cut -d= -f2)"
 [[ "${version_val}" == "${install_ver}" ]] || fail "VERSION (${version_val}) 与 install.md VER (${install_ver}) 不一致"
+bootstrap_ver="$(grep -Eo '^VER=v[0-9]+\.[0-9]+\.[0-9]+$' "${SKILL_SRC}/references/cli-bootstrap.md" | head -n 1 | cut -d= -f2)"
+[[ "${version_val}" == "${bootstrap_ver}" ]] || fail "VERSION (${version_val}) 与 cli-bootstrap.md VER (${bootstrap_ver}) 不一致"
+bootstrap_ps_ver="$(grep -Eo '^\$Ver = "v[0-9]+\.[0-9]+\.[0-9]+"$' "${SKILL_SRC}/references/cli-bootstrap.md" | head -n 1 | cut -d'"' -f2)"
+[[ "${version_val}" == "${bootstrap_ps_ver}" ]] || fail "VERSION (${version_val}) 与 cli-bootstrap.md \$Ver (${bootstrap_ps_ver}) 不一致"
 
 # 准备独立 Skill 沙箱
 SKILL_BOX="${WORK}/skill-box"
@@ -205,14 +209,11 @@ dl_mac="$(cd "${WORK}" && IFS=$'\n\t' PATH="/usr/bin:/bin" MOOX_UNAME_S=Darwin M
 [[ "${dl_mac}" == "$(cd "${DL_SKILL}" && pwd -P)/bin/moox-cli-darwin-arm64" ]] || fail "自动下载落盘路径不符：${dl_mac}"
 [[ "$(tr -d '[:space:]' < "${DL_SKILL}/bin/moox-cli-darwin-arm64.version")" == "v9.9.9" ]] || fail "升级下载后 .version 应更新为 v9.9.9"
 
-# 6b. zsh 默认 NO_SH_WORD_SPLIT + 非 C Locale (fr_FR.UTF-8) + 不设 BASE_URL 的真实双源回退（github 失败 -> 自动回退 cnb 成功）
-if command -v zsh >/dev/null 2>&1; then
-  ZSH_DL_SKILL="${WORK}/zsh-dl-skill"
-  MOCK_BIN="${WORK}/mock-bin"
-  mkdir -p "${ZSH_DL_SKILL}" "${MOCK_BIN}"
-  cp "${SKILL_SRC}/find_bin.sh" "${ZSH_DL_SKILL}/find_bin.sh"
-  printf 'v9.9.9\n' > "${ZSH_DL_SKILL}/VERSION"
-  cat > "${MOCK_BIN}/curl" <<EOF
+# 6b. 默认下载源优先 CNB（无需 RTT 测速直连 cnb.cool）+ CNB 失败自动回退 GitHub + 显式 github 失败回退 CNB（zsh NO_SH_WORD_SPLIT + fr_FR.UTF-8）
+MOCK_BIN="${WORK}/mock-bin"
+CURL_LOG="${WORK}/curl-calls.log"
+mkdir -p "${MOCK_BIN}"
+cat > "${MOCK_BIN}/curl" <<EOF
 #!/usr/bin/env bash
 out=""
 write_fmt=""
@@ -228,30 +229,83 @@ while [[ \$# -gt 0 ]]; do
 done
 # 若未拆词导致 URL 含空格，直接返回失败
 [[ "\$url" != *" "* ]] || exit 22
+printf '%s|%s\n' "\${write_fmt:-GET}" "\$url" >> "${CURL_LOG}"
 if [[ -n "\$write_fmt" ]]; then
   case "\$url" in
-    *github.com*) printf "0.200000" ; exit 0 ;;
-    *cnb.cool*)   printf "0.050000" ; exit 0 ;;
+    *github.com*) printf "0.020000" ; exit 0 ;;
+    *cnb.cool*)   printf "0.200000" ; exit 0 ;;
   esac
 fi
 case "\$url" in
-  https://github.com/*) exit 22 ;;
-  https://cnb.cool/*/moox-cli_v9.9.9_darwin_arm64.tar.gz)
+  https://cnb.cool/*)
+    [[ "\${MOCK_CNB_FAIL:-0}" != "1" ]] || exit 22
+    ;;
+  https://github.com/*)
+    [[ "\${MOCK_GITHUB_FAIL:-0}" != "1" ]] || exit 22
+    ;;
+  *)
+    exit 22
+    ;;
+esac
+case "\$url" in
+  */moox-cli_v9.9.9_darwin_arm64.tar.gz)
     cp "${MIRROR}/moox-cli_v9.9.9_darwin_arm64.tar.gz" "\$out"
     exit 0
     ;;
-  https://cnb.cool/*/SHA256SUMS)
+  */SHA256SUMS)
     cp "${MIRROR}/SHA256SUMS" "\$out"
     exit 0
     ;;
 esac
 exit 22
 EOF
-  chmod +x "${MOCK_BIN}/curl"
-  zsh_dl="$(cd "${WORK}" && LC_ALL=fr_FR.UTF-8 PATH="${MOCK_BIN}:${PATH}" MOOX_UNAME_S=Darwin MOOX_UNAME_M=arm64 \
+chmod +x "${MOCK_BIN}/curl"
+
+# 6b-1: 未设置 MOOX_CLI_DOWNLOAD_SOURCE 时默认直接走 CNB（即便 github 全部挂掉也一次成功，且不发起 RTT 测速请求）
+CNB_DEFAULT_SKILL="${WORK}/cnb-default-skill"
+mkdir -p "${CNB_DEFAULT_SKILL}"
+cp "${SKILL_SRC}/find_bin.sh" "${CNB_DEFAULT_SKILL}/find_bin.sh"
+printf 'v9.9.9\n' > "${CNB_DEFAULT_SKILL}/VERSION"
+: > "${CURL_LOG}"
+cnb_def_dl="$(cd "${WORK}" && env -u MOOX_CLI_DOWNLOAD_SOURCE -u MOOX_CLI_DOWNLOAD_BASE_URL MOCK_GITHUB_FAIL=1 PATH="${MOCK_BIN}:${PATH}" \
+  MOOX_UNAME_S=Darwin MOOX_UNAME_M=arm64 bash "${CNB_DEFAULT_SKILL}/find_bin.sh" --print 2>/dev/null)"
+[[ "${cnb_def_dl}" == "$(cd "${CNB_DEFAULT_SKILL}" && pwd -P)/bin/moox-cli-darwin-arm64" ]] || fail "默认 CNB 优先下载失败：${cnb_def_dl}"
+grep -Fq 'GET|https://cnb.cool/mooyang-code/moox/-/releases/download/v9.9.9/moox-cli_v9.9.9_darwin_arm64.tar.gz' "${CURL_LOG}" || fail "默认下载未命中 CNB 地址"
+! grep -Fq 'github.com' "${CURL_LOG}" || fail "CNB 可用时默认下载不应请求 github.com：$(cat "${CURL_LOG}")"
+
+# 6b-2: 非法 MOOX_CLI_DOWNLOAD_SOURCE 必须明确报错退出
+BAD_SRC_SKILL="${WORK}/bad-src-skill"
+mkdir -p "${BAD_SRC_SKILL}"
+cp "${SKILL_SRC}/find_bin.sh" "${BAD_SRC_SKILL}/find_bin.sh"
+printf 'v9.9.9\n' > "${BAD_SRC_SKILL}/VERSION"
+if (cd "${WORK}" && MOOX_CLI_DOWNLOAD_SOURCE=bogus PATH="${MOCK_BIN}:${PATH}" MOOX_UNAME_S=Darwin MOOX_UNAME_M=arm64 \
+    bash "${BAD_SRC_SKILL}/find_bin.sh" --print >/dev/null 2>&1); then
+  fail "非法 MOOX_CLI_DOWNLOAD_SOURCE=bogus 应失败"
+fi
+
+# 6b-3: zsh 默认 NO_SH_WORD_SPLIT + 非 C Locale (fr_FR.UTF-8)：默认 CNB 失败时自动回退 GitHub 成功；显式 github 失败时回退 CNB 成功
+if command -v zsh >/dev/null 2>&1; then
+  ZSH_FALLBACK_GH="${WORK}/zsh-fallback-gh"
+  mkdir -p "${ZSH_FALLBACK_GH}"
+  cp "${SKILL_SRC}/find_bin.sh" "${ZSH_FALLBACK_GH}/find_bin.sh"
+  printf 'v9.9.9\n' > "${ZSH_FALLBACK_GH}/VERSION"
+  : > "${CURL_LOG}"
+  zsh_gh="$(cd "${WORK}" && env -u MOOX_CLI_DOWNLOAD_SOURCE -u MOOX_CLI_DOWNLOAD_BASE_URL MOCK_CNB_FAIL=1 LC_ALL=fr_FR.UTF-8 PATH="${MOCK_BIN}:${PATH}" \
+    MOOX_UNAME_S=Darwin MOOX_UNAME_M=arm64 \
+    zsh -c 'source "$1" 2>/dev/null && printf "%s" "$MOOX_CLI"' _ "${ZSH_FALLBACK_GH}/find_bin.sh" || true)"
+  [[ "${zsh_gh}" == "$(cd "${ZSH_FALLBACK_GH}" && pwd -P)/bin/moox-cli-darwin-arm64" ]] || fail "默认 CNB 失败回退 GitHub 失败：${zsh_gh}"
+  first_call="$(head -n 1 "${CURL_LOG}")"
+  [[ "${first_call}" == *"https://cnb.cool/"* ]] || fail "默认源应先尝试 cnb.cool，实际首条请求：${first_call}"
+  grep -Fq 'GET|https://github.com/mooyang-code/moox/releases/download/v9.9.9/moox-cli_v9.9.9_darwin_arm64.tar.gz' "${CURL_LOG}" || fail "CNB 失败后未回退到 github.com"
+
+  ZSH_DL_SKILL="${WORK}/zsh-dl-skill"
+  mkdir -p "${ZSH_DL_SKILL}"
+  cp "${SKILL_SRC}/find_bin.sh" "${ZSH_DL_SKILL}/find_bin.sh"
+  printf 'v9.9.9\n' > "${ZSH_DL_SKILL}/VERSION"
+  zsh_dl="$(cd "${WORK}" && MOCK_GITHUB_FAIL=1 LC_ALL=fr_FR.UTF-8 PATH="${MOCK_BIN}:${PATH}" MOOX_UNAME_S=Darwin MOOX_UNAME_M=arm64 \
     MOOX_CLI_DOWNLOAD_SOURCE=github \
     zsh -c 'source "$1" 2>/dev/null && printf "%s" "$MOOX_CLI"' _ "${ZSH_DL_SKILL}/find_bin.sh" || true)"
-  [[ "${zsh_dl}" == "$(cd "${ZSH_DL_SKILL}" && pwd -P)/bin/moox-cli-darwin-arm64" ]] || fail "zsh 双源回退下载失败：${zsh_dl}"
+  [[ "${zsh_dl}" == "$(cd "${ZSH_DL_SKILL}" && pwd -P)/bin/moox-cli-darwin-arm64" ]] || fail "zsh github->cnb 双源回退下载失败：${zsh_dl}"
 fi
 
 # 6c. Windows zip 下载并落盘到 $SKILL_DIR/bin/
@@ -341,6 +395,100 @@ if command -v pwsh >/dev/null 2>&1; then
     Write-Output "$env:MOOX_PLATFORM|$env:MOOX_CLI"
   ')"
   [[ "${ps_out}" == "windows-amd64|$(cd "${PS_SKILL}" && pwd -P)/bin/moox-cli-windows-amd64.exe" ]] || fail "pwsh 执行 find_bin.ps1 单命中校验失败：${ps_out}"
+
+  # 验证 find_bin.ps1 对非法 MOOX_CLI_DOWNLOAD_SOURCE 抛错拦截
+  PS_DL_SKILL="${WORK}/ps-dl-skill"
+  mkdir -p "${PS_DL_SKILL}"
+  cp "${SKILL_SRC}/find_bin.ps1" "${PS_DL_SKILL}/find_bin.ps1"
+  printf 'v9.9.9\n' > "${PS_DL_SKILL}/VERSION"
+  if (cd "${WORK}" && PROCESSOR_ARCHITECTURE=AMD64 MOOX_CLI_DOWNLOAD_SOURCE=bogus pwsh -NoProfile -Command '. "'"${PS_DL_SKILL}"'/find_bin.ps1"' >/dev/null 2>&1); then
+    fail "find_bin.ps1 非法 MOOX_CLI_DOWNLOAD_SOURCE=bogus 应报错"
+  fi
 fi
 
-echo "PASS: skill multi-platform find_bin contract"
+# 9. 独立 Skill 打包脚本（scripts/release/pack-skill.sh）契约与解压后从 CNB 自举闭环测试
+DIRTY_SKILL_SRC="${WORK}/dirty-skill-src"
+cp -R "${SKILL_SRC}" "${DIRTY_SKILL_SRC}"
+mkdir -p "${DIRTY_SKILL_SRC}/bin" "${DIRTY_SKILL_SRC}/scripts/__pycache__"
+write_fake_bin "${DIRTY_SKILL_SRC}/bin/moox-cli-darwin-arm64" darwin-arm64
+write_fake_bin "${DIRTY_SKILL_SRC}/moox-cli" linux-amd64
+printf 'junk' > "${DIRTY_SKILL_SRC}/.DS_Store"
+printf 'pyc' > "${DIRTY_SKILL_SRC}/scripts/__pycache__/factor_py_check.cpython-312.pyc"
+
+PACK_OUT="${WORK}/packed-skill-out"
+bash "${ROOT}/scripts/release/pack-skill.sh" v9.9.9 "${PACK_OUT}" "${DIRTY_SKILL_SRC}"
+[[ -s "${PACK_OUT}/moox-skill_v9.9.9.tar.gz" ]] || fail "未生成 moox-skill_v9.9.9.tar.gz"
+[[ -s "${PACK_OUT}/moox-skill_v9.9.9.zip" ]] || fail "未生成 moox-skill_v9.9.9.zip"
+
+# 校验 .tar.gz 与 .zip 内部结构、权限位、版本注入及零二进制/零测试脚本/零隐藏文件保证
+python3 -I - "${PACK_OUT}/moox-skill_v9.9.9.tar.gz" "${PACK_OUT}/moox-skill_v9.9.9.zip" <<'PY'
+import sys, tarfile, zipfile
+
+tar_path, zip_path = sys.argv[1:3]
+
+def assert_entries(names, kind):
+    assert names, f"{kind} 为空"
+    for n in names:
+        assert n == "moox" or n.startswith("moox/"), f"{kind} 存在非 moox/ 顶层条目：{n}"
+        assert "/." not in n and "__pycache__" not in n, f"{kind} 混入隐藏或缓存文件：{n}"
+        assert not n.startswith("moox/bin") and "moox-cli" not in n.split("/")[-1], f"{kind} 混入 CLI 二进制：{n}"
+        assert not n.startswith("moox/scripts/test-"), f"{kind} 混入仓库测试脚本：{n}"
+        assert not n.startswith("moox/config"), f"{kind} 混入 config 目录：{n}"
+    for req in ("moox/SKILL.md", "moox/VERSION", "moox/find_bin.sh", "moox/find_bin.ps1",
+                "moox/references/install.md", "moox/references/cli-bootstrap.md", "moox/scripts/factor-expr.sh"):
+        assert req in names, f"{kind} 缺少核心条目：{req}"
+
+with tarfile.open(tar_path, "r:gz") as tf:
+    members = tf.getmembers()
+    assert_entries([m.name.rstrip("/") for m in members], "tar.gz")
+    by_name = {m.name: m for m in members}
+    assert (by_name["moox/find_bin.sh"].mode & 0o111) == 0o111, "tar.gz 中 find_bin.sh 缺少可执行权限"
+    assert (by_name["moox/scripts/factor-expr.sh"].mode & 0o111) == 0o111, "tar.gz 中 scripts/factor-expr.sh 缺少可执行权限"
+    ver_txt = tf.extractfile("moox/VERSION").read().decode("utf-8").strip()
+    assert ver_txt == "v9.9.9", f"tar.gz VERSION 未印章为 v9.9.9：{ver_txt}"
+    inst_txt = tf.extractfile("moox/references/install.md").read().decode("utf-8")
+    boot_txt = tf.extractfile("moox/references/cli-bootstrap.md").read().decode("utf-8")
+    assert "\nVER=v9.9.9\n" in inst_txt, "tar.gz install.md VER 未更新为 v9.9.9"
+    assert "\nVER=v9.9.9\n" in boot_txt, "tar.gz cli-bootstrap.md VER 未更新为 v9.9.9"
+    assert '\n$Ver = "v9.9.9"\n' in boot_txt, "tar.gz cli-bootstrap.md $Ver 未更新为 v9.9.9"
+
+with zipfile.ZipFile(zip_path, "r") as zf:
+    infos = zf.infolist()
+    assert_entries([i.filename.rstrip("/") for i in infos], "zip")
+    zby = {i.filename: i for i in infos}
+    find_mode = (zby["moox/find_bin.sh"].external_attr >> 16) & 0o777
+    assert (find_mode & 0o111) == 0o111, f"zip 中 find_bin.sh Unix 权限位缺失：{oct(find_mode)}"
+    assert zf.read("moox/VERSION").decode("utf-8").strip() == "v9.9.9", "zip VERSION 未印章为 v9.9.9"
+PY
+
+# 反向安全门禁：若混入敏感 .toml、config/ 或伪装成脚本的 ELF 二进制，pack-skill.sh 必须拒绝打包
+LEAK_TOML_SRC="${WORK}/leak-toml-src"
+cp -R "${SKILL_SRC}" "${LEAK_TOML_SRC}"
+printf 'secret = "x"\n' > "${LEAK_TOML_SRC}/moox.secrets.toml"
+if bash "${ROOT}/scripts/release/pack-skill.sh" v9.9.9 "${WORK}/leak-out-1" "${LEAK_TOML_SRC}" >/dev/null 2>&1; then
+  fail "pack-skill.sh 应拒绝包含 .toml 配置文件的目录"
+fi
+
+LEAK_BIN_SRC="${WORK}/leak-bin-src"
+cp -R "${SKILL_SRC}" "${LEAK_BIN_SRC}"
+write_fake_bin "${LEAK_BIN_SRC}/scripts/sneaky_helper" linux-amd64
+if bash "${ROOT}/scripts/release/pack-skill.sh" v9.9.9 "${WORK}/leak-out-2" "${LEAK_BIN_SRC}" >/dev/null 2>&1; then
+  fail "pack-skill.sh 应拒绝伪装在 scripts/ 下的原生 ELF 二进制"
+fi
+
+# 端到端验证：将打包出的 moox-skill_v9.9.9.tar.gz 解压到全新 Agent 技能目录，在空工作目录下首次 source 自动从 CNB 拉取 v9.9.9 CLI
+# 先恢复上面 6e 测试改坏的 MIRROR/SHA256SUMS
+{
+  printf '%s  *%s\r\n' "$(sha256_of "${MIRROR}/moox-cli_v9.9.9_darwin_arm64.tar.gz")" "moox-cli_v9.9.9_darwin_arm64.tar.gz"
+  printf '%s  %s\r\n' "$(sha256_of "${MIRROR}/moox-cli_v9.9.9_windows_amd64.zip")" "moox-cli_v9.9.9_windows_amd64.zip"
+} > "${MIRROR}/SHA256SUMS"
+AGENT_SKILLS_DIR="${WORK}/agent-skills"
+EMPTY_USER_CWD="${WORK}/empty-user-cwd"
+mkdir -p "${AGENT_SKILLS_DIR}" "${EMPTY_USER_CWD}"
+tar -xzf "${PACK_OUT}/moox-skill_v9.9.9.tar.gz" -C "${AGENT_SKILLS_DIR}"
+e2e_cli="$(cd "${EMPTY_USER_CWD}" && env -u MOOX_CLI_DOWNLOAD_SOURCE -u MOOX_CLI_DOWNLOAD_BASE_URL MOCK_GITHUB_FAIL=1 \
+  PATH="${MOCK_BIN}:${PATH}" MOOX_UNAME_S=Darwin MOOX_UNAME_M=arm64 \
+  bash -c 'source "$1" 2>/dev/null && printf "%s" "$MOOX_CLI"' _ "${AGENT_SKILLS_DIR}/moox/find_bin.sh")"
+[[ "${e2e_cli}" == "$(cd "${AGENT_SKILLS_DIR}/moox" && pwd -P)/bin/moox-cli-darwin-arm64" ]] || fail "独立 Skill 包解压后首次从 CNB 自举 CLI 失败：${e2e_cli}"
+
+echo "PASS: skill multi-platform find_bin & standalone skill package contract"

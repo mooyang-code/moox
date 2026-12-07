@@ -232,18 +232,20 @@ Windows PowerShell 多平台自举脚本：定位（并在需要时按需下载�
         $cnbBase = "https://cnb.cool/mooyang-code/moox/-/releases/download/$Version"
         if (-not [string]::IsNullOrWhiteSpace($env:MOOX_CLI_DOWNLOAD_BASE_URL)) {
             $bases = @($env:MOOX_CLI_DOWNLOAD_BASE_URL.TrimEnd("/"))
-        } elseif ($env:MOOX_CLI_DOWNLOAD_SOURCE -eq "cnb") {
+        } elseif ([string]::IsNullOrWhiteSpace($env:MOOX_CLI_DOWNLOAD_SOURCE) -or $env:MOOX_CLI_DOWNLOAD_SOURCE -eq "cnb") {
             $bases = @($cnbBase, $githubBase)
         } elseif ($env:MOOX_CLI_DOWNLOAD_SOURCE -eq "github") {
             $bases = @($githubBase, $cnbBase)
-        } else {
+        } elseif ($env:MOOX_CLI_DOWNLOAD_SOURCE -eq "auto") {
             $gMs = Measure-MooxTcpMs "github.com"
             $cMs = Measure-MooxTcpMs "cnb.cool"
-            if (($gMs -lt 0 -and $cMs -ge 0) -or ($gMs -ge 0 -and $cMs -ge 0 -and $cMs -lt ($gMs * 0.7))) {
-                $bases = @($cnbBase, $githubBase)
-            } else {
+            if (($cMs -lt 0 -and $gMs -ge 0) -or ($gMs -ge 0 -and $cMs -ge 0 -and $gMs -lt $cMs)) {
                 $bases = @($githubBase, $cnbBase)
+            } else {
+                $bases = @($cnbBase, $githubBase)
             }
+        } else {
+            throw "MOOX_CLI_DOWNLOAD_SOURCE 取值无效（仅支持 cnb / github / auto）：$($env:MOOX_CLI_DOWNLOAD_SOURCE)"
         }
 
         $destDir = Join-Path $SkillDir "bin"
