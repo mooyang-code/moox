@@ -28,7 +28,7 @@ MooX 是自托管、单用户的量化系统：行情采集 → 数据存储 →
 
 | 用户想做什么 | 读这个 |
 | --- | --- |
-| 多平台自动选择或按需下载当前系统/架构的 `moox-cli`（macOS / Linux / WSL / Windows、`find_bin.sh` / `find_bin.ps1`） | [`references/cli-bootstrap.md`](references/cli-bootstrap.md) |
+| 从 CNB 下载安装轻量独立 `moox-skill` 包，或多平台自动选择/按需从 CNB 自举下载当前系统与架构的 `moox-cli`（macOS / Linux / WSL / Windows、`find_bin.sh` / `find_bin.ps1`） | [`references/cli-bootstrap.md`](references/cli-bootstrap.md) |
 | 第一次安装、部署、初始化，覆盖更新或卸载已装好的系统，或者在新电脑上接管已经装好的机器（下载产物，不用编译；一开始先测 GitHub 与 CNB 的网络，选更快的下载源） | [`references/install.md`](references/install.md) |
 | 读取、修改、删除 `moox.toml` 与加密 `moox.secrets.toml`，查配置变更对应重部署主机 | [`references/config-access.md`](references/config-access.md) |
 | 了解各模块职责、日常管理命令速查 | [`references/modules.md`](references/modules.md) |
@@ -115,5 +115,5 @@ SCF 函数默认（`network = "vpc"`）运行在各地域的 VPC 里，经同地
 - 仓库是单根 `go.mod` 大仓：`modules/*` 是各服务，`packages/*` 是共享包，`web/` 是管理台，`docs/` 是设计文档。模块之间只经 RPC 与事件交互（边界由 `make check-boundaries` 静态检查守住）。
 - 写日志与接入日志中心按 [`references/log-reporting.md`](references/log-reporting.md)。
 - `make build`、`make test`、`make proto`、`make verify`（提交前的完整检查）；构建环境见 [`references/build.md`](references/build.md)。
-- 对外发布：`scripts/release/build-release.sh vX.Y.Z` 生成五个平台的 `moox-cli` 与 linux/amd64 部署产物包。
+- 对外发布：`scripts/release/build-release.sh vX.Y.Z` 生成五个平台的 `moox-cli`、轻量独立 Skill 包 `moox-skill_<版本>.{tar.gz,zip}` 与 linux/amd64 部署产物包（单独打包 Skill 可用 `scripts/release/pack-skill.sh vX.Y.Z`）。
 - 协议与命名：用 Space、DataSource、Subject、Dataset、DatasetColumn、View（数据集的查询索引）、Factor；时间字段用 `start_time` / `end_time` / `snapshot_time`；`series_tag` 是单个可选标签。细节见 [`references/protocol.md`](references/protocol.md)。
