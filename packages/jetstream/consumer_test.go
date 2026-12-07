@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mooyang-code/moox/packages/jetstream/testkit"
 	natsserver "github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 )
@@ -354,8 +355,9 @@ func TestNewConsumerRejectsDurableOwnedByAnotherStream(t *testing.T) {
 
 func TestConsumerOwnershipCheckIsBestEffortWithScopedStreamPermissions(t *testing.T) {
 	port := reserveTestPort(t)
+	storeDir := t.TempDir()
 	srv, err := natsserver.NewServer(&natsserver.Options{
-		Host: "127.0.0.1", Port: port, JetStream: true, StoreDir: t.TempDir(), NoLog: true, NoSigs: true,
+		Host: "127.0.0.1", Port: port, JetStream: true, StoreDir: storeDir, NoLog: true, NoSigs: true,
 		Users: []*natsserver.User{{
 			Username: "scoped", Password: "secret",
 			Permissions: &natsserver.Permissions{
@@ -368,11 +370,10 @@ func TestConsumerOwnershipCheckIsBestEffortWithScopedStreamPermissions(t *testin
 		t.Fatal(err)
 	}
 	go srv.Start()
+	t.Cleanup(func() { testkit.ShutdownServer(srv, storeDir) })
 	if !srv.ReadyForConnections(5 * time.Second) {
-		srv.Shutdown()
 		t.Fatal("nats server not ready")
 	}
-	defer srv.Shutdown()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()

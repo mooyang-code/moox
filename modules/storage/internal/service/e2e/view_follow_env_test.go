@@ -25,6 +25,7 @@ import (
 	pb "github.com/mooyang-code/moox/modules/storage/proto/storagegen"
 	"github.com/mooyang-code/moox/packages/events"
 	"github.com/mooyang-code/moox/packages/jetstream"
+	"github.com/mooyang-code/moox/packages/jetstream/testkit"
 	natsserver "github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 	"google.golang.org/protobuf/proto"
@@ -116,17 +117,18 @@ func newFollowEnv(t *testing.T, datasets []readyBenchDataset, opts followEnvOpti
 	env.SetPeriodClock(readyBenchBase.Add(-time.Hour))
 
 	// EventBus：内嵌 JetStream，MOOX_STORAGE 与生产一致。
+	storeDir := t.TempDir()
 	server, err := natsserver.NewServer(&natsserver.Options{
-		Host: "127.0.0.1", Port: -1, JetStream: true, StoreDir: t.TempDir(), MaxPayload: followEnvMaxBytes, NoLog: true, NoSigs: true,
+		Host: "127.0.0.1", Port: -1, JetStream: true, StoreDir: storeDir, MaxPayload: followEnvMaxBytes, NoLog: true, NoSigs: true,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	go server.Start()
+	t.Cleanup(func() { testkit.ShutdownServer(server, storeDir) })
 	if !server.ReadyForConnections(10 * time.Second) {
 		t.Fatal("内嵌 NATS 没有启动")
 	}
-	t.Cleanup(server.Shutdown)
 	nc, err := nats.Connect(server.ClientURL())
 	if err != nil {
 		t.Fatal(err)
