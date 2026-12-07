@@ -20,7 +20,7 @@ EventBus 没有自己的证书和 CA：服务端证书就是它所在主机的�
 
 ## 权威材料
 
-生成与轮换只通过 `skills/moox/scripts/eventbus-credentials.sh`（Admin CLI）。
+生成与轮换优先使用 `./bin/moox-cli eventbus rotate --credential <NATS用户名>`（不带 `--yes` 先预览受影响主机与 fan-out 清单，确认后加 `--yes` 执行；底层仍调用控制机上的 `moox-admin-cli`，也可以通过 `skills/moox/scripts/eventbus-credentials.sh` 执行）。
 不要把 token 或私钥写进命令行、聊天、git 或任何制品。
 
 `internal-admin.yaml` 是 EventBus 自身的内部管理凭据，只随 `eventbus` 组件装到 EventBus 所在主机，不分发给其他组件。Storage 不消费 JetStream（View 跟随 Primary 的变更日志），没有要代为维护的 consumer。
@@ -36,7 +36,7 @@ broker 的用户表只随 `eventbus` 组件下发（`export-clients --server`）
 ## 证书（主机证书）
 
 - 换主机、改地址都不用轮换：改 `moox.toml` 后先 `setup deploy --host <EventBus 所在主机>`，再逐台部署其余主机，角色文件里的地址跟着换，角色令牌不变。
-- 主机证书 5 年，Admin 每天巡检，到期前 90 天起告警。续签：`setup deploy --host <主机>`（每次部署都会重新签发并覆盖证书文件），
+- 主机证书 5 年，Admin 每 10 分钟巡检，到期前 90 天起告警。续签：`setup deploy --host <主机>`（每次部署都会重新签发并覆盖证书文件），
   再 `setup restart --host <主机> --component eventbus --yes` 和 `--component host-gateway --yes` 让进程换上新证书；根证书不变，别的主机不用动。
 - 部署只覆盖证书文件、不会因为证书变了重启 EventBus：不重启就继续用进程启动时读到的那张。
 - 配置里宣告的对外地址不在证书里时 EventBus 不启动（日志 `does not cover advertised host`）：先核对 `moox.toml` 里这台主机的地址，再重新部署。
@@ -68,10 +68,25 @@ Collector 的发布权限也会随版本多一个主题（`moox.event.collector.
 
 ## 轮换时的强制顺序
 
-1. 在控制机上执行 `rotate --credential <NATS用户名> --confirm`（数据库 `<部署根>/data/admin/admin.db`，主密钥 `<部署根>/secrets/admin-master.key`）。不要打印 token。
+1. 预览并执行单角色轮换：`./bin/moox-cli eventbus rotate --credential <NATS用户名>`，确认预览的受影响主机后再加 `--yes`（或经 `skills/moox/scripts/eventbus-credentials.sh` 调控制机 `rotate --credential <NATS用户名> --confirm`，数据库 `<部署根>/data/admin/admin.db`，主密钥 `<部署根>/secrets/admin-master.key`）。不要打印 token。
 2. 先部署 EventBus 所在主机（`setup deploy --host <主机>`），再部署控制机，确认控制机上的客户端恢复。
 3. 对 **moox.toml 里每一台主机** 执行 `setup deploy --host <主机>`，包括只出站的因子机。这就是 fan-out：每台都做完才算完成。
 4. 验收全部通过后才收工。
+
+## JetStream 积压与拓扑冲突排查
+
+用只读命令排查 JetStream 流、消费者积压和最近事件，不要手工删 durable 丢弃未消费事件：
+
+```bash
+./bin/moox-cli eventbus overview                                        # 总览：各 Stream 消息数、消费者数与告警项
+./bin/moox-cli eventbus streams                                         # 列出全部 Stream 及保留策略
+./bin/moox-cli eventbus consumers --stream <流名>                       # 列出某条 Stream 下所有 durable 的 pending / ack_pending
+./bin/moox-cli eventbus consumer --stream <流名> --durable <消费者名>   # 单个 durable 的投递位点与未确认数
+./bin/moox-cli eventbus events --stream <流名> --limit 20               # 抽样查看最新事件内容与主题
+```
+
+- **单消费者持续积压（`num_pending` 上升）**：先看消费方组件健康和日志（`logs query --component <组件> --important --since 1h`），不要删除 durable；恢复服务后 JetStream 自动重投。
+- **拓扑/权限冲突（`Authorization Violation` 或新增主题发不出去）**：核对是否漏按“新增角色”顺序部署——必须先部署控制机（`ensure` 补全角色），再部署 EventBus 所在主机（下发新 `users.yaml` ACL 并重启），最后部署使用方主机。
 
 ## 验收（禁止凭“进程在跑”收工）
 

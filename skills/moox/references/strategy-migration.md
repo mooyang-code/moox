@@ -6,7 +6,7 @@
 单个因子的转写与逐值比较见 [factor-dsl.md](factor-dsl.md)，本文只写整套策略多出来的部分：拆解、能力差距、参数表、上线，以及最重要的**测试验证**。
 一次迁移多套策略（几套到十几套，共用一批因子）时按第 9 节分期推进；**正式生效前必须交新旧运行结果比对报告（第 10 节）并得到用户确认，全部完成后交迁移概览报告（第 11 节）**。
 
-全文的 `SKILL_ROOT` 指当前加载的 `SKILL.md` 所在目录的真实绝对路径（约定同 [data-query.md](data-query.md)），执行前先替换。
+全文的 `SKILL_ROOT` 指当前加载的 `SKILL.md` 所在目录的真实绝对路径（例如产物包里的 `skills/moox`），执行前先替换。因子离线检查与试算优先使用内置命令 `./bin/moox-cli factor local check|eval`（零 Go 依赖，`factor-expr.sh` 也会自动调用它）。
 
 ## 0. 总原则
 
@@ -168,12 +168,12 @@ DSL 要逐字节和提交的内容一致。
 各子策略的持仓按原框架的方式合并后写成 `bar_end,market,instrument_id,weight`（market 取 `spot`、`swap` 或 `equity`，
 instrument_id 用 MooX 的 `BTC-USDT` 写法，不截断；同一个标的的现货和永续是两行，`targets` 的输出也按 `市场:标的` 区分）。
 
-**比对**（`strategy_check.py`，只读）：
+**比对**（`strategy_check.py`，只读；`--control` 必填控制机 SSH 目标；`targets` 默认只取最新会话 `c_session_id` 并保留 `hold: true` 标记，必要时用 `--session-id`、`--since`、`--until`、`--deploy-root` 指定）：
 
 ```bash
 SKILL_ROOT='/absolute/path/resolved-from-the-loaded-SKILL.md'
 python3 -I "$SKILL_ROOT/scripts/strategy_check.py" targets \
-  --instance <策略名>=<实例ID> --output out/targets.json
+  --control <用户>@<控制机地址> --instance <策略名>=<实例ID> --output out/targets.json
 python3 -I "$SKILL_ROOT/scripts/strategy_check.py" compare --targets out/targets.json --name <策略名> \
   --reference out/ref_<策略名>.csv --since <首个 ok 的 bar_end> --until <参考数据覆盖到的最后一个 bar_end> --trunc 1e-4 --table
 ```
@@ -194,7 +194,10 @@ python3 -I "$SKILL_ROOT/scripts/strategy_check.py" compare --targets out/targets
 
 ```bash
 SKILL_ROOT='/absolute/path/resolved-from-the-loaded-SKILL.md'
-python3 -I "$SKILL_ROOT/scripts/strategy_check.py" latency --factor-host <因子机 SSH 目标> \
+# 直达因子机（或局域网）传 --factor-host；只出站因子机在异地时先用 logs query 导出 JSON 再传 --factor-logs-json
+# 股票日线或交易时段市场可配合 --match-mode nearest / same-day 与 --close-offset-minutes
+python3 -I "$SKILL_ROOT/scripts/strategy_check.py" latency \
+  --control <用户>@<控制机地址> --factor-host <因子机 SSH 目标> \
   --since <首个 ok 的 bar_end> --pair <策略名>=<实例ID>:<因子任务ID> --pair <现有策略>=<现有实例ID>:<现有任务ID> [--table]
 ```
 
@@ -232,7 +235,8 @@ python3 -I "$SKILL_ROOT/scripts/strategy_check.py" task-lag --factor-host <因�
 
 ```bash
 SKILL_ROOT='/absolute/path/resolved-from-the-loaded-SKILL.md'
-python3 -I "$SKILL_ROOT/scripts/strategy_check.py" summary --instance <策略名>=<实例ID>
+python3 -I "$SKILL_ROOT/scripts/strategy_check.py" summary \
+  --control <用户>@<控制机地址> --instance <策略名>=<实例ID>
 ```
 
 - **结果状态**：从启用起连续 24 小时没有 `config_error`；每个 skipped 的 `skip_reason`（`expired` 等）都要说得出原因。
@@ -259,9 +263,9 @@ python3 -I "$SKILL_ROOT/scripts/strategy_check.py" summary --instance <策略名
 5. **分批启用**：先启用最便宜的那个，观察 1 小时内引擎内存、单期耗时，以及现有任务的耗时，再启用下一个。
 6. **首期检查**：规则数、选中币数符合预期；状态在 256 KB 以内。
 7. **生效**：观察通过后先交比对报告（第 10 节），用户确认后才关联账户，先模拟、后实盘。
-8. **撤回**：先停用实例，再停用任务（`factor task disable`）；确定不再用时才 `factor task delete`（默认只预览，`--purge` 连结果数据一起删、不可恢复）。二进制用备份回滚。
+8. **撤回**：先停用实例，再停用因子任务（`factor task disable --yes`）；若需彻底删除未关联实例的因子任务，必须先逐个停用并移除任务下全部成员（`factor member disable --yes` → `factor member remove --yes`），才能执行 `factor task delete --yes`（默认只预览，`--purge` 连结果数据一起删、不可恢复）。二进制用备份回滚。
 
-已在运行的因子要改定义（例如换算子名）时：被已启用成员引用的定义不能改，先停用这些成员，再 `UpdateFactor`，重新启用并等预热完成；
+已在运行的因子要改定义（例如换算子名）时：被已启用成员引用的定义不能改，先停用这些成员，再执行 `moox-cli factor update --factor-id <因子ID> --spec-file <新YAML>`（CLI 内置 Merge 保留原属性），重新启用并等预热完成；
 定义哈希变了的因子，引用它的策略实例要重新启用。完整流程、兼容限制（不能增删改参数与输出）和“新建因子并行切换”的替代做法见
 [factor-dsl.md](factor-dsl.md) 的“修改已有因子的定义”。
 

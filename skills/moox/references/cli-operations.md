@@ -9,7 +9,7 @@
 - Storage 维护命令（`repair-view`）不调用 Admin、不连接 EventBus，不需要任何 EventBus 凭据。
 - 不要把任何 token、签名私钥写进命令、脚本、日志或 Skill。
 - `--yes` 才会执行修改；不带 `--yes` 时 `moox-cli storage …` 自动加 `--dry-run` 只预览。
-- 路径参数（`--storage-conf`、`--view-conf`、`--metadata-db`）缺省时按部署根补齐（`<部署根>/config/…`、`<部署根>/data/…`），不要再手写路径。
+- 路径参数（`--storage-conf`、`--view-conf`）缺省时按部署根补齐（`<部署根>/config/storage-primary/storage.yaml`、`<部署根>/config/storage-view/storage.yaml`），不要再手写路径。
 - 命令输出 sanitized JSON，同时保存在存储机 `<部署根>/logs/storage-maintenance/<动作>-<时间>.log`；应保留 `view_indexes_removed` 和 `restarted` 等字段用于运维记录。退出码与存储机上的程序一致。
 - 用 `--host <主机 ID>` 可以指定在哪台主机上执行（默认 `storage-primary` 所在主机）；`--help` 只显示本地说明，不连接主机。
 
@@ -87,7 +87,7 @@ View 自己跟随 Primary 的变更日志，落后时先按 [`view-catchup.md`](
 
 不要手工删除 DuckDB/Bleve 文件；数据集删除后，它的 View 由 storage-view 下一轮维护摘掉并删索引文件，没删掉的在它下次启动时清理。数据集停用时 View 摘掉、索引文件保留，重新启用后挂回。
 **新建数据集（随之新建 View）、给数据集加标的、调大 `view_rows_per_series` 或放宽 `[storage_view.max_age]` 前要核对内存余量**：`storage-view` 没有代码配置的进程级总预算，单索引 `memory_limit` 也不是进程 RSS 的硬上界。
-粗估时按常驻内存约为全部索引文件大小之和的 2.5～3 倍、首次建索引再预留最大索引文件的 1～1.5 倍；这只是相近负载下的经验值，不是源码保证。
+粗估时按常驻内存约为全部 View 索引文件大小之和的数倍（历史经验约 2.5～3 倍）、首次建索引或重建再预留最大索引文件的 1～2 倍；这只是相近负载下的经验值，不是源码保证。
 可按“序列数 × `view_rows_per_series` 行”初估行数；每行 100～150 字节是历史压缩样本，实际取决于字段和数据。用 `docs/部署与运维.md`“Storage 主机内存要求”的经验公式起步，再测量目标负载的 RSS 和建索引峰值；余量不足先升配或减少数据集的标的。
 建索引按 `view_rows_per_series` 从 Primary 读取每个序列最近的行，再按 `max_age` 过滤；历史不足或行已超龄时，以实际留下的数据建成，不保证凑满 N 根。
 

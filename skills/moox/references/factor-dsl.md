@@ -3,26 +3,24 @@
 MooX 的因子用一份 YAML 表达式定义（spec）描述，由 Go 写的表达式引擎计算；旧的 Python 因子（`compute(df, params, context)`）已经退役。
 用户拿着原来的 Python 因子来时，按本文把它转写成标准写法、逐值核对、确认后写入系统。
 
-全文的 `SKILL_ROOT` 指当前加载的 `SKILL.md` 所在目录的真实绝对路径（与 [data-query.md](data-query.md) 相同的约定），
-每个命令块都先把它替换成真实路径再执行。
+全文的 `SKILL_ROOT` 指当前加载的 `SKILL.md` 所在目录的真实绝对路径（例如产物包里的 `skills/moox`），每个脚本命令块执行前先替换。纯产物包用户优先直接使用内置的 `./bin/moox-cli factor local functions|check|eval`（纯 Go 编译进 `moox-cli`，**零 Go 工具链依赖、无需源码仓库、不连网**）与线上 `./bin/moox-cli factor validate|preview`。
 
 ## 1. 工具
 
 | 工具 | 作用 | 依赖 |
 | --- | --- | --- |
-| `"$SKILL_ROOT/scripts/factor-expr.sh" functions [--json \| --markdown]` | 列出全部函数、参数范围、回看规则（权威清单，与引擎、控制台函数参考同一份注册表）；`--markdown` 输出下文的函数清单表格 | Go 工具链 |
-| `"$SKILL_ROOT/scripts/factor-expr.sh" check --library lib.yaml [--factor-id ID]` | 编译定义，输出类型、输入列、输出列、因子回看与每个输出的回看、规范文本，截面因子另给 `cross_section_points`（见下文“截面函数”）；失败时给字段路径与行列 | Go 工具链 |
-| `"$SKILL_ROOT/scripts/factor-expr.sh" eval --library lib.yaml --factor-id ID --input bars.csv --freq 1m --output dsl.csv` | 共用生产编译器与执行器，按频率建规则网格（`--freq` 必填，1m/5m/15m/30m/1h/4h/1d）；原始 CSV 缺期仍按离线工具的空洞规则屏蔽 | Go 工具链 |
-| `python3 "$SKILL_ROOT/scripts/factor_py_check.py" synthetic` | 生成合成 OHLCV K 线 | 标准库 |
-| `python3 "$SKILL_ROOT/scripts/factor_py_check.py" rows-to-csv` | 把 `moox-cli data kline get`、`moox-cli data rows export` 的 JSON 转成 CSV | 标准库 |
-| `python3 "$SKILL_ROOT/scripts/factor_py_check.py" run-python` | 按旧契约运行原 Python 因子，context 与旧 worker 相同（见第 6 节第 10 条） | pandas、numpy（用用户原来的环境） |
-| `python3 "$SKILL_ROOT/scripts/factor_py_check.py" compare` | 逐值比较原结果与 DSL 结果，按第 5 节的规则判定通过 / 失败 | 标准库 |
+| `./bin/moox-cli factor local functions [--json \| --markdown]` | **离线**列出全部内置函数、参数范围、回看规则（与引擎同源；线上含已启用 UDF 用 `./bin/moox-cli factor functions`） | 无（内置于 `moox-cli`） |
+| `./bin/moox-cli factor local check --library lib.yaml [--factor-id ID]` | **离线**编译定义，输出类型、输入列、输出列、回看与规范文本，截面因子另给 `cross_section_points`；线上校验用 `./bin/moox-cli factor validate` | 无（内置于 `moox-cli`） |
+| `./bin/moox-cli factor local eval --library lib.yaml --factor-id ID --input bars.csv --freq 1m [--param ID.参数=值] [--observed-grid] --output dsl.csv` | **离线**试算，支持 `1m`～`1d` 全部规范周期；`--observed-grid` 按输入 CSV 实际交易时刻建网格（适用于含休市跳空的 A/港/美股）；线上在真实源数据试算用 `./bin/moox-cli factor preview` | 无（内置于 `moox-cli`） |
+| `"$SKILL_ROOT/scripts/factor-expr.sh" functions\|check\|eval …` | 兼容包装脚本：自动优先调用 `$MOOX_CLI` 或 `./bin/moox-cli factor local`，仅在缺少支持 `factor local` 的 `moox-cli` 且身处源码仓库时回退 `go build` | 优先 `moox-cli` |
+| `python3 "$SKILL_ROOT/scripts/factor_py_check.py" synthetic` | 生成合成 OHLCV K 线 | Python 标准库 |
+| `python3 "$SKILL_ROOT/scripts/factor_py_check.py" rows-to-csv` | 把 `moox-cli data kline get`、`moox-cli data rows export` 的 JSON 转成 CSV（自动兼容字符串/布尔列并跳过 `__params`） | Python 标准库 |
+| `python3 "$SKILL_ROOT/scripts/factor_py_check.py" run-python` | 按旧契约运行原 Python 因子，context 与旧 worker 相同（见第 6 节第 10 条） | pandas、numpy（用户原环境） |
+| `python3 "$SKILL_ROOT/scripts/factor_py_check.py" compare` | 逐值比较原结果与 DSL 结果（支持 `--strict-start` 与宽松算子 `--no-warmup-null` 严格拦截） | Python 标准库 |
 
-`factor-expr.sh` 在 Skill 所在的 MooX 仓库里构建 `packages/factorexpr/cmd/factorexpr`，相对路径按调用时的工作目录解析；
-打包分发的 Skill（`dist/moox-skill.tar.gz`）不含仓库源码，这时要在 MooX 仓库里使用它，`factor_py_check.py` 则可以单独使用。
 CSV 统一格式：`data_time`（RFC3339 UTC）、`subject_id`、`series_tag`、各数值列，空值写空串。
 
-**离线边界：** `eval` 不连接引擎本地存储，当前仍对原始 CSV 执行 `gapMask`；生产同步器会按字段 `fill` 规则填充缺失周期。含缺期或依赖 `is_filled` 的因子必须单独核对生产实际输入，不能承诺原始 CSV 的 eval 结果复现生产。
+**离线边界与虚拟列 `is_filled`：** `factor local eval` 不连接引擎本地存储，不支持 `udf.`；默认按均匀网格对原始 CSV 执行 `gapMask`（股票市场用 `--observed-grid` 避免休市被当作空洞）。生产同步器会按字段 `fill` 规则（`prev` / `zero`）填充缺失周期，并在表达式中提供虚拟列 **`is_filled`**（填充行为 `1`，真实行为 `0`；线上 `factor preview` 同样支持 `is_filled`）。含缺期或依赖 `is_filled` 的因子请优先用 `./bin/moox-cli factor preview` 在真实数据上试算核对。
 
 ## 2. 新旧对照
 
@@ -50,9 +48,10 @@ output: close / ma - 1              # 单输出写 output；多输出写 outputs
 cross_section_history: current     # 可选，只对截面因子有效：current（默认）或 observed，见“截面函数”一节的“历史截面的全集”
 ```
 
-- 输入列就是表达式里出现的源数据列名（`open`、`high`、`low`、`close`、`volume`、`quote_volume` 等，以源数据集实际的列为准），不用声明。
+- 输入列就是表达式里出现的源数据列名（`open`、`high`、`low`、`close`、`volume`、`quote_volume` 等，以源数据集实际的列为准；另可使用生产虚拟列 `is_filled`），不用声明。
 - 名字（因子 ID、输出名、参数名）一律小写：`^[a-z][a-z0-9]*(_[a-z0-9]+)*$`，名字内部用单下划线，不能连续下划线（双下划线留给成员键与列名的分段）；
-  因子 ID 最长 24 个字符，输出名与参数名最长 16 个字符。`let` 的名字是小写字母开头、只含小写字母、数字和下划线，最长 32 个字符。`params`、`let` 的名字也不能与函数、系统列（`subject_id`、`freq`、`data_time`、`series_tag`）或 `true`/`false`/`nil`/`nan` 重名。
+  因子 ID 最长 24 个字符，输出名与参数名最长 16 个字符。`let` 的名字是小写字母开头、只含小写字母、数字和下划线，最长 32 个字符。**`params`、`let` 的名字不能与源数据列（如 `open`/`close`/`volume`）、虚拟列 `is_filled`、函数名、系统列（`subject_id`、`freq`、`data_time`、`series_tag`、`__params`）或 `true`/`false`/`nil`/`nan` 重名**。
+- 因子任务展示名（`name`，直接用作结果数据集名）：**必须 1～10 个字、包含至少一个汉字，且在同一空间内唯一**。
 - 输出：单输出因子写 `output: <表达式>`，没有输出名，列名就是成员键；多输出因子写 `outputs`（至少两个），输出名不能等于因子 ID、不能是 `var`、不能匹配参数值语法（如 `n5`），也不带因子前缀（写 `mid`，不写 `boll_mid`）。
   只有确实共用同一组参数的输出才放在一个因子里；不共用参数的拆成独立因子，引擎同一期合并公共子表达式，不会多算。
 - 语法：数字、`true`/`false`、空值常量 `nan`、标识符、`+ - * / % **`、比较 `== != < <= > >=`、`and`/`or`/`not`、`c ? a : b` 和函数调用；
@@ -88,7 +87,7 @@ cross_section_history: current     # 可选，只对截面因子有效：current
 | `boll`，window=30 | `boll__30` | `boll__30__mid` 等 |
 | `ma_fast`（可变） | `ma_fast__var` | `ma_fast__var` |
 
-策略规则里直接用列名；要读可变成员这一行**实际用的**参数，用 `params("成员键", "参数名")`（值来自结果行的系统列 `__params`，只记录这一行各可变成员实际用的参数；固定成员不记，任务没有可变成员时这一列为空）：
+策略规则里直接用列名；要读可变成员这一行**实际用的**参数，用 `params("成员键", "参数名")`。其底层来自因子结果数据集的系统列 **`__params`**（类型 `json`，只记录该行各可变成员实际生效的参数，固定成员不入列，任务无可变成员时为空；补算可变成员时按原行 `__params` 分段重算并合并写回）：
 
 ```yaml
 rules:
@@ -531,10 +530,10 @@ python3 "$SKILL_ROOT/scripts/factor_py_check.py" compare --expected "$W/py.csv" 
      - {factor_id: zf_abs_mean, file: xbx.yaml}
    ```
 
-3. 执行（运维机，仓库根目录）：
+3. 执行（注意参数区分：**`--file` 指定因子任务 YAML 文件，`--config` 指定 `moox.toml`**，默认 `./moox.toml`）：
 
    ```bash
-   moox-cli factor task apply --file ./my-factors.yaml
+   ./bin/moox-cli factor task apply --file ./my-factors.yaml --config ./moox.toml
    ```
 
    先只读核对线上已有的分类、定义、任务和成员：线上没有的新建，内容相同的记 `exists`；
@@ -597,7 +596,10 @@ members:
    moox-cli factor member disable --space-id <空间> --task-id ftask_xxx --member-key upper_shadow__12 --yes    # 确认后执行
    ```
 
-4. **更新定义**：先用 `factor show` 读回原定义，只改 `spec`，把整个 `factor` 对象原样放进 `--data @update.json`（`{"factor": {…}}`）再 `factor update --data @update.json`，避免丢字段；返回的 `definition_hash` 应与第 2 步一致。
+4. **更新定义**：`factor update` 已内置 Merge（自动读回原定义并保留未给出字段），直接传新 `--spec-file` 即可（无需手工拼完整 JSON）；返回的 `definition_hash` 应与第 2 步一致：
+   ```bash
+   ./bin/moox-cli factor update --factor-id upper_shadow --spec-file new.yaml
+   ```
 5. **重新启用成员**（`factor member enable`），等引擎下一次同步（最长约 1 分钟）并预热完成；预热依据回看窗口，长回看的因子要等本地序列重新就绪。启用不会自动补算历史，需要历史因子值时用 `factor recalc submit`。
 6. **重新启用依赖它的策略实例**：定义哈希变了，引用它的策略实例要重新启用，不然继续停在旧状态。
 7. **验证**：按第 9 节核对定义、引擎同步和数值；确认结果列重新按期产出。
@@ -616,15 +618,16 @@ members:
    结果必然对不上。源数据要比比较区间提前至少“因子回看”个周期，比较时用 `--start`、`--end` 只比较目标区间。用了 relaxed 窗口（`*_relaxed`、`ema_relaxed`）的因子，值取决于数据从哪一根开始，源数据要从引擎本地的起点（Storage 里该标的的第一根）导出，只提前“回看”根数不够；多成员、全部标的的批量做法见 [strategy-migration.md](strategy-migration.md) 第 9.3 节：
 
    ```bash
-   moox-cli data rows export --file ./moox.toml --space-id crypto --dataset-id <源数据集> --subject BTC-USDT --frequency 1m \
+   ./bin/moox-cli data rows export --file ./moox.toml --space-id crypto --dataset-id <源数据集> --subject BTC-USDT --frequency 1m \
      --from <起> --to <止> --columns open,high,low,close,volume,quote_volume --output src.json
-   moox-cli data rows export --file ./moox.toml --space-id crypto --dataset-id <因子结果数据集> --subject BTC-USDT --frequency 1m \
+   ./bin/moox-cli data rows export --file ./moox.toml --space-id crypto --dataset-id <因子结果数据集> --subject BTC-USDT --frequency 1m \
      --from <起> --to <止> --columns zf_abs_mean --output prod.json
    python3 "$SKILL_ROOT/scripts/factor_py_check.py" rows-to-csv src.json --output src.csv
    python3 "$SKILL_ROOT/scripts/factor_py_check.py" rows-to-csv prod.json --output prod.csv
-   "$SKILL_ROOT/scripts/factor-expr.sh" eval --library lib.yaml --factor-id zf_abs_mean --input src.csv --freq 1m --output local.csv
+   ./bin/moox-cli factor local eval --library lib.yaml --factor-id zf_abs_mean --input src.csv --freq 1m --output local.csv
+   # 生产复核加 --strict-start（严禁把比较区间前 lookback-1 根当暖机新空放行）；宽松算子另加 --no-warmup-null
    python3 "$SKILL_ROOT/scripts/factor_py_check.py" compare --expected prod.csv --actual local.csv \
-     --freq 1m --lookback 40 --start <比较区间起点> --end <止>
+     --freq 1m --lookback 40 --start <比较区间起点> --end <止> --strict-start
    ```
 
    生产结果只有比较区间内写过的行；源数据提前的部分只用来计算，`--start` 把它们排除在行集合比较之外。
@@ -652,4 +655,4 @@ members:
 
 DSL 写不出来的那一步算法（递归滤波、带分支与迭代的状态更新等），可以用 Rust 写成自定义算子，在表达式里写成 `udf.<名称>(<序列输入>..., <参数>...)`。
 它是时序算子，可以和内置算子任意组合（输入是任意数值表达式，截面写在外层，例如 `cs_rank(udf.xxx(...))`）。
-编写、发布、切换版本的完整流程见 [`references/udf.md`](udf.md)；`ListFactorFunctions` 与控制台的函数参考会列出已启用的自定义算子（类别 `timeseries`，签名带 `udf.` 前缀）。
+编写、发布、切换版本的完整流程见 [`udf.md`](udf.md)；`moox-cli factor functions` 与控制台的函数参考会列出已启用的自定义算子（类别 `timeseries`，签名带 `udf.` 前缀）。

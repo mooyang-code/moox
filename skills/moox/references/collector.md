@@ -1,0 +1,246 @@
+# 全市场采集运维指南（Collector）
+
+本指南覆盖 MooX 行情采集（`collector` 与 `collector-stream`）的全市场配置与日常运维：4 大市场接入（`crypto`、`stockcn`、`stockhk`、`stockus`）、采集方式切换（`stream`/`scf`/`local`）、K 线合成、SCF 云函数与代码包、采集计划对账/暂停/重登、标的同步与排除、下架登记、以及东方财富限流与冷却守则。
+
+> A 股日线与 1h 附加字段（后复权因子、财务、申万行业、资金流、公告等）的专项接入步骤另见 [`ashare-daily.md`](ashare-daily.md)；SCF 私有网络与跨地域配置另见 [`private-network.md`](private-network.md)。
+
+---
+
+## 1. 四大市场与内置采集架构
+
+| 空间 (`--space-id`) | 市场与默认采集方式 | 数据源与周期 | 标的标签与定时同步 | 关键特性 |
+| --- | --- | --- | --- | --- |
+| `crypto` | 默认 `stream`（WS 推送 + 本地执行端补采） | Binance / OKX 现货与永续（`1m`～`1mo`，`stream` 上限 `1d`）；币安永续支持附加字段 `funding_rate`（`1h`/`1d`） | 币安/OKX 现货与永续自动标签；每小时经出口代理同步，推送侧疑似下架立即触发 | 可在 `moox.toml` `[scf_plan]` 配境外公网地域（如首尔、东京）加速首次接入的历史补齐；`funding_rate` 任务须使用 `stream`/`local` 执行端。 |
+| `stockcn` | 默认 `scf`（腾讯云函数） | 路由多源（1m/5m/1h/1d）；1d/1h 支持 118 个附加字段（详见 [`ashare-daily.md`](ashare-daily.md)） | `cn_hs300`（08:40）、`cn_a_share`（08:10）；交易状态 09:05 / 12:05 腾讯快照检测 | A 股日线在交易日 D+1 的北京时间 08:00 到期采集；内嵌 5m 默认启动，1d/1h 需手动启用。 |
+| `stockhk` | 默认 `scf` | 仅支持 `5m`；实时与 16:15 重取用东方财富（主）+ 腾讯分时（备）；补历史/缺口用通达信 MAC（延迟 60m，回看 3 年，受 300d 保留期限制补齐 299 天）→ 东方财富 → 腾讯 | `hk_hsi`（恒生指数成分，香港时间 08:20 同步）；交易状态 09:05 / 12:05 检测 | 固定每函数 25 只（约 4 函数）；允许迟到 30s；每个交易日 16:15 自动提交当天整天 `close_refetch` 强制重取修正 16:00 收市竞价与备源近似行。 |
+| `stockus` | 默认 `scf` | 仅支持 `5m`；唯一数据源 CNBC（拉 1M 合成 5m，常规时段 09:30–16:00，半日市 13:00，不含收盘竞价，成交额为估算值，回看 300 天） | `us_spx`（标普 500，datahub + 东方财富对交易所）与 `us_ndx`（纳斯达克 100），交易日纽约时间 08:00 同步；交易状态 09:05 检测 | 固定每函数 50 只（标普 500 共 11 函数）；允许迟到 30s；收市后 20 分钟（纽约 16:20 / 半日市 13:20）自动提交 `close_refetch` 整天重取。 |
+
+### 启用港股（`stockhk`）或美股（`stockus`）
+
+`config init` 默认只生成 `crypto` 和 `stockcn`。要启用 `stockhk` 或 `stockus`：
+
+1. 直接编辑 `moox.toml`（数组表不能用 `config set`），在 `[scf_plan]` 下追加空间段（可复用南京等已配地域）：
+   ```toml
+   [[scf_plan.spaces]]
+   space_id = "stockhk"
+   # backfill_region = "ap-nanjing"  # 可选：将补采函数与定时函数分开放置，隔离出口 IP
+   [scf_plan.spaces.markets]
+   equity = ["ap-nanjing"]
+
+   [[scf_plan.spaces]]
+   space_id = "stockus"
+   [scf_plan.spaces.markets]
+   equity = ["ap-nanjing"]
+   ```
+2. 重新部署控制机 Collector（避开美股交易时段与北京时间 08:00–08:10）：
+   ```bash
+   ./bin/moox-cli setup deploy --file ./moox.toml --host control --component collector
+   ```
+3. 启动空间（自动同步标签、启用任务、创建云函数、导入因子任务与默认模拟盘示例策略）：
+   ```bash
+   ./bin/moox-cli setup start-space --file ./moox.toml --space-id stockhk
+   ./bin/moox-cli setup start-space --file ./moox.toml --space-id stockus
+   ```
+   > 如需采集纳斯达克 100（默认任务绑 `us_spx`），另外建任务并指定 `--tag-id us_ndx`。
+4. 验收：开盘后看 `./bin/moox-cli monitor health --space-id stockus` 与首个交易日收市后的整天重取 `./bin/moox-cli collector kline backfill-list --space-id stockus --source close_refetch`。
+
+撤掉某个 SCF 空间时顺序**不能反**：先停用并删除该空间全部采集任务 → 等待计划撤掉定时器 → `./bin/moox-cli collector function delete --space-id <空间> --prefix <前缀> --yes` 删云上函数 → 最后再从 `moox.toml` 移除该空间段并重部署 Collector。
+
+---
+
+## 2. 采集任务管理与约束
+
+```bash
+# 查看可用数据类型、频率、基础字段与附加字段
+./bin/moox-cli collector data-type list
+
+# 列出 / 查看采集任务及结果清单
+./bin/moox-cli collector task list --space-id crypto
+./bin/moox-cli collector task show --space-id crypto --task-id <任务ID>
+./bin/moox-cli collector task inventory --space-id crypto
+
+# 创建 K 线采集任务（--output-field 会替换默认字段，选附加字段时须连基础字段一起列全）
+./bin/moox-cli collector task create --space-id crypto \
+  --name "币安永续小时含资金费" --tag-id binance_swap_usdt --frequency 1h \
+  --output-field open --output-field high --output-field low --output-field close \
+  --output-field volume --output-field quote_volume --output-field funding_rate
+
+# 修改采集任务（内置 Merge 保留已有参数；停用或改输出字段/公告分组时默认预览，需 --yes）
+./bin/moox-cli collector task update --space-id stockcn --task-id <任务ID> --enabled=true
+./bin/moox-cli collector task update --space-id stockcn --task-id <任务ID> \
+  --notice-groups "业绩预告,减持" --yes
+
+# 停用 / 删除采集任务（默认预览，--yes 执行；删除孤立采集结果用 delete-result）
+./bin/moox-cli collector task disable --space-id crypto --task-id <任务ID> --yes
+./bin/moox-cli collector task delete --space-id crypto --task-id <任务ID> --yes
+./bin/moox-cli collector task delete-result --space-id crypto --dataset-id <数据集ID> --yes
+```
+
+核心硬约束：
+- **一任务一结果**：同一结果数据集只由一条采集任务写入；若仍有启用的下游 `kline_resample` 合成任务引用该任务，删除会被拒绝（须先停/删合成任务）。
+- **输出字段只能减少，不能新增**：`collector task update --output-fields` 禁止新增列（避免下游因子任务列不匹配）；要新增附加字段须新建采集任务和对应因子任务。
+- **公告分组 `notice_groups`**：最多 4 组，规范 JSON ≤400 字节；同一空间内最多只允许一条任务配置 `notice_groups`（含停用任务）；修改后下一轮对账自动下发，**历史数据不会自动重算**，须手工 `collector kline backfill --force` 重拉。
+- **删除任务后不能再补采**其历史结果数据集（路由随任务消失）。
+
+---
+
+## 3. 采集方式切换（`stream` / `scf` / `local`）
+
+采集方式记在每条 K 线任务上，不在 `moox.toml` 中配置：
+- `stream`：由交易机 `collector-stream` 接收交易所 WS 收盘推送，补采走同进程本地执行端（仅支持 ≤`1d`，不允许 `1w`/`1mo`；默认截止 1m 5s、1h 8s）。
+- `scf`：由腾讯云 SCF 定时函数拉取 REST，补采走 SCF 补采函数。
+- `local`：由 `collector-stream` 进程本地定时拉取 REST 并执行补采。
+
+```bash
+# 查看各任务当前采集方式、交接进度与 collector-stream 心跳状态
+./bin/moox-cli collector ingest-mode get --space-id crypto
+
+# 切换整个空间（或通过 --dataset-id 指定单个数据集）的采集方式
+./bin/moox-cli collector ingest-mode set --space-id crypto --ingest scf
+./bin/moox-cli collector ingest-mode set --space-id crypto --dataset-id <数据集ID> --ingest stream
+```
+
+交接机制与故障降级：
+- 切换后下一轮对账自动选定未来生效周期 P（至少提前 3 分钟）：P 之前旧执行端写、P 起新执行端写，并在旧窗口过期 5 秒后自动切换数据集的 `allowed_lateness_seconds`。
+- **切到 `stream` / `local` 要求 `collector-stream` 在线**；若 `collector-stream` 失联（心跳超时 180s 触发 `attention:collector:stream_heartbeat_lost`），可立即执行 `ingest-mode set --ingest scf` 紧急切回 SCF（此时无需等待失联的 `collector-stream` 确认即可放行交接）。
+
+---
+
+## 4. K 线合成（Resample）
+
+由低频/细粒度源 K 线实时及历史合成粗粒度目标 K 线（如 `1m` → `5m`/`15m`/`1h`）。**合成不传播附加字段**（仅合成基础 K 线列），也不单独做历史补齐（由源数据集补写事件联动重算）。
+
+```bash
+# 1. 预览源任务与目标频率是否可行
+./bin/moox-cli collector resample preview --space-id crypto \
+  --source-task-id <源任务ID> --target-frequency 5m
+
+# 2. 创建合成任务（带 --source-task-id）
+./bin/moox-cli collector task create --space-id crypto \
+  --name "现货5分钟合成" --source-task-id <源任务ID> --frequency 5m
+
+# 3. 提交历史合成作业（时间左闭右开，可选 --subjects 指定标的）
+./bin/moox-cli collector resample backfill --space-id crypto \
+  --task-id <合成任务ID> --from 2026-11-01T00:00:00Z --to 2026-12-01T00:00:00Z
+
+# 4. 查看或取消合成作业
+./bin/moox-cli collector resample jobs --space-id crypto --task-id <合成任务ID>
+./bin/moox-cli collector resample show --space-id crypto --job-id <作业ID>
+./bin/moox-cli collector resample cancel --space-id crypto --job-id <作业ID>
+```
+
+---
+
+## 5. 采集计划、历史补齐与 K 线检查/补采
+
+### 5.1 采集计划控制（`fetch-plan`）
+
+```bash
+# 查看空间整体健康、巡检水位、缺口、历史补齐与计划变更进度
+./bin/moox-cli collector status --space-id crypto
+./bin/moox-cli collector fetch-plan show --space-id crypto
+
+# 改完任务或排除标的后，立即触发一轮对账（不必等 1 分钟周期）
+./bin/moox-cli collector fetch-plan trigger --space-id crypto
+
+# 手工暂停 / 恢复空间采集（停用全部 SCF 定时器、停止对账与补采，重启后仍保持）
+./bin/moox-cli collector fetch-plan pause --space-id stockcn --yes
+./bin/moox-cli collector fetch-plan resume --space-id stockcn
+
+# Storage 数据整体清空后，让采集计划重新向 Storage 登记序列快照并重置补采与历史补齐
+./bin/moox-cli collector fetch-plan reregister --space-id crypto --yes
+```
+
+> **重要踩坑（手工暂停与系统恢复追赶冲突）**：如果某个空间通过 `collector fetch-plan pause` 手工暂停了，且该空间上还有**启用的因子任务**，那么后续执行 `moox-cli system resume` 时，这些因子任务会因为源数据缺失而永远追不平，卡住整个策略与 Trade 放行！必须先停用该空间的因子任务（`factor task disable --yes`），待系统放行后再重新启用。
+
+### 5.2 首次接入的历史补齐（`history-seed`）
+
+新数据集首次进入采集计划（或 `fetch-plan reregister` 后），Collector 自动按 `min(保留期 - 1d, 行情源回看上限 - 1d, 365d)` 深度补齐历史。补齐期间下游因子任务和策略实例自动处于“待生效”状态，不计算也不下单。
+
+```bash
+# 查看全部或正在进行的历史补齐记录（--only-running 含下游合成目标）
+./bin/moox-cli collector history-seed list --only-running
+
+# 手动跳过剩余补齐立即放行下游（已补数据保留，默认预览，--yes 执行）
+./bin/moox-cli collector history-seed skip --space-id crypto --dataset-id <数据集ID> --yes
+```
+
+### 5.3 K 线完整性检查、补采与确认缺失清理
+
+```bash
+# 检查时间范围内 K 线缺口（--deep 校验基础字段齐全，不含附加字段）
+./bin/moox-cli collector kline check --space-id crypto --dataset-id <数据集ID> \
+  --from 2026-11-20T00:00:00Z --to 2026-11-21T00:00:00Z
+
+# 提交补采作业（--avoid 必填：填 auto 自动按运行中策略避让收线时刻，无运行策略填 none）
+# 加 --force 不检查缺口直接整段重拉（修改 notice_groups 或修正源数据时使用）
+./bin/moox-cli collector kline backfill --space-id crypto --dataset-id <数据集ID> \
+  --from 2026-11-20T00:00:00Z --to 2026-11-21T00:00:00Z --avoid auto
+
+# 查看、重试或取消补采作业（--source 可筛选 manual/auto/seed/close_refetch/catchup）
+./bin/moox-cli collector kline backfill-list --space-id crypto --attention
+./bin/moox-cli collector kline backfill-status --space-id crypto --job-id <作业ID>
+./bin/moox-cli collector kline backfill-retry --space-id crypto --job-id <作业ID>
+./bin/moox-cli collector kline backfill-cancel --space-id crypto --job-id <作业ID>
+
+# 若行情源事后补齐了之前被判为“行情源永久缺失”的 K 线，清掉缺失记录后再补采
+./bin/moox-cli collector kline absences-clear --space-id stockus --dataset-id <数据集ID> --frequency 5m
+```
+
+---
+
+## 6. SCF 云函数与代码包运维
+
+各空间全局共享同一个代码包名（默认 `moox-collector-plan`，命名空间固定 `moox-<space>-plan`，每 50 个函数自动分片）。`setup init` 与 `setup install --keep` 会自动检查并上传新版本代码包；日常升级或排查用以下命令：
+
+```bash
+# 列出代码包（每个包名保留最新 3 个可用包）与删除旧包
+./bin/moox-cli collector package list
+./bin/moox-cli collector package delete --package-id <包ID> --yes
+
+# 仅打包不上传 / 打包并上传最新代码包（上传后 Collector 1 分钟内自动滚动升级各函数）
+./bin/moox-cli collector function package --output ./collector-scf.zip
+./bin/moox-cli collector function upload --version <版本号>
+
+# 现场读回云上采集与补采函数并与计划比对（--drift 仅列漂移项；计划外函数单独列出）
+./bin/moox-cli collector function list --space-id stockcn --drift
+
+# 探测各采集函数此刻的公网出口 IP
+./bin/moox-cli collector function probe-egress --space-id stockcn
+
+# 清理计划外云函数（计划内的函数删后下一轮对账会重建；预览后加 --yes）
+./bin/moox-cli collector function delete --space-id stockcn --name <函数名> --namespace moox-stockcn-plan --region ap-nanjing --yes
+
+# 直调腾讯云 SCF 做网络检查、绑定 VPC 或手工触发（务必带 --namespace moox-<空间>-plan！）
+./bin/moox-cli collector function inspect --region ap-nanjing --namespace moox-stockcn-plan --function <函数名>
+./bin/moox-cli collector function attach-vpc --region ap-nanjing --namespace moox-stockcn-plan --function <函数名> --vpc-id <vpc> --subnet-id <subnet> --yes
+./bin/moox-cli collector function invoke --region ap-nanjing --namespace moox-stockcn-plan --function <函数名>
+```
+
+> **SCF 排障日志**：云函数日志统一经入口网关上报日志中心，组件名为 `scf-collector`、主机名为空间 ID，例如：
+> `./bin/moox-cli logs query --component scf-collector --host stockcn --field log_type=market_fetch_item_failure --since 1h`
+
+---
+
+## 7. 标的同步、临时排除与东方财富防限流守则
+
+```bash
+# 查看可用标的来源与各标签最近一次同步状态
+./bin/moox-cli collector subjects listers
+./bin/moox-cli collector subjects status --space-id stockcn
+
+# 立即同步标签成员（同步完顺带跑该空间交易状态检测；美股建议带 --tag-id 逐个跑防超 170s 预算）
+./bin/moox-cli collector subjects sync --space-id stockus --tag-id us_spx
+
+# 临时将异常或下架标的排除出采集计划（不影响标签定义本身，可选 --expires-in 如 72h）
+./bin/moox-cli collector subjects exclude --space-id crypto \
+  --subjects FOO-USDT --market swap --reason "异常停牌" --expires-in 72h --yes
+./bin/moox-cli collector subjects exclusions --space-id crypto
+./bin/moox-cli collector subjects unexclude --space-id crypto --subjects FOO-USDT --market swap
+```
+
+### 东方财富限流与补采冷却守则
+
+- **标的列表同步**：Collector 访问东方财富 `push2` 被限流时会自动冷却并回退 `push2test`；若主备均触发冷却，上报 `attention:collector:eastmoney_cooling_down`（warning），切勿连续手动高频执行 `collector subjects sync` 加剧封禁。
+- **补采函数冷却**：港股/A 股补采函数连续遇断连（EOF）或超时会按函数进入 10～30 分钟主动冷却。港股最近 60 分钟内的缺口只能走东方财富/腾讯，若东方财富间歇断连导致自动补采每 5 分钟重发失败，待窗口满 60 分钟后会自动改由通达信补齐，无需人工干预；若不想持续请求，可临时停用任务或暂停空间采集。
+- **交易状态与停牌**：`metadata tag list-members --space-id <空间> --tag-id <标签>` 可查看每个成员的 `trading_status`（`trading`/`suspended`/`delisted`）；停牌标的自动移出采集、监控新鲜度与因子全集，策略自动冻结其持仓。
