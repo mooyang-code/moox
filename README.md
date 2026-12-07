@@ -42,7 +42,7 @@ MooX 是自托管的分布式量化交易系统，专注于分钟级及以上周
 
 ## 介绍视频
 
-https://github.com/user-attachments/assets/4f0b5417-5747-4cf5-b7a8-bf31aab49200
+https://github.com/user-attachments/assets/03ba2397-cca9-4fa8-8b52-61d5b7d0f1e4
 
 若 GitHub 视频加载缓慢，可访问[备用播放页](https://mooyang-code.github.io/moox/video.html)。
 
