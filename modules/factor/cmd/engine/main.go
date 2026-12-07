@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -53,6 +54,8 @@ func run(args []string, out io.Writer) error {
 		return health(args, out)
 	case "reset-gap-ledger":
 		return resetGapLedger(args, out)
+	case "reset-local-state":
+		return resetLocalState(args, out)
 	case "reconcile":
 		return reconcile(args, out)
 	case "tune":
@@ -63,7 +66,7 @@ func run(args []string, out io.Writer) error {
 		_, err := fmt.Fprintf(out, "moox-factor-engine %s %s %s\n", Version, GitCommit, BuildTime)
 		return err
 	default:
-		return fmt.Errorf("unknown command %q (serve, health, reset-gap-ledger, reconcile, backfill, tune, version)", command)
+		return fmt.Errorf("unknown command %q (serve, health, reset-gap-ledger, reset-local-state, reconcile, backfill, tune, version)", command)
 	}
 }
 
@@ -164,6 +167,82 @@ func resetGapLedger(args []string, out io.Writer) error {
 		return err
 	}
 	return json.NewEncoder(out).Encode(map[string]any{"status": "ok", "ledger_dir": cfg.Gap.LedgerDir, "files_removed": removed})
+}
+
+// resetLocalState 清空因子机全部本地数据状态（seriesstore 时序库与变更日志游标、连续水位 watermarks.json、参数缓存 param_cache.json 与空洞账本），
+// 保留目录缓存 catalog.json、自定义算子 udf/ 与模块暂停状态 lifecycle.json。用于 Storage 行数据被整体清空重建之后（此时 Storage store_id 已变）。
+func resetLocalState(args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("reset-local-state", flag.ContinueOnError)
+	app := fs.String("config", "config/engine.yaml", "factor engine config")
+	healthAddr := fs.String("health-addr", "127.0.0.1:11417", "引擎健康检查地址；能连上说明引擎还在运行，拒绝执行")
+	yes := fs.Bool("yes", false, "确认删除因子机全部本地时序缓存、水位、参数缓存与空洞账本")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	cfg, err := engine.Load(*app)
+	if err != nil {
+		return err
+	}
+	if conn, dialErr := net.DialTimeout("tcp", *healthAddr, time.Second); dialErr == nil {
+		_ = conn.Close()
+		return fmt.Errorf("因子引擎仍在运行（%s 可以连上）：先停止引擎再重置本地状态", *healthAddr)
+	}
+	if !*yes {
+		return errors.New("该命令会删除因子机全部本地时序库（含变更游标）、连续水位、参数缓存与空洞账本；确认后加 --yes 重新执行")
+	}
+	seriesDir := strings.TrimSpace(cfg.SeriesStore.Dir)
+	if seriesDir == "" {
+		return errors.New("seriesstore.dir 不能为空")
+	}
+	cleanedDir := filepath.Clean(seriesDir)
+	if cleanedDir == "." || cleanedDir == string(filepath.Separator) {
+		return fmt.Errorf("拒绝删除不安全的 seriesstore.dir：%q", seriesDir)
+	}
+	seriesRemoved := false
+	if _, statErr := os.Stat(cleanedDir); statErr == nil {
+		if rmErr := os.RemoveAll(cleanedDir); rmErr != nil {
+			return fmt.Errorf("remove seriesstore %s: %w", cleanedDir, rmErr)
+		}
+		seriesRemoved = true
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		return fmt.Errorf("stat seriesstore %s: %w", cleanedDir, statErr)
+	}
+	removeFileIfExists := func(label, p string) (bool, error) {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			return false, nil
+		}
+		if rmErr := os.Remove(p); rmErr != nil {
+			if errors.Is(rmErr, os.ErrNotExist) {
+				return false, nil
+			}
+			return false, fmt.Errorf("remove %s %s: %w", label, p, rmErr)
+		}
+		return true, nil
+	}
+	watermarkRemoved, err := removeFileIfExists("watermark state", cfg.Watermark.StateFile)
+	if err != nil {
+		return err
+	}
+	paramCacheRemoved, err := removeFileIfExists("param cache", cfg.Params.CacheFile)
+	if err != nil {
+		return err
+	}
+	gapRemoved, err := gapledger.Reset(cfg.Gap.LedgerDir)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(out).Encode(map[string]any{
+		"status":              "ok",
+		"seriesstore_dir":     cleanedDir,
+		"seriesstore_removed": seriesRemoved,
+		"watermark_file":      cfg.Watermark.StateFile,
+		"watermark_removed":   watermarkRemoved,
+		"param_cache_file":    cfg.Params.CacheFile,
+		"param_cache_removed": paramCacheRemoved,
+		"ledger_dir":          cfg.Gap.LedgerDir,
+		"gap_files_removed":   gapRemoved,
+	})
 }
 
 // reconcile 对账一个因子任务的源数据：本地时序存储与 Storage 保留期内的数据比对并整段替换，完成后重建变更日志位点。

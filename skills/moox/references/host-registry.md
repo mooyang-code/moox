@@ -22,8 +22,8 @@ Admin 的主机表（`t_hosts`）是主机的唯一登记处：地址、可达�
 
 ## 新增并部署一台机器
 
-1. 由用户在明文的 `moox.toml` 里加上新的 `[hosts.<ID>]` 与 `[deployments]`（拓扑直接编辑这份文件；秘密在 `moox.secrets.toml`，Agent 不读取或代改）。
-2. `moox-cli setup validate --file ./moox.toml`；`host_key_unknown` 时按 [`install.md`](install.md) 通过独立可信渠道核对指纹后 `setup trust-host`；`manual_steps` 里有 linger 时让用户先在那台机器上执行。
+1. 先为新机器装好本机 MooX SSH 公钥（如 `ssh-copy-id -i ~/.ssh/moox_ed25519.pub <用户>@<IP>`），由用户在明文的 `moox.toml` 里加上新的 `[hosts.<ID>]`（需要管理台 Web 终端时填上 `ssh.private_key_file`）与 `[deployments]`（拓扑直接编辑这份文件；秘密在 `moox.secrets.toml`，Agent 不读取或代改）。
+2. `moox-cli setup validate --file ./moox.toml`；`host_key_unknown` 时按 [`install.md`](install.md) 通过独立可信渠道核对指纹后 `setup trust-host`；`manual_steps` 里有 linger 时让用户先在那台机器上执行。若涉及腾讯云安全组/防火墙端口变更，先运行 `moox-cli setup firewall --file ./moox.toml` 预览并经用户确认后加 `--yes` 放行（确保跨主机网关端口 `11003` 可达）。
 3. `moox-cli setup deploy --host <ID>`：先按 `moox.toml` 整份覆盖 Admin 的主机与部署登记，再装好主机网关、HostAgent 和 `[deployments]` 里这台主机上的全部组件，并等它们就绪。
 4. 之后调整这台主机的组件清单：改 `[deployments]` 后再 `setup deploy --host <ID>`（多出来的组件会被停掉并删掉服务，数据目录留着）。
 
@@ -50,7 +50,7 @@ Admin 的主机表（`t_hosts`）是主机的唯一登记处：地址、可达�
 ## 外部程序
 
 `factor-engine` 与 `archive-worker` 是服务目录里的外部程序组件：和其他组件一样由 `setup deploy` 部署成 systemd **用户服务**（目标机需开启 linger），
-它们是普通调用方：用所在主机的密钥、以自己的组件 ID 签名，从本机网关取目录，再直连存储机与控制机的 `11003`。健康端口（11417 / 11418）只听本机，Monitor 看上报，`moox-cli doctor` 经 SSH 在目标机上请求。
+它们是普通调用方：用所在主机的密钥、以自己的组件 ID 签名，从本机网关取目录，再直连存储机与控制机的 `11003`。健康端口（11417 / 11418）只听本机，Monitor 看上报，`moox-cli doctor bootstrap --node <主机ID>` 经 SSH 在目标机上请求。
 归档 Worker 另有只听 127.0.0.1 的数据端口 11428（供管理台 `console` 与 `moox-cli` 下载分区、查看最新归档行及 `import --target archive`，均经 control 中转进入）；只支持装在 control 或只出站主机上，装在其他可直达主机上时该中转入口不可用。
 
 ```bash
@@ -66,15 +66,15 @@ Admin 的主机表（`t_hosts`）是主机的唯一登记处：地址、可达�
 ## 主机签名密钥与网关诊断
 
 - **轮换非控制机主机签名密钥**：执行 `./bin/moox-cli setup deploy --host <主机> --rotate-host-key` 签发新密钥并更新部署（控制机本身不支持单独 `--rotate-host-key`）。
-- **清理已退役主机的历史签名密钥**：用 `./bin/moox-cli host keys list` 查看控制机 `t_host_keys` 中登记的全部主机签名密钥，确认不再使用的条目后用 `./bin/moox-cli host keys delete --key-id <ID>` 预览并加 `--yes` 删除。
-- **主机网关自检与路由核对**：`./bin/moox-cli host gateway routes --host <主机>`（本地计算路由表）、`host gateway check-config --host <主机>`（校验 `gateway.yaml`）、`host gateway health --host <主机>`（探活本机网关健康端口）；完整远程运维命令见 [`infra-ops.md`](infra-ops.md)。
+- **外部身份签名公钥核查与吊销**：主机签名公钥保存在 `t_hosts.c_sign_public_key` 中，主机从 `moox.toml` 移除并同步拓扑时随主机行自动删除；非主机外部身份（如 `moox-cli`、`scf-collector`，保存在 `t_identity_keys`）可用 `./bin/moox-cli host keys list` 查看，确认需吊销时用 `./bin/moox-cli host keys delete --identity <外部身份名>` 预览并加 `--yes` 删除。
+- **主机网关自检与路由核对**：`./bin/moox-cli host gateway routes --host <主机>`（经 SSH 读取目标机本地磁盘持久化的路由快照，可与 Admin 实时计算的 `host routes --host-id <主机>` 交叉核对）、`host gateway check-config --host <主机>`（校验目标机 `<部署根>/config/host-gateway/app.yaml`）、`host gateway health --host <主机>`（探活本机网关健康端口）；完整远程运维命令见 [`infra-ops.md`](infra-ops.md)。
 
 ## 全新部署
 
 清空重来时，每一个破坏性步骤都先列清单、由用户确认再执行：
 
 1. 运行 `setup wipe`：逐台停用并删除全部 `moox-*` 用户服务，杀掉部署根里的进程，清空部署根，并删掉这台电脑上的操作员身份。先看预览，再带 `--yes --expect <digest>` 执行。
-2. 到腾讯云控制台清理由系统创建的 SCF 函数与触发器（命名空间 `moox-<空间>-plan` 里 `moox-` 开头的），或在 `setup wipe` 时带 `--clean-functions`（预览单列，要用户单独确认）。
+2. 到腾讯云控制台清理由系统创建的 SCF 函数与触发器（命名空间 `moox-<空间>-plan` 里 `moox-` 开头的），或在 `setup wipe` 时带 `--clean-functions` 先预览，经用户单独确认后带 `--yes --expect <digest> --clean-functions --expect-functions <functions_digest>` 一并清理。
 3. 按 [`install.md`](install.md) 用 `setup install` 重新安装。
 
 ## 主机监控

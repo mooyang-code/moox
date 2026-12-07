@@ -90,11 +90,11 @@
 
 ```bash
 ./bin/moox-cli import --space-id crypto --dataset-id <数据集ID> \
-  --target archive --input ./history.csv.gz --frequency 1m --series-tag "venue:binance|market:spot|source:spot_http"
+  --target archive --path ./history.csv.gz --frequency 1m --series-tag "venue:binance|market:spot|source:spot_http"
 ```
 
 注意事项：
-- **大导入须拆分**：导入结束前数据全存在暂存库（约 `40 + 10 × 值列数` 字节/行），CLI 预检会按 `disk_free_bytes - min_free_bytes` 校验并拒绝超量导入；导入期间该任务的每分钟跟随暂停（变更日志保留 7 天，结束后接着追）。
+- **大导入须拆分**：导入结束前数据全存在暂存库（按约 `(40 + 10 × 值列数) × 1.5` 字节/行估算，再加上覆盖时间范围内已登记分区的读回行数），CLI 预检会按 `disk_free_bytes - min_free_bytes` 校验并拒绝超量导入；导入期间该任务的每分钟跟随暂停（变更日志保留 7 天，结束后接着追）。
 - **清除无法补齐区间**：导入补齐历史缺口后，任务上累积的 `unrecoverable` 区间不会自动清除，确认无误后手动清理（`--start` 与 `--end` 同空清全部，同填则删整段落在 `[start, end)` 内的区间；默认预览，`--yes` 执行）：
   ```bash
   ./bin/moox-cli archive tasks clear-unrecoverable --space-id crypto --dataset-id <数据集ID> --yes

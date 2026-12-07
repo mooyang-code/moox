@@ -22,7 +22,7 @@ MooX 是自托管、单用户的量化系统：行情采集 → 数据存储 →
 - **本机身份和线上密钥不碰**：不读取、不打印、不手工拷贝或恢复 `~/.config/moox/` 下的操作员身份，也不读线上部署根的 `secrets/`；不在目标机器上手动执行 `moox-admin-cli bootstrap`、手工改 `version.json` 或单元文件；不手工执行 `rm` 清除部署，只用 `setup wipe`。遇到这些情况就停下，带着现状和选项问用户。
 - **只在用户明确要求时发布或升级**，并且只发布用户点名的组件。
 - **部署方式由检测决定**：`config init` 填完机器后立即 `setup validate`，再跑不带 `--yes` 的 `setup install` 预检。目标机没装过（`fresh`）直接走新安装；装过（`incomplete` 没装完或 `installed` 已装好）就把预检里的部署状态、数据格式比对结果、`--keep`（保留数据）与 `--wipe`（全部覆盖）两个选项各自会做什么给用户看，问清保留还是覆盖后再执行（[`references/install.md`](references/install.md) 第 3 节），不替用户选。
-- **交易操作边界**：交易模块已支持加密（现货/永续）与 A 股/港股/美股模拟盘执行，写操作均由 `trade …` 命令覆盖（含账户/组合/成员、杠杆、下单与资金风控设置、暂停/恢复、人工下单/撤单/清仓、模拟账户开关、下架解除 `trade blocked unblock`、超时钱包划转人工处理 `trade transfer resolve`），全部默认只预览、`--yes` 才执行。**实盘账户上的写操作、解除下架禁止以及钱包划转人工结束，执行前必须由用户在对话里明确同意**（钱包划转须先由用户到交易所核对是否到账）；模拟账户可直接协助配置（详见 [`references/trade.md`](references/trade.md)）。实盘前须由用户本人完成测试网或小额实测（源码仓脚本 `modules/trade/cmd/testnet-smoke/testnet-smoke.sh` 仅由人跑，Agent 不执行）。
+- **交易操作边界**：交易模块已支持加密（现货/永续）与 A 股/港股/美股模拟盘执行，写操作均由 `trade …` 命令覆盖（含账户/组合/成员、杠杆、下单与资金风控设置、暂停/恢复、人工下单/撤单/清仓、模拟账户开关、下架解除 `trade blocked unblock`、超时钱包划转人工处理 `trade transfer resolve`），全部默认只预览、`--yes` 才执行。**实盘账户上的写操作、解除下架禁止以及钱包划转人工结束，执行前必须由用户在对话里明确同意**（钱包划转须先由用户到交易所核对是否到账）；模拟账户可直接协助配置（详见 [`references/trade.md`](references/trade.md)）。实盘前须由用户本人完成测试网或小额实测（源码仓脚本 `modules/trade/scripts/testnet-smoke.sh` 仅由人跑，Agent 不执行）。
 
 ## 按场景找文档
 

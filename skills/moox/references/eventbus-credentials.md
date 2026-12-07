@@ -75,17 +75,17 @@ Collector 的发布权限也会随版本多一个主题（`moox.event.collector.
 
 ## JetStream 积压与拓扑冲突排查
 
-用只读命令排查 JetStream 流、消费者积压和最近事件，不要手工删 durable 丢弃未消费事件：
+用只读命令排查 JetStream 流、消费者积压和已注册事件拓扑，不要手工删 durable 丢弃未消费事件：
 
 ```bash
-./bin/moox-cli eventbus overview                                        # 总览：各 Stream 消息数、消费者数与告警项
-./bin/moox-cli eventbus streams                                         # 列出全部 Stream 及保留策略
-./bin/moox-cli eventbus consumers --stream <流名>                       # 列出某条 Stream 下所有 durable 的 pending / ack_pending
-./bin/moox-cli eventbus consumer --stream <流名> --durable <消费者名>   # 单个 durable 的投递位点与未确认数
-./bin/moox-cli eventbus events --stream <流名> --limit 20               # 抽样查看最新事件内容与主题
+./bin/moox-cli eventbus overview                                     # 全局总览：JetStream 就绪态、连接数、Stream/Consumer 总数、消息与总积压
+./bin/moox-cli eventbus streams                                      # 列出全部 Stream 及消息数、字节数、保留策略
+./bin/moox-cli eventbus consumers --stream <流名>                    # 列出某条 Stream 下所有 durable 的 pending / ack_pending
+./bin/moox-cli eventbus consumer --stream <流名> --name <消费者名>   # 单个 durable 的投递位点与未确认数
+./bin/moox-cli eventbus events --page-size 50                        # 列出代码静态注册的事件定义、所属 Stream 与主题模式（不抽样流内消息）
 ```
 
-- **单消费者持续积压（`num_pending` 上升）**：先看消费方组件健康和日志（`logs query --component <组件> --important --since 1h`），不要删除 durable；恢复服务后 JetStream 自动重投。
+- **单消费者持续积压（`pending` 上升）**：先看消费方组件健康和日志（`logs query --component <组件> --important --since 1h`），不要删除 durable；恢复服务后 JetStream 自动重投。
 - **拓扑/权限冲突（`Authorization Violation` 或新增主题发不出去）**：核对是否漏按“新增角色”顺序部署——必须先部署控制机（`ensure` 补全角色），再部署 EventBus 所在主机（下发新 `users.yaml` ACL 并重启），最后部署使用方主机。
 
 ## 验收（禁止凭“进程在跑”收工）

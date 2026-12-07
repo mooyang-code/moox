@@ -32,8 +32,8 @@ do
   grep -Fq -- "${required}" "${REFERENCE}" || fail "reference is missing ${required}"
 done
 
-if grep -Eq 'cat moox.toml|source moox.toml' "${REFERENCE}"; then
-  fail "reference must not instruct agents to dump moox.toml"
+if grep -Eq '(cat|source)[[:space:]]+(\./)?moox\.secrets\.toml' "${REFERENCE}"; then
+  fail "reference must not instruct agents to dump moox.secrets.toml"
 fi
 if grep -Eq 'BEGIN CERTIFICATE|NATS_PASSWORD|password:' "${REFERENCE}"; then
   fail "reference must not embed certificates or passwords"

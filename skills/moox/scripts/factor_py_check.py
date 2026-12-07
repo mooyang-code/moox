@@ -10,6 +10,7 @@
 CSV 统一格式：data_time（RFC3339 UTC）、subject_id、series_tag、各列；空值写空串。
 """
 import argparse
+import bisect
 import csv
 import importlib.util
 import json
@@ -141,6 +142,13 @@ def typed(value):
         return ("bool", bool(value["bool_value"]))
     if "string_value" in value:
         return ("string", value["string_value"])
+    if "json_value" in value:
+        raw_json = value["json_value"]
+        return ("string", raw_json if isinstance(raw_json, str) else json.dumps(raw_json, ensure_ascii=False))
+    if "time_value" in value:
+        return ("string", str(value["time_value"]))
+    if "bytes_value" in value:
+        return ("string", str(value["bytes_value"]))
     return ("null", None)
 
 
@@ -214,6 +222,8 @@ def cmd_run_python(args):
     if missing:
         raise SystemExit(f"输入 CSV 缺少列：{missing}")
     times = sorted(bars["data_time"].unique())
+    if not times:
+        raise SystemExit(f"输入 CSV {args.input} 没有任何数据行")
     # 旧 worker 的 context：period_time 是目标周期（这里取最后一根）的 Unix 秒，period_times 是本次输入覆盖的周期，
     # 时序因子另有 subject_id，截面因子另有 expected_subjects 与 available_subjects。
     base_context = {
@@ -291,8 +301,21 @@ def cmd_compare(args):
         raise SystemExit("需要 --check（factor-expr.sh check 的输出）或 --lookback")
     start = parse_time(args.start) if args.start else None
     end = parse_time(args.end) if args.end else None
-    rename = dict(item.split("=", 1) for item in args.rename)
-    tolerances = {k: float(v) for k, v in (item.split("=", 1) for item in args.column_rtol)}
+    rename = {}
+    for item in args.rename:
+        if "=" not in item:
+            raise SystemExit(f"--rename 的格式是 原列名=DSL列名：{item}")
+        k, v = item.split("=", 1)
+        rename[k] = v
+    tolerances = {}
+    for item in args.column_rtol:
+        if "=" not in item:
+            raise SystemExit(f"--column-rtol 的格式是 列名=容差：{item}")
+        k, v = item.split("=", 1)
+        try:
+            tolerances[k] = float(v)
+        except ValueError as err:
+            raise SystemExit(f"--column-rtol 容差不是合法浮点数：{item}") from err
     pairs = []
     for col in exp_cols:
         target = rename.get(col, col)
@@ -304,26 +327,56 @@ def cmd_compare(args):
     # 合并 expected 与 actual 的已出现时刻作为序列存在集合与首根起点：
     # 生产复核时若 actual 含 --start 之前的预热数据、expected 只含比较区间，首根取两者中更早者，
     # 防止把比较区间前 lookback-1 根误判为暖机新空而放行假阴性；--strict-start / --no-warmup-null 则彻底禁止暖机豁免。
+    # --observed-grid 与 moox-cli factor local eval --observed-grid 对齐：按全表观测到的交易时刻建轴，
+    # 股票周末/节假日/午休/隔夜不会误触发空洞豁免，仅单标的自身停牌缺根才算空洞。
     present = defaultdict(set)
+    all_times = set()
     for key in expected:
-        present[(key[1], key[2])].add(parse_time(key[0]))
+        t = parse_time(key[0])
+        present[(key[1], key[2])].add(t)
+        all_times.add(t)
     for key in actual:
-        present[(key[1], key[2])].add(parse_time(key[0]))
-    first = {series: min(times) for series, times in present.items()}
+        t = parse_time(key[0])
+        present[(key[1], key[2])].add(t)
+        all_times.add(t)
 
-    def warm(key, window):
-        if args.strict_start or args.no_warmup_null:
-            return False
-        return parse_time(key[0]) - first[(key[1], key[2])] < (window - 1) * step
+    if args.observed_grid:
+        observed_axis = sorted(all_times)
+        axis_index = {t: idx for idx, t in enumerate(observed_axis)}
+        series_indices = {series: sorted(axis_index[t] for t in times) for series, times in present.items()}
+        first_index = {series: idxs[0] for series, idxs in series_indices.items()}
 
-    def gapped(key):
-        at, series = parse_time(key[0]), (key[1], key[2])
-        lo = max(at - (lookback - 1) * step, first[series])
-        while lo <= at:
-            if lo not in present[series]:
+        def warm(key, window):
+            if args.strict_start or args.no_warmup_null:
+                return False
+            series = (key[1], key[2])
+            return axis_index[parse_time(key[0])] - first_index[series] < window - 1
+
+        def gapped(key):
+            t_idx = axis_index[parse_time(key[0])]
+            series = (key[1], key[2])
+            lo_idx = max(t_idx - lookback + 1, first_index[series])
+            idxs = series_indices[series]
+            have = bisect.bisect_right(idxs, t_idx) - bisect.bisect_left(idxs, lo_idx)
+            return have != (t_idx - lo_idx + 1)
+    else:
+        sorted_times = {series: sorted(times) for series, times in present.items()}
+        first = {series: times[0] for series, times in sorted_times.items()}
+
+        def warm(key, window):
+            if args.strict_start or args.no_warmup_null:
+                return False
+            return parse_time(key[0]) - first[(key[1], key[2])] < (window - 1) * step
+
+        def gapped(key):
+            at, series = parse_time(key[0]), (key[1], key[2])
+            lo = max(at - (lookback - 1) * step, first[series])
+            if (at - lo) % step != timedelta(0):
                 return True
-            lo += step
-        return False
+            want = ((at - lo) // step) + 1
+            st = sorted_times[series]
+            have = bisect.bisect_right(st, at) - bisect.bisect_left(st, lo)
+            return have != want
 
     exp_keys = {k for k in expected if in_range(k, start, end)}
     act_keys = {k for k in actual if in_range(k, start, end)}
@@ -449,6 +502,7 @@ def main():
     p.add_argument("--end", help="只比较 data_time < end 的行（RFC3339）")
     p.add_argument("--strict-start", action="store_true", help="严格模式：比较区间内不允许暖机新空豁免（生产复核时启用）")
     p.add_argument("--no-warmup-null", action="store_true", help="禁用暖机新空豁免（用于 ema_relaxed / ts_mean_relaxed 等宽松算子核对）")
+    p.add_argument("--observed-grid", action="store_true", help="按实际出现的交易时间戳建网格（股票日线/分时迁移与复核必加，与 factor local eval --observed-grid 对齐）")
     p.add_argument("--rtol", type=float, default=1e-9)
     p.add_argument("--atol", type=float, default=1e-12)
     p.add_argument("--column-rtol", nargs="*", default=[], help="按列放宽容差，例如 zf_std_20=1e-7")

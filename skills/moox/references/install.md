@@ -11,18 +11,20 @@
 ```bash
 # 平均往返延迟（毫秒）；ping 不通（含被禁 ICMP）时改测 HTTPS 建连耗时，都不通则输出空
 rtt() {
-  local ms=""
+  local ms="" raw=""
   case "$(uname -s)" in
-    MINGW*|MSYS*|CYGWIN*) ms=$(ping -n 3 "$1" 2>/dev/null | grep -Eo '(平均|Average) = [0-9]+' | grep -Eo '[0-9]+$' || true) ;;
-    *) ms=$(ping -c 3 -i 0.5 "$1" 2>/dev/null | awk -F/ '/^(rtt|round-trip)/ {print $5}' || true) ;;
+    MINGW*|MSYS*|CYGWIN*) ms=$(LC_ALL=C ping -n 3 "$1" 2>/dev/null | grep -Eo '(平均|Average) = [0-9]+' | grep -Eo '[0-9]+$' || true) ;;
+    *) ms=$(LC_ALL=C ping -c 3 -i 0.5 "$1" 2>/dev/null | LC_ALL=C awk -F/ '/^(rtt|round-trip)/ {print $5}' || true) ;;
   esac
-  [[ -n "$ms" ]] || ms=$(curl -s -o /dev/null --max-time 5 -w '%{time_connect}' "https://$1" 2>/dev/null | awk '$1 > 0 {printf "%.1f", $1 * 1000}')
+  if [[ -z "$ms" ]] && raw=$(LC_ALL=C curl -fsS -o /dev/null --max-time 5 -w '%{time_appconnect}' "https://$1" 2>/dev/null); then
+    ms=$(printf '%s' "$raw" | LC_ALL=C awk '$1 > 0 {printf "%.1f", $1 * 1000}')
+  fi
   echo "$ms"
 }
 G=$(rtt github.com); C=$(rtt cnb.cool)
 echo "github.com: ${G:-不通} ms，cnb.cool: ${C:-不通} ms"
 SRC=github   # 差异不大或都测不出来就用 GitHub；只有 GitHub 不通、或 CNB 的延迟低于它的 70% 才用 CNB
-if [[ -z "$G" && -n "$C" ]] || { [[ -n "$G" && -n "$C" ]] && awk "BEGIN{exit !($C < $G * 0.7)}"; }; then SRC=cnb; fi
+if [[ -z "$G" && -n "$C" ]] || { [[ -n "$G" && -n "$C" ]] && LC_ALL=C awk -v c="$C" -v g="$G" 'BEGIN{exit !((c+0) < (g+0) * 0.7)}'; }; then SRC=cnb; fi
 echo "下载源: $SRC"
 [[ -n "$G$C" ]] || echo "github.com 和 cnb.cool 都连不上：请先检查网络或代理"
 ```
@@ -111,7 +113,7 @@ fetch() {
 fetch moox-bundle_${VER}_linux_amd64.tar.gz
 fetch moox-cli_${VER}_${OS}.${CLI_EXT}
 fetch SHA256SUMS
-shasum -a 256 -c SHA256SUMS --ignore-missing          # Linux 用 sha256sum -c
+shasum -a 256 -c SHA256SUMS --ignore-missing          # Linux 用 sha256sum -c --ignore-missing SHA256SUMS
 tar -xzf moox-bundle_${VER}_linux_amd64.tar.gz
 if [[ "$CLI_EXT" == zip ]]; then
   unzip -oq moox-cli_${VER}_${OS}.zip -d moox-${VER}/bin
@@ -123,7 +125,7 @@ source ./skills/moox/find_bin.sh
 "$MOOX_CLI" --help
 ```
 
-- 如果要在多台不同架构的机器或 WSL/容器间共用目录，建议直接执行 `source "<SKILL_DIR>/find_bin.sh"`（见 [`cli-bootstrap.md`](cli-bootstrap.md)）：它按当前平台保存 `moox-cli-<os>-<arch>`，并自动跳过其他平台的不兼容二进制。
+- 如果未手动把当前平台的 `moox-cli` 解压到 `moox-${VER}/bin/moox-cli`，或要在多台不同架构的机器/WSL/容器间共用目录，直接执行 `source ./skills/moox/find_bin.sh`（见 [`cli-bootstrap.md`](cli-bootstrap.md)）：它按当前平台下载并保存带后缀的 `moox-cli-<os>-<arch>`，此时将下文所有 `./bin/moox-cli` 统一替换为 `"$MOOX_CLI"`。
 
 之后**所有命令都在 `moox-${VER}` 目录里执行**：`moox.toml` 与 `moox.secrets.toml` 写在这里，目标机按产物包清单自己下载组件包（每个组件一个包），测速选源，每台最多 4 条连接，校验 SHA256；都下载不了时由这台电脑下载再推送。
 产物包里有 `moox-bundle.json`，CLI 据此识别产物包，不需要 git、Go、Docker 或 Node。
@@ -215,7 +217,7 @@ source ./skills/moox/find_bin.sh
 > 卸载会先自动把全部密钥与告警渠道加密备份到本机 `moox.backup`（预计备份 `<secret_count>` 把密钥、`<channel_count>` 个告警渠道；交易账户与组合账户不纳入备份；若在线备份失败会停下不清，除非带 `--no-backup`）。
 > 随后停掉并删除这些机器上全部 MooX 服务：`<主机、IP>`，删除部署目录里的全部内容：程序、配置、K 线、因子、策略、任务、交易记录、管理台账号与操作记录，
 > 以及本地归档文件（`<大小>`；**它是唯一可能补不回来的数据**；配了 `[archive_object_store]` 外部对象存储时，远端桶里的归档不删）。删除后无法恢复。
-> 如果启用过云函数采集，请你到腾讯云控制台删除命名空间 `moox-<空间>-plan` 里 `moox-` 开头的函数（或者让我带 `--clean-functions` 一起删）；不删会继续运行并产生费用，以后启用云函数时同名函数也会创建失败。
+> 如果启用过云函数采集且卸载后不再重装，请你到腾讯云控制台删除命名空间 `moox-<空间>-plan` 里 `moox-` 开头的函数（或者让我带 `--clean-functions --expect-functions <functions_digest>` 一起删）；不删会继续定时触发并产生费用（若随后重装同空间，新 Collector 会自动接管同名函数并停用计划外函数定时器）。
 > 卸载不会动这些：`<left_behind>`，需要时你自己处理。
 
 - **用户同意卸载**：`./bin/moox-cli setup wipe --yes --expect <预览里的 plan.digest>`。卸载后马上重装的，也可以直接用 `setup install --space-id <空间> --wipe <预检里的 wipe.digest> --yes`，卸载和重装合并在一次确认内。

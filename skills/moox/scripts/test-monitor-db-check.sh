@@ -42,6 +42,7 @@ def check(check_id, status, reason, alert="ok", triggered=None, failure=""):
 
 check("dataset:storage:firing:1m", "down", "数据落后 3 根", "firing", old_ms, "数据落后 3 根")
 check("dataset:storage:recovering:1m", "ok", "正常", "firing", old_ms, "数据落后 5 根")
+check("dataset:storage:degraded_rec:1m", "degraded", "new_subject_grace: 新标的宽限期", "firing", old_ms, "late_confirmed: BTC-USDT 迟到 180s")
 check("dataset:storage:nullts:1m", "down", "触发时间为空", "firing", None, "触发时间为空")
 check("dataset:storage:zerots:1m", "down", "触发时间为零", "firing", 0, "触发时间为零")
 check("dataset:storage:overflowts:1m", "down", "时间戳越界", "firing", 10**18, "时间戳越界")
@@ -63,6 +64,7 @@ EOF
 printf '%s\n' \
   '2026-10-24 10:35:52.437	WARN	monitor alert notification partially failed check=dataset:storage:firing:1m' \
   '2026-10-24 10:36:10.000	WARN	monitor alert notification failed check=dataset:storage:firing:1m partial=false: dial tcp timeout' \
+  '2026-10-24 10:37:00.000	WARN	monitor mute summary failed: webhook 502' \
   'other line' >"${LOG}"
 
 export PATH="${STUBS}:${PATH}"
@@ -76,6 +78,7 @@ grep -q "crypto/dataset:storage:zerots:1m \[critical\] 触发于 -" <<<"${out}" 
 grep -q "crypto/dataset:storage:overflowts:1m \[critical\] 触发于 -" <<<"${out}" || fail "越界时间戳应容错显示 -：${out}"
 grep -q "最近一次检查：数据落后 3 根" <<<"${out}" || fail "缺少最近一次检查结果：${out}"
 grep -q "等待恢复确认（最近失败：数据落后 5 根）" <<<"${out}" || fail "恢复确认中的告警应显示最近失败：${out}"
+grep -q "降级观察中（new_subject_grace: 新标的宽限期）、等待恢复确认（最近失败：late_confirmed: BTC-USDT 迟到 180s）" <<<"${out}" || fail "degraded 恢复期不得隐藏真实触发原因 c_failure_reason：${out}"
 grep -q "crypto/dataset:storage:other:1m" <<<"${out}" && fail "没在告警的检查不该列出"
 grep -q "dataset · ok：2" <<<"${out}" || fail "检查概况不对：${out}"
 grep -q "triggered crypto/dataset:storage:firing:1m（行情数据集）" <<<"${out}" || fail "缺少告警事件：${out}"
@@ -85,6 +88,7 @@ grep -q "dataset_live_kline_1m" <<<"${out}" && fail "刚上报的视图不该列
 grep -q "分钟级视图静默超过 2 分钟会判停止上报" <<<"${out}" && fail "过时的分钟级视图 2 分钟停报说明必须删除"
 grep -q "partially failed" <<<"${out}" || fail "缺少推送失败日志：${out}"
 grep -q "monitor alert notification failed" <<<"${out}" || fail "缺少新版告警推送失败日志匹配：${out}"
+grep -q "monitor mute summary failed" <<<"${out}" || fail "缺少静默汇总推送失败日志匹配：${out}"
 [[ "$(shasum "${DB}" | cut -d' ' -f1)" == "${before}" ]] || fail "数据库被修改了"
 
 # 回归：--file 模式经 moox-cli host exec 执行（复用 moox.toml SSH 配置）

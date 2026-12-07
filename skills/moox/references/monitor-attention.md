@@ -38,7 +38,7 @@
    skills/moox/scripts/monitor-db-check.sh --file ./moox.toml
    ```
 
-   它输出：未恢复告警与最近检查结果、各类检查概况、近 24 小时 `t_monitor_alert_events` 中 `c_event_type = 'send_failed'` 的推送失败记录、日志中告警推送错误、主机快照时间线及组件上报新鲜度。
+   它输出：未恢复告警与最近检查结果（含降级恢复期保留的原始失败原因）、各类检查概况、最近 10 条告警事件与 `c_event_type = 'send_failed'` 的推送失败记录、静默超过 2 分钟的视图输出水位序列、以及日志中的告警/静默汇总推送错误（查看主机快照与组件上报新鲜度请结合 `./bin/moox-cli monitor hosts`、`monitor host-metrics --host-id <主机>` 与 `doctor alerts`）。
 
 4. **处理后复核**：重跑 `./bin/moox-cli doctor alerts`，确认退出码为 `0`（或仅剩可解释的预期降级）。
 
@@ -93,7 +93,7 @@
 | `event_outbox_stuck` | critical | Collector 事件发件箱最老待发事件超 10 分钟未发出，或存在无法解码的死信事件。 | 查 `eventbus overview` 与 `logs query --component collector --important`；恢复 EventBus 连接或排查死信事件详情。 |
 | `eventbus_consumer_failed` | critical | 连上 EventBus 后 K 线合成消费者连续 3 次创建失败（不影响下架事件发布）。 | 查 `logs query --component collector --important` 与 `eventbus streams`，核对流与角色权限。 |
 | `eastmoney_cooling_down` | warning | 访问东方财富被限流后主备（`push2` 与 `push2test`）同时处于主动冷却，标的列表同步暂缓（不影响云函数 K 线采集）。 | **等待自动恢复**（首次 10m 翻倍最长 60m），切勿冷却期反复手工 `subjects sync` 或重启 Collector。 |
-| `stream_heartbeat_lost` | critical | 空间有启用的推送/本地 K 线任务，但 `collector-stream` 心跳缺失或超 180 秒。 | 查交易机 `setup status --host trading`、`logs query --component collector-stream`；紧急时用 `collector ingest-mode set --space-id <空间> --ingest scf` 切回 SCF。 |
+| `stream_heartbeat_lost` | critical | 空间有启用的推送/本地 K 线任务，但 `collector-stream` 心跳缺失或超 180 秒。 | 查交易机 `setup status --host trading`、`logs query --component collector-stream`；紧急切回 SCF 时先运行 `collector ingest-mode set --space-id <空间> --ingest scf` 预览，确认后加 `--yes` 执行切换。 |
 | `stream_periods_missing` | warning | `collector-stream` 某数据集连续 3 个周期在截止时仍有失败标的（疑似下架不计）。 | 查 `logs query --component collector-stream --since 1h` 与交易所 WS 连通性，缺口由自动补采修复。 |
 | `fetch_coordination_failing` | critical | 采集计划协调失败（`cloud`/`quota`/`package`/`capacity`/`preflight` 等）或对账成功距今超 15 分钟。 | `collector status --space-id <空间>` 与 `collector fetch-plan show` 看失败原因；配额满删计划外函数，缺包用 `collector function upload`。 |
 | `subject_tag_unhealthy` | warning | 内置自动标的标签刷新失败、无可用采集对象或超过 3 个同步周期未刷新。 | `collector subjects status --space-id <空间>` 查原因，修复后执行 `collector subjects sync --space-id <空间> --tag-id <标签>` 立即刷新。 |
@@ -102,7 +102,7 @@
 
 | Kind | 级别 | 触发原因 | 排查与处理 |
 | --- | :---: | --- | --- |
-| `watermark_stalled` | critical | 某因子任务连续水位因缺源数据阻塞超过 30 分钟（不自动跳过）。 | `factor task status --space-id <空间> --task-id <任务ID>` 查阻塞起点，用 `collector kline check` / `backfill` 补齐缺失 K 线或确认行情源缺失。 |
+| `watermark_stalled` | critical | 某因子任务连续水位因缺源数据阻塞超过 30 分钟（不自动跳过）。 | `factor task status --task-id <任务ID>` 查阻塞起点，用 `collector kline check` / `backfill` 补齐缺失 K 线或确认行情源缺失。 |
 | `engine_offline` | critical | 有启用的因子任务且 `factor-engine` 超过 2 分钟无心跳（告警约 3.5 分钟）。 | `factor status` 看引擎心跳，检查因子机 `setup status --host factor`、`logs query --component factor-engine` 及到控制机 `11003` 连通性。 |
 
 ### 6. Strategy（1 项，`attention:strategy:*`）
@@ -126,15 +126,15 @@
 | `target_reversal` | warning | 同一目标、同一账户、同一标的发生反向下单（切换 1 次告警，2 次熔断跳过）。 | 查 `trade order list` 与 `logs query --component trade`，核对是否存在外部持仓变动或行情跳变。 |
 | `rate_limited` | warning | 触发交易所接口限流（429/418/-1003/OKX 50011），下单或请求被本地暂缓。 | 查 `logs query --component trade --keyword "rate"`，减少高频无必要手动查询或调大 `batch_interval_seconds`。 |
 | `turnover_high` | warning | 1 小时目标单成交额超过目标变化所需成交额的 1.5 倍加权益 5%。 | 查 `trade fills` 与策略结果，排查策略目标频繁抖动或参数异常。 |
-| `unknown_results` | critical | 1 分钟内提交结果未知（`SUBMIT_UNKNOWN`）订单超过 5 笔。 | 排查交易机到交易所网络稳定性，`trade order list --only-open` 跟踪查单认领进度。 |
-| `margin_ratio_low` | critical | 币安/OKX 生产实盘永续账户保证金率跌破阈值，风控已暂停组合并发起 `REDUCE` 减仓。 | `trade logical show` 与 `trade actions --action-type REDUCE` 查看减仓状态；向用户汇报并待用户确认安全后再 `trade logical resume --yes`。 |
+| `unknown_results` | critical | 1 分钟内提交结果未知（`SUBMIT_UNKNOWN`）订单超过 5 笔。 | 排查交易机到交易所网络稳定性，`trade order list --space-id <空间> --only-open` 跟踪查单认领进度。 |
+| `margin_ratio_low` | critical | 币安/OKX 生产实盘永续账户保证金率跌破阈值，风控已暂停组合并发起 `REDUCE` 减仓。 | `trade logical show --space-id <空间>` 与 `trade actions --space-id <空间> --logical-account-id <组合ID> --action-type REDUCE` 查看减仓状态；向用户汇报并待用户确认安全后再 `trade logical resume --yes`。 |
 | `inspection_blocked` | critical | 实盘账户每小时密钥复查发现阻断项（提现权限、双向持仓、时钟超 3s 等），已暂停所在组合。 | `trade account show` 看 `inspection` 阻断项，按提示在交易所/密钥管理修复后跑 `trade account reinspect --yes`。 |
 | `inspection_failing` | warning | 实盘账户每小时密钥复查连续 6 次因网络/限流/5xx 未检测成功。 | 排查交易机网络与交易所状态，恢复后可手动 `trade account reinspect --yes` 复核。 |
 | `transfer_shortfall` | warning | 币安普通账户合约钱包可划转 USDT 不足，现货买单被按比例缩小或阻塞。 | `trade logical target` 看缺口；提示用户检查合约保证金占用或补充资金。 |
 | `transfer_failing` | critical | 币安普通账户钱包划转/归集连续失败，或有未结划转超过 10 分钟（按事件及状态上报）。 | `logs query --component trade --keyword "transfer" --since 24h` 查 `transfer_id`；请用户到币安核对到账后执行 `trade transfer resolve --yes`。 |
 | `valuation_degraded` | warning | 受管现货/股票资产取不到新鲜报价，权益按最后已知价、最近成交价或 0 降级估算。 | `trade positions` 与 `trade holders` 核查受影响标的（多为停牌或下架残余零头），由用户决定是否在交易所处置。 |
-| `flatten_orders_unsettled` | critical | 整组清仓/减仓/下架清仓收尾满 30 分钟仍有子单未能收拾（按事件上报，约 5 分钟后自动消失，**消失不代表已处理**）。 | `trade action --action-id <ID>` 看 `manual_check_child_order_ids`，将单号告知用户到交易所核对是否仍挂单及成交量。 |
-| `release_orders_stuck` | critical | 过期目标（含停用策略关闭会话后）的限价挂单连续撤不下来超过 10 分钟。 | `trade order list --owner-type TARGET --only-open` 与 `trade account show`；通常因密钥失效或账户 `ERROR` 建不起会话，修复凭证让同步确认撤单后才消除（仅去交易所手工撤无法消本地挂单）。 |
+| `flatten_orders_unsettled` | critical | 整组清仓/减仓/下架清仓收尾满 30 分钟仍有子单未能收拾（按事件上报，约 5 分钟后自动消失，**消失不代表已处理**）。 | `trade action --space-id <空间> --action-id <ID>` 看 `action.result.manual_check_order_ids`，将单号告知用户到交易所核对是否仍挂单及成交量。 |
+| `release_orders_stuck` | critical | 过期目标（含停用策略关闭会话后）的限价挂单连续撤不下来超过 10 分钟。 | `trade order list --space-id <空间> --owner-type TARGET --only-open` 与 `trade account show --space-id <空间>`；通常因密钥失效或账户 `ERROR` 建不起会话，修复凭证让同步确认撤单后才消除（仅去交易所手工撤无法消本地挂单）。 |
 | `orders_instrument_gone` | critical | 账户同步发现未结订单或成交缺口对应标的已下架，已按过期结束并收平缺口（约 5 分钟自动消失，需人工核对）。 | `logs query --component trade --keyword "交易关注项"` 取单号，告知用户到交易所核对实际成交。 |
 | `fill_ingest_failed` | critical | 某笔交易所成交入账失败（如状态非法或超量），账户卡在同一笔并保持未就绪。 | 看告警 detail 里的订单号、成交号与原因及 `logs query --component trade --important`，由用户核对订单与成交后排查。 |
 | `clock_skew` | critical | 下单或查单遇到交易所时间戳超窗（币安 -1021 / OKX 50102），订单按结果未知处理。 | 立即检查交易机 NTP 时钟同步（`host exec --host trading -- timedatectl status`），校时后约 5 分钟恢复。 |

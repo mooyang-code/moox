@@ -145,15 +145,19 @@ cat > "${TMP}/rows_mixed.json" <<'EOF'
         {"field_id": "close", "value": {"double_value": 1500.5}},
         {"field_id": "instrument_name", "value": {"string_value": "贵州茅台"}},
         {"field_id": "is_st", "value": {"bool_value": false}},
-        {"field_id": "__params", "value": {"string_value": "{\"w\":20}"}}
+        {"field_id": "close_time", "value": {"time_value": "2026-10-18T07:00:00Z"}},
+        {"field_id": "__params", "value": {"json_value": "{\"w\":20}"}}
       ]
     }
   ]
 }
 EOF
 python3 "${CHECK}" rows-to-csv "${TMP}/rows_mixed.json" --output "${TMP}/rows_mixed.csv" 2>/dev/null
-mixed_expected=$'data_time,subject_id,series_tag,close,instrument_name,is_st\n2026-10-18T07:00:00Z,600519.SH,,1500.5,贵州茅台,false'
+mixed_expected=$'data_time,subject_id,series_tag,close,instrument_name,is_st,close_time\n2026-10-18T07:00:00Z,600519.SH,,1500.5,贵州茅台,false,2026-10-18T07:00:00Z'
 [[ "$(tr -d '\r' < "${TMP}/rows_mixed.csv")" == "${mixed_expected}" ]] || fail "rows-to-csv 混合类型输出不对：$(cat "${TMP}/rows_mixed.csv")"
+python3 "${CHECK}" rows-to-csv "${TMP}/rows_mixed.json" --columns __params close_time --output "${TMP}/rows_params.csv" 2>/dev/null
+params_expected=$'data_time,subject_id,series_tag,__params,close_time\n2026-10-18T07:00:00Z,600519.SH,,"{""w"":20}",2026-10-18T07:00:00Z'
+[[ "$(tr -d '\r' < "${TMP}/rows_params.csv")" == "${params_expected}" ]] || fail "rows-to-csv 显式导出 json_value/__params 失败：$(cat "${TMP}/rows_params.csv")"
 
 # 回归 3：生产复核假阴性防护（actual 含 --start 之前预热行时，--start 处突然为空不能当暖机放行）+ --no-warmup-null + max_rel_error 含 mismatch + 编译失败 check.jsonl 清晰报错 + 45m 规范周期
 python3 "${CHECK}" synthetic --subjects 1 --bars 10 --freq 45m --output "${TMP}/bars45.csv"
@@ -196,5 +200,35 @@ bad_check_out="$(python3 "${CHECK}" compare --expected "${TMP}/prod_exp.csv" --a
 rc=$?
 set -e
 [[ ${rc} -ne 0 ]] && grep -q "编译失败" <<<"${bad_check_out}" || fail "编译失败的 check.jsonl 应清晰报错而非 KeyError：${bad_check_out}"
+
+# 回归 4：股票市场 --observed-grid 下周末跳变不得误触空洞新空豁免（新 DSL 跨周末全输出 NaN 必须判失败）
+python3 - "${TMP}/stock_old.csv" "${TMP}/stock_new_broken.csv" <<'PY'
+import datetime as dt, sys
+start = dt.datetime(2026, 10, 5, tzinfo=dt.timezone.utc) # 周一
+days = []
+cur = start
+while len(days) < 15:
+    if cur.weekday() < 5:
+        days.append(cur)
+    cur += dt.timedelta(days=1)
+with open(sys.argv[1], "w", encoding="utf-8") as f_old, open(sys.argv[2], "w", encoding="utf-8") as f_new:
+    f_old.write("data_time,subject_id,series_tag,ma10\n")
+    f_new.write("data_time,subject_id,series_tag,ma10\n")
+    for idx, d in enumerate(days):
+        ts = d.strftime("%Y-%m-%dT00:00:00Z")
+        if idx < 9:
+            f_old.write(f"{ts},600519.XSHG,,\n")
+            f_new.write(f"{ts},600519.XSHG,,\n")
+        elif idx == 9:
+            f_old.write(f"{ts},600519.XSHG,,100.0\n")
+            f_new.write(f"{ts},600519.XSHG,,100.0\n")
+        else:
+            f_old.write(f"{ts},600519.XSHG,,{100.0 + idx}\n")
+            f_new.write(f"{ts},600519.XSHG,,\n")
+PY
+if python3 "${CHECK}" compare --expected "${TMP}/stock_old.csv" --actual "${TMP}/stock_new_broken.csv" \
+    --freq 1d --lookback 10 --observed-grid >/dev/null; then
+  fail "股票 --observed-grid 下新 DSL 跨周末输出 NaN 不得被误判为空洞新空放行"
+fi
 
 echo "factor convert contract passed"

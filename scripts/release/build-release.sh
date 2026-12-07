@@ -27,8 +27,13 @@ if [[ -d "${HOME}/.local/go${go_version}/bin" ]]; then
   export PATH="${HOME}/.local/go${go_version}/bin:${PATH}"
 fi
 
-# 发布产物去掉符号表，体积约减半。
+# 发布产物去掉符号表，体积约减半；禁止 macOS tar 打入 AppleDouble 与 com.apple.provenance 扩展属性。
 export GO_STRIP=1
+export COPYFILE_DISABLE=1
+TAR_OPTS=()
+if tar --no-xattrs -cf /dev/null -T /dev/null 2>/dev/null; then
+  TAR_OPTS+=(--no-xattrs)
+fi
 
 mkdir -p "${OUT}"
 OUT="$(cd "${OUT}" && pwd)"
@@ -59,7 +64,7 @@ for platform in "${platforms[@]}"; do
   if [[ "${os}" == "windows" ]]; then
     (cd "${dir}" && zip -q "${OUT}/${name}.zip" moox-cli.exe)
   else
-    tar -C "${dir}" -czf "${OUT}/${name}.tar.gz" moox-cli
+    tar "${TAR_OPTS[@]}" -C "${dir}" -czf "${OUT}/${name}.tar.gz" moox-cli
   fi
 done
 
@@ -73,10 +78,13 @@ cp "${BINARIES}/moox-collector-scf" "${OUT}/moox-collector-scf_${VERSION}_linux_
 
 # 4. 清单和产物包。bin/ 留空，用户把 moox-cli 解压到这里（或由 skills/moox/find_bin.sh 按当前平台自动下载）。
 printf '%s\n' "${VERSION}" > "${STAGE}/${BUNDLE}/skills/moox/VERSION"
+sed -E "s/^VER=v[0-9]+\.[0-9]+\.[0-9]+$/VER=${VERSION}/" \
+  "${STAGE}/${BUNDLE}/skills/moox/references/install.md" > "${STAGE}/${BUNDLE}/skills/moox/references/install.md.tmp"
+mv -f "${STAGE}/${BUNDLE}/skills/moox/references/install.md.tmp" "${STAGE}/${BUNDLE}/skills/moox/references/install.md"
 git -C "${ROOT}" ls-files -z | python3 -I "${ROOT}/scripts/release/write-bundle-manifest.py" "${VERSION}" "${COMMIT}" \
   "${STAGE}/components.json" "${OUT}" "${OUT}/moox-collector-scf_${VERSION}_linux_amd64" "${STAGE}/${BUNDLE}/moox-bundle.json"
 mkdir -p "${STAGE}/${BUNDLE}/bin"
-tar -C "${STAGE}" -czf "${OUT}/moox-bundle_${VERSION}_linux_amd64.tar.gz" "${BUNDLE}"
+tar "${TAR_OPTS[@]}" -C "${STAGE}" -czf "${OUT}/moox-bundle_${VERSION}_linux_amd64.tar.gz" "${BUNDLE}"
 
 # 5. 附件名必须符合命名规范：moox-<产物>_<版本>_<系统>_<架构>.<tar.gz|zip>，云函数程序是唯一的裸可执行文件。
 for path in "${OUT}"/*; do

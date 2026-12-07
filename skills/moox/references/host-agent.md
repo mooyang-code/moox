@@ -1,6 +1,6 @@
 # Host Agent 运维
 
-Host Agent 是主机服务：程序只能在 Linux `amd64`、`arm64` 上运行，其他平台启动即报错；发布包只提供 linux/amd64，arm64 主机要自己编译后用 `setup deploy --binary-dir` 部署（见 [install.md](install.md)）。它只采集 CPU、内存、文件系统、磁盘和网络，每分钟经本机网关调 Monitor 的 `SyncHostAgent` 把 `HostMetric` 报给 Monitor 并同步告警渠道；不连 EventBus，不保存 SQLite、outbox 或重放队列。
+Host Agent 是主机服务：官方发布包当前仅提供 `linux/amd64` 服务端部署包（详见 [install.md](install.md)；`hostagent` 源码本身也兼容 Linux `arm64` 交叉编译）。它采集 CPU、内存、文件系统、磁盘、网络与 Top 进程指标，每分钟经本机网关调 Monitor 的 `SyncHostAgent` 把 `HostMetric` 报给 Monitor 并同步告警策略缓存（落盘于 `<部署根>/data/host-agent/host-policy.json`）；不连 EventBus，不保存 SQLite、outbox 或重放队列。
 
 ## 安装
 
@@ -17,7 +17,7 @@ Host Agent 与 Host Gateway 是每台主机都有的主机级组件，不写在 
 ./bin/moox-cli host agent run-once --host <主机ID>   # 立即触发一次主机指标采集与上报
 ```
 
-健康端口只听 127.0.0.1、不验签：在目标机上 `curl http://127.0.0.1:11425/readyz` 即可，远程连不上；操作电脑上用 `moox-cli doctor` 经 SSH 代为请求，或用 `host agent status --host <主机ID>` 经控制机网关查询。
+健康端口只听 127.0.0.1、不验签：在目标机上 `curl http://127.0.0.1:11425/readyz` 即可，远程连不上；操作电脑上用 `moox-cli doctor bootstrap --node <主机ID>` 经 SSH 代为请求，或用 `host agent status --host <主机ID>` 经控制机网关查询。
 
 升级：`setup deploy --host <主机ID> --component host-agent`（见 [`source-deploy.md`](source-deploy.md)），二进制、配置和凭据一起更新。
 

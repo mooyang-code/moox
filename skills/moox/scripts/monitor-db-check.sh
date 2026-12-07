@@ -11,7 +11,7 @@
 set -euo pipefail
 
 SSH_OPTS=(-o BatchMode=yes -o PasswordAuthentication=no)
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+HERE="$(CDPATH="" cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 
 usage() {
   cat >&2 <<'EOF'
@@ -71,17 +71,17 @@ for name in MOOX_MONITOR_DB MOOX_MONITOR_LOG; do
 done
 
 if [[ -n "${manifest}" ]]; then
-  if [[ -z "${moox_cli}" && -f "${HERE}/../find_bin.sh" ]]; then
-    moox_cli="$(MOOX_CLI_NO_DOWNLOAD=1 bash "${HERE}/../find_bin.sh" --print 2>/dev/null || true)"
-  fi
   if [[ -z "${moox_cli}" ]]; then
-    if [[ -x "./bin/moox-cli" ]]; then
+    if [[ -f "${HERE}/../find_bin.sh" ]]; then
+      moox_cli="$(MOOX_CLI_NO_DOWNLOAD=1 bash "${HERE}/../find_bin.sh" --print 2>/dev/null || true)"
+    elif [[ -x "./bin/moox-cli" ]]; then
       moox_cli="./bin/moox-cli"
     elif command -v moox-cli >/dev/null 2>&1; then
       moox_cli="$(command -v moox-cli)"
-    else
-      die "找不到适用于当前平台的 moox-cli；请先 source ${HERE}/../find_bin.sh，或传 --moox-cli / 改用 --host <user@host>"
     fi
+  fi
+  if [[ -z "${moox_cli}" ]]; then
+    die "找不到适用于当前平台的 moox-cli；请先 source ${HERE}/../find_bin.sh，或传 --moox-cli / 改用 --host <user@host>"
   fi
   [[ -x "${moox_cli}" ]] || die "moox-cli 不可执行：${moox_cli}"
   script_body="$(cat "${HERE}/monitor_db_check.py")"
@@ -99,4 +99,8 @@ if [[ -n "${ssh_port}" ]]; then
   [[ "${ssh_port}" =~ ^[0-9]+$ ]] || die "-p 必须是端口号：${ssh_port}"
   SSH_OPTS+=(-p "${ssh_port}")
 fi
-ssh "${SSH_OPTS[@]}" "${target}" "${remote_env}python3 -" <"${HERE}/monitor_db_check.py"
+if [[ -n "${remote_env}" ]]; then
+  ssh "${SSH_OPTS[@]}" "${target}" "env ${remote_env}python3 -" <"${HERE}/monitor_db_check.py"
+else
+  ssh "${SSH_OPTS[@]}" "${target}" "python3 -" <"${HERE}/monitor_db_check.py"
+fi

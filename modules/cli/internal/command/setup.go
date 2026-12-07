@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path/filepath"
 	"reflect"
 	"runtime"
 	"strings"
@@ -179,7 +180,7 @@ func newSetupTrustHostCommand(deps setupDeps) *cobra.Command {
 }
 
 func newSetupTrustBrowserCommand(deps setupDeps) *cobra.Command {
-	var file string
+	var file, sourceDir string
 	cmd := &cobra.Command{
 		Use:   "trust-browser",
 		Short: "检查并安装管理台浏览器证书信任",
@@ -190,7 +191,7 @@ func newSetupTrustBrowserCommand(deps setupDeps) *cobra.Command {
 			}
 			defer clearSetupSecrets(snapshot)
 			host := snapshot.Manifest.ControlHost()
-			if err := ensureSetupBrowserCATrust(cmd.Context(), snapshot); err != nil {
+			if err := ensureSetupBrowserCATrustWithSource(cmd.Context(), snapshot, sourceDir); err != nil {
 				return err
 			}
 			trust := describeSetupBrowserTrust(snapshot)
@@ -205,6 +206,7 @@ func newSetupTrustBrowserCommand(deps setupDeps) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&file, "file", defaultSetupFile, "初始化配置文件")
+	cmd.Flags().StringVar(&sourceDir, "source-dir", "", "产物包或源码根目录（默认当前目录）")
 	return cmd
 }
 
@@ -426,12 +428,20 @@ func eventBusFirewallIP(
 }
 
 func ensureSetupBrowserCATrust(ctx context.Context, snapshot *setupSnapshot) error {
+	return ensureSetupBrowserCATrustWithSource(ctx, snapshot, "")
+}
+
+func ensureSetupBrowserCATrustWithSource(ctx context.Context, snapshot *setupSnapshot, sourceDir string) error {
 	if snapshot == nil {
 		return fmt.Errorf("browser_ca_trust_failed: setup configuration is missing")
 	}
-	root, err := os.Getwd()
-	if err != nil {
-		return fmt.Errorf("browser_ca_trust_failed: resolve repository root: %w", err)
+	root := strings.TrimSpace(sourceDir)
+	if root == "" {
+		var err error
+		root, err = os.Getwd()
+		if err != nil {
+			return fmt.Errorf("browser_ca_trust_failed: resolve repository root: %w", err)
+		}
 	}
 	host := snapshot.Manifest.ControlHost()
 	// 管理台的 HTTPS 证书由 MooX CA 签发；先经 SSH 从控制机取回 MooX CA 根证书到本机缓存再安装信任，
@@ -440,11 +450,12 @@ func ensureSetupBrowserCATrust(ctx context.Context, snapshot *setupSnapshot) err
 		return fmt.Errorf("browser_ca_trust_failed: 无法从管理台服务器取回 MooX CA 根证书: %w", err)
 	}
 	caPath := tlstrust.CAPath(host.Address)
+	manualCmd := manualBrowserTrustCommandWithRoot(strings.TrimSpace(sourceDir), caPath)
 	if !setupHasTerminal() {
-		return fmt.Errorf("browser_trust_manual: 这一步要管理员授权，当前没有终端。请在自己的终端运行：%s", manualBrowserTrustCommand(caPath))
+		return fmt.Errorf("browser_trust_manual: 这一步要管理员授权，当前没有终端。请在自己的终端运行：%s", manualCmd)
 	}
 	if err := tlstrust.EnsureLocalCATrust(ctx, root, caPath); err != nil {
-		return fmt.Errorf("browser_trust_manual: 自动安装失败（%v）。请在自己的终端运行：%s", err, manualBrowserTrustCommand(caPath))
+		return fmt.Errorf("browser_trust_manual: 自动安装失败（%v）。请在自己的终端运行：%s", err, manualCmd)
 	}
 	return nil
 }
@@ -462,10 +473,18 @@ var setupHasTerminal = func() bool {
 
 // manualBrowserTrustCommand 是用户在自己终端运行的信任命令。
 func manualBrowserTrustCommand(caPath string) string {
+	return manualBrowserTrustCommandWithRoot("", caPath)
+}
+
+func manualBrowserTrustCommandWithRoot(sourceDir, caPath string) string {
 	if runtime.GOOS == "darwin" {
 		return "sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain " + caPath
 	}
-	return "sudo scripts/deploy/install-moox-ca.sh --ca-file " + caPath
+	script := "scripts/deploy/install-moox-ca.sh"
+	if strings.TrimSpace(sourceDir) != "" {
+		script = filepath.Join(strings.TrimSpace(sourceDir), "scripts", "deploy", "install-moox-ca.sh")
+	}
+	return "sudo " + script + " --ca-file " + caPath
 }
 
 // refreshSetupConsoleCA 在测试里替换。

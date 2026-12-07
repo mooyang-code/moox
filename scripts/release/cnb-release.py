@@ -99,9 +99,23 @@ def main():
     files = sorted(f for f in os.listdir(dist) if not f.startswith("."))
 
     print(f"==> 推送 main 与 {version} 到 CNB")
-    remote = f"https://cnb:{os.environ['CNB_TOKEN']}@cnb.cool/{REPO}.git"
-    # 地址里有令牌，失败时不能让异常把命令打印出来。
-    if subprocess.run(["git", "-C", repo_dir, "push", remote, f"refs/remotes/origin/main:refs/heads/main", f"refs/tags/{version}"]).returncode != 0:
+    remote = f"https://cnb.cool/{REPO}.git"
+    # 通过临时 GIT_ASKPASS 从环境变量提供凭据，避免明文 CNB_TOKEN 出现在子进程 argv（ps aux）或报错信息中。
+    import stat
+    import tempfile
+    with tempfile.TemporaryDirectory(prefix="moox-cnb-askpass-") as askpass_dir:
+        askpass_script = os.path.join(askpass_dir, "askpass.sh")
+        with open(askpass_script, "w", encoding="utf-8") as handle:
+            handle.write('#!/bin/sh\ncase "$1" in\n  *Username*) printf "%s\\n" "cnb" ;;\n  *) printf "%s\\n" "${CNB_TOKEN}" ;;\nesac\n')
+        os.chmod(askpass_script, stat.S_IRWXU)
+        git_env = dict(os.environ, GIT_ASKPASS=askpass_script, GIT_TERMINAL_PROMPT="0")
+        pushed = subprocess.run(
+            ["git", "-C", repo_dir, "push", remote, "refs/remotes/origin/main:refs/heads/main", f"refs/tags/{version}"],
+            env=git_env,
+            capture_output=True,
+            text=True,
+        )
+    if pushed.returncode != 0:
         sys.exit("推送到 CNB 失败")
 
     release = find_release(version)
@@ -122,8 +136,12 @@ def main():
         print(f"==> 上传 {name}（{size / 1048576:.1f}MB）")
         info = cnb("post-release-asset-upload-url", "--release-id", rid, "--asset-name", name, "--size", str(size), "--overwrite")
         upload_url, verify_url = info["upload_url"], info["verify_url"]
-        # 大文件走 HTTP/2 偶尔报 framing 错误，整个发布不能因为一次失败停在半路。地址带签名，失败时不打印。
-        uploaded = subprocess.run(["curl", "-sS", "--fail", "--http1.1", "--retry", "5", "--retry-all-errors", "--retry-delay", "5", "-X", "PUT", "-T", path, upload_url, "-o", "/dev/null"])
+        # 大文件走 HTTP/2 偶尔报 framing 错误，整个发布不能因为一次失败停在半路。地址带签名，捕获 stderr 禁止将签名 URL 打印到日志。
+        uploaded = subprocess.run(
+            ["curl", "-sS", "--fail", "--http1.1", "--retry", "5", "--retry-all-errors", "--retry-delay", "5", "-X", "PUT", "-T", path, upload_url, "-o", "/dev/null"],
+            capture_output=True,
+            text=True,
+        )
         if uploaded.returncode != 0:
             sys.exit(f"上传 {name} 失败（curl 退出码 {uploaded.returncode}），重新运行会接着传")
         m = re.search(r"/asset-upload-confirmation/([^/]+)/(.+?)(?:\?|$)", verify_url)
