@@ -11,7 +11,7 @@ Admin 的主机表（`t_hosts`）是主机的唯一登记处：地址、可达�
 
 | 主机 ID | 中文名 | 运行 |
 | --- | --- | --- |
-| `control` | 控制机 | Admin、Monitor、Collector（含云函数管理）、因子管理、归档管理、策略、控制台 |
+| `control` | 控制机 | Admin、Monitor、Collector（含云函数管理）、因子管理、归档管理、策略、日志中心（`logcenter`）、控制台 |
 | `storage` | 存储机 | Storage primary/view、EventBus；网关开外部入口（`external_entry = true`） |
 | `trading` | 交易机 | Trade、EgressProxy、Collector Stream；网关开外部入口 |
 | `factor` | 因子机 | 因子引擎、归档 Worker（Linux，可以是内网机器） |
@@ -51,7 +51,7 @@ Admin 的主机表（`t_hosts`）是主机的唯一登记处：地址、可达�
 
 `factor-engine` 与 `archive-worker` 是服务目录里的外部程序组件：和其他组件一样由 `setup deploy` 部署成 systemd **用户服务**（目标机需开启 linger），
 它们是普通调用方：用所在主机的密钥、以自己的组件 ID 签名，从本机网关取目录，再直连存储机与控制机的 `11003`。健康端口（11417 / 11418）只听本机，Monitor 看上报，`moox-cli doctor` 经 SSH 在目标机上请求。
-归档 Worker 另有只听 127.0.0.1 的数据端口 11428（管理台下载分区与看最新数据，只有 Admin 经 control 中转进入）；只支持装在 control 或只出站主机上，装在其他可直达主机上时这两个网页功能不可用。
+归档 Worker 另有只听 127.0.0.1 的数据端口 11428（供管理台 `console` 与 `moox-cli` 下载分区、查看最新归档行及 `import --target archive`，均经 control 中转进入）；只支持装在 control 或只出站主机上，装在其他可直达主机上时该中转入口不可用。
 
 ```bash
 ./bin/moox-cli setup deploy --host factor                               # 整台
@@ -62,6 +62,12 @@ Admin 的主机表（`t_hosts`）是主机的唯一登记处：地址、可达�
 - `moox.toml` 有 `[archive_object_store]` 时，部署 archive-worker 会从 Admin 读出 `secret_id` 指向的密钥（提供方 `s3`、已启用）写成 `<部署根>/secrets/archive-object-store.env`；读密钥失败时部署停下，旧配置与旧进程不动。
   没有这一段时仅保留本地 `<部署根>/archive` 归档目录（管理台支持对已导出分区做 SHA-256 校验下载）；用外部 S3 时换机器不用拷归档目录（读回时从远端取回），纯本地模式换机时拷贝 `<部署根>/archive` 即可。
 - 退役一个外部程序：从 `[deployments]` 删除条目并 `setup deploy --host <ID>`（单元停掉并删除，登记随之删除）。
+
+## 主机签名密钥与网关诊断
+
+- **轮换非控制机主机签名密钥**：执行 `./bin/moox-cli setup deploy --host <主机> --rotate-host-key` 签发新密钥并更新部署（控制机本身不支持单独 `--rotate-host-key`）。
+- **清理已退役主机的历史签名密钥**：用 `./bin/moox-cli host keys list` 查看控制机 `t_host_keys` 中登记的全部主机签名密钥，确认不再使用的条目后用 `./bin/moox-cli host keys delete --key-id <ID>` 预览并加 `--yes` 删除。
+- **主机网关自检与路由核对**：`./bin/moox-cli host gateway routes --host <主机>`（本地计算路由表）、`host gateway check-config --host <主机>`（校验 `gateway.yaml`）、`host gateway health --host <主机>`（探活本机网关健康端口）；完整远程运维命令见 [`infra-ops.md`](infra-ops.md)。
 
 ## 全新部署
 

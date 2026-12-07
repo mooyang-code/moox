@@ -14,7 +14,7 @@ Agent 按下面的步骤逐步执行，每一步的输出都要核对再进入�
 - 数据集第一次接入时 Collector 会自动补历史（`moox-cli collector status` 的“历史补齐”，补到保留期与行情源允许的深度，补齐期间因子不计算、策略不下单）。
   导入包要覆盖的是保留期以外的长历史，和自动补齐不冲突，但两者写同一段数据没有意义：要导入就先 `moox-cli collector history-seed skip --space-id <空间>`（取消剩余分块，已补进去的保留），或等补齐结束再导入。
 - 该数据源**还没有启用的因子任务与策略实例**（初始导入期间本数据集的 View 会积压，追平之后再启用）。
-- 工具：`moox-cli` 必须是仓库当前版本（`go build -o <临时目录>/moox-cli ./cmd/moox-cli`，在 `modules/cli`），与线上部署的版本一致。
+- 工具：在产物包根目录直接运行 `./bin/moox-cli`（与线上部署同一版本，无需现场安装 Go 编译；维护者在源码目录可用 `./scripts/build/build.sh cli` 构建）。
 - 代理是否保留以当前网络环境为准；下面的示例对 MooX 内网 / SSH 调用移除 HTTP(S) 代理，不代表其他工具只有 git 才能使用代理。
 
 ## 1. 导入包（用户按这个格式整理）
@@ -22,11 +22,11 @@ Agent 按下面的步骤逐步执行，每一步的输出都要核对再进入�
 ```text
 import-pack/
   manifest.json
-  <freq>/<SUBJECT>.csv          例如 5m/BTC-USDT.csv；文件名（去掉 .csv）就是标的 ID
+  <freq>/<SUBJECT>.csv          例如 5m/BTC-USDT.csv（也支持 .csv.gz；文件名去掉 .csv / .csv.gz 就是标的 ID）
 ```
 
-- **CSV**：UTF-8、无 BOM、LF；首行表头 `data_time` 加数据集的**全部字段**（如 `open,high,low,close,volume,quote_volume,trade_num`）；
-  `data_time` 是 K 线开盘时间，UTC RFC3339（`2026-01-01T00:00:00Z`），严格升序、无重复、对齐频率网格。序列内部缺周期允许（因子机本地按字段的 `fill` 规则写成带标记的填充行，Storage 不写填充行）。
+- **CSV / CSV.gz**：UTF-8、无 BOM、LF，支持纯 `.csv` 与 gzip 压缩的 `.csv.gz`；首行表头 `data_time` 加数据集的**全部字段**（如 `open,high,low,close,volume,quote_volume,trade_num`）；
+  `data_time` 是 K 线开盘时间，UTC RFC3339（`2026-01-01T00:00:00Z`），严格升序、无重复、对齐频率网格。序列内部缺周期允许（因子机本地按字段的 `fill` 规则写成带标记的填充行，Storage 不写填充行）。若覆盖已算出过因子值的历史区间并希望引擎自动重算，在导入因子机时加 `--recalc`（引擎记录失效重算待办）。
 - **manifest.json**：
 
   ```json
@@ -99,7 +99,7 @@ env -u HTTP_PROXY -u HTTPS_PROXY moox-cli collector kline check --deep --file ./
 
 `--target factor` 经操作员网关调因子引擎 `trpc.moox.factor.EngineControl` 的 `WriteSeries`（因子机只能出站时经 control 中转），
 文件留在操作机上，不传到因子机，也不在因子机上运行 moox-cli：导入由操作机上的 moox-cli 用操作员网关签名发出。
-（因子机上的进程只能以因子机上的组件身份签名，调不了只给 moox-cli 的方法，见[主机网关](../../../docs/模块/主机网关.md)。）
+（因子机上的进程只能以因子机上的组件身份签名，调不了只给 moox-cli 的方法，见 [`infra-ops.md`](infra-ops.md)。）
 
 数据从操作机经 control 绕到因子机，**中转没有限速**：control 的出口与采集写 Storage 走的是同一条跨地域公网，一路 TCP 就可能把它占满，挤占生产采集
 （先例：从交易机 rsync 一个 81 MB 的文件让 1m 因子晚了 8 分钟）。`xargs -P` 限制的是进程数，不是带宽。所以：
@@ -155,12 +155,12 @@ env -u HTTP_PROXY -u HTTPS_PROXY moox-cli import --pack <包目录> --target sto
   用脚本逐个核对（`tail_from` 取自第 7 步**实际导入**的输出 `storage-import.json`，已经包含了保留期截止点；不要用第 2 步的预检输出——截止点每次运行都重新计算，两步相隔久了会后移）：
 
   ```bash
-  python3 -I skills/moox/scripts/import_verify.py --pack <包目录> --preflight storage-import.json --moox-cli <moox-cli 路径> --moox-toml ./moox.toml
+  python3 -I "$SKILL_ROOT/scripts/import_verify.py" --pack <包目录> --preflight storage-import.json --moox-cli ./bin/moox-cli --moox-toml ./moox.toml
   ```
 
-  退出码非零或有“行数不一致 / 读取失败”的标的就停下汇报（读取失败多半是 Storage 忙，稍后重跑脚本即可）。
+  脚本支持 `.csv` 与 `.csv.gz`；若数据集不含 `close` 列可用 `--column <列名>` 指定核对列；当某标的在保留期内无可导入行（`tail_rows == 0`）时脚本自动跳过该标的。退出码非零或有“行数不一致 / 读取失败”的标的就停下汇报（读取失败多半是 Storage 忙，稍后重跑脚本即可）。
 - **因子机本地**：每个标的本地最早一根等于 `manifest.json` 的 `first_utc`；因子机同步器接上之后本地最晚一根等于 Storage 最晚一根；
-  `[文件末根, 现在]` 内没有填充行（有说明缺口没补全）。本地边界用引擎接口：`moox-cli gateway call trpc.moox.factor.EngineControl GetSeriesBounds --file ./moox.toml --space-id … --data '{"space_id":"…","dataset_id":"…","frequency":"…","subject_id":"…"}'`。
+  `[文件末根, 现在]` 内没有填充行（有说明缺口没补全）。本地边界用专用命令查询：`./bin/moox-cli factor engine series-bounds --space-id <空间> --dataset-id <数据集> --frequency <频率> --subject <标的>`（也可用 `factor engine series-fields` 核对本地字段列表）。
 
 ## 10. 解除屏蔽
 
@@ -181,8 +181,8 @@ env -u HTTP_PROXY -u HTTPS_PROXY moox-cli monitor unmute --file ./moox.toml
   在操作机上用 `moox-cli factor task status --task-id <任务>` 查看逐项检查与处理办法；长时间不计算时按给出的原因处理（例如导入历史）。
 - 同一个因子要用不同的固定参数算多组时，不要为参数新建因子定义：用同一个定义加多个成员，每个成员带自己的固定参数，成员键按参数生成
   （全部参数等于默认值时就是因子 ID，否则“因子ID__值1_值2…”）。例如 EMA20 用 5 万根预热：`ema` 成员 `span=20, warmup=50000`，成员键与结果列都是 `ema__20_50000`；
-  固定参数加成员之后不再改。在 `moox.toml` 里写成员的 `{ factor = "ema", params = { span = 20, warmup = 50000 } }`，页面里是添加因子时填参数（页面会预览成员键和列名）。
-  需要由策略逐期调参的因子加成“可变成员”（`{ factor = "ma_fast", var = true }`，列名 `ma_fast__var`）。
+  固定参数加成员之后不再改。批量配置写在因子任务 YAML 文件（`factor task apply --file`）的 `members` 里，如 `- {factor: ema, params: {span: 20, warmup: 50000}}`（或单个添加 `./bin/moox-cli factor member add --space-id <空间> --task-id <任务> --factor-id ema --params '{"span":20,"warmup":50000}'`），管理台页面添加因子时填参数会预览成员键和列名。
+  需要由策略逐期调参的因子加成“可变成员”（YAML 写 `- {factor: ma_fast, kind: var}`，或 `factor member add --kind var`，列名 `ma_fast__var`）。
 
 - 策略 `min_age_bars` 按关联因子任务的结果 View 的覆盖判断：任务可以先于策略运行积累历史，结果 View 的覆盖不够时启用被拒绝。
 - 用到 `bars[-1]` 因子列的规则，启用后的第一期会以 `previous_version_unknown` 整期跳过，第二期起正常（新实例没有持仓，不会触发退出）。
@@ -191,7 +191,6 @@ env -u HTTP_PROXY -u HTTPS_PROXY moox-cli monitor unmute --file ./moox.toml
 
 ## 常见问题
 
-- **导入后 View 长时间追不平**：先看 `storage-view` 慢日志（`moox-cli logs query --component storage-view --keyword 较慢 --since 24h`，日志中心留 7 天；storage 主机上的文件日志 `/data/moox/logs/storage-view/trpc.log` 只留单个 50MB、10 份、最多 3 天）与 CPU profile
-  （storage-view 的 admin 端口 `localhost:20001/debug/pprof/profile`，只监听本机）。积压的主要原因是写进 View 的行数太多——所以 Storage 只写尾部窗口。
+- **导入后 View 长时间追不平**：先看 `storage-view` 慢日志（`moox-cli logs query --component storage-view --keyword 较慢 --since 24h`，日志中心留 7 天；storage 主机上的文件日志 `/data/moox/logs/storage-view/trpc.log` 只留单个 50MB、10 份、最多 3 天）以及 `moox-cli data view state --space-id <空间> --dataset-id <数据集>` 与 [`view-catchup.md`](view-catchup.md) 分层排查。积压的主要原因是写进 View 的行数太多——所以 Storage 只写尾部窗口。
 - **Storage 写入超时**：Storage 主机只有 4 核时，同时有补算或大批量导入会超时；降低并发或错开。重跑是幂等的。
 - **保留期**：Storage 只需装下“尾部窗口 + 缺口 + 实时”，默认保留期够用，不必为导入临时调大。

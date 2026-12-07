@@ -2,7 +2,7 @@
 
 A 股日线任务可以在每根日线上带九组附加字段，共 118 个：后复权因子（`adj_factor`）、申万行业（`sw_l1`、`sw_l2`、`sw_l3`）、财务（`fin_` 开头的 81 个字段：报告期、25 个原科目及 11 个累计值科目的 `_ttm`、`_q`、`_q_yoy`、`_q_yoy_prev`、`_ttm_yoy` 派生口径）、换手率（`turnover_rate`，百分比）、股本与涨跌幅限制（`total_shares`、`float_shares`、`dividend_per_share`、`is_st`、`limit_pct`）、大盘资金流（`mkt_` 开头的 10 个沪深两市五档资金流字段）、宏观货币（`cn_money_report_month` 与 `cn_m2/m1/m0` 余额及同比共 7 个字段）、个股资金流（`ff_net`、`ff_r0_net`～`ff_r3_net` 共 5 个字段，元，`fill=zero`）与公司公告（`notice_count`、`notice_g1`～`notice_g4` 共 5 个字段，INT，`fill=zero`）。
 它们是日线数据集里的列，经日线因子任务进入因子结果，日内策略写 `sources` 后用 `daily.列名` 读取。
-字段含义、取值口径和限制见 [`docs/模块/采集.md`](../../../docs/模块/采集.md) 第 4a、4b 节。
+字段含义、取值口径和限制见 [`collector.md`](collector.md) 与仓库 `docs/模块/采集.md` 第 4a、4b 节。
 
 动手前先跟用户说清这几件事：
 
@@ -40,9 +40,11 @@ A 股日线任务可以在每根日线上带九组附加字段，共 118 个：�
 ./bin/moox-cli collector task list --space-id stockcn                                          # 找到任务，看 enabled
 ./bin/moox-cli collector task show --space-id stockcn --task-id dasftksvjhj2jom4vhj0           # 核对 frequency=1d 和 140 个 output_fields
 ./bin/moox-cli collector task update --space-id stockcn --task-id dasftksvjhj2jom4vhj0 --enabled=true
+# 如需同时配置公司公告关键词分组（最多 4 组、逗号分隔；改 notice-groups 默认只预览，确认后加 --yes）：
+./bin/moox-cli collector task update --space-id stockcn --task-id dasftksvjhj2jom4vhj0 --notice-groups "分红,回购,增持,减持" --yes
 ```
 
-- `collector task update` 没有预览，执行即生效，不需要也不接受 `--yes`；它先取回现有任务再合并，只改启用状态。执行前先跟用户确认。
+- `collector task update` 先取回现有任务再合并：仅修改名称、说明或启用（`--enabled=true`）时直接生效；停用（`--enabled=false`）或修改 `--output-fields` / `--notice-groups` 时默认只预览，确认预览后再加 `--yes` 执行。执行前先跟用户确认。
 - 写成 `--enabled=true`（带等号）。停用用 `collector task disable --space-id stockcn --task-id <ID>`，不带 `--yes` 只预览。
 - `./bin/moox-cli setup start-space --space-id stockcn` 不启用这三条任务（种子里标了 `start: manual`），只在输出的 `notes` 里提示“需手动启用”。必须用上面的 `task update` 显式启用。
 
@@ -123,9 +125,11 @@ A 股日线任务可以在每根日线上带九组附加字段，共 118 个：�
 但任务里至少要有一个启用的成员：没有成员的任务不计算、结果数据集是空的，也不能绑给策略实例。只想读行业和财务字段时，加下面任意一个因子即可。
 
 ```bash
-./bin/moox-cli factor task create --space-id stockcn --source-dataset-id dataset_<task_id> --frequency 1d --name "A 股日线"
+./bin/moox-cli factor task create --space-id stockcn --source-dataset-id dataset_<task_id> --frequency 1d --name "A股日线"
 ./bin/moox-cli factor task list --space-id stockcn          # 记下任务 ID，确认状态；停用的话 factor task enable --space-id stockcn --task-id <ID>
 ```
+
+（因子任务 `--name` 须满足中文命名约束：长度 1～10 字符且至少包含 1 个汉字，如 `"A股日线"`。）
 
 需要用到复权价、财务比率的因子时，再建因子定义并加为成员（表达式写法、核对与确认流程见 [`factor-dsl.md`](factor-dsl.md)）：
 
