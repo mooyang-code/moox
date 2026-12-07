@@ -552,14 +552,14 @@ func gapMask(panel *exec.Panel, lookbacks map[string]int, pad, length int) map[s
 }
 
 type EvalOptions struct {
-	Library       string
-	Input         string
-	Output        string
-	Freq          string
-	Workers       int
-	FactorIDs     []string
-	Params        []string
-	ObservedGrid  bool
+	Library      string
+	Input        string
+	Output       string
+	Freq         string
+	Workers      int
+	FactorIDs    []string
+	Params       []string
+	ObservedGrid bool
 }
 
 func RunEvalArgs(args []string, out io.Writer) error {
