@@ -95,14 +95,14 @@
 # 查看各任务当前采集方式、交接进度与 collector-stream 心跳状态
 ./bin/moox-cli collector ingest-mode get --space-id crypto
 
-# 切换整个空间（或通过 --dataset-id 指定单个数据集）的采集方式
-./bin/moox-cli collector ingest-mode set --space-id crypto --ingest scf
-./bin/moox-cli collector ingest-mode set --space-id crypto --dataset-id <数据集ID> --ingest stream
+# 切换整个空间（或通过 --dataset-id 指定单个数据集）的采集方式（不带 --yes 先预览，确认后加 --yes 执行，建议在分钟第 20～40 秒执行）
+./bin/moox-cli collector ingest-mode set --space-id crypto --ingest scf --yes
+./bin/moox-cli collector ingest-mode set --space-id crypto --dataset-id <数据集ID> --ingest stream --yes
 ```
 
 交接机制与故障降级：
 - 切换后下一轮对账自动选定未来生效周期 P（至少提前 3 分钟）：P 之前旧执行端写、P 起新执行端写，并在旧窗口过期 5 秒后自动切换数据集的 `allowed_lateness_seconds`。
-- **切到 `stream` / `local` 要求 `collector-stream` 在线**；若 `collector-stream` 失联（心跳超时 180s 触发 `attention:collector:stream_heartbeat_lost`），可立即执行 `ingest-mode set --ingest scf` 紧急切回 SCF（此时无需等待失联的 `collector-stream` 确认即可放行交接）。
+- **切到 `stream` / `local` 要求 `collector-stream` 在线**；若 `collector-stream` 失联（心跳超时 180s 触发 `attention:collector:stream_heartbeat_lost`），先执行 `ingest-mode set --space-id <空间> --ingest scf` 预览，确认后加 `--yes` 紧急切回 SCF（此时无需等待失联的 `collector-stream` 确认即可放行交接）。
 
 ---
 
@@ -199,7 +199,7 @@
 ./bin/moox-cli collector package delete --package-id <包ID> --yes
 
 # 仅打包不上传 / 打包并上传最新代码包（上传后 Collector 1 分钟内自动滚动升级各函数）
-./bin/moox-cli collector function package --output ./collector-scf.zip
+./bin/moox-cli collector function package --out ./collector-scf.zip
 ./bin/moox-cli collector function upload --version <版本号>
 
 # 现场读回云上采集与补采函数并与计划比对（--drift 仅列漂移项；计划外函数单独列出）

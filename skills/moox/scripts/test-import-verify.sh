@@ -10,7 +10,7 @@ cat > "$tmp/pack/manifest.json" <<JSON
 {"space_id":"crypto","dataset_id":"d","frequency":"5m","series_tag":"t","files":[{"subject_id":"AAA-USDT","file":"5m/AAA-USDT.csv","rows":3,"first_utc":"2026-10-01T00:00:00Z","last_utc":"2026-10-01T00:10:00Z","sha256":"x"}]}
 JSON
 cat > "$tmp/preflight.json" <<JSON
-{"files":[{"file":"$tmp/pack/5m/AAA-USDT.csv","tail_from":"2026-10-01T00:05:00Z","tail_rows":2}]}
+{"status":"imported","files":[{"file":"$tmp/pack/5m/AAA-USDT.csv","tail_from":"2026-10-01T00:05:00Z","tail_rows":2}]}
 JSON
 # 假 moox-cli：按环境变量 FAKE_ROWS 返回对应行数。
 cat > "$tmp/moox-cli" <<'SH'
@@ -36,34 +36,52 @@ if python3 -I "$here/import_verify.py" --pack "$tmp/pack" --preflight "$tmp/pref
 fi
 grep -q "读取失败 AAA-USDT" "$tmp/out2.txt"
 
-# 回归：tail_rows == 0（早于保留期）跳过查询通过；支持 .csv.gz、RFC3339Nano/+00:00、无 series_tag、自定义 --column
+# 回归：tail_rows == 0（早于保留期）跳过查询通过；支持 .csv.gz、UTF-8 BOM、RFC3339Nano/+00:00、默认空串 series_tag 透传 --series-tag ""、拦截 dry_run、自定义 --column
 mkdir -p "$tmp/pack2/1d"
 python3 -I - "$tmp/pack2/1d/FUND.csv.gz" <<'PY'
 import gzip, sys
 with gzip.open(sys.argv[1], "wt", encoding="utf-8") as f:
-    f.write("data_time,funding_rate\n2026-10-01T00:00:00.123456+00:00,0.0001\n2026-10-02T00:00:00Z,0.0002\n")
+    f.write("\ufeffdata_time,funding_rate\n2026-10-01T00:00:00.123456+00:00,0.0001\n2026-10-02T00:00:00Z,0.0002\n")
 PY
-printf 'data_time,funding_rate\n2020-01-01T00:00:00Z,0.0001\n' > "$tmp/pack2/1d/OLD.csv"
+printf '\xef\xbb\xbfdata_time,funding_rate\n2020-01-01T00:00:00Z,0.0001\n' > "$tmp/pack2/1d/OLD.csv"
 cat > "$tmp/pack2/manifest.json" <<JSON
-{"space_id":"crypto","dataset_id":"funding","frequency":"1d","files":[
+{"space_id":"crypto","dataset_id":"funding","frequency":"1d","series_tag":"","files":[
   {"subject_id":"FUND","file":"1d/FUND.csv.gz","rows":2,"first_utc":"2026-10-01T00:00:00.123456+00:00","last_utc":"2026-10-02T00:00:00Z","sha256":"x"},
   {"subject_id":"OLD","file":"1d/OLD.csv","rows":1,"first_utc":"2020-01-01T00:00:00Z","last_utc":"2020-01-01T00:00:00Z","sha256":"y"}
 ]}
 JSON
 cat > "$tmp/preflight2.json" <<JSON
-{"files":[
+{"status":"imported","files":[
   {"file":"$tmp/pack2/1d/FUND.csv.gz","tail_from":"2026-10-01T00:00:00Z","tail_rows":2},
   {"file":"$tmp/pack2/1d/OLD.csv","tail_from":"2026-01-01T00:00:00Z","tail_rows":0}
 ]}
 JSON
 cat > "$tmp/moox-cli-check-args" <<'SH'
 #!/usr/bin/env bash
+has_empty_tag=0
+prev=""
 for arg in "$@"; do
   [[ "$arg" == "OLD" ]] && { echo "tail_rows==0 不应发 Storage 查询" >&2; exit 1; }
+  if [[ "$prev" == "--series-tag" && "$arg" == "" ]]; then
+    has_empty_tag=1
+  fi
+  prev="$arg"
 done
+[[ "$has_empty_tag" -eq 1 ]] || { echo "series_tag=\"\" 时必须显式传递 --series-tag \"\"" >&2; exit 1; }
 echo "$*" | grep -q -- "--columns funding_rate" || { echo "未传递 --column funding_rate" >&2; exit 1; }
 echo '{"rows":[{},{}]}'
 SH
 chmod +x "$tmp/moox-cli-check-args"
 python3 -I "$here/import_verify.py" --pack "$tmp/pack2" --preflight "$tmp/preflight2.json" --moox-cli "$tmp/moox-cli-check-args" --column funding_rate >/dev/null
+
+# dry_run 或 failed 汇总 JSON 必须以退出码 2 拒绝，不得静默放行
+cat > "$tmp/dryrun.json" <<JSON
+{"status":"dry_run","files":[{"file":"$tmp/pack/5m/AAA-USDT.csv","tail_from":"2026-10-01T00:05:00Z","tail_rows":2}]}
+JSON
+set +e
+python3 -I "$here/import_verify.py" --pack "$tmp/pack" --preflight "$tmp/dryrun.json" --moox-cli "$tmp/moox-cli" >/dev/null 2>&1
+dry_rc=$?
+set -e
+[[ "$dry_rc" -eq 2 ]] || { echo "dry_run 应返回退出码 2，实际 $dry_rc" >&2; exit 1; }
+
 echo "ok"

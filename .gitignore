@@ -142,8 +142,7 @@ sdk/rust/target/
 /modules/importer/
 /tools/zstddict/zstddict
 
-# 本机 skill 配置（含主机地址与密钥路径）及按需下载的多平台 CLI 二进制，不进仓库
-skills/moox/config/
+# 按需下载的多平台 CLI 二进制及版本标记，不进仓库（禁止在 skills/moox 下存放本地私密配置目录）
 skills/moox/bin/
 skills/moox/moox-cli
 skills/moox/moox-cli-*

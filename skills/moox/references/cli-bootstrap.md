@@ -71,7 +71,7 @@ run_moox doctor alerts --format text
    - `${XDG_CACHE_HOME:-$HOME/.cache}/moox/cli/<VER>/moox-cli-<os>-<arch>[.exe]`
 3. **通用名兜底（带二进制魔数头校验）**：
    - `./bin/moox-cli[.exe]` → `<SKILL_DIR>/bin/moox-cli[.exe]` → `<SKILL_DIR>/moox-cli[.exe]` → `PATH` 中的 `moox-cli`。
-   - 对通用名文件会校验前 20 字节原生头（Linux ELF `e_machine`、macOS Mach-O `cputype` / Universal Fat、Windows PE `MZ` 或 `#!` 包装脚本）。若工作目录是从其他系统拷贝/挂载过来的（例如把 macOS 解压的 `./bin/moox-cli` 挂进 Linux 容器或 WSL），`find_bin.sh` 会自动跳过不兼容文件并在 stderr 提示，避免执行时报 `Exec format error`。
+   - 对所有候选文件均会校验文件非空与二进制原生头（Linux ELF `e_machine`、macOS Mach-O `cputype` / Universal Fat 内部架构 slice、Windows PE `MZ`+`AMD64` 或 `#!` 包装脚本），并核对版本标记（`<bin>.version` 或 `moox-cli --version` 与目标版本一致，防止升级后触发 `bundle_version_mismatch`）。若工作目录是从其他系统拷贝/挂载过来的（例如把 macOS 解压的 `./bin/moox-cli` 挂进 Linux 容器或 WSL），`find_bin.sh` 会自动跳过不兼容文件并在 stderr 提示，避免执行时报 `Exec format error`。
 4. **按需自动下载（含 SHA-256 强制校验）**：
    - 本地未找到可用二进制时，依次从 `MOOX_CLI_VERSION` → `./moox-bundle.json` 的 `release` 字段 → `<SKILL_DIR>/VERSION` 确定版本号；
    - 自动对 `github.com` 与 `cnb.cool` 测速选快源（与 [`install.md`](install.md) 规则一致，失败自动切备用源），下载当前平台的 `moox-cli_<VER>_<os>_<arch>.tar.gz`（Windows 为 `.zip`）与 `SHA256SUMS`，**校验 SHA-256 一致后**原子落盘为带平台后缀的文件名（优先写 `<SKILL_DIR>/bin/`，Skill 目录只读时自动降级缓存到 `~/.cache/moox/cli/<VER>/`）。

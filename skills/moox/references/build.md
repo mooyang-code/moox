@@ -8,8 +8,9 @@
 # 检查本机缺什么，并给出本机系统上的安装命令；Agent 用 --json
 bash scripts/build/check-build-env.sh --profile all
 
-# 构建 linux/amd64 二进制：纯 Go 的在本机交叉编译，含 CGO 的（Storage）自动进 Docker；产物默认在 bin/
-bash scripts/build/build-linux-local.sh admin collector storage-primary
+# 构建 linux/amd64 服务端二进制：纯 Go 的在本机交叉编译，含 CGO 的（Storage）自动进 Docker；用 --out bin-linux 与本机 macOS bin/ 区分
+# 注：storage 目标会同时编出 moox-storage-primary、moox-storage-view 与配套 moox-storage-cli（单独编 storage-primary 不含 moox-storage-cli，部署会报 binary_missing）
+bash scripts/build/build-linux-local.sh --out bin-linux admin collector storage
 
 # 本机自己用的二进制（例如 moox-cli）；加 TARGET_GOOS / TARGET_GOARCH 可编成别的系统
 ./scripts/build/build.sh cli

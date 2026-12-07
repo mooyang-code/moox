@@ -109,7 +109,7 @@ func newFactorEngineReconcileCommand() *cobra.Command {
 			}
 			if !yes {
 				return remoteToolPreview(cmd, "factor_engine_reconcile", hostID, argv,
-					fmt.Sprintf("执行前必须先停止因子引擎：moox-cli setup stop --host %s --component factor-engine --yes；完成后再 setup start 恢复；确认后加 --yes 执行", hostID))
+					fmt.Sprintf("执行前必须先停止因子引擎：moox-cli setup stop --host %s --component factor-engine --yes；完成后再 moox-cli setup start-component --host %s --component factor-engine --yes 恢复；确认后加 --yes 执行", hostID, hostID))
 			}
 			return execRemoteTool(cmd.Context(), cmd, remote, hostID, argv, nil, 2*time.Hour)
 		},
@@ -130,8 +130,9 @@ func newFactorEngineResetGapLedgerCommand() *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{
 		Use:   "reset-gap-ledger",
-		Short: "离线清空因子机空洞账本（数据全清重来时用，须先停引擎；默认只预览，--yes 才执行）",
-		Long: "经 SSH 在因子机执行 moox-factor-engine reset-gap-ledger --yes，删除全部待恢复空洞记录与审计历史。\n" +
+		Short: "离线清空因子机空洞账本（仅清待恢复缺口；Storage 全清重来请用 reset-local-state；须先停引擎；默认只预览，--yes 才执行）",
+		Long: "经 SSH 在因子机执行 moox-factor-engine reset-gap-ledger --yes，仅删除待恢复空洞记录与审计历史（保留本地 seriesstore 与水位）。\n" +
+			"若 Storage 行数据被整体清空重建（store_id 变化），请改用 factor engine reset-local-state 一并清空本地时序库与水位。\n" +
 			"执行前必须先停止 factor-engine；若因子机只能出站，本命令需在局域网内执行。",
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
@@ -167,6 +168,52 @@ func newFactorEngineResetGapLedgerCommand() *cobra.Command {
 	cmd.Flags().StringVar(&configPath, "config", "", "覆盖因子机上的 engine.yaml 路径")
 	cmd.Flags().StringVar(&healthAddr, "health-addr", "", "覆盖引擎健康端口地址（默认 127.0.0.1:11417）")
 	cmd.Flags().BoolVar(&yes, "yes", false, "确认清空全部空洞账本")
+	return cmd
+}
+
+func newFactorEngineResetLocalStateCommand() *cobra.Command {
+	var file, hostFlag, configPath, healthAddr string
+	var yes bool
+	cmd := &cobra.Command{
+		Use:   "reset-local-state",
+		Short: "离线清空因子机全部本地时序库、变更游标、连续水位、参数缓存与空洞账本（全库清数据重来时用，须先停引擎；默认只预览，--yes 才执行）",
+		Long: "经 SSH 在因子机执行 moox-factor-engine reset-local-state --yes，一次性删除本地 seriesstore（含旧 Storage store_id 变更游标）、\n" +
+			"连续水位 watermarks.json、可变参数缓存 param_cache.json 与全部空洞账本（保留 catalog.json、udf/ 与 lifecycle.json）。\n" +
+			"用于测试环境清空 Storage 行数据重新积累的场景；执行前必须先停止 factor-engine；若因子机只能出站，本命令需在局域网内执行。",
+		Args:         cobra.NoArgs,
+		SilenceUsage: true,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			remote, err := openHostRemoteForCommand(defaultFlag(file, defaultSetupFile))
+			if err != nil {
+				return err
+			}
+			defer remote.Close()
+			hostID, err := resolveRemoteHost(remote.manifest, hostFlag, factorEngineComponent, false)
+			if err != nil {
+				return err
+			}
+			cfgPath := defaultFlag(configPath, remoteConfigPath(remote.manifest, factorEngineComponent, "engine.yaml"))
+			argv := []string{
+				remoteBinaryPath(remote.manifest, "moox-factor-engine"),
+				"reset-local-state",
+				"--config", cfgPath,
+				"--yes",
+			}
+			if healthAddr = strings.TrimSpace(healthAddr); healthAddr != "" {
+				argv = append(argv, "--health-addr", healthAddr)
+			}
+			if !yes {
+				return remoteToolPreview(cmd, "factor_engine_reset_local_state", hostID, argv,
+					fmt.Sprintf("将删除因子机 %s 上的本地 seriesstore（含变更游标）、watermarks.json、param_cache.json 与空洞账本；执行前必须先停止因子引擎：moox-cli setup stop --host %s --component factor-engine --yes；完成后再 moox-cli setup start-component --host %s --component factor-engine --yes 恢复；确认后加 --yes 执行", hostID, hostID, hostID))
+			}
+			return execRemoteTool(cmd.Context(), cmd, remote, hostID, argv, nil, 5*time.Minute)
+		},
+	}
+	cmd.Flags().StringVar(&file, "file", defaultSetupFile, "部署配置文件")
+	cmd.Flags().StringVar(&hostFlag, "host", "", "覆盖 factor-engine 所在主机 ID（默认从 moox.toml 解析）")
+	cmd.Flags().StringVar(&configPath, "config", "", "覆盖因子机上的 engine.yaml 路径")
+	cmd.Flags().StringVar(&healthAddr, "health-addr", "", "覆盖引擎健康端口地址（默认 127.0.0.1:11417）")
+	cmd.Flags().BoolVar(&yes, "yes", false, "确认清空因子机全部本地数据状态")
 	return cmd
 }
 
@@ -212,7 +259,7 @@ func newFactorEngineBackfillCommand() *cobra.Command {
 			}
 			if !yes {
 				return remoteToolPreview(cmd, "factor_engine_backfill", hostID, argv,
-					fmt.Sprintf("执行前必须先停止因子引擎：moox-cli setup stop --host %s --component factor-engine --yes；完成后再 setup start 恢复；确认后加 --yes 执行", hostID))
+					fmt.Sprintf("执行前必须先停止因子引擎：moox-cli setup stop --host %s --component factor-engine --yes；完成后再 moox-cli setup start-component --host %s --component factor-engine --yes 恢复；确认后加 --yes 执行", hostID, hostID))
 			}
 			return execRemoteTool(cmd.Context(), cmd, remote, hostID, argv, nil, 2*time.Hour)
 		},

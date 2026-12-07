@@ -49,10 +49,10 @@
   ```
 - **90 秒快照过期级联故障**：各主机网关每 5 秒向控制机拉一次快照；最近一次成功同步超过 **90 秒**后 `/readyz` 降级未就绪，触发 `ready:<host>:host-gateway`。若**控制机**网关停摆超 2～3 分钟，所有非控制机的指标与主机快照都会断送，触发一批“组件停止上报 / 主机失联”和 HostAgent 直推告警——此时看到控制机 `host-gateway` 异常即为根因，先恢复控制机网关。
 - **外部入口拒绝排查**：目标机网关指标 `moox_gateway_external_denials_total{caller,service,method,reason}` 区分入口拒绝原因（`authentication`/`permission`/`replay`/`request_limit`/`metadata`/`not_entry`）与目标网关来源头拒绝原因（`origin_host`/`origin_identity`/`origin_method`）。
-- **轮换签名密钥（无新旧并存，旧私钥立即作废）**：
+- **轮换签名密钥（无新旧并存，旧私钥立即作废；凡涉及线上 `<部署根>/secrets/` 的删除均须先向用户说明影响并由用户明确确认或亲自执行）**：
   - 换非控制机主机密钥：`./bin/moox-cli setup deploy --file ./moox.toml --host <主机ID> --rotate-host-key`（整机所有组件按序重启，约 5 秒后各网关自动认新公钥）。
-  - 换控制机主机密钥：删除控制机 `<部署根>/secrets/host.key` 后执行 `./bin/moox-cli setup deploy --file ./moox.toml --host control`。
-  - 换云函数 `scf-collector` 密钥：删除控制机 `<部署根>/secrets/scf-collector.key` 后重部署控制机，待 Collector 下轮对账把新私钥写入云函数。
+  - 换控制机主机密钥：经用户确认后在控制机删除 `<部署根>/secrets/host.key`，再执行 `./bin/moox-cli setup deploy --file ./moox.toml --host control`。
+  - 换云函数 `scf-collector` 密钥：经用户确认后在控制机删除 `<部署根>/secrets/scf-collector.key` 并重部署控制机；旧公钥会在约 5 秒内失效，重部署完成后立即对各云函数空间执行 `./bin/moox-cli collector fetch-plan trigger --space-id <空间>` 加速将新私钥下发到云函数环境变量。
   - 换操作电脑 `moox-cli` 公钥：在新电脑放好配置与 SSH 密钥后执行 `./bin/moox-cli setup operator --register`（原电脑立即失效）。
 
 ---
@@ -110,9 +110,9 @@
    ./bin/moox-cli collector fetch-plan reregister --space-id crypto --yes
    ```
    （同时会清空该空间的补采水位与历史补齐记录，触发自动重补历史。）
-4. **清空因子机空洞账本并拉起引擎**（只出站因子机需在局域网执行）：
+4. **清空因子机全部本地数据状态并拉起引擎**（只出站因子机需在局域网执行；`reset-local-state` 会一次性删除本地 `seriesstore` 时序库及旧 Storage `store_id` 变更游标、`watermarks.json`、`param_cache.json` 与空洞账本，防止重启后因 `store_id` 断档阻塞在 `ErrChangeGap`）：
    ```bash
-   ./bin/moox-cli factor engine reset-gap-ledger --file ./moox.toml --yes
+   ./bin/moox-cli factor engine reset-local-state --file ./moox.toml --yes
    ./bin/moox-cli setup start-component --file ./moox.toml --host factor --component factor-engine --yes
    ```
 
@@ -214,7 +214,7 @@ Admin 每 **10 分钟**巡检全部已登记主机的主机证书与 9527 网页
 # 估算引擎内存配置与 moox.toml [overrides."factor-engine"."engine.yaml"] 建议值（只读，无需停引擎）
 ./bin/moox-cli factor engine tune --tasks 6 --series 600
 
-# 以下 3 个写命令会打开本地 Pebble 库，执行前必须先停引擎：
+# 以下 4 个写命令会修改因子机本地 Pebble 库或状态文件，执行前必须先停引擎：
 # ./bin/moox-cli setup stop --file ./moox.toml --host factor --component factor-engine --yes
 
 # 离线与 Storage 保留期对账并重建变更日志位点（支持 --subject 局部对账；默认预览，--yes 执行）
@@ -223,8 +223,11 @@ Admin 每 **10 分钟**巡检全部已登记主机的主机证书与 9527 网页
 # 离线把因子机本地源数据从 Storage 回补到指定根数（默认预览，--yes 执行）
 ./bin/moox-cli factor engine backfill --task <因子任务ID> --bars 50000 --yes
 
-# 离线清空因子机空洞账本（全库清零重积第 4 步；默认预览，--yes 执行）
+# 离线仅清空因子机空洞账本（保留本地 seriesstore 与水位；默认预览，--yes 执行）
 ./bin/moox-cli factor engine reset-gap-ledger --yes
+
+# 离线清空因子机全部本地时序库、变更游标、连续水位、参数缓存与空洞账本（Storage 全库清零重积第 4 步；默认预览，--yes 执行）
+./bin/moox-cli factor engine reset-local-state --yes
 
 # 完成后恢复因子引擎
 ./bin/moox-cli setup start-component --file ./moox.toml --host factor --component factor-engine --yes

@@ -17,7 +17,7 @@
 #
 # 可选环境变量：
 #   MOOX_CLI_BIN                 显式指定 moox-cli 路径（跳过自动探测）
-#   MOOX_CLI_VERSION             覆盖按需下载版本号（默认依次读 ./moox-bundle.json、$SKILL_DIR/VERSION）
+#   MOOX_CLI_VERSION             覆盖目标版本号 vX.Y.Z（默认依次读 ./moox-bundle.json、$SKILL_DIR/VERSION）
 #   MOOX_CLI_NO_DOWNLOAD=1       禁止自动联网下载（离线/脚本模式）
 #   MOOX_CLI_DOWNLOAD_SOURCE     强制下载源：github 或 cnb（默认测速自动选快源，失败互为备源）
 #   MOOX_CLI_DOWNLOAD_BASE_URL   自定义下载基准 URL（镜像或测试用，末尾无斜杠）
@@ -43,7 +43,8 @@ if [ "$_moox_is_sourced" -eq 0 ]; then
     echo "   source \"/abs/path/to/skills/moox/find_bin.sh\"" >&2
     echo "   \"\$MOOX_CLI\" --help" >&2
     echo "   或仅获取路径：CLI=\"\$(bash \"/abs/path/to/skills/moox/find_bin.sh\" --print)\"" >&2
-    exit 1
+    unset _moox_print_only _moox_is_sourced 2>/dev/null || true
+    return 1 2>/dev/null || exit 1
   fi
 fi
 
@@ -54,19 +55,24 @@ _moox_cleanup() {
   unset \
     _moox_print_only _moox_is_sourced _moox_self _moox_uname_s_raw _moox_uname_m_raw \
     _moox_uname_s _moox_uname_m _moox_lb _moox_os _moox_arch _moox_platform _moox_ext \
-    _moox_archive_ext _moox_bin_name _moox_generic_name _moox_version _moox_cache_root \
-    _moox_cache_bin _moox_found _moox_cand _moox_path_bin _moox_dest _moox_dest_dir \
-    _moox_tmp_dir _moox_archive_name _moox_url_github _moox_url_cnb _moox_src \
-    _moox_g_ms _moox_c_ms _moox_base _moox_downloaded _moox_expected_sha _moox_actual_sha \
-    _moox_extracted _moox_other _moox_dir _moox_rc 2>/dev/null || true
+    _moox_archive_ext _moox_bin_name _moox_generic_name _moox_version _moox_ver_err \
+    _moox_cache_root _moox_cache_bin _moox_found _moox_cand _moox_path_bin \
+    _moox_dest _moox_dest_dir _moox_probe _moox_tmp_dir _moox_archive_name \
+    _moox_url_github _moox_url_cnb _moox_src _moox_g_ms _moox_c_ms \
+    _moox_base1 _moox_base2 _moox_base _moox_downloaded _moox_expected_sha _moox_actual_sha \
+    _moox_extracted _moox_extract_ok _moox_dir \
+    _mb_file _mb_os _mb_arch _mb_hex _mb_mach _mb_nfat _mb_idx _mb_off _mb_end _mb_cpu _mb_want \
+    _mv _mver_file _mver_target _mver_rec _mver_out _mver_bin \
+    _mr_host _mr_ms _mr_raw _mf_url _mf_out _mf_local 2>/dev/null || true
   unset -f \
     _moox_cleanup _moox_linux_long_bit _moox_linux_cpuinfo_aarch64 \
-    _moox_bin_matches_platform _moox_read_version _moox_sha256_file _moox_rtt_ms \
-    _moox_fetch_url _moox_download_cli 2>/dev/null || true
+    _moox_bin_matches_platform _moox_is_valid_semver _moox_read_version \
+    _moox_bin_matches_version _moox_dir_writable _moox_sha256_file \
+    _moox_rtt_ms _moox_fetch_url _moox_download_cli 2>/dev/null || true
 }
 
 # ----------------------------------------------------------------------------
-# 1. 解析脚本自身绝对路径（兼容 bash / zsh，不允许回落到 cwd）
+# 1. 解析脚本自身绝对路径（兼容 bash / zsh，防御 CDPATH，不允许回落到 cwd）
 # ----------------------------------------------------------------------------
 _moox_self=""
 if [ -n "${BASH_SOURCE[0]:-}" ]; then
@@ -84,7 +90,7 @@ case "$_moox_self" in
     ;;
 esac
 
-SKILL_DIR="$(cd "$(dirname "$_moox_self")" 2>/dev/null && pwd -P)"
+SKILL_DIR="$(CDPATH="" cd -P -- "$(dirname -- "$_moox_self")" 2>/dev/null && pwd -P)"
 if [ -z "$SKILL_DIR" ] || [ ! -d "$SKILL_DIR" ] || [ ! -f "$SKILL_DIR/find_bin.sh" ]; then
   echo "❌ 解析 SKILL_DIR 失败（推断路径：'$SKILL_DIR'）" >&2
   echo "   请使用绝对路径加载：source \"/abs/path/to/skills/moox/find_bin.sh\"" >&2
@@ -179,17 +185,18 @@ _moox_bin_name="moox-cli-${_moox_platform}${_moox_ext}"
 _moox_generic_name="moox-cli${_moox_ext}"
 
 # ----------------------------------------------------------------------------
-# 3. 轻量二进制头魔数校验：防止共享/挂载目录里混入其他平台的 ./bin/moox-cli
+# 3. 二进制头魔数校验：防止 0 字节残损文件、跨平台二进制或不含当前架构的 Fat 包混入
 # ----------------------------------------------------------------------------
 _moox_bin_matches_platform() {
   _mb_file="$1"
   _mb_os="$2"
   _mb_arch="$3"
-  [ -f "$_mb_file" ] || return 1
+  [ -f "$_mb_file" ] && [ -s "$_mb_file" ] || return 1
   if ! command -v od >/dev/null 2>&1; then
     return 0
   fi
-  _mb_hex="$(od -An -tx1 -N 20 "$_mb_file" 2>/dev/null | tr -d ' \n\r\t' | tr '[:upper:]' '[:lower:]')"
+  # 读取前 168 字节：覆盖 ELF 头、单架构 Mach-O 头、最多 8 个 fat_arch 条目的 Universal Fat 头（8 + 8*20 = 168）
+  _mb_hex="$(od -An -tx1 -N 168 "$_mb_file" 2>/dev/null | tr -d ' \n\r\t' | tr '[:upper:]' '[:lower:]')"
   [ -n "$_mb_hex" ] || return 1
   # 允许 #! 包装脚本（如测试桩或自定义入口脚本）
   case "$_mb_hex" in
@@ -209,19 +216,34 @@ _moox_bin_matches_platform() {
       return 1
       ;;
     darwin)
-      case "$_mb_hex" in
-        cafebabe*|bebafeca*) return 0 ;;
-      esac
+      _mb_want=""
       case "$_mb_arch" in
         amd64)
+          _mb_want="01000007"
           case "$_mb_hex" in
             cffaedfe07000001*) return 0 ;;
           esac
           ;;
         arm64)
+          _mb_want="0100000c"
           case "$_mb_hex" in
             cffaedfe0c000001*) return 0 ;;
           esac
+          ;;
+      esac
+      # Mach-O Universal Fat (big-endian 0xcafebabe): bytes 4..7 为 nfat_arch (1..8，顺带排除 Java .class major>=45)
+      case "$_mb_hex" in
+        cafebabe0000000[1-8]*)
+          _mb_nfat="$(printf '%s' "$_mb_hex" | cut -c 16-16)"
+          _mb_idx=0
+          while [ "$_mb_idx" -lt "$_mb_nfat" ]; do
+            _mb_off=$((17 + _mb_idx * 40))
+            _mb_end=$((_mb_off + 7))
+            _mb_cpu="$(printf '%s' "$_mb_hex" | cut -c "${_mb_off}-${_mb_end}")"
+            [ "$_mb_cpu" = "$_mb_want" ] && return 0
+            _mb_idx=$((_mb_idx + 1))
+          done
+          return 1
           ;;
       esac
       return 1
@@ -237,16 +259,26 @@ _moox_bin_matches_platform() {
 }
 
 # ----------------------------------------------------------------------------
-# 4. 读取目标版本号（用于缓存定位与按需下载）
+# 4. 读取并校验目标版本号（用于缓存定位、升级防错配与按需下载）
 # ----------------------------------------------------------------------------
+_moox_is_valid_semver() {
+  printf '%s' "$1" | LC_ALL=C grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'
+}
+
+_moox_ver_err=""
 _moox_read_version() {
   if [ -n "${MOOX_CLI_VERSION:-}" ]; then
-    printf '%s' "$MOOX_CLI_VERSION"
+    _mv="$(printf '%s' "$MOOX_CLI_VERSION" | tr -d '[:space:]')"
+    if ! _moox_is_valid_semver "$_mv"; then
+      _moox_ver_err="MOOX_CLI_VERSION 格式无效（要求 vX.Y.Z）：${MOOX_CLI_VERSION}"
+      return 1
+    fi
+    printf '%s' "$_mv"
     return 0
   fi
   if [ -f "./moox-bundle.json" ]; then
-    _mv="$(grep -Eo '"release"[[:space:]]*:[[:space:]]*"v[0-9]+\.[0-9]+\.[0-9]+"' "./moox-bundle.json" 2>/dev/null | head -n 1 | sed 's/.*"\(v[0-9][^"]*\)".*/\1/')"
-    if [ -n "$_mv" ]; then
+    _mv="$(LC_ALL=C grep -Eo '"release"[[:space:]]*:[[:space:]]*"v[0-9]+\.[0-9]+\.[0-9]+"' "./moox-bundle.json" 2>/dev/null | head -n 1 | sed 's/.*"\(v[0-9][^"]*\)".*/\1/')"
+    if [ -n "$_mv" ] && _moox_is_valid_semver "$_mv"; then
       printf '%s' "$_mv"
       return 0
     fi
@@ -254,6 +286,10 @@ _moox_read_version() {
   if [ -f "${SKILL_DIR}/VERSION" ]; then
     _mv="$(head -n 1 "${SKILL_DIR}/VERSION" 2>/dev/null | tr -d '[:space:]')"
     if [ -n "$_mv" ]; then
+      if ! _moox_is_valid_semver "$_mv"; then
+        _moox_ver_err="${SKILL_DIR}/VERSION 格式无效（要求 vX.Y.Z）：${_mv}"
+        return 1
+      fi
       printf '%s' "$_mv"
       return 0
     fi
@@ -262,11 +298,58 @@ _moox_read_version() {
 }
 
 _moox_version="$(_moox_read_version || true)"
-_moox_cache_root="${XDG_CACHE_HOME:-${HOME}/.cache}/moox/cli"
+if [ -n "${MOOX_CLI_VERSION:-}" ] && [ -z "$_moox_version" ]; then
+  echo "❌ MOOX_CLI_VERSION 格式无效（要求 vX.Y.Z）：${MOOX_CLI_VERSION}" >&2
+  _moox_cleanup; return 1 2>/dev/null || exit 1
+fi
+if [ -z "$_moox_version" ] && [ -f "${SKILL_DIR}/VERSION" ]; then
+  _mv="$(head -n 1 "${SKILL_DIR}/VERSION" 2>/dev/null | tr -d '[:space:]')"
+  if [ -n "$_mv" ] && ! _moox_is_valid_semver "$_mv"; then
+    echo "❌ ${SKILL_DIR}/VERSION 格式无效（要求 vX.Y.Z）：${_mv}" >&2
+    _moox_cleanup; return 1 2>/dev/null || exit 1
+  fi
+fi
+
+_moox_cache_root="${XDG_CACHE_HOME:-${HOME:-${TMPDIR:-/tmp}}/.cache}/moox/cli"
 _moox_cache_bin=""
 if [ -n "$_moox_version" ]; then
   _moox_cache_bin="${_moox_cache_root}/${_moox_version}/${_moox_bin_name}"
 fi
+
+# 校验候选二进制版本是否与目标版本一致（防止升级 Skill 或切换产物包后沿用旧版 CLI 触发 bundle_version_mismatch）
+_moox_bin_matches_version() {
+  _mver_file="$1"
+  _mver_target="$2"
+  [ -n "$_mver_target" ] || return 0
+  # 1) 优先检查按需下载落盘时写入的 .version 标记文件（跨平台模拟测试下同样生效）
+  if [ -f "${_mver_file}.version" ]; then
+    _mver_rec="$(head -n 1 "${_mver_file}.version" 2>/dev/null | tr -d '[:space:]')"
+    if [ -n "$_mver_rec" ] && [ "$_mver_rec" != "$_mver_target" ]; then
+      echo "ℹ️  跳过旧版本二进制 ${_mver_file}（当前 ${_mver_rec}，目标 ${_mver_target}）" >&2
+      return 1
+    fi
+    [ "$_mver_rec" = "$_mver_target" ] && return 0
+  fi
+  # 2) 未开启跨系统模拟且文件可执行时，探测 `moox-cli --version`
+  if [ -z "${MOOX_UNAME_S:-}" ] && [ -x "$_mver_file" ]; then
+    _mver_out="$("$_mver_file" --version 2>/dev/null | head -n 1 || true)"
+    _mver_bin="$(printf '%s' "$_mver_out" | LC_ALL=C grep -Eo 'v[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)"
+    if [ -n "$_mver_bin" ] && [ "$_mver_bin" != "$_mver_target" ]; then
+      echo "ℹ️  跳过版本不匹配的二进制 ${_mver_file}（当前 ${_mver_bin}，目标 ${_mver_target}）" >&2
+      return 1
+    fi
+    # 在正式发布包目录（存在 ./moox-bundle.json）中且允许下载时，跳过本地源码编译的 dev 版以免触发 bundle_version_mismatch
+    if [ -f "./moox-bundle.json" ] && [ "${MOOX_CLI_NO_DOWNLOAD:-0}" != "1" ]; then
+      case "$_mver_out" in
+        *"moox CLI dev"*)
+          echo "ℹ️  产物包目录检测到本地 dev 版 ${_mver_file}，跳过以匹配发布版 ${_mver_target}" >&2
+          return 1
+          ;;
+      esac
+    fi
+  fi
+  return 0
+}
 
 # ----------------------------------------------------------------------------
 # 5. 按优先级查找当前平台可用的 moox-cli
@@ -275,8 +358,8 @@ _moox_found=""
 
 # 5.1 显式指定 MOOX_CLI_BIN
 if [ -n "${MOOX_CLI_BIN:-}" ]; then
-  if [ ! -f "$MOOX_CLI_BIN" ]; then
-    echo "❌ MOOX_CLI_BIN 指定的文件不存在：$MOOX_CLI_BIN" >&2
+  if [ ! -f "$MOOX_CLI_BIN" ] || [ ! -s "$MOOX_CLI_BIN" ]; then
+    echo "❌ MOOX_CLI_BIN 指定的文件不存在或为空：$MOOX_CLI_BIN" >&2
     _moox_cleanup; return 1 2>/dev/null || exit 1
   fi
   _moox_found="$MOOX_CLI_BIN"
@@ -291,36 +374,57 @@ if [ -z "$_moox_found" ]; then
     "${_moox_cache_bin}"; do
     [ -n "$_moox_cand" ] || continue
     if [ -f "$_moox_cand" ]; then
+      if ! _moox_bin_matches_platform "$_moox_cand" "$_moox_os" "$_moox_arch"; then
+        echo "⚠️  跳过损坏或平台不匹配的二进制：${_moox_cand}" >&2
+        continue
+      fi
+      if ! _moox_bin_matches_version "$_moox_cand" "$_moox_version"; then
+        continue
+      fi
       _moox_found="$_moox_cand"
       break
     fi
   done
 fi
 
-# 5.3 通用名二进制（./bin/moox-cli、Skill 目录、PATH），必须通过当前平台魔数校验
+# 5.3 通用名二进制（./bin/moox-cli、Skill 目录、PATH），必须通过当前平台魔数与版本校验
 if [ -z "$_moox_found" ]; then
   for _moox_cand in \
     "./bin/${_moox_generic_name}" \
     "${SKILL_DIR}/bin/${_moox_generic_name}" \
     "${SKILL_DIR}/${_moox_generic_name}"; do
     if [ -f "$_moox_cand" ]; then
-      if _moox_bin_matches_platform "$_moox_cand" "$_moox_os" "$_moox_arch"; then
-        _moox_found="$_moox_cand"
-        break
-      else
+      if ! _moox_bin_matches_platform "$_moox_cand" "$_moox_os" "$_moox_arch"; then
         echo "⚠️  跳过与当前平台（${_moox_platform}）不兼容的二进制：${_moox_cand}" >&2
+        continue
       fi
+      if ! _moox_bin_matches_version "$_moox_cand" "$_moox_version"; then
+        continue
+      fi
+      _moox_found="$_moox_cand"
+      break
     fi
   done
 fi
 
 if [ -z "$_moox_found" ]; then
-  _moox_path_bin="$(command -v "$_moox_generic_name" 2>/dev/null || true)"
+  _moox_path_bin=""
+  if [ -n "${BASH_VERSION:-}" ]; then
+    _moox_path_bin="$(type -P "$_moox_generic_name" 2>/dev/null || true)"
+  elif [ -n "${ZSH_VERSION:-}" ]; then
+    _moox_path_bin="$(whence -p "$_moox_generic_name" 2>/dev/null || true)"
+  else
+    _moox_path_bin="$(command -v "$_moox_generic_name" 2>/dev/null || true)"
+    case "$_moox_path_bin" in
+      /*) ;;
+      *) _moox_path_bin="" ;;
+    esac
+  fi
   if [ -n "$_moox_path_bin" ] && [ -f "$_moox_path_bin" ]; then
-    if _moox_bin_matches_platform "$_moox_path_bin" "$_moox_os" "$_moox_arch"; then
-      _moox_found="$_moox_path_bin"
-    else
+    if ! _moox_bin_matches_platform "$_moox_path_bin" "$_moox_os" "$_moox_arch"; then
       echo "⚠️  跳过 PATH 中与当前平台（${_moox_platform}）不兼容的二进制：${_moox_path_bin}" >&2
+    elif _moox_bin_matches_version "$_moox_path_bin" "$_moox_version"; then
+      _moox_found="$_moox_path_bin"
     fi
   fi
 fi
@@ -328,13 +432,21 @@ fi
 # ----------------------------------------------------------------------------
 # 6. 未找到时按需自动下载（GitHub / CNB 测速选快源 + SHA256SUMS 强制校验）
 # ----------------------------------------------------------------------------
+_moox_dir_writable() {
+  mkdir -p "$1" 2>/dev/null || return 1
+  _moox_probe="$(mktemp "$1/.moox-write-test.XXXXXX" 2>/dev/null || true)"
+  [ -n "$_moox_probe" ] && [ -f "$_moox_probe" ] || return 1
+  rm -f "$_moox_probe" 2>/dev/null || true
+  return 0
+}
+
 _moox_sha256_file() {
   if command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 "$1" | awk '{print $1}'
+    LC_ALL=C shasum -a 256 "$1" | LC_ALL=C awk '{print tolower($1)}'
   elif command -v sha256sum >/dev/null 2>&1; then
-    sha256sum "$1" | awk '{print $1}'
+    LC_ALL=C sha256sum "$1" | LC_ALL=C awk '{print tolower($1)}'
   elif command -v python3 >/dev/null 2>&1; then
-    python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1"
+    python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest().lower())' "$1"
   else
     return 1
   fi
@@ -344,7 +456,9 @@ _moox_rtt_ms() {
   _mr_host="$1"
   _mr_ms=""
   if command -v curl >/dev/null 2>&1; then
-    _mr_ms="$(curl -s -o /dev/null --max-time 4 -w '%{time_connect}' "https://${_mr_host}" 2>/dev/null | awk '$1 > 0 {printf "%.1f", $1 * 1000}' || true)"
+    if _mr_raw="$(LC_ALL=C curl -fsS -o /dev/null --max-time 4 -w '%{time_appconnect}' "https://${_mr_host}" 2>/dev/null)"; then
+      _mr_ms="$(printf '%s' "$_mr_raw" | LC_ALL=C awk '$1 > 0 {printf "%.1f", $1 * 1000}')"
+    fi
   fi
   printf '%s' "$_mr_ms"
 }
@@ -352,6 +466,15 @@ _moox_rtt_ms() {
 _moox_fetch_url() {
   _mf_url="$1"
   _mf_out="$2"
+  case "$_mf_url" in
+    file://*)
+      _mf_local="${_mf_url#file://}"
+      if [ -f "$_mf_local" ]; then
+        cp -f "$_mf_local" "$_mf_out"
+        return $?
+      fi
+      ;;
+  esac
   if command -v curl >/dev/null 2>&1; then
     curl -fsSL --connect-timeout 10 --retry 2 --retry-delay 2 -o "$_mf_out" "$_mf_url"
   elif command -v wget >/dev/null 2>&1; then
@@ -369,7 +492,7 @@ _moox_download_cli() {
     return 1
   fi
   if [ -z "$_moox_version" ]; then
-    echo "❌ 无法自动下载 moox-cli：未找到版本号（缺少 ./moox-bundle.json、${SKILL_DIR}/VERSION 或 MOOX_CLI_VERSION）" >&2
+    echo "❌ 无法自动下载 moox-cli：未找到有效版本号（缺少 ./moox-bundle.json、${SKILL_DIR}/VERSION 或 MOOX_CLI_VERSION）" >&2
     return 1
   fi
 
@@ -379,11 +502,11 @@ _moox_download_cli() {
 
   # 选择可写的落盘位置：优先 $SKILL_DIR/bin/，不可写时降级到用户缓存目录
   _moox_dest_dir="${SKILL_DIR}/bin"
-  if mkdir -p "$_moox_dest_dir" 2>/dev/null && [ -w "$_moox_dest_dir" ]; then
+  if _moox_dir_writable "$_moox_dest_dir"; then
     _moox_dest="${_moox_dest_dir}/${_moox_bin_name}"
   else
     _moox_dest_dir="${_moox_cache_root}/${_moox_version}"
-    if ! mkdir -p "$_moox_dest_dir" 2>/dev/null || [ ! -w "$_moox_dest_dir" ]; then
+    if ! _moox_dir_writable "$_moox_dest_dir"; then
       echo "❌ 无法创建可写缓存目录：${_moox_dest_dir}" >&2
       return 1
     fi
@@ -396,14 +519,17 @@ _moox_download_cli() {
     return 1
   fi
 
-  # 确定下载源顺序
-  _moox_bases=""
+  # 确定下载源顺序（使用显式双变量，彻底免疫 zsh NO_SH_WORD_SPLIT、自定义 IFS 与含空格 URL）
+  _moox_base1=""
+  _moox_base2=""
   if [ -n "${MOOX_CLI_DOWNLOAD_BASE_URL:-}" ]; then
-    _moox_bases="${MOOX_CLI_DOWNLOAD_BASE_URL%/}"
+    _moox_base1="${MOOX_CLI_DOWNLOAD_BASE_URL%/}"
   elif [ "${MOOX_CLI_DOWNLOAD_SOURCE:-}" = "cnb" ]; then
-    _moox_bases="${_moox_url_cnb} ${_moox_url_github}"
+    _moox_base1="$_moox_url_cnb"
+    _moox_base2="$_moox_url_github"
   elif [ "${MOOX_CLI_DOWNLOAD_SOURCE:-}" = "github" ]; then
-    _moox_bases="${_moox_url_github} ${_moox_url_cnb}"
+    _moox_base1="$_moox_url_github"
+    _moox_base2="$_moox_url_cnb"
   else
     _moox_g_ms="$(_moox_rtt_ms github.com)"
     _moox_c_ms="$(_moox_rtt_ms cnb.cool)"
@@ -411,20 +537,23 @@ _moox_download_cli() {
     if [ -z "$_moox_g_ms" ] && [ -n "$_moox_c_ms" ]; then
       _moox_src="cnb"
     elif [ -n "$_moox_g_ms" ] && [ -n "$_moox_c_ms" ]; then
-      if awk "BEGIN{exit !(${_moox_c_ms} < ${_moox_g_ms} * 0.7)}" 2>/dev/null; then
+      if LC_ALL=C awk -v c="$_moox_c_ms" -v g="$_moox_g_ms" 'BEGIN{exit !((c+0) < (g+0) * 0.7)}' 2>/dev/null; then
         _moox_src="cnb"
       fi
     fi
     if [ "$_moox_src" = "cnb" ]; then
-      _moox_bases="${_moox_url_cnb} ${_moox_url_github}"
+      _moox_base1="$_moox_url_cnb"
+      _moox_base2="$_moox_url_github"
     else
-      _moox_bases="${_moox_url_github} ${_moox_url_cnb}"
+      _moox_base1="$_moox_url_github"
+      _moox_base2="$_moox_url_cnb"
     fi
   fi
 
-  echo "ℹ️  未找到适用于 ${_moox_platform} 的 moox-cli，正在自动下载 ${_moox_archive_name}（版本 ${_moox_version}）..." >&2
+  echo "ℹ️  未找到适用于 ${_moox_platform}（${_moox_version}）的 moox-cli，正在自动下载 ${_moox_archive_name}..." >&2
   _moox_downloaded=0
-  for _moox_base in $_moox_bases; do
+  for _moox_base in "$_moox_base1" "$_moox_base2"; do
+    [ -n "$_moox_base" ] || continue
     rm -f "${_moox_tmp_dir}/${_moox_archive_name}" "${_moox_tmp_dir}/SHA256SUMS"
     if _moox_fetch_url "${_moox_base}/${_moox_archive_name}" "${_moox_tmp_dir}/${_moox_archive_name}" \
       && _moox_fetch_url "${_moox_base}/SHA256SUMS" "${_moox_tmp_dir}/SHA256SUMS"; then
@@ -440,40 +569,46 @@ _moox_download_cli() {
     return 1
   fi
 
-  # 强制校验 SHA-256
-  _moox_expected_sha="$(awk -v f="${_moox_archive_name}" '$2 == f || $2 == ("*" f) {print $1; exit}' "${_moox_tmp_dir}/SHA256SUMS" | tr '[:upper:]' '[:lower:]')"
+  # 强制校验 SHA-256（兼容 CRLF 与 * 二进制前缀，并验证 64 位十六进制摘要格式）
+  _moox_expected_sha="$(LC_ALL=C awk -v f="${_moox_archive_name}" '{sub(/\r$/, ""); if ($1 ~ /^[0-9a-fA-F]{64}$/ && ($2 == f || $2 == ("*" f))) {print tolower($1); exit}}' "${_moox_tmp_dir}/SHA256SUMS")"
   if [ -z "$_moox_expected_sha" ]; then
     rm -rf "$_moox_tmp_dir"
-    echo "❌ SHA256SUMS 中未找到 ${_moox_archive_name} 的校验记录，已中止安装" >&2
+    echo "❌ SHA256SUMS 中未找到 ${_moox_archive_name} 的有效校验记录，已中止安装" >&2
     return 1
   fi
-  _moox_actual_sha="$(_moox_sha256_file "${_moox_tmp_dir}/${_moox_archive_name}" | tr '[:upper:]' '[:lower:]')"
+  _moox_actual_sha="$(_moox_sha256_file "${_moox_tmp_dir}/${_moox_archive_name}" || true)"
   if [ -z "$_moox_actual_sha" ] || [ "$_moox_actual_sha" != "$_moox_expected_sha" ]; then
     rm -rf "$_moox_tmp_dir"
     echo "❌ ${_moox_archive_name} SHA-256 校验失败（期望 ${_moox_expected_sha}，实际 ${_moox_actual_sha:-空}）" >&2
     return 1
   fi
 
-  # 解压并原子落盘
-  mkdir -p "${_moox_tmp_dir}/extract"
+  # 解压并显式校验每一步退出码，杜绝满盘半截文件混入
+  mkdir -p "${_moox_tmp_dir}/extract" || { rm -rf "$_moox_tmp_dir"; return 1; }
+  _moox_extract_ok=0
   if [ "$_moox_archive_ext" = "zip" ]; then
     if command -v unzip >/dev/null 2>&1; then
-      unzip -oq "${_moox_tmp_dir}/${_moox_archive_name}" -d "${_moox_tmp_dir}/extract"
+      unzip -oq "${_moox_tmp_dir}/${_moox_archive_name}" -d "${_moox_tmp_dir}/extract" && _moox_extract_ok=1
     elif command -v python3 >/dev/null 2>&1; then
-      python3 -m zipfile -e "${_moox_tmp_dir}/${_moox_archive_name}" "${_moox_tmp_dir}/extract"
+      python3 -m zipfile -e "${_moox_tmp_dir}/${_moox_archive_name}" "${_moox_tmp_dir}/extract" && _moox_extract_ok=1
     else
       rm -rf "$_moox_tmp_dir"
       echo "❌ 解压 ${_moox_archive_name} 需要 unzip 或 python3" >&2
       return 1
     fi
   else
-    tar -xzf "${_moox_tmp_dir}/${_moox_archive_name}" -C "${_moox_tmp_dir}/extract"
+    tar -xzf "${_moox_tmp_dir}/${_moox_archive_name}" -C "${_moox_tmp_dir}/extract" && _moox_extract_ok=1
+  fi
+  if [ "$_moox_extract_ok" -ne 1 ]; then
+    rm -rf "$_moox_tmp_dir"
+    echo "❌ 解压 ${_moox_archive_name} 失败（请检查磁盘空间与压缩包完整性）" >&2
+    return 1
   fi
 
   _moox_extracted="${_moox_tmp_dir}/extract/${_moox_generic_name}"
-  if [ ! -f "$_moox_extracted" ]; then
+  if [ ! -f "$_moox_extracted" ] || [ ! -s "$_moox_extracted" ]; then
     rm -rf "$_moox_tmp_dir"
-    echo "❌ 压缩包 ${_moox_archive_name} 内未找到 ${_moox_generic_name}" >&2
+    echo "❌ 压缩包 ${_moox_archive_name} 内未找到有效的 ${_moox_generic_name}" >&2
     return 1
   fi
 
@@ -483,8 +618,25 @@ _moox_download_cli() {
     return 1
   fi
 
-  mv -f "$_moox_extracted" "${_moox_dest}.tmp.$$"
-  mv -f "${_moox_dest}.tmp.$$" "$_moox_dest"
+  if ! mv -f "$_moox_extracted" "${_moox_dest}.tmp.$$" || ! mv -f "${_moox_dest}.tmp.$$" "$_moox_dest"; then
+    rm -f "${_moox_dest}.tmp.$$" 2>/dev/null || true
+    rm -rf "$_moox_tmp_dir"
+    echo "❌ 写入 ${_moox_dest} 失败（请检查目录写权限与磁盘空间）" >&2
+    return 1
+  fi
+  printf '%s\n' "$_moox_version" > "${_moox_dest}.version" 2>/dev/null || true
+
+  # 若当前位于 moox-bundle 解压根目录（含 ./moox-bundle.json 且 ./bin 可写），同步放一份带平台后缀的副本到 ./bin/
+  if [ -f "./moox-bundle.json" ] && [ -d "./bin" ] && _moox_dir_writable "./bin"; then
+    if [ "$_moox_dest" != "./bin/${_moox_bin_name}" ]; then
+      cp -f "$_moox_dest" "./bin/${_moox_bin_name}.tmp.$$" 2>/dev/null \
+        && chmod +x "./bin/${_moox_bin_name}.tmp.$$" 2>/dev/null \
+        && mv -f "./bin/${_moox_bin_name}.tmp.$$" "./bin/${_moox_bin_name}" 2>/dev/null \
+        && printf '%s\n' "$_moox_version" > "./bin/${_moox_bin_name}.version" 2>/dev/null \
+        || rm -f "./bin/${_moox_bin_name}.tmp.$$" 2>/dev/null || true
+    fi
+  fi
+
   rm -rf "$_moox_tmp_dir"
   echo "✓ 已下载并校验完成：${_moox_dest}" >&2
   _moox_found="$_moox_dest"
@@ -497,9 +649,13 @@ if [ -z "$_moox_found" ]; then
   fi
 fi
 
-# 转为规范绝对路径，避免后续 cd 切换工作目录后相对路径失效
-_moox_dir="$(cd "$(dirname "$_moox_found")" 2>/dev/null && pwd -P)"
-BIN="${_moox_dir}/$(basename "$_moox_found")"
+# 转为规范绝对路径，避免后续 cd 切换工作目录后相对路径失效，同时消除根目录双斜杠 UNC 边界
+_moox_dir="$(CDPATH="" cd -P -- "$(dirname -- "$_moox_found")" 2>/dev/null && pwd -P)"
+if [ -z "$_moox_dir" ]; then
+  echo "❌ 无法解析二进制所在目录：${_moox_found}" >&2
+  _moox_cleanup; return 1 2>/dev/null || exit 1
+fi
+BIN="${_moox_dir%/}/$(basename -- "$_moox_found")"
 
 # ----------------------------------------------------------------------------
 # 7. 补齐执行权限并清理 macOS Gatekeeper quarantine 属性
@@ -526,19 +682,21 @@ if [ "$_moox_os" != "windows" ]; then
     _moox_cleanup; return 1 2>/dev/null || exit 1
   fi
 
-  # 顺带给 Skill 同目录下其他平台二进制补 +x（忽略错误，避免 glob 无匹配污染 stderr）
-  if [ -n "${ZSH_VERSION:-}" ]; then
-    setopt localoptions no_nomatch 2>/dev/null || true
-  elif [ -n "${BASH_VERSION:-}" ]; then
-    shopt -s nullglob 2>/dev/null || true
-  fi
-  for _moox_other in "${SKILL_DIR}/bin"/moox-cli-* "${SKILL_DIR}"/moox-cli-*; do
-    case "$_moox_other" in
-      *.exe) continue ;;
-    esac
-    [ -f "$_moox_other" ] && [ ! -x "$_moox_other" ] && chmod +x "$_moox_other" 2>/dev/null || true
-  done
-  [ -n "${BASH_VERSION:-}" ] && shopt -u nullglob 2>/dev/null || true
+  # 在独立子进程中顺带给同目录下其他平台二进制补 +x，绝对不修改调用方 shell 的 nomatch / nullglob / failglob 选项
+  (
+    if [ -n "${ZSH_VERSION:-}" ]; then
+      setopt no_nomatch 2>/dev/null || true
+    elif [ -n "${BASH_VERSION:-}" ]; then
+      shopt -u failglob 2>/dev/null || true
+      shopt -s nullglob 2>/dev/null || true
+    fi
+    for _moox_other in "${SKILL_DIR}/bin"/moox-cli-* "${SKILL_DIR}"/moox-cli-*; do
+      case "$_moox_other" in
+        *.exe|*.version) continue ;;
+      esac
+      [ -f "$_moox_other" ] && [ ! -x "$_moox_other" ] && chmod +x "$_moox_other" 2>/dev/null || true
+    done
+  ) 2>/dev/null || true
 fi
 
 MOOX_CLI="$BIN"

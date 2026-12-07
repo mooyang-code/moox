@@ -52,7 +52,7 @@
 | `collector history-seed list` | 列出首次接入的历史补齐记录（--space-id 为空表示全部空间） |
 | `collector history-seed skip` | 不等历史补齐了，立即放行下游：取消剩余分块，状态记为已手动放行，已经补进去的数据保留（默认只预览，--yes 才执行） |
 | `collector ingest-mode get` | 查看各 K 线任务的采集方式、交接中的生效周期与 collector-stream 实例状态 |
-| `collector ingest-mode set` | 切换采集方式（按生效周期交接；不带 --dataset-id 表示空间全部 K 线任务） |
+| `collector ingest-mode set` | 切换采集方式（按生效周期交接；不带 --dataset-id 表示空间全部 K 线任务；默认只预览，--yes 才执行） |
 | `collector kline absences-clear` | 清掉数据集已确认的“行情源缺失”（行情源后来补上数据时），之后的检查与补采重新判断这些 K 线 |
 | `collector kline backfill` | 补采缺失的 K 线（默认补检查出的缺口，--force 强制重拉整个范围；--avoid 必填，避开正在运行的策略收线时刻） |
 | `collector kline backfill-cancel` | 取消补采作业（运行中的分块等其结束） |
@@ -124,7 +124,7 @@
 | --- | --- |
 | `eventbus consumer` | 查看一个消费者的积压与投递状态 |
 | `eventbus consumers` | 列出消费者 |
-| `eventbus events` | 列出最近的事件 |
+| `eventbus events` | 列出已注册的事件定义与主题拓扑 |
 | `eventbus overview` | EventBus 概览：连接数、流、消费者与积压 |
 | `eventbus rotate` | 在控制机轮换指定 NATS 角色的 EventBus 凭据，并给出全集群下发清单（默认只预览，--yes 才执行） |
 | `eventbus streams` | 列出流 |
@@ -142,7 +142,8 @@
 | `factor engine backfill` | 离线把因子机本地源数据从 Storage 回补到指定根数（须先停引擎；默认只预览，--yes 才执行） |
 | `factor engine check-subject` | 检查标的是否在因子引擎本地数据集的标签范围内 |
 | `factor engine reconcile` | 离线对账因子任务源数据并重建变更日志位点（须先停引擎；默认只预览，--yes 才执行） |
-| `factor engine reset-gap-ledger` | 离线清空因子机空洞账本（数据全清重来时用，须先停引擎；默认只预览，--yes 才执行） |
+| `factor engine reset-gap-ledger` | 离线清空因子机空洞账本（仅清待恢复缺口；Storage 全清重来请用 reset-local-state；须先停引擎；默认只预览，--yes 才执行） |
+| `factor engine reset-local-state` | 离线清空因子机全部本地时序库、变更游标、连续水位、参数缓存与空洞账本（全库清数据重来时用，须先停引擎；默认只预览，--yes 才执行） |
 | `factor engine series-bounds` | 查看标的在因子引擎本地存储的最早与最新时间边界 |
 | `factor engine series-fields` | 查看因子引擎视角下数据集的字段类型与缺期填充规则 |
 | `factor engine tune` | 在因子机上按本机内存与任务规模估算引擎内存配置与 moox.toml 覆盖建议（只读） |

@@ -56,7 +56,7 @@ moox-cli config unset scf_plan.cloud_account.account_name scf_plan.cloud_account
 
 ## 结构性改动：直接编辑 `moox.toml`
 
-`moox.toml` 是明文、不含秘密：数组（`[deployments]`、`http_domains`）、`[scf_plan]`、`[archive_object_store]`、`[overrides]`、主机改名这类 `set` 管不了的改动，直接编辑这份文件，改完用 `config get` 核对，再按下表重新部署对应主机生效。因子任务不在配置文件里，用 `factor task apply --file` 导入。
+`moox.toml` 是明文、不含秘密：数组（`[deployments]`、`http_domains`）、`[scf_plan]`、`[archive_object_store]`、`[overrides]`、主机改名这类 `set` 管不了的改动，直接编辑这份文件，改完用 `config get` 核对，再按下表重新部署对应主机生效（注意：`[overrides."<组件>"."<文件名>"]` 下的带点键路径**必须用双引号括起**，如 `"runtime.live_trading_enabled" = true`，不加引号会被 TOML 解析为嵌套子表并触发 `config_invalid`）。因子任务不在配置文件里，用 `factor task apply --file` 导入。
 
 ## 配置项变更 → 生效重部署主机对照表
 
@@ -65,7 +65,7 @@ moox-cli config unset scf_plan.cloud_account.account_name scf_plan.cloud_account
 | 变更的配置段 / 字段 | 必须重新部署的主机 / 组件 | 生效说明与注意事项 |
 | --- | --- | --- |
 | `[egress_proxy]` (`http_domains`) | **`trading`（`egress-proxy`）与 `control`（`collector`）两台同时部署** | **漏部署任意一台都会失败**：Collector 只把命中自己白名单的域名发给出口代理，出口代理只放行自己白名单的域名。 |
-| `[overrides."<组件>"."<文件名>"]`（如 `[overrides."trade"."app.yaml"]`、`[overrides."factor-engine"."engine.yaml"]`、`[overrides."logcenter"."app.yaml"]`） | 该组件所在主机（加 `--component <组件>`） | 如开实盘总开关 `runtime.live_trading_enabled = true` 部署 `trading --component trade`；调大日志盘上限部署 `control --component logcenter`。 |
+| `[overrides."<组件>"."<文件名>"]`（如 `[overrides."trade"."app.yaml"]`、`[overrides."factor-engine"."engine.yaml"]`、`[overrides."logcenter"."app.yaml"]`） | 该组件所在主机（加 `--component <组件>`） | 带点键路径须加双引号：如开实盘总开关 `"runtime.live_trading_enabled" = true` 部署 `trading --component trade`；调大日志盘上限部署 `control --component logcenter`。 |
 | `[archive_object_store]` | `factor`（`archive-worker` 所在主机，`--component archive-worker`） | 自动从 Admin 取出 `secret_id` 凭据写入 `secrets/archive-object-store.env` 并渲染 `object_store` 段；换 S3 密钥值后同样须重新部署。 |
 | `[storage_retention]`、`[storage_view]` | `storage`（`storage-primary` 与 `storage-view`） | 渲染两份 `storage-policy.json`；**缩短 Primary 保留期会在下次清理删数据**，须先确认；缩短 View `max_age` 仅过滤后续写入。 |
 | `[collector_retention]`、`[scf_plan]`（含 `cloud_account`、`regions`、`spaces`） | `control`（`--component collector`） | 改 `cloud_account` 的 COS 桶或地域后还须手工 `collector function upload`；新增 `network = "public"` 地域须同步跑 `setup firewall --yes` 给入口主机放行 `11004`。 |

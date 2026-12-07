@@ -120,7 +120,7 @@
   - 任务与成员：`factor task list|show|create|enable|disable|delete|params`、`factor member add|remove|enable|disable`；批量配置写成因子任务文件后 `./bin/moox-cli factor task apply --file <文件>`；
   - 补算与状态：`factor recalc submit|list|show|cancel`（左闭右开）、`factor status`；
   - 任务能不能计算：`./bin/moox-cli factor task status [--task-id <任务>]`，列出引擎计算前的逐项检查与处理办法；任务不需要生命周期命令，检查通过就自动计算；
-  - 离线本地开发与引擎维护：`factor local functions|check|eval`（无需连接集群即可检查与试算因子表达式）；`factor engine series-bounds|series-fields|check-subject` 经网关核对因子机本地序列，`factor engine tune|reconcile|reset-gap-ledger|backfill` 封装因子机本地运维命令（详情见 [`factor-dsl.md`](factor-dsl.md) 与 [`infra-ops.md`](infra-ops.md)）；
+  - 离线本地开发与引擎维护：`factor local functions|check|eval`（无需连接集群即可检查与试算因子表达式）；`factor engine series-bounds|series-fields|check-subject` 经网关核对因子机本地序列，`factor engine tune|reconcile|reset-gap-ledger|reset-local-state|backfill` 封装因子机本地运维命令（详情见 [`factor-dsl.md`](factor-dsl.md) 与 [`infra-ops.md`](infra-ops.md)）；
   - 模块级生命周期：`./bin/moox-cli lifecycle status|pause|resume|release|catchup`，默认连因子引擎，`--module` 换模块；`resume --manual-release` 追平后停在待放行，等 `release`；
     没有单个模块或整套系统的重置命令，清空数据只用 `setup wipe`（破坏性，必须先得到用户明确同意）；
   - 自定义算子 `./bin/moox-cli udf new|build|publish|preview|activate|list|show`（[`udf.md`](udf.md)；`activate` 默认只看影响清单，`--yes` 才切换）。
@@ -155,7 +155,7 @@
 ./bin/moox-cli trade actions --space-id <空间> --logical-account-id <ID> [--action-type REDUCE]   # 人工操作记录（清仓、减仓、下架清仓…）
 ./bin/moox-cli trade pnl --space-id <空间> --logical-account-id <ID>   # 收益拆解：手续费、已实现盈亏、资金费（时间范围最长 90 天，取不全时标明截断）
 ./bin/moox-cli trade blocked list|unblock                          # 下架名单查询与解除下架禁止（unblock 默认只预览，--yes 执行）
-./bin/moox-cli trade transfer resolve --space-id <空间> --transfer-id <ID> --status SUCCEEDED|FAILED   # 人工裁决卡住的钱包划转（默认只预览，--yes 执行）
+./bin/moox-cli trade transfer resolve --space-id <空间> --transfer-id <ID> --result COMPLETED|FAILED   # 人工裁决卡住的钱包划转（默认只预览，--yes 执行）
 ./bin/moox-cli trade holders --exchange binance --market-type spot --exchange-symbol FOOUSDT   # 策略持有某标的的执行账户（跨空间）
 ./bin/moox-cli trade delist list [--active-only]                   # 下架记录：状态、已规划轮次、各轮各组合的清仓动作
 ./bin/moox-cli collector delist register --exchange binance --market spot --symbol FOOUSDT --delist-at <RFC3339，如 2026-12-10T08:00:00Z> [--paper-only] --yes   # 手工登记下架
@@ -211,7 +211,7 @@
 ./bin/moox-cli archive tasks create --space-id crypto --dataset-id <数据集> [--backfill-from <RFC3339>] [--disabled]
 ./bin/moox-cli archive tasks list
 ./bin/moox-cli archive overview | runs list|get|cancel | partitions list|get|download
-./bin/moox-cli archive recent --space-id <空间> --dataset-id <数据集> [--limit 20]   # 经归档 Worker 数据端口读取最新几条归档行
+./bin/moox-cli archive recent --space-id <空间> --dataset-id <数据集> --subject <标的> [--limit 20]   # 经归档 Worker 数据端口读取指定标的最新几条归档行
 ./bin/moox-cli archive worker check-objectstore|probe|check-config                 # 校验对象存储、探活 Worker、校验配置
 ./bin/moox-cli archive tasks backfill|run|update|delete --space-id <空间> ...      # run 是整段重读线上保留期；update --status enabled|disabled
 ./bin/moox-cli import --space-id crypto --dataset-id <数据集> --frequency 1m --path <文件.csv|.csv.gz|目录> --target archive --series-tag <tag> [--allow-missing] [--dry-run]
