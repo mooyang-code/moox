@@ -87,7 +87,15 @@ echo "下载源: $SRC"
 
 ```bash
 VER=v0.0.8
-OS=darwin_arm64        # 按本机选择：darwin_arm64 / darwin_amd64 / linux_amd64 / linux_arm64
+# 自动识别当前平台（也可直接 source "<SKILL_DIR>/find_bin.sh" 自动识别并下载当前平台 CLI，见 cli-bootstrap.md）
+case "$(uname -s | tr '[:upper:]' '[:lower:]')/$(uname -m | tr '[:upper:]' '[:lower:]')" in
+  darwin/arm64)          OS=darwin_arm64;  CLI_EXT=tar.gz ;;
+  darwin/x86_64|darwin/amd64) OS=darwin_amd64;  CLI_EXT=tar.gz ;;
+  linux/x86_64|linux/amd64)   OS=linux_amd64;   CLI_EXT=tar.gz ;;
+  linux/aarch64|linux/arm64)  OS=linux_arm64;   CLI_EXT=tar.gz ;;
+  mingw*/x86_64|msys*/x86_64|cygwin*/x86_64) OS=windows_amd64; CLI_EXT=zip ;;
+  *) echo "不支持的平台：$(uname -s)/$(uname -m)" >&2; exit 1 ;;
+esac
 GITHUB=https://github.com/mooyang-code/moox/releases/download/${VER}
 CNB=https://cnb.cool/mooyang-code/moox/-/releases/download/${VER}
 if [[ "$SRC" == cnb ]]; then BASES=("$CNB" "$GITHUB"); else BASES=("$GITHUB" "$CNB"); fi
@@ -101,14 +109,21 @@ fetch() {
   return 1
 }
 fetch moox-bundle_${VER}_linux_amd64.tar.gz
-fetch moox-cli_${VER}_${OS}.tar.gz
+fetch moox-cli_${VER}_${OS}.${CLI_EXT}
 fetch SHA256SUMS
 shasum -a 256 -c SHA256SUMS --ignore-missing          # Linux 用 sha256sum -c
 tar -xzf moox-bundle_${VER}_linux_amd64.tar.gz
-tar -xzf moox-cli_${VER}_${OS}.tar.gz -C moox-${VER}/bin
+if [[ "$CLI_EXT" == zip ]]; then
+  unzip -oq moox-cli_${VER}_${OS}.zip -d moox-${VER}/bin
+else
+  tar -xzf moox-cli_${VER}_${OS}.tar.gz -C moox-${VER}/bin
+fi
 cd moox-${VER}
-./bin/moox-cli --help
+source ./skills/moox/find_bin.sh
+"$MOOX_CLI" --help
 ```
+
+- 如果要在多台不同架构的机器或 WSL/容器间共用目录，建议直接执行 `source "<SKILL_DIR>/find_bin.sh"`（见 [`cli-bootstrap.md`](cli-bootstrap.md)）：它按当前平台保存 `moox-cli-<os>-<arch>`，并自动跳过其他平台的不兼容二进制。
 
 之后**所有命令都在 `moox-${VER}` 目录里执行**：`moox.toml` 与 `moox.secrets.toml` 写在这里，目标机按产物包清单自己下载组件包（每个组件一个包），测速选源，每台最多 4 条连接，校验 SHA256；都下载不了时由这台电脑下载再推送。
 产物包里有 `moox-bundle.json`，CLI 据此识别产物包，不需要 git、Go、Docker 或 Node。

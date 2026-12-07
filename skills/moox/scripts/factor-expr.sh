@@ -23,6 +23,13 @@ supports_factor_local() {
   "$1" factor local check --help 2>&1 | grep -q -- '--library'
 }
 
+if [[ -f "${SCRIPT_DIR}/../find_bin.sh" ]]; then
+  resolved_cli="$(MOOX_CLI_NO_DOWNLOAD=1 bash "${SCRIPT_DIR}/../find_bin.sh" --print 2>/dev/null || true)"
+  if [[ -n "${resolved_cli}" && -x "${resolved_cli}" ]] && supports_factor_local "${resolved_cli}"; then
+    exec "${resolved_cli}" factor local "$@"
+  fi
+fi
+
 for candidate in "./bin/moox-cli" "${REPO_ROOT}/bin/moox-cli"; do
   if [[ -x "${candidate}" ]] && supports_factor_local "${candidate}"; then
     exec "${candidate}" factor local "$@"
