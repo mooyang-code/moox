@@ -6,18 +6,21 @@ DSL 表达不了的**那一步算法**，用 Rust 写成自定义算子，编译
 
 ## 流程
 
+> **在独立私有 UDF 仓库中运行时**：`publish`、`preview`、`activate`、`list`、`show` 需要连接集群，**必须通过 `--file <moox.toml 绝对路径>` 指定部署配置**（默认读当前目录 `./moox.toml` 会找不到）。首次建空目录需先 `git init`，并在首次 `udf build` 生成 `Cargo.lock` 后把 `Cargo.lock` 一并提交。
+
 ```bash
-moox-cli udf new <名称>               # 空目录生成工作区；已有工作区只添加 crate（名称 ^[a-z][a-z0-9_]{0,47}$）
+moox-cli udf new <名称> --sdk-path <moox 目录>/sdk/rust   # 空目录生成工作区（当前尚未打 SDK git tag 时须传 --sdk-path）；已有工作区只添加 crate（名称 ^[a-z][a-z0-9_]{0,47}$）
 # 编辑 udfs/<名称>/src/lib.rs、udf.toml（说明与示例）、tests/fixtures/*.json（对拍样本）；改的过程中可以反复 udf build 自检
-git add -A && git commit              # 先提交：build 把当前提交号记进包，publish 要求工作区干净、HEAD 就是这个提交
-moox-cli udf build [<名称>]           # 源码扫描 → clippy(-D warnings) → 原生测试 → 编译 → 模块检查 → 一致性测试 → dist/<名称>-<哈希>.udfpkg
-moox-cli udf publish dist/<名称>-<哈希>.udfpkg      # 服务端复核并重跑同一套测试、比对输出摘要；存为不可变版本（未启用）
-moox-cli udf preview <名称>@<哈希> --space-id <空间> --spec <因子定义文件> --task-id <因子任务> [--subjects BTC,ETH --periods 20]
-moox-cli udf activate <名称>@<哈希>             # 默认只给影响清单与前提检查，不修改；确认后加 --yes 才切换
+git init && git add -A && git commit -m "init udf"        # 先提交（含 Cargo.lock）：build 记录提交号，publish 要求工作区干净且 HEAD 一致
+moox-cli udf build [<名称>]                               # 源码扫描 → clippy(-D warnings) → 原生测试 → 编译 → 模块检查 → 一致性测试 → dist/<名称>-<哈希>.udfpkg
+moox-cli udf publish --file /path/to/moox.toml dist/<名称>-<哈希>.udfpkg   # 服务端复核并重跑一致测试；存为不可变版本（未启用）
+moox-cli udf preview --file /path/to/moox.toml <名称>@<哈希> --space-id <空间> --spec <因子定义文件> --task-id <因子任务> \
+  [--subjects BTC-USDT,ETH-USDT --periods 20 --params '{"window":{"default_value":20}}']
+moox-cli udf activate --file /path/to/moox.toml <名称>@<哈希>             # 默认只给影响清单与前提检查，不修改；确认后加 --yes 才切换
 ```
 
 `udf new` 生成的工作区自带 `AGENTS.md`（编写规范）、`clippy.toml`（禁用清单）、`rust-toolchain.toml`（锁定版本与 wasm 目标）。写 UDF 先读它。
-没有发布 SDK 标签时用 `moox-cli udf new <名称> --sdk-path <moox 仓库>/sdk/rust` 指向本地 SDK。
+没有发布 SDK 标签时必须传 `--sdk-path` 指向本地 `sdk/rust` 目录（源码仓库或产物包中的 `sdk/rust`）。
 
 ## 编写规范摘要
 
@@ -36,16 +39,25 @@ moox-cli udf activate <名称>@<哈希>             # 默认只给影响清单�
 
 前提与 `factor update` 相同：没有已启用的成员引用它，受影响任务没有已经开始的补算作业。不需要暂停引擎（新 UDF 的首次 `activate` 没有引用方，前提都满足）：
 
-1. `moox-cli udf activate <名称>@<哈希>`（不带 `--yes` 只预览）：看影响清单（因子定义 → 成员 → 因子任务 → 策略实例）、新旧 `definition_hash` 与回看、前提检查；
+1. `moox-cli udf activate --file /path/to/moox.toml <名称>@<哈希>`（不带 `--yes` 只预览）：看影响清单（因子定义 → 成员 → 因子任务 → 策略实例）、新旧 `definition_hash` 与回看、前提检查；
    回看变长时按提示核对源数据保留期与引擎配置（`window.lookback`、`window.max_memory`、`memory.total_budget`、`compute.max_memory`）；
+   > **重要提醒**：`ActivateUdf` 预览返回的影响清单中，策略实例列**仅包含通过 `factor_params` 独占绑定因子任务的实例，不包含普通“只读因子任务”的策略实例**！切换版本会使引用该 UDF 的因子 `definition_hash` 改变，所有读取该因子列的策略实例均会进入 `factor_changed`——切换前请额外用 `moox-cli strategy instance list --space-id <空间>` 逐个核对全部依赖该因子任务的策略实例。
 2. 停用前提里列出的已启用成员（`moox-cli factor member disable --space-id <空间> --task-id <任务> --member-key <成员> --yes`，先告诉用户：停用期间这些结果列不产出），
    取消列出的已经开始的补算作业（`moox-cli factor recalc cancel --space-id <空间> --job-id <作业>`）；
 3. `moox-cli udf activate <名称>@<哈希> --yes`；
 4. 重新启用成员（`factor member enable`），等引擎下一次同步目录并预热；停用期间没有产出的周期用 `moox-cli factor recalc submit` 按新版本补算；
 5. 引用它的因子定义 `definition_hash` 变了，关联的策略实例会进入 `factor_changed`，重新启用；需要更早的历史一致时显式补算。
 
-回滚就是 `activate` 指回旧版本，步骤相同。`moox-cli udf show <名称>` 看各版本、引用关系与各引擎的模块状态（ready / fetching / fetch_failed / compile_failed）。
+回滚就是 `activate` 指回旧版本，步骤相同。**UDF 不支持删除版本或反激活（停用全部版本）**，所有已发布版本不可变留档；若不再使用某 UDF，停用并移除引用它的因子成员即可。`moox-cli udf show <名称>` 看各版本、引用关系与各引擎的模块状态（ready / fetching / fetch_failed / compile_failed）。
 不要对 FactorMgr 做系统暂停（它会拒绝修改类接口，包括取消补算与切换）。
+
+## 引擎运行与物理上限
+
+因子引擎默认执行约束（可在 `moox.toml` 的 `[overrides."factor-engine"."engine.yaml"]` 中按需调整 `udf.*`）：
+- `udf.call_timeout`：默认 `10s`（实例化与单次调用超时上限）
+- `udf.instance_memory`：默认 `512MiB`（单个 wasm 实例内存上限，计入引擎进程总内存预算）
+- `udf.batch_bytes`：默认 `64MiB`（单批输入输出拷贝上限，合法范围 `1MiB`～`64MiB`）
+- `udf.idle_timeout`：默认 `5m`（空闲实例回收时间）
 
 ## 失败语义
 

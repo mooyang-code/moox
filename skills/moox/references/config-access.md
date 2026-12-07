@@ -1,9 +1,9 @@
 # 读取与修改 moox.toml 与 moox.secrets.toml
 
 部署配置是同一目录里的两份文件：`moox.toml` 是明文，只有拓扑与部署参数，不含秘密；
-`moox.secrets.toml` 只保存部署启动所需的秘密（管理员、腾讯云密钥），整份 AES-256-GCM 加密，密钥在本机钥匙串，文件里只有信封。交易所密钥与告警通知渠道不写进秘密文件，安装完成后在管理台录入，清空重装时通过 `moox.backup` 备份与恢复。
+`moox.secrets.toml` 只保存部署启动所需的秘密（管理员、腾讯云密钥），整份 AES-256-GCM 加密，密钥在本机钥匙串，文件里只有信封。交易所密钥与告警通知渠道不写进秘密文件，安装完成后在管理台录入（用 `./bin/moox-cli secret open` / `monitor channel open` 弹出页面），清空重装时通过 `moox.backup` 备份与恢复。
 **Agent 不能 `cat`、`grep`、用 Python 解析秘密文件，也不要 `source` 或复制它**，一律通过 `moox-cli config` 的子命令，用 `--file ./moox.secrets.toml` 指定它。
-下面的命令都在放着这两份文件的目录（主仓库根目录）里执行，或加 `--file <路径>`。
+下面的命令都在放着这两份文件的目录（产物包目录或主仓库根目录）里执行，或加 `--file <路径>`。
 
 ## 读：`moox-cli config get`
 
@@ -34,10 +34,11 @@ moox-cli config set --file ./moox.secrets.toml admin.password --yes   # 不写�
 
 - 写法 `表名.键=值`，根部的键直接写键名。
 - 秘密值不要写在命令行上（会进 shell 历史）：只写 `表名.键`，在终端上命令会提示输入且不回显；标准输入是管道时，整段内容就是新值（只去掉结尾的换行）。读到的新值是空的就报错不写回（空的标准输入、粘贴失败只按了回车都不会把原值清掉），确实要清空就写成 `表名.键=`。不要先把明文写进文件，用取秘密的命令直接管道过来。这一步由用户自己在终端跑，Agent 不代填。
+- 修改线上 Web 管理员密码时，优先让用户在自己的终端运行 `./bin/moox-cli setup set-password`（一次同步更新控制机 `admin.db` 与本机加密 `moox.secrets.toml`）。
 - 新值按**原来那个值的类型**写入：原来是整数、小数、布尔就还写成整数、小数、布尔，新值对不上类型就报错（报错里不带值）；原来是字符串就加引号，首尾空格原样保留（纯数字的新密码仍是字符串）。
 - 只改**已有的单值键**，只动那一行，注释与其余内容原样保留；表或键不存在、表是 `[[数组表]]`、键的现值是数组或多行值，都会报错，不会凭空创建。报错会按改的是哪一份文件指路：`moox.toml` 直接编辑；秘密文件是加密的、没法手工编辑，要么把两份文件改名备份后用 `config init` 重新生成（它拒绝覆盖已存在的文件），要么自己写一份明文的 `moox.secrets.toml` 再 `config encrypt`（见下面「其余情况」）。
-- 改后先按这份文件的格式校验，通过且带 `--yes` 才写回：原文件备份为 `<文件名>.bak-<时间>`，秘密文件的新内容重新加密。预览与写回的输出里都没有配置值；秘密文件的报错也不含值。（`moox.toml` 是明文、不放秘密，它的格式校验会把不合法的新值原样带进报错，例如 `storage_retention.defaults.5m=X` 报 `retention "X" must be ...`。）
-- 改的是本机文件；要让线上生效，还得按各项的说明重新部署对应主机或重启对应组件（见下表）。
+- 改后先按这份文件的格式校验，通过且带 `--yes` 才写回：原文件备份为 `<文件名>.bak-<时间>`，秘密文件的新内容重新加密。预览与写回的输出里都没有配置值；秘密文件的报错也不含值。
+- 改的是本机文件；要让线上生效，还得按下表重新部署对应主机或组件。
 
 ## 删：`moox-cli config unset`
 
@@ -55,12 +56,29 @@ moox-cli config unset scf_plan.cloud_account.account_name scf_plan.cloud_account
 
 ## 结构性改动：直接编辑 `moox.toml`
 
-`moox.toml` 是明文、不含秘密：数组（`[deployments]`、`http_domains`）、`[scf_plan]`、主机改名这类 `set` 管不了的改动，直接编辑这份文件，改完用 `config get` 核对，再按下表重新部署对应主机生效。因子任务不在配置文件里，用 `factor task apply --file` 导入。
+`moox.toml` 是明文、不含秘密：数组（`[deployments]`、`http_domains`）、`[scf_plan]`、`[archive_object_store]`、`[overrides]`、主机改名这类 `set` 管不了的改动，直接编辑这份文件，改完用 `config get` 核对，再按下表重新部署对应主机生效。因子任务不在配置文件里，用 `factor task apply --file` 导入。
+
+## 配置项变更 → 生效重部署主机对照表
+
+每次 `setup deploy` 都会从模板与 `moox.toml` 重新渲染组件配置，只重启配置有变化的组件；切勿直接上机手改配置文件。
+
+| 变更的配置段 / 字段 | 必须重新部署的主机 / 组件 | 生效说明与注意事项 |
+| --- | --- | --- |
+| `[egress_proxy]` (`http_domains`) | **`trading`（`egress-proxy`）与 `control`（`collector`）两台同时部署** | **漏部署任意一台都会失败**：Collector 只把命中自己白名单的域名发给出口代理，出口代理只放行自己白名单的域名。 |
+| `[overrides."<组件>"."<文件名>"]`（如 `[overrides."trade"."app.yaml"]`、`[overrides."factor-engine"."engine.yaml"]`、`[overrides."logcenter"."app.yaml"]`） | 该组件所在主机（加 `--component <组件>`） | 如开实盘总开关 `runtime.live_trading_enabled = true` 部署 `trading --component trade`；调大日志盘上限部署 `control --component logcenter`。 |
+| `[archive_object_store]` | `factor`（`archive-worker` 所在主机，`--component archive-worker`） | 自动从 Admin 取出 `secret_id` 凭据写入 `secrets/archive-object-store.env` 并渲染 `object_store` 段；换 S3 密钥值后同样须重新部署。 |
+| `[storage_retention]`、`[storage_view]` | `storage`（`storage-primary` 与 `storage-view`） | 渲染两份 `storage-policy.json`；**缩短 Primary 保留期会在下次清理删数据**，须先确认；缩短 View `max_age` 仅过滤后续写入。 |
+| `[collector_retention]`、`[scf_plan]`（含 `cloud_account`、`regions`、`spaces`） | `control`（`--component collector`） | 改 `cloud_account` 的 COS 桶或地域后还须手工 `collector function upload`；新增 `network = "public"` 地域须同步跑 `setup firewall --yes` 给入口主机放行 `11004`。 |
+| `[eventbus]`（端口或迁机） | 先部署 `eventbus` 新所在主机，再逐台部署其余全部主机 | Broker 用户表与各客户端角色配置里的地址随部署自动更新，无需轮换令牌。 |
+| `[hosts.<ID>]`（地址、内网地址、`external_entry`、`enabled`、`label`、`ssh`） | 该主机本身（改地址/内网地址还须 `setup restart --component host-gateway --yes` 换主机证书；`eventbus` 同机时也重启 `eventbus`） | 改 `enabled = false` 停用主机时即使目标机不可达，执行 `setup deploy --host <ID>` 仍会更新控制机 Admin 登记并撤销路由。 |
+| `[deployments]`、`[deployments_disabled]` | 涉及增减/启停组件的主机（跨机迁移组件时先停旧机再布新机） | 拓扑与启用清单同步到 Admin 后，各主机网关约 5 秒拉取新快照生效。 |
+| `moox.secrets.toml` 的 `tencent_cloud.*` | 仅本机生效（若要同步线上默认云账号密钥需在管理台「系统设置 › 密钥管理」修改 `tencent-default`） | `setup init` 对已有 `tencent-default` 密钥只保留不覆盖。 |
+| `moox.secrets.toml` 的 `admin.password` | 仅改本地文件不改线上；改线上密码请直接用 `./bin/moox-cli setup set-password` | `setup deploy` 的 `user ensure` 只在管理员表为空时建用户，不会用秘密文件覆盖已有密码。 |
 
 ## 其余情况
 
-- 秘密值（`admin.password`、`tencent_cloud.secret_key` 等）：让用户自己在终端跑 `moox-cli config set --file ./moox.secrets.toml <表.键> --yes`，只写键名，命令会提示输入且不回显（也可以用取秘密的命令管道过来，见上一节；不要先把明文写进文件）。Agent 不代填也不读回。
-- 交易所密钥与告警通知渠道已从 `moox.secrets.toml` 移除：不要往秘密文件里手写 `[[exchange_keys]]` 或 `[notification]`（解析时会作为未知字段拒绝）；请用户在管理台「系统设置 › 密钥管理」录入交易所密钥、在「资源与运维 › 监控告警」的“消息通知设置”录入告警渠道，备份与恢复走 `setup backup` / `moox.backup`。
+- 秘密值（`admin.password`、`tencent_cloud.secret_key` 等）：让用户自己在终端跑 `moox-cli config set --file ./moox.secrets.toml <表.键> --yes`，只写键名，命令会提示输入且不回显（也可以用取秘密的命令管道过来；不要先把明文写进文件）。Agent 不代填也不读回。
+- 交易所密钥与告警通知渠道已从 `moox.secrets.toml` 移除：不要往秘密文件里手写 `[[exchange_keys]]` 或 `[notification]`（解析时会作为未知字段拒绝）；请用户在管理台「系统设置 › 密钥管理」（`secret open`）录入交易所密钥、在「资源与运维 › 监控告警」（`monitor channel open`）录入告警渠道，备份与恢复走 `setup backup` / `setup restore`。
 - 手写的明文 `moox.secrets.toml`：`moox-cli config encrypt` 加密。
 - 新电脑：从原电脑拷两份文件和解密密钥（系统钥匙串里的，或 `~/.config/moox/config.key`）。
 - `config get` 报“这台电脑上没有解密秘密文件的密钥”：文件来自另一台电脑或钥匙串条目被删，把原电脑的解密密钥带过来；不要重新生成密钥覆盖。
@@ -69,7 +87,7 @@ moox-cli config unset scf_plan.cloud_account.account_name scf_plan.cloud_account
 
 `config init` 是本机网页表单，Agent 填不了。全部取值已知时手工生成：
 
-1. **`moox.toml`**：复制 `moox.toml.example`，改 `[hosts.*]`（地址、`private_address`、地域、SSH 用户与 `private_key_file`；只支持密钥登录）、`[deployments]`、`[storage_retention]`、`[scf_plan]`（云配置 `[scf_plan.cloud_account]`、地域的 VPC 与子网、各空间；某个空间的每函数标的数写在它自己的 `[[scf_plan.spaces]]` 里，如 A 股 `symbols_per_function = 16`）。
+1. **`moox.toml`**：复制 `moox.toml.example`，改 `[hosts.*]`（地址、`private_address`、地域、SSH 用户与 `private_key_file`；只支持密钥登录）、`[deployments]`、`[storage_retention]`、`[scf_plan]`（云配置 `[scf_plan.cloud_account]`、地域的 VPC 与子网、各空间；某个空间的每函数标的数写在它自己的 `[[scf_plan.spaces]]` 里）。
    `credential_secret_id` 填 `tencent-default`。因子任务不写在这里（默认任务在 `config/setup/factor-tasks.yaml`，自己的任务用 `factor task apply --file`）。文件权限 0600。
 2. **`moox.secrets.toml`**：按 `moox.secrets.toml.example` 的结构写出明文文件（0600，`O_EXCL` 新建；取值只在写文件的脚本进程内，不打印），随即 `moox-cli config encrypt --file ./moox.toml` 加密。
    之后用 `moox-cli config get --file ./moox.secrets.toml` 核对（除 `admin.username` 外应全是 `***`）。
@@ -81,6 +99,5 @@ moox-cli config unset scf_plan.cloud_account.account_name scf_plan.cloud_account
 moox-cli config get storage_retention.defaults.5m                         # 先看现值
 moox-cli config set storage_retention.defaults.5m=240d                    # 预览
 moox-cli config set storage_retention.defaults.5m=240d --yes              # 写回
+moox-cli setup deploy --file ./moox.toml --host storage                   # 重新部署存储机生效
 ```
-
-之后重新部署存储机让保留期生效（策略文件每次部署都从 `moox.toml` 渲染）。

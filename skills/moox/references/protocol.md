@@ -36,4 +36,4 @@ Dataset 不记录所属节点；数据集建好即为 active，可以直接写�
 - 时间字段按含义命名（如 `start_time`、`end_time`、`snapshot_time`）；类型和单位以各协议注释为准。
 - Factor ID、参数名、多输出名使用小写 `snake_case`；双下划线保留给成员键与列名分段。
 
-完整规则见 [元数据命名规范](../../../docs/元数据命名规范.md)，公开读写契约见 [存储](../../../docs/模块/存储.md)。
+完整规则见仓库 `docs/元数据命名规范.md`，公开读写契约与存储架构见 [`storage.md`](storage.md) 与仓库 `docs/模块/存储.md`。
