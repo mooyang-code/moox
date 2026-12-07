@@ -100,6 +100,103 @@ func newSetupBackupCommand(deps setupDeps) *cobra.Command {
 	return cmd
 }
 
+func newSetupRestoreCommand(deps setupDeps) *cobra.Command {
+	var file string
+	var overwrite, secretsOnly, channelsOnly, yes bool
+	cmd := &cobra.Command{
+		Use:   "restore",
+		Short: "从本机 moox.backup 独立恢复密钥与告警渠道（默认只预览，--yes 才执行）",
+		Long: "读取 moox.toml 同目录的加密备份 moox.backup，用本机钥匙串密钥解开后调用 SecretMgr.ImportSecrets 与 MonitorMgr.ImportNotificationChannels 恢复。\n" +
+			"默认只补缺（overwrite=false，已存在的同 ID 密钥或同地址渠道保留不动）；传 --overwrite 才覆盖已有条目。\n" +
+			"可配合 --secrets-only 或 --channels-only 仅恢复其中一类。不带 --yes 仅校验本机备份与钥匙串指纹并预览条数，不连远端执行写入；全程不输出任何明文。",
+		Args:         cobra.NoArgs,
+		SilenceUsage: true,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return runSetupRestore(cmd, file, overwrite, secretsOnly, channelsOnly, yes)
+		},
+	}
+	cmd.Flags().StringVar(&file, "file", defaultSetupFile, "部署配置文件；用于定位备份文件并解析操作员 SSH 网关")
+	cmd.Flags().BoolVar(&overwrite, "overwrite", false, "覆盖线上已存在的同名密钥或同地址渠道（默认 false 只补缺）")
+	cmd.Flags().BoolVar(&secretsOnly, "secrets-only", false, "只恢复密钥，不恢复告警通知渠道")
+	cmd.Flags().BoolVar(&channelsOnly, "channels-only", false, "只恢复告警通知渠道，不恢复密钥")
+	cmd.Flags().BoolVar(&yes, "yes", false, "确认执行恢复（不传时仅预览）")
+	return cmd
+}
+
+func runSetupRestore(cmd *cobra.Command, file string, overwrite, secretsOnly, channelsOnly, yes bool) error {
+	if secretsOnly && channelsOnly {
+		return fmt.Errorf("--secrets-only 与 --channels-only 不能同时指定")
+	}
+	cfg, err := topology.Load(defaultFlag(file, defaultSetupFile))
+	if err != nil {
+		return err
+	}
+	backupPath := topology.BackupPathFor(cfg.Path())
+	meta, exists, err := setupbackup.ReadMetadata(backupPath)
+	if err != nil {
+		return fmt.Errorf("读取本机备份文件 %s 失败：%w", backupPath, err)
+	}
+	if !exists {
+		return fmt.Errorf("本机备份文件 %s 不存在（可在正常环境先执行 moox-cli setup backup 生成）", backupPath)
+	}
+	if fpErr := setupbackup.VerifyKeyFingerprint(meta, configcrypt.Default()); fpErr != nil {
+		return fmt.Errorf("backup_key_mismatch: 本机备份 %s 与当前钥匙串指纹不符（%w）；请切回生成该备份的钥匙串后再恢复", backupPath, fpErr)
+	}
+	restoreSecrets := !channelsOnly
+	restoreChannels := !secretsOnly
+	if !yes {
+		mode := "只补缺（overwrite=false）"
+		if overwrite {
+			mode = "覆盖已有条目（overwrite=true）"
+		}
+		return writePreview(cmd, map[string]any{
+			"action":           "setup_restore",
+			"path":             backupPath,
+			"exported_at":      meta.ExportedAt,
+			"overwrite":        overwrite,
+			"restore_secrets":  restoreSecrets,
+			"restore_channels": restoreChannels,
+			"secret_count":     meta.Secrets.Count,
+			"channel_count":    meta.NotificationChannels.Count,
+			"note":             fmt.Sprintf("将从 %s 按「%s」恢复（备份含 %d 把密钥、%d 个通知渠道）；确认后加 --yes 执行", backupPath, mode, meta.Secrets.Count, meta.NotificationChannels.Count),
+		})
+	}
+	gateway, err := openCommandGateway(cmd.Context(), file, cfg)
+	if err != nil {
+		return err
+	}
+	defer gateway.Close()
+
+	result := map[string]any{
+		"status":    "restored",
+		"path":      backupPath,
+		"overwrite": overwrite,
+	}
+	if restoreSecrets {
+		secSummary, err := importBackupSecrets(cmd.Context(), gateway, backupPath, overwrite)
+		if err != nil {
+			return err
+		}
+		result["secrets"] = map[string]any{
+			"created": secSummary.SecretsCreated,
+			"updated": secSummary.SecretsUpdated,
+			"skipped": secSummary.SecretsSkipped,
+		}
+	}
+	if restoreChannels {
+		chSummary, err := importBackupChannels(cmd.Context(), gateway, backupPath, overwrite)
+		if err != nil {
+			return err
+		}
+		result["channels"] = map[string]any{
+			"created": chSummary.ChannelsCreated,
+			"updated": chSummary.ChannelsUpdated,
+			"skipped": chSummary.ChannelsSkipped,
+		}
+	}
+	return writeSetupJSON(cmd, result)
+}
+
 func runSetupBackup(cmd *cobra.Command, deps setupDeps, file string, verify bool) error {
 	deps = completeSetupDeps(deps)
 	cfg, err := topology.Load(defaultFlag(file, defaultSetupFile))

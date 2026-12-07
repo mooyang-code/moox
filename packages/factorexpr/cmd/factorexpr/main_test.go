@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mooyang-code/moox/packages/factorexpr/tool"
 )
 
 const testLibrary = `- factor_id: ma
@@ -47,7 +49,7 @@ func TestCheckReportsDerivedFieldsAndErrors(t *testing.T) {
 	if len(lines) != 3 {
 		t.Fatalf("lines = %q", lines)
 	}
-	var ma, bad checkResult
+	var ma, bad tool.CheckResult
 	if err := json.Unmarshal([]byte(lines[0]), &ma); err != nil {
 		t.Fatal(err)
 	}
@@ -141,13 +143,41 @@ func TestEvalRejectsMissingColumnAndUnknownFactor(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "没有 Nope") {
 		t.Fatalf("err = %v", err)
 	}
-	err = run([]string{"eval", "--library", library, "--factor-id", "ma", "--input", bars, "--freq", "2m"}, &bytes.Buffer{})
-	if err == nil || !strings.Contains(err.Error(), "--freq 只支持") {
-		t.Fatalf("err = %v", err)
+	// 规范周期 2m / 45m / 2h 均应支持；不整除一天的 7m、非规范 60m 与超出 1m～1d 的 30s/1w 拒绝。
+	for _, invalid := range []string{"7m", "60m", "30s", "1w"} {
+		err = run([]string{"eval", "--library", library, "--factor-id", "ma", "--input", bars, "--freq", invalid}, &bytes.Buffer{})
+		if err == nil || !strings.Contains(err.Error(), "--freq 只支持") {
+			t.Fatalf("freq %s err = %v", invalid, err)
+		}
 	}
 	err = run([]string{"eval", "--library", library, "--factor-id", "ma", "--input", bars}, &bytes.Buffer{})
 	if err == nil || !strings.Contains(err.Error(), "--freq") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestEvalSupportsCanonicalFrequenciesAndObservedGrid(t *testing.T) {
+	library := writeFile(t, "lib.yaml", testLibrary)
+	bars45m := writeFile(t, "bars45m.csv", "data_time,close\n"+
+		"2026-10-01T00:00:00Z,1\n2026-10-01T00:45:00Z,3\n2026-10-01T01:30:00Z,5\n")
+	var out bytes.Buffer
+	if err := run([]string{"eval", "--library", library, "--factor-id", "ma", "--input", bars45m, "--freq", "45m"}, &out); err != nil {
+		t.Fatalf("45m eval failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "2026-10-01T01:30:00Z,S,,4,3,4\n") {
+		t.Fatalf("45m out = %s", out.String())
+	}
+	// 模拟股票跨周末日线：--observed-grid 按实际交易时刻建网格，不被休市日视为数据空洞屏蔽。
+	stockBars := writeFile(t, "stock.csv", "data_time,subject_id,close\n"+
+		"2026-10-02T07:00:00Z,600519.SH,10\n"+
+		"2026-10-05T07:00:00Z,600519.SH,20\n"+
+		"2026-10-06T07:00:00Z,600519.SH,30\n")
+	out.Reset()
+	if err := run([]string{"eval", "--library", library, "--factor-id", "ma", "--input", stockBars, "--freq", "1d", "--observed-grid"}, &out); err != nil {
+		t.Fatalf("observed-grid eval failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "2026-10-06T07:00:00Z,600519.SH,,25,20,25\n") {
+		t.Fatalf("observed-grid out = %s", out.String())
 	}
 }
 
@@ -177,11 +207,11 @@ func TestFunctionsListsRegistry(t *testing.T) {
 	if err := run([]string{"functions", "--json"}, &out); err != nil {
 		t.Fatal(err)
 	}
-	var infos []functionInfo
+	var infos []tool.FunctionInfo
 	if err := json.Unmarshal(out.Bytes(), &infos); err != nil {
 		t.Fatal(err)
 	}
-	names := map[string]functionInfo{}
+	names := map[string]tool.FunctionInfo{}
 	for _, info := range infos {
 		names[info.Name] = info
 	}
@@ -224,7 +254,7 @@ func TestCheckReportsCrossSectionPoints(t *testing.T) {
 	}
 	want := map[string]int{"plain": 0, "single": 2, "over": 20, "nested": 20 + 24, "param": 30}
 	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
-		var result checkResult
+		var result tool.CheckResult
 		if err := json.Unmarshal([]byte(line), &result); err != nil {
 			t.Fatal(err)
 		}
@@ -243,11 +273,11 @@ func TestFunctionsMarksBroadcast(t *testing.T) {
 	if err := run([]string{"functions", "--json"}, &out); err != nil {
 		t.Fatal(err)
 	}
-	var infos []functionInfo
+	var infos []tool.FunctionInfo
 	if err := json.Unmarshal(out.Bytes(), &infos); err != nil {
 		t.Fatal(err)
 	}
-	byName := map[string]functionInfo{}
+	byName := map[string]tool.FunctionInfo{}
 	for _, info := range infos {
 		byName[info.Name] = info
 	}
@@ -269,7 +299,7 @@ func TestFunctionsMarkdown(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	if len(lines) != len(describeFunctions())+2 || lines[0] != "| 类别 | 函数 | 参数 | 回看 | 说明 |" {
+	if len(lines) != len(tool.DescribeFunctions())+2 || lines[0] != "| 类别 | 函数 | 参数 | 回看 | 说明 |" {
 		t.Fatalf("markdown = %s", out.String())
 	}
 	for _, want := range []string{

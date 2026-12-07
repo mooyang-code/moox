@@ -568,3 +568,83 @@ func TestDefaultRestoreImportsAnyExistingBackup(t *testing.T) {
 	require.Len(t, gateway.importedChannels, 1)
 	assert.Equal(t, 2, opened)
 }
+
+func TestSetupRestorePreviewModesAndKeyMismatch(t *testing.T) {
+	store := &configcrypt.MemoryStore{}
+	restoreKeys := configcrypt.SetDefaultForTest(store)
+	t.Cleanup(restoreKeys)
+
+	manifest := writeTestSetupManifest(t)
+	creds, err := setupbackup.DeriveCredentials(configcrypt.Default(), true)
+	require.NoError(t, err)
+	defer creds.Clear()
+	raw, err := setupbackup.Seal(`{"format":"moox.secrets/v1","ciphertext":"SECRET-CIPHER-TEXT"}`, 2, []setupbackup.Channel{
+		{ChannelType: "wecom", WebhookURL: "https://qyapi.weixin.qq.com/hook/SECRET-HOOK-TOKEN", Secret: "SIGN-SECRET-123", Purpose: "all"},
+	}, creds, time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC))
+	require.NoError(t, err)
+	require.NoError(t, setupbackup.WriteAtomic(topology.BackupPathFor(manifest), raw))
+
+	gateway := &fakeBackupGateway{
+		importRsp:         &adminpb.ImportSecretsRsp{RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS}, Created: 1, Skipped: []string{"s1"}},
+		importChannelsRsp: &monitorpb.ImportNotificationChannelsRsp{RetInfo: &commonpb.RetInfo{Code: commonpb.ErrorCode_SUCCESS}, Created: 1},
+	}
+	opened := 0
+	previous := openCommandGateway
+	openCommandGateway = func(context.Context, string, *topology.Config) (commandGateway, error) {
+		opened++
+		return gateway, nil
+	}
+	t.Cleanup(func() { openCommandGateway = previous })
+
+	runRestore := func(args ...string) (string, error) {
+		cmd := newSetupRestoreCommand(setupDeps{})
+		var out, errOut bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&errOut)
+		cmd.SetArgs(args)
+		cmd.SetContext(context.Background())
+		err := cmd.Execute()
+		return out.String(), err
+	}
+
+	// 互斥标志拒绝
+	_, err = runRestore("--file", manifest, "--secrets-only", "--channels-only")
+	require.ErrorContains(t, err, "不能同时指定")
+
+	// 不带 --yes 仅预览，不连网关
+	out, err := runRestore("--file", manifest)
+	require.NoError(t, err)
+	assert.Zero(t, opened)
+	preview := parsePreview(t, out)
+	assert.Equal(t, "setup_restore", preview["action"])
+	assert.Equal(t, float64(2), preview["secret_count"])
+	assert.Equal(t, float64(1), preview["channel_count"])
+	assert.Equal(t, false, preview["overwrite"])
+	assert.NotContains(t, out, "SECRET-HOOK-TOKEN")
+	assert.NotContains(t, out, "SIGN-SECRET-123")
+
+	// --yes --secrets-only 仅导入密钥，默认 overwrite=false
+	out, err = runRestore("--file", manifest, "--secrets-only", "--yes")
+	require.NoError(t, err)
+	assert.True(t, gateway.importCalled)
+	assert.False(t, gateway.importOverwrite)
+	assert.False(t, gateway.importChannelsCalled)
+	assert.NotContains(t, out, "SECRET-CIPHER-TEXT")
+
+	// --yes --overwrite 导入密钥与渠道
+	gateway.importCalled = false
+	gateway.importChannelsCalled = false
+	out, err = runRestore("--file", manifest, "--overwrite", "--yes")
+	require.NoError(t, err)
+	assert.True(t, gateway.importCalled)
+	assert.True(t, gateway.importOverwrite)
+	assert.True(t, gateway.importChannelsCalled)
+	assert.NotContains(t, out, "SECRET-HOOK-TOKEN")
+	assert.NotContains(t, out, "SIGN-SECRET-123")
+
+	// 换另一套钥匙串：指纹校验立即报错
+	restoreOther := configcrypt.SetDefaultForTest(&configcrypt.MemoryStore{})
+	t.Cleanup(restoreOther)
+	_, err = runRestore("--file", manifest)
+	require.ErrorContains(t, err, "backup_key_mismatch")
+}

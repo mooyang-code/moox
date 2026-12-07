@@ -22,7 +22,7 @@ var handWrittenCoverage = map[string]string{
 	"trpc.moox.factor.FactorMgr/GetUdf":      "udf show",
 	"trpc.moox.factor.FactorMgr/ActivateUdf": "udf activate",
 
-	"trpc.moox.monitor.MonitorMgr/ListNotificationChannels": "setup init",
+	"trpc.moox.monitor.MonitorMgr/ListNotificationChannels": "monitor channel list",
 	"trpc.moox.monitor.MonitorMgr/GetAlertMute":             "monitor mute-status",
 
 	"trpc.moox.ops.SecretMgr/ExportSecrets": "setup backup",
@@ -67,9 +67,6 @@ var cliOnlyCoverage = map[string]string{
 	"trpc.moox.factor.EngineControl/CheckTask":             "factor task status",
 	"trpc.moox.factor.FactorMgr/ImportFactorCatalog":       "factor import",
 	"trpc.moox.factor.EngineControl/WriteSeries":           "import",
-	"trpc.moox.factor.EngineControl/GetSeriesFields":       "import",
-	"trpc.moox.factor.EngineControl/CheckSeriesSubject":    "import",
-	"trpc.moox.factor.EngineControl/GetSeriesBounds":       "import",
 
 	"trpc.moox.storage.PrimaryStore/ReadTimeSeriesRows": "data kline get",
 }
