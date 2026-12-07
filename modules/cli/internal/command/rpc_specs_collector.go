@@ -1,6 +1,8 @@
 package command
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"os/user"
 )
@@ -26,7 +28,7 @@ func init() {
 	rpcGroupShort["collector delist"] = "标的下架：手工登记（自动发现由 Collector 的下架检测负责）"
 	rpcGroupShort["collector package"] = "云函数代码包（上传用 collector function upload）"
 	rpcGroupShort["collector kline"] = "K 线完整性检查与补采"
-	rpcGroupShort["collector fetch-plan"] = "采集计划：查看、暂停、恢复与重新登记"
+	rpcGroupShort["collector fetch-plan"] = "采集计划：查看、触发对账、暂停、恢复与重新登记"
 	rpcGroupShort["collector resample"] = "K 线合成：预览与历史合成作业"
 	rpcGroupShort["collector history-seed"] = "首次接入的历史补齐：查看与手动放行"
 
@@ -37,6 +39,7 @@ func init() {
 		rpcSpec{Path: []string{"collector", "status"}, Short: "查看空间的采集运行状态：总体健康、各数据集的自动巡检进度与缺口、补采汇总、首次接入的历史补齐进度", Service: collectMgr, Method: "GetCollectorStatus", SpaceField: "space_id"},
 
 		rpcSpec{Path: []string{"collector", "fetch-plan", "show"}, Short: "查看空间的采集计划：函数分配与变更进度", Service: collectMgr, Method: "GetCollectorStatus", SpaceField: "space_id", FormatResponse: formatFetchPlanShow},
+		rpcSpec{Path: []string{"collector", "fetch-plan", "trigger"}, Short: "立即触发空间的采集计划对账（不必等待下一轮定时对账）", Service: collectMgr, Method: "TriggerFetchPlan", SpaceField: "space_id"},
 		rpcSpec{Path: []string{"collector", "fetch-plan", "resume"}, Short: "恢复空间的采集：重新启用 SCF 定时器并继续采集计划对账与补采", Service: collectMgr, Method: "SetFetchPlanPaused", SpaceField: "space_id",
 			Fixed: map[string]any{"paused": false}},
 		rpcSpec{Path: []string{"collector", "fetch-plan", "reregister"}, Destructive: true, Short: "Storage 数据被清空后，让采集计划重新登记序列快照并重置补采状态（默认只预览，--yes 才执行）", Service: collectMgr, Method: "ReregisterFetchPlan", SpaceField: "space_id"},
@@ -79,16 +82,18 @@ func init() {
 
 		rpcSpec{Path: []string{"collector", "history-seed", "list"}, Short: "列出首次接入的历史补齐记录（--space-id 为空表示全部空间）", Service: collectMgr, Method: "ListHistorySeeds", NoSpace: true,
 			Flags: []rpcFlag{strFlag("space-id", "space_id", "空间 ID（留空表示全部空间）"), boolFlag("only-running", "only_running", "只列出补齐中的数据集")}},
-		rpcSpec{Path: []string{"collector", "history-seed", "skip"}, Short: "不等历史补齐了，立即放行下游：取消剩余分块，状态记为已手动放行，已经补进去的数据保留", Service: collectMgr, Method: "SkipHistorySeed", SpaceField: "space_id",
+		rpcSpec{Path: []string{"collector", "history-seed", "skip"}, Destructive: true, Short: "不等历史补齐了，立即放行下游：取消剩余分块，状态记为已手动放行，已经补进去的数据保留（默认只预览，--yes 才执行）", Service: collectMgr, Method: "SkipHistorySeed", SpaceField: "space_id",
 			Flags: []rpcFlag{strFlag("dataset-id", "dataset_id", "只放行指定数据集；留空表示空间内全部补齐中的数据集")}},
 
 		rpcSpec{Path: []string{"collector", "task", "list"}, Short: "列出采集任务", Service: collectMgr, Method: "GetTaskList", SpaceField: "space_id", Page: rpcPageSize,
 			Flags: []rpcFlag{strFlag("data-type", "data_type", "按数据类型过滤"), boolFlag("enabled", "enabled", "按启用状态过滤（--enabled=false 只列停用的）"), strFlag("task-id", "task_id", "只看这个任务"), strFlag("keyword", "keyword", "关键字")}},
 		rpcSpec{Path: []string{"collector", "task", "show"}, Short: "查看一个采集任务", Service: collectMgr, Method: "GetTaskDetail", SpaceField: "space_id",
 			Flags: []rpcFlag{reqFlag("task-id", "task_id", "任务 ID")}},
-		rpcSpec{Path: []string{"collector", "task", "update"}, Merge: mergeViaGet("GetTaskDetail", map[string]string{"space_id": "space_id", "task_id": "task_id"}, "task", "task", "task_id", "task_name", "description", "enabled"), Short: "修改采集任务的名称、说明或启用状态", Service: collectMgr, Method: "UpdateTask", SpaceField: "space_id",
+		rpcSpec{Path: []string{"collector", "task", "update"}, Merge: mergeCollectorTaskUpdate, DestructiveIf: collectorTaskUpdateIsDestructive, Short: "修改采集任务的名称、说明、启用状态或采集参数（停用或改输出字段/公告分组时默认只预览，--yes 才执行）", Service: collectMgr, Method: "UpdateTask", SpaceField: "space_id",
 			Flags: []rpcFlag{{Name: "task-id", Field: "task_id", AlsoField: "task.task_id", Kind: rpcString, Usage: "任务 ID", Required: true},
-				strFlag("name", "task.task_name", "任务名称"), strFlag("description", "task.description", "说明"), boolFlag("enabled", "task.enabled", "启用状态（--enabled=false 停用）")}},
+				strFlag("name", "task.task_name", "任务名称"), strFlag("description", "task.description", "说明"), boolFlag("enabled", "task.enabled", "启用状态（--enabled=false 停用）"),
+				listFlag("output-fields", "task.collect_params.output_fields", "输出字段列表（只能减少已有字段，不能新增）"),
+				listFlag("notice-groups", "task.collect_params.notice_groups", "公告或附加数据分组，逗号分隔或可重复")}},
 		rpcSpec{Path: []string{"collector", "task", "disable"}, Destructive: true, Short: "停用采集任务（默认只预览，--yes 才执行）", Service: collectMgr, Method: "DisableTask", SpaceField: "space_id",
 			Flags: []rpcFlag{reqFlag("task-id", "task_id", "任务 ID")}},
 		rpcSpec{Path: []string{"collector", "task", "inventory"}, Short: "查看采集结果清单（任务拥有的结果数据集）", Service: collectMgr, Method: "GetTaskResultInventory", SpaceField: "space_id"},
@@ -97,7 +102,7 @@ func init() {
 
 		rpcSpec{Path: []string{"collector", "subjects", "status"}, Short: "各标签最近一次标的同步的状态", Service: collectMgr, Method: "ListTagSyncStatus", SpaceField: "space_id"},
 		rpcSpec{Path: []string{"collector", "subjects", "listers"}, Short: "列出可用的标的来源（交易所列表器）", Service: collectMgr, Method: "ListSubjectListers", NoSpace: true},
-		rpcSpec{Path: []string{"collector", "subjects", "exclude"}, Short: "把标的从采集计划里临时去掉（交易所公告下架、数据异常等）", Service: collectMgr, Method: "SetSubjectExclusions", SpaceField: "space_id",
+		rpcSpec{Path: []string{"collector", "subjects", "exclude"}, Destructive: true, Short: "把标的从采集计划里临时去掉（交易所公告下架、数据异常等；默认只预览，--yes 才执行）", Service: collectMgr, Method: "SetSubjectExclusions", SpaceField: "space_id",
 			Flags: []rpcFlag{exclusionSubjectsFlag, strFlag("market", "market_type", "市场（spot、swap 等）；不填表示该空间所有市场"),
 				reqFlag("reason", "reason", "排除原因（必填）"), afterNowFlag("expires-in", "expires_at", "多久后自动失效，例如 72h；不填表示不过期"), operatorFlag}},
 		rpcSpec{Path: []string{"collector", "subjects", "unexclude"}, Short: "解除排除：标的从新的生效周期起回到采集（期间的历史需要时用补采）", Service: collectMgr, Method: "ClearSubjectExclusions", SpaceField: "space_id",
@@ -111,4 +116,57 @@ func init() {
 		rpcSpec{Path: []string{"collector", "package", "delete"}, Destructive: true, Short: "删除代码包（先删 COS 对象再删记录；默认只预览，--yes 才执行）", Service: collectMgr, Method: "DeleteFunctionPackage", NoSpace: true,
 			Flags: []rpcFlag{reqFlag("package-id", "package_id", "代码包 ID")}},
 	)
+}
+
+// mergeCollectorTaskUpdate 取回现有采集任务合并保留基础字段；仅当用户显式改动 collect_params 时，
+// 把已有 collect_params（如 frequency、output_fields）与用户输入合并，避免只改 notice_groups 清空其他参数。
+func mergeCollectorTaskUpdate(ctx context.Context, inv rpcInvocation, request map[string]any) error {
+	get := map[string]any{}
+	if spaceID, ok := lookupRequest(request, "space_id"); ok {
+		get["space_id"] = spaceID
+	}
+	if taskID, ok := lookupRequest(request, "task_id"); ok {
+		get["task_id"] = taskID
+	}
+	existing, err := fetchObject(ctx, inv, "GetTaskDetail", get, "task")
+	if err != nil {
+		return fmt.Errorf("取回现有对象失败：%w", err)
+	}
+	merged := map[string]any{}
+	for _, key := range []string{"task_id", "task_name", "description", "enabled"} {
+		if value, ok := existing[key]; ok {
+			merged[key] = value
+		}
+	}
+	given, _ := request["task"].(map[string]any)
+	for key, value := range given {
+		if key == "collect_params" {
+			continue
+		}
+		merged[key] = value
+	}
+	if givenParams, ok := given["collect_params"].(map[string]any); ok {
+		mergedParams := map[string]any{}
+		if existingParams, ok := existing["collect_params"].(map[string]any); ok {
+			for key, value := range existingParams {
+				mergedParams[key] = value
+			}
+		}
+		for key, value := range givenParams {
+			mergedParams[key] = value
+		}
+		merged["collect_params"] = mergedParams
+	}
+	request["task"] = merged
+	return nil
+}
+
+// collectorTaskUpdateIsDestructive：停用采集任务或修改 collect_params 时要求 --yes 确认。
+func collectorTaskUpdateIsDestructive(request map[string]any) bool {
+	if enabled, ok := lookupRequest(request, "task.enabled"); ok {
+		if b, isBool := enabled.(bool); isBool && !b {
+			return true
+		}
+	}
+	return hasRequestPath(request, "task.collect_params")
 }

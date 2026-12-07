@@ -149,6 +149,7 @@ type udfPreviewOptions struct {
 	Subjects  []string
 	Periods   int32
 	AllowPart bool
+	Params    string
 }
 
 func runUdfPreview(ctx context.Context, out io.Writer, opts udfPreviewOptions) error {
@@ -167,9 +168,25 @@ func runUdfPreview(ctx context.Context, out io.Writer, opts udfPreviewOptions) e
 	if err != nil {
 		return err
 	}
+	var params map[string]*factorpb.ParamValue
+	if rawParams := strings.TrimSpace(opts.Params); rawParams != "" {
+		var body []byte
+		if strings.HasPrefix(rawParams, "@") {
+			if body, err = os.ReadFile(strings.TrimPrefix(rawParams, "@")); err != nil {
+				return fmt.Errorf("读取 --params 文件失败：%w", err)
+			}
+		} else {
+			body = []byte(rawParams)
+		}
+		shell := &factorpb.PreviewFactorReq{}
+		if err := protojson.Unmarshal([]byte(`{"params":`+string(body)+`}`), shell); err != nil {
+			return fmt.Errorf("--params 不是合法的 ParamValue 映射 JSON（例如 '{\"window\":{\"default_value\":20}}'）：%w", err)
+		}
+		params = shell.GetParams()
+	}
 	req := &factorpb.PreviewFactorReq{
 		TaskId: opts.Task, Spec: string(spec), Subjects: opts.Subjects, Periods: opts.Periods, AllowPartialUniverse: opts.AllowPart,
-		FactorId: opts.FactorID, UdfVersions: map[string]string{name: hash},
+		FactorId: opts.FactorID, Params: params, UdfVersions: map[string]string{name: hash},
 	}
 	rsp := &factorpb.PreviewFactorRsp{}
 	err = udfInvoke(ctx, opts.File, spaceID, "PreviewFactor", req, rsp, rsp.GetRetInfo)
@@ -396,6 +413,7 @@ udf activate --yes → 重新启用成员，停用期间的周期用 factor reca
 	previewCmd.Flags().StringSliceVar(&prevOpts.Subjects, "subjects", nil, "展示的标的，逗号分隔；不给取前几个")
 	previewCmd.Flags().Int32Var(&prevOpts.Periods, "periods", 0, "最近多少期（默认 20，最多 500）")
 	previewCmd.Flags().BoolVar(&prevOpts.AllowPart, "allow-partial-universe", false, "截面因子允许标的不完整")
+	previewCmd.Flags().StringVar(&prevOpts.Params, "params", "", `成员参数 JSON 或 @文件（ParamValue 映射），如 '{"window":{"default_value":20}}'`)
 
 	var actOpts udfActivateOptions
 	activateCmd := &cobra.Command{

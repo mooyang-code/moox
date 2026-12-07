@@ -25,7 +25,7 @@ func init() {
 				timeFlag("backfill-from", "backfill_from", "回补起点（归档起点），RFC3339，建好后不能改；为空取线上保留期起点；保留期为 forever 时必填", false),
 				boolFlag("disabled", "disabled", "创建后先停用"),
 				strFlag("dir-name", "dir_name", "目录名（小写字母、数字与连字符，最长 64）；为空取 prepare 给出的建议值。建好后不能改")}},
-		rpcSpec{Path: []string{"archive", "tasks", "update"}, Short: "启停归档任务", Service: archiveMgrService, Method: "UpdateArchiveTask", SpaceField: "space_id",
+		rpcSpec{Path: []string{"archive", "tasks", "update"}, DestructiveIf: fieldEquals("status", "disabled"), Short: "启停归档任务（停用时默认只预览，--yes 才执行）", Service: archiveMgrService, Method: "UpdateArchiveTask", SpaceField: "space_id",
 			Flags: []rpcFlag{datasetID,
 				strFlag("status", "status", "enabled 或 disabled；重新启用后从原位点继续跟随")}},
 		rpcSpec{Path: []string{"archive", "tasks", "delete"}, Short: "删除没有分区的任务（默认只预览，--yes 才执行）", Service: archiveMgrService, Method: "DeleteArchiveTask", SpaceField: "space_id", Destructive: true,

@@ -33,9 +33,15 @@ func TestCollectorSubjectExclusionCommands(t *testing.T) {
 	require.ErrorContains(t, err, "--expires-in")
 	assert.Zero(t, gw.calls)
 
-	before := time.Now()
 	out, _, err := runSpecCommand(t, specByPath(t, "collector", "subjects", "exclude"),
 		"--space-id", "crypto", "--subjects", "BTC-USDT", "--market", "swap", "--reason", "公告下架", "--expires-in", "72h")
+	require.NoError(t, err)
+	assert.Equal(t, "SetSubjectExclusions", parsePreview(t, out)["method"])
+	assert.Zero(t, gw.calls)
+
+	before := time.Now()
+	out, _, err = runSpecCommand(t, specByPath(t, "collector", "subjects", "exclude"),
+		"--space-id", "crypto", "--subjects", "BTC-USDT", "--market", "swap", "--reason", "公告下架", "--expires-in", "72h", "--yes")
 	require.NoError(t, err)
 	var req map[string]any
 	require.NoError(t, json.Unmarshal(gw.bodies["SetSubjectExclusions"], &req))
