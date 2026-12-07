@@ -13,7 +13,7 @@ func init() {
 	rpcGroupShort["factor recalc"] = "历史补算作业"
 
 	factorFlags := []rpcFlag{
-		strFlag("factor-id", "factor.factor_id", "因子 ID"),
+		reqFlag("factor-id", "factor.factor_id", "因子 ID"),
 		strFlag("name", "factor.name", "因子名称"),
 		strFlag("category-id", "factor.category_id", "所属分类 ID"),
 		fileFlag("spec-file", "factor.spec", "因子表达式 YAML 文件；- 为标准输入", false),
@@ -34,7 +34,7 @@ func init() {
 		rpcSpec{Path: []string{"factor", "preview"}, Short: "在真实数据上试算因子表达式（不落库）", Service: factorMgr, Method: "PreviewFactor",
 			Flags: []rpcFlag{strFlag("task-id", "task_id", "取数据的因子计算任务"), fileFlag("spec-file", "spec", "因子表达式 YAML 文件；- 为标准输入", true),
 				listFlag("subject", "subjects", "展示的标的，可重复或逗号分隔"), intFlag("periods", "periods", "最近多少期"), strFlag("factor-id", "factor_id", "因子 ID"),
-				boolFlag("allow-partial-universe", "allow_partial_universe", "截面因子允许标的不完整"), jsonFlag("params", "params", "成员参数 JSON"), jsonFlag("udf-versions", "udf_versions", "自定义算子版本 JSON")}},
+				boolFlag("allow-partial-universe", "allow_partial_universe", "截面因子允许标的不完整"), jsonFlag("params", "params", `成员参数 JSON（ParamValue 映射），如 '{"window":{"default_value":20,"overrides":{"BTC-USDT":30}}}'`), jsonFlag("udf-versions", "udf_versions", "自定义算子版本 JSON")}},
 		rpcSpec{Path: []string{"factor", "purge-dataset"}, Short: "删除没有因子任务引用的孤立因子结果数据集（行与元数据，不可恢复；默认只预览，--yes 才执行）", Service: factorMgr, Method: "PurgeResultDataset", Destructive: true, SpaceField: "space_id",
 			Flags: []rpcFlag{reqFlag("dataset-id", "dataset_id", "因子结果数据集 ID")}},
 		rpcSpec{Path: []string{"factor", "functions"}, Short: "列出表达式里可用的函数", Service: factorMgr, Method: "ListFactorFunctions", NoSpace: true},

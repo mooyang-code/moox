@@ -51,6 +51,11 @@ func TestCollectorStatusAndHistorySeedSpecs(t *testing.T) {
 
 	out, _, err = runSpecCommand(t, specByPath(t, "collector", "history-seed", "skip"), "--space-id", "stockus", "--dataset-id", "kline_5m")
 	require.NoError(t, err)
+	assert.Equal(t, "SkipHistorySeed", parsePreview(t, out)["method"])
+	assert.NotContains(t, gw.methods, "SkipHistorySeed")
+
+	out, _, err = runSpecCommand(t, specByPath(t, "collector", "history-seed", "skip"), "--space-id", "stockus", "--dataset-id", "kline_5m", "--yes")
+	require.NoError(t, err)
 	assert.Contains(t, out, `"skipped": 2`)
 	assert.JSONEq(t, `{"space_id":"stockus","dataset_id":"kline_5m"}`, string(gw.bodies["SkipHistorySeed"]))
 }

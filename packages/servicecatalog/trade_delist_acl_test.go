@@ -3,12 +3,12 @@ package servicecatalog
 import "testing"
 
 // 下架名单与下架记录的调用方边界：下架处理在 Trade 进程内完成，这几个方法都没有机器调用方；
-// 管理台能解除禁止和预览持有者，moox-cli 只读；名单、持有者与下架记录的查询是只读方法。
+// 管理台与 moox-cli 均可解除禁止（CLI 须预览并由用户确认），名单、持有者与下架记录的查询是只读方法。
 func TestTradeDelistMethodsCallerBoundary(t *testing.T) {
 	c := mustCatalog(t)
 	const service = "trpc.moox.trade.TradeConsoleService"
 	allowed := map[string]map[string]bool{
-		"UnblockInstrument":      {"console": true},
+		"UnblockInstrument":      {"console": true, "moox-cli": true},
 		"ListBlockedInstruments": {"console": true, "moox-cli": true},
 		"ListInstrumentHolders":  {"console": true, "moox-cli": true},
 		"ListDelists":            {"console": true, "moox-cli": true},
