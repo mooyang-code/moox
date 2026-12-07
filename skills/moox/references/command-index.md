@@ -11,8 +11,10 @@
 | 命令 | 说明 |
 | --- | --- |
 | `archive overview` | worker、正在执行的运行与告警总览 |
+| `archive partitions download` | 经归档 worker 数据端口流式下载分区文件并校验 SHA-256（本地已存在时默认预览，--yes 才覆盖） |
 | `archive partitions get` | 查看分区详情（状态、文件、sha256、预览） |
 | `archive partitions list` | 列出分区 |
+| `archive recent` | 经归档 worker 数据端口查看暂存库中指定标的最近若干行 |
 | `archive runs cancel` | 取消排队中或运行中的运行 |
 | `archive runs get` | 查看一次运行（含无法补齐的区间） |
 | `archive runs list` | 列出归档运行记录（manual、range、import） |
@@ -88,6 +90,12 @@
 | `config set` | 修改 moox.toml 或 moox.secrets.toml 里一个已有的单值配置（默认只预览） |
 | `config unset` | 删掉 moox.toml 或 moox.secrets.toml 里若干已有的单值配置（默认只预览） |
 
+## console：Web 管理台：用系统默认浏览器打开指定管理页面
+
+| 命令 | 说明 |
+| --- | --- |
+| `console open` | 在系统默认浏览器中打开管理台指定页面（默认 home；密钥和通知渠道的增删改请在页面完成） |
+
 ## data：量化数据读写工具
 
 | 命令 | 说明 |
@@ -127,9 +135,15 @@
 | `factor category upsert` | 新建或修改因子分类 |
 | `factor create` | 创建因子定义（表达式写在 --spec-file 里，写法见 skill 的 factor-dsl） |
 | `factor delete` | 删除因子定义（默认只预览，--yes 才执行） |
+| `factor engine check-subject` | 检查标的是否在因子引擎本地数据集的标签范围内 |
+| `factor engine series-bounds` | 查看标的在因子引擎本地存储的最早与最新时间边界 |
+| `factor engine series-fields` | 查看因子引擎视角下数据集的字段类型与缺期填充规则 |
 | `factor functions` | 列出表达式里可用的函数 |
 | `factor import` | 按目录批量导入因子定义（目录下全部 *.yaml；任一因子已存在或编译失败时整批拒绝） |
 | `factor list` | 列出因子定义 |
+| `factor local check` | 离线编译检查 YAML 因子库文件，输出类型、输入列、回看期与规范文本 |
+| `factor local eval` | 离线在本地 K 线 CSV 上试算因子表达式并输出 CSV |
+| `factor local functions` | 离线列出因子表达式支持的全部函数（与引擎同源） |
 | `factor member add` | 给计算任务加因子成员（固定参数用 --param 名=数值；传 --status enabled 可一步加入并启用） |
 | `factor member disable` | 停用因子成员（默认只预览，--yes 才执行） |
 | `factor member enable` | 启用因子成员 |
@@ -239,6 +253,8 @@
 | 命令 | 说明 |
 | --- | --- |
 | `monitor arrival` | 数据到达历史：某天每个周期何时到达 |
+| `monitor channel list` | 列出已配置的告警通知渠道（Webhook 地址已脱敏，不含签名密钥） |
+| `monitor channel open` | 在系统默认浏览器中打开管理台「资源与运维 › 监控告警」配置通知渠道 |
 | `monitor health` | 健康总览：各模块、数据新鲜度与待处理项（排障先看 doctor alerts） |
 | `monitor host-metrics` | 主机资源指标的历史曲线 |
 | `monitor hosts` | 列出各主机最近一次资源上报（每台主机一行） |
@@ -251,6 +267,7 @@
 | 命令 | 说明 |
 | --- | --- |
 | `secret list` | 列出密钥（只含打码后的信息） |
+| `secret open` | 在系统默认浏览器中打开管理台「系统设置 › 密钥管理」页面（新建、修改、启停、删除密钥） |
 | `secret show` | 查看一个密钥的元信息（值已打码） |
 
 ## setup：部署与初始化：主机、组件部署、防火墙、发布与初始数据
@@ -267,6 +284,7 @@
 | `setup operator` | 准备这台电脑的操作身份：生成 moox-cli 的签名私钥；--register 把公钥登记到已经装好的控制机 |
 | `setup package-components` | 按服务目录把编译好的 Linux 二进制打成每个组件一个包（发布脚本用） |
 | `setup restart` | 重启一个组件（systemctl --user restart；已被停用的组件会被拉起但不恢复开机自启，要恢复用 start-component）（默认只预览） |
+| `setup restore` | 从本机 moox.backup 独立恢复密钥与告警渠道（默认只预览，--yes 才执行） |
 | `setup start-component` | 恢复一个被停掉的组件并开机自启（systemctl --user enable --now）（默认只预览） |
 | `setup start-space` | 启动一个空间：启用采集任务，导入默认因子任务，创建默认示例策略；部署了 Trade 时 crypto、A 股、港股、美股的示例挂默认模拟组合并直接按目标下单 |
 | `setup status` | 只读查看各主机的部署状态：version.json 里的版本，以及每个组件的用户服务是否在运行 |

@@ -19,17 +19,18 @@ import (
 )
 
 type hostFakeSSH struct {
-	ran        [][]string
-	result     setupssh.Result
-	runErr     error
-	remoteFile bool // test -e 是否成功
-	uploaded   []byte
-	uploadedTo string
-	uploadMode fs.FileMode
-	download   string
-	forwarded  []string
-	closed     bool
-	runHook    func(argv []string) (setupssh.Result, error) // 非空时优先于默认行为
+	ran         [][]string
+	result      setupssh.Result
+	runErr      error
+	remoteFile  bool // test -e 是否成功
+	uploaded    []byte
+	uploadedTo  string
+	uploadMode  fs.FileMode
+	download    string
+	downloadErr error
+	forwarded   []string
+	closed      bool
+	runHook     func(argv []string) (setupssh.Result, error) // 非空时优先于默认行为
 }
 
 func (h *hostFakeSSH) Check(context.Context) error { return nil }
@@ -44,6 +45,9 @@ func (h *hostFakeSSH) Upload(_ context.Context, src io.Reader, _ int64, dst stri
 }
 func (h *hostFakeSSH) Download(_ context.Context, _ string, dst io.Writer) (int64, error) {
 	n, err := io.WriteString(dst, h.download)
+	if h.downloadErr != nil {
+		return int64(n), h.downloadErr
+	}
 	return int64(n), err
 }
 func (h *hostFakeSSH) Run(_ context.Context, argv []string, _ io.Reader) (setupssh.Result, error) {
@@ -160,4 +164,18 @@ func TestHostGetWritesFileAndProtectsExisting(t *testing.T) {
 	require.NoError(t, err)
 	raw, _ = os.ReadFile(local)
 	assert.Equal(t, "new", string(raw))
+}
+
+func TestHostGetStreamingCleansTempFileOnFailure(t *testing.T) {
+	fake := &hostFakeSSH{download: "partial-bytes", downloadErr: errors.New("stream reset")}
+	useHostFake(t, fake)
+	dir := t.TempDir()
+	local := filepath.Join(dir, "big.bin")
+	_, _, err := runHostCommand(t, "get", "--host", "storage", "/var/log/big.bin", local)
+	require.ErrorContains(t, err, "stream reset")
+	_, statErr := os.Stat(local)
+	assert.True(t, os.IsNotExist(statErr), "流式下载中断后不得落盘目标文件")
+	entries, readErr := os.ReadDir(dir)
+	require.NoError(t, readErr)
+	assert.Empty(t, entries, "流式下载失败后必须清理同目录临时文件")
 }

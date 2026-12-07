@@ -11,6 +11,7 @@ func init() {
 	rpcGroupShort["factor task"] = "因子计算任务"
 	rpcGroupShort["factor member"] = "计算任务的因子成员"
 	rpcGroupShort["factor recalc"] = "历史补算作业"
+	rpcGroupShort["factor engine"] = "因子引擎：本地时序边界与字段探查（经网关访问 EngineControl）"
 
 	factorFlags := []rpcFlag{
 		reqFlag("factor-id", "factor.factor_id", "因子 ID"),
@@ -85,5 +86,12 @@ func init() {
 			Flags: []rpcFlag{reqFlag("job-id", "job_id", "作业 ID")}},
 		rpcSpec{Path: []string{"factor", "recalc", "cancel"}, Short: "取消补算作业", Service: factorMgr, Method: "CancelRecalcJob",
 			Flags: []rpcFlag{reqFlag("job-id", "job_id", "作业 ID")}},
+
+		rpcSpec{Path: []string{"factor", "engine", "series-bounds"}, Short: "查看标的在因子引擎本地存储的最早与最新时间边界", Service: engineControl, Method: "GetSeriesBounds", NoSpace: true,
+			Flags: []rpcFlag{reqFlag("space-id", "space_id", "空间 ID"), reqFlag("dataset-id", "dataset_id", "数据集 ID"), reqFlag("frequency", "frequency", "频率，如 1m、1d"), reqFlag("subject-id", "subject_id", "标的 ID")}},
+		rpcSpec{Path: []string{"factor", "engine", "series-fields"}, Short: "查看因子引擎视角下数据集的字段类型与缺期填充规则", Service: engineControl, Method: "GetSeriesFields", NoSpace: true,
+			Flags: []rpcFlag{reqFlag("space-id", "space_id", "空间 ID"), reqFlag("dataset-id", "dataset_id", "数据集 ID"), reqFlag("frequency", "frequency", "频率，如 1m、1d")}},
+		rpcSpec{Path: []string{"factor", "engine", "check-subject"}, Short: "检查标的是否在因子引擎本地数据集的标签范围内", Service: engineControl, Method: "CheckSeriesSubject", NoSpace: true,
+			Flags: []rpcFlag{reqFlag("space-id", "space_id", "空间 ID"), reqFlag("dataset-id", "dataset_id", "数据集 ID"), reqFlag("subject-id", "subject_id", "标的 ID")}},
 	)
 }

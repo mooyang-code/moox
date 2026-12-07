@@ -126,11 +126,26 @@ func mountCommands(root *cobra.Command) {
 		if err != nil || factor == root {
 			panic("命令组 factor 不存在")
 		}
-		factor.AddCommand(newFactorImportCommand())
+		factor.AddCommand(newFactorImportCommand(), newFactorLocalCommand())
 		fetchPlan, _, err := root.Find([]string{"collector", "fetch-plan"})
 		if err != nil || fetchPlan == root {
 			panic("命令组 collector fetch-plan 不存在")
 		}
 		fetchPlan.AddCommand(collectorFetchPlanPauseCmd)
+		secret, _, err := root.Find([]string{"secret"})
+		if err != nil || secret == root {
+			panic("命令组 secret 不存在")
+		}
+		secret.AddCommand(newSecretOpenCommand())
+		archiveGroup, _, err := root.Find([]string{"archive"})
+		if err != nil || archiveGroup == root {
+			panic("命令组 archive 不存在")
+		}
+		archiveGroup.AddCommand(newArchiveRecentCommand())
+		archivePartitions, _, err := root.Find([]string{"archive", "partitions"})
+		if err != nil || archivePartitions == root {
+			panic("命令组 archive partitions 不存在")
+		}
+		archivePartitions.AddCommand(newArchivePartitionsDownloadCommand())
 	})
 }
