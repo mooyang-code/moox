@@ -1,6 +1,6 @@
 # 构建
 
-构建一律在本机进行，环境准备、各系统的前置依赖、构建与发布步骤见 [`docs/构建手册.md`](../../../docs/构建手册.md)。
+构建一律在本机进行，环境准备、各系统的前置依赖、构建与发布步骤见仓库 `docs/构建手册.md`。
 
 最常用的几条（在仓库根目录运行）：
 
@@ -15,6 +15,7 @@ bash scripts/build/build-linux-local.sh admin collector storage-primary
 ./scripts/build/build.sh cli
 ```
 
+- 构建 `admin` 时默认通过 Docker 自动构建并嵌入管理台前端（`scripts/build/build-web-docker.sh`），无需在本机单独安装 Node.js。
 - Go 版本以仓库根的 `.go-version` 为准，构建脚本要求完全一致；没有就运行 `bash scripts/build/install-go.sh`。
 - 构建目标即 `scripts/build/build.sh` 的参数，`build-linux-local.sh` 不支持 `all`，要逐个写明目标。
 - 边界检查：`make check-boundaries`；推送前的本地预检：`bash scripts/ci/local-verify.sh`。

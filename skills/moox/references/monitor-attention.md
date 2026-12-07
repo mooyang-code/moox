@@ -1,7 +1,6 @@
 # 首页提示“N 项需要处理”的排查（Agent 用）
 
-用户说首页提示“有问题需要处理”、监控告警、数据“长时间未更新”、某个组件或主机异常时，按这里的流程查：先取清单，再逐项判断是真问题、残留还是瞬时，
-最后处理并复核。全程只读，处理动作按下面各条的说明做，破坏性运维（重置 View、清数据）另行向用户确认，见 [`cli-operations.md`](cli-operations.md)。
+用户说首页提示“有问题需要处理”、监控告警、数据“长时间未更新”、某个组件或主机异常时，按这里的流程查：先取清单，再逐项判断是真问题还是瞬时现象，最后处理并复核。全程只读诊断，破坏性运维（重置 View、清数据、停用任务等）另行向用户确认，见 [`cli-operations.md`](cli-operations.md)。
 
 ## 首页“需要处理”由什么组成
 
@@ -9,69 +8,147 @@
 
 | 来源 | 内容 | 怎么看 |
 | --- | --- | --- |
-| 监控告警 | Monitor 当前未恢复的告警（`alerts`） | `moox-cli doctor alerts` |
-| 数据 | 告警之外仍不健康的数据集（落后、停止上报） | `moox-cli doctor alerts` |
-| 策略 | 策略实例降级、目标过期等 | 控制台策略页，或 moox-cli 的策略命令 |
-| 因子 | 因子任务计算降级、落后 | 控制台因子页，或 `moox-cli factor task status` |
+| 监控告警 | Monitor 当前未恢复的告警（`alerts`） | `./bin/moox-cli doctor alerts` |
+| 数据 | 告警之外仍不健康的数据集（落后、停止上报） | `./bin/moox-cli doctor alerts` |
+| 策略 | 策略实例降级、目标过期等 | `./bin/moox-cli strategy instance list --space-id <空间>` |
+| 因子 | 因子任务计算降级、落后 | `./bin/moox-cli factor status` / `factor task status` |
 
-`doctor alerts` 基于 Monitor 概览，除当前告警与数据集外，还列出不健康的业务检查、组件和主机（`business_check`、`component`、`host`）。首页直接读取的策略实例与因子任务细节仍需另外查看，报告末尾的“注”会提醒。
+`doctor alerts` 基于 Monitor 概览，除当前告警与数据集外，还列出不健康的业务检查、组件和主机（`business_check`、`component`、`host`）。
 
-## 流程
+## 排查流程
 
-1. **取清单**（只读，经 `moox.toml` 里的运维网关；Agent 不读 `moox.toml`，由 CLI 自己读取）：
+1. **取清单**（只读，经 `moox.toml` 里的操作员网关）：
 
    ```bash
    ./bin/moox-cli doctor alerts --format text      # 给人看
    ./bin/moox-cli doctor alerts                    # JSON，给 Agent 逐项处理
    ```
 
-   退出码：0 没有问题，1 只有警告（降级），2 有严重问题，3 无法判断。每一项带 `source`（alert、dataset、business_check、component、host）、
-   `severity`（critical、warning、info）、原因、原始信息和一条常见原因提示。`info` 只提示（例如因子“积累中”），不算故障。
-   只看某个空间用 `--space-id crypto`；余额对账、交易、采集等关注项与空间无关，归在 `mooxsys` 下。
-   同一类 doctor 还有 `doctor bootstrap`（安装后自检：核对本机/SSH 事实与 Monitor 总览中的上报、就绪与严重告警），
-   清单里查不出原因时再用它。
+   退出码：`0` 没有问题，`1` 只有警告（降级），`2` 有严重问题，`3` 无法判断。`info` 只提示（如因子“积累中”），不算故障。
+   只看某个空间用 `--space-id crypto`；各模块 `attention:*` 关注项与空间无关，归在 `mooxsys` 下。
+   安装后或需要交叉核对本机 `/readyz` 与进程事实时，用 `./bin/moox-cli doctor bootstrap --node <主机ID>`。
 
-2. **判断每一项是真问题、残留还是瞬时**，对照下面的“常见原因与处理”。先看起始时间：几分钟内的多半是重启或发布造成的瞬时现象。
+2. **查日志首选日志中心（`logs query`）**：
+   优先使用 `./bin/moox-cli logs query --component <组件> --important --since 1h` 定位错误、关键事件与链路号（写法见 [`logs-query.md`](logs-query.md)）；仅当日志中心不可用或需看标准错误崩溃输出时，回退用 `./bin/moox-cli setup logs --host <主机> --component <组件>`。
 
-3. **需要更深一层时**，用只读的数据库检查（经 SSH 公钥；`--host` 给控制机的 SSH 目标，取 `moox.toml` 里控制机的 SSH 用户与地址）：
+3. **深度核对 Monitor 库与通知推送失败（只读）**：
+   当需要排查 Monitor 内部检查状态或告警推送失败（`send_failed`）时，运行脚本（优先用 `--file ./moox.toml` 自动复用 `moox-cli host exec` 的 SSH 端口与私钥，也兼容 `--host <user@ip> [-i key] [-p port]`）：
 
    ```bash
-   skills/moox/scripts/monitor-db-check.sh --host <用户>@<控制机地址>
+   skills/moox/scripts/monitor-db-check.sh --file ./moox.toml
    ```
 
-   它列出：未恢复的告警状态和各自最近一次检查结果、检查概况、失效但还没被清理的自动检查、没有检查的孤儿默认规则、
-   静默超过 2 分钟的视图序列、清理定时器的日志。契约测试是 `skills/moox/scripts/test-monitor-db-check.sh`。
+   它输出：未恢复告警与最近检查结果、各类检查概况、近 24 小时 `t_monitor_alert_events` 中 `c_event_type = 'send_failed'` 的推送失败记录、日志中告警推送错误、主机快照时间线及组件上报新鲜度。
 
-4. **处理后复核**：重新跑 `doctor alerts`，预期退出码 0。残留项要说明等多久会自愈（见下），不要用重启组件去“催”。
+4. **处理后复核**：重跑 `./bin/moox-cli doctor alerts`，确认退出码为 `0`（或仅剩可解释的预期降级）。
 
-## 常见原因与处理
+---
 
-先看 `alerts`（当前告警）；`incidents`（最近 48 小时的告警经过）里没有恢复记录的条目不一定还在告警，要看它的 `active` 字段，
-不要把历史当成现状。
+## 一、4 类非 `attention` 基础检查
 
-| 现象 | 原因 | 处理 |
+| 检查前缀 / 名称 | 触发条件与含义 | 排查与处理 |
 | --- | --- | --- |
-| 已停用的策略实例、已删除的视图或数据集还留着告警，或显示“数据生产端长时间未更新”（`producer stale`） | 指标与自动检查可能在下一次上报、评估或清理前仍保留；已停用的策略实例可以用 `strategy instance delete` 删除 | 已自动处理，等即可：新版 Storage（进程重启后生效）删除 View 后不再导出它的水位指标；Monitor 对指向已删除数据集的视图序列不显示（Storage 读取失败时按“还在”处理）；Monitor 的检查由每轮评估按事实生成，对象不再存在时检查当轮删除（在告警的推一条“已恢复”）；上报方停止上报期间它的检查保持原状态，以组件“停止上报”告警为准。**不要手改 `monitor.db`**（没有规则表，也没有要手工清理的残留） |
-| Storage 或视图的数据集报 `producer stale` | Storage 主服务或视图进程整体停止上报（只有进程停了才报；进程在、数据集只是没有新提交时不报，由数据新鲜度判断） | 看 `setup status`、`monitor hosts` 确认 storage-primary / storage-view 是否在运行，按组件故障处理 |
-| 重启或发布期间，采集、采集计划、“采集任务清单控制面数据过期”、某组件探针失败 | 依赖的服务重启或发布中，暂时不可用；Monitor 评估时读不到 | 几分钟内自愈，等 2～3 个评估周期（约 1～3 分钟）再看；不要因此去重启别的组件 |
-| 主机“失联”（检查 ID 以 `presence` 结尾）或“host-agent 停止上报”（检查 ID 以 `agent` 结尾） | 主机采集代理超过 3 分钟没上报；主机网关也停报时判整机失联，网关仍在上报时判 HostAgent 停报。Monitor 刚启动的 3 分钟内不判定；除控制机外的主机同时失联、它们上面的组件同时停止上报，多半是控制机的主机网关停了（非控制机的上报都要经过它） | 看当前 `alerts`；只在 `incidents` 里出现的是历史。持续存在时按原因检查主机、host-agent 和主机网关（先看 `host-gateway（control）` 那一条） |
-| “策略参数投递滞后”（`attention:strategy:param_delivery_stale`）告警 | 策略上报的关注项列出了实例：实例在运行、任务有可变成员，但连续多期（默认 10）结果都没有把下一期参数送达因子侧 | 看对应策略实例的结果里 `c_params_error` 与 FactorMgr 是否可达、参数提交是否被拒绝；规则见 [`docs/模块/因子.md`](../../../docs/模块/因子.md) 第 11 节 |
-| 新建的因子任务一直没有结果 | 引擎在计算前检查每个任务：窗口没载入完、本地序列不足最长回看（可变成员按参数上限）、变更日志断档等检查不过时不计算；窗口载入后自动开始，不需要命令 | 不是故障：看 `factor task status --task-id <任务>` 给出的没通过项和处理办法，需要时导入历史（见初始数据导入） |
-| 交易关注项（检查 ID 形如 `attention:trade:*`）：目标被拒绝（`target_rejected`）、组合账户自动暂停（`auto_paused`）、目标持续阻塞（`target_blocked`）、执行账户持续未就绪（`account_not_ready`）、目标连续过期（`target_expired`）、同一目标内反向下单（`target_reversal`）、接口限流（`rate_limited`）、成交额异常偏高（`turnover_high`）、下单结果未知偏多（`unknown_results`）、合约保证金率过低（`margin_ratio_low`）、密钥检测发现阻断项（`inspection_blocked`）、密钥检测连续失败（`inspection_failing`）、合约钱包可划转资金不足（`transfer_shortfall`）、钱包划转或归集出问题（`transfer_failing`）、估值降级（有持仓取不到价）（`valuation_degraded`）、清仓结束时有子单没收拾掉，需人工核对（`flatten_orders_unsettled`）、过期目标的挂单持续撤不下来（`release_orders_stuck`）、标的已下架的订单需人工核对成交（`orders_instrument_gone`）、本机时钟与交易所相差过大（`clock_skew`）、交易所账户里有逐仓持仓（`isolated_position`）、成交没能记进账本，账户卡在同一笔（`fill_ingest_failed`）、调仓运行失败（`rebalance_failed`） | Trade 每 30 秒按库里的状态和近期记录重新计算并上报 `moox_attention_active`。`rebalance_failed` 表示某个组合的目标收敛（调仓）运行出错：detail 写组合名、首次失败时刻与原因，下一次收敛跑完即消除；组合暂停、目标被删不算失败，会就地清掉记录；会话授权变化（策略停用释放会话）这一次没判出结果，记录原样留着；最后一次失败之后 1 小时没有新的失败也自动消失。`margin_ratio_low` 表示币安或 OKX 生产环境的实盘永续账户保证金率跌破阈值，风控已暂停组合并按比例减仓（同时会有 `auto_paused`），持续到用户恢复为止；账户类型还没检测写入的实盘永续账户不监控，只在日志里提示一次（模拟盘、测试网不监控）。`valuation_degraded` 表示受管资产取不到价（标的已下架、状态不可交易、交易所确认标的不存在，或暂时取价失败但有最后已知价），权益按最后已知价计、没有就按 0 计，不阻断权益采样和组合交易；detail 只带账户和资产。`transfer_failing` 的 detail 是固定文字，划转编号和金额只在 Trade 日志正文里。`flatten_orders_unsettled` 表示整组清仓、减仓或下架清仓结束时有子单没收拾掉（收尾满 30 分钟仍解析不出结果或一直读写不了子单，或交易所确认标的已不存在），动作已照常结束。`release_orders_stuck` 表示过期目标（含停用策略后关闭会话缩短了有效期的目标）的挂单连续撤不下来超过 10 分钟（多半是执行账户的会话一直建不起来或凭证失效），Trade 执行器的过期路径仍在每 5 秒重试；失败期间每次重试都刷新，由账户同步确认撤单结果后才消失，目标被新会话的目标取代后约 5 分钟消失。到交易所手工撤单只能防止成交，本地订单仍是挂单，关注项不会因此消失。`orders_instrument_gone` 表示账户同步发现订单的标的已下架、交易所查不到：未结束的单已按过期结束并释放资金预留；累计成交领先已入账成交明细的单（含已结束的单）成交明细已经拉不到，缺口按已入账值收掉；持仓、余额以交易所同步为准。`flatten_orders_unsettled`、`orders_instrument_gone` 两项按事件上报，约 5 分钟后自动消失，告警消失不代表已处理。`clock_skew` 表示下单或查询遇到时间戳超窗（币安 -1021、OKX 50102），订单按结果未知处理；按事件上报，约 5 分钟后自动消失。`isolated_position` 表示交易所账户里有逐仓持仓（moox 只支持全仓单向）：该持仓不入投影，所在组合已暂停（原因里有标的），按事件上报，逐仓持仓平掉后约 5 分钟自动消失 | `moox-cli trade logical show --space-id <空间> --logical-account-id <ID>` 看暂停原因，`trade actions --space-id <空间> --logical-account-id <ID> --action-type REDUCE` 看减仓结果；Agent 不恢复组合：把读数和减仓结果告诉用户，由用户确认安全后在管理台手动恢复。`valuation_degraded`：用 `trade positions` 看这个账户的资产，`trade holders` 看是否是下架标的的零头，把情况告诉用户，由用户决定是否在交易所处理这些资产；Agent 不代为卖出。`transfer_failing` 处理见 [`api-recipes.md`](api-recipes.md) 的“人工结束钱包划转记录”。`flatten_orders_unsettled`：detail 里有组合和动作号，用 `trade action --space-id <空间> --action-id <动作号>` 看结果里的 `manual_check_child_order_ids`，Trade 日志（`setup logs --host <Trade 所在主机> --component trade --lines 2000` 搜“交易关注项”）里也有单号。`orders_instrument_gone`：标的下架后交易所已查不到这些单，Trade 把未结束的按过期结束（原因写明“需人工核对”）、把成交缺口按已入账值收掉（详情写着“成交明细缺失”），持仓、余额以交易所同步为准；在 Trade 日志里搜“交易关注项”拿到单号，告诉用户到交易所核对这些单的实际成交。`release_orders_stuck`：在 Trade 日志里搜“交易关注项”看失败原因，用 `trade order list --space-id <空间> --logical-account-id <ID> --owner-type TARGET --only-open` 找这个组合还没结束的目标单，用 `trade account show` 看执行账户的状态和就绪原因，把情况告诉用户：要恢复凭证，或让执行账户的会话建起来，由账户同步确认撤单结果后关注项才会消失；用户到交易所手工撤单只能防止成交，关注项不会因此消失；Agent 不代为撤单。`flatten_orders_unsettled`、`orders_instrument_gone` 两项都把单号告诉用户，请用户到交易所核对这些单是否还挂着、成交了多少，Agent 不代为撤单或下单。`clock_skew`：请用户检查 Trade 所在主机的 NTP 校时，Agent 不改主机时间设置。`fill_ingest_failed`：detail 里有订单号和原因，把情况告诉用户核对订单与成交，Agent 不改订单状态。`isolated_position`：把标的告诉用户，请用户到交易所平掉逐仓持仓或改成全仓，Agent 不代为平仓；组合由用户确认后手动恢复。`rebalance_failed`：detail 里有组合名和首次失败的原因，用 `trade logical target --space-id <空间> --logical-account-id <ID>` 看当前目标，在 Trade 日志里按组合搜收敛失败的完整报错；取价、交易所接口一类的临时失败下一次收敛就会消除。其余各项按 detail 里的组合和原因查对应的目标、账户与订单（`trade logical target`、`trade account show`、`trade order list`） |
-| 下架处理关注项（检查 ID `attention:trade:delist_detected`、`attention:trade:delist_failed`） | Trade 收到新的下架记录时，有组合持有或有账户没能判断是否持有，报 `delist_detected`（约 3 分钟，相当于一条通知）。`delist_failed` 有四种情况：进行中的下架记录当前轮有清仓动作失败或只平了一部分；当前轮有组合 30 分钟还没能发起清仓（组合一直忙，或组合里没有这个交易所的成员、成员标的表里解析不到）；下架事件消费者 3 分钟以上没在运行（只在启用 EventBus 时）；核对失败（下架后仍有持有或有账户没能判断）的记录在结束后 24 小时内 | `moox-cli trade delist list --active-only` 看进行中的记录、各轮各组合的动作号与状态，`trade action --space-id <空间> --action-id <动作号>` 看清仓结果。失败的清仓 Trade 会每 10 分钟用同一个动作号自动重发、到下一轮再规划，不用手工处理；核对失败是终态，把记录的结果（仍持有的组合、零头、没能判断的账户）告诉用户，由用户决定是否在交易所处理，Agent 不代为卖出。消费者没运行时看 Trade 日志里的“trade delist consumer”，多半是 EventBus 连不上或凭据权限不对 |
-| Collector 关注项（检查 ID 形如 `attention:collector:*`）：`delist_source_failed`、`delist_readonly_key_missing`、`event_outbox_stuck`、`eventbus_consumer_failed`、`eastmoney_cooling_down`、`subject_tag_unhealthy` | `subject_tag_unhealthy` 是内置标的标签（种子导入的 `binance_spot`、`cn_hs300`、`hk_hsi` 等）的巡检：每分钟同步一轮之后按最近一次结果上报，detail 按问题归类列出标签（最近一次刷新失败、标签下没有可用的采集对象、上次刷新距今超过 3 个同步周期）。人工建的标签不巡检。Collector 的下架检测每 10 分钟轮询币安现货下架计划、币安 U 本位合约信息、OKX 现货与永续的产品信息，上报 `moox_attention_active`。某个来源连续失败 3 次是 `delist_source_failed`（多半是出口代理、域名白名单或交易所接口变动）；同一个 `delist_source_failed` 也在来源返回的条目被校验拒绝时出现（detail 写着“有下架条目被校验拒绝、没有发布（可能漏报）”：交易所、市场不对，或代码带冒号等，这些条目没有发布，等于漏报；代码大小写不同不算，会自动统一成大写）；读不到币安只读 Key 是 `delist_readonly_key_missing`（只算 warning，业务检查显示“需关注”，不挡 `setup verify`），币安现货来源本轮跳过，下一轮继续尝试；没配交易机时 Collector 的 `delist.auto_detect` 为 false，不轮询这些来源，也就没有这两项 | 先看 Collector 日志里的“下架检测来源”；缺只读 Key 分两种情况，和用户确认后在管理台「系统设置 › 密钥管理」处理：已有但被禁用的，请用户启用；还没有（或已删除）的，请用户新增一把类别为“交易所”、厂商 `binance`、环境“生产”、勾选“只读”的密钥（按属性自动识别，不依赖固定 ID）。补上或启用后下一轮轮询自动恢复；缺 Key 期间现货下架只能用 `moox-cli collector delist register` 或管理台“交易管理 › 下架名单”页的“手工登记下架”手工登记（登记后到 T−24h 会自动卖出策略持有的仓位；`--yes` 前向用户确认标的和下架时间；演练用 `--paper-only`）。detail 写着“被校验拒绝”时：在 Collector 日志里搜“登记下架通知”的 ERROR，里面有被拒条目的交易所、市场、代码和原因；漏掉的下架用 `collector delist register` 手工登记补上（同样先向用户确认标的和下架时间），再检查来源（接口返回是否变了），来源恢复正常后下一轮告警自动消失。`event_outbox_stuck` 是发件箱最老的事件超过 10 分钟没发布出去（EventBus 连不上或发布被拒），或有无法解码的事件被搁置成死信（detail 里写明条数）：先查 EventBus 是否可达、Collector 日志，死信需要人工看是哪条事件；`eventbus_consumer_failed` 是连上 EventBus 后 K 线合成的消费者连续 3 次创建失败，不影响下架事件发布，看日志里的失败原因（多为流或权限没配好）。`eastmoney_cooling_down` 是 Collector 访问东方财富被限流后，push2 与 push2test 都在主动冷却（连续 5 次传输层失败、或一次 429、403 触发；只算 warning，云函数采集不受影响，标的列表同步真的暂缓；push2 单独冷却时回退 push2test，同步照常，不上报）：什么都不用做，等冷却结束（首次 10 分钟，翻倍，最长 60 分钟）下一次同步探测成功就自动恢复，备用域名已自动换用；不要在冷却期间反复手工同步，也不要重启 Collector；绝不在生产主机上跑没有上限的临时脚本访问东方财富（实测用临时云函数并设请求总数上限，或写进 Collector 复用限流器）；细节见 `docs/模块/采集.md` 第 6a 节。`subject_tag_unhealthy`：用 `moox-cli collector subjects status --space-id <空间>` 看各标签最近一次同步的状态与失败原因、`collector subjects sync --space-id <空间> --tag-id <标签>` 手工同步一次（同步完关注项立即刷新）；刷新失败多半是行情源不可达或被限流，先看 Collector 日志里这个标签的同步错误 |
-| 数据落后（`late_confirmed`、`success stale`、`run stale`） | 生产链路真的慢了：Collector、Storage Primary、View、Factor 之一 | 按 [`view-catchup.md`](view-catchup.md) 分别量 Primary、View、Factor 三段，再决定补算或修复 |
-| 组件“从未收到监控上报”“监控上报已中断” | 进程没起，或上报经网关调不通 Monitor 的 `ReportMetrics`（本机或控制机的主机网关没起、组件不在服务目录里这个方法的调用方名单上） | `moox-cli setup status --host <主机>` 看进程与就绪，`setup logs --host <主机> --component <组件> --journal` 看启动失败的原因；进程在跑时在组件日志里搜 `metrics snapshot report failed` 看上报失败的原因 |
+| **组件上报**：`reporter:<host>:<comp>`、`ready:<host>:<comp>`、`restart:<host>:<comp>` | 已登记部署超过约 2 分钟无上报（严重）、上报未就绪满 60 秒（严重）、10 分钟内重启 3 次（严重）。主机网关快照同步超 90 秒落在 `ready:<host>:host-gateway`。 | `setup status --host <主机>`、`logs query --component <组件> --important`；进程起不来用 `setup logs --host <主机> --component <组件> --journal`。**控制机网关停摆**会导致全部非控制机组件同时报停止上报与失联，先看 `host-gateway（control）`。 |
+| **主机类**：`host:<id>:presence`、`agent`、`cpu`、`memory`、`filesystem_usage` | HostAgent 停报满 3 分钟：网关也停报判整机失联 `presence`（严重），网关仍报判 `agent` 停报（警告）；CPU ≥80%（3 次，恢复 70%）、内存 ≥90%（5 次，恢复 80%）、磁盘 ≥80%（3 次，恢复 75%）。 | `monitor hosts`、`host agent status --host <主机>`；高负载看告警事件附带的 `top_processes`；磁盘满看清理策略或 [`infra-ops.md`](infra-ops.md)。 |
+| **数据与 K 线新鲜度**：`kline_freshness:<空间>:<数据集>:<频率>`、`dataset:*` | 按市场交易日历判“应收最新一根超过允许迟到仍未到”（`late_confirmed`）、`run stale`、`success stale`、`task_result_prepare_stalled`（任务启用超 30 分钟仍未就绪）或 `producer stale`（仅 Storage 主/视图进程整体停报时触发，单序列休市静默不报）。 | 按 [`view-catchup.md`](view-catchup.md) 分别量 Primary、View、Factor 三层水位；数据积累中（`warming`）和历史补齐期（`history_seeding`）不告警。 |
+| **全局常驻巡检**：`calendar_expiry:<市场>`、`metrics_ingest:series_limit` | 交易日历距到期 ≤60 天（`calendar_expiring` 警告）或已过期（`calendar_expired` 严重）；指标新序列达到每小时（2000）/每日（10000）限额 90% 或发生丢弃（警告）。 | 日历到期需升级含最新 `packages/marketcalendar` 的版本；序列超限按文案点名的服务查日志，排查是否有高基数动态标签泄露。 |
 
-## 判定口径（给判断“是不是误报”用）
+---
 
-- Monitor 对一个指标序列 2 分钟没收到就算“停止上报”；Storage 主服务与视图的数据集序列例外，只在上报进程整体停止时才算（它们只在有提交时刷新，休市时可以静默几小时）。
-- 数据新鲜度看“应收的最新一根 K 线晚于允许迟到仍没到”，不看“最近有没有上报”；“积累中”（`warming`）显示降级但不是故障，不告警。
-- 概览里的主机地址等环境信息不要写进回复或文档；`doctor alerts` 的输出本身不含主机地址。
+## 二、全量 47 个模块关注项（`moox_attention_active` / `attention:<服务>:<kind>`）
 
-## 不要做
+所有模块均通过 `moox_attention_active{kind,name,severity,detail}` 上报关注项，Monitor 生成 `attention:<服务>:<kind>` 检查并自动翻译 detail 里的数据集 ID 为中文名。
 
-- 不要手改 `monitor.db`（检查由评估生成、不再产出时当轮删除，没有告警规则表）。
-- 不要把重启当修复手段：重启 Monitor 不会清告警，重启 Storage 会让低频视图空窗。要重启先说明影响并取得用户同意，按 [`source-deploy.md`](source-deploy.md) 的流程。
-- 不要打印凭据、令牌或主机地址；不要读取 `moox.toml`。
-- 清单里的 critical 先于 warning 处理；拿不准是真故障还是瞬时的，先等一两个评估周期再复查，不要连续动手。
+### 1. Admin（2 项，`attention:admin:*`）
+
+| Kind | 级别 | 触发原因 | 排查与处理 |
+| --- | :---: | --- | --- |
+| `certificate_invalid` | critical | 每 10 分钟证书巡检发现 CA 或某台已登记主机（含停用主机）的主机证书缺失、损坏、签名/SAN 不符或已过期。 | 首次装机期间等其他主机部署完后 10 分钟内自动消；已运行主机执行 `setup deploy --host <主机>` 重签并重启 `host-gateway`（含 `eventbus` 时一起重启），见 [`infra-ops.md`](infra-ops.md)。 |
+| `certificate_expiring` | warning | CA 或某台主机的主机证书（5 年有效）距离到期不足 90 天。 | 按 [`infra-ops.md`](infra-ops.md) 第 4.3 节执行 `setup deploy --host <主机>` 并重启 `host-gateway` / `eventbus` 续签。 |
+
+### 2. Archive（4 项，`attention:archive-mgr:*`）
+
+| Kind | 级别 | 触发原因 | 排查与处理 |
+| --- | :---: | --- | --- |
+| `worker_offline` | critical | 有启用的归档任务且 `archive-worker` 超过 2 分钟无心跳（告警约 3.5 分钟）。 | `archive overview` 看最后心跳与主机；检查因子机 `setup status --host factor`、`logs query --component archive-worker` 与到控制机 `11003` 连通性。 |
+| `task_failing` | critical | 归档任务处于异常：距上次成功超「保留期 − 2 天」、累积无法补齐区间、分区登记行数倒退被拒、或启用 S3 后未校验副本超 72 小时。 | `archive tasks list` 看 `health_reason`、`blocked_reason` 与 `unrecoverable`；导入补齐后用 `archive tasks clear-unrecoverable --yes` 清理；详情见 [`archive.md`](archive.md)。 |
+| `object_store_down` | critical | 配置外部 S3 后，worker 每分钟 HEAD 探测连续不可用超过 5 分钟。 | `archive overview` 看 `worker.object_store.probe_error`，在局域网运行 `archive worker check-objectstore` 排查网络/桶/密钥权限。 |
+| `task_ensure_failed` | critical | 每 5 分钟读 Storage 数据集清单连续 3 轮失败，或个别有限保留期数据集因目录名冲突/不支持频率建不出归档任务。 | 检查 Storage 健康状态与 `logs query --component archive-mgr --important`；目录冲突用 `archive tasks prepare` 排查。 |
+
+### 3. Storage（4 项，`attention:storage-primary:*` / `attention:storage-view:*`）
+
+| Kind | 级别 | 触发原因 | 排查与处理 |
+| --- | :---: | --- | --- |
+| `deadline_rejected` | critical | `storage-primary` 近 10 分钟内连续因“周期建立前截止已过”拒绝写入（常见于采集方式切换后截止未对齐或采集严重迟到）。 | `logs query --component storage-primary --important` 与 `collector status` 核对截止配置与采集耗时，缺失数据由补采补齐。 |
+| `outbox_backlog` | critical | `storage-primary` 数据变更事件投递发件箱积压，最早待发条目等待超 2 分钟。 | 检查 EventBus 健康（`eventbus overview`）及 `logs query --component storage-primary --important`。 |
+| `view_follow_lagging` | warning | `storage-view` 某数据集 View 距上次追上变更日志头部超过 2 分钟（历史补齐期间及结束后 24h 内自动放宽）。 | 初始导入、大补采/补算期间属预期，写入停止后自愈；平时出现按 [`view-catchup.md`](view-catchup.md) 排查。 |
+| `view_file_over_limit` | warning | 某 View 索引文件体积超过 `[storage_view] max_view_file_bytes`（默认 4 GiB），只告警不动数据。 | 按 [`storage.md`](storage.md) 评估存储机内存，必要时调小 `view_rows_per_series`、收紧 `max_age` 或扩容主机。 |
+
+### 4. Collector（9 项，`attention:collector:*`）
+
+| Kind | 级别 | 触发原因 | 排查与处理 |
+| --- | :---: | --- | --- |
+| `delist_source_failed` | critical | 下架检测某来源连续失败 3 次，或本轮返回条目被校验拒绝未发布（可能漏报）。 | `logs query --component collector --keyword "下架" --since 2h`；检查出口代理与白名单；若条目被拒，确认后用 `collector delist register` 手工补录。 |
+| `delist_readonly_key_missing` | warning | 未找到启用的币安生产只读 Key（`category=exchange, provider=binance, environment=production, readonly=true`），币安现货下架检测跳过。 | 用 `secret open` 打开管理台「系统设置 › 密钥管理」启用或新增币安生产只读 Key，下一轮自动恢复；缺 Key 期间手工登记下架。 |
+| `event_outbox_stuck` | critical | Collector 事件发件箱最老待发事件超 10 分钟未发出，或存在无法解码的死信事件。 | 查 `eventbus overview` 与 `logs query --component collector --important`；恢复 EventBus 连接或排查死信事件详情。 |
+| `eventbus_consumer_failed` | critical | 连上 EventBus 后 K 线合成消费者连续 3 次创建失败（不影响下架事件发布）。 | 查 `logs query --component collector --important` 与 `eventbus streams`，核对流与角色权限。 |
+| `eastmoney_cooling_down` | warning | 访问东方财富被限流后主备（`push2` 与 `push2test`）同时处于主动冷却，标的列表同步暂缓（不影响云函数 K 线采集）。 | **等待自动恢复**（首次 10m 翻倍最长 60m），切勿冷却期反复手工 `subjects sync` 或重启 Collector。 |
+| `stream_heartbeat_lost` | critical | 空间有启用的推送/本地 K 线任务，但 `collector-stream` 心跳缺失或超 180 秒。 | 查交易机 `setup status --host trading`、`logs query --component collector-stream`；紧急时用 `collector ingest-mode set --space-id <空间> --ingest scf` 切回 SCF。 |
+| `stream_periods_missing` | warning | `collector-stream` 某数据集连续 3 个周期在截止时仍有失败标的（疑似下架不计）。 | 查 `logs query --component collector-stream --since 1h` 与交易所 WS 连通性，缺口由自动补采修复。 |
+| `fetch_coordination_failing` | critical | 采集计划协调失败（`cloud`/`quota`/`package`/`capacity`/`preflight` 等）或对账成功距今超 15 分钟。 | `collector status --space-id <空间>` 与 `collector fetch-plan show` 看失败原因；配额满删计划外函数，缺包用 `collector function upload`。 |
+| `subject_tag_unhealthy` | warning | 内置自动标的标签刷新失败、无可用采集对象或超过 3 个同步周期未刷新。 | `collector subjects status --space-id <空间>` 查原因，修复后执行 `collector subjects sync --space-id <空间> --tag-id <标签>` 立即刷新。 |
+
+### 5. Factor（2 项，`attention:factor-mgr:*`）
+
+| Kind | 级别 | 触发原因 | 排查与处理 |
+| --- | :---: | --- | --- |
+| `watermark_stalled` | critical | 某因子任务连续水位因缺源数据阻塞超过 30 分钟（不自动跳过）。 | `factor task status --space-id <空间> --task-id <任务ID>` 查阻塞起点，用 `collector kline check` / `backfill` 补齐缺失 K 线或确认行情源缺失。 |
+| `engine_offline` | critical | 有启用的因子任务且 `factor-engine` 超过 2 分钟无心跳（告警约 3.5 分钟）。 | `factor status` 看引擎心跳，检查因子机 `setup status --host factor`、`logs query --component factor-engine` 及到控制机 `11003` 连通性。 |
+
+### 6. Strategy（1 项，`attention:strategy:*`）
+
+| Kind | 级别 | 触发原因 | 排查与处理 |
+| --- | :---: | --- | --- |
+| `param_delivery_stale` | warning | 运行中的策略实例关联了含可变成员的因子任务，但连续多期（默认 10 期）未能将下一期参数送达因子侧。 | `strategy result list --space-id <空间> --instance-id <实例ID>` 查 `params_error`，并查 `logs query --component strategy --important` 与 FactorMgr 连通性。 |
+
+### 7. Trade（25 项，`attention:trade:*`）
+
+所有涉及实盘恢复、撤单、平仓、划转确认的动作均须先向用户展示事实并取得明确同意（操作命令详见 [`trade.md`](trade.md)）。
+
+| Kind | 级别 | 触发原因 | 排查与处理 |
+| --- | :---: | --- | --- |
+| `balance_sync_failing` | critical | 执行账户余额同步连续失败 3 次、超 15 分钟未成功或余额差异超阈值（默认 5%）。 | `trade account show` 查错误，`logs query --component trade --important` 看同步失败原因，修复网络/密钥后 `trade account sync`。 |
+| `target_rejected` | critical | 策略发来的目标被 Trade 拒绝（市场不支持、标的不在允许范围、换算失败、控制模式冲突等）。 | `logs query --component trade --keyword "target" --since 1h` 与 `trade logical show` 核对成员市场、标的范围与控制模式。 |
+| `auto_paused` | critical | 组合账户被系统自动暂停（外部订单/成交、逐仓持仓、保证金率风控、复查阻断项等）。 | `trade logical show` 查暂停原因；排除根因并经用户确认安全后由 `trade logical resume --yes` 恢复。 |
+| `target_blocked` | warning | 组合目标持续阻塞超过 1 根 K 线（资金不足、拒单、可卖量不足等）。 | `trade logical target` 看 `blocked_targets` 逐标的阻塞原因（注意 `deferred` 顺延不算阻塞）。 |
+| `account_not_ready` | critical | 执行账户持续未就绪超过 2 分钟（私有流断开、待余额确认、会话启动失败等）。 | `trade account show` 看就绪原因，排查日志与交易所连通性，必要时 `trade account sync`。 |
+| `target_expired` | warning | 连续 3 个目标过期时仍存在未收敛差额。 | 结合 `trade logical target`、`trade order list` 检查滑点、限流、单笔上限或流动性不足原因。 |
+| `target_reversal` | warning | 同一目标、同一账户、同一标的发生反向下单（切换 1 次告警，2 次熔断跳过）。 | 查 `trade order list` 与 `logs query --component trade`，核对是否存在外部持仓变动或行情跳变。 |
+| `rate_limited` | warning | 触发交易所接口限流（429/418/-1003/OKX 50011），下单或请求被本地暂缓。 | 查 `logs query --component trade --keyword "rate"`，减少高频无必要手动查询或调大 `batch_interval_seconds`。 |
+| `turnover_high` | warning | 1 小时目标单成交额超过目标变化所需成交额的 1.5 倍加权益 5%。 | 查 `trade fills` 与策略结果，排查策略目标频繁抖动或参数异常。 |
+| `unknown_results` | critical | 1 分钟内提交结果未知（`SUBMIT_UNKNOWN`）订单超过 5 笔。 | 排查交易机到交易所网络稳定性，`trade order list --only-open` 跟踪查单认领进度。 |
+| `margin_ratio_low` | critical | 币安/OKX 生产实盘永续账户保证金率跌破阈值，风控已暂停组合并发起 `REDUCE` 减仓。 | `trade logical show` 与 `trade actions --action-type REDUCE` 查看减仓状态；向用户汇报并待用户确认安全后再 `trade logical resume --yes`。 |
+| `inspection_blocked` | critical | 实盘账户每小时密钥复查发现阻断项（提现权限、双向持仓、时钟超 3s 等），已暂停所在组合。 | `trade account show` 看 `inspection` 阻断项，按提示在交易所/密钥管理修复后跑 `trade account reinspect --yes`。 |
+| `inspection_failing` | warning | 实盘账户每小时密钥复查连续 6 次因网络/限流/5xx 未检测成功。 | 排查交易机网络与交易所状态，恢复后可手动 `trade account reinspect --yes` 复核。 |
+| `transfer_shortfall` | warning | 币安普通账户合约钱包可划转 USDT 不足，现货买单被按比例缩小或阻塞。 | `trade logical target` 看缺口；提示用户检查合约保证金占用或补充资金。 |
+| `transfer_failing` | critical | 币安普通账户钱包划转/归集连续失败，或有未结划转超过 10 分钟（按事件及状态上报）。 | `logs query --component trade --keyword "transfer" --since 24h` 查 `transfer_id`；请用户到币安核对到账后执行 `trade transfer resolve --yes`。 |
+| `valuation_degraded` | warning | 受管现货/股票资产取不到新鲜报价，权益按最后已知价、最近成交价或 0 降级估算。 | `trade positions` 与 `trade holders` 核查受影响标的（多为停牌或下架残余零头），由用户决定是否在交易所处置。 |
+| `flatten_orders_unsettled` | critical | 整组清仓/减仓/下架清仓收尾满 30 分钟仍有子单未能收拾（按事件上报，约 5 分钟后自动消失，**消失不代表已处理**）。 | `trade action --action-id <ID>` 看 `manual_check_child_order_ids`，将单号告知用户到交易所核对是否仍挂单及成交量。 |
+| `release_orders_stuck` | critical | 过期目标（含停用策略关闭会话后）的限价挂单连续撤不下来超过 10 分钟。 | `trade order list --owner-type TARGET --only-open` 与 `trade account show`；通常因密钥失效或账户 `ERROR` 建不起会话，修复凭证让同步确认撤单后才消除（仅去交易所手工撤无法消本地挂单）。 |
+| `orders_instrument_gone` | critical | 账户同步发现未结订单或成交缺口对应标的已下架，已按过期结束并收平缺口（约 5 分钟自动消失，需人工核对）。 | `logs query --component trade --keyword "交易关注项"` 取单号，告知用户到交易所核对实际成交。 |
+| `fill_ingest_failed` | critical | 某笔交易所成交入账失败（如状态非法或超量），账户卡在同一笔并保持未就绪。 | 看告警 detail 里的订单号、成交号与原因及 `logs query --component trade --important`，由用户核对订单与成交后排查。 |
+| `clock_skew` | critical | 下单或查单遇到交易所时间戳超窗（币安 -1021 / OKX 50102），订单按结果未知处理。 | 立即检查交易机 NTP 时钟同步（`host exec --host trading -- timedatectl status`），校时后约 5 分钟恢复。 |
+| `isolated_position` | critical | 交易所账户存在逐仓持仓（MooX 仅支持全仓单向），已跳过投影并暂停所在组合。 | 将 detail 里的标的告知用户，请用户到交易所平掉或切回全仓后，再恢复组合。 |
+| `delist_detected` | warning | Trade 收到新的下架通知且有组合持有或无法判断是否持有（约 3 分钟通知型告警）。 | `trade delist list --active-only` 查看规划的 T−24h / T−2h 清仓轮次，必要时提前人工介入。 |
+| `delist_failed` | critical | 下架清仓失败/部分完成、超 30 分钟未发起、下架事件消费者停摆超 3 分钟、或下架后核对仍有残留。 | `trade delist list` 与 `trade action` 查清仓动作；消费者停摆查 `logs query --component trade --keyword "delist"` 与 EventBus；核对失败将残留标的汇报用户处置。 |
+| `rebalance_failed` | critical | 某组合的目标收敛过程本身出错（取价、下单、落库报错），下一次成功收敛或 1 小时无新失败后消除。 | `trade logical target` 与 `logs query --component trade --important` 定位报错根因。 |
+
+---
+
+## 判定口径与禁止事项
+
+- **不误判休市与积累期**：Storage 主服务与视图的数据集序列只在进程整体停止上报时才判 `producer stale`，单序列休市静默不告警；数据新鲜度按交易日历判“应收最新一根是否迟到”；`warming`（数据积累中）与 `history_seeding`（历史补齐待生效）不告警。
+- **不手改 `monitor.db`**：Monitor 每轮评估按当前事实重建检查，已停用或删除的对象当轮自动清除并推送恢复，没有孤儿规则表。
+- **不把重启当修复**：重启 Monitor 不会消除真实告警，且启动前 3 分钟会冻结判定；重启 Storage 会造成低频视图短暂停更。
+- **保密口径**：`moox.toml` 是明文可正常读取，但**严禁读取 `moox.secrets.toml`**，也不要在回复或文档里打印凭据、令牌或生产主机公网地址。
+- **先重后轻**：先处理 `critical` 再处理 `warning`；拿不准是否发布/重启导致的瞬时告警时，等 1～2 个评估周期（1～2 分钟）再复查。

@@ -16,7 +16,7 @@
   产物包（没有源码）安装也是这个参数：指到解压后的产物包目录，云函数程序按清单下载预编译的，不在本机编译。
 - 跑 CLI 前 `env -u HTTP_PROXY -u HTTPS_PROXY`（本机代理会挡住到主机的直连）。
 - 本机就是编译机：所有二进制都在本机构建（纯 Go 交叉编译，Storage 与前端进本机 Docker），不登录任何主机去编译。
-- 每台主机一个部署根（默认 `/data/moox`），组件是 systemd 用户服务 `moox-<组件>`。布局见 [`docs/部署与运维.md`](../../../docs/部署与运维.md)。
+- 每台主机一个部署根（默认 `/data/moox`），组件是 systemd 用户服务 `moox-<组件>`。布局见仓库 `docs/部署与运维.md`。
 - 每台主机的部署用户都要开 linger（`sudo loginctl enable-linger <用户>`，要用户自己执行）；`setup validate` 的 `manual_steps` 会列出没开的主机。
 
 ## 1. 清空前核对
@@ -83,7 +83,7 @@ $CLI setup install --file ./moox.toml --source-dir $WT --binary-dir $WT/bin-linu
 | 3 | 导入本机备份里的密钥 | 本机有 `moox.backup` 就在部署其余主机前先导入密钥（`SecretMgr.ImportSecrets`，保留原密钥 ID），使部署 `archive-worker` 等组件时能读到 `[archive_object_store]` 等外部密钥；新装与重装按密钥 ID 覆盖已有的，`--keep` 续装只补缺；导入不改备份文件，中途失败重跑幂等 |
 | 4 | `setup deploy --host storage` | Storage、EventBus，存储机的网关同时开外部入口（11004）；Storage 主库启动前自动初始化元数据库 |
 | 5 | `setup init --stage storage` | 业务空间、默认云账号密钥（`tencent-default`）、元数据。Collector 启动时要核对内置任务的元数据，所以排在控制机其余组件之前 |
-| 6 | `setup deploy --host control` | 控制机其余组件（Monitor、Collector、因子管理、归档管理、策略） |
+| 6 | `setup deploy --host control` | 控制机其余组件（Monitor、Collector、因子管理、归档管理、策略、日志中心 `logcenter`） |
 | 7 | `setup deploy --host trading`，再 `--host factor` | 交易机（Trade、出口代理、collector-stream，网关开外部入口）；因子机（因子引擎、归档 worker）排最后 |
 | 8 | 等全部组件就绪 | 各台的本机 `/readyz`，最长 5 分钟 |
 | 9 | 导入本机备份里的告警渠道 | 本机有 `moox.backup` 就在完整初始化前按地址导入告警渠道（`MonitorMgr.ImportNotificationChannels`；新装与重装覆盖同地址的，续装只补还没有的地址）；无备份则跳过并提示 |
@@ -100,7 +100,7 @@ $CLI setup install --file ./moox.toml --source-dir $WT --binary-dir $WT/bin-linu
 - 交易所密钥与告警渠道：若没有从 `moox.backup` 恢复，安装完成后由用户在管理台「系统设置 › 密钥管理」（`/#/settings/secrets`）与「资源与运维 › 监控告警」（`/#/ops/monitor`）录入。Trade 装好后对非只读交易所密钥可在管理台点「测试连接」或执行：
   `$CLI trade inspect-credential --exchange binance --environment ACCOUNT_ENVIRONMENT_PRODUCTION --credential-secret-id <密钥 ID>`
   （OKX 用 `okx`，测试网用 `ACCOUNT_ENVIRONMENT_TESTNET`，密钥 ID 可经 `$CLI secret list` 查到），看 `blockers` 有无阻断项；`检测没有完成` 只是交易所接口暂时不可用，稍后重试。
-- 因子引擎的窗口与内存：模板默认回看上限 50000 根（窗口实际按成员回看推导）、计算内存 4GiB、进程预算不限。要调就在因子机上运行 `/data/moox/bin/moox-factor-engine tune --config /data/moox/config/factor-engine/engine.yaml` 看建议值，
+- 因子引擎的窗口与内存：模板默认回看上限 50000 根（窗口实际按成员回看推导）、计算内存 4GiB、进程预算不限。要调就运行 `$CLI factor engine tune`（封装因子机 `/data/moox/bin/moox-factor-engine tune`）看建议值，
   写进 `moox.toml` 的 `[overrides."factor-engine"."engine.yaml"]`，再 `$CLI setup deploy $SRC --host factor --component factor-engine`。不要直接改目标机上的配置文件，下次部署会被覆盖。
 
 ### 信任 MooX CA（用户自己做）
@@ -108,14 +108,17 @@ $CLI setup install --file ./moox.toml --source-dir $WT --binary-dir $WT/bin-linu
 安装不碰信任库，也不等这一步。信任要这台电脑的管理员授权，Agent 的 shell 没有终端，做不了。安装结束时转告用户：
 
 ```bash
+# macOS
 sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain ~/.moox/certs/moox-ca-<控制机地址>.crt
+# Linux
+sudo scripts/deploy/install-moox-ca.sh --ca-file ~/.moox/certs/moox-ca-<控制机地址>.crt
 ```
 
 用户也可以在自己的终端运行 `setup trust-browser`。不做时管理台能打开，但浏览器有安全提示；其他设备从登录页下载根证书。重装后 CA 是新的，所有设备要重新装一次根证书；上一套的根证书留在钥匙串里，由用户自行清理。
 
 ### `setup start-space` 的已知限制
 
-`setup start-space` 会逐项导入 `config/setup/factor-tasks.yaml` 里这个空间的因子任务；**任一任务的源数据集不存在就整体失败**，后面的任务不会建。默认有四个因子任务：crypto 的 `ftask_spot_1m`、`ftask_swap_1m`、A 股的 `ftask_cn_5m` 与港股的 `ftask_hk_5m`（源数据集都由 Collector 的默认采集任务创建）；没有因子机时跳过因子；crypto 要交易机，没有交易机时 `setup start-space --space-id crypto` 本来就不能运行。
+`setup start-space` 会逐项导入 `config/setup/factor-tasks.yaml` 里这个空间的因子任务；**任一任务的源数据集不存在就整体失败**，后面的任务不会建。默认有六个因子任务：crypto 的 `ftask_spot_1m`、`ftask_swap_1m`、`ftask_swap_5m`，A 股的 `ftask_cn_5m`，港股的 `ftask_hk_5m` 与美股的 `ftask_us_5m`（源数据集都由 Collector 的默认采集任务或合成任务创建）；没有因子机时跳过因子；crypto 要交易机，没有交易机时 `setup start-space --space-id crypto` 本来就不能运行。
 全新安装时 Collector 可能比交易机的出口代理先起来，首轮标签巡检里 crypto 标签同步失败（要到下一次 `sync.cron` 才重试）；`setup start-space` 启用任务被拒时会立即同步任务绑定的标签，巡检占着同步锁时排队等，最多 5 分钟（实测首轮巡检约 2.5 分钟），所以不用手工同步。
 导入中断（成员加进去了、还没启用）后重跑 `setup start-space` 会接着启用。已知差别：它分不清“导入中断”和“人工停用”，在管理台手工停用的默认因子成员，重跑 `setup start-space` 后会被重新启用，要停用的重跑后再停一次；手动的 `factor task apply --file` 不会替你启用线上停用的成员，仍按差异报出来。
 **有交易时段的空间（stockcn、stockhk、stockus）最后一步补算因子历史**：因子任务只从就绪后的第一根实时 K 线起连续计算，补进来的历史不会自动算（休市日装好的任务一期都不算，结果视图也接不上）。`setup start-space` 在创建示例之后给每个任务提交一次补算，覆盖 `[补齐起点, 现在)`，作业 ID 是 `setup-start-<任务>`，30 天内重跑不会重复提交（已完结的补算作业保留 30 天）；同 ID 的作业已经失败或取消（例如写 Storage 超时）时，依次改用 `setup-start-<任务>-r1`…`-r5` 再交，停在第一个没失败的作业上（重跑仍不重复提交）；补齐记录为 `failed`（历史没补）的不提交；提交失败（例如补齐区间里没有交易 K 线）只写进提示、不让 `setup start-space` 失败；输出里 `recalc` 为 `submitted`。**不等补历史**：源数据集还在补或者记录读不出来时 `recalc` 为 `waiting`，提示（`setup install` 的输出里是 `start_notes`）先给**补完后重跑 `setup start-space --space-id <空间>`**（不用填参数），再给手工 `factor recalc submit` 作为备选——补齐起点已知时直接填进 `--from`，不知道时才留占位符（看 `collector history-seed list` 的 `target_from`）。还没有补齐记录的单独给话：可能是巡检还没建，也可能这个数据集本来就不补历史，后者不用管。要不要补算按交易日历定（`packages/barclock` 登记的 session 市场），crypto 这类 7×24 的市场不补：实时从装好起就连续，一年的 1m 补算量也太大。源数据集是合成结果的因子任务（例如读合约 1m 合成 5m 的 `ftask_swap_5m`）随合成的源一起算“补历史中”：上游 1m 补历史期间它和模拟盘示例显示“待生效”、不计算，补完后重新预载再开始。已知差别：预载时 Storage 里还没有数据、之后才补上的标的（例如补历史有分块失败、后来重试补上），因子引擎不会自己拉，补算里这些标的会失败（作业 `degraded`），重启 factor-engine 后再提交一次补算（换一个作业 ID）。
@@ -128,13 +131,13 @@ sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keyc
 
 ### 默认展示策略（合约双均线）
 
-`setup start-space --space-id crypto` 自动创建：[`examples/strategies/dual_ma_swap_1m.yaml`](../../../examples/strategies/dual_ma_swap_1m.yaml)，绑定合约 1m 因子任务 `ftask_swap_1m`，固定 ID `default_dual_ma_swap_1m`，观察实例，不挂账户、只计算不投递。重复运行不会重复创建。
+`setup start-space --space-id crypto` 自动创建：`examples/strategies/dual_ma_swap_1m.yaml`，绑定合约 1m 因子任务 `ftask_swap_1m`，固定 ID `default_dual_ma_swap_1m`，观察实例，不挂账户、只计算不投递。重复运行不会重复创建。
 
 快线 `ma__5` 在慢线 `ma__10` 之上的合约按高出幅度排名取前 20，分两批、每批每 60 根（1 小时）重选一次、错开 30 根，每只 2.5%。前几根 `ma__10` 为空时记 `too_many_missing`，第一个 ok 之前按积累处理，上限是 30 分钟与 20 个周期中较长的那个；`ma__10` 攒够 10 根 1m K 线就有值，所以十几分钟内看到第一个结果。示例不写 `factor_params`，不独占关联因子任务：用户自己的实例也引用 `ftask_swap_1m` 时照常创建，两个实例共用这个任务。
 
 ### 默认模拟组合示例（合约 5m 双均线）
 
-部署了 Trade 时，`setup start-space --space-id crypto` 还会：导入合约 5m 因子任务 `ftask_swap_5m`（源是内置合成任务 `dasftksvjhj2jom4vhm0` 的结果 `dataset_dasftksvjhj2jom4vhm0`，导入前等它在 Storage 登记，最多 5 分钟）；建两个永续模拟账户“默认OKX合约模拟账户”（场所 okx）和“默认币安合约模拟账户”（场所 binance），都是全仓、2 倍杠杆、初始 50000 USDT、费率与 `trade paper create` 默认值相同；再建组合“默认合约模拟组合”（新建时资金预留 5%，并恢复自动执行：Trade 新建的组合默认暂停），把两个账户按 OKX 优先级 1、币安优先级 2 加进组合。这是唯一的多子账户默认组合，用来展示一个组合跨两家交易所：示例策略从币安永续里选币，约一半的币 OKX 没有；OKX 有的币先进 OKX 账户，OKX 没有的进币安账户，两家的持仓在组合里合在一起看。2 倍杠杆让两户权益接近初始值时每个账户都装得下整个目标，一般不会因为一个账户资金用完、另一个账户又没有这个币而阻塞（两户之间不划转资金，某一户长期亏得多、目标又集中在它身上时仍可能记资金不足）；组合总敞口仍约为权益的 95%（A 股、港股、美股的默认组合都只有一个子账户）；再建策略 `default_dual_ma_swap_5m`（[`examples/strategies/dual_ma_swap_5m.yaml`](../../../examples/strategies/dual_ma_swap_5m.yaml)，双均线选前 20 名、分两批每 24 小时各换一次，挂模拟盘不会高频调仓）和挂这个组合的实例 `default_dual_ma_swap_5m_paper` 并启用。账户与组合按名称复用，组合已存在时不改它的资金设置；实例已存在时只启用、不再动账户和组合。账户名在空间内唯一（关闭的账户也占名），任一子账户的同名账户不是启用中的模拟账户时，整个示例按观察实例建（不挂账户，一个账户都不新建）并在输出里说明。种子在 `config/setup/strategy-examples.yaml`，组合的 `accounts` 列表顺序就是成员优先级。
+部署了 Trade 时，`setup start-space --space-id crypto` 还会：导入合约 5m 因子任务 `ftask_swap_5m`（源是内置合成任务 `dasftksvjhj2jom4vhm0` 的结果 `dataset_dasftksvjhj2jom4vhm0`，导入前等它在 Storage 登记，最多 5 分钟）；建两个永续模拟账户“默认OKX合约模拟账户”（场所 okx）和“默认币安合约模拟账户”（场所 binance），都是全仓、2 倍杠杆、初始 50000 USDT、费率与 `trade paper create` 默认值相同；再建组合“默认合约模拟组合”（新建时资金预留 5%，并恢复自动执行：Trade 新建的组合默认暂停），把两个账户按 OKX 优先级 1、币安优先级 2 加进组合。这是唯一的多子账户默认组合，用来展示一个组合跨两家交易所：示例策略从币安永续里选币，约一半的币 OKX 没有；OKX 有的币先进 OKX 账户，OKX 没有的进币安账户，两家的持仓在组合里合在一起看。2 倍杠杆让两户权益接近初始值时每个账户都装得下整个目标，一般不会因为一个账户资金用完、另一个账户又没有这个币而阻塞（两户之间不划转资金，某一户长期亏得多、目标又集中在它身上时仍可能记资金不足）；组合总敞口仍约为权益的 95%（A 股、港股、美股的默认组合都只有一个子账户）；再建策略 `default_dual_ma_swap_5m`（`examples/strategies/dual_ma_swap_5m.yaml`，双均线选前 20 名、分两批每 24 小时各换一次，挂模拟盘不会高频调仓）和挂这个组合的实例 `default_dual_ma_swap_5m_paper` 并启用。账户与组合按名称复用，组合已存在时不改它的资金设置；实例已存在时只启用、不再动账户和组合。账户名在空间内唯一（关闭的账户也占名），任一子账户的同名账户不是启用中的模拟账户时，整个示例按观察实例建（不挂账户，一个账户都不新建）并在输出里说明。种子在 `config/setup/strategy-examples.yaml`，组合的 `accounts` 列表顺序就是成员优先级。
 
 新建的实例直接确认按目标下单，不停在试运行：只有模拟账户，不碰实盘；组合里有用户自己加的不是模拟账户的成员时不自动确认，输出里给出 `strategy instance confirm` 命令。补历史放行、`ma__10` 攒够 10 根 5m 后开始下单。实例已存在时不再确认（用户可能自己选了试运行）。没部署 Trade 时示例按观察实例建并在输出里说明。A 股、港股、美股的示例同样挂各自的默认模拟组合（见下面三节）。
 
@@ -146,7 +149,7 @@ sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keyc
 
 1. 启用任务时，任务绑定的标签还没有成员（全新部署时自动标签要等 Collector 下一轮标签巡检才首次同步）就先立即同步再启用；Collector 首轮巡检正在依次同步所有空间的标签时排队等，最多 5 分钟（标准错误里会打一行在等什么），到时限报错并提示看 `collector subjects status`：沪深 300 成分标签 `cn_hs300`（属性 `sync.index = "000300"`，东方财富成分接口，之后每天 08:40 自动同步，接口失败时保留旧成员）；
 2. 启用“A 股 K 线 5m”任务并触发对账，Collector 建出 SCF 计划（300 只；函数个数由每个函数带多少标的决定：空间写了 `symbols_per_function` 就按它切分，否则按 `auto_size` 用各源权重、限速和标的数估算；每 5 分钟触发一次、收盘后 1 秒同时取数，午休、收盘后、非交易日函数直接返回 `no_work`）；
-3. 导入因子任务 `ftask_cn_5m`（只有 `ma__5`、`ma__10`）；部署了 Trade 时建 A 股模拟账户“默认A股模拟账户”（CNY 1000 万，佣金 0.025%、最低 5 元）和组合“默认A股模拟组合”（资金预留 2%），创建挂这个组合的实例 `default_dual_ma_cn_5m`（[`examples/strategies/dual_ma_cn_5m.yaml`](../../../examples/strategies/dual_ma_cn_5m.yaml)，前 20 名分两批、每批每个交易日重选一次，预算 0.98）并直接确认下单，规则同上一节的 crypto 模拟组合示例；没部署 Trade 时按观察实例建。
+3. 导入因子任务 `ftask_cn_5m`（只有 `ma__5`、`ma__10`）；部署了 Trade 时建 A 股模拟账户“默认A股模拟账户”（CNY 1000 万，佣金 0.025%、最低 5 元）和组合“默认A股模拟组合”（资金预留 2%），创建挂这个组合的实例 `default_dual_ma_cn_5m`（`examples/strategies/dual_ma_cn_5m.yaml`，前 20 名分两批、每批每个交易日重选一次，预算 0.98）并直接确认下单，规则同上一节的 crypto 模拟组合示例；没部署 Trade 时按观察实例建。
 
 补进来的历史要补算才会算：`setup start-space` 最后给每个因子任务提交一次补算，补历史还没结束时 `recalc` 为 `waiting`，**补齐结束后重跑一次 `setup start-space --space-id stockcn`** 即可（见第 4 节）。
 
@@ -158,7 +161,7 @@ A 股按交易时段推进：每个交易日 48 期（09:30～11:25、13:00～14
 全新部署时标签 `hk_hsi` 与任务“港股 K 线 5m”已由种子建好（默认停用）；其余采集上线步骤（`[scf_plan]` 加 stockhk、上传代码包）见 `docs/模块/采集.md` 第 4c 节。`setup start-space --space-id stockhk` 在启用采集之后：
 
 1. 导入因子任务 `ftask_hk_5m`（只有 `ma__5`、`ma__10`）；
-2. 部署了 Trade 时建港股模拟账户“默认港股模拟账户”（HKD 1000 万，佣金 0.03%、最低 3 港元）和组合“默认港股模拟组合”（资金预留 2%），创建挂这个组合的实例 `default_dual_ma_hk_5m`（[`examples/strategies/dual_ma_hk_5m.yaml`](../../../examples/strategies/dual_ma_hk_5m.yaml)）并直接确认下单；没部署 Trade 时按观察实例建。
+2. 部署了 Trade 时建港股模拟账户“默认港股模拟账户”（HKD 1000 万，佣金 0.03%、最低 3 港元）和组合“默认港股模拟组合”（资金预留 2%），创建挂这个组合的实例 `default_dual_ma_hk_5m`（`examples/strategies/dual_ma_hk_5m.yaml`）并直接确认下单；没部署 Trade 时按观察实例建。
    这个策略分两批、每批每个交易日重选一次（两批错开半天），预算 0.98（留 2% 现金）。
 
 补进来的历史要补算才会算：`setup start-space` 最后给每个因子任务提交一次补算，补历史还没结束时 `recalc` 为 `waiting`，**补齐结束后重跑一次 `setup start-space --space-id stockhk`** 即可（见第 4 节）。
@@ -173,7 +176,7 @@ A 股按交易时段推进：每个交易日 48 期（09:30～11:25、13:00～14
 `setup start-space --space-id stockus` 在启用采集之后：
 
 1. 导入因子任务 `ftask_us_5m`（只有 `ma__5`、`ma__10`）；同样提交一次因子补算，补历史还没结束时补齐后重跑一次 `setup start-space --space-id stockus`。
-2. 部署了 Trade 时建美股模拟账户“默认美股模拟账户”（USD 10 万，佣金 0.01%、最低 1 美元，卖出另收 SEC 费）和组合“默认美股模拟组合”（资金预留 2%），创建挂这个组合的实例 `default_dual_ma_us_5m`（[`examples/strategies/dual_ma_us_5m.yaml`](../../../examples/strategies/dual_ma_us_5m.yaml)）并直接确认下单；没部署 Trade 时按观察实例建。
+2. 部署了 Trade 时建美股模拟账户“默认美股模拟账户”（USD 10 万，佣金 0.01%、最低 1 美元，卖出另收 SEC 费）和组合“默认美股模拟组合”（资金预留 2%），创建挂这个组合的实例 `default_dual_ma_us_5m`（`examples/strategies/dual_ma_us_5m.yaml`）并直接确认下单；没部署 Trade 时按观察实例建。
    这个策略前 20 名分两批、每批每个交易日重选一次，每只约 2.45%（约 2450 美元），买不起一股的高价股不买，预算 0.98。
    实例已存在时 `setup start-space` 只启用、不改挂账户：以前按观察实例建过的（Trade 有美股场所之前），手工建模拟账户和组合，`strategy instance disable` 后用 `strategy instance update` 挂上组合，再 enable、confirm。不要删实例重建：`strategy instance delete` 会连同绑定的因子任务和结果数据集一起删掉。
 
@@ -249,7 +252,7 @@ A 股按交易时段推进：每个交易日 48 期（09:30～11:25、13:00～14
     cd $WT/modules/collector && go list -deps ./cmd/scf/market_data ./cmd/stream | grep -E 'sqlite|gorm|internal/store|internal/fetchplan|moox/modules/cloud|scfinvoker'; echo "exit=$?"
     ```
     没有输出，`exit=1`。不要直接 grep `cloudfunction`：云函数程序引的第三方包 `scf-go-lib/cloudfunction` 是正常依赖。
-14. **策略定义**：`examples/strategies/` 的 6 个示例各用头部注释里说的因子任务试算一次（默认部署只有 `ftask_spot_1m`、`ftask_swap_1m`、`ftask_cn_5m`、`ftask_hk_5m`，其余按注释先建任务；`ma_var_5m` 写了 `factor_params`，试算只校验 DSL）：
+14. **策略定义**：`examples/strategies/` 的 8 个示例各用头部注释里说的因子任务试算一次（默认部署已有 `ftask_spot_1m`、`ftask_swap_1m`、`ftask_swap_5m`、`ftask_cn_5m`、`ftask_hk_5m`、`ftask_us_5m`，其余按注释先建任务；`ma_var_5m` 写了 `factor_params`，试算只校验 DSL）：
     ```bash
     $CLI strategy validate --space-id crypto --dsl-file $WT/examples/strategies/dual_ma_swap_1m.yaml --factor-task swap=ftask_swap_1m
     ```

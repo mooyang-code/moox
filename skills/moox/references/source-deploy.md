@@ -1,7 +1,7 @@
 # 从源码目录部署与升级（Agent 用）
 
 适用于线上这套部署：每台主机一个部署根（默认 `/data/moox`），组件是 systemd 用户服务 `moox-<组件>`，由 `moox-cli setup deploy` 部署。
-维护者在本机构建 Linux 二进制（含 CGO 的 Storage 在 Docker 里构建），再逐台部署。构建环境见 [`docs/构建手册.md`](../../../docs/构建手册.md)。
+维护者在本机构建 Linux 二进制（含 CGO 的 Storage 在 Docker 里构建），再逐台部署。构建环境见 [`build.md`](build.md) 与仓库 `docs/构建手册.md`。
 外部用户用发布产物升级，按 [`install.md`](install.md) 的“升级到新版本”；清空重装按 [`fresh-deploy.md`](fresh-deploy.md)。
 
 ## 先确认再动手

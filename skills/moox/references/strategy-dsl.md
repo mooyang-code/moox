@@ -23,7 +23,7 @@ sources: {daily: {bar: 1d}}    # 可选：附加列来源，规则里写 daily.�
 - 解析严格：重复键、未知字段、多文档一律拒绝，错误信息是中文。
 - 规则里引用的列名就是**因子任务结果数据集的列名**，由成员键推导：`因子ID[__参数段][__输出名]`，参数全为默认值时省略参数段，可变成员以 `__var` 结尾
   （例如成员 `ma` 窗口 5 的列是 `ma__5`）。创建实例选好因子任务后，页面和校验报错都会列出该任务的全部列。
-- 限制：DSL 文本 ≤ 64 KiB；单条表达式 ≤ 1024 字符、≤ 256 个语法节点；`portfolio.leverage` ≤ 10。
+- 数值上限与硬约束：DSL 文本 ≤ 64 KiB；单条表达式 ≤ 1024 字符、≤ 256 个语法节点；`portfolio.leverage` ≤ 10；`holding: {bars, offsets: all}` 时 `bars` ≤ 64；`strategy_pool` 成员 ≤ 20 个；`drift` 起点距最新收盘 ≤ 20000 根；`sources` 最多 2 个；配置中的定点数（权重、上限、杠杆、止损比例等）写法不超过 64 字符、小数 ≤ 18 位、绝对值 < 10^9。
 
 ### market：市场模式
 
@@ -43,7 +43,7 @@ market:
 | both | swap | 两边选，永续优先 | 现货、永续各 1 个 |
 | spot | swap | 现货选币，有永续就用永续下单 | 现货、永续各 1 个 |
 
-- 不写 `market` 时按实例唯一绑定的因子任务的市场取默认值（现货任务就是 spot/spot）；绑定了两个任务必须写。`select` 为 spot 或 swap 时可省略 `prefer`。股票（A 股、港股）不允许写 `market`。
+- 不写 `market` 时按实例唯一绑定的因子任务的市场取默认值（现货任务就是 spot/spot）；绑定了两个任务必须写。`select` 为 spot 或 swap 时可省略 `prefer`。股票（A 股 `cn_stock`、港股 `hk_stock`、美股 `us_stock`）不允许写 `market`，目标市场固定为 `equity`。
 - 同一个币的现货和永续是两个独立的目标，不互相抵消；空头一律在永续。
 - 上期已持有正权重目标的币，本期沿用它所在的市场（避免永续偶尔缺数时来回倒仓），直到权重归零。
 - 一个市场的因子本期被跳过，或失败（时序因子在该市场整体晚到、读取的标的全部失败；失败的标的占比超过 `portfolio.max_missing`，已持仓的币即使年龄没通过也计入）时，这个市场的币本期不可用：已持仓的保持不动（包括永续空头），新开仓用另一个市场。选币市场、或所有市场都这样不可用时整期按 `market_failed` 跳过（数据类原因，积累期之内显示“积累中”，持续出现要看数据集新鲜度告警）。单市场策略的因子被整体跳过也记这个原因；失败比例超限仍按普通缺数处理（`too_many_missing`）。
@@ -66,13 +66,32 @@ rules:
   - {id: pick, type: rank, filter: "daily.close > daily.ma__60", score: "rank(daily.roc__20)", select: {top: 5}, weight: 1}
 ```
 
-- 实例为每个来源按主帧的任务键各绑一个任务：`--factor-task daily:spot=…`（双市场主帧给 `daily:spot` 与 `daily:swap`）。来源任务的周期要等于来源的 `bar`、是主帧周期的整数倍（股票，即 A 股、港股，只能是 `1d`，主帧必须是日内周期），不能有可变成员。
+- 实例为每个来源按主帧的任务键各绑一个任务：`--factor-task daily:spot=…`（双市场主帧给 `daily:spot` 与 `daily:swap`）。来源任务的周期要等于来源的 `bar`、是主帧周期的整数倍（股票，即 A 股、港股、美股，只能是 `1d`，主帧必须是日内周期），不能有可变成员。
 - 每根主帧读来源里收盘时刻不晚于这根收盘时刻的最新一根（as-of）；读不到或缺了一期按缺数处理。收盘时刻对齐的那一根（如 00:00、A 股 15:00）等主帧与来源都到齐，其余时刻只等主帧；来源指纹变化在对齐的那一根触发 `factor_changed`。
 - 每个来源至少要被一个表达式或 `select.group.by` 引用，否则保存即拒绝。
 - 分组名额可以按来源列分组：`select: {top: 5, group: {by: daily.industry, max: 2}}`（来源名要已声明，列名部分是普通列名）。分组值取这一根主帧按 as-of 读到的来源值；读不到、缺一期或这一列为空的标的按缺数处理（`missing:daily.industry`），与主帧的分组列口径一致。
 - 主帧很快、来源很慢（如 5m 配 1d）时，日线可能比对齐后的一根主帧晚就绪，那几根来源列缺数：写了 `allow_empty` 的规则会清仓再买回，这类规则请配 `on_missing: {keep_bars: N}`。
 - A 股日线的时间键是交易日期的 UTC 零点（采集与策略一致）。启用 A 股来源之前，先确认 A 股日线采集任务（内置的是“A 股日线（复权、行业、财务、换手率、股本、大盘资金流、宏观货币）”）与对应的 1d 因子任务已启用并补齐历史，步骤见 [`ashare-daily.md`](ashare-daily.md)。交易日 D 的日线在北京时间 D+1 日 08:00 才采集：D 日 15:00 那一根主帧要等到那时才求值，盘中各根读的是 D−1 日的日线。日线数据集的附加字段可以直接读，例如按申万一级行业分组 `group: {by: daily.sw_l1, max: 3}`。
 - 规则状态、持有计数、止损、冻结、缺数都只按主帧算。`bars[-1].daily.x` 不支持；`factor_params` 的表达式可以读来源列，求出的参数只提交给主帧任务的可变成员（来源任务不能有可变成员）；池与池成员不能写 `sources`；写了 `sources` 的策略可以研究回放（两种来源下来源列都读 View）。
+
+### factor_params：动态调参
+
+任务里的**可变成员**（`<因子>__var`）由策略逐期算出下一期的参数并提交给因子任务（固定成员参数不能动态改）：
+
+```yaml
+factor_params:                          # 键只能是主帧因子任务里的可变成员键
+  ma_fast__var:
+    window:
+      default: "20"                     # 统一值：数值表达式，按标的求值后取中位数
+      per_subject: "10 + 30 * rank(vol_zf_std)"  # 可选：按标的覆盖，每期整份替换上一期
+  ma_slow__var:
+    window: "60"                        # 简写：只写统一值
+```
+
+- **读取本期实际参数**：在规则或 `factor_params` 表达式里写 `params("成员键", "参数名")`（两个参数须为字符串字面量），值取自结果行系统列 `__params`。
+- **独占绑定与校验**：声明了 `factor_params` 的实例在启用时独占绑定主帧因子任务（若任务已被其他实例绑定则拒绝）；双市场策略会把同一份参数同时提交给 `spot` 与 `swap` 两个任务（可变成员两边都要有）。
+- **求值与限幅**：仅在正常且未过期的 `ok` 周期求值并投递下一期参数（追赶与过期周期不提交）；整型自动四舍五入，超出因子定义 `min`/`max` 自动限幅；连续多期（默认 10 期）未送达会触发 `attention:strategy:param_delivery_stale`。
+- **限制**：声明了 `factor_params` 的策略不支持试算（`strategy validate` 只验语法）也不支持读 View 回放，回放必须用 `--input compute`（因子现算）；策略池及池成员不能写 `factor_params`。
 
 ### strategy_pool：策略池
 
@@ -138,7 +157,7 @@ portfolio: {leverage: 1, max_weight: 0.1}
 - 启用后先在后台预热（用历史推进成员净值），预热完成前不求值（事件稍后重投）也不能 `confirm`；停用再启用时池的 DSL、绑定解析、成员都没变就沿用规则状态，只把停用期间漏掉的根用历史补上，变了（或停用太久、状态早于预热起点）才从头预热。
 - 成员净值、比例、择时与贡献写在每期结果的 `summary_json.pool`，页面在实例结果里显示。
 - 研究回放支持策略池（只能用结果 View 来源，“因子现算”不支持）：`factor_tasks` 给成员市场的并集；回放发起时固化成员（从实例发起取会话的成员快照，否则取成员的当前定义），排队期间改成员定义不影响；资金费只按池 DSL 的 `fees.funding_column`，回放任务上不能写 `funding_column`。drift 写了 `start` 或 `initial.at` 时回放起点必须等于它：写 `start` 的与同起点的预热逐期一致，写 `initial` 的只有 `at` 那一根的比例一致（预热会从 `at` 往前多推成员所需的期数）。每期记录的 `summary_json.decision.pool` 与 `decision.limits` 是池明细；`strategy_check.py targets --replay 名称=回放ID` 导出目标再用 `compare` 比对。
-- 成员净值是模拟曲线（不模拟强平；写了 `fees.funding_column` 才计资金费：上一根收盘调仓之前的永续持仓乘本根费率，费率为正时多头付），只用来分配资金，不代表实盘收益。语义与计算顺序见 `docs/模块/策略.md` 的“策略池”。
+- 成员净值是模拟曲线（不模拟强平；写了 `fees.funding_column` 才计资金费：上一根收盘调仓之前的永续持仓乘本根费率，费率为正时多头付），只用来分配资金，不代表实盘收益。注意：**策略池调用 `strategy validate` 只校验语法与成员约束，不做单期试算**；要验证历史表现请直接发起 `strategy replay start`（读 View 来源）。
 
 ### universe 与 portfolio
 
@@ -175,7 +194,7 @@ portfolio: {leverage: 1, max_weight: 0.1}
   weight: {total: 1, method: equal, cap: 0.05}   # method: equal | rank；cap 是规则内单标的上限
 ```
 
-- 保存时要求 `cap × 选中数量 ≥ total`（预算分得完；写了 `then` 时选中数量取 `then` 的个数；个数要到运行时才知道的写法跳过这项检查，即 `then` 写比例，或没写 `then` 而 `top`/`bottom` 写比例，分不完的留现金）。`select.top` 写成大于标的数的值就等于全选。
+- 保存时要求 `cap × 选中数量 ≥ total`（预算分得完；写了 `then` 时选中数量取 `min(一阶段个数, then 个数)`；个数要到运行时才知道的写法跳过这项检查，即 `then` 写比例，或没写 `then` 而 `top`/`bottom` 写比例，分不完的留现金）。`select.top` 写成大于标的数的值就等于全选。
 - `select` 的扩展：`top: 0.1`（(0, 1) 是比例，分母是通过 filter 且分数有效的样本数）配 `count_round: floor | ceil | round`、`count_min`；`range: [10, 13]` 名次闭区间（与 top/bottom、buffer 互斥）；`group: {by: 列, max: 3}` 或 `{by: 列, quotas: [2, 1], rest: 1}` 分组名额（分组值 NaN 的不入选）；`then: {score: "表达式", top: 5}` 在第一段结果上二次排序（与 buffer、hold 互斥；`top`、`bottom` 也可以写 (0, 1) 的比例，分母是第一段选中且分数有效的个数，配 `count_round`、`count_min`）。
 - `holding: {bars, offsets}` 分批换仓，与 `buffer` 互斥；`offsets: all` 等于写出 0 到 `bars − 1`，即每根重建一个批次、每个批次持有 `bars` 根（批次最多 64 个，所以这时 `bars` 不能超过 64；要更长就放大 `bars`、`offsets` 取稀疏的几个）；`anchor: "<RFC3339 的 bar_start>"`（也可写交易日期 `YYYY-MM-DD`，取该日第一根）只改相位。日历换仓写 `holding: {calendar: trading_days | week | month, every: 5（仅 trading_days）, days: [1, -1], at: first | last}`，与 bars/offsets 互斥；建仓 bar 没有 ok 决策时在之后第一根 ok bar 补建。`filter_after` 只剔除不补位，剔除的权重留现金。
 - `hold: {entry, exit, max_bars, cooldown_bars, allow_reentry}` 进出场持有：持有中 exit 为真、不满足 filter、持满 max_bars、止损、缺数即出场（stop 优先），空位按名次从 entry 为真且 exit 不为真的候选里补，目标数取 `select` 换算的个数（持有多于目标不裁减）。持有标的只缺 score、entry 的列时不出场。与 buffer、holding.bars/offsets、then、range、filter_after 互斥；可与 `holding.calendar`（只能一个 days）同写，只在建仓 bar 判进出场。；`allow_reentry: true` 让候选只看 entry（出场条件为真的标的也能入场、刚出场的标的当根可补回，要求 cooldown_bars 为 0），默认不写
@@ -220,9 +239,8 @@ portfolio: {leverage: 1, max_weight: 0.1}
 禁用与注意：
 
 - 内置函数一律禁用，只开放 `rank`、`zscore`（仅 `score` 与 `select.then.score` 中可用）和 `params`。`rank` 同分取平均名次、单样本记 0.5；`zscore` 零方差记 0。
-- `matches` 右边只能是字符串字面量的正则；`??`、范围 `..`、`in` 不可用。
-- 三元表达式 `a ? b : c` 两个分支类型必须一致。
-- 数字写法不超过 64 个字符、精度不超过 18 位小数、绝对值小于 10^9。
+- `matches` 右边只能是字符串字面量的正则；`??`、范围 `..`、`in`、自定义函数及索引切片均不可用。
+- 三元表达式 `a ? b : c` 两个分支类型必须一致；Expr 表达式本身按 float64 运算（注：64 字符 / 18 位小数 / 绝对值 < 10^9 是针对 YAML 配置中定点数参数如权重、上限、止损阈值的限制，不是 Expr 运算精度限制）。
 - 通过 filter 的候选全部分数无效时整期 `skipped(config_error)`，不当作“选不出标的”清仓。
 
 ## 4. 止损止盈
@@ -253,7 +271,18 @@ stop:
 2. **创建定义**：`moox-cli strategy create --dsl-file s.yaml`；已有定义用 `strategy update --strategy-id <ID> --dsl-file s.yaml` 修改；删除用 `strategy delete`（默认只预览）。创建后用 `strategy show --strategy-id <ID>` 读回 DSL 核对。
 3. **创建实例**：`strategy instance create --space-id <空间> --strategy-id <ID> --factor-task <市场>=<因子任务>`（可重复：市场模式含现货和永续时 `spot=…` 与 `swap=…` 两个都要给；股票策略 `equity=…`；默认停用；加 `--enable` 创建即启用）。市场必须是任务源数据集真实的市场。因子任务要是本空间里运行中的任务（启用时核对），**创建后不能改**；一个任务可以被多个实例引用，只有 DSL 写了 `factor_params` 的实例启用时独占关联主帧任务：创建时不检查，主帧任务已关联到别的实例时启用被拒（“关联的是实例 X，不是本实例”）。已停用的实例可以用 `strategy instance delete --space-id <空间> --instance-id <实例>` 删除，关联到它的因子任务和结果数据集一起删除、不可恢复（还被别的实例引用时拒绝，先删引用方）；没关联到它的任务保留，只有固定成员的任务不随任何实例删除，不用了要手动停用；停用期间可以用 `strategy instance update` 改绑策略定义与账户。
    不挂账户的是观察实例：只计算目标权重、不投递，适合先验证。
-   需要先看历史表现时用 `strategy replay start`（与 `validate` 同样给 `--factor-task`，加 `--from`、`--to`、费率与可选的 `--slippage-bps`）；声明了 `factor_params` 的策略只能加 `--input compute`（因子现算），它不支持策略池与股票。
+   需要先看历史表现时走完整回放流程（回放仅用理论账本模拟，绝不发单给 Trade）：
+   ```bash
+   # 发起回放（--input view 读结果 View，支持现货/永续/混合/股票/策略池；--input compute 因子现算，声明了 factor_params 必用，不支持策略池与股票）
+   ./bin/moox-cli strategy replay start --space-id <空间> --strategy-id <ID> \
+     --factor-task spot=<现货任务> --from 2026-10-01T00:00:00Z --to 2026-11-01T00:00:00Z --input view
+   ./bin/moox-cli strategy replay list --space-id <空间>
+   ./bin/moox-cli strategy replay show --space-id <空间> --replay-id <回放ID>
+   ./bin/moox-cli strategy replay bars --space-id <空间> --replay-id <回放ID>
+   ./bin/moox-cli strategy replay events --space-id <空间> --replay-id <回放ID> --subject BTC-USDT
+   ./bin/moox-cli strategy replay cancel --space-id <空间> --replay-id <回放ID>
+   ```
+   管理台实例详情页的隐藏分类/成员/列展示配置也可用 CLI 读写：`./bin/moox-cli strategy display get --space-id <空间> --instance-id <ID>` 与 `strategy display set`。
 4. **启用**：`strategy instance enable --space-id <空间> --instance-id <ID>`（`disable` 停用；两者不带 `--yes` 只预览，确认后加 `--yes`）。启用时才解析列、成员契约和市场类型，列不存在或现货做空等问题在这一步被拒绝；
    任务刚建、结果 View 还没数据时可能因“还没有数据（覆盖范围未知）”被拒，等任务算出几个周期后再启用。
    挂账户的实例停用后，Strategy 调一次 Trade 关闭会话，Trade 撤掉最后一份目标的挂单（持仓不动）。返回“实例已停用，但 Trade 未确认”时实例已经停用，
@@ -275,8 +304,8 @@ stop:
     - 原样提交一次实例修改，只清这一个实例：
         1. 停用实例（停用的实例上没有会话，停用之后马上能 update）；
         2. `moox-cli strategy instance show --space-id <空间> --instance-id <ID>`，记下 `strategy_id` 和 `logical_account_id`；
-        3. `moox-cli strategy instance update --space-id <空间> --instance-id <ID> --strategy-id <原值> --logical-account-id <原值>`。两条命令都要写实例所在的空间。
-           **漏写 `--logical-account-id` 等于解绑组合账户**（这个参数是整体替换，留空表示观察实例）；原来就是观察实例的不写；
+        3. `moox-cli strategy instance update --space-id <空间> --instance-id <ID> --strategy-id <原值> --logical-account-id <原值> --yes`（先预览，确认后加 `--yes`）。
+           `strategy instance update` 已内置 Merge 保护：不传 `--logical-account-id` 会保留原绑定账户（防误摘实盘账户）；若确需解绑降级为观察实例，须显式传 `--logical-account-id ""`；
     - 改一下 DSL 文本（`strategy update`）：代价是共用这个定义的所有实例下次启用都会清空。
 - 引用的因子定义哈希变了（见 [factor-dsl.md](factor-dsl.md)“修改已有因子的定义”），引用它的实例同样要重新启用。
 - 改动较大时，优先新建一份策略定义和观察实例并行跑一段时间，再切换。
@@ -287,14 +316,14 @@ stop:
 | --- | --- | --- |
 | 保存即拒绝，提示未知字段 | 解析严格，拼错键名或写了不存在的字段（进出场条件写在 `hold` 下，规则上没有 `entry`、`exit`） | 按本文字段名核对 |
 | 保存即拒绝，提示 type 只能是 rank | 规则类型只有 `rank` | 固定标的择时写成显式 `pool` 加 `hold`（第 2 节“固定标的择时”）；每根开一批写成 `holding: {bars, offsets: all}` |
-| “因子现算”回放报本地数据覆盖不足或多数标的预热不足 | 因子机本地只按成员回看补历史，新装或新进名单的标的本地很浅 | 先对该因子任务在回放区间上执行一次 `factor recalc`（会把本地历史从 Storage 补到区间之前），再重新发起回放 |
+| “因子现算”回放报本地数据覆盖不足或多数标的预热不足 | 因子机本地只按成员回看补历史，新装或新进名单的标的本地很浅 | 先对该因子任务在回放区间上执行一次 `factor recalc submit --space-id <空间> --task-id <任务> --from <起> --to <止> --avoid auto`（或在局域网用 `factor engine backfill` 补本地历史），再重新发起回放 |
 | 回放被拒，提示声明了 `factor_params` 的策略只能用“因子现算”来源 | View 里的历史因子值是按当时提交的参数算的 | 加 `--input compute`；策略池与股票不支持现算，这类调参策略不能回放 |
 | 池定义保存被拒，提示成员不存在或不能进池 | 成员是池、用了 `factor_params`、写了 `sources`，或 `bar` 与池不一致 | 先修好成员策略再引用 |
 | 池实例启用被拒，提示成员没有显式写 market | 现货、永续成员必须写 `market`；只有池绑定 `equity` 任务时，成员按股票成员处理、可以不写 | 给成员策略补上 `market` |
 | 提示 `cap × 选中数量 < total` | 预算分不完 | 调大 `cap` 或 `select.top`，或调小 `total` |
 | 提示使用了 `max_age_bars` 必须写 `allow_empty: true` | 只保留新标的的规则经常没有候选，不写会让整期守门跳过 | 在这条规则上写 `allow_empty: true` |
 | 提示互斥（hold 与 buffer / then / range / filter_after / holding.bars，range 与 top、buffer，then 与 buffer，calendar 与 bars） | 这些写法语义冲突 | 按提示二选一 |
-| 启用被拒，提示 holding.anchor 不是 bar 起点 | 锚点要写某根 bar 的 bar_start（股票日线——A 股、港股都一样——是交易日期的 UTC 零点，如 `2026-10-09T00:00:00Z`，可直接写交易日期） | 改成 bar 起点或交易日期 |
+| 启用被拒，提示 holding.anchor 不是 bar 起点 | 锚点要写某根 bar 的 bar_start（股票日线——A 股、港股、美股都一样——是交易日期的 UTC 零点，如 `2026-10-09T00:00:00Z`，可直接写交易日期） | 改成 bar 起点或交易日期 |
 | 规则写 `market` 被拒 | 策略没显式写 `market`；单市场策略写了不同的市场；`market: spot` 的规则做空；取值不是 spot、swap | 显式写策略的 `market`（双市场模式才能另选）；现货规则改成多头或改 `market: swap` |
 | 启用被拒，提示列不存在 | 规则引用的列不在因子任务结果里 | 按成员键推导列名；默认参数的成员省略参数段 |
 | 提示 `x 不是已声明的来源` 或不允许属性访问 | 表达式写了 `x.y`，但 `sources` 没有声明 `x` | 在 `sources` 里声明来源，或改回主帧的列名 |

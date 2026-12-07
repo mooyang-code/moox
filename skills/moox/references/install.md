@@ -41,13 +41,13 @@ echo "下载源: $SRC"
   | 角色 | 必需 | 建议配置 | 跑什么 |
   | --- | --- | --- | --- |
   | 存储机 | 是 | 4 核 16G、100G 磁盘 | Storage、EventBus，网关开外部入口 |
-  | 管理台 | 是，可与存储机或交易机共用 | 2 核 4G | Admin、管理台、Monitor、Collector、因子管理、归档管理、策略 |
-  | 交易机 | 使用交易（模拟盘、实盘）或加密货币行情时需要；机上的 collector-stream 与出口代理要直连币安、OKX，须在中国大陆以外（建议香港），放在大陆地域时 `setup validate` 报错 | 2 核 4G | WS 行情推送、出口代理、交易执行 |
+  | 管理台 | 是，可与存储机或交易机共用 | 4 核 4G | Admin、管理台、Monitor、Collector、因子管理、归档管理、策略、日志中心（`logcenter`） |
+  | 交易机 | 使用交易（模拟盘、实盘）或加密货币行情时需要；机上的 collector-stream 与出口代理要直连币安、OKX，须在中国大陆以外（建议香港），放在大陆地域时 `setup validate` 报错 | 2 核 2G | WS 行情推送、出口代理、交易执行 |
   | 因子机 | 可选，可以是家里或局域网的 Linux 机器 | 8 核 16G | 因子引擎、归档 Worker（systemd 用户服务） |
 
-  **轻量应用服务器还是云服务器（CVM）**：区别只在云函数能不能接进来。股票行情（A 股、港股、美股）由云函数采集，
-  云函数写数据要经**同地域**一台开了外部入口的主机的内网地址进来，这台主机必须是 CVM；轻量应用服务器的内网在腾讯云内部单独的网络里，
-  云函数绑不上（建函数报 `ResourceNotFound.Vpc`），要打通只能用云联网，而部署规则不用云联网。按要采的市场选：
+  **轻量应用服务器还是云服务器（CVM）**：区别只在走 VPC 接入的云函数能不能接进来。股票行情（A 股、港股、美股）由云函数采集；
+  同地域 VPC 模式（默认）下，云函数写数据经**同地域**一台开了外部入口的主机的内网地址进来，这台主机必须是 CVM（轻量应用服务器的内网在腾讯云内部单独的网络里，
+  云函数绑不上，建函数报 `ResourceNotFound.Vpc`，且部署规则禁止云联网）。没有 MooX 主机的地域也可在 `[scf_plan.regions.<地域>]` 写 `network = "public"` + `entry_host` 经公网连入口主机 `11004`（详见 [`private-network.md`](private-network.md)）。按要采的市场选：
 
   | 角色 | 只采加密货币 | 还要采股票（云函数） |
   | --- | --- | --- |
@@ -56,8 +56,7 @@ echo "下载源: $SRC"
   | 交易机 | 轻量或 CVM 都行 | 云函数也要放香港时（港股、加密货币云函数）用 **CVM**；只跑 WS 推送、出口代理、交易执行时轻量就够 |
   | 因子机 | 局域网机器 | 局域网机器 |
 
-  - 云函数用到的**每个地域都要有一台 CVM 入口主机**，同地域的其他主机要和它在同一个 VPC。想把补采函数（`backfill_region`）单独放一个地域，
-    那个地域也要有 CVM 入口主机；只有轻量服务器的地域放不了。
+  - 走 VPC 模式的云函数地域里都要有一台 CVM 入口主机，同地域的其他主机要和它在同一个 VPC；无主机地域可用 `network = "public"` 指向已有公网入口主机（含 `backfill_region`，详见 [`private-network.md`](private-network.md)）。
   - 轻量服务器套餐自带流量包、单价低，适合管理台；CVM 按配置与带宽计费，存储机要 16G 内存，选 CVM 也不会贵太多。
   - 交易机带宽通常很小，不要从它往回拉大文件。
   - 判断一台机器是哪种：`config init` 识别服务器时会显示“轻量应用服务器”或“云服务器”。
@@ -67,7 +66,7 @@ echo "下载源: $SRC"
 - **本机**：macOS 或 Linux，能 SSH 到上面的服务器。**Windows 现在只能使用只读命令，部署走不通**，用户用 Windows 时提前说明。
 - **有没有装过**：不用先问，填完配置后第 3 节自动检测每台机器上的每个组件，再按检测结果决定新安装、保留数据续装/更新（`--keep`）或全部覆盖重装（`--wipe`）；彻底卸载用 `setup wipe`。
   只有用户说机器已经装好、但这台电脑上没有原来的两份配置（换了电脑）时，先按“保留数据与换电脑”取回配置，不要重新 `config init`。
-- **启动哪个空间**：加密货币用 `crypto`（需要交易机），A 股用 `stockcn`（需要配 `[scf_plan]`）。采集任务默认停用，安装时只启动选定的空间。
+- **启动哪个空间**：加密货币用 `crypto`（需要交易机），A 股用 `stockcn`、港股用 `stockhk`、美股用 `stockus`（股票空间需要配 `[scf_plan]`）。采集任务默认停用，安装时只启动选定的空间。
 - **告警渠道**：企业微信、飞书、钉钉群机器人的 Webhook 地址，或一个接收告警的公网 HTTPS 地址（不在配置文件里填，安装完成后直接到管理台「资源与运维 › 监控告警」的“消息通知设置”添加；飞书机器人开了“签名校验”、钉钉机器人启用了“加签”时还要它的密钥）。
 
 ## 1. 下载发布产物
@@ -133,7 +132,7 @@ cd moox-${VER}
 
 - 命令结束后立即告诉用户：配置已保存，页面可以关，之后不用重填。
 - Agent **不打开、不填写、不读取**这个页面和 `moox.secrets.toml`；页面地址没能自动打开时，把命令打印的地址原样转给用户。`moox.toml` 是明文拓扑，可以直接看和改。
-- 之后看配置用 `./bin/moox-cli config get`，改单个值用 `config set`（见 [`config-access.md`](config-access.md)）；`moox.toml` 也可以直接编辑。秘密值由用户自己跑 `config set --file ./moox.secrets.toml <表.键>`（终端提示输入、不回显），Agent 不代填。
+- 之后看配置用 `./bin/moox-cli config get`，改单个值用 `config set`（见 [`config-access.md`](config-access.md)）；`moox.toml` 也可以直接编辑。秘密值由用户自己跑 `config set --file ./moox.secrets.toml <表.键> --yes`（终端提示输入、不回显），Agent 不代填。
 - 交易所密钥与告警通知渠道都不在配置文件里填写，安装完成后把 `setup install` / `setup init` 输出的 `console` 入口地址交给用户在管理台页面录入：
   - **交易所密钥**（`https://<管理台地址>:9527/#/settings/secrets`）：在「系统设置 › 密钥管理」新增，类别选“交易所”，填交易所（`binance` / `okx`）、环境（生产 / 测试网）、是否只读与 OKX 口令。录入后可在页面点「测试连接」或运行 `moox-cli trade inspect-credential --exchange <交易所> --environment <环境> --credential-secret-id <密钥 ID>` 检测（只读密钥不检测）；输出里有阻断项就告诉用户原因，`检测没有完成` 是交易所接口暂时不可用，稍后重试。
   - **币安只读 Key**（可选）：Collector 的下架检测用它读币安现货下架计划，按属性自动匹配任一把启用的币安生产环境只读密钥（类别“交易所”、厂商 `binance`、环境“生产”、勾选“只读”，不依赖固定 ID）。不配也能装完：Monitor 只报一条 warning“下架检测缺少币安只读 Key”，不挡 `setup verify`；缺 Key 期间现货下架只能手工登记（`moox-cli collector delist register`，默认只预览、`--yes` 才执行，或管理台“交易管理 › 下架名单”页的“手工登记下架”；登记后到下架前 24 小时自动卖出实盘持仓，`--yes` 前先向用户确认标的和下架时间；演练用 `--paper-only`）。之后在管理台「系统设置 › 密钥管理」补建或启用，下一轮轮询即自动恢复。
@@ -154,7 +153,7 @@ cd moox-${VER}
 
 | 字段 | 含义 | 怎么做 |
 | --- | --- | --- |
-| `route` = `fresh`（`modes` = `["install"]`） | 每台机器都没有 `version.json` 与完成标记，没装过 | 直接走**新安装**（第 4 节），不用询问保留或覆盖 |
+| `route` = `fresh`（`modes` = `["install"]` 或含 `"wipe"`） | 每台机器都没有 `version.json` 与完成标记，没装过；若某台部署根残留旧文件或目录，预检会给出 `wipe.digest` | 无残留时直接走**新安装**（第 4 节）；有残留数据时把 `notes` 给用户看，确认后可带 `--wipe <预检里的 wipe.digest> --yes` 先清空再装 |
 | `route` = `incomplete` | 至少一台机器有 `version.json`，但控制机没有完成标记 `install-complete.json`（上次安装没装完） | 跑 `setup install` 预检，把结果给用户看，问清**保留数据续装（`--keep`）**还是**全部覆盖（`--wipe`）** |
 | `route` = `installed` | 控制机已有完成标记 `install-complete.json`（已装好） | 跑 `setup install` 预检，把结果给用户看，问清**保留数据更新（`--keep`）**还是**全部覆盖（`--wipe`）** |
 | `data_format` | 本版本与目标机上各组件的数据格式比对（`can_keep` 为 `false` 时，`incompatible` 列出格式变化或未知的组件） | `can_keep` 为 `false` 时 `--keep` 会被拒绝，必须走 `--wipe` 全部覆盖 |
@@ -320,10 +319,13 @@ cd moox-${VER}
 不带 `--stage` 的 `setup init` 在全部组件装好后运行，依次完成防火墙核对、默认云账号密钥写入、告警渠道只读检查（为空时提醒）、采集计划、登录与元数据核对，并输出管理台入口地址（`console.url`、`console.secrets_url`、`console.monitor_url`），已经做过的不会重复写入。`setup init` 会用秘密文件里的管理员密码核对登录，在管理台改过密码后要同步修改 `moox.secrets.toml`。
 因子任务和默认策略在 `setup start-space` 里按空间导入。
 
-管理台用内部证书。信任要这台电脑的管理员授权，Agent 做不了，也不阻塞安装：安装结束时把下面的命令交给用户在自己的终端运行，不要替用户清理钥匙串里的这张证书。
+管理台用内部证书。信任要这台电脑的管理员授权，Agent 做不了，也不阻塞安装：安装结束时把下面的命令交给用户在自己的终端运行（也可以直接在用户自己的终端跑 `./bin/moox-cli setup trust-browser`），不要替用户清理钥匙串里的这张证书。
 
 ```bash
+# macOS
 sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain ~/.moox/certs/moox-ca-<管理台地址>.crt
+# Linux（Debian/Ubuntu/RHEL 等）
+sudo scripts/deploy/install-moox-ca.sh --ca-file ~/.moox/certs/moox-ca-<管理台地址>.crt
 ```
 
 不做时管理台能打开，但浏览器有安全提示；其他设备从登录页下载根证书。
@@ -345,7 +347,7 @@ sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keyc
    - 管理台首页：`https://<管理台地址>:9527`（告知管理员用户名，密码在用户自己填的配置里）；
    - 交易所密钥录入：`https://<管理台地址>:9527/#/settings/secrets`（在「系统设置 › 密钥管理」新增交易与币安只读密钥；装完实盘/测试网密钥后可用「测试连接」或 `moox-cli trade inspect-credential` 检测）；
    - 告警通知渠道录入：`https://<管理台地址>:9527/#/ops/monitor`（在「资源与运维 › 监控告警」的“消息通知设置”添加；如果输出里带了未配置告警渠道的提醒，明确告知用户在补上之前故障不会推到群里）；
-   - 同时说明默认已经在跑的内容：用户选的空间（crypto 是币安现货与合约 1m K 线采集；有因子机时还有因子任务和默认示例策略，合约 1m 双均线，观察实例，不投递；部署了 Trade 时还有挂“默认合约模拟组合”的 5m 双均线实例，这个组合下面有 OKX、币安两个合约模拟子账户，各 5 万 USDT、2 倍杠杆；OKX 有的币先进 OKX，OKX 没有的进币安。A 股、港股部署了 Trade 时示例挂各自的默认模拟组合。挂模拟组合的示例新建后直接在模拟账户里按目标下单，补历史放行后开始，不碰实盘）。以 `setup verify` 的结果为准，没验收通过不要说已经在跑。
+   - 同时说明默认已经在跑的内容：用户选的空间（crypto 是币安现货与合约 1m K 线采集；有因子机时还有因子任务和默认示例策略，合约 1m 双均线，观察实例，不投递；部署了 Trade 时还有挂“默认合约模拟组合”的 5m 双均线实例，这个组合下面有 OKX、币安两个合约模拟子账户，各 5 万 USDT、2 倍杠杆；OKX 有的币先进 OKX，OKX 没有的进币安。A 股、港股、美股部署了 Trade 时示例挂各自的默认模拟组合。挂模拟组合的示例新建后直接在模拟账户里按目标下单，补历史放行后开始，不碰实盘）。以 `setup verify` 的结果为准，没验收通过不要说已经在跑。
 4. 列出还没做、需要用户决定的事：长历史导入（[`initial-import.md`](initial-import.md)）、自定义因子（[`factor-dsl.md`](factor-dsl.md)）、自定义策略。
 
 ## 保留数据与换电脑
@@ -362,7 +364,7 @@ sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keyc
   这两步还没有在真机上验证过，做之前告诉用户。
 - 这两步和 `setup status` 都要先解开 `moox.secrets.toml`：没带解密密钥会报“这台电脑上没有解密秘密文件的密钥”，把原电脑的密钥带过来即可，不要重新生成密钥覆盖。
 - 身份目录（默认 `~/.config/moox`）的路径里不能有符号链接：报 `private material directory must be physical` 时按提示用 `--operator-dir` 指到实际路径。
-- 不要手动拷贝或恢复 `~/.config/moox` 下的身份文件。
+- 不要手动拷贝、读取或删除 `~/.config/moox` 下的身份文件；遇到 `operator_trust_failed` 需要清理旧根证书记录时，由用户自行在终端执行报错给出的命令。
 
 ## 升级到新版本
 
@@ -408,6 +410,12 @@ sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keyc
 | `data_format_incompatible` | 已有数据组件的格式与新版本不兼容或缺少 `data-format`（格式未知），拒绝保留数据 | 把不兼容组件列表给用户看，确认后走 `setup install --space-id <空间> --wipe <摘要> --yes` |
 | `backup_failed` | 清空前自动备份密钥与告警渠道失败，已中止且未清空任何主机 | 先排查 Admin/Monitor 连通性后重试；若旧服务已无法恢复，经用户确认后加 `--no-backup`（本机已有 `moox.backup` 会被沿用，重装时导入） |
 | `backup_not_installed` | 手动 `setup backup` 时控制机没装完、已清空或连不上，拒绝写备份 | 装完（或排查好控制机连接）后再备份；本机已有的 `moox.backup` 没有被动过 |
+| `backup_invalid`、`backup_key_mismatch` | 本机 `moox.backup` 损坏，或与当前钥匙串解密指纹不符（常见于换电脑后未带原钥匙串密钥），中止清空/恢复 | 切回生成该备份的钥匙串，或在用户确认无需旧备份后移走 `moox.backup` 再重试 |
+| `no_backup_requires_wipe` | 单独传了 `--no-backup` 但没有传 `--wipe` | `--no-backup` 只配合 `--wipe` 使用，按实际意图补上 `--wipe` 或去掉 `--no-backup` |
+| `unknown_space` | `--space-id` 不在种子 `metadata.yaml` 中，未改动任何主机 | 按报错列出的可选空间（`crypto`、`stockcn`、`stockhk`、`stockus`）改正后重跑 |
+| `scf_package_failed` | 初始化上传 SCF 云函数代码包失败 | 按报错提示排查云账号/COS 权限，或单独重跑报错给出的 `collector function upload` 命令 |
+| `firewall_incomplete` | 初始化核对腾讯云防火墙规则未全部成功（有跳过或失败项） | 运行 `./bin/moox-cli setup firewall` 预览并排查云账号权限与安全组，确认后加 `--yes` 补齐 |
+| `install_complete_marker_failed` | 安装与验收已通过，但往控制机写完成标记 `install-complete.json` 失败 | 检查控制机 SSH 连接与部署根权限后重跑 `setup install --keep --yes` |
 | `update_core_missing` | 已装好系统出现控制机或存储机缺少 `version.json`，拒绝只做保留更新 | 排查该主机或改走 `--wipe` 全部覆盖 |
 | `keep_not_needed` | 目标机没装过却带了 `--keep` | 去掉 `--keep` 直接运行 `setup install --space-id <空间> --yes` |
 | `start_prerequisite_missing` | 安装预检：这个空间既没配 `[scf_plan]` 也没有 collector-stream 与出口代理；启动空间时：走推送的任务缺 collector-stream 或出口代理，走云函数的任务没配 `[scf_plan]` | 告诉用户缺什么，按 `setup validate` 处理 |
