@@ -34,9 +34,11 @@ headers = {
         + bytes.fromhex("010000070000000300004000000010000000000e")
     ),
     "java-class":     bytes.fromhex("cafebabe0000003d00100a0003000c07000d0700"),
-    "linux-amd64":    bytes.fromhex("7f454c4602010100000000000000000002003e00"),
-    "linux-arm64":    bytes.fromhex("7f454c460201010000000000000000000200b700"),
-    "windows-amd64":  bytes.fromhex("4d5a90000300000004000000ffff0000b8000000"),
+    "linux-amd64":    bytes.fromhex("7f454c4602010100000000000000000002003e00") + b"\x00" * 44,
+    "linux-arm64":    bytes.fromhex("7f454c460201010000000000000000000200b700") + b"\x00" * 44,
+    # 标准 DOS MZ 头（0x3C 处 e_lfanew = 0x40）+ PE\0\0 签名 + COFF Machine (0x8664 AMD64 / 0x014c i386)
+    "windows-amd64":  b"MZ" + b"\x00" * 58 + (0x40).to_bytes(4, "little") + b"PE\x00\x00" + (0x8664).to_bytes(2, "little") + b"\x00" * 58,
+    "windows-386":    b"MZ" + b"\x00" * 58 + (0x40).to_bytes(4, "little") + b"PE\x00\x00" + (0x014c).to_bytes(2, "little") + b"\x00" * 58,
 }
 open(path, "wb").write(headers[kind] + b"\x00" * 32)
 ' "${path}" "${kind}"
@@ -323,6 +325,12 @@ if command -v pwsh >/dev/null 2>&1; then
   mkdir -p "${PS_SKILL}/bin"
   cp "${SKILL_SRC}/find_bin.ps1" "${PS_SKILL}/find_bin.ps1"
   printf 'v9.9.9\n' > "${PS_SKILL}/VERSION"
+  # 先放 32 位 i386 PE：必须被 Test-MooxPeAmd64 拒绝
+  write_fake_bin "${PS_SKILL}/bin/moox-cli-windows-amd64.exe" windows-386
+  if (cd "${WORK}" && PROCESSOR_ARCHITECTURE=AMD64 MOOX_CLI_NO_DOWNLOAD=1 pwsh -NoProfile -Command '. "'"${PS_SKILL}"'/find_bin.ps1"' >/dev/null 2>&1); then
+    fail "find_bin.ps1 不应接受 32 位 i386 PE"
+  fi
+  # 再放标准 64 位 AMD64 PE：验证单元素命中、相对路径 .\bin 命中及会话零污染
   write_fake_bin "${PS_SKILL}/bin/moox-cli-windows-amd64.exe" windows-amd64
   ps_out="$(cd "${WORK}" && PROCESSOR_ARCHITECTURE=AMD64 MOOX_CLI_NO_DOWNLOAD=1 pwsh -NoProfile -Command '
     Set-StrictMode -Version Latest
