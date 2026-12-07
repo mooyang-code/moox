@@ -95,6 +95,7 @@ export default defineConfig({
         items: [
           { text: '监控', link: '/模块/监控' },
           { text: '日志中心', link: '/模块/日志中心' },
+          { text: '日志上报规范', link: '/模块/日志上报规范' },
           { text: '主机代理', link: '/模块/主机代理' },
           { text: '命令行工具', link: '/模块/命令行工具' },
           { text: '前端', link: '/模块/前端' },

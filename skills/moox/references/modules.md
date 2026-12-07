@@ -12,6 +12,25 @@
 - 每个命令的 `--help` 写明对应的接口；字段多的写操作可以用 `--data @文件` 给出完整请求，各参数优先于它。
 - 按空间隔离的命令都要写 `--space-id`，没有默认空间，漏写直接报错。
 
+## 模块一览
+
+| 模块 | 组件 | 默认在哪 | 本篇小节 / 专门文档 |
+| --- | --- | --- | --- |
+| 管理后台与管理台 | `admin`（页面内嵌其中） | 控制机 | 管理后台与管理台 |
+| 采集 | `collector`、`collector-stream`、云函数 | 控制机、交易机、腾讯云 SCF | 采集 |
+| 存储 | `storage-primary`、`storage-view` | 存储机 | 存储 |
+| 因子 | `factor-mgr`、因子引擎 | 控制机、因子机 | 因子 |
+| 策略 | `strategy` | 控制机 | 策略 |
+| 交易 | `trade` | 交易机 | 交易 |
+| 监控 | `monitor` | 控制机 | 监控 |
+| 日志中心 | `logcenter` | 控制机 | 日志中心 |
+| 归档 | `archive-mgr`、归档 Worker | 控制机、因子机 | 归档 |
+| 网关、事件总线、出口代理 | `host-gateway`、`eventbus`、`egress-proxy` | 每台主机、存储机、交易机 | 网关与接入 |
+| 主机代理 | `host-agent` | 每台主机 | [`host-agent.md`](host-agent.md) |
+| 命令行 | `moox-cli` | 操作电脑 | [`command-index.md`](command-index.md) |
+
+实际装在哪台主机以 `moox.toml` 的 `[deployments]` 为准（`host deployments` 查看）。
+
 ## 数据模型（先理解这几个词）
 
 | 概念 | 含义 |
@@ -22,6 +41,13 @@
 | Dataset（数据集） | 某来源的一类数据（某频率的 K 线、因子结果等），存在 Storage 主服务（storage-primary）的 Pebble 库里 |
 | Field / 列 | 数据集的字段；因子结果是结果数据集的列 |
 | View | 面向查询的宽表，由 Storage 异步构建，可重建 |
+
+## 管理后台与管理台
+
+- **做什么**：登录认证、主机与部署登记、密钥与证书、网页终端；浏览器唯一入口，HTTPS `9527`，只用 MooX 自签的内部证书。
+- **菜单**：首页、数据采集、因子计算、策略管理、交易管理（模拟、测试、实盘账户与下架名单）、数据归档、资源与运维（监控告警、服务管理、主机工作台、日志中心）、系统设置（空间管理、密钥管理）。
+- **登录**：单用户；同一用户名加来源 IP 连续失败 5 次锁定 15 分钟；会话默认 24 小时，Admin 重启（含发布）后要重新登录。
+- **注意**：浏览器提示证书不受信任时按 [`install.md`](install.md) 第 5 节让用户自己信任 CA；密码与密钥由用户在页面里填，Agent 不代填。
 
 ## 采集
 
@@ -145,9 +171,17 @@
   `monitor health|arrival|hosts|host-metrics` 看总览、数据到达历史与主机资源曲线；各服务与采集云函数的日志用 `logs query|tail|hits|facets` 在日志中心查（`--important` 只看错误与关键事件，`--trace` 按链路号查；组合条件、排序与统计写 LogsQL，见 [`logs-query.md`](logs-query.md)）；`monitor mute|unmute|mute-status` 临时屏蔽推送；
   告警渠道以管理台「资源与运维 › 监控告警」的“消息通知设置”为准（清空重装经 `moox.backup` 自动备份恢复）。
 
+## 日志中心
+
+- **做什么**：收全部常驻组件与采集云函数的日志，按列压缩存放在控制机，默认保留 7 天、磁盘上限 2GiB（超出从最旧的一天删起）。
+- **常用**：`logs query|tail|hits|facets`，写法见 [`logs-query.md`](logs-query.md)；管理台在“资源与运维 › 日志中心”（关键事件、程序日志两个页签）。
+- **不可用时**：常驻组件的日志排队等恢复后重发（队列满的部分丢弃），云函数的直接丢；改用 `setup logs --host <主机> --component <组件>` 看主机本机日志。
+- **改保留期或上限**：`moox.toml` 的 `[overrides."logcenter"."app.yaml"]`（`retention_days`、`max_disk_bytes`），重新部署生效。
+- **开发接入**：上报格式、字段限制、压缩规则见 [`log-reporting.md`](log-reporting.md)。
+
 ## 网关与接入
 
-- **主机网关**：每台主机一个，校验签名和服务目录 ACL 后转发到本机服务；管理台与 CLI 的所有调用都经过它。
+- **主机网关**：每台主机一个，是别的主机调用本机服务的入口，校验签名和服务目录 ACL 后转发；CLI 与跨主机调用经过它，同一台主机上的组件互调直连回环端口。跨主机传输固定做 zstd 压缩，没有开关。
 - **外部入口**：主机网关在登记成外部入口的主机（默认存储机与交易机）上另开的 `11004`，SCF 云函数（`scf-collector`）的签名调用从这里进来；不是独立的组件。
 - **EventBus**：模块间异步事件（NATS JetStream），默认在存储机；`eventbus overview|streams|consumers|consumer|events` 只读查看。凭据轮换必须按 [`eventbus-credentials.md`](eventbus-credentials.md) 同步到所有客户端。
 - **出口代理**：交易机上为采集提供受限的 HTTPS 出口。
