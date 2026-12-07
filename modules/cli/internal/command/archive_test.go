@@ -154,5 +154,5 @@ func TestArchiveSurfacesManagerErrorsAndTreeMounted(t *testing.T) {
 	for _, c := range cmd.Commands() {
 		found = append(found, c.Name())
 	}
-	assert.ElementsMatch(t, []string{"overview", "tasks", "runs", "partitions", "recent"}, found)
+	assert.ElementsMatch(t, []string{"overview", "tasks", "runs", "partitions", "recent", "worker"}, found)
 }

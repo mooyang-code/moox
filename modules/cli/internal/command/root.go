@@ -141,11 +141,26 @@ func mountCommands(root *cobra.Command) {
 		if err != nil || archiveGroup == root {
 			panic("命令组 archive 不存在")
 		}
-		archiveGroup.AddCommand(newArchiveRecentCommand())
+		archiveGroup.AddCommand(newArchiveRecentCommand(), newArchiveWorkerCommand())
 		archivePartitions, _, err := root.Find([]string{"archive", "partitions"})
 		if err != nil || archivePartitions == root {
 			panic("命令组 archive partitions 不存在")
 		}
 		archivePartitions.AddCommand(newArchivePartitionsDownloadCommand())
+		eventbusGroup, _, err := root.Find([]string{"eventbus"})
+		if err != nil || eventbusGroup == root {
+			panic("命令组 eventbus 不存在")
+		}
+		eventbusGroup.AddCommand(newEventBusRotateCommand())
+		factorEngine, _, err := root.Find([]string{"factor", "engine"})
+		if err != nil || factorEngine == root {
+			panic("命令组 factor engine 不存在")
+		}
+		factorEngine.AddCommand(
+			newFactorEngineTuneCommand(),
+			newFactorEngineReconcileCommand(),
+			newFactorEngineResetGapLedgerCommand(),
+			newFactorEngineBackfillCommand(),
+		)
 	})
 }
