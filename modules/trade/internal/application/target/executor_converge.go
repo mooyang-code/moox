@@ -197,7 +197,7 @@ func (e *Executor) stopForBlockedExposure(
 }
 
 // handleTargetChildren 按状态处理本目标自己的在途子单：待提交的交给 handlePendingChild，提交结果未知的批量解析，
-// 超过寿命的挂单撤掉。有在途子单时本轮只处理这些单，不发新批（handled 为真，直接返回 result）。
+// 撤单结果未知的推进撤单恢复，超过寿命的挂单撤掉。有在途子单时本轮只处理这些单，不发新批（handled 为真，直接返回 result）。
 // 没有在途子单时返回本目标簿上的挂单（resting），后面从差额里扣。
 func (e *Executor) handleTargetChildren(
 	ctx context.Context,
@@ -232,6 +232,13 @@ func (e *Executor) handleTargetChildren(
 			inFlight = inFlight || result.Action == "submit"
 		case orderdomain.Submitting, orderdomain.SubmitUnknown:
 			unknown = append(unknown, current.OrderID)
+			inFlight = true
+		case orderdomain.CancelUnknown:
+			if orderapp.RestingOrder(current) {
+				if err := e.stopOrder(ctx, *target, current); err != nil {
+					return nil, Result{}, false, err
+				}
+			}
 			inFlight = true
 		default:
 			if onBookOrder(current) {

@@ -69,6 +69,10 @@ func (c *Catalog) PrepareTarget(ctx context.Context, task domain.CollectionTask,
 	if market.CalendarID != "" {
 		attrs["calendar"] = market.CalendarID
 	}
+	// 透传源数据集的 market_type，保证二级及多级串联合成能沿用市场类型过滤采集名单排除。
+	if marketType := strings.TrimSpace(source.Attributes["market_type"]); marketType != "" {
+		attrs["market_type"] = marketType
+	}
 	createdDataset := false
 	compensate := func(original error) error {
 		if original == nil {
@@ -271,7 +275,12 @@ func validateTargetDataset(dataset *storagepb.Dataset, dataSourceID string, want
 		return fmt.Errorf("目标数据集的数据来源 %q 与源数据集的 %q 不一致", dataset.GetDataSourceId(), dataSourceID)
 	}
 	for key, expected := range want {
-		if dataset.GetAttributes()[key] != expected {
+		actual := dataset.GetAttributes()[key]
+		if key == "market_type" && strings.TrimSpace(actual) == "" {
+			// 存量合成目标数据集未写入 market_type，兼容放行；若已写入则必须与源一致。
+			continue
+		}
+		if actual != expected {
 			return fmt.Errorf("target Dataset immutable lineage attribute %s does not match task", key)
 		}
 	}

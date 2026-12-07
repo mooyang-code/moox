@@ -131,7 +131,7 @@ func (*scriptedSessionAdapter) GetOrder(context.Context, exchange.SymbolKey, str
 func (*scriptedSessionAdapter) PlaceOrder(context.Context, exchange.OrderRequest) (exchange.Order, error) {
 	return exchange.Order{}, nil
 }
-func (*scriptedSessionAdapter) CancelOrder(context.Context, exchange.SymbolKey, string) (exchange.Order, error) {
+func (*scriptedSessionAdapter) CancelOrder(context.Context, exchange.CancelOrderRequest) (exchange.Order, error) {
 	return exchange.Order{}, nil
 }
 func (a *scriptedSessionAdapter) SetLeverage(

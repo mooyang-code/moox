@@ -59,7 +59,7 @@ func (a failedSyncAdapter) Adapter(string) (execution.ExecutionAdapter, error) {
 func (a failedSyncAdapter) ListOpenOrders(context.Context) ([]exchange.Order, error) {
 	return nil, errors.New("exchange unavailable")
 }
-func (a failedSyncAdapter) CancelOrder(context.Context, exchange.SymbolKey, string) (exchange.Order, error) {
+func (a failedSyncAdapter) CancelOrder(context.Context, exchange.CancelOrderRequest) (exchange.Order, error) {
 	return exchange.Order{}, nil
 }
 
@@ -173,7 +173,7 @@ func TestOperatorWorkerRealServicesTimeoutActionThenAdvancesNext(t *testing.T) {
 type cancelDeadlineAdapter struct{ *submissionAdapter }
 
 func (a cancelDeadlineAdapter) Adapter(string) (execution.ExecutionAdapter, error) { return a, nil }
-func (a cancelDeadlineAdapter) CancelOrder(context.Context, exchange.SymbolKey, string) (exchange.Order, error) {
+func (a cancelDeadlineAdapter) CancelOrder(context.Context, exchange.CancelOrderRequest) (exchange.Order, error) {
 	return exchange.Order{}, context.DeadlineExceeded
 }
 

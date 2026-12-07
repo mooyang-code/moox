@@ -542,3 +542,139 @@ func TestSkipReasonPrefersDegradingThenFirstMember(t *testing.T) {
 		t.Fatal("没有任何原因时 ok 为假")
 	}
 }
+
+// M3：双市场策略池中仅 swap 冻结（X|swap 为 Hold）时：
+// (a) 现货成员新开 X|spot 不被静默抹零；
+// (b) 已有 X|spot 仓位可正常调仓和平仓，不被跨市场误冻；
+// (c) X|swap 本身仍正确冻结，保持上期池目标权重并带 Hold 标记。
+func TestDualMarketHoldKeyDoesNotFreezeOtherMarket(t *testing.T) {
+	const swapX = "X|swap"
+	cfg := poolConfig(t, "  allocation: {method: fixed, ratios: {a: 0.5, swapper: 0.5}}\n", "portfolio: {leverage: 2}\n", "a", "swapper")
+
+	holdOf := func(decision engine.Decision) map[string]bool {
+		out := make(map[string]bool, len(decision.Targets))
+		for _, target := range decision.Targets {
+			out[engine.TargetKey(target.InstrumentID, target.Market)] = target.Hold
+		}
+		return out
+	}
+
+	// 第 1 期：a 持 Y|spot（不持 X|spot），swapper 做空 X|swap。
+	first, err := Step(cfg, engine.State{}, Input{
+		BarIndex: 1,
+		Prices:   map[string]float64{spotY: 10, swapX: 100},
+		Members: []MemberResult{
+			pass("a", map[string]string{spotY: "0.6"}),
+			pass("swapper", map[string]string{swapX: "-0.8"}),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireMap(t, "第 1 期池目标", targets(first), map[string]string{swapX: "-0.4", spotY: "0.3"})
+
+	// (a) 第 2 期：swap 不可用，swapper 输出 X|swap(Hold)；a 在现货新开 X|spot。
+	heldSwap := pass("swapper", map[string]string{swapX: "-0.8"})
+	heldSwap.Decision.Targets[0].Hold = true
+	second, err := Step(cfg, first.State, Input{
+		BarIndex: 2,
+		Prices:   map[string]float64{spotX: 100, spotY: 10, swapX: 100},
+		Members: []MemberResult{
+			pass("a", map[string]string{spotX: "0.6", spotY: "0.4"}),
+			heldSwap,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireMap(t, "第 2 期新开现货不被抹零", targets(second), map[string]string{spotX: "0.3", swapX: "-0.4", spotY: "0.2"})
+	if holds := holdOf(second); holds[spotX] || holds[spotY] || !holds[swapX] {
+		t.Fatalf("第 2 期应仅冻结 X|swap：%v", holds)
+	}
+	if second.Summary.SpotNet != "0.5" || second.Summary.SwapNet != "-0.4" || second.Summary.Gross != "0.9" || second.Summary.Net != "0.1" {
+		t.Fatalf("第 2 期敞口摘要不符：%+v", second.Summary)
+	}
+
+	// (b-1) 第 3 期：已有 X|spot 仓位在 X|swap 仍冻结时可正常调仓（0.3 -> 0.1）。
+	third, err := Step(cfg, second.State, Input{
+		BarIndex: 3,
+		Prices:   map[string]float64{spotX: 100, spotY: 10, swapX: 100},
+		Members: []MemberResult{
+			pass("a", map[string]string{spotX: "0.2", spotY: "0.8"}),
+			heldSwap,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireMap(t, "第 3 期已有现货正常调仓", targets(third), map[string]string{spotX: "0.1", swapX: "-0.4", spotY: "0.4"})
+	if holds := holdOf(third); holds[spotX] || holds[spotY] || !holds[swapX] {
+		t.Fatalf("第 3 期应仅冻结 X|swap：%v", holds)
+	}
+
+	// (b-2) 第 4 期：已有 X|spot 仓位在 X|swap 仍冻结时可正常平仓，X|swap 本身仍保持上期池权重。
+	fourth, err := Step(cfg, third.State, Input{
+		BarIndex: 4,
+		Prices:   map[string]float64{spotX: 100, spotY: 10, swapX: 100},
+		Members: []MemberResult{
+			pass("a", map[string]string{spotY: "1"}),
+			heldSwap,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireMap(t, "第 4 期已有现货正常平仓且永续保持", targets(fourth), map[string]string{swapX: "-0.4", spotY: "0.5"})
+	if holds := holdOf(fourth); holds[spotY] || !holds[swapX] {
+		t.Fatalf("第 4 期应仅冻结 X|swap：%v", holds)
+	}
+	if _, exists := fourth.State.Targets[spotX]; exists {
+		t.Fatalf("已平仓的 X|spot 不应残留在状态里：%v", fourth.State.Targets)
+	}
+}
+
+// M3 组合约束校验：双市场池按 frozenKeys 冻结 X|swap 时，同币种 max_weight 需扣除保持目标，
+// 总杠杆缩放只缩小非保持目标（包括 X|spot），保持目标 X|swap 本身权重与 Hold 标记不变。
+func TestDualMarketHoldKeyRespectsMaxWeightAndLeverageScaling(t *testing.T) {
+	const swapX = "X|swap"
+	cfg := poolConfig(t, "  allocation: {method: fixed, ratios: {a: 0.5, swapper: 0.5}}\n", "portfolio: {leverage: 1, max_weight: 0.6}\n", "a", "swapper")
+	first, err := Step(cfg, engine.State{}, Input{
+		BarIndex: 1,
+		Prices:   map[string]float64{spotY: 10, swapX: 100},
+		Members: []MemberResult{
+			pass("a", map[string]string{spotY: "0.4"}),
+			pass("swapper", map[string]string{swapX: "-0.8"}),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireMap(t, "第 1 期", targets(first), map[string]string{swapX: "-0.4", spotY: "0.2"})
+
+	heldSwap := pass("swapper", map[string]string{swapX: "-0.8"})
+	heldSwap.Decision.Targets[0].Hold = true
+	second, err := Step(cfg, first.State, Input{
+		BarIndex: 2,
+		Prices:   map[string]float64{spotX: 100, spotY: 10, swapX: 100},
+		Members: []MemberResult{
+			pass("a", map[string]string{spotX: "1", spotY: "1"}),
+			heldSwap,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// X|swap 保持 -0.4（预留 0.4）：X|spot 先按 max_weight 扣减为 0.6 - 0.4 = 0.2；
+	// 非保持合计 0.2 + 0.5 = 0.7 超过剩余杠杆 1 - 0.4 = 0.6，按 0.6/0.7 向零截断缩放。
+	requireMap(t, "第 2 期约束后池目标", targets(second), map[string]string{spotX: "0.1714", swapX: "-0.4", spotY: "0.4285"})
+	for _, target := range second.Targets {
+		key := engine.TargetKey(target.InstrumentID, target.Market)
+		wantHold := key == swapX
+		if target.Hold != wantHold {
+			t.Fatalf("%s 的 Hold = %v，期望 %v", key, target.Hold, wantHold)
+		}
+	}
+	if second.Summary.Gross != "0.9999" || second.Summary.SpotNet != "0.5999" || second.Summary.SwapNet != "-0.4" {
+		t.Fatalf("约束后的敞口摘要不符：%+v", second.Summary)
+	}
+}

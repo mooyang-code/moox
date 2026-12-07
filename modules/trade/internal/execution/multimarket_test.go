@@ -75,8 +75,8 @@ func (s *marketStub) PlaceOrder(_ context.Context, request exchange.OrderRequest
 	s.mu.Unlock()
 	return exchange.Order{Market: s.market, ClientOrderID: request.ClientOrderID}, nil
 }
-func (s *marketStub) CancelOrder(_ context.Context, _ exchange.SymbolKey, id string) (exchange.Order, error) {
-	return exchange.Order{Market: s.market, ClientOrderID: id}, nil
+func (s *marketStub) CancelOrder(_ context.Context, req exchange.CancelOrderRequest) (exchange.Order, error) {
+	return exchange.Order{Market: s.market, ExchangeSymbol: req.Symbol.Symbol, ExchangeOrderID: req.ExchangeOrderID, ClientOrderID: req.ClientOrderID}, nil
 }
 func (s *marketStub) Subscribe(ctx context.Context, handler AccountEventHandler) error {
 	handler.OnSubscribed()
@@ -122,6 +122,15 @@ func TestMultiMarketRoutesByMarketNotBySymbol(t *testing.T) {
 		placed, err := router.PlaceOrder(ctx, exchange.OrderRequest{Market: key.Market, ExchangeSymbol: key.Symbol, ClientOrderID: "c-" + string(key.Market)})
 		require.NoError(t, err)
 		require.Equal(t, key.Market, placed.Market)
+		canceled, err := router.CancelOrder(ctx, exchange.CancelOrderRequest{
+			Symbol:          key,
+			ClientOrderID:   "external-" + string(key.Market) + "-100",
+			ExchangeOrderID: "ex-100-" + string(key.Market),
+		})
+		require.NoError(t, err)
+		require.Equal(t, key.Market, canceled.Market)
+		require.Equal(t, "ex-100-"+string(key.Market), canceled.ExchangeOrderID)
+		require.Equal(t, "external-"+string(key.Market)+"-100", canceled.ClientOrderID)
 	}
 	require.Equal(t, []exchange.SymbolKey{spotKey}, spot.quotes)
 	require.Equal(t, []exchange.SymbolKey{swapKey}, swap.quotes)

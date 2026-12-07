@@ -40,21 +40,27 @@ func (c FallbackConfig) withDefaults() FallbackConfig {
 }
 
 // Fallback 是兜底检查：每分钟检查每个已就绪合成任务最近 N 根已收盘的目标 K 线。已有完成标记的桶只补 Storage 里还缺行的标的
-// （记为补写通知）；过了迟到容忍还没有标记的桶（源周期事件没来或没处理完）由它按源数据集当前的标的合成并上报完成标记。
+// （记为补写通知）；过了迟到容忍还没有标记的桶（源周期事件没来或没处理完）由它按源数据集当前的标的合成，
+// 至少合成出 1 个标的时才写行并上报完成标记，0 行源数据可合成时跳过不上报。
+// 模块全局暂停（SystemPaused）或空间处于手工暂停（PausedSpaces）时跳过检查。
 // 它不保存任何状态，“该合成没合成”只看目标数据集里有没有行与有没有标记；事件主路径正常时它几乎什么都不用做。
 type Fallback struct {
 	Tasks  *store.TaskRepository
 	Source subjectSource
 	// Exclusions 是采集名单排除（store.SubjectExclusionRepository）：自建全集时扣掉，与实时采集计划同口径；为空表示没有排除。
 	Exclusions exclusionSource
-	Engine     *Engine
-	Config     FallbackConfig
-	Metrics    *Metrics
+	// SystemPaused 报告模块是否处于全局暂停阶段（StagePaused）；为真时整轮跳过。为空表示不按系统暂停过滤。
+	SystemPaused func() bool
+	// PausedSpaces 返回当前处于手工暂停状态的空间集合（键为小写 space_id）；集合中的空间跳过检查。为空表示没有空间暂停。
+	PausedSpaces func(context.Context) (map[string]bool, error)
+	Engine       *Engine
+	Config       FallbackConfig
+	Metrics      *Metrics
 
 	mu sync.Mutex
 }
 
-// Tick 做一次兜底检查。上一次检查还没结束时直接跳过，不排队。
+// Tick 做一次兜底检查。上一次检查还没结束、或模块全局暂停时直接跳过，不排队。
 func (f *Fallback) Tick(ctx context.Context, now time.Time) error {
 	if f == nil || f.Tasks == nil || f.Source == nil || f.Engine == nil {
 		return fmt.Errorf("resample fallback dependencies are required")
@@ -63,11 +69,24 @@ func (f *Fallback) Tick(ctx context.Context, now time.Time) error {
 		return nil
 	}
 	defer f.mu.Unlock()
-	cfg := f.Config.withDefaults()
+	if f.SystemPaused != nil && f.SystemPaused() {
+		return nil
+	}
 	var (
-		tasks []domain.CollectionTask
-		err   error
+		pausedSpaces map[string]bool
+		err          error
 	)
+	if f.PausedSpaces != nil {
+		pausedSpaces, err = f.PausedSpaces(ctx)
+		if err != nil {
+			return fmt.Errorf("read paused spaces: %w", err)
+		}
+	}
+	cfg := f.Config.withDefaults()
+	if strings.TrimSpace(cfg.SpaceID) != "" && isSpacePaused(pausedSpaces, cfg.SpaceID) {
+		return nil
+	}
+	var tasks []domain.CollectionTask
 	if strings.TrimSpace(cfg.SpaceID) == "" {
 		tasks, err = f.Tasks.ListEnabledResample(ctx)
 	} else {
@@ -85,6 +104,9 @@ func (f *Fallback) Tick(ctx context.Context, now time.Time) error {
 		if !strings.EqualFold(collection.DataType, "kline_resample") || collection.PrepareState != domain.PrepareStateReady {
 			continue
 		}
+		if isSpacePaused(pausedSpaces, collection.SpaceID) {
+			continue
+		}
 		used, err := f.checkTask(ctx, collection, now, cfg, budget)
 		budget -= used
 		if err != nil {
@@ -95,6 +117,14 @@ func (f *Fallback) Tick(ctx context.Context, now time.Time) error {
 		}
 	}
 	return firstErr
+}
+
+func isSpacePaused(paused map[string]bool, spaceID string) bool {
+	if len(paused) == 0 {
+		return false
+	}
+	trimmed := strings.TrimSpace(spaceID)
+	return paused[trimmed] || paused[strings.ToLower(trimmed)]
 }
 
 // checkTask 检查并补齐一个任务；返回用掉的桶数。
@@ -144,25 +174,30 @@ func (f *Fallback) checkTask(ctx context.Context, collection domain.CollectionTa
 				continue
 			}
 			used++
-			result, err = f.Engine.RunBucket(ctx, task, bucket, list, "")
+			result, err = f.Engine.runBucket(ctx, task, bucket, list, "", false)
 		case now.Before(bucket.End.Add(lateness)):
 			continue // 还在迟到容忍内：留给事件主路径上报
 		default:
-			// 过了迟到容忍还没有标记：按源数据集当前的标的合成，源窗口不完整的标的记为失败。
+			// 过了迟到容忍还没有标记：按源数据集当前的标的合成，至少合成出 1 个标的时才写行并上报完成标记；
+			// 0 行源数据可合成时直接跳过不上报 100% 失败标记，避免暂停/空桶误阻断下游因子水位。
 			used++
-			result, err = f.Engine.CompleteBucket(ctx, task, bucket, subjects, nil)
+			result, err = f.Engine.completeBucket(ctx, task, bucket, subjects, nil, false, false)
 		}
 		if err != nil {
 			return used, err
 		}
-		if found && result.Written == 0 {
-			continue // 缺行的标的源窗口仍不完整，这次没有补上
+		if result.Written == 0 && !result.Reported {
+			if !found {
+				log.DebugContextf(ctx, "[Collector] 合成兜底检查跳过空桶 task=%s bucket=%s skipped=%d",
+					task.Spec.TaskID, bucket.Key.Format(time.RFC3339), len(result.Skipped))
+			}
+			continue
 		}
 		if f.Metrics != nil {
 			f.Metrics.Fallbacks.Inc()
 		}
 		log.InfoContextf(ctx, "[Collector] 合成兜底检查补了一个桶 task=%s bucket=%s 写入=%d 跳过=%d 上报完成标记=%t",
-			task.Spec.TaskID, bucket.Key.Format(time.RFC3339), result.Written, len(result.Skipped), !found)
+			task.Spec.TaskID, bucket.Key.Format(time.RFC3339), result.Written, len(result.Skipped), result.Reported)
 	}
 	return used, nil
 }

@@ -16,6 +16,7 @@ import (
 	factorpb "github.com/mooyang-code/moox/modules/factor/proto/factorgen"
 	"github.com/mooyang-code/moox/packages/commonpb"
 	"github.com/mooyang-code/moox/packages/factorudf"
+	"github.com/mooyang-code/moox/packages/gatewayclient"
 	"github.com/spf13/cobra"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -38,12 +39,18 @@ func parseUdfRef(ref string) (name, hash string, err error) {
 }
 
 // udfInvoke 经运维网关调用 FactorMgr 的一个方法；ret_info 非成功时返回错误，但响应仍然填好（调用方可以带着细节报错）。
-func udfInvoke(ctx context.Context, file, method string, req, rsp proto.Message, ret func() *commonpb.RetInfo) error {
+// spaceID 非空时通过调用元数据透传给分空间方法（如 PreviewFactor）。
+func udfInvoke(ctx context.Context, file, spaceID, method string, req, rsp proto.Message, ret func() *commonpb.RetInfo) error {
 	gateway, err := openCommandGateway(ctx, file, nil)
 	if err != nil {
 		return err
 	}
 	defer gateway.Close()
+	if spaceID != "" {
+		metadata := gatewayclient.CallMetadataFromContext(ctx)
+		metadata.SpaceID = spaceID
+		ctx = gatewayclient.WithCallMetadata(ctx, metadata)
+	}
 	if err := gateway.Invoke(ctx, factorMgrService, method, req, rsp); err != nil {
 		return fmt.Errorf("%s: %w", method, err)
 	}
@@ -117,7 +124,7 @@ func runUdfPublish(ctx context.Context, out io.Writer, opts udfPublishOptions) e
 		return fmt.Errorf("请求体约 %d 字节，超过 FactorMgr 的消息上限 %d：缩小模块或 fixtures", size, udfMaxRequestBytes)
 	}
 	rsp := &factorpb.PublishUdfRsp{}
-	if err := udfInvoke(ctx, opts.File, "PublishUdf", req, rsp, rsp.GetRetInfo); err != nil {
+	if err := udfInvoke(ctx, opts.File, "", "PublishUdf", req, rsp, rsp.GetRetInfo); err != nil {
 		return err
 	}
 	state := "新版本（未启用）"
@@ -125,7 +132,7 @@ func runUdfPublish(ctx context.Context, out io.Writer, opts udfPublishOptions) e
 		state = "版本已存在，只更新了说明与示例"
 	}
 	fmt.Fprintf(out, "已发布 %s@%s：%s\n", rsp.GetName(), rsp.GetHash(), state)
-	fmt.Fprintf(out, "下一步：moox-cli udf preview %s@%s --spec <因子定义> --task-id <因子任务>；满意后先 moox-cli udf activate %s@%s 看影响清单，确认后加 --yes\n",
+	fmt.Fprintf(out, "下一步：moox-cli udf preview %s@%s --space-id <空间> --spec <因子定义> --task-id <因子任务>；满意后先 moox-cli udf activate %s@%s 看影响清单，确认后加 --yes\n",
 		rsp.GetName(), rsp.GetHash(), rsp.GetName(), rsp.GetHash())
 	return nil
 }
@@ -134,6 +141,7 @@ func runUdfPublish(ctx context.Context, out io.Writer, opts udfPublishOptions) e
 
 type udfPreviewOptions struct {
 	File      string
+	SpaceID   string
 	Ref       string
 	Spec      string
 	Task      string
@@ -148,19 +156,23 @@ func runUdfPreview(ctx context.Context, out io.Writer, opts udfPreviewOptions) e
 	if err != nil {
 		return err
 	}
+	spaceID := strings.TrimSpace(opts.SpaceID)
+	if spaceID == "" {
+		return errors.New("缺少 --space-id")
+	}
+	if strings.TrimSpace(opts.Task) == "" {
+		return errors.New("--task-id 必填：在这个因子任务的源数据上试算")
+	}
 	spec, err := os.ReadFile(opts.Spec)
 	if err != nil {
 		return err
-	}
-	if opts.Task == "" {
-		return errors.New("--task-id 必填：在这个因子任务的源数据上试算")
 	}
 	req := &factorpb.PreviewFactorReq{
 		TaskId: opts.Task, Spec: string(spec), Subjects: opts.Subjects, Periods: opts.Periods, AllowPartialUniverse: opts.AllowPart,
 		FactorId: opts.FactorID, UdfVersions: map[string]string{name: hash},
 	}
 	rsp := &factorpb.PreviewFactorRsp{}
-	err = udfInvoke(ctx, opts.File, "PreviewFactor", req, rsp, rsp.GetRetInfo)
+	err = udfInvoke(ctx, opts.File, spaceID, "PreviewFactor", req, rsp, rsp.GetRetInfo)
 	if err != nil {
 		return err
 	}
@@ -182,7 +194,7 @@ func runUdfActivate(ctx context.Context, out io.Writer, opts udfActivateOptions)
 		return err
 	}
 	rsp := &factorpb.ActivateUdfRsp{}
-	invokeErr := udfInvoke(ctx, opts.File, "ActivateUdf", &factorpb.ActivateUdfReq{Name: name, Hash: hash, DryRun: opts.DryRun}, rsp, rsp.GetRetInfo)
+	invokeErr := udfInvoke(ctx, opts.File, "", "ActivateUdf", &factorpb.ActivateUdfReq{Name: name, Hash: hash, DryRun: opts.DryRun}, rsp, rsp.GetRetInfo)
 	var rpcErr *udfRPCError
 	if invokeErr != nil && !(errors.As(invokeErr, &rpcErr) && rsp.GetName() != "") {
 		return invokeErr
@@ -257,7 +269,7 @@ func instantText(ms int64) string {
 
 func runUdfList(ctx context.Context, out io.Writer, file string, asJSON bool) error {
 	rsp := &factorpb.ListUdfsRsp{}
-	if err := udfInvoke(ctx, file, "ListUdfs", &factorpb.ListUdfsReq{}, rsp, rsp.GetRetInfo); err != nil {
+	if err := udfInvoke(ctx, file, "", "ListUdfs", &factorpb.ListUdfsReq{}, rsp, rsp.GetRetInfo); err != nil {
 		return err
 	}
 	if asJSON {
@@ -279,7 +291,7 @@ func runUdfList(ctx context.Context, out io.Writer, file string, asJSON bool) er
 
 func runUdfShow(ctx context.Context, out io.Writer, file, name string, asJSON bool) error {
 	rsp := &factorpb.GetUdfRsp{}
-	if err := udfInvoke(ctx, file, "GetUdf", &factorpb.GetUdfReq{Name: name}, rsp, rsp.GetRetInfo); err != nil {
+	if err := udfInvoke(ctx, file, "", "GetUdf", &factorpb.GetUdfReq{Name: name}, rsp, rsp.GetRetInfo); err != nil {
 		return err
 	}
 	if asJSON {
@@ -310,25 +322,23 @@ func runUdfShow(ctx context.Context, out io.Writer, file, name string, asJSON bo
 
 // ---------------------------------------------------------------- cobra
 
-var udfCmd = &cobra.Command{
-	Use:   "udf",
-	Short: "自定义算子（wasm UDF）：new → build → publish → preview → activate",
-	Long: `自定义算子（wasm UDF）：DSL 表达不了的那一步算法，用 Rust 写成 UDF，编译成 wasm 后发布，在因子表达式里写成 udf.<名称>(...)。
+func newUdfCommands() *cobra.Command {
+	var file string
+	cmd := &cobra.Command{
+		Use:   "udf",
+		Short: "自定义算子（wasm UDF）：new → build → publish → preview → activate",
+		Long: `自定义算子（wasm UDF）：DSL 表达不了的那一步算法，用 Rust 写成 UDF，编译成 wasm 后发布，在因子表达式里写成 udf.<名称>(...)。
 
   moox-cli udf new <名称> [--sdk-path <sdk/rust>]   生成骨架（空目录生成工作区，已有工作区只添加 crate）
   moox-cli udf build [<名称>]                        clippy → 原生测试 → 编译 → 模块检查 → 一致性测试 → 打包 dist/<名称>-<哈希>.udfpkg
   moox-cli udf publish <包>                           上传并由服务端复核（要求 git 工作区干净），存为不可变版本（未启用）
-  moox-cli udf preview <名称>@<哈希> --spec <文件> --task-id <任务>   用未启用的版本在真实数据上试算
+  moox-cli udf preview <名称>@<哈希> --space-id <空间> --spec <文件> --task-id <任务>   用未启用的版本在真实数据上试算
   moox-cli udf activate <名称>@<哈希> [--yes]         切换启用版本：默认只给出影响清单与前提检查，--yes 才切换
   moox-cli udf list | show <名称>                     查看版本、引用关系与各引擎的模块状态
 
 切换启用版本与 factor update 同一组前提：udf activate 预览 → 停用列出的已启用成员（factor member disable）、取消列出的已经开始的补算作业 →
 udf activate --yes → 重新启用成员，停用期间的周期用 factor recalc submit 按新版本补算。`,
-}
-
-func newUdfCommands() *cobra.Command {
-	var file string
-	cmd := udfCmd
+	}
 	cmd.PersistentFlags().StringVar(&file, "file", defaultSetupFile, "moox.toml 路径（经运维网关调用 FactorMgr）")
 
 	var newOpts udfNewOptions
@@ -379,6 +389,7 @@ func newUdfCommands() *cobra.Command {
 			return runUdfPreview(ctx, cmd.OutOrStdout(), prevOpts)
 		},
 	}
+	previewCmd.Flags().StringVar(&prevOpts.SpaceID, "space-id", "", "空间 ID（必填）")
 	previewCmd.Flags().StringVar(&prevOpts.Spec, "spec", "", "因子定义文件（里面用 udf.<名称>(...)）")
 	previewCmd.Flags().StringVar(&prevOpts.Task, "task-id", "", "在哪个因子任务的源数据上试算")
 	previewCmd.Flags().StringVar(&prevOpts.FactorID, "factor-id", "", "因子 ID（单输出因子的输出名就是它）；不给按草稿处理")

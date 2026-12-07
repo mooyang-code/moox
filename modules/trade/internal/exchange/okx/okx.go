@@ -585,6 +585,7 @@ func useAccountLevelMargin(acctLv string, row balanceEnvelope) bool {
 
 // balanceSnapshot 把 REST 余额和私有流 account 推送统一转成账户快照。
 //   - 余额数量取 cashBal（不含未实现盈亏），未实现盈亏取结算币明细的 upl；
+//   - 不在适配器里用单币种 details[结算币].cashBal 填充局部 snapshot.Equity，落库权益统一交由 ValueEquity 计算；
 //   - 保证金监控所需字段按 OKX 账户模式读取，绝不用未按抵押率打折的 totalEq 作为自算保证金率分子：
 //   - 跨币种/组合保证金（acctLv=3/4）：ExchangeEquity 取顶层折算后有效保证金权益 adjEq，
 //     UsedMargin/MaintenanceMargin/UniMMR 取顶层 imr/mmr/mgnRatio；
@@ -625,13 +626,11 @@ func (a *Adapter) balanceSnapshot(row balanceEnvelope) (exchange.AccountSnapshot
 		}
 		settlementDetail = detail
 		settlementFound = true
-		snapshot.Equity = total
 		snapshot.AvailableFunds = available
 		snapshot.UnrealizedPnL, err = exchange.DecimalOrZero(detail.Upl)
 		if err != nil {
 			return exchange.AccountSnapshot{}, err
 		}
-		snapshot.Present.Equity = true
 		snapshot.Present.AvailableFunds = true
 		snapshot.Present.UnrealizedPnL = true
 	}
@@ -985,16 +984,26 @@ func (a *Adapter) PlaceOrder(
 
 func (a *Adapter) CancelOrder(
 	ctx context.Context,
-	key exchange.SymbolKey,
-	clientOrderID string,
+	req exchange.CancelOrderRequest,
 ) (exchange.Order, error) {
-	if err := a.ownMarket(key); err != nil {
+	if err := a.ownMarket(req.Symbol); err != nil {
 		return exchange.Order{}, err
 	}
-	symbolValue := key.Symbol
-	data, err := a.request(ctx, http.MethodPost, "/api/v5/trade/cancel-order", nil, map[string]string{
-		"instId": symbolValue, "clOrdId": clientOrderID,
-	}, true)
+	symbolValue := strings.TrimSpace(req.Symbol.Symbol)
+	exchangeOrderID := strings.TrimSpace(req.ExchangeOrderID)
+	clientOrderID := strings.TrimSpace(req.ClientOrderID)
+	if symbolValue == "" || (exchangeOrderID == "" && clientOrderID == "") {
+		return exchange.Order{}, exchange.Rejected("symbol and order id are required", nil)
+	}
+	body := map[string]string{
+		"instId": symbolValue,
+	}
+	if exchangeOrderID != "" {
+		body["ordId"] = exchangeOrderID
+	} else {
+		body["clOrdId"] = clientOrderID
+	}
+	data, err := a.request(ctx, http.MethodPost, "/api/v5/trade/cancel-order", nil, body, true)
 	if err != nil {
 		return exchange.Order{}, err
 	}
@@ -1005,11 +1014,23 @@ func (a *Adapter) CancelOrder(
 	if payload[0].SCode != "" && payload[0].SCode != "0" {
 		return exchange.Order{}, a.rateLimited(classifyOKXCode(payload[0].SCode, payload[0].SMsg), false)
 	}
+	returnedExchangeID := payload[0].OrdID
+	if returnedExchangeID == "" {
+		returnedExchangeID = exchangeOrderID
+	}
+	// 按 ordId 撤单时保留交易所回执里的真实 clOrdId（外部无 clOrdId 挂单为空），不用本地合成的伪 ClientOrderID 覆写；
+	// 仅在按 clOrdId 撤单且回执省略 clOrdId 时才回填请求里的 clientOrderID。
+	returnedClientID := payload[0].ClOrdID
+	if returnedClientID == "" && exchangeOrderID == "" {
+		returnedClientID = clientOrderID
+	}
 	// 回执只说明撤单已受理；最终状态和可能抢先发生的成交由调用方撤单后的同步拿到，这里不再追查订单：
 	// 追查失败会被当成撤单没发出而重发。
 	return exchange.Order{
-		Market:          key.Market,
-		ExchangeOrderID: payload[0].OrdID, ClientOrderID: clientOrderID, ExchangeSymbol: symbolValue,
+		Market:          req.Symbol.Market,
+		ExchangeOrderID: returnedExchangeID,
+		ClientOrderID:   returnedClientID,
+		ExchangeSymbol:  symbolValue,
 	}, nil
 }
 

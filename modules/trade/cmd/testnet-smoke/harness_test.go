@@ -88,8 +88,8 @@ func (a *fakeSmokeAdapter) PlaceOrder(_ context.Context, req exchange.OrderReque
 		UpdatedAt:       time.Now(),
 	}, nil
 }
-func (a *fakeSmokeAdapter) CancelOrder(_ context.Context, key exchange.SymbolKey, clientOrderID string) (exchange.Order, error) {
-	return exchange.Order{Market: key.Market, ExchangeSymbol: key.Symbol, ClientOrderID: clientOrderID, Status: exchange.OrderStatusCanceled}, nil
+func (a *fakeSmokeAdapter) CancelOrder(_ context.Context, req exchange.CancelOrderRequest) (exchange.Order, error) {
+	return exchange.Order{Market: req.Symbol.Market, ExchangeSymbol: req.Symbol.Symbol, ExchangeOrderID: req.ExchangeOrderID, ClientOrderID: req.ClientOrderID, Status: exchange.OrderStatusCanceled}, nil
 }
 func (a *fakeSmokeAdapter) GetOrder(_ context.Context, key exchange.SymbolKey, clientOrderID string) (exchange.Order, error) {
 	return exchange.Order{Market: key.Market, ExchangeSymbol: key.Symbol, ClientOrderID: clientOrderID, ExchangeOrderID: "ex-order-1", Status: exchange.OrderStatusOpen}, nil

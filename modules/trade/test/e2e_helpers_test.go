@@ -202,6 +202,17 @@ func (f *fakeExchange) GetOrder(_ context.Context, _ exchange.SymbolKey, clientO
 	}
 	return current, nil
 }
+func (f *fakeExchange) GetOrderByExchangeID(_ context.Context, _ exchange.SymbolKey, exchangeOrderID string) (exchange.Order, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lookupCalls++
+	for _, current := range f.orders {
+		if current.ExchangeOrderID == exchangeOrderID {
+			return current, nil
+		}
+	}
+	return exchange.Order{}, &exchange.Error{Kind: exchange.ErrorOrderNotFound, Code: "-2013"}
+}
 func (f *fakeExchange) PlaceOrder(_ context.Context, request exchange.OrderRequest) (exchange.Order, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -225,16 +236,27 @@ func (f *fakeExchange) PlaceOrder(_ context.Context, request exchange.OrderReque
 	f.orders[request.ClientOrderID] = current
 	return current, nil
 }
-func (f *fakeExchange) CancelOrder(_ context.Context, _ exchange.SymbolKey, clientOrderID string) (exchange.Order, error) {
+func (f *fakeExchange) CancelOrder(_ context.Context, req exchange.CancelOrderRequest) (exchange.Order, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	current, ok := f.orders[clientOrderID]
+	if req.ExchangeOrderID != "" {
+		for key, current := range f.orders {
+			if current.ExchangeOrderID == req.ExchangeOrderID {
+				current.Status = exchange.OrderStatusCanceled
+				current.UpdatedAt = current.UpdatedAt.Add(time.Second)
+				f.orders[key] = current
+				return current, nil
+			}
+		}
+		return exchange.Order{}, &exchange.Error{Kind: exchange.ErrorOrderNotFound, Code: "-2013"}
+	}
+	current, ok := f.orders[req.ClientOrderID]
 	if !ok {
 		return exchange.Order{}, &exchange.Error{Kind: exchange.ErrorOrderNotFound, Code: "-2013"}
 	}
 	current.Status = exchange.OrderStatusCanceled
 	current.UpdatedAt = current.UpdatedAt.Add(time.Second)
-	f.orders[clientOrderID] = current
+	f.orders[req.ClientOrderID] = current
 	return current, nil
 }
 func (f *fakeExchange) SetLeverage(_ context.Context, symbol exchange.SymbolKey, leverage shared.Decimal) error {

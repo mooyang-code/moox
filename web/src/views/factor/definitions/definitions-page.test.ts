@@ -335,6 +335,70 @@ describe("factor definitions page", () => {
     wrapper.unmount();
   });
 
+  it("页签藏在 keep-alive 失活期间切空间 A→B→A：切回因子定义时不残留取消错误提示并自动补拉", async () => {
+    mocks.spaceId!.value = "crypto";
+    const first = deferred<unknown>();
+    const second = deferred<unknown>();
+    mocks.listFactors.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const wrapper = mountPage();
+    await flushPromises();
+    const before = mocks.listFactors.mock.calls.length;
+    const tab = (label: string) => wrapper.findAll("[role='tab']").find(btn => btn.text().includes(label))!;
+
+    // 切到产出字段使因子定义页签失活，再做 A→B→A 切空间
+    await tab("产出字段").trigger("click");
+    await flushPromises();
+    mocks.spaceId!.value = "stockcn";
+    await flushPromises();
+    first.reject(new StaleSpaceRequestError());
+    await flushPromises();
+    mocks.spaceId!.value = "crypto";
+    await flushPromises();
+    expect(mocks.listFactors.mock.calls.length).toBe(before);
+
+    // 切回因子定义时 props.spaceId 仍是 crypto，onActivated 应触发补拉且不残留错误 banner
+    await tab("因子定义").trigger("click");
+    await flushPromises();
+    expect(mocks.listFactors.mock.calls.length).toBe(before + 1);
+    expect(wrapper.text()).not.toContain("因子定义加载失败");
+    second.resolve({ factors: [info("Ma", "trend")], page_result: { has_more: false } });
+    await flushPromises();
+    expect(rowIds(wrapper)).toEqual(["Ma"]);
+    expect(wrapper.text()).not.toContain("因子定义加载失败");
+    wrapper.unmount();
+  });
+
+  it("失活期间切空间后在取消落地前切回因子定义：取消落地时不显示错误并立即补拉", async () => {
+    mocks.spaceId!.value = "crypto";
+    const first = deferred<unknown>();
+    const second = deferred<unknown>();
+    mocks.listFactors.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const wrapper = mountPage();
+    await flushPromises();
+    const before = mocks.listFactors.mock.calls.length;
+    const tab = (label: string) => wrapper.findAll("[role='tab']").find(btn => btn.text().includes(label))!;
+
+    await tab("产出字段").trigger("click");
+    await flushPromises();
+    mocks.spaceId!.value = "stockcn";
+    await flushPromises();
+    mocks.spaceId!.value = "crypto";
+    await flushPromises();
+    await tab("因子定义").trigger("click");
+    await flushPromises();
+    expect(mocks.listFactors.mock.calls.length).toBe(before);
+
+    // 激活后取消才落地：静默忽略错误并自动补拉一次
+    first.reject(new StaleSpaceRequestError());
+    await flushPromises();
+    expect(mocks.listFactors.mock.calls.length).toBe(before + 1);
+    expect(wrapper.text()).not.toContain("因子定义加载失败");
+    second.resolve({ factors: [info("Ema", "trend")], page_result: { has_more: false } });
+    await flushPromises();
+    expect(rowIds(wrapper)).toEqual(["Ema"]);
+    wrapper.unmount();
+  });
+
   it("分类树按筛选后的结果计数；切换分类写入 ?category= 且关键词仍生效", async () => {
     mocks.spaceId!.value = "crypto";
     const wrapper = mountPage();

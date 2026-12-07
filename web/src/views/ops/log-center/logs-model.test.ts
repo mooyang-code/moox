@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { LogQueryReq, LogQueryRsp, LogRow } from "@/api/logcenter";
 import {
   LIVE_LAG_MS,
+  advanceLiveCursor,
   aroundWindow,
   appendAfter,
   appendClause,
@@ -376,9 +377,9 @@ describe("游标翻页与实时追加", () => {
     let rows = first.rows!;
     expect(cursors(rows)).toEqual(descending(99, 95));
     // 实时取到 100～149，列表上限 10 行，底部丢到只剩 149～140
-    const span = liveRange(rows[0], window.startMs, 150 + LIVE_LAG_MS)!;
-    expect(span).toEqual({ startMs: 99, endMs: 150 });
-    const live = fakeQuery(times, { ...spanOf(span), order: "asc", limit: 1000, cursor: rows[0].cursor });
+    const span = liveRange(window.endMs, 150 + LIVE_LAG_MS)!;
+    expect(span).toEqual({ startMs: 100, endMs: 150 });
+    const live = fakeQuery(times, { ...spanOf(span), order: "asc", limit: 1000 });
     const merged = prependLive(rows, live.rows, 10);
     expect(merged.trimmed).toBe(true);
     rows = merged.rows;
@@ -410,12 +411,110 @@ describe("游标翻页与实时追加", () => {
     expect(extendWindow({ startMs: 0, endMs: 100 }, 90)).toEqual({ startMs: 0, endMs: 100 });
   });
 
-  it("实时请求从最新一行起，到现在减去等待时间为止；范围为空时不请求", () => {
+  it("实时请求从上次推进到的水位起，到现在减去等待时间为止；范围为空时不请求", () => {
     const now = 1_000_000;
-    expect(liveRange(row("c9", "990000"), 900_000, now)).toEqual({ startMs: 990_000, endMs: now - LIVE_LAG_MS });
-    // 列表为空时从窗口起点开始
-    expect(liveRange(undefined, 900_000, now)).toEqual({ startMs: 900_000, endMs: now - LIVE_LAG_MS });
-    // 最新一行比“现在减等待时间”还新
-    expect(liveRange(row("c9", String(now - 1000)), 900_000, now)).toBeNull();
+    expect(liveRange(990_000, now)).toEqual({ startMs: 990_000, endMs: now - LIVE_LAG_MS });
+    // 水位已追上或超过“现在减等待时间”时不发请求
+    expect(liveRange(now - LIVE_LAG_MS, now)).toBeNull();
+    expect(liveRange(now - 1000, now)).toBeNull();
+  });
+
+  it("实时水位推进：!has_more 时推进到 span.endMs 并清空旧游标（含 0 行），has_more 为真时不跳过未取完日志", () => {
+    // 无新匹配行且 !has_more：起点推到 span.endMs，旧游标清空，下一轮不再重扫历史区间
+    expect(
+      advanceLiveCursor({ fromMs: 100, cursor: "c99" }, { startMs: 100, endMs: 200 }, { rows: [], has_more: false })
+    ).toEqual({
+      cursor: { fromMs: 200 },
+      windowEndMs: 200
+    });
+    // 有新行且 !has_more（包括 protojson 省略 has_more）：同样推到 span.endMs 并清空旧游标
+    expect(advanceLiveCursor({ fromMs: 200 }, { startMs: 200, endMs: 300 }, { rows: [row("c210", "210")] })).toEqual({
+      cursor: { fromMs: 300 },
+      windowEndMs: 300
+    });
+    // has_more 为真：绝不推到 span.endMs，按本页最后一行时间与游标续扫
+    expect(
+      advanceLiveCursor(
+        { fromMs: 300 },
+        { startMs: 300, endMs: 500 },
+        { rows: [row("c310", "310"), row("c350", "350")], has_more: true }
+      )
+    ).toEqual({
+      cursor: { fromMs: 350, cursor: "c350" },
+      windowEndMs: 351
+    });
+    // 异常空页但 has_more 为真：保持原水位不变，不跳过也不丢游标
+    expect(
+      advanceLiveCursor({ fromMs: 350, cursor: "c350" }, { startMs: 350, endMs: 500 }, { rows: [], has_more: true })
+    ).toEqual({
+      cursor: { fromMs: 350, cursor: "c350" },
+      windowEndMs: 350
+    });
+  });
+
+  it("实时多轮轮询（空窗 + 跨多页突发 + 同毫秒多行）：不重扫历史、不漏行也不重复", () => {
+    // 构造带同毫秒多行的日志序列：游标按 (time, seq) 严格递增
+    const all: Array<{ at: number; seq: number; row: LogRow }> = [];
+    let seq = 0;
+    const add = (at: number) => {
+      seq += 1;
+      const cursor = `${String(at).padStart(6, "0")}_${String(seq).padStart(4, "0")}`;
+      all.push({ at, seq, row: row(cursor, String(at)) });
+    };
+    // 突发：t=210 有 4 行，t=211 有 3 行
+    for (let i = 0; i < 4; i++) add(210);
+    for (let i = 0; i < 3; i++) add(211);
+    add(260);
+
+    const queryBurst = (req: LogQueryReq): LogQueryRsp => {
+      const hit = all
+        .filter(item => item.at >= Number(req.start_at) && item.at < Number(req.end_at))
+        .filter(item => !req.cursor || item.row.cursor! > req.cursor);
+      const limit = req.limit ?? 3;
+      return { rows: hit.slice(0, limit).map(item => item.row), has_more: hit.length > limit };
+    };
+
+    // 首屏 [0, 100) 无匹配行 -> 水位直接停在 100
+    let live = { fromMs: 100 } as { fromMs: number; cursor?: string };
+    let rows: LogRow[] = [];
+    const scanned: Array<{ start: number; end: number; cursor?: string }> = [];
+
+    const poll = (nowMs: number) => {
+      const span = liveRange(live.fromMs, nowMs)!;
+      scanned.push({ start: span.startMs, end: span.endMs, cursor: live.cursor });
+      const page = queryBurst({ ...spanOf(span), order: "asc", limit: 3, cursor: live.cursor });
+      rows = prependLive(rows, page.rows).rows;
+      live = advanceLiveCursor(live, span, page).cursor;
+    };
+
+    // 第 1 轮：无新行 -> 水位推进到 150
+    poll(150 + LIVE_LAG_MS);
+    expect(live).toEqual({ fromMs: 150 });
+    // 第 2 轮：无新行 -> 只扫 [150, 200)，水位推进到 200
+    poll(200 + LIVE_LAG_MS);
+    expect(live).toEqual({ fromMs: 200 });
+    // 第 3 轮：突发 7 行，limit=3 -> 取走 t=210 前 3 行，has_more=true，停在 t=210 第 3 行游标
+    poll(250 + LIVE_LAG_MS);
+    expect(live).toEqual({ fromMs: 210, cursor: all[2].row.cursor });
+    // 第 4 轮：从 t=210 第 3 行游标续扫 -> 取走 t=210 第 4 行与 t=211 前 2 行，仍有剩余
+    poll(252 + LIVE_LAG_MS);
+    expect(live).toEqual({ fromMs: 211, cursor: all[5].row.cursor });
+    // 第 5 轮：取完 t=211 最后 1 行，has_more=false -> 水位推到 254 并清空旧游标
+    poll(254 + LIVE_LAG_MS);
+    expect(live).toEqual({ fromMs: 254 });
+    // 第 6 轮：新到达 t=260 -> 从 254 无游标取到 t=260，水位推到 300
+    poll(300 + LIVE_LAG_MS);
+    expect(live).toEqual({ fromMs: 300 });
+
+    expect(scanned).toEqual([
+      { start: 100, end: 150, cursor: undefined },
+      { start: 150, end: 200, cursor: undefined },
+      { start: 200, end: 250, cursor: undefined },
+      { start: 210, end: 252, cursor: all[2].row.cursor },
+      { start: 211, end: 254, cursor: all[5].row.cursor },
+      { start: 254, end: 300, cursor: undefined }
+    ]);
+    // 8 行全部按倒序呈现，无重复无遗漏
+    expect(cursors(rows)).toEqual([...all].reverse().map(item => item.row.cursor));
   });
 });

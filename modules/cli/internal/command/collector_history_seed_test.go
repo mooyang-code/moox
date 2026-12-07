@@ -75,8 +75,11 @@ func TestSetupStartNotesHistorySeeding(t *testing.T) {
 		return summary
 	}
 	summary := run(&seedingStartClient{fakeStartClient: startClient(), running: 2})
-	assert.Contains(t, summary.Notes[len(summary.Notes)-1], "历史正在自动补，补齐前不算因子、不下单")
-	assert.Contains(t, summary.Notes[len(summary.Notes)-1], "collector status --space-id crypto")
+	note := summary.Notes[len(summary.Notes)-1]
+	assert.Contains(t, note, "历史正在自动补，补齐前不算因子、不下单")
+	assert.Contains(t, note, "collector status --space-id crypto")
+	assert.Contains(t, note, "collector history-seed skip --space-id crypto")
+	assert.NotContains(t, note, "%!")
 	for _, client := range []*seedingStartClient{{fakeStartClient: startClient()}, {fakeStartClient: startClient(), running: 2, err: assert.AnError}} {
 		for _, note := range run(client).Notes {
 			assert.NotContains(t, note, "历史正在自动补")

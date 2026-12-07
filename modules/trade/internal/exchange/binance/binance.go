@@ -811,6 +811,7 @@ func positionLeverage(rawNotional string, margin shared.Decimal) (shared.Decimal
 type orderPayload struct {
 	OrderID            json.Number `json:"orderId"`
 	ClientOrderID      string      `json:"clientOrderId"`
+	OrigClientOrderID  *string     `json:"origClientOrderId"`
 	Symbol             string      `json:"symbol"`
 	Type               string      `json:"type"`
 	TimeInForce        string      `json:"timeInForce"`
@@ -986,17 +987,26 @@ func (a *Adapter) PlaceOrder(
 
 func (a *Adapter) CancelOrder(
 	ctx context.Context,
-	key exchange.SymbolKey,
-	clientOrderID string,
+	req exchange.CancelOrderRequest,
 ) (exchange.Order, error) {
-	if err := a.ownMarket(key); err != nil {
+	if err := a.ownMarket(req.Symbol); err != nil {
 		return exchange.Order{}, err
 	}
-	symbolValue := key.Symbol
-	raw, err := a.request(ctx, http.MethodDelete, a.path("/api/v3/order", "/fapi/v1/order"), url.Values{
-		"symbol":            []string{symbolValue},
-		"origClientOrderId": []string{clientOrderID},
-	})
+	symbolValue := strings.TrimSpace(req.Symbol.Symbol)
+	exchangeOrderID := strings.TrimSpace(req.ExchangeOrderID)
+	clientOrderID := strings.TrimSpace(req.ClientOrderID)
+	if symbolValue == "" || (exchangeOrderID == "" && clientOrderID == "") {
+		return exchange.Order{}, exchange.Rejected("symbol and order id are required", nil)
+	}
+	values := url.Values{
+		"symbol": []string{symbolValue},
+	}
+	if exchangeOrderID != "" {
+		values.Set("orderId", exchangeOrderID)
+	} else {
+		values.Set("origClientOrderId", clientOrderID)
+	}
+	raw, err := a.request(ctx, http.MethodDelete, a.path("/api/v3/order", "/fapi/v1/order"), values)
 	if err != nil {
 		return exchange.Order{}, classifyAPIError(err, raw)
 	}
@@ -1004,8 +1014,13 @@ func (a *Adapter) CancelOrder(
 	if err := json.Unmarshal(raw, &payload); err != nil {
 		return exchange.Order{}, exchange.TransportUnknown("decode canceled order", err)
 	}
-	// 现货撤单回执的 clientOrderId 是撤单请求自己的单号（原单号在 origClientOrderId），统一用被撤订单的单号。
-	payload.ClientOrderID = clientOrderID
+	// 现货/杠杆撤单回执的 clientOrderId 是撤单请求自己的单号，被撤原单号在 origClientOrderId；
+	// 优先采用交易所回执的 origClientOrderId，按 orderId 撤单时绝不用请求里可能合成的伪 ClientOrderID 覆写。
+	if payload.OrigClientOrderID != nil {
+		payload.ClientOrderID = *payload.OrigClientOrderID
+	} else if exchangeOrderID == "" {
+		payload.ClientOrderID = clientOrderID
+	}
 	order, err := a.orderFromPayload(payload)
 	if err != nil {
 		// 撤单已被受理（HTTP 200），回执字段解析不了按结果不明处理，由查询确认订单状态。

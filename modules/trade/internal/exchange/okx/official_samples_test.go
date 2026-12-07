@@ -382,7 +382,8 @@ func TestBalanceMarginEdgeCasesOrderCaseNegativeAndZero(t *testing.T) {
 		require.Equal(t, "3200", snap.MaintenanceMargin.String())
 		require.Equal(t, "1.35", snap.UniMMR.String())
 		require.True(t, snap.Present.MaintenanceMargin)
-		require.True(t, snap.Present.Equity)
+		require.False(t, snap.Present.Equity)
+		require.True(t, snap.Equity.IsZero())
 	})
 
 	t.Run("acctLv=2 穿仓负 mgnRatio 与负 eq-isoEq 保留负号", func(t *testing.T) {

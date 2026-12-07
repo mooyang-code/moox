@@ -95,12 +95,14 @@ type SkippedSubject struct {
 
 // BucketResult 是一次按桶执行的结果。
 type BucketResult struct {
-	Written int
-	Skipped []SkippedSubject
+	Written  int
+	Skipped  []SkippedSubject
+	Reported bool
 }
 
 // Engine 按“数据集 × 桶”批量合成：一次读出全部标的的源窗口，逐标的聚合，再批量写入目标数据集。
-// 事件主路径与兜底检查用 CompleteBucket（写行后上报这一期的完成标记），历史作业与标记之后的补写用 RunBucket（写行并记补写通知）。
+// 事件主路径用 CompleteBucket（写行后上报这一期的完成标记，0 行源数据也照常上报 degraded），
+// 兜底检查复用同一套逻辑但在 0 行源数据时跳过不上报；历史作业与标记之后的补写用 RunBucket（写行并记补写通知）。
 // 它不加锁，重复执行读到同一份源数据时写出同一个值。
 type Engine struct {
 	Primary  PrimaryStorage
@@ -137,6 +139,10 @@ func periodCauseID(datasetID string, periodTime int64) string {
 // RunBucket 合成一个目标桶并补写：写入 subjects 里源窗口完整的标的，记为补写通知，不碰完成标记；源窗口不完整的标的跳过（不写、不等待）。
 // 历史作业与完成标记已经上报之后的补写走这里；jobID 非空表示来自历史作业，会记入补写通知。
 func (e *Engine) RunBucket(ctx context.Context, task *Task, bucket barclock.Bucket, subjects []string, jobID string) (BucketResult, error) {
+	return e.runBucket(ctx, task, bucket, subjects, jobID, true)
+}
+
+func (e *Engine) runBucket(ctx context.Context, task *Task, bucket barclock.Bucket, subjects []string, jobID string, warnEmpty bool) (BucketResult, error) {
 	if e == nil || e.Primary == nil {
 		return BucketResult{}, errors.New("resample engine Primary storage is required")
 	}
@@ -146,10 +152,11 @@ func (e *Engine) RunBucket(ctx context.Context, task *Task, bucket barclock.Buck
 	// 每次执行（读源到写完）都有硬超时，写请求带同一个截止时间：补采触发的作业等 2×超时再开始，就不会被还没写完的旧执行覆盖。
 	ctx, cancel := context.WithTimeout(ctx, e.execTimeout())
 	defer cancel()
-	results, skipped, err := e.compute(ctx, task, bucket, subjects)
+	results, skipped, err := e.compute(ctx, task, bucket, subjects, warnEmpty)
 	if err != nil {
 		return BucketResult{}, err
 	}
+	e.countSkipped(len(skipped))
 	result := BucketResult{Skipped: skipped}
 	if err := e.write(ctx, task, results); err != nil {
 		return result, err
@@ -168,6 +175,12 @@ func (e *Engine) RunBucket(ctx context.Context, task *Task, bucket barclock.Buck
 // 先查标记：已经上报过（事件重投，或兜底检查先做了）就只补写标记里没算成功的标的（记补写通知）；否则先写入源窗口完整的标的，
 // 再上报标记，失败名单是源失败的与这次合不出的标的，有失败时为 degraded。上报撞上另一路刚写下的标记时按已上报处理，这次写的行记补写通知。
 func (e *Engine) CompleteBucket(ctx context.Context, task *Task, bucket barclock.Bucket, universe, failed []string) (BucketResult, error) {
+	return e.completeBucket(ctx, task, bucket, universe, failed, true, true)
+}
+
+// completeBucket 执行按桶合成与完成标记上报。reportEmpty 为 false（兜底检查）时，若 0 行源数据可合成则直接跳过，
+// 不写入也不上报不可变的 100% 失败完成标记，避免暂停期间或新计划生效点前的空桶误阻断下游因子水位。
+func (e *Engine) completeBucket(ctx context.Context, task *Task, bucket barclock.Bucket, universe, failed []string, reportEmpty, warnEmpty bool) (BucketResult, error) {
 	if e == nil || e.Primary == nil || e.Markers == nil {
 		return BucketResult{}, errors.New("合成引擎缺少主库读写或完成标记存储")
 	}
@@ -180,13 +193,17 @@ func (e *Engine) CompleteBucket(ctx context.Context, task *Task, bucket barclock
 		return BucketResult{}, err
 	}
 	if found {
-		return e.RunBucket(ctx, task, bucket, subtract(eligible, succeededSubjects(marker)), "")
+		return e.runBucket(ctx, task, bucket, subtract(eligible, succeededSubjects(marker)), "", warnEmpty)
 	}
-	results, skipped, err := e.compute(ctx, task, bucket, eligible)
+	results, skipped, err := e.compute(ctx, task, bucket, eligible, warnEmpty)
 	if err != nil {
 		return BucketResult{}, err
 	}
 	result := BucketResult{Skipped: skipped}
+	if len(results) == 0 && !reportEmpty {
+		return result, nil
+	}
+	e.countSkipped(len(skipped))
 	if err := e.write(ctx, task, results); err != nil {
 		return result, err
 	}
@@ -195,6 +212,7 @@ func (e *Engine) CompleteBucket(ctx context.Context, task *Task, bucket barclock
 	reportErr := e.Markers.ReportPeriodCompleted(ctx, task.Spec.SpaceID, periodMarker(task, bucket, universe, failedAll, e.now()))
 	switch {
 	case reportErr == nil:
+		result.Reported = true
 		return result, nil
 	case errors.Is(reportErr, marketstorage.ErrPeriodMarkerConflict):
 		// 另一路已经上报了这一期：按已上报处理，这次写的行落在它之后，记为补写通知，下游据此重算。
@@ -275,7 +293,7 @@ func subtract(values, drop []string) []string {
 }
 
 // compute 读源并逐标的聚合：返回可写的目标 K 线与没有产出的标的（源窗口不完整、无法解析、整个桶都已确认行情源没有）。
-func (e *Engine) compute(ctx context.Context, task *Task, bucket barclock.Bucket, subjects []string) ([]Result, []SkippedSubject, error) {
+func (e *Engine) compute(ctx context.Context, task *Task, bucket barclock.Bucket, subjects []string, warnEmpty bool) ([]Result, []SkippedSubject, error) {
 	if len(subjects) == 0 {
 		return nil, nil, nil
 	}
@@ -286,7 +304,7 @@ func (e *Engine) compute(ctx context.Context, task *Task, bucket barclock.Bucket
 	if len(expected) == 0 {
 		return nil, nil, fmt.Errorf("bucket %s has no source bars", bucket.Key.Format(time.RFC3339))
 	}
-	rows, decodeErrs, err := e.readSource(ctx, task, expected, subjects)
+	rows, decodeErrs, err := e.readSource(ctx, task, expected, subjects, warnEmpty)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -323,9 +341,6 @@ func (e *Engine) compute(ctx context.Context, task *Task, bucket barclock.Bucket
 			continue
 		}
 		aggregated = append(aggregated, aggregate)
-	}
-	if e.Metrics != nil {
-		e.Metrics.Skipped.Add(float64(len(skipped)))
 	}
 	return aggregated, skipped, nil
 }
@@ -380,7 +395,7 @@ func minTime(a, b time.Time) time.Time {
 }
 
 // readSource 批量读出全部标的的源窗口；返回按标的分组且升序的源 K 线。无法解析的行记入 decodeErrs，不进入分组。
-func (e *Engine) readSource(ctx context.Context, task *Task, expected []time.Time, subjects []string) (map[string][]SourceBar, map[string]error, error) {
+func (e *Engine) readSource(ctx context.Context, task *Task, expected []time.Time, subjects []string, warnEmpty bool) (map[string][]SourceBar, map[string]error, error) {
 	keys := make([]*storagepb.RowKey, 0, len(subjects)*len(expected))
 	for _, subject := range subjects {
 		for _, at := range expected {
@@ -412,10 +427,15 @@ func (e *Engine) readSource(ctx context.Context, task *Task, expected []time.Tim
 		}
 	}
 	if len(groups) == 0 && len(decodeErrs) == 0 && len(keys) > 0 {
-		// 整批一行都没读到：多半是源数据集、频率或序列标签与实际写入的不一致，记下第一把键便于核对。
+		// 整批一行都没读到：事件主路径或历史作业多半是源数据集、频率或序列标签不一致，打 Warn；兜底检查遇到空桶属常态，打 Debug 避免每分钟告警噪声。
 		first := keys[0].GetTimeSeries()
-		log.WarnContextf(ctx, "[Collector] resample source read returned no rows task=%s dataset=%s subject=%s freq=%s data_time=%s series_tag=%q keys=%d",
-			task.Spec.TaskID, keys[0].GetDatasetId(), first.GetSubjectId(), first.GetFrequency(), first.GetDataTime(), first.GetSeriesTag(), len(keys))
+		if warnEmpty {
+			log.WarnContextf(ctx, "[Collector] resample source read returned no rows task=%s dataset=%s subject=%s freq=%s data_time=%s series_tag=%q keys=%d",
+				task.Spec.TaskID, keys[0].GetDatasetId(), first.GetSubjectId(), first.GetFrequency(), first.GetDataTime(), first.GetSeriesTag(), len(keys))
+		} else {
+			log.DebugContextf(ctx, "[Collector] resample source read returned no rows task=%s dataset=%s subject=%s freq=%s data_time=%s series_tag=%q keys=%d",
+				task.Spec.TaskID, keys[0].GetDatasetId(), first.GetSubjectId(), first.GetFrequency(), first.GetDataTime(), first.GetSeriesTag(), len(keys))
+		}
 	}
 	for subject := range groups {
 		sort.Slice(groups[subject], func(i, j int) bool { return groups[subject][i].DataTime.Before(groups[subject][j].DataTime) })
@@ -446,6 +466,12 @@ func (e *Engine) write(ctx context.Context, task *Task, results []Result) error 
 func (e *Engine) countError() {
 	if e.Metrics != nil {
 		e.Metrics.Errors.Inc()
+	}
+}
+
+func (e *Engine) countSkipped(n int) {
+	if e.Metrics != nil && n > 0 {
+		e.Metrics.Skipped.Add(float64(n))
 	}
 }
 

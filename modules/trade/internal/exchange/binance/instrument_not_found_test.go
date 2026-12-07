@@ -37,7 +37,7 @@ func TestMalformedAcceptedReceiptIsTransportUnknown(t *testing.T) {
 	if !exchange.IsKind(err, exchange.ErrorTransportUnknown) {
 		t.Fatalf("下单 err = %v", err)
 	}
-	_, err = adapter.CancelOrder(context.Background(), exchange.NewSymbolKey(exchange.MarketTypeSpot, "BTCUSDT"), "cid")
+	_, err = adapter.CancelOrder(context.Background(), exchange.CancelOrderRequest{Symbol: exchange.NewSymbolKey(exchange.MarketTypeSpot, "BTCUSDT"), ClientOrderID: "cid"})
 	if !exchange.IsKind(err, exchange.ErrorTransportUnknown) {
 		t.Fatalf("撤单 err = %v", err)
 	}

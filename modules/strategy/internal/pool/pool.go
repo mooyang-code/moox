@@ -160,7 +160,7 @@ type Input struct {
 //   - 第 6～7 步：净敞口与总杠杆区间；
 //   - 第 8～9 步：条件转移，池目标 = Σ 比例 × 成员目标；
 //   - 第 10 步：成员账本按成员目标调仓（Rebalance），追加本期净值；
-//   - 第 11～12 步：单标的上限与转移、leverage 与 max_weight（成员冻结的标的保持上期池目标）。
+//   - 第 11～12 步：单标的上限与转移、leverage 与 max_weight（成员冻结的（标的|市场）保持上期池目标）。
 func Step(cfg Config, previous engine.State, in Input) (engine.Decision, error) {
 	ids := cfg.MemberIDs()
 	results, err := indexResults(ids, in.Members)
@@ -272,7 +272,7 @@ func Step(cfg Config, previous engine.State, in Input) (engine.Decision, error) 
 	ratios, switched := applySwitch(cfg, ratios, empty)
 
 	contributions := make(map[string]quant.Decimal)
-	frozen := make(map[string]struct{})
+	frozenKeys := make(map[string]struct{})
 	perMember := make(map[string]map[string]quant.Decimal, len(ids))
 	for _, id := range ids {
 		result := results[id]
@@ -285,8 +285,8 @@ func Step(cfg Config, previous engine.State, in Input) (engine.Decision, error) 
 		}
 		perMember[id] = scaled
 		if result.passed() {
-			for _, subject := range engine.HeldSubjects(result.Decision.Targets) {
-				frozen[subject] = struct{}{}
+			for _, key := range engine.HeldKeys(result.Decision.Targets) {
+				frozenKeys[key] = struct{}{}
 			}
 		}
 	}
@@ -306,7 +306,7 @@ func Step(cfg Config, previous engine.State, in Input) (engine.Decision, error) 
 	if cfg.Portfolio.Limits != nil {
 		groups = perMember
 	}
-	composed, err := engine.ComposeTargets(cfg.Portfolio, cfg.Mode, contributions, groups, frozen, previous)
+	composed, err := engine.ComposeTargets(cfg.Portfolio, cfg.Mode, contributions, groups, frozenKeys, previous)
 	if err != nil {
 		return engine.Decision{}, err
 	}

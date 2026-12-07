@@ -2033,7 +2033,7 @@ func quotaExhausted(quota map[string]int) bool {
 }
 
 // waitingOnChildren 报告组合账户是否只是在等当前目标已发出的子单（挂单中、部分成交、撤单中）结束。
-// 有待提交、提交中、结果未知的子单，有其他归属的活动订单，子单所在成员未就绪，
+// 有待提交、提交中、结果未知或撤单结果未知的子单，有其他归属的活动订单，子单所在成员未就绪，
 // 或成员账户上有不属于当前目标的活动订单（例如入组前的外部单）时返回 false，交给完整流程处理。
 func (e *Executor) waitingOnChildren(
 	ctx context.Context,
@@ -2066,6 +2066,12 @@ func (e *Executor) waitingOnChildren(
 		switch state {
 		case orderdomain.Pending, orderdomain.Submitting, orderdomain.SubmitUnknown:
 			return false, nil
+		case orderdomain.CancelUnknown:
+			// 只放行可能仍挂在簿上的限价 GTC 单去调 stopOrder(RestingOnly: true) 推进撤单恢复；
+			// 非 GTC 单由 stopOrder 跳过，保留快路径等待推送或周期对账即可。
+			if orderapp.RestingOrder(record) {
+				return false, nil
+			}
 		}
 		waiting = true
 		accounts[record.TradingAccountID] = struct{}{}

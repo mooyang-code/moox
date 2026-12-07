@@ -16,7 +16,9 @@ import (
 	pb "github.com/mooyang-code/moox/modules/admin/proto/admingen"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"trpc.group/trpc-go/trpc-go/codec"
 	"trpc.group/trpc-go/trpc-go/errs"
+	"trpc.group/trpc-go/trpc-go/filter"
 )
 
 func TestWriteForwardResponseGzipsLargeJSONWhenAccepted(t *testing.T) {
@@ -93,22 +95,37 @@ func TestWriteForwardResponseKeepsSmallOrUnsupportedResponsesPlain(t *testing.T)
 // 错误码与文案只写在 body 里，不另写响应头。
 func TestWriteForwardError_ShouldWriteRetInfoOnly(t *testing.T) {
 	rr := httptest.NewRecorder()
-	writeForwardError(context.Background(), rr, errs.New(10001, "forward failed"))
+	writeForwardError(context.Background(), rr, errs.New(serverValidateErrCode, "invalid field"))
 	assert.Equal(t, http.StatusOK, rr.Code)
-	assert.JSONEq(t, `{"ret_info":{"code":10001,"msg":"forward failed"}}`, rr.Body.String())
+	assert.JSONEq(t, `{"ret_info":{"code":100101,"msg":"invalid field"}}`, rr.Body.String())
 	assert.Empty(t, rr.Header().Get("trpc-ret"))
 	assert.Empty(t, rr.Header().Get("trpc-func-ret"))
 }
 
 // 框架错误码与业务错误码的取值空间重叠（框架的 2 是解码失败、业务的 2 是未登录；框架的 12 是找不到方法、
-// 业务的 12 是 View 缺列）：框架错误一律写成 INNER_ERR，原错误码只出现在文案里，业务错误原样透传。
+// 业务的 12 是 View 缺列），且经 host-gateway 转发的下游框架错误会被 tRPC 解成 ErrorTypeBusiness：
+// RPC error 通道仅保留 trpc-filter/validation 校验错误（ErrorTypeBusiness 且 code == 100101），
+// 其余本机框架错误、下游框架错误、非 100101 的 ErrorTypeBusiness 及普通 error 一律收敛为 INNER_ERR。
 func TestWriteForwardError_ShouldNotSendFrameworkCodesAsBusinessCodes(t *testing.T) {
 	for _, err := range []error{
-		errs.NewFrameError(1, "decode failed"),
-		errs.NewFrameError(2, "encode failed"),
-		errs.NewFrameError(11, "no service"),
-		errs.NewFrameError(12, "no func"),
-		errs.NewFrameError(21, "server timeout"),
+		// 本机框架错误（含与 100101 同码但类型为框架错误的场景）
+		errs.NewFrameError(errs.RetServerDecodeFail, "decode failed"),
+		errs.NewFrameError(errs.RetServerEncodeFail, "encode failed"),
+		errs.NewFrameError(errs.RetServerNoService, "no service"),
+		errs.NewFrameError(errs.RetServerNoFunc, "no func"),
+		errs.NewFrameError(errs.RetServerTimeout, "server timeout"),
+		errs.NewFrameError(errs.RetServerAuthFail, "console method is not allowed"),
+		errs.NewFrameError(errs.RetServerSystemErr, "local Admin handler failed"),
+		errs.NewFrameError(serverValidateErrCode, "framework code collision"),
+		// 下游框架错误（直连返回 ErrorTypeCalleeFramework）
+		&errs.Error{Type: errs.ErrorTypeCalleeFramework, Code: errs.RetServerNoFunc, Msg: "downstream no func"},
+		// 经 host-gateway 透传后表现为 ErrorTypeBusiness 但非 100101 的下游框架错误
+		errs.New(int(pb.ErrorCode_NO_AUTH), "downstream encode failed"),
+		errs.New(int(pb.ErrorCode_VIEW_COLUMN_NOT_FOUND), "downstream no func"),
+		errs.New(errs.RetServerTimeout, "downstream server timeout"),
+		errs.New(10001, "non-validation business error"),
+		fmt.Errorf("wrapped gateway error: %w", errs.New(errs.RetServerNoFunc, "no func")),
+		// 普通 Go error
 		errors.New("transport lost while forwarding"),
 	} {
 		rr := httptest.NewRecorder()
@@ -118,14 +135,67 @@ func TestWriteForwardError_ShouldNotSendFrameworkCodesAsBusinessCodes(t *testing
 		require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &got))
 		assert.Equal(t, pb.ErrorCode_INNER_ERR, got.RetInfo.GetCode(), "%v", err)
 		assert.Contains(t, got.RetInfo.GetMsg(), fmt.Sprintf("框架码 %d", errs.Code(err)))
+		assert.Empty(t, rr.Header().Get("trpc-ret"))
+		assert.Empty(t, rr.Header().Get("trpc-func-ret"))
 	}
 
+	// trpc-filter/validation 校验错误（ErrorTypeBusiness 且 code == 100101）保持校验错误语义。
+	for _, tc := range []struct {
+		name string
+		err  error
+		msg  string
+	}{
+		{
+			name: "direct validation error",
+			err:  errs.New(serverValidateErrCode, "字段 space_id 不能为空"),
+			msg:  "字段 space_id 不能为空",
+		},
+		{
+			name: "wrapped validation error",
+			err:  fmt.Errorf("validate request: %w", errs.New(serverValidateErrCode, "invalid limit")),
+			msg:  "invalid limit",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rr := httptest.NewRecorder()
+			writeForwardError(context.Background(), rr, tc.err)
+			assert.Equal(t, http.StatusOK, rr.Code)
+			var got middlewareResp
+			require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &got))
+			assert.Equal(t, pb.ErrorCode(serverValidateErrCode), got.RetInfo.GetCode())
+			assert.Equal(t, tc.msg, got.RetInfo.GetMsg())
+			assert.NotContains(t, got.RetInfo.GetMsg(), "框架码")
+		})
+	}
+}
+
+// LocalDispatcher 产生的本机框架错误经 writeForwardError 收敛为 INNER_ERR，
+// 本机 trpc-filter/validation 校验错误（100101）保持校验错误输出。
+func TestWriteForwardError_LocalDispatcherFrameworkAndValidation(t *testing.T) {
+	d, err := NewLocalDispatcher()
+	require.NoError(t, err)
+	validationErr := errs.New(serverValidateErrCode, "username is required")
+	require.NoError(t, d.Register(&pb.AuthServer_ServiceDesc, &localAuth{}, func(context.Context, any, filter.ServerHandleFunc) (any, error) {
+		return nil, validationErr
+	}))
+
+	_, localErr := d.Forward(context.Background(), "trpc.moox.infra.Auth", "GetUserInfo", codec.SerializationTypeJSON, []byte(`{broken`))
+	require.Error(t, localErr)
 	rr := httptest.NewRecorder()
-	writeForwardError(context.Background(), rr, errs.New(int(pb.ErrorCode_NO_AUTH), "未登录"))
+	writeForwardError(context.Background(), rr, localErr)
 	var got middlewareResp
 	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &got))
-	assert.Equal(t, pb.ErrorCode_NO_AUTH, got.RetInfo.GetCode(), "业务错误原样透传")
-	assert.Equal(t, "未登录", got.RetInfo.GetMsg())
+	assert.Equal(t, pb.ErrorCode_INNER_ERR, got.RetInfo.GetCode())
+	assert.Contains(t, got.RetInfo.GetMsg(), fmt.Sprintf("框架码 %d", errs.RetServerDecodeFail))
+
+	_, valErr := d.Forward(context.Background(), "trpc.moox.infra.Auth", "GetUserInfo", codec.SerializationTypeJSON, []byte(`{}`))
+	require.ErrorIs(t, valErr, validationErr)
+	rr = httptest.NewRecorder()
+	writeForwardError(context.Background(), rr, valErr)
+	got = middlewareResp{}
+	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &got))
+	assert.Equal(t, pb.ErrorCode(serverValidateErrCode), got.RetInfo.GetCode())
+	assert.Equal(t, "username is required", got.RetInfo.GetMsg())
 }
 
 func TestAddVaryHeader_ExistingValue_ShouldAppend(t *testing.T) {

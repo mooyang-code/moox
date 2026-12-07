@@ -6,7 +6,7 @@
  */
 import { computed, shallowRef, watch, type Ref } from "vue";
 import { readAllPages } from "@/api/read-all-pages";
-import { listArchiveTasks, type ArchiveTask } from "@/api/archive";
+import { listAllArchiveTasks, type ArchiveTask } from "@/api/archive";
 import { listDatasets } from "@/api/storage/metadata";
 import type { Dataset } from "@/api/storage/types";
 import { archiveTasksPath } from "@/router/links";
@@ -39,11 +39,11 @@ export function listAllDatasets(spaceId: string): Promise<Dataset[]> {
 
 export async function loadArchiveCoverage(spaceId: string, nowMs = Date.now()): Promise<ArchiveCoverageData | null> {
   try {
-    const taskRsp = await listArchiveTasks({ page: 1, size: 100 });
+    const tasks = await listAllArchiveTasks();
     return {
       spaceId,
       loadedAt: nowMs,
-      tasks: new Map((taskRsp.tasks || []).map(task => [task.dataset_id || "", task]))
+      tasks: new Map(tasks.map(task => [task.dataset_id || "", task]))
     };
   } catch {
     return null;
