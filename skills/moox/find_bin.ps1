@@ -51,9 +51,10 @@ Windows PowerShell 多平台自举脚本：定位（并在需要时按需下载�
             }
             return $v
         }
-        if (Test-Path -LiteralPath ".\moox-bundle.json" -PathType Leaf) {
+        $bundleFile = Join-Path "." "moox-bundle.json"
+        if (Test-Path -LiteralPath $bundleFile -PathType Leaf) {
             try {
-                $bundle = Get-Content -LiteralPath ".\moox-bundle.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+                $bundle = Get-Content -LiteralPath $bundleFile -Raw -Encoding UTF8 | ConvertFrom-Json
                 if ($null -ne $bundle -and $bundle.PSObject.Properties["release"] -and -not [string]::IsNullOrWhiteSpace([string]$bundle.release)) {
                     $v = ([string]$bundle.release).Trim()
                     if (Test-MooxSemver $v) { return $v }
@@ -86,9 +87,8 @@ Windows PowerShell 多平台自举脚本：定位（并在需要时按需下载�
             if ($read -ge 2 -and $hdr[0] -eq 0x23 -and $hdr[1] -eq 0x21) { return $true }
             if ($read -lt 64 -or $hdr[0] -ne 0x4D -or $hdr[1] -ne 0x5A) { return $false }
             $peOffset = [System.BitConverter]::ToInt32($hdr, 0x3C)
-            if ($peOffset -lt 0 -or ($peOffset + 6) -gt $fs.Length) {
-                # 极简 MZ 头部测试桩（长度不足完整 PE 头）予以放行，完整 PE 则严格核对 Machine == 0x8664
-                return ($fs.Length -lt 128)
+            if ($peOffset -lt 0x40 -or ($peOffset + 6) -gt $fs.Length) {
+                return $false
             }
             $fs.Seek($peOffset, [System.IO.SeekOrigin]::Begin) | Out-Null
             $pe = New-Object byte[] 6
@@ -115,21 +115,23 @@ Windows PowerShell 多平台自举脚本：定位（并在需要时按需下载�
                 return $true
             }
         }
-        try {
-            $out = & $FilePath --version 2>$null | Select-Object -First 1
-            if ($null -ne $out) {
-                $outStr = [string]$out
-                if ($outStr -match '(v[0-9]+\.[0-9]+\.[0-9]+)') {
-                    if ($Matches[1] -ne $TargetVersion) {
-                        Write-Warning "跳过版本不匹配的二进制 $FilePath（当前 $($Matches[1])，目标 $TargetVersion）"
+        if ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT) {
+            try {
+                $out = & $FilePath --version 2>$null | Select-Object -First 1
+                if ($null -ne $out) {
+                    $outStr = [string]$out
+                    if ($outStr -match '(v[0-9]+\.[0-9]+\.[0-9]+)') {
+                        if ($Matches[1] -ne $TargetVersion) {
+                            Write-Warning "跳过版本不匹配的二进制 $FilePath（当前 $($Matches[1])，目标 $TargetVersion）"
+                            return $false
+                        }
+                    } elseif ((Test-Path -LiteralPath (Join-Path "." "moox-bundle.json") -PathType Leaf) -and ($env:MOOX_CLI_NO_DOWNLOAD -ne "1") -and ($outStr -like "*moox CLI dev*")) {
+                        Write-Warning "产物包目录检测到本地 dev 版 $FilePath，跳过以匹配发布版 $TargetVersion"
                         return $false
                     }
-                } elseif ((Test-Path -LiteralPath ".\moox-bundle.json" -PathType Leaf) -and ($env:MOOX_CLI_NO_DOWNLOAD -ne "1") -and ($outStr -like "*moox CLI dev*")) {
-                    Write-Warning "产物包目录检测到本地 dev 版 $FilePath，跳过以匹配发布版 $TargetVersion"
-                    return $false
                 }
-            }
-        } catch {}
+            } catch {}
+        }
         return $true
     }
 
@@ -166,7 +168,7 @@ Windows PowerShell 多平台自举脚本：定位（并在需要时按需下载�
     if ([string]::IsNullOrWhiteSpace($localAppData)) {
         $localAppData = [System.IO.Path]::GetTempPath()
     }
-    $CacheRoot = Join-Path $localAppData "moox\cli"
+    $CacheRoot = Join-Path (Join-Path $localAppData "moox") "cli"
     $CacheBin = if ($Version) { Join-Path (Join-Path $CacheRoot $Version) $BinName } else { "" }
 
     $Found = ""
@@ -182,15 +184,17 @@ Windows PowerShell 多平台自举脚本：定位（并在需要时按需下载�
     }
 
     if (-not $Found) {
+        $cwdBin = Join-Path "." "bin"
+        $skillBin = Join-Path $SkillDir "bin"
         # 注意：必须用 @(...) 包裹整个 Where-Object 管道，防止单元素命中时自动解包为 [string] 导致 $candidates[0] 取首字符
         $candidates = @(
             @(
-                (Join-Path ".\bin" $BinName),
-                (Join-Path (Join-Path $SkillDir "bin") $BinName),
+                (Join-Path $cwdBin $BinName),
+                (Join-Path $skillBin $BinName),
                 (Join-Path $SkillDir $BinName),
                 $CacheBin,
-                (Join-Path ".\bin" $GenericName),
-                (Join-Path (Join-Path $SkillDir "bin") $GenericName),
+                (Join-Path $cwdBin $GenericName),
+                (Join-Path $skillBin $GenericName),
                 (Join-Path $SkillDir $GenericName)
             ) | Where-Object {
                 (-not [string]::IsNullOrWhiteSpace($_)) `
