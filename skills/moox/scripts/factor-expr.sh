@@ -1,22 +1,47 @@
 #!/usr/bin/env bash
-# 因子表达式离线工具（packages/factorexpr/cmd/factorexpr）的入口：在 Skill 所在仓库里构建，再在调用方的工作目录运行，
-# 相对路径按调用方的工作目录解析。用法见 references/factor-dsl.md：
+# 因子表达式离线工具的统一入口（用法见 references/factor-dsl.md）：
 #   factor-expr.sh functions [--json | --markdown]
 #   factor-expr.sh check --library lib.yaml [--factor-id ID]
-#   factor-expr.sh eval --library lib.yaml --factor-id ID --input bars.csv --freq 1m --output dsl.csv
+#   factor-expr.sh eval --library lib.yaml --factor-id ID --input bars.csv --freq 1m [--observed-grid] --output dsl.csv
+#
+# 优先调用内嵌离线引擎的 moox-cli factor local（零 Go 工具链、零源码依赖，产物包环境开箱即用）：
+#   1. 环境变量 MOOX_CLI 指定的二进制；
+#   2. 当前工作目录 ./bin/moox-cli 或相对脚本位置的 ../../../bin/moox-cli（需支持 factor local）；
+#   3. PATH 中的 moox-cli（需支持 factor local）；
+#   4. 仅在源码仓库且未找到支持 factor local 的 moox-cli 时回退 go build ./packages/factorexpr/cmd/factorexpr。
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "${BASH_SOURCE[0]%/*}" && pwd -P)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd -P)"
+
+if [[ -n "${MOOX_CLI:-}" ]]; then
+  [[ -x "${MOOX_CLI}" ]] || { echo "MOOX_CLI 指向的文件不可执行：${MOOX_CLI}" >&2; exit 1; }
+  exec "${MOOX_CLI}" factor local "$@"
+fi
+
+supports_factor_local() {
+  "$1" factor local check --help 2>&1 | grep -q -- '--library'
+}
+
+for candidate in "./bin/moox-cli" "${REPO_ROOT}/bin/moox-cli"; do
+  if [[ -x "${candidate}" ]] && supports_factor_local "${candidate}"; then
+    exec "${candidate}" factor local "$@"
+  fi
+done
+
+if command -v moox-cli >/dev/null 2>&1 && supports_factor_local moox-cli; then
+  exec moox-cli factor local "$@"
+fi
+
 if [[ ! -f "${REPO_ROOT}/packages/factorexpr/cmd/factorexpr/main.go" ]]; then
-  echo "找不到 packages/factorexpr/cmd/factorexpr：这个脚本要在 MooX 仓库里的 skills/moox 下运行" >&2
+  echo "找不到支持 factor local 的 moox-cli（可设置 MOOX_CLI=./bin/moox-cli 或将 moox-cli 放在 ./bin/moox-cli）" >&2
   exit 1
 fi
-command -v go >/dev/null || { echo "需要 Go 工具链（版本见仓库 .go-version）" >&2; exit 1; }
+command -v go >/dev/null || { echo "需要支持 factor local 的 moox-cli 或 Go 工具链（版本见仓库 .go-version）" >&2; exit 1; }
 
 BIN_DIR="${XDG_CACHE_HOME:-${HOME}/.cache}/moox"
 mkdir -p "${BIN_DIR}"
 BIN="${BIN_DIR}/factorexpr"
-# 每次都构建：有构建缓存时不到一秒，保证与仓库里的编译器、执行器一致。
+# 源码仓回退构建：有构建缓存时不到一秒，保证与仓库里的编译器、执行器一致。
 (cd "${REPO_ROOT}" && go build -o "${BIN}" ./packages/factorexpr/cmd/factorexpr)
 exec "${BIN}" "$@"
