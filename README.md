@@ -42,7 +42,7 @@ MooX 是自托管的分布式量化交易系统，专注于分钟级及以上周
 
 ## 介绍视频
 
-https://github.com/user-attachments/assets/15d26aac-b36c-480d-bb44-db1a1dadb400
+https://github.com/user-attachments/assets/4f0b5417-5747-4cf5-b7a8-bf31aab49200
 
 若 GitHub 视频加载缓慢，可访问[备用播放页](https://mooyang-code.github.io/moox/video.html)。
 
@@ -102,7 +102,7 @@ https://github.com/user-attachments/assets/15d26aac-b36c-480d-bb44-db1a1dadb400
 
 ![采集结果](docs/public/screenshots/collect-results.webp)
 
-**因子定义**：按分类管理因子表达式，展示参数、输出列、最大回看周期及关联计算任务。
+**因子定义**：按分类管理因子表达式，展示类型、可调参数、输出列与最大回看周期，可按使用情况筛选。
 
 ![因子定义](docs/public/screenshots/factor-definitions.webp)
 
@@ -110,13 +110,21 @@ https://github.com/user-attachments/assets/15d26aac-b36c-480d-bb44-db1a1dadb400
 
 ![策略运行](docs/public/screenshots/strategy-run.webp)
 
+**组合概览**：一个逻辑组合账户汇总名下多个交易所账户（图中为 OKX、币安），合并计算权益，展示剔除出入金后的单位净值与回撤、分周期收益与风险指标；顶部可暂停、恢复自动执行或一键清仓。
+
+![组合概览](docs/public/screenshots/trade-overview.webp)
+
 **监控告警**：展示最近 48 小时告警记录，以及服务组件、主机资源、数据链路与业务巡检项的健康状态。
 
 ![监控告警](docs/public/screenshots/monitor.webp)
 
-**服务拓扑**：按主机展示组件分布、数据流向与调用关系（只读视图，主机与组件的变更通过 `moox-cli` 执行）。
+**服务拓扑**：按主机展示组件分布、数据流向与调用关系（只读视图；主机与组件的变更写在 moox.toml 里，通过 moox skill 部署生效）。
 
 ![服务拓扑](docs/public/screenshots/topology.webp)
+
+**日志中心**：集中检索各常驻组件与采集云函数的日志，左侧按组件、主机、级别、调用位置分面统计，一点即筛；柱状图显示各时段日志量与错误分布；输入链路号可串起跨组件、跨主机的整条处理链路。
+
+![日志中心](docs/public/screenshots/logs.webp)
 
 ---
 
