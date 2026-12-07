@@ -71,13 +71,16 @@ for name in MOOX_MONITOR_DB MOOX_MONITOR_LOG; do
 done
 
 if [[ -n "${manifest}" ]]; then
+  if [[ -z "${moox_cli}" && -f "${HERE}/../find_bin.sh" ]]; then
+    moox_cli="$(MOOX_CLI_NO_DOWNLOAD=1 bash "${HERE}/../find_bin.sh" --print 2>/dev/null || true)"
+  fi
   if [[ -z "${moox_cli}" ]]; then
     if [[ -x "./bin/moox-cli" ]]; then
       moox_cli="./bin/moox-cli"
     elif command -v moox-cli >/dev/null 2>&1; then
       moox_cli="$(command -v moox-cli)"
     else
-      die "找不到 moox-cli；请传 --moox-cli 或改用 --host <user@host>"
+      die "找不到适用于当前平台的 moox-cli；请先 source ${HERE}/../find_bin.sh，或传 --moox-cli / 改用 --host <user@host>"
     fi
   fi
   [[ -x "${moox_cli}" ]] || die "moox-cli 不可执行：${moox_cli}"
