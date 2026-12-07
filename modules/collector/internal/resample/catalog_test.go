@@ -460,3 +460,83 @@ func TestPrepareTargetInheritsAlignmentCalendarAndColumnsFromSourceDataset(t *te
 		})
 	}
 }
+
+// S5：PrepareTarget 在源数据集 Attributes["market_type"] 非空时透传写入目标数据集，支持二级及多级串联合成；
+// 源数据集无 market_type 时不写该属性。
+func TestPrepareTargetPropagatesMarketTypeAcrossChainedResample(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. 一级合成（1m -> 5m）透传 spot；二级串联（5m -> 15m）继续透传 spot。
+	metadata, catalog, level1Rule, level1Params, rawSource := newPrepareTargetFixture("")
+	rawSource.Attributes = map[string]string{"market_type": "spot"}
+	require.NoError(t, catalog.PrepareTarget(ctx, level1Rule, level1Params, rawSource))
+
+	level1ID := taskresult.ResultIDs(level1Rule.TaskID).DatasetID
+	level1Dataset := metadata.datasets[level1ID]
+	require.NotNil(t, level1Dataset)
+	require.Equal(t, "spot", level1Dataset.GetAttributes()["market_type"])
+
+	level2Rule := domain.CollectionTask{SpaceID: "crypto", TaskID: "task-resample-15m", DataType: "kline_resample"}
+	level2Params := &domain.CollectParams{
+		SourceDatasetID: level1ID, SourceFrequency: "5m", SourceSeriesTag: "venue:binance", TargetFrequency: "15m",
+	}
+	level1AsSource := storagesource.DatasetInfo{
+		DataSourceID: level1Dataset.GetDataSourceId(),
+		Alignment:    level1Dataset.GetAlignment(),
+		ColumnTypes:  cryptoColumnTypes(),
+		Attributes:   maps.Clone(level1Dataset.GetAttributes()),
+	}
+	require.NoError(t, catalog.PrepareTarget(ctx, level2Rule, level2Params, level1AsSource))
+	level2ID := taskresult.ResultIDs(level2Rule.TaskID).DatasetID
+	require.Equal(t, "spot", metadata.datasets[level2ID].GetAttributes()["market_type"])
+
+	// 2. 源数据集无 market_type（空串或未设置）时，目标数据集不写入 market_type。
+	noMarketMeta, noMarketCatalog, noMarketRule, noMarketParams, noMarketSource := newPrepareTargetFixture("")
+	noMarketSource.Attributes = map[string]string{"market_type": "  "}
+	require.NoError(t, noMarketCatalog.PrepareTarget(ctx, noMarketRule, noMarketParams, noMarketSource))
+	noMarketID := taskresult.ResultIDs(noMarketRule.TaskID).DatasetID
+	_, exists := noMarketMeta.datasets[noMarketID].GetAttributes()["market_type"]
+	require.False(t, exists, "源数据集无 market_type 时不写该属性")
+}
+
+// S5：validateTargetDataset 与 PrepareTarget 兼容未写 market_type 的存量目标数据集，以及已写且一致的新目标数据集；
+// 若目标数据集已写 market_type 但与源冲突，仍按血缘冲突拒绝且不改写数据集。
+func TestValidateTargetDatasetHandlesLegacyAndPropagatedMarketType(t *testing.T) {
+	ctx := context.Background()
+	metadata, catalog, rule, params, source := newPrepareTargetFixture("")
+	source.Attributes = map[string]string{"market_type": "spot"}
+	ids := taskresult.ResultIDs(rule.TaskID)
+
+	// 1. 存量目标数据集未写入 market_type（键缺失与空串两种情形）均兼容放行，不改写数据集。
+	baseAttrs := map[string]string{
+		"owner_module": "collector", "managed_by": "collector", "collector_task_id": rule.TaskID,
+		"storage_model": "wide_common_metrics", "dataset_role": "kline_resample_result",
+		"source_dataset_id": params.SourceDatasetID, "source_freq": params.SourceFrequency,
+		"source_series_tag": params.SourceSeriesTag, "target_freq": "5m",
+	}
+	metadata.datasets[ids.DatasetID] = &storagepb.Dataset{
+		SpaceId: rule.SpaceID, DatasetId: ids.DatasetID, DataSourceId: source.DataSourceID,
+		DataKind: storagepb.DataKind_DATA_KIND_TIME_SERIES, Frequency: "5m", Status: "active", Alignment: "epoch_utc",
+		Attributes: maps.Clone(baseAttrs),
+	}
+	require.NoError(t, catalog.PrepareTarget(ctx, rule, params, source), "未写 market_type 的存量目标数据集应兼容通过")
+	require.Zero(t, metadata.updateDatasets)
+
+	metadata.datasets[ids.DatasetID].Attributes["market_type"] = ""
+	require.NoError(t, catalog.PrepareTarget(ctx, rule, params, source), "market_type 为空串的存量目标数据集应兼容通过")
+
+	// 2. 目标数据集已写且与源一致：通过。
+	metadata.datasets[ids.DatasetID].Attributes["market_type"] = "spot"
+	require.NoError(t, catalog.PrepareTarget(ctx, rule, params, source))
+
+	// 3. 目标数据集已写但与源冲突：按血缘冲突拒绝。
+	metadata.datasets[ids.DatasetID].Attributes["market_type"] = "swap"
+	require.ErrorContains(t, catalog.PrepareTarget(ctx, rule, params, source), "immutable lineage attribute market_type")
+	require.Zero(t, metadata.updateDatasets, "血缘冲突不得改写已有数据集")
+
+	// 4. 源数据集不含 market_type 时，无论目标数据集有或无 market_type 均通过。
+	source.Attributes = nil
+	require.NoError(t, catalog.PrepareTarget(ctx, rule, params, source))
+	delete(metadata.datasets[ids.DatasetID].Attributes, "market_type")
+	require.NoError(t, catalog.PrepareTarget(ctx, rule, params, source))
+}

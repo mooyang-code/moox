@@ -19,7 +19,7 @@ type ExecutionAdapter interface {
 	ListRecentFills(context.Context, exchange.SymbolKey, string) ([]exchange.Fill, string, error)
 	GetOrder(context.Context, exchange.SymbolKey, string) (exchange.Order, error)
 	PlaceOrder(context.Context, exchange.OrderRequest) (exchange.Order, error)
-	CancelOrder(context.Context, exchange.SymbolKey, string) (exchange.Order, error)
+	CancelOrder(context.Context, exchange.CancelOrderRequest) (exchange.Order, error)
 }
 
 // ExchangeOrderLookup 按交易所订单号查询订单。外部订单可能没有客户端订单号。

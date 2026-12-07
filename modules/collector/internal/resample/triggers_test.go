@@ -56,6 +56,43 @@ func TestPeriodTriggerResamplesBucketOnLastSourcePeriodOnly(t *testing.T) {
 	require.Len(t, storage.reported, 1, "同一期不重复上报完成标记")
 }
 
+// M4 保护 ST2 主路径：PeriodTrigger 收到源周期完成事件后，即使 0 行源数据可合成（全集失败或主库一行源数据都没有），
+// 仍照常上报 status="degraded"、失败名单为全集的完成标记。
+func TestPeriodTriggerReportsDegradedMarkerWhenZeroSourceRows(t *testing.T) {
+	ctx := context.Background()
+	mgr := openState(t)
+	storage := newFakeStorage()
+	// 只建合成任务，不写入任何源 K 线。
+	seedTask(t, mgr, storage, nil, time.Time{}, time.Time{})
+	trigger := &PeriodTrigger{
+		Index:  &TaskIndex{Tasks: mgr.Tasks(), Source: fakeSource{subjects: []string{"BTC", "ETH"}}},
+		Engine: &Engine{Primary: storage, Markers: storage, State: mgr.Resample()},
+	}
+
+	// 场景 1：源完成事件本身标记全部标的失败。
+	require.NoError(t, trigger.OnPeriod(ctx, "crypto", &eventpb.DatasetPeriodCompleted{
+		DatasetId: "dataset_src", Frequency: "5m", PeriodTime: utc("2026-10-21T10:10:00Z").Unix(), Status: "degraded",
+		UniverseSubjectIds: []string{"BTC", "ETH"}, FailedSubjects: []string{"BTC", "ETH"},
+		Source: "ledger", CompletedAt: utc("2026-10-21T10:16:00Z").UnixMilli(),
+	}))
+	// 场景 2：源完成事件未标失败，但 Storage 中该桶 0 行源数据（全部因源窗口不完整跳过）。
+	require.NoError(t, trigger.OnPeriod(ctx, "crypto", &eventpb.DatasetPeriodCompleted{
+		DatasetId: "dataset_src", Frequency: "5m", PeriodTime: utc("2026-10-21T10:25:00Z").Unix(), Status: "complete",
+		UniverseSubjectIds: []string{"BTC", "ETH"},
+		Source:             "ledger", CompletedAt: utc("2026-10-21T10:31:00Z").UnixMilli(),
+	}))
+
+	require.Empty(t, storage.upserts, "0 行源数据时不写入目标行")
+	require.Len(t, storage.reported, 2, "事件主路径遇到 0 行源数据仍须上报 degraded 完成标记")
+	for i, wantPeriod := range []time.Time{utc("2026-10-21T10:00:00Z"), utc("2026-10-21T10:15:00Z")} {
+		marker := storage.reported[i]
+		require.Equal(t, wantPeriod.Unix(), marker.GetPeriodTime())
+		require.Equal(t, "degraded", marker.GetStatus())
+		require.Equal(t, []string{"BTC", "ETH"}, marker.GetUniverseSubjectIds())
+		require.Equal(t, []string{"BTC", "ETH"}, marker.GetFailedSubjects())
+	}
+}
+
 func TestBackfillTriggerSubmitsSourceBackfillJobWithSettleDelay(t *testing.T) {
 	mgr := openState(t)
 	seedTask(t, mgr, newFakeStorage(), []string{"BTC"}, utc("2026-10-21T10:00:00Z"), utc("2026-10-21T10:30:00Z"))

@@ -440,7 +440,8 @@ async function submitNote(): Promise<boolean> {
     await updateCashflow({ cashflow_id: target.cashflow_id, note: editingNote.value.trim() });
     if (!submission.isCurrent()) return false;
     Message.success("备注已更新");
-    await load();
+    if (bumpDataVersion) bumpDataVersion();
+    else await load();
     return true;
   } catch (cause) {
     if (submission.isCurrent()) Message.error(cause instanceof Error ? cause.message : "更新备注失败");

@@ -250,10 +250,10 @@ func TestPortfolioMarginRoutesQueryCancelOpenOrdersAndFillsPerMarket(t *testing.
 	require.Equal(t, exchange.MarketTypeSwap, swapOrder.Market)
 	require.Equal(t, exchange.PositionSideNet, swapOrder.PositionSide)
 
-	cancelled, err := pm.CancelOrder(ctx, spotKey, "myOrder1")
+	cancelled, err := pm.CancelOrder(ctx, exchange.CancelOrderRequest{Symbol: spotKey, ClientOrderID: "myOrder1"})
 	require.NoError(t, err)
 	require.Equal(t, "myOrder1", cancelled.ClientOrderID, "撤单回执的 clientOrderId 是撤单请求自己的单号，统一用被撤订单的单号")
-	_, err = pm.CancelOrder(ctx, swapKey, "myOrder1")
+	_, err = pm.CancelOrder(ctx, exchange.CancelOrderRequest{Symbol: swapKey, ClientOrderID: "myOrder1"})
 	require.NoError(t, err)
 
 	open, err := pm.ListOpenOrders(ctx)

@@ -34,7 +34,7 @@ func (*registryStub) GetOrder(_ context.Context, _ exchange.SymbolKey, clientOrd
 func (*registryStub) PlaceOrder(_ context.Context, request exchange.OrderRequest) (exchange.Order, error) {
 	return exchange.Order{Market: exchange.MarketTypeSwap, ClientOrderID: request.ClientOrderID, Status: exchange.OrderStatusOpen, ReduceOnly: request.ReduceOnly}, nil
 }
-func (*registryStub) CancelOrder(context.Context, exchange.SymbolKey, string) (exchange.Order, error) {
+func (*registryStub) CancelOrder(context.Context, exchange.CancelOrderRequest) (exchange.Order, error) {
 	return exchange.Order{}, nil
 }
 func (*registryStub) SetLeverage(context.Context, exchange.SymbolKey, shared.Decimal) error {

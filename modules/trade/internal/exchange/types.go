@@ -467,6 +467,14 @@ func (r OrderRequest) NativeTimeInForce() TimeInForce {
 	return TimeInForce(r.EffectiveFillPolicy())
 }
 
+// CancelOrderRequest 描述一次撤单请求。交易所订单号非空时优先按交易所订单号撤单
+// （网页或 App 手工挂单可能没有客户端订单号），为空时回退按客户端订单号撤单。
+type CancelOrderRequest struct {
+	Symbol          SymbolKey
+	ClientOrderID   string
+	ExchangeOrderID string
+}
+
 type Order struct {
 	ExchangeOrderID string
 	ClientOrderID   string

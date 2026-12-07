@@ -15,6 +15,7 @@ import (
 	factorpb "github.com/mooyang-code/moox/modules/factor/proto/factorgen"
 	"github.com/mooyang-code/moox/packages/commonpb"
 	"github.com/mooyang-code/moox/packages/factorudf"
+	"github.com/mooyang-code/moox/packages/gatewayclient"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -22,14 +23,17 @@ import (
 
 // udfFakeGateway 记录调用，按方法返回预设的响应。
 type udfFakeGateway struct {
-	method string
-	req    proto.Message
-	rsp    proto.Message
-	closed bool
+	method  string
+	spaceID string
+	req     proto.Message
+	rsp     proto.Message
+	closed  bool
 }
 
-func (g *udfFakeGateway) Invoke(_ context.Context, service, method string, req, rsp any) error {
-	g.method, g.req = service+"/"+method, req.(proto.Message)
+func (g *udfFakeGateway) Invoke(ctx context.Context, service, method string, req, rsp any) error {
+	g.method = service + "/" + method
+	g.spaceID = gatewayclient.CallMetadataFromContext(ctx).SpaceID
+	g.req = req.(proto.Message)
 	if g.rsp != nil {
 		proto.Merge(rsp.(proto.Message), g.rsp)
 	}
@@ -68,9 +72,10 @@ func TestUdfPreviewSendsTheVersionOverride(t *testing.T) {
 	spec := filepath.Join(t.TempDir(), "spec.yaml")
 	require.NoError(t, os.WriteFile(spec, []byte("output: udf.ts_mean_udf(close, 3)\n"), 0o600))
 	var out bytes.Buffer
-	err := runUdfPreview(context.Background(), &out, udfPreviewOptions{Ref: "ts_mean_udf@" + testHash, Spec: spec, Task: "ftask_a", Subjects: []string{"BTC"}, Periods: 5, FactorID: "f"})
+	err := runUdfPreview(context.Background(), &out, udfPreviewOptions{SpaceID: " stockcn ", Ref: "ts_mean_udf@" + testHash, Spec: spec, Task: "ftask_a", Subjects: []string{"BTC"}, Periods: 5, FactorID: "f"})
 	require.NoError(t, err)
 	assert.Equal(t, "trpc.moox.factor.FactorMgr/PreviewFactor", g.method)
+	assert.Equal(t, "stockcn", g.spaceID, "PreviewFactor 必须透传裁剪后的空间元数据")
 	req := g.req.(*factorpb.PreviewFactorReq)
 	assert.Equal(t, map[string]string{"ts_mean_udf": testHash}, req.GetUdfVersions())
 	assert.Equal(t, "ftask_a", req.GetTaskId())
@@ -78,8 +83,44 @@ func TestUdfPreviewSendsTheVersionOverride(t *testing.T) {
 	assert.Contains(t, req.GetSpec(), "udf.ts_mean_udf")
 	assert.True(t, g.closed)
 
-	err = runUdfPreview(context.Background(), &out, udfPreviewOptions{Ref: "ts_mean_udf@" + testHash, Spec: spec})
+	// 没有默认空间：漏写或空白 --space-id 时报错且不连网关。
+	noSpaceGateway := &udfFakeGateway{}
+	useUdfGateway(t, noSpaceGateway)
+	for _, blank := range []string{"", "   "} {
+		err = runUdfPreview(context.Background(), &out, udfPreviewOptions{SpaceID: blank, Ref: "ts_mean_udf@" + testHash, Spec: spec, Task: "ftask_a"})
+		require.ErrorContains(t, err, "缺少 --space-id")
+		assert.Empty(t, noSpaceGateway.method)
+	}
+
+	err = runUdfPreview(context.Background(), &out, udfPreviewOptions{SpaceID: "stockcn", Ref: "ts_mean_udf@" + testHash, Spec: spec})
 	assert.ErrorContains(t, err, "--task")
+
+	// 命令树上 udf preview 声明必填 --space-id（无默认值），CLI 漏传直接报错、传入则透传空间元数据。
+	cmd := newUdfCommands()
+	previewCmd, rest, findErr := cmd.Find([]string{"preview"})
+	require.NoError(t, findErr)
+	require.Empty(t, rest)
+	spaceFlag := previewCmd.Flags().Lookup("space-id")
+	require.NotNil(t, spaceFlag)
+	assert.Empty(t, spaceFlag.DefValue)
+
+	noSpaceCmd := newUdfCommands()
+	noSpaceCmd.SetOut(&bytes.Buffer{})
+	noSpaceCmd.SetErr(&bytes.Buffer{})
+	noSpaceCmd.SetArgs([]string{"preview", "ts_mean_udf@" + testHash, "--spec", spec, "--task-id", "ftask_a"})
+	require.ErrorContains(t, noSpaceCmd.Execute(), "缺少 --space-id")
+	assert.Empty(t, noSpaceGateway.method)
+
+	cliGateway := &udfFakeGateway{rsp: &factorpb.PreviewFactorRsp{RetInfo: udfOK(), Columns: []string{"f"}}}
+	useUdfGateway(t, cliGateway)
+	okCmd := newUdfCommands()
+	var cliOut bytes.Buffer
+	okCmd.SetOut(&cliOut)
+	okCmd.SetErr(&bytes.Buffer{})
+	okCmd.SetArgs([]string{"preview", "ts_mean_udf@" + testHash, "--space-id", "crypto", "--spec", spec, "--task-id", "ftask_a"})
+	require.NoError(t, okCmd.Execute())
+	assert.Equal(t, "trpc.moox.factor.FactorMgr/PreviewFactor", cliGateway.method)
+	assert.Equal(t, "crypto", cliGateway.spaceID)
 }
 
 func TestUdfActivatePrintsImpactsAndPrerequisites(t *testing.T) {
@@ -229,6 +270,7 @@ func TestUdfPublishRequiresACleanWorkspaceAtTheBuiltCommit(t *testing.T) {
 	assert.Equal(t, "trpc.moox.factor.FactorMgr/PublishUdf", g.method)
 	assert.NotEmpty(t, g.req.(*factorpb.PublishUdfReq).GetPackage())
 	assert.Contains(t, out.String(), "新版本（未启用）")
+	assert.Contains(t, out.String(), "--space-id <空间>")
 
 	// 工作区有未提交的改动：拒绝，不调用服务。
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "README"), []byte("changed"), 0o644))

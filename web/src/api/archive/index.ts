@@ -1,4 +1,5 @@
 import { call } from "@/api/http";
+import { readAllPages } from "@/api/read-all-pages";
 import type * as T from "./types";
 
 export type * from "./types";
@@ -15,6 +16,17 @@ export const getArchiveOverview = () => callArchive<Record<string, never>, T.Get
 
 export const listArchiveTasks = (page: T.Page) =>
   callArchive<{ page: T.Page }, T.ListArchiveTasksRsp>("ListArchiveTasks", { page });
+
+/** 当前空间的全部归档任务（按 has_more / total 逐页读完）。 */
+export function listAllArchiveTasks(): Promise<T.ArchiveTask[]> {
+  let read = 0;
+  return readAllPages(async page => {
+    const rsp = await listArchiveTasks({ page, size: 200 });
+    const items = rsp.tasks || [];
+    read += items.length;
+    return { items, hasMore: Boolean(rsp.page_result?.has_more) || read < Number(rsp.page_result?.total || 0) };
+  });
+}
 
 /** dirName 为空时检查建议的目录名；不为空时检查它是否已被占用（不合规的目录名返回参数错误）。 */
 export const prepareArchiveTask = (datasetId: string, dirName = "") =>

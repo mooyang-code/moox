@@ -11,7 +11,7 @@ moox-cli udf new <名称>            # 生成骨架（已有工作区时只添�
 git commit                         # 先提交：build 把当前提交号记进包，publish 要求工作区干净、HEAD 就是这个提交
 moox-cli udf build [<名称>]        # clippy → 原生测试 → 编译 wasm → 模块检查 → 一致性测试 → 打包 dist/*.udfpkg
 moox-cli udf publish dist/<名称>-<哈希>.udfpkg
-moox-cli udf preview <名称>@<哈希> --spec <因子定义> --task-id <因子任务>   # 在真实数据上试算
+moox-cli udf preview <名称>@<哈希> --space-id <空间> --spec <因子定义> --task-id <因子任务>   # 在真实数据上试算
 moox-cli udf activate <名称>@<哈希>                                      # 不加 --yes 只看影响清单与前提，再按 skill 的步骤切换
 ```
 

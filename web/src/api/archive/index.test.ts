@@ -74,4 +74,28 @@ describe("归档接口封装", () => {
     await expect(archive.runArchiveTaskNow("ds")).rejects.toBe(failure);
     expect(mocks.reportError).not.toHaveBeenCalled();
   });
+
+  it("listAllArchiveTasks 逐页翻完所有归档任务，不截断在单页", async () => {
+    const page1 = Array.from({ length: 200 }, (_, i) => ({ dataset_id: `ds_${i}` }));
+    const page2 = [{ dataset_id: "ds_200" }, { dataset_id: "ds_201" }];
+    mocks.call
+      .mockResolvedValueOnce({ tasks: page1, page_result: { page: 1, size: 200, total: 202, has_more: true } })
+      .mockResolvedValueOnce({ tasks: page2, page_result: { page: 2, size: 200, total: 202, has_more: false } });
+
+    const all = await archive.listAllArchiveTasks();
+    expect(all).toHaveLength(202);
+    expect(all[201].dataset_id).toBe("ds_201");
+    expect(mocks.call).toHaveBeenNthCalledWith(1, "archive", "ListArchiveTasks", { page: { page: 1, size: 200 } });
+    expect(mocks.call).toHaveBeenNthCalledWith(2, "archive", "ListArchiveTasks", { page: { page: 2, size: 200 } });
+  });
+
+  it("listAllArchiveTasks 在 has_more 缺省但 total 未读满时继续翻页", async () => {
+    mocks.call
+      .mockResolvedValueOnce({ tasks: [{ dataset_id: "ds_1" }], page_result: { total: 2 } })
+      .mockResolvedValueOnce({ tasks: [{ dataset_id: "ds_2" }], page_result: { total: 2 } });
+
+    const all = await archive.listAllArchiveTasks();
+    expect(all.map(item => item.dataset_id)).toEqual(["ds_1", "ds_2"]);
+    expect(mocks.call).toHaveBeenCalledTimes(2);
+  });
 });

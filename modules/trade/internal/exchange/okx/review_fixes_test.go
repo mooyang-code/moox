@@ -2,6 +2,7 @@ package okx
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -27,7 +28,7 @@ const balanceWithBTC = `[{"uTime":"1700000000000","totalEq":"91000","adjEq":"910
 	{"ccy":"USDT","eq":"1000","cashBal":"1000","availBal":"900","availEq":"900","frozenBal":"100","imr":"50","mmr":"5","upl":"1"},
 	{"ccy":"BTC","eq":"1","cashBal":"1","availBal":"1","availEq":"1","frozenBal":"0","imr":"0","mmr":"0","upl":"0"}]}]`
 
-func TestEquityUsesSettlementCurrencyOnBothPaths(t *testing.T) {
+func TestBalanceSnapshotOmitsPartialEquityOnBothPaths(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		switch request.URL.Path {
 		case "/api/v5/account/config":
@@ -41,7 +42,8 @@ func TestEquityUsesSettlementCurrencyOnBothPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snapshot.Equity.String() != "1000" || snapshot.AvailableFunds.String() != "900" {
+	if !snapshot.Equity.IsZero() || snapshot.Present.Equity ||
+		snapshot.ExchangeEquity.String() != "91000" || snapshot.AvailableFunds.String() != "900" {
 		t.Fatalf("REST snapshot = %+v", snapshot)
 	}
 	recorder := &accountRecorder{}
@@ -50,8 +52,9 @@ func TestEquityUsesSettlementCurrencyOnBothPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(recorder.accounts) != 1 || recorder.accounts[0].Equity.String() != "1000" ||
-		!recorder.accounts[0].Present.Equity || recorder.accounts[0].RequiresSync {
+	if len(recorder.accounts) != 1 || !recorder.accounts[0].Equity.IsZero() ||
+		recorder.accounts[0].Present.Equity || !recorder.accounts[0].Present.AvailableFunds ||
+		recorder.accounts[0].ExchangeEquity.String() != "91000" || recorder.accounts[0].RequiresSync {
 		t.Fatalf("push = %+v", recorder.accounts)
 	}
 }
@@ -127,12 +130,83 @@ func TestCancelOrderSendsOneRequest(t *testing.T) {
 		ok(w, `[{"ordId":"42","clOrdId":"cid","sCode":"0","sMsg":""}]`)
 	}))
 	defer server.Close()
-	order, err := swapAdapter(server.URL).CancelOrder(context.Background(), exchange.NewSymbolKey(exchange.MarketTypeSwap, "BTC-USDT-SWAP"), "cid")
+	order, err := swapAdapter(server.URL).CancelOrder(context.Background(), exchange.CancelOrderRequest{Symbol: exchange.NewSymbolKey(exchange.MarketTypeSwap, "BTC-USDT-SWAP"), ClientOrderID: "cid"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if calls != 1 || order.ExchangeOrderID != "42" || order.ClientOrderID != "cid" {
 		t.Fatalf("calls=%d order=%+v", calls, order)
+	}
+}
+
+func TestCancelOrderPrefersExchangeOrderIDAndPreservesEmptyClientOrderID(t *testing.T) {
+	var received []map[string]string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		var body map[string]string
+		if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+			t.Fatalf("decode cancel body: %v", err)
+		}
+		received = append(received, body)
+		switch body["ordId"] {
+		case "1752588852617379840":
+			// 网页/App 外部挂单没有 clOrdId，OKX 回执 clOrdId 为空串。
+			ok(w, `[{"ordId":"1752588852617379840","clOrdId":"","sCode":"0","sMsg":""}]`)
+		case "99":
+			ok(w, `[{"ordId":"99","clOrdId":"real-cid","sCode":"0","sMsg":""}]`)
+		default:
+			ok(w, `[{"ordId":"77","clOrdId":"`+body["clOrdId"]+`","sCode":"0","sMsg":""}]`)
+		}
+	}))
+	defer server.Close()
+
+	adapter := wholeAccountAdapter(server.URL)
+	spotKey := exchange.NewSymbolKey(exchange.MarketTypeSpot, "BTC-USDT")
+
+	// 1. 外部无 clOrdId 挂单：本地带合成占位 ClientOrderID，但有 ExchangeOrderID -> 只传 ordId，返回值不覆写伪 ClientOrderID。
+	extCanceled, err := adapter.CancelOrder(context.Background(), exchange.CancelOrderRequest{
+		Symbol:          spotKey,
+		ClientOrderID:   "external-spot-BTC-USDT-1752588852617379840",
+		ExchangeOrderID: "1752588852617379840",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if extCanceled.ExchangeOrderID != "1752588852617379840" || extCanceled.ClientOrderID != "" {
+		t.Fatalf("external cancel = %+v", extCanceled)
+	}
+	if received[0]["ordId"] != "1752588852617379840" || received[0]["clOrdId"] != "" {
+		t.Fatalf("external cancel body = %+v", received[0])
+	}
+
+	// 2. 普通挂单带双 ID：优先传 ordId，保留回执里的真实 clOrdId。
+	normalCanceled, err := adapter.CancelOrder(context.Background(), exchange.CancelOrderRequest{
+		Symbol:          spotKey,
+		ClientOrderID:   "real-cid",
+		ExchangeOrderID: "99",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if normalCanceled.ExchangeOrderID != "99" || normalCanceled.ClientOrderID != "real-cid" {
+		t.Fatalf("normal cancel = %+v", normalCanceled)
+	}
+	if received[1]["ordId"] != "99" || received[1]["clOrdId"] != "" {
+		t.Fatalf("normal cancel body = %+v", received[1])
+	}
+
+	// 3. 仅有 ClientOrderID 时回退传 clOrdId。
+	fallbackCanceled, err := adapter.CancelOrder(context.Background(), exchange.CancelOrderRequest{
+		Symbol:        spotKey,
+		ClientOrderID: "only-cid",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fallbackCanceled.ExchangeOrderID != "77" || fallbackCanceled.ClientOrderID != "only-cid" {
+		t.Fatalf("fallback cancel = %+v", fallbackCanceled)
+	}
+	if received[2]["clOrdId"] != "only-cid" || received[2]["ordId"] != "" {
+		t.Fatalf("fallback cancel body = %+v", received[2])
 	}
 }
 
@@ -149,8 +223,15 @@ func TestOfficialAccountPushUsesCashBalance(t *testing.T) {
 		t.Fatalf("accounts = %+v", recorder.accounts)
 	}
 	snapshot := recorder.accounts[0]
-	if snapshot.Equity.String() != "4750.426970691436" || snapshot.ExchangeEquity.String() != "55444.12216906034" || snapshot.AvailableFunds.String() != "4734.371190691435" ||
-		!snapshot.Present.Equity || snapshot.ExchangeUpdatedAt.UnixMilli() != 1705564223311 {
+	var usdtTotal string
+	for _, b := range snapshot.Balances {
+		if b.Asset == "USDT" {
+			usdtTotal = b.Total.String()
+		}
+	}
+	if usdtTotal != "4750.426970691436" || !snapshot.Equity.IsZero() || snapshot.Present.Equity ||
+		snapshot.ExchangeEquity.String() != "55444.12216906034" || snapshot.AvailableFunds.String() != "4734.371190691435" ||
+		!snapshot.Present.AvailableFunds || snapshot.ExchangeUpdatedAt.UnixMilli() != 1705564223311 {
 		t.Fatalf("snapshot = %+v", snapshot)
 	}
 }

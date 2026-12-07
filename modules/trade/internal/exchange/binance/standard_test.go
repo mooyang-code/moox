@@ -52,7 +52,7 @@ func TestStandardAccountOrdersUseOfficialSampleShapes(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, exchange.OrderStatusOpen, queried.Status)
 
-	cancelled, err := spot.CancelOrder(ctx, exchange.NewSymbolKey(exchange.MarketTypeSpot, "LTCBTC"), "myOrder1")
+	cancelled, err := spot.CancelOrder(ctx, exchange.CancelOrderRequest{Symbol: exchange.NewSymbolKey(exchange.MarketTypeSpot, "LTCBTC"), ClientOrderID: "myOrder1"})
 	require.NoError(t, err)
 	require.Equal(t, "myOrder1", cancelled.ClientOrderID)
 	require.Equal(t, exchange.OrderStatusPartiallyCanceled, cancelled.Status)

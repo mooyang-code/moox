@@ -12,6 +12,7 @@ import (
 	"github.com/mooyang-code/moox/modules/strategy/internal/engine"
 	"github.com/mooyang-code/moox/modules/strategy/internal/input"
 	"github.com/mooyang-code/moox/modules/strategy/internal/pool"
+	"github.com/mooyang-code/moox/modules/strategy/internal/readiness"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
 	"github.com/mooyang-code/moox/modules/strategy/schema"
@@ -493,4 +494,83 @@ func TestPoolSkipPrefersReasonNeedingManualFix(t *testing.T) {
 	if members[0].Reason != "factor_missing" || members[1].Reason != "factor_changed" {
 		t.Fatalf("各成员各记各的原因：%+v", members)
 	}
+}
+
+// S6：策略池在迟到期（expired）、追赶期（catchup）与求值中途过期时，若部分成员通过（只推进状态记为 skipped）
+// 而另一成员遇到需要人工处理的原因（factor_changed），commitSkippedResult 必须把 degradedMembers 传给健康更新，实例标 degraded；
+// 全员就绪失败的迟到期也走 lateSkipReason 保留需要人工处理的原因码。
+func TestPoolSkippedResultPropagatesDegradedMembers(t *testing.T) {
+	changed := map[string]string{"f": "h1", "g": "hg_changed"}
+
+	t.Run("迟到期部分成员降级标degraded", func(t *testing.T) {
+		h := newPoolHarness(t, poolDSL("{a: 0.5, b: 0.5}"), standardMembers(), nil)
+		h.warm(barStart(1), "")
+		h.frame(2, abcFrame(3, 2, 1))
+		h.now = barStart(2).Add(10 * time.Hour) // 远超有效期
+		expectAck(t, h.deliverWith(2, changed))
+		got := h.resultAt(2)
+		if got.Status != store.StatusSkipped || got.SkipReason != store.SkipExpired {
+			t.Fatalf("应记为 skipped(expired)：%+v", got)
+		}
+		if row, found, err := h.repo.GetState(context.Background(), "i1"); err != nil || !found || !row.BarEndTime.Equal(barStart(2).Add(time.Hour)) {
+			t.Fatalf("迟到期正常成员应推进状态：found=%v row=%+v err=%v", found, row, err)
+		}
+		if gotMember := h.summary(got).Pool.Members[1]; gotMember.Status != engine.StatusSkipped || gotMember.Reason != readiness.ReasonFactorChanged {
+			t.Fatalf("摘要应保留成员 b 的降级原因：%+v", gotMember)
+		}
+		if h.health() != store.HealthDegraded {
+			t.Fatalf("迟到期存在降级成员时实例应标 degraded：%s", h.health())
+		}
+	})
+
+	t.Run("追赶期部分成员降级标degraded", func(t *testing.T) {
+		h := newPoolHarness(t, poolDSL("{a: 0.5, b: 0.5}"), standardMembers(), nil)
+		h.handler.Gate = func(string) Mode { return ModeCatchup }
+		h.warm(barStart(1), "")
+		h.frame(2, abcFrame(3, 2, 1))
+		expectAck(t, h.deliverWith(2, changed))
+		got := h.resultAt(2)
+		if got.Status != store.StatusSkipped || got.SkipReason != store.SkipCatchup {
+			t.Fatalf("应记为 skipped(catchup)：%+v", got)
+		}
+		if h.health() != store.HealthDegraded {
+			t.Fatalf("追赶期存在降级成员时实例应标 degraded：%s", h.health())
+		}
+	})
+
+	t.Run("求值中途过期部分成员降级标degraded", func(t *testing.T) {
+		h := newPoolHarness(t, poolDSL("{a: 0.5, b: 0.5}"), standardMembers(), nil)
+		h.warm(barStart(1), "")
+		h.frame(2, abcFrame(3, 2, 1))
+		h.now = barStart(2).Add(90 * time.Minute)
+		h.loader.onLoad = func() { h.now = barStart(2).Add(5 * time.Hour) }
+		expectAck(t, h.deliverWith(2, changed))
+		got := h.resultAt(2)
+		if got.Status != store.StatusSkipped || got.SkipReason != store.SkipExpired {
+			t.Fatalf("求值中途过期应记 skipped(expired)：%+v", got)
+		}
+		if h.health() != store.HealthDegraded {
+			t.Fatalf("求值中途过期存在降级成员时实例应标 degraded：%s", h.health())
+		}
+	})
+
+	t.Run("迟到期全员就绪失败保留人工处理原因码", func(t *testing.T) {
+		h := newPoolHarness(t, poolDSL("{a: 0.5, b: 0.5}"), standardMembers(), nil)
+		h.warm(barStart(1), "")
+		h.frame(2, abcFrame(3, 2, 1))
+		h.now = barStart(2).Add(10 * time.Hour)
+		// 成员 a 缺因子（factor_missing），成员 b 因子变更（factor_changed）。
+		expectAck(t, h.deliverWith(2, map[string]string{"g": "hg_changed"}))
+		got := h.resultAt(2)
+		if got.Status != store.StatusSkipped || got.SkipReason != readiness.ReasonFactorChanged {
+			t.Fatalf("迟到期全员就绪失败应保留 factor_changed：%v", got)
+		}
+		if h.health() != store.HealthDegraded {
+			t.Fatalf("应标 degraded：%s", h.health())
+		}
+		members := h.summary(got).Pool.Members
+		if members[0].Reason != "factor_missing" || members[1].Reason != readiness.ReasonFactorChanged {
+			t.Fatalf("各成员各自的原因应保留：%+v", members)
+		}
+	})
 }
