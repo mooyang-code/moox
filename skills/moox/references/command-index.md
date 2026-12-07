@@ -26,6 +26,9 @@
 | `archive tasks prepare` | 查看数据集的频率、保留期、最早回补起点与建议的目录名 |
 | `archive tasks run` | 整段重读线上保留期内的全部数据（之后每分钟的跟随分段读完，数据量大时要几个小时） |
 | `archive tasks update` | 启停归档任务（停用时默认只预览，--yes 才执行） |
+| `archive worker check-config` | 在归档机上离线校验 archive-worker 配置文件（只读） |
+| `archive worker check-objectstore` | 在归档机上执行对象存储 S3 冒烟自检或核对指定对象的 SHA-256（无损，不输出凭据） |
+| `archive worker probe` | 以归档 worker 身份探针式试读几页 Storage 数据并打印每页耗时（只读） |
 
 ## collector：采集：任务、运行状态、补采与合成、标的、采集方式、云函数与代码包
 
@@ -115,7 +118,7 @@
 | `doctor alerts` | 读取 Monitor 的告警与不健康项，供 Agent 处理 |
 | `doctor bootstrap` | 安装后自检一台主机：核对本机事实并读取 Monitor 的上报、就绪与严重告警 |
 
-## eventbus：EventBus：流、消费者与事件概览（调用 EventBusMgr，只读）
+## eventbus：EventBus：流、消费者、事件概览与凭据轮换
 
 | 命令 | 说明 |
 | --- | --- |
@@ -123,6 +126,7 @@
 | `eventbus consumers` | 列出消费者 |
 | `eventbus events` | 列出最近的事件 |
 | `eventbus overview` | EventBus 概览：连接数、流、消费者与积压 |
+| `eventbus rotate` | 在控制机轮换指定 NATS 角色的 EventBus 凭据，并给出全集群下发清单（默认只预览，--yes 才执行） |
 | `eventbus streams` | 列出流 |
 
 ## factor：因子定义、分类、计算任务、成员与补算（调用 FactorMgr）
@@ -135,9 +139,13 @@
 | `factor category upsert` | 新建或修改因子分类 |
 | `factor create` | 创建因子定义（表达式写在 --spec-file 里，写法见 skill 的 factor-dsl） |
 | `factor delete` | 删除因子定义（默认只预览，--yes 才执行） |
+| `factor engine backfill` | 离线把因子机本地源数据从 Storage 回补到指定根数（须先停引擎；默认只预览，--yes 才执行） |
 | `factor engine check-subject` | 检查标的是否在因子引擎本地数据集的标签范围内 |
+| `factor engine reconcile` | 离线对账因子任务源数据并重建变更日志位点（须先停引擎；默认只预览，--yes 才执行） |
+| `factor engine reset-gap-ledger` | 离线清空因子机空洞账本（数据全清重来时用，须先停引擎；默认只预览，--yes 才执行） |
 | `factor engine series-bounds` | 查看标的在因子引擎本地存储的最早与最新时间边界 |
 | `factor engine series-fields` | 查看因子引擎视角下数据集的字段类型与缺期填充规则 |
+| `factor engine tune` | 在因子机上按本机内存与任务规模估算引擎内存配置与 moox.toml 覆盖建议（只读） |
 | `factor functions` | 列出表达式里可用的函数 |
 | `factor import` | 按目录批量导入因子定义（目录下全部 *.yaml；任一因子已存在或编译失败时整批拒绝） |
 | `factor list` | 列出因子定义 |
@@ -185,7 +193,12 @@
 | `host deployments` | 列出组件部署 |
 | `host diagnostics` | 检查远端主机磁盘和服务进程 |
 | `host exec` | 经 SSH 在 moox.toml 登记的主机上执行一条命令 |
+| `host gateway check-config` | 校验指定主机上的 host-gateway 配置文件与身份证书密钥 |
+| `host gateway health` | 在指定主机本机检查 host-gateway 的 /readyz 就绪状态 |
+| `host gateway routes` | 查看指定主机本地磁盘保存的网关路由快照（与 Admin 视角的 host routes 交叉核对） |
 | `host get` | 把主机上的文件下载到本地（本地已存在时需要 --yes 覆盖） |
+| `host keys delete` | 删除控制机登记的指定外部身份签名公钥（默认只预览，--yes 才执行） |
+| `host keys list` | 列出控制机已登记的全部主机与外部身份签名公钥 |
 | `host list` | 列出 Admin 登记的主机（moox.toml 里的候选主机用 setup hosts） |
 | `host put` | 把本地文件上传到主机（远端已存在时默认只预览，--yes 才覆盖） |
 | `host reboot` | 重启无响应的腾讯云主机（默认只预览，--yes 才重启） |
@@ -285,6 +298,7 @@
 | `setup package-components` | 按服务目录把编译好的 Linux 二进制打成每个组件一个包（发布脚本用） |
 | `setup restart` | 重启一个组件（systemctl --user restart；已被停用的组件会被拉起但不恢复开机自启，要恢复用 start-component）（默认只预览） |
 | `setup restore` | 从本机 moox.backup 独立恢复密钥与告警渠道（默认只预览，--yes 才执行） |
+| `setup set-password` | 交互式修改 Web 管理台管理员密码，并同步加密更新本机 moox.secrets.toml |
 | `setup start-component` | 恢复一个被停掉的组件并开机自启（systemctl --user enable --now）（默认只预览） |
 | `setup start-space` | 启动一个空间：启用采集任务，导入默认因子任务，创建默认示例策略；部署了 Trade 时 crypto、A 股、港股、美股的示例挂默认模拟组合并直接按目标下单 |
 | `setup status` | 只读查看各主机的部署状态：version.json 里的版本，以及每个组件的用户服务是否在运行 |

@@ -29,7 +29,7 @@ var hostCmd = &cobra.Command{
 
 func init() {
 	rootCmd.AddCommand(hostCmd)
-	hostCmd.AddCommand(newHostExecCommand(), newHostGetCommand(), newHostPutCommand())
+	hostCmd.AddCommand(newHostExecCommand(), newHostGetCommand(), newHostPutCommand(), newHostKeysCommand(), newHostGatewayCommand())
 }
 
 func newHostExecCommand() *cobra.Command {
