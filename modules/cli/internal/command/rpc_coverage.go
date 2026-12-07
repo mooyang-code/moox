@@ -1,10 +1,9 @@
 package command
 
 const (
-	walletTransferReason = "人工结束一条钱包划转记录要先到交易所核对划转记录再判断到账与否，Agent 不代用户判断；用户确认后用 gateway call 调用"
-	secretWriteReason    = "密钥的新建、修改、启停与删除由用户在管理台“系统设置 › 密钥管理”操作（明文不经过 Agent；gateway call 也拒绝这些方法）"
-	sshReason            = "管理台的交互式 SSH 终端与文件管理；命令行用 host exec、host get、host put 代替"
-	authReason           = "管理台的登录与会话；moox-cli 用自己的网关身份，不需要登录"
+	secretWriteReason = "密钥的新建、修改、启停与删除由用户在管理台“系统设置 › 密钥管理”操作（明文不经过 Agent；gateway call 与服务目录 ACL 均拒绝这些方法）"
+	sshReason         = "管理台的交互式 SSH 终端与文件管理；命令行用 host exec、host get、host put 代替"
+	authReason        = "管理台的登录与会话；moox-cli 用自己的网关身份，不需要登录"
 )
 
 // handWrittenCoverage 记录不是规格表生成、而是手写实现的命令各自覆盖了管理台的哪些接口（接口 → 命令路径）。
@@ -49,9 +48,15 @@ var cliOnlyCoverage = map[string]string{
 
 	"trpc.moox.monitor.MonitorMgr/ExportNotificationChannels": "setup backup",
 	"trpc.moox.monitor.MonitorMgr/ImportNotificationChannels": "setup install",
+	"trpc.moox.monitor.MonitorMgr/MuteAlerts":                 "monitor mute",
+	"trpc.moox.monitor.MonitorMgr/UnmuteAlerts":               "monitor unmute",
 
 	"trpc.moox.collector.CollectMgr/DeleteCloudFunctions": "collector function delete",
 	"trpc.moox.collector.CollectMgr/ProbeFunctionEgress":  "collector function probe-egress",
+	"trpc.moox.collector.CollectMgr/SyncSubjects":         "collector subjects sync",
+	"trpc.moox.collector.CollectMgr/SetIngestMode":        "collector ingest-mode set",
+
+	"trpc.moox.archive.ArchiveMgr/StartArchiveImport": "import",
 
 	// 模块生命周期的写方法只给命令行：lifecycle 逐个模块，system 编排采集、因子引擎、策略、Trade。
 	"trpc.moox.collector.CollectMgr/ControlLifecycle":      "lifecycle pause",
@@ -61,11 +66,21 @@ var cliOnlyCoverage = map[string]string{
 	"trpc.moox.factor.EngineControl/ControlLifecycle":      "lifecycle pause",
 	"trpc.moox.factor.EngineControl/CheckTask":             "factor task status",
 	"trpc.moox.factor.FactorMgr/ImportFactorCatalog":       "factor import",
-	"trpc.moox.factor.FactorMgr/PurgeResultDataset":        "factor purge-dataset",
 	"trpc.moox.factor.EngineControl/WriteSeries":           "import",
 	"trpc.moox.factor.EngineControl/GetSeriesFields":       "import",
 	"trpc.moox.factor.EngineControl/CheckSeriesSubject":    "import",
 	"trpc.moox.factor.EngineControl/GetSeriesBounds":       "import",
+
+	"trpc.moox.storage.PrimaryStore/ReadTimeSeriesRows": "data kline get",
+}
+
+// cliGatewayOnly 记录允许 moox-cli 调用、但有意不做专用子命令的底层或进程内方法及原因。
+var cliGatewayOnly = map[string]string{
+	"trpc.moox.ops.SecretMgr/GetSecretValue":                   "返回明文密钥；仅供 setup/deploy 在进程内读取，gateway call 禁用",
+	"trpc.moox.ops.SysDeploy/SyncTopology":                     "按 moox.toml 整份覆写拓扑与主机凭据；仅供 setup deploy / setup install 内部调用，gateway call 禁用",
+	"trpc.moox.storage.PrimaryStore/ReadRows":                  "Storage 底层精确键读取，低频排障按需走 gateway call",
+	"trpc.moox.storage.PrimaryStore/ReadDatasetChanges":        "Storage 底层变更日志读取，低频排障按需走 gateway call",
+	"trpc.moox.storage.PrimaryStore/GetDatasetPeriodCompleted": "Storage 底层周期完成标记查询，低频排障按需走 gateway call",
 }
 
 // consoleOnly 记录有意只留在管理台的接口及原因。
@@ -89,7 +104,4 @@ var consoleOnly = map[string]string{
 	"trpc.moox.ops.SecretMgr/UpdateSecret":       secretWriteReason,
 	"trpc.moox.ops.SecretMgr/DeleteSecret":       secretWriteReason,
 	"trpc.moox.ops.SecretMgr/ToggleSecretStatus": secretWriteReason,
-
-	"trpc.moox.trade.TradeConsoleService/ResolveWalletTransfer": walletTransferReason,
-	"trpc.moox.trade.TradeConsoleService/UnblockInstrument":     "解除下架禁止请用户在管理台“交易管理 › 下架名单”里查看与解除（会一并取消进行中的下架处理）：解除后策略会恢复买入，Agent 不代用户解除",
 }

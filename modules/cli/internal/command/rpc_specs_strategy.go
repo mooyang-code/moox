@@ -28,8 +28,8 @@ func init() {
 	}
 	updateInstanceFlags := []rpcFlag{
 		reqFlag("instance-id", "instance.instance_id", "实例 ID"),
-		reqFlag("strategy-id", "instance.strategy_id", "改绑到这个策略定义"),
-		strFlag("logical-account-id", "instance.logical_account_id", "挂载的逻辑账户；留空表示观察实例（整体替换）"),
+		strFlag("strategy-id", "instance.strategy_id", "改绑到这个策略定义（省略时保持原绑定）"),
+		strFlag("logical-account-id", "instance.logical_account_id", "挂载的逻辑账户（省略时保持原绑定；传空串 \"\" 显式解绑为观察实例）"),
 		mapFlag("factor-task", "instance.factor_tasks", "可省略；给了就必须与现有的一致（因子任务创建时写定，含 来源名:市场 的任务），写法同 create"),
 	}
 	registerRPCSpecs(
@@ -40,7 +40,7 @@ func init() {
 		rpcSpec{Path: []string{"strategy", "validate"}, Short: "试算策略 DSL（不落库）", Service: strategyMgr, Method: "ValidateStrategy", SpaceRequiredBy: "factor_tasks",
 			Flags: []rpcFlag{fileFlag("dsl-file", "dsl_yaml", "策略 DSL YAML 文件；- 为标准输入", true), mapFlag("factor-task", "factor_tasks", "用这些因子任务校验列引用并试算，写成 市场=任务 ID，可重复（混合市场策略给 spot= 和 swap= 两个；附加来源写 来源名:市场=任务 ID）")}},
 		rpcSpec{Path: []string{"strategy", "create"}, Short: "创建策略定义（DSL 写在 --dsl-file 里，写法见 skill 的 strategy-dsl）", Service: strategyMgr, Method: "CreateStrategy", NoSpace: true,
-			Flags: []rpcFlag{fileFlag("dsl-file", "strategy.dsl_yaml", "策略 DSL YAML 文件；- 为标准输入", true), strFlag("strategy-id", "strategy.strategy_id", "策略 ID；不给由服务端生成"), strFlag("name", "strategy.name", "策略名称")}},
+			Flags: []rpcFlag{fileFlag("dsl-file", "strategy.dsl_yaml", "策略 DSL YAML 文件；- 为标准输入", true), strFlag("strategy-id", "strategy.strategy_id", "策略 ID；不给由服务端生成")}},
 		rpcSpec{Path: []string{"strategy", "update"}, Short: "修改策略定义（引用它的实例要先停用）", Service: strategyMgr, Method: "UpdateStrategy", NoSpace: true,
 			Flags: []rpcFlag{reqFlag("strategy-id", "strategy_id", "策略 ID"), fileFlag("dsl-file", "dsl_yaml", "策略 DSL YAML 文件；- 为标准输入", true)}},
 		rpcSpec{Path: []string{"strategy", "delete"}, Short: "删除策略定义（默认只预览，--yes 才执行）", Service: strategyMgr, Method: "DeleteStrategy", NoSpace: true, Destructive: true,
@@ -50,8 +50,8 @@ func init() {
 			Flags: []rpcFlag{strFlag("strategy-id", "strategy_id", "只列这个策略的实例"), boolFlag("enabled", "enabled", "按启用状态过滤（--enabled=false 只列停用的）")}},
 		rpcSpec{Path: []string{"strategy", "instance", "show"}, Short: "查看一个策略实例", Service: strategyMgr, Method: "GetStrategyInstance",
 			Flags: []rpcFlag{reqFlag("instance-id", "instance_id", "实例 ID")}},
-		rpcSpec{Path: []string{"strategy", "instance", "create"}, Short: "创建策略实例（默认停用，确认无误再 enable；也可加 --enable 创建即启用）", Service: strategyMgr, Method: "CreateStrategyInstance", SpaceField: "instance.space_id", Flags: createInstanceFlags},
-		rpcSpec{Path: []string{"strategy", "instance", "update"}, Short: "修改停用中的策略实例绑定的策略定义与账户（因子任务创建时写定，不能改）", Service: strategyMgr, Method: "UpdateStrategyInstance", SpaceField: "instance.space_id",
+		rpcSpec{Path: []string{"strategy", "instance", "create"}, DestructiveIf: fieldBoolTrue("instance.enabled"), Short: "创建策略实例（默认停用，确认无误再 enable；带 --enable 创建即启用时默认只预览，--yes 才执行）", Service: strategyMgr, Method: "CreateStrategyInstance", SpaceField: "instance.space_id", Flags: createInstanceFlags},
+		rpcSpec{Path: []string{"strategy", "instance", "update"}, Destructive: true, Merge: mergeViaGet("GetStrategyInstance", map[string]string{"instance_id": "instance.instance_id"}, "instance", "instance", "instance_id", "space_id", "strategy_id", "logical_account_id", "factor_tasks"), Short: "修改停用中的策略实例绑定的策略定义与账户（保留未给出的绑定，防止误摘实盘账户；因子任务创建时写定，不能改；默认只预览，--yes 才执行）", Service: strategyMgr, Method: "UpdateStrategyInstance", SpaceField: "instance.space_id",
 			Flags: updateInstanceFlags},
 		rpcSpec{Path: []string{"strategy", "instance", "enable"}, Destructive: true, Short: "启用策略实例（挂了账户的实例启用后先试运行：目标只记为影子目标、不下单，确认实盘后才下单；默认只预览，--yes 才执行）", Service: strategyMgr, Method: "SetStrategyInstanceEnabled", Fixed: map[string]any{"enabled": true},
 			Flags: []rpcFlag{reqFlag("instance-id", "instance_id", "实例 ID")}},

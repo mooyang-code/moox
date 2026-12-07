@@ -73,7 +73,7 @@ func connectFailure(ctx context.Context) error {
 
 // 获取连接失败时请求尚未发出：对写方法也重试一次，并重新签名（新的 nonce）。
 func TestConnectFailureRetriesWritesWithAFreshNonce(t *testing.T) {
-	for _, method := range []string{"GetSecret", "UpdateSecret"} {
+	for _, method := range []string{"GetSecret", "ImportSecrets"} {
 		t.Run(method, func(t *testing.T) {
 			source := &sourceStub{directory: testDirectory(t, "a")}
 			c := newTestClient(t, tunnelConfig(source))
@@ -107,7 +107,7 @@ func TestConnectFailureRetriesOnlyOnce(t *testing.T) {
 		calls++
 		return nil, connectFailure(ctx)
 	}
-	_, err := c.Forward(context.Background(), secretService, "UpdateSecret", codec.SerializationTypeJSON, []byte(`{}`))
+	_, err := c.Forward(context.Background(), secretService, "ImportSecrets", codec.SerializationTypeJSON, []byte(`{}`))
 	require.Error(t, err)
 	require.Equal(t, 2, calls)
 	require.Equal(t, uint64(1), c.PoolStats().ConnectRetriesFailed)
@@ -131,7 +131,7 @@ func TestWritesAreNotRetriedWhenTheRequestMayHaveBeenSent(t *testing.T) {
 				calls++
 				return nil, failure
 			}
-			_, err := c.Forward(context.Background(), secretService, "UpdateSecret", codec.SerializationTypeJSON, []byte(`{}`))
+			_, err := c.Forward(context.Background(), secretService, "ImportSecrets", codec.SerializationTypeJSON, []byte(`{}`))
 			require.Error(t, err)
 			require.Equal(t, 1, calls)
 		})
@@ -146,14 +146,14 @@ func TestConnectFailureHonorsNoRetryAndTheRemainingBudget(t *testing.T) {
 		calls++
 		return nil, connectFailure(ctx)
 	}
-	_, err := c.Forward(WithoutRetry(context.Background()), secretService, "UpdateSecret", codec.SerializationTypeJSON, []byte(`{}`))
+	_, err := c.Forward(WithoutRetry(context.Background()), secretService, "ImportSecrets", codec.SerializationTypeJSON, []byte(`{}`))
 	require.Error(t, err)
 	require.Equal(t, 1, calls, "WithoutRetry 下由调用方自己重试")
 
 	calls = 0
 	short, cancel := context.WithTimeout(context.Background(), minRetryRemaining/2)
 	defer cancel()
-	_, err = c.Forward(short, secretService, "UpdateSecret", codec.SerializationTypeJSON, []byte(`{}`))
+	_, err = c.Forward(short, secretService, "ImportSecrets", codec.SerializationTypeJSON, []byte(`{}`))
 	require.Error(t, err)
 	require.Equal(t, 1, calls, "剩余预算不足时放弃重试，交给补采")
 	require.Zero(t, c.PoolStats().ConnectRetriesFailed, "没有发起重试就不算重试失败")
@@ -257,7 +257,7 @@ func TestConnectFailureThroughTheRealTRPCClientIsRetried(t *testing.T) {
 	config := tunnelConfig(source)
 	config.Tunnels = tunnelFunc(func(context.Context, string) (string, error) { return address, nil })
 	c := newTestClient(t, config)
-	_, err = c.Forward(context.Background(), secretService, "UpdateSecret", codec.SerializationTypeJSON, []byte(`{}`))
+	_, err = c.Forward(context.Background(), secretService, "ImportSecrets", codec.SerializationTypeJSON, []byte(`{}`))
 	require.Error(t, err)
 	stats := c.PoolStats()
 	require.Equal(t, uint64(2), stats.DialsErr, "第一次尝试与重试各拨号一次")
@@ -273,7 +273,7 @@ func TestCallFailureObserverSeesEveryFailedAttempt(t *testing.T) {
 	c.invoke = func(ctx context.Context, _ endpoint, _, _ string, _ int, _ []byte, _ http.Header) ([]byte, error) {
 		return nil, connectFailure(ctx)
 	}
-	_, err := c.Forward(context.Background(), secretService, "UpdateSecret", codec.SerializationTypeJSON, []byte(`{}`))
+	_, err := c.Forward(context.Background(), secretService, "ImportSecrets", codec.SerializationTypeJSON, []byte(`{}`))
 	require.Error(t, err)
 	require.Len(t, seen, 2)
 	require.True(t, seen[0].ConnectFailed)
@@ -282,10 +282,10 @@ func TestCallFailureObserverSeesEveryFailedAttempt(t *testing.T) {
 	require.False(t, seen[1].Retrying)
 	require.Equal(t, 1, seen[1].Attempt)
 	require.Equal(t, "a", seen[1].Target)
-	require.Equal(t, "UpdateSecret", seen[1].Method)
+	require.Equal(t, "ImportSecrets", seen[1].Method)
 	require.Greater(t, seen[0].Remaining, time.Duration(0))
 	c.SetCallFailureObserver(nil)
-	_, _ = c.Forward(context.Background(), secretService, "UpdateSecret", codec.SerializationTypeJSON, []byte(`{}`))
+	_, _ = c.Forward(context.Background(), secretService, "ImportSecrets", codec.SerializationTypeJSON, []byte(`{}`))
 	require.Len(t, seen, 2, "取消观察者之后不再回调")
 }
 

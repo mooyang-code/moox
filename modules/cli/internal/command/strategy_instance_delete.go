@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"sort"
 	"strings"
 
 	"github.com/mooyang-code/moox/modules/cli/internal/rpcclient"
@@ -136,11 +137,24 @@ func readStrategyDeleteInstance(ctx context.Context, client *rpcclient.Client, i
 func strategyDeleteTasks(ctx context.Context, gateway gatewayclient.Invoker, instance *strategypb.StrategyInstance) ([]strategyDeleteTask, error) {
 	var tasks []strategyDeleteTask
 	factorTasks := instance.GetFactorTasks()
-	for _, market := range []string{"spot", "swap", "equity"} {
-		taskID, ok := factorTasks[market]
-		if !ok {
-			continue
+	markets := make([]string, 0, len(factorTasks))
+	seen := map[string]bool{}
+	for _, primary := range []string{"spot", "swap", "equity"} {
+		if _, ok := factorTasks[primary]; ok {
+			markets = append(markets, primary)
+			seen[primary] = true
 		}
+	}
+	var extra []string
+	for market := range factorTasks {
+		if !seen[market] {
+			extra = append(extra, market)
+		}
+	}
+	sort.Strings(extra)
+	markets = append(markets, extra...)
+	for _, market := range markets {
+		taskID := factorTasks[market]
 		rsp := &factorpb.GetFactorTaskRsp{}
 		err := rpcclient.InvokeChecked(ctx, gateway, factorMgr, "GetFactorTask", &factorpb.GetFactorTaskReq{TaskId: taskID}, rsp)
 		task := strategyDeleteTask{Market: market, TaskID: taskID, State: "to_delete"}

@@ -120,7 +120,7 @@ func TestArchiveCommandsValidateRequiredFlagsAndMapMethods(t *testing.T) {
 		{[]string{"archive", "overview"}, nil, "GetArchiveOverview"},
 		{[]string{"archive", "tasks", "list"}, []string{"--space-id", "crypto"}, "ListArchiveTasks"},
 		{[]string{"archive", "tasks", "prepare"}, []string{"--space-id", "crypto", "--dataset-id", "ds"}, "PrepareArchiveTask"},
-		{[]string{"archive", "tasks", "update"}, []string{"--space-id", "crypto", "--dataset-id", "ds", "--status", "disabled"}, "UpdateArchiveTask"},
+		{[]string{"archive", "tasks", "update"}, []string{"--space-id", "crypto", "--dataset-id", "ds", "--status", "disabled", "--yes"}, "UpdateArchiveTask"},
 		{[]string{"archive", "tasks", "delete"}, []string{"--space-id", "crypto", "--dataset-id", "ds", "--yes"}, "DeleteArchiveTask"},
 		{[]string{"archive", "tasks", "run"}, []string{"--space-id", "crypto", "--dataset-id", "ds"}, "RunArchiveTaskNow"},
 		{[]string{"archive", "tasks", "backfill"}, []string{"--space-id", "crypto", "--dataset-id", "ds", "--from", "2026-10-16T00:00:00Z", "--to", "2026-10-17T00:00:00Z"}, "BackfillArchiveRange"},

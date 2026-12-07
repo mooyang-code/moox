@@ -370,15 +370,36 @@ func TestCollectorCloudMethodsHaveACommandOrAReason(t *testing.T) {
 		cmd, rest, err := rootCmd.Find(strings.Fields(path))
 		return err == nil && len(rest) == 0 && cmd != nil && cmd.Name() == strings.Fields(path)[len(strings.Fields(path))-1]
 	}
-	for key, path := range cliOnlyCoverage {
-		assert.True(t, callers[key]["moox-cli"], "cliOnlyCoverage 里的 %s 不是 moox-cli 能调用的方法", key)
-		assert.False(t, callers[key]["console"], "%s 管理台也能调用，应登记在 handWrittenCoverage", key)
-		assert.True(t, commandExists(path), "%s 对应的命令 %q 不存在", key, path)
-	}
 	covered := map[string]string{}
 	for _, spec := range allRPCSpecs() {
 		covered[spec.key()] = strings.Join(spec.Path, " ")
 	}
+	for key, path := range cliOnlyCoverage {
+		assert.True(t, callers[key]["moox-cli"], "cliOnlyCoverage 里的 %s 不是 moox-cli 能调用的方法", key)
+		assert.False(t, callers[key]["console"], "%s 管理台也能调用，应登记在 handWrittenCoverage", key)
+		assert.Empty(t, covered[key], "%s 已经由规格命令覆盖，不要在 cliOnlyCoverage 里重复", key)
+		assert.True(t, commandExists(path), "%s 对应的命令 %q 不存在", key, path)
+	}
+	for key, reason := range cliGatewayOnly {
+		assert.True(t, callers[key]["moox-cli"], "cliGatewayOnly 里的 %s 不是 moox-cli 能调用的方法", key)
+		assert.NotEmpty(t, reason, key)
+		assert.Empty(t, covered[key], "%s 已有规格命令，不要列在 cliGatewayOnly", key)
+		assert.Empty(t, handWrittenCoverage[key], "%s 已有手写命令，不要列在 cliGatewayOnly", key)
+		assert.Empty(t, cliOnlyCoverage[key], "%s 已有 CLI 独占命令，不要列在 cliGatewayOnly", key)
+	}
+	// 全量守护：每个允许 moox-cli 调用的方法都必须有专用命令，或者在 cliGatewayOnly 中写明原因。
+	var missingCLI []string
+	for key, ops := range callers {
+		if !ops["moox-cli"] {
+			continue
+		}
+		if covered[key] != "" || handWrittenCoverage[key] != "" || cliOnlyCoverage[key] != "" || cliGatewayOnly[key] != "" {
+			continue
+		}
+		missingCLI = append(missingCLI, key)
+	}
+	sort.Strings(missingCLI)
+	assert.Empty(t, missingCLI, "这些 moox-cli 可调用的方法既没有专用命令也没有登记在 cliGatewayOnly：\n%s", strings.Join(missingCLI, "\n"))
 	for _, method := range []string{
 		"InitPackageUpload", "CompletePackageUpload", "ListFunctionPackages", "DeleteFunctionPackage",
 		"ListCloudFunctions", "DeleteCloudFunctions", "ProbeFunctionEgress",
