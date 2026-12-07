@@ -33,12 +33,13 @@
 
 ```bash
 WT=<worktree 绝对路径>          # 代码所在目录
-# Mac 版 CLI（来自要发布的提交）
-cd $WT && env -u HTTP_PROXY -u HTTPS_PROXY ./scripts/build/build.sh cli
+# 本机 CLI（来自要发布的提交）
+cd "$WT" && env -u HTTP_PROXY -u HTTPS_PROXY ./scripts/build/build.sh cli
+CLI="$WT/bin/moox-cli"
 # 全部组件的 Linux 二进制（纯 Go 交叉编译；Storage 与前端在本机 Docker 里，macOS 先 colima start），产物在 $WT/bin-linux
 # 目标清单只有一份：scripts/build/targets.sh（storage 目标连带编出 moox-storage-cli）
-cd $WT && source scripts/build/targets.sh && env -u HTTP_PROXY -u HTTPS_PROXY \
-  bash scripts/build/build-linux-local.sh --out $WT/bin-linux "${MOOX_SERVER_TARGETS[@]}"
+cd "$WT" && source scripts/build/targets.sh && env -u HTTP_PROXY -u HTTPS_PROXY \
+  bash scripts/build/build-linux-local.sh --out "$WT/bin-linux" "${MOOX_SERVER_TARGETS[@]}"
 ```
 
 - 部署时缺哪个组件的哪个文件，`setup deploy` 会直接报出来（`binary_missing`）。
@@ -54,9 +55,9 @@ cd $WT && source scripts/build/targets.sh && env -u HTTP_PROXY -u HTTPS_PROXY \
 因子机的 `/data/moox/import` 和本地归档文件 `/data/moox/archive` 都在部署根下，会一起清掉；预览里单独列出归档文件的大小。导入包要留下先挪走：`mkdir -p ~/moox-import-keep && mv /data/moox/import/* ~/moox-import-keep/`。
 
 ```bash
-$CLI setup wipe --file ./moox.toml                                   # 预览：主机、条目、单元、归档的大小、digest
-$CLI setup wipe --file ./moox.toml --yes --expect <预览里的 plan.digest>
-$CLI setup validate --file ./moox.toml                               # deployment.route 应为 fresh
+"$CLI" setup wipe --file ./moox.toml                                   # 预览：主机、条目、单元、归档的大小、digest
+"$CLI" setup wipe --file ./moox.toml --yes --expect <预览里的 plan.digest>
+"$CLI" setup validate --file ./moox.toml                               # deployment.route 应为 fresh
 ```
 
 中途失败后再运行一次会接着清。CLI 默认不清理云函数：重装后 Collector 按函数名接管同名函数，计划外的旧函数被停掉定时器、等人工删除，见第 6 节“全新部署后的验收”第 4 步。
@@ -66,11 +67,12 @@ $CLI setup validate --file ./moox.toml                               # deploymen
 ## 4. 安装
 
 ```bash
-$CLI setup install --file ./moox.toml --source-dir $WT --binary-dir $WT/bin-linux --space-id crypto         # 预检
-$CLI setup install --file ./moox.toml --source-dir $WT --binary-dir $WT/bin-linux --space-id crypto --yes
+SRC=(--file ./moox.toml --source-dir "$WT" --binary-dir "$WT/bin-linux")
+"$CLI" setup install "${SRC[@]}" --space-id crypto         # 预检
+"$CLI" setup install "${SRC[@]}" --space-id crypto --yes
 ```
 
-下文单独出现的 `setup deploy`、`setup install` 都要带这三个参数（`--file ./moox.toml --source-dir $WT --binary-dir $WT/bin-linux`，记作 `$SRC`）：
+下文单独出现的 `setup deploy`、`setup install` 都要带这三个参数（`"${SRC[@]}"`，即 `--file ./moox.toml --source-dir "$WT" --binary-dir "$WT/bin-linux"`）：
 源码部署没有产物包清单，缺了 `--binary-dir` 找不到二进制，缺了 `--source-dir` 会按当前目录取模板与云函数代码。表格里的步骤是 `setup install` 自己执行的，已经带上。
 
 预检输出安装步骤（`steps`），每一步带可以单独运行的命令。带 `--yes` 后依次：
@@ -101,7 +103,7 @@ $CLI setup install --file ./moox.toml --source-dir $WT --binary-dir $WT/bin-linu
   `$CLI trade inspect-credential --exchange binance --environment ACCOUNT_ENVIRONMENT_PRODUCTION --credential-secret-id <密钥 ID>`
   （OKX 用 `okx`，测试网用 `ACCOUNT_ENVIRONMENT_TESTNET`，密钥 ID 可经 `$CLI secret list` 查到），看 `blockers` 有无阻断项；`检测没有完成` 只是交易所接口暂时不可用，稍后重试。
 - 因子引擎的窗口与内存：模板默认回看上限 50000 根（窗口实际按成员回看推导）、计算内存 4GiB、进程预算不限。要调就运行 `$CLI factor engine tune`（封装因子机 `/data/moox/bin/moox-factor-engine tune`）看建议值，
-  写进 `moox.toml` 的 `[overrides."factor-engine"."engine.yaml"]`，再 `$CLI setup deploy $SRC --host factor --component factor-engine`。不要直接改目标机上的配置文件，下次部署会被覆盖。
+  写进 `moox.toml` 的 `[overrides."factor-engine"."engine.yaml"]`，再 `"$CLI" setup deploy "${SRC[@]}" --host factor --component factor-engine`。不要直接改目标机上的配置文件，下次部署会被覆盖。
 
 ### 信任 MooX CA（用户自己做）
 
@@ -111,10 +113,10 @@ $CLI setup install --file ./moox.toml --source-dir $WT --binary-dir $WT/bin-linu
 # macOS
 sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain ~/.moox/certs/moox-ca-<控制机地址>.crt
 # Linux
-sudo scripts/deploy/install-moox-ca.sh --ca-file ~/.moox/certs/moox-ca-<控制机地址>.crt
+sudo "$WT/scripts/deploy/install-moox-ca.sh" --ca-file ~/.moox/certs/moox-ca-<控制机地址>.crt
 ```
 
-用户也可以在自己的终端运行 `setup trust-browser`。不做时管理台能打开，但浏览器有安全提示；其他设备从登录页下载根证书。重装后 CA 是新的，所有设备要重新装一次根证书；上一套的根证书留在钥匙串里，由用户自行清理。
+用户也可以在自己的终端运行 `"$CLI" setup trust-browser --file ./moox.toml --source-dir "$WT"`。不做时管理台能打开，但浏览器有安全提示；其他设备从登录页下载根证书。重装后 CA 是新的，所有设备要重新装一次根证书；上一套的根证书留在钥匙串里，由用户自行清理。
 
 ### `setup start-space` 的已知限制
 
@@ -189,22 +191,22 @@ A 股按交易时段推进：每个交易日 48 期（09:30～11:25、13:00～14
 1. 把落在工作日上的休市日写进 `packages/marketcalendar/internal/gencn/main.go` 的 `closures`，在 `packages/marketcalendar` 下运行 `go run ./internal/gencn -year <下一年>`（调休补班的周末照样休市）；它同时重写 `cn_stock.manifest.json` 的 `valid_through` 与 `sha256`，`go test ./packages/marketcalendar/` 校验。交易所 12 月公布休市安排后核对一遍，有出入就改 `closures` 用同一条命令重新生成；交易所日历已进 AkShare 时也可以用 `scripts/marketdata/update-calendar.sh` 整体替换（这个脚本只管 A 股 `cn_stock`；港股、美股没有对应脚本，只用下面第 2、3 项的 `genhk`、`genus`，更新时分别执行）；
 2. 港股：联交所发出下一年的证券市场假期通告后（2026 年是 [CT/075/25](https://www.hkex.com.hk/Services/Circulars-and-Notices/Participant-and-Members-Circulars/SEHK/2025/SEHK_CT_075_2025?sc_lang=en)，2027 年是 [CT/077/26](https://www.hkex.com.hk/Services/Circulars-and-Notices/Participant-and-Members-Circulars/SEHK/2026/SEHK_CT_077_2026Jun01162846?sc_lang=en)），把落在工作日上的休市日和半日市（圣诞前夕、新年前夕、农历新年前夕，只开上午市）写进 `packages/marketcalendar/internal/genhk/main.go` 的 `closures`、`earlyCloses`，通告网址写进 `source`，在 `packages/marketcalendar` 下运行 `go run ./internal/genhk`（整份重新生成，只写港股的两个文件）。补登或改动半日市会让之后的交易序号整体平移，因子本地存储要重建；
 3. 美股：纽交所公布下一年的假期表后（[假期与提前收市日](https://www.nyse.com/trade/hours-calendars)），把落在工作日上的休市日和半日市（感恩节次日、平安夜等，13:00 收市）写进 `packages/marketcalendar/internal/genus/main.go` 的 `closures`、`earlyCloses`，网址写进 `source`，在 `packages/marketcalendar` 下运行 `go run ./internal/genus`（整份重新生成，只写美股的两个文件）。不套“节假日逢周六提前一天补休”之类的规则，一律照假期页逐日登记；夏令时不用管，`barclock` 按纽约时区换算。补登或改动半日市会让之后的交易序号整体平移，因子本地存储要重建；
-4. `scripts/marketdata/validate-calendar.sh` 校验全部日历后，重新构建并发布 Collector、因子引擎、Strategy、Monitor、CLI，并重新上传全局 SCF 代码包（`moox-cli collector function upload --collector-root $WT/modules/collector`，代码包为全局一份，全部空间共用）。日历编在代码包里：漏传代码包，旧日历的覆盖期一过，对应函数每期都返回 `no_work`，不报错。
+4. `scripts/marketdata/validate-calendar.sh` 校验全部日历后，重新构建并发布 Collector、因子引擎、Strategy、Monitor、CLI，并重新上传全局 SCF 代码包（`"$CLI" collector function upload --collector-root "$WT/modules/collector"`，代码包为全局一份，全部空间共用）。日历编在代码包里：漏传代码包，旧日历的覆盖期一过，对应函数每期都返回 `no_work`，不报错。
 
 **必须在 12 月中旬前完成**：采集计划预检要求日历覆盖期至少还剩 14 天，否则拒绝新计划，不足 60 天时 Collector 每次预检记一条告警日志；Strategy 把可用截止日算在日历最后一个交易日往前 2 个交易日，到它之前 30 天起提示日历将到期，过了就报未就绪。
 
 ## 6. 验收
 
-1. 四台主机的组件都在运行：`$CLI setup status --file ./moox.toml` 里每台 `installed: true`、各组件 `state: active`；再逐台 `$CLI doctor bootstrap --file ./moox.toml --node <主机>`（`control`、`storage`、`trading`、`factor`）做安装后自检，核对本机探查（服务目录摘要、身份、`/healthz`、目录权限、systemd 自启、`/readyz`）和 Monitor 的上报、就绪与严重告警结论（均应通过）。没开 linger 的主机在 `setup install` 预检的 `manual_steps` 里就会列出。
-2. `moox-cli doctor alerts --file ./moox.toml`：新对象会先有“尚未上报 / 尚无成功运行”，等一个周期；1h 数据集要等第一个整点之后。长时间不消的告警按提示排查。
-3. 一条链路至少跑通一期：`moox-cli collector status --space-id crypto`（各数据集 `level: ok`）→ 因子引擎的输出（`$CLI setup logs --host factor --component factor-engine --journal --grep factor_period_done`）里 `factor_period_done ... status=complete rows=<标的数>`
+1. 四台主机的组件都在运行：`"$CLI" setup status --file ./moox.toml` 里每台 `installed: true`、各组件 `state: active`；再逐台 `"$CLI" doctor bootstrap --file ./moox.toml --node <主机>`（`control`、`storage`、`trading`、`factor`）做安装后自检，核对本机探查（服务目录摘要、身份、`/healthz`、目录权限、systemd 自启、`/readyz`）和 Monitor 的上报、就绪与严重告警结论（均应通过）。没开 linger 的主机在 `setup install` 预检的 `manual_steps` 里就会列出。
+2. `"$CLI" doctor alerts --file ./moox.toml`：新对象会先有“尚未上报 / 尚无成功运行”，等一个周期；1h 数据集要等第一个整点之后。长时间不消的告警按提示排查。
+3. 一条链路至少跑通一期：`"$CLI" collector status --space-id crypto`（各数据集 `level: ok`）→ 因子引擎的输出（`"$CLI" setup logs --host factor --component factor-engine --journal --grep factor_period_done`）里 `factor_period_done ... status=complete rows=<标的数>`
    （`status=degraded rows=0` 说明有问题，常见是 `factor_memory_budget_exceeded`，看内存配置）。
 4. 管理台能打开：`curl --cacert <CA> --resolve <控制机>:9527:<控制机> https://<控制机>:9527/`，首页返回 200 且引用的 `static/js/*.js` 也返回 200、体积正常；返回 503 和“前端没有打包进这个程序”说明 admin 编译时没带上前端。
 
 ### 全新部署后的验收
 
 在上面四项之外逐项核对：第 1～13 步是采集与云函数，第 14～23 步是因子、策略与回放，第 24～33 步是控制面与部署。
-`CLI` 同第 4 节，`STOCKCN_DATASET`、`CRYPTO_1H_DATASET` 与 `<…>` 换成实际的 ID，时间用 RFC3339。写操作照常先预览、给用户确认后再加 `--yes`；
+`CLI` 与 `SRC` 同第 2、4 节，`STOCKCN_DATASET`、`CRYPTO_SPOT_DATASET` 与 `<…>` 换成实际的 ID，时间用 RFC3339。写操作照常先预览、给用户确认后再加 `--yes`；
 第 8、9 步要在腾讯云控制台动手，第 21 步会真实下单、只在测试网或模拟盘账户上做，第 29、30 步会停组件、触发告警，这几步都先问用户。
 
 1. **配置**：`$CLI setup validate --file ./moox.toml` 通过。
@@ -220,11 +222,11 @@ A 股按交易时段推进：每个交易日 48 期（09:30～11:25、13:00～14
    等计划变成已生效，Collector 日志里没有 `already exists`；函数列表里每个函数存在、定时器一致、代码包最新。上一次安装留下、不在计划里的函数列在 `unplanned`，第一次读回之后定时器都是停用（第二片及以后的命名空间里的也是）。
    按各行给出的删除命令（`collector function delete --space-id stockcn --name <函数名> --namespace <命名空间> --region <地域>`，先不带 `--yes` 看预览）清掉之后，列表里不再出现。
    全新库里 crypto 的内置任务采集方式是 `stream`，Collector 启动没有因为写内置任务失败而退出。
-5. **采集方式**：`$CLI collector ingest-mode get --space-id crypto` 全是 `stream`，`--space-id stockcn` 全是 `scf`。再选一个 crypto 的 1h 数据集做一次往返切换（分钟第 20～40 秒执行）：
+5. **采集方式**：`"$CLI" collector ingest-mode get --space-id crypto` 全是 `stream`，`--space-id stockcn` 全是 `scf`。再选内置的 crypto 现货 1m 数据集（或先新建一个测试用 1h 任务数据集）做一次往返切换（分钟第 20～40 秒执行）：
    ```bash
-   $CLI collector ingest-mode set --space-id crypto --dataset-id CRYPTO_1H_DATASET --ingest scf --yes
-   $CLI collector status --space-id crypto
-   $CLI collector ingest-mode set --space-id crypto --dataset-id CRYPTO_1H_DATASET --ingest stream --yes
+   "$CLI" collector ingest-mode set --space-id crypto --dataset-id CRYPTO_SPOT_DATASET --ingest scf --yes
+   "$CLI" collector status --space-id crypto
+   "$CLI" collector ingest-mode set --space-id crypto --dataset-id CRYPTO_SPOT_DATASET --ingest stream --yes
    ```
    两次都生成交接计划并生效，切换前后的周期在 Storage 里都完成，随后 `collector kline check` 覆盖切换前后的区间没有缺口。
 6. **实时采集与时间线**：开盘后 `$CLI collector status --space-id stockcn` 里第一个 5 分钟周期已完成；`$CLI collector kline check --space-id stockcn --dataset-id STOCKCN_DATASET --from START --to END` 没有缺口。
@@ -295,7 +297,7 @@ A 股按交易时段推进：每个交易日 48 期（09:30～11:25、13:00～14
 22. **因子侧**：新建因子任务后几分钟内 `$CLI factor task status --task-id <任务>` 显示计算中（检查全部通过）；第 17 步已看过 `t_factor_member_params`；
     补算作业开始后切换自定义算子版本（`udf activate`）或改定义（`factor update`）都被拒绝，前提检查列出这条作业：
     `$CLI udf activate <名称>@<哈希>` 不带 `--yes` 只预览，看“受影响任务没有已经开始的补算作业”这一项。
-23. **EngineControl 与模板**：`$CLI host routes --host-id factor` 里有 `trpc.moox.factor.EngineControl` 的三条路由，调用方是 strategy；因子机上 `ss -ltn | grep ':11423 '` 只监听 `127.0.0.1`。
+23. **EngineControl 与模板**：`"$CLI" host routes --host-id factor` 里有 `trpc.moox.factor.EngineControl` 的 10 条路由（其中 3 条回放计算路由调用方为 `strategy`，其余生命周期与本地序列探查/导入等 7 条路由调用方为 `moox-cli`）；因子机上 `ss -ltn | grep ':11423 '` 只监听 `127.0.0.1`。
 24. **逐台核对部署**（`$CLI host exec --host <主机> -- <命令>`；因子机只出站，这一步在局域网里做）：
     ```bash
     systemctl --user list-units 'moox-*' --no-legend     # 只有这台主机该有的组件，全部 active
@@ -323,12 +325,12 @@ A 股按交易时段推进：每个交易日 48 期（09:30～11:25、13:00～14
 31. **因子引擎重启与本地写入**：`$CLI setup restart --host factor --component factor-engine --yes` 后 `$CLI factor task status`，载入期间显示未通过的检查项，之后自动开始计算；
     `$CLI import --pack <导入包> --target factor --dry-run` 通过，再实际导入一个小包（经引擎的入站服务）。`$CLI storage repair-view …` 的预览里停启 storage-view 用的是 systemd。
 32. **升级与重跑**：
-    - 改一行日志后重新构建，`$CLI setup deploy $SRC --host trading --component trade`：只重启 Trade，`version.json` 更新，数据目录没动。
+    - 改一行日志后重新构建，`"$CLI" setup deploy "${SRC[@]}" --host trading --component trade`：只重启 Trade，`version.json` 更新，数据目录没动。
     - 给某个服务加一个方法后只部署该组件：这台主机的 `host-gateway` 被一起升级并重启。
-    - 在已装好系统上执行 `$CLI setup install $SRC --keep --yes`（不需要 `--space-id`）：不报错，只重启有变化的组件，不重跑初始化和 `setup start-space`，操作电脑的 `~/.config/moox/moox-cli.key` 没有变，控制机完成标记 `install-complete.json` 保留；不带 `--keep` / `--wipe` 直接 `--yes` 应被拒绝（`install_choice_required`）。
+    - 在已装好系统上执行 `"$CLI" setup install "${SRC[@]}" --keep --yes`（不需要 `--space-id`）：不报错，只重启有变化的组件，不重跑初始化和 `setup start-space`，操作电脑的 `~/.config/moox/moox-cli.key` 没有变，控制机完成标记 `install-complete.json` 保留；不带 `--keep` / `--wipe` 直接 `--yes` 应被拒绝（`install_choice_required`）。
     - 在控制机第一次装完、存储机装到一半时中断安装（状态 `incomplete`），带 `--keep --yes` 重跑 `setup install` 能接着装完并写出完成标记。
-33. **换电脑与清空预览**：另一台电脑上放两份配置文件、SSH 私钥、解密密钥（在系统钥匙串里，没有钥匙串的机器在 `~/.config/moox/config.key`），`$CLI setup operator --register` 再 `$CLI setup deploy $SRC --host control`、`$CLI setup status` 成功，原电脑的调用被拒（先问用户，做完要在原电脑上重新登记）。
-    `$CLI setup wipe` 的预览单独列出本地归档文件的大小，并列出清空前将自动备份到 `moox.backup` 的密钥与告警渠道条数（同时说明交易账户与组合账户不纳入备份，装有 Trade 时提醒先确认没有持仓和挂单）。
+33. **换电脑与清空预览**：另一台电脑上放两份配置文件、SSH 私钥、解密密钥（在系统钥匙串里，没有钥匙串的机器在 `~/.config/moox/config.key`），`"$CLI" setup operator --register` 再 `"$CLI" setup deploy "${SRC[@]}" --host control`、`"$CLI" setup status` 成功，原电脑的调用被拒（先问用户，做完要在原电脑上重新登记）。
+    `"$CLI" setup wipe` 的预览单独列出本地归档文件的大小，并列出清空前将自动备份到 `moox.backup` 的密钥与告警渠道条数（同时说明交易账户与组合账户不纳入备份，装有 Trade 时提醒先确认没有持仓和挂单）。
 
 ## 7. 踩坑清单
 
@@ -339,7 +341,7 @@ A 股按交易时段推进：每个交易日 48 期（09:30～11:25、13:00～14
 | `not_ready`，某个组件一直 `readyz 503` 或健康端口连不上 | 组件启动失败或依赖没起来 | `setup logs --host <主机> --component <组件> --journal` 看启动输出，再看文件日志 |
 | 控制机第一次部署时 `control_admin_failed` | `moox-admin-cli bootstrap` 失败 | 看报错最后一行；多半是配置里的主机地址、组件不满足服务目录的要求 |
 | `operator_trust_failed` | 这台电脑记着上一套部署的控制机根证书（上次没用 `setup wipe` 清空） | 按报错删掉 `~/.config/moox` 下列出的两个文件再重跑 |
-| 管理台打开是“前端没有打包进这个程序” | moox-admin 编译时没有带上前端 | 按第 2 节重新构建 admin 后 `$CLI setup deploy $SRC --host control --component admin` |
+| 管理台打开是“前端没有打包进这个程序” | moox-admin 编译时没有带上前端 | 按第 2 节重新构建 admin 后 `"$CLI" setup deploy "${SRC[@]}" --host control --component admin` |
 | `setup trust-browser` 报 `browser_trust_manual` | 没有终端或 sudo 失败 | 把错误里的命令交给用户在自己的终端运行 |
 | `setup start-space` 报 `CreateFactorTask failed ... metadata row not found` | 种子里有源数据集不存在的因子任务 | 见第 4 节“`setup start-space` 的已知限制” |
 | 因子 `factor_memory_budget_exceeded`、`status=degraded rows=0` | 引擎 `compute.max_memory` 装不下一期计算 | 按第 4 节用 `tune` 的建议值写 `[overrides]` 后重新部署因子引擎 |

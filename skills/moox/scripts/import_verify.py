@@ -31,9 +31,10 @@ def parse_time(text):
 
 
 def open_text_csv(path):
+    # Go 导入器 seriesformat/csv.go 自动剥离 UTF-8 BOM；这里统一用 utf-8-sig 保持一致。
     if path.endswith(".gz"):
-        return gzip.open(path, mode="rt", newline="", encoding="utf-8")
-    return open(path, mode="r", newline="", encoding="utf-8")
+        return gzip.open(path, mode="rt", newline="", encoding="utf-8-sig")
+    return open(path, mode="r", newline="", encoding="utf-8-sig")
 
 
 def csv_rows_in_window(path, start, end):
@@ -58,9 +59,9 @@ def storage_rows_in_window(args, manifest, subject, start, end):
         "--from", start.strftime("%Y-%m-%dT%H:%M:%SZ"), "--to", (end + timedelta(seconds=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "--page-size", str(args.page_size),
     ]
-    series_tag = manifest.get("series_tag", "")
-    if series_tag:
-        command.extend(["--series-tag", series_tag])
+    # moox-cli data rows export 省略 --series-tag 表示该标的全部序列，显式传空串 --series-tag "" 才表示默认序列。
+    if "series_tag" in manifest and manifest["series_tag"] is not None:
+        command.extend(["--series-tag", str(manifest["series_tag"])])
     env = {k: v for k, v in os.environ.items() if k.lower() not in ("http_proxy", "https_proxy")}
     result = subprocess.run(command, capture_output=True, text=True, env=env, timeout=args.timeout)
     if result.returncode != 0:
@@ -93,9 +94,17 @@ def main():
             manifest = json.load(handle)
         with open(args.preflight, encoding="utf-8") as handle:
             text = handle.read()
-        preflight = json.loads(text[text.find("{"):])
+        brace = text.find("{")
+        if brace < 0:
+            raise ValueError("未找到 JSON 对象")
+        preflight = json.loads(text[brace:])
     except (OSError, ValueError) as err:
         print(f"读取输入失败：{err}", file=sys.stderr)
+        return 2
+
+    status = preflight.get("status")
+    if status is not None and status != "imported":
+        print(f"导入结果状态不是 imported（当前 status={status!r}）：请传入实际导入成功后的输出，不要传 --dry-run 预检或失败输出", file=sys.stderr)
         return 2
 
     tail_info = {}

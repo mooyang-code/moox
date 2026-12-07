@@ -3,7 +3,7 @@
 数据源（空间 + 数据集 + 频率）第一次接入时，把用户提供的历史 K 线一次灌进系统，让因子从第一期起就有完整的长回看（例如 EMA(50000)），
 而不是上线后再等实时数据慢慢积累。
 
-**两层写入：** 因子机本地存储写**全量**历史（不自动淘汰；只有 `setup wipe` 或停掉引擎后删 `<部署根>/data/factor-engine` 才会清空）；Storage Primary 只写每个文件**最后 6000 根**中仍在 Primary 保留期内的部分，
+**两层写入：** 因子机本地存储写**全量**历史（不自动淘汰；只有 `setup wipe` 或停掉引擎后执行 `moox-cli factor engine reset-local-state --yes` 才会清空）；Storage Primary 只写每个文件**最后 6000 根**中仍在 Primary 保留期内的部分，
 之后由实时采集与补采接上。View 写入时还会按自己的 `[storage_view.max_age]` 丢弃超期行，因此可能只包含导入尾部的一部分，甚至为空；默认 crypto 1m 的 View 上限为 7d，Primary 为 35d。导入**不触发**历史因子与策略结果的计算，也**不推送告警**（导入期间屏蔽 Monitor 告警推送）。
 
 Agent 按下面的步骤逐步执行，每一步的输出都要核对再进入下一步；任何一步出错先停下来向用户汇报，不要跳步。
@@ -12,7 +12,7 @@ Agent 按下面的步骤逐步执行，每一步的输出都要核对再进入�
 
 - 数据集与采集任务已建好（K 线数据集由采集任务创建，见 `moox-cli collector task create`），标签成员已就绪，实时采集（WS 或拉取）已在写入。
 - 数据集第一次接入时 Collector 会自动补历史（`moox-cli collector status` 的“历史补齐”，补到保留期与行情源允许的深度，补齐期间因子不计算、策略不下单）。
-  导入包要覆盖的是保留期以外的长历史，和自动补齐不冲突，但两者写同一段数据没有意义：要导入就先 `moox-cli collector history-seed skip --space-id <空间>`（取消剩余分块，已补进去的保留），或等补齐结束再导入。
+  导入包要覆盖的是保留期以外的长历史，和自动补齐不冲突，但两者写同一段数据没有意义：要导入就先运行 `moox-cli collector history-seed skip --space-id <空间> --dataset-id <数据集>` 预览并经确认后加 `--yes`（取消该数据集剩余分块，已补进去的保留；不传 `--dataset-id` 会跳过该空间全部正在补齐的数据集），或等补齐结束再导入。
 - 该数据源**还没有启用的因子任务与策略实例**（初始导入期间本数据集的 View 会积压，追平之后再启用）。
 - 工具：在产物包根目录直接运行 `./bin/moox-cli`（与线上部署同一版本，无需现场安装 Go 编译；维护者在源码目录可用 `./scripts/build/build.sh cli` 构建）。
 - 代理是否保留以当前网络环境为准；下面的示例对 MooX 内网 / SSH 调用移除 HTTP(S) 代理，不代表其他工具只有 git 才能使用代理。
@@ -160,7 +160,7 @@ env -u HTTP_PROXY -u HTTPS_PROXY moox-cli import --pack <包目录> --target sto
 
   脚本支持 `.csv` 与 `.csv.gz`；若数据集不含 `close` 列可用 `--column <列名>` 指定核对列；当某标的在保留期内无可导入行（`tail_rows == 0`）时脚本自动跳过该标的。退出码非零或有“行数不一致 / 读取失败”的标的就停下汇报（读取失败多半是 Storage 忙，稍后重跑脚本即可）。
 - **因子机本地**：每个标的本地最早一根等于 `manifest.json` 的 `first_utc`；因子机同步器接上之后本地最晚一根等于 Storage 最晚一根；
-  `[文件末根, 现在]` 内没有填充行（有说明缺口没补全）。本地边界用专用命令查询：`./bin/moox-cli factor engine series-bounds --space-id <空间> --dataset-id <数据集> --frequency <频率> --subject <标的>`（也可用 `factor engine series-fields` 核对本地字段列表）。
+  `[文件末根, 现在]` 内没有填充行（有说明缺口没补全）。本地边界用专用命令查询：`./bin/moox-cli factor engine series-bounds --space-id <空间> --dataset-id <数据集> --frequency <频率> --subject-id <标的>`（也可用 `factor engine series-fields` 核对本地字段列表）。
 
 ## 10. 解除屏蔽
 
@@ -181,8 +181,8 @@ env -u HTTP_PROXY -u HTTPS_PROXY moox-cli monitor unmute --file ./moox.toml
   在操作机上用 `moox-cli factor task status --task-id <任务>` 查看逐项检查与处理办法；长时间不计算时按给出的原因处理（例如导入历史）。
 - 同一个因子要用不同的固定参数算多组时，不要为参数新建因子定义：用同一个定义加多个成员，每个成员带自己的固定参数，成员键按参数生成
   （全部参数等于默认值时就是因子 ID，否则“因子ID__值1_值2…”）。例如 EMA20 用 5 万根预热：`ema` 成员 `span=20, warmup=50000`，成员键与结果列都是 `ema__20_50000`；
-  固定参数加成员之后不再改。批量配置写在因子任务 YAML 文件（`factor task apply --file`）的 `members` 里，如 `- {factor: ema, params: {span: 20, warmup: 50000}}`（或单个添加 `./bin/moox-cli factor member add --space-id <空间> --task-id <任务> --factor-id ema --params '{"span":20,"warmup":50000}'`），管理台页面添加因子时填参数会预览成员键和列名。
-  需要由策略逐期调参的因子加成“可变成员”（YAML 写 `- {factor: ma_fast, kind: var}`，或 `factor member add --kind var`，列名 `ma_fast__var`）。
+  固定参数加成员之后不再改。批量配置写在因子任务 YAML 文件（`factor task apply --file`）的 `members` 里，如 `- {factor: ema, params: {span: 20, warmup: 50000}}`（或单个添加 `./bin/moox-cli factor member add --space-id <空间> --task-id <任务> --factor-id ema --param span=20 --param warmup=50000`），管理台页面添加因子时填参数会预览成员键和列名。
+  需要由策略逐期调参的因子加成“可变成员”（YAML 写 `- {factor: ma_fast, var: true}`，或 `factor member add --kind var`，列名 `ma_fast__var`）。
 
 - 策略 `min_age_bars` 按关联因子任务的结果 View 的覆盖判断：任务可以先于策略运行积累历史，结果 View 的覆盖不够时启用被拒绝。
 - 用到 `bars[-1]` 因子列的规则，启用后的第一期会以 `previous_version_unknown` 整期跳过，第二期起正常（新实例没有持仓，不会触发退出）。

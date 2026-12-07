@@ -106,7 +106,7 @@
 ./bin/moox-cli setup deploy --file ./moox.toml --host trading --component trade
 ```
 
-> **测试网冒烟前置（生产实盘强烈建议）**：首次接入新交易所/环境或改动交易执行代码后，应由用户在测试网或小额环境验证完整生命周期（源码仓库提供由人工运行的 `modules/trade/cmd/testnet-smoke/testnet-smoke.sh`，Agent 绝不代用户执行真实资金冒烟下单）。
+> **测试网冒烟前置（生产实盘强烈建议）**：首次接入新交易所/环境或改动交易执行代码后，应由用户在测试网或小额环境验证完整生命周期（源码仓库提供由人工运行的 `modules/trade/scripts/testnet-smoke.sh`，Agent 绝不代用户执行真实资金冒烟下单）。
 
 ### 3.2 在 Web 管理台录入交易所密钥
 

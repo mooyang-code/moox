@@ -9,6 +9,7 @@
 import datetime
 import math
 import os
+import pathlib
 import sqlite3
 import sys
 
@@ -20,6 +21,7 @@ NOTIFY_FAIL_PATTERNS = (
     "monitor alert send failure not recorded",
     "send alert notification",
     "alert notification partially failed",
+    "monitor mute summary failed",
 )
 
 
@@ -53,7 +55,8 @@ def section(title):
 def main():
     if not os.path.exists(DB):
         sys.exit(f"错误：找不到 Monitor 数据库 {DB}（用 MOOX_MONITOR_DB 指定）")
-    db = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
+    db_uri = pathlib.Path(os.path.abspath(DB)).as_uri() + "?mode=ro"
+    db = sqlite3.connect(db_uri, uri=True)
     now = datetime.datetime.now(datetime.timezone.utc)
 
     section("未恢复的告警（检查表里 c_alert_status = firing）")
@@ -64,7 +67,13 @@ def main():
     if not rows:
         print("没有。")
     for space, check_id, severity, triggered, status, reason, failure, checked in rows:
-        current = reason if status in ("down", "degraded") else f"已通过、等待恢复确认（最近失败：{failure}）"
+        # Monitor 后端中 status != 'down'（含 'ok' 与宽限恢复期 'degraded'）均处于等待恢复确认，真实触发根因保存在 c_failure_reason。
+        if status == "down":
+            current = reason
+        elif status == "degraded":
+            current = f"降级观察中（{reason}）、等待恢复确认（最近失败：{failure}）"
+        else:
+            current = f"已通过、等待恢复确认（最近失败：{failure}）"
         print(f"- {space}/{check_id} [{severity}] 触发于 {ago(triggered, now)}；最近一次检查：{current}（{ago(checked, now)}）")
 
     section("检查概况（按种类 / 最近结果）")
@@ -97,6 +106,7 @@ def main():
 
     section("静默超过 2 分钟的视图输出水位序列")
     quiet = 0
+    has_series_table = True
     try:
         series = list(db.execute(
             "SELECT c_labels_json, c_last_seen_at FROM t_monitor_metric_series "
@@ -104,13 +114,14 @@ def main():
         ))
     except sqlite3.OperationalError:
         series = []
+        has_series_table = False
         print("没有指标序列表（Monitor 版本不同？）。")
     for labels, last_seen in series:
         seen = parse(last_seen)
         if seen and now - seen > NO_DATA_AFTER:
             quiet += 1
             print(f"- {labels}：最后上报 {ago(last_seen, now)}")
-    if not quiet and series:
+    if not quiet and has_series_table:
         print("没有。")
     elif quiet:
         print("单条视图序列在休市或无新数据时静默不会触发停报告警；仅当 storage-view 整体长时间停止上报时才触发 producer stale。"

@@ -31,7 +31,7 @@ func init() {
 			Flags: []rpcFlag{strFlag("stream", "stream", "只看这个流的消费者")}},
 		rpcSpec{Path: []string{"eventbus", "consumer"}, Short: "查看一个消费者的积压与投递状态", Service: eventBusMgr, Method: "GetConsumer", NoSpace: true,
 			Flags: []rpcFlag{reqFlag("stream", "stream", "流名称"), reqFlag("name", "name", "消费者名称")}},
-		rpcSpec{Path: []string{"eventbus", "events"}, Short: "列出最近的事件", Service: eventBusMgr, Method: "ListEvents", NoSpace: true, Page: rpcPageSize},
+		rpcSpec{Path: []string{"eventbus", "events"}, Short: "列出已注册的事件定义与主题拓扑", Service: eventBusMgr, Method: "ListEvents", NoSpace: true, Page: rpcPageSize},
 
 		rpcSpec{Path: []string{"host", "list"}, Short: "列出 Admin 登记的主机（moox.toml 里的候选主机用 setup hosts）", Service: sysDeploySvc, Method: "ListHosts", NoSpace: true, Page: rpcPageSize,
 			Flags: []rpcFlag{strFlag("host-id", "host_id", "只看这台主机"), strFlag("status", "status", "按状态过滤")}},

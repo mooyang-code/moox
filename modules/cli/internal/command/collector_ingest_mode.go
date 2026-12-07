@@ -39,7 +39,7 @@ var collectorIngestModeGetCmd = &cobra.Command{
 
 var collectorIngestModeSetCmd = &cobra.Command{
 	Use:   "set",
-	Short: "切换采集方式（按生效周期交接；不带 --dataset-id 表示空间全部 K 线任务）",
+	Short: "切换采集方式（按生效周期交接；不带 --dataset-id 表示空间全部 K 线任务；默认只预览，--yes 才执行）",
 	Long: "--ingest 取 stream（collector-stream 接收推送，补采走它的本地执行端）、scf（云函数定时拉取与补采）或 local（collector-stream 本地定时拉取与补采）。\n" +
 		"切到 stream 或 local 要求 collector-stream 在线。没有强制开关：collector-stream 只是旧执行端且心跳超时（180 秒）时，交接计划不等它确认；\n" +
 		"Collector 启动不满 180 秒时仍会等。\n" +

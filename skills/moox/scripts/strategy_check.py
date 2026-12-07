@@ -13,7 +13,7 @@
 数据来源：
   - 策略库：--db 指定本地 SQLite；不指定时经 SSH 只读打开控制机上的生产库（主机用 --control，部署根用 --deploy-root）。
   - 日志：--engine-log / --factor-logs-json / --strategy-log 指定本地文件；不指定时经 SSH 只抓取相关行。
-  - 日志时间戳是主机本地时间，用 --log-tz 指定时区（生产为 +08:00）；--factor-logs-json 自带 UTC 毫秒时间戳，无需时区转换。
+  - 日志时间戳是主机本地时间，用 --log-tz 指定时区（生产为 +08:00）；--factor-logs-json（由 moox-cli logs query --component factor-engine --keyword factor_period_ --order asc 导出，默认即为 JSON，勿加 --json）自带 UTC 毫秒时间戳，无需时区转换。
 """
 import argparse
 import csv
@@ -32,12 +32,14 @@ UTC = dt.timezone.utc
 
 # 在策略库上执行的只读查询；本地直接执行，远程经 SSH 交给控制机上的 python3。
 # mode 为 replay 时 ids 是回放 ID：读回放每期的记录，回放不存在时该 ID 的结果为 null。
-# mode 为 targets / summary 时按 --session-id（空串时自动选该实例最近一次有结果的 c_session_id）过滤，避免多会话混算或同 bar_end 覆盖。
+# mode 为 targets / summary 时按 --session-id（空串时优先取 t_strategy_instances 当前启用会话，其次取 t_strategy_sessions 按 c_started_at 最新会话，
+# 无会话表记录的极简测试库回退按结果表最新 bar_end / c_ctime / ROWID）过滤，避免随机 UUIDv4 字典序错选旧会话或跨会话串接 state。
 DB_SCRIPT = r'''
-import json, sqlite3, sys
+import json, os, pathlib, sqlite3, sys
 db, mode, session_filter = sys.argv[1], sys.argv[2], sys.argv[3]
 ids = sys.argv[4:]
-c = sqlite3.connect("file:%s?mode=ro" % db, uri=True)
+db_uri = pathlib.Path(os.path.abspath(db)).as_uri() + "?mode=ro"
+c = sqlite3.connect(db_uri, uri=True)
 out = {}
 for iid in ids:
     if mode == "replay":
@@ -48,17 +50,35 @@ for iid in ids:
                  "FROM t_strategy_replay_bars WHERE c_replay_id = ? ORDER BY c_bar_end_time")
         cursor = c.execute(query, (iid,))
     else:
-        sessions = c.execute(
-            "SELECT c_session_id, MAX(c_bar_end_time) AS latest "
-            "FROM t_strategy_results WHERE c_instance_id = ? "
-            "GROUP BY c_session_id ORDER BY latest DESC, c_session_id DESC",
+        inst_row = c.execute("SELECT c_session_id FROM t_strategy_instances WHERE c_instance_id = ?", (iid,)).fetchone()
+        active_sid = inst_row[0] if (inst_row and inst_row[0]) else ""
+        sess_rows = c.execute(
+            "SELECT c_session_id FROM t_strategy_sessions WHERE c_instance_id = ? ORDER BY c_started_at DESC",
             (iid,),
         ).fetchall()
-        selected_session = session_filter if session_filter else (sessions[0][0] if sessions else "")
+        res_sessions = c.execute(
+            "SELECT c_session_id FROM t_strategy_results WHERE c_instance_id = ? "
+            "GROUP BY c_session_id ORDER BY MAX(c_bar_end_time) DESC, MAX(c_ctime) DESC, MAX(ROWID) DESC",
+            (iid,),
+        ).fetchall()
+        ordered_sessions = []
+        seen_sessions = set()
+        for sid in ([active_sid] if active_sid else []) + [r[0] for r in sess_rows] + [r[0] for r in res_sessions]:
+            if sid and sid not in seen_sessions:
+                seen_sessions.add(sid)
+                ordered_sessions.append(sid)
+        if session_filter:
+            selected_session = session_filter
+        elif active_sid:
+            selected_session = active_sid
+        elif ordered_sessions:
+            selected_session = ordered_sessions[0]
+        else:
+            selected_session = ""
         out["meta:" + iid] = {
             "session_id": selected_session,
-            "session_count": len(sessions),
-            "sessions": [s[0] for s in sessions],
+            "session_count": len(ordered_sessions),
+            "sessions": ordered_sessions,
         }
         if selected_session:
             query = ("SELECT c_bar_end_time, c_status, c_skip_reason, c_targets_json "
@@ -82,8 +102,14 @@ for iid in ids:
         rows.append(item)
     out[iid] = rows
     if mode == "summary":
-        state = c.execute("SELECT LENGTH(CAST(c_state_json AS BLOB)), c_bar_end_time FROM t_strategy_states WHERE c_instance_id = ?", (iid,)).fetchone()
-        out["state:" + iid] = {"bytes": state[0], "bar": state[1]} if state else None
+        state = c.execute(
+            "SELECT LENGTH(CAST(c_state_json AS BLOB)), c_bar_end_time, c_session_id FROM t_strategy_states WHERE c_instance_id = ?",
+            (iid,),
+        ).fetchone()
+        if state and (not selected_session or state[2] == selected_session):
+            out["state:" + iid] = {"bytes": state[0], "bar": state[1], "session_id": state[2]}
+        else:
+            out["state:" + iid] = None
 print(json.dumps(out))
 '''
 
@@ -227,13 +253,14 @@ def cmd_summary(args):
             sess_note = f"会话 {meta['session_id']}（共 {meta.get('session_count', 1)} 个历史会话），"
         if not rows:
             print(f'{name}：{sess_note}没有结果')
-            continue
-        status = Counter(r['status'] for r in rows)
-        reasons = Counter(r['reason'] for r in rows if r['status'] != 'ok')
-        print(f"{name}：{sess_note}{len(rows)} 期（{iso(rows[0]['bar'])} ～ {iso(rows[-1]['bar'])}），状态 {dict(status)}，跳过原因 {dict(reasons) or '无'}")
+        else:
+            status = Counter(r['status'] for r in rows)
+            reasons = Counter(r['reason'] for r in rows if r['status'] != 'ok')
+            print(f"{name}：{sess_note}{len(rows)} 期（{iso(rows[0]['bar'])} ～ {iso(rows[-1]['bar'])}），状态 {dict(status)}，跳过原因 {dict(reasons) or '无'}")
         state = data.get('state:' + iid)
         if state is None:
-            print('  规则状态：还没有（没有成功求值过，或刚被清空）')
+            if rows:
+                print('  规则状态：还没有（没有成功求值过，或刚被清空）')
         else:
             over = '，超过上限' if state['bytes'] > args.state_limit else ''
             print(f"  规则状态：当前 {state['bytes']} 字节（上限 {args.state_limit}{over}），推进到 {iso(state['bar'])}；"
@@ -243,11 +270,23 @@ def cmd_summary(args):
 # ---------------------------------------------------------------- compare
 
 
+WEIGHT_NOISE = Decimal('1e-13')
+
+
 def truncate(value, step):
-    """与 moox 一致按十进制定点向零截断（浮点除法会把 0.7284 截成 0.7283）。"""
+    """与策略引擎 precision.go 对齐：先补偿 1e-13 定点/IEEE-754 边界噪声（使 0.7-0.3=0.39999999999999997 稳定落在 0.4），
+    再按十进制步长 step 向零截断（兼容 1e-4、5e-4 等任意步长，且不会把 0.7284 截成 0.7283）。"""
+    dec = value if isinstance(value, Decimal) else Decimal(str(value))
     if not step:
-        return value
-    return float(Decimal(repr(value)).quantize(Decimal(repr(step)), rounding=ROUND_DOWN))
+        return float(dec)
+    step_dec = Decimal(str(step))
+    if step_dec <= 0:
+        return float(dec)
+    if dec == 0:
+        return 0.0
+    sign = -1 if dec < 0 else 1
+    steps = ((abs(dec) + WEIGHT_NOISE) // step_dec) * step_dec
+    return float(steps * sign)
 
 
 def parse_target_entry(raw):
@@ -278,7 +317,7 @@ def read_reference(path, trunc):
                 hold = True
                 value = 0.0
             else:
-                value = truncate(float(raw_weight), trunc)
+                value = truncate(Decimal(raw_weight), trunc)
             if value != 0 or hold:
                 out.setdefault(bar, {})[f"{row['market'].strip()}:{row['instrument_id']}"] = (value, hold)
     return out
@@ -387,34 +426,59 @@ def parse_tz(text):
     return dt.timezone(delta if m.group(1) == '+' else -delta)
 
 
-ENGINE_START = re.compile(r'(\S+ \S+)\s.*factor_period_start task_id=(\S+) period_time=(\S+)')
+ENGINE_START = re.compile(r'(\S+ \S+)\s.*factor_period_start task_id=(\S+) period_time=(\S+)(?:\s+mode=(-?\d+))?')
+ENGINE_FAILED = re.compile(r'(\S+ \S+)\s.*factor_period_failed task_id=(\S+) period_time=(\S+)')
 ENGINE_DONE = re.compile(r'(\S+ \S+)\s.*factor_period_done task_id=(\S+) period_time=(\S+) status=(\S+) .*?duration=(\S+)(.*)')
-ENGINE_START_MSG = re.compile(r'factor_period_start task_id=(\S+) period_time=(\S+)')
+ENGINE_START_MSG = re.compile(r'factor_period_start task_id=(\S+) period_time=(\S+)(?:\s+mode=(-?\d+))?')
+ENGINE_FAILED_MSG = re.compile(r'factor_period_failed task_id=(\S+) period_time=(\S+)')
 ENGINE_DONE_MSG = re.compile(r'factor_period_done task_id=(\S+) period_time=(\S+) status=(\S+) .*?duration=(\S+)(.*)')
 STRATEGY_TIMING = re.compile(r'(\S+ \S+)\s.*实例 (\S+) 周期 (\S+) (\S+) 耗时：K线至就绪=(\S+) 就绪等待=(\S+) 读取=(\S+)（.*?） '
                              r'求值=([^\s（]+)(?:（[^）]*）)? 提交=(\S+) 本期处理=(\S+) 总计=(\S+)')
 
 
 def parse_engine_logs_json(path):
-    """解析 moox-cli logs query --json 导出的日志（适配无法直接 SSH 的只出站因子机）。"""
+    """解析 moox-cli logs query 导出的 JSON 日志（适配无法直接 SSH 的只出站因子机）。
+    logs query 默认按时间倒序返回，这里先按 (logged_at, seq) 升序重排，并仅采集实时周期（mode=1），
+    过滤历史补算（mode=2）/空洞恢复（mode=0）及失败重试前未闭合的 start。"""
     with open(path, encoding='utf-8') as handle:
         doc = json.load(handle)
-    rows = doc.get('rows', []) if isinstance(doc, dict) else doc
+    raw_rows = doc.get('rows', []) if isinstance(doc, dict) else doc
+    indexed = [(idx, row) for idx, row in enumerate(raw_rows) if row.get('logged_at') is not None]
+    # 若输入本来是倒序（logs query 默认 --order desc），相同毫秒且无 seq 时需反转原始下标保持先后顺序
+    is_desc = len(indexed) >= 2 and int(indexed[0][1]['logged_at']) > int(indexed[-1][1]['logged_at'])
+    indexed.sort(key=lambda item: (
+        int(item[1]['logged_at']),
+        int(item[1]['seq']) if item[1].get('seq') is not None else (-item[0] if is_desc else item[0]),
+    ))
     starts, done = {}, {}
-    for row in rows:
+    pending_start, pending_live = {}, {}
+    for _, row in indexed:
         msg = row.get('message', '') or ''
-        logged_at = row.get('logged_at')
-        if logged_at is None:
-            continue
-        at = dt.datetime.fromtimestamp(int(logged_at) / 1000.0, UTC)
+        at = dt.datetime.fromtimestamp(int(row['logged_at']) / 1000.0, UTC)
         m = ENGINE_START_MSG.search(msg)
         if m:
-            starts[(m.group(1), m.group(2))] = at
+            key = (m.group(1), m.group(2))
+            is_live = (m.group(3) is None) or (int(m.group(3)) == 1)
+            pending_live[key] = is_live
+            if is_live:
+                pending_start[key] = at
+            continue
+        m = ENGINE_FAILED_MSG.search(msg)
+        if m:
+            key = (m.group(1), m.group(2))
+            pending_start.pop(key, None)
+            pending_live.pop(key, None)
             continue
         m = ENGINE_DONE_MSG.search(msg)
         if m:
+            key = (m.group(1), m.group(2))
+            if not pending_live.pop(key, True):
+                pending_start.pop(key, None)
+                continue
+            if key in pending_start:
+                starts[key] = pending_start.pop(key)
             stages = {k: go_seconds(v) for k, v in re.findall(r'\b(plan|load|compute|assemble|write|report)=(\S+)', m.group(5))}
-            done[(m.group(1), m.group(2))] = {'at': at, 'status': m.group(3), 'duration': go_seconds(m.group(4)), **stages}
+            done[key] = {'at': at, 'status': m.group(3), 'duration': go_seconds(m.group(4)), **stages}
     return starts, done
 
 
@@ -425,23 +489,40 @@ def load_engine_events(args, tasks, tz):
         text = open(args.engine_log, encoding='utf-8', errors='replace').read()
     else:
         log_path = args.engine_log_path or default_engine_log(args.deploy_root)
-        pattern = f"factor_period_(start|done) task_id=({'|'.join(re.escape(t) for t in tasks)}) "
+        pattern = f"factor_period_(start|done|failed) task_id=({'|'.join(re.escape(t) for t in tasks)}) "
         text = ssh(args.factor_host, f'grep -a -E {shlex.quote(pattern)} {shlex.quote(log_path)}')
     return parse_engine(text, tz)
 
 
 def parse_engine(text, tz):
     starts, done = {}, {}
+    pending_start, pending_live = {}, {}
     for line in text.splitlines():
         m = ENGINE_START.match(line)
         if m:
-            starts[(m.group(2), m.group(3))] = log_time(m.group(1), tz)
+            key = (m.group(2), m.group(3))
+            is_live = (m.group(4) is None) or (int(m.group(4)) == 1)
+            pending_live[key] = is_live
+            if is_live:
+                pending_start[key] = log_time(m.group(1), tz)
+            continue
+        m = ENGINE_FAILED.match(line)
+        if m:
+            key = (m.group(2), m.group(3))
+            pending_start.pop(key, None)
+            pending_live.pop(key, None)
             continue
         m = ENGINE_DONE.match(line)
         if m:
+            key = (m.group(2), m.group(3))
+            if not pending_live.pop(key, True):
+                pending_start.pop(key, None)
+                continue
+            if key in pending_start:
+                starts[key] = pending_start.pop(key)
             stages = {k: go_seconds(v) for k, v in re.findall(r'\b(plan|load|compute|assemble|write|report)=(\S+)', m.group(6))}
-            done[(m.group(2), m.group(3))] = {'at': log_time(m.group(1), tz), 'status': m.group(4),
-                                              'duration': go_seconds(m.group(5)), **stages}
+            done[key] = {'at': log_time(m.group(1), tz), 'status': m.group(4),
+                         'duration': go_seconds(m.group(5)), **stages}
     return starts, done
 
 
@@ -533,6 +614,8 @@ def cmd_task_lag(args):
     until = parse_time(args.until) if args.until else None
     excludes = []
     for item in args.exclude or []:
+        if ',' not in item:
+            fail(f'--exclude 的格式是 起点,终点（UTC）：{item}')
         a, b = item.split(',', 1)
         excludes.append((parse_time(a), parse_time(b)))
     offset_minutes = args.close_offset_minutes if args.close_offset_minutes is not None else args.bar_minutes
@@ -571,7 +654,7 @@ def main():
 
     def log_args(p):
         p.add_argument('--engine-log', help='本地因子引擎日志；不给时经 SSH 从 --factor-host 抓取')
-        p.add_argument('--factor-logs-json', help='moox-cli logs query --json 导出的因子引擎日志（适配只能出站的因子机）')
+        p.add_argument('--factor-logs-json', help='moox-cli logs query 导出的因子引擎 JSON 日志（默认即为 JSON，勿加 --json；建议带 --order asc）')
         p.add_argument('--engine-log-path', help='远端因子引擎日志路径（默认 <deploy-root>/logs/factor-engine/trpc.log）')
         p.add_argument('--factor-host', help='因子机 SSH 目标（user@host；只在局域网可达）')
         p.add_argument('--deploy-root', default=DEFAULT_DEPLOY_ROOT, help='远端部署根目录（默认 /data/moox）')

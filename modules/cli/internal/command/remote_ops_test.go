@@ -186,6 +186,7 @@ func TestFactorEngineRemoteOpsPreviewAndExecute(t *testing.T) {
 	preview := parsePreview(t, out)
 	assert.Equal(t, "factor_engine_reconcile", preview["action"])
 	assert.Contains(t, preview["note"], "setup stop --host factor --component factor-engine --yes")
+	assert.Contains(t, preview["note"], "setup start-component --host factor --component factor-engine --yes")
 
 	// reconcile --yes 执行
 	_, _, err = execCobra(newFactorEngineReconcileCommand(), "--task", "ft_1", "--subject", "BTC-USDT,ETH-USDT", "--yes")
@@ -207,6 +208,21 @@ func TestFactorEngineRemoteOpsPreviewAndExecute(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{
 		"/data/moox/bin/moox-factor-engine", "reset-gap-ledger",
+		"--config", "/data/moox/config/factor-engine/engine.yaml",
+		"--yes",
+	}, fake.ran[0])
+
+	// reset-local-state：无 --yes 预览；--yes 传递 --yes 给远端
+	fake.ran = nil
+	out, _, err = execCobra(newFactorEngineResetLocalStateCommand())
+	require.NoError(t, err)
+	assert.Empty(t, fake.ran)
+	assert.Equal(t, "factor_engine_reset_local_state", parsePreview(t, out)["action"])
+
+	_, _, err = execCobra(newFactorEngineResetLocalStateCommand(), "--yes")
+	require.NoError(t, err)
+	assert.Equal(t, []string{
+		"/data/moox/bin/moox-factor-engine", "reset-local-state",
 		"--config", "/data/moox/config/factor-engine/engine.yaml",
 		"--yes",
 	}, fake.ran[0])
