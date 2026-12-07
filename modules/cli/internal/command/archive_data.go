@@ -193,9 +193,9 @@ func newArchiveRecentCommand() *cobra.Command {
 	var file, hostID, spaceID, datasetID, subject, before string
 	var limit int
 	cmd := &cobra.Command{
-		Use:   "recent",
-		Short: "经归档 worker 数据端口查看暂存库中指定标的最近若干行",
-		Long: "直连或经 control 中转访问 archive-worker 的 11428 数据端口（GET /v1/recent），查看暂存库里指定标的最近入库的行（15 秒超时）。",
+		Use:          "recent",
+		Short:        "经归档 worker 数据端口查看暂存库中指定标的最近若干行",
+		Long:         "直连或经 control 中转访问 archive-worker 的 11428 数据端口（GET /v1/recent），查看暂存库里指定标的最近入库的行（15 秒超时）。",
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
