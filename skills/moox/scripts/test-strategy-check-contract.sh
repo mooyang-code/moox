@@ -114,4 +114,74 @@ lag="$(python3 -I "${CHECK}" task-lag --engine-log "${TMP}/engine.log" --task ta
 grep -q "边界分钟.*1 期.*收盘→完成 p50 2.50" <<<"${lag}" || fail "收盘 18:00 的 1m 期应归入边界分钟：${lag}"
 grep -q "其余分钟 1 期，状态 {'degraded': 1}；收盘→完成 p50 3.00" <<<"${lag}" || fail "task-lag 应保留状态并按收盘计时：${lag}"
 
+# 回归 1：多会话隔离（默认只取最新会话 sess-a，不与旧会话 sess-old 混算；支持 --session-id 指定旧会话）与 targets --since/--until
+python3 -I - "${TMP}/strategy.sqlite" <<'PY'
+import json, sqlite3, sys
+c = sqlite3.connect(sys.argv[1])
+base = 1793037600000  # 2026-10-26T18:00:00Z
+# 插入更早会话 sess-old，故意覆盖同一 bar_end 的权重
+c.execute("INSERT INTO t_strategy_results (c_result_id, c_instance_id, c_session_id, c_bar_end_time, c_valid_until, c_status, c_skip_reason, c_input_json, c_targets_json, c_summary_json) "
+          "VALUES ('res-old', 'inst-a', 'sess-old', ?, ?, 'ok', '', '{}', ?, '{}')",
+          (base, base + 600000, json.dumps([{"instrument_id": "BTC-USDT", "market": "swap", "target_weight": "0.99"}])))
+# 插入含 hold=true 冻结持仓的另一实例 inst-hold（跨两天，验证 YYYY-MM-DD HH:MM 展示与 hold 比较）
+day2 = base + 86400000
+c.execute("INSERT INTO t_strategy_results (c_result_id, c_instance_id, c_session_id, c_bar_end_time, c_valid_until, c_status, c_skip_reason, c_input_json, c_targets_json, c_summary_json) "
+          "VALUES ('res-h1', 'inst-hold', 'sess-h', ?, ?, 'ok', '', '{}', ?, '{}')",
+          (base, base + 600000, json.dumps([{"instrument_id": "600519.SH", "market": "equity", "target_weight": "0.5", "hold": True}])))
+c.execute("INSERT INTO t_strategy_results (c_result_id, c_instance_id, c_session_id, c_bar_end_time, c_valid_until, c_status, c_skip_reason, c_input_json, c_targets_json, c_summary_json) "
+          "VALUES ('res-h2', 'inst-hold', 'sess-h', ?, ?, 'ok', '', '{}', ?, '{}')",
+          (day2, day2 + 600000, json.dumps([{"instrument_id": "600519.SH", "market": "equity", "target_weight": "0.25"}])))
+c.commit()
+PY
+
+python3 -I "${CHECK}" targets --db "${TMP}/strategy.sqlite" --instance A=inst-a --output "${TMP}/targets_latest.json" 2>"${TMP}/targets_latest.err"
+python3 -I -c 'import json,sys; t=json.load(open(sys.argv[1]))["A"]; assert t["2026-10-26T18:00:00Z"]["swap:BTC-USDT"]=="0.5", t' "${TMP}/targets_latest.json" \
+  || fail "多会话时默认只应取最新会话 sess-a，不得被 sess-old 覆盖"
+grep -q "共 2 个历史会话" "${TMP}/targets_latest.err" || fail "stderr 应提示历史会话数"
+
+python3 -I "${CHECK}" targets --db "${TMP}/strategy.sqlite" --instance A=inst-a --session-id sess-old --output "${TMP}/targets_old.json" 2>/dev/null
+python3 -I -c 'import json,sys; t=json.load(open(sys.argv[1]))["A"]; assert t=={"2026-10-26T18:00:00Z":{"swap:BTC-USDT":"0.99"}}, t' "${TMP}/targets_old.json" \
+  || fail "--session-id 应精准筛选指定会话"
+
+python3 -I "${CHECK}" targets --db "${TMP}/strategy.sqlite" --instance A=inst-a --since 2026-10-26T18:05:00Z --until 2026-10-26T18:05:00Z --output "${TMP}/targets_win.json" 2>/dev/null
+python3 -I -c 'import json,sys; t=json.load(open(sys.argv[1]))["A"]; assert list(t)==["2026-10-26T18:05:00Z"], t' "${TMP}/targets_win.json" \
+  || fail "targets --since/--until 过滤失败"
+
+# 回归 2：hold 标记保留、compare 区分 hold、跨天展示 YYYY-MM-DD HH:MM
+python3 -I "${CHECK}" targets --db "${TMP}/strategy.sqlite" --instance H=inst-hold --output "${TMP}/targets_hold.json" 2>/dev/null
+python3 -I -c 'import json,sys; t=json.load(open(sys.argv[1]))["H"]; assert t["2026-10-26T18:00:00Z"]["equity:600519.SH"]=={"weight":"0.5","hold":True}, t' "${TMP}/targets_hold.json" \
+  || fail "targets 必须保留 hold 冻结持仓标记"
+cat > "${TMP}/ref_hold_ok.csv" <<'EOF'
+bar_end,market,instrument_id,weight,hold
+2026-10-26T18:00:00Z,equity,600519.SH,0.5,true
+2026-10-27T18:00:00Z,equity,600519.SH,0.25,false
+EOF
+hold_out="$(python3 -I "${CHECK}" compare --targets "${TMP}/targets_hold.json" --name H --reference "${TMP}/ref_hold_ok.csv" --table 2>/dev/null)"
+grep -q "2026-10-26 18:00" <<<"${hold_out}" || fail "跨天 compare 应展示 YYYY-MM-DD HH:MM：${hold_out}"
+grep -q "含冻结持仓 1 期" <<<"${hold_out}" || fail "compare 摘要应标出冻结持仓期数：${hold_out}"
+sed 's/,true$/,false/' "${TMP}/ref_hold_ok.csv" > "${TMP}/ref_hold_mismatch.csv"
+set +e
+hold_bad="$(python3 -I "${CHECK}" compare --targets "${TMP}/targets_hold.json" --name H --reference "${TMP}/ref_hold_mismatch.csv" 2>&1)"
+rc=$?
+set -e
+[[ ${rc} == 1 ]] && grep -q "hold 状态不同" <<<"${hold_bad}" || fail "hold 状态不一致必须报错：${hold_bad}"
+
+# 回归 3：负 Go 时长（跨机时钟偏差）不崩溃 + --factor-logs-json + 股票日线同日匹配
+cat > "${TMP}/factor_logs.json" <<'EOF'
+{
+  "rows": [
+    {"logged_at": 1793084401000, "message": "factor_period_start task_id=task-cn period_time=2026-10-27T00:00:00Z mode=0"},
+    {"logged_at": 1793084404000, "message": "factor_period_done task_id=task-cn period_time=2026-10-27T00:00:00Z status=complete rows=300 duration=3s plan=0s load=100ms compute=2.5s assemble=100ms write=200ms report=100ms"}
+  ]
+}
+EOF
+cat > "${TMP}/strategy_neg.log" <<'EOF'
+2026-10-27 15:00:06.000	INFO	trpclog/service_name.go:66	实例 inst-cn 周期 2026-10-27T07:00:00Z ok 耗时：K线至就绪=-50ms 就绪等待=100ms 读取=200ms（View 10ms） 求值=10ms 提交=5ms 本期处理=315ms 总计=500ms	{"service_name": "strategy"}
+EOF
+cn_lat="$(python3 -I "${CHECK}" latency --factor-logs-json "${TMP}/factor_logs.json" --strategy-log "${TMP}/strategy_neg.log" \
+  --pair CN=inst-cn:task-cn --bar-minutes 1440 --since 2026-10-27T07:00:00Z --cold 0 --min-steady 1 --table)"
+grep -q "稳态 1 期" <<<"${cn_lat}" || fail "股票日线与 --factor-logs-json 及负时长解析失败：${cn_lat}"
+cn_lag="$(python3 -I "${CHECK}" task-lag --factor-logs-json "${TMP}/factor_logs.json" --task task-cn --bar-minutes 1440 --close-offset-minutes 420 --boundary 0)"
+grep -q "收盘→完成 p50 4.00" <<<"${cn_lag}" || fail "task-lag --close-offset-minutes 420 应按 07:00Z 收盘计时：${cn_lag}"
+
 echo "strategy check contract passed"
