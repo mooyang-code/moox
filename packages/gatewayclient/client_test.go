@@ -168,7 +168,7 @@ func TestRefreshCacheFallbackAndRejectsInvalidSnapshot(t *testing.T) {
 }
 
 func TestReadRetryMovesHostAndResignsWhileWritesRunOnce(t *testing.T) {
-	for _, method := range []string{"GetSecret", "UpdateSecret"} {
+	for _, method := range []string{"GetSecret", "ImportSecrets"} {
 		t.Run(method, func(t *testing.T) {
 			source := &sourceStub{directory: testDirectory(t, "b", "a")}
 			c := newTestClient(t, tunnelConfig(source))
@@ -534,7 +534,7 @@ func TestRefreshRetriesPersistingUnchangedDirectoryAfterCacheWriteFailure(t *tes
 
 // 网关自己拒签（专用错误码）说明请求没有到达服务：刷新目录后重新签名重发一次，写方法也一样；重发用新的 nonce。
 func TestGatewayRejectionIsResignedAndResentOnceForAllMethods(t *testing.T) {
-	for _, method := range []string{"GetSecret", "UpdateSecret"} {
+	for _, method := range []string{"GetSecret", "ImportSecrets"} {
 		source := &sourceStub{directory: testDirectory(t, "a")}
 		c := newTestClient(t, tunnelConfig(source))
 		refreshed := source.calls
@@ -562,11 +562,11 @@ func TestGatewayRejectionIsNotResentTwice(t *testing.T) {
 		calls++
 		return nil, gatewayRejection()
 	}
-	_, err := c.Forward(context.Background(), secretService, "UpdateSecret", codec.SerializationTypeJSON, []byte(`{}`))
+	_, err := c.Forward(context.Background(), secretService, "ImportSecrets", codec.SerializationTypeJSON, []byte(`{}`))
 	require.Equal(t, gatewayauth.RetRejected, int(errs.Code(err)))
 	require.Equal(t, 2, calls)
 	calls = 0
-	_, err = c.Forward(WithoutRetry(context.Background()), secretService, "UpdateSecret", codec.SerializationTypeJSON, []byte(`{}`))
+	_, err = c.Forward(WithoutRetry(context.Background()), secretService, "ImportSecrets", codec.SerializationTypeJSON, []byte(`{}`))
 	require.Error(t, err)
 	require.Equal(t, 1, calls)
 }
@@ -581,7 +581,7 @@ func TestServiceErrorsAreNotResentAsGatewayRejections(t *testing.T) {
 		// 本进程自己产生的同码框架错误也不是网关发的。
 		errs.NewFrameError(gatewayauth.RetRejected, "local framework error"),
 	} {
-		for _, method := range []string{"GetSecret", "UpdateSecret"} {
+		for _, method := range []string{"GetSecret", "ImportSecrets"} {
 			c := newTestClient(t, tunnelConfig(&sourceStub{directory: testDirectory(t, "a")}))
 			calls := 0
 			c.invoke = func(context.Context, endpoint, string, string, int, []byte, http.Header) ([]byte, error) {
