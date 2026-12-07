@@ -175,24 +175,27 @@
               <a @click="go(collectorTasksPath({ tab: 'results' }))">采集结果 →</a>
             </header>
             <div class="tile-body">
-              <p v-if="!freshness.length" class="tile-empty">
-                {{ monitorError ? "监控数据暂不可用" : overview ? "暂无数据链路观测" : "读取中…" }}
+              <p v-if="monitorError" class="tile-empty">监控数据暂不可用</p>
+              <p v-else-if="!freshness.length" class="tile-empty">
+                {{ overview ? "暂无数据链路观测" : "读取中…" }}
               </p>
               <p v-else-if="!foldedFreshness.shown.length" class="tile-empty">没有需要关注的数据链路</p>
-              <button
-                v-for="row in foldedFreshness.shown"
-                :key="row.key"
-                type="button"
-                class="line fresh-cols"
-                :title="row.reason || `${row.stage} · ${row.name} ${row.freq}`"
-                @click="go(row.path)"
-              >
-                <span class="ellipsis"
-                  ><span class="dot" :class="`is-${row.tone}`" /><span class="muted">{{ row.stage }} · </span>{{ row.name
-                  }}<em v-if="row.freq"> · {{ row.freq }}</em></span
+              <template v-else>
+                <button
+                  v-for="row in foldedFreshness.shown"
+                  :key="row.key"
+                  type="button"
+                  class="line fresh-cols"
+                  :title="row.reason || `${row.stage} · ${row.name} ${row.freq}`"
+                  @click="go(row.path)"
                 >
-                <span :class="{ 'is-warn': row.tone === 'warn', 'is-bad': row.tone === 'bad' }">{{ row.lag }}</span>
-              </button>
+                  <span class="ellipsis"
+                    ><span class="dot" :class="`is-${row.tone}`" /><span class="muted">{{ row.stage }} · </span>{{ row.name
+                    }}<em v-if="row.freq"> · {{ row.freq }}</em></span
+                  >
+                  <span :class="{ 'is-warn': row.tone === 'warn', 'is-bad': row.tone === 'bad' }">{{ row.lag }}</span>
+                </button>
+              </template>
             </div>
             <footer class="tile-foot">
               <a v-if="foldedFreshness.hidden" @click="go(opsMonitorPath())">另有 {{ foldedFreshness.hidden }} 项</a>
@@ -207,8 +210,9 @@
               <a @click="go(opsHostsPath({ tab: 'monitor' }))">全部主机 →</a>
             </header>
             <div class="tile-body">
-              <p v-if="!hosts.length" class="tile-empty">
-                {{ monitorError ? "监控数据暂不可用" : overview ? "没有上报的主机" : "读取中…" }}
+              <p v-if="monitorError" class="tile-empty">监控数据暂不可用</p>
+              <p v-else-if="!hosts.length" class="tile-empty">
+                {{ overview ? "没有上报的主机" : "读取中…" }}
               </p>
               <p v-else-if="!foldedHosts.shown.length" class="tile-empty">没有需要关注的主机</p>
               <template v-else>
@@ -371,9 +375,11 @@ const seedLines = computed(() =>
 
 const factors = computed(() => factorRows(factorTasks.value, selectedSpaceId.value || "", nowMs.value, displayZone.value));
 const strategies = computed(() => strategyRows(instances.value, targets.value, nowMs.value, displayZone.value));
-// 监控概览取的是全部空间：告警、主机、组件看全局，数据新鲜度只看当前空间。
-const freshness = computed(() => freshnessRows(scopeOverviewToSpace(overview.value, selectedSpaceId.value || ""), nowMs.value));
-const hosts = computed(() => hostRows(overview.value?.hosts || []));
+// 监控概览取的是全部空间：告警、主机、组件看全局，数据新鲜度只看当前空间。Monitor 报错时不沿用旧快照。
+const freshness = computed(() =>
+  monitorError.value ? [] : freshnessRows(scopeOverviewToSpace(overview.value, selectedSpaceId.value || ""), nowMs.value)
+);
+const hosts = computed(() => (monitorError.value ? [] : hostRows(overview.value?.hosts || [])));
 // 新鲜度和主机两格只列需要关注的行（classify 判断，已停用、不检查的不占位）：首页只回答“有没有问题、去哪处理”
 const foldedFreshness = computed(() =>
   fold(

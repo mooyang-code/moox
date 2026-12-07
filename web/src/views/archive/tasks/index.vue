@@ -86,7 +86,7 @@ import { Message, Modal } from "@arco-design/web-vue";
 import {
   deleteArchiveTask,
   getArchiveOverview,
-  listArchiveTasks,
+  listAllArchiveTasks,
   runArchiveTaskNow,
   updateArchiveTask,
   type ArchiveTask,
@@ -149,10 +149,10 @@ async function loadMain() {
   if (!spaceId.value) return;
   const token = mainGate.begin();
   try {
-    const [nextOverview, list] = await Promise.all([getArchiveOverview(), listArchiveTasks({ page: 1, size: 100 })]);
+    const [nextOverview, nextTasks] = await Promise.all([getArchiveOverview(), listAllArchiveTasks()]);
     if (!token.isLatest()) return;
     overview.value = nextOverview;
-    tasks.value = list.tasks || [];
+    tasks.value = nextTasks;
     mainLoaded.value = true;
     mainError.value = "";
     lastOkAt.value = Date.now();

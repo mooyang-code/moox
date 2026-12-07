@@ -65,6 +65,10 @@ func (a *submissionAdapter) GetOrder(context.Context, exchange.SymbolKey, string
 	a.queries++
 	return exchange.Order{Market: exchange.MarketTypeSwap, ExchangeOrderID: "exchange-recovered", Status: exchange.OrderStatusOpen}, a.lookupErr
 }
+func (a *submissionAdapter) GetOrderByExchangeID(_ context.Context, key exchange.SymbolKey, exchangeOrderID string) (exchange.Order, error) {
+	a.queries++
+	return exchange.Order{Market: key.Market, ExchangeOrderID: exchangeOrderID, Status: exchange.OrderStatusOpen}, a.lookupErr
+}
 
 func (a *submissionAdapter) ListRecentFills(context.Context, exchange.SymbolKey, string) ([]exchange.Fill, string, error) {
 	return nil, "", nil

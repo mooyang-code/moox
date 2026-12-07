@@ -2,13 +2,17 @@ package resample
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
 
 	"github.com/mooyang-code/moox/modules/collector/internal/domain"
 	"github.com/mooyang-code/moox/modules/collector/internal/planner/storagesource"
+	"github.com/mooyang-code/moox/modules/collector/internal/planner/taskresult"
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -196,6 +200,205 @@ func TestFallbackAcrossAllSpacesCoversCustomSpace(t *testing.T) {
 	fallback := &Fallback{Tasks: mgr.Tasks(), Source: fakeSource{subjects: []string{"EXT"}}, Engine: engine, Config: FallbackConfig{LookbackBars: 2}}
 	require.NoError(t, fallback.Tick(context.Background(), now))
 	require.NotNil(t, storage.target("sandbox", "dataset_sandbox_15m", "EXT", "15m", "venue:ext", utc("2026-10-21T10:15:00Z")))
+}
+
+// M4：全局暂停（SystemPaused=true）时跳过整个兜底检查，恢复后照常执行。
+func TestFallbackSkipsWhenSystemPaused(t *testing.T) {
+	ctx := context.Background()
+	mgr := openState(t)
+	storage := newFakeStorage()
+	now := utc("2026-10-21T10:17:01Z")
+	seedTask(t, mgr, storage, []string{"BTC"}, utc("2026-10-21T10:00:00Z"), utc("2026-10-21T10:15:00Z"))
+	paused := true
+	engine := &Engine{Primary: storage, Markers: storage, State: mgr.Resample(), Now: func() time.Time { return now }}
+	fallback := &Fallback{
+		Tasks:        mgr.Tasks(),
+		Source:       fakeSource{subjects: []string{"BTC"}},
+		SystemPaused: func() bool { return paused },
+		Engine:       engine,
+		Config:       FallbackConfig{SpaceID: "crypto", LookbackBars: 1},
+	}
+
+	require.NoError(t, fallback.Tick(ctx, now))
+	require.Empty(t, storage.upserts, "全局暂停时不写目标行")
+	require.Empty(t, storage.reported, "全局暂停时不上报完成标记")
+
+	paused = false
+	require.NoError(t, fallback.Tick(ctx, now))
+	require.Len(t, storage.upserts, 1)
+	require.Len(t, storage.reported, 1)
+}
+
+// M4：处于 PausedSpaces 中的空间跳过兜底检查，未暂停空间照常执行；查询暂停列表失败时不误跑兜底。
+func TestFallbackSkipsPausedSpacesAndRunsUnpausedSpaces(t *testing.T) {
+	ctx := context.Background()
+	mgr := openState(t)
+	storage := newFakeStorage()
+	now := utc("2026-10-21T10:17:01Z")
+	params := `{"source_dataset_id":"dataset_src","source_frequency":"5m","source_series_tag":"venue:binance","target_frequency":"15m"}`
+	for _, tc := range []struct {
+		space, taskID, targetID string
+	}{
+		{"crypto", "task-crypto", "dataset_crypto_15m"},
+		{"sandbox", "task-sandbox", "dataset_sandbox_15m"},
+	} {
+		require.NoError(t, mgr.Tasks().Create(ctx, domain.CollectionTask{
+			SpaceID: tc.space, TaskID: tc.taskID, DataType: "kline_resample", CollectParams: params,
+			Enabled: true, ResultDatasetID: tc.targetID, PrepareState: domain.PrepareStateReady,
+		}))
+		for at := utc("2026-10-21T10:00:00Z"); at.Before(utc("2026-10-21T10:15:00Z")); at = at.Add(5 * time.Minute) {
+			storage.putSource(tc.space, "dataset_src", "BTC", "5m", "venue:binance", at, 1, 2, 0.5, 1, 1, 1, 1)
+		}
+	}
+	require.NoError(t, mgr.FetchPlans().SetPaused(ctx, "sandbox", true))
+
+	engine := &Engine{Primary: storage, Markers: storage, State: mgr.Resample(), Now: func() time.Time { return now }}
+	fallback := &Fallback{
+		Tasks:        mgr.Tasks(),
+		Source:       fakeSource{subjects: []string{"BTC"}},
+		PausedSpaces: mgr.FetchPlans().PausedSpaces,
+		Engine:       engine,
+		Config:       FallbackConfig{LookbackBars: 1},
+	}
+
+	require.NoError(t, fallback.Tick(ctx, now))
+	require.NotNil(t, storage.target("crypto", "dataset_crypto_15m", "BTC", "15m", "venue:binance", utc("2026-10-21T10:00:00Z")))
+	require.Nil(t, storage.target("sandbox", "dataset_sandbox_15m", "BTC", "15m", "venue:binance", utc("2026-10-21T10:00:00Z")), "暂停空间不写行")
+	require.Len(t, storage.reported, 1, "只上报未暂停空间的完成标记")
+	require.Equal(t, "dataset_crypto_15m", storage.reported[0].GetDatasetId())
+
+	// 查暂停列表出错时返回错误且不误跑 sandbox。
+	fallback.PausedSpaces = func(context.Context) (map[string]bool, error) {
+		return nil, errors.New("pause table unavailable")
+	}
+	require.ErrorContains(t, fallback.Tick(ctx, now), "read paused spaces")
+	require.Len(t, storage.reported, 1)
+
+	// 解除 sandbox 暂停后，sandbox 正常执行。
+	require.NoError(t, mgr.FetchPlans().SetPaused(ctx, "sandbox", false))
+	fallback.PausedSpaces = mgr.FetchPlans().PausedSpaces
+	require.NoError(t, fallback.Tick(ctx, now))
+	require.NotNil(t, storage.target("sandbox", "dataset_sandbox_15m", "BTC", "15m", "venue:binance", utc("2026-10-21T10:00:00Z")))
+	require.Len(t, storage.reported, 2)
+}
+
+// M4：兜底路径遇到 0 行源数据可合成的空桶（完全无源行，或源窗口均不完整导致 0 行产出）时，
+// 不写完成标记、不发事件、不增加兜底/跳过指标；待后续源数据齐备后再正常合成并上报。
+func TestFallbackSkipsEmptyBucketWithoutReportingMarker(t *testing.T) {
+	ctx := context.Background()
+	mgr := openState(t)
+	storage := newFakeStorage()
+	now := utc("2026-10-21T10:17:01Z")
+	// 只建任务不写任何源数据。
+	seedTask(t, mgr, storage, nil, time.Time{}, time.Time{})
+	metrics := NewMetrics(prometheus.NewRegistry())
+	engine := &Engine{Primary: storage, Markers: storage, State: mgr.Resample(), Metrics: metrics, Now: func() time.Time { return now }}
+	fallback := &Fallback{
+		Tasks:   mgr.Tasks(),
+		Source:  fakeSource{subjects: []string{"BTC", "ETH"}},
+		Engine:  engine,
+		Metrics: metrics,
+		Config:  FallbackConfig{SpaceID: "crypto", LookbackBars: 1},
+	}
+
+	// 1. 完全 0 行源数据：不写行、不上报完成标记、不发通知、不记指标。
+	require.NoError(t, fallback.Tick(ctx, now))
+	require.Empty(t, storage.upserts)
+	require.Empty(t, storage.reported, "兜底路径对 0 行空桶不得上报 100% 失败完成标记")
+	notices, err := mgr.Resample().UnsealedNotices(ctx, 10)
+	require.NoError(t, err)
+	require.Empty(t, notices)
+	require.Zero(t, testutil.ToFloat64(metrics.Fallbacks))
+	require.Zero(t, testutil.ToFloat64(metrics.Skipped))
+
+	// 2. 仅有不完整源窗口（缺最后 1 根 5m），依然 0 行可合成：同样跳过不上报。
+	storage.putSource("crypto", "dataset_src", "BTC", "5m", "venue:binance", utc("2026-10-21T10:00:00Z"), 1, 2, 0.5, 1, 1, 1, 1)
+	storage.putSource("crypto", "dataset_src", "BTC", "5m", "venue:binance", utc("2026-10-21T10:05:00Z"), 1, 2, 0.5, 1, 1, 1, 1)
+	require.NoError(t, fallback.Tick(ctx, now))
+	require.Empty(t, storage.upserts)
+	require.Empty(t, storage.reported)
+	require.Zero(t, testutil.ToFloat64(metrics.Fallbacks))
+
+	// 3. 补齐 BTC 的最后 1 根源 K 线（>=1 个标的可合成）：照常写入并上报 degraded 标记（ETH 失败）。
+	storage.putSource("crypto", "dataset_src", "BTC", "5m", "venue:binance", utc("2026-10-21T10:10:00Z"), 1, 2, 0.5, 1, 1, 1, 1)
+	require.NoError(t, fallback.Tick(ctx, now))
+	require.NotNil(t, storage.target("crypto", "dataset_task", "BTC", "15m", "venue:binance", utc("2026-10-21T10:00:00Z")))
+	require.Nil(t, storage.target("crypto", "dataset_task", "ETH", "15m", "venue:binance", utc("2026-10-21T10:00:00Z")))
+	require.Len(t, storage.reported, 1)
+	marker := storage.reported[0]
+	require.Equal(t, "degraded", marker.GetStatus())
+	require.Equal(t, []string{"BTC", "ETH"}, marker.GetUniverseSubjectIds())
+	require.Equal(t, []string{"ETH"}, marker.GetFailedSubjects())
+	require.Equal(t, 1.0, testutil.ToFloat64(metrics.Fallbacks))
+	require.Equal(t, 1.0, testutil.ToFloat64(metrics.Skipped))
+}
+
+// S5：二级串联合成兜底检查沿用一级目标透传的 market_type，正确过滤按市场类型配置的标的排除规则。
+func TestChainedResampleFallbackAppliesMarketTypeExclusions(t *testing.T) {
+	ctx := context.Background()
+	mgr := openState(t)
+	storage := newFakeStorage()
+	now := utc("2026-10-21T10:17:01Z")
+
+	// 1. 先通过 Catalog 为一级合成任务（1m -> 5m）准备目标数据集，验证 market_type="spot" 被透传写入。
+	metadata := newCatalogMetadataFake("")
+	catalog := &Catalog{Metadata: metadata, View: catalogViewStateFake{metadata: metadata}}
+	level1Task := domain.CollectionTask{SpaceID: "crypto", TaskID: "task-5m", DataType: "kline_resample"}
+	level1Params := &domain.CollectParams{
+		SourceDatasetID: "dataset_raw_1m", SourceFrequency: "1m", SourceSeriesTag: "venue:binance", TargetFrequency: "5m",
+	}
+	rawSource := storagesource.DatasetInfo{
+		DataSourceID: "binance", Alignment: "epoch_utc", SubjectTags: []string{"binance_spot"},
+		Attributes: map[string]string{"market_type": "spot"}, ColumnTypes: cryptoColumnTypes(),
+	}
+	require.NoError(t, catalog.PrepareTarget(ctx, level1Task, level1Params, rawSource))
+	level1ID := taskresult.ResultIDs(level1Task.TaskID).DatasetID
+	level1Dataset := metadata.datasets[level1ID]
+	require.NotNil(t, level1Dataset)
+	require.Equal(t, "spot", level1Dataset.GetAttributes()["market_type"])
+
+	// 2. 以一级合成目标为源建立二级串联合成任务（5m -> 15m），并设置按 market_type 区分的排除名单：
+	//    ETH 仅在 spot 排除（应被过滤）；SOL 仅在 swap 排除（不应被过滤）。
+	level2Params := fmt.Sprintf(`{"source_dataset_id":%q,"source_frequency":"5m","source_series_tag":"venue:binance","target_frequency":"15m"}`, level1ID)
+	require.NoError(t, mgr.Tasks().Create(ctx, domain.CollectionTask{
+		SpaceID: "crypto", TaskID: "task-15m", DataType: "kline_resample", CollectParams: level2Params,
+		Enabled: true, ResultDatasetID: "dataset_task_15m", PrepareState: domain.PrepareStateReady,
+	}))
+	require.NoError(t, mgr.SubjectExclusions().Set(ctx, []store.SubjectExclusion{
+		{SpaceID: "crypto", SubjectID: "ETH", MarketType: "spot", Reason: "现货下架", Caller: "test"},
+		{SpaceID: "crypto", SubjectID: "SOL", MarketType: "swap", Reason: "仅永续下架", Caller: "test"},
+	}))
+	for at := utc("2026-10-21T10:00:00Z"); at.Before(utc("2026-10-21T10:15:00Z")); at = at.Add(5 * time.Minute) {
+		for _, subject := range []string{"BTC", "SOL"} {
+			storage.putSource("crypto", level1ID, subject, "5m", "venue:binance", at, 1, 2, 0.5, 1, 1, 1, 1)
+		}
+	}
+
+	level1AsSource := storagesource.DatasetInfo{
+		DataSourceID: level1Dataset.GetDataSourceId(),
+		Alignment:    level1Dataset.GetAlignment(),
+		SubjectTags:  level1Dataset.GetSubjectTags(),
+		Attributes:   level1Dataset.GetAttributes(),
+		ColumnTypes:  cryptoColumnTypes(),
+	}
+	engine := &Engine{Primary: storage, Markers: storage, State: mgr.Resample(), Now: func() time.Time { return now }}
+	fallback := &Fallback{
+		Tasks:      mgr.Tasks(),
+		Source:     fakeSource{subjects: []string{"BTC", "ETH", "SOL"}, info: level1AsSource},
+		Exclusions: mgr.SubjectExclusions(),
+		Engine:     engine,
+		Config:     FallbackConfig{SpaceID: "crypto", LookbackBars: 1},
+	}
+
+	require.NoError(t, fallback.Tick(ctx, now))
+	require.Len(t, storage.reported, 1)
+	marker := storage.reported[0]
+	require.Equal(t, "complete", marker.GetStatus(), "spot 下被排除的 ETH 不得算进失败名单")
+	require.Equal(t, []string{"BTC", "SOL"}, marker.GetUniverseSubjectIds(), "仅排除 spot 的 ETH，保留 swap 排除的 SOL")
+	require.Empty(t, marker.GetFailedSubjects())
+	require.NotNil(t, storage.target("crypto", "dataset_task_15m", "BTC", "15m", "venue:binance", utc("2026-10-21T10:00:00Z")))
+	require.NotNil(t, storage.target("crypto", "dataset_task_15m", "SOL", "15m", "venue:binance", utc("2026-10-21T10:00:00Z")))
+	require.Nil(t, storage.target("crypto", "dataset_task_15m", "ETH", "15m", "venue:binance", utc("2026-10-21T10:00:00Z")))
 }
 
 func submit(t *testing.T, mgr *store.Store, task *Task, start, end time.Time, subjects []string, now time.Time) store.ResampleJob {

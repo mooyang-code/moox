@@ -342,3 +342,130 @@ func TestSampleLogicalAccountProtectionAgainstConcurrentStructuralChanges(t *tes
 	require.NoError(t, svcMut.sampleLogicalAccount(ctx, logical))
 	require.Equal(t, "0", latest().Equity, "并发移出最后成员归零后，采样事务内复核必须拦截并保持 0")
 }
+
+// S2：AllowDegradedFallback 开启且快照尚无已确认 Equity（如 OKX/币安现货首次 ValueEquity 未成功，或停用/移除凭证失效账户）时，
+// 绝不能返回错误，改为基于快照内的结算币净额 + 稳定币余额 + 未实现盈亏计算退化估值。
+func TestEvaluateLogicalAccountChangeDegradedFallbackWhenSnapshotEquityEmpty(t *testing.T) {
+	ctx := context.Background()
+	s, err := store.Open(filepath.Join(t.TempDir(), "trade.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, s.Close()) })
+
+	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	require.NoError(t, s.Transaction(ctx, func(tx *store.Tx) error {
+		require.NoError(t, tx.UpsertInstrument(store.InstrumentRecord{
+			Exchange: "okx", Environment: "PRODUCTION", MarketType: "spot",
+			ExchangeSymbol: "SOL-USDT", InstrumentID: "SOL-USDT-SPOT",
+			BaseAsset: "SOL", QuoteAsset: "USDT", SettlementAsset: "USDT",
+			Status: "TRADING", ExchangeQuantityStep: "0.01", MinExchangeQuantity: "0.01", PriceTick: "0.01",
+		}))
+		// 账号 1：OKX 快照 Equity 为空，但快照有结算币净额（1000 - 100 = 900）、稳定币 USDC（250）、未实现盈亏（-40），
+		// 以及需要取价的受管现货 SOL（10）。
+		require.NoError(t, tx.CreateTradingAccount(store.TradingAccountRecord{
+			SpaceID: "crypto", TradingAccountID: "ta-okx", Name: "OKX 账户",
+			Exchange: "okx", Markets: []string{"spot", "swap"}, ExecutionMode: "LIVE", Environment: "PRODUCTION",
+			AccountMode: "OKX_UNIFIED", CredentialSecretID: "sec-okx", SettlementAsset: "USDT",
+			Status: "ENABLED", Ready: false, LastSyncAt: now.UnixMilli(),
+			Snapshot: store.TradingAccountSnapshot{
+				Balances: []store.AssetBalance{
+					{Wallet: "UNIFIED", Asset: "USDT", Available: "800", Total: "1000", Borrowed: "100"},
+					{Wallet: "UNIFIED", Asset: "USDC", Available: "250", Total: "250", Borrowed: "0"},
+					{Wallet: "UNIFIED", Asset: "SOL", Available: "10", Total: "10", Borrowed: "0"},
+					{Wallet: "UNIFIED", Asset: "DOGE", Available: "999", Total: "999", Borrowed: "0"}, // 不受管资产不计入
+				},
+				Equity:            "",
+				AvailableFunds:    "800",
+				UsedMargin:        "50",
+				UnrealizedPnL:     "-40",
+				ExchangeUpdatedAt: now.UnixMilli(),
+			},
+		}))
+		require.NoError(t, tx.SeedInstrumentSummaryForTest(store.InstrumentSummaryRecord{
+			SpaceID: "crypto", TradingAccountID: "ta-okx", MarketType: "spot", ExchangeSymbol: "SOL-USDT",
+			InstrumentID: "SOL-USDT-SPOT", Managed: true, Quantity: shared.MustDecimal("10"), Cost: shared.MustDecimal("1500"), LastPrice: shared.MustDecimal("150"),
+		}))
+		// 账号 2：凭证失效从未完成同步，快照完全为空。
+		require.NoError(t, tx.CreateTradingAccount(store.TradingAccountRecord{
+			SpaceID: "crypto", TradingAccountID: "ta-empty", Name: "未同步失效账户",
+			Exchange: "okx", Markets: []string{"spot", "swap"}, ExecutionMode: "LIVE", Environment: "PRODUCTION",
+			CredentialSecretID: "sec-bad", SettlementAsset: "USDT",
+			Status: "ENABLED", Ready: false,
+		}))
+		return tx.CreateLogicalAccount(store.LogicalAccountRecord{
+			SpaceID: "crypto", LogicalAccountID: "la-okx", Name: "OKX 组合",
+			Environment: "PRODUCTION", SettlementAsset: "USDT", PauseSource: store.PauseSourceUser, PauseReason: "测试",
+		})
+	}))
+
+	settings, _, err := fundsettings.ParseDocumentForWrite(fundsettings.Document{
+		StablecoinMargin: map[string]string{"USDT": "0.5", "USDC": "0.5"},
+		MarginCoins:      map[string]string{"BTC": "300"},
+	}, "USDT")
+	require.NoError(t, err)
+
+	// 适配器缺失（模拟凭证失效 / 无会话）：严格模式报错，降级模式不得报错且按快照退化公式估值。
+	svc := &Service{
+		Store:    s,
+		Adapters: stubAdapterRegistry{adapters: map[string]execution.ExecutionAdapter{}},
+		Now:      func() time.Time { return now },
+	}
+
+	_, _, err = svc.EvaluateLogicalAccountChange(ctx, ChangeValuationRequest{
+		SpaceID:               "crypto",
+		LogicalAccountID:      "la-okx",
+		BeforeMemberIDs:       []string{"ta-okx"},
+		BeforeSettings:        settings,
+		AfterMemberIDs:        nil,
+		AfterSettings:         settings,
+		AllowDegradedFallback: false,
+	})
+	require.Error(t, err, "严格模式下受管现货取不到价必须报错")
+
+	beforeVal, afterVal, err := svc.EvaluateLogicalAccountChange(ctx, ChangeValuationRequest{
+		SpaceID:               "crypto",
+		LogicalAccountID:      "la-okx",
+		BeforeMemberIDs:       []string{"ta-okx"},
+		BeforeSettings:        settings,
+		AfterMemberIDs:        nil,
+		AfterSettings:         settings,
+		AllowDegradedFallback: true,
+	})
+	require.NoError(t, err, "AllowDegradedFallback 开启且 snap.Equity 为空时绝不能返回错误")
+	// 结算币净额 (1000 - 100 = 900) + 稳定币 USDC (250 × 1) + 未实现盈亏 (-40) = 1110；组合层保证金币 BTC +300 = 1410。
+	require.Equal(t, "1410", beforeVal.Equity.String())
+	require.Equal(t, "0", afterVal.Equity.String())
+	require.NotNil(t, beforeVal.UnrealizedPnL)
+	require.Equal(t, "-40", beforeVal.UnrealizedPnL.String())
+
+	// 适配器存在但报价失败时同样触发退化估值，不报错。
+	failSvc := &Service{
+		Store:    s,
+		Adapters: stubAdapterRegistry{adapters: map[string]execution.ExecutionAdapter{"ta-okx": &stubSpotAdapter{err: errors.New("auth failed")}}},
+		Now:      func() time.Time { return now },
+	}
+	beforeFail, _, err := failSvc.EvaluateLogicalAccountChange(ctx, ChangeValuationRequest{
+		SpaceID:               "crypto",
+		LogicalAccountID:      "la-okx",
+		BeforeMemberIDs:       []string{"ta-okx"},
+		BeforeSettings:        settings,
+		AfterMemberIDs:        nil,
+		AfterSettings:         settings,
+		AllowDegradedFallback: true,
+	})
+	require.NoError(t, err)
+	require.Equal(t, "1410", beforeFail.Equity.String())
+
+	// 完全空快照的失效账户在移除/停用时也能算出退化值（0 + 保证金币），不阻断 DisableMember/RemoveMember。
+	beforeEmpty, afterEmpty, err := svc.EvaluateLogicalAccountChange(ctx, ChangeValuationRequest{
+		SpaceID:               "crypto",
+		LogicalAccountID:      "la-okx",
+		BeforeMemberIDs:       []string{"ta-empty"},
+		BeforeSettings:        settings,
+		AfterMemberIDs:        nil,
+		AfterSettings:         settings,
+		AllowDegradedFallback: true,
+	})
+	require.NoError(t, err)
+	require.Equal(t, "300", beforeEmpty.Equity.String())
+	require.Equal(t, "0", afterEmpty.Equity.String())
+}

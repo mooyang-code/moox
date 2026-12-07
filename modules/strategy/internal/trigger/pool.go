@@ -138,17 +138,17 @@ func (h *Handler) evaluatePool(ctx context.Context, p *periodContext, key string
 	return &decision, input.Loaded{Boundary: p.boundary, Steps: steps}, nil, nil
 }
 
-// carriedSummary 是策略池 skipped 记录里写的摘要：成员的状态与原因（就绪判断阶段各成员的原因；没有逐成员原因时所有成员都记这条跳过原因），
-// 账本与比例取实例当前的规则状态（跳过的期不动它）。普通策略写空对象；池的状态读不到或无法解析时按空状态写摘要。
-func (h *Handler) carriedSummary(ctx context.Context, p *periodContext, reason, detail string) (json.RawMessage, error) {
+// carriedSummary 是策略池 skipped 记录里写的摘要与需要人工处理的成员列表：成员的状态与原因（就绪判断或求值阶段各成员的原因；
+// 没有逐成员原因时所有成员都记这条跳过原因），账本与比例取实例当前的规则状态（跳过的期不动它）。普通策略写空对象；池的状态读不到或无法解析时按空状态写摘要。
+func (h *Handler) carriedSummary(ctx context.Context, p *periodContext, reason, detail string) (json.RawMessage, []string, error) {
 	rt := p.runtime
 	if rt.pool == nil {
-		return json.RawMessage(`{}`), nil
+		return json.RawMessage(`{}`), nil, nil
 	}
 	var previous engine.State
 	row, found, err := h.Store.GetState(ctx, p.instance.InstanceID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if found && row.SessionID == rt.sessionID {
 		if err := json.Unmarshal(row.StateJSON, &previous); err != nil {
@@ -163,18 +163,26 @@ func (h *Handler) carriedSummary(ctx context.Context, p *periodContext, reason, 
 	}
 	summary, err := pool.SkippedSummary(rt.pool.config, previous, results)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return json.Marshal(engine.Summary{Rules: map[string]engine.RuleSummary{}, Notes: []string{detail}, Pool: summary})
+	raw, err := json.Marshal(engine.Summary{Rules: map[string]engine.RuleSummary{}, Notes: []string{detail}, Pool: summary})
+	if err != nil {
+		return nil, nil, err
+	}
+	return raw, degradedPoolMembers(summary), nil
 }
 
 // degradedMembers 返回带需要人工处理的原因的池成员（成员 id：原因）：成员本期没通过的原因在 degradingReasons 里。普通策略与没有这类成员时为空。
 func degradedMembers(decision engine.Decision) []string {
-	if decision.Summary.Pool == nil {
+	return degradedPoolMembers(decision.Summary.Pool)
+}
+
+func degradedPoolMembers(summary *engine.PoolSummary) []string {
+	if summary == nil {
 		return nil
 	}
 	var degraded []string
-	for _, member := range decision.Summary.Pool.Members {
+	for _, member := range summary.Members {
 		if member.Status != engine.StatusOK && degradingReasons[member.Reason] {
 			degraded = append(degraded, member.ID+"："+member.Reason)
 		}

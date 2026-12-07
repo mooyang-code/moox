@@ -163,7 +163,7 @@ func Initialize(ctx context.Context, s *server.Server, configPath string) (*Runt
 	if err != nil {
 		return nil, fmt.Errorf("initialize collector event bus: %w", err)
 	}
-	registerCollectorBackground(ctx, s, cfg, dbm, marketFetchMetrics, process, bus)
+	registerCollectorBackground(ctx, s, cfg, dbm, marketFetchMetrics, process, bus, life)
 	if err := registerDelistDetection(cfg, dbm, process, bus, svc); err != nil {
 		return nil, err
 	}
@@ -360,14 +360,14 @@ func collectorHealthSnapshot(cfg *Config, dbm *store.Store, state *healthz.State
 // registerCollectorBackground 启动 Collector 的后台任务：K 线重采样与保留期清理。
 // 维护与清理每轮现取管理集合（managedSpaces，与采集计划同一份名单）；合成跨空间通配消费事件，兜底检查覆盖全部已启用的合成任务。
 // 实时行情采集已全部由 SCF 定时器按采集计划触发（见 registerFetchPlanManager），这里不再有任何行情调度。
-func registerCollectorBackground(ctx context.Context, s *server.Server, cfg *Config, dbm *store.Store, metrics *fetchplan.ControlMetrics, process *Runtime, bus *eventBusRuntime) {
+func registerCollectorBackground(ctx context.Context, s *server.Server, cfg *Config, dbm *store.Store, metrics *fetchplan.ControlMetrics, process *Runtime, bus *eventBusRuntime, life *lifecycle.Controller) {
 	if s == nil || cfg == nil || dbm == nil {
 		return
 	}
 	metadataSource := storagesource.NewDatasetSource(storageio.NewGatewayClient(process.gateway))
 	var resample *resampleRuntime
 	if cfg.KlineResample.Enabled {
-		runtime, resampleErr := newResampleRuntime(process, dbm, cfg, metadataSource, bus)
+		runtime, resampleErr := newResampleRuntime(process, dbm, cfg, metadataSource, bus, life)
 		if resampleErr != nil {
 			log.WarnContextf(process.ctx, "collector kline resample disabled: %v", resampleErr)
 		} else {

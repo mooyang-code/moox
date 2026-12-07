@@ -141,12 +141,12 @@ func (p *PortfolioMargin) PlaceOrder(ctx context.Context, request exchange.Order
 	return sub.PlaceOrder(ctx, request)
 }
 
-func (p *PortfolioMargin) CancelOrder(ctx context.Context, key exchange.SymbolKey, clientOrderID string) (exchange.Order, error) {
-	sub, err := p.route(key.Market)
+func (p *PortfolioMargin) CancelOrder(ctx context.Context, req exchange.CancelOrderRequest) (exchange.Order, error) {
+	sub, err := p.route(req.Symbol.Market)
 	if err != nil {
 		return exchange.Order{}, err
 	}
-	return sub.CancelOrder(ctx, key, clientOrderID)
+	return sub.CancelOrder(ctx, req)
 }
 
 func (p *PortfolioMargin) ListRecentFills(ctx context.Context, key exchange.SymbolKey, cursor string) ([]exchange.Fill, string, error) {

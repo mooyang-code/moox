@@ -28,7 +28,9 @@
         <a-table-column title="合计权益" :width="160" align="right">
           <template #cell="{ record }">
             <span class="tx-num">{{ fmtMoney(tagEquity(record)) }}</span>
-            <span v-if="record.settlement_asset" class="tx-muted tx-unit">{{ record.settlement_asset }}</span>
+            <span v-if="tagEquity(record) !== null && record.settlement_asset" class="tx-muted tx-unit">{{
+              record.settlement_asset
+            }}</span>
           </template>
         </a-table-column>
         <a-table-column title="操作" :width="190">
@@ -123,6 +125,7 @@ import { logicalInEnvironment, type Environment } from "@/components/trade-confi
 import { createSubmitScope } from "@/utils/submit-scope";
 import { tagsForEnvironment } from "./account-list";
 import { fmtMoney } from "./shared/format";
+import { parseOptionalNumber } from "./shared/performance-model";
 import DigestSchedulePanel from "./shared/digest-schedule-panel.vue";
 import { checkTagMemberHomogeneity } from "./tag-compare-model";
 
@@ -153,8 +156,8 @@ function tagEquity(tag: PortfolioTag): number | null {
   if (!ids.length) return null;
   let sum = 0;
   for (const id of ids) {
-    const value = Number(logicalById.value.get(id)?.total_equity);
-    if (logicalById.value.get(id)?.total_equity === undefined || !Number.isFinite(value)) return null;
+    const value = parseOptionalNumber(logicalById.value.get(id)?.total_equity);
+    if (value === null) return null;
     sum += value;
   }
   return sum;

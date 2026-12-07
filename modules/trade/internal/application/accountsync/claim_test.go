@@ -176,7 +176,7 @@ func (*missingAdapter) GetOrderByExchangeID(context.Context, exchange.SymbolKey,
 func (*missingAdapter) PlaceOrder(context.Context, exchange.OrderRequest) (exchange.Order, error) {
 	return exchange.Order{}, nil
 }
-func (*missingAdapter) CancelOrder(context.Context, exchange.SymbolKey, string) (exchange.Order, error) {
+func (*missingAdapter) CancelOrder(context.Context, exchange.CancelOrderRequest) (exchange.Order, error) {
 	return exchange.Order{}, nil
 }
 

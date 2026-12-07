@@ -285,6 +285,7 @@ import {
   LIVE_LAG_MS,
   RANGE_OPTIONS,
   TRACE_MINUTES,
+  advanceLiveCursor,
   aroundWindow,
   appendAfter,
   appendClause,
@@ -313,6 +314,7 @@ import {
   stripTimeRange,
   type FacetField,
   type FacetGroup,
+  type LiveCursor,
   type LogBar,
   type LogForm,
   type LogMode,
@@ -334,6 +336,8 @@ interface Shown {
   /** 结构化条件或 LogsQL，二选一。 */
   condition: LogCondition;
   window: LogWindow;
+  /** 实时模式下的扫描水位：首屏倒序查完 [window.startMs, window.endMs) 后从 window.endMs 起按正序续扫。 */
+  live: LiveCursor;
   order: LogOrder;
   custom: boolean;
   /** 按游标翻页（纯过滤）；带管道的查询一次返回全部结果，不能“加载更多”和实时追加。 */
@@ -420,6 +424,7 @@ async function search() {
   const next: Shown = {
     condition: built.condition,
     window,
+    live: { fromMs: window.endMs },
     order: order.value,
     custom: range.value === "custom",
     paged: built.paged
@@ -496,12 +501,11 @@ async function loadMore() {
   }
 }
 
-/** 实时模式：从列表最上面一行的游标起按时间正序取更新的日志，倒过来插到顶部。 */
+/** 实时模式：按扫描水位正序取更新的日志，倒过来插到顶部。 */
 async function pollLive() {
   const view = shown.value;
   if (!view?.paged) return;
-  const newest = rows.value[0];
-  const span = liveRange(newest, view.window.startMs, nowMs());
+  const span = liveRange(view.live.fromMs, nowMs());
   if (!span) return;
   const current = generation;
   try {
@@ -510,13 +514,18 @@ async function pollLive() {
       ...view.condition,
       limit: LIVE_PAGE_SIZE,
       order: "asc",
-      cursor: newest?.cursor
+      ...(view.live.cursor ? { cursor: view.live.cursor } : {})
     });
     if (current !== generation || !live.value) return;
     const merged = prependLive(rows.value, page.rows);
     rows.value = merged.rows;
-    // 列表的行都在这次请求的终点之前：窗口终点跟着推过去，“加载更早”才不会被截在旧终点上。
-    shown.value = { ...view, window: extendWindow(view.window, span.endMs) };
+    const nextLive = advanceLiveCursor(view.live, span, page);
+    // 列表的行都在本次已取完的终点之前：窗口终点跟着推过去，“加载更早”才不会被截在旧终点上。
+    shown.value = {
+      ...view,
+      window: extendWindow(view.window, nextLive.windowEndMs),
+      live: nextLive.cursor
+    };
     if (merged.trimmed) hasMore.value = true;
     error.value = "";
   } catch (err) {

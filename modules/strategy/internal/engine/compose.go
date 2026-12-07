@@ -7,9 +7,10 @@ import (
 
 // ComposeTargets 把已按（标的|市场）合成的权重套上组合约束（max_weight 截断、保持目标预留预算、现货预算、leverage 缩小，见 applyPortfolio），
 // 返回 ok 决策：目标、摘要（gross、net、换手与说明）与只含目标的 State。策略池用它把“比例 × 成员目标”的合成结果交给与普通策略同一套约束。
-// mode 是池的有效市场模式（成员市场的并集）；frozen 是需要保持持仓的标的（成员因市场不可用或只缺上一根冻结的并集），保持上期池目标的权重。
+// mode 是池的有效市场模式（成员市场的并集）；frozenKeys 是需要保持持仓的（标的|市场）键（成员因市场不可用、停牌或只缺上一根冻结的并集），
+// 按键保持上期池目标的权重，不影响同一个标的在另一个市场的调仓或新开仓。
 // groups 是各成员的分组目标（比例 × 成员目标，键与 contributions 相同），portfolio.limits 的超限转移按它分配。
-func ComposeTargets(portfolio dsl.Portfolio, mode dsl.Market, contributions map[string]quant.Decimal, groups map[string]map[string]quant.Decimal, frozen map[string]struct{}, previous State) (Decision, error) {
+func ComposeTargets(portfolio dsl.Portfolio, mode dsl.Market, contributions map[string]quant.Decimal, groups map[string]map[string]quant.Decimal, frozenKeys map[string]struct{}, previous State) (Decision, error) {
 	decision := Decision{
 		Status:  StatusOK,
 		State:   State{Targets: map[string]string{}},
@@ -19,7 +20,7 @@ func ComposeTargets(portfolio dsl.Portfolio, mode dsl.Market, contributions map[
 	for key, weight := range contributions {
 		merged[key] = weight
 	}
-	if err := applyPortfolio(&decision, portfolio, mode, merged, groups, frozen, nil, previous, indexHeld(previous), poolTolerance(portfolio)); err != nil {
+	if err := applyPortfolio(&decision, portfolio, mode, merged, groups, nil, frozenKeys, previous, nil, poolTolerance(portfolio)); err != nil {
 		return Decision{}, err
 	}
 	return decision, nil
@@ -34,13 +35,13 @@ func poolTolerance(portfolio dsl.Portfolio) quant.Decimal {
 	return noise
 }
 
-// HeldSubjects 返回成员目标里带保持标记的标的（成员因市场不可用或只缺上一根冻结的标的）。
-func HeldSubjects(targets []Target) []string {
-	var ids []string
+// HeldKeys 返回成员目标里带保持标记的（标的|市场）键（成员因市场不可用、停牌或只缺上一根冻结的键）。
+func HeldKeys(targets []Target) []string {
+	var keys []string
 	for _, target := range targets {
 		if target.Hold {
-			ids = append(ids, target.InstrumentID)
+			keys = append(keys, TargetKey(target.InstrumentID, target.Market))
 		}
 	}
-	return ids
+	return keys
 }

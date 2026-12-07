@@ -12,7 +12,7 @@ moox-cli udf new <名称>               # 空目录生成工作区；已有工�
 git add -A && git commit              # 先提交：build 把当前提交号记进包，publish 要求工作区干净、HEAD 就是这个提交
 moox-cli udf build [<名称>]           # 源码扫描 → clippy(-D warnings) → 原生测试 → 编译 → 模块检查 → 一致性测试 → dist/<名称>-<哈希>.udfpkg
 moox-cli udf publish dist/<名称>-<哈希>.udfpkg      # 服务端复核并重跑同一套测试、比对输出摘要；存为不可变版本（未启用）
-moox-cli udf preview <名称>@<哈希> --spec <因子定义文件> --task-id <因子任务> [--subjects BTC,ETH --periods 20]
+moox-cli udf preview <名称>@<哈希> --space-id <空间> --spec <因子定义文件> --task-id <因子任务> [--subjects BTC,ETH --periods 20]
 moox-cli udf activate <名称>@<哈希>             # 默认只给影响清单与前提检查，不修改；确认后加 --yes 才切换
 ```
 

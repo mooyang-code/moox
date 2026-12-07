@@ -334,4 +334,57 @@ describe("home page", () => {
     expect(seedLines[1].text()).toContain("A 股市场 ·");
     expect(seedLines[1].text()).toContain("已完成 5/8 分块");
   });
+
+  it("首次成功加载后，后续刷新 Monitor 报错时，数据新鲜度与主机工作台磁贴显示不可用而非残留旧数据或正常文案", async () => {
+    ctx.overview.hosts = Array.from({ length: 5 }, (_, i) => ({
+      host_id: `h${i}`,
+      hostname: `vm-${i}`,
+      status: "degraded",
+      cpu_available: true,
+      cpu_percent: 90
+    }));
+    ctx.overview.pipeline = [
+      {
+        name: "存储",
+        datasets: Array.from({ length: 6 }, (_, i) => ({
+          producer: "storage",
+          dataset_id: `ds_${i}`,
+          display_name: `数据集 ${i}`,
+          frequency: "1m",
+          status: "degraded",
+          waiting_bars: 5,
+          overdue_seconds: "300"
+        }))
+      }
+    ];
+    const wrapper = await render();
+    expect(wrapper.find('[aria-label="数据新鲜度"]').text()).toContain("数据集 0");
+    expect(wrapper.find('[aria-label="数据新鲜度"]').text()).toContain("另有 2 项");
+    expect(wrapper.find('[aria-label="主机工作台"]').text()).toContain("vm-0");
+    expect(wrapper.find('[aria-label="主机工作台"]').text()).toContain("另有 2 台");
+
+    // 后续刷新 Monitor 失败：overview 仍持有旧值，两张磁贴必须切到“监控数据暂不可用”且不残留旧行或折叠链接
+    vi.mocked(monitorApi.getOverview).mockRejectedValueOnce(new Error("monitor timeout"));
+    await wrapper.find(".banner .refresh").trigger("click");
+    await flushPromises();
+    await flushPromises();
+
+    const freshnessTile = wrapper.find('[aria-label="数据新鲜度"]');
+    const hostTile = wrapper.find('[aria-label="主机工作台"]');
+    expect(freshnessTile.text()).toContain("监控数据暂不可用");
+    expect(freshnessTile.text()).not.toContain("数据集 0");
+    expect(freshnessTile.text()).not.toContain("没有需要关注的数据链路");
+    expect(freshnessTile.text()).not.toContain("另有");
+    expect(hostTile.text()).toContain("监控数据暂不可用");
+    expect(hostTile.text()).not.toContain("vm-0");
+    expect(hostTile.text()).not.toContain("没有需要关注的主机");
+    expect(hostTile.text()).not.toContain("另有");
+
+    // 再次刷新恢复正常：重新展示监控数据
+    await wrapper.find(".banner .refresh").trigger("click");
+    await flushPromises();
+    await flushPromises();
+    expect(wrapper.find('[aria-label="数据新鲜度"]').text()).toContain("数据集 0");
+    expect(wrapper.find('[aria-label="主机工作台"]').text()).toContain("vm-0");
+  });
 });

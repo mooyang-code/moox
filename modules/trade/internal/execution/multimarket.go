@@ -103,12 +103,12 @@ func (m *MultiMarket) GetOrder(ctx context.Context, key exchange.SymbolKey, clie
 	return adapter.GetOrder(ctx, key, clientOrderID)
 }
 
-func (m *MultiMarket) CancelOrder(ctx context.Context, key exchange.SymbolKey, clientOrderID string) (exchange.Order, error) {
-	adapter, err := m.route(key.Market)
+func (m *MultiMarket) CancelOrder(ctx context.Context, req exchange.CancelOrderRequest) (exchange.Order, error) {
+	adapter, err := m.route(req.Symbol.Market)
 	if err != nil {
 		return exchange.Order{}, err
 	}
-	return adapter.CancelOrder(ctx, key, clientOrderID)
+	return adapter.CancelOrder(ctx, req)
 }
 
 func (m *MultiMarket) PlaceOrder(ctx context.Context, request exchange.OrderRequest) (exchange.Order, error) {

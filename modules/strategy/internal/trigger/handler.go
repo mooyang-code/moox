@@ -377,18 +377,20 @@ func (h *Handler) process(ctx context.Context, loader Loader, instance store.Ins
 		// 迟到周期（有效期已过）不发目标，但仍求值并只推进规则状态：状态是逐期累积的（holding 的批次、hold 的入场序号与冷却、持仓集合），跳过会让后续周期的状态缺口。
 		detail := fmt.Sprintf("有效期 %s 已过", period.BarEndLabel(calendar, bar, validUntil))
 		if ready.Reason != "" {
-			return h.commitSkipped(ctx, p, store.SkipExpired, detail)
+			lateReason, lateDetail := lateSkipReason(store.SkipExpired, detail, ready.Reason, ready.Detail)
+			return h.commitSkipped(ctx, p, lateReason, lateDetail)
 		}
 		return h.advanceState(ctx, p, ready, store.SkipExpired, detail)
 	}
-	if mode == ModeCatchup && ready.Reason != readiness.ReasonFactorChanged {
+	if mode == ModeCatchup {
 		// 追赶中的周期统一记为 catchup（附上 readiness 的结论供排查）：它们的作用是留下因子指纹，让放行后的第一个周期有相邻记录；
 		// 追赶期的周期也求值、推进规则状态（不发目标），不然放行后的持仓状态就缺了追赶期里的变化；
-		// 因子定义变了（factor_changed）仍按原因记录，那需要人工重新启用实例。
+		// 需要人工处理的原因（如 factor_changed、config_error）按 lateSkipReason 保留自己的原因码。
 		if ready.Reason == "" {
 			return h.advanceState(ctx, p, ready, store.SkipCatchup, "恢复追赶：不发目标，只推进规则状态")
 		}
-		return h.commitSkipped(ctx, p, store.SkipCatchup, "恢复追赶：只记录周期，不求值、不发目标（"+ready.Reason+"："+ready.Detail+"）")
+		lateReason, lateDetail := lateSkipReason(store.SkipCatchup, "恢复追赶：只记录周期，不求值、不发目标", ready.Reason, ready.Detail)
+		return h.commitSkipped(ctx, p, lateReason, lateDetail)
 	}
 	if ready.Reason != "" {
 		return h.commitSkipped(ctx, p, ready.Reason, ready.Detail)
@@ -648,6 +650,12 @@ func lateSkipReason(late, lateDetail, actual, actualDetail string) (string, stri
 func (h *Handler) commitStateOnly(ctx context.Context, p *periodContext, decision engine.Decision, loaded input.Loaded, reason, detail string) error {
 	if decision.Status != engine.StatusOK {
 		// 求值出的跳过：原因与摘要里的说明都带上（要人工处理的原因保留自己的原因码，详见 lateSkipReason）。
+		if decision.Summary.Pool != nil && len(p.memberResults) == 0 {
+			p.memberResults = make([]pool.MemberResult, 0, len(decision.Summary.Pool.Members))
+			for _, member := range decision.Summary.Pool.Members {
+				p.memberResults = append(p.memberResults, pool.MemberResult{ID: member.ID, Reason: member.Reason, Detail: member.Detail})
+			}
+		}
 		lateReason, lateDetail := lateSkipReason(reason, detail, decision.SkipReason, strings.Join(decision.Summary.Notes, "；"))
 		return h.commitSkipped(ctx, p, lateReason, lateDetail)
 	}
@@ -656,6 +664,7 @@ func (h *Handler) commitStateOnly(ctx context.Context, p *periodContext, decisio
 	if err != nil {
 		return h.commitSkipped(ctx, p, upstream.SkipConfigError, err.Error())
 	}
+	degraded := degradedMembers(decision)
 	decision.Status, decision.SkipReason, decision.Targets = engine.StatusSkipped, reason, nil
 	result, _, _, err := h.buildResult(ctx, p, decision, loaded)
 	if err != nil {
@@ -666,7 +675,7 @@ func (h *Handler) commitStateOnly(ctx context.Context, p *periodContext, decisio
 	if result.InputJSON, err = json.Marshal(record); err != nil {
 		return err
 	}
-	return h.commitSkippedResult(ctx, p, result, state, reason, detail)
+	return h.commitSkippedResult(ctx, p, result, state, reason, detail, degraded)
 }
 
 // buildResult 把决策转成存储行与求值之后的规则状态（随结果同事务写进实例的状态行）；ok 且绑定账户的结果携带目标事件。
@@ -734,7 +743,7 @@ func (h *Handler) commitSkipped(ctx context.Context, p *periodContext, reason, d
 	if err != nil {
 		return err
 	}
-	summary, err := h.carriedSummary(ctx, p, reason, detail)
+	summary, degraded, err := h.carriedSummary(ctx, p, reason, detail)
 	if err != nil {
 		return err
 	}
@@ -744,11 +753,11 @@ func (h *Handler) commitSkipped(ctx context.Context, p *periodContext, reason, d
 		InputJSON: inputJSON, TargetsJSON: json.RawMessage(`[]`), SummaryJSON: summary,
 		PublishStatus: store.PublishNone, CreatedAt: h.now(),
 	}
-	return h.commitSkippedResult(ctx, p, result, nil, reason, detail)
+	return h.commitSkippedResult(ctx, p, result, nil, reason, detail, degraded)
 }
 
 // commitSkippedResult 写入已构造好的 skipped 记录；state 非空时是求值推进后的规则状态，同事务写入。实例已停用时视为无事可做。
-func (h *Handler) commitSkippedResult(ctx context.Context, p *periodContext, result store.Result, state json.RawMessage, reason, detail string) error {
+func (h *Handler) commitSkippedResult(ctx context.Context, p *periodContext, result store.Result, state json.RawMessage, reason, detail string, degraded []string) error {
 	_, created, err := h.Store.CommitResult(ctx, store.CommitRequest{Result: result, State: state, ClearState: p.clearState && len(state) == 0, Now: h.now()})
 	if err != nil {
 		if errors.Is(err, store.ErrResultInstanceNotActive) {
@@ -766,7 +775,7 @@ func (h *Handler) commitSkippedResult(ctx context.Context, p *periodContext, res
 	}
 	if created {
 		h.observe(ctx, p.instance, p.input.Bar, p.boundary.StorageStart, p.boundary.BarEnd, store.StatusSkipped, reason)
-		h.updateHealth(ctx, p.instance.InstanceID, p.runtime.sessionID, store.StatusSkipped, reason, nil)
+		h.updateHealth(ctx, p.instance.InstanceID, p.runtime.sessionID, store.StatusSkipped, reason, degraded)
 		h.logf(withResultID(ctx, result.ResultID), "实例 %s 周期 %s 跳过（%s）：%s", p.instance.InstanceID, p.boundary.BarEnd.Format(time.RFC3339), reason, detail)
 	}
 	return nil

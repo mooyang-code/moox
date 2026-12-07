@@ -69,7 +69,7 @@ func (a *delistedSwapAdapter) GetOrderByExchangeID(ctx context.Context, key exch
 func (*delistedSwapAdapter) PlaceOrder(context.Context, exchange.OrderRequest) (exchange.Order, error) {
 	return exchange.Order{}, nil
 }
-func (*delistedSwapAdapter) CancelOrder(context.Context, exchange.SymbolKey, string) (exchange.Order, error) {
+func (*delistedSwapAdapter) CancelOrder(context.Context, exchange.CancelOrderRequest) (exchange.Order, error) {
 	return exchange.Order{}, nil
 }
 

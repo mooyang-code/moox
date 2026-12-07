@@ -68,14 +68,14 @@ func (d *LocalDispatcher) Forward(ctx context.Context, service, method string, s
 	// Enforce ACL here as well as at the browser route. Direct callers cannot
 	// bypass it by using a generated service name or a registered handler.
 	if !d.catalog.Allowed("console", service, method) {
-		return nil, errs.New(errs.RetServerAuthFail, "console method is not allowed")
+		return nil, errs.NewFrameError(errs.RetServerAuthFail, "console method is not allowed")
 	}
 	entry, ok := d.methods["/"+service+"/"+method]
 	if !ok {
-		return nil, errs.New(errs.RetServerNoService, "local Admin method is not registered")
+		return nil, errs.NewFrameError(errs.RetServerNoService, "local Admin method is not registered")
 	}
 	if serialization != codec.SerializationTypeJSON {
-		return nil, errs.New(errs.RetServerDecodeFail, "console requires JSON serialization")
+		return nil, errs.NewFrameError(errs.RetServerDecodeFail, "console requires JSON serialization")
 	}
 	spec, _ := d.catalog.Service(service)
 	limit := spec.BodyLimit()
@@ -92,12 +92,12 @@ func (d *LocalDispatcher) Forward(ctx context.Context, service, method string, s
 	message.WithSerializationType(serialization)
 	defer func() {
 		if recover() != nil {
-			response, err = nil, errs.New(errs.RetServerSystemErr, "local Admin handler failed")
+			response, err = nil, errs.NewFrameError(errs.RetServerSystemErr, "local Admin handler failed")
 		}
 	}()
 	value, err := entry.handler.Func(entry.implementation, ctx, func(request any) (filter.ServerChain, error) {
 		if err := codec.Unmarshal(serialization, body, request); err != nil {
-			return nil, errs.New(errs.RetServerDecodeFail, "invalid console JSON request")
+			return nil, errs.NewFrameError(errs.RetServerDecodeFail, "invalid console JSON request")
 		}
 		return entry.filters, nil
 	})

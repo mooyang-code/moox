@@ -58,6 +58,14 @@ func (a recoveryQueryAdapter) GetOrder(ctx context.Context, symbol exchange.Symb
 	}
 	return a.adapterStub.GetOrder(ctx, symbol, id)
 }
+func (a recoveryQueryAdapter) GetOrderByExchangeID(ctx context.Context, symbol exchange.SymbolKey, id string) (exchange.Order, error) {
+	if a.wait {
+		a.getCalls++
+		<-ctx.Done()
+		return exchange.Order{}, ctx.Err()
+	}
+	return a.adapterStub.GetOrderByExchangeID(ctx, symbol, id)
+}
 
 func TestRecoverCancelQueriesBeforeAnyMutation(t *testing.T) {
 	for _, path := range []string{"timeout", "filled", "open"} {
@@ -93,4 +101,71 @@ func TestRecoverCancelQueriesBeforeAnyMutation(t *testing.T) {
 			require.NotEqual(t, "0", stored.RemainingReservedQuantity)
 		})
 	}
+}
+
+func TestCancelAndRecoverCancelPreferExchangeOrderID(t *testing.T) {
+	t.Run("prefers-exchange-order-id", func(t *testing.T) {
+		s, db, a := newTestService(t)
+		s.Syncer = &syncerStub{}
+		spec := testSpec(s.now())
+		pending, err := s.Place(context.Background(), "space-1", spec)
+		require.NoError(t, err)
+		submitted, err := s.Submit(context.Background(), "space-1", string(pending.ID))
+		require.NoError(t, err)
+		require.NotEmpty(t, submitted.ExchangeOrderID)
+
+		// 模拟外部导入的无 clOrdId 挂单（本地占位 ClientOrderID + 真实 ExchangeOrderID）。
+		require.NoError(t, db.DBForTest().Exec(
+			"UPDATE t_trade_orders SET c_client_order_id = ?, c_exchange_order_id = ?, c_owner_type = 'EXTERNAL' WHERE c_order_id = ?",
+			"external-swap-BTC-USDT-1752588852617379840", "1752588852617379840", string(pending.ID),
+		).Error)
+
+		_, err = s.Cancel(context.Background(), "space-1", string(pending.ID))
+		require.NoError(t, err)
+		require.Equal(t, "1752588852617379840", a.lastCancelReq.ExchangeOrderID)
+		require.Equal(t, "external-swap-BTC-USDT-1752588852617379840", a.lastCancelReq.ClientOrderID)
+
+		// 进入 CANCEL_UNKNOWN 后恢复：优先调 GetOrderByExchangeID，不走 GetOrder；若仍挂着则继续按 ExchangeOrderID 撤单。
+		setStoredOrderState(t, db, string(pending.ID), orderdomain.CancelUnknown, s.now())
+		a.getResult = exchange.Order{
+			Market:          exchange.MarketTypeSwap,
+			ExchangeOrderID: "1752588852617379840",
+			Status:          exchange.OrderStatusOpen,
+		}
+		_, err = s.RecoverCancel(context.Background(), "space-1", string(pending.ID))
+		require.NoError(t, err)
+		require.Equal(t, 1, a.getByExchangeCalls, "有 ExchangeOrderID 时 RecoverCancel 必须走 GetOrderByExchangeID")
+		require.Zero(t, a.getByClientCalls, "有 ExchangeOrderID 时不得退回按伪 ClientOrderID 查单")
+		require.Equal(t, "1752588852617379840", a.lastGetExchangeID)
+		require.Equal(t, "1752588852617379840", a.lastCancelReq.ExchangeOrderID)
+	})
+
+	t.Run("falls-back-to-client-order-id-when-exchange-id-empty", func(t *testing.T) {
+		s, db, a := newTestService(t)
+		s.Syncer = &syncerStub{}
+		spec := testSpec(s.now())
+		pending, err := s.Place(context.Background(), "space-1", spec)
+		require.NoError(t, err)
+		_, err = s.Submit(context.Background(), "space-1", string(pending.ID))
+		require.NoError(t, err)
+
+		// 清空 ExchangeOrderID 并置为 CANCEL_UNKNOWN：RecoverCancel 回退按 ClientOrderID 查单。
+		require.NoError(t, db.DBForTest().Exec(
+			"UPDATE t_trade_orders SET c_exchange_order_id = '' WHERE c_order_id = ?",
+			string(pending.ID),
+		).Error)
+		setStoredOrderState(t, db, string(pending.ID), orderdomain.CancelUnknown, s.now())
+		a.getResult = exchange.Order{
+			Market:          exchange.MarketTypeSwap,
+			ExchangeOrderID: "discovered-ex-id",
+			ClientOrderID:   spec.ClientOrderID,
+			Status:          exchange.OrderStatusOpen,
+		}
+		_, err = s.RecoverCancel(context.Background(), "space-1", string(pending.ID))
+		require.NoError(t, err)
+		require.Zero(t, a.getByExchangeCalls)
+		require.Equal(t, 1, a.getByClientCalls)
+		require.Equal(t, spec.ClientOrderID, a.lastGetClientID)
+		require.Equal(t, "discovered-ex-id", a.lastCancelReq.ExchangeOrderID, "查单补回的 ExchangeOrderID 透传给补发撤单")
+	})
 }

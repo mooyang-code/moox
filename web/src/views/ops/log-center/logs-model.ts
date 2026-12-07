@@ -458,12 +458,45 @@ export function extendWindow(window: LogWindow, endMs: number): LogWindow {
   return endMs > window.endMs ? { startMs: window.startMs, endMs } : window;
 }
 
+/** 实时模式下的扫描水位：下次从 [fromMs, nowMs - LIVE_LAG_MS) 中 cursor 之后按时间正序取。 */
+export interface LiveCursor {
+  fromMs: number;
+  cursor?: string;
+}
+
 /**
- * 实时模式下一次请求的范围：从列表最新一行（它的游标之后）或窗口起点开始，到 nowMs − LIVE_LAG_MS 为止；
- * 范围为空（最新一行比这还新）时返回 null，这一轮不请求。
+ * 实时模式下一次请求的范围：从上次推进到的扫描起点起，到现在减去等待时间为止；范围为空时不请求。
  */
-export function liveRange(newest: LogRow | undefined, windowStartMs: number, nowMs: number): LogWindow | null {
-  const startMs = toInstantMs(newest?.logged_at) ?? windowStartMs;
+export function liveRange(fromMs: number, nowMs: number): LogWindow | null {
   const endMs = nowMs - LIVE_LAG_MS;
-  return endMs > startMs ? { startMs, endMs } : null;
+  return endMs > fromMs ? { startMs: fromMs, endMs } : null;
+}
+
+/**
+ * 实时请求返回一页后推进扫描水位（对齐 CLI logs tail）：
+ * - !page.has_more 时 [span.startMs, span.endMs) 已全部取完（即使返回 0 行），将起点推到 span.endMs 并清空旧游标，
+ *   避免无新匹配行时反复重扫历史区间；
+ * - page.has_more === true 时还有未取完的日志，绝不推进到 span.endMs 跳过未取完的日志，改按本页最后一行（正序最新）续扫。
+ */
+export function advanceLiveCursor(
+  current: LiveCursor,
+  span: LogWindow,
+  page: Pick<LogQueryRsp, "rows" | "has_more" | "next_cursor">
+): { cursor: LiveCursor; windowEndMs: number } {
+  if (!page.has_more) {
+    return { cursor: { fromMs: span.endMs }, windowEndMs: span.endMs };
+  }
+  const rows = page.rows ?? [];
+  const last = rows[rows.length - 1];
+  if (!last) {
+    return { cursor: current, windowEndMs: current.fromMs };
+  }
+  const lastMs = toInstantMs(last.logged_at);
+  return {
+    cursor: {
+      fromMs: lastMs ?? current.fromMs,
+      cursor: last.cursor || page.next_cursor || current.cursor
+    },
+    windowEndMs: lastMs !== null ? lastMs + 1 : span.endMs
+  };
 }
