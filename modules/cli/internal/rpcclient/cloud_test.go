@@ -5,11 +5,13 @@ import (
 	"crypto/md5"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"testing"
+	"time"
 
 	collectorpb "github.com/mooyang-code/moox/modules/collector/proto/collectorgen"
 
@@ -103,6 +105,92 @@ func TestUploadPackageInitPutsAndCompletes(t *testing.T) {
 
 func TestPackageUploadClientHasBoundedTimeout(t *testing.T) {
 	assert.Equal(t, packageUploadTimeout, newPackageUploadHTTPClient().Timeout)
+}
+
+// 上传直连 COS，不看 HTTP(S)_PROXY：本机代理多半是为访问境外服务设的，经它转发 MB 级的 PUT 会一直卡到超时。
+// 不能靠“设环境变量再上传”来测：Go 对回环地址不走代理，读环境变量的结果也只缓存一次，那样的测试不修也能过。
+func TestPackageUploadClientIgnoresEnvProxy(t *testing.T) {
+	transport, ok := newPackageUploadHTTPClient().Transport.(*http.Transport)
+	require.True(t, ok)
+	assert.Nil(t, transport.Proxy)
+}
+
+// uploadPackageTo 让 Init 返回指定的上传地址，再走一遍 UploadPackage（Init 之后的失败不会走到 Complete）。
+func uploadPackageTo(t *testing.T, uploadURL string) error {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{
+		"ret_info":   map[string]any{"code": 0},
+		"package":    map[string]any{"package_id": "pkg-1", "status": "pending"},
+		"upload_url": uploadURL,
+	})
+	require.NoError(t, err)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/api/admin/collector/InitPackageUpload", r.URL.Path)
+		_, _ = w.Write(body)
+	}))
+	defer server.Close()
+	_, err = collectorTestClient(server).UploadPackage(context.Background(), &collectorpb.InitPackageUploadReq{
+		PackageName: "moox-collector-plan", Version: "v1", Runtime: "Go1", Filename: "pkg.zip",
+	}, []byte("zip-bytes"))
+	return err
+}
+
+// 上传失败的报错不能带出预签名地址的查询串：q-ak 是腾讯云 SecretId，q-signature 是签名，
+// 报错会进终端、Agent 上下文和日志。只保留主机与路径；错误码、超时原因照常保留，错误链也不断。
+func TestUploadPackageErrorsDoNotLeakPresignedQuery(t *testing.T) {
+	const query = "?q-sign-algorithm=sha1&q-ak=AKIDTESTSECRETID&q-sign-time=1700000000;1700003600" +
+		"&q-key-time=1700000000;1700003600&q-header-list=host&q-url-param-list=&q-signature=0123456789abcdef"
+
+	release := make(chan struct{})
+	slow := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer slow.Close()
+	defer close(release)
+	forbidden := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte("<Error><Code>SignatureDoesNotMatch</Code></Error>"))
+	}))
+	defer forbidden.Close()
+	refused := httptest.NewServer(http.NotFoundHandler())
+	refusedURL := refused.URL
+	refused.Close()
+
+	cases := []struct {
+		name      string
+		uploadURL string
+		// timeout 非 0 时把上传客户端的总超时改成它，用来稳定地构造“等响应头超时”。
+		timeout time.Duration
+		want    []string
+	}{
+		{"连接被拒", refusedURL + "/pkg.zip" + query, 0, []string{"上传到 COS 失败", refusedURL + "/pkg.zip", "connection refused"}},
+		{"总超时", slow.URL + "/pkg.zip" + query, 200 * time.Millisecond, []string{"上传到 COS 失败", slow.URL + "/pkg.zip", "Client.Timeout exceeded"}},
+		{"状态码错误", forbidden.URL + "/pkg.zip" + query, 0, []string{"上传到 COS 失败", "状态码 403", "SignatureDoesNotMatch"}},
+		{"地址无法解析", "http://[::1/pkg.zip" + query, 0, []string{"上传到 COS 失败", "http://[::1/pkg.zip", "missing ']' in host"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.timeout > 0 {
+				original := newPackageUploadHTTPClient
+				newPackageUploadHTTPClient = func() *http.Client { return &http.Client{Timeout: tc.timeout} }
+				t.Cleanup(func() { newPackageUploadHTTPClient = original })
+			}
+			err := uploadPackageTo(t, tc.uploadURL)
+			require.Error(t, err)
+			for _, leaked := range []string{"q-ak=", "q-signature=", "q-sign-algorithm=", "q-sign-time=", "AKIDTESTSECRETID", "0123456789abcdef"} {
+				assert.NotContains(t, err.Error(), leaked)
+			}
+			for _, want := range tc.want {
+				assert.ErrorContains(t, err, want)
+			}
+			if tc.name == "总超时" {
+				assert.True(t, errors.Is(err, context.DeadlineExceeded), "去掉签名参数后错误链要还能认出超时：%v", err)
+			}
+		})
+	}
 }
 
 // 删除结果带命名空间：同名函数在两个命名空间里的副本是两条结果。
