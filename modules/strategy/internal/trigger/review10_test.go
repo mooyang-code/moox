@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/mooyang-code/moox/modules/strategy/internal/engine"
+	"github.com/mooyang-code/moox/modules/strategy/internal/readiness"
 	"github.com/mooyang-code/moox/modules/strategy/internal/store"
 	"github.com/mooyang-code/moox/modules/strategy/internal/upstream"
 )
@@ -127,5 +128,39 @@ func TestExpiredPeriodWithoutUsableMarketRecordsExpired(t *testing.T) {
 	}
 	if detail := skipDetail(t, got); !strings.Contains(detail, upstream.SkipMarketFailed) {
 		t.Fatalf("说明里要带输入层给出的原因：%q", detail)
+	}
+}
+
+// S6：迟到周期在就绪判断阶段失败时与求值阶段共用 lateSkipReason 口径：
+// 需要人工处理的原因（factor_changed）保留自己的原因码并标 degraded；非人工处理的原因记 expired 并把原原因写进说明。
+func TestExpiredPeriodReadinessFailureUsesLateSkipReason(t *testing.T) {
+	// 1. factor_changed 不能被 expired 吞掉，实例必须标 degraded。
+	h := newHarness(t, rankDSL, nil)
+	h.frame(1, map[string]map[string]float64{"A": {"m": 1}})
+	h.now = barStart(1).Add(10 * time.Hour) // 远超有效期
+	message, payload := h.event(1, map[string]string{"f": "h_changed"})
+	expectAck(t, h.handler.Handle(context.Background(), message, payload))
+	changed := h.resultAt(1)
+	if changed.Status != store.StatusSkipped || changed.SkipReason != readiness.ReasonFactorChanged {
+		t.Fatalf("迟到周期的 factor_changed 应保留原因码：%+v", changed)
+	}
+	if instance, _ := h.repo.GetInstance(context.Background(), "i1"); instance.Health != store.HealthDegraded {
+		t.Fatalf("迟到周期的 factor_changed 应标记 degraded：%s", instance.Health)
+	}
+
+	// 2. previous_version_unknown 属于非人工处理原因：原因码记 expired，说明里带原始原因。
+	prev := newHarness(t, previousBarDSL, nil)
+	prev.frame(1, map[string]map[string]float64{"A": {"m": 2, "prev_m": 1}})
+	prev.now = barStart(1).Add(10 * time.Hour)
+	expectAck(t, prev.deliver(1))
+	unknown := prev.resultAt(1)
+	if unknown.Status != store.StatusSkipped || unknown.SkipReason != store.SkipExpired {
+		t.Fatalf("迟到周期的 previous_version_unknown 应记 expired：%+v", unknown)
+	}
+	if detail := skipDetail(t, unknown); !strings.Contains(detail, readiness.ReasonPreviousVersionUnknown) {
+		t.Fatalf("迟到周期的说明应包含就绪失败原因：%q", detail)
+	}
+	if instance, _ := prev.repo.GetInstance(context.Background(), "i1"); instance.Health != store.HealthOK {
+		t.Fatalf("非人工处理原因不应标 degraded：%s", instance.Health)
 	}
 }

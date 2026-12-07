@@ -8,6 +8,7 @@ import {
   buildPerfChartSpec,
   drawdownClass,
   fmtDrawdown,
+  parseOptionalNumber,
   perfRangeBounds
 } from "./performance-model";
 
@@ -59,6 +60,19 @@ const samplePerf: GetPortfolioPerformanceRsp = {
 };
 
 describe("performance-model", () => {
+  it("parses optional numbers while treating empty or blank protojson strings as null", () => {
+    expect(parseOptionalNumber(undefined)).toBeNull();
+    expect(parseOptionalNumber(null)).toBeNull();
+    expect(parseOptionalNumber("")).toBeNull();
+    expect(parseOptionalNumber("   ")).toBeNull();
+    expect(parseOptionalNumber("NaN")).toBeNull();
+    expect(parseOptionalNumber("Infinity")).toBeNull();
+    expect(parseOptionalNumber("0")).toBe(0);
+    expect(parseOptionalNumber(0)).toBe(0);
+    expect(parseOptionalNumber("1.25")).toBe(1.25);
+    expect(parseOptionalNumber("-0.5")).toBe(-0.5);
+  });
+
   it("formats non-negative backend drawdown ratios as negative percentages without plus sign", () => {
     expect(fmtDrawdown("0.15")).toBe("-15.00%");
     expect(fmtDrawdown("-0.15")).toBe("-15.00%");

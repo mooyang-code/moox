@@ -140,6 +140,7 @@ import {
   fmtDrawdown,
   fmtNav,
   fmtRatio,
+  parseOptionalNumber,
   perfRangeBounds,
   type CompareView,
   type ComparisonSeriesInput,
@@ -192,8 +193,7 @@ const colorOf = (key: string) => colors.value.get(key);
 function navOf(option: (typeof compareOptions.value)[number]): number | null {
   if (option.nav !== null) return option.nav;
   const loaded = loadedResults.value.find(item => item.option.key === option.key);
-  const nav = Number(loaded?.perf.current_nav);
-  return loaded && loaded.perf.current_nav !== undefined && Number.isFinite(nav) ? nav : null;
+  return parseOptionalNumber(loaded?.perf.current_nav);
 }
 
 const chartTitle = computed(() => (view.value === "nav" ? "单位净值" : view.value === "drawdown" ? "水下回撤" : "累计收益率"));

@@ -92,7 +92,7 @@ func TestRecordedSpotOrders(t *testing.T) {
 	}
 
 	// 撤单回执的 clientOrderId 是撤单请求自己的单号，返回值必须是被撤订单的单号；部分成交后撤销。
-	canceled, err := adapter.CancelOrder(context.Background(), exchange.NewSymbolKey(exchange.MarketTypeSpot, "LTCBTC"), "myOrder1")
+	canceled, err := adapter.CancelOrder(context.Background(), exchange.CancelOrderRequest{Symbol: exchange.NewSymbolKey(exchange.MarketTypeSpot, "LTCBTC"), ClientOrderID: "myOrder1"})
 	if err != nil {
 		t.Fatal(err)
 	}

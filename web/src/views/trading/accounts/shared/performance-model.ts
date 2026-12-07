@@ -49,7 +49,7 @@ export function periodLabel(period: string): string {
 }
 
 export function parseOptionalNumber(value: string | number | undefined | null): number | null {
-  if (value === undefined || value === null || value === "") return null;
+  if (value === undefined || value === null || (typeof value === "string" && value.trim() === "")) return null;
   const n = Number(value);
   return Number.isFinite(n) ? n : null;
 }

@@ -103,9 +103,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
+import { computed, onActivated, onBeforeUnmount, onDeactivated, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { Message, Modal } from "@arco-design/web-vue";
+import { StaleSpaceRequestError } from "@/api/admin/stale-space";
 import { deleteFactor, deleteFactorCategory, listFactors, setFactorCategory, upsertFactorCategory } from "@/api/factor";
 import { readAllPages } from "@/api/read-all-pages";
 import type { FactorCategory, FactorInfo, FactorTask, FactorTaskInfo } from "@/api/factor/types";
@@ -161,6 +162,8 @@ const loadError = ref("");
 const selectedKeys = ref<string[]>([]);
 const pagination = reactive({ current: 1, pageSize: 20, pageSizeOptions: [20, 50, 100], showPageSize: true, showTotal: true });
 const gate = createLatestRequestGuard();
+let isActive = true;
+let needsReload = false;
 let searchTimer: ReturnType<typeof setTimeout> | undefined;
 
 const usageFilter = computed<UsageFilter | undefined>({
@@ -311,6 +314,8 @@ async function moveSelected(categoryId: string) {
 /** 列表默认不带源码（D24）；详情抽屉再按需 GetFactor。 */
 async function load() {
   const token = gate.begin();
+  needsReload = false;
+  loadError.value = "";
   loading.value = true;
   try {
     const all = await readAllPages(async page => {
@@ -323,7 +328,15 @@ async function load() {
     const present = new Set(all.map(item => item.factor.factor_id));
     selectedKeys.value = selectedKeys.value.filter(id => present.has(id));
   } catch (error) {
-    if (token.isLatest()) loadError.value = error instanceof Error ? error.message : "因子定义加载失败";
+    if (!token.isLatest()) return;
+    if (error instanceof StaleSpaceRequestError) {
+      // 切空间导致的静默取消不是加载失败；激活时立即补拉，藏在 keep-alive 里时等重新激活再补拉（含 A→B→A 同空间返回）。
+      loadError.value = "";
+      if (isActive) void load();
+      else needsReload = true;
+      return;
+    }
+    loadError.value = error instanceof Error ? error.message : "因子定义加载失败";
   } finally {
     if (token.isLatest()) loading.value = false;
   }
@@ -357,20 +370,29 @@ watch(
 );
 
 // 定义列表与所选空间无关，切换空间时引用芯片按新空间重新区分（scope 是计算属性），不用重拉。
-// 只有上一次加载还没成功时补拉：在途的列表读取会随切空间被请求层取消，这里先 load() 让旧请求不再是最新的，
-// 取消落到 load() 时就被忽略，不会显示成加载失败；页签藏在 keep-alive 里时取消先落地，回来时清掉那条错误再重拉。
+// 只有上一次加载还没成功或被取消时补拉；失活藏在 keep-alive 里时由 onActivated 统一补拉，避免 A→B→A 漏触发或与 prop watch 重复拉取。
 watch(
   () => props.spaceId,
   () => {
-    if (!loading.value && !loadError.value) return;
-    loadError.value = "";
+    if (!isActive) return;
+    if (!loading.value && !loadError.value && !needsReload) return;
     void load();
   }
 );
 
+onActivated(() => {
+  isActive = true;
+  if (needsReload || (!loading.value && loadError.value)) void load();
+});
+
+onDeactivated(() => {
+  isActive = false;
+});
+
 void load();
 
 onBeforeUnmount(() => {
+  isActive = false;
   if (searchTimer) clearTimeout(searchTimer);
   gate.invalidate();
 });

@@ -11,7 +11,7 @@ const ctx = vi.hoisted(() => ({
 }));
 const api = vi.hoisted(() => ({
   getArchiveOverview: vi.fn(),
-  listArchiveTasks: vi.fn(),
+  listAllArchiveTasks: vi.fn(),
   listArchiveRuns: vi.fn(async () => ({ runs: [], page_result: { total: 0 } })),
   listDatasets: vi.fn(),
   deleteArchiveTask: vi.fn(async () => ({})),
@@ -25,7 +25,7 @@ vi.mock("vue-router", () => ({
 vi.mock("@/api/archive", async importOriginal => ({
   ...(await importOriginal<typeof import("@/api/archive")>()),
   getArchiveOverview: api.getArchiveOverview,
-  listArchiveTasks: api.listArchiveTasks,
+  listAllArchiveTasks: api.listAllArchiveTasks,
   listArchiveRuns: api.listArchiveRuns,
   deleteArchiveTask: api.deleteArchiveTask,
   clearArchiveUnrecoverable: api.clearArchiveUnrecoverable
@@ -71,7 +71,7 @@ beforeEach(() => {
   });
   ctx.warning.mockReset();
   api.getArchiveOverview.mockReset().mockResolvedValue({ worker: { worker_id: "archive-worker@factor", active: true } });
-  api.listArchiveTasks.mockReset().mockResolvedValue({ tasks: [task()] });
+  api.listAllArchiveTasks.mockReset().mockResolvedValue([task()]);
   api.listDatasets.mockReset().mockResolvedValue({ datasets: [], page_result: {} });
 });
 afterEach(() => {
@@ -138,10 +138,10 @@ describe("归档任务页", () => {
     expect(text).not.toContain("还没有归档任务");
   });
 
-  it("打开页面读执行器状态与任务列表", async () => {
+  it("打开页面读执行器状态与全量任务列表", async () => {
     await mountPage();
     expect(api.getArchiveOverview).toHaveBeenCalledWith();
-    expect(api.listArchiveTasks).toHaveBeenCalledWith({ page: 1, size: 100 });
+    expect(api.listAllArchiveTasks).toHaveBeenCalledWith();
   });
 
   it("健康原因直接写在单元格里", async () => {
@@ -160,7 +160,7 @@ describe("归档任务页", () => {
   it("建好任务后清掉采集任务页的归档状态缓存，重读任务表再打开详情", async () => {
     const page = await mountPage();
     api.invalidateArchiveCoverage.mockClear();
-    api.listArchiveTasks.mockResolvedValue({ tasks: [task(), task({ dataset_id: "ds_5m", partition_count: 0 })] });
+    api.listAllArchiveTasks.mockResolvedValue([task(), task({ dataset_id: "ds_5m", partition_count: 0 })]);
     page.findComponent(TaskEditorDrawer).vm.$emit("created", "ds_5m");
     await flushPromises();
     expect(api.invalidateArchiveCoverage).toHaveBeenCalledTimes(1);
@@ -169,7 +169,7 @@ describe("归档任务页", () => {
   });
 
   it("删除任务确认后清掉采集任务页的归档状态缓存", async () => {
-    api.listArchiveTasks.mockResolvedValue({ tasks: [task({ partition_count: 0 })] });
+    api.listAllArchiveTasks.mockResolvedValue([task({ partition_count: 0 })]);
     const page = await mountPage();
     api.invalidateArchiveCoverage.mockClear();
     await page
@@ -189,13 +189,11 @@ describe("归档任务页", () => {
   });
 
   it("?task= 指向存在的任务时打开详情，并经 ClearArchiveUnrecoverable 清空无法补齐区间", async () => {
-    api.listArchiveTasks.mockResolvedValue({
-      tasks: [
-        task({
-          unrecoverable: [{ start_time: "2026-10-01T00:00:00Z", end_time: "2026-10-02T00:00:00Z" }]
-        })
-      ]
-    });
+    api.listAllArchiveTasks.mockResolvedValue([
+      task({
+        unrecoverable: [{ start_time: "2026-10-01T00:00:00Z", end_time: "2026-10-02T00:00:00Z" }]
+      })
+    ]);
     api.clearArchiveUnrecoverable.mockClear();
     ctx.route.query = { task: "ds_1m" };
     await mountPage();

@@ -124,7 +124,7 @@ sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keyc
 ## 5. 默认初始化的范围
 
 “系统默认配置”取字面意思：仓库 `config/setup/*.yaml` 的种子（Space、元数据、默认采集任务、数据集健康策略、默认因子任务 `factor-tasks.yaml`）。Collector 首次启动会把随部署放到 `<部署根>/config/collector/collection-tasks.yaml` 的种子写成默认采集任务
-（只在任务表为空时写，任务 ID 固定，因子任务的源数据集依赖这些 ID；不足时 `moox-collector-cli init --seed-file` 补种）。默认有币安现货 1m、币安合约 1m、合约 1m 合成 5m（crypto 空间；合成任务没有标签，`setup start-space` 启用完 K 线任务后再启用源任务已启用的合成任务）、A 股 5m 和两条 A 股日线（stockcn，沪深 300 成分股；一条纯日线，一条带复权、申万行业、财务、换手率、股本的附加字段，见 [`ashare-daily.md`](ashare-daily.md)）、港股 5m（stockhk，恒指成分 `hk_hsi`）和美股 5m（stockus，标普 500 成分 `us_spx`），都是停用状态，`setup start-space --space-id <空间>` 才启用（会启用这个空间里停用的 K 线任务；两条日线任务标了 `start: manual`，`setup start-space` 跳过并在输出里提示，要用 `collector task update --space-id stockcn --task-id <任务> --enabled=true` 显式启用），安装开始时问用户选哪个空间；不再默认采集 1h，要 1h 数据时用 `moox-cli collector task create` 自己建。内置任务只在 Collector 启动时检查，运行中删空任务不会重新写入。crypto 的内置任务采集方式是 `stream`（由 collector-stream 推送采集并补采，市场默认值），A 股与港美股是 `scf`，不需要手工切换；crypto 不依赖云函数，首份计划要等 collector-stream 在线，用 `moox-cli collector status` 和 `setup verify` 确认。`ingest-mode get` 建好任务就能查到。
+（只在任务表为空时写，任务 ID 固定，因子任务的源数据集依赖这些 ID；不足时 `moox-collector-cli init --seed-file` 补种）。默认有币安现货 1m、币安合约 1m、合约 1m 合成 5m（crypto 空间；合成任务没有标签，`setup start-space` 启用完 K 线任务后再启用源任务已启用的合成任务）、A 股 5m、两条 A 股日线与一条 A 股 1h（stockcn，沪深 300 成分股；日线一条纯日线，一条带复权、申万行业、财务、换手率、股本等附加字段，见 [`ashare-daily.md`](ashare-daily.md)；1h 含复权因子）、港股 5m（stockhk，恒指成分 `hk_hsi`）和美股 5m（stockus，标普 500 成分 `us_spx`），都是停用状态，`setup start-space --space-id <空间>` 才启用（会启用这个空间里停用的 K 线任务；stockcn 的两条日线与 1h 任务标了 `start: manual`，`setup start-space` 跳过并在输出里提示，要用 `collector task update --space-id stockcn --task-id <任务> --enabled=true` 显式启用），安装开始时问用户选哪个空间；crypto 等其他空间不再默认采集 1h，需要时用 `moox-cli collector task create` 自己建。内置任务只在 Collector 启动时检查，运行中删空任务不会重新写入。crypto 的内置任务采集方式是 `stream`（由 collector-stream 推送采集并补采，市场默认值），A 股与港美股是 `scf`，不需要手工切换；crypto 不依赖云函数，首份计划要等 collector-stream 在线，用 `moox-cli collector status --space-id crypto` 和 `setup verify --space-id crypto` 确认。`collector ingest-mode get --space-id <空间>` 建好任务就能查到。
 
 ### 默认展示策略（合约双均线）
 
@@ -325,7 +325,7 @@ A 股按交易时段推进：每个交易日 48 期（09:30～11:25、13:00～14
     - 在已装好系统上执行 `$CLI setup install $SRC --keep --yes`（不需要 `--space-id`）：不报错，只重启有变化的组件，不重跑初始化和 `setup start-space`，操作电脑的 `~/.config/moox/moox-cli.key` 没有变，控制机完成标记 `install-complete.json` 保留；不带 `--keep` / `--wipe` 直接 `--yes` 应被拒绝（`install_choice_required`）。
     - 在控制机第一次装完、存储机装到一半时中断安装（状态 `incomplete`），带 `--keep --yes` 重跑 `setup install` 能接着装完并写出完成标记。
 33. **换电脑与清空预览**：另一台电脑上放两份配置文件、SSH 私钥、解密密钥（在系统钥匙串里，没有钥匙串的机器在 `~/.config/moox/config.key`），`$CLI setup operator --register` 再 `$CLI setup deploy $SRC --host control`、`$CLI setup status` 成功，原电脑的调用被拒（先问用户，做完要在原电脑上重新登记）。
-    `$CLI setup wipe` 的预览单独列出本地归档文件的大小，并提醒先导出管理台里的密钥。
+    `$CLI setup wipe` 的预览单独列出本地归档文件的大小，并列出清空前将自动备份到 `moox.backup` 的密钥与告警渠道条数（同时说明交易账户与组合账户不纳入备份，装有 Trade 时提醒先确认没有持仓和挂单）。
 
 ## 7. 踩坑清单
 

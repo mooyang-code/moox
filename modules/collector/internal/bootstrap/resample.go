@@ -13,6 +13,7 @@ import (
 	"github.com/mooyang-code/moox/modules/collector/internal/store"
 	"github.com/mooyang-code/moox/packages/events"
 	"github.com/mooyang-code/moox/packages/jetstream"
+	"github.com/mooyang-code/moox/packages/lifecycle"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/rs/xid"
 	"trpc.group/trpc-go/trpc-go/log"
@@ -22,17 +23,26 @@ import (
 // 事件主路径（订阅源数据集的周期完成事件与补采完成事件）由跨空间通配 consumers 承担，没有配置事件总线时只靠兜底检查。
 type resampleRuntime struct {
 	cfg       KlineResampleConfig
+	life      *lifecycle.Controller
+	now       func() time.Time
 	preparer  *collectorresample.Preparer
 	fallback  *collectorresample.Fallback
 	jobs      *collectorresample.JobRunner
 	publisher *collectorresample.NoticePublisher
 }
 
+func (r *resampleRuntime) currentTime() time.Time {
+	if r.now != nil {
+		return r.now().UTC()
+	}
+	return time.Now().UTC()
+}
+
 // jobDrainBudget 是定时器每一轮里连续推进历史作业的预算，必须小于一分钟，让下一轮兜底检查如期开始。
 const jobDrainBudget = 40 * time.Second
 
 // newResampleRuntime 构造合成运行时；元数据或存储客户端不可用时返回错误，调用方按“合成关闭”处理。
-func newResampleRuntime(process *Runtime, dbm *store.Store, cfg *Config, source *storagesource.DatasetSource, bus *eventBusRuntime) (*resampleRuntime, error) {
+func newResampleRuntime(process *Runtime, dbm *store.Store, cfg *Config, source *storagesource.DatasetSource, bus *eventBusRuntime, life *lifecycle.Controller) (*resampleRuntime, error) {
 	metadataClient, err := marketstorage.NewGatewayResampleMetadataClient(process.gateway)
 	if err != nil {
 		return nil, fmt.Errorf("metadata client: %w", err)
@@ -54,9 +64,13 @@ func newResampleRuntime(process *Runtime, dbm *store.Store, cfg *Config, source 
 	}
 	runtime := &resampleRuntime{
 		cfg:      k,
+		life:     life,
 		preparer: &collectorresample.Preparer{Tasks: dbm.Tasks(), Source: source, Catalog: catalog, Limit: 50},
 		fallback: &collectorresample.Fallback{
-			Tasks: dbm.Tasks(), Source: source, Exclusions: dbm.SubjectExclusions(), Engine: engine, Metrics: metrics,
+			Tasks: dbm.Tasks(), Source: source, Exclusions: dbm.SubjectExclusions(),
+			SystemPaused: func() bool { return collectionStopped(life) },
+			PausedSpaces: dbm.FetchPlans().PausedSpaces,
+			Engine:       engine, Metrics: metrics,
 			Config: collectorresample.FallbackConfig{LookbackBars: k.FallbackLookbackBars, Grace: k.FallbackGrace, MaxBucketsPerTick: k.FallbackMaxBuckets},
 		},
 	}
@@ -107,20 +121,32 @@ func (r *resampleRuntime) prepare(ctx context.Context) {
 	}
 }
 
-// tick 是每分钟第 5 秒的定时器回调内容：准备目标数据集，兜底检查，封存补写通知，连续推进历史作业。
+// tick 是每分钟第 5 秒的定时器回调内容：准备目标数据集，兜底检查（模块暂停时跳过），封存补写通知，连续推进历史作业。
 func (r *resampleRuntime) tick(ctx context.Context) {
 	step := func(name string, run func(context.Context) error) {
-		stepCtx, cancel := context.WithTimeout(ctx, r.cfg.ScanTimeout)
-		defer cancel()
+		stepCtx := ctx
+		if r.cfg.ScanTimeout > 0 {
+			var cancel context.CancelFunc
+			stepCtx, cancel = context.WithTimeout(ctx, r.cfg.ScanTimeout)
+			defer cancel()
+		}
 		if err := run(stepCtx); err != nil {
 			log.WarnContextf(ctx, "collector kline resample %s failed: %v", name, err)
 		}
 	}
-	step("preparation", r.preparer.RunOnce)
-	step("fallback check", func(c context.Context) error { return r.fallback.Tick(c, time.Now().UTC()) })
-	step("notice publish", r.publisher.Flush)
-	if err := r.jobs.Drain(ctx, jobDrainBudget); err != nil {
-		log.WarnContextf(ctx, "collector kline resample jobs failed: %v", err)
+	if r.preparer != nil {
+		step("preparation", r.preparer.RunOnce)
+	}
+	if r.fallback != nil && !collectionStopped(r.life) {
+		step("fallback check", func(c context.Context) error { return r.fallback.Tick(c, r.currentTime()) })
+	}
+	if r.publisher != nil {
+		step("notice publish", r.publisher.Flush)
+	}
+	if r.jobs != nil {
+		if err := r.jobs.Drain(ctx, jobDrainBudget); err != nil {
+			log.WarnContextf(ctx, "collector kline resample jobs failed: %v", err)
+		}
 	}
 }
 

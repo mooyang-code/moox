@@ -29,19 +29,24 @@ func (s adapterSourceStub) Adapter(string) (execution.ExecutionAdapter, error) {
 
 type adapterStub struct {
 	adaptertest.Stub
-	placeResult exchange.Order
-	placeErr    error
-	cancelErr   error
-	placeCalls  int
-	cancelCalls int
-	getResult   exchange.Order
-	getErr      error
-	getCalls    int
-	fills       []exchange.Fill
-	fillsErr    error
-	placeHook   func()
-	cancelHook  func()
-	placed      exchange.OrderRequest
+	placeResult        exchange.Order
+	placeErr           error
+	cancelErr          error
+	placeCalls         int
+	cancelCalls        int
+	getResult          exchange.Order
+	getErr             error
+	getCalls           int
+	getByExchangeCalls int
+	getByClientCalls   int
+	lastGetExchangeID  string
+	lastGetClientID    string
+	lastCancelReq      exchange.CancelOrderRequest
+	fills              []exchange.Fill
+	fillsErr           error
+	placeHook          func()
+	cancelHook         func()
+	placed             exchange.OrderRequest
 }
 
 func (a *adapterStub) Exchange() exchange.Exchange { return exchange.ExchangeBinance }
@@ -65,8 +70,16 @@ func (a *adapterStub) ListRecentFills(
 ) ([]exchange.Fill, string, error) {
 	return a.fills, "", a.fillsErr
 }
-func (a *adapterStub) GetOrder(context.Context, exchange.SymbolKey, string) (exchange.Order, error) {
+func (a *adapterStub) GetOrder(_ context.Context, _ exchange.SymbolKey, clientOrderID string) (exchange.Order, error) {
 	a.getCalls++
+	a.getByClientCalls++
+	a.lastGetClientID = clientOrderID
+	return a.getResult, a.getErr
+}
+func (a *adapterStub) GetOrderByExchangeID(_ context.Context, _ exchange.SymbolKey, exchangeOrderID string) (exchange.Order, error) {
+	a.getCalls++
+	a.getByExchangeCalls++
+	a.lastGetExchangeID = exchangeOrderID
 	return a.getResult, a.getErr
 }
 func (a *adapterStub) PlaceOrder(_ context.Context, request exchange.OrderRequest) (exchange.Order, error) {
@@ -77,8 +90,9 @@ func (a *adapterStub) PlaceOrder(_ context.Context, request exchange.OrderReques
 	}
 	return a.placeResult, a.placeErr
 }
-func (a *adapterStub) CancelOrder(context.Context, exchange.SymbolKey, string) (exchange.Order, error) {
+func (a *adapterStub) CancelOrder(_ context.Context, req exchange.CancelOrderRequest) (exchange.Order, error) {
 	a.cancelCalls++
+	a.lastCancelReq = req
 	if a.cancelHook != nil {
 		a.cancelHook()
 	}

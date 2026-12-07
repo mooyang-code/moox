@@ -47,7 +47,7 @@ type RetentionConfig struct {
 	ReplaysDays     int `yaml:"replays_days"`
 	ReplaysMax      int `yaml:"replays_max"`
 	// ReadyEventsDays 是就绪事件到达记录（每个实例每期每个 View 一行，存整条事件）的保留天数，按到达时间算，默认 2 天。
-	// 记录只在这一期还没有结果时有用（只查已处理到的那一期之后的期），不必长留。
+	// 只清理已产出结果（或会话已关闭/预热已覆盖）的历史期记录，仍在等待结算的活跃期次不会被清理。
 	ReadyEventsDays int `yaml:"ready_events_days"`
 }
 

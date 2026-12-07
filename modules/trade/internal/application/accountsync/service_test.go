@@ -90,7 +90,7 @@ func (a *syncAdapter) GetOrderByExchangeID(_ context.Context, symbol exchange.Sy
 func (*syncAdapter) PlaceOrder(context.Context, exchange.OrderRequest) (exchange.Order, error) {
 	return exchange.Order{}, nil
 }
-func (*syncAdapter) CancelOrder(context.Context, exchange.SymbolKey, string) (exchange.Order, error) {
+func (*syncAdapter) CancelOrder(context.Context, exchange.CancelOrderRequest) (exchange.Order, error) {
 	return exchange.Order{}, nil
 }
 func (*syncAdapter) SetLeverage(context.Context, exchange.SymbolKey, shared.Decimal) error {

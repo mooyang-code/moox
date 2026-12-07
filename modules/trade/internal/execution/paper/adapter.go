@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -334,6 +335,23 @@ func (a *Adapter) GetOrder(ctx context.Context, key exchange.SymbolKey, clientID
 	if key.Symbol != "" && (row.ExchangeSymbol != key.Symbol || (key.Market != "" && row.MarketType != string(key.Market))) {
 		return exchange.Order{}, fmt.Errorf("paper: symbol mismatch")
 	}
+	return a.normalizePaperOrder(row), nil
+}
+func (a *Adapter) GetOrderByExchangeID(ctx context.Context, key exchange.SymbolKey, exchangeOrderID string) (exchange.Order, error) {
+	if a.Store == nil {
+		return exchange.Order{}, nil
+	}
+	row, err := a.Store.GetOrderByExchangeID(ctx, a.Account.SpaceID, a.Account.TradingAccountID, key, exchangeOrderID)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return exchange.Order{}, &exchange.Error{Kind: exchange.ErrorOrderNotFound, Err: err}
+		}
+		return exchange.Order{}, storageError(err)
+	}
+	return a.normalizePaperOrder(row), nil
+}
+
+func (a *Adapter) normalizePaperOrder(row store.OrderRecord) exchange.Order {
 	result := orderFromRecord(row)
 	// A crash can happen after the local Paper matcher accepted PlaceOrder but
 	// before the execution result was persisted. Paper order IDs are derived
@@ -349,20 +367,7 @@ func (a *Adapter) GetOrder(ctx context.Context, key exchange.SymbolKey, clientID
 	if row.State == "CANCELING" || row.State == "CANCEL_UNKNOWN" {
 		result.Status = exchange.OrderStatusCanceled
 	}
-	return result, nil
-}
-func (a *Adapter) GetOrderByExchangeID(ctx context.Context, key exchange.SymbolKey, exchangeOrderID string) (exchange.Order, error) {
-	if a.Store == nil {
-		return exchange.Order{}, nil
-	}
-	row, err := a.Store.GetOrderByExchangeID(ctx, a.Account.SpaceID, a.Account.TradingAccountID, key, exchangeOrderID)
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return exchange.Order{}, &exchange.Error{Kind: exchange.ErrorOrderNotFound, Err: err}
-		}
-		return exchange.Order{}, storageError(err)
-	}
-	return orderFromRecord(row), nil
+	return result
 }
 
 func (a *Adapter) PlaceOrder(_ context.Context, req exchange.OrderRequest) (exchange.Order, error) {
@@ -380,9 +385,53 @@ func (a *Adapter) PlaceOrder(_ context.Context, req exchange.OrderRequest) (exch
 	symbol := req.ExchangeSymbol
 	return exchange.Order{ExchangeOrderID: paperOrderID(a.Account.TradingAccountID, req.ClientOrderID), ClientOrderID: req.ClientOrderID, Market: req.Market, ExchangeSymbol: symbol, Status: exchange.OrderStatusOpen, CreatedAt: now, UpdatedAt: now}, nil
 }
-func (a *Adapter) CancelOrder(_ context.Context, key exchange.SymbolKey, id string) (exchange.Order, error) {
+func (a *Adapter) CancelOrder(ctx context.Context, req exchange.CancelOrderRequest) (exchange.Order, error) {
 	now := a.now()
-	return exchange.Order{ExchangeOrderID: id, ClientOrderID: id, Market: key.Market, ExchangeSymbol: key.Symbol, Status: exchange.OrderStatusCanceled, CreatedAt: now, UpdatedAt: now}, nil
+	exchangeOrderID := strings.TrimSpace(req.ExchangeOrderID)
+	clientOrderID := strings.TrimSpace(req.ClientOrderID)
+	if a.Store != nil {
+		var (
+			row store.OrderRecord
+			err error
+		)
+		switch {
+		case exchangeOrderID != "":
+			row, err = a.Store.GetOrderByExchangeID(ctx, a.Account.SpaceID, a.Account.TradingAccountID, req.Symbol, exchangeOrderID)
+		case clientOrderID != "":
+			row, err = a.Store.GetOrderByClientID(ctx, a.Account.SpaceID, a.Account.TradingAccountID, req.Symbol.Market, clientOrderID)
+		default:
+			return exchange.Order{}, exchange.Rejected("paper: order id is required", nil)
+		}
+		if err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return exchange.Order{}, &exchange.Error{Kind: exchange.ErrorOrderNotFound, Err: err}
+			}
+			return exchange.Order{}, storageError(err)
+		}
+		if req.Symbol.Symbol != "" && (row.ExchangeSymbol != req.Symbol.Symbol || (req.Symbol.Market != "" && row.MarketType != string(req.Symbol.Market))) {
+			return exchange.Order{}, fmt.Errorf("paper: symbol mismatch")
+		}
+		result := a.normalizePaperOrder(row)
+		switch result.Status {
+		case exchange.OrderStatusFilled, exchange.OrderStatusCanceled, exchange.OrderStatusPartiallyCanceled, exchange.OrderStatusRejected, exchange.OrderStatusExpired:
+		default:
+			result.Status = exchange.OrderStatusCanceled
+		}
+		result.UpdatedAt = now
+		return result, nil
+	}
+	if exchangeOrderID == "" {
+		exchangeOrderID = clientOrderID
+	}
+	return exchange.Order{
+		ExchangeOrderID: exchangeOrderID,
+		ClientOrderID:   clientOrderID,
+		Market:          req.Symbol.Market,
+		ExchangeSymbol:  req.Symbol.Symbol,
+		Status:          exchange.OrderStatusCanceled,
+		CreatedAt:       now,
+		UpdatedAt:       now,
+	}, nil
 }
 
 func orderFromRecord(row store.OrderRecord) exchange.Order {

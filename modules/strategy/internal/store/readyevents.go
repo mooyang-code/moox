@@ -32,10 +32,32 @@ const (
 		SELECT c_bar_end_time FROM t_strategy_ready_events
 		WHERE c_instance_id = ? AND c_session_id = ? AND c_dataset_id = ?
 		ORDER BY c_bar_end_time DESC LIMIT 1`
-	// sqlDeleteReadyEventsBefore 分批删除到达时间早于截止时间的就绪事件。
+	// sqlDeleteReadyEventsBefore 分批删除到达时间早于截止时间且已不再需要的就绪事件：
+	// 仅清理同一会话已产出该期或更晚一期结果、会话已关闭，或策略池预热终点已覆盖该期的记录，
+	// 避免误删仍在等待汇合或尚未完成结算的活跃期次。
 	sqlDeleteReadyEventsBefore = `
 		DELETE FROM t_strategy_ready_events
-		WHERE rowid IN (SELECT rowid FROM t_strategy_ready_events WHERE c_ctime < ? LIMIT ?)`
+		WHERE rowid IN (
+			SELECT e.rowid FROM t_strategy_ready_events e
+			WHERE e.c_ctime < ?
+			AND (
+				EXISTS (
+					SELECT 1 FROM t_strategy_results r
+					WHERE r.c_instance_id = e.c_instance_id
+						AND r.c_session_id = e.c_session_id
+						AND r.c_bar_end_time >= e.c_bar_end_time
+				)
+				OR EXISTS (
+					SELECT 1 FROM t_strategy_sessions s
+					WHERE s.c_session_id = e.c_session_id
+						AND (
+							s.c_closed_at IS NOT NULL
+							OR (s.c_warmed_through IS NOT NULL AND e.c_bar_end_time <= s.c_warmed_through)
+						)
+				)
+			)
+			LIMIT ?
+		)`
 )
 
 // ReadyEvent 是实例收到的一个结果数据集的就绪事件（原始 ViewDataReady 按字节保存）：每个实例都先记下再按周期顺序处理。
@@ -121,7 +143,8 @@ func (s *Store) LatestReadyByDataset(ctx context.Context, instanceID, sessionID 
 	return latest, nil
 }
 
-// DeleteReadyEventsBefore 删除到达时间早于 cutoff 的就绪事件记录（分批，不在单连接上长时间阻塞）。
+// DeleteReadyEventsBefore 删除到达时间早于 cutoff 且已产出结果（或所属会话已关闭/预热已覆盖）的就绪事件记录（分批，不在单连接上长时间阻塞）。
+// 活跃会话中尚未完成结算的期次不会被清理。
 func (s *Store) DeleteReadyEventsBefore(ctx context.Context, cutoff time.Time) (int64, error) {
 	var total int64
 	for {

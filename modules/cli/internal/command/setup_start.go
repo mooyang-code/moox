@@ -305,7 +305,7 @@ func setupStartRetryAfterConfig(spaceID string) string {
 }
 
 // setupStartHistoryNote 是空间有数据集在首次历史补齐时给用户的提示。
-const setupStartHistoryNote = "历史正在自动补，补齐前不算因子、不下单，进度看 moox-cli collector status --space-id %s；不想等可用 moox-cli collector history-seed skip 放行"
+const setupStartHistoryNote = "历史正在自动补，补齐前不算因子、不下单，进度看 moox-cli collector status --space-id %s；不想等可用 moox-cli collector history-seed skip --space-id %s 放行"
 
 // historySeedingCounter 是 setup start-space 的线上客户端可选实现的能力：返回空间里补齐中的数据集个数。
 // 做成可选接口，取不到只是少一条提示，不影响启动。
@@ -326,7 +326,7 @@ func runSetupStart(ctx context.Context, deps setupDeps, client setupStartClient,
 	}
 	if counter, ok := client.(historySeedingCounter); ok {
 		if running, countErr := counter.HistorySeeding(ctx, spaceID); countErr == nil && running > 0 {
-			summary.Notes = append(summary.Notes, fmt.Sprintf(setupStartHistoryNote, spaceID))
+			summary.Notes = append(summary.Notes, fmt.Sprintf(setupStartHistoryNote, spaceID, spaceID))
 		}
 	}
 	return summary, nil

@@ -25,16 +25,27 @@ func (s *machineSecret) GetSecretValue(context.Context, *pb.GetSecretValueReq) (
 	return &pb.GetSecretValueRsp{}, nil
 }
 
+func requireFrameworkError[T errs.ErrCode](t *testing.T, err error, wantCode T) {
+	t.Helper()
+	var typed *errs.Error
+	require.ErrorAs(t, err, &typed)
+	require.Equal(t, errs.ErrorTypeFramework, typed.Type, "本机分派错误必须标记为框架错误: %v", err)
+	require.EqualValues(t, wantCode, typed.Code)
+}
+
 func TestLocalDispatcherRejectsMachineMethodBeforeDecodingOrExecuting(t *testing.T) {
 	d, err := NewLocalDispatcher()
 	require.NoError(t, err)
 	implementation := &machineSecret{}
 	require.NoError(t, d.Register(&pb.SecretMgrServer_ServiceDesc, implementation))
 	_, err = d.Forward(context.Background(), "trpc.moox.ops.SecretMgr", "GetSecretValue", codec.SerializationTypeJSON, []byte(`invalid JSON`))
-	require.Equal(t, errs.RetServerAuthFail, errs.Code(err))
+	requireFrameworkError(t, err, errs.RetServerAuthFail)
 	require.Zero(t, implementation.calls)
 	_, err = d.Forward(context.Background(), "trpc.moox.ops.SysDeploy", "SyncTopology", codec.SerializationTypeJSON, []byte(`{}`))
-	require.Equal(t, errs.RetServerAuthFail, errs.Code(err))
+	requireFrameworkError(t, err, errs.RetServerAuthFail)
+	// 目录允许但未注册的本机方法也必须返回框架错误。
+	_, err = d.Forward(context.Background(), "trpc.moox.infra.Auth", "GetUserInfo", codec.SerializationTypeJSON, []byte(`{}`))
+	requireFrameworkError(t, err, errs.RetServerNoService)
 }
 
 func TestLocalDispatcherRunsConfiguredFiltersWithRPCNameAndDeadline(t *testing.T) {
@@ -77,9 +88,9 @@ func TestLocalDispatcherPropagatesErrorsAndRejectsInvalidInput(t *testing.T) {
 	_, err = d.Forward(context.Background(), "trpc.moox.infra.Auth", "GetUserInfo", codec.SerializationTypeJSON, []byte(`{}`))
 	require.ErrorIs(t, err, stop)
 	_, err = d.Forward(context.Background(), "trpc.moox.infra.Auth", "GetUserInfo", codec.SerializationTypeJSON, []byte(`{broken`))
-	require.Equal(t, errs.RetServerDecodeFail, errs.Code(err))
+	requireFrameworkError(t, err, errs.RetServerDecodeFail)
 	_, err = d.Forward(context.Background(), "trpc.moox.infra.Auth", "GetUserInfo", codec.SerializationTypePB, nil)
-	require.Equal(t, errs.RetServerDecodeFail, errs.Code(err))
+	requireFrameworkError(t, err, errs.RetServerDecodeFail)
 	require.Zero(t, implementation.calls)
 	require.Error(t, d.Register(&pb.AuthServer_ServiceDesc, implementation), "duplicate bindings rejected")
 	require.Error(t, d.Register(&server.ServiceDesc{ServiceName: "trpc.moox.storage.Metadata"}, struct{}{}))
@@ -93,6 +104,6 @@ func TestLocalDispatcherContainsPanic(t *testing.T) {
 	}))
 	response, err := d.Forward(context.Background(), "trpc.moox.infra.Auth", "GetUserInfo", codec.SerializationTypeJSON, []byte(`{}`))
 	require.Nil(t, response)
-	require.Equal(t, errs.RetServerSystemErr, errs.Code(err))
+	requireFrameworkError(t, err, errs.RetServerSystemErr)
 	require.NotContains(t, err.Error(), "private implementation detail")
 }

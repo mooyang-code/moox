@@ -156,7 +156,7 @@ func (x *stressExchange) PlaceOrder(_ context.Context, request exchange.OrderReq
 	return order, nil
 }
 
-func (*stressExchange) CancelOrder(context.Context, exchange.SymbolKey, string) (exchange.Order, error) {
+func (*stressExchange) CancelOrder(context.Context, exchange.CancelOrderRequest) (exchange.Order, error) {
 	return exchange.Order{}, nil
 }
 

@@ -455,13 +455,21 @@ func (s *Service) sumMembers(
 				}
 				return LogicalValuation{}, &memberValuationError{label: accountLabelOrID(account), cause: valueErr}
 			}
-			// 报价不在缓存里是展示口径的设计内常态（页面每 5 秒刷一次，不向交易所发请求），不当关注项刷屏。
-			if errors.Is(valueErr, exchange.ErrQuoteNotCached) {
-				log.DebugContextf(ctx, "组合权益沿用快照：组合 %s 成员 %s 的报价不在缓存里", logicalAccountID, accountID)
+			if _, parseErr := shared.ParseDecimal(strings.TrimSpace(snap.Equity)); parseErr == nil {
+				// 报价不在缓存里是展示口径的设计内常态（页面每 5 秒刷一次，不向交易所发请求），不当关注项刷屏。
+				if errors.Is(valueErr, exchange.ErrQuoteNotCached) {
+					log.DebugContextf(ctx, "组合权益沿用快照：组合 %s 成员 %s 的报价不在缓存里", logicalAccountID, accountID)
+				} else {
+					log.WarnContextf(ctx, "组合权益估值降级：组合 %s 成员 %s 现货估值失败，沿用最后确认快照权益：%v", logicalAccountID, accountID, valueErr)
+				}
+				valued = snap
 			} else {
-				log.WarnContextf(ctx, "组合权益估值降级：组合 %s 成员 %s 现货估值失败，沿用最后确认快照权益：%v", logicalAccountID, accountID, valueErr)
+				// 快照尚无已确认权益（如 OKX/币安现货首次 ValueEquity 未成功，或停用/移除凭证失效账户）时绝不报错，
+				// 改用快照内的结算币净额 + 稳定币余额 + 未实现盈亏计算退化估值。
+				valued = s.degradedSnapshot(ctx, account, snap, settings, prices)
+				log.WarnContextf(ctx, "组合权益触发快照退化估值：组合 %s 成员 %s 现货估值失败且无已确认快照权益，按结算币净额、稳定币余额与未实现盈亏估算为 %s：%v",
+					logicalAccountID, accountID, valued.Equity, valueErr)
 			}
-			valued = snap
 		}
 		equitySum = equitySum.Add(decimal(valued.Equity))
 		availableSum = availableSum.Add(decimal(valued.AvailableFunds))
@@ -565,6 +573,75 @@ func (s *Service) unifiedSnapshot(ctx context.Context, account store.TradingAcco
 	return s.unifiedSnapshotCore(ctx, account, snapshot, settings, managed, prices)
 }
 
+type snapshotBalanceSummary struct {
+	settlementNet       shared.Decimal
+	settlementAvailable shared.Decimal
+	settlementSeen      bool
+	stableValue         shared.Decimal
+	held                []store.AssetBalance
+}
+
+// scanSnapshotBalances 按统一权益公式口径汇总快照里的结算币净额、稳定币折算值，并筛出需取价的受管现货持仓。
+func (s *Service) scanSnapshotBalances(
+	ctx context.Context,
+	account store.TradingAccountRecord,
+	snapshot store.TradingAccountSnapshot,
+	settings fundsettings.Settings,
+	managed map[string]struct{},
+	prices execution.ReferencePriceSource,
+) snapshotBalanceSummary {
+	summary := snapshotBalanceSummary{
+		settlementNet:       shared.Zero(),
+		settlementAvailable: shared.Zero(),
+		stableValue:         shared.Zero(),
+	}
+	settlement := account.SettlementAsset
+	for _, balance := range snapshot.Balances {
+		quantity := decimal(balance.Total).Sub(decimal(balance.Borrowed))
+		if strings.EqualFold(balance.Asset, settlement) {
+			summary.settlementNet = summary.settlementNet.Add(quantity)
+			summary.settlementAvailable = summary.settlementAvailable.Add(decimal(balance.Available))
+			summary.settlementSeen = true
+			continue
+		}
+		// 多稳定币保证金：除结算币外的稳定币按市价折成结算币计入权益，不然调平时权益会凭空少一块。
+		if _, isStable := settings.StablecoinTargets[strings.ToUpper(balance.Asset)]; isStable {
+			if !quantity.IsZero() {
+				summary.stableValue = summary.stableValue.Add(quantity.Mul(s.stablecoinPrice(ctx, account, balance.Asset, prices)))
+			}
+			continue
+		}
+		_, isManaged := managed[balance.Asset]
+		if (isManaged || settings.IsArbitrageBase(balance.Asset)) && !quantity.IsZero() && account.IsSpotWallet(balance.Wallet) {
+			balance.Total = quantity.String()
+			summary.held = append(summary.held, balance)
+		}
+	}
+	return summary
+}
+
+// degradedSnapshot 在 AllowDegradedFallback 开启且快照尚无已确认 Equity 时，
+// 基于快照内的结算币净额 + 稳定币余额 + 未实现盈亏计算退化估值（跳过无法取价的受管现货），不返回错误。
+func (s *Service) degradedSnapshot(
+	ctx context.Context,
+	account store.TradingAccountRecord,
+	snapshot store.TradingAccountSnapshot,
+	settings fundsettings.Settings,
+	prices execution.ReferencePriceSource,
+) store.TradingAccountSnapshot {
+	summary := s.scanSnapshotBalances(ctx, account, snapshot, settings, nil, prices)
+	equity := tradingaccount.ComputeAccountEquity(tradingaccount.AccountEquityInput{
+		SettlementNet: summary.settlementNet,
+		UnrealizedPnL: decimal(snapshot.UnrealizedPnL),
+		StableValue:   summary.stableValue,
+	})
+	snapshot.Equity = equity.String()
+	if !account.HasPositionMarket() {
+		snapshot.AvailableFunds = summary.settlementAvailable.String()
+	}
+	return snapshot
+}
+
 func (s *Service) unifiedSnapshotCore(
 	ctx context.Context,
 	account store.TradingAccountRecord,
@@ -575,33 +652,8 @@ func (s *Service) unifiedSnapshotCore(
 ) (store.TradingAccountSnapshot, error) {
 	settlement := account.SettlementAsset
 	unrealized := decimal(snapshot.UnrealizedPnL)
-	settlementNet := shared.Zero()
-	settlementSeen := false
-	settlementAvailable := shared.Zero()
-	var held []store.AssetBalance
-	stableValue := shared.Zero()
-	for _, balance := range snapshot.Balances {
-		quantity := decimal(balance.Total).Sub(decimal(balance.Borrowed))
-		if strings.EqualFold(balance.Asset, settlement) {
-			settlementNet = settlementNet.Add(quantity)
-			settlementAvailable = settlementAvailable.Add(decimal(balance.Available))
-			settlementSeen = true
-			continue
-		}
-		// 多稳定币保证金：除结算币外的稳定币按市价折成结算币计入权益，不然调平时权益会凭空少一块。
-		if _, isStable := settings.StablecoinTargets[strings.ToUpper(balance.Asset)]; isStable {
-			if !quantity.IsZero() {
-				stableValue = stableValue.Add(quantity.Mul(s.stablecoinPrice(ctx, account, balance.Asset, prices)))
-			}
-			continue
-		}
-		_, isManaged := managed[balance.Asset]
-		if (isManaged || settings.IsArbitrageBase(balance.Asset)) && !quantity.IsZero() && account.IsSpotWallet(balance.Wallet) {
-			balance.Total = quantity.String()
-			held = append(held, balance)
-		}
-	}
-	if !settlementSeen {
+	summary := s.scanSnapshotBalances(ctx, account, snapshot, settings, managed, prices)
+	if !summary.settlementSeen {
 		// 快照里没有结算币明细时，不能退回交易所给的总权益（它含未实现盈亏和其他币，会重复计入）：结算资产净额按 0 处理并告警。
 		if s.shouldWarnMissingSettlement(account.TradingAccountID) {
 			log.WarnContextf(ctx, "交易关注项：执行账户 %s 的余额快照里没有结算币 %s 的明细，权益里的结算资产净额按 0 计", account.TradingAccountID, settlement)
@@ -609,7 +661,7 @@ func (s *Service) unifiedSnapshotCore(
 	}
 	// 保证金币的配置值是组合层的数，在组合层只加一次，不在每个成员里各加一遍。
 	heldValues := shared.Zero()
-	if len(held) > 0 {
+	if len(summary.held) > 0 {
 		if prices == nil {
 			if s.Adapters == nil {
 				return store.TradingAccountSnapshot{}, fmt.Errorf("equity: spot quote adapter is not configured")
@@ -628,14 +680,14 @@ func (s *Service) unifiedSnapshotCore(
 		// 同名的合约标的有自己的报价，不能顶替现货价。
 		index := exposure.Index(instruments, settlement)
 		inSession := execution.InSession(s.Exchanges, account.Exchange, s.now())
-		keys := make([]exchange.SymbolKey, 0, len(held))
-		for _, balance := range held {
+		keys := make([]exchange.SymbolKey, 0, len(summary.held))
+		for _, balance := range summary.held {
 			if instrument, ok := index.Spot(balance.Asset); ok {
 				keys = append(keys, exchange.NewSymbolKey(instrument.MarketType, instrument.ExchangeSymbol))
 			}
 		}
 		execution.PrefetchQuotes(ctx, prices, keys)
-		for _, balance := range held {
+		for _, balance := range summary.held {
 			price, quoteTime, err := s.heldPrice(ctx, prices, account, index, balance.Asset)
 			if err != nil {
 				return store.TradingAccountSnapshot{}, err
@@ -650,14 +702,14 @@ func (s *Service) unifiedSnapshotCore(
 		}
 	}
 	equity := tradingaccount.ComputeAccountEquity(tradingaccount.AccountEquityInput{
-		SettlementNet: settlementNet,
+		SettlementNet: summary.settlementNet,
 		UnrealizedPnL: unrealized,
-		StableValue:   stableValue,
+		StableValue:   summary.stableValue,
 		HeldValues:    heldValues,
 	})
 	snapshot.Equity = equity.String()
 	if !account.HasPositionMarket() {
-		snapshot.AvailableFunds = settlementAvailable.String()
+		snapshot.AvailableFunds = summary.settlementAvailable.String()
 	}
 	return snapshot, nil
 }

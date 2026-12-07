@@ -593,7 +593,7 @@ func (s *Service) cancel(
 		return orderdomain.Order{}, err
 	}
 
-	response, callErr := adapter.CancelOrder(ctx, exchange.NewSymbolKey(record.MarketType, record.ExchangeSymbol), record.ClientOrderID)
+	response, callErr := adapter.CancelOrder(ctx, cancelOrderRequest(record))
 	persistCtx, persistCancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer persistCancel()
 	ctx = persistCtx
@@ -694,7 +694,7 @@ func (s *Service) RecoverCancel(
 	if err != nil {
 		return current, accountExecutionError(record.TradingAccountID, "adapter", err)
 	}
-	found, lookupErr := adapter.GetOrder(ctx, exchange.NewSymbolKey(record.MarketType, record.ExchangeSymbol), record.ClientOrderID)
+	found, lookupErr := lookupOrder(ctx, adapter, record)
 	if lookupErr != nil {
 		return current, accountExecutionError(record.TradingAccountID, "cancel_lookup", lookupErr)
 	}
@@ -722,7 +722,11 @@ func (s *Service) RecoverCancel(
 		return latest, accountExecutionError(record.TradingAccountID, "cancel_lookup", err)
 	}
 	ioCtx := ctx
-	_, callErr := adapter.CancelOrder(ctx, exchange.NewSymbolKey(record.MarketType, record.ExchangeSymbol), record.ClientOrderID)
+	cancelReq := cancelOrderRequest(record)
+	if cancelReq.ExchangeOrderID == "" && found.ExchangeOrderID != "" {
+		cancelReq.ExchangeOrderID = found.ExchangeOrderID
+	}
+	_, callErr := adapter.CancelOrder(ctx, cancelReq)
 	persistCtx, persistCancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer persistCancel()
 	if callErr == nil {
@@ -774,6 +778,26 @@ func (s *Service) RecoverCancel(
 		return current, err
 	}
 	return s.saveCancelFailure(persistCtx, record, current, expected, callErr)
+}
+
+func cancelOrderRequest(record store.OrderRecord) exchange.CancelOrderRequest {
+	return exchange.CancelOrderRequest{
+		Symbol:          exchange.NewSymbolKey(record.MarketType, record.ExchangeSymbol),
+		ClientOrderID:   record.ClientOrderID,
+		ExchangeOrderID: record.ExchangeOrderID,
+	}
+}
+
+func lookupOrder(
+	ctx context.Context,
+	adapter execution.ExecutionAdapter,
+	record store.OrderRecord,
+) (exchange.Order, error) {
+	key := exchange.NewSymbolKey(record.MarketType, record.ExchangeSymbol)
+	if record.ExchangeOrderID != "" {
+		return adapter.GetOrderByExchangeID(ctx, key, record.ExchangeOrderID)
+	}
+	return adapter.GetOrder(ctx, key, record.ClientOrderID)
 }
 
 func (s *Service) cancelUpdateError(ctx context.Context, spaceID, orderID string, updateErr error) (orderdomain.Order, error) {
